@@ -253,14 +253,14 @@ def test_a_stored_result_of_a_newer_version_stops_before_its_routes_are_used(tmp
 
 def _req_doc(number: int, commit: str = "c" * 40) -> Doc:
     raw = f"元の Issue: https://github.com/o/r/issues/{number}\n\n## 受け入れ条件\n\n- [ ] 条件\n".encode()
-    return parse_doc(f"issues/issue-{number}-requirements.md", raw, source="tree", commit=commit, repo="o/r")
+    return parse_doc(f"issues/{number}/requirements.md", raw, source="tree", commit=commit, repo="o/r")
 
 
 def test_requirements_refs_link_each_document_at_its_commit_and_refer_every_issue():
     docs = [_req_doc(7), _req_doc(9, "d" * 40)]
     assert issue_values.requirements_refs(docs, [7, 9, 12], "o/r").splitlines() == [
-        f"要求仕様書: [issues/issue-7-requirements.md](https://github.com/o/r/blob/{'c' * 40}/issues/issue-7-requirements.md)",
-        f"要求仕様書: [issues/issue-9-requirements.md](https://github.com/o/r/blob/{'d' * 40}/issues/issue-9-requirements.md)",
+        f"要求仕様書: [issues/7/requirements.md](https://github.com/o/r/blob/{'c' * 40}/issues/7/requirements.md)",
+        f"要求仕様書: [issues/9/requirements.md](https://github.com/o/r/blob/{'d' * 40}/issues/9/requirements.md)",
         "Refs #7",
         "Refs #9",
         "Refs #12",

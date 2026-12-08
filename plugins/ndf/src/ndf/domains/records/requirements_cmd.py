@@ -2,7 +2,8 @@
 
 `show` は Issue の番号から要求仕様書を読み、要求仕様書 1 本につき 1 要素の結果 JSON を返す。読み先の順と検査は
 `core.requirements_docs` が持つ。`--out` を渡すと本文を所有者だけが読める権限（0600）でそのディレクトリへ書き、本文の
-代わりにパスを返す。要求の正を置くディレクトリ（作業場所とメインディレクトリの `issues/`）へは書かない。
+代わりにパスを返す。要求の正を置くディレクトリ（作業場所とメインディレクトリの `issues/` と、Issue のディレクトリ
+`issues/<番号>/`）へは書かない。
 
 `stamp` は実装計画が指す受け入れ条件の番号を読み、要求仕様書を 1 回読んで、条件一覧のハッシュ値の行を実装計画へ書く。同じ
 読み出しから、番号ごとの条件の文を返す（担当は番号が意図した条件を指すかを、この文で確かめる）。
@@ -35,8 +36,6 @@ from ndf.domains.release.acceptance_record_decide import AcceptanceError
 from ndf.progress import issue_values
 
 TOOL = cli.tool_of(f"{__package__}.cli")
-# 要求仕様書と実装計画を置くディレクトリ
-_FOLDER = posixpath.dirname(issue_docs.requirements_path(1))
 # GitHub CLI の作り先を決める環境変数（あれば `gh repo view` を打たない。`gh repo view` はこの値を読まない）
 GH_REPO = identity.env_name("gh-repo")
 
@@ -54,11 +53,11 @@ def add_parsers(sub: Any) -> None:
         "--out",
         type=Path,
         default=None,
-        help="要求仕様書の本文の出力先ディレクトリ。本文は元と同じファイル名で保存し、出力ファイルの権限を 0600 にする",
+        help="要求仕様書の本文の出力先ディレクトリ。本文は issue-<番号>-requirements.md の名前で保存し、出力ファイルの権限を 0600 にする",
     )
     show.set_defaults(handler=_show)
     stamp = r.add_parser("stamp")
-    stamp.add_argument("--plan", required=True, help="条件一覧のハッシュ値の行を書く実装計画（作業場所の issues/ の issue-<番号>-plan.md）")
+    stamp.add_argument("--plan", required=True, help="条件一覧のハッシュ値の行を書く実装計画（作業場所の issues/<番号>/plan.md）")
     stamp.add_argument("--base", default=None, help="起点のベースブランチ（既定は設定のスプリントの PR のマージ先）")
     stamp.set_defaults(handler=_stamp)
     body = r.add_parser("pr-body")
@@ -140,18 +139,22 @@ def _show(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     """読み先を選んで要求仕様書を読み、要求仕様書 1 本につき 1 要素の結果 JSON を返す。"""
     try:
         place, main = _place(args, root)
+        # 新旧の形が並んで残っていて新しい形を採った、などの注意。結果の `warnings` に載せ、どの照会が旧い形を無視したかを示す
+        warnings: list[str] = []
         if args.release is not None:
-            docs = release_requirements(args, place)
+            docs = release_requirements(args, place, warnings)
         else:
-            docs = requirements_docs.find(args.issue, ref=args.ref, **place)
+            got = requirements_docs.lookup(args.issue, ref=args.ref, **place)
+            docs = requirements_docs.found_docs(args.issue, got)
+            warnings.extend(got.warnings)
         written: dict[str, str] = {}
         if args.out is not None:
             with _stops():
-                written = write_out(args.out, docs, requirement_folders(root, main))
+                written = write_out(args.out, docs, requirement_folders(root, main, [doc.issue for doc in docs]))
     except (RequirementsError, Stop) as exc:
         return _stopped(exc)
     items = [_item(doc, written.get(doc.path)) for doc in docs]
-    return result.result(TOOL, result.OK, f"要求仕様書を {len(items)} 本読んだ", items)
+    return result.result(TOOL, result.OK, f"要求仕様書を {len(items)} 本読んだ", items, warnings=list(dict.fromkeys(warnings)))
 
 
 def hub_of(repo: str) -> github.GitHub:
@@ -159,10 +162,10 @@ def hub_of(repo: str) -> github.GitHub:
     return github.GitHub(repo, github.client())
 
 
-def release_requirements(args: argparse.Namespace, place: dict[str, Any]) -> list[Doc]:
+def release_requirements(args: argparse.Namespace, place: dict[str, Any], warnings: Optional[list[str]] = None) -> list[Doc]:
     """リリース記録の PR `--release` の値 `--version`（・単位 `--unit`）の対応の記録が指す、本番へ入れた要求仕様書。
 
-    `--version` が無い・記録が無いか編集されている・GitHub を読めないときは止まる。"""
+    `--version` が無い・記録が無いか編集されている・GitHub を読めないときは止まる。新旧の形を選んだ注意は `warnings` へ足す。"""
     if args.version is None:
         raise Stop("invalid", "--release には --version が要る")
     try:
@@ -171,16 +174,28 @@ def release_requirements(args: argparse.Namespace, place: dict[str, Any]) -> lis
         raise Stop("precondition", str(exc)) from None
     except GitHubError as exc:
         raise Stop("precondition", f"#{args.release} のリリース記録を読めない: {exc}") from None
-    return acceptance_record.released_docs(place["git"], place["remote"], mapped, args.issue, place["repo"])
+    return acceptance_record.released_docs(place["git"], place["remote"], mapped, args.issue, place["repo"], warnings)
 
 
-def requirement_folders(root: Path, main: Path) -> list[Path]:
-    """要求の正を置くディレクトリ（作業場所とメインディレクトリの `issues/`）のうち、あるもの。"""
-    return [folder for folder in dict.fromkeys(top / _FOLDER for top in (root, main)) if folder.is_dir()]
+def requirement_folders(root: Path, main: Path, numbers: Sequence[int] = ()) -> list[Path]:
+    """要求の正を置くディレクトリのうち、あるもの。
+
+    作業場所とメインディレクトリの `issues/` と、`numbers` の Issue のディレクトリ（新しい形の要求仕様書の保存先
+    `issues/<番号>/`）である。過去のバージョンを書き出して、利用者が保存した未コミットの要求仕様書を置き換えないため。
+    """
+    places = [issue_docs.folder(), *(posixpath.dirname(issue_docs.requirements_pair(n)[0]) for n in dict.fromkeys(numbers))]
+    return [folder for folder in dict.fromkeys(top / place for top in (root, main) for place in places) if folder.is_dir()]
+
+
+def out_name(doc: Doc) -> str:
+    """`--out` へ書く名前。新しい形の要求仕様書はどれも `requirements.md` なので、番号を含む旧い形の名前にそろえる。"""
+    return posixpath.basename(issue_docs.requirements_pair(doc.issue)[1])
 
 
 def write_out(out: Path, docs: Sequence[Doc], sources: Sequence[Path]) -> dict[str, str]:
-    """本文を `out` へ要求仕様書と同じファイル名で、所有者だけが読める権限（0600）で書き、パスごとの書いた先を返す。
+    """本文を `out` へ番号を含む名前（`out_name`）で、所有者だけが読める権限（0600）で書き、パスごとの書いた先を返す。
+
+    2 本以上が同じ名前になるなら、1 本も書かずに止まる（後の本文が先の本文を上書きしないため）。
 
     `out` は信頼できる祖先のリンク（macOS の `/var`→`/private/var` など）を解いて 1 回だけ開き（`open_or_create`）、開いた記述子が `sources`（要求の正を置くディレクトリ）のどれかと同じディレクトリなら、1 本も
     書かずに止まる（過去の内容で未コミットの要求仕様書を置き換えないため）。ほかの利用者が中の名前を作れず差し替えられない
@@ -194,7 +209,9 @@ def write_out(out: Path, docs: Sequence[Doc], sources: Sequence[Path]) -> dict[s
             if (st.st_dev, st.st_ino) == here:
                 raise Stop("precondition", f"--out の {out} は要求仕様書を置くディレクトリ {folder} なので書かない。別の出力先を渡す")
         worker_paths.check_unshared(wd)
-        names = {doc.path: posixpath.basename(doc.path) for doc in docs}
+        names = {doc.path: out_name(doc) for doc in docs}
+        if len(set(names.values())) != len(names) or len(names) != len(docs):
+            raise Stop("invalid", f"--out へ書く名前が重なる（{'・'.join(sorted(names.values()))}）。番号を 1 回ずつ渡して実行する")
         for name in names.values():
             worker_paths.check_writable(wd, name)
         for doc in docs:
@@ -216,47 +233,53 @@ def _stamp(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
 
 def _not_a_plan(detail: str) -> NoReturn:
-    raise Stop("invalid", f"{detail}。作業場所の issues/ の実装計画（issue-<番号>-plan.md）を渡す")
+    raise Stop("invalid", f"{detail}。作業場所の issues/<番号>/ の実装計画（plan.md）を渡す")
 
 
-def _plan_name(root: Path, plan: str) -> tuple[Path, str]:
-    """`plan`（作業場所の根からの相対か絶対のパス）の親のディレクトリと、実装計画の形のファイル名。名前が違えば止まる。
+def _plan_name(root: Path, plan: str) -> tuple[Path, str, str]:
+    """`plan`（作業場所の根からの相対か絶対のパス）の親のディレクトリ・親の名前（Issue のディレクトリ）・実装計画の形のファイル名。形が違えば止まる。
 
-    親が作業場所の `issues/` かは、`_check_parent` が開いた `issues/` の記述子と突き合わせて確かめる。
+    親が作業場所の `issues/<親の名前>/` かは、`_check_parent` が開いた Issue のディレクトリの記述子と突き合わせて確かめる。
     """
     given = Path(plan) if Path(plan).is_absolute() else root / plan
-    if not issue_docs.plan_issues(f"{_FOLDER}/{given.name}"):
+    if not issue_docs.plan_issues(f"{issue_docs.folder()}/{given.parent.name}/{given.name}"):
         _not_a_plan(f"{plan} は実装計画の名前でない")
-    return given.parent, given.name
+    return given.parent, given.parent.name, given.name
 
 
 def _check_parent(root: Path, plan: str, parent: Path, wd: worker_paths.WorkDir) -> None:
-    """渡したパスの親を OS に引かせ、開いた作業場所の `issues/`（`wd`）と同じディレクトリでなければ止まる。
+    """渡したパスの親を OS に引かせ、開いた作業場所の Issue のディレクトリ（`wd`）と同じディレクトリでなければ止まる。
 
-    文字列の上で `..` を打ち消さないので、無いディレクトリを経たパス（`no-such-parent/../issues/...`）は受けない。
+    文字列の上で `..` を打ち消さないので、無いディレクトリを経たパス（`no-such-parent/../issues/7/...`）は受けない。
     """
     try:
         st = os.stat(parent)
     except OSError:
         _not_a_plan(f"{plan} の親のディレクトリを開けない")
     if (st.st_dev, st.st_ino) != worker_paths.dir_id(wd):
-        _not_a_plan(f"{plan} は作業場所 {root} の {_FOLDER}/ の直下に無い")
+        _not_a_plan(f"{plan} は作業場所 {root} の {issue_docs.folder()}/{parent.name}/ の直下に無い")
 
 
 def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote: str) -> list[dict[str, Any]]:
     """実装計画 `plan` のハッシュ値の行を、1 回の読み出しから作った条件一覧のハッシュ値で書き直し、指す条件ごとの文を返す。
 
-    実装計画は作業場所の `issues/` の通常ファイルで、名前が実装計画の形で「レビューの単位」のセクションを持つものだけを受ける。
-    条件を指す Issue の番号がファイル名の番号と 1 つも重ならない計画も受けない（どれも `invalid`。何も書かない）。
-    単位の表がどの条件も指さなければ、ファイル名の番号のハッシュ値を書く。条件の範囲は、要求仕様書を読んで端を条件の数に
+    実装計画は作業場所の `issues/<番号の並び>/` の通常ファイルで、パスが実装計画の形で「レビューの単位」のセクションを持つものだけを受ける。
+    条件を指す Issue の番号がディレクトリの番号と 1 つも重ならない計画も受けない（どれも `invalid`。何も書かない）。
+    単位の表がどの条件も指さなければ、ディレクトリの番号のハッシュ値を書く。条件の範囲は、要求仕様書を読んで端を条件の数に
     照らしてから展開する。置き換える直前に読み直し、最初に読んだ内容と違えば何も書かずに `precondition` で止まる。
     置き換えは `write_file`（同じディレクトリの一時ファイルから `os.replace`）で行う。変えるのはハッシュ値の行だけである。
     """
-    parent, name = _plan_name(root, plan)
-    path = f"{_FOLDER}/{name}"
+    parent, issue_dir, name = _plan_name(root, plan)
+    path = f"{issue_docs.folder()}/{issue_dir}/{name}"
     numbers = issue_docs.plan_issues(path)
-    with _stops(), worker_paths.open_resolved(root) as top, worker_paths.open_existing_subdir(top, _FOLDER) as wd:
+    with (
+        _stops(),
+        worker_paths.open_resolved(root) as top,
+        worker_paths.open_existing_subdir(top, issue_docs.folder()) as issues,
+        worker_paths.open_existing_subdir(issues, issue_dir) as wd,
+    ):
         _check_parent(root, plan, parent, wd)
+        worker_paths.check_unshared(issues)
         worker_paths.check_unshared(wd)
         raw = worker_paths.read_bytes(wd, name, trusted=True)
         if raw is None:
@@ -273,7 +296,7 @@ def stamp_plan(root: Path, plan: str, *, git: Git, repo: str, base: str, remote:
             _not_a_plan("・".join(exc.reasons))
         issues = sorted({issue for issue, _ in cited}) or sorted(numbers)  # 範囲は展開しない
         if not numbers & set(issues):
-            _not_a_plan(f"{plan} の単位の表は、ファイル名の Issue（#{'・#'.join(map(str, sorted(numbers)))}）の条件を指さない")
+            _not_a_plan(f"{plan} の単位の表は、ディレクトリの Issue（#{'・#'.join(map(str, sorted(numbers)))}）の条件を指さない")
         docs = {doc.issue: doc for doc in requirements_docs.find(issues, root=root, git=git, repo=repo, base=base, remote=remote)}
         lacking = [_span_text(issue, span) for issue, span in cited if span.start < 1 or span.stop - 1 > len(docs[issue].criteria)]
         if lacking:

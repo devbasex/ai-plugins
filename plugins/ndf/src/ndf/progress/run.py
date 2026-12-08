@@ -23,7 +23,6 @@ from __future__ import annotations
 import argparse
 import functools
 import json
-import subprocess
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack
@@ -33,7 +32,7 @@ from typing import Any, Optional
 
 from ndf.contracts import causes, facts, limits, result
 from ndf.contracts.worker_kinds import Recorded
-from ndf.core import durable, merge_approval
+from ndf.core import durable, merge_approval, places
 from ndf.core.plan import cli as plan_cli
 from ndf.progress import (
     approval_decide,
@@ -107,6 +106,7 @@ LOCK_POLL = durable.POLL
 # 作業の保存先と起動のマーカー（どちらも `store` が持つ。計画の耐久ワークフローも工程の処理の確かめに使う。#4575）
 WORK_DIR, LAUNCH_FILE = store.WORK_DIR, store.LAUNCH_FILE
 work_root, launch_path, launching, is_live = store.work_root, store.launch_path, store.launching, store.is_live
+launch_worker = store.launch_worker  # `Env.launch` の既定
 
 
 # --- ステートマシンの読み書き ---------------------------------------------------------------------
@@ -317,18 +317,6 @@ Invoker = Callable[[invoke.StageRun, Path, Path, Optional[str]], invoke.StageRes
 Prepare = Callable[[invoke.StageRun, Path, Path], object]
 
 
-def launch_worker(st: store.Store, machine_id: str, cwd: Path) -> Optional[int]:
-    """工程を流す作業（`ndf progress work`）を、自分の終わりに巻き込まれない別のプロセスの組で起動し、組の番号（pid）を返す。
-
-    作業の標準出力と標準エラーは作業の保存先の `work.log` へ追記する。"""
-    log = work_root(st.root, machine_id) / "work.log"
-    log.parent.mkdir(parents=True, exist_ok=True)
-    with log.open("a", encoding="utf-8") as out:
-        argv = invoke.ndf_command(TOOL, "work", machine_id)
-        proc = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
-    return proc.pid
-
-
 def _invoke(run: invoke.StageRun, cwd: Path, work_dir: Path, answer: Optional[str]) -> invoke.StageResult:
     return invoke.invoke(run, cwd, work_dir, answer)
 
@@ -399,6 +387,8 @@ class Drive:
     warnings: list[str] = field(default_factory=list)
     spec_paths: Optional[list[str]] = None  # 確定仕様化に入る登録（`next --spec-paths`。空は重なりを見ない none）
     drift: Optional[list[str]] = None  # 実装の待ちが解けて始めた行の変わったファイル（待たなかった行は None。結果の metrics.drift）
+    scans: dict[Path, Any] = field(default_factory=dict)  # 作業場所 → 移行の計画（1 回の駆動で 1 回だけ読む。#5300）
+    launched: bool = False  # この駆動のエントリポイントが背景の完全な削除を起動した（完了がそのロックを待たない。#5300）
 
     def write(self, *drafts: model.EventDraft) -> None:
         _write(self.st, self.machine_id, *drafts)
@@ -550,7 +540,11 @@ def _complete(d: Drive, v: View) -> dict[str, Any]:
     append(d.st, d.machine_id, lambda _v: [done], after=lambda conn: d.env.ended(conn, d.machine_id))
     d.synced()
     done = read(d.st, d.machine_id)
-    return result.result(TOOL, result.OK, f"ステートマシン {d.machine_id} を完了にした", metrics=_metrics(done, Move(Action.DONE)))
+    out = result.result(TOOL, result.OK, f"ステートマシン {d.machine_id} を完了にした", metrics=_metrics(done, Move(Action.DONE)))
+    docs = command.issue_docs
+    return (
+        out if docs is None else docs.with_purge(out, d.st, d.cwd, d.machine_id, d.warnings, launched=d.launched)
+    )  # 退避した文書の完全な削除（#5300 の決定 5）。同じ駆動で背景に起動した削除は待たない
 
 
 def _resume(d: Drive, v: View, m: Move) -> Optional[dict[str, Any]]:
@@ -620,19 +614,21 @@ def _compared_move(d: Drive, first: bool) -> tuple[View, Move]:
 
 def _drive(d: Drive) -> dict[str, Any]:
     first = read(d.st, d.machine_id)
+    if not model.is_terminal(first.whole) and places.CONTEXT_CHECKOUT not in first.context():
+        # この変更より前のスプリントへチェックアウトの識別を書き足す（#5300）。識別を持つスプリントでは読み直さない
+        command.note_checkout(d.st, d.machine_id, d.cwd)
+    docs = command.issue_docs
+    if docs is not None:  # 前の背景の削除の報告を載せ、続きの必要な片付けを背景で起動する（#5300 の決定 5）
+        d.launched = docs.drive_entry(d.st, d.cwd, d.warnings)
     # 1 手ごとに行かステップが 1 つ進む（行ごとに始めと終わり、ステップごとに流すと回答の読み取り）に、最後の完了の 1 手を
     # 足す。手の数はこの数を超えない。工程の無いステートマシン（開発ループの行。#3558）も完了の 1 手で終わる
     for n in range(3 * (len(first.snap.stages) + len(first.snap.steps())) + 1):
         v, m = _compared_move(d, n == 0)
-        out = play_move(d, v, m)
+        moved = None if docs is None else docs.migration_move(TOOL, v.context(), m.action, d)
+        out = moved or play_move(d, v, m)
         if out is not None:
             return command.with_warnings(run_view.with_drift(out, d.drift), before=d.warnings)
     raise AssertionError("手の数が行とステップの数を超えた")
-
-
-def working_report(machine_id: str) -> dict[str, Any]:  # 流す作業が動いていて、何も流さないときの結果
-    summary = f"ステートマシン {machine_id} を流す作業が動いている。終わりは wait で待つ"
-    return result.result(TOOL, result.OK, summary, metrics={"machine_id": machine_id}, next=_cmd("wait", machine_id))
 
 
 def advance(
@@ -640,7 +636,7 @@ def advance(
 ) -> dict[str, Any]:
     """`next`: 排他を取り、終わるか待つか作業を起動するまで手を進める（作業が動いていれば `wait`）。引数は `--spec-paths`・`--drift-reviewed`。"""
     if is_live(st, machine_id):
-        return working_report(machine_id)
+        return units_wait.working_report(machine_id)
     with store.run_lock(st, machine_id):
         migrate_definition(st, machine_id)
         run_view.note_drift_review(st, machine_id, env.review_drift, reviewed)

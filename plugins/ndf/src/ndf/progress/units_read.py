@@ -31,13 +31,13 @@ class Seen(NamedTuple):
 
 
 def is_sprint_plan(path: str, issues: Sequence[int]) -> bool:
-    """スプリントの課題の実装計画のパスか（名前の番号のどれかがスプリントの課題）。"""
+    """スプリントの課題の実装計画のパスか（ディレクトリの番号のどれかがスプリントの課題）。"""
     return bool(plan_issues(path) & set(issues))
 
 
 def plans_at(g: Git, commit: str, issues: Sequence[int]) -> Seen:
     """コミットにあるスプリントの課題の実装計画と、単位のファイルがあるか。"""
-    names = [p for p in g.run("ls-tree", "-z", "--name-only", commit, "--", f"{places.relpath('issues')}/").split("\0") if p]
+    names = [p for p in g.run("ls-tree", "-r", "-z", "--name-only", commit, "--", f"{places.relpath('issues')}/").split("\0") if p]
     paths = [p for p in names if is_sprint_plan(p, issues)]
     blobs = g.blobs(*(f"{commit}:{p}" for p in paths)) if paths else []
     plans = [PlanDoc(p, plan_issues(p), b.decode("utf-8")) for p, b in zip(paths, blobs) if b is not None]

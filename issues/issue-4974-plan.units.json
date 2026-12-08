@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "issues": [4974],
+  "tasks": [
+    {"id": "T1", "title": "要求の工程が ok と gate の結果で完了しないことを再現する", "files": ["plugins/ndf/tests/progress/test_sprint_templates.py"], "lines": 120, "criteria": ["4974:1", "4974:2"], "after": []},
+    {"id": "T2", "title": "作業種別 requirements の必須の出力に要求仕様書のパスの一覧を載せ、見本を並びの形にする", "files": ["plugins/ndf/contracts/worker/kinds.json", "plugins/ndf/src/ndf/progress/gate/entry.py::_outputs_of", "plugins/ndf/tests/progress/gate/test_gate_work.py"], "lines": 60, "criteria": ["4974:3"], "after": ["T1"]},
+    {"id": "T3", "title": "必須の出力の確かめで、工程の終わりで変換するキーには結果の形だけを当てる", "files": ["plugins/ndf/src/ndf/contracts/internal.py", "plugins/ndf/src/ndf/core/worker_outcome.py::_output_gap", "plugins/ndf/src/ndf/progress/plan_runs.py::finished", "plugins/ndf/tests/core/test_worker_outcome.py"], "lines": 120, "criteria": ["4974:4", "4974:5", "4974:6"], "after": ["T1"]}
+  ],
+  "units": [
+    {"name": "要求仕様書のパスの一覧を必須の出力にする", "tasks": ["T1", "T2", "T3"], "after": []}
+  ]
+}

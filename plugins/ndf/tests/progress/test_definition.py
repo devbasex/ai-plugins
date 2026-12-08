@@ -616,6 +616,7 @@ def test_context_schema_holds_the_closed_vocabulary():
         "plan_omitted",
         "reviewed",
         "design_units",
+        "checkout_id",
     }
     modes = [m for name in ("mvv_mode", "gated_mode") for m in contracts.schema_enum(definition.CONTEXT, f"/$defs/{name}")]
     assert sorted(modes) == sorted(definition.modes())

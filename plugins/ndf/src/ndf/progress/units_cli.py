@@ -30,7 +30,7 @@ from ndf.adapters import github
 from ndf.contracts import result
 from ndf.core import route
 from ndf.core.route import acceptance_args
-from ndf.progress import command, design_record, model, run, store, units_guard, units_invoke, units_sync
+from ndf.progress import command, design_record, model, run, store, units_guard, units_invoke, units_sync, units_wait
 from ndf.progress.run_view import completion_warnings
 
 # `sync` の ID を省いたときに読む環境変数（工程の script のステップへ `run` が渡す）
@@ -106,9 +106,9 @@ def run_implement(st: store.Store, machine_id: str, cwd: Path, env: run.Env) -> 
         try:
             stack.enter_context(store.run_lock(st, machine_id))
         except model.Refused:
-            return run.working_report(machine_id)
+            return units_wait.working_report(machine_id)
         if run.launching(st, machine_id):
-            return run.working_report(machine_id)
+            return units_wait.working_report(machine_id)
         run.migrate_definition(st, machine_id)
         drive = run.Drive(st, machine_id, cwd, env, inline=True)
         return command.with_warnings(_flow(drive), before=drive.warnings)

@@ -4,7 +4,7 @@
 
 いちばん大事なのは「なぜやるのか」である。何が起きて誰が困り、放置すると何が続き、何のために変えるのかを、読み手が納得できるまで書く。欄の中身が重なるときも、理由は削らない。
 
-下の本体を要求仕様書のファイル `issues/issue-<番号>-requirements.md` に書く。要求の正はこのファイルで、Issue の本文は報告のまま書き換えない（`SKILL.md` の手順 7）。題の次の `元の Issue:` の行は省かない。実装計画は `issues/issue-<番号>-plan.md` に分ける。
+下の本体を要求仕様書のファイル `issues/<番号>/requirements.md` に書く。要求の正はこのファイルで、Issue の本文は報告のまま書き換えない（`SKILL.md` の手順 7）。題の次の `元の Issue:` の行は省かない。実装計画は `issues/<番号>/plan.md` に分ける。
 
 - 書き方: [SKILL.md](../SKILL.md) の「手順」。受け入れ条件は [acceptance-criteria.md](acceptance-criteria.md)
 - どの文書にも当たる決まり（記入欄の読み方・当たらない欄の扱いなど）と、見出しの順: [document-roles.md](document-roles.md)

@@ -33,7 +33,7 @@ from ndf.progress.plan_runs import StageResult, StageRun
 BRANCH = "sprint/s1"
 RUN = "5d1c9e0a44b7"
 PROJECT = {"ci": {"required_checks": ["pytest"]}}
-PLAN = "issues/issue-3-plan.md"
+PLAN = "issues/3/plan.md"
 PLAN_WITH_UNITS = """# 3: 実装計画
 
 ## タスク分解
@@ -84,7 +84,7 @@ class World:
         self.remote = tmp_path / "remote.git"
         subprocess.run(["git", "init", "-q", "--bare", str(self.remote)], check=True)
         _git(self.sprint, "remote", "add", "origin", str(self.remote))
-        (self.sprint / "issues").mkdir()
+        (self.sprint / PLAN).parent.mkdir(parents=True, exist_ok=True)
         (self.sprint / PLAN).write_text(PLAN_WITH_UNITS, encoding="utf-8")
         _git(self.sprint, "add", "issues")
         _git(self.sprint, "commit", "-q", "-m", "plan")
@@ -846,7 +846,8 @@ def _requirements(world: World) -> dict[int, Doc]:
     docs = {}
     for issue, criteria in REQUIREMENTS.items():
         text = f"元の Issue: https://github.com/o/r/issues/{issue}\n\n## 受け入れ条件\n\n" + "".join(f"- [ ] {c}\n" for c in criteria)
-        path = f"issues/issue-{issue}-requirements.md"
+        path = f"issues/{issue}/requirements.md"
+        (world.sprint / path).parent.mkdir(parents=True, exist_ok=True)
         (world.sprint / path).write_text(text, encoding="utf-8")
         docs[issue] = parse_doc(path, text.encode(), source="worktree", commit=None, repo="o/r")
     (world.sprint / PLAN).write_text(review_units_decide.stamped(PLAN_WITH_UNITS, {3: docs[3].criteria_digest}), encoding="utf-8")
@@ -894,7 +895,7 @@ def test_a_changed_criterion_rebuilds_the_held_lineup_and_stops_on_the_stale_pla
     docs = _requirements(world)
     monkeypatch.setattr(sys.modules[__name__], "BODIES", _recorded_bodies(docs, run="0123456789ab"))
     assert world.run().status == "stopped"
-    path = world.sprint / "issues" / "issue-3-requirements.md"
+    path = world.sprint / "issues" / "3/requirements.md"
     path.write_text(path.read_text(encoding="utf-8").replace("書ける", "書ける（直した）"), encoding="utf-8")
     _git(world.sprint, "commit", "-q", "-am", "条件を直す")
     with pytest.raises(plan_runs.UnitsStopped) as stopped:

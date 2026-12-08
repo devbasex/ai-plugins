@@ -5,8 +5,8 @@
 
 ```text
 対象の Issue: #7 #9
-確認の表: #7 issues/issue-7-requirements.md
-確認の表: #9 issues/issue-9-requirements.md
+確認の表: #7 issues/7/requirements.md
+確認の表: #9 issues/9/requirements.md
 実行: 5d1c9e0a44b7
 モード: standard
 ```

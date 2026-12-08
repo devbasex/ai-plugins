@@ -60,7 +60,7 @@ def kind_of(path: str, issues: Collection[int], kinds: Collection[str]) -> Optio
 
 def plan_paths(issues: Sequence[int]) -> tuple[str, ...]:
     """課題ごとの実装計画のパス（課題の順・重なりなし）。"""
-    return tuple(dict.fromkeys(issue_docs.PLAN_FILE.format(number=n) for n in issues))
+    return tuple(dict.fromkeys(issue_docs.plan_doc_path(n) for n in issues))
 
 
 def omits_design(text: str) -> bool:

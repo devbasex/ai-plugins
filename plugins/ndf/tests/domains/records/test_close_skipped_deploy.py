@@ -11,7 +11,7 @@ import pytest
 from ndf import cli
 from ndf.adapters import git
 from ndf.contracts import result
-from ndf.core import durable
+from ndf.core import durable, places
 from ndf.progress import command, model, store
 
 
@@ -24,6 +24,7 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     monkeypatch.setattr(git.Git, "toplevel", lambda self: root)
     monkeypatch.setattr(command, "store_root_of", lambda _cwd: saved)
     monkeypatch.setattr(command, "repo_id", lambda _cwd: "https://example.invalid/o/r")
+    monkeypatch.setattr(places, "checkout_id", lambda _cwd: "0" * 32)  # git を起動しないので、チェックアウトの識別も固定する
     monkeypatch.chdir(root)
     yield root
     durable.release_store(saved)

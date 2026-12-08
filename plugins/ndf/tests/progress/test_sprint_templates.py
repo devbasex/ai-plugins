@@ -85,7 +85,7 @@ def _sprint(repo: Path, monkeypatch, gathered: str, defaults: dict = DEFAULTS, p
     values = {"worktree": str(repo), "branch": BRANCH, "design_pr": 7, "pr": 8, "product_version": "11.0.0", "gathered": gathered}
     # 要求と受け入れ条件の工程が書いた要求仕様書（#4735）。工程の出力を照らすところがメインディレクトリから読む
     values["requirements_docs"] = [issue_docs.requirements_path(ISSUE)]
-    (repo / "issues").mkdir(exist_ok=True)
+    (repo / values["requirements_docs"][0]).parent.mkdir(parents=True, exist_ok=True)
     (repo / values["requirements_docs"][0]).write_text("# 要求仕様書\n", encoding="utf-8")
     values["delivery"] = {"target": "t", "kind": "auto", "trigger": "cd", "channel": "production", "versioned": True}
     # 工程「計画」と、設計の PR のレビュー・単位の確かめの出力（#3702）
