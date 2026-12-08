@@ -82,14 +82,18 @@ def probe_file_rename(wd: worker_paths.WorkDir, prefix: str) -> bool:
         try:
             return _probe_inside(worker_paths.WorkDir(wd.path / box, fd))
         finally:
-            try:
-                worker_paths._remove_opened_dir(wd, fd, box, owned)
-            except OSError as exc:
-                if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
-                    raise
-                # 作っていない名前が中にある。消さずに残す（元の例外を覆わない）
+            _remove_empty_box(wd, fd, box, owned)
     finally:
         os.close(fd)
+
+
+def _remove_empty_box(wd: worker_paths.WorkDir, fd: int, box: str, owned: os.stat_result) -> None:
+    """開いた試験専用のディレクトリが空なら消す。作っていない名前が中にあれば、消さずに残す（元の例外を覆わない）。"""
+    try:
+        worker_paths._remove_opened_dir(wd, fd, box, owned)
+    except OSError as exc:
+        if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST):
+            raise
 
 
 def _probe_inside(box: worker_paths.WorkDir) -> bool:
