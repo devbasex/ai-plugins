@@ -394,7 +394,7 @@ sequenceDiagram
   | --- | --- | --- |
   | ルールセットのすべての規則 | 1 | 種類（`type`）。下の「規則の種類による扱い」で使う |
   | ルールセットの必須チェック（`required_status_checks`） | 1 | `parameters.required_status_checks` の `context`（名前）と `integration_id`（送り手の GitHub App の ID。無ければ送り手を問わない）、`parameters.strict_required_status_checks_policy`（最新化） |
-  | ルールセットの必須レビュー（`pull_request`） | 1 | `parameters` の `required_approving_review_count`・`require_code_owner_review`・`require_last_push_approval`・`required_review_thread_resolution`・`required_reviewers`・`allowed_merge_methods`。同じ種類の規則が複数あれば、承認の数は最大、細かいレビューの条件はどれかが真なら真、方式はどの規則も許すものだけ（既存の `github_merge.ruleset_merge_methods` と同じ重ね方）にする。表に無い項目が真か空でない値なら、細かいレビューの条件として扱う |
+  | ルールセットの必須レビュー（`pull_request`） | 1 | `parameters` の `required_approving_review_count`・`require_code_owner_review`・`require_last_push_approval`・`required_review_thread_resolution`・`required_reviewers`・`allowed_merge_methods`。同じ種類の規則が複数あれば、承認の数は最大、細かいレビューの条件はどれかが真なら真、方式はどの規則も許すものだけ（既存の `github_merge.ruleset_merge_methods` と同じ重ね方）にする。表に無い項目が真か空でない値なら、細かいレビューの条件として扱う。ただし `dismiss_stale_reviews_on_push` は細かい条件にしない。GitHub が取り消した承認は最新のレビューで `DISMISSED` になり、承認の数で照合できるためである（再承認がそろえば送る） |
   | 従来の保護の有無と、読めた細目 | 2 | `protected`・`protection.enabled`・`protection.required_status_checks`。返れば `protection.required_pull_request_reviews` と、ほかの項目。3 と突き合わせ、項目ごとに厳しい方で判定する |
   | 従来の保護の必須チェック | 3 | `requiresStatusChecks`・`requiresStrictStatusChecks`（最新化）と、`requiredStatusChecks` の `context` と `app { databaseId }`（無ければ送り手を問わない）。2 の必須チェックと突き合わせる |
   | 従来の保護の必須レビュー | 3 | `requiresApprovingReviews`・`requiredApprovingReviewCount`・`requiresCodeOwnerReviews`・`requireLastPushApproval` |

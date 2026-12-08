@@ -61,7 +61,7 @@ def _commit(*suites: dict, statuses: tuple[dict, ...] = ()) -> dict:
 
 
 def _verdict(req: "gm.RequiredCheck", commit: dict) -> Optional[tuple[str, str]]:
-    return gm.check_verdict(req, gm.chosen_results(commit), NOW)
+    return gm.check_verdict(req, gm.results_by_name(gm.chosen_results(commit)), NOW)
 
 
 def _bpr(**fields: Any) -> dict:
@@ -148,6 +148,16 @@ def test_4990_classic_checks_of_query_and_get_are_joined() -> None:
     assert set(req.checks) == {gm.RequiredCheck("ci", ACTIONS), gm.RequiredCheck("e2e", None)}
 
 
+def test_4990_classic_contexts_only_on_the_get_take_the_app_of_the_query() -> None:
+    """GET が `contexts` だけを返し、照会が同じ名前に送り手を指定 → 送り手つきの 1 件。別の App の同名の失敗では止めない。"""
+    repo = _repo(_bpr(requiresStatusChecks=True, requiredStatusChecks=[{"context": "ci", "app": {"databaseId": ACTIONS}}]))
+    branch = _branch(True, True, required_status_checks={"contexts": ["ci"]})
+    req = gm.required_rules(_view(branch=branch), repo)
+    assert req is not None and req.checks == (gm.RequiredCheck("ci", ACTIONS),)
+    commit = _commit(_suite([_run("ci")], app=ACTIONS), _suite([_run("ci", "FAILURE", rid=2)], sid=2, app=OTHER_APP, workflow=None))
+    assert [_verdict(c, commit) for c in req.checks] == [None]
+
+
 def test_4990_no_protection_rule_without_error_has_no_classic_conditions() -> None:
     req = gm.required_rules(_view(), _repo(None))
     assert req == gm.NOTHING_REQUIRED
@@ -197,6 +207,13 @@ def test_4990_fine_review_conditions_of_rulesets(extra: dict) -> None:
     assert req is not None and req.fine
 
 
+def test_4990_dismissing_stale_reviews_is_not_a_fine_condition() -> None:
+    """古い承認の取り消しは、GitHub が最新のレビューを `DISMISSED` にするので承認の数で照合できる。再承認がそろえば
+    承認の数だけで判定する（細かい条件で `refused` にしない）。"""
+    req = gm.required_rules(_view((_review_rule(1, dismiss_stale_reviews_on_push=True),)), _repo())
+    assert req is not None and req.fine == () and req.approvals == 1
+
+
 def test_4990_unreadable_rules_give_none() -> None:
     assert gm.required_rules(_view(({"type": "required_status_checks", "parameters": {"required_status_checks": "x"}},)), _repo()) is None
     assert gm.required_rules(_view(), {}) is None
@@ -233,6 +250,15 @@ def test_4990_a_check_of_the_get_missing_in_the_query_is_hidden() -> None:
 def test_4990_an_app_of_the_get_not_matched_by_the_query_is_hidden(app: Optional[dict]) -> None:
     repo = _repo(_bpr(requiresStatusChecks=True, requiredStatusChecks=[{"context": "ci", "app": app}]))
     branch = _branch(True, True, required_status_checks={"contexts": ["ci"], "checks": [{"context": "ci", "app_id": ACTIONS}]})
+    assert gm.classic_hidden(_view(branch=branch), repo)
+
+
+@pytest.mark.parametrize("rows", [None, "x", [{"app": None}]])
+def test_4990_classic_status_checks_required_but_unreadable_is_unknown(rows: Any) -> None:
+    """従来の保護が必須チェックを求めるのに一覧を読めない → 空の一覧として送らず、読めないとして止める。"""
+    repo = _repo(_bpr(requiresStatusChecks=True, requiredStatusChecks=rows))
+    branch = _branch(True, True)
+    assert gm.required_rules(_view(branch=branch), repo) is None
     assert gm.classic_hidden(_view(branch=branch), repo)
 
 
@@ -286,6 +312,39 @@ def test_4990_an_app_keeps_its_latest_run_of_a_name_across_suites() -> None:
     a = _suite([_run("e2e", "SUCCESS", rid=1)], sid=1, app=OTHER_APP, workflow=None)
     b = _suite([_run("e2e", "FAILURE", rid=2)], sid=2, app=OTHER_APP, workflow=None)
     assert _verdict(gm.RequiredCheck("e2e", OTHER_APP), _commit(a, b))[0] == "not_ci"
+
+
+@pytest.mark.parametrize("workflow", [1, None])
+def test_4990_a_run_without_database_id_among_same_names_is_unread(workflow: Optional[int]) -> None:
+    """同じ名前（外部の App は App と名前）の結果の新旧を ID で決められない → 古い成功を採らず、判定できないとして止める。"""
+    app = ACTIONS if workflow is not None else OTHER_APP
+    redo = _run("ci", "FAILURE")
+    redo["databaseId"] = None
+    commit = _commit(_suite([_run("ci", rid=5), redo], app=app, workflow=workflow))
+    assert _verdict(gm.RequiredCheck("ci", None), commit) is not None
+    ok = _run("ci")
+    ok["databaseId"] = None
+    assert _verdict(gm.RequiredCheck("ci", None), _commit(_suite([_run("ci", rid=5), ok], app=app, workflow=workflow)))[0] == "unknown"
+
+
+def test_4990_a_single_run_without_database_id_still_counts() -> None:
+    run = _run("ci")
+    run["databaseId"] = None
+    assert _verdict(gm.RequiredCheck("ci", None), _commit(_suite([run]))) is None
+
+
+def test_4990_pages_left_on_a_suite_or_the_suite_list_are_reported() -> None:
+    """suite の CheckRun か suite の一覧に次のページがあれば、読み終えるまで判定しない。続きは suite ごとの照会で読める。"""
+    suite = _suite([_run("ci")])
+    assert gm.pages_left(_commit(suite)) is None
+    suite["id"] = "CS_1"
+    suite["checkRuns"]["pageInfo"] = {"hasNextPage": True, "endCursor": "r1"}
+    assert "CS_1" in gm.pages_left(_commit(suite))
+    commit = _commit(_suite([_run("ci")]))
+    commit["checkSuites"]["pageInfo"] = {"hasNextPage": True, "endCursor": "s1"}
+    assert gm.pages_left(commit)
+    text = gm.suite_runs_query("r1")
+    assert "node(id: $suite)" in text and 'after: "r1"' in text and "isRequired(pullRequestNumber: $number)" in text
 
 
 # 合格とする結果・7 日の有効期間・送り手と同じ名前の結果（`check_verdict`）
@@ -361,15 +420,16 @@ def test_4990_the_test_merge_is_used_alone_when_it_has_any_result() -> None:
     merge_commit = _commit(_suite([_run("a")]))
     head_commit = _commit(_suite([_run("b")]))
     results = gm.evaluated_results(gm.chosen_results(merge_commit), gm.any_results(merge_commit), gm.chosen_results(head_commit))
-    assert gm.check_verdict(gm.RequiredCheck("a", None), results, NOW) is None
-    assert gm.check_verdict(gm.RequiredCheck("b", None), results, NOW)[0] == "not_ci"
+    index = gm.results_by_name(results)
+    assert gm.check_verdict(gm.RequiredCheck("a", None), index, NOW) is None
+    assert gm.check_verdict(gm.RequiredCheck("b", None), index, NOW)[0] == "not_ci"
 
 
 def test_4990_head_passing_and_test_merge_failing_stops() -> None:
     merge_commit = _commit(_suite([_run("ci", "FAILURE")]))
     head_commit = _commit(_suite([_run("ci")]))
     results = gm.evaluated_results(gm.chosen_results(merge_commit), gm.any_results(merge_commit), gm.chosen_results(head_commit))
-    assert gm.check_verdict(gm.RequiredCheck("ci", None), results, NOW)[0] == "not_ci"
+    assert gm.check_verdict(gm.RequiredCheck("ci", None), gm.results_by_name(results), NOW)[0] == "not_ci"
 
 
 def test_4990_a_test_merge_with_only_ineligible_results_still_has_results() -> None:
@@ -399,7 +459,8 @@ def test_4990_a_failing_check_known_required_only_by_is_required_stops() -> None
     commit = _commit(_suite([_run("ci"), _run("hidden", "FAILURE", rid=2, required=True)]))
     req = gm.Required((gm.RequiredCheck("ci", None),), None, (), False, None, ())
     targets = gm.required_targets(req, gm.flagged_required(commit))
-    verdicts = [gm.check_verdict(t, gm.chosen_results(commit), NOW) for t in targets]
+    index = gm.results_by_name(gm.chosen_results(commit))
+    verdicts = [gm.check_verdict(t, index, NOW) for t in targets]
     assert gm.RequiredCheck("hidden", None) in targets
     assert [v[0] for v in verdicts if v is not None] == ["not_ci"]
 
@@ -410,7 +471,7 @@ def test_4990_is_required_only_on_an_old_suite_keeps_the_name() -> None:
     commit = _commit(old, new)
     assert "ci" in gm.flagged_required(commit)
     targets = gm.required_targets(gm.NOTHING_REQUIRED, gm.flagged_required(commit))
-    assert gm.check_verdict(targets[0], gm.chosen_results(commit), NOW)[0] == "not_ci"
+    assert gm.check_verdict(targets[0], gm.results_by_name(gm.chosen_results(commit)), NOW)[0] == "not_ci"
 
 
 # 照会の文（`guarded_verify_query`）
