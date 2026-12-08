@@ -29,7 +29,7 @@ plugins/ndf/
   - `declared.py` は、モジュールの説明で「標準ライブラリと `ndf.identity`・`ndf.testing.weight` だけで書く（hook の guard も読む）」と決めてある。そのため、`adapters/ci.py` を import できない。`adapters/ci.py` が `declared.py` を import しているので、循環にもなる
   - 規則を `declared.py` へコピーすると、同じ規則が 2 か所に分かれる（設計書の決定 2 の根拠の Value 11 に反する）
 - そこで、判定の関数 `test_checks` は名前の規則と同じ `adapters/ci.py` に置く。`adapters/ci.py` には `runner_of` があり、`ci_jobs` を読む前例もある。`runner_of` は、ワークフローのファイルから suite の `runner` を決める。`declared.py` には、`ci_jobs_of` だけを置く。設定の本文から suite の `ci_jobs` を、「テストの suite」と「テストでない suite」に分けて読む部分である。設定を読む規則（`kind` の既定は `test`）を、今の `load_suites` と同じ所に保つためである
-- ワークフローの YAML からジョブのチェックの名前を読む処理は、`ci_setup._job_checks` が既にある（ジョブの `name`、無ければジョブ ID の集合）。ジョブ ID ごとの名前が要るので、`adapters/ci.py` に `workflow_checks`（ジョブ ID → 名前）を作る。`_job_checks` は、その値の集合を返す形に寄せる。YAML を読む処理を 2 つにしない
+- ワークフローの YAML からジョブのチェックの名前を読む処理は、`ci_setup._job_checks` が既にある（ジョブの `name`、無ければジョブ ID の集合）。ジョブ ID ごとの名前が必要なので、`adapters/ci.py` に `workflow_checks`（ジョブ ID → 名前）を作る。`_job_checks` は、その値の集合を返す形に寄せる。YAML を読む処理を 2 つにしない
 - 1 つのコミットの複数のファイルを読む処理は、`GitHub.files_in` として adapter に置く。今の `GitHub.files_at`（複数のコミットの 1 つのファイル）と対になる関数である（設計書の決定 2 の「読み方と回数」）
 
 設計書の「設計の結果」は、`adapters/ci.py`・`adapters/github.py`・`ci_setup.py` も触るファイルに挙げている。

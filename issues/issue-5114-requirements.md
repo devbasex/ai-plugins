@@ -39,7 +39,7 @@ cross-review が各ラウンドで走らせるテストは、`test.ci.only` が�
 
 今の設定では、マージ先が 6de2137cc を含むスプリントで、報告された失敗（`plugins/ndf` のテストが根の環境で走って落ちること）は起きない。根の環境のテストで ruff を使うものは `scripts/tests/test_check_lint.py` だけで、これは ruff を `scripts/check-lint.sh` 経由で呼び、そのスクリプトが自分で `lint` のまとまりを入れて起動する。
 
-## 事象
+## 起きている問題
 
 PR #5102 のレビューで、関連テストとして選ばれた `plugins/ndf/tests/checks/test_run.py` の 7 件が落ちた。
 
@@ -136,7 +136,7 @@ uv run --frozen --project . --all-extras pytest plugins/ndf/tests/checks/test_ru
 Issue の本文（書き手: 起票者、日付: 2026-12-02）を、書き換えずに載せる。
 
 ```text
-## 事象
+## 起きている問題
 
 工程「実装」の単位のレビューで流すテストのコマンドは `uv run --frozen --project . --all-extras pytest <ファイル…>` である。このコマンドでは、ruff（`pyproject.toml` の依存グループ `lint`）が `.venv` に入らない。`plugins/ndf/tests/checks/test_run.py` は ruff を `python -m ruff` で起こすため、新しい作業場所では 7 件が `ruff の結果を読めない`（`config_broken`）で落ちる。
 
@@ -167,5 +167,5 @@ ruff を呼ぶテストを選んだ単位は、コードに問題が無くても
 
 PR #5102（#5042 の単位）の工程「実装」のレビュー。#5042・#4857・#5039 のスプリント（PR #5110）で見つけた。
 
-範囲外とした理由: #5042 の受け入れ条件はラウンドの枠の区分で、テストの環境の準備は含まない。根拠: MVV 版 11 の Value 3（同じ手順は毎回同じ結果になる）と Value 5（待ちを作らない）。
+範囲外とした理由: #5042 の受け入れ条件はラウンドの上限の区分で、テストの環境の準備は含まない。根拠: MVV 版 11 の Value 3（同じ手順は毎回同じ結果になる）と Value 5（待ちを作らない）。
 ```

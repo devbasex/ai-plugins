@@ -257,7 +257,7 @@ plugins/ndf/
 | GitHub が再開までの秒を示した（`GitHubError.retry_after` がある。利用上限など） | GitHub が示した秒をそのまま使い、切り詰めない | 示された再開の時刻が期限以降なら、照会を予約せずに `not_ci` で止まる。説明に「GitHub の利用上限の回復が期限より後」と回復の時刻 |
 | GitHub が秒を示さない（通信の切断・5xx） | `check_wait_interval()` を期限までの残りで切り詰めた秒（1 秒より短くしない） | 今の時刻が期限以降なら `not_ci` で止まる |
 
-GitHub が示した秒を切り詰めない理由: 期限の時刻に起動しても、利用枠はまだ戻っておらず、同じ失敗で起動を 1 回余分に使うだけである。
+GitHub が示した秒を切り詰めない理由: 期限の時刻に起動しても、利用のクォータはまだ戻っておらず、同じ失敗で起動を 1 回余分に使うだけである。
 
 `ReadyRecord.save` の失敗を捕まえない理由: 記録を書けないまま mutation を送ると、応答を失ったときに解除後の待ちへ戻れない（決定 3）。書く前に落ちれば Draft は変わらず、打ち直しで同じ流れをやり直せる。
 
@@ -317,7 +317,7 @@ GitHub が示した秒を切り詰めない理由: 期限の時刻に起動し�
 | `CHECKS_PENDING` | 定数（停止理由の値 `checks_pending`） | `plugins/ndf/src/ndf/adapters/github_merge.py`（`MERGE_QUEUE_PENDING` の隣。`units_flow` と `ci_ready` が読む） | — |
 | `READY_FILE` | 定数（解除の記録のファイル名） | `plugins/ndf/src/ndf/ci_ready.py` | `ready.json`（`--ready` が指す回の保存先の中） |
 | `ROLLUP_PAGES` | 定数（必須のチェックを読むページの上限） | `plugins/ndf/src/ndf/adapters/github_merge.py` | 10（1,000 件） |
-| 記録の形の印 | 記録のファイルの項目 `kind` | `ready.json` | `ndf-ready-record`。この値の無いファイルは解除の記録とみなさない |
+| 記録の形のマーカー | 記録のファイルの項目 `kind` | `ready.json` | `ndf-ready-record`。この値の無いファイルは解除の記録とみなさない |
 | `checks_pending` の定義 | 契約 | `plugins/ndf/contracts/causes/checks_pending.json` | `ci_pending.json` と同じ `std_type`・`exit`・`route`・`retry`・`exhausted` で、`meaning` を「Draft を外した後に走り直した必須のチェックの結論を待っている」にする |
 
 `checks_pending.json` の値を `ci_pending.json` に合わせる理由: どちらも「CI のチェックの結論が出ていない待ち」で、打ち直しの扱いを分ける理由が無い。
@@ -372,7 +372,7 @@ GitHub が示した秒を切り詰めない理由: 期限の時刻に起動し�
 | 4 | 作業場所の HEAD が `--reviewed` と同じ | `_worktree_head`（今と同じ） | `refused` |
 | 5 | PR の head のブランチ・マージ先・リポジトリ | `_numbered_target`・`_foreign`（今と同じ） | `refused`。照会の一時的な失敗は下の段落 |
 | 6 | PR の HEAD が `--reviewed`・`--match-head-commit` と同じ | `_before_reading`（今と同じ） | `refused` |
-| 7 | 承認が要るマージなら承認の証跡がある | `_approval_of`（今と同じ） | 今の結果（`approval_stale` など） |
+| 7 | 承認が必要なマージなら承認の証跡がある | `_approval_of`（今と同じ） | 今の結果（`approval_stale` など） |
 | 8 | マージの方式が規則と合う | `ci_plan.method_check`（今と同じ） | 今の結果 |
 | 9 | Draft を外す | `ci_ready.mark` | 異常系の表 |
 

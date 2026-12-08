@@ -16,7 +16,7 @@
 
 プランのテンプレートの CI の待ちのステップは、`ndf ci watch` へ `--test={{tests}}` を渡す（`plugins/ndf/contracts/templates/parts/steps.json` の `ci`）。`tests` は「テストを走らせるチェックの名前（分割したジョブも数える）」で、既定は空の並びである（`plugins/ndf/contracts/templates/params.json`）。
 
-`ndf ci watch` は、落ちたチェックの名前から末尾の分割の番号 `(k/n)` を外し、`--test` の名前と一致すればテストの落ち（`test_failed`）、一致しなければテスト以外の落ち（`check_failed`）と分ける（`plugins/ndf/src/ndf/adapters/ci.py` の `is_test_check`。分割したジョブの照らし方は https://github.com/devbasex/ai-plugins/issues/3730 で直した）。
+`ndf ci watch` は、落ちたチェックの名前から末尾の分割の番号 `(k/n)` を外し、`--test` の名前と一致すればテストの落ち（`test_failed`）、一致しなければテスト以外の落ち（`check_failed`）と分ける（`plugins/ndf/src/ndf/adapters/ci.py` の `is_test_check`。分割したジョブの照合の仕方は https://github.com/devbasex/ai-plugins/issues/3730 で直した）。
 
 **根本原因**: `tests` の値を埋める所が無い。
 
@@ -29,7 +29,7 @@
 
 このリポジトリの設定（`.ndf/project.json`）は、テストの suite として `pytest` と `pytest-ndf` を持ち（`runner` が `pytest`）、どちらも CI のワークフロー `.github/workflows/pytest.yml` で走る。必須のチェックの名前は `pytest` である。
 
-## 事象
+## 起きている問題
 
 PR #4596 の実装のプランの `ci` ステップが返した結果 JSON（抜粋）:
 
@@ -57,12 +57,12 @@ PR #4596 の実装のプランの `ci` ステップが返した結果 JSON（抜
 ## なぜ困るか
 
 - CI テストの設定を持つリポジトリでは、テストが落ちるたびに実装のプランが自動で直さずに止まる。supervisor か conductor が手でログを読み、直してプランを実行し直すことになる
-- 分割したジョブの照らし方を直した #3730 の効果が、11 系のテンプレートの経路では出ていない
+- 分割したジョブの照合の仕方を直した #3730 の効果が、11 系のテンプレートの経路では出ていない
 - PR を作った直後の CI の待ち（`ci-before-review`）では、`check_failed` は静的解析の修正の経路（`repeat-check-lint-before-review`）へ進む。この経路は落ちたテストを手元で通してから push する手順を通らないので、テストの落ちを静的解析の落ちとして扱うことになる
 
 ## 目的
 
-- テストの落ちを、プランが自動で直す経路へ確実に乗せることです（プロジェクト MVV の Value 3「同じ手順は毎回同じ結果になる」は、判断の要らない手順は仕組みが進めると定めている。落ちたテストを自動で直す経路へ進めるのは、判断の要らない手順である。あわせて、人の手当てを減らすため）
+- テストの落ちを、プランが自動で直す経路へ確実に乗せることです（プロジェクト MVV の Value 3「同じ手順は毎回同じ結果になる」は、判断が不要な手順は仕組みが進めると定めている。落ちたテストを自動で直す経路へ進めるのは、判断が不要な手順である。あわせて、人の手当てを減らすため）
 - どのチェックがテストを走らせるかを、プランを組むたびに人や AI が渡さなくても決まるようにすることです（渡し忘れで経路が変わらないため）
 
 ## 対象範囲
@@ -74,7 +74,7 @@ PR #4596 の実装のプランの `ci` ステップが返した結果 JSON（抜
 含まない:
 - `ndf route render` が Issue と設定の値を補わない件（ https://github.com/devbasex/ai-plugins/issues/4589 で扱う。`tests` の補いも同じ Issue の範囲に入るかは、その Issue の要求で決める）
 - テスト以外の静的な検査の落ちを CI の修正が拾わない件（ https://github.com/devbasex/ai-plugins/issues/3516 で扱う）
-- 分割したジョブの名前の照らし方（#3730 で直してある）
+- 分割したジョブの名前の照合の仕方（#3730 で直してある）
 
 ## 前提
 
@@ -119,7 +119,7 @@ PR #4596 の実装のプランの `ci` ステップが返した結果 JSON（抜
 Issue の本文（書き手: 起票者、日付: 2026-11-27）を、書き換えずに載せる。
 
 ```text
-## 事象
+## 起きている問題
 
 実装のプランの `ci` ステップが、分割した pytest のジョブ（`pytest (1/6)`）の失敗を、テストではないチェックの失敗（`check_failed`）と読んで止まった。`ci-fix`（テストの失敗を直す経路）は走らない。
 
@@ -130,11 +130,11 @@ Issue の本文（書き手: 起票者、日付: 2026-11-27）を、書き換え
 - `ndf route render` は値を補わない（#4589）
 - `ndf progress` の経路の出所の表（`src/ndf/progress/invoke.py` の `FILL_SOURCES`）にも `tests` の行が無い
 
-このため、`ci watch` は `is_test_check(name, tests)` を空の `tests` で照らし、`pytest (1/6)` をテストと数えない。
+このため、`ci watch` は `is_test_check(name, tests)` を空の `tests` で照合し、`pytest (1/6)` をテストと数えない。
 
 ## 期待する結果
 
-`tests` が `.ndf/project.json` の `test.suites` のうちテストの suite の名前（ここでは `pytest`）から埋まり、`ci` ステップが `--test=pytest` を持つ。分割したジョブの失敗は `test_failed` になり、`repeat-check` → `ci-fix` へ進む（#3730 で直した照らし方が効く）。
+`tests` が `.ndf/project.json` の `test.suites` のうちテストの suite の名前（ここでは `pytest`）から埋まり、`ci` ステップが `--test=pytest` を持つ。分割したジョブの失敗は `test_failed` になり、`repeat-check` → `ci-fix` へ進む（#3730 で直した照合の仕方が効く）。
 
 ## 再現手順
 
@@ -157,5 +157,5 @@ CI テストの設定を持つリポジトリでは、実装のプランがテ�
 
 ## 由来
 
-PR #4596（#1959 の単位 A2）。プランの `ci` ステップの結果（`plan.state/ci.json`）とプランの引数で見つけた。この単位の受け入れ条件（1959:9・10・14）は起動の承認が対象で、プランのテンプレートの差し込みは含まないため範囲外とした。根拠: Value 3（同じ手順は毎回同じ結果になる）、MVV バージョン 11。関連: #3730（matrix のジョブの照らし方。閉じた）、#4589（route render が値を補わない）、#3516（静的な検査の落ちを ci-fix が拾わない）。
+PR #4596（#1959 の単位 A2）。プランの `ci` ステップの結果（`plan.state/ci.json`）とプランの引数で見つけた。この単位の受け入れ条件（1959:9・10・14）は起動の承認が対象で、プランのテンプレートの差し込みは含まないため範囲外とした。根拠: Value 3（同じ手順は毎回同じ結果になる）、MVV バージョン 11。関連: #3730（matrix のジョブの照合の仕方。閉じた）、#4589（route render が値を補わない）、#3516（静的な検査の落ちを ci-fix が拾わない）。
 ```

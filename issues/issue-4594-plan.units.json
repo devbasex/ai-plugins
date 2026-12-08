@@ -59,7 +59,7 @@
     },
     {
       "id": "T4",
-      "title": "ndf ci merge --ready が照らし合わせの後に解除の記録を書いて Draft を外す",
+      "title": "ndf ci merge --ready が照合の後に解除の記録を書いて Draft を外す",
       "files": [
         "plugins/ndf/src/ndf/ci_ready.py",
         "plugins/ndf/src/ndf/ci_cli.py::_add_merge_options",
