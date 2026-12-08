@@ -548,7 +548,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `release` | `finishing._cmd_retry`・`carry.retry_failed`・`command.write_stage_event` | `finishing.py`・`carry.py`・`command.py` を読んだ | retry のイベントは `write_stage_event(a, st, "retry", {"released": <解除の事象の番号>})` で書く。`carry.retry_failed` は payload を None で書くので、そのままは使わない。解除のイベントも同じ `write_stage_event` で書く |
+| `release` | `finishing._cmd_retry`・`carry.retry_failed`・`command.write_stage_event` | `finishing.py`・`carry.py`・`command.py` を読んだ | retry のイベントは `write_stage_event(a, st, "retry", {"released": <解除のイベントの番号>})` で書く。`carry.retry_failed` は payload を None で書くので、そのままは使わない。解除のイベントも同じ `write_stage_event` で書く |
 | `replayed_release` | `finishing._replayed_reopen` | `finishing.py` を読んだ | 形を倣う（開き直しの送り直しの判定で、解除には使えない） |
 | `releasing_of` | `run_view` のイベントの種類 | `run_view.py` を読んだ | イベントの種類の読み方（`_event_kind`）を使う |
 | `_check` | `run.step_dir` | `run.py` を読んだ | 使う（工程の状態の保存先を求める） |
