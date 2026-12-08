@@ -10,13 +10,14 @@
 （`config_drift_at`）と承認の判定（`revoked_before`）は、キューの経路と同じものを使う。
 
 通常のマージが PR へ書く 2 つの記録（送信の記録・突き合わせの記録）の書式と読み方、もう一度実行したときに使う記録の選び方も持つ。文字列と
-コメントの一覧だけを扱い、GitHub を呼ばない。数えるのは、実行アカウントが書き、編集されていない記録だけ。
+コメントの一覧と、呼び手が GraphQL で読んだ編集の情報（`github_rules.comment_edits_of`）だけを扱い、GitHub を呼ばない。数えるのは、
+実行アカウントが書き、編集されていないと確かめた記録だけ。
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Collection, Iterable, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf import cli
@@ -428,17 +429,28 @@ def _plain_check_of(c: Authored) -> Optional[PlainCheck]:
     return PlainCheck(c.comment_id, binding, merge_sha, outputs, revoked, _number(fields.get(_SEND_LINE)), attributed)
 
 
-def plain_records(comments: Sequence[Authored], viewer: Viewer) -> PlainRecords:
+def unedited_ids(edits: Iterable[dict]) -> frozenset[int]:
+    """`github_rules.comment_edits_of` が返した編集の情報のうち、編集されていない（`lastEditedAt` が無く `includesCreatedEdit` が偽）コメントの ID。"""
+    return frozenset(
+        e["comment_id"]
+        for e in edits
+        if isinstance(e.get("comment_id"), int) and e.get("last_edited_at") is None and e.get("includes_created_edit") is False
+    )
+
+
+def plain_records(comments: Sequence[Authored], viewer: Viewer, unedited: Collection[int]) -> PlainRecords:
     """コメントの一覧から、実行アカウント `viewer` が書き、編集されていない記録を読む（アカウント ID が 0 なら何も数えない）。
 
-    編集された突き合わせの記録は、本文が書き換えられているかもしれないので、承認とマージのコミットを確かめずに数だけを持つ。"""
+    編集されていないと数えるのは、`unedited`（`unedited_ids` で GraphQL の編集の情報から得た ID）に含まれ、REST でも編集の印が無い
+    コメントだけ。REST の `updated_at` は秒単位なので、作成と同じ秒の編集を見落とす（#4990）。編集の情報を読めなかったコメントも編集された
+    ものと同じに扱う。編集された突き合わせの記録は、本文が書き換えられているかもしれないので、承認とマージのコミットを確かめずに数だけを持つ。"""
     sends: list[PlainSend] = []
     checks: list[PlainCheck] = []
     edited_checks = 0
     for c in comments:
         if viewer.account_id <= 0 or c.author_id != viewer.account_id or c.comment_id <= 0:
             continue
-        if c.edited:
+        if c.edited or c.comment_id not in unedited:
             edited_checks += merge_approval.PLAIN_CHECK_MARK in c.body
         elif release_approval.TRAIL_MARK in c.body:
             continue

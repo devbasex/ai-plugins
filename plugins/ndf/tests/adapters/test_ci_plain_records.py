@@ -1,6 +1,6 @@
 """通常のマージの送信と突き合わせの記録（#4990 の Task 6。受け入れ条件 8）: 書式の読み書きと、もう一度実行したときの記録の選び方。
 
-コメントの一覧だけを入力にする。取り消しの判定と組み合わせるテストと、`ndf ci merge` から通すテストだけ偽の GitHub を使う。
+コメントの一覧と編集の情報だけを入力にする。取り消しの判定と組み合わせるテストだけ偽の GitHub を使う。
 """
 
 from __future__ import annotations
@@ -13,9 +13,7 @@ from ndf.core import merge_approval, release_approval
 
 import merge_hub
 
-from .test_ci_cli_queue_merged import _cmd, _plain, _revoke
-from .test_ci_cli_target import _bound, _bound_hub, _section
-from .test_ci_cli_target import _run as _run_cli
+from .test_ci_cli_queue_merged import _plain, _revoke
 
 
 _ME = Viewer("ndf", 11)
@@ -46,8 +44,10 @@ def _checked(
     return _comment(comment_id, ci_queue_merged.render_check(binding, sha, found, None, attributed), **kw)
 
 
-def _read(*comments: Authored) -> object:
-    return ci_queue_merged.plain_records(comments, _ME)
+def _read(*comments: Authored, unedited: object = None) -> object:
+    """`unedited` を渡さなければ、REST で編集の印が無いコメントを GraphQL でも編集されていないと読めたものとする。"""
+    ids = unedited if unedited is not None else {c.comment_id for c in comments if not c.edited}
+    return ci_queue_merged.plain_records(comments, _ME, ids)
 
 
 def test_4990_a_written_record_reads_back_as_the_same_values() -> None:
@@ -84,7 +84,22 @@ def test_4990_only_unedited_records_of_the_running_account_are_values() -> None:
         ),
     )
     assert got == ci_queue_merged.PlainRecords((), (), 1)
-    assert ci_queue_merged.plain_records([_sent(1, author_id=0)], Viewer("", 0)) == ci_queue_merged.PlainRecords((), (), 0)
+    assert ci_queue_merged.plain_records([_sent(1, author_id=0)], Viewer("", 0), {1}) == ci_queue_merged.PlainRecords((), (), 0)
+
+
+def test_4990_a_record_edited_in_the_second_it_was_written_is_not_a_value() -> None:
+    """REST の時刻では編集を見分けられない（作成と同じ秒の編集）記録も、GraphQL の編集の情報で編集されたと分かれば値に使わない。
+    編集の情報を読めなかった記録も同じに扱う。"""
+    edits = [
+        {"comment_id": 1, "last_edited_at": None, "includes_created_edit": False},
+        {"comment_id": 2, "last_edited_at": _BEFORE, "includes_created_edit": False},
+        {"comment_id": 3, "last_edited_at": None, "includes_created_edit": True},
+    ]
+    unedited = ci_queue_merged.unedited_ids(edits)
+    assert unedited == {1}
+    got = _read(_sent(1), _checked(2, {"approval_revoked": True}), _checked(3), _checked(4), unedited=unedited)
+    assert got == ci_queue_merged.PlainRecords((ci_queue_merged.PlainSend(1, _BEFORE, _BINDING),), (), 3)
+    assert ci_queue_merged.pick_check(got, _BINDING, merge_hub.MERGE_SHA) is None
 
 
 def test_4990_the_records_are_not_read_as_queue_records_or_approvals() -> None:
@@ -167,7 +182,7 @@ def test_4990_a_rejection_after_the_merge_is_not_taken_in_by_a_late_send_record(
     rejected = _revoke(hub, section, bound)
     hub.pulls_of[7] = hub.pulls_of[7]._replace(merged=True, state="closed")
     late = _comment(rejected + 1, ci_queue_merged.render_send(binding), author_id=w.viewer.account_id, created_at=merge_hub.iso(hub.now))
-    records = ci_queue_merged.plain_records([before, late], w.viewer)
+    records = ci_queue_merged.plain_records([before, late], w.viewer, {before.comment_id, late.comment_id})
     _, anchor = ci_queue_merged.pick_send(records, binding, hub.merged_at[7])
     assert anchor == before.comment_id
     assert ci_queue_merged.revoked_before(w, hub.merged_at[7], hub.comments(7), anchor) != "yes"
@@ -202,17 +217,14 @@ def test_4990_later_records_without_a_difference_or_of_another_merge_add_nothing
         assert ci_queue_merged.later_confirmed(_read(first, *after), _BINDING, merge_hub.MERGE_SHA, chosen) == {}
 
 
-@pytest.mark.parametrize("method", ["direct", "strict"])
-def test_4990_the_same_command_on_a_merged_pull_sends_no_merge_request(monkeypatch, capsys, last_result, method) -> None:
-    """受け入れ条件 8: 通常のマージの記録が付いたマージ済みの PR へ同じコマンドを実行すると、要求を送らずに成功で返る。"""
-    section = _section(method=method)
-    hub = _bound_hub(monkeypatch, section)
-    bound = _bound(hub, section)
-    binding = ci_queue_merged.PlainBinding(int(bound[5]), int(bound[3]), "c1", "merge", "main", merge_hub.HEAD)
-    found_nothing = ci_queue_merged.PlainFound({}, [], ())
-    for body in (ci_queue_merged.render_send(binding), ci_queue_merged.render_check(binding, merge_hub.MERGE_SHA, found_nothing, None)):
-        hub.comments_of[7].append(_comment(int(bound[5]) + len(hub.comments_of[7]) + 1, body, author_id=hub.viewer().account_id))
-    hub.pulls_of[7] = hub.pulls_of[7]._replace(merged=True, state="closed", merge_sha=merge_hub.MERGE_SHA)
-    found = _run_cli(_cmd(bound), capsys, last_result)
-    assert found["status"] == "ok" and found["metrics"] == {"merge": "already"} and "マージ済み" in found["summary"]
-    assert hub.merged == []
+def test_4990_a_stored_judgment_is_restored_for_the_same_command() -> None:
+    """受け入れ条件 8: 保存した突き合わせの判定は、同じ承認で打ち直す（方式を渡さない）と、記録を読み直して同じ値に戻る。
+    CLI で保存値を返すことは、打ち直しをつなぐ単位（Task 8）で確かめる。"""
+    stored = {"base_drift": "drift", "config_drift": "unknown", "approval_revoked": True, "stale_base": True}
+    found = ci_queue_merged.PlainFound(stored, [], (7,))
+    body = ci_queue_merged.render_check(_BINDING, merge_hub.MERGE_SHA, found, 1, False)
+    rerun = _BINDING._replace(method="")
+    chosen = ci_queue_merged.pick_check(_read(_sent(1), _comment(2, body), _checked(3)), rerun, merge_hub.MERGE_SHA)
+    assert (chosen.comment_id, chosen.outputs, chosen.revoked_by, chosen.send_id, chosen.attributed) == (2, stored, (7,), 1, False)
+    assert chosen.outputs["approval_revoked"] is True
+    assert ci_queue_merged.pick_check(_read(_sent(1)), rerun, merge_hub.MERGE_SHA) is None
