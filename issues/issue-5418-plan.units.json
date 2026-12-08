@@ -102,12 +102,13 @@
       "title": "送る処理とレーンへの知らせを作る",
       "files": [
         "plugins/ndf/src/ndf/domains/tickets/send.py",
+        "plugins/ndf/src/ndf/domains/tickets/read.py",
         "plugins/ndf/src/ndf/progress/plan/__init__.py",
         "plugins/ndf/src/ndf/progress/plan/cli.py",
         "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
         "plugins/ndf/tests/domains/tickets/test_send.py"
       ],
-      "lines": 820,
+      "lines": 960,
       "criteria": [
         "5418:11",
         "5418:12",
@@ -223,7 +224,8 @@
         "5418:8"
       ],
       "after": [
-        "T4"
+        "T6",
+        "T14"
       ]
     },
     {
@@ -243,7 +245,7 @@
         "5418:10"
       ],
       "after": [
-        "T4"
+        "T6"
       ]
     },
     {
@@ -277,14 +279,24 @@
         "plugins/ndf/src/ndf/core/requirements_decide.py",
         "plugins/ndf/src/ndf/core/run_trailer_decide.py",
         "plugins/ndf/src/ndf/core/worker.py",
-        "plugins/ndf/tests/core/test_issue_docs.py"
+        "plugins/ndf/tests/core/test_issue_docs.py",
+        "plugins/ndf/src/ndf/domains/tickets/publish.py",
+        "plugins/ndf/src/ndf/domains/tickets/cli.py",
+        "plugins/ndf/src/ndf/domains/hooks/guards/tickets_publish.py",
+        "plugins/ndf/contracts/hooks/guards.json",
+        "plugins/ndf/src/ndf/domains/crossreview/push.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py",
+        "plugins/ndf/src/ndf/domains/release/assemble.py",
+        "plugins/ndf/tests/domains/tickets/test_publish.py"
       ],
-      "lines": 300,
+      "lines": 680,
       "criteria": [
         "5418:21"
       ],
       "after": [
-        "T2"
+        "T7"
       ]
     },
     {
@@ -310,7 +322,8 @@
       ],
       "after": [
         "T7",
-        "T13"
+        "T13",
+        "T14"
       ]
     },
     {
@@ -451,8 +464,12 @@
       ],
       "after": [
         {
-          "unit": "送信待ち",
-          "reason": "起票を送信待ちに積む"
+          "unit": "送る処理",
+          "reason": "起票を積んで send_inner で送り、重複の探索に read.search_all を使う"
+        },
+        {
+          "unit": "GitHub への参照",
+          "reason": "PR のコメントへの書き戻しの前に publish_check を呼ぶ"
         }
       ]
     },
@@ -463,8 +480,8 @@
       ],
       "after": [
         {
-          "unit": "送信待ち",
-          "reason": "棚卸しの書き込みを送信待ちに積む"
+          "unit": "送る処理",
+          "reason": "一覧と対象バージョンを read.py で読み、書き込みを積んで send_inner で送る"
         }
       ]
     },
@@ -487,8 +504,8 @@
       ],
       "after": [
         {
-          "unit": "退行テストと管理先の判定",
-          "reason": "参照の書き方を管理先の判定から得る"
+          "unit": "tickets のコマンド",
+          "reason": "C5 の承認を ndf tickets publish のサブコマンドで取り、承認の質問と回答の照合の部品を使う"
         }
       ]
     },
@@ -505,6 +522,10 @@
         {
           "unit": "ブランチ",
           "reason": "手順書が worktree create --ticket --summary を書く"
+        },
+        {
+          "unit": "GitHub への参照",
+          "reason": "手順書が ndf tickets publish と公開の前の確かめを書く"
         }
       ]
     },
