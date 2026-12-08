@@ -451,7 +451,7 @@ skills/           development-workflow/references/redmine.md*
 | --- | --- | --- | --- | --- |
 | `read`・`write`・`clear` | `core/ticket_copy.py` | 新設 | `(directory: Path, number: int) -> Optional[TicketText]`・`(directory, number, ticket) -> None`・`(directory) -> None` | `issue-<番号>-ticket.json` の読み書きと削除 |
 | `fetch_once` | 同上 | 新設 | `(directory: Path, number: int, fetch: Optional[Callable[[], TicketText]]) -> TicketText` | 番号のロックの中で、無いときだけ 1 回読む |
-| `prepare` | `progress/stage_prepare.py` | 新設 | 今の `run._prepare` と同じ | 関数の移動に、コピーの用意を足す |
+| `prepare` | `progress/stage_prepare.py` | 新設 | 今の `run._prepare` の引数に `*, keep_copies: bool = False` を足す | 関数の移動に、コピーの用意を足す。`keep_copies` が真なら、今の試行のチケットのコピーを消さない |
 | `record_missing` | 同上 | 新設 | `(work: Path, step_id: str, numbers: Sequence[int]) -> None` | `missing-inputs.json` を書く |
 | `refill` | 同上 | 新設 | `(d: Drive, v: View, m: Move) -> Optional[dict]` | 足りない番号を読み、差し込みを組み直す |
 | `current_copy_dir` | 同上 | 新設 | `(st: Store, machine_id: str) -> Path` | 今の試行のコピーの保存先を返す |
@@ -469,6 +469,11 @@ skills/           development-workflow/references/redmine.md*
 - `fetch_once`: `fetch` が `None`（キーが無い）でコピーが無ければ `TicketCopyMissing(number)`
 - `write`: 0700 のディレクトリへ `write_file(owner_only=True)` で書く。`values.json`・起動の指示・提示のファイルも `redmine` では `owner_only=True` にする
 - `issue_values`: `redmine` の `title` は要求仕様書の 1 行目の見出し、無ければ `redmine#<番号>`。`ticket_title` は要求の工程の起動の指示にだけ渡す
+- `prepare` と `refill` のコピーの扱い: 今の `run._prepare` は、先頭で全ステップの `clear_values` を呼んでから差し込みを組む。この消し方は、新しい試行の始まりにだけ使う
+  - 新しい試行（打ち直し・再開・別のステップ）: `prepare(keep_copies=False)`。今と同じく `values.json` とコピーを全部消してから読み直す
+  - 足りない入力の補完（`refill`）: 同じ試行の続きなので、`prepare(keep_copies=True)` を呼ぶ。`values.json` だけを消し、`issue-<番号>-ticket.json` は残したまま差し込みを組み直す
+  - `refill` は、`missing-inputs.json` の番号を 1 件ずつ `fetch_once` で読む。コピーが既にある番号は GET を送らない。途中の 1 件で読み取りに失敗したら、読めた番号のコピーを残し、`missing-inputs.json` は消さずに止まる。前景で `next` を打ち直すと、残りの番号だけを GET で読む
+  - 全部の番号を読めた後に、`prepare(keep_copies=True)` で差し込みを組み直し、`missing-inputs.json` を消してから `work` を起動する
 
 読むチケットは `issue_values` の中の表で決める。要求の工程と `legacy-refactor` の条件の数え上げは対象の全部、要求仕様書がある後のステップは 0 件である。
 
@@ -505,7 +510,7 @@ skills/           development-workflow/references/redmine.md*
 | --- | --- | --- | --- |
 | `fetch_once` | 2 回呼んで GET 1 回 | 対象の外の番号 | キーなし・共有のコピー |
 | `issue_values` | `title` と `ticket_title` の分かれ | 要求仕様書が無い | 本文の文字列が値に現れない |
-| `refill` | 足りない番号を読んで `work` を起動 | 記録が無ければ今の再開 | 読み取りの失敗で記録が残る |
+| `refill` | 足りない番号を読んで `work` を起動し、補完したコピーが残る | 記録が無ければ今の再開 | 2 件のうち 2 件目の読み取りに失敗して記録が残り、前景の `next` の打ち直しで 2 件目だけを GET で読む（1 件目の GET は 1 回のまま） |
 | `after_step` | 要求の工程の後にコピーが消える | コピーを読まないステップ | 消せない |
 | `_cmd_new` | `--refs` で番号と `tracker` | `new` は GET 0 回 | `--issues`（`redmine`） |
 | `work_branch_error` | 代表の番号の名前 | 対象が 2 件 | 別の番号・`sprint/`（`redmine`） |
