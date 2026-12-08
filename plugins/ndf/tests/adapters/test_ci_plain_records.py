@@ -91,7 +91,7 @@ def test_4990_only_unedited_records_of_the_running_account_are_values() -> None:
 
 def test_4990_a_record_edited_in_the_second_it_was_written_is_not_a_value() -> None:
     """REST の時刻では見分けられない作成と同じ秒の編集も、GraphQL の編集の情報で編集されたと分かれば値に使わず `edited_checks` に数える。
-    編集の情報が返らなかった記録は、編集されたとは言えないので `unconfirmed_checks` に分けて数え、値には使わない。"""
+    編集の情報が返らなかった記録は、編集されたとは言えないので `unconfirmed_checks`・`unconfirmed_sends` に分けて数え、値には使わない。"""
     edits = [
         {"comment_id": 1, "last_edited_at": None, "includes_created_edit": False},
         {"comment_id": 2, "last_edited_at": _BEFORE, "includes_created_edit": False},
@@ -100,7 +100,7 @@ def test_4990_a_record_edited_in_the_second_it_was_written_is_not_a_value() -> N
     flags = ci_queue_merged.edit_flags(edits)
     assert flags == {1: False, 2: True, 3: True}
     got = _read(_sent(1), _checked(2, {"approval_revoked": True}), _checked(3), _checked(4), _sent(5), edited=flags)
-    assert got == ci_queue_merged.PlainRecords((ci_queue_merged.PlainSend(1, _BEFORE, _BINDING),), (), 2, 1)
+    assert got == ci_queue_merged.PlainRecords((ci_queue_merged.PlainSend(1, _BEFORE, _BINDING),), (), 2, 1, 1)
     assert ci_queue_merged.pick_check(got, _BINDING, merge_hub.MERGE_SHA) is None
 
 
@@ -118,6 +118,13 @@ def test_4990_only_record_candidates_are_sent_to_the_edit_lookup() -> None:
     ]
     assert ci_queue_merged.edit_targets(comments, _ME) == [{"node_id": "IC_1"}, {"node_id": "IC_2"}]
     assert ci_queue_merged.edit_targets([_comment(6, "ただのコメント")], _ME) == []
+
+
+def test_4990_before_sending_only_send_records_of_the_same_six_values_are_looked_up() -> None:
+    """送る前は、今回と 6 つの値が同じ送信の記録だけを照会する。突き合わせの記録と別の承認の送信の記録は照会しない。"""
+    comments = [_sent(1), _checked(2), _sent(3, _BINDING._replace(approval=101)), _sent(4, _BINDING._replace(method="merge"))]
+    assert ci_queue_merged.edit_targets(comments, _ME, _BINDING) == [{"node_id": "IC_1"}]
+    assert ci_queue_merged.edit_targets(comments[1:], _ME, _BINDING) == []
 
 
 def test_4990_the_records_are_not_read_as_queue_records_or_approvals() -> None:

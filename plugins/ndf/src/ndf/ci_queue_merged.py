@@ -342,12 +342,14 @@ class PlainCheck(NamedTuple):
 
 class PlainRecords(NamedTuple):
     """PR の通常のマージの記録。`edited_checks` は、実行アカウントが書いた突き合わせの記録のうち、編集されたと分かり値に使わないものの数。
-    `unconfirmed_checks` は、編集の有無を確かめられず値に使わないものの数（編集されたとは言えないので `edited_checks` に混ぜない）。"""
+    `unconfirmed_checks`・`unconfirmed_sends` は、突き合わせ・送信の記録のうち、編集の有無を確かめられず値に使わないものの数
+    （編集されたとは言えないので `edited_checks` に混ぜない）。"""
 
     sends: tuple[PlainSend, ...]
     checks: tuple[PlainCheck, ...]
     edited_checks: int
     unconfirmed_checks: int = 0
+    unconfirmed_sends: int = 0
 
 
 def _binding_lines(b: PlainBinding) -> str:
@@ -441,12 +443,20 @@ def _record_candidate(c: Authored, viewer: Viewer) -> bool:
     return _by_viewer(c, viewer) and not c.edited and marked and release_approval.TRAIL_MARK not in c.body
 
 
-def edit_targets(comments: Sequence[Authored], viewer: Viewer) -> list[dict]:
+def edit_targets(comments: Sequence[Authored], viewer: Viewer, send_for: Optional[PlainBinding] = None) -> list[dict]:
     """`github_rules.comment_edits_of` へ渡す、記録の候補のコメント（`node_id` だけの dict）。候補が無ければ空で、呼び手は照会しない。
 
     照会を記録の候補に絞るので、普通は PR 1 件の読み取りにつき GraphQL が 1 回（候補 100 件ごとに 1 回）、記録が無ければ 0 回で済む。
-    `node_id` を持たない候補は渡さず、`plain_records` では編集の有無が分からない記録として数える。"""
-    return [{"node_id": c.node_id} for c in comments if _record_candidate(c, viewer) and c.node_id]
+    送る前（`reusable_send` の検索）は `send_for` に今回の 6 つの値を渡し、その値の送信の記録だけを候補にする。使わない突き合わせの記録や
+    別の承認の記録を照会しないためである。`node_id` を持たない候補は渡さず、`plain_records` では編集の有無が分からない記録として数える。"""
+    out = []
+    for c in comments:
+        if not (_record_candidate(c, viewer) and c.node_id):
+            continue
+        sent = _plain_send_of(c) if send_for is not None and merge_approval.PLAIN_SEND_MARK in c.body else None
+        if send_for is None or (sent is not None and sent.binding == send_for):
+            out.append({"node_id": c.node_id})
+    return out
 
 
 def edit_flags(edits: Iterable[dict]) -> dict[int, bool]:
@@ -465,11 +475,12 @@ def plain_records(comments: Sequence[Authored], viewer: Viewer, edited: Mapping[
 
     `edited` は `edit_targets` の候補を `comment_edits_of` で読み、`edit_flags` で直した対応。REST の時刻は秒までなので、作成と同じ
     秒の編集は GraphQL の編集の情報でしか分からない（#4990）。REST か GraphQL で編集されたと分かった突き合わせの記録は `edited_checks`
-    に、編集の情報が無い（照会で返らなかった・`node_id` が無い）突き合わせの記録は `unconfirmed_checks` に数え、どちらも値に使わない。
+    に、編集の情報が無い（照会で返らなかった・`node_id` が無い）記録は `unconfirmed_checks`・`unconfirmed_sends` に数え、どれも値に
+    使わない。
     編集された記録は本文が書き換えられているかもしれないので、承認とマージのコミットを確かめずに数だけを持つ。"""
     sends: list[PlainSend] = []
     checks: list[PlainCheck] = []
-    edited_checks = unconfirmed_checks = 0
+    edited_checks = unconfirmed_checks = unconfirmed_sends = 0
     for c in comments:
         if not _by_viewer(c, viewer):
             continue
@@ -481,11 +492,12 @@ def plain_records(comments: Sequence[Authored], viewer: Viewer, edited: Mapping[
             continue
         if c.comment_id not in edited:
             unconfirmed_checks += is_check
+            unconfirmed_sends += not is_check and merge_approval.PLAIN_SEND_MARK in c.body
             continue
         value = _plain_send_of(c) if merge_approval.PLAIN_SEND_MARK in c.body else _plain_check_of(c) if is_check else None
         sends += [value] if isinstance(value, PlainSend) else []
         checks += [value] if isinstance(value, PlainCheck) else []
-    return PlainRecords(tuple(sends), tuple(checks), edited_checks, unconfirmed_checks)
+    return PlainRecords(tuple(sends), tuple(checks), edited_checks, unconfirmed_checks, unconfirmed_sends)
 
 
 def _same_approval(recorded: PlainBinding, b: PlainBinding) -> bool:
