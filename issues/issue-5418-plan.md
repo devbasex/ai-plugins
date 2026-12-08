@@ -74,7 +74,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`
   - `plugins/ndf/skills/development-workflow/schemas/project.schema.json`
   - `plugins/ndf/contracts/domains/env.json`
-- **変更内容:** 詳細設計書の「Issue の管理先（`core/tracker.py`）」の関数を新設する。設定のスキーマに `issues.redmine`（`url`・`project`・`statuses`・`branch_prefix`）を足す。`env.json` には `REDMINE_API_KEY`（`secret: true`）を足す
+- **変更内容:** 詳細設計書の「Issue の管理先（`core/tracker.py`）」の関数を新設する。設定のスキーマに `issues.redmine`（`url` か `url_sha256` のどちらか 1 つ・`project`・`statuses`・`branch_prefix`）を足す。`env.json` には `REDMINE_API_KEY`（`secret: true`）と、非公開の接続先を置く `REDMINE_URL` を足す
 - **満たす受け入れ条件:** 5418:3・5418:24
 - **進め方:** 失敗するテスト（設定の欠けの理由・`markdown` を GitHub と同じに扱う・チケットを指す URL の比較・`is_work_branch` の履歴）→ 通す最小の実装 → 整理
 
@@ -97,7 +97,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/src/ndf/domains/tickets/write.py`
   - `plugins/ndf/tests/domains/tickets/test_write.py`
   - `plugins/ndf/contracts/domains/ndf-files.json`
-- **変更内容:** 詳細設計書の「チケットの読み書き」の `read.py`・`write.py` の節のとおり。キーの有無で Redmine かコピーかを選ぶ `client_of`（ベースブランチにマージ済みの `url` と照らす）・`ticket`・`ensure_copies`（工程の開始より後のコピーを使い回す）と、書く前にプロジェクトを照らし、書いた後に読み直す `update_body`・`note`・`set_status`・`set_attrs`・`create` を作る。許可の表は `write.py` に置く。起票と注記には識別子と書き込みの記録を持たせ、結果の分からない 1 件だけを打ち直しのときに探す（`resolve_unknown`）。422・結果不明・読み直しの不一致では下書きを残す。`ndf-files.json` に `tickets-root` を足す
+- **変更内容:** 詳細設計書の「チケットの読み書き」の `read.py`・`write.py` の節のとおり。キーの有無で Redmine かコピーかを選ぶ `client_of`（手元の接続先を、`approved_target` が GitHub の GraphQL API で読んだベースブランチの先端の設定と照らす。手元の Git の参照は読まない。`url_sha256` のときは `REDMINE_URL` のハッシュで照らす）・`ticket`・`ensure_copies`（工程の開始より後のコピーを使い回す）と、書く前にプロジェクトを照らし、書いた後に読み直す `update_body`・`note`・`set_status`・`set_attrs`・`create` を作る。許可の表は `write.py` に置く。起票と注記には識別子と書き込みの記録を持たせ、結果の分からない 1 件だけを打ち直しのときに探す（`resolve_unknown`）。422・結果不明・読み直しの不一致では下書きを残す。`ndf-files.json` に `tickets-root` を足す
 - **満たす受け入れ条件:** 5418:3・5418:11・5418:12・5418:13・5418:16・5418:17・5418:22
 - **進め方:** 失敗するテスト → 実装 → 整理。失敗するテストで確かめるのは、キーの無い環境で接続が 0 件、作業ツリーの `url` だけを書き換えると書き換えた先へ接続しない、ほかのプロジェクトのチケットへ書かない、204 で状態が変わらない応答と完了の後に `is_closed` が偽の応答は失敗、状態の変更の理由の注記を打ち直しで 2 件にしない、初回の起票で探索の GET が 0 回、応答を失った起票の打ち直しで 1 件のまま、番号を受け取った後の読み直しの不一致で打ち直しても POST しない、見つからなければ送らずに止まる、422 で値を作らず下書きが残る、許可の表に無い項目をどの経路でも断る、境目の後に別の本文の変更の履歴があれば同じ秒でも上書きが結果に出る、別の利用者のコピーを読まない、の 13 である。ロックは同じプロセスの中で取って確かめ、本物の時間を待たない
 
@@ -262,7 +262,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `docs/glossary/glossary.json`
   - `docs/glossary.md`
   - `docs/glossary/ndf-workflow.md`
-- **変更内容:** `redmine` の手順の参照 1 本と各 Skill からの 1 行を書く。キーを入れて起動した会話で工程を進めることと、`ndf relay run`・並列開発計画のレーン・Factory では工程を通せないことを書く。共通原則の C8 の行を決定 6 の文に改め、用語を足す。承認ゲートの定義は変えない
+- **変更内容:** `redmine` の手順の参照 1 本と各 Skill からの 1 行を書く。キーを入れて起動した会話で工程を進めることと、`ndf relay run`・並列開発計画のレーン・Factory では工程を通せないことを書く。共通原則の C8 の行を決定 6 の文に改め、用語を足す。承認ゲートの定義は変えない。`url_sha256` を変える PR では、承認ゲートの質問（会話の中だけに出す）に `REDMINE_URL` の値と、そのハッシュが PR の値と一致するかを載せる手順を、`redmine` の手順の参照に書く
 - **満たす受け入れ条件:** 5418:15・5418:18
 - **進め方:** 文書なのでテスト駆動にしない。書いたコマンドは打って結果を確かめ、承認ゲートの定義が 2 つのままであることを既存の検査で確かめる
 

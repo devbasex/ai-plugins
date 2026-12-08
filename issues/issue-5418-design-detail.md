@@ -59,7 +59,7 @@ ndf/
 | `adapters/http.py` | 変更 | 制御文字を含む JSON を読めるようにする | — | `RequestOptions` | `RequestOptions.strict_json`（新設の項目）、`request_json`（変更） |
 | `adapters/git.py` | 変更 | push の読み替えの設定とリモートの名前を 1 回で読む | — | `Git` | `Git.rewrite_rules`（新設）、`Git.rewrites_again`（変更） |
 | `domains/tickets/__init__.py` | 新設 | 状態ディレクトリと設定をまとめた文脈を作る | `core/tracker.py` | `TicketsContext` | `context_of`（新設） |
-| `domains/tickets/read.py` | 新設 | キーを持つプロセスで Redmine を読んでコピーを置き、キーを持たないプロセスではコピーを返す。起票と棚卸しの読み取りの窓口 | `core/tracker.py`・`adapters/redmine.py` | `CopyUnavailable` | `client_of`・`merged_url`・`project_id`・`current_user`・`ticket`・`ensure_copies`・`read_copy`・`drop_copy`・`ticket_list`・`search_all`・`version_list`・`prune_copies`（新設） |
+| `domains/tickets/read.py` | 新設 | キーを持つプロセスで Redmine を読んでコピーを置き、キーを持たないプロセスではコピーを返す。起票と棚卸しの読み取りの窓口 | `core/tracker.py`・`adapters/redmine.py` | `CopyUnavailable` | `client_of`・`approved_target`・`project_id`・`current_user`・`ticket`・`ensure_copies`・`read_copy`・`drop_copy`・`ticket_list`・`search_all`・`version_list`・`prune_copies`（新設） |
 | `domains/tickets/write.py` | 新設 | 本文の更新・注記・状態と属性の変更・起票を Redmine へ書き、読み直す唯一の処理。起票と注記の識別子と書き込みの記録を持つ | `read.py`・`core/issue_body.py`・`adapters/redmine.py` | `WriteResult`・`WriteError` | `ident_of`・`check_project`・`check_statuses`・`allowed_fields`・`update_body`・`note`・`set_status`・`set_attrs`・`create`・`resolve_unknown`・`save_draft`・`load_draft`（新設） |
 | `domains/tickets/cli.py` | 新設 | `ndf tickets` のサブコマンドを受ける | `domains/tickets/*` | モジュール | `main`・`_show`・`_search`・`_create`・`_note`・`_status`・`_publish`（新設） |
 | `domains/tickets/answers.py` | 新設 | 公開の承認（C5）の質問・回答の署名と照合・端末の確認・秘密の形の検査 | `adapters/launch_records.py`・`adapters/redmine.py` | `Question` | `QUESTION_LIMIT`・`sign`・`write_question`・`verified_answer`・`confirm_terminal`・`reject_secrets`（新設） |
@@ -248,7 +248,7 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
   - 事後条件: `environ` に `REDMINE_API_KEY` が無い。`adapters/run_log.secret_values()` が保持したキーを返す
   - 副作用: 渡された環境（`os.environ`）を書き換える
 - `Client.*`
-  - 事前条件: `Client` は `domains/tickets/read.py` の `client_of` だけが作る。`url` は設定の `issues.redmine.url` から作る。キーは `held_key()` から読み、キーが無ければ作らずに `no_key` を返す
+  - 事前条件: `Client` は `domains/tickets/read.py` の `client_of` だけが作る。`url` は、設定の `issues.redmine.url`、`url_sha256` のリポジトリでは環境変数 `REDMINE_URL` から作る。キーは `held_key()` から読み、キーが無ければ作らずに `no_key` を返す
   - 副作用: HTTP（見出し `X-Redmine-API-Key`。転送を追わない）
 
 ### 異常系の処理
@@ -309,8 +309,8 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `client_of` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> Client` | 設定の `url` と `held_key()` から `Client` を作る。キーが無ければ `RedmineError("no_key")`。作る前に、作業ツリーの `url` がベースブランチにマージ済みの `url` と同じかを `merged_url` で確かめ、違えば `RedmineError("unmerged_url")` |
-| `merged_url` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> Optional[str]` | `git show origin/<ベースブランチ>:.ndf/project.json` の `issues.redmine.url` を、末尾の `/` を除いて返す。1 プロセスに 1 回読む。読めない・項目が無いときは `None` |
+| `client_of` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> Client` | 手元の接続先（設定の `url`、または `REDMINE_URL`）と `held_key()` から `Client` を作る。キーが無ければ `RedmineError("no_key")`。作る前に、手元の接続先が `approved_target` の値と一致するかを確かめ、違えば `RedmineError("unapproved_url")` |
+| `approved_target` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> ApprovedTarget` | 承認ゲートが PR を読むリポジトリ（リモートの名前は `adapters/git.py` の `remote_of`、URL の検査は `adapters/git_remote.push_url` と同じ）のベースブランチの先端を、GitHub の GraphQL API の 1 回の要求で読む。`refs/heads/<ベースブランチ>` の `target { oid }` と、そのコミットの `.ndf/project.json`・`.ndf/worktree.json` の本文を同じ `target` の下から読む（`adapters/github_pulls.py` の `CONFIG_AT_TIP` と同じ形）。返す `ApprovedTarget` は、読んだコミット・`issues.redmine` の `url`（末尾の `/` を除く）か `url_sha256`・読んだ設定のリモートの名前とベースブランチを持つ。手元の Git の参照は読まない。1 プロセスに 1 回読む。読めない・ブランチが無い・`issues.redmine` が無いときは `RedmineError("unapproved_url")` を、届かなかったか断られたかの理由と一緒に投げる |
 | `project_id` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> int` | 設定の `project`（識別子）の ID を `GET /projects/<識別子>.json` で 1 プロセスに 1 回読んで返す |
 | `current_user` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> int` | キーを持つプロセスでは `GET /users/current.json` で 1 プロセスに 1 回読む。キーを持たないプロセスでは環境変数 `NDF_REDMINE_USER` の値を返し、無ければ `CopyUnavailable` |
 | `ticket` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, number: int) -> Ticket` | キーがあれば Redmine を `include=journals` で読んでコピーを置き換え、無ければ `read_copy` を返す |
@@ -323,7 +323,9 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 | `prune_copies` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, numbers: Collection[int]) -> None` | 後片付けで、そのチケットのコピーを消す |
 
 - `client_of`
-  - 事前条件: `merged_url(ctx)` が `None` でなく、設定の `url` と同じ（そろえ方は「チケットを指す書き方」と同じ）。満たさなければキーを送らずに `RedmineError("unmerged_url")`（決定 5）
+  - 事前条件: `approved_target(ctx)` が読めて、次の 2 つを満たす。満たさなければ、Redmine へリクエストを 1 件も出さずに `RedmineError("unapproved_url")`（決定 5）
+    - 手元の接続先が、読んだ `url` と同じ（そろえ方は「チケットを指す書き方」と同じ）か、そろえた値の SHA-256 が読んだ `url_sha256` と同じ
+    - 読んだ設定のリモートの名前とベースブランチが、`approved_target` が照らすときに使った値と同じ（承認の前に作業ツリーの `.ndf/worktree.json` や `branch_strategy` を書き換えて照合元を差し替えると止まる）
 
 `Ticket`（`adapters/redmine.to_ticket` が作る）は、題・本文・状態・`is_closed`・`closed_on`・プロジェクトの ID に加えて、`updated_on` と、注記と履歴の並び（履歴の番号・利用者・時刻・`details`）を持つ。最後の履歴の番号は、本文の更新の境目に使う（設計書の「人の編集との重なり」）。
 
@@ -368,7 +370,8 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `client_of` | `RedmineError("no_key")` | キーを持たないプロセス | `held_key()` | 呼び出し元へ返す | `REDMINE_API_KEY` と、キーを入れて起動した会話で工程を進めること。終了コード 2 | 接続しない |
-| `client_of` | `RedmineError("unmerged_url")` | 作業ツリーの `url` がベースブランチにマージ済みの値と違う・ベースブランチの設定を読めない | `merged_url` | キーを送らずに呼び出し元へ返す | 2 つの値と、`url` の変更を承認ゲートでマージした後に打つこと。終了コード 2 | 接続しない。マージの後に打ち直す |
+| `client_of` | `RedmineError("unapproved_url")` | 手元の接続先が GitHub 上のベースブランチの値と違う・照合元のリモートの名前かベースブランチが違う | `approved_target` との比較 | キーを送らずに呼び出し元へ返す | 照らしたリポジトリとベースブランチ、手元の値と読んだ値（`url_sha256` のときはハッシュだけを出し、`REDMINE_URL` の値は出さない）、接続先の変更を承認ゲートでマージした後に打ち直すこと。終了コード 2 | 接続しない。マージの後に打ち直せば、手元の参照を更新しなくてもつながる |
+| `approved_target` | `RedmineError("unapproved_url")` | GitHub に届かない・断られた・ベースブランチが無い・`issues.redmine` が無い・リモートの URL が検査を通らない | GraphQL の応答と `push_url` と同じ検査 | キーを送らずに呼び出し元へ返す | 届かなかったか断られたか、照らしたリポジトリとベースブランチ。終了コード 2 | 接続しない。GitHub に届くようになってから打ち直す |
 | 書く関数のすべて | `WriteError("other_project")` | 書く先のチケット・親チケットが設定のプロジェクトにない | `check_project` | 送らずに止める | チケットのプロジェクトと設定のプロジェクト | 送らない |
 | `set_status` | `ConfigError` | 状態の ID が無い・`is_closed` が設定の役目と合わない | `check_statuses` | 送らずに止める | 設定の項目名と、その ID の `is_closed` | 設定を直して打ち直す |
 | `create`・`set_status` | `WriteError("field")` | 許可の表に無い名前・操作が決める名前を、どれかの経路で渡した | `allowed_fields` | 送らずに止める | 断った名前・渡した経路・許可の表 | 名前を直して打ち直す |
@@ -406,7 +409,7 @@ Redmine を一度も使っていない GitHub のリポジトリは、どれに�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `client_of` | キーがあり、作業ツリーの `url` がベースブランチと同じなら作る | 末尾の `/` だけが違う `url` は同じとみなす | `NDF_AI_CHILD` のある環境でキーが無く、接続のリクエストが 0 件。作業ツリーの `url` だけを書き換えると、書き換えた先へのリクエストが 0 件で止まる。ベースブランチに `issues.redmine` が無いと止まる |
+| `client_of`・`approved_target` | キーがあり、手元の `url` が GitHub 上のベースブランチの `url` と同じなら作る。`REDMINE_URL` のハッシュが `url_sha256` と同じなら作る。`.ndf/worktree.json` の `remote` が `origin` 以外でも、そのリモートのリポジトリを読む | 末尾の `/` だけが違う `url` は同じとみなす。GitHub 上の値を変えた後は、手元の追跡ブランチが古いままでも、新しい値でつながる | `NDF_AI_CHILD` のある環境でキーが無く、接続のリクエストが 0 件。作業ツリーの `url` だけを書き換えると、書き換えた先へのリクエストが 0 件で止まる。手元の追跡ブランチと作業ツリーの両方を未承認の値にしても、Redmine へのリクエストが 0 件で止まる。作業ツリーの `remote` を書き換えると止まる。GitHub の読み取りの失敗・ベースブランチに `issues.redmine` が無いときは、Redmine へのリクエストが 0 件で止まる。`url` と `url_sha256` の両方があると止まる。停止理由に `REDMINE_URL` の値が出ない |
 | `read_copy` | 24 時間以内のコピーを返す | ちょうど 24 時間 | 期限を過ぎたコピーで `CopyUnavailable`。接続先を変えると旧接続先のコピーを読まない。`NDF_REDMINE_USER` が別の利用者だと、前の利用者のコピーを読まない。変数が無いと読まない |
 | `ensure_copies` | 工程の開始より後のコピーがあれば GET が 0 回 | 同じ工程で子を 3 回起動しても GET は 1 回 | 工程の開始より前のコピー・書いた後・404 の後は読み直す |
 | `update_body` | NDF のセクションだけが変わった本文を送り、読み直しで一致する。結果に読み直した本文が入る | CRLF で返る本文も一致にする。同じアカウント・同じ秒の別の本文の変更も `overwritten` に出る | 境目の後に別の本文の変更の履歴があると `overwritten` が出る。ほかのプロジェクトのチケットには送らない |
