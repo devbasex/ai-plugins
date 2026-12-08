@@ -12,12 +12,12 @@
 
 ## 修正対象
 
-設計書の「どこを変えるか」からコピーした。
+変える中身の詳細（`filled_gaps` を足す条件・受け入れ条件 6 のテストで差し替える範囲）は、設計書の「どこを変えるか」と決定 2・3 を正本とし、ここには写さない。
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/tests/progress/test_incomplete_report.py` | まとめ Issue の受け入れ条件 1〜7 をコマンドの経路で確かめるテストを足す。1〜5・7 は、工程を止めた後に `ndf progress wait`・`next`・`show` を打ち、終了コードと結果（`show` は履歴）をコントラクトの検査に通す。6 は、`ndf loop acceptance check` の CLI の入口（`ndf.domains.loop.cli.main` に `acceptance check --issue … --run …` の引数を渡す）を同じプロセスの中で呼び、その終了コードと標準出力を、ステップの子のプロセスの代わりに返す。差し替えるのは子の起動だけで（今は `steps._launch`、#4806 の後は見張りの起動）、ステップの出力の解析（`steps.outcome_of`）・欠けの保存（`runner.run_step` の `_keep_step_gaps`）・読み戻し（`final_result` の `recorded_step_gaps`）・停止結果の組み立て（`_result_of`）は本物を通す。`_FinalRecords` などの途中の入力をテストで組まない。そのうえで、プランの停止結果と工程の `ndf progress wait` の結果を検査に通す。差し替えるのは、要求仕様書の取得（`acceptance.find_docs`）と Issue の本文の取得（`acceptance.read_bodies`）、ほかに入口が git や GitHub を読む所があればそこだけである。引数の読み取り・`_check` から `_checked` への分かれ・標準出力への書き出しは本物を通す。子のプロセスは起動しない |
-| `plugins/ndf/src/ndf/progress/run.py` の `_cmd_show`（#4806 の「run.py と command.py を分ける」の後は `run_cli.py` へ移る） | `ndf progress show` の `metrics.history` のうち、工程を失敗にした事象（`kind` が `failed`）で、`run_failed.failed_gaps(cause, step, payload.gaps)` の値が `payload.gaps` と違うもの（欠けを持たない古い事象と、形の崩れた欠けしか持たない事象）にだけ、欄 `filled_gaps` を足してその値を入れる。欠けを持つ新しい事象は `payload.gaps` をそのまま読み先にし、欄を足さない（同じ欠けを 2 回出さない）。停止理由が `incomplete` 以外も欄を足さない。保存した事象は書き換えず、表示のときだけ組む。読み手は `payload.gaps` を読み、`filled_gaps` があればそちらを読む（受け入れ条件 4 は `payload.gaps`、5 は `filled_gaps`） |
+| `plugins/ndf/tests/progress/test_incomplete_report.py` | まとめ Issue の受け入れ条件 1〜7 を、コマンドの経路で確かめるテストを足す（設計書の「テスト設計」と決定 2） |
+| `plugins/ndf/src/ndf/progress/run.py` の `_cmd_show`（#4806 の「run.py と command.py を分ける」の後は `run_cli.py` へ移る） | `ndf progress show` の履歴の、欠けを補う必要がある失敗の事象にだけ欄 `filled_gaps` を足す（設計書の決定 3） |
 
 ## タスク分解
 
@@ -26,7 +26,7 @@
 ### Task 1: 止まった工程の欠けが、wait・next・show・受け入れ条件の確かめの経路で結果に届くことをテストで縛る
 
 - **対象ファイル:** `plugins/ndf/tests/progress/test_incomplete_report.py`、`plugins/ndf/src/ndf/progress/run_cli.py`（#4806 が `run.py` から移した `_cmd_show`）
-- **変更内容:** 設計書の「テスト設計」の受け入れ条件 1〜7 の行のテストを足す。受け入れ条件 4・5 のために、`show` の `metrics.history` の失敗の事象のうち、欠けを補う必要があるものにだけ欄 `filled_gaps`（`run_failed.failed_gaps` で組む）を足す（設計書の決定 3）。受け入れ条件 6 のテストは、`ndf loop acceptance check` の CLI の入口を同じプロセスの中で呼び、その終了コードと標準出力を子の起動の代わりに返す。ステップの出力の解析から欠けの保存・読み戻し・停止結果の組み立てまでは本物を通す（設計書の決定 2）。受け入れ条件 1・3・5・7 の今のテスト（設計書の「今の姿」の表）は内部の関数の単体テストとして残すが、それだけでは条件を確かめたことにしない。テストが落ちて製品のコードを直すときは、受け渡しの経路の中に限る（`steps.py`・`runner.py`・`run.py`・`run_failed.py`・`acceptance.py`）。直したファイルは単位の PR の本文に書く
+- **変更内容:** 設計書の「テスト設計」の受け入れ条件 1〜7 の行のテストを足し、`show` の履歴へ欄 `filled_gaps` を足す。足す条件は設計書の決定 3、受け入れ条件 6 のテストで差し替える範囲は決定 2 に従う。受け入れ条件 1・3・5・7 の今のテスト（設計書の「今の姿」の表）は内部の関数の単体テストとして残すが、それだけでは条件を確かめたことにしない。テストが落ちて製品のコードを直すときは、受け渡しの経路の中に限る（`steps.py`・`runner.py`・`run.py`・`run_failed.py`・`acceptance.py`）。直したファイルは単位の PR の本文に書く
 - **満たす受け入れ条件:** 5393:1・5393:2・5393:3・5393:4・5393:5・5393:6・5393:7。単位のファイルの `criteria` には書けない。#5393 は工程の入力の課題に無いため、`ndf plan units render` が「対象外の課題を指す」で断る。#4336 の要求仕様書は条件を持たないので、単位の `criteria` は空になり、実装の工程の受け入れ条件の確かめは `--no-criteria` で何も確かめずに通る。そのため、7 件の確かめは下の「受け入れ条件の確かめ」の手順で、このタスクの中で行う
 - **進め方:** 1〜7 のコマンドの経路のテストを先に書いて流す。通れば、設計書の「どう壊したら落ちるべきか」の壊し方を一時的に入れて落ちることを確かめてから戻す。落ちれば、欠けが最初に失われた所を直す。製品のコードを直す必要が分かったときは、下の「製品のコードを直すとき」の手順に従う
 - **受け入れ条件の確かめ:** この単位を実装する worker が、単位の PR を開く前に次の 3 つを順に行う。条件の参照元・検査・記録先をここで決め、計画を流す担当によって変えない
