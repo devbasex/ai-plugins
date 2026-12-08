@@ -20,7 +20,7 @@
 | --- | --- | --- |
 | `contracts/child_env.py` | 子のプロセスへ渡す環境を組み立てる `build` | 子のプロセスの環境 |
 | `adapters/redmine.py` | チケット 1 件を GET で読む `read_issue` と `TicketText`・`RedmineError` | Redmine のアダプター |
-| `core/tracker_decide.py` | 指定・参照・ブランチ名・URL・管理先の識別の判断（`kind_of`・`redmine_settings`・`identity`・`identity_error`・`ref`・`resolve`・`refs_in`・`is_work_branch`・`branch_name`・`ticket_page`・`new_page`） | 管理先の部品 |
+| `core/tracker_decide.py` | 指定・参照・ブランチ名・URL・管理先の識別の判断（`declared_of`・`kind_of`・`redmine_settings`・`identity`・`identity_error`・`ref`・`resolve`・`refs_in`・`is_work_branch`・`branch_name`・`ticket_page`・`new_page`） | 管理先の部品 |
 | `core/tracker.py` | 設定を読み、管理先ごとの読み取りと記録の保存先を返す（`load`・`Tracker.text`・`Tracker.records`・`Tracker.url`・`require_same`） | 管理先の部品 |
 | `core/ticket_copy.py` | 試行の中のコピーの読み書き（`read`・`write`・`fetch_once`・`clear`） | 工程の差し込みとコピー |
 | `core/publish_decide.py` | 公開の対象と未承認のバージョンの判断（`parse_raw_log`・`is_target`・`versions`・`unapproved`・`plain_push`・`gh_write_refusal`） | 公開の照合 |

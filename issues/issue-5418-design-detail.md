@@ -35,7 +35,7 @@ skills/           development-workflow/references/redmine.md*
 | --- | --- | --- | --- | --- | --- |
 | `src/ndf/contracts/child_env.py` | 新設 | 子のプロセスへ渡す環境を組み立てる | `contracts.facts` | モジュール | `build` |
 | `src/ndf/adapters/redmine.py` | 新設 | チケット 1 件を GET で読む | `adapters.http` | `TicketText`・`RedmineError` | `read_issue` |
-| `src/ndf/core/tracker_decide.py` | 新設 | 指定・参照・ブランチ名・URL・管理先の識別の判断 | 標準ライブラリ | `TrackerError` | `kind_of`・`redmine_settings`・`identity`・`identity_error`・`ref`・`resolve`・`refs_in`・`is_work_branch`・`branch_name`・`ticket_page`・`new_page` |
+| `src/ndf/core/tracker_decide.py` | 新設 | 指定・参照・ブランチ名・URL・管理先の識別の判断 | 標準ライブラリ | `TrackerError` | `declared_of`・`kind_of`・`redmine_settings`・`identity`・`identity_error`・`ref`・`resolve`・`refs_in`・`is_work_branch`・`branch_name`・`ticket_page`・`new_page` |
 | `src/ndf/core/tracker.py` | 新設 | 設定を読み、管理先ごとの読み取りと記録の保存先を返す | `tracker_decide`・`adapters.redmine`・`issue_body` | `Tracker`・`GitHubTracker`・`RedmineTracker` | `load`・`text`・`records`・`url`・`require_same` |
 | `src/ndf/core/ticket_copy.py` | 新設 | 試行の中のコピーを読み書きする | `contracts.worker_paths` | モジュール | `read`・`write`・`fetch_once`・`clear` |
 | `src/ndf/core/publish_decide.py` | 新設 | 公開の対象と未承認のバージョンを決める | 標準ライブラリ | `Version`・`Plan` | `parse_raw_log`・`is_target`・`versions`・`unapproved`・`plain_push`・`gh_write_refusal` |
@@ -86,7 +86,8 @@ skills/           development-workflow/references/redmine.md*
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `kind_of` | `core/tracker_decide.py` | 新設 | `(primary: object) -> str` | `"redmine"` だけを `redmine`、ほかの値と未設定を `github` にする |
+| `declared_of` | `core/tracker_decide.py` | 新設 | `(primary: object) -> Optional[str]` | 設定に書かれた値をそのまま返す。未設定・空・文字列でない値・`unknown` は `None` |
+| `kind_of` | 同上 | 新設 | `(primary: object) -> str` | 工程の経路を選ぶための既定値。`"redmine"` だけを `redmine`、ほかの値と未設定を `github` にする |
 | `redmine_settings` | 同上 | 新設 | `(issues: object) -> tuple[str, Optional[str]]` | 正規化した URL と `project` を返す |
 | `identity` | 同上 | 新設 | `(kind: str, url: Optional[str]) -> str` | `github` か `redmine <URL>` を作る |
 | `identity_error` | 同上 | 新設 | `(recorded: Optional[str], current: str, numbers: Sequence[int]) -> Optional[str]` | 設計書の「管理先の切り替え」の表で止める理由を返す |
@@ -103,8 +104,9 @@ skills/           development-workflow/references/redmine.md*
 | `require_same` | 同上 | 新設 | `(tracker: Tracker, recorded: Optional[str], numbers: Sequence[int]) -> None` | 記録の `tracker` が今の設定と違えば止める |
 
 - `load`
-  - 事後条件: `redmine` のとき `url` は `https` の正規化済みの値である
+  - 事後条件: `redmine` のとき `url` は `https` の正規化済みの値である。`Tracker.declared` は `declared_of` の値で、`Tracker.kind` は `kind_of` の値である
   - 副作用: 設定のファイルを 1 回読む
+- `declared` と `kind` の使い分け: `kind` は、番号を GitHub と Redmine のどちらで読むかを選ぶためだけに使う。GitHub へ書き込むかの許可（cross-review の起票など）は `declared` で決め、設定に `github` と明記されたときだけ許可する。未設定・`unknown`・`markdown` は `kind` が `github` でも許可しない（今の `_filing_target` の振る舞いを保つ）
 - `Tracker.text`
   - 事前条件: `redmine` では、呼ぶ側が前景のプロセスかコピーの無いコマンドである
   - 副作用: Redmine へ GET を 1 回送る（GitHub の実装は今の `issue_text` の読み取り）
@@ -142,7 +144,7 @@ skills/           development-workflow/references/redmine.md*
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `Tracker(kind, url, project, main)` | 型 | `core/tracker.py` | — |
+| `Tracker(kind, declared, url, project, main)` | 型 | `core/tracker.py` | — |
 | `TrackerError(cause, detail)` | 例外 | `core/tracker_decide.py` | — |
 | 要約の長さの上限 | 定数 | `core/tracker_decide.py` | 50 |
 
@@ -150,7 +152,7 @@ skills/           development-workflow/references/redmine.md*
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `load`・`kind_of` | `crossreview/leftover.primary_of` | `grep -rn "issues.primary\|primary_of" src/ndf` | 読み方を `load` へ移し、`primary_of` はそれを呼ぶ |
+| `load`・`declared_of`・`kind_of` | `crossreview/leftover.primary_of` | `grep -rn "issues.primary\|primary_of" src/ndf` | 読み方を `load` へ移す。`primary_of` は `Tracker.declared` を返し、`kind` は使わない（起票の許可は明記された `github` だけ） |
 | `resolve`・`ref`・`refs_in` | `release/acceptance_record._REFS`・`_NUMBER` | `grep -rn "Refs \|#(\[1-9\]" src/ndf` | 正規表現は管理先ごとの形が要るので `tracker_decide` に置き、2 か所から呼ぶ |
 | `is_work_branch`・`branch_name` | `progress/model.branch_prefix`・`release/names_decide` | `grep -rn "branch_prefix(" src/ndf` | 接頭辞の表は使う。`feature/` の形は新しい |
 | `identity`・`identity_error`・`require_same` | `internal` の形式のバージョンの比較 | `grep -rn "tracker" src/ndf` | 該当する処理が無い |
@@ -702,7 +704,7 @@ SHA-256 は、管理先の行・`まとめ:`・`反映済み:` の行を除い�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `primary_of` | `domains/crossreview/leftover.py` | 変更 | 今と同じ | `core.tracker` の読み方を使う |
+| `primary_of` | `domains/crossreview/leftover.py` | 変更 | 今と同じ | `core.tracker` の `Tracker.declared` を返す。未設定・`unknown` は今と同じく `None` と注意 `UNDECLARED`、`markdown` は `"markdown"` のまま返し、`github` には読み替えない |
 | `_filing_target` | `domains/crossreview/cli_report.py` | 変更 | 今と同じ | `redmine` の見送りの理由を返す |
 | `_file_leftovers` | 同上 | 変更 | 今と同じ | 候補ごとの起票先・題・本文を記録と `warnings` に足す |
 
@@ -719,6 +721,7 @@ SHA-256 は、管理先の行・`まとめ:`・`反映済み:` の行を除い�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `_file_leftovers` | 文面が載り起票 0 件 | `project` なし | 候補 0 件は何も足さない |
+| `primary_of`・`_filing_target` | 明記された `github` だけが起票を許可する | 未設定・`unknown` は `UNDECLARED` | `markdown` で起票しない（`kind` が `github` でも） |
 
 ## 公開の照合
 
