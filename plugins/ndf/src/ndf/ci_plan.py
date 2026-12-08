@@ -324,7 +324,7 @@ def method_check(args: argparse.Namespace, hub: GitHub, pull: Pull, pair: releas
         return _queue_plan(args, hub, pull, pair, commit)
     facts = hub.method_rules(pull.base_ref, pair.strict_protected, pair.protected)
     if facts is None:
-        return Plan(), _refused(pull, f"マージ先 {pull.base_ref} の規則を読めない（merge.method を確かめずにマージしない）")
+        return Plan(), _refused(pull, _rules_unreadable(pull))
     contains, tip = hub.compare_tip(pull.base_ref, pull.head_sha) if method == merge_method.STRICT else (None, "")
     why = merge_method.rule_refusal(method, commit, facts, contains)
     if why is not None:
