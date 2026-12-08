@@ -58,10 +58,20 @@ def test_other_errors_propagate_and_the_probe_files_are_dropped(tmp_path: Path, 
 
 def test_an_existing_name_at_the_probe_target_is_not_treated_as_unsupported(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _root(tmp_path)
-    monkeypatch.setattr(noreplace, "renameat", lambda *_a: errno.EEXIST)
+    placed: list[str] = []
+
+    def collide(_src_fd: int, _name: str, _dst_fd: int, new: str) -> int:
+        # 試験の移し先と同じ名前の利用者のファイルが先にある
+        (root / "issues" / new).write_text("user's file\n", encoding="utf-8")
+        placed.append(new)
+        return errno.EEXIST
+
+    monkeypatch.setattr(noreplace, "renameat", collide)
     with pytest.raises(FileExistsError):
         issues_migrate_moves.noreplace_usable(root, [])
-    assert _names(root) == ["keep.md"]
+    # 作った試験のファイルだけを消し、元からあった移し先は中身ごと残す
+    assert _names(root) == sorted(["keep.md", *placed])
+    assert (root / "issues" / placed[0]).read_text(encoding="utf-8") == "user's file\n"
 
 
 def test_the_probe_is_a_regular_file_created_in_issues(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

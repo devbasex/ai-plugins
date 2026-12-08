@@ -69,16 +69,17 @@ def rename_noreplace(src: worker_paths.WorkDir, name: str, dst: worker_paths.Wor
 def probe_file_rename(wd: worker_paths.WorkDir, prefix: str) -> bool:
     """`wd` の中に空のファイル（`<prefix>-<乱数>-a`）を排他的に作り、上書きしない名前の変更（`-b` へ）を試して使えるかを返す。
 
-    使えなければ偽。移し先があれば `FileExistsError`、ほかの errno はその `OSError` で返す。どの場合も試験の 2 つの名前を
-    消してから返す（無ければ何もしない）。"""
+    使えなければ偽。移し先があれば `FileExistsError`、ほかの errno はその `OSError` で返す。消すのはこの呼び出しが作った名前だけ
+    （移せたら `-b`、移せなければ `-a`）。移し先に元からあったファイルは、名前が重なっても消さない。"""
     a, b = (f"{prefix}-{secrets.token_hex(4)}-{n}" for n in "ab")
     os.close(os.open(a, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=wd.fd))
+    ours = a
     try:
         rename_noreplace(wd, a, wd, b)
+        ours = b
     except NoReplaceUnsupported:  # noqa: NDF401 ファイル: 使えないことを偽で返し、呼び手が移す前に止まる
         return False
     finally:
-        for name in (a, b):
-            with contextlib.suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 消す対象が既に無ければ目的は済んでいる
-                os.unlink(name, dir_fd=wd.fd)
+        with contextlib.suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 消す対象が既に無ければ目的は済んでいる
+            os.unlink(ours, dir_fd=wd.fd)
     return True
