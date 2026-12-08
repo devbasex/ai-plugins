@@ -461,7 +461,8 @@ def _listed(conn: Any, key: str = "nodes") -> bool:
 def lists_unread(commit: Any) -> Optional[str]:
     """コミットのチェックの結果の一覧を読めなければ理由の文（読めれば None）。コミット・check suite の一覧・check suite ごとの
     `checkRuns` が一覧の形で返らないと、結果が無いのか取得できなかったのかを区別できないので、空の一覧とみなさず読めないとする。
-    コミットステータスは 1 つも無いと `status` が null で返るので空の一覧とし、`status` があって `contexts` を読めなければ読めないとする。"""
+    コミットステータスは 1 つも無いと `status` が明示的な null で返るので空の一覧とし、`status` の欄そのものが欠けているか、
+    `status` があって `contexts` を読めなければ読めないとする。"""
     if not isinstance(commit, dict):
         return "コミットが無い"
     if not _listed(commit.get("checkSuites")):
@@ -469,7 +470,9 @@ def lists_unread(commit: Any) -> Optional[str]:
     for suite in commit["checkSuites"]["nodes"]:
         if not _listed(suite.get("checkRuns")):
             return f"check suite {text_of(suite.get('id'))} の CheckRun の一覧が無い"
-    status = commit.get("status")
+    if "status" not in commit:
+        return "コミットステータスの欄が無い"
+    status = commit["status"]
     if status is not None and not _listed(status, "contexts"):
         return "コミットステータスの一覧が無い"
     return None

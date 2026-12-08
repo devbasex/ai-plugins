@@ -766,6 +766,7 @@ def _without_runs(commit: dict) -> dict:
         {"potentialMergeCommit": _without_runs(_merge_commit(_suite([_run("ci", "FAILURE")])))},
         {"potentialMergeCommit": {"oid": TEST_MERGE, "checkSuites": None}},
         {"potentialMergeCommit": {**_merge_commit(), "status": {"contexts": None}}},
+        {"potentialMergeCommit": {k: v for k, v in _merge_commit().items() if k != "status"}},
         {"potentialMergeCommit": _merge_commit(), "commits": {"nodes": []}},
     ],
 )
