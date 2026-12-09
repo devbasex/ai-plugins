@@ -258,6 +258,7 @@
         "plugins/ndf/src/ndf/progress/plan/run_upgrade.py::first_execution",
         "plugins/ndf/src/ndf/progress/plan/run_upgrade.py::failed_before_resume",
         "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/src/ndf/progress/plan/run_assemble.py",
         "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_run",
         "plugins/ndf/tests/progress/test_plan_run_upgrade.py"
       ],

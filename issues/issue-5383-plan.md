@@ -29,6 +29,7 @@
 | `src/ndf/progress/plan/cli.py` | `_cmd_keep`・`_cmd_run` の入口で環境をそろえる。`_cmd_status` に `major`・`hold` の項目と `handoff.json` の書き込みを足す |
 | `src/ndf/progress/plan/run_upgrade.py`（新設） | 耐久ワークフローの記録の行と合図の送信。`first_execution`・`entered`・`failed_before_resume`・`signal_lanes` |
 | `src/ndf/progress/plan/run.py` | `observe` から `signal_lanes` を呼ぶ。ほかの耐久ステップには `first_execution` のデコレータを足すだけ。耐久ステップの並びと戻り値は変えない |
+| `src/ndf/progress/plan/run_assemble.py` | 組み立てと承認の後のマージの 4 つの耐久ステップ（`assemble_release`・`give_up_assembly`・`settle_release`・`give_up_settlement`）に `first_execution` のデコレータを足すだけ。名前と戻り値は変えない |
 | `src/ndf/progress/plan/run_decide.py` | 合図の宛先を選ぶ `upgrade_targets` を新設する |
 | `src/ndf/progress/lane/launch.py` | `ndf relay upgrade` を 1 回打つ `upgrade` を新設する |
 | `src/ndf/domains/relay/signals.py` | `upgrade.json`・`loaded.json` の読み書き。`write_upgrade`・`read_upgrade`・`update_upgrade`・`write_loaded`・`read_loaded` |
@@ -148,8 +149,8 @@
 
 ### Task 13: 耐久ワークフローの入口への到達・再開・再開の前の失敗を記録する
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/run_upgrade.py::entered`・`plugins/ndf/src/ndf/progress/plan/run_upgrade.py::first_execution`・`plugins/ndf/src/ndf/progress/plan/run_upgrade.py::failed_before_resume`・`plugins/ndf/src/ndf/progress/plan/run.py`・`plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_run`・`plugins/ndf/tests/progress/test_plan_run_upgrade.py`
-- **変更内容:** 入口の行、記録に無い最初の耐久ステップを実行し始めたときの再開の行（子へ渡す環境で解決した `ndf` のパスとバージョンを含む）、再開の前の失敗の行（`lock_busy`・`dbos_init_failed`・`recover_failed`）を書く。耐久ステップにはデコレータを足すだけで、名前と順序は変えない（決定 8）
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/run_upgrade.py::entered`・`plugins/ndf/src/ndf/progress/plan/run_upgrade.py::first_execution`・`plugins/ndf/src/ndf/progress/plan/run_upgrade.py::failed_before_resume`・`plugins/ndf/src/ndf/progress/plan/run.py`・`plugins/ndf/src/ndf/progress/plan/run_assemble.py`・`plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_run`・`plugins/ndf/tests/progress/test_plan_run_upgrade.py`
+- **変更内容:** 入口の行、記録に無い最初の耐久ステップを実行し始めたときの再開の行（子へ渡す環境で解決した `ndf` のパスとバージョンを含む）、再開の前の失敗の行（`lock_busy`・`dbos_init_failed`・`recover_failed`）を書く。`run.py` と `run_assemble.py` の耐久ステップにはデコレータを足すだけで、名前と順序は変えない（決定 8）
 - **満たす受け入れ条件:** 5383:2・5383:8・5383:15
 - **進め方:** 失敗するテスト（設計書のテスト設計の 8 の N の記録の再開、15・決定 8 の再開の行。DBOS は手元の SQLite で動かす）→ 通す最小の実装 → 整理
 

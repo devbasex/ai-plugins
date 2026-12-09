@@ -26,7 +26,7 @@ plugins/ndf/
     ├── core/{durable.py, durable_locks.py}
     ├── progress/
     │   ├── lane/launch.py
-    │   └── plan/{cli.py, keep.py, keep_decide.py, run.py, run_decide.py,
+    │   └── plan/{cli.py, keep.py, keep_decide.py, run.py, run_assemble.py, run_decide.py,
     │             keep_leftover.py *, keep_output.py *, keep_upgrade.py *, run_upgrade.py *}
     └── domains/
         ├── hooks/guards/relay_busy.py
@@ -59,6 +59,7 @@ plugins/ndf/
 | `src/ndf/progress/plan/cli.py` | 変更 | 入口で環境をそろえ、`status` に項目を足す | `keep_upgrade`・`run_upgrade` | モジュール | `_cmd_keep`・`_cmd_run`・`_cmd_status`（変更） |
 | `src/ndf/progress/plan/run_upgrade.py` | 新設 | 耐久ワークフローの記録の行と合図の送信 | `upgrade_handoff`・`lane.launch`・`run_decide` | モジュール | `first_execution`・`entered`・`failed_before_resume`・`signal_lanes`（新設） |
 | `src/ndf/progress/plan/run.py` | 変更 | `observe` から合図を送り、耐久ステップに目印を付ける | `run_upgrade` | モジュール | `observe`（変更）、ほかの耐久ステップはデコレータを足すだけ |
+| `src/ndf/progress/plan/run_assemble.py` | 変更 | 組み立てと承認の後のマージの耐久ステップに目印を付ける | `run_upgrade` | モジュール | `assemble_release`・`give_up_assembly`・`settle_release`・`give_up_settlement` はデコレータを足すだけ |
 | `src/ndf/progress/plan/run_decide.py` | 変更 | 合図の宛先を選ぶ | 無し（追加の依存） | モジュール | `upgrade_targets`（新設） |
 | `src/ndf/progress/lane/launch.py` | 変更 | `ndf relay upgrade` を打つ | 無し（追加の依存） | モジュール | `upgrade`（新設） |
 | `src/ndf/domains/relay/signals.py` | 変更 | `upgrade.json`・`loaded.json` の読み書き | 無し（追加の依存） | モジュール | `write_upgrade`・`read_upgrade`・`update_upgrade`・`write_loaded`・`read_loaded`（新設） |
@@ -547,7 +548,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `entered` | `run_upgrade.py` | 新設 | `entered(where: Where, plan: str) -> None` | 入口への到達の行 |
-| `first_execution` | `run_upgrade.py` | 新設 | `first_execution(fn) -> fn` | 耐久ステップの本体が実際に動いた最初の 1 回に、再開の行を書くデコレータ |
+| `first_execution` | `run_upgrade.py` | 新設 | `first_execution(fn) -> fn` | 耐久ステップの本体が実際に動いた最初の 1 回に、再開の行を書くデコレータ。`run.py` の耐久ステップと、`run_assemble.py` の 4 つ（`assemble_release`・`give_up_assembly`・`settle_release`・`give_up_settlement`）に付ける |
 | `failed_before_resume` | `run_upgrade.py` | 新設 | `failed_before_resume(where: Where, plan: str, exc: BaseException) -> None` | 再開の前の失敗の行 |
 | `upgrade_targets` | `run_decide.py` | 新設 | `upgrade_targets(listed: Mapping, wrappers: Sequence[str], own: str, run: Mapping) -> list[tuple[str, str]]` | 合図を送る（名前, 起動の ID） |
 | `signal_lanes` | `run_upgrade.py` | 新設 | `signal_lanes(spec: dict, view: PlanView, rows: dict, found: Probes) -> None` | 宛先を選んで 1 回で送り、失敗を数える |
@@ -562,7 +563,7 @@ plugins/ndf/
   - 事前条件: 耐久ステップ `observe` の中で呼ぶ
   - 副作用: `ndf relay upgrade` 1 回・`run.log`・計画のリクエスト
 
-`first_execution` は `@durable.step` の内側に付ける。再生では本体が呼ばれないので、記録に無い最初の耐久ステップを DBOS の内部を読まずに判定できる。
+`first_execution` は `@durable.step` の内側に付ける。`run_assemble.py` の 4 つにも付けるのは、移行の後に記録に無い最初の耐久ステップが組み立てや承認の後のマージ（この不具合が起きた場面）になりうるためである。付けないと、決定 8 の時点に再開の行が出ず、そのステップで失敗すれば行が残らない。再生では本体が呼ばれないので、記録に無い最初の耐久ステップを DBOS の内部を読まずに判定できる。
 
 ### 異常系の処理
 
@@ -620,7 +621,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `entered`・`first_execution`・`failed_before_resume` | 再開の行が 1 回だけ・N の記録を再生して再開する | 再生だけで終わる実行は行が無い | 分類ごとの例外 |
+| `entered`・`first_execution`・`failed_before_resume` | 再開の行が 1 回だけ・N の記録を再生して再開する | 再生だけで終わる実行は行が無い・記録に無い最初の耐久ステップが `run_assemble.py` の組み立てかマージでも行が出る | 分類ごとの例外 |
 | `upgrade_targets` | 3 宛先 | 組が 1 つ違う | `launched` が null |
 | `signal_lanes` | 呼び出し 1 回 | 宛先 0 件は打たない・上限の回数 | 1 宛先だけ失敗・例外 |
 | `_cmd_keep`・`_cmd_run` | 入口の後の `os.environ` がそろう | 無し | `advance` の例外 |
