@@ -18,7 +18,7 @@ graph TD
   end
   D[<b>テストのコマンドへ渡す値</b><br/>skip_reset・URL・証跡の保存先] --> E[テストのコマンド]
   F[<b>worktree を外す</b><br/>close_for_removal → down] --> C
-  G[<b>回収 reclaim</b><br/>compose -p 環境名 down] --> C
+  G[<b>回収 reclaim</b><br/>コンテナがあれば compose -p 環境名 down] --> C
 ```
 
 設計に要る今の構造は次のとおりである。
@@ -34,9 +34,9 @@ graph TD
 | 公開 | `expose` は設定の `testenv.expose.open_command` で 1 つの環境を外部へ公開し、公開の状態を行の `expose` に記録する。`unexpose` は `close_command` で閉じてから記録を閉じる。公開が開いている行は回収しない | `testenv_sweep.expose`・`unexpose` |
 | compose へ渡す値 | `NDF_ENVIRONMENT`・`NDF_SLOT`・`NDF_WORKTREE`・`NDF_SHARED_NETWORK`・`NDF_PORT_<役割>` | `testenv_decide.compose_values` |
 | テストのコマンドへ渡す値 | `skip_reset` の値・`base_url_env` の URL・`out_env` の証跡の保存先だけ。環境名は渡らない | `testenv.test_values` |
-| 破棄 | `down` は `docker compose -p <環境名> down` を打ち、`discard_volumes` が無し・`true` か `--volumes` のときボリュームも消す。失敗したらスロットを解放しない | `testenv.down`・`_down_args` |
+| 破棄 | `down` は、compose の定義があれば `docker compose -p <環境名> down` を打ち、`discard_volumes` が無し・`true` か `--volumes` のときボリュームも消す。定義が無ければ compose を打たず、環境のコンテナ（停止済みを含む）が 1 つも残っていないと `docker ps` で確かめられたときだけ解放する。どちらの場合も、失敗したらスロットを解放しない | `testenv.down`・`_down_args`・`_workdirs` |
 | worktree を外す | `merged` と `cleanup` は `removal.remove_evacuating` から `testenv_sweep.close_for_removal` を呼び、公開を閉じて `down` を打つ。`down` が失敗したら worktree を外さない | `removal.py`・`testenv_sweep.py` |
-| 回収 | worktree の消えた未解放の行を、定義なしの `compose -p <環境名> down` で破棄して解放する。`merged` のたびと、スロットが尽きたときに走る | `testenv.reclaim`・`_reclaim_one` |
+| 回収 | worktree の消えた未解放の行を、環境のコンテナ（停止済みを含む）の持ち主で分けて片付ける。コンテナが 1 つも無い（NONE）なら、compose を打たずに解放する。どのコンテナも行の worktree から起動されている（OWN）なら、`compose_row` がメインディレクトリの定義を渡して `compose -p <環境名> down` を打ち、通れば解放する。別の位置から起動されたコンテナがある（FOREIGN）なら、`kept` にして残す。保存先を確かめられない行・公開が開いている行・`docker ps` が失敗した行も `kept` にする。`merged` のたびと、スロットが尽きたときに走る | `testenv.reclaim`・`_reclaim_one`・`compose_row`・`placement.owner_of`（`ndf.testing.testenv`） |
 | 個人設定 | `.ndf/worktree.local.json` の `testenv` を共有設定へディープマージする。手順書は「`expose` を除く」と書くが、コードは除いていない | `ndf_settings._local_overrides` |
 
 ## 文脈と制約
@@ -127,7 +127,7 @@ I3 が当たる場面: データの接頭辞は環境名から決まり、環境
 | --- | --- |
 | `testenv_store`（新設） | 共用のストアの設定を読んで検査する（I6）。起動（F1）・生死の確認と I1 の検査（F3。`container.Shell.containers` の `docker ps` で読む。決定 11）・`drop_command` の起動（F4）を持つ。`Target` に依存せず、設定・メインディレクトリ・`container.Shell` だけを受け取る。`testenv` から `testenv_store` への一方向の依存にして、循環依存を作らないためである |
 | `testenv_decide`（変更） | 環境名からデータの接頭辞を作る純粋な関数を足す（決定 2） |
-| `testenv`（変更） | `assign` が共用のモードで行に `store_prefix` を書く（設定の前に取った未解放の行にも書き足す。決定 10）。`up`・`run_test` が走る前に生死を確かめる。`test_values` が `prefix_env` で、`compose_values` が `NDF_STORE_PREFIX` で接頭辞を渡す。`down`・`_reclaim_one` が、ボリュームを消す条件のときに接頭辞の DB とキーを消す（決定 7・I3・I5） |
+| `testenv`（変更） | `assign` が共用のモードで行に `store_prefix` を書く（設定の前に取った未解放の行にも書き足す。決定 10）。`up`・`run_test` が走る前に生死を確かめる。`test_values` が `prefix_env` で、`compose_values` が `NDF_STORE_PREFIX` で接頭辞を渡す。`down`・`_reclaim_one` が、ボリュームを消す条件のときに接頭辞の DB とキーを消す。`_reclaim_one` はコンテナの無い（NONE）行でも消す（決定 7・I3・I5） |
 | `cli_env`（変更） | アクション `store-up` を足す |
 | `ndf_settings`（変更） | 個人設定の `testenv` から `expose` と `shared_store` を除いて重ねる（決定 8） |
 | 設定のスキーマ `worktree.schema.json`（変更） | `testenv.shared_store` の項目を足す |
@@ -248,11 +248,25 @@ sequenceDiagram
 
 破棄・外す・回収（共用のモード）:
 
+この設計では、ボリュームを消す条件のときは、環境のコンテナがあるかどうかによらず、接頭辞の DB とキーを消してから解放する。共用のモードでは DB とキャッシュが共用のストアにあるため、`up` を打たずに `test` だけを走らせた worktree などでは、worktree のプロジェクトにコンテナが 1 つも無いことが多い。`drop_command` を回収の OWN の分岐（compose down の後）にだけ置くと、こうした行が接頭辞の DB とキーを消されないまま解放され、共用の DB にデータが溜まり続ける（受け入れ条件 5 を満たさない）。
+
+図の前半は今の分岐をそのまま描く。`down` は compose の定義の有無で、回収はコンテナの持ち主（`placement.owner_of`）で分かれる。回収の FOREIGN（別の位置から起動されたコンテナがある）は今のまま `kept` にし、接頭辞も消さない。回収と `close_for_removal` は `--volumes` を渡さないので、ボリュームを消す条件は `discard_volumes` だけで決まる。回収の先頭の `kept`（保存先を確かめられない・公開が開いている・`docker ps` が失敗した）は今のままで、図では省く。
+
 ```mermaid
 flowchart TD
-  A[down / close_for_removal / _reclaim_one] --> B[compose -p 環境名 down<br/>今と同じ]
-  B -->|失敗| K[解放しない・今と同じ]
+  A[down / close_for_removal] --> D{compose の定義があるか}
+  D -->|ある| B[compose -p 環境名 down<br/>今と同じ]
+  D -->|無い| W{環境のコンテナが 1 つも残っていないか<br/>_workdirs。今と同じ}
+  W -->|残っている・調べられない| K[解放しない・今と同じ]
+  W -->|残っていない| C
+  RC[_reclaim_one] --> O{環境のコンテナの持ち主<br/>placement.owner_of}
+  O -->|FOREIGN| KF[kept・今と同じ<br/>接頭辞も消さない]
+  O -->|OWN| B2[compose_row で compose -p 環境名 down<br/>メインディレクトリの定義・今と同じ]
+  O -->|NONE コンテナが無い| C
+  B -->|失敗| K
+  B2 -->|失敗| K
   B -->|通った| C{ボリュームを消す条件か<br/>discard_volumes か --volumes}
+  B2 -->|通った| C
   C -->|いいえ| R[解放する]
   C -->|はい| E{行に store_prefix があり<br/>同じ接頭辞の未解放の別の行が無いか}
   E -->|いいえ| R
@@ -429,7 +443,7 @@ flowchart TD
 | 2 | 2 つの worktree の `test` に、`prefix_env` で違う値が渡る | 接頭辞を環境名でなく定数やリポジトリ名から作るように壊すと落ちる |
 | 3 | 同じ worktree で `test` を 2 回打つと、2 回とも同じ接頭辞が渡る | 接頭辞に時刻や割り当ての ID を混ぜるように壊すと落ちる |
 | 4 | 共用のモードで worktree を外すと、`drop_command` がその worktree の接頭辞でだけ 1 回打たれ、ほかの worktree の接頭辞では打たれない | `close_for_removal` の `down` が接頭辞を消さないか、すべての行の接頭辞を消すように壊すと落ちる |
-| 5 | worktree のディレクトリを消した後に回収を打つと、消えた worktree の接頭辞でだけ `drop_command` が打たれる | `_reclaim_one` が接頭辞を消さないか、生きた行の接頭辞を消すように壊すと落ちる |
+| 5 | worktree のディレクトリを消した後に回収を打つと、消えた worktree の接頭辞でだけ `drop_command` が打たれる。その worktree のプロジェクトにコンテナが 1 つも無い（NONE）場合も、compose を打たずに `drop_command` が打たれてから解放される | `_reclaim_one` が接頭辞を消さないか、生きた行の接頭辞を消すか、`drop_command` を OWN の分岐の compose down の後にだけ置くように壊すと落ちる |
 | 6 | `down --volumes` を打っても、docker へ渡る引数に共用のストアのプロジェクト名が現れず、共用のストアのボリュームを消す呼び出しも無い | `down` が共用のプロジェクトへも `compose down -v` を打つように壊すと落ちる |
 | 7 | 共用のストアのサービスが動いていないとき、`test` はテストのコマンドを起動せずに `precondition` で止まり、`summary` にプロジェクト・サービス・`store-up` が載る | 生死の確認を飛ばすか、止まっていても走らせるように壊すと落ちる |
 | 8 | `shared_store` を書かない設定では、`env`・`up`・`test`・`down`・回収の出力と docker への呼び出しが今と同じ | 共用のモードの分岐を設定の有無によらず通すように壊すと、今の `tests/domains/worktree` のテストが落ちる |
