@@ -29,7 +29,7 @@ allowed-tools:
 引数で渡された issue / plan は **ファイルパス / URL / 番号** いずれでも受け付ける:
 
 - ファイルパス (`issues/PLANxx_*.md`): 直接 Read
-- GitHub Issue URL / `#番号`: `gh issue view <num> --json title,body,labels` で取得
+- チケットの URL / チケットを指す書き方（[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)）/ 番号: チケットの題と本文を読む（コマンドは [課題管理ツールごとの事情の「3 チケットを読む」](../development-workflow/references/issue-trackers.md#3-チケットを読む)）
 - それ以外の文字列: そのまま issue 本文として扱う
 
 ## スプリント実行計画

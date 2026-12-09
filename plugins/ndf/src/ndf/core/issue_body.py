@@ -119,7 +119,7 @@ def overwrite_extra(found: Iterable[tuple[int, Optional[tuple[Overwrite, ...]]]]
                 "必要なら Redmine の履歴から戻す"
             )
     warnings.extend(more)
-    return {**({"outputs": {"overwritten": rows}} if rows else {}), **({"warnings": warnings} if warnings else {})}
+    return {**({"outputs": dict(overwritten=rows)} if rows else {}), **({"warnings": warnings} if warnings else {})}
 
 
 class LockError(OSError):
