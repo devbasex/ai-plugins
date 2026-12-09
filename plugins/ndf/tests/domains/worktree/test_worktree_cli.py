@@ -210,3 +210,24 @@ def test_testenv_store_up_without_the_setting_is_not_applicable(
     _store_up_repo(main_repo, run_git, False)
     code, out = _run(capsys, last_result, "--cwd", str(main_repo), "testenv", "store-up")
     assert code == 0 and out["status"] == result.OK and "適用外" in out["summary"]
+
+
+def test_testenv_test_with_the_store_stopped_ends_nonzero_without_running_the_test(
+    main_repo: Path, run_git: Callable, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], last_result: Callable,
+) -> None:  # fmt: skip
+    """共用のストアが止まっていれば、`test` はテストのコマンドを起動せずに 0 以外で終わり、接続先と起動の手順を示す（#5456 の条件 7）。"""
+    _store_up_repo(main_repo, run_git, True)
+    settings = main_repo / ".ndf" / "worktree.json"
+    decl = json.loads(settings.read_text(encoding="utf-8"))
+    decl["testenv"]["test_kinds"] = {"unit": {"run": "touch ran"}}
+    settings.write_text(json.dumps(decl), encoding="utf-8")
+    run_git(main_repo, "commit", "-q", "-am", "kinds")
+    run_git(main_repo, "push", "-q", "origin", "develop")
+    _run(capsys, last_result, "--cwd", str(main_repo), "create", "feat/stopped")
+    wt = main_repo / ".worktrees" / "feat" / "stopped"
+    calls = _fake_docker(monkeypatch, 0)  # docker ps が何も返さない = 止まっている
+    code, out = _run(capsys, last_result, "--cwd", str(wt), "testenv", "test", "--kind", "unit")
+    assert code != 0 and out["cause"]["kind"] == "precondition"
+    assert "shared-store" in out["summary"] and "mysql" in out["summary"] and "store-up" in out["summary"]
+    assert not (wt / "ran").exists() and all(c[1] == "ps" for c in calls)

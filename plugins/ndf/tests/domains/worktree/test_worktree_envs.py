@@ -870,3 +870,118 @@ def test_without_shared_store_reclaim_keeps_todays_calls(main_repo: Path, run_gi
     t2.book.acquire(gone, "feat/gone-none", "env-gone-none")
     assert [(i["name"], i["result"]) for i in testenv.reclaim(t2)] == [("env-gone-none", "released")]
     assert not [c for c in empty.calls if c[0][0] == "sh"]
+
+
+# 共用のストアを設定したときの割り当てと生死の確認（#5456 の受け入れ条件 1・2・3・7、I1・I4・決定 10）
+STORE_PROJECT = "shared-store"
+STORE = {"project": STORE_PROJECT, "compose_files": ["docker/store.yml"], "services": ["mysql", "valkey"],
+         "prefix_env": "TEST_DB_PREFIX", "drop_command": "true"}  # fmt: skip
+
+
+class StoreShell(FakeShell):
+    """`docker ps --filter label=<プロジェクト>` に、プロジェクトごとに決めた動いているサービスを返す。"""
+
+    def __init__(self, running: Optional[dict[str, list[str]]] = None) -> None:
+        super().__init__()
+        self.running = running if running is not None else {STORE_PROJECT: ["mysql", "valkey"]}
+
+    def runner(self, argv: list[str], cwd: Optional[Path], env: Optional[Mapping[str, str]]) -> Completed:
+        head = f"label={container.PROJECT_LABEL}="
+        label = next((a[len(head) :] for a in argv if a.startswith(head)), None)
+        if argv[1:2] == ["ps"] and "-a" not in argv and label is not None:
+            self.calls.append((argv, cwd, dict(env) if env else {}))
+            return Completed(0, "\n".join(self.running.get(label, [])), "")
+        return super().runner(argv, cwd, env)
+
+
+def _store_targets(main_repo: Path, run_git: Callable, branches: list[str], fake: FakeShell, store: object = None) -> list[testenv.Target]:
+    (main_repo / "compose.yml").write_text("services: {}\n", encoding="utf-8")
+    section = {"port_band": [20000, 21000], "port_roles": {"http": 1}, "shared_network": "ndf-shared",
+               "test_kinds": {"e2e": {"run": "exit 3"}}, "shared_store": STORE if store is None else store}  # fmt: skip
+    _declare(main_repo, run_git, {"localenv": {"kind": "compose", "compose_files": ["compose.yml"]}, "testenv": section})
+    out = []
+    for branch in branches:
+        t = testenv.target(create.create(main_repo, branch).path, fake.shell())
+        assert t is not None
+        out.append(t)
+    return out
+
+
+def _passed_prefixes(fake: FakeShell) -> list[str]:
+    return [env["TEST_DB_PREFIX"] for argv, _, env in fake.calls if argv[:2] == ["sh", "-c"]]
+
+
+def test_shared_store_passes_distinct_prefixes_per_worktree_and_the_same_twice(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell()
+    a, b = _store_targets(main_repo, run_git, ["feat/a", "feat/b"], fake)
+    for t in (a, a, b, b):
+        assert testenv.run_test(t, "e2e") == 3
+    first, again, other, other_again = _passed_prefixes(fake)
+    assert first == again and other == other_again and first != other  # 条件 3・2
+    row = a.book.current(a.key)
+    assert row is not None and row["store_prefix"] == first == testenv_decide.store_prefix(row["environment"])
+    assert testenv.compose_values(a, row)["NDF_STORE_PREFIX"] == first
+    assert testenv.compose_env(b)["NDF_STORE_PREFIX"] == other
+
+
+def test_shared_store_broken_setting_takes_no_row(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell()
+    (t,) = _store_targets(main_repo, run_git, ["feat/bad"], fake, {**STORE, "project": "Bad.Name"})
+    with pytest.raises(testenv.TestenvError, match="shared_store.project"):
+        testenv.assign(t)
+    assert t.book.current(t.key) is None and t.book.rows() == []
+
+
+def test_shared_store_adds_prefix_to_a_row_taken_before_the_setting(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell()
+    (t,) = _store_targets(main_repo, run_git, ["feat/old"], fake)
+    name = testenv.environment_name(t, "feat/old")
+    t.book.acquire(t.key, "feat/old", name)  # 共用のモードを設定する前に取った行（store_prefix が無い）
+    assert "store_prefix" not in t.book.current(t.key)
+    assert testenv.run_test(t, "e2e") == 3
+    assert t.book.current(t.key)["store_prefix"] == testenv_decide.store_prefix(name) == _passed_prefixes(fake)[0]
+
+
+def test_env_items_and_metrics_carry_store_prefix(main_repo: Path, run_git: Callable) -> None:
+    from ndf.contracts import result
+
+    (t,) = _store_targets(main_repo, run_git, ["feat/env"], StoreShell())
+    out = cli_env._te_env("worktree", t, argparse.Namespace())
+    assert result.errors(out) == []
+    prefix = t.book.current(t.key)["store_prefix"]
+    assert out["items"][0]["store_prefix"] == prefix and out["metrics"]["store_prefix"] == prefix
+
+
+def test_shared_store_three_worktrees_send_only_ps_to_the_store_project(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell()
+    targets = _store_targets(main_repo, run_git, ["feat/x", "feat/y", "feat/z"], fake)
+    for t in targets:
+        assert testenv.run_test(t, "e2e") == 3
+    to_store = [argv[1:] for argv, _, _ in fake.calls if argv[0] == "true" and any(STORE_PROJECT in a for a in argv)]
+    assert to_store and all(args[0] == "ps" for args in to_store)  # 条件 1・I4: 共用のストアを起動も変更もしない
+    assert len(_passed_prefixes(fake)) == 3
+
+
+def test_shared_store_stopped_refuses_test_without_running_the_command(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell({STORE_PROJECT: ["mysql"]})
+    (t,) = _store_targets(main_repo, run_git, ["feat/stop"], fake)
+    with pytest.raises(testenv.TestenvError) as err:
+        testenv.run_test(t, "e2e")
+    message = str(err.value)
+    assert STORE_PROJECT in message and "valkey" in message and "ndf worktree testenv store-up" in message and "ndf-shared" in message
+    assert not [c for c in fake.calls if c[0][:1] == ["sh"]]  # 条件 7: テストのコマンドを起動しない
+    with pytest.raises(testenv.TestenvError):
+        testenv.up(t)
+    assert not [c for c in fake.calls if "up" in c[0]]
+
+
+def test_shared_store_refuses_when_the_worktree_project_runs_a_shared_service(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell()
+    (t,) = _store_targets(main_repo, run_git, ["feat/i1"], fake)
+    environment = testenv.assign(t)["environment"]
+    fake.running[environment] = ["app", "mysql"]
+    for action in (lambda: testenv.run_test(t, "e2e"), lambda: testenv.up(t)):
+        with pytest.raises(testenv.TestenvError, match="mysql") as err:
+            action()
+        assert environment in str(err.value) and "app" not in str(err.value).split("動いている:")[-1]
+    assert not [c for c in fake.calls if c[0][:1] == ["sh"] or "up" in c[0]]

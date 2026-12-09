@@ -100,6 +100,8 @@ def run_localenv(tool: str, args: argparse.Namespace) -> dict[str, Any]:
 def _te_env(tool: str, t: testenv.Target, args: argparse.Namespace) -> dict[str, Any]:
     row = testenv.assign(t)
     out = {k: row[k] for k in ("environment", "slot", "worktree", "branch", "ports")}
+    if row.get("store_prefix"):  # 共用のストアのときだけ載せる
+        out["store_prefix"] = row["store_prefix"]
     return result.result(tool, result.OK, f"テスト環境 {row['environment']}（スロット {row['slot']}）", [out], out)
 
 
