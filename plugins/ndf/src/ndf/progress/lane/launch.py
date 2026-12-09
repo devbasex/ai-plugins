@@ -19,7 +19,8 @@
   `ndf lanes row end <スプリントの ID> --outcome cancelled` で行を中止にする（`progress cancel` はレーンの行を書かない）。
   開発ループの行は、先に `ndf loop stop <レーン> --by organizer --now` でループをその場で止める
 - 行を始める入力も再起動の入力も、先頭を `/goal /ndf:development-workflow <引数> -- <終わりの条件>` にする（#3858。`start_prompt`）。
-  `/goal` が無いと conductor は並びを打って応答を終え、レーンが止まる。終わりの条件は行が `ndf lanes row end` で終わったとき。
+  `/goal` が無いと conductor は並びを打って応答を終え、レーンが止まる。終わりの条件は行が `ndf lanes row end` で終わったときと、
+  NDF の結果が返すターンを終える合図（`contracts.lane_wait.TURN_END`）を引いた報告でターンを終えたときの 2 つ（#5350）。
   hook（`guards.unattended`）はこの 1 行目を conductor の起動と読む
 - 認証の失敗で `/goal` が外れたレーンを再起動する: 入力の先頭に `/goal` を置き、`ndf progress next <スプリントの ID>` で
   止まった所から続ける（`goal_prompt`。#3243）。開発ループの行は `ndf loop get <レーン>` で続ける。アカウントが
@@ -57,6 +58,7 @@ from ndf import identity
 from ndf.adapters import claude
 from ndf.contracts import result
 from ndf.contracts import named_cap
+from ndf.contracts.lane_wait import TURN_END
 from ndf.progress import command
 from ndf.progress.lane import CANCELLED, LaneRow, PlanView
 from ndf.progress.lane.types import DEFAULT_MODE
@@ -261,8 +263,15 @@ def resume_commands(sprint_id: str, loop: Optional[str] = None, takeover: bool =
 GOAL = "/goal"
 
 
-# 目標の終わりの条件（`/goal` の `--` の後）。行はスプリントのステートマシンの完了と同じ口（`ndf lanes row end`）で終わる
-GOAL_END = "終わり: この行が `ndf lanes row end` で終わったとき（返った next を打ち続けて工程を進め、行の終わりまで止まらない）"
+# 目標の終わり方（#5350 の決定 1）。行はスプリントのステートマシンの完了と同じ口（`ndf lanes row end`）で終わる。
+# 自分では進められない待ちでは、NDF の結果が返すターンを終える合図を引いた報告でターンを終え、`/goal` をクリアさせる
+GOAL_ENDINGS = (
+    "この行が `ndf lanes row end` で終わったとき",
+    f"NDF の結果が『{TURN_END}』を返し、その文を引いた報告でターンを終えたとき"
+    "（待ちが解けると、耐久ワークフローが同じ `/goal` コマンドを付けて起動し直す）",
+)
+# 目標の終わりの条件（`/goal` の `--` の後）
+GOAL_END = f"終わり: {'。または、'.join(GOAL_ENDINGS)}。それまでは返った next を打ち続けて工程を進め、止まらない"
 
 
 def _goal_line(args: list[str], prefix: str) -> str:

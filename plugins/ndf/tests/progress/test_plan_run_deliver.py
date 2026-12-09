@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf import identity
+from ndf.contracts.lane_wait import TURN_END
 from ndf.progress import lane, model, plan, store
 from ndf.progress.lane import launch
 from ndf.progress.plan import run, run_decide
@@ -254,6 +255,7 @@ def test_4304_a_lane_without_the_question_open_is_relaunched_with_the_answer(ope
     ((lane_name, first, seated),) = delivering.seen["replace"]
     assert lane_name == "a" and seated is True and f"ndf lanes row resumed {sid}" in first and "A 案" in first
     assert first.startswith(GOAL_HEAD) and "/goal" not in first[len(GOAL_HEAD) :]
+    assert TURN_END in first[: len(GOAL_HEAD)]
     assert _request(opened, delivering.pid, key)[0].delivered == "launch"
 
 
@@ -269,6 +271,8 @@ def test_4261_a_batched_release_result_relaunches_the_lane_with_the_goal_line(op
     assert got["ok"] is True and got["via"] == "launch" and delivering.seen["answer"] == []
     ((_, first, _),) = delivering.seen["replace"]
     assert first.startswith(GOAL_HEAD) and "まとめたリリースの結果" in first and f"ndf lanes row resumed {sid}" in first
+    # 条件 7（#5350）: 起動し直しの入力の終わりの条件も、ターンを終える合図を含む新しい条件である
+    assert TURN_END in first[: len(GOAL_HEAD)]
 
 
 def test_4261_a_relaunch_takes_the_prefix_from_the_chosen_entry_or_does_not_launch(opened, delivering, monkeypatch):
