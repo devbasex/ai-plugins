@@ -20,6 +20,8 @@ import hashlib
 import os
 import secrets
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
@@ -85,12 +87,19 @@ def target(path: Path, shell: Optional[container.Shell] = None) -> Optional[Targ
 # --- 割り当て ------------------------------------------------------------------
 
 
+@contextmanager
+def _store_errors(suffix: str = "") -> Iterator[None]:
+    """共用のストアの `StoreError` を `TestenvError` へ包み直す（文言は元の文言に `suffix` を足したもの）。"""
+    try:
+        yield
+    except testenv_store.StoreError as exc:
+        raise TestenvError(f"{exc}{suffix}") from exc
+
+
 def shared_store(t: Target) -> Optional[testenv_store.Store]:
     """設定の共用のストア。無ければ `None`、形が違えば `TestenvError`。"""
-    try:
+    with _store_errors():
         return testenv_store.parse(t.section, t.main_dir.name)
-    except testenv_store.StoreError as exc:
-        raise TestenvError(str(exc)) from exc
 
 
 def _check_store(t: Target, environment: str) -> None:
@@ -98,10 +107,8 @@ def _check_store(t: Target, environment: str) -> None:
     store = shared_store(t)
     if store is None:
         return
-    try:
+    with _store_errors():
         testenv_store.ensure_running(store, t.shell, environment)
-    except testenv_store.StoreError as exc:
-        raise TestenvError(str(exc)) from exc
 
 
 def environment_name(t: Target, branch: Optional[str]) -> str:
@@ -347,10 +354,8 @@ def _drop_data(t: Target, row: dict[str, Any]) -> None:
     prefix = _prefix_to_drop(row, t.book.rows()) if store is not None else None
     if store is None or prefix is None:
         return
-    try:
+    with _store_errors(f"。スロットは解放していない: {row['environment']}"):
         testenv_store.drop_prefix(store, t.main_dir, t.shell, prefix)
-    except testenv_store.StoreError as exc:
-        raise TestenvError(f"{exc}。スロットは解放していない: {row['environment']}") from exc
 
 
 def down(t: Target, volumes: bool = False) -> int:
