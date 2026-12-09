@@ -38,6 +38,21 @@
       ]
     },
     {
+      "id": "T16",
+      "title": "本文のまとまりの形を作る（純粋な関数）",
+      "files": [
+        "plugins/ndf/src/ndf/core/issue_body.py",
+        "plugins/ndf/tests/core/test_issue_body.py"
+      ],
+      "lines": 150,
+      "criteria": [
+        "5418:4"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
       "id": "T3",
       "title": "Redmine のアダプターを作る",
       "files": [
@@ -77,7 +92,8 @@
         "5418:22"
       ],
       "after": [
-        "T3"
+        "T3",
+        "T16"
       ]
     },
     {
@@ -88,7 +104,7 @@
         "plugins/ndf/src/ndf/domains/tickets/__init__.py",
         "plugins/ndf/tests/core/test_issue_body.py"
       ],
-      "lines": 380,
+      "lines": 230,
       "criteria": [
         "5418:4"
       ],
@@ -351,7 +367,8 @@
       "name": "退行テストと管理先の判定",
       "tasks": [
         "T1",
-        "T2"
+        "T2",
+        "T16"
       ],
       "after": []
     },
@@ -376,6 +393,10 @@
         {
           "unit": "Redmine のアダプター",
           "reason": "読み取りと書き込みがアダプターの Client と応答の変換を使う"
+        },
+        {
+          "unit": "退行テストと管理先の判定",
+          "reason": "注記を encode_block で包み、with_id_line で ndf-id の行を足す"
         }
       ]
     },
