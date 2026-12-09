@@ -48,6 +48,7 @@ from ndf.adapters import ci, github_merge
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
 from ndf.core import branch_strategy, json_pointer, merge_approval, places, release_approval, release_config, requirements_history
+from ndf.core.acceptance_port import with_overwrites
 from ndf.core.production_merge import PROJECT_FILE
 from ndf.core.requirements_decide import RequirementsError
 from ndf.domains.release import (
@@ -86,8 +87,7 @@ from ndf.domains.release import (
 from ndf.domains.release import dispatch_decide as dd
 from ndf.progress import release_local
 from ndf.domains.release import ndf_settings as decl_mod
-from ndf.domains.release import plugins as plugins_mod
-from ndf.domains.release import version_store as store_mod
+from ndf.domains.release import plugins as plugins_mod, version_store as store_mod
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(__name__)
@@ -997,4 +997,4 @@ def main(argv: list[str]) -> int:
         out = HANDLERS[args.command](args)
     except (github_mod.GitHubError, *(t for t, _k in _ERRORS)) as exc:
         out = _stopped_of(exc, args.command)
-    return result.emit(out)
+    return result.emit(with_overwrites(out))

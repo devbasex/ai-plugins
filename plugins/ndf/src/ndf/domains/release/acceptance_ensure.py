@@ -9,13 +9,15 @@ Issue の管理先が Redmine のリポジトリでは、CD の workflow は API
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
+from filelock import Timeout
+
 from ndf.adapters import redmine
 from ndf.adapters.github import GitHub
-from ndf.core import branch_strategy, issue_body, tracker
+from ndf.core import acceptance_port, branch_strategy, issue_body, tracker
 from ndf.domains import tickets
 from ndf.domains.release import acceptance_record, record, record_decide, record_read
 from ndf.domains.release.acceptance_record import IssueSource
@@ -30,15 +32,18 @@ def defers_acceptance(root: Path) -> bool:
 
 
 def issue_source_of(root: Path, hub: GitHub) -> IssueSource:
-    """`root` のリポジトリの管理先の、Issue の本文の読み先。"""
+    """`root` のリポジトリの管理先の、Issue の本文の読み先。
+
+    Redmine では `acceptance.read_bodies` と同じ読み方（`acceptance_port`）をする。API キーを持たない担当が手元に残した確認の記録を
+    本文へ書いてから読むので、対応の記録のコピーから確認が欠けない。"""
     main = tracker.redmine_main(root)
     if main is None:
         return acceptance_record.github_issues(hub)
 
-    def read(numbers: Sequence[int]) -> dict[int, Optional[str]]:
+    def read(numbers: Sequence[int]) -> Mapping[int, Optional[str]]:
         try:
-            return issue_body.body_store(main, tickets.ticket_io).read_many(numbers)
-        except tickets.FAILURES as exc:
+            return acceptance_port.bodies_with_pending(main, numbers)
+        except (*tickets.FAILURES, issue_body.LockError, Timeout) as exc:
             raise AcceptanceError(f"確認の表のあるチケットの本文を読めない: {exc}") from exc
 
     return IssueSource(read, tracker.ref_prefix(main), defers_acceptance(main))

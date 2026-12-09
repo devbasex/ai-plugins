@@ -66,7 +66,7 @@ from ndf.domains.records import (
     spec,
     usage,
 )
-from ndf.core import branch_strategy, durable, issue_body, start_point
+from ndf.core import acceptance_port, branch_strategy, durable, issue_body, start_point
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import command, definition, flow, invoke, model, stage_inputs, store
 from ndf.progress.invoke import INPUT_ENV
@@ -834,4 +834,4 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main(argv: list[str]) -> int:
-    return result.emit(_run(_parser().parse_args(argv)))
+    return result.emit(acceptance_port.with_overwrites(_run(_parser().parse_args(argv))))

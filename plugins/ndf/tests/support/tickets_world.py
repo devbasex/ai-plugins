@@ -11,7 +11,9 @@ import fake_redmine
 import pytest
 
 from ndf.adapters import redmine, run_log
+from ndf.core import acceptance_port
 from ndf.domains import tickets
+from ndf.domains.loop import acceptance
 from ndf.domains.tickets import TicketsContext, context_of, read
 
 URL = "https://redmine.example.test"
@@ -51,6 +53,8 @@ def joined(root: Path, monkeypatch: pytest.MonkeyPatch, **sections: Any) -> Worl
     `sections` は `.ndf/project.json` に足すセクション（`branch_strategy` など）。"""
     monkeypatch.setattr(redmine, "_held", KEY)
     monkeypatch.setattr(run_log, "_extra_secrets", [])
+    monkeypatch.setitem(acceptance_port._held, "reader", acceptance.ticket_bodies)
+    monkeypatch.setattr(acceptance_port, "_overwrites", [])
     read.reset_cache()
     main = root / "main"
     (main / ".git").mkdir(parents=True, exist_ok=True)

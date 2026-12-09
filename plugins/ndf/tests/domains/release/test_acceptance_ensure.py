@@ -11,12 +11,14 @@ from pathlib import Path
 from typing import Any
 
 import git_sandbox
+import httpx
 import pytest
 from tickets_world import World, joined, without_key
 
 from ndf.contracts import result
 from ndf.core import issue_body
-from ndf.core.requirements_decide import parse_doc
+from ndf.core.requirements_decide import Criterion, parse_doc
+from ndf.domains.loop import acceptance
 from ndf.domains.records import cli as records_cli
 from ndf.domains.records import close_decide, requirements_cmd
 from ndf.domains.release import (
@@ -210,6 +212,27 @@ def test_reading_the_records_with_a_key_adds_the_missing_acceptance_once(world, 
     assert len(hub.comments(11)) == 2 and _issue_reads(hub) == []
     again = _run(monkeypatch, capsys, world, hub, "records", "--pr", "11", "--version", VERSION, "--bodies")
     assert again["outputs"]["acceptance_targets"] == out["outputs"]["acceptance_targets"] and len(hub.comments(11)) == 2
+
+
+def test_the_added_acceptance_holds_the_records_a_worker_left_on_hand(world, monkeypatch, capsys) -> None:
+    monkeypatch.setattr("ndf.core.places.prepare_locks", lambda cwd: world.root / "locks")
+    hub = _hub()
+    _released(hub, world, monkeypatch)
+    path = "issues/9/requirements.md"
+    criteria = (Criterion(1, "条件", C3), Criterion(2, "条件 2", C1))
+    acceptance.save_pending(world.main, 9, acceptance.PendingRecord(RUN, path, criteria, {2: "worker"}, ()))
+
+    def edited(request: httpx.Request) -> httpx.Response:
+        world.fake.human_edit(9, world.fake.issues[9]["description"] + "\n人の追記", user=8)
+        return world.fake.route(request, json.loads(request.content))
+
+    world.fake.rules.append((lambda r: r.method == "PUT", edited))
+    out = _run(monkeypatch, capsys, world, hub, "records", "--pr", "11", "--version", VERSION)
+    made = acceptance_record.read_map(hub, 11, VERSION, None).as_json()
+    (table,) = [t for t in made["runs"][0]["tables"] if t["requirements"] == path]
+    assert len(table["rows"]) == 2 and acceptance.pending_records(world.main, 9) == []
+    assert "worker" in world.fake.issues[9]["description"]
+    assert [(o["issue"], o["user_id"]) for o in out["outputs"]["overwritten"]] == [(9, 8)] and "上書きした" in out["warnings"][0]
 
 
 def test_reading_the_records_without_a_key_stops_with_the_command(world, monkeypatch, capsys) -> None:

@@ -39,7 +39,7 @@ from filelock import FileLock
 from ndf import cli
 from ndf.adapters import git, github, launch_records, redmine
 from ndf.contracts import limits, result
-from ndf.core import branch_strategy, issue_body, requirements_docs, tracker
+from ndf.core import acceptance_port, branch_strategy, issue_body, requirements_docs, tracker
 from ndf.core.plan import inputs_decide as inputs
 from ndf.core.requirements_decide import DIGEST_CHARS, Criterion, Doc, RequirementsError, needs_requirements
 from ndf.domains import tickets
@@ -69,17 +69,15 @@ def read_bodies(cwd: Path, issues: Sequence[int]) -> dict[int, str]:
     """Issue ごとの本文。1 件は `read_body`、2 件以上は 1 回の GraphQL のクエリ（`github.graphql-batch` 件ごと）でまとめて読む。
 
     まとめた Issue の数だけ GitHub を呼ばない（#3908 の r1-8）。読めない Issue があれば `AcceptanceError`。管理先が Redmine なら
-    チケットの本文（キーが無ければコピー）に手元の記録を重ねた文を返す（`_ticket_bodies`）。
+    チケットの本文（キーが無ければコピー）に手元の記録を重ねた文を返す（`ticket_bodies`）。
     """
     main = tracker.redmine_main(cwd)
-    if main is not None:
-        return _ticket_bodies(main, issues)
-    if len(issues) == 1:
+    if main is None and len(issues) == 1:
         return {issues[0]: read_body(cwd, issues[0])}
-    got = issue_body.GitHubBodies(_hub(cwd)).read_many(issues)
+    got = issue_body.GitHubBodies(_hub(cwd)).read_many(issues) if main is None else ticket_bodies(main, issues)
     unread = sorted(n for n, body in got.items() if body is None)
     if unread:
-        raise acc.AcceptanceError(f"Issue {', '.join(f'#{n}' for n in unread)} の本文を読めない")
+        raise acc.AcceptanceError(f"{'Issue' if main is None else 'チケット'} {', '.join(f'#{n}' for n in unread)} の本文を読めない")
     return {n: body for n, body in got.items() if body is not None}
 
 
@@ -113,7 +111,7 @@ class PendingRecord(NamedTuple):
 def _pending_file(ctx: tickets.TicketsContext, issue: int) -> Path:
     path = tickets_read.pending_path(ctx, issue)
     if path is None:
-        raise acc.AcceptanceError("環境変数 REDMINE_URL が無い（手元の確認の記録の保存先を決められない）")
+        raise tracker.ConfigError("環境変数 REDMINE_URL が無い（手元の確認の記録の保存先を決められない）")
     return path
 
 
@@ -141,7 +139,8 @@ def pending_records(main: Path, issue: int) -> list[PendingRecord]:
 def flush_pending(main: Path, issue: int) -> issue_body.Rewritten:
     """手元の記録を足した順に当てた本文を 1 回で書き、書けた行だけを手元から除く（キーを持つプロセスが呼ぶ）。
 
-    書く間に足された行は残り、次の呼び出しで書く。書けなければ例外のまま返し、何も除かない。"""
+    書く間に足された行は残り、次の呼び出しで書く。書けなければ例外のまま返し、何も除かない。
+    書く間の人の編集を上書きしたら、`acceptance_port` がコマンドの結果に載せる。"""
     ctx = tickets.context_of(main)
     with _pending_lock(ctx, issue) as path:
         rows = launch_records.whole_rows(path)
@@ -154,6 +153,7 @@ def flush_pending(main: Path, issue: int) -> issue_body.Rewritten:
         return body
 
     got = issue_body.rewrite(issue_body.body_store(main, tickets.ticket_io), issue_body.BodyLocks(main), issue, change)
+    acceptance_port.note_overwrites(issue, got.overwritten)
     written = {row["id"] for row in rows}
     with _pending_lock(ctx, issue) as path:
         left = [row for row in launch_records.whole_rows(path) if row["id"] not in written]
@@ -161,20 +161,21 @@ def flush_pending(main: Path, issue: int) -> issue_body.Rewritten:
     return got
 
 
-def _ticket_bodies(main: Path, issues: Sequence[int]) -> dict[int, str]:
-    """チケットごとの本文に、手元の記録を重ねた文。キーがあれば、先に手元の記録を本文へ書く。"""
+def ticket_bodies(main: Path, issues: Sequence[int]) -> dict[int, Optional[str]]:
+    """チケットごとの本文に、手元の記録を重ねた文。キーがあれば、先に手元の記録を本文へ書く。Redmine に無いチケットは None。
+
+    `ndf/__main__.py` が `acceptance_port` に差し込み、リリースの対応の記録を作る処理も同じ読み方をする。"""
     if redmine.held_key() is not None:
         for n in issues:
             flush_pending(main, n)
     got = issue_body.body_store(main, tickets.ticket_io).read_many(issues)
-    out: dict[int, str] = {}
-    for n, body in got.items():
-        if body is None:
-            raise acc.AcceptanceError(f"チケット #{n} の本文を読めない")
-        for entry in pending_records(main, n):
-            body = entry.applied(body)
-        out[n] = body
-    return out
+    return {n: None if body is None else _with_records_on_hand(main, n, body) for n, body in got.items()}
+
+
+def _with_records_on_hand(main: Path, issue: int, body: str) -> str:
+    for entry in pending_records(main, issue):
+        body = entry.applied(body)
+    return body
 
 
 def write_body(cwd: Path, issue: int, body: str) -> None:
@@ -294,13 +295,13 @@ def _record(a: argparse.Namespace) -> dict[str, Any]:
     if lost:
         raise acc.AcceptanceError(f"条件 {lost} の記録が表から読み戻せない（手段に `—` だけを渡していないか）")
     key = (a.run, doc.path)
-    main, overwritten = tracker.redmine_main(a.cwd), []
+    main = tracker.redmine_main(a.cwd)
     if main is not None and redmine.held_key() is None:
         save_pending(main, a.issue, PendingRecord(a.run, doc.path, tuple(doc.criteria), pre, tuple(a.post_release)))
         summary = f"#{a.issue}: 手元に記録した（実行 {a.run} / {doc.path}。{len(rows)} 件。キーを持つ会話が次に本文へ書く）"
         return result.result(TOOL, result.OK, summary, _items({n: c for n, c in want.items() if c is not None}))
     if main is not None:
-        overwritten.append((a.issue, flush_pending(main, a.issue).overwritten))
+        flush_pending(main, a.issue)
     got = issue_body.rewrite(
         _Bodies(a.cwd) if main is None else issue_body.body_store(main, tickets.ticket_io),
         issue_body.BodyLocks(a.cwd),
@@ -309,7 +310,7 @@ def _record(a: argparse.Namespace) -> dict[str, Any]:
         verify=lambda body: not _unsettled(body, key, rows, want),
         retries=reapply_limit(),
     )
-    extra = issue_body.overwrite_extra([*overwritten, (a.issue, got.overwritten)])
+    extra = issue_body.overwrite_extra([(a.issue, got.overwritten)])
     checks = inputs.counted(inputs.read_tables(got.body).get(key), _digest_pairs(doc.criteria))
     if not got.settled:
         # ロックの外の書き手が古い本文で上書きし続けた

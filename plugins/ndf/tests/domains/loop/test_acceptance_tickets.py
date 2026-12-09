@@ -149,6 +149,22 @@ def test_the_record_reports_an_edit_it_overwrote(world, loop) -> None:
     assert "上書きした" in got["warnings"][0]
 
 
+@pytest.mark.parametrize(("argv", "state"), [(("check",), "stopped"), (("show",), "ok"), (("check", "--criteria", "7:9"), "stopped")])
+def test_reading_reports_an_edit_overwritten_by_the_records_on_hand(world, loop, argv: tuple[str, ...], state: str) -> None:
+    def edited(request: httpx.Request) -> httpx.Response:
+        world.fake.human_edit(7, "報告を直した", user=8)
+        return world.fake.route(request, json.loads(request.content))
+
+    acceptance.save_pending(world.main, 7, _entry(1))
+    world.fake.rules.append((lambda r: r.method == "PUT", edited))
+    digest = ("--criteria-digest", f"7:{DOC.criteria_digest}") if "--criteria" in argv else ()
+    got = loop(argv[0], "--issue", "7", "--run", RUN, *argv[1:], *digest)
+    assert got["status"] == state and [(o["issue"], o["user_id"]) for o in got["outputs"]["overwritten"]] == [(7, 8)]
+    assert "上書きした" in got["warnings"][0]
+    # 1 回の上書きは 1 回だけ伝える
+    assert "warnings" not in loop("show", "--issue", "7", "--run", RUN)
+
+
 def test_without_a_copy_the_worker_stops_and_names_the_command(world, loop, monkeypatch) -> None:
     without_key(monkeypatch)
     tickets_read.drop_copy(world.ctx, 7)

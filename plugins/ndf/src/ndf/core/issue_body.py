@@ -122,6 +122,17 @@ def overwrite_extra(found: Iterable[tuple[int, Optional[tuple[Overwrite, ...]]]]
     return {**({"outputs": dict(overwritten=rows)} if rows else {}), **({"warnings": warnings} if warnings else {})}
 
 
+def add_overwrites(out: dict[str, Any], found: Iterable[tuple[int, Optional[tuple[Overwrite, ...]]]]) -> dict[str, Any]:
+    """組み終えた結果 `out` に、番号ごとの上書きの報告を足して返す。前から載っている報告と警告は残す。"""
+    extra = overwrite_extra(found)
+    if "warnings" in extra:
+        out["warnings"] = [*(out["warnings"] if "warnings" in out else ()), *extra["warnings"]]
+    if "outputs" in extra:
+        outputs = out["outputs"] if "outputs" in out else {}
+        out["outputs"] = {**outputs, **{k: [*(outputs[k] if k in outputs else ()), *rows] for k, rows in extra["outputs"].items()}}
+    return out
+
+
 class LockError(OSError):
     """ロックのディレクトリかファイルを用意できない（権限が無いなど）。"""
 

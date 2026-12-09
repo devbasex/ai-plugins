@@ -37,7 +37,7 @@ from ndf import cli, contracts, identity
 from ndf.adapters import git, github
 from ndf.adapters.git import GitError
 from ndf.contracts import facts, limits, result
-from ndf.core import places
+from ndf.core import acceptance_port, places
 from ndf.domains import tickets
 from ndf.domains.loop import acceptance, acceptance_decide, check_trigger, design_tests
 from ndf.domains.loop import control_decide as ctl
@@ -309,4 +309,4 @@ def _run(a: argparse.Namespace) -> dict[str, Any]:
 
 
 def main(argv: list[str]) -> int:
-    return result.emit(_run(_parser().parse_args(argv)))
+    return result.emit(acceptance_port.with_overwrites(_run(_parser().parse_args(argv))))
