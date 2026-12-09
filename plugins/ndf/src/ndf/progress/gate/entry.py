@@ -47,7 +47,7 @@ from ndf.contracts.worker_kinds import (
 )
 from ndf.core import branch_strategy, merge_approval, places, route
 from ndf.core.worker_outcome import optional_outputs
-from ndf.progress import carry, command, invoke, model, reopening, requirements_stage, run, stages, store, units_cli
+from ndf.progress import carry, command, invoke, model, reopening, requirements_stage, run, stages, store, tickets_stage, units_cli
 from ndf.progress.gate import carrying
 from ndf.progress.gate.answering import (
     Answer,
@@ -85,7 +85,7 @@ from ndf.progress.gate.records import answers, approved_head
 from ndf.progress.gate.release import request_release, take_reply
 from ndf.progress.gate.targets import TargetReader
 from ndf.progress.plan import external
-from ndf.progress.records import sync_records, tracker_records
+from ndf.progress.records import tracker_records
 
 
 class Carried(Exception):
@@ -729,7 +729,7 @@ def _cmd_give(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, An
         return result.stopped(TOOL, "transient", f"{exc}。同じコマンドを打ち直す")
     # 開き直した工程の終了のマーカーを課題と PR の本文から外す（同じキーの送り直しは書き直さない）
     if out["items"] and not out["metrics"].get("replayed"):
-        _, errors = sync_records(run.read(st, a.machine_id), cwd, tracker_records)
+        _, errors = tickets_stage.synced(run.read(st, a.machine_id), st.root, cwd, tracker_records)
         return command.with_warnings(out, after=[f"{e}（ndf progress resync {a.machine_id} で揃える）" for e in errors])
     return out
 

@@ -240,6 +240,33 @@ def test_a_work_without_a_key_leaves_the_record_for_the_session_that_has_one(wor
     assert "- [x] 作業場所の用意" in _body(world)
 
 
+def test_a_command_with_nothing_left_to_write_does_not_read_the_ticket_again(world, st, env, capsys, monkeypatch) -> None:
+    tid = _new(capsys)
+    run.advance(st, tid, world.main, env.env)
+    with monkeypatch.context() as m:
+        without_key(m)
+        run.work(st, tid, world.main, env.env)
+    _waited(st, tid, env.env, world.main)  # 作業が書けなかった記録を 1 回だけ引き継ぐ
+    assert "- [x] 作業場所の用意" in _body(world)
+    world.fake.requests.clear()
+    monkeypatch.setattr(env.prs, "read", lambda number: pytest.fail("PR の本文を読んだ"))
+    _waited(st, tid, env.env, world.main)
+    run.advance(st, tid, world.main, env.env)
+    assert world.fake.requests == []
+
+
+def test_a_note_already_written_is_not_checked_again(world, tmp_path) -> None:
+    def view(comment: int) -> Any:
+        context = {"issues": [TICKET], "pr": PR, "retro_url": f"{COMMENT}{comment}"}
+        return SimpleNamespace(machine_id="sprint:o/r:s1", context=lambda: context)
+
+    root = tmp_path / "state"
+    assert tickets_stage.retro_written(view(11), root, world.main) == [] and len(_notes(world)) == 1
+    world.fake.requests.clear()
+    assert tickets_stage.retro_written(view(11), root, world.main) == [] and world.fake.requests == []
+    assert tickets_stage.retro_written(view(12), root, world.main) == [] and len(_notes(world)) == 2
+
+
 def test_an_edit_overwritten_by_the_record_is_in_the_result(world, st, env, capsys) -> None:
     tid = _new(capsys)
 
@@ -379,22 +406,23 @@ def test_wait_passes_the_place_it_was_typed_and_a_sprint_in_progress_is_not_clea
     assert out["metrics"]["state"] == "completed" and purge == [(tid, False)] and "退避先に残した" in out["warnings"]
 
 
-def _finished(monkeypatch: pytest.MonkeyPatch) -> Callable[[Path | None], dict[str, Any]]:
+def _finished(monkeypatch: pytest.MonkeyPatch, root: Path) -> Callable[[Path | None], dict[str, Any]]:
     v = SimpleNamespace(machine_id="sprint:o/r:s1", whole="completed", context=lambda: {"issues": [TICKET]})
     monkeypatch.setattr(records, "sync_records", lambda *_a: ([], []))
     out = result.result("progress", result.OK, "済んだ")
-    return lambda cwd: tickets_stage.finished_wait(dict(out), v, None, cwd, records.tracker_records)  # type: ignore[arg-type]
+    st = SimpleNamespace(root=root)
+    return lambda cwd: tickets_stage.finished_wait(dict(out), v, st, cwd, records.tracker_records)  # type: ignore[arg-type]
 
 
-def test_wait_hands_the_cleanup_over_once_and_not_without_a_cwd(world, purge, monkeypatch) -> None:
-    waited = _finished(monkeypatch)
+def test_wait_hands_the_cleanup_over_once_and_not_without_a_cwd(world, purge, monkeypatch, tmp_path) -> None:
+    waited = _finished(monkeypatch, tmp_path)
     assert "warnings" not in waited(None) and purge == []
     assert waited(world.main)["warnings"] == ["退避先に残した"] and purge == [("sprint:o/r:s1", False)]
 
 
-def test_wait_does_nothing_more_where_issues_are_on_github(world, purge, monkeypatch) -> None:
+def test_wait_does_nothing_more_where_issues_are_on_github(world, purge, monkeypatch, tmp_path) -> None:
     (world.main / ".ndf" / "project.json").write_text("{}", encoding="utf-8")
-    assert "warnings" not in _finished(monkeypatch)(world.main) and purge == []
+    assert "warnings" not in _finished(monkeypatch, tmp_path)(world.main) and purge == []
 
 
 # --- 差し込み ---

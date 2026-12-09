@@ -72,7 +72,7 @@ from ndf.progress.folding import (
     step_location,
     step_progress,
 )
-from ndf.progress.records import RecordsOf, SyncFailure, sync_records, tracker_records
+from ndf.progress.records import RecordsOf, SyncFailure, tracker_records
 from ndf.progress.run_failed import APPROVAL_STALE, failed_gaps, failed_routes, stale_routes
 from ndf.progress.run_approval import approved_seen, consume_answer, prior_approval, standing_approval
 from ndf.progress.run_view import (
@@ -367,7 +367,7 @@ class Env:
 
 def resync(st: store.Store, machine_id: str, cwd: Path, env: Env) -> dict[str, Any]:
     v = read(st, machine_id)
-    items, errors = sync_records(v, cwd, env.records)
+    items, errors = tickets_stage.synced(v, st.root, cwd, env.records)
     implement, stored = design_record.IMPLEMENT_DEFINITION.stem, [e.stored() for e in errors]
     if resync_drafts(v, implement, stored):  # 同期の前に工程「実装」が終わっていて、残した結果が変わる
         append(st, machine_id, lambda now: resync_drafts(now, implement, stored))
@@ -418,7 +418,7 @@ class Drive:
 
     def synced(self) -> list[SyncFailure]:
         """行を終えた後に進捗記録を書き直す。記録の失敗は工程を止めず警告に載せ、返す。"""
-        _, errors = sync_records(read(self.st, self.machine_id), self.cwd, self.env.records)
+        _, errors = tickets_stage.synced(read(self.st, self.machine_id), self.st.root, self.cwd, self.env.records)
         self.warnings.extend(map(str, errors))
         return errors
 
@@ -628,7 +628,7 @@ def _compared_move(d: Drive, first: bool) -> tuple[View, Move]:
 def _drive(d: Drive) -> dict[str, Any]:
     first = read(d.st, d.machine_id)
     tickets_stage.require_tickets(d.cwd)
-    d.warnings.extend(tickets_stage.write_back(first, d.cwd, d.env.records))  # 前に書けなかったチケットの記録をここで書く（#5418）
+    d.warnings.extend(tickets_stage.write_back(first, d.st.root, d.cwd, d.env.records))  # 前に書けなかったチケットの記録（#5418）
     if not model.is_terminal(first.whole) and places.CONTEXT_CHECKOUT not in first.context():
         # この変更より前のスプリントへチェックアウトの識別を書き足す（#5300）。識別を持つスプリントでは読み直さない
         command.note_checkout(d.st, d.machine_id, d.cwd)
@@ -642,7 +642,7 @@ def _drive(d: Drive) -> dict[str, Any]:
         moved = None if docs is None else docs.migration_move(TOOL, v.context(), m.action, d)
         out = moved or play_move(d, v, m)
         if out is not None:
-            d.warnings.extend(tickets_stage.retro_written(read(d.st, d.machine_id), d.cwd))
+            d.warnings.extend(tickets_stage.retro_written(read(d.st, d.machine_id), d.st.root, d.cwd))
             return command.with_warnings(run_view.with_drift(out, d.drift), before=d.warnings)
     raise AssertionError("手の数が行とステップの数を超えた")
 

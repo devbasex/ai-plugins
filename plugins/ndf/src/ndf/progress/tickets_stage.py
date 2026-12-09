@@ -2,7 +2,9 @@
 
 `ndf.progress.run` の行数の上限のため分けた。どの関数も、管理先が Redmine でなければ何もしない。
 
-- `write_back`: 前景のコマンド（API キーを持つプロセス）が、`## 進行`・手元の受け入れ条件の記録・振り返りを指す注記を書く
+- `synced`: 進捗記録を書き直し、チケットへ書けなかった記録があれば、作業の保存先にマーカーを残す
+- `write_back`: 前景のコマンド（API キーを持つプロセス）が、マーカーのあるときだけ `## 進行` と手元の受け入れ条件の記録を書き直す。振り返りを
+  指す注記は、まだ書いていない URL のときだけ書く
 - `missing_pr`・`retro_gap`: 工程「振り返り」の、記録の PR と `retro_url` の確かめ
 - `finished_wait`: 前景の `wait` が、バックグラウンドで完了したスプリントの記録と文書の片付けを引き継ぐ
 """
@@ -24,6 +26,8 @@ from ndf.progress.run_view import RETRO_STAGE_ID, STARTED, View, event_payload, 
 RETRO_URL, PR = "retro_url", "pr"
 # 工程の開始の事象の payload のキー。工程に入った時刻（コピーを読み直すかの境目）
 ENTERED = "entered_at"
+# 作業の保存先（`store.work_root`）に置くファイル。書けなかった記録が残るマーカーと、注記を書き終えた振り返りの URL
+CARRIED_FILE, NOTED_FILE = "tickets-carried", "retro-noted"
 
 
 def require_tickets(cwd: Path) -> None:
@@ -46,21 +50,63 @@ def entered(v: View, stage: str) -> Optional[datetime]:
     return datetime.fromisoformat(held) if isinstance(held, str) else started.at
 
 
-def write_back(v: View, cwd: Path, make: Callable[[Path], records.RecordsOf]) -> list[str]:
-    """手元の進行の状態から、チケットの記録と注記を書く。書けなかった理由を返す（次の前景のコマンドがもう一度書く）。
+def _mark_carried(root: Path, machine_id: str) -> Path:
+    mark = store.work_root(root, machine_id) / CARRIED_FILE
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.touch()
+    return mark
 
-    API キーを持たないプロセスは何も書かない。書く中身は手元の状態から作るので、何度打っても記録は重ならない。"""
+
+def synced(
+    v: View, root: Path, cwd: Path, make: Callable[[Path], records.RecordsOf]
+) -> tuple[list[dict[str, Any]], list[records.SyncFailure]]:
+    """進捗記録を書き直す（`records.sync_records`）。`root` はステートマシンの保存先。
+
+    管理先が Redmine なら、書く前にマーカーを置き、すべて書けたときだけ消す。途中で落ちても、次の前景のコマンドが書き直す。"""
+    if tracker.redmine_main(cwd) is None:
+        return records.sync_records(v, cwd, make)
+    mark = _mark_carried(root, v.machine_id)
+    items, errors = records.sync_records(v, cwd, make)
+    if not errors and redmine.held_key() is not None:
+        mark.unlink(missing_ok=True)
+    return items, errors
+
+
+def write_back(v: View, root: Path, cwd: Path, make: Callable[[Path], records.RecordsOf]) -> list[str]:
+    """前に書けなかったチケットの記録と注記を、手元の進行の状態から書く。書けなかった理由を返す（次の前景のコマンドがもう一度書く）。
+
+    未書き込みのマーカーが無ければ、Redmine も GitHub も読まない。API キーを持たないプロセスは書かずにマーカーだけを置く。これから流す作業が、途中で
+    止まっても手元に受け入れ条件の記録を残しうるためである。"""
     main = tracker.redmine_main(cwd)
-    if main is None or redmine.held_key() is None:
+    if main is None:
         return []
-    _, errors = records.sync_records(v, cwd, make)
-    return [*map(str, errors), *_write_retro(main, v.context())]
+    if redmine.held_key() is None:
+        _mark_carried(root, v.machine_id)
+        return []
+    carried = (store.work_root(root, v.machine_id) / CARRIED_FILE).exists()
+    errors = synced(v, root, cwd, make)[1] if carried else []
+    return [*map(str, errors), *_write_new_retro(main, v, root)]
 
 
-def retro_written(v: View, cwd: Path) -> list[str]:
+def retro_written(v: View, root: Path, cwd: Path) -> list[str]:
     """今の手の中で終えた工程「振り返り」の注記を書く。書けなかった理由を返す（API キーを持たないプロセスは何も書かない）。"""
     main = tracker.redmine_main(cwd)
-    return [] if main is None or redmine.held_key() is None else _write_retro(main, v.context())
+    return [] if main is None or redmine.held_key() is None else _write_new_retro(main, v, root)
+
+
+def _write_new_retro(main: Path, v: View, root: Path) -> list[str]:
+    """注記を書き終えた URL なら、重複を確かめる読み取りもせずに済ませる。"""
+    context = v.context()
+    if RETRO_URL not in context:
+        return []
+    noted = store.work_root(root, v.machine_id) / NOTED_FILE
+    if noted.exists() and noted.read_text(encoding="utf-8") == context[RETRO_URL]:
+        return []
+    errors = _write_retro(main, context)
+    if not errors:
+        noted.parent.mkdir(parents=True, exist_ok=True)
+        noted.write_text(context[RETRO_URL], encoding="utf-8")
+    return errors
 
 
 def unwritten(v: View, cwd: Path) -> list[str]:
@@ -114,7 +160,7 @@ def finished_wait(
     文書の片付け（#5300 の決定 5）の結果を足す。`cwd` が無いか管理先が Redmine でなければ `out` のまま。"""
     if cwd is None or tracker.redmine_main(cwd) is None:
         return out
-    warnings = write_back(v, cwd, make)
+    warnings = write_back(v, st.root, cwd, make)
     docs = command.issue_docs
     if docs is not None and model.is_terminal(v.whole):
         out = docs.with_purge(out, st, cwd, v.machine_id, warnings, launched=False)

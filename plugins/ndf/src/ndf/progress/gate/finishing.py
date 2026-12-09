@@ -68,7 +68,7 @@ from ndf.progress.run_view import (
     released_bundle,
     work_root,
 )
-from ndf.progress.records import sync_records, tracker_records
+from ndf.progress.records import tracker_records
 
 # 手で終える操作が MVV 判定のステップを打つ口。テストは差し替える
 judge_invoker: run.Invoker = invoke.invoke
@@ -133,7 +133,7 @@ def _reopen_stage(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str
     読み取りから追記までは、回答と共有する排他（`store.approval_lock`）の中で行う。"""
     with store.approval_lock(st, a.machine_id):
         planned, seqs = _append_reopen(a, st, revoker(shared_hub(cwd), "開き直さない"))
-    _, errors = sync_records(run.read(st, a.machine_id), cwd, tracker_records)
+    _, errors = tickets_stage.synced(run.read(st, a.machine_id), st.root, cwd, tracker_records)
     unsynced = [f"{e}（{run_failed.shell(run_failed.cmd('resync', a.machine_id, '--cwd', str(cwd)))} で揃える）" for e in errors]
     return command.with_warnings(_reopened_result(a, planned, seqs), after=[*planned.warnings, *unsynced])
 
