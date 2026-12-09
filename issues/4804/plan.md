@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4804-requirements.md](./issue-4804-requirements.md)。課題は https://github.com/devbasex/ai-plugins/issues/4804 である。受け入れ条件は `4804:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-4804-design.md](./issue-4804-design.md)。詳細設計書: [issue-4804-design-detail.md](./issue-4804-design-detail.md)
+- 要求仕様: [issue-4804-requirements.md](requirements.md)。課題は https://github.com/devbasex/ai-plugins/issues/4804 である。受け入れ条件は `4804:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-4804-design.md](design.md)。詳細設計書: [issue-4804-design-detail.md](design-detail.md)
 - モード: `standard`（関数を新設し、スプリントの課題が 4 件あるため）
 
 ## 修正対象

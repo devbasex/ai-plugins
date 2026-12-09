@@ -1,10 +1,10 @@
 # 承認資料の確認: 確認の担当を専用の作業ディレクトリで動かし、担当が変えたファイルだけで止まる（#5066）
 
-これまで、承認資料を読み手役に読ませるコマンド（`ndf document-rebuild gate`）は、コマンドを打ったディレクトリ全体の変更を担当の起動の前後で比べていた。そのため、並列のほかのレーンが同じディレクトリへ書いたファイルを「直してよいファイルの外を変えた」と数えて止まっていた（[要求仕様](./issue-5066-requirements.md)）。この設計では、確認の担当（コマンドが起動する AI の作業者。担当は自分の下で読み手役の AI を立てて文書を読ませる）を専用の worktree で動かす。worktree は、確認の始めに固定したコミット（設計のゲートでは PR の head と照らしたコミット）から作る。前後の比べは、その worktree と、担当に読ませた保存先の入力のファイルだけで行う。担当が直した文書は、その worktree で確かめを通した版をそのまま worktree でコミットし、PR のブランチへ push する。確認のコマンドはコマンドを打ったディレクトリを書き換えず、追いつかせるのに必要な情報（作業場所・ブランチ・取得元・push したコミット）を結果で返す。呼び出し側は、その条件を確かめられたときだけ、コマンドを打ったディレクトリのブランチを push したコミットへ fast-forward で追いつかせる。止まった回と push まで届かなかった回の直しは、保存先に残して次の回で続ける。採らなかった見分け方は決定の記録に、比べた手段は末尾の外部の調査にある。
+これまで、承認資料を読み手役に読ませるコマンド（`ndf document-rebuild gate`）は、コマンドを打ったディレクトリ全体の変更を担当の起動の前後で比べていた。そのため、並列のほかのレーンが同じディレクトリへ書いたファイルを「直してよいファイルの外を変えた」と数えて止まっていた（[要求仕様](requirements.md)）。この設計では、確認の担当（コマンドが起動する AI の作業者。担当は自分の下で読み手役の AI を立てて文書を読ませる）を専用の worktree で動かす。worktree は、確認の始めに固定したコミット（設計のゲートでは PR の head と照らしたコミット）から作る。前後の比べは、その worktree と、担当に読ませた保存先の入力のファイルだけで行う。担当が直した文書は、その worktree で確かめを通した版をそのまま worktree でコミットし、PR のブランチへ push する。確認のコマンドはコマンドを打ったディレクトリを書き換えず、追いつかせるのに必要な情報（作業場所・ブランチ・取得元・push したコミット）を結果で返す。呼び出し側は、その条件を確かめられたときだけ、コマンドを打ったディレクトリのブランチを push したコミットへ fast-forward で追いつかせる。止まった回と push まで届かなかった回の直しは、保存先に残して次の回で続ける。採らなかった見分け方は決定の記録に、比べた手段は末尾の外部の調査にある。
 
 ## 今の姿
 
-要求仕様書（[issue-5066-requirements.md](./issue-5066-requirements.md)。要求の正）が、2026-12-01 の止まりと、メインディレクトリにほかのレーンが今も書くファイルを示している。この文書は、担当の変更をどう見分けるかだけを書く。
+要求仕様書（[issue-5066-requirements.md](requirements.md)。要求の正）が、2026-12-01 の止まりと、メインディレクトリにほかのレーンが今も書くファイルを示している。この文書は、担当の変更をどう見分けるかだけを書く。
 
 ```mermaid
 sequenceDiagram
@@ -21,7 +21,7 @@ sequenceDiagram
     G-->>G: 増えた・変わったファイルを<br/>すべて担当の変更として数える
 ```
 
-- 担当の起動と確かめは [docrebuild/gate.py](../plugins/ndf/src/ndf/domains/docrebuild/gate.py) の `drive_gate` にある。担当は [docrebuild/drive.py](../plugins/ndf/src/ndf/domains/docrebuild/drive.py) の `drive.run_worker_at` で起動する。作業ディレクトリは、コマンドを打ったディレクトリ（`args.cwd`）である
+- 担当の起動と確かめは [docrebuild/gate.py](../../plugins/ndf/src/ndf/domains/docrebuild/gate.py) の `drive_gate` にある。担当は [docrebuild/drive.py](../../plugins/ndf/src/ndf/domains/docrebuild/drive.py) の `drive.run_worker_at` で起動する。作業ディレクトリは、コマンドを打ったディレクトリ（`args.cwd`）である
 - 前後の比べは `dirty_files` と `_outside_fixable` が行う。`dirty_files` は、`git status` の未コミットの変更と追跡しないファイルを返す（Git が無視するファイルは除く）。増えたか中身が変わったファイルのうち、直してよいファイルでないものを欠けにする
 - 設計のゲートで直してよいファイルは、次の 2 つである。設計 PR の文書（コマンドを打ったディレクトリからの相対のパス）と、保存先（`--state-dir`）の下の承認資料の作業用のファイル・題の案である。リリースのゲートは文書を読ませないので、直してよいファイルは保存先の下だけにある
 - 担当には、保存先の下のファイルも読ませる。質問の一覧と質問の文、素材のファイル（PR の URL・題・変更量など）、前に読ませた承認資料、文書の抜き出し、起動指示である（`gate_prompt`・`plan_reads`）。直してよいのは、このうち承認資料の作業用のファイルと題の案だけである。保存先がリポジトリの中の Git が無視しない場所にあれば、ほかの入力の変更も `dirty_files` に現れて欠けになる。無視する場所かリポジトリの外にあれば、これまでも比べていない
@@ -29,7 +29,7 @@ sequenceDiagram
 - 担当が終わると、`verify_worker` が 1 つの処理で次の 2 つを確かめる。読ませた対象ごとに、最後に読ませた時点のハッシュが今の中身と同じか（`_target_gap`。文書は `current_hash` がコマンドを打ったディレクトリのファイルから求める。抜き出しを読ませた文書は `_as_whole` が全体のハッシュに読み替える）と、外の変更が無いか（`_outside_fixable`）である
 - 担当が直した設計 PR の文書は、コマンドを打ったディレクトリでコミットして push する（`push_fixed`）
 - 文書を開くとき、`doc_file` は、途中のディレクトリを含めてシンボリックリンクを経由しない通常ファイルかを確かめ、違えば止まる（`drive.regular_file`）
-- 担当の起動の設定（`.ndf/launch.json` と MCP の定義）は、`ndf worker run` が根のディレクトリから読む。根は、担当の作業ディレクトリから親へたどって最初に `.git` を持つディレクトリである。この処理は [launch_settings.py](../plugins/ndf/src/ndf/adapters/launch_settings.py) の `prepared` と `launch_root` にある。承認はリポジトリごとに Git の共通ディレクトリで引く（`launch_approval.repo_key`）
+- 担当の起動の設定（`.ndf/launch.json` と MCP の定義）は、`ndf worker run` が根のディレクトリから読む。根は、担当の作業ディレクトリから親へたどって最初に `.git` を持つディレクトリである。この処理は [launch_settings.py](../../plugins/ndf/src/ndf/adapters/launch_settings.py) の `prepared` と `launch_root` にある。承認はリポジトリごとに Git の共通ディレクトリで引く（`launch_approval.repo_key`）
 - **根本原因**: 前後の比べがディレクトリ全体を見ており、誰が書いたかを区別しない。担当とほかのレーンは、同じディレクトリを作業ディレクトリにしている。そのため、ほかのレーンの書いたファイルが担当の変更に見える
 
 ## 文脈と制約
@@ -167,7 +167,7 @@ graph TD
 | 回収の候補がある回 | 上に加え、候補ごとに `git status --ignored` 1・lock を外す 1・削除 1 | 0 | 上に加え、候補ごとに、ほかの保存先の `gate.lock` を 1 回と実行中の印を 1 回試す |
 
   直した文書を届ける回は、決定 3 のコミットと push の分が増える。表のプロセスの照会は gate の分である。`ndf worker run` は、Claude Code が終わった後にセッションの子孫が残っていれば、上限（30 秒）まで 1 秒ごとに、終わった子をすべて回収してから、待つ候補のプロセスの番号とセッションの ID を読む（引き取り手になれた回は自分の直接の子、なれなかった回はすべてのプロセス）。
-- 理由: 保存先は利用者が指定するので、パスが一致するだけでは NDF が作ったと言えない。作る前に記録を書き、作るのと同じコマンドで確認の ID を入れた lock を掛け、外す前に記録と登録を照らす。そうすれば、外す対象を NDF がその確認で作ったものに限れる。記録が残ったパスを利用者が使っても、lock の理由の ID が違うので外さない。担当の子孫を起動の時点で 1 つの木に集め、その木が空になるまで lock を持つ。そうすれば gate は、プロセスの一覧も環境変数も読まずに、担当が書き終えたかを lock 1 つで見分けられる。ほかのレーンや利用者のプロセスの環境（認証情報を含みうる）を読み込まず、同じ利用者の無関係なプロセスが動いていても待たない。プロセスの一覧を順に読む方法と違い、親が終わった直後に子が生まれても見落とさない。待つ範囲を Claude Code のセッションに限り、上限を設ければ、担当が常駐のプロセスを残しても `ndf worker run` と gate は必ず返る。待ち終えたかを状態のファイルに書けば、lock が OS に放された回（強制で終わらされた回）も、担当の子孫が残りうる回として見分けられる。回収が記録の保存先の `gate.lock` を確かめれば、実行中の印を持たない間の確認の worktree も外さない。同じ保存先の確認を、結果ファイルを書き終えるまで排他にすれば、後発の確認が先行の承認資料・題の案・起動指示・結果 JSON と結果ファイルを書き換えたり読んだりしない。`git worktree remove` は、`--force` が無くても Git が無視するファイルを消す。detached の HEAD にある push していないコミットがあっても止めない。そこで、無視されるファイルと HEAD まで確かめ、未保存のものが無いときだけ外す。`--force` は担当の変更も消すので共通原則 C4 に当たり、使わない。記録を保存先から切り離して 1 か所に置けば、別の保存先で確認を続けても、回収済みの記録と印のファイルが残らない。lock の形には、[core/converge/worktree.py](../plugins/ndf/src/ndf/core/converge/worktree.py) の部品を使う。cross 系の作業の worktree と同じ部品である
+- 理由: 保存先は利用者が指定するので、パスが一致するだけでは NDF が作ったと言えない。作る前に記録を書き、作るのと同じコマンドで確認の ID を入れた lock を掛け、外す前に記録と登録を照らす。そうすれば、外す対象を NDF がその確認で作ったものに限れる。記録が残ったパスを利用者が使っても、lock の理由の ID が違うので外さない。担当の子孫を起動の時点で 1 つの木に集め、その木が空になるまで lock を持つ。そうすれば gate は、プロセスの一覧も環境変数も読まずに、担当が書き終えたかを lock 1 つで見分けられる。ほかのレーンや利用者のプロセスの環境（認証情報を含みうる）を読み込まず、同じ利用者の無関係なプロセスが動いていても待たない。プロセスの一覧を順に読む方法と違い、親が終わった直後に子が生まれても見落とさない。待つ範囲を Claude Code のセッションに限り、上限を設ければ、担当が常駐のプロセスを残しても `ndf worker run` と gate は必ず返る。待ち終えたかを状態のファイルに書けば、lock が OS に放された回（強制で終わらされた回）も、担当の子孫が残りうる回として見分けられる。回収が記録の保存先の `gate.lock` を確かめれば、実行中の印を持たない間の確認の worktree も外さない。同じ保存先の確認を、結果ファイルを書き終えるまで排他にすれば、後発の確認が先行の承認資料・題の案・起動指示・結果 JSON と結果ファイルを書き換えたり読んだりしない。`git worktree remove` は、`--force` が無くても Git が無視するファイルを消す。detached の HEAD にある push していないコミットがあっても止めない。そこで、無視されるファイルと HEAD まで確かめ、未保存のものが無いときだけ外す。`--force` は担当の変更も消すので共通原則 C4 に当たり、使わない。記録を保存先から切り離して 1 か所に置けば、別の保存先で確認を続けても、回収済みの記録と印のファイルが残らない。lock の形には、[core/converge/worktree.py](../../plugins/ndf/src/ndf/core/converge/worktree.py) の部品を使う。cross 系の作業の worktree と同じ部品である
 - 採らなかった案: 保存先の下の決まった名前の場所に作り、同じ場所に残りがあれば強制で外す（利用者の worktree をパスの一致だけで消しうる。同じ保存先で動いている先行の実行の worktree も消す。別の保存先でやり直すと残りが回収されない）
 - 採らなかった案: 作った後に `git worktree lock` を別のコマンドで掛ける（間で落ちると lock の無い worktree が残り、回収の条件から外れ続ける）
 - 採らなかった案: 同じ保存先で確認を並べ、承認資料などの入出力を確認ごとに分ける（呼び出し側が読む出力のパスが確認ごとに変わり、工程の承認の前の確認と並列開発計画のリリースのプランを直す必要がある。同じ PR の承認資料を 2 つの確認が別々に作っても、使えるのは 1 つだけである）
@@ -257,9 +257,9 @@ graph TD
   - 工程の外で gate を直接打つ AI の手順書にも、追いつかせる手順を足す（決定 3 の 8）
 - 壊れうる箇所: 保存先の表に、所有の記録の置き場（メインディレクトリの `.ndf/var/state/gate-worktrees/`）の行を足す
 - 壊れうる箇所: 既存のテストの偽の担当は、保存先の親（コマンドを打ったディレクトリ）へ書いて外の変更を作っている（`test_stops_without_records` の `outside-file`）。偽の担当が受け取る作業ディレクトリへ書くように直す
-- 壊れうる箇所: 確定仕様の手順 4・5 は、担当がコマンドを打ったディレクトリで動き、起動の前からある変更を中身で比べると書いている。同じ変更で書き直す。確定仕様は [ndf-reading-check-before-approval-gate.md](../docs/specifications/ndf-reading-check-before-approval-gate.md) である
+- 壊れうる箇所: 確定仕様の手順 4・5 は、担当がコマンドを打ったディレクトリで動き、起動の前からある変更を中身で比べると書いている。同じ変更で書き直す。確定仕様は [ndf-reading-check-before-approval-gate.md](../../docs/specifications/ndf-reading-check-before-approval-gate.md) である
 - 壊れうる箇所: 保存先がリポジトリの中の Git が無視しない場所だと、担当の作業ディレクトリが追跡しないディレクトリとして現れる。現れるのは、コマンドを打ったディレクトリの `git status` である
-  - 工程の承認の前の確認（[rechecking.py](../plugins/ndf/src/ndf/progress/gate/rechecking.py) ）が渡す保存先は、`.ndf/var/state/progress-work/` の下である。`.ndf/var/.gitignore` が無視する（2026-12-07 に `git check-ignore -v` で確かめた）
+  - 工程の承認の前の確認（[rechecking.py](../../plugins/ndf/src/ndf/progress/gate/rechecking.py) ）が渡す保存先は、`.ndf/var/state/progress-work/` の下である。`.ndf/var/.gitignore` が無視する（2026-12-07 に `git check-ignore -v` で確かめた）
   - 並列開発計画のリリースのプラン（`lanes-release.json`）が渡す保存先（`{state_dir}/gate`）が無視される場所かは、確かめていない
   - 現れても、比べは担当の作業ディレクトリで行うので止まりにはつながらない
 
@@ -297,7 +297,7 @@ graph TD
 | 決定 3（結果の形） | `outputs.review_again.sync`・`kept_fix`・`kept_worktrees` を含む結果が、`docrebuild.cli.adopt` の検証を通る | スキーマに足さないと `invalid` で落ちる |
 | 決定 3（リンク） | 担当の作業ディレクトリの文書か途中のディレクトリをシンボリックリンクに置き換えると、どの文書もコミットせずに止まる。リンク先のファイルは読まれず、変わらない | 確かめた版の読み取りがリンクをたどると落ちる |
 
-関数の置き場所・仕様・異常系・単体テストの観点は [詳細設計](./issue-5066-design-detail.md) にある。
+関数の置き場所・仕様・異常系・単体テストの観点は [詳細設計](design-detail.md) にある。
 
 ## 設計の結果
 
@@ -318,7 +318,7 @@ graph TD
 | # | 候補 | バージョン | ライセンス | 最後のリリースの日付 | 終了のアナウンス | 要件を満たすか | 出典 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | LIB1 | git worktree（`git worktree add --detach --lock --reason` と `git worktree remove`） | 2.53.0（`git --version`。パッケージは `1:2.53.0-1ubuntu1.2`） | GPL-2（`/usr/share/doc/git/copyright`） | 未確認（下の「確かめられなかったこと」） | 未確認 | 満たす。作って外すまでを実測した（作る 0.86 秒・外す 0.17 秒・67 MB）。NDF はすでに `release/workspace.py`・`crossrefactor/workspace.py` で detached の worktree を作っている。`--lock --reason` を付けた作成で、作った直後から登録に lock と理由が付くことと、`--force` を付けない削除が Git の無視するファイルだけの worktree を外すことを、一時のリポジトリで確かめた（2026-12-07）。一部だけの取り出し（`git sparse-checkout`）は、linked worktree で打つと共有の `.git/config` に `extensions.worktreeConfig = true` を書き足したので使わない（2026-12-07 に測った） | `git --version`・`dpkg -s git`・`/usr/share/doc/git/copyright`・測った Python のスクリプト（`git -c core.hooksPath=/dev/null worktree add --quiet --detach <一時ディレクトリ> HEAD` と `git worktree remove --force`）（2026-12-07） |
-| LIB2 | Claude Code の起動で Tool の場所を絞る（`--add-dir`・`--permission-mode dontAsk`。NDF の `claude.permission_args` が `tools` の権限で使う） | 2.1.337（`claude --version`） | 未確認 | 未確認 | 未確認 | 満たさない。full の起動の Bash はどこへでも書けるので、前後の比べが残る | [claude.py](../plugins/ndf/src/ndf/adapters/claude.py) の `permission_args`・`claude --version`（2026-12-07） |
+| LIB2 | Claude Code の起動で Tool の場所を絞る（`--add-dir`・`--permission-mode dontAsk`。NDF の `claude.permission_args` が `tools` の権限で使う） | 2.1.337（`claude --version`） | 未確認 | 未確認 | 未確認 | 満たさない。full の起動の Bash はどこへでも書けるので、前後の比べが残る | [claude.py](../../plugins/ndf/src/ndf/adapters/claude.py) の `permission_args`・`claude --version`（2026-12-07） |
 | LIB3 | OS の機能でプロセスの書き込みを閉じ込める（bubblewrap など） | — | — | — | — | 満たさない。2026-12-07 の開発コンテナに `bwrap`・`firejail` が無い（`which bwrap firejail` が見つけたのは `unshare` だけ）。利用者の環境にも入れてもらう必要がある | `which bwrap firejail unshare`（2026-12-07） |
 
 ### 確かめられなかったこと

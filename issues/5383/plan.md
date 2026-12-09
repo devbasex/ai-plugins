@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5383-requirements.md](./issue-5383-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5383 ）。受け入れ条件は `5383:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5383-design.md](./issue-5383-design.md)。詳細設計書: [issue-5383-design-detail.md](./issue-5383-design-detail.md)
+- 要求仕様: [issue-5383-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5383 ）。受け入れ条件は `5383:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5383-design.md](design.md)。詳細設計書: [issue-5383-design-detail.md](design-detail.md)
 - モード: `standard`（公開インタフェースが変わり、触るファイルが 4 を超えるため、設計書と実装計画を省かない）
 
 ## 修正対象

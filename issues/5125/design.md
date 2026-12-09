@@ -1,10 +1,10 @@
 # リリースの承認資料: 3 行を読めずに止まったとき、行が無いのか書き方が違うのかと、読める書き方が分かる（#5125）
 
-これまで、リリースの承認資料の 3 行（提示したコミット・マージ先・設定のバージョン）が箇条書きや表で書かれていると、値が合っていても「（行が無い）」とだけ表示されて止まり、書き方が原因だと分からなかった（[要求仕様](./issue-5125-requirements.md)）。この設計では、3 行を今の PR と比べる共通の関数が、行ごとに「読める行がある」「見出しを含む行はあるが読めない書き方」「行が無い」を見分け、読めないときは読める書き方の例を 1 行添えるようにする。読み方そのものは緩めず、今と同じく行頭から見出しで始まる行だけを読む。採らなかった読み方は決定の記録に、外部の調査を省いた理由は末尾にある。
+これまで、リリースの承認資料の 3 行（提示したコミット・マージ先・設定のバージョン）が箇条書きや表で書かれていると、値が合っていても「（行が無い）」とだけ表示されて止まり、書き方が原因だと分からなかった（[要求仕様](requirements.md)）。この設計では、3 行を今の PR と比べる共通の関数が、行ごとに「読める行がある」「見出しを含む行はあるが読めない書き方」「行が無い」を見分け、読めないときは読める書き方の例を 1 行添えるようにする。読み方そのものは緩めず、今と同じく行頭から見出しで始まる行だけを読む。採らなかった読み方は決定の記録に、外部の調査を省いた理由は末尾にある。
 
 ## 今の姿
 
-要求仕様書（[issue-5125-requirements.md](./issue-5125-requirements.md)。要求の正）が、止まった事象と、書き方ごとに読めるかを示している。この文書は、どこで見分けるかと、読み方を緩めない理由だけを書く。
+要求仕様書（[issue-5125-requirements.md](requirements.md)。要求の正）が、止まった事象と、書き方ごとに読めるかを示している。この文書は、どこで見分けるかと、読み方を緩めない理由だけを書く。
 
 ```mermaid
 graph TD
@@ -15,13 +15,13 @@ graph TD
     C --> F[違う行ごとに<br/>見出し 値か「行が無い」]
 ```
 
-- 3 行を比べるのは `material_wrong` の 1 か所である。この関数は [release_approval.py](../plugins/ndf/src/ndf/core/release_approval.py) にあり、次の 2 つのコマンドが呼ぶ
-  - 承認資料を読み手役に読ませるコマンド。[docrebuild/gate.py](../plugins/ndf/src/ndf/domains/docrebuild/gate.py) の `material_mismatch` が呼ぶ。止まりの種類は `precondition` である
-  - 承認資料を PR に示すコマンド。[release/trail.py](../plugins/ndf/src/ndf/domains/release/trail.py) が呼ぶ。止まりの種類は `refused`（`TrailError`）である
+- 3 行を比べるのは `material_wrong` の 1 か所である。この関数は [release_approval.py](../../plugins/ndf/src/ndf/core/release_approval.py) にあり、次の 2 つのコマンドが呼ぶ
+  - 承認資料を読み手役に読ませるコマンド。[docrebuild/gate.py](../../plugins/ndf/src/ndf/domains/docrebuild/gate.py) の `material_mismatch` が呼ぶ。止まりの種類は `precondition` である
+  - 承認資料を PR に示すコマンド。[release/trail.py](../../plugins/ndf/src/ndf/domains/release/trail.py) が呼ぶ。止まりの種類は `refused`（`TrailError`）である
 - `material_wrong` は `material_fixed` で 3 行を読む。`material_fixed` は、提示したコミットの行が読めないか、値が 40 桁の SHA で始まらなければ None を返す。そのときは 3 行とも「（行が無い）」になる。マージ先と設定のバージョンの行が読める書き方で書いてあっても、提示したコミットの行が読めなければ「行が無い」と表示される
 - `material_fixed` と `line_value` は、次の 2 つも使う
   - 承認資料を PR に示したコメント（以下、提示のコメント）を読む処理（`parse_request`）。提示のコメントは、先頭の部分（最初の空行まで）と、その後ろにコピーした承認資料の両方に、同じ見出しで始まる行を持つ。そのため、先頭の部分だけから読んでいる（`parse_request` の説明）
-  - 承認の記録の判定。[approval_decide.py](../plugins/ndf/src/ndf/domains/release/approval_decide.py) の `material_head` である
+  - 承認の記録の判定。[approval_decide.py](../../plugins/ndf/src/ndf/domains/release/approval_decide.py) の `material_head` である
 - **根本原因**: 比べる関数が、行を読めなかった理由を区別せず、読めないときの表示に読める書き方を含めていない
 
 ## 文脈と制約
@@ -103,7 +103,7 @@ graph TD
 ## 影響と危険
 
 - **働く範囲**: NDF を入れたすべてのリポジトリの、リリースの承認資料の確かめ。確かめるのは `ndf document-rebuild gate --gate release` と `release-steps present` である
-- **プロジェクトごとに違うもの**: 無い。見出しの文字は NDF が持つ（[approval_words.py](../plugins/ndf/src/ndf/core/approval_words.py) と `release_approval`）
+- **プロジェクトごとに違うもの**: 無い。見出しの文字は NDF が持つ（[approval_words.py](../../plugins/ndf/src/ndf/core/approval_words.py) と `release_approval`）
 - **当たるモード**: リリースの承認ゲートを通るすべてのモード
 - 壊れうる箇所: `material_fixed` と `line_value` は変えないので、提示のコメントと承認の記録の読み方は変わらない。`material_wrong` を使う 2 つのコマンドの理由の文は、行が読めない場合だけ変わる。今のテストに「（行が無い）」を期待値にしたものは無い（上の互換性の行の検索）
 

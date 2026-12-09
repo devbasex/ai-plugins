@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5125-requirements.md](./issue-5125-requirements.md)。課題は https://github.com/devbasex/ai-plugins/issues/5125 である。受け入れ条件は `5125:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5125-design.md](./issue-5125-design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 1・シグネチャを変える関数 0）
+- 要求仕様: [issue-5125-requirements.md](requirements.md)。課題は https://github.com/devbasex/ai-plugins/issues/5125 である。受け入れ条件は `5125:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5125-design.md](design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 1・シグネチャを変える関数 0）
 - モード: `standard`（止まったときの理由の文という公開インタフェースに触れ、スプリントの課題が 4 件あるため）
 
 ## 修正対象

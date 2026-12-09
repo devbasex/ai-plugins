@@ -1,10 +1,10 @@
 # プランのテンプレート: 差し込みの既定値の中の `{{名前}}` も、渡した値で埋まる（#4804）
 
-これまで、差し込みの既定値の中に置いた `{{名前}}` は埋まらなかった。そのため、工程（`ndf progress`）の外で設計 PR をマージするプラン（`design_merge`）が、承認を問う前に「`{{branch}}` の開いた PR が無い」で止まっていた（[要求仕様](./issue-4804-requirements.md)）。この設計では、プランを組むときに差し込みの値を決めた後、既定値から採った値の中の `{{名前}}` を、決めた値で埋めるようにする。この設計では、`--add` と `--set` で渡した値の中は埋めず、そのまま使う。そのために、並びの差し込みの前後に文字がある引数（`--test={{tests}}` など）で、差し込んだ値の中の `{{…}}` までもう一度埋めてしまうこれまでの処理も直す。採らなかった直し方は決定の記録に、外部の調査を省いた理由は末尾にある。
+これまで、差し込みの既定値の中に置いた `{{名前}}` は埋まらなかった。そのため、工程（`ndf progress`）の外で設計 PR をマージするプラン（`design_merge`）が、承認を問う前に「`{{branch}}` の開いた PR が無い」で止まっていた（[要求仕様](requirements.md)）。この設計では、プランを組むときに差し込みの値を決めた後、既定値から採った値の中の `{{名前}}` を、決めた値で埋めるようにする。この設計では、`--add` と `--set` で渡した値の中は埋めず、そのまま使う。そのために、並びの差し込みの前後に文字がある引数（`--test={{tests}}` など）で、差し込んだ値の中の `{{…}}` までもう一度埋めてしまうこれまでの処理も直す。採らなかった直し方は決定の記録に、外部の調査を省いた理由は末尾にある。
 
 ## 今の姿
 
-要求仕様書（[issue-4804-requirements.md](./issue-4804-requirements.md)。要求の正）が、事象と再現の手順を示している。この文書は、どこで埋めるかと、渡した値との扱いの違いだけを書く。
+要求仕様書（[issue-4804-requirements.md](requirements.md)。要求の正）が、事象と再現の手順を示している。この文書は、どこで埋めるかと、渡した値との扱いの違いだけを書く。
 
 ```mermaid
 graph TD
@@ -16,18 +16,18 @@ graph TD
     E --> G[gate の既定値の中の<br/>branch が残る]
 ```
 
-- 差し込みの意味と既定値は [params.json](../plugins/ndf/contracts/templates/params.json) だけが持つ。2026-12-07 の時点で、既定値に `{{…}}` を含むのは並びの差し込み `gate` の 1 つだけである。その既定値は次のとおりである
+- 差し込みの意味と既定値は [params.json](../../plugins/ndf/contracts/templates/params.json) だけが持つ。2026-12-07 の時点で、既定値に `{{…}}` を含むのは並びの差し込み `gate` の 1 つだけである。その既定値は次のとおりである
 
   ```json
   ["ndf", "ci", "ask", "--branch", "{{branch}}", "--presented-out", "{state_dir}/presented-merge-gate.json"]
   ```
 
-- `gate` を使うテンプレートは [design-merge.json](../plugins/ndf/contracts/templates/design-merge.json) と [check.json](../plugins/ndf/contracts/templates/check.json) の 2 つである。どちらも共有のステップ `merge-gate` を引く（[parts/steps.json](../plugins/ndf/contracts/templates/parts/steps.json) 。`"run": ["{{gate}}"]`）。どちらのテンプレートも `branch` を本文で直接使い、差し込みの名前の一覧（`params`）に持つ
-- 工程（`ndf progress`）が組むプランは、`gate` に自分の起動（`["true"]`）を渡す。そのため既定値を使わない（[invoke.py](../plugins/ndf/src/ndf/progress/invoke.py) の `STAGE_GATE`）
-- 値を決める `resolve`（[route/\_\_init\_\_.py](../plugins/ndf/src/ndf/core/route/__init__.py) ）は、テンプレートの本文に現れる名前（`needed`）だけに値を求める。既定値の中に現れる名前は数えない
+- `gate` を使うテンプレートは [design-merge.json](../../plugins/ndf/contracts/templates/design-merge.json) と [check.json](../../plugins/ndf/contracts/templates/check.json) の 2 つである。どちらも共有のステップ `merge-gate` を引く（[parts/steps.json](../../plugins/ndf/contracts/templates/parts/steps.json) 。`"run": ["{{gate}}"]`）。どちらのテンプレートも `branch` を本文で直接使い、差し込みの名前の一覧（`params`）に持つ
+- 工程（`ndf progress`）が組むプランは、`gate` に自分の起動（`["true"]`）を渡す。そのため既定値を使わない（[invoke.py](../../plugins/ndf/src/ndf/progress/invoke.py) の `STAGE_GATE`）
+- 値を決める `resolve`（[route/\_\_init\_\_.py](../../plugins/ndf/src/ndf/core/route/__init__.py) ）は、テンプレートの本文に現れる名前（`needed`）だけに値を求める。既定値の中に現れる名前は数えない
 - **根本原因**: 既定値の中の `{{名前}}` を埋める処理が無い。テンプレートの本文の差し込みは `_fill` で埋まるが、既定値は値として差し込まれるだけである。並びの値なら、並びの差し込みを入れる処理（`_expand_list_item`）が、要素が並びの名前だけのとき、並びの値をそのまま入れる。値の要素の中の `{{名前}}` は埋めない。そのため、テンプレートの本文に直接書いた `{{branch}}` は埋まり、既定値として入った `{{branch}}` は残る
 - 同じ形の箇所: 並びの既定値の中の `{{名前}}` を埋めない処理は、`_expand_list_item` の 1 か所である。文字の差し込みの既定値（並びでない値）にも、同じ欠けがある。`_fill_text` が `_PARAM.sub` で値を入れ、入れた値をもう一度は埋めないためである。今は文字の既定値に `{{…}}` を含むものが無いので、現れていない
-- 別の形の欠け（渡した値の埋め直し）: `_expand_list_item` は、要素に並びの名前のほかの字があるとき、並びの値を 1 つずつ要素へ入れた後に、その要素の全体を `_fill_text` に渡す。そのような要素の例は、[docs-ci.json](../plugins/ndf/contracts/templates/docs-ci.json) の `--test={{tests}}` と [impl.json](../plugins/ndf/contracts/templates/impl.json) の `--issue={{refs}}` である。そのため、差し込んだ値の中の `{{名前}}` も埋め直す。その名前が同じ回の値に無ければ、`_fill_text` が値を引けずに例外（`KeyError`）で止まる。利用者が `--add` で文字として渡した `{{…}}` が、別の値に変わるか、プランを組めずに止まる
+- 別の形の欠け（渡した値の埋め直し）: `_expand_list_item` は、要素に並びの名前のほかの字があるとき、並びの値を 1 つずつ要素へ入れた後に、その要素の全体を `_fill_text` に渡す。そのような要素の例は、[docs-ci.json](../../plugins/ndf/contracts/templates/docs-ci.json) の `--test={{tests}}` と [impl.json](../../plugins/ndf/contracts/templates/impl.json) の `--issue={{refs}}` である。そのため、差し込んだ値の中の `{{名前}}` も埋め直す。その名前が同じ回の値に無ければ、`_fill_text` が値を引けずに例外（`KeyError`）で止まる。利用者が `--add` で文字として渡した `{{…}}` が、別の値に変わるか、プランを組めずに止まる
 
 ## 文脈と制約
 
@@ -128,7 +128,7 @@ graph TD
 | 決定 3（照合） | 既定値の中だけで使う名前を `params` に書いたテンプレートは検査を通り、書かないテンプレートは「params に無い差し込みを使う」で落ちる | 照合の使う名前に既定値の依存先を数えないと、書いた側が「使わない差し込み」で落ちる |
 | 決定 3（実行） | 既定値に依存先を持つ差し込みに値を渡すと、依存先の値を渡さなくても組める | 既定値を採らない差し込みの依存先も求めると「値が無い」で落ちる |
 
-関数の置き場所・仕様・異常系・単体テストの観点は [詳細設計](./issue-4804-design-detail.md) にある。
+関数の置き場所・仕様・異常系・単体テストの観点は [詳細設計](design-detail.md) にある。
 
 ## 設計の結果
 

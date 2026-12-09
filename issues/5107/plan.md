@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5107-requirements.md](./issue-5107-requirements.md) 。課題は https://github.com/devbasex/ai-plugins/issues/5107 である。受け入れ条件は `5107:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5107-design.md](./issue-5107-design.md) 。詳細設計書: [issue-5107-design-detail.md](./issue-5107-design-detail.md)
+- 要求仕様: [issue-5107-requirements.md](requirements.md) 。課題は https://github.com/devbasex/ai-plugins/issues/5107 である。受け入れ条件は `5107:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5107-design.md](design.md) 。詳細設計書: [issue-5107-design-detail.md](design-detail.md)
 - モード: `standard`（`release-steps approval-check` の結果という公開インタフェースに触れ、スプリントの課題が 4 件あるため）
 
 ## 修正対象
