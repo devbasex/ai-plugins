@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4431-requirements.md](./issue-4431-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4431 ）。受け入れ条件は `4431:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-4431-design.md](./issue-4431-design.md)・詳細設計書: [issue-4431-design-detail.md](./issue-4431-design-detail.md)
+- 要求仕様: [issue-4431-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4431 ）。受け入れ条件は `4431:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-4431-design.md](design.md)・詳細設計書: [issue-4431-design-detail.md](design-detail.md)
 - モード: `standard`（スプリントの課題が 5 件あり、工程の起動指示・承認ゲートの待ち・cross-review の結果の形を変えるため）
 
 ## 修正対象

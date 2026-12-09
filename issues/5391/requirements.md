@@ -19,8 +19,8 @@
 ## 今の姿
 
 これまで計画は、JSON のファイルに書いて `ndf lanes start` で始めていた。ファイルは最初の入力にすぎず、始めた後の状態は手元の DB が持っていた。
-手順は [並列開発のオーガナイザーの手順書](../plugins/ndf/skills/development-workflow/references/parallel.md) と
-[並列開発計画の作り方](../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md) にある。
+手順は [並列開発のオーガナイザーの手順書](../../plugins/ndf/skills/development-workflow/references/parallel.md) と
+[並列開発計画の作り方](../../plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md) にある。
 
 | 情報 | これまでの保存先 | git に入っていたか |
 | --- | --- | --- |
@@ -272,7 +272,7 @@ NDF 11.3.5 で確かめた。
 | 項目 | 参照先 / 決めたこと |
 | --- | --- |
 | プロジェクト構造 | ファイルの保存先は保存先の表（`plugins/ndf/contracts/domains/locations.json`）を SSOT にする。[#3500](https://github.com/devbasex/ai-plugins/issues/3500) の保存先の決まりに合わせる |
-| コーディング規約 | [AGENTS.md](../AGENTS.md) |
+| コーディング規約 | [AGENTS.md](../../AGENTS.md) |
 | テスト戦略 | 状態の書き出しと作り直しは単体テスト、PC をまたぐ流れは 2 つの clone を使うテストで確かめる。時間の経過は実際に待たずに確かめる |
 
 ## 境界
@@ -326,7 +326,7 @@ NDF 11.3.5 で確かめた。
 | S15 | 一覧のコマンドを持つ | Issue の R5 | 受け入れ条件 24・25 |
 | S16 | 本番ブランチを汚さず、承認ゲートを増やさない | Issue の R4・R6 | 受け入れ条件 6 |
 | S17 | 秘密・個人の情報を登録しない。検査はリポジトリ専用のスクリプトでなく NDF が持つ | Issue の R7 と、要求の分析（今の検査はメールアドレスなどを見つけない） | 受け入れ条件 26 |
-| S18 | 公開の範囲が狭いリポジトリのレーンの情報は登録しない | 要求の分析。[別のリポジトリのレーンの手順](../plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md) の公開の範囲の決まりに合わせる | 受け入れ条件 27 |
+| S18 | 公開の範囲が狭いリポジトリのレーンの情報は登録しない | 要求の分析。[別のリポジトリのレーンの手順](../../plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md) の公開の範囲の決まりに合わせる | 受け入れ条件 27 |
 
 ## リクエスト（原文）
 
