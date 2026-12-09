@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "issues": [5455],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "割り当てて件数を突き合わせる場面を通しで動かす",
+      "files": [
+        "plugins/ndf/skills/tdd-cycle/assets/ci/shard.py",
+        "plugins/ndf/tests/skills/test_ci_shard.py"
+      ],
+      "lines": 420,
+      "criteria": ["5455:6", "5455:7", "5455:8", "5455:9", "5455:10"],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "JUnit XML から実測秒の表を作る",
+      "files": [
+        "plugins/ndf/skills/tdd-cycle/assets/ci/shard.py",
+        "plugins/ndf/tests/skills/test_ci_shard.py"
+      ],
+      "lines": 260,
+      "criteria": ["5455:5"],
+      "after": ["T1"]
+    },
+    {
+      "id": "T3",
+      "title": "2 つの形のワークフローのテンプレートを作る",
+      "files": [
+        "plugins/ndf/skills/tdd-cycle/assets/workflows/ndf-ci-test-services.yml",
+        "plugins/ndf/skills/tdd-cycle/assets/workflows/ndf-ci-test-compose.yml",
+        "plugins/ndf/tests/skills/test_ci_test_workflows.py"
+      ],
+      "lines": 480,
+      "criteria": ["5455:1", "5455:2", "5455:11", "5455:12", "5455:13", "5455:22"],
+      "after": ["T1"]
+    },
+    {
+      "id": "T4",
+      "title": "テンプレートを実際の GitHub Actions で走らせて確かめる",
+      "files": [
+        ".github/workflows/verify-ci-test-services.yml",
+        ".github/workflows/verify-ci-test-compose.yml",
+        ".github/ci-test-shard.py"
+      ],
+      "lines": 0,
+      "criteria": ["5455:1", "5455:2", "5455:9", "5455:12"],
+      "after": ["T3"]
+    },
+    {
+      "id": "T5",
+      "title": "シャード分けの型の文書を書く",
+      "files": ["plugins/ndf/skills/tdd-cycle/references/ci-sharding.md"],
+      "lines": 300,
+      "criteria": ["5455:5", "5455:8", "5455:9", "5455:10", "5455:13"],
+      "after": ["T2", "T3"]
+    },
+    {
+      "id": "T6",
+      "title": "移行済みイメージの文書を書く",
+      "files": ["plugins/ndf/skills/tdd-cycle/references/ci-migrated-db.md"],
+      "lines": 260,
+      "criteria": ["5455:15", "5455:16", "5455:17"],
+      "after": []
+    },
+    {
+      "id": "T7",
+      "title": "エントリポイントの文書と、Skill の本文・接続先の条件を直す",
+      "files": [
+        "plugins/ndf/skills/tdd-cycle/references/ci-testing.md",
+        "plugins/ndf/skills/tdd-cycle/SKILL.md",
+        "plugins/ndf/skills/tdd-cycle/references/external-dependencies.md"
+      ],
+      "lines": 320,
+      "criteria": ["5455:3", "5455:4", "5455:11", "5455:14", "5455:18", "5455:19", "5455:20", "5455:21"],
+      "after": ["T5", "T6"]
+    }
+  ],
+  "units": [
+    {"name": "割り当てと突き合わせ", "tasks": ["T1"], "after": []},
+    {
+      "name": "実測秒の表",
+      "tasks": ["T2"],
+      "after": [{"unit": "割り当てと突き合わせ", "reason": "同じ shard.py に、先の単位が作る read_junit・case_file と引数の定義を使って seconds を足す"}]
+    },
+    {
+      "name": "テンプレート",
+      "tasks": ["T3", "T4"],
+      "after": [{"unit": "割り当てと突き合わせ", "reason": "テンプレートが shard.py の assign と check を呼び、実機の確認でその出力を使う"}]
+    },
+    {
+      "name": "シャード分けの文書",
+      "tasks": ["T5"],
+      "after": [
+        {"unit": "実測秒の表", "reason": "文書に載せる seconds の出力を、実際に打って得る"},
+        {"unit": "テンプレート", "reason": "文書がテンプレートのジョブと成果物の名前を指し、スキップを許す足し方をテンプレートに重ねて示す"}
+      ]
+    },
+    {"name": "移行済みイメージの文書", "tasks": ["T6"], "after": []},
+    {
+      "name": "エントリポイント",
+      "tasks": ["T7"],
+      "after": [
+        {"unit": "シャード分けの文書", "reason": "エントリポイントが ci-sharding.md へリンクする"},
+        {"unit": "移行済みイメージの文書", "reason": "エントリポイントが ci-migrated-db.md へリンクし、見直しの手順 4 で移行済みイメージへ渡す"}
+      ]
+    }
+  ]
+}
