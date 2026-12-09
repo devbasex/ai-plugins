@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
-from ndf.adapters.redmine import Kind, RedmineError
+from ndf.adapters.redmine import PASSING_KINDS, RedmineError
 from ndf.contracts import result
 from ndf.core import places, tracker
 from ndf.core.issue_body import Rewritten, TicketIO
@@ -24,8 +24,6 @@ class TicketsMissing(Exception):
 
 # チケットの読み書きが止まるときの例外
 FAILURES = (TicketsMissing, RedmineError, WriteError, CopyUnavailable, ConfigError)
-# もう一度実行すれば通りうる Redmine の失敗の種類
-_PASSING = (Kind.connect, Kind.timeout, Kind.server)
 
 
 class Tickets(Protocol):
@@ -60,7 +58,7 @@ def tickets() -> Tickets:
 
 def stop_kind(exc: Exception) -> str:
     """チケットの読み書きの失敗の停止理由。もう一度実行すれば通りうるもの（不達・無応答・5xx）は transient、ほかは invalid。"""
-    return "transient" if isinstance(exc, RedmineError) and exc.kind in _PASSING else "invalid"
+    return "transient" if isinstance(exc, RedmineError) and exc.kind in PASSING_KINDS else "invalid"
 
 
 def copies(tool: str, inputs: Mapping[str, Any], cwd: Path, since: Optional[datetime]) -> Optional[dict[str, Any]]:

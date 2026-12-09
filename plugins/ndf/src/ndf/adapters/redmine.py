@@ -76,6 +76,10 @@ class Kind(StrEnum):
     unknown_status = auto()
 
 
+# もう一度実行すれば通りうる失敗の種類（不達・無応答・5xx）
+PASSING_KINDS = frozenset({Kind.connect, Kind.timeout, Kind.server})
+
+
 class RedmineError(Exception):
     """Redmine の読み書きの失敗。`kind` が原因の種類、`str(e)` が原因の分かる日本語の理由。
 

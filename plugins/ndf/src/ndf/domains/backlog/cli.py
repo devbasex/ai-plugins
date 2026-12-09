@@ -26,7 +26,8 @@ from typing import Any, NamedTuple, Optional
 from ndf import cli as top
 from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
-from ndf.adapters.redmine import Kind, RedmineError
+from ndf.adapters.redmine import PASSING_KINDS as _TRANSIENT
+from ndf.adapters.redmine import RedmineError
 from ndf.contracts import causes, limits, result
 from ndf.core import tracker
 from ndf.domains.backlog import (
@@ -500,9 +501,6 @@ def _github_kind(exc: github.GitHubError) -> str:
     if exc.quota is not None:
         return "infra_wait"
     return "transient" if exc.status == 0 or exc.status >= 500 else "precondition"
-
-
-_TRANSIENT = frozenset({Kind.connect, Kind.timeout, Kind.server})
 
 
 def _redmine_kind(exc: RedmineError) -> str:
