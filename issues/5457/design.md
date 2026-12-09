@@ -317,6 +317,7 @@ sequenceDiagram
 | 5 | 自分のコンテナを引けない（`container inspect` が失敗する）環境で、渡す値が今と同じ。既存の `test_without_shared_store_up_test_down_keep_todays_calls` が引き続き通る | 引けないときに置き換える、止める |
 | 6 | 手順書の確認はレビューで読む（`.md` の文言を照合するテストは書かない） | — |
 | 非機能（運用・保守性） | 直したときの `up` と `env` の出力に、直す前・直した後・根拠が載り、`compose-env` に根拠が載る。直さなかったときは載らない | 根拠を落とす、直さないときも載せる |
+| 非機能（処理の回数） | 作業場所の違う 2 つの行を回収（`reclaim`）と見回り（`reap`）で回すと、`container inspect` は 1 回だけ打たれ、それぞれの行に自分のホストのパスが入る | 行ごとに `container inspect` を打つ、1 回目の行の判断を別の行に使い回す |
 
 ファイルと関数の粒度の設計（詳細設計）は [design-detail.md](./design-detail.md) にある。
 

@@ -58,18 +58,20 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
 - **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは次の 2 つである
   - 差し替えた実行系へ `container inspect --format {{json .Mounts}} <ホスト名>` が届き、出力を返す
   - 終了コード 1 で `None` を返す
+  - 同じ `Shell` で 2 回呼んでも、`container inspect` は 1 回だけ届く
 
 ### Task 4: 判断を `NDF_WORKTREE` へ入れ、`up` で見えない場所と対応表の誤りを止める
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/worktree/testenv.py`・`plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json`・`plugins/ndf/skills/worktree/schemas/worktree.schema.json`・`plugins/ndf/tests/domains/worktree/test_worktree_envs.py`
 - **変更内容:** 詳細設計書の「テスト環境の値の組み立て」「テスト環境の起動」「設定のスキーマ」のとおりに書く。`compose_values` の戻り値と `up` の戻り値の型は変えない
 - **満たす受け入れ条件:** 5457:1・5457:3・5457:4・5457:5
-- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは次の 5 つである
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは次の 6 つである
   - 差し替えたマウントで、`docker compose up` の環境の `NDF_WORKTREE` がホストのパスになる
   - 対応表に当たると `container inspect` を打たない
   - 環境変数が設定を丸ごと置き換える
   - 見えない場所と対応表の誤りで `TestenvError` が出て、compose の呼び出しと割り当て表の行が 0 件になる
   - 同じ状態で、`down` と `reclaim` は止まらずスロットを解放する
+  - 作業場所の違う 2 つの行を `reclaim` と見回り（`testenv_sweep.reap`）で回すと、`container inspect` は 1 回だけ打たれ、それぞれの行の `NDF_WORKTREE` がその行のホストのパスになる
 
   Task 1 と既存の `test_without_shared_store_up_test_down_keep_todays_calls` が通り続けることも確かめる
 

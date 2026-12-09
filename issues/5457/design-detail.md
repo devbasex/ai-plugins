@@ -141,14 +141,17 @@ plugins/ndf/
 
 分け方の理由: Docker の起動は `Shell` だけが行う（設計書の「今の姿」）。出力の読み取りは判断の側（`parse_mounts`）に置き、`Shell` は出力をそのまま返す。差し替えた実行系での確かめ（非機能の条件）を、出力の文字列を渡すだけで書けるためである。
 
+`Shell` は、最初に問い合わせた結果を持ち、2 回目からは Docker を起動せずにその結果を返す。見回り・回収は割り当て表の行ごとに値を組み立てるので、結果を持たないと、行の数だけ `container inspect` を打つことになる。自分のコンテナのマウントは 1 回のコマンドの間は変わらず、CLI は 1 回のコマンドで `Shell` を 1 つだけ作って使う（`cli_env.py` の `container.Shell.from_env()`）。そのため、`Shell` に持たせれば、呼び出し元を変えずに 1 回のコマンドで最大 1 回になる。
+
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Shell.own_mounts` | `container.py` | 新設 | `(self) -> Optional[str]` | `socket.gethostname()` の名前で `container inspect --format '{{json .Mounts}}'` を打ち、終了コード 0 なら標準出力を、ほかは `None` を返す |
+| `Shell.own_mounts` | `container.py` | 新設 | `(self) -> Optional[str]` | `socket.gethostname()` の名前で `container inspect --format '{{json .Mounts}}'` を打ち、終了コード 0 なら標準出力を、ほかは `None` を返す。結果（`None` も含む）を `Shell` に持ち、同じ `Shell` での 2 回目からは打たずに同じ結果を返す |
 
 - `Shell.own_mounts`
-  - 副作用: 外部コマンド（`self.docker_run` 経由。`NDF_DOCKER_COMMAND` の差し替えに乗る）を 1 回打つ
+  - 副作用: 外部コマンド（`self.docker_run` 経由。`NDF_DOCKER_COMMAND` の差し替えに乗る）を、同じ `Shell` で最大 1 回打つ
+  - 結果の持ち方: `Shell` は `frozen` のデータクラスなので、比較と表示から外した辞書のフィールド（`field(default_factory=dict, compare=False, repr=False)`）に入れる
 
 ### 異常系の処理
 
@@ -161,13 +164,13 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `Shell.own_mounts` | 差し替えた実行系へ `container inspect --format {{json .Mounts}} <ホスト名>` が届き、出力を返す | — | 終了コード 1 で `None` |
+| `Shell.own_mounts` | 差し替えた実行系へ `container inspect --format {{json .Mounts}} <ホスト名>` が届き、出力を返す | 同じ `Shell` で 2 回呼ぶと、`container inspect` は 1 回だけ届き、2 回とも同じ出力を返す | 終了コード 1 で `None`。2 回目も打たずに `None` |
 
 ## テスト環境の値の組み立て
 
 満たす決定: 決定 3・5・6、受け入れ条件 1・3・5
 
-分け方の理由: 対応表をどこから読むか（環境変数か設定か。決定 3）と、`Shell` を読む関数として渡すことを `host_decision` の 1 か所にまとめる。`compose_values`・`compose`・`compose_env` は、判断の結果を引数で受け取れるようにする。`up` と `compose-env` が 1 度だけ問い合わせた結果を、値の組み立てと出力の両方に使うためである。引数を省いたときは `compose_values` がその場で判断する。そのため、見回り・回収・`reach` の呼び出し元は今のまま変えなくてよい。`compose_values` の戻り値は変えない。既存のテスト（`test_without_shared_store_up_test_down_keep_todays_calls`）が辞書と照らしているためである（受け入れ条件 5）。
+分け方の理由: 対応表をどこから読むか（環境変数か設定か。決定 3）と、`Shell` を読む関数として渡すことを `host_decision` の 1 か所にまとめる。`compose_values`・`compose`・`compose_env` は、判断の結果を引数で受け取れるようにする。`up` と `compose-env` が 1 度だけ問い合わせた結果を、値の組み立てと出力の両方に使うためである。引数を省いたときは `compose_values` がその場で判断する。見回りと回収は割り当て表の行ごとに `compose_values` を呼ぶが、マウントの問い合わせは `Shell` が持つ結果を使い回すので、1 回のコマンドで `container inspect` は最大 1 回である（「自分のコンテナのマウントの読み取り」）。判断そのものを行ごとにし直すのは、行ごとに作業場所が違い、対応表とマウントから決めるパスも違うためである。そのため、見回り・回収・`reach`・`down`・`stop` の呼び出し元は今のまま変えなくてよい。`compose_values` の戻り値は変えない。既存のテスト（`test_without_shared_store_up_test_down_keep_todays_calls`）が辞書と照らしているためである（受け入れ条件 5）。
 
 ### 関数の仕様
 
@@ -180,7 +183,7 @@ plugins/ndf/
 
 - `compose_values`
   - 事前条件: 無し。`decision` を省くか、`decision.worktree` が行の作業場所と違えば、その場で `host_decision` を呼ぶ
-  - 副作用: `decision` を省いたときは `container inspect` を最大 1 回打つ
+  - 副作用: `decision` を省いたときは `host_decision` を呼ぶ。`container inspect` を打つのは、対応表に当たらず、かつ同じ `Shell` でまだ問い合わせていないときだけである
 
 `decision.worktree` が行と違うときにその場で判断し直すのは、別の作業場所の判断を誤って使わないためである。`decision.worktree` と行のパスを比べるだけで確かめられる。そのため、呼び出し元に「行と同じ作業場所の判断を渡す」ことを求めない。
 
@@ -198,6 +201,7 @@ plugins/ndf/
 | `host_decision` | 設定の対応表に当たると `container inspect` を打たない | 環境変数が空文字なら設定を読む。環境変数があれば設定の項目を使わない | 環境変数の形が違えば `map_errors` が入る |
 | `compose_values` | 差し替えたマウントで `NDF_WORKTREE` がホストのパスになる | 自分のコンテナを引けないと今と同じ辞書（受け入れ条件 5） | 見えない場所でも例外にせず元のパスを入れる |
 | `compose`・`compose_env` | 受けた判断の `path` が `NDF_WORKTREE` に入り、`container inspect` を打ち直さない | 判断を省くと 1 度だけ打つ | — |
+| `reclaim`・`testenv_sweep.reap` | 作業場所の違う 2 つの行を回すと、`container inspect` は 1 回だけ打たれ、それぞれの行の `NDF_WORKTREE` がその行のホストのパスになる | 対応表に当たると 1 回も打たない | — |
 
 ## テスト環境の起動
 
