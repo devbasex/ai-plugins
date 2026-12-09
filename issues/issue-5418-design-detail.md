@@ -74,7 +74,7 @@ ndf/
 | `progress/command.py`・`progress/run.py`・`progress/records.py`・`progress/issue_values.py`・`progress/invoke.py`・`progress/units_criteria.py` | 変更 | チケットを指す書き方を受け、管理先の部品を通して読み書きする。子を起動する前にコピーを置く | `core/tracker.py`・`core/issue_body.py`・`domains/tickets/` | モジュール | `issue_values`・`issue_text`・`requirements_refs`（変更）、ほかは名前だけ |
 | `core/issue_docs.py`・`core/requirements_decide.py`・`core/run_trailer_decide.py`・`core/worker.py` | 変更 | `redmine#<番号>` を書いて読み、`#<番号>` だけの参照を止める | `core/tracker.py` | モジュール | `origin_issues`・`closing_commits`・`_cmd_closing`・`_closing_detail`・`system_prompt`・`run_lines`・`parse_trailer`（変更）、`ticket_ref_hits`（新設） |
 | `core/worker_outcome.py`・`core/worker.py`・`contracts/worker_kinds.py` | 変更 | 作業の定義の `optional_outputs` を、あれば形を確かめて結果の `outputs` に載せ、無ければ欠けにしない | — | モジュール | `require_outputs`（変更。引数 `optional: Sequence[str] = ()` を足す）、`work_kinds`（docstring の欄の一覧に `optional_outputs` を足すだけ。今のとおり全作業の定義を返し、絞り込まない。`optional_outputs` の欄は、持つ作業の定義にだけある）、ほかは名前だけ。`core/worker.py` の `_cmd_run` は `work_kinds().get(kind, {}).get("optional_outputs", ())` を `require_outputs` へ渡す。`kinds.json` に無い種類（`ndf document-rebuild` が打つ `document-rebuild` など）と、欄を持たない作業は空として扱い、例外にしない |
-| `domains/loop/acceptance.py`・`acceptance_release.py`・`domains/records/cli.py`・`close_release.py`・`cleanup_stage.py`・`domains/release/acceptance_prune.py`・`acceptance_record.py`・`record_read.py`・`domains/materials/cli.py` | 変更 | 判定の規則は変えず、入力の読み取りと書き込みを管理先の部品に替える | `core/tracker.py`・`domains/tickets/` | モジュール | `cleanup_stage.cleanup_tickets`（新設）、`acceptance_record.referenced_issues`（変更）、ほかは名前だけ |
+| `domains/loop/acceptance.py`・`acceptance_release.py`・`domains/records/cli.py`・`close_release.py`・`cleanup_stage.py`・`domains/release/acceptance_prune.py`・`acceptance_record.py`・`record_read.py`・`domains/materials/cli.py` | 変更 | 判定の規則は変えず、入力の読み取りと書き込みを管理先の部品に替える | `core/tracker.py`・`domains/tickets/` | モジュール | `cleanup_stage.cleanup_tickets`・`acceptance.save_pending`・`pending_records`・`flush_pending`（新設）、`acceptance._record`・`_check`・`acceptance_record.referenced_issues`（変更）、ほかは名前だけ |
 | `domains/records/issues_cmd.py`・`issues_conditions.py`・`issues_cleanup.py`・`issues_purge.py` | 変更 | `issues/` の文書の片付けで、`redmine` では課題の開閉をチケットから読む | `core/tracker.py`・`domains/tickets/read.py` | モジュール | `ticket_states`（新設）、`issues_conditions.check`・`_read`・`_verdict`（変更。引数 `states` を足す）、`_repo_states`（変更）、ほかは名前だけ |
 | `domains/crossreview/leftover.py`・`cli.py`・`cli_report.py` | 変更 | 起票先のインターフェースの Redmine の実装を使う。PR のコメントへは `redmine#<番号>` と公開できる理由だけを書き戻す | `core/tracker.py`・`domains/tickets/read.py`・`write.py` | `RedmineFiling` | `RedmineFiling.search`・`recent`・`issues`・`create`（新設）、`primary_of`（変更） |
 | `domains/backlog/issues_redmine.py` | 新設 | 棚卸しの読み書きを Redmine の語で行う | `domains/tickets/` | モジュール | `open_issues`・`closed_since`・`versions`・`issue`・`set_version`・`create_issue`・`parent_of`・`set_parent`・`close_with_comment`・`edit_body`・`resolve_version`・`UNSUPPORTED`（新設） |
@@ -567,6 +567,18 @@ ndf/
 - `acceptance_prune.py`・`acceptance_record.py`・`record_read.py`
 - `materials/cli.py`
 
+**受け入れ条件の確認の記録は、キーを持たない worker が打っても手元に残し、`check` はそれを読む。** 今の実装では、worker（`NDF_AI_CHILD` を持つ AI）が条件ごとに `ndf loop acceptance record` を打ち、課題の本文の確認の表へ書く（`core/worker.py` の `ACCEPTANCE_RULES`）。直後の `ndf loop acceptance check` は、記録の無い条件があれば止まる。`redmine` では worker はキーを持たないので、本文へ書く `RedmineBodies.write` は `no_key` になる。この記録は、書き込みの案として呼び出し元へ返す起票と注記と違い、手元の進行の状態から作り直すこともできない。そこで次のようにする。
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `_record` | `domains/loop/acceptance.py` | 変更 | 変えない | `redmine` で `held_key()` が `None` なら、本文を書かずに、`recorded_body` へ渡す引数（実行・要求仕様書のパス・条件の一覧・`--pre-merge`・`--post-release`）を `save_pending` で手元に足し、結果に「手元に記録した」と出す。キーがあれば、先に `flush_pending` で手元の記録を本文へ書き、続けて今のとおり `rewrite` で書く |
+| `save_pending` | `domains/loop/acceptance.py` | 新設 | `(main: Path, issue: int, entry: PendingRecord) -> None` | 状態ディレクトリの `tickets/<所有者>/<リポジトリ>/acceptance/<接続先>/<番号>.jsonl` に 1 行足す（`0600`。書き込みの記録と同じ `write_row`）。キーとチケットの本文は持たない |
+| `pending_records` | `domains/loop/acceptance.py` | 新設 | `(main: Path, issue: int) -> list[PendingRecord]` | 手元の記録を足した順に返す。無ければ空 |
+| `flush_pending` | `domains/loop/acceptance.py` | 新設 | `(main: Path, issue: int) -> Rewritten` | キーを持つプロセスで、手元の記録を足した順に `recorded_body` で当てた本文を 1 回の `rewrite` で書き、読み直して確かめた後に手元の記録を消す。書けなければ消さない |
+| `_check` | `domains/loop/acceptance.py` | 変更 | 変えない | `redmine` では、本文（キーが無ければコピー）に `pending_records` を足した順に `recorded_body` で当てた文から確認の表を読む。手元にだけある記録も、記録した条件として数える。キーがあれば、数える前に `flush_pending` で本文へ書く |
+
+手元の記録は、キーを持つプロセスが次にそのチケットの工程の記録を書くとき（`progress/records.py` の `sync_records`）にも `flush_pending` で本文へ書く。工程の記録と同じ時機に書くので、書き先と時機は工程の記録の扱い（「工程の記録と差し込み」の異常系）に従う。後片付けの `cleanup_tickets` は、手元の記録が残るチケットのコピーと下書きを消さない（打ち直しのために残す）。
+
 **振り返りの判定は、`redmine` ではチケットの注記から読む（設計書の「振り返りの記録」）。** `close_release._retro_after` に引数 `notes: Sequence[Note] = ()` を足す。`redmine` のとき、呼ぶ `_judge` は `read.ticket` で読んだチケットの注記を渡し、`_retro_after` は本文の `RETRO_LINE` を読まずに、`decode_block` が種類 `retro` を返す注記の `created_on` を最後のリリースの記録の時刻と比べる。時刻はどちらも `datetime` に直して比べる（Redmine は `2026-12-08T01:02:03Z`、記録は今の形）。`github` では今のとおり `RETRO_LINE` と `hub.comment` を使う。数える注記は、工程のコマンドの `retro_notes` か `ndf tickets note --kind retro` が書いたもので、どちらも同じ種類 `retro` のまとまりである。
 
 まとめ用のチケットを閉じた後にだけ元を閉じる順序（受け入れ条件 9）は、`close_release.py` が、まとめ用の `set_status` が反映済みを返した後にだけ、元のチケットの `set_status` を呼ぶことで守る。
@@ -593,6 +605,7 @@ ndf/
 | --- | --- | --- | --- |
 | `closing_issues`（`redmine`） | PR の本文の `Refs redmine#7` と `Refs redmine#9` から `[7, 9]` を返し、`cleanup-stage` がその 2 件にクリーンアップの記録を書いて `cleanup_tickets` を呼ぶ | `prefix` が空なら今のとおり `closingIssuesReferences` から集める。GitHub の照会は今と同じ 1 回 | `redmine` で `closingIssuesReferences` だけを読むと 0 件になって落ちる。`Refs #7` の行は拾わない |
 | `cleanup_tickets` | コピーと反映済みの下書きが消え、書き込みの記録の行は残る | 送れていない（反映済みでない）下書きは残る | 消せないファイルで止まらない |
+| `_record`・`_check`（`redmine`・キーなし） | `NDF_AI_CHILD` のある環境でキーが無いとき、`acceptance record` が Redmine へのリクエスト 0 件のまま手元に記録し、続く `acceptance check` が記録した条件を数えて止まらない | 同じ条件を 2 回記録すると、本文と同じく後の記録が残る。キーを持つプロセスの `flush_pending` の後は手元の記録が消え、本文の確認の表に同じ行がある | 本文へ書けなければ手元の記録を消さない |
 | `_retro_after`（`redmine`） | 最後のリリースの記録より後に書いた種類 `retro` の注記があれば真で、最終工程が `振り返り` のチケットが閉じる。`ndf tickets note --kind retro` で書いた注記でも真になる | リリースの記録より前の注記だけなら偽。種類 `retro` でない注記・人が目印を書き写しただけの注記は数えない。GitHub の `hub.comment` の呼び出しが 0 件 | 注記を読まずに本文の `RETRO_LINE` だけを見ると、`NO_RETRO` で閉じずに落ちる |
 | クローズ（`close_release.py`） | 閉じてよい判定で `done` になる | 閉じない判定で状態を送らない。人が先に閉じたチケットに送らない | まとめ用が反映済みにならなければ元を閉じない |
 
