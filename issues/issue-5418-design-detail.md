@@ -62,7 +62,7 @@ ndf/
 | `core/tracker.py` | 新設 | 管理先の種類と Redmine の設定を読み、参照の書き方・作業の全体のブランチを判定する | 表 `progress.json`・`core/places.py` | モジュール | `RedmineConfig`・`ConfigError`・`RefError`・`Ticket`・`Note`・`WriteResult`・`WriteError`・`CopyUnavailable`（新設）、`kind_of`・`redmine_config`・`endpoint_of`・`parse_ref`・`ticket_url`・`github_ref`・`bare_refs`・`is_work_branch`・`work_branch_name`（新設） |
 | `adapters/redmine.py` | 新設 | REST API を呼び、応答を NDF の語へ変換し、失敗を原因の分かる理由にする | `adapters/http.py` | `Client`・`RedmineError`・`Reply` | `take_key`・`held_key`・`Client.ticket`・`Client.tickets`・`Client.search`・`Client.project_id`・`Client.versions`・`Client.current_user`・`Client.statuses`・`Client.create`・`Client.update`・`to_ticket`・`to_version`（新設） |
 | `adapters/http.py` | 変更 | 制御文字を含む JSON を読めるようにする | — | `RequestOptions` | `RequestOptions.strict_json`（新設の項目）、`request_json`（変更） |
-| `domains/tickets/__init__.py` | 新設 | 状態ディレクトリと設定と、メインディレクトリ・作業ツリーの根をまとめた文脈を作る | `core/tracker.py` | `TicketsContext` | `context_of`（新設。シグネチャは「チケットの読み書き」） |
+| `domains/tickets/__init__.py` | 新設 | 状態ディレクトリと設定と、メインディレクトリ・設定の検査の範囲をまとめた文脈を作る | `core/tracker.py` | `TicketsContext` | `context_of`（新設。シグネチャは「チケットの読み書き」） |
 | `domains/tickets/read.py` | 新設 | キーを持つプロセスで Redmine を読んでコピーを置き、キーを持たないプロセスではコピーを返す。起票と棚卸しの読み取りの窓口 | `core/tracker.py`・`adapters/redmine.py` | `core/tracker.CopyUnavailable` を投げる | `client_of`・`project_id`・`current_user`・`ticket`・`ensure_copies`・`read_copy`・`drop_copy`・`ticket_list`・`search_all`・`version_list`・`prune_copies`・`closed_states`（新設） |
 | `domains/tickets/write.py` | 新設 | 本文の更新・注記・状態と属性の変更・起票を Redmine へ書き、読み直す唯一の処理。起票と注記の識別子と書き込みの記録を持つ | `read.py`・`core/issue_body.py`・`adapters/redmine.py` | `core/tracker.WriteResult`・`WriteError` を返す・投げる | `ident_of`・`check_statuses`・`allowed_fields`・`update_body`・`note`・`set_status`・`set_attrs`・`create`・`resolve_unknown`・`save_draft`・`load_draft`（新設） |
 | `domains/tickets/cli.py` | 新設 | `ndf tickets` のサブコマンドを受ける | `domains/tickets/*` | モジュール | `main`・`_show`・`_search`・`_list`・`_create`・`_note`・`_edit`・`_status`・`_parent`（新設） |
@@ -220,7 +220,8 @@ ndf/
 | `journals` | `journals[]` | `id`・`user_id`・`created_on`・`notes`（改行を LF にそろえる）・`details`（`property`・`name`・`old_value`・`new_value`。`description` の値も改行を LF にそろえる） | 空の並び |
 | `last_journal_id` | `journals[].id` の最大 | 整数 | `0`（履歴が無い） |
 | `created_on`・`updated_on` | 同じ名前 | そのまま（秒の単位。比べる境目には使わない。`created_on` は、見積もりの手順が参照文書のセクション 3 で実績の経過を読むのに使う） | `None` |
-| `status_id`・`tracker_id`・`priority_id`・`assigned_to_id`・`category_id`・`fixed_version_id`・`project_id` | `status`・`tracker`・`priority`・`assigned_to`・`category`・`fixed_version`・`project` の `id` | 入れ子の `{id, name}` を `id` の整数にする | `None`（値が無い） |
+| `status_id`・`tracker_id`・`priority_id`・`assigned_to_id`・`category_id`・`fixed_version_id`・`project_id` | `status`・`tracker`・`priority`・`assigned_to`・`category`・`fixed_version`・`project` の `id` | 入れ子の `{id, name}` を `id` の整数にする。`verify` はこの ID で比べる | `None`（値が無い） |
+| `status_name`・`tracker_name`・`priority_name`・`fixed_version_name` | `status`・`tracker`・`priority`・`fixed_version` の `name` | そのまま。表示と棚卸しの分類に使い、`verify` の比較には使わない | `None`（値が無い） |
 | `parent_id` | `parent.id` | 整数にする | `None`（親が無い） |
 | `start_date`・`due_date`・`estimated_hours`・`done_ratio` | 同じ名前 | そのまま | `None` |
 | `custom_fields` | `custom_fields[]` | `{<id>: <value>}` の辞書。複数値の項目は値の並び | その ID のキーを持たない |
@@ -277,7 +278,7 @@ ndf/
 | `Client.ticket` | 題・本文・注記を変換する | 本文に生の制御文字（`\x01`）を含む応答を読む。CRLF の本文が LF になる | 401・403・404・3xx・無応答で別々の理由 |
 | `Client.tickets` | 250 件を 3 ページで読む | ちょうど 100 件で 1 ページ | `max_pages` を超えて `too_many` |
 | `Client.search` | 開いた・閉じたチケットを返し、リクエストに `open_issues` が無い | 250 件を 3 ページで読み、`complete` が真 | `max_pages` を超えて `complete` が偽 |
-| `to_ticket` | 親・対象バージョン・`custom_fields` を比べられる形にする。一覧の応答の 1 件ずつからチケット番号を残す | 対象バージョンと親が無い応答で `None` | — |
+| `to_ticket` | 親・対象バージョン・`custom_fields` を比べられる形にする。一覧の応答の 1 件ずつからチケット番号を残す。状態・トラッカー・優先度・対象バージョンの名前を `*_name` に残す | 対象バージョンと親が無い応答で `None`（ID も名前も） | — |
 | `Client.create`・`update` | 渡した項目が `issue` の下に送られる | — | 422 で `errors` の文、5xx で `server`、201 で ID の無い本文で `no_id`、見出しにキーがあり本文にキーが無い |
 | `request_json` | `strict_json=False` で制御文字を読む | 既定（`True`）では今のとおり `(状態, None)` | — |
 
@@ -293,15 +294,15 @@ ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `context_of` | `domains/tickets/__init__.py` | 新設 | `(main: Path, cwd: Optional[Path] = None) -> TicketsContext` | 状態ディレクトリ・設定・`main`・作業ツリーの根（`worktree_root`）を持つ文脈を作る。作業ツリーの根は、`cwd`（省けば呼び出したプロセスの作業ディレクトリ `Path.cwd()`）から上へたどり、`.git`（ファイルかディレクトリ）を持つ最初のディレクトリにする。見つからなければ `cwd` にする。git は呼ばない。`ndf` のコマンドと口の実装（`progress_port`）は `cwd` を省いて呼ぶので、メインディレクトリの外の作業ツリーで打ったコマンドも、その作業ツリーの根を持つ |
-| `client_of` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> Client` | `RedmineConfig.endpoint`（環境変数 `REDMINE_URL`）と `held_key()` から `Client` を作る。キーが無ければ `RedmineError("no_key")`、`REDMINE_URL` が無ければ `RedmineError("no_endpoint")`。設定に `url` があれば、スキーム・ホスト・ポート・ベースパスをそろえて `REDMINE_URL` と比べ、違えば `RedmineError("endpoint_mismatch")` で、`Client` を作らずに止める（キーを送らない）。メインディレクトリの下と作業ツリーの根の下のすべての `.claude/settings.json`・`.claude/settings.local.json` を読み、どれかの `env` が接続を変える変数（定数 `PROJECT_FORBIDDEN_ENV`）を定義していれば `RedmineError("endpoint_from_project")` で止める。Claude Code は会話を始めたディレクトリの `.claude/` を読むが、その場所を渡す `CLAUDE_PROJECT_DIR` はシェルツールの環境に無いので（設計書の「設定」）、会話を始めうるディレクトリをすべて読む。ディレクトリをたどるのは 1 プロセスに 1 回で、`.git` の中と、会話を始める場所にならない依存と生成物のディレクトリ（定数 `SCAN_SKIP_DIRS`）の中はたどらない。ディレクトリの再帰では、シンボリックリンクのディレクトリをたどらない。ただし、`.claude`・`.codex` のディレクトリと、その中の `settings.json`・`settings.local.json`・`config.toml` がシンボリックリンクのときは、Claude Code と Codex と同じくリンクの解決先を読む（解決先がリポジトリの外でも読む）。解決先が無い・読めないリンクは、Claude Code と Codex も読めないので、ほかの読めないファイルと同じく飛ばす。メインディレクトリと作業ツリーの根は、`ctx.main` と `ctx.worktree_root`（`context_of` が決める）から読み、`client_of` では git を呼ばない。読めない・JSON でないファイルは、Claude Code も使わないので飛ばす。同じ範囲のすべての `.codex/config.toml` を `tomllib` で読み、`shell_environment_policy.set` が接続を変える変数を定義していても `endpoint_from_project` で止める（信頼したかどうかは読まない。読めない・TOML でないファイルは飛ばす）。接続先を GitHub の設定や承認の証跡と照らすことはしない（決定 5） |
+| `context_of` | `domains/tickets/__init__.py` | 新設 | `(main: Path, cwd: Optional[Path] = None) -> TicketsContext` | 状態ディレクトリ・設定・`main` と、設定の検査の範囲を持つ文脈を作る。`scan_roots` は、`main`・`main/.git/worktrees/*/gitdir` に書かれたパスの親（このリポジトリのすべての作業ツリーの根。`main` の下のものは除く）・今の作業ツリーの根の並びである。今の作業ツリーの根は、`cwd`（省けば呼び出したプロセスの作業ディレクトリ `Path.cwd()`）から上へたどり、`.git`（ファイルかディレクトリ）を持つ最初のディレクトリにする。見つからなければ `cwd` にする。`upward_dirs` は、`cwd` からファイルシステムの根までの各ディレクトリで、利用者の設定の置き場（`~/.claude`・`CLAUDE_CONFIG_DIR`・`~/.codex`・`CODEX_HOME`）は除く。読めない `gitdir` は飛ばす。git は呼ばない。`ndf` のコマンドと口の実装（`progress_port`）は `cwd` を省いて呼ぶので、メインディレクトリの外の作業ツリーで打ったコマンドも、その作業ツリーの根を持つ |
+| `client_of` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> Client` | `RedmineConfig.endpoint`（環境変数 `REDMINE_URL`）と `held_key()` から `Client` を作る。キーが無ければ `RedmineError("no_key")`、`REDMINE_URL` が無ければ `RedmineError("no_endpoint")`。設定に `url` があれば、スキーム・ホスト・ポート・ベースパスをそろえて `REDMINE_URL` と比べ、違えば `RedmineError("endpoint_mismatch")` で、`Client` を作らずに止める（キーを送らない）。設計書の「設定」の検査の範囲の `.claude/settings.json`・`.claude/settings.local.json` を読み、どれかの `env` が接続を変える変数（定数 `PROJECT_FORBIDDEN_ENV`）を定義していれば `RedmineError("endpoint_from_project")` で止める。Claude Code は会話を始めたディレクトリの `.claude/` を読むが、その場所を渡す `CLAUDE_PROJECT_DIR` はシェルツールの環境に無いので（設計書の「設定」）、会話を始めうるディレクトリをすべて読む。ディレクトリをたどるのは 1 プロセスに 1 回で、`.git` の中と、会話を始める場所にならない依存と生成物のディレクトリ（定数 `SCAN_SKIP_DIRS`）の中はたどらない。ディレクトリの再帰では、シンボリックリンクのディレクトリをたどらない。ただし、`.claude`・`.codex` のディレクトリと、その中の `settings.json`・`settings.local.json`・`config.toml` がシンボリックリンクのときは、Claude Code と Codex と同じくリンクの解決先を読む（解決先がリポジトリの外でも読む）。解決先が無い・読めないリンクは、Claude Code と Codex も読めないので、ほかの読めないファイルと同じく飛ばす。検査の範囲は `ctx.scan_roots`（たどる根の並び）と `ctx.upward_dirs`（設定だけを読む上のディレクトリの並び）から読み、`client_of` では git を呼ばない（`context_of` が決める）。読めない・JSON でないファイルは、Claude Code も使わないので飛ばす。同じ範囲のすべての `.codex/config.toml` を `tomllib` で読み、`shell_environment_policy.set` が接続を変える変数を定義していても `endpoint_from_project` で止める（信頼したかどうかは読まない。読めない・TOML でないファイルは飛ばす）。接続先を GitHub の設定や承認の証跡と照らすことはしない（決定 5） |
 | `project_id` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> int` | 設定の `project`（識別子）の ID を `GET /projects/<識別子>.json` で 1 プロセスに 1 回読んで返す。起票の `project_id` と、起票の探索の絞り込みに使う |
 | `current_user` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> int` | キーの利用者の ID を `GET /users/current.json` で 1 プロセスに 1 回読む。書き込みの記録の行と、結果の分からない起票の探索の絞り込みに使う。キーが必須 |
 | `ticket` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, number: int) -> Ticket` | キーがあれば Redmine を `include=journals` で読んでコピーを置き換え、無ければ `read_copy` を返す |
 | `ensure_copies` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, numbers: Collection[int], since: datetime) -> None` | キーを持つ前景のコマンドが、子を起動する前に対象のチケットのコピーをそろえる。`since`（工程の開始）より後に読んだコピーがあれば読み直さない。無い・`since` より前なら読む。書く関数は読み直しの内容でコピーを置き換え、`drop_copy` は消すので、書いた後と 401・403・404 の後は次の呼び出しで読み直す（設計書の「チケットのコピー」） |
 | `read_copy` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, number: int) -> Ticket` | 今の接続先のコピーを返す。無いときは `CopyUnavailable` |
 | `drop_copy` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, number: int) -> None` | 401・403・404 のチケットのコピーを消す |
-| `ticket_list` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, params: Mapping[str, str], max_pages: Optional[int] = None) -> list[Ticket]` | 一覧を全ページ読む。キーが必須 |
+| `ticket_list` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, params: Mapping[str, str], max_pages: Optional[int] = None) -> list[Ticket]` | 一覧を全ページ読む。キーが必須。`params` に `project_id` があれば、`subproject_id=!*` を必ず付け、呼び出し元の `params` では外せない。Redmine の一覧は、既定の設定（サブプロジェクトのチケットを表示する）ではサブプロジェクトのチケットも返すためである。NDF が読み書きするのは設定のプロジェクトのチケットだけで、サブプロジェクトは含めない |
 | `search_all` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, words: str) -> SearchResult` | 開いた・閉じたチケットを検索する。キーが必須 |
 | `version_list` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> list[Version]` | 設定のプロジェクトで使える対象バージョンを返す。キーが必須 |
 | `prune_copies` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, numbers: Collection[int]) -> None` | 後片付けで、そのチケットのコピーを消す |
@@ -343,8 +344,8 @@ ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `main` | `domains/tickets/cli.py` | 新設 | `(argv: Sequence[str]) -> int` | 設計書の「コマンド」の表のサブコマンドを受け、結果 JSON を出す |
-| `_show`・`_edit` | `domains/tickets/cli.py` | 新設 | `(ctx, args) -> int` | `_show` は本文を `split_body` で分け、`before`・目印の行 `<!-- ndf-block -->`・`after` をつないだ人の文と、最後の履歴の番号を返す。`split_body` の `sections`（NDF のセクションの中身）は項目 `sections` で、チケットの `created_on`・`closed_on` もそのまま返す。`_edit` は `--file` の文と `--since` を `write.edit_human` へ渡す |
-| `_list` | `domains/tickets/cli.py` | 新設 | `(ctx, args) -> int` | `read.ticket_list` に `project_id`（`read.project_id`）・`status_id`（`--state` の `open`・`closed`・`*`）・`--parent` の `parent_id` を渡して全ページ読む。チケットごとに番号・題・`split_body` の人の文・状態・トラッカー・対象バージョン・親チケット・優先度を返す。コピーは読まず置き換えない。キーが無ければ `no_key` で止まる |
+| `_show`・`_edit` | `domains/tickets/cli.py` | 新設 | `(ctx, args) -> int` | `_show` は本文を `split_body` で分け、`before`・目印の行 `<!-- ndf-block -->`・`after` をつないだ人の文と、最後の履歴の番号を返す。`split_body` の `sections`（NDF のセクションの中身）は項目 `sections` で、チケットの `created_on`・`closed_on`・親チケット、状態・トラッカー・優先度・対象バージョンの ID と名前もそのまま返す。`_edit` は `--file` の文と `--since` を `write.edit_human` へ渡す |
+| `_list` | `domains/tickets/cli.py` | 新設 | `(ctx, args) -> int` | `read.ticket_list` に `project_id`（`read.project_id`）・`status_id`（`--state` の `open`・`closed`・`*`）・`--parent` の `parent_id` を渡して全ページ読む。チケットごとに番号・題・`split_body` の人の文・状態・トラッカー・対象バージョン・優先度（どれも ID と名前。`to_ticket` の `*_id` と `*_name`）と親チケットを返す。コピーは読まず置き換えない。キーが無ければ `no_key` で止まる |
 | `_parent` | `domains/tickets/cli.py` | 新設 | `(ctx, args) -> int` | `write.set_attrs(ctx, 子, {"parent_issue_id": 親か None})` を呼び、結果を返す |
 | `_create`・`_status`・`_note` | `domains/tickets/cli.py` | 新設 | `(ctx, args) -> int` | 内容のファイルか `--draft` の下書きを読み、`--field` の項目と合わせて、経路の名前を付けたまま `write.create`・`write.set_status`・`write.note` へ渡す。許可の表はここで当てない（`write.allowed_fields`）。`--draft` の下書きの操作の種類と宛先が、サブコマンドと番号に合わなければ止まる。`_note` は、`write.note` の `kind` を `--kind` から決める。受けるのは `NOTE_KINDS`（`retro`・`origin`）だけで、ほかの値は送らずに引数の誤り（終了コード 2）で止まる。`origin` は `<kind>:<--key の値>` にする。`--draft` では `kind` と `origin` を下書きから読み、`--kind` か `--key` を渡して下書きと違えば止まる |
 
@@ -395,10 +396,11 @@ ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `client_of` | キーがあれば、`REDMINE_URL` へつなぐ `Client` を作る。設定の `url` が無くても作る | 末尾の `/` だけが違う `url` と `REDMINE_URL` は同じとみなす | `NDF_AI_CHILD` のある環境でキーが無く、接続のリクエストが 0 件。停止理由にキーの値が出ない。`REDMINE_URL` が無い、または設定の `url` と違うと、リクエストが 0 件のまま止まる。メインディレクトリの下か作業ツリーの根の下のどれかの `.claude/settings.json`・`.claude/settings.local.json` の `env` に、`REDMINE_URL`・`HTTPS_PROXY`・`https_proxy`・`HTTP_PROXY`・`ALL_PROXY`・`SSL_CERT_FILE`・`SSL_CERT_DIR` のどれかがあると、値によらずリクエストが 0 件のまま止まる。今の作業ディレクトリの上に無いサブディレクトリと、`.worktrees/` の下の別の作業ツリーだけに置いたファイルでも、`CLAUDE_PROJECT_DIR` の無い環境で止まる。同じ範囲の `.codex/config.toml` の `[shell_environment_policy]` の `set` にこれらがあっても同じく止まる。`.claude/settings.json` がリポジトリの外のファイルへのシンボリックリンクのとき、`.claude` か `.codex` のディレクトリがシンボリックリンクのときも、解決先にこれらがあれば止まる。壊れた TOML と、解決先の無いリンクは飛ばす。`.git` の中と `SCAN_SKIP_DIRS` の名前のディレクトリの中は読まない。シンボリックリンクのディレクトリ（`.claude`・`.codex` 以外）の先はたどらない |
-| `context_of` | 作業ディレクトリを渡すと、上へたどって `.git` のファイルを持つディレクトリを作業ツリーの根にする | `.git` が見つからないと作業ディレクトリを根にする | git のプロセスを起動しない |
+| `client_of` | キーがあれば、`REDMINE_URL` へつなぐ `Client` を作る。設定の `url` が無くても作る | 末尾の `/` だけが違う `url` と `REDMINE_URL` は同じとみなす | `NDF_AI_CHILD` のある環境でキーが無く、接続のリクエストが 0 件。停止理由にキーの値が出ない。`REDMINE_URL` が無い、または設定の `url` と違うと、リクエストが 0 件のまま止まる。検査の範囲のどれかの `.claude/settings.json`・`.claude/settings.local.json` の `env` に、`REDMINE_URL`・`HTTPS_PROXY`・`https_proxy`・`HTTP_PROXY`・`ALL_PROXY`・`SSL_CERT_FILE`・`SSL_CERT_DIR` のどれかがあると、値によらずリクエストが 0 件のまま止まる。今の作業ディレクトリの上に無いサブディレクトリと、`.worktrees/` の下の別の作業ツリーだけに置いたファイルでも、`CLAUDE_PROJECT_DIR` の無い環境で止まる。同じ範囲の `.codex/config.toml` の `[shell_environment_policy]` の `set` にこれらがあっても同じく止まる。`.claude/settings.json` がリポジトリの外のファイルへのシンボリックリンクのとき、`.claude` か `.codex` のディレクトリがシンボリックリンクのときも、解決先にこれらがあれば止まる。壊れた TOML と、解決先の無いリンクは飛ばす。`.git` の中と `SCAN_SKIP_DIRS` の名前のディレクトリの中は読まない。シンボリックリンクのディレクトリ（`.claude`・`.codex` 以外）の先はたどらない |
+| `context_of` | 作業ディレクトリを渡すと、上へたどって `.git` のファイルを持つディレクトリを作業ツリーの根にする。`main/.git/worktrees/*/gitdir` からメインディレクトリの外の作業ツリーを `scan_roots` に入れる | `.git` が見つからないと作業ディレクトリを根にする。サブモジュールの中で打つと、外側の作業ツリーも `scan_roots` にあり、`upward_dirs` に外側の作業ツリーの根が入る。`upward_dirs` に `~/.claude` の持ち主のホームディレクトリがあっても、`~/.claude/settings.json` は読まない | git のプロセスを起動しない |
+| `client_of`（範囲） | メインディレクトリの外の作業ツリー A の `.claude/settings.json` に `HTTPS_PROXY` があると、メインディレクトリや別の作業ツリーで打っても接続せずに止まる | サブモジュールの中で打ち、外側の作業ツリーの根の `.codex/config.toml` に `SSL_CERT_FILE` があると止まる | 利用者の `~/.claude/settings.json` の `HTTPS_PROXY` では止まらない |
 | `read_copy` | 今の接続先のコピーを返す | — | コピーが無いと `CopyUnavailable`。接続先を変えると旧接続先のコピーを読まない |
-| `_list` | 開いたチケットを 250 件、3 ページで読み、本文・トラッカー・対象バージョン・親チケットつきで返す | `--parent` で子だけ、`--state all` で閉じたものも返す | キーが無いとリクエスト 0 件で `no_key`。コピーを書かない |
+| `_list` | 開いたチケットを 250 件、3 ページで読み、本文・トラッカー・対象バージョン・親チケットつきで返す。トラッカー・優先度・対象バージョン・状態は ID と名前を持つ。リクエストに `subproject_id=!*` があり、サブプロジェクトのチケットを返す応答の差し替えでも、結果に設定のプロジェクトのチケットだけが入る | `--parent` で子だけ、`--state all` で閉じたものも返す | キーが無いとリクエスト 0 件で `no_key`。コピーを書かない |
 | `_parent` | 親を変えて読み直す。`--none` で外す | 今の親と同じなら PUT が 0 件 | 読み直しで違えば `mismatch` |
 | `ensure_copies` | 工程の開始より後のコピーがあれば GET が 0 回 | 同じ工程で子を 3 回起動しても GET は 1 回 | 工程の開始より前のコピー・書いた後・404 の後は読み直す |
 | `update_body` | NDF のセクションだけが変わった本文を送り、読み直しで一致する。結果に読み直した本文が入る | CRLF で返る本文も一致にする。同じアカウント・同じ秒の別の本文の変更も `overwritten` に出る | 境目の後に別の本文の変更の履歴があると `overwritten` が出る |
@@ -737,8 +739,8 @@ ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `open_issues` | `domains/backlog/issues_redmine.py` | 新設 | `(ctx: TicketsContext) -> list[dict[str, Any]]` | 設定のプロジェクトの開いたチケットを全ページ読み、棚卸しの形にする |
-| `closed_since` | `domains/backlog/issues_redmine.py` | 新設 | `(ctx: TicketsContext, since: str) -> list[dict[str, Any]]` | `since` 以降に閉じたチケットを返す |
+| `open_issues` | `domains/backlog/issues_redmine.py` | 新設 | `(ctx: TicketsContext) -> list[dict[str, Any]]` | 設定のプロジェクトの開いたチケットを `read.ticket_list`（`subproject_id=!*` つき。サブプロジェクトのチケットを含めない）で全ページ読み、棚卸しの形にする。棚卸しの形のトラッカー・優先度・対象バージョンは、ID と名前（`to_ticket` の `*_name`）を持つ |
+| `closed_since` | `domains/backlog/issues_redmine.py` | 新設 | `(ctx: TicketsContext, since: str) -> list[dict[str, Any]]` | `since` 以降に閉じた、設定のプロジェクトのチケットを返す（`read.ticket_list`。サブプロジェクトのチケットを含めない） |
 | `versions` | `domains/backlog/issues_redmine.py` | 新設 | `(ctx: TicketsContext) -> list[Version]` | 設定のプロジェクトで使える対象バージョンを、ID・名前・所有するプロジェクトつきで返す（`read.version_list`） |
 | `resolve_version` | `domains/backlog/issues_redmine.py` | 新設 | `(versions: Sequence[Version], name: str, project_id: int) -> Version` | 名前から 1 つのバージョンを決める。決められなければ `AmbiguousVersion` |
 | `issue` | `domains/backlog/issues_redmine.py` | 新設 | `(ctx: TicketsContext, n: int) -> dict[str, Any]` | 1 件を棚卸しの形で返す |
@@ -792,7 +794,7 @@ ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `open_issues` | 開いたチケットを返す | 250 件を全件読む | 読み取りの失敗で止まる |
+| `open_issues` | 開いたチケットを、トラッカーと優先度の名前つきで返す | 250 件を全件読む。リクエストに `subproject_id=!*` があり、サブプロジェクトのチケットが入らない | 読み取りの失敗で止まる |
 | `edit_body` | 人が書いた部分が訂正され、NDF のセクションは変わらない | 進捗記録の更新と続けて呼んでも、どちらの変更も残る | — |
 | `close_with_comment` | 理由の注記と `rejected` を 1 回の更新で送る | 既に閉じていれば送らない | — |
 | `resolve_version` | 設定のプロジェクトの同じ名前のバージョンを選ぶ | 共有されたものだけが 1 つなら、それを選ぶ | 同じ名前が 2 つで変えない |
