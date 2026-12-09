@@ -806,7 +806,9 @@ def _plain_testenv(main_repo: Path, run_git: Callable, wt_branch: str, fake: Fak
 def _no_store_values(env: Mapping[str, str]) -> bool:
     head = testenv_decide.STORE_PREFIX_HEAD
     width = len(head) + testenv_decide.STORE_PREFIX_DIGEST
-    return not any(k.startswith("NDF_STORE") for k in env) and not any(str(v).startswith(head) and len(str(v)) == width for v in env.values())
+    return not any(k.startswith("NDF_STORE") for k in env) and not any(
+        str(v).startswith(head) and len(str(v)) == width for v in env.values()
+    )
 
 
 def test_without_shared_store_up_test_down_keep_todays_calls(main_repo: Path, run_git: Callable) -> None:
