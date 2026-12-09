@@ -2,7 +2,7 @@
 
 元の設計書は [design.md](design.md) である。この文書の「決定 3」「受け入れ条件 14」などの番号は、設計書と要求仕様書（[requirements.md](requirements.md)）の番号を指す。以下、N は古いバージョン、M は新しく導入されたバージョンを表す。
 
-「形の番号」は、記録の形の番号（新旧のバージョンが同じ計画の記録を読めるかを表す番号の組。`ndf lanes status` の結果の `metrics.formats`）を指す。見守りプロセスは、導入済みのバージョンの形の番号を自分と比べた結果を、`same`（同じ）・`different`（違う）・`held`（M を保留中）で扱う。
+「形の番号」は、記録の形の番号（新旧のバージョンが同じ計画の記録を読めるかを表す番号の組。`ndf lanes status` の結果の `metrics.formats`）を指す。見守りプロセスは、導入済みのバージョンの形の番号を自分と比べた結果を、今は `same`（同じ）と `different`（違う）で扱い、この設計で `held`（M を保留中）を足す。
 
 この文書は、次の言葉を表の意味だけで使う。
 
@@ -13,14 +13,14 @@
 | レーン | 計画の 1 行の作業を進める claude の会話。中継のラッパーの下で動く |
 | 中継 | `ndf relay` のコマンド群。claude をラッパーの下で動かし、アカウントの切り替えや質問の転送を行う |
 | ラッパー | 中継が claude の子プロセスを包むプロセス。子の状態を見回り、止めてよい時点で子を止めて起動し直す |
-| 合図 | 耐久ワークフローが `ndf relay upgrade` でラッパーの保存先に書く `upgrade.json`。「このバージョンで起動し直してよい」と伝える |
+| 合図 | （この設計で足す）耐久ワークフローが `ndf relay upgrade` でラッパーの保存先に書く `upgrade.json`。「このバージョンで起動し直してよい」と伝える |
 | 見回り | 見守りプロセスとラッパーが一定の間隔で状態を読む処理。見守りプロセスは既定 60 秒（`parallel-run.poll`）、ラッパーは 0.5 秒（`relay.tick`）ごとである。耐久ワークフローの同じ処理は「観測（`observe`）」と呼ぶ（設計書の「今の姿」の表） |
 | 手（Step） | 判断の関数（`keep_decide.decide`・`switch_decide.decide`）が返す、次に行う処理の種類（`start`・`migrate`・`fall_back`・`upgrade` など）。見守りプロセスでは `_hand_<手の名前>` が実行する |
 | 起動先 | 起動するバージョンの導入先（根）・その `bin/ndf` のパス・バージョンの組。見守りプロセスは導入の一覧から、ラッパーは claude を起動するプラグインとして決める |
-| 確かめた起動先 | N の見守りプロセスが見回りで読み、その `bin/ndf` で `ndf lanes status` を打って、形の番号とメジャーが同じと確かめた起動先。移行の手（`_hand_migrate`）はここへ移る |
-| コマンドの開始時 | `ndf lanes keep` と `ndf lanes run` のコマンドが始まった時点。ここで自分の環境を自分のバージョンにそろえ、開始の行を書く。設計書が「入口」「入口への到達」と書くのは、この時点とその行である（設計書の「確かめた入口」は、この文書の「確かめた起動先」） |
-| 確かめの期間 | M の見守りプロセスが、移行の試みの間に起動した子が `parallel-run.keep` の `stable_seconds` の間動き続けるまでを見る期間。M へ移った直後と保留から M を試し直したときの M の子と、M の子が続けて失敗した後に N で続ける N の子の両方にある。越えたときの扱いだけが違う（M の子は `settle`、N の子は `settle_origin`） |
-| 読み込みの確認 | ラッパーが起動し直した子の claude が、どのバージョンのプラグインを読み込んだかを `loaded.json` で確かめること。確かめの期間とは別のもので、上限は `parallel-run.upgrade` の `loaded_seconds` |
+| 確かめた起動先 | （この設計で足す）N の見守りプロセスが見回りで読み、その `bin/ndf` で `ndf lanes status` を打って、形の番号とメジャーが同じと確かめた起動先。移行の手（`_hand_migrate`）はここへ移る |
+| コマンドの開始時 | `ndf lanes keep` と `ndf lanes run` のコマンドが始まった時点。ここで自分の環境を自分のバージョンにそろえ、開始の行を書く。設計書も同じ語を使う |
+| 確かめの期間 | （この設計で足す）M の見守りプロセスが、移行の試みの間に起動した子が `parallel-run.keep` の `stable_seconds` の間動き続けるまでを見る期間。M へ移った直後と保留から M を試し直したときの M の子と、M の子が続けて失敗した後に N で続ける N の子の両方にある。越えたときの扱いだけが違う（M の子は `settle`、N の子は `settle_origin`） |
+| 読み込みの確認 | （この設計で足す）ラッパーが起動し直した子の claude が、どのバージョンのプラグインを読み込んだかを `loaded.json` で確かめること。確かめの期間とは別のもので、上限は `parallel-run.upgrade` の `loaded_seconds` |
 
 ## モジュールマップ
 
@@ -60,7 +60,7 @@ plugins/ndf/
 
 - 中継と進行の両方が使う規則は、どちらの層からも読める `version_env` に置く（決定 2）。メジャーバージョンの比べもここへ移す。決定 4 は `plugin_update.major_changed` を使うとするが、`progress` は `domains` を読めないためである。`major_changed` はこの関数を呼ぶ形にし、比べは 1 か所のままにする
 - 戻り先の引き継ぎは、依存の仮想環境が無い `bin/keep_back.py` と `ndf` の本体の両方が読み書きする。そのため、標準ライブラリだけで動き、システムの python3（下限 3.9。`contracts/data/toolchain.json` の `python.hook_floor`）でも読める `upgrade_handoff` に置く
-- `run.py` は 941 行、`wrapper.py` は 926 行で、1 ファイルの上限は 1,000 行である。足す処理は、責務ごとの新しいファイルへ置く（`keep_leftover`・`keep_output`・`keep_upgrade`・`run_upgrade`・`cli_upgrade`・`wrapper_upgrade`）。既存のファイルには、呼ぶ行だけを足す
+- `run.py` は 941 行、`wrapper.py` は 926 行で、1 ファイルの上限は 1,000 行である。足す処理は、責務ごとの新しいファイルへ置く。置くファイルは `keep_leftover`・`keep_output`・`keep_upgrade`・`run_upgrade`・`cli_upgrade`・`wrapper_upgrade` である。既存のファイルには、呼ぶ行だけを足す
 
 | パス（`plugins/ndf/` から） | 種類 | 役割 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -201,7 +201,7 @@ plugins/ndf/
 
 - `stop_tree`
   - 事前条件: `pid` は `judge` を通ったか、自分の子。自分の子のときの `pid` は uv で、耐久ワークフローの Python はその子である
-  - 処理の順: 本体へ SIGSTOP → 子孫を集めて全部へ SIGSTOP → 新しい子孫が見つからなくなるまで集め直す → `stopping.json` に書く → 全部へ SIGTERM → 全部へ SIGCONT → 待って残りへ SIGKILL
+  - 処理の順: 本体へ SIGSTOP → 子孫を集めて全部へ SIGSTOP → 新しい子孫が見つからなくなるまで集め直す → `stopping.json` に書く。続けて、全部へ SIGTERM → 全部へ SIGCONT → 待って残りへ SIGKILL
   - 事後条件: 本体と集めた子孫の pid と起動の印が、SIGTERM より前に `stopping.json` にある。記録した後に起動された子孫は無い
   - 副作用: SIGSTOP・SIGTERM・SIGCONT・SIGKILL、`stopping.json`
 - `arrive`
@@ -212,7 +212,7 @@ plugins/ndf/
 - `_hand_migrate`
   - 事後条件: `execve` の引数は `lanes keep <計画> --lock-fd <fd>` だけ。環境は `version_env.align(os.environ, 確かめた起動先の根)` の結果で、`PATH` の先頭が移行先の `bin` である。移行先がこの変更を含まない古いバージョンでも、移行先の子とプランのステップが移る前のバージョンの `ndf` を打たない（設計書の決定 1）
   - 移行先がこの変更を含まない古いバージョンになる場面: 利用者がプラグインのバージョンを下げたときである（例: 11.3.11 の見守りプロセスが動いている間に、利用者が 11.3.10 を入れ直す）。見守りプロセスは、導入済みのバージョンが自分と違い、形の番号とメジャーが同じなら、上げる向きでも下げる向きでも移る。下げた先の `bin/ndf` と `start.py` には、コマンドの開始時に環境をそろえる処理が無い
-  - 移る前のバージョンの `ndf` を打たない仕組み: 古い `bin/ndf` は、受け取った `PATH` を呼び出し元の値として `NDF_CALLER_PATH` に退避し、`start.py` が子へその値を戻す。そこで `_hand_migrate` は、渡す前に `PATH` を移行先の根でそろえておく。そろえた `PATH` には、移る前のバージョンの `bin` が無く、先頭が移行先の `bin` である。古い `start.py` がこれを子へ戻すので、移行先の耐久ワークフローとプランのステップが名前で打つ `ndf` は、移行先のものになる
+  - 移る前のバージョンの `ndf` を打たない仕組み: 古い `bin/ndf` は、受け取った `PATH` を呼び出し元の値として `NDF_CALLER_PATH` に退避する。`start.py` は子へその値を戻す。そこで `_hand_migrate` は、渡す前に `PATH` を移行先の根でそろえておく。そろえた `PATH` には、移る前のバージョンの `bin` が無く、先頭が移行先の `bin` である。古い `start.py` がこれを子へ戻すので、移行先の耐久ワークフローとプランのステップが名前で打つ `ndf` は、移行先のものになる
 
 `_Keeper` は、`_observe_child` が `probe` に使った起動先を、確かめた起動先として持つ。`keep_decide` へパスを渡さないのは、判断のモジュールがファイルを読まない規則（`decide-pure`）を保つためである。
 
@@ -553,7 +553,7 @@ plugins/ndf/
 | `handoff/<pid>.json` | ファイル | キャッシュのホーム | `pid`・`started`・`root`・`entry`・`version`・`plan`・`record`・`attempt`・`at` |
 | `hold.json` | ファイル | 計画の記録 | `version`・`root`・`origin_root`・`origin_entry`・`origin_version`・`attempt`・`cause`・`failures`・`retry_at` |
 
-時刻（`at`・`retry_at`）は壁時計の秒で持つ。プロセスをまたいで比べるためである。`keep_back.py` は、上限の値を `contracts/limits/parallel-run.keep.json` と `parallel-run.upgrade.json` から読み、コードに写さない。
+時刻（`at`・`retry_at`）は壁時計の秒で持つ。プロセスをまたいで比べるためである。`keep_back.py` は、上限の値を `contracts/limits/parallel-run.keep.json` と `parallel-run.upgrade.json` から読む。値はコードに写さない。
 
 ### ログと記録の出力
 

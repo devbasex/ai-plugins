@@ -31,7 +31,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/worktree/hostpath_decide.py` | 新設 | 対応表とマウントの一覧から、作業場所のホストのパスと根拠を決める | `ndf.testing.testenv` | モジュール `hostpath_decide`（`Table`・`Mount`・`Decision`） | 新設: `parse_setting`・`parse_env`・`by_map`・`parse_mounts`・`by_mounts`・`decide`・`unseen_text`・`map_errors_text` |
 | `plugins/ndf/src/ndf/domains/worktree/container.py` | 変更 | 開発コンテナ自身のマウントを Docker に問い合わせる | `socket`（標準ライブラリ） | クラス `Shell` | 新設: `own_mounts` |
 | `plugins/ndf/src/ndf/domains/worktree/testenv.py` | 変更 | 判断の結果を `NDF_WORKTREE` へ入れ、`up` で見えない場所と対応表の誤りを止める | `hostpath_decide`・`container` | モジュール `testenv`（`Started`） | 新設: `host_decision`・`start`。変更: `compose_values`・`compose`・`compose_env`・`up` |
-| `plugins/ndf/src/ndf/domains/worktree/cli_env.py` | 変更 | 直した前と後のパスと根拠を結果 JSON に載せる | `testenv`・`hostpath_decide` | モジュール `cli_env` | 新設: `_te_up`・`_host_fields`・`_host_notes`。変更: `_te_env`・`_te_compose_env`・`TESTENV_HANDLERS`（`up` の行） |
+| `plugins/ndf/src/ndf/domains/worktree/cli_env.py` | 変更 | 直す前と直した後のパスと根拠を結果 JSON に載せる | `testenv`・`hostpath_decide` | モジュール `cli_env` | 新設: `_te_up`・`_host_fields`・`_host_notes`。変更: `_te_env`・`_te_compose_env`・`TESTENV_HANDLERS`（`up` の行） |
 | `plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json` | 変更 | `testenv.host_paths` を足す | — | — | — |
 | `plugins/ndf/skills/worktree/schemas/worktree.schema.json` | 変更 | 上と 1 バイトも違わない写しにする | — | — | — |
 | `plugins/ndf/skills/worktree/references/test-execution.md` | 変更 | DooD での振る舞いと対応表の渡し方を書く | — | — | — |
@@ -67,14 +67,14 @@ plugins/ndf/
   - 事前条件: `text` は空白だけでない（空の値は「環境変数が無い」として呼び出し元が設定を読む）
 - `decide`
   - 事前条件: `worktree` は開発コンテナの中の絶対パス
-  - 事後条件: `table.errors` があれば、`table.entries` を使わずにマウントから決めた結果で、`map_errors` に `table.errors` が入る。`basis` は渡すパスが `worktree` と違うときだけ `MAP` か `MOUNT` になる
+  - 事後条件: `table.errors` があれば、`table.entries` を使わない。`path` と `basis` はマウントから決め、`map_errors` には `table.errors` を入れる。`basis` は渡すパスが `worktree` と違うときだけ `MAP` か `MOUNT` になる
   - 副作用: `read_mounts` を最大 1 回呼ぶ
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `parse_setting` | 値がオブジェクトでない | 設定の書き誤り | 値の型を見る | `errors` に `testenv.host_paths（オブジェクトでない）` を入れて返す | `up` は止まり、ほかは `summary` に出る（設計書の「対応表の形が違うとき」） | 無し。設定を直して打ち直す |
+| `parse_setting` | 値がオブジェクトでない | 設定の書き誤り | 値の型を見る | `errors` に `testenv.host_paths（オブジェクトでない）` を入れて返す | `up` は止まる。`env`・`compose-env` は `summary` に読めなかった項目を添える。ほかのコマンドは知らせを足さず、今と同じ出力で進む（設計書の「対応表の形が違うとき」） | 無し。設定を直して打ち直す |
 | `parse_setting` | キーか値が文字列でない・`/` で始まらない | 同上 | 項目ごとに見る | その項目を `<キー>=<値>` の形で `errors` に入れ、残りの項目も読む | 同上 | 同上 |
 | `parse_env` | `=` がちょうど 1 つでない・どちらかが `/` で始まらない | 環境変数の書き誤り・パスに `=` を含む | 区切った項目ごとに見る | その項目をそのまま `errors` に入れ、残りの項目も読む | 同上 | 環境変数を直して打ち直す |
 | `parse_mounts` | 出力が空・JSON でない・配列でも `null` でもない | 自分のコンテナを引けたが出力が想定と違う | `json.loads` と型を見る | `None` を返す（読めない） | 出力なし。今と同じ値で進む（決定 4） | 無し |
@@ -95,10 +95,10 @@ plugins/ndf/
 | `decide` | 対応表に当たらない（空を含む）、マウントを読めない | `worktree`・`None`・空 |
 | `decide` | 対応表に当たらない、含むマウントがあり `Source` を持つ | 置き換えた値・`MOUNT`（値が同じなら `None`）・空 |
 | `decide` | 対応表に当たらない、見えない | `worktree`・`UNSEEN`・空 |
-| `decide` | 対応表に誤りがある | 上の 3 行のマウントの結果のどれか・同じ・`table.errors` |
+| `decide` | 対応表に誤りがある | `path`・`basis` は上の 2〜4 行目（マウントで決める行）のどれかと同じ・`table.errors` |
 
 - `basis` を「値が変わったときだけ」付けるのは、設計書の出力の表の「直した」「直さなかった」を、渡す値が変わったかどうかの 1 つの基準で決めるためである。ホストと同じパスでマウントした開発コンテナ（設計書の PRD2）は「直さなかった」になる
-- 置き換えは、キーか `Destination` を `posixpath.normpath` でそろえ、`within(worktree, キー)` で含むかを見る。ホストのパスは、`worktree` がキーと同じならホストのパスそのもの、下ならホストのパスに相対パスを `/` でつないだ値である
+- 置き換えは、キーか `Destination` を `posixpath.normpath` でそろえ、`within(worktree, キー)` で含むかを見る。結果のパスは、`worktree` がキー（または `Destination`）と同じなら対応表の値（または `Source`）そのものである。その下なら、その値に相対パスを `/` でつないだものである
 - 計算量の注意: 対応表とマウントは数十件までなので、一覧を 1 度なめて最も長いものを選ぶ
 
 ### 内部のデータと定数
@@ -167,13 +167,13 @@ plugins/ndf/
 
 満たす決定: 決定 3・5・6、受け入れ条件 1・3・5
 
-分け方の理由: 対応表をどこから読むか（環境変数か設定か。決定 3）と、`Shell` を読む関数として渡すことを `host_decision` の 1 か所にまとめる。`compose_values`・`compose`・`compose_env` は、判断の結果を引数で受け取れるようにする。`up` と `compose-env` が 1 度だけ問い合わせた結果を、値の組み立てと出力の両方に使うためである。引数を省けば今までどおりその場で判断するので、見回り・回収・`reach` の呼び出しは変えない。`compose_values` の戻り値は変えない。既存のテスト（`test_without_shared_store_up_test_down_keep_todays_calls`）が辞書と照らしているためである（受け入れ条件 5）。
+分け方の理由: 対応表をどこから読むか（環境変数か設定か。決定 3）と、`Shell` を読む関数として渡すことを `host_decision` の 1 か所にまとめる。`compose_values`・`compose`・`compose_env` は、判断の結果を引数で受け取れるようにする。`up` と `compose-env` が 1 度だけ問い合わせた結果を、値の組み立てと出力の両方に使うためである。引数を省いたときは `compose_values` がその場で判断する。そのため、見回り・回収・`reach` の呼び出し元は今のまま変えなくてよい。`compose_values` の戻り値は変えない。既存のテスト（`test_without_shared_store_up_test_down_keep_todays_calls`）が辞書と照らしているためである（受け入れ条件 5）。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `host_decision` | `testenv.py` | 新設 | `(t: Target, worktree: str) -> hostpath_decide.Decision` | 環境変数 `NDF_HOST_PATH_MAP` が空でなければそれを、空なら設定 `testenv.host_paths` を対応表に読み、`decide` へ `t.shell.own_mounts` と一緒に渡す |
+| `host_decision` | `testenv.py` | 新設 | `(t: Target, worktree: str) -> hostpath_decide.Decision` | 環境変数 `NDF_HOST_PATH_MAP` の値が空白を除いて空でなければ、それを `parse_env` で読む。空か空白だけなら、設定 `testenv.host_paths` を `parse_setting` で読む。読んだ対応表を、`decide` へ `t.shell.own_mounts` と一緒に渡す |
 | `compose_values` | `testenv.py` | 変更 | `(t: Target, row: dict[str, Any], decision: Optional[hostpath_decide.Decision] = None) -> dict[str, str]` | `NDF_WORKTREE` に判断の結果の `path` を入れる。見えない場所でも対応表の誤りでも例外にしない |
 | `compose` | `testenv.py` | 変更 | `(t: Target, row: dict[str, Any], *args: str, decision: Optional[hostpath_decide.Decision] = None) -> int` | 受けた判断を `compose_values` へ渡す |
 | `compose_env` | `testenv.py` | 変更 | `(t: Target, decision: Optional[hostpath_decide.Decision] = None) -> dict[str, str]` | 受けた判断を `compose_values` へ渡す |
@@ -182,14 +182,14 @@ plugins/ndf/
   - 事前条件: 無し。`decision` を省くか、`decision.worktree` が行の作業場所と違えば、その場で `host_decision` を呼ぶ
   - 副作用: `decision` を省いたときは `container inspect` を最大 1 回打つ
 
-`decision.worktree` が行と違うときにその場で判断し直すのは、別の作業場所の判断を誤って使わないためである。比べるだけで済むので、呼び出し元に約束を課さない。
+`decision.worktree` が行と違うときにその場で判断し直すのは、別の作業場所の判断を誤って使わないためである。`decision.worktree` と行のパスを比べるだけで確かめられる。そのため、呼び出し元に「行と同じ作業場所の判断を渡す」ことを求めない。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `host_decision` | 失敗しない（対応表の誤り・見えない場所は `Decision` に入る） | — | — | — | — | — |
-| `compose_values` | 判断が `UNSEEN`・`map_errors` あり | 作業場所が見えない・対応表の書き誤り | `Decision` を見る | 既定値で続ける（元のパスか、対応表を使わずに作った値を入れる。決定 6） | `down`・`stop`・見回り・回収・`reach` は今と同じ出力 | 無し |
+| `compose_values` | 判断が `UNSEEN`・`map_errors` あり | 作業場所が見えない・対応表の書き誤り | `Decision` を見る | 止めずに続ける（見えないときは元のパスを、対応表に誤りがあるときはマウントから決めた値を入れる。決定 6） | `down`・`stop`・見回り・回収・`reach` は今と同じ出力 | 無し |
 
 ### 単体テストの観点
 
@@ -228,7 +228,7 @@ plugins/ndf/
 | `start` | 対応表の形が違う | 設定か環境変数の書き誤り | `decision.map_errors` が空でない | 止める（`TestenvError(map_errors_text(...))`）。見えない場所より先に見る | `stopped`・`cause.kind` は `precondition`・終了コードは 0 以外。`summary` に読めなかった項目 | 行もコンテナも作っていないので後始末は無い。直して打ち直せる |
 | `start` | 作業場所が見えない | どのマウントにも含まれない | `decision.basis == UNSEEN` | 止める（`TestenvError(unseen_text(...))`） | 同上。`summary` に理由と直し方 2 つ | 同上 |
 
-対応表の誤りを見えない場所より先に見るのは、対応表を直せば見えない場所も解けることがあり、利用者が先に直すべきなのは自分の書いた値だからである。
+対応表の誤りを見えない場所より先に見るのは、対応表を直せば見えない場所も解消することがあり、利用者が先に直すべきなのは自分の書いた値だからである。
 
 ### 単体テストの観点
 
@@ -241,7 +241,7 @@ plugins/ndf/
 
 満たす決定: 決定 6、受け入れ条件 4、非機能の条件（運用・保守性）
 
-分け方の理由: 直したかどうかで載せる項目を決める処理（`_host_fields`）と、`summary` に添える知らせ（`_host_notes`）を、`up`・`env`・`compose-env` の 3 つの処理で共有する。3 つの出力が同じ規則で項目を載せるためである。`up` の行は今の無名関数から `_te_up` に分ける。`start` の判断を出力へ載せる処理が要るためである。
+分け方の理由: 次の 2 つの処理を、`up`・`env`・`compose-env` の 3 つの処理で共有する。1 つは直したかどうかで載せる項目を決める処理（`_host_fields`）で、もう 1 つは `summary` に添える知らせ（`_host_notes`）である。3 つの出力が同じ規則で項目を載せるためである。`TESTENV_HANDLERS` の `up` の項目を、今の無名関数から `_te_up` に分ける。`start` の判断を出力へ載せる処理が要るためである。
 
 ### 関数の仕様
 
@@ -260,7 +260,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_te_up` | `TestenvError` | `start` が止めた | 今の `run_testenv` の `except` | 呼び出し元へ返す（今の扱いのまま） | `stopped`・`precondition`・終了コードは 0 以外 | 直して打ち直せる |
-| `_te_env`・`_te_compose_env` | 見えない場所・対応表の誤り | 同上 | `Decision` を見る | 既定値で続ける（`ok`） | `summary` に知らせ、`host_basis` に `unseen` | 無し |
+| `_te_env`・`_te_compose_env` | 見えない場所・対応表の誤り | 作業場所が見えない・対応表の書き誤り | `Decision` を見る | 既定値で続ける（`ok`） | `summary` に知らせ、`host_basis` に `unseen` | 無し |
 
 ### ログと記録の出力
 
@@ -283,9 +283,9 @@ plugins/ndf/
 
 満たす決定: 決定 3、受け入れ条件 3
 
-分け方の理由: 関数を持たない。2 つのスキーマのファイルは、1 バイトも違わない写しのままにする（`scripts/check-ndf-contracts.py` の検査が、違うと別の定義として数える）。
+分け方の理由: 関数を持たない。2 つのスキーマのファイルは、1 バイトも違わない写しのままにする（2 つが 1 バイトでも違うと、`scripts/check-ndf-contracts.py` の検査が別の定義とみなして落ちる）。
 
-`testenv.properties` に `host_paths` を足す。型はオブジェクトで、`propertyNames` と `additionalProperties` の値を `^/` で始まる文字列に縛る。`description` には、キーが開発コンテナの中のパス、値がホストのパスであることと、機器ごとに違うので個人設定へ書くことを書く。個人設定から除く項目（`LOCAL_TESTENV_EXCLUDED`）には足さない（決定 3）。
+`testenv.properties` に `host_paths` を足す。型はオブジェクトで、`propertyNames` と `additionalProperties` の値を、`/` で始まる文字列（`pattern: "^/"`）に限る。`description` には、キーが開発コンテナの中のパス、値がホストのパスであることと、機器ごとに違うので個人設定へ書くことを書く。個人設定から除く項目（`LOCAL_TESTENV_EXCLUDED`）には足さない（決定 3）。
 
 ## 手順書
 

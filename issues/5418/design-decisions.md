@@ -131,7 +131,7 @@ C の番号は、NDF の共通原則のレッドライン（必ず人の承認�
   - 検査の範囲: メインディレクトリ・このリポジトリのすべての作業ツリー・今の作業ツリーの下と、作業ディレクトリから上の各ディレクトリ
   - Claude Code: 範囲の中の `.claude/settings.json` と `.claude/settings.local.json` の `env`
   - Codex: 範囲の中のすべての `.codex/config.toml` の `shell_environment_policy.set`
-  - 接続を変える変数: 送り先の `REDMINE_URL`、通り道を変えるプロキシの `HTTPS_PROXY`・`HTTP_PROXY`・`ALL_PROXY`、TLS の CA の `SSL_CERT_FILE`・`SSL_CERT_DIR`
+  - 接続を変える変数: 送り先の `REDMINE_URL` と、通り道を変えるプロキシの `HTTPS_PROXY`・`HTTP_PROXY`・`ALL_PROXY` である。TLS の CA の `SSL_CERT_FILE`・`SSL_CERT_DIR` もこれに当たる
 - この検査が要る理由:
   - Claude Code は、これらのファイルの `env` を利用者の環境変数より後に重ねる。そのため、リポジトリのファイルがこれらの変数を上書きできる
   - このリポジトリの `domains/relay/account_effective.effective_env` も同じ順で重ね、プロジェクトの設定で無視するのは `CLAUDE_*` の 3 つだけである
@@ -153,7 +153,7 @@ C の番号は、NDF の共通原則のレッドライン（必ず人の承認�
 - 採らなかった案: 送り先を、リポジトリから上書きできない利用者側のファイル（`~/.config` の下など）から読む。置き場を 1 つ増やし、利用先の手順も変わる。プロジェクトの設定が `REDMINE_URL` を定義していれば止める検査で、同じ危険を手元のファイルの読み取りだけで防げる
 - 代償:
   - 利用者は、設定に `url` を置くリポジトリでも `REDMINE_URL` を入れる
-  - `REDMINE_URL` は、プロジェクトの Claude Code や Codex の設定ではなく、自分のシェルか利用者の設定（`~/.claude/settings.json`・`~/.codex/config.toml`）に置く
+  - `REDMINE_URL` は、プロジェクトの Claude Code や Codex の設定には置かない。自分のシェルか利用者の設定（`~/.claude/settings.json`・`~/.codex/config.toml`）に置く
   - 信頼した作業ツリーの hook など、利用者の権限でコマンドを動かす仕組みがキーを読み出すことは、この検査でも防がない（設計書の「キーで防げる範囲」）
   - 作業の中で AI が `REDMINE_URL` を書き換えて `ndf` のコマンドを打てば、キーは書き換えた先へ送られる。キーを入れた会話の AI は、もともと環境変数からキーを読める（設計書の「キーで防げる範囲」）
 - 根拠: Value 1 / Value 4 / Value 17（MVV バージョン 11）。共通原則の C1・C7
@@ -369,7 +369,7 @@ C の番号は、NDF の共通原則のレッドライン（必ず人の承認�
 - 選んだ案: 手順の本文は、課題管理ツールを抽象化した語で書き、`github` と `redmine` の分岐を書かない
   - 語は「課題管理ツール」と「チケット」を使う。課題管理ツールは、`issues.primary` が決める Issue の管理先である。チケットは課題管理ツールの 1 件で、GitHub Issues では Issue、Redmine ではチケットである
   - 操作は次のように書く。「チケットを読む」「チケットを探す」「課題管理ツールにチケットを起票する」「チケットに由来を残す」「チケットの本文の NDF のセクションに進行を書く」「チケットの本文を直す」「チケットを閉じる」「チケットを指す書き方で書く」
-  - ツールごとの事情は、新設する参照文書 `plugins/ndf/skills/development-workflow/references/issue-trackers.md`（題は「課題管理ツールごとの事情」）の 1 か所にまとめる。手順からは、そのセクションを指す
+  - ツールごとの事情は、新設する参照文書 `plugins/ndf/skills/development-workflow/references/issue-trackers.md` の 1 か所にまとめる。この文書の題は「課題管理ツールごとの事情」である。手順からは、そのセクションを指す
   - コード（`ndf` のサブコマンドの出力・差し込みの値 `ref_prefix`・worker へ渡す規則文など）がツールの違いを吸収する所は、今の設計のままにする
 - 参照文書にまとめる事情:
   - チケットを指す書き方（`#<番号>` と `redmine#<番号>`、URL を書くか）
@@ -384,14 +384,14 @@ C の番号は、NDF の共通原則のレッドライン（必ず人の承認�
   - 接続の設定と、キーを持つ会話の始め方
 - 参照文書の置き場所: `skills/development-workflow/references/` に置く
   - 保存先の表（`contracts/domains/locations.json`）は、NDF が実行中に書くファイルの保存先を持つ表である。手順の文書の置き場所は持たない
-  - 複数の Skill が指す共通の手順は、今も `development-workflow/references/` に置き、各 Skill から相対パスで指している（`project-mvv.md`・`production-merge.md`・`waiting.md`・`approval-request.md`）
+  - 複数の Skill が指す共通の手順は、今も `development-workflow/references/` に置き、各 Skill から相対パスで指している。`project-mvv.md`・`production-merge.md`・`waiting.md`・`approval-request.md` がそれに当たる
   - `plugins/ndf/docs/` は契約の一覧などの開発者向けの文書で、手順の途中で AI が読む置き場ではない
   - ツールごとに 1 ファイルへ分ける形（`release/references/form-*.md`・`refactoring/references/lang-*.md` の前例）にはしない。利用者が 1 か所を求めたことと、事情をセクションごとに 2 つのツールで並べて比べられるようにするためである
 - 当てる範囲: そのリポジトリの課題管理ツールのチケットを読み書きする手順である（設計書の「手順と課題管理ツールごとの事情」の表）
   - 上流のリポジトリへの起票（`out-of-scope` の `references/issue-target.md`）は、今の `gh` の書き方のままにする。相手が GitHub のリポジトリそのものだからである
   - 別のリポジトリへ渡る並列開発計画（`development-workflow` の `references/parallel-cross-repo.md`）も、同じ理由で今のままにする
   - 棚卸し（`backlog-refinement`）の手順のマイルストーン・sub-issue・ラベルは、`ndf issues` のコマンドが受ける NDF の語として残す。Redmine での対応先は、参照文書のセクションが持つ
-- worker の作業の定義: `contracts/worker/kinds.json` の `summary` にも、`redmine` の分岐を書かない。原文の引用の扱いや振り返りの置き場は、参照文書のセクションを指して書く（例: 「チケットの原文の扱いは `skills/development-workflow/references/issue-trackers.md` の「GitHub に載せる内容」に従う」）
+- worker の作業の定義: `contracts/worker/kinds.json` の `summary` にも、`redmine` の分岐を書かない。原文の引用の扱いや振り返りの置き場は、参照文書のセクションを指して書く。例は「チケットの原文の扱いは `skills/development-workflow/references/issue-trackers.md` の「GitHub に載せる内容」に従う」である
 - 理由: 分岐を手順ごとに書き足すと、分岐の数が手順の数だけ増える（Value 11）
   - 直前のレビューの往復でも、見つかるたびに分岐が足された。`requirements-design`・`spec-template`・`design`・引継ぎ・見積もり・`issue-plan-strategy`・`plan-to-spec` である
   - 課題管理ツールを 1 つ足すたびに、全手順を直すことになる。直し漏れた手順は、黙って GitHub の Issue を読み書きする
