@@ -12,6 +12,7 @@ import json
 
 import pytest
 
+from ndf import identity
 from ndf.progress import command, lane, plan, store
 from ndf.progress.lane import launch, liveness
 from ndf.progress.plan import run, run_decide
@@ -517,3 +518,79 @@ def test_4575_a_log_that_cannot_be_written_warns_and_keeps_the_launch(relaunch, 
     monkeypatch.setattr(run, "record_dir", lambda cwd, plan_name: blocked / "under")
     assert launch_with(GOAL, OK) == OK
     assert "run.log" in capsys.readouterr().err
+
+
+# --- 回答の後の起動の入力（#4261） --------------------------------------------------------------------
+
+
+@pytest.fixture
+def answered(opened, where, monkeypatch, tmp_path):
+    """回答が載ったレーン a の作業 r1（Issue 3370・3691）を、本物の DB で `launch_lane` へ通す。`replace` へ渡した入力を `firsts` に貯める。"""
+    firsts: list[str] = []
+    root = tmp_path / "cache" / "1.0.0"
+    manifest = identity.manifest_path(root)
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"name": "ndf", "version": "1.0.0"}), encoding="utf-8")
+    monkeypatch.setattr(launch, "replace", lambda repo, plan_name, lane_name, cwd, first, seat: firsts.append(first) or OK)
+    monkeypatch.setattr(launch, "installed_entry", lambda cwd: identity.entrypoint(root))
+    monkeypatch.setattr(launch, "wrappers", lambda run=None, activity=False: {})
+    spec = where(_decl("a", [[3370, 3691]]))
+    sid = _start(opened, spec, "a")
+    with store.transaction(opened) as conn:
+        seq = lane.record_answer(conn, sid, {"answer": "approved"})
+    return spec, sid, seq, firsts, root
+
+
+def test_4261_the_input_after_an_answer_starts_with_the_goal_line_of_the_row(answered):
+    """条件 1・3: 回答の後の起動の入力は、行を始める入力と同じ `/goal` コマンドの行（記録の順の Issue）で始まり、続けるコマンドの並びがそのまま続く。"""
+    spec, sid, seq, firsts, _root = answered
+    assert run.launch_lane.__wrapped__(spec, "a", "r1", {"resume": sid, "seq": seq}) == OK
+    (first,) = firsts
+    head = f"/goal /ndf:development-workflow #3370 #3691 -- {launch.GOAL_END}。"
+    assert first == head + launch.prompt("p6", "a", launch.resume_commands(sid))
+
+
+def test_4261_the_input_after_a_cancel_has_no_goal_line(answered):
+    """条件 4: 中止の指示の後の起動の入力は、今と同じく `/goal` コマンドの行を持たない。"""
+    spec, sid, _seq, firsts, _root = answered
+    assert run.launch_lane.__wrapped__(spec, "a", "r1", {"cancel": sid}) == OK
+    assert firsts == [launch.prompt("p6", "a", launch.cancel_commands(sid))]
+
+
+def _without_own_manifest(monkeypatch):
+    """古いバージョンの保存先が片付けられ、自分のバージョンの `plugin.json` を読めない状態。"""
+
+    def broken():
+        raise identity.IdentityError("消えた")
+
+    monkeypatch.setattr(launch.identity, "load", broken)
+
+
+def test_4261_the_launch_after_an_answer_takes_the_prefix_from_the_chosen_entry_when_the_own_version_is_gone(answered, monkeypatch):
+    """起動先が現行バージョンの導入先を指していれば、自分のバージョンの定義が読めなくても、その定義から前置きを組んで起動する。"""
+    spec, sid, seq, firsts, _root = answered
+    _without_own_manifest(monkeypatch)
+    assert run.launch_lane.__wrapped__(spec, "a", "r1", {"resume": sid, "seq": seq}) == OK
+    assert firsts[0].startswith("/goal /ndf:development-workflow #3370 #3691 -- ")
+
+
+def test_4261_the_launch_after_an_answer_does_not_launch_when_the_entry_name_is_unreadable(answered):
+    spec, sid, seq, firsts, root = answered
+    identity.manifest_path(root).unlink()
+    got = run.launch_lane.__wrapped__(spec, "a", "r1", {"resume": sid, "seq": seq})
+    assert got["ok"] is False and got["detail"] and firsts == []
+
+
+def test_4261_a_launch_that_does_not_start_never_chooses_the_entry(relaunch, monkeypatch):
+    """別のリポジトリの行（`first_input` が断る）と、動いているラッパーを見つけた再開の指示では、起動先を選ばない。"""
+    launch_with, seen, wrapper, log = relaunch
+    seen["table"] = {wrapper: RUNNING_WRAPPER}
+    assert launch_with({"resume": "s1", "seq": 3, "recovery": True})["ok"] is True
+    assert seen["entry"] == 0 and seen["replace"] == []
+
+    def refuse(conn, pid, act):
+        raise launch.Unsupported("別のリポジトリ")
+
+    monkeypatch.setattr(run, "first_input", refuse)
+    got = launch_with({"resume": "s1", "seq": 3})
+    assert got["ok"] is False and seen["entry"] == 0 and seen["replace"] == []
