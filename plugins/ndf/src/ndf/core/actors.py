@@ -25,3 +25,8 @@ def relay_plan(env: Mapping[str, str]) -> Optional[str]:
 # レーンの conductor がターンを終えてよいことを示す文（#5350 の決定 2）。自分では進められない待ちに入った NDF のコマンドが
 # 結果の要約の末尾に置き、レーンの `/goal` の終わりの条件と hook の `stop-wait` も同じ文を読む（hook が読めるのでここに置く）
 TURN_END = "応答を終える（耐久ワークフローが起動し直す）"
+
+
+def ending_turn(summary: str) -> str:
+    """要約の末尾にターンを終える文（`TURN_END`）を足した文。"""
+    return f"{summary}。{TURN_END}"
