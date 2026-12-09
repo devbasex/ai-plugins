@@ -63,7 +63,9 @@ def test_kind_of_of_an_unreadable_file_is_undeclared(tmp_path: Path) -> None:
 
 
 def test_redmine_config_keeps_the_public_url_and_the_endpoint_apart(tmp_path: Path) -> None:
-    cfg = tracker.redmine_config(_main(tmp_path, _with(url="https://redmine.example.com/redmine/")), {"REDMINE_URL": "https://key.example.net"})
+    cfg = tracker.redmine_config(
+        _main(tmp_path, _with(url="https://redmine.example.com/redmine/")), {"REDMINE_URL": "https://key.example.net"}
+    )
     assert (cfg.url, cfg.url_public, cfg.endpoint) == ("https://redmine.example.com/redmine", True, "https://key.example.net")
     assert (cfg.project, cfg.statuses, cfg.branch_prefix) == ("ndf", {"done": 5, "rejected": 6, "reopen": 2}, "feature/")
 

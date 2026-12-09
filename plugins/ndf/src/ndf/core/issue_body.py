@@ -140,9 +140,7 @@ def rewrite(
 SECTIONS_SEPARATOR = "<!-- ndf-sections -->"
 BLOCK_KIND = "record"
 _NONCE_LENGTH = 16
-_BLOCK = re.compile(
-    r"<pre>\r?\nndf-block-begin ([a-z][a-z-]*) ([A-Za-z0-9]{16})\r?\n(.*?)\r?\nndf-block-end \1 \2\r?\n</pre>", re.DOTALL
-)
+_BLOCK = re.compile(r"<pre>\r?\nndf-block-begin ([a-z][a-z-]*) ([A-Za-z0-9]{16})\r?\n(.*?)\r?\nndf-block-end \1 \2\r?\n</pre>", re.DOTALL)
 _ESCAPED = re.compile(r"&(amp|lt);")
 
 
