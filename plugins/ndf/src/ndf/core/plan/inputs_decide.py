@@ -286,6 +286,7 @@ RESULTS_HEADING = "## 設計の結果"
 _ISSUE_CELL = re.compile(r"^#(\d+)$")
 MERGE_HANDLING = "マージする"
 FILES_COLUMN = "触るファイル"
+ISSUE_COLUMN, HANDLING_COLUMN = "課題", "扱い"
 _LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+\.md)(?:#[^)]*)?\)")
 _T = TypeVar("_T")
 
@@ -754,7 +755,7 @@ def design_handlings(text: str) -> dict[int, tuple[str, Optional[int]]]:
     if rows is None:
         return {}
     head = rows[0]
-    at_issue, at_handling = head.index("課題"), head.index("扱い")
+    at_issue, at_handling = head.index(ISSUE_COLUMN), head.index(HANDLING_COLUMN)
     at_target = head.index("統合先") if "統合先" in head else None
     out: dict[int, tuple[str, Optional[int]]] = {}
     for row in rows[2:]:
@@ -795,7 +796,7 @@ def section_tables(text: str, heading: str) -> list[list[list[str]]]:
 
 def _results_table(text: str) -> Optional[list[list[str]]]:
     """「設計の結果」の、見出しに「課題」「扱い」がある最初の表の行（見出し・区切り・本文）。無ければ None。"""
-    return next((t for t in section_tables(text, RESULTS_HEADING) if "課題" in t[0] and "扱い" in t[0]), None)
+    return next((t for t in section_tables(text, RESULTS_HEADING) if ISSUE_COLUMN in t[0] and HANDLING_COLUMN in t[0]), None)
 
 
 def design_cells(text: str) -> dict[int, list[str]]:
@@ -804,7 +805,7 @@ def design_cells(text: str) -> dict[int, list[str]]:
     if rows is None:
         return {}
     head = rows[0]
-    at_issue = head.index("課題")
+    at_issue = head.index(ISSUE_COLUMN)
     at_files = head.index(FILES_COLUMN) if FILES_COLUMN in head else None
     out: dict[int, list[str]] = {}
     for row in rows[2:]:
