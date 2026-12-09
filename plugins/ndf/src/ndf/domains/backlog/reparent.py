@@ -49,7 +49,9 @@ def _kept_before(repo: str, sd: Path, run_id: str) -> dict[int, Optional[int]]:
     return {m["number"]: m["before"] for m in saved["moves"] if isinstance(m, dict) and isinstance(m.get("number"), int) and "before" in m}
 
 
-def apply(gh: Any, sd: Path, plan: dict[str, Any], run_id: str, issues: ModuleType = issues_gh, repo: Optional[str] = None) -> dict[str, Any]:
+def apply(
+    gh: Any, sd: Path, plan: dict[str, Any], run_id: str, issues: ModuleType = issues_gh, repo: Optional[str] = None
+) -> dict[str, Any]:
     """plan の付け直しを反映する。前の状態のパスと、付け直した・失敗した Issue を返す。`repo` は記録の名前空間（省けば GitHub のリポジトリ）。"""
     entries = entries_of(plan)
     if not entries:

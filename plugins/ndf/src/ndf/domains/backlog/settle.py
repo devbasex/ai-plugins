@@ -145,7 +145,11 @@ def settle(gh: GitHub, rows: list[Row], base: str, dry_run: bool, closer: Option
     証拠（PR・コミット・ファイル）は GitHub のリポジトリで確かめる。`closer` を渡すと、状態の読み取りとクローズをそちらで行う
     （管理先が Redmine のとき）。省けば GitHub の Issue を閉じる。
     """
-    closer = closer if closer is not None else Closer(lambda n: issues_gh.issue_state(gh, n), lambda n, body: issues_gh.close_with_comment(gh, n, body))
+    closer = (
+        closer
+        if closer is not None
+        else Closer(lambda n: issues_gh.issue_state(gh, n), lambda n, body: issues_gh.close_with_comment(gh, n, body))
+    )
     out: list[dict[str, Any]] = []
     for row in rows:
         item = {"kind": "issue", "name": f"#{row.issue}", "issue": row.issue, "child": row.child, "evidence": row.kind}

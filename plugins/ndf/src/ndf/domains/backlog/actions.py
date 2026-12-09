@@ -95,7 +95,9 @@ def _target_finder(issues: ModuleType, gh: Any) -> Lookup:
     return lambda name: (titles[name], None) if name in titles else (None, f"マイルストーン {name!r} が無い")
 
 
-def reschedule(gh: Any, plan: dict[str, Any], holds: set[int], origin: dict[int, Optional[str]], issues: ModuleType = issues_gh) -> Rescheduled:
+def reschedule(
+    gh: Any, plan: dict[str, Any], holds: set[int], origin: dict[int, Optional[str]], issues: ModuleType = issues_gh
+) -> Rescheduled:
     """plan の `reschedule` のうち保留でない Issue のマイルストーンを移す（Redmine は対象バージョンの割り当て）。
 
     書く前に今の所属を rank の時点の所属（`origin`）と照らし、rank の後に人が移した課題は上書きせず失敗として返す。
@@ -218,7 +220,9 @@ def _one(gh: Any, act: dict[str, Any], key: str, journal: Journal, issues: Modul
     return ad.APPLIED, ", ".join([*sorted(d.patch), *(f"+{x}" for x in d.add), *(f"-{x}" for x in d.remove)])
 
 
-def apply_actions(gh: Any, journal: Journal, plan: dict[str, Any], issues: ModuleType = issues_gh, repo: Optional[str] = None) -> dict[str, Any]:
+def apply_actions(
+    gh: Any, journal: Journal, plan: dict[str, Any], issues: ModuleType = issues_gh, repo: Optional[str] = None
+) -> dict[str, Any]:
     """plan の `actions` を反映する。区分ごとの番号と、課題ごとの行を返す。
 
     `gone` は plan が閉じる課題のうち閉じた状態にあるもの（この回に閉じた・前の打ち直しで閉じた・もう閉じていた）。
