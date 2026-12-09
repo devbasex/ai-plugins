@@ -204,6 +204,25 @@ def test_testenv_store_up_failure_is_a_precondition(
     assert code != 0 and out["cause"]["kind"] == "precondition" and "shared-store" in out["summary"]
 
 
+def test_testenv_store_up_with_a_malformed_setting_is_a_precondition_without_docker(
+    main_repo: Path, run_git: Callable, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], last_result: Callable,
+) -> None:  # fmt: skip
+    """`shared_store` の形が誤っていれば、docker を呼ばずに precondition で止まり、誤りの中身を要約に載せる。"""
+    _store_up_repo(main_repo, run_git, True)
+    settings = main_repo / ".ndf" / "worktree.json"
+    decl = json.loads(settings.read_text(encoding="utf-8"))
+    del decl["testenv"]["shared_store"]["services"]
+    settings.write_text(json.dumps(decl), encoding="utf-8")
+    run_git(main_repo, "commit", "-q", "-am", "malformed")
+    run_git(main_repo, "push", "-q", "origin", "develop")
+    calls = _fake_docker(monkeypatch, 0)
+    code, out = _run(capsys, last_result, "--cwd", str(main_repo), "testenv", "store-up")
+    assert code != 0 and out["cause"]["kind"] == "precondition"
+    assert "共用のストアの設定が誤っている" in out["summary"] and "services" in out["summary"]
+    assert calls == []
+
+
 def test_testenv_store_up_without_the_setting_is_not_applicable(
     main_repo: Path, run_git: Callable, capsys: pytest.CaptureFixture[str], last_result: Callable
 ) -> None:
