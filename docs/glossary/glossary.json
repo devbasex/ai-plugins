@@ -2562,7 +2562,21 @@
     {
       "term": "テスト環境",
       "context": "ndf-worktree",
-      "meaning": "1 つの worktree に対応して立ち上げる、テスト実行に必要なサービスの一式。番号で識別され、他の worktree とポート・データ保存先・ネットワークを共有しない",
+      "meaning": "1 つの worktree に対応して立ち上げる、テスト実行に必要なサービスの一式。番号で識別され、他の worktree とポートとネットワークを共有しない。データ保存先も共有しないが、共用のストアを設定したリポジトリでは DB とキャッシュを共用し、データの接頭辞で分ける",
+      "source": "plugins/ndf/skills/worktree/references/test-execution.md"
+    },
+    {
+      "term": "共用のストア",
+      "context": "ndf-worktree",
+      "meaning": "全部の worktree のテスト環境が共用する DB とキャッシュ。テスト環境とは別の compose プロジェクト 1 つで動き、設定の testenv.shared_store が定める",
+      "code": "shared_store",
+      "source": "plugins/ndf/skills/worktree/references/test-execution.md"
+    },
+    {
+      "term": "データの接頭辞",
+      "context": "ndf-worktree",
+      "meaning": "共用のストアの中で worktree のテストのデータを分ける、割り当ての環境名から決まる固定長の文字列。テストは DB の名前とキャッシュのキーの頭に付ける",
+      "code": "store_prefix",
       "source": "plugins/ndf/skills/worktree/references/test-execution.md"
     },
     {
