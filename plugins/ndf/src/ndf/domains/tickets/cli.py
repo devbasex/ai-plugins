@@ -179,7 +179,7 @@ def _result_shape() -> dict[str, Any]:
     return contracts.load_json(f"schemas/io/{TOOL}.result.schema.json")["properties"]
 
 
-def _human_text(split: issue_body.SplitBody) -> str:
+def _marked_text(split: issue_body.SplitBody) -> str:
     """人が書いた本文。NDF のまとまりの位置に目印の行を置く（`edit` が同じ位置へ戻す）。"""
     return split.before + write.BLOCK_MARK + split.after if split.sections else split.before + split.after
 
@@ -187,7 +187,7 @@ def _human_text(split: issue_body.SplitBody) -> str:
 def _ticket_row(found: Ticket, shape: Mapping[str, Any]) -> dict[str, Any]:
     """チケットの項目のうち、結果のスキーマの項目の表 `shape` にあるもの（返す項目はスキーマだけが決める）。本文は人が書いた部分にする。"""
     row = {k: v for k, v in found.raw.items() if k in shape}
-    return {**row, "parent": found.parent_id, "description": _human_text(issue_body.split_body(found.description))}
+    return {**row, "parent": found.parent_id, "description": _marked_text(issue_body.split_body(found.description))}
 
 
 def _note_row(note: Note) -> dict[str, Any]:
