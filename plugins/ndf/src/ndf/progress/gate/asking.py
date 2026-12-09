@@ -516,12 +516,10 @@ def mock_lines(out: Mapping[str, Any], head: Optional[str], *, private: bool = T
         return []
     if head is None or out.get("head") != head:
         return [MOCK_ELSEWHERE]
-    lines: list[str] = []
-    for alt, path in images:
-        lines += [f"### {alt}", "", f"![{alt}]({MOCK_URL.format(repo=out.get('repo'), head=head, path=path)})", ""]
+    blocks = [[f"### {alt}", "", f"![{alt}]({MOCK_URL.format(repo=out.get('repo'), head=head, path=path)})"] for alt, path in images]
     if notes:
-        lines += bullets(notes) if private else [f"- 理由の行 {len(notes)} 件（PR で見る）"]
-    return lines[:-1] if lines and lines[-1] == "" else lines
+        blocks.append(bullets(notes) if private else [f"- 理由の行 {len(notes)} 件（PR で見る）"])
+    return [line for i, block in enumerate(blocks) for line in ([""] if i else []) + block]
 
 
 def _images_of(raw: Any) -> list[tuple[str, str]]:
