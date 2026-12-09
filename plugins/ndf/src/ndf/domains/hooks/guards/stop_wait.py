@@ -66,7 +66,7 @@ def reason(matched: tuple[str, ...] = ()) -> str:
     return REASON.format(matched=f"（当たった文:「{first}」）")
 
 
-def _notes(judge: str, judged: Optional[reply_judge.Judged] = None, reply: Optional[str] = None) -> dict:
+def _judge_notes(judge: str, judged: Optional[reply_judge.Judged] = None, reply: Optional[str] = None) -> dict:
     """notes の組み立て。`reply` が None なら入れない。判定の結果が無ければ時間と呼び出しの数は 0。"""
     notes: dict = {"judge": judge, "judge_ms": round(judged.ms, 3) if judged else 0, "judge_calls": judged.calls if judged else 0}
     if reply is not None:
@@ -85,7 +85,7 @@ def _result(
 
     当たった文は会話へ返す `reason` にだけ入れ、計測と待ちの知らせへ渡す `logged` は本文を含まない固定の文にする。
     """
-    notes = _notes(judge, judged, reply)
+    notes = _judge_notes(judge, judged, reply)
     return Verdict("pushback", reason=reason(matched), notes=notes, logged=LOGGED) if wait else passing(**notes)
 
 
@@ -153,8 +153,8 @@ def _lane_pass(svc, key: str, judge: str, judged: Optional[reply_judge.Judged] =
 
     マーカーは置かない。束ね役（`dispatch.run`）が、全 guard を束ねた最終の判定がターンを終えるときだけ置く。"""
     if svc.counter.lane_waited() == key:
-        return Verdict("halt", reason=HALT_REASON, notes=_notes("stop:lane_wait_again"))
-    return passing(**_notes(judge, judged), lane_wait=key)
+        return Verdict("halt", reason=HALT_REASON, notes=_judge_notes("stop:lane_wait_again"))
+    return passing(**_judge_notes(judge, judged), lane_wait=key)
 
 
 def _lane_signal(ctx, svc, key: str) -> Verdict:

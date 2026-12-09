@@ -1,7 +1,7 @@
 """続きの起動の最初の入力（起動先を選び、`/goal` コマンドの行を付ける）。
 
 `launch_lane` の回答の後の続き（`resume`）と、返送の起動し直し（`_relaunch`）は、同じレーン・同じ行・同じ本文なら同じ入力を
-同じ起動先で打つ。組めなければ打たずに失敗を返し、`launch_lane` だけが打ち直さない印（`final`）を付ける。
+同じ起動先で打つ。組めなければ打たずに失敗を返し、`launch_lane` だけが、もう一度起動しないことを表す `final` を付ける。
 `launch.replace` は差し替え、本物の子プロセスを持ち込まない。
 """
 
@@ -83,7 +83,7 @@ def test_a_resume_and_a_relaunch_send_the_same_goal_input_for_the_same_row_and_b
     ids=["resume", "relaunch"],
 )
 def test_the_entry_is_chosen_once_and_kept_for_the_retry_without_a_seat(real, call):
-    """起動先は 1 回だけ選び、`/goal` の行の前置きと席の指定を外した打ち直しの両方に同じ起動先を渡す。"""
+    """起動先は 1 回だけ選び、`/goal` の行の前置きと席の指定を外したもう一度の起動の両方に同じ起動先を渡す。"""
     spec, work, entry, seen, answers = real
     answers[:] = [NO_SEAT, OK]
     assert call(spec, work) == {**OK, "no_seat": True}
@@ -109,7 +109,7 @@ def _unsupported(*_args, **_kwargs):
 
 
 def test_a_resume_that_cannot_build_the_goal_line_fails_finally_without_launching(real, monkeypatch):
-    """回答の後の続きで `/goal` の行を組めなければ、打たずに打ち直さない失敗（`final`）を返す。"""
+    """回答の後の続きで `/goal` の行を組めなければ、打たずに、もう一度起動しない失敗（`final`）を返す。"""
     spec, _work, _entry, seen, _answers = real
     monkeypatch.setattr(launch, "with_goal", _unsupported)
     got = run.launch_lane.__wrapped__(spec, "a", "r1", {"resume": "s1", "seq": 3})
@@ -126,7 +126,7 @@ def test_a_relaunch_that_cannot_build_the_goal_line_fails_without_the_final_mark
 
 
 def test_a_resume_for_a_row_the_lane_does_not_have_fails_finally_without_launching(real):
-    """回答の後の続きの行がレーンに無ければ、`/goal` の行を組まずに打ち直さない失敗を返す。"""
+    """回答の後の続きの行がレーンに無ければ、`/goal` の行を組まずに、もう一度起動しない失敗を返す。"""
     spec, _work, _entry, seen, _answers = real
     got = run.launch_lane.__wrapped__(spec, "a", "r9", {"resume": "s1", "seq": 3})
     assert got == {"ok": False, "final": True, "detail": "レーン a に行 r9 が無い"}
