@@ -9,7 +9,7 @@ import pytest
 
 from ndf.adapters.github import Authored, PermissionUnknown
 from ndf.domains.release import cli as release_cli
-from ndf.domains.release import names_decide, record, record_decide, record_read
+from ndf.domains.release import acceptance_record, names_decide, record, record_decide, record_read
 
 from ._fakes import FakeHub, pull, strategy
 
@@ -46,7 +46,7 @@ def _written(hub: FakeHub, number: int) -> list[record_decide.Record]:
 
 def test_issue_2783_records_go_to_each_included_pull() -> None:
     hub = _hub()
-    made, written = record.write(hub, RELEASE, "main")
+    made, written, _deferred = record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     assert made == record_decide.Record(VERSION, RELEASE, (11, 12))
     assert [(w.number, w.result) for w in written] == [(11, record.WRITTEN), (12, record.WRITTEN)]
     for n in (11, 12):
@@ -61,7 +61,7 @@ def test_records_follow_the_pulls_the_release_commit_carries() -> None:
     hub = _hub()
     trailer = record_decide.included_trailer([12, 3, 11])
     hub.commits_of["r" * 40] = [_commit("r" * 40, f"Release: ndf v1.2.4\n\n{trailer}\n", "d2" * 20), *COMMITS[1:]]
-    made, _ = record.write(hub, RELEASE, "main")
+    made, _, _deferred = record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     assert trailer == "Ndf-Included-Pulls: #3 #11 #12" and made.included == (3, 11, 12)
     assert record_decide.included_from_message(record_decide.included_trailer([])) == []
     assert record_decide.included_from_message("Ndf-Included-Pulls: 3 x") is None
@@ -76,7 +76,7 @@ def test_records_read_the_trailer_below_fix_commits() -> None:
         _commit("q" * 40, f"Release: ndf v1.2.4\n\n{trailer}\n", "d2" * 20),
         *COMMITS[1:],
     ]
-    made, _ = record.write(hub, RELEASE, "main")
+    made, _, _deferred = record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     assert made.included == (3, 11)
     # #4446: 承認資料を取り直すときの含む PR も同じ行の番号で、行に無い PR が後から積まれていれば止まる
     formats = names_decide.NameFormats(None)
@@ -100,20 +100,20 @@ def _closed_by_squash(message: str, status: str = "behind", tree: str = "t1") ->
 def test_records_follow_a_release_landed_by_strict_squash() -> None:
     """squash で閉じた PR も、本番へ入れたコミットの trailer がその PR と承認済みの head を指せば記録を書く。"""
     hub = _closed_by_squash(f"Land #{RELEASE}\n\nNDF-Landed-PR: {RELEASE}\nNDF-Approved-Head: {'r' * 40}\nNDF-Tip: {'t' * 40}\n")
-    made, written = record.write(hub, RELEASE, "main", production_sha=MERGE)
+    made, written, _deferred = record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub), production_sha=MERGE)
     assert made == record_decide.Record(VERSION, RELEASE, (11, 12)) and [w.number for w in written] == [11, 12]
     with pytest.raises(record.NotReleased):
-        record.write(hub, RELEASE, "main")
+        record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     other = _closed_by_squash(f"Land #{RELEASE}\n\nNDF-Landed-PR: {RELEASE}\nNDF-Approved-Head: {'z' * 40}\n")
     with pytest.raises(record.NotReleased):
-        record.write(other, RELEASE, "main", production_sha=MERGE)
+        record.write(other, RELEASE, "main", acceptance_record.github_issues(other), production_sha=MERGE)
 
 
 def test_issue_3615_squash_records_do_not_wait_for_the_pull_to_close() -> None:
     """`land` が本番ブランチを進めてから PR を閉じるまでの間に読んでも、正規の squash なら記録を書く（公開を取りこぼさない）。"""
     hub = _closed_by_squash(f"Land #{RELEASE}\n\nNDF-Landed-PR: {RELEASE}\nNDF-Approved-Head: {'r' * 40}\n")
     hub.pulls[RELEASE] = hub.pulls[RELEASE]._replace(state="open")
-    _made, written = record.write(hub, RELEASE, "main", production_sha=MERGE)
+    _made, written, _deferred = record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub), production_sha=MERGE)
     assert [w.number for w in written] == [11, 12]
 
 
@@ -123,7 +123,7 @@ def test_squash_records_need_a_canonical_commit_on_the_production_branch(status:
     message = f"Land #{RELEASE}\n\nNDF-Landed-PR: {RELEASE}\nNDF-Approved-Head: {'r' * 40}\n"
     hub = _closed_by_squash(message, status, tree)
     with pytest.raises(record.NotReleased):
-        record.write(hub, RELEASE, "main", production_sha=MERGE)
+        record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub), production_sha=MERGE)
     assert hub.comments_of == {}
 
 
@@ -138,7 +138,7 @@ def test_records_carry_each_units_version_to_its_own_pulls() -> None:
         ]
     )
     hub.commits_of["r" * 40] = [_commit("r" * 40, f"Release: a v1.2.4\n\n{lines}\n", "d2" * 20), *COMMITS[1:]]
-    made, written = record.write(hub, RELEASE, "main")
+    made, written, _deferred = record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     assert made.included == (11, 12) and [w.number for w in written] == [11, 12]
     assert [r.version for r in _written(hub, 11)] == ["1.2.4"] and [r.version for r in _written(hub, 12)] == ["2.0.1"]
 
@@ -154,15 +154,15 @@ def test_issue_3615_two_units_on_the_same_version_each_record_the_shared_pull() 
         ]
     )
     hub.commits_of["r" * 40] = [_commit("r" * 40, f"Release: a v1.2.4\n\n{lines}\n", "d2" * 20), *COMMITS[1:]]
-    _made, written = record.write(hub, RELEASE, "main")
+    _made, written, _deferred = record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     assert [(w.number, w.result) for w in written] == [(11, record.WRITTEN), (11, record.WRITTEN)]
     assert [r.unit for r in _written(hub, 11)] == ["a", "b"]
 
 
 def test_rerun_on_same_version_does_not_stack_records() -> None:
     hub = _hub()
-    record.write(hub, RELEASE, "main")
-    _made, again = record.write(hub, RELEASE, "main")
+    record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
+    _made, again, _deferred = record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     assert [w.result for w in again] == [record.KEPT, record.KEPT]
     assert [len(_written(hub, n)) for n in (11, 12)] == [1, 1]
 
@@ -171,10 +171,10 @@ def test_dev_or_unmerged_release_writes_nothing() -> None:
     hub = _hub()
     hub.pulls[RELEASE] = pull(RELEASE, base="develop", ref=f"release/v{VERSION}-dev.1", merged=True)
     with pytest.raises(record.NotReleased):
-        record.write(hub, RELEASE, "main")
+        record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     hub.pulls[RELEASE] = pull(RELEASE, base="main", ref=f"release/v{VERSION}", merged=False)
     with pytest.raises(record.NotReleased):
-        record.write(hub, RELEASE, "main")
+        record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     assert hub.comments_of == {}
 
 
@@ -183,7 +183,7 @@ def test_range_is_read_from_the_merge_parent_beyond_250_commits() -> None:
     hub = _hub()
     filler = [_commit(f"{i:040d}", "c", f"{i + 1:040d}") for i in range(300)]
     hub.commits_of["r" * 40] = [*COMMITS[:-1], _commit("s" * 40, "Merge pull request #9 from o/main", f"{0:040d}", "m" * 40), *filler]
-    made, _ = record.write(hub, RELEASE, "main")
+    made, _, _deferred = record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     assert made.included == (11, 12)
     assert hub.compared == [(f"parent-of-{MERGE}", "r" * 40)]
 
@@ -192,7 +192,7 @@ def test_release_without_merge_commit_is_refused() -> None:
     hub = _hub()
     hub.pulls[RELEASE] = hub.pulls[RELEASE]._replace(merge_sha="")
     with pytest.raises(record.RecordError):
-        record.write(hub, RELEASE, "main")
+        record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
 
 
 def _verification(version: str = VERSION) -> dict:
@@ -201,7 +201,7 @@ def _verification(version: str = VERSION) -> dict:
 
 def test_issue_3128_verification_goes_to_the_record_pull_and_both_are_read() -> None:
     hub = _hub()
-    made, _ = record.write(hub, RELEASE, "main")
+    made, _, _deferred = record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     record.write_verification(hub, 11, _verification(), targets={3487: "a" * 12})
     got = record.read(hub, 11)
     assert got.release is not None and got.release._replace(acceptance=None) == made
@@ -222,7 +222,7 @@ def test_untrusted_token_writes_no_record() -> None:
     hub = _hub()
     hub.trusted = set()
     with pytest.raises(record.RecordError):
-        record.write(hub, RELEASE, "main")
+        record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     assert hub.comments_of == {}
 
 
@@ -252,7 +252,7 @@ def test_marked_body_with_broken_json_is_reported_not_skipped() -> None:
 def test_broken_record_by_untrusted_writer_is_skipped_and_record_is_written() -> None:
     hub = _hub()
     hub.comments_of[11] = [Authored("stranger", "NONE", BROKEN)]
-    made, written = record.write(hub, RELEASE, "main")
+    made, written, _deferred = record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     assert [(w.number, w.result) for w in written] == [(11, record.WRITTEN), (12, record.WRITTEN)]
     trusted = [c.body for c in hub.comments(11) if hub.trusts(c)]
     assert [r._replace(acceptance=None) for r in record_decide.records(trusted)] == [made]
@@ -263,7 +263,7 @@ def test_broken_record_by_trusted_writer_stops_as_invalid() -> None:
     hub = _hub()
     hub.comments_of[11] = [Authored("octocat", "OWNER", BROKEN)]
     with pytest.raises(record_decide.UnreadableRecord) as caught:
-        record.write(hub, RELEASE, "main")
+        record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     assert release_cli._stopped_of(caught.value)["cause"]["kind"] == "invalid"
 
 
@@ -320,7 +320,7 @@ def test_issue_3852_holders_come_from_the_unit_of_the_same_version() -> None:
         ]
     )
     hub.commits_of["r" * 40] = [_commit("r" * 40, f"Release: a v1.2.4\n\n{lines}\n", "d2" * 20), *COMMITS[1:]]
-    record.write(hub, RELEASE, "main")
+    record.write(hub, RELEASE, "main", acceptance_record.github_issues(hub))
     for version, holder in (("1.2.4", 11), ("2.0.1", 12)):
         with pytest.raises(record.RecordElsewhere) as caught:
             record.write_verification(hub, RELEASE, _verification(version), _names)

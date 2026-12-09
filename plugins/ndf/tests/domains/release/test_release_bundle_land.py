@@ -154,9 +154,9 @@ def test_issue_5119_bundle_pull_writes_no_release_record_but_a_regular_pull_does
 
     for strategy in (_strategy(), _strategy("merge-queue", "squash")):
         lander = land.Lander(_Hub(), strategy, 60.0, approval=2, record=record)
-        assert lander._record_release(pull(ref=BUNDLE), "d" * 40) is None and calls == []
+        assert lander._record_release(pull(ref=BUNDLE), "d" * 40).reason is None and calls == []
     release_pull = pull(number=8, ref="release/v1.0.1")
-    assert land.Lander(_Hub(), _strategy(), 60.0, approval=2, record=record)._record_release(release_pull, "d" * 40) is None
+    assert land.Lander(_Hub(), _strategy(), 60.0, approval=2, record=record)._record_release(release_pull, "d" * 40).reason is None
     assert calls == [8]
 
 

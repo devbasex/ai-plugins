@@ -66,7 +66,7 @@ from ndf.domains.records import (
     spec,
     usage,
 )
-from ndf.core import branch_strategy, durable, start_point
+from ndf.core import branch_strategy, durable, issue_body, start_point
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import command, definition, flow, invoke, model, stage_inputs, store
 from ndf.progress.invoke import INPUT_ENV
@@ -359,14 +359,17 @@ def _mvv_cite(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
 
 def _cleanup_stage(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    items = cleanup_stage.record_cleanup_stage(_hub(root), args.prs, root)
+    overwritten: cleanup_stage.Overwritten = []
+    warnings: list[str] = []
+    items = cleanup_stage.record_cleanup_stage(_hub(root), args.prs, root, overwritten, warnings)
+    extra = issue_body.overwrite_extra(overwritten, warnings)
     failed = [i for i in items if i["result"] == cleanup_stage.FAILED]
     recorded = sum(1 for i in items if i["result"] == cleanup_stage.RECORDED)
     if failed:
         detail = f"クリーンアップの工程の記録が {len(failed)} 件失敗した（クリーンアップの本体は戻さない）"
         gaps = [{"kind": "stage_record", "name": cleanup_stage.item_name(i), "reason": i["reason"]} for i in failed]
-        return result.stopped(TOOL, "incomplete", detail, items=items, gaps=gaps)
-    return result.result(TOOL, result.OK, f"クリーンアップの工程を {recorded} 件の課題に記録した", items)
+        return result.stopped(TOOL, "incomplete", detail, items=items, gaps=gaps, **extra)
+    return result.result(TOOL, result.OK, f"クリーンアップの工程を {recorded} 件の Issue に記録した", items, **extra)
 
 
 def _verification_record(path: Path) -> tuple[Any, str | None]:

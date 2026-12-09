@@ -18,6 +18,7 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
+from ndf.adapters import redmine
 from ndf.adapters.github import Authored, GitHub, Pull, text_of
 from ndf.adapters.github_pulls import PULL_FIELDS, closing_keyword_issues
 from ndf.adapters.publish import Publisher
@@ -26,7 +27,7 @@ from ndf.core.plan import inputs_decide
 from ndf.adapters.git import Git
 from ndf.core import requirements_history
 from ndf.core.requirements_decide import Doc, RequirementsError, missing_gaps, needs_requirements
-from ndf.domains.release import record_decide
+from ndf.domains.release import record_decide, record_read
 from ndf.domains.release.acceptance_record_decide import (
     AcceptanceError,
     AcceptanceMap,
@@ -54,6 +55,8 @@ def _ref_number(prefix: str) -> re.Pattern[str]:
     return re.compile(rf"(?<!\S){re.escape(prefix)}#([1-9][0-9]*)")
 
 
+# 対応の記録を足せないときの案内（Issue の管理先が Redmine で、キーを持たないプロセス）
+NO_KEY = f"対応の記録を足すには API キーが必要（環境変数 {redmine.KEY_ENV} を入れて起動した会話で打つ）"
 # 書いた結果
 WRITTEN, KEPT = "written", "kept"
 
@@ -125,21 +128,44 @@ def _run_entry(
     return RunEntry(n, facts.head, facts.base, facts.merged_at, trailer.issues, trailer.run, trailer.mode, tuple(tables))
 
 
-def build_map(hub: GitHub, rec: record_decide.Record, release: Optional[Pull], commit: str, prefix: str = "") -> AcceptanceMap:
+# 確認の表を持つ Issue の番号 → 本文
+ReadBodies = Callable[[Sequence[int]], Mapping[int, Optional[str]]]
+
+
+class IssueSource(NamedTuple):
+    """対応の記録を作るときの Issue の読み先（#5418）。呼び出し側が管理先で選ぶ（`github_issues`・`acceptance_ensure.issue_source_of`）。
+
+    `read` は本文の読み取り、`prefix` は参照の接頭辞（`tracker.ref_prefix`）、`defer` は対応の記録を後回しにするか
+    （本文を読むキーを持たない CD。`acceptance_ensure.defers_acceptance`）。"""
+
+    read: ReadBodies
+    prefix: str = ""
+    defer: bool = False
+
+
+def github_issues(hub: GitHub) -> IssueSource:
+    """Issue の本文を GitHub の Issue から 1 回のまとめた読み取りで読む。"""
+
+    def read(numbers: Sequence[int]) -> dict[int, Optional[str]]:
+        return {n: text_of(v.get("body")) for n, v in hub.nodes(numbers, "issue", "body").items()}
+
+    return IssueSource(read)
+
+
+def build_map(hub: GitHub, rec: record_decide.Record, release: Optional[Pull], commit: str, source: IssueSource) -> AcceptanceMap:
     """リリース記録 `rec` の含めた PR から対応の記録を作る。`release` は本番へ入れた PR（作らない形では None）、`commit` は本番へ
     入れたコミット。
 
     含めた PR と `確認の表` の Issue の本文を各 1 回のまとめた読み取りで読む。信用しない書き手の PR の本文からは
-    「通した工程」の行を読まない。マージしていない PR があれば `AcceptanceError`。`prefix` は参照の接頭辞（`tracker.ref_prefix`。
-    `redmine` なら `redmine#<番号>` の形だけを読む。#5418）。"""
+    「通した工程」の行を読まない。マージしていない PR があれば `AcceptanceError`。`source` は Issue の本文の読み先と参照の接頭辞
+    （`redmine` なら `redmine#<番号>` の形だけを読む。#5418）。"""
     if not commit:
         raise AcceptanceError(f"値 {rec.version} の本番へ入れたコミットが読めない。対応の記録を作れない")
     facts = _pull_facts(hub, rec.included, release, commit)
-    trailers = {n: run_trailer_decide.parse_trailer(f.body, prefix) if f.trusted else None for n, f in facts.items()}
+    trailers = {n: run_trailer_decide.parse_trailer(f.body, source.prefix) if f.trusted else None for n, f in facts.items()}
     wanted = sorted({issue for t in trailers.values() if t is not None for issue, _ in t.tables})
-    got = hub.nodes(wanted, "issue", "body") if wanted else {}
-    bodies = {n: text_of(v.get("body")) for n, v in got.items()}
-    runs = tuple(_run_entry(n, facts[n], trailers[n], bodies, hub.repo, prefix) for n in rec.included)
+    bodies = {n: text_of(body) for n, body in source.read(wanted).items()} if wanted else {}
+    runs = tuple(_run_entry(n, facts[n], trailers[n], bodies, hub.repo, source.prefix) for n in rec.included)
     made = AcceptanceMap(
         commit, release.number if release else None, release.head_sha if release else None, runs, {}, rec.version, rec.unit
     )
@@ -169,9 +195,17 @@ def held_map(hub: GitHub, pr: int, version: str, unit: Optional[str]) -> Optiona
     return valid_map(trusted_comments(hub, pr), version, unit)
 
 
-def read_map(hub: GitHub, pr: int, version: str, unit: Optional[str]) -> AcceptanceMap:
-    """記録の PR `pr` のコメントを 1 回読み、値 `version`・単位 `unit` の有効な対応の記録を返す。無ければ `AcceptanceError`。"""
-    found = held_map(hub, pr, version, unit)
+def read_map(hub: GitHub, pr: int, version: str, unit: Optional[str], ensure: Optional[record_read.Ensure] = None) -> AcceptanceMap:
+    """記録の PR `pr` のコメントを 1 回読み、値 `version`・ユニット `unit` の有効な対応の記録を返す。無ければ `AcceptanceError`。
+
+    `ensure` があれば、`record_read.read_with_map` と同じ代表のリリース記録（信用する書き手だけ）を選んで渡し、足した対応の記録を返す。
+    選べる記録が無ければ `ensure` を呼ばない（#5418）。"""
+    comments = hub.comments(pr)
+    found = valid_map([(c, hub.trusts(c)) for c in comments], version, unit)
+    if found is None and ensure is not None:
+        rep = record_read.representative_of(hub, pr, record_read.Selection(version, None, unit), comments)[1]
+        if rep is not None:
+            return ensure(pr, rep)
     if found is None:
         where = f"値 {version}" + (f"・単位 {unit}" if unit is not None else "")
         raise AcceptanceError(f"#{pr} に{where}の対応の記録が無い。release-steps record-acceptance を打つ")
@@ -244,7 +278,7 @@ def _release_pull(hub: GitHub, number: Optional[int], commit: str) -> Optional[P
 
 
 def record_acceptance(
-    hub: GitHub, given: Given, require_writer: Callable[[GitHub], None], read_docs: Optional[ReadDocs] = None
+    hub: GitHub, given: Given, require_writer: Callable[[GitHub], None], source: IssueSource, read_docs: Optional[ReadDocs] = None
 ) -> tuple[str, AcceptanceMap, str]:
     """手で置いたリリース記録に対応の記録を足すか、`given.reason` があれば有効な記録を訂正する。
 
@@ -252,14 +286,16 @@ def record_acceptance(
     （`readings`。要求仕様書は `read_docs` で読む）を比べた確認対象のハッシュ値で、元を残したまま追記する。訂正する記録が無ければ
     `AcceptanceError`。返す値は（`WRITTEN` か `KEPT`、対応の記録、書いたコメントの URL（書かなければ空））。書く前に
     `require_writer` で書く token の書き手を確かめる（`record.require_trusted_writer`。`record` がこのモジュールを読むので呼び手が
-    渡す）。含めた PR が未マージなら `AcceptanceError`（何も書かない）。"""
+    渡す）。含めた PR が未マージか、Issue の本文を読むキーが無ければ `AcceptanceError`（何も書かない）。"""
     held = held_map(hub, given.pr, given.version, given.unit)
     if given.reason is None and held is not None:
         return KEPT, held, ""
+    if source.defer:
+        raise AcceptanceError(NO_KEY)
     if given.reason is not None and (held is None or read_docs is None):
         raise AcceptanceError(f"#{given.pr} に値 {given.version} の訂正する対応の記録が無い。--reason を付けずに打つ")
     rec = record_decide.Record(given.version, given.release_pr or given.pr, given.included, given.unit)
-    made = build_map(hub, rec, _release_pull(hub, given.release_pr, given.commit), given.commit)
+    made = build_map(hub, rec, _release_pull(hub, given.release_pr, given.commit), given.commit, source)
     if given.reason is not None and held is not None and read_docs is not None:
         made = made._replace(targets=corrected_targets(held.targets, readings(held, read_docs), readings(made, read_docs)))
     require_writer(hub)

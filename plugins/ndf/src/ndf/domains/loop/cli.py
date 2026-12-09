@@ -38,6 +38,7 @@ from ndf.adapters import git, github
 from ndf.adapters.git import GitError
 from ndf.contracts import facts, limits, result
 from ndf.core import places
+from ndf.domains import tickets
 from ndf.domains.loop import acceptance, acceptance_decide, check_trigger, design_tests
 from ndf.domains.loop import control_decide as ctl
 from ndf.domains.loop import lap_decide, select_decide, sprint_decide, store
@@ -300,6 +301,8 @@ def _run(a: argparse.Namespace) -> dict[str, Any]:
         return result.stopped(TOOL, ctl.PRECONDITION, f"git のリポジトリの中で打つ: {exc}")
     except places.PlaceError as exc:
         return result.stopped(TOOL, exc.kind, exc.detail)
+    except tickets.FAILURES as exc:
+        return result.stopped(TOOL, ctl.PRECONDITION, str(exc))
     except github.GitHubError as exc:
         kind = "infra_wait" if exc.retry_after is not None else "unknown"
         return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)

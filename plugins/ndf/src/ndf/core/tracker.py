@@ -62,6 +62,15 @@ def kind_of(main: Path) -> Optional[str]:
     return value if isinstance(value, str) and value and value != "unknown" else None
 
 
+def redmine_main(cwd: Path) -> Optional[Path]:
+    """`cwd` のリポジトリの管理先が Redmine なら、そのメインディレクトリ。ほかの管理先と git の外は None。git を起動しない。"""
+    try:
+        main = places.layout_main_dir(cwd)
+    except places.PlaceError:  # noqa: NDF401 外部コマンド: git の外は設定を持たないので、Redmine として扱わない
+        return None
+    return main if kind_of(main) == REDMINE else None
+
+
 def _https(value: Any, field: str) -> str:
     if not isinstance(value, str) or not value.startswith("https://") or not urlsplit(value).hostname:
         raise ConfigError(f"{field} は https:// で始まる URL で書く: {value!r}")

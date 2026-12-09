@@ -1,6 +1,6 @@
 """`ndf records issues check`・`migrate` のエントリポイント（#5300 の決定 3・4。詳細設計の issues_cmd）。
 
-`check` は、作業場所の `issues/` の走査（`issues_scan`）と GitHub の Issue の開閉を読み、`issues_decide` へ渡して、閉じた Issue の
+`check` は、作業場所の `issues/` の走査（`issues_scan`）と GitHub の Issue（管理先が Redmine のリポジトリではチケット）の開閉を読み、`issues_decide` へ渡して、閉じた Issue の
 文書と旧い形のファイルを知らせる。何も書き換えない。開閉を読めなかったときは読めなかったことを知らせ、文書が残っていないとは言わない。
 `migrate` は `issues_migrate` に、人に聞く一覧の `propose` と回答の `answer` は `issues_ask` に、追跡していないファイルの退避は
 `issues_cleanup` に、退避した文書の完全な削除は `issues_purge` にある（`cleanup`・`purge`・`due_lists` はここから呼ぶ）。
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import functools
 import os
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -22,7 +23,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result
 from ndf.contracts import internal
-from ndf.core import branch_strategy, durable_locks, issue_docs, places
+from ndf.core import branch_strategy, durable_locks, issue_docs, places, tracker
 from ndf.domains.release import route_decide
 from ndf.domains.records import issues_ask, issues_conditions, issues_decide, issues_migrate, issues_refs
 from ndf.domains.records.issues_cleanup import cleanup_list as cleanup
@@ -31,6 +32,7 @@ from ndf.domains.records.issues_migrate import migrate
 from ndf.domains.records.issues_purge import WITH_RETRIES, due_lists, ended_targets, purge, report_stop
 from ndf.domains.records.issues_migrate_record import load_migrate_record
 from ndf.domains.records.issues_scan import TOOL, ScanError, glossary_settings, scan
+from ndf.domains.tickets.read import ClosedStates
 from ndf.progress import model, stages, store
 
 
@@ -81,32 +83,56 @@ def _hubs(dirs: dict[Path, list[issues_decide.IssueDir]], hub: Callable[[Path], 
     return hubs
 
 
-def _repo_states(
-    dirs: dict[Path, list[issues_decide.IssueDir]], hubs: dict[Path, GitHub]
-) -> dict[str, tuple[dict[int, bool], frozenset[int]]]:
-    """GitHub のリポジトリごとの、Issue の開閉と読めなかった番号。リポジトリごとに 1 回だけ読み、全体が失敗したら全部の番号を読めなかったことにする。"""
+def _hub_states(h: GitHub, numbers: set[int]) -> ClosedStates:
+    try:
+        return ClosedStates(*issue_states(h, numbers), None)
+    except GitHubError:
+        return ClosedStates({}, frozenset(numbers), None)
+
+
+class _Reader(NamedTuple):
+    """作業場所の番号の読み取り先。`key` が同じ作業場所の番号は 1 回で読む。"""
+
+    key: str
+    read: Callable[[set[int]], ClosedStates]
+
+
+def _ticket_readers(roots: Iterable[Path]) -> dict[Path, _Reader]:
+    """管理先が Redmine の作業場所の読み取り先（メインディレクトリごとに 1 つ）。管理先は作業場所ごとに、そのメインディレクトリの設定で決める。"""
+    found: dict[Path, _Reader] = {}
+    for root in roots:
+        main = tracker.redmine_main(root)
+        states = None if main is None else issues_conditions.states_of(main)
+        if states is not None:
+            found[root] = _Reader(f"{tracker.REDMINE}:{main}", states)
+    return found
+
+
+def _repo_states(dirs: dict[Path, list[issues_decide.IssueDir]], readers: dict[Path, _Reader]) -> dict[str, ClosedStates]:
+    """読み取り先ごとの、Issue の開閉と読めなかった番号。読み取り先ごとに 1 回だけ読み、全体が失敗したら全部の番号を読めなかったことにする。"""
     numbers: dict[str, set[int]] = {}
-    for root, h in hubs.items():
+    for root, reader in readers.items():
         for d in dirs[root]:
-            numbers.setdefault(_repo_key(h), set()).update(d.numbers)
-    states: dict[str, tuple[dict[int, bool], frozenset[int]]] = {}
-    for h in hubs.values():
-        repo = _repo_key(h)
-        if repo in states:
-            continue
-        try:
-            states[repo] = issue_states(h, numbers[repo])
-        except GitHubError:
-            states[repo] = ({}, frozenset(numbers[repo]))
-    return states
+            numbers.setdefault(reader.key, set()).update(d.numbers)
+    return {key: next(r for r in readers.values() if r.key == key).read(wanted) for key, wanted in numbers.items()}
 
 
-def _report(items: list[dict[str, Any]], unread: frozenset[int]) -> dict[str, Any]:
-    """行と読めなかった番号から結果 JSON を組む（状態と停止理由は `issues_decide.verdict` が決める）。"""
+def _report(items: list[dict[str, Any]], unread: frozenset[int], reasons: Sequence[str] = ()) -> dict[str, Any]:
+    """行と読めなかった番号から結果 JSON を組む（状態と停止理由は `issues_decide.verdict` が決める）。
+
+    `reasons` は、チケットを読めなかった理由と直し方（管理先が Redmine の作業場所の番号を読めたか、無ければ空）。"""
     status, cause = issues_decide.verdict(items, unread)
     detail = "、".join(f"{c} {n} 件" for c, n in Counter(i["category"] for i in items).items())
     if cause is None:
         return result.result(TOOL, status, "閉じた Issue の文書も旧い形の文書も残っていない")
+    if unread and reasons:
+        why = "。".join(dict.fromkeys(reasons))
+        return result.stopped(
+            TOOL,
+            "precondition",
+            f"チケット {len(unread)} 件の開閉を Redmine から読めなかったので、閉じたチケットの文書が残っていないとは言えない（{detail}）。{why}",
+            items=items,
+        )
     if unread:
         return result.stopped(
             TOOL,
@@ -122,24 +148,28 @@ def check(roots: Sequence[Path], hub: Callable[[Path], GitHub] = repo_hub) -> di
 
     Issue の番号はリポジトリの中でしか一意でないので、別のリポジトリの作業場所の番号は 1 つの照会にまとめない。
     GitHub の認証情報を取れない作業場所の番号は、開閉の照会に失敗したときと同じく読めなかった番号にする。
+    管理先が Redmine の作業場所の番号はチケットから読み、その作業場所の GitHub は作らない。
     """
     try:
         scans = {root: scan(root) for root in roots}
         dirs = {root: issues_decide.issue_dirs(scans[root].files) for root in roots}
-        hubs = _hubs(dirs, hub)
+        readers = _ticket_readers(roots)
+        hubs = _hubs({root: found for root, found in dirs.items() if root not in readers}, hub)
     except ScanError as exc:
         return result.stopped(TOOL, exc.kind, exc.detail)
     except GitError as exc:
         return result.stopped(TOOL, "precondition", f"作業場所のリモートを読めない: {exc}")
-    states = _repo_states(dirs, hubs)
+    readers.update({root: _Reader(_repo_key(h), functools.partial(_hub_states, h)) for root, h in hubs.items()})
+    states = _repo_states(dirs, readers)
     items: list[dict[str, Any]] = []
     unread: set[int] = set()
     for root in roots:
-        closed, missed = states[_repo_key(hubs[root])] if root in hubs else ({}, frozenset())
+        key = readers[root].key if root in readers else ""
+        closed, missed, _ = states[key] if key in states else ClosedStates({}, frozenset(), None)
         items += issues_decide.legacy_items(scans[root].files, scans[root].refs, str(root), scans[root].globs)
         items += issues_decide.stale_items(dirs[root], closed, missed, str(root))
         unread |= {n for d in dirs[root] for n in d.numbers if n in missed or n not in closed}
-    return _report(items, frozenset(unread))
+    return _report(items, frozenset(unread), [s.reason for s in states.values() if s.reason is not None])
 
 
 def settings_gate(root: Path, st: Optional[store.Store], machine: Optional[str]) -> bool:

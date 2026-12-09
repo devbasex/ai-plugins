@@ -327,6 +327,12 @@ ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>   
 `ndf release-steps record-acceptance --pr <記録の PR> --version <値> --commit <本番へ入れたコミット> [--release-pr <本番の PR>] --included <含めた PR>... [--unit <単位>]`
 で後から書く。有効な記録を訂正するときだけ `--reason` を付ける（元の記録は残る）。
 
+**`record` の結果の、記録の PR の `items[]` に `acceptance_deferred` があれば、対応の記録を作らずにリリース記録だけを書いている。** 対応の記録には
+Issue の本文が必要で、CD の workflow が課題管理ツールの API キーを持たないと読めないためである。後で足すコマンドは同じ項目の `acceptance_command`
+に載るが、すぐに実行する必要はない。対応の記録を次に読むコマンド（`release-steps records`・`loop acceptance show --release`・
+`records close-release`・`records requirements show --release`）が、API キーを持つ会話で実行したときに同じ記録を足してから続きへ進む。
+足せないとき（キーが無い・本番へ入れたコミットを決められない）は `precondition` で止まり、結果の `next` に実行するコマンドが載る。
+
 書いた記録は `ndf release-steps records --pr <PR>` で読む。`record` は書く token の書き手が読み手に信用されるか（write 以上の権限）を
 先に確かめ、信用されなければ 1 件も書かずに `precondition`（3）で止まる。`github.token` で書いた記録は読まれない。
 

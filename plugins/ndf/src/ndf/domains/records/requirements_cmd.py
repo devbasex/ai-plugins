@@ -31,7 +31,7 @@ from ndf.contracts import result, worker_paths
 from ndf.core import branch_strategy, issue_docs, places, requirements_docs, tracker
 from ndf.core.plan import review_units_decide
 from ndf.core.requirements_decide import Doc, RequirementsError, needs_requirements
-from ndf.domains.release import acceptance_record
+from ndf.domains.release import acceptance_ensure, acceptance_record
 from ndf.domains.release.acceptance_record_decide import AcceptanceError
 from ndf.progress import issue_values
 
@@ -82,10 +82,12 @@ def add_release_options(p: argparse.ArgumentParser, where: Any, what: str) -> No
 class Stop(Exception):
     """結果 JSON の停止の種類と説明。"""
 
-    def __init__(self, kind: str, detail: str) -> None:
+    def __init__(self, kind: str, detail: str, command: Optional[dict[str, Any]] = None) -> None:
         super().__init__(detail)
         self.kind = kind
         self.detail = detail
+        # 打てば先へ進めるコマンド（結果の `next`。無ければ None）
+        self.command = command
 
 
 def _place(args: argparse.Namespace, root: Path) -> tuple[dict[str, Any], Path]:
@@ -122,7 +124,7 @@ def _stopped(exc: Exception) -> dict[str, Any]:
         gaps = {"gaps": exc.gaps} if exc.cause == "incomplete" else {}
         return result.stopped(TOOL, exc.cause, exc.detail, **gaps)
     assert isinstance(exc, Stop)
-    return result.stopped(TOOL, exc.kind, exc.detail)
+    return result.stopped(TOOL, exc.kind, exc.detail, next=exc.command)
 
 
 def _item(doc: Doc, body_path: str | None) -> dict[str, Any]:
@@ -169,9 +171,11 @@ def release_requirements(args: argparse.Namespace, place: dict[str, Any], warnin
     if args.version is None:
         raise Stop("invalid", "--release には --version が要る")
     try:
-        mapped = acceptance_record.read_map(hub_of(place["repo"]), args.release, args.version, args.unit)
+        hub = hub_of(place["repo"])
+        ensure = acceptance_ensure.ensure_of(place["root"], hub)
+        mapped = acceptance_record.read_map(hub, args.release, args.version, args.unit, ensure)
     except AcceptanceError as exc:
-        raise Stop("precondition", str(exc)) from None
+        raise Stop("precondition", str(exc), exc.command) from None
     except GitHubError as exc:
         raise Stop("precondition", f"#{args.release} のリリース記録を読めない: {exc}") from None
     return acceptance_record.released_docs(place["git"], place["remote"], mapped, args.issue, place["repo"], warnings)

@@ -397,7 +397,7 @@
             "enum": ["closed_with_destination", "destination_only"],
             "description": "片付けの行の候補の条件（issues propose）。パスから決まる。Issue の番号を持つ文書は Issue が閉じていて中身を移した先があること、持たない文書は中身を移した先があることだけ"
           },
-          "restore": {"type": "string", "description": "退避先に残した文書を元のパスへ戻す手順（issues cleanup）"}, "destination": {
+          "restore": {"type": "string", "description": "退避先に残した文書を元のパスへ戻す手順（issues cleanup）"}, "detail": {"type": "string", "description": "チケットの開閉を読めずに残した行の、読めなかった理由と直し方（issues cleanup --purge）"}, "destination": {
             "type": "string",
             "description": "AI が確かめた、中身を移した先（issues propose）。確定仕様のパスか、このリポジトリの Issue・PR の URL"
           }

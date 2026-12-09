@@ -14,7 +14,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum, auto
@@ -204,6 +204,14 @@ def drafts_of(ctx: TicketsContext) -> Sequence[str]:
 
 def _delete_draft(ctx: TicketsContext, ident: str) -> None:
     (ctx.state / "drafts" / f"{ident}.json").unlink(missing_ok=True)
+
+
+def prune_drafts(ctx: TicketsContext, numbers: Collection[int]) -> None:
+    """そのチケットの、反映済みになった書き込みの下書きを消す。送れていない下書きと書き込みの記録の行は残す。"""
+    for ident in drafts_of(ctx):
+        row = last_row(ctx, ident)
+        if row is not None and row.phase == Phase.applied and row.number in numbers:
+            _delete_draft(ctx, ident)
 
 
 @contextmanager
