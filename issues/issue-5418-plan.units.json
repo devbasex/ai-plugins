@@ -206,6 +206,8 @@
         "plugins/ndf/src/ndf/domains/release/acceptance_prune.py",
         "plugins/ndf/src/ndf/domains/release/acceptance_record.py",
         "plugins/ndf/src/ndf/domains/release/record_read.py",
+        "plugins/ndf/src/ndf/domains/release/record.py",
+        "plugins/ndf/skills/release/references/release-steps.md",
         "plugins/ndf/src/ndf/domains/materials/cli.py",
         "plugins/ndf/tests/domains/records/test_close_release.py",
         "plugins/ndf/src/ndf/domains/records/issues_cmd.py",
