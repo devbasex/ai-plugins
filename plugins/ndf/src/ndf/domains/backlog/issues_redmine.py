@@ -77,7 +77,7 @@ def _human_body(description: str) -> str:
     return split.before + split.after
 
 
-def _state_of(ticket: Ticket) -> str:
+def _backlog_state(ticket: Ticket) -> str:
     """チケットの状態を棚卸しの語（`open`・`closed`）にする。"""
     return "closed" if ticket.is_closed else "open"
 
@@ -89,7 +89,7 @@ def _as_issue(ticket: Ticket) -> dict[str, Any]:
         number=int(ticket.number),
         title=ticket.subject,
         body=_human_body(ticket.description),
-        state=_state_of(ticket),
+        state=_backlog_state(ticket),
         milestone=None if version is None else version["name"],
         labels=[x["name"] for x in (tracker, priority) if x is not None and x["name"] is not None],
         created_at=ticket.created_on,
@@ -124,7 +124,7 @@ def issue(ctx: TicketsContext, n: int) -> dict[str, Any]:
 
 def issue_state(ctx: TicketsContext, n: int) -> str:
     """チケットの状態（`open`・`closed`）。"""
-    return _state_of(read.ticket(ctx, n))
+    return _backlog_state(read.ticket(ctx, n))
 
 
 def parent_of(ctx: TicketsContext, n: int) -> Optional[int]:
