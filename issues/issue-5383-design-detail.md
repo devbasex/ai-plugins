@@ -48,9 +48,9 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- |
 | `src/ndf/version_env.py` | 新設 | 環境を 1 つのバージョンにそろえる規則 | `identity`・`contracts.facts` | モジュール | `align`・`apply`・`same_major`・`_foreign`（新設）、`_resolve`・`_venv_home`（`session_env` から移す） |
 | `src/ndf/upgrade_handoff.py` | 新設 | 引き継ぎと保留のファイル、プロセスの照合、記録の行 | 標準ライブラリ | モジュール | `process_started`・`ndf_command`・`same_lock_fd`・`write_private`・`handoff_path`・`read_handoff`・`read_hold`・`write_hold`・`next_hold`・`retry_seconds`・`log_line`（新設） |
-| `bin/keep_back.py` | 新設 | 見守りプロセスを N へ戻す | `upgrade_handoff` | モジュール | `go_back`・`main`（新設） |
-| `bin/start.py` | 変更 | 移行直後の `lanes keep` の失敗を受ける | `keep_back` | モジュール | `run_guarded`（新設）、`main`（変更） |
-| `bin/ndf` | 変更 | 依存の用意の失敗で出力を載せない・戻る | `keep_back.py` | シェル | `stop_sync_failed`（新設） |
+| `bin/keep_back.py` | 新設 | 見守りプロセスを N へ戻す | `upgrade_handoff` | モジュール | `go_back`（新設） |
+| `bin/start.py` | 変更 | 移行直後の `lanes keep` の失敗を受ける。依存の用意の失敗を引数で分ける | `keep_back` | モジュール | `run_guarded`・`sync_failed`（新設）、`main`（変更） |
+| `bin/ndf` | 変更 | 依存の用意の失敗を `start.sync_failed` へ渡す（分岐は持たない） | `start.py` | シェル | `stop_sync_failed`（新設） |
 | `src/ndf/core/durable_locks.py` | 変更 | 実行のロックの今の持ち主を返す | 無し（追加の依存） | モジュール | `Holder`・`uses_file`・`run_holder`（新設） |
 | `src/ndf/core/durable.py` | 変更 | ロックのパスを 1 か所で作る | `durable_locks` | モジュール | `run_lock_path`（新設）、`run_lock`（呼ぶだけ） |
 | `src/ndf/progress/plan/keep_leftover.py` | 新設 | 残った耐久ワークフローを照合して止める | `psutil`・`durable`・`upgrade_handoff` | モジュール | `judge`・`look`・`stop_tree`・`remaining`（新設） |
@@ -471,12 +471,12 @@ plugins/ndf/
 | `retry_seconds` | `upgrade_handoff.py` | 新設 | `retry_seconds(seconds: float, max_seconds: float, failures: int) -> float` | 倍々の間隔 |
 | `log_line` | `upgrade_handoff.py` | 新設 | `log_line(record: Path, event: str, **values: object) -> None` | `run.log` へ `ndf upgrade:` で始まる 1 行 |
 | `go_back` | `keep_back.py` | 新設 | `go_back(argv: Sequence[str], pid: int, reason: str, code: int, environ, execv) -> int` | 照合し、保留を書き、出力を `keep-back.out` へつなぎ直し、環境を呼び出し元の値へ戻して N へ `execv` する |
-| `main` | `keep_back.py` | 新設 | `main(argv: list[str]) -> int` | `bin/ndf` から `deps_missing` で `go_back` を呼ぶ |
 | `run_guarded` | `start.py` | 新設 | `run_guarded(argv: Sequence[str], run: Callable[[], None]) -> int` | 見守りのループに入る前の例外と 0 でない `SystemExit` を受けて戻る |
 | `run` | `keep.py` | 変更 | シグネチャは今のまま | ループに入る前（`_Keeper.__init__`・`arrive`）の例外では排他のディスクリプタを閉じずに上げる |
 | `hold_lock` | `keep.py` | 変更 | シグネチャは今のまま | 引き継いだディスクリプタは `closefd=False` で開き、ファイルオブジェクトの解放で閉じない |
 | `main` | `start.py` | 変更 | シグネチャは今のまま | `lanes keep <計画> --lock-fd <fd>` のときだけ `run_guarded` を通す |
-| `stop_sync_failed` | `bin/ndf` | 新設 | シェル関数 `stop_sync_failed <uv の終了コード> <詳しい理由>` | `lanes keep`・`lanes run` では理由から出力を除く。`--lock-fd` があれば `keep_back.py` へ `exec` する |
+| `sync_failed` | `start.py` | 新設 | `sync_failed(argv: Sequence[str], code: int, detail: str, environ, execv) -> int` | 依存の用意の失敗を引数で分ける。`lanes keep`・`lanes run` では理由から uv の出力を除き、`deps_missing` と uv の終了コードだけを結果 JSON にする。`lanes keep <計画> --lock-fd <fd>` なら `keep_back.go_back` を呼んで N へ戻る。ほかの引数では今の理由のまま `emit_deps_missing` を呼ぶ |
+| `stop_sync_failed` | `bin/ndf` | 新設 | シェル関数 `stop_sync_failed <uv の終了コード> <詳しい理由>` | uv の終了コード・詳しい理由・`bin/ndf` の引数をそのまま渡して、システムの python3 で `start.sync_failed` を呼ぶ。`exec python3 -I …` で置き換わり、pid を変えない。分岐は持たない |
 
 - `go_back`
   - 事前条件: `argv` は `lanes keep <計画> --lock-fd <fd>`
@@ -490,7 +490,8 @@ plugins/ndf/
 
 詳細設計で決めた扱いは次のとおりである。
 
-- `keep_back.py` は `python3 -I` で起動し、`sys.path` にプラグインの `src` を自分で足す。決定 6 の 4 は `python3 -P` とするが、`-P` は Python 3.11 からの指定で、システムの python3 が 3.9 だと起動できない。`-I` は 3.9 にもあり、呼び出し元のディレクトリと `PYTHONPATH` を探索先に入れない（今の `stop_deps_missing` と同じ）
+- `bin/ndf` の分岐は `start.sync_failed` に置く。シェル関数に分岐を置くと、確かめるテストが bash を子プロセスで起動することになり、テストに書かない形（子のプロセスを起動して確かめる）になるためである。`stop_sync_failed` は `exec` でシステムの python3 に置き換わる。そのため、`go_back` が自分の pid で読む `handoff/<pid>.json` は、N の見守りプロセスが `execv` した pid のまま読める
+- `keep_back.py` は `start.sync_failed` から読まれ、`python3 -I` の下で動く。`sys.path` にプラグインの `src` を自分で足す。決定 6 の 4 は `python3 -P` とするが、`-P` は Python 3.11 からの指定で、システムの python3 が 3.9 だと起動できない。`-I` は 3.9 にもあり、呼び出し元のディレクトリと `PYTHONPATH` を探索先に入れない（今の `stop_deps_missing` と同じ）
 - `go_back` は `execv` の前に、`environ` を `start.restore_caller_env` で呼び出し元の値へ戻す（`keep_back.py` は `bin` も `sys.path` に足して `start` を読む）。`bin/ndf` は `uv sync` の前に `CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` を M の値にして、元の値を `NDF_CALLER_*` に写している。この環境のまま N の `bin/ndf` へ移ると、N はそれを呼び出し元の値として写し直し、`start.py` が子へ戻す。この変更を含まない N は環境をそろえないので、耐久ワークフローとプランのステップに M の仮想環境を指す `UV_PROJECT_ENVIRONMENT` が渡り、利用先で打つ `uv run` が NDF の仮想環境を書き換える（#4029 の再発）
 - `run_guarded` の経路では、`start.main` が既に `restore_caller_env` を済ませているが、その後の `_cmd_keep` が `version_env.apply` で `os.environ` を M にそろえる。そのため `run_guarded` は `run` を呼ぶ前に `os.environ` の写しを取り、`go_back` へはその写しを渡す
 - 例外の受け口は `start.py` に置く。`cli.main` の中に置くと、M のモジュールの import の失敗を受けられない
@@ -514,8 +515,8 @@ plugins/ndf/
 | `go_back` | `execv` の失敗 | N が消えた | `OSError` | 戻らない | `back_exec_failed`。元の終了コード | 同上 |
 | `run_guarded` | ループに入った後の例外 | 今の不具合 | フラグ | そのまま上げる | 今と同じ | 今と同じ |
 | `run`（`keep`） | ループに入る前の例外 | 初期化の DB の読み取り・`arrive` の失敗 | `_Keeper` の作成と `arrive` の例外 | 排他のディスクリプタを閉じずに上げる | `run_guarded` が扱う | `run_guarded` が N へ戻す |
-| `main`（`keep_back`） | `plugin.json` や上限の設定を読めない | 壊れた導入先 | `OSError`・`ValueError` | 戻らない | `deps_missing` と終了コード | `lanes start --resume` |
-| `stop_sync_failed` | `python3` が起動できない | システムの python3 が無い | シェルの終了コード | その終了コードで終わる | 分類だけ | 同上 |
+| `go_back`（`sync_failed` から） | `plugin.json` や上限の設定を読めない | 壊れた導入先 | `OSError`・`ValueError` | 戻らない | `deps_missing` と終了コード | `lanes start --resume` |
+| `stop_sync_failed` | `python3` が起動できない | システムの python3 が無い | `exec` の失敗 | シェルの終了コード（127）で終わる | 結果 JSON は無い | 同上 |
 
 ### 内部のデータと定数
 
@@ -530,7 +531,7 @@ plugins/ndf/
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `stop_sync_failed` | `deps_missing` と uv の終了コード | 結果 JSON | `lanes keep`・`lanes run` では uv の出力 |
+| `sync_failed` | `deps_missing` と uv の終了コード | 結果 JSON | `lanes keep`・`lanes run` では uv の出力 |
 | `go_back` | 分類した理由・終了コード・`attempt` | `run.log` | 例外の文・uv の出力 |
 
 ### 既存の部品の再利用
@@ -545,7 +546,7 @@ plugins/ndf/
 | `retry_seconds` | `keep_decide._exited` の式 | `keep_decide.py` を読んだ | 式を移し、`_exited` もこれを呼ぶ |
 | `next_hold` | 無し | `grep -rn "failures" src/ndf/progress/plan` | 新設。`save_hold` と `go_back` の 2 か所が呼ぶ（MVV の Value 11 の「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」） |
 | `log_line` | `keep._runlog` | `keep.py` を読んだ | `_runlog` は見守りプロセスの接頭辞を持つ。値つきの行は新設 |
-| `go_back`・`main`・`run_guarded`・`stop_sync_failed` | `start.emit_deps_missing`・`stop_deps_missing` | `bin/` を読んだ | 結果 JSON は今の関数で組む |
+| `go_back`・`sync_failed`・`run_guarded`・`stop_sync_failed` | `start.emit_deps_missing`・`stop_deps_missing` | `bin/` を読んだ | 結果 JSON は今の関数で組む |
 
 ### 単体テストの観点
 
@@ -554,8 +555,8 @@ plugins/ndf/
 | `process_started`・`ndf_command`・`same_lock_fd` | 自分の pid・本物の形の引数 | `/proc` が無い経路・`start.py` が末尾 | 無い pid・閉じた fd |
 | `write_private`・`handoff_path`・`read_handoff`・`read_hold`・`write_hold`・`retry_seconds`・`log_line` | 往復 | 期限ちょうど・頭打ち | 壊れた JSON・書けない |
 | `next_hold` | 同じバージョンの前の保留で `failures` が 1 増え、`attempt` と移行元を引き継ぐ | 無い・別のバージョンの前の保留で 1 から・`attempts - 1` から `attempts` になると `capped` で `retry_at` が無い | 壊れた前の保留（数でない `failures`）は無いものとして扱う |
-| `go_back`・`main`・`run_guarded` | 読んだ `hold.json` を `next_hold` へ渡し、返った保留を `write_hold` で書く（回数の増え方の場合分けは `next_hold` の行だけで確かめる）。`go_back` → 移り直し（`arrive` が回数を引き継ぐ）→ `go_back` を `attempts` 回繰り返すと `capped` になり、N は打ち直さない。偽の `execv` へ同じ引数。`execv` の環境に M の `CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` と `NDF_CALLER_*` が無く、呼び出し元の値がある | ループに入った直後の例外・`NDF_CALLER_*` が無い環境（何も戻さない）・`run_guarded` の経路では `version_env.apply` の前の環境を渡す | 照合の外れ・`execv` の失敗 |
-| `stop_sync_failed` | `lanes keep` で出力が載らない | ほかの引数は今の理由 | `python3` の失敗 |
+| `go_back`・`run_guarded` | 読んだ `hold.json` を `next_hold` へ渡し、返った保留を `write_hold` で書く（回数の増え方の場合分けは `next_hold` の行だけで確かめる）。`go_back` → 移り直し（`arrive` が回数を引き継ぐ）→ `go_back` を `attempts` 回繰り返すと `capped` になり、N は打ち直さない。偽の `execv` へ同じ引数。`execv` の環境に M の `CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` と `NDF_CALLER_*` が無く、呼び出し元の値がある | ループに入った直後の例外・`NDF_CALLER_*` が無い環境（何も戻さない）・`run_guarded` の経路では `version_env.apply` の前の環境を渡す | 照合の外れ・`execv` の失敗 |
+| `sync_failed` | `lanes keep`・`lanes run` で uv の出力が載らず、`deps_missing` と終了コードだけ。`lanes keep <計画> --lock-fd <fd>` で偽の `execv` を渡すと `go_back` へ進む（引数・uv の終了コード・理由を与え、uv も bash も起動しない） | ほかの引数は今の理由のまま | `--lock-fd` があっても照合が合わなければ分類と終了コードだけで終わる |
 | `run`（`keep`）・`hold_lock` | ループの後に排他を閉じる | `cli.main` を通して `_Keeper.__init__` の `SQLAlchemyError` と `arrive` の例外を起こし、例外とその traceback が解放された後（`gc.collect()` の後）に、`--lock-fd` のディスクリプタが開いていて `same_lock_fd` の照合を通る。例外を保持したまま調べるテストにしない | `--lock-fd` が無い起動は今のまま閉じる |
 
 ## 耐久ワークフロー

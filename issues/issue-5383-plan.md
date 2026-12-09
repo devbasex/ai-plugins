@@ -16,9 +16,9 @@
 | --- | --- |
 | `src/ndf/version_env.py`（新設） | 環境を 1 つのバージョンにそろえる規則。`align`・`apply`・`same_major`・`_foreign` を新設し、`_resolve`・`_venv_home` を `session_env` から移す（決定 2） |
 | `src/ndf/upgrade_handoff.py`（新設） | 引き継ぎ（`handoff.json`）と保留（`hold.json`）のファイル、プロセスの照合、記録の行。`process_started`・`ndf_command`・`same_lock_fd`・`write_private`・`handoff_path`・`read_handoff`・`read_hold`・`write_hold`・`next_hold`・`retry_seconds`・`log_line`。標準ライブラリだけで動かす |
-| `bin/keep_back.py`（新設） | 見守りプロセスを N へ戻す戻りの入口。`go_back`・`main`（決定 6 の 4） |
+| `bin/keep_back.py`（新設） | 見守りプロセスを N へ戻す戻りの入口。`go_back`（決定 6 の 4） |
 | `bin/start.py` | `run_guarded` を新設し、移行直後の `lanes keep` の入口の失敗を受けて N へ戻す。`main` から呼ぶ |
-| `bin/ndf` | `stop_sync_failed` を新設し、`lanes keep`・`lanes run` の依存の用意の失敗で uv の出力を載せない。`lanes keep <計画> --lock-fd <fd>` のときは `keep_back.py` へ `exec` する |
+| `bin/ndf` | `stop_sync_failed` を新設し、依存の用意の失敗では uv の終了コード・理由・引数を `start.sync_failed` へ渡すだけにする（分岐は持たない） |
 | `src/ndf/core/durable_locks.py` | 実行のロックの今の持ち主を返す `Holder`・`uses_file`・`run_holder` を新設する（決定 3） |
 | `src/ndf/core/durable.py` | ロックのパスを 1 か所で作る `run_lock_path` を新設し、`run_lock` から呼ぶ |
 | `src/ndf/progress/plan/keep_leftover.py`（新設） | 残った耐久ワークフローを照合して止める。`judge`・`look`・`stop_tree`・`remaining` |
@@ -129,9 +129,9 @@
 ### Task 10: M の見守りプロセスが入口で失敗したら N へ戻る
 
 - **対象ファイル:** `plugins/ndf/bin/ndf`・`plugins/ndf/bin/start.py`・`plugins/ndf/bin/keep_back.py`・`plugins/ndf/src/ndf/progress/plan/keep.py::run`・`plugins/ndf/src/ndf/progress/plan/keep.py::hold_lock`・`plugins/ndf/tests/bin/test_start.py`
-- **変更内容:** `bin/ndf` は `lanes keep`・`lanes run` の依存の用意の失敗で uv の出力を載せず、`deps_missing` と終了コードだけを返す。`lanes keep <計画> --lock-fd <fd>` なら `keep_back.py` へ `exec` する。`start.py` は `lanes keep` の入口の例外を受け、照合の合う `handoff.json` があれば `hold.json` を書いて N へ戻る（決定 6 の 4、決定 8）。`hold_lock` は引き継いだディスクリプタを `closefd=False` で開き、`keep.run` は、ループに入る前の例外では排他のディスクリプタを閉じずに上げ、戻りの `execv` の前に継承する設定へ戻す。`go_back` は Task 9 の `next_hold`（`save_hold` と同じ関数）で次の保留を作り、移り直した M の `arrive` はその回数を引き継ぐ。戻る前に、環境を `NDF_CALLER_*` から呼び出し元の値へ戻す（`run_guarded` の経路では `version_env.apply` の前の写しを使う）
+- **変更内容:** `bin/ndf` は依存の用意の失敗で、uv の終了コード・理由・引数を `exec python3 -I` で `start.sync_failed` へ渡すだけにする。`sync_failed` は、`lanes keep`・`lanes run` では uv の出力を載せず `deps_missing` と終了コードだけを返し、`lanes keep <計画> --lock-fd <fd>` なら `keep_back.go_back` を呼ぶ。分岐を Python の関数に置き、bash を起動せずにテストで確かめる。`start.py` は `lanes keep` の入口の例外を受け、照合の合う `handoff.json` があれば `hold.json` を書いて N へ戻る（決定 6 の 4、決定 8）。`hold_lock` は引き継いだディスクリプタを `closefd=False` で開き、`keep.run` は、ループに入る前の例外では排他のディスクリプタを閉じずに上げ、戻りの `execv` の前に継承する設定へ戻す。`go_back` は Task 9 の `next_hold`（`save_hold` と同じ関数）で次の保留を作り、移り直した M の `arrive` はその回数を引き継ぐ。戻る前に、環境を `NDF_CALLER_*` から呼び出し元の値へ戻す（`run_guarded` の経路では `version_env.apply` の前の写しを使う）
 - **満たす受け入れ条件:** 5383:6・5383:14
-- **進め方:** 失敗するテスト（設計書のテスト設計の 6・決定 8 の `bin/ndf` の行、14・決定 6 の入口の例外と依存の用意の失敗の行。`execv` と uv は偽の口で与える）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（設計書のテスト設計の 6・決定 8 の `bin/ndf` の行は `start.sync_failed` を呼んで確かめる。14・決定 6 の入口の例外と依存の用意の失敗の行。`execv` と uv は偽の口で与え、bash も起動しない）→ 通す最小の実装 → 整理
 
 ### Task 11: `ndf relay upgrade` と合図のファイルを足す
 
