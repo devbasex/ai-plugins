@@ -375,6 +375,14 @@ def sprint_row(conn: sa.Connection, sprint_id: str) -> Optional[tuple[str, str, 
     return (view.machine_id, lane, row) if lane and row else None
 
 
+def no_lane_row(sprint_id: str) -> model.Refused:
+    """`row end`・`row resumed` に、どのレーンの行にも無い ID が渡されたときの断り（#4558）。"""
+    return model.Refused(
+        f"スプリント {sprint_id} を持つレーンの行が無い。"
+        "スプリントのステートマシンの ID（`sprint:<…>`。`ndf lanes status` の行の `sprint_id`）を渡す"
+    )
+
+
 def end_row(conn: sa.Connection, sprint_id: str, outcome: str, actor: str) -> Optional[dict[str, Any]]:
     """スプリントの終わりをレーンの行へ写す（決定 17）。行を引いて `end_found_row` へ渡し、次に始める行を返す。
 

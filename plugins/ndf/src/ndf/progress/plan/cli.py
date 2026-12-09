@@ -511,18 +511,10 @@ def _row_start(a: argparse.Namespace, conn: sa.Connection, pid: str) -> dict[str
     return out
 
 
-def _no_lane_row(sprint_id: str) -> model.Refused:
-    """`row end`・`row resumed` に、どのレーンの行にも無い ID が渡されたときの断り（#4558）。"""
-    return model.Refused(
-        f"スプリント {sprint_id} を持つレーンの行が無い。"
-        "スプリントのステートマシンの ID（`sprint:<…>`。`ndf lanes status` の行の `sprint_id`）を渡す"
-    )
-
-
 def _row_end(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
     found = lane.sprint_row(conn, a.sprint_id)
     if found is None:
-        raise _no_lane_row(a.sprint_id)
+        raise lane.no_lane_row(a.sprint_id)
     nxt = lane.end_found_row(conn, found, a.sprint_id, a.outcome, "conductor")
     return _ok(f"スプリント {a.sprint_id} の行を{model.label(a.outcome)}にした", next_row=nxt)
 
@@ -530,7 +522,7 @@ def _row_end(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
 def _row_resumed(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
     seq = lane.record_resumed(conn, a.sprint_id, "conductor")
     if seq is None:
-        raise _no_lane_row(a.sprint_id)
+        raise lane.no_lane_row(a.sprint_id)
     return _ok(f"スプリント {a.sprint_id} の回答の後の next を記録した", seq=seq)
 
 

@@ -939,7 +939,7 @@ def test_cli_row_start_resumed_end_by_sprint(repo, capsys, tmp_path):
     _cli(capsys, "row", "start", "p6", "a", "r2", "--sprint", last)
     code, out = _cli(capsys, "row", "end", last, "--outcome", "completed")
     assert code == 0 and _ok_row(out) == (f"スプリント {last} の行を完了にした", {"next_row": None})
-    # #4558 の条件 6: 終わった行の打ち直しは何も書かずに ok を返す（冪等）
+    # #4558 の条件 6: 終わった行へ同じ ID で再度 end しても、何も書かずに ok を返す（冪等）
     before = _event_counts(repo)
     code, out = _cli(capsys, "row", "end", last, "--outcome", "completed")
     assert code == 0 and _ok_row(out) == (f"スプリント {last} の行を完了にした", {"next_row": None})
@@ -947,7 +947,6 @@ def test_cli_row_start_resumed_end_by_sprint(repo, capsys, tmp_path):
 
 
 def _event_counts(repo: Path) -> dict[str, int]:
-    """CLI と同じ保存先の、計画 p6 とそのレーンのステートマシンごとの事象の数。"""
     root = command.store_root_of(repo)
     with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
         view, _ = lane.read_plan(conn, plan.plan_id(command.repo_id(repo), "p6"))
@@ -956,7 +955,6 @@ def _event_counts(repo: Path) -> dict[str, int]:
 
 
 def _outside_sprint(repo: Path) -> str:
-    """CLI と同じ保存先に、どのレーンの子でもないスプリントのステートマシンを作る。"""
     root = command.store_root_of(repo)
     with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
         return store.create_machine(conn, ("sprint", command.repo_id(repo), "outside"), None, None, [])
