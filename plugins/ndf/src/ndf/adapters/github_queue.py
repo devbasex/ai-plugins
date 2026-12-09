@@ -9,7 +9,8 @@
 - `actions_app_id`・`rule_workflow_text`: キューの検査を照らせる構成か（`merge_method.queue_checkable`）を決める読み取り
 - `contents_text`: ある時点のファイルの本文を内容の API で読む（版数の確かめと Latest の書式の解決が共有する）
 - `entries_selection`・`read_page`: merge queue の項目を 1 ページ読む選択と、読み切れたかの解釈（版上げの衝突の確かめとキューの検査が共有する）
-- `pre_merge_commit`・`config_oid_at`: マージ済みの PR を適用する前のマージ先のコミットと、そのコミットの設定のバージョンの読み取り（マージ後の突き合わせ。#5099）
+- `merged_basis`・`pre_merge_commit`・`config_oid_at`: マージ済みの PR を適用する前のマージ先のコミット（PR のマージ先・マージの時刻と
+  同じ照会で読む。#4990）と、そのコミットの設定のバージョンの読み取り（マージ後の突き合わせ。#5099）
 
 `GitHub` の口（`dequeue`・`in_merge_queue`・`update_ref`）はここを呼ぶ。`github` を最上位で読まない
 （`github` がこのモジュールを読むので、輪を作らない）。
@@ -29,7 +30,17 @@ from urllib.parse import quote, urlsplit
 from ndf.adapters import github_merge, github_pulls
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_merge import Dequeued, MergeExpect, MergeOutcome
-from ndf.adapters.github_pulls import PER_PAGE, Pull, pin_pull_of, previous_name, repository_of, target_of, text_of
+from ndf.adapters.github_pulls import (
+    PER_PAGE,
+    Pull,
+    filled_text,
+    merged_at_of,
+    pin_pull_of,
+    previous_name,
+    repository_of,
+    target_of,
+    text_of,
+)
 
 
 class GitHub(Protocol):
@@ -230,11 +241,13 @@ def enqueue_only(
 
 
 class Destination(NamedTuple):
-    """`merge_onto` が決めた書き込みの送り先。`base` はマージ先、`recheck` は書き込みを送り直す前に今の設定と承認を照らす
-    （`send_guarded`）。"""
+    """決めた書き込みの送り先。`base` はマージ先、`recheck` は書き込みを送り直す前に今の設定と承認を照らす
+    （`send_guarded`）。`check` があれば、試行ごとに `send_guard` の代わりに `check(送り直さない接続)` を、順番を取った後・
+    送る直前に呼ぶ（承認に結び付いた通常のマージの保護の確かめ。#4990）。"""
 
     base: str
     recheck: Optional[Recheck] = None
+    check: Optional[Callable[[Any], Callable[[], None]]] = None
 
 
 def enqueue(
@@ -352,7 +365,8 @@ def send_guarded(
         try:
             if attempt and dest.recheck is not None:
                 _recheck_before_turn(reader, dest.recheck)
-            return send(hub.sending_once(send_guard(reader, number, dest.base, expect_head)))
+            check = dest.check(reader) if dest.check is not None else send_guard(reader, number, dest.base, expect_head)
+            return send(hub.sending_once(check))
         except GuardUnread as unread:
             if not unsure_failure(unread.error):
                 raise unread.error from None
@@ -712,12 +726,13 @@ def may_change(files: PullFiles, path: str) -> bool:
 _MERGE, _SQUASH, _REBASE = "merge", "squash", "rebase"
 
 
-# 適用前のコミットを特定する読み取り（#5099）: PR のコミット数と、マージのコミットからの履歴（各コミットの親の数と SHA）を 1 回で読む。
-# rebase は履歴のページを `after` で続けて読み、コミット数に比例した直列の往復を作らない（`Commit.history` の 1 ページは最大 100 件）
+# 適用前のコミットを特定する読み取り（#5099）: PR のコミット数・マージ先・マージの時刻（#4990）と、マージのコミットからの履歴（各コミットの
+# 親の数と SHA）を 1 回で読む。rebase は履歴のページを `after` で続けて読み、コミット数に比例した直列の往復を作らない（`Commit.history` の 1 ページは最大 100 件）
 _HISTORY_PAGE = 100
 HISTORY_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!, $sha: GitObjectID!, $first: Int!, $after: String) {"
-    " repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits { commitCount: totalCount } }"
+    " repository(owner: $owner, name: $name) { pullRequest(number: $number) { commits { commitCount: totalCount }"
+    " baseRefName mergedAt }"
     " object(oid: $sha) { ... on Commit { history(first: $first, after: $after) { pageInfo { hasNextPage endCursor }"
     " nodes { oid parents(first: 2) { parentCount: totalCount nodes { oid } } } } } } } }"
 )
@@ -732,11 +747,14 @@ class _Step(NamedTuple):
 
 
 class _Page(NamedTuple):
-    """履歴の 1 ページ: PR のコミット数（読めなければ None）・コミットの並び・次のページの cursor（無ければ None）。"""
+    """履歴の 1 ページ: PR のコミット数（読めなければ None）・コミットの並び（履歴の形が違えば空）・次のページの cursor（無ければ None）・
+    PR のマージ先とマージの時刻（読めなければ None）。"""
 
     commits: Optional[int]
     steps: list[_Step]
     after: Optional[str]
+    base_ref: Optional[str]
+    merged_at: Optional[str]
 
 
 def _commit_step(node: Any) -> Optional[_Step]:
@@ -750,11 +768,12 @@ def _commit_step(node: Any) -> Optional[_Step]:
     return _Step(node["oid"], count, shas) if len(shas) == min(count, 2) else None
 
 
-def _history_page(hub: GitHub, number: int, sha: str, first: int, after: Optional[str]) -> Optional[_Page]:
-    """マージのコミット `sha` からの履歴の 1 ページ（`HISTORY_QUERY`）。履歴の形が違えば None（特定しない）。"""
+def _history_page(hub: GitHub, number: int, sha: str, first: int, after: Optional[str]) -> _Page:
+    """マージのコミット `sha` からの履歴の 1 ページ（`HISTORY_QUERY`）。履歴の形が違えばコミットの並びを空にする（特定しない）。"""
     repo = hub.repository(HISTORY_QUERY, {"number": int(number), "sha": sha, "first": first, "after": after})
     pull = repo.get("pullRequest")
-    commits = pull.get("commits") if isinstance(pull, dict) else None
+    pull = pull if isinstance(pull, dict) else {}
+    commits = pull.get("commits")
     total = commits.get("commitCount") if isinstance(commits, dict) else None
     node = repo.get("object")
     history = node.get("history") if isinstance(node, dict) else None
@@ -762,17 +781,30 @@ def _history_page(hub: GitHub, number: int, sha: str, first: int, after: Optiona
     steps = [_commit_step(n) for n in nodes] if isinstance(nodes, list) else [None]
     info = history.get("pageInfo") if isinstance(history, dict) else None
     more = isinstance(info, dict) and info.get("hasNextPage") is True and isinstance(info.get("endCursor"), str)
-    if not steps or any(step is None for step in steps):
-        return None
+    found = [step for step in steps if step is not None]
     return _Page(
-        total if isinstance(total, int) else None, [step for step in steps if step is not None], info["endCursor"] if more else None
+        total if isinstance(total, int) else None,
+        found if len(found) == len(steps) else [],
+        info["endCursor"] if more else None,
+        filled_text(target_of(pull)[0]),
+        merged_at_of(pull),
     )
 
 
-def pre_merge_commit(hub: GitHub, number: int, merge_sha: str, method: str) -> Optional[str]:
-    """マージ済みの PR `number` を適用する前のマージ先のコミット。特定できなければ None（呼び手が突き合わせ不能として扱う）。
+class MergedBasis(NamedTuple):
+    """マージの後の突き合わせが使う値。`before` は PR を適用する前のマージ先のコミット、`base_ref` は PR がマージされた先、
+    `merged_at` はマージの時刻。読めない・特定できない値は None。"""
 
-    `merge_sha` は GitHub が返したマージのコミット、`method` は投入時に追加の記録へ書いた方式（`merge`・`squash`・`rebase`。無ければ空）。
+    before: Optional[str]
+    base_ref: Optional[str]
+    merged_at: Optional[str]
+
+
+def merged_basis(hub: GitHub, number: int, merge_sha: str, method: str) -> MergedBasis:
+    """マージ済みの PR `number` のマージ先・マージの時刻と、適用する前のマージ先のコミット。失敗は値の None で返し、送出しない。
+
+    `merge_sha` は GitHub が返したマージのコミット、`method` はマージの方式（`merge`・`squash`・`rebase`。分からなければ空）。
+    適用する前のコミットは次のとおり特定する。
     - merge commit: 親が 2 つで、第 1 親
     - squash: 親が 1 つで、その親
     - rebase: マージのコミットは更新後の最後のコミットで、PR のコミット数 n だけ第 1 親をたどる（複数コミットでは第 1 親が PR 内の別のコミットになるため）。
@@ -780,13 +812,31 @@ def pre_merge_commit(hub: GitHub, number: int, merge_sha: str, method: str) -> O
     方式が無いときは、PR のコミットが 1 つなら squash と rebase は同じなので親が 1 つのときの第 1 親、2 つ以上なら squash と rebase を
     区別できず特定しない。コミットの形が方式と矛盾するときも特定しない。
 
-    PR のコミット数と履歴は GraphQL の 1 回の要求で読む。rebase 以外（方式が空も）はマージのコミットの親と PR のコミット数で決まるので
+    PR の値・コミット数・履歴は GraphQL の 1 回の要求で読む。rebase 以外（方式が空も）はマージのコミットの親と PR のコミット数で決まるので
     マージのコミットの 1 件だけを読み、rebase は 1 ページ（100 件）を読んで、超えるときだけ続きのページを読む。"""
+    unread = MergedBasis(None, None, None)
     if not merge_sha:
-        return None
+        return unread
     first = _HISTORY_PAGE if method == _REBASE else 1  # rebase 以外はマージのコミットの 1 件で決まる
-    page = _history_page(hub, number, merge_sha, first, None)
-    if page is None or page.steps[0].oid != merge_sha:
+    try:
+        page = _history_page(hub, number, merge_sha, first, None)
+    except GitHubError:  # 読めなければ呼び手が突き合わせ不能（unknown）にする
+        return unread
+    try:
+        before = _before_of(hub, number, merge_sha, method, page)
+    except GitHubError:  # 続きのページを読めなくても、読めた PR の値は残す
+        before = None
+    return MergedBasis(before, page.base_ref, page.merged_at)
+
+
+def pre_merge_commit(hub: GitHub, number: int, merge_sha: str, method: str) -> Optional[str]:
+    """マージ済みの PR `number` を適用する前のマージ先のコミット（`merged_basis`）。特定できなければ None（呼び手が突き合わせ不能として扱う）。"""
+    return merged_basis(hub, number, merge_sha, method).before
+
+
+def _before_of(hub: GitHub, number: int, merge_sha: str, method: str, page: _Page) -> Optional[str]:
+    """最初のページ `page` から、PR を適用する前のコミットを方式ごとに特定する（`merged_basis`）。"""
+    if not page.steps or page.steps[0].oid != merge_sha:
         return None
     tip = page.steps[0]
     if tip.count == 2 or method in (_MERGE, _SQUASH):
@@ -811,7 +861,7 @@ def _rebase_base(hub: GitHub, number: int, merge_sha: str, page: _Page) -> Optio
     steps, after = list(page.steps), page.after
     while len(steps) < page.commits and after is not None:
         more = _history_page(hub, number, merge_sha, _HISTORY_PAGE, after)
-        if more is None:
+        if not more.steps:
             return None
         steps, after = steps + more.steps, more.after
     return _walk_linear(steps, page.commits)
