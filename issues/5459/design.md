@@ -292,7 +292,7 @@ sequenceDiagram
 - 本文を書くのは、不足を調べる前である。止まった場合も、そろっている画像は PR で見られる
 - 承認資料の組み立ては、このステップの `outputs.screen_mock` を読む。画像は `https://github.com/<repo>/blob/<head>/<パス>?raw=true` の絶対 URL で「画面モック」の欄に載せる
 - 画面モックの判定は、コマンドが読んだ中身を受け取って、画面を変えるか・画像・不足を返すだけである
-- `approval_stale` で止まると、工程は cross-review から流し直す。`design_record.stale_step_drafts` が、工程「ドキュメントレビュー」の先頭のステップ（`standard` では cross-review の `design-pr-review`）から設計承認ゲート（`design-gate`）までを未了に戻す。そのため、新しい HEAD で cross-review・単位の確かめ・CI・`design-mock`・MVV 判定・承認の前の確認を走らせ直す。`docs-ci` や `design-mvv` が `approval_stale` で止まったときと同じ扱いである
+- `approval_stale` で止まると、工程は cross-review から流し直す。`design_record.stale_step_drafts` が、工程「ドキュメントレビュー」のステップを未了に戻す。戻す範囲は、先頭のステップ（`standard` では cross-review の `design-pr-review`）から設計承認ゲート（`design-gate`）までである。そのため、新しい HEAD で cross-review・単位の確かめ・CI・`design-mock`・MVV 判定・承認の前の確認を走らせ直す。`docs-ci` や `design-mvv` が `approval_stale` で止まったときと同じ扱いである
 
 ## 非機能の実現方式
 
@@ -414,7 +414,9 @@ sequenceDiagram
 - **働く範囲**: 利用先のリポジトリでも働く。画面モックの手順は画面を変える `standard` の変更に当たる。画面モックの検査は `.ndf/design.json` に `screen_mock` を置いたリポジトリだけで働く
 - **プロジェクトごとに違うもの**: 画面のパスは設定で受ける。画面の名前と状態は設計書で受ける
 - **当たるモード**: `standard`
-- **進行中のスプリント**: この変更の前に始まったステートマシンは、`design-mock` を走らせずに `docs-ci` から `design-mvv` へ進む。ステートマシンは開始の時点で写した工程の定義（`stages.Snapshot`）で進むからである。写しを新しい定義へ移す仕組みは工程の並べ替え（`run_view.migrated_order`）にしか無く、この設計でもステップを足す移行は作らない。途中まで済んだ工程にステップを挟むと、済んだステップとの順序の扱いを別に決める必要があるためである。開始済みのスプリントの設計 PR には画像が自動では載らず、承認資料にも画面モックの欄が出ない。載せたいときは、人が `ndf records design mock --pr <番号> --issue <番号>` を打つ。新しく始めたスプリントからはステップが走る。この振る舞いはテスト設計の「進行中のスプリント」の行で確かめる
+- **進行中のスプリント**: この変更の前に始まったステートマシンは、`design-mock` を走らせずに `docs-ci` から `design-mvv` へ進む。新しく始めたスプリントからはステップが走る。この振る舞いはテスト設計の「進行中のスプリント」の行で確かめる
+  - 理由: ステートマシンは、開始の時点でコピーした工程の定義（スナップショット。`stages.Snapshot`）で進む。スナップショットを新しい定義へ移す仕組みは工程の並べ替え（`run_view.migrated_order`）にしか無く、この設計でもステップを足す移行は作らない。途中まで済んだ工程にステップを挟むと、済んだステップとの順序の扱いを別に決める必要があるためである
+  - 開始済みのスプリントへの影響: 設計 PR には画像が自動では載らず、承認資料にも画面モックの欄が出ない。載せたいときは、人が `ndf records design mock --pr <番号> --issue <番号>` を打つ
 - **同じファイルを触る別の変更**: 承認資料の定義を作り直す #2721（ https://github.com/devbasex/ai-plugins/issues/2721 ）と重なる。重なるファイルは `approval-request.md`・`asking.py` である。この変更は「画面モック」の欄を足すだけにし、#2721 はこの欄を含めて定義する
 - **画像の中の秘密**: 秘密の検査は PNG の中を読めない。作り物の値だけを使う規則と、HTML を cross-review が読むことで抑える
 - **リポジトリの大きさ**: PNG が履歴に残る。画面を変える Issue ごとに、画面 × 状態 × 2 枚が増える
@@ -457,7 +459,7 @@ sequenceDiagram
 | 16・I3 | 設定が無く画面モックも無い設計では、ok を返し、GitHub を読み書きしない。`ndf records design check` の結果は変わらない | 無効でも PR を読むように壊すと落ちる |
 | I2 | 本文の画像の URL がレビューした HEAD の sha を持つ。PR の head が違うと `approval_stale` になり、`design-pr-review` から `design-gate` までのステップが未了に戻る | head を比べない、またはステップを流し直しの対象から外すと落ちる |
 | 設定の形 | `screen_mock` の形が違う `.ndf/design.json` は `precondition` で止まる | 読めない設定を無効とみなすように壊すと落ちる |
-| 進行中のスプリント | `design-mock` を持たない写しで始めたステートマシンは、`docs-ci` を終えた後に `design-mvv` へ進む。写しが `design-mock` を持てば、`docs-ci` の後に `design-mock` へ進む。テストは `plugins/ndf/tests/progress/test_design_record.py` に足す | 今の定義のステップを開始済みの写しへ足すように壊すと落ちる |
+| 進行中のスプリント | `design-mock` を持たないスナップショットで始めたステートマシンは、`docs-ci` を終えた後に `design-mvv` へ進む。スナップショットが `design-mock` を持てば、`docs-ci` の後に `design-mock` へ進む。テストは `plugins/ndf/tests/progress/test_design_record.py` に足す | 今の定義のステップを開始済みのスナップショットへ足すように壊すと落ちる |
 
 詳細設計は別ファイルの詳細設計書（[design-detail.md](./design-detail.md)）に書く（新設する関数が 17 個あるため）。
 

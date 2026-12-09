@@ -10,12 +10,12 @@
 
 ## 修正対象
 
-詳細設計書の「モジュールマップ」の表と、構成要素ごとの関数の仕様から引き写す。関数ごとの入力・返り・異常系は詳細設計書にあるので、ここには写さない。
+詳細設計書の「モジュールマップ」の表と、構成要素ごとの関数の仕様からコピーする。関数ごとの入力・返り・異常系は詳細設計書にあるので、ここにはコピーしない。
 
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/domains/records/screen_mock_rules.py`（新設） | 判定（副作用なし）。`settings_of`・`section_of`・`touched`・`judge`・`block_of`・`body_with`・`outside_of`・`outputs_of`・`_span` と、型 `MockError`・`Image`・`Section`・`Folder`・`Verdict` |
-| `plugins/ndf/src/ndf/domains/records/screen_mock.py`（新設） | 読み書きの口。`gate`・`by_pr`・`_read`・`_mock_paths`・`_publish` |
+| `plugins/ndf/src/ndf/domains/records/screen_mock.py`（新設） | 読み書き。`gate`・`by_pr`・`_read`・`_mock_paths`・`_publish` |
 | `plugins/ndf/src/ndf/domains/records/cli.py` | `_design_mock` を新設し、`_add_design` に `design mock` を登録する |
 | `plugins/ndf/src/ndf/domains/records/__init__.py` | 責務の表に「画面モックの判定と掲載」の行を足す |
 | `plugins/ndf/src/ndf/progress/design_record.py` | `STALE_STEPS` に `design-mock` を足す |
@@ -32,16 +32,20 @@
 | `plugins/ndf/skills/development-workflow/SKILL.md`・`references/approval-request.md`、`plugins/ndf/skills/pr/SKILL.md` | 承認資料の欄と、工程のプランを使わないときの打ち方 |
 | `plugins/ndf/tests/domains/records/test_screen_mock.py`（新設）・`tests/progress/test_screen_mock_material.py`（新設）・`tests/progress/test_design_record.py` | 詳細設計書の「単体テストの観点」と設計書の「テスト設計」の行 |
 
-見込みの行数は追加と削除の和である。工程が書く `issues/5459/` と、`ndf check --write-spec` が作る `plugins/ndf/docs/contracts/*.md`・`records.args.schema.json` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' ':(exclude)plugins/ndf/docs/contracts' ':(exclude)plugins/ndf/contracts/schemas/io/records.args.schema.json'`）。
+見込みの行数は追加と削除の和である。工程が書く `issues/5459/` と、`ndf check --write-spec` が作る `plugins/ndf/docs/contracts/*.md`・`records.args.schema.json` は数えない。数えるコマンドは次のとおりである。
+
+```bash
+git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' ':(exclude)plugins/ndf/docs/contracts' ':(exclude)plugins/ndf/contracts/schemas/io/records.args.schema.json'
+```
 
 ## タスク分解
 
-分け方と順番の理由: 種類は機能追加なので、最初に今の振る舞いを縛る退行テスト（開始済みのスプリントの写しが `docs-ci` の後に `design-mvv` へ進む）を置く。続きは詳細設計書の依存の向き（`cli` → `screen_mock` → `screen_mock_rules`）を下から積む。設定の形と見出しの定数を先に置くのは、判定・コマンド・承認資料のどれもがそれを読むためである。工程のステップは、打つコマンドができてから定義へ足す。先に足すと、新しく始めたスプリントが存在しないコマンドで止まる。手順書は最後に置き、書いたコマンドを実装のとおりに打って確かめる（受け入れ条件 7）。
+分け方と順番の理由: 種類は機能追加なので、最初に今の振る舞いを縛る退行テスト（開始済みのスプリントのスナップショットが `docs-ci` の後に `design-mvv` へ進む）を置く。続きは詳細設計書の依存の向き（`cli` → `screen_mock` → `screen_mock_rules`）を下から積む。設定の形と見出しの定数を先に置くのは、判定・コマンド・承認資料のどれもがそれを読むためである。工程のステップは、打つコマンドができてから定義へ足す。先に足すと、新しく始めたスプリントが存在しないコマンドで止まる。手順書は最後に置き、書いたコマンドを実装のとおりに打って確かめる（受け入れ条件 7）。
 
-### Task 1: 開始済みの写しが今の順に進むことを縛る退行テスト
+### Task 1: 開始済みのスナップショットが今の順に進むことを縛る退行テスト
 
 - **対象ファイル:** `plugins/ndf/tests/progress/test_design_record.py`
-- **変更内容:** `design-mock` を持たない工程の定義の写しで始めたステートマシンが、`docs-ci` を終えた後に `design-mvv` へ進むことを縛るテストを足す（設計書のテスト設計の「進行中のスプリント」の前半）
+- **変更内容:** 退行テストを足す。縛るのは、`design-mock` を持たない工程の定義のスナップショットで始めたステートマシンが、`docs-ci` を終えた後に `design-mvv` へ進むことである（設計書のテスト設計の「進行中のスプリント」の前半）
 - **満たす受け入れ条件:** 5459:16
 - **進め方:** 今の実装で通るテストを書いてコミットする。Task 5 でステップを足した後も通り続けることで退行を縛る
 
@@ -71,7 +75,7 @@
 - **対象ファイル:** `plugins/ndf/contracts/workflow/stages/document-review.json`・`plugins/ndf/src/ndf/progress/design_record.py`（`STALE_STEPS`）・`plugins/ndf/tests/progress/test_design_record.py`
 - **変更内容:** 詳細設計書の「工程の定義と承認の記録」のとおりにステップと定数を足す
 - **満たす受け入れ条件:** 5459:13・5459:16
-- **進め方:** 失敗するテスト（`design-mock` の `approval_stale` で `design-pr-review` から `design-gate` までが未了に戻る、写しが `design-mock` を持てば `docs-ci` の後に `design-mock` へ進む）→ 定義と定数を足す → Task 1 のテストも通ることを確かめる
+- **進め方:** 失敗するテスト（`design-mock` の `approval_stale` で `design-pr-review` から `design-gate` までが未了に戻る、スナップショットが `design-mock` を持てば `docs-ci` の後に `design-mock` へ進む）→ 定義と定数を足す → Task 1 のテストも通ることを確かめる
 
 ### Task 6: 設計承認ゲートの承認資料に「画面モック」の欄を出す
 
@@ -89,7 +93,7 @@
 
 ## レビューの単位
 
-分け方の理由: 合わせた見込みは約 1,600 行で上限の 1,000 行を超えるため、詳細設計書の依存の向き（規約と判定 → コマンド → 工程と承認資料 → 手順書）で分けた。どの単位も単独でテストが通り、マージした後も既存の振る舞いを変えない（ステップは「工程」の単位まで定義に載らず、コマンドは打たれない）。退行テスト（Task 1）は小さいので、最初の単位「設定」に束ねた。「工程」と「承認資料」は触るファイルが重ならず、どちらも「コマンド」の後で並列に流せる。「コマンド」は見込みが 420 行で目安の 400 行を少し超えるが、コマンドの入口（`cli.py`）と読み書き（`screen_mock.py`）と結果の形（スキーマ）は片方だけでは動かず単独でテストできないので、分けない。
+分け方の理由: 合わせた見込みは約 1,600 行で、上限の 1,000 行を超える。そこで、詳細設計書の依存の向き（規約と判定 → コマンド → 工程と承認資料 → 手順書）で分けた。どの単位も単独でテストが通り、マージした後も既存の振る舞いを変えない（ステップは「工程」の単位まで定義に載らず、コマンドは打たれない）。退行テスト（Task 1）は小さいので、最初の単位「設定」にまとめた。「工程」と「承認資料」は触るファイルが重ならず、どちらも「コマンド」の後で並列に流せる。「コマンド」は見込みが 420 行で、目安の 400 行を少し超える。それでも分けない。コマンドのエントリポイント（`cli.py`）と読み書き（`screen_mock.py`）と結果の形（スキーマ）は、片方だけでは動かず単独でテストできないためである。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |

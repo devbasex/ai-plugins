@@ -12,7 +12,7 @@ plugins/ndf/
 │   ├── domains/records/
 │   │   ├── __init__.py                 責務の表に 1 行足す
 │   │   ├── cli.py                      サブコマンド design mock を足す
-│   │   ├── screen_mock.py *            読み書きの口（git・GitHub・設定）
+│   │   ├── screen_mock.py *            読み書き（git・GitHub・設定）
 │   │   └── screen_mock_rules.py *      判定（副作用なし）
 │   └── progress/
 │       ├── design_record.py            流し直しの対象に design-mock を足す
@@ -33,9 +33,9 @@ plugins/ndf/
     └── progress/test_screen_mock_material.py *
 ```
 
-依存の向き: `cli` → `screen_mock` → `screen_mock_rules` の一方向で、`screen_mock_rules` は `ndf.contracts`（`facts`・`schema_errors`）と `ndf.core.plan.inputs_decide` だけを読む。`asking` は `screen_mock` を import せず、ステップの出力（`outputs.screen_mock`）の辞書だけを読む。工程の層（`progress`）から記録の層（`domains/records`）へ依存しないためである。循環は無い。
+依存の向き: `cli` → `screen_mock` → `screen_mock_rules` の一方向である。`screen_mock_rules` は `ndf.contracts`（`facts`・`schema_errors`）と `ndf.core.plan.inputs_decide` だけを読む。`asking` は `screen_mock` を import せず、ステップの出力（`outputs.screen_mock`）の辞書だけを読む。工程の層（`progress`）から記録の層（`domains/records`）へ依存しないためである。循環は無い。
 
-分け方の理由: `screen_mock_rules`（判定）と `screen_mock`（読み書き）の分け方は、records の既存の組（`design_check_rules`・`design_check`、`mvv_decide`・`mvv`）に倣う。判定を副作用なしに置くと、不足の 5 つの規則と本文の書き換えを、git と GitHub の偽物なしに単体で確かめられる（決定 8・決定 9）。
+分け方の理由: 判定を `screen_mock_rules` に、読み書きを `screen_mock` に分ける。この分け方は records の既存の組（`design_check_rules`・`design_check`、`mvv_decide`・`mvv`）に倣う。判定を副作用なしに置くと、不足の 5 つの規則と本文の書き換えを単体で確かめられる。git と GitHub の偽物が要らない（決定 8・決定 9）。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -58,7 +58,7 @@ plugins/ndf/
 | `plugins/ndf/skills/requirements-design/references/document-roles.md` | 変更 | 画面を変える変更は設計書を省かない条件 | — | — | — |
 | `plugins/ndf/skills/development-workflow/SKILL.md`・`references/approval-request.md`、`plugins/ndf/skills/pr/SKILL.md` | 変更 | 工程のプランを使わないときの打ち方と承認資料の欄 | — | — | — |
 | `plugins/ndf/tests/domains/records/test_screen_mock.py` | 新設 | 判定とコマンドの単体テスト | — | — | — |
-| `plugins/ndf/tests/progress/test_design_record.py` | 変更 | 流し直しと、開始済みの写しの進み方のテスト | — | — | — |
+| `plugins/ndf/tests/progress/test_design_record.py` | 変更 | 流し直しと、開始済みのスナップショットの進み方のテスト | — | — | — |
 | `plugins/ndf/tests/progress/test_screen_mock_material.py` | 新設 | 承認資料の欄のテスト | — | — | — |
 
 ## 画面モックの判定（`screen_mock_rules`）
@@ -136,7 +136,7 @@ plugins/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `settings_of` | `contracts.parse_json`・`contracts.schema_errors` | `grep -rn "def schema_errors" src/ndf/contracts` | 使う |
-| `section_of` | `inputs_decide.section_lines` | `grep -n "def section_lines" src/ndf/core/plan/inputs_decide.py` | 使う。囲みとコメントの中を読まない規則も同じになる |
+| `section_of` | `inputs_decide.section_lines` | `grep -n "def section_lines" src/ndf/core/plan/inputs_decide.py` | 使う。コードブロックとコメントの中を読まない規則も同じになる |
 | `touched` | `inputs_decide.design_cells`・`files_cell`、`queue_decide.split_symbol` | `grep -rn "触るファイル" src/ndf`。`materials.collect.design_rows` も同じ読み方をする | 使う。`materials` は別のドメインなので、その下の `core` の関数を直に使う |
 | `judge` | `github_rules.glob_match` | `grep -rln fnmatch src/ndf` | 使う |
 | `body_with`・`outside_of`・`_span` | `progress.records.replace_section` | `grep -rn "def replace_section" src/ndf` | 使えない。終わりのマーカーの行を前提にしており、人が書く PR の本文のセクションには無い。境界は `release.notes_decide` と同じく「次の `## ` か、`pr-body.json` のセクションでない部品の行」にする |
@@ -147,18 +147,18 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `settings_of` | `screen_mock.paths` を返す | ファイルが無い・`screen_mock` が無いと None | 読めない JSON・空の `paths`・文字列でない要素で `MockError`（「設定の形」の行） |
-| `section_of` | 画像の行と理由の行を書いた順に分ける | セクションが無いと None。囲みの中の画像の行は読まない | `./mock/` の外を指す画像は `path` が None |
+| `section_of` | 画像の行と理由の行を書いた順に分ける | セクションが無いと None。コードブロックの中の画像の行は読まない | `./mock/` の外を指す画像は `path` が None |
 | `touched` | 設計の結果と単位のファイルの和 | 別の課題の行は入らない | — |
 | `judge` | 条件 13・14・15 の各行（テスト設計の表） | `画面を変えない:` で規則を外す。PNG が本文の外だけで指されていれば `unreferenced` にしない | 無効なら同じ指摘が `warnings` へ移る（条件 16） |
 | `block_of` | 画像ごとに見出しと画像の行を書いた順で並べる | 載せるものが無ければ空文字 | — |
 | `body_with` | セクションを置き換える。2 回打っても同じ本文（条件 11・I4） | セクションが無ければ `order` の位置へ差し込む。空の `block` でセクションを消す | セクションの外の行を変えるように壊すと落ちる |
-| `outside_of`・`_span` | セクションの外の文だけを返す | セクションが本文の末尾・署名の直前・次の `## ` の直前で終わる。囲みの中の `## ` で終わらない | — |
+| `outside_of`・`_span` | セクションの外の文だけを返す | セクションが本文の末尾・署名の直前・次の `## ` の直前で終わる。コードブロックの中の `## ` で終わらない | — |
 
 ## 画面モックのコマンド（`screen_mock`・`cli`）
 
 満たす決定: 決定 7・決定 8・決定 10、受け入れ条件 11・13・14・16、不変条件 I2・I3・I4
 
-分け方の理由: 入口は工程の入力で打つ `gate` と、人が PR の番号で打つ `by_pr` の 2 つにする。PR の head をどこから得るか（入力の `reviewed` か、PR の今の head か）と、PR を読む前に終えてよいか（I3）が違うためである。読んでからの処理（判定・本文の書き換え・結果）は `_publish` 1 つに寄せる。
+分け方の理由: エントリポイントは工程の入力で打つ `gate` と、人が PR の番号で打つ `by_pr` の 2 つにする。PR の head をどこから得るか（入力の `reviewed` か、PR の今の head か）と、PR を読む前に終えてよいか（I3）が違うためである。読んでからの処理（判定・本文の書き換え・結果）は `_publish` 1 つに寄せる。
 
 ### 関数の仕様
 
@@ -173,7 +173,7 @@ plugins/ndf/
 | `_add_design` | `cli.py` | 変更 | `(sub: Any) -> None`（変えない） | `design` の下に `check` に加えて `mock` を登録する（`--design-gate` と `--pr` は排他。`--pr` には `--issue` を 1 つ以上求める） |
 
 - `gate`
-  - 事前条件: `inputs` は工程「ドキュメントレビュー」の入力の規約（`definition.stage_input_errors(definition.stage_io("document-review"), …)`）を通っている（`_design_mock` が確かめる）
+  - 事前条件: `inputs` は工程「ドキュメントレビュー」の入力の規約を通っている。規約は `definition.stage_input_errors(definition.stage_io("document-review"), …)` で、`_design_mock` が確かめる
   - 事後条件: 検査が無効で、どのディレクトリにもセクションと `mock/` のファイルが無ければ、GitHub へつながずに `ok`（I3）
   - 副作用: GitHub の PR を読む。本文が変わるときだけ PR の本文を書き換える
 - `by_pr`
@@ -219,7 +219,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `design-mock` と、PR の本文を書くほかの処理（`ndf progress` の記録の同期、人の `--pr` の実行） | PR の本文 | 取らない。工程のステップは 1 つずつ走り、同じステートマシンの中では重ならない | `body_with` は冪等なので、上書きで消えたセクションは打ち直しで戻る。ほかの処理のセクションは書き換えない（外の行をそのまま残す） |
 
-排他を取らないのは、GitHub の本文の書き換えに条件付きの更新（ETag の一致）が無く、取れる排他が手元のロックしか無いためである。手元のロックは別の機械の書き手を止められない。
+排他を取らないのは、GitHub の本文の書き換えに条件付きの更新（ETag の一致）が無く、取れる排他が手元のロックしか無いためである。手元のロックは別の機械の書き込み元を止められない。
 
 ### ログと記録の出力
 
@@ -253,7 +253,7 @@ plugins/ndf/
 
 満たす決定: 決定 10、不変条件 I2
 
-分け方の理由: ステップは既存の `units-check` と同じ `ndf.script` の形（`argv: ["ndf", "records", "design", "mock", "--design-gate"]`、`kind: "record"`、`range: "none"`）にする。流し直しは `design_record.stale_step_drafts` がすでに持つので、対象の定数へ足すだけにし、関数は変えない。
+分け方の理由: ステップは既存の `units-check` と同じ `ndf.script` の形にする。値は `argv: ["ndf", "records", "design", "mock", "--design-gate"]`、`kind: "record"`、`range: "none"` である。流し直しは `design_record.stale_step_drafts` がすでに持つので、対象の定数へ足すだけにし、関数は変えない。
 
 ### 内部のデータと定数
 
@@ -268,7 +268,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `stale_step_drafts`（変えない。定数の確かめ） | `design-mock` の `approval_stale` で `design-pr-review` から `design-gate` までが未了に戻る | — | `design-mock` を `STALE_STEPS` から外すと落ちる |
-| 写しの進み方 | `design-mock` を持つ写しは `docs-ci` の後に `design-mock` へ進む | `design-mock` を持たない写しは `docs-ci` の後に `design-mvv` へ進む（影響と危険の「進行中のスプリント」） | 今の定義のステップを開始済みの写しへ足すように壊すと落ちる |
+| スナップショットの進み方 | `design-mock` を持つスナップショットは `docs-ci` の後に `design-mock` へ進む | `design-mock` を持たないスナップショットは `docs-ci` の後に `design-mvv` へ進む（影響と危険の「進行中のスプリント」） | 今の定義のステップを開始済みのスナップショットへ足すように壊すと落ちる |
 
 ## 承認資料の組み立て（`asking`）
 
@@ -293,7 +293,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_mock_section` | 出力が無い・形が違う | 写しに `design-mock` が無い（開始済みのスプリント）・ステップが止まった | `_mock_section` | 欄を出さずに続ける | 欄が無い（I3 と同じ見え方） | — |
+| `_mock_section` | 出力が無い・形が違う | スナップショットに `design-mock` が無い（開始済みのスプリント）・ステップが止まった | `_mock_section` | 欄を出さずに続ける | 欄が無い（I3 と同じ見え方） | — |
 | `mock_lines` | 保存先の閲覧範囲を限れない | `private` が偽 | `mock_lines` | 理由の行の文の代わりに件数を載せる（MVV 判定の欄と同じ） | 「理由の行 N 件（PR で見る）」 | — |
 
 ### 既存の部品の再利用
