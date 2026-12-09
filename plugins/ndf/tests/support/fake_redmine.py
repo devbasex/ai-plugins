@@ -36,6 +36,8 @@ class FakeRedmine(httpx.BaseTransport):
         self.journal_id = 0
         self.hide_custom = False
         self.force_closed: Optional[bool] = None
+        # プロジェクトで使えるバージョン（`/projects/<識別子>/versions.json` の `versions`）
+        self.versions: list[dict[str, Any]] = []
 
     # --- 状態の用意 ---
 
@@ -50,6 +52,7 @@ class FakeRedmine(httpx.BaseTransport):
             "project_id": 9,
             "author": self.user if author is None else author,
             "created_on": STAMP,
+            "closed_on": None,
             "journals": [],
             "parent": None,
             "fixed_version": None,
@@ -99,8 +102,8 @@ class FakeRedmine(httpx.BaseTransport):
             return _ok({"user": {"id": self.user}})
         if path == "/issue_statuses.json":
             return _ok({"issue_statuses": [{"id": i, "name": n, "is_closed": c} for i, (n, c) in STATUSES.items()]})
-        if re.fullmatch(r"/projects/[\w-]+/search\.json", path):
-            return self._search(query)
+        if re.fullmatch(r"/projects/[\w-]+/versions\.json", path):
+            return _ok({"versions": self.versions})
         found = re.fullmatch(r"/projects/([\w-]+)\.json", path)
         if found:
             return _ok({"project": {"id": 9, "identifier": found.group(1)}})
@@ -133,18 +136,19 @@ class FakeRedmine(httpx.BaseTransport):
             "author": {"id": issue["author"], "name": "作者"},
             "created_on": issue["created_on"],
             "updated_on": STAMP,
+            "closed_on": issue.get("closed_on"),
             "journals": issue["journals"],
         }
         for key in _IDS:
             if issue.get(key) is not None:
-                out[key.removesuffix("_id")] = {"id": issue[key], "name": "x"}
+                out[key.removesuffix("_id")] = {"id": issue[key], "name": issue.get(key.removesuffix("_id") + "_name", "x")}
         for key in _SHOWN:
             if key in issue:
                 out[key] = issue[key]
         if issue["parent"] is not None:
             out["parent"] = {"id": issue["parent"]}
         if issue["fixed_version"] is not None:
-            out["fixed_version"] = {"id": issue["fixed_version"], "name": "v"}
+            out["fixed_version"] = {"id": issue["fixed_version"], "name": issue.get("fixed_version_name", "v")}
         if issue["custom_fields"] and not self.hide_custom:
             out["custom_fields"] = [{"id": k, "name": f"c{k}", "value": v} for k, v in issue["custom_fields"].items()]
         return out
@@ -158,9 +162,13 @@ class FakeRedmine(httpx.BaseTransport):
             rows = [i for i in rows if i["id"] in wanted]
         if "parent_id" in query:
             rows = [i for i in rows if i["parent"] == int(query["parent_id"][0])]
+        # `status_id` は `open`・`closed` を絞る（無指定と `*` は絞らない）
         want = query.get("status_id", ["*"])[0]
         if want in ("open", "closed"):
             rows = [i for i in rows if STATUSES[i["status_id"]][1] == (want == "closed")]
+        if "closed_on" in query:
+            since = query["closed_on"][0].removeprefix(">=")
+            rows = [i for i in rows if i.get("closed_on") is not None and i["closed_on"] >= since]
         limit, offset = int(query.get("limit", ["25"])[0]), int(query.get("offset", ["0"])[0])
         page = rows[offset : offset + limit]
         return _ok(
@@ -168,15 +176,14 @@ class FakeRedmine(httpx.BaseTransport):
         )
 
     def _search(self, query: dict[str, list[str]]) -> httpx.Response:
-        """題・本文・注記に語を含むチケットを返す（閉じたものも含む。`type` は閉じていれば `issue-closed`）。
-        `open_issues` があれば（値によらず）開いたチケットだけにする（Redmine と同じ）。"""
+        """題・本文・注記に語を含むチケット。`open_issues` があれば（値によらず）開いたチケットだけにする（Redmine と同じ）。"""
         word = query["q"][0]
         rows = [
             i for i in self.issues.values() if word in "\n".join((i["subject"], i["description"], *(j["notes"] for j in i["journals"])))
         ]
         if "open_issues" in query:
             rows = [i for i in rows if not STATUSES[i["status_id"]][1]]
-        limit, offset = int(query.get("limit", ["25"])[0]), int(query.get("offset", ["0"])[0])
+        limit, offset = int(query["limit"][0]), int(query["offset"][0])
         found = [
             {
                 "id": i["id"],

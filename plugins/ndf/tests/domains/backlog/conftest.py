@@ -227,3 +227,26 @@ def run_issues(capsys: pytest.CaptureFixture[str], last_result):
 def git_in():
     """`git` を作業ディレクトリで打つ関数。"""
     return git_sandbox.sh
+
+
+@pytest.fixture
+def redmine_world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Redmine が管理先のプロジェクト（偽の Redmine と文脈つき）。`world.ctx` が棚卸しの Redmine の読み書きに渡す文脈。"""
+    import fake_redmine
+    from tickets_world import KEY, World, project
+
+    from ndf.adapters import redmine, run_log
+    from ndf.core import places
+    from ndf.domains.tickets import read
+
+    monkeypatch.setattr(redmine, "_held", KEY)
+    monkeypatch.setattr(run_log, "_extra_secrets", [])
+    read.reset_cache()
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(places, "prepare_locks", lambda cwd: (locks.mkdir(exist_ok=True), locks)[1])
+    main = tmp_path / "main"
+    (main / ".git").mkdir(parents=True)
+    project(main)
+    world = World(tmp_path, main, fake_redmine.FakeRedmine(), None)  # type: ignore[arg-type]
+    world.ctx = world.context()
+    return world
