@@ -158,15 +158,15 @@ ndf worktree --cwd <メインディレクトリ> merged <PR番号>
 クリーンアップで行うのは、**スプリント課題のうち OPEN のものをメモして報告へ載せること**だけである。
 
 ```bash
-# 1. 本文から closing keywords と参照（Refs）の指し先を取り出す（当たりが無ければ grep が 1 で終わる）
-gh pr view <PR番号> --json body -q .body | grep -oiE '(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?):? *(https://github\.com/[^ ]+/issues/[0-9]+|([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)'
-
-# 2. 指し先ごとに、まだ OPEN のものだけに絞り、報告へ載せる（他のリポジトリの指し先は --repo を付ける）
-gh issue view <番号> [--repo <所有者>/<リポジトリ>] --json state -q .state    # OPEN / CLOSED
+# 本文から closing keywords と参照（Refs）の指し先の候補を取り出す（当たりが無ければ grep が 1 で終わる）
+gh pr view <PR番号> --json body -q .body | grep -oiE '(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?):? *(https://github\.com/[^ ]+/issues/[0-9]+|([A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?)?#[0-9]+)'
 ```
 
-- GitHub の closing keywords（PR 本文に `Closes #123` のように書くと、マージ時にその課題を自動で閉じる機能）も参照（`Refs #N`。`progress-tracking` の「スプリントを閉じる」）も 1 つも無ければ何もしない
-- 指し先が課題の URL のときは、URL の `<所有者>/<リポジトリ>` と番号を `gh issue view` に渡す
+- 候補のうち、[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の「マージした Pull Request の本文から拾う参照」の行の形だけを指し先にする。
+  1 つも無ければ何もしない
+- 指し先のチケットを 1 件ずつ読み、閉じていないものだけを報告へ載せる（状態を読むコマンドは [課題管理ツールごとの事情の「6 状態と閉じる」](../development-workflow/references/issue-trackers.md#6-状態と閉じる)の
+  「閉じたことを確かめる」の行）
+- 指し先が別のリポジトリの課題（`<所有者>/<リポジトリ>#<番号>` か課題の URL）のときは、その `<所有者>/<リポジトリ>` を `--repo` で、番号を引数で渡す
 - 既定ブランチへマージしたリポジトリでは GitHub が先に閉じている。その場合はこの一覧が
   空になるだけで、扱いは変わらない
 
@@ -236,7 +236,7 @@ ndf progress show <ステートマシンの ID>   # ID は ndf progress new の�
 | 対象外 | 名前と理由（起点 / 本番チャネル / 現在のブランチ / fork / HEAD が `headRefOid` と違う / 対応する Pull Request が無い）。HEAD が違う・Pull Request が無いリモートブランチには、HEAD のハッシュと `headRefOid`、マージ後に積まれたコミット（`git log --oneline <headRefOid>..origin/<名前>`）を添える |
 | 止まった対象 | 「止まる条件」の「止まったときの一覧」と、同意の結果 |
 | 未完了 | 退避が失敗した worktreeのパス、退避先・退避済みのパス・失敗したパスと `mv` の出力（退避済みのものは退避先に残す。戻すなら同じ `mv` の逆）、「原因を取り除いた後に `/ndf:merged <PR番号>` をもう一度実行する」 |
-| スプリント課題 | このマージの closing keywords（`Closes #N` などの記法）と参照（`Refs #N`）が指す課題のうち OPEN のもの。「閉じるのはスプリントの最終工程（`progress-tracking` の「スプリントを閉じる」）」と添える |
+| スプリント課題 | このマージの Pull Request の本文の参照（「スプリント課題を報告する」で拾ったもの）が指す課題のうち OPEN のもの。「閉じるのはスプリントの最終工程（`progress-tracking` の「スプリントを閉じる」）」と添える |
 | スプリントの最後か | 最後 / 残りあり / **判断できない** |
 
 あわせて次も載せる。

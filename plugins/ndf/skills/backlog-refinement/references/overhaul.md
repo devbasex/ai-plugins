@@ -12,7 +12,7 @@
 
 | # | 手順 | 中身 | 道具 |
 | --- | --- | --- | --- |
-| 1 | 分ける | 未完了の課題すべてを固定し、原因の型（`materials.cause_types`。無ければ用語集の「原因の型」A〜I）で分ける。件数で割って並列の worker で分担してよい | `gh issue list --state open --limit 1000 --json number,title,labels,milestone,body` の出力を作業ディレクトリに固定する |
+| 1 | 分ける | 未完了の課題すべてを固定し、原因の型（`materials.cause_types`。無ければ用語集の「原因の型」A〜I）で分ける。件数で割って並列の worker で分担してよい | 開いたチケットを全件読み（コマンドは [課題管理ツールごとの事情の「3 チケットを読む」](../../development-workflow/references/issue-trackers.md#3-チケットを読む)）、出力を作業ディレクトリに固定する |
 | 2 | 数える | 型ごとの件数・課題の集まる部品・マイルストーンごとの割合・月ごとの起票と完了 | 固定した一覧と分けた型から数える |
 | 3 | 裏付ける | 型に対応する観点（例外の扱い・ログ・入出力とデータの形・重複した実装・設定の保存先）をコードの横断で数える | `materials.code_measures` のコマンドを打つ |
 | 4 | 立てる | Issue 単位では直らない根本原因があれば、大方針の Issue（柱と受け入れ条件つき）を起票し、MVV 判定にかける | `ndf issues apply` の plan の `create`（`kind: policy`）・MVV の本文と照らす判定 |
