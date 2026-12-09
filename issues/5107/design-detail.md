@@ -1,6 +1,12 @@
 # リリースのコマンド: GitHub が認証を断ったとき、GitHub の誤りとして止まり、確かめる token が分かるようにする詳細設計（#5107）
 
-構成と決定は [設計書](design.md) にある。この文書は、関数の置き場所・仕様・異常系・単体テストの観点を決める。<操作>・<印>・<CI の案内> の中身は、設計書の「入出力のコントラクト」の表に従う。
+構成と決定は [設計書](design.md) にある。この文書は、関数の置き場所・仕様・異常系・単体テストの観点を決める。<操作>・<印>・<CI の案内> の中身は、設計書の「入出力のコントラクト」の表に従う。<操作> は失敗した API の操作の名前、<印> は HTTP の状態か GraphQL の誤りの種類を示す短い目印（例: `HTTP 401`）、<CI の案内> は CI で確かめる token の出所の案内である。
+
+この文書の語を次のとおり決めておく。
+
+- 「本文」は、GitHub の応答の本文（REST の応答の本文と GraphQL の `message`）を指す。PR の本文ではない
+- 「止まり」は、コマンドが処理を中断したときに返す結果（`status: stopped`。止まりの種類 `cause.kind` と終了コードを持つ）である
+- 「書き手の案内」は、リリース記録を書く処理とマージする処理が、書き込みに必要な token を利用者へ案内する文である
 
 ## モジュールマップ
 
@@ -44,7 +50,7 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- | --- |
 | `GitHubError.local` | `github_limits.py` | 新設 | `local(cls, detail: str, status: int = 0) -> GitHubError`（クラスメソッド。子クラスでは子の型を返す） | NDF 自身が作る誤りを、`detail` を `plain` にも入れて作る |
 | `GitHubError.of` | `github_limits.py` | 変更 | 変えない | `Failure.plain` も写す |
-| `failure_of`・`busy_failure` | `github_limits.py` | 変更 | 変えない | `failure_of` は、HTTP 200 の GraphQL の一次レート制限に種類 `RATE_LIMITED` を持たせる。`busy_failure` は要求の名前を含まない `plain` を持たせる |
+| `failure_of`・`busy_failure` | `github_limits.py` | 変更 | 変えない | `failure_of` は、HTTP 200 の GraphQL の一次レート制限に種類 `RATE_LIMITED` を持たせる。`busy_failure`（NDF の中の書き込みの順番待ちで送れなかったときの誤り）は、リクエストの名前（メソッドとパス）を含まない `plain` を持たせる |
 
 ### 内部のデータと定数
 
@@ -69,7 +75,7 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- |
 | `GitHubError.local` | `plain` と `str(exc)` が同じ文になる | 子クラスから呼ぶと子の型になる | — |
 | `GitHubError.of` | `plain` が写る | `plain` の無い `Failure` は None のまま | — |
-| `failure_of`・`busy_failure` | 一次レート制限が `RATE_LIMITED` を持つ | 順番待ちの `plain` に要求の名前が無い | — |
+| `failure_of`・`busy_failure` | 一次レート制限が `RATE_LIMITED` を持つ | 順番待ち（`busy_failure`）の `plain` にリクエストの名前（メソッドとパス）が無い | — |
 
 ## 理由の文と token の案内
 
@@ -88,7 +94,7 @@ plugins/ndf/src/ndf/
 
 `rest_operation` の事後条件: クエリ文字列を含まない。`/repos/<owner>/<repo>` は `/repos/{owner}/{repo}`、数字だけの部分は `{number}` になる。残りの部分は、NDF が決めた API の語の一覧（`pulls`・`git`・`refs` など、NDF が呼ぶ API のパスに出る語。`rest_operation` と同じ `github_report.py` に定数で持つ）にあるものだけを残し、ほかは `{name}` にする。ブランチ名・ファイル名・利用者名を結果に出さないためである。
 
-`github_reason` の事後条件: `str(exc)`・`exc.reasons` と、設計書の決定 3 の GraphQL の誤りの種類の一覧（`FORBIDDEN`・`INSUFFICIENT_SCOPES`・`NOT_FOUND`・`RATE_LIMITED`）の外の `exc.types` を含まない。<印> は設計書の表の上の行から順に決める。
+`github_reason` の事後条件: `str(exc)`・`exc.reasons` と、設計書の決定 3 の GraphQL の誤りの種類の一覧（`FORBIDDEN`・`INSUFFICIENT_SCOPES`・`NOT_FOUND`・`RATE_LIMITED`）の外の `exc.types` を含まない。<印> は設計書の「入出力のコントラクト」の <印> の表の上の行から順に当てはめて決める。
 
 `token_hint` の事後条件: 返す文は、`GH_TOKEN`・`GITHUB_TOKEN` の値を含まない。
 

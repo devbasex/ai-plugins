@@ -66,7 +66,7 @@ graph TD
 | --- | --- |
 | 名前 | `ndf release-steps <サブコマンド>`（`_stopped_of` を通るすべてと、GitHub の誤りを理由の文に変えるマージの後処理・リリース記録・完了記録の経路） |
 | 入力 | 変わらない |
-| 出力 | GitHub が権限の不足を返したときは、どのサブコマンドでも、結果の `cause.kind` が `github` になり、`summary` が「GitHub が token を受け付けないか、権限が足りないと答えた（<印>）。コマンドに渡した token（環境変数 GH_TOKEN・GITHUB_TOKEN か gh auth token）を確かめる。<CI の案内>」の形になる。権限の不足でない GitHub の誤りは、`cause.kind` と `retry_after` をこれまでの分け方で決める（例: `assemble` が 404 で止まると `github`、`approval-check` が 404 で止まると `unknown`、上限の待ちの目安があれば `infra_wait`）。そのときの `summary` は「GitHub の誤りで止まった（<操作>・<印>）」の形にし、上限の待ちなら「<秒> 秒待って打ち直す」を足す。権限の不足の文にも <操作> を添える。<操作> と <印> と <CI の案内> は下の表のとおり。マージの後処理（`land_outcome.sync_stop`）とリリース記録・完了記録の失敗（`land.py`）も、GitHub の誤りを理由の文に入れるときは同じ <操作> と <印> を使い、これまでの止まりの種類と再試行の目安は変えない。どの場合も GitHub の応答の本文は載せない |
+| 出力 | GitHub が権限の不足を返したときは、どのサブコマンドでも、結果の `cause.kind` が `github` になり、`summary` が「GitHub が token を受け付けないか、権限が足りないと答えた（<操作>・<印>）。コマンドに渡した token（環境変数 GH_TOKEN・GITHUB_TOKEN か gh auth token）を確かめる。<CI の案内>」の形になる。権限の不足でない GitHub の誤りは、`cause.kind` と `retry_after` をこれまでの分け方で決める（例: `assemble` が 404 で止まると `github`、`approval-check` が 404 で止まると `unknown`、上限の待ちの目安があれば `infra_wait`）。そのときの `summary` は「GitHub の誤りで止まった（<操作>・<印>）」の形にし、上限の待ちなら「<秒> 秒待って打ち直す」を足す。<操作> と <印> と <CI の案内> は下の表のとおり。マージの後処理（`land_outcome.sync_stop`）とリリース記録・完了記録の失敗（`land.py`）も、GitHub の誤りを理由の文に入れるときは同じ <操作> と <印> を使い、これまでの止まりの種類と再試行の目安は変えない。どの場合も GitHub の応答の本文は載せない |
 | 失敗の形 | 終了コードは今と同じ `failed`。GitHub の誤りでない止まりは変わらない |
 | 互換性 | 結果の `cause.kind` で `unknown` と `github` を分けて扱う呼び出し側は無い。2026-12-07 に `grep -rn '"github"' plugins/ndf/src plugins/ndf/contracts/templates` と `release-cd.yml` の `cause.kind` の読み方を見て、`not_applicable` 以外を区別していないことを確かめた |
 

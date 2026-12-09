@@ -1,9 +1,14 @@
-# 承認資料の確認: 確認の担当を Bash の無い Tool の組で専用の作業ディレクトリに閉じ込め、担当が変えたファイルだけで止まるようにする詳細設計（#5066）
+# 承認資料の確認: 確認の担当を Bash の無い Tool の組で専用の作業ディレクトリに閉じ込め、担当が変えたファイルだけで「直してよいファイルの外を変えた」として止まるようにする詳細設計（#5066）
 
 構成と決定は [設計書](design.md) にある。この文書は、関数の置き場所・仕様・異常系・単体テストの観点を決める。手順の順序と条件は設計書の決定に従い、ここでは繰り返さない。
 
-この文書の語を 2 つ決めておく。
+この文書の語を次のとおり決めておく。
 
+- 承認資料は、承認ゲート（人が設計やリリースを承認する関門。設計の承認の前を「設計のゲート」、リリースの承認の前を「リリースのゲート」と呼ぶ）で人に見せる判断の材料の文書である。確認の担当は、保存先の下の作業用のファイルに書く
+- 記録の置き場は、メインディレクトリの `.ndf/var/state/gate-worktrees/` である。担当の書ける場所（担当の作業ディレクトリと保存先）の外にある。所有の記録・ハッシュの記録・前の中身・読ませ直し用の抜き出しを置く
+- 直してよい文書は、担当が確認の中で直してよい設計 PR の文書である。抜き出しは、前に読ませた版から変わった段落とその前後だけを切り出したファイルである。前の中身は、抜き出しの元にした、前に読ませた時点の文書である。読ませ直しは、担当が直した文書を 2 回目の読み手役に読ませることである
+- 追いつかせるとは、コマンドを打った作業ディレクトリのブランチを、確認が push したコミットへ fast-forward することである
+- cross 系は、cross-review と cross-refactoring（別の機能で、同じ worktree の部品 `core/converge/worktree.py` を使う）である
 - 確認の担当（担当）は、`ndf document-rebuild gate` が `ndf worker run` で起動する Claude Code である。担当は自分の下で読み手役の AI を立てて文書を読ませる。この設計では、担当は Bash を持たない（設計書の決定 1）
 - 本文の「保存先」は、gate に `--state-dir` で渡す状態のディレクトリである。関数の表の列「保存先」は、それとは別で、関数を置くファイルを指す
 
@@ -249,7 +254,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 `busy` の副作用: 印のファイルと、その隣の状態のファイル（`<確認の ID>.busy-state`）を作る。状態のファイルを印と分けるのは、`filelock` が lock のファイルを開くときに中身を切り詰めるためである。
 
-担当は Bash を持たず、MCP も読まない（`claude.minimal_args` の `--strict-mcp-config`）。担当が書くのは Claude Code のプロセスの Write と Edit だけなので、`ndf worker run` は Claude Code が終わった時点で `done` を書く。子孫のプロセスは待たない。
+この設計では、担当は Bash を持たず、MCP も読まない（`claude.minimal_args` の `--strict-mcp-config`）。担当が書くのは Claude Code のプロセスの Write と Edit だけなので、`ndf worker run` は Claude Code が終わった時点で `done` を書く。子孫のプロセスは待たない。
 
 ### 異常系の処理
 
@@ -489,7 +494,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 `drive_gate` は次の順に呼ぶ。
 
-1. `same_tree`（設計のゲートだけ）と `running_check`
+1. `same_tree`（設計のゲートだけ。リリースのゲートでは呼ばない）と `running_check`
 2. `plan_reads`。全体を読ませる文書のパスは `docs_root`（worktree の場所）にする
 3. 読ませる対象があれば `run_reader`。無ければ担当を起動せず、worktree も作らない
 4. 確かめが通れば `push_fixed`
@@ -546,7 +551,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `sync_of` | `catchup.py` | 新設 | `sync_of(g: git.Git, remote: str, repo: str, branch: str, commit: str) -> dict[str, str]` | `workdir`・`branch`・`remote`・`repo`・`base`・`commit` を作る。`base` はコミットの親 |
-| `catch_up` | `catchup.py` | 新設 | `catch_up(review_again: Mapping[str, Any], cwd: Path) -> Optional[str]` | 決定 3 の 7 の条件を確かめて fast-forward する。できなければ違った条件を返す |
+| `catch_up` | `catchup.py` | 新設 | `catch_up(review_again: Mapping[str, Any], cwd: Path) -> Optional[str]` | 設計書の決定 3 の選んだ案の 7 番目の項目（追いつかせる条件）に挙げた値を確かめて fast-forward する。できなければ違った条件を返す |
 | `blocked_catch_up` | `run_review_again.py` | 新設 | `blocked_catch_up(report: Mapping[str, Any], cwd: Path) -> Optional[str]` | 結果に `review_again` があれば `catch_up` を呼ぶ。無ければ None |
 | `_run_step` | `run.py` | 変更 | 変えない | 読み手役のステップが成功しても、追いつかせられなければ `precondition` の失敗の事象にする |
 | `_reread_direct` | `rechecking.py` | 変更 | 変えない | 追いつかせられなければ `precondition` の止まりを返す |
@@ -580,4 +585,4 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 ## 手順書と確定仕様
 
-`approval-request.md` の「承認ゲートの質問」と `release-steps.md` に、`ndf document-rebuild sync` を打つ手順を足す（決定 3 の 7）。確定仕様の手順 4・5 は、担当の作業ディレクトリと Tool の組での流れに書き直す。既存のテスト `test_stops_without_records` の偽の担当は、受け取った作業ディレクトリへ書き、確かめの記録に `hash` の代わりに `launch` を書く形に直す。
+`approval-request.md` の「承認ゲートの質問」と `release-steps.md` に、`ndf document-rebuild sync` を打つ手順を足す（設計書の決定 3 の選んだ案の 7 番目の項目）。確定仕様の手順 4・5 は、担当の作業ディレクトリと Tool の組での流れに書き直す。既存のテスト `test_stops_without_records` の偽の担当は、受け取った作業ディレクトリへ書き、確かめの記録に `hash` の代わりに `launch` を書く形に直す。
