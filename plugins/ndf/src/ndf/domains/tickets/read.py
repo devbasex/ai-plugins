@@ -23,7 +23,7 @@ from ndf.adapters.redmine import Client, Kind, RedmineError, SearchResult
 from ndf.contracts import limits
 from ndf.core import places, tracker
 from ndf.core.tracker import CopyUnavailable, Ticket
-from ndf.domains.tickets import TicketsContext
+from ndf.domains.tickets.context import TicketsContext
 
 # 接続を変える変数（大文字と小文字を区別せずに照らす）
 PROJECT_FORBIDDEN_ENV = frozenset({"REDMINE_URL", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"})
