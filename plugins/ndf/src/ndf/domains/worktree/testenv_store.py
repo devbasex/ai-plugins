@@ -15,10 +15,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
-from ndf.domains.worktree import container, deps, testenv_decide
+from ndf.domains.worktree import container, deps, ndf_settings, testenv_decide
 
 # `testenv` セクションの中の項目の名前
-KEY = "shared_store"
+KEY = ndf_settings.SHARED_STORE
 # 消すコマンドへ、接頭辞と共用のストアのプロジェクト名を渡す環境変数
 PREFIX_ENV = "NDF_STORE_PREFIX"
 PROJECT_ENV = "NDF_STORE_PROJECT"

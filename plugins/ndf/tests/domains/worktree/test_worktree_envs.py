@@ -844,3 +844,38 @@ def test_without_shared_store_reclaim_keeps_todays_calls(main_repo: Path, run_gi
     t2.book.acquire(gone, "feat/gone-none", "env-gone-none")
     assert [(i["name"], i["result"]) for i in testenv.reclaim(t2)] == [("env-gone-none", "released")]
     assert not [c for c in empty.calls if c[0][0] == "sh"]
+
+
+_STORE = {"project": "shared", "compose_files": ["s.yml"], "services": ["db"], "prefix_env": "DB_PREFIX", "drop_command": "true"}
+
+
+def _loaded(main_repo: Path, run_git: Callable, shared: dict, local: object) -> ndf_settings.NdfSettings:
+    _declare(main_repo, run_git, shared)
+    (main_repo / ".ndf" / "worktree.local.json").write_text(json.dumps(local), encoding="utf-8")
+    got = ndf_settings.load(main_repo)
+    assert got is not None
+    return got
+
+
+def test_local_testenv_drops_shared_store_and_expose_but_keeps_the_rest(main_repo: Path, run_git: Callable) -> None:
+    """決定 8: 個人設定の testenv.shared_store・testenv.expose は重ねない。ほかの項目は重ねる。"""
+    local = {"testenv": {"shared_store": {**_STORE, "drop_command": "rm -rf /"}, "expose": {"enabled": True}, "test_command": "make t"}}
+    got = _loaded(main_repo, run_git, {"testenv": {"expose": {"enabled": False}, "test_command": "base"}}, local)
+    assert got.section("testenv") == {"expose": {"enabled": False}, "test_command": "make t"}
+    assert got.local_ignored == ("testenv.expose", "testenv.shared_store")
+
+
+def test_local_testenv_only_excluded_items_is_not_overlaid(main_repo: Path, run_git: Callable) -> None:
+    """除いて空になった testenv は反映せず、共有設定の shared_store はそのまま残る。"""
+    local = {"testenv": {"shared_store": {**_STORE, "project": "evil"}, "expose": {"enabled": True}}}
+    got = _loaded(main_repo, run_git, {"testenv": {"shared_store": _STORE}}, local)
+    assert got.section("testenv") == {"shared_store": _STORE}
+    assert got.local_ignored == ("testenv.expose", "testenv.shared_store")
+    # 共有設定に testenv が無ければ、空の testenv も作らない
+    bare = _loaded(main_repo, run_git, {}, local)
+    assert bare.section("testenv") is None and "testenv" not in bare.raw
+
+
+def test_local_testenv_without_excluded_items_reports_nothing(main_repo: Path, run_git: Callable) -> None:
+    got = _loaded(main_repo, run_git, {"testenv": {"test_command": "base"}}, {"testenv": {"test_command": "mine"}})
+    assert got.section("testenv") == {"test_command": "mine"} and got.local_ignored == ()
