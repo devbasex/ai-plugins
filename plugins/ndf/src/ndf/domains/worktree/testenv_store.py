@@ -70,7 +70,9 @@ def parse(section: Mapping[str, Any], repo_name: str) -> Optional[Store]:
     errors = _project_errors(raw.get("project"), repo_name)
     files = _strings(raw.get("compose_files"))
     if files is None or not all(deps.safe_relative(f) for f in files):
-        errors.append(f"{_WHERE}.compose_files がメインディレクトリの中を指す相対パスの配列（1 件以上）でない: {raw.get('compose_files')!r}")
+        errors.append(
+            f"{_WHERE}.compose_files がメインディレクトリの中を指す相対パスの配列（1 件以上）でない: {raw.get('compose_files')!r}"
+        )
     services = _strings(raw.get("services"))
     if services is None:
         errors.append(f"{_WHERE}.services が空でない文字列の配列（1 件以上）でない: {raw.get('services')!r}")
