@@ -497,27 +497,31 @@ def _workdirs(t: Target, environment: str) -> Optional[list[str]]:
 def _reclaim_one(t: Target, row: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
     env, wt = row["environment"], Path(row["worktree"])
     item: dict[str, Any] = {"kind": "testenv", "name": env, "worktree": str(wt)}
+
+    def kept(reason: str) -> dict[str, Any]:
+        return {**item, "result": outcomes.KEPT, "reason": reason}
+
     if not placement.location_seen(wt, t.main_dir):
-        return {**item, "result": outcomes.KEPT, "reason": "worktree の保存先をここから確かめられない"}
+        return kept("worktree の保存先をここから確かめられない")
     if allocations.exposing(row):
-        return {**item, "result": outcomes.KEPT, "reason": "公開が開いている（unexpose で閉じてから回収する）"}
+        return kept("公開が開いている（unexpose で閉じてから回収する）")
     if not t.shell.has_docker():
-        return {**item, "result": outcomes.KEPT, "reason": "コンテナの実行系が見つからず、破棄できたか確かめられない"}
+        return kept("コンテナの実行系が見つからず、破棄できたか確かめられない")
     workdirs = _workdirs(t, env)
     if workdirs is None:
-        return {**item, "result": outcomes.KEPT, "reason": "コンテナを調べられない（docker ps が失敗した）"}
+        return kept("コンテナを調べられない（docker ps が失敗した）")
     owner, why = placement.owner_of(workdirs, [str(r.get("worktree")) for r in rows if r.get("environment") == env])
     if owner == placement.FOREIGN:
-        return {**item, "result": outcomes.KEPT, "reason": why}
+        return kept(why)
     if owner == placement.OWN:
         rc = compose_row(t, row, *_down_args(t))
         if rc != 0:
-            return {**item, "result": outcomes.KEPT, "reason": f"破棄に失敗した（終了コード {rc}）"}
+            return kept(f"破棄に失敗した（終了コード {rc}）")
     if _discarding(t):  # コンテナの無い（NONE）行も、共用のストアにデータを書いている
         try:
             _drop_data(t, row)
         except TestenvError as exc:
-            return {**item, "result": outcomes.KEPT, "reason": str(exc)}
+            return kept(str(exc))
     t.book.update(str(wt), _release)
     return {**item, "result": outcomes.RECLAIMED if owner == placement.OWN else outcomes.RELEASED}
 
