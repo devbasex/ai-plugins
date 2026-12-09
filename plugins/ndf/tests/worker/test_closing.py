@@ -60,28 +60,32 @@ def test_closing_check_passes_reference_forms(repo, capsys):
     assert json.loads(capsys.readouterr().out.strip())["status"] == "ok"
 
 
-# Redmine のチケット番号を `#<番号>` だけの形で書かない（#5418 の受け入れ条件 21）
+# Redmine のチケット番号を `#<番号>` だけの形で書かない（#5418 の受け入れ条件 21）。git を起動せず、`git log` の出力を偽の runner で渡す
 
-REDMINE = {
-    "issues": {
-        "primary": "redmine",
-        "redmine": {"project": "ndf", "statuses": {"done": 5, "rejected": 6, "reopen": 2}, "branch_prefix": "feature/"},
-    }
-}
+
+def _log(*commits: tuple[str, str]) -> git.Git:
+    """`commits`（件名, 本文）を `closing_commits` の `git log` の出力として返す `Git`（git を起動しない）。"""
+    sep, rec = worker_closing._FIELD_SEP, worker_closing._RECORD_SEP
+    out = "".join(f"{i:040x}{sep}{subject}{sep}{body}{rec}\n" for i, (subject, body) in enumerate(commits, 1))
+    return git.Git(None, runner=lambda args, cwd: git.Completed(0, out, ""))
 
 
 @pytest.fixture
-def redmine_repo(repo):
-    (repo / ".ndf").mkdir()
-    (repo / ".ndf" / "project.json").write_text(json.dumps(REDMINE), encoding="utf-8")
-    return repo
+def redmine_check(monkeypatch):
+    """管理先を `redmine` にし、`closing-check` が読むコミットを差し替える関数を返す。"""
+    monkeypatch.setattr(worker_closing, "ref_prefix_of", lambda cwd: "redmine")
+    real = worker_closing.closing_commits
+
+    def commits(*given: tuple[str, str]) -> None:
+        monkeypatch.setattr(worker_closing, "closing_commits", lambda repo, base, numbers=(): real(_log(*given), base, numbers))
+
+    return commits
 
 
-def test_closing_commits_with_numbers_hit_the_bare_refs(repo):
-    git_sandbox.sh(repo, "commit", "-q", "--allow-empty", "-m", "直す （#123）", identity=True)
-    git_sandbox.sh(repo, "commit", "-q", "--allow-empty", "-m", "整える （redmine#123）", "-m", "#9 も見た", identity=True)
-    assert worker_closing.closing_commits(git.Git(repo), "base") == []
-    hits = worker_closing.closing_commits(git.Git(repo), "base", (123,))
+def test_closing_commits_with_numbers_hit_the_bare_refs():
+    repo = _log(("直す （#123）", ""), ("整える （redmine#123）", "#9 も見た"))
+    assert worker_closing.closing_commits(repo, "base") == []
+    hits = worker_closing.closing_commits(repo, "base", (123,))
     assert [(h.subject, h.words) for h in hits] == [("直す （#123）", ("#123",))]
 
 
@@ -91,26 +95,26 @@ def test_ticket_ref_hits_stop_a_bare_ref_in_the_title_alone():
     assert worker_closing.ticket_ref_hits("直す", "Fixes #123\n", (123,)) == ("Fixes #123",)
 
 
-def test_closing_check_of_redmine_needs_the_ticket(redmine_repo, capsys):
-    code = worker.main(["closing-check", "--base", "base", "--cwd", str(redmine_repo)])
+def test_closing_check_of_redmine_needs_the_ticket(redmine_check, tmp_path, capsys):
+    code = worker.main(["closing-check", "--base", "base", "--cwd", str(tmp_path)])
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert out["cause"]["kind"] == "invalid" and code == causes.exit_code("invalid") == 2
     assert "--ticket" in out["cause"]["detail"]
 
 
-def test_closing_check_of_redmine_refuses_bare_refs_in_commits_and_guides_to_the_ticket_ref(redmine_repo, capsys):
-    git_sandbox.sh(redmine_repo, "commit", "-q", "--allow-empty", "-m", "直す （#123）", identity=True)
-    code = worker.main(["closing-check", "--base", "base", "--cwd", str(redmine_repo), "--ticket", "123"])
+def test_closing_check_of_redmine_refuses_bare_refs_in_commits_and_guides_to_the_ticket_ref(redmine_check, tmp_path, capsys):
+    redmine_check(("直す （#123）", ""))
+    code = worker.main(["closing-check", "--base", "base", "--cwd", str(tmp_path), "--ticket", "123"])
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert out["cause"]["kind"] == "refused" and code == causes.exit_code("refused")
     assert "（redmine#番号）" in out["cause"]["detail"]
 
 
-def test_closing_check_of_redmine_refuses_a_bare_ref_in_the_title_and_the_body(redmine_repo, tmp_path, capsys):
-    git_sandbox.sh(redmine_repo, "commit", "-q", "--allow-empty", "-m", "直す （redmine#123）", identity=True)
+def test_closing_check_of_redmine_refuses_a_bare_ref_in_the_title_and_the_body(redmine_check, tmp_path, capsys):
+    redmine_check(("直す （redmine#123）", ""))
     body = tmp_path / "body.md"
     body.write_text("Refs redmine#123\n", encoding="utf-8")
-    args = ["closing-check", "--base", "base", "--cwd", str(redmine_repo), "--ticket", "123", "--body-file", str(body)]
+    args = ["closing-check", "--base", "base", "--cwd", str(tmp_path), "--ticket", "123", "--body-file", str(body)]
     assert worker.main([*args, "--title", "直す"]) == 0
     capsys.readouterr()
     assert worker.main([*args, "--title", "直す #123"]) == causes.exit_code("refused")
@@ -120,6 +124,15 @@ def test_closing_check_of_redmine_refuses_a_bare_ref_in_the_title_and_the_body(r
     assert worker.main([*args, "--title", "直す"]) == causes.exit_code("refused")
 
 
-def test_closing_check_of_github_is_unchanged_without_the_new_arguments(repo, capsys):
-    git_sandbox.sh(repo, "commit", "-q", "--allow-empty", "-m", "直す （#12）", identity=True)
-    assert worker.main(["closing-check", "--base", "base", "--cwd", str(repo)]) == 0
+def test_ref_prefix_of_reads_the_main_directory_without_starting_git(tmp_path, monkeypatch):
+    def no_git(*args, **kwargs):
+        raise AssertionError("git を起動した")
+
+    monkeypatch.setattr(git, "_start", no_git)
+    main = tmp_path / "main"
+    (main / ".git").mkdir(parents=True)
+    (main / ".ndf").mkdir()
+    (main / ".ndf" / "project.json").write_text(json.dumps({"issues": {"primary": "redmine"}}), encoding="utf-8")
+    assert worker_closing.ref_prefix_of(main) == "redmine"
+    (main / ".ndf" / "project.json").write_text(json.dumps({"issues": {"primary": "github"}}), encoding="utf-8")
+    assert worker_closing.ref_prefix_of(main) == ""

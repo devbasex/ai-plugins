@@ -367,9 +367,11 @@ def _checked_docs(args: argparse.Namespace, root: Path, issues: Sequence[int]) -
 
 
 def _redmine_cfg(root: Path) -> Optional[tracker.RedmineConfig]:
-    """作業場所のメインディレクトリの設定が `redmine` ならその設定、ほかは None。設定の誤りは `Stop`（invalid。#5418）。"""
+    """作業場所のメインディレクトリの設定が `redmine` ならその設定、ほかは None。設定の誤りは `Stop`（invalid。#5418）。
+
+    メインディレクトリは `.git` の配置から求め、git を起動しない（`places.layout_main_dir`）。"""
     try:
-        main = places.main_dir(root)
+        main = places.layout_main_dir(root)
     except places.PlaceError as exc:
         raise Stop("precondition", f"メインディレクトリを求められない: {exc}") from None
     if tracker.kind_of(main) != tracker.REDMINE:

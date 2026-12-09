@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import stat
-import subprocess
 from pathlib import Path
 
 import git_sandbox
@@ -457,8 +456,7 @@ def test_show_with_release_reads_the_version_deleted_after_release(
 
 def _with_tracker(tmp_path: Path, issues: dict) -> Path:
     main = tmp_path / "main"
-    main.mkdir(parents=True)
-    subprocess.run(["git", "init", "-q", str(main)], check=True)
+    (main / ".git").mkdir(parents=True)  # `.git` の配置からメインディレクトリを求めるので、git を起動しない
     (main / ".ndf").mkdir()
     (main / ".ndf" / "project.json").write_text(json.dumps({"issues": issues}), encoding="utf-8")
     return main

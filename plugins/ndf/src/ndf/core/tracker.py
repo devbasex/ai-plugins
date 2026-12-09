@@ -47,8 +47,9 @@ class RedmineConfig:
 
 
 def _project_doc(main: Path) -> Any:
+    """メインディレクトリ `main` の `.ndf/project.json`。`main` から直に読み、git を起動しない（PR 5508 の指摘 r1-2）。"""
     try:
-        return json.loads(places.settings_path("project", main).read_text(encoding="utf-8"))
+        return json.loads((main / places.file_relpath("project")).read_text(encoding="utf-8"))
     except (OSError, ValueError, places.PlaceError):  # noqa: NDF401 ファイル: 読めない・壊れた設定は未設定として扱う
         return None
 

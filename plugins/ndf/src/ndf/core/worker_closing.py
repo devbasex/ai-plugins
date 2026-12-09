@@ -61,9 +61,11 @@ def closing_commits(repo: git.Git, base: str, numbers: Collection[int] = ()) -> 
 
 
 def ref_prefix_of(cwd: Path) -> str:
-    """作業場所のメインディレクトリの参照の接頭辞（`tracker.ref_prefix`）。git の作業場所でなければ空（今の `#<番号>` の形）。"""
+    """作業場所のメインディレクトリの参照の接頭辞（`tracker.ref_prefix`）。git の作業場所でなければ空（今の `#<番号>` の形）。
+
+    メインディレクトリは `.git` の配置から求め、git を起動しない（`places.layout_main_dir`）。"""
     try:
-        return tracker.ref_prefix(places.main_dir(cwd))
+        return tracker.ref_prefix(places.layout_main_dir(cwd))
     except places.PlaceError:  # noqa: NDF401 ファイル: git の作業場所でない所は管理先を読めないので今の形にする
         return ""
 
