@@ -211,6 +211,8 @@ class FakeRedmine(httpx.BaseTransport):
         for key, value in fields.items():
             if key == "status_id" and not self.ignore_status:
                 issue["status_id"] = int(value)
+                if STATUSES[int(value)][1]:
+                    issue["closed_on"] = STAMP
             elif key == "parent_issue_id":
                 issue["parent"] = int(value) if value != "" else None
             elif key == "fixed_version_id":

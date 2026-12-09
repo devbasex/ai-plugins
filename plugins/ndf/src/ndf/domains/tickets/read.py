@@ -18,7 +18,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters import redmine
+from ndf.adapters import launch_records, redmine
 from ndf.adapters.redmine import Client, Kind, RedmineError, SearchResult
 from ndf.contracts import limits
 from ndf.core import places, tracker
@@ -297,6 +297,21 @@ def ticket(ctx: TicketsContext, number: int) -> Ticket:
     found = Ticket.of(with_closed(ctx, raw), _read_clock().isoformat())
     save_copy(ctx, found)
     return found
+
+
+# --- 受け入れ条件の確認の手元の記録（キーを持たない worker が残す。書くのと読むのは `domains/loop/acceptance.py`） ---
+
+
+def pending_path(ctx: TicketsContext, number: int) -> Optional[Path]:
+    """チケットの、まだ本文へ書いていない確認の記録のファイル。接続先が決まらなければ `None`。"""
+    endpoint = ctx.endpoint_id
+    return None if endpoint is None else ctx.state / f"acceptance/{endpoint}/{int(number)}.jsonl"
+
+
+def has_pending(ctx: TicketsContext, number: int) -> bool:
+    """まだ本文へ書いていない確認の記録があるか。"""
+    path = pending_path(ctx, number)
+    return path is not None and bool(launch_records.whole_rows(path))
 
 
 def ensure_copies(ctx: TicketsContext, numbers: Collection[int], since: datetime) -> None:

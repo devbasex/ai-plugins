@@ -7,21 +7,27 @@
   `<!-- ndf:acceptance-table <値> -->` を付けて Issue のコメントに残してから消す
 - 残す表があるときは、投稿の後に本文を読み直し、コピーと同じ表と残した表と文が同じ表を 1 回の更新で消す。その間に変わった表は残す。
   信用する書き手のコメントに同じ識別子と同じ表があれば投稿を省く（打ち直しで重ねない）
+- 管理先が Redmine のリポジトリでは、残す表をコメントでなく、そのチケットの種類 `acceptance-table` の注記に残す（`_noted`。#5418）
 """
 
 from __future__ import annotations
 
+import functools
 import hashlib
-from collections.abc import Iterable, Mapping, Sequence
-from typing import Any, NamedTuple
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Any, NamedTuple, Optional
 
 from ndf import identity
 from ndf.adapters.github import GitHub
 from ndf.adapters.publish import Publisher
-from ndf.core import issue_body
+from ndf.core import issue_body, tracker
 from ndf.core.plan import inputs_decide as inputs
 from ndf.core.requirements_decide import DIGEST_CHARS
+from ndf.domains import tickets
 from ndf.domains.release.acceptance_record_decide import AcceptanceMap, TableCopy, copy_rows
+from ndf.domains.tickets import read as tickets_read
+from ndf.domains.tickets import write as tickets_write
 
 POST_RELEASE = inputs.KINDS[1]
 
@@ -92,6 +98,10 @@ TABLE_MARK = "<!-- " + identity.FIXED_WORDS["workflow_namespace"] + ":acceptance
 PRUNED, FAILED = "pruned", "failed"
 
 Key = tuple[str, str]
+# 残す表（組 → 表の文）を Issue に残し、組ごとの参照を返す処理
+TablePoster = Callable[[int, Mapping[Key, str]], dict[Key, str]]
+# 残す表を持つ注記の種類（由来のキーの先頭にも使う）
+NOTE_KIND = "acceptance-table"
 
 
 def map_copies(m: AcceptanceMap) -> dict[int, dict[Key, tuple[CopyRow, ...]]]:
@@ -122,10 +132,59 @@ def _posted(hub: GitHub, issue: int, saved: Mapping[Key, str]) -> dict[Key, str]
     return urls
 
 
-def prune_one(
-    hub: GitHub, bodies: issue_body.BodyStore, locks: issue_body.BodyLocks, issue: int, copies: Mapping[Key, Sequence[CopyRow]]
-) -> dict[str, Any]:
-    """Issue 1 件の表の退避と削除。`copies` はその Issue の対応の記録のコピー（`map_copies`）。GitHub の失敗はそのまま返す。"""
+def _noted(ctx: tickets.TicketsContext, issue: int, saved: Mapping[Key, str]) -> dict[Key, str]:
+    """残す表ごとに、チケットの注記に残した参照（`redmine#<番号>#change-<履歴の ID>`）を返す。無ければ注記を書く。
+
+    保存済みと数えるのは、今のキーの利用者が書いた、同じ識別子と同じ表を持つ注記だけである（人が目印を写した注記を取り違えない）。"""
+    notes = tickets_read.ticket(ctx, issue).notes
+    user = tickets_read.current_user(ctx)
+    refs: dict[Key, str] = {}
+    for (run, path), text in saved.items():
+        origin = f"{NOTE_KIND}:{run}:{path}:{table_digest(text)}"
+        ident = tickets_write.ident_of(ctx, str(issue), str(tickets_write.Op.note), origin)
+        found = _table_note(notes, user, text, ident)
+        if found is None:
+            tickets_write.note(ctx, issue, NOTE_KIND, text, origin)
+            # 書いた後の読み直しがコピーを置き換えているので、読み直さずに履歴の番号を得る
+            notes = tickets_read.read_copy(ctx, issue).notes
+            found = _table_note(notes, user, text, ident)
+        if found is None:
+            raise tracker.WriteError("unknown", f"チケット #{issue} に残した確認の表の注記が見えない", number=issue, ident=ident)
+        refs[(run, path)] = f"{tracker.REDMINE}#{issue}#change-{found}"
+    return refs
+
+
+def _table_note(notes: Sequence[tracker.Note], user: int, text: str, ident: str) -> Optional[int]:
+    """利用者 `user` の、識別子 `ident` と表 `text` を持つ注記の履歴の番号。無ければ None。"""
+    wanted = issue_body.Block(NOTE_KIND, issue_body.with_id_line(text, ident))
+    return next((n.id for n in notes if n.user_id == user and issue_body.decode_block(n.text) == wanted), None)
+
+
+class Place(NamedTuple):
+    """表を残す処理と、表を消す本文の保存先。"""
+
+    post: TablePoster
+    bodies: issue_body.BodyStore
+
+
+def table_place(root: Path, hub: GitHub) -> Place:
+    """`root` のリポジトリの管理先の、表を残す処理と本文の保存先。"""
+    main = tracker.redmine_main(root)
+    if main is None:
+        return Place(functools.partial(_posted, hub), issue_body.GitHubBodies(hub))
+    return Place(functools.partial(_noted, tickets.context_of(main)), issue_body.body_store(main, tickets.ticket_io))
+
+
+class Pruned(NamedTuple):
+    """1 件の整理の結果の項目と、本文を書く間に上書きした履歴（`issue_body.Rewritten.overwritten`）。"""
+
+    item: dict[str, Any]
+    overwritten: Optional[tuple[tracker.Overwrite, ...]]
+
+
+def prune_one(place: Place, locks: issue_body.BodyLocks, issue: int, copies: Mapping[Key, Sequence[CopyRow]]) -> Pruned:
+    """Issue 1 件の表の退避と削除。`copies` はその Issue の対応の記録のコピー（`map_copies`）。`place` は残す表と本文の保存先
+    （`table_place`）。GitHub と Redmine の失敗はそのまま返す。"""
     saved: dict[Key, str] = {}
     found: list[Key] = []
 
@@ -136,8 +195,8 @@ def prune_one(
         saved.update({k: sources[k] for k, t in tables.items() if k not in copies or not same_rows(t, copies[k])})
         return body if saved else without_tables(body, copies, {})[0]
 
-    issue_body.rewrite(bodies, locks, issue, first)
-    urls = _posted(hub, issue, saved) if saved else {}
+    wrote = [issue_body.rewrite(place.bodies, locks, issue, first)]
+    urls = place.post(issue, saved) if saved else {}
     left: list[Key] = []
     if saved:
 
@@ -146,12 +205,13 @@ def prune_one(
             left[:] = kept
             return new
 
-        issue_body.rewrite(bodies, locks, issue, second)
+        wrote.append(issue_body.rewrite(place.bodies, locks, issue, second))
     removed = [k for k in found if k not in left]
-    return {
+    item = {
         "issue": issue,
         "result": PRUNED,
         "removed": [{"run": r, "path": p} for r, p in removed],
         "saved": [{"run": r, "path": p, "url": u} for (r, p), u in urls.items()],
         "left": [{"run": r, "path": p} for r, p in left],
     }
+    return Pruned(item, functools.reduce(issue_body.merged_overwrites, (w.overwritten for w in wrote)))

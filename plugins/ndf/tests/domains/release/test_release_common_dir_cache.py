@@ -11,6 +11,8 @@ import pytest
 from ndf.core import places
 from ndf.domains.release import cli as release_cli
 
+from ._fakes import FakeHub
+
 
 def _git(cwd: Path, *args: str) -> None:
     subprocess.run(["git", "-c", "user.email=t@e", "-c", "user.name=t", *args], cwd=cwd, check=True, capture_output=True)
@@ -36,7 +38,7 @@ def test_main_dir_of_a_linked_worktree_is_the_main_one(tmp_path: Path) -> None:
     main = _repo(tmp_path / "main")
     linked = _linked(main, tmp_path / "linked")
     assert release_cli._main_dir(_args(linked)) == main
-    assert release_cli._hands(_args(linked)).repo_git.cwd == linked
+    assert release_cli._hands(_args(linked), FakeHub()).repo_git.cwd == linked
 
 
 def test_outside_git_main_dir_is_the_root(tmp_path: Path) -> None:

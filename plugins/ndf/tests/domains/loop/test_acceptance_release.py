@@ -233,6 +233,7 @@ class _FakeGit:
 @pytest.fixture
 def prune(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, last_result) -> Callable[..., dict]:
     monkeypatch.setattr(acceptance_release.git, "Git", _FakeGit)
+    (tmp_path / ".git").mkdir()
     # 本文のロックの保存先は `places` が git で求める。git を起動しない代わりを使うので、保存先も差し替える
     monkeypatch.setattr(places, "prepare_locks", lambda cwd: Path(cwd) / "locks")
     hub = _PruneHub(_map())

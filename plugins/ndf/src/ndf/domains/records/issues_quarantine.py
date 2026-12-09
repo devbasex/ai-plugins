@@ -472,7 +472,8 @@ def report_warnings(report: Mapping[str, Any]) -> list[str]:
             continue
         why = f"（{row['reason']}）" if "reason" in row else ""
         line = f"完全な削除で消さずに残した文書{why}: 元のパス {row.get('path')}、今ある場所 {row.get('target')}"
-        out.append(f"{line}。{row['restore']}" if "restore" in row else line)
+        more = [row[key] for key in ("restore", "detail") if key in row]  # `detail` は開閉を読めなかった理由と直し方
+        out.append("。".join([line, *more]))
     cause = report.get("cause")
     if report.get("status") == "stopped" and isinstance(cause, dict):
         where = f"がスプリント {report['machine_id']} で" if report.get("machine_id") else "が"

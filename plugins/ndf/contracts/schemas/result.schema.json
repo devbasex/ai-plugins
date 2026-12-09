@@ -250,6 +250,22 @@
             }
           },
           "description": "release-steps records: テストを始めてよい届け先と課題の組（行が無い組と保留の組。--bodies か --issues のときだけ。届け先を持たない記録では environment が null。#4580）"
+        },
+        "overwritten": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["issue", "journal_id", "user_id", "created_on"],
+            "properties": {
+              "issue": {"type": "integer", "minimum": 1},
+              "journal_id": {"type": "integer"},
+              "user_id": {"type": ["integer", "null"]},
+              "created_on": {"type": ["string", "null"]}
+            }
+          },
+          "description": "Redmine のチケットの本文を書く間に、ほかの人が変えた本文を上書きした履歴（番号・利用者・時刻）。NDF は戻さないので、必要なら Redmine の履歴から戻す（#5418）"
         }
       }
     },

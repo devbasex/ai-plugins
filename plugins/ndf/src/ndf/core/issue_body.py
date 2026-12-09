@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import NamedTuple, Optional, Protocol
+from typing import Any, NamedTuple, Optional, Protocol
 
 from filelock import FileLock, Timeout
 
@@ -87,7 +87,7 @@ class Rewritten(NamedTuple):
     overwritten: Optional[tuple[Overwrite, ...]] = ()
 
 
-def _merged(old: Optional[tuple[Overwrite, ...]], new: Optional[tuple[Overwrite, ...]]) -> Optional[tuple[Overwrite, ...]]:
+def merged_overwrites(old: Optional[tuple[Overwrite, ...]], new: Optional[tuple[Overwrite, ...]]) -> Optional[tuple[Overwrite, ...]]:
     """2 回の書き込みの上書きの報告を集める。上書きが 1 件も無く、どちらかが「確かめられない」なら `None`。"""
     if old is not None and new is not None:
         return old + new
@@ -95,6 +95,42 @@ def _merged(old: Optional[tuple[Overwrite, ...]], new: Optional[tuple[Overwrite,
     if not known:
         return None
     return known
+
+
+def body_lock_wait() -> float:
+    """本文のロックと、本文へ書く前の手元の記録のロックを待つ秒。"""
+    return limits.seconds("locks.append")
+
+
+def overwrite_extra(found: Iterable[tuple[int, Optional[tuple[Overwrite, ...]]]], more: Iterable[str] = ()) -> dict[str, Any]:
+    """番号ごとの上書きの報告（`Rewritten.overwritten`）を、工程の結果に足す項目（`outputs`・`warnings`）にする。上書きが無ければ空。
+
+    `more` は、同じ `warnings` の後ろに足すほかの警告。"""
+    rows: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for issue, overwritten in found:
+        if overwritten is None:
+            warnings.append(f"チケット #{issue}: 本文を書く間のほかの人の編集を上書きしたかを確かめられない")
+            continue
+        for o in overwritten:
+            rows.append({"issue": issue, **o._asdict()})
+            warnings.append(
+                f"チケット #{issue}: 本文を書く間の編集（履歴 {o.journal_id}・利用者 {o.user_id}・{o.created_on}）を上書きした。"
+                "必要なら Redmine の履歴から戻す"
+            )
+    warnings.extend(more)
+    return {**({"outputs": dict(overwritten=rows)} if rows else {}), **({"warnings": warnings} if warnings else {})}
+
+
+def add_overwrites(out: dict[str, Any], found: Iterable[tuple[int, Optional[tuple[Overwrite, ...]]]]) -> dict[str, Any]:
+    """組み終えた結果 `out` に、番号ごとの上書きの報告を足して返す。前から載っている報告と警告は残す。"""
+    extra = overwrite_extra(found)
+    if "warnings" in extra:
+        out["warnings"] = [*(out["warnings"] if "warnings" in out else ()), *extra["warnings"]]
+    if "outputs" in extra:
+        outputs = out["outputs"] if "outputs" in out else {}
+        out["outputs"] = {**outputs, **{k: [*(outputs[k] if k in outputs else ()), *rows] for k, rows in extra["outputs"].items()}}
+    return out
 
 
 class LockError(OSError):
@@ -137,7 +173,7 @@ def _rewrite_locked(
         written = store.write(issue, new)
         wrote = True
         if written is not None:
-            body, overwritten = written.body, _merged(overwritten, written.overwritten)
+            body, overwritten = (written.body, merged_overwrites(overwritten, written.overwritten))
         elif verify is None:
             body = new
         else:
@@ -163,7 +199,7 @@ def rewrite(
     読み直さない。ロックを待ち切れなければ `filelock.Timeout`、ロックを用意できなければ `LockError`、読み書きの失敗は `store` の例外（GitHub は `GitHubError`）をそのまま返す。
     """
     path = locks.path(issue)
-    lock = FileLock(str(path), timeout=limits.seconds("locks.append"))
+    lock = FileLock(str(path), timeout=body_lock_wait())
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         lock.acquire()

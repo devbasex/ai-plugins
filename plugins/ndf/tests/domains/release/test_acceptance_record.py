@@ -10,6 +10,7 @@ import pytest
 from ndf.adapters.github import Authored
 from ndf.domains.release import acceptance_record, acceptance_record_decide, record, record_decide
 from ndf.domains.release import cli as release_cli
+from ndf.domains.release.acceptance_record import github_issues
 from ndf.domains.release.acceptance_record_decide import AcceptanceError, AcceptanceMap, RunEntry
 
 from ._fakes import FakeHub, merged_node, pull
@@ -77,7 +78,7 @@ def _map(hub: FakeHub) -> AcceptanceMap:
 
 def test_record_pull_carries_both_tables_and_pulls_without_lines_carry_their_refs() -> None:
     hub = _hub()
-    record.write(hub, RELEASE, "main")
+    record.write(hub, RELEASE, "main", github_issues(hub))
     got = _map(hub)
     assert (got.commit, got.release_pr, got.release_head) == (MERGE, RELEASE, "r" * 40)
     first, second = got.runs
@@ -98,11 +99,11 @@ def test_record_pull_carries_both_tables_and_pulls_without_lines_carry_their_ref
 
 def test_rerun_keeps_the_first_acceptance_and_reads_nothing_more() -> None:
     hub = _hub()
-    record.write(hub, RELEASE, "main")
+    record.write(hub, RELEASE, "main", github_issues(hub))
     before = _map(hub)
     reads = len(hub.node_reads)
     hub.node_data[11] = merged_node(11, TRAILER.replace(RUN, "ffffffffffff"))
-    _made, written = record.write(hub, RELEASE, "main")
+    _made, written, _deferred = record.write(hub, RELEASE, "main", github_issues(hub))
     assert [w.result for w in written] == [record.KEPT, record.KEPT]
     assert _map(hub) == before and len(_records(hub, 11)) == 1 and len(hub.node_reads) == reads
 
@@ -111,7 +112,7 @@ def test_an_unmerged_included_pull_stops_before_writing_anything() -> None:
     hub = _hub()
     hub.node_data[12] = {**merged_node(12), "merged": False, "mergeCommit": None}
     with pytest.raises(AcceptanceError) as caught:
-        record.write(hub, RELEASE, "main")
+        record.write(hub, RELEASE, "main", github_issues(hub))
     assert hub.comments_of == {}
     assert release_cli._stopped_of(caught.value)["cause"]["kind"] == "precondition"
 
@@ -120,7 +121,7 @@ def test_a_strict_squash_release_pull_is_recorded_unmerged_with_the_parent_of_th
     hub = _hub()
     rel = pull(RELEASE, head="r" * 40, ref=f"release/v{VERSION}")
     rec = record_decide.Record(VERSION, RELEASE, (11, RELEASE))
-    got = acceptance_record.build_map(hub, rec, rel._replace(merge_sha=MERGE), MERGE)
+    got = acceptance_record.build_map(hub, rec, rel._replace(merge_sha=MERGE), MERGE, github_issues(hub))
     squash = next(r for r in got.runs if r.pr == RELEASE)
     assert (squash.head, squash.base, squash.merged_at) == ("r" * 40, f"parent-of-{MERGE}", "")
 
@@ -128,7 +129,7 @@ def test_a_strict_squash_release_pull_is_recorded_unmerged_with_the_parent_of_th
 def test_an_untrusted_pull_author_does_not_supply_the_run_lines() -> None:
     hub = _hub()
     hub.node_data[11] = merged_node(11, TRAILER + "\nRefs #3\n", author="stranger")
-    record.write(hub, RELEASE, "main")
+    record.write(hub, RELEASE, "main", github_issues(hub))
     first = _map(hub).runs[0]
     assert (first.issues, first.run, first.tables) == ((3,), "", ())
 
@@ -220,7 +221,7 @@ def test_valid_map_stops_on_an_edited_or_broken_record() -> None:
 def test_a_record_already_holding_acceptance_from_another_comment_is_not_rebuilt() -> None:
     hub = _hub()
     hub.comments_of[11] = [_comment(_acceptance_body("1" * 40))]
-    record.write(hub, RELEASE, "main")
+    record.write(hub, RELEASE, "main", github_issues(hub))
     assert hub.node_reads == [] and _map(hub).commit == "1" * 40
     assert [r.acceptance for r in _records(hub, 11)] == [None]
 
@@ -268,7 +269,7 @@ def _read(hub: FakeHub, issues: list[int] | None = None, bodies: bool = True) ->
 
 def test_records_takes_the_issues_and_targets_from_the_acceptance_without_reading_bodies() -> None:
     hub = _hub()
-    record.write(hub, RELEASE, "main")
+    record.write(hub, RELEASE, "main", github_issues(hub))
     written = len(hub.requests)
     got = _read(hub)
     # Refs だけの PR（#12）の Issue も入る。PR の本文と権限は読まない
@@ -281,7 +282,7 @@ def test_records_takes_the_issues_and_targets_from_the_acceptance_without_readin
 
 def test_records_marks_issues_whose_target_a_correction_changed_or_added() -> None:
     hub = _hub()
-    record.write(hub, RELEASE, "main")
+    record.write(hub, RELEASE, "main", github_issues(hub))
     held = _map(hub)
     fixed = held._replace(targets={**held.targets, 9: "999999999999", 11: "111111111111"})
     hub.comments_of[11].append(_comment(acceptance_record_decide.render_acceptance(fixed, 11, "直した")))
@@ -310,14 +311,14 @@ def _correct(hub: FakeHub, docs: dict, included: tuple[int, ...] = (11, 12)) -> 
         return [_doc(n, docs[head, n]) for n in sorted(numbers) if (head, n) in docs]
 
     given = acceptance_record.Given(11, VERSION, MERGE, RELEASE, included, None, "直した")
-    state, made, url = acceptance_record.record_acceptance(hub, given, lambda h: None, read)
+    state, made, url = acceptance_record.record_acceptance(hub, given, lambda h: None, github_issues(hub), read)
     assert state == acceptance_record.WRITTEN and url
     return made
 
 
 def test_record_acceptance_correction_keeps_targets_whose_reading_did_not_change() -> None:
     hub = _hub()
-    record.write(hub, RELEASE, "main")
+    record.write(hub, RELEASE, "main", github_issues(hub))
     before = _map(hub)
     docs = {("head-of-12", 7): "七", ("head-of-12", 8): "八", ("fixed-12", 7): "七", ("fixed-12", 8): "直した八"}
     # 読み比べが同じなら、訂正しても前の確認対象のハッシュ値を引き継ぐ
@@ -336,7 +337,7 @@ def test_record_acceptance_correction_needs_a_record_to_correct() -> None:
     hub = _hub()
     given = acceptance_record.Given(11, VERSION, MERGE, RELEASE, (11, 12), None, "直した")
     with pytest.raises(AcceptanceError, match="訂正する"):
-        acceptance_record.record_acceptance(hub, given, lambda h: None, lambda m, n: [])
+        acceptance_record.record_acceptance(hub, given, lambda h: None, github_issues(hub), lambda m, n: [])
     assert hub.comments_of == {}
 
 
@@ -398,7 +399,7 @@ def _given(unit: str | None = None, reason: str | None = None) -> acceptance_rec
 def test_record_acceptance_keeps_a_trusted_record_of_the_same_unit_without_reading_or_writing() -> None:
     hub = _hub()
     hub.comments_of[11] = [_comment(_unit_body("1" * 40, "a"))]
-    state, held, url = acceptance_record.record_acceptance(hub, _given("a"), lambda h: pytest.fail("書かない"))
+    state, held, url = acceptance_record.record_acceptance(hub, _given("a"), lambda h: pytest.fail("書かない"), github_issues(hub))
     assert (state, held.commit, held.unit, url) == (acceptance_record.KEPT, "1" * 40, "a", "")
     assert hub.node_reads == [] and len(hub.comments(11)) == 1
 
@@ -407,7 +408,7 @@ def test_record_acceptance_writes_when_the_held_record_is_untrusted_or_of_anothe
     for comments, unit in (([_comment(_acceptance_body("1" * 40), "stranger")], None), ([_comment(_unit_body("1" * 40, "b"))], "a")):
         hub = _hub()
         hub.comments_of[11] = list(comments)
-        state, made, url = acceptance_record.record_acceptance(hub, _given(unit), lambda h: None)
+        state, made, url = acceptance_record.record_acceptance(hub, _given(unit), lambda h: None, github_issues(hub))
         assert state == acceptance_record.WRITTEN and url and made.commit == MERGE and made.unit == unit
         assert len(hub.comments(11)) == 2
         assert acceptance_record.read_map(hub, 11, VERSION, unit) == made
@@ -417,7 +418,7 @@ def test_record_acceptance_correction_ignores_an_untrusted_record_to_correct() -
     hub = _hub()
     hub.comments_of[11] = [_comment(_acceptance_body("1" * 40), "stranger")]
     with pytest.raises(AcceptanceError, match="訂正する"):
-        acceptance_record.record_acceptance(hub, _given(reason="直した"), lambda h: None, lambda m, n: [])
+        acceptance_record.record_acceptance(hub, _given(reason="直した"), lambda h: None, github_issues(hub), lambda m, n: [])
     assert len(hub.comments(11)) == 1 and hub.node_reads == []
 
 
@@ -425,7 +426,7 @@ def _holder(hub: FakeHub) -> Any:
     from ndf.domains.release import record_unversioned
 
     shape = record_unversioned._Shape(hub.pull(RELEASE), MERGE, (11, 12), 11, None, ())  # type: ignore[arg-type]
-    return record_unversioned._holder_acceptance(hub, shape, VERSION)
+    return record_unversioned._holder_acceptance(hub, shape, VERSION, github_issues(hub))[0]
 
 
 def test_holder_acceptance_is_none_when_the_holder_has_a_trusted_record_of_the_value() -> None:

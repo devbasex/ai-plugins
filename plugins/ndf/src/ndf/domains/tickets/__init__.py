@@ -9,11 +9,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from ndf.adapters.redmine import RedmineError
 from ndf.core import issue_body, tracker
 from ndf.domains.tickets import read, write
 from ndf.domains.tickets.context import TicketsContext, context_of
 
-__all__ = ["TicketsContext", "context_of", "ticket_io"]
+__all__ = ["FAILURES", "TicketsContext", "context_of", "ticket_io"]
+
+# チケットの読み書きが止まるときの例外（呼び出し側が、その 1 件の失敗として結果に出す）
+FAILURES = (RedmineError, tracker.WriteError, tracker.CopyUnavailable, tracker.ConfigError)
 
 
 @dataclass(frozen=True)

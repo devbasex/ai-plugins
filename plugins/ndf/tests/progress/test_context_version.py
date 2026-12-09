@@ -55,7 +55,7 @@ def _given_to_verification(current: command.Current) -> dict:
     return invoke.resolve_inputs(stage, view.context())
 
 
-def test_the_released_version_goes_from_the_record_to_the_verification_input(monkeypatch):
+def test_the_released_version_goes_from_the_record_to_the_verification_input(monkeypatch, tmp_path):
     made = record_decide.Record(VERSION, 50, (11,))
     monkeypatch.setattr(release_cli, "_hub", lambda args: None)
     monkeypatch.setattr(
@@ -64,9 +64,10 @@ def test_the_released_version_goes_from_the_record_to_the_verification_input(mon
         lambda args: argparse.Namespace(section={"release": {}}, version_store={"kind": "file"}, has_version_number=True),
     )
     monkeypatch.setattr(names_decide, "formats_of", lambda section: None)
-    monkeypatch.setattr(record, "write", lambda *a: (made, []))
+    monkeypatch.setattr(record, "write", lambda *a: (made, [], []))
     report = release_cli.cmd_record(
         argparse.Namespace(
+            root=str(tmp_path),
             pr=50,
             production="main",
             production_sha=None,
