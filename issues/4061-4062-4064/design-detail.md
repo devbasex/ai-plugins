@@ -4,6 +4,12 @@
 
 ## 地図
 
+2026-11-29 に #4064 は取りやめた（設計書の決定 8）。この文書で「#4064」と付けた箇所は当時の設計の履歴で、#4061・#4062 の PR では実装しない。当たるのは、次の箇所である。
+
+- 地図の `contracts/hooks/guards.json`・`docs/contracts/hooks.md`・`hooks/main.py`・`hooks/dispatch.py` と、`ask.py`・`relay_busy.py` の先の拒否（`denied`）の受け取りと、`on_deadline` への第 3 引数 `denied` の追加。`ask.on_deadline` と `relay_busy.on_deadline` の本体の子の会話の見分け（引数は 2 つのまま）は #4061 の変更で、実装する
+- 節「確定した拒否の受け渡し（`dispatch.run`・`main`）」と「先の拒否を見る guard（`ask-forward`・`relay-busy`）」の全体
+- 節「手順書と表の説明」の `guards.json` と docstring の箇条
+
 パッケージ・モジュール構成（触るファイルだけ。新設のファイルは無い）:
 
 ```text
@@ -31,10 +37,10 @@ plugins/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `src/ndf/domains/relay/signals.py` | 変更 | 中継の会話の役割を決める | 標準ライブラリ | モジュール | `relay_role`（新設） |
-| `src/ndf/domains/hooks/guards/ask.py` | 変更 | 子の会話で先の拒否が無いときだけ質問を転送する | `signals` | モジュール | `check`・`on_deadline`（変更） |
+| `src/ndf/domains/hooks/guards/ask.py` | 変更 | 中継へ質問を転送するのは子の会話だけとする。中継への記録に成功した子の会話（`CHILD`）と、中継の外の会話（`OUTSIDE`）では、設定に従ってオーガナイザーと通知先へ今のとおり転送する（先の拒否を見るのは #4064 の履歴） | `signals` | モジュール | `check`（変更。#4061）・`on_deadline`（#4061 は 2 引数のまま本体で子の会話を見分ける。第 3 引数 `denied` の追加は #4064 の履歴） |
 | `src/ndf/domains/hooks/guards/ask_clear.py` | 変更 | 子の会話だけが閉じた質問を消す | `signals` | モジュール | `check`（変更） |
-| `src/ndf/domains/hooks/guards/relay_mark.py` | 変更 | 子の会話だけが次のセグメントのマーカーを書く | `signals` | モジュール | `check`（変更） |
-| `src/ndf/domains/hooks/guards/relay_busy.py` | 変更 | 子の会話で先の拒否が無いときだけ開始を記録する | `signals` | モジュール | `check`・`on_deadline`（変更）・`_target`（削除） |
+| `src/ndf/domains/hooks/guards/relay_mark.py` | 変更 | 子の会話だけが次のセグメントのマーカーを書く | `signals` | モジュール | `check`（変更。`relay_role` を一度だけ呼び、`CHILD` のときだけ書き込みへ進む）・`_counts`（変更。Stop で件数を書くかの判定。`relay_busy.is_child` の呼び出しを消し、`relay_role` を呼び直さない。`check` で判定済みの会話の役割を使い、ほかは今の入力の区別のまま確かめる。`relay-busy` が有効で、Stop の入力 `background_tasks` がリストなら件数を書く。空のリストなら 0 件を書き、値が欠けているかリストでなければ件数を書かない。#4061） |
+| `src/ndf/domains/hooks/guards/relay_busy.py` | 変更 | 子の会話だけが開始を記録する（先の拒否を見るのは #4064 の履歴） | `signals` | モジュール | `check`（変更。#4061）・`is_child`（削除。#4061。#4049 の設計での名前は `_target`）・`on_deadline`（#4061 は引数を 2 つ（`env`・`payload`）のまま、`is_child` の呼び出しを `relay_role` に置き換える。第 3 引数 `denied` の追加は #4064 の履歴） |
 | `src/ndf/domains/hooks/guards/context_limit.py` | 変更 | 子の会話だけに中継の案内を出す | `signals` | モジュール | `check`（変更） |
 | `src/ndf/domains/hooks/dispatch.py` | 変更 | 確定した拒否を積み、後の guard へ渡す | `tables`・`verdict` | `GuardServices`・モジュール | `run`（変更） |
 | `src/ndf/domains/hooks/main.py` | 変更 | 締め切りで確定した拒否を出す | `dispatch`・`tables` | `_Run`・モジュール | `_guards`・`_deadline_out`（変更） |
@@ -59,11 +65,11 @@ plugins/ndf/
 
 | guard | `OUTSIDE` | `NESTED` | `CHILD` |
 | --- | --- | --- | --- |
-| `ask-forward`（`check`） | 中継へ書かない。オーガナイザー・知らせは今のとおり | 中継・オーガナイザー・知らせのどれにも書かずに通す（質問は入れ子の claude の画面に出るだけ） | `relay_dir` で開き、起動の ID をロックの中で照らして書く。開けなければ拒否し、オーガナイザーと知らせにも書かない（今は中継の外として通す） |
+| `ask-forward`（`check`） | 中継へ書かない。オーガナイザー・知らせは今のとおり | 中継・オーガナイザー・知らせのどれにも書かずに通す（質問は入れ子の claude の画面に出るだけ） | `relay_dir` で開き、起動の ID をロックの中で照らして書く。書けたら、設定に従ってオーガナイザーと知らせへ今のとおり転送する。開けなければ拒否し、オーガナイザーと知らせにも書かない（今は中継の外として通す） |
 | `ask-forward`（`on_deadline`） | None | None | 保存先が開けなければ拒否。開ければ今のとおり（記録し終えた payload なら None、そうでなければ同じ `tool_use_id` の質問を消して拒否。消すのは起動の ID があるときだけ） |
 | `ask-answered`・`ask-closed` | 通す（消さない） | 通す（消さない） | 今のとおり |
 | `relay-marker` | 何もしない | 何もしない | 今のとおり（#4049 の Stop の件数の書き込みを含む） |
-| `relay-busy` | 何もしない | 何もしない | #4049 のとおり（`_target` の代わり） |
+| `relay-busy` | 何もしない | 何もしない | #4049 のとおり（`is_child` の代わり） |
 | `context-limit` | 中継の外の案内 | 中継の外の案内 | 中継の案内 |
 
 `ask-forward` の `NESTED` で知らせ（`outbox` の送信待ち）にも書かないのは、入れ子の質問は中継にもオーガナイザーにも回らず答える経路が無いので、「質問を待つ」と利用者へ送ると届かない質問を待たせるためである（設計文書の決定 1 の代償。`CHILD` で保存先が開けないときに知らせへ書かないのと同じ扱い）。
@@ -192,7 +198,7 @@ plugins/ndf/
 - `ask.on_deadline`
   - 事後条件: 次の順で照らし、保存先のパスにも質問のファイルにも触れる前に返す。(1) `denied` が空でなければ None（先の拒否が出力に出るので、この guard は理由を足さない。`check` は書いていない）。(2) `relay_role(env, payload.get("session_id"))` が `CHILD` でなければ None。(3) 保存先が開けなければ拒否。(4) 記録し終えた payload なら None。(5) `relay_launch(env)` が None なら消さずに拒否、あれば同じ `tool_use_id` の質問をその起動の ID で消して拒否（`drop_question` を `launch=None` で呼ばない）
 - `relay_busy.check`・`relay_busy.on_deadline`
-  - 事後条件: `denied` が空でなければ、#4049 の先に行う判定より前に None（ファイルに触れず、guard の表の読み込みと構文解析もしない）。#4049 の `_target(env, session_id)` は `relay_role(env, session_id) == CHILD` に置き換える
+  - 事後条件: `denied` が空でなければ、#4049 の先に行う判定より前に None（ファイルに触れず、guard の表の読み込みと構文解析もしない）。#4049 の `is_child(env, session_id)`（#4049 の設計での名前は `_target`）は `relay_role(env, session_id) == CHILD` に置き換える
 
 ### 単体テストの観点
 
@@ -204,8 +210,8 @@ plugins/ndf/
 
 ## 手順書と表の説明
 
-満たす決定: 決定 1・5
+満たす決定: 決定 1（決定 5 は #4064 の履歴）
 
 - `skills/development-workflow/references/relay.md` の「質問の hook とラッパーは、同じロックで順番をそろえる」の節に、hook が書く・消すのは子の会話（入力の `session_id` が `NDF_RELAY_SESSION`）だけで、入れ子の claude は中継の外として扱うことを 1 段落足す
-- `contracts/hooks/guards.json` の `summary` の `fail_closed` の文に、「締め切りで打ち切られた実行は、それまでに確定した拒否（案内へ下げないもの）を出し、`on_deadline` は先に拒否した guard の名前（確定した拒否の guard と、先に呼ばれて拒否を返した `on_deadline` の guard と、先に呼ばれて例外を出し `GUARD_FAILED` の拒否に変えた `on_deadline` の guard を拒否した順に）を第 3 引数で受ける」を足す。`docs/contracts/hooks.md` は `ndf check --write-spec` で作り直す
-- `hooks/main.py` と `hooks/dispatch.py` の冒頭の docstring の締め切りの記述を同じ約束に直す
+- （#4064 の履歴。#4061・#4062 の PR では変えない）`contracts/hooks/guards.json` の `summary` の `fail_closed` の文に、「締め切りで打ち切られた実行は、それまでに確定した拒否（案内へ下げないもの）を出し、`on_deadline` は先に拒否した guard の名前（確定した拒否の guard と、先に呼ばれて拒否を返した `on_deadline` の guard と、先に呼ばれて例外を出し `GUARD_FAILED` の拒否に変えた `on_deadline` の guard を拒否した順に）を第 3 引数で受ける」を足す。`docs/contracts/hooks.md` は `ndf check --write-spec` で作り直す
+- （#4064 の履歴。#4061・#4062 の PR では変えない）`hooks/main.py` と `hooks/dispatch.py` の冒頭の docstring の締め切りの記述を同じ約束に直す

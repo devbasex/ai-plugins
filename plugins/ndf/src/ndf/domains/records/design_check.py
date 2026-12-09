@@ -143,7 +143,7 @@ def from_base(root: Path, base: str, remote: str, git_of: Callable[[Path], git.G
         changed = _name_status(g.run(*_NAMES_DIFF, fork, "--"))
         untracked = [p for p in g.run("ls-files", "--others", "--exclude-standard", "-z").split("\0") if p]
         changed += [_Changed(None, p, True) for p in untracked]
-        changed = [c for c in changed if issue_docs.DESIGN_FILE.match(c.new)]
+        changed = [c for c in changed if issue_docs.design_issues(c.new)]
         tracked = [c for c in changed if not c.whole]
         found: dict[str, _Part] = {}
         befores: list[Optional[bytes]] = []

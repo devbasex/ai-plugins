@@ -770,19 +770,25 @@
         },
         "lane": {
           "type": "string",
+          "description": "変えるレーン（1 本）。--from とは一緒に渡さない",
           "x-ndf-positional": true
         },
         "--touches": {
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "レーンが触る場所。前後の順序がない 2 本のレーンで触る場所が重なると、計画の検査で変更を拒否する"
         },
         "--after": {
           "type": "array",
           "items": {
             "type": "string"
           }
+        },
+        "--from": {
+          "type": "string",
+          "description": "複数のレーンの変更を持つ JSON ファイル（形は parallel-plan.schema.json の $defs/lane_changes）。{\"changes\": [{\"lane\": \"<レーン>\", \"after\": [...], \"touches\": [...]}, ...]} の形で、各件は after か touches の少なくとも 1 つを持つ。すべてを当てた後の計画に検査を 1 回だけかけ、新しく当たればどのレーンも記録しない。レーンの位置引数・--touches・--after とは一緒に渡さない"
         },
         "--request": {
           "type": "string"
@@ -794,8 +800,37 @@
       "required": [
         "subcommand",
         "plan",
-        "lane",
         "--reason"
+      ],
+      "dependentSchemas": {
+        "--from": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "--touches"
+                ]
+              },
+              {
+                "required": [
+                  "--after"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "lane"
+          ]
+        },
+        {
+          "required": [
+            "--from"
+          ]
+        }
       ]
     },
     {

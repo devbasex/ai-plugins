@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import subprocess
 from datetime import UTC, datetime
@@ -17,10 +18,13 @@ from ndf.core import durable, places
 from ndf.progress import command, definition, lane, model, plan, store
 from ndf.progress.lane import fold
 from ndf.progress.lane import launch
+from ndf.progress.plan import after_refs
 from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import run as plan_run
 from plan_decls import REPO, doc, sprint_decl, sprint_doc, work
 from plan_decls import decl as _decl
+from plan_cli_calls import event_counts as _event_counts
+from plan_cli_calls import outside_sprint as _outside_sprint
 from plan_cli_calls import run_cli as _cli
 from plan_cli_calls import sprint_of_lane as _sprint_of_lane
 from plan_cli_calls import write_plan_file as _plan_file
@@ -117,7 +121,8 @@ def test_recorded_limits_of_older_versions_are_read_as_no_change(opened):
         ]
         plan._append(conn, pid, old)
     view, rows = _view(opened, pid)
-    assert (view, rows) == before
+    # 判定の入力の番号（#5298）は事象の番号なので、レーンの変更の事象が増えれば進む
+    assert (dataclasses.replace(view, input_seqs=before[0].input_seqs), rows) == before
     legacy = {**created, "max_lanes": 6, "max_plans": 6}
     assert fold._plan_base(pid, legacy, "running").name == view.name
     spec = fold._spec("c", {"machine_id": "t-c", "kind": "sprint", "plans": 2, "touches": ["src/c"], "after": []})
@@ -502,7 +507,7 @@ def test_the_two_plans_make_lanes_whose_rows_are_the_works_in_order(opened, tmp_
     view, rows = _view(opened, pid)
     assert view.source == source and view.lanes["lfac"].sprint_plan == "s2400"
     assert view.lanes["lfac"].touches == ("plugins/ndf/skills/cross-review/", "docs/") and rows["lfac"][1].touches == ("docs/",)
-    assert plan._works_by_lane(view, rows) == {"lfac": {"review-scope": "r1", "issue-3010": "r2"}}
+    assert after_refs.works_by_lane(view, rows) == {"lfac": {"review-scope": "r1", "issue-3010": "r2"}}
     # 先のレーンが終われば、作業の最初の行が実装のフェーズへ入れる（スプリントの行は after を見ずに始まる。#4050 の決定 2）
     _run_sprint(opened, pid, "lroot", "r1", "s-root")
     view, rows = _view(opened, pid)
@@ -940,24 +945,10 @@ def test_cli_row_start_resumed_end_by_sprint(repo, capsys, tmp_path):
     code, out = _cli(capsys, "row", "end", last, "--outcome", "completed")
     assert code == 0 and _ok_row(out) == (f"スプリント {last} の行を完了にした", {"next_row": None})
     # #4558 の条件 6: 終わった行へ同じ ID で再度 end しても、何も書かずに ok を返す（冪等）
-    before = _event_counts(repo)
+    before = _event_counts(repo, "p6")
     code, out = _cli(capsys, "row", "end", last, "--outcome", "completed")
     assert code == 0 and _ok_row(out) == (f"スプリント {last} の行を完了にした", {"next_row": None})
-    assert _event_counts(repo) == before
-
-
-def _event_counts(repo: Path) -> dict[str, int]:
-    root = command.store_root_of(repo)
-    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
-        view, _ = lane.read_plan(conn, plan.plan_id(command.repo_id(repo), "p6"))
-        ids = [view.machine_id, *(s.machine_id for s in view.lanes.values())]
-        return {i: len(store.read_events(conn, i)) for i in ids}
-
-
-def _outside_sprint(repo: Path) -> str:
-    root = command.store_root_of(repo)
-    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
-        return store.create_machine(conn, ("sprint", command.repo_id(repo), "outside"), None, None, [])
+    assert _event_counts(repo, "p6") == before
 
 
 @pytest.mark.parametrize("which", ["unknown", "row_name", "outside"])
@@ -966,13 +957,13 @@ def test_cli_row_end_and_resumed_refuse_an_id_without_a_lane_row(repo, capsys, t
     # 何も書かずに refused（終了コード 1）で断り、渡した ID とスプリントのステートマシンの ID を渡す案内を返す
     _cli(capsys, "start", _plan_file(tmp_path / "plan.json", _doc(_decl("a", [[1]]))))
     sid = {"unknown": lambda: "nothing", "row_name": lambda: "r1", "outside": lambda: _outside_sprint(repo)}[which]()
-    before = _event_counts(repo)
+    before = _event_counts(repo, "p6")
     for argv in (("end", sid, "--outcome", "completed"), ("resumed", sid)):
         code, out = _cli(capsys, "row", *argv)
         assert out["status"] == "stopped" and code == causes.exit_code("refused") == 1
         assert out["cause"]["kind"] == "refused" and sid in out["cause"]["detail"]
         assert "スプリントのステートマシンの ID" in out["cause"]["detail"]
-    assert _event_counts(repo) == before
+    assert _event_counts(repo, "p6") == before
 
 
 @pytest.mark.parametrize(

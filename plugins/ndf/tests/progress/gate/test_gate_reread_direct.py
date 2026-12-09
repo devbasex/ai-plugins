@@ -80,7 +80,7 @@ def test_a_pushed_fix_reruns_the_review_and_the_next_direct_reading_gets_the_rec
     tid = old_table()
     flow.turn(tid)
     pushed = "c" * 40
-    again = {"commit": pushed, "docs": ["issues/issue-9999-design.md"]}
+    again = {"commit": pushed, "docs": ["issues/9999/design.md"]}
     fixed = result.result("script", "ok", "文書を直した", outputs={"review_again": again})
     out = gate.reread(st, tid, flow.repo, _reading_env(env, fixed, []))
     assert out["status"] == "ok" and out["next"]["argv"][2] == "wait" and gate.waiting(run.read(st, tid)) is None

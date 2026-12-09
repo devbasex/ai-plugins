@@ -6,7 +6,6 @@ import argparse
 import hashlib
 import json
 import os
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -19,14 +18,19 @@ from ndf.adapters import git_layout
 from ndf.checks import spec_model
 from ndf.contracts import internal
 from ndf.core import issue_docs
-from ndf.progress import command, definition, model, requirements_stage, stages, store
+from ndf.progress import command, definition, model, requirements_stage, requirements_stash, stages, store
 from ndf.progress.gate import finishing
 from ndf.progress.gate import entry
 from ndf.progress.requirements_stage import MoveStep
+from requirements_move import BODY, ISSUE, MOVED, OLD
+from requirements_move import git as _git
+from requirements_move import machine as _machine
+from requirements_move import move as _move
+from requirements_move import stash as _stash
+from requirements_move import steps as _steps
+from requirements_move import write as _write
 
-ISSUE = 3369
 STAGE = requirements_stage.STAGE
-BODY = "# 要求仕様書\n\n元の Issue: https://github.com/o/r/issues/3369\n".encode()
 
 
 def _run(capsys, last_result, *argv: str) -> tuple[int, dict]:
@@ -135,7 +139,7 @@ def test_requirements_at_creation_records_each_path_with_its_sha256(repo, capsys
     [
         (None, "requirements_docs が無い"),
         ([], "要求仕様書のパスが無い"),
-        (["issues/issue-1-requirements.md"], "対象の Issue の要求仕様書でない"),
+        (["issues/1/requirements.md"], "対象の Issue の要求仕様書でない"),
     ],
 )
 def test_requirements_at_creation_refuses_an_output_without_the_path_of_each_issue(repo, capsys, tmp_path, last_result, paths, words):
@@ -433,52 +437,6 @@ def test_the_run_of_the_result_of_show_resolves_from_the_location_of_the_schema_
 
 # --- 要求仕様書の移送（`ndf progress move-requirements`。受け入れ条件 2） ---------------------------------------
 
-MOVED = issue_docs.requirements_path(ISSUE)
-OLD = "# 要求仕様書（コミット済みの旧版）\n".encode()
-
-
-def _git(repo: Path, *args: str) -> None:
-    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *args], check=True, capture_output=True)
-
-
-def _write(root: Path, body: bytes) -> None:
-    (root / MOVED).parent.mkdir(parents=True, exist_ok=True)
-    (root / MOVED).write_bytes(body)
-
-
-def _machine(repo: Path, tmp_path: Path, capsys, last_result, *, tracked: bool = False) -> tuple[str, Path]:
-    """要求仕様書 `BODY` を記録したステートマシンと、別のブランチの worktree。`tracked` なら旧版をコミットしておく。"""
-    if tracked:
-        _write(repo, OLD)
-        _git(repo, "add", MOVED)
-    _git(repo, "commit", "-q", "--allow-empty", "-m", "init")
-    wt = tmp_path / "wt"
-    _git(repo, "worktree", "add", "-q", "-b", "sprint/x", str(wt))
-    _write(repo, BODY)
-    out = tmp_path / "req.json"
-    out.write_text(json.dumps({"steps": [], "summary": "要求を書いた", "outputs": {"requirements_docs": [MOVED]}}))
-    code = command.main(["new", "s1", "--mode", "standard", "--issues", str(ISSUE), "--requirements", str(out)])
-    made = last_result(capsys.readouterr().out)
-    assert code == 0, made
-    return made["metrics"]["machine_id"], wt
-
-
-def _move(capsys, last_result, tid: str, wt: Path) -> tuple[int, dict]:
-    code = entry.progress_main(["move-requirements", tid, "--to", str(wt)])
-    return code, last_result(capsys.readouterr().out)
-
-
-def _steps(tid: str) -> list[str]:
-    root = command.store_root_of(Path.cwd())
-    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
-        events = store.read_events(conn, tid)
-    return [e.draft.payload["step"] for e in events if e.draft.kind == requirements_stage.MOVE_EVENT]
-
-
-def _stash(repo: Path, tid: str) -> Path:
-    return repo / "issues" / f"{requirements_stage.STASH_PREFIX}{requirements_stage.run_mark(tid)}-{Path(MOVED).name}"
-
-
 # --- 再開する順 ---------------------------------------------------------------------------------------
 
 
@@ -716,7 +674,7 @@ def test_a_failed_write_puts_the_document_back_and_removes_the_empty_stash(repo,
     def refused(*args, **kwargs):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(requirements_stage.worker_paths, "write_file", refused)
+    monkeypatch.setattr(requirements_stage.worker_paths, "create_file", refused)
     code, out = _move(capsys, last_result, tid, wt)
     assert code != 0 and out["cause"]["kind"] == "precondition", out
     assert (repo / MOVED).read_bytes() == BODY and not _stash(repo, tid).exists()
@@ -816,8 +774,8 @@ def test_a_failed_put_back_reports_where_the_document_is_kept(repo, tmp_path, ca
     def refused(*args, **kwargs):
         raise PermissionError(13, "Permission denied")
 
-    monkeypatch.setattr(requirements_stage.worker_paths, "write_file", refused)
-    monkeypatch.setattr(requirements_stage, "_unstash", refused)
+    monkeypatch.setattr(requirements_stage.worker_paths, "create_file", refused)
+    monkeypatch.setattr(requirements_stash, "unstash", refused)
     code, out = _move(capsys, last_result, tid, wt)
     assert code != 0 and out["cause"]["kind"] == "precondition", out
     kept = _stash(repo, tid) / Path(MOVED).name
@@ -843,9 +801,12 @@ def test_a_document_put_back_by_a_failed_rewrite_elsewhere_is_moved_again_to_the
         entry.progress_main(["move-requirements", tid, "--to", str(wt)])
     capsys.readouterr()
     with monkeypatch.context() as m:
-        m.setattr(requirements_stage.worker_paths, "write_file", _refused)
+        m.setattr(requirements_stage.worker_paths, "create_file", _refused)
         code, out = _move(capsys, last_result, tid, other)
     assert code != 0 and (repo / MOVED).read_bytes() == BODY and not _stash(repo, tid).exists(), out
+    # 置き換えの途中で作れなくても、移送先のコミット済みのファイルは元の名前に戻り、退けた名前を残さない（PR 5371 の r12-1）
+    assert [p.name for p in (other / MOVED).parent.iterdir()] == ([Path(MOVED).name] if tracked else [])
+    assert (other / MOVED).read_bytes() == OLD if tracked else not (other / MOVED).exists()
     code, out = _move(capsys, last_result, tid, wt)
     assert code == 0, out
     assert (wt / MOVED).read_bytes() == BODY and _steps(tid)[-1] == "done"

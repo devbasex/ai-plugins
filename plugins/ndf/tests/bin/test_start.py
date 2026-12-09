@@ -152,3 +152,27 @@ def test_a_failed_sync_stops_with_one_result_line_and_deps_missing(start, capsys
     report = json.loads(out[0])
     assert (report["status"], report["summary"], report["cause"]) == ("stopped", detail, {"kind": "deps_missing", "detail": detail})
     assert code == causes.exit_code("deps_missing") == 69
+
+
+@pytest.mark.parametrize(
+    "environ, shown",
+    [
+        ({"PWD": "/work/gone"}, "/work/gone"),  # 絶対パスはそのまま出す
+        ({"PWD": "gone"}, "（不明）"),  # 相対パスは場所を示さない
+        ({}, "（不明）"),  # PWD が無い
+    ],
+)
+def test_5331_8_a_missing_cwd_stops_with_the_path_and_precondition(start, capsys, environ, shown):
+    # #5331 の受け入れ条件 8: bin/ndf は作業ディレクトリが読めなければ、依存を用意する前にここを呼ぶ。
+    # 消えたパス（PWD が絶対パスのときだけ）を出し、ネットワークの問題として出さない
+    code = start.emit_cwd_missing(environ)
+    captured = capsys.readouterr()
+    out = captured.out.splitlines()
+    assert len(out) == 1
+    report = json.loads(out[0])
+    summary = f"作業ディレクトリ {shown} が無い。在るディレクトリへ移ってから実行し直す"
+    assert (report["tool"], report["status"], report["summary"]) == ("cli", "stopped", summary)
+    assert report["cause"]["kind"] == "precondition"
+    assert "ネットワーク" not in captured.out + captured.err
+    assert summary in captured.err
+    assert code == causes.exit_code("precondition") == 3

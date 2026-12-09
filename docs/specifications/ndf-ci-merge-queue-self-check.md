@@ -16,7 +16,7 @@
 
 | 経路 | 選ぶ条件 | 承認と設定のバージョンを照らすもの | `outputs.queue_check` |
 | --- | --- | --- | --- |
-| キューの検査で照らす経路 | 下の 3 つの条件がそろう | キューの検査（マージの直前）と NDF の読み直し | `checked` |
+| キューの検査で照らす経路 | 下の 3 つの条件がそろう | キューの検査（マージの直前）と NDF の読み直し | 載らない |
 | NDF だけで照らす経路 | 3 つの条件のどれかが欠ける | NDF。入れる前・入れた後・キューを出るまでの読み直しと、マージ後の照合 | `self` |
 
 3 つの条件は、`core/merge_method.py` の `queue_checkable` が判定する。
@@ -47,7 +47,7 @@
 | `core/merge_method.py` の `queue_checkable`・`queue_route` | 3 つの条件のうち満たさないものを返し、経路（`CHECKED`・`SELF`）を選ぶ |
 | `ci_plan.py` | 経路を `Plan.route` に持たせる。条件の欠けを `refused` にしない。失効した投入済み PR を外す処理（`expire_entry`）を 1 か所に持つ |
 | `ci_queue.py`・`ci_queue_earlier.py`・`ci_queue_expiry.py` | NDF だけで照らす経路の、入れる前の待ち・投入・入れた後の確認・自己外し・キューを出るまでの読み直し |
-| `ci_queue_merged.py` | マージ後の設定と承認の照合（`outputs.config_drift`・`approval_revoked`・`entry_unbound`） |
+| `ci_queue_merged.py` | マージ後の設定と承認の照合（`outputs.config_drift`・`approval_revoked`・`entry_unbound`）。通常のマージの突き合わせと記録の書式も持つ |
 | `core/merge_approval.py` | 追加の記録の種類（`kind`）と、外した記録（`ndf:merge-queue-removal`）の書式と数え方 |
 | `adapters/github_queue.py` | キューの項目・先行 PR の変更ファイル・マージ前のコミットを読む |
 | `ci_setup.py`・`ci_setup_apply.py` | `ndf ci queue-setup` の読み取り・提示・回答と、適用 |
@@ -84,7 +84,7 @@ graph TD
 
 - 対象: `merge.method` が `merge-queue` で、マージを `ndf ci merge` が担う PR（承認に結び付けた呼び出し）
 - 対象外: `ndf release-steps merge` を CD が実行してマージする PR。`merge.actor: human` の設定
-- `direct` と規則のある `strict` で `--approved-config` を受けた呼び出しは、これまでどおり `refused` で止まる
+- `direct` と規則のある `strict` は対象外。承認に結び付けた呼び出しはキューを使わない通常のマージで送る（[ndf-release-approval-plain-merge.md](ndf-release-approval-plain-merge.md)）
 - `queue-setup` が変えるのは対象のルールセットだけである。`--org` を使うと組織のルールセットが変わり、影響はそのルールセットが当たる組織内のほかのリポジトリにも及ぶ
 
 ## 仕様
@@ -122,9 +122,9 @@ graph TD
 | 場合 | 結果 |
 | --- | --- |
 | 3 つの条件のどれかが欠ける | NDF だけで照らす経路でキューへ入れる。`outputs.queue_check` は `self` |
-| 3 つの条件がそろう | キューの検査で照らす経路。`outputs.queue_check` は `checked` |
+| 3 つの条件がそろう | キューの検査で照らす経路。`outputs.queue_check` は載らない |
 | 規則を読めない・merge queue が無い | `refused` |
-| `direct`・規則のある `strict` | `refused` |
+| `direct`・規則のある `strict` | キューを使わない通常のマージで送る（[ndf-release-approval-plain-merge.md](ndf-release-approval-plain-merge.md)） |
 | `--approved-config` だけを受け、`--presentation` か `--approval` が無い | `refused`。停止理由に足りない引数を示す |
 
 ### NDF だけで照らす経路の処理の流れ
@@ -216,6 +216,8 @@ sequenceDiagram
   コミットの形が方式と矛盾する、方式の記録が無く squash と rebase を区別できない、コミット数や親を読めないときは `unknown` にする
 - 承認の照合: マージより前に承認の取り消しの記録があれば `outputs.approval_revoked` を返す。提示の更新・書き手の違い・記録の欠落など、取り消しと区別できない証跡の不足と、取り消しとマージの前後を決められないときは `unknown` にする
 - 結び付けを書けないままマージされた項目は、投入の応答の追加時刻か結び付けの項目の識別子と照合できた追加の記録に限って承認を確定し、`outputs.entry_unbound` で知らせる。照合できなければ `config_drift` と `approval_revoked` を `unknown` にする
+
+**通常のマージとの共有**: `outputs.config_drift` と `approval_revoked` は、承認に結び付いた通常のマージ（`direct` と規則のある `strict`）でも同じ意味で使う。適用前のコミットの設定を承認したバージョンと照らす部分（`config_drift_at`）と、承認の取り消しの判定（`revoked_before`）を両方の経路が呼ぶ。キューの経路は適用前のコミットを求めてから `config_drift_at` を呼ぶ。通常のマージは、`pending` などの値と記録を持ち、`entry_unbound`・`queue_check` は載せない（[ndf-release-approval-plain-merge.md](ndf-release-approval-plain-merge.md)）。
 
 #### この経路が保証しないこと
 
@@ -337,7 +339,7 @@ B1・B4・B5・B6 は、組織のルールセットが当たるすべてのリ�
 | `ci_budget` | 工程のパラメータ表（`--budget` で上書き） | キューの待ちの通算の秒 |
 | 変更前の JSON と会話の回答の原文 | `.ndf/var/queue-setup/` の下（追跡しない） | 手で戻すときの元と、回答の全文 |
 
-`ndf ci merge` の結果に足したキーは `outputs.queue_check`（`self`・`checked`）、`outputs.config_drift`（`drift`・`unknown`）、`outputs.approval_revoked`、`outputs.entry_unbound` である。既存の引数と返りのキーは消していない。`queue-setup` の引数の仕様記述は `plugins/ndf/contracts/schemas/io/ci.args.schema.json` にある。
+`ndf ci merge` の結果に足したキーは `outputs.queue_check`（`self`）、`outputs.config_drift`（`drift`・`unknown`）、`outputs.approval_revoked`、`outputs.entry_unbound` である。`outputs.queue_check` は NDF だけで照らす経路の結果にだけ載り、キューの検査で照らす経路の結果には載らない。結果のスキーマ（`plugins/ndf/contracts/schemas/result.schema.json`）の列挙には `checked` もあるが、今の実装は返さない。結果を読む側は `checked` を必須にしない。既存の引数と返りのキーは消していない。`queue-setup` の引数の仕様記述は `plugins/ndf/contracts/schemas/io/ci.args.schema.json` にある。
 
 PR のコメントの記録は次のとおりである。
 
@@ -382,11 +384,11 @@ PR のコメントの記録は次のとおりである。
 
 ## テスト観点
 
-テストは `plugins/ndf/tests/` の `adapters/test_ci_cli_queue_self.py`・`test_ci_cli_queue_merged.py`・`test_ci_queue_after_check.py`・`test_ci_cli_queue_setup.py`・`test_ci_cli_queue_setup_apply.py`・`test_ci_cli_target.py`・`test_ci_cli_queue_check.py`・`test_merge_queue.py`・`test_github_rules.py`・`test_github_merge.py`、`core/test_ruleset_permission.py`・`test_merge_queue_records.py` にある。待ちは偽の時計で確かめ、実際の時間を待たない。
+テストは `plugins/ndf/tests/` の `adapters/test_ci_cli_queue_self.py`・`test_ci_cli_queue_merged.py`・`test_ci_queue_after_check.py`・`test_ci_cli_queue_setup.py`・`test_ci_cli_queue_setup_apply.py`・`test_ci_cli_target.py`・`test_ci_cli_target_queue_wait.py`・`test_ci_cli_queue_check.py`・`test_merge_queue.py`・`test_github_rules.py`・`test_github_merge.py`、`core/test_ruleset_permission.py`・`test_merge_queue_records.py` にある。待ちは偽の時計で確かめ、実際の時間を待たない。
 
 - 3 つの条件を 1 つずつ欠いた場合とすべて欠いた場合で、`refused` にならずキューへの追加が送られ、`outputs.queue_check` が `self` になること。条件 3 は SHA 固定だけで形が違う場合と定義の取得の失敗も `self` を選ぶこと
 - 3 つの条件がそろうとき、先行 PR の確認を行わず、キューの検査が先に並んだ PR の設定の変更を失敗にすること
-- `direct`・規則のある `strict` と、`--approved-config` だけの呼び出しが `refused` で止まること
+- `merge-queue` で `--approved-config` だけの呼び出しが `refused` で止まること
 - 設定を変えうる先行 PR があると入れずに待ち、上限で `ci_pending` と `--requeue` の無い `next` を返すこと。改名（`previous_filename`）と確認できない改名も変えうるものとして扱うこと
 - 入れた直後に先行 PR が現れると自分を外して待ちへ戻り、再投入の上限に当たらないこと。自己外しが 3 回目で `ci_pending` になり `next` を返さないこと。外した直後に中断した打ち直しが `after-earlier-entry` になり、外した記録が無いときや項目が残るときはならないこと。`kind` の無い記録を上限に数えること
 - キューが 10 ページを超える・変更ファイルが 3,000 件を超える・`changed_files` を読めないときに待ち、3,000 ちょうどは完全として扱うこと。読む間に HEAD が変わると読み直すこと

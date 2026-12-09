@@ -2,7 +2,7 @@
 
 提示に結び付いたマージの照らし合わせ（`ci_plan.bound_check`）が止めればそれを返し、CD の照らし合わせ（`trail.cd_mvv_stale`）と
 証跡の判定（`_approved_by`）を打たない。通れば CD の扱う PR で古い MVV 判定を `approval_stale` にし、どちらも通れば `_approved_by`
-の値を返す。コメントの一覧は要るときだけ 1 回読み、3 つの判定へ同じ一覧を渡す。
+の値を返す。コメントの一覧は必要なときだけ 1 回読み、3 つの判定へ同じ一覧を渡して、呼び手にも返す（#4990）。
 """
 
 from __future__ import annotations
@@ -91,8 +91,8 @@ def test_a_bound_stop_is_returned_without_the_cd_check_or_the_trail(monkeypatch)
     stop = {"kind": "bound"}
     calls = _wire(monkeypatch, cd=True, bound_stop=stop, old="古い")
     hub = _Hub()
-    approved_by, bound, stopped = _call(_args("q1", "c1"), hub)
-    assert (approved_by, stopped) == (None, stop)
+    approved_by, bound, stopped, seen = _call(_args("q1", "c1"), hub)
+    assert (approved_by, stopped, seen) == (None, stop, SEEN)
     assert bound is not None and bound.approval == "q1"
     assert calls.cd_stale == [] and calls.approved_by == []
     assert hub.read == [7]
@@ -101,7 +101,7 @@ def test_a_bound_stop_is_returned_without_the_cd_check_or_the_trail(monkeypatch)
 def test_an_old_mvv_of_a_cd_pull_stops_as_stale_with_the_pull_number(monkeypatch) -> None:
     calls = _wire(monkeypatch, cd=True, old="古い MVV 判定")
     hub = _Hub()
-    approved_by, bound, stopped = _call(_args(), hub)
+    approved_by, bound, stopped, _ = _call(_args(), hub)
     assert approved_by is None and bound is None
     assert stopped is not None and stopped == ci_cli._stale(TARGET, "#7 の古い MVV 判定")
     assert calls.cd_stale == [(CD_NOW, SEEN)] and calls.approved_by == []
@@ -112,7 +112,7 @@ def test_passing_both_checks_returns_the_trail_with_the_same_comments(monkeypatc
     unapproved = {"kind": "gate"}
     calls = _wire(monkeypatch, cd=True, approved=(None, unapproved))
     hub = _Hub()
-    assert _call(_args(), hub) == (None, None, unapproved)
+    assert _call(_args(), hub) == (None, None, unapproved, SEEN)
     assert calls.bound_check == [SEEN] and calls.cd_stale == [(CD_NOW, SEEN)] and calls.approved_by == [SEEN]
     assert hub.read == [7]
 
@@ -120,8 +120,8 @@ def test_passing_both_checks_returns_the_trail_with_the_same_comments(monkeypatc
 def test_a_bound_merge_with_the_current_config_reads_the_comments_once(monkeypatch) -> None:
     calls = _wire(monkeypatch, cd=True)
     hub = _Hub()
-    approved_by, bound, stopped = _call(_args("q1", "c1"), hub)
-    assert (approved_by, stopped) == ("octocat", None)
+    approved_by, bound, stopped, seen = _call(_args("q1", "c1"), hub)
+    assert (approved_by, stopped, seen) == ("octocat", None, SEEN)
     assert bound == merge_approval.BoundNow("p", "q1", "a" * 40, "main", "c1", bound.merger)
     assert hub.read == [7] and calls.approved_by == [SEEN]
 
@@ -129,7 +129,7 @@ def test_a_bound_merge_with_the_current_config_reads_the_comments_once(monkeypat
 def test_without_a_cd_or_a_bound_merge_the_comments_are_not_read(monkeypatch) -> None:
     calls = _wire(monkeypatch, cd=False)
     hub = _Hub()
-    assert _call(_args(), hub) == ("octocat", None, None)
+    assert _call(_args(), hub) == ("octocat", None, None, None)
     assert hub.read == [] and calls.bound_check == [None] and calls.cd_stale == [] and calls.approved_by == [None]
 
 
@@ -137,7 +137,7 @@ def test_a_bound_merge_with_another_config_does_not_read_the_comments(monkeypatc
     stop = {"kind": "config"}
     calls = _wire(monkeypatch, cd=False, bound_stop=stop)
     hub = _Hub()
-    approved_by, bound, stopped = _call(_args("q1", "c0"), hub)
+    approved_by, bound, stopped, _ = _call(_args("q1", "c0"), hub)
     assert (approved_by, stopped) == (None, stop) and bound is not None
     assert hub.read == [] and calls.bound_check == [None] and calls.approved_by == []
 
@@ -153,5 +153,5 @@ def test_a_bound_merge_with_another_config_and_a_cd_pull_reads_for_the_cd(monkey
 def test_the_cd_check_is_only_for_the_stale_gate(monkeypatch, gate) -> None:
     calls = _wire(monkeypatch, cd=True, old="古い")
     hub = _Hub()
-    assert _call(_args(gate=gate), hub) == ("octocat", None, None)
+    assert _call(_args(gate=gate), hub) == ("octocat", None, None, None)
     assert calls.cd_now == 0 and calls.cd_stale == [] and hub.read == []

@@ -264,7 +264,7 @@
     {
       "term": "要求仕様書",
       "context": "ndf-design",
-      "meaning": "Issue の報告をもとに現状と根本原因を調べ、解決の要求と受け入れ条件を書く、要求の正のファイル（`issues/issue-<番号>-requirements.md`）。Issue と 1 対 1 で、Issue の本文へは写さない",
+      "meaning": "Issue の報告をもとに現状と根本原因を調べ、解決の要求と受け入れ条件を書く、要求の正のファイル（`issues/<番号>/requirements.md`）。Issue と 1 対 1 で、Issue の本文へは写さない",
       "source": "docs/specifications/ndf-requirements-doc-as-source.md"
     },
     {
@@ -1318,6 +1318,30 @@
       ]
     },
     {
+      "term": "計画の登録",
+      "context": "ndf-parallel",
+      "meaning": "登録を有効にしたリポジトリで、並列開発計画の記録と引継ぎ文書を、同じリポジトリのブランチでない git ref（refs/ndf/plans/<計画名>）へ送り、ほかの PC とほかの人が読めるようにすること。送るかどうかの承認の条件は 設計 issues/issue-5391-design-behavior.md の「公開する値の扱い（I9）」と「公開の範囲の確認（I3）」に従う。送る値は 設計 issues/issue-5391-design-detail.md の「公開の検査」にかける。この検査は、記録の中身に残った秘密・メールアドレス・絶対パスなどを伏せる。git ref の名前・tree の中のパス・コミットのメッセージは伏せられないので、どれかが検査に通らなければ、登録を何も送らない。登録を外す手順は 設計 issues/issue-5391-design-behavior.md の「実行中に登録を外すとき」に従う",
+      "pending_source": "issues/5391/design.md"
+    },
+    {
+      "term": "計画の書き出し",
+      "context": "ndf-parallel",
+      "meaning": "手元のステートマシンと引継ぎ文書から計画の登録の内容を組み、公開の検査を通して送ること。区切りの事象の後と 10 分ごとに耐久ワークフローが行う。計画の記録は、書き出しの時刻を除いた内容が変わったときだけ送る。内容が同じでも、ロックの更新の時機になればロックだけを送る",
+      "pending_source": "issues/5391/design.md"
+    },
+    {
+      "term": "計画の一時停止",
+      "context": "ndf-parallel",
+      "meaning": "別の PC へ引き継げる状態にして計画を止めること（ndf lanes suspend）。レーンを工程の区切りで止め、作業ブランチの push・最後の計画の書き出し・計画のロックの解放が済んだら完了する。待機中のレーンの一時停止とは別",
+      "pending_source": "issues/5391/design.md"
+    },
+    {
+      "term": "計画のロック",
+      "context": "ndf-parallel",
+      "meaning": "どの PC が計画を動かしているかを示す、期限のある記録（refs/ndf/locks/<計画名>）。PC の識別値と最後の更新の時刻を持ち、期限は最後の更新から 30 分",
+      "pending_source": "issues/5391/design.md"
+    },
+    {
       "term": "計画の作業",
       "context": "ndf-parallel",
       "meaning": "スプリント実行計画に並べる 1 件。Issue のまとまり 1 つを流すスプリント 1 つで、耐久ワークフローがレーンの行として起動する",
@@ -1552,7 +1576,7 @@
     {
       "term": "カットポイント",
       "context": "ndf-context",
-      "meaning": "context window を切ってよい 4 点。3 層ではフェーズの境になる",
+      "meaning": "context window を切ってよい 4 点。Claude Code では、文脈の量が判断開始の値以上なら新しい会話へ切り替え、少なければ同じ会話で次の工程へ進む。Codex など中継の無いランタイムでは、これまでどおりこの点で会話を切り替える。3 層ではフェーズの境になる",
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
@@ -2230,7 +2254,7 @@
     {
       "term": "引継ぎ文書",
       "context": "ndf-relay",
-      "meaning": "会話を切って新しいセッションで続けるための文書。メインディレクトリの .ndf/handoff/<名>.md に置き、コミットしない。1 本が 1 つの引継ぎの対象を受け持つ",
+      "meaning": "会話を切って新しいセッションで続けるための文書。メインディレクトリの .ndf/handoff/<名>.md に置く。1 本が 1 つの引継ぎの対象を受け持つ。通常の作業ブランチには引継ぎ文書をコミットしない。計画の登録を有効にしたリポジトリでは、並列開発計画とそのレーンのスプリントの引継ぎ文書の本文と履歴を、計画の登録専用の git ref（refs/ndf/plans/<計画名>）に送ることがある。送るかどうかの承認の条件は 設計 issues/issue-5391-design-behavior.md の「公開する値の扱い（I9）」と「公開の範囲の確認（I3）」に従う。本文と履歴に残った秘密・メールアドレス・絶対パスなどを伏せる規則は 設計 issues/issue-5391-design-detail.md の「公開の検査」に従う",
       "code": "handoff",
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
@@ -2251,6 +2275,24 @@
       "context": "ndf-relay",
       "meaning": "次のセッションの最初の入力を置く、情報文字列が ndf-next のコードブロック。最後の応答に 1 つだけ置く",
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
+    },
+    {
+      "term": "起動し直し",
+      "context": "ndf-relay",
+      "meaning": "同じ作業を続けるために claude を起動すること。経路は同じ会話の --resume と新しい会話の 2 つ。どちらの経路を選ぶかは、基準の SSOT（plugins/ndf/skills/development-workflow/references/context-window.md の「起動し直しの経路」）に従う",
+      "source": "issues/issue-5339-design.md"
+    },
+    {
+      "term": "ndf-resume",
+      "context": "ndf-relay",
+      "meaning": "同じ会話の起動し直しをラッパーへ頼む、情報文字列が ndf-resume のコードブロック。中身が開き直した会話の最初の入力になる",
+      "source": "issues/issue-5339-design.md"
+    },
+    {
+      "term": "引継ぎ文書の登録",
+      "context": "ndf-relay",
+      "meaning": "会話の ID と、その会話が ndf records handoff check を通した引継ぎ文書のパスの対応。--resume に失敗したときの戻り先を決める",
+      "source": "issues/issue-5339-design.md"
     },
     {
       "term": "step / alive / worker / attention",
@@ -2520,7 +2562,21 @@
     {
       "term": "テスト環境",
       "context": "ndf-worktree",
-      "meaning": "1 つの worktree に対応して立ち上げる、テスト実行に必要なサービスの一式。番号で識別され、他の worktree とポート・データ保存先・ネットワークを共有しない",
+      "meaning": "1 つの worktree に対応して立ち上げる、テスト実行に必要なサービスの一式。番号で識別され、他の worktree とポートとネットワークを共有しない。データ保存先も共有しないが、共用のストアを設定したリポジトリでは DB とキャッシュを共用し、データの接頭辞で分ける",
+      "source": "plugins/ndf/skills/worktree/references/test-execution.md"
+    },
+    {
+      "term": "共用のストア",
+      "context": "ndf-worktree",
+      "meaning": "全部の worktree のテスト環境が共用する DB とキャッシュ。テスト環境とは別の compose プロジェクト 1 つで動き、設定の testenv.shared_store が定める",
+      "code": "shared_store",
+      "source": "plugins/ndf/skills/worktree/references/test-execution.md"
+    },
+    {
+      "term": "データの接頭辞",
+      "context": "ndf-worktree",
+      "meaning": "共用のストアの中で worktree のテストのデータを分ける、割り当ての環境名から決まる固定長の文字列。テストは DB の名前とキャッシュのキーの頭に付ける",
+      "code": "store_prefix",
       "source": "plugins/ndf/skills/worktree/references/test-execution.md"
     },
     {
@@ -2580,7 +2636,7 @@
     {
       "term": "アカウントの切り替え",
       "context": "ndf-relay",
-      "meaning": "ラッパーが子の claude を、別の登録済みアカウントか従量の接続の認証で起動し直すこと（見回りの閾値・カットポイント・利用上限・認証の失敗の後）。動いているプロセスの認証は替えない。ndf plan の worker（claude -p）は、利用上限に当たったときだけ替え先のアカウントで実行し直す",
+      "meaning": "ラッパーが子の claude を、別の登録済みアカウントか従量の接続の認証で起動し直すこと（見回りの閾値・利用上限・認証の失敗の後）。同じ会話の --resume で行い、動いているプロセスの認証は替えない。ndf plan の worker（claude -p）は、利用上限に当たったときだけ替え先のアカウントで実行し直す",
       "source": "docs/specifications/ndf-relay-account-switching.md"
     },
     {
@@ -3324,13 +3380,13 @@
     {
       "term": "決定を分けたファイル",
       "context": "ndf-design",
-      "meaning": "設計文書から決定の記録のセクションだけを別に置いたファイル。名前は `issue-<番号>-design-decisions.md`",
+      "meaning": "設計文書から決定の記録のセクションだけを別に置いたファイル。名前は `design-decisions.md`",
       "source": "docs/specifications/ndf-workflow-unit-and-gates.md"
     },
     {
       "term": "決定を読めない文書",
       "context": "ndf-design",
-      "meaning": "設計 PR で変更した .md のうち、`## 決定の記録` で始まる H2 を持つか決定を分けたファイルであるのに、決定の見出しが 0 件のもの。文書自身の名前が `-design-decisions.md` で終わらないときに限り、決定を分けたファイルの名前だけを示すセクションは除く。pr-body-decisions.sh の check / sync が 1 で止まる",
+      "meaning": "設計 PR で変更した .md のうち、`## 決定の記録` で始まる H2 を持つか決定を分けたファイルであるのに、決定の見出しが 0 件のもの。文書自身が決定を分けたファイル（`issues/<番号>/design-decisions.md`。旧い形では名前が `-design-decisions.md` で終わるもの）でないときに限り、決定を分けたファイルの名前だけを示すセクションは除く。pr-body-decisions.sh の check / sync が 1 で止まる",
       "source": "docs/specifications/ndf-workflow-unit-and-gates.md"
     },
     {
@@ -4005,14 +4061,13 @@
       "term": "版上げの PR",
       "context": "ndf-release",
       "meaning": "head が release/v<バージョン> で、版数を書き、本文に承認資料とパッケージごとの変更点を持ち、承認の対象 release_pr でリリース承認ゲートの承認を受ける本番ブランチ宛ての PR。どのリリース方式でもマージの前に切る。リリース方式 trunk の通常の版上げでは、本番ブランチから切り、版数と設定の手順が書くファイルを変える。trunk の並列開発のまとめたリリースでは、それに加えて、まだ本番ブランチに入っていないまとめたスプリントの PR も入れる。ほかのリリース方式ではベースブランチか本番ブランチから切り、まだ本番へ出ていない変更（ベースブランチに入った変更か、集めたスプリント）も持つ",
-      "source": "docs/specifications/ndf-release-approval-included-prs.md",
-      "pending_source": "issues/5119/design.md"
+      "source": "docs/specifications/ndf-parallel-release-bundle-unmerged-sprint-prs.md"
     },
     {
       "term": "まとめの PR",
       "context": "ndf-release",
       "meaning": "並列開発のまとめたリリースで、まとめたスプリントの PR がどれもバージョンを上げないときに、版上げの PR の代わりに作る本番ブランチ宛ての PR。head は release/bundle-<番号>-<番号> で、スプリントの PR を入れたコミットだけを持ち、バージョンを変えない",
-      "pending_source": "issues/5119/design.md"
+      "source": "docs/specifications/ndf-parallel-release-bundle-unmerged-sprint-prs.md"
     },
     {
       "term": "条件の Skill",
@@ -5068,7 +5123,7 @@
       "term": "プラグインの更新",
       "code": "plugin_update",
       "context": "ndf-relay",
-      "meaning": "ラッパーが最初のセグメントの前とカットポイントで、マーケットプレイスと NDF を claude plugin のコマンドで最新のバージョンへ上げること。失敗しても今のバージョンで次のセグメントを起動する",
+      "meaning": "ラッパーが claude を起動する前（回答の受け渡しを除く）に、マーケットプレイスと NDF を claude plugin のコマンドで最新のバージョンへ上げること。失敗しても今のバージョンで起動する",
       "source": "docs/specifications/ndf-relay-plugin-update.md"
     },
     {
@@ -5259,7 +5314,7 @@
     {
       "term": "判断開始の値",
       "context": "ndf-context",
-      "meaning": "これ以上になったら hook（guard `context-limit`）が conductor に利用者の入力ごとに 1 度知らせ、conductor が次の切りどころで引継ぎ文書を書いて切る文脈の量（既定 450,000。上限の設定の `context.decide-from`）。工程の途中の Tool は止めない",
+      "meaning": "これ以上になったら hook（guard `context-limit`）が conductor に利用者の入力ごとに 1 度知らせ、conductor が次の切りどころで引継ぎ文書を書いて切る文脈の量（既定 450,000。上限の設定の `context.decide-from`）。起動し直しの経路を選ぶ基準にも使う（基準の SSOT は plugins/ndf/skills/development-workflow/references/context-window.md の「起動し直しの経路」）。工程の途中の Tool は止めない",
       "source": "docs/specifications/ndf-context-thresholds.md"
     },
     {
@@ -5939,7 +5994,7 @@
     {
       "term": "分割した文書",
       "context": "ndf-design",
-      "meaning": "1 つの Issue の設計を複数ファイルに分けたときの、先頭以外の設計文書（`issue-<番号>-design-<名前>.md`）",
+      "meaning": "1 つの Issue の設計を複数ファイルに分けたときの、先頭以外の設計文書（`design-<名前>.md`）",
       "source": "docs/specifications/ndf-design-results-docs-and-cell-format.md"
     },
     {
@@ -7921,6 +7976,18 @@
       "source": "docs/specifications/cross-refactoring-local-test-gate.md"
     },
     {
+      "term": "1 件の所要時間の上限",
+      "context": "ndf-ci-test",
+      "meaning": "1 件のテストが準備を含めて終わるまでの秒の目安。テストの上限（NDF のステップがテストを打ち切る秒）とは別のもの",
+      "source": "plugins/ndf/skills/tdd-cycle/references/external-dependencies.md"
+    },
+    {
+      "term": "投入のコントラクト",
+      "context": "ndf-ci-test",
+      "meaning": "ジョブを積む側が、決めたジョブの種類・引数の形・キューへ積むことの約束。偽のキューで確かめる",
+      "source": "plugins/ndf/skills/tdd-cycle/references/external-dependencies.md"
+    },
+    {
       "term": "収集の確かめ",
       "context": "ndf-cross-refactoring",
       "meaning": "cross-refactoring が、足したテストを全体の実行が収集するかを suite の `collect_command` で確かめる工程。成功と読む終了コードは suite の設定から読み、設定が無ければ 0 だけ",
@@ -8679,11 +8746,20 @@
     {
       "term": "稼働中のレーン",
       "context": "ndf-parallel",
-      "meaning": "実行中の行を持つか、ラッパーが動いているレーン。承認ゲート・質問の回答を待つ行を持つレーンを含む。マシン全体の同時実行の上限はこの数とほかの名前つきのラッパーを 1 本ずつ数える",
+      "meaning": "実行中の行を持つか、ラッパーが動いているレーンのうち、待機レーンでないもの。承認ゲートでない質問・CI・背景の作業を待つ行を持つレーンを含む。マシン全体の同時実行の上限はこの数とほかの名前つきのラッパーを 1 本ずつ数える",
       "deprecated": [
         "マシンのプランの本数"
       ],
-      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md",
+      "pending_source": "issues/5151/design.md"
+    },
+    {
+      "term": "待機レーン",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画のスプリントの行を実行中に持ち、フェーズの待ちか、設計承認ゲート・リリース承認ゲートの回答待ちを 1 つ以上持つレーン。待ちごとに、その待ちを覆う待機を出た記録（standby_left）が書かれるまでは、回答や待ちの解消が記録された後も待機レーンとして数える。同じレーンで次の待ちが起きれば、その待ちで再び待機レーンになる。マシン全体の稼働中の数に入れない。claude は止めずに残す",
+      "code": "standby",
+      "source": "",
+      "pending_source": "issues/5151/design.md"
     },
     {
       "term": "起動の許可",
@@ -8856,8 +8932,9 @@
     {
       "term": "フェーズ",
       "context": "ndf-parallel",
-      "meaning": "並列開発計画が排他と順序を決める区切りで、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語",
-      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md"
+      "meaning": "並列開発計画が排他と順序を決める区切りで、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語。計画がレーンに流す最小のまとまりで、待機レーンが待機を出て次のフェーズを始めるときに、マシン全体の上限の判定を通る",
+      "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md",
+      "pending_source": "issues/5151/design.md"
     },
     {
       "term": "フェーズの排他",
@@ -9159,15 +9236,137 @@
       "term": "Issue のディレクトリ",
       "context": "ndf-workflow",
       "meaning": "issues/ の直下にある、名前が Issue の番号か番号の並びのディレクトリ。単独の Issue の文書、または複数の Issue が共有する設計・計画などを置く",
-      "source": "",
-      "pending_source": "issues/5300/design.md"
+      "source": "docs/specifications/ndf-issues-dir-per-issue.md"
     },
     {
       "term": "閉じた Issue の文書",
       "context": "ndf-workflow",
       "meaning": "Issue のディレクトリのうち、名前のすべての番号の Issue が GitHub で閉じているものの中の文書",
+      "source": "docs/specifications/ndf-issues-dir-per-issue.md"
+    },
+    {
+      "term": "Issue の管理先",
+      "context": "ndf-workflow",
+      "meaning": "Issue かチケットを読み書きする先。.ndf/project.json の issues.primary が決める",
       "source": "",
-      "pending_source": "issues/5300/design.md"
+      "pending_source": "issues/5418/design.md"
+    },
+    {
+      "term": "本文の NDF のセクション",
+      "context": "ndf-workflow",
+      "meaning": "チケットの本文のうち、NDF が進捗記録と確認の表を書く部分。GitHub の Issue では本文の `## 進行` などのセクション、Redmine では本文の末尾の `<pre>` のまとまり",
+      "source": "",
+      "pending_source": "issues/5418/design.md"
+    },
+    {
+      "term": "書き込みの記録",
+      "context": "ndf-workflow",
+      "meaning": "Redmine への起票と注記ごとに、送ったかと結果を手元に残す記録。応答を受け取れなかった書き込みをやり直すときに使う",
+      "source": "",
+      "pending_source": "issues/5418/design.md"
+    },
+    {
+      "term": "チケットのコピー",
+      "context": "ndf-workflow",
+      "meaning": "前景のコマンドが Redmine から読んで手元に置いた題・本文・状態。API キーを持たないプロセスが読む",
+      "source": "",
+      "pending_source": "issues/5418/design.md"
+    },
+    {
+      "term": "前景のコマンド",
+      "context": "ndf-workflow",
+      "meaning": "利用者がキーを入れて起動した会話で AI がシェルツールで打つか、利用者が端末で打つ `ndf` のコマンド。会話の中のサブエージェントが打つものも含む。`ndf relay run` が起動した会話（最初の会話と、ラッパーのシェル関数を通して `claude` と打って始めた会話を含む）、NDF が起動した AI、レーン、人のいない実行で打つものは含まない",
+      "source": "",
+      "pending_source": "issues/5418/design.md"
+    },
+    {
+      "term": "チケット",
+      "context": "ndf-workflow",
+      "meaning": "課題管理ツールの 1 件。GitHub Issues では Issue、Redmine ではチケットを指す。手順の本文はツールによらずこの語で書く",
+      "source": "",
+      "pending_source": "issues/5418/design.md"
+    },
+    {
+      "term": "課題管理ツールごとの事情",
+      "context": "ndf-workflow",
+      "meaning": "GitHub Issues と Redmine で違う、チケットを指す書き方・コマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先などを、セクションごとに並べて持つ参照文書。手順はこの文書のセクションを指す",
+      "source": "",
+      "pending_source": "issues/5418/design.md"
+    },
+    {
+      "term": "作業の全体のブランチ",
+      "context": "ndf-workflow",
+      "meaning": "1 回のスプリントの作業を集め、承認ゲートを通ってベースブランチへ入るブランチ。今は `sprint/<名前>` で、Issue ごとのブランチ（`feat/issue-<番号>-<名前>`）はここから切る。`redmine` のリポジトリでは `<branch_prefix><番号>-<要約>` も含む",
+      "source": "",
+      "pending_source": "issues/5418/design.md"
+    },
+    {
+      "term": "信頼の境界と失敗の形",
+      "context": "ndf-design",
+      "meaning": "設計書に置くセクション。信頼の境界を扱う変更には、信頼できない入力・実行され得る場所・近くにある権限・塞ぎ方（構造で断つ案を先に書く）の表を置く。外部の入力を扱う変更には、実測の回数と時点・境界の時点での振る舞い・一時的な失敗と続く失敗の区別の表を置く。設計の検査は、当たる種類の表の必須の欄を確かめる",
+      "source": "",
+      "pending_source": "issues/5357/design.md"
+    },
+    {
+      "term": "境界の時点",
+      "context": "ndf-design",
+      "meaning": "外部の入力の値が切り替わる、定期的に必ず来る時点（使用率の窓の切り替わり・トークンの更新・日付の変わり目など）。cross-review の「まず起きない条件」には含めない",
+      "source": "",
+      "pending_source": "issues/5357/design.md"
+    },
+    {
+      "term": "危険を扱う変更",
+      "context": "ndf-design",
+      "meaning": "設計文書の触るファイルが .ndf/design.json の boundary_paths に当たるか、「信頼の境界と失敗の形」のセクションを書いた変更。設計の検査が当たる種類の表と必須の欄を求める",
+      "source": "",
+      "pending_source": "issues/5357/design.md"
+    },
+    {
+      "term": "設計へ戻る",
+      "context": "ndf-cross-review",
+      "meaning": "ユニットの PR で設計に関わる指摘（設計の不足か、保護の種類の付いた指摘）が新しく出たラウンドが 2 つ続き、止める条件に当たったときに、cross-review がレビューを止め、conductor が設計書への追記を設計の PR として通してから実装を再開すること。保護の種類だけによる最初の 2 ラウンドでは止めない",
+      "source": "",
+      "pending_source": "issues/5357/design.md",
+      "code": "design_return"
+    },
+    {
+      "term": "子の記録",
+      "context": "ndf-durable",
+      "meaning": "プランのステップが起動した子のプロセスについて、状態の保存先の steps/<ステップ>.pid.json に書く記録。子が終われば消え、プランの親が落ちると残る。やり直しの前に読み、前の回の子が残っていれば止める",
+      "code": "steps/<ステップ>.pid.json",
+      "source": "",
+      "pending_source": "issues/5004/design.md"
+    },
+    {
+      "term": "起動のマーカー",
+      "context": "ndf-durable",
+      "meaning": "プランのステップが子の環境へ渡す、起動 1 回ごとの一意な値（NDF_STEP_LAUNCH）。子孫は環境を引き継ぐので、別のセッションへ出た子孫もこの値で見つけて止める",
+      "code": "NDF_STEP_LAUNCH",
+      "source": "",
+      "pending_source": "issues/5004/design.md"
+    },
+    {
+      "term": "子の記録の期限",
+      "context": "ndf-durable",
+      "meaning": "別のホストの子の記録を、その親がまだ動いているとみなす長さ。子の記録の最後に動いた時刻（seen）から数え、過ぎた記録は外してステップを打つ。値は contracts/limits/plan.child-lease.json に置く",
+      "code": "plan.child-lease",
+      "source": "",
+      "pending_source": "issues/4806/design.md"
+    },
+    {
+      "term": "画面モック",
+      "context": "ndf-design",
+      "meaning": "画面を変える設計の成果物。画面と状態ごとの静的な HTML と、それを画面の幅ごとに撮った PNG。Issue のディレクトリの mock/ に置き、設計書の「画面モック」のセクションが画像を指す",
+      "source": "",
+      "pending_source": "issues/5459/design.md"
+    },
+    {
+      "term": "画面モックの検査",
+      "context": "ndf-design",
+      "meaning": "画面モックの不足を設計承認ゲートの前に調べて止める検査（ndf records design mock）。.ndf/design.json の screen_mock を置いたリポジトリでだけ働く",
+      "code": "screen_mock",
+      "source": "",
+      "pending_source": "issues/5459/design.md"
     }
   ]
 }

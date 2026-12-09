@@ -56,6 +56,7 @@ def closing_keyword_issues(body: str, repo: str) -> list[int]:
 PER_PAGE = 100
 
 CREATED_AT = "createdAt"  # GraphQL の節点の作成時刻の項目（PR・コメント・イベント）
+DATABASE_ID = "databaseId"  # GraphQL の節点の数値の ID の項目（アカウント・App・check suite・CheckRun）
 
 PULL_FIELDS = (  # PR を読むときの GraphQL の選択（`Pull.from_graphql` が読む項目）
     "number state merged headRefOid headRefName baseRefName body mergeStateStatus author { login } authorAssociation mergeCommit { oid }"
@@ -75,6 +76,16 @@ def _mergeable_of(value: Any) -> Optional[bool]:
 def text_of(value: Any) -> str:
     """文字列ならそのまま、ほかの値（None など）は空文字。"""
     return value if isinstance(value, str) else ""
+
+
+def filled_text(value: Any) -> Optional[str]:
+    """空でない文字列ならそのまま、ほかの値は None。"""
+    return value if isinstance(value, str) and value else None
+
+
+def merged_at_of(node: Mapping[str, Any]) -> Optional[str]:
+    """GraphQL の PR の節点のマージの時刻（無ければ None）。"""
+    return filled_text(node.get("mergedAt"))
 
 
 _TIMESTAMP = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
@@ -105,7 +116,7 @@ def account_id_of(raw: Any) -> int:
     """GitHub が発行するアカウント ID（REST の `user.id`・GraphQL の `databaseId`）。無い・読めなければ 0。"""
     if not isinstance(raw, dict):
         return 0
-    got = raw["id"] if "id" in raw else raw["databaseId"] if "databaseId" in raw else None
+    got = raw["id"] if "id" in raw else raw[DATABASE_ID] if DATABASE_ID in raw else None
     return got if isinstance(got, int) and not isinstance(got, bool) and got > 0 else 0
 
 
@@ -193,6 +204,8 @@ class Authored(NamedTuple):
     comment_id: int = 0
     # 作成の時刻（REST の `created_at`。キューの検査が追加の記録と項目の追加時刻を比べ（#4795）、最後のリリース記録より後の振り返りかを比べる（#4735））。無ければ空
     created_at: str = ""
+    # GraphQL の節点 ID（REST の `node_id`）。`github_rules.comment_edits_of` で作成と同じ秒の編集を確かめるのに使う（#4990）。無ければ空
+    node_id: str = ""
 
     @classmethod
     def from_rest(cls, raw: dict) -> Authored:
@@ -214,6 +227,7 @@ class Authored(NamedTuple):
             created=written,
             comment_id=comment_id,
             created_at=created if isinstance(created, str) else "",
+            node_id=raw["node_id"] if isinstance(raw.get("node_id"), str) else "",
         )
 
 

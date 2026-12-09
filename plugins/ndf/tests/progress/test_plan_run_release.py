@@ -1,6 +1,6 @@
 """PR をマージしたスプリントの触る場所を外す（#4304 の受け入れ条件 5・I6）。
 
-判断（`run_decide`）とマージの記録の読み方（`run_merge.merge_counted`）は DB を使わずに確かめる。`run.merged_rows` と
+判断（`run_decide`）とマージの記録の読み方（`run_merged.merge_counted`）は DB を使わずに確かめる。`run_merged.merged_rows` と
 `run.write_release` は `opened`（SQLite と PostgreSQL）で確かめる。スプリントの事象は差し替えて渡す。
 """
 
@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 import pytest
 
 from ndf.progress import lane, model, plan, store
-from ndf.progress.plan import run, run_decide, run_merge
+from ndf.progress.plan import run, run_decide, run_merged
 from ndf.progress.plan.run_decide import Done, Launch, Observe, Policy, Release, RunState, Sleep
 from plan_decls import REPO
 from plan_decls import decl as _decl
@@ -76,7 +76,7 @@ def _ev(seq, kind, row="pull-request", **payload):
 
 def _step_ev(seq, step, merge, status="ok"):
     report = {"tool": "plan", "status": status, "summary": "s", "metrics": {"round": 0, "steps": 3, **({"merge": merge} if merge else {})}}
-    return _ev(seq, run_merge.STEP_EVENT, step=step, status="finished", report=report)
+    return _ev(seq, run_merged.STEP_EVENT, step=step, status="finished", report=report)
 
 
 @pytest.mark.parametrize(
@@ -92,18 +92,18 @@ def _step_ev(seq, step, merge, status="ok"):
         ([_step_ev(1, "pr-merge", "deferred"), _step_ev(2, "release", "merged")], True),
         ([_step_ev(1, "pr-merge", "deferred"), _step_ev(2, "release", "merged", status="stopped")], False),
         # 回答の待ちの記録（結果を持たない）は数えない
-        ([_ev(1, run_merge.STEP_EVENT, step="pr-merge", status="waiting", report=None)], False),
+        ([_ev(1, run_merged.STEP_EVENT, step="pr-merge", status="waiting", report=None)], False),
         # ほかのステップ（設計書の PR のマージなど）は数えない
         ([_step_ev(1, "design-merge", "merged")], False),
         # 直近の開き直し（どの工程のものでも）より前のマージの記録は数えない。開き直しの後のマージでまた数える
-        ([_step_ev(1, "pr-merge", "merged"), _ev(2, run_merge.REOPENED, row="impl")], False),
-        ([_step_ev(1, "pr-merge", "deferred"), _step_ev(2, "release", "merged"), _ev(3, run_merge.REOPENED, row="deploy")], False),
-        ([_step_ev(1, "pr-merge", "merged"), _ev(2, run_merge.REOPENED, row="impl"), _step_ev(3, "pr-merge", "merged")], True),
+        ([_step_ev(1, "pr-merge", "merged"), _ev(2, run_merged.REOPENED, row="impl")], False),
+        ([_step_ev(1, "pr-merge", "deferred"), _step_ev(2, "release", "merged"), _ev(3, run_merged.REOPENED, row="deploy")], False),
+        ([_step_ev(1, "pr-merge", "merged"), _ev(2, run_merged.REOPENED, row="impl"), _step_ev(3, "pr-merge", "merged")], True),
         ([], False),
     ],
 )
 def test_4304_merge_counted_reads_the_merge_records_after_the_last_reopen(events, counted):
-    assert run_merge.merge_counted(events) is counted
+    assert run_merged.merge_counted(events) is counted
 
 
 # --- 状態機械を読む・書く ------------------------------------------------------------------------------
@@ -141,7 +141,7 @@ def sprint_events(monkeypatch):
 def _merged(st, pid):
     with store.transaction(st) as conn:
         view, rows = lane.read_view(conn, pid)
-        return run.merged_rows(conn, view, rows)
+        return run_merged.merged_rows(conn, view, rows)
 
 
 def test_4304_merged_rows_release_merged_sprints_but_not_loop_rows_and_restore_reopened_ones(opened, sprint_events):
@@ -159,7 +159,7 @@ def test_4304_merged_rows_release_merged_sprints_but_not_loop_rows_and_restore_r
     assert _merged(opened, pid) == []
 
     # 外した後に工程を開き直すと、比較へ戻す行になる
-    sprint_events[sa_] = [*merged, _ev(2, run_merge.REOPENED, row="impl")]
+    sprint_events[sa_] = [*merged, _ev(2, run_merged.REOPENED, row="impl")]
     assert _merged(opened, pid) == [("a", "r1", sa_, True)]
     with store.transaction(opened) as conn:
         assert run.write_release(conn, pid, Release("a", "r1", sa_, restore=True)) is True
@@ -188,7 +188,7 @@ def test_4304_a_lane_touching_the_released_place_can_be_added_and_set(opened, sp
     sprint_events[sid].append(_step_ev(2, "release", "merged"))
     with store.transaction(opened) as conn:
         view, rows = lane.read_view(conn, pid)
-        for lane_name, row, s, restore in run.merged_rows(conn, view, rows):
+        for lane_name, row, s, restore in run_merged.merged_rows(conn, view, rows):
             run.write_release(conn, pid, Release(lane_name, row, s, restore))
     with store.transaction(opened) as conn:
         change(conn, pid)

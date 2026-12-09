@@ -28,8 +28,10 @@ from ndf import identity
 from ndf.adapters.git import Git, GitError
 from ndf.core import durable
 from ndf.progress import command, definition, model, stages, store
+from ndf.progress.lane.fold import apply_merge_files as apply_merge_files
 from ndf.progress.lane.fold import fold_lane as fold_lane
 from ndf.progress.lane.fold import fold_plan as fold_plan
+from ndf.progress.lane.fold import input_seq as input_seq
 from ndf.progress.lane import rules as rules
 from ndf.progress.lane.rules import (
     DESIGN_STAGE as DESIGN_STAGE,
@@ -39,12 +41,6 @@ from ndf.progress.lane.rules import (
     touches_meet as touches_meet,
     Touch as Touch,
     change_errors as change_errors,
-    held_waits as held_waits,
-    implementation_wait as implementation_wait,
-    lane_state as lane_state,
-    next_row as next_row,
-    observation_urgent as observation_urgent,
-    occupants as occupants,
     Overlap as Overlap,
     PlanSide as PlanSide,
     RowRef as RowRef,
@@ -53,15 +49,24 @@ from ndf.progress.lane.rules import (
     ordered_since as ordered_since,
     overlap_pairs as overlap_pairs,
     touches_unsettled as touches_unsettled,
-    touches_wait as touches_wait,
-    phase_of as phase_of,
-    phase_wait as phase_wait,
     plan_complete as plan_complete,
     plan_errors as plan_errors,
+    touch_hit as touch_hit,
+)
+from ndf.progress.lane import waits as waits
+from ndf.progress.lane.waits import (
+    next_row as next_row,
+    wakeable_lanes as wakeable_lanes,
+    observation_urgent as observation_urgent,
+    lane_state as lane_state,
+    phase_of as phase_of,
+    occupants as occupants,
     registered_phases as registered_phases,
     spec_overlaps as spec_overlaps,
-    touch_hit as touch_hit,
-    wakeable_lanes as wakeable_lanes,
+    implementation_wait as implementation_wait,
+    touches_wait as touches_wait,
+    phase_wait as phase_wait,
+    held_waits as held_waits,
 )
 from ndf.progress.lane.types import (
     CANCELLED as CANCELLED,
@@ -91,6 +96,7 @@ from ndf.progress.lane.types import (
     TOUCHES_FOUND as TOUCHES_FOUND,
     FAILURES as FAILURES,
     UNVERIFIED as UNVERIFIED,
+    MERGE_FILES_SET as MERGE_FILES_SET,
     TOUCHES_COMPARED as TOUCHES_COMPARED,
     TOUCHES_OVERLAP as TOUCHES_OVERLAP,
     TOUCHES_RETRY as TOUCHES_RETRY,
@@ -165,9 +171,14 @@ def folded(events: Mapping[str, list[model.Event]]) -> dict[str, list[LaneRow]]:
 def read_view(conn: sa.Connection, plan_id: str) -> tuple[PlanView, dict[str, list[LaneRow]]]:
     """計画のステートマシンの畳み込みと、レーンごとの順番表の行。
 
-    設計の記録を持つ実装前のスプリントの行には、スプリントの文脈の今の `design_pr` を載せる（#4295 の決定 3）。"""
+    設計の記録を持つ実装前のスプリントの行には、スプリントの文脈の今の `design_pr` を載せる（#4295 の決定 3）。
+    判定の入力の番号（`input_seqs`）には、レーンのステートマシンの番号を足す（#5298）。"""
     view, _ = read_plan(conn, plan_id)
-    rows = folded(read_lanes(conn, view))
+    events = read_lanes(conn, view)
+    rows = folded(events)
+    seqs = {**view.input_seqs, **{view.lanes[name].machine_id: input_seq(evs) for name, evs in events.items()}}
+    # 同じ入力で断った組を設計 PR を読む行から除くので、レーンの番号を足した後の計画を渡す
+    view = replace(view, input_seqs=seqs)
     return replace(view, current_design_prs=_current_design_prs(conn, view, rows)), rows
 
 
@@ -184,11 +195,16 @@ def context_design_pr(context: Mapping[str, Any]) -> Optional[int]:
 
 
 def _current_design_prs(conn: sa.Connection, view: PlanView, rows: Mapping[str, list[LaneRow]]) -> dict[tuple[str, str], Optional[int]]:
+    """設計の記録を持つ実行中のスプリントの行の、今の `design_pr`。設計中の行（`touches_wait` が使う）と、`Lift` が
+    今の設計 PR と突き合わせる行（`rules.lift_rows`。実装に入った後で設計を開き直した行を含む。#5298）だけを読む。"""
     found: dict[tuple[str, str], Optional[int]] = {}
+    paired = rules.lift_rows(view, rows)
     for name in view.lanes:
         for row in rows[name]:
             got = view.touches.get((name, row.key))
-            if got is None or got.design_seq == 0 or row.state != RUNNING or not row.design_phase or not row.sprint_id:
+            if got is None or got.design_seq == 0 or row.state != RUNNING or not row.sprint_id:
+                continue
+            if not row.design_phase and (name, row.key) not in paired:
                 continue
             try:
                 found[(name, row.key)] = context_design_pr(sprint_context(conn, row.sprint_id))

@@ -100,7 +100,7 @@ def test_5138_11_discard_keeps_the_directory_when_the_pending_item_cannot_be_del
     _mac_start(mac)
     mac.items[mac._key(str(reg.child_config_dir(mac.store, "work1", pending=True)), mac.env)] = "x"
     mac.fail["delete"] = "locked"
-    with pytest.raises(account_login.LoginError, match="ロックを解除"):
+    with pytest.raises(account_login.LoginError, match="security unlock-keychain"):
         account_login.discard_pending(mac.store, "work1", mac.env)
     assert reg.pending_dir(mac.store, "work1").exists()
     del mac.fail["delete"]
@@ -188,7 +188,7 @@ def test_5138_remove_purge_item_reports_a_failure_with_the_remove_guidance(mac):
     _registered_for_relogin(mac)
     mac.fail["delete"] = "locked"
     kind, text = account_login.purge_item(mac.store, "work1", mac.env).blocked
-    assert kind == "precondition" and "ロックを解除" in text and "account remove work1" in text and _mac_item(mac) is not None
+    assert kind == "precondition" and "security unlock-keychain" in text and "account remove work1" in text and _mac_item(mac) is not None
 
 
 def test_5138_remove_check_item_refuses_a_shared_target(mac, monkeypatch):

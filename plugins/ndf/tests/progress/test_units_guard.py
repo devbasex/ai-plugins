@@ -25,10 +25,10 @@ RECORD = {"review": {"head": HEAD}}
 def make(repo, st):
     """スプリントのステートマシンを作り、その ID を返す。`approval` は分け方の承認が要る定義か。"""
 
-    def create(name: str = "s1", *, approval: bool, issues=(ISSUE,), branch: str | None = SPRINT) -> str:
+    def create(name: str = "s1", *, approval: bool, issues=(ISSUE,), branch: str | None = SPRINT, extra=None) -> str:
         # standard は工程「ドキュメントレビュー」に設計承認ゲートがあり、light は分け方の承認が要らない
         snap = definition.load_definition("standard" if approval else "light")
-        context = {"issues": list(issues), "mode": "standard", **({} if branch is None else {"branch": branch})}
+        context = {"issues": list(issues), "mode": "standard", **({} if branch is None else {"branch": branch}), **(extra or {})}
         doc = {**stages.snapshot_dict(snap), "context": context, "enablement": {}}
         with store.transaction(st) as conn:
             return store.create_machine(conn, ("sprint", command.repo_id(repo), name), None, doc, [])
@@ -152,6 +152,25 @@ def test_an_issue_dropped_at_the_approval_is_implemented_on_its_own(repo, st, ma
 
     assert _guard(repo, st, issues=(4,), base="main", branch="feat/x") == []
     assert _guard(repo, st, base="main", branch="feat/x")
+
+
+# 移行（#5300）の前の形の要求仕様書のパスを持つ記録（#5498）
+LEGACY_DOCS = {"requirements_docs": [{"path": "issues/issue-3692-requirements.md", "sha256": "0" * 64}]}
+
+
+def test_a_sprint_created_with_a_legacy_requirements_path_does_not_stop_the_guard(repo, st, make):
+    make("old", approval=False, issues=(3692,), branch="sprint/old", extra=LEGACY_DOCS)
+
+    assert _guard(repo, st, base="main", branch="feat/x") == []
+
+
+def test_a_legacy_requirements_path_in_the_outputs_does_not_stop_the_guard(repo, st, make, monkeypatch):
+    tid = make("old", approval=False, issues=(3692,), branch="sprint/old")
+    written = model.Event(1, None, model.EventDraft(stages.OUTPUTS_EVENT, run_view.ACTOR, rev=1, payload={"outputs": LEGACY_DOCS}))
+    monkeypatch.setattr(store, "read_events_of_kind", lambda *_a: {tid: [written]})
+    make(approval=False)
+
+    assert _guard(repo, st) == []
 
 
 def test_a_sprint_the_plan_does_not_touch_has_no_events_read(repo, st, make, monkeypatch):

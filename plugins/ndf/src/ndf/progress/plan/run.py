@@ -70,11 +70,11 @@ from ndf.contracts import facts, limits, result
 from ndf.core import durable, loop, places
 from ndf.progress import command, lane, model, store
 from ndf.progress import plan as table
-from ndf.progress.lane import launch, liveness, machine, rules
+from ndf.progress.lane import launch, lift, liveness, machine, rules
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
 from ndf.progress.plan import idle, release_assemble, release_shared, run_assemble, run_decide, run_order, touches
-from ndf.progress.plan.run_merge import merge_counted
+from ndf.progress.plan.run_merged import _live, last_moved, merged_rows
 from ndf.progress.plan.run_decide import (
     Assemble,
     Assign,
@@ -82,6 +82,7 @@ from ndf.progress.plan.run_decide import (
     Deliver,
     Done,
     Launch,
+    Lift,
     Observe,
     Order,
     Policy,
@@ -251,35 +252,6 @@ def _moved(verdict: liveness.Liveness, recorded: str | None) -> str | float | No
     return verdict.moved_at if verdict.kind == liveness.IDLE_CONDUCTOR else recorded
 
 
-def last_moved(conn: Any, view: lane.PlanView, rows: dict[str, list[lane.LaneRow]]) -> dict[str, str]:
-    """実行中の行を持つレーンの、最後に動いた時刻（その行の事象とスプリントのステートマシンの事象の最後の時刻。#2585）。"""
-    out = {}
-    for name in view.lanes:
-        row = liveness.running_row(rows[name])
-        if row is None or row.sprint_id is None:
-            continue
-        lane_at = [e.at for e in store.read_events(conn, view.lanes[name].machine_id) if e.draft.row_key == row.key]
-        times = lane_at + [e.at for e in store.read_events(conn, row.sprint_id)]
-        if times:
-            out[name] = max(times).isoformat()
-    return out
-
-
-def merged_rows(conn: Any, view: lane.PlanView, rows: dict[str, list[lane.LaneRow]]) -> list[tuple[str, str, str, bool]]:
-    """触る場所を外す・比較へ戻す実行中の作業の（レーン, 作業, スプリントの ID, 戻すか）。開発ループの作業は返さない（#4304 の I6）。
-
-    外すのは、数えるマージの記録があり、まだ外していない作業。戻すのは、外してあるのに数えるマージの記録が無い（工程が
-    開き直された）作業。"""
-    out = []
-    for name, row in _live(view, rows):
-        if row.sprint_id is None or launch.loop_of(name, row) is not None:
-            continue
-        counted, held = merge_counted(store.read_events(conn, row.sprint_id)), (name, row.key) in view.released
-        if counted != held:
-            out.append((name, row.key, row.sprint_id, held))
-    return out
-
-
 def _halts(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], found: liveness.Probes | None) -> list[tuple[str, str]]:
     """最後の行が終わった（未着手と実行中の行が無い）のに、ラッパーが動いているレーンの（レーン, 最後の行）（#3173）。
 
@@ -362,17 +334,13 @@ def snapshot_of(
     snap = run_decide.with_stall_requests(snap, stall_requests)
     overlaps = [r.key for r in view.open_requests() if r.body.get("kind") == rules.TOUCHES_OVERLAP]
     snap = run_decide.with_progress(snap, deliveries, overlaps)
+    snap = run_decide.with_lifts(snap, view.state == lane.RUNNING and bool(lift.lift_candidates(view, rows)))
     return run_decide.with_halts(snap, _halts(view, rows, found))
 
 
 def _delivering(deliveries: Sequence[delivery.Delivery]) -> set[tuple[str, str]]:
     """返送の対象のリクエストを持つ（レーン, 作業のキー）。作業を特定できなかったリクエストは数えない。"""
     return {(d.lane, d.row) for d in deliveries if d.row}
-
-
-def _live(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]]) -> list[tuple[str, lane.LaneRow]]:
-    """実行中の作業を、計画のレーンの順・レーンの中の順に `(レーン名, 作業)` で並べる。"""
-    return [(name, r) for name in view.lanes for r in rows[name] if r.active]
 
 
 def _answered_item(name: str, row: lane.LaneRow, sid: Any) -> tuple[Any, ...] | None:
@@ -603,8 +571,8 @@ def _continue_seated(
     go: Callable[..., dict[str, Any]],
 ) -> dict[str, Any]:
     """動いているレーンの続きの起動（`launch_lane` の続きの分岐と `_relaunch`）。行を始めた起動の席を使って打ち（`go(seated=True)`）、
-    登録簿に席が無ければ起動の許可を通して席の指定を外して打ち直す（`_retry_without_seat`）。`go` は `held` と `seated` を受ける。
-    `place` は打ち直すときだけ呼ぶ（所在を作れない URL でも、席で打てた起動は失敗にしない）。"""
+    登録簿に席が無ければ起動の許可を通し、席の指定を外してもう一度起動する（`_retry_without_seat`）。`go` は `held` と `seated` を受ける。
+    `place` は席の指定を外して起動するときだけ呼ぶ（所在を作れない URL でも、席で打てた起動は失敗にしない）。"""
     got = go(seated=True)
     if not got.get("no_seat"):
         return got
@@ -740,6 +708,13 @@ def order_overlap(spec: dict[str, Any], request: str) -> dict[str, Any] | None:
     """重なりの知らせに既定の順序を付ける耐久ステップ（`run_order.write_order`）。"""
     with _conn(spec) as conn:
         return run_order.write_order(conn, spec["plan_id"], request)
+
+
+@durable.step
+def lift_order(spec: dict[str, Any]) -> dict[str, Any] | None:
+    """既定の順序が足した `after` を外す耐久ステップ（`run_order.write_lift`）。"""
+    with _conn(spec) as conn:
+        return run_order.write_lift(conn, spec["plan_id"])
 
 
 def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str, work: lane.LaneRow) -> dict[str, Any]:
@@ -878,6 +853,7 @@ _REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
     Deliver: lambda spec, act: deliver(spec, act.request, act.lane, act.row, act.close),
     Release: lambda spec, act: release_touches(spec, act.lane, act.row, act.sprint_id, act.restore),
     Order: lambda spec, act: order_overlap(spec, act.request),
+    Lift: lambda spec, act: lift_order(spec),
     Touches: lambda spec, act: observe_touches(spec),
     Assemble: lambda spec, act: run_assemble.perform(spec, act, record_dir(Path(spec["cwd"]), spec["plan"])),
     run_decide.Settle: lambda spec, act: run_assemble.perform(spec, act, record_dir(Path(spec["cwd"]), spec["plan"])),

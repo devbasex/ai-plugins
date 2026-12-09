@@ -16,7 +16,7 @@ from ndf.adapters.github import Pull
 from ndf.core import branch_strategy as bs
 from ndf.core import places
 from ndf.domains.records import reading
-from ndf.domains.worktree import allocations, create, ndf_settings, follow, merged, removal, setup, trash
+from ndf.domains.worktree import allocations, create, ndf_settings, follow, merged, removal, setup, testenv, trash
 
 
 def _pull(number: int, branch: str, merged_: bool) -> Pull:
@@ -309,3 +309,20 @@ def test_assignments_of_the_previous_version_are_read_without_a_state_directory(
     places.forget()
     assert allocations.Allocations.of(Git(main_repo)).rows() == rows
     assert not (legacy / "worktree-registry.json").exists()
+
+
+def test_after_merge_records_kept_when_reclaim_refuses_the_setting(
+    main_repo: Path, run_git: Callable, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """回収が設定の誤りで止まっても、片付けの記録を返し、回収しなかったことを `kept` の 1 件にする（#5456）。"""
+    wt = _land(main_repo, run_git, "feat/rc")
+
+    def refuse(t: object, limit: object = None) -> list:
+        raise testenv.TestenvError("共用のストアの設定が誤っている: testenv.shared_store.drop_command が空でない文字列でない")
+
+    monkeypatch.setattr(merged.testenv, "target", lambda path: object() if path == main_repo else None)  # 外す worktree では打たない
+    monkeypatch.setattr(merged.testenv, "reclaim", refuse)
+    rec = merged.after_merge(main_repo, [9], FakeHub({9: _pull(9, "feat/rc", True)}))
+    assert not wt.exists() and rec.count("worktree", "removed") == 1
+    [swept] = [i for i in rec.items if i.get("swept")]
+    assert swept["kind"] == "testenv" and swept["result"] == "kept" and "drop_command" in swept["reason"]
