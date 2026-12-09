@@ -985,3 +985,108 @@ def test_shared_store_refuses_when_the_worktree_project_runs_a_shared_service(ma
             action()
         assert environment in str(err.value) and "app" not in str(err.value).split("動いている:")[-1]
     assert not [c for c in fake.calls if c[0][:1] == ["sh"] or "up" in c[0]]
+
+
+# 破棄・worktree を外すとき・回収で、その接頭辞の DB とキーだけを消す（#5456 の受け入れ条件 4・5・6、決定 7・I3・I5）
+def _drops(fake: FakeShell) -> list[str]:
+    """`drop_command` に渡した接頭辞（打った順）。"""
+    return [env["NDF_STORE_PREFIX"] for argv, _, env in fake.calls if argv == ["sh", "-c", STORE["drop_command"]]]
+
+
+def _gone_row(t: testenv.Target, name: str, environment: str) -> str:
+    """worktree の消えた未解放の行（共用のモードで割り当てた形）を足し、その worktree のパスを返す。"""
+    gone = str(t.main_dir / ".worktrees" / "feat" / name)
+    t.book.acquire(gone, f"feat/{name}", environment)
+    t.book.update(gone, lambda r: r.update(store_prefix=testenv_decide.store_prefix(environment)))
+    return gone
+
+
+def test_shared_store_down_drops_only_the_prefix_of_its_worktree(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell()
+    a, b = _store_targets(main_repo, run_git, ["feat/da", "feat/db"], fake)
+    pa, pb = testenv.assign(a)["store_prefix"], testenv.assign(b)["store_prefix"]
+    assert testenv.down(a) == 0 and a.book.current(a.key) is None
+    assert _drops(fake) == [pa] and pb != pa and b.book.current(b.key) is not None  # 条件 4
+
+
+def test_shared_store_down_volumes_does_not_touch_the_store_project(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell()
+    (t,) = _store_targets(main_repo, run_git, ["feat/dv"], fake)
+    testenv.assign(t)
+    assert testenv.down(t, volumes=True) == 0
+    docker = [argv[1:] for argv, _, _ in fake.calls if argv[0] == "true"]
+    assert [args for args in docker if "down" in args]  # worktree のプロジェクトは破棄する
+    to_store = [args for args in docker if any(STORE_PROJECT in a for a in args)]
+    assert all(args[0] == "ps" for args in to_store)  # 条件 6・I4: 共用のストアへは読むだけの照会しか打たない
+    assert all(STORE_PROJECT not in args for args in docker if "down" in args)
+
+
+def test_shared_store_down_keeps_the_row_when_drop_fails(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell()
+    (t,) = _store_targets(main_repo, run_git, ["feat/df"], fake)
+    prefix = testenv.assign(t)["store_prefix"]
+    fake.outputs["-c true"] = Completed(5, "", "denied")
+    with pytest.raises(testenv.TestenvError) as err:
+        testenv.down(t)
+    assert STORE_PROJECT in str(err.value) and prefix in str(err.value) and "5" in str(err.value)
+    assert t.book.current(t.key) is not None  # I5: 消せなければ解放しない
+
+
+def test_shared_store_down_keeps_data_when_discard_volumes_is_false(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell()
+    (t,) = _store_targets(main_repo, run_git, ["feat/dk"], fake)
+    t = testenv.Target(t.path, t.main_dir, {**t.section, "discard_volumes": False}, t.compose_files, t.shell, t.book)
+    testenv.assign(t)
+    assert testenv.down(t) == 0 and _drops(fake) == []  # 決定 7: ボリュームを消す条件と同じ
+    testenv.assign(t)
+    assert testenv.down(t, volumes=True) == 0 and len(_drops(fake)) == 1
+
+
+def test_shared_store_reclaim_drops_the_prefix_of_a_none_row(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell()
+    (t,) = _store_targets(main_repo, run_git, ["feat/live"], fake)
+    live = testenv.assign(t)["store_prefix"]
+    gone = _gone_row(t, "gone-none", "env-gone-none")
+    items = testenv.reclaim(t)
+    assert [(i["name"], i["result"]) for i in items] == [("env-gone-none", "released")]
+    assert _drops(fake) == [testenv_decide.store_prefix("env-gone-none")] and live not in _drops(fake)  # 条件 5
+    assert t.book.current(gone) is None and t.book.current(t.key) is not None
+
+
+def test_shared_store_reclaim_keeps_the_row_when_drop_fails(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell()
+    (t,) = _store_targets(main_repo, run_git, ["feat/rk"], fake)
+    gone = _gone_row(t, "gone-fail", "env-gone-fail")
+    fake.outputs["-c true"] = Completed(5, "", "denied")
+    [item] = testenv.reclaim(t)
+    assert item["result"] == "kept" and STORE_PROJECT in item["reason"] and "5" in item["reason"]
+    assert t.book.current(gone) is not None
+
+
+def test_shared_store_reclaim_releases_two_rows_of_one_prefix_and_drops_once(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell()
+    (t,) = _store_targets(main_repo, run_git, ["feat/rr"], fake)
+    first = _gone_row(t, "gone-1", "env-same")
+    second = _gone_row(t, "gone-2", "env-same")
+    items = testenv.reclaim(t)
+    assert [i["result"] for i in items] == ["released", "released"]
+    assert _drops(fake) == [testenv_decide.store_prefix("env-same")]  # I3: 未解放の別の行がある間は消さない
+    assert t.book.current(first) is None and t.book.current(second) is None
+
+
+def test_shared_store_reclaim_keeps_a_prefix_used_by_a_live_row(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell()
+    (t,) = _store_targets(main_repo, run_git, ["feat/same"], fake)
+    environment = testenv.assign(t)["environment"]
+    _gone_row(t, "gone-same", environment)  # 同じブランチを別のパスで作り直す前の行
+    assert [i["result"] for i in testenv.reclaim(t)] == ["released"] and _drops(fake) == []
+
+
+def test_shared_store_reclaim_refuses_a_broken_setting(main_repo: Path, run_git: Callable) -> None:
+    fake = StoreShell()
+    (t,) = _store_targets(main_repo, run_git, ["feat/rb"], fake, {**STORE, "drop_command": ""})
+    gone = str(t.main_dir / ".worktrees" / "feat" / "gone-b")
+    t.book.acquire(gone, "feat/gone-b", "env-gone-b")
+    with pytest.raises(testenv.TestenvError, match="drop_command"):
+        testenv.reclaim(t)
+    assert t.book.current(gone) is not None and not fake.calls
