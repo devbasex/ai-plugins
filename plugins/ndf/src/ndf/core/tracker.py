@@ -10,9 +10,9 @@ import hashlib
 import json
 import re
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 from urllib.parse import urlsplit
 
 from ndf import contracts
@@ -198,3 +198,99 @@ def work_branch_name(cfg: RedmineConfig, number: int, summary: str) -> str:
     if not SUMMARY_FORM.fullmatch(summary):
         raise RefError(f"要約は英小文字・数字を - でつないだ形で書く（{SUMMARY_FORM.pattern}）: {summary!r}")
     return f"{cfg.branch_prefix}{int(number)}-{summary}"
+
+
+def endpoint_key(url: str) -> str:
+    """接続先をそろえた文字列（スキーム・ホスト・ポート・ベースパス。末尾の `/` と既定のポートの違いを除く）。URL として読めなければ元の値。"""
+    origin = _url_origin(url)
+    return url.rstrip("/") if origin is None else origin + urlsplit(url).path.rstrip("/")
+
+
+# --- Redmine のチケットの読み書きの型（#5418）。HTTP も状態ディレクトリも読まない。`core/issue_body.py` と `domains/` の両方が読む ---
+
+
+class WriteError(Exception):
+    """書き込みが反映済みにならずに停止した。`kind` は停止理由（`field`・`unknown`・`rejected`・`unconfirmed`・`mismatch`・`conflict`・
+    `invalid`・`lock`・`redmine`）、`number` は対象か起票した番号、`fields` は断った・反映されなかった項目の名前、`ident` は下書きの識別子、
+    `errors` は 422 で Redmine が返した理由の文。
+    """
+
+    def __init__(
+        self,
+        kind: str,
+        detail: str,
+        *,
+        number: Optional[int] = None,
+        fields: tuple[str, ...] = (),
+        ident: Optional[str] = None,
+        errors: tuple[str, ...] = (),
+    ) -> None:
+        super().__init__(detail)
+        self.kind = kind
+        self.number = number
+        self.fields = fields
+        self.ident = ident
+        self.errors = errors
+
+
+class CopyUnavailable(Exception):
+    """キーを持たないプロセスで、チケットのコピーが無い（キーを持つ会話で `ndf tickets show <番号>` を打つとコピーが置かれる）。"""
+
+
+class Overwrite(NamedTuple):
+    """NDF の今回の更新でない本文の変更の履歴（上書きの報告）。"""
+
+    journal_id: int
+    user_id: Optional[int]
+    created_on: Optional[str]
+
+
+@dataclass(frozen=True)
+class WriteResult:
+    """書き込みの結果。`sent` は Redmine へ送ったか（反映済みの記録・同じ値で送らなかったときは偽）、`skipped` は送らなかった理由、
+    `overwritten` は上書きした履歴（`None` は「確かめられない」）、`closed` は書いた後の `is_closed`、`unverified` は確かめられなかった項目。
+    """
+
+    number: int
+    sent: bool = True
+    skipped: Optional[str] = None
+    body: Optional[str] = None
+    overwritten: Optional[tuple[Overwrite, ...]] = ()
+    closed: Optional[bool] = None
+    ident: Optional[str] = None
+    unverified: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Note:
+    """チケットの履歴 1 件。`text` は注記（空のこともある）、`details` は変えた項目。"""
+
+    id: int
+    user_id: Optional[int]
+    created_on: Optional[str]
+    text: str
+    details: tuple[Mapping[str, Any], ...] = ()
+
+
+@dataclass(frozen=True)
+class Ticket:
+    """読んだチケット。`raw` は `adapters/redmine.to_ticket` の辞書（`is_closed` は決めた `bool`）、`read_at` は読んだ時刻（ISO 8601 の UTC）。"""
+
+    raw: Mapping[str, Any]
+    read_at: str
+    notes: tuple[Note, ...] = field(default=(), compare=False)
+
+    @classmethod
+    def of(cls, raw: Mapping[str, Any], read_at: str) -> "Ticket":
+        """`to_ticket` の辞書から作る。`is_closed` が決まっていなければ `ValueError`（`read.with_closed` を通す）。"""
+        if not isinstance(raw.get("is_closed"), bool):
+            raise ValueError(f"チケット #{raw.get('number')} の is_closed が決まっていない（read.with_closed を通す）")
+        notes = tuple(Note(j["id"], j["user_id"], j["created_on"], j["notes"], tuple(j["details"])) for j in raw["journals"])
+        return cls(dict(raw), read_at, notes)
+
+    def __getattr__(self, name: str) -> Any:
+        # `to_ticket` の項目（number・subject・description・status_id・is_closed・closed_on・project_id・updated_on・last_journal_id…）をそのまま読む
+        try:
+            return self.__dict__["raw"][name]
+        except KeyError:
+            raise AttributeError(name) from None
