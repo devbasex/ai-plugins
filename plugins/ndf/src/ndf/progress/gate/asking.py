@@ -498,8 +498,8 @@ def judged_elsewhere(v: run.View, q: Question) -> bool:
 
 # --- 承認資料の「画面モック」の欄（#5459） -----------------------------------------------------------
 
-# 画面モックを確かめるステップ（工程「ドキュメントレビュー」）
-MOCK_STEP = "design-mock"
+# 画面モックを確かめるステップ（定義は model に置く）
+MOCK_STEP = model.MOCK_STEP
 # 承認資料に載せる画像の絶対 URL（確かめた head のコミットのファイルを指す。PR の本文は相対の `../blob/...` を使う）
 MOCK_URL = "https://github.com/{repo}/blob/{head}/{path}?raw=true"
 # 確かめた head と承認する head が違うときの行（古い画像を載せない）

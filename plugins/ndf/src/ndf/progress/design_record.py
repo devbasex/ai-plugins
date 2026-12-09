@@ -27,7 +27,7 @@ REVIEW_STAGE_ID, GATE = stages.REVIEW_STAGE_ID, "design"
 IMPLEMENT_DEFINITION = PurePosixPath("workflow/stages/implement.json")
 _RESPLIT = "変更を求めて実装計画を分け直す"
 # `approval_stale` で止まったら、工程の先頭から流し直すステップ
-STALE_STEPS = (*stages.CARRIED_STEPS.values(), "docs-ci", "design-mock", "design-mvv", "design-merge-approved")
+STALE_STEPS = (*stages.CARRIED_STEPS.values(), "docs-ci", model.MOCK_STEP, "design-mvv", "design-merge-approved")
 
 
 def _stage_by_id(snap: stages.Snapshot, stage_id: str) -> Optional[stages.StageDef]:
