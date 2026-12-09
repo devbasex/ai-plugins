@@ -9,7 +9,7 @@ from dataclasses import replace
 
 import pytest
 
-from ndf.contracts.lane_wait import TURN_END
+from ndf.core.actors import TURN_END
 from ndf.progress import gate, lane, model, plan, run, run_view, store
 from ndf.progress.gate import answering, asking, release
 from ndf.progress.plan import external
@@ -726,7 +726,7 @@ def test_5119_a_bundle_approval_writes_the_bundle_pr_without_the_record_pr_into_
     assert run_view.unrecorded_release(context)
 
 
-# --- ターンを終える合図（#5350 の決定 4） ---------------------------------------------------------------
+# --- ターンを終える文（#5350 の決定 4） ---------------------------------------------------------------
 
 
 def _presented(st, tid, flow, monkeypatch, env):
@@ -741,7 +741,7 @@ def _presented(st, tid, flow, monkeypatch, env):
 
 
 def test_5350_a_release_gate_sent_to_the_plan_adds_the_turn_end_signal_to_the_summary_only(st, lane_sprint, flow, monkeypatch):
-    """条件 2: 計画へリクエストを出したときだけ、要約の末尾に合図がある。質問の文（`gate_summary`）は変えない。"""
+    """条件 2: 計画へリクエストを出したときだけ、要約の末尾に終える文がある。質問の文（`gate_summary`）は変えない。"""
     _pid, tid = lane_sprint()
     out, q = _presented(st, tid, flow, monkeypatch, {})
     assert out["metrics"]["release_request"]["kind"] == "plan" and out["status"] == "gate"

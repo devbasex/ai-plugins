@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf import identity
-from ndf.contracts.lane_wait import TURN_END
+from ndf.core.actors import TURN_END
 from ndf.progress import lane, model, plan, store
 from ndf.progress.lane import launch
 from ndf.progress.plan import run, run_decide
@@ -271,7 +271,7 @@ def test_4261_a_batched_release_result_relaunches_the_lane_with_the_goal_line(op
     assert got["ok"] is True and got["via"] == "launch" and delivering.seen["answer"] == []
     ((_, first, _),) = delivering.seen["replace"]
     assert first.startswith(GOAL_HEAD) and "まとめたリリースの結果" in first and f"ndf lanes row resumed {sid}" in first
-    # 条件 7（#5350）: 起動し直しの入力の終わりの条件も、ターンを終える合図を含む新しい条件である
+    # 条件 7（#5350）: 起動し直しの入力の終わりの条件も、ターンを終える文を含む新しい条件である
     assert TURN_END in first[: len(GOAL_HEAD)]
 
 

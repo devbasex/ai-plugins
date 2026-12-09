@@ -20,7 +20,7 @@
   開発ループの行は、先に `ndf loop stop <レーン> --by organizer --now` でループをその場で止める
 - 行を始める入力も再起動の入力も、先頭を `/goal /ndf:development-workflow <引数> -- <終わりの条件>` にする（#3858。`start_prompt`）。
   `/goal` が無いと conductor は並びを打って応答を終え、レーンが止まる。終わりの条件は行が `ndf lanes row end` で終わったときと、
-  NDF の結果が返すターンを終える合図（`contracts.lane_wait.TURN_END`）を引いた報告でターンを終えたときの 2 つ（#5350）。
+  NDF の結果が返すターンを終える文（`core.actors.TURN_END`）を引いた報告でターンを終えたときの 2 つ（#5350）。
   hook（`guards.unattended`）はこの 1 行目を conductor の起動と読む
 - 認証の失敗で `/goal` が外れたレーンを再起動する: 入力の先頭に `/goal` を置き、`ndf progress next <スプリントの ID>` で
   止まった所から続ける（`goal_prompt`。#3243）。開発ループの行は `ndf loop get <レーン>` で続ける。アカウントが
@@ -58,7 +58,7 @@ from ndf import identity
 from ndf.adapters import claude
 from ndf.contracts import result
 from ndf.contracts import named_cap
-from ndf.contracts.lane_wait import TURN_END
+from ndf.core.actors import TURN_END
 from ndf.progress import command
 from ndf.progress.lane import CANCELLED, LaneRow, PlanView
 from ndf.progress.lane.types import DEFAULT_MODE
@@ -264,7 +264,7 @@ GOAL = "/goal"
 
 
 # 目標の終わり方（#5350 の決定 1）。行はスプリントのステートマシンの完了と同じ口（`ndf lanes row end`）で終わる。
-# 自分では進められない待ちでは、NDF の結果が返すターンを終える合図を引いた報告でターンを終え、`/goal` をクリアさせる
+# 自分では進められない待ちでは、NDF の結果が返すターンを終える文を引いた報告でターンを終え、`/goal` をクリアさせる
 GOAL_ENDINGS = (
     "この行が `ndf lanes row end` で終わったとき",
     f"NDF の結果が『{TURN_END}』を返し、その文を引いた報告でターンを終えたとき"

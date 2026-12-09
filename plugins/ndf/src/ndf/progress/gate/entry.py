@@ -34,7 +34,7 @@ from ndf.adapters import claude_choice
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub
 from ndf.contracts import causes, internal, result, worker_paths
-from ndf.contracts.lane_wait import TURN_END
+from ndf.core.actors import TURN_END
 from ndf.contracts.worker_kinds import (
     DELIVERY,
     PRODUCT_VERSION,
@@ -217,11 +217,16 @@ def present(
         return _restart(st, v, asked, out, exc.why)
     if sent is not None:
         metrics["release_request"] = sent
-    got = gate_result(q, metrics, path)
+    return command.with_warnings(_ending_turn(gate_result(q, metrics, path), sent), before=warned)
+
+
+def _ending_turn(got: dict[str, Any], sent: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """計画へリリースのリクエストを出したときだけ、要約の末尾にターンを終える文を足す（#5350 の決定 4）。
+
+    回答の後に耐久ワークフローが起動し直すのは計画のリクエストだけである。質問の文（`gate_summary`）は会話で受けた回答と同じ文かを照らす値なので変えない。"""
     if sent is not None and sent.get("kind") == "plan":
-        # 回答の後に耐久ワークフローが起動し直すのは計画のリクエストだけなので、そのときだけターンを終える合図を足す（#5350 の決定 4）
         got["summary"] = f"{got['summary']}。{TURN_END}"
-    return command.with_warnings(got, before=warned)
+    return got
 
 
 class _Outdated(Exception):

@@ -6,9 +6,11 @@ from dataclasses import dataclass, field
 from typing import Optional
 
 # 判定の種類。強い順（まとめるときは強いものを 1 つ残す）
-KINDS = ("deny", "pushback", "advise", "pass")
+KINDS = ("deny", "pushback", "halt", "advise", "pass")
 # 理由（reason）を持つ判定の種類。ほかは案内の文（context）を持つ
-REASON_KINDS = ("deny", "pushback")
+REASON_KINDS = ("deny", "pushback", "halt")
+# 変更を求める判定の種類（`halt` は会話を止めるだけで、変更要求に数えない。#5350 の決定 7）
+CHANGE_KINDS = ("deny", "pushback")
 
 
 @dataclass(frozen=True)
@@ -16,7 +18,7 @@ class Verdict:
     """1 つの guard の判定。
 
     - `kind`: `pass`（何もしない）・`advise`（通して文脈に文を入れる）・`deny`（Tool の呼び出しを止める）・
-      `pushback`（Stop を変更を要求して続けさせる）
+      `pushback`（Stop を変更を要求して続けさせる）・`halt`（Stop で会話を止める。`reason` は止めた理由。#5350 の決定 7）
     - `reason`: 止める・変更を要求する理由（会話へ入る）
     - `context`: 案内の文（会話へ入る）
     - `key`: 同じ拒否を数える対象（読む範囲・コマンドの hash など）。空なら理由だけで数える

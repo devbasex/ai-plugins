@@ -205,3 +205,23 @@ def test_seen_keeps_only_the_newest_items_across_user_inputs(tmp_path):
     with Counter.open("seen-1", tmp_path) as c:
         assert [c.seen("k", x) for x in "bcde"] == [True, True, True, False]
     assert not Counter.unusable().seen("k", "b")
+
+
+def test_5350_the_lane_wait_mark_holds_the_key_and_any_input_clears_it(tmp_path):
+    """決定 7・終える文の対応付け (d): マーカーは待ちのキーを持ち、利用者の入力でも中継の入力でも消える（入力の後の回答を 2 回目と数えない）。"""
+    for source in ("human", "relay"):
+        with Counter.open("abc-1", tmp_path) as c:
+            assert c.lane_waited() is None
+            c.mark_lane_wait("toolu_a")
+            assert c.lane_waited() == "toolu_a"
+        with Counter.open("abc-1", tmp_path) as c:
+            assert c.lane_waited() == "toolu_a"
+            c.reset(source)
+            assert c.lane_waited() is None
+    with Counter.open("abc-1", tmp_path) as c:
+        c.mark_relay()
+        c.mark_lane_wait("toolu_b")
+        assert c.reset() == "relay" and c.lane_waited() is None
+    unusable = Counter.unusable()
+    unusable.mark_lane_wait("toolu_c")
+    assert unusable.lane_waited() is None

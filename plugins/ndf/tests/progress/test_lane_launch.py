@@ -11,7 +11,7 @@ import pytest
 
 from ndf import identity
 from ndf.adapters import claude
-from ndf.contracts.lane_wait import TURN_END
+from ndf.core.actors import TURN_END
 from ndf.progress import run_view
 from ndf.progress.lane import LaneRow, launch
 
@@ -83,7 +83,7 @@ def test_5350_the_goal_end_admits_the_way_the_phase_wait_ends_the_turn():
 
 
 def test_5350_the_goal_end_is_made_of_the_row_end_and_the_turn_end_signal_only():
-    """条件 9: 終わり方は行の終わりと、ターンを終える合図を引いた報告の 2 つだけ（3 つ目を足すと待ちでない間も止まる）。"""
+    """条件 9: 終わり方は行の終わりと、ターンを終える文を引いた報告の 2 つだけ（3 つ目を足すと待ちでない間も止まる）。"""
     row_end, turn_end = launch.GOAL_ENDINGS
     assert len(launch.GOAL_ENDINGS) == 2
     assert "ndf lanes row end" in row_end and TURN_END in turn_end and TURN_END not in row_end

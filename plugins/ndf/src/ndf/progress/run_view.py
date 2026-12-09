@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.contracts import result
-from ndf.contracts.lane_wait import TURN_END
+from ndf.core.actors import TURN_END
 from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION, Recorded, recorded_of
 from ndf.progress import invoke, model, requirements_stage, stages, store
 from ndf.progress.records import failure_summary

@@ -10,6 +10,10 @@
 モデルの判定に従い、モデルを使えない Stop（Codex・休み・時間切れ・回答なしなど）ではルールの待ちとして変更を要求する。
 モデルへ渡す本文が字数の上限で切られても、判定を委ねた見出しは先頭に残す。変更要求の上限の後はエントリポイントが
 通して待ちの知らせを書く（docs/specifications/ndf-rebuild.md の決定 92）。上限の後に変更要求を返すのは、待ちの知らせへ渡すためだけである。
+
+並列開発計画のレーンの conductor が、最後に打った NDF のコマンドが返したターンを終える文（`core.actors.TURN_END`）
+の要約を Markdown の引用で載せた応答は、ほかの判定より前に分ける（#5350 の決定 3・7）。判断の求めがあれば変更を要求し、
+引用の外が報告だけなら通し、どちらとも決められなければ軽いモデルに問う。同じ待ちの 2 回目は会話を止める（`halt`）。
 """
 
 from __future__ import annotations
@@ -18,7 +22,9 @@ import os
 import time
 from typing import Optional
 
-from ndf.domains.hooks import budget, reply_judge
+from ndf.core.actors import TURN_END
+from ndf.core import actors
+from ndf.domains.hooks import budget, reply_judge, reply_wait, tables
 from ndf.domains.hooks.verdict import Verdict, passing
 
 # 変更要求の文（#4000 の受け入れ条件 11）。10 系の `relay_lib/mark.py` の `WAIT_REASON` を出発点にした。区分の一覧と実行の形
@@ -32,6 +38,11 @@ REASON = (
     "そのセクションの経路で出す）。当たらなければ人へ回さず推奨の案で決め、決めたことと理由を報告に 1 行で書いて続ける。"
     "質問を出した後も、回答を待たずに進められる作業を続ける。人の回答を待っていない（引用・ほかの場所の待ちの報告）なら、"
     "質問の形の文を書き換えて終える。"
+)
+# 同じ待ちの 2 回目の終える文つきの終わりで会話を止める理由（#5350 の決定 7）
+HALT_REASON = (
+    "同じ待ち（NDF の結果がターンを終える文を返した待ち）の報告で 2 回目のターンを終えた。待ちが解けると耐久ワークフローが"
+    "起動し直すので、この会話を止める（stop-wait）"
 )
 # 計測と待ちの知らせへ渡す理由。応答の本文（当たった文）を含めない
 LOGGED = "本文で人の回答を待って終えた（stop-wait）"
@@ -73,11 +84,11 @@ def _result(
     return Verdict("pushback", reason=reason(matched), notes=notes, logged=LOGGED) if wait else passing(**notes)
 
 
-def _quick_skip(ctx, svc, text: str) -> Optional[str]:
-    """`/proc` も時計も読まずに分かる、モデルを呼ばない理由。無ければ None。"""
+def _quick_skip(ctx, svc, text: str, background: bool = True) -> Optional[str]:
+    """`/proc` も時計も読まずに分かる、モデルを呼ばない理由。無ければ None。`background` が偽ならバックグラウンドの作業を見ない。"""
     if not text:
         return "skip:no_prose"
-    if ctx.background_tasks:
+    if background and ctx.background_tasks:
         return "skip:background"
     if ctx.runtime not in reply_judge.judge_setting("runtimes"):
         return "skip:runtime"
@@ -115,7 +126,56 @@ def _ask(svc, text: str, seconds: float) -> tuple[str, bool, Optional[reply_judg
     return f"fallback:{judged.failure}", False, judged
 
 
+def _signal_key(ctx) -> Optional[str]:
+    """終える文の分岐に入る待ちのキー（決定 3 の「終える文の対応付け」）。入らなければ None。
+
+    レーンの会話で、最後の Tool の結果が `summary` に終える文を持つ NDF の結果で、応答の Markdown の引用がその要約を含むときの、
+    その結果の `tool_use_id`。改行と空白の違いは見ない（引用の折り返しで外れないため）。"""
+    if not actors.relay_plan(os.environ) or ctx.last_tool_result is None:
+        return None
+    key, text = ctx.last_tool_result
+    lines = [line for line in text.strip().splitlines() if line.strip()]
+    found = tables.json_object(lines[-1]) if lines else None
+    summary = found.get("summary") if found else None
+    if not isinstance(summary, str) or TURN_END not in summary:
+        return None
+    quoted = "".join(line.strip().lstrip(">") for line in ctx.last_reply.splitlines() if line.strip().startswith(">"))
+    return key if "".join(summary.split()) in "".join(quoted.split()) else None
+
+
+def _lane_pass(svc, key: str, judge: str, judged: Optional[reply_judge.Judged] = None) -> Verdict:
+    """レーンの待ちの報告を通す。マーカーが同じ待ちのキーなら会話を止め、違えばマーカーの候補（`lane_wait`）を添えて通す（決定 7）。
+
+    マーカーは置かない。束ね役（`dispatch.run`）が、全 guard を束ねた最終の判定がターンを終えるときだけ置く。"""
+    if svc.counter.lane_waited() == key:
+        return Verdict("halt", reason=HALT_REASON, notes={"judge": "stop:lane_wait_again", "judge_ms": 0, "judge_calls": 0})
+    got = _result(None, judge, False, judged)
+    return passing(**got.notes, lane_wait=key)
+
+
+def _lane_signal(ctx, svc, key: str) -> Verdict:
+    """終える文つきのレーンの応答の判定（決定 3）。判断の求め → 報告だけ → 上限 → 軽いモデルの順に見る。"""
+    lines = ctx.reply_prose_lines
+    if reply_wait.asks_user(lines):
+        return _result(None, "rule:lane_ask", True)
+    if reply_wait.lane_report_only(lines):
+        return _lane_pass(svc, key, "skip:lane_wait")
+    if svc.counter.usable and not svc.counter.pushback_left():
+        # 上限は束ね役が通して待ちの知らせを書く。モデルを呼ばない
+        return _result(None, "skip:limit", True)
+    text = reply_judge.judge_text(ctx.last_reply, ctx.reply_code_lines, int(reply_judge.judge_setting("max_chars")))
+    if _quick_skip(ctx, svc, text, background=False) is not None or _seconds(ctx, svc) < MIN_SECONDS:
+        return _result(None, "rule:lane_unsure", True)
+    judge, wait, judged = _ask(svc, text, _seconds(ctx, svc))
+    if judge != "model":
+        return _result(None, "rule:lane_unsure", True, judged)
+    return _result(None, judge, True, judged) if wait else _lane_pass(svc, key, judge, judged)
+
+
 def check(ctx, svc) -> Verdict:
+    key = _signal_key(ctx)
+    if key is not None:
+        return _lane_signal(ctx, svc, key)
     if not ctx.has_reply_prose:
         return _result("none", "skip:empty", False)
     if ctx.asked_this_turn:

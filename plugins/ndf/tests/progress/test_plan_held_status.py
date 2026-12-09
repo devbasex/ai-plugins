@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from ndf.contracts.lane_wait import TURN_END
+from ndf.core.actors import TURN_END
 from ndf.progress import lane, model, plan, run_view, store
 from plan_decls import REPO, doc
 from plan_decls import decl as _decl
@@ -71,7 +71,7 @@ def test_end_row_writes_one_lane_row_ended_to_the_plan(opened):
 
 
 def test_5350_the_summary_of_a_phase_wait_ends_with_the_turn_end_signal():
-    """条件 1: フェーズの待ちの要約の末尾は、`/goal` の終わりの条件と同じターンを終える合図（定数）である。"""
+    """条件 1: フェーズの待ちの要約の末尾は、`/goal` の終わりの条件と同じターンを終える文（定数）である。"""
     held = {"stage": ["実装"], "waiting": {"implement": ["a"]}}
     got = run_view.phase_report("progress", {}, run_view.PhaseChoice(held=held))
     assert got["summary"].endswith(TURN_END) and got["metrics"]["held"] == held and "next" not in got
