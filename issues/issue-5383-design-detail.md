@@ -167,7 +167,7 @@ plugins/ndf/
 | `save_hold` | `keep_upgrade.py` | 新設 | `save_hold(record: Path, upgrade: Upgrade, cause: str) -> Hold` | 失敗の回数を 1 足し、次に試す時刻を決めて `hold.json` に書く |
 | `probe` | `keep.py` | 変更 | `probe(entry: Path, plan: str, cwd: Path, runner=None) -> Probe \| None` | 返りを `Probe(formats, retry_at, capped)` にする。`formats` に `held` を足す（`metrics.formats` に `hold` がある）。`held` のときだけ `retry_at`（壁時計の秒）と `capped` を `hold` の項目から入れる |
 | `_popen_run` | `keep.py` | 変更 | `_popen_run(argv, cwd: Path, out: IO[bytes], env: Mapping[str, str] \| None = None) -> Child` | 子の環境と出力先を受ける |
-| `_run_down_told` | `keep.py` | 変更 | `_run_down_told(where, plan) -> frozenset[str]` | 知らせ済みの導入済みのバージョンの集合を返す |
+| `_run_down_told` | `keep.py` | 変更 | `_run_down_told(where, plan) -> frozenset[str]` | 知らせ済みの導入済みのバージョンの集合を返す。形の番号の違いの知らせと `upgrade_failed` のリクエストの両方を数える |
 | `_observe_child` | `keep.py` | 変更 | シグネチャは今のまま | 子が無い見回りは `look`、動いていれば `relay_tail` と保留の時刻も読む |
 | `_hand_start` | `keep.py` | 変更 | シグネチャは今のまま | `child_env` で起動し、確かめの期間は出力を `open_capture` へつなぐ |
 | `_hand_tell` | `keep.py` | 変更 | シグネチャは今のまま | 知らせの理由を、形の番号の違いかメジャーの違いにする |
@@ -185,6 +185,7 @@ plugins/ndf/
   - 副作用: SIGSTOP・SIGTERM・SIGCONT・SIGKILL、`stopping.json`
 - `arrive`
   - 事前条件: `keep.lock` を取っている
+  - 回数の引き継ぎ: `handoff.json` と、同じ M の `hold.json` の両方を読めるとき（N へ戻った後に移り直した M）は、移行元は `handoff.json` から、失敗の回数・`attempt`・次に試す時刻は `hold.json` から引き継ぐ。`handoff.json` は移ってきた 1 回の記録で、回数を持たないためである。`hold.json` が無ければ回数は 0 から始める
   - 事後条件: 保留の状態（M への試し直し・`settle`・N の子の起動に使う）を持つのは、`hold.json` の `version` が自分のバージョン（保留した M）のときだけである。`go_back` で戻った N の見守りプロセスでは、`read_hold` の条件（導入済みが M・N の `bin/ndf` がある）を満たしても保留の状態を作らず、`hold.json` を消さずに残す。N は M の `lanes status` が足す `hold` の項目で移るかを決める
   - 副作用: `run.log` の行
 - `_hand_migrate`
@@ -253,6 +254,7 @@ plugins/ndf/
 | `_hand_migrate`・`arrive`・`_hand_fall_back`・`_hand_stop_leftover` | 決定 8 の 2 つの表の行 | `run.log`（`upgrade_handoff.log_line`） | 外部の出力・`summary`・環境変数の値 |
 | `classify` | 分類の項目と終了コード | `run.log`・計画のリクエスト | `summary`・例外の文 |
 | `save_hold` の後（上限に達した） | バージョンと分類 | 計画のリクエスト（種類 `upgrade_failed`）を 1 回 | 同上 |
+| `_hand_tell`（上限に達した `held` を受けた N） | バージョンと、`held` の上限の理由 | 計画のリクエスト（種類 `upgrade_failed`）を、導入済みのバージョンごとに 1 回 | 同上 |
 
 今の `_read_outcome` が異常の理由に足している `summary` は、移行の有無によらず足さない。
 
@@ -318,7 +320,8 @@ plugins/ndf/
 | `decide` | 導入済みのメジャーが違う・そのバージョンを知らせていない | `tell_format` |
 | `decide` | 形の番号が `same` | `migrate` |
 | `decide` | `held`・上限の前 | `watch`（`hold_until` に `retry_at`。`checked` にしない） |
-| `decide` | `held`・上限に達した | `watch`（`checked` にする） |
+| `decide` | `held`・上限に達した・そのバージョンを知らせていない | `tell_format`（種類 `upgrade_failed`。`checked` にし、`told` に足す） |
+| `decide` | `held`・上限に達した・知らせ済み | `watch`（`checked` にする） |
 | `decide` | `different` | 知らせていなければ `tell_format`、ほかは `watch` |
 | `decide` | 確かめの期間の M の子が `stable_seconds` 動いた | `settle`（`hold.json` と `handoff` を消し、出力の写しを始める） |
 | `decide` | N の子が `stable_seconds` 動いた・出力の写しをまだ始めていない | `settle_origin`（出力の写しだけを始め、`hold.json` は残す） |
@@ -333,7 +336,7 @@ plugins/ndf/
 `Seen` には、`now: float`（壁時計の秒）と、`probe` の返りから写す `hold_retry_at: float | None`・`hold_capped: bool` を足す。`State` には `hold_until: float | None`（壁時計の秒）を足す。M の見守りプロセスの保留（`retry_new` の判定）も同じ `hold_until` を使い、`arrive` と `save_hold` が `hold.json` の `retry_at` を入れる。
 
 - 上限の前の `held`: `checked` にせず、`State.hold_until` に `retry_at` を入れる。`needs_probe` は、今の時刻が `hold_until` の前なら偽を返し、`lanes status` を打たない。時刻の後の見回りで打ち直し、`hold` が付かなければ移る。N へ戻った見守りプロセスがもう一度移れるのは、この打ち直しによる
-- 上限に達した `held`: 今の `different` と同じく `checked` を導入済みのバージョンにし、打ち直さない。導入済みのバージョンが変われば、今と同じく打ち直す
+- 上限に達した `held`: 今の `different` と同じく `checked` を導入済みのバージョンにし、打ち直さない。導入済みのバージョンが変われば、今と同じく打ち直す。そのバージョンを `told` に持っていなければ、`_hand_tell` が計画のリクエスト（種類 `upgrade_failed`）を 1 回書く。上限に達したことを知らせる担当を、ここで決める。M の見守りプロセスの入口の失敗（`go_back` の経路）では、`keep_back.py` は標準ライブラリだけで動き計画のリクエストを書けないので、戻った N が書く。M の見守りプロセスが `save_hold` の後に既に書いていれば、`_run_down_told` がそのバージョンを返すので、N は二度書かない。この変更を含まない N は `held` を「形の番号が違う」と読み、今の `tell_format` の知らせを 1 回書く
 
 この扱いで、保留の間に増える `lanes status` の起動は、次に試す時刻ごとに 1 回だけになる。
 
@@ -474,6 +477,7 @@ plugins/ndf/
 
 - `go_back`
   - 事前条件: `argv` は `lanes keep <計画> --lock-fd <fd>`
+  - 保留の回数: `go_back` は、計画の記録の `hold.json` が同じ M（`version` が自分）なら、その `failures` に 1 を足し、`attempt` と移行元を引き継ぐ。無い・別のバージョンなら `failures` を 1 にする。次に試す時刻は `retry_seconds(seconds, max_seconds, failures)` で決め、`failures` が `attempts` に達したら `capped` にする（`retry_at` を書かない）。回数は `keep_upgrade.save_hold` と同じ規則で、`keep_back.py` は標準ライブラリだけで同じ計算をするため、`upgrade_handoff.retry_seconds` と上限の設定のファイルを読む
   - 事後条件: 戻れるときは、`hold.json` を書いた後に同じ引数で N の `bin/ndf` に置き換わる。`execv` へ渡す環境は、M の `bin/ndf` が書いた値（`CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` など）を含まず、`NDF_CALLER_*` の写しも含まない
   - 副作用: `hold.json`・`run.log`・標準出力と標準エラーの付け替え・`execv`
 
@@ -541,7 +545,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `process_started`・`ndf_command`・`same_lock_fd` | 自分の pid・本物の形の引数 | `/proc` が無い経路・`start.py` が末尾 | 無い pid・閉じた fd |
 | `write_private`・`handoff_path`・`read_handoff`・`read_hold`・`write_hold`・`retry_seconds`・`log_line` | 往復 | 期限ちょうど・頭打ち | 壊れた JSON・書けない |
-| `go_back`・`main`・`run_guarded` | 偽の `execv` へ同じ引数。`execv` の環境に M の `CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` と `NDF_CALLER_*` が無く、呼び出し元の値がある | ループに入った直後の例外・`NDF_CALLER_*` が無い環境（何も戻さない）・`run_guarded` の経路では `version_env.apply` の前の環境を渡す | 照合の外れ・`execv` の失敗 |
+| `go_back`・`main`・`run_guarded` | 同じ M の `hold.json` があれば `failures` に 1 を足し、無ければ 1 で書く。`go_back` → 移り直し（`arrive` が回数を引き継ぐ）→ `go_back` を `attempts` 回繰り返すと `capped` になり、N は打ち直さない。偽の `execv` へ同じ引数。`execv` の環境に M の `CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` と `NDF_CALLER_*` が無く、呼び出し元の値がある | ループに入った直後の例外・`NDF_CALLER_*` が無い環境（何も戻さない）・`run_guarded` の経路では `version_env.apply` の前の環境を渡す | 照合の外れ・`execv` の失敗 |
 | `stop_sync_failed` | `lanes keep` で出力が載らない | ほかの引数は今の理由 | `python3` の失敗 |
 | `run`（`keep`）・`hold_lock` | ループの後に排他を閉じる | `cli.main` を通して `_Keeper.__init__` の `SQLAlchemyError` と `arrive` の例外を起こし、例外とその traceback が解放された後（`gc.collect()` の後）に、`--lock-fd` のディスクリプタが開いていて `same_lock_fd` の照合を通る。例外を保持したまま調べるテストにしない | `--lock-fd` が無い起動は今のまま閉じる |
 
