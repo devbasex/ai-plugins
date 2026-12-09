@@ -21,7 +21,6 @@ from ndf.core import places
 
 SUMMARY_FORM = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _PREFIX_FORM = re.compile(r"[a-z0-9-]+(/[a-z0-9-]+)*/")
-_STATUS_KEYS = ("done", "rejected", "reopen")
 _BARE = re.compile(r"(?<![\w/#])#(\d+)\b")
 
 
@@ -45,16 +44,17 @@ class RedmineConfig:
     branch_prefix: str
 
 
-def _settings(main: Path) -> Any:
+def _project_doc(main: Path) -> Any:
     try:
         return json.loads(places.settings_path("project", main).read_text(encoding="utf-8"))
-    except (OSError, ValueError, places.PlaceError):
+    except (OSError, ValueError, places.PlaceError):  # noqa: NDF401 ファイル: 読めない・壊れた設定は未設定として扱う
         return None
 
 
 def kind_of(main: Path) -> Optional[str]:
     """`.ndf/project.json` の `issues.primary`。値は丸めない（`markdown` は `markdown`）。未設定・読めない・`unknown` は None。"""
-    issues = (_settings(main) or {}).get("issues") if isinstance(_settings(main), Mapping) else None
+    doc = _project_doc(main)
+    issues = doc.get("issues") if isinstance(doc, Mapping) else None
     value = issues.get("primary") if isinstance(issues, Mapping) else None
     return value if isinstance(value, str) and value and value != "unknown" else None
 
@@ -71,7 +71,7 @@ def _ndf_prefixes() -> tuple[str, ...]:
 
 def redmine_config(main: Path, env: Mapping[str, str]) -> RedmineConfig:
     """`issues.redmine` を読んで確かめる。誤りは `ConfigError`。`REDMINE_URL` が無くてもここでは止めない。"""
-    doc = _settings(main)
+    doc = _project_doc(main)
     issues = doc.get("issues") if isinstance(doc, Mapping) else None
     raw = issues.get("redmine") if isinstance(issues, Mapping) else None
     if not isinstance(raw, Mapping):
@@ -86,7 +86,7 @@ def redmine_config(main: Path, env: Mapping[str, str]) -> RedmineConfig:
     if not isinstance(found, Mapping):
         raise ConfigError("issues.redmine.statuses は done・rejected・reopen を持つ表で書く")
     statuses: dict[str, int] = {}
-    for key in _STATUS_KEYS:
+    for key in ("done", "rejected", "reopen"):
         value = found.get(key)
         if not isinstance(value, int) or isinstance(value, bool):
             raise ConfigError(f"issues.redmine.statuses.{key} は整数で書く: {value!r}")
@@ -105,7 +105,7 @@ def endpoint_of(url: str) -> str:
     return hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
 
 
-def _origin(url: str) -> Optional[str]:
+def _url_origin(url: str) -> Optional[str]:
     parts = urlsplit(url)
     if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
         return None
@@ -115,7 +115,7 @@ def _origin(url: str) -> Optional[str]:
     return f"{parts.scheme.lower()}://{host}" + (f":{port}" if port and port != default else "")
 
 
-def _base(cfg: RedmineConfig) -> str:
+def _ticket_base(cfg: RedmineConfig) -> str:
     base = cfg.url or cfg.endpoint
     if base is None:
         raise RefError("接続先の URL が無い（issues.redmine.url か環境変数 REDMINE_URL）")
@@ -129,13 +129,13 @@ def parse_ref(text: str, cfg: RedmineConfig) -> int:
     simple = re.fullmatch(r"(?:redmine)?#?(\d+)", value)
     if simple:
         return int(simple.group(1))
-    base = _base(cfg)
+    base = _ticket_base(cfg)
     parts = urlsplit(value)
     path = re.sub(r"\.json$", "", parts.path.rstrip("/"))
     found = re.fullmatch(r"(.*)/issues/(\d+)", path)
     mine = urlsplit(base)
     try:
-        same = _origin(value) is not None and _origin(value) == _origin(base)
+        same = _url_origin(value) is not None and _url_origin(value) == _url_origin(base)
     except ValueError:
         same = False
     if not (found and same and found.group(1) == mine.path.rstrip("/")):
@@ -144,7 +144,7 @@ def parse_ref(text: str, cfg: RedmineConfig) -> int:
 
 
 def ticket_url(cfg: RedmineConfig, number: int) -> str:
-    return f"{_base(cfg)}/issues/{int(number)}"
+    return f"{_ticket_base(cfg)}/issues/{int(number)}"
 
 
 def github_ref(number: int) -> str:
@@ -174,9 +174,11 @@ def is_work_branch(branch: str, main: Path) -> bool:
         return True
     if kind_of(main) != "redmine":
         return False
-    try:
-        prefix = redmine_config(main, {}).branch_prefix
-    except ConfigError:
+    doc = _project_doc(main)
+    issues = doc.get("issues") if isinstance(doc, Mapping) else None
+    raw = issues.get("redmine") if isinstance(issues, Mapping) else None
+    prefix = raw.get("branch_prefix") if isinstance(raw, Mapping) else None
+    if not isinstance(prefix, str) or not _PREFIX_FORM.fullmatch(prefix):
         return False
     return re.match(re.escape(prefix) + r"\d+-", branch) is not None
 

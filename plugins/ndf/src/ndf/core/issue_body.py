@@ -138,7 +138,6 @@ def rewrite(
 # --- Redmine の本文の NDF のまとまり（#5418）。HTTP も Redmine も読まない純粋な関数 ---
 
 SECTIONS_SEPARATOR = "<!-- ndf-sections -->"
-BLOCK_KIND = "record"
 _NONCE_LENGTH = 16
 _BLOCK = re.compile(r"<pre>\r?\nndf-block-begin ([a-z][a-z-]*) ([A-Za-z0-9]{16})\r?\n(.*?)\r?\nndf-block-end \1 \2\r?\n</pre>", re.DOTALL)
 _ESCAPED = re.compile(r"&(amp|lt);")
@@ -159,7 +158,7 @@ class SplitBody(NamedTuple):
     after: str
 
 
-def encode_block(text: str, kind: str = BLOCK_KIND) -> str:
+def encode_block(text: str, kind: str = "record") -> str:
     """中身の `&` と `<` を置き換え、種類と乱数の目印を付けて `<pre>` で囲む。乱数が中身に出たら作り直す。"""
     alphabet = string.ascii_letters + string.digits
     while True:
@@ -170,18 +169,18 @@ def encode_block(text: str, kind: str = BLOCK_KIND) -> str:
     return f"<pre>\nndf-block-begin {kind} {nonce}\n{body}\nndf-block-end {kind} {nonce}\n</pre>"
 
 
-def _decoded(raw: str) -> str:
+def _unescaped(raw: str) -> str:
     return _ESCAPED.sub(lambda m: "&" if m.group(1) == "amp" else "<", raw.replace("\r\n", "\n"))
 
 
 def decode_block(text: str) -> Optional[Block]:
     """`text` の中の最初のまとまりを取り出す。開始と終了の乱数か種類がそろわなければ None。"""
     found = _BLOCK.search(text)
-    return Block(found.group(1), _decoded(found.group(3))) if found else None
+    return Block(found.group(1), _unescaped(found.group(3))) if found else None
 
 
 def id_line(ident: str) -> str:
-    """起票と注記の末尾に書く、打ち直しでの重複を見分ける識別子の行。"""
+    """起票と注記の末尾に書く、再実行での重複を見分ける識別子の行。"""
     return f"ndf-id: {ident}"
 
 
@@ -196,11 +195,11 @@ def with_id_line(body: str, ident: str, keep_last: Optional[str] = None) -> str:
 
 def split_body(description: str) -> SplitBody:
     """本文を、まとまりの前の文・まとまりの中身・後ろの文に分ける。まとまりが 2 つ以上なら最後のものを使う。"""
-    found = [m for m in _BLOCK.finditer(description) if m.group(1) == BLOCK_KIND]
+    found = [m for m in _BLOCK.finditer(description) if m.group(1) == "record"]
     if not found:
         return SplitBody(description, "", "")
     last = found[-1]
-    return SplitBody(description[: last.start()], _decoded(last.group(3)), description[last.end() :])
+    return SplitBody(description[: last.start()], _unescaped(last.group(3)), description[last.end() :])
 
 
 def join_body(split: SplitBody) -> str:
