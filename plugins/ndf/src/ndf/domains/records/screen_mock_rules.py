@@ -184,19 +184,32 @@ def _lacks(folder: Folder, sections: Sequence[Section], shown: Sequence[Image], 
     """分岐の表の 2・3 行目の不足（`screen_design_missing`・`screen_mock_missing`・`screen_mock_incomplete`・`screen_mock_broken`）。"""
     if hit and not folder.designs:
         return [_lack("screen_design_missing", folder.path)]
-    shows = any(s.images or any(not n.startswith(UNCHANGED) for n in s.notes) for s in sections)
-    if not (shows or hit):
+    if not (_shows_mock(sections) or hit):
         return []
     where = f"{folder.path.rstrip('/')}/mock/"
     out: list[dict[str, str]] = []
     if not folder.mock:
         out.append(_lack("screen_mock_missing", where))
     else:
-        lacking = [kind for kind, ext in (("HTML", ".html"), ("PNG", ".png")) if not any(p.endswith(ext) for p in folder.mock)]
+        lacking = _missing_kinds(folder.mock)
         if lacking:
             out.append(_lack("screen_mock_incomplete", f"{where}（{'・'.join(lacking)} が無い）"))
     out += (_lack("screen_mock_broken", i.target) for i in shown if i.path is None or i.path not in folder.mock)
     return out
+
+
+def _shows_mock(sections: Sequence[Section]) -> bool:
+    """どれかのセクションが画像か理由の行（`画面を変えない:` 以外）を載せるか。"""
+    return any(s.images or any(not n.startswith(UNCHANGED) for n in s.notes) for s in sections)
+
+
+# `mock/` に揃えるファイルの種類と拡張子
+_MOCK_KINDS = (("HTML", ".html"), ("PNG", ".png"))
+
+
+def _missing_kinds(mock: Sequence[str]) -> list[str]:
+    """`mock/` のファイルに無い種類（`HTML`・`PNG`）を表の順で返す。"""
+    return [kind for kind, ext in _MOCK_KINDS if not any(p.endswith(ext) for p in mock)]
 
 
 def block_of(verdict: Verdict, head: str) -> str:
