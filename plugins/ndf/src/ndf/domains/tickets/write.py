@@ -28,7 +28,7 @@ from ndf.adapters import http, launch_records
 from ndf.adapters.redmine import Client, Kind, RedmineError, lf
 from ndf.contracts import limits
 from ndf.core import issue_body
-from ndf.core.tracker import ConfigError, Overwrite, Ticket, WriteError, WriteResult
+from ndf.core.tracker import ConfigError, Note, Overwrite, Ticket, WriteError, WriteResult
 from ndf.domains.tickets import read
 from ndf.domains.tickets.context import TicketsContext
 
@@ -318,8 +318,22 @@ def _read_back(ctx: TicketsContext, client: Client, number: int) -> Ticket:
 
 
 def _note_has_ident(found: Ticket, ident: str) -> bool:
+    return _notes_have_ident(found.notes, ident)
+
+
+def _notes_have_ident(notes: Sequence[Note], ident: str) -> bool:
     mark = issue_body.id_line(ident)
-    return any(mark in n.text for n in found.notes)
+    return any(mark in n.text for n in notes)
+
+
+def _status_ident(ctx: TicketsContext, number: int, which: str, origin: str) -> str:
+    """状態の変更の理由の注記の識別子。"""
+    return ident_of(ctx, str(number), _OP_CLOSE, f"close:{number}:{which}:{origin}")
+
+
+def has_status_note(ctx: TicketsContext, number: int, which: str, origin: str, notes: Sequence[Note]) -> bool:
+    """読んだ注記 `notes` に、同じ引数の `set_status` が送った理由の注記があるか（結果の分からない送信が届いたかを見分ける）。"""
+    return _notes_have_ident(notes, _status_ident(ctx, number, which, origin))
 
 
 def _body_changes(found: Ticket, boundary: int) -> list[Mapping[str, Any]]:
@@ -663,7 +677,7 @@ def set_status(
         raise WriteError("field", f"状態の変更の先 {which} が設定に無い（{'・'.join(ctx.cfg.statuses)}）")
     given = StatusOpts() if opts is None else opts
     extras = allowed_fields(Op.status, given.fields, "--field")
-    ident = ident_of(ctx, str(number), _OP_CLOSE, f"close:{number}:{which}:{origin}")
+    ident = _status_ident(ctx, number, which, origin)
     draft = {"op": _OP_CLOSE, "target": number, "which": which, "source": origin, "notes": notes, "extra": extras}
     with _ident_lock(ctx, ident), _converting(ctx, number, ident, draft):
         client = read.client_of(ctx)

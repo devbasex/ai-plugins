@@ -315,7 +315,7 @@
           "numbers": {
             "type": "array",
             "items": {"type": "integer"},
-            "description": "Issue の番号（issues check・migrate。ディレクトリの名前か旧い形のファイル名の番号）"
+            "description": "Issue の番号（issues check・migrate。ディレクトリの名前か旧い形のファイル名の番号）か、まとめ用のチケットの 1 行目にある元のチケットの番号（close-release。閉じていないので、直ったかを確かめてから閉じる）"
           },
           "entries": {
             "type": "array",

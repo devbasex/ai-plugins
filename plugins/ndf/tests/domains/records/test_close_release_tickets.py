@@ -130,6 +130,43 @@ def test_a_ticket_that_left_the_targets_is_reopened_on_the_rerun(run, world) -> 
     assert "再検証待ち" in world.fake.issues[8]["journals"][-1]["notes"]
 
 
+def _lose_the_read_back(world: World, number: int, times: int = 1) -> None:
+    """完了の更新は反映し、その後の読み直しを `times` 回 5xx にする。"""
+    for _ in range(times):
+        world.fake.rules.append(
+            (lambda r: r.method == "GET" and r.url.path == f"/issues/{number}.json" and _closed(world, number), status(500))
+        )
+
+
+def _closed(world: World, number: int) -> bool:
+    return _statuses(world, number) == [DONE]
+
+
+def test_a_close_whose_read_back_failed_is_still_this_commands_close(run, world) -> None:
+    _lose_the_read_back(world, 7)
+    got = run()
+    assert got["status"] == "ok" and _results(got) == {7: "closed", 8: "closed"} and _status_updates(world) == [7, 8]
+
+
+def test_an_unconfirmed_close_is_settled_and_reopened_on_the_rerun(run, world) -> None:
+    _lose_the_read_back(world, 7, times=2)
+    got = run()
+    assert got["cause"]["kind"] == "incomplete"
+    assert {e.issue: bool(e.closed_at) for e in close_release.read_closed(run.path)} == {7: False, 8: True}
+    run.state["hub"] = _NoIssueHub(ard.render_acceptance(_map({8: NOW}), PR), PASSED)
+    again = run()
+    assert again["status"] == "ok" and _results(again) == {7: "reopened", 8: "closed"} and _statuses(world, 7, 8) == [2, DONE]
+
+
+def test_a_ticket_a_person_closed_after_a_refused_close_is_not_taken_over(run, world) -> None:
+    def refuse_and_close(request: Any) -> Any:
+        world.fake.issues[7].update(status_id=6, closed_on="2026-11-01T00:00:00Z")
+        return status(422)(request)
+
+    world.fake.rules.append((lambda r: r.method == "PUT" and r.url.path == "/issues/7.json", refuse_and_close))
+    assert _results(run()) == {7: "already_closed", 8: "closed"} and _statuses(world, 7) == [6]
+
+
 def test_without_a_key_nothing_is_closed_and_no_gh_command_is_shown(run, world, monkeypatch) -> None:
     without_key(monkeypatch)
     got = run()
@@ -192,43 +229,41 @@ def _umbrella(run, world: World, line: str = "まとめ: redmine#31 redmine#32")
         world.fake.add(n, description="元の報告")
 
 
+def _sources(got: dict, umbrella: int = 7) -> list[int] | None:
+    return next(i.get("numbers") for i in got["items"] if i["issue"] == umbrella)
+
+
 @pytest.mark.parametrize("line", ["まとめ: redmine#31 redmine#32", "まとめ: #31 #32"])
-def test_the_sources_are_closed_only_after_the_umbrella(run, world, line: str) -> None:
+def test_the_sources_are_listed_to_be_checked_and_stay_open(run, world, line: str) -> None:
     _umbrella(run, world, line)
     got = run()
-    assert got["status"] == "ok" and _results(got) == {7: "closed", 8: "closed", 31: "closed", 32: "closed"}
-    assert _status_updates(world) == [7, 8, 31, 32] and "redmine#7" in world.fake.issues[31]["journals"][-1]["notes"]
+    assert got["status"] == "ok" and _results(got) == {7: "closed", 8: "closed"} and _sources(got) == [31, 32]
+    assert "redmine#31・redmine#32" in got["items"][0]["reason"] and "numbers" not in got["items"][1]
+    assert _status_updates(world) == [7, 8] and _statuses(world, 31, 32) == [OPEN, OPEN] and world.fake.issues[31]["journals"] == []
+    # もう一度実行しても一覧が残る
+    again = run()
+    assert again["status"] == "ok" and _results(again)[7] == "already_closed" and _sources(again) == [31, 32]
 
 
-def test_an_umbrella_created_in_redmine_keeps_its_first_line_and_closes_the_sources(run, world) -> None:
-    for n in (31, 32):
-        world.fake.add(n, description="元の報告")
+def test_an_umbrella_created_in_redmine_keeps_its_first_line_and_lists_the_sources(run, world) -> None:
     text = "まとめ: redmine#31 redmine#32\n\n2 件をまとめた\n"
     made = tickets_write.create(world.ctx, {"subject": "まとめ", "description": text}, "umbrella:31-32").number
     assert world.fake.issues[made]["description"].splitlines()[0] == "まとめ: redmine#31 redmine#32"
     record = ard.render_acceptance(_map({made: NOW}), PR)
     run.state["hub"] = _NoIssueHub(record, _check((made, "passed", NOW)))
     got = run()
-    assert got["status"] == "ok" and _status_updates(world) == [made, 31, 32] and _statuses(world, made, 31, 32) == [DONE] * 3
+    assert got["status"] == "ok" and _status_updates(world) == [made] and _sources(got, made) == [31, 32]
 
 
-def test_the_sources_stay_open_while_the_umbrella_is_not_done(run, world) -> None:
+def test_the_sources_are_not_listed_while_the_umbrella_is_not_done(run, world) -> None:
     _umbrella(run, world)
     world.fake.rules.append((lambda r: r.method == "PUT" and r.url.path == "/issues/7.json", status(422)))
     got = run()
-    assert got["cause"]["kind"] == "incomplete" and _results(got)[7] == "failed" and _statuses(world, 7, 31, 32) == [OPEN, OPEN, OPEN]
-    # 次の実行で、まとめ用を閉じてから元を閉じる
-    assert run()["status"] == "ok" and _statuses(world, 7, 31, 32) == [DONE, DONE, DONE]
-
-
-def test_a_source_that_failed_is_closed_on_the_rerun(run, world) -> None:
-    _umbrella(run, world)
-    world.fake.issues[32].update(status_id=6)
-    world.fake.rules.append((lambda r: r.method == "PUT" and r.url.path == "/issues/31.json", status(422)))
-    got = run()
-    assert got["cause"]["kind"] == "incomplete" and (_results(got)[31], _results(got)[32]) == ("failed", "already_closed")
+    assert got["cause"]["kind"] == "incomplete" and _results(got)[7] == "failed" and _sources(got) is None
+    assert _statuses(world, 7) == [OPEN]
+    # 次の実行で、まとめ用を閉じてから元を挙げる
     again = run()
-    assert again["status"] == "ok" and _results(again)[31] == "closed" and _statuses(world, 31, 32) == [DONE, 6]
+    assert again["status"] == "ok" and _statuses(world, 7) == [DONE] and _sources(again) == [31, 32]
 
 
 def test_an_unreadable_source_line_is_left_as_a_gap(run, world) -> None:

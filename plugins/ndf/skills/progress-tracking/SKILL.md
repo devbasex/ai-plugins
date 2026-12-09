@@ -409,6 +409,8 @@ ndf records close-release --pr <記録の PR> --version <値> [--unit <リリー
 **まとめ用の Issue（本文の 1 行目が `まとめ: #7 #8` の形の Issue。`requirements-design` の手順 7a）は、ほかの Issue と同じ手順で閉じる。**
 閉じた後に、conductor が 1 行目の一覧の元の Issue を 1 件ずつ確かめて閉じる。閉じるための新しいコマンドは無い。
 
+`close-release` の結果に、まとめ用の Issue の `items[].numbers` があれば、それが確かめる元の Issue の番号である（`close-release` は元の Issue を閉じない）。
+
 1. 元の Issue の報告を読み、報告された不具合がまとめ用の Issue の受け入れ条件で直ったことを、その条件の確認の記録
    （`ndf loop acceptance show --issue <まとめ用の番号> --release <記録の PR> --version <値>`）で確かめる
 2. 直っていれば、理由 `まとめ用の Issue <チケットを指す書き方> で直したので閉じる（確認の記録: <URL>）` を添えて、上の手順 4 のコマンドで閉じる

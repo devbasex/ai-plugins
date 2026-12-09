@@ -12,7 +12,8 @@
 7. 状態ファイルを消す
 
 管理先が Redmine のリポジトリでは、Issue の代わりにチケットを読み、閉じる・開き直すを理由の注記を持つ状態の変更にする。対応の記録が
-無ければ順 1 と順 4 で足し、順 5 の後に、まとめ用のチケットの 1 行目にある元のチケットを閉じる（`_close_sources`。#5418）。
+無ければ順 1 と順 4 で足す。まとめ用のチケットが閉じていれば、1 行目にある元のチケットの番号を結果に載せる（`_list_sources`）。元の
+チケットは閉じない。元の報告の不具合が直ったかは、報告を読んで確かめるまで決まらないためである（#5418）。
 
 読み直し・開き直し・表の整理に失敗すれば状態ファイルを残して `incomplete` で、打ち直すと続きから進む。
 """
@@ -223,15 +224,39 @@ def _judge(run: _Run, issue: int, view: Mapping[str, Any], state: _Issue) -> cd.
 
 
 def _close_ticket(ctx: tickets.TicketsContext, run: _Run, issue: int, target: str) -> None:
-    """理由の注記を付けて完了にし、読み直した `closed_on` をすぐ状態ファイルに書く。照会の後に人が閉じたチケットは預からない。"""
+    """理由の注記を付けて完了にし、読み直した `closed_on` をすぐ状態ファイルに書く。照会の後に人が閉じたチケットは預からない。
+
+    送る前に、`closed_at` が空の行を状態ファイルに書く。送信は届いたのに読み直しだけが失敗しても、`_settle_unconfirmed` が後で
+    このコマンドの閉じたチケットと見分けられるようにするため。"""
     note = f"{run.args.stage} を終えたので閉じる（記録: {run.record_url}）"
+    run.held[issue] = cd.ClosedEntry(issue, target, "")
+    run.save()
     if tickets_write.set_status(ctx, issue, "done", run.origin, note).skipped is not None:
+        del run.held[issue]
+        run.save()
         run.put(issue, ALREADY, "前から閉じていた")
         return
     # 書いた後の読み直しがコピーを置き換えている
     run.held[issue] = cd.ClosedEntry(issue, target, _closed_on(tickets_read.read_copy(ctx, issue)))
     run.save()
     run.put(issue, CLOSED, "閉じる条件を満たした")
+
+
+def _settle_unconfirmed(run: _Run, states: States) -> None:
+    """完了を送った結果をまだ確かめていない状態ファイルの行を、読み直したチケットで確定する。
+
+    閉じていてこの実行の理由の注記があれば、送信は届いているので閉じた時刻を埋める。ほかは届いていないので行を外す（開いていれば
+    次の実行で閉じ直し、閉じていれば人が閉じたものとして扱う）。"""
+    if run.ctx is None:
+        return
+    for n in sorted(i for i, entry in run.held.items() if not entry.closed_at):
+        state = states[n]
+        if state is not None and state.state == "CLOSED" and tickets_write.has_status_note(run.ctx, n, "done", run.origin, state.notes):
+            run.held[n] = run.held[n]._replace(closed_at=state.closed_at)
+            run.put(n, CLOSED, "閉じる条件を満たした（完了の送信の結果を、読み直して確かめた）")
+        else:
+            del run.held[n]
+        run.save()
 
 
 def _close_issue(run: _Run, issue: int, target: str) -> None:
@@ -320,36 +345,23 @@ def _umbrella_sources(ctx: tickets.TicketsContext, umbrella: int, body: str) -> 
     return [n for n in dict.fromkeys(numbers) if n != umbrella]
 
 
-def _close_sources(ctx: tickets.TicketsContext, run: _Run, targets: Mapping[int, str], states: States) -> None:
-    """このコマンドが閉じて閉じたままのまとめ用のチケットについて、元のチケットのうち開いているものを閉じる（受け入れ条件 9）。
+def _list_sources(ctx: tickets.TicketsContext, run: _Run, targets: Mapping[int, str], states: States) -> None:
+    """閉じているまとめ用のチケットの結果に、直ったかを確かめてから閉じる元のチケットの番号を足す。元のチケットは読まず、閉じない。
 
-    まとめ用の完了を読み直して確かめた後にだけ呼ぶ。自分も対象の元のチケットは、自分の判定に任せる。"""
-    for umbrella in sorted(run.held):
-        state = states[umbrella]
-        if state is None or state.state != "CLOSED" or run.outcome(umbrella) != CLOSED:
+    自分も対象の元のチケットは、自分の判定の結果が出ているので載せない。"""
+    for umbrella, state in sorted(states.items()):
+        if state is None or state.state != "CLOSED" or run.outcome(umbrella) not in (CLOSED, ALREADY):
             continue
         try:
             numbers = [n for n in _umbrella_sources(ctx, umbrella, state.body) if n not in targets]
         except tracker.RefError as exc:
             run.gaps.append({"kind": "sources", "name": run.ref(umbrella), "reason": f"1 行目の元のチケットの一覧を読めない: {exc}"})
             continue
-        for n in numbers:
-            _close_source(ctx, run, umbrella, n)
-
-
-def _close_source(ctx: tickets.TicketsContext, run: _Run, umbrella: int, issue: int) -> None:
-    """元のチケット 1 件を、開いていれば閉じる。失敗は結果に残し、次の実行で続ける。"""
-    note = f"まとめ用のチケット {run.ref(umbrella)} で直したので閉じる（記録: {run.record_url}）"
-    try:
-        state = _ticket_state(ctx, issue)
-        if state is None:
-            run.put(issue, FAILED, f"まとめ用の {run.ref(umbrella)} の元のチケットとして読めない")
-        elif state.state == "CLOSED" or tickets_write.set_status(ctx, issue, "done", run.origin, note).skipped is not None:
-            run.put(issue, ALREADY, "前から閉じていた")
-        else:
-            run.put(issue, CLOSED, f"まとめ用のチケット {run.ref(umbrella)} を閉じた")
-    except tickets.FAILURES as exc:
-        run.put(issue, FAILED, f"まとめ用の {run.ref(umbrella)} は閉じたが、元のチケットを閉じられない: {exc}")
+        if numbers:
+            item = run.items[umbrella]
+            names = "・".join(run.ref(n) for n in numbers)
+            reason = f"{item['reason']}。元のチケット {names} は閉じていない。報告の不具合が直ったことを確かめてから閉じる"
+            run.items[umbrella] = {**item, "reason": reason, "numbers": numbers}
 
 
 def _tidy_tables(run: _Run, m: AcceptanceMap, states: States, root: Path) -> None:
@@ -391,6 +403,7 @@ def _sequence(run: _Run, view: Mapping[str, Any], m: AcceptanceMap, root: Path) 
         states = _states(run, sorted(set(m.targets) | set(run.held)))
     except tickets.FAILURES as exc:
         return result.stopped(TOOL, "precondition", f"チケットを読めない。何も閉じていない: {exc}")
+    _settle_unconfirmed(run, states)
     _close_open(run, view, m, states)
     select = record_read.Selection(run.args.version, run.args.release, run.args.unit)
     try:
@@ -398,9 +411,10 @@ def _sequence(run: _Run, view: Mapping[str, Any], m: AcceptanceMap, root: Path) 
         if m2 is None:
             raise AcceptanceError(f"#{run.args.pr} の対応の記録を読み直せない（消えたか形が変わった）")
         states = _states(run, sorted(set(m2.targets) | set(run.held)))
+        _settle_unconfirmed(run, states)
         _recheck_closed(run, again, m2, states)
         if run.ctx is not None:
-            _close_sources(run.ctx, run, m2.targets, states)
+            _list_sources(run.ctx, run, m2.targets, states)
     except (*_FAILURES, AcceptanceError) as exc:
         run.gaps.append({"kind": "recheck", "name": f"#{run.args.pr}", "reason": f"閉じた Issue を確かめ直せない: {exc}"})
         return _out(run, run.conditions)
