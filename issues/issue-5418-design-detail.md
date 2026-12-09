@@ -16,6 +16,7 @@
 
 ```text
 ndf/
+├── __main__.py                         progress へチケットの読み書きの実装を差し込む
 ├── cli.py                              起動の直後に API キーを取り出す
 ├── adapters/
 │   ├── http.py                         制御文字を許す JSON の読み取りの指定を足す
@@ -29,7 +30,7 @@ ndf/
 │   ├── issue_docs.py / requirements_decide.py / run_trailer_decide.py / worker.py
 │   │                                   `redmine#<番号>` の参照を書いて読む・`#<番号>` の形を止める
 ├── domains/
-│   ├── tickets/ *                      __init__.py・read.py・write.py・cli.py
+│   ├── tickets/ *                      __init__.py・read.py・write.py・cli.py・progress_port.py
 │   ├── relay/                          session_env.py・hub.py
 │   ├── worktree/                       create.py・cli.py・merged_decide.py・cleanup.py
 │   ├── loop/ records/ release/ materials/  入力の読み取りと書き込みを管理先の部品に替える
@@ -37,16 +38,20 @@ ndf/
 │   ├── crossreview/                    leftover.py・cli.py・cli_report.py
 │   └── backlog/                        issues_redmine.py *・cli.py・actions.py・reparent.py・settle.py・tables.py
 └── progress/                           command.py・run.py・records.py・issue_values.py・invoke.py・
-                                        units_criteria.py・units_guard.py・model.py・plan/（idle.py・report.py）
+                                        units_criteria.py・units_guard.py・model.py・plan/（idle.py・report.py）・
+                                        tickets_port.py *
 ```
 
-依存の向きは次の順である（各行が次の行へ依存する）。
+依存の向きは次の順である（各行が次の行へ依存する）。`checks/rules.json` の層の順（`contracts` < `adapters` < `core` < `progress` < `domains`）に合わせてある。
 
-1. `cli.py`・`progress/`・`domains/<工程>/`
-2. `domains/tickets/`
-3. `core/tracker.py`・`core/issue_body.py`
-4. `adapters/redmine.py`
-5. `adapters/http.py`
+1. `__main__.py`・`cli.py`
+2. `domains/<工程>/`・`domains/tickets/`
+3. `progress/`
+4. `core/tracker.py`・`core/issue_body.py`
+5. `adapters/redmine.py`
+6. `adapters/http.py`
+
+**`progress/` は `domains/tickets/` を import しない。** 構造の検査（`checks/rules.json` の `layers`）が、下の層の `progress` から上の層の `domains` を読むことを止めるためである。progress が使うチケットの読み書きは、`progress/tickets_port.py` に置く Protocol `Tickets` で受ける。実装は `domains/tickets/progress_port.py` で、一番上のエントリポイントの `__main__.py` が `tickets_port.set_tickets(progress_port)` で差し込む。今の `command.set_issue_docs`（`progress/issue_docs_port.py` の `IssueDocs`）と同じ形である。口の関数と、それを使う progress の箇所は「工程の記録と差し込み」の「チケットの読み書きの口」にある。
 
 `core/issue_body.py` は `domains/` を読まないので、Redmine の読み書きは呼び出し側が渡す口（Protocol `TicketIO`）で受ける（下の「本文の保存先」）。`domains/crossreview/` と `domains/backlog/` は `core/tracker.py` と、`domains/tickets/` の `read.py`・`write.py` の公開する関数だけを読む。`adapters/redmine.py` は直接読まない（設計書の「構成要素」の図）。`core/tracker.py` は HTTP も状態ディレクトリも読まない。
 
@@ -54,12 +59,12 @@ ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `core/tracker.py` | 新設 | 管理先の種類と Redmine の設定を読み、参照の書き方・作業の全体のブランチを判定する | 表 `progress.json` | モジュール | `RedmineConfig`・`ConfigError`・`RefError`・`Ticket`・`Note`（新設）、`kind_of`・`redmine_config`・`endpoint_of`・`parse_ref`・`ticket_url`・`github_ref`・`bare_refs`・`is_work_branch`・`work_branch_name`（新設） |
+| `core/tracker.py` | 新設 | 管理先の種類と Redmine の設定を読み、参照の書き方・作業の全体のブランチを判定する | 表 `progress.json`・`core/places.py` | モジュール | `RedmineConfig`・`ConfigError`・`RefError`・`Ticket`・`Note`・`WriteResult`・`WriteError`・`CopyUnavailable`（新設）、`kind_of`・`redmine_config`・`endpoint_of`・`parse_ref`・`ticket_url`・`github_ref`・`bare_refs`・`is_work_branch`・`work_branch_name`（新設） |
 | `adapters/redmine.py` | 新設 | REST API を呼び、応答を NDF の語へ変換し、失敗を原因の分かる理由にする | `adapters/http.py` | `Client`・`RedmineError`・`Reply` | `take_key`・`held_key`・`Client.ticket`・`Client.tickets`・`Client.search`・`Client.project_id`・`Client.versions`・`Client.current_user`・`Client.statuses`・`Client.create`・`Client.update`・`to_ticket`・`to_version`（新設） |
 | `adapters/http.py` | 変更 | 制御文字を含む JSON を読めるようにする | — | `RequestOptions` | `RequestOptions.strict_json`（新設の項目）、`request_json`（変更） |
 | `domains/tickets/__init__.py` | 新設 | 状態ディレクトリと設定をまとめた文脈を作る | `core/tracker.py` | `TicketsContext` | `context_of`（新設） |
-| `domains/tickets/read.py` | 新設 | キーを持つプロセスで Redmine を読んでコピーを置き、キーを持たないプロセスではコピーを返す。起票と棚卸しの読み取りの窓口 | `core/tracker.py`・`adapters/redmine.py` | `CopyUnavailable` | `client_of`・`project_id`・`current_user`・`ticket`・`ensure_copies`・`read_copy`・`drop_copy`・`ticket_list`・`search_all`・`version_list`・`prune_copies`・`closed_states`（新設） |
-| `domains/tickets/write.py` | 新設 | 本文の更新・注記・状態と属性の変更・起票を Redmine へ書き、読み直す唯一の処理。起票と注記の識別子と書き込みの記録を持つ | `read.py`・`core/issue_body.py`・`adapters/redmine.py` | `WriteResult`・`WriteError` | `ident_of`・`check_statuses`・`allowed_fields`・`update_body`・`note`・`set_status`・`set_attrs`・`create`・`resolve_unknown`・`save_draft`・`load_draft`（新設） |
+| `domains/tickets/read.py` | 新設 | キーを持つプロセスで Redmine を読んでコピーを置き、キーを持たないプロセスではコピーを返す。起票と棚卸しの読み取りの窓口 | `core/tracker.py`・`adapters/redmine.py` | `core/tracker.CopyUnavailable` を投げる | `client_of`・`project_id`・`current_user`・`ticket`・`ensure_copies`・`read_copy`・`drop_copy`・`ticket_list`・`search_all`・`version_list`・`prune_copies`・`closed_states`（新設） |
+| `domains/tickets/write.py` | 新設 | 本文の更新・注記・状態と属性の変更・起票を Redmine へ書き、読み直す唯一の処理。起票と注記の識別子と書き込みの記録を持つ | `read.py`・`core/issue_body.py`・`adapters/redmine.py` | `core/tracker.WriteResult`・`WriteError` を返す・投げる | `ident_of`・`check_statuses`・`allowed_fields`・`update_body`・`note`・`set_status`・`set_attrs`・`create`・`resolve_unknown`・`save_draft`・`load_draft`（新設） |
 | `domains/tickets/cli.py` | 新設 | `ndf tickets` のサブコマンドを受ける | `domains/tickets/*` | モジュール | `main`・`_show`・`_search`・`_create`・`_note`・`_edit`・`_status`（新設） |
 | `core/issue_body.py` | 変更 | Redmine では本文の NDF のセクションを読み、差し替えて書く | `TicketIO` は呼び出し側が渡す | `RedmineBodies`・`TicketIO`・`SplitBody`・`Written` | `RedmineBodies.read`・`RedmineBodies.read_many`・`RedmineBodies.write`・`split_body`・`join_body`・`encode_block`・`decode_block`・`id_line`・`body_store`（新設）、`BodyStore`・`rewrite`（変更） |
 | `cli.py` | 変更 | 起動の直後にキーを取り出す | `adapters/redmine.py` | モジュール | `main`（変更） |
@@ -71,10 +76,13 @@ ndf/
 | `domains/worktree/create.py`・`domains/worktree/cli.py` | 変更 | `--ticket` と `--summary` から作業の全体のブランチを作る | `core/tracker.py` | モジュール | `create`（変更）、`ticket_branch`（新設） |
 | `progress/model.py`・`progress/units_guard.py`・`domains/worktree/merged_decide.py`・`domains/worktree/cleanup.py` | 変更 | `sprint/` の直接の比較をやめ、`is_work_branch` に聞く | `core/tracker.py` | モジュール | 名前だけ（`startswith(sprint)` の箇所を置き換える） |
 | `domains/release/process_pulls.py` | 変更 | 各版の設定から `branch_prefix` も読み、工程の PR を判定する | — | モジュール | `classify_with_history`・`judge`（変更） |
-| `progress/command.py`・`progress/run.py`・`progress/records.py`・`progress/issue_values.py`・`progress/invoke.py`・`progress/units_criteria.py` | 変更 | チケットを指す書き方を受け、管理先の部品を通して読み書きする。子を起動する前にコピーを置く | `core/tracker.py`・`core/issue_body.py`・`domains/tickets/` | モジュール | `issue_values`・`issue_text`・`requirements_refs`（変更）、ほかは名前だけ |
+| `progress/command.py`・`progress/run.py`・`progress/records.py`・`progress/issue_values.py`・`progress/invoke.py`・`progress/units_criteria.py` | 変更 | チケットを指す書き方を受け、管理先の部品を通して読み書きする。子を起動する前にコピーを置く | `core/tracker.py`・`core/issue_body.py`・`progress/tickets_port.py`（`domains/` は読まない） | モジュール | `issue_values`・`issue_text`・`requirements_refs`・`records.retro_notes`（変更・新設）、ほかは名前だけ |
+| `progress/tickets_port.py` | 新設 | progress が使うチケットの読み書きの口の型と、差し込まれた実装へ渡す関数を持つ | `core/tracker.py`・`core/issue_body.py` | `Tickets`（Protocol）・`TicketsMissing` | `set_tickets`・`ticket_io`・`ensure_copies`・`note`・`acceptance_bodies`・`flush_pending`（新設） |
+| `domains/tickets/progress_port.py` | 新設 | `Tickets` を満たす実装。メインディレクトリから文脈を作り、`domains/tickets` と `domains/loop/acceptance` の関数へ渡す | `domains/tickets/*`・`domains/loop/acceptance.py` | モジュール | `ticket_io`・`ensure_copies`・`note`・`acceptance_bodies`・`flush_pending`（新設） |
+| `__main__.py` | 変更 | `tickets_port.set_tickets(progress_port)` を足す | `progress/tickets_port.py`・`domains/tickets/progress_port.py` | モジュール | 名前だけ |
 | `core/issue_docs.py`・`core/requirements_decide.py`・`core/run_trailer_decide.py`・`core/worker.py` | 変更 | `redmine#<番号>` を書いて読み、`#<番号>` だけの参照を止める | `core/tracker.py` | モジュール | `origin_issues`・`closing_commits`・`_cmd_closing`・`_closing_detail`・`system_prompt`・`run_lines`・`parse_trailer`（変更）、`ticket_ref_hits`（新設） |
 | `core/worker_outcome.py`・`core/worker.py`・`contracts/worker_kinds.py` | 変更 | 作業の定義の `optional_outputs` を、あれば形を確かめて結果の `outputs` に載せ、無ければ欠けにしない | — | モジュール | `require_outputs`（変更。引数 `optional: Sequence[str] = ()` を足す）、`work_kinds`（docstring の欄の一覧に `optional_outputs` を足すだけ。今のとおり全作業の定義を返し、絞り込まない。`optional_outputs` の欄は、持つ作業の定義にだけある）、ほかは名前だけ。`core/worker.py` の `_cmd_run` は `work_kinds().get(kind, {}).get("optional_outputs", ())` を `require_outputs` へ渡す。`kinds.json` に無い種類（`ndf document-rebuild` が打つ `document-rebuild` など）と、欄を持たない作業は空として扱い、例外にしない |
-| `domains/loop/acceptance.py`・`acceptance_release.py`・`domains/records/cli.py`・`close_release.py`・`cleanup_stage.py`・`domains/release/acceptance_prune.py`・`acceptance_record.py`・`record_read.py`・`domains/materials/cli.py` | 変更 | 判定の規則は変えず、入力の読み取りと書き込みを管理先の部品に替える | `core/tracker.py`・`domains/tickets/` | モジュール | `cleanup_stage.cleanup_tickets`・`acceptance.save_pending`・`pending_records`・`flush_pending`（新設）、`acceptance._record`・`_check`・`acceptance_record.referenced_issues`（変更）、ほかは名前だけ |
+| `domains/loop/acceptance.py`・`acceptance_release.py`・`domains/records/cli.py`・`close_release.py`・`cleanup_stage.py`・`domains/release/acceptance_prune.py`・`acceptance_record.py`・`record_read.py`・`domains/materials/cli.py` | 変更 | 判定の規則は変えず、入力の読み取りと書き込みを管理先の部品に替える | `core/tracker.py`・`domains/tickets/` | モジュール | `cleanup_stage.cleanup_tickets`・`acceptance.save_pending`・`pending_records`・`flush_pending`（新設）、`acceptance._record`・`read_bodies`・`acceptance_record.referenced_issues`（変更）、ほかは名前だけ |
 | `domains/records/issues_cmd.py`・`issues_conditions.py`・`issues_cleanup.py`・`issues_purge.py`・`issues_quarantine.py`・`issues_entry.py`・`progress/run.py` の `wait` | 変更 | `issues/` の文書の片付けで、`redmine` では課題の開閉をチケットから読み、削除をキーを持つ前景のコマンドの中で進める | `core/tracker.py`・`domains/tickets/read.py` | モジュール | `issues_conditions.states_of`（新設）、`issues_conditions.check`・`_read`・`_verdict`（変更。引数 `states` を足す）、`_repo_states`・`_report`・`drive_entry`・`with_purge`・`Verdict`・`_apply`・`report_warnings`（変更）、`progress/run.wait`・`_cmd_wait`（変更）、ほかは名前だけ |
 | `domains/crossreview/leftover.py`・`cli.py`・`cli_report.py` | 変更 | 起票先のインターフェースの Redmine の実装を使う。PR のコメントへは `redmine#<番号>` と公開できる理由だけを書き戻す | `core/tracker.py`・`domains/tickets/read.py`・`write.py` | `RedmineFiling` | `RedmineFiling.search`・`recent`・`issues`・`create`（新設）、`primary_of`（変更） |
 | `domains/backlog/issues_redmine.py` | 新設 | 棚卸しの読み書きを Redmine の語で行う | `domains/tickets/` | モジュール | `open_issues`・`closed_since`・`versions`・`issue`・`set_version`・`create_issue`・`parent_of`・`set_parent`・`close_with_comment`・`edit_body`・`resolve_version`・`UNSUPPORTED`（新設） |
@@ -148,12 +156,14 @@ ndf/
 
 `Ticket` を `core/` に置くのは、`core/issue_body.py` と `domains/` の両方が読む型だからである。今の `adapters/` は `core/` を import しない。そのため、`adapters/redmine.py` の `to_ticket` は `Ticket` でなく NDF の語のキーを持つ `dict` を返す。`Ticket` は、`to_ticket` の辞書と読んだ時刻から `core/tracker.Ticket.of(raw, read_at)` で組み立てる。コピーを読む `read.read_copy` も、一覧の応答をコピーを通さずに返す `read.ticket_list` も、この 1 つの組み立て方を使う（下の「Redmine のアダプター」の分け方の理由）。
 
+書き込みの結果と失敗の型（`WriteResult`・`WriteError`）と、コピーが無いときの例外（`CopyUnavailable`）も、同じ理由で `core/tracker.py` に置く。`core/issue_body.TicketIO` の `update_body` が `WriteResult` を返し、`progress/` は `domains/` を読めないまま、これらの型で結果を受けて例外を捕まえるためである。作って投げるのは `domains/tickets/read.py`・`write.py` である。
+
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `kind_of` | `domains/crossreview/leftover.py` の `primary_of` | `grep -rn "issues.primary\|\"primary\"" src/ndf` | 使う。`primary_of` を `core/tracker.py` へ移し、`leftover.py` からは再輸出する |
-| `redmine_config` | `.ndf/project.json` の読み取り（`domains/project/`） | `grep -rn "project.json" src/ndf/domains/project` | 読み取りの関数は使う。項目の確かめは Redmine 専用なので新設 |
+| `kind_of` | `domains/crossreview/leftover.py` の `primary_of` | `grep -rn "issues.primary\|\"primary\"" src/ndf` | 使う。`primary_of` を `core/tracker.py` へ移し、`leftover.py` からは再輸出する。移した後は、ファイルの位置を `domains/crossreview/settings.settings_path` でなく `core/places.settings_path("project", main)` で求める（`core` は `domains` を読まない） |
+| `redmine_config` | `.ndf/project.json` の位置（`core/places.settings_path`） | `grep -n "def settings_path" src/ndf/core/places.py` | 使う。`core/places.settings_path("project", main)` で位置を求め、`kind_of` と同じく `json` で読む。`domains/project/` の読み取りは、`core` が `domains` を読めないので使わない。項目の確かめは Redmine 専用なので新設 |
 | `endpoint_of` | `hashlib.sha256` | 標準ライブラリ | 使う |
 | `parse_ref`・`ticket_url`・`github_ref` | `core/issue_docs.py` の `origin_issues` | 関数一覧 | 使えない。GitHub の参照だけを読む |
 | `bare_refs` | `contracts/closing.py` の `CLOSING` | `grep -rn CLOSING src/ndf` | 使う（closing keywords の形）。`#<番号>` だけの形は新しい正規表現で足す |
@@ -417,11 +427,17 @@ ndf/
 | `with_id_line` | `core/issue_body.py` | 新設 | `(body: str, ident: str, keep_last: Optional[str] = None) -> str` | 本文の末尾に `ndf-id` の行を足す。`keep_last` の行（cross-review の指摘の目印）で本文が終わるときは、その行の前に入れる |
 | `body_store` | `core/issue_body.py` | 新設 | `(main: Path, io_of: Callable[[Path], TicketIO]) -> BodyStore` | `kind_of` が `redmine` なら `RedmineBodies(io_of(main))`、そのほかは `GitHubBodies` を返す |
 
-今の `core/` は `domains/` を import しない。そのため、`RedmineBodies` は `domains/tickets` を直接読まず、`core/issue_body.py` に置く Protocol `TicketIO` を受ける。`TicketIO` は `ticket(number) -> Ticket`（`read.ticket`）と `update_body(number, description, read) -> WriteResult`（`write.update_body`）の 2 つを持つ。実装は `domains/tickets/__init__.py` の `ticket_io(main)` である。呼び出し側は `body_store(main, tickets.ticket_io)` と呼ぶ。
+今の `core/` は `domains/` を import しない。そのため、`RedmineBodies` は `domains/tickets` を直接読まず、`core/issue_body.py` に置く Protocol `TicketIO` を受ける。`TicketIO` は `ticket(number) -> Ticket`（`read.ticket`）と `update_body(number, description, read) -> WriteResult`（`write.update_body`）の 2 つを持つ。実装は `domains/tickets/__init__.py` の `ticket_io(main)` である。`domains/` の呼び出し側は `body_store(main, tickets.ticket_io)` と呼ぶ。`progress/` の呼び出し側は `domains/tickets` を読めないので、差し込まれた口を通して `body_store(main, tickets_port.ticket_io)` と呼ぶ（「工程の記録と差し込み」の「チケットの読み書きの口」）。
 
 **`write` が受け取る文は、`join_body` の区切りの行で分ける。** 呼び出し側の `change` は、`read` が返した文の NDF のセクション（`## 進行` など）を差し替えるか、末尾に足す。区切りの行より前は人が書いた部分で、`read` のときと同じでなければならない。同じでなければ、`write` は書かずに `ValueError` を投げる（呼び出し側が人の部分を変えたことになるため。棚卸しの本文の訂正は、人の部分を変える専用の関数 `issues_redmine.edit_body` で行う）。区切りの行の後ろが NDF のセクションで、`encode_block` で包み直す。送る本文は、`read` のときの `before`・包み直したまとまり・`after` の順につなぐ。まとまりが無かった本文では `after` が空なので、末尾に足すことになる。
 
-**`BodyStore` に `read_many` を足し、複数のチケットを読む呼び出し元は `body_store` を通す。** 今の `progress/units_criteria.py`（2 か所）と `domains/loop/acceptance.py` は、`GitHubBodies(...).read_many` を直に呼ぶ。`redmine` でこのまま残すと、同じ番号の GitHub の Issue を読んでしまう。そこで `BodyStore` の Protocol に `read_many` を足し、3 か所を `body_store(main, tickets.ticket_io).read_many` に置き換える。
+**`BodyStore` に `read_many` を足し、複数のチケットを読む呼び出し元は `body_store` を通す。** 今の `progress/units_criteria.py`（2 か所）と `domains/loop/acceptance.py` は、`GitHubBodies(...).read_many` を直に呼ぶ。`redmine` でこのまま残すと、同じ番号の GitHub の Issue を読んでしまう。そこで `BodyStore` の Protocol に `read_many` を足し、3 か所を次のように置き換える。
+
+| 箇所 | 置き換えた後 |
+| --- | --- |
+| `units_criteria.requirement_counts`（`legacy-refactor` の条件の数） | `body_store(main, tickets_port.ticket_io).read_many` |
+| `units_criteria.all_recorded`（スプリントの PR の前の全件確認） | `tickets_port.acceptance_bodies`。確認の表は、キーの無い worker の手元の記録も重ねて数えるため（「受け入れ条件・完了・クローズ」） |
+| `domains/loop/acceptance.read_bodies` | `body_store(main, tickets.ticket_io).read_many` に、手元の記録を重ねる（同上） |
 
 **今の `core/issue_body.rewrite` は、`redmine` でも同じ流れで使う。** 番号ごとのロック（`BodyLocks`）の中で `read` し、`change` を当て、変わったときだけ `write` する。GitHub と同じロックなので、同じチケットへの別の工程の記録が、古い内容を土台にして先の進捗を消すことは無い。`verify` は書いた後の本文に当てる。Redmine では、`write.update_body` が書いた後に `include=journals` で読み直しているので、その本文を `Written.body` で返し、`rewrite` はもう 1 回読まない。
 
@@ -515,15 +531,30 @@ ndf/
 
 `progress/command.py`・`run.py`・`records.py`・`invoke.py`・`units_criteria.py` は、モジュールマップに名前だけを置く。シグネチャ・責務・失敗の扱いを変えないためである。置き換えるのは次の箇所である。
 
-- 課題の本文を読み書きするために `GitHubBodies()` を直に作る箇所を `body_store(main, tickets.ticket_io)` にする。`units_criteria.py` の 2 か所の `GitHubBodies(...).read_many` も、`body_store(...).read_many` にする（「本文の保存先」）
-- **Pull Request の本文は、`redmine` でも `GitHubBodies` のまま書く。** 今の `records.sync_records` は、`_targets` が返す課題の `## 進行` と PR の `## 通した工程` の両方を、`make(cwd)` が作った 1 つの `BodyStore` に番号を渡して書いている。この 1 つを `body_store` に置き換えると、`redmine` では PR の番号と同じ番号のチケットの本文に「通した工程」が書かれ、PR の本文には書かれない。そこで `run.Env.records` の型を、書き先の種類（`issue`・`pr`）から保存先を返す関数（`Callable[[Path], Callable[[str], Records]]`）に変える。種類が `issue` の書き先は `body_store(main, tickets.ticket_io)`、種類が `pr` の書き先は管理先によらず今の `github_records` の `GitHubBodies` に書く
+- 課題の本文を読み書きするために `GitHubBodies()` を直に作る箇所を `body_store(main, tickets_port.ticket_io)` にする。`units_criteria.py` の 2 か所の `GitHubBodies(...).read_many` は、「本文の保存先」の表のとおり置き換える（`all_recorded` は `redmine` で `tickets_port.acceptance_bodies` を読む）
+- **Pull Request の本文は、`redmine` でも `GitHubBodies` のまま書く。** 今の `records.sync_records` は、`_targets` が返す課題の `## 進行` と PR の `## 通した工程` の両方を、`make(cwd)` が作った 1 つの `BodyStore` に番号を渡して書いている。この 1 つを `body_store` に置き換えると、`redmine` では PR の番号と同じ番号のチケットの本文に「通した工程」が書かれ、PR の本文には書かれない。そこで `run.Env.records` の型を、書き先の種類（`issue`・`pr`）から保存先を返す関数（`Callable[[Path], Callable[[str], Records]]`）に変える。種類が `issue` の書き先は `body_store(main, tickets_port.ticket_io)`、種類が `pr` の書き先は管理先によらず今の `github_records` の `GitHubBodies` に書く
 - 番号の引数の読み取りを `parse_ref` にする
-- **`ndf plan units` の受け入れ条件の数は、`redmine` ではチケットの本文から数える。** 今の `core/plan/cli._criteria_counts` は、エントリポイントが渡す `units_criteria.requirement_counts` が `None` を返すとき（要求仕様書を持たない `legacy-refactor`）に、`_hub(root).nodes(issues, "issue", "body")` で GitHub の Issue の本文を読んで数える。`redmine` でこのまま残すと、同じ番号の無関係な GitHub の Issue の条件数を使うか、「本文を読めない」で止まる。そこで `requirement_counts` は、`redmine` の `legacy-refactor` では `None` を返さず、`body_store(main, tickets.ticket_io).read_many` で読んだチケットの本文から `inputs_decide.criteria` で数えて返す（読めない番号は `CriteriaStopped` で止める）。`_criteria_counts` は、`tracker.kind_of(root)` が `redmine` なのに `None` を受けたときは `_hub` を呼ばずに止める（`core/` は `domains/` を読まないので、チケットは読まない）
+- **`ndf plan units` の受け入れ条件の数は、`redmine` ではチケットの本文から数える。** 今の `core/plan/cli._criteria_counts` は、エントリポイントが渡す `units_criteria.requirement_counts` が `None` を返すとき（要求仕様書を持たない `legacy-refactor`）に、`_hub(root).nodes(issues, "issue", "body")` で GitHub の Issue の本文を読んで数える。`redmine` でこのまま残すと、同じ番号の無関係な GitHub の Issue の条件数を使うか、「本文を読めない」で止まる。そこで `requirement_counts` は、`redmine` の `legacy-refactor` では `None` を返さず、`body_store(main, tickets_port.ticket_io).read_many` で読んだチケットの本文から `inputs_decide.criteria` で数えて返す（読めない番号は `CriteriaStopped` で止める）。`_criteria_counts` は、`tracker.kind_of(root)` が `redmine` なのに `None` を受けたときは `_hub` を呼ばずに止める（`core/` は `domains/` を読まないので、チケットは読まない）
 - `command.py` は引数 `--pr-title <題>` を受け、工程の入力 `pr_title` に持つ（`progress.args.schema.json`）。`redmine` で無ければ工程に入らずに止まる。`invoke.py` は、`redmine` のとき差し込みの値 `ref_prefix` に `redmine` を入れる（`pr.json` が読む。「GitHub に書く参照」）。`progress/units_invoke.py` も `issue_values` を呼ぶが、分ける処理は `issue_values` の中にあるので変えない
-- `run.py` が工程に入るときに、工程の開始の時刻を手元の進行の状態に記録する。`invoke.py`（子を起動する前）で、`redmine` なら `read.ensure_copies(ctx, numbers, since=<工程の開始>)` を呼んで対象のチケットのコピーをそろえる。同じ工程の中で子を何度起動しても、書いた後と 401・403・404 の後を除いて読み直さない（設計書の「チケットのコピー」）
-- **工程 `振り返り` では、worker の結果の `retro_url` から、対象のチケットごとに指す注記を書く（設計書の「振り返りの記録」）。** `progress/records.py` に `retro_notes(ctx, numbers: Sequence[int], pr: int, url: str) -> list[WriteResult]` を足す。`url` が `https://github.com/<このリポジトリ>/pull/<pr>#issuecomment-<識別子>` の形でなければ（別の PR のコメントを含む）、書かずに止まる。形が合えば、番号ごとに `write.note(ctx, number, "retro", "振り返り: <url>", origin="retro:<識別子>")` を呼ぶ。`run.py` は、`振り返り` の工程の worker の結果を受けた後に、`redmine` なら `retro_url` を手元の進行の状態に残してから `retro_notes` を呼ぶ。`RedmineError("no_key")` なら書かずに続け、次の前景のコマンドが、残った URL から工程の記録と同じく書き直す。`retro_url` が無ければ、注記を書かずに工程を止め、worker が全文を投稿していないことを停止理由に出す `redmine` で文脈に `pr` が無ければ、`run.py` は工程 `振り返り` の worker を起動する前に止まる。`github` では `retro_url` も `pr` も求めず、今のとおり進める
+- `run.py` が工程に入るときに、工程の開始の時刻を手元の進行の状態に記録する。`invoke.py`（子を起動する前）で、`redmine` なら `tickets_port.ensure_copies(main, numbers, since=<工程の開始>)` を呼んで対象のチケットのコピーをそろえる。同じ工程の中で子を何度起動しても、書いた後と 401・403・404 の後を除いて読み直さない（設計書の「チケットのコピー」）
+- **工程 `振り返り` では、worker の結果の `retro_url` から、対象のチケットごとに指す注記を書く（設計書の「振り返りの記録」）。** `progress/records.py` に `retro_notes(main: Path, numbers: Sequence[int], pr: int, url: str) -> list[WriteResult]` を足す（`WriteResult` は `core/tracker` の型）。`url` が `https://github.com/<このリポジトリ>/pull/<pr>#issuecomment-<識別子>` の形でなければ（別の PR のコメントを含む）、書かずに止まる。形が合えば、番号ごとに `tickets_port.note(main, number, "retro", "振り返り: <url>", origin="retro:<識別子>")` を呼ぶ（実装は `write.note`）。`run.py` は、`振り返り` の工程の worker の結果を受けた後に、`redmine` なら `retro_url` を手元の進行の状態に残してから `retro_notes` を呼ぶ。`RedmineError("no_key")` なら書かずに続け、次の前景のコマンドが、残った URL から工程の記録と同じく書き直す。`retro_url` が無ければ、注記を書かずに工程を止め、worker が全文を投稿していないことを停止理由に出す `redmine` で文脈に `pr` が無ければ、`run.py` は工程 `振り返り` の worker を起動する前に止まる。`github` では `retro_url` も `pr` も求めず、今のとおり進める
 - NDF が起動した AI の結果に、書き込みの案（書き先・題・本文・由来の鍵）があれば、起動したコマンドは自分では書かず、結果に案をそのまま載せて前景の会話の AI へ返す。前景の会話の AI は、範囲外の起票の手順（`out-of-scope` の Skill。`ndf tickets search` で探し、重複があれば `ndf tickets note <重複先> --kind origin --key <元のチケット番号>-<範囲外の項目の短い名前>` で由来の注記、無ければ `ndf tickets create`）で書く。由来の注記の `--key` は起票の `--key` と同じ値にし、同じ重複先へ別の項目を足すときに別の注記になるようにする。案を検索なしで `write.create` へ渡す経路は作らない（決定 12）。この結果の形は、今の `out-of-scope` の Skill が返す案と同じ項目にする
 
+
+### チケットの読み書きの口（`progress/tickets_port.py`）
+
+`progress/` は `domains/` を import できないので、progress がチケットを読み書きする箇所は、次の関数だけを通す。各関数は、`__main__.py` が `set_tickets` で差し込んだ実装（`domains/tickets/progress_port.py`）へ同じ引数で渡す。差し込まれていなければ `TicketsMissing` を投げ、工程は `invalid` で止まる（停止理由に「Redmine の読み書きの部品が差し込まれていない」）。`github` の経路はこれらを呼ばない。`body_store` は管理先が `redmine` のときだけ `io_of` を呼ぶので、`body_store(main, tickets_port.ticket_io)` と書いても `github` では何も呼ばれない。
+
+| 関数 | シグネチャ | 実装（`progress_port`）が呼ぶもの | 呼ぶ progress の箇所 |
+| --- | --- | --- | --- |
+| `set_tickets` | `(impl: Optional[Tickets]) -> None` | — | `__main__.py`（差し込み）・テスト（差し替え） |
+| `ticket_io` | `(main: Path) -> TicketIO` | `domains/tickets.ticket_io(main)` | `body_store(main, tickets_port.ticket_io)` を作る箇所（`run.Env.records` の種類 `issue`・`command.py`・`run.py`・`invoke.py`・`units_criteria.requirement_counts`） |
+| `ensure_copies` | `(main: Path, numbers: Collection[int], since: datetime) -> None` | `read.ensure_copies(context_of(main), numbers, since)` | `invoke.py`（子を起動する前） |
+| `note` | `(main: Path, number: int, kind: str, text: str, origin: str) -> WriteResult` | `write.note(context_of(main), number, kind, text, origin)` | `records.retro_notes` |
+| `acceptance_bodies` | `(main: Path, issues: Sequence[int]) -> dict[int, str]` | `domains/loop/acceptance.read_bodies(main, issues)`（手元の記録を重ねた本文） | `units_criteria.all_recorded` |
+| `flush_pending` | `(main: Path, issue: int) -> Rewritten` | `domains/loop/acceptance.flush_pending(main, issue)` | `records.sync_records`（キーを持つプロセスで工程の記録を書くとき） |
+
+例外の型（`RedmineError` は `adapters/redmine`、`WriteError`・`CopyUnavailable` は `core/tracker`）は progress から読める層にあるので、progress は実装の例外をそのまま捕まえる。
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
@@ -547,6 +578,7 @@ ndf/
 | `require_outputs`（`optional`） | `optional` の名前が結果ファイルにあれば、形を確かめて `outputs` に載せる | 無ければ欠けにしない | 形の違う値は欠けにする |
 | 振り返りの起動指示（`redmine`） | 起動指示の作業の行が、`kinds.json` から読んだ `retrospective` の `summary`（チケットの題を含む原文を書かない公開の制限を含む）と一致する。入力の `pr` が起動指示に載る | — | — |
 | `require_outputs` の呼び出し（`_cmd_run`） | `retrospective` の `retro_url` が `optional` として渡る | `kinds.json` に無い種類（`document-rebuild`）と `optional_outputs` を持たない作業（`impl`）で、worker の終了後に例外にならず今のとおりの結果になる | — |
+| `tickets_port`（差し込み） | `__main__.py` を通した起動で、`redmine` の工程の記録・コピーの用意・振り返りの注記・全件確認・手元の記録の書き込みが、差し込んだ実装を通る | `github` では、差し込まれていなくても今のとおり動き、口の関数が呼ばれない | `redmine` で差し込まれていないと `invalid` で止まる。`progress/` のモジュールが `ndf.domains` を import すると、今の構造の検査（`checks/rules.json` の `layers`）で落ちる |
 | `sync_records` の PR の書き先 | `redmine` で PR を持つ工程を記録すると、`## 通した工程` が GitHub の PR の本文に書かれる | PR の番号と同じ番号のチケットがあっても、そのチケットの本文への PUT と GET が 0 件 | PR の書き先を `body_store` にすると落ちる |
 
 ## 受け入れ条件・完了・クローズ（`domains/loop/`・`domains/records/`・`domains/release/`・`domains/materials/`）
@@ -577,9 +609,12 @@ ndf/
 | `save_pending` | `domains/loop/acceptance.py` | 新設 | `(main: Path, issue: int, entry: PendingRecord) -> None` | 状態ディレクトリの `tickets/<所有者>/<リポジトリ>/acceptance/<接続先>/<番号>.jsonl` に、行ごとの識別子（`secrets.token_hex`）を付けた 1 行を、番号ごとのロック（`acceptance-<接続先>-<番号>.lock`。`filelock`）の中で足す（`0600`）。キーとチケットの本文は持たない |
 | `pending_records` | `domains/loop/acceptance.py` | 新設 | `(main: Path, issue: int) -> list[PendingRecord]` | 手元の記録を足した順に返す。無ければ空 |
 | `flush_pending` | `domains/loop/acceptance.py` | 新設 | `(main: Path, issue: int) -> Rewritten` | キーを持つプロセスで、手元の記録を読み、足した順に `recorded_body` で当てた本文を 1 回の `rewrite` で書く。読み直して確かめた後に、同じロックを取り直し、読んだときの識別子の行だけを取り除いてファイルを書き直す（一時ファイルからの置き換え）。読んだ後に worker が足した行は残り、次の `flush_pending` で書く。ファイルごと消さない。書けなければ何も取り除かない。ロックは読む間と取り除く間だけ持ち、Redmine へ書く間は持たない（worker の `record` を Redmine の応答の間待たせない） |
-| `_check` | `domains/loop/acceptance.py` | 変更 | 変えない | `redmine` では、本文（キーが無ければコピー）に `pending_records` を足した順に `recorded_body` で当てた文から確認の表を読む。手元にだけある記録も、記録した条件として数える。キーがあれば、数える前に `flush_pending` で本文へ書く |
+| `read_bodies` | `domains/loop/acceptance.py` | 変更 | 変えない（`(cwd: Path, issues: Sequence[int]) -> dict[int, str]`） | `redmine` では、`body_store(main, tickets.ticket_io).read_many` で本文（キーが無ければコピー）を読み、番号ごとに `pending_records` を足した順に `recorded_body` で当てた文を返す。手元にだけある記録も、記録した条件として数えられる。キーがあれば、読む前に手元の記録のある番号ごとに `flush_pending` で本文へ書く。`github` では今のとおり |
+| `_check`・`_show`（`--run`） | `domains/loop/acceptance.py` | 変更 | 変えない | 今のとおり `read_bodies` で読む（手元の記録を重ねるのは `read_bodies` の中なので、2 つは変えない） |
 
-手元の記録は、キーを持つプロセスが次にそのチケットの工程の記録を書くとき（`progress/records.py` の `sync_records`）にも `flush_pending` で本文へ書く。工程の記録と同じ時機に書くので、書き先と時機は工程の記録の扱い（「工程の記録と差し込み」の異常系）に従う。後片付けの `cleanup_tickets` は、手元の記録が残るチケットのコピーと下書きを消さない（打ち直しのために残す）。
+**スプリントの PR の前の全件確認（`progress/units_criteria.all_recorded`）も、同じ `read_bodies` で数える。** `all_recorded` は `units_invoke.sprint_pr` から、キーを持たない背景の `work` の中で呼ばれる。そのため、本文を読むだけでは手元の記録が入らず、`flush_pending` もできない。各単位の `check` は通ったのに、ここで記録が無いとして `incomplete` で止まってしまう。`progress` は `domains/loop` を読めないので、`all_recorded` は `redmine` で `tickets_port.acceptance_bodies`（実装は `read_bodies`）を呼ぶ。コピーは工程の開始のときに前景のコマンドが `ensure_copies` でそろえている。コピーが無ければ `CopyUnavailable` で止まり、停止理由にキーを持つ会話で打つ `ndf tickets show <番号>` を出す。手元の記録の保存先と読み方は `domains/loop/acceptance.py` の 1 か所に置き、progress には置かない。
+
+手元の記録は、キーを持つプロセスが次にそのチケットの工程の記録を書くとき（`progress/records.py` の `sync_records`）にも、`tickets_port.flush_pending` で本文へ書く。工程の記録と同じ時機に書くので、書き先と時機は工程の記録の扱い（「工程の記録と差し込み」の異常系）に従う。後片付けの `cleanup_tickets` は、手元の記録が残るチケットのコピーと下書きを消さない（打ち直しのために残す）。
 
 **振り返りの判定は、`redmine` ではチケットの注記から読む（設計書の「振り返りの記録」）。** `close_release._retro_after` に引数 `notes: Sequence[Note] = ()` を足す。`redmine` のとき、呼ぶ `_judge` は `read.ticket` で読んだチケットの注記を渡し、`_retro_after` は本文の `RETRO_LINE` を読まずに、`decode_block` が種類 `retro` を返す注記の `created_on` を最後のリリースの記録の時刻と比べる。時刻はどちらも `datetime` に直して比べる（Redmine は `2026-12-08T01:02:03Z`、記録は今の形）。`github` では今のとおり `RETRO_LINE` と `hub.comment` を使う。数える注記は、工程のコマンドの `retro_notes` か `ndf tickets note --kind retro` が書いたもので、どちらも同じ種類 `retro` のまとまりである。
 
@@ -607,7 +642,8 @@ ndf/
 | --- | --- | --- | --- |
 | `closing_issues`（`redmine`） | PR の本文の `Refs redmine#7` と `Refs redmine#9` から `[7, 9]` を返し、`cleanup-stage` がその 2 件にクリーンアップの記録を書いて `cleanup_tickets` を呼ぶ | `prefix` が空なら今のとおり `closingIssuesReferences` から集める。GitHub の照会は今と同じ 1 回 | `redmine` で `closingIssuesReferences` だけを読むと 0 件になって落ちる。`Refs #7` の行は拾わない |
 | `cleanup_tickets` | コピーと反映済みの下書きが消え、書き込みの記録の行は残る | 送れていない（反映済みでない）下書きは残る | 消せないファイルで止まらない |
-| `_record`・`_check`（`redmine`・キーなし） | `NDF_AI_CHILD` のある環境でキーが無いとき、`acceptance record` が Redmine へのリクエスト 0 件のまま手元に記録し、続く `acceptance check` が記録した条件を数えて止まらない | 同じ条件を 2 回記録すると、本文と同じく後の記録が残る。キーを持つプロセスの `flush_pending` の後は書いた行が手元から消え、本文の確認の表に同じ行がある。`flush_pending` が読んだ後、取り除く前に `save_pending` で 1 行足すと、その行は手元に残り、次の `flush_pending` で本文に書かれる（`rewrite` の差し替えで足して確かめる） | 本文へ書けなければ手元の記録を消さない |
+| `_record`・`_check`・`_show`（`redmine`・キーなし） | `NDF_AI_CHILD` のある環境でキーが無いとき、`acceptance record` が Redmine へのリクエスト 0 件のまま手元に記録し、続く `acceptance check` が記録した条件を数えて止まらない。`acceptance show --run` も手元の記録を載せる | 同じ条件を 2 回記録すると、本文と同じく後の記録が残る。キーを持つプロセスの `flush_pending` の後は書いた行が手元から消え、本文の確認の表に同じ行がある。`flush_pending` が読んだ後、取り除く前に `save_pending` で 1 行足すと、その行は手元に残り、次の `flush_pending` で本文に書かれる（`rewrite` の差し替えで足して確かめる） | 本文へ書けなければ手元の記録を消さない |
+| `all_recorded`（`redmine`・キーなし） | 各単位の worker が手元にだけ記録した条件を、背景の `work` の中の全件確認が記録ありに数え、スプリントの PR へ進む。差し込んだ `Tickets` の `acceptance_bodies` を 1 回呼び、`GitHubBodies` を呼ばない | 本文の確認の表と手元の記録の両方にある条件は 1 つに数える | コピーが無いと `CopyUnavailable` で止まる。`Tickets` が差し込まれていないと `invalid` で止まる |
 | `_retro_after`（`redmine`） | 最後のリリースの記録より後に書いた種類 `retro` の注記があれば真で、最終工程が `振り返り` のチケットが閉じる。`ndf tickets note --kind retro` で書いた注記でも真になる | リリースの記録より前の注記だけなら偽。種類 `retro` でない注記・人が目印を書き写しただけの注記は数えない。GitHub の `hub.comment` の呼び出しが 0 件 | 注記を読まずに本文の `RETRO_LINE` だけを見ると、`NO_RETRO` で閉じずに落ちる |
 | クローズ（`close_release.py`） | 閉じてよい判定で `done` になる | 閉じない判定で状態を送らない。人が先に閉じたチケットに送らない | まとめ用が反映済みにならなければ元を閉じない |
 
