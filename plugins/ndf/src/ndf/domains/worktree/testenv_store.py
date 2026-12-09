@@ -107,3 +107,59 @@ def _file_args(store: Store, main_dir: Path) -> list[str]:
             raise StoreError(f"{_WHERE}.compose_files のファイルが無い: {rel}")
         out += ["-f", real]
     return out
+
+
+_NO_DOCKER = "コンテナの実行系が見つからない"
+
+
+def start(store: Store, main_dir: Path, shell: container.Shell) -> None:
+    """共用のストアを `docker compose up -d --wait` で起動する（冪等）。失敗は `StoreError`。"""
+    if not shell.has_docker():
+        raise StoreError(_NO_DOCKER)
+    args = ["compose", "-p", store.project, *_file_args(store, main_dir), "up", "-d", "--wait", *store.services]
+    done = shell.docker_run(*args, env={testenv_decide.SHARED_NETWORK_ENV: store.network}, cwd=main_dir)
+    if done.returncode != 0:
+        raise StoreError(f"共用のストア {store.project} を起動できない（終了コード {done.returncode}）")
+
+
+def stopped(store: Store, shell: container.Shell) -> list[str]:
+    """共用のストアのプロジェクトで動いていないサービスの名前（設定の順）。`docker ps` の失敗は全部止まっているとみなす。"""
+    running = set(shell.services(store.project))
+    return [s for s in store.services if s not in running]
+
+
+def strays(store: Store, shell: container.Shell, environment: str) -> list[str]:
+    """worktree の環境名のプロジェクトで動いている、共用のストアのサービスの名前（I1）。"""
+    running = set(shell.services(container.compose_project(environment) or environment))
+    return [s for s in store.services if s in running]
+
+
+def ensure_running(store: Store, shell: container.Shell, environment: Optional[str] = None) -> None:
+    """共用のストアが動いていなければ、`environment` を渡したときは worktree 側にも共用のサービスが動けば `StoreError`。"""
+    if not shell.has_docker():
+        raise StoreError(_NO_DOCKER)
+    down = stopped(store, shell)
+    if down:
+        network = f"（shared_network: {store.network}）" if store.network else ""
+        raise StoreError(
+            f"共用のストア {store.project} のサービスが止まっている: {', '.join(down)}{network}。`{STORE_UP}` で起動してから実行し直す"
+        )
+    if environment is not None:
+        extra = strays(store, shell, environment)
+        if extra:
+            raise StoreError(
+                f"worktree のプロジェクト {environment} で共用のサービスが動いている: {', '.join(extra)}。"
+                "止めてから実行し直す（compose の定義では `--no-deps` で起動するか、依存から外す）"
+            )
+
+
+def drop(store: Store, main_dir: Path, shell: container.Shell, prefix: str) -> None:
+    """共用のストアが動いているのを確かめてから、1 つの接頭辞のデータを消す `drop_command` を打つ。失敗は `StoreError`。
+
+    失敗の文には `drop_command` と標準エラーを載せない（資格情報を含みうる）。
+    """
+    ensure_running(store, shell)
+    env = {PREFIX_ENV: prefix, PROJECT_ENV: store.project, store.prefix_env: prefix}
+    done = shell.sh(store.drop_command, main_dir, env)
+    if done.returncode != 0:
+        raise StoreError(f"共用のストア {store.project} の接頭辞 {prefix} のデータを消せない（終了コード {done.returncode}）")
