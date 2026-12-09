@@ -551,13 +551,12 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
     if not act.continues:
         return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where)
     # 動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）は、行を始めた起動の席を使い、上限で待たせない
-    chosen = launch.installed_entry(Path(spec["cwd"]))
-    if act.resume is not None:
+    if act.resume is None:
+        chosen = launch.installed_entry(Path(spec["cwd"]))
+    else:
         # 回答の後の起動は、行を始める入力と同じ `/goal` コマンドの行を付ける。前置きは起動先の導入先から読む（#4261）
         try:
-            if ran is None:
-                raise launch.Unsupported(f"レーン {lane_name} に行 {row} が無い")
-            first = launch.with_goal(lane_name, ran, first, chosen)
+            first, chosen = _goal_launch(spec, lane_name, row, ran, first)
         except launch.Unsupported as exc:
             return {"ok": False, "final": True, "detail": str(exc)}
     return _continue_seated(own, wrapper, lambda: where, act.recovery, lambda held=(), seated=False: go(held, seated, chosen))
@@ -577,6 +576,15 @@ def _continue_seated(
     if not got.get("no_seat"):
         return got
     return _retry_without_seat(own, wrapper, place(), recovery, go)
+
+
+def _goal_launch(spec: dict[str, Any], lane_name: str, row: str, work: lane.LaneRow | None, first: str) -> tuple[str, Path]:
+    """続きの起動の起動先（今の有効な導入の `bin/ndf`）を選び、`first` の前に `/goal` コマンドの行を付けた入力と起動先を返す
+    （`launch_lane` の回答の後の分岐と `_relaunch`）。行が無い・入力を組めなければ `launch.Unsupported`。"""
+    chosen = launch.installed_entry(Path(spec["cwd"]))
+    if work is None:
+        raise launch.Unsupported(f"レーン {lane_name} に行 {row} が無い")
+    return launch.with_goal(lane_name, work, first, chosen), chosen
 
 
 def _seat(view: lane.PlanView, lane_name: str, row: str) -> str:
@@ -725,9 +733,8 @@ def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str, work: 
         own = machine.lanes_of(view, rows)
         seat = _seat(view, lane_name, row)
     wrapper = launch.wrapper_name(spec["repo"], spec["plan"], lane_name)
-    chosen = launch.installed_entry(Path(spec["cwd"]))
     try:
-        goal_first = launch.with_goal(lane_name, work, first, chosen)
+        goal_first, chosen = _goal_launch(spec, lane_name, row, work, first)
     except launch.Unsupported as exc:
         return {"ok": False, "detail": str(exc)}
 
