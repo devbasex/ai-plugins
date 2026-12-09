@@ -66,7 +66,7 @@ import sqlalchemy as sa
 from ndf import contracts, identity
 from ndf.child_command import ndf_command
 from ndf.adapters import github
-from ndf.adapters.git import Git, GitError
+from ndf.adapters.git import GitError
 from ndf.contracts import causes, limits, result
 from ndf.core import actors, durable, merge_approval, places
 from ndf.progress import command, lane, model, store
@@ -112,7 +112,7 @@ from ndf.progress.plan import (
 )
 from ndf.progress.command import FactUnknown
 from ndf.progress.lane import launch, machine
-from ndf.progress.plan import external, idle, keep, report, run, run_decide, wait
+from ndf.progress.plan import external, idle, idle_cli, keep, report, run, run_decide, wait
 
 log = logging.getLogger(__name__)
 
@@ -512,57 +512,18 @@ def _row_start(a: argparse.Namespace, conn: sa.Connection, pid: str) -> dict[str
 
 
 def _row_end(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
-    nxt = lane.end_row(conn, a.sprint_id, a.outcome, "conductor")
+    found = lane.sprint_row(conn, a.sprint_id)
+    if found is None:
+        raise lane.no_lane_row(a.sprint_id)
+    nxt = lane.end_found_row(conn, found, a.sprint_id, a.outcome, "conductor")
     return _ok(f"スプリント {a.sprint_id} の行を{model.label(a.outcome)}にした", next_row=nxt)
 
 
 def _row_resumed(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
     seq = lane.record_resumed(conn, a.sprint_id, "conductor")
+    if seq is None:
+        raise lane.no_lane_row(a.sprint_id)
     return _ok(f"スプリント {a.sprint_id} の回答の後の next を記録した", seq=seq)
-
-
-def _idle_refresh(a: argparse.Namespace, where: run.Where, pid: str, st: store.Store) -> dict[str, Any]:
-    actor = idle.caller_actor(os.environ)
-    model.check_writer("plan", "idle_listed", actor)
-
-    def source_of() -> idle.Source:
-        # 作り直すときだけ組む。使い回すときに git と gh を起動しない（#4088 の決定 24・I20）
-        git = Git(where.cwd)
-        base = lane.base_ref_of(where.cwd)
-        return idle.Source(github.GitHub(git.remote_repo(base.remote), github.client()), git, base)
-
-    return idle.relist(st, pid, source_of, a.milestone, actor, lambda: datetime.now(UTC))
-
-
-def _idle_set(a: argparse.Namespace, _where: run.Where, pid: str, st: store.Store) -> dict[str, Any]:
-    how, issue = next((h, getattr(a, h)) for h in idle.HOWS if getattr(a, h) is not None)
-    with store.transaction(st) as conn:
-        idle.adjust(conn, pid, issue, how, a.reason, idle.caller_actor(os.environ))
-    return _ok(f"計画 {a.plan} の一覧の課題 #{issue} を {how} にした", issue=issue, how=how)
-
-
-def _idle_show(a: argparse.Namespace, where: run.Where, pid: str, st: store.Store) -> dict[str, Any]:
-    with store.transaction(st) as conn:
-        view, rows = lane.read_view(conn, pid)
-    return idle.show_of(pid, view, rows, run.probes(where.repo, a.plan).wrappers())
-
-
-_IDLE: dict[str, Callable[[argparse.Namespace, run.Where, str, store.Store], dict[str, Any]]] = {
-    "refresh": _idle_refresh,
-    "set": _idle_set,
-    "show": _idle_show,
-}
-
-
-def _cmd_idle(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
-    """空いた時間にやることの一覧（`refresh`・`set`・`show`）。書き手は `idle.caller_actor` が決め、事象の `actors` が断る。"""
-    with store.open_store(where.url, where.root) as st:
-        with store.transaction(st) as conn:
-            pid = _pid(conn, where.repo, a.plan)
-        out = _IDLE[a.idle_action](a, where, pid, st)
-        if st.warnings:
-            out.setdefault("warnings", []).extend(st.warnings)
-    return out
 
 
 COMMANDS: dict[str, Command] = {
@@ -605,7 +566,14 @@ def _arg_index(p: argparse.ArgumentParser, required: bool) -> Any:
 
 
 def _arg_args(p: argparse.ArgumentParser) -> Any:
-    return p.add_argument("--args", nargs="*", default=[])
+    return p.add_argument(
+        "--args",
+        nargs="*",
+        action="extend",
+        default=[],
+        help="行を始めるときに ndf progress new の後ろへ並べる値。ハイフンで始まる値は --args=<値> で 1 つずつ渡し、"
+        "書いた順につなぐ（例: --args=--disable --args=<工程>=<理由> --args=--carry --args=<ID>）",
+    )
 
 
 def _arg_reason(p: argparse.ArgumentParser) -> Any:
@@ -643,20 +611,6 @@ def _row_parser(sub: Any) -> None:
     resumed = row.add_parser("resumed")
     resumed.add_argument("sprint_id")
     resumed.set_defaults(row_handler=_row_resumed, row_by_plan=False)
-
-
-def _idle_parser(sub: Any) -> None:
-    idle_sub = sub.add_parser("idle", help="空いた時間にやることの一覧（オーガナイザー）").add_subparsers(dest="idle_action", required=True)
-    rf = idle_sub.add_parser("refresh")
-    rf.add_argument("plan")
-    rf.add_argument("--milestone", type=int, action="append", default=[], help="足して読むマイルストーンの番号")
-    st = idle_sub.add_parser("set")
-    st.add_argument("plan")
-    how = st.add_mutually_exclusive_group(required=True)
-    for name in idle.HOWS:
-        how.add_argument(f"--{name}", type=int, help="課題の番号")
-    st.add_argument("--reason", required=True)
-    idle_sub.add_parser("show").add_argument("plan")
 
 
 # `ndf lanes init`・`start` の計画のファイルの引数の説明（引数のスキーマと commands.md の生成元）
@@ -788,7 +742,7 @@ def parser() -> argparse.ArgumentParser:
     rel.add_argument("--reason", required=True)
     rel.add_argument("--version")
     rel.add_argument("--release")
-    _idle_parser(sub)
+    idle_cli.add_parser(sub)
     _answer_parsers(sub)
     _row_parser(sub)
     return ap
@@ -940,7 +894,7 @@ SESSIONS: dict[str, Callable[[argparse.Namespace, run.Where], dict[str, Any]]] =
     "wait": _cmd_wait,
     "status": _cmd_status,
     "answer": _cmd_request_answer,
-    "idle": _cmd_idle,
+    "idle": idle_cli.cmd_idle,
 }
 
 

@@ -158,7 +158,7 @@
 | `ndf lanes release` | `plan`（string・必須・位置）<br>`requests`（array of string・必須・位置）<br>`--result`（string・必須・値 `released`・`rejected`）<br>`--reason`（string・必須）<br>`--version`（string・任意）<br>`--release`（string・任意） |
 | `ndf lanes report` | `plan`（string・必須・位置） |
 | `ndf lanes request close` | `plan`（string・必須・位置）<br>`request`（string・必須・位置）<br>`--reason`（string・必須）<br>`--level`（string・任意・`--resume-run` と一緒に指定しない・値 `major`・`minor`・`patch`）: release_ready を閉じて組み直すときに上げる桁（省けば直前の桁を保つ）<br>`--resume-run`（integer・任意・`--level` と一緒に指定しない）: 取り消された CD の実行で止まった release_stuck を閉じて再開する実行の id |
-| `ndf lanes row add` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`--issues`（array of integer・必須）<br>`--index`（integer・任意）: 並びの位置（0 が先頭）<br>`--args`（array of string・任意）<br>`--reason`（string・必須） |
+| `ndf lanes row add` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`--issues`（array of integer・必須）<br>`--index`（integer・任意）: 並びの位置（0 が先頭）<br>`--args`（array of string・任意）: 行を始めるときに ndf progress new の後ろへ並べる値。ハイフンで始まる値は --args=<値> で 1 つずつ渡し、書いた順につなぐ（例: --args=--disable --args=<工程>=<理由> --args=--carry --args=<ID>）<br>`--reason`（string・必須） |
 | `ndf lanes row cancel` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`row`（string・必須・位置）: 行のキー（r1 など）<br>`--reason`（string・必須） |
 | `ndf lanes row carry` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`row`（string・必須・位置）: 行のキー（r1 など）<br>`--issues`（array of integer・必須）<br>`--reason`（string・必須） |
 | `ndf lanes row end` | `sprint_id`（string・必須・位置）<br>`--outcome`（string・必須・値 `completed`・`cancelled`） |
