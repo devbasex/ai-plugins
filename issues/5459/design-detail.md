@@ -86,7 +86,7 @@ plugins/ndf/
 - `body_with`
   - 事後条件: `## 画面モック` の外の行は 1 文字も変わらない（I4）。同じ `block` で 2 回打っても同じ本文になる
 - `judge`
-  - 事後条件: 検査が無効なときは `Verdict.items` を空にする。有効なら `items` に入る指摘は、代わりに `Verdict.warnings` に入れる。`Verdict.images` は `mock/` に実在する PNG だけを持つ
+  - 事後条件: 検査が有効なら、不足の指摘を `Verdict.items` に入れる。無効なら同じ指摘を `Verdict.warnings` に入れ、`items` は空にする。`Verdict.images` は `mock/` に実在する PNG だけを持つ
 
 `outside_of` を分けるのは、判定（`judge`）が本文の外の文を、書き換える中身（`block_of`）より先に要るためである。境界の規則は `_span` だけが持つので、2 か所に分かれない。
 
@@ -94,7 +94,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `settings_of` | 設定を読めない | JSON として読めない・重複したキー | `contracts.parse_json` | `MockError` を上げて呼び出し元へ返す | `precondition`、終了コード 1。要約に `.ndf/design.json` とスキーマの誤り | 書き込み前なので後始末なし。直して打ち直せる |
+| `settings_of` | 設定を読めない | JSON として読めない・重複したキー | `contracts.parse_json` | `MockError` を上げて呼び出し元へ返す | `precondition`、終了コード 3。要約に `.ndf/design.json` とスキーマの誤り | 書き込み前なので後始末なし。直して打ち直せる |
 | `settings_of` | 設定の形が違う | `screen_mock.paths` が無い・空・文字列でない | `contracts.schema_errors(…, "ndf-settings/design")` | 同上 | 同上 | 同上 |
 | `section_of` | 画像の行の指す先が `./mock/<名前>.png` の形でない | 手で別の場所を指した | 行の解析 | `Image.path` を None にして続ける。`judge` が `screen_mock_broken` にする | 不足の 1 件（`name` には、設計書に書かれた画像のリンク先をそのまま入れる） | — |
 | `judge` | 不足がある | 5 つの規則のどれか | 規則の判定 | 検査が有効なら `items`、無効なら `warnings` に入れて返す | 呼び出し元が `check_failed` にする | — |
@@ -180,7 +180,8 @@ plugins/ndf/
   - 事後条件: PR の head のコミットを手元で読めなければ、PR の本文を書かずに止まる
   - 副作用: GitHub の PR を読み、本文が変わるときだけ書き換える
 - `_publish`
-  - 事後条件: 本文の書き換えは、不足で `check_failed` を返す前に済む（止まった場合も、そろっている画像は PR で見られる。設計の「処理の流れ」）。秘密の検査は `publish.Publisher(hub).edit_body` を通す
+  - 事後条件: 本文の書き換えは、不足で `check_failed` を返す前に済む（止まった場合も、そろっている画像は PR で見られる。設計の「処理の流れ」）
+  - 事後条件: 秘密の検査は、組んだ `block` だけにかける。`publish.Publisher(hub).guarded(block)` で伏せてから `body_with` で差し込み、PATCH では組んだ本文をそのまま送る。`Publisher.edit_body` は使わない。`edit_body` は本文の全体を検査するので、公開のリポジトリでは人が書いたほかのセクションの文まで伏せ字に書き換わり、I4 を破る
   - 副作用: PR の本文の PATCH（多くて 1 回）
 
 `by_pr` は、I3 のように PR を読まずに `ok` を返す分岐を持たない。人が番号を指して打つ形で、PR の head を読まなければ読むコミットが決まらないためである。
@@ -189,14 +190,14 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_design_mock` | 入力が無い・形が違う | `NDF_STAGE_INPUT` が無い・JSON でない・キーが足りない | `_design_mock` | 止める | `invalid` か `input_missing`、終了コード 1 | 何も書いていない。入力を直して打ち直せる |
-| `gate` | レビューした対象が無い | 入力に `reviewed` が無い | `gate` | 止める | `precondition`、終了コード 1（`ndf plan units check --design-gate` と同じ扱い） | 同上 |
-| `_read` | 設定を読めない・形が違う | `MockError` | `settings_of` | 止める | `precondition`、終了コード 1 | 同上 |
-| `_read` | 単位のファイルを読めない | `units_files.UnitsFileError` | `units_files.load` | 止める | `precondition`、終了コード 1 | 同上 |
-| `_read`・`_mock_paths` | コミットを読めない | head のコミットが手元に無い | `GitError` | 止める | `precondition`、終了コード 1。`by_pr` では要約に `git fetch` で head を取ってから打ち直すと書く | 同上 |
+| `_design_mock` | 入力が無い・形が違う | `NDF_STAGE_INPUT` が無い・JSON でない・キーが足りない | `_design_mock` | 止める | `invalid`（終了コード 2）か `input_missing`（終了コード 3） | 何も書いていない。入力を直して打ち直せる |
+| `gate` | レビューした対象が無い | 入力に `reviewed` が無い | `gate` | 止める | `precondition`、終了コード 3（`ndf plan units check --design-gate` と同じ扱い） | 同上 |
+| `_read` | 設定を読めない・形が違う | `MockError` | `settings_of` | 止める | `precondition`、終了コード 3 | 同上 |
+| `_read` | 単位のファイルを読めない | `units_files.UnitsFileError` | `units_files.load` | 止める | `precondition`、終了コード 3 | 同上 |
+| `_read`・`_mock_paths` | コミットを読めない | head のコミットが手元に無い | `GitError` | 止める | `precondition`、終了コード 3。`by_pr` では要約に `git fetch` で head を取ってから打ち直すと書く | 同上 |
 | `gate` | PR がレビューの後に変わった | PR の head が `reviewed.head` と違う | `gate` | 止める | `approval_stale`、終了コード 1。工程は `design-pr-review` から流し直す | 本文を書いていない。流し直しで打ち直す |
-| `gate`・`by_pr`・`_publish` | GitHub を読めない・書けない | 一時的な失敗 | `GitHubError` | 止める（`cli._run` の既存の扱い） | `transient`、終了コード 1 | 書き込みは 1 回の PATCH なので途中の状態は無い。打ち直せる |
-| `_publish` | 本文の一部を伏せた | 秘密の検査が本文の文字列に当たった | `Published.dropped` | 伏せた本文で続ける | `warnings` に件数 | — |
+| `gate`・`by_pr`・`_publish` | GitHub を読めない・書けない | 一時的な失敗 | `GitHubError` | 止める（`cli._run` の既存の扱い） | `transient`、終了コード 75（`infra_wait`。再試行の対象） | 書き込みは 1 回の PATCH なので途中の状態は無い。打ち直せる |
+| `_publish` | `block` の一部を伏せた | 秘密の検査が `block` の文字列に当たった | `Publisher.guarded` が返す件数 | 伏せた本文で続ける | `warnings` に件数 | — |
 | `_publish` | 不足がある（検査が有効） | `Verdict.items` が空でない | `_publish` | 止める | `check_failed`、終了コード 1。`items` に `{"rule", "name"}` を 1 件ずつ | 本文は書き換え済み。画面モックを足して push すると、レビューから流し直す |
 
 マージ先は比べない。`ndf plan units check --design-gate` と同じく、PR の今のマージ先と比べるのは承認ゲートの側（MVV 判定・承認の前の確認）である。
@@ -234,7 +235,7 @@ plugins/ndf/
 | `gate`・`by_pr` | `github.GitHub.pull`、`cli._repo_hub`・`cli._hub` | `grep -n "def pull" src/ndf/adapters/github.py` | 使う。`hub_of` には `_repo_hub` を渡す |
 | `_read` | `units_files.Tree(root, commit)` の `read`・`read_all`・`names`、`units_files.find_paths`・`load`、`issue_paths.design_issues` | `grep -n "class Tree" src/ndf/core/plan/units_files.py` | 使う。設計書は `design_issues` で拾い、詳細設計書（`design-detail.md`）を除く |
 | `_mock_paths` | `units_files.Tree.listing` | 同上 | 使えない。Issue のディレクトリの 1 階層下までしか読まない。`git ls-tree -r -z <head> -- <folder>/mock/` を `Git.run` で打ち、モードが `100644`・`100755` の項目だけを残す（リンクを読まない） |
-| `_publish` | `publish.Publisher.edit_body` | `grep -n "def edit_body" src/ndf/adapters/publish.py` | 使う。秘密の検査を通る |
+| `_publish` | `publish.Publisher.guarded`・`edit_body` | `grep -n "def guarded\|def edit_body" src/ndf/adapters/publish.py` | `guarded` を `block` だけに使う。`edit_body` は本文の全体を検査して書き換えるので使えない（I4）。PATCH は `hub.rest("PATCH", "/repos/<repo>/issues/<番号>", {"body": …})` で送る |
 | `_design_mock` | `cli._env_inputs`（MVV 判定の入力の確かめ） | `grep -n "def _env_inputs" src/ndf/domains/records/cli.py` | 使えない。承認ゲートの区分ごとの工程を見る形で、引数が違う。同じ `definition.stage_input_errors` を `document-review` で呼ぶ |
 | `gate` の head の比べ方 | `mvv_gate._require_unmoved` | `grep -n "_require_unmoved" src/ndf/domains/records/mvv_gate.py` | 使えない。マージ先も比べ、`StaleReview` を上げる。head だけを比べる 1 行の比較にする |
 
