@@ -122,14 +122,14 @@
 ### Task 9: 確かめの期間に M の子が動かなければ N の子で続ける
 
 - **対象ファイル:** `plugins/ndf/src/ndf/upgrade_handoff.py::read_hold`・`plugins/ndf/src/ndf/upgrade_handoff.py::write_hold`・`plugins/ndf/src/ndf/upgrade_handoff.py::retry_seconds`・`plugins/ndf/src/ndf/progress/plan/keep_output.py`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::save_hold`・`plugins/ndf/src/ndf/progress/plan/keep.py`・`plugins/ndf/src/ndf/progress/plan/keep_decide.py`・`plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_status`・`plugins/ndf/tests/progress/test_plan_keep.py`
-- **変更内容:** 確かめの期間の子の出力を 0600 の一時ファイルへつなぎ、分類と終了コードだけを `run.log` に書く（決定 8）。期間の中で M の子が上限まで失敗したら、`handoff.json` の N の `bin/ndf` から子を起動し、`hold.json` に保留と次に試す時刻を書く（決定 6 の 5〜7）。`lanes status` は保留中の M について形の番号に `hold`（次に試す時刻と上限に達したか）を足す。見守りプロセスは `held` を受けたら次に試す時刻まで `lanes status` を打たず、上限なら打ち直さない。保留の状態は `hold.json` の `version` が自分のときだけ作る。`fall_back` と `retry_new` で失敗の回数を 0 に戻す。確かめの期間を越えた M の子は `settle` で `hold.json` を消し、N の子は `settle_origin` で `hold.json` を残して出力の写しだけを始める。`_read_outcome` を消して `summary` を写さない
+- **変更内容:** 確かめの期間の子の出力を 0600 の一時ファイルへつなぎ、分類と終了コードだけを `run.log` に書く（決定 8）。期間の中で M の子が上限まで失敗したら、`handoff.json` の N の `bin/ndf` から子を起動し、`hold.json` に保留と次に試す時刻を書く（決定 6 の 5〜7）。`lanes status` は保留中の M について形の番号に `hold`（次に試す時刻と上限に達したか）を足す。見守りプロセスは `held` を受けたら次に試す時刻まで `lanes status` を打たず（時刻は壁時計の秒で比べる）、上限なら打ち直さず、そのバージョンを知らせていなければ `upgrade_failed` を 1 回書く。保留の状態は `hold.json` の `version` が自分のときだけ作る。`fall_back` と `retry_new` で失敗の回数を 0 に戻す。確かめの期間を越えた M の子は `settle` で `hold.json` を消し、N の子は `settle_origin` で `hold.json` を残して出力の写しだけを始める。`_read_outcome` を消して `summary` を写さない
 - **満たす受け入れ条件:** 5383:6・5383:14・5383:15
 - **進め方:** 失敗するテスト（設計書のテスト設計の 6・決定 8 の子の出力、14 の N での継続、14・決定 6 の保留の試し直しと見守りプロセスの入れ替わり、N での継続の前に照会しないこと）→ 通す最小の実装 → 整理
 
 ### Task 10: M の見守りプロセスが入口で失敗したら N へ戻る
 
 - **対象ファイル:** `plugins/ndf/bin/ndf`・`plugins/ndf/bin/start.py`・`plugins/ndf/bin/keep_back.py`・`plugins/ndf/src/ndf/progress/plan/keep.py::run`・`plugins/ndf/src/ndf/progress/plan/keep.py::hold_lock`・`plugins/ndf/tests/bin/test_start.py`
-- **変更内容:** `bin/ndf` は `lanes keep`・`lanes run` の依存の用意の失敗で uv の出力を載せず、`deps_missing` と終了コードだけを返す。`lanes keep <計画> --lock-fd <fd>` なら `keep_back.py` へ `exec` する。`start.py` は `lanes keep` の入口の例外を受け、照合の合う `handoff.json` があれば `hold.json` を書いて N へ戻る（決定 6 の 4、決定 8）。`hold_lock` は引き継いだディスクリプタを `closefd=False` で開き、`keep.run` は、ループに入る前の例外では排他のディスクリプタを閉じずに上げ、戻りの `execv` の前に継承する設定へ戻す。戻る前に、環境を `NDF_CALLER_*` から呼び出し元の値へ戻す（`run_guarded` の経路では `version_env.apply` の前の写しを使う）
+- **変更内容:** `bin/ndf` は `lanes keep`・`lanes run` の依存の用意の失敗で uv の出力を載せず、`deps_missing` と終了コードだけを返す。`lanes keep <計画> --lock-fd <fd>` なら `keep_back.py` へ `exec` する。`start.py` は `lanes keep` の入口の例外を受け、照合の合う `handoff.json` があれば `hold.json` を書いて N へ戻る（決定 6 の 4、決定 8）。`hold_lock` は引き継いだディスクリプタを `closefd=False` で開き、`keep.run` は、ループに入る前の例外では排他のディスクリプタを閉じずに上げ、戻りの `execv` の前に継承する設定へ戻す。`go_back` は同じ M の `hold.json` の失敗の回数に 1 を足して次に試す時刻を決め、移り直した M の `arrive` はその回数を引き継ぐ。戻る前に、環境を `NDF_CALLER_*` から呼び出し元の値へ戻す（`run_guarded` の経路では `version_env.apply` の前の写しを使う）
 - **満たす受け入れ条件:** 5383:6・5383:14
 - **進め方:** 失敗するテスト（設計書のテスト設計の 6・決定 8 の `bin/ndf` の行、14・決定 6 の入口の例外と依存の用意の失敗の行。`execv` と uv は偽の口で与える）→ 通す最小の実装 → 整理
 
