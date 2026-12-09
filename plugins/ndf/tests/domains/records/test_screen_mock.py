@@ -35,23 +35,19 @@ class _Hub:
 
     def __init__(self, body: str = "## 目的\n\n直す\n", head: str = "") -> None:
         self.body, self.head = body, head
-        self.reads = self.writes = self.other = 0
-        self.patched: list[str] = []
+        self.writes = 0
 
     def pull(self, number: int) -> SimpleNamespace:
         assert number == PR_NUMBER
-        self.reads += 1
         return SimpleNamespace(number=number, head_sha=self.head, base_ref="main", body=self.body)
 
     def rest(self, method: str, path: str, payload=None, params=None, headers=None):
         assert (method, path) == ("PATCH", f"/repos/o/r/issues/{PR_NUMBER}")
         self.writes += 1
-        self.patched.append(payload["body"])
         self.body = payload["body"]
         return {"html_url": "https://example.test/pr"}
 
     def visibilities(self, repos):
-        self.other += 1
         return {r: "PRIVATE" for r in repos}
 
 
