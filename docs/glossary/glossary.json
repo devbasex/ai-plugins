@@ -7962,6 +7962,18 @@
       "source": "docs/specifications/cross-refactoring-local-test-gate.md"
     },
     {
+      "term": "1 件の所要時間の上限",
+      "context": "ndf-ci-test",
+      "meaning": "1 件のテストが準備を含めて終わるまでの秒の目安。テストの上限（NDF のステップがテストを打ち切る秒）とは別のもの",
+      "source": "plugins/ndf/skills/tdd-cycle/references/external-dependencies.md"
+    },
+    {
+      "term": "投入のコントラクト",
+      "context": "ndf-ci-test",
+      "meaning": "ジョブを積む側が、決めたジョブの種類・引数の形・キューへ積むことの約束。偽のキューで確かめる",
+      "source": "plugins/ndf/skills/tdd-cycle/references/external-dependencies.md"
+    },
+    {
       "term": "収集の確かめ",
       "context": "ndf-cross-refactoring",
       "meaning": "cross-refactoring が、足したテストを全体の実行が収集するかを suite の `collect_command` で確かめる工程。成功と読む終了コードは suite の設定から読み、設定が無ければ 0 だけ",
