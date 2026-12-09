@@ -36,7 +36,8 @@ LOCALENV = "localenv"
 TESTENV = "testenv"
 LOCAL_KEYS: dict[str, type] = {"follow_branch": bool, LOCALENV: dict, TESTENV: dict}
 # 個人設定の testenv から重ねない項目（追跡されない設定から、人の操作なしで動くコマンドや公開の設定を差し込ませない。#5456 の決定 8）
-LOCAL_TESTENV_EXCLUDED = ("expose", "shared_store")
+SHARED_STORE = "shared_store"
+LOCAL_TESTENV_EXCLUDED = ("expose", SHARED_STORE)
 # 個人設定で反映しない項目のうち、報告もしないもの
 LOCAL_SILENT = ("version", "$schema")
 # スプリントの開始時のスナップショットを置く状態のファイルの名前（状態の保存先の下）
@@ -113,16 +114,14 @@ def _local_overrides(path: Path) -> tuple[dict[str, Any], tuple[str, ...]]:
     ignored: list[str] = []
     for key in sorted(data):
         want = LOCAL_KEYS.get(key)
-        if want is not None and isinstance(data[key], want):
-            value = data[key]
-            if key == TESTENV:
-                value, dropped = _strip_local_testenv(value)
-                ignored.extend(dropped)
-                if not value and dropped:
-                    continue
+        if want is None or not isinstance(data[key], want):
+            if key not in LOCAL_SILENT:
+                ignored.append(key)
+            continue
+        value, dropped = (_strip_local_testenv(data[key]) if key == TESTENV else (data[key], []))
+        ignored.extend(dropped)
+        if value or not dropped:  # 除いて空になった testenv は重ねない
             keep[key] = value
-        elif key not in LOCAL_SILENT:
-            ignored.append(key)
     return keep, tuple(ignored)
 
 
