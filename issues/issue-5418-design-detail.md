@@ -83,7 +83,7 @@ ndf/
 | `__main__.py` | 変更 | `tickets_port.set_tickets(progress_port)` を足す | `progress/tickets_port.py`・`domains/tickets/progress_port.py` | モジュール | 名前だけ |
 | `core/issue_docs.py`・`core/requirements_decide.py`・`core/run_trailer_decide.py`・`core/worker.py` | 変更 | `redmine#<番号>` を書いて読み、`#<番号>` だけの参照を止める | `core/tracker.py` | モジュール | `origin_issues`・`closing_commits`・`_cmd_closing`・`_closing_detail`・`system_prompt`・`run_lines`・`parse_trailer`（変更）、`ticket_ref_hits`（新設） |
 | `core/worker_outcome.py`・`core/worker.py`・`contracts/worker_kinds.py` | 変更 | 作業の定義の `optional_outputs` を、あれば形を確かめて結果の `outputs` に載せ、無ければ欠けにしない | — | モジュール | `require_outputs`（変更。引数 `optional: Sequence[str] = ()` を足す）、`work_kinds`（docstring の欄の一覧に `optional_outputs` を足すだけ。今のとおり全作業の定義を返し、絞り込まない。`optional_outputs` の欄は、持つ作業の定義にだけある）、ほかは名前だけ。`core/worker.py` の `_cmd_run` は `work_kinds().get(kind, {}).get("optional_outputs", ())` を `require_outputs` へ渡す。`kinds.json` に無い種類（`ndf document-rebuild` が打つ `document-rebuild` など）と、欄を持たない作業は空として扱い、例外にしない |
-| `domains/loop/acceptance.py`・`acceptance_release.py`・`domains/records/cli.py`・`close_release.py`・`cleanup_stage.py`・`domains/release/acceptance_prune.py`・`acceptance_record.py`・`record_read.py`・`domains/materials/cli.py` | 変更 | 判定の規則は変えず、入力の読み取りと書き込みを管理先の部品に替える | `core/tracker.py`・`domains/tickets/` | モジュール | `cleanup_stage.cleanup_tickets`・`acceptance.save_pending`・`pending_records`・`flush_pending`（新設）、`acceptance._record`・`read_bodies`・`acceptance_record.referenced_issues`（変更）、ほかは名前だけ |
+| `domains/loop/acceptance.py`・`acceptance_release.py`・`domains/records/cli.py`・`close_release.py`・`cleanup_stage.py`・`domains/release/acceptance_prune.py`・`acceptance_record.py`・`record_read.py`・`domains/materials/cli.py` | 変更 | 判定の規則は変えず、入力の読み取りと書き込みを管理先の部品に替える | `core/tracker.py`・`domains/tickets/` | モジュール | `cleanup_stage.cleanup_tickets`・`acceptance.save_pending`・`pending_records`・`flush_pending`・`acceptance_prune._noted`・`TablePoster`（新設）、`acceptance._record`・`read_bodies`・`acceptance_record.referenced_issues`・`acceptance_prune.prune_one`（変更）、ほかは名前だけ |
 | `domains/records/issues_cmd.py`・`issues_conditions.py`・`issues_cleanup.py`・`issues_purge.py`・`issues_quarantine.py`・`issues_entry.py`・`progress/run.py` の `wait` | 変更 | `issues/` の文書の片付けで、`redmine` では課題の開閉をチケットから読み、削除をキーを持つ前景のコマンドの中で進める | `core/tracker.py`・`domains/tickets/read.py` | モジュール | `issues_conditions.states_of`（新設）、`issues_conditions.check`・`_read`・`_verdict`（変更。引数 `states` を足す）、`_repo_states`・`_report`・`drive_entry`・`with_purge`・`Verdict`・`_apply`・`report_warnings`（変更）、`progress/run.wait`・`_cmd_wait`（変更）、ほかは名前だけ |
 | `domains/crossreview/leftover.py`・`cli.py`・`cli_report.py` | 変更 | 起票先のインターフェースの Redmine の実装を使う。PR のコメントへは `redmine#<番号>` と公開できる理由だけを書き戻す | `core/tracker.py`・`domains/tickets/read.py`・`write.py` | `RedmineFiling` | `RedmineFiling.search`・`recent`・`issues`・`create`・`issues_url`・`ticket_trusted`、`Port.ticket_trusted`・`Port.account_key`、`GitHubIssues.ticket_trusted`（新設）、`primary_of`（変更） |
 | `domains/backlog/issues_redmine.py` | 新設 | 棚卸しの読み書きを Redmine の語で行う | `domains/tickets/` | モジュール | `open_issues`・`closed_since`・`versions`・`issue`・`set_version`・`create_issue`・`parent_of`・`set_parent`・`close_with_comment`・`edit_body`・`resolve_version`・`UNSUPPORTED`（新設） |
@@ -385,7 +385,7 @@ ndf/
 | 操作が自分で決める名前 | 定数（操作 → 名前の集合） | `domains/tickets/write.py` の `OWNED` | 起票は `project_id`・`subject`・`description`・`parent_issue_id`、状態の変更は `status_id`・`notes`、注記は `notes` |
 | 接続を変える変数 | 定数（名前の集合。大文字と小文字を区別せずに照らす） | `domains/tickets/read.py` の `PROJECT_FORBIDDEN_ENV` | `REDMINE_URL`・`HTTPS_PROXY`・`HTTP_PROXY`・`ALL_PROXY`・`SSL_CERT_FILE`・`SSL_CERT_DIR` |
 | 設定の検査でたどらないディレクトリ | 定数（名前の集合） | `domains/tickets/read.py` の `SCAN_SKIP_DIRS` | `.git`・`node_modules`・`.venv`・`venv`・`__pycache__`・`.tox`・`.nox`・`.mypy_cache`・`.pytest_cache`・`.ruff_cache`・`site-packages`。どれも依存か生成物の置き場で、利用者が会話を始める場所ではない（設計書の「設定」の実測） |
-| `ndf tickets note` が受ける注記の種類 | 定数（名前の集合） | `domains/tickets/cli.py` の `NOTE_KINDS` | `retro`・`origin`（理由の注記の `close` は `status` だけが書く） |
+| `ndf tickets note` が受ける注記の種類 | 定数（名前の集合） | `domains/tickets/cli.py` の `NOTE_KINDS` | `retro`・`origin`（理由の注記の `close` は `status` だけが、確認の表を残す注記の `acceptance-table` は `acceptance_prune` だけが書く） |
 | 起票の探索のページの上限 | 設定値 | `contracts/limits/redmine.request.json` | 5 ページ |
 | 保存先の行 | 表の値 | `contracts/domains/ndf-files.json` の `tickets-root` | `state-root` の下の `tickets/` |
 
@@ -617,7 +617,7 @@ ndf/
 | `closing_issues` | `domains/records/cleanup_stage.py` | 変更 | `(hub: GitHub, prs: Iterable[int], prefix: str = "") -> dict[int, list[int]]` | `prefix` が空なら今のとおり PR の `closingIssuesReferences` から集める。`redmine` では PR が closing keywords を持たず結果が常に 0 件になるので、`prefix` が `redmine` のときは同じ 1 回の照会で PR の `body` を読み、`acceptance_record.referenced_issues(body, hub.repo, prefix=prefix)` で `Refs redmine#<番号>` の番号を集める。呼ぶ `ndf records cleanup-stage <PR番号>` は、`kind_of` が `redmine` のとき `redmine` を渡す |
 | `cleanup_tickets` | `domains/records/cleanup_stage.py` | 新設 | `(main: Path, numbers: Collection[int]) -> None` | そのチケットのコピーと反映済みの下書きを消す（`read.prune_copies`）。送れていない下書きと、書き込みの記録の行は残す。下書きが反映済みかは、書き込みの記録の同じ識別子の最後の行で決める |
 
-ほかのファイルは、読み取りを `body_store`・`read.ticket` に、クローズを `write.set_status` に、コメントを `write.note` に置き換えるだけで、シグネチャと判定を変えない。`acceptance.py` の `GitHubBodies(...).read_many` は `body_store(...).read_many` にする。受け入れ条件の確認の表とクリーンアップの記録は、GitHub と同じく本文の NDF のセクションに書く（`rewrite` を通す）。クローズとその理由のコメントは、理由の注記を持つ 1 回の状態の変更（`set_status(..., notes=...)`）にする。対象は次のとおりである。
+ほかのファイルは、読み取りを `body_store`・`read.ticket` に、クローズを `write.set_status` に置き換えるだけで、シグネチャと判定を変えない。確認の表を整理するときに残す表の保存（`acceptance_prune.prune_one`・`_posted`）だけは、シグネチャと保存の仕方を変える（下の「確認の表を整理するときに残す表」）。`acceptance.py` の `GitHubBodies(...).read_many` は `body_store(...).read_many` にする。受け入れ条件の確認の表とクリーンアップの記録は、GitHub と同じく本文の NDF のセクションに書く（`rewrite` を通す）。クローズとその理由のコメントは、理由の注記を持つ 1 回の状態の変更（`set_status(..., notes=...)`）にする。対象は次のとおりである。
 
 - `acceptance.py`・`acceptance_release.py`
 - `records/cli.py`・`close_release.py`
@@ -638,6 +638,25 @@ ndf/
 **スプリントの PR の前の全件確認（`progress/units_criteria.all_recorded`）も、同じ `read_bodies` で数える。** `all_recorded` は `units_invoke.sprint_pr` から、キーを持たないバックグラウンドの `work` の中で呼ばれる。そのため、この設計で手を入れなければ、本文を読むだけでは手元の記録が入らず、`flush_pending` もできない。各単位の `check` は通るのに、ここで記録が無いとして `incomplete` で止まってしまう。そこでこの設計では、`redmine` のときに `all_recorded` が `tickets_port.acceptance_bodies`（実装は `read_bodies`）を呼ぶようにする。`domains/loop` を直接呼ばないのは、`progress` が `domains/loop` を読めないためである。コピーは工程の開始のときに前景のコマンドが `ensure_copies` でそろえている。コピーが無ければ `CopyUnavailable` で止まり、停止理由にキーを持つ会話で打つ `ndf tickets show <番号>` を出す。手元の記録の保存先と読み方は `domains/loop/acceptance.py` の 1 か所に置き、progress には置かない。
 
 手元の記録は、キーを持つプロセスが次にそのチケットの工程の記録を書くとき（`progress/records.py` の `sync_records`）にも、`tickets_port.flush_pending` で本文へ書く。工程の記録と同じ時機に書くので、書き先と時機は工程の記録の扱い（「工程の記録と差し込み」の異常系）に従う。後片付けの `cleanup_tickets` は、手元の記録が残るチケットのコピーと下書きを消さない（打ち直しのために残す）。
+
+**確認の表を整理するときに残す表は、`redmine` ではそのチケットの注記に残す。** 今の `acceptance_prune.prune_one` は、閉じた Issue の本文から確認の表を消すとき、対応の記録のコピーと行が違う表を先に Issue のコメントへ残す。`_posted` は `hub.comments` で同じ目印（`TABLE_MARK` と表のハッシュ）と同じ表を持つコメントを探し、書き手を `hub.trusts` で確かめ、無ければ投稿して、そのコメントの URL を結果の `saved` に返す。`redmine` で GitHub のコメントのまま残すと、チケットと同じ番号の無関係な GitHub の Issue か PR へ表が投稿される。そこで、表の保存先を引数で受ける形にし、`redmine` ではチケットの注記へ残す。
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `prune_one` | `domains/release/acceptance_prune.py` | 変更 | `(post: TablePoster, bodies: issue_body.BodyStore, locks: issue_body.BodyLocks, issue: int, copies: Mapping[Key, Sequence[CopyRow]]) -> dict[str, Any]` | 第 1 引数を `hub: GitHub` から `post` に替える。表を残す処理を `post(issue, saved)` で呼ぶほかは今のとおり。呼ぶ `close_release.py`・`acceptance_release.py` は、管理先（`tracker.kind_of`）で次の 2 つのどちらかを渡す |
+| `TablePoster` | `domains/release/acceptance_prune.py` | 新設 | `Callable[[int, Mapping[Key, str]], dict[Key, str]]` | 残す表ごとの参照を返す保存の処理の型 |
+| `_posted` | `domains/release/acceptance_prune.py` | 変更 | `(hub: GitHub, issue: int, saved: Mapping[Key, str]) -> dict[Key, str]`（変えない） | `github` で `functools.partial(_posted, hub)` として渡す。中身は今のとおり |
+| `_noted` | `domains/release/acceptance_prune.py` | 新設 | `(ctx: TicketsContext, issue: int, saved: Mapping[Key, str]) -> dict[Key, str]` | `redmine` で `functools.partial(_noted, ctx)` として渡す。下の手順で表をチケットの注記に残し、表ごとの参照を返す |
+
+`_noted` は次のとおり進める。
+
+1. `read.ticket(ctx, issue)` でチケットを 1 回読む（`include=journals`。キーが要る）
+2. 残す表ごとに、由来の鍵 `acceptance-table:<実行>:<パス>:<table_digest(表)>` を作る（設計書の「書き込みの識別子」）
+3. 既に保存済みかを探す。注記のうち、`decode_block` の種類が `acceptance-table` で、中身が表と同じで、`ndf-id` の行がその鍵の識別子と同じものを探す。信用するのは、注記の利用者（`journals[].user_id`）が今のキーの利用者（`read.current_user`）と同じ注記だけである。GitHub の権限は使わない。目印を書き写した人の注記を保存済みと取り違えないためである。ほかの利用者が残した注記しかなければ、新しく書く（同じ表の注記が 2 件になるだけで、表は失われない）
+4. 見つからなければ `write.note(ctx, issue, "acceptance-table", 表, origin=<鍵>)` で書く。同じ鍵で打ち直しても、`write.note` は書き込みの記録で同じ注記を 2 件にしない
+5. 参照として `redmine#<番号>#change-<注記の履歴の ID>` を返す。結果の `saved` の `url` の欄にこの値が入る。Redmine の画面では、チケットの URL の後ろに `#change-<履歴の ID>` を付けるとその注記へ移る
+
+`_noted` が `WriteError`・`RedmineError` で止まったときは、今の GitHub の失敗と同じく例外のまま返し、2 回目の `rewrite` を行わない。表は本文に残り、次の整理で残し直す。読み取りは 1 回の `read.ticket` と、1 プロセスに 1 回の `read.current_user` である。
 
 **振り返りの判定は、`redmine` ではチケットの注記から読む（設計書の「振り返りの記録」）。** `close_release._retro_after` に引数 `notes: Sequence[Note] = ()` を足す。`redmine` のとき、呼ぶ `_judge` は `read.ticket` で読んだチケットの注記を渡し、`_retro_after` は本文の `RETRO_LINE` を読まずに、`decode_block` が種類 `retro` を返す注記の `created_on` を最後のリリースの記録の時刻と比べる。時刻はどちらも `datetime` に直して比べる（Redmine は `2026-12-08T01:02:03Z`、記録は今の形）。`github` では今のとおり `RETRO_LINE` と `hub.comment` を使う。数える注記は、工程のコマンドの `retro_notes` か `ndf tickets note --kind retro` が書いたもので、どちらも同じ種類 `retro` のまとまりである。
 
@@ -664,6 +683,7 @@ ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `closing_issues`（`redmine`） | PR の本文の `Refs redmine#7` と `Refs redmine#9` から `[7, 9]` を返し、`cleanup-stage` がその 2 件にクリーンアップの記録を書いて `cleanup_tickets` を呼ぶ | `prefix` が空なら今のとおり `closingIssuesReferences` から集める。GitHub の照会は今と同じ 1 回 | `redmine` で `closingIssuesReferences` だけを読むと 0 件になって落ちる。`Refs #7` の行は拾わない |
+| `prune_one`・`_noted`（`redmine`） | コピーと行が違う表が、そのチケットに種類 `acceptance-table` の注記として 1 件残り、本文から消える。結果の `saved` の `url` が `redmine#<番号>#change-<履歴の ID>`。GitHub のコメントの読み書きが 0 件 | 同じ表で打ち直しても注記は増えない。ほかの利用者が同じ表と目印を書いた注記だけがあるときは、保存済みとせずに新しく書く。内容の違う表は別の注記になる | 注記を書けないと、表を本文から消さない。`hub` を渡したままだと、同じ番号の GitHub の Issue へ投稿して落ちる |
 | `cleanup_tickets` | コピーと反映済みの下書きが消え、書き込みの記録の行は残る | 送れていない（反映済みでない）下書きは残る | 消せないファイルで止まらない |
 | `_record`・`_check`・`_show`（`redmine`・キーなし） | `NDF_AI_CHILD` のある環境でキーが無いとき、`acceptance record` が Redmine へのリクエスト 0 件のまま手元に記録し、続く `acceptance check` が記録した条件を数えて止まらない。`acceptance show --run` も手元の記録を載せる | 同じ条件を 2 回記録すると、本文と同じく後の記録が残る。キーを持つプロセスの `flush_pending` の後は書いた行が手元から消え、本文の確認の表に同じ行がある。`flush_pending` が読んだ後、取り除く前に `save_pending` で 1 行足すと、その行は手元に残り、次の `flush_pending` で本文に書かれる（`rewrite` の差し替えで足して確かめる） | 本文へ書けなければ手元の記録を消さない |
 | `all_recorded`（`redmine`・キーなし） | 各単位の worker が手元にだけ記録した条件を、バックグラウンドの `work` の中の全件確認が記録ありに数え、スプリントの PR へ進む。差し込んだ `Tickets` の `acceptance_bodies` を 1 回呼び、`GitHubBodies` を呼ばない | 本文の確認の表と手元の記録の両方にある条件は 1 つに数える | コピーが無いと `CopyUnavailable` で止まる。`Tickets` が差し込まれていないと `invalid` で止まる |
