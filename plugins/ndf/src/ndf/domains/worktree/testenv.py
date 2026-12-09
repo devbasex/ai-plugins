@@ -319,17 +319,49 @@ def stop(t: Target) -> int:
     return compose(t, row, "stop")
 
 
+def _discarding(t: Target, volumes: bool = False) -> bool:
+    """破棄でデータ（ボリュームと接頭辞の DB・キー）も消すか。求められたときか、設定の `discard_volumes` が許すときだけ（消すと戻せない）。"""
+    return volumes or testenv_decide.discards_volumes(t.at("discard_volumes"))
+
+
 def _down_args(t: Target, volumes: bool = False) -> list[str]:
-    """破棄の `compose` の引数。ボリュームを消すのは求められたときか、設定の `discard_volumes` が許すときだけ（消すと戻せない）。"""
-    drop = volumes or testenv_decide.discards_volumes(t.at("discard_volumes"))
-    return ["down", *(["--volumes"] if drop else [])]
+    """破棄の `compose` の引数（打つ相手は worktree の環境名のプロジェクトだけ。I4）。"""
+    return ["down", *(["--volumes"] if _discarding(t, volumes) else [])]
+
+
+def _prefix_to_drop(row: dict[str, Any], rows: list[dict[str, Any]]) -> Optional[str]:
+    """`row` の破棄で消すデータの接頭辞。行が持たないか、未解放の別の行が同じ接頭辞を持てば `None`（I3）。"""
+    prefix = row.get("store_prefix")
+    if not isinstance(prefix, str) or not prefix:
+        return None
+    others = (r for r in rows if allocations.active(r) and r.get("worktree") != row.get("worktree"))
+    return None if any(r.get("store_prefix") == prefix for r in others) else prefix
+
+
+def _drop_data(t: Target, row: dict[str, Any]) -> None:
+    """共用のストアから `row` の接頭辞の DB とキーを消す。消せなければ `TestenvError`（呼び手は解放しない。I5）。
+
+    判定の直前に割り当て表を読み直す（同じ回収で先に解放した行を、未解放と数えない）。
+    """
+    store = shared_store(t)
+    prefix = _prefix_to_drop(row, t.book.rows()) if store is not None else None
+    if store is None or prefix is None:
+        return
+    try:
+        testenv_store.drop_prefix(store, t.main_dir, t.shell, prefix)
+    except testenv_store.StoreError as exc:
+        raise TestenvError(f"{exc}。スロットは解放していない: {row['environment']}") from exc
 
 
 def down(t: Target, volumes: bool = False) -> int:
-    """破棄してスロットを解放する。破棄に失敗したら解放しない（コンテナとポートが残ったまま番号を渡さない）。"""
+    """破棄してスロットを解放する。破棄に失敗したら解放しない（コンテナとポートが残ったまま番号を渡さない）。
+
+    データを消す条件（`_discarding`）なら、共用のストアの接頭辞の DB とキーも消す。消せなければ解放しない（I5）。
+    """
     row = t.book.current(t.key)
     if row is None:
         return 0
+    shared_store(t)  # 設定の誤りでは破棄しない
     if not t.shell.has_docker():
         raise TestenvError(f"コンテナの実行系が見つからず、破棄できたか確かめられない。スロットは解放していない: {row['environment']}")
     t.book.update(t.key, lambda r: r.pop("golden_tag", None))
@@ -340,6 +372,8 @@ def down(t: Target, volumes: bool = False) -> int:
         rc = 0 if left == [] else 1
     if rc != 0:
         raise TestenvError(f"破棄に失敗した。スロットは解放していない: {row['environment']}")
+    if _discarding(t, volumes):
+        _drop_data(t, row)
     if not t.book.update(t.key, _release):
         raise TestenvError(f"スロットの解放を割り当て表へ記録できない。down を打ち直す: {row['environment']}")
     return 0
@@ -474,12 +508,21 @@ def _reclaim_one(t: Target, row: dict[str, Any], rows: list[dict[str, Any]]) -> 
         rc = compose_row(t, row, *_down_args(t))
         if rc != 0:
             return {**item, "result": outcomes.KEPT, "reason": f"破棄に失敗した（終了コード {rc}）"}
+    if _discarding(t):  # コンテナの無い（NONE）行も、共用のストアにデータを書いている
+        try:
+            _drop_data(t, row)
+        except TestenvError as exc:
+            return {**item, "result": outcomes.KEPT, "reason": str(exc)}
     t.book.update(str(wt), _release)
     return {**item, "result": outcomes.RECLAIMED if owner == placement.OWN else outcomes.RELEASED}
 
 
 def reclaim(t: Target, limit: Optional[int] = None) -> list[dict[str, Any]]:
-    """worktree の消えた割り当てを回収し、1 件ごとの結果を返す。`limit` は解放する数の上限（スロットを空けるとき 1）。"""
+    """worktree の消えた割り当てを回収し、1 件ごとの結果を返す。`limit` は解放する数の上限（スロットを空けるとき 1）。
+
+    共用のストアの設定が誤っていれば、何もせずに `TestenvError`。
+    """
+    shared_store(t)
     rows = t.book.rows()
     items: list[dict[str, Any]] = []
     for row in rows:
