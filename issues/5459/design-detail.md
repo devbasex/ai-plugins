@@ -86,7 +86,7 @@ plugins/ndf/
 - `body_with`
   - 事後条件: `## 画面モック` の外の行は 1 文字も変わらない（I4）。同じ `block` で 2 回打っても同じ本文になる
 - `judge`
-  - 事後条件: 検査が無効なら `Verdict.items` は空にし、有効なときに `items` へ入る指摘を `Verdict.warnings` に入れる。`Verdict.images` は `mock/` に実在する PNG だけを持つ
+  - 事後条件: 検査が無効なときは `Verdict.items` を空にする。有効なら `items` に入る指摘は、代わりに `Verdict.warnings` に入れる。`Verdict.images` は `mock/` に実在する PNG だけを持つ
 
 `outside_of` を分けるのは、判定（`judge`）が本文の外の文を、書き換える中身（`block_of`）より先に要るためである。境界の規則は `_span` だけが持つので、2 か所に分かれない。
 
@@ -166,7 +166,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `gate` | `screen_mock.py` | 新設 | `(inputs: Mapping[str, Any], hub_of: Callable[[str], GitHub]) -> dict[str, Any]` | 工程の入力の `worktree`・`issues`・`reviewed` から、レビューした HEAD を読んで確かめ、結果 JSON を返す |
 | `by_pr` | `screen_mock.py` | 新設 | `(root: Path, pr: int, issues: Sequence[int], hub: GitHub) -> dict[str, Any]` | PR の今の head を読んで確かめ、結果 JSON を返す |
-| `_read` | `screen_mock.py` | 新設 | `(root: Path, head: str, issues: Sequence[int]) -> tuple[Optional[tuple[str, ...]], list[Folder]]` | コミット `head` の設定と、課題の番号を名前に含む Issue のディレクトリの設計書・単位のファイル・`mock/` を読む |
+| `_read` | `screen_mock.py` | 新設 | `(root: Path, head: str, issues: Sequence[int]) -> tuple[Optional[tuple[str, ...]], list[Folder]]` | コミット `head` の設定と、名前を `-` で区切った番号のどれかが課題の番号と一致する Issue のディレクトリの設計書・単位のファイル・`mock/` を読む |
 | `_mock_paths` | `screen_mock.py` | 新設 | `(git: Git, head: str, folder: str) -> tuple[str, ...]` | コミット `head` の `<folder>/mock/` の通常ファイルのパスを返す |
 | `_publish` | `screen_mock.py` | 新設 | `(hub: GitHub, pull: Pull, folders: Sequence[Folder], patterns: Optional[tuple[str, ...]], head: str) -> dict[str, Any]` | 判定し、本文が変わるときだけ書き換え、`ok` か `check_failed` の結果を返す |
 | `_design_mock` | `cli.py` | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | `--design-gate` なら `NDF_STAGE_INPUT` を読んで `gate`、`--pr` なら `by_pr` を呼ぶ |
