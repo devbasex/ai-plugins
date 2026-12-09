@@ -275,7 +275,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `busy`・`busy_state` | 抜けると状態が `done` になり `free` | 例外で抜けても `done`。状態のファイルが無ければ `free` | 取られていると `AlreadyBusy` と `busy`。lock が空いて状態が `running`（強制で終わらされたのに見立てる）なら `abandoned` |
-| `_args_for`・`delegate` | `confined` があると、引数に `--tools Read,Grep,Glob,Write,Edit,Agent`・`--add-dir <保存先>`・`--permission-mode dontAsk`・`--settings <hook の設定>` が出て、Bash が出ない。読ませ直し用の抜き出しの置き場所は `<確認の ID>.reread/` だけが `--add-dir` に出て、`<確認の ID>.old/` と記録の置き場の全体は出ない | `.ndf/launch.json` に工程の指定があっても、`confined` のある起動は `launch_settings.prepared` を呼ばない（呼ぶと落ちる偽物で確かめる） | Tool の一覧が空で `precondition` |
+| `_args_for`・`delegate` | `confined` があると、引数に `--tools Read,Grep,Glob,Write,Edit,Agent`・`--add-dir <保存先>`・`--permission-mode dontAsk`・`--settings <hook の設定>` が出て、Bash が出ない。読ませ直し用の抜き出しの置き場所は `<確認の ID>.reread/` だけが `--add-dir` に出て、`<確認の ID>.old/` と記録の置き場の全体は出ない。gate が担当を起動する時点で、`<確認の ID>.reread/` のディレクトリがある（`write_targets` が作る） | `.ndf/launch.json` に工程の指定があっても、`confined` のある起動は `launch_settings.prepared` を呼ばない（呼ぶと落ちる偽物で確かめる） | Tool の一覧が空で `precondition` |
 | `run_worker_at`・`_cmd_run` | 引数が `ndf worker run` の argv に渡る | 引数が無ければこれまでの argv | — |
 
 ## 読み手役を立てた時点のハッシュ
@@ -288,7 +288,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `write_targets` | `reader_launch.py` | 新設 | `write_targets(store: Path, check: str, cwd: Path, width: int, targets: Sequence[ReadTarget]) -> Path` | 対象ごとの `ReadTarget` と、担当の作業ディレクトリ・リポジトリの blob の id の桁数（`width`）を `<確認の ID>.targets.json` に置き換えで書く。抜き出しを読ませる直してよい文書の前の中身（`Read.old`）を `<確認の ID>.old/<文書のパス>` に書く |
+| `write_targets` | `reader_launch.py` | 新設 | `write_targets(store: Path, check: str, cwd: Path, width: int, targets: Sequence[ReadTarget]) -> Path` | 対象ごとの `ReadTarget` と、担当の作業ディレクトリ・リポジトリの blob の id の桁数（`width`）を `<確認の ID>.targets.json` に置き換えで書く。抜き出しを読ませる直してよい文書の前の中身（`Read.old`）を `<確認の ID>.old/<文書のパス>` に書く。`<確認の ID>.reread/` を空のディレクトリとして作る。担当の起動の `--add-dir` に渡す場所を、起動の時点で必ずあるようにするためである。中身は hook が最初の Agent の呼び出しで書く |
 | `hook_settings` | `reader_launch.py` | 新設 | `hook_settings(store: Path, check: str) -> Path` | PreToolUse（`matcher` は `Agent`）の hook で `ndf document-rebuild reader-launched --store <置き場> --check <確認の ID>` を打つ設定を、`<確認の ID>.hooks.json` に書く。`ndf` は絶対パス（`identity.entrypoint`）で書く |
 | `record_launch` | `reader_launch.py` | 新設 | `record_launch(store: Path, check: str) -> int` | `<確認の ID>.reads.jsonl` の lock を取り、行の数 + 1 を番号として、`targets.json` の対象ごとのハッシュを 1 行足す。種類ごとの求め方は下の表のとおりで、`git hash-object --stdin-paths` は 1 行につき 1 回だけ打つ。抜き出しを読ませる直してよい文書は、読ませ直し用の抜き出しを今の中身から作り直して書いた後に、最初の抜き出しの id（`part`）と読ませ直し用の抜き出しの id（`reread`）の両方を書く。番号を返す |
 | `fill_hashes` | `reader_launch.py` | 新設 | `fill_hashes(store: Path, check: str, report: Mapping[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]` | 担当の記録の各確かめの `launch` の番号の行から、その対象のハッシュを `hash` に入れた記録と、番号の行が無い確かめの欠けを返す。行に `part` と `reread` の両方がある対象は、1 回目の確かめに `part`、2 回目に `reread` を入れる。あわせて、読ませ直し用の抜き出しのファイルごとに、今の中身の id を最後の行の `reread` と照らし、違うか消えていれば「直してよいファイルの外を変えた」の欠けを返す |
@@ -299,7 +299,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 `ReadTarget` は、対象の名前・読ませるファイル・ハッシュの種類・質問のキー（種類が `key` のときだけ）・読ませ直しの情報（抜き出しを読ませる直してよい文書のときだけ。担当の作業ディレクトリの文書・前の中身のファイル・読ませ直し用の抜き出しの置き場所）を持つ。前の中身と読ませ直し用の抜き出しは、記録の置き場の別のディレクトリに置く。同じパスに書くと、最初の hook が前の中身を抜き出しで上書きし、以後の抜き出しが文書の全体に近くなるからである。
 
 - 前の中身（`Read.old`）: gate が担当を起動する前に、記録の置き場の `<確認の ID>.old/<文書のパス>` に書く。hook は読むだけで、書き換えない
-- 読ませ直し用の抜き出し: hook が Agent の呼び出しごとに、記録の置き場の `<確認の ID>.reread/<文書のパス>` に書く
+- 読ませ直し用の抜き出し: gate が担当を起動する前に、`write_targets` が `<確認の ID>.reread/` を空のディレクトリとして作る。中身は、hook が Agent の呼び出しごとに `<確認の ID>.reread/<文書のパス>` に書く
 - 担当の起動の `--add-dir` に足すのは `.reread/` だけで、`.old/` は足さない。`.old/` は担当の書ける場所の外にあり、担当は読むことも書くこともできない。`.reread/` は担当も書けるので、hook が最後に書いた中身との照らし合わせ（`fill_hashes`）で書き換えを止める
 
 読ませるファイルは、`plan_reads` が決めた起動指示のパス（文書の全体なら担当の作業ディレクトリのファイル、抜き出しなら保存先の抜き出し、承認資料なら作業用のファイル、質問の文なら一覧）と同じにする。
@@ -339,7 +339,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `write_targets`・`hook_settings` | 書いた設定の hook が `Agent` にだけ当たり、`ndf` の絶対パスを打つ | 対象が 1 つ | — |
+| `write_targets`・`hook_settings` | 書いた設定の hook が `Agent` にだけ当たり、`ndf` の絶対パスを打つ。`write_targets` の後に `<確認の ID>.reread/` が空のディレクトリとしてある | 対象が 1 つ | — |
 | `record_launch` | 2 回呼ぶと番号 1・2 の行ができ、間に文書を書き換えると 2 行目のハッシュが変わる。文書の全体は `git hash-object` の値、抜き出しは `mvv.blob_id` の値、承認資料は SHA-256、質問の文は `targets.json` の質問のキーになる | 同時に 2 回呼んでも番号が重ならない（別の `FileLock` で順を作る）。抜き出しを読ませる直してよい文書は `part` と `reread` の両方が入り、読ませ直し用の抜き出しが今の中身の変わった段落とその前後だけになる | 対象のファイルが無いとハッシュが null |
 | `record_launch`（承認資料） | CRLF を含む承認資料（PR の本文を Web 画面で編集したのに見立てる）で、hook の値が `current_hash` と同じになり、1 回目の確かめが通る | 改行が LF だけの承認資料 | — |
 | `fill_hashes` | `launch` の番号の行のハッシュが `hash` に入る | 抜き出しを読ませた対象の 1 回目の `hash` は、`_as_whole` で開始時の全体の blob に読み替わる（作った時点の抜き出しの `part` が `Read.part_blob` と一致する）。2 回目は `reread` が入り、`_as_whole` で直した後の今の blob に読み替わる | 行の無い番号が欠けになる。最後の hook の後に読ませ直し用の抜き出しを書き換えるか消すと、「直してよいファイルの外を変えた」の欠けになる |
