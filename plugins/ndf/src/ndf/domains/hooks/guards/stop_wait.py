@@ -22,7 +22,6 @@ import os
 import time
 from typing import Optional
 
-from ndf.core.actors import TURN_END
 from ndf.core import actors
 from ndf.domains.hooks import budget, reply_judge, reply_wait, tables
 from ndf.domains.hooks.verdict import Verdict, passing
@@ -143,7 +142,7 @@ def _signal_key(ctx) -> Optional[str]:
     lines = [line for line in text.strip().splitlines() if line.strip()]
     found = tables.json_object(lines[-1]) if lines else None
     summary = found.get("summary") if found else None
-    if not isinstance(summary, str) or TURN_END not in summary:
+    if not isinstance(summary, str) or actors.TURN_END not in summary:
         return None
     quoted = "".join(line.strip().lstrip(">") for line in ctx.last_reply.splitlines() if line.strip().startswith(">"))
     return key if "".join(summary.split()) in "".join(quoted.split()) else None
