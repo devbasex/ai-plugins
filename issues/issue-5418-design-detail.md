@@ -64,7 +64,7 @@ ndf/
 | `adapters/redmine.py` | 新設 | REST API を呼び、応答を NDF の語へ変換し、失敗を原因の分かる理由にする | `adapters/http.py` | `Client`・`RedmineError`・`Reply` | `take_key`・`held_key`・`Client.ticket`・`Client.tickets`・`Client.search`・`Client.project_id`・`Client.versions`・`Client.current_user`・`Client.statuses`・`Client.create`・`Client.update`・`to_ticket`・`to_version`（新設） |
 | `adapters/http.py` | 変更 | 制御文字を含む JSON を読めるようにする | — | `RequestOptions` | `RequestOptions.strict_json`（新設の項目）、`request_json`（変更） |
 | `domains/tickets/__init__.py` | 新設 | 状態ディレクトリと設定と、メインディレクトリ・設定の検査の範囲をまとめた文脈を作る | `core/tracker.py` | `TicketsContext` | `context_of`・`ticket_io`（新設。シグネチャは「チケットの読み書き」と「本文の保存先」） |
-| `domains/tickets/read.py` | 新設 | キーを持つプロセスで Redmine を読んでコピーを置き、キーを持たないプロセスではコピーを返す。起票と棚卸しの読み取りの窓口 | `core/tracker.py`・`adapters/redmine.py` | `core/tracker.CopyUnavailable` を投げる | `client_of`・`project_id`・`current_user`・`ticket`・`ensure_copies`・`read_copy`・`drop_copy`・`ticket_list`・`search_all`・`version_list`・`prune_copies`・`closed_states`（新設） |
+| `domains/tickets/read.py` | 新設 | キーを持つプロセスで Redmine を読んでコピーを置き、キーを持たないプロセスではコピーを返す。起票と棚卸しの読み取りの窓口 | `core/tracker.py`・`adapters/redmine.py` | `core/tracker.CopyUnavailable` を投げる | `client_of`・`project_id`・`current_user`・`ticket`・`ensure_copies`・`read_copy`・`drop_copy`・`ticket_list`・`search_all`・`version_list`・`prune_copies`・`closed_states`・`with_closed`（新設） |
 | `domains/tickets/write.py` | 新設 | 本文の更新・注記・状態と属性の変更・起票を Redmine へ書き、読み直す唯一の処理。起票と注記の識別子と書き込みの記録を持つ | `read.py`・`core/issue_body.py`・`adapters/redmine.py` | `core/tracker.WriteResult`・`WriteError` を返す・投げる | `ident_of`・`check_statuses`・`allowed_fields`・`update_body`・`edit_human`・`note`・`set_status`・`set_attrs`・`create`・`resolve_unknown`・`save_draft`・`load_draft`（新設） |
 | `domains/tickets/cli.py` | 新設 | `ndf tickets` のサブコマンドを受ける | `domains/tickets/*` | モジュール | `main`・`_show`・`_search`・`_list`・`_create`・`_note`・`_edit`・`_status`・`_parent`（新設） |
 | `core/issue_body.py` | 変更 | Redmine では本文の NDF のセクションを読み、差し替えて書く | `TicketIO` は呼び出し側が渡す | `RedmineBodies`・`TicketIO`・`SplitBody`・`Written` | `RedmineBodies.read`・`RedmineBodies.read_many`・`RedmineBodies.write`・`split_body`・`join_body`・`encode_block`・`decode_block`・`id_line`・`with_id_line`・`body_store`（新設）、`BodyStore`・`rewrite`（変更） |
@@ -151,7 +151,7 @@ ndf/
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `RedmineConfig` | 型（`url`（設定の `url`。無ければ `None`）・`url_public`（`url` が設定にあるか）・`endpoint`（環境変数 `REDMINE_URL`。無ければ `None`）・`project`・`statuses`・`branch_prefix`） | `core/tracker.py` | — |
-| `Ticket`・`Note` | 型（チケット番号・題・本文・注記・状態の ID・`is_closed`・`closed_on`・プロジェクトの ID・`to_ticket` のほかの項目・読んだ時刻） | `core/tracker.py` | — |
+| `Ticket`・`Note` | 型（チケット番号・題・本文・注記・状態の ID・`is_closed`（`bool`。`read.with_closed` が決めた値）・`closed_on`・プロジェクトの ID・作者の ID と名前（`author_id`・`author_name`）・`to_ticket` のほかの項目・読んだ時刻） | `core/tracker.py` | — |
 | NDF の接頭辞 | 表の値 | `contracts/workflow/progress.json` の `branch_prefixes`（今の唯一の保存先を読む） | — |
 | 要約の形 | 定数 | `core/tracker.py` の `SUMMARY_FORM` | `[a-z0-9]+(-[a-z0-9]+)*` |
 
@@ -226,7 +226,11 @@ ndf/
 | `parent_id` | `parent.id` | 整数にする | `None`（親が無い） |
 | `start_date`・`due_date`・`estimated_hours`・`done_ratio` | 同じ名前 | そのまま | `None` |
 | `custom_fields` | `custom_fields[]` | `{<id>: <value>}` の辞書。複数値の項目は値の並び | その ID のキーを持たない |
-| `is_closed`・`closed_on` | `status.is_closed`・`closed_on` | そのまま | `False`・`None` |
+| `author_id`・`author_name` | `author` の `id`・`name` | 入れ子の `{id, name}` を ID の整数と名前にする。起票の作者の信用（`RedmineFiling.ticket_trusted`）に使う | `0`・空文字（作者が分からない。信用しない） |
+| `is_closed` | `status.is_closed` | そのまま | `None`（不明。`False` にしない） |
+| `closed_on` | `closed_on` | そのまま | `None` |
+
+**閉じているかは、`read.with_closed` の 1 か所で決める。** Redmine の版によっては、応答の `status` が `is_closed` を持たない。`to_ticket` がそれを `False` にすると、閉じたチケットが開いていると読まれる。完了の後の読み直しは毎回 `mismatch` になり、開き直しは「閉じているチケットにだけ送る」の前提に合わず送られない。そこで `to_ticket` は項目が無ければ `None` を返す。`read.ticket`・`read.ticket_list`・`read.closed_states` と、`write.py` の読み直しは、`to_ticket` の辞書をすべて `read.with_closed` に通してから `Ticket.of` へ渡す。`with_closed` は、`is_closed` が `None` のときに、`status_id` を状態の一覧（`Client.statuses`。1 プロセスに 1 回読み、`write.check_statuses` と同じ値を使う）と照らして決める。`Ticket.is_closed` は必ず `bool` になり、コピーにも決めた値を書く。状態の一覧に無い ID は、`closed_states` では読めなかった番号にし、ほかでは `RedmineError("unknown_status")` で止める。
 
 送る内容では、値を外すときに空文字（`""`）を送る（Redmine は空文字の `fixed_version_id`・`parent_issue_id` を「無し」として保存する）。読み直しの比較は、送った項目だけを比べる。送った値が空文字なら `None` と、整数の ID なら同じ整数と一致すれば反映とみなす。`parent_issue_id` は `parent_id` と比べる。`custom_fields` は送った ID ごとに比べる。応答にその ID が無いとき（権限で見えないなど）と、送った項目のうち `to_ticket` が持たない名前は、「確かめられない項目」として返す。確かめられない項目がある書き込みは反映済みにしない（起票では「作成済み・未確認」。設計書の「書き込みの記録の状態」）。応答に無い項目を `None` とみなすのは、Redmine の取得の応答が値の無い関連（`fixed_version`・`parent` など）を出さないためである（[チケットの API](https://www.redmine.org/projects/redmine/wiki/Rest_Issues)）。
 
@@ -279,7 +283,7 @@ ndf/
 | `Client.ticket` | 題・本文・注記を変換する | 本文に生の制御文字（`\x01`）を含む応答を読む。CRLF の本文が LF になる | 401・403・404・3xx・無応答で別々の理由 |
 | `Client.tickets` | 250 件を 3 ページで読む | ちょうど 100 件で 1 ページ | `max_pages` を超えて `too_many` |
 | `Client.search` | 開いた・閉じたチケットを返し、リクエストに `open_issues` が無い | 250 件を 3 ページで読み、`complete` が真 | `max_pages` を超えて `complete` が偽 |
-| `to_ticket` | 親・対象バージョン・`custom_fields` を比べられる形にする。一覧の応答の 1 件ずつからチケット番号を残す。状態・トラッカー・優先度・対象バージョンの名前を `*_name` に残す | 対象バージョンと親が無い応答で `None`（ID も名前も） | — |
+| `to_ticket` | 親・対象バージョン・`custom_fields` を比べられる形にする。一覧の応答の 1 件ずつからチケット番号を残す。状態・トラッカー・優先度・対象バージョンの名前を `*_name` に残す。作者を `author_id`・`author_name` に残す | 対象バージョンと親が無い応答で `None`（ID も名前も）。`status.is_closed` の無い応答で `is_closed` が `None`（`False` でない） | — |
 | `Client.create`・`update` | 渡した項目が `issue` の下に送られる | — | 422 で `errors` の文、5xx で `server`、201 で ID の無い本文で `no_id`、見出しにキーがあり本文にキーが無い |
 | `request_json` | `strict_json=False` で制御文字を読む | 既定（`True`）では今のとおり `(状態, None)` | — |
 
@@ -308,6 +312,7 @@ ndf/
 | `version_list` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> list[Version]` | 設定のプロジェクトで使える対象バージョンを返す。キーが必須 |
 | `prune_copies` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, numbers: Collection[int]) -> None` | 後片付けで、そのチケットのコピーを消す |
 | `closed_states` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, numbers: Iterable[int]) -> ClosedStates` | `issues/` の文書の片付けのために、番号をまとめた一覧の照会で開閉を読む。コピーを読まず、置き換えない（仕様は「`issues/` の文書の片付け」） |
+| `with_closed` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, raw: Mapping[str, Any]) -> dict[str, Any]` | `to_ticket` の辞書の `is_closed` が `None` なら、`status_id` を `Client.statuses`（1 プロセスに 1 回）と照らして決めた値を入れて返す。`None` でなければそのまま返す（上の「閉じているかは、`read.with_closed` の 1 か所で決める」） |
 
 `Ticket`（`adapters/redmine.to_ticket` が返す辞書から `core/tracker.Ticket.of` が組み立てる）は、題・本文・状態・`is_closed`・`closed_on`・プロジェクトの ID に加えて、`updated_on` と、注記と履歴の並び（履歴の番号・利用者・時刻・`details`）を持つ。最後の履歴の番号は、本文の更新の境目に使う（設計書の「人の編集との重なり」）。
 
@@ -408,7 +413,8 @@ ndf/
 | `note`・`create`（下書き） | 反映済みになると下書きが消える | — | 接続の失敗・401・403・404・422・5xx・無応答・結果不明・読み直しの不一致・キーが無い、のどれで止まっても下書きが残る |
 | `note`・`create` | 初回は探索の GET が 0 回で送る | 反映済みの記録があれば送らずに結果を返す。結果不明の後の打ち直しで見つかれば 1 件のまま | 見つからなければ送らずに止まり、`--resend` で送る。キーの利用者が変わると見つからなくても送らない。5 ページで終えられなければ止まる。成功の応答の後に注記が見えなければ「失敗」でなく「結果不明」 |
 | `create`（作成済み・未確認） | 番号を受け取った後の読み直しで違う項目を、打ち直しで更新して反映済みにする | 読み直しの前にプロセスが止まっても、打ち直しで POST しない | `--resend` でも POST しない。`--field` の `custom_fields` が読めなければ反映済みにしない |
-| `set_status` | 開いたチケットを完了にし、状態の ID と `is_closed` と理由の注記を別々に確かめる | 既に閉じていれば送らない。状態だけ反映された後の打ち直しで、理由の注記だけを 1 件送る | 204 で状態が変わらなければ `mismatch`。完了の後に `is_closed` が偽なら `mismatch`。`reopen` に閉じた状態の ID を設定すると `ConfigError` |
+| `with_closed` | 応答の `status.is_closed` があればその値を使い、状態の一覧を読まない | `status.is_closed` の無い応答で、閉じた状態の ID のチケットが閉じていると読まれる。`read.ticket`・`ticket_list`・`closed_states` と `set_status` の読み直しのどれでも同じ値になり、状態の一覧の GET は 1 プロセスに 1 回 | 状態の一覧に無い ID は、`closed_states` で読めなかった番号、ほかで `unknown_status` |
+| `set_status` | 開いたチケットを完了にし、状態の ID と `is_closed` と理由の注記を別々に確かめる | 既に閉じていれば送らない。状態だけ反映された後の打ち直しで、理由の注記だけを 1 件送る。`status.is_closed` を返さない Redmine でも、完了の後の読み直しが反映済みになり、閉じたチケットの開き直しが送られる | 204 で状態が変わらなければ `mismatch`。完了の後に `is_closed` が偽なら `mismatch`。`reopen` に閉じた状態の ID を設定すると `ConfigError` |
 | `edit_human`・`_show` | `show` の本文を直して `edit` すると、人の部分だけが変わり、NDF のまとまりは同じ位置に同じ中身で残る。`show` の結果の `sections` に `## 進行` が入り、`created_on`・`closed_on` が返る | 目印の行が無い本文ではまとまりが末尾に置かれる | `show` の後に人が本文を変えていると、書かずに `conflict`。目印の行が 2 つで `invalid` |
 | `allowed_fields` | 表の名前を通す | `--file`・下書き・`--field` のどれから来ても同じ結果 | `is_private`・`deleted_attachment_ids`・`project_id`・`status_id` を、どの経路でも断る |
 | `_note` | `--kind retro --key <コメントの識別子>` で書いた注記が種類 `retro` のまとまりで包まれ、その注記で `close_release._retro_after` が真になる | 同じ `--kind` と `--key` で打ち直すと送らずに前の番号を返す。`--key` だけを変えると新しい注記を書く。`--kind origin` で、由来のチケット番号が同じで範囲外の項目の短い名前が違う 2 件は、同じチケットへ別の注記として 2 件書かれる | `--kind close`・表に無い種類・`--kind` の無い `--file` は、リクエストが 0 件のまま止まる。`--draft` と違う `--kind` を渡すと止まる |
@@ -928,7 +934,7 @@ ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `closed_states` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, numbers: Iterable[int]) -> ClosedStates` | 番号ごとに閉じているか（`closed`）、読めなかった番号（`unread`）、読めなかった理由と直し方の文（`reason`。すべて読めたら `None`）を返す。`reason` は `RedmineError` の種類から作る（`no_key` は `REDMINE_API_KEY` とキーを入れた会話で打つこと、`no_endpoint`・`endpoint_mismatch` は `REDMINE_URL` と比べた値、`endpoint_from_project` はそのファイルのパス、401・403 は HTTP の状態と権限、無応答は時間の上限の秒、応答に無い番号はその番号が見えないこと）。`Client.tickets({"issue_id": "<番号,…>", "status_id": "*"})` を 100 件ずつ読む。閉じているかは各チケットの `status.is_closed` で決め、応答に無ければ `Client.statuses`（1 プロセスに 1 回）の状態の ID ごとの `is_closed` で決める。応答に無い番号（404・権限で見えないもの）は読めなかった番号にする。`read.ticket` は呼ばず、コピーを読まず・置き換えない。キーが無いプロセスと、`client_of` が止まるとき（`no_endpoint` など）、照会の失敗（401・403・無応答）では、すべての番号を読めなかった番号にする |
+| `closed_states` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, numbers: Iterable[int]) -> ClosedStates` | 番号ごとに閉じているか（`closed`）、読めなかった番号（`unread`）、読めなかった理由と直し方の文（`reason`。すべて読めたら `None`）を返す。`reason` は `RedmineError` の種類から作る（`no_key` は `REDMINE_API_KEY` とキーを入れた会話で打つこと、`no_endpoint`・`endpoint_mismatch` は `REDMINE_URL` と比べた値、`endpoint_from_project` はそのファイルのパス、401・403 は HTTP の状態と権限、無応答は時間の上限の秒、応答に無い番号はその番号が見えないこと）。`Client.tickets({"issue_id": "<番号,…>", "status_id": "*"})` を 100 件ずつ読む。閉じているかは、各チケットを `with_closed` に通して決める（応答の `status.is_closed` があればその値、無ければ `Client.statuses` の状態の ID ごとの `is_closed`）。状態の一覧に無い ID のチケットは読めなかった番号にする。応答に無い番号（404・権限で見えないもの）は読めなかった番号にする。`read.ticket` は呼ばず、コピーを読まず・置き換えない。キーが無いプロセスと、`client_of` が止まるとき（`no_endpoint` など）、照会の失敗（401・403・無応答）では、すべての番号を読めなかった番号にする |
 | `states_of` | `domains/records/issues_conditions.py` | 新設 | `(main: Path) -> Optional[StatesFn]` | `tracker.kind_of(main)` が `redmine` なら、`closed_states` に `tickets.context_of(main)` を結び付けた関数を返し、ほかは `None` を返す。`StatesFn` は `Callable[[Iterable[int]], ClosedStates]` |
 | `_repo_states` | `domains/records/issues_cmd.py` | 変更 | `(dirs, hubs, states_for: Callable[[Path], Optional[StatesFn]]) -> dict[str, ClosedStates]` | 根ごとに `states_for(places.main_dir(root))` を求める。`StatesFn` が返った根は、読み取りのキーを `redmine:<メインディレクトリ>` にして、メインディレクトリごとに 1 回その関数で読む。`None` の根は、今のとおり GitHub のリポジトリごとに 1 回 `issue_states` で読み、`reason` は `None` にする。呼ぶ `check` は `states_for` に `issues_conditions.states_of` を渡し、根ごとの読み取りのキーで結果を引く |
 | `_report` | `domains/records/issues_cmd.py` | 変更 | `(items, unread, reasons: Mapping[str, str] = {}) -> dict[str, Any]` | 読めなかった番号があるとき、`reasons`（読み取りのキーごとの `reason`）が空なら今のとおり「開閉を GitHub から読めなかった」の文にする。空でなければ「チケット N 件の開閉を Redmine から読めなかった」に、理由と直し方の文を並べる |
