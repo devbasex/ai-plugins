@@ -540,6 +540,23 @@
 
 結果の `metrics`: `available_mib`（integer か null）・`gave_up`（integer）・`memory_stopped`（integer）・`oom_kill_increase`（integer）・`runs`（integer）・`waited_runs`（integer）・`waited_seconds`（number）。`items` の要素: `detail`（string）・`retired_from`（string）・`retired_to`（string）
 
+## `ndf tickets`
+
+内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/tickets.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/tickets.result.schema.json)
+
+| 呼び方 | 引数 |
+| --- | --- |
+| `ndf tickets create` | `--file`（string・任意）: 内容の JSON のファイル。subject（必須）・description・parent_issue_id を持つ<br>`--key`（string・任意）: 由来のキー（<元のチケット番号>-<項目の短い名前>。同じキーの起票は 1 件になる）<br>`--field`（array of string・任意）: 足す Redmine の項目（繰り返せる。例: priority_id=3。custom_fields は [{"id": 1, "value": "x"}] の JSON）<br>`--draft`（string・任意）: 前に止まった書き込みの下書きの識別子（内容と由来のキーを下書きから読む）<br>`--resend`（boolean・任意）: 結果の分からない送信で止まった 1 件を、Redmine で確かめた後に送り直す |
+| `ndf tickets edit` | `number`（string・必須・位置）: チケットの番号（123・redmine#123・チケットの URL）<br>`--file`（string・必須）: show が返した description を直した本文のファイル<br>`--since`（integer・必須）: show が返した last_journal_id。後に本文の編集があれば書かずに止まる |
+| `ndf tickets list` | `--state`（string・任意・既定 `"open"`・値 `open`・`closed`・`all`）: 開閉での絞り込み<br>`--parent`（string・任意）: この番号を親に持つチケットだけにする |
+| `ndf tickets note` | `number`（string・必須・位置）: チケットの番号（123・redmine#123・チケットの URL）<br>`--kind`（string・任意・値 `retro`・`origin`）: 注記の種類（retro は振り返り、origin は起票の由来）<br>`--key`（string・任意）: 由来のキー（同じ種類とキーの注記は 1 件になる）<br>`--file`（string・任意）: 注記の本文のファイル<br>`--draft`（string・任意）: 前に止まった書き込みの下書きの識別子（内容と由来のキーを下書きから読む）<br>`--resend`（boolean・任意）: 結果の分からない送信で止まった 1 件を、Redmine で確かめた後に送り直す |
+| `ndf tickets parent` | `number`（string・必須・位置）: 子のチケットの番号（123・redmine#123・チケットの URL）<br>`parent`（string・任意・位置）: 親のチケットの番号（123・redmine#123・チケットの URL）<br>`--none`（boolean・任意）: 親チケットを外す |
+| `ndf tickets search` | `words`（string・必須・位置）: 検索する語 |
+| `ndf tickets show` | `number`（string・必須・位置）: チケットの番号（123・redmine#123・チケットの URL） |
+| `ndf tickets status` | `number`（string・必須・位置）: チケットの番号（123・redmine#123・チケットの URL）<br>`to`（string・必須・位置・値 `done`・`rejected`・`reopen`）: 変える先（設定の issues.redmine.statuses の名前）<br>`--key`（string・任意）: 理由の注記の由来のキー（判定した PR の番号など）<br>`--note-file`（string・任意）: 状態の変更と一緒に付ける理由の注記のファイル<br>`--field`（array of string・任意）: 足す Redmine の項目（繰り返せる。例: priority_id=3。custom_fields は [{"id": 1, "value": "x"}] の JSON）<br>`--draft`（string・任意）: 前に止まった書き込みの下書きの識別子（内容と由来のキーを下書きから読む）<br>`--resend`（boolean・任意）: 結果の分からない送信で止まった 1 件を、Redmine で確かめた後に送り直す |
+
+結果の `metrics`: `closed`（boolean か null）・`closed_on`（string か null）・`complete`（boolean）・`created_on`（string か null）・`description`（string）・`draft`（string）・`error`（string）・`errors`（array of string）・`fields`（array of string）・`fixed_version_id`（integer か null）・`fixed_version_name`（string か null）・`ident`（string か null）・`is_closed`（boolean）・`last_journal_id`（integer）・`number`（integer か null）・`overwritten`（array か null）・`parent`（integer か null）・`priority_id`（integer か null）・`priority_name`（string か null）・`read_at`（string）・`sections`（string）・`sent`（boolean）・`skipped`（string か null）・`status_id`（integer か null）・`status_name`（string か null）・`subject`（string）・`tickets`（integer）・`tracker_id`（integer か null）・`tracker_name`（string か null）・`updated_on`（string か null）。`items` の要素: `closed`（boolean）・`closed_on`（string か null）・`created_on`（string か null）・`description`（string か null）・`fixed_version_id`（integer か null）・`fixed_version_name`（string か null）・`id`（integer）・`is_closed`（boolean）・`kind`（string か null）・`number`（integer）・`parent`（integer か null）・`priority_id`（integer か null）・`priority_name`（string か null）・`status_id`（integer か null）・`status_name`（string か null）・`subject`（string）・`text`（string）・`title`（string か null）・`tracker_id`（integer か null）・`tracker_name`（string か null）・`updated_on`（string か null）・`user_id`（integer か null）
+
 ## `ndf training`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/training.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/training.result.schema.json)

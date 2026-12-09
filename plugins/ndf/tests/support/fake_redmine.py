@@ -18,6 +18,7 @@ import httpx
 STAMP = "2026-12-09T00:00:00Z"
 _IDS = ("tracker_id", "priority_id", "assigned_to_id", "category_id")
 _PLAIN = ("start_date", "due_date", "estimated_hours", "done_ratio")
+_SHOWN = (*_PLAIN, "closed_on")
 STATUSES = {1: ("新規", False), 2: ("再開", False), 5: ("完了", True), 6: ("却下", True)}
 
 
@@ -101,6 +102,8 @@ class FakeRedmine(httpx.BaseTransport):
         found = re.fullmatch(r"/projects/([\w-]+)\.json", path)
         if found:
             return _ok({"project": {"id": 9, "identifier": found.group(1)}})
+        if re.fullmatch(r"/projects/[\w-]+/search\.json", path):
+            return self._search(query)
         if path == "/issues.json" and method == "GET":
             return self._list(query)
         if path == "/issues.json" and method == "POST":
@@ -133,7 +136,7 @@ class FakeRedmine(httpx.BaseTransport):
         for key in _IDS:
             if issue.get(key) is not None:
                 out[key.removesuffix("_id")] = {"id": issue[key], "name": "x"}
-        for key in (*_PLAIN, "closed_on"):
+        for key in _SHOWN:
             if key in issue:
                 out[key] = issue[key]
         if issue["parent"] is not None:
@@ -151,11 +154,36 @@ class FakeRedmine(httpx.BaseTransport):
         if "issue_id" in query:
             wanted = {int(x) for x in query["issue_id"][0].split(",")}
             rows = [i for i in rows if i["id"] in wanted]
+        if "parent_id" in query:
+            rows = [i for i in rows if i["parent"] == int(query["parent_id"][0])]
+        want = query.get("status_id", ["*"])[0]
+        if want in ("open", "closed"):
+            rows = [i for i in rows if STATUSES[i["status_id"]][1] == (want == "closed")]
         limit, offset = int(query.get("limit", ["25"])[0]), int(query.get("offset", ["0"])[0])
         page = rows[offset : offset + limit]
         return _ok(
             {"issues": [self.render({**i, "journals": []}) for i in page], "total_count": len(rows), "offset": offset, "limit": limit}
         )
+
+    def _search(self, query: dict[str, list[str]]) -> httpx.Response:
+        """題・本文・注記に語を含むチケット。`open_issues` があれば（値によらず）開いたチケットだけにする（Redmine と同じ）。"""
+        word = query["q"][0]
+        rows = [
+            i for i in self.issues.values() if word in "\n".join((i["subject"], i["description"], *(j["notes"] for j in i["journals"])))
+        ]
+        if "open_issues" in query:
+            rows = [i for i in rows if not STATUSES[i["status_id"]][1]]
+        limit, offset = int(query["limit"][0]), int(query["offset"][0])
+        found = [
+            {
+                "id": i["id"],
+                "title": f"バグ #{i['id']}: {i['subject']}",
+                "type": "issue-closed" if STATUSES[i["status_id"]][1] else "issue",
+                "description": i["description"],
+            }
+            for i in rows[offset : offset + limit]
+        ]
+        return _ok({"results": found, "total_count": len(rows), "offset": offset, "limit": limit})
 
     def _create(self, fields: dict[str, Any]) -> httpx.Response:
         self.next_id += 1
