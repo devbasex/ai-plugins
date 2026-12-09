@@ -28,7 +28,7 @@ plugins/ndf/src/ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/core/worker_busy.py` | 新設 | 担当の実行中の印を持ち、子孫がすべて終わるまで待つ | `filelock`・`psutil` | `Descendants`・`AlreadyBusy` | `busy`・`is_free`・`become_subreaper`・`Descendants.started`・`Descendants.wait` |
+| `plugins/ndf/src/ndf/core/worker_busy.py` | 新設 | 担当の実行中の印と状態を持ち、担当の子孫の終わりを上限まで待つ | `filelock`・`psutil` | `Descendants`・`AlreadyBusy`・`LeftBehind` | `busy`・`busy_state`・`become_subreaper`・`Descendants.started`・`Descendants.wait` |
 | `plugins/ndf/src/ndf/core/worker.py` | 変更 | 起動の設定の根と実行中の印を引数で受ける | `worker_busy` ほか | `Handoff` | `_add_run`・`_cmd_run`・`delegate` |
 | `plugins/ndf/src/ndf/adapters/claude.py` | 変更 | 起動した子のプロセス番号を呼び手へ伝える | 変わらない | `LaunchOptions` | `_gated` |
 | `plugins/ndf/src/ndf/core/converge/worktree.py` | 変更 | 確認の worktree を、所有の記録と照らして作り、外し、回収する | `git`・`worker_busy`・`filelock` | `Holder`・`Owned` | `held_reason`・`parse_holder`・`write_owned`・`owned_records`・`add_owned`・`same_owner`・`remove_owned`・`reclaim` |
@@ -59,7 +59,7 @@ plugins/ndf/src/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `state_lock` | `gate_workspace.py` | 新設 | `state_lock(state_dir: Path) -> Iterator[None]`（コンテキストマネージャー） | `<保存先>/gate.lock` を待たずに取り、抜けるときに放す |
-| `running_check` | `gate_workspace.py` | 新設 | `running_check(store: Path, state_dir: Path) -> Optional[str]` | この保存先の所有の記録のうち、実行中の印が取れないものの確認の ID を返す |
+| `running_check` | `gate_workspace.py` | 新設 | `running_check(store: Path, state_dir: Path) -> Optional[str]` | この保存先の所有の記録のうち、実行中の印が空いていない（`busy_state` が `free` でない）ものの確認の ID を返す |
 | `main` | `cli.py` | 変更 | 変えない | `gate` のときは、`_act` と `--out` の書き込みを `state_lock` の内側で行う |
 
 `state_lock` の副作用: 保存先のディレクトリと `gate.lock` を作る。`gate.lock` は消さない。
@@ -78,14 +78,14 @@ plugins/ndf/src/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `state_lock` | `filelock`（依存に入っている） | `pyproject.toml` と `grep -rn "FileLock" src` | `FileLock` を使い、取り方だけを 1 つにまとめる |
-| `running_check` | `owned_records`・`is_free`（どちらも新設） | この文書の下の仕様 | 2 つを組み合わせるだけである |
+| `running_check` | `owned_records`・`busy_state`（どちらも新設） | この文書の下の仕様 | 2 つを組み合わせるだけである |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `state_lock` | 抜けた後に取り直せる | 保存先がまだ無い | 先に取られていると `Precondition` |
-| `running_check` | 記録が無ければ None | 別の保存先の記録は数えない | 印が取られていると ID |
+| `running_check` | 記録が無ければ None | 別の保存先の記録は数えない | 印が取られているか、`abandoned` だと ID |
 | `main` | `--out` に結果を書く | `sync` は排他を取らない | 取れない回は `--out` を作らない |
 
 ## 担当の作業ディレクトリ
@@ -103,7 +103,7 @@ plugins/ndf/src/ndf/
 
 `Workspace` は `repo`・`store`・`state_dir`・`check`・`pr`・`head` を持つ。場所は `<保存先>/worktree-<確認の ID>` で、作る前に決まる。
 
-`Workspace.ensure` の副作用: 所有の記録を書き、worktree を作る。`Workspace.close` の副作用: lock を外し、worktree・実行中の印のファイル・記録を消す。
+`Workspace.ensure` の副作用: 所有の記録を書き、worktree を作る。`Workspace.close` の副作用: lock を外し、worktree・実行中の印と状態のファイル・記録を消す。
 
 ### 異常系の処理
 
@@ -143,7 +143,7 @@ plugins/ndf/src/ndf/
 | `add_owned` | `converge/worktree.py` | 新設 | `add_owned(repo: git.Git, store: Path, owned: Owned, reason: str) -> Owned` | `creating` を書き、hook を動かさずに lock つきで作り、`created` にする |
 | `same_owner` | `converge/worktree.py` | 新設 | `same_owner(owned: Owned, block: Mapping[str, str]) -> bool` | Git の登録 1 件が、記録と同じ確認のものかを判定する |
 | `remove_owned` | `converge/worktree.py` | 新設 | `remove_owned(repo: git.Git, store: Path, owned: Owned) -> Optional[str]` | 外してよい条件を確かめて外す。外せなければ理由を返す |
-| `reclaim` | `converge/worktree.py` | 新設 | `reclaim(repo: git.Git, store: Path, host: str) -> list[Path]` | 回収の lock を取り、終わった回の worktree と記録を片付け、残した場所を返す |
+| `reclaim` | `converge/worktree.py` | 新設 | `reclaim(repo: git.Git, store: Path, host: str, own_state_dir: Path) -> list[Path]` | 回収の lock を取り、終わった回の worktree と記録を片付け、残した場所を返す。ほかの保存先の記録は、その保存先の `gate.lock` を取れたときだけ扱う |
 
 事後条件: `remove_owned` は `--force` を使わない。理由を返すときは worktree・lock・記録のどれも変えない。
 
@@ -167,13 +167,19 @@ plugins/ndf/src/ndf/
 
 `reclaim` は記録ごとに、上から順に見る。
 
+確認の側は、worktree を作ってから `ndf worker run` が印を取るまでと、担当が終わった後の確かめとコミットの間、実行中の印を持たない。その間も確認は自分の保存先の `gate.lock` を持ち続けるので、回収はまずその lock で、動いている確認の worktree を見分ける。
+
 | 条件 | 結果 |
 | --- | --- |
-| 実行中の印が取れない | 触らない |
-| 場所が登録にも無く、ディレクトリも無い | 記録と印のファイルを消す |
+| 記録の保存先がこの回の保存先でなく、その保存先の `gate.lock` を待たずに取れない | 触らない（その保存先で確認が動いている） |
+| 実行中の印が `busy` | 触らない |
+| 場所が登録にも無く、ディレクトリも無い | 記録と印・状態のファイルを消す |
+| 実行中の印が `abandoned` | worktree には触らず、場所を返す（担当の子孫が残っているかもしれないので人へ戻す） |
 | `same_owner` が偽 | worktree には触らず、場所を返す |
 | 偽でなく、`remove_owned` が理由を返す | 残して、場所を返す |
 | ほか | 外す |
+
+この回の保存先の記録は、この回が `gate.lock` を既に持っているので、取り直さずに扱う（`own_state_dir` で見分ける）。ほかの保存先の `gate.lock` は、その記録を扱う間だけ持ち、扱い終えたら放す。その間にその保存先で確認を始めると、`state_lock` が取れずに `precondition` で止まる。
 
 cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つの回収は互いの worktree に当たらない。
 
@@ -196,7 +202,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | `add_owned` | 記録が `created` になる | 作る前に `creating` がある | 作れないと `GitError` |
 | `same_owner` | `id=` が一致 | `unlocking` で HEAD が一致し lock が無い | 場所だけの一致は偽 |
 | `remove_owned` | 記録と印が消える | push 済みのコミットが HEAD | 追跡しないファイル・無視されるファイル・別の HEAD で残る |
-| `reclaim` | 別の保存先の回の残りを外す | 外し済みの記録を消す | lock が取られていれば飛ばす |
+| `reclaim` | 別の保存先の回の残りを外す | 外し済みの記録を消す | 回収の lock が取られていれば飛ばす。記録の保存先の `gate.lock` が取られていれば、印が空いていて変更が無くてもその記録を飛ばす。印が `abandoned` なら外さずに場所を返す |
 
 ## 担当の起動
 
@@ -208,34 +214,45 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `busy` | `worker_busy.py` | 新設 | `busy(path: Path, *, wait: Callable = os.wait, sleep: Callable = time.sleep) -> Iterator[Descendants]` | 印の lock を取り、Linux では子孫の引き取り手になる。抜けるときは例外でも子孫の終わりを待ってから放す |
-| `is_free` | `worker_busy.py` | 新設 | `is_free(path: Path) -> bool` | lock を待たずに取れるかを返し、取れたら放す |
+| `busy` | `worker_busy.py` | 新設 | `busy(path: Path, *, wait: Callable = os.waitpid, sleep: Callable = time.sleep, clock: Callable = time.monotonic) -> Iterator[Descendants]` | 印の lock を取り、状態のファイルに `running` を書く。Linux では子孫の引き取り手になる。抜けるときは例外でも `Descendants.wait` を呼び、待ち終えれば `done`、上限を超えれば `left` を書いてから lock を放す |
+| `busy_state` | `worker_busy.py` | 新設 | `busy_state(path: Path) -> str` | lock を待たずに取れなければ `busy`。取れて状態が `running` か `left` なら `abandoned`。ほか（状態が `done`、ファイルが無い）は `free`。試しに取った lock はすぐ放す |
 | `become_subreaper` | `worker_busy.py` | 新設 | `become_subreaper() -> bool` | Linux で `prctl` を呼ぶ。できなければ偽 |
-| `Descendants.started` | `worker_busy.py` | 新設 | `started(self, pid: int) -> None` | 起動した Claude Code の番号を覚える |
-| `Descendants.wait` | `worker_busy.py` | 新設 | `wait(self) -> None` | Linux では子が無くなるまで待つ。ほかでは同じセッションのプロセスが無くなるまで待つ |
+| `Descendants.started` | `worker_busy.py` | 新設 | `started(self, pid: int) -> None` | 起動した Claude Code の番号と、そのセッションの ID を覚える |
+| `Descendants.wait` | `worker_busy.py` | 新設 | `wait(self) -> None` | Claude Code が終わるまで待つ。その後、Claude Code のセッションに残る子孫が無くなるまで、上限（`LEFTOVER_WAIT`）まで待つ。超えたら `LeftBehind` を送出する |
 | `run_worker_at` | `drive.py` | 変更 | `run_worker_at(state_dir: Path, cwd: Path, kind: str, prompt: str, runner: Runner, settings_root: Optional[Path] = None, busy: Optional[Path] = None) -> tuple[dict[str, Any], Path]` | 値があれば `--settings-root`・`--busy-lock` を渡す |
 | `delegate` | `worker.py` | 変更 | 変えない | 起動の設定を `handoff.settings_root` があればそこから読み、`handoff.started` を `LaunchOptions` へ渡す |
-| `_cmd_run` | `worker.py` | 変更 | 変えない | `--busy-lock` があれば、起動を `busy` の内側で行う |
+| `_cmd_run` | `worker.py` | 変更 | 変えない | `--busy-lock` があれば、起動を `busy` の内側で行う。`--busy-lock` のある起動では、Claude Code を新しいセッションで起動する |
 
 `Handoff` に `settings_root`・`started`、`LaunchOptions` に `started: Optional[Callable[[int], None]]` を足す。`_gated` は子を起動した直後に `started` を呼ぶ。引数を渡さない呼び出しは、これまでと同じに動く。
 
-`busy` の副作用: 印のファイルを作り、プロセスを子孫の引き取り手にする。`become_subreaper` の副作用: プロセスの属性を変える。
+`busy` の副作用: 印のファイルと、その隣の状態のファイル（`<確認の ID>.busy-state`）を作り、プロセスを子孫の引き取り手にする。`become_subreaper` の副作用: プロセスの属性を変える。
+
+状態のファイルを印と分けるのは、`filelock` が lock のファイルを開くときに中身を切り詰めるためである。
+
+### 子孫を待つ範囲と上限
+
+担当が残した常駐のプロセスで `ndf worker run` が返らなくならないよう、待つ範囲を Claude Code のセッションに限り、待つ時間に上限を設ける。
+
+- 待つのは、Claude Code のセッション（`started` で覚えた ID）に属する子孫だけである。`setsid` で自分のセッションを作って背後に回ったプロセスは待たない。SSH の接続の共有（`ControlPersist`）、`gpg-agent` のように、利用者の普通の設定で残り続けるプロセスがこれに当たる。これらは文書を直す作業ではなく、待てば `ndf worker run` が返らなくなるためである
+- Claude Code が終わった後、セッションに残る子孫を待つのは `LEFTOVER_WAIT`（30 秒。`worker_busy.py` の定数 1 か所に置く）までである。Claude Code が終わると、MCP のサーバーなどは入力が閉じて数秒で終わる。30 秒を過ぎても残るものは、セッションを抜けずに常駐したプロセスとみなす。値は未測定なので、実装で実際の起動の終わり方を測って決め直す。待つ間は 1 秒ごとに、終わった子を `os.waitpid`（`WNOHANG`）で回収し、残る子孫のセッションの ID を `os.getsid` で読む。読むのは自分の子孫のセッションの ID だけで、環境変数は読まない
+- 上限を超えたら、状態のファイルに `left` と残った子孫の番号を書き、`LeftBehind` を送出する。`worker` の入口は `precondition`（担当の子孫が残った）にする。状態が `left` のまま残るので、印の lock が空いても `busy_state` は `abandoned` を返す。gate と回収はその worktree を外さず、人へ戻す
+- `ndf worker run` が強制で終わらされると、印の lock は OS がすぐに放す。lock の記述子は子へ継がれない（PEP 446）ので、子孫は lock を持たない。そのため、印の lock だけでは担当の子孫が残っているかを見分けられない。状態のファイルは `running` のまま残るので、`busy_state` は `abandoned` を返し、上限を超えた場合と同じく人へ戻す
+- Linux 以外では、子孫の引き取り手になれないので、Claude Code のセッションのプロセスを `psutil` で探して同じ範囲と上限で待つ
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `busy` | lock を取れない | 同じ印の担当が動いている | lock の取得 | `AlreadyBusy` を送出し、`worker` の入口が `precondition` にする | `precondition`、終了コード 3 | Claude Code を起動しない |
-| `busy` | 子孫が終わらない | 担当が常駐するプロセスを残した | `Descendants.wait` | 待ち続ける（決定 2） | 結果が返らない | プロセスを人が止めれば抜ける |
-| `become_subreaper` | `prctl` が使えない | Linux でない、呼び出しの失敗 | 戻り値 | 偽を返し、セッションで待つ形にする | 出力は変わらない | — |
-
-常駐するプロセス（MCP のサーバー、`gpg-agent`、SSH の接続の共有、`git fsmonitor` など）が担当の子孫に残ると、`ndf worker run` は返らない。実装では、実際の起動で担当が何を残すかを確かめる。残るものがあれば、設計の決定の見直しが必要になる。
+| `busy` | 上限を過ぎてもセッションの子孫が終わらない | 担当がセッションを抜けない常駐のプロセスを残した | `Descendants.wait` | 状態に `left` を書いて `LeftBehind` を送出し、`worker` の入口が `precondition` にする | `precondition`、終了コード 3。gate の結果は `outputs.kept_worktrees` | 状態が `left` のまま残るので、gate と回収は worktree を外さない。人が残ったプロセスを止め、worktree と記録を消す |
+| `busy` | `ndf worker run` が強制で終わらされた | 人や OS が止めた | 次に `busy_state` を呼んだ側 | 状態が `running` のまま残る | gate の結果は `precondition` と `outputs.kept_worktrees` | 上と同じく人へ戻す |
+| `become_subreaper` | `prctl` が使えない | Linux でない、呼び出しの失敗 | 戻り値 | 偽を返し、`psutil` でセッションのプロセスを探す形にする | 出力は変わらない | — |
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `busy`・`is_free` | `filelock`、`gate_workspace.state_lock` | `grep -rn "FileLock" src` | `FileLock` を使う。`state_lock` は確認の側のモジュールにあり、`core` からは使えない |
+| `busy`・`busy_state` | `filelock`、`gate_workspace.state_lock` | `grep -rn "FileLock" src` | `FileLock` を使う。`state_lock` は確認の側のモジュールにあり、`core` からは使えない |
 | `become_subreaper` | `adapters/process_group.py` | 読んだ | プロセスの組を止める部品で、引き取り手になる処理は無い |
 | `Descendants.started`・`Descendants.wait` | `process_group.stop_group`、`psutil` | 同上 | 止める部品はあるが、終わりを待つ部品は無い。Linux 以外の一覧は `psutil` を使う |
 
@@ -243,9 +260,9 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `busy`・`is_free` | 抜けると空く | 例外で抜けても待つ | 取られていると `AlreadyBusy` と偽 |
+| `busy`・`busy_state` | 抜けると状態が `done` になり `free` | 例外で抜けても待つ。状態のファイルが無ければ `free` | 取られていると `AlreadyBusy` と `busy`。lock が空いて状態が `running`（強制で終わらされたのに見立てる）か `left` なら `abandoned` |
 | `become_subreaper` | 呼び出しを差し替えて真 | Linux でなければ偽 | 呼び出しの失敗で偽 |
-| `Descendants.wait`・`started` | `wait` が子なしを返すと終わる | 子が複数 | 子が残る間は lock が取れない（子は起動せず、実時間も待たない） |
+| `Descendants.wait`・`started` | `wait` が子なしを返すと終わる | 子が複数。Claude Code と別のセッションの子だけが残れば待たずに終わる | 同じセッションの子が残る間は lock が取れない。時計を差し替えて上限を超えさせると `LeftBehind` で、状態が `left`（子は起動せず、実時間も待たない） |
 | `run_worker_at`・`delegate`・`_cmd_run` | 起動の設定の根が渡る | 引数が無ければこれまでの argv | — |
 
 ## 読ませる文書の決め方と確かめの場所
@@ -415,7 +432,8 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `resume_sent` | `gate.py` | 新設 | `resume_sent(run: Run) -> Optional[dict[str, Any]]` | `open_review_again` と `same_tree` より先に、送る前の情報を PR の head と照らす。届いていれば記録を書いて再レビューへ戻す結果を返す |
-| `run_reader` | `gate.py` | 新設 | `run_reader(run: Run, plan: Plan, runner: drive.Runner) -> tuple[Optional[dict[str, Any]], dict[str, Mapping[str, Any]]]` | 作業ディレクトリを用意して担当を起動し、実行中の印を確かめてから `verify_worker` を呼ぶ |
+| `prepare_workspace` | `gate.py` | 新設 | `prepare_workspace(run: Run) -> list[str]` | 前の回の直しを当てる条件（設計書の決定 3 の 2）を満たすときだけ、`Workspace.ensure` で worktree を作り、`apply_kept` で直しを当てて、当てた文書を返す。当てない回は worktree を作らずに空の並びを返す |
+| `run_reader` | `gate.py` | 新設 | `run_reader(run: Run, plan: Plan, runner: drive.Runner) -> tuple[Optional[dict[str, Any]], dict[str, Mapping[str, Any]]]` | `Workspace.ensure` で worktree を用意して（`prepare_workspace` が作っていれば同じ場所）担当を起動し、実行中の印を確かめてから `verify_worker` を呼ぶ。直しは当てない |
 | `finish_workspace` | `gate.py` | 新設 | `finish_workspace(run: Run, plan: Optional[Plan], out: dict[str, Any]) -> dict[str, Any]` | 届かなかった直しを残して worktree を戻し、閉じて、`kept_fix`・`kept_worktrees` を結果に足す |
 | `open_review_again` | `gate.py` | 変更 | 変えない | PR の head がコミットを含まなければ `review_cancelled` にする。戻す結果に `sync` を足す |
 | `_review_again` | `gate.py` | 変更 | `_review_again(check: str, commit: str, docs: list[str], sync: Mapping[str, str]) -> dict[str, Any]` | `outputs.review_again.sync` を入れる |
@@ -423,7 +441,19 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 `_push_head` は消す。push の後の順序は、所有の記録にコミットを書く、再レビュー待ちの行、記録（差し戻す回は書かない）、送る前の情報と残した直しの削除、CI の待ち、PR の取得し直しである。
 
-`resume_sent` の副作用: 再レビュー待ちの行（まだ無ければ）と記録を書き、送る前の情報と残した直しを消し、CI を待つ。`run_reader` の副作用: worktree を作り、担当を起動し、前の回の直しを当てる。`finish_workspace` の副作用: 保存先に直しを書き、worktree を戻して外す。
+`resume_sent` の副作用: 再レビュー待ちの行（まだ無ければ）と記録を書き、送る前の情報と残した直しを消し、CI を待つ。`prepare_workspace` の副作用: worktree を作り、前の回の直しを当てる。`run_reader` の副作用: worktree を作り（まだ無ければ）、担当を起動する。`finish_workspace` の副作用: 保存先に直しを書き、worktree を戻して外す。
+
+### 呼ぶ順
+
+前の回の直しは、読ませる文書を決める前に当てる。当てた文書を必ず読ませる対象に入れ、当てた後の本文から全文・抜き出し・ハッシュを作るためである（設計書の決定 3 の 2・3）。`drive_gate` は次の順に呼ぶ。
+
+1. `resume_sent`。結果を返したら、そこで終える
+2. `same_tree`（設計のゲートだけ）と `running_check`
+3. `prepare_workspace`。当てた文書を `Plan.applied` に渡す
+4. `plan_reads`。当てた文書は blob が同じでも対象に入れ、`docs_root`（当てた回は worktree）の本文から作る
+5. 読ませる対象があれば `run_reader`。無ければ担当を起動しない（当てた回は対象が必ずあるので、ここへは来ない）
+6. 確かめが通れば `push_fixed`
+7. どの出口でも `finish_workspace`
 
 ### 分岐の条件と結果
 
@@ -443,7 +473,8 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | --- | --- | --- | --- | --- | --- | --- |
 | `resume_sent` | CI が通らない | CI の失敗 | `_wait_ci` | これまでと同じ `CheckFailed` | これまでと同じ | 記録は済み。再レビュー待ちの行から続く |
 | `resume_sent` | HEAD が違う | 利用者が切り替えた | HEAD の確かめ | `Precondition` | `precondition`、終了コード 3 | 情報を残す。戻して打ち直す |
-| `run_reader` | 担当が返っても印が取れない | `ndf worker run` が子孫を残して終わらされた | `is_free` | 確かめずに `Precondition` | `precondition`。`outputs.kept_worktrees` | worktree に触らない |
+| `prepare_workspace` | 直しを当てられない | 元の版が違う、直してよい文書の外のパス、ぶつかる | `apply_kept` | 担当を起動せずに `Precondition` | `precondition`。`outputs.kept_fix`（`applied` は偽） | 残した直しを消さない。`finish_workspace` が worktree を外す |
+| `run_reader` | 担当が返っても印が空いていない | `ndf worker run` が上限を超えて子孫を残したか、強制で終わらされた | `busy_state` が `free` でない | 確かめずに `Precondition` | `precondition`。`outputs.kept_worktrees` | worktree に触らない。人へ戻す |
 | `run_reader` | 担当が止まった・欠けがある | これまでと同じ | `worker_report`・`verify_worker` | これまでと同じ結果か `Incomplete` | 終了コードはこれまでと同じ（欠けは 6） | `finish_workspace` が直しを残す |
 | `finish_workspace` | 直しを残せない | `keep_fix` の失敗 | 同左 | worktree を外さない | 元の止まりに `outputs.kept_worktrees` を足す | 人が worktree から取り出す |
 
@@ -454,7 +485,8 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | lock | 持つ間 | 取れないとき |
 | --- | --- | --- |
 | `<保存先>/gate.lock` | 確認の始めから `--out` を書き終えるまで | 何も書かずに止まる |
-| `<置き場>/<確認の ID>.busy` | `ndf worker run` が子孫の終わりを待つまで | その worktree を扱わない |
+| ほかの保存先の `gate.lock`（回収が取る） | 回収がその保存先の記録を扱う間 | その記録を飛ばす。回収が持つ間に、その保存先で始めた確認は何も書かずに止まる |
+| `<置き場>/<確認の ID>.busy` | `ndf worker run` が子孫の終わりを上限まで待つまで | その worktree を扱わない |
 | `<置き場>/reclaim.lock` | 回収の間 | 回収を飛ばす |
 
 どれも待たずに取るので、取る順によるデッドロックは起きない。
@@ -468,14 +500,15 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `resume_sent` | `open_review_again` | `gate.py` を読んだ | 記録の再レビュー待ちの行から続ける関数で、行が書かれる前に落ちた回を扱えない |
-| `run_reader`・`finish_workspace` | `drive_gate` の中の処理、`_leave_unmasked` | 同上 | `drive_gate` の起動の部分を移す。`_leave_unmasked` は承認資料の戻しにこれまでどおり使う |
+| `prepare_workspace`・`run_reader`・`finish_workspace` | `drive_gate` の中の処理、`_leave_unmasked` | 同上 | `drive_gate` の起動の部分を移す。`_leave_unmasked` は承認資料の戻しにこれまでどおり使う |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `resume_sent` | 担当を起動せず記録と `sync` | PR の head が開始時のまま | HEAD の違いで情報を残して止まる |
-| `run_reader` | 担当の cwd が worktree | 読ませる対象が無ければ呼ばず、worktree を作らない | 印が取られたままなら確かめない |
+| `prepare_workspace` | 直しを当てた文書を返し、`plan_reads` がその文書を対象に入れる | 残した直しが無い回と `--no-doc-fix` の回は worktree を作らず空を返す | 当てられないと担当を起動しない |
+| `run_reader` | 担当の cwd が worktree。`prepare_workspace` が作った worktree をそのまま使う | 読ませる対象が無ければ呼ばず、worktree を作らない | 印が `busy` か `abandoned` なら確かめない |
 | `finish_workspace` | worktree と記録が残らない | 直しが無ければ `kept_fix` を足さない | 残せなければ worktree を残す |
 | `open_review_again`・`_review_again`・`complete_check` | 結果に `sync` がある | PR の head がコミットを含まない | — |
 

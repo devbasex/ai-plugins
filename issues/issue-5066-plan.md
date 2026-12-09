@@ -15,7 +15,7 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/core/worker_busy.py`（新設） | 担当の実行中の印（lock）を持ち、子孫がすべて終わるまで待つ。`busy`・`is_free`・`become_subreaper`・`Descendants`・`AlreadyBusy` |
+| `plugins/ndf/src/ndf/core/worker_busy.py`（新設） | 担当の実行中の印（lock）と状態を持ち、Claude Code のセッションの子孫の終わりを上限まで待つ。`busy`・`busy_state`・`become_subreaper`・`Descendants`・`AlreadyBusy`・`LeftBehind` |
 | `plugins/ndf/src/ndf/core/worker.py` | `Handoff`・`_add_run`・`_cmd_run`・`delegate` が、起動の設定の根と実行中の印を引数で受ける |
 | `plugins/ndf/src/ndf/adapters/claude.py` | `LaunchOptions`・`_gated` が、起動した子のプロセス番号を呼び手へ伝える |
 | `plugins/ndf/src/ndf/core/converge/worktree.py` | 確認の worktree を、所有の記録と照らして作り、外し、回収する（`Holder`・`Owned`・`held_reason`・`parse_holder`・`write_owned`・`owned_records`・`add_owned`・`same_owner`・`remove_owned`・`reclaim`） |
@@ -72,7 +72,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*' ':(exclu
 - **満たす受け入れ条件:** 5066:1
 - **進め方:** 失敗するテストを書き、直す前のコードで落ちることを確かめてコミットする
 
-### Task 3: 担当の実行中の印を持ち、子孫がすべて終わるまで `ndf worker run` を終えない
+### Task 3: 担当の実行中の印と状態を持ち、Claude Code のセッションの子孫を上限まで待ってから `ndf worker run` を終える
 
 - **対象ファイル:**
   - `plugins/ndf/src/ndf/core/worker_busy.py`

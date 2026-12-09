@@ -34,7 +34,7 @@
     },
     {
       "id": "T3",
-      "title": "担当の実行中の印を持ち、子孫がすべて終わるまで ndf worker run を終えない",
+      "title": "担当の実行中の印と状態を持ち、Claude Code のセッションの子孫を上限まで待ってから ndf worker run を終える",
       "files": [
         "plugins/ndf/src/ndf/core/worker_busy.py",
         "plugins/ndf/src/ndf/core/worker.py::Handoff",
