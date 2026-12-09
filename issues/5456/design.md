@@ -1,6 +1,6 @@
 # worktree のテスト環境: DB とキャッシュを 1 組だけ動かし、worktree ごとの接頭辞で分ける（#5456）
 
-これまでのテスト環境は worktree ごとに DB とキャッシュを 1 組ずつ立てるため、並列の開発でメモリが足りずにテストが落ちていた。この設計では、設定の `testenv.shared_store` で選んだリポジトリに限り、DB とキャッシュを 1 つの compose プロジェクト（共用のストア）で動かす。また、この設計では NDF が worktree ごとに固定長のデータの接頭辞を決めてテストへ渡し、`down`・worktree を外すとき・回収のときに、ボリュームを消す条件ならその接頭辞の DB とキーだけを設定のコマンドで消す。採らなかった案は「決定の記録」に、調べた製品と仕様は末尾の「外部の調査」にある。
+これまでのテスト環境は worktree ごとに DB とキャッシュを 1 組ずつ立てるため、並列の開発でメモリが足りずにテストが落ちていた。この設計では、設定の `testenv.shared_store` で選んだリポジトリに限り、DB とキャッシュを 1 つの compose プロジェクト（共用のストア）で動かす。この設計では、NDF が worktree ごとに固定長のデータの接頭辞を決めてテストへ渡し、`down`・worktree を外すとき・回収のときに、ボリュームを消す条件ならその接頭辞の DB とキーだけを設定のコマンドで消す。採らなかった案は「決定の記録」に、調べた製品と仕様は末尾の「外部の調査」にある。
 
 省いた文書: スプリント実行計画（課題のまとまり 1）
 
@@ -34,7 +34,7 @@ graph TD
 | 公開 | `expose` は設定の `testenv.expose.open_command` で 1 つの環境を外部へ公開し、公開の状態を行の `expose` に記録する。`unexpose` は `close_command` で閉じてから記録を閉じる。公開が開いている行は回収しない | `testenv_sweep.expose`・`unexpose` |
 | compose へ渡す値 | `NDF_ENVIRONMENT`・`NDF_SLOT`・`NDF_WORKTREE`・`NDF_SHARED_NETWORK`・`NDF_PORT_<役割>` | `testenv_decide.compose_values` |
 | テストのコマンドへ渡す値 | `skip_reset` の値・`base_url_env` の URL・`out_env` の証跡の保存先だけ。環境名は渡らない | `testenv.test_values` |
-| 破棄 | `down` は、compose の定義があれば `docker compose -p <環境名> down` を打ち、`discard_volumes` が無し・`true` か `--volumes` のときボリュームも消す。定義が無ければ compose を打たず、環境のコンテナ（停止済みを含む）が 1 つも残っていないと `docker ps` で確かめられたときだけ解放する。どちらの場合も、失敗したらスロットを解放しない | `testenv.down`・`_down_args`・`_workdirs` |
+| 破棄 | `down` は、compose の定義があれば `docker compose -p <環境名> down` を打ち、`discard_volumes` を書いていないか `true` のとき、または `--volumes` を付けたときはボリュームも消す。定義が無ければ compose を打たず、環境のコンテナ（停止済みを含む）が 1 つも残っていないと `docker ps` で確かめられたときだけ解放する。どちらの場合も、失敗したらスロットを解放しない | `testenv.down`・`_down_args`・`_workdirs` |
 | worktree を外す | `merged` と `cleanup` は `removal.remove_evacuating` から `testenv_sweep.close_for_removal` を呼び、公開を閉じて `down` を打つ。`down` が失敗したら worktree を外さない | `removal.py`・`testenv_sweep.py` |
 | 回収 | worktree の消えた未解放の行を、環境のコンテナ（停止済みを含む）の持ち主で分けて片付ける。コンテナが 1 つも無い（NONE）なら、compose を打たずに解放する。どのコンテナも行の worktree から起動されている（OWN）なら、`compose_row` がメインディレクトリの定義を渡して `compose -p <環境名> down` を打ち、通れば解放する。別の位置から起動されたコンテナがある（FOREIGN）なら、`kept` にして残す。保存先を確かめられない行・公開が開いている行・`docker ps` が失敗した行も `kept` にする。`merged` のたびと、スロットが尽きたときに走る | `testenv.reclaim`・`_reclaim_one`・`compose_row`・`placement.owner_of`（`ndf.testing.testenv`） |
 | 個人設定 | `.ndf/worktree.local.json` の `testenv` を共有設定へディープマージする。手順書は「`expose` を除く」と書くが、コードは除いていない | `ndf_settings._local_overrides` |
@@ -63,7 +63,7 @@ graph TD
   R[外す・回収・down] -->|drop_command<br/>NDF_STORE_PREFIX| S
 ```
 
-- この設計では、`.ndf/worktree.json` の `testenv.shared_store` を書いたリポジトリで、DB とキャッシュを worktree のテスト環境とは別の compose プロジェクト 1 つで動かす。worktree のプロジェクトには app などだけが残り、DB とキャッシュのコンテナは worktree の数によらず 1 組になる
+- この設計が働くのは、`.ndf/worktree.json` に `testenv.shared_store` を書いたリポジトリである。そこでは DB とキャッシュを、worktree のテスト環境とは別の compose プロジェクト 1 つで動かす。worktree のプロジェクトには app などだけが残り、DB とキャッシュのコンテナは worktree の数によらず 1 組になる
 - この設計では、NDF が割り当ての環境名から固定長のデータの接頭辞（例: `wt3fa9c01b2e44`）を決めて割り当て表に記録し、テストのコマンドへ設定の環境変数名で渡す。テストは DB の名前とキャッシュのキーにこの接頭辞を付けるので、共用しても worktree どうしのデータが重ならない
 - この設計では、`test` と `up` が走る前に共用のストアが動いているかを確かめ、止まっていればプロジェクト・サービス・起動のコマンドを示して止まる
 - この設計では、worktree を外すとき・回収のとき・`down` のときに、設定の `drop_command` でその接頭辞の DB とキーだけを消す。NDF が compose を打つ相手は worktree の環境名のプロジェクトだけで、共用のストアのプロジェクトへは起動（`store-up`）のときしか打たない。生死の確認は compose でなく、ラベルで絞った `docker ps`（読むだけの照会）で行う（決定 11）。そのため `down --volumes` は共用のストアのコンテナとデータに届かない
@@ -96,7 +96,7 @@ graph TD
 | I5 | テスト環境の割り当て | データの接頭辞の DB とキーを消せなかった行は解放しない | `down` は失敗を返し、回収は `kept` にして理由を載せる。次の回収でやり直す |
 | I6 | 共用のストアの設定 | 共用のストアのプロジェクト名は、テスト環境の環境名（`<リポジトリ>-wt-` で始まる）と重ならない | 共用のモードの操作をすべて止め、設定の値と理由を示す |
 
-I3 が当たる場面: データの接頭辞は環境名から決まり、環境名はリポジトリ名とブランチ名だけから決まる（`testenv_decide.testenv_name`。worktree のパスは使わない）。そのため、同じブランチの worktree を別のパスに作り直すと、未解放の 2 つの行が同じ接頭辞を持つ。たとえば、`git worktree remove` や `rm -rf` で NDF を通さずに worktree を消し（行は未解放で残る）、同じブランチを別のパスへ checkout し直して `test` を打つと、新しい行は古い行と同じ環境名・同じ接頭辞になる。次の回収で古い行を消すと、作り直した worktree が使っている DB とキーまで消える。I3 はこの場面で消すのを止める。今の回収も、同じ環境名の別の行の worktree を見てコンテナの持ち主を決めている（`testenv._reclaim_one` の `placement.owner_of`）。同じパスに作り直したときは、`acquire` がそのパスの未解放の行をそのまま返すので、行は 2 つにならない。detached HEAD の環境名は worktree のパスから作るので、この場面は起きない。
+I3 が当たる場面: データの接頭辞は環境名から決まり、環境名はリポジトリ名とブランチ名だけから決まる（`testenv_decide.testenv_name`。worktree のパスは使わない）。そのため、同じブランチの worktree を別のパスに作り直すと、未解放の 2 つの行が同じ接頭辞を持つ。たとえば、`git worktree remove` や `rm -rf` で NDF を通さずに worktree を消すと、行は未解放で残る。その後、同じブランチを別のパスへ checkout し直して `test` を打つと、新しい行は古い行と同じ環境名・同じ接頭辞になる。次の回収で古い行を消すと、作り直した worktree が使っている DB とキーまで消える。I3 はこの場面で消すのを止める。今の回収も、同じ環境名の別の行の worktree を見てコンテナの持ち主を決めている（`testenv._reclaim_one` の `placement.owner_of`）。同じパスに作り直したときは、`acquire` がそのパスの未解放の行をそのまま返すので、行は 2 つにならない。detached HEAD の環境名は worktree のパスから作るので、この場面は起きない。
 
 ### ドメインイベント
 
@@ -248,9 +248,9 @@ sequenceDiagram
 
 破棄・外す・回収（共用のモード）:
 
-この設計では、ボリュームを消す条件のときは、環境のコンテナがあるかどうかによらず、接頭辞の DB とキーを消してから解放する。共用のモードでは DB とキャッシュが共用のストアにあるため、`up` を打たずに `test` だけを走らせた worktree などでは、worktree のプロジェクトにコンテナが 1 つも無いことが多い。`drop_command` を回収の OWN の分岐（compose down の後）にだけ置くと、こうした行が接頭辞の DB とキーを消されないまま解放され、共用の DB にデータが溜まり続ける（受け入れ条件 5 を満たさない）。
+この設計では、ボリュームを消す条件のときは、環境のコンテナがあるかどうかによらず、接頭辞の DB とキーを消してから解放する。共用のモードでは DB とキャッシュが共用のストアにある。そのため、`up` を打たずに `test` だけを走らせた worktree などでは、worktree のプロジェクトにコンテナが 1 つも無いことが多い。`drop_command` を回収の OWN の分岐（compose down の後）にだけ置くと、こうした行は接頭辞の DB とキーを消されないまま解放される。その結果、共用の DB にデータが溜まり続け、受け入れ条件 5 を満たさない。
 
-図の前半は今の分岐をそのまま描く。`down` は compose の定義の有無で、回収はコンテナの持ち主（`placement.owner_of`）で分かれる。回収の FOREIGN（別の位置から起動されたコンテナがある）は今のまま `kept` にし、接頭辞も消さない。回収と `close_for_removal` は `--volumes` を渡さないので、ボリュームを消す条件は `discard_volumes` だけで決まる。回収の先頭の `kept`（保存先を確かめられない・公開が開いている・`docker ps` が失敗した）は今のままで、図では省く。
+図の前半は今の分岐をそのまま描く。`down` は compose の定義の有無で、回収はコンテナの持ち主（`placement.owner_of`）で分かれる。回収の FOREIGN（別の位置から起動されたコンテナがある）は今のまま `kept` にし、接頭辞も消さない。回収と `close_for_removal` は `--volumes` を渡さないので、ボリュームを消す条件は `discard_volumes` だけで決まる。回収が最初の検査で `kept` にする行（保存先を確かめられない・公開が開いている・`docker ps` が失敗した）は今のままで、図では省く。
 
 ```mermaid
 flowchart TD
@@ -394,8 +394,8 @@ flowchart TD
 - 質問: `test`・`up` と消す前の生死の確認で、共用のストアのプロジェクトと worktree のプロジェクトのサービスを何で調べるか。I4（共用のストアのプロジェクトへ打つ compose は起動だけ）とどう両立させるか
 - 選んだ案: 今の `container.Shell.containers`（`container.py:83-89`）を使う。`docker ps --filter label=com.docker.compose.project=<プロジェクト> --filter label=com.docker.compose.service=<サービス>` で動いているコンテナを読む。読むだけの照会で、コンテナとボリュームを変えないため、I4 の「compose」に含めない。読めなかったときは空（止まっている）として扱い、テストを止める側へ倒す
 - 理由: compose を打たなければ、共用のストアのプロジェクトの定義・作業ディレクトリ・渡す値を揃えずに調べられる。今の回収もコンテナを `docker ps` のラベルで調べており（`testenv._workdirs`、`testenv.py:408-418`）、同じ手段に揃う
-- 採らなかった案: `docker compose -p <project> ps` で調べる（共用のストアの定義を毎回渡す必要があり、I4 の例外として compose の読むだけのサブコマンドを数え分ける規則が増える）
-- 採らなかった案: I4 を「compose を打たない」から「コンテナを変える操作をしない」に書き換えて `compose ps` を許す（テストで縛る対象がサブコマンドの一覧になり、`up`・`down` 以外の変える操作を漏らしても落ちない）
+- 採らなかった案: `docker compose -p <project> ps` で調べる（共用のストアの定義を毎回渡す必要がある。I4 の例外として、compose の読むだけのサブコマンドを数え分ける規則も増える）
+- 採らなかった案: I4 を「compose を打たない」から「コンテナを変える操作をしない」に書き換えて `compose ps` を許す（テストで縛る対象がサブコマンドの一覧になる。`up`・`down` 以外の変える操作を漏らしても、テストが落ちない）
 - 代償: compose の定義に無いサービス名を設定に書いても、`docker ps` は誤りと言わず「止まっている」と返す。`summary` に設定のサービス名を示し、利用者が気づけるようにする
 - 根拠: Value 9 / Value 11（MVV バージョン 11）
 
@@ -403,7 +403,7 @@ flowchart TD
 
 - **働く範囲**: 利用先のリポジトリで働く。`.ndf/worktree.json` に `testenv.shared_store` を書いたリポジトリでだけ振る舞いが変わる。このリポジトリ（ai-plugins）は `testenv` を設定していないので変わらない
 - **プロジェクトごとに違うもの**: 共用のストアのプロジェクト・定義・サービス・接頭辞の環境変数名・消すコマンドを、共有設定で受ける。個人設定では受けない（決定 8）
-- **当たるモード**: 開発の進め方のどのモード（`development-workflow` の振り分け）でも、`ndf worktree testenv` と、worktree を外す工程（`merged`・`cleanup`）が呼ばれたときに働く
+- **当たるモード**: 開発の進め方のモード（`development-workflow` の振り分け）を問わない。`ndf worktree testenv` と、worktree を外す工程（`merged`・`cleanup`）が呼ばれたときに働く
 
 壊れうる箇所とその扱い:
 

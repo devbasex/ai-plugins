@@ -25,7 +25,7 @@ plugins/ndf/
 
 分け方の理由: 共用のストアは別の集約（設計書の「集約」の表）で、`testenv.py` へ足すと割り当ての集約と責務が混ざる（設計書の「影響と危険」の `testenv.py` の行）。`testenv_store` が `Target` を受け取らないのは、`testenv` から `testenv_store` への一方向の依存にするためである（設計書の構成要素の表）。
 
-`testenv_store` の失敗は `StoreError` で返し、`testenv` の境界で `TestenvError` へ包み直す。`TestenvError` を受ける今の呼び出し元（`cli_env.run_testenv`・`testenv_sweep.close_for_removal`・`_reclaim_one`）に、新しい例外の型を足さずに済むためである。`cli_env` の `store-up` だけは `testenv` を通らないので、`run_testenv` が `StoreError` も受ける。
+`testenv_store` の失敗は `StoreError` で返し、`testenv` の境界で `TestenvError` へ包み直す。今の呼び出し元（`cli_env.run_testenv`・`testenv_sweep.close_for_removal`・`_reclaim_one`）は `TestenvError` を受ける。包み直せば、これらに新しい例外の型を足さずに済む。この設計では、`cli_env` の `store-up` だけが、起動の `testenv_store.start` を `testenv` を通さずに直接呼ぶ。そのため、`run_testenv` で `StoreError` も受けるようにする。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -47,7 +47,7 @@ plugins/ndf/
 
 満たす決定: 決定 1・3・9・11、不変条件 I1・I4・I6、受け入れ条件 1・6・7
 
-分け方の理由: 設定の検査（`parse`）と、docker を打つ処理（`start`・`ensure_running`・`drop`）を分ける。検査は `env`・`down`・回収などの docker を打たない経路でも先に要るためである。生死の確認は「止まっているサービス」（`stopped`）と「worktree のプロジェクトで動いているサービス」（`strays`）の 2 つの照会に分ける。消す前の確認には `strays` が要らず（破棄の直後で worktree のプロジェクトは関係しない）、`ensure_running` の `environment` を省けば `stopped` だけを見られるようにするためである。
+分け方の理由: 設定の検査（`parse`）と、docker を打つ処理（`start`・`ensure_running`・`drop`）を分ける。検査は `env`・`down`・回収などの docker を打たない経路でも先に要るためである。生死の確認は「止まっているサービス」（`stopped`）と「worktree のプロジェクトで動いているサービス」（`strays`）の 2 つの照会に分ける。消す前の確認には `strays` が要らないためである（破棄の直後で、worktree のプロジェクトは関係しない）。分けておけば、`ensure_running` の `environment` を省いて `stopped` だけを見られる。
 
 ### 関数の仕様
 
@@ -61,11 +61,11 @@ plugins/ndf/
 | `ensure_running` | `testenv_store.py` | 新設 | `ensure_running(store: Store, shell: container.Shell, environment: Optional[str] = None) -> None` | 共用のストアが動いていなければ、また `environment` を渡したときは I1 に反すれば、`StoreError` |
 | `drop` | `testenv_store.py` | 新設 | `drop(store: Store, main_dir: Path, shell: container.Shell, prefix: str) -> None` | 共用のストアが動いているのを確かめてから、1 つの接頭辞を消す `drop_command` を打つ |
 
-`parse` に `repo_name` を渡すのは、I6 の「`<リポジトリ>-wt-` で始まらない」を、環境名と同じ規則（`testenv_decide.slug(repo_name) + "-wt-"`）で判定するためである。`Target` を渡すと `testenv` への依存ができる。
+`parse` には `repo_name` を渡す。I6 の「`<リポジトリ>-wt-` で始まらない」を、環境名と同じ規則（`testenv_decide.slug(repo_name) + "-wt-"`）で判定するためである。`Target` を渡すと `testenv` への依存ができる。
 
 - `parse`
   - 事前条件: `section` は `testenv` セクションのオブジェクト
-  - 事後条件: `Store` を返したとき、`project` は `container.compose_project(project) == project` を満たし、`<slug(repo_name)>-wt-` で始まらない。`compose_files` と `services` は 1 件以上の空でない文字列で、`compose_files` はどれも `deps.safe_relative` を満たす。`prefix_env` は環境変数の名前の形（`[A-Za-z_][A-Za-z0-9_]*`）で、`drop_command` は空でない。`network` は `shared_network` の値（無ければ空文字）
+  - 事後条件: `Store` を返したとき、次が成り立つ。`project` は `container.compose_project(project) == project` を満たし、`<slug(repo_name)>-wt-` で始まらない。`compose_files` と `services` は 1 件以上の空でない文字列で、`compose_files` はどれも `deps.safe_relative` を満たす。`prefix_env` は環境変数の名前の形（`[A-Za-z_][A-Za-z0-9_]*`）で、`drop_command` は空でない。`network` は `shared_network` の値（無ければ空文字）
 - `_file_args`
   - 副作用: ファイルの有無と実体のパスを読む
 - `start`
@@ -90,14 +90,14 @@ plugins/ndf/
 | `_file_args` | メインディレクトリの外・symlink・無いファイルを指す | 設定の誤り・ファイルの消失 | `deps.safe_relative`・`is_symlink`・`realpath`・`is_file` | `StoreError` を返す | `stopped`（`precondition`）。`summary` にパスと理由 | 同上 |
 | `start` | コンテナの実行系が無い | docker が入っていない | `shell.has_docker()` | `StoreError` を返す | `stopped`（`precondition`）。「コンテナの実行系が見つからない」 | 実行系を入れて打ち直す |
 | `start` | `docker compose up` が 0 以外で終わる | 定義の誤り・ポートの衝突・healthcheck が通らない | 終了コード | `StoreError` を返す | `stopped`（`precondition`）。`summary` にプロジェクトと終了コード | compose の `up` は冪等なので、原因を直して打ち直す |
-| `stopped`・`strays` | `docker ps` が失敗する | 実行系の不調 | `Shell.containers` が空を返す | 失敗と「動いていない」を区別せず、空として扱う（決定 11） | 呼び出し元の扱いに従う | — |
+| `stopped`・`strays` | `docker ps` が失敗する | 実行系の不調 | `Shell.containers` が空を返す | 失敗と「動いていない」を区別せず、`docker ps` の結果を空として扱う。`stopped` は全部の名前を、`strays` は空を返す（決定 11） | 呼び出し元の扱いに従う | — |
 | `ensure_running` | コンテナの実行系が無い | docker が入っていない | `shell.has_docker()` | `StoreError` を返す | `stopped`（`precondition`）。「コンテナの実行系が見つからない」 | 実行系を入れて打ち直す |
 | `ensure_running` | 動いていないサービスがある | 共用のストアを起こしていない・止まった | `stopped` が 1 件以上 | `StoreError` を返す | `stopped`（`precondition`）。`summary` にプロジェクト・止まっているサービス・`shared_network`・`ndf worktree testenv store-up`（受け入れ条件 7） | `store-up` を打ってから打ち直す |
 | `ensure_running` | worktree のプロジェクトで共用のサービスが動いている | テストのコマンドが依存のサービスを起こした（I1） | `strays` が 1 件以上 | `StoreError` を返す | `stopped`（`precondition`）。`summary` にサービスの名前と、`--no-deps` で起動するか定義から外す案内 | 利用者がそのサービスを止めるか `down` を打ってから打ち直す |
-| `drop` | 共用のストアが止まっている | 同上 | `ensure_running` | `StoreError` を返す（消さない） | 呼び出し元が `down` の失敗か回収の `kept` にする（I5） | `store-up` の後に `down` か回収を打ち直す |
+| `drop` | 共用のストアが止まっている | 共用のストアを起こしていない・止まった | `ensure_running` | `StoreError` を返す（消さない） | 呼び出し元が `down` の失敗か回収の `kept` にする（I5） | `store-up` の後に `down` か回収を打ち直す |
 | `drop` | `drop_command` が 0 以外で終わる | 利用先のコマンドの失敗・資格情報の誤り | 終了コード | `StoreError` を返す | プロジェクト・接頭辞・終了コード。コマンドの文字列と標準エラーは載せない | コマンドを直して打ち直す。`drop_command` は消す対象が無くても 0 で終わるように書く（下の「並行と排他」） |
 
-`stopped`・`strays` が `docker ps` の失敗を空として扱うと、`stopped` では「全部止まっている」と、`strays` では「worktree のプロジェクトで何も動いていない」と読める。`ensure_running` は先に `stopped` を見て止めるので、実行系の不調では必ずテストを止める側へ倒れる（決定 11）。
+`stopped`・`strays` は `docker ps` の失敗を空として扱う。そのため失敗は、`stopped` では「全部止まっている」と、`strays` では「worktree のプロジェクトで何も動いていない」と読める。`ensure_running` は先に `stopped` を見て止めるので、実行系の不調では必ずテストを止める側へ倒れる（決定 11）。
 
 `drop` の失敗の `summary` に `drop_command` の文字列と標準エラーを載せないのは、資格情報（`mysql -p<パスワード>` など）がコマンドや出力に含まれうるためである。
 
@@ -112,7 +112,7 @@ plugins/ndf/
 | `ensure_running` | `stopped` が 0 件、`environment` あり、`strays` が 1 件以上 | `StoreError`（I1） |
 | `ensure_running` | `stopped` が 0 件、`environment` なしか `strays` が 0 件 | 戻る |
 
-- 計算量の注意: `stopped` と `strays` は、サービス 1 つにつき `docker ps` を 1 回打つ。`services` は 2〜3 件を想定し、1 回の確認は最大でサービスの数の 2 倍の起動になる
+- 計算量の注意: `stopped` と `strays` は、サービス 1 つにつき `docker ps` を 1 回打つ。`services` は 2〜3 件を想定し、1 回の確認で打つ `docker ps` は、最大でサービスの数の 2 倍になる
 
 ### 内部のデータと定数
 
@@ -126,7 +126,7 @@ plugins/ndf/
 | `STORE_UP` | 定数（案内に出すコマンド） | `testenv_store.py` | `"ndf worktree testenv store-up"` |
 | `_ENV_NAME` | 定数（正規表現） | `testenv_store.py` | `^[A-Za-z_][A-Za-z0-9_]*$` |
 
-`network` を `Store` に持たせるのは、`start` が `NDF_SHARED_NETWORK` を渡すときと、`ensure_running` の案内に載せるときに、`testenv` セクションを読み直さないためである。`NDF_SHARED_NETWORK` の名前は `testenv_decide.SHARED_NETWORK_ENV` の 1 か所に置く（下の testenv_decide）。
+`network` は `Store` に持たせる。`start` が `NDF_SHARED_NETWORK` を渡すときと、`ensure_running` の案内に載せるときに、`testenv` セクションを読み直さないためである。`NDF_SHARED_NETWORK` の名前は `testenv_decide.SHARED_NETWORK_ENV` の 1 か所に置く（下の testenv_decide）。
 
 ### ログと記録の出力
 
@@ -206,7 +206,14 @@ plugins/ndf/
 
 満たす決定: 決定 2・4・7・9・10、不変条件 I1・I3・I4・I5、受け入れ条件 1〜8
 
-分け方の理由: 設定の読み取りは `shared_store` の 1 か所にまとめ、`TestenvError` への包み直しもそこで行う。生死の確認（`_check_store`）、ボリュームを消す条件（`_discarding`）、消す接頭辞の判定（`_prefix_to_drop`）、消す処理（`_drop_data`）をそれぞれ 1 つの関数にし、`down` と `_reclaim_one` の 2 つの経路から同じ関数を呼ぶ。消す条件と I3 の判定が 2 か所に分かれると、片方だけ直したときに食い違うためである（決定 7）。
+分け方の理由: 設定の読み取りは `shared_store` の 1 か所にまとめ、`TestenvError` への包み直しもそこで行う。次の 4 つをそれぞれ 1 つの関数にし、`down` と `_reclaim_one` の 2 つの経路から同じ関数を呼ぶ。消す条件と I3 の判定が 2 か所に分かれると、片方だけ直したときに食い違うためである（決定 7）。
+
+| 役割 | 関数 |
+| --- | --- |
+| 生死の確認 | `_check_store` |
+| ボリュームを消す条件 | `_discarding` |
+| 消す接頭辞の判定 | `_prefix_to_drop` |
+| 消す処理 | `_drop_data` |
 
 ### 関数の仕様
 
@@ -224,12 +231,12 @@ plugins/ndf/
 | `run_test` | `testenv.py` | 変更 | 変えない | `assign` の後、`test_values` の前に `_check_store` で確かめ、止まっていればテストのコマンドを起動しない（受け入れ条件 7） |
 | `_down_args` | `testenv.py` | 変更 | 変えない | ボリュームを消すかを `_discarding` で決める（振る舞いは変えない） |
 | `down` | `testenv.py` | 変更 | 変えない | 破棄が通り消す条件のときは、解放の前に `_drop_data` を打つ。失敗したら解放しない（I5） |
-| `_reclaim_one` | `testenv.py` | 変更 | 変えない | OWN の破棄が通った後と NONE のときに、消す条件なら `_drop_data` を打つ。失敗したら `kept` にする（I5） |
+| `_reclaim_one` | `testenv.py` | 変更 | 変えない | OWN（どのコンテナも行の worktree から起動されている）の破棄が通った後と、NONE（コンテナが 1 つも無い）のときに、消す条件なら `_drop_data` を打つ。失敗したら `kept` にする（I5） |
 | `reclaim` | `testenv.py` | 変更 | 変えない | 先頭で `shared_store` を呼び、設定が誤っていれば 1 件も回収せずに `TestenvError` |
 
 `_prefix_to_drop` を `Target` を受けない関数にするのは、I3 の判定を割り当て表の行だけで単体テストできるようにするためである。
 
-`reclaim` が先頭で設定を確かめるのは、設定の誤りを 1 件ごとの `kept` に散らさず、操作全体を `precondition` で止めるためである（設計書の「設定」の節: 止まる操作に回収を含む）。
+`reclaim` は先頭で設定を確かめる。設定の誤りを 1 件ごとの `kept` に散らさず、操作全体を `precondition` で止めるためである（設計書の「設定」の節: 止まる操作に回収を含む）。
 
 - `assign`
   - 事後条件: 共用のモードでは、返す行と割り当て表の行の両方が `store_prefix` を持つ。値は、行にあればその値、無ければ行の `environment` から `testenv_decide.store_prefix` で作った値
@@ -256,7 +263,7 @@ plugins/ndf/
 | `_reclaim_one` | 消せない | 同上 | `_drop_data` | `kept` を返し、行を残す（I5） | `items[].reason` にプロジェクト・接頭辞・終了コード。全体の終了コードは 0 | 次の回収では、コンテナが無いので NONE の経路で消す処理だけをやり直す |
 | `reclaim` | 設定の誤り | `StoreError` | 先頭の `shared_store` | 1 件も回収せずに `TestenvError` を返す | `stopped`（`precondition`） | 設定を直して打ち直す |
 
-`worktree` を外す処理（`testenv_sweep.close_for_removal`）は今のまま `TestenvError` を受けて理由を返すので、`down` の失敗で worktree が残る（決定 4）。
+worktree を外す処理（`testenv_sweep.close_for_removal`）は、今のまま `TestenvError` を受けて理由を返す。そのため、`down` が失敗すると worktree が残る（決定 4）。
 
 ### 分岐の条件と結果
 
@@ -270,7 +277,7 @@ plugins/ndf/
 | `_drop_data` | 共用のモードで `_prefix_to_drop` が値を返す | `testenv_store.drop` |
 | `down` | 破棄が通った・`_discarding` が偽 | 解放する（接頭辞は消さない。決定 7） |
 | `down` | 破棄が通った・`_discarding` が真 | `_drop_data` の後に解放する |
-| `_reclaim_one` | FOREIGN | 今のまま `kept`（接頭辞も消さない） |
+| `_reclaim_one` | FOREIGN（別の位置から起動されたコンテナがある） | 今のまま `kept`（接頭辞も消さない） |
 | `_reclaim_one` | OWN で破棄が失敗 | 今のまま `kept` |
 | `_reclaim_one` | OWN で破棄が通った、または NONE | `_discarding(t, False)` が真なら `_drop_data`、その後に解放する |
 
@@ -370,7 +377,7 @@ I3 の「別の行」を `worktree` の違いで判定するのは、同じ `wor
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_strip_local_testenv` | `ndf_settings.py` | 新設 | `_strip_local_testenv(section: dict[str, Any]) -> tuple[dict[str, Any], list[str]]` | 個人設定の `testenv` から `LOCAL_TESTENV_EXCLUDED` の項目を除いた値と、除いた項目の名前（`testenv.expose` の形）を返す |
+| `_strip_local_testenv` | `ndf_settings.py` | 新設 | `_strip_local_testenv(section: dict[str, Any]) -> tuple[dict[str, Any], list[str]]` | 個人設定の `testenv` から `LOCAL_TESTENV_EXCLUDED` の項目を除いた値と、除いた項目の名前（`testenv.expose` のように、セクション名を前に付けた形）を返す |
 | `_local_overrides` | `ndf_settings.py` | 変更 | 変えない | `testenv` は `_strip_local_testenv` を通してから重ね、除いて空になれば重ねない。除いた項目は `local_ignored` に載せる |
 
 ### 異常系の処理
@@ -411,4 +418,9 @@ I3 の「別の行」を `worktree` の違いで判定するのは、同じ `wor
 
 ## 設計の結果との突き合わせ
 
-モジュールマップの表のパスは、設計書の「設計の結果」の触るファイルに含まれる。設計の結果のうち、表に無いのは関数を持たない手順書 2 本（`test-execution.md`・`ndf-settings.md`）と、生成する契約の文書 2 本（`plugins/ndf/docs/contracts/ndf-settings.md`・`commands.md`）である。設計書の構成要素の表の 9 行は、どれもこの文書の小見出しかモジュールマップの補足に下りている。
+モジュールマップの表のパスは、設計書の「設計の結果」の触るファイルに含まれる。設計の結果のうち、次の 4 本は表に無い。
+
+- 関数を持たない手順書 2 本: `test-execution.md`・`ndf-settings.md`
+- 生成する契約の文書 2 本: `plugins/ndf/docs/contracts/ndf-settings.md`・`commands.md`
+
+設計書の構成要素の表の 9 行は、どれもこの文書の小見出しかモジュールマップの補足に下りている。

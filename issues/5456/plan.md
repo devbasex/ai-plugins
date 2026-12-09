@@ -33,14 +33,14 @@
 ### Task 1: 共用のモードを設定しないときの振る舞いを縛る退行テスト
 
 - **対象ファイル:** `plugins/ndf/tests/domains/worktree/test_worktree_envs.py`、`plugins/ndf/tests/domains/worktree/test_worktree_cli.py`
-- **変更内容:** `shared_store` を書かない設定で、`env`・`up`・`test`・`down`・回収の出力と docker への呼び出しが今と同じであることを縛る。今のテスト（`tests/domains/worktree` の `testenv or env` で 205 件）で縛れていない分だけを足す。少なくとも、`down` と回収で `sh -c` が打たれないこと、`env` の出力に `store_prefix` が現れないこと、`test` の環境変数に接頭辞が入らないことを確かめる
+- **変更内容:** `shared_store` を書かない設定で、`env`・`up`・`test`・`down`・回収の出力と docker への呼び出しが今と同じであることを縛る。今のテスト（`tests/domains/worktree` の `testenv or env` で 205 件）で縛れていない分だけを足す。少なくとも次の 3 つを確かめる: `down` と回収で `sh -c` が打たれない・`env` の出力に `store_prefix` が現れない・`test` の環境変数に接頭辞が入らない
 - **満たす受け入れ条件:** 8
 - **進め方:** 今のコードで通るテストを書く（退行の基準なので失敗から始めない）。以降のタスクの後も通り続けることで、条件 8 を確かめる
 
 ### Task 2: 環境名からデータの接頭辞を作り、割り当て表の行の形に足す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/worktree/testenv_decide.py`、`plugins/ndf/skills/worktree/schemas/registry.schema.json`、`plugins/ndf/tests/domains/worktree/test_worktree_env_decide.py`
-- **変更内容:** `store_prefix(environment)` と定数 `STORE_PREFIX_HEAD`・`STORE_PREFIX_DIGEST`・`SHARED_NETWORK_ENV` を足し、`compose_values` のキーを `SHARED_NETWORK_ENV` に置き換える。`registry.schema.json` の行に `store_prefix`（`^wt[0-9a-f]{12}$`）を足す
+- **変更内容:** `store_prefix(environment)` と定数 `STORE_PREFIX_HEAD`・`STORE_PREFIX_DIGEST`・`SHARED_NETWORK_ENV` を足す。`compose_values` のキーは `SHARED_NETWORK_ENV` に置き換える。`registry.schema.json` の行に `store_prefix`（`^wt[0-9a-f]{12}$`）を足す
 - **満たす受け入れ条件:** 無し（条件 2・3 の土台。I2 を縛る）
 - **進め方:** 同じ環境名から同じ値・違う環境名から違う値・空文字と 40 文字でも 14 文字、のテストを先に書いて落とし、実装で通す
 
@@ -49,7 +49,7 @@
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/worktree/testenv_store.py`（新設）、`plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json`、`plugins/ndf/tests/domains/worktree/test_worktree_store.py`（新設）
 - **変更内容:** `Store`・`StoreError`・定数（`KEY`・`PREFIX_ENV`・`PROJECT_ENV`・`STORE_UP`・`_ENV_NAME`）と、`parse`・`_file_args` を置く。誤りが 2 つ以上あれば 1 つの `StoreError` に並べる。`worktree.schema.json` に `testenv.shared_store` を足す
 - **満たす受け入れ条件:** 無し（I6 を縛る）
-- **進め方:** 詳細設計書の `parse`・`_file_args` の単体テストの観点（`<リポジトリ>-wt-` で始まる `project`・`1X` の `prefix_env`・symlink・`../x.yml` など）を先に書いて落とし、実装で通す
+- **進め方:** 詳細設計書の `parse`・`_file_args` の単体テストの観点を先に書いて落とし、実装で通す。観点は `<リポジトリ>-wt-` で始まる `project`・`1X` の `prefix_env`・symlink・`../x.yml` などである
 
 ### Task 4: 共用のストアを起動し、生死を確かめ、接頭辞のデータを消すコマンドを打つ
 
@@ -70,14 +70,23 @@
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/worktree/testenv.py`（`_check_store`・`up`・`run_test`）、`plugins/ndf/tests/domains/worktree/test_worktree_envs.py`
 - **変更内容:** `_check_store` を新設し、`up` は compose の前に、`run_test` はテストのコマンドの前に呼ぶ。止まっていれば起動せずに `TestenvError` を返す
 - **満たす受け入れ条件:** 1、7
-- **進め方:** 3 つの worktree の `test` で共用のストアのプロジェクトへ渡る docker の引数が `ps` だけであること（条件 1・I4）、止まっていればテストのコマンドを起動せずに案内の文が出ること（条件 7）、worktree のプロジェクトで `mysql` が動いていれば止まること（I1）を先に書いて落とす。条件 1 のコンテナの数そのものは、マージ前の手動確認（要求仕様の「検証手段」）で見る
+- **進め方:** 次のテストを先に書いて落とす。
+  - 3 つの worktree の `test` で、共用のストアのプロジェクトへ渡る docker の引数が `ps` だけである（条件 1・I4）
+  - 止まっていれば、テストのコマンドを起動せずに案内の文が出る（条件 7）
+  - worktree のプロジェクトで `mysql` が動いていれば止まる（I1）
+
+  条件 1 のコンテナの数そのものは、マージ前の手動確認（要求仕様の「検証手段」）で見る
 
 ### Task 7: 破棄・worktree を外すとき・回収で、その接頭辞の DB とキーだけを消す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/worktree/testenv.py`（`_discarding`・`_prefix_to_drop`・`_drop_data`・`_down_args`・`down`・`_reclaim_one`・`reclaim`）、`plugins/ndf/tests/domains/worktree/test_worktree_envs.py`
 - **変更内容:** 消す条件・消す接頭辞の判定（I3）・消す処理を 1 つずつの関数にし、`down` と `_reclaim_one` の両方から呼ぶ（決定 7）。消せなければ `down` は解放せず、回収は `kept` を返す（I5）。`reclaim` は先頭で設定を確かめる
 - **満たす受け入れ条件:** 4、5、6
-- **進め方:** その worktree の接頭辞でだけ `drop_command` が 1 回打たれること・NONE の行でも打たれること・`down --volumes` で共用のプロジェクト名が docker の引数に現れないこと・`drop_command` の失敗で行が残ることを先に書いて落とす
+- **進め方:** 次のテストを先に書いて落とす。
+  - その worktree の接頭辞でだけ `drop_command` が 1 回打たれる
+  - NONE の行でも打たれる
+  - `down --volumes` で、共用のプロジェクト名が docker の引数に現れない
+  - `drop_command` の失敗で行が残る
 
 ### Task 8: 個人設定の testenv から shared_store と expose を除く
 
@@ -95,7 +104,7 @@
 
 ## レビューの単位
 
-分け方の理由: 見込みの差分は合わせて約 1,560 行で 1,000 行を超えるので、詳細設計書の依存の向き（部品を作る → 使う側を切り替える）で 5 つの単位に分ける。退行テスト（Task 1）は、最初の単位に入れて以降のすべての単位の前に置く。`testenv_store.py` の設定の検査（Task 3）と起動・生死の確認・消すコマンド（Task 4）は、合わせると約 600 行になるので分ける。`testenv.py` の変更は、接頭辞を渡して確かめる単位（Task 5・6）と消す単位（Task 7）に分ける。消す処理は前の単位が割り当て表の行に書く `store_prefix` を読むので、この順にする。どの単位も `test_worktree_envs.py` を触るので、全体は直列に流れる。生成する契約の文書（`plugins/ndf/docs/contracts/ndf-settings.md`・`commands.md`）は `ndf check --write-spec` で作り直すので、行数に数えない。
+分け方の理由: 見込みの差分は合わせて約 1,560 行で、1,000 行を超える。そこで、詳細設計書の依存の向き（部品を作る → 使う側を切り替える）で 5 つの単位に分ける。退行テスト（Task 1）は、最初の単位に入れて以降のすべての単位の前に置く。`testenv_store.py` の設定の検査（Task 3）と起動・生死の確認・消すコマンド（Task 4）は、合わせると約 600 行になるので分ける。`testenv.py` の変更は、接頭辞を渡して確かめる単位（Task 5・6）と消す単位（Task 7）に分ける。消す処理は前の単位が割り当て表の行に書く `store_prefix` を読むので、この順にする。どの単位も `test_worktree_envs.py` を触るので、全体は直列に流れる。生成する契約の文書（`plugins/ndf/docs/contracts/ndf-settings.md`・`commands.md`）は、行数に数えない。`ndf check --write-spec` で作り直すためである。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
