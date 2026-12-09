@@ -373,7 +373,7 @@ PR の題と本文も、チケットの題と本文の原文から作らない�
 
 | 手順 | 行う側 | すること |
 | --- | --- | --- |
-| 全文を置く | 工程 `振り返り` の worker `retrospective`（NDF が起動した AI。API キーを持たない） | 振り返りの全文を、記録の PR へ `gh pr comment` で 1 件投稿する。記録の PR は文脈の `pr`（スプリントの PR。工程 `Pull Request` が書く）で、作業と工程の空でよい入力として worker に渡す。起点が 1 件のチケットの変更でも PR に置く（チケットは GitHub に無いため）。全文にはチケットの本文と注記の原文を引用せず、チケットを `redmine#<番号>` で指し、設定に `url` が無ければ Redmine の URL を書かない（決定 16。worker には作業の定義の `summary` で伝える）。投稿したコメントの URL を結果の `outputs` の `retro_url` で返す。Redmine には書かない |
+| 全文を置く | 工程 `振り返り` の worker `retrospective`（NDF が起動した AI。API キーを持たない） | 振り返りの全文を、記録の PR へ `gh pr comment` で 1 件投稿する。記録の PR は文脈の `pr`（スプリントの PR。工程 `Pull Request` が書く）で、作業と工程の空でよい入力として worker に渡す。起点が 1 件のチケットの変更でも PR に置く（チケットは GitHub に無いため）。全文にはチケットの題・本文・注記の原文を書かない。題が要るときは書き直して書く。チケットは `redmine#<番号>` で指し、設定に `url` が無ければ Redmine の URL を書かない（決定 16。PR の題をチケットの題から作らないのと同じ扱い。worker には作業の定義の `summary` で伝える）。投稿したコメントの URL を結果の `outputs` の `retro_url` で返す。Redmine には書かない |
 | チケットに指す注記を書く | 工程のコマンド `ndf progress`（前景の会話で打たれ、キーを持つ） | worker の結果の `retro_url` を受け、対象のチケットごとに、`振り返り: <URL>` の 1 行を種類 `retro` の注記で書く（`write.note`。由来の鍵は `retro:<コメントの識別子>`）。`retro_url` が文脈の `pr` の PR のコメントでなければ、書かずに止まる。バックグラウンドで続く工程でキーが無ければ書かずに、URL を手元の進行の状態に残す。次の前景のコマンドが、工程の記録と同じく残った URL から書く |
 | 閉じるかを判定する | `close_release._retro_after` | チケットの注記（`journals`。`read.ticket` は `include=journals` で読む）のうち、`decode_block` で種類 `retro` のまとまりと読めるものを探す。その注記の `created_on` を、最後のリリースの記録の時刻と日時として比べ（文字列でなく `datetime` にそろえる）、後ならば真にする。本文の「振り返り:」の行は読まない |
 
