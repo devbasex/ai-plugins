@@ -1,6 +1,6 @@
 # 並列開発: NDF のバージョンが上がったら、見守りプロセス・耐久ワークフロー・レーンを新しいバージョンにそろえる詳細設計（#5383）
 
-元の設計書は [issue-5383-design.md](./issue-5383-design.md) である。この文書の「決定 N」と「受け入れ条件 N」は、設計書と要求仕様書（[issue-5383-requirements.md](./issue-5383-requirements.md)）の番号を指す。N は古いバージョン、M は新しく導入されたバージョンである。
+元の設計書は [issue-5383-design.md](./issue-5383-design.md) である。この文書の「決定 3」「受け入れ条件 14」などの番号は、設計書と要求仕様書（[issue-5383-requirements.md](./issue-5383-requirements.md)）の番号を指す。以下、N は古いバージョン、M は新しく導入されたバージョンを表す。
 
 ## モジュールマップ
 
@@ -108,7 +108,7 @@ plugins/ndf/
 詳細設計で決めた扱い:
 
 - `PATH` 以外の変数は、絶対パスの要素だけを判定する。`https://…` を `:` で割った `https` のような相対の要素を作業ディレクトリから解くと、作業ディレクトリ次第で値が壊れるためである。`PATH` は今と同じく相対の要素も解く
-- ほかのバージョンの導入先は、要素自身か親をたどり、親が `root.parent` と同じディレクトリで判定する（`plugin.json` の名前が同じでバージョンが違う）。消えた導入先は `plugin.json` を読めないので外さない。決定 2 の認定の条件を広げないためで、消えた先を指す要素からはコマンドが解決されない
+- ほかのバージョンの導入先は、要素自身か親をたどって判定する。親が `root.parent` と同じディレクトリで、`plugin.json` の名前が同じでバージョンが違えば、ほかのバージョンの導入先である。消えた導入先は `plugin.json` を読めないので外さない。決定 2 の認定の条件を広げないためである。消えた先を指す要素からは、コマンドが解決されない
 
 ### 異常系の処理
 
@@ -186,7 +186,7 @@ plugins/ndf/
 - `_hand_migrate`
   - 事後条件: `execv` の引数は `lanes keep <計画> --lock-fd <fd>` だけ
 
-確かめた入口は、`_observe_child` が `probe` に使った入口を `_Keeper` に持つ。`keep_decide` へパスを渡さないのは、判断のモジュールがファイルを読まない規則（`decide-pure`）を保つためである。
+`_Keeper` は、`_observe_child` が `probe` に使った入口を、確かめた入口として持つ。`keep_decide` へパスを渡さないのは、判断のモジュールがファイルを読まない規則（`decide-pure`）を保つためである。
 
 ### 異常系の処理
 
@@ -213,7 +213,7 @@ plugins/ndf/
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `judge` | 記録のホストが違う | `other_host` |
-| `judge` | プロセスが無い、起動時刻（秒で切り捨て）が記録の `at` より後 | `not_owner` |
+| `judge` | プロセスが無い、または起動時刻（秒で切り捨て）が記録の `at` より後 | `not_owner` |
 | `judge` | ロックのファイルを開いていない | `no_lock_file` |
 | `judge` | `bin/start.py` の後が `lanes run <計画> --instructed` でない | `argv` |
 | `judge` | 制御端末がある | `terminal` |
@@ -396,7 +396,7 @@ plugins/ndf/
 詳細設計で決めた条件は次のとおりである。
 
 - `hold` を足すのは、`hold.json` のバージョンが自分で、次に試す時刻の前か、回数が上限のときだけである。時刻の後は足さないので、N へ戻った見守りプロセスはもう一度移れる
-- `handoff.json` は、祖先の見守りプロセスがあり、バージョンが違い、`major` も `hold` も足さないときに書く。形の番号の比べは見守りプロセスがするので、移らない場合にも書くことがあるが、期限（`stable_seconds`）と親の照合で使われない
+- `handoff.json` は、祖先の見守りプロセスがあり、バージョンが違い、`major` も `hold` も足さないときに書く。形の番号を比べるのは見守りプロセスなので、移らない場合にも `handoff.json` を書くことがある。その `handoff.json` は、期限（`stable_seconds`）と親の照合で使われない
 - 保留を試し直すときの `attempt` は `hold.json` の値を使う
 - 祖先に uv のプロセスもあるが、近い順の最初に当たるのは Python の見守りプロセスである
 
@@ -573,6 +573,12 @@ plugins/ndf/
 | 宛先ごとの失敗（回数・次の時刻・知らせたか） | プロセス内の辞書。キーは（名前, 起動の ID） | `run_upgrade.py` | 空 |
 | 再開の行を書いたか | プロセス内のフラグ | `run_upgrade.py` | 偽 |
 
+### 並行と排他と、外部の状態の確かめ
+
+合図の送信は `observe` の再実行で打ち直されうる。ラッパーに同じ組の合図が残っていれば宛先に入らないので、重ならない。
+
+決定 3 の 5 の「外部の状態を読んでから打つ」は、実装で `launch_lane`・組み立ての Pull Request の作成・承認の後のマージを 1 つずつ読んで確かめる（設計書の「未確認のまま残ること」）。足りない耐久ステップが見つかったら、そのファイルを実装計画の対象に加える。
+
 ### ログと記録の出力
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
@@ -587,12 +593,6 @@ plugins/ndf/
 | `entered`・`first_execution`・`failed_before_resume` | `run._log_recovery`・`durable.session` の `before` | `run.py`・`durable.py` を読んだ | `before` は DBOS の起動の前なので再開の行に使えない（決定 8）。行は `log_line` を使う |
 | `upgrade_targets` | `run_decide._halts` に当たる判断 | `run.py` を読んだ | 対象が違うので新設 |
 | `signal_lanes` | `run.probes` の `wrappers` | 同上 | 1 回の観測で一覧を読み回さないよう使う |
-
-### 並行と排他と、外部の状態の確かめ
-
-合図の送信は `observe` の再実行で打ち直されうる。ラッパーに同じ組の合図が残っていれば宛先に入らないので、重ならない。
-
-決定 3 の 5 の「外部の状態を読んでから打つ」は、実装で `launch_lane`・組み立ての Pull Request の作成・承認の後のマージを 1 つずつ読んで確かめる（設計書の「未確認のまま残ること」）。足りない耐久ステップが見つかったら、そのファイルを実装計画の対象に加える。
 
 ### 単体テストの観点
 
@@ -956,7 +956,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `check` | `relay_busy.py` | 変更 | シグネチャは今のまま | 子の会話の SessionStart で `loaded.json` も書く |
 
-バージョンは、hook の環境の `CLAUDE_PLUGIN_ROOT` の `plugin.json` を `identity.version_of` で読む。`source` が `compact`・`clear` でも書く。`NDF_HOOK_OFF` で `relay-busy` を止めた環境では作業の件数が不明になり、`upgrade` の手が出ないので、確かめの失敗は起きない。
+バージョンは、hook の環境の `CLAUDE_PLUGIN_ROOT` の `plugin.json` を `identity.version_of` で読む。`source` が `compact`・`clear` でも書く。`NDF_HOOK_OFF` で `relay-busy` を止めた環境では、作業の件数が不明になる。件数が不明なら `upgrade` の手が出ない。そのため、確かめの失敗は起きない。
 
 ### 異常系の処理
 
