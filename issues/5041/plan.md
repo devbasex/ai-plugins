@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5041-requirements.md](./issue-5041-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5041 ）。受け入れ条件は `5041:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5041-design.md](./issue-5041-design.md)、詳細設計書: [issue-5041-design-detail.md](./issue-5041-design-detail.md)
+- 要求仕様: [issue-5041-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5041 ）。受け入れ条件は `5041:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5041-design.md](design.md)、詳細設計書: [issue-5041-design-detail.md](design-detail.md)
 - モード: `standard`（`ndf ci watch` に引数 `--required-key` が増え、スプリントの課題が 6 件あるため）
 
 ## 修正対象

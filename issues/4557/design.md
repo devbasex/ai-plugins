@@ -1,10 +1,10 @@
 # 設計承認ゲート: 結果と承認資料が設計 PR を持ち、MVV 判定をその PR と head で照合する（#4557）
 
-NDF 11.0.39 では、設計承認ゲートの結果に設計 PR の番号が入らず、承認資料の MVV 判定の欄が「#None」になり、工程「設計」も自動で終われなかった（[要求仕様](./issue-4557-requirements.md)）。この設計では、原因が NDF 11.0.44 の [PR #4595](https://github.com/devbasex/ai-plugins/pull/4595) で取り除かれたことを今のコードとテストで確かめ、コードを変えずにスプリントの PR でこの課題を閉じる。受け入れ条件 2 を確かめる既存のテストのうち 2 件（`test_gate_mvv_lines.py` と `test_gate_present.py`）は、まだ実行していない。この設計では、2 件が通ったことを確かめるまで、受け入れ条件 2 を確認待ちとして扱う。テストを足す案と、直す仕組みを作り直す案を採らなかった理由は、決定 1 にある。
+NDF 11.0.39 では、設計承認ゲートの結果に設計 PR の番号が入らず、承認資料の MVV 判定の欄が「#None」になり、工程「設計」も自動で終われなかった（[要求仕様](requirements.md)）。この設計では、原因が NDF 11.0.44 の [PR #4595](https://github.com/devbasex/ai-plugins/pull/4595) で取り除かれたことを今のコードとテストで確かめ、コードを変えずにスプリントの PR でこの課題を閉じる。受け入れ条件 2 を確かめる既存のテストのうち 2 件（`test_gate_mvv_lines.py` と `test_gate_present.py`）は、まだ実行していない。この設計では、2 件が通ったことを確かめるまで、受け入れ条件 2 を確認待ちとして扱う。テストを足す案と、直す仕組みを作り直す案を採らなかった理由は、決定 1 にある。
 
 ## 今の姿
 
-要求仕様書（[issue-4557-requirements.md](./issue-4557-requirements.md)。要求の正本）が、事象と、報告の時点の根本原因を示している。根本原因は、工程「設計」のどのステップも出力 `design_pr` を書かなかったことである。2026-12-07 の main（NDF 11.3.5、7c143e01e）では、次の 3 か所がその原因を取り除いている。
+要求仕様書（[issue-4557-requirements.md](requirements.md)。要求の正本）が、事象と、報告の時点の根本原因を示している。根本原因は、工程「設計」のどのステップも出力 `design_pr` を書かなかったことである。2026-12-07 の main（NDF 11.3.5、7c143e01e）では、次の 3 か所がその原因を取り除いている。
 
 ```mermaid
 graph TD
@@ -16,9 +16,9 @@ graph TD
 
 | 受け入れ条件 | 今のコード | 確かめるテスト |
 | --- | --- | --- |
-| 1. 結果に PR の番号と URL が入る | どのステップの出力にも `design_pr` が無ければ、作業のステップの結果の `items` から補う。作業のステップとは、種類が `work` のステップ（工程の成果物を作るステップ。レビュー・記録・マージのステップは含まない）で、工程「設計」では設計書を書いて PR を作るステップ `design` がこれに当たる。その `items` に PR が 1 つだけあれば、その PR の番号で補う（[stages.py](../plugins/ndf/src/ndf/progress/stages.py) の `step_outputs`）。承認ゲートの質問は文脈の `design_pr` を読む（[gate/asking.py](../plugins/ndf/src/ndf/progress/gate/asking.py) の `question`） | `test_the_design_gate_question_carries_the_pr_of_the_plan_items`・`test_the_design_pr_is_filled_only_from_the_work_step_items`・`test_an_explicit_design_pr_wins_over_the_filled_one` |
-| 2. MVV 判定の欄がその PR と head で組まれる | 承認資料の MVV 判定の欄は、質問の PR と head を `mvv_lines` に渡して組む（[gate/asking.py](../plugins/ndf/src/ndf/progress/gate/asking.py) の `material`）。質問が PR を持てば「#None」にならない | 次の 3 つの振る舞いを、別々のテストが縛る（下の表） |
-| 3. 回答の後の `ndf progress next` が「文脈のキー design_pr が無い」で失敗しない | 補った PR が工程の出力になり、承認の回答の記録にも入る（[gate/answering.py](../plugins/ndf/src/ndf/progress/gate/answering.py) の `_confirmed_pr`） | `test_the_design_stage_finishes_with_the_design_pr_of_the_plan_items`・`test_an_approval_bound_to_the_design_pr_is_not_undone` |
+| 1. 結果に PR の番号と URL が入る | どのステップの出力にも `design_pr` が無ければ、作業のステップの結果の `items` から補う。作業のステップとは、種類が `work` のステップ（工程の成果物を作るステップ。レビュー・記録・マージのステップは含まない）で、工程「設計」では設計書を書いて PR を作るステップ `design` がこれに当たる。その `items` に PR が 1 つだけあれば、その PR の番号で補う（[stages.py](../../plugins/ndf/src/ndf/progress/stages.py) の `step_outputs`）。承認ゲートの質問は文脈の `design_pr` を読む（[gate/asking.py](../../plugins/ndf/src/ndf/progress/gate/asking.py) の `question`） | `test_the_design_gate_question_carries_the_pr_of_the_plan_items`・`test_the_design_pr_is_filled_only_from_the_work_step_items`・`test_an_explicit_design_pr_wins_over_the_filled_one` |
+| 2. MVV 判定の欄がその PR と head で組まれる | 承認資料の MVV 判定の欄は、質問の PR と head を `mvv_lines` に渡して組む（[gate/asking.py](../../plugins/ndf/src/ndf/progress/gate/asking.py) の `material`）。質問が PR を持てば「#None」にならない | 次の 3 つの振る舞いを、別々のテストが縛る（下の表） |
+| 3. 回答の後の `ndf progress next` が「文脈のキー design_pr が無い」で失敗しない | 補った PR が工程の出力になり、承認の回答の記録にも入る（[gate/answering.py](../../plugins/ndf/src/ndf/progress/gate/answering.py) の `_confirmed_pr`） | `test_the_design_stage_finishes_with_the_design_pr_of_the_plan_items`・`test_an_approval_bound_to_the_design_pr_is_not_undone` |
 
 受け入れ条件 2 は、次の 3 つの振る舞いに分かれる。質問が PR を持つことだけでは、承認資料が別の head の判定を載せないことまでは確かめられない。
 
@@ -46,7 +46,7 @@ uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress/gate/
 
 - リリース承認ゲートの PR の扱いは含まない（要求仕様の「対象範囲」）
 - 受け入れ条件が今のバージョンで満たされていれば、直す仕組みを作り直さない（要求仕様の「対象範囲」の「含まない」）
-- 課題は実装の PR を持たずに、スプリントの PR で閉じる。設計の結果の扱いは `閉じる` である（[設計の結果の書き方](../plugins/ndf/skills/design/references/design-writing.md)）
+- 課題は実装の PR を持たずに、スプリントの PR で閉じる。設計の結果の扱いは `閉じる` である（[設計の結果の書き方](../../plugins/ndf/skills/design/references/design-writing.md)）
 
 ## 解き方の全体像
 
@@ -110,7 +110,7 @@ graph TD
 
 壊れうる箇所と扱い:
 
-- 同じスプリントの #4912（[issue-4912-design.md](./issue-4912-design.md)）は設計 PR の head のブランチを変える。`design_pr` は PR の番号で持ち、ブランチ名に依らない。そのため、この課題の受け入れ条件には影響しない。#4912 の実装で `test_gate_design_pr.py` が落ちれば、その実装の側で直す
+- 同じスプリントの #4912（[issue-4912-design.md](../4912/design.md)）は設計 PR の head のブランチを変える。`design_pr` は PR の番号で持ち、ブランチ名に依らない。そのため、この課題の受け入れ条件には影響しない。#4912 の実装で `test_gate_design_pr.py` が落ちれば、その実装の側で直す
 
 ## テスト設計
 
@@ -138,7 +138,7 @@ graph TD
 | --- | --- |
 | conductor | スプリントの工程を `ndf progress next` などで進める、進行役の AI |
 | MVV 判定 | 設計がプロジェクト MVV に合うかを AI が判定した結果。承認資料の「MVV 判定」の欄に、判定した PR と head とともに載る |
-| MVV・Value <番号> | このリポジトリのプロジェクト MVV（[.ndf/mvv.md](../.ndf/mvv.md)。Mission・Vision・Value をまとめた判断の基準）の「Value」の節の <番号> 番目の項目。1 つの項目は複数の箇条を持ち、根拠にはその中の該当する箇条を引く |
+| MVV・Value <番号> | このリポジトリのプロジェクト MVV（[.ndf/mvv.md](../../.ndf/mvv.md)。Mission・Vision・Value をまとめた判断の基準）の「Value」の節の <番号> 番目の項目。1 つの項目は複数の箇条を持ち、根拠にはその中の該当する箇条を引く |
 | スプリントの PR | スプリントの作業をまとめてマージ先へ出す PR。このリポジトリでは `main` から切って `main` へ出し、マージキューでマージする。設計の結果の表に挙げた課題は、この PR の本文の「閉じる課題」のセクションに載り、マージで閉じる |
 | モード | スプリントの進め方の種類（`standard`・`legacy-refactor`・`light`・`operation`・`documentation`）。どの工程と承認ゲートを通るかがモードで決まる |
 

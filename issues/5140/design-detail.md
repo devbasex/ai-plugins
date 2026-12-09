@@ -1,6 +1,6 @@
 # 工程「要求と受け入れ条件」: まとめ用の Issue の要求仕様書 1 本で完了させる詳細設計（#5140）
 
-元の設計書: [issue-5140-design.md](./issue-5140-design.md)
+元の設計書: [issue-5140-design.md](design.md)
 
 語と記号は元の設計書に合わせる。
 

@@ -4,9 +4,9 @@
 
 | 文書 | 中身 |
 | --- | --- |
-| [issue-5391-design.md](./issue-5391-design.md) | 設計書の本体 |
-| [issue-5391-design-behavior.md](./issue-5391-design-behavior.md) | データ構造と処理の流れ |
-| [issue-5391-design-decisions.md](./issue-5391-design-decisions.md) | 決定 |
+| [issue-5391-design.md](design.md) | 設計書の本体 |
+| [issue-5391-design-behavior.md](design-behavior.md) | データ構造と処理の流れ |
+| [issue-5391-design-decisions.md](design-decisions.md) | 決定 |
 
 この文書は、元の設計書の語と記号を説明せずに使う。それぞれの定義は次の場所にある。
 
@@ -17,7 +17,7 @@
 | E1〜E12 | 設計書の本体の「ドメインイベント」 |
 | C3 | 設計書の本体の「人へ残す判断」の区分 |
 | 決定 1〜15 | 決定の記録 |
-| 受け入れ条件 1〜30 | 要求仕様書（[issue-5391-requirements.md](./issue-5391-requirements.md)）の「受け入れ条件」 |
+| 受け入れ条件 1〜30 | 要求仕様書（[issue-5391-requirements.md](requirements.md)）の「受け入れ条件」 |
 | 段階 1〜4 | データ構造と処理の流れの「再開の手順」と「段階ごとの完了の条件」 |
 
 ## モジュールマップ

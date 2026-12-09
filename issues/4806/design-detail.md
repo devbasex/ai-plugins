@@ -1,6 +1,6 @@
 # プランのステップのやり直し: 再起動でホスト名が変わっても、動いていない前の子の記録では止まらないの詳細設計（#4806）
 
-元の設計書: [issue-4806-design.md](./issue-4806-design.md)
+元の設計書: [issue-4806-design.md](design.md)
 
 この文書は、#5004 の詳細設計を実装した後のコードに足す分を書く。前提にする #5004 の部品は、起動のマーカー（子の環境変数 `NDF_STEP_LAUNCH` と子の記録の欄 `launch`）・マーカーを持つプロセスを止める `process_group.stop_marked`（引数 `deadline`・`group`・`skip`・`known` と返りの `MarkedStop`）・出力を上限つきで回収する `collect_stderr`・同じホストの記録をマーカーで止める `ensure_previous_stopped` の 4 つである。実装の順は設計書の「影響と危険」にあり、#5004 → #4806 → #5164 である。
 
@@ -258,7 +258,7 @@ plugins/ndf/
 | `_parent_alive` | 親のプロセスを読めない（`AccessDenied`） | 別の利用者 | `psutil.Process` | 真（動いているとみなす）を返す | `active` で止まる | 親が終わった後の `retry` |
 | `_drop_if_ours` | ロックを上限の内に取れない | 同上 | `lease.held` | 消さずに戻る | 無し | 次のやり直しが判定で外す |
 
-`_parent_alive` を読めないときに真へ倒すのは、動いている実行を止めない側に倒すためである（確定仕様 [docs/specifications/ndf-rebuild-libraries.md](../docs/specifications/ndf-rebuild-libraries.md) の決定 35 の約束）。
+`_parent_alive` を読めないときに真へ倒すのは、動いている実行を止めない側に倒すためである（確定仕様 [docs/specifications/ndf-rebuild-libraries.md](../../docs/specifications/ndf-rebuild-libraries.md) の決定 35 の約束）。
 
 ### 分岐の条件と結果
 

@@ -1,6 +1,6 @@
 # 承認の前の確認: 欠けで止まっても、読み手役の指摘で直した文書を残してやり直せるようにする詳細設計（#5392）
 
-元の設計書は [issue-5392-design.md](./issue-5392-design.md) である。新設する関数が 2 つ以上あり、`reading.pending_review`・`stages.reading_flags`・`gate._push_head` のシグネチャを変えるので、別ファイルにした。
+元の設計書は [issue-5392-design.md](design.md) である。新設する関数が 2 つ以上あり、`reading.pending_review`・`stages.reading_flags`・`gate._push_head` のシグネチャを変えるので、別ファイルにした。
 
 この文書で中心になる語を、先に説明する。
 
@@ -113,7 +113,7 @@ plugins/ndf/
 | `advance` | `held_fix.py` | 新設 | `advance(g: git.Git, scratch: Path, commit: str, old_head: str, paths: Sequence[str], old_index: Sequence[str]) -> None` | インデックスのロック（`index_locked`）を取り、その下で、候補のパスのインデックスが `old_index` と同じかの照合、`git update-ref HEAD <commit> <old_head>`、候補のパスのインデックスの更新を順に行う |
 | `index_locked` | `held_fix.py` | 新設（コンテキストマネージャ） | `index_locked(g: git.Git, scratch: Path) -> ContextManager[Path]` | 作業場所のインデックスのロックファイル（`<git-dir>/index.lock`）を排他で作り、インデックスの写しのパスを渡す。正常に抜けたら写しをロックファイルへ書いてインデックスへ置き換え、例外で抜けたらロックファイルを消す |
 | `push_fixed` | `gate.py` | 変更 | 変えない | 再レビュー待ちの行に `gate`・`pr`・`state_dir` を足す（成功の経路の行も、新しい `pending_review` で選ばれるようにする） |
-| `_push_head` | `gate.py` | 変更 | `_push_head(run: Run, commit: str = "HEAD") -> None` | `commit` を、宛先のブランチすべてへ送る。宛先の一覧は、別の課題 #4912（設計 PR を `design/<スプリントブランチ名>` から出す変更）の実装で新設する `_push_refs` が返す（PR の head のブランチと、#4912 の決定 7 の条件に当たればスプリントブランチ）。#4912 のその単位は、この課題の単位「欠けの前に直しを残す」より先に必要である（[issue-5392-plan.md](./issue-5392-plan.md) の「先に要る単位」） |
+| `_push_head` | `gate.py` | 変更 | `_push_head(run: Run, commit: str = "HEAD") -> None` | `commit` を、宛先のブランチすべてへ送る。宛先の一覧は、別の課題 #4912（設計 PR を `design/<スプリントブランチ名>` から出す変更）の実装で新設する `_push_refs` が返す（PR の head のブランチと、#4912 の決定 7 の条件に当たればスプリントブランチ）。#4912 のその単位は、この課題の単位「欠けの前に直しを残す」より先に必要である（[issue-5392-plan.md](plan.md) の「先に要る単位」） |
 
 `hold_fixes` の手順は、決定 1 の 1〜6 と同じ順である。各手順でどの関数を呼ぶかと、そろう値は次のとおりである。
 
@@ -374,7 +374,7 @@ bundle の PR の番号を `spare` に足すのは、今の `after_merge` が、
 
 この手順は `merged` の Skill（`plugins/ndf/skills/merged/SKILL.md`）の、後片付けの結果の扱いに足す。
 
-後片付けの場所は、マージの後の片付け（`ndf worktree merged`。[merged.py](../plugins/ndf/src/ndf/domains/worktree/merged.py) の `after_merge`）にした。スプリントの作業場所を消す処理はここにある。承認資料のコピーを PR ごとに消す前例（`_material_copies`・`_drop_closed_copies`）も、同じ関数の中にある。設計書の「未確認のまま残ること」の「後片付けの工程の処理の場所」は、この場所に決めた。
+後片付けの場所は、マージの後の片付け（`ndf worktree merged`。[merged.py](../../plugins/ndf/src/ndf/domains/worktree/merged.py) の `after_merge`）にした。スプリントの作業場所を消す処理はここにある。承認資料のコピーを PR ごとに消す前例（`_material_copies`・`_drop_closed_copies`）も、同じ関数の中にある。設計書の「未確認のまま残ること」の「後片付けの工程の処理の場所」は、この場所に決めた。
 
 ### 異常系の処理
 

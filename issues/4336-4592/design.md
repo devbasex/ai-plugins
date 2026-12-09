@@ -8,9 +8,9 @@
 
 | 要求仕様書 | 役割 |
 | --- | --- |
-| [issue-5393-requirements.md](./issue-5393-requirements.md) | まとめ Issue の要求仕様書。要求の正 |
-| [issue-4336-requirements.md](./issue-4336-requirements.md) | まとめ Issue の要求仕様書を指すだけ |
-| [issue-4592-requirements.md](./issue-4592-requirements.md) | 同上 |
+| [issue-5393-requirements.md](../5393/requirements.md) | まとめ Issue の要求仕様書。要求の正 |
+| [issue-4336-requirements.md](../4336/requirements.md) | まとめ Issue の要求仕様書を指すだけ |
+| [issue-4592-requirements.md](../4592/requirements.md) | 同上 |
 
 ### この文書の言葉
 
@@ -174,7 +174,7 @@ graph TD
 
 3 つの Issue の受け入れ確認と閉じ方は、次のとおりにする。
 
-- 受け入れ確認の対象は、まとめ Issue #5393 の受け入れ条件 1〜7 だけである。条件は要求仕様書の [issue-5393-requirements.md](./issue-5393-requirements.md) にある。#4336 と #4592 の要求仕様書は、そこを指すだけで、独自の受け入れ条件を持たない
+- 受け入れ確認の対象は、まとめ Issue #5393 の受け入れ条件 1〜7 だけである。条件は要求仕様書の [issue-5393-requirements.md](../5393/requirements.md) にある。#4336 と #4592 の要求仕様書は、そこを指すだけで、独自の受け入れ条件を持たない
 - 実装のプランは、スプリントに入っている #4336 の行で 1 本だけ流す。そのテストが受け入れ条件 1〜7 をコマンドの経路で縛る。「今の姿」の表の今のテストは、結果を組む関数の単体テストとして残す
 - #4592 は「マージする」で、受け入れ内容を #4336 の実装に含め、自分の実装のプランを流さない
 - #5393 は「閉じる」で、実装の PR を持たない。要求の正として受け入れ条件を持つだけで、実装は #4336 の行が行う
