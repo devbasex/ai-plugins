@@ -276,7 +276,7 @@ def body_with(body: str, block: str) -> str:
             return body
         before, after = _insertion(raw, lines, nl)
     else:
-        before, after = "".join(raw[: span[0]]), "".join(raw[span[1] :])
+        before, after = _around(raw, span)
     if not block:
         return before + after
     section = nl.join([heading(), "", *block.strip("\n").split("\n")]) + nl + (nl if after else "")
@@ -298,8 +298,13 @@ def _insertion(raw: Sequence[str], lines: Sequence[str], nl: str) -> tuple[str, 
     return before, "".join(raw[at:])
 
 
+def _around(raw: Sequence[str], span: tuple[int, int]) -> tuple[str, str]:
+    """セクションの行の範囲 `span` の前の文と後ろの文。"""
+    return "".join(raw[: span[0]]), "".join(raw[span[1] :])
+
+
 def outside_of(body: str) -> str:
     """本文のうち `## 画面モック` のセクションの外の文。"""
     raw, lines = _split(body)
     span = _span(lines)
-    return body if span is None else "".join(raw[: span[0]]) + "".join(raw[span[1] :])
+    return body if span is None else "".join(_around(raw, span))
