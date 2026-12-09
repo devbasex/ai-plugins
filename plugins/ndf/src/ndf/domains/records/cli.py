@@ -63,6 +63,7 @@ from ndf.domains.records import (
     preflight,
     reading,
     requirements_cmd,
+    screen_mock,
     spec,
     usage,
 )
@@ -744,13 +745,41 @@ def _design_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     return out
 
 
+def _design_mock(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    """`--design-gate` なら `NDF_STAGE_INPUT`（工程「ドキュメントレビュー」の入力）から、`--pr` なら PR の今の head から画面モックを確かめる。"""
+    if not args.design_gate:
+        if not args.issue:
+            return result.stopped(TOOL, "invalid", "--pr には確かめる Issue の番号 --issue を 1 つ以上渡す")
+        return screen_mock.by_pr(root, args.pr, args.issue, _hub(root))
+    raw = os.environ.get(INPUT_ENV)
+    if raw is None:
+        return result.stopped(TOOL, "invalid", f"工程の入力（環境変数 {INPUT_ENV} の JSON object）が無い")
+    try:
+        inputs = json.loads(raw)
+    except json.JSONDecodeError:
+        return result.stopped(TOOL, "invalid", f"工程の入力（環境変数 {INPUT_ENV}）を JSON として読めない")
+    errors = definition.stage_input_errors(definition.stage_io(screen_mock.STAGE), inputs)
+    if errors.schema:
+        return result.stopped(TOOL, "invalid", f"工程の入力（環境変数 {INPUT_ENV}）の形が合わない: " + "; ".join(errors.schema))
+    if errors.missing:
+        return result.stopped(TOOL, "input_missing", f"工程の入力（環境変数 {INPUT_ENV}）にキーが足りない: " + "; ".join(errors.missing))
+    return screen_mock.by_review(inputs, _repo_hub)
+
+
 def _add_design(sub: Any) -> None:
-    d = sub.add_parser("design").add_subparsers(dest="action", required=True).add_parser("check")
-    d.add_argument("files", nargs="*", metavar="ファイル", help="全行を検査するファイル（名前を問わない。--base とどちらか一方）")
-    d.add_argument("--base", default=None, help="マージ先のブランチ名。分岐点からの差分の設計成果物の、変えた行を検査する")
-    d.add_argument(start_point.REMOTE_OPTION, default=None, help=f"起点のリモート名（既定は {start_point.WORKTREE_REMOTE}）")
-    d.add_argument("--result", type=Path, default=None, help="標準出力と同じ結果を書くファイル")
-    d.set_defaults(handler=_design_check)
+    d = sub.add_parser("design").add_subparsers(dest="action", required=True)
+    c = d.add_parser("check")
+    c.add_argument("files", nargs="*", metavar="ファイル", help="全行を検査するファイル（名前を問わない。--base とどちらか一方）")
+    c.add_argument("--base", default=None, help="マージ先のブランチ名。分岐点からの差分の設計成果物の、変えた行を検査する")
+    c.add_argument(start_point.REMOTE_OPTION, default=None, help=f"起点のリモート名（既定は {start_point.WORKTREE_REMOTE}）")
+    c.add_argument("--result", type=Path, default=None, help="標準出力と同じ結果を書くファイル")
+    c.set_defaults(handler=_design_check)
+    m = d.add_parser("mock", help="画面モックの画像を設計 PR の本文へ載せ、足りないものがあれば止まる")
+    which = m.add_mutually_exclusive_group(required=True)
+    which.add_argument("--design-gate", action="store_true", help=f"工程の入力（環境変数 {INPUT_ENV}）のレビューした HEAD を読む")
+    which.add_argument("--pr", type=int, default=None, help="PR の番号。PR の今の head を読む（--issue が必要）")
+    m.add_argument("--issue", type=int, action="append", default=None, help="--pr で確かめる Issue の番号（何度でも）")
+    m.set_defaults(handler=_design_mock)
 
 
 def _add_reading(sub: Any) -> None:
