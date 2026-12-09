@@ -367,3 +367,28 @@ def test_cli_writes_the_outcome_as_the_step_output(repo: Path, monkeypatch: pyte
     monkeypatch.delenv("NDF_STAGE_INPUT")
     assert cli.main(["--cwd", str(repo), "mvv", "gate", "--gate", "design"]) != 0
     assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["cause"]["kind"] == "invalid"
+
+
+@pytest.mark.parametrize("gate_name", ["design", "release"])
+def test_the_cli_stops_with_invalid_for_an_environment_input_that_is_not_json(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], gate_name: str
+) -> None:
+    monkeypatch.setattr(cli.mvv_gate, "gate", lambda *a, **k: pytest.fail("読めない入力で判定を打った"))
+    monkeypatch.setenv("NDF_STAGE_INPUT", "{")
+    out = _cli_gate(repo, capsys, gate_name)
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "invalid")
+    assert out["summary"] == "工程の入力（環境変数 NDF_STAGE_INPUT）を JSON として読めない"
+
+
+def test_mvv_inputs_names_both_sources_when_neither_is_given(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("NDF_STAGE_INPUT", raising=False)
+    with pytest.raises(cli._InputError) as caught:
+        cli._mvv_inputs(SimpleNamespace(machine=None, gate="design"), repo)
+    assert caught.value.kind == "invalid"
+    assert caught.value.summary == "工程の入力（環境変数 NDF_STAGE_INPUT の JSON object か --machine <ステートマシンの ID>）が無い"
+
+
+def test_mvv_inputs_returns_the_parsed_environment_input(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    given = _plan_inputs(repo)
+    monkeypatch.setenv("NDF_STAGE_INPUT", json.dumps(given))
+    assert cli._mvv_inputs(SimpleNamespace(machine=None, gate="design"), repo) == given

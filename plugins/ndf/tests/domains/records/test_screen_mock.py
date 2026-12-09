@@ -351,3 +351,45 @@ def test_design_mock_runs_the_gate_from_the_stage_input(repo: Path, monkeypatch:
     out = cli._design_mock(_args("--design-gate"), repo)
 
     assert out["status"] == "ok" and out["outputs"]["screen_mock"]["enabled"] is False
+
+
+def test_design_mock_stops_with_invalid_when_the_stage_input_is_absent(repo: Path, monkeypatch: pytest.MonkeyPatch):
+    # design mock には --machine が無いので、要約は --machine を案内しない
+    monkeypatch.delenv("NDF_STAGE_INPUT", raising=False)
+    monkeypatch.setattr(screen_mock, "by_review", lambda *a, **k: pytest.fail("入力が無いのに確かめた"))
+
+    out = cli._design_mock(_args("--design-gate"), repo)
+
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "invalid")
+    assert out["summary"] == "工程の入力（環境変数 NDF_STAGE_INPUT の JSON object）が無い"
+
+
+def test_design_mock_names_the_unreadable_json_in_its_summary(repo: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("NDF_STAGE_INPUT", "{")
+    monkeypatch.setattr(screen_mock, "by_review", lambda *a, **k: pytest.fail("読めない入力で確かめた"))
+
+    out = cli._design_mock(_args("--design-gate"), repo)
+
+    assert out["summary"] == "工程の入力（環境変数 NDF_STAGE_INPUT）を JSON として読めない"
+
+
+@pytest.mark.parametrize("raw", ["[1, 2]", "5459", '"x"', "null"])
+def test_design_mock_stops_with_invalid_for_json_that_is_not_an_object(repo: Path, monkeypatch: pytest.MonkeyPatch, raw: str):
+    monkeypatch.setenv("NDF_STAGE_INPUT", raw)
+    monkeypatch.setattr(screen_mock, "by_review", lambda *a, **k: pytest.fail("形の違う入力で確かめた"))
+
+    out = cli._design_mock(_args("--design-gate"), repo)
+
+    assert (out["status"], out["cause"]["kind"]) == ("stopped", "invalid")
+    assert out["summary"].startswith("工程の入力（環境変数 NDF_STAGE_INPUT）の形が合わない: ")
+
+
+def test_design_mock_passes_the_checked_stage_input_to_the_review(repo: Path, monkeypatch: pytest.MonkeyPatch):
+    head = _commit_tree(repo, {f"{FOLDER}/design.md": _design()})
+    held = {**_inputs(repo, head), "branch": "sprint/x", "mode": "standard"}
+    monkeypatch.setenv("NDF_STAGE_INPUT", json.dumps(held))
+    seen: list = []
+    monkeypatch.setattr(screen_mock, "by_review", lambda inputs, hub: seen.append((inputs, hub)) or {"status": "ok"})
+
+    assert cli._design_mock(_args("--design-gate"), repo) == {"status": "ok"}
+    assert seen == [(held, cli._repo_hub)]
