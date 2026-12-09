@@ -106,7 +106,7 @@ def test_the_whole_flow_runs_on_redmine_without_touching_github(world: World, fl
     assert world.fake.issues[TICKET]["status_id"] == 5
 
     # 起票: 同じ由来のキーは 1 件になる
-    content = _file(world, "c.json", {"subject": "別の課題", "description": "範囲外の指摘"})
+    content = _file(world, "c.json", {"subject": "別のチケット", "description": "範囲外の指摘"})
     for _ in range(2):
         assert tickets("create", "--file", content, "--key", "7-a")["status"] == "ok"
     made = [n for n in world.fake.issues if n != TICKET]
@@ -115,7 +115,7 @@ def test_the_whole_flow_runs_on_redmine_without_touching_github(world: World, fl
     # 棚卸し: 開いているチケットを読み、本文の訂正とクローズを Redmine へ反映する
     assert [i["number"] for i in backlog.open_issues(world.ctx)] == made
     assert backlog.edit_body(world.ctx, made[0], "訂正した本文").sent
-    assert backlog.close_with_comment(world.ctx, made[0], "もう要らない").sent
+    assert backlog.close_with_comment(world.ctx, made[0], "もう必要ない").sent
     assert world.fake.issues[made[0]]["status_id"] == 6 and backlog.open_issues(world.ctx) == []
 
     # GitHub: Issue も PR も読まず書かず、HTTP の要求も 0 件
