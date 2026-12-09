@@ -934,6 +934,25 @@ def test_cli_row_start_resumed_end_by_sprint(repo, capsys, tmp_path):
     code, out = _cli(capsys, "row", "end", sid, "--outcome", "completed")
     next_row = {"lane": "a", "row": "r2", "input": {"kind": "sprint", "issues": [2]}, "waiting_after": []}
     assert code == 0 and _ok_row(out) == (f"スプリント {sid} の行を完了にした", {"next_row": next_row})
+    # #4558 の条件 5: 最後の行を終えると ok と次の行 null を返す（「次の行が無い」を「行が無い」と取り違えない）
+    last = _sprint_of_lane(repo, "a", "s2")
+    _cli(capsys, "row", "start", "p6", "a", "r2", "--sprint", last)
+    code, out = _cli(capsys, "row", "end", last, "--outcome", "completed")
+    assert code == 0 and _ok_row(out) == (f"スプリント {last} の行を完了にした", {"next_row": None})
+    # #4558 の条件 6: 終わった行の打ち直しは何も書かずに ok を返す（冪等）
+    before = _event_counts(repo)
+    code, out = _cli(capsys, "row", "end", last, "--outcome", "completed")
+    assert code == 0 and _ok_row(out) == (f"スプリント {last} の行を完了にした", {"next_row": None})
+    assert _event_counts(repo) == before
+
+
+def _event_counts(repo: Path) -> dict[str, int]:
+    """CLI と同じ保存先の、計画 p6 とそのレーンのステートマシンごとの事象の数。"""
+    root = command.store_root_of(repo)
+    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
+        view, _ = lane.read_plan(conn, plan.plan_id(command.repo_id(repo), "p6"))
+        ids = [view.machine_id, *(s.machine_id for s in view.lanes.values())]
+        return {i: len(store.read_events(conn, i)) for i in ids}
 
 
 def test_cli_row_by_sprint_does_not_read_the_plan(repo, capsys, tmp_path):
