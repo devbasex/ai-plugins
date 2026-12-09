@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
@@ -26,8 +25,6 @@ ENV = {"REDMINE_URL": "https://redmine.example.com/redmine"}
 
 
 def _main(tmp_path: Path, doc: Any) -> Path:
-    if not (tmp_path / ".git").exists():
-        subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     (tmp_path / ".ndf").mkdir(exist_ok=True)
     (tmp_path / ".ndf" / "project.json").write_text(json.dumps(doc), encoding="utf-8")
     return tmp_path

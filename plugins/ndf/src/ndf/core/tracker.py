@@ -19,6 +19,8 @@ from ndf import contracts
 from ndf.contracts.closing import CLOSING
 from ndf.core import places
 
+# 管理先の値 `redmine`。GitHub に書く参照の接頭辞（`redmine#<番号>`）も同じ語である
+REDMINE = "redmine"
 SUMMARY_FORM = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _PREFIX_FORM = re.compile(r"[a-z0-9-]+(/[a-z0-9-]+)*/")
 _BARE = re.compile(r"(?<![\w/#])#(\d+)\b")
@@ -45,8 +47,9 @@ class RedmineConfig:
 
 
 def _project_doc(main: Path) -> Any:
+    """メインディレクトリ `main` の `.ndf/project.json`。`main` から直に読み、git を起動しない（PR 5508 の指摘 r1-2）。"""
     try:
-        return json.loads(places.settings_path("project", main).read_text(encoding="utf-8"))
+        return json.loads((main / places.file_relpath("project")).read_text(encoding="utf-8"))
     except (OSError, ValueError, places.PlaceError):  # noqa: NDF401 ファイル: 読めない・壊れた設定は未設定として扱う
         return None
 
@@ -149,7 +152,12 @@ def ticket_url(cfg: RedmineConfig, number: int) -> str:
 
 def github_ref(number: int) -> str:
     """GitHub に書く参照。"""
-    return f"redmine#{int(number)}"
+    return f"{REDMINE}#{int(number)}"
+
+
+def ref_prefix(main: Path) -> str:
+    """GitHub に書く参照の接頭辞。`redmine` のリポジトリなら `redmine`、ほかは空（今の `#<番号>` の形）。"""
+    return REDMINE if kind_of(main) == REDMINE else ""
 
 
 def bare_refs(text: str, numbers: Collection[int]) -> tuple[str, ...]:
@@ -168,19 +176,21 @@ def _bare_number(target: str) -> Optional[int]:
     return int(target[1:]) if re.fullmatch(r"#\d+", target) else None
 
 
-def is_work_branch(branch: str, main: Path) -> bool:
-    """作業の全体のブランチか。`sprint/` は接頭辞だけで照らし、`redmine` では `<branch_prefix><数字>-` も。git を読まない。"""
-    if branch.startswith("sprint/"):
-        return True
-    if kind_of(main) != "redmine":
-        return False
-    doc = _project_doc(main)
+def prefix_fits(doc: Any, branch: str) -> Optional[bool]:
+    """設定の本文 `doc` が `redmine` で、`branch` が `<branch_prefix><数字>-` で始まるか。`redmine` で接頭辞を読めなければ None。"""
     issues = doc.get("issues") if isinstance(doc, Mapping) else None
-    raw = issues.get("redmine") if isinstance(issues, Mapping) else None
+    if not isinstance(issues, Mapping) or issues.get("primary") != "redmine":
+        return False
+    raw = issues.get("redmine")
     prefix = raw.get("branch_prefix") if isinstance(raw, Mapping) else None
     if not isinstance(prefix, str) or not _PREFIX_FORM.fullmatch(prefix):
-        return False
+        return None
     return re.match(re.escape(prefix) + r"\d+-", branch) is not None
+
+
+def is_work_branch(branch: str, main: Path) -> bool:
+    """作業の全体のブランチか。`sprint/` は接頭辞だけで照らし、`redmine` では `<branch_prefix><数字>-` も。git を読まない。"""
+    return branch.startswith("sprint/") or prefix_fits(_project_doc(main), branch) is True
 
 
 def work_branch_name(cfg: RedmineConfig, number: int, summary: str) -> str:

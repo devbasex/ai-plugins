@@ -135,3 +135,55 @@ def test_trash_requires_approved_names(main_repo: Path, capsys: pytest.CaptureFi
     assert code != 0 and out["cause"]["kind"] == "invalid"
     code, out = _run(capsys, last_result, "--cwd", str(main_repo), "trash", "--ref", "develop")
     assert code == 0 and out["metrics"] == {"removed": 0, "candidates": 0}
+
+
+REDMINE = {
+    "primary": "redmine",
+    "redmine": {"project": "ndf", "statuses": {"done": 5, "rejected": 6, "reopen": 2}, "branch_prefix": "feature/"},
+}
+
+
+def _to_redmine(main: Path, run_git: Callable) -> None:
+    """メインディレクトリの設定の管理先を Redmine にする（#5418 の受け入れ条件 19）。"""
+    path = main / ".ndf" / "project.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**doc, "issues": REDMINE}), encoding="utf-8")
+    run_git(main, "commit", "-q", "-am", "redmine")
+
+
+def test_create_names_the_work_branch_from_the_ticket_and_summary(
+    main_repo: Path, run_git: Callable, capsys: pytest.CaptureFixture[str], last_result: Callable
+) -> None:
+    """`--ticket` と `--summary` で `<branch_prefix><番号>-<要約>` のブランチを作る（#5418 の受け入れ条件 19）。"""
+    _to_redmine(main_repo, run_git)
+    code, out = _run(capsys, last_result, "--cwd", str(main_repo), "create", "--ticket", "123", "--summary", "add-x")
+    assert code == 0 and out["outputs"]["branch"] == "feature/123-add-x"
+    assert run_git(main_repo, "branch", "--list", "feature/123-add-x").strip()
+
+
+@pytest.mark.parametrize("argv", [("--ticket", "123", "--summary", "Add_X"), ("--ticket", "123"), ("sprint/x",), ("feature/foo",)])
+def test_create_on_redmine_refuses_a_new_branch_off_the_form(
+    main_repo: Path, run_git: Callable, capsys: pytest.CaptureFixture[str], last_result: Callable, argv: tuple[str, ...]
+) -> None:
+    """要約の形の違い・新しく切る `sprint/`・形の違う `<branch_prefix>` の名前は作らずに止まる（#5418 の受け入れ条件 19）。"""
+    _to_redmine(main_repo, run_git)
+    code, out = _run(capsys, last_result, "--cwd", str(main_repo), "create", *argv)
+    assert code == 2 and out["cause"]["kind"] == "invalid"
+    assert len(run_git(main_repo, "worktree", "list").splitlines()) == 1
+
+
+@pytest.mark.parametrize("branch", ["sprint/old", "feature/foo", "feat/issue-12-x"])
+def test_create_on_redmine_keeps_existing_and_issue_branches(
+    main_repo: Path, run_git: Callable, capsys: pytest.CaptureFixture[str], last_result: Callable, branch: str
+) -> None:
+    """既にあるブランチと Issue ごとのブランチは、今のとおりその名前で作る（#5418 の受け入れ条件 19）。"""
+    _to_redmine(main_repo, run_git)
+    if not branch.startswith("feat/"):
+        run_git(main_repo, "branch", branch)
+    code, out = _run(capsys, last_result, "--cwd", str(main_repo), "create", branch)
+    assert code == 0 and out["outputs"]["branch"] == branch
+
+
+def test_create_off_redmine_keeps_a_new_sprint_branch(main_repo: Path, capsys: pytest.CaptureFixture[str], last_result: Callable) -> None:
+    code, out = _run(capsys, last_result, "--cwd", str(main_repo), "create", "sprint/x")
+    assert code == 0 and out["outputs"]["branch"] == "sprint/x"

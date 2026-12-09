@@ -18,16 +18,19 @@
 - 保存先が既にある・ブランチ名として使えないときは作らずに止める。保存先 `.worktrees/` は用意するときに中の `.gitignore` で
   無視させるので、根の `.gitignore` の登録は求めず、書き換えもしない
 - worktree の設定があるリポジトリでは、個人設定の無視の行を `.ndf/.gitignore` に用意する。足せなければ警告にして作る
+- 管理先が `redmine` のリポジトリでは、作業の全体のブランチを `--ticket` と `--summary` から `<branch_prefix><番号>-<要約>` に
+  組み立てる。新しく切る `sprint/` と、`<branch_prefix>` で始まり形の違う名前は止める。既にあるブランチは止めない（`ticket_branch`。#5418）
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters.git import Git, mask_urls, tracking_refspec
-from ndf.core import places
+from ndf.core import places, tracker
 from ndf.domains.worktree import ndf_settings, repo, setup
 
 
@@ -56,6 +59,45 @@ def start_branch(main_dir: Path) -> str:
         return ndf_settings.sprint_start(main_dir)
     except ndf_settings.NdfSettingsError as exc:
         raise CreateError("precondition", str(exc)) from exc
+
+
+def ticket_branch(main: Path, name: Optional[str], ticket: Optional[int], summary: Optional[str], exists: bool) -> str:
+    """作るブランチの名前。`--ticket` と `--summary` なら `<branch_prefix><番号>-<要約>`、名前を丸ごと渡せばその名前。
+
+    `redmine` で新しく切る `sprint/` と、`<branch_prefix>` で始まり `<branch_prefix><数字>-<要約>` でない名前は `CreateError`
+    （invalid）で止める（作業の全体のブランチと判定されない名前を作らない）。既にあるブランチ（`exists`）は止めない。"""
+    hint = "--ticket <番号> --summary <英小文字・数字を - でつないだ要約> で作る"
+    if ticket is not None or summary is not None:
+        if name is not None or ticket is None or summary is None:
+            raise CreateError("invalid", f"ブランチ名か、--ticket と --summary の組のどちらかを渡す（{hint}）")
+        try:
+            return tracker.work_branch_name(tracker.redmine_config(main, {}), ticket, summary)
+        except (tracker.ConfigError, tracker.RefError) as exc:
+            raise CreateError("invalid", str(exc)) from exc
+    if name is None:
+        raise CreateError("invalid", f"ブランチ名を渡す（作業の全体のブランチは {hint}）")
+    if exists or tracker.kind_of(main) != "redmine":
+        return name
+    if name.startswith("sprint/"):
+        raise CreateError("invalid", f"管理先が redmine のリポジトリでは sprint/ のブランチを新しく切らない: {name}（{hint}）")
+    try:
+        prefix = tracker.redmine_config(main, {}).branch_prefix
+    except tracker.ConfigError as exc:
+        raise CreateError("invalid", str(exc)) from exc
+    if name.startswith(prefix) and not re.fullmatch(re.escape(prefix) + r"\d+-" + tracker.SUMMARY_FORM.pattern, name):
+        raise CreateError("invalid", f"{prefix} で始まるブランチは {prefix}<番号>-<要約> の形で作る: {name}（{hint}）")
+    return name
+
+
+def resolve_branch(main_dir: Path, name: Optional[str], ticket: Optional[int], summary: Optional[str], git: Optional[Git] = None) -> str:
+    """`ndf worktree create` が作るブランチの名前（`ticket_branch`）。既にあるかはローカルとリモートの今の参照で見る（取得の前）。
+
+    既にあるかを使うのは管理先が `redmine` のときだけなので、ほかのリポジトリでは git を起動しない。名前の形は `create` で確かめる。"""
+    if name is None or tracker.kind_of(main_dir) != "redmine":
+        return ticket_branch(main_dir, name, ticket, summary, False)
+    g = git if git is not None else Git(main_dir)
+    exists = g.has_ref(f"refs/heads/{name}") or g.has_ref(f"refs/remotes/{g.remote()}/{name}")
+    return ticket_branch(main_dir, name, ticket, summary, exists)
 
 
 def _check_name(git: Git, branch: str) -> None:

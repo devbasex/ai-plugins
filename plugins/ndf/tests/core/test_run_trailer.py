@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from ndf.core import run_trailer_decide as rt
+from ndf.core import tracker
 
 RUN = "5d1c9e0a44b7"
 TABLES = ((7, "issues/7/requirements.md"), (9, "issues/9/requirements.md"))
@@ -48,3 +49,19 @@ def test_a_broken_value_is_none() -> None:
     assert rt.parse_trailer(_body(f"対象の Issue: 七\n実行: {RUN}\nモード: standard")) is None
     assert rt.parse_trailer(_body(f"対象の Issue: #7\n確認の表: issues/x.md\n実行: {RUN}\nモード: standard")) is None
     assert rt.parse_trailer(_body("対象の Issue: #7\nモード: standard")) is None
+
+
+def test_redmine_lines_use_the_ticket_ref_and_read_back_with_the_same_prefix() -> None:
+    # #5418 の受け入れ条件 21: 「対象の Issue」と「確認の表」の番号を `redmine#<番号>` で書き、同じ形で読む
+    lines = rt.run_lines([7, 9], TABLES, RUN, "standard", prefix="redmine")
+    assert lines.splitlines()[:2] == ["対象の Issue: redmine#7 redmine#9", "確認の表: redmine#7 issues/7/requirements.md"]
+    assert rt.parse_trailer(_body(lines), prefix="redmine") == rt.Trailer((7, 9), TABLES, RUN, "standard")
+
+
+def test_redmine_lines_carry_no_bare_number() -> None:
+    assert not tracker.bare_refs(rt.run_lines([7, 9], TABLES, RUN, "standard", prefix="redmine"), [7, 9])
+
+
+def test_bare_lines_are_not_read_as_redmine_and_redmine_lines_not_as_bare() -> None:
+    assert rt.parse_trailer(_body(rt.run_lines([7], (), RUN, "standard")), prefix="redmine") is None
+    assert rt.parse_trailer(_body(rt.run_lines([7], (), RUN, "standard", prefix="redmine"))) is None
