@@ -17,7 +17,7 @@ plugins/ndf/src/ndf/
 
 依存の向き: `github_report` は `github_limits` だけを使う。`github` と `github_queue` が `github_report` を使い、`github_stops` が `github_queue` と `github_report` を使う。逆向きの依存は作らない。
 
-分け方の理由: `github.py`（989 行）と `cli.py`（988 行）は、行数の上限（1000 行）に近く、足す処理が入らない。設計書は文を作る関数を `adapters/github.py` に置くとしているので、`github.py` は `github_reason`・`token_hint`・`TOKEN_ENV` を同じ名前で取り込み、呼び出し側には `github.py` の名前として見せる。`github_queue.py` は `github.py` から取り込まれる側なので、`github_report` を直接使って循環を避ける。
+分け方の理由: `github.py`（989 行）と `cli.py`（988 行）は、行数の上限（1000 行）に近く、足す処理が入らない。設計書は、文を作る関数を `adapters/github.py` に置くとしている。そのため `github.py` は、`github_reason`・`token_hint`・`TOKEN_ENV` を同じ名前で取り込み、呼び出し側には `github.py` の名前として見せる。`github_queue.py` は `github.py` から取り込まれる側なので、`github_report` を直接使って循環を避ける。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -56,7 +56,12 @@ plugins/ndf/src/ndf/
 
 `Failure` には `plain: Optional[str] = None` を足す。`str(exc)` の中身は変えない。内部の見分け（`NOTHING_TO_SYNC_TEXT`・`TRANSIENT_PHRASES`）がこれを読むためである。
 
-`GitHubError(...)` を直接作っている所は、`GitHubError.local(...)` に替える。2026-12-07 の時点で、`github.py`・`github_actions.py`・`github_queue.py`・`github_rules.py`・`merge_queue.py`・`release/notes.py`・`core/release_config.py` にある。子の `PermissionUnknown` の `plain` は、利用者の login を含まない決まった文にする。`cli_floor.refuse_old("gh", "gh", GitHubError)` には、`GitHubError.local` を渡す。
+`GitHubError(...)` を直接作っている所は、`GitHubError.local(...)` に替える。2026-12-07 の時点で、次のファイルにある。
+
+- `github.py`・`github_actions.py`・`github_queue.py`・`github_rules.py`・`merge_queue.py`
+- `release/notes.py`・`core/release_config.py`
+
+子の `PermissionUnknown` の `plain` は、利用者の login を含まない決まった文にする。`cli_floor.refuse_old("gh", "gh", GitHubError)` には、`GitHubError.local` を渡す。
 
 ### 単体テストの観点
 
@@ -188,7 +193,7 @@ plugins/ndf/src/ndf/
 
 ### 包み直す所
 
-2026-12-07 に `GitHubError` を受ける `except` 節を調べた結果である。設計書の決定 3 が挙げる所に加えて、`notes.py`・`tagging.py`・`trail.py`・`dispatch.py`・`assembled_pulls.py`・`github_queue.py`・`github.py` にも、同じ形があった。
+2026-12-07 に `GitHubError` を受ける `except` 節を調べた結果である。設計書の決定 3 が挙げる所のほかにも、同じ形があった。見つけた所は `notes.py`・`tagging.py`・`trail.py`・`dispatch.py`・`assembled_pulls.py`・`github_queue.py`・`github.py` である。
 
 | ファイル | 所 | 替える中身 |
 | --- | --- | --- |

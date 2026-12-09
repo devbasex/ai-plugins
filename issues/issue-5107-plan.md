@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5107-requirements.md](./issue-5107-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5107 ）。受け入れ条件は `5107:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5107-design.md](./issue-5107-design.md)。詳細設計書: [issue-5107-design-detail.md](./issue-5107-design-detail.md)
+- 要求仕様: [issue-5107-requirements.md](./issue-5107-requirements.md) 。課題は https://github.com/devbasex/ai-plugins/issues/5107 である。受け入れ条件は `5107:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5107-design.md](./issue-5107-design.md) 。詳細設計書: [issue-5107-design-detail.md](./issue-5107-design-detail.md)
 - モード: `standard`（`release-steps approval-check` の結果という公開インタフェースに触れ、スプリントの課題が 4 件あるため）
 
 ## 修正対象
@@ -42,14 +42,20 @@
 
 ### Task 2: GitHub の誤りから、応答の本文を含まない理由の文と token の案内を作る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/adapters/github_limits.py`・`github_report.py`・`github.py`・`github_queue.py`・`github_actions.py`・`github_rules.py`・`merge_queue.py`、`plugins/ndf/src/ndf/core/release_config.py`、`plugins/ndf/tests/adapters/test_github_report.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/adapters/github_limits.py`・`github_report.py`・`github.py`・`github_queue.py`
+  - `plugins/ndf/src/ndf/adapters/github_actions.py`・`github_rules.py`・`merge_queue.py`
+  - `plugins/ndf/src/ndf/core/release_config.py`
+  - `plugins/ndf/tests/adapters/test_github_report.py`
 - **変更内容:** 修正対象の表の adapters の行と `release_config.py` の行のとおり（設計書の決定 2・3）
 - **満たす受け入れ条件:** 5107:3
 - **進め方:** 失敗するテスト（設計書のテスト設計の 3、3 の宣言の取り違え、3 の権限の不足でない誤り、決定 3 の GraphQL と区別できる印の行）→ 通す最小の実装 → 整理
 
 ### Task 3: `release-steps` の止まりの種類を GitHub の誤りの中身で決める
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/release/github_stops.py`・`plugins/ndf/src/ndf/domains/release/cli.py`・`plugins/ndf/tests/domains/release/test_release_steps_cli.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/release/github_stops.py`・`plugins/ndf/src/ndf/domains/release/cli.py`
+  - `plugins/ndf/tests/domains/release/test_release_steps_cli.py`
 - **変更内容:** `github_stops` を新設し、`_stopped_of` が `GitHubError` の止まりを任せる。範囲は `release-steps` のすべてのサブコマンドである（設計書の決定 1）
 - **満たす受け入れ条件:** 5107:1・5107:2・5107:4・5107:5・5107:6
 - **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・4・5・6 と決定 1 の範囲の行）→ 通す最小の実装（Task 1 のテストも通る）→ 整理
@@ -63,7 +69,10 @@
 
 ### Task 5: GitHub の誤りを包み直す所と書き手の案内を共通の文にする
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/release/` の `land.py`・`land_outcome.py`・`record.py`・`record_unversioned.py`・`assemble.py`・`notes.py`・`tagging.py`・`trail.py`・`dispatch.py`・`assembled_pulls.py`、`plugins/ndf/tests/domains/release/test_release_approval.py`・`test_release_steps_cli.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/release/` の `land.py`・`land_outcome.py`・`record.py`・`record_unversioned.py`
+  - 同じディレクトリの `assemble.py`・`notes.py`・`tagging.py`・`trail.py`・`dispatch.py`・`assembled_pulls.py`
+  - `plugins/ndf/tests/domains/release/test_release_approval.py`・`test_release_steps_cli.py`
 - **変更内容:** 詳細設計書の「包み直す所」の表のとおり。失敗の扱い（送出する型・止まりの種類・後始末）は変えず、文だけを変える
 - **満たす受け入れ条件:** 5107:3
 - **進め方:** 失敗するテスト（設計書のテスト設計の決定 3 のマージの後処理と記録、包み直す経路、決定 2 の記録のステップと既存の案内の行）→ 通す最小の実装 → 整理

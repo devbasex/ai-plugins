@@ -4,7 +4,7 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5125-requirements.md](./issue-5125-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5125 ）。受け入れ条件は `5125:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 要求仕様: [issue-5125-requirements.md](./issue-5125-requirements.md)。課題は https://github.com/devbasex/ai-plugins/issues/5125 である。受け入れ条件は `5125:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
 - 設計書: [issue-5125-design.md](./issue-5125-design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 1・シグネチャを変える関数 0）
 - モード: `standard`（止まったときの理由の文という公開インタフェースに触れ、スプリントの課題が 4 件あるため）
 
@@ -27,14 +27,19 @@
 
 ### Task 1: 3 行を今と同じに比べる振る舞いを縛る退行テスト
 
-- **対象ファイル:** `plugins/ndf/tests/domains/release/test_release_approval.py`・`plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`
+- **対象ファイル:**
+  - `plugins/ndf/tests/domains/release/test_release_approval.py`
+  - `plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`
 - **変更内容:** 設計書のテスト設計の 6・7・8 の行を縛るテストを足す。今のコードで通ることを確かめる
 - **満たす受け入れ条件:** 5125:6・5125:7・5125:8
 - **進め方:** 今の振る舞いを縛るテストを書き、直す前のコードで通ることを確かめてコミットする
 
 ### Task 2: 3 行を比べる共通の関数で、読めない書き方と行が無いことを見分け、読める書き方の例を添える
 
-- **対象ファイル:** `plugins/ndf/src/ndf/core/release_approval.py`・`plugins/ndf/tests/domains/release/test_release_approval.py`・`plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/core/release_approval.py`
+  - `plugins/ndf/tests/domains/release/test_release_approval.py`
+  - `plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`
 - **変更内容:** 修正対象の表の `release_approval.py` の 3 行のとおり。数える行の形は設計書の決定 2 に従う
 - **満たす受け入れ条件:** 5125:1・5125:2・5125:3・5125:5
 - **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・3・5 の行。3 は文の途中で見出しの語に触れただけの行も、5 は表の 1 列目と 2 列目以降・箇条書き・太字・引用も置く）→ 通す最小の実装 → 整理。Task 1 のテストも通ることを確かめる
@@ -50,7 +55,7 @@
 
 （`ndf plan units render` が単位のファイルから表を作る。手で書かない）
 
-分け方の理由: 見込みの差分は 400 行を下回るので、課題 1 つを 1 つの単位にする。#5066 と #5107 の単位が同じテストのファイル（`test_docrebuild_gate.py`・`test_release_approval.py`）を触るので、小さいこの単位を先に流し、2 つの単位はこの単位の後に置く。
+分け方の理由: 見込みの差分は 400 行を下回るので、課題 1 つを 1 つの単位にする。#5066 と #5107 の単位が同じテストのファイル（`test_docrebuild_gate.py`・`test_release_approval.py`）を触る。そのため、小さいこの単位を先に流し、2 つの単位はこの単位の後に置く。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |

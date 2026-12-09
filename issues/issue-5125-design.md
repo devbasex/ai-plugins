@@ -15,11 +15,13 @@ graph TD
     C --> F[違う行ごとに<br/>見出し 値か「行が無い」]
 ```
 
-- 3 行を比べるのは、[release_approval.py](../plugins/ndf/src/ndf/core/release_approval.py) の `material_wrong` の 1 か所である。次の 2 つのコマンドがこれを呼ぶ
-  - 承認資料を読み手役に読ませるコマンド（[docrebuild/gate.py](../plugins/ndf/src/ndf/domains/docrebuild/gate.py) の `material_mismatch`）。止まりの種類は `precondition` である
-  - 承認資料を PR に示すコマンド（[release/trail.py](../plugins/ndf/src/ndf/domains/release/trail.py) ）。止まりの種類は `refused`（`TrailError`）である
+- 3 行を比べるのは `material_wrong` の 1 か所である。この関数は [release_approval.py](../plugins/ndf/src/ndf/core/release_approval.py) にあり、次の 2 つのコマンドが呼ぶ
+  - 承認資料を読み手役に読ませるコマンド。[docrebuild/gate.py](../plugins/ndf/src/ndf/domains/docrebuild/gate.py) の `material_mismatch` が呼ぶ。止まりの種類は `precondition` である
+  - 承認資料を PR に示すコマンド。[release/trail.py](../plugins/ndf/src/ndf/domains/release/trail.py) が呼ぶ。止まりの種類は `refused`（`TrailError`）である
 - `material_wrong` は `material_fixed` で 3 行を読む。`material_fixed` は、提示したコミットの行が読めないか、値が 40 桁の SHA で始まらなければ None を返す。そのときは 3 行とも「（行が無い）」になる。マージ先と設定のバージョンの行が読める書き方で書いてあっても、提示したコミットの行が読めなければ「行が無い」と表示される
-- `material_fixed` と `line_value` は、次の 2 つも使う。PR に示した提示のコメントを読む処理（`parse_request`）と、承認の記録の判定（[approval_decide.py](../plugins/ndf/src/ndf/domains/release/approval_decide.py) の `material_head`）である。提示のコメントは、先頭の部分（最初の空行まで）と、その後ろにコピーした承認資料の両方に、同じ見出しで始まる行を持つ。そのため、先頭の部分だけから読んでいる（`parse_request` の説明）
+- `material_fixed` と `line_value` は、次の 2 つも使う
+  - 承認資料を PR に示したコメント（以下、提示のコメント）を読む処理（`parse_request`）。提示のコメントは、先頭の部分（最初の空行まで）と、その後ろにコピーした承認資料の両方に、同じ見出しで始まる行を持つ。そのため、先頭の部分だけから読んでいる（`parse_request` の説明）
+  - 承認の記録の判定。[approval_decide.py](../plugins/ndf/src/ndf/domains/release/approval_decide.py) の `material_head` である
 - **根本原因**: 比べる関数が、行を読めなかった理由を区別せず、読めないときの表示に読める書き方を含めていない
 
 ## 文脈と制約
@@ -65,7 +67,7 @@ graph TD
 | `マージ先:` | `` マージ先: `<ブランチ名>` `` |
 | `設定のバージョン:` | `` 設定のバージョン: `<マージ先の .ndf/project.json の blob ID（40 桁）>` `` |
 
-`設定のバージョン:` の値は、マージ先のブランチにある設定ファイル `.ndf/project.json` の Git の blob ID である（照合に使う値は `release_config.ConfigPair` の `base.oid`）。マージ先のコミットの SHA ではない。
+`設定のバージョン:` の値は、マージ先のブランチにある設定ファイル `.ndf/project.json` の Git の blob ID である。照合に使う値は `release_config.ConfigPair` の `base.oid` である。マージ先のコミットの SHA ではない。
 
 ## 決定の記録
 
@@ -73,7 +75,7 @@ graph TD
 
 - 質問: 箇条書き・表・太字で書いた 3 行も読めるようにするか（要求仕様の「未決」）
 - 選んだ案: 読めるようにしない。読み方は今と同じく、行頭から見出しで始まる行だけを読む。読めないときは決定 2 の表示で書き方を直させる
-- 理由: 読む関数（`line_value`・`material_fixed`）は、PR の提示のコメントと承認の記録の判定にも使われる。承認がどのコミットに結び付くかを決める関数である。読み方を緩めると、同じ見出しで始まる箇条書きの行を先に読むおそれがある。そうした行は、承認資料の変更点の一覧に現れうる。リリースの承認資料には、その版に入る各 PR の「利用者向けの変化」を写した変更点の一覧が入る。承認資料の 3 行を扱う変更がその版に入ると、`` - 提示したコミット: の行を箇条書きで書くと… `` のような箇条書きの行が一覧に入る。この Issue（#5125）の直しを出す版の変更点が、まさにその例になる。資料を作るコマンドは 3 行を一覧より前に書くが、箇条書きを読むようにすると、次の場合にその行を対象のコミットの行として読む。本当の 3 行が消えているか別の書き方になっている場合と、人が資料を並べ替えて一覧が 3 行より前に来た場合である。資料を作るコマンド（`release-steps materials`）は、読める書き方で書く。書き方を直す手間は、直した人が書き換えた行だけで済む
+- 理由: 読む関数（`line_value`・`material_fixed`）は、PR の提示のコメントと承認の記録の判定にも使われる。承認がどのコミットに結び付くかを決める関数である。読み方を緩めると、同じ見出しで始まる箇条書きの行を先に読むおそれがある。そうした行は、承認資料の変更点の一覧に現れうる。リリースの承認資料には、そのバージョンに入る各 PR の「利用者向けの変化」を写した変更点の一覧が入る。承認資料の 3 行を扱う変更がそのバージョンに入ると、`` - 提示したコミット: の行を箇条書きで書くと… `` のような箇条書きの行が一覧に入る。この Issue（#5125）の直しを出すバージョンの変更点が、まさにその例になる。資料を作るコマンドは 3 行を一覧より前に書くが、箇条書きを読むようにすると、次の場合にその行を対象のコミットの行として読む。本当の 3 行が消えているか別の書き方になっている場合と、人が資料を並べ替えて一覧が 3 行より前に来た場合である。資料を作るコマンド（`release-steps materials`）は、読める書き方で書く。書き方を直す手間は、直した人が書き換えた行だけで済む
 - 採らなかった案: 行頭の箇条書きの記号・表の区切り・太字の記号を外してから読む（変更点の一覧の行を読むおそれがあり、提示のコメントの読み方も同時に変わる）
 - 採らなかった案: 比べるときだけ緩く読み、提示と承認の記録は今の読み方のままにする（同じ資料を 2 通りに読むことになり、比べた値と承認が結び付く値が食い違いうる）
 - 代償: 承認資料を箇条書きや表に整えた人は、3 行だけを書き直す必要が残る
@@ -100,7 +102,7 @@ graph TD
 
 ## 影響と危険
 
-- **働く範囲**: NDF を入れたすべてのリポジトリの、リリースの承認資料の確かめ（`ndf document-rebuild gate --gate release` と `release-steps present`）
+- **働く範囲**: NDF を入れたすべてのリポジトリの、リリースの承認資料の確かめ。確かめるのは `ndf document-rebuild gate --gate release` と `release-steps present` である
 - **プロジェクトごとに違うもの**: 無い。見出しの文字は NDF が持つ（[approval_words.py](../plugins/ndf/src/ndf/core/approval_words.py) と `release_approval`）
 - **当たるモード**: リリースの承認ゲートを通るすべてのモード
 - 壊れうる箇所: `material_fixed` と `line_value` は変えないので、提示のコメントと承認の記録の読み方は変わらない。`material_wrong` を使う 2 つのコマンドの理由の文は、行が読めない場合だけ変わる。今のテストに「（行が無い）」を期待値にしたものは無い（上の互換性の行の検索）

@@ -341,7 +341,15 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 - `keep_fix` が差分を作るのは作業ファイルからで、コミットからではない
 - `apply_kept` が `Precondition` を送出するときは、何も当てず、残した直しを消さない
 
-副作用: `commit_fixed`・`apply_kept`・`restore_start` は worktree を、`push_commit` はリモートを、`write_sending`・`keep_fix`・`drop_pr_files` は保存先を、`write_pushed` は記録を、`push_fixed` はこれらの全部を変える。
+副作用（関数ごとに変えるもの）:
+
+| 関数 | 変えるもの |
+| --- | --- |
+| `commit_fixed`・`apply_kept`・`restore_start` | worktree |
+| `push_commit` | リモート |
+| `write_sending`・`keep_fix`・`drop_pr_files` | 保存先 |
+| `write_pushed` | 記録 |
+| `push_fixed` | これらの全部 |
 
 ### 内部のデータと定数
 

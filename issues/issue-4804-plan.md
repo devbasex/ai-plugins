@@ -4,7 +4,7 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4804-requirements.md](./issue-4804-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4804 ）。受け入れ条件は `4804:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 要求仕様: [issue-4804-requirements.md](./issue-4804-requirements.md)。課題は https://github.com/devbasex/ai-plugins/issues/4804 である。受け入れ条件は `4804:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
 - 設計書: [issue-4804-design.md](./issue-4804-design.md)。詳細設計書: [issue-4804-design-detail.md](./issue-4804-design-detail.md)
 - モード: `standard`（関数を新設し、スプリントの課題が 4 件あるため）
 
@@ -41,7 +41,11 @@
 
 ### Task 3: 値を決める時点で既定値の中の差し込みを埋め、足りない値で止める
 
-- **対象ファイル:** `plugins/ndf/src/ndf/core/route/fill.py`・`plugins/ndf/src/ndf/core/route/__init__.py`・`plugins/ndf/tests/route/test_templates.py`・`plugins/ndf/tests/route/test_flows.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/core/route/fill.py`
+  - `plugins/ndf/src/ndf/core/route/__init__.py`
+  - `plugins/ndf/tests/route/test_templates.py`
+  - `plugins/ndf/tests/route/test_flows.py`
 - **変更内容:** `default_deps`・`fill_defaults` を新設し、`_used_by`・`resolve` から使う（設計書の決定 1〜3）。`--set`・`--add` で渡した値の中は埋めない。実行のときの差し込み `{state_dir}` は残す
 - **満たす受け入れ条件:** 4804:1・4804:2・4804:3・4804:5・4804:6
 - **進め方:** 失敗するテスト（設計書のテスト設計の 2・3・5・5 の前後に字がある要素・6・決定 1 の型ごとの結果・決定 3 の実行の行）→ 通す最小の実装（Task 2 のテストも通る）→ 整理
@@ -57,7 +61,7 @@
 
 （`ndf plan units render` が単位のファイルから表を作る。手で書かない）
 
-分け方の理由: プレリファクタリングは振る舞いを変えない変更なので、レビューで直しと区別できるよう 1 つの単位に分けて先に流す（`implementation-plan` の `pre-refactoring.md` の「先に整えると決めたら」）。直しの 3 タスクは同じ関数とテストのファイルを順に触るので、1 つの単位にまとめる。
+分け方の理由: プレリファクタリングは振る舞いを変えない変更である。レビューで直しと区別できるよう、1 つの単位に分けて先に流す（`implementation-plan` の `pre-refactoring.md` の「先に整えると決めたら」）。直しの 3 タスクは同じ関数とテストのファイルを順に触るので、1 つの単位にまとめる。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |

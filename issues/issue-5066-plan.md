@@ -4,7 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5066-requirements.md](./issue-5066-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5066 ）。受け入れ条件は `5066:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 要求仕様: [issue-5066-requirements.md](./issue-5066-requirements.md)。受け入れ条件は `5066:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 課題: https://github.com/devbasex/ai-plugins/issues/5066 
 - 設計書: [issue-5066-design.md](./issue-5066-design.md)。詳細設計書: [issue-5066-design-detail.md](./issue-5066-design-detail.md)
 - モード: `standard`（関数とモジュールを新設し、スプリントの課題が 4 件あるため）
 
@@ -34,13 +35,28 @@
 | `plugins/ndf/docs/contracts/commands.md`（`ndf check --write-spec` で作り直す）・`plugins/ndf/skills/development-workflow/references/approval-request.md`・`plugins/ndf/skills/release/references/release-steps.md`・`docs/specifications/ndf-reading-check-before-approval-gate.md` | 追いつかせる手順と新しい流れを書く |
 | `plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`・`plugins/ndf/tests/core/converge/test_converge_locks.py` と `plugins/ndf/tests/` の下の新しいテスト | 設計書のテスト設計を確かめる。既存の `test_stops_without_records` の偽の担当は、受け取った作業ディレクトリへ書く形に直す |
 
-新しいテストのファイルは次の名前にする: `tests/core/test_worker_busy.py`・`tests/domains/docrebuild/test_gate_workspace.py`・`test_gate_publish.py`・`test_catchup.py`・`test_docrebuild_gate_worktree.py`・`tests/progress/test_run_review_again.py`。`test_docrebuild_gate.py` が 998 行で、確認の流れのテストを足せないためである。
+新しいテストのファイルは次の名前にする。`test_docrebuild_gate.py` が 998 行で、確認の流れのテストを足せないためである。
 
-見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` と、`ndf check --write-spec` が作り直す `plugins/ndf/docs/contracts/commands.md` は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*' ':(exclude)plugins/ndf/docs/contracts/commands.md'`）。
+- `tests/core/test_worker_busy.py`
+- `tests/domains/docrebuild/test_gate_workspace.py`・`test_gate_publish.py`
+- 同じディレクトリの `test_catchup.py`・`test_docrebuild_gate_worktree.py`
+- `tests/progress/test_run_review_again.py`
+
+見込みの行数は追加と削除の和である。工程が書く `issues/issue-*` と、`ndf check --write-spec` が作り直す `plugins/ndf/docs/contracts/commands.md` は数えない。数え方は次のコマンドである。
+
+```bash
+git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*' ':(exclude)plugins/ndf/docs/contracts/commands.md'
+```
 
 ## タスク分解
 
-分け方と順番の理由: `gate.py` は 868 行で、新しい流れを足すと行数の上限（1,000 行）を超える。そこで最初に、記録の書き込みを `gate_records.py` へ移す（プレリファクタリング）。種類は不具合なので、次に再現のテストを置く。その後は依存の向きに沿って、共有の部品（担当の実行中の印 → worktree の所有と回収、追いつかせる条件）を先に作り、それを使う確認の流れ（担当の作業ディレクトリでの確かめ → 確かめた版の送り）へ切り替え、最後に止まった回の直しの保持と手順書を足す。追いつかせる条件は、確認の結果に条件が無ければ今の流れのままなので、確認の流れより先に入れても振る舞いを変えない。
+分け方と順番の理由: `gate.py` は 868 行で、新しい流れを足すと行数の上限（1,000 行）を超える。そこで最初に、記録の書き込みを `gate_records.py` へ移す（プレリファクタリング）。種類は不具合なので、次に再現のテストを置く。その後は依存の向きに沿って、次の順に進める。
+
+1. 共有の部品（担当の実行中の印 → worktree の所有と回収、追いつかせる条件）を先に作る
+2. それを使う確認の流れ（担当の作業ディレクトリでの確かめ → 確かめた版の送り）へ切り替える
+3. 最後に、止まった回の直しの保持と手順書を足す
+
+追いつかせる条件は、確認の結果に条件が無ければ今の流れのままなので、確認の流れより先に入れても振る舞いを変えない。
 
 ### Task 1: 記録の書き込みを `gate.py` から `gate_records.py` へ移す（振る舞いを変えない）
 
@@ -58,49 +74,86 @@
 
 ### Task 3: 担当の実行中の印を持ち、子孫がすべて終わるまで `ndf worker run` を終えない
 
-- **対象ファイル:** `plugins/ndf/src/ndf/core/worker_busy.py`・`plugins/ndf/src/ndf/core/worker.py`・`plugins/ndf/src/ndf/adapters/claude.py`・`plugins/ndf/contracts/schemas/io/worker.args.schema.json`・`plugins/ndf/tests/core/test_worker_busy.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/core/worker_busy.py`
+  - `plugins/ndf/src/ndf/core/worker.py`
+  - `plugins/ndf/src/ndf/adapters/claude.py`
+  - `plugins/ndf/contracts/schemas/io/worker.args.schema.json`
+  - `plugins/ndf/tests/core/test_worker_busy.py`
 - **変更内容:** 詳細設計書の「担当の起動」のとおり（設計書の決定 2）。起動の設定の根を引数で受ける（決定 1）
 - **満たす受け入れ条件:** 無し（設計書の決定 2 の担当の終わりと子孫の待ちを満たす部品）
 - **進め方:** 失敗するテスト（設計書のテスト設計の決定 2 の子孫の待ちの行。子を待つ関数を偽物にし、子のプロセスを起動せず実時間も待たない）→ 通す最小の実装 → 整理
 
 ### Task 4: 確認の worktree を所有の記録と照らして作り、外し、回収する
 
-- **対象ファイル:** `plugins/ndf/src/ndf/core/converge/worktree.py`・`plugins/ndf/contracts/domains/locations.json`・`plugins/ndf/tests/core/converge/test_converge_locks.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/core/converge/worktree.py`
+  - `plugins/ndf/contracts/domains/locations.json`
+  - `plugins/ndf/tests/core/converge/test_converge_locks.py`
 - **変更内容:** 詳細設計書の「worktree の lock と回収」のとおり。外すときに `--force` を使わない
 - **満たす受け入れ条件:** 無し（設計書の決定 2 の所有の照らし合わせ・回収・未保存のものを満たす部品）
 - **進め方:** 失敗するテスト（設計書のテスト設計の決定 2 の所有の照らし合わせ・回収・未保存のもののうち HEAD の行）→ 通す最小の実装 → 整理
 
 ### Task 5: 追いつかせる条件を確かめ、`ndf progress` が条件の合うときだけ設計のレビューへ戻す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/docrebuild/catchup.py`・`cli.py`・`__init__.py`、`plugins/ndf/src/ndf/progress/run_review_again.py`・`run.py`・`gate/rechecking.py`、`plugins/ndf/tests/domains/docrebuild/test_catchup.py`・`plugins/ndf/tests/progress/test_run_review_again.py`
-- **変更内容:** 詳細設計書の「追いつかせる条件」のとおり。`review_again_drafts` を `run.py` から `run_review_again.py` へ移し（`run.py` が 1,000 行のため）、`ndf document-rebuild sync` を足す
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/docrebuild/catchup.py`・`cli.py`・`__init__.py`
+  - `plugins/ndf/src/ndf/progress/run_review_again.py`・`run.py`・`gate/rechecking.py`
+  - `plugins/ndf/tests/domains/docrebuild/test_catchup.py`
+  - `plugins/ndf/tests/progress/test_run_review_again.py`
+- **変更内容:** 詳細設計書の「追いつかせる条件」のとおり。`review_again_drafts` を `run.py` から `run_review_again.py` へ移す（`run.py` が 1,000 行のため）。`ndf document-rebuild sync` を足す
 - **満たす受け入れ条件:** 無し（設計書の決定 3 の追いつかせる条件を満たす部品）
 - **進め方:** 失敗するテスト（設計書のテスト設計の決定 3 の追いつかせる条件の行。通常の読み手役のステップの経路と古い定義のスプリントの経路の両方）→ 通す最小の実装 → 整理
 
 ### Task 6: 担当を専用の作業ディレクトリで動かし、そこと保存先の入力だけで確かめる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/docrebuild/gate_workspace.py`・`gate.py`・`drive.py`・`cli.py`・`__init__.py`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`・`test_docrebuild_gate_worktree.py`・`test_gate_workspace.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/docrebuild/gate_workspace.py`・`gate.py`・`drive.py`・`cli.py`・`__init__.py`
+  - `plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`
+  - 同じディレクトリの `test_docrebuild_gate_worktree.py`・`test_gate_workspace.py`
 - **変更内容:** 詳細設計書の「保存先の排他」「担当の作業ディレクトリ」「読ませる文書の決め方と確かめの場所」「保存先の入力の確かめ」のとおり（設計書の決定 1・2）。既存の `test_stops_without_records` の偽の担当を、受け取った作業ディレクトリへ書く形に直す
 - **満たす受け入れ条件:** 5066:1・5066:2・5066:3・5066:4
-- **進め方:** 失敗するテスト（設計書のテスト設計の 1〜4、決定 1 の場所・起動の設定・保存先の入力・起動しない回、決定 2 のその回の終わり・未保存のもの・記録の順・保存先の排他・前の回の担当・担当の終わり、決定 3 の確かめの場所・開始時の固定の行）→ 通す最小の実装（Task 2 のテストも通る）→ 整理
+- **進め方:** 失敗するテスト → 通す最小の実装（Task 2 のテストも通る）→ 整理。失敗するテストは、設計書のテスト設計の次の行である
+  - 1〜4
+  - 決定 1: 場所・起動の設定・保存先の入力・起動しない回
+  - 決定 2: その回の終わり・未保存のもの・記録の順・保存先の排他・前の回の担当・担当の終わり
+  - 決定 3: 確かめの場所・開始時の固定
 
 ### Task 7: 確かめた版を担当の作業ディレクトリでコミットして PR へ送り、追いつかせる条件を結果で返す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py`・`gate.py`・`gate_records.py`、`plugins/ndf/src/ndf/domains/records/pull_view.py`、`plugins/ndf/contracts/schemas/result.schema.json`・`plugins/ndf/contracts/schemas/io/document-rebuild.result.schema.json`、`plugins/ndf/tests/domains/docrebuild/test_gate_publish.py`・`test_docrebuild_gate_worktree.py`
-- **変更内容:** 詳細設計書の「確かめた版のコミットと push、直しの保持」のうち、コミット・送り先の確かめ・条件付きの push・push の後の記録（`commit_fixed`・`check_destination`・`push_commit`・`write_pushed`）と、`outputs.review_again.sync` を返す所
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py`・`gate.py`・`gate_records.py`
+  - `plugins/ndf/src/ndf/domains/records/pull_view.py`
+  - `plugins/ndf/contracts/schemas/result.schema.json`
+  - `plugins/ndf/contracts/schemas/io/document-rebuild.result.schema.json`
+  - `plugins/ndf/tests/domains/docrebuild/test_gate_publish.py`・`test_docrebuild_gate_worktree.py`
+- **変更内容:** 詳細設計書の「確かめた版のコミットと push、直しの保持」のうち、次の所
+  - コミット・送り先の確かめ・条件付きの push・push の後の記録（`commit_fixed`・`check_destination`・`push_commit`・`write_pushed`）
+  - `outputs.review_again.sync` を返す所
 - **満たす受け入れ条件:** 無し（設計書の決定 3 の確かめた版のコミット・改行の変換・送り先・push の条件・リンク・結果の形を満たす）
 - **進め方:** 失敗するテスト（設計書のテスト設計の決定 3 の確かめた版のコミット・改行の変換・送り先・push の条件・リンク・結果の形の行）→ 通す最小の実装 → 整理
 
 ### Task 8: 止まった回と送れなかった回の直しを残し、次の回が続きから始める
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py`・`gate.py`、`plugins/ndf/contracts/schemas/result.schema.json`・`plugins/ndf/contracts/schemas/io/document-rebuild.args.schema.json`・`document-rebuild.result.schema.json`、`plugins/ndf/tests/domains/docrebuild/test_gate_publish.py`・`test_docrebuild_gate_worktree.py`
-- **変更内容:** 詳細設計書の「確かめた版のコミットと push、直しの保持」のうち、送る前の情報と直しの保持・当て直し（`write_sending`・`read_sending`・`keep_fix`・`read_kept`・`apply_kept`・`restore_start`・`drop_pr_files`）と、`outputs.kept_fix`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py`・`gate.py`
+  - `plugins/ndf/contracts/schemas/result.schema.json`
+  - `plugins/ndf/contracts/schemas/io/document-rebuild.args.schema.json`
+  - 同じディレクトリの `document-rebuild.result.schema.json`
+  - `plugins/ndf/tests/domains/docrebuild/test_gate_publish.py`・`test_docrebuild_gate_worktree.py`
+- **変更内容:** 詳細設計書の「確かめた版のコミットと push、直しの保持」のうち、次の所
+  - 送る前の情報と直しの保持・当て直し（`write_sending`・`read_sending`・`keep_fix`・`read_kept`・`apply_kept`・`restore_start`・`drop_pr_files`）
+  - `outputs.kept_fix`
 - **満たす受け入れ条件:** 無し（設計書の決定 3 の送った後の中断・止まった回・続きから始めるを満たす）
 - **進め方:** 失敗するテスト（設計書のテスト設計の決定 3 の送った後の中断・止まった回・続きから始めるの行）→ 通す最小の実装 → 整理
 
 ### Task 9: 追いつかせる手順と担当の作業ディレクトリでの流れを手順書と確定仕様に書く
 
-- **対象ファイル:** `plugins/ndf/docs/contracts/commands.md`・`plugins/ndf/skills/development-workflow/references/approval-request.md`・`plugins/ndf/skills/release/references/release-steps.md`・`docs/specifications/ndf-reading-check-before-approval-gate.md`
+- **対象ファイル:**
+  - `plugins/ndf/docs/contracts/commands.md`
+  - `plugins/ndf/skills/development-workflow/references/approval-request.md`
+  - `plugins/ndf/skills/release/references/release-steps.md`
+  - `docs/specifications/ndf-reading-check-before-approval-gate.md`
 - **変更内容:** 詳細設計書の「手順書と確定仕様」のとおり。`commands.md` は `ndf check --write-spec` で作り直す
 - **満たす受け入れ条件:** 無し
 - **進め方:** 手順書の変更なのでテスト駆動にしない（`.md` の文言を照合するテストは書かない）。手順書に書く `ndf document-rebuild sync` は、書く前に作業場所で打って結果を確かめる
@@ -109,7 +162,7 @@
 
 （`ndf plan units render` が単位のファイルから表を作る。手で書かない）
 
-分け方の理由: 課題全体の見込みは 2,600 行で、1 つの単位の上限（1,000 行）を超える。依存の向き（共有の部品を作る → 使う側を切り替える → 足す）で 6 つの単位に分ける。プレリファクタリングは振る舞いを変えないので単独の単位にする。担当の実行中の印、worktree の所有と回収、追いつかせる条件は、どれも呼ぶ側がまだ無くても単独でテストが通る部品なので、それぞれ 1 つの単位にする。担当の作業ディレクトリでの確かめ（Task 6）と確かめた版の送り（Task 7）は、片方だけでは担当の直しが PR に届かず流れが壊れるため、再現のテストと合わせて 1 つの単位に束ねる（見込み 880 行）。直しの保持は、無くても止まった回の worktree が外されずに残るだけで直しは失われないので、後の単位に分ける。確認の流れの単位は #5125 の単位と同じ `test_docrebuild_gate.py` を触るので、#5125 の後に置く。
+分け方の理由: 課題全体の見込みは 2,600 行で、1 つの単位の上限（1,000 行）を超える。依存の向き（共有の部品を作る → 使う側を切り替える → 足す）で 6 つの単位に分ける。プレリファクタリングは振る舞いを変えないので単独の単位にする。担当の実行中の印、worktree の所有と回収、追いつかせる条件は、どれも呼ぶ側がまだ無くても単独でテストが通る部品なので、それぞれ 1 つの単位にする。担当の作業ディレクトリでの確かめ（Task 6）と確かめた版の送り（Task 7）は、片方だけでは担当の直しが PR に届かず流れが壊れる。そのため、再現のテストと合わせて 1 つの単位に束ねる（見込み 880 行）。直しの保持は、無くても止まった回の worktree が外されずに残るだけで直しは失われないので、後の単位に分ける。確認の流れの単位は #5125 の単位と同じ `test_docrebuild_gate.py` を触るので、#5125 の後に置く。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
