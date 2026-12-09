@@ -172,9 +172,7 @@ class FakeRedmine(httpx.BaseTransport):
         `open_issues` があれば（値によらず）開いたチケットだけにする（Redmine と同じ）。"""
         word = query["q"][0]
         rows = [
-            i
-            for i in self.issues.values()
-            if word in "\n".join((i["subject"], i["description"], *(j["notes"] for j in i["journals"])))
+            i for i in self.issues.values() if word in "\n".join((i["subject"], i["description"], *(j["notes"] for j in i["journals"])))
         ]
         if "open_issues" in query:
             rows = [i for i in rows if not STATUSES[i["status_id"]][1]]

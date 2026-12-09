@@ -42,13 +42,14 @@ _ENTRY = ndf_identity.FIXED_WORDS["entrypoint"]
 # 起票の記録のコメントの先頭の目印と、記録の中身を埋める最後の行の前
 RECORD_MARK = f"<!-- {_ENTRY}:cross-review-leftover-record -->"
 _ENTRIES_MARK = f"<!-- {_ENTRY}:cross-review-leftover-entries "
-# 起票の記録に書く識別値（`identity`）と時刻（GitHub の ISO 8601）の形
 # 起票の記録の JSON で、識別値でないキー（Redmine で起票した利用者の ID の並び）
 ACCOUNTS_KEY = "ticket_account_ids"
+# 起票の記録に書く識別値（`identity`）と時刻（GitHub の ISO 8601）の形
 _IDENT = re.compile(r"[0-9a-f]{12}")
 _AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})")
-# 記録のコメントに載せ、読み戻す起票の URL の形（認証情報・クエリ・断片を持たない）
+# Redmine のチケットの参照の形
 _REDMINE_REF = re.compile(r"redmine#[1-9][0-9]*")
+# 記録のコメントに載せ、読み戻す起票の URL の形（認証情報・クエリ・断片を持たない）
 _ISSUE_URL = re.compile(r"https://github\.com/(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/[1-9][0-9]*")
 # 本文の先頭の `<名前>:<行>`
 _LOCATION = re.compile(r"^\s*`?([\w./-]+):(\d+)")
