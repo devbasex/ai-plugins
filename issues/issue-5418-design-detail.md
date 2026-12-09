@@ -33,6 +33,7 @@ ndf/
 │   ├── relay/                          session_env.py・hub.py
 │   ├── worktree/                       create.py・cli.py・merged_decide.py・cleanup.py
 │   ├── loop/ records/ release/ materials/  入力の読み取りと書き込みを管理先の部品に替える
+│   ├── records/                        issues_cmd.py・issues_conditions.py・issues_cleanup.py・issues_purge.py（文書の片付けの開閉）
 │   ├── crossreview/                    leftover.py・cli.py・cli_report.py
 │   └── backlog/                        issues_redmine.py *・cli.py・actions.py・reparent.py・settle.py・tables.py
 └── progress/                           command.py・run.py・records.py・issue_values.py・invoke.py・
@@ -74,6 +75,7 @@ ndf/
 | `core/issue_docs.py`・`core/requirements_decide.py`・`core/run_trailer_decide.py`・`core/worker.py` | 変更 | `redmine#<番号>` を書いて読み、`#<番号>` だけの参照を止める | `core/tracker.py` | モジュール | `origin_issues`・`closing_commits`・`_cmd_closing`・`_closing_detail`・`system_prompt`・`run_lines`・`parse_trailer`（変更）、`ticket_ref_hits`（新設） |
 | `core/worker_outcome.py`・`core/worker.py`・`contracts/worker_kinds.py` | 変更 | 作業の定義の `optional_outputs` を、あれば形を確かめて結果の `outputs` に載せ、無ければ欠けにしない | — | モジュール | `require_outputs`（変更。引数 `optional: Sequence[str] = ()` を足す）、`work_kinds`（docstring の欄の一覧に `optional_outputs` を足すだけ。今のとおり全作業の定義を返し、絞り込まない。`optional_outputs` の欄は、持つ作業の定義にだけある）、ほかは名前だけ。`core/worker.py` の `_cmd_run` は `work_kinds().get(kind, {}).get("optional_outputs", ())` を `require_outputs` へ渡す。`kinds.json` に無い種類（`ndf document-rebuild` が打つ `document-rebuild` など）と、欄を持たない作業は空として扱い、例外にしない |
 | `domains/loop/acceptance.py`・`acceptance_release.py`・`domains/records/cli.py`・`close_release.py`・`cleanup_stage.py`・`domains/release/acceptance_prune.py`・`acceptance_record.py`・`record_read.py`・`domains/materials/cli.py` | 変更 | 判定の規則は変えず、入力の読み取りと書き込みを管理先の部品に替える | `core/tracker.py`・`domains/tickets/` | モジュール | `cleanup_stage.cleanup_tickets`（新設）、`acceptance_record.referenced_issues`（変更）、ほかは名前だけ |
+| `domains/records/issues_cmd.py`・`issues_conditions.py`・`issues_cleanup.py`・`issues_purge.py` | 変更 | `issues/` の文書の片付けで、`redmine` では課題の開閉をチケットから読む | `core/tracker.py`・`domains/tickets/read.py` | モジュール | `ticket_states`（新設）、`issues_conditions.check`・`_read`・`_verdict`（変更。引数 `states` を足す）、`_repo_states`（変更）、ほかは名前だけ |
 | `domains/crossreview/leftover.py`・`cli.py`・`cli_report.py` | 変更 | 起票先のインターフェースの Redmine の実装を使う。PR のコメントへは `redmine#<番号>` と公開できる理由だけを書き戻す | `core/tracker.py`・`domains/tickets/read.py`・`write.py` | `RedmineFiling` | `RedmineFiling.search`・`recent`・`issues`・`create`（新設）、`primary_of`（変更） |
 | `domains/backlog/issues_redmine.py` | 新設 | 棚卸しの読み書きを Redmine の語で行う | `domains/tickets/` | モジュール | `open_issues`・`closed_since`・`versions`・`issue`・`set_version`・`create_issue`・`parent_of`・`set_parent`・`close_with_comment`・`edit_body`・`resolve_version`・`UNSUPPORTED`（新設） |
 | `domains/backlog/cli.py`・`actions.py`・`reparent.py`・`settle.py`・`tables.py` | 変更 | 読み書きのモジュールを管理先で差し替え、対応先の無い操作の理由を報告に出す | `issues_gh.py`・`issues_redmine.py` | モジュール | `issues_module`（新設）、ほかは名前だけ |
@@ -281,7 +283,7 @@ ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `client_of` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> Client` | `RedmineConfig.endpoint`（環境変数 `REDMINE_URL`）と `held_key()` から `Client` を作る。キーが無ければ `RedmineError("no_key")`、`REDMINE_URL` が無ければ `RedmineError("no_endpoint")`。設定に `url` があれば、スキーム・ホスト・ポート・ベースパスをそろえて `REDMINE_URL` と比べ、違えば `RedmineError("endpoint_mismatch")` で、`Client` を作らずに止める（キーを送らない）。メインディレクトリと今の作業ツリー（`TicketsContext` に `main` と作業ツリーの根の 2 つのパスを持たせ、`client_of` では git を呼ばない）の `.claude/settings.json`・`.claude/settings.local.json` を読み、どれかの `env` に `REDMINE_URL` があれば `RedmineError("endpoint_from_project")` で止める。読めない・JSON でないファイルは、Claude Code も使わないので飛ばす。同じく、メインディレクトリと、作業ツリーの根から今の作業ディレクトリまでの各 `.codex/config.toml` を `tomllib` で読み、`shell_environment_policy.set` に `REDMINE_URL` があれば `endpoint_from_project` で止める（信頼したかどうかは読まない。読めない・TOML でないファイルは飛ばす）。`TicketsContext` に今の作業ディレクトリも持たせる。接続先を GitHub の設定や承認の証跡と照らすことはしない（決定 5） |
+| `client_of` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> Client` | `RedmineConfig.endpoint`（環境変数 `REDMINE_URL`）と `held_key()` から `Client` を作る。キーが無ければ `RedmineError("no_key")`、`REDMINE_URL` が無ければ `RedmineError("no_endpoint")`。設定に `url` があれば、スキーム・ホスト・ポート・ベースパスをそろえて `REDMINE_URL` と比べ、違えば `RedmineError("endpoint_mismatch")` で、`Client` を作らずに止める（キーを送らない）。次のディレクトリの `.claude/settings.json`・`.claude/settings.local.json` を読み、どれかの `env` に `REDMINE_URL` があれば `RedmineError("endpoint_from_project")` で止める。読むのは、メインディレクトリ、作業ツリーの根から今の作業ディレクトリまでの各ディレクトリ、会話を始めたディレクトリ（環境変数 `CLAUDE_PROJECT_DIR` があればその値。作業ツリーの外ならそのディレクトリだけ）である。Claude Code は会話を始めたディレクトリの `.claude/` を読み、`account_effective.effective_env` も `cwd / ".claude"` を読むので、作業ツリーの根だけでは足りない。`TicketsContext` に `main`・作業ツリーの根・今の作業ディレクトリ・`CLAUDE_PROJECT_DIR` の値を持たせ、`client_of` では git を呼ばない。読めない・JSON でないファイルは、Claude Code も使わないので飛ばす。同じく、メインディレクトリと、作業ツリーの根から今の作業ディレクトリまでの各 `.codex/config.toml` を `tomllib` で読み、`shell_environment_policy.set` に `REDMINE_URL` があれば `endpoint_from_project` で止める（信頼したかどうかは読まない。読めない・TOML でないファイルは飛ばす）。接続先を GitHub の設定や承認の証跡と照らすことはしない（決定 5） |
 | `project_id` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> int` | 設定の `project`（識別子）の ID を `GET /projects/<識別子>.json` で 1 プロセスに 1 回読んで返す。起票の `project_id` と、起票の探索の絞り込みに使う |
 | `current_user` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> int` | キーの利用者の ID を `GET /users/current.json` で 1 プロセスに 1 回読む。書き込みの記録の行と、結果の分からない起票の探索の絞り込みに使う。キーが必須 |
 | `ticket` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, number: int) -> Ticket` | キーがあれば Redmine を `include=journals` で読んでコピーを置き換え、無ければ `read_copy` を返す |
@@ -377,7 +379,7 @@ ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `client_of` | キーがあれば、`REDMINE_URL` へつなぐ `Client` を作る。設定の `url` が無くても作る | 末尾の `/` だけが違う `url` と `REDMINE_URL` は同じとみなす | `NDF_AI_CHILD` のある環境でキーが無く、接続のリクエストが 0 件。停止理由にキーの値が出ない。`REDMINE_URL` が無い、または設定の `url` と違うと、リクエストが 0 件のまま止まる。メインディレクトリか今の作業ツリーの `.claude/settings.json`・`.claude/settings.local.json` の `env` に `REDMINE_URL` があると、値によらずリクエストが 0 件のまま止まる。メインディレクトリか、作業ツリーの根から作業ディレクトリまでの `.codex/config.toml` の `[shell_environment_policy]` の `set` に `REDMINE_URL` があっても同じく止まる。壊れた TOML は飛ばす |
+| `client_of` | キーがあれば、`REDMINE_URL` へつなぐ `Client` を作る。設定の `url` が無くても作る | 末尾の `/` だけが違う `url` と `REDMINE_URL` は同じとみなす | `NDF_AI_CHILD` のある環境でキーが無く、接続のリクエストが 0 件。停止理由にキーの値が出ない。`REDMINE_URL` が無い、または設定の `url` と違うと、リクエストが 0 件のまま止まる。メインディレクトリ、作業ツリーの根から作業ディレクトリまでのどれか、または `CLAUDE_PROJECT_DIR` のディレクトリの `.claude/settings.json`・`.claude/settings.local.json` の `env` に `REDMINE_URL` があると、値によらずリクエストが 0 件のまま止まる（作業ツリーのサブディレクトリだけに置いたファイルでも止まる）。メインディレクトリか、作業ツリーの根から作業ディレクトリまでの `.codex/config.toml` の `[shell_environment_policy]` の `set` に `REDMINE_URL` があっても同じく止まる。壊れた TOML は飛ばす |
 | `read_copy` | 今の接続先のコピーを返す | — | コピーが無いと `CopyUnavailable`。接続先を変えると旧接続先のコピーを読まない |
 | `ensure_copies` | 工程の開始より後のコピーがあれば GET が 0 回 | 同じ工程で子を 3 回起動しても GET は 1 回 | 工程の開始より前のコピー・書いた後・404 の後は読み直す |
 | `update_body` | NDF のセクションだけが変わった本文を送り、読み直しで一致する。結果に読み直した本文が入る | CRLF で返る本文も一致にする。同じアカウント・同じ秒の別の本文の変更も `overwritten` に出る | 境目の後に別の本文の変更の履歴があると `overwritten` が出る |
@@ -838,6 +840,39 @@ ndf/
 | `classify_with_history` | 旧接頭辞の PR を工程の PR と判定する | 今の接頭辞だけ変えた PR | 読めない版があれば `UNDECIDED` |
 | `merged_decide`・`cleanup`・`units_guard` | `feature/123-x` を `sprint/` と同じに保護する | — | — |
 
+
+## `issues/` の文書の片付け（`domains/records/issues_cmd.py`・`issues_conditions.py`）
+
+満たす決定: 決定 1・2・8、受け入れ条件 2、不変条件 I5
+
+分け方の理由: `ndf records issues check`・`propose`・`cleanup`・`cleanup --purge` は、`issues/<番号>/` の番号で課題の開閉を読み、閉じていれば文書を片付けの候補にする。完全に削除する直前の確かめ（`issues_conditions.check`）も同じ値を使う。今の実装は、この番号を GitHub の Issue として読む（`issues_cmd.issue_states` と `issues_conditions._read` の `issue(number:)` の照会）。`redmine` のリポジトリでは番号はチケット番号なので、このまま残すと、同じ番号の無関係な GitHub の Issue が閉じているだけで、作業中のチケットの文書が退避と削除へ進む。削除は戻せないので、開閉はチケットから読み、読めなければ「確かめられない」にして進めない。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `ticket_states` | `domains/records/issues_cmd.py` | 新設 | `(main: Path, numbers: Iterable[int]) -> tuple[dict[int, bool], frozenset[int]]` | `issue_states` と同じ形で、番号ごとのチケットの `is_closed` と、読めなかった番号を返す。Redmine を `read.ticket` で読む。キーが無いプロセスではコピーを使わず、すべての番号を読めなかった番号にする（古いコピーの開閉で削除へ進まないため）。401・403・404・無応答・`no_endpoint` などの失敗も、その番号を読めなかった番号にする |
+| `_repo_states` | `domains/records/issues_cmd.py` | 変更 | 変えない | 作業場所の根ごとに `tracker.kind_of` を見て、`redmine` の根の番号は `ticket_states` で、ほかは今のとおり `issue_states` で読む |
+| `issues_conditions.check` | `domains/records/issues_conditions.py` | 変更 | `(hub, targets, states: Optional[Callable[[Sequence[int]], tuple[dict[int, bool], frozenset[int]]]] = None)` | `states` があれば、課題の開閉を GitHub の照会に入れず（`_read` の `i:<番号>` の選択を作らない）、`states` で読む。移した先が今もあるかの確かめは今のとおり GitHub で読む。`states` が無ければ今のとおり |
+| `_verdict` | `domains/records/issues_conditions.py` | 変更 | 開閉を引数で受ける | 読めなかった番号は今の `None` と同じく `unknown`（`UNREADABLE`）にする |
+
+呼ぶ `issues_cleanup.py` と `issues_purge.py` は、メインディレクトリの `kind_of` が `redmine` のときだけ `states` に `ticket_states` を渡す。
+
+工程の完了の後に背景で起動する完全な削除（`progress/run.py` の `_complete` の `with_purge`）は、キーを持たないので開閉を確かめられず、`unknown` で止まる。削除は、キーを入れた会話で `ndf records issues cleanup --purge` を打ったときに進む。手順書（`references/redmine.md`）にこのことを書く。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ticket_states` | 読めなかった番号 | キーが無い・401・403・404・無応答・`REDMINE_URL` が無い | `read.ticket` の例外 | 既定値で続ける（その番号の開閉を「確かめられない」にする） | 今の `unread` の報告と同じく、確かめられなかった番号と理由 | キーを入れた会話で打ち直す |
+| `issues_conditions.check` | `unknown` | 開閉を確かめられない | `_verdict` | 退避と削除をしない | 今の `UNREADABLE` の報告 | 打ち直す |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `ticket_states`・`_repo_states`（`redmine`） | 閉じたチケットの文書だけが片付けの候補になり、GitHub の Issue の照会が 0 件 | 同じ番号の閉じた GitHub の Issue があっても、開いたチケットの文書は候補にならない | キーの無いプロセスでは、コピーがあっても開閉を読めなかった番号にする |
+| `issues_conditions.check`（`redmine`） | 完全な削除の前の確かめで、閉じたチケットと移した先があれば `ok` | `github` では今のとおり 1 回の照会で開閉と移した先を読む | 開いたチケットは `broken`、読めないチケットは `unknown` で、削除しない |
 
 ## 設定と表・手順書
 

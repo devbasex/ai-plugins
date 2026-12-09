@@ -185,10 +185,16 @@
         "plugins/ndf/src/ndf/domains/release/acceptance_record.py",
         "plugins/ndf/src/ndf/domains/release/record_read.py",
         "plugins/ndf/src/ndf/domains/materials/cli.py",
-        "plugins/ndf/tests/domains/records/test_close_release.py"
+        "plugins/ndf/tests/domains/records/test_close_release.py",
+        "plugins/ndf/src/ndf/domains/records/issues_cmd.py",
+        "plugins/ndf/src/ndf/domains/records/issues_conditions.py",
+        "plugins/ndf/src/ndf/domains/records/issues_cleanup.py",
+        "plugins/ndf/src/ndf/domains/records/issues_purge.py",
+        "plugins/ndf/tests/domains/records/test_issues_ticket_states.py"
       ],
-      "lines": 340,
+      "lines": 420,
       "criteria": [
+        "5418:2",
         "5418:5",
         "5418:6",
         "5418:9"
