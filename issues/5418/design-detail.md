@@ -124,7 +124,7 @@ ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `kind_of` | `core/tracker.py` | 新設 | `(main: Path) -> str` | `.ndf/project.json` の `issues.primary` を `"redmine"`・`"github"`・そのほかの値のまま返す。未設定と読めないファイルは `"github"` とみなさず今の `primary_of` と同じ値を返す |
+| `kind_of` | `core/tracker.py` | 新設 | `(main: Path) -> Optional[str]` | `.ndf/project.json` の `issues.primary` を `"redmine"`・`"github"`・そのほかの値のまま返す。未設定・`"unknown"`・空の文字列・読めないファイル（無い・JSON でない）では `None` を返す。今の `primary_of` の 1 つ目の値と同じで、`"github"` とはみなさない |
 | `redmine_config` | `core/tracker.py` | 新設 | `(main: Path, env: Mapping[str, str]) -> RedmineConfig` | `issues.redmine` を読み、必須の項目・`branch_prefix` の形を確かめて返す。設定の `url`（任意。GitHub に書く参照の URL）と、`env` の `REDMINE_URL`（キーの送り先）を別の項目として読み、どちらも形（`https://` で始まる）を確かめる。`REDMINE_URL` が無くても、ここでは止めない（参照の形だけを使うコマンドは接続しないため）。接続の可否は `read.client_of` が決める |
 | `endpoint_of` | `core/tracker.py` | 新設 | `(url: str) -> str` | 接続先（`url` の SHA-256 の先頭 16 文字）を返す。コピーと書き込みの記録を接続先ごとに分けるのに使う |
 | `parse_ref` | `core/tracker.py` | 新設 | `(text: str, cfg: RedmineConfig) -> int` | `redmine#123`・`<url>/issues/123`・`#123`・`123` をチケット番号にする |
@@ -134,7 +134,7 @@ ndf/
 | `is_work_branch` | `core/tracker.py` | 新設 | `(branch: str, main: Path) -> bool` | 作業の全体のブランチかを返す。`sprint/` は今のとおり接頭辞だけで照らす（後ろに `<数字>-` を求めない。`sprint/<名前>` が今の形のため）。`redmine` では、今の設定の `<branch_prefix><数字>-` で始まる名前も `True` にする。git を読まない |
 | `work_branch_name` | `core/tracker.py` | 新設 | `(cfg: RedmineConfig, number: int, summary: str) -> str` | `<branch_prefix><番号>-<要約>` を組み立て、要約の形を確かめる |
 
-この設計では、`kind_of` の返り値を文字列のままにする。`markdown` など今の値を `github` に丸めると、今の分岐（`leftover.primary_of`）と違う振る舞いになるためである（受け入れ条件 24）。工程の各コマンドは `kind_of(main) == "redmine"` だけで分け、ほかの値では今の経路を通す。
+この設計では、`kind_of` の返り値を設定の文字列のまま（未設定なら `None`）にする。`markdown` など今の値を `github` に丸めると、今の分岐（`leftover.primary_of`）と違う振る舞いになるためである（受け入れ条件 24）。工程の各コマンドは `kind_of(main) == "redmine"` だけで分け、ほかの値では今の経路を通す。
 
 - `is_work_branch`
   - 事前条件: 呼び出し側は、ブランチの判定を使う 4 か所（承認の検査・マージ済みの判定・後片付け・単位の検査）のどれでも、この関数だけを使う。リリース処理は、PR を開いてからの `.ndf/project.json` の各バージョン（その間のコミットごとの内容。以下「版」）の設定でも照らす（下の「ブランチの判定と作業場所の用意」）
@@ -188,7 +188,7 @@ ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `kind_of` | `redmine`・`github` を返す | 未設定・`markdown`・読めないファイルで今の `primary_of` と同じ値 | — |
+| `kind_of` | `redmine`・`github` を返す | `markdown` は `"markdown"`、未設定・`unknown`・読めないファイルは `None`（どれも今の `primary_of` の 1 つ目の値と同じ） | — |
 | `redmine_config` | 設計書の例の設定を読む。`url` と `REDMINE_URL` を別の項目として持つ | `url` の末尾の `/` を除く。`url` が無い設定も読める | 項目ごとの欠け、`https://` で始まらない `url` か `REDMINE_URL`、`branch_prefix` に `feat/`・`feat/x/`・`sprint/` で `ConfigError` |
 | `parse_ref` | 4 つの書き方で 123 | 大文字のホスト・末尾の `/`・`:443`・`.json` を受ける | GitHub の URL・別のベースパス・別のポートで `RefError` |
 | `bare_refs` | `#123` と `Fixes #123` を返す | `redmine#123` と、対象でない番号の `#9` は返さない | — |
@@ -317,7 +317,7 @@ ndf/
 | `project_id` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> int` | 設定の `project`（識別子）の ID を `GET /projects/<識別子>.json` で 1 プロセスに 1 回読んで返す。起票の `project_id` と、起票の探索の絞り込みに使う |
 | `current_user` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext) -> int` | キーの利用者の ID を `GET /users/current.json` で 1 プロセスに 1 回読む。書き込みの記録の行と、結果の分からない起票の探索の絞り込みに使う。キーが必須 |
 | `ticket` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, number: int) -> Ticket` | キーがあれば Redmine を `include=journals` で読んでコピーを置き換え、無ければ `read_copy` を返す |
-| `ensure_copies` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, numbers: Collection[int], since: datetime) -> None` | キーを持つ前景のコマンドが、子を起動する前に対象のチケットのコピーをそろえる。`since`（工程の開始）より後に読んだコピーがあれば読み直さない。無い・`since` より前なら読む。書く関数は読み直しの内容でコピーを置き換え、`drop_copy` は消すので、書いた後と 401・403・404 の後は次の呼び出しで読み直す（設計書の「チケットのコピー」） |
+| `ensure_copies` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, numbers: Collection[int], since: datetime) -> None` | キーを持つ前景のコマンドが、子を起動する前に対象のチケットのコピーをそろえる。`since`（工程の開始）より後に読んだコピーがあれば読み直さない。無い・`since` より前なら読む。書く関数は反映を確かめる読み直しの内容と時刻でコピーを置き換えるので、書いた後の呼び出しは GET をしない。`drop_copy` はコピーを消すので、401・403・404 の後の呼び出しは読み直す（設計書の「チケットのコピー」） |
 | `read_copy` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, number: int) -> Ticket` | 今の接続先のコピーを返す。無いときは `CopyUnavailable` |
 | `drop_copy` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, number: int) -> None` | 401・403・404 のチケットのコピーを消す |
 | `ticket_list` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, params: Mapping[str, str], max_pages: Optional[int] = None) -> list[Ticket]` | 一覧を全ページ読む。キーが必須。`params` に `project_id` があれば、`subproject_id=!*` を必ず付け、呼び出し元の `params` では外せない。Redmine の一覧は、既定の設定（サブプロジェクトのチケットを表示する）ではサブプロジェクトのチケットも返すためである。一覧（`ndf tickets list` と棚卸し）の対象は設定のプロジェクトのチケットだけで、サブプロジェクトは含めない。番号を指す読み書きは、チケットのプロジェクトを照らさない（設計書の「起票と検索は、設定のプロジェクトで行う」の段落）。応答の `project_id` で結果を落とす処理は作らず、絞り込みは Redmine の照会に任せる |
@@ -421,7 +421,7 @@ ndf/
 | `read_copy` | 今の接続先のコピーを返す | — | コピーが無いと `CopyUnavailable`。接続先を変えると旧接続先のコピーを読まない |
 | `_list` | 開いたチケットを 250 件、3 ページで読み、本文・トラッカー・対象バージョン・親チケットつきで返す。トラッカー・優先度・対象バージョン・状態は ID と名前を持つ。一覧のリクエストに `project_id` と `subproject_id=!*` がある（応答の中身では絞らないので、確かめるのはリクエストだけ） | `--parent` で子だけ、`--state all` で閉じたものも返す | キーが無いとリクエスト 0 件で `no_key`。コピーを書かない |
 | `_parent` | 親を変えて読み直す。`--none` で外す | 今の親と同じなら PUT が 0 件 | 読み直しで違えば `mismatch` |
-| `ensure_copies` | 工程の開始より後のコピーがあれば GET が 0 回 | 同じ工程で子を 3 回起動しても GET は 1 回 | 工程の開始より前のコピー・書いた後・404 の後は読み直す |
+| `ensure_copies` | 工程の開始より後のコピーがあれば GET が 0 回 | 同じ工程で子を 3 回起動しても GET は 1 回。書いた後の呼び出しでも GET は 0 回（書く関数の読み直しでコピーが置き換わっている） | 工程の開始より前のコピー・404 の後は読み直す |
 | `update_body` | NDF のセクションだけが変わった本文を送り、読み直しで一致する。結果に読み直した本文が入る | CRLF で返る本文も一致にする。同じアカウント・同じ秒の別の本文の変更も `overwritten` に出る | 境目の後に別の本文の変更の履歴があると `overwritten` が出る |
 | `note`・`create`（下書き） | 反映済みになると下書きが消える | — | 接続の失敗・401・403・404・422・5xx・無応答・結果不明・読み直しの不一致・キーが無い、のどれで止まっても下書きが残る |
 | `note`・`create` | 初回は探索の GET が 0 回で送る | 反映済みの記録があれば送らずに結果を返す。結果不明の後の打ち直しで見つかれば 1 件のまま | 見つからなければ送らずに止まり、`--resend` で送る。キーの利用者が変わると見つからなくても送らない。5 ページで終えられなければ止まる。成功の応答の後に注記が見えなければ「失敗」でなく「結果不明」 |
@@ -550,6 +550,8 @@ ndf/
 
 分け方の理由: 決定 1 のとおり番号の型は変えず、`redmine` のリポジトリでは番号をすべてチケット番号として読む。各モジュールは管理先を自分で判定せず、`core/tracker.py` と `core/issue_body.body_store` に聞く（決定 2）。
 
+この節の「差し込み」は、工程が PR やコミットのテンプレート（`contracts/templates/pr.json` など）へ渡す値（題 `title`・本文のファイル `body_file`・番号 `issue`・参照の接頭辞 `ref_prefix`）である。`issue_values` が作る。`redmine` ではチケットの題と本文を差し込みに写さず、PR の題を AI が書き直す。Redmine のチケットは公開の範囲が GitHub と違い、原文をそのまま GitHub へ出すと見える範囲を広げてしまうためである（決定 16）。
+
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
@@ -566,7 +568,7 @@ ndf/
 - 番号の引数の読み取りを `parse_ref` にする
 - **`ndf plan units` の受け入れ条件の数は、`redmine` ではチケットの本文から数える。** 今の `core/plan/cli._criteria_counts` は、エントリポイントが渡す `units_criteria.requirement_counts` が `None` を返すことがある（要求仕様書を持たない `legacy-refactor`）。そのときは、`_hub(root).nodes(issues, "issue", "body")` で GitHub の Issue の本文を読んで数える。`redmine` でこのまま残すと、同じ番号の無関係な GitHub の Issue の条件数を使うか、「本文を読めない」で止まる。そこで `requirement_counts` は、`redmine` の `legacy-refactor` では `None` を返さない。`body_store(main, tickets_port.ticket_io).read_many` でチケットの本文を読み、`inputs_decide.criteria` で数えて返す（読めない番号は `CriteriaStopped` で止める）。`_criteria_counts` は、`tracker.kind_of(root)` が `redmine` なのに `None` を受けたときは `_hub` を呼ばずに止める（`core/` は `domains/` を読まないので、チケットは読まない）
 - `command.py` は引数 `--pr-title <題>` を受け、工程の入力 `pr_title` に持つ（`progress.args.schema.json`）。`redmine` で無ければ工程に入らずに止まる。`invoke.py` は、`redmine` のとき差し込みの値 `ref_prefix` に `redmine` を入れる（`pr.json` が読む。「GitHub に書く参照」）。`progress/units_invoke.py` も `issue_values` を呼ぶが、分ける処理は `issue_values` の中にあるので変えない
-- `run.py` が工程に入るときに、工程の開始の時刻を手元の進行の状態に記録する。`invoke.py`（子を起動する前）で、`redmine` なら `tickets_port.ensure_copies(main, numbers, since=<工程の開始>)` を呼んで対象のチケットのコピーをそろえる。同じ工程の中で子を何度起動しても、書いた後と 401・403・404 の後を除いて読み直さない（設計書の「チケットのコピー」）
+- `run.py` が工程に入るときに、工程の開始の時刻を手元の進行の状態に記録する。`invoke.py`（子を起動する前）で、`redmine` なら `tickets_port.ensure_copies(main, numbers, since=<工程の開始>)` を呼んで対象のチケットのコピーをそろえる。同じ工程の中で子を何度起動しても、401・403・404 の後を除いて読み直さない。書いた後は、書く関数の読み直しでコピーが新しくなっている（設計書の「チケットのコピー」）
 - **工程 `振り返り` では、worker の結果の `retro_url` から、対象のチケットごとに指す注記を書く（設計書の「振り返りの記録」）。** `progress/records.py` に、関数 `retro_notes` を足す。シグネチャは `retro_notes(main: Path, numbers: Sequence[int], pr: int, url: str) -> list[WriteResult]` である（`WriteResult` は `core/tracker` の型）。`url` が `https://github.com/<このリポジトリ>/pull/<pr>#issuecomment-<識別子>` の形でなければ（別の PR のコメントを含む）、書かずに止まる。形が合えば、番号ごとに `tickets_port.note(main, number, "retro", "振り返り: <url>", origin="retro:<識別子>")` を呼ぶ（実装は `write.note`）。`run.py` は、`振り返り` の工程の worker の結果を受けた後に、`redmine` なら `retro_url` を手元の進行の状態に残してから `retro_notes` を呼ぶ。`RedmineError("no_key")` なら書かずに続け、次の前景のコマンドが、残った URL から工程の記録と同じく書き直す。`retro_url` が無ければ、注記を書かずに工程を止め、worker が振り返りの全文を PR のコメントへ投稿していないことを停止理由に出す。`redmine` で文脈に `pr` が無ければ、`run.py` は工程 `振り返り` の worker を起動する前に止まる。`github` では `retro_url` も `pr` も求めず、今のとおり進める
 - NDF が起動した AI の結果に、書き込みの案（書き先・題・本文・由来の鍵）があれば、起動したコマンドは自分では書かず、結果に案をそのまま載せて前景の会話の AI へ返す。前景の会話の AI は、範囲外の起票の手順（`out-of-scope` の Skill。`ndf tickets search` で探し、重複があれば `ndf tickets note <重複先> --kind origin --key <元のチケット番号>-<範囲外の項目の短い名前>` で由来の注記、無ければ `ndf tickets create`）で書く。由来の注記の `--key` は起票の `--key` と同じ値にし、同じ重複先へ別の項目を足すときに別の注記になるようにする。案を検索なしで `write.create` へ渡す経路は作らない（決定 12）。この結果の形は、今の `out-of-scope` の Skill が返す案と同じ項目にする
 
@@ -620,6 +622,15 @@ ndf/
 ## 受け入れ条件・完了・クローズ（`domains/loop/`・`domains/records/`・`domains/release/`・`domains/materials/`）
 
 満たす決定: 決定 9・13、受け入れ条件 5・6・9
+
+この節は、リリースの記録の言葉を次の意味で使う（[release-steps.md](../../plugins/ndf/skills/release/references/release-steps.md)）。
+
+| 言葉 | 意味 |
+| --- | --- |
+| リリース記録 | 本番へ出した後に、含めた PR の各々へコメントで足す `## リリース記録`（バージョン・日時など）。CD の workflow が `ndf release-steps record` で書く |
+| 記録の PR | リリースに含めた PR のうち番号が最も小さい PR。対応の記録は、この PR のリリース記録にだけ入る |
+| 対応の記録 | 記録の PR のリリース記録に入る項目 `acceptance`。本番へ入れたコミットの要求仕様書と、Issue ごとの確認の表のコピーを指し、リリース後テストと課題を閉じる処理が読む。後から足すときは `ndf release-steps record-acceptance` を打つ |
+| 単位 | 1 つのリポジトリの中で別々にバージョンを持つリリースの対象（プラグインごとなど）。単位が 1 つのリポジトリでは省く |
 
 分け方の理由: 決定 13 のとおり判定の規則は変えず、状態の ID を設定から使う。クローズは `write.set_status` で直接送り、読み直す。後片付けの時点のコピーと下書きの削除は、今の後片付けのステージ（`cleanup_stage.py`）に 1 つの関数を足して行う。`ndf records cleanup-stage` は、`redmine` では `closing_issues` が集めたチケットごとに、クリーンアップの記録を本文の NDF のセクションへ書く。書けたチケットについてだけ、その後に `cleanup_tickets` を呼ぶ。記録を書けなかったチケットのコピーと下書きは、打ち直しのために残す。
 
@@ -1015,7 +1026,7 @@ squash の探索で見つからない（本番ブランチの直近の 1 ペー�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `ticket_branch` | `feature/123-add-x` を作る | 既にあるブランチ `sprint/…` と、既にあるブランチ `feature/foo` は、その名前のまま作れる | 新しく切る `sprint/x` と、新しく切る `feature/foo`（`<branch_prefix><数字>-<要約>` の形でない）は止まる |
-| `classify_with_history` | 旧接頭辞の PR を工程の PR と判定する | 今の接頭辞だけ変えた PR | 読めない版があれば `UNDECIDED` |
+| `classify_with_history` | 旧接頭辞の PR を工程の PR と判定する | PR を開いた後に `issues.primary` は `redmine` のまま `branch_prefix` だけを `feature/` から `ticket/` へ変えた履歴で、head `feature/123-x`（旧接頭辞）も head `ticket/123-x`（今の接頭辞）も工程の PR（`PROCESS`）。`issues.primary` が `github` だった版の `branch_prefix` だけに合う head は工程の PR にしない（`OUTSIDE`） | 読めない版があれば `UNDECIDED` |
 | `merged_decide`・`cleanup`・`units_guard` | `feature/123-x` を `sprint/` と同じに保護する | — | — |
 
 
