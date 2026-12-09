@@ -54,7 +54,7 @@ plugins/ndf/
 | `src/ndf/progress/plan/keep_leftover.py` | 新設 | 残った耐久ワークフローを照合して止める | `psutil`・`durable`・`upgrade_handoff` | モジュール | `judge`・`look`・`stop_tree`・`remaining`（新設） |
 | `src/ndf/progress/plan/keep_output.py` | 新設 | 確かめの期間の子の出力を受けて分類する | `launch` | モジュール | `open_capture`・`relay_tail`・`classify`（新設） |
 | `src/ndf/progress/plan/keep_upgrade.py` | 新設 | 移行・保留・`lanes status` の項目 | `upgrade_handoff`・`version_env`・`keep_leftover` | `Upgrade` | `arrive`・`child_env`・`save_hold`・`find_keeper`・`formats_for`（新設） |
-| `src/ndf/progress/plan/keep.py` | 変更 | 見守りプロセスの手 | 上の 3 つ | `_Keeper`・`Ports` | `probe`・`_popen_run`・`_run_down_told`・`_observe_child`・`_hand_start`・`_hand_tell`・`_hand_migrate`・`run`（変更）、`_hand_stop_leftover`・`_hand_fall_back`・`_hand_retry_new`・`_hand_settle`（新設）、`_stop_child`・`_read_outcome`（削除） |
+| `src/ndf/progress/plan/keep.py` | 変更 | 見守りプロセスの手 | 上の 3 つ | `_Keeper`・`Ports` | `probe`・`_popen_run`・`_run_down_told`・`_observe_child`・`_hand_start`・`_hand_tell`・`_hand_migrate`・`run`（変更）、`_hand_stop_leftover`・`_hand_fall_back`・`_hand_retry_new`・`_hand_settle`・`_hand_settle_origin`（新設）、`_stop_child`・`_read_outcome`（削除） |
 | `src/ndf/progress/plan/keep_decide.py` | 変更 | 見守りプロセスの判断 | `version_env`・`upgrade_handoff` | `Seen`・`State`・`Policy` | `needs_probe`・`decide`・`_exited`・`_probed`（変更）、`_no_child`（新設） |
 | `src/ndf/progress/plan/cli.py` | 変更 | 入口で環境をそろえ、`status` に項目を足す | `keep_upgrade`・`run_upgrade` | モジュール | `_cmd_keep`・`_cmd_run`・`_cmd_status`（変更） |
 | `src/ndf/progress/plan/run_upgrade.py` | 新設 | 耐久ワークフローの記録の行と合図の送信 | `upgrade_handoff`・`lane.launch`・`run_decide` | モジュール | `first_execution`・`entered`・`failed_before_resume`・`signal_lanes`（新設） |
@@ -161,7 +161,7 @@ plugins/ndf/
 | `open_capture` | `keep_output.py` | 新設 | `open_capture(record: Path, serial: int) -> IO[bytes]` | `child-<回>.out` を 0600 で作る |
 | `classify` | `keep_output.py` | 新設 | `classify(path: Path, offset: int, code: int) -> tuple[str \| None, str]` | 子の出力から `metrics.outcome` と、分類の項目（`cause.kind` か `status`）と終了コードだけの理由を返す |
 | `relay_tail` | `keep_output.py` | 新設 | `relay_tail(path: Path, offset: int, log: Path) -> int` | `offset` より後の完結した行を `run.log` へ足し、次の位置を返す |
-| `arrive` | `keep_upgrade.py` | 新設 | `arrive(where: Where, plan: str, record: Path, lock_fd: int \| None) -> Upgrade \| None` | `handoff.json` か `hold.json` から移行の状態を作り、入口への到達の行を書く |
+| `arrive` | `keep_upgrade.py` | 新設 | `arrive(where: Where, plan: str, record: Path, lock_fd: int \| None) -> Upgrade \| None` | `handoff.json` か `hold.json` から移行の状態を作り、入口への到達の行を書く。`hold.json` から作るのは、その `version` が自分のバージョンのときだけ |
 | `child_env` | `keep_upgrade.py` | 新設 | `child_env(upgrade: Upgrade \| None, on_origin: bool, environ: Mapping[str, str]) -> dict[str, str]` | 子の環境（`on_origin` なら N の根でそろえる）に `NDF_UPGRADE_FROM`・`NDF_UPGRADE_ATTEMPT` を足す |
 | `save_hold` | `keep_upgrade.py` | 新設 | `save_hold(record: Path, upgrade: Upgrade, cause: str) -> Hold` | 失敗の回数を 1 足し、次に試す時刻を決めて `hold.json` に書く |
 | `probe` | `keep.py` | 変更 | シグネチャは今のまま | 返りに `held` を足す（`metrics.formats` に `hold` がある） |
@@ -175,6 +175,7 @@ plugins/ndf/
 | `_hand_fall_back` | `keep.py` | 新設 | 同上 | `save_hold` して、次の `start` を N の `bin/ndf` にする |
 | `_hand_retry_new` | `keep.py` | 新設 | 同上 | N の子を `stop_tree` で止め、確かめの期間を始め直す |
 | `_hand_settle` | `keep.py` | 新設 | 同上 | M の子が確かめの期間を越えたら、`hold.json` と `handoff` を消し、出力の写しを始める |
+| `_hand_settle_origin` | `keep.py` | 新設 | 同上 | N の子が確かめの期間を越えたら、`hold.json` を残したまま出力の写しを始める |
 
 - `stop_tree`
   - 事前条件: `pid` は `judge` を通ったか、自分の子。自分の子のときの `pid` は uv で、耐久ワークフローの Python はその子である
@@ -183,6 +184,7 @@ plugins/ndf/
   - 副作用: SIGSTOP・SIGTERM・SIGCONT・SIGKILL、`stopping.json`
 - `arrive`
   - 事前条件: `keep.lock` を取っている
+  - 事後条件: 保留の状態（M への試し直し・`settle`・N の子の起動に使う）を持つのは、`hold.json` の `version` が自分のバージョン（保留した M）のときだけである。`go_back` で戻った N の見守りプロセスでは、`read_hold` の条件（導入済みが M・N の `bin/ndf` がある）を満たしても保留の状態を作らず、`hold.json` を消さずに残す。N は M の `lanes status` が足す `hold` の項目で移るかを決める
   - 副作用: `run.log` の行
 - `_hand_migrate`
   - 事後条件: `execv` の引数は `lanes keep <計画> --lock-fd <fd>` だけ
@@ -263,7 +265,7 @@ plugins/ndf/
 | `classify` | `keep._read_outcome`・`launch.last_json` | 同上 | `_read_outcome` を移して直し、`last_json` を使う |
 | `relay_tail` | 無し | `grep -rn "tail" src/ndf/progress` | 新設 |
 | `arrive`・`child_env`・`save_hold` | `keep.restart_env` | `keep.py` を読んだ | `restart_env` はサブコマンドからの起動し直し用で、目的が違う。`version_env.align` を使う |
-| `_hand_stop_leftover`・`_hand_fall_back`・`_hand_retry_new`・`_hand_settle` | `_Keeper` の手の表 | `keep.py` を読んだ | 手の表へ足す |
+| `_hand_stop_leftover`・`_hand_fall_back`・`_hand_retry_new`・`_hand_settle`・`_hand_settle_origin` | `_Keeper` の手の表 | `keep.py` を読んだ | 手の表へ足す |
 
 ### 単体テストの観点
 
@@ -272,9 +274,9 @@ plugins/ndf/
 | `judge`・`look` | 設計書のテスト設計の 7 の行 | 起動と同じ秒の `at`・`child-*.out` だけを開く子 | 条件を 1 つずつ外す・`AccessDenied` |
 | `stop_tree`・`remaining` | 本体と子孫の一時停止・集め直し・記録・SIGTERM の順。本体が uv で、その子の Python が一時停止の後に子コマンドを起動しようとしても記録から漏れない | 子孫 0 件・集め直しで 1 件増える | 書けない・消える・残る |
 | `open_capture`・`classify`・`relay_tail` | 分類の行だけが `run.log` に出る | 改行の無い末尾 | 署名付き URL を含む結果 JSON・読めない |
-| `arrive`・`child_env`・`save_hold` | 設計書のテスト設計の 14 の行 | 期限ちょうど・上限の回数 | 照合の外れ・書けない |
+| `arrive`・`child_env`・`save_hold` | 設計書のテスト設計の 14 の行 | 期限ちょうど・上限の回数・`hold.json` の `version` が自分と違う（N へ戻った見守りプロセス。保留の状態を作らず、`hold.json` を残す） | 照合の外れ・書けない |
 | `probe`・`_run_down_told` | `hold` で `held` | 知らせ 0 件 | 結果を読めない |
-| `_hand_migrate`・`_hand_stop_leftover`・`_hand_fall_back`・`_hand_retry_new`・`_hand_settle` ほかの手 | 引数の形・停止の順 | 入口が同じ | `execv` の失敗・N の入口が無い |
+| `_hand_migrate`・`_hand_stop_leftover`・`_hand_fall_back`・`_hand_retry_new`・`_hand_settle`・`_hand_settle_origin` ほかの手 | 引数の形・停止の順 | 入口が同じ | `execv` の失敗・N の入口が無い |
 
 ## 見守りプロセスの判断
 
@@ -287,10 +289,10 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `_no_child` | `keep_decide.py` | 新設 | `_no_child(policy, state, seen) -> tuple[Step, State]` | 残りがあれば `stop_leftover` か `wait`、無ければ `start` |
-| `needs_probe` | `keep_decide.py` | 変更 | シグネチャは今のまま | メジャーが違えば偽 |
+| `needs_probe` | `keep_decide.py` | 変更 | シグネチャは今のまま | メジャーが違えば偽。今の時刻が `State.hold_until` の前なら偽 |
 | `decide` | `keep_decide.py` | 変更 | シグネチャは今のまま | 下の表の手を返す |
 | `_exited` | `keep_decide.py` | 変更 | シグネチャは今のまま | 確かめの期間の失敗が上限なら `fall_back` |
-| `_probed` | `keep_decide.py` | 変更 | シグネチャは今のまま | `held` は知らせずに `watch` |
+| `_probed` | `keep_decide.py` | 変更 | シグネチャは今のまま | `held` は知らせずに `watch`。次に試す時刻（`State.hold_until`）を持ち、上限に達していれば判定済み（`State.checked`）にする |
 
 ### 異常系の処理
 
@@ -309,17 +311,30 @@ plugins/ndf/
 | `decide` | 子が無い・残りが `blocked` | `wait` か `give_up` |
 | `decide` | 子が無い・残りが無い | `start` |
 | `decide` | 子が計画の終わりの語で終わった | `finish`（利用者の `lanes stop` を含み、N の子を起動しない） |
-| `decide` | 確かめの期間の M の子の失敗が `attempts` 回・残りが無い | `fall_back` |
+| `decide` | 確かめの期間の M の子の失敗が `attempts` 回・残りが無い | `fall_back`（`failures` を 0 に戻す） |
 | `decide` | ほかの異常終了 | 今の `wait` か `give_up` |
-| `decide` | N の子が動作中・保留の時刻が来た・回数が上限の前 | `retry_new` |
+| `decide` | 保留の状態がある（`hold.json` の `version` が自分）・N の子が動作中・保留の時刻が来た・回数が上限の前 | `retry_new`（`failures` を 0 に戻す） |
 | `decide` | 導入済みのメジャーが違う・そのバージョンを知らせていない | `tell_format` |
 | `decide` | 形の番号が `same` | `migrate` |
-| `decide` | `held` | `watch` |
+| `decide` | `held`・上限の前 | `watch`（`hold_until` に `retry_at`。`checked` にしない） |
+| `decide` | `held`・上限に達した | `watch`（`checked` にする） |
 | `decide` | `different` | 知らせていなければ `tell_format`、ほかは `watch` |
-| `decide` | 確かめの期間の子が `stable_seconds` 動いた | `settle` |
+| `decide` | 確かめの期間の M の子が `stable_seconds` 動いた | `settle`（`hold.json` と `handoff` を消し、出力の写しを始める） |
+| `decide` | N の子が `stable_seconds` 動いた・出力の写しをまだ始めていない | `settle_origin`（出力の写しだけを始め、`hold.json` は残す） |
 | `decide` | ほか | `watch` |
 
 `State.told_format`（真偽値）は、知らせ済みのバージョンの集合 `told` に替える。決定 4 が導入済みのバージョンごとに 1 回を求めるためである。
+
+`held` の扱いは次のとおりである。M の `lanes status` が足す `hold` の項目は、次に試す時刻（`retry_at`）と、上限に達したか（`capped`）を持つ。
+
+- 上限の前の `held`: `checked` にせず、`State.hold_until` に `retry_at` を入れる。`needs_probe` は、今の時刻が `hold_until` の前なら偽を返し、`lanes status` を打たない。時刻の後の見回りで打ち直し、`hold` が付かなければ移る。N へ戻った見守りプロセスがもう一度移れるのは、この打ち直しによる
+- 上限に達した `held`: 今の `different` と同じく `checked` を導入済みのバージョンにし、打ち直さない。導入済みのバージョンが変われば、今と同じく打ち直す
+
+この扱いで、保留の間に増える `lanes status` の起動は、次に試す時刻ごとに 1 回だけになる。
+
+`fall_back` と `retry_new` は、`State.failures` を 0 に戻す。`fall_back` の時点の回数は `attempts` に達しているので、戻さないと N の子の 1 回の異常終了で `give_up` になる。M への試し直しも、戻さないと 1 回の失敗で `fall_back` になり、`attempts` 回続けた失敗を数えられない。
+
+確かめの期間を越えた子の扱いは、M の子と N の子で分ける。M の子が `stable_seconds` 動いたら `settle` で `hold.json` と `handoff` を消し、出力の写しを始める。N の子が `stable_seconds` 動いたら `settle_origin` で出力の写しだけを始め、`hold.json` は残す。残すのは、試した回数・上限・次に試す時刻を、次の `retry_new` と見守りプロセスの入れ替わりの後に使うためである。
 
 ### 既存の部品の再利用
 
@@ -331,7 +346,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `decide`・`_no_child`・`_exited`・`_probed`・`needs_probe` | 上の表の 1 行に 1 件 | 失敗が `attempts - 1` と `attempts`・バージョンが 2 回上がる | `blocked`・残りがある `fall_back` |
+| `decide`・`_no_child`・`_exited`・`_probed`・`needs_probe` | 上の表の 1 行に 1 件 | 失敗が `attempts - 1` と `attempts`・バージョンが 2 回上がる・`fall_back` の後の N の子の最初の異常終了は `wait`（`give_up` でない）・`retry_new` の後の M の子の最初の失敗は `wait`・`held` の `hold_until` の前は `needs_probe` が偽で、後は真・上限に達した `held` は打ち直さない・N の子が `stable_seconds` を越えても `hold.json` が残る | `blocked`・残りがある `fall_back` |
 
 ## 実行のロックの持ち主
 
@@ -396,7 +411,7 @@ plugins/ndf/
 
 詳細設計で決めた条件は次のとおりである。
 
-- `hold` を足すのは、`hold.json` のバージョンが自分で、次に試す時刻の前か、回数が上限のときだけである。時刻の後は足さないので、N へ戻った見守りプロセスはもう一度移れる
+- `hold` を足すのは、`hold.json` のバージョンが自分で、次に試す時刻の前か、回数が上限のときだけである。時刻の後は足さないので、N へ戻った見守りプロセスはもう一度移れる。`hold` の値は `{"retry_at": <次に試す時刻>, "capped": <上限に達したか>}` で、この変更を含む N の見守りプロセスはこれで次に `lanes status` を打つ時刻を決める（見守りプロセスの判断のセクション）
 - `handoff.json` は、祖先の見守りプロセスがあり、バージョンが違い、`major` も `hold` も足さないときに書く。形の番号を比べるのは見守りプロセスなので、移らない場合にも `handoff.json` を書くことがある。その `handoff.json` は、期限（`stable_seconds`）と親の照合で使われない
 - 保留を試し直すときの `attempt` は `hold.json` の値を使う
 - 祖先に uv のプロセスもあるが、近い順の最初に当たるのは Python の見守りプロセスである

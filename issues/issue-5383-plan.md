@@ -24,7 +24,7 @@
 | `src/ndf/progress/plan/keep_leftover.py`（新設） | 残った耐久ワークフローを照合して止める。`judge`・`look`・`stop_tree`・`remaining` |
 | `src/ndf/progress/plan/keep_output.py`（新設） | 確かめの期間の子の出力を受けて分類する。`open_capture`・`relay_tail`・`classify` |
 | `src/ndf/progress/plan/keep_upgrade.py`（新設） | 移行・保留・`lanes status` の項目。`Upgrade`・`arrive`・`child_env`・`save_hold`・`find_keeper`・`formats_for` |
-| `src/ndf/progress/plan/keep.py` | `probe`・`_popen_run`・`_run_down_told`・`_observe_child`・`_hand_start`・`_hand_tell`・`_hand_migrate`・`run` を変える。`_hand_stop_leftover`・`_hand_fall_back`・`_hand_retry_new`・`_hand_settle` を新設し、`_stop_child`・`_read_outcome` を消す |
+| `src/ndf/progress/plan/keep.py` | `probe`・`_popen_run`・`_run_down_told`・`_observe_child`・`_hand_start`・`_hand_tell`・`_hand_migrate`・`run` を変える。`_hand_stop_leftover`・`_hand_fall_back`・`_hand_retry_new`・`_hand_settle`・`_hand_settle_origin` を新設し、`_stop_child`・`_read_outcome` を消す |
 | `src/ndf/progress/plan/keep_decide.py` | `needs_probe`・`decide`・`_exited`・`_probed` を変え、`_no_child` を新設する。メジャーの違いで移らない判断と、残りを止める手・N での継続の判断を足す（決定 4・決定 6） |
 | `src/ndf/progress/plan/cli.py` | `_cmd_keep`・`_cmd_run` の入口で環境をそろえる。`_cmd_status` に `major`・`hold` の項目と `handoff.json` の書き込みを足す |
 | `src/ndf/progress/plan/run_upgrade.py`（新設） | 耐久ワークフローの記録の行と合図の送信。`first_execution`・`entered`・`failed_before_resume`・`signal_lanes` |
@@ -121,7 +121,7 @@
 ### Task 9: 確かめの期間に M の子が動かなければ N の子で続ける
 
 - **対象ファイル:** `plugins/ndf/src/ndf/upgrade_handoff.py::read_hold`・`plugins/ndf/src/ndf/upgrade_handoff.py::write_hold`・`plugins/ndf/src/ndf/upgrade_handoff.py::retry_seconds`・`plugins/ndf/src/ndf/progress/plan/keep_output.py`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::save_hold`・`plugins/ndf/src/ndf/progress/plan/keep.py`・`plugins/ndf/src/ndf/progress/plan/keep_decide.py`・`plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_status`・`plugins/ndf/tests/progress/test_plan_keep.py`
-- **変更内容:** 確かめの期間の子の出力を 0600 の一時ファイルへつなぎ、分類と終了コードだけを `run.log` に書く（決定 8）。期間の中で M の子が上限まで失敗したら、`handoff.json` の N の `bin/ndf` から子を起動し、`hold.json` に保留と次に試す時刻を書く（決定 6 の 5〜7）。`lanes status` は保留中の M について形の番号に `hold` を足す。`_read_outcome` を消して `summary` を写さない
+- **変更内容:** 確かめの期間の子の出力を 0600 の一時ファイルへつなぎ、分類と終了コードだけを `run.log` に書く（決定 8）。期間の中で M の子が上限まで失敗したら、`handoff.json` の N の `bin/ndf` から子を起動し、`hold.json` に保留と次に試す時刻を書く（決定 6 の 5〜7）。`lanes status` は保留中の M について形の番号に `hold`（次に試す時刻と上限に達したか）を足す。見守りプロセスは `held` を受けたら次に試す時刻まで `lanes status` を打たず、上限なら打ち直さない。保留の状態は `hold.json` の `version` が自分のときだけ作る。`fall_back` と `retry_new` で失敗の回数を 0 に戻す。確かめの期間を越えた M の子は `settle` で `hold.json` を消し、N の子は `settle_origin` で `hold.json` を残して出力の写しだけを始める。`_read_outcome` を消して `summary` を写さない
 - **満たす受け入れ条件:** 5383:6・5383:14・5383:15
 - **進め方:** 失敗するテスト（設計書のテスト設計の 6・決定 8 の子の出力、14 の N での継続、14・決定 6 の保留の試し直しと見守りプロセスの入れ替わり、N での継続の前に照会しないこと）→ 通す最小の実装 → 整理
 
