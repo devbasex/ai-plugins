@@ -617,6 +617,8 @@ def test_context_schema_holds_the_closed_vocabulary():
         "reviewed",
         "design_units",
         "checkout_id",
+        "pr_title",
+        "retro_url",
     }
     modes = [m for name in ("mvv_mode", "gated_mode") for m in contracts.schema_enum(definition.CONTEXT, f"/$defs/{name}")]
     assert sorted(modes) == sorted(definition.modes())
@@ -632,7 +634,9 @@ def test_the_snapshot_writes_optional_outputs_only_for_the_stages_that_have_them
     for mode in definition.modes():
         saved = stages.snapshot_dict(definition.load_definition(mode))["stages"]
         held = {s["name"]: s["optional_outputs"] for s in saved if "optional_outputs" in s}
-        assert held == ({"計画": ["plan_omitted"]} if mode in ("operation", "documentation") else {})
+        plan = {"計画": ["plan_omitted"]} if mode in ("operation", "documentation") else {}
+        retro = {"振り返り": ["retro_url"]} if any(s["name"] == "振り返り" for s in saved) else {}
+        assert held == {**plan, **retro}
 
 
 def test_gate_stage_with_a_condition_is_refused():

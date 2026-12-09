@@ -18,6 +18,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Optional
 
 import sqlalchemy as sa
@@ -26,7 +27,7 @@ from ndf import identity
 from ndf.adapters import github, launch_records
 from ndf.adapters.git import Git, mask_urls
 from ndf.contracts import limits, named_cap, result
-from ndf.core import issue_docs
+from ndf.core import issue_docs, tracker
 from ndf.progress import lane, model, store
 from ndf.progress.lane import machine
 from ndf.progress.lane.types import IDLE_ADJUSTED, IDLE_LISTED, BaseRef, Lanes, PlanView
@@ -258,6 +259,12 @@ def _fresh_enough(view: PlanView, events: Sequence[model.Event], extra: Sequence
         return False
     within = _reuse_seconds(warnings)
     return within is not None and (now - datetime.fromisoformat(body["fetched_at"])).total_seconds() <= within
+
+
+def refuse_tickets(cwd: Path) -> None:
+    """管理先が Redmine なら `Stop`。一覧はマイルストーンの GitHub の Issue から作るもので、番号の同じ Issue はチケットと別である（#5418）。"""
+    if tracker.redmine_main(cwd) is not None:
+        raise Stop("precondition", "Issue を Redmine で管理するリポジトリでは、空いた時間の一覧を GitHub の Issue から作らない")
 
 
 def _milestones(gh: github.GitHub, planned: Iterable[int], extra: Sequence[int]) -> list[int]:

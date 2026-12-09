@@ -358,7 +358,7 @@ def _loop_machine(opened, spec):
     with store.transaction(opened) as conn:
         view, _ = lane.read_plan(conn, spec["plan_id"])
         _, doc, drafts = command._loop_new(
-            argparse.Namespace(loop="a", mode=None, issues=None, requirements=None, disable=[], carry=None, parent="x")
+            argparse.Namespace(loop="a", mode=None, issues=None, pr_title=None, requirements=None, disable=[], carry=None, parent="x")
         )
         return store.create_machine(conn, ("sprint", REPO, "a-r1"), view.lanes["a"].machine_id, doc, drafts)
 

@@ -37,6 +37,7 @@ from ndf.progress import (
     run_failed,
     stages,
     store,
+    tickets_stage,
 )
 from ndf.progress.gate import delivery_check, requests
 from ndf.progress.gate.answering import github_observe, reopened_items, shared_hub
@@ -67,7 +68,7 @@ from ndf.progress.run_view import (
     released_bundle,
     work_root,
 )
-from ndf.progress.records import github_records, sync_records
+from ndf.progress.records import sync_records, tracker_records
 
 # 手で終える操作が MVV 判定のステップを打つ口。テストは差し替える
 judge_invoker: run.Invoker = invoke.invoke
@@ -132,7 +133,7 @@ def _reopen_stage(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str
     読み取りから追記までは、回答と共有する排他（`store.approval_lock`）の中で行う。"""
     with store.approval_lock(st, a.machine_id):
         planned, seqs = _append_reopen(a, st, revoker(shared_hub(cwd), "開き直さない"))
-    _, errors = sync_records(run.read(st, a.machine_id), cwd, github_records)
+    _, errors = sync_records(run.read(st, a.machine_id), cwd, tracker_records)
     unsynced = [f"{e}（{run_failed.shell(run_failed.cmd('resync', a.machine_id, '--cwd', str(cwd)))} で揃える）" for e in errors]
     return command.with_warnings(_reopened_result(a, planned, seqs), after=[*planned.warnings, *unsynced])
 
@@ -283,6 +284,9 @@ def _read_stage_output(a: argparse.Namespace, cwd: Path, st: store.Store) -> _St
         stage, output, cwd, issues, handwritten=bool(stage.gates), no_release=a.no_release
     )
     outputs = checked["outputs"] if not errs and "outputs" in checked else {}
+    gap = None if errs else tickets_stage.retro_gap(stage, outputs, command.machine_context(current), cwd)
+    if gap is not None:
+        errs = [gap]
     made = definition.generated_outputs(stage.id) if stage.gates else ()
     generated = [k for k in made if k in outputs]
     kept = {k: v for k, v in outputs.items() if k not in generated}

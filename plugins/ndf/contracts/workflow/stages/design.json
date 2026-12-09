@@ -31,7 +31,8 @@
         "mvv_ref"
       ],
       "optional_inputs": [
-        "mvv_gate"
+        "mvv_gate",
+        "pr_title"
       ],
       "outputs": [
         "design_pr",

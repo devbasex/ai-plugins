@@ -9,7 +9,8 @@ from ndf.cli import main
 from ndf.core import acceptance_port
 from ndf.domains.records import issues_entry, usage
 from ndf.domains.relay import plan_claude
-from ndf.progress import command
+from ndf.domains.tickets import progress_port
+from ndf.progress import command, tickets_port
 
 
 def _ticket_bodies(main_dir: Path, issues: Sequence[int]) -> Mapping[int, Optional[str]]:
@@ -27,6 +28,8 @@ claude.set_launch_recorder(usage)
 claude_choice.set_launch_chooser(model_chooser)
 # Issue の文書の移行と片付けも、progress は domains を読めないので同じ所で差し込む（#5300 の決定 3・5）
 command.set_issue_docs(issues_entry)
+# progress がチケットを読み書きする部品も、progress は domains を読めないので同じ所で差し込む（#5418）
+tickets_port.set_tickets(progress_port.ProgressTickets())
 # チケットの本文を手元の確認の記録と合わせて読む処理も、release は loop を読めないので同じ所で差し込む（#5418）
 acceptance_port.set_reader(_ticket_bodies)
 # Redmine の API キーは起動の直後（引数を読む前）に環境から外して持ち、子のプロセスへ引き継がない（#5418）。
