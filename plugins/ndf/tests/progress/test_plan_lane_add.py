@@ -239,7 +239,6 @@ def test_cli_lane_add_takes_a_sprint_plan_file_and_the_row_to_replace(no_git, ca
     assert [(r["row"], r["work"]) for r in items["lb"]["rows"]] == [("r1", "w3")] and items["lb"]["after"] == ["la/r1", "la/r2"]
 
 
-
 def _added_row(capsys, tmp_path, *args: str) -> LaneRow:
     """計画 p6 のレーン la へ `row add` で行を足し、足した行を状態の表示から読む（#5055）。"""
     _cli(capsys, "start", _write(tmp_path / "p6.json", _doc(sprint_decl("la", "sa"))), _write(tmp_path / "sa.json", SA))
@@ -262,4 +261,13 @@ def test_row_add_records_plain_args_as_before(no_git, capsys, tmp_path, args, re
     # 行の引数に --mode が無ければ、起動の指示に既定のモードが足される
     argv = _new_argv(row)
     assert argv[argv.index("--mode") + 1] == launch.DEFAULT_MODE and argv.count("--mode") == 1
-    assert argv[len(argv) - len(recorded):] == recorded
+    assert argv[len(argv) - len(recorded) :] == recorded
+
+
+def test_row_add_records_hyphen_values_given_one_by_one_in_order_and_the_start_passes_them_on(no_git, capsys, tmp_path):
+    given = ["--disable", "要求と受け入れ条件=r1で済んだ", "--carry", "sprint:abc:p9-le2e-r1"]
+    row = _added_row(capsys, tmp_path, *(f"--args={v}" for v in given))
+    assert row.input["args"] == given
+    # 行を始めるコマンドの並びで、ndf progress new の後ろに同じ順で並ぶ
+    argv = _new_argv(row)
+    assert argv[1:3] == ["progress", "new"] and argv[-len(given) :] == given
