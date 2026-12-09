@@ -11,6 +11,7 @@ import pytest
 
 from ndf import identity
 from ndf.adapters import claude
+from ndf.progress import run_view
 from ndf.progress.lane import LaneRow, launch
 
 
@@ -71,6 +72,13 @@ def test_the_start_prompt_sets_the_goal_and_goes_on_past_starting_the_row():
     text = launch.start_prompt("p6", "lr", "lane-id", loop)
     assert text.startswith("/goal /ndf:development-workflow --loop lr -- ") and unattended.is_target(text)
     assert json.loads(text[text.index("[") :])[-1]["argv"][1:] == ["loop", "get", "lr"]
+
+
+def test_5350_the_goal_end_admits_the_way_the_phase_wait_ends_the_turn():
+    """フェーズの待ちの要約の末尾の終え方の文を、`/goal` の終わりの条件も持つ（持たないと判定役が待ちを読めず続けさせる）。"""
+    held = {"stage": ["実装"], "waiting": {"implement": ["l2"]}}
+    summary = run_view.phase_report("progress", {}, run_view.PhaseChoice(held=held))["summary"]
+    assert summary.rsplit("。", 1)[-1] in launch.GOAL_END
 
 
 def test_4261_with_goal_puts_the_goal_line_of_the_row_before_the_body_as_it_is():
