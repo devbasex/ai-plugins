@@ -836,7 +836,7 @@ def _without_refiling(data: Mapping[str, Any], filer: cli_report.Filer) -> tuple
     skipped = data[leftover.SKIPPED]
     main = filer.locate()
     primary, note = leftover.primary_of(main)
-    if primary != leftover.GITHUB:
+    if primary not in leftover.FILING:
         return note == skipped, skipped
     # 設定が変わって起票できるようになった打ち直しは、確認せずに公開し直す
     return skipped not in (None, leftover.UNDECLARED) and cli_report._filing_target(data, main)[1] == skipped, skipped

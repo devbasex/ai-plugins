@@ -6,13 +6,16 @@ import json
 from pathlib import Path
 from typing import Any
 
+import fake_redmine
 import pytest
+from tickets_world import KEY, World, project
 
-from ndf.adapters import publish
+from ndf.adapters import publish, redmine
 from ndf.adapters.github import GitHub, GitHubError, Viewer
 from ndf.adapters.github_pulls import PER_PAGE, PUBLIC
 from ndf.domains.crossreview import leftover, leftover_decide, report_decide, store
 from ndf.domains.crossreview.leftover_decide import Filed, Listed
+from ndf.domains.tickets import read
 
 REPO = "o/r"
 PR_URL = f"https://github.com/{REPO}/pull/7"
@@ -597,3 +600,181 @@ def test_primary_of(tmp_path: Path, decl: Any, primary: str | None, noted: bool)
         (tmp_path / ".ndf" / "project.json").write_text(decl if isinstance(decl, str) else json.dumps(decl), encoding="utf-8")
     got, note = leftover.primary_of(tmp_path)
     assert (got, note is not None) == (primary, noted)
+
+
+# --- Redmine への起票（#5418 の Task 10） ------------------------------------------------------
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    monkeypatch.setattr(redmine, "_held", KEY)
+    read.reset_cache()
+    main = tmp_path / "main"
+    (main / ".git").mkdir(parents=True)
+    project(main)
+    made = World(tmp_path, main, fake_redmine.FakeRedmine(), None)  # type: ignore[arg-type]
+    made.ctx = made.context()
+    return made
+
+
+def _elsewhere(world: World, name: str, user: int | None = None) -> None:
+    """別の worktree・別の環境（書き込みの記録の保存先が違い、プロセスで覚えた値も無い）から使う口の用意。"""
+    read.reset_cache()
+    if user is not None:
+        world.fake.user = user
+    world.ctx = world.context()
+    object.__setattr__(world.ctx, "state", world.root / name / "o" / "r")
+
+
+class RedmineRun(Run):
+    """`Run` の起票先を Redmine にしたもの。PR のコメントは偽の GitHub のまま使う。"""
+
+    def __init__(self, github: FakeGitHub, world: World, *rows: dict[str, Any], current: int = 7):
+        super().__init__(github, *rows, current=current)
+        self.port = leftover.RedmineFiling(self.port, world.ctx)
+
+
+def _tickets(world: World) -> list[dict[str, Any]]:
+    return [i for n, i in world.fake.issues.items() if n > 100]
+
+
+def _record_entries(github: FakeGitHub) -> dict[str, dict[str, Any]]:
+    return leftover_decide.record_entries(github.records[0]["body"], "redmine#")
+
+
+def test_issue_5418_8_redmine_files_one_ticket_marked_on_its_last_line(world: World) -> None:
+    github = FakeGitHub()
+    run = RedmineRun(github, world)
+    assert run.go() == []
+    made = _tickets(world)
+    ident = leftover_decide.identity(7, run.row["text"])
+    assert len(made) == 1 and run.row[Filed.URL] == "redmine#101" and Filed.ERROR not in run.row
+    assert made[0]["description"].rstrip().splitlines()[-1] == leftover_decide.issue_mark(ident)
+    listed = Listed("redmine#101", made[0]["description"], "作者", "", "", False, 7)
+    assert leftover_decide.matches_finding(listed, ident, 7)
+    assert run.data["ticket_account_ids"] == [7] and "issue_account_ids" not in run.data
+
+
+def test_issue_5418_8_redmine_record_keeps_the_reference_without_a_url_and_reads_back(world: World) -> None:
+    github = FakeGitHub()
+    run = RedmineRun(github, world)
+    run.go()
+    body = github.records[0]["body"]
+    ident = leftover_decide.identity(7, run.row["text"])
+    assert "https://" not in body and "redmine.example" not in body
+    assert _record_entries(github)[ident]["url"] == "redmine#101"
+    assert leftover_decide.record_accounts(body) == [7]
+
+
+def test_issue_5418_8_redmine_second_run_does_not_add_a_ticket(world: World) -> None:
+    github = FakeGitHub()
+    run = RedmineRun(github, world)
+    run.go()
+    assert run.go() == [] and len(_tickets(world)) == 1
+    assert world.fake.count("POST", r"/issues\.json") == 1
+
+
+def test_issue_5418_8_redmine_another_worktree_does_not_add_a_ticket(world: World) -> None:
+    github = FakeGitHub()
+    RedmineRun(github, world).go()
+    _elsewhere(world, "state-b")
+    again = RedmineRun(github, world)
+    assert again.go() == [] and again.row[Filed.URL] == "redmine#101" and len(_tickets(world)) == 1
+
+
+def test_issue_5418_8_redmine_another_user_without_any_state_does_not_add_a_ticket(world: World) -> None:
+    github = FakeGitHub()
+    RedmineRun(github, world).go()
+    _elsewhere(world, "state-c", user=8)
+    again = RedmineRun(github, world)
+    assert again.go() == [] and again.row[Filed.URL] == "redmine#101" and len(_tickets(world)) == 1
+    assert leftover_decide.record_accounts(github.records[0]["body"]) == [7] and world.fake.count("POST", r"/issues\.json") == 1
+
+
+def test_issue_5418_7_redmine_finds_a_ticket_by_its_mark_when_the_record_is_gone(world: World) -> None:
+    github = FakeGitHub()
+    RedmineRun(github, world).go()
+    github.records.clear()
+    _elsewhere(world, "state-d")
+    again = RedmineRun(github, world)
+    # 記録が無い 2 回目は新しい指摘として扱うので、自分の起票を一覧と検索で見つけられる形にしておく
+    ident = leftover_decide.identity(7, again.row["text"])
+    again.port.github.comments = lambda pr: iter(())  # type: ignore[method-assign]
+    found = again.port.search(ident)
+    assert [x.url for x in found] == ["redmine#101"] and found[0].author_id == 7 and found[0].author
+    assert again.port.ticket_trusted(found[0], []) is True
+
+
+def test_issue_5418_7_redmine_search_reads_back_once_and_finds_closed_tickets(world: World) -> None:
+    github = FakeGitHub()
+    for number in (201, 202, 203):
+        world.fake.add(number, "題", f"本文 abcabcabcabc {number}", status=5 if number == 202 else 1)
+    port = RedmineRun(github, world).port
+    found = port.search("abcabcabcabc")
+    assert sorted(x.url for x in found) == ["redmine#201", "redmine#202", "redmine#203"]
+    assert world.fake.count("GET", r"/issues/\d+\.json") == 0 and world.fake.count("GET", r"/issues\.json") == 1
+
+
+def test_issue_5418_8_redmine_does_not_trust_a_ticket_another_user_marked(world: World) -> None:
+    github = FakeGitHub()
+    run = RedmineRun(github, world)
+    ident = leftover_decide.identity(7, run.row["text"])
+    forged = f"偽\n\n- {PR_URL}\n\n{leftover_decide.issue_mark(ident)}\n"
+    world.fake.add(500, "偽の起票", forged, author=9)
+    assert run.go() == []
+    assert run.row[Filed.URL] == "redmine#101" and len(_tickets(world)) == 2
+
+
+def test_issue_5418_8_redmine_ticket_trust_keeps_the_two_id_spaces_apart(world: World) -> None:
+    port = RedmineRun(FakeGitHub(), world).port
+    mine = Listed("redmine#1", "", "a", "", "", False, 7)
+    other = Listed("redmine#2", "", "b", "", "", False, 3)
+    assert port.ticket_trusted(mine, []) and port.ticket_trusted(other, [3])
+    # GitHub のアカウント ID（IDS["human"] は 3）と同じ数でも、記録に無ければ信用しない
+    assert not port.ticket_trusted(other, []) and not port.ticket_trusted(Listed("redmine#3", "", "c", "", "", False, 0), [0])
+
+
+def test_issue_5418_8_redmine_a_refused_creation_leaves_a_public_reason_and_retries(world: World) -> None:
+    github = FakeGitHub()
+    world.fake.rules.append((lambda r: r.method == "POST", fake_redmine.status(422)))
+    run = RedmineRun(github, world)
+    warnings = run.go()
+    assert not _tickets(world) and Filed.URL not in run.row
+    assert run.row[Filed.ERROR] == "起票に失敗した" and "r2-1" in warnings[0] and "422" not in warnings[0]
+    assert _record_entries(github) == {}
+    assert run.go() == [] and run.row[Filed.URL] == "redmine#101" and len(_tickets(world)) == 1
+
+
+def test_issue_5418_8_redmine_a_lost_response_does_not_add_a_second_ticket(world: World) -> None:
+    github = FakeGitHub()
+    world.fake.rules.append((lambda r: r.method == "POST", fake_redmine.apply_then_timeout(world.fake)))
+    run = RedmineRun(github, world)
+    assert run.go() != [] and Filed.URL not in run.row
+    assert run.go() == [] and run.row[Filed.URL] == "redmine#101" and len(_tickets(world)) == 1
+
+
+def test_issue_5418_8_redmine_unreadable_search_does_not_create_a_second_ticket(world: World) -> None:
+    github = FakeGitHub()
+    world.fake.rules.append((lambda r: r.method == "POST", fake_redmine.apply_then_timeout(world.fake)))
+    assert RedmineRun(github, world).go() != []
+    # 別の環境では書き込みの記録が無く、検索も読めない。作られたかどうか分からないまま 2 件目を作らない
+    _elsewhere(world, "state-e")
+    world.fake.rules.append((lambda r: r.url.path.endswith("search.json"), fake_redmine.status(500)))
+    again = RedmineRun(github, world)
+    warnings = again.go()
+    assert len(_tickets(world)) == 1 and Filed.URL not in again.row
+    assert again.row[Filed.ERROR] == "チケットを探せない" and "r2-1" in warnings[0]
+
+
+def test_issue_5418_8_redmine_issues_read_references_and_return_none_for_missing(world: World) -> None:
+    port = RedmineRun(FakeGitHub(), world).port
+    world.fake.add(150, "題", "本文", author=7)
+    got = port.issues(["redmine#150", "redmine#999", "not-a-ref"])
+    assert got["redmine#150"] is not None and got["redmine#150"].url == "redmine#150"
+    assert got["redmine#999"] is None and got["not-a-ref"] is None
+
+
+def test_issue_5418_8_primary_of_accepts_redmine(tmp_path: Path) -> None:
+    (tmp_path / ".ndf").mkdir()
+    (tmp_path / ".ndf" / "project.json").write_text(json.dumps({"issues": {"primary": "redmine"}}), encoding="utf-8")
+    assert leftover.primary_of(tmp_path) == ("redmine", None)

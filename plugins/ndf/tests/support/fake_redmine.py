@@ -98,6 +98,8 @@ class FakeRedmine(httpx.BaseTransport):
             return _ok({"user": {"id": self.user}})
         if path == "/issue_statuses.json":
             return _ok({"issue_statuses": [{"id": i, "name": n, "is_closed": c} for i, (n, c) in STATUSES.items()]})
+        if re.fullmatch(r"/projects/[\w-]+/search\.json", path):
+            return self._search(query)
         found = re.fullmatch(r"/projects/([\w-]+)\.json", path)
         if found:
             return _ok({"project": {"id": 9, "identifier": found.group(1)}})
@@ -156,6 +158,22 @@ class FakeRedmine(httpx.BaseTransport):
         return _ok(
             {"issues": [self.render({**i, "journals": []}) for i in page], "total_count": len(rows), "offset": offset, "limit": limit}
         )
+
+    def _search(self, query: dict[str, list[str]]) -> httpx.Response:
+        """全文検索。題か本文に語を含むチケットを、閉じたものも含めて返す（`type` は閉じていれば `issue-closed`）。"""
+        words = query["q"][0]
+        rows = [i for i in sorted(self.issues.values(), key=lambda i: -i["id"]) if words in i["subject"] or words in i["description"]]
+        limit, offset = int(query.get("limit", ["25"])[0]), int(query.get("offset", ["0"])[0])
+        found = [
+            {
+                "id": i["id"],
+                "title": i["subject"],
+                "description": i["description"],
+                "type": "issue-closed" if STATUSES[i["status_id"]][1] else "issue",
+            }
+            for i in rows[offset : offset + limit]
+        ]
+        return _ok({"results": found, "total_count": len(rows), "offset": offset, "limit": limit})
 
     def _create(self, fields: dict[str, Any]) -> httpx.Response:
         self.next_id += 1
