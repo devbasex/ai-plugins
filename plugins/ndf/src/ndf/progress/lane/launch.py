@@ -279,13 +279,13 @@ def _workflow_args(lane: str, row: LaneRow) -> list[str]:
 
 
 def _prefix(entry: Optional[Path]) -> str:
-    """`/goal` コマンドの行の Skill の前置き。`entry`（起動に使う `bin/ndf`）があればその導入先の `plugin.json` の名前から、
+    """`/goal` コマンドの行の Skill の前置き。`entry`（起動に使う `bin/ndf`）があればその導入先のプラグイン定義の名前から、
     無ければ自分の版の定義から読む。導入先の名前を読めなければ `Unsupported`。"""
     if entry is None:
         return identity.load().prefix
     name = identity.name_of(_root_of(entry))
     if name is None:
-        raise Unsupported(f"起動先 {entry} の plugin.json の名前を読めない")
+        raise Unsupported(f"起動先 {entry} のプラグイン定義の名前を読めない")
     return f"{name}:"
 
 
