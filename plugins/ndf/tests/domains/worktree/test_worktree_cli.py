@@ -9,7 +9,9 @@ from typing import Callable
 import pytest
 
 from ndf import cli
+from ndf.adapters.git import Completed
 from ndf.contracts import result
+from ndf.domains.worktree import container
 
 
 def _run(capsys: pytest.CaptureFixture[str], last_result: Callable, *argv: str) -> tuple[int, dict]:
@@ -155,12 +157,17 @@ def test_testenv_env_without_shared_store_keeps_todays_output(
     assert "store_prefix" not in json.dumps(out)
 
 
-def _fake_docker(tmp_path: Path, rc: int) -> Path:
-    log = tmp_path / "docker.log"
-    script = tmp_path / "fake-docker"
-    script.write_text(f'#!/bin/sh\necho "$@" >> {log}\nexit {rc}\n', encoding="utf-8")
-    script.chmod(0o755)
-    return script
+def _fake_docker(monkeypatch: pytest.MonkeyPatch, rc: int) -> list[list[str]]:
+    """`container.Shell.from_env` を、docker を起動しない runner を持つ `Shell` に差し替え、渡った引数を残す。"""
+    calls: list[list[str]] = []
+
+    def runner(argv: list[str], cwd: Path | None, env: object) -> Completed:
+        calls.append(argv)
+        return Completed(rc, "", "")
+
+    # `has_docker` が見つける名前を docker の代わりに置く（起動はしない）
+    monkeypatch.setattr(container.Shell, "from_env", classmethod(lambda cls: cls(runner=runner, docker="sh")))
+    return calls
 
 
 def _store_up_repo(main_repo: Path, run_git: Callable, with_store: bool) -> None:
@@ -177,22 +184,22 @@ def _store_up_repo(main_repo: Path, run_git: Callable, with_store: bool) -> None
 
 
 def test_testenv_store_up_starts_the_store(
-    main_repo: Path, tmp_path: Path, run_git: Callable, monkeypatch: pytest.MonkeyPatch,
+    main_repo: Path, run_git: Callable, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str], last_result: Callable,
 ) -> None:  # fmt: skip
     _store_up_repo(main_repo, run_git, True)
-    monkeypatch.setenv("NDF_DOCKER_COMMAND", str(_fake_docker(tmp_path, 0)))
+    calls = _fake_docker(monkeypatch, 0)
     code, out = _run(capsys, last_result, "--cwd", str(main_repo), "testenv", "store-up")
     assert code == 0 and out["status"] == result.OK and out["metrics"] == {"project": "shared-store", "services": ["mysql"]}
-    assert "compose -p shared-store" in (tmp_path / "docker.log").read_text(encoding="utf-8")
+    assert len(calls) == 1 and calls[0][:4] == ["sh", "compose", "-p", "shared-store"] and calls[0][-4:] == ["up", "-d", "--wait", "mysql"]
 
 
 def test_testenv_store_up_failure_is_a_precondition(
-    main_repo: Path, tmp_path: Path, run_git: Callable, monkeypatch: pytest.MonkeyPatch,
+    main_repo: Path, run_git: Callable, monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str], last_result: Callable,
 ) -> None:  # fmt: skip
     _store_up_repo(main_repo, run_git, True)
-    monkeypatch.setenv("NDF_DOCKER_COMMAND", str(_fake_docker(tmp_path, 1)))
+    _fake_docker(monkeypatch, 1)
     code, out = _run(capsys, last_result, "--cwd", str(main_repo), "testenv", "store-up")
     assert code != 0 and out["cause"]["kind"] == "precondition" and "shared-store" in out["summary"]
 
