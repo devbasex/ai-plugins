@@ -8,6 +8,9 @@
 
 from __future__ import annotations
 
+import re
+import secrets
+import string
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from functools import cached_property
@@ -130,3 +133,76 @@ def rewrite(
         return Rewritten(body, wrote, verify is None or verify(body))
     finally:
         lock.release()
+
+
+# --- Redmine の本文の NDF のまとまり（#5418）。HTTP も Redmine も読まない純粋な関数 ---
+
+SECTIONS_SEPARATOR = "<!-- ndf-sections -->"
+_NONCE_LENGTH = 16
+_BLOCK = re.compile(r"<pre>\r?\nndf-block-begin ([a-z][a-z-]*) ([A-Za-z0-9]{16})\r?\n(.*?)\r?\nndf-block-end \1 \2\r?\n</pre>", re.DOTALL)
+_ESCAPED = re.compile(r"&(amp|lt);")
+
+
+class Block(NamedTuple):
+    """`<pre>` のまとまりの種類と、エスケープを戻した中身。"""
+
+    kind: str
+    text: str
+
+
+class SplitBody(NamedTuple):
+    """本文を分けた結果。まとまりの前と後ろ（人が書いた文）と、まとまりの中身（無ければ空）。"""
+
+    before: str
+    sections: str
+    after: str
+
+
+def encode_block(text: str, kind: str = "record") -> str:
+    """中身の `&` と `<` を置き換え、種類と乱数の目印を付けて `<pre>` で囲む。乱数が中身に出たら作り直す。"""
+    alphabet = string.ascii_letters + string.digits
+    while True:
+        nonce = "".join(secrets.choice(alphabet) for _ in range(_NONCE_LENGTH))
+        if nonce not in text:
+            break
+    body = text.replace("&", "&amp;").replace("<", "&lt;")
+    return f"<pre>\nndf-block-begin {kind} {nonce}\n{body}\nndf-block-end {kind} {nonce}\n</pre>"
+
+
+def _unescaped(raw: str) -> str:
+    return _ESCAPED.sub(lambda m: "&" if m.group(1) == "amp" else "<", raw.replace("\r\n", "\n"))
+
+
+def decode_block(text: str) -> Optional[Block]:
+    """`text` の中の最初のまとまりを取り出す。開始と終了の乱数か種類がそろわなければ None。"""
+    found = _BLOCK.search(text)
+    return Block(found.group(1), _unescaped(found.group(3))) if found else None
+
+
+def id_line(ident: str) -> str:
+    """起票と注記の末尾に書く、再実行での重複を見分ける識別子の行。"""
+    return f"ndf-id: {ident}"
+
+
+def with_id_line(body: str, ident: str, keep_last: Optional[str] = None) -> str:
+    """本文の末尾に識別子の行を足す。`keep_last` の行で本文が終わるときは、その行を最後に残して前へ入れる。"""
+    lines = body.rstrip("\n").split("\n")
+    if keep_last is not None and lines[-1] == keep_last:
+        head = "\n".join(lines[:-1]).rstrip("\n")
+        return (f"{head}\n\n" if head else "") + f"{id_line(ident)}\n\n{keep_last}\n"
+    return f"{body.rstrip(chr(10))}\n\n{id_line(ident)}\n"
+
+
+def split_body(description: str) -> SplitBody:
+    """本文を、まとまりの前の文・まとまりの中身・後ろの文に分ける。まとまりが 2 つ以上なら最後のものを使う。"""
+    found = [m for m in _BLOCK.finditer(description) if m.group(1) == "record"]
+    if not found:
+        return SplitBody(description, "", "")
+    last = found[-1]
+    return SplitBody(description[: last.start()], _unescaped(last.group(3)), description[last.end() :])
+
+
+def join_body(split: SplitBody) -> str:
+    """人の文（前と後ろ）の後ろに、区切りの行と NDF のセクションの中身を並べる（GitHub の本文と同じ形）。まとまりが無ければ人の文だけ。"""
+    human = split.before + split.after
+    return f"{human}\n{SECTIONS_SEPARATOR}\n{split.sections}" if split.sections else human

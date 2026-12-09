@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from contextlib import nullcontext
 from dataclasses import dataclass, field
@@ -365,3 +366,87 @@ def test_pr_tables_of_legacy_refactor_read_nothing(cwd: Path, monkeypatch: pytes
     monkeypatch.setattr(requirements_docs, "lookup", lambda *a, **k: pytest.fail("要求仕様書を読んだ"))
     monkeypatch.setattr(records, "_place", lambda cwd: pytest.fail("読む場所を求めた"))
     assert PR_TABLES(_view([1], pr=3, mode="legacy-refactor"), cwd) == []
+
+
+# --- Redmine の本文の NDF のまとまり（#5418）---
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "## 進行\n\n- [ ] a\n",
+        "",
+        "中身に </pre> と & と <b> と &lt; と &amp;lt;",
+        "a\r\nb\r\n",
+        "ndf-block-end record AAAAAAAAAAAAAAAA\nndf-block-begin record BBBBBBBBBBBBBBBB",
+    ],
+)
+def test_encode_then_decode_returns_the_kind_and_the_text(text: str) -> None:
+    block = issue_body.decode_block(issue_body.encode_block(text, "retro"))
+    assert block == ("retro", text.replace("\r\n", "\n"))
+
+
+def test_encoded_block_never_closes_the_pre_early_and_takes_a_new_nonce() -> None:
+    encoded = issue_body.encode_block("x </pre> y")
+    assert encoded.count("</pre>") == 1 and encoded.startswith("<pre>\n") and encoded.endswith("\n</pre>")
+    assert issue_body.encode_block("x") != issue_body.encode_block("x")
+
+
+def test_decode_reads_a_block_whose_line_ends_were_turned_into_crlf() -> None:
+    crlf = issue_body.encode_block("a\nb", "record").replace("\n", "\r\n")
+    assert issue_body.decode_block(crlf) == ("record", "a\nb")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "<pre>\nndf-block-begin record AAAAAAAAAAAAAAAA\nx\nndf-block-end record BBBBBBBBBBBBBBBB\n</pre>",
+        "<pre>\nndf-block-begin record AAAAAAAAAAAAAAAA\nx\nndf-block-end retro AAAAAAAAAAAAAAAA\n</pre>",
+        "ndf-block-begin record AAAAAAAAAAAAAAAA\nx\nndf-block-end record AAAAAAAAAAAAAAAA",
+        "人が書いた文",
+    ],
+)
+def test_decode_ignores_marks_that_do_not_pair_up(text: str) -> None:
+    assert issue_body.decode_block(text) is None
+    assert issue_body.split_body(text) == (text, "", "")
+
+
+def test_split_puts_a_human_addition_after_the_block_into_after() -> None:
+    block = issue_body.encode_block("## 進行\n")
+    split = issue_body.split_body(f"説明\n\n{block}\n\n追記\n")
+    assert split == ("説明\n\n", "## 進行\n", "\n\n追記\n")
+    assert issue_body.join_body(split) == f"説明\n\n\n\n追記\n\n{issue_body.SECTIONS_SEPARATOR}\n## 進行\n"
+
+
+def test_split_uses_the_last_block_and_keeps_the_others_as_human_text() -> None:
+    first, last = issue_body.encode_block("古い"), issue_body.encode_block("新しい")
+    split = issue_body.split_body(f"a\n{first}\nb\n{last}\nc")
+    assert (split.before, split.sections, split.after) == (f"a\n{first}\nb\n", "新しい", "\nc")
+
+
+def test_join_of_a_body_without_a_block_is_the_human_text() -> None:
+    assert issue_body.join_body(issue_body.split_body("説明だけ\n")) == "説明だけ\n"
+
+
+def test_id_line_goes_before_the_kept_last_line() -> None:
+    mark = "<!-- ndf-cross-review-finding: abc -->"
+    got = issue_body.with_id_line(f"題\n\n本文\n{mark}\n", "id1", keep_last=mark)
+    assert got.rstrip("\n").splitlines()[-1] == mark
+    assert got.index(issue_body.id_line("id1")) < got.index(mark)
+    assert issue_body.with_id_line("本文\n", "id1", keep_last=mark) == f"本文\n\n{issue_body.id_line('id1')}\n"
+
+
+# --- 管理先ごとの今の振る舞い（退行テスト。#5418）---
+
+
+@pytest.mark.parametrize("primary", [None, "github", "markdown"])
+def test_github_bodies_read_and_patch_the_issue_whatever_the_primary_is(cwd: Path, primary: str | None) -> None:
+    """`issues.primary` が未設定・`github`・`markdown` のどれでも、本文は今と同じ GitHub の Issue の読み書きになる。"""
+    if primary is not None:
+        (cwd / ".ndf").mkdir()
+        (cwd / ".ndf" / "project.json").write_text(json.dumps({"issues": {"primary": primary}}), encoding="utf-8")
+    store = Store(bodies={7: "元"})
+    bodies = issue_body.GitHubBodies(Hub(store))  # type: ignore[arg-type]
+    assert bodies.read(7) == "元"
+    bodies.write(7, "新")
+    assert store.calls == [("read", 7), ("write", 7)] and store.bodies[7] == "新"
