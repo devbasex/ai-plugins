@@ -523,13 +523,15 @@ class RequestOptions:
     """`request_json` の任意の指定。`body` は JSON で送る本文、`before_send` は接続の前に呼ぶ送信前の判定、
     `transport` はテストが渡す httpx の転送（期限の層とプロキシを通らない）、`hooks` はヘッダーの書き込みの前後の手。
     `send_timeout` は要求のヘッダーを書き始めてから応答を読み終えるまでの上限で、渡すと `timeout` は接続
-    （名前解決・TCP・プロキシ・TLS）までの上限になる（更新の POST。#5215 の決定 6 の段階 5）。"""
+    （名前解決・TCP・プロキシ・TLS）までの上限になる（更新の POST。#5215 の決定 6 の段階 5）。
+    `strict_json` を偽にすると、本文の文字列に生の制御文字（`\x01` など）が混ざった JSON も読む（Redmine の応答。#5418）。"""
 
     body: dict[str, Any] | None = None
     before_send: Callable[[], str | None] | None = None
     transport: httpx.BaseTransport | None = None
     hooks: SendHooks | None = None
     send_timeout: float | None = None
+    strict_json: bool = True
 
 
 _NO_OPTIONS = RequestOptions()
@@ -643,7 +645,7 @@ def request_json(
     if raw is None:
         return 0, None
     try:
-        data = json.loads(raw)
+        data = json.loads(raw, strict=options.strict_json)
     except (ValueError, RecursionError):
         # 読めない本文（JSON の誤り・UTF-8 でない・整数の桁数の上限を超える数・深すぎる入れ子）
         return resp.status_code, None

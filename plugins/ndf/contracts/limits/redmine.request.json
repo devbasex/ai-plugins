@@ -1,0 +1,8 @@
+{
+  "summary": "Redmine の REST API の要求の上限。timeout は接続（名前解決・TCP・TLS）までの秒、seconds は要求を送り始めてから応答を読み終えるまでの秒",
+  "timeout": 10,
+  "seconds": 30,
+  "read_by": [
+    "ndf.adapters.redmine"
+  ]
+}
