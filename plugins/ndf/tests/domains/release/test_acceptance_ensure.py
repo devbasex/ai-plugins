@@ -239,8 +239,9 @@ def test_reading_the_records_without_a_key_stops_with_the_command(world, monkeyp
     hub = _hub()
     _released(hub, world, monkeypatch)
     without_key(monkeypatch)
+    monkeypatch.setenv("NDF_RELAY_DIR", str(world.main))  # ndf relay run の会話（受け入れ条件 16）
     out = _run(monkeypatch, capsys, world, hub, "records", "--pr", "11", "--version", VERSION)
-    assert out["cause"]["kind"] == "precondition" and "REDMINE_API_KEY" in out["summary"]
+    assert out["cause"]["kind"] == "precondition" and "REDMINE_API_KEY" in out["summary"] and "command claude" in out["summary"]
     assert out["next"]["argv"][1:3] == ["release-steps", "record-acceptance"] and MERGE in out["next"]["argv"]
     assert len(hub.comments(11)) == 1 and world.fake.requests == []
 

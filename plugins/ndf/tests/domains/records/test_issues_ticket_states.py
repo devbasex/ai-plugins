@@ -207,12 +207,14 @@ def test_a_reopened_ticket_is_held(box) -> None:
 def test_a_process_without_a_key_leaves_the_command(box, monkeypatch) -> None:
     list_id = _quarantined(box)
     without_key(monkeypatch)
+    monkeypatch.setenv("NDF_RELAY_DIR", str(box.root))  # ndf relay run の会話（受け入れ条件 16）
     box.end()
     warnings: list[str] = []
     assert issues_entry.drive_entry(box.st, box.root, warnings) is False and warnings == []
     out = issues_entry.with_purge({"status": "ok"}, box.st, box.root, box.sprint, warnings)
     assert out["next"]["argv"][-4:] == ["--purge", "--machine", box.sprint, "--with-retries"]
     assert len(warnings) == 1 and _with_retries(box) in warnings[0] and "REDMINE_API_KEY" in warnings[0]
+    assert "command claude" in warnings[0]
     assert box.quarantined(list_id).is_file() and box.world.fake.requests == [] and box.hub.calls == 0
 
 

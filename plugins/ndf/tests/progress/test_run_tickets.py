@@ -349,8 +349,9 @@ def test_without_a_key_the_url_stays_and_the_next_session_writes_the_note(world,
     v = SimpleNamespace(context=lambda: {"issues": [TICKET], "pr": PR, "retro_url": f"{COMMENT}11"})
     with monkeypatch.context() as m:
         without_key(m)
+        m.setenv("NDF_RELAY_DIR", str(world.main))  # ndf relay run の会話（受け入れ条件 16）
         (why,) = tickets_stage.unwritten(v, world.main)
-        assert "REDMINE_API_KEY" in why and _notes(world) == []
+        assert "REDMINE_API_KEY" in why and "command claude" in why and _notes(world) == []
     assert tickets_stage.unwritten(v, world.main) == [] and len(_notes(world)) == 1
 
 

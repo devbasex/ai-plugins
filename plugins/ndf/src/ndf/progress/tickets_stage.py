@@ -115,7 +115,7 @@ def unwritten(v: View, cwd: Path) -> list[str]:
     if main is None:
         return []
     if redmine.held_key() is None:
-        return [f"チケットの記録を書けない: API キーが無い（環境変数 {redmine.KEY_ENV} のある会話で打つ）"]
+        return [f"チケットの記録を書けない: {redmine.no_key_reason()}"]
     return _write_retro(main, v.context())
 
 

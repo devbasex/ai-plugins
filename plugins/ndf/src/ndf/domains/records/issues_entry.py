@@ -141,7 +141,7 @@ def _left_for_key(out: dict[str, Any], st: store.Store, main: Path, machine_id: 
     command = _cleanup_command(main, model.MACHINE_FLAG, machine_id, issues_cmd.WITH_RETRIES)
     warnings.append(
         f"スプリント {machine_id} の完全な削除は、チケットの開閉を読むキーが無いので打っていない{why}。"
-        f"環境変数 {redmine.KEY_ENV} を入れた会話で次のコマンドを打つ: {text_view.command_line(command)}"
+        f"環境変数 {redmine.KEY_ENV} を入れた会話で次のコマンドを打つ{redmine.keyed_start_hint()}: {text_view.command_line(command)}"
     )
     out["next"] = command
     return out

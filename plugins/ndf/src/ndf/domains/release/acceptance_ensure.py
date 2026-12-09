@@ -63,7 +63,7 @@ def ensure_of(root: Path, hub: GitHub) -> Optional[record_read.Ensure]:
         d = deferred_of(hub, pr, rec, production)
         source = issue_source_of(main, hub)
         if source.defer:
-            raise AcceptanceError(f"#{pr} の値 {rec.version} に対応の記録が無い。{acceptance_record.NO_KEY}", acceptance_command(d))
+            raise AcceptanceError(f"#{pr} の値 {rec.version} に対応の記録が無い。{acceptance_record.no_key()}", acceptance_command(d))
         return ensure_map(hub, d, source)
 
     return ensure

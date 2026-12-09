@@ -56,7 +56,11 @@ def _ref_number(prefix: str) -> re.Pattern[str]:
 
 
 # 対応の記録を足せないときの案内（Issue の管理先が Redmine で、キーを持たないプロセス）
-NO_KEY = f"対応の記録を足すには API キーが必要（環境変数 {redmine.KEY_ENV} を入れて起動した会話で打つ）"
+def no_key() -> str:
+    """対応の記録を足せないときの停止理由（`ndf relay run` の会話なら、キーを持つ会話の始め方を添える）。"""
+    return f"対応の記録を足すには API キーが必要（環境変数 {redmine.KEY_ENV} を入れて起動した会話で打つ{redmine.keyed_start_hint()}）"
+
+
 # 書いた結果
 WRITTEN, KEPT = "written", "kept"
 
@@ -291,7 +295,7 @@ def record_acceptance(
     if given.reason is None and held is not None:
         return KEPT, held, ""
     if source.defer:
-        raise AcceptanceError(NO_KEY)
+        raise AcceptanceError(no_key())
     if given.reason is not None and (held is None or read_docs is None):
         raise AcceptanceError(f"#{given.pr} に値 {given.version} の訂正する対応の記録が無い。--reason を付けずに打つ")
     rec = record_decide.Record(given.version, given.release_pr or given.pr, given.included, given.unit)
