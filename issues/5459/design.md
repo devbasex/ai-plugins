@@ -243,7 +243,7 @@ ndf records design mock --pr <番号> --issue <番号> [--issue <番号>]...
 | --- | --- | --- |
 | `screen_design_missing` | 画面のパターンに当たるのに設計書が無い | Issue のディレクトリ |
 | `screen_mock_missing` | 画面を変える設計に `mock/` が無い | `issues/<番号>/mock/` |
-| `screen_mock_incomplete` | `mock/` に HTML か PNG が 1 つも無い | `issues/<番号>/mock/` と欠けた種類 |
+| `screen_mock_incomplete` | `mock/` に HTML が 1 つも無いか、PNG が 1 つも無い | `issues/<番号>/mock/` と欠けた種類 |
 | `screen_mock_unreferenced` | PNG を、設計書の「画面モック」のセクションからも PR の本文からも指していない | PNG のパス |
 | `screen_mock_broken` | セクションが指す PNG が無い | 指したパス |
 
@@ -380,7 +380,7 @@ sequenceDiagram
 
 - 質問: 検査をどのファイルのどの項目で有効にするか
 - 選んだ案: `.ndf/design.json` の `screen_mock.paths`。項目があれば有効。触るファイルがパターンに当たる設計と、「画面モック」のセクションを持つ設計を、画面を変える設計とする。当たるが見た目を変えない設計は `画面を変えない: <理由>` を書く
-- 理由: 担当の申告だけに頼ると、申告し忘れた画面の設計がそのまま通る。`.ndf/design.json` は設計の工程の設定で、同じ書き方のパスの一覧をもう持っている
+- 理由: 担当の申告だけに頼ると、申告し忘れた画面の設計がそのまま通る。`.ndf/design.json` は設計の工程の設定で、同じ書き方のパスの一覧（`representative_repos.paths`）をもう持っている
 - 採らなかった案: 有効か無効かの真偽値だけにする（画面を変える設計かを機械で決められない）
 - 採らなかった案: `.ndf/project.json` に置く（設計の工程の設定が 2 つのファイルに分かれる）
 - 代償: リポジトリが画面のパスを保つ必要がある。パターンから漏れた画面は検査に当たらない。理由の行で外せるので、その妥当性は承認する人が見る
