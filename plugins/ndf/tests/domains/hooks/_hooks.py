@@ -141,6 +141,32 @@ def usage_transcript(root: Path, tokens: int) -> None:
     (root / "transcript.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
 
 
+def _record(kind: str, content: Any) -> dict[str, Any]:
+    return {"type": kind, "message": {"content": content}}
+
+
+def _tool(key: str, out: str) -> list[dict[str, Any]]:
+    """Bash の呼び出しとその結果の 2 レコード。`out` は結果の本文。"""
+    return [
+        _record("assistant", [{"type": "tool_use", "id": key, "name": "Bash", "input": {"command": "ndf progress next x"}}]),
+        _record("user", [{"type": "tool_result", "tool_use_id": key, "content": out}]),
+    ]
+
+
+def tool_transcript(path: Path, *tools: tuple[str, str], asked: bool = False) -> str:
+    """利用者の入力の後に、`tools`（キーと結果の本文の組）の順に Tool を打った会話の記録。`asked` なら先に AskUserQuestion を使う。"""
+    recs = [_record("user", "進めて")]
+    if asked:
+        recs += [
+            _record("assistant", [{"type": "tool_use", "id": "toolu_ask", "name": "AskUserQuestion", "input": {}}]),
+            _record("user", [{"type": "tool_result", "tool_use_id": "toolu_ask", "content": "x"}]),
+        ]
+    for key, out in tools:
+        recs += _tool(key, out)
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
+    return str(path)
+
+
 def state_dir() -> Path:
     return identity.load().state_dir
 

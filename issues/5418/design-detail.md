@@ -124,7 +124,7 @@ ndf/
 この設計では、`kind_of` の返り値を文字列のままにする。`markdown` など今の値を `github` に丸めると、今の分岐（`leftover.primary_of`）と違う振る舞いになるためである（受け入れ条件 24）。工程の各コマンドは `kind_of(main) == "redmine"` だけで分け、ほかの値では今の経路を通す。
 
 - `is_work_branch`
-  - 事前条件: 呼び出し側は、ブランチの判定を使う 4 か所（承認の検査・マージ済みの判定・後片付け・単位の検査）のどれでも、この関数だけを使う。リリース処理は、PR を開いてからの `.ndf/project.json` の各バージョン（その間のコミットごとの内容。以下「版」）の設定でも照らす（下の「ブランチの判定と作業場所の用意」）
+  - 事前条件: 呼び出し側は、ブランチの判定を使う 4 か所（承認の検査・マージ済みの判定・後片付け・単位の検査）のどれでも、この関数だけを使う。リリース処理は、作業ブランチの PR を開いてから後のコミットごとの `.ndf/project.json` の内容（以下「版」。この文書の「各版」「読めない版」はこの意味である。「この版では作らない」は NDF のこの変更のリリースを、「Redmine の版」は Redmine のバージョンを指す）の設定でも照らす（下の「ブランチの判定と作業場所の用意」）
   - 副作用: 無し（設定の読み取りだけ）
 
 ### 異常系の処理
@@ -659,7 +659,7 @@ ndf/
 
 `_noted` が `WriteError`・`RedmineError` で止まったときは、今の GitHub の失敗と同じく例外のまま返し、2 回目の `rewrite` を行わない。表は本文に残り、次の整理で残し直す。読み取りは 1 回の `read.ticket` と、1 プロセスに 1 回の `read.current_user` である。
 
-**CD の workflow がキーを持たずに打つ `record` は、対応の記録を作らずにリリース記録を書く（設計書の「キーの有無と読み書き」）。** 今の実装では、対応の記録（`acceptance_record.build_map`）を作る経路が 2 つある。バージョン番号を持つリポジトリでは `record.write` が `holder_record` を通して作る。持たないリポジトリ（`release-steps record --version`）では `record_unversioned.write_unversioned` が `_holder_acceptance` を通して作る。どちらも、PR の本文の「確認の表」の課題の本文を `hub.nodes` で読み、どの PR へ書く前にすべての単位の分を作る。`redmine` ではその本文がチケットにあり、workflow はキーもコピーも持たない。この設計では、2 つの経路と、それを呼ぶ 3 か所を同じ形で変える。
+**CD の workflow がキーを持たずに打つ `record` は、対応の記録を作らずにリリース記録を書く（設計書の「キーの有無と読み書き」）。** 対応の記録は、リリース記録が含めた PR ごとに、どの課題のどの受け入れ条件を確かめたかを並べた記録で、リリース記録に添えて書く。以下、リリース記録を置く PR を「記録の PR」と呼ぶ。今の実装では、対応の記録（`acceptance_record.build_map`）を作る経路が 2 つある。バージョン番号を持つリポジトリでは `record.write` が `holder_record` を通して作る。持たないリポジトリ（`release-steps record --version`）では `record_unversioned.write_unversioned` が `_holder_acceptance` を通して作る。どちらも、PR の本文の「確認の表」の課題の本文を `hub.nodes` で読み、どの PR へ書くよりも前に、すべての単位の分を作る。`redmine` ではその本文がチケットにあり、workflow はキーもコピーも持たない。この設計では、2 つの経路と、それを呼ぶ 3 か所を同じ形で変える。
 
 後回しにするかは、呼び出し側が 1 つの関数 `acceptance_ensure.defers_acceptance(main)`（`tracker.kind_of(main)` が `redmine` で、`held_key()` が `None` なら真）で決めて渡す。`record.py`・`record_unversioned.py` は設定もキーも読まない。後回しにした単位は `Deferred`（記録の PR・値・単位・本番へ入れたコミット・本番の PR・含めた PR）で返す。
 
@@ -1099,7 +1099,7 @@ squash の探索で見つからない（本番ブランチの直近の 1 ペー�
 | `contracts/workflow/stages/retrospective.json` | `metadata.ndf` の `optional_inputs` に `pr`、`outputs` と `optional_outputs` に `retro_url`。`outputs` に無いと、`plan_runs.finished` が結果の `retro_url` を捨てる |
 | `skills/development-workflow/references/issue-trackers.md`（新設） | 課題管理ツールごとの事情の参照文書（決定 17）。目次と各セクションの中身は設計書の「手順と課題管理ツールごとの事情」の表のとおりで、どのセクションも GitHub Issues と Redmine の 2 列で書く。手順の本文で使う語とセクションの対応の表を冒頭に置く。手順の文書の中でこの文書だけが `gh issue` と `ndf tickets` のコマンドを並べ、`redmine` の事情（接続の設定・キーを持つ会話の始め方・工程を通せない起動の形・`branch_prefix` を変えないこと・原文を引用しないこと）を持つ |
 | `contracts/worker/kinds.json` の `requirements`・`design`・`design-detail` | `summary` に、チケットの原文の扱いとチケットを指す書き方は参照文書のセクション 9「GitHub に載せる内容」とセクション 2「チケットを指す書き方」に従うことを足す。`redmine` の分岐は書かない（決定 17）。これらの worker は Skill を読んで書くが、起動指示にもセクションを指す 1 文を載せ、Skill の手順を読み落としても原文を書かないようにする（`retrospective` と同じ扱い） |
-| `contracts/data/ndf-common-principles.md` | C8 の行の改訂（決定 6） |
+| `contracts/data/ndf-common-principles.md` | 共通原則 C8「外部の課題管理（Redmine・Notion など GitHub Issues 以外）へ書き込む」の行を、設計書の決定 6 のとおりに改める |
 
 **各手順書は、次の表のとおり、GitHub 固有の書き方を抽象化した語と参照文書のセクションへ寄せる（決定 17）。** どの行も `redmine` の分岐を足さない。書き換えた後の手順は、GitHub Issues のリポジトリでも、参照文書の GitHub Issues の列のコマンドで今と同じ操作になる。
 

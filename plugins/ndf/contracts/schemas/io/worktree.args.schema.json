@@ -315,7 +315,8 @@
             "reap",
             "reclaim",
             "expose",
-            "unexpose"
+            "unexpose",
+            "store-up"
           ],
           "x-ndf-positional": true
         },

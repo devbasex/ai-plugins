@@ -34,6 +34,25 @@ def asked_since_prompt(tail: str) -> bool:
     return False
 
 
+def last_tool_result(tail: str) -> Optional[tuple[str, str]]:
+    """会話の記録の末尾を後ろから読み、最後の Tool の結果（`tool_result`）の `tool_use_id` と本文。無ければ None（#5350）。"""
+    for line in reversed(tail.splitlines()):
+        rec = tables.json_object(line) if '"tool_result"' in line else None
+        found = _items(_content(rec), "tool_result") if rec else []
+        if found:
+            key = found[-1].get("tool_use_id")
+            return (key, _tool_result_text(found[-1].get("content"))) if isinstance(key, str) else None
+    return None
+
+
+def _tool_result_text(content: Any) -> str:
+    """Tool の結果の本文。文字列か text の要素の並び（ほかの形は空文字）。"""
+    if isinstance(content, str):
+        return content
+    texts = [c.get("text") for c in _items(content, "text")]
+    return "\n".join(t for t in texts if isinstance(t, str))
+
+
 def context_tokens(tail: str) -> Optional[int]:
     """会話の記録の末尾から、最後の応答の文脈の量（入力の token と cache の token の和）。無ければ None。"""
     for line in reversed(tail.splitlines()):

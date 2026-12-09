@@ -14,6 +14,9 @@ import pytest
 from ndf.domains.hooks import budget, context, dispatch, reply_judge, reply_wait, tables
 from ndf.domains.hooks.counter import Counter
 from ndf.domains.hooks.guards import stop_wait
+from ndf.core.actors import TURN_END
+
+from ._hooks import tool_transcript as _transcript
 
 NOW = 100.0  # 偽の単調時計（締め切りの基準）
 # Claude Code の Stop の締め切りの時刻と、締め切りいっぱいで判定へ渡す秒（`hook.budget.stop` と `hook.stop-wait.judge` から読む）
@@ -407,3 +410,160 @@ def test_stop_wait_decides_the_rule_only_kinds_before_any_condition(tmp_path, mo
     if kind == "pushback":
         assert got.reason == stop_wait.reason(reply_wait.read_prose(reply_wait.prose_lines(reply)).matched)
     assert judge.asked == [] and judge.parents == 0 and counter.waited == before
+
+
+# --- 並列開発計画のレーンの待ちの報告（#5350 の決定 3・7） -------------------------------------------------------
+
+GATE_SUMMARY = f"工程 デプロイ の承認ゲートが回答を待っている: 工程 デプロイ。{TURN_END}"
+QUOTE = f"> {GATE_SUMMARY}"
+KEY = "toolu_wait_a"
+BACKGROUND = {"background_tasks": [{"id": "agent-1", "type": "agent"}]}
+# 6 の補足（終える文と判断の求め）の (a)〜(f)。どれも判断の求めを引用の外に持つ
+LANE_ASKS = {
+    "a": f"{QUOTE}\n\n別件については利用者の承認を待ちます。",
+    "b": f"{QUOTE}\n\nご判断ください。",
+    "c": f"別件で A 案で進めてよいですか？\n\n実装を進めた。\n\nテストを足した。\n\nレビューを回した。\n\n{QUOTE}",
+    "d": f"## A 案で進めてよいですか？\n\n承認ゲートの回答を待つ。\n\n{QUOTE}",
+    "e": f"{QUOTE}\n\n{GATE_SUMMARY}",
+    "f": f"## A 案で進めてよいですか？\n\n実装を進めた。\n\n{QUOTE}",
+}
+UNSURE_REPLY = f"{QUOTE}\n\nA 案と B 案を提示しました。方針が決まるまで保留します。"
+
+
+class LaneCounter(FakeCounter):
+    """待ちのマーカーも持つ数え手の代わり。`usable` は数え手が使えるか。"""
+
+    def __init__(self, left: bool = True, waited: bool = False, usable: bool = True, lane: str | None = None) -> None:
+        super().__init__(left, waited)
+        self.usable = usable
+        self.lane = lane
+
+    def lane_waited(self):
+        return self.lane
+
+
+def _ndf(summary):
+    return json.dumps({"tool": "progress", "status": "gate", "summary": summary}, ensure_ascii=False)
+
+
+def _waiting(tmp_path, key=KEY, summary=GATE_SUMMARY, **kw) -> str:
+    return _transcript(tmp_path / f"t-{key}.jsonl", (key, _ndf(summary)), **kw)
+
+
+@pytest.fixture
+def lane(monkeypatch):
+    monkeypatch.setenv("NDF_RELAY_PLAN", "p9")
+
+
+@pytest.mark.parametrize("tail", ["結果の要約を引用しました。", "ほかのレーンは承認を待っています。"])
+def test_5350_a_lane_report_quoting_the_signal_passes_with_the_key_of_the_wait(tmp_path, monkeypatch, lane, tail):
+    judge = Judge(monkeypatch)
+    got = _check(tmp_path, f"{QUOTE}\n\n{tail}", LaneCounter(), transcript_path=_waiting(tmp_path))
+    assert got.kind == "pass" and got.notes["judge"] == "skip:lane_wait" and got.notes["lane_wait"] == KEY
+    assert judge.asked == []
+
+
+@pytest.mark.parametrize("bg", [False, True], ids=["fg", "bg"])
+@pytest.mark.parametrize("name", sorted(LANE_ASKS))
+def test_5350_a_request_for_a_decision_beside_the_signal_is_pushed_back(tmp_path, monkeypatch, lane, name, bg):
+    """6 の補足: 判断の求めは終える文より優先し、モデルを呼べなくてもバックグラウンドの作業があっても変更を要求する。"""
+    judge = Judge(monkeypatch)
+    extra = BACKGROUND if bg else {}
+    got = _check(tmp_path, LANE_ASKS[name], LaneCounter(), deadline=NOW, transcript_path=_waiting(tmp_path), **extra)
+    assert got.kind == "pushback" and got.notes["judge"] == "rule:lane_ask" and judge.asked == []
+
+
+def test_5350_a_copied_summary_without_the_quote_stays_a_prose_wait(tmp_path, monkeypatch, lane):
+    """(e) の写しだけの本文は終える文の分岐に入らず、今の判定で待ちの文と読まれる。"""
+    Judge(monkeypatch)
+    got = _check(tmp_path, GATE_SUMMARY, LaneCounter(), deadline=NOW, transcript_path=_waiting(tmp_path))
+    assert got.kind == "pushback" and got.notes["judge"] == "rule"
+
+
+def test_5350_a_request_beside_the_signal_is_pushed_back_even_after_asking_with_the_tool(tmp_path, monkeypatch, lane):
+    """6 の補足（質問の Tool と判断の求め）: 終える文の分岐は `skip:asked` より前にある。"""
+    Judge(monkeypatch)
+    got = _check(tmp_path, LANE_ASKS["a"], LaneCounter(), transcript_path=_waiting(tmp_path, asked=True))
+    assert got.kind == "pushback" and got.notes["judge"] == "rule:lane_ask"
+
+
+def test_5350_prose_not_confirmed_as_a_report_goes_to_the_model_and_is_pushed_back_without_it(tmp_path, monkeypatch, lane):
+    """6 の補足（報告と確かめられない本文）: バックグラウンドの作業があっても通さず、モデルを呼べなければ変更を要求する。"""
+    judge = Judge(monkeypatch, kind="wait")
+    path = _waiting(tmp_path)
+    got = _check(tmp_path, UNSURE_REPLY, LaneCounter(), deadline=NOW, transcript_path=path, **BACKGROUND)
+    assert got.kind == "pushback" and got.notes["judge"] == "rule:lane_unsure" and judge.asked == []
+    got = _check(tmp_path, UNSURE_REPLY, LaneCounter(), transcript_path=path, **BACKGROUND)
+    assert got.kind == "pushback" and got.notes["judge"] == "model" and len(judge.asked) == 1
+    judge.kind = "report"
+    got = _check(tmp_path, UNSURE_REPLY, LaneCounter(), transcript_path=path)
+    assert got.kind == "pass" and got.notes["judge"] == "model" and got.notes["lane_wait"] == KEY
+
+
+@pytest.mark.parametrize("bg", [False, True], ids=["fg", "bg"])
+@pytest.mark.parametrize("reply", [LANE_ASKS["a"], f"{QUOTE}\n\n結果を記録済みです。"], ids=["ask", "unsure"])
+def test_5350_at_the_pushback_limit_the_model_is_not_called(tmp_path, monkeypatch, lane, reply, bg):
+    """6 の補足（上限に当たったとき）: モデルを呼ばずに変更要求を返し、束ね役が上限で通す。"""
+    judge = Judge(monkeypatch)
+    extra = BACKGROUND if bg else {}
+    got = _check(tmp_path, reply, LaneCounter(left=False), transcript_path=_waiting(tmp_path), **extra)
+    assert got.kind == "pushback" and got.notes["judge"] in ("rule:lane_ask", "skip:limit") and judge.asked == []
+
+
+def test_5350_the_second_end_of_the_same_wait_halts(tmp_path, monkeypatch, lane):
+    """決定 7: マーカーが今の待ちのキーなら会話を止める。別のキーのマーカーなら 1 回目として通す。"""
+    Judge(monkeypatch)
+    reply = f"{QUOTE}\n\n結果の要約を引用しました。"
+    got = _check(tmp_path, reply, LaneCounter(lane=KEY), transcript_path=_waiting(tmp_path))
+    assert got.kind == "halt" and got.notes["judge"] == "stop:lane_wait_again" and got.reason
+    got = _check(tmp_path, reply, LaneCounter(lane="toolu_other"), transcript_path=_waiting(tmp_path))
+    assert got.kind == "pass" and got.notes["lane_wait"] == KEY
+
+
+def test_5350_the_signal_is_read_only_from_the_last_tool_result_quoted_by_the_reply(tmp_path, monkeypatch, lane):
+    """終える文の対応付け (a)(b): 最後の Tool の結果が終える文を返していないか、引用がその要約を含まなければ今の判定のまま。"""
+    Judge(monkeypatch)
+    reply = f"{QUOTE}\n\n承認ゲートの回答を待つ。"
+    quoted_only = _transcript(tmp_path / "a.jsonl", ("toolu_r", "手順を読んだ"))
+    moved_on = _transcript(tmp_path / "b.jsonl", (KEY, _ndf(GATE_SUMMARY)), ("toolu_s", _ndf("ほかの結果")))
+    for path in (quoted_only, moved_on, None):
+        extra = {"transcript_path": path} if path else {}
+        got = _check(tmp_path, reply, LaneCounter(lane=KEY), deadline=NOW, **extra)
+        assert got.kind == "pushback" and got.notes["judge"] == "rule" and "lane_wait" not in got.notes
+    other = _waiting(tmp_path, summary=f"工程 実装 の手前でフェーズの待ちに入った（implement: b）。{TURN_END}")
+    got = _check(tmp_path, reply, LaneCounter(), deadline=NOW, transcript_path=other)
+    assert got.notes["judge"] == "rule"
+
+
+def test_5350_outside_a_lane_the_signal_changes_nothing(tmp_path, monkeypatch):
+    """6 の補足（レーンの外）: 終える文を含んでも今の判定のまま。"""
+    monkeypatch.delenv("NDF_RELAY_PLAN", raising=False)
+    Judge(monkeypatch)
+    got = _check(tmp_path, LANE_ASKS["a"], LaneCounter(), deadline=NOW, transcript_path=_waiting(tmp_path))
+    assert got.notes["judge"] == "rule"
+    got = _check(tmp_path, f"{QUOTE}\n\n結果の要約を引用しました。", LaneCounter(), transcript_path=_waiting(tmp_path))
+    assert "lane_wait" not in got.notes
+
+
+@pytest.mark.parametrize("reply", ["読み手役 5 件の結果を待つ。届いたら読んで次の工程へ進む。", "サブエージェントの完了を待ちます。"])
+def test_5350_a_lane_waiting_for_its_background_work_passes_as_now(tmp_path, monkeypatch, lane, reply):
+    """条件 3: 担当の完了待ちの報告は、終える文が無くても今の `skip:background` で通る。"""
+    Judge(monkeypatch)
+    got = _check(tmp_path, reply, LaneCounter(), **BACKGROUND)
+    assert got.kind == "pass" and got.notes["judge"] == "skip:background"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "利用者の承認を待ちます。",
+        "レビュー担当の判断を待ちます。",
+        "どちらの案で進めますか？",
+        "## 承認のお願い\n\nA 案で進めてよいですか。\n\nサブエージェントの完了を待ちます。",
+    ],
+)
+def test_5350_a_lane_asking_the_user_is_pushed_back_even_with_background_work(tmp_path, monkeypatch, lane, reply):
+    """3 の補足: バックグラウンドの作業があっても、利用者へ判断・承認を求める本文は変更を要求される。"""
+    Judge(monkeypatch)
+    got = _check(tmp_path, reply, LaneCounter(), deadline=NOW, **BACKGROUND)
+    assert got.kind == "pushback"

@@ -2562,7 +2562,21 @@
     {
       "term": "テスト環境",
       "context": "ndf-worktree",
-      "meaning": "1 つの worktree に対応して立ち上げる、テスト実行に必要なサービスの一式。番号で識別され、他の worktree とポート・データ保存先・ネットワークを共有しない",
+      "meaning": "1 つの worktree に対応して立ち上げる、テスト実行に必要なサービスの一式。番号で識別され、他の worktree とポートとネットワークを共有しない。データ保存先も共有しないが、共用のストアを設定したリポジトリでは DB とキャッシュを共用し、データの接頭辞で分ける",
+      "source": "plugins/ndf/skills/worktree/references/test-execution.md"
+    },
+    {
+      "term": "共用のストア",
+      "context": "ndf-worktree",
+      "meaning": "全部の worktree のテスト環境が共用する DB とキャッシュ。テスト環境とは別の compose プロジェクト 1 つで動き、設定の testenv.shared_store が定める",
+      "code": "shared_store",
+      "source": "plugins/ndf/skills/worktree/references/test-execution.md"
+    },
+    {
+      "term": "データの接頭辞",
+      "context": "ndf-worktree",
+      "meaning": "共用のストアの中で worktree のテストのデータを分ける、割り当ての環境名から決まる固定長の文字列。テストは DB の名前とキャッシュのキーの頭に付ける",
+      "code": "store_prefix",
       "source": "plugins/ndf/skills/worktree/references/test-execution.md"
     },
     {
@@ -7962,6 +7976,18 @@
       "source": "docs/specifications/cross-refactoring-local-test-gate.md"
     },
     {
+      "term": "1 件の所要時間の上限",
+      "context": "ndf-ci-test",
+      "meaning": "1 件のテストが準備を含めて終わるまでの秒の目安。テストの上限（NDF のステップがテストを打ち切る秒）とは別のもの",
+      "source": "plugins/ndf/skills/tdd-cycle/references/external-dependencies.md"
+    },
+    {
+      "term": "投入のコントラクト",
+      "context": "ndf-ci-test",
+      "meaning": "ジョブを積む側が、決めたジョブの種類・引数の形・キューへ積むことの約束。偽のキューで確かめる",
+      "source": "plugins/ndf/skills/tdd-cycle/references/external-dependencies.md"
+    },
+    {
       "term": "収集の確かめ",
       "context": "ndf-cross-refactoring",
       "meaning": "cross-refactoring が、足したテストを全体の実行が収集するかを suite の `collect_command` で確かめる工程。成功と読む終了コードは suite の設定から読み、設定が無ければ 0 だけ",
@@ -9325,6 +9351,21 @@
       "code": "plan.child-lease",
       "source": "",
       "pending_source": "issues/4806/design.md"
+    },
+    {
+      "term": "画面モック",
+      "context": "ndf-design",
+      "meaning": "画面を変える設計の成果物。画面と状態ごとの静的な HTML と、それを画面の幅ごとに撮った PNG。Issue のディレクトリの mock/ に置き、設計書の「画面モック」のセクションが画像を指す",
+      "source": "",
+      "pending_source": "issues/5459/design.md"
+    },
+    {
+      "term": "画面モックの検査",
+      "context": "ndf-design",
+      "meaning": "画面モックの不足を設計承認ゲートの前に調べて止める検査（ndf records design mock）。.ndf/design.json の screen_mock を置いたリポジトリでだけ働く",
+      "code": "screen_mock",
+      "source": "",
+      "pending_source": "issues/5459/design.md"
     }
   ]
 }

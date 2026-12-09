@@ -29,3 +29,19 @@ def sprint_of_lane(repo: Path, lane_name: str, name: str) -> str:
     with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
         view, _ = lane.read_plan(conn, plan.plan_id(rid, "p6"))
         return store.create_machine(conn, ("sprint", rid, name), view.lanes[lane_name].machine_id, None, [])
+
+
+def event_counts(repo: Path, name: str) -> dict[str, int]:
+    """計画 `name` とそのレーンのステートマシンごとの事象の数（何も書かなかったことを確かめる）。"""
+    root = command.store_root_of(repo)
+    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
+        view, _ = lane.read_plan(conn, plan.plan_id(command.repo_id(repo), name))
+        ids = [view.machine_id, *(s.machine_id for s in view.lanes.values())]
+        return {i: len(store.read_events(conn, i)) for i in ids}
+
+
+def outside_sprint(repo: Path) -> str:
+    """どのレーンの子でもないスプリントのステートマシンを作り、その ID を返す。"""
+    root = command.store_root_of(repo)
+    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
+        return store.create_machine(conn, ("sprint", command.repo_id(repo), "outside"), None, None, [])
