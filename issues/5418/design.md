@@ -1,13 +1,19 @@
 # development-workflow: Redmine のチケットを、GitHub の Issue と同じ運用で読み書きできる（#5418）
 
-これまでの工程は、対象を GitHub の Issue としてしか読み書きできなかった。そのため Redmine でチケットを管理する利用先は、チケットごとに GitHub の Issue を作って 2 か所で管理していた。
-この設計が対象にするのは、`.ndf/project.json` の `issues.primary` が `redmine` のリポジトリである。そこでは、読み取り・進捗記録・クローズ・起票・棚卸しを Redmine のチケットに対して行う。
-Redmine への書き込みは、GitHub の Issue と同じく工程の各操作の中で直接行い、書き込みごとの承認は求めず、書いた後に読み直して反映を確かめる。
+これまでの工程は、対象を GitHub の Issue としてしか読み書きできなかった。
+Redmine でチケットを管理する利用先は、チケットごとに GitHub の Issue を作って 2 か所で管理していた。
+この設計が働くのは、`.ndf/project.json` の `issues.primary` が `redmine` のリポジトリである。
+そこでは、読み取り・進捗記録・クローズ・起票・棚卸しを Redmine のチケットに対して行う。
+この設計では、Redmine への書き込みを GitHub の Issue と同じく工程の各操作の中で直接行い、書き込みごとの承認は求めない。書いた後には読み直して反映を確かめる。
 採らなかった案は「決定の記録」に、Redmine の API と使えるライブラリの調査は末尾の「外部の調査」にある。
+
+2026-12-08 の設計承認ゲートで、利用者は書き込みの承認を外し、GitHub の Issue の運用を超える制約を掛けないよう求めた（決定の記録の冒頭に原文がある）。この版は、その変更要求に合わせて書き直したものである。この設計の前の版では、接続先を承認の証跡と照らす仕組みと、GitHub へ出す前の公開の承認を足す案だった。これらも同じ理由で案から外した（どちらも今の NDF には無い）。
+
+2026-12-09 に、利用者は手順書ごとに `github` と `redmine` の分岐を書き足すのをやめ、手順を課題管理ツールを抽象化した語で書き、ツールごとの事情を 1 つの参照文書にまとめるよう求めた（決定 17）。手順書ごとの分岐を書くとしていた記述は、この形へ寄せ直した。
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[requirements.md](requirements.md) 。要求はこちらを正とする）にある。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5418-requirements.md](requirements.md) 。要求はこちらを正とする）にある。
 
 ```mermaid
 graph TB
@@ -42,7 +48,7 @@ graph TB
 
 ```mermaid
 graph TB
-    CMD["工程のコマンド（キーを持つ前景のコマンド）"] --> TR["Issue の管理先（issues.primary で選ぶ）"]
+    CMD["工程のコマンド（キーを持つ前景のコマンド。利用者がキーを入れて起動した会話か端末で打つ ndf）"] --> TR["Issue の管理先（issues.primary で選ぶ）"]
     TR -->|"redmine 以外"| GH["GitHub の Issue（今のまま）"]
     TR -->|"redmine"| RM["Redmine（書いて読み直す）"]
     CMD -->|"子を起動する前"| CP["チケットのコピー"]
@@ -58,7 +64,7 @@ graph TB
 - この設計では、工程の記録は、GitHub と同じくチケットの本文のセクションに書く。GitHub でコメントにしている記録は注記にする（決定 9）
 - この設計では、API キーを使うのは、利用者が `REDMINE_API_KEY` を入れて始めた会話で打つ `ndf` のコマンドだけにする。キーは、利用者が環境変数 `REDMINE_URL` に入れた接続先にだけ送る。リポジトリの設定ファイルだけでは送り先は変わらない（決定 5）。NDF が起動する AI はコピーを読み、書き込みの案を呼び出し元へ返す（決定 8）
 - この設計では、GitHub の PR の題と本文を、チケットの題と本文の原文から作らない。題は AI が書き直して工程に渡し、本文は参照と要求仕様書へのリンクだけにする（決定 16）
-- 手順（Skill の本文・references・エージェント定義・worker の作業の定義）は、課題管理ツールを抽象化した語で書く。例は「課題管理ツールにチケットを起票する」「チケットを閉じる」である。`github` と `redmine` の分岐は書かない。ツールごとの事情は、新設の参照文書 `skills/development-workflow/references/issue-trackers.md`（課題管理ツールごとの事情）の 1 か所にまとめる。手順は、そのセクションを指す。事情とは、チケットを指す書き方・コマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先などである（決定 17。「手順と課題管理ツールごとの事情」）
+- 手順（Skill の本文・references・エージェント定義・worker の作業の定義）は、「課題管理ツールにチケットを起票する」「チケットを閉じる」のように課題管理ツールを抽象化した語で書き、`github` と `redmine` の分岐を書かない。チケットを指す書き方・コマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先などのツールごとの事情は、新設の参照文書 `skills/development-workflow/references/issue-trackers.md`（課題管理ツールごとの事情）の 1 か所にまとめ、手順はそのセクションを指す（決定 17。「手順と課題管理ツールごとの事情」）
 
 ## ドメインモデル
 
@@ -69,8 +75,6 @@ graph TB
 | NDF の開発ワークフロー | Issue の管理先・本文の NDF のセクション・書き込みの記録・チケットのコピー |
 
 Redmine との関係は腐敗防止層（Anticorruption Layer）にする。Redmine の API の形（`issue.subject`・`journals` など）は、Redmine のアダプターの中だけで扱う。ほかのモジュールは NDF の語（題・本文・注記・閉じているか）を受け取る。
-
-この文書の「前景のコマンド」は、利用者が API キーを入れて起動した会話で、AI か利用者が直接打つ `ndf` のコマンドを指す。含むものと含まないものは、末尾の「用語」の表にある。
 
 ### 集約
 
@@ -85,7 +89,7 @@ Redmine との関係は腐敗防止層（Anticorruption Layer）にする。Redm
 
 | # | 集約 | 条件 | 破れたときの扱い |
 | --- | --- | --- | --- |
-| I1 | チケット | NDF が Redmine へ出すリクエストは、キーを持つ前景のコマンドだけが出す。キーを持たないプロセスは Redmine へ接続しない | テストで落とす |
+| I1 | チケット | NDF が Redmine へ出すリクエストは、キーを持つ前景のコマンド（利用者がキーを入れて起動した会話で打つか、端末で打つ `ndf`。`ndf relay run` の会話・レーン・NDF が起動した AI で打つものは含まない。定義は「用語」）だけが出す。キーを持たないプロセスは Redmine へ接続しない | テストで落とす |
 | I2 | 管理先の設定 | API キーは、利用者が環境変数 `REDMINE_URL` に入れた接続先にだけ送り、転送を追わない。設定に `url` があって `REDMINE_URL` と違えば送らない。検査の範囲（メインディレクトリ・このリポジトリのすべての作業ツリー・今の作業ツリーの下と、作業ディレクトリから上の各ディレクトリ。「設定」）の `.claude/settings.json`・`.claude/settings.local.json` の `env`、または `.codex/config.toml` の `[shell_environment_policy]` の `set` が、接続を変える変数（`REDMINE_URL`・プロキシ・TLS の CA の変数。「設定」）のどれかを定義していれば送らない | 送らずに止まる |
 | I3 | チケット | 読み直して反映を確かめるまで、書き込みを成功にしない | 失敗として理由を出す |
 | I4 | 書き込みの記録 | 同じ識別子の起票と注記は、Redmine に 2 件にならない | 応答を受け取れなかった 1 件は、打ち直しのときに識別子を探す。見つからないときは送り直さずに止まる |
@@ -106,7 +110,7 @@ Redmine との関係は腐敗防止層（Anticorruption Layer）にする。Redm
 | E8 | NDF がチケットの状態を完了へ変えた | 完了の判定 | 完了の判定の結果 |
 | E9 | 棚卸しがチケットの判定を反映した | 棚卸し | 棚卸しの報告 |
 
-E5（NDF が書き込みの承認を得た）は、書き込みごとの承認を求めないので、この設計には無い。番号は要求仕様書のドメインイベントにそろえて残す。
+E5（NDF が書き込みの承認を得た）は、書き込みごとの承認を求めないので、この版では無い。番号は要求仕様書のドメインイベントにそろえて残す。
 
 ## 機能一覧
 
@@ -117,11 +121,11 @@ E5（NDF が書き込みの承認を得た）は、書き込みごとの承認�
 | F4 | 範囲外の起票・残した指摘の起票・まとめ・棚卸しを Redmine に行う | 開発者 |
 | F5 | 課題管理ツールによらない手順を読み、ツールごとの具体的な書き方とコマンドを 1 つの参照文書のセクションで引く | 手順を読む AI・手順を書く開発者 |
 
-F2（Redmine への書き込みの内容を見て、承認するか見送る）は、書き込みごとの承認を求めないので、この設計には無い。
+F2（Redmine への書き込みの内容を見て、承認するか見送る）は、書き込みごとの承認を求めないので、この版では無い。
 
 ## 構成要素
 
-この設計で「作業の全体のブランチ」と呼ぶのは、1 回のスプリントの作業を集め、承認ゲートを通ってベースブランチへ入るブランチである。要求仕様書の受け入れ条件 19・20 の「1 回の開発の変更をまとめて取り込むブランチ」と同じものを指す。今は `sprint/<名前>` で、課題ごとのブランチ（`feat/issue-<番号>-<名前>`）はここから切る。この設計では、`redmine` のリポジトリで `<branch_prefix><番号>-<要約>` も作業の全体のブランチに含める。
+この設計では、各要素に次の責務を持たせる。「新設」と書いていない要素は、今のファイルに責務を足すか改める。
 
 | 要素 | 責務 |
 | --- | --- |
@@ -145,7 +149,7 @@ F2（Redmine への書き込みの内容を見て、承認するか見送る）�
 
 ```mermaid
 graph TB
-    MAIN["__main__.py（実装の注入）"] --> TK
+    MAIN["__main__.py（差し込み）"] --> TK
     MAIN --> PT
     DOM["domains の各コマンド"] --> TK["domains/tickets（読み取り・書き込み）"]
     DOM --> IB
@@ -158,22 +162,13 @@ graph TB
     RM --> HTTP["adapters/http"]
 ```
 
-依存は上から下だけにする。層の順は、構造の検査（`checks/rules.json` の `layers`）のとおり `adapters` < `core` < `progress` < `domains` である。下の層は上の層を import しない。そのため、`progress` と `core/issue_body` は `domains/tickets` を直接読まない。それぞれの層に置いた口で受ける。口は、`progress/tickets_port` の Protocol `Tickets` と、`core/issue_body` の Protocol `TicketIO` である。実装を注入するのは一番上のエントリポイントの `__main__.py` で、今の Issue の文書の片付け（`command.set_issue_docs`）と同じ形である。`domains/crossreview` と `domains/backlog` は `domains/tickets` の公開する関数だけを使い、Redmine のアダプターを直接読まない。
+依存は上から下だけにする。層の順は構造の検査（`checks/rules.json` の `layers`）のとおり `adapters` < `core` < `progress` < `domains` で、下の層は上の層を import しない。そのため、`progress` と `core/issue_body` は `domains/tickets` を直接読まず、それぞれの層に置いた口（`progress/tickets_port` の Protocol `Tickets` と `core/issue_body` の Protocol `TicketIO`）で受ける。実装を差し込むのは一番上のエントリポイントの `__main__.py` で、今の Issue の文書の片付け（`command.set_issue_docs`）と同じ形である。`domains/crossreview` と `domains/backlog` は `domains/tickets` の公開する関数だけを使い、Redmine のアダプターを直接読まない。
 
 ### 手順と課題管理ツールごとの事情
 
-**手順の本文は、課題管理ツールを抽象化した語で書き、`github` と `redmine` の分岐を書かない（決定 17）。** ツールごとの事情は、新設の参照文書 `skills/development-workflow/references/issue-trackers.md`（課題管理ツールごとの事情）の 1 か所にまとめる。手順は、そのセクションを相対パスで指す。
+**手順の本文は、課題管理ツールを抽象化した語で書き、`github` と `redmine` の分岐を書かない（決定 17）。** ツールごとの事情は、新設の参照文書 `skills/development-workflow/references/issue-trackers.md`（課題管理ツールごとの事情）の 1 か所にまとめ、手順はそのセクションを相対パスで指す。たとえば Skill `estimate` の手順 1 は、今の「課題番号なら `gh issue view <番号>` で本文を読む」を「チケットを読む（コマンドは [課題管理ツールごとの事情](../development-workflow/references/issue-trackers.md) の「チケットを読む」）」に書き換える。参照文書のセクションは、GitHub Issues なら `gh issue view <番号>`、Redmine なら `ndf tickets show <番号>` を並べて示す。
 
-たとえば Skill `estimate` の手順 1 は、次のように書き換える。
-
-| | 文 |
-| --- | --- |
-| 今 | 課題番号なら `gh issue view <番号>` で本文を読む |
-| 書き換えた後 | チケットを読む（コマンドは [課題管理ツールごとの事情](../development-workflow/references/issue-trackers.md) の「チケットを読む」） |
-
-参照文書のセクションは、GitHub Issues なら `gh issue view <番号>`、Redmine なら `ndf tickets show <番号>` を並べて示す。
-
-コードがツールの違いを吸収する所は、このセクションの前までの設計のままにする。コードとは、`ndf` のサブコマンドの出力・差し込みの値 `ref_prefix`・worker へ渡す規則文 `WORK_RULES`・`closing-check` の検査である。参照文書が持つのは、手順を読む AI が自分で打つコマンドと書く形だけである。
+コード（`ndf` のサブコマンドの出力・差し込みの値 `ref_prefix`・worker へ渡す規則文 `WORK_RULES`・`closing-check` の検査）がツールの違いを吸収する所は、このセクションの前までの設計のままにする。参照文書が持つのは、手順を読む AI が自分で打つコマンドと書く形だけである。
 
 手順の本文で使う語と、指す参照文書のセクションは次のとおりである。
 
@@ -201,17 +196,14 @@ graph TB
 | 5 本文とコメント | 進行と確認の表は本文のセクション（`## 進行` など）。本文を直すのは `gh issue edit --body-file`。コメントは `gh issue comment` | 進行と確認の表は本文の NDF のセクション（工程のコマンドが書く）。本文を直すのは `ndf tickets show` で読んで `ndf tickets edit --since` で書く。コメントに当たる記録は注記（決定 9） |
 | 6 状態と閉じる | `gh issue close`（`--reason "not planned"`・`--duplicate-of`。理由は `--comment`）・`gh issue reopen`・`gh issue view --json state` | `ndf tickets status <番号> done\|rejected\|reopen --key <鍵> --note-file <理由>`。`--note-file` は `gh issue close --comment` に当たり、理由の注記を同じ更新で付ける。省けるが、理由を添えて閉じる手順では必ず渡す。重複で閉じる側は残す側への由来の注記と `rejected`。設定の状態の ID を使う（決定 13） |
 | 7 GitHub だけの概念の対応先 | マイルストーン・ラベル・sub-issue・順位の表。親子を結ぶのは `gh api --method POST repos/<所有者>/<リポジトリ>/issues/<親>/sub_issues`、親の子は `gh api .../issues/<親>/sub_issues`、子の親は GraphQL の `parent`。マイルストーンの説明は `gh api repos/<所有者>/<リポジトリ>/milestones` | 決定 14 の表（対象バージョン・トラッカー・優先度・親チケット）と、写せないもの（順位の表・マイルストーンの作成と順序の変更）。親子を結ぶのは `ndf tickets parent <子> <親>`、親の子は `ndf tickets list --parent <親>`、子の親は `ndf tickets show <子>` の `parent`。マイルストーンの説明に書く、並列に進める課題の組の表（「### 並列の組（見込み）」）に当たるものは持たないので、Skill `issue-plan-strategy` の `references/sprint-plan.md` の、表が無いときの手順（課題の本文を読んで作業を決める）で進める |
-| 8 振り返りの置き場（下の「手で閉じる条件 3」は、Skill `progress-tracking` の、AI が課題を手で閉じる前に確かめる条件の 3 番目で、最終工程が振り返りのときに振り返りの記録があることを求める。詳しくは「GitHub に書く形」の末尾） | 全文を Issue か PR のコメントに置き、Issue の本文に `振り返り: <URL>` の行を足す。手で閉じる条件 3 はこの行 | 全文を振り返りの PR（スプリントの PR）のコメント 1 件に置き、チケットへは種類 `retro` の注記で指す（工程を通さないときは `ndf tickets note --kind retro`）。手で閉じる条件 3 は最後のリリースの記録より後の種類 `retro` の注記（「振り返りの記録」） |
+| 8 振り返りの置き場 | 全文を Issue か PR のコメントに置き、Issue の本文に `振り返り: <URL>` の行を足す。手で閉じる条件 3 はこの行 | 全文を記録の PR のコメント 1 件に置き、チケットへは種類 `retro` の注記で指す（工程を通さないときは `ndf tickets note --kind retro`）。手で閉じる条件 3 は最後のリリースの記録より後の種類 `retro` の注記（「振り返りの記録」） |
 | 9 GitHub に載せる内容 | Issue の原文を要求仕様書の「リクエスト（原文）」に引用してよい | 原文を引用しない。「リクエスト（原文）」の欄はチケットの参照と読んだ日付。要求・受け入れ条件・「起票者の推定」・設計・PR・コミット・振り返りには書き直した事実を載せ、題を載せるときも書き直す。設定に `url` が無ければ Redmine の URL を書かない（決定 16） |
 | 10 作業の全体のブランチ | `ndf worktree create sprint/<名前>` | `ndf worktree create --ticket <番号> --summary <要約>`。作業の全体のブランチが残っている間は `branch_prefix` を変えない（決定 15） |
 
 **手順の本文を書き換える対象は、そのリポジトリの課題管理ツールのチケットを読み書きする手順である。** 書き換えの前後と指すセクションは、詳細設計書の「設定と表・手順書」の表にある。次のものは書き換えない。
 
-- 相手が GitHub のリポジトリそのものである手順
-  - 上流のリポジトリへの起票の `out-of-scope/references/issue-target.md`
-  - 別のリポジトリへ渡る並列開発計画の `development-workflow/references/parallel-cross-repo.md`
-  - マージした PR を読む `gh pr` のコマンド
-- 棚卸しの手順のマイルストーン・sub-issue・ラベルの語。`ndf issues` のコマンドが受ける NDF の語として残し、Redmine での対応先はセクション 7 が持つ。残すのは語だけである。手順の中で GitHub の Issue の親子やマイルストーンを直に読み書きする `gh api`・`gh search issues` のコマンドは、書き換える対象である
+- 相手が GitHub のリポジトリそのものである手順（上流のリポジトリへの起票の `out-of-scope/references/issue-target.md`、別のリポジトリへ渡る並列開発計画の `development-workflow/references/parallel-cross-repo.md`、マージした PR を読む `gh pr` のコマンド）
+- 棚卸しの手順のマイルストーン・sub-issue・ラベルの語。`ndf issues` のコマンドが受ける NDF の語として残し、Redmine での対応先はセクション 7 が持つ。残すのは語だけで、手順の中で GitHub の Issue の親子やマイルストーンを直に読み書きする `gh api`・`gh search issues` のコマンドは書き換える対象である
 - 例として GitHub のコマンドを挙げているだけの文（`development-workflow/references/work-vessels.md` の読む量の例など）
 
 ## データ構造
@@ -228,7 +220,7 @@ graph TB
 | --- | --- | --- | --- | --- |
 | 書き込みの記録 | `writes.jsonl` | JSON Lines | 起票と注記（理由の注記を含む）の識別子・操作・接続先・宛先・内容のハッシュ・状態（送信中・反映済み・結果不明・作成済み・未確認・失敗）・送った Redmine の利用者の ID・時刻・結果の番号（起票では番号を受け取った時点で持つ）。本文・題・注記の全文は持たない | 状態が変わるたびに 1 行足す。今の値は同じ識別子の最後の行 |
 | 下書き | `drafts/<識別子>.json` | 1 件ごとの JSON | 操作の種類・宛先・由来の鍵と、送ろうとした起票・注記・状態の変更の項目と値のすべて | 起票と注記（理由の注記を含む）が反映済みにならずに止まったときは、理由によらず 1 回書く。接続できない・401・403・404・422・5xx・無応答・結果不明・読み直しの不一致のどれも含む。反映済みになったら消す |
-| 受け入れ条件の確認の記録（手元） | `acceptance/<接続先>/<番号>.jsonl` | JSON Lines | `ndf loop acceptance record` に渡した実行・要求仕様書のパス・条件の区分と確かめた手段。本文の全文は持たない | キーを持たないプロセス（worker など）が `record` を打つたびに 1 行足す。キーを持つプロセスが本文の確認の表へ書いて読み直した後に、書いた行だけを取り除く。足すのと取り除くのは同じロックの中で行い、書いている間に足された行は残す（詳細設計の「受け入れ条件・完了・クローズ」） |
+| 受け入れ条件の確認の記録（手元） | `acceptance/<接続先>/<番号>.jsonl` | JSON Lines | `ndf loop acceptance record` に渡した実行・要求仕様書のパス・条件の区分と確かめた手段。本文の全文は持たない | キーを持たないプロセスが `record` を打つたびに 1 行足す。キーを持つプロセスが本文の確認の表へ書いて読み直した後に、書いた行だけを取り除く。足すのと取り除くのは同じロックの中で行い、書いている間に足された行は残す（詳細設計の「受け入れ条件・完了・クローズ」） |
 | チケットのコピー | `copies/<接続先>/<番号>.json` | チケットごとの JSON | 題・本文・注記・状態と `is_closed`・`closed_on`・プロジェクト・`updated_on`・履歴の番号・読んだ時刻 | 前景のコマンドが読んだら置き換える |
 
 ### 書き込みの識別子
@@ -239,7 +231,7 @@ graph TB
 | --- | --- |
 | 注記 | 注記の種類（振り返りの `retro`・起票の由来の `origin`）と、その注記の元になった対象を `<種類>:<対象>` の形で並べたもの。対象は、振り返りでは全文を置いた PR のコメントの識別子、起票の由来では由来のチケット番号と範囲外の項目の短い名前（起票の鍵と同じ形）である。由来のチケット番号だけにすると、同じ重複先へ足す 2 件目の項目が 1 件目と同じ識別子になり、反映済みとして送られない。`ndf tickets note` では `--kind` と `--key` から作る（「コマンド」）。工程 `振り返り` では `ndf progress` が作る（「振り返りの記録」） |
 | 状態の変更に付ける理由の注記 | `close` の種類と、宛先のチケット番号と、変える先（`done`・`rejected`・`reopen`）と、その状態の変更の元になった工程の対象（閉じる判定をした PR の番号・リリースの識別子・棚卸しの実行の識別子）。開き直した後にもう一度閉じるときは元の工程の対象が違うので、別の識別子になる。このうち工程の対象は、`ndf tickets status` の `--key` で呼び出し側の AI が渡す。種類・宛先・変える先は、コマンドが引数から足す |
-| 確認の表を残す注記 | `acceptance-table` の種類と、残す表の実行の識別子・要求仕様書のパス・表の内容のハッシュ（`acceptance_prune.table_digest`）を `acceptance-table:<実行>:<パス>:<ハッシュ>` の形で並べたもの。確認の表を本文から整理するとき、対応の記録に写した確認の表のコピーと行が違う表を、消す前に注記へ残す（詳細設計の「受け入れ条件・完了・クローズ」）。同じ表をもう一度残そうとしても同じ識別子になり、2 件書かない。内容が違えば別の注記になる。`acceptance_prune` がこの鍵を作る |
+| 確認の表を残す注記 | `acceptance-table` の種類と、残す表の実行の識別子・要求仕様書のパス・表の内容のハッシュ（`acceptance_prune.table_digest`）を `acceptance-table:<実行>:<パス>:<ハッシュ>` の形で並べたもの。確認の表を本文から整理するとき、コピーと行が違う表を消す前に注記へ残す（詳細設計の「受け入れ条件・完了・クローズ」）。同じ表をもう一度残そうとしても同じ識別子になり、2 件書かない。内容が違えば別の注記になる。`acceptance_prune` がこの鍵を作る |
 | 起票 | cross-review の残した指摘では PR の番号と指摘の識別子。まとめでは元のチケット番号の並び。範囲外の起票では、`ndf tickets create --key <鍵>` で呼び出し側の AI が渡す鍵（元のチケット番号と、範囲外の項目の短い名前） |
 
 起票と注記（状態の変更に付ける理由の注記を含む）の末尾には `ndf-id: <識別子>` の行を入れる。理由の注記も書き込みの記録に行を足す。本文の更新と、状態・属性の値の変更は識別子を持たない。読んで同じ値なら送らないので、打ち直しても 2 回変わることが無いためである。
@@ -281,12 +273,11 @@ cross-review の残した指摘の起票では、`ndf-id` の行を、今の指�
 | コピー（この設計） | 対象のチケット 1 件につき、前景のコマンドが子を起動する前に 1 回。同じ工程の中で子を何度起動しても増えない | 作業の後片付けまで、所有者だけが読めるファイル |
 | 子の起動ごとに引数や入力で渡す | 子を起動するたびに 1 回。worker・判定・相手役と、工程の中で何度も起動する | 残らないが、渡した内容は子の会話の記録に残る |
 
-**同じ工程の中では、読んだコピーを使い回す。** 前景のコマンドは、子を起動する前に、対象のチケットのコピーがその工程の開始より後に読んだものなら、読み直さずに使う（`read.ensure_copies`）。次のときは `ensure_copies` が GET で読み直す。
+**同じ工程の中では、読んだコピーを使い回す。** 前景のコマンドは、子を起動する前に、対象のチケットのコピーがその工程の開始より後に読んだものなら、読み直さずに使う（`read.ensure_copies`）。次のときは読み直す。
 
 - コピーが無い、またはその工程の開始より前に読んだもの
-- そのチケットの読み取りが 401・403・404 になった後（コピーを消すので、次の呼び出しではコピーが無い）
-
-そのプロセスがチケットへ書いたときは、書く関数が反映を確かめる読み直しの GET を 1 回行い、その内容と時刻でコピーを置き換える。そのため、書いた後の `ensure_copies` は GET をしない。
+- そのプロセスがそのチケットへ書いた後（書いた後の読み直しの内容でコピーを置き換える）
+- そのチケットの読み取りが 401・403・404 になった後（コピーを消す）
 
 工程の開始は、工程のコマンドが工程に入った時刻で、手元の進行の状態に記録する（詳細設計の「工程の記録と差し込み」）。コピーは、その作業の後片付けの時点で消す。
 
@@ -311,11 +302,11 @@ cross-review の残した指摘の起票では、`ndf-id` の行を、今の指�
 | API キー | 環境変数 `REDMINE_API_KEY`。表 `env` に秘密の行として足す |
 | 接続先 | 環境変数 `REDMINE_URL`。Redmine へ接続するコマンドでは必須で、無ければ名前を示して止める。キーはこの URL にだけ送る。表 `env` に行として足す |
 
-必須の項目が欠ければ、項目名を示して止まる。書き込みの承認の取り方の項目（`approval`）は持たない。
+必須の項目が欠ければ、項目名を示して止まる。書き込みの承認の取り方の項目（変更要求の前の `approval`）は持たない。
 
-**キーの送り先は、利用者の側の環境変数 `REDMINE_URL` で決める（決定 5）。** キーと送り先を、どちらも利用者の側に置くためである。リポジトリの `.ndf/project.json` の `url` だけで送り先が決まると、危険がある。利用者がキーを入れたまま、別の clone や書き換えられた設定を持つ作業ツリーで `ndf` を打つと、キーが設定の書き手の指定したホストへ送られる。`gh` も、認証情報をホストごとに利用者の側に持ち、リポジトリのファイルでは送り先が変わらない。設定に `url` があれば、接続の前に `REDMINE_URL` とそろえて比べ、違えば 2 つの値を示して送らずに止まる。
+**キーの送り先は、利用者の側の環境変数 `REDMINE_URL` で決める（決定 5）。** キーと送り先を、どちらも利用者の側に置くためである。リポジトリの `.ndf/project.json` の `url` だけで送り先が決まると、利用者がキーを入れたまま、別の clone や書き換えられた設定を持つ作業ツリーで `ndf` を打ったときに、キーが設定の書き手の指定したホストへ送られる。`gh` も、認証情報をホストごとに利用者の側に持ち、リポジトリのファイルでは送り先が変わらない。設定に `url` があれば、接続の前に `REDMINE_URL` とそろえて比べ、違えば 2 つの値を示して送らずに止まる。
 
-**プロジェクトの Claude Code の設定が、キーの送り先か通り道を変える環境変数を定義していれば、接続せずに止まる。** Claude Code は、会話を始めたディレクトリの `.claude/settings.json` と `.claude/settings.local.json` の `env` を重ねる。重ねる順は、利用者の環境変数より後である。このリポジトリの `domains/relay/account_effective.effective_env` も同じ順で重ねる（読むのは `cwd / ".claude"`）。プロジェクトの設定で無視するのは、`CLAUDE_*` の 3 つだけである。そのため、別の clone や書き換えられた作業ツリーで会話を始めると、リポジトリのファイルが利用者のシェルの値を上書きできる。上書きされると困る環境変数は、次の 3 種類である（以下「接続を変える変数」）。
+**プロジェクトの Claude Code の設定が、キーの送り先か通り道を変える環境変数を定義していれば、接続せずに止まる。** Claude Code は、会話を始めたディレクトリの `.claude/settings.json` と `.claude/settings.local.json` の `env` を、利用者の環境変数より後に重ねる。このリポジトリの `domains/relay/account_effective.effective_env` も同じ順で重ね（読むのは `cwd / ".claude"`）、プロジェクトの設定で無視するのは `CLAUDE_*` の 3 つだけである。そのため、別の clone や書き換えられた作業ツリーで会話を始めると、リポジトリのファイルが利用者のシェルの値を上書きできる。上書きされると困る環境変数は、次の 3 種類である（以下「接続を変える変数」）。
 
 | 環境変数 | 上書きされたときに起きること |
 | --- | --- |
@@ -325,7 +316,7 @@ cross-review の残した指摘の起票では、`ndf-id` の行を、今の指�
 
 変数の名前は、大文字と小文字を区別せずに照らす（httpx は `https_proxy` などの小文字の名前も読む）。
 
-**会話を始めたディレクトリは、`ndf` のプロセスからは分からない。** サブディレクトリで会話を始めれば、そのディレクトリの `.claude/settings*.json` が効く。しかし、Claude Code が会話を始めたディレクトリを渡す環境変数 `CLAUDE_PROJECT_DIR` は、hook に渡すものである。2026-12-09 に Claude Code のシェルツールで `env` を打って確かめた。`CLAUDE_CODE_SESSION_ID` などはあったが、`CLAUDE_PROJECT_DIR` は無かった。そこで、`client_of` は会話を始めたディレクトリを特定せず、会話を始めうるディレクトリをすべて読む。読む範囲（以下「検査の範囲」）は次の 4 つで、そのすべての `.claude/settings.json` と `.claude/settings.local.json` を読む。どれかの `env` が接続を変える変数を定義していれば、そのファイルの場所と変数の名前を示して止まる。
+**会話を始めたディレクトリは、`ndf` のプロセスからは分からない。** サブディレクトリで会話を始めれば、そのディレクトリの `.claude/settings*.json` が効く。しかし、Claude Code が会話を始めたディレクトリを渡す環境変数 `CLAUDE_PROJECT_DIR` は、hook に渡すものである。2026-12-09 に Claude Code のシェルツールで `env` を打って確かめたところ、`CLAUDE_CODE_SESSION_ID` などはあったが、`CLAUDE_PROJECT_DIR` は無かった。そこで、`client_of` は会話を始めたディレクトリを特定せず、会話を始めうるディレクトリをすべて読む。読む範囲（以下「検査の範囲」）は次の 4 つで、そのすべての `.claude/settings.json` と `.claude/settings.local.json` を読む。どれかの `env` が接続を変える変数を定義していれば、そのファイルの場所と変数の名前を示して止まる。
 
 | 検査の範囲 | 読み方 | 防ぐ場合 |
 | --- | --- | --- |
@@ -336,7 +327,7 @@ cross-review の残した指摘の起票では、`ndf-id` の行を、今の指�
 
 この範囲の外で会話を始め、この範囲の中へ `cd` して `ndf` を打つ場合（別のリポジトリや、このリポジトリと関係の無いディレクトリで会話を始めた場合）は防がない（「キーで防げる範囲」）。
 
-- たどり方: ディレクトリをたどる。ディレクトリのシンボリックリンクはたどらない。`.git` の中と、依存と生成物のディレクトリの中も読まない。依存と生成物のディレクトリは、`node_modules`・`.venv`・`venv`・`__pycache__`・`.tox`・`.nox`・`.mypy_cache`・`.pytest_cache`・`.ruff_cache`・`site-packages` である
+- たどり方: ディレクトリをたどる。ディレクトリのシンボリックリンクはたどらない。`.git` の中と、依存と生成物のディレクトリ（`node_modules`・`.venv`・`venv`・`__pycache__`・`.tox`・`.nox`・`.mypy_cache`・`.pytest_cache`・`.ruff_cache`・`site-packages`）の中も読まない
 - シンボリックリンクの設定: `.claude`・`.codex` のディレクトリか、その中の設定ファイルがシンボリックリンクなら、解決先を読む。リポジトリはシンボリックリンクをコミットでき、Claude Code と Codex はリンク先の設定を読むためである。解決先がリポジトリの外でも読む
 - 1 プロセスに 1 回だけたどる。git も API も呼ばない
 - 読めない・JSON でないファイルは、Claude Code も使わないので飛ばす
@@ -354,7 +345,7 @@ cross-review の残した指摘の起票では、`ndf-id` の行を、今の指�
 
 接続を変える変数は、利用者のシェルか利用者の設定（`~/.claude/settings.json`）に置く。
 
-**Codex のプロジェクトの設定が接続を変える変数を定義していても、接続せずに止まる。** NDF は Codex でも動く。Codex は、プロジェクトのルートから作業ディレクトリまでの各 `.codex/config.toml` を読む。読むのは、信頼したディレクトリのものである（[docs/specifications/ndf-cli-launcher-and-self-install.md](../../docs/specifications/ndf-cli-launcher-and-self-install.md) の設定の読み順）。その `[shell_environment_policy]` の `set` は、シェルのコマンドの環境変数を上書きできる。Codex の作業ディレクトリも `ndf` を打つディレクトリと同じとは限らない。そこで `client_of` は、Claude Code の設定と同じ検査の範囲のすべての `.codex/config.toml` を `tomllib` で読む。`shell_environment_policy.set` が接続を変える変数を定義していれば、そのファイルの場所と変数の名前を示して止まる。信頼したかどうかは読まずに、あれば止める。読めない・TOML でないファイルは飛ばす。接続を変える変数は、利用者のシェルか利用者の Codex の設定（`~/.codex/config.toml`）に置く。
+**Codex のプロジェクトの設定が接続を変える変数を定義していても、接続せずに止まる。** NDF は Codex でも動く。Codex は、プロジェクトのルートから作業ディレクトリまでの各 `.codex/config.toml` のうち、信頼したディレクトリのものを読む（[docs/specifications/ndf-cli-launcher-and-self-install.md](../../docs/specifications/ndf-cli-launcher-and-self-install.md) の設定の読み順）。その `[shell_environment_policy]` の `set` は、シェルのコマンドの環境変数を上書きできる。Codex の作業ディレクトリも `ndf` を打つディレクトリと同じとは限らない。そこで `client_of` は、Claude Code の設定と同じ検査の範囲のすべての `.codex/config.toml` を `tomllib` で読む。`shell_environment_policy.set` が接続を変える変数を定義していれば、そのファイルの場所と変数の名前を示して止まる。信頼したかどうかは読まずに、あれば止める。読めない・TOML でないファイルは飛ばす。接続を変える変数は、利用者のシェルか利用者の Codex の設定（`~/.codex/config.toml`）に置く。
 
 この 2 つの検査は、どちらも手元の値とファイルを読むだけで、API の呼び出しと承認は増えない。接続のたびに GitHub の設定や承認の証跡と照らすことはしない。`.ndf/project.json` の Redmine の設定の変更は C7 に当たり、ほかの `.ndf/` の変更と同じく PR のレビューで見る。
 
@@ -369,7 +360,7 @@ URL は、スキーム・ホスト・ポート・ベースパス（接続先の�
 
 ### コマンド
 
-新しいサブコマンドの組 `ndf tickets` を足す。GitHub の Issue で AI が打つ `gh issue view`・`list`・`create`・`comment`・`edit`・`close` に当たる。結果は今の結果 JSON の形である。Redmine へ接続するサブコマンドは、どれもキーが要る。
+新しいサブコマンドの組 `ndf tickets` を足す。GitHub の Issue で AI が打つ `gh issue view`・`list`・`create`・`comment`・`edit`・`close` に当たる。結果は今の結果 JSON の形である。どのサブコマンドも、Redmine へ接続するものはキーを要る。
 
 | コマンド | すること | 当たる `gh` の操作 |
 | --- | --- | --- |
@@ -382,7 +373,7 @@ URL は、スキーム・ホスト・ポート・ベースパス（接続先の�
 | `edit <番号> --file <本文> --since <履歴の番号>` | 人が書いた部分を `<本文>` で置き換え、NDF のまとまりはそのまま残して、読み直す。`<本文>` は `show` が返した本文を直したもので、目印の行 `<!-- ndf-block -->` の位置に今のまとまりを戻す（目印の行が無ければ末尾に置き、2 つ以上なら止まる）。`--since` は `show` が返した最後の履歴の番号で、それより後に本文を変えた履歴があれば、書かずに止まる | `gh issue edit --body-file` |
 | `status <番号> done\|rejected\|reopen --key <鍵> [--note-file <内容>] [--field k=v…] [--draft <識別子>] [--resend]` | 状態を変え、理由の注記を同じ更新で付けて、読み直す。`--key` は理由の注記の由来の鍵（「書き込みの識別子」） | `gh issue close`・`reopen` |
 
-この設計では、工程の記録（NDF のセクション）の更新は、Redmine でも工程のコマンドが `BodyStore` を通して行う。`edit` は、今の手順で AI が `gh issue edit --body` で本文を直す所に当たる。例は、まとめ用の課題の 1 行目の一覧から直っていない番号を外す手順（Skill `progress-tracking`）と、見積もりで本文を書き直す手順（Skill `estimate`）である。手順の本文は「チケットの本文を直す」と書く。参照文書のセクション 5「本文とコメント」が、2 つの形を並べる。1 つは GitHub Issues の `gh issue edit --body-file` である。もう 1 つは、Redmine の `ndf tickets show` で読んで `ndf tickets edit` で書く形である（「手順と課題管理ツールごとの事情」）。振り返りの「振り返り:」の行を足すかも、参照文書のセクション 8「振り返りの置き場」が持つ（「GitHub に書く形」の後の「振り返りの記録」）。`--since` で止めるのは、`show` で読んでから `edit` で書くまでの間が AI の作業を挟んで長く、その間の人の編集を AI が古い本文で消しうるためである。この設計では、棚卸しの中での対象バージョンと親チケットの変更は、棚卸しのコマンド（`ndf issues`）が行う。棚卸しの外で親子を結ぶときは `ndf tickets parent` を使う（参照文書のセクション 7）。
+工程の記録（NDF のセクション）の更新は、工程のコマンドが `BodyStore` を通して行う。`edit` は、今の手順で AI が `gh issue edit --body` で本文を直す所に当たる。例は、まとめ用の課題の 1 行目の一覧から直っていない番号を外す手順（Skill `progress-tracking`）と、見積もりで本文を書き直す手順（Skill `estimate`）である。手順の本文は「チケットの本文を直す」と書き、参照文書のセクション 5「本文とコメント」が、GitHub Issues の `gh issue edit --body-file` と、Redmine の `ndf tickets show` で読んで `ndf tickets edit` で書く形を並べる（「手順と課題管理ツールごとの事情」）。振り返りの「振り返り:」の行を足すかも、参照文書のセクション 8「振り返りの置き場」が持つ（「GitHub に書く形」の後の「振り返りの記録」）。`--since` で止めるのは、`show` で読んでから `edit` で書くまでの間が AI の作業を挟んで長く、その間の人の編集を AI が古い本文で消しうるためである。棚卸しの中での対象バージョンと親チケットの変更は、棚卸しのコマンド（`ndf issues`）が行う。棚卸しの外で親子を結ぶときは `ndf tickets parent` を使う（参照文書のセクション 7）。
 
 **下書きは、止まった書き込みを同じ形で打ち直すための記録である。** 下書きは、操作の種類（起票・注記・状態の変更）・宛先（注記と状態の変更ではチケット番号。起票では設定のプロジェクト）・由来の鍵・送ろうとした項目と値のすべてを持つ。`--draft <識別子>` で打つと、下書きの操作の種類と宛先が、打ったサブコマンドと引数の番号に合うときだけ使う。合わなければ、下書きの種類と宛先を示して止まる。由来の鍵は下書きから読むので、`--draft` では `--key` を渡さない（渡して下書きと違えば止まる）。
 
@@ -404,9 +395,7 @@ URL は、スキーム・ホスト・ポート・ベースパス（接続先の�
 | 状態の変更 | 起票と同じ一覧から `tracker_id` を除いたもの（Redmine のワークフローが状態ごとに必須にする項目を補うため） |
 | 注記 | 無し（422 になったら失敗として理由を出す） |
 
-どの操作でも、次の項目は断る。題・本文・状態・親チケットは、それぞれの操作の内容として渡す。
-
-`deleted_attachment_ids`・`uploads`・`project_id`・`is_private`・`private_notes`・`watcher_user_ids`・`notes`・`subject`・`description`・`status_id`・`parent_issue_id`・`lock_version`
+どの操作でも、`deleted_attachment_ids`・`uploads`・`project_id`・`is_private`・`private_notes`・`watcher_user_ids`・`notes`・`subject`・`description`・`status_id`・`parent_issue_id`・`lock_version` は断る。題・本文・状態・親チケットは、それぞれの操作の内容として渡す。
 
 **許可の表は、送る項目を組み立てる `write.create` と `write.set_status` で当てる。** コマンドの引数を読む所（`cli.py`）では当てない。項目を渡す経路は `--field` のほかに、内容のファイル（`--file`・`--note-file`）と下書きがある。そのため、どの経路から来た項目も、組み立ての 1 か所で同じ表と照らす。内容のファイルが持てるのは、起票では題・本文・親チケット、注記と理由の注記では本文だけで、それ以外の名前は表と照らして断る。操作が自分で決める値（起票の `project_id`、状態の変更の `status_id`・`notes` など）は、どの経路からも上書きさせない。
 
@@ -439,14 +428,7 @@ URL は、スキーム・ホスト・ポート・ベースパス（接続先の�
 | 要求仕様書の「元の Issue」の行 | `元の Issue: redmine#123`。設定に `url` を置いたリポジトリでは `<url>/issues/123` も足す |
 | 作業の全体のブランチ | `<branch_prefix>123-<要約>`（設定の例では `feature/123-<要約>`。要約は英小文字・数字・ハイフン） |
 
-**この設計では、`Refs` の行を、書く所と読む所の両方で同じ形に切り替える。** 片方だけを切り替えると、書いた参照を読む所が見つけられない。
-
-| 側 | 場所 |
-| --- | --- |
-| 書く所 | 通常の PR 作成のテンプレート `contracts/templates/pr.json`、要求仕様書へのリンクで本文を作る `progress/issue_values.requirements_refs` |
-| 読む所 | `pr.json` の既存の PR の確かめ（`probe`）、対応の記録（リリースの対応の記録 `acceptance`。記録の PR（リリースに含めた PR のうち番号が最も小さい PR）のリリース記録に入り、本番へ入れたコミットの要求仕様書と、Issue ごとの確認の表のコピーを指す。ふだんは `ndf release-steps record` が作り、後から足すときは `ndf release-steps record-acceptance` を打つ。[release-steps.md](../../plugins/ndf/skills/release/references/release-steps.md)）の `domains/release/acceptance_record.referenced_issues`、クリーンアップの記録の対象を集める `domains/records/cleanup_stage.closing_issues`、Skill `merged` |
-
-管理先は次のとおり渡す。
+**この設計では、`Refs` の行を、書く所と読む所の両方で同じ形に切り替える。** 片方だけを切り替えると、書いた参照を読む所が見つけられない。書く所は、通常の PR 作成のテンプレート `contracts/templates/pr.json` と、要求仕様書へのリンクで本文を作る `progress/issue_values.requirements_refs` である。読む所は、`pr.json` の既存の PR の確かめ（`probe`）、対応の記録の `domains/release/acceptance_record.referenced_issues`、クリーンアップの記録の対象を集める `domains/records/cleanup_stage.closing_issues`、Skill `merged` である。管理先は次のとおり渡す。
 
 | 場所 | 管理先の渡し方 |
 | --- | --- |
@@ -454,9 +436,9 @@ URL は、スキーム・ホスト・ポート・ベースパス（接続先の�
 | `requirements_refs` | 引数 `cfg: Optional[RedmineConfig] = None` を足す。呼ぶ `ndf records requirements pr-body` が `kind_of` を見て渡す |
 | `referenced_issues` | 引数 `prefix: str = ""` を足す。`redmine` では `Refs redmine#<番号>` だけを拾い、GitHub の closing keywords の番号は拾わない |
 
-**PR の本文の「通した工程」の番号の行も、書く所と読む所を同じ形に切り替える。** この行は `Refs` の行ではない。工程が PR の本文に書く「対象の Issue: #7 #9」と「確認の表: #7 <パス>」の行である。書くのは `core/run_trailer_decide.run_lines`、読むのはリリースの対応の記録が呼ぶ `parse_trailer` である。`redmine` では、どちらも番号を `redmine#<番号>` の形にする（`対象の Issue: redmine#7 redmine#9`）。書く側だけを変えるとリリースの対応の記録が実行の行を読めず、変えなければ PR の本文に `#<番号>` が残る（受け入れ条件 21）。どちらも引数 `prefix` で管理先を受ける（詳細設計の「GitHub に書く参照」）。
+**PR の本文の「通した工程」の番号の行も、書く所と読む所を同じ形に切り替える。** この行は `Refs` の行ではない。工程が PR の本文に書く「対象の Issue: #7 #9」と「確認の表: #7 <パス>」の行で、書くのは `core/run_trailer_decide.run_lines`、読むのはリリースの対応の記録が呼ぶ `parse_trailer` である。`redmine` では、どちらも番号を `redmine#<番号>` の形にする（`対象の Issue: redmine#7 redmine#9`）。書く側だけを変えるとリリースの対応の記録が実行の行を読めず、変えなければ PR の本文に `#<番号>` が残る（受け入れ条件 21）。どちらも引数 `prefix` で管理先を受ける（詳細設計の「GitHub に書く参照」）。
 
-対象のチケット番号を `#123` だけの形や closing keywords の形で書いたコミット、PR の題、PR の本文は、push と PR の作成・更新の前に止める。PR の題は、本文やコミットが正しくても、それだけで止める。今ある検査は、コミットだけを見る `ndf worker closing-check --base` である。PR は、テンプレートと Skill が `gh pr create`・`gh pr edit` を直接打つ。この設計では、止める場所を次のとおり決める。どれも `redmine` のリポジトリでだけ働き、ほかのリポジトリでは起動の回数を変えない。
+対象のチケット番号を `#123` だけの形や closing keywords の形で書いたコミット、PR の題、PR の本文は、push と PR の作成・更新の前に止める。PR の題は、本文やコミットが正しくても、それだけで止める。今ある検査は、コミットだけを見る `ndf worker closing-check --base` で、PR はテンプレートと Skill が `gh pr create`・`gh pr edit` を直接打つ。この設計では、止める場所を次のとおり決める。どれも `redmine` のリポジトリでだけ働き、ほかのリポジトリでは起動の回数を変えない。
 
 | 対象 | 止める場所 | 対象の番号の出所 |
 | --- | --- | --- |
@@ -472,61 +454,41 @@ URL は、スキーム・ホスト・ポート・ベースパス（接続先の�
 
 **Redmine から読んだ内容は、書き直した事実と参照だけを GitHub に載せる（決定 16）。** 要求仕様書と設計書には作業に必要な事実を書き直して載せ、本文と注記の原文は引用しない。「リクエスト（原文）」の欄はチケットの参照にする。
 
-PR の題と本文も、チケットの題と本文の原文から作らない。これまで工程は、課題の題と本文を差し込みの `title`・`body_file` に写していた。設計と実装のプランは、それで `gh pr create --title {{title}} --body-file {{body_file}}` を打っていた。本文が要求仕様書へのリンクに置き換わるのは、`refs` があってモードが `legacy-refactor` でないときだけだった。この設計では、`redmine` のリポジトリで次のようにする。
+PR の題と本文も、チケットの題と本文の原文から作らない。これまで工程は、課題の題と本文を差し込みの `title`・`body_file` に写し、設計と実装のプランはそれで `gh pr create --title {{title}} --body-file {{body_file}}` を打っていた。本文が要求仕様書へのリンクに置き換わるのは、`refs` があってモードが `legacy-refactor` でないときだけだった。この設計では、`redmine` のリポジトリで次のようにする。
 
 - `issue_values` は、チケットの題と本文を `title`・`body_file` に入れない
 - `title` は、AI がチケットの題を書き直して渡す工程の引数 `--pr-title` から入れる。`redmine` では必須で、無ければ工程に入らずに止まる。`#<番号>` だけの参照を含めば止まる（「GitHub に書く形」）
 - `body_file` は、参照の行（`Refs redmine#<番号>`）だけを書いたファイルにする。要求仕様書を持つモードでは、今のとおり PR を作る直前に要求仕様書へのリンクと参照の行へ置き換わる
 - チケットの題と本文が要る worker は、チケットのコピーを読む
 
-設定に `url` を置かないリポジトリ（接続先を `REDMINE_URL` だけに置くリポジトリ）では、GitHub に出すものに Redmine の URL を書かない。cross-review が起票の結果を PR のコメントへ書き戻すときも、`redmine#<番号>` と公開できる停止理由（「起票に失敗した」など）だけを書く。Redmine の `errors` の文と題は書かない（詳しい理由は cross-review の手元の結果に出す）。GitHub へ出す前の追加の質問と照合は設けない。
+設定に `url` を置かないリポジトリ（接続先を `REDMINE_URL` だけに置くリポジトリ）では、GitHub に出すものに Redmine の URL を書かない。cross-review が起票の結果を PR のコメントへ書き戻すときも、`redmine#<番号>` と公開できる停止理由（「起票に失敗した」など）だけを書き、Redmine の `errors` の文と題は書かない（詳しい理由は cross-review の手元の結果に出す）。GitHub へ出す前の追加の質問と照合は設けない。
 
 #### 振り返りの記録
 
-**`redmine` では、振り返りの全文を GitHub の PR のコメント 1 件に置き、対象のチケットにはそのコメントを指す短い注記を書く。** これまで Skill `retrospective` は、振り返りを GitHub の Issue か PR のコメントに投稿していた。対象の Issue の本文の末尾には、`振り返り: https://github.com/<所有者>/<リポジトリ>/issues/<番号>#issuecomment-<識別子>` の行を足していた。スプリントでは、コメントを 1 件だけ投稿し、対象のすべての Issue からその URL を指していた。課題を閉じる判定は、`domains/records/close_release.py` の `_retro_after` である。この判定は、この行（`RETRO_LINE`）が指すコメントの投稿時刻を、最後のリリースの記録の時刻と比べていた。最終工程が `振り返り` の課題は、この比べが真でないと閉じなかった（`NO_RETRO`）。Redmine のチケットの本文には GitHub のコメントへの行を足さないので、この設計では次の 3 つの手順で記録を残し、判定する。
+**`redmine` では、振り返りの全文を GitHub の PR のコメント 1 件に置き、対象のチケットにはそのコメントを指す短い注記を書く。** これまで Skill `retrospective` は、振り返りを GitHub の Issue か PR のコメントに投稿し、対象の Issue の本文の末尾に `振り返り: https://github.com/<所有者>/<リポジトリ>/issues/<番号>#issuecomment-<識別子>` の行を足していた。スプリントでは、コメントを 1 件だけ投稿し、対象のすべての Issue からその URL を指していた。課題を閉じる判定（`domains/records/close_release.py` の `_retro_after`）は、この行（`RETRO_LINE`）が指すコメントの投稿時刻を、最後のリリースの記録の時刻と比べていた。最終工程が `振り返り` の課題は、この比べが真でないと閉じなかった（`NO_RETRO`）。Redmine のチケットの本文には GitHub のコメントへの行を足さないので、この設計では次の 3 つの手順で記録を残し、判定する。
 
 | 手順 | 行う側 | すること |
 | --- | --- | --- |
-| 全文を置く | 工程 `振り返り` の worker `retrospective`（NDF が起動した AI。API キーを持たない） | 振り返りの全文を、振り返りの PR へ `gh pr comment` で 1 件投稿する。振り返りの PR は文脈の `pr`（スプリントの PR。工程 `Pull Request` が書く）で、作業と工程の空でよい入力として worker に渡す。起点が 1 件のチケットの変更でも PR に置く（チケットは GitHub に無いため）。全文にはチケットの題・本文・注記の原文を書かない。題が要るときは書き直して書く。チケットは `redmine#<番号>` で指し、設定に `url` が無ければ Redmine の URL を書かない（決定 16。PR の題をチケットの題から作らないのと同じ扱い。worker には作業の定義の `summary` で伝える）。投稿したコメントの URL を結果の `outputs` の `retro_url` で返す。Redmine には書かない |
+| 全文を置く | 工程 `振り返り` の worker `retrospective`（NDF が起動した AI。API キーを持たない） | 振り返りの全文を、記録の PR へ `gh pr comment` で 1 件投稿する。記録の PR は文脈の `pr`（スプリントの PR。工程 `Pull Request` が書く）で、作業と工程の空でよい入力として worker に渡す。起点が 1 件のチケットの変更でも PR に置く（チケットは GitHub に無いため）。全文にはチケットの題・本文・注記の原文を書かない。題が要るときは書き直して書く。チケットは `redmine#<番号>` で指し、設定に `url` が無ければ Redmine の URL を書かない（決定 16。PR の題をチケットの題から作らないのと同じ扱い。worker には作業の定義の `summary` で伝える）。投稿したコメントの URL を結果の `outputs` の `retro_url` で返す。Redmine には書かない |
 | チケットに指す注記を書く | 工程のコマンド `ndf progress`（前景の会話で打たれ、キーを持つ） | worker の結果の `retro_url` を受け、対象のチケットごとに、`振り返り: <URL>` の 1 行を種類 `retro` の注記で書く（`write.note`。由来の鍵は `retro:<コメントの識別子>`）。`retro_url` が文脈の `pr` の PR のコメントでなければ、書かずに止まる。バックグラウンドで続く工程でキーが無ければ書かずに、URL を手元の進行の状態に残す。次の前景のコマンドが、工程の記録と同じく残った URL から書く |
 | 閉じるかを判定する | `close_release._retro_after` | チケットの注記（`journals`。`read.ticket` は `include=journals` で読む）のうち、`decode_block` で種類 `retro` のまとまりと読めるものを探す。その注記の `created_on` を、最後のリリースの記録の時刻と日時として比べ（文字列でなく `datetime` にそろえる）、後ならば真にする。本文の「振り返り:」の行は読まない |
 
-**振り返りの PR（文脈の `pr`）が決まらなければ、worker を起動せずに止める。** `redmine` のリポジトリで文脈に `pr` が無いとき（PR を作る工程を通っていない実行など）は、`ndf progress` が工程 `振り返り` に入る前に止まる。停止理由には、振り返りの PR が決まらないことと、PR を作る工程を通してから振り返りを進めることを出す。worker に PR を推測させると、無関係な PR に全文を投稿し、チケットの注記もそこを指すためである。`github` では今のとおり `pr` を求めない。
+**記録の PR が決まらなければ、worker を起動せずに止める。** `redmine` のリポジトリで文脈に `pr` が無いとき（PR を作る工程を通っていない実行など）は、`ndf progress` が工程 `振り返り` に入る前に止まり、記録の PR が決まらないことと、PR を作る工程を通してから振り返りを進めることを停止理由に出す。worker に PR を推測させると、無関係な PR に全文を投稿し、チケットの注記もそこを指すためである。`github` では今のとおり `pr` を求めない。
 
-**`retro_url` は、`redmine` のリポジトリでだけ必須にする。** 作業の定義（`contracts/worker/kinds.json`）の `outputs` は、管理先によらず結果ファイルに必ず入れるキーである。`ndf answer work` が、このキーを `--require-output` で渡す。`github` では、起点が 1 件なら全文を Issue のコメントに置くので、PR のコメントの URL が無い。
-
-そこで、作業の定義に `optional_outputs` を足す。結果ファイルにあれば形を確かめて渡し、無くても欠けにしないキーである。作業の定義の `retrospective` は、`outputs` を空のまま、`optional_outputs` に `retro_url` を持つ。工程の定義の `outputs` とは別の欄である。`redmine` で `retro_url` が無ければ、`ndf progress` が注記を書かずに工程を止める（詳細設計の「工程の記録と差し込み」）。
-
-値を工程の後ろへ渡すため、作業の定義のほかにも `retro_url` を足す。足す所は、作業の定義を含めて次の 5 か所である。作業の定義のほかの 4 か所のどれかが欠けると、worker の結果が欠けのあるものとして止まるか、工程の終わりで値が捨てられる。
-
-| ファイル | 足す欄 |
-| --- | --- |
-| 作業の定義（`contracts/worker/kinds.json`）の `retrospective` | `optional_outputs`（`outputs` は空のまま） |
-| 結果 JSON の形（`contracts/schemas/result.schema.json`） | `outputs` の形 |
-| 文脈の語彙（`contracts/workflow/context.schema.json`） | 語彙 |
-| 工程の定義（`contracts/workflow/stages/retrospective.json`） | `outputs` |
-| 同じ工程の定義 | `optional_outputs` |
-
-5 か所はどれも値の通り道である。`retro_url` が無いことで止まるのは、`redmine` で `ndf progress` が欠けを見つけたときだけである（上の段落）。
+**`retro_url` は、`redmine` のリポジトリでだけ必須にする。** 作業の定義（`contracts/worker/kinds.json`）の `outputs` は、管理先によらず結果ファイルに必ず入れるキーである（`ndf answer work` が `--require-output` で渡す）。`github` では起点が 1 件なら全文を Issue のコメントに置くので、PR のコメントの URL が無い。そこで、作業の定義に `optional_outputs`（結果ファイルにあれば形を確かめて渡し、無くても欠けにしないキー）を足し、`retrospective` は `outputs` を空のまま `optional_outputs` に `retro_url` を持つ。`redmine` で `retro_url` が無ければ、`ndf progress` が注記を書かずに工程を止める（詳細設計の「工程の記録と差し込み」）。値を工程の後ろへ渡すため、結果 JSON の `outputs` の形（`contracts/schemas/result.schema.json`）と文脈の語彙（`contracts/workflow/context.schema.json`）に `retro_url` を足し、工程の定義（`contracts/workflow/stages/retrospective.json`）の `outputs` と `optional_outputs` にも足す。どれかが欠けると、worker の結果が欠けのあるものとして止まるか、工程の終わりで値が捨てられる。
 
 **この設計で全文を 1 か所に置くのは、チケットごとに写すと正本が決まらないためである。** 対象のチケットの数だけ全文の注記を書くと、1 件を Redmine の画面で訂正しても、ほかのチケットには古い事実が残る。全文は PR のコメント 1 件だけに置き、チケットの注記は URL だけを持つ。今の GitHub のスプリントの運用（コメント 1 件を、各 Issue の本文の行から指す）と同じ形である。起点が 1 件の変更では、GitHub では Issue のコメントに全文を置いていたが、`redmine` では PR のコメントに置き、チケットの注記から辿る。全文には、チケットを `redmine#<番号>` の形で書き、設定に `url` を置かないリポジトリでは Redmine の URL を書かない（「GitHub に載せる内容」）。
 
 **この設計では、指す注記の由来の鍵を、全文を置いたコメントの識別子で決める。** 振り返りを打ち直すと worker が新しいコメントを投稿するので、識別子が変わり、新しい注記が書ける。振り返りの後にそのチケットのリリースの記録が新しくなっても、打ち直せば新しい注記がリリースの記録より後にでき、`NO_RETRO` から抜け出せる。由来の鍵を PR の番号だけで作ると、同じ PR の振り返りがいつも同じ識別子になり、反映済みの前の注記の番号が返るだけで新しい注記が書けない（「書き込みの記録の状態」）。同じ実行の中の打ち直し（注記を書く途中で止まった場合など）では、手元に残した同じ URL を使うので、同じ注記を 2 回書かない。
 
-**キーを持つ前景の会話で、工程を通さずに Skill `retrospective` を進めるときは、AI が同じ注記を CLI で書く。** 全文を `gh pr comment` で投稿した後、対象のチケットごとに次を打つ。
+**キーを持つ前景の会話で、工程を通さずに Skill `retrospective` を進めるときは、AI が同じ注記を CLI で書く。** 全文を `gh pr comment` で投稿した後、対象のチケットごとに `ndf tickets note <番号> --kind retro --key <コメントの識別子> --file <「振り返り: <URL>」の 1 行のファイル>` を打つ。由来の鍵は工程の経路と同じ `retro:<コメントの識別子>` になるので、両方の経路で書いても注記は 1 件である。Skill `retrospective` の「辿る経路を作る」は、「振り返りへ辿る経路をチケットに作る」と抽象化した語で書き、本文に「振り返り:」の行を足すか種類 `retro` の注記を書くかは、参照文書のセクション 8「振り返りの置き場」が持つ。Skill の本文に `redmine` の分岐は書かない（決定 17）。
 
-```text
-ndf tickets note <番号> --kind retro --key <コメントの識別子> --file <「振り返り: <URL>」の 1 行のファイル>
-```
-
-由来の鍵は工程の経路と同じ `retro:<コメントの識別子>` になるので、両方の経路で書いても注記は 1 件である。Skill `retrospective` の「辿る経路を作る」は、「振り返りへ辿る経路をチケットに作る」と抽象化した語で書く。本文に「振り返り:」の行を足すか、種類 `retro` の注記を書くかは、参照文書のセクション 8「振り返りの置き場」が持つ。Skill の本文に `redmine` の分岐は書かない（決定 17）。
-
-**AI が手で閉じる条件を確かめる経路でも、`redmine` では種類 `retro` の注記を見る。** Skill `progress-tracking` には、`close-release` が `not_applicable` を返したときと、デプロイを飛ばした実行で、AI が閉じる条件を確かめる手順がある。その条件 3 は、最終工程が `振り返り` のとき、課題の本文の `振り返り: https://github.com/…` の行を求めている。Skill の本文の条件 3 は「最後のリリースの記録より後に、振り返りへ辿る記録がチケットにある」と抽象化した語で書く。確かめ方は参照文書のセクション 8 が持つ。`redmine` では「最後のリリースの記録より後に書いた、種類 `retro` の注記がある」ことを確かめる。手段は、`ndf tickets show <番号>` が返す注記の種類と作成時刻である。
+**AI が手で閉じる条件を確かめる経路でも、`redmine` では種類 `retro` の注記を見る。** Skill `progress-tracking` には、`close-release` が `not_applicable` を返したときと、デプロイを飛ばした実行で、AI が閉じる条件を確かめる手順がある。その条件 3 は、最終工程が `振り返り` のとき、課題の本文の `振り返り: https://github.com/…` の行を求めている。Skill の本文の条件 3 は「最後のリリースの記録より後に、振り返りへ辿る記録がチケットにある」と抽象化した語で書く。確かめ方は参照文書のセクション 8 が持ち、`redmine` では「最後のリリースの記録より後に書いた、種類 `retro` の注記がある」を、`ndf tickets show <番号>` が返す注記の種類と作成時刻で確かめる。
 
 
 ### 作業の全体のブランチを作るコマンド
 
-この設計では、`redmine` のリポジトリで、作業の全体のブランチの名前を NDF が組み立てて確かめるようにする。そのために、今の `ndf worktree create` に引数を足す。
+`redmine` のリポジトリでは、作業の全体のブランチの名前を NDF が組み立てて確かめる。受け取るのは今の `ndf worktree create` で、引数を足す。
 
 | 引数・場面 | 扱い |
 | --- | --- |
@@ -540,7 +502,7 @@ ndf tickets note <番号> --kind retro --key <コメントの識別子> --file <
 
 `<要約>` は呼び出し側の AI が題から作って渡す（決定 15）。
 
-**この設計では、PR が工程の PR かを判定するときに、`branch_prefix` を設定の履歴とも照らすようにする。** 今の `domains/release/process_pulls.py` は、PR の head を今の設定で見分ける。工程の PR と決まらなければ、PR を開いてからマージ先が指した各コミットの `.ndf/project.json` でも見分け直す（`judge`）。この設計では、各版の設定から、`branch_strategy` に加えて `issues.primary` と `issues.redmine.branch_prefix` も読む。どれかの版で `redmine` かつ head が `<branch_prefix><数字>-` で始まれば、工程の PR とする。ある版の設定を読めないときは、今のとおり「決められない」（`UNDECIDED`）にする。リリース処理は今も版ごとの設定を読んでいるので、読む項目を足すだけである。
+**PR が工程の PR かの判定では、`branch_prefix` を設定の履歴とも照らす。** 今の `domains/release/process_pulls.py` は、PR の head を今の設定で見分ける。工程の PR と決まらなければ、PR を開いてからマージ先が指した各コミットの `.ndf/project.json` でも見分け直す（`judge`）。この設計では、各版の設定から、`branch_strategy` に加えて `issues.primary` と `issues.redmine.branch_prefix` も読む。どれかの版で `redmine` かつ head が `<branch_prefix><数字>-` で始まれば、工程の PR とする。ある版の設定を読めないときは、今のとおり「決められない」（`UNDECIDED`）にする。リリース処理は今も版ごとの設定を読んでいるので、読む項目を足すだけである。
 
 **この設計では、承認の検査・マージ済みの判定・後片付けを、判定する時点の設定の接頭辞で行う。** 管理先の部品の 1 つの関数（「構成要素」のブランチの判定）が答える。`sprint/` で始まる名前と、`redmine` では判定する時点の `<branch_prefix><数字>-` で始まる名前を、作業の全体のブランチとする。接頭辞の変更の履歴は読まない。参照文書（`references/issue-trackers.md`）のセクション 10「作業の全体のブランチ」に、作業の全体のブランチが残っている間は `branch_prefix` を変えないと書く。これまでは、ブランチの判定を使う各モジュールが、名前が `sprint/` で始まるかをそれぞれ比べていた。この設計でそれを 1 つの関数にまとめるのは、作業の全体のブランチの名前が `sprint/` 以外で始まっても、承認の検査から漏れないようにするためである。
 
@@ -578,9 +540,9 @@ sequenceDiagram
 | 起票 | 無し（重複の判断は前に AI が行う。決定 12） | `POST /issues.json` の設定のプロジェクト・題・本文・親チケット・`--field` の項目 | 返った番号のチケットで、送ったすべての項目（`--field` の項目を含む）が送った値と同じ。応答で読めない項目（権限で見えないカスタムフィールドなど）は、確かめられない項目として結果に出し、反映済みにしない |
 | 属性の変更（対象バージョン・親チケット） | 今の値 | 変える項目だけ | 変えた項目が送った値と同じ |
 
-**起票と検索は、設定のプロジェクトで行う。** 起票は、送る `project_id` を設定の `project` にし、`--field` や内容のファイルでは変えさせない。検索は、設定のプロジェクトの中だけを探す。手段は `/projects/<識別子>/search.json` と `project_id` の絞り込みである。検索に当たるのは、`ndf tickets search`・起票の前の重複の検索・結果の分からない起票の探索である。本文の更新・注記・状態の変更・属性の変更は、GitHub の Issue と同じく、工程が指したチケットへそのまま送る。チケットのプロジェクトを照らす読み取りはしない。
+**起票と検索は、設定のプロジェクトで行う。** 起票は、送る `project_id` を設定の `project` にし、`--field` や内容のファイルでは変えさせない。検索（`ndf tickets search`・起票の前の重複の検索・結果の分からない起票の探索）は、`/projects/<識別子>/search.json` と `project_id` の絞り込みで、設定のプロジェクトの中だけを探す。本文の更新・注記・状態の変更・属性の変更は、GitHub の Issue と同じく、工程が指したチケットへそのまま送り、チケットのプロジェクトを照らす読み取りはしない。
 
-**状態の ID は、最初の状態の変更の前に設定と照らす。** `GET /issue_statuses.json` を 1 プロセスに 1 回読む。`statuses.done` と `rejected` が `is_closed` の真の状態で、`reopen` が偽の状態であることを確かめる。違う・無い ID があれば、状態を送らずに設定の誤りとして項目名を示して止まる。
+**状態の ID は、最初の状態の変更の前に設定と照らす。** `GET /issue_statuses.json` を 1 プロセスに 1 回読み、`statuses.done` と `rejected` が `is_closed` の真の状態で、`reopen` が偽の状態であることを確かめる。違う・無い ID があれば、状態を送らずに設定の誤りとして項目名を示して止まる。
 
 状態の変更の前提は、GitHub の今の扱いにそろえる。完了とやらないは、開いているチケットにだけ送る。既に閉じていれば状態を送らず、閉じていたことを結果に出す。開き直しは、閉じているチケットにだけ送る。打ち直しで、状態が既に送る先の ID になっていて、理由の注記だけが無いときは、理由の注記だけを送る（前の送信で状態だけが反映された場合）。
 
@@ -614,7 +576,7 @@ sequenceDiagram
 | 注記 | 宛先のチケットの注記を読む（`include=journals`） | 1 回 |
 | 起票 | 設定のプロジェクトのチケットを、状態を問わず（`status_id=*`）、作成者が記録の行の利用者、作成日が記録の行の日付の前日以降に絞り、新しい順に 100 件ずつ読む | 絞った件数を 100 で割って切り上げた回数。上限は 5 回 |
 
-見つかれば反映済みにして結果の番号を返す。見つからないとき、探索を上限まで読んでも終えられないとき、読み取りが失敗したとき、今のキーの利用者が記録の行の利用者と違うときは、送り直さずに止まる。理由には、探した範囲と、Redmine で確かめた後に `--resend` を付けて打ち直すことを出す。Redmine 側の処理が応答の後も続いていた可能性と、今のキーの利用者に見えないだけの可能性を消せないためである。Redmine の一覧は、今のキーの利用者が見えないチケットを、エラーにせず結果から除く。根拠は [一覧の権限の絞り込み](https://github.com/redmine/redmine/blob/master/app/models/issue_query.rb) である。
+見つかれば反映済みにして結果の番号を返す。見つからないとき、探索を上限まで読んでも終えられないとき、読み取りが失敗したとき、今のキーの利用者が記録の行の利用者と違うときは、送り直さずに止まる。理由には、探した範囲と、Redmine で確かめた後に `--resend` を付けて打ち直すことを出す。Redmine 側の処理が応答の後も続いていた可能性と、今のキーの利用者に見えないだけの可能性を消せないためである。Redmine の一覧は、今のキーの利用者が見えないチケットを、エラーにせず結果から除く（[一覧の権限の絞り込み](https://github.com/redmine/redmine/blob/master/app/models/issue_query.rb)）。
 
 同じ識別子の書き込みを 2 つのプロセスが同時に始めないように、識別子ごとのロック（`writes-<識別子>.lock`。`filelock`）を、記録の行を読んでから結果の行を足すまで持つ。取れなければ、ほかの処理が書いていると出して止まる。
 
@@ -634,32 +596,26 @@ API キーを使うのは、利用者が `REDMINE_API_KEY` を入れて始めた
 | 人のいない実行（Factory の実行ジョブ） | `NDF_FACTORY_RUN` がある | 持たない | 止まる | 止まる |
 | CD の workflow（GitHub Actions で打つ `ndf release-steps`） | 利用者のリポジトリの workflow。会話を持たない | 持たない（この設計では secrets から渡さない） | チケットを読まない。リリース記録は、チケットの本文を読まずに作る | チケットへは書かない。GitHub の PR へのリリース記録は今のとおり書く |
 
-見分けに使う 4 つの環境変数は、`NDF_AI_CHILD`・`NDF_FACTORY_RUN`・`NDF_RELAY_PLAN`・`NDF_ORGANIZER_DIR` である。今の `adapters/launch_records.py` の `unattended` が使うものと同じである。
+見分けに使う 4 つの環境変数（`NDF_AI_CHILD`・`NDF_FACTORY_RUN`・`NDF_RELAY_PLAN`・`NDF_ORGANIZER_DIR`）は、今の `adapters/launch_records.py` の `unattended` が使うものと同じである。
 
-**上の表のうち、`ndf relay run` が起動した会話・並列開発計画のレーン・人のいない実行の 3 つでは、`redmine` のリポジトリの工程を通せない。** 止まるときは、キーを持たないこと・キーを渡さない理由（受け入れ条件 22）・キーを入れて起動した会話で工程を進めることを停止理由に出す。この設計では、`domains/relay/hub.py` の `spawn_env` が `REDMINE_API_KEY` を空文字で明示的に入れるようにする。tmux の `new-session` は、渡した名前だけを上書きする。渡さないと、利用者がキーを入れたシェルで立てた tmux サーバーのグローバル環境のキーが、spawn した会話に残るためである。
+**上の表の 4〜6 行目（`ndf relay run` が起動した会話・並列開発計画のレーン・人のいない実行）では、`redmine` のリポジトリの工程を通せない。** 止まるときは、キーを持たないこと・キーを渡さない理由（受け入れ条件 22）・キーを入れて起動した会話で工程を進めることを停止理由に出す。この設計では、`domains/relay/hub.py` の `spawn_env` が `REDMINE_API_KEY` を空文字で明示的に入れるようにする。tmux の `new-session` は渡した名前だけを上書きするので、渡さないと、利用者がキーを入れたシェルで立てた tmux サーバーのグローバル環境のキーが、spawn した会話に残るためである。
 
-**`ndf relay run` が起動した会話は、最初の会話からキーを持たない。** `ndf relay run` は `ndf` のプロセスなので、起動の直後にキーを環境から取り出し、起動する Claude Code へ渡さない。最初の会話へだけキーを引き継ぐこともしない。`ndf` が起動する Claude Code の環境へキーを渡すことになり、受け入れ条件 22（NDF が起動する子のプロセスの環境変数にキーを渡さない）に反するためである。そのため、`redmine` のリポジトリで工程を進める会話は、ラッパーを通さずに起動する。ラッパーのシェル関数は `command claude` で飛ばせるので、利用者はキーを入れたシェルで `command claude` と打つ。`NDF_RELAY_DIR` のある会話で、Redmine への接続が要る `ndf` が止まることがある。そのときの停止理由には、`ndf relay run` が起動した会話にはキーを渡さないことと、キーを入れたシェルで `command claude` から起動し直すことを出す。キーを入れて同じラッパーで起動し直しても直らないためである。
+**`ndf relay run` が起動した会話は、最初の会話からキーを持たない。** `ndf relay run` は `ndf` のプロセスなので、起動の直後にキーを環境から取り出し、起動する Claude Code へ渡さない。最初の会話へだけキーを引き継ぐこともしない。`ndf` が起動する Claude Code の環境へキーを渡すことになり、受け入れ条件 22（NDF が起動する子のプロセスの環境変数にキーを渡さない）に反するためである。そのため、`redmine` のリポジトリで工程を進める会話は、ラッパーを通さずに起動する。ラッパーのシェル関数は `command claude` で飛ばせるので、利用者はキーを入れたシェルで `command claude` と打つ。`NDF_RELAY_DIR` のある会話で Redmine への接続が要る `ndf` が止まるときは、停止理由に、`ndf relay run` が起動した会話にはキーを渡さないことと、キーを入れたシェルで `command claude` から起動し直すことを出す。キーを入れて同じラッパーで起動し直しても直らないためである。
 
 これらのプロセスへキーを渡すかは、受け入れ条件 22 の例外になる。この設計では実装を予定せず、「人へ残す判断」で利用者に問う。
 
 前景の会話の中のサブエージェントは、会話の環境を受け継ぐのでキーを持つ。そのため、1 つの会話の中で並列に作業を進める使い方は、`redmine` のリポジトリでもそのまま使える。
 
-**CD の workflow は、`redmine` のリポジトリでもリリース記録を書けるようにする。対応の記録は、後からキーを持つ会話のコマンドが自動で足す。** 対応の記録は、記録の PR のリリース記録に入り、本番へ入れたコミットの要求仕様書と、課題ごとの確認の表のコピーを指す（「GitHub に書く形」の表の「読む所」の行）。 これまでの手順は `plugins/ndf/skills/release/references/release-steps.md` にある。本番ブランチへのマージの後に、workflow が `ndf release-steps record` を打つ。`record` は、記録の PR へ書くリリース記録に対応の記録（`acceptance_record.build_map`）を入れる。対応の記録を作るには、PR の本文の「確認の表」の行が指す課題の本文を読む。`redmine` ではその本文がチケットにあり、workflow はキーもチケットのコピーも持たない。`record.write` はどの PR へ書く前にもすべての単位の対応の記録を作るので、1 件読めないだけでリリース記録が 1 つも書かれない。そこで、この設計では次のようにする。
+**CD の workflow は、`redmine` のリポジトリでもリリース記録を書けるようにする。対応の記録は、後からキーを持つ会話のコマンドが自動で足す。** これまでの手順（`plugins/ndf/skills/release/references/release-steps.md`）では、本番ブランチへのマージの後に workflow が `ndf release-steps record` を打つ。`record` は、記録の PR へ書くリリース記録に対応の記録（`acceptance_record.build_map`）を入れる。対応の記録を作るには、PR の本文の「確認の表」の行が指す課題の本文を読む。`redmine` ではその本文がチケットにあり、workflow はキーもチケットのコピーも持たない。`record.write` はどの PR へ書く前にもすべての単位の対応の記録を作るので、1 件読めないだけでリリース記録が 1 つも書かれない。そこで、この設計では次のようにする。
 
 - `redmine` のリポジトリで、キーを持たないプロセス（CD の workflow）がリリース記録を書くと、対応の記録を作らずにリリース記録だけを書く。バージョン番号を持つリポジトリの `record`、持たないリポジトリの `record --version`、`--approval` を受けたマージの 3 つとも同じである。結果には、対応の記録を後回しにした単位ごとに、足すときのコマンドを項目として残す
-- 対応の記録は、次にそれを読むキーを持つコマンドが、同じプロセスで足してから続きへ進む。読むコマンドは次の 3 つである。1 つ目は、値と単位を選ぶ `ndf release-steps records`（`--version`・`--bodies` など）である。2 つ目はリリース後テスト（`ndf loop acceptance show --release`）、3 つ目は課題を閉じる処理（`ndf records close-release`）である。足すのに要る引数はリリース記録と本番ブランチから機械的に決まるので、利用者や AI に `record-acceptance` を打たせない。会話の側は、対応の記録が無いことに気づく必要が無い
+- 対応の記録は、次にそれを読むキーを持つコマンドが、同じプロセスで足してから続きへ進む。読むコマンドは、値と単位を選ぶ `ndf release-steps records`（`--version`・`--bodies` など）、リリース後テスト（`ndf loop acceptance show --release`）、課題を閉じる処理（`ndf records close-release`）である。足すのに要る引数はリリース記録と本番ブランチから機械的に決まるので、利用者や AI に `record-acceptance` を打たせない。会話の側は、対応の記録が無いことに気づく必要が無い
 - キーが無いか、本番へ入れたコミットを決められないときだけ、何も書かずに止まり、結果の `next` に足すときのコマンドを載せる。課題を閉じる処理は、これまで対応の記録が無いと `close-check --records` と `gh issue close` で閉じる手順を案内していた。この設計では、`redmine` ではこの案内を出さない。`gh issue close` へ進むと、チケットと同じ番号の無関係な GitHub の Issue を閉じるためである
 - CD の workflow へ `REDMINE_URL`・`REDMINE_API_KEY` を secrets から渡すことは、この設計では選ばない。キーを GitHub に預けることになり、秘密に触れる判断（NDF の共通原則の C1）だからである。利用者が secrets でキーを渡した workflow では、キーを持つプロセスとして `record` が今のとおり対応の記録まで作る。渡すかどうかは「人へ残す判断」で利用者に問う
 
 ### キーで防げる範囲
 
-この設計が構造で防ぐのは、次の 3 つである。
-
-- NDF が起動する子の環境へ、キーが渡ること
-- 転送で、キーが `REDMINE_URL` と別のホストへ送られること
-- リポジトリのファイルだけで、キーの送り先か通り道（プロキシと TLS の CA）が変わること。ファイルの 1 つは、`.ndf/project.json` の `url` である。残りは、プロジェクトの Claude Code の設定の `env` と、プロジェクトの Codex の設定の `shell_environment_policy.set` である
-
-同じ利用者の権限で動くプロセスが、意図してキーを読み出す操作は防がない。キーを入れた会話の AI のシェルツールとサブエージェントは、環境変数からキーを読める。キーを持たないプロセスも、利用者と同じ権限で動くので、次の場所からキーを読める。
+この設計が構造で防ぐのは、NDF が起動する子の環境へキーが渡ること、転送でキーが `REDMINE_URL` と別のホストへ送られること、リポジトリのファイル（`.ndf/project.json` の `url`、プロジェクトの Claude Code の設定の `env`、プロジェクトの Codex の設定の `shell_environment_policy.set`）だけでキーの送り先か通り道（プロキシと TLS の CA）が変わることである。同じ利用者の権限で動くプロセスが、意図してキーを読み出す操作は防がない。キーを入れた会話の AI のシェルツールとサブエージェントは、環境変数からキーを読める。キーを持たないプロセスも、利用者と同じ権限で動くので、次の場所からキーを読める。
 
 - キーを持つ会話の Claude Code や親の `ndf` の環境（`/proc/<pid>/environ`。`ndf` が起動の後に環境から取り出しても、この内容は残る）
 - tmux サーバーのグローバル環境（`tmux show-environment -g`）
@@ -690,13 +646,7 @@ API キーを使うのは、利用者が `REDMINE_API_KEY` を入れて始めた
 
 ## 決定の記録
 
-決定 1〜17 は [design-decisions.md](design-decisions.md) にある。決定 7 は欠番である。
-
-利用者は、Redmine への書き込みに GitHub の Issue の運用を超える制約を掛けないよう求めている（2026-12-08 の設計承認ゲート。原文は決定の記録の冒頭にある）。そのため、この設計は書き込みごとの承認を求めず、接続先を承認の証跡と照らす仕組みと、GitHub へ出す前の公開の承認も持たない。
-
-手順は課題管理ツールを抽象化した語で書き、ツールごとの事情は 1 つの参照文書にまとめる。手順書ごとに `github` と `redmine` の分岐を書き足さない（決定 17。2026-12-09 の利用者の求め）。
-
-承認する人が先に確かめるのは、次の 6 つである。
+決定 1〜17 は [issue-5418-design-decisions.md](design-decisions.md) にある。決定 7 は欠番である。承認する人が先に確かめるのは、次の 6 つである。
 
 - 書き込みごとの承認を求めず、各操作が直接書くこと（決定 3・4）
 - 共通原則の C8 の改め方（決定 6）
@@ -707,10 +657,7 @@ API キーを使うのは、利用者が `REDMINE_API_KEY` を入れて始めた
 
 ## 影響と危険
 
-- **働く範囲**: NDF を使うリポジトリのうち、`issues.primary` が `redmine` のもの。ほかのリポジトリに及ぶ変更は次の 3 つである
-  - 共通原則の C8 の行の改訂
-  - ブランチの判定を 1 か所へ寄せる内部の変更
-  - 手順書を課題管理ツールを抽象化した語へ書き換えて、参照文書を指させる変更（決定 17）。`github` のリポジトリの手順書の文面も変えるが、手順が行う操作は変えない
+- **働く範囲**: NDF を使うリポジトリのうち、`issues.primary` が `redmine` のもの。ほかのリポジトリに及ぶ変更は、共通原則の C8 の行の改訂、ブランチの判定を 1 か所へ寄せる内部の変更、手順書を課題管理ツールを抽象化した語へ書き換えて参照文書を指させる変更（決定 17）の 3 つである。3 つ目は `github` のリポジトリの手順書の文面も変えるが、手順が行う操作は変えない
 - **プロジェクトごとに違うもの**: 接続先・プロジェクト・状態の ID・ブランチの接頭辞は設定で、API キーは環境変数で、必須の項目の値は書き込みごとの引数で受ける
 - **当たるモード**: 工程を通すすべてのモード
 
@@ -746,7 +693,7 @@ API キーを使うのは、利用者が `REDMINE_API_KEY` を入れて始めた
 | 前景のコマンド | 利用者がキーを入れて起動した会話で AI がシェルツールで打つか、利用者が端末で打つ `ndf` のコマンド。会話の中のサブエージェントが打つものも含む。`ndf relay run` が起動した会話（最初の会話と、ラッパーのシェル関数を通して `claude` と打って始めた会話を含む）、NDF が起動した AI、レーン、人のいない実行で打つものは含まない | 追加 |
 | チケット | 課題管理ツールの 1 件。GitHub Issues では Issue、Redmine ではチケットを指す。手順の本文はツールによらずこの語で書く | 追加 |
 | 課題管理ツールごとの事情 | GitHub Issues と Redmine で違う、チケットを指す書き方・コマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先などを、セクションごとに並べて持つ参照文書（`skills/development-workflow/references/issue-trackers.md`）。手順はこの文書のセクションを指す | 追加 |
-| 作業の全体のブランチ | 1 回のスプリントの作業を集め、承認ゲートを通ってベースブランチへ入るブランチ。今は `sprint/<名前>` で、課題ごとのブランチ（`feat/issue-<番号>-<名前>`）はここから切る。この設計で、`redmine` のリポジトリでは `<branch_prefix><番号>-<要約>` も含める | 追加 |
+| 作業の全体のブランチ | 1 回のスプリントの作業を集め、承認ゲートを通ってベースブランチへ入るブランチ。今は `sprint/<名前>` で、課題ごとのブランチ（`feat/issue-<番号>-<名前>`）はここから切る。`redmine` のリポジトリでは `<branch_prefix><番号>-<要約>` も含む | 追加 |
 
 ## テスト設計
 
@@ -795,7 +742,7 @@ Redmine の応答は差し替える。
 | 起票と検索のプロジェクト | 起票の `project_id` を `--field`・内容のファイル・下書きのどれでも変えられない。検索は設定のプロジェクトの中だけを探す | `project_id` を許可の表に入れる。検索をサーバー全体にする |
 
 
-詳細設計は [design-detail.md](design-detail.md) にある。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるので、別ファイルにした。
+詳細設計は [issue-5418-design-detail.md](design-detail.md) にある。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるので、別ファイルにした。
 
 ## 設計の結果
 
@@ -854,7 +801,7 @@ Redmine の応答は差し替える。
 | # | 製品 | どう解いているか | 設計への反映 | 出典 |
 | --- | --- | --- | --- | --- |
 | PRD1 | Linear の GitHub 連携 | ブランチ名の形を設定で選び、PR とコミットの語で結び付ける。Issue の同期は両方にコピーを作る | ブランチ名に番号を持たせる。コピーを作る同期は採らない（2 か所の管理が残る） | https://linear.app/docs/github （2026-12-08） |
-| PRD2 | Claude Code の許可 | 操作の前に利用者へ問い、「以後は聞かない」の許可は利用者の手元の設定に保存する | この設計は書き込みごとの許可を持たないので使わない（決定 4） | https://code.claude.com/docs/en/permissions.md （2026-12-08） |
+| PRD2 | Claude Code の許可 | 操作の前に利用者へ問い、「以後は聞かない」の許可は利用者の手元の設定に保存する | 変更要求の前は、先の許可を利用者のマシンの記録に持つ案に使った。この版では書き込みごとの許可を持たないので使わない（決定 4） | https://code.claude.com/docs/en/permissions.md （2026-12-08） |
 
 ### ライブラリとサービス
 

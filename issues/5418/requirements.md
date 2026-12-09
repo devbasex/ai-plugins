@@ -61,7 +61,7 @@ Redmine への書き込みには、次の 2 つの落とし穴がある（利用
 
 接続の設定の置き場所は、2026-12-08 の設計のレビューで 2 回変えた。
 
-- 最初は URL を `.ndf/project.json` に置くとしていた。公開のリポジトリで非公開の Redmine を使うと、ホスト名が PR の閲覧者に見えるため、環境変数（`REDMINE_URL`）にも置けるようにした。照合に使うハッシュを `.ndf/project.json` に置く案は、設計承認ゲートでの変更要求により外した
+- 最初は URL を `.ndf/project.json` に置くとしていた。公開のリポジトリで非公開の Redmine を使うと、ホスト名が PR の閲覧者に見えるため、環境変数（`REDMINE_URL`）にも置けるようにした。`REDMINE_URL` と照合するために、接続先の URL のハッシュを `.ndf/project.json` に置く案もあった。この案は、設計承認ゲートでの変更要求により外した
 - 次に、API キーを送る先を `REDMINE_URL` だけにし、`.ndf/project.json` の URL は `REDMINE_URL` と同じかを確かめるためだけに使うことにした。リポジトリのファイルだけでキーの送り先が決まらないようにするためである（「非機能の条件」のセキュリティ）
 
 この Issue により、Redmine への書き込み（起票・注記・状態の変更・本文の更新・クローズ）は、GitHub の Issue と同じく工程の中で NDF が直接行い、書き込みごとに人の承認を求めないようにする。人の判断は、今の 2 つの承認ゲート（設計とリリース）だけで行う。GitHub の Issue の運用に無い承認や制約は、Redmine への書き込みに足さない。共通原則の C8 の「外部の課題管理」からは、これまでどおり GitHub Issues を除き、さらに `.ndf/project.json` の `issues.primary` で設定した課題管理も除くように改める。リポジトリが Redmine を課題の正本と決めたなら、Redmine はそのリポジトリにとって外部の課題管理ではないためである。
@@ -155,11 +155,9 @@ GitHub の Issue と同じ意味の操作:
   - NDF が起動した AI
   - 並列開発計画のレーン（1 つのスプリントを複数の会話へ分けて同時に進めるときの、作業 1 つを受け持つ会話）
   - `ndf relay run`（会話を起動し直す NDF のコマンド）が起動した会話。最初の会話を含む。`claude` の起動を `ndf relay run` にするラッパーを入れた利用者が `claude` と打って始めた会話も入る
-  - 人のいない実行
+  - 人のいない実行（Factory。別のリポジトリの Web サービスが NDF を動かすもの）
 
-  NDF が起動した AI が必要とするチケットの読み取りと書き込みは、キーを持つ呼び出し元が行う。キーが無いために工程を進められないプロセスは、その理由と、キーを持つ会話の始め方を出して止まる
-
-  下の「未決」の表の 4 行目は、キーを渡すかを決める対象として、上のうち NDF が起動した AI を除く 3 つ（人のいない実行は Factory と書く）と、外部のオーガナイザーのレーン（別のマシンから並列開発を動かすときのレーン）を挙げる。NDF が起動した AI には、どの場合もキーを渡さない。外部のオーガナイザーのレーンも、渡さない場合は上の 4 つと同じくキーを持たず、Redmine へ接続しない（設計書の決定 8）
+  NDF が起動した AI が必要とするチケットの読み取りと書き込みは、キーを持つ呼び出し元（例: 利用者が `ndf relay run` を通さずに `claude` で始めた会話）が行う。キーが無いために工程を進められないプロセスは、その理由と、キーを持つ会話の始め方を出して止まる
 - ~~17. 承認の取り方が未設定か読めない値のときは、都度承認として扱う。工程の中で AI が書き換えただけで人が承認していない設定では、設定で許可は有効にならない（設計のレビューで、設定を戻したときの承認の扱いを足した版もある）~~ → 次の 17 へ変更（承認の取り方を選ぶ設定を持たないので、この条件は無くなる。書き込みの承認の代わりに残す、書けなかったときの扱いを条件にした）
 - [ ] 17. Redmine が応答しないか書き込みが失敗したとき、工程の記録は失われず、次に工程のコマンドを打ったときに改めて Redmine へ書かれる。起票と注記は、送ろうとした題と本文が手元に残る
 - [ ] 18. 承認ゲートの数は 2 つのままで、新しい承認の工程は増えない
@@ -176,13 +174,13 @@ API キーと退行:
 
 - [ ] 22. API キーは環境変数からだけ読む。キーの値は、ログ・結果の JSON・NDF が書くファイル・コミット・GitHub と Redmine へ送る本文に現れず、NDF が起動する子のプロセスの環境変数と引数にも渡らない（テストでは目立つ値をキーに入れ、出力と渡す値を検索して確かめる）
 - [ ] 23. `issues.primary` が `github` のリポジトリと未設定のリポジトリの振る舞いが変わらないことを、既存のテストがすべて通ることで示す（退行しない）
-      前提の確認: `uv run --frozen --project plugins/ndf pytest -c plugins/ndf/pyproject.toml --rootdir plugins/ndf plugins/ndf/tests/domains/crossreview/test_crossreview_report.py -q -k 'primary or issue'` → 32 件が通る（11.3.6、2026-12-08）
+      前提の確認（条件の判定ではない。変更前の NDF 11.3.6 で、`issues.primary` を読む cross-review のテストが通ることを確かめた。条件の判定には既存のテストの全体を使う）: `uv run --frozen --project plugins/ndf pytest -c plugins/ndf/pyproject.toml --rootdir plugins/ndf plugins/ndf/tests/domains/crossreview/test_crossreview_report.py -q -k 'primary or issue'` → 32 件が通る（11.3.6、2026-12-08）
 - [ ] 24. `issues.primary` に `markdown` など `github` と `redmine` 以外の値を書いたリポジトリの振る舞いが変わらない（退行しない）
 - [ ] 25. Redmine の REST API への接続はテストで差し替え、テストは実際の Redmine のサーバーに接続しない
 
 手順の書き方（2026-12-09、利用者の変更要求により足した）:
 
-- [ ] 26. 手順（Skill の本文と references・エージェント定義・worker（NDF が起動して作業を任せる AI）の作業の定義の `summary`）は課題管理ツールを抽象化した語で書かれ、`github` と `redmine` の分岐を持たない。課題管理ツールごとの事情（チケットを指す書き方・使うコマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先・原文の引用の扱い）は、1 つの参照文書にだけある。GitHub Issues の事情（`gh issue` のコマンド・`#<番号>` の書き方など）も Redmine の事情と並べてこの参照文書に置き、手順の本文には残さない。その文書のパスは設計で決める。確かめ方の `ndf tickets` は、この Issue で足す、Redmine のチケットを読み書きするコマンドである。確かめ方: `grep -rniE 'redmine|ndf tickets' --include='*.md' plugins/ndf/skills plugins/ndf/agents` の当たりがその参照文書だけで、`plugins/ndf/contracts/worker/kinds.json` に `redmine` の語が無いこと
+- [ ] 26. 手順（Skill の本文と references・エージェント定義・worker（NDF が起動して作業を任せる AI）の作業の定義の `summary`）は課題管理ツールを抽象化した語で書かれ、`github` と `redmine` の分岐を持たない。課題管理ツールごとの事情（チケットを指す書き方・使うコマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先・原文の引用の扱い）は、1 つの参照文書にだけある。その文書のパスは設計で決める。確かめ方の `ndf tickets` は、この Issue で足す、Redmine のチケットを読み書きするコマンドである。確かめ方: `grep -rniE 'redmine|ndf tickets' --include='*.md' plugins/ndf/skills plugins/ndf/agents` の当たりがその参照文書だけで、`plugins/ndf/contracts/worker/kinds.json` に `redmine` の語が無いこと
 
 最初の版の受け入れ条件のうち、改訂で逆の内容になったもの（どれも 2026-12-08 の Issue の改訂による）:
 
