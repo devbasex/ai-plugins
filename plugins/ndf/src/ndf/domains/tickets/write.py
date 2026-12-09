@@ -317,10 +317,6 @@ def _read_back(ctx: TicketsContext, client: Client, number: int) -> Ticket:
     return found
 
 
-def _note_has_ident(found: Ticket, ident: str) -> bool:
-    return _notes_have_ident(found.notes, ident)
-
-
 def _notes_have_ident(notes: Sequence[Note], ident: str) -> bool:
     mark = issue_body.id_line(ident)
     return any(mark in n.text for n in notes)
@@ -477,7 +473,7 @@ def resolve_unknown(ctx: TicketsContext, row: WriteRow) -> Optional[WriteResult]
         found = _as_ticket(ctx, client.ticket(int(row.target)))
     except RedmineError as exc:
         raise WriteError("unknown", f"結果の分からない書き込み {row.ident} を探せなかった: {exc}", ident=row.ident) from exc
-    return WriteResult(found.number, sent=False, skipped="found", ident=row.ident) if _note_has_ident(found, row.ident) else None
+    return WriteResult(found.number, sent=False, skipped="found", ident=row.ident) if _notes_have_ident(found.notes, row.ident) else None
 
 
 def _search_pending(ctx: TicketsContext, last: Optional[WriteRow], resend: bool) -> Optional[WriteResult]:
@@ -531,7 +527,7 @@ def write_note(ctx: TicketsContext, number: int, kind: str, text: str, origin: s
         except RedmineError as exc:
             _log_write_row(ctx, job, Phase.unknown)
             raise WriteError("unknown", f"注記を送ったが読み直せなかった: {exc}", number=number, ident=ident) from exc
-        if not _note_has_ident(found, ident):
+        if not _notes_have_ident(found.notes, ident):
             _log_write_row(ctx, job, Phase.unknown)
             raise WriteError("unknown", f"注記を送ったが、読み直しで ndf-id {ident} の注記が見えない", number=number, ident=ident)
         _log_write_row(ctx, job, Phase.applied, number)
@@ -642,7 +638,7 @@ def _plan_status_change(ctx: TicketsContext, which: str, ident: str, notes: Opti
     skipped = None if send_status else ("already_closed" if current.is_closed else "already_open")
     last = last_row(ctx, ident)
     applied_before = last is not None and last.phase == Phase.applied
-    seen_before = notes is not None and _note_has_ident(current, ident)
+    seen_before = notes is not None and _notes_have_ident(current.notes, ident)
     if seen_before and not applied_before:
         # 前の送信で注記が反映されていた（結果不明のまま止まった）。2 件目は送らず、反映済みの行を足す
         _log_write_row(ctx, Job(ident, _OP_CLOSE, str(current.number), "", read.current_user(ctx)), Phase.applied, current.number)
@@ -708,7 +704,7 @@ def _finish_status_change(ctx: TicketsContext, client: Client, job: Job, plan: _
             _log_write_row(ctx, job, Phase.unknown)
         raise WriteError("unknown", f"状態の変更を送ったが読み直せなかった: {exc}", number=number, ident=job.ident) from exc
     bad = _status_mismatches(after, plan, sending)
-    seen = plan.need_note and _note_has_ident(after, job.ident)
+    seen = plan.need_note and _notes_have_ident(after.notes, job.ident)
     if plan.need_note:
         _log_write_row(ctx, job, Phase.applied if seen else Phase.unknown, number)
     if bad:
