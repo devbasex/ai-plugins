@@ -174,7 +174,7 @@ API キーと退行:
 
 手順の書き方（2026-12-09、利用者の変更要求により足した）:
 
-- [ ] 26. 手順（Skill の本文と references・エージェント定義・worker の作業の定義の `summary`）は課題管理ツールを抽象化した語で書かれ、`github` と `redmine` の分岐を持たない。課題管理ツールごとの事情（チケットを指す書き方・使うコマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先・原文の引用の扱い）は、1 つの参照文書にだけある。その文書のパスは設計で決める。確かめ方: `grep -rniE 'redmine|ndf tickets' --include='*.md' plugins/ndf/skills plugins/ndf/agents` の当たりがその参照文書だけで、`plugins/ndf/contracts/worker/kinds.json` に `redmine` の語が無いこと
+- [ ] 26. 手順（Skill の本文と references・エージェント定義・worker（NDF が起動して作業を任せる AI）の作業の定義の `summary`）は課題管理ツールを抽象化した語で書かれ、`github` と `redmine` の分岐を持たない。課題管理ツールごとの事情（チケットを指す書き方・使うコマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先・原文の引用の扱い）は、1 つの参照文書にだけある。その文書のパスは設計で決める。確かめ方の `ndf tickets` は、この Issue で足す、Redmine のチケットを読み書きするコマンドである。確かめ方: `grep -rniE 'redmine|ndf tickets' --include='*.md' plugins/ndf/skills plugins/ndf/agents` の当たりがその参照文書だけで、`plugins/ndf/contracts/worker/kinds.json` に `redmine` の語が無いこと
 
 最初の版の受け入れ条件のうち、改訂で逆の内容になったもの（どれも 2026-12-08 の Issue の改訂による）:
 

@@ -3,6 +3,7 @@
 - 元の設計書: [issue-5418-design.md](./issue-5418-design.md)
 - 決定の中身: [issue-5418-design-decisions.md](./issue-5418-design-decisions.md)
 - 受け入れ条件: [issue-5418-requirements.md](./issue-5418-requirements.md)
+- 用語: [設計書の「用語」](./issue-5418-design.md#用語)（「作業の全体のブランチ」「前景のコマンド」など、この文書で説明せずに使う語の意味）
 
 この詳細設計は、設計書の構成要素をファイルと関数の粒度へ下ろす。新設する関数は 2 つ以上あり、既存の関数の受ける値も変える。`worktree create` は引数を足す。`request_json` は `RequestOptions` に項目を足すが、シグネチャは変えない。そのため、設計書に畳まずに別ファイルにした。以下の「新設」「変更」は、この設計で作る関数・変える関数を指す。
 
@@ -123,7 +124,7 @@ ndf/
 この設計では、`kind_of` の返り値を文字列のままにする。`markdown` など今の値を `github` に丸めると、今の分岐（`leftover.primary_of`）と違う振る舞いになるためである（受け入れ条件 24）。工程の各コマンドは `kind_of(main) == "redmine"` だけで分け、ほかの値では今の経路を通す。
 
 - `is_work_branch`
-  - 事前条件: 呼び出し側は、ブランチの判定を使う 4 か所（承認の検査・マージ済みの判定・後片付け・単位の検査）のどれでも、この関数だけを使う。リリース処理は、PR を開いてからの版の設定でも照らす（下の「ブランチの判定と作業場所の用意」）
+  - 事前条件: 呼び出し側は、ブランチの判定を使う 4 か所（承認の検査・マージ済みの判定・後片付け・単位の検査）のどれでも、この関数だけを使う。リリース処理は、PR を開いてからの `.ndf/project.json` の各バージョン（その間のコミットごとの内容。以下「版」）の設定でも照らす（下の「ブランチの判定と作業場所の用意」）
   - 副作用: 無し（設定の読み取りだけ）
 
 ### 異常系の処理
@@ -143,7 +144,7 @@ ndf/
 | `is_work_branch` | `redmine`、今の接頭辞で `<接頭辞><数字>-` に当たる | `True` |
 | `is_work_branch` | 上のどれにも当たらない | `False`（`redmine` 以外のリポジトリでは、今と同じ答え） |
 
-リリース処理（`process_pulls.classify_with_history`）は、PR を開いてからの版で `issues.primary` が `redmine` だった版の接頭辞でも照らす。手元の判定は今の設定の接頭辞だけを見るので、参照文書（`references/issue-trackers.md`）のセクション 10「作業の全体のブランチ」に、作業の全体のブランチが残っている間は `branch_prefix` を変えないと書く。
+リリース処理（`process_pulls.classify_with_history`）は、PR を開いてからの `.ndf/project.json` の各バージョン（その間のコミットごとの内容）のうち、`issues.primary` が `redmine` だったものの接頭辞でも照らす。手元の判定は今の設定の接頭辞だけを見るので、参照文書（`references/issue-trackers.md`）のセクション 10「作業の全体のブランチ」に、作業の全体のブランチが残っている間は `branch_prefix` を変えないと書く。
 
 ### 内部のデータと定数
 
@@ -634,7 +635,7 @@ ndf/
 
 **振り返りの判定は、`redmine` ではチケットの注記から読む（設計書の「振り返りの記録」）。** `close_release._retro_after` に引数 `notes: Sequence[Note] = ()` を足す。`redmine` のとき、呼ぶ `_judge` は `read.ticket` で読んだチケットの注記を渡し、`_retro_after` は本文の `RETRO_LINE` を読まずに、`decode_block` が種類 `retro` を返す注記の `created_on` を最後のリリースの記録の時刻と比べる。時刻はどちらも `datetime` に直して比べる（Redmine は `2026-12-08T01:02:03Z`、記録は今の形）。`github` では今のとおり `RETRO_LINE` と `hub.comment` を使う。数える注記は、工程のコマンドの `retro_notes` か `ndf tickets note --kind retro` が書いたもので、どちらも同じ種類 `retro` のまとまりである。
 
-まとめ用のチケットを閉じた後にだけ元を閉じる順序（受け入れ条件 9）は、`close_release.py` が、まとめ用の `set_status` が反映済みを返した後にだけ、元のチケットの `set_status` を呼ぶことで守る。
+まとめ用のチケット（複数のチケットを 1 件にまとめて扱うために起票し、本文の 1 行目に元のチケットの一覧を持つチケット）を閉じた後にだけ、元のチケットを閉じる。この順序（受け入れ条件 9）は、`close_release.py` が、まとめ用の `set_status` が反映済みを返した後にだけ、元のチケットの `set_status` を呼ぶことで守る。
 
 - `cleanup_tickets`
   - 副作用: ファイルの削除
@@ -822,7 +823,7 @@ ndf/
 
 `worker.args.schema.json` の `closing-check` に、`--ticket`・`--title`・`--body-file` を足す。
 
-**`pr.json` は差し込みの値 `ref_prefix` で書き方と確かめ方を切り替える。** `params.json` に `ref_prefix`（既定は空）を足し、`refs` の説明を「`Refs <ref_prefix>#<番号>` で載せる」に改める。`ndf progress` は `redmine` で `redmine` を入れる（`progress/invoke.py`）。`pr.json` の `run` は、`Refs ${ref_prefix}#<番号>` を本文に足す。`probe` は既存の PR の本文に同じ形の行があるかを確かめる。`ref_prefix` が空でなければ、`run` は題と本文にするコミットの件名と本文から `redmine#` を除いた文に `#<番号>` が残るとき、PR を作らずに `stopped`（`cause.kind` は `invalid`）で止まる。シェルの中の比べだけなので、起動の回数は増えない。
+**この設計では、`pr.json` を差し込みの値 `ref_prefix` で、書き方と確かめ方を切り替えるように変える。** これまでの `pr.json` は、`run` が本文に `Refs #<番号>` を足し、`probe` が既存の PR の本文にその形の行があるかを確かめていた。 `params.json` に `ref_prefix`（既定は空）を足し、`refs` の説明を「`Refs <ref_prefix>#<番号>` で載せる」に改める。`ndf progress` は `redmine` で `redmine` を入れる（`progress/invoke.py`）。変えた後の `pr.json` の `run` は、`Refs ${ref_prefix}#<番号>` を本文に足す。`probe` は、既存の PR の本文に `Refs ${ref_prefix}#<番号>` の行があるかを確かめる。`ref_prefix` が空でなければ、`run` は題と本文にするコミットの件名と本文から `redmine#` を除いた文に `#<番号>` が残るとき、PR を作らずに `stopped`（`cause.kind` は `invalid`）で止まる。シェルの中の比べだけなので、起動の回数は増えない。
 
 次のファイルは、参照の文字列を `github_ref` で作る・読むだけである。シグネチャは変えない。設定に `url` を置いたリポジトリ（`RedmineConfig.url_public` が真）でだけ、`ticket_url` の URL も書く。
 
@@ -859,7 +860,7 @@ ndf/
 
 満たす決定: 決定 15、受け入れ条件 19・20
 
-分け方の理由: 決定 15 のとおり、作業の全体のブランチの名前は `<branch_prefix><番号>-<要約>` にし、`sprint/` と同じに扱う。手元の判定は `core/tracker.is_work_branch` だけが行う（「Issue の管理先」の分け方の理由）。`process_pulls` は今も PR を開いてからの版の設定を読んでいるので、今の `classify_with_history` が読む項目を足す。
+分け方の理由: 決定 15 のとおり、作業の全体のブランチの名前は `<branch_prefix><番号>-<要約>` にし、`sprint/` と同じに扱う。手元の判定は `core/tracker.is_work_branch` だけが行う（「Issue の管理先」の分け方の理由）。`process_pulls` は今も、PR を開いてからの `.ndf/project.json` の各バージョンの設定を読んでいるので、今の `classify_with_history` が読む項目を足す。
 
 ### 関数の仕様
 
