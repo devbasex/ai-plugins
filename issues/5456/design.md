@@ -125,7 +125,8 @@ I3 が当たる場面: データの接頭辞は環境名から決まり、環境
 
 | 要素 | 責務 |
 | --- | --- |
-| `testenv_store`（新設） | 共用のストアの設定を読んで検査する（I6）。起動（F1）・生死の確認と I1 の検査（F3。`container.Shell.containers` の `docker ps` で読む。決定 11）・`drop_command` の起動（F4）を持つ。`Target` に依存せず、設定・メインディレクトリ・`container.Shell` だけを受け取る。`testenv` から `testenv_store` への一方向の依存にして、循環依存を作らないためである |
+| `testenv_store`（新設） | 共用のストアの設定を読んで検査する（I6）。起動（F1）・生死の確認と I1 の検査（F3。新設の `container.Shell.services` の `docker ps` で、プロジェクトごとに 1 回読む。決定 11）・`drop_command` の起動（F4）を持つ。`Target` に依存せず、設定・メインディレクトリ・`container.Shell` だけを受け取る。`testenv` から `testenv_store` への一方向の依存にして、循環依存を作らないためである |
+| `container`（変更） | `Shell` に、プロジェクトの動いているサービスの名前を 1 回の `docker ps` で返す `services` を足す（決定 11） |
 | `testenv_decide`（変更） | 環境名からデータの接頭辞を作る純粋な関数を足す（決定 2） |
 | `testenv`（変更） | `assign` が共用のモードで行に `store_prefix` を書く（設定の前に取った未解放の行にも書き足す。決定 10）。`up`・`run_test` が走る前に生死を確かめる。`test_values` が `prefix_env` で、`compose_values` が `NDF_STORE_PREFIX` で接頭辞を渡す。`down`・`_reclaim_one` が、ボリュームを消す条件のときに接頭辞の DB とキーを消す。`_reclaim_one` はコンテナの無い（NONE）行でも消す（決定 7・I3・I5） |
 | `cli_env`（変更） | アクション `store-up` を足す |
@@ -393,8 +394,9 @@ flowchart TD
 ### 決定 11: 共用のストアのコンテナを変える経路を起動 1 つに保つため、生死の確認を compose でなくラベルで絞った `docker ps` で行う
 
 - 質問: `test`・`up` と消す前の生死の確認で、共用のストアのプロジェクトと worktree のプロジェクトのサービスを何で調べるか。I4（共用のストアのプロジェクトへ打つ compose は起動だけ）とどう両立させるか
-- 選んだ案: 今の `container.Shell.containers`（`container.py:83-89`）を使う。`docker ps --filter label=com.docker.compose.project=<プロジェクト> --filter label=com.docker.compose.service=<サービス>` で動いているコンテナを読む。読むだけの照会で、コンテナとボリュームを変えないため、I4 の「compose」に含めない。読めなかったときは空（止まっている）として扱い、テストを止める側へ倒す
+- 選んだ案: `container.Shell` に、プロジェクトの動いているサービスの名前を返す `services` を足す。`docker ps --filter label=com.docker.compose.project=<プロジェクト> --format '{{.Label "com.docker.compose.service"}}'` を打ち、サービスのラベルの値を読む。照会はプロジェクトごとに 1 回で、サービスの数によらない。`test`・`up` の前の確認では共用のストアと worktree のプロジェクトで合わせて 2 回、消す前の確認では共用のストアの 1 回になる。読むだけの照会で、コンテナとボリュームを変えないため、I4 の「compose」に含めない。読めなかったときは空（止まっている）として扱い、テストを止める側へ倒す
 - 理由: compose を打たなければ、共用のストアのプロジェクトの定義・作業ディレクトリ・渡す値を揃えずに調べられる。今の回収もコンテナを `docker ps` のラベルで調べており（`testenv._workdirs`、`testenv.py:408-418`）、同じ手段に揃う
+- 採らなかった案: 今の `container.Shell.containers`（`container.py:83-89`）でサービスごとに `docker ps` を打つ（サービスのラベルでも絞るので、1 回の確認でサービスの数の 2 倍、mysql・valkey の構成で 4 回打つ。`test`・`up` のたびに CLI の起動が増える）
 - 採らなかった案: `docker compose -p <project> ps` で調べる（共用のストアの定義を毎回渡す必要がある。I4 の例外として、compose の読むだけのサブコマンドを数え分ける規則も増える）
 - 採らなかった案: I4 を「compose を打たない」から「コンテナを変える操作をしない」に書き換えて `compose ps` を許す（テストで縛る対象がサブコマンドの一覧になる。`up`・`down` 以外の変える操作を漏らしても、テストが落ちない）
 - 代償: compose の定義に無いサービス名を設定に書いても、`docker ps` は誤りと言わず「止まっている」と返す。`summary` に設定のサービス名を示し、利用者が気づけるようにする

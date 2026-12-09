@@ -42,6 +42,7 @@
       "title": "共用のストアを起動し、生死を確かめ、接頭辞のデータを消すコマンドを打つ",
       "files": [
         "plugins/ndf/src/ndf/domains/worktree/testenv_store.py",
+        "plugins/ndf/src/ndf/domains/worktree/container.py::Shell.services",
         "plugins/ndf/src/ndf/domains/worktree/cli_env.py::_te_store_up",
         "plugins/ndf/src/ndf/domains/worktree/cli_env.py::run_testenv",
         "plugins/ndf/src/ndf/domains/worktree/cli_env.py::TESTENV",
