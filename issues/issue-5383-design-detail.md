@@ -177,8 +177,9 @@ plugins/ndf/
 | `_hand_settle` | `keep.py` | 新設 | 同上 | M の子が確かめの期間を越えたら、`hold.json` と `handoff` を消し、出力の写しを始める |
 
 - `stop_tree`
-  - 事前条件: `pid` は `judge` を通ったか、自分の子
-  - 事後条件: 本体と集めた子孫の pid と起動の印が、SIGTERM より前に `stopping.json` にある
+  - 事前条件: `pid` は `judge` を通ったか、自分の子。自分の子のときの `pid` は uv で、耐久ワークフローの Python はその子である
+  - 処理の順: 本体へ SIGSTOP → 子孫を集めて全部へ SIGSTOP → 新しい子孫が見つからなくなるまで集め直す → `stopping.json` に書く → 全部へ SIGTERM → 全部へ SIGCONT → 待って残りへ SIGKILL
+  - 事後条件: 本体と集めた子孫の pid と起動の印が、SIGTERM より前に `stopping.json` にある。記録した後に起動された子孫は無い
   - 副作用: SIGSTOP・SIGTERM・SIGCONT・SIGKILL、`stopping.json`
 - `arrive`
   - 事前条件: `keep.lock` を取っている
@@ -194,7 +195,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `judge`・`look` | 持ち主を確かめられない | 別のホスト・記録が読めない・`psutil.AccessDenied` | `look` | `blocked` を返す | `run.log` に pid とホスト | 間隔を空けて試し直す |
 | `stop_tree` | 途中でプロセスが消える | 自分で終わった | `psutil.NoSuchProcess` | 飛ばして続ける | 無し | 不要 |
-| `stop_tree` | `stopping.json` を書けない | 容量・権限 | `write_private` の `OSError` | 本体へ SIGCONT を送り、何も止めずに呼び手へ返す | `run.log` に `other` | 次の見回りで試し直す |
+| `stop_tree` | `stopping.json` を書けない | 容量・権限 | `write_private` の `OSError` | 一時停止したすべてへ SIGCONT を送り、何も止めずに呼び手へ返す | `run.log` に `other` | 次の見回りで試し直す |
 | `stop_tree`・`remaining` | 終わらないプロセスが残る | SIGKILL でも終わらない | `psutil.wait_procs` の残り | 子を起動しない | `run.log` に残った pid | 間隔を空けて試し直し、上限で `give_up` |
 | `open_capture` | 一時ファイルを作れない | 権限 | `OSError` | 出力を `os.devnull` へ捨てて起動する | 分類は `other` と終了コード | 不要 |
 | `classify`・`relay_tail` | 出力を読めない | ファイルが消えた | `OSError` | 分類は `other`、写しは位置を進めない | `run.log` に `other` と終了コード | 不要 |
@@ -269,7 +270,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `judge`・`look` | 設計書のテスト設計の 7 の行 | 起動と同じ秒の `at`・`child-*.out` だけを開く子 | 条件を 1 つずつ外す・`AccessDenied` |
-| `stop_tree`・`remaining` | 一時停止・記録・SIGTERM の順 | 子孫 0 件 | 書けない・消える・残る |
+| `stop_tree`・`remaining` | 本体と子孫の一時停止・集め直し・記録・SIGTERM の順。本体が uv で、その子の Python が一時停止の後に子コマンドを起動しようとしても記録から漏れない | 子孫 0 件・集め直しで 1 件増える | 書けない・消える・残る |
 | `open_capture`・`classify`・`relay_tail` | 分類の行だけが `run.log` に出る | 改行の無い末尾 | 署名付き URL を含む結果 JSON・読めない |
 | `arrive`・`child_env`・`save_hold` | 設計書のテスト設計の 14 の行 | 期限ちょうど・上限の回数 | 照合の外れ・書けない |
 | `probe`・`_run_down_told` | `hold` で `held` | 知らせ 0 件 | 結果を読めない |
