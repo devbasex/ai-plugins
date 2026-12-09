@@ -37,7 +37,7 @@ import os
 import secrets
 import stat
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable
@@ -240,14 +240,15 @@ class _InputError(Exception):
         self.kind, self.summary, self.stopped = kind, summary, stopped
 
 
-def _env_inputs(gate: str, inputs: Any) -> dict[str, Any]:
+def _env_inputs(stages: Sequence[str], inputs: Any) -> dict[str, Any]:
     """`NDF_STAGE_INPUT` の値を、プランが組むのと同じ規則（工程の入力の規約 `stage-in` と工程の入力のキー）で確かめて返す。
 
-    工程の入力の規則はモードに依らないので、判定のステップを持ちうる工程の文書から `mode` を読まずに定義を作る。どれかの工程の
+    工程の入力の規則はモードに依らないので、`stages` の工程（判定のステップを持ちうる工程や、画面モックを確かめる工程）の文書から
+    `mode` を読まずに定義を作る。どれかの工程の
     規則に合えば受ける。どれにも合わないとき、規約の誤りが無くキーだけが足りない工程があれば `input_missing`、無ければ
     最初の工程の規約の誤りを `invalid` にする（`{"context": {...}}` の形もここで落ちる）。
     """
-    checked = [definition.stage_input_errors(definition.stage_io(name), inputs) for name in mvv_gate.GATE_STAGES[gate]]
+    checked = [definition.stage_input_errors(definition.stage_io(name), inputs) for name in stages]
     if any(not got.schema and not got.missing for got in checked):
         return dict(inputs)
     got = next((got for got in checked if not got.schema), checked[0])
@@ -279,7 +280,7 @@ def _mvv_inputs(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         parsed = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise _InputError("invalid", f"工程の入力（環境変数 {INPUT_ENV}）を JSON として読めない") from exc
-    return _env_inputs(args.gate, parsed)
+    return _env_inputs(mvv_gate.GATE_STAGES[args.gate], parsed)
 
 
 # --expect-pr の番号が判定する PR と違うときの要約。どちらの PR の番号も載せない（結果は承認資料へ写されうる）
@@ -758,12 +759,11 @@ def _design_mock(args: argparse.Namespace, root: Path) -> dict[str, Any]:
         inputs = json.loads(raw)
     except json.JSONDecodeError:
         return result.stopped(TOOL, "invalid", f"工程の入力（環境変数 {INPUT_ENV}）を JSON として読めない")
-    errors = definition.stage_input_errors(definition.stage_io(screen_mock.STAGE), inputs)
-    if errors.schema:
-        return result.stopped(TOOL, "invalid", f"工程の入力（環境変数 {INPUT_ENV}）の形が合わない: " + "; ".join(errors.schema))
-    if errors.missing:
-        return result.stopped(TOOL, "input_missing", f"工程の入力（環境変数 {INPUT_ENV}）にキーが足りない: " + "; ".join(errors.missing))
-    return screen_mock.by_review(inputs, _repo_hub)
+    try:
+        checked = _env_inputs((screen_mock.STAGE,), inputs)
+    except _InputError as exc:
+        return result.stopped(TOOL, exc.kind, exc.summary)
+    return screen_mock.by_review(checked, _repo_hub)
 
 
 def _add_design(sub: Any) -> None:

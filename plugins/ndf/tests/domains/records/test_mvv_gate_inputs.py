@@ -63,7 +63,7 @@ def test_the_gate_steps_are_steps_of_the_named_stage_documents() -> None:
 
 def test_env_inputs_returns_the_plan_input_unchanged(repo: Path) -> None:
     given = _plan_inputs(repo)
-    assert cli._env_inputs("design", given) == given
+    assert cli._env_inputs(mvv_gate.GATE_STAGES["design"], given) == given
 
 
 @pytest.mark.parametrize(
@@ -80,7 +80,7 @@ def test_env_inputs_refuses_inputs_of_another_shape(repo: Path, change: dict[str
     if change.get("mode", "") is None:
         given.pop("mode")
     with pytest.raises(cli._InputError) as caught:
-        cli._env_inputs("design", given)
+        cli._env_inputs(mvv_gate.GATE_STAGES["design"], given)
     assert caught.value.kind == kind
 
 
@@ -88,7 +88,7 @@ def test_env_inputs_refuses_inputs_of_another_shape(repo: Path, change: dict[str
 def test_env_inputs_refuses_a_nested_context_and_a_non_object_as_invalid(given: Any) -> None:
     # {"context": {...}} は最上位に mode が無く、規約の誤りと足りないキーの両方に当たるが、規約の誤りが先で invalid
     with pytest.raises(cli._InputError) as caught:
-        cli._env_inputs("design", given)
+        cli._env_inputs(mvv_gate.GATE_STAGES["design"], given)
     assert caught.value.kind == "invalid"
 
 
