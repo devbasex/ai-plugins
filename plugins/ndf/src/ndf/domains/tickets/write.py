@@ -36,7 +36,20 @@ LOCK_LIMIT = "tickets.write-lock"
 # 本文の NDF のまとまりの位置を示す目印の行（`show` が返し、`edit` が読む）
 BLOCK_MARK = "<!-- ndf-block -->"
 
-_CREATE = frozenset({"tracker_id", "priority_id", "assigned_to_id", "category_id", "fixed_version_id", "start_date", "due_date", "estimated_hours", "done_ratio", "custom_fields"})
+_CREATE = frozenset(
+    {
+        "tracker_id",
+        "priority_id",
+        "assigned_to_id",
+        "category_id",
+        "fixed_version_id",
+        "start_date",
+        "due_date",
+        "estimated_hours",
+        "done_ratio",
+        "custom_fields",
+    }
+)
 # `--field` で足せる項目（操作 → 名前の集合）
 FIELDS: dict[str, frozenset[str]] = {"create": _CREATE, "status": _CREATE - {"tracker_id"}, "note": frozenset()}
 # 操作が自分で決める名前。どの経路からも上書きさせない
@@ -214,7 +227,9 @@ def _as_write_error(exc: RedmineError, ident: Optional[str], number: Optional[in
 
 
 @contextmanager
-def _converting(ctx: TicketsContext, number: Optional[int], ident: Optional[str] = None, draft: Optional[Mapping[str, Any]] = None) -> Iterator[None]:
+def _converting(
+    ctx: TicketsContext, number: Optional[int], ident: Optional[str] = None, draft: Optional[Mapping[str, Any]] = None
+) -> Iterator[None]:
     """`RedmineError` を `WriteError` にする。401・403・404 では対象のコピーを消す。
 
     `draft` を渡すと、停止するときに下書きを残し、反映済みなら消す。
@@ -334,7 +349,12 @@ def update_body(ctx: TicketsContext, number: int, description: str, read_ticket:
     if found.description != sent:
         raise WriteError("mismatch", f"チケット #{number} の本文が送った値と違う", number=number, fields=("description",))
     changed = sent != read_ticket.description
-    return WriteResult(number, body=found.description, overwritten=_find_overwrites(found, read_ticket.last_journal_id, sent, changed), closed=found.is_closed)
+    return WriteResult(
+        number,
+        body=found.description,
+        overwritten=_find_overwrites(found, read_ticket.last_journal_id, sent, changed),
+        closed=found.is_closed,
+    )
 
 
 def edit_human(ctx: TicketsContext, number: int, human: str, since: int) -> WriteResult:
@@ -427,7 +447,9 @@ def resolve_unknown(ctx: TicketsContext, row: WriteRow) -> Optional[WriteResult]
     try:
         client = read.client_of(ctx)
         if read.current_user(ctx) != row.user:
-            raise WriteError("unknown", f"今のキーの利用者が記録の行の利用者（{row.user}）と違うので、探しても送り直さない", ident=row.ident)
+            raise WriteError(
+                "unknown", f"今のキーの利用者が記録の行の利用者（{row.user}）と違うので、探しても送り直さない", ident=row.ident
+            )
         if row.op == _OP_CREATE:
             return _search_created(ctx, client, row)
         found = _as_ticket(ctx, client.ticket(int(row.target)))
@@ -472,7 +494,7 @@ def _send_logged(ctx: TicketsContext, job: Job, call: Any) -> Any:
 def write_note(ctx: TicketsContext, number: int, kind: str, text: str, origin: str, resend: bool = False) -> WriteResult:
     """注記を書いて読み直す。読み直しで同じ `ndf-id` の注記が見えなければ「結果不明」。"""
     ident = ident_of(ctx, str(number), _OP_NOTE, origin)
-    draft = {"op": _OP_NOTE, "target": number, "kind": kind, "origin": origin, "text": text}
+    draft = {"op": _OP_NOTE, "target": number, "kind": kind, "source": origin, "text": text}
     with _ident_lock(ctx, ident), _converting(ctx, number, ident, draft):
         last = last_row(ctx, ident)
         done = _sent_result(last, number) or _search_pending(ctx, last, resend)
@@ -493,6 +515,7 @@ def write_note(ctx: TicketsContext, number: int, kind: str, text: str, origin: s
         _log_write_row(ctx, job, Phase.applied, number)
         return WriteResult(number, ident=ident, closed=found.is_closed)
 
+
 # 公開の名前は `note`（工程が `write.note` で呼ぶ）。同じ名前の別の関数があるため、定義は `write_note` に置く
 note = write_note
 
@@ -501,7 +524,9 @@ def _content_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
     """内容のファイルか下書きが持てる、起票の項目（題・本文・親チケット）だけを通す。題は必須。"""
     for name in fields:
         if name not in CONTENT:
-            raise WriteError("field", f"内容のファイルか下書きの項目 {name} は起票では渡せない（渡せる項目: {'・'.join(CONTENT)}）", fields=(name,))
+            raise WriteError(
+                "field", f"内容のファイルか下書きの項目 {name} は起票では渡せない（渡せる項目: {'・'.join(CONTENT)}）", fields=(name,)
+            )
     if "subject" not in fields:
         raise WriteError("invalid", "起票の題が無い")
     return dict(fields)
@@ -519,12 +544,19 @@ def _confirm_new_ticket(ctx: TicketsContext, client: Client, number: int, sent: 
     if wrong or unverified:
         _log_write_row(ctx, job, Phase.unconfirmed, number)
         names = tuple(wrong + unverified)
-        raise WriteError(Phase.unconfirmed, f"チケット #{number} を作ったが、{'・'.join(names)} を確かめられない。もう一度実行しても POST しない", number=number, fields=names)
+        raise WriteError(
+            Phase.unconfirmed,
+            f"チケット #{number} を作ったが、{'・'.join(names)} を確かめられない。もう一度実行しても POST しない",
+            number=number,
+            fields=names,
+        )
     _log_write_row(ctx, job, Phase.applied, number)
     return WriteResult(number, ident=job.ident, closed=found.is_closed)
 
 
-def _build_create(ctx: TicketsContext, content: Mapping[str, Any], extras: Mapping[str, Any], ident: str, keep_last: Optional[str]) -> dict[str, Any]:
+def _build_create(
+    ctx: TicketsContext, content: Mapping[str, Any], extras: Mapping[str, Any], ident: str, keep_last: Optional[str]
+) -> dict[str, Any]:
     sent: dict[str, Any] = {**extras, "project_id": read.project_id(ctx), "subject": content["subject"]}
     sent["description"] = issue_body.with_id_line(content["description"] if "description" in content else "", ident, keep_last)
     if "parent_issue_id" in content and content["parent_issue_id"] is not None:
@@ -549,7 +581,7 @@ def create(
     extras = allowed_fields(Op.create, {} if extra is None else extra, "--field")
     project = ctx.cfg.project
     ident = ident_of(ctx, project, _OP_CREATE, origin)
-    draft = {"op": _OP_CREATE, "target": project, "origin": origin, "fields": content, "extra": extras, "keep_last": keep_last}
+    draft = {"op": _OP_CREATE, "target": project, "source": origin, "fields": content, "extra": extras, "keep_last": keep_last}
     with _ident_lock(ctx, ident), _converting(ctx, None, ident, draft):
         last = last_row(ctx, ident)
         done = _sent_result(last, None)
@@ -611,7 +643,9 @@ def _status_mismatches(after: Ticket, plan: _Plan, sent: Mapping[str, Any]) -> l
     return bad + wrong + unverified
 
 
-def set_status(ctx: TicketsContext, number: int, which: str, origin: str, notes: Optional[str] = None, opts: Optional[StatusOpts] = None) -> WriteResult:
+def set_status(
+    ctx: TicketsContext, number: int, which: str, origin: str, notes: Optional[str] = None, opts: Optional[StatusOpts] = None
+) -> WriteResult:
     """状態を変え（`which` は `done`・`rejected`・`reopen`）、理由の注記を同じ更新で付けて、読み直す。
 
     完了とやらないは開いているチケットにだけ、開き直しは閉じているチケットにだけ送る。理由の注記は識別子と書き込みの記録を持ち、同じ
@@ -622,7 +656,7 @@ def set_status(ctx: TicketsContext, number: int, which: str, origin: str, notes:
     given = StatusOpts() if opts is None else opts
     extras = allowed_fields(Op.status, given.fields, "--field")
     ident = ident_of(ctx, str(number), _OP_CLOSE, f"close:{number}:{which}:{origin}")
-    draft = {"op": _OP_CLOSE, "target": number, "which": which, "origin": origin, "notes": notes, "extra": extras}
+    draft = {"op": _OP_CLOSE, "target": number, "which": which, "source": origin, "notes": notes, "extra": extras}
     with _ident_lock(ctx, ident), _converting(ctx, number, ident, draft):
         client = read.client_of(ctx)
         check_statuses(ctx)

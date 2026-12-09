@@ -38,7 +38,9 @@ class FakeRedmine(httpx.BaseTransport):
 
     # --- 状態の用意 ---
 
-    def add(self, number: int, subject: str = "題", description: str = "", status: int = 1, author: Optional[int] = None, **over: Any) -> dict[str, Any]:
+    def add(
+        self, number: int, subject: str = "題", description: str = "", status: int = 1, author: Optional[int] = None, **over: Any
+    ) -> dict[str, Any]:
         issue = {
             "id": number,
             "subject": subject,
@@ -62,7 +64,9 @@ class FakeRedmine(httpx.BaseTransport):
 
     def _journal(self, issue: dict[str, Any], user: int, notes: str = "", details: Optional[list[dict[str, Any]]] = None) -> None:
         self.journal_id += 1
-        issue["journals"].append({"id": self.journal_id, "user": {"id": user}, "created_on": STAMP, "notes": notes, "details": details or []})
+        issue["journals"].append(
+            {"id": self.journal_id, "user": {"id": user}, "created_on": STAMP, "notes": notes, "details": details or []}
+        )
 
     def _set_description(self, issue: dict[str, Any], text: str, user: int) -> None:
         detail = {"property": "attr", "name": "description", "old_value": issue["description"], "new_value": text}
@@ -149,7 +153,9 @@ class FakeRedmine(httpx.BaseTransport):
             rows = [i for i in rows if i["id"] in wanted]
         limit, offset = int(query.get("limit", ["25"])[0]), int(query.get("offset", ["0"])[0])
         page = rows[offset : offset + limit]
-        return _ok({"issues": [self.render({**i, "journals": []}) for i in page], "total_count": len(rows), "offset": offset, "limit": limit})
+        return _ok(
+            {"issues": [self.render({**i, "journals": []}) for i in page], "total_count": len(rows), "offset": offset, "limit": limit}
+        )
 
     def _create(self, fields: dict[str, Any]) -> httpx.Response:
         self.next_id += 1

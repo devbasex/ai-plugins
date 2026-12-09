@@ -212,7 +212,9 @@ def test_copy_is_per_endpoint(world: World) -> None:
     world.fake.add(5, "題")
     read.ticket(world.ctx, 5)
     assert read.read_copy(world.ctx, 5).subject == "題"
-    other = context_of(world.main, cwd=world.main, env=world.env(REDMINE_URL="https://other.example.test"), state=world.ctx.state, transport=world.fake)
+    other = context_of(
+        world.main, cwd=world.main, env=world.env(REDMINE_URL="https://other.example.test"), state=world.ctx.state, transport=world.fake
+    )
     with pytest.raises(CopyUnavailable):
         read.read_copy(other, 5)
 

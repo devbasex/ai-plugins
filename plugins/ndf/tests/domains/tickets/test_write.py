@@ -63,7 +63,21 @@ def _lost(world: World, method: str) -> None:
 # --- 許可の表 ---
 
 
-@pytest.mark.parametrize("name", ["is_private", "deleted_attachment_ids", "project_id", "status_id", "notes", "subject", "description", "parent_issue_id", "uploads", "lock_version"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "is_private",
+        "deleted_attachment_ids",
+        "project_id",
+        "status_id",
+        "notes",
+        "subject",
+        "description",
+        "parent_issue_id",
+        "uploads",
+        "lock_version",
+    ],
+)
 def test_forbidden_fields_are_refused_on_every_route(world: World, name: str) -> None:
     world.fake.add(5)
     with pytest.raises(WriteError) as caught:
@@ -168,7 +182,10 @@ def test_422_keeps_a_draft_and_fabricates_nothing(world: World) -> None:
     assert draft["fields"] == CREATE and draft["extra"] == {"priority_id": 3}
 
 
-@pytest.mark.parametrize("action", [fake_redmine.connect_error, fake_redmine.status(401), fake_redmine.status(403), fake_redmine.status(404), fake_redmine.status(500)])
+@pytest.mark.parametrize(
+    "action",
+    [fake_redmine.connect_error, fake_redmine.status(401), fake_redmine.status(403), fake_redmine.status(404), fake_redmine.status(500)],
+)
 @pytest.mark.parametrize("op", ["create", "note"])
 def test_every_stop_keeps_a_draft(world: World, action: Any, op: str) -> None:
     world.fake.add(5)

@@ -12,7 +12,12 @@ from ndf.domains.tickets import TicketsContext, context_of
 
 URL = "https://redmine.example.test"
 KEY = "fake-redmine-key-0123456789"
-PROJECT = {"issues": {"primary": "redmine", "redmine": {"project": "sample", "statuses": {"done": 5, "rejected": 6, "reopen": 2}, "branch_prefix": "feature/"}}}
+PROJECT = {
+    "issues": {
+        "primary": "redmine",
+        "redmine": {"project": "sample", "statuses": {"done": 5, "rejected": 6, "reopen": 2}, "branch_prefix": "feature/"},
+    }
+}
 
 
 @dataclass

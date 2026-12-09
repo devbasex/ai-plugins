@@ -28,7 +28,18 @@ from ndf.domains.tickets import TicketsContext
 # 接続を変える変数（大文字と小文字を区別せずに照らす）
 PROJECT_FORBIDDEN_ENV = frozenset({"REDMINE_URL", "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"})
 # 設定の検査でたどらないディレクトリ（依存と生成物の保存先。利用者が会話を始める場所ではない）
-_dependency_dirs = ("node_modules", ".venv", "venv", "__pycache__", ".tox", ".nox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "site-packages")
+_dependency_dirs = (
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".tox",
+    ".nox",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    "site-packages",
+)
 SCAN_SKIP_DIRS = frozenset((".git", *_dependency_dirs))
 # 100 件ずつ読む（Redmine の 1 ページの上限）
 _CHUNK = 100
@@ -204,7 +215,9 @@ def owner_only_dir(ctx: TicketsContext, *parts: str) -> Path:
     path = ctx.state.joinpath(*parts)
     for parent in (path, *path.parents):
         if os.path.lexists(parent / ".git"):
-            raise places.PlaceError("precondition", f"{path} が Git のworktreeの中にある。環境変数 NDF_STATE_HOME か XDG_STATE_HOME を直す", (path,))
+            raise places.PlaceError(
+                "precondition", f"{path} が Git のworktreeの中にある。環境変数 NDF_STATE_HOME か XDG_STATE_HOME を直す", (path,)
+            )
     path.mkdir(parents=True, exist_ok=True)
     for made in (path, *(p for p in path.parents if p == ctx.state or ctx.state in p.parents)):
         os.chmod(made, 0o700)
