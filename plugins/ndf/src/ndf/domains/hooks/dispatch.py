@@ -152,6 +152,12 @@ def run(
         if got.kind == "advise" and got.text:
             advised += (2 if advised else 0) + len(got.text)
     outcome.verdict = combine(verdicts)
+    _settle(outcome, verdicts, counter)
+    return outcome
+
+
+def _settle(outcome: Outcome, verdicts: list[Verdict], counter: Counter) -> None:
+    """まとめた判定へ変更要求の上限を当て、ターンが終わるときはレーンの待ちのマーカーを置く。"""
     if outcome.verdict.kind == "pushback" and not counter.allow_pushback():
         outcome.limited = True
         outcome.notes["limited_reason"] = outcome.verdict.recorded[:200]
@@ -161,7 +167,6 @@ def run(
     if outcome.verdict.kind in ("pass", "advise") and isinstance(lane_wait, str):
         # ターンが終わるときだけ待ちのマーカーを置く（別の guard が変更を求めた回は 2 回目に数えない。#5350 の決定 7）
         counter.mark_lane_wait(lane_wait)
-    return outcome
 
 
 def _counted(spec: GuardSpec) -> bool:
