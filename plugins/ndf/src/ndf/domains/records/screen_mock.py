@@ -17,13 +17,13 @@ from ndf.adapters.github import GitHub
 from ndf.adapters.github_pulls import Pull
 from ndf.contracts import result
 from ndf.core.plan import issue_paths, runner, units_files
-from ndf.progress import stages
+from ndf.progress import model, stages
 from ndf.domains.records import files, mvv_gate
 from ndf.domains.records import screen_mock_rules as rules
 
 TOOL = cli.tool_of(f"{__package__}.cli")
 # 結果の `outputs` のキー（`workflow/context.schema.json` の `$defs/screen_mock`）
-OUTPUT_KEY = "screen_mock"
+OUTPUT_KEY = model.SCREEN_MOCK_KEY
 # 画面モックを確かめるステップが属する工程（工程の入力の規約の引き先）
 STAGE = mvv_gate.GATE_STAGES[mvv_gate.DESIGN][1]
 
