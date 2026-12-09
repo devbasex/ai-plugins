@@ -51,6 +51,18 @@ def held_key() -> Optional[str]:
     return _held
 
 
+def keyed_start_hint() -> str:
+    """`ndf relay run` の会話なら、キーを持つ会話の始め方（先頭は「。」）。ほかは空（#5418 の受け入れ条件 16）。"""
+    if not os.environ.get("NDF_RELAY_DIR"):
+        return ""
+    return "。ndf relay run が起動した会話にはキーを渡さない。キーを入れたシェルから command claude で起動した会話で打つ"
+
+
+def no_key_reason() -> str:
+    """キーが無いときの停止理由（キーを持つ会話の始め方を添える）。"""
+    return f"API キーが無い（環境変数 {KEY_ENV} を入れた会話で打つ{keyed_start_hint()}）"
+
+
 class Kind(StrEnum):
     """`RedmineError.kind` の種類。呼び出し側は綴りを写さずこの名前で比べる。"""
 
@@ -235,12 +247,7 @@ class Client:
         """1 回の要求を送り、`(状態, 本文, ヘッダーを書き終えたか)` を返す。`req.ok` の状態以外は `RedmineError`。"""
         key = self._key if self._key is not None else held_key()
         if not key:
-            hint = (
-                "。ndf relay run が起動した会話にはキーを渡さない。キーを入れたシェルから command claude で起動した会話で打つ"
-                if os.environ.get("NDF_RELAY_DIR")
-                else ""
-            )
-            raise RedmineError(Kind.no_key, f"API キーが無い（環境変数 {KEY_ENV} を入れた会話で打つ{hint}）")
+            raise RedmineError(Kind.no_key, no_key_reason())
         url = self._base + req.path
         if req.params:
             url = str(httpx.URL(url, params=dict(req.params)))

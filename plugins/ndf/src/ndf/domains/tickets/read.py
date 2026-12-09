@@ -146,7 +146,7 @@ def client_of(ctx: TicketsContext) -> Client:
     接続を変える変数を定義している（`endpoint_from_project`）。理由にキーの値は出さない。
     """
     if not redmine.held_key():
-        raise RedmineError(Kind.no_key, f"API キーが無い（環境変数 {redmine.KEY_ENV} を入れて起動した会話で打つ）")
+        raise RedmineError(Kind.no_key, redmine.no_key_reason())
     endpoint = ctx.cfg.endpoint
     if endpoint is None:
         raise RedmineError(Kind.no_endpoint, "環境変数 REDMINE_URL が無い（キーの送り先を決められない）")
@@ -266,7 +266,8 @@ def read_copy(ctx: TicketsContext, number: int) -> Ticket:
     """今の接続先のコピー。無ければ `CopyUnavailable`。"""
     found = _load_copy_doc(ctx, number)
     if found is None:
-        raise CopyUnavailable(f"チケット #{number} のコピーが無い（キーを持つ会話で `ndf tickets show {number}` を打つ）")
+        hint = redmine.keyed_start_hint()
+        raise CopyUnavailable(f"チケット #{number} のコピーが無い（キーを持つ会話で `ndf tickets show {number}` を打つ{hint}）")
     return found[0]
 
 

@@ -56,6 +56,15 @@ def test_no_key_connects_zero_times(world: World, monkeypatch: pytest.MonkeyPatc
     assert world.fake.requests == []
 
 
+def test_no_key_under_relay_tells_how_to_start_a_keyed_conversation(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`ndf relay run` の会話でキーが無ければ、`command claude` での始め方を停止理由に出す（受け入れ条件 16）。"""
+    monkeypatch.setattr(redmine, "_held", None)
+    monkeypatch.setenv("NDF_RELAY_DIR", str(world.ctx.main))
+    assert "command claude" in str(_stops(world, Kind.no_key))
+    monkeypatch.delenv("NDF_RELAY_DIR")
+    assert "command claude" not in str(_stops(world, Kind.no_key))
+
+
 def test_key_goes_to_redmine_url_only(world: World) -> None:
     world.fake.add(5, "題")
     assert read.ticket(world.ctx, 5).subject == "題"
