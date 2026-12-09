@@ -418,7 +418,10 @@ def test_a_started_snapshot_without_design_mock_goes_from_docs_ci_to_design_mvv(
     def drafts(v: run.View) -> list[model.EventDraft]:
         started = model.EventDraft(run_view.STARTED, run_view.ACTOR, REVIEW_STAGE, payload={"inputs": {}}, rev=v.rev)
         payload = {"status": run_view.FINISHED, "report": {}, "generation": 0}
-        steps = [model.EventDraft(run_view.STEP_EVENT, run_view.ACTOR, REVIEW_STAGE, payload={"step": sid, **payload}, rev=v.rev) for sid in finished]
+        steps = [
+            model.EventDraft(run_view.STEP_EVENT, run_view.ACTOR, REVIEW_STAGE, payload={"step": sid, **payload}, rev=v.rev)
+            for sid in finished
+        ]
         return [started, *steps]
 
     run.append(st, tid, drafts)
