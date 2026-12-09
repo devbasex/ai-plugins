@@ -110,6 +110,15 @@ def test_classify_with_history_reads_the_redmine_prefix_of_each_version(head, te
     assert pp.classify_with_history(head, _sec(), texts) is want
 
 
+def test_judge_takes_the_current_prefix_without_history():
+    """今の設定の接頭辞に合う作業の全体のブランチは、`sprint/` と同じく履歴を読まずに工程の PR とする（#5418 の受け入れ条件 20）。"""
+
+    def boom():
+        raise AssertionError("history を呼んではいけない")
+
+    assert pp.judge("feature/123-x", _redmine_text("feature/"), boom) is Kind.PROCESS
+
+
 def test_judge_finds_an_old_prefix_in_the_history():
     now = _redmine_text("topic/")
     assert pp.judge("feature/123-x", now, lambda: [now, _redmine_text("feature/")]) is Kind.PROCESS

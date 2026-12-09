@@ -108,11 +108,20 @@ def classify_with_history(head: str, current: object, texts: Sequence[Optional[s
     return Kind.UNDECIDED if any(f is None for f in fits) else kind
 
 
+def classify_now(head: str, now: Optional[str]) -> Kind:
+    """今の設定の本文 `now` だけで head を見分ける 3 値。`branch_strategy` の決まりに加え、`issues.redmine.branch_prefix` でも照らす
+    （作業の全体のブランチを、履歴を読まずに `sprint/` と同じく工程の PR とする。#5418）。"""
+    kind = classify(head, [strategy_section(now)])
+    if kind is not Kind.PROCESS and _fits_prefix(now, head) is True:
+        return Kind.PROCESS
+    return kind
+
+
 def judge(head: str, now: Optional[str], history: Callable[[], Optional[list[Optional[str]]]]) -> Kind:
-    """今の設定で見分け、工程の PR と決まらないとき（`OUTSIDE` か、今の設定を読めない `UNDECIDED`）だけ `history` を呼んで、
+    """今の設定で見分け（`classify_now`）、工程の PR と決まらないとき（`OUTSIDE` か、今の設定を読めない `UNDECIDED`）だけ `history` を呼んで、
     PR を開いてからのバージョンで見分け直す。今の設定を読めなくても、履歴の読めたバージョンで工程の名前に合えば工程の PR とする。"""
     current = strategy_section(now)
-    first = classify(head, [current])
+    first = classify_now(head, now)
     if first is Kind.PROCESS:
         return first
     texts = history()
