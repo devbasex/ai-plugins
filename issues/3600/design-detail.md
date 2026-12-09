@@ -1,6 +1,6 @@
 # #3600 の詳細設計: エピックのアーキテクチャ設計書・起動前チェック・完了条件の項目・変更通知
 
-設計文書 [issue-3600-design.md](issue-3600-design.md) の「構成要素」と「構造」を、ファイルと関数の粒度へ下ろした文書である。書き方は NDF の `design` Skill の `references/detailed-design.md` にある。
+設計文書 [issue-3600-design.md](design.md) の「構成要素」と「構造」を、ファイルと関数の粒度へ下ろした文書である。書き方は NDF の `design` Skill の `references/detailed-design.md` にある。
 
 対象は 11.0 の構造（2026-11-15 の `plugins/ndf-next/`）である。今の `plugins/ndf/` には書かない。11.0（#1142）が閉じるまでに、配置先や関数の名前が変わりうる。11.x の着手の前に「ファイル配置」の表のパスがあるかを確かめる（設計文書の「未確認のまま残ること」）。
 

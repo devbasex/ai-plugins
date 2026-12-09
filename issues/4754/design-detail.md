@@ -1,6 +1,6 @@
 # cross-review: push の直後に読んだ PR の head が古いときに、GitHub の反映を待って読み直す詳細設計（#4754）
 
-元の設計書: [issue-4754-design.md](./issue-4754-design.md)
+元の設計書: [issue-4754-design.md](design.md)
 
 ## モジュールマップ
 

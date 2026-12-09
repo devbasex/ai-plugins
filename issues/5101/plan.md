@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5101-requirements.md](./issue-5101-requirements.md)。受け入れ条件は番号で指す
-- 設計書: [issue-5101-design.md](./issue-5101-design.md)、詳細設計書: [issue-5101-design-detail.md](./issue-5101-design-detail.md)
+- 要求仕様: [issue-5101-requirements.md](requirements.md)。受け入れ条件は番号で指す
+- 設計書: [issue-5101-design.md](design.md)、詳細設計書: [issue-5101-design-detail.md](design-detail.md)
 - モード: `standard`（公開インタフェース（`lane add --replace` の受け付ける入力と断りの文）と保存の形を変える機能追加で、触るファイルが 21 あるため）
 
 ## 修正対象

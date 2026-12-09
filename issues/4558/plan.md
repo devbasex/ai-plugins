@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4558-requirements.md](./issue-4558-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4558 ）。受け入れ条件は `4558:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-4558-design.md](./issue-4558-design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 2・シグネチャを変える関数 0）
+- 要求仕様: [issue-4558-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4558 ）。受け入れ条件は `4558:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-4558-design.md](design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 2・シグネチャを変える関数 0）
 - モード: `standard`（コマンドの返り（公開インタフェース）が変わり、スプリントの課題が 4 件あるため）
 
 ## 修正対象

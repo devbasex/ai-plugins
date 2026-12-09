@@ -1,12 +1,12 @@
 # 用語集: 並行の Pull Request が別々の語を足しても衝突しない保存先にする（#2884）
 
-これまで用語集の本体は 1 ファイルで、人が読む文書もコミットしていたため、並行の設計 PR が語を足すたびに同じ行を変えて衝突していた（[要求仕様](./issue-2884-requirements.md)）。この設計では、本体を語ごとに 1 ファイルへ分け、人が読む文書はコミットしない固定の場所へ作る。マージで衝突するのは、同じ語を両側が別の中身に直したときだけになる。調べた事例と標準は付録の「外部の調査」に、採らなかった案は「決定の記録」にある。
+これまで用語集の本体は 1 ファイルで、人が読む文書もコミットしていたため、並行の設計 PR が語を足すたびに同じ行を変えて衝突していた（[要求仕様](requirements.md)）。この設計では、本体を語ごとに 1 ファイルへ分け、人が読む文書はコミットしない固定の場所へ作る。マージで衝突するのは、同じ語を両側が別の中身に直したときだけになる。調べた事例と標準は付録の「外部の調査」に、採らなかった案は「決定の記録」にある。
 
 この文書では、人か AI が直す語と意味の元データ（コミットする JSON）を「本体」、本体から `ndf records glossary render` が作る人が読む Markdown（索引とコンテキストごとの表）を「文書」と呼ぶ。
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は [要求仕様書](./issue-2884-requirements.md) にある。ここでは、衝突が起きる構造と、設計が触る箇所だけを書く。
+何が起きたか・目的・受け入れ条件は [要求仕様書](requirements.md) にある。ここでは、衝突が起きる構造と、設計が触る箇所だけを書く。
 
 これまで、用語集の語を足す PR は、同じ PR で次の 2 つを変えていた。
 
@@ -129,7 +129,7 @@ docs/glossary/                       … 設定の source（本体）
 
 | ファイル | 項目 | 備考 |
 | --- | --- | --- |
-| 語ファイル | `term`（必須）・`meaning`（必須）・`source`・`pending_source`・`code`・`deprecated`・`deprecated_standalone`・`deprecated_code`・`deprecated_except` | これまでの語の項目から `context` を除いたもの。コンテキストはディレクトリの名前が決める。項目の意味は [glossary-format.md](../plugins/ndf/skills/requirements-design/references/glossary-format.md) のとおり |
+| 語ファイル | `term`（必須）・`meaning`（必須）・`source`・`pending_source`・`code`・`deprecated`・`deprecated_standalone`・`deprecated_code`・`deprecated_except` | これまでの語の項目から `context` を除いたもの。コンテキストはディレクトリの名前が決める。項目の意味は [glossary-format.md](../../plugins/ndf/skills/requirements-design/references/glossary-format.md) のとおり |
 | コンテキストファイル | `name`（必須）・`meaning` | `id` はファイル名 |
 
 語ファイルの例（`docs/glossary/terms/project-glossary/ユビキタス言語.json`）:
@@ -536,7 +536,7 @@ NDF は、Web サービス・モバイルアプリ・業務文書だけの 3 種
 | 条件 7: 足した行と PR の本文の検査 | 一時リポジトリで、文書に廃止した語を足すと `deprecated`、「用語」の表に用語集に無い語を足すと `unregistered`、`.py` と、拡張子が無く 1 行目が `#!/usr/bin/env bash` か `#!/usr/bin/env ruby` のファイルに廃止した識別子を足すと `deprecated_code` で `check_failed` になり、`items` に場所と代わりに書く語が出る。PR の本文のファイルに廃止した語を書くと当たる。ベースにある既存の行の廃止した語・インラインコードやコードのコメントの中の語（Kotlin・Rust の入れ子のブロックコメントで、内側の `*/` より後ろの外側のコメントの中と、Ruby の行頭の `=begin`・`=end` の間を含む）・`check.banned.exclude` のファイル・本体と `.ndf/glossary-doc/` は当たらない。`--staged` では、ステージした用語集の規則で当てる。設定が無いと `ok` | 差分でなく全文に当てると既存の行で落ちる。除き方を外すとインラインコードで落ちる。最初の `*/` でコメントを閉じる処理を全言語に当てると、Kotlin・Rust の外側のコメントの識別子で落ちる。拡張子だけで見分けると、shebang のスクリプトの識別子を見逃して落ちる |
 | 条件 3: 当て方の共有 | 当て方を `glossary_lint_decide.py` へ移した後も、`ndf check` の `banned-word` の当たる場所と語が前と同じ | 移すときに当てない語の扱いを落とすと、`banned-word` の結果が変わって落ちる |
 
-詳細設計は別ファイルに書いた（新設する関数が 2 つ以上あるため）: [issue-2884-design-detail.md](./issue-2884-design-detail.md)。新しいモジュール `glossary_migrate.py`（`init` と `split`）は、この詳細設計で足した。
+詳細設計は別ファイルに書いた（新設する関数が 2 つ以上あるため）: [issue-2884-design-detail.md](design-detail.md)。新しいモジュール `glossary_migrate.py`（`init` と `split`）は、この詳細設計で足した。
 
 ## 設計の結果
 

@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5009-requirements.md](./issue-5009-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5009-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 変えるのは、工程の一覧の 1 行を作る処理と、その出力の規約の 2 か所である。太枠が変える箇所である。
 
@@ -21,11 +21,11 @@ graph TD
 
 | 点 | 今の構造 | 根拠 |
 | --- | --- | --- |
-| 失敗の事象 | 状態を `failed` にする事象で、中身は `{"cause": {"kind": …, "detail": …}, "step": …}`。理由の欄は持たない | [plugins/ndf/src/ndf/progress/run.py](../plugins/ndf/src/ndf/progress/run.py) の `_failed_with` |
-| 工程の今の状態 | 状態を持つ事象だけで畳み込み、最後の事象の状態・時刻・理由・中身（`payload`）を持つ。状態を持たない事象（`outputs_recorded` など）は畳み込みに入らないので、失敗のままなら中身は最後の失敗の事象のものである | [plugins/ndf/src/ndf/progress/model.py](../plugins/ndf/src/ndf/progress/model.py) の `fold`・`RowState`、[contracts/workflow/progress.json](../plugins/ndf/contracts/workflow/progress.json) の `events` |
+| 失敗の事象 | 状態を `failed` にする事象で、中身は `{"cause": {"kind": …, "detail": …}, "step": …}`。理由の欄は持たない | [plugins/ndf/src/ndf/progress/run.py](../../plugins/ndf/src/ndf/progress/run.py) の `_failed_with` |
+| 工程の今の状態 | 状態を持つ事象だけで畳み込み、最後の事象の状態・時刻・理由・中身（`payload`）を持つ。状態を持たない事象（`outputs_recorded` など）は畳み込みに入らないので、失敗のままなら中身は最後の失敗の事象のものである | [plugins/ndf/src/ndf/progress/model.py](../../plugins/ndf/src/ndf/progress/model.py) の `fold`・`RowState`、[contracts/workflow/progress.json](../../plugins/ndf/contracts/workflow/progress.json) の `events` |
 | 状態を `failed` にする事象 | `failed` の 1 種類だけで、`pending`・`running` から移る。`failed` から出る事象（打ち直しの `retry` など）は別の状態にする | `progress.json` の `events` |
-| 一覧の 1 行 | 理由（`reason`）はコピーするが、中身はコピーしない。同じ関数を `ndf progress new` も使う | [plugins/ndf/src/ndf/progress/command.py](../plugins/ndf/src/ndf/progress/command.py) の `_row` |
-| 出力の規約 | `items` の要素に `cause` は無い。規約の文書は結果のスキーマから生成する | [plugins/ndf/contracts/schemas/io/progress.result.schema.json](../plugins/ndf/contracts/schemas/io/progress.result.schema.json)、[plugins/ndf/docs/contracts/commands.md](../plugins/ndf/docs/contracts/commands.md)（`ndf check --write-spec` が作る） |
+| 一覧の 1 行 | 理由（`reason`）はコピーするが、中身はコピーしない。同じ関数を `ndf progress new` も使う | [plugins/ndf/src/ndf/progress/command.py](../../plugins/ndf/src/ndf/progress/command.py) の `_row` |
+| 出力の規約 | `items` の要素に `cause` は無い。規約の文書は結果のスキーマから生成する | [plugins/ndf/contracts/schemas/io/progress.result.schema.json](../../plugins/ndf/contracts/schemas/io/progress.result.schema.json)、[plugins/ndf/docs/contracts/commands.md](../../plugins/ndf/docs/contracts/commands.md)（`ndf check --write-spec` が作る） |
 
 受け入れ条件 6 の前提（既存のテストが通ること）を、2026-12-01 に確かめた。`uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress -q -n 4 -k show` で 40 件が通った。
 

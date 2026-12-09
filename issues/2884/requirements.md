@@ -16,7 +16,7 @@
 
 ## 今の姿
 
-用語集は、NDF のコマンド（`ndf records glossary`）が読み書きする。保存先は用語集の設定（`.ndf/glossary.json`）が決める。形式は [glossary-format.md](../plugins/ndf/skills/requirements-design/references/glossary-format.md) が持つ。
+用語集は、NDF のコマンド（`ndf records glossary`）が読み書きする。保存先は用語集の設定（`.ndf/glossary.json`）が決める。形式は [glossary-format.md](../../plugins/ndf/skills/requirements-design/references/glossary-format.md) が持つ。
 
 これまで、用語集に関わるファイルは次の 3 種類だった。
 
@@ -28,7 +28,7 @@
 
 語を足す PR は、本体のそのコンテキストの語の並びの末尾へ語を足し、`render` で作った文書を同じ PR に含める。CI の検査（`.github/workflows/glossary.yml`）は、文書が本体と一致すること（`render --check`）と、意味の説明に廃止した語が無いこと（`meanings`）を見る。
 
-取り込みの衝突を解く手当ては、10 系にはあった（`glossary.py merge`。[ndf-glossary-merge.md](../docs/specifications/ndf-glossary-merge.md)）。11 系の `ndf records glossary` には `render` と `meanings` の 2 つしか無く、衝突は手で解く（glossary-format.md の末尾）。コンテキストごとのファイルに分けた変更（[#1616](https://github.com/devbasex/ai-plugins/issues/1616)）の目的は文書の行数の検査で、本体は 1 ファイルのままである。
+取り込みの衝突を解く手当ては、10 系にはあった（`glossary.py merge`。[ndf-glossary-merge.md](../../docs/specifications/ndf-glossary-merge.md)）。11 系の `ndf records glossary` には `render` と `meanings` の 2 つしか無く、衝突は手で解く（glossary-format.md の末尾）。コンテキストごとのファイルに分けた変更（[#1616](https://github.com/devbasex/ai-plugins/issues/1616)）の目的は文書の行数の検査で、本体は 1 ファイルのままである。
 
 ### なぜ衝突するか（実測）
 
@@ -136,7 +136,7 @@ git は、行の単位で 2 つの変更を突き合わせる。近い行を別�
 
 | 大項目 | 条件 |
 | --- | --- |
-| 移行性 | 受け入れ条件 4 のとおり。移行の手順を書く文書は、用語集の形式の手順書 [glossary-format.md](../plugins/ndf/skills/requirements-design/references/glossary-format.md) である（実装計画の Task 7）。実装の PR の本文の「移行の手順」には、移行で打つコマンドと、この手順書の該当する節へのリンクを載せる。2026-12-03、設計レビューの指摘で変えた。これまでの文は「実装の PR の本文の『移行の手順』には、同じ手順を写して載せる」で、手順書だけを直したときに、リリースの案内に直す前の手順が残るためである。受け入れ条件 4（手順が文書にあること）は変えていない |
+| 移行性 | 受け入れ条件 4 のとおり。移行の手順を書く文書は、用語集の形式の手順書 [glossary-format.md](../../plugins/ndf/skills/requirements-design/references/glossary-format.md) である（実装計画の Task 7）。実装の PR の本文の「移行の手順」には、移行で打つコマンドと、この手順書の該当する節へのリンクを載せる。2026-12-03、設計レビューの指摘で変えた。これまでの文は「実装の PR の本文の『移行の手順』には、同じ手順を写して載せる」で、手順書だけを直したときに、リリースの案内に直す前の手順が残るためである。受け入れ条件 4（手順が文書にあること）は変えていない |
 
 ## 影響
 

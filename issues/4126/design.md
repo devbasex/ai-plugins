@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・受け入れ条件は要求仕様（[issue-4126-requirements.md](./issue-4126-requirements.md)、正は課題 #4126 の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。パスは `plugins/ndf/` からの相対で書く。
+何が起きたか・受け入れ条件は要求仕様（[issue-4126-requirements.md](requirements.md)、正は課題 #4126 の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。パスは `plugins/ndf/` からの相対で書く。
 
 ```mermaid
 flowchart LR
@@ -156,7 +156,7 @@ flowchart LR
 ### 決定 5: 3 つの設計を食い違わせないため、#4049・#4062 の設計の該当する記述をこの文書の読み替えで上書きする
 
 - **質問**: 設計文書を書き換えずに、実装する人がどちらに従うかをどう決めるか
-- **選んだ案**: 下の表の記述は、この文書の決定 1〜4 で読み替える。#4049 の設計は実装の後に確定仕様 [ndf-relay-background-wait.md](../docs/specifications/ndf-relay-background-wait.md) へ移した（下の表の `issue-4049-design-detail.md` は、移す前の文書の名前である）。2 つの設計のほかの記述（行の値・`child`・`relay_role` の振る舞い・テストの残り）は変えない。設計承認ゲートの後、conductor が #4049・#4062・#4101 の課題の本文の「関連」にこの文書を足し、実装計画が読むようにする
+- **選んだ案**: 下の表の記述は、この文書の決定 1〜4 で読み替える。#4049 の設計は実装の後に確定仕様 [ndf-relay-background-wait.md](../../docs/specifications/ndf-relay-background-wait.md) へ移した（下の表の `issue-4049-design-detail.md` は、移す前の文書の名前である）。2 つの設計のほかの記述（行の値・`child`・`relay_role` の振る舞い・テストの残り）は変えない。設計承認ゲートの後、conductor が #4049・#4062・#4101 の課題の本文の「関連」にこの文書を足し、実装計画が読むようにする
 
 | 文書 | 節 | 元の記述 | 読み替え |
 | --- | --- | --- | --- |
@@ -265,7 +265,7 @@ hook とラッパーの振る舞いのテスト（hook が読む値・`child_env
 
 ## どこを変えるか
 
-詳細設計は [issue-4126-design-detail.md](./issue-4126-design-detail.md) にある（新設する関数 3（`identity.env_name`・`identity._env_keys`・規則 `env-key` の `checks.facts.env_key_findings`）のため）。
+詳細設計は [issue-4126-design-detail.md](design-detail.md) にある（新設する関数 3（`identity.env_name`・`identity._env_keys`・規則 `env-key` の `checks.facts.env_key_findings`）のため）。
 
 ## 設計の結果
 

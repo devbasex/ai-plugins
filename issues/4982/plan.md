@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4982-requirements.md](./issue-4982-requirements.md)（まとめの課題 #4982 https://github.com/devbasex/ai-plugins/issues/4982 ）。受け入れ条件は `4982:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-4982-design.md](./issue-4982-design.md)。詳細設計書は [issue-4982-design-detail.md](./issue-4982-design-detail.md)。関数の仕様・処理の順・単体テストの観点は詳細設計書にある
+- 要求仕様: [issue-4982-requirements.md](requirements.md)（まとめの課題 #4982 https://github.com/devbasex/ai-plugins/issues/4982 ）。受け入れ条件は `4982:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-4982-design.md](design.md)。詳細設計書は [issue-4982-design-detail.md](design-detail.md)。関数の仕様・処理の順・単体テストの観点は詳細設計書にある
 - モード: `standard`（`ndf lanes status` の結果と、マシン全体の同時実行数の数え方を変えるため）
 
 ## 修正対象

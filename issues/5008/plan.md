@@ -4,11 +4,11 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5008-requirements.md](./issue-5008-requirements.md)
+- 要求仕様: [issue-5008-requirements.md](requirements.md)
   - 元の Issue: https://github.com/devbasex/ai-plugins/issues/5008
   - 受け入れ条件は `5008:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5008-design.md](./issue-5008-design.md)
-- 詳細設計書: [issue-5008-design-detail.md](./issue-5008-design-detail.md)。関数の仕様・異常系・単体テストの観点はここにある
+- 設計書: [issue-5008-design.md](design.md)
+- 詳細設計書: [issue-5008-design-detail.md](design-detail.md)。関数の仕様・異常系・単体テストの観点はここにある
 - モード: `standard`（worktree の作成とレーンの起動の結果に止まり方が増え、設定のキーも増えるので公開インタフェースが変わり、触るファイルも多いため）
 
 ## 修正対象

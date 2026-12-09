@@ -34,8 +34,8 @@ ndf release-steps: error: argument command: invalid choice: 'guide-head' (choose
 
 これまでの約束と、実際の動きは次のとおりである。
 
-- 見守りプロセスは、新しいバージョンが導入されると、新しいバージョンで起動し直すと約束していた（[見守りプロセスの確定仕様](../docs/specifications/ndf-parallel-unattended-progress.md)）。実際に入れ替わっていたのは実行するプログラムだけで、`ndf` コマンドを探す場所の一覧（環境変数 `PATH`）は古いバージョンのままだった
-- ラッパーは、起動する claude が打つ `ndf` を起動先のバージョンにそろえると約束していた（[プラグインの更新の確定仕様](../docs/specifications/ndf-relay-plugin-update.md)）。見守りプロセスと耐久ワークフローには、同じ処理が無かった
+- 見守りプロセスは、新しいバージョンが導入されると、新しいバージョンで起動し直すと約束していた（[見守りプロセスの確定仕様](../../docs/specifications/ndf-parallel-unattended-progress.md)）。実際に入れ替わっていたのは実行するプログラムだけで、`ndf` コマンドを探す場所の一覧（環境変数 `PATH`）は古いバージョンのままだった
+- ラッパーは、起動する claude が打つ `ndf` を起動先のバージョンにそろえると約束していた（[プラグインの更新の確定仕様](../../docs/specifications/ndf-relay-plugin-update.md)）。見守りプロセスと耐久ワークフローには、同じ処理が無かった
 - 動いているレーンは、起動した時点のバージョンの Skill（手順書）と hook（Claude Code の操作の前後で動く検査）を使い続けた。入れ替わるのは、作業の切れ目やほかの理由で起動し直されたときだけで、新しいバージョンを見つけて起動し直す仕組みは無かった
 
 根本原因は次の 3 つである。
@@ -47,7 +47,7 @@ ndf release-steps: error: argument command: invalid choice: 'guide-head' (choose
 ### エンジニア向けの補足
 
 - 見守りプロセスの移行は `os.execv` で自分を置き換え、環境変数を引き継ぐ（`plugins/ndf/src/ndf/progress/plan/keep.py` の `_hand_migrate`・`_exec_keep`）。子の `ndf lanes run` は `env` を指定せずに起動する（`_popen_run`）
-- エントリポイント `bin/ndf` と `bin/start.py` は、子へ呼び出し元の `PATH` を戻す（[呼び出し元の環境の確定仕様](../docs/specifications/ndf-entrypoint-caller-env.md)。#4029）。このため、新しいバージョンのコードで動くプロセスの子も、古い `bin` を指す `PATH` を受け取る
+- エントリポイント `bin/ndf` と `bin/start.py` は、子へ呼び出し元の `PATH` を戻す（[呼び出し元の環境の確定仕様](../../docs/specifications/ndf-entrypoint-caller-env.md)。#4029）。このため、新しいバージョンのコードで動くプロセスの子も、古い `bin` を指す `PATH` を受け取る
 - 組み立てのプラン（`plugins/ndf/contracts/templates/lanes-release.json`）のステップは、素の `ndf …` を打つので `PATH` で解決される
 - サブコマンドが見守りプロセスを自動で起動し直すときの環境（`keep.restart_env`）は、呼び出し元の `PATH` をそのまま使う
 - 子の `PATH` を起動先のバージョンにそろえる処理は、中継の側にある（`plugins/ndf/src/ndf/domains/relay/session_env.py` の `with_launched_ndf`）
@@ -175,11 +175,11 @@ NDF 11.3.3 → 11.3.4、11.3.4 → 11.3.5。Claude Code、Linux の開発コン�
 | 公開インタフェース | 変わる。動いているレーンの会話が、新しいバージョンの導入の後に自動で起動し直されるようになる。記録に項目が増える。利用者が打つコマンドは変わらず、必要な操作は増えない |
 | 重さ | これまでは、バージョンを上げた直後のまとめたリリースが止まり、人が調べて起動し直すまで進まなかった。従来の回避の手段は、新しいバージョンの `PATH` を持つシェルから見守りプロセスを起動し直し、残った耐久ワークフローを手で止めることだった。この変更の後は、この手での回避は要らなくなる |
 | データ | 計画の記録かラッパーのログに、起動し直しの項目が増える。既存の記録の移行は無い |
-| 既存の振る舞い | バージョンの移り方（環境の作り直し）、古い耐久ワークフローの扱い、動いているレーンの起動し直しが変わる。[確定仕様](../docs/specifications/ndf-parallel-unattended-progress.md) の運用の記述「動いている途中のラッパーのバージョンは入れ替えない」は、ラッパーのプロセスについては変わらない。変わるのは、そのラッパーの下で動くレーンの会話で、新しいバージョンで起動し直すようになる。そのため、この記述のうちレーンの会話に関わる部分を直す |
+| 既存の振る舞い | バージョンの移り方（環境の作り直し）、古い耐久ワークフローの扱い、動いているレーンの起動し直しが変わる。[確定仕様](../../docs/specifications/ndf-parallel-unattended-progress.md) の運用の記述「動いている途中のラッパーのバージョンは入れ替えない」は、ラッパーのプロセスについては変わらない。変わるのは、そのラッパーの下で動くレーンの会話で、新しいバージョンで起動し直すようになる。そのため、この記述のうちレーンの会話に関わる部分を直す |
 
 ## 用語
 
-「用語集のとおり」の用語集は、並列開発の用語集（[docs/glossary/ndf-parallel.md](../docs/glossary/ndf-parallel.md)）と中継の用語集（[docs/glossary/ndf-relay.md](../docs/glossary/ndf-relay.md)）である。
+「用語集のとおり」の用語集は、並列開発の用語集（[docs/glossary/ndf-parallel.md](../../docs/glossary/ndf-parallel.md)）と中継の用語集（[docs/glossary/ndf-relay.md](../../docs/glossary/ndf-relay.md)）である。
 
 | 用語 | 意味 |
 | --- | --- |
@@ -231,9 +231,9 @@ NDF 11.3.3 → 11.3.4、11.3.4 → 11.3.5。Claude Code、Linux の開発コン�
 
 | 項目 | 参照先 / 決めたこと |
 | --- | --- |
-| プロジェクト構造 | コードは `plugins/ndf/src/ndf/`、手順書は `plugins/ndf/skills/` に置く（[AGENTS.md](../AGENTS.md)） |
-| コーディング規約 | `PATH` をバージョンにそろえる規則は 1 か所にまとめ、中継と進行で別々に持たない（今は中継の側にある。[プラグインの更新の確定仕様](../docs/specifications/ndf-relay-plugin-update.md) の「子の `PATH` を起動先のバージョンにそろえる」） |
-| テスト戦略 | 判断は純粋な関数に値を与えて確かめる。時間を待つテストと、子のプロセスや実際の claude を起動するテストは書かない（[見守りプロセスの確定仕様](../docs/specifications/ndf-parallel-unattended-progress.md) の「テスト観点」） |
+| プロジェクト構造 | コードは `plugins/ndf/src/ndf/`、手順書は `plugins/ndf/skills/` に置く（[AGENTS.md](../../AGENTS.md)） |
+| コーディング規約 | `PATH` をバージョンにそろえる規則は 1 か所にまとめ、中継と進行で別々に持たない（今は中継の側にある。[プラグインの更新の確定仕様](../../docs/specifications/ndf-relay-plugin-update.md) の「子の `PATH` を起動先のバージョンにそろえる」） |
+| テスト戦略 | 判断は純粋な関数に値を与えて確かめる。時間を待つテストと、子のプロセスや実際の claude を起動するテストは書かない（[見守りプロセスの確定仕様](../../docs/specifications/ndf-parallel-unattended-progress.md) の「テスト観点」） |
 
 ## 未決
 
@@ -251,7 +251,7 @@ NDF 11.3.3 → 11.3.4、11.3.4 → 11.3.5。Claude Code、Linux の開発コン�
 | S2 | レーンは区切りの良い所（ターンの終わり・待ちに入った時点）で `claude --resume` で起動し直し、待っているレーンはすぐに起動し直す | 同上 | 受け入れ条件 9・10・12。区切りと「待っているレーン」の範囲は前提 4・5 |
 | S3 | バージョンが混ざる時間は次の区切りまでに限り、混ざった状態で正しく動くことは保証しない | 同上 | 受け入れ条件 9・10、含まない |
 | S4 | 起動し直したことと、新旧のバージョンを記録に残す | 同上 | 受け入れ条件 15 |
-| S5 | 形の番号かメジャーバージョンが違うバージョンへは、レーンも起動し直さない | 要求を書いた AI の判断。レーンだけが先に移ると、バージョンの混ざりが広がるため（今の移らない扱いは [見守りプロセスの確定仕様](../docs/specifications/ndf-parallel-unattended-progress.md) の I8） | 前提 2、受け入れ条件 11 |
+| S5 | 形の番号かメジャーバージョンが違うバージョンへは、レーンも起動し直さない | 要求を書いた AI の判断。レーンだけが先に移ると、バージョンの混ざりが広がるため（今の移らない扱いは [見守りプロセスの確定仕様](../../docs/specifications/ndf-parallel-unattended-progress.md) の I8） | 前提 2、受け入れ条件 11 |
 | S6 | バックグラウンドの作業が動いている間は、ターンが終わっていても起動し直さない | 要求を書いた AI の判断。起動し直すと作業の成果が失われるため | 前提 4、受け入れ条件 12 |
 | S7 | 「すぐに」を、新しいバージョンを見つけた後の最初の見回りとする | 要求を書いた AI の判断（原文は時間を示していない） | 受け入れ条件 10 |
 

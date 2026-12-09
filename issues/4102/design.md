@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-要求と受け入れ条件は [issue-4102-requirements.md](./issue-4102-requirements.md)（正は #4102 の本文）にある。
+要求と受け入れ条件は [issue-4102-requirements.md](requirements.md)（正は #4102 の本文）にある。
 
 ```mermaid
 flowchart LR
@@ -240,7 +240,7 @@ sequenceDiagram
 
 ## どこを変えるか
 
-詳細設計は [issue-4102-design-detail.md](./issue-4102-design-detail.md) にある（新設する関数 3（`signals.carry_next`・`_next_path`・`Wrapper._keep_carry`）・シグネチャを変える関数 2（`signals.write_next`・`read_next`）のため。#4049 の `drop_other_busy` を `drop_other_launches` に置き換え、`signals.drop` と定数 `NEXT_FILE` を消し、`Section` と `Launch` に項目が 1 つずつ増える）。
+詳細設計は [issue-4102-design-detail.md](design-detail.md) にある（新設する関数 3（`signals.carry_next`・`_next_path`・`Wrapper._keep_carry`）・シグネチャを変える関数 2（`signals.write_next`・`read_next`）のため。#4049 の `drop_other_busy` を `drop_other_launches` に置き換え、`signals.drop` と定数 `NEXT_FILE` を消し、`Section` と `Launch` に項目が 1 つずつ増える）。
 
 ## 設計の結果
 

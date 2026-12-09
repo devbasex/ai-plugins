@@ -1,11 +1,11 @@
 # #3672 の ai-plugins の値
 
-[issue-3672-design.md](issue-3672-design.md) の「ai-plugins だけの事情」の値の中身・今の運用から変える点・移行の順序と PR への割り当てを置く。
+[issue-3672-design.md](design.md) の「ai-plugins だけの事情」の値の中身・今の運用から変える点・移行の順序と PR への割り当てを置く。
 
 ## ai-plugins の値
 
 ai-plugins のセクションは、種類 `plugin` の既定（設計文書の「代表のリポジトリの種類の既定」）に測った名前を入れたものと一致させる（受け入れ条件 15）。測った名前は、本番ブランチ `main`・プラグイン `ndf`・ランタイム `claude` と `codex`・ワークフロー `release-cd.yml` である。
-決めた理由は [issue-3672-design-decisions.md](issue-3672-design-decisions.md) の決定 12 にある。出典は [issue-3672-design-research.md](issue-3672-design-research.md) にある。
+決めた理由は [issue-3672-design-decisions.md](design-decisions.md) の決定 12 にある。出典は [issue-3672-design-research.md](design-research.md) にある。
 
 | 項目 | 値 | 出典 |
 | --- | --- | --- |
@@ -62,7 +62,7 @@ ai-plugins の工程を動かす NDF は、ai-plugins に入れてある版で�
 
 ### PR への割り当て
 
-ai-plugins では、NDF の版と `.ndf/` の中身がいつも合うように、詳細設計（[issue-3672-design-detail.md](issue-3672-design-detail.md) ）の「ファイル配置」の表のファイルを 3 本の PR に分ける（上の「移行の順序」の手順 1・2・4）。
+ai-plugins では、NDF の版と `.ndf/` の中身がいつも合うように、詳細設計（[issue-3672-design-detail.md](design-detail.md) ）の「ファイル配置」の表のファイルを 3 本の PR に分ける（上の「移行の順序」の手順 1・2・4）。
 
 | PR | 載せるファイル | 削除の一覧の検査のデータ（`scripts/legacy-branch-decl.json`） |
 | --- | --- | --- |
@@ -70,7 +70,7 @@ ai-plugins では、NDF の版と `.ndf/` の中身がいつも合うように�
 | 移行の PR（手順 2。人が main から切って main へ。NDF の工程を通さない） | `.ndf/project.json`・`.ndf/worktree.json`・`.ndf/supervise.json`（`branch-strategy migrate` の出力）、`.github/workflows/release-dev.yml` の削除、`AGENTS.md`・`docs/versioning-and-distribution.md` の 6 つ | この行のファイルを照らす行（D1〜D3・D28・D36 のうち ai-plugins の分）を足す |
 | 宛先の検査の PR（手順 4。新しい NDF の工程で main から切って main へ） | `scripts/check-pr-base.sh`・`.github/workflows/pr-base-guard.yml` の 2 つ | この行のファイルを照らす行（D27）を足す |
 
-影響評価（[issue-3672-design-impact.md](issue-3672-design-impact.md) ）で足したファイルのうち、`CLAUDE.md`・`CONTRIBUTING.md`・`plugins/ndf/README.md`（削除の一覧の D36 で足した分）と `.ndf/pace.json`（`verify` の `--ref`）は、上の表の移行の PR に足す。
+影響評価（[issue-3672-design-impact.md](design-impact.md) ）で足したファイルのうち、`CLAUDE.md`・`CONTRIBUTING.md`・`plugins/ndf/README.md`（削除の一覧の D36 で足した分）と `.ndf/pace.json`（`verify` の `--ref`）は、上の表の移行の PR に足す。
 `.ndf/pace.json` を手順 1 に入れないのは、`{ref}` を置き換える試用のステージが新しい NDF にしか無く、手順 2 の前に旧い NDF が動かす工程で develop からの確かめが止まるためである。
 
 検査のスクリプトに PR の段階を見分ける分岐は持たない。手順 1 のデータに行が無いことだけで、手順 2・4 へ回したファイルを照らさない。
