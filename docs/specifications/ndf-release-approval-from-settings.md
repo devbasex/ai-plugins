@@ -253,12 +253,12 @@ graph TD
 | 却下を書き、キューから外せなかった | `stopped`（`TrailError`） | 写しの結果 | 却下への `answer --resume`（`--resume` 自身の失敗では無し） |
 | 正本を書く前に止まった | `stopped`（`TrailError`・`approval_stale`） | — | 無し |
 
-`present` と `answer` が返す `ndf ci merge` は次の形で、会話のセッションは引数を組み立てない。`--method` はマージ先の設定の `merge.commit`、`--required` は `ci.required_checks`（空なら `--required` も `--budget` も付けない）、`--budget` は `contracts/templates/params.json` の `ci_budget` の既定から組む。
+`present` と `answer` が返す `ndf ci merge` は次の形で、会話のセッションは引数を組み立てない。`--method` はマージ先の設定の `merge.commit`（`--require-method` を添える）、`--required` は `ci.required_checks`（空なら `--required` も `--budget` も付けない）、`--budget` は `contracts/templates/params.json` の `ci_budget` の既定から組む。
 
 ```text
 ndf ci merge --repo <R> --pr <N> --approved-head <提示した HEAD> --approved-base <提示したマージ先> \
   --approved-config <提示した設定のバージョン> --presentation <提示の ID> --approval <承認した正本の ID> \
-  --method <merge.commit> [--required <名前> ... --budget <秒>]
+  --method <merge.commit> --require-method [--required <名前> ... --budget <秒>]
 ```
 
 ### `ndf ci merge` の照合とマージの送り方
@@ -279,10 +279,12 @@ ndf ci merge --repo <R> --pr <N> --approved-head <提示した HEAD> --approved-
 
 | `merge.method` | 確かめ | 送り方 | `--approved-config` を受けたとき |
 | --- | --- | --- | --- |
-| `direct` | 本番のブランチに merge queue が無い | `--method` の方式でマージ | 送らずに `refused`（確定の時点でマージ先の進みを強制できない） |
-| `strict`（規則がある） | 最新のマージが求められ、head が本番の HEAD を含む（比較の GET 1 回） | `--method` の方式でマージ | 送らずに `refused`（マージ先のブランチ名を固定できない） |
+| `direct` | 本番のブランチに merge queue が無い | `--method` の方式でマージ | 送る直前に保護を確かめて送る（承認に結び付いた通常のマージ）。規則が最新化を求めれば `refused` |
+| `strict`（規則がある） | 最新のマージが求められ、head が本番の HEAD を含む（比較の GET 1 回） | `--method` の方式でマージ | 送る直前に保護と本番の先頭を確かめて送る（承認に結び付いた通常のマージ） |
 | `strict`（規則が無い） | head が本番の HEAD を含む | 早送り（`merge_method.fast_forward`。提示が固定した本番のブランチを、照合した HEAD から進んでいないときだけ動かす） | 同じ |
 | `merge-queue` | merge queue があり、キューの方式が `merge.commit` と同じ | REST のマージを送らず、キューへの追加（`enqueuePullRequest`）だけを送る（`github_queue.enqueue_only`） | 下の「照らせる構成」ならキューの検査でも照らし、でなければ NDF だけで照らす経路で入れる（[ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md)） |
+
+**承認に結び付いた通常のマージ**（`--presentation`・`--approval`・`--approved-config` がそろった `direct` と規則のある `strict`）の、送る前に確かめる条件、事前に防げない変更、マージの後に `outputs` で返す差分（`base_drift`・`config_drift`・`approval_revoked`・`stale_base`）と判定できない項目、PR の記録と再実行、利用先の workflow の実行の増分は、[ndf-release-approval-plain-merge.md](ndf-release-approval-plain-merge.md) が正である（ https://github.com/devbasex/ai-plugins/issues/4990 ）。**防げるのは送る直前の照会までで、その後の変更は防げない。** `--approved-config` だけの呼び出しは、この 2 つでは `refused` になる。
 
 `--approved-config` を受けた `merge-queue` のマージは、キューへ追加した後も終わらず、PR がキューを出るまで待って照らし続ける（`ci_queue.merge_bound`・`await_queue`）。
 
@@ -415,7 +417,7 @@ sequenceDiagram
 | `contracts/domains/release-forms-legacy.json` | 以前の `reach` の 5 つの文と、示した操作と届け先の条件 |
 | `contracts/limits/release.dispatch-retry.json` | `requeue`（1）・`binding_seconds`（120）・`retry`（1）・`reopen`（1）・`listed_seconds`（300） |
 | `contracts/limits/github.actions-status.json` | 稼働状況を読む 1 回の往復の上限（10 秒） |
-| `contracts/schemas/result.schema.json` の `outputs` | `merger`・`repo`・`merge_approval`・`dequeue`・`dequeue_cause`・`stale`・`dispatch`・`run_id`・`run_url`・`carry_path`・`carry_question`・`carry_material_path`・`carry_material_sha256` |
+| `contracts/schemas/result.schema.json` の `outputs` | `merger`・`repo`・`merge_approval`・`dequeue`・`dequeue_cause`・`stale`・`dispatch`・`run_id`・`run_url`・`carry_path`・`carry_question`・`carry_material_path`・`carry_material_sha256`（承認に結び付いた通常のマージの値は [ndf-release-approval-plain-merge.md](ndf-release-approval-plain-merge.md)） |
 
 PR のコメントのマーカー（`<!-- ndf:… -->`）:
 
@@ -445,7 +447,7 @@ PR のコメントのマーカー（`<!-- ndf:… -->`）:
 | 停止理由 | 起きる場面 |
 | --- | --- |
 | `approval_stale` | `ndf ci merge`・`dispatch-merge` で、承認の後に HEAD・マージ先・設定のバージョン・有効な回答・主体が変わった。`answer --by mvv` で判定の後に対象が変わった（`JudgmentStale`） |
-| `refused`（`TrailError`） | `present`・`answer` の照合が通らない（資料の行・提示の 4 行・書き手・問うた後の別の回答）、写しかキューから外す処理の失敗。`ndf ci merge` で `merge.method` と GitHub の規則が食い違う・照らせない構成 |
+| `refused`（`TrailError`） | `present`・`answer` の照合が通らない（資料の行・提示の 4 行・書き手・問うた後の別の回答）、写しかキューから外す処理の失敗。`ndf ci merge` で `merge.method` と GitHub の規則が食い違う・NDF が満たしたと確かめられない規則がある。承認に結び付いた通常のマージの停止の種類は [ndf-release-approval-plain-merge.md](ndf-release-approval-plain-merge.md) |
 | 承認待ち（終了コード 10） | 数える承認が無い。CD の判定が承認と数えない（`outputs.stale`） |
 | `stopped`（`ci_pending`） | キューの待ちや workflow の待ちが通算の期限に当たった |
 | `stopped`（ほか） | `dispatch-merge` の起動し直しの上限、人が取り消した実行（`outputs.dispatch: cancelled`） |
@@ -461,7 +463,7 @@ PR のコメントのマーカー（`<!-- ndf:… -->`）:
 - 権限の無い人の書き込みは、数える証跡の条件（token と同じアカウント・編集されていない）で防ぐ
 - `workflow_dispatch` の入力は書き込み権限を持つ人なら任意の文字列で送れるので、`run:` の中へ式で展開しない
 - キューの検査の定義は、ルールセットの `workflows` の規則で固定した SHA で動かす。規則を変えられるのはルールセットを編集できる管理者だけで、管理者の操作は承認者が確かめた範囲の外として扱わない
-- この設計が保証しないこと: 照らせる構成でないキューで、外す側か追加する側の読み直しより先にキューがマージを終えた後の却下は効かない。NDF だけで照らす経路で止められない場合（R1〜R4）とマージ後の知らせ方は [ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md) にある
+- この設計が保証しないこと: 承認に結び付いた通常のマージで、最後の照会からマージの確定までの変更（[ndf-release-approval-plain-merge.md](ndf-release-approval-plain-merge.md) の「事前に防げない変更」）。照らせる構成でないキューで、外す側か追加する側の読み直しより先にキューがマージを終えた後の却下は効かない。NDF だけで照らす経路で止められない場合（R1〜R4）とマージ後の知らせ方は [ndf-ci-merge-queue-self-check.md](ndf-ci-merge-queue-self-check.md) にある
 - 会話の回答の原文と実在のアカウントの login・ID は PR のコメントに書かない
 
 ## 運用
@@ -482,13 +484,13 @@ PR のコメントのマーカー（`<!-- ndf:… -->`）:
 - 主体が `ndf_ci_merge` で `answer --by user` の後に `ndf ci merge` が承認と数え、写しの失敗から `--resume` で補えること。主体ごとの `present`・`answer` の結果が `result.schema.json` を満たすこと
 - 提示し直し・却下・設定の変更・主体の変更・書き手の違い・マージ先の変更の後に、`ndf ci merge` と CD の判定が古い承認を数えないこと。同じ `--after` の承認と却下が 3 つの順で重なっても、最後は却下が有効になること
 - 承認を却下へ変えた後の古い `ndf ci merge` と、提示の後に届け先が手動だけに変わった古いコマンドが `approval_stale` で止まり、キューにあれば外し、新しい承認でキューに入った項目は残すこと
-- `merge.method` ごとに、GitHub の規則と食い違えばマージを送らずに止まり、`merge-queue` では通常のマージを 1 回も送らないこと。`--approved-config` を受けた `direct` と規則がある `strict` が止まること。照らせない構成でキューへ追加しないこと
+- `merge.method` ごとに、GitHub の規則と食い違えばマージを送らずに止まり、`merge-queue` では通常のマージを 1 回も送らないこと。承認に結び付いた `direct` と規則がある `strict` の観点は [ndf-release-approval-plain-merge.md](ndf-release-approval-plain-merge.md) にある
 - キューで待つ間に設定が変わると外れて `approval_stale` になり、期限で外して `--requeue` を返し、再投入の上限を超えないこと。`ndf ci queue-check` が結び付けの記録で照らし、照らす経路の記録を確かめられない項目を失敗にすること
 - `dispatch-merge` が同じ承認で起動を重ねず、後処理の完了の記録だけで `done` を返し、起動の記録・上限・確定・再開・待ち・取り消しの各表のとおりに返すこと
 - 古い形の提示への承認が、標準の古い資料で設定が変わっていなければ引き継がれ、`tag`・届け先・マージを許す規則のどれかが変わると問い直しになること
 - 設計 PR で、`approval_stale` の後に控えを書いて `routes.retry` を打つと、6 つの値がそろえば問い直さずに回答が記録されること。そろわなければ出し直すこと
 - 手順書の場合分け（受け入れ条件 10）は、`.md` の文言を固定するテストを書かず、レビューで確かめた
-- 主なテストは `plugins/ndf/tests/` の `domains/release/test_release_forms.py`・`test_release_materials.py`・`test_trail.py`・`test_trail_legacy.py`・`test_dispatch.py`、`domains/records/test_reading_docs.py`、`adapters/test_ci_cli_target.py`・`test_ci_cli_target_changed.py`・`test_ci_cli_queue_check.py`、`skills/test_release_workflows.py`、`progress/test_gate_answering.py`・`test_run.py`
+- 主なテストは `plugins/ndf/tests/` の `domains/release/test_release_forms.py`・`test_release_materials.py`・`test_trail.py`・`test_trail_legacy.py`・`test_dispatch.py`、`domains/records/test_reading_docs.py`、`adapters/test_ci_cli_target.py`・`test_ci_cli_target_queue_wait.py`・`test_ci_cli_target_changed.py`・`test_ci_cli_queue_check.py`、`skills/test_release_workflows.py`、`progress/test_gate_answering.py`・`test_run.py`
 
 ## 関連リンク
 
