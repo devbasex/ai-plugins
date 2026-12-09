@@ -9270,6 +9270,21 @@
       "code": "plan.child-lease",
       "source": "",
       "pending_source": "issues/4806/design.md"
+    },
+    {
+      "term": "画面モック",
+      "context": "ndf-design",
+      "meaning": "画面を変える設計の成果物。画面と状態ごとの静的な HTML と、それを画面の幅ごとに撮った PNG。Issue のディレクトリの mock/ に置き、設計書の「画面モック」のセクションが画像を指す",
+      "source": "",
+      "pending_source": "issues/5459/design.md"
+    },
+    {
+      "term": "画面モックの検査",
+      "context": "ndf-design",
+      "meaning": "画面モックの不足を設計承認ゲートの前に調べて止める検査（ndf records design mock）。.ndf/design.json の screen_mock を置いたリポジトリでだけ働く",
+      "code": "screen_mock",
+      "source": "",
+      "pending_source": "issues/5459/design.md"
     }
   ]
 }
