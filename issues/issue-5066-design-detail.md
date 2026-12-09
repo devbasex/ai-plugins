@@ -83,9 +83,11 @@ plugins/ndf/src/ndf/
 | 印の状態 | 止まりの文 | 結果に載せるもの | 人がすること |
 | --- | --- | --- | --- |
 | `busy` | 前の確認の担当がまだ動いている | 載せない | 担当が終わってから打ち直す |
-| `abandoned` | 終わり方の分からない担当が残った（`ndf worker run` が強制で終わらされたか、子孫が上限を過ぎても残った）。文に所有の記録と状態のファイルの場所を書く | `outputs.kept_worktrees` に worktree の場所 | 残ったプロセスが無いかを確かめて止め、worktree を外す。記録と状態のファイルは、次の確認の `running_check` が消す |
+| `abandoned` | 終わり方の分からない担当が残った（`ndf worker run` が強制で終わらされたか、子孫が上限を過ぎても残った）。文に所有の記録と状態のファイルの場所と、worktree を外す手順（`git worktree unlock <場所>` の後に `git worktree remove <場所>`）を書く | `outputs.kept_worktrees` に worktree の場所 | 残ったプロセスが無いかを確かめて止め、文の手順で worktree を外す。`git worktree remove` が未保存の変更で断ったら、変更を残すかを人が決める。記録と状態のファイルは、次の確認の `running_check` が消す |
 
 `abandoned` の止まりで場所を返すのは、`drive_gate` の呼ぶ順で `running_check` が回収（`Workspace.ensure` の中の `reclaim`）より前にあるためである。回収は「登録にもディレクトリにも無ければ記録を消す」を持つが、`running_check` で止まる回はそこへ届かない。そのため、外し終えた記録の片付けを `running_check` 自身にも置き、人が worktree を外せば次の確認が進むようにする。
+
+人が手順に従わず、ディレクトリだけを消すこともある。worktree は `git worktree add --lock` で作るので、ディレクトリを消しても Git の登録は lock つきで残り、`git worktree prune` でも消えない。登録が無いことだけを外し終えた条件にすると、この回は記録が消えず、同じ保存先の確認が止まり続ける。そこで `drop_removed` は、ディレクトリが無く、残った登録が `same_owner` でこの記録の確認のものと分かる場合も、外し終えたものとして扱う。その登録は lock を外してから `git worktree prune` で消す。ディレクトリはもう無いので、この片付けで担当や人の作業が失われることは無い。
 
 ### 既存の部品の再利用
 
@@ -157,7 +159,7 @@ plugins/ndf/src/ndf/
 | `add_owned` | `converge/worktree.py` | 新設 | `add_owned(repo: git.Git, store: Path, owned: Owned, reason: str) -> Owned` | `creating` を書き、hook を動かさずに lock つきで作り、`created` にする |
 | `same_owner` | `converge/worktree.py` | 新設 | `same_owner(owned: Owned, block: Mapping[str, str]) -> bool` | Git の登録 1 件が、記録と同じ確認のものかを判定する |
 | `remove_owned` | `converge/worktree.py` | 新設 | `remove_owned(repo: git.Git, store: Path, owned: Owned) -> Optional[str]` | 外してよい条件を確かめて外す。外せなければ理由を返す |
-| `drop_removed` | `converge/worktree.py` | 新設 | `drop_removed(repo: git.Git, store: Path, owned: Owned) -> bool` | worktree の場所が Git の登録にも無く、ディレクトリも無ければ、記録・印・状態のファイルを消して真を返す。ほかは何も変えずに偽を返す。`reclaim` と `running_check` の両方が呼ぶ |
+| `drop_removed` | `converge/worktree.py` | 新設 | `drop_removed(repo: git.Git, store: Path, owned: Owned) -> bool` | worktree のディレクトリが無く、Git の登録も無いか、残った登録が `same_owner` で記録と同じ確認のものなら、外し終えたとみなす。残った登録は `git worktree unlock` の後に `git worktree prune` で消す。その後、記録・印・状態のファイルを消して真を返す。ほかは何も変えずに偽を返す。`reclaim` と `running_check` の両方が呼ぶ |
 | `reclaim` | `converge/worktree.py` | 新設 | `reclaim(repo: git.Git, store: Path, host: str, own_state_dir: Path) -> list[Path]` | 回収の lock を取り、終わった回の worktree と記録を片付け、残した場所を返す。ほかの保存先の記録は、その保存先の `gate.lock` を取れたときだけ扱う |
 
 事後条件: `remove_owned` は `--force` を使わない。理由を返すときは worktree・lock・記録のどれも変えない。
@@ -188,7 +190,7 @@ plugins/ndf/src/ndf/
 | --- | --- |
 | 記録の保存先がこの回の保存先でなく、その保存先の `gate.lock` を待たずに取れない | 触らない（その保存先で確認が動いている） |
 | 実行中の印が `busy` | 触らない |
-| 場所が登録にも無く、ディレクトリも無い | 記録と印・状態のファイルを消す（`drop_removed`） |
+| ディレクトリが無く、登録も無いか、残った登録が同じ確認のもの | 残った登録と、記録と印・状態のファイルを消す（`drop_removed`） |
 | 実行中の印が `abandoned` | worktree には触らず、場所を返す（担当の子孫が残っているかもしれないので人へ戻す） |
 | `same_owner` が偽 | worktree には触らず、場所を返す |
 | 偽でなく、`remove_owned` が理由を返す | 残して、場所を返す |
@@ -215,7 +217,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | `held_reason`・`parse_holder` | `id=` が往復する | `id=` の無い既存の理由が読める | — |
 | `write_owned`・`owned_records` | 書いた記録が読める | 別のホストは返さない | 壊れた記録を飛ばす |
 | `add_owned` | 記録が `created` になる | 作る前に `creating` がある | 作れないと `GitError` |
-| `drop_removed` | 登録もディレクトリも無い記録と、印・状態のファイルが消える | 登録だけが残る、ディレクトリだけが残る回は偽で何も消さない | — |
+| `drop_removed` | 登録もディレクトリも無い記録と、印・状態のファイルが消える | ディレクトリだけを消し、lock つきの登録が残った回は、登録・記録・印・状態のファイルが消える | ディレクトリが残る回と、残った登録が別の確認のもの（`id=` が違う）の回は偽で何も消さない |
 | `same_owner` | `id=` が一致 | `unlocking` で HEAD が一致し lock が無い | 場所だけの一致は偽 |
 | `remove_owned` | 記録と印が消える | push 済みのコミットが HEAD | 追跡しないファイル・無視されるファイル・別の HEAD で残る |
 | `reclaim` | 別の保存先の回の残りを外す | 外し済みの記録を消す | 回収の lock が取られていれば飛ばす。記録の保存先の `gate.lock` が取られていれば、印が空いていて変更が無くてもその記録を飛ばす。印が `abandoned` なら外さずに場所を返す |
@@ -269,7 +271,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `busy` | lock を取れない | 同じ印の担当が動いている | lock の取得 | `AlreadyBusy` を送出し、`worker` の入口が `precondition` にする | `precondition`、終了コード 3 | Claude Code を起動しない |
-| `busy` | 上限を過ぎてもセッションの子孫が終わらない | 担当がセッションを抜けない常駐のプロセスを残した | `Descendants.wait` | 状態に `left` を書いて `LeftBehind` を送出し、`worker` の入口が `precondition` にする | `precondition`、終了コード 3。gate の結果は `outputs.kept_worktrees` | 状態が `left` のまま残るので、gate と回収は worktree を外さない。人が残ったプロセスを止め、worktree を外す。記録と状態のファイルは、次の確認の `running_check` が消す |
+| `busy` | 上限を過ぎてもセッションの子孫が終わらない | 担当がセッションを抜けない常駐のプロセスを残した | `Descendants.wait` | 状態に `left` を書いて `LeftBehind` を送出し、`worker` の入口が `precondition` にする | `precondition`、終了コード 3。gate の結果は `outputs.kept_worktrees` | 状態が `left` のまま残るので、gate と回収は worktree を外さない。人が残ったプロセスを止め、止まりの文の手順で worktree を外す。記録と状態のファイルは、次の確認の `running_check` が消す |
 | `busy` | `ndf worker run` が強制で終わらされた | 人や OS が止めた | 次に `busy_state` を呼んだ側 | 状態が `running` のまま残る | 同じ保存先の次の確認は `running_check` で `precondition`（終わり方の分からない担当が残った）。記録と状態のファイルの場所を文に書き、`outputs.kept_worktrees` に worktree を載せる | 上と同じく人へ戻す |
 | `become_subreaper` | `prctl` が使えない | Linux でない、呼び出しの失敗 | 戻り値 | 偽を返し、候補を `session_processes` にする | 出力は変わらない | — |
 
