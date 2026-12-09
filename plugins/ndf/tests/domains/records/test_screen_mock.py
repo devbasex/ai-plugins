@@ -62,7 +62,7 @@ HEAD = "0123abcd"
 PATTERNS = ("src/pages/**/*",)
 
 
-def _design(section: str = "", files: str = "`plugins/ndf/README.md`", issue: int = 5459) -> str:
+def _design(section: str = "", files: str = "`plugins/ndf/src/ndf/cli.py`", issue: int = 5459) -> str:
     """「設計の結果」の表と、任意の「画面モック」のセクションを持つ設計書の本文。"""
     head = f"| {inputs_decide.ISSUE_COLUMN} | {inputs_decide.HANDLING_COLUMN} | 統合先 | {inputs_decide.FILES_COLUMN} |"
     results = f"{inputs_decide.RESULTS_HEADING}\n\n{head}\n| --- | --- | --- | --- |\n| #{issue} | 直す | — | {files} |\n"
