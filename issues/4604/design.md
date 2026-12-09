@@ -11,7 +11,7 @@ CI の待ちはチェックの一覧が空のときだけ衝突を確かめて�
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4604-requirements.md](./issue-4604-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4604-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 CI の待ちは、止めるかを監視に聞く。監視は `plugins/ndf/src/ndf/adapters/ci.py` の `NoChecks` で、`Watch.decided` に差し込む。監視に聞くのは、読み取り（同じファイルの `read`）の判定が「待つ（`pending`）」の間だけである。判定が `missing` になると、監視に聞かずに待ちを終える。
 
@@ -179,7 +179,7 @@ graph TD
 | 6 | 一覧が空で衝突している PR は `base_conflict` を返す（#5230 のテストを保つ） | 一覧が空の場面の確かめを外すと落ちる |
 | 同じ監視の呼び手 | `ndf ci merge --required` でも、条件 1 の場面で `base_conflict` を返す | 監視の外で衝突を確かめる形に戻すと、`merge` の側だけ `precondition` になり落ちる |
 
-詳細設計（`NoChecks` に項目を足してシグネチャが変わるので別ファイル）: [issue-4604-design-detail.md](./issue-4604-design-detail.md)
+詳細設計（`NoChecks` に項目を足してシグネチャが変わるので別ファイル）: [issue-4604-design-detail.md](design-detail.md)
 
 ## 設計の結果
 

@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5392-requirements.md](./issue-5392-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5392 ）。受け入れ条件は `5392:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5392-design.md](./issue-5392-design.md)・詳細設計書: [issue-5392-design-detail.md](./issue-5392-design-detail.md)
+- 要求仕様: [issue-5392-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5392 ）。受け入れ条件は `5392:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5392-design.md](design.md)・詳細設計書: [issue-5392-design-detail.md](design-detail.md)
 - モード: `standard`（スプリントの課題が 5 件あり、承認の前の確認が作業場所と設計 PR へ書く振る舞いを変えるため）
 
 ## 修正対象

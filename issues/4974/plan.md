@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4974-requirements.md](./issue-4974-requirements.md)
-- 設計書: [issue-4974-design.md](./issue-4974-design.md)（詳細設計は設計書の「どこを変えるか」に畳んだ）
+- 要求仕様: [issue-4974-requirements.md](requirements.md)
+- 設計書: [issue-4974-design.md](design.md)（詳細設計は設計書の「どこを変えるか」に畳んだ）
 - モード: standard（スプリントの入力の値。課題が 2 件のスプリントなので、実装計画は省けない）
 
 ## 修正対象

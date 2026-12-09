@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5357-requirements.md](./issue-5357-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5357-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 この文書で使う、NDF の中の呼び名は次のとおりである。
 
@@ -15,10 +15,10 @@
 | conductor | 1 つのスプリントの工程（設計・実装・レビュー・承認の待ち）を進める AI のセッション |
 | オーガナイザー | 複数のスプリントを並行に進めるときに、それぞれの conductor を束ねて調整する AI のセッション |
 | 相手役・判定役・修正担当 | cross-review（複数の AI で PR をレビューする NDF の工程）の役。相手役は指摘を出すレビュー担当の AI（codex・kiro）、判定役は相手役の指摘が妥当かを確かめ、退けることもある AI、修正担当は指摘を直す AI である |
-| 保護の種類（`protect`） | 指摘に付くマーカーで、秘密・認証認可・利用者のデータ・戻せない操作・人の安全のどれに関わるかを示す。相手役と判定役が付ける。種類の一覧と付け方の正本は、cross-review の指摘の基準（[review-criteria.json](../plugins/ndf/contracts/data/review-criteria.json) の `kinds.protect` と `protect`）にある |
-| C・P の番号・レッドライン | 「必ず人の承認が要る操作」の表の番号。C は NDF の共通原則（[ndf-common-principles.md](../plugins/ndf/contracts/data/ndf-common-principles.md)）の表、P はプロジェクト MVV の表にある。これらの操作をレッドラインと呼ぶ。この設計で照合する番号は、NDF の共通原則と承認済みのプロジェクト MVV にある「必ず人の承認が要る操作」の表で確認する |
+| 保護の種類（`protect`） | 指摘に付くマーカーで、秘密・認証認可・利用者のデータ・戻せない操作・人の安全のどれに関わるかを示す。相手役と判定役が付ける。種類の一覧と付け方の正本は、cross-review の指摘の基準（[review-criteria.json](../../plugins/ndf/contracts/data/review-criteria.json) の `kinds.protect` と `protect`）にある |
+| C・P の番号・レッドライン | 「必ず人の承認が要る操作」の表の番号。C は NDF の共通原則（[ndf-common-principles.md](../../plugins/ndf/contracts/data/ndf-common-principles.md)）の表、P はプロジェクト MVV の表にある。これらの操作をレッドラインと呼ぶ。この設計で照合する番号は、NDF の共通原則と承認済みのプロジェクト MVV にある「必ず人の承認が要る操作」の表で確認する |
 | プロジェクト MVV・Value <番号> | プロジェクトの Mission・Vision・Value を書いた方針の文書（このリポジトリでは `.ndf/mvv.md`）。Value <番号> はその中の Value の項目を指す |
-| MVV 判定 | 承認ゲートの前に、AI が変更をプロジェクト MVV と照合する判定。利用者への承認依頼を省く条件は [pace.md](../plugins/ndf/skills/development-workflow/references/pace.md) の「MVV 判定」 にある。この設計が足すレビューの保留の扱いは決定 8 にある |
+| MVV 判定 | 承認ゲートの前に、AI が変更をプロジェクト MVV と照合する判定。利用者への承認依頼を省く条件は [pace.md](../../plugins/ndf/skills/development-workflow/references/pace.md) の「MVV 判定」 にある。この設計が足すレビューの保留の扱いは決定 8 にある |
 | 設計の不足（`design_gap`） | #5304 が足す、指摘の見送りの区分。修正担当が、承認済みの設計どおりでは直せない指摘を、コードを変えずに返すときに使う |
 | 停止の台帳 | cross-review が設計へ戻るために止めた事実（停止の `key` と停止の全体）と、conductor が渡した受け取り（`key` と処置）を残す記録。`--state-dir` の指定によらず、状態ファイルの既定の置き場（`.ndf/` の追跡しないディレクトリ）に PR ごとに 1 つ置く。形は詳細設計の「駆動と結果」にある |
 | マーカー | 設計書や Issue の本文に書く、機械で探せる HTML コメント（#5304 の決定 7 の形。例: `<!-- ndf-design-gap: <key> -->`）。同じ指摘を 2 度記録しないためと、処置が済んだことを確かめるために探す |
@@ -617,7 +617,7 @@ GitHub の失敗の分け方は、どの行も同じである。応答が届か�
 | 16 | 設計文書の名前（`issues/issue-<番号>-design*.md`）でないファイル（`light` の受け入れ条件のファイルなど）は、今と同じく `--base` の検査の対象にならない | 設計文書の名前の規則（`issue_docs.DESIGN_FILE`）の外のファイルにも新しい規則を当てると落ちる |
 | 境界の時点の応答をテストの入力に含めるか | 含める（形の出所: 2026-12-08 06:14（JST）の実測・`merged`・`merge_commit_sha`・`head.sha`・`base.ref`・`changed_files`・`number`・`labels`・`body`） | マージの前後（`merged` が偽で `merge_commit_sha` がある応答と、真の応答）と、変えたファイルの 100 件の境（`changed_files` が 101 で 2 ページ目に設計書がある応答）と、`filed` で渡した番号に無い Issue（空の辞書）を、作り物の値で組んだ応答としてテストの入力に含める |
 
-詳細設計は [issue-5357-design-detail.md](./issue-5357-design-detail.md) にある（新設する関数が 2 つ以上あり、シグネチャを変える関数もあるので別ファイルにした）。
+詳細設計は [issue-5357-design-detail.md](design-detail.md) にある（新設する関数が 2 つ以上あり、シグネチャを変える関数もあるので別ファイルにした）。
 
 ## 設計の結果
 
