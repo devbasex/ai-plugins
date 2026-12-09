@@ -14,7 +14,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters.github_rules import glob_match
 from ndf.contracts import facts, pr_body
-from ndf.core.plan import inputs_decide, queue_decide
+from ndf.core.plan import inputs_decide, issue_paths, queue_decide
 from ndf.domains.records import files
 
 # 設定のファイル（保存先の表 ndf-files の行）と、形を決めるスキーマ（`contracts/schemas/ndf-settings/<行の id>.schema.json`）
@@ -132,7 +132,7 @@ def touched_files(designs: Mapping[str, str], issues: Sequence[int], unit_files:
 
 def _folder_issues(folder: str) -> list[int]:
     """Issue のディレクトリの名前（`4336-4592`）の番号。"""
-    return [int(part) for part in folder.rstrip("/").rsplit("/", 1)[-1].split("-") if part.isdigit()]
+    return sorted(issue_paths.name_numbers(issue_paths.ISSUE_DIR, folder.rstrip("/").rsplit("/", 1)[-1]))
 
 
 def _lack(rule: str, name: str) -> dict[str, str]:
