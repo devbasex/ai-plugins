@@ -21,7 +21,7 @@ def declare(main: Path, run_git: Callable, extra: dict) -> None:
 def compose_testenv_targets(
     main: Path, run_git: Callable, branches: list[str], fake: FakeShell, e2e: dict, shared_store: Optional[dict] = None
 ) -> list[testenv.Target]:
-    """compose のテスト環境を宣言し、ブランチごとに worktree を作ってテスト環境の対象を返す（`shared_store` は渡したときだけ書く）。"""
+    """compose のテスト環境を設定し、ブランチごとに worktree を作ってテスト環境の対象を返す（`shared_store` は渡したときだけ書く）。"""
     (main / "compose.yml").write_text("services: {}\n", encoding="utf-8")
     section: dict = {"port_band": [20000, 21000], "port_roles": {"http": 1}, "shared_network": "ndf-shared",
                      "test_kinds": {"e2e": e2e}}  # fmt: skip

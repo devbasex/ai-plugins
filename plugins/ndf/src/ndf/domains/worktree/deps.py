@@ -72,7 +72,7 @@ def safe_relative(rel: str) -> bool:
 OUTSIDE = "outside"
 SYMLINK = "symlink"
 REAL_OUTSIDE = "real_outside"
-MISSING = "missing"
+MISSING = "file_missing"
 
 
 def check_file_under(base: Path, rel: str) -> tuple[str, Optional[str]]:
