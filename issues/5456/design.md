@@ -456,6 +456,8 @@ flowchart TD
 | I6 | `project` が `<リポジトリ>-wt-` で始まるか、compose のプロジェクト名に使えない文字を含むと、共用のモードの操作が `precondition` で止まる | 検査を飛ばすと落ちる |
 | 決定 8 | 個人設定に `testenv.shared_store` と `testenv.expose` を書いても、重ねた後の設定に現れない。両方を落として空になった `testenv` は反映しない | 除外を外すと落ちる |
 
+詳細設計（新設する関数が 2 つ以上あるため別ファイル）: [design-detail.md](./design-detail.md)
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
