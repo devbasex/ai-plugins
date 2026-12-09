@@ -41,9 +41,9 @@ NDF の並列開発計画（以下、計画）は、複数の課題を同時に�
 
 ### エンジニア向けの補足
 
-- 知らせの種類: [plugins/ndf/src/ndf/progress/plan/run_decide.py](../plugins/ndf/src/ndf/progress/plan/run_decide.py) の `LAUNCH_FAILED`・`LANE_STALLED`・`HALT_FAILED`
-- 読み直しの間隔: [plugins/ndf/contracts/limits/parallel-run.poll.json](../plugins/ndf/contracts/limits/parallel-run.poll.json) の 60 秒
-- 計画の処理の全体: [plugins/ndf/src/ndf/progress/plan/run.py](../plugins/ndf/src/ndf/progress/plan/run.py) の冒頭
+- 知らせの種類: [plugins/ndf/src/ndf/progress/plan/run_decide.py](../../plugins/ndf/src/ndf/progress/plan/run_decide.py) の `LAUNCH_FAILED`・`LANE_STALLED`・`HALT_FAILED`
+- 読み直しの間隔: [plugins/ndf/contracts/limits/parallel-run.poll.json](../../plugins/ndf/contracts/limits/parallel-run.poll.json) の 60 秒
+- 計画の処理の全体: [plugins/ndf/src/ndf/progress/plan/run.py](../../plugins/ndf/src/ndf/progress/plan/run.py) の冒頭
 
 ## 何を足すか・変えるか
 

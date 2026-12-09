@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・受け入れ条件は要求仕様（[issue-4061-4062-4064-requirements.md](./issue-4061-4062-4064-requirements.md)、正は各課題の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。パスは `plugins/ndf/` からの相対で書く。
+何が起きたか・受け入れ条件は要求仕様（[issue-4061-4062-4064-requirements.md](../issue-4061-4062-4064-requirements.md)、正は各課題の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。パスは `plugins/ndf/` からの相対で書く。
 
 **3 つを 1 本にまとめた理由**: どれも hook の guard が「自分が何に対して書いてよいか」を入力から決められないことが原因である。#4061 は会話を、#4064 は先の guard の判定を知らない。#4062 は #4061 が頼る環境変数の契約の載せ漏れである。直すファイル（`hooks/guards/ask.py`・#4049 の `relay_busy.py`・`relay/signals.py`）も重なる。
 
@@ -32,7 +32,7 @@ flowchart LR
 | --- | --- | --- |
 | 中継の対象の判定 | hook は `NDF_RELAY_DIR` がディレクトリなら中継の下とする（`signals.relay_dir`）。止めた前の起動は `NDF_RELAY_LAUNCH` と `launch.json` を照らして外す（#3814）が、入れ子の claude は同じ起動の ID を持つので通る | `relay/signals.py` |
 | 中継の保存先へ書く guard | `ask-forward`（質問を書く・オーガナイザーへも書く）・`ask-closed`（閉じた質問を消す）・`ask-answered`（答えた質問を消す）・`relay-marker`（`next.json`）。`context-limit` は中継の下かで案内の文を変える | `hooks/guards/ask.py`・`ask_clear.py`・`relay_mark.py`・`context_limit.py` |
-| #4049 の見分け | ラッパーが子の会話の ID を `NDF_RELAY_SESSION` で渡し、`relay-busy` の `is_child(env, session_id)` が入力の `session_id` と照らす。背景の作業の記録だけに使う | 確定仕様 [ndf-relay-background-wait.md](../docs/specifications/ndf-relay-background-wait.md) の決定 3 |
+| #4049 の見分け | ラッパーが子の会話の ID を `NDF_RELAY_SESSION` で渡し、`relay-busy` の `is_child(env, session_id)` が入力の `session_id` と照らす。背景の作業の記録だけに使う | 確定仕様 [ndf-relay-background-wait.md](../../docs/specifications/ndf-relay-background-wait.md) の決定 3 |
 | 子の環境の組み立て | `session_env.child_env` が環境変数の契約の `child` の列（`drop`・`set`）で作り、ラッパーがその後に `signals.launch_env` の 2 つを重ねる。`ndf plan` の `claude -p` は `adapters/run_log.child_process_env`（今の環境の写し）で起動し、契約の列を通らない | `relay/session_env.py`・`relay/wrapper.py` の `_start`・`adapters/claude.py` |
 | 環境変数の契約 | `NDF_RELAY_DIR` の行はあり、`NDF_RELAY_LAUNCH` の行は無い。載せ漏れを落とす検査は無い | `contracts/domains/env.json` |
 | dispatch | guard を `order` の順に呼び、判定を 1 つにまとめる。`fail_closed` でない `deny` は同じ拒否を数えて案内へ下げる。後の guard は先の判定を受け取らない | `hooks/dispatch.py` の `run` |
@@ -312,7 +312,7 @@ flowchart LR
 
 ## どこを変えるか
 
-詳細設計は [issue-4061-4062-4064-design-detail.md](./issue-4061-4062-4064-design-detail.md) にある（新設する関数 1（`signals.relay_role`）・シグネチャを変える関数 3（`dispatch.run`・`ask.on_deadline`・`relay_busy.on_deadline`）のため。`GuardServices` に項目が 1 つ増え、#4049 の `relay_busy._target` は `signals.relay_role` へ移して消す）。
+詳細設計は [issue-4061-4062-4064-design-detail.md](design-detail.md) にある（新設する関数 1（`signals.relay_role`）・シグネチャを変える関数 3（`dispatch.run`・`ask.on_deadline`・`relay_busy.on_deadline`）のため。`GuardServices` に項目が 1 つ増え、#4049 の `relay_busy._target` は `signals.relay_role` へ移して消す）。
 
 ## 設計の結果
 

@@ -37,9 +37,9 @@
 
 | 待ち | 今の NDF の結果と手順が求めること | 待ちが解けた後の続き方 | 根拠 |
 | --- | --- | --- | --- |
-| フェーズの待ち | `ndf progress next` が「応答を終える（耐久ワークフローが起動し直す）」を返す | 耐久ワークフローが conductor を起動し直す | `plugins/ndf/src/ndf/progress/run_view.py` の待ちの結果、[parallel.md](../plugins/ndf/skills/development-workflow/references/parallel.md) の「フェーズの待ちの行の待つ先が無くなった」 |
-| リリース承認ゲートの回答待ち | レーンからは承認を問わず、オーガナイザーがまとめたリリースで扱う。`ndf lanes status` はレーンを `waiting_answer`、`ndf progress wait` は待たずに承認ゲートの結果（終了コード 10）を返す。conductor がターンを終えることは、今の結果にも手順にも書かれていない | 回答の後に耐久ワークフローが conductor を起動し直す | [parallel.md](../plugins/ndf/skills/development-workflow/references/parallel.md) の「まとめたリリース」 |
-| バックグラウンドの作業の完了待ち | 待つときはバックグラウンドで起動して完了の通知を待つ | Claude Code の完了の通知で次のターンが始まる | [waiting.md](../plugins/ndf/skills/development-workflow/references/waiting.md) の「許す待ち方」と「待つ相手ごとの手」（サブエージェントは完了通知を待つ） |
+| フェーズの待ち | `ndf progress next` が「応答を終える（耐久ワークフローが起動し直す）」を返す | 耐久ワークフローが conductor を起動し直す | `plugins/ndf/src/ndf/progress/run_view.py` の待ちの結果、[parallel.md](../../plugins/ndf/skills/development-workflow/references/parallel.md) の「フェーズの待ちの行の待つ先が無くなった」 |
+| リリース承認ゲートの回答待ち | レーンからは承認を問わず、オーガナイザーがまとめたリリースで扱う。`ndf lanes status` はレーンを `waiting_answer`、`ndf progress wait` は待たずに承認ゲートの結果（終了コード 10）を返す。conductor がターンを終えることは、今の結果にも手順にも書かれていない | 回答の後に耐久ワークフローが conductor を起動し直す | [parallel.md](../../plugins/ndf/skills/development-workflow/references/parallel.md) の「まとめたリリース」 |
+| バックグラウンドの作業の完了待ち | 待つときはバックグラウンドで起動して完了の通知を待つ | Claude Code の完了の通知で次のターンが始まる | [waiting.md](../../plugins/ndf/skills/development-workflow/references/waiting.md) の「許す待ち方」と「待つ相手ごとの手」（サブエージェントは完了通知を待つ） |
 
 **根本原因**: `/goal` の終わりの条件が「行が終わったとき」だけで、上の 3 つの待ちでターンを終えることを含んでいない。待ちの間は行が終わらないので、`/goal` の判定はターンの終わりのたびに作業を続けさせる。conductor には打てる操作が無いため、同じ報告をくり返すか（11-30・12-01 の場面）、待つ手段として質問を出すか（11-26 の場面）、待つ手段として待ちのコマンドを打ち続ける（12-06〜07 の場面）ことになる。待ちのコマンドは待つだけでも計画の DB の書き込みの排他を取るため、レーンが増えるほど DB が混む。11-26 の場面の原因が `/goal` の判定であることは、記録で確かめていない（Issue の報告者の推測。下の「未決」）。
 

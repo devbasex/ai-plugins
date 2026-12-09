@@ -1,6 +1,6 @@
 # 工程の進行表の作り: データ構造・入出力の契約・処理の流れ（#3092）
 
-[issue-3092-design.md](issue-3092-design.md) の続きである。決定の番号・不変条件（I<番号>）・機能（F<番号>）・調査の番号（STD・LIB）はそちらを指す。語（conductor・オーガナイザー・レーン・耐久ワークフローなど）と、受け入れ条件・要求の番号の参照先は、そちらの「語と参照先」にある。
+[issue-3092-design.md](design.md) の続きである。決定の番号・不変条件（I<番号>）・機能（F<番号>）・調査の番号（STD・LIB）はそちらを指す。語（conductor・オーガナイザー・レーン・耐久ワークフローなど）と、受け入れ条件・要求の番号の参照先は、そちらの「語と参照先」にある。
 
 ## 構成要素の図と配置
 
@@ -173,7 +173,7 @@ erDiagram
 
 | 階層 | 行の状態 | 進行表全体の状態 |
 | --- | --- | --- |
-| スプリント | 未着手・実行中・終了・失敗・無効・中止（要求の S5。[issue-3092-requirements.md](issue-3092-requirements.md) の「起票者の推定」） | 実行中・完了・中止 |
+| スプリント | 未着手・実行中・終了・失敗・無効・中止（要求の S5。[issue-3092-requirements.md](requirements.md) の「起票者の推定」） | 実行中・完了・中止 |
 | レーン | 未着手・実行中・完了・中止 | （持たない。計画の進行表から読む） |
 | 計画 | （レーンの行は状態を持たず、レーンの進行表から出す） | 未着手・実行中・完了・中止 |
 
@@ -313,7 +313,7 @@ CI は `pytest.yml` の PostgreSQL のサービスで 2 回目を流す。
 | `await` | 承認の答えの送り先を `progress.py answer` と同じ経路に替える | 引数を保つ |
 | `request close <計画名> <依頼の ID> --reason <理由>` | 答えていない依頼を、採らずに `request_closed`（理由つき）で閉じる。`lane add`・`set` で応えたときは、その副命令が同じ事象を書く | 新しく足す副命令。既存の副命令と引数は変えない |
 
-**計画の中止。** `stop` は上の 2 つの事象を書く。その後、今と同じく停止の指示を受けた耐久ワークフローが、起動済みのレーンへ `relay.py stop` を打ってレーンの conductor を止める。停止の手順は [docs/specifications/ndf-parallel-organizer.md](../docs/specifications/ndf-parallel-organizer.md) にある。耐久ワークフローはそこで終わらず、実行中の行が残るレーンを次の 1 周から `parallel.launch` で起こす。起こすときの最初の入力は `progress.py cancel <スプリントの進行表の ID> --reason 計画の中止` である。起きた conductor が中止を書き、同じトランザクションで行が終わる（決定 17）。承認待ちのスプリントにはプロセスが無いが、`cancel` が待ちの実行を `DBOS.cancel_workflow` で取り消す（決定 6）。止める前に `progress.py next` を打っていた conductor もある。そのために、進行表のワークフローは工程を始める前に計画の進行表の状態を読む。中止なら工程を始めずに `stopped`（`metrics.plan_cancelled: true`）で返す。conductor はこれを受けて `progress.py cancel` を打つ。耐久ワークフローは、実行中の行が無くなったら `stopped` で終わる（E15）。
+**計画の中止。** `stop` は上の 2 つの事象を書く。その後、今と同じく停止の指示を受けた耐久ワークフローが、起動済みのレーンへ `relay.py stop` を打ってレーンの conductor を止める。停止の手順は [docs/specifications/ndf-parallel-organizer.md](../../docs/specifications/ndf-parallel-organizer.md) にある。耐久ワークフローはそこで終わらず、実行中の行が残るレーンを次の 1 周から `parallel.launch` で起こす。起こすときの最初の入力は `progress.py cancel <スプリントの進行表の ID> --reason 計画の中止` である。起きた conductor が中止を書き、同じトランザクションで行が終わる（決定 17）。承認待ちのスプリントにはプロセスが無いが、`cancel` が待ちの実行を `DBOS.cancel_workflow` で取り消す（決定 6）。止める前に `progress.py next` を打っていた conductor もある。そのために、進行表のワークフローは工程を始める前に計画の進行表の状態を読む。中止なら工程を始めずに `stopped`（`metrics.plan_cancelled: true`）で返す。conductor はこれを受けて `progress.py cancel` を打つ。耐久ワークフローは、実行中の行が無くなったら `stopped` で終わる（E15）。
 
 ### 環境変数と設定
 
@@ -359,7 +359,7 @@ sequenceDiagram
 ```
 
 承認ゲートとリリースの結果の待ちは `listen` のアクティビティが DBOS の受信で待つ。答えが DB に無ければ、実行を途中のまま残して `gate` で返す（決定 7）。答えは `progress.py answer` が DBOS の送信と `answered` の事象で書く。
-`listen` のアクティビティは、受信の前に今の改訂のその行の `answered` の事象を読み、あれば受信を待たずにそれを使う（決定 21）。この流れが頼る DBOS の挙動の実測は [issue-3092-design-dbos-behavior.md](issue-3092-design-dbos-behavior.md) にある。
+`listen` のアクティビティは、受信の前に今の改訂のその行の `answered` の事象を読み、あれば受信を待たずにそれを使う（決定 21）。この流れが頼る DBOS の挙動の実測は [issue-3092-design-dbos-behavior.md](design-dbos-behavior.md) にある。
 
 ### 工程の行の状態
 

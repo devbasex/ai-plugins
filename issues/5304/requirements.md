@@ -21,7 +21,7 @@ NDF の cross-review は、Pull Request（以下 PR）を複数の AI でレビ�
 
 ## 今の姿
 
-cross-review の修正担当は、ラウンドごとに相手役（レビュー担当の AI）の指摘を受け取り、1 件ずつ直すか、理由を添えて見送る。ラウンドの枠（決まった回数）を使い切る最後のラウンドで責了の条件がそろえば、修正担当の自己レビューと関連するテストの結果をもって終える。この終わり方を「責了」と呼ぶ（#4850 で追加）。重大な指摘（critical）を直した場合は責了にせず、別のレビュー担当（相手役）がその修正を読み直す。未解決の指摘が無くなって終わることは「収束」と呼ぶ。修正担当への指示の作り方は、cross-review の手順書 [02-fix-and-rotation.md](../plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md) と、ラウンドを決まった回数で終える確定仕様 [cross-review-bounded-rounds.md](../docs/specifications/cross-review-bounded-rounds.md) が定めている。
+cross-review の修正担当は、ラウンドごとに相手役（レビュー担当の AI）の指摘を受け取り、1 件ずつ直すか、理由を添えて見送る。ラウンドの枠（決まった回数）を使い切る最後のラウンドで責了の条件がそろえば、修正担当の自己レビューと関連するテストの結果をもって終える。この終わり方を「責了」と呼ぶ（#4850 で追加）。重大な指摘（critical）を直した場合は責了にせず、別のレビュー担当（相手役）がその修正を読み直す。未解決の指摘が無くなって終わることは「収束」と呼ぶ。修正担当への指示の作り方は、cross-review の手順書 [02-fix-and-rotation.md](../../plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md) と、ラウンドを決まった回数で終える確定仕様 [cross-review-bounded-rounds.md](../../docs/specifications/cross-review-bounded-rounds.md) が定めている。
 
 2026-12-06 の `main`（NDF 11.3.1 の後、f69a9d9ca）で、修正担当への指示に入るものと入らないものは次のとおりだった。
 
@@ -39,7 +39,7 @@ cross-review の修正担当は、ラウンドごとに相手役（レビュー�
 
 これまで、修正担当が直してよい範囲の決まりは無かった。設計の外に出ないと直せない指摘を受けたときの流れも無かった。修正担当は、範囲の外の指摘を見送れるが、見送りの区分は「利用者の判断が必要」「範囲外として起票した」「当たらない」の 3 つだけで、「設計が足りない」を区別できなかった。
 
-修正担当の会話は、同じ `ndf cross-review run` の中のラウンドの間だけ続けられていた（ https://github.com/devbasex/ai-plugins/issues/4013 、確定仕様 [cross-review-fixer-sessions.md](../docs/specifications/cross-review-fixer-sessions.md) ）。実行し直しや中断からの再開では新しい会話で始まり、修正担当は設計文書とコードを読み直していた。
+修正担当の会話は、同じ `ndf cross-review run` の中のラウンドの間だけ続けられていた（ https://github.com/devbasex/ai-plugins/issues/4013 、確定仕様 [cross-review-fixer-sessions.md](../../docs/specifications/cross-review-fixer-sessions.md) ）。実行し直しや中断からの再開では新しい会話で始まり、修正担当は設計文書とコードを読み直していた。
 
 ### エンジニア向けの補足
 

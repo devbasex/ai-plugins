@@ -1,6 +1,6 @@
 # cross-review のラウンドの実績の集計（#5120 の既定の値の根拠）
 
-cross-review のラウンドの上限の既定の値（[cross-review-round-limits.md](cross-review-round-limits.md)）を決めるときに使った集計である。要求仕様書（[issue-5120-requirements.md](../../issues/issue-5120-requirements.md)）の受け入れ条件 1・2 は、2 つのものを求める。「数えた表」と「表から値を決めた理由」で、この文書がその 2 つを持つ。
+cross-review のラウンドの上限の既定の値（[cross-review-round-limits.md](cross-review-round-limits.md)）を決めるときに使った集計である。要求仕様書（[issue-5120-requirements.md](../../issues/5120/requirements.md)）の受け入れ条件 1・2 は、2 つのものを求める。「数えた表」と「表から値を決めた理由」で、この文書がその 2 つを持つ。
 
 集計の入力は、文末の「集計の入力」の表に固定した。表の数はすべて、この入力から下の規則で数え直せる。
 

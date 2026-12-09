@@ -4,9 +4,9 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4721-requirements.md](./issue-4721-requirements.md)（Issue の本文は報告で、受け入れ条件を持たない）
-- 設計書: [issue-4721-design.md](./issue-4721-design.md)
-- 詳細設計書: [issue-4721-design-detail.md](./issue-4721-design-detail.md)
+- 要求仕様: [issue-4721-requirements.md](requirements.md)（Issue の本文は報告で、受け入れ条件を持たない）
+- 設計書: [issue-4721-design.md](design.md)
+- 詳細設計書: [issue-4721-design-detail.md](design-detail.md)
 - モード: standard（スプリントの 5 件の課題をまとめて設計承認ゲートを通す。conductor の判定）
 
 ## 修正対象

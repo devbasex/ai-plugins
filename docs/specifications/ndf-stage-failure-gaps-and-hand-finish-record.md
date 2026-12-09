@@ -33,7 +33,7 @@
 
 ## 背景
 
-2026-12-01、設計レビューがラウンドの上限を使い切った PR で、ドキュメントレビューが止まった後の復旧が 2 か所で行き詰まった（要求仕様は [issue-4857-requirements.md](../../issues/issue-4857-requirements.md)・[issue-5039-requirements.md](../../issues/issue-5039-requirements.md)）。
+2026-12-01、設計レビューがラウンドの上限を使い切った PR で、ドキュメントレビューが止まった後の復旧が 2 か所で行き詰まった（要求仕様は [issue-4857-requirements.md](../../issues/4857/requirements.md)・[issue-5039-requirements.md](../../issues/5039/requirements.md)）。
 
 | 起きたこと | 原因 |
 | --- | --- |
@@ -147,6 +147,6 @@ flowchart TB
 
 ## 関連リンク
 
-- 要求仕様: [issue-4857-requirements.md](../../issues/issue-4857-requirements.md)・[issue-5039-requirements.md](../../issues/issue-5039-requirements.md)・[issue-5042-requirements.md](../../issues/issue-5042-requirements.md)
+- 要求仕様: [issue-4857-requirements.md](../../issues/4857/requirements.md)・[issue-5039-requirements.md](../../issues/5039/requirements.md)・[issue-5042-requirements.md](../../issues/5042/requirements.md)
 - 回答待ちの状態の遷移・有効な承認: [ndf-stage-reopen-and-approval-hold.md](ndf-stage-reopen-and-approval-hold.md)
 - 工程が止まった元の原因（ラウンドの上限）: [cross-review-round-pools.md](cross-review-round-pools.md)

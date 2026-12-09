@@ -22,7 +22,7 @@
 
 まとめたリリースは、並列開発で複数のレーンが出すリリースを 1 本にまとめ、利用者へのリリースの承認を 1 回で済ませるための仕組みである。
 
-- 約束の SSOT は、並列開発の手順書の「まとめたリリース」（ [parallel.md](../plugins/ndf/skills/development-workflow/references/parallel.md) ）と、このリポジトリの方針（ [AGENTS.md の「版とリリースの方針」](../AGENTS.md) の「リリース承認ゲートはこの PR での 1 回」）である
+- 約束の SSOT は、並列開発の手順書の「まとめたリリース」（ [parallel.md](../../plugins/ndf/skills/development-workflow/references/parallel.md) ）と、このリポジトリの方針（ [AGENTS.md の「版とリリースの方針」](../../AGENTS.md) の「リリース承認ゲートはこの PR での 1 回」）である
 - このリポジトリのブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）は、スプリントの PR も版上げの PR も main へ出し、承認は版上げの PR で取る形（`release_strategy: trunk`、`approval.target: release_pr`）である
 
 これまでの流れは次のとおりだった。

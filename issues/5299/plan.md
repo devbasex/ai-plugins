@@ -4,9 +4,9 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5299-requirements.md](./issue-5299-requirements.md)
-- 設計書: [issue-5299-design.md](./issue-5299-design.md)（詳細設計は「どこを変えるか」に畳んだ）
-- 同じスプリントの課題: [issue-5298-plan.md](./issue-5298-plan.md)（同じファイルを後から触る）
+- 要求仕様: [issue-5299-requirements.md](requirements.md)
+- 設計書: [issue-5299-design.md](design.md)（詳細設計は「どこを変えるか」に畳んだ）
+- 同じスプリントの課題: [issue-5298-plan.md](../5298/plan.md)（同じファイルを後から触る）
 - モード: `standard`（公開インタフェースの `ndf lanes set` に入力の形を足し、同じスプリントに課題が 2 つある）
 
 ## 修正対象

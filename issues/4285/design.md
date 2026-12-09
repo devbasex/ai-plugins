@@ -4,9 +4,9 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4285-requirements.md](./issue-4285-requirements.md)。要求の内容はこちらを正とする）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4285-requirements.md](requirements.md)。要求の内容はこちらを正とする）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
-この Issue の仕組みは、確定仕様 [ndf-writing-criteria-and-reading-check.md](../docs/specifications/ndf-writing-criteria-and-reading-check.md) のとおりに動いている。次の図の太字が、確かめていない受け入れ条件と、外した部分である。
+この Issue の仕組みは、確定仕様 [ndf-writing-criteria-and-reading-check.md](../../docs/specifications/ndf-writing-criteria-and-reading-check.md) のとおりに動いている。次の図の太字が、確かめていない受け入れ条件と、外した部分である。
 
 ```mermaid
 graph TD
