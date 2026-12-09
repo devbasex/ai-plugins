@@ -37,12 +37,14 @@ description: "Write a failing test first, then the smallest implementation that 
 
 **テストを書く・直す・レビューするときは、サイクルの外でもこのセクションと [references/test-quality.md](references/test-quality.md) に従う。**
 
+変更が DB・キャッシュ・キューとワーカー・外部 API に触れるときは、[references/external-dependencies.md](references/external-dependencies.md) も読む。
+
 - **本物の時間を待たない。** `sleep`・ポーリング（上限つきでも）・timeout・錠の待ちを本物の時間で確かめない。判断を
   純粋な関数へ寄せ、時計と結果を差し替えて確かめる（例 5）
 - **子のプロセスを起動して確かめない。** エントリポイントの関数を同じプロセスで呼び、起動の手は偽物に差し替える（例 9。git のような基盤の道具を本物で使うのは当たらない）
 - 実装の呼び出し手順・`.md` の文言を固定しない（例 1・8）
 
-遅いテストは、待つか子のプロセスを起動しているかをまず疑う。
+遅いテストは、待つか子のプロセスを起動しているかをまず疑う。1 件ごとの所要時間の上限と直す順は [1 件の所要時間の上限](references/external-dependencies.md#1-件の所要時間の上限) にある。
 
 このセクションは次の考え方に基づく。名前で調べれば詳しい説明に当たれる。
 
@@ -165,7 +167,7 @@ E   ImportError: cannot import name 'validate'   ← 期待と違う。先にこ
 | 優先 | 手段 | 使う条件 |
 | --- | --- | --- |
 | 1 | 本物 | 実行が速く、外部へ副作用が出ない |
-| 2 | 疑似実装（インメモリ実装など） | 本物が遅い・環境依存だが、振る舞いを再現できる |
+| 2 | 疑似実装（インメモリ実装など） | 本物が遅い・環境依存だが、振る舞いを再現できる。DB のクエリを通す結合テストには使わない（[DB は本番と同じ種類で走らせる](references/external-dependencies.md#db-は本番と同じ種類で走らせる)） |
 | 3 | スタブ（決まった値を返す） | 入力に対する応答だけが必要 |
 | 4 | モック（呼び出しを検証する） | **呼び出し自体が仕様**のときに限る |
 
@@ -183,4 +185,5 @@ E   ImportError: cannot import name 'validate'   ← 期待と違う。先にこ
 
 - [references/test-quality.md](references/test-quality.md) — 脆いテスト・本物の時間を待つテスト・子のプロセスを起動するテストの例と代替
 - [references/testing-levels.md](references/testing-levels.md) — 単体・結合・コントラクト・端から端までの使い分け
+- [references/external-dependencies.md](references/external-dependencies.md) — DB・キャッシュ・キューとワーカー・外部 API を使うテストの階層・つなぐ先・テストデータ・1 件の所要時間の上限
 - `/ndf:out-of-scope` — 対象の外で見つけた課題の起票と、起票先のリポジトリの判断
