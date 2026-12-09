@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 from pathlib import Path
 from typing import Any
@@ -93,8 +94,9 @@ def test_parse_refuses_shared_store_that_is_not_an_object(value: Any) -> None:
         testenv_store.parse({testenv_store.KEY: value}, REPO)
 
 
-def _store(*files: str) -> testenv_store.Store:
-    return testenv_store.Store("example-store", tuple(files), ("mysql",), "P", "true", "")
+def _store(*files: str, **over: Any) -> testenv_store.Store:
+    base = testenv_store.Store("example-store", (), ("mysql",), "P", "true", "")
+    return dataclasses.replace(base, compose_files=tuple(files), **over)
 
 
 def test_file_args_points_at_the_real_files_under_the_main_directory(tmp_path: Path) -> None:
@@ -177,8 +179,7 @@ def test_start_store_fails_without_docker_and_on_nonzero_exit(tmp_path: Path) ->
 
 
 def test_stopped_services_calls_ps_once_and_lists_missing_services_in_config_order() -> None:
-    store = _store("x.yml")
-    store = testenv_store.Store(store.project, store.compose_files, ("mysql", "valkey"), "P", "true", "")
+    store = _store("x.yml", services=("mysql", "valkey"))
     fake = Fake({"example-store": ["mysql", "valkey"]})
     assert testenv_store.stopped_services(store, fake.shell()) == [] and len(fake.calls) == 1
     assert testenv_store.stopped_services(store, Fake({"example-store": ["valkey"]}).shell()) == ["mysql"]
@@ -186,7 +187,7 @@ def test_stopped_services_calls_ps_once_and_lists_missing_services_in_config_ord
 
 
 def test_strays_lists_store_services_running_in_the_worktree_project() -> None:
-    store = testenv_store.Store("example-store", ("x.yml",), ("mysql", "valkey"), "P", "true", "")
+    store = _store("x.yml", services=("mysql", "valkey"))
     assert testenv_store.strays(store, Fake().shell(), "my-repo-wt-a") == []
     fake = Fake({"my-repo-wt-a": ["web", "valkey", "mysql"]})
     assert testenv_store.strays(store, fake.shell(), "my-repo-wt-a") == ["mysql", "valkey"] and len(fake.calls) == 1
@@ -194,7 +195,7 @@ def test_strays_lists_store_services_running_in_the_worktree_project() -> None:
 
 
 def test_ensure_running_passes_when_running_and_only_ps_reaches_docker() -> None:
-    store = testenv_store.Store("example-store", ("x.yml",), ("mysql",), "P", "true", "net")
+    store = _store("x.yml", network="net")
     fake = Fake({"example-store": ["mysql"]})
     testenv_store.ensure_running(store, fake.shell(), "my-repo-wt-a")
     assert len(fake.calls) == 2 and all("ps" in c[0] for c in fake.calls)
@@ -204,7 +205,7 @@ def test_ensure_running_passes_when_running_and_only_ps_reaches_docker() -> None
 
 
 def test_ensure_running_stopped_message_names_project_services_network_and_store_up() -> None:
-    store = testenv_store.Store("example-store", ("x.yml",), ("mysql", "valkey"), "P", "true", "net")
+    store = _store("x.yml", services=("mysql", "valkey"), network="net")
     with pytest.raises(testenv_store.StoreError) as err:
         testenv_store.ensure_running(store, Fake({"example-store": ["valkey"]}).shell(), "e")
     text = str(err.value)
@@ -214,7 +215,7 @@ def test_ensure_running_stopped_message_names_project_services_network_and_store
 
 
 def test_ensure_running_refuses_when_a_worktree_project_runs_a_store_service() -> None:
-    store = testenv_store.Store("example-store", ("x.yml",), ("mysql",), "P", "true", "")
+    store = _store("x.yml")
     fake = Fake({"example-store": ["mysql"], "e": ["mysql"]})
     with pytest.raises(testenv_store.StoreError) as err:
         testenv_store.ensure_running(store, fake.shell(), "e")
@@ -222,7 +223,7 @@ def test_ensure_running_refuses_when_a_worktree_project_runs_a_store_service() -
 
 
 def test_drop_prefix_runs_the_command_in_the_main_directory_with_prefix_and_project(tmp_path: Path) -> None:
-    store = testenv_store.Store("example-store", ("x.yml",), ("mysql",), "TEST_DB_PREFIX", "secret-cmd -p123", "")
+    store = _store("x.yml", prefix_env="TEST_DB_PREFIX", drop_command="secret-cmd -p123")
     fake = Fake({"example-store": ["mysql"]})
     testenv_store.drop_prefix(store, tmp_path, fake.shell(), PREFIX)
     argv, cwd, env = fake.calls[-1]
@@ -231,7 +232,7 @@ def test_drop_prefix_runs_the_command_in_the_main_directory_with_prefix_and_proj
 
 
 def test_drop_prefix_does_not_run_when_the_store_is_stopped_and_hides_the_command_on_failure(tmp_path: Path) -> None:
-    store = testenv_store.Store("example-store", ("x.yml",), ("mysql",), "P", "secret-cmd -p123", "")
+    store = _store("x.yml", drop_command="secret-cmd -p123")
     fake = Fake()
     with pytest.raises(testenv_store.StoreError):
         testenv_store.drop_prefix(store, tmp_path, fake.shell(), PREFIX)
@@ -248,7 +249,7 @@ def test_drop_prefix_does_not_run_when_the_store_is_stopped_and_hides_the_comman
     "prefix", ["", "wt", "w", PREFIX[:-1], PREFIX + "0", PREFIX.upper(), "xx" + PREFIX[2:], PREFIX + "*", " " + PREFIX]
 )
 def test_drop_prefix_refuses_a_prefix_not_made_by_store_prefix_without_running_anything(tmp_path: Path, prefix: str) -> None:
-    store = testenv_store.Store("example-store", ("x.yml",), ("mysql",), "P", "secret-cmd", "")
+    store = _store("x.yml", drop_command="secret-cmd")
     fake = Fake({"example-store": ["mysql"]})
     with pytest.raises(testenv_store.StoreError) as err:
         testenv_store.drop_prefix(store, tmp_path, fake.shell(), prefix)
