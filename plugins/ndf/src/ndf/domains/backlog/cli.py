@@ -28,7 +28,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.redmine import Kind, RedmineError
 from ndf.contracts import causes, limits, result
-from ndf.core import places, tracker
+from ndf.core import tracker
 from ndf.domains.backlog import (
     actions,
     actions_decide,
@@ -81,11 +81,7 @@ def issues_module(main: Path) -> ModuleType:
 
 def _redmine_main() -> Optional[Path]:
     """管理先が Redmine ならメインディレクトリ。git の外などで求められなければ GitHub として扱う（今までの振る舞い）。"""
-    try:
-        main = places.layout_main_dir(Path.cwd())
-    except places.PlaceError:  # noqa: NDF401 ファイル: git の外などでメインディレクトリを求められなければ、今までどおり GitHub として扱う
-        return None
-    return main if issues_module(main) is issues_redmine else None
+    return tracker.redmine_main(Path.cwd())
 
 
 class Source(NamedTuple):
