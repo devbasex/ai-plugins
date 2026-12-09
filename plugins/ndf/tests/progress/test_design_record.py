@@ -431,3 +431,39 @@ def test_a_started_snapshot_without_design_mock_goes_from_docs_ci_to_design_mvv(
     assert [step.id for step in stage.steps] == ids
     nxt = folding.step_progress(v, REVIEW_STAGE).next_step(stage)
     assert nxt is not None and nxt.id == "design-mvv"
+
+
+def test_a_snapshot_with_design_mock_goes_from_docs_ci_to_design_mock(repo, st, capsys):
+    code = command.main(["new", "s1", "--mode", "standard", "--issues", "5459"])
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert code == 0, out
+    tid = out["metrics"]["machine_id"]
+    ids = [step.id for step in definition.load_definition("standard").stage(REVIEW_STAGE).steps]
+    assert ids.index("design-mock") == ids.index("docs-ci") + 1
+    finished = ids[: ids.index("docs-ci") + 1]
+
+    def drafts(v: run.View) -> list[model.EventDraft]:
+        started = model.EventDraft(run_view.STARTED, run_view.ACTOR, REVIEW_STAGE, payload={"inputs": {}}, rev=v.rev)
+        payload = {"status": run_view.FINISHED, "report": {}, "generation": 0}
+        steps = [
+            model.EventDraft(run_view.STEP_EVENT, run_view.ACTOR, REVIEW_STAGE, payload={"step": sid, **payload}, rev=v.rev)
+            for sid in finished
+        ]
+        return [started, *steps]
+
+    run.append(st, tid, drafts)
+    v = run.read(st, tid)
+    nxt = folding.step_progress(v, REVIEW_STAGE).next_step(v.snap.stage(REVIEW_STAGE))
+    assert nxt is not None and nxt.id == "design-mock"
+
+
+def test_design_mock_stopping_with_approval_stale_resets_from_the_first_step_to_the_gate():
+    snap = definition.load_definition("standard")
+    stage = snap.stage(REVIEW_STAGE)
+    v = run_view.View("sprint:x:y", 1, snap, {}, [])
+
+    drafts = dr.stale_step_drafts(v, stage, "design-mock", "approval_stale", "head が変わった")
+
+    steps = [d.payload["step"] for d in drafts]
+    assert steps[0] == "design-pr-review" and steps[-1] == "design-gate"
+    assert {"docs-ci", "design-mock", "design-mvv"} <= set(steps)
