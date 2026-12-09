@@ -149,22 +149,37 @@ def judge(folders: Sequence[Folder], patterns: Optional[tuple[str, ...]], outsid
     notes: list[str] = []
     found: list[dict[str, str]] = []
     for folder in folders:
-        sections = [s for s in (mock_section(text, folder.path) for text in folder.designs.values()) if s is not None]
-        notes += (n for s in sections for n in s.notes)
-        if any(s.unchanged for s in sections):
-            continue
-        shown = [i for s in sections for i in s.images]
-        hit = patterns is not None and any(
-            glob_match(path, pattern)
-            for path in sorted(touched_files(folder.designs, _folder_issues(folder.path), folder.unit_files))
-            for pattern in patterns
-        )
-        found += _lacks(folder, sections, shown, hit)
-        images += (i for i in shown if i.path in folder.mock)
-        pointed = {i.path for i in shown}
-        found += (_lack("screen_mock_unreferenced", p) for p in folder.mock if p.endswith(".png") and p not in pointed and p not in outside)
+        folder_images, folder_notes, folder_found = _judge_folder(folder, patterns, outside)
+        images += folder_images
+        notes += folder_notes
+        found += folder_found
     lacks = tuple(found)
     return Verdict(tuple(images), tuple(notes), lacks if patterns is not None else (), () if patterns is not None else lacks)
+
+
+def _judge_folder(
+    folder: Folder, patterns: Optional[tuple[str, ...]], outside: str
+) -> tuple[list[Image], list[str], list[dict[str, str]]]:
+    """Issue のディレクトリ 1 つの載せる画像・理由の行・不足。`画面を変えない:` の行があれば理由の行だけを返す。"""
+    sections = [s for s in (mock_section(text, folder.path) for text in folder.designs.values()) if s is not None]
+    notes = [n for s in sections for n in s.notes]
+    if any(s.unchanged for s in sections):
+        return [], notes, []
+    shown = [i for s in sections for i in s.images]
+    found = _lacks(folder, sections, shown, _touches_screen(folder, patterns))
+    images = [i for i in shown if i.path in folder.mock]
+    pointed = {i.path for i in shown}
+    found += (_lack("screen_mock_unreferenced", p) for p in folder.mock if p.endswith(".png") and p not in pointed and p not in outside)
+    return images, notes, found
+
+
+def _touches_screen(folder: Folder, patterns: Optional[tuple[str, ...]]) -> bool:
+    """触るファイルのどれかが画面のパターンに合うか。検査が無効（`patterns` が None）なら False。"""
+    return patterns is not None and any(
+        glob_match(path, pattern)
+        for path in sorted(touched_files(folder.designs, _folder_issues(folder.path), folder.unit_files))
+        for pattern in patterns
+    )
 
 
 def _lacks(folder: Folder, sections: Sequence[Section], shown: Sequence[Image], hit: bool) -> list[dict[str, str]]:
