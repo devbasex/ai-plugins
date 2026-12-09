@@ -814,3 +814,59 @@ def test_testenv_cli_values_fit_result_schema(main_repo: Path, run_git: Callable
     for handler in (cli_env._te_env, cli_env._te_compose_env):
         out = handler("worktree", t, args)
         assert result.errors(out) == [] and "outputs" not in out
+
+
+# 共用のストアを設定しないときの振る舞い（#5456 の受け入れ条件 8）。共用のモードを足した後も、今と同じ出力と呼び出しであること。
+def _plain_testenv(main_repo: Path, run_git: Callable, wt_branch: str, fake: FakeShell) -> testenv.Target:
+    """`shared_store` と `expose` を書かない設定のテスト環境（`sh -c` は共用のストアの消す処理だけが打ちうる）。"""
+    (main_repo / "compose.yml").write_text("services: {}\n", encoding="utf-8")
+    section = {"port_band": [20000, 21000], "port_roles": {"http": 1}, "shared_network": "ndf-shared",
+               "test_kinds": {"e2e": {"run": "exit 3", "base_url_env": "BASE_URL"}}}  # fmt: skip
+    _declare(main_repo, run_git, {"localenv": {"kind": "compose", "compose_files": ["compose.yml"]}, "testenv": section})
+    wt = create.create(main_repo, wt_branch).path
+    t = testenv.target(wt, fake.shell())
+    assert t is not None
+    return t
+
+
+def _no_store_values(env: Mapping[str, str]) -> bool:
+    return not any(k.startswith("NDF_STORE") for k in env) and not any(str(v).startswith("wt") and len(str(v)) == 14 for v in env.values())
+
+
+def test_without_shared_store_up_test_down_keep_todays_calls(main_repo: Path, run_git: Callable) -> None:
+    fake = FakeShell()
+    t = _plain_testenv(main_repo, run_git, "feat/plain", fake)
+    row = testenv.assign(t)
+    assert "store_prefix" not in row and "store_prefix" not in t.book.current(t.key)
+    values = testenv.compose_values(t, row)
+    assert values == {"NDF_ENVIRONMENT": row["environment"], "NDF_SLOT": "0", "NDF_WORKTREE": t.key,
+                      "NDF_SHARED_NETWORK": "ndf-shared", "NDF_PORT_HTTP": "20001"}  # fmt: skip
+    assert testenv.up(t) == 0
+    assert testenv.run_test(t, "e2e") == 3
+    argv, cwd, env = fake.calls[-1]
+    assert argv == ["sh", "-c", "exit 3"] and cwd == t.path and env == {"BASE_URL": "http://localhost:20001"}
+    assert testenv.down(t) == 0 and t.book.current(t.key) is None
+    docker = [c for c in fake.calls if c[0][0] == "true"]
+    assert all(_no_store_values(env) for _, _, env in docker)
+    assert [c[0] for c in fake.calls if c[0][0] == "sh"] == [["sh", "-c", "exit 3"]]  # down は sh -c を打たない
+    assert [c[0][1:] for c in docker if "ps" in c[0]] == []  # 共用のストアの生死を確かめない
+
+
+def test_without_shared_store_reclaim_keeps_todays_calls(main_repo: Path, run_git: Callable) -> None:
+    fake = FakeShell({"ps -a": Completed(0, "c1\n", "")})
+    t = _plain_testenv(main_repo, run_git, "feat/plain2", fake)
+    owned = str(main_repo / ".worktrees" / "feat" / "gone-own")
+    fake.outputs["inspect -f"] = Completed(0, f"{owned}\n", "")
+    t.book.acquire(owned, "feat/gone-own", "env-gone-own")
+    items = testenv.reclaim(t)
+    assert items == [{"kind": "testenv", "name": "env-gone-own", "worktree": owned, "result": "reclaimed"}]
+    assert not [c for c in fake.calls if c[0][0] == "sh"]  # 回収は sh -c を打たない
+    assert all(_no_store_values(env) for _, _, env in fake.calls)
+    assert all("store_prefix" not in r for r in t.book.rows())
+    # コンテナが無い行（NONE）も解放だけで、sh -c を打たない
+    empty = FakeShell({"ps -a": Completed(0, "", "")})
+    t2 = testenv.Target(t.path, t.main_dir, t.section, t.compose_files, empty.shell(), t.book)
+    gone = str(main_repo / ".worktrees" / "feat" / "gone-none")
+    t2.book.acquire(gone, "feat/gone-none", "env-gone-none")
+    assert [(i["name"], i["result"]) for i in testenv.reclaim(t2)] == [("env-gone-none", "released")]
+    assert not [c for c in empty.calls if c[0][0] == "sh"]
