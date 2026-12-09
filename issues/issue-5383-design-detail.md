@@ -755,7 +755,9 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `judge_signal` | `switch_decide.py` | 新設 | `judge_signal(signal: Mapping, launch: str, launched: str \| None, own: str, run_alive: bool, now: float) -> str` | `drop`・`refuse`・`wait`・`ready` |
 | `_upgrade` | `switch_decide.py` | 新設 | `_upgrade(state: SectionState) -> Step \| None` | 止めてよい時点と作業 0 件なら `upgrade` の手 |
-| `decide` | `switch_decide.py` | 変更 | シグネチャは今のまま | `_alive` が `active` を返し、見回りの替えが無いときだけ `_upgrade` |
+| `decide` | `switch_decide.py` | 変更 | シグネチャは今のまま | 見回りの替えが無く、`_alive` が `active` か、監視だけが残る止まりの `wait_background`（`MONITOR_WAIT`）を返したときに `_upgrade` |
+
+今の `_alive` は、作業が 0 件で監視だけが残る子の出力と入力が `relay.stall`（1,800 秒）止まると、`active` ではなく `wait_background`（`MONITOR_WAIT`）を返す。`ndf lanes wait` などを監視として残して 30 分以上待っているレーンは、この分岐に当たる。そのため `decide` は、この分岐でも `_upgrade` を呼び、`upgrade` の手が返れば `wait_background` より先にそれを使う。監視の待ちを返すのは `_upgrade` が None を返したときだけである。作業が 1 件以上残る止まり（`found.count` がある）は今のまま `wait_background` で、`_upgrade` を呼ばない。
 
 `SectionState` に `upgrade_to: Optional[str]` と `upgrade_safe: bool` を足す。`Step.kind` に `upgrade` を足す（`busy="zero"`）。
 
@@ -797,7 +799,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `judge_signal` | `ready` | `retry_at` ちょうど | 表の各行 |
-| `_upgrade`・`decide` | 設計書のテスト設計の 9・10・12 の行 | 監視だけ残る・アカウントの候補が無い | 質問・作業 1 件・引継ぎや再起動が先に当たる |
+| `_upgrade`・`decide` | 設計書のテスト設計の 9・10・12 の行 | 監視だけ残る・監視だけ残り `relay.stall` の秒を超えた子（`upgrade` になる）・アカウントの候補が無い | 質問・作業 1 件・引継ぎや再起動が先に当たる |
 
 ## ラッパーの起動し直し・同じ会話を続ける手・子を止める直前の照合
 
