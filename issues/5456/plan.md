@@ -14,7 +14,7 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/domains/worktree/testenv_store.py`（新設） | `Store`・`StoreError` と、`parse`・`_file_args`・`start`・`stopped`・`strays`・`ensure_running`・`drop`（詳細設計書の「testenv_store」） |
+| `plugins/ndf/src/ndf/domains/worktree/testenv_store.py`（新設） | `Store`・`StoreError` と、`parse`・`_file_args`・`start_store`・`stopped_services`・`strays`・`ensure_running`・`drop_prefix`（詳細設計書の「testenv_store」） |
 | `plugins/ndf/src/ndf/domains/worktree/testenv_decide.py` | `store_prefix` を新設し、`compose_values` のキーを定数 `SHARED_NETWORK_ENV` に置き換える |
 | `plugins/ndf/src/ndf/domains/worktree/testenv.py` | `shared_store`・`_check_store`・`_discarding`・`_prefix_to_drop`・`_drop_data` を新設し、`assign`・`compose_values`・`up`・`test_values`・`run_test`・`_down_args`・`down`・`_reclaim_one`・`reclaim` を変える |
 | `plugins/ndf/src/ndf/domains/worktree/cli_env.py` | `_te_store_up` を新設し、`_te_env`・`run_testenv`・`TESTENV`・`TESTENV_HANDLERS` を変える |
@@ -56,9 +56,9 @@
 ### Task 4: 共用のストアを起動し、生死を確かめ、接頭辞のデータを消すコマンドを打つ
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/worktree/testenv_store.py`、`plugins/ndf/src/ndf/domains/worktree/container.py`（`Shell.services`）、`plugins/ndf/src/ndf/domains/worktree/cli_env.py`（`_te_store_up`・`run_testenv`・`TESTENV`・`TESTENV_HANDLERS`）、`plugins/ndf/tests/domains/worktree/test_worktree_store.py`、`plugins/ndf/tests/domains/worktree/test_worktree_cli.py`
-- **変更内容:** `start`・`stopped`・`strays`・`ensure_running`・`drop` を足す。`container.Shell` に、プロジェクトの動いているサービスの名前を 1 回の `docker ps` で返す `services` を足し、`stopped`・`strays` はこれをプロジェクトごとに 1 回呼ぶ。`cli_env` にアクション `store-up` を足し、`run_testenv` が `StoreError` も `precondition` にする。`drop` の失敗の文には `drop_command` の文字列と標準エラーを載せない
+- **変更内容:** `start_store`・`stopped_services`・`strays`・`ensure_running`・`drop_prefix` を足す。`container.Shell` に、プロジェクトの動いているサービスの名前を 1 回の `docker ps` で返す `services` を足し、`stopped_services`・`strays` はこれをプロジェクトごとに 1 回呼ぶ。`cli_env` にアクション `store-up` を足し、`run_testenv` が `StoreError` も `precondition` にする。`drop_prefix` の失敗の文には `drop_command` の文字列と標準エラーを載せない
 - **満たす受け入れ条件:** 無し（条件 7 の案内の文と、I1・I4 の部品）
-- **進め方:** `container.Shell` を差し替えたテストで、docker へ渡る引数・作業ディレクトリ・環境変数を先に縛ってから実装する。`stopped`・`strays` は `docker ps` の失敗を空として扱う（決定 11）
+- **進め方:** `container.Shell` を差し替えたテストで、docker へ渡る引数・作業ディレクトリ・環境変数を先に縛ってから実装する。`stopped_services`・`strays` は `docker ps` の失敗を空として扱う（決定 11）
 
 ### Task 5: 割り当てでデータの接頭辞を決め、テストと compose へ渡す
 

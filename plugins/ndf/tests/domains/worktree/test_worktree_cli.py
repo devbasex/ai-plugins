@@ -9,7 +9,9 @@ from typing import Callable
 import pytest
 
 from ndf import cli
+from ndf.adapters.git import Completed
 from ndf.contracts import result
+from ndf.domains.worktree import container
 
 
 def _run(capsys: pytest.CaptureFixture[str], last_result: Callable, *argv: str) -> tuple[int, dict]:
@@ -153,3 +155,58 @@ def test_testenv_env_without_shared_store_keeps_todays_output(
     assert set(out["items"][0]) == {"environment", "slot", "worktree", "branch", "ports"}
     assert set(out["metrics"]) == {"environment", "slot", "worktree", "branch", "ports"}
     assert "store_prefix" not in json.dumps(out)
+
+
+def _fake_docker(monkeypatch: pytest.MonkeyPatch, rc: int) -> list[list[str]]:
+    """`container.Shell.from_env` を、docker を起動しない runner を持つ `Shell` に差し替え、渡った引数を残す。"""
+    calls: list[list[str]] = []
+
+    def runner(argv: list[str], cwd: Path | None, env: object) -> Completed:
+        calls.append(argv)
+        return Completed(rc, "", "")
+
+    # `has_docker` が見つける名前を docker の代わりに置く（起動はしない）
+    monkeypatch.setattr(container.Shell, "from_env", classmethod(lambda cls: cls(runner=runner, docker="sh")))
+    return calls
+
+
+def _store_up_repo(main_repo: Path, run_git: Callable, with_store: bool) -> None:
+    section: dict = {"port_band": [20000, 21000], "port_roles": {"http": 1}}
+    if with_store:
+        (main_repo / "docker").mkdir()
+        (main_repo / "docker" / "s.yml").write_text("services: {}\n", encoding="utf-8")
+        section["shared_store"] = {"project": "shared-store", "compose_files": ["docker/s.yml"], "services": ["mysql"],
+                                   "prefix_env": "P", "drop_command": "true"}  # fmt: skip
+    (main_repo / ".ndf" / "worktree.json").write_text(json.dumps({"version": 1, "testenv": section}), encoding="utf-8")
+    run_git(main_repo, "add", "-A")
+    run_git(main_repo, "commit", "-q", "-m", "declare")
+    run_git(main_repo, "push", "-q", "origin", "develop")
+
+
+def test_testenv_store_up_starts_the_store(
+    main_repo: Path, run_git: Callable, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], last_result: Callable,
+) -> None:  # fmt: skip
+    _store_up_repo(main_repo, run_git, True)
+    calls = _fake_docker(monkeypatch, 0)
+    code, out = _run(capsys, last_result, "--cwd", str(main_repo), "testenv", "store-up")
+    assert code == 0 and out["status"] == result.OK and out["metrics"] == {"project": "shared-store", "services": ["mysql"]}
+    assert len(calls) == 1 and calls[0][:4] == ["sh", "compose", "-p", "shared-store"] and calls[0][-4:] == ["up", "-d", "--wait", "mysql"]
+
+
+def test_testenv_store_up_failure_is_a_precondition(
+    main_repo: Path, run_git: Callable, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], last_result: Callable,
+) -> None:  # fmt: skip
+    _store_up_repo(main_repo, run_git, True)
+    _fake_docker(monkeypatch, 1)
+    code, out = _run(capsys, last_result, "--cwd", str(main_repo), "testenv", "store-up")
+    assert code != 0 and out["cause"]["kind"] == "precondition" and "shared-store" in out["summary"]
+
+
+def test_testenv_store_up_without_the_setting_is_not_applicable(
+    main_repo: Path, run_git: Callable, capsys: pytest.CaptureFixture[str], last_result: Callable
+) -> None:
+    _store_up_repo(main_repo, run_git, False)
+    code, out = _run(capsys, last_result, "--cwd", str(main_repo), "testenv", "store-up")
+    assert code == 0 and out["status"] == result.OK and "適用外" in out["summary"]

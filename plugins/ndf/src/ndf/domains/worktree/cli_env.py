@@ -17,11 +17,11 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ndf.contracts import result
-from ndf.domains.worktree import container, deps, localenv, localenv_decide, outcomes, testenv, testenv_sweep
+from ndf.domains.worktree import container, deps, localenv, localenv_decide, outcomes, testenv, testenv_store, testenv_sweep
 from ndf.testing.command import parse_period
 
 LOCALENV = ("setup", "verify", "healthcheck", "aim", "mode")
-TESTENV = ("env", "tag", "bake", "up", "stop", "down", "test", "compose-env", "reap", "reclaim", "expose", "unexpose")
+TESTENV = ("env", "tag", "bake", "up", "stop", "down", "test", "compose-env", "reap", "reclaim", "expose", "unexpose", "store-up")
 NOT_APPLICABLE = "適用外（設定か、そのセクションが無い）"
 
 
@@ -171,6 +171,20 @@ def _te_unexpose(tool: str, t: testenv.Target, args: argparse.Namespace) -> dict
     return result.result(tool, result.OK, "開いている公開は無い" if url is None else f"公開を閉じた: {url}")
 
 
+def _te_store_up(tool: str, t: testenv.Target, args: argparse.Namespace) -> dict[str, Any]:
+    store = testenv_store.parse(t.section, t.main_dir.name)
+    if store is None:
+        return result.result(tool, result.OK, "共用のストアの設定が無い（適用外）")
+    testenv_store.start_store(store, t.main_dir, t.shell)
+    services = list(store.services)
+    return result.result(
+        tool,
+        result.OK,
+        f"共用のストアを起動した: {store.project}（{', '.join(services)}）",
+        metrics=dict(project=store.project, services=services),
+    )
+
+
 TESTENV_HANDLERS: dict[str, Callable[[str, testenv.Target, argparse.Namespace], dict[str, Any]]] = {
     "env": _te_env,
     "tag": _te_tag,
@@ -184,6 +198,7 @@ TESTENV_HANDLERS: dict[str, Callable[[str, testenv.Target, argparse.Namespace], 
     "reclaim": _te_reclaim,
     "expose": _te_expose,
     "unexpose": _te_unexpose,
+    "store-up": _te_store_up,
 }
 
 
@@ -193,7 +208,7 @@ def run_testenv(tool: str, args: argparse.Namespace) -> dict[str, Any]:
         return result.result(tool, result.OK, NOT_APPLICABLE)
     try:
         return TESTENV_HANDLERS[args.action](tool, t, args)
-    except testenv.TestenvError as exc:
+    except (testenv.TestenvError, testenv_store.StoreError) as exc:
         return result.stopped(tool, "precondition", str(exc))
     except container.ContainerError as exc:
         return result.deps_missing(tool, str(exc))
