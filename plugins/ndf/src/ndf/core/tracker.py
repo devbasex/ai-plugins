@@ -168,19 +168,21 @@ def _bare_number(target: str) -> Optional[int]:
     return int(target[1:]) if re.fullmatch(r"#\d+", target) else None
 
 
-def is_work_branch(branch: str, main: Path) -> bool:
-    """作業の全体のブランチか。`sprint/` は接頭辞だけで照らし、`redmine` では `<branch_prefix><数字>-` も。git を読まない。"""
-    if branch.startswith("sprint/"):
-        return True
-    if kind_of(main) != "redmine":
-        return False
-    doc = _project_doc(main)
+def prefix_fits(doc: Any, branch: str) -> Optional[bool]:
+    """設定の本文 `doc` が `redmine` で、`branch` が `<branch_prefix><数字>-` で始まるか。`redmine` で接頭辞を読めなければ None。"""
     issues = doc.get("issues") if isinstance(doc, Mapping) else None
-    raw = issues.get("redmine") if isinstance(issues, Mapping) else None
+    if not isinstance(issues, Mapping) or issues.get("primary") != "redmine":
+        return False
+    raw = issues.get("redmine")
     prefix = raw.get("branch_prefix") if isinstance(raw, Mapping) else None
     if not isinstance(prefix, str) or not _PREFIX_FORM.fullmatch(prefix):
-        return False
+        return None
     return re.match(re.escape(prefix) + r"\d+-", branch) is not None
+
+
+def is_work_branch(branch: str, main: Path) -> bool:
+    """作業の全体のブランチか。`sprint/` は接頭辞だけで照らし、`redmine` では `<branch_prefix><数字>-` も。git を読まない。"""
+    return branch.startswith("sprint/") or prefix_fits(_project_doc(main), branch) is True
 
 
 def work_branch_name(cfg: RedmineConfig, number: int, summary: str) -> str:

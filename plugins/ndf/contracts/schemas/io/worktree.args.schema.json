@@ -58,6 +58,14 @@
           "type": "string",
           "x-ndf-positional": true
         },
+        "--ticket": {
+          "type": "integer",
+          "description": "Redmine のチケット番号（--summary と組で、作業の全体のブランチの名前を組み立てる）"
+        },
+        "--summary": {
+          "type": "string",
+          "description": "作業の全体のブランチの名前の要約（英小文字・数字を - でつなぐ。--ticket と組で渡す）"
+        },
         "--from": {
           "type": "string",
           "description": "worktree を切る起点（既定はブランチ戦略の設定のスプリントの起点）"
@@ -72,8 +80,7 @@
         }
       },
       "required": [
-        "subcommand",
-        "branch"
+        "subcommand"
       ]
     },
     {
