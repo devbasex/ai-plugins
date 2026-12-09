@@ -23,6 +23,7 @@ from ndf.domains.records import cleanup_stage, close_release, requirements_cmd
 from ndf.domains.records import cli as records_cli
 from ndf.domains.records import close_decide as cd
 from ndf.domains.release import acceptance_record_decide as ard
+from ndf.domains.tickets import cli as tickets_cli
 from ndf.domains.tickets import read as tickets_read
 from ndf.domains.tickets import write as tickets_write
 
@@ -171,8 +172,11 @@ def test_other_notes_are_not_a_retrospective(run, world, text: str) -> None:
     assert _results(run(cd.RETRO))[7] == "not_closed"
 
 
-def test_a_note_written_through_the_write_module_counts(world, tmp_path) -> None:
-    tickets_write.note(world.ctx, 7, "retro", "直すところ", "note:retro:pr21")
+def test_a_note_written_by_the_tickets_command_counts(world, tmp_path, monkeypatch, capsys, last_result) -> None:
+    monkeypatch.setattr(tickets_cli, "open_context", lambda: world.ctx)
+    (tmp_path / "retro.md").write_text("直すところ", encoding="utf-8")
+    code = tickets_cli.main(["note", "7", "--kind", "retro", "--key", "pr21", "--file", str(tmp_path / "retro.md")])
+    assert (code, last_result(capsys.readouterr().out)["status"]) == (0, "ok")
     notes = tickets_read.ticket(world.ctx, 7).notes
     state = close_release._Run(_NoIssueHub(), None, {}, tmp_path / "s", {}, ctx=world.ctx)  # type: ignore[arg-type]
     assert close_release._retro_after(state, "", RELEASED_AT, notes) is True
