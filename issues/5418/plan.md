@@ -4,12 +4,12 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5418-requirements.md](./issue-5418-requirements.md)
+- 要求仕様: [issue-5418-requirements.md](requirements.md)
   - 課題: https://github.com/devbasex/ai-plugins/issues/5418
   - 受け入れ条件は `5418:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である（取り消し線で変更した条件は、変更後の条件の番号を使う）
-- 設計書: [issue-5418-design.md](./issue-5418-design.md)
-- 詳細設計書: [issue-5418-design-detail.md](./issue-5418-design-detail.md)
-  - 決定の中身: [issue-5418-design-decisions.md](./issue-5418-design-decisions.md)
+- 設計書: [issue-5418-design.md](design.md)
+- 詳細設計書: [issue-5418-design-detail.md](design-detail.md)
+  - 決定の中身: [issue-5418-design-decisions.md](design-decisions.md)
 - モード: `standard`（設定のスキーマと工程の始め方という公開インタフェースに触れ、新設する関数が多いため）
 
 2026-12-08 の設計承認ゲートで、利用者は Redmine への書き込みの承認を外し、GitHub の Issue の運用を超える制約を掛けないよう求めた。この計画は、その変更要求に合わせて組み直したものである。前の計画（15 単位・見込みの計 7,080 行）から、GitHub の運用に無い仕組みの単位と処理を外した。
