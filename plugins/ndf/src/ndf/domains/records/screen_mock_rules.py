@@ -13,7 +13,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.adapters.github_rules import glob_match
-from ndf.contracts import facts
+from ndf.contracts import facts, pr_body
 from ndf.core.plan import inputs_decide, queue_decide
 from ndf.domains.records import files
 
@@ -232,8 +232,8 @@ def mock_outputs(verdict: Verdict, enabled: bool, repo: str, head: str) -> dict[
 
 
 def _stop_heads(after: Optional[int] = None) -> tuple[str, ...]:
-    """セクションを終える行の頭（`pr-body.json` で `kind` が `line`・`trailer` の部品）。`after` があれば `order` がそれより大きいものだけ。"""
-    return tuple(r["text"] for r in facts.rows(PR_BODY) if r["kind"] in ("line", "trailer") and (after is None or r["order"] > after))
+    """セクションを終える行の頭（`pr-body.json` で `kind` が `section` でない部品。版上げの変更点と同じ関数で読む）。`after` があれば `order` がそれより大きいものだけ。"""
+    return pr_body.stop_heads(after)
 
 
 def _visible(lines: Sequence[str], stops: tuple[str, ...]) -> list[tuple[int, str]]:
