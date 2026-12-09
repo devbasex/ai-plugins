@@ -87,7 +87,7 @@ plugins/ndf/
 | `touched` | `screen_mock_rules.py` | 新設 | `(designs: Mapping[str, str], issues: Sequence[int], unit_files: Sequence[str]) -> frozenset[str]` | 設計書の「設計の結果」の表の触るファイル（`issues` の行）と、単位のファイルのタスクの触るファイルを合わせる |
 | `judge` | `screen_mock_rules.py` | 新設 | `(folders: Sequence[Folder], patterns: Optional[tuple[str, ...]], outside: str) -> Verdict` | 画面を変えるか・載せる画像・理由の行・不足を決める。`outside` は PR の本文のうち `## 画面モック` の外の文 |
 | `block_of` | `screen_mock_rules.py` | 新設 | `(verdict: Verdict, head: str) -> str` | PR の本文の `## 画面モック` の中身を組む。載せるものが無ければ空文字 |
-| `body_with` | `screen_mock_rules.py` | 新設 | `(body: str, block: str) -> str` | 本文の `## 画面モック` を `block` で置き換える。`block` が空ならセクションを消し、セクションが無ければ `order` の位置へ差し込む |
+| `body_with` | `screen_mock_rules.py` | 新設 | `(body: str, block: str) -> str` | 本文の `## 画面モック` を `block` で置き換える。`block` が空ならセクションを消す。セクションが無ければ、`order` が 60 より大きい最初の部品の行（`line`・`trailer`）の直前に差し込み、その行が無ければ本文の末尾に足す |
 | `outside_of` | `screen_mock_rules.py` | 新設 | `(body: str) -> str` | 本文のうち `## 画面モック` のセクションの外の文を返す |
 | `_span` | `screen_mock_rules.py` | 新設 | `(lines: Sequence[str]) -> Optional[tuple[int, int]]` | セクションの行の範囲。見出しから、次のどちらかの行の直前まで: (1) 次の `## ` の見出し、(2) `pr-body.json` で `kind` が `line`（モードの行など）か `trailer`（末尾の署名）の部品の `text` で始まる行。無ければ None |
 | `outputs_of` | `screen_mock_rules.py` | 新設 | `(verdict: Verdict, enabled: bool, repo: str, head: str) -> dict[str, Any]` | 結果の `outputs.screen_mock` を組む |
@@ -96,6 +96,7 @@ plugins/ndf/
   - 事後条件: 返すパターンは空でない文字列の並びで、設定に書いた順のまま
 - `body_with`
   - 事後条件: `## 画面モック` の外の行は 1 文字も変わらない（I4）。同じ `block` で 2 回打っても同じ本文になる
+  - 事後条件: セクションが無ければ、`pr-body.json` で `order` が 60 より大きい最初の部品の行（`kind` が `line`・`trailer`。いまは署名の 80・90）の直前に差し込む。そのような行が無ければ本文の末尾に足す。モードの行（50）の直後には差し込まない。「決めたこと」のセクションはモードの行の後ろにあるが `pr-body.json` に登録されていないので、モードの行の直後に入れると画像が「決めたこと」の前に来てしまうためである
 - `judge`
   - 事後条件: 検査が有効なら、不足の指摘を `Verdict.items` に入れる。無効なら同じ指摘を `Verdict.warnings` に入れ、`items` は空にする。`Verdict.images` は `mock/` に実在する PNG だけを持つ
 
@@ -162,7 +163,7 @@ plugins/ndf/
 | `touched` | 設計の結果と単位のファイルの和 | 別の課題の行は入らない | — |
 | `judge` | 条件 13・14・15 の各行（テスト設計の表） | `画面を変えない:` で規則を外す。PNG が本文の外だけで指されていれば `unreferenced` にしない | 無効なら同じ指摘が `warnings` へ移る（条件 16） |
 | `block_of` | 画像ごとに見出しと画像の行を書いた順で並べる | 載せるものが無ければ空文字 | — |
-| `body_with` | セクションを置き換える。2 回打っても同じ本文（条件 11・I4） | セクションが無ければ `order` の位置へ差し込む。空の `block` でセクションを消す | セクションの外の行を変えるように壊すと落ちる |
+| `body_with` | セクションを置き換える。2 回打っても同じ本文（条件 11・I4） | セクションが無ければ署名の行の直前に差し込み、モードの行の後ろの「決めたこと」のセクションより後ろになる。署名の行も無ければ本文の末尾に足す。空の `block` でセクションを消す | セクションの外の行を変えるように壊すと落ちる |
 | `outside_of`・`_span` | セクションの外の文だけを返す | セクションが本文の末尾・署名の直前・次の `## ` の直前で終わる。コードブロックの中の `## ` で終わらない | — |
 
 ## 画面モックのコマンド（`screen_mock`・`cli`）
