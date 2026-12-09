@@ -120,6 +120,7 @@
       "files": [
         "plugins/ndf/skills/worktree/references/test-execution.md",
         "plugins/ndf/skills/worktree/references/ndf-settings.md",
+        "plugins/ndf/skills/merged/SKILL.md",
         "plugins/ndf/docs/contracts/ndf-settings.md",
         "plugins/ndf/docs/contracts/commands.md"
       ],

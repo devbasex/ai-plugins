@@ -10,7 +10,7 @@
 
 ## 修正対象
 
-詳細設計書の「モジュールマップ」と、構成要素ごとの関数の仕様から引き写す。関数を持たない手順書 2 本と生成する契約の文書 2 本は、設計書の「設計の結果」の触るファイルから引き写す。
+詳細設計書の「モジュールマップ」と、構成要素ごとの関数の仕様から引き写す。関数を持たない手順書 3 本と生成する契約の文書 2 本は、設計書の「設計の結果」の触るファイルから引き写す。
 
 | ファイル | 変える中身 |
 | --- | --- |
@@ -24,6 +24,7 @@
 | `plugins/ndf/skills/worktree/schemas/registry.schema.json` | 割り当て表の行の `store_prefix` の形を足す |
 | `plugins/ndf/skills/worktree/references/test-execution.md` | 分離の範囲を決める図に共用のモードを足し、利用先が直すこと（接頭辞の受け取り・`--no-deps`・テンプレートの DB の名前・`drop_command` の見本）を書く |
 | `plugins/ndf/skills/worktree/references/ndf-settings.md` | 個人設定から `shared_store` と `expose` を除くことを書く |
+| `plugins/ndf/skills/merged/SKILL.md` | 回収の結果（`swept` が `true` の行）の説明に、設定の誤りで回収しなかった場合と、接頭辞のデータを消せなかった場合（どちらも `kept`）を足す |
 | `plugins/ndf/docs/contracts/ndf-settings.md`・`plugins/ndf/docs/contracts/commands.md` | `ndf check --write-spec` で作り直す（手で直さない） |
 | `plugins/ndf/tests/domains/worktree/test_worktree_store.py`（新設）・`test_worktree_envs.py`・`test_worktree_env_decide.py`・`test_worktree_cli.py`・`test_worktree_merged.py` | 詳細設計書の各節の「単体テストの観点」と、設計書の「テスト設計」の行 |
 
@@ -100,8 +101,8 @@
 
 ### Task 9: 手順書に共用のモードを書き、生成する契約の文書を作り直す
 
-- **対象ファイル:** `plugins/ndf/skills/worktree/references/test-execution.md`、`plugins/ndf/skills/worktree/references/ndf-settings.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/docs/contracts/commands.md`
-- **変更内容:** 設計書の構成要素の表の「手順書」の行のとおり書く。`drop_command` の見本は、消す対象が無くても 0 で終わり（`DROP DATABASE IF EXISTS`・`UNLINK`）、`LIKE` で `_` をエスケープする形にする。生成する契約の文書は `ndf check --write-spec` で作り直す
+- **対象ファイル:** `plugins/ndf/skills/worktree/references/test-execution.md`、`plugins/ndf/skills/worktree/references/ndf-settings.md`、`plugins/ndf/skills/merged/SKILL.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/docs/contracts/commands.md`
+- **変更内容:** 設計書の構成要素の表の「手順書」の行のとおり書く。回収の結果の表と `merged/SKILL.md` の結果の説明には、回収しなかった 2 つの場合（設定の誤り・接頭辞のデータを消せなかった）を足す。`drop_command` の見本は、消す対象が無くても 0 で終わり（`DROP DATABASE IF EXISTS`・`UNLINK`）、`LIKE` で `_` をエスケープする形にする。生成する契約の文書は `ndf check --write-spec` で作り直す
 - **満たす受け入れ条件:** 無し
 - **進め方:** テスト駆動にしない（文書の変更で、`.md` の文言を照合するテストは書かない決まりのため）。書いたコマンドは実行して確かめ、`ndf check` が通ることを見る
 

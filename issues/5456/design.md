@@ -133,7 +133,7 @@ I3 が当たる場面: データの接頭辞は環境名から決まり、環境
 | `ndf_settings`（変更） | 個人設定の `testenv` から `expose` と `shared_store` を除いて重ねる（決定 8） |
 | 設定のスキーマ `worktree.schema.json`（変更） | `testenv.shared_store` の項目を足す |
 | 割り当て表のスキーマ `registry.schema.json`（変更） | 行の `store_prefix` を足す |
-| 手順書 `test-execution.md`・`ndf-settings.md`（変更） | 分離の範囲を決める図への共用のモードの追加、利用先が直すこと（接頭辞の受け取り・`--no-deps`・テンプレートの DB の名前・`drop_command` の見本）、個人設定の除外 |
+| 手順書 `test-execution.md`・`ndf-settings.md`・`merged/SKILL.md`（変更） | 分離の範囲を決める図への共用のモードの追加、利用先が直すこと（接頭辞の受け取り・`--no-deps`・テンプレートの DB の名前・`drop_command` の見本）、個人設定の除外。あわせて、`test-execution.md` の「クリーンアップ」の回収の結果の表と、`merged/SKILL.md` の回収の結果（`swept` が `true` の行）の説明に、回収しなかった 2 つの場合を足す。設定の誤りで回収しなかった場合と、接頭辞のデータを消せなかった場合で、どちらも `result` は `kept` で、`reason` に理由が載る |
 | 生成する契約の文書（`plugins/ndf/docs/contracts/`） | `ndf check --write-spec` で作り直す（手で直さない） |
 
 ```mermaid
@@ -463,7 +463,7 @@ flowchart TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5456 | 実装する | — | `plugins/ndf/src/ndf/domains/worktree/testenv_store.py`（新設）、`plugins/ndf/src/ndf/domains/worktree/testenv.py`、`plugins/ndf/src/ndf/domains/worktree/testenv_decide.py`、`plugins/ndf/src/ndf/domains/worktree/cli_env.py`、`plugins/ndf/src/ndf/domains/worktree/merged.py`、`plugins/ndf/src/ndf/domains/worktree/ndf_settings.py`、`plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json`、`plugins/ndf/skills/worktree/schemas/registry.schema.json`、`plugins/ndf/skills/worktree/references/test-execution.md`、`plugins/ndf/skills/worktree/references/ndf-settings.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/tests/domains/worktree/test_worktree_store.py`（新設）、`plugins/ndf/tests/domains/worktree/test_worktree_envs.py`、`plugins/ndf/tests/domains/worktree/test_worktree_env_decide.py`、`plugins/ndf/tests/domains/worktree/test_worktree_cli.py`、`plugins/ndf/tests/domains/worktree/test_worktree_merged.py` |
+| #5456 | 実装する | — | `plugins/ndf/src/ndf/domains/worktree/testenv_store.py`（新設）、`plugins/ndf/src/ndf/domains/worktree/testenv.py`、`plugins/ndf/src/ndf/domains/worktree/testenv_decide.py`、`plugins/ndf/src/ndf/domains/worktree/cli_env.py`、`plugins/ndf/src/ndf/domains/worktree/merged.py`、`plugins/ndf/src/ndf/domains/worktree/ndf_settings.py`、`plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json`、`plugins/ndf/skills/worktree/schemas/registry.schema.json`、`plugins/ndf/skills/worktree/references/test-execution.md`、`plugins/ndf/skills/worktree/references/ndf-settings.md`、`plugins/ndf/skills/merged/SKILL.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/tests/domains/worktree/test_worktree_store.py`（新設）、`plugins/ndf/tests/domains/worktree/test_worktree_envs.py`、`plugins/ndf/tests/domains/worktree/test_worktree_env_decide.py`、`plugins/ndf/tests/domains/worktree/test_worktree_cli.py`、`plugins/ndf/tests/domains/worktree/test_worktree_merged.py` |
 
 ## 人へ残す判断
 

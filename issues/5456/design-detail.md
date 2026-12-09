@@ -27,9 +27,9 @@ plugins/ndf/
 
 分け方の理由: 共用のストアは別の集約（設計書の「集約」の表）で、`testenv.py` へ足すと割り当ての集約と責務が混ざる（設計書の「影響と危険」の `testenv.py` の行）。`testenv_store` が `Target` を受け取らないのは、`testenv` から `testenv_store` への一方向の依存にするためである（設計書の構成要素の表）。
 
-`testenv_store` の失敗は `StoreError` で返し、`testenv` の境界で `TestenvError` へ包み直す。今の呼び出し元のうち、`cli_env.run_testenv`・`testenv_sweep.close_for_removal`・`_reclaim_one` は `TestenvError` を受ける。包み直せば、これらに新しい例外の型を足さずに済む。
+`testenv_store` の失敗は `StoreError` で返し、`testenv` の境界で `TestenvError` へ包み直す。今の呼び出し元のうち、`cli_env.run_testenv`・`testenv_sweep.close_for_removal`・`_reclaim_one` は `TestenvError` を受ける。包み直せば、これらに新しい例外の型を足さずに済む。この設計では、`cli_env` の `store-up` だけが、起動の `testenv_store.start` を `testenv` を通さずに直接呼ぶ。そのため、`run_testenv` で `StoreError` も受けるようにする。
 
-`merged.after_merge` は、マージの後の片付けの最後に `testenv.reclaim` を呼ぶが、今は `TestenvError` を受けない。今の `reclaim` は例外を投げないためである。この設計では `reclaim` が設定の誤りで `TestenvError` を投げるので、`after_merge` でこれを受ける（下の「merged」）。この設計では、`cli_env` の `store-up` だけが、起動の `testenv_store.start` を `testenv` を通さずに直接呼ぶ。そのため、`run_testenv` で `StoreError` も受けるようにする。
+`merged.after_merge` は、マージの後の片付けの最後に `testenv.reclaim` を呼ぶが、今は `TestenvError` を受けない。今の `reclaim` は例外を投げないためである。この設計では `reclaim` が設定の誤りで `TestenvError` を投げるので、`after_merge` でこれを受ける（下の「merged」）。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -47,7 +47,7 @@ plugins/ndf/
 | `plugins/ndf/tests/domains/worktree/test_worktree_cli.py` | 変更 | `store-up` と `env` の結果 JSON のテスト | `cli_env` | — | — |
 | `plugins/ndf/tests/domains/worktree/test_worktree_merged.py` | 変更 | マージの後の回収が設定の誤りで止まったときの記録のテスト | `merged` | — | — |
 
-手順書（`test-execution.md`・`ndf-settings.md`）と生成する契約の文書は関数を持たないので、この文書では扱わない。生成する契約の文書は `ndf check --write-spec` で作り直す（設計書の構成要素の表）。
+手順書（`test-execution.md`・`ndf-settings.md`・`merged/SKILL.md`）と生成する契約の文書は関数を持たないので、この文書では扱わない。手順書に書く中身は、設計書の構成要素の表の「手順書」の行にある。生成する契約の文書は `ndf check --write-spec` で作り直す（設計書の構成要素の表）。
 
 ## testenv_store（新設）
 
@@ -379,7 +379,7 @@ I3 の「別の行」を `worktree` の違いで判定するのは、同じ `wor
 
 満たす決定: 無し（`testenv.reclaim` が `TestenvError` を投げるようになることへの追従）
 
-分け方の理由: `after_merge` が回収を呼ぶのは、worktree とブランチを片付けた後である。そこで設定の誤りを `cli.run` まで流すと、Python のトレースバックで落ち、片付けの記録と結果 JSON が返らない。回収だけが行われなかったことを、記録の 1 件として返す。
+分け方の理由: `after_merge` が回収を呼ぶのは、worktree とブランチを片付けた後である。そこで設定の誤りを `cli._run` まで流すと、Python のトレースバックで落ち、片付けの記録と結果 JSON が返らない。回収だけが行われなかったことを、記録の 1 件として返す。
 
 ### 関数の仕様
 
@@ -391,13 +391,18 @@ I3 の「別の行」を `worktree` の違いで判定するのは、同じ `wor
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `after_merge` | 回収が設定の誤りで止まる | `testenv.reclaim` の `TestenvError` | `except testenv.TestenvError` | `rec.add("testenv", "reclaim", outcomes.KEPT, <例外の文>)` を足し、片付けの記録を返す | 結果 JSON の `items[]` に `kept` の 1 件。`reason` は設定の誤りの文（`shared_store` の項目と期待する形）。全体の終了コードは今と同じ | worktree とブランチの片付けは済んでいる。設定を直した後、次の `merged` か `ndf worktree testenv reclaim` で回収する |
+| `after_merge` | 回収が設定の誤りで止まる | `testenv.reclaim` の `TestenvError` | `except testenv.TestenvError` | `rec.add("testenv", "reclaim", outcomes.KEPT, <例外の文>, swept=True)` を足し、片付けの記録を返す | 結果 JSON の `items[]` に、`swept` が `true` で `result` が `kept` の 1 件。ほかの回収の結果と同じく `swept` を付けるので、手順書の読み方で回収の結果として読める（下の段落）。`reason` は設定の誤りの文（`shared_store` の項目と期待する形）。全体の終了コードは今と同じ | worktree とブランチの片付けは済んでいる。設定を直した後、次の `merged` か `ndf worktree testenv reclaim` で回収する |
+
+`/ndf:merged` の結果を読む AI と利用者は、手順書（`merged/SKILL.md` と `test-execution.md` の「クリーンアップ」）に沿って、`swept` が `true` の行を回収の結果として読む。そこで、この設計では、この行に `swept` を付け、手順書の結果の一覧に、回収しなかった理由として次の 2 つを足す（設計書の構成要素の表の「手順書」の行）。
+
+- 設定の誤りで回収しなかった（この節の行）
+- 接頭辞のデータを消せなかった（`_reclaim_one` の `kept`。I5）
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `after_merge` | — | — | `testenv.reclaim` が `TestenvError` を投げても、片付けの記録が返り、`kind` が `testenv`・`result` が `kept` の 1 件が載る |
+| `after_merge` | — | — | `testenv.reclaim` が `TestenvError` を投げても、片付けの記録が返り、`kind` が `testenv`・`swept` が `true`・`result` が `kept` の 1 件が載る |
 
 ## ndf_settings（変更）
 
@@ -452,7 +457,7 @@ I3 の「別の行」を `worktree` の違いで判定するのは、同じ `wor
 
 モジュールマップの表のパスは、設計書の「設計の結果」の触るファイルに含まれる。設計の結果のうち、次の 4 本は表に無い。
 
-- 関数を持たない手順書 2 本: `test-execution.md`・`ndf-settings.md`
+- 関数を持たない手順書 3 本: `test-execution.md`・`ndf-settings.md`・`merged/SKILL.md`
 - 生成する契約の文書 2 本: `plugins/ndf/docs/contracts/ndf-settings.md`・`commands.md`
 
 設計書の構成要素の表の 10 行は、どれもこの文書の小見出しかモジュールマップの補足に下りている。
