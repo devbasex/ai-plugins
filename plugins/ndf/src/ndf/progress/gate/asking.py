@@ -536,10 +536,8 @@ def _mock_section(v: run.View, q: Question, private: bool) -> list[str]:
     """設計承認ゲートの承認資料の「## 画面モック」の欄。待っている工程の `design-mock` の済んだ出力が無い・形が違えば空。"""
     if q.gate != DESIGN_GATE:
         return []
-    report = run.step_progress(v, q.stage).done.get(MOCK_STEP)
-    outputs = report.get("outputs") if isinstance(report, dict) else None
-    out = outputs.get(model.SCREEN_MOCK_KEY) if isinstance(outputs, dict) else None
-    lines = mock_lines(out, q.target.head, private=private) if isinstance(out, dict) else []
+    out = _step_output(v, q.stage, MOCK_STEP, model.SCREEN_MOCK_KEY)
+    lines = mock_lines(out, q.target.head, private=private) if out is not None else []
     return ["", "## 画面モック", "", *lines] if lines else []
 
 
@@ -582,9 +580,14 @@ def _judged(v: run.View, stage: str, step: str) -> Optional[Mapping[str, Any]]:
     """待っている工程の判定のステップの済んだ記録の出力 `mvv_gate`（無ければ None）。
 
     文脈（`v.context()`）は工程が終わるまで書かれず前の工程の判定が残るので読まない（#3959）。"""
+    return _step_output(v, stage, step, model.MVV_KEY)
+
+
+def _step_output(v: run.View, stage: str, step: str, key: str) -> Optional[Mapping[str, Any]]:
+    """工程 `stage` のステップ `step` の済んだ記録の出力 `key`。記録・出力が無い・辞書でなければ None。"""
     report = run.step_progress(v, stage).done.get(step)
     outputs = report.get("outputs") if isinstance(report, dict) else None
-    held = outputs.get(model.MVV_KEY) if isinstance(outputs, dict) else None
+    held = outputs.get(key) if isinstance(outputs, dict) else None
     return held if isinstance(held, dict) else None
 
 
