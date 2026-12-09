@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 
 from ndf import identity
+from ndf.adapters import redmine
 from ndf.contracts import limits, named_cap
 from ndf.core import places
 from ndf.domains.relay import hub_decide, observe, procinfo, registry, session_env, signals, switch_decide
@@ -540,6 +541,7 @@ def spawn_env(environ: Mapping[str, str], state_dir: Path, name: str, entry: Map
     env.update({k: str(v) for k, v in extra.items() if v})
     spin = environ.get("NDF_RELAY_SPIN")
     env["NDF_RELAY_SPIN"] = spin if spin is not None else ""
+    env[redmine.KEY_ENV] = ""  # tmux のグローバル環境のキーも打ち消す（#5418）
     return env
 
 

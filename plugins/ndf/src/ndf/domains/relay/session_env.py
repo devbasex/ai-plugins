@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Mapping, Optional
 
 from ndf import identity
+from ndf.adapters import redmine
 from ndf.contracts import facts
 from ndf.domains.relay import account_registry, accounts
 
@@ -113,6 +114,7 @@ def child_env(environ: Mapping[str, str], state_dir: Path, account: Optional[str
     偽のときだけ、`account` が None なら選び方（`accounts.chosen`）を引く。
     """
     out = tool_env(environ)
+    out.pop(redmine.KEY_ENV, None)  # Redmine の API キーは子へ渡さない（#5418）
     out.pop("NDF_RELAY_PIN", None)  # 親の接続の識別は、従量の接続と API キーの子にだけ `account_choice` が入れ直す
     values = _set_values(environ, state_dir, account, decided)
     return _apply(out, "set", values)
