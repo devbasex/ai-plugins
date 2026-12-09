@@ -61,7 +61,7 @@ issue のことではない。
 | 型・クラスを追加または変更する、または型を変えずに状態遷移か処理の順序を変える | [references/structure-behavior.md](references/structure-behavior.md) |
 | 永続データを持つ、またはスキーマを変える | [references/data-structure.md](references/data-structure.md) |
 | 呼び出される約束（API・イベント・コマンド）を変える | [references/interface-api.md](references/interface-api.md) |
-| 画面を追加・変更する | [references/interface-ui.md](references/interface-ui.md) |
+| 画面を追加・変更する | [references/interface-ui.md](references/interface-ui.md)。`standard` では [references/screen-mock.md](references/screen-mock.md) も読み、画面モックを作って撮る |
 | 非機能の条件が仕様にある | [references/nonfunctional.md](references/nonfunctional.md) |
 | ドメインモデルのセクションを書く（集約・不変条件・ドメインイベントを変えるとき） | [references/domain-model.md](references/domain-model.md) |
 | **読み手へ渡す文書を作る**（`documentation`） | 共通の [references/layout-common.md](references/layout-common.md) と、出力の形に当たる参照 1 つ（[slide](references/layout-slide.md) / [document](references/layout-document.md) / [spreadsheet](references/layout-spreadsheet.md) / [page](references/layout-page.md)） |
@@ -111,7 +111,7 @@ issue のことではない。
 
 1. 題（H1）と、見出しの無い要約の段落（4 文以内）
 2. 今の姿（要求仕様へのリンクと、変更の位置が分かる図）→ 文脈と制約 → 解き方の全体像
-3. ［ドメインモデル・機能一覧・構成要素・構造・データ構造・入出力のコントラクト・処理の流れ・非機能の実現方式］
+3. ［ドメインモデル・機能一覧・構成要素・構造・データ構造・入出力のコントラクト・画面モック・処理の流れ・非機能の実現方式］（画面モックは `standard` の画面を変える変更で書き、PNG を `mock/` に置く。[references/screen-mock.md](references/screen-mock.md)）
 4. 決定の記録 → 影響と危険 → ［用語］→ テスト設計 → ［どこを変えるか］→ 設計の結果 → ［人へ残す判断］→ ［未確認のまま残ること］
 5. 外部の調査（付録。手順 2 で調べた結果）
 

@@ -286,6 +286,7 @@ RESULTS_HEADING = "## 設計の結果"
 _ISSUE_CELL = re.compile(r"^#(\d+)$")
 MERGE_HANDLING = "マージする"
 FILES_COLUMN = "触るファイル"
+ISSUE_COLUMN, HANDLING_COLUMN = "課題", "扱い"
 _LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+\.md)(?:#[^)]*)?\)")
 _T = TypeVar("_T")
 
@@ -750,22 +751,21 @@ def design_handlings(text: str) -> dict[int, tuple[str, Optional[int]]]:
     行の `#4051 の実装の PR` は実装先の PR で、統合先の課題ではない）。課題のセルが `#<番号>` でない行と、セクションの外・
     コードブロックの中の行は読まない。
     """
-    rows = _results_table(text)
-    if rows is None:
+    found = _results_rows(text)
+    if found is None:
         return {}
-    head = rows[0]
-    at_issue, at_handling = head.index("課題"), head.index("扱い")
+    head, issue_rows = found
+    at_handling = head.index(HANDLING_COLUMN)
     at_target = head.index("統合先") if "統合先" in head else None
     out: dict[int, tuple[str, Optional[int]]] = {}
-    for row in rows[2:]:
-        issue = _ISSUE_CELL.match(row[at_issue]) if len(row) > max(at_issue, at_handling) else None
-        if issue is None:
+    for issue, row in issue_rows:
+        if len(row) <= at_handling:
             continue
         handling = row[at_handling]
         target = (
             _ISSUE_CELL.match(row[at_target]) if handling == MERGE_HANDLING and at_target is not None and len(row) > at_target else None
         )
-        out[int(issue.group(1))] = (handling, int(target.group(1)) if target else None)
+        out[issue] = (handling, int(target.group(1)) if target else None)
     return out
 
 
@@ -795,23 +795,32 @@ def section_tables(text: str, heading: str) -> list[list[list[str]]]:
 
 def _results_table(text: str) -> Optional[list[list[str]]]:
     """「設計の結果」の、見出しに「課題」「扱い」がある最初の表の行（見出し・区切り・本文）。無ければ None。"""
-    return next((t for t in section_tables(text, RESULTS_HEADING) if "課題" in t[0] and "扱い" in t[0]), None)
+    return next((t for t in section_tables(text, RESULTS_HEADING) if ISSUE_COLUMN in t[0] and HANDLING_COLUMN in t[0]), None)
+
+
+def _results_rows(text: str) -> Optional[tuple[list[str], list[tuple[int, list[str]]]]]:
+    """`_results_table` の (見出しの行, [(Issue の番号, 本文の行)])。Issue のセルが `#<番号>` でない行・Issue の列に届かない行は
+    除く。表が無ければ None。"""
+    rows = _results_table(text)
+    if rows is None:
+        return None
+    head = rows[0]
+    at_issue = head.index(ISSUE_COLUMN)
+    found = [(row, _ISSUE_CELL.match(row[at_issue]) if len(row) > at_issue else None) for row in rows[2:]]
+    return head, [(int(issue.group(1)), row) for row, issue in found if issue is not None]
 
 
 def design_cells(text: str) -> dict[int, list[str]]:
-    """「設計の結果」の表の {課題の番号: 触るファイルのセル（行の順）}。表は `design_handlings` と同じもの。"""
-    rows = _results_table(text)
-    if rows is None:
+    """「設計の結果」の表の {Issue の番号: 触るファイルのセル（行の順）}。表は `design_handlings` と同じもの。"""
+    found = _results_rows(text)
+    if found is None:
         return {}
-    head = rows[0]
-    at_issue = head.index("課題")
+    head, issue_rows = found
     at_files = head.index(FILES_COLUMN) if FILES_COLUMN in head else None
     out: dict[int, list[str]] = {}
-    for row in rows[2:]:
-        issue = _ISSUE_CELL.match(row[at_issue]) if len(row) > at_issue else None
-        if issue is not None:
-            cell = row[at_files] if at_files is not None and len(row) > at_files else ""
-            out.setdefault(int(issue.group(1)), []).append(cell)
+    for issue, row in issue_rows:
+        cell = row[at_files] if at_files is not None and len(row) > at_files else ""
+        out.setdefault(issue, []).append(cell)
     return out
 
 
