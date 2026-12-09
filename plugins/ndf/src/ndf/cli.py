@@ -81,6 +81,7 @@ COMMANDS: dict[str, str] = {
     "settings": "ndf.domains.settings.cli",
     "statusline": "ndf.domains.statusline.cli",
     "test-slot": "ndf.testing.command",
+    "tickets": "ndf.domains.tickets.cli",
     "training": "ndf.adapters.training",
     "worker": "ndf.core.worker",
     "worktree": "ndf.domains.worktree.cli",
