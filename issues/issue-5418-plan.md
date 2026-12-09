@@ -16,7 +16,7 @@
 
 | 外したもの | 前の計画での位置 | 外した後の扱い |
 | --- | --- | --- |
-| 書き込みを溜める仕組み・書き込みの承認・溜めた書き込みを送る処理・`ndf tickets` の `connect`・`revoke`・`add`・`pending`・`edit`・`sync` | 変更要求の前の計画の 4 単位（計 3,220 行） | 作らない。各操作が直接書く（決定 3・4）。`ndf tickets` は `show`・`search`・`create`・`note`・`status` だけにする |
+| 書き込みを溜める仕組み・書き込みの承認・溜めた書き込みを送る処理・`ndf tickets` の `connect`・`revoke`・`add`・`pending`・`sync` | 変更要求の前の計画の 4 単位（計 3,220 行） | 作らない。各操作が直接書く（決定 3・4）。`ndf tickets` は `show`・`search`・`create`・`note`・`edit`・`status` だけにする。`edit` は、溜めた書き込みを直す前の計画の `edit` とは別のもので、`gh issue edit --body` に当たる本文の訂正である（設計書の「コマンド」） |
 | 公開の承認の回答（署名つきの回答の記録） | 単位「公開の承認の回答」（320 行） | 作らない。GitHub へ出す前の C5 の質問を設けない（決定 16） |
 | 公開の照合（公開の待ち・`ndf tickets publish`・hook `tickets-publish`・NDF 自身の push の前の照合） | 単位「GitHub への参照」（800 行）の大半 | 作らない。単位「GitHub への参照」は、参照の形（`redmine#<番号>`）を書く所と読む所の切り替えと `#<番号>` の検査だけにした（その後のレビューで `pr.json`・`Refs` の行の読み書き・検査を呼ぶ場所を足し、340 行） |
 | キーを送る前に GitHub から承認済みの設定を読む照合（`approved_target`・`target_repo`）と `url_sha256`（`check_url_approval`） | 単位「チケットの読み書き」（880 行）の一部 | 作らない。キーの送り先は環境変数 `REDMINE_URL` にし、設定の `url` とは手元で比べるだけにする（決定 5） |

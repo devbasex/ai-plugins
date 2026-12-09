@@ -60,7 +60,7 @@ ndf/
 | `domains/tickets/__init__.py` | 新設 | 状態ディレクトリと設定をまとめた文脈を作る | `core/tracker.py` | `TicketsContext` | `context_of`（新設） |
 | `domains/tickets/read.py` | 新設 | キーを持つプロセスで Redmine を読んでコピーを置き、キーを持たないプロセスではコピーを返す。起票と棚卸しの読み取りの窓口 | `core/tracker.py`・`adapters/redmine.py` | `CopyUnavailable` | `client_of`・`project_id`・`current_user`・`ticket`・`ensure_copies`・`read_copy`・`drop_copy`・`ticket_list`・`search_all`・`version_list`・`prune_copies`（新設） |
 | `domains/tickets/write.py` | 新設 | 本文の更新・注記・状態と属性の変更・起票を Redmine へ書き、読み直す唯一の処理。起票と注記の識別子と書き込みの記録を持つ | `read.py`・`core/issue_body.py`・`adapters/redmine.py` | `WriteResult`・`WriteError` | `ident_of`・`check_statuses`・`allowed_fields`・`update_body`・`note`・`set_status`・`set_attrs`・`create`・`resolve_unknown`・`save_draft`・`load_draft`（新設） |
-| `domains/tickets/cli.py` | 新設 | `ndf tickets` のサブコマンドを受ける | `domains/tickets/*` | モジュール | `main`・`_show`・`_search`・`_create`・`_note`・`_status`（新設） |
+| `domains/tickets/cli.py` | 新設 | `ndf tickets` のサブコマンドを受ける | `domains/tickets/*` | モジュール | `main`・`_show`・`_search`・`_create`・`_note`・`_edit`・`_status`（新設） |
 | `core/issue_body.py` | 変更 | Redmine では本文の NDF のセクションを読み、差し替えて書く | `TicketIO` は呼び出し側が渡す | `RedmineBodies`・`TicketIO`・`SplitBody`・`Written` | `RedmineBodies.read`・`RedmineBodies.read_many`・`RedmineBodies.write`・`split_body`・`join_body`・`encode_block`・`decode_block`・`id_line`・`body_store`（新設）、`BodyStore`・`rewrite`（変更） |
 | `cli.py` | 変更 | 起動の直後にキーを取り出す | `adapters/redmine.py` | モジュール | `main`（変更） |
 | `adapters/run_log.py` | 変更 | 取り出したキーも伏せ字にする | — | モジュール | `add_secret`（新設）、`secret_values`（変更） |
@@ -884,7 +884,7 @@ ndf/
 | --- | --- |
 | `contracts/schemas/ndf-settings/project.schema.json`・`skills/development-workflow/schemas/project.schema.json` | `issues.redmine`（`url`（任意）・`project`・`statuses`・`branch_prefix`） |
 | `contracts/domains/env.json` | `REDMINE_API_KEY`（`secret: true`）・`REDMINE_URL` |
-| `contracts/domains/entrypoints.json`・`docs/contracts/commands.md` | `ndf tickets` のサブコマンド（`show`・`search`・`create`・`note`・`status`） |
+| `contracts/domains/entrypoints.json`・`docs/contracts/commands.md` | `ndf tickets` のサブコマンド（`show`・`search`・`create`・`note`・`edit`・`status`） |
 | `contracts/domains/ndf-files.json` | `tickets-root` |
 | `contracts/schemas/io/tickets.args.schema.json`・`tickets.result.schema.json` | 引数と結果の形、`create`・`note` の内容の形、NDF が起動した AI が返す書き込みの案の形 |
 | `contracts/schemas/io/progress.args.schema.json`・`worktree.args.schema.json` | チケットを指す書き方・`--pr-title`・`--ticket`・`--summary` |
