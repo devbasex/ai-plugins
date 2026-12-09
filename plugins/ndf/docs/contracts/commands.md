@@ -577,7 +577,7 @@
 | --- | --- |
 | `ndf worktree check` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ） |
 | `ndf worktree cleanup` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--dry-run`（boolean・任意）: 判断だけを出し、何も消さない |
-| `ndf worktree create` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`branch`（string・必須・位置）<br>`--from`（string・任意）: worktree を切る起点（既定はブランチ戦略の設定のスプリントの起点）<br>`--state-dir`（string・任意）: スプリントの状態の保存先。渡すとブランチ戦略の設定の全体をスナップショットとして書く（スプリントの開始）<br>`--require-fetch`（boolean・任意）: ベースブランチを指定して取得し、取れなければ作らずに止める（既定は取得済みの参照で続ける） |
+| `ndf worktree create` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`branch`（string・任意・位置）<br>`--ticket`（integer・任意）: Redmine のチケット番号（--summary と組で、作業の全体のブランチの名前を組み立てる）<br>`--summary`（string・任意）: 作業の全体のブランチの名前の要約（英小文字・数字を - でつなぐ。--ticket と組で渡す）<br>`--from`（string・任意）: worktree を切る起点（既定はブランチ戦略の設定のスプリントの起点）<br>`--state-dir`（string・任意）: スプリントの状態の保存先。渡すとブランチ戦略の設定の全体をスナップショットとして書く（スプリントの開始）<br>`--require-fetch`（boolean・任意）: ベースブランチを指定して取得し、取れなければ作らずに止める（既定は取得済みの参照で続ける） |
 | `ndf worktree deps` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`worktree`（string・必須・位置）<br>`--if-unprepared`（boolean・任意）: 今の HEAD と設定で用意したマーカーがあれば何もしない |
 | `ndf worktree guard` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`paths`（array of string・任意・位置）<br>`--base`（string・任意）: 相対パスの起点（既定は --cwd）<br>`--unread`（boolean・任意）: 書き込み先を読み切れなかった（構文を解けないコマンド） |
 | `ndf worktree init` | `--cwd`（string・任意）: 対象のリポジトリの中の位置（既定はカレントディレクトリ）<br>`--force`（boolean・任意）: 既にある設定を書き直す |

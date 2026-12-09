@@ -12,6 +12,7 @@ from enum import Enum, auto
 from typing import Optional
 
 from ndf import identity
+from ndf.core import tracker
 from ndf.domains.release import names_decide
 from ndf.progress import model
 
@@ -32,15 +33,26 @@ def prefixes() -> tuple[str, ...]:
     return tuple(model.branch_prefix(k) for k in _PREFIX_KINDS)
 
 
-def strategy_section(text: Optional[str]) -> object:
-    """設定の本文から `branch_strategy` のセクション。読めなければ None。"""
+def _parsed_config(text: Optional[str]) -> object:
+    """設定の本文の全体。読めなければ None。"""
     if text is None:
         return None
     try:
-        data = json.loads(text)
+        return json.loads(text)
     except ValueError:  # noqa: NDF401 ファイル: 壊れた `.ndf/project.json` は読めないバージョンとして扱う
         return None
+
+
+def strategy_section(text: Optional[str]) -> object:
+    """設定の本文から `branch_strategy` のセクション。読めなければ None。"""
+    data = _parsed_config(text)
     return data.get(identity.BRANCH_STRATEGY_SECTION) if isinstance(data, dict) else None
+
+
+def _fits_prefix(text: Optional[str], head: str) -> Optional[bool]:
+    """1 つのバージョンが `redmine` で、head が `<branch_prefix><数字>-` で始まるか。本文か接頭辞を読めなければ None（#5418）。"""
+    data = _parsed_config(text)
+    return tracker.prefix_fits(data, head) if isinstance(data, dict) else None
 
 
 def _fits_form(release: object, head: str) -> Optional[bool]:
@@ -83,8 +95,17 @@ def classify(head: str, sections: Sequence[object]) -> Kind:
 
 
 def classify_with_history(head: str, current: object, texts: Sequence[Optional[str]]) -> Kind:
-    """今の設定のセクション `current` と、PR を開いてからの設定のバージョンの本文 `texts` で head を見分ける 3 値。"""
-    return classify(head, [current, *map(strategy_section, texts)])
+    """今の設定のセクション `current` と、PR を開いてからの設定のバージョンの本文 `texts` で head を見分ける 3 値。
+
+    各バージョンの `issues.redmine.branch_prefix` でも照らす（接頭辞を変える前に開いた PR も工程の PR とする）。接頭辞を読めない
+    バージョンがあり、ほかのバージョンで工程の PR と決まらなければ `UNDECIDED`。"""
+    kind = classify(head, [current, *map(strategy_section, texts)])
+    if kind is Kind.PROCESS:
+        return kind
+    fits = [_fits_prefix(t, head) for t in texts]
+    if any(f is True for f in fits):
+        return Kind.PROCESS
+    return Kind.UNDECIDED if any(f is None for f in fits) else kind
 
 
 def judge(head: str, now: Optional[str], history: Callable[[], Optional[list[Optional[str]]]]) -> Kind:
