@@ -214,8 +214,8 @@ plugins/ndf/
 | --- | --- | --- |
 | `judge` | 記録のホストが違う | `other_host` |
 | `judge` | プロセスが無い、または起動時刻（秒で切り捨て）が記録の `at` より後 | `not_owner` |
-| `judge` | ロックのファイルを開いていない | `no_lock_file` |
-| `judge` | `bin/start.py` の後が `lanes run <計画> --instructed` でない | `argv` |
+| `judge` | ロックのファイルを開いていない（相手の `open_files()` に、解決したロックのファイルのパスが無い） | `no_lock_file` |
+| `judge` | `ndf_command` が相手の `cmdline()` から取り出した引数が `lanes run <計画> --instructed` でない（`bin/start.py` の形でないときも含む） | `argv` |
 | `judge` | 制御端末がある | `terminal` |
 | `judge` | 計画の記録の `run.log` も `child-*.out` も開いていない | `output` |
 | `judge` | どれにも当たらない | None（止める） |
@@ -256,7 +256,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `judge`・`look` | `durable_locks.lock_owner`・`route/lint.process_identity` | `grep -rn "create_time\|lstart\|/stat\"" src` | `lock_owner` は表示の文を返すだけで使えない。起動時刻の比べは `psutil.create_time` を使う |
+| `judge`・`look` | `durable_locks.lock_owner`・`route/lint.process_identity` | `grep -rn "create_time\|lstart\|/stat\"" src` | `lock_owner` は表示の文を返すだけで使えない。起動時刻の比べは `psutil.create_time` を使う。起動引数の照合は `upgrade_handoff.ndf_command` を使い、同じ単位で作る |
 | `stop_tree`・`remaining` | `keep._stop_child`・`ndf.process_group` | `keep.py` を読んだ・`grep -rn "children(recursive" src` | `_stop_child` は直接の子だけ。`process_group` は自分が作った組が対象で、別のセッションの相手には使えない。psutil を使う |
 | `open_capture` | `keep.save_start` の一時ファイル | `keep.py` を読んだ | 固定の名前で 0600 にするので `os.open` を使う |
 | `classify` | `keep._read_outcome`・`launch.last_json` | 同上 | `_read_outcome` を移して直し、`last_json` を使う |

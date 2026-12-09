@@ -92,8 +92,8 @@
 
 ### Task 5: 残った耐久ワークフローを照合して止める
 
-- **対象ファイル:** `plugins/ndf/src/ndf/upgrade_handoff.py::process_started`・`plugins/ndf/src/ndf/upgrade_handoff.py::write_private`・`plugins/ndf/src/ndf/upgrade_handoff.py::log_line`・`plugins/ndf/src/ndf/progress/plan/keep_leftover.py`・`plugins/ndf/src/ndf/progress/plan/keep.py`・`plugins/ndf/src/ndf/progress/plan/keep_decide.py`・`plugins/ndf/contracts/domains/ndf-files.json`・`plugins/ndf/tests/progress/test_plan_keep.py`
-- **変更内容:** `judge`・`look`・`stop_tree`・`remaining` を新設する（決定 3 の 2〜4）。見守りプロセスは子の起動の前に `look` で残りを調べ、`_hand_stop_leftover` で止める。移行の手（`_hand_migrate`）も `_stop_child` に代えて `stop_tree` を使う。停止の行を `run.log` に書く（決定 8）。`stopping.json` を保存先の宣言に足す
+- **対象ファイル:** `plugins/ndf/src/ndf/upgrade_handoff.py::process_started`・`plugins/ndf/src/ndf/upgrade_handoff.py::ndf_command`・`plugins/ndf/src/ndf/upgrade_handoff.py::write_private`・`plugins/ndf/src/ndf/upgrade_handoff.py::log_line`・`plugins/ndf/src/ndf/progress/plan/keep_leftover.py`・`plugins/ndf/src/ndf/progress/plan/keep.py`・`plugins/ndf/src/ndf/progress/plan/keep_decide.py`・`plugins/ndf/contracts/domains/ndf-files.json`・`plugins/ndf/tests/progress/test_plan_keep.py`
+- **変更内容:** `judge`・`look`・`stop_tree`・`remaining` を新設する（決定 3 の 2〜4）。`judge` の起動引数の照合（`argv`）は `ndf_command` で引数を取り出して行うので、`ndf_command` もこのタスクで作る（Task 7 の祖先の探索も同じ関数を使う）。ロックのファイルを開いているかの照合（`no_lock_file`）は相手のプロセスの `open_files()` を読むもので、自分のディスクリプタを確かめる `same_lock_fd` は使わない。そのため `same_lock_fd` は、使う `read_handoff` と同じ Task 8 で作る。見守りプロセスは子の起動の前に `look` で残りを調べ、`_hand_stop_leftover` で止める。移行の手（`_hand_migrate`）も `_stop_child` に代えて `stop_tree` を使う。停止の行を `run.log` に書く（決定 8）。`stopping.json` を保存先の宣言に足す
 - **満たす受け入れ条件:** 5383:7・5383:8・5383:15
 - **進め方:** 失敗するテスト（設計書のテスト設計の 7・I2、7・決定 3 の止め方の行）→ 通す最小の実装 → 整理
 
@@ -113,7 +113,7 @@
 
 ### Task 8: 確かめた入口へ移り、移った先で移行元を読む
 
-- **対象ファイル:** `plugins/ndf/src/ndf/upgrade_handoff.py::handoff_path`・`plugins/ndf/src/ndf/upgrade_handoff.py::read_handoff`・`plugins/ndf/src/ndf/upgrade_handoff.py::same_lock_fd`・`plugins/ndf/src/ndf/upgrade_handoff.py::ndf_command`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::Upgrade`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::arrive`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::child_env`・`plugins/ndf/src/ndf/progress/plan/keep.py`・`plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_status`・`plugins/ndf/contracts/limits/parallel-run.upgrade.json`・`plugins/ndf/src/ndf/contracts/limits.py`・`plugins/ndf/contracts/schemas/limits.schema.json`・`plugins/ndf/contracts/domains/ndf-files.json`・`plugins/ndf/tests/progress/test_plan_keep.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/upgrade_handoff.py::handoff_path`・`plugins/ndf/src/ndf/upgrade_handoff.py::read_handoff`・`plugins/ndf/src/ndf/upgrade_handoff.py::same_lock_fd`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::Upgrade`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::arrive`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::child_env`・`plugins/ndf/src/ndf/progress/plan/keep.py`・`plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_status`・`plugins/ndf/contracts/limits/parallel-run.upgrade.json`・`plugins/ndf/src/ndf/contracts/limits.py`・`plugins/ndf/contracts/schemas/limits.schema.json`・`plugins/ndf/contracts/domains/ndf-files.json`・`plugins/ndf/tests/progress/test_plan_keep.py`
 - **変更内容:** 移行の手は、子を止める前に導入済みの入口を読み直し、確かめた入口と同じときだけ移る。`execv` の引数は `lanes keep <計画> --lock-fd <fd>` だけにし、`OSError` なら N のまま子を起動し直す（決定 6 の 1・3）。`lanes status` は移ってよい結果を返すときに `handoff.json` を書き、M の見守りプロセスは照合が合うときだけ移行元として読んで入口への到達の行を書く（決定 6 の 2、決定 8）。子へ `NDF_UPGRADE_FROM`・`NDF_UPGRADE_ATTEMPT` を渡す。上限の設定 `parallel-run.upgrade` を新設する
 - **満たす受け入れ条件:** 5383:4・5383:14・5383:15
 - **進め方:** 失敗するテスト（設計書のテスト設計の 14 の入口の確かめ、14・決定 6 の引数の形と `handoff.json` の照合、15・決定 8 の試みと入口への到達の行）→ 通す最小の実装 → 整理

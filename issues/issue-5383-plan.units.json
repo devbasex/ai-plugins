@@ -78,6 +78,7 @@
       "title": "残った耐久ワークフローを照合して止める",
       "files": [
         "plugins/ndf/src/ndf/upgrade_handoff.py::process_started",
+        "plugins/ndf/src/ndf/upgrade_handoff.py::ndf_command",
         "plugins/ndf/src/ndf/upgrade_handoff.py::write_private",
         "plugins/ndf/src/ndf/upgrade_handoff.py::log_line",
         "plugins/ndf/src/ndf/progress/plan/keep_leftover.py",
@@ -139,7 +140,6 @@
         "plugins/ndf/src/ndf/upgrade_handoff.py::handoff_path",
         "plugins/ndf/src/ndf/upgrade_handoff.py::read_handoff",
         "plugins/ndf/src/ndf/upgrade_handoff.py::same_lock_fd",
-        "plugins/ndf/src/ndf/upgrade_handoff.py::ndf_command",
         "plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::Upgrade",
         "plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::arrive",
         "plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::child_env",
