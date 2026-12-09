@@ -90,11 +90,13 @@ def ticket_branch(main: Path, name: Optional[str], ticket: Optional[int], summar
 
 
 def resolve_branch(main_dir: Path, name: Optional[str], ticket: Optional[int], summary: Optional[str], git: Optional[Git] = None) -> str:
-    """`ndf worktree create` が作るブランチの名前（`ticket_branch`）。既にあるかはローカルとリモートの今の参照で見る（取得の前）。"""
+    """`ndf worktree create` が作るブランチの名前（`ticket_branch`）。既にあるかはローカルとリモートの今の参照で見る（取得の前）。
+
+    既にあるかを使うのは管理先が `redmine` のときだけなので、ほかのリポジトリでは git を起動しない。名前の形は `create` で確かめる。"""
+    if name is None or tracker.kind_of(main_dir) != "redmine":
+        return ticket_branch(main_dir, name, ticket, summary, False)
     g = git if git is not None else Git(main_dir)
-    if name is not None:
-        _check_name(g, name)
-    exists = name is not None and (g.has_ref(f"refs/heads/{name}") or g.has_ref(f"refs/remotes/{g.remote()}/{name}"))
+    exists = g.has_ref(f"refs/heads/{name}") or g.has_ref(f"refs/remotes/{g.remote()}/{name}")
     return ticket_branch(main_dir, name, ticket, summary, exists)
 
 
