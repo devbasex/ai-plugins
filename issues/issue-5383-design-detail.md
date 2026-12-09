@@ -173,7 +173,7 @@ plugins/ndf/
 | `_observe_child` | `keep.py` | 変更 | シグネチャは今のまま | 子が無い見回りは `look`、動いていれば `relay_tail` と保留の時刻も読む |
 | `_hand_start` | `keep.py` | 変更 | シグネチャは今のまま | `child_env` で起動し、確かめの期間は出力を `open_capture` へつなぐ |
 | `_hand_tell` | `keep.py` | 変更 | シグネチャは今のまま | 知らせの理由を、形の番号の違いかメジャーの違いにする |
-| `_hand_migrate` | `keep.py` | 変更 | シグネチャは今のまま | 入口を読み直して確かめた入口と違えば移らない。`stop_tree` で止め、確かめた入口へ `execv` する。`OSError` なら N のまま続ける |
+| `_hand_migrate` | `keep.py` | 変更 | シグネチャは今のまま | 入口を読み直して確かめた入口と違えば移らない。`stop_tree` で止め、確かめた入口の根で `version_env.align` した環境を渡して `os.execve` する。`OSError` なら N のまま続ける |
 | `_hand_stop_leftover` | `keep.py` | 新設 | `_hand_stop_leftover(step: Step, seen: Seen) -> None` | `stop_tree` で止め、停止の行を書く |
 | `_hand_fall_back` | `keep.py` | 新設 | 同上 | `save_hold` して、次の `start` を N の `bin/ndf` にする |
 | `_hand_retry_new` | `keep.py` | 新設 | 同上 | N の子を `stop_tree` で止め、確かめの期間を始め直す |
@@ -191,7 +191,7 @@ plugins/ndf/
   - 事後条件: 保留の状態（M への試し直し・`settle`・N の子の起動に使う）を持つのは、`hold.json` の `version` が自分のバージョン（保留した M）のときだけである。`go_back` で戻った N の見守りプロセスでは、`read_hold` の条件（導入済みが M・N の `bin/ndf` がある）を満たしても保留の状態を作らず、`hold.json` を消さずに残す。N は M の `lanes status` が足す `hold` の項目で移るかを決める
   - 副作用: `run.log` の行
 - `_hand_migrate`
-  - 事後条件: `execv` の引数は `lanes keep <計画> --lock-fd <fd>` だけ
+  - 事後条件: `execve` の引数は `lanes keep <計画> --lock-fd <fd>` だけ。環境は `version_env.align(os.environ, 確かめた入口の根)` の結果で、`PATH` の先頭が移行先の `bin` である。移行先がこの変更を含まない古いバージョンでも、移行先の子とプランのステップが移る前のバージョンの `ndf` を打たない（設計書の決定 1）
 
 `_Keeper` は、`_observe_child` が `probe` に使った入口を、確かめた入口として持つ。`keep_decide` へパスを渡さないのは、判断のモジュールがファイルを読まない規則（`decide-pure`）を保つためである。
 

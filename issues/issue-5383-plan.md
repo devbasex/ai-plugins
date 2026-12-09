@@ -115,9 +115,9 @@
 ### Task 8: 確かめた入口へ移り、移った先で移行元を読む
 
 - **対象ファイル:** `plugins/ndf/src/ndf/upgrade_handoff.py::handoff_path`・`plugins/ndf/src/ndf/upgrade_handoff.py::read_handoff`・`plugins/ndf/src/ndf/upgrade_handoff.py::same_lock_fd`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::Upgrade`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::arrive`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::child_env`・`plugins/ndf/src/ndf/progress/plan/keep.py`・`plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_status`・`plugins/ndf/contracts/limits/parallel-run.upgrade.json`・`plugins/ndf/src/ndf/contracts/limits.py`・`plugins/ndf/contracts/schemas/limits.schema.json`・`plugins/ndf/contracts/domains/ndf-files.json`・`plugins/ndf/tests/progress/test_plan_keep.py`
-- **変更内容:** 移行の手は、子を止める前に導入済みの入口を読み直し、確かめた入口と同じときだけ移る。`execv` の引数は `lanes keep <計画> --lock-fd <fd>` だけにし、`OSError` なら N のまま子を起動し直す（決定 6 の 1・3）。`lanes status` は移ってよい結果を返すときに `handoff.json` を書き、M の見守りプロセスは照合が合うときだけ移行元として読んで入口への到達の行を書く（決定 6 の 2、決定 8）。子へ `NDF_UPGRADE_FROM`・`NDF_UPGRADE_ATTEMPT` を渡す。上限の設定 `parallel-run.upgrade` を新設する
+- **変更内容:** 移行の手は、子を止める前に導入済みの入口を読み直し、確かめた入口と同じときだけ移る。`execve` の引数は `lanes keep <計画> --lock-fd <fd>` だけにし、環境は確かめた入口の根で `version_env.align` したものを渡す（決定 1。この変更を含まない古いバージョンへ戻すときも移行先の `ndf` を打たせるため）。`OSError` なら N のまま子を起動し直す（決定 6 の 1・3）。`lanes status` は移ってよい結果を返すときに `handoff.json` を書き、M の見守りプロセスは照合が合うときだけ移行元として読んで入口への到達の行を書く（決定 6 の 2、決定 8）。子へ `NDF_UPGRADE_FROM`・`NDF_UPGRADE_ATTEMPT` を渡す。上限の設定 `parallel-run.upgrade` を新設する
 - **満たす受け入れ条件:** 5383:4・5383:14・5383:15
-- **進め方:** 失敗するテスト（設計書のテスト設計の 14 の入口の確かめ、14・決定 6 の引数の形と `handoff.json` の照合、15・決定 8 の試みと入口への到達の行）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（設計書のテスト設計の 4・決定 1 の古いバージョンへ戻す移行、14 の入口の確かめ、14・決定 6 の引数の形と `handoff.json` の照合、15・決定 8 の試みと入口への到達の行）→ 通す最小の実装 → 整理
 
 ### Task 9: 確かめの期間に M の子が動かなければ N の子で続ける
 
