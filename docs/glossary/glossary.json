@@ -9237,7 +9237,7 @@
     {
       "term": "書き込みの記録",
       "context": "ndf-workflow",
-      "meaning": "Redmine への起票と注記ごとに、送ったかと結果を手元に残す記録。応答を受け取れなかった書き込みを打ち直すときに使う",
+      "meaning": "Redmine への起票と注記ごとに、送ったかと結果を手元に残す記録。応答を受け取れなかった書き込みをやり直すときに使う",
       "source": "",
       "pending_source": "issues/issue-5418-design.md"
     },
