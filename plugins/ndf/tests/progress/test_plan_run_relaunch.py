@@ -538,12 +538,12 @@ def answered(opened, where, monkeypatch, tmp_path):
     sid = _start(opened, spec, "a")
     with store.transaction(opened) as conn:
         seq = lane.record_answer(conn, sid, {"answer": "approved"})
-    return spec, sid, seq, firsts
+    return spec, sid, seq, firsts, root
 
 
 def test_4261_the_input_after_an_answer_starts_with_the_goal_line_of_the_row(answered):
     """条件 1・3: 回答の後の起動の入力は、行を始める入力と同じ `/goal` コマンドの行（記録の順の Issue）で始まり、続けるコマンドの並びがそのまま続く。"""
-    spec, sid, seq, firsts = answered
+    spec, sid, seq, firsts, _root = answered
     assert run.launch_lane.__wrapped__(spec, "a", "r1", {"resume": sid, "seq": seq}) == OK
     (first,) = firsts
     head = f"/goal /ndf:development-workflow #3370 #3691 -- {launch.GOAL_END}。"
@@ -552,6 +552,45 @@ def test_4261_the_input_after_an_answer_starts_with_the_goal_line_of_the_row(ans
 
 def test_4261_the_input_after_a_cancel_has_no_goal_line(answered):
     """条件 4: 中止の指示の後の起動の入力は、今と同じく `/goal` コマンドの行を持たない。"""
-    spec, sid, _seq, firsts = answered
+    spec, sid, _seq, firsts, _root = answered
     assert run.launch_lane.__wrapped__(spec, "a", "r1", {"cancel": sid}) == OK
     assert firsts == [launch.prompt("p6", "a", launch.cancel_commands(sid))]
+
+
+def _without_own_manifest(monkeypatch):
+    """旧版の保存先が片付けられ、自分の版の `plugin.json` を読めない状態。"""
+
+    def broken():
+        raise identity.IdentityError("消えた")
+
+    monkeypatch.setattr(launch.identity, "load", broken)
+
+
+def test_4261_the_launch_after_an_answer_takes_the_prefix_from_the_chosen_entry_when_the_own_version_is_gone(answered, monkeypatch):
+    """起動先が現行版の導入先を指していれば、自分の版の定義が読めなくても、その定義から前置きを組んで起動する。"""
+    spec, sid, seq, firsts, _root = answered
+    _without_own_manifest(monkeypatch)
+    assert run.launch_lane.__wrapped__(spec, "a", "r1", {"resume": sid, "seq": seq}) == OK
+    assert firsts[0].startswith("/goal /ndf:development-workflow #3370 #3691 -- ")
+
+
+def test_4261_the_launch_after_an_answer_does_not_launch_when_the_entry_name_is_unreadable(answered):
+    spec, sid, seq, firsts, root = answered
+    identity.manifest_path(root).unlink()
+    got = run.launch_lane.__wrapped__(spec, "a", "r1", {"resume": sid, "seq": seq})
+    assert got["ok"] is False and got["detail"] and firsts == []
+
+
+def test_4261_a_launch_that_does_not_start_never_chooses_the_entry(relaunch, monkeypatch):
+    """別のリポジトリの行（`first_input` が断る）と、動いているラッパーを見つけた再開の指示では、起動先を選ばない。"""
+    launch_with, seen, wrapper, log = relaunch
+    seen["table"] = {wrapper: RUNNING_WRAPPER}
+    assert launch_with({"resume": "s1", "seq": 3, "recovery": True})["ok"] is True
+    assert seen["entry"] == 0 and seen["replace"] == []
+
+    def refuse(conn, pid, act):
+        raise launch.Unsupported("別のリポジトリ")
+
+    monkeypatch.setattr(run, "first_input", refuse)
+    got = launch_with({"resume": "s1", "seq": 3})
+    assert got["ok"] is False and seen["entry"] == 0 and seen["replace"] == []

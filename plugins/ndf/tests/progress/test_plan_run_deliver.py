@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf import identity
-from ndf.progress import lane, plan, store
+from ndf.progress import lane, model, plan, store
 from ndf.progress.lane import launch
 from ndf.progress.plan import run, run_decide
 from ndf.progress.plan.run_decide import Deliver, Done, Launch, Observe, Policy, Report, RunState, Sleep
@@ -262,12 +262,33 @@ def test_4261_a_batched_release_result_relaunches_the_lane_with_the_goal_line(op
     with store.transaction(opened) as conn:
         sid = _start(conn, delivering.pid, "a", "r1")
         key = plan.open_request(conn, delivering.pid, {"lane": "a", "kind": "release"}, "リリースしたい", "workflow")
-        plan.record_release(conn, delivering.pid, [key], plan.ReleaseAnswer(plan.RELEASED, "出した", "10.28.0", "https://github.com/o/r/pull/900"))
+        done = {"result": "released", "version": "10.28.0", "release": "https://github.com/o/r/pull/900", "batch": [key]}
+        store.append_latest(conn, delivering.pid, [model.EventDraft("release_recorded", "workflow", key, payload=done)])
     row = _request(opened, delivering.pid, key)[1].key
     got = delivering.step(key, row)
     assert got["ok"] is True and got["via"] == "launch" and delivering.seen["answer"] == []
     ((_, first, _),) = delivering.seen["replace"]
     assert first.startswith(GOAL_HEAD) and "まとめたリリースの結果" in first and f"ndf lanes row resumed {sid}" in first
+
+
+def test_4261_a_relaunch_takes_the_prefix_from_the_chosen_entry_or_does_not_launch(opened, delivering, monkeypatch):
+    """自分の版の定義が読めなくても、起動先の導入先の定義から前置きを組む。起動先の名前も読めなければ起動せずに `ok` が偽。"""
+
+    def broken():
+        raise identity.IdentityError("消えた")
+
+    monkeypatch.setattr(launch.identity, "load", broken)
+    delivering.seen["answer_result"] = {"ok": False, "detail": "no_question: 質問が開いていない"}
+    with store.transaction(opened) as conn:
+        _sid, key = _answered_question(conn, delivering.pid)
+    row = _request(opened, delivering.pid, key)[1].key
+    identity.manifest_path(delivering.entry.parent.parent).rename(delivering.entry.parent.parent / "gone.json")
+    got = delivering.step(key, row)
+    assert got["ok"] is False and delivering.seen["replace"] == []
+    (delivering.entry.parent.parent / "gone.json").rename(identity.manifest_path(delivering.entry.parent.parent))
+    assert delivering.step(key, row)["ok"] is True
+    ((_, first, _),) = delivering.seen["replace"]
+    assert first.startswith("/goal /ndf:development-workflow #1 -- ")
 
 
 def test_4304_an_answer_put_on_the_screen_once_is_redelivered_by_relaunching(opened, delivering):
