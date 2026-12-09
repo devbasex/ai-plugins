@@ -56,7 +56,7 @@ ndf/
                                         tickets_port.py *
 ```
 
-依存の向きは次の順である（各行が次の行へ依存する）。`checks/rules.json` の層の順（`contracts` < `adapters` < `core` < `progress` < `domains`）に合わせてある。
+依存の向きは次の順である。上の行のモジュールは下の行のモジュールを import してよく、逆向きの import はしない。隣り合う行のすべての組に依存があるわけではない（どのモジュールが何を読むかは、下の段落とモジュールマップの「依存する先」にある）。`checks/rules.json` の層の順（`contracts` < `adapters` < `core` < `progress` < `domains`）に合わせてある。
 
 1. `__main__.py`・`cli.py`
 2. `domains/<工程>/`・`domains/tickets/`
@@ -126,12 +126,12 @@ ndf/
 | --- | --- | --- | --- | --- |
 | `kind_of` | `core/tracker.py` | 新設 | `(main: Path) -> Optional[str]` | `.ndf/project.json` の `issues.primary` を `"redmine"`・`"github"`・そのほかの値のまま返す。未設定・`"unknown"`・空の文字列・読めないファイル（無い・JSON でない）では `None` を返す。今の `primary_of` の 1 つ目の値と同じで、`"github"` とはみなさない |
 | `redmine_config` | `core/tracker.py` | 新設 | `(main: Path, env: Mapping[str, str]) -> RedmineConfig` | `issues.redmine` を読み、必須の項目・`branch_prefix` の形を確かめて返す。設定の `url`（任意。GitHub に書く参照の URL）と、`env` の `REDMINE_URL`（キーの送り先）を別の項目として読み、どちらも形（`https://` で始まる）を確かめる。`REDMINE_URL` が無くても、ここでは止めない（参照の形だけを使うコマンドは接続しないため）。接続の可否は `read.client_of` が決める |
-| `endpoint_of` | `core/tracker.py` | 新設 | `(url: str) -> str` | 接続先（`url` の SHA-256 の先頭 16 文字）を返す。コピーと書き込みの記録を接続先ごとに分けるのに使う |
+| `endpoint_of` | `core/tracker.py` | 新設 | `(url: str) -> str` | 渡した URL をそろえた文字列の SHA-256 の先頭 16 文字を、接続先の識別子として返す。呼び出し側が渡すのは、接続先の URL（環境変数 `REDMINE_URL`。`RedmineConfig.endpoint`）で、設定の `url` ではない（設計書の「保存先と 4 種類のデータ」の `<接続先>`）。コピーと書き込みの記録を接続先ごとに分けるのに使う |
 | `parse_ref` | `core/tracker.py` | 新設 | `(text: str, cfg: RedmineConfig) -> int` | `redmine#123`・`<url>/issues/123`・`#123`・`123` をチケット番号にする |
 | `ticket_url` | `core/tracker.py` | 新設 | `(cfg: RedmineConfig, number: int) -> str` | チケットの URL を返す |
 | `github_ref` | `core/tracker.py` | 新設 | `(number: int) -> str` | GitHub に書く参照 `redmine#<番号>` を返す |
 | `bare_refs` | `core/tracker.py` | 新設 | `(text: str, numbers: Collection[int]) -> tuple[str, ...]` | 対象の番号を `#<番号>` だけの形か closing keywords の形で書いた箇所を返す（`redmine#<番号>` は返さない） |
-| `is_work_branch` | `core/tracker.py` | 新設 | `(branch: str, main: Path) -> bool` | 作業の全体のブランチかを返す。`sprint/` は今のとおり接頭辞だけで照らす（後ろに `<数字>-` を求めない。`sprint/<名前>` が今の形のため）。`redmine` では、今の設定の `<branch_prefix><数字>-` で始まる名前も `True` にする。git を読まない |
+| `is_work_branch` | `core/tracker.py` | 新設 | `(branch: str, main: Path) -> bool` | 作業の全体のブランチかを返す。`sprint/` は今のとおり接頭辞だけで照らす（後ろに `<数字>-` を求めない。`sprint/<名前>` が今の形のため）。`redmine` では、判定する時点の `.ndf/project.json` にある `branch_prefix` を使い、`<branch_prefix><数字>-` で始まる名前も `True` にする。git を読まない |
 | `work_branch_name` | `core/tracker.py` | 新設 | `(cfg: RedmineConfig, number: int, summary: str) -> str` | `<branch_prefix><番号>-<要約>` を組み立て、要約の形を確かめる |
 
 この設計では、`kind_of` の返り値を設定の文字列のまま（未設定なら `None`）にする。`markdown` など今の値を `github` に丸めると、今の分岐（`leftover.primary_of`）と違う振る舞いになるためである（受け入れ条件 24）。工程の各コマンドは `kind_of(main) == "redmine"` だけで分け、ほかの値では今の経路を通す。
@@ -154,10 +154,10 @@ ndf/
 | --- | --- | --- |
 | `is_work_branch` | `sprint/` で始まる | `True`（管理先によらない。`redmine` へ切り替える前に始めた作業も保護する） |
 | `is_work_branch` | NDF の接頭辞（`feat/`・`design/`・`release/`）で始まる | `False` |
-| `is_work_branch` | `redmine`、今の接頭辞で `<接頭辞><数字>-` に当たる | `True` |
+| `is_work_branch` | `redmine`、判定する時点の設定の接頭辞で `<接頭辞><数字>-` に当たる | `True` |
 | `is_work_branch` | 上のどれにも当たらない | `False`（`redmine` 以外のリポジトリでは、今と同じ答え） |
 
-リリース処理（`process_pulls.classify_with_history`）は、過去の接頭辞でも照らす。照らすのは、PR を開いてからの `.ndf/project.json` の各バージョン（その間のコミットごとの内容）のうち、`issues.primary` が `redmine` だったものの接頭辞である。手元の判定は、今の設定の接頭辞だけを見る。そのため参照文書（`references/issue-trackers.md`）のセクション 10「作業の全体のブランチ」に、次のことを書く。作業の全体のブランチが残っている間は、`branch_prefix` を変えない。
+リリース処理（`process_pulls.classify_with_history`）は、過去の接頭辞でも照らす。照らすのは、PR を開いてからの `.ndf/project.json` の各バージョン（その間のコミットごとの内容）のうち、`issues.primary` が `redmine` だったものの接頭辞である。手元の判定は、判定する時点の設定の接頭辞だけを見る。そのため参照文書（`references/issue-trackers.md`）のセクション 10「作業の全体のブランチ」に、次のことを書く。作業の全体のブランチが残っている間は、`branch_prefix` を変えない。
 
 ### 内部のデータと定数
 
@@ -648,7 +648,7 @@ ndf/
 - `acceptance_prune.py`・`acceptance_record.py`・`record_read.py`
 - `materials/cli.py`
 
-**受け入れ条件の確認の記録は、キーを持たない worker が打っても手元に残し、`check` はそれを読む。** 今の実装では、worker（`NDF_AI_CHILD` を持つ AI）が条件ごとに `ndf loop acceptance record` を打つ。これで課題の本文の確認の表へ書く（`core/worker.py` の `ACCEPTANCE_RULES`）。直後の `ndf loop acceptance check` は、記録の無い条件があれば止まる。`redmine` では worker はキーを持たないので、本文へ書く `RedmineBodies.write` は `no_key` になる。この記録は、書き込みの案として呼び出し元へ返す起票と注記と違い、手元の進行の状態から作り直すこともできない。そこで次のようにする。
+**この設計では、受け入れ条件の確認の記録を、キーを持たない worker が打っても手元に残し、`check` がそれを読むようにする。** 今の実装では、worker（`NDF_AI_CHILD` を持つ AI）が条件ごとに `ndf loop acceptance record` を打つ。これで課題の本文の確認の表へ書く（`core/worker.py` の `ACCEPTANCE_RULES`）。直後の `ndf loop acceptance check` は、記録の無い条件があれば止まる。`redmine` では worker はキーを持たないので、本文へ書く `RedmineBodies.write` は `no_key` になる。この記録は、書き込みの案として呼び出し元へ返す起票と注記と違い、手元の進行の状態から作り直すこともできない。そこで次のようにする。
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
@@ -659,7 +659,7 @@ ndf/
 | `read_bodies` | `domains/loop/acceptance.py` | 変更 | 変えない（`(cwd: Path, issues: Sequence[int]) -> dict[int, str]`） | `redmine` では、`body_store(main, tickets.ticket_io).read_many` で本文（キーが無ければコピー）を読み、番号ごとに `pending_records` を足した順に `recorded_body` で当てた文を返す。手元にだけある記録も、記録した条件として数えられる。キーがあれば、読む前に手元の記録のある番号ごとに `flush_pending` で本文へ書く。`github` では今のとおり |
 | `_check`・`_show`（`--run`） | `domains/loop/acceptance.py` | 変更 | 変えない | 今のとおり `read_bodies` で読む（手元の記録を重ねるのは `read_bodies` の中なので、2 つは変えない） |
 
-**スプリントの PR の前の全件確認（`progress/units_criteria.all_recorded`）も、同じ `read_bodies` で数える。** `all_recorded` は `units_invoke.sprint_pr` から、キーを持たないバックグラウンドの `work` の中で呼ばれる。そのため、この設計で手を入れなければ、本文を読むだけでは手元の記録が入らず、`flush_pending` もできない。各単位の `check` は通るのに、ここで記録が無いとして `incomplete` で止まってしまう。そこでこの設計では、`redmine` のときに `all_recorded` が `tickets_port.acceptance_bodies`（実装は `read_bodies`）を呼ぶようにする。`domains/loop` を直接呼ばないのは、`progress` が `domains/loop` を読めないためである。コピーは工程の開始のときに前景のコマンドが `ensure_copies` でそろえている。コピーが無ければ `CopyUnavailable` で止まり、停止理由にキーを持つ会話で打つ `ndf tickets show <番号>` を出す。手元の記録の保存先と読み方は `domains/loop/acceptance.py` の 1 か所に置き、progress には置かない。
+**この設計では、スプリントの PR の前の全件確認（`progress/units_criteria.all_recorded`）も、同じ `read_bodies` で数えるように変える。** `all_recorded` は `units_invoke.sprint_pr` から、キーを持たないバックグラウンドの `work` の中で呼ばれる。そのため、この設計で手を入れなければ、本文を読むだけでは手元の記録が入らず、`flush_pending` もできない。各単位の `check` は通るのに、ここで記録が無いとして `incomplete` で止まってしまう。そこでこの設計では、`redmine` のときに `all_recorded` が `tickets_port.acceptance_bodies`（実装は `read_bodies`）を呼ぶようにする。`domains/loop` を直接呼ばないのは、`progress` が `domains/loop` を読めないためである。コピーは工程の開始のときに前景のコマンドが `ensure_copies` でそろえている。コピーが無ければ `CopyUnavailable` で止まり、停止理由にキーを持つ会話で打つ `ndf tickets show <番号>` を出す。手元の記録の保存先と読み方は `domains/loop/acceptance.py` の 1 か所に置き、progress には置かない。
 
 手元の記録は、キーを持つプロセスが次にそのチケットの工程の記録を書くときにも本文へ書く（`progress/records.py` の `sync_records`）。書くのは `tickets_port.flush_pending` である。工程の記録と同じ時機に書くので、書き先と時機は工程の記録の扱い（「工程の記録と差し込み」の異常系）に従う。後片付けの `cleanup_tickets` は、手元の記録が残るチケットのコピーと下書きを消さない（打ち直しのために残す）。
 
@@ -682,7 +682,7 @@ ndf/
 
 `_noted` が `WriteError`・`RedmineError` で止まったときは、今の GitHub の失敗と同じく例外のまま返し、2 回目の `rewrite` を行わない。表は本文に残り、次の整理で残し直す。読み取りは 1 回の `read.ticket` と、1 プロセスに 1 回の `read.current_user` である。
 
-**CD の workflow がキーを持たずに打つ `record` は、対応の記録を作らずにリリース記録を書く（設計書の「キーの有無と読み書き」）。** 今の実装では、対応の記録（`acceptance_record.build_map`）を作る経路が 2 つある。バージョン番号を持つリポジトリでは `record.write` が `holder_record` を通して作る。持たないリポジトリ（`release-steps record --version`）では、`record_unversioned.write_unversioned` が作る。こちらは `_holder_acceptance` を通す。どちらも、PR の本文の「確認の表」の課題の本文を `hub.nodes` で読み、どの PR へ書く前にすべての単位の分を作る。`redmine` ではその本文がチケットにあり、workflow はキーもコピーも持たない。この設計では、2 つの経路と、それを呼ぶ 3 か所を同じ形で変える。
+**この設計では、CD の workflow がキーを持たずに打つ `record` が、対応の記録を作らずにリリース記録を書くようにする（設計書の「キーの有無と読み書き」）。** 今の実装では、対応の記録（`acceptance_record.build_map`）を作る経路が 2 つある。バージョン番号を持つリポジトリでは `record.write` が `holder_record` を通して作る。持たないリポジトリ（`release-steps record --version`）では、`record_unversioned.write_unversioned` が作る。こちらは `_holder_acceptance` を通す。どちらも、PR の本文の「確認の表」の課題の本文を `hub.nodes` で読み、どの PR へ書く前にすべての単位の分を作る。`redmine` ではその本文がチケットにあり、workflow はキーもコピーも持たない。この設計では、2 つの経路と、それを呼ぶ 3 か所を同じ形で変える。
 
 後回しにするかは、呼び出し側が 1 つの関数 `acceptance_ensure.defers_acceptance(main)` で決めて渡す。この関数は、`tracker.kind_of(main)` が `redmine` で、`held_key()` が `None` なら真を返す。`record.py`・`record_unversioned.py` は設定もキーも読まない。後回しにした単位は `Deferred`（記録の PR・値・単位・本番へ入れたコミット・本番の PR・含めた PR）で返す。
 
@@ -722,7 +722,7 @@ ndf/
 | `cmd_records`（`--version`・`--release`・`--unit`・`--bodies`・`--issues` のどれかを渡す経路） | `domains/release/cli.py` | 変更 | 変えない | `read_release` に `ensure_of(main, hub)` を渡す。`AcceptanceError` に `command` があれば、`precondition` で止まり、そのコマンドを `next` に載せる。絞り込みの引数の無い `records --pr`（`record.read`）は対応の記録を読まないので変えない |
 | `acceptance_release`（`show --release`・整理）・`requirements_cmd.release_requirements` | `domains/loop/acceptance_release.py`・`domains/records/requirements_cmd.py` | 変更 | 変えない | `read_map` に `ensure_of(main, hub)` を渡す。止まるときは上と同じく `next` を載せる |
 
-**`read_map` は、`ensure` を呼ぶ前に `read_with_map` と同じ 1 件のリリース記録を選ぶ。** 今の `read_map(hub, pr, version, unit)` は、`held_map` で対応の記録だけを読み、リリース記録を選ばない。この設計では、対応の記録が無く `ensure` があるときだけ、`read_map` が記録の PR のコメントを `hub.comments` で 1 回読む。続けて `record_read.representative_of(hub, pr, Selection(version, None, unit), comments)` でリリース記録を選ぶ。選んだ記録を `ensure` に渡す。書き手の確かめを省いてコメントを解析すると、書き込み権限の無い人が置いたリリース記録の `included`・`commit` から、信用される対応の記録が作られるためである。選べるリリース記録が無ければ、`ensure` を呼ばずに今の `AcceptanceError`（「release-steps record-acceptance を打つ」）を投げる。選べるリリース記録が無いのは、記録が無い・信用しない書き手の記録だけ・正の一覧と合わない記録だけのときである。対応の記録がある場合と `ensure` が `None` の場合は、今のとおりコメントの読み取りは 1 回で、増えない。
+**この設計では、`read_map` が `ensure` を呼ぶ前に、`read_with_map` と同じ 1 件のリリース記録を選ぶようにする。** 今の `read_map(hub, pr, version, unit)` は、`held_map` で対応の記録だけを読み、リリース記録を選ばない。この設計では、対応の記録が無く `ensure` があるときだけ、`read_map` が記録の PR のコメントを `hub.comments` で 1 回読む。続けて `record_read.representative_of(hub, pr, Selection(version, None, unit), comments)` でリリース記録を選ぶ。選んだ記録を `ensure` に渡す。書き手の確かめを省いてコメントを解析すると、書き込み権限の無い人が置いたリリース記録の `included`・`commit` から、信用される対応の記録が作られるためである。選べるリリース記録が無ければ、`ensure` を呼ばずに今の `AcceptanceError`（「release-steps record-acceptance を打つ」）を投げる。選べるリリース記録が無いのは、記録が無い・信用しない書き手の記録だけ・正の一覧と合わない記録だけのときである。対応の記録がある場合と `ensure` が `None` の場合は、今のとおりコメントの読み取りは 1 回で、増えない。
 
 対応の記録を読むコマンドは、どれも 1 つの値と単位（`--version`・`--unit`）を選んで読む。単位が 2 つ以上のリリースでは、手順書が単位ごとに打つので、`ensure` も単位ごとに 1 回ずつ働く。どの単位も、最初に読んだコマンドが足す。
 

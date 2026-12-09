@@ -20,6 +20,8 @@
 | 確かめた起動先 | （この設計で足す）N の見守りプロセスが見回りで読み、その `bin/ndf` で `ndf lanes status` を打って、形の番号とメジャーが同じと確かめた起動先。移行の手（`_hand_migrate`）はここへ移る |
 | コマンドの開始時 | `ndf lanes keep` と `ndf lanes run` のコマンドが始まった時点。ここで自分の環境を自分のバージョンにそろえ、開始の行を書く。設計書も同じ語を使う |
 | 確かめの期間 | （この設計で足す）M の見守りプロセスが、移行の試みの間に起動した子が `parallel-run.keep` の `stable_seconds` の間動き続けるまでを見る期間。M へ移った直後と保留から M を試し直したときの M の子と、M の子が続けて失敗した後に N で続ける N の子の両方にある。越えたときの扱いだけが違う（M の子は `settle`、N の子は `settle_origin`） |
+| 保留 | （この設計で足す）M への移行を延ばし、N で続けている状態。M の子が確かめの期間に `attempts` 回続けて失敗したときと、M の見守りプロセスがコマンドの開始時に失敗して N へ戻ったときに入る。試した回数・次に M を試す時刻・上限に達したかを `hold.json` に持つ。形の番号の比べの結果 `held` は、M がこの状態にあることを表す |
+| 出力の写し | 子の出力のファイル `child-<回>.out` の続きを、`relay_tail` で `run.log` へ足すこと。確かめの期間の間は `run.log` に分類の行だけを書き、期間を越えた時点（`settle`・`settle_origin`）から写しを始める。`align` が返す環境の「写し」とは別のものである |
 | 読み込みの確認 | （この設計で足す）ラッパーが起動し直した子の claude が、どのバージョンのプラグインを読み込んだかを `loaded.json` で確かめること。確かめの期間とは別のもので、上限は `parallel-run.upgrade` の `loaded_seconds` |
 
 ## モジュールマップ
@@ -337,7 +339,7 @@ plugins/ndf/
 | `decide` | 子が無い・残りが `stoppable` | `stop_leftover` |
 | `decide` | 子が無い・残りが `blocked` | `wait` か `give_up` |
 | `decide` | 子が無い・残りが無い | `start` |
-| `decide` | 子が計画の終わりの語で終わった | `finish`（利用者の `lanes stop` を含み、N の子を起動しない） |
+| `decide` | 子が計画の終わりの語で終わった（子の終わり方 `seen.outcome` が、今の `keep_decide.FINAL_OUTCOMES` の 4 つ（完了・停止・一時停止・取り消しの失敗。`run_decide.OUTCOME_*`）のどれか） | `finish`（利用者の `lanes stop` を含み、N の子を起動しない） |
 | `decide` | 確かめの期間の M の子の失敗が `attempts` 回・残りが無い | `fall_back`（`failures` を 0 に戻す） |
 | `decide` | ほかの異常終了 | 今の `wait` か `give_up` |
 | `decide` | 保留の状態がある（`hold.json` の `version` が自分）・N の子が動作中・`seen.now` が `State.hold_until` 以後・回数が上限の前・組み立てのプランが走っていない（`seen.assembling` が偽） | `retry_new`（`failures` を 0 に戻す） |
@@ -438,6 +440,8 @@ plugins/ndf/
 
 ### 関数の仕様
 
+N の見守りプロセスは、見回りで M の `bin/ndf` を使って `lanes status` を子として打つ（`probe`）。そのため、`formats_for` を実行するのは M のコードで、下の表の「自分」は M、祖先の見守りプロセスは N である。`handoff.json` は、M に置き換わった見守りプロセスが失敗したときに N へ戻るための戻り先の記録である（戻り先の引き継ぎ）。
+
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `find_keeper` | `keep_upgrade.py` | 新設 | `find_keeper(ancestors: Iterable[ProcFacts], plan: str) -> Keeper \| None` | 近い順に見て、最初の `bin/start.py lanes keep <計画>` の pid と根を返す |
@@ -499,7 +503,7 @@ plugins/ndf/
 | `retry_seconds` | `upgrade_handoff.py` | 新設 | `retry_seconds(seconds: float, max_seconds: float, failures: int) -> float` | 倍々の間隔 |
 | `log_line` | `upgrade_handoff.py` | 新設 | `log_line(record: Path, event: str, **values: object) -> None` | `run.log` へ `ndf upgrade:` で始まる 1 行 |
 | `go_back` | `keep_back.py` | 新設 | `go_back(argv: Sequence[str], pid: int, reason: str, code: int, environ, execv) -> int` | 照合し、保留を書き、出力を `keep-back.out` へつなぎ直し、環境を呼び出し元の値へ戻して N へ `execv` する |
-| `run_guarded` | `start.py` | 新設 | `run_guarded(argv: Sequence[str], run: Callable[[], None]) -> int` | 見守りのループに入る前の例外と 0 でない `SystemExit` を受けて戻る |
+| `run_guarded` | `start.py` | 新設 | `run_guarded(argv: Sequence[str], run: Callable[[], None]) -> int` | 見守りのループに入る前の例外と 0 でない `SystemExit` を受け、`keep_back.go_back` で見守りプロセスを N へ戻す（戻り方は下の `go_back` の事後条件） |
 | `run` | `keep.py` | 変更 | シグネチャは今のまま | ループに入る前（`_Keeper.__init__`・`arrive`）の例外では排他のディスクリプタを閉じずに上げる |
 | `hold_lock` | `keep.py` | 変更 | シグネチャは今のまま | 引き継いだディスクリプタは `closefd=False` で開き、ファイルオブジェクトの解放で閉じない |
 | `main` | `start.py` | 変更 | シグネチャは今のまま | `lanes keep <計画> --lock-fd <fd>` のときだけ `run_guarded` を通す |

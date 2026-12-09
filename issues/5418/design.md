@@ -444,7 +444,7 @@ URL は、スキーム・ホスト・ポート・ベースパス（接続先の�
 | 側 | 場所 |
 | --- | --- |
 | 書く所 | 通常の PR 作成のテンプレート `contracts/templates/pr.json`、要求仕様書へのリンクで本文を作る `progress/issue_values.requirements_refs` |
-| 読む所 | `pr.json` の既存の PR の確かめ（`probe`）、対応の記録（リリースの対応の記録 `acceptance`。記録の PR のリリース記録に入り、本番へ入れたコミットの要求仕様書と、Issue ごとの確認の表のコピーを指す。ふだんは `ndf release-steps record` が作り、後から足すときは `ndf release-steps record-acceptance` を打つ。[release-steps.md](../../plugins/ndf/skills/release/references/release-steps.md)）の `domains/release/acceptance_record.referenced_issues`、クリーンアップの記録の対象を集める `domains/records/cleanup_stage.closing_issues`、Skill `merged` |
+| 読む所 | `pr.json` の既存の PR の確かめ（`probe`）、対応の記録（リリースの対応の記録 `acceptance`。記録の PR（リリースに含めた PR のうち番号が最も小さい PR）のリリース記録に入り、本番へ入れたコミットの要求仕様書と、Issue ごとの確認の表のコピーを指す。ふだんは `ndf release-steps record` が作り、後から足すときは `ndf release-steps record-acceptance` を打つ。[release-steps.md](../../plugins/ndf/skills/release/references/release-steps.md)）の `domains/release/acceptance_record.referenced_issues`、クリーンアップの記録の対象を集める `domains/records/cleanup_stage.closing_issues`、Skill `merged` |
 
 管理先は次のとおり渡す。
 
@@ -491,18 +491,23 @@ PR の題と本文も、チケットの題と本文の原文から作らない�
 | チケットに指す注記を書く | 工程のコマンド `ndf progress`（前景の会話で打たれ、キーを持つ） | worker の結果の `retro_url` を受け、対象のチケットごとに、`振り返り: <URL>` の 1 行を種類 `retro` の注記で書く（`write.note`。由来の鍵は `retro:<コメントの識別子>`）。`retro_url` が文脈の `pr` の PR のコメントでなければ、書かずに止まる。バックグラウンドで続く工程でキーが無ければ書かずに、URL を手元の進行の状態に残す。次の前景のコマンドが、工程の記録と同じく残った URL から書く |
 | 閉じるかを判定する | `close_release._retro_after` | チケットの注記（`journals`。`read.ticket` は `include=journals` で読む）のうち、`decode_block` で種類 `retro` のまとまりと読めるものを探す。その注記の `created_on` を、最後のリリースの記録の時刻と日時として比べ（文字列でなく `datetime` にそろえる）、後ならば真にする。本文の「振り返り:」の行は読まない |
 
-**記録の PR が決まらなければ、worker を起動せずに止める。** `redmine` のリポジトリで文脈に `pr` が無いとき（PR を作る工程を通っていない実行など）は、`ndf progress` が工程 `振り返り` に入る前に止まる。停止理由には、記録の PR が決まらないことと、PR を作る工程を通してから振り返りを進めることを出す。worker に PR を推測させると、無関係な PR に全文を投稿し、チケットの注記もそこを指すためである。`github` では今のとおり `pr` を求めない。
+**振り返りの PR（文脈の `pr`）が決まらなければ、worker を起動せずに止める。** `redmine` のリポジトリで文脈に `pr` が無いとき（PR を作る工程を通っていない実行など）は、`ndf progress` が工程 `振り返り` に入る前に止まる。停止理由には、振り返りの PR が決まらないことと、PR を作る工程を通してから振り返りを進めることを出す。worker に PR を推測させると、無関係な PR に全文を投稿し、チケットの注記もそこを指すためである。`github` では今のとおり `pr` を求めない。
 
 **`retro_url` は、`redmine` のリポジトリでだけ必須にする。** 作業の定義（`contracts/worker/kinds.json`）の `outputs` は、管理先によらず結果ファイルに必ず入れるキーである。`ndf answer work` が、このキーを `--require-output` で渡す。`github` では、起点が 1 件なら全文を Issue のコメントに置くので、PR のコメントの URL が無い。
 
 そこで、作業の定義に `optional_outputs` を足す。結果ファイルにあれば形を確かめて渡し、無くても欠けにしないキーである。作業の定義の `retrospective` は、`outputs` を空のまま、`optional_outputs` に `retro_url` を持つ。工程の定義の `outputs` とは別の欄である。`redmine` で `retro_url` が無ければ、`ndf progress` が注記を書かずに工程を止める（詳細設計の「工程の記録と差し込み」）。
 
-値を工程の後ろへ渡すため、次の 4 か所に `retro_url` を足す。どれかが欠けると、worker の結果が欠けのあるものとして止まるか、工程の終わりで値が捨てられる。
+値を工程の後ろへ渡すため、作業の定義のほかにも `retro_url` を足す。足す所は、作業の定義を含めて次の 5 か所である。作業の定義のほかの 4 か所のどれかが欠けると、worker の結果が欠けのあるものとして止まるか、工程の終わりで値が捨てられる。
 
-- 結果 JSON の `outputs` の形（`contracts/schemas/result.schema.json`）
-- 文脈の語彙（`contracts/workflow/context.schema.json`）
-- 工程の定義（`contracts/workflow/stages/retrospective.json`）の `outputs`
-- 同じ工程の定義の `optional_outputs`
+| ファイル | 足す欄 |
+| --- | --- |
+| 作業の定義（`contracts/worker/kinds.json`）の `retrospective` | `optional_outputs`（`outputs` は空のまま） |
+| 結果 JSON の形（`contracts/schemas/result.schema.json`） | `outputs` の形 |
+| 文脈の語彙（`contracts/workflow/context.schema.json`） | 語彙 |
+| 工程の定義（`contracts/workflow/stages/retrospective.json`） | `outputs` |
+| 同じ工程の定義 | `optional_outputs` |
+
+5 か所はどれも値の通り道である。`retro_url` が無いことで止まるのは、`redmine` で `ndf progress` が欠けを見つけたときだけである（上の段落）。
 
 **この設計で全文を 1 か所に置くのは、チケットごとに写すと正本が決まらないためである。** 対象のチケットの数だけ全文の注記を書くと、1 件を Redmine の画面で訂正しても、ほかのチケットには古い事実が残る。全文は PR のコメント 1 件だけに置き、チケットの注記は URL だけを持つ。今の GitHub のスプリントの運用（コメント 1 件を、各 Issue の本文の行から指す）と同じ形である。起点が 1 件の変更では、GitHub では Issue のコメントに全文を置いていたが、`redmine` では PR のコメントに置き、チケットの注記から辿る。全文には、チケットを `redmine#<番号>` の形で書き、設定に `url` を置かないリポジトリでは Redmine の URL を書かない（「GitHub に載せる内容」）。
 

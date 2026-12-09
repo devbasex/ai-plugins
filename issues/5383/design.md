@@ -228,7 +228,17 @@ sequenceDiagram
 
 - 質問: 中継の `with_launched_ndf` の規則を、進行の側からどう使うか。対象を `PATH` だけにするか。値を残す変数との優先をどうするか
 - 選んだ案: 規則を `ndf/version_env.py` へ移し、中継と進行の両方がそれを読む。規則は次の順で当てる
-  1. 値を残す変数は、値がパスの形でも、ほかの規則より先に除き、元の文字列のまま渡す。値を残す変数は、環境変数の宣言（`contracts/domains/env.json`）に足す列 `upgrade` が `keep` の変数である。宣言の今ある列のうち、`set_by` は値を入れる者（`user` は利用者、`ndf` は NDF が子のプロセスへ入れる値、ほかに `runtime`・`ci`・`service`）である。`keeper` は認証と接続先の変数の組の区分である。列 `keeper` は、見守りプロセスが耐久ワークフローを起動し直す環境の作り方を決める。列 `keeper` の値 `keep` は計画を始めたときの値を入れ直し、`drop` は取り除く。新しい列 `upgrade` の値 `keep` とは別である。`auth`・`endpoint` などは従量の接続で比べる変数である。`upgrade` の初期の値は、`set_by` が `user` の変数すべて（`PATH` を除く）に付ける。`set_by` が `ndf` で `keeper` を持つ変数（`NDF_SHARED_CONFIG_DIR` など）にも付ける。さらに、`keeper` を持たないが子の中で利用者の値を預かる変数にも付ける。`NDF_SHARED_SECURESTORAGE_CONFIG_DIR` がこれに当たる。`session_env.metered_env` は、この値を `CLAUDE_SECURESTORAGE_CONFIG_DIR` に戻す。戻すのは、登録済みアカウントの子の中から従量の接続や API キーの子を起動するときである。外すと、利用者が指定した資格情報の保存先が既定に替わる。認証・アカウント・接続先・モデル・設定の保存先・資格情報の保存先はここに入る。保存先の変数は `CLAUDE_CONFIG_DIR`・`CLAUDE_SECURESTORAGE_CONFIG_DIR`・`NDF_SHARED_SECURESTORAGE_CONFIG_DIR` などである。計画を後で起動し直すために `start.json` へ残す変数（`keep.py` の `_saved_names`）とは別の集合である。あちらは「ファイルに残してよい値」を、こちらは「今の子へそのまま渡す値」を決める。値を残す変数の一覧は宣言が持ち、この設計書には写さない。2026-12-09 の宣言（11.3.11）で数えると 110 件である。`set_by` が `user` のものが 103 件、`set_by` が `ndf` で `keeper` を持つものが 6 件である。残りの 1 件は `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` である。値を残さない変数も、子へ渡すことは変わらない。2 で外すのは値の中の要素だけで、変数そのものは消さない
+  1. 値を残す変数は、値がパスの形でも、ほかの規則より先に除き、元の文字列のまま渡す。値を残す変数は、環境変数の宣言（`contracts/domains/env.json`）に足す列 `upgrade` が `keep` の変数である。宣言の今ある列のうち、`set_by` は値を入れる者（`user` は利用者、`ndf` は NDF が子のプロセスへ入れる値、ほかに `runtime`・`ci`・`service`）である。列 `keeper` は、見守りプロセスが耐久ワークフローを起動し直す環境の作り方を決める列で、値は次の 3 種類である。
+     - `keep`: 計画を始めたときの値を入れ直す
+     - `drop`: 取り除く
+     - `auth`・`endpoint`・`aws` など: 認証と接続先の変数の組の区分。従量の接続で比べる変数である
+
+     新しい列 `upgrade` の値 `keep` は、列 `keeper` の値 `keep` とは別である。`upgrade` の初期の値 `keep` は、次の 3 つの変数に付ける。
+     - `set_by` が `user` の変数すべて（`PATH` を除く）
+     - `set_by` が `ndf` で、列 `keeper` に値を持つ変数（値は上の 3 種類のどれでもよい。`NDF_SHARED_CONFIG_DIR` など）
+     - `keeper` を持たないが子の中で利用者の値を預かる変数。`NDF_SHARED_SECURESTORAGE_CONFIG_DIR` がこれに当たる
+
+     `session_env.metered_env` は、`NDF_SHARED_SECURESTORAGE_CONFIG_DIR` の値を `CLAUDE_SECURESTORAGE_CONFIG_DIR` に戻す。戻すのは、登録済みアカウントの子の中から従量の接続や API キーの子を起動するときである。この変数を値を残す変数から外すと、利用者が指定した資格情報の保存先が既定に替わる。値を残す変数には、認証・アカウント・接続先・モデル・設定の保存先・資格情報の保存先の変数が入る。保存先の変数は `CLAUDE_CONFIG_DIR`・`CLAUDE_SECURESTORAGE_CONFIG_DIR`・`NDF_SHARED_SECURESTORAGE_CONFIG_DIR` などである。計画を後で起動し直すために `start.json` へ残す変数（`keep.py` の `_saved_names`）とは別の集合である。あちらは「ファイルに残してよい値」を、こちらは「今の子へそのまま渡す値」を決める。値を残す変数の一覧は宣言が持ち、この設計書には写さない。2026-12-09 の宣言（11.3.11）で数えると 110 件である。`set_by` が `user` のものが 103 件、`set_by` が `ndf` で `keeper` を持つものが 6 件である。残りの 1 件は `NDF_SHARED_SECURESTORAGE_CONFIG_DIR` である。値を残さない変数も、子へ渡すことは変わらない。2 で外すのは値の中の要素だけで、変数そのものは消さない
   2. 残りの変数を `os.pathsep` で区切り、要素ごとに外すかを決める。外すのは、解決したパスが次のどちらかの下にある要素である
      - ほかのバージョンの導入先: 自分の根と同じ親の下にあり、`plugin.json` の名前が自分と同じで、バージョンが自分と違うディレクトリ。名前とバージョンは `identity.name_of`・`identity.version_of` で読む。チェックアウトの `plugins/ndf` を根にしたときの隣の `plugins/<別のプラグイン>` は、名前が違うので外さない
      - NDF の仮想環境の保存先（`${XDG_CACHE_HOME:-$HOME/.cache}/<プラグイン名>/venv`。自分のバージョンのものを含む）
