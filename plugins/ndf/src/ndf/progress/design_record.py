@@ -12,7 +12,6 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.adapters.git import Git, GitError
-from ndf.core import issue_docs
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan import runner as plan_runner
 from ndf.core.plan import units_files
@@ -280,7 +279,7 @@ def _file_mismatches(
     read = [n for n in issues if n not in unread]
     parsed: dict[str, ud.UnitFile] = {}
     try:
-        old_listing = _migrated(approved.listing())
+        old_listing = units_files.migrated_listing(approved.listing())
         old_names, new_names = sorted(old_listing), sorted(listing)
         old_read = set(units_files.find_paths(approved, read, old_names).values())
         new_read = set(units_files.find_paths(now, read, new_names).values())
@@ -304,21 +303,6 @@ def _file_mismatches(
         except units_files.UnitsFileError as exc:
             found.append(str(exc))
     return found, parsed
-
-
-def _migrated(listing: Mapping[str, Optional[tuple[str, str, str]]]) -> dict[str, Optional[tuple[str, str, str]]]:
-    """承認の時点の一覧の旧い形のパスを、`ndf records issues migrate` が移す先のパス（`issue_docs.migrated_path`）へ写す（#5449）。
-
-    移行の前に承認したスプリントでも、移した後の今の一覧と同じパスで増減と中身を比べるためである。値（コミットの項目）は
-    元のパスのものを保つので、`read_all` は写したパスのまま旧い形の中身を読む。移す先が同じコミットに既にあれば写さない。
-    """
-    out = dict(listing)
-    for path, entry in listing.items():
-        moved = issue_docs.migrated_path(path)
-        if moved is not None and moved not in listing:
-            del out[path]
-            out[moved] = entry
-    return out
 
 
 def _handling_mismatches(

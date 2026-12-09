@@ -936,3 +936,35 @@ def test_render_does_not_follow_a_directory_replaced_by_a_link(tmp_path, monkeyp
     assert "symlink" in str(stopped.value)
     plan = outside / ("plan.md" if swapped == "issues/7" else "7/plan.md")
     assert plan.read_text(encoding="utf-8") == _plan(1)
+
+
+_PLAN_WITH_TASKS = "# 計画\n\n## タスク分解\n\n### Task 1: 再現テスト\n\n本文 1\n\n### Task 2: 直し\n\n本文 2\n"
+
+
+def _plan_unit(plan: str) -> review_units_decide.Unit:
+    return review_units_decide.Unit("A", 7, plan, (1, 2), (), False)
+
+
+def test_task_texts_reads_a_legacy_plan_of_the_approval_under_the_migrated_path(tmp_path):
+    """移行の前に承認したコミットでも、移した後のパスの単位から Task の本文を読む（#5484）。"""
+    root = H.make_repo(tmp_path / "repo")
+    _put(root, "issue-7-plan.md", _PLAN_WITH_TASKS)
+    approved = _commit(root)
+    (root / "issues" / "7").mkdir()
+    git_sandbox.sh(root, "mv", "issues/issue-7-plan.md", "issues/7/plan.md", identity=True)
+    _commit(root)
+
+    got = uf.task_texts(uf.Tree(root, approved), [_plan_unit("issues/7/plan.md")])
+
+    assert got == {review_units_decide.unit_key(7, "A"): ["### Task 1: 再現テスト\n\n本文 1", "### Task 2: 直し\n\n本文 2"]}
+
+
+def test_task_texts_prefers_the_new_path_when_the_commit_has_both(tmp_path):
+    root = H.make_repo(tmp_path / "repo")
+    _put(root, "issue-7-plan.md", "# 旧\n\n## タスク分解\n")
+    _put(root, "7/plan.md", _PLAN_WITH_TASKS)
+    commit = _commit(root)
+
+    got = uf.task_texts(uf.Tree(root, commit), [_plan_unit("issues/7/plan.md")])
+
+    assert len(got[review_units_decide.unit_key(7, "A")]) == 2
