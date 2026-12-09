@@ -1,0 +1,7 @@
+{
+  "summary": "Redmine のチケットへの書き込みで、記録の追記と識別子ごとのロックを取るときの待ちの上限",
+  "seconds": 5,
+  "read_by": [
+    "ndf.domains.tickets.write"
+  ]
+}

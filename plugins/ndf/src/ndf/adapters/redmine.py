@@ -69,6 +69,10 @@ class Kind(StrEnum):
     no_id = auto()
     too_many = auto()
     too_large = auto()
+    no_endpoint = auto()
+    endpoint_mismatch = auto()
+    endpoint_from_project = auto()
+    unknown_status = auto()
 
 
 class RedmineError(Exception):
@@ -76,7 +80,7 @@ class RedmineError(Exception):
 
     `kind`: `no_key`・`blocked`（送る前の判定が止めた）・`bad_project`・`connect`（ヘッダーを書く前に失敗）・`timeout`（書いた後に応答が無い）・
     `redirect`・`auth`（401）・`forbidden`（403）・`not_found`（404）・`rejected`（422）・`server`（5xx）・`http`（ほかの非 2xx）・
-    `bad_body`・`no_id`・`too_many`・`too_large`（応答の本文が上限のバイト数を超えた。もう一度実行しても同じ）。`status` は HTTP の状態（無ければ `None`）、`errors` は 422 で Redmine が返した理由の文、
+    `bad_body`・`no_id`・`too_many`・`no_endpoint`・`endpoint_mismatch`・`endpoint_from_project`（接続の前に `read.client_of` が止めた）・`unknown_status`（状態の一覧に無い ID）・`too_large`（応答の本文が上限のバイト数を超えた。もう一度実行しても同じ）。`status` は HTTP の状態（無ければ `None`）、`errors` は 422 で Redmine が返した理由の文、
     `sent` はヘッダーを書き終えたか（書き込みの結果が分からないかの判断に使う）。
     """
 
@@ -102,7 +106,7 @@ class SearchResult(NamedTuple):
     complete: bool
 
 
-def _lf(text: Any) -> str:
+def lf(text: Any) -> str:
     """改行を LF にそろえる。文字列でなければ空文字。"""
     return "" if not isinstance(text, str) else text.replace("\r\n", "\n").replace("\r", "\n")
 
@@ -113,10 +117,11 @@ class _Field(StrEnum):
     category = auto()
     description = auto()
     versions = auto()
+    is_closed = auto()
 
 
 def _opt_lf(text: Any) -> Any:
-    return _lf(text) if isinstance(text, str) else text
+    return lf(text) if isinstance(text, str) else text
 
 
 def _array(raw: Mapping[str, Any], key: str) -> list[Any]:
@@ -150,7 +155,7 @@ def _journal(raw: Mapping[str, Any]) -> dict[str, Any]:
         "id": int(raw["id"]),
         "user_id": user_id,
         "created_on": raw.get("created_on"),
-        "notes": _lf(raw.get("notes")),
+        "notes": lf(raw.get("notes")),
         "details": details,
     }
 
@@ -164,8 +169,8 @@ def to_ticket(raw: Mapping[str, Any]) -> dict[str, Any]:
     journals = [_journal(j) for j in _array(raw, "journals")]
     out: dict[str, Any] = {
         "number": int(raw["id"]),
-        "subject": _lf(raw.get("subject")),
-        _Field.description: _lf(raw.get(_Field.description)),
+        "subject": lf(raw.get("subject")),
+        _Field.description: lf(raw.get(_Field.description)),
         "notes": [j["notes"] for j in journals if j["notes"]],
         "journals": journals,
         "last_journal_id": max((j["id"] for j in journals), default=0),
@@ -183,7 +188,7 @@ def to_ticket(raw: Mapping[str, Any]) -> dict[str, Any]:
     out["author_id"] = 0 if author_id is None else author_id
     out["author_name"] = "" if author_name is None else author_name
     status = raw.get("status")
-    out["is_closed"] = status.get("is_closed") if isinstance(status, Mapping) else None
+    out[_Field.is_closed] = status.get(_Field.is_closed) if isinstance(status, Mapping) else None
     return out
 
 
@@ -353,7 +358,7 @@ class Client:
     def statuses(self) -> dict[int, bool]:
         """状態の ID ごとの `is_closed`（応答が持たなければ `False`）。"""
         data = self._read("/issue_statuses.json", "状態の一覧")
-        return {int(s["id"]): s.get("is_closed") is True for s in _array(data, "issue_statuses")}
+        return {int(s["id"]): s.get(_Field.is_closed) is True for s in _array(data, "issue_statuses")}
 
     def create(self, fields: Mapping[str, Any], hooks: http.SendHooks) -> Reply:
         """`{"issue": fields}` で起票する。201 でも `issue.id` を読めなければ `RedmineError(Kind.no_id)`（結果不明として扱う）。"""
