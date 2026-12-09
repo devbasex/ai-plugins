@@ -22,8 +22,8 @@ SETTINGS_ID = "design-settings"
 SETTINGS_SCHEMA = contracts.schema_path(f"ndf-settings/{SETTINGS_ID}")
 
 
-# PR の本文の部品の表（見出し・行のマーカー・署名）と、このセクションの行
-PR_BODY, SECTION_ID = "pr-body", "screen-mock"
+# PR の本文の部品の表（`pr_body.PR_BODY`）でのこのセクションの行
+SECTION_ID = "screen-mock"
 # 設計書の「画面モック」のセクションの理由の行の頭
 NOTE_HEADS = ("測定の外れ:", "画面を変えない:", "撮れない:")
 UNCHANGED = "画面を変えない:"
@@ -93,7 +93,7 @@ def settings_of(text: Optional[str]) -> Optional[tuple[str, ...]]:
 
 def heading() -> str:
     """セクションの見出し（`## 画面モック`）。PR の本文と設計書が同じ値を使う。"""
-    return facts.value(PR_BODY, SECTION_ID, "text")
+    return facts.value(pr_body.PR_BODY, SECTION_ID, "text")
 
 
 def mock_section(text: str, folder: str) -> Optional[Section]:
@@ -231,11 +231,6 @@ def mock_outputs(verdict: Verdict, enabled: bool, repo: str, head: str) -> dict[
     }
 
 
-def _stop_heads(after: Optional[int] = None) -> tuple[str, ...]:
-    """セクションを終える行の頭（`pr-body.json` で `kind` が `section` でない部品。版上げの変更点と同じ関数で読む）。`after` があれば `order` がそれより大きいものだけ。"""
-    return pr_body.stop_heads(after)
-
-
 def _visible(lines: Sequence[str], stops: tuple[str, ...]) -> list[tuple[int, str]]:
     """コードブロックと HTML コメントの外の行。署名の行（`<!-- … -->` の 1 行）はコメントでも外の行に数える。
 
@@ -250,7 +245,7 @@ def _span(lines: Sequence[str]) -> Optional[tuple[int, int]]:
 
     コードブロックと HTML コメントの中の行は見出しにも終わりにも数えない。
     """
-    stops = _stop_heads()
+    stops = pr_body.stop_heads()
     start: Optional[int] = None
     for i, line in _visible(lines, stops):
         if start is None:
@@ -293,7 +288,7 @@ def _insertion(raw: Sequence[str], lines: Sequence[str], nl: str) -> tuple[str, 
 
     `order` が 60 より大きい最初の行のマーカー・署名の行の直前で分け、無ければ末尾で分ける。前の文は改行で終え、空行で区切る。
     """
-    stops = _stop_heads(facts.value(PR_BODY, SECTION_ID, "order"))
+    stops = pr_body.stop_heads(facts.value(pr_body.PR_BODY, SECTION_ID, "order"))
     at = next((i for i, line in _visible(lines, stops) if line.startswith(stops)), len(raw))
     before = "".join(raw[:at])
     if before and not before.endswith("\n"):
