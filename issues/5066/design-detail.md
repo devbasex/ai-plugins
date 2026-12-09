@@ -284,7 +284,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `write_targets` | `reader_launch.py` | 新設 | `write_targets(store: Path, check: str, cwd: Path, width: int, targets: Sequence[ReadTarget]) -> Path` | 対象ごとの `ReadTarget` と、担当の作業ディレクトリ・リポジトリの blob の id の桁数（`width`）を `<確認の ID>.targets.json` に置き換えで書く |
+| `write_targets` | `reader_launch.py` | 新設 | `write_targets(store: Path, check: str, cwd: Path, width: int, targets: Sequence[ReadTarget]) -> Path` | 対象ごとの `ReadTarget` と、担当の作業ディレクトリ・リポジトリの blob の id の桁数（`width`）を `<確認の ID>.targets.json` に置き換えで書く。抜き出しを読ませる直してよい文書の前の中身（`Read.old`）を `<確認の ID>.old/<文書のパス>` に書く |
 | `hook_settings` | `reader_launch.py` | 新設 | `hook_settings(store: Path, check: str) -> Path` | PreToolUse（`matcher` は `Agent`）の hook で `ndf document-rebuild reader-launched --store <置き場> --check <確認の ID>` を打つ設定を、`<確認の ID>.hooks.json` に書く。`ndf` は絶対パス（`identity.entrypoint`）で書く |
 | `record_launch` | `reader_launch.py` | 新設 | `record_launch(store: Path, check: str) -> int` | `<確認の ID>.reads.jsonl` の lock を取り、行の数 + 1 を番号として、`targets.json` の対象ごとのハッシュを 1 行足す。種類ごとの求め方は下の表のとおりで、`git hash-object --stdin-paths` は 1 行につき 1 回だけ打つ。抜き出しを読ませる直してよい文書は、読ませ直し用の抜き出しを今の中身から作り直して書いた後に、最初の抜き出しの id（`part`）と読ませ直し用の抜き出しの id（`reread`）の両方を書く。番号を返す |
 | `fill_hashes` | `reader_launch.py` | 新設 | `fill_hashes(store: Path, check: str, report: Mapping[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]` | 担当の記録の各確かめの `launch` の番号の行から、その対象のハッシュを `hash` に入れた記録と、番号の行が無い確かめの欠けを返す。行に `part` と `reread` の両方がある対象は、1 回目の確かめに `part`、2 回目に `reread` を入れる |
@@ -292,7 +292,13 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 `verify_worker` は、`fill_hashes` が返した記録で、これまでの `_as_whole` と `_target_gap` を行う。`fill_hashes` の欠けは `_target_gap` の欠けに足す。
 
-`ReadTarget` は、対象の名前・読ませるファイル・ハッシュの種類・質問のキー（種類が `key` のときだけ）・読ませ直しの情報（抜き出しを読ませる直してよい文書のときだけ。担当の作業ディレクトリの文書・前の中身のファイル・読ませ直し用の抜き出しの置き場所）を持つ。前の中身のファイル（`Read.old`）と読ませ直し用の抜き出しは、どちらも記録の置き場（`<確認の ID>.reread/<文書のパス>`）に gate と hook が書く。担当は書けない場所で、読み手役には読み取りの許可だけを渡す（担当の起動）。読ませるファイルは、`plan_reads` が決めた起動指示のパス（文書の全体なら担当の作業ディレクトリのファイル、抜き出しなら保存先の抜き出し、承認資料なら作業用のファイル、質問の文なら一覧）と同じにする。
+`ReadTarget` は、対象の名前・読ませるファイル・ハッシュの種類・質問のキー（種類が `key` のときだけ）・読ませ直しの情報（抜き出しを読ませる直してよい文書のときだけ。担当の作業ディレクトリの文書・前の中身のファイル・読ませ直し用の抜き出しの置き場所）を持つ。前の中身と読ませ直し用の抜き出しは、記録の置き場の別のディレクトリに置く。同じパスに書くと、最初の hook が前の中身を抜き出しで上書きし、以後の抜き出しが文書の全体に近くなるからである。
+
+- 前の中身（`Read.old`）: gate が担当を起動する前に、記録の置き場の `<確認の ID>.old/<文書のパス>` に書く。hook は読むだけで、書き換えない
+- 読ませ直し用の抜き出し: hook が Agent の呼び出しごとに、記録の置き場の `<確認の ID>.reread/<文書のパス>` に書く
+- 読み手役に読み取りを許すのは `.reread/` だけで、`.old/` には許さない（担当の起動の `Read(//<場所>/**)` は `.reread/` のディレクトリだけを指す）。どちらも担当の書ける場所の外にある
+
+読ませるファイルは、`plan_reads` が決めた起動指示のパス（文書の全体なら担当の作業ディレクトリのファイル、抜き出しなら保存先の抜き出し、承認資料なら作業用のファイル、質問の文なら一覧）と同じにする。
 
 ハッシュの種類は 4 つで、今の照合（`gate.current_hash` と `gate._as_whole`）が比べる値と同じにする。
 
@@ -306,7 +312,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 読ませ直し用の抜き出しを hook が作るのは、担当が Bash を持たず、保存先の最初の抜き出しは守る入力なので書き換えられないからである。2 回目も変わった段落とその前後だけを読ませ、読み手役の入力のトークンをこれまでと同じにする（設計書の決定 1 の「直した文書の読ませ直し」）。記録の置き場に置くのは、保存先に置くと、hook が書いた後に担当が書き換えて読み手役に読ませられ、記録した id と読み手役が読んだ中身が食い違っても、どの確かめにも現れないからである。担当への指示（`contracts/worker/document-rebuild-gate.md`）に、抜き出しを読ませた文書を直したら、2 回目の読み手役には起動指示に載った読ませ直し用の抜き出しを読ませると書く。hook はどの Agent の呼び出しでも作り直すので、作り直しの費用は、Agent の呼び出しごとに、抜き出しを読ませる直してよい文書 1 件につきファイルの読み書き 1 回と段落の比べ 1 回である（Git は起動しない）。
 
-副作用: `write_targets`・`hook_settings` は記録の置き場にファイルを書く。`record_launch` は `reads.jsonl` に 1 行足し、読ませ直し用の抜き出しを記録の置き場の `<確認の ID>.reread/` の下に書く。どれも担当が書ける場所（担当の作業ディレクトリと保存先）の外にあるので、担当は書き換えられない。
+副作用: `write_targets`・`hook_settings` は記録の置き場にファイルを書く。`write_targets` は前の中身を `<確認の ID>.old/` の下に書く。`record_launch` は `reads.jsonl` に 1 行足し、読ませ直し用の抜き出しを記録の置き場の `<確認の ID>.reread/` の下に書く（`.old/` は読むだけ）。どれも担当が書ける場所（担当の作業ディレクトリと保存先）の外にあるので、担当は書き換えられない。
 
 ### 異常系の処理
 
