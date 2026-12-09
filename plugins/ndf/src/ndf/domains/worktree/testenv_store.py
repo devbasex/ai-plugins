@@ -9,7 +9,6 @@
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -94,21 +93,21 @@ def parse(section: Mapping[str, Any], repo_name: str) -> Optional[Store]:
 
 def _file_args(store: Store, main_dir: Path) -> list[str]:
     """`compose_files` を `-f <実体の絶対パス>` の並びにする。外・symlink・無いファイルを指せば `StoreError`。"""
-    root = os.path.realpath(main_dir)
     out: list[str] = []
     for rel in store.compose_files:
-        full = main_dir / rel
-        if not deps.safe_relative(rel):
-            raise StoreError(f"{_WHERE}.compose_files がメインディレクトリの外を指す: {rel}")
-        if full.is_symlink():
-            raise StoreError(f"{_WHERE}.compose_files が symlink を指す: {rel}")
-        real = os.path.realpath(full)
-        if not real.startswith(root + os.sep):
-            raise StoreError(f"{_WHERE}.compose_files の実体がメインディレクトリの外にある: {rel}")
-        if not full.is_file():
-            raise StoreError(f"{_WHERE}.compose_files のファイルが無い: {rel}")
+        real, problem = deps.check_file_under(main_dir, rel)
+        if problem is not None:
+            raise StoreError(f"{_WHERE}.compose_files {_FILE_PROBLEMS[problem]}: {rel}")
         out += ["-f", real]
     return out
+
+
+_FILE_PROBLEMS = {
+    deps.OUTSIDE: "がメインディレクトリの外を指す",
+    deps.SYMLINK: "が symlink を指す",
+    deps.REAL_OUTSIDE: "の実体がメインディレクトリの外にある",
+    deps.MISSING: "のファイルが無い",
+}
 
 
 _NO_DOCKER = "コンテナの実行系が見つからない"
