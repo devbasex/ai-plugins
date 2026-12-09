@@ -18,7 +18,7 @@
 | 手（Step） | 判断の関数（`keep_decide.decide`・`switch_decide.decide`）が返す、次に行う処理の種類（`start`・`migrate`・`fall_back`・`upgrade` など）。見守りプロセスでは `_hand_<手の名前>` が実行する |
 | 起動先 | 起動するバージョンの導入先（根）・その `bin/ndf` のパス・バージョンの組。見守りプロセスは導入の一覧から、ラッパーは claude を起動するプラグインとして決める |
 | 確かめた起動先 | N の見守りプロセスが見回りで読み、その `bin/ndf` で `ndf lanes status` を打って、形の番号とメジャーが同じと確かめた起動先。移行の手（`_hand_migrate`）はここへ移る |
-| コマンドの入口 | `ndf lanes keep` と `ndf lanes run` のコマンドが始まった時点。ここで自分の環境を自分のバージョンにそろえ、到達の行を書く |
+| コマンドの開始時 | `ndf lanes keep` と `ndf lanes run` のコマンドが始まった時点。ここで自分の環境を自分のバージョンにそろえ、開始の行を書く。設計書が「入口」「入口への到達」と書くのは、この時点とその行である（設計書の「確かめた入口」は、この文書の「確かめた起動先」） |
 | 確かめの期間 | M の見守りプロセスが、移行の試みの間に起動した子が `parallel-run.keep` の `stable_seconds` の間動き続けるまでを見る期間。M へ移った直後と保留から M を試し直したときの M の子と、M の子が続けて失敗した後に N で続ける N の子の両方にある。越えたときの扱いだけが違う（M の子は `settle`、N の子は `settle_origin`） |
 | 読み込みの確認 | ラッパーが起動し直した子の claude が、どのバージョンのプラグインを読み込んだかを `loaded.json` で確かめること。確かめの期間とは別のもので、上限は `parallel-run.upgrade` の `loaded_seconds` |
 
@@ -76,7 +76,7 @@ plugins/ndf/
 | `src/ndf/progress/plan/keep_upgrade.py` | 新設 | 移行・保留・`lanes status` の項目 | `upgrade_handoff`・`version_env`・`keep_leftover` | `Upgrade` | `arrive`・`child_env`・`save_hold`・`find_keeper`・`formats_for`（新設） |
 | `src/ndf/progress/plan/keep.py` | 変更 | 見守りプロセスの手 | 上の 3 つ | `_Keeper`・`Ports` | `probe`・`_popen_run`・`_run_down_told`・`_observe_child`・`_hand_start`・`_hand_tell`・`_hand_migrate`・`run`・`hold_lock`（変更）、`_hand_stop_leftover`・`_hand_fall_back`・`_hand_retry_new`・`_hand_settle`・`_hand_settle_origin`（新設）、`_stop_child`・`_read_outcome`（削除） |
 | `src/ndf/progress/plan/keep_decide.py` | 変更 | 見守りプロセスの判断 | `version_env`・`upgrade_handoff` | `Seen`・`State`・`Policy` | `needs_probe`・`decide`・`_exited`・`_probed`（変更）、`_no_child`（新設） |
-| `src/ndf/progress/plan/cli.py` | 変更 | コマンドの入口で環境をそろえ、`status` に項目を足す | `keep_upgrade`・`run_upgrade` | モジュール | `_cmd_keep`・`_cmd_run`・`_cmd_status`（変更） |
+| `src/ndf/progress/plan/cli.py` | 変更 | コマンドの開始時に環境をそろえ、`status` に項目を足す | `keep_upgrade`・`run_upgrade` | モジュール | `_cmd_keep`・`_cmd_run`・`_cmd_status`（変更） |
 | `src/ndf/progress/plan/run_upgrade.py` | 新設 | 耐久ワークフローの記録の行と合図の送信 | `upgrade_handoff`・`lane.launch`・`run_decide` | モジュール | `first_execution`・`entered`・`failed_before_resume`・`signal_lanes`（新設） |
 | `src/ndf/progress/plan/run.py` | 変更 | `observe` から合図を送り、耐久ステップに目印を付ける | `run_upgrade` | モジュール | `observe`（変更）、ほかの耐久ステップはデコレータを足すだけ |
 | `src/ndf/progress/plan/run_assemble.py` | 変更 | 組み立てと承認の後のマージの耐久ステップに目印を付ける | `run_upgrade` | モジュール | `assemble_release`・`give_up_assembly`・`settle_release`・`give_up_settlement` はデコレータを足すだけ |
@@ -109,7 +109,7 @@ plugins/ndf/
 
 満たす決定: 決定 2、受け入れ条件 1・4・5・6
 
-分け方の理由: 環境を作る `align`（写しを返す）と、自分のプロセスへ当てる `apply` を分ける。中継の子と N の子には写しが必要で、コマンドの入口は `os.environ` を書き換えるためである。
+分け方の理由: 環境を作る `align`（写しを返す）と、自分のプロセスへ当てる `apply` を分ける。中継の子と N の子には写しが必要で、コマンドの開始時の処理は `os.environ` を書き換えるためである。
 
 ### 関数の仕様
 
@@ -183,7 +183,7 @@ plugins/ndf/
 | `open_capture` | `keep_output.py` | 新設 | `open_capture(record: Path, serial: int) -> IO[bytes]` | `child-<回>.out` を 0600 で作る |
 | `classify` | `keep_output.py` | 新設 | `classify(path: Path, offset: int, code: int) -> tuple[str \| None, str]` | 子の出力から `metrics.outcome` と、分類の項目（`cause.kind` か `status`）と終了コードだけの理由を返す |
 | `relay_tail` | `keep_output.py` | 新設 | `relay_tail(path: Path, offset: int, log: Path) -> int` | `offset` より後の完結した行を `run.log` へ足し、次の位置を返す |
-| `arrive` | `keep_upgrade.py` | 新設 | `arrive(where: Where, plan: str, record: Path, lock_fd: int \| None) -> Upgrade \| None` | `handoff.json` か `hold.json` から移行の状態を作り、コマンドの入口への到達の行を書く。`hold.json` から作るのは、その `version` が自分のバージョンのときだけ |
+| `arrive` | `keep_upgrade.py` | 新設 | `arrive(where: Where, plan: str, record: Path, lock_fd: int \| None) -> Upgrade \| None` | `handoff.json` か `hold.json` から移行の状態を作り、コマンドの開始の行を書く。`hold.json` から作るのは、その `version` が自分のバージョンのときだけ |
 | `child_env` | `keep_upgrade.py` | 新設 | `child_env(upgrade: Upgrade \| None, on_origin: bool, environ: Mapping[str, str]) -> dict[str, str]` | 子の環境（`on_origin` なら N の根でそろえる）に `NDF_UPGRADE_FROM`・`NDF_UPGRADE_ATTEMPT` を足す |
 | `save_hold` | `keep_upgrade.py` | 新設 | `save_hold(record: Path, upgrade: Upgrade, cause: str) -> Hold` | `upgrade_handoff.next_hold` で次の保留を作り、`write_hold` で `hold.json` に書く。回数と時刻の規則は持たない |
 | `probe` | `keep.py` | 変更 | `probe(entry: Path, plan: str, cwd: Path, runner=None) -> Probe \| None` | 返りを `Probe(formats, retry_at, capped)` にする。`formats` に `held` を足す（`metrics.formats` に `hold` がある）。`held` のときだけ `retry_at`（壁時計の秒）と `capped` を `hold` の項目から入れる |
@@ -211,7 +211,7 @@ plugins/ndf/
   - 副作用: `run.log` の行
 - `_hand_migrate`
   - 事後条件: `execve` の引数は `lanes keep <計画> --lock-fd <fd>` だけ。環境は `version_env.align(os.environ, 確かめた起動先の根)` の結果で、`PATH` の先頭が移行先の `bin` である。移行先がこの変更を含まない古いバージョンでも、移行先の子とプランのステップが移る前のバージョンの `ndf` を打たない（設計書の決定 1）
-  - 移行先がこの変更を含まない古いバージョンになる場面: 利用者がプラグインのバージョンを下げたときである（例: 11.3.11 の見守りプロセスが動いている間に、利用者が 11.3.10 を入れ直す）。見守りプロセスは、導入済みのバージョンが自分と違い、形の番号とメジャーが同じなら、上げる向きでも下げる向きでも移る。下げた先の `bin/ndf` と `start.py` には、コマンドの入口で環境をそろえる処理が無い
+  - 移行先がこの変更を含まない古いバージョンになる場面: 利用者がプラグインのバージョンを下げたときである（例: 11.3.11 の見守りプロセスが動いている間に、利用者が 11.3.10 を入れ直す）。見守りプロセスは、導入済みのバージョンが自分と違い、形の番号とメジャーが同じなら、上げる向きでも下げる向きでも移る。下げた先の `bin/ndf` と `start.py` には、コマンドの開始時に環境をそろえる処理が無い
   - 移る前のバージョンの `ndf` を打たない仕組み: 古い `bin/ndf` は、受け取った `PATH` を呼び出し元の値として `NDF_CALLER_PATH` に退避し、`start.py` が子へその値を戻す。そこで `_hand_migrate` は、渡す前に `PATH` を移行先の根でそろえておく。そろえた `PATH` には、移る前のバージョンの `bin` が無く、先頭が移行先の `bin` である。古い `start.py` がこれを子へ戻すので、移行先の耐久ワークフローとプランのステップが名前で打つ `ndf` は、移行先のものになる
 
 `_Keeper` は、`_observe_child` が `probe` に使った起動先を、確かめた起動先として持つ。`keep_decide` へパスを渡さないのは、判断のモジュールがファイルを読まない規則（`decide-pure`）を保つためである。
@@ -226,7 +226,7 @@ plugins/ndf/
 | `stop_tree`・`remaining` | 終わらないプロセスが残る | SIGKILL でも終わらない | `psutil.wait_procs` の残り | 子を起動しない | `run.log` に残った pid | 間隔を空けて試し直し、上限で `give_up` |
 | `open_capture` | 一時ファイルを作れない | 権限 | `OSError` | 出力を `os.devnull` へ捨てて起動する | 分類は `other` と終了コード | 不要 |
 | `classify`・`relay_tail` | 出力を読めない | ファイルが消えた | `OSError` | 分類は `other`、写しは位置を進めない | `run.log` に `other` と終了コード | 不要 |
-| `arrive` | `handoff.json` が照合に合わない | 移行でない起動・期限切れ | `read_handoff` が None | 移行元を「不明」にする | コマンドの入口への到達の行 | 不要 |
+| `arrive` | `handoff.json` が照合に合わない | 移行でない起動・期限切れ | `read_handoff` が None | 移行元を「不明」にする | コマンドの開始の行 | 不要 |
 | `save_hold` | `hold.json` を書けない | 権限 | `OSError` | メモリの状態だけで N を続ける | `run.log` に `other` | 起動し直すと回数は 0 から |
 | `_hand_migrate` | 起動先が変わった | `lanes status` で確かめた後にバージョンが上がった | 起動先の読み直し | 移らず子を残す | `run.log` に 1 行 | 次の見回りで確かめ直す |
 | `_hand_migrate` | `execv` の失敗 | 起動先が消えた | `OSError` | 排他を継承しない設定に戻し、子を起動し直す | `run.log` に `exec_failed` | N で続く |
@@ -366,7 +366,7 @@ plugins/ndf/
 組み立てのプランが走る間は `needs_probe` が偽なので `lanes status` を打たず、`migrate` と `retry_new` も選ばない（設計書の決定 3 の 7）。`State` には `hold_until: float | None`（壁時計の秒）を足す。M の見守りプロセスの保留（`retry_new` の判定）も同じ `hold_until` を使い、`arrive` と `save_hold` が `hold.json` の `retry_at` を入れる。
 
 - 上限の前の `held`: `checked` にせず、`State.hold_until` に `retry_at` を入れる。`needs_probe` は、今の時刻が `hold_until` の前なら偽を返し、`lanes status` を打たない。時刻の後の見回りで打ち直し、`hold` が付かなければ移る。N へ戻った見守りプロセスがもう一度移れるのは、この打ち直しによる
-- 上限に達した `held`: 今の `different` と同じく `checked` を導入済みのバージョンにし、打ち直さない。導入済みのバージョンが変われば、今と同じく打ち直す。そのバージョンを `told` に持っていなければ、`_hand_tell` が計画のリクエスト（種類 `upgrade_failed`）を 1 回書く。上限に達したことを知らせる担当を、ここで決める。M の見守りプロセスのコマンドの入口の失敗（`go_back` の経路）では、`keep_back.py` は標準ライブラリだけで動き計画のリクエストを書けないので、戻った N が書く。M の見守りプロセスが `save_hold` の後に既に書いていれば、`_run_down_told` がそのバージョンを返すので、N は二度書かない。この変更を含まない N は `held` を「形の番号が違う」と読み、今の `tell_format` の知らせを 1 回書く
+- 上限に達した `held`: 今の `different` と同じく `checked` を導入済みのバージョンにし、打ち直さない。導入済みのバージョンが変われば、今と同じく打ち直す。そのバージョンを `told` に持っていなければ、`_hand_tell` が計画のリクエスト（種類 `upgrade_failed`）を 1 回書く。上限に達したことを知らせる担当を、ここで決める。M の見守りプロセスのコマンドの開始時の失敗（`go_back` の経路）では、`keep_back.py` は標準ライブラリだけで動き計画のリクエストを書けないので、戻った N が書く。M の見守りプロセスが `save_hold` の後に既に書いていれば、`_run_down_told` がそのバージョンを返すので、N は二度書かない。この変更を含まない N は `held` を「形の番号が違う」と読み、今の `tell_format` の知らせを 1 回書く
 
 この扱いで、保留の間に増える `lanes status` の起動は、次に試す時刻ごとに 1 回だけになる。
 
@@ -523,7 +523,7 @@ plugins/ndf/
 - `go_back` は `execv` の前に、`environ` を `start.restore_caller_env` で呼び出し元の値へ戻す。`keep_back.py` は、`bin` も `sys.path` に足して `start` を読む。これまでも `bin/ndf` は `uv sync` の前に、`CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` を M の値にする。元の値は `NDF_CALLER_*` に写している。この環境のまま N の `bin/ndf` へ移ると、N はそれを呼び出し元の値として写し直し、`start.py` が子へ戻す。この変更を含まない N は、環境をそろえない。そのため、耐久ワークフローとプランのステップに、M の仮想環境を指す `UV_PROJECT_ENVIRONMENT` が渡る。すると、利用先で打つ `uv run` が NDF の仮想環境を書き換える（#4029 の再発）
 - `run_guarded` の経路では、`start.main` が既に `restore_caller_env` を済ませている。ただし、その後の `_cmd_keep` が `version_env.apply` で `os.environ` を M にそろえる。そのため `run_guarded` は `run` を呼ぶ前に `os.environ` の写しを取り、`go_back` へはその写しを渡す
 - 例外の受け口は `start.py` に置く。`cli.main` の中に置くと、M のモジュールの import の失敗を受けられない
-- 照合の合う `handoff.json` がある間は、`run_guarded` が出力を `keep-back.out` へ向け、見守りのループに入るときに戻す。コマンドの入口の失敗の例外の文に接続先の URL が載っても、`run.log` に入らないようにするためである
+- 照合の合う `handoff.json` がある間は、`run_guarded` が出力を `keep-back.out` へ向け、見守りのループに入るときに戻す。コマンドの開始時の失敗の例外の文に接続先の URL が載っても、`run.log` に入らないようにするためである
 - ループに入ったことは、`upgrade_handoff` のプロセス内のフラグで伝える
 - 今の `keep.run` は、`hold_lock` の後を `with lock:` で囲む。そのため、`_Keeper.__init__`（`run_down_told` の DB の読み取りなど）や `arrive` の例外で、ディスクリプタが閉じる。閉じるのは `--lock-fd` のディスクリプタで、`run_guarded` に届く前である。閉じると `go_back` の `read_handoff` が `same_lock_fd` の照合に外れ、`no_handoff` で終わって N へ戻れない。`with lock:` の外へ出すだけでは足りない。`hold_lock` は引き継いだディスクリプタを `os.fdopen` のファイルオブジェクトにして返し、そのオブジェクトは `keep.run` のローカル変数である。そのため、例外の traceback が捨てられた時点でオブジェクトが解放され、ディスクリプタも閉じる。たとえば、`SQLAlchemyError` を `cli.main` の `STOPPABLE` の except 節で受けて抜けた時点である。そこで次の 2 つを決める
   - `hold_lock` は、引き継いだディスクリプタを `os.fdopen(fd, "a+", encoding="utf-8", closefd=False)` で開く。ファイルオブジェクトが解放されても、閉じても、ディスクリプタは閉じない。ディスクリプタはプロセスの終わり（または `execv` の後の新しいプロセス）まで開いたままで、排他もその間持たれる。自分で開いた排他のファイル（`--lock-fd` が無い起動）は今のまま `closefd=True` でよい。移行でない起動なので、戻る経路が無いためである
@@ -597,7 +597,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `entered` | `run_upgrade.py` | 新設 | `entered(where: Where, plan: str) -> None` | コマンドの入口への到達の行 |
+| `entered` | `run_upgrade.py` | 新設 | `entered(where: Where, plan: str) -> None` | コマンドの開始の行 |
 | `first_execution` | `run_upgrade.py` | 新設 | `first_execution(fn) -> fn` | 耐久ステップの本体が実際に動いた最初の 1 回に、再開の行を書くデコレータ。`run.py` の耐久ステップと、`run_assemble.py` の 4 つ（`assemble_release`・`give_up_assembly`・`settle_release`・`give_up_settlement`）に付ける |
 | `failed_before_resume` | `run_upgrade.py` | 新設 | `failed_before_resume(where: Where, plan: str, exc: BaseException) -> None` | 再開の前の失敗の行 |
 | `upgrade_targets` | `run_decide.py` | 新設 | `upgrade_targets(listed: Mapping, wrappers: Sequence[str], own: str, run: Mapping) -> list[tuple[str, str]]` | 合図を送る（名前, 起動の ID） |
@@ -680,7 +680,7 @@ plugins/ndf/
 | `entered`・`first_execution`・`failed_before_resume` | 再開の行が 1 回だけ・N の記録を再生して再開する | 再生だけで終わる実行は行が無い・記録に無い最初の耐久ステップが `run_assemble.py` の組み立てかマージでも行が出る | 分類ごとの例外 |
 | `upgrade_targets` | 3 宛先 | 組が 1 つ違う | `launched` が null |
 | `signal_lanes` | 呼び出し 1 回 | 宛先 0 件は打たない・上限の回数 | 1 宛先だけ失敗・例外 |
-| `_cmd_keep`・`_cmd_run` | コマンドの入口の後の `os.environ` がそろう | 無し | `advance` の例外 |
+| `_cmd_keep`・`_cmd_run` | コマンドの開始時の処理の後の `os.environ` がそろう | 無し | `advance` の例外 |
 
 ## レーンの起動の口
 
