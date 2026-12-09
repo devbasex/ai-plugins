@@ -1,6 +1,6 @@
 # worktree のテスト環境: DB とキャッシュを 1 組だけ動かし、worktree ごとの接頭辞で分ける（#5456）
 
-これまでのテスト環境は worktree ごとに DB とキャッシュを 1 組ずつ立てるため、並列の開発でメモリが足りずにテストが落ちていた。この設計では、設定の `testenv.shared_store` で選んだリポジトリに限り、DB とキャッシュを 1 つの compose プロジェクト（共用のストア）で動かす。また、この設計では NDF が worktree ごとに固定長のデータの接頭辞を決めてテストへ渡し、worktree を外すときと回収のときに、その接頭辞の DB とキーだけを設定のコマンドで消す。採らなかった案は「決定の記録」に、調べた製品と仕様は末尾の「外部の調査」にある。
+これまでのテスト環境は worktree ごとに DB とキャッシュを 1 組ずつ立てるため、並列の開発でメモリが足りずにテストが落ちていた。この設計では、設定の `testenv.shared_store` で選んだリポジトリに限り、DB とキャッシュを 1 つの compose プロジェクト（共用のストア）で動かす。また、この設計では NDF が worktree ごとに固定長のデータの接頭辞を決めてテストへ渡し、`down`・worktree を外すとき・回収のときに、ボリュームを消す条件ならその接頭辞の DB とキーだけを設定のコマンドで消す。採らなかった案は「決定の記録」に、調べた製品と仕様は末尾の「外部の調査」にある。
 
 省いた文書: スプリント実行計画（課題のまとまり 1）
 
@@ -23,7 +23,7 @@ graph TD
 
 設計に要る今の構造は次のとおりである。
 
-| 対象 | 今の振る舞い | 置き場所 |
+| 対象 | 今の振る舞い | 保存先 |
 | --- | --- | --- |
 | 割り当て | `assign` が環境名・スロット・ポートを割り当て表（`worktree-registry.json`）の 1 行に記録する。同じ worktree には同じ行が返る | `plugins/ndf/src/ndf/domains/worktree/testenv.py`・`allocations.py` |
 | compose へ渡す値 | `NDF_ENVIRONMENT`・`NDF_SLOT`・`NDF_WORKTREE`・`NDF_SHARED_NETWORK`・`NDF_PORT_<役割>` | `testenv_decide.compose_values` |
@@ -31,14 +31,14 @@ graph TD
 | 破棄 | `down` は `docker compose -p <環境名> down` を打ち、`discard_volumes` が無し・`true` か `--volumes` のときボリュームも消す。失敗したらスロットを解放しない | `testenv.down`・`_down_args` |
 | worktree を外す | `merged` と `cleanup` は `removal.remove_evacuating` から `testenv_sweep.close_for_removal` を呼び、公開を閉じて `down` を打つ。`down` が失敗したら worktree を外さない | `removal.py`・`testenv_sweep.py` |
 | 回収 | worktree の消えた未解放の行を、定義なしの `compose -p <環境名> down` で破棄して解放する。`merged` のたびと、スロットが尽きたときに走る | `testenv.reclaim`・`_reclaim_one` |
-| 個人設定 | `.ndf/worktree.local.json` の `testenv` を共有設定へ深く併合する。手順書は「`expose` を除く」と書くが、コードは除いていない | `ndf_settings._local_overrides` |
+| 個人設定 | `.ndf/worktree.local.json` の `testenv` を共有設定へディープマージする。手順書は「`expose` を除く」と書くが、コードは除いていない | `ndf_settings._local_overrides` |
 
 ## 文脈と制約
 
 - 共用のモードは設定したリポジトリでだけ働く。設定しないリポジトリの振る舞い（worktree ごとに一式を立て、`down` と回収で破棄する）は変えない（受け入れ条件 8）
 - NDF は利用先の DB の種類（MySQL・PostgreSQL など）とテストのコードを知らない。DB の中を直接操作する処理を NDF に持たない
 - 共用のストアは 1 台のマシンの上の compose プロジェクト 1 つで動く（要求の前提 2）。複数のマシンの間の共用は扱わない
-- 利用先のテストは、渡されたデータの接頭辞を DB の名前とキャッシュのキーに付けるように改修してある（要求の前提 1）
+- この設計は、共用のモードを設定するリポジトリのテストが、渡されたデータの接頭辞を DB の名前とキャッシュのキーに付けるよう、利用先で改修済みであることを前提にする（要求の前提 1）
 - 既存の契約（`ndf worktree testenv` の既存のアクションと引数、割り当て表の既存の項目、compose へ渡す既存の値）は変えない
 - テストは、コンテナの実行系（`container.Shell`）を差し替えた単体テストで書く。本物の Docker での確かめは、マージ前の手動確認で行う
 
@@ -94,7 +94,7 @@ graph TD
 
 | # | イベント | 発生元 | 受け手 |
 | --- | --- | --- | --- |
-| E1 | 共用の DB とキャッシュを起動した | `ndf worktree testenv store-up` | 開発者と工程（続けて `test` を打つ） |
+| E1 | 共用の DB とキャッシュを起動した | `ndf worktree testenv store-up` | 開発者と NDF の工程（自動で進める開発の流れ。続けて `test` を打つ） |
 | E2 | worktree にデータの接頭辞を割り当てた | `assign`（`env`・`up`・`test` が呼ぶ） | 割り当て表（行の `store_prefix`） |
 | E3 | 共用の DB が動いていることを確かめた | `test`・`up` | テストのコマンドの起動 |
 | E4 | worktree のテストを、割り当てたデータの接頭辞で走らせた | `run_test` | テストのコマンド（設定の `prefix_env`） |
@@ -117,14 +117,14 @@ graph TD
 
 | 要素 | 責務 |
 | --- | --- |
-| `testenv_store`（新設） | 共用のストアの設定を読んで検査する（I6）。起動（F1）・生死の確認と I1 の検査（F3）・`drop_command` の起動（F4）を持つ。`Target` に依存せず、設定・メインディレクトリ・`container.Shell` を受け取る（`testenv` からの一方向の依存にし、輪を作らない） |
+| `testenv_store`（新設） | 共用のストアの設定を読んで検査する（I6）。起動（F1）・生死の確認と I1 の検査（F3）・`drop_command` の起動（F4）を持つ。`Target` に依存せず、設定・メインディレクトリ・`container.Shell` だけを受け取る。`testenv` から `testenv_store` への一方向の依存にして、循環依存を作らないためである |
 | `testenv_decide`（変更） | 環境名からデータの接頭辞を作る純粋な関数を足す（決定 2） |
 | `testenv`（変更） | `assign` が共用のモードで行に `store_prefix` を書く。`up`・`run_test` が走る前に生死を確かめる。`test_values` が `prefix_env` で、`compose_values` が `NDF_STORE_PREFIX` で接頭辞を渡す。`down`・`_reclaim_one` が、ボリュームを消す条件のときに接頭辞の DB とキーを消す（決定 7・I3・I5） |
 | `cli_env`（変更） | アクション `store-up` を足す |
 | `ndf_settings`（変更） | 個人設定の `testenv` から `expose` と `shared_store` を除いて重ねる（決定 8） |
 | 設定のスキーマ `worktree.schema.json`（変更） | `testenv.shared_store` の項目を足す |
 | 割り当て表のスキーマ `registry.schema.json`（変更） | 行の `store_prefix` を足す |
-| 手順書 `test-execution.md`・`ndf-settings.md`（変更） | 分離の範囲を決める図への共用のモードの追加、利用先が直すこと（接頭辞の受け取り・`--no-deps`・写しの元の名前・`drop_command` の見本）、個人設定の除外 |
+| 手順書 `test-execution.md`・`ndf-settings.md`（変更） | 分離の範囲を決める図への共用のモードの追加、利用先が直すこと（接頭辞の受け取り・`--no-deps`・テンプレートの DB の名前・`drop_command` の見本）、個人設定の除外 |
 | 生成する契約の文書（`plugins/ndf/docs/contracts/`） | `ndf check --write-spec` で作り直す（手で直さない） |
 
 ```mermaid
@@ -167,7 +167,11 @@ graph LR
 | `prefix_env` | 文字列 | 必須 | テストのコマンドへデータの接頭辞を渡す環境変数の名前 |
 | `drop_command` | 文字列 | 必須 | 1 つの接頭辞の DB とキャッシュのキーを消すコマンド。メインディレクトリで `sh -c` で打つ |
 
-`shared_store` が無いときは、どの振る舞いも今のまま変わらない。`shared_store` があって必須の項目が欠けているか、`project` が I6 に反するときは、共用のモードの操作（`store-up`・`env`・`up`・`test`・`down`・回収）が `precondition` で止まり、どの項目がどう違うかを `summary` に示す。個人設定（`.ndf/worktree.local.json`）の `testenv.shared_store` と `testenv.expose` は重ねない（決定 8）。
+`shared_store` が無いときは、どの振る舞いも今のまま変わらない。
+
+`shared_store` があって必須の項目が欠けているか、`project` が I6 に反するときは、共用のモードの操作が `precondition` で止まる。止まる操作は `store-up`・`env`・`up`・`test`・`down`・回収である。どの項目がどう違うかは `summary` に示す。
+
+個人設定（`.ndf/worktree.local.json`）の `testenv.shared_store` と `testenv.expose` は重ねない（決定 8）。
 
 ### コマンド
 
@@ -180,7 +184,11 @@ graph LR
 | `ndf worktree testenv down [--volumes]` | 今と同じ | 今と同じ | 接頭辞の DB とキーを消せない: `stopped`（`precondition`）。スロットは解放しない（I5） |
 | `ndf worktree testenv reclaim` | 今と同じ | 1 件ごとの `items[]`。消せなかった行は `kept` で、`reason` にプロジェクトと終了コード | 今と同じ（全体の終了コードは 0） |
 
-`store-up` は `docker compose -p <project> -f <compose_files…> up -d --wait <services…>` を、メインディレクトリを作業ディレクトリにして打つ。compose へは `NDF_SHARED_NETWORK` を渡す。
+`store-up` は次のコマンドを、メインディレクトリを作業ディレクトリにして打つ。compose へは `NDF_SHARED_NETWORK` を渡す。
+
+```text
+docker compose -p <project> -f <compose_files…> up -d --wait <services…>
+```
 
 ### 渡す値
 
@@ -188,7 +196,9 @@ graph LR
 | --- | --- | --- | --- |
 | テストのコマンド | 設定の `prefix_env` | データの接頭辞 | 共用のモードの `test` |
 | worktree の compose の定義 | `NDF_STORE_PREFIX` | データの接頭辞 | 共用のモードの `up`・`compose-env`・`reach`。定義の `environment` でコンテナへ渡せる |
-| `drop_command` | `NDF_STORE_PREFIX` / `NDF_STORE_PROJECT` / 設定の `prefix_env` | 消す接頭辞 / 共用のストアのプロジェクト / 消す接頭辞 | 消すとき |
+| `drop_command` | `NDF_STORE_PREFIX` | 消す接頭辞 | 消すとき |
+| `drop_command` | `NDF_STORE_PROJECT` | 共用のストアのプロジェクト | 消すとき |
+| `drop_command` | 設定の `prefix_env` | 消す接頭辞 | 消すとき |
 
 ### 割り当て表の行
 
@@ -196,7 +206,7 @@ graph LR
 
 ### データの接頭辞の形
 
-`wt` と、環境名の SHA-1 の 16 進の先頭 12 桁をつないだ 14 文字（`[a-z0-9]`、英字で始まる）。テストは DB の名前を `<接頭辞>` か `<接頭辞>_<任意>` に、キャッシュのキーを `<接頭辞>:<任意>` にする。`drop_command` は `<接頭辞>` と一致する名前と、`<接頭辞>_` で始まる名前の DB、`<接頭辞>:` で始まるキーを消す。
+`wt` と、環境名の SHA-1 の 16 進の先頭 12 桁をつないだ 14 文字（`[a-z0-9]`、英字で始まる）。テストは DB の名前を `<接頭辞>` か `<接頭辞>_<任意>` に、キャッシュのキーを `<接頭辞>:<任意>` にする。利用先が書く `drop_command` は、`<接頭辞>` と一致する名前と、`<接頭辞>_` で始まる名前の DB、`<接頭辞>:` で始まるキーを消すように書く。
 
 ## 処理の流れ
 
@@ -255,9 +265,9 @@ flowchart TD
 ### 決定 1: worktree の数によらず DB とキャッシュを 1 組にするため、共用のストアを別の compose プロジェクトとして NDF が起動する
 
 - 質問: 共用の DB とキャッシュを、どこで・誰が起動するか
-- 選んだ案: 共用のストアの定義を `shared_store.compose_files` に置き、`ndf worktree testenv store-up` が `docker compose -p <project> up -d --wait <services>` で起動する。worktree のテスト環境は今のまま環境名のプロジェクトで動き、`shared_network` で共用のストアへつなぐ
+- 選んだ案: 共用のストアの定義を `shared_store.compose_files` に置く。`ndf worktree testenv store-up` が `docker compose -p <project> up -d --wait <services>` で起動する。worktree のテスト環境は今のまま環境名のプロジェクトで動き、`shared_network` で共用のストアへつなぐ
 - 理由: 別のプロジェクトにすれば、worktree のプロジェクトへ打つ `down --volumes` が共用のストアのコンテナとボリュームに構造上届かない（I4）。compose の起動と待ち（`--wait`）を使えば、起動の判断を NDF が持たずに済む
-- 採らなかった案: 共用のストアを worktree の compose の定義の一部にして、最初の worktree が起動する（最初の worktree の `down` が共用のストアを消し、受け入れ条件 6 が構造で守れない）
+- 採らなかった案: 共用のストアを worktree の compose の定義の一部にして、最初の worktree が起動する（最初の worktree の `down` が共用のストアを消す。受け入れ条件 6 が構造で守れない）
 - 採らなかった案: 起動は利用者に任せ、NDF は生死の確認だけを行う（止まっていたときの案内に出す起動の手順がリポジトリごとに違い、工程から同じ形で起こせない）
 - 採らなかった案: Testcontainers の再利用（実験的な機能で、CI での利用を想定せず、片付けの仕組みが止まる。言語ごとに振る舞いが違い、DB の名前で分ける仕組みを持たない）
 - 代償: `store-up` という新しいアクションと、共用のストアの定義のファイルを利用先が 1 つ持つ
@@ -270,7 +280,7 @@ flowchart TD
 - 質問: worktree ごとのデータの接頭辞を、何から・どんな形で作るか
 - 選んだ案: `wt` と環境名の SHA-1 の先頭 12 桁をつないだ 14 文字にし、割り当て表の行の `store_prefix` に記録する。消すときは行の値を使い、作り直さない
 - 理由: 環境名は同じ worktree なら変わらないので、2 回目のテストにも同じ値が渡る（受け入れ条件 3）。長さを揃えると、ある接頭辞が別の接頭辞で始まることが無く、`<接頭辞>_` で始まる名前を消しても別の worktree の DB に当たらない（I2）。14 文字なら MySQL の DB の名前の上限 64 文字に、テストが付ける語尾（`_gw0`・`_template_<リビジョン>` など）の余地が 50 文字残る
-- 採らなかった案: 環境名の `-` を `_` に変えてそのまま使う（長さが揃わず、`r_wt_foo_abc123` が `r_wt_foo_abc123_def456_gw0` の頭と一致して別の worktree の DB を消しうる。最長 40 文字で語尾の余地も減る）
+- 採らなかった案: 環境名の `-` を `_` に変えてそのまま使う（長さが揃わない。`r_wt_foo_abc123` が `r_wt_foo_abc123_def456_gw0` の頭と一致し、別の worktree の DB を消しうる。最長 40 文字で語尾の余地も減る）
 - 採らなかった案: スロット番号から作る（解放したスロットを別の worktree が使うと、消し損ねた DB を次の worktree が読む）
 - 採らなかった案: 割り当ての ID から作る（`down` の後に `up` すると値が変わり、ボリュームを残す設定で残した DB を次の割り当てが使えない）
 - 代償: DB の一覧からはどの worktree の DB かが読めない。対応は `env` の出力と割り当て表の行で引く
@@ -307,20 +317,20 @@ flowchart TD
 - 代償: テストがキーに接頭辞を付ける改修を利用先が行う
 - 根拠: Value 4 / Value 6（MVV バージョン 11）。STD3
 
-### 決定 6: 移行の違うブランチが互いの写しの元を壊さないよう、写しの元の DB も worktree の接頭辞の下に置く
+### 決定 6: マイグレーションの違うブランチが互いのテンプレートの DB を壊さないよう、テンプレートの DB も worktree の接頭辞の下に置く
 
-- 質問: テストの DB の写しの元（移行を当てたテンプレートの DB）の名前を、worktree ごとに分けるか、移行の内容ごとに分けて共有するか（要求の未決 3）
-- 選んだ案: worktree ごとに分ける。手順書で、写しの元を `<接頭辞>_template_<移行の要約値>` のように接頭辞の下に置くよう利用先に求める
-- 理由: 接頭辞の下に置けば、写しの元も worktree を外すときに一緒に消え、別の worktree が同時に作り直すこともない。移行の違うブランチどうしが互いの写しの元を作り直し合う問題（要求の「なぜ困るか」の (2)）が起きない
-- 採らなかった案: 移行の内容ごとに分けて worktree の間で共有する（同じ内容を 2 つの worktree が同時に作ると競合する。どの worktree のものでもないため、外すときに消せず、別の片付けの仕組みが要る）
-- 代償: worktree ごとに写しの元を 1 回作る時間（移行を流す時間）がかかる
+- 質問: テストの DB のコピー元（マイグレーションを流したテンプレートの DB。要求仕様の「写しの元」）の名前を、worktree ごとに分けるか、マイグレーションの内容ごとに分けて共有するか（要求の未決 3）
+- 選んだ案: worktree ごとに分ける。手順書で、テンプレートの DB を `<接頭辞>_template_<マイグレーションの要約値>` のように接頭辞の下に置くよう利用先に求める
+- 理由: 接頭辞の下に置けば、テンプレートの DB も worktree を外すときに一緒に消え、別の worktree が同時に作り直すこともない。マイグレーションの違うブランチどうしが互いのテンプレートの DB を作り直し合う問題（要求の「なぜ困るか」の (2)）が起きない
+- 採らなかった案: マイグレーションの内容ごとに分けて worktree の間で共有する（同じ内容を 2 つの worktree が同時に作ると競合する。どの worktree のものでもないため、外すときに消せず、別の片付けの仕組みが要る）
+- 代償: worktree ごとにテンプレートの DB を 1 回作る時間（マイグレーションを流す時間）がかかる
 - 根拠: Value 6 / Value 7（MVV バージョン 11）。PRD1・PRD3
 
 ### 決定 7: 破棄でデータを消すかの規則を 1 か所にするため、`down` が接頭辞の DB を消す条件をボリュームを消す条件と同じにする
 
 - 質問: `down` のとき、その worktree の接頭辞の DB とキーを消すか
 - 選んだ案: ボリュームを消すのと同じ条件（`discard_volumes` が無し・`true`、または `--volumes`）で消す。worktree を外すとき（`close_for_removal` → `down`）と回収も同じ条件に従う。共用のストアのコンテナとボリュームと、ほかの接頭辞のデータには、どの条件でも触れない
-- 理由: 共用のモードでの「その worktree のデータ」は接頭辞の DB とキーで、今のボリュームに当たる。条件を `discard_volumes` 1 つにすれば、作り直せないデータを持つリポジトリが `false` を書いたとき、どちらも残る
+- 理由: 共用のモードでの「その worktree のデータ」は接頭辞の DB とキーで、今のボリュームに当たる。条件を `discard_volumes` 1 つにすれば、作り直せないデータを持つリポジトリが `false` を書いたとき、worktree のボリュームと接頭辞の DB・キーの両方が残る
 - 採らなかった案: 設定によらず常に消す（`discard_volumes: false` で残したいデータの意図と食い違う）
 - 採らなかった案: `down` では消さず、worktree を外すときだけ消す（`down` で解放した後に同じ worktree が使わなければ、消す機会が無くなる）
 - 代償: `discard_volumes: false` のリポジトリでは、外した worktree の接頭辞の DB が残り、手で消す
@@ -338,7 +348,7 @@ flowchart TD
 ### 決定 9: 共用しても DB のコンテナを 1 つに保つため、worktree のプロジェクトで共用のサービスが動いていればテストを止める
 
 - 質問: テストのコマンドが worktree のプロジェクトで DB を起こしてしまう構成（`docker compose run` が依存のサービスを起こすなど）を、NDF がどう扱うか
-- 選んだ案: `test`・`up` の生死の確認で、worktree の環境名のプロジェクトに `services` のコンテナが動いていれば止め、サービスの名前と、`--no-deps` で起動するか定義から外す案内を示す（I1）
+- 選んだ案: `test`・`up` の生死の確認で、worktree の環境名のプロジェクトに `services` のコンテナが動いていれば止める。止めるときは、サービスの名前と、`--no-deps` で起動するか定義から外す案内を示す（I1）
 - 理由: テストのコマンドは利用先が書き、NDF は中身を変えられない。走る前に確かめれば、2 回目のテストで必ず気づける
 - 採らなかった案: NDF がテストのコマンドに `--no-deps` を足す（コマンドは任意のシェルで、compose の呼び方を NDF が書き換えられない）
 - 採らなかった案: 確かめない（worktree ごとに DB が立つ状態に黙って戻り、受け入れ条件 1 を満たさない）
@@ -349,14 +359,14 @@ flowchart TD
 
 - **働く範囲**: 利用先のリポジトリで働く。`.ndf/worktree.json` に `testenv.shared_store` を書いたリポジトリでだけ振る舞いが変わる。このリポジトリ（ai-plugins）は `testenv` を設定していないので変わらない
 - **プロジェクトごとに違うもの**: 共用のストアのプロジェクト・定義・サービス・接頭辞の環境変数名・消すコマンドを、共有設定で受ける。個人設定では受けない（決定 8）
-- **当たるモード**: どのモードでも、`ndf worktree testenv` と、worktree を外す工程（`merged`・`cleanup`）が呼ばれたときに働く
+- **当たるモード**: 開発の進め方のどのモード（`development-workflow` の振り分け）でも、`ndf worktree testenv` と、worktree を外す工程（`merged`・`cleanup`）が呼ばれたときに働く
 
 壊れうる箇所とその扱い:
 
 | 箇所 | 起きうること | 扱い |
 | --- | --- | --- |
 | 個人設定の `testenv.expose` | 今は重なって効いている値が、手順書どおり効かなくなる | 決定 8 の代償として受ける。手順書は既にこの振る舞いを書いている |
-| `drop_command` の誤り | 条件の誤ったコマンドが、ほかの worktree の DB を消す | 固定長の接頭辞で、正しく書けば前方一致が別の worktree に当たらない（I2）。手順書の見本は `LIKE` の `_` を逃がす。人へ残す判断に挙げる |
+| `drop_command` の誤り | 条件の誤ったコマンドが、ほかの worktree の DB を消す | 固定長の接頭辞で、正しく書けば前方一致が別の worktree に当たらない（I2）。手順書の見本は `LIKE` で `_` をエスケープする。人へ残す判断に挙げる |
 | 共用のストアの停止 | worktree を外せず、スロットが空かない | 決定 4 の代償。`summary` に起動のコマンドを示す |
 | 生成する契約の文書 | 設定とコマンドの文書が古いまま残る | `ndf check --write-spec` で作り直す |
 | `testenv.py` の行数 | 454 行に足すと 500 行に近づく | 共用のストアの処理を `testenv_store` に分ける |
@@ -442,7 +452,7 @@ flowchart TD
 
 | # | 製品 | どう解いているか | 設計への反映 | 出典 |
 | --- | --- | --- | --- | --- |
-| PRD1 | Django のテストランナー（`--parallel`） | 1 つの DB サーバの中で、テストの DB を `<名前>_1`・`<名前>_2` のように語尾で分けて写す。写しの元と写しは枠組みが作って消す | 1 つのサーバの中で名前で分け、元の名前を頭に置く形に倣う（決定 2・決定 6）。消す処理は枠組みが DB を知っているから持てるもので、DB を知らない NDF はコマンドで受ける（決定 3） | https://code.djangoproject.com/ticket/36946 、 https://code.djangoproject.com/ticket/32582 （2026-12-09） |
+| PRD1 | Django のテストランナー（`--parallel`） | 1 つの DB サーバの中で、テストの DB を `<名前>_1`・`<名前>_2` のように語尾で分けてコピーする。コピー元とコピーは枠組みが作って消す | 1 つのサーバの中で名前で分け、元の名前を頭に置く形に倣う（決定 2・決定 6）。消す処理は枠組みが DB を知っているから持てるもので、DB を知らない NDF はコマンドで受ける（決定 3） | https://code.djangoproject.com/ticket/36946 、 https://code.djangoproject.com/ticket/32582 （2026-12-09） |
 | PRD2 | Rails の並列テスト（`parallelize`） | ワーカーごとに `test-database-0`・`test-database-1` のように番号の語尾で DB を分ける | 名前で分ける形に倣う。番号は使い回されるため、NDF ではスロット番号を名前に使わない（決定 2） | https://api.rubyonrails.org/v7.0.8/classes/ActiveSupport/TestCase.html （2026-12-09） |
 | PRD3 | pytest-django と pytest-xdist | ワーカーごとに `test_<名前>_gw0` のように語尾を付けて DB を分ける | 利用先のテストが付ける語尾の例として、接頭辞の後ろに語尾を付ける形を手順書に載せる（決定 2・決定 6） | https://pytest-django.readthedocs.io/en/latest/database.html （2026-12-09） |
 
