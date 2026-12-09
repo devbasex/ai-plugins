@@ -121,10 +121,10 @@ graph TD
 | 文書の役割の表（`document-roles.md`） | この設計で、「画面を変える変更は設計書を省かない」という条件を足す |
 | 画面モックの判定（`screen_mock_rules`。新設） | 設計文書の本文・触るファイル・`mock/` のファイル名から、画面を変えるか・載せる画像・不足を決める。ファイルも GitHub も読まない |
 | 画面モックのコマンド（`screen_mock`。新設。`ndf records design mock`） | 設定とレビューした HEAD の中身を読み、本文のセクションを書き換え、結果を返す |
-| 工程の定義（`document-review.json`）と承認の記録（`design_record`） | ステップ `design-mock`（`standard` だけ）を CI と MVV 判定の間に置く。`approval_stale` を返したときに工程を先頭から流し直すステップの一覧（`design_record.STALE_STEPS`）に、`design-mock` を加える |
+| 工程の定義（`document-review.json`）と承認の記録（`design_record`） | ステップ `design-mock`（`standard` だけ）を CI と MVV 判定の間に置く。`design_record.STALE_STEPS` は、そのステップが `approval_stale` を返したときに工程を先頭から流し直すきっかけになるステップの一覧である。ここに `design-mock` を加える。未了に戻す範囲は `design_record.stale_step_drafts` が決め、この設計では変えない |
 | 承認資料の組み立て（`asking.material`） | ステップの出力から「画面モック」の欄を組む |
 | 承認と PR の手順書（`approval-request.md`・`development-workflow`・`pr`） | 工程のプランを使わず、人が手順書のとおりに進めるときに、同じコマンドを打ち、画像を承認資料に載せる |
-| 設定のスキーマ（`ndf-settings/design.schema.json`。新設）と保存先の表 | `.ndf/design.json` の形と、`mock/` のファイルの種類を定義する |
+| 設定のスキーマ（`ndf-settings/design.schema.json`。新設）と保存先の表（NDF が置くファイルの一覧 `contracts/domains/ndf-files.json`） | `.ndf/design.json` の形と、`mock/` のファイルの種類を定義する |
 
 ```mermaid
 graph TD
@@ -243,7 +243,7 @@ ndf records design mock --pr <番号> --issue <番号> [--issue <番号>]...
 | --- | --- |
 | 入力 | `--design-gate` は工程が渡す入力（環境変数 `NDF_STAGE_INPUT` の JSON）のうち、Issue 番号の一覧 `issues`・作業場所 `worktree`・レビューしたコミット `reviewed` を読む。`--pr` は工程のプランを使わずに人が打つときの形で、PR の今の head を読む |
 | 対象 | Issue のディレクトリ（`issues/<番号の並び>/`）のうち、名前を `-` で区切った番号のどれかが入力の Issue 番号と一致するものの、設計書（`design.md`・`design-<主題>.md`）・単位のファイル（実装計画の作業単位を持つ `plan.units.json`）・`mock/` |
-| 画面を変える | 「画面モック」のセクションがある。または、検査が有効で、次のどれかのファイルが画面のパターンに当たる: 設計書の「設計の結果」の表の触るファイル、単位のファイルの各タスクが触るファイル |
+| 画面を変える | 「画面モック」のセクションがある。または、検査が有効で、次のどれかのファイルが画面のパターンに当たる: 設計書の「設計の結果」の表の触るファイル、単位のファイルの各タスクが触るファイル。ただし、セクションに `画面を変えない:` の行があるディレクトリは、どちらに当たっても画面を変えない設計とし、不足の規則を当てずに、理由の行だけを本文と承認資料へ載せる |
 | 本文への書き込み | 設計 PR の本文の `## 画面モック` のセクションを置き換え、載せる画像も理由の行も無ければセクションを消す。画像は `../blob/<head の sha>/<パス>?raw=true`。公開先へ書くときの秘密の検査（`adapters.publish`）を通す |
 | `ok` の出力 | `outputs.screen_mock`: `enabled`・`repo`・`head`・`images`（代替テキストとパス）・`notes`（理由の行） |
 | 失敗 | `check_failed`（不足。`items` に 1 件ずつ）・`approval_stale`（PR の head がレビューした HEAD と違う）・`precondition`（設定や中身を読めない）・`transient`（GitHub の一時的な失敗） |

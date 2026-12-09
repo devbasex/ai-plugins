@@ -2,6 +2,17 @@
 
 元の設計書: [design.md](./design.md)
 
+この文書が根拠に引く不変条件の番号は、設計書の「不変条件」のものである。
+
+| # | 条件の要約 |
+| --- | --- |
+| I1 | 検査が有効なとき、画面を変える設計は、画面モックの不足が無い場合だけ設計承認ゲートへ進む |
+| I2 | PR の本文の画像の URL は、レビューした HEAD のコミットのファイルを指す。PR の head が違えば `approval_stale` で止まる |
+| I3 | 検査が無効で、`mock/` も設計書の「画面モック」のセクションも無い設計では、GitHub の PR を読み書きしない |
+| I4 | PR の本文の `## 画面モック` のセクションの外は書き換えない |
+
+「単位のファイル」は、実装計画の作業単位を書いたファイル（`issues/<番号の並び>/plan.units.json`）である。「流し直す」は、ステップが `approval_stale`（PR がレビューの後に更新された）で止まったときに、工程「ドキュメントレビュー」の `design-pr-review` から `design-gate` までのステップを未了に戻してやり直すことである。「スナップショット」は、スプリントを始めたときに保存した工程の定義の写し（`stages.Snapshot`）で、進行中のスプリントはこの写しのとおりに進む。
+
 ## モジュールマップ
 
 触るファイルだけを並べる（`*` は新設）。手順書と規約の文書は関数を持たないので、最後の 2 つの小見出しにまとめる。
@@ -78,7 +89,7 @@ plugins/ndf/
 | `block_of` | `screen_mock_rules.py` | 新設 | `(verdict: Verdict, head: str) -> str` | PR の本文の `## 画面モック` の中身を組む。載せるものが無ければ空文字 |
 | `body_with` | `screen_mock_rules.py` | 新設 | `(body: str, block: str) -> str` | 本文の `## 画面モック` を `block` で置き換える。`block` が空ならセクションを消し、セクションが無ければ `order` の位置へ差し込む |
 | `outside_of` | `screen_mock_rules.py` | 新設 | `(body: str) -> str` | 本文のうち `## 画面モック` のセクションの外の文を返す |
-| `_span` | `screen_mock_rules.py` | 新設 | `(lines: Sequence[str]) -> Optional[tuple[int, int]]` | セクションの行の範囲（見出しから、次の `## ` の見出しか `pr-body.json` のセクションでない部品の行の前まで）。無ければ None |
+| `_span` | `screen_mock_rules.py` | 新設 | `(lines: Sequence[str]) -> Optional[tuple[int, int]]` | セクションの行の範囲。見出しから、次のどちらかの行の直前まで: (1) 次の `## ` の見出し、(2) `pr-body.json` で `kind` が `line`（モードの行など）か `trailer`（末尾の署名）の部品の `text` で始まる行。無ければ None |
 | `outputs_of` | `screen_mock_rules.py` | 新設 | `(verdict: Verdict, enabled: bool, repo: str, head: str) -> dict[str, Any]` | 結果の `outputs.screen_mock` を組む |
 
 - `settings_of`
@@ -103,7 +114,7 @@ plugins/ndf/
 
 ### 分岐の条件と結果
 
-`judge` は Issue のディレクトリごとに次の値を決め、規則を当てる。「有効」は `patterns` が None でないこと。
+`judge` は Issue のディレクトリごとに次の値を決め、規則を当てる。「有効」は `patterns` が None でないこと。表の 1〜4 行目は上から順に見て、最初に当たった行だけを当てる（設計書が無ければ 2 行目の `screen_design_missing` だけで、3 行目の規則は当てない）。最後の行は、1 行目に当たらないときに 1〜4 行目とは別に当てる。
 
 | ディレクトリの条件 | 画面を変えるか | 当てる規則 |
 | --- | --- | --- |
@@ -139,7 +150,7 @@ plugins/ndf/
 | `section_of` | `inputs_decide.section_lines` | `grep -n "def section_lines" src/ndf/core/plan/inputs_decide.py` | 使う。コードブロックとコメントの中を読まない規則も同じになる |
 | `touched` | `inputs_decide.design_cells`・`files_cell`、`queue_decide.split_symbol` | `grep -rn "触るファイル" src/ndf`。`materials.collect.design_rows` も同じ読み方をする | 使う。`materials` は別のドメインなので、その下の `core` の関数を直に使う |
 | `judge` | `github_rules.glob_match` | `grep -rln fnmatch src/ndf` | 使う |
-| `body_with`・`outside_of`・`_span` | `progress.records.replace_section` | `grep -rn "def replace_section" src/ndf` | 使えない。終わりのマーカーの行を前提にしており、人が書く PR の本文のセクションには無い。境界は `release.notes_decide` と同じく「次の `## ` か、`pr-body.json` のセクションでない部品の行」にする |
+| `body_with`・`outside_of`・`_span` | `progress.records.replace_section` | `grep -rn "def replace_section" src/ndf` | 使えない。終わりのマーカーの行を前提にしており、人が書く PR の本文のセクションには無い。境界は `release.notes_decide` と同じく「次の `## ` の見出しか、`pr-body.json` で `kind` が `line`・`trailer` の部品の行」にする |
 | `block_of`・`outputs_of` | 無し | `grep -rn "raw=true" src/ndf` で 0 件 | 新しく書く |
 
 ### 単体テストの観点
@@ -190,7 +201,8 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_design_mock` | 入力が無い・形が違う | `NDF_STAGE_INPUT` が無い・JSON でない・キーが足りない | `_design_mock` | 止める | `invalid`（終了コード 2）か `input_missing`（終了コード 3） | 何も書いていない。入力を直して打ち直せる |
+| `_design_mock` | 入力の形が違う | `NDF_STAGE_INPUT` が無い・JSON でない・工程の入力の規約に合わない | `_design_mock` | 止める | `invalid`（終了コード 2） | 何も書いていない。入力を直して打ち直せる |
+| `_design_mock` | 入力のキーが足りない | 規約の形には合うが、要るキーが無い | `_design_mock` | 止める | `input_missing`（終了コード 3） | 同上 |
 | `gate` | レビューした対象が無い | 入力に `reviewed` が無い | `gate` | 止める | `precondition`、終了コード 3（`ndf plan units check --design-gate` と同じ扱い） | 同上 |
 | `_read` | 設定を読めない・形が違う | `MockError` | `settings_of` | 止める | `precondition`、終了コード 3 | 同上 |
 | `_read` | 単位のファイルを読めない | `units_files.UnitsFileError` | `units_files.load` | 止める | `precondition`、終了コード 3 | 同上 |
@@ -212,7 +224,7 @@ plugins/ndf/
 | `_publish` | 有効で `items` がある | 本文を書いた後に `check_failed` |
 | `_publish` | それ以外 | `ok`（`outputs.screen_mock`、無効なら指摘を `warnings` に） |
 
-- 検査が無効なリポジトリで、前の回に本文へ載せたセクションは、設計書からセクションと `mock/` を消しても本文に残る（I3）。設計書から画面モックを消すのは、画面を変えない設計へ変えたときである。そのときは「画面モック」の欄が承認資料に出ないので、承認する人の判断の材料には入らない
+- 検査が無効なリポジトリで、前の回に本文へ載せたセクションは、設計書からセクションと `mock/` を消しても本文に残る。このとき `gate` は I3 のとおり PR を読まずに `ok` を返し、本文を書き換えないためである。設計書から画面モックを消すのは、画面を変えない設計へ変えたときである。そのときは「画面モック」の欄が承認資料に出ないので、承認資料を読む承認する人の判断の材料には入らない。PR の本文に残った古いセクションを消すときは、人が `--pr` で打つ（載せるものが無いので `body_with` がセクションを消す）
 
 ### 並行と排他
 
