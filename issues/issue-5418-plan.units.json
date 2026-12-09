@@ -306,10 +306,14 @@
         "docs/glossary.md",
         "docs/glossary/ndf-workflow.md",
         "plugins/ndf/skills/pr/SKILL.md",
-        "plugins/ndf/skills/merged/SKILL.md"
+        "plugins/ndf/skills/merged/SKILL.md",
+        "plugins/ndf/skills/issue-plan-strategy/SKILL.md",
+        "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
+        "plugins/ndf/skills/plan-to-spec/SKILL.md"
       ],
       "lines": 360,
       "criteria": [
+        "5418:2",
         "5418:15",
         "5418:18"
       ],

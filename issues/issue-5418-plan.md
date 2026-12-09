@@ -256,12 +256,15 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
   - `plugins/ndf/skills/pr/SKILL.md`
   - `plugins/ndf/skills/merged/SKILL.md`
   - `plugins/ndf/skills/estimate/references/rules.md`
+  - `plugins/ndf/skills/issue-plan-strategy/SKILL.md`
+  - `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`
+  - `plugins/ndf/skills/plan-to-spec/SKILL.md`
   - `plugins/ndf/contracts/data/ndf-common-principles.md`
   - `docs/glossary/glossary.json`
   - `docs/glossary.md`
   - `docs/glossary/ndf-workflow.md`
-- **変更内容:** `redmine` の手順の参照 1 本と各 Skill からの 1 行を書く。キーを入れたシェルからラッパーを通さずに（`command claude` で）起動した会話で工程を進めることと、`ndf relay run` が起動した会話（`ndf self install` が置くラッパーで `claude` と打った会話を含む）・並列開発計画のレーン・Factory では工程を通せないことを書く。`REDMINE_URL` に接続先を入れること（設定に `url` を置くリポジトリでも要る）と、作業の全体のブランチが残っている間は `branch_prefix` を変えないことを書く。Skill `pr` には、`redmine` ではコミットで `（redmine#<番号>）`、PR の本文で `Refs redmine#<番号>` と書くことと、`closing-check` に `--ticket` と PR の `--title`・`--body-file` を渡すことを書く。Skill `merged` には、`redmine` では本文の `Refs redmine#<番号>` から課題を拾うことを書く。Skill `out-of-scope` には、重複先へ由来の注記を書くときは `ndf tickets note <重複先> --kind origin --key <元のチケット番号>-<範囲外の項目の短い名前>`（起票の `--key` と同じ値）で書くことを書く。Skill `retrospective` には、`redmine` では振り返りの全文を記録の PR のコメントに 1 件だけ置き、チケットへは工程のコマンドが指す注記を書くので本文に「振り返り:」の行を足さないことと、工程を通さないときは対象のチケットごとに `ndf tickets note <番号> --kind retro --key <コメントの識別子>` で `振り返り: <URL>` の 1 行を書くことを書く。PR のコメントに置く全文には、チケットの題・本文・注記の原文を書かず（題が要るときは書き直す）、チケットを `redmine#<番号>` で指し、設定に `url` が無ければ Redmine の URL を書かないことも書く。Skill `progress-tracking` には、AI が手で閉じる条件を確かめる経路（`close-release` が `not_applicable` のときと、デプロイを飛ばした実行）の条件 3 を、`redmine` では「最後のリリースの記録より後に書いた、種類 `retro` の注記がある」と読み替え、`ndf tickets show` の注記の種類と作成時刻で確かめることを書く（「スプリントを閉じる」の表と、閉じる条件の表の両方）。Skill `progress-tracking`（まとめ用の 1 行目の一覧の直し）と `estimate` の `references/rules.md`（本文の書き直し）には、`redmine` では `gh issue edit --body` の代わりに `ndf tickets show` で読み `ndf tickets edit --since <履歴の番号>` で書くことを書く。共通原則の C8 の行の操作の列を「GitHub Issues と、`.ndf/project.json` の `issues.primary` で設定した課題管理を除く、外部の課題管理（Redmine・Notion など）へ書き込む」（決定 6）に改め、用語を足す。承認ゲートの定義は変えない
-- **満たす受け入れ条件:** 5418:15・5418:18
+- **変更内容:** `redmine` の手順の参照 1 本と各 Skill からの 1 行を書く。キーを入れたシェルからラッパーを通さずに（`command claude` で）起動した会話で工程を進めることと、`ndf relay run` が起動した会話（`ndf self install` が置くラッパーで `claude` と打った会話を含む）・並列開発計画のレーン・Factory では工程を通せないことを書く。`REDMINE_URL` に接続先を入れること（設定に `url` を置くリポジトリでも要る）と、作業の全体のブランチが残っている間は `branch_prefix` を変えないことを書く。Skill `pr` には、`redmine` ではコミットで `（redmine#<番号>）`、PR の本文で `Refs redmine#<番号>` と書くことと、`closing-check` に `--ticket` と PR の `--title`・`--body-file` を渡すことを書く。Skill `merged` には、`redmine` では本文の `Refs redmine#<番号>` から課題を拾うことを書く。Skill `out-of-scope` には、重複先へ由来の注記を書くときは `ndf tickets note <重複先> --kind origin --key <元のチケット番号>-<範囲外の項目の短い名前>`（起票の `--key` と同じ値）で書くことを書く。Skill `retrospective` には、`redmine` では振り返りの全文を記録の PR のコメントに 1 件だけ置き、チケットへは工程のコマンドが指す注記を書くので本文に「振り返り:」の行を足さないことと、工程を通さないときは対象のチケットごとに `ndf tickets note <番号> --kind retro --key <コメントの識別子>` で `振り返り: <URL>` の 1 行を書くことを書く。PR のコメントに置く全文には、チケットの題・本文・注記の原文を書かず（題が要るときは書き直す）、チケットを `redmine#<番号>` で指し、設定に `url` が無ければ Redmine の URL を書かないことも書く。Skill `progress-tracking` には、AI が手で閉じる条件を確かめる経路（`close-release` が `not_applicable` のときと、デプロイを飛ばした実行）の条件 3 を、`redmine` では「最後のリリースの記録より後に書いた、種類 `retro` の注記がある」と読み替え、`ndf tickets show` の注記の種類と作成時刻で確かめることを書く（「スプリントを閉じる」の表と、閉じる条件の表の両方）。Skill `progress-tracking`（まとめ用の 1 行目の一覧の直し）と `estimate` の `references/rules.md`（本文の書き直し）には、`redmine` では `gh issue edit --body` の代わりに `ndf tickets show` で読み `ndf tickets edit --since <履歴の番号>` で書くことを書く。Skill `issue-plan-strategy`（`SKILL.md` と `references/parallel-plan.md`）と `plan-to-spec` には、`redmine` では課題を `gh issue view` でなく `ndf tickets show <番号>` で読み、重複の統合で閉じる側は `gh issue close --duplicate-of` でなく、残す側への由来の注記と `ndf tickets status <番号> rejected` で閉じることを書く（同じ番号の GitHub の Issue を読まず、閉じない）。共通原則の C8 の行の操作の列を「GitHub Issues と、`.ndf/project.json` の `issues.primary` で設定した課題管理を除く、外部の課題管理（Redmine・Notion など）へ書き込む」（決定 6）に改め、用語を足す。承認ゲートの定義は変えない
+- **満たす受け入れ条件:** 5418:2・5418:15・5418:18
 - **進め方:** 文書なのでテスト駆動にしない。書いたコマンドは打って結果を確かめ、承認ゲートの定義が 2 つのままであることを既存の検査で確かめる
 
 ### Task 15: 要求から棚卸しまでを通して確かめる
@@ -290,7 +293,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
 | 棚卸し | Task 11 | 5418:10 | 520 | 5 | 本文の NDF のセクション（本文の訂正を BodyLocks と split_body を使って書き、一覧を read.py で読む） | 12 |  |
 | ブランチ | Task 12 | 5418:19・5418:20 | 260 | 2 | 退行テストと管理先の判定（is_work_branch と work_branch_name を使う） | 3 |  |
 | GitHub への参照 | Task 13 | 5418:21 | 340 | 2 | 退行テストと管理先の判定（github_ref と bare_refs を使う） | 4 |  |
-| 手順書 | Task 14 | 5418:15・5418:18 | 360 | 5 | tickets のコマンド（手順書が ndf tickets のサブコマンドを書く）、ブランチ（手順書が worktree create --ticket --summary を書く）、GitHub への参照（手順書が GitHub に書く参照の形を書く） | 13 |  |
+| 手順書 | Task 14 | 5418:2・5418:15・5418:18 | 360 | 5 | tickets のコマンド（手順書が ndf tickets のサブコマンドを書く）、ブランチ（手順書が worktree create --ticket --summary を書く）、GitHub への参照（手順書が GitHub に書く参照の形を書く） | 13 |  |
 | 通しの確かめ | Task 15 | 5418:2・5418:14・5418:23 | 220 | 6 | API キーの保持（通しのテストがこの単位の振る舞いを通る）、工程の読み書き（通しのテストがこの単位の振る舞いを通る）、完了とクローズ（通しのテストがこの単位の振る舞いを通る）、起票（通しのテストがこの単位の振る舞いを通る）、棚卸し（通しのテストがこの単位の振る舞いを通る）、ブランチ（通しのテストがこの単位の振る舞いを通る）、GitHub への参照（通しのテストがこの単位の振る舞いを通る） | 14 |  |
 
 ## 並列と直列
