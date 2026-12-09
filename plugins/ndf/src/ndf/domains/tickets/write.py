@@ -29,8 +29,8 @@ from ndf.adapters.redmine import Client, Kind, RedmineError, lf
 from ndf.contracts import limits
 from ndf.core import issue_body
 from ndf.core.tracker import ConfigError, Overwrite, Ticket, WriteError, WriteResult
-from ndf.domains.tickets import TicketsContext
 from ndf.domains.tickets import read
+from ndf.domains.tickets.context import TicketsContext
 
 LOCK_LIMIT = "tickets.write-lock"
 # 本文の NDF のまとまりの位置を示す目印の行（`show` が返し、`edit` が読む）
