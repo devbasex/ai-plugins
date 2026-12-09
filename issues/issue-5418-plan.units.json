@@ -173,7 +173,8 @@
         "plugins/ndf/src/ndf/core/worker_outcome.py",
         "plugins/ndf/src/ndf/core/worker.py",
         "plugins/ndf/src/ndf/contracts/worker_kinds.py",
-        "plugins/ndf/tests/progress/test_run.py"
+        "plugins/ndf/tests/progress/test_run.py",
+        "plugins/ndf/src/ndf/core/plan/cli.py"
       ],
       "lines": 460,
       "criteria": [
@@ -325,7 +326,8 @@
         "plugins/ndf/skills/merged/SKILL.md",
         "plugins/ndf/skills/issue-plan-strategy/SKILL.md",
         "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
-        "plugins/ndf/skills/plan-to-spec/SKILL.md"
+        "plugins/ndf/skills/plan-to-spec/SKILL.md",
+        "plugins/ndf/skills/estimate/references/rules.md"
       ],
       "lines": 360,
       "criteria": [
