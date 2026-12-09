@@ -76,7 +76,7 @@ class RedmineError(Exception):
 
     `kind`: `no_key`・`blocked`（送る前の判定が止めた）・`bad_project`・`connect`（ヘッダーを書く前に失敗）・`timeout`（書いた後に応答が無い）・
     `redirect`・`auth`（401）・`forbidden`（403）・`not_found`（404）・`rejected`（422）・`server`（5xx）・`http`（ほかの非 2xx）・
-    `bad_body`・`no_id`・`too_many`・`too_large`（応答の本文が上限のバイト数を超えた。打ち直しても同じ）。`status` は HTTP の状態（無ければ `None`）、`errors` は 422 で Redmine が返した理由の文、
+    `bad_body`・`no_id`・`too_many`・`too_large`（応答の本文が上限のバイト数を超えた。もう一度実行しても同じ）。`status` は HTTP の状態（無ければ `None`）、`errors` は 422 で Redmine が返した理由の文、
     `sent` はヘッダーを書き終えたか（書き込みの結果が分からないかの判断に使う）。
     """
 
@@ -258,10 +258,10 @@ class Client:
         if status == -1:
             raise RedmineError(Kind.blocked, f"送る前の判定が止めた: {veto[0] if veto else ''}")
         if status == http.BODY_TOO_LARGE:
-            # 長い注記の履歴（include=journals）や本文の長い 100 件のページで起きうる。打ち直しても同じなので時間切れと分ける
+            # 長い注記の履歴（include=journals）や本文の長い 100 件のページで起きうる。もう一度実行しても同じなので時間切れと分ける
             raise RedmineError(
                 Kind.too_large,
-                f"{req.what}: 応答の本文が上限の {cap:,} バイトを超えた（打ち直しても同じ。上限は {LIMIT_POLICY} の max_bytes）",
+                f"{req.what}: 応答の本文が上限の {cap:,} バイトを超えた（もう一度実行しても同じ。上限は {LIMIT_POLICY} の max_bytes）",
                 sent=sent,
             )
         if status == 0 and sent:

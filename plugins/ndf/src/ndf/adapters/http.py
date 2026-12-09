@@ -528,7 +528,7 @@ class RequestOptions:
     （名前解決・TCP・プロキシ・TLS）までの上限になる（更新の POST。#5215 の決定 6 の段階 5）。
     `strict_json` を偽にすると、本文の文字列に生の制御文字（`\x01` など）が混ざった JSON も読む（Redmine の応答。#5418）。
     `max_bytes` を渡すと、読む本文の上限をその値にし、超えたら `(0, None)` でなく `(BODY_TOO_LARGE, None)` を返す
-    （打ち直しても同じになる失敗を、時間切れと取り違えさせない。#5418）。"""
+    （もう一度実行しても同じになる失敗を、時間切れと取り違えさせない。#5418）。"""
 
     body: dict[str, Any] | None = None
     before_send: Callable[[], str | None] | None = None
@@ -608,8 +608,7 @@ def request_json(
     応答を読み終えるまでは `send_timeout`）。環境変数のプロキシ（`HTTPS_PROXY`・`NO_PROXY` など）に従い、
     プロキシ越しの往復も同じ期限で縛る。転送は追わない（3xx はその状態を返し、転送先へ見出しを送らない）。
     接続先に当たるプロキシの設定だけを組み（`_env_proxy`）、その設定が使えなければ（読めない URL を含む）直接つながず `(0, None)`。
-    期限に達した・接続・URL の失敗・見出しに送れない値がある・本文が 1 MiB を超えたときは `(0, None)`
-    （`options.max_bytes` を渡せば上限はその値で、超えたときは `(BODY_TOO_LARGE, None)`）、
+    期限に達した・接続・URL の失敗・見出しに送れない値がある・本文が上限を超えたときは `(0, None)`（上限は `options.max_bytes`）、
     本文が読めない・JSON の object でなければ `(状態, None)`。
     `options.before_send` は接続の前に呼び、文字列（送らない理由）が返れば送らずに `(-1, None)`。
     `options.hooks.on_start` がヘッダーを書き始める直前に理由を返したときも、ヘッダーを書かずに `(-1, None)`。
