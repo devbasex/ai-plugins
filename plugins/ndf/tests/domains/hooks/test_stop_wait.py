@@ -16,6 +16,8 @@ from ndf.domains.hooks.counter import Counter
 from ndf.domains.hooks.guards import stop_wait
 from ndf.core.actors import TURN_END
 
+from ._hooks import tool_transcript as _transcript
+
 NOW = 100.0  # 偽の単調時計（締め切りの基準）
 # Claude Code の Stop の締め切りの時刻と、締め切りいっぱいで判定へ渡す秒（`hook.budget.stop` と `hook.stop-wait.judge` から読む）
 STOP = budget.budget_for("claude", "Stop")
@@ -440,34 +442,8 @@ class LaneCounter(FakeCounter):
         return self.lane
 
 
-def _record(kind, content):
-    return {"type": kind, "message": {"content": content}}
-
-
-def _tool(key, out):
-    """Bash の呼び出しとその結果の 2 レコード。`out` は結果の本文。"""
-    return [
-        _record("assistant", [{"type": "tool_use", "id": key, "name": "Bash", "input": {"command": "ndf progress next x"}}]),
-        _record("user", [{"type": "tool_result", "tool_use_id": key, "content": out}]),
-    ]
-
-
 def _ndf(summary):
     return json.dumps({"tool": "progress", "status": "gate", "summary": summary}, ensure_ascii=False)
-
-
-def _transcript(path: Path, *tools, asked=False) -> str:
-    """利用者の入力の後に、`tools`（キーと結果の本文の組）の順に Tool を打った会話の記録。`asked` なら先に AskUserQuestion を使う。"""
-    recs = [_record("user", "進めて")]
-    if asked:
-        recs += [
-            _record("assistant", [{"type": "tool_use", "id": "toolu_ask", "name": "AskUserQuestion", "input": {}}]),
-            _record("user", [{"type": "tool_result", "tool_use_id": "toolu_ask", "content": "x"}]),
-        ]
-    for key, out in tools:
-        recs += _tool(key, out)
-    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
-    return str(path)
 
 
 def _waiting(tmp_path, key=KEY, summary=GATE_SUMMARY, **kw) -> str:

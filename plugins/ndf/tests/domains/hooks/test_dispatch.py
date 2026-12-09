@@ -18,7 +18,7 @@ from ndf.core.actors import TURN_END
 from ndf.domains.hooks.verdict import Verdict, advise, deny, pushback
 from ndf.domains.relay import signals
 
-from ._hooks import bash, call_entry, deny_reason, records, sample, state_dir
+from ._hooks import bash, call_entry, deny_reason, records, sample, state_dir, tool_transcript
 
 
 def _spec(name: str, module: str, **kw) -> dispatch.GuardSpec:
@@ -407,24 +407,9 @@ STOP_WAIT = _spec("stop-wait", "ndf.domains.hooks.guards.stop_wait", events=["St
 
 def _lane_transcript(tmp_path, *keys, asked=False):
     """利用者の入力の後に、`keys` の順に終える文を返す NDF のコマンドを打った会話の記録。"""
-    recs = [{"type": "user", "message": {"content": "進めて"}}]
-    if asked:
-        recs += [
-            {
-                "type": "assistant",
-                "message": {"content": [{"type": "tool_use", "id": "toolu_ask", "name": "AskUserQuestion", "input": {}}]},
-            },
-            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "toolu_ask", "content": "x"}]}},
-        ]
     out = json.dumps({"tool": "progress", "status": "ok", "summary": LANE_SUMMARY}, ensure_ascii=False)
-    for key in keys:
-        recs += [
-            {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": key, "name": "Bash", "input": {}}]}},
-            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": key, "content": out}]}},
-        ]
     path = tmp_path / f"lane-{'-'.join(keys)}-{asked}.jsonl"
-    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
-    return str(path)
+    return tool_transcript(path, *((key, out) for key in keys), asked=asked)
 
 
 def _stop_run(tmp_path, reply, transcript, specs=(STOP_WAIT,), session="s-1", runtime="claude"):
