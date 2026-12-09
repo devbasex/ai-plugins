@@ -411,9 +411,9 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _screen_files(*, png: bool = True, html: bool = True, settings: "str | None" = SETTINGS, section: str = IMAGE) -> dict:
     out: dict = {
-        "issues/5459/design.md": _design(section, files="`src/pages/list.vue`"),
-        "issues/5459/mock/list.html": "<html></html>" if html else None,
-        "issues/5459/mock/list.png": b"\x89PNG" if png else None,
+        f"{FOLDER}/design.md": _design(section, files="`src/pages/list.vue`"),
+        f"{FOLDER}/mock/list.html": "<html></html>" if html else None,
+        f"{FOLDER}/mock/list.png": b"\x89PNG" if png else None,
     }
     if settings is not None:
         out[files.relpath(sm.SETTINGS_ID)] = settings
@@ -445,7 +445,7 @@ def test_by_review_puts_the_images_in_the_body_pointing_at_the_reviewed_head(rep
     assert sm.outside_of(hub.body).rstrip() == "## 目的\n\n直す"
     shown = out["outputs"]["screen_mock"]
     assert (shown["enabled"], shown["repo"], shown["head"]) == (True, "o/r", head)
-    assert shown["images"] == [{"alt": "一覧", "path": "issues/5459/mock/list.png"}]
+    assert shown["images"] == [{"alt": "一覧", "path": f"{FOLDER}/mock/list.png"}]
 
 
 def test_by_review_does_not_write_the_body_again_when_it_already_has_the_section(repo: Path):
@@ -459,7 +459,7 @@ def test_by_review_does_not_write_the_body_again_when_it_already_has_the_section
 
 
 def test_by_review_never_calls_github_when_the_check_is_off_and_there_is_nothing_to_show(repo: Path):
-    head = _commit_tree(repo, {"issues/5459/design.md": _design(files="`src/pages/list.vue`")})
+    head = _commit_tree(repo, {f"{FOLDER}/design.md": _design(files="`src/pages/list.vue`")})
     seen: list[str] = []
 
     out = screen_mock.by_review(_inputs(repo, head), _hubs(_Hub(head=head), seen))
@@ -497,25 +497,25 @@ def test_by_review_writes_the_body_before_it_stops_for_a_lack(repo: Path):
     out = screen_mock.by_review(_inputs(repo, head), _hubs(hub))
 
     assert (out["status"], out["cause"]["kind"]) == ("stopped", "check_failed")
-    assert _rules(out["items"]) == [("screen_mock_incomplete", "issues/5459/mock/（HTML が無い）")]
+    assert _rules(out["items"]) == [("screen_mock_incomplete", f"{FOLDER}/mock/（HTML が無い）")]
     assert hub.writes == 1 and "list.png" in hub.body
 
 
 def test_by_review_names_the_png_nobody_points_to(repo: Path):
-    head = _commit_tree(repo, {**_screen_files(), "issues/5459/mock/other.png": b"\x89PNG"})
+    head = _commit_tree(repo, {**_screen_files(), f"{FOLDER}/mock/other.png": b"\x89PNG"})
 
     out = screen_mock.by_review(_inputs(repo, head), _hubs(_Hub(head=head)))
 
     assert (out["status"], out["cause"]["kind"]) == ("stopped", "check_failed")
-    assert _rules(out["items"]) == [("screen_mock_unreferenced", "issues/5459/mock/other.png")]
+    assert _rules(out["items"]) == [("screen_mock_unreferenced", f"{FOLDER}/mock/other.png")]
 
 
 def test_by_review_stops_when_the_mock_folder_is_missing(repo: Path):
-    head = _commit_tree(repo, {"issues/5459/design.md": _design(files="`src/pages/list.vue`"), files.relpath(sm.SETTINGS_ID): SETTINGS})
+    head = _commit_tree(repo, {f"{FOLDER}/design.md": _design(files="`src/pages/list.vue`"), files.relpath(sm.SETTINGS_ID): SETTINGS})
 
     out = screen_mock.by_review(_inputs(repo, head), _hubs(_Hub(head=head)))
 
-    assert _rules(out["items"]) == [("screen_mock_missing", "issues/5459/mock/")]
+    assert _rules(out["items"]) == [("screen_mock_missing", f"{FOLDER}/mock/")]
 
 
 def test_by_review_reports_the_lacks_as_warnings_when_the_check_is_off(repo: Path):
@@ -573,9 +573,9 @@ def test_read_leaves_out_the_detail_design_and_reads_the_unit_file(repo: Path):
     head = _commit_tree(
         repo,
         {
-            "issues/5459/design.md": _design(),
-            "issues/5459/design-detail.md": _design(files="`z`"),
-            "issues/5459/plan.units.json": json.dumps(
+            f"{FOLDER}/design.md": _design(),
+            f"{FOLDER}/design-detail.md": _design(files="`z`"),
+            f"{FOLDER}/plan.units.json": json.dumps(
                 {
                     "version": 1,
                     "issues": [5459],
@@ -588,19 +588,19 @@ def test_read_leaves_out_the_detail_design_and_reads_the_unit_file(repo: Path):
 
     _, folders = screen_mock._read_commit(repo, head, [5459])
 
-    assert list(folders[0].designs) == ["issues/5459/design.md"]
+    assert list(folders[0].designs) == [f"{FOLDER}/design.md"]
     assert len(folders[0].unit_files) == 1
 
 
 def test_mock_paths_returns_regular_files_only(repo: Path):
-    (repo / "issues/5459/mock").mkdir(parents=True)
-    (repo / "issues/5459/mock/real.png").write_bytes(b"x")
-    (repo / "issues/5459/mock/link.png").symlink_to("real.png")
-    head = _commit_tree(repo, {"issues/5459/mock/real.html": "x"})
+    (repo / f"{FOLDER}/mock").mkdir(parents=True)
+    (repo / f"{FOLDER}/mock/real.png").write_bytes(b"x")
+    (repo / f"{FOLDER}/mock/link.png").symlink_to("real.png")
+    head = _commit_tree(repo, {f"{FOLDER}/mock/real.html": "x"})
 
     got = screen_mock._mock_paths(screen_mock.Git(repo), head, "issues/5459")
 
-    assert got == ("issues/5459/mock/real.html", "issues/5459/mock/real.png")
+    assert got == (f"{FOLDER}/mock/real.html", f"{FOLDER}/mock/real.png")
 
 
 def test_mock_paths_is_empty_without_the_folder(repo: Path):
@@ -631,7 +631,7 @@ def test_by_pr_stops_without_writing_when_the_head_commit_is_not_here(repo: Path
 
 
 def test_by_pr_removes_a_section_left_in_the_body_when_nothing_is_left_to_show(repo: Path):
-    head = _commit_tree(repo, {"issues/5459/design.md": _design()})
+    head = _commit_tree(repo, {f"{FOLDER}/design.md": _design()})
     hub = _Hub(body="## 目的\n\n直す\n\n## 画面モック\n\n### 古い\n\n![古い](../blob/x/y.png?raw=true)\n", head=head)
 
     out = screen_mock.by_pr(repo, PR_NUMBER, [5459], hub)
@@ -676,7 +676,7 @@ def test_design_mock_stops_with_input_missing_when_a_key_is_absent(repo: Path, m
 
 
 def test_design_mock_runs_the_gate_from_the_stage_input(repo: Path, monkeypatch: pytest.MonkeyPatch):
-    head = _commit_tree(repo, {"issues/5459/design.md": _design()})
+    head = _commit_tree(repo, {f"{FOLDER}/design.md": _design()})
     held = {**_inputs(repo, head), "branch": "sprint/x", "mode": "standard"}
     monkeypatch.setenv("NDF_STAGE_INPUT", json.dumps(held))
     monkeypatch.setattr(cli, "_repo_hub", lambda repo_: pytest.fail("GitHub を呼んではいけない"))
