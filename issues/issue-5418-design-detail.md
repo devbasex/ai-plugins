@@ -309,7 +309,7 @@ ndf/
 | `prune_copies` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, numbers: Collection[int]) -> None` | 後片付けで、そのチケットのコピーを消す |
 | `closed_states` | `domains/tickets/read.py` | 新設 | `(ctx: TicketsContext, numbers: Iterable[int]) -> ClosedStates` | `issues/` の文書の片付けのために、番号をまとめた一覧の照会で開閉を読む。コピーを読まず、置き換えない（仕様は「`issues/` の文書の片付け」） |
 
-`Ticket`（`adapters/redmine.to_ticket` が作る）は、題・本文・状態・`is_closed`・`closed_on`・プロジェクトの ID に加えて、`updated_on` と、注記と履歴の並び（履歴の番号・利用者・時刻・`details`）を持つ。最後の履歴の番号は、本文の更新の境目に使う（設計書の「人の編集との重なり」）。
+`Ticket`（`adapters/redmine.to_ticket` が返す辞書から `core/tracker.Ticket.of` が組み立てる）は、題・本文・状態・`is_closed`・`closed_on`・プロジェクトの ID に加えて、`updated_on` と、注記と履歴の並び（履歴の番号・利用者・時刻・`details`）を持つ。最後の履歴の番号は、本文の更新の境目に使う（設計書の「人の編集との重なり」）。
 
 コピーの書き込みは、同じ番号のファイルを一時ファイルからの置き換えで行う。2 つの前景のコマンドが同時に読んでも、どちらかの読んだ内容が残るだけで、壊れたファイルは残らない。
 
@@ -629,7 +629,7 @@ ndf/
 | `read_bodies` | `domains/loop/acceptance.py` | 変更 | 変えない（`(cwd: Path, issues: Sequence[int]) -> dict[int, str]`） | `redmine` では、`body_store(main, tickets.ticket_io).read_many` で本文（キーが無ければコピー）を読み、番号ごとに `pending_records` を足した順に `recorded_body` で当てた文を返す。手元にだけある記録も、記録した条件として数えられる。キーがあれば、読む前に手元の記録のある番号ごとに `flush_pending` で本文へ書く。`github` では今のとおり |
 | `_check`・`_show`（`--run`） | `domains/loop/acceptance.py` | 変更 | 変えない | 今のとおり `read_bodies` で読む（手元の記録を重ねるのは `read_bodies` の中なので、2 つは変えない） |
 
-**スプリントの PR の前の全件確認（`progress/units_criteria.all_recorded`）も、同じ `read_bodies` で数える。** `all_recorded` は `units_invoke.sprint_pr` から、キーを持たないバックグラウンドの `work` の中で呼ばれる。そのため、本文を読むだけでは手元の記録が入らず、`flush_pending` もできない。各単位の `check` は通ったのに、ここで記録が無いとして `incomplete` で止まってしまう。`progress` は `domains/loop` を読めないので、`all_recorded` は `redmine` で `tickets_port.acceptance_bodies`（実装は `read_bodies`）を呼ぶ。コピーは工程の開始のときに前景のコマンドが `ensure_copies` でそろえている。コピーが無ければ `CopyUnavailable` で止まり、停止理由にキーを持つ会話で打つ `ndf tickets show <番号>` を出す。手元の記録の保存先と読み方は `domains/loop/acceptance.py` の 1 か所に置き、progress には置かない。
+**スプリントの PR の前の全件確認（`progress/units_criteria.all_recorded`）も、同じ `read_bodies` で数える。** `all_recorded` は `units_invoke.sprint_pr` から、キーを持たないバックグラウンドの `work` の中で呼ばれる。そのため、この設計で手を入れなければ、本文を読むだけでは手元の記録が入らず、`flush_pending` もできない。各単位の `check` は通るのに、ここで記録が無いとして `incomplete` で止まってしまう。そこでこの設計では、`redmine` のときに `all_recorded` が `tickets_port.acceptance_bodies`（実装は `read_bodies`）を呼ぶようにする。`domains/loop` を直接呼ばないのは、`progress` が `domains/loop` を読めないためである。コピーは工程の開始のときに前景のコマンドが `ensure_copies` でそろえている。コピーが無ければ `CopyUnavailable` で止まり、停止理由にキーを持つ会話で打つ `ndf tickets show <番号>` を出す。手元の記録の保存先と読み方は `domains/loop/acceptance.py` の 1 か所に置き、progress には置かない。
 
 手元の記録は、キーを持つプロセスが次にそのチケットの工程の記録を書くとき（`progress/records.py` の `sync_records`）にも、`tickets_port.flush_pending` で本文へ書く。工程の記録と同じ時機に書くので、書き先と時機は工程の記録の扱い（「工程の記録と差し込み」の異常系）に従う。後片付けの `cleanup_tickets` は、手元の記録が残るチケットのコピーと下書きを消さない（打ち直しのために残す）。
 
@@ -943,7 +943,7 @@ ndf/
 
 `ClosedStates` は `domains/tickets/read.py` に置く `NamedTuple`（`closed: dict[int, bool]`・`unread: frozenset[int]`・`reason: Optional[str]`）である。今の `issue_states` の 2 つの値に、Redmine の停止の理由を運ぶ `reason` を足した形で、`_repo_states` は GitHub の結果も `reason=None` の同じ型にそろえる。
 
-**`redmine` では、退避した文書の削除はキーを持つ前景のコマンドの中で進める。** これまで、`next`・`work` の入口は、続きの要る一覧があれば削除を背景のプロセスへ回していた。完了・中止の後の削除は、入口が背景の削除を起動していなければ同じプロセスで同期に打ち、起動していれば背景へ回していた。どちらも、スプリントの完了はふつう `next` が起動した背景の `work` の中で起きる。`redmine` では背景のプロセスも `work` もキーを持たないので、開閉を確かめられずに毎回 `unknown` になり、承認して退避した文書が自動では片付かない（Value 6）。`work` の出力は `work.log` へ追記されるだけなので、`work` の警告に載せたコマンドも利用者に届かない。受け入れ条件 22 が禁じるのは子へキーを渡すことで、キーを持つ前景のプロセス自身が削除することは禁じていない。そこで、この設計では `redmine` で次のようにする。
+**`redmine` では、退避した文書の削除はキーを持つ前景のコマンドの中で進める。** これまで、`next`・`work` の入口は、続きの要る一覧があれば削除を背景のプロセスへ回していた。完了・中止の後の削除は、入口が背景の削除を起動していなければ同じプロセスで同期に打ち、起動していれば背景へ回していた。ただし、スプリントの完了はふつう `next` が起動した背景の `work` の中で起きる。この設計で手を入れなければ、`redmine` では背景のプロセスも `work` もキーを持たないので、開閉を毎回確かめられずに `unknown` になる。その結果、承認して退避した文書が自動では片付かない（Value 6）。`work` の出力は `work.log` へ追記されるだけなので、`work` の警告に載せたコマンドも利用者に届かない。受け入れ条件 22 が禁じるのは子へキーを渡すことで、キーを持つ前景のプロセス自身が削除することは禁じていない。そこで、この設計では `redmine` で次のようにする。
 
 | 時機 | 打つ所 | 対象 | Redmine の照会 |
 | --- | --- | --- | --- |
