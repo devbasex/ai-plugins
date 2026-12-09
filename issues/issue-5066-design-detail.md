@@ -28,7 +28,7 @@ plugins/ndf/src/ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/core/worker_busy.py` | 新設 | 担当の実行中の印と状態を持ち、担当の子孫の終わりを上限まで待つ | `filelock`・`psutil` | `Descendants`・`AlreadyBusy`・`LeftBehind` | `busy`・`busy_state`・`become_subreaper`・`Descendants.started`・`Descendants.wait` |
+| `plugins/ndf/src/ndf/core/worker_busy.py` | 新設 | 担当の実行中の印と状態を持ち、担当の子孫の終わりを上限まで待つ | `filelock`・`psutil` | `Descendants`・`AlreadyBusy`・`LeftBehind` | `busy`・`busy_state`・`become_subreaper`・`direct_children`・`Descendants.started`・`Descendants.wait` |
 | `plugins/ndf/src/ndf/core/worker.py` | 変更 | 起動の設定の根と実行中の印を引数で受ける | `worker_busy` ほか | `Handoff` | `_add_run`・`_cmd_run`・`delegate` |
 | `plugins/ndf/src/ndf/adapters/claude.py` | 変更 | 起動した子のプロセス番号を呼び手へ伝える | 変わらない | `LaunchOptions` | `_gated` |
 | `plugins/ndf/src/ndf/core/converge/worktree.py` | 変更 | 確認の worktree を、所有の記録と照らして作り、外し、回収する | `git`・`worker_busy`・`filelock` | `Holder`・`Owned` | `held_reason`・`parse_holder`・`write_owned`・`owned_records`・`add_owned`・`same_owner`・`remove_owned`・`reclaim` |
@@ -214,9 +214,10 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `busy` | `worker_busy.py` | 新設 | `busy(path: Path, *, wait: Callable = os.waitpid, sleep: Callable = time.sleep, clock: Callable = time.monotonic) -> Iterator[Descendants]` | 印の lock を取り、状態のファイルに `running` を書く。Linux では子孫の引き取り手になる。抜けるときは例外でも `Descendants.wait` を呼び、待ち終えれば `done`、上限を超えれば `left` を書いてから lock を放す |
+| `busy` | `worker_busy.py` | 新設 | `busy(path: Path, *, wait: Callable = os.waitpid, children: Callable[[], list[tuple[int, int]]] = direct_children, sleep: Callable = time.sleep, clock: Callable = time.monotonic) -> Iterator[Descendants]` | 印の lock を取り、状態のファイルに `running` を書く。Linux では子孫の引き取り手になる。抜けるときは例外でも `Descendants.wait` を呼び、待ち終えれば `done`、上限を超えれば `left` を書いてから lock を放す |
 | `busy_state` | `worker_busy.py` | 新設 | `busy_state(path: Path) -> str` | lock を待たずに取れなければ `busy`。取れて状態が `running` か `left` なら `abandoned`。ほか（状態が `done`、ファイルが無い）は `free`。試しに取った lock はすぐ放す |
 | `become_subreaper` | `worker_busy.py` | 新設 | `become_subreaper() -> bool` | Linux で `prctl` を呼ぶ。できなければ偽 |
+| `direct_children` | `worker_busy.py` | 新設 | `direct_children() -> list[tuple[int, int]]` | 自分の直接の子の番号とセッションの ID の組を返す。Linux では `/proc/self/task/*/children` を読み、番号ごとに `os.getsid` を呼ぶ。ほかでは `psutil.Process().children()` で同じ組を作る |
 | `Descendants.started` | `worker_busy.py` | 新設 | `started(self, pid: int) -> None` | 起動した Claude Code の番号と、そのセッションの ID を覚える |
 | `Descendants.wait` | `worker_busy.py` | 新設 | `wait(self) -> None` | Claude Code が終わるまで待つ。その後、Claude Code のセッションに残る子孫が無くなるまで、上限（`LEFTOVER_WAIT`）まで待つ。超えたら `LeftBehind` を送出する |
 | `run_worker_at` | `drive.py` | 変更 | `run_worker_at(state_dir: Path, cwd: Path, kind: str, prompt: str, runner: Runner, settings_root: Optional[Path] = None, busy: Optional[Path] = None) -> tuple[dict[str, Any], Path]` | 値があれば `--settings-root`・`--busy-lock` を渡す |
@@ -234,7 +235,10 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 担当が残した常駐のプロセスで `ndf worker run` が返らなくならないよう、待つ範囲を Claude Code のセッションに限り、待つ時間に上限を設ける。
 
 - 待つのは、Claude Code のセッション（`started` で覚えた ID）に属する子孫だけである。`setsid` で自分のセッションを作って背後に回ったプロセスは待たない。SSH の接続の共有（`ControlPersist`）、`gpg-agent` のように、利用者の普通の設定で残り続けるプロセスがこれに当たる。これらは文書を直す作業ではなく、待てば `ndf worker run` が返らなくなるためである
-- Claude Code が終わった後、セッションに残る子孫を待つのは `LEFTOVER_WAIT`（30 秒。`worker_busy.py` の定数 1 か所に置く）までである。Claude Code が終わると、MCP のサーバーなどは入力が閉じて数秒で終わる。30 秒を過ぎても残るものは、セッションを抜けずに常駐したプロセスとみなす。値は未測定なので、実装で実際の起動の終わり方を測って決め直す。待つ間は 1 秒ごとに、終わった子を `os.waitpid`（`WNOHANG`）で回収し、残る子孫のセッションの ID を `os.getsid` で読む。読むのは自分の子孫のセッションの ID だけで、環境変数は読まない
+- Claude Code が終わった後、セッションに残る子孫を待つのは `LEFTOVER_WAIT`（30 秒。`worker_busy.py` の定数 1 か所に置く）までである。Claude Code が終わると、MCP のサーバーなどは入力が閉じて数秒で終わる。30 秒を過ぎても残るものは、セッションを抜けずに常駐したプロセスとみなす。値は未測定なので、実装で実際の起動の終わり方を測って決め直す。待つ間は、次のとおりにする
+  - 1 秒ごとに、終わった子を `os.waitpid(-1, WNOHANG)` で回収する。この呼び出しは生きている子の番号を返さないので、残る子の判定には使わない
+  - 続けて、`children`（既定は `direct_children`）で、生きている直接の子の番号とセッションの ID の組を得る。Claude Code のセッションの ID を持つ子が 1 つも無ければ待ち終える。セッションに残る孫は、親が終われば引き取り手の直接の子になるので、次の回の `children` に現れる
+  - 読むのは自分の直接の子の番号とセッションの ID だけで、ほかのプロセスと環境変数は読まない。`wait`・`children`・`sleep`・`clock` はどれも引数で差し替えられるので、単体テストは子のプロセスを起動せず、実時間も待たない
 - 上限を超えたら、状態のファイルに `left` と残った子孫の番号を書き、`LeftBehind` を送出する。`worker` の入口は `precondition`（担当の子孫が残った）にする。状態が `left` のまま残るので、印の lock が空いても `busy_state` は `abandoned` を返す。gate と回収はその worktree を外さず、人へ戻す
 - `ndf worker run` が強制で終わらされると、印の lock は OS がすぐに放す。lock の記述子は子へ継がれない（PEP 446）ので、子孫は lock を持たない。そのため、印の lock だけでは担当の子孫が残っているかを見分けられない。状態のファイルは `running` のまま残るので、`busy_state` は `abandoned` を返し、上限を超えた場合と同じく人へ戻す
 - Linux 以外では、子孫の引き取り手になれないので、Claude Code のセッションのプロセスを `psutil` で探して同じ範囲と上限で待つ
@@ -254,7 +258,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | --- | --- | --- | --- |
 | `busy`・`busy_state` | `filelock`、`gate_workspace.state_lock` | `grep -rn "FileLock" src` | `FileLock` を使う。`state_lock` は確認の側のモジュールにあり、`core` からは使えない |
 | `become_subreaper` | `adapters/process_group.py` | 読んだ | プロセスの組を止める部品で、引き取り手になる処理は無い |
-| `Descendants.started`・`Descendants.wait` | `process_group.stop_group`、`psutil` | 同上 | 止める部品はあるが、終わりを待つ部品は無い。Linux 以外の一覧は `psutil` を使う |
+| `Descendants.started`・`Descendants.wait`・`direct_children` | `process_group.stop_group`、`psutil` | 同上 | 止める部品はあるが、終わりを待つ部品と直接の子を並べる部品は無い。Linux 以外の子の一覧は `psutil` を使う |
 
 ### 単体テストの観点
 
@@ -262,7 +266,8 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | --- | --- | --- | --- |
 | `busy`・`busy_state` | 抜けると状態が `done` になり `free` | 例外で抜けても待つ。状態のファイルが無ければ `free` | 取られていると `AlreadyBusy` と `busy`。lock が空いて状態が `running`（強制で終わらされたのに見立てる）か `left` なら `abandoned` |
 | `become_subreaper` | 呼び出しを差し替えて真 | Linux でなければ偽 | 呼び出しの失敗で偽 |
-| `Descendants.wait`・`started` | `wait` が子なしを返すと終わる | 子が複数。Claude Code と別のセッションの子だけが残れば待たずに終わる | 同じセッションの子が残る間は lock が取れない。時計を差し替えて上限を超えさせると `LeftBehind` で、状態が `left`（子は起動せず、実時間も待たない） |
+| `Descendants.wait`・`started` | `children` が空を返すと終わる | 子が複数。`children` が Claude Code と別のセッションの組だけを返せば待たずに終わる | `children` が同じセッションの組を返す間は lock が取れない。時計を差し替えて上限を超えさせると `LeftBehind` で、状態が `left`（`wait`・`children`・`sleep`・`clock` を差し替え、子は起動せず、実時間も待たない） |
+| `direct_children` | 差し替えた `/proc` の読み取りと `getsid` から組を作る | 子が無ければ空 | 読む間に終わった子（`getsid` の `ProcessLookupError`）は飛ばす |
 | `run_worker_at`・`delegate`・`_cmd_run` | 起動の設定の根が渡る | 引数が無ければこれまでの argv | — |
 
 ## 読ませる文書の決め方と確かめの場所
