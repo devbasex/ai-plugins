@@ -558,7 +558,7 @@
 | --- | --- |
 | `ndf worker append` | `--report`（string・必須）<br>`--done`（boolean・任意） |
 | `ndf worker attention` | `progress`（string・必須・位置） |
-| `ndf worker closing-check` | `--base`（string・必須）<br>`--cwd`（string・任意・既定 `"."`） |
+| `ndf worker closing-check` | `--base`（string・必須）<br>`--cwd`（string・任意・既定 `"."`）<br>`--ticket`（array of integer・任意）<br>`--title`（string・任意）<br>`--body-file`（string・任意） |
 | `ndf worker collect` | `--report`（string・必須） |
 | `ndf worker draft` | `--state-dir`（string・必須） |
 | `ndf worker plan-edit` | `plan`（string・必須・位置）<br>`--new`（string・必須）<br>`--reason`（string・必須）<br>`--state-dir`（string・任意） |
