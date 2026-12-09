@@ -193,6 +193,7 @@
         "plugins/ndf/bin/start.py",
         "plugins/ndf/bin/keep_back.py",
         "plugins/ndf/src/ndf/progress/plan/keep.py::run",
+        "plugins/ndf/src/ndf/progress/plan/keep.py::hold_lock",
         "plugins/ndf/tests/bin/test_start.py"
       ],
       "lines": 250,

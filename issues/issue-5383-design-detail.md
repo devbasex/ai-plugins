@@ -54,7 +54,7 @@ plugins/ndf/
 | `src/ndf/progress/plan/keep_leftover.py` | 新設 | 残った耐久ワークフローを照合して止める | `psutil`・`durable`・`upgrade_handoff` | モジュール | `judge`・`look`・`stop_tree`・`remaining`（新設） |
 | `src/ndf/progress/plan/keep_output.py` | 新設 | 確かめの期間の子の出力を受けて分類する | `launch` | モジュール | `open_capture`・`relay_tail`・`classify`（新設） |
 | `src/ndf/progress/plan/keep_upgrade.py` | 新設 | 移行・保留・`lanes status` の項目 | `upgrade_handoff`・`version_env`・`keep_leftover` | `Upgrade` | `arrive`・`child_env`・`save_hold`・`find_keeper`・`formats_for`（新設） |
-| `src/ndf/progress/plan/keep.py` | 変更 | 見守りプロセスの手 | 上の 3 つ | `_Keeper`・`Ports` | `probe`・`_popen_run`・`_run_down_told`・`_observe_child`・`_hand_start`・`_hand_tell`・`_hand_migrate`・`run`（変更）、`_hand_stop_leftover`・`_hand_fall_back`・`_hand_retry_new`・`_hand_settle`・`_hand_settle_origin`（新設）、`_stop_child`・`_read_outcome`（削除） |
+| `src/ndf/progress/plan/keep.py` | 変更 | 見守りプロセスの手 | 上の 3 つ | `_Keeper`・`Ports` | `probe`・`_popen_run`・`_run_down_told`・`_observe_child`・`_hand_start`・`_hand_tell`・`_hand_migrate`・`run`・`hold_lock`（変更）、`_hand_stop_leftover`・`_hand_fall_back`・`_hand_retry_new`・`_hand_settle`・`_hand_settle_origin`（新設）、`_stop_child`・`_read_outcome`（削除） |
 | `src/ndf/progress/plan/keep_decide.py` | 変更 | 見守りプロセスの判断 | `version_env`・`upgrade_handoff` | `Seen`・`State`・`Policy` | `needs_probe`・`decide`・`_exited`・`_probed`（変更）、`_no_child`（新設） |
 | `src/ndf/progress/plan/cli.py` | 変更 | 入口で環境をそろえ、`status` に項目を足す | `keep_upgrade`・`run_upgrade` | モジュール | `_cmd_keep`・`_cmd_run`・`_cmd_status`（変更） |
 | `src/ndf/progress/plan/run_upgrade.py` | 新設 | 耐久ワークフローの記録の行と合図の送信 | `upgrade_handoff`・`lane.launch`・`run_decide` | モジュール | `first_execution`・`entered`・`failed_before_resume`・`signal_lanes`（新設） |
@@ -464,6 +464,7 @@ plugins/ndf/
 | `main` | `keep_back.py` | 新設 | `main(argv: list[str]) -> int` | `bin/ndf` から `deps_missing` で `go_back` を呼ぶ |
 | `run_guarded` | `start.py` | 新設 | `run_guarded(argv: Sequence[str], run: Callable[[], None]) -> int` | 見守りのループに入る前の例外と 0 でない `SystemExit` を受けて戻る |
 | `run` | `keep.py` | 変更 | シグネチャは今のまま | ループに入る前（`_Keeper.__init__`・`arrive`）の例外では排他のディスクリプタを閉じずに上げる |
+| `hold_lock` | `keep.py` | 変更 | シグネチャは今のまま | 引き継いだディスクリプタは `closefd=False` で開き、ファイルオブジェクトの解放で閉じない |
 | `main` | `start.py` | 変更 | シグネチャは今のまま | `lanes keep <計画> --lock-fd <fd>` のときだけ `run_guarded` を通す |
 | `stop_sync_failed` | `bin/ndf` | 新設 | シェル関数 `stop_sync_failed <uv の終了コード> <詳しい理由>` | `lanes keep`・`lanes run` では理由から出力を除く。`--lock-fd` があれば `keep_back.py` へ `exec` する |
 
@@ -480,7 +481,10 @@ plugins/ndf/
 - 例外の受け口は `start.py` に置く。`cli.main` の中に置くと、M のモジュールの import の失敗を受けられない
 - 照合の合う `handoff.json` がある間は、`run_guarded` が出力を `keep-back.out` へ向け、見守りのループに入るときに戻す。入口の失敗の例外の文に接続先の URL が載っても、`run.log` に入らないようにするためである
 - ループに入ったことは、`upgrade_handoff` のプロセス内のフラグで伝える
-- 今の `keep.run` は `hold_lock` の後を `with lock:` で囲むので、`_Keeper.__init__`（`run_down_told` の DB の読み取りなど）や `arrive` の例外で、`run_guarded` に届く前に `--lock-fd` のディスクリプタが閉じる。閉じると `go_back` の `read_handoff` が `same_lock_fd` の照合に外れ、`no_handoff` で終わって N へ戻れない。そのため `keep.run` は、`_Keeper` を作って `arrive` を終えるまでを `with lock:` の外に置き、その間の例外ではディスクリプタを閉じずに上げる。`with lock:` で囲むのはループの間だけにする。`hold_lock` は引き継いだディスクリプタを `execv` で継承しない設定にしているので、`go_back` は `execv` の前に、`--lock-fd` のディスクリプタを継承する設定（`os.set_inheritable(fd, True)`）へ戻す
+- 今の `keep.run` は `hold_lock` の後を `with lock:` で囲むので、`_Keeper.__init__`（`run_down_told` の DB の読み取りなど）や `arrive` の例外で、`run_guarded` に届く前に `--lock-fd` のディスクリプタが閉じる。閉じると `go_back` の `read_handoff` が `same_lock_fd` の照合に外れ、`no_handoff` で終わって N へ戻れない。`with lock:` の外へ出すだけでは足りない。`hold_lock` は引き継いだディスクリプタを `os.fdopen` のファイルオブジェクトにして返し、そのオブジェクトは `keep.run` のローカル変数である。そのため、例外の traceback が捨てられた時点（たとえば `SQLAlchemyError` を `cli.main` の `STOPPABLE` の except 節で受けて抜けた時点）でオブジェクトが解放され、ディスクリプタも閉じる。そこで次の 2 つを決める
+  - `hold_lock` は、引き継いだディスクリプタを `os.fdopen(fd, "a+", encoding="utf-8", closefd=False)` で開く。ファイルオブジェクトが解放されても、閉じても、ディスクリプタは閉じない。ディスクリプタはプロセスの終わり（または `execv` の後の新しいプロセス）まで開いたままで、排他もその間持たれる。自分で開いた排他のファイル（`--lock-fd` が無い起動）は今のまま `closefd=True` でよい。移行でない起動なので、戻る経路が無いためである
+  - `keep.run` は、`_Keeper` の作成と `arrive` を終えるまでを `with lock:` の外に置き、`with lock:` で囲むのはループの間だけにする
+- `hold_lock` は引き継いだディスクリプタを `execv` で継承しない設定にしているので、`go_back` は `execv` の前に、`--lock-fd` のディスクリプタを継承する設定（`os.set_inheritable(fd, True)`）へ戻す
 - `process_started` は `/proc/<pid>/stat` の起動の tick を読み、`/proc` が無ければ `ps -o lstart= -p <pid>`（`LC_ALL=C`）を読む。標準ライブラリだけで動く必要があり、psutil を使えないためである
 
 ### 異常系の処理
@@ -535,7 +539,7 @@ plugins/ndf/
 | `write_private`・`handoff_path`・`read_handoff`・`read_hold`・`write_hold`・`retry_seconds`・`log_line` | 往復 | 期限ちょうど・頭打ち | 壊れた JSON・書けない |
 | `go_back`・`main`・`run_guarded` | 偽の `execv` へ同じ引数。`execv` の環境に M の `CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` と `NDF_CALLER_*` が無く、呼び出し元の値がある | ループに入った直後の例外・`NDF_CALLER_*` が無い環境（何も戻さない）・`run_guarded` の経路では `version_env.apply` の前の環境を渡す | 照合の外れ・`execv` の失敗 |
 | `stop_sync_failed` | `lanes keep` で出力が載らない | ほかの引数は今の理由 | `python3` の失敗 |
-| `run`（`keep`） | ループの後に排他を閉じる | `_Keeper.__init__` と `arrive` の例外の後も `--lock-fd` のディスクリプタが開いていて、`go_back` が `same_lock_fd` の照合を通り、継承する設定で `execv` する | 無し |
+| `run`（`keep`）・`hold_lock` | ループの後に排他を閉じる | `cli.main` を通して `_Keeper.__init__` の `SQLAlchemyError` と `arrive` の例外を起こし、例外とその traceback が解放された後（`gc.collect()` の後）に、`--lock-fd` のディスクリプタが開いていて `same_lock_fd` の照合を通る。例外を保持したまま調べるテストにしない | `--lock-fd` が無い起動は今のまま閉じる |
 
 ## 耐久ワークフロー
 
