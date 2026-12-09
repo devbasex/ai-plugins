@@ -23,11 +23,13 @@ plugins/ndf/
     └── test_worktree_merged.py
 ```
 
-依存の向き: `cli_env`・`merged` → `testenv` → `testenv_store` → `testenv_decide`・`container`・`deps` の一方向で、循環は無い（`merged` から `testenv` への依存は今からある）。`cli_env` は `store-up` のときだけ `testenv_store` を直接呼ぶ。`testenv_store` は `testenv`（`Target` 型と `TestenvError`）を参照しない。
+依存の向き: `cli_env`・`merged` → `testenv` → `testenv_store` → `testenv_decide`・`container`・`deps` の一方向で、循環は無い（`merged` から `testenv` への依存は、これまでもある）。`cli_env` は `store-up` のときだけ `testenv_store` を直接呼ぶ。`testenv_store` は `testenv`（`Target` 型と `TestenvError`）を参照しない。
 
 分け方の理由: 共用のストアは別の集約（設計書の「集約」の表）で、`testenv.py` へ足すと割り当ての集約と責務が混ざる（設計書の「影響と危険」の `testenv.py` の行）。`testenv_store` が `Target` を受け取らないのは、`testenv` から `testenv_store` への一方向の依存にするためである（設計書の構成要素の表）。
 
 `testenv_store` の失敗は `StoreError` で返し、`testenv` の境界で `TestenvError` へ包み直す。今の呼び出し元のうち、`cli_env.run_testenv`・`testenv_sweep.close_for_removal`・`_reclaim_one` は `TestenvError` を受ける。包み直せば、これらに新しい例外の型を足さずに済む。この設計では、`cli_env` の `store-up` だけが、起動の `testenv_store.start` を `testenv` を通さずに直接呼ぶ。そのため、`run_testenv` で `StoreError` も受けるようにする。
+
+この文書の異常系の表にある「`stopped`（`precondition`）」は、コマンドの結果 JSON の `status` が `stopped` で、止まった理由の種類（`cause.kind`）が `precondition` であることを指す。`testenv_store` の関数 `stopped` とは別のものである。
 
 `merged.after_merge` は、マージの後の片付けの最後に `testenv.reclaim` を呼ぶが、今は `TestenvError` を受けない。今の `reclaim` は例外を投げないためである。この設計では `reclaim` が設定の誤りで `TestenvError` を投げるので、`after_merge` でこれを受ける（下の「merged」）。
 
@@ -242,7 +244,7 @@ plugins/ndf/
 
 `_prefix_to_drop` を `Target` を受けない関数にするのは、I3 の判定を割り当て表の行だけで単体テストできるようにするためである。
 
-`_drop_data` は、呼び出し元から行の一覧を受け取らず、判定の直前に割り当て表を読み直す。`reclaim` がループの前に読んだ一覧を使うと、同じ回収で解放した行が未解放に見え続けるためである。たとえば、同じブランチの worktree を NDF を通さずに 2 回消すと、同じ接頭辞を持つ未解放の行が 2 つ残る。古い一覧で判定すると、どちらの行でももう一方が未解放に見え、2 行とも接頭辞を消さずに解放される。解放した行は次の回収でも対象にならないので、そのデータは消えずに残る（受け入れ条件 5 を満たさない）。読み直せば、先の行を消さずに解放した後、後の行の判定ではその行が解放済みに見え、後の行で接頭辞を消す。
+`_drop_data` は、呼び出し元から行の一覧を受け取らず、判定の直前に割り当て表を読み直す。`reclaim` がループの前に読んだ一覧を使うと、同じ回収で解放した行が未解放に見え続けるためである。たとえば、同じブランチの worktree を NDF を通さずに 2 回消すと、同じ接頭辞を持つ未解放の行が 2 つ残る。古い一覧で判定すると、どちらの行でももう一方が未解放に見え、2 行とも接頭辞を消さずに解放される。解放した行は次の回収でも対象にならないので、そのデータは消えずに残る（受け入れ条件 5 を満たさない）。読み直せば、先の行では接頭辞のデータを消さずに行だけを解放する。後の行の判定では先の行が解放済みに見えるので、後の行で接頭辞のデータを消す。
 
 `reclaim` は先頭で設定を確かめる。設定の誤りを 1 件ごとの `kept` に散らさず、操作全体を `precondition` で止めるためである（設計書の「設定」の節: 止まる操作に回収を含む）。
 
@@ -455,7 +457,7 @@ I3 の「別の行」を `worktree` の違いで判定するのは、同じ `wor
 
 ## 設計の結果との突き合わせ
 
-モジュールマップの表のパスは、設計書の「設計の結果」の触るファイルに含まれる。設計の結果のうち、次の 4 本は表に無い。
+モジュールマップの表のパスは、設計書の「設計の結果」の触るファイルに含まれる。設計の結果のうち、次の 5 本は表に無い。
 
 - 関数を持たない手順書 3 本: `test-execution.md`・`ndf-settings.md`・`merged/SKILL.md`
 - 生成する契約の文書 2 本: `plugins/ndf/docs/contracts/ndf-settings.md`・`commands.md`
