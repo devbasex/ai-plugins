@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import base64
 from datetime import datetime, timezone
-from typing import Any, Optional
+from collections.abc import Callable
+from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
 from ndf.adapters.github import PER_PAGE, GitHub, GitHubError, text_of
@@ -131,12 +132,24 @@ def check(gh: GitHub, row: Row, base: str) -> Optional[str]:
     return check_not_reproduced(gh, row.evidence, base)
 
 
-def settle(gh: GitHub, rows: list[Row], base: str, dry_run: bool) -> list[dict[str, Any]]:
-    """行ごとに証拠を確かめ、確かめられた open の Issue を閉じる。行ごとの結果（`result` と理由）を返す。"""
+class Closer(NamedTuple):
+    """課題管理ツールの側の、状態の読み取り（`open`・`closed`）と、証拠の注記つきのクローズ。証拠の確認は GitHub のままで、閉じる所だけ差し替える。"""
+
+    state_of: Callable[[int], str]
+    close: Callable[[int, str], Any]
+
+
+def settle(gh: GitHub, rows: list[Row], base: str, dry_run: bool, closer: Optional[Closer] = None) -> list[dict[str, Any]]:
+    """行ごとに証拠を確かめ、確かめられた open の Issue を閉じる。行ごとの結果（`result` と理由）を返す。
+
+    証拠（PR・コミット・ファイル）は GitHub のリポジトリで確かめる。`closer` を渡すと、状態の読み取りとクローズをそちらで行う
+    （管理先が Redmine のとき）。省けば GitHub の Issue を閉じる。
+    """
+    closer = closer if closer is not None else Closer(lambda n: issues_gh.issue_state(gh, n), lambda n, body: issues_gh.close_with_comment(gh, n, body))
     out: list[dict[str, Any]] = []
     for row in rows:
         item = {"kind": "issue", "name": f"#{row.issue}", "issue": row.issue, "child": row.child, "evidence": row.kind}
-        if issues_gh.issue_state(gh, row.issue) == "closed":
+        if closer.state_of(row.issue) == "closed":
             out.append({**item, "result": sd.ALREADY_CLOSED})
             continue
         why = check(gh, row, base)
@@ -144,6 +157,6 @@ def settle(gh: GitHub, rows: list[Row], base: str, dry_run: bool) -> list[dict[s
             out.append({**item, "result": sd.UNVERIFIED, "reason": why})
             continue
         if not dry_run:
-            issues_gh.close_with_comment(gh, row.issue, sd.comment(row))
+            closer.close(row.issue, sd.comment(row))
         out.append({**item, "result": sd.VERIFIED if dry_run else sd.CLOSED})
     return out

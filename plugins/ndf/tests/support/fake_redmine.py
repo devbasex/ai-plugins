@@ -35,6 +35,8 @@ class FakeRedmine(httpx.BaseTransport):
         self.journal_id = 0
         self.hide_custom = False
         self.force_closed: Optional[bool] = None
+        # プロジェクトで使えるバージョン（`/projects/<識別子>/versions.json` の `versions`）
+        self.versions: list[dict[str, Any]] = []
 
     # --- 状態の用意 ---
 
@@ -49,6 +51,7 @@ class FakeRedmine(httpx.BaseTransport):
             "project_id": 9,
             "author": self.user if author is None else author,
             "created_on": STAMP,
+            "closed_on": None,
             "journals": [],
             "parent": None,
             "fixed_version": None,
@@ -98,6 +101,8 @@ class FakeRedmine(httpx.BaseTransport):
             return _ok({"user": {"id": self.user}})
         if path == "/issue_statuses.json":
             return _ok({"issue_statuses": [{"id": i, "name": n, "is_closed": c} for i, (n, c) in STATUSES.items()]})
+        if re.fullmatch(r"/projects/[\w-]+/versions\.json", path):
+            return _ok({"versions": self.versions})
         found = re.fullmatch(r"/projects/([\w-]+)\.json", path)
         if found:
             return _ok({"project": {"id": 9, "identifier": found.group(1)}})
@@ -128,18 +133,19 @@ class FakeRedmine(httpx.BaseTransport):
             "author": {"id": issue["author"], "name": "作者"},
             "created_on": issue["created_on"],
             "updated_on": STAMP,
+            "closed_on": issue.get("closed_on"),
             "journals": issue["journals"],
         }
         for key in _IDS:
             if issue.get(key) is not None:
-                out[key.removesuffix("_id")] = {"id": issue[key], "name": "x"}
+                out[key.removesuffix("_id")] = {"id": issue[key], "name": issue.get(key.removesuffix("_id") + "_name", "x")}
         for key in _PLAIN:
             if key in issue:
                 out[key] = issue[key]
         if issue["parent"] is not None:
             out["parent"] = {"id": issue["parent"]}
         if issue["fixed_version"] is not None:
-            out["fixed_version"] = {"id": issue["fixed_version"], "name": "v"}
+            out["fixed_version"] = {"id": issue["fixed_version"], "name": issue.get("fixed_version_name", "v")}
         if issue["custom_fields"] and not self.hide_custom:
             out["custom_fields"] = [{"id": k, "name": f"c{k}", "value": v} for k, v in issue["custom_fields"].items()]
         return out
@@ -151,6 +157,13 @@ class FakeRedmine(httpx.BaseTransport):
         if "issue_id" in query:
             wanted = {int(x) for x in query["issue_id"][0].split(",")}
             rows = [i for i in rows if i["id"] in wanted]
+        # `status_id` は `open`・`closed` を絞る（無指定と `*` は絞らない）
+        want = query.get("status_id", ["*"])[0]
+        if want in ("open", "closed"):
+            rows = [i for i in rows if STATUSES[i["status_id"]][1] == (want == "closed")]
+        if "closed_on" in query:
+            since = query["closed_on"][0].removeprefix(">=")
+            rows = [i for i in rows if i.get("closed_on") is not None and i["closed_on"] >= since]
         limit, offset = int(query.get("limit", ["25"])[0]), int(query.get("offset", ["0"])[0])
         page = rows[offset : offset + limit]
         return _ok(

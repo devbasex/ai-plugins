@@ -7,11 +7,23 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable
 from pathlib import Path
+from types import ModuleType
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters.github import GitHub, GitHubError
-from ndf.domains.backlog import issues_gh, model, state
+from filelock import Timeout
+
+from ndf.adapters.github import GitHubError
+from ndf.adapters.redmine import RedmineError
+from ndf.core.issue_body import LockError
+from ndf.core.tracker import WriteError
+from ndf.domains.backlog import issues_gh, issues_redmine, model, state
 from ndf.domains.backlog import actions_decide as ad
+from ndf.domains.tickets import read
+
+# 書き込み先（GitHub か Redmine）の失敗。1 件の失敗で残りを止めない
+ERRORS = (GitHubError, RedmineError, WriteError, LockError, Timeout)
+# 行わなかった操作 1 件（`issues_redmine.not_done`）。結果の `not_done` の要素になる
+Unsupported = dict[str, Any]
 
 
 class Journal:
@@ -42,7 +54,7 @@ def each_number(
     for e in items:
         try:
             why = write(e)
-        except GitHubError as exc:
+        except ERRORS as exc:
             why = str(exc)
         if why is not None:
             failed.append({"number": e["number"], "error": why})
@@ -57,37 +69,68 @@ class Rescheduled(NamedTuple):
     moved: list[int]
     failed: list[dict[str, Any]]
     placed: dict[int, Optional[str]]
+    # 名前から 1 つのバージョンに決められず、変えなかった移動（Redmine だけ。失敗に数えない）
+    unmoved: tuple[dict[str, Any], ...] = ()
 
 
-def reschedule(gh: GitHub, plan: dict[str, Any], holds: set[int], origin: dict[int, Optional[str]]) -> Rescheduled:
-    """plan の `reschedule` のうち保留でない課題のマイルストーンを移す。
+Lookup = Callable[[str], tuple[Optional[int], Optional[str]]]
+
+
+def _target_finder(issues: ModuleType, gh: Any) -> Lookup:
+    """マイルストーンの題（Redmine は対象バージョンの名前）から (番号か ID, 決められない理由) を返す関数。
+
+    Redmine は名前でなく ID と所有するプロジェクトで決め、1 つに決められなければ変えない（`AmbiguousVersion` の理由を返す）。
+    """
+    if issues is issues_redmine:
+        found, project = issues.versions(gh), read.project_id(gh)
+
+        def by_version(name: str) -> tuple[Optional[int], Optional[str]]:
+            try:
+                return issues.resolve_version(found, name, project).id, None
+            except issues.AmbiguousVersion as exc:
+                return None, str(exc)
+
+        return by_version
+    titles = issues.milestones(gh)
+    return lambda name: (titles[name], None) if name in titles else (None, f"マイルストーン {name!r} が無い")
+
+
+def reschedule(gh: Any, plan: dict[str, Any], holds: set[int], origin: dict[int, Optional[str]], issues: ModuleType = issues_gh) -> Rescheduled:
+    """plan の `reschedule` のうち保留でない Issue のマイルストーンを移す（Redmine は対象バージョンの割り当て）。
 
     書く前に今の所属を rank の時点の所属（`origin`）と照らし、rank の後に人が移した課題は上書きせず失敗として返す。
     """
     moves = [e for e in plan["reschedule"] if e["number"] not in holds] if "reschedule" in plan else []
     if not moves:
         return Rescheduled([], [], {})
-    titles = issues_gh.milestones(gh)
+    find = _target_finder(issues, gh)
     placed: dict[int, Optional[str]] = {}
+    unmoved: list[dict[str, Any]] = []
+    assign = issues.set_version if issues is issues_redmine else issues.set_milestone
 
     def write(e: dict[str, Any]) -> Optional[str]:
         n = e["number"]
-        if e["milestone"] not in titles:
-            return f"マイルストーン {e['milestone']!r} が無い"
-        now = issues_gh.issue(gh, n)["milestone"]
+        target, why = find(e["milestone"])
+        if target is None:
+            if issues is issues_redmine:
+                unmoved.append(issues_redmine.not_done("version", why, number=n, milestone=e["milestone"]))
+                return None
+            return why
+        now = issues.issue(gh, n)["milestone"]
         if n in origin and now != origin[n] and now != e["milestone"]:
             placed[n] = now
             return f"rank の後に所属が変わった（{origin[n]!r} → {now!r}）ため移さなかった（rank を打ち直す）"
-        issues_gh.set_milestone(gh, n, titles[e["milestone"]])
+        assign(gh, n, target)
         placed[n] = e["milestone"]
         return None
 
     moved, failed = each_number(moves, write)
-    return Rescheduled(moved, failed, placed)
+    skipped = {u["number"] for u in unmoved}
+    return Rescheduled([n for n in moved if n not in skipped], failed, placed, tuple(unmoved))
 
 
-def _write(gh: GitHub, n: int, d: ad.Diff, done: ad.Diff) -> None:
-    """書き込む。書けた分を `done` に足していき、途中で失敗したら書けた分までを残して `GitHubError` を投げる。"""
+def _write(gh: Any, n: int, d: ad.Diff, done: ad.Diff) -> None:
+    """GitHub へ書き込む。書けた分を `done` に足していき、途中で失敗したら書けた分までを残して失敗を投げる。"""
     if d.patch:
         issues_gh.patch_issue(gh, n, d.patch)
         done.patch = d.patch
@@ -99,24 +142,73 @@ def _write(gh: GitHub, n: int, d: ad.Diff, done: ad.Diff) -> None:
         done.remove.append(lb)
 
 
-def _one(gh: GitHub, act: dict[str, Any], key: str, journal: Journal) -> tuple[str, str]:
-    """1 件を反映し (区分, 理由) を返す。"""
+def redmine_diff(d: ad.Diff) -> tuple[ad.Diff, list[Unsupported]]:
+    """Redmine へ書ける差分（本文と、閉じる状態）と、行わない操作（題・ラベルの付け替え・開き直し）の理由。"""
+    doable = {k: v for k, v in d.patch.items() if k in ("body", "state", "state_reason")}
+    if doable.get("state") != "closed":
+        doable.pop("state", None)
+        doable.pop("state_reason", None)
+    skipped = []
+    if "title" in d.patch:
+        skipped.append(issues_redmine.not_done("title"))
+    if d.add or d.remove:
+        skipped.append(issues_redmine.not_done("labels"))
+    if d.patch.get("state") == "open":
+        skipped.append(issues_redmine.not_done("state", "開き直しは棚卸しでは行わない（開いたチケットだけを読む）"))
+    return ad.Diff(doable), skipped
+
+
+def _overwrites(n: int, written: Any) -> list[dict[str, Any]]:
+    """本文の訂正が、読んだ後に人が書いた本文を上書きした履歴（確かめられなければその旨の 1 行）。"""
+    if written.overwritten is None:
+        return [{"number": n, "journal_id": None, "reason": "読んだ後の本文の変更の有無を確かめられなかった"}]
+    return [{"number": n, **o._asdict()} for o in written.overwritten]
+
+
+def _write_redmine(ctx: Any, n: int, d: ad.Diff, done: ad.Diff, why: str, overwritten: list[dict[str, Any]]) -> None:
+    """Redmine へ書き込む。本文は訂正（`edit_body`）、閉じる状態は理由の注記つき（`close_with_comment`）。上書きは `overwritten` に足す。"""
+    if "body" in d.patch:
+        overwritten.extend(_overwrites(n, issues_redmine.edit_body(ctx, n, d.patch["body"])))
+        done.patch["body"] = d.patch["body"]
+    if "state" in d.patch:
+        which = issues_redmine.REJECTED if d.patch.get("state_reason") == "not_planned" else issues_redmine.DONE
+        issues_redmine.close_with_comment(ctx, n, why, which)
+        done.patch["state"] = "closed"
+
+
+class Notes(NamedTuple):
+    """反映の途中で貯める報告。`skipped` は行わなかった操作、`overwritten` は訂正が上書きした本文の履歴。"""
+
+    skipped: list[Unsupported]
+    overwritten: list[dict[str, Any]]
+
+
+def _one(gh: Any, act: dict[str, Any], key: str, journal: Journal, issues: ModuleType, notes: Notes) -> tuple[str, str]:
+    """1 件を反映し (区分, 理由) を返す。`notes` に行わなかった操作と上書きを足す。"""
     n = act["number"]
     rec = journal.get(key)
     early = ad.gate(act, rec)
     if early is not None:
         return early
-    cur = issues_gh.issue(gh, n)
+    cur = issues.issue(gh, n)
     if ad.changed_since_plan(act, cur, rec):
         return ad.SKIPPED, f"plan の後に書き換わった（updated_at {act['updated_at']} → {cur['updated_at']}）"
     d = ad.diff(cur, ad.changes_of(act))
+    redmine = issues is issues_redmine
+    not_done: list[Unsupported] = []
+    if redmine:
+        d, not_done = redmine_diff(d)
+        notes.skipped.extend({"number": n, **x} for x in not_done)
     if d.empty():
         journal.put(key, {"result": ad.UNCHANGED})
-        return ad.UNCHANGED, "変える内容が無い"
+        return ad.UNCHANGED, ("行わない操作だけだった: " + "・".join(x["operation"] for x in not_done)) if not_done else "変える内容が無い"
     done = ad.Diff()
     try:
-        _write(gh, n, d, done)
-    except GitHubError:
+        if redmine:
+            _write_redmine(gh, n, d, done, f"棚卸しで閉じた（判定: {act['verdict']}）", notes.overwritten)
+        else:
+            _write(gh, n, d, done)
+    except ERRORS:
         if not done.empty():
             # 書けた分までの要約値を残し、打ち直しで自分の書き込みを並行の更新と取り違えない
             journal.put(key, {"result": ad.PARTIAL, "digest": model.snapshot_digest(ad.after_write(cur, done))})
@@ -126,21 +218,25 @@ def _one(gh: GitHub, act: dict[str, Any], key: str, journal: Journal) -> tuple[s
     return ad.APPLIED, ", ".join([*sorted(d.patch), *(f"+{x}" for x in d.add), *(f"-{x}" for x in d.remove)])
 
 
-def apply_actions(gh: GitHub, journal: Journal, plan: dict[str, Any]) -> dict[str, Any]:
+def apply_actions(gh: Any, journal: Journal, plan: dict[str, Any], issues: ModuleType = issues_gh, repo: Optional[str] = None) -> dict[str, Any]:
     """plan の `actions` を反映する。区分ごとの番号と、課題ごとの行を返す。
 
     `gone` は plan が閉じる課題のうち閉じた状態にあるもの（この回に閉じた・前の打ち直しで閉じた・もう閉じていた）。
-    順位の表はこれを除いて組み直す。
+    順位の表はこれを除いて組み直す。`not_done` は行わなかった操作（Redmine に対応先の無い題・ラベルの付け替え）と理由、
+    `overwritten` は本文の訂正が上書きした人の本文の履歴。
+    `repo` は記録のキーの名前空間（省けば GitHub のリポジトリ）。
     """
     buckets: dict[str, list[int]] = {b: [] for b in ad.BUCKETS}
     items = []
     closed: list[int] = []
     gone: list[int] = []
     failed: list[dict[str, Any]] = []
+    notes = Notes([], [])
+    space = gh.repo if repo is None else repo
     for act in plan["actions"] if "actions" in plan else []:
         try:
-            bucket, reason = _one(gh, act, ad.journal_key(gh.repo, act), journal)
-        except GitHubError as exc:
+            bucket, reason = _one(gh, act, ad.journal_key(space, act), journal, issues, notes)
+        except ERRORS as exc:
             bucket, reason = ad.FAILED, str(exc)
         buckets[bucket].append(act["number"])
         items.append({"kind": "issue", "name": f"#{act['number']}", "result": bucket, "verdict": act["verdict"], "reason": reason})
@@ -150,12 +246,16 @@ def apply_actions(gh: GitHub, journal: Journal, plan: dict[str, Any]) -> dict[st
             gone.append(act["number"])
             if bucket == ad.APPLIED:
                 closed.append(act["number"])
-    return {"buckets": buckets, "items": items, "closed": closed, "gone": gone, "failed": failed}
+    return {"buckets": buckets, "items": items, "closed": closed, "gone": gone, "failed": failed, issues_redmine.NOT_DONE: notes.skipped,
+            "overwritten": notes.overwritten}  # fmt: skip
 
 
-def create(gh: GitHub, journal: Journal, plan: dict[str, Any]) -> dict[str, Any]:
-    """plan の `create` を起票する。{created, rejected, failed}。"""
-    out: dict[str, list[dict[str, Any]]] = {"created": [], "rejected": [], "failed": []}
+def create(gh: Any, journal: Journal, plan: dict[str, Any], issues: ModuleType = issues_gh) -> dict[str, Any]:
+    """plan の `create` を起票する。{created, rejected, failed, not_done}。
+
+    Redmine にはラベルが無いので、種類と要判断のラベルは付けず、行わなかった操作として報告に出す。
+    """
+    out: dict[str, list[dict[str, Any]]] = {"created": [], "rejected": [], "failed": [], issues_redmine.NOT_DONE: []}
     for c in plan["create"] if "create" in plan else []:
         why = ad.create_reason(c)
         if why is not None:
@@ -168,8 +268,12 @@ def create(gh: GitHub, journal: Journal, plan: dict[str, Any]) -> dict[str, Any]
             continue
         labels = ad.create_labels(c)
         try:
-            n = issues_gh.create_issue(gh, c["title"], ad.compose_body(c), labels)
-        except GitHubError as exc:
+            if issues is issues_redmine:
+                n = issues.create_issue(gh, c["title"], ad.compose_body(c), f"backlog:{key}").number
+                out[issues_redmine.NOT_DONE].append(issues_redmine.not_done("labels", title=c["title"]))
+            else:
+                n = issues.create_issue(gh, c["title"], ad.compose_body(c), labels)
+        except ERRORS as exc:
             out["failed"].append({"title": c["title"], "reason": str(exc)})
             continue
         row = {"number": n, "title": c["title"], "kind": c["kind"], "labels": labels}
