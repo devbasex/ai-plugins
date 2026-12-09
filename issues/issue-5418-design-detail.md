@@ -573,9 +573,9 @@ ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `_record` | `domains/loop/acceptance.py` | 変更 | 変えない | `redmine` で `held_key()` が `None` なら、本文を書かずに、`recorded_body` へ渡す引数（実行・要求仕様書のパス・条件の一覧・`--pre-merge`・`--post-release`）を `save_pending` で手元に足し、結果に「手元に記録した」と出す。キーがあれば、先に `flush_pending` で手元の記録を本文へ書き、続けて今のとおり `rewrite` で書く |
-| `save_pending` | `domains/loop/acceptance.py` | 新設 | `(main: Path, issue: int, entry: PendingRecord) -> None` | 状態ディレクトリの `tickets/<所有者>/<リポジトリ>/acceptance/<接続先>/<番号>.jsonl` に 1 行足す（`0600`。書き込みの記録と同じ `write_row`）。キーとチケットの本文は持たない |
+| `save_pending` | `domains/loop/acceptance.py` | 新設 | `(main: Path, issue: int, entry: PendingRecord) -> None` | 状態ディレクトリの `tickets/<所有者>/<リポジトリ>/acceptance/<接続先>/<番号>.jsonl` に、行ごとの識別子（`secrets.token_hex`）を付けた 1 行を、番号ごとのロック（`acceptance-<接続先>-<番号>.lock`。`filelock`）の中で足す（`0600`）。キーとチケットの本文は持たない |
 | `pending_records` | `domains/loop/acceptance.py` | 新設 | `(main: Path, issue: int) -> list[PendingRecord]` | 手元の記録を足した順に返す。無ければ空 |
-| `flush_pending` | `domains/loop/acceptance.py` | 新設 | `(main: Path, issue: int) -> Rewritten` | キーを持つプロセスで、手元の記録を足した順に `recorded_body` で当てた本文を 1 回の `rewrite` で書き、読み直して確かめた後に手元の記録を消す。書けなければ消さない |
+| `flush_pending` | `domains/loop/acceptance.py` | 新設 | `(main: Path, issue: int) -> Rewritten` | キーを持つプロセスで、手元の記録を読み、足した順に `recorded_body` で当てた本文を 1 回の `rewrite` で書く。読み直して確かめた後に、同じロックを取り直し、読んだときの識別子の行だけを取り除いてファイルを書き直す（一時ファイルからの置き換え）。読んだ後に worker が足した行は残り、次の `flush_pending` で書く。ファイルごと消さない。書けなければ何も取り除かない。ロックは読む間と取り除く間だけ持ち、Redmine へ書く間は持たない（worker の `record` を Redmine の応答の間待たせない） |
 | `_check` | `domains/loop/acceptance.py` | 変更 | 変えない | `redmine` では、本文（キーが無ければコピー）に `pending_records` を足した順に `recorded_body` で当てた文から確認の表を読む。手元にだけある記録も、記録した条件として数える。キーがあれば、数える前に `flush_pending` で本文へ書く |
 
 手元の記録は、キーを持つプロセスが次にそのチケットの工程の記録を書くとき（`progress/records.py` の `sync_records`）にも `flush_pending` で本文へ書く。工程の記録と同じ時機に書くので、書き先と時機は工程の記録の扱い（「工程の記録と差し込み」の異常系）に従う。後片付けの `cleanup_tickets` は、手元の記録が残るチケットのコピーと下書きを消さない（打ち直しのために残す）。
@@ -606,7 +606,7 @@ ndf/
 | --- | --- | --- | --- |
 | `closing_issues`（`redmine`） | PR の本文の `Refs redmine#7` と `Refs redmine#9` から `[7, 9]` を返し、`cleanup-stage` がその 2 件にクリーンアップの記録を書いて `cleanup_tickets` を呼ぶ | `prefix` が空なら今のとおり `closingIssuesReferences` から集める。GitHub の照会は今と同じ 1 回 | `redmine` で `closingIssuesReferences` だけを読むと 0 件になって落ちる。`Refs #7` の行は拾わない |
 | `cleanup_tickets` | コピーと反映済みの下書きが消え、書き込みの記録の行は残る | 送れていない（反映済みでない）下書きは残る | 消せないファイルで止まらない |
-| `_record`・`_check`（`redmine`・キーなし） | `NDF_AI_CHILD` のある環境でキーが無いとき、`acceptance record` が Redmine へのリクエスト 0 件のまま手元に記録し、続く `acceptance check` が記録した条件を数えて止まらない | 同じ条件を 2 回記録すると、本文と同じく後の記録が残る。キーを持つプロセスの `flush_pending` の後は手元の記録が消え、本文の確認の表に同じ行がある | 本文へ書けなければ手元の記録を消さない |
+| `_record`・`_check`（`redmine`・キーなし） | `NDF_AI_CHILD` のある環境でキーが無いとき、`acceptance record` が Redmine へのリクエスト 0 件のまま手元に記録し、続く `acceptance check` が記録した条件を数えて止まらない | 同じ条件を 2 回記録すると、本文と同じく後の記録が残る。キーを持つプロセスの `flush_pending` の後は書いた行が手元から消え、本文の確認の表に同じ行がある。`flush_pending` が読んだ後、取り除く前に `save_pending` で 1 行足すと、その行は手元に残り、次の `flush_pending` で本文に書かれる（`rewrite` の差し替えで足して確かめる） | 本文へ書けなければ手元の記録を消さない |
 | `_retro_after`（`redmine`） | 最後のリリースの記録より後に書いた種類 `retro` の注記があれば真で、最終工程が `振り返り` のチケットが閉じる。`ndf tickets note --kind retro` で書いた注記でも真になる | リリースの記録より前の注記だけなら偽。種類 `retro` でない注記・人が目印を書き写しただけの注記は数えない。GitHub の `hub.comment` の呼び出しが 0 件 | 注記を読まずに本文の `RETRO_LINE` だけを見ると、`NO_RETRO` で閉じずに落ちる |
 | クローズ（`close_release.py`） | 閉じてよい判定で `done` になる | 閉じない判定で状態を送らない。人が先に閉じたチケットに送らない | まとめ用が反映済みにならなければ元を閉じない |
 
