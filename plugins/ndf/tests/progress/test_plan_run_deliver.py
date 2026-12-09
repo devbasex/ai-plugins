@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import json
 from types import SimpleNamespace
 
 import pytest
@@ -23,14 +22,6 @@ from plan_decls import doc as _doc
 
 POLICY = Policy(poll=30.0, attempts=2)
 GOAL_HEAD = f"/goal /ndf:development-workflow #1 -- {launch.GOAL_END}。"
-
-
-def plugin_entry(root):
-    """名前 `ndf` の `plugin.json` を持つプラグインの根を作り、その `bin/ndf` を返す（`installed_entry` が選ぶ起動先）。"""
-    manifest = identity.manifest_path(root)
-    manifest.parent.mkdir(parents=True)
-    manifest.write_text(json.dumps({"name": "ndf", "version": root.name}), encoding="utf-8")
-    return identity.entrypoint(root)
 
 
 @pytest.fixture(autouse=True)
@@ -199,7 +190,7 @@ def test_4304_a_row_with_an_answered_request_is_delivered_instead_of_launched_to
 
 
 @pytest.fixture
-def delivering(opened, progress_url, root, tmp_path, monkeypatch):
+def delivering(opened, progress_url, root, tmp_path, monkeypatch, plugin_entry):
     """返送の耐久ステップを、偽の `ndf relay answer`（`seen["answer"]`）と偽の起動し直し（`seen["replace"]`）で打つ関数。"""
     seen = {"answer": [], "replace": [], "answer_result": OK, "replace_result": {"ok": True, "detail": "起動した"}}
 

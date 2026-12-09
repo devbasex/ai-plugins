@@ -524,15 +524,13 @@ def test_4575_a_log_that_cannot_be_written_warns_and_keeps_the_launch(relaunch, 
 
 
 @pytest.fixture
-def answered(opened, where, monkeypatch, tmp_path):
+def answered(opened, where, monkeypatch, tmp_path, plugin_entry):
     """回答が載ったレーン a の作業 r1（Issue 3370・3691）を、本物の DB で `launch_lane` へ通す。`replace` へ渡した入力を `firsts` に貯める。"""
     firsts: list[str] = []
     root = tmp_path / "cache" / "1.0.0"
-    manifest = identity.manifest_path(root)
-    manifest.parent.mkdir(parents=True)
-    manifest.write_text(json.dumps({"name": "ndf", "version": "1.0.0"}), encoding="utf-8")
+    entry = plugin_entry(root)
     monkeypatch.setattr(launch, "replace", lambda repo, plan_name, lane_name, cwd, first, seat: firsts.append(first) or OK)
-    monkeypatch.setattr(launch, "installed_entry", lambda cwd: identity.entrypoint(root))
+    monkeypatch.setattr(launch, "installed_entry", lambda cwd: entry)
     monkeypatch.setattr(launch, "wrappers", lambda run=None, activity=False: {})
     spec = where(_decl("a", [[3370, 3691]]))
     sid = _start(opened, spec, "a")

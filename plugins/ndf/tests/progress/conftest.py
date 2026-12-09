@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import functools
+import json
 import subprocess
 import time
 import uuid
@@ -103,6 +104,20 @@ def pg_url(pg_server):
 def _no_progress_db(monkeypatch):
     """実行した人の `NDF_PROGRESS_DB` を読まない。"""
     monkeypatch.delenv("NDF_PROGRESS_DB", raising=False)
+
+
+def _plugin_entry(root):
+    """名前 `ndf` の `plugin.json` を持つプラグインの根を作り、その `bin/ndf` を返す（`installed_entry` が選ぶ起動先）。"""
+    manifest = identity.manifest_path(root)
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"name": "ndf", "version": root.name}), encoding="utf-8")
+    return identity.entrypoint(root)
+
+
+@pytest.fixture
+def plugin_entry():
+    """プラグインの根を受け、`plugin.json` を書いて `bin/ndf` を返す関数（バージョンは根のディレクトリの名前）。"""
+    return _plugin_entry
 
 
 def _refuse(what):
