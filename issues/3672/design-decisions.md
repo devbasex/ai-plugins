@@ -1,12 +1,12 @@
 # #3672 の決定の記録
 
-設計文書 [issue-3672-design.md](issue-3672-design.md) から分けた決定の記録である。本文の番号は次の文書を指す。
+設計文書 [issue-3672-design.md](design.md) から分けた決定の記録である。本文の番号は次の文書を指す。
 
 | 番号 | 指す文書 |
 | --- | --- |
 | 不変条件（`I<数>`） | 設計文書 |
-| 外部の調査（`STD<数>`・`PRD<数>`・`LIB<数>`） | [issue-3672-design-research.md](issue-3672-design-research.md) |
-| 削除の一覧（`D<数>`） | [issue-3672-design-removal.md](issue-3672-design-removal.md) |
+| 外部の調査（`STD<数>`・`PRD<数>`・`LIB<数>`） | [issue-3672-design-research.md](design-research.md) |
+| 削除の一覧（`D<数>`） | [issue-3672-design-removal.md](design-removal.md) |
 
 ## 決定の記録
 
@@ -203,7 +203,7 @@ S1 の「リリースの形」と「CD の有無」に当たる。行を 2 つ�
 
 ### 決定 12: ai-plugins の値を plugin とマーケットプレイスの開発の慣行から決め、「plugin」の種類の既定と同じにする
 
-値と、今の運用から変える点は [issue-3672-design-ai-plugins.md](issue-3672-design-ai-plugins.md) にある。決めた順序は次のとおりである。
+値と、今の運用から変える点は [issue-3672-design-ai-plugins.md](design-ai-plugins.md) にある。決めた順序は次のとおりである。
 
 1. 利用者へ届く単位は Claude Code の仕様で決まる。既に入れた利用者には `plugin.json` の版数が変わったときだけ届き、版数を持たせれば「マージ」と「リリース」が分かれる（STD4）。
    そのため、ブランチを分けてリリースを分ける理由が無い。Codex は取得元の revision が変わるたびに版数を比べずに入れ直す（STD10）ので、この理由は Claude Code の利用者にだけ当てはまる。
@@ -234,7 +234,7 @@ GitHub flow を前提に置き、今の運用の値をそのまま移す形は�
 ### 決定 14: 置き換える設計と開いている設計 PR の行き先を、取り込む部分を名指して決める
 
 #3649・#3650 を閉じる。取り込む部分は、承認した head の一致の確認・本番のプランから worker を外す・`merge-queue` と `strict` の判定・人のマージの記録・10 系の `trunk` の行である。
-これらは、この設計の決定 7・8 と不変条件が持つ。一覧は [issue-3672-design-removal.md](issue-3672-design-removal.md) の「置き換える設計と開いている設計 PR の行き先」にある。
+これらは、この設計の決定 7・8 と不変条件が持つ。一覧は [issue-3672-design-removal.md](design-removal.md) の「置き換える設計と開いている設計 PR の行き先」にある。
 閉じる操作そのものは計画の運用が行う（要求の「含まない」）。
 
 根拠: Value 11 / Value 14（MVV 版 8）
@@ -242,7 +242,7 @@ GitHub flow を前提に置き、今の運用の値をそのまま移す形は�
 ### 決定 15: `pace: auto`・`fast` と開発ループの「開発版のチャネル」の条件を、セクションから決まる「承認前の試用」に代える
 
 今の `supervise.py new sprint --pace fast|auto` は、開発版のチャネル（`lib/delivery.py` の `dev_channel`）を使ってよい条件にする。
-ai-plugins は開発版をやめ、代表の種類 `web-trunk`・`docs`・`plugin` も開発版を持たないため、このままでは `auto`・`fast` と開発ループが断られる（影響評価 [issue-3672-design-impact.md](issue-3672-design-impact.md) の「既存の機能と設定」）。
+ai-plugins は開発版をやめ、代表の種類 `web-trunk`・`docs`・`plugin` も開発版を持たないため、このままでは `auto`・`fast` と開発ループが断られる（影響評価 [issue-3672-design-impact.md](design-impact.md) の「既存の機能と設定」）。
 条件が守りたいのは「本番へ届く前に、変更を入れて使えるところがある」ことで、開発版はその 1 つの形にすぎない。
 そこで条件を、セクションの値から決まる**承認前の試用**に代える。判定は上の行から順に、最初に当たった行で決まる。
 
@@ -281,7 +281,7 @@ ai-plugins は開発版をやめ、代表の種類 `web-trunk`・`docs`・`plugi
 - 承認の前の確かめは、版上げの PR の head から入れて行う（決定 17）
 - 実験版の経路は今のまま変えない
 
-版を出す単位の規則を変えることは、P1（版の規則の変更）と C7（`AGENTS.md` の運用のセクション）に当たるため、設計文書の「人へ残す判断」に載せる。値は [issue-3672-design-ai-plugins.md](issue-3672-design-ai-plugins.md) の「今の運用から変える点」に書く。
+版を出す単位の規則を変えることは、P1（版の規則の変更）と C7（`AGENTS.md` の運用のセクション）に当たるため、設計文書の「人へ残す判断」に載せる。値は [issue-3672-design-ai-plugins.md](design-ai-plugins.md) の「今の運用から変える点」に書く。
 
 根拠: Value 5 / Value 15 / Value 1（MVV 版 8）
 

@@ -1,8 +1,8 @@
 # #2468 の詳細設計: 役に立たない繰り返しを止め、費用と時間に上限を持つ
 
-[設計文書](./issue-2468-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。決定の理由・不変条件（I1〜I4）・出直しの扱いの表・消費量の数え方は設計文書を、受け入れ条件は [要求仕様](./issue-2468-requirements.md) を指し、ここでは写さない。
+[設計文書](design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。決定の理由・不変条件（I1〜I4）・出直しの扱いの表・消費量の数え方は設計文書を、受け入れ条件は [要求仕様](requirements.md) を指し、ここでは写さない。
 
-[#4363 の確定仕様](../docs/specifications/cross-review-heavy-finding-verification.md) と [#3780 の確定仕様](../docs/specifications/cross-review-later-rounds-and-leftovers.md) の後に実装する。使うのは `verify_decide`（`select`・`instruction`・`read`・`Verdict`・`Answers`）、`verify.ask`、`journal.apply_checks`・`sort`・`filed`、`drive._confirm_heavy`、`scope_decide.origin_record`、`round_scope.origin`、`changes.Range`・`new_in_pr`、`leftover_decide`（`normalized`・`proceeds`・`finding_kinds`・`files_issue`・`result_fields`）、`leftover.file_issues` である。
+[#4363 の確定仕様](../../docs/specifications/cross-review-heavy-finding-verification.md) と [#3780 の確定仕様](../../docs/specifications/cross-review-later-rounds-and-leftovers.md) の後に実装する。使うのは `verify_decide`（`select`・`instruction`・`read`・`Verdict`・`Answers`）、`verify.ask`、`journal.apply_checks`・`sort`・`filed`、`drive._confirm_heavy`、`scope_decide.origin_record`、`round_scope.origin`、`changes.Range`・`new_in_pr`、`leftover_decide`（`normalized`・`proceeds`・`finding_kinds`・`files_issue`・`result_fields`）、`leftover.file_issues` である。
 
 | 語 | 意味 |
 | --- | --- |
@@ -405,7 +405,7 @@ claude の起動は `spec.agent` が claude かで見分ける（席の claude�
 | 3 | `_over(before_round=True)` が空でなければ終える。秒か費用に当たっていれば `limit`、ほかは `max_rounds` |
 | 4 | `_round`。終わり方が返れば終える。ほかは 3 へ |
 
-- 秒か費用とラウンド数の両方に当たった場合は `limit` にする（秒か費用に当たると、次の起動も回せないため。設計の表はこの重なりを定めていないので、[設計文書の「未確認のまま残ること」](./issue-2468-design.md#未確認のまま残ること)を設計の承認で確かめる）
+- 秒か費用とラウンド数の両方に当たった場合は `limit` にする（秒か費用に当たると、次の起動も回せないため。設計の表はこの重なりを定めていないので、[設計文書の「未確認のまま残ること」](design.md#未確認のまま残ること)を設計の承認で確かめる）
 - 繰り返しの終わる条件: ラウンドを 1 つ回すごとに数えるラウンドが 1 増え、順 3 で `--max-rounds` に達するので、必ず終わる
 
 上限で終わる起動は、終える場所によらず、状態ファイルの `limit_end` に終わり方（`limit` か `max_rounds`）、当たった上限の名前、`advice` の文を保存する。後の `ndf cross-review report` が、実行した時と同じ終わり方と上限を出せるようにするためである。

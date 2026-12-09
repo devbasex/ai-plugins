@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4044-requirements.md](./issue-4044-requirements.md)。受け入れ条件は番号で指す
-- 設計書: [issue-4044-design.md](./issue-4044-design.md)、詳細設計書: [issue-4044-design-detail.md](./issue-4044-design-detail.md)。言葉の意味は設計書の「用語」にある
+- 要求仕様: [issue-4044-requirements.md](requirements.md)。受け入れ条件は番号で指す
+- 設計書: [issue-4044-design.md](design.md)、詳細設計書: [issue-4044-design-detail.md](design-detail.md)。言葉の意味は設計書の「用語」にある
 - モード: `standard`（サブコマンドを 1 つ足し、起動の判定と計画の索引の形を変える）
 
 ## 修正対象

@@ -1,10 +1,10 @@
 # 環境変数の契約: コードが読み書きする名前がすべて契約に載り、載せ漏れを ndf check が落とす（#4101）
 
-環境変数の契約 `env.json` に無い名前を NDF のコードが 31 件読んでいて、今の検査は名前の字を `os.environ` へ直に渡す読み方しか見ないため気づけない。検査を規則 `spec-env` として広げ、受け手・名前の定数・名前の組・`NDF_` の字・シェル・読み手の無い行まで見るようにし、名前の正本を契約と使う所の字だけにする。名前の分類は[要求仕様](./issue-4101-requirements.md)に、採らなかった案は「決定の記録」に、細部は[詳細設計](./issue-4101-design-detail.md)にある。
+環境変数の契約 `env.json` に無い名前を NDF のコードが 31 件読んでいて、今の検査は名前の字を `os.environ` へ直に渡す読み方しか見ないため気づけない。検査を規則 `spec-env` として広げ、受け手・名前の定数・名前の組・`NDF_` の字・シェル・読み手の無い行まで見るようにし、名前の正本を契約と使う所の字だけにする。名前の分類は[要求仕様](requirements.md)に、採らなかった案は「決定の記録」に、細部は[詳細設計](design-detail.md)にある。
 
 ## 今の姿
 
-要求と名前の一覧は[要求仕様](./issue-4101-requirements.md)にある。変える所は、契約・検査・名前を持つコードの 3 つである。
+要求と名前の一覧は[要求仕様](requirements.md)にある。変える所は、契約・検査・名前を持つコードの 3 つである。
 
 ```mermaid
 flowchart LR
@@ -59,7 +59,7 @@ flowchart LR
 | --- | --- | --- |
 | `group`（新設・任意） | string | コードが組で引く名前の集まりの名前。コードは `facts.ids("env", group=<名前>)` で引き、返る順（表の行の順）を優先の順として使う |
 
-`area` の語彙に `testing`（テストのスロット）を足す。`child` の語彙に `detach-drop` を足す（決定 4）。`columns.child.summary` は「中継が起動する子のセッションへの渡し方。drop は渡さない、set は NDF が値を入れる、detach-drop は親が待つ直接の子には渡し、リレーハブが tmux で切り離して起動するレーンへは、ハブがレーンに合うと確かめて入れ直すもの（`GH_REPO`）のほかは渡さない。無ければそのまま渡す」にする（lracct の `account-set`・`account-drop` の文はその後に続ける）。足す行・消す行は[要求仕様の「名前の一覧」](./issue-4101-requirements.md#名前の一覧)のとおりで、各行の値は[詳細設計](./issue-4101-design-detail.md#契約の行contractsdomainsenvjson)にある。
+`area` の語彙に `testing`（テストのスロット）を足す。`child` の語彙に `detach-drop` を足す（決定 4）。`columns.child.summary` は「中継が起動する子のセッションへの渡し方。drop は渡さない、set は NDF が値を入れる、detach-drop は親が待つ直接の子には渡し、リレーハブが tmux で切り離して起動するレーンへは、ハブがレーンに合うと確かめて入れ直すもの（`GH_REPO`）のほかは渡さない。無ければそのまま渡す」にする（lracct の `account-set`・`account-drop` の文はその後に続ける）。足す行・消す行は[要求仕様の「名前の一覧」](requirements.md#名前の一覧)のとおりで、各行の値は[詳細設計](design-detail.md#契約の行contractsdomainsenvjson)にある。
 
 `group` の値は 3 つから始める。
 
@@ -265,7 +265,7 @@ flowchart TD
 
 ## どこを変えるか
 
-新設する関数が 2 つ以上あるので、関数の粒度は[詳細設計](./issue-4101-design-detail.md)に書く。
+新設する関数が 2 つ以上あるので、関数の粒度は[詳細設計](design-detail.md)に書く。
 
 ## 設計の結果
 

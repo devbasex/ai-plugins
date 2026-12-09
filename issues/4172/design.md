@@ -1,10 +1,10 @@
 # gh の包み: ファイル記述子・フラグの値・mutation の数・終了コードを本物の gh と同じに扱う（#4172）
 
-#4059 の詳細設計のとおりに `gh_gate` を作ると、プロセス置換のパスを本物の `gh` が開けず、`--silent=false` でも本文を隠し、複数の mutation を 1 件と数え、成功した `gh` の出力で共有の停止を書く（[要求仕様](./issue-4172-requirements.md)）。本物の `gh` を走らせる子に包みが受け継いだ記述子を継ぎ、フラグは pflag と同じく最後の指定の値で読み、GraphQL は実行される最上位のフィールドを数え、二次レート制限の見分けに終了コードを渡す。手元の `gh` 2.103.3 の実測は末尾の「外部の調査」に、#4059 の文書のどこをどう読み替えるかは「#4059 の設計を置き換える箇所」にある。
+#4059 の詳細設計のとおりに `gh_gate` を作ると、プロセス置換のパスを本物の `gh` が開けず、`--silent=false` でも本文を隠し、複数の mutation を 1 件と数え、成功した `gh` の出力で共有の停止を書く（[要求仕様](requirements.md)）。本物の `gh` を走らせる子に包みが受け継いだ記述子を継ぎ、フラグは pflag と同じく最後の指定の値で読み、GraphQL は実行される最上位のフィールドを数え、二次レート制限の見分けに終了コードを渡す。手元の `gh` 2.103.3 の実測は末尾の「外部の調査」に、#4059 の文書のどこをどう読み替えるかは「#4059 の設計を置き換える箇所」にある。
 
 ## 今の姿
 
-何が起きたか・受け入れ条件は要求仕様（[issue-4172-requirements.md](./issue-4172-requirements.md)、正は #4172 の本文）にある。直す先は #4059 の設計（[issue-4059-design.md](./issue-4059-design.md)・[issue-4059-design-detail.md](./issue-4059-design-detail.md)、設計 PR #4115）で、どちらも未実装である。そこから読み替える #4016 は実装済みで、確定仕様（[ndf-github-write-gate.md](../docs/specifications/ndf-github-write-gate.md)、設計 PR #4058）にある。
+何が起きたか・受け入れ条件は要求仕様（[issue-4172-requirements.md](requirements.md)、正は #4172 の本文）にある。直す先は #4059 の設計（[issue-4059-design.md](../4059/design.md)・[issue-4059-design-detail.md](../4059/design-detail.md)、設計 PR #4115）で、どちらも未実装である。そこから読み替える #4016 は実装済みで、確定仕様（[ndf-github-write-gate.md](../../docs/specifications/ndf-github-write-gate.md)、設計 PR #4058）にある。
 
 ```mermaid
 flowchart LR
@@ -117,7 +117,7 @@ flowchart LR
 
 ## #4059 の設計を置き換える箇所
 
-この設計 PR は #4059 と #4016 の文書を変えない。**#4059 の実装の PR で、次の節をこの設計のとおりに書き換える**（要求の受け入れ条件 6）。関数の契約の新しい形は詳細設計 [issue-4172-design-detail.md](./issue-4172-design-detail.md) にある。
+この設計 PR は #4059 と #4016 の文書を変えない。**#4059 の実装の PR で、次の節をこの設計のとおりに書き換える**（要求の受け入れ条件 6）。関数の契約の新しい形は詳細設計 [issue-4172-design-detail.md](design-detail.md) にある。
 
 | 文書と節 | 置き換える中身 | この設計の決定 |
 | --- | --- | --- |
@@ -148,7 +148,7 @@ flowchart LR
 
 ## どこを変えるか
 
-詳細設計は別のファイル [issue-4172-design-detail.md](./issue-4172-design-detail.md) にある（#4059 の詳細設計の関数のシグネチャを 3 つ変えるため。`limit_seen`・`mutation_kind`→`mutation_write`・`kind_of`→`write_of`）。
+詳細設計は別のファイル [issue-4172-design-detail.md](design-detail.md) にある（#4059 の詳細設計の関数のシグネチャを 3 つ変えるため。`limit_seen`・`mutation_kind`→`mutation_write`・`kind_of`→`write_of`）。
 
 ## 設計の結果
 

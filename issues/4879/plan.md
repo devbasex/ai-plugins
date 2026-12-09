@@ -4,11 +4,11 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4879-requirements.md](./issue-4879-requirements.md)（まとめの Issue https://github.com/devbasex/ai-plugins/issues/4879 ）
+- 要求仕様: [issue-4879-requirements.md](requirements.md)（まとめの Issue https://github.com/devbasex/ai-plugins/issues/4879 ）
 - 受け入れ条件の指し方: 受け入れ条件は `4879:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-4879-design.md](./issue-4879-design.md)
-- 詳細設計書: [issue-4879-design-detail.md](./issue-4879-design-detail.md) と続きの [issue-4879-design-detail-2.md](./issue-4879-design-detail-2.md)（直す担当 `ci-fix`・`fix`）。関数の仕様・異常系・単体テストの観点はここにある
-- 決定の記録: [issue-4879-design-decisions.md](./issue-4879-design-decisions.md)
+- 設計書: [issue-4879-design.md](design.md)
+- 詳細設計書: [issue-4879-design-detail.md](design-detail.md) と続きの [issue-4879-design-detail-2.md](design-detail-2.md)（直す担当 `ci-fix`・`fix`）。関数の仕様・異常系・単体テストの観点はここにある
+- 決定の記録: [issue-4879-design-decisions.md](design-decisions.md)
 - 設計承認の後の変更（2026-12-01）: 利用者の指摘で、直らない実行の全部の打ち消しを、原因の項目だけを戻す形に変え、開始時の落ちと戻しても残る落ちを既存の worker の種類 `ci-fix`・`fix` へ渡す形に変えた（決定の記録の「設計承認の後の変更」）。この計画では Task 8・14・16・17・20・25 を書き換え、Task 26・27 を足した
 - 2 回目の変更（2026-12-01、設計承認ゲート）: 利用者の問い「ci-fix はこれらの新しい責務に対応できるようになっていますか？」に「対応していない」と答え、`ci-fix`・`fix`（既存の worker の種類。CI か手元のテストの落ちを直してコミットする担当）の入力と手順を広げた（決定 21、受け入れ条件 31・32）。この計画では Task 27 を書き換え、Task 28 を足した
 - モード: `standard`（`ndf refactor run` の結果 JSON の終わり方と再開の判定という公開インタフェースを変え、触るファイルが多いため）
