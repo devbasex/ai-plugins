@@ -13,6 +13,7 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.contracts import internal, result
+from ndf.core import issue_docs
 from ndf.progress import model
 
 
@@ -415,11 +416,27 @@ def compose_context(initial: Mapping[str, Any], outputs: Iterable[Mapping[str, A
     """スプリントの文脈。作成の時点の値に、工程が書いた出力を順に重ねる。どちらも核が今の形へ移し、新しいバージョンなら `InternalError`。
 
     出力は文脈の一部のキーだけで形のバージョンを持たないので、文脈のバージョンは作成の時点の値のものにする。"""
-    out = internal.read_record("context", initial)
+    out = internal.read_record("context", _moved_requirements(initial))
     version = out["version"]
     for raw in outputs:
-        out.update(internal.migrate("context", raw))
+        out.update(internal.migrate("context", _moved_requirements(raw)))
     return {**out, "version": version}
+
+
+def _moved_requirements(raw: Mapping[str, Any]) -> Mapping[str, Any]:
+    """要求仕様書のパスの旧い形（`issues/issue-<番号>-requirements.md`）を、移行（#5300）の後の形へ写す（#5498）。
+
+    移行の前に要求を記録したスプリントの文脈を、記録を書き換えずに読むたびに写す。写せないパスはそのまま残し、形の確かめが落とす。"""
+    docs = raw.get(internal.REQUIREMENTS_DOCS)
+    if not isinstance(docs, list):
+        return raw
+    return {**raw, internal.REQUIREMENTS_DOCS: [_moved_doc(d) for d in docs]}
+
+
+def _moved_doc(doc: Any) -> Any:
+    path = doc.get("path") if isinstance(doc, Mapping) else None
+    moved = issue_docs.migrated_path(path) if isinstance(path, str) else None
+    return doc if moved is None else {**doc, "path": moved}
 
 
 def keep_declared(declared: Iterable[str], outputs: Mapping[str, Any]) -> tuple[dict[str, Any], list[str]]:

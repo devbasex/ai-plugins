@@ -8,7 +8,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Container, Iterable
+from collections.abc import Container, Iterable, Mapping
 from functools import cache
 from typing import Optional
 
@@ -126,6 +126,21 @@ def migrated_path(path: str) -> Optional[str]:
     if rest == KINDS[REQUIREMENTS_SUFFIX] and len(numbers) > 1:
         return None
     return doc_path(numbers, rest)
+
+
+def migrated_listing(listing: Mapping[str, Optional[tuple[str, str, str]]]) -> dict[str, Optional[tuple[str, str, str]]]:
+    """一覧の旧い形のパスを、`ndf records issues migrate` が移す先のパス（`migrated_path`）へ写す（#5449・#5484）。
+
+    移行の前に承認したスプリントでも、移した後の今のパスで承認の時点のコミットを読むためである。値（コミットの項目）は
+    元のパスのものを保つので、`read_all` は写したパスのまま旧い形の中身を読む。移す先が同じコミットに既にあれば写さない。
+    """
+    out = dict(listing)
+    for path, entry in listing.items():
+        moved = migrated_path(path)
+        if moved is not None and moved not in listing:
+            del out[path]
+            out[moved] = entry
+    return out
 
 
 def current_path(path: str) -> str:

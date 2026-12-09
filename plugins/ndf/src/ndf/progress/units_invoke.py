@@ -34,7 +34,7 @@ from ndf.adapters import github, github_merge, github_pulls
 from ndf.adapters.git import HEADS, MERGE_HEAD, Git, GitError, mask_urls
 from ndf.child_command import ndf_command
 from ndf.contracts import named_cap, result, worker_paths
-from ndf.core import branch_strategy, json_pointer, places, route
+from ndf.core import branch_strategy, issue_docs, json_pointer, places, route
 from ndf.core.route import acceptance_args as route_acceptance
 from ndf.core.route import launch_scripts
 from ndf.core.plan import files as plan_files
@@ -244,7 +244,7 @@ def _units_from_files(
             reasons = "; ".join(f"{f.rule} {f.unit}: {f.reason}" for f in bad)
             raise UnitsStopped("invalid", f"単位のファイルが確かめを通らない: {reasons}")
         units = units_files.lineup_from_files(report.judgement.views, report.files)
-        bodies = units_files.task_texts(units_files.Tree(root, source), units)
+        bodies = approved_texts(root, source, units)
     except units_files.UnitsFileError as exc:
         raise UnitsStopped("invalid", f"単位のファイルを読めない: {exc}") from None
     return units, source, start_head, bodies
@@ -819,10 +819,16 @@ def _unit_file_and_env(ctx: Context, unit: Unit, round_dir: Path) -> tuple[str, 
     return unit_file, {GH_REPO_ENV: ctx.repo, **({UNIT_FILE_ENV: unit_file} if unit_file else {})}
 
 
+def approved_texts(root: Path, source: str, units: Sequence[Unit]) -> dict[str, list[str]]:
+    """コミット `source` の実装計画の担当タスクの本文。移行の前のコミットも、移した後のパスで読む（#5484）。"""
+    tree = units_files.Tree(root, source)
+    return units_files.task_texts(tree, units, issue_docs.migrated_listing(tree.listing()))
+
+
 def _task_texts(root: Path, source: str, units: Sequence[Unit]) -> dict[str, list[str]]:
     """全単位の担当タスクの本文を、コミット `source` の実装計画からまとめて読む（`units_files.task_texts`）。"""
     try:
-        return units_files.task_texts(units_files.Tree(root, source), units)
+        return approved_texts(root, source, units)
     except units_files.UnitsFileError as exc:
         raise UnitsStopped("invalid", str(exc)) from None
 

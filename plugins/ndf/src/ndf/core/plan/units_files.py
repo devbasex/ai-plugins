@@ -506,13 +506,16 @@ def lineup_from_files(views: Sequence[ud.View], files: Sequence[ud.UnitFile]) ->
     return tuple(units)
 
 
-def task_texts(tree: Tree, units: Sequence[Unit]) -> dict[str, list[str]]:
+def task_texts(
+    tree: Tree, units: Sequence[Unit], listing: Optional[Mapping[str, Optional[tuple[str, str, str]]]] = None
+) -> dict[str, list[str]]:
     """単位のキー（`unit_key`）ごとの、担当タスクの「タスク分解」の本文（依存の順）。補った単位は入らない。
 
     実装計画はまとめて 1 回で読み、1 度だけ解析する。本文が無いか、見出しが 2 つ以上あるタスクがあれば止める。
+    `listing` を渡すと、その一覧のパスでコミットを読む（移行の前のコミットを移した後のパスで読む。#5484）。
     """
     held = [u for u in units if not u.supplemented]
-    texts = tree.read_all(list(dict.fromkeys(u.plan for u in held)))
+    texts = tree.read_all(list(dict.fromkeys(u.plan for u in held)), listing)
     parsed = {path: task_bodies(text) if text is not None else {} for path, text in texts.items()}
     out: dict[str, list[str]] = {}
     for unit in held:
