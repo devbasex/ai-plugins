@@ -54,11 +54,15 @@ def _project_doc(main: Path) -> Any:
         return None
 
 
+def _issues_section(doc: Any) -> Mapping[str, Any]:
+    """設定の本文 `doc` の `issues`。`doc` か `issues` が表でなければ空。"""
+    issues = doc.get("issues") if isinstance(doc, Mapping) else None
+    return issues if isinstance(issues, Mapping) else {}
+
+
 def kind_of(main: Path) -> Optional[str]:
     """`.ndf/project.json` の `issues.primary`。値は丸めない（`markdown` は `markdown`）。未設定・読めない・`unknown` は None。"""
-    doc = _project_doc(main)
-    issues = doc.get("issues") if isinstance(doc, Mapping) else None
-    value = issues.get("primary") if isinstance(issues, Mapping) else None
+    value = _issues_section(_project_doc(main)).get("primary")
     return value if isinstance(value, str) and value and value != "unknown" else None
 
 
@@ -83,9 +87,7 @@ def _ndf_prefixes() -> tuple[str, ...]:
 
 def redmine_config(main: Path, env: Mapping[str, str]) -> RedmineConfig:
     """`issues.redmine` を読んで確かめる。誤りは `ConfigError`。`REDMINE_URL` が無くてもここでは止めない。"""
-    doc = _project_doc(main)
-    issues = doc.get("issues") if isinstance(doc, Mapping) else None
-    raw = issues.get("redmine") if isinstance(issues, Mapping) else None
+    raw = _issues_section(_project_doc(main)).get("redmine")
     if not isinstance(raw, Mapping):
         raise ConfigError("issues.redmine が無い")
     url = _https(raw["url"], "issues.redmine.url") if "url" in raw else None
@@ -187,8 +189,8 @@ def _bare_number(target: str) -> Optional[int]:
 
 def prefix_fits(doc: Any, branch: str) -> Optional[bool]:
     """設定の本文 `doc` が `redmine` で、`branch` が `<branch_prefix><数字>-` で始まるか。`redmine` で接頭辞を読めなければ None。"""
-    issues = doc.get("issues") if isinstance(doc, Mapping) else None
-    if not isinstance(issues, Mapping) or issues.get("primary") != "redmine":
+    issues = _issues_section(doc)
+    if issues.get("primary") != REDMINE:
         return False
     raw = issues.get("redmine")
     prefix = raw.get("branch_prefix") if isinstance(raw, Mapping) else None
