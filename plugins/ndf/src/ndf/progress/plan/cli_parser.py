@@ -84,7 +84,14 @@ def arg_index(p: argparse.ArgumentParser, required: bool) -> Any:
 
 
 def arg_args(p: argparse.ArgumentParser) -> Any:
-    return p.add_argument("--args", nargs="*", default=[])
+    return p.add_argument(
+        "--args",
+        nargs="*",
+        action="extend",
+        default=[],
+        help="行を始めるときに ndf progress new の後ろへ並べる値。ハイフンで始まる値は --args=<値> で 1 つずつ渡し、"
+        "書いた順につなぐ（例: --args=--disable --args=<工程>=<理由> --args=--carry --args=<ID>）",
+    )
 
 
 def arg_reason(p: argparse.ArgumentParser) -> Any:
