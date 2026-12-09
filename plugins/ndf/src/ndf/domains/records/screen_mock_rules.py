@@ -157,9 +157,7 @@ def judge(folders: Sequence[Folder], patterns: Optional[tuple[str, ...]], outsid
     return Verdict(tuple(images), tuple(notes), lacks if patterns is not None else (), () if patterns is not None else lacks)
 
 
-def _judge_folder(
-    folder: Folder, patterns: Optional[tuple[str, ...]], outside: str
-) -> tuple[list[Image], list[str], list[dict[str, str]]]:
+def _judge_folder(folder: Folder, patterns: Optional[tuple[str, ...]], outside: str) -> tuple[list[Image], list[str], list[dict[str, str]]]:
     """Issue のディレクトリ 1 つの載せる画像・理由の行・不足。`画面を変えない:` の行があれば理由の行だけを返す。"""
     sections = [s for s in (mock_section(text, folder.path) for text in folder.designs.values()) if s is not None]
     notes = [n for s in sections for n in s.notes]
