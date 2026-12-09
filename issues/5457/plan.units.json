@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "issues": [5457],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "自分のコンテナを引けない環境の出力が今と同じことを縛る退行テスト",
+      "files": ["plugins/ndf/tests/domains/worktree/test_worktree_cli.py"],
+      "lines": 50,
+      "criteria": ["5457:5"],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "対応表とマウントの一覧から、作業場所のホストのパスと根拠を決める",
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/hostpath_decide.py",
+        "plugins/ndf/tests/domains/worktree/test_worktree_hostpath_decide.py"
+      ],
+      "lines": 340,
+      "criteria": ["5457:1", "5457:3", "5457:4"],
+      "after": ["T1"]
+    },
+    {
+      "id": "T3",
+      "title": "開発コンテナ自身のマウントを Docker に問い合わせる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/container.py::Shell.own_mounts",
+        "plugins/ndf/tests/support/worktree_fakes.py::mounts_output",
+        "plugins/ndf/tests/domains/worktree/test_worktree_envs.py"
+      ],
+      "lines": 50,
+      "criteria": ["5457:1"],
+      "after": ["T1"]
+    },
+    {
+      "id": "T4",
+      "title": "判断を NDF_WORKTREE へ入れ、up で見えない場所と対応表の誤りを止める",
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py",
+        "plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json",
+        "plugins/ndf/skills/worktree/schemas/worktree.schema.json",
+        "plugins/ndf/tests/domains/worktree/test_worktree_envs.py"
+      ],
+      "lines": 240,
+      "criteria": ["5457:1", "5457:3", "5457:4", "5457:5"],
+      "after": ["T2", "T3"]
+    },
+    {
+      "id": "T5",
+      "title": "up・env・compose-env の出力に、直した前と後のパスと根拠を載せる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/cli_env.py",
+        "plugins/ndf/tests/domains/worktree/test_worktree_cli.py"
+      ],
+      "lines": 150,
+      "criteria": ["5457:1", "5457:3", "5457:4"],
+      "after": ["T4"]
+    },
+    {
+      "id": "T6",
+      "title": "手順書に DooD のときの振る舞いと対応表の渡し方を書く",
+      "files": [
+        "plugins/ndf/skills/worktree/references/test-execution.md",
+        "plugins/ndf/skills/worktree/references/ndf-settings.md",
+        "plugins/ndf/skills/docker-container-access/02-dood-access.md"
+      ],
+      "lines": 70,
+      "criteria": ["5457:6"],
+      "after": ["T5"]
+    }
+  ],
+  "units": [
+    {"name": "DooD のホストのパス", "tasks": ["T1", "T2", "T3", "T4", "T5", "T6"], "after": []}
+  ]
+}
