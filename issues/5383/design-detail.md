@@ -1,6 +1,6 @@
 # 並列開発: NDF のバージョンが上がったら、見守りプロセス・耐久ワークフロー・レーンを新しいバージョンにそろえる詳細設計（#5383）
 
-元の設計書は [issue-5383-design.md](design.md) である。この文書の「決定 3」「受け入れ条件 14」などの番号は、設計書と要求仕様書（[issue-5383-requirements.md](requirements.md)）の番号を指す。以下、N は古いバージョン、M は新しく導入されたバージョンを表す。
+元の設計書は [design.md](design.md) である。この文書の「決定 3」「受け入れ条件 14」などの番号は、設計書と要求仕様書（[requirements.md](requirements.md)）の番号を指す。以下、N は古いバージョン、M は新しく導入されたバージョンを表す。
 
 「形の番号」は、記録の形の番号（新旧のバージョンが同じ計画の記録を読めるかを表す番号の組。`ndf lanes status` の結果の `metrics.formats`）を指す。見守りプロセスは、導入済みのバージョンの形の番号を自分と比べた結果を、`same`（同じ）・`different`（違う）・`held`（M を保留中）で扱う。「確かめの期間」は、M へ移った直後と、保留から M を試し直したときに起動した子が `parallel-run.keep` の `stable_seconds` の間動き続けるまでの期間である。
 
@@ -36,13 +36,13 @@ plugins/ndf/
                    wrapper.py, wrapper_launch.py, cli_upgrade.py *, wrapper_upgrade.py *}
 ```
 
-依存の向き: `version_env`・`upgrade_handoff` はどの層にも属さない最上位のモジュールで、読むのは `identity` と `contracts.facts` だけである（`upgrade_handoff` は標準ライブラリだけ）。`core` → `progress` → `domains` の層の向き（`checks/rules.json` の `layers`）は変えない。`progress` から `domains` へは読みに行かず、レーンへの合図は今と同じく `ndf relay` のコマンドを打つ。`domains.relay.cli_upgrade` が `progress` と `core` を読む向きは、層の向きの内側である。
+依存の向き: `version_env`・`upgrade_handoff` は、どの層にも属さない最上位のモジュールである。読むのは `identity` と `contracts.facts` だけである（`upgrade_handoff` は標準ライブラリだけ）。`core` → `progress` → `domains` の層の向き（`checks/rules.json` の `layers`）は変えない。`progress` から `domains` へは読みに行かず、レーンへの合図は今と同じく `ndf relay` のコマンドを打つ。`domains.relay.cli_upgrade` が `progress` と `core` を読む向きは、層の向きの内側である。
 
 分け方の理由:
 
 - 中継と進行の両方が使う規則は、どちらの層からも読める `version_env` に置く（決定 2）。メジャーバージョンの比べもここへ移す。決定 4 は `plugin_update.major_changed` を使うとするが、`progress` は `domains` を読めないためである。`major_changed` はこの関数を呼ぶ形にし、比べは 1 か所のままにする
 - 戻り先の引き継ぎは、依存の仮想環境が無い `bin/keep_back.py` と `ndf` の本体の両方が読み書きする。そのため、標準ライブラリだけで動き、システムの python3（下限 3.9。`contracts/data/toolchain.json` の `python.hook_floor`）でも読める `upgrade_handoff` に置く
-- `run.py` は 941 行、`wrapper.py` は 926 行で、1 ファイルの上限は 1,000 行である。足す処理は責務ごとの新しいファイル（`keep_leftover`・`keep_output`・`keep_upgrade`・`run_upgrade`・`cli_upgrade`・`wrapper_upgrade`）へ置き、既存のファイルには呼ぶ行だけを足す
+- `run.py` は 941 行、`wrapper.py` は 926 行で、1 ファイルの上限は 1,000 行である。足す処理は、責務ごとの新しいファイルへ置く（`keep_leftover`・`keep_output`・`keep_upgrade`・`run_upgrade`・`cli_upgrade`・`wrapper_upgrade`）。既存のファイルには、呼ぶ行だけを足す
 
 | パス（`plugins/ndf/` から） | 種類 | 役割 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -188,7 +188,7 @@ plugins/ndf/
   - 副作用: SIGSTOP・SIGTERM・SIGCONT・SIGKILL、`stopping.json`
 - `arrive`
   - 事前条件: `keep.lock` を取っている
-  - 回数の引き継ぎ: `handoff.json` と、同じ M の `hold.json` の両方を読めるとき（N へ戻った後に移り直した M）は、移行元は `handoff.json` から、失敗の回数・`attempt`・次に試す時刻は `hold.json` から引き継ぐ。`handoff.json` は移ってきた 1 回の記録で、回数を持たないためである。`hold.json` が無ければ回数は 0 から始める
+  - 回数の引き継ぎ: `handoff.json` と、同じ M の `hold.json` の両方を読めるときがある（N へ戻った後に移り直した M）。そのときは、移行元を `handoff.json` から引き継ぐ。失敗の回数・`attempt`・次に試す時刻は `hold.json` から引き継ぐ。`handoff.json` は移ってきた 1 回の記録で、回数を持たないためである。`hold.json` が無ければ回数は 0 から始める
   - 事後条件: 保留の状態（M への試し直し・`settle`・N の子の起動に使う）を持つのは、`hold.json` の `version` が自分のバージョン（保留した M）のときだけである。`go_back` で戻った N の見守りプロセスでは、`read_hold` の条件（導入済みが M・N の `bin/ndf` がある）を満たしても保留の状態を作らず、`hold.json` を消さずに残す。N は M の `lanes status` が足す `hold` の項目で移るかを決める
   - 副作用: `run.log` の行
 - `_hand_migrate`
@@ -259,7 +259,7 @@ plugins/ndf/
 | `save_hold` の後（上限に達した） | バージョンと分類 | 計画のリクエスト（種類 `upgrade_failed`）を 1 回 | 同上 |
 | `_hand_tell`（上限に達した `held` を受けた N） | バージョンと、`held` の上限の理由 | 計画のリクエスト（種類 `upgrade_failed`）を、導入済みのバージョンごとに 1 回 | 同上 |
 
-今の `_read_outcome` が異常の理由に足している `summary` は、移行の有無によらず足さない。
+これまでは、`_read_outcome` が異常の理由に `summary` を足していた。この設計では、移行の有無によらず `summary` を足さない。
 
 ### 既存の部品の再利用
 
@@ -337,7 +337,13 @@ plugins/ndf/
 
 保留の時刻は壁時計の秒で比べる。`retry_at` は `hold.json` の壁時計の秒で、プロセスをまたいで比べるためである。一方、今の `Ports.clock` は `time.monotonic` で、子の動作の秒（`uptime`）を測るのに使っている。そのため、`Ports` に壁時計 `wall: Callable[[], float] = time.time` を足し、`_observe_child` が `Seen.now` に入れる。`keep_decide` は今と同じく時計を読まず、`Seen.now` と、`needs_probe` の引数 `now` だけを使う。`Ports.clock` を保留の比べに使わない。単調時計の値は起動からの秒で、壁時計の `retry_at` よりずっと小さいので、比べると「時刻の前」がいつまでも真になる。
 
-`Seen` には、`now: float`（壁時計の秒）と、`probe` の返りから写す `hold_retry_at: float | None`・`hold_capped: bool` と、子の子孫に組み立てのプランがあるか（`assembling: bool`）を足す。組み立てのプランが走る間は `needs_probe` が偽なので `lanes status` を打たず、`migrate` と `retry_new` も選ばない（設計書の決定 3 の 7）。`State` には `hold_until: float | None`（壁時計の秒）を足す。M の見守りプロセスの保留（`retry_new` の判定）も同じ `hold_until` を使い、`arrive` と `save_hold` が `hold.json` の `retry_at` を入れる。
+`Seen` には、次の 3 つを足す。
+
+- `now: float`（壁時計の秒）
+- `probe` の返りから写す `hold_retry_at: float | None`・`hold_capped: bool`
+- 子の子孫に組み立てのプランがあるか（`assembling: bool`）
+
+組み立てのプランが走る間は `needs_probe` が偽なので `lanes status` を打たず、`migrate` と `retry_new` も選ばない（設計書の決定 3 の 7）。`State` には `hold_until: float | None`（壁時計の秒）を足す。M の見守りプロセスの保留（`retry_new` の判定）も同じ `hold_until` を使い、`arrive` と `save_hold` が `hold.json` の `retry_at` を入れる。
 
 - 上限の前の `held`: `checked` にせず、`State.hold_until` に `retry_at` を入れる。`needs_probe` は、今の時刻が `hold_until` の前なら偽を返し、`lanes status` を打たない。時刻の後の見回りで打ち直し、`hold` が付かなければ移る。N へ戻った見守りプロセスがもう一度移れるのは、この打ち直しによる
 - 上限に達した `held`: 今の `different` と同じく `checked` を導入済みのバージョンにし、打ち直さない。導入済みのバージョンが変われば、今と同じく打ち直す。そのバージョンを `told` に持っていなければ、`_hand_tell` が計画のリクエスト（種類 `upgrade_failed`）を 1 回書く。上限に達したことを知らせる担当を、ここで決める。M の見守りプロセスの入口の失敗（`go_back` の経路）では、`keep_back.py` は標準ライブラリだけで動き計画のリクエストを書けないので、戻った N が書く。M の見守りプロセスが `save_hold` の後に既に書いていれば、`_run_down_told` がそのバージョンを返すので、N は二度書かない。この変更を含まない N は `held` を「形の番号が違う」と読み、今の `tell_format` の知らせを 1 回書く
@@ -423,7 +429,7 @@ plugins/ndf/
 
 詳細設計で決めた条件は次のとおりである。
 
-- `hold` を足すのは、`hold.json` のバージョンが自分で、次に試す時刻の前か、回数が上限のときだけである。時刻の後は足さないので、N へ戻った見守りプロセスはもう一度移れる。`hold` の値は `{"retry_at": <次に試す時刻>, "capped": <上限に達したか>}` で、この変更を含む N の見守りプロセスはこれで次に `lanes status` を打つ時刻を決める（見守りプロセスの判断のセクション）
+- `hold` を足すのは、`hold.json` のバージョンが自分で、次に試す時刻の前か、回数が上限のときだけである。時刻の後は足さないので、N へ戻った見守りプロセスはもう一度移れる。`hold` の値は `{"retry_at": <次に試す時刻>, "capped": <上限に達したか>}` である。この変更を含む N の見守りプロセスは、これで次に `lanes status` を打つ時刻を決める（見守りプロセスの判断のセクション）
 - `handoff.json` は、祖先の見守りプロセスがあり、バージョンが違い、`major` も `hold` も足さないときに書く。形の番号を比べるのは見守りプロセスなので、移らない場合にも `handoff.json` を書くことがある。その `handoff.json` は、期限（`stable_seconds`）が切れるか、親の照合に外れるので、後で使われることは無い
 - 保留を試し直すときの `attempt` は `hold.json` の値を使う
 - 祖先に uv のプロセスもあるが、近い順の最初に当たるのは Python の見守りプロセスである
@@ -482,11 +488,11 @@ plugins/ndf/
 
 - `go_back`
   - 事前条件: `argv` は `lanes keep <計画> --lock-fd <fd>`
-  - 保留の回数: `go_back` は、計画の記録の `hold.json` を読み、上限の設定のファイルの値と一緒に `upgrade_handoff.next_hold` へ渡し、返った保留を `write_hold` で書く。回数と時刻の規則は、`keep_upgrade.save_hold` と同じ `next_hold` だけが持ち、`go_back` には書かない。`next_hold` は標準ライブラリだけで動くので、依存の仮想環境の無い `keep_back.py` からも呼べる
-  - 事後条件: 戻れるときは、`hold.json` を書いた後に同じ引数で N の `bin/ndf` に置き換わる。`execv` へ渡す環境は、M の `bin/ndf` が書いた値（`CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` など）を含まず、`NDF_CALLER_*` の写しも含まない
+  - 保留の回数: `go_back` は、計画の記録の `hold.json` を読む。それを上限の設定のファイルの値と一緒に `upgrade_handoff.next_hold` へ渡し、返った保留を `write_hold` で書く。回数と時刻の規則は、`keep_upgrade.save_hold` と同じ `next_hold` だけが持ち、`go_back` には書かない。`next_hold` は標準ライブラリだけで動くので、依存の仮想環境の無い `keep_back.py` からも呼べる
+  - 事後条件: 戻れるときは、`hold.json` を書いた後に同じ引数で N の `bin/ndf` に置き換わる。`execv` へ渡す環境は、M の `bin/ndf` が書いた値を含まない（`CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` など）。`NDF_CALLER_*` の写しも含まない
   - 副作用: `hold.json`・`run.log`・標準出力と標準エラーの付け替え・`execv`
 - `next_hold`（前の保留から次の保留を作る。値を返すだけで、ファイルの読み書きも `execv` もしない。`hold.json` を読み書きするのは呼び手の `save_hold` と `go_back` である）
-  - `prev` の `version` が `version` と同じなら、`failures` に 1 を足し、`attempt` と移行元（`origin_root`・`origin_entry`・`origin_version`）を `prev` から引き継ぐ。`prev` が無い・別のバージョンなら、`failures` を 1 にし、引数の `attempt` と `origin` を使う
+  - `prev` の `version` が `version` と同じなら、`failures` に 1 を足す。`attempt` と移行元（`origin_root`・`origin_entry`・`origin_version`）は `prev` から引き継ぐ。`prev` が無い・別のバージョンなら、`failures` を 1 にし、引数の `attempt` と `origin` を使う
   - `failures` が `attempts` に達していなければ、`retry_at` を `now + retry_seconds(seconds, max_seconds, failures)` にする。達していれば `capped` を真にし、`retry_at` を書かない
   - `cause` は今回の失敗の種類に置き換える
 
@@ -494,15 +500,15 @@ plugins/ndf/
 
 - `bin/ndf` の分岐は `start.sync_failed` に置く。シェル関数に分岐を置くと、確かめるテストが bash を子プロセスで起動することになり、テストに書かない形（子のプロセスを起動して確かめる）になるためである。`stop_sync_failed` は `exec` でシステムの python3 に置き換わる。そのため、`go_back` が自分の pid で読む `handoff/<pid>.json` は、N の見守りプロセスが `execv` した pid のまま読める
 - `keep_back.py` は `start.sync_failed` から読まれ、`python3 -I` の下で動く。`sys.path` にプラグインの `src` を自分で足す。決定 6 の 4 は `python3 -P` とするが、`-P` は Python 3.11 からの指定で、システムの python3 が 3.9 だと起動できない。`-I` は 3.9 にもあり、呼び出し元のディレクトリと `PYTHONPATH` を探索先に入れない（今の `stop_deps_missing` と同じ）
-- `go_back` は `execv` の前に、`environ` を `start.restore_caller_env` で呼び出し元の値へ戻す（`keep_back.py` は `bin` も `sys.path` に足して `start` を読む）。`bin/ndf` は `uv sync` の前に `CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` を M の値にして、元の値を `NDF_CALLER_*` に写している。この環境のまま N の `bin/ndf` へ移ると、N はそれを呼び出し元の値として写し直し、`start.py` が子へ戻す。この変更を含まない N は環境をそろえないので、耐久ワークフローとプランのステップに M の仮想環境を指す `UV_PROJECT_ENVIRONMENT` が渡り、利用先で打つ `uv run` が NDF の仮想環境を書き換える（#4029 の再発）
-- `run_guarded` の経路では、`start.main` が既に `restore_caller_env` を済ませているが、その後の `_cmd_keep` が `version_env.apply` で `os.environ` を M にそろえる。そのため `run_guarded` は `run` を呼ぶ前に `os.environ` の写しを取り、`go_back` へはその写しを渡す
+- `go_back` は `execv` の前に、`environ` を `start.restore_caller_env` で呼び出し元の値へ戻す。`keep_back.py` は、`bin` も `sys.path` に足して `start` を読む。これまでも `bin/ndf` は `uv sync` の前に、`CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` を M の値にする。元の値は `NDF_CALLER_*` に写している。この環境のまま N の `bin/ndf` へ移ると、N はそれを呼び出し元の値として写し直し、`start.py` が子へ戻す。この変更を含まない N は、環境をそろえない。そのため、耐久ワークフローとプランのステップに、M の仮想環境を指す `UV_PROJECT_ENVIRONMENT` が渡る。すると、利用先で打つ `uv run` が NDF の仮想環境を書き換える（#4029 の再発）
+- `run_guarded` の経路では、`start.main` が既に `restore_caller_env` を済ませている。ただし、その後の `_cmd_keep` が `version_env.apply` で `os.environ` を M にそろえる。そのため `run_guarded` は `run` を呼ぶ前に `os.environ` の写しを取り、`go_back` へはその写しを渡す
 - 例外の受け口は `start.py` に置く。`cli.main` の中に置くと、M のモジュールの import の失敗を受けられない
 - 照合の合う `handoff.json` がある間は、`run_guarded` が出力を `keep-back.out` へ向け、見守りのループに入るときに戻す。入口の失敗の例外の文に接続先の URL が載っても、`run.log` に入らないようにするためである
 - ループに入ったことは、`upgrade_handoff` のプロセス内のフラグで伝える
-- 今の `keep.run` は `hold_lock` の後を `with lock:` で囲むので、`_Keeper.__init__`（`run_down_told` の DB の読み取りなど）や `arrive` の例外で、`run_guarded` に届く前に `--lock-fd` のディスクリプタが閉じる。閉じると `go_back` の `read_handoff` が `same_lock_fd` の照合に外れ、`no_handoff` で終わって N へ戻れない。`with lock:` の外へ出すだけでは足りない。`hold_lock` は引き継いだディスクリプタを `os.fdopen` のファイルオブジェクトにして返し、そのオブジェクトは `keep.run` のローカル変数である。そのため、例外の traceback が捨てられた時点（たとえば `SQLAlchemyError` を `cli.main` の `STOPPABLE` の except 節で受けて抜けた時点）でオブジェクトが解放され、ディスクリプタも閉じる。そこで次の 2 つを決める
+- 今の `keep.run` は、`hold_lock` の後を `with lock:` で囲む。そのため、`_Keeper.__init__`（`run_down_told` の DB の読み取りなど）や `arrive` の例外で、ディスクリプタが閉じる。閉じるのは `--lock-fd` のディスクリプタで、`run_guarded` に届く前である。閉じると `go_back` の `read_handoff` が `same_lock_fd` の照合に外れ、`no_handoff` で終わって N へ戻れない。`with lock:` の外へ出すだけでは足りない。`hold_lock` は引き継いだディスクリプタを `os.fdopen` のファイルオブジェクトにして返し、そのオブジェクトは `keep.run` のローカル変数である。そのため、例外の traceback が捨てられた時点でオブジェクトが解放され、ディスクリプタも閉じる。たとえば、`SQLAlchemyError` を `cli.main` の `STOPPABLE` の except 節で受けて抜けた時点である。そこで次の 2 つを決める
   - `hold_lock` は、引き継いだディスクリプタを `os.fdopen(fd, "a+", encoding="utf-8", closefd=False)` で開く。ファイルオブジェクトが解放されても、閉じても、ディスクリプタは閉じない。ディスクリプタはプロセスの終わり（または `execv` の後の新しいプロセス）まで開いたままで、排他もその間持たれる。自分で開いた排他のファイル（`--lock-fd` が無い起動）は今のまま `closefd=True` でよい。移行でない起動なので、戻る経路が無いためである
   - `keep.run` は、`_Keeper` の作成と `arrive` を終えるまでを `with lock:` の外に置き、`with lock:` で囲むのはループの間だけにする
-- `hold_lock` は引き継いだディスクリプタを `execv` で継承しない設定にしているので、`go_back` は `execv` の前に、`--lock-fd` のディスクリプタを継承する設定（`os.set_inheritable(fd, True)`）へ戻す
+- `hold_lock` は、引き継いだディスクリプタを `execv` で継承しない設定にしている。そのため、`go_back` は `execv` の前に、`--lock-fd` のディスクリプタを継承する設定（`os.set_inheritable(fd, True)`）へ戻す
 - `process_started` は `/proc/<pid>/stat` の起動の tick を読み、`/proc` が無ければ `ps -o lstart= -p <pid>`（`LC_ALL=C`）を読む。標準ライブラリだけで動く必要があり、psutil を使えないためである
 
 ### 異常系の処理
@@ -599,7 +605,13 @@ plugins/ndf/
 | `signal_lanes` | コマンドや宛先の失敗 | 終了コード・`failed` | `launch.upgrade` | 宛先ごとに回数を数え、間隔を空ける | `run.log` に `signal_failed` | 上限で 1 回知らせて送らない |
 | `signal_lanes` | 想定外の例外 | 不具合 | `signal_lanes` の中 | `observe` を失敗させず、分類の行を書く | `run.log` に `signal_failed` | 次の観測 |
 
-`failed_before_resume` の分類は、`durable.StoreInUse` が `lock_busy`、DBOS の起動までの例外が `dbos_init_failed`、起動の後から最初の耐久ステップまでが `recover_failed` である。
+`failed_before_resume` の分類は次のとおりである。
+
+| 失敗 | 分類 |
+| --- | --- |
+| `durable.StoreInUse` | `lock_busy` |
+| DBOS の起動までの例外 | `dbos_init_failed` |
+| 起動の後から最初の耐久ステップまで | `recover_failed` |
 
 ### 分岐の条件と結果
 
@@ -624,7 +636,7 @@ plugins/ndf/
 
 合図の送信は `observe` の再実行で打ち直されうる。ラッパーに同じ組の合図が残っていれば宛先に入らないので、重ならない。
 
-決定 3 の 5 の「外部の状態を読んでから打つ」は、実装で `launch_lane`・組み立ての Pull Request の作成・承認の後のマージを 1 つずつ読んで確かめる（設計書の「未確認のまま残ること」）。足りない耐久ステップが見つかったら、そのファイルを実装計画の対象に加える。
+決定 3 の 5 の「外部の状態を読んでから打つ」は、実装で確かめる。`launch_lane`・組み立ての Pull Request の作成・承認の後のマージを、1 つずつ読む（設計書の「未確認のまま残ること」）。足りない耐久ステップが見つかったら、そのファイルを実装計画の対象に加える。
 
 ### ログと記録の出力
 
@@ -705,7 +717,15 @@ plugins/ndf/
 - `run`
   - 副作用: `upgrade.json`
 
-`check_target` は、次の順に確かめる。ラッパーが動いている、`--to` が自分のバージョン、登録簿の行に `plan` がある、計画の形の番号が自分と同じ（`lane.format_check`）、実行のロックの持ち主が同じホストで生きていて、その根のバージョンが `--to`。`plan` の無いラッパーは `precondition` にする。合図は送り手の耐久ワークフローに結び付ける（決定 4 の 4）ので、計画の外のラッパーには `run` を作れないためである。
+`check_target` は、次の順に確かめる。
+
+1. ラッパーが動いている
+2. `--to` が自分のバージョン
+3. 登録簿の行に `plan` がある
+4. 計画の形の番号が自分と同じ（`lane.format_check`）
+5. 実行のロックの持ち主が同じホストで生きていて、その根のバージョンが `--to`
+
+`plan` の無いラッパーは `precondition` にする。合図は送り手の耐久ワークフローに結び付ける（決定 4 の 4）ので、計画の外のラッパーには `run` を作れないためである。
 
 ### 異常系の処理
 
@@ -803,7 +823,7 @@ plugins/ndf/
 | `_upgrade` | `switch_decide.py` | 新設 | `_upgrade(state: SectionState) -> Step \| None` | 止めてよい時点と作業 0 件なら `upgrade` の手 |
 | `decide` | `switch_decide.py` | 変更 | シグネチャは今のまま | 見回りでのアカウントの切り替え（利用上限の手前の切り替え）の手が出ていないときに、`_alive` が `active` を返すか、監視だけが残って止まったときの `wait_background`（`MONITOR_WAIT`）を返したら、`_upgrade` を呼ぶ |
 
-今の `_alive` は、作業が 0 件で監視だけが残る子の出力と入力が `relay.stall`（1,800 秒）止まると、`active` ではなく `wait_background`（`MONITOR_WAIT`）を返す。`ndf lanes wait` などを監視として残して 30 分以上待っているレーンは、この分岐に当たる。そのため `decide` は、この分岐でも `_upgrade` を呼び、`upgrade` の手が返れば `wait_background` より先にそれを使う。監視の待ちを返すのは `_upgrade` が None を返したときだけである。作業が 1 件以上残る止まり（`found.count` がある）は今のまま `wait_background` で、`_upgrade` を呼ばない。
+今の `_alive` は、作業が 0 件で監視だけが残る子について、出力と入力が `relay.stall`（1,800 秒）止まると、`wait_background`（`MONITOR_WAIT`）を返す。`active` は返さない。`ndf lanes wait` などを監視として残して 30 分以上待っているレーンは、この分岐に当たる。そのため `decide` は、この分岐でも `_upgrade` を呼び、`upgrade` の手が返れば `wait_background` より先にそれを使う。監視の待ちを返すのは `_upgrade` が None を返したときだけである。作業が 1 件以上残る止まり（`found.count` がある）は今のまま `wait_background` で、`_upgrade` を呼ばない。
 
 `SectionState` に `upgrade_to: Optional[str]` と `upgrade_safe: bool` を足す。`Step.kind` に `upgrade` を足す（`busy="zero"`）。
 
@@ -875,10 +895,14 @@ plugins/ndf/
   - 事後条件: 子を止めるのは、起動先と管理設定を確かめ、`_stop_if_clear` の照合が通った後だけ
   - 副作用: `claude plugin list`・子の停止と起動・`upgrade.json`・`log.jsonl`
 - `_check_loaded`
-  - 事後条件: 成功なら `launched` を書き、`started` では合図を消す
+  - 事後条件: 成功なら `launched` を書く。`Section.upgrading` の状態が `started` のときは、合図も消す
   - 副作用: 失敗では子を止める
 
-`_stop_if_clear` の `allow` は、作業 0 件（今の `_BUSY_ALLOW["zero"]`）と、停止シグナルファイルが無いことと、合図の起動の ID が今の子のものであることを合わせた関数にする。
+`_stop_if_clear` の `allow` は、次の 3 つを合わせた関数にする。
+
+- 作業 0 件（今の `_BUSY_ALLOW["zero"]`）
+- 停止シグナルファイルが無い
+- 合図の起動の ID が今の子のものである
 
 詳細設計で決めた扱いは次のとおりである。
 
@@ -960,7 +984,15 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `_spawn_target` | `wrapper_launch.py` | 変更 | シグネチャは今のまま | 起動先を指定した起動し直しでは、失敗を `LaunchFailure` で上げる |
 
-`LaunchFailure` は `Halt` の下位の例外で、`kind`（`stopped`・`child_left`・`start_failed`）・`why`（`gate_failed`・`exe_missing`・`spawn_failed`・`child_left`）・`exit_code` を持つ。`Halt` の下位にするので、`_try` の後始末と `_start` の今の受け口を変えない。`_start` は受けた `LaunchFailure` を `self.launch_failure` に残し、`wrapper_upgrade` が読む。指定の有無は `self.pinned_launch` で持つ。
+`LaunchFailure` は `Halt` の下位の例外である。持つ項目は次の 3 つである。
+
+| 項目 | 値 |
+| --- | --- |
+| `kind` | `stopped`・`child_left`・`start_failed` |
+| `why` | `gate_failed`・`exe_missing`・`spawn_failed`・`child_left` |
+| `exit_code` | 終了コード |
+
+`Halt` の下位にするので、`_try` の後始末と `_start` の今の受け口を変えない。`_start` は受けた `LaunchFailure` を `self.launch_failure` に残し、`wrapper_upgrade` が読む。指定の有無は `self.pinned_launch` で持つ。
 
 ### 異常系の処理
 

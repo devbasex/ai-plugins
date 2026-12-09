@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5383-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5383 ）。受け入れ条件は `5383:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5383-design.md](design.md)。詳細設計書: [issue-5383-design-detail.md](design-detail.md)
+- 要求仕様: [requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5383 ）。受け入れ条件は `5383:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [design.md](design.md)。詳細設計書: [design-detail.md](design-detail.md)
 - モード: `standard`（公開インタフェースが変わり、触るファイルが 4 を超えるため、設計書と実装計画を省かない）
 
 ## 修正対象
@@ -55,7 +55,7 @@
 
 ## タスク分解
 
-分け方と順番の理由: 種類は不具合（レーンの起動し直しは機能追加の部分）なので、最初に、耐久ワークフローの入口の後でも名前 `ndf` が起動した側の古い `bin` を指す不具合を再現するテストを置く。続く順は、依存の向き（共有の部品 → 使う側 → 受け手）に合わせる。
+分け方と順番の理由: 種類は不具合である（レーンの起動し直しは機能追加の部分）。そのため、最初に不具合を再現するテストを置く。不具合は、耐久ワークフローの入口の後でも、名前 `ndf` が起動した側の古い `bin` を指すことである。続く順は、依存の向き（共有の部品 → 使う側 → 受け手）に合わせる。
 
 1. 環境をそろえる規則（`version_env`）を先に作る。見守りプロセス・耐久ワークフロー・中継のすべてがこの規則を読むためである
 2. 進行の側を、残りを止める → 移ってよいかの確かめ → N での継続の順に積む。残りを止める関数（`stop_tree`）は移行の手と N での継続の両方が使い、N での継続は移行の確かめが書く `handoff.json` を読むためである
@@ -66,7 +66,7 @@
 ### Task 1: 耐久ワークフローの入口の後でも `ndf` が古い `bin` を指す不具合の再現テスト
 
 - **対象ファイル:** `plugins/ndf/tests/progress/test_plan_keep.py`
-- **変更内容:** `PATH` の先頭が N の `bin` で、`NDF_CALLER_PATH` も N を指す環境から `lanes keep`・`lanes run` の入口に入ったとき、子へ渡す環境で `shutil.which("ndf")` が自分の根の `bin/ndf` を返すことを縛るテストを足す
+- **変更内容:** 次の振る舞いを縛るテストを足す。`PATH` の先頭が N の `bin` で、`NDF_CALLER_PATH` も N を指す環境から、`lanes keep`・`lanes run` の入口に入る。そのとき、子へ渡す環境で `shutil.which("ndf")` が自分の根の `bin/ndf` を返す
 - **満たす受け入れ条件:** 5383:1・5383:2
 - **進め方:** 失敗するテストを書き、直す前のコードで落ちることを確かめてコミットする
 
@@ -101,7 +101,7 @@
 ### Task 6: 外部へ操作する耐久ステップが、済んだ操作を打ち直さないことを確かめる
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/run.py`・`plugins/ndf/tests/progress/test_plan_run_upgrade.py`
-- **変更内容:** レーンの起動（`launch_lane`）・組み立ての Pull Request の作成・承認の後のマージの各耐久ステップが、打つ前に外部の状態を読むかを 1 つずつ確かめる（設計書の「未確認のまま残ること」）。確かめがあるものはテストだけを足し、無いものに足す。`run.py` の外のファイルを直すことになったら、このタスクの変更内容に足す理由を書く
+- **変更内容:** 次の各耐久ステップが、打つ前に外部の状態を読むかを 1 つずつ確かめる（設計書の「未確認のまま残ること」）。対象は、レーンの起動（`launch_lane`）・組み立ての Pull Request の作成・承認の後のマージである。確かめがあるものはテストだけを足し、無いものに足す。`run.py` の外のファイルを直すことになったら、このタスクの変更内容に足す理由を書く
 - **満たす受け入れ条件:** 5383:8
 - **進め方:** 失敗するテスト（設計書のテスト設計の 8・決定 3 の行。外部の状態は偽の口で与える）→ 通す最小の実装 → 整理
 
@@ -115,21 +115,21 @@
 ### Task 8: 確かめた入口へ移り、移った先で移行元を読む
 
 - **対象ファイル:** `plugins/ndf/src/ndf/upgrade_handoff.py::handoff_path`・`plugins/ndf/src/ndf/upgrade_handoff.py::read_handoff`・`plugins/ndf/src/ndf/upgrade_handoff.py::same_lock_fd`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::Upgrade`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::arrive`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::child_env`・`plugins/ndf/src/ndf/progress/plan/keep_leftover.py::assembling`・`plugins/ndf/src/ndf/progress/plan/keep.py`・`plugins/ndf/src/ndf/progress/plan/keep_decide.py`・`plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_status`・`plugins/ndf/contracts/limits/parallel-run.upgrade.json`・`plugins/ndf/src/ndf/contracts/limits.py`・`plugins/ndf/contracts/schemas/limits.schema.json`・`plugins/ndf/contracts/domains/ndf-files.json`・`plugins/ndf/tests/progress/test_plan_keep.py`
-- **変更内容:** 移行の手は、子を止める前に導入済みの入口を読み直し、確かめた入口と同じときだけ移る。`execve` の引数は `lanes keep <計画> --lock-fd <fd>` だけにし、環境は確かめた入口の根で `version_env.align` したものを渡す（決定 1。この変更を含まない古いバージョンへ戻すときも移行先の `ndf` を打たせるため）。`OSError` なら N のまま子を起動し直す（決定 6 の 1・3）。`lanes status` は移ってよい結果を返すときに `handoff.json` を書き、M の見守りプロセスは照合が合うときだけ移行元として読んで入口への到達の行を書く（決定 6 の 2、決定 8）。子へ `NDF_UPGRADE_FROM`・`NDF_UPGRADE_ATTEMPT` を渡す。上限の設定 `parallel-run.upgrade` を新設する。子の子孫に組み立てのプランがある間は、`lanes status` を打たず移行しない（決定 3 の 7。`assembling` と `needs_probe`）
+- **変更内容:** 移行の手は、子を止める前に導入済みの入口を読み直し、確かめた入口と同じときだけ移る。`execve` の引数は `lanes keep <計画> --lock-fd <fd>` だけにし、環境は確かめた入口の根で `version_env.align` したものを渡す（決定 1。この変更を含まない古いバージョンへ戻すときも移行先の `ndf` を打たせるため）。`OSError` なら N のまま子を起動し直す（決定 6 の 1・3）。`lanes status` は、移ってよい結果を返すときに `handoff.json` を書く。M の見守りプロセスは、照合が合うときだけ移行元として読み、入口への到達の行を書く（決定 6 の 2、決定 8）。子へ `NDF_UPGRADE_FROM`・`NDF_UPGRADE_ATTEMPT` を渡す。上限の設定 `parallel-run.upgrade` を新設する。子の子孫に組み立てのプランがある間は、`lanes status` を打たず移行しない（決定 3 の 7。`assembling` と `needs_probe`）
 - **満たす受け入れ条件:** 5383:4・5383:8・5383:14・5383:15
 - **進め方:** 失敗するテスト（設計書のテスト設計の 4・決定 1 の古いバージョンへ戻す移行、8・決定 3 の組み立てのプランが走る間の待ち、14 の入口の確かめ、14・決定 6 の引数の形と `handoff.json` の照合、15・決定 8 の試みと入口への到達の行）→ 通す最小の実装 → 整理
 
 ### Task 9: 確かめの期間に M の子が動かなければ N の子で続ける
 
 - **対象ファイル:** `plugins/ndf/src/ndf/upgrade_handoff.py::read_hold`・`plugins/ndf/src/ndf/upgrade_handoff.py::write_hold`・`plugins/ndf/src/ndf/upgrade_handoff.py::next_hold`・`plugins/ndf/src/ndf/upgrade_handoff.py::retry_seconds`・`plugins/ndf/src/ndf/progress/plan/keep_output.py`・`plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::save_hold`・`plugins/ndf/src/ndf/progress/plan/keep.py`・`plugins/ndf/src/ndf/progress/plan/keep_decide.py`・`plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_status`・`plugins/ndf/tests/progress/test_plan_keep.py`
-- **変更内容:** 確かめの期間の子の出力を 0600 の一時ファイルへつなぎ、分類と終了コードだけを `run.log` に書く（決定 8）。期間の中で M の子が上限まで失敗したら、`handoff.json` の N の `bin/ndf` から子を起動し、`hold.json` に保留と次に試す時刻を書く（決定 6 の 5〜7）。`lanes status` は保留中の M について形の番号に `hold`（次に試す時刻と上限に達したか）を足す。見守りプロセスは `held` を受けたら次に試す時刻まで `lanes status` を打たず（時刻は壁時計の秒で比べる）、上限なら打ち直さず、そのバージョンを知らせていなければ `upgrade_failed` を 1 回書く。保留の状態は `hold.json` の `version` が自分のときだけ作る。`fall_back` と `retry_new` で失敗の回数を 0 に戻す。`retry_new` は、子の子孫に組み立てのプランがある間は選ばない（決定 3 の 7）。確かめの期間を越えた M の子は `settle` で `hold.json` を消し、N の子は `settle_origin` で `hold.json` を残して出力の写しだけを始める。`_read_outcome` を消して `summary` を写さない
+- **変更内容:** 確かめの期間の子の出力を 0600 の一時ファイルへつなぎ、分類と終了コードだけを `run.log` に書く（決定 8）。期間の中で M の子が上限まで失敗したら、`handoff.json` の N の `bin/ndf` から子を起動し、`hold.json` に保留と次に試す時刻を書く（決定 6 の 5〜7）。`lanes status` は保留中の M について形の番号に `hold`（次に試す時刻と上限に達したか）を足す。見守りプロセスは `held` を受けたら、次に試す時刻まで `lanes status` を打たない（時刻は壁時計の秒で比べる）。上限なら打ち直さない。そのバージョンを知らせていなければ、`upgrade_failed` を 1 回書く。保留の状態は `hold.json` の `version` が自分のときだけ作る。`fall_back` と `retry_new` で失敗の回数を 0 に戻す。`retry_new` は、子の子孫に組み立てのプランがある間は選ばない（決定 3 の 7）。確かめの期間を越えた M の子は `settle` で `hold.json` を消し、N の子は `settle_origin` で `hold.json` を残して出力の写しだけを始める。`_read_outcome` を消して `summary` を写さない
 - **満たす受け入れ条件:** 5383:6・5383:14・5383:15
 - **進め方:** 失敗するテスト（設計書のテスト設計の 6・決定 8 の子の出力、14 の N での継続、14・決定 6 の保留の試し直しと見守りプロセスの入れ替わり、N での継続の前に照会しないこと）→ 通す最小の実装 → 整理
 
 ### Task 10: M の見守りプロセスが入口で失敗したら N へ戻る
 
 - **対象ファイル:** `plugins/ndf/bin/ndf`・`plugins/ndf/bin/start.py`・`plugins/ndf/bin/keep_back.py`・`plugins/ndf/src/ndf/progress/plan/keep.py::run`・`plugins/ndf/src/ndf/progress/plan/keep.py::hold_lock`・`plugins/ndf/tests/bin/test_start.py`
-- **変更内容:** `bin/ndf` は依存の用意の失敗で、uv の終了コード・理由・引数を `exec python3 -I` で `start.sync_failed` へ渡すだけにする。`sync_failed` は、`lanes keep`・`lanes run` では uv の出力を載せず `deps_missing` と終了コードだけを返し、`lanes keep <計画> --lock-fd <fd>` なら `keep_back.go_back` を呼ぶ。分岐を Python の関数に置き、bash を起動せずにテストで確かめる。`start.py` は `lanes keep` の入口の例外を受け、照合の合う `handoff.json` があれば `hold.json` を書いて N へ戻る（決定 6 の 4、決定 8）。`hold_lock` は引き継いだディスクリプタを `closefd=False` で開き、`keep.run` は、ループに入る前の例外では排他のディスクリプタを閉じずに上げ、戻りの `execv` の前に継承する設定へ戻す。`go_back` は Task 9 の `next_hold`（`save_hold` と同じ関数）で次の保留を作り、移り直した M の `arrive` はその回数を引き継ぐ。戻る前に、環境を `NDF_CALLER_*` から呼び出し元の値へ戻す（`run_guarded` の経路では `version_env.apply` の前の写しを使う）
+- **変更内容:** `bin/ndf` は依存の用意の失敗で、uv の終了コード・理由・引数を `exec python3 -I` で `start.sync_failed` へ渡すだけにする。`sync_failed` は、`lanes keep`・`lanes run` では uv の出力を載せず、`deps_missing` と終了コードだけを返す。`lanes keep <計画> --lock-fd <fd>` なら、`keep_back.go_back` を呼ぶ。分岐を Python の関数に置き、bash を起動せずにテストで確かめる。`start.py` は `lanes keep` の入口の例外を受け、照合の合う `handoff.json` があれば `hold.json` を書いて N へ戻る（決定 6 の 4、決定 8）。`hold_lock` は、引き継いだディスクリプタを `closefd=False` で開く。`keep.run` は、ループに入る前の例外では、排他のディスクリプタを閉じずに上げる。そして、戻りの `execv` の前に継承する設定へ戻す。`go_back` は Task 9 の `next_hold`（`save_hold` と同じ関数）で次の保留を作り、移り直した M の `arrive` はその回数を引き継ぐ。戻る前に、環境を `NDF_CALLER_*` から呼び出し元の値へ戻す（`run_guarded` の経路では `version_env.apply` の前の写しを使う）
 - **満たす受け入れ条件:** 5383:6・5383:14
 - **進め方:** 失敗するテスト（設計書のテスト設計の 6・決定 8 の `bin/ndf` の行は `start.sync_failed` を呼んで確かめる。14・決定 6 の入口の例外と依存の用意の失敗の行。`execv` と uv は偽の口で与え、bash も起動しない）→ 通す最小の実装 → 整理
 
@@ -150,7 +150,7 @@
 ### Task 13: 耐久ワークフローの入口への到達・再開・再開の前の失敗を記録する
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/run_upgrade.py::entered`・`plugins/ndf/src/ndf/progress/plan/run_upgrade.py::first_execution`・`plugins/ndf/src/ndf/progress/plan/run_upgrade.py::failed_before_resume`・`plugins/ndf/src/ndf/progress/plan/run.py`・`plugins/ndf/src/ndf/progress/plan/run_assemble.py`・`plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_run`・`plugins/ndf/tests/progress/test_plan_run_upgrade.py`
-- **変更内容:** 入口の行、記録に無い最初の耐久ステップを実行し始めたときの再開の行（子へ渡す環境で解決した `ndf` のパスとバージョンを含む）、再開の前の失敗の行（`lock_busy`・`dbos_init_failed`・`recover_failed`）を書く。`run.py` と `run_assemble.py` の耐久ステップにはデコレータを足すだけで、名前と順序は変えない（決定 8）
+- **変更内容:** 次の 3 つの行を書く。入口の行と、再開の行と、再開の前の失敗の行（`lock_busy`・`dbos_init_failed`・`recover_failed`）である。再開の行は、記録に無い最初の耐久ステップを実行し始めたときに書き、子へ渡す環境で解決した `ndf` のパスとバージョンを含む。`run.py` と `run_assemble.py` の耐久ステップにはデコレータを足すだけで、名前と順序は変えない（決定 8）
 - **満たす受け入れ条件:** 5383:2・5383:8・5383:15
 - **進め方:** 失敗するテスト（設計書のテスト設計の 8 の N の記録の再開、15・決定 8 の再開の行。DBOS は手元の SQLite で動かす）→ 通す最小の実装 → 整理
 
@@ -164,14 +164,17 @@
 ### Task 15: 切り替えの判断に `upgrade` の手を足す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/switch_decide.py`・`plugins/ndf/tests/domains/relay/test_relay_decide.py`
-- **変更内容:** `judge_signal` で合図を受理するかを決め（起動の ID・送った耐久ワークフローの生存・`to`・メジャー・次に試す時刻）、`upgrade_safe` が真で作業が 0 件のときだけ、既存の手のどれにも当たらない場合に `upgrade` の手を返す（決定 5、決定 6 のラッパーの 1〜4）
+- **変更内容:** `judge_signal` で合図を受理するかを決める（起動の ID・送った耐久ワークフローの生存・`to`・メジャー・次に試す時刻）。`upgrade` の手を返すのは、`upgrade_safe` が真で作業が 0 件で、既存の手のどれにも当たらないときだけである（決定 5、決定 6 のラッパーの 1〜4）
 - **満たす受け入れ条件:** 5383:9・5383:10・5383:11・5383:12・5383:13
 - **進め方:** 失敗するテスト（設計書のテスト設計の 9・I3、10、11・決定 6 のラッパーの部分、12、13・I4 の行）→ 通す最小の実装 → 整理
 
 ### Task 16: 確かめた起動先で同じ会話を `--resume` で起動し直す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/wrapper_upgrade.py`・`plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._relaunch`・`plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._start`・`plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._loop`・`plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._state`・`plugins/ndf/tests/domains/relay/test_relay_wrapper_upgrade.py`
-- **変更内容:** 子を止める前に導入の一覧で M を確かめて N の起動先を控え、止める直前の照合（`_stop_if_clear` の `allow`）を通してから、確かめた起動先で `--plugin-dir` を渡して起動する。管理設定の判定と、子を止める前の M の hook の仮想環境の確かめ（`_hook_ready`）と、`loaded.json` による読み込みの確かめを足し、`version_restart` の行を書く（決定 6 のラッパーの 5〜7・9、決定 8）
+- **変更内容:** 子を止める前に、導入の一覧で M を確かめ、N の起動先を控える。止める直前の照合（`_stop_if_clear` の `allow`）を通してから、確かめた起動先で `--plugin-dir` を渡して起動する。次の 3 つの確かめを足し、`version_restart` の行を書く（決定 6 のラッパーの 5〜7・9、決定 8）
+  - 管理設定の判定
+  - 子を止める前の M の hook の仮想環境の確かめ（`_hook_ready`）
+  - `loaded.json` による読み込みの確かめ
 - **満たす受け入れ条件:** 5383:9・5383:12・5383:13・5383:15
 - **進め方:** 失敗するテスト（設計書のテスト設計の 9・決定 6、12・決定 6、13・I4 の戻した後の入れ直し、14・決定 6 の `--plugin-dir` と管理設定の行）→ 通す最小の実装 → 整理
 
@@ -193,7 +196,7 @@
 
 （`ndf plan units render` が単位のファイルから表を作る。手で書かない）
 
-分け方の理由: 見込みの差分は全体で 4,500 行ほどで、1 単位の上限の 1,000 行を超えるので、タスクの依存の向きで 8 つの単位に分ける。進行の側（環境 → 残りの停止 → 移行の確かめ → N での継続）と中継の側（合図の受け口 → 送信 → 起動し直し → N での継続）を、それぞれ共有の部品から使う側への順に並べた。どの単位も単独でテストが通り、終えた後も今の振る舞いを壊さない。同じファイルを名前の指定なしに触る単位（`test_plan_keep.py`・`keep.py`・`ndf-files.json`・`run.py`・`wrapper_upgrade.py` など）の間には、どちらかを先にする依存を書いた。7 つの単位が目安の 400 行を超える（警告）。`render` の分け方の案はタスクごとに 1 単位へ割るもので、18 本の Pull Request になり、同じ `keep.py` と `test_plan_keep.py` を触る単位が直列に並ぶだけで並列には流れない。そのため、上限の 1,000 行を超えない範囲で、1 つの判断と 1 つの記録の経路が 1 単位で読み切れるまとまりを残した。
+分け方の理由: 見込みの差分は全体で 4,500 行ほどで、1 単位の上限の 1,000 行を超える。そのため、タスクの依存の向きで 8 つの単位に分ける。進行の側（環境 → 残りの停止 → 移行の確かめ → N での継続）と中継の側（合図の受け口 → 送信 → 起動し直し → N での継続）を、それぞれ共有の部品から使う側への順に並べた。どの単位も単独でテストが通り、終えた後も今の振る舞いを壊さない。同じファイルを名前の指定なしに触る単位の間には、どちらかを先にする依存を書いた（`test_plan_keep.py`・`keep.py`・`ndf-files.json`・`run.py`・`wrapper_upgrade.py` など）。7 つの単位が目安の 400 行を超える（警告）。`render` の分け方の案は、タスクごとに 1 単位へ割るもので、18 本の Pull Request になる。同じ `keep.py` と `test_plan_keep.py` を触る単位が直列に並ぶだけで、並列には流れない。そのため、上限の 1,000 行を超えない範囲で、1 つの判断と 1 つの記録の経路が 1 単位で読み切れるまとまりを残した。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
