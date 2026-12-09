@@ -34,19 +34,18 @@
     },
     {
       "id": "T3",
-      "title": "担当の実行中の印と状態を持ち、Claude Code のセッションの子孫を上限まで待ってから ndf worker run を終える",
+      "title": "ndf worker run が担当を Bash の無い Tool の組で起動し、実行中の印と終わり方の状態を持つ",
       "files": [
         "plugins/ndf/src/ndf/core/worker_busy.py",
         "plugins/ndf/src/ndf/core/worker.py::Handoff",
         "plugins/ndf/src/ndf/core/worker.py::_add_run",
         "plugins/ndf/src/ndf/core/worker.py::_cmd_run",
         "plugins/ndf/src/ndf/core/worker.py::delegate",
-        "plugins/ndf/src/ndf/adapters/claude.py::LaunchOptions",
-        "plugins/ndf/src/ndf/adapters/claude.py::_gated",
+        "plugins/ndf/src/ndf/core/worker.py::_args_for",
         "plugins/ndf/contracts/schemas/io/worker.args.schema.json",
         "plugins/ndf/tests/core/test_worker_busy.py"
       ],
-      "lines": 320,
+      "lines": 260,
       "criteria": [],
       "after": []
     },
@@ -86,6 +85,23 @@
     },
     {
       "id": "T6",
+      "title": "読み手役を立てた時点の対象のハッシュを hook で記録し、担当への指示を Bash の無い形にする",
+      "files": [
+        "plugins/ndf/src/ndf/domains/docrebuild/reader_launch.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/cli.py::reader_launched",
+        "plugins/ndf/src/ndf/domains/docrebuild/__init__.py",
+        "plugins/ndf/contracts/worker/document-rebuild-gate.md",
+        "plugins/ndf/contracts/schemas/io/document-rebuild.args.schema.json",
+        "plugins/ndf/tests/domains/docrebuild/test_reader_launch.py"
+      ],
+      "lines": 240,
+      "criteria": [],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T7",
       "title": "担当を専用の作業ディレクトリで動かし、そこと保存先の入力だけで確かめる",
       "files": [
         "plugins/ndf/src/ndf/domains/docrebuild/gate_workspace.py",
@@ -101,7 +117,8 @@
         "plugins/ndf/src/ndf/domains/docrebuild/__init__.py",
         "plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py",
         "plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate_worktree.py",
-        "plugins/ndf/tests/domains/docrebuild/test_gate_workspace.py"
+        "plugins/ndf/tests/domains/docrebuild/test_gate_workspace.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::gate_prompt"
       ],
       "lines": 480,
       "criteria": [
@@ -113,11 +130,12 @@
       "after": [
         "T2",
         "T3",
-        "T4"
+        "T4",
+        "T6"
       ]
     },
     {
-      "id": "T7",
+      "id": "T8",
       "title": "確かめた版を担当の作業ディレクトリでコミットして PR へ送り、追いつかせる条件を結果で返す",
       "files": [
         "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py",
@@ -134,37 +152,12 @@
       "criteria": [],
       "after": [
         "T5",
-        "T6"
-      ]
-    },
-    {
-      "id": "T8",
-      "title": "止まった回と送れなかった回の直しを残し、次の回が続きから始める",
-      "files": [
-        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py::keep_fix",
-        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py::read_kept",
-        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py::apply_kept",
-        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py::write_sending",
-        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py::read_sending",
-        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py::restore_start",
-        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py::drop_pr_files",
-        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::complete_check",
-        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::drive_gate",
-        "plugins/ndf/contracts/schemas/result.schema.json",
-        "plugins/ndf/contracts/schemas/io/document-rebuild.args.schema.json",
-        "plugins/ndf/contracts/schemas/io/document-rebuild.result.schema.json",
-        "plugins/ndf/tests/domains/docrebuild/test_gate_publish.py",
-        "plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate_worktree.py"
-      ],
-      "lines": 420,
-      "criteria": [],
-      "after": [
         "T7"
       ]
     },
     {
       "id": "T9",
-      "title": "追いつかせる手順と担当の作業ディレクトリでの流れを手順書と確定仕様に書く",
+      "title": "追いつかせる手順と担当の作業ディレクトリ・Tool の組での流れを手順書と確定仕様に書く",
       "files": [
         "plugins/ndf/docs/contracts/commands.md",
         "plugins/ndf/skills/development-workflow/references/approval-request.md",
@@ -187,7 +180,7 @@
       "after": []
     },
     {
-      "name": "担当の実行中の印",
+      "name": "担当の起動の Tool の組と実行中の印",
       "tasks": [
         "T3"
       ],
@@ -200,7 +193,7 @@
       ],
       "after": [
         {
-          "unit": "担当の実行中の印",
+          "unit": "担当の起動の Tool の組と実行中の印",
           "reason": "回収の条件に、担当の実行中の印（worker_busy）が空いたかを使う"
         }
       ]
@@ -218,11 +211,23 @@
       ]
     },
     {
+      "name": "読み手役を立てた時点のハッシュ",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "追いつかせる条件",
+          "reason": "同じ docrebuild/cli.py にサブコマンドを足す"
+        }
+      ]
+    },
+    {
       "name": "担当の作業ディレクトリで確かめて送る",
       "tasks": [
         "T2",
-        "T6",
-        "T7"
+        "T7",
+        "T8"
       ],
       "after": [
         {
@@ -234,12 +239,16 @@
           "reason": "担当の作業ディレクトリを、所有の記録と lock つきの worktree で作り、回収する"
         },
         {
-          "unit": "担当の実行中の印",
-          "reason": "担当が終わったかを、実行中の印の lock が空いたかで見分ける"
+          "unit": "担当の起動の Tool の組と実行中の印",
+          "reason": "担当を Tool の組で起動し、担当が終わったかを実行中の印の lock が空いたかで見分ける"
         },
         {
           "unit": "追いつかせる条件",
           "reason": "送った後に返す追いつかせる条件を、ndf progress が確かめてから設計のレビューへ戻す"
+        },
+        {
+          "unit": "読み手役を立てた時点のハッシュ",
+          "reason": "確かめの記録のハッシュを、hook が書いた行から当てはめる"
         },
         {
           "unit": "承認資料の 3 行を読めない理由",
@@ -249,15 +258,14 @@
       ]
     },
     {
-      "name": "直しの保持と再開",
+      "name": "手順書と確定仕様",
       "tasks": [
-        "T8",
         "T9"
       ],
       "after": [
         {
           "unit": "担当の作業ディレクトリで確かめて送る",
-          "reason": "残す直しは担当の作業ディレクトリの作業ファイルから作り、送る前の情報は push の流れに足す"
+          "reason": "手順書に書く ndf document-rebuild sync と確定仕様の流れは、確認の流れの実装の後に打って確かめる"
         }
       ]
     }
