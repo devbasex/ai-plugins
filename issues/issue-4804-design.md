@@ -25,7 +25,7 @@ graph TD
 - `gate` を使うテンプレートは [design-merge.json](../plugins/ndf/contracts/templates/design-merge.json) と [check.json](../plugins/ndf/contracts/templates/check.json) の 2 つである。どちらも共有のステップ `merge-gate` を引く（[parts/steps.json](../plugins/ndf/contracts/templates/parts/steps.json) 。`"run": ["{{gate}}"]`）。どちらのテンプレートも `branch` を本文で直接使い、差し込みの名前の一覧（`params`）に持つ
 - 工程（`ndf progress`）が組むプランは、`gate` に自分の起動（`["true"]`）を渡す。そのため既定値を使わない（[invoke.py](../plugins/ndf/src/ndf/progress/invoke.py) の `STAGE_GATE`）
 - 値を決める `resolve`（[route/\_\_init\_\_.py](../plugins/ndf/src/ndf/core/route/__init__.py) ）は、テンプレートの本文に現れる名前（`needed`）だけに値を求める。既定値の中に現れる名前は数えない
-- **根本原因**: 並びの差し込みを入れる処理（`_expand_list_item`）は、要素が並びの名前だけのとき、並びの値をそのまま入れる。値の要素の中の `{{名前}}` は埋めない。テンプレートの本文に直接書いた `{{branch}}` は埋まる。既定値として入った `{{branch}}` は残る
+- **根本原因**: 既定値の中の `{{名前}}` を埋める処理が無い。テンプレートの本文の差し込みは `_fill` で埋まるが、既定値は値として差し込まれるだけである。並びの値なら、並びの差し込みを入れる処理（`_expand_list_item`）が、要素が並びの名前だけのとき、並びの値をそのまま入れる。値の要素の中の `{{名前}}` は埋めない。そのため、テンプレートの本文に直接書いた `{{branch}}` は埋まり、既定値として入った `{{branch}}` は残る
 - 同じ形の箇所: 並びの既定値の中の `{{名前}}` を埋めない処理は、`_expand_list_item` の 1 か所である。文字の差し込みの既定値（並びでない値）にも、同じ欠けがある。`_fill_text` が `_PARAM.sub` で値を入れ、入れた値をもう一度は埋めないためである。今は文字の既定値に `{{…}}` を含むものが無いので、現れていない
 - 別の形の欠け（渡した値の埋め直し）: `_expand_list_item` は、要素に並びの名前のほかの字があるとき、並びの値を 1 つずつ要素へ入れた後に、その要素の全体を `_fill_text` に渡す。そのような要素の例は、[docs-ci.json](../plugins/ndf/contracts/templates/docs-ci.json) の `--test={{tests}}` と [impl.json](../plugins/ndf/contracts/templates/impl.json) の `--issue={{refs}}` である。そのため、差し込んだ値の中の `{{名前}}` も埋め直す。その名前が同じ回の値に無ければ、`_fill_text` が値を引けずに例外（`KeyError`）で止まる。利用者が `--add` で文字として渡した `{{…}}` が、別の値に変わるか、プランを組めずに止まる
 

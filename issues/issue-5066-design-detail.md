@@ -2,6 +2,11 @@
 
 構成と決定は [設計書](./issue-5066-design.md) にある。この文書は、関数の置き場所・仕様・異常系・単体テストの観点を決める。手順の順序と条件は設計書の決定に従い、ここでは繰り返さない。
 
+この文書の語を 2 つ決めておく。
+
+- 確認の担当（担当）は、`ndf document-rebuild gate` が `ndf worker run` で起動する Claude Code である。担当は自分の下で読み手役の AI を立てて文書を読ませる
+- 本文の「保存先」は、gate に `--state-dir` で渡す状態のディレクトリである。関数の表の列「保存先」は、それとは別で、関数を置くファイルを指す
+
 ## モジュールマップ
 
 ```text
@@ -22,7 +27,7 @@ plugins/ndf/src/ndf/
     └── run_review_again.py *   設計のレビューへ戻す事象
 ```
 
-依存の向き: `cli` → `gate`・`gate_workspace`・`catchup`。`gate` → `gate_workspace`・`gate_publish`・`gate_records`・`catchup`・`drive`。新設の 4 モジュールは `gate` を実行時に取り込まない（`gate_records` は型の注記にだけ使う）。`gate_workspace` → `core/converge/worktree` → `core/worker_busy`。`core/worker` → `core/worker_busy`。`progress/run`・`progress/gate/rechecking` → `progress/run_review_again` → `catchup`。
+依存の向き: `cli` → `gate`・`gate_workspace`・`catchup`。`gate` → `gate_workspace`・`gate_publish`・`gate_records`・`catchup`・`drive`。`docrebuild` に新設する 4 モジュール（`gate_workspace`・`gate_publish`・`gate_records`・`catchup`）は `gate` を実行時に取り込まない（`gate_records` は `gate` を型の注記にだけ使う）。`gate_workspace` → `core/converge/worktree` → `core/worker_busy`。`core/worker` → `core/worker_busy`。`progress/run`・`progress/gate/rechecking` → `progress/run_review_again` → `catchup`。
 
 分け方の理由: 設計書は担当の作業ディレクトリなどを `gate.py` の中に置くとしている。しかし `gate.py`（868 行）に全部を足すと、行数の上限（1000 行）を超える。そこで、確認の流れと判定を `gate.py` に残し、Git とファイルの操作を役割ごとに分ける。`progress/run.py`（1000 行）と `core/worker.py`（989 行）も同じ理由で、足す処理を別のモジュールに置く。
 
@@ -103,7 +108,7 @@ plugins/ndf/src/ndf/
 
 `Workspace` は `repo`・`store`・`state_dir`・`check`・`pr`・`head` を持つ。場所は `<保存先>/worktree-<確認の ID>` で、作る前に決まる。
 
-`Workspace.ensure` の副作用: 所有の記録を書き、worktree を作る。`Workspace.close` の副作用: lock を外し、worktree・実行中の印と状態のファイル・記録を消す。
+`Workspace.ensure` の副作用: 所有の記録を書き、worktree を作る。`Workspace.close` の副作用: worktree の lock（`git worktree add --lock` で掛けたもの）を外し、worktree・実行中の印と状態のファイル・記録を消す。
 
 ### 異常系の処理
 
@@ -151,7 +156,7 @@ plugins/ndf/src/ndf/
 
 ### 内部のデータと定数
 
-`Owned` は、ホスト・確認の ID・worktree の場所・保存先・元の head・状態（`creating`・`created`・`unlocking`）・push を確かめたコミットを持つ。置き場は `places.resolve("gate-worktrees", cwd)`（メインディレクトリの `.ndf/var/state/gate-worktrees`。追跡せず、持ち主だけが読める）である。lock の Tool の名前は `document-rebuild-gate` にする。
+`Owned` は、ホスト・確認の ID・worktree の場所・保存先・元の head・状態（`creating`・`created`・`unlocking`）・push を確かめたコミットを持つ。置き場は `places.resolve("gate-worktrees", cwd)`（メインディレクトリの `.ndf/var/state/gate-worktrees`。追跡せず、持ち主だけが読める）である。lock の Tool の名前は `document-rebuild-gate` にする。状態は、worktree を作る前に `creating`、作れたら `created` を書く。`unlocking` は、`remove_owned` が worktree の lock を外す直前に書く。lock を外してから削除を終えるまでに落ちた回の worktree を、回収が `same_owner` で同じ確認のものと見分けるためである。
 
 ### 異常系の処理
 
@@ -427,7 +432,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | `check_destination` | 1 つで一致 | 大文字と小文字の違い | `pushurl` の追加 |
 | `push_commit` | `pushed` | `push.followTags` でもタグを送らない | 進んだ・巻き戻った・消えたブランチで `rejected` |
 | `write_sending`・`read_sending` | 往復する | `record` が null | 壊れたファイル |
-| `keep_fix`・`read_kept` | 差分が残る | 変化が無ければ書かない | コミットと違う作業ファイルは作業ファイルが残る |
+| `keep_fix`・`read_kept` | 差分が残る | 変化が無ければ書かない | 作業ファイルがコミットと違うときは、差分を作業ファイルの中身から作る |
 | `apply_kept` | 当たる | 複数の文書 | 元の版の違い・範囲の外のパス・ぶつかり |
 | `restore_start`・`drop_pr_files` | 開始時の中身になる | 消すファイルが無い | — |
 | `write_pushed`・`push_fixed` | 記録が push の後に書かれる | 差し戻す回は読ませた行を書かない | 断られた回は記録が無い |

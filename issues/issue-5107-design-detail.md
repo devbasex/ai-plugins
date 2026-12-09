@@ -17,7 +17,7 @@ plugins/ndf/src/ndf/
 
 依存の向き: `github_report` は `github_limits` だけを使う。`github` と `github_queue` が `github_report` を使い、`github_stops` が `github_queue` と `github_report` を使う。逆向きの依存は作らない。
 
-分け方の理由: `github.py`（989 行）と `cli.py`（988 行）は、行数の上限（1000 行）に近く、足す処理が入らない。設計書は、文を作る関数を `adapters/github.py` に置くとしている。そのため `github.py` は、`github_reason`・`token_hint`・`TOKEN_ENV` を同じ名前で取り込み、呼び出し側には `github.py` の名前として見せる。`github_queue.py` は `github.py` から取り込まれる側なので、`github_report` を直接使って循環を避ける。
+分け方の理由: `github.py`（今 989 行）と `cli.py`（今 988 行）は、行数の上限（1000 行）に近く、足す処理が入らない。そこでこの設計では、文を作る関数の本体を新設の `github_report.py` に置く。設計書は、これらの関数を `adapters/github.py` の名前で呼ぶと決めている。そのため `github.py` は、`github_reason`・`token_hint`・`TOKEN_ENV` を同じ名前で取り込み、呼び出し側には `github.py` の名前として見せる。`github_queue.py` は `github.py` から取り込まれる側なので、`github_report` を直接使って循環を避ける。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -86,9 +86,9 @@ plugins/ndf/src/ndf/
 | `github_reason` | `github_report.py` | 新設 | `github_reason(exc: GitHubError) -> str` | `<操作>・<印>` と `note` を返す。`plain` があれば `plain` と `note` だけを返す |
 | `token_hint` | `github_report.py` | 新設 | `token_hint(user_only: bool = False) -> str` | `NDF_TOKEN_SOURCE` を確かめ、<CI の案内> を返す。`user_only` なら `github.token` を外した文にする |
 
-`rest_operation` の事後条件: クエリ文字列を含まない。`/repos/<owner>/<repo>` は `/repos/{owner}/{repo}`、数字だけの部分は `{number}` になる。残りの部分は、NDF が決めた API の語の一覧にあるものだけを残し、ほかは `{name}` にする。ブランチ名・ファイル名・利用者名を結果に出さないためである。
+`rest_operation` の事後条件: クエリ文字列を含まない。`/repos/<owner>/<repo>` は `/repos/{owner}/{repo}`、数字だけの部分は `{number}` になる。残りの部分は、NDF が決めた API の語の一覧（`pulls`・`git`・`refs` など、NDF が呼ぶ API のパスに出る語。`rest_operation` と同じ `github_report.py` に定数で持つ）にあるものだけを残し、ほかは `{name}` にする。ブランチ名・ファイル名・利用者名を結果に出さないためである。
 
-`github_reason` の事後条件: `str(exc)`・`exc.reasons`・一覧の外の `exc.types` を含まない。<印> は設計書の表の上の行から順に決める。
+`github_reason` の事後条件: `str(exc)`・`exc.reasons` と、設計書の決定 3 の GraphQL の誤りの種類の一覧（`FORBIDDEN`・`INSUFFICIENT_SCOPES`・`NOT_FOUND`・`RATE_LIMITED`）の外の `exc.types` を含まない。<印> は設計書の表の上の行から順に決める。
 
 `token_hint` の事後条件: 返す文は、`GH_TOKEN`・`GITHUB_TOKEN` の値を含まない。
 
@@ -112,8 +112,8 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- |
 | `rest_operation` | `GET /repos/{owner}/{repo}/pulls/{number}` になる | クエリ付き、`/` を含むブランチ名、リポジトリの外のパス | — |
 | `graphql_operation` | 名前付きの `mutation` | 名前の無い `query` | — |
-| `github_reason` | HTTP 401 の印 | 二次レート制限、決まった種類が複数、種類が一覧の外だけ、`plain`、`unreached`、`note` | 本文と未知の種類に偽の秘密を入れても現れない |
-| `token_hint` | `secrets.X \|\| github.token` が読み替わる | 未設定、`user_only` で秘密が残る場合と残らない場合 | 形に合わない値、受けた token を含む値が現れない |
+| `github_reason` | HTTP 401 の印 | 二次レート制限、決まった種類が複数、種類が決定 3 の一覧の外だけ、`plain`、`unreached`（要求が GitHub へ届かなかった誤り）、`note` | 本文と未知の種類に偽の秘密を入れても現れない |
+| `token_hint` | `NDF_TOKEN_SOURCE` が `secrets.X \|\| github.token` なら、`secrets.X（無ければ github.token）` を含む案内になる | 未設定、`user_only` で秘密が残る場合と残らない場合 | 形に合わない値、受けた token を含む値が現れない |
 
 ## 要求の送り口
 
@@ -145,7 +145,7 @@ plugins/ndf/src/ndf/
 
 満たす決定: 決定 1、決定 3、受け入れ条件 1、2、4、5、6
 
-分け方の理由: 止まりの種類と理由の文は、`_stopped_of` だけでなく公開の処理も使う。`cli.py` を取り込まずに済むモジュールに置く。
+分け方の理由: 止まりの種類と理由の文は、`cli.py` の `_stopped_of` だけでなく、`tagging.py` のリリースを公開する処理（`PublishStopped`）も使う。`cli.py` を取り込まずに済むモジュールに置く。
 
 ### 関数の仕様
 
@@ -157,7 +157,7 @@ plugins/ndf/src/ndf/
 
 ### 分岐の条件と結果
 
-上から順に見る。権限の不足は `github_queue.failure_kind` が `github_merge.PERMISSION` を返すことである。
+上から順に見る。権限の不足は `github_queue.failure_kind` が `github_merge.PERMISSION` を返すことである。種類ごとの終了コードと回し先は、結果の約束（`contracts/causes/`）が決める。権限の不足のほかの行は、これまでの分け方をそのまま残す。`assemble` と `notes` がどの GitHub の誤りでも `github` になるのは、これまでと同じである（設計書の決定 1 の代償）。
 
 | 条件 | 種類 | 終了コード |
 | --- | --- | --- |
@@ -226,4 +226,4 @@ plugins/ndf/src/ndf/
 
 分け方の理由: 出所はステップごとに違うので、`GH_TOKEN` と同じ `env` に置く。
 
-`NDF_TOKEN_SOURCE` は `${{ }}` で囲まない文字列で書く。どのステップに何を書くかは、設計書の決定 2 のとおりである。
+`NDF_TOKEN_SOURCE` は `${{ }}` で囲まない文字列で書く。囲むと、GitHub Actions が秘密の値を展開して入れてしまうためである（設計書の決定 2）。どのステップに何を書くかは、設計書の決定 2 のとおりである。

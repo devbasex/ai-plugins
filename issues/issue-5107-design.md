@@ -58,7 +58,7 @@ graph TD
 - この設計では、そのときの理由の文を、決まった案内の文と、`GitHubError` の構造化された値だけで作る。GitHub が認証を断ったか権限が足りないと答えたこと、その印（HTTP の状態か決まった GraphQL の誤りの種類。決定 3）、確かめる token の出所（決定 2）である。GitHub の応答の本文は載せない（決定 3）
 - この設計では、CI で使う token の出所は、`GH_TOKEN` を割り当てる各ステップが同じステップの環境変数 `NDF_TOKEN_SOURCE` に宣言する。NDF は、その値が決まった形に合うときだけ理由の文に載せる。決まった形とは、`secrets.<秘密の名前>` か `github.token` を `||` でつないだものである。合わなければ、値を載せずに決まった案内に戻す。NDF のコードには秘密の名前を書かない。記録を書く処理とマージする処理の案内の文も、同じ関数で作る（決定 2）
 - この設計でも、権限の不足でない GitHub の誤りの止まりの種類は、これまでと同じ分け方のままにする。`assemble`・`notes` は `github`、再試行の目安があれば `infra_wait`、ほかは `unknown` である。再試行の目安（`retry_after`）も結果に残す。理由の文だけは、権限の不足と同じく応答の本文を載せない形に変える（決定 3）
-- この設計でも、終了コードと回し先は `unknown` と `github` で同じである。CI のジョブが失敗で終えること、承認の状態を付けないこと、再試行しないこと、止まった後に conductor へ引き継ぐことは変わらない。変わるのは、結果の止まりの種類と理由の文で、人と AI が認証の失敗だと見分けられることだけである
+- この設計でも、終了コードと回し先は `unknown` と `github` で同じである。CI のジョブが失敗で終えること、承認の状態を付けないこと、再試行しないこと、止まった後に conductor へ引き継ぐことは変わらない。この設計で変わるのは、結果の止まりの種類と理由の文と、ワークフローの宣言である。権限の不足では止まりの種類が `github` になり、確かめる token が理由の文に出る。GitHub の誤りで止まったときは、権限の不足に限らず、理由の文から応答の本文が無くなる。ワークフローには、`GH_TOKEN` を割り当てるステップごとに `NDF_TOKEN_SOURCE` の宣言を足す
 
 ## 入出力のコントラクト
 
@@ -77,7 +77,7 @@ graph TD
 | REST | メソッドとパスのひな形（例: `GET /repos/{owner}/{repo}/pulls/{number}`） |
 | GraphQL | `GraphQL query` か `GraphQL mutation`（照会に名前があれば添える） |
 
-応答から作らないので、本文は入らない。要求を送る前に NDF が作った誤りは、その誤りの決まった文が <操作> を兼ねる。
+応答から作らないので、本文は入らない。要求を送る前に NDF が作った誤りでは、<操作> を別に載せず、その誤りの決まった文を 1 回だけ載せる（下の <印> の表の 1 行目）。
 
 <印> は、`GitHubError` の値で次のように決める。上の行から順に見て、最初に当たった行を使う。GraphQL の誤りの種類は、NDF が決めた種類（`FORBIDDEN`・`INSUFFICIENT_SCOPES`・`NOT_FOUND`・`RATE_LIMITED`）だけを載せる。応答に入っていたほかの種類は載せない。
 
@@ -140,7 +140,7 @@ graph TD
     | `ndf-release-reusable.yml` | `merge` のジョブのステップ（マージ `Merge the release pull request` とリリース記録 `Record the release`） | `secrets.release_token` |
 
     - どちらのワークフローも、`GH_TOKEN` を割り当てるステップを足すときは、同じステップに宣言を足す
-  - 案内の文を作る関数（`token_hint`）を 1 つ置く。置く所は、token の出所を持つ [adapters/github.py](../plugins/ndf/src/ndf/adapters/github.py) である。関数は `NDF_TOKEN_SOURCE` の値を決まった形と照らし、合うときだけ出所の文に読み替えて載せる。無いか形に合わなければ、値を載せない決まった案内にする（「入出力のコントラクト」の表）。書き手として信用される token が必要な案内のために、出所から `github.token` を外す指定を受ける
+  - 案内の文を作る関数（`token_hint`）を 1 つ置く。置く所は、token の出所を持つ [adapters/github.py](../plugins/ndf/src/ndf/adapters/github.py) である（`github.py` は行数の上限に近いので、関数の本体は新設の `adapters/github_report.py` に置き、`github.py` が同じ名前で取り込む。詳細設計のモジュールマップ）。関数は `NDF_TOKEN_SOURCE` の値を決まった形と照らし、合うときだけ出所の文に読み替えて載せる。無いか形に合わなければ、値を載せない決まった案内にする（「入出力のコントラクト」の表）。書き手として信用される token が必要な案内のために、出所から `github.token` を外す指定を受ける
   - 次の 3 つの文は、どれもこの関数の文を使う。新しい理由の文（`release/cli.py`）と、既存の 2 つの案内の文である。既存の案内は、リリース記録を書く処理（`record.py` の `require_trusted_writer`）とマージする処理（`land.py`）にある。既存の 2 つの案内は、これまでどおり「write 以上の権限を持つ利用者の token で書く」を残す。秘密の名前の部分だけを、この関数の文（`github.token` を外す指定つき）に替える。`secrets.NDF_RELEASE_TOKEN` の文字列をコードから無くす
 - 理由: 2026-12-02 には、原因が CI の秘密だと分かるまでに、関係の無い AI の CLI のログインを確かめ直した。秘密の名前まで書けば、ジョブの記録だけで更新する秘密が分かる。ただし `NDF_RELEASE_TOKEN` は ai-plugins の `release-cd.yml` だけの名前である。配布したワークフローを使うリポジトリには無い。名前をワークフローの宣言から受ければ、どのリポジトリでも、実際に割り当てた秘密の名前が出る。宣言を `GH_TOKEN` と同じステップに置くのは、ジョブによって割り当てる token が違うためである（`publish` は `github.token` だけを使う）。ワークフローの全体に 1 つ置くと、公開に失敗した利用者に使っていない秘密を確かめさせる。値の形を確かめるのは、呼び出し側が秘密の名前の代わりに `${{ secrets.X }}` と書いて秘密の値を入れても、その値を結果に出さないためである。秘密の値は `secrets.` で始まらないので、形に合わず載らない。既存の 2 つの案内も同じ関数に寄せれば、秘密の名前を変えたときに直すのはワークフローの宣言だけになる
 - 採らなかった案: 「認証が断られた」とだけ書く（どの token か分からず、2026-12-02 と同じ確かめ直しが残る）
@@ -160,7 +160,7 @@ graph TD
   - 応答を受けずに NDF 自身が作る誤りがある（token が無い・ページの上限・書き込みの順番待ちが予算に収まらないなど）。このために、`GitHubError` に応答を含まない文の欄を新しく持たせ、誤りを作る所でそこへ決まった文を書く。理由の文はこの欄だけを載せる。これまでの誤りの文（`str(exc)`）は、どの経路でも理由の文に載せない
   - 止まりの種類（`github`・`infra_wait`・`unknown`）と再試行の目安（`retry_after`）は、これまでどおり `GitHubError` の構造化された値から決める。その値は `retry_after`・`status`・`types` である。応答の本文は使わない
   - 理由の文には、どの API を呼んで断られたかを <操作>（NDF のコードが決めたメソッドとパスのひな形か GraphQL の種類）で載せる
-  - 分ける処理（`failure_kind`、マージの後処理の `NOTHING_TO_SYNC_TEXT` の見分けなど）は、これまでどおり `GitHubError` の中身を内部で使ってよい。結果に載せる文だけを、共通の整形の関数（`github_reason`。[adapters/github.py](../plugins/ndf/src/ndf/adapters/github.py) に置く）で作る。`GitHubError` を受けて別の例外や結果の文へ包み直すすべての所は、包み直す時点でこの関数を使う。`str(exc)` と `{exc}` は入れない。2026-12-07 に `release` の経路で見つけた所は次のとおりである。実装の始めに、`GitHubError` を受ける `except` 節を `grep` で洗い直し、漏れがあれば同じ形で直す
+  - 分ける処理（`failure_kind`、マージの後処理の `NOTHING_TO_SYNC_TEXT` の見分けなど）は、これまでどおり `GitHubError` の中身を内部で使ってよい。結果に載せる文だけを、共通の整形の関数（`github_reason`。[adapters/github.py](../plugins/ndf/src/ndf/adapters/github.py) の名前で呼ぶ。本体は `token_hint` と同じく `adapters/github_report.py` に置く）で作る。`GitHubError` を受けて別の例外や結果の文へ包み直すすべての所は、包み直す時点でこの関数を使う。`str(exc)` と `{exc}` は入れない。2026-12-07 に `release` の経路で見つけた所は次のとおりである。実装の始めに、`GitHubError` を受ける `except` 節を `grep` で洗い直し、漏れがあれば同じ形で直す
     - `_stopped_of`（`release/cli.py`）
     - `land_outcome.sync_stop` と、キューの項目を外さなかったときの文（`land_outcome.py`）
     - `land.py` のリリース記録と完了記録の失敗（`record_error` と `detail`）
@@ -206,7 +206,7 @@ graph TD
 | 6 | 本番ブランチ宛てでない PR では、今と同じく `not_applicable` で終え、状態を付けない | 本番ブランチ宛てでない PR を止まりや承認の判定へ回すと落ちる |
 | 決定 1 の範囲 | 上限による 403（再試行の目安あり）は、今と同じく `infra_wait` になる | 403 をすべて権限の不足にすると落ちる |
 
-関数の置き場所・仕様・異常系・単体テストの観点は [詳細設計](./issue-5107-design-detail.md) にある。
+関数の置き場所・仕様・異常系・単体テストの観点は [詳細設計](./issue-5107-design-detail.md) にある。下の「設計の結果」の表の新設の 2 つのうち、`adapters/github_report.py` は `github_reason` と `token_hint` の本体の置き場所である。`domains/release/github_stops.py` は、GitHub の誤りから止まりの種類と理由の文を決める処理を `release/cli.py` の `_stopped_of` から移す先である。表のほかのソースのファイルは、`_stopped_of` を新設のモジュールへ任せる `cli.py`、要求の送り口と NDF が応答を受けずに誤りを作る所、`GitHubError` を包み直す所と書き手の案内の所である。どのファイルで何を変えるかは詳細設計にある。ワークフローの 2 つには `NDF_TOKEN_SOURCE` の宣言を足し、テストの 2 つは期待値を直す。
 
 ## 設計の結果
 

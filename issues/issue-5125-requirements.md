@@ -12,7 +12,7 @@
 工程 デプロイ が失敗した: 承認資料の行が今の PR とマージ先の設定と違う: 提示したコミット: （行が無い）（今は 9e8b8f34…）、マージ先: （行が無い）（今は main）、設定のバージョン: （行が無い）（今は 95ca2286…）。release-steps materials で資料を作り直してから打ち直す
 ```
 
-起票者（AI）の報告では、資料には 3 つの値が書いてあった。行の書き方が、読む側の想定と違っていた。表示は「行が無い」なので、書き方が原因だとは分からなかった。
+起票者（AI）の報告では、資料には 3 つの値が書いてあり、行の書き方が読む側の想定と違っていた。止まったときの資料がどの書き方だったかは確かめていない（「今の姿」の末尾）。表示は「行が無い」なので、書き方が原因だとは分からなかった。
 
 ## 種類
 
@@ -82,9 +82,9 @@
 - [ ] 5. マージ先と設定のバージョンの行でも、受け入れ条件 1〜4 が同じように成り立つ
 - [ ] 6. 読める書き方で値が今と違うときは、今と同じく書いた値と今の値を並べて止まる（退行しない）
 - [ ] 7. 3 行とも読める書き方で今の値と同じ資料では、今と同じく 3 行の比較では止まらない（退行しない）
-      前提の確認（6・7）: `uv run --frozen --project . --all-extras pytest tests/domains/release/test_release_approval.py tests/domains/release/test_release_materials.py tests/domains/docrebuild/test_docrebuild_gate.py -q -k material` → 31 件が通った（2026-12-07、11.3.5）
+      前提の確認（6・7。今の振る舞いを既存のテストが守っていることの確かめで、件数は合否の基準ではない）: `plugins/ndf` で `uv run --frozen --project . --all-extras pytest tests/domains/release/test_release_approval.py tests/domains/release/test_release_materials.py tests/domains/docrebuild/test_docrebuild_gate.py -q -k material` → 31 件が通った（2026-12-07、11.3.5）
 - [ ] 8. 設計のゲート（`--gate design`）は、今と同じく 3 行を比べない（退行しない）
-      前提の確認: `uv run --frozen --project . --all-extras pytest tests/domains/docrebuild/test_docrebuild_gate.py -q -k 4795` → 3 件が通った（2026-12-07、11.3.5）
+      前提の確認: `plugins/ndf` で `uv run --frozen --project . --all-extras pytest tests/domains/docrebuild/test_docrebuild_gate.py -q -k 4795`（名前に課題 #4795 の番号を持つ、承認資料の 3 行を比べるテスト。設計のゲートが 3 行を比べないことの確かめを含む） → 3 件が通った（2026-12-07、11.3.5）
 
 ## 影響
 
