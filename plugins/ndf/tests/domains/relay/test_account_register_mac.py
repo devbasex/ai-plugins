@@ -73,7 +73,7 @@ def test_5138_mac_start_does_not_take_a_failed_check_as_absent(mac, kind):
 @pytest.mark.parametrize(
     "kind, cause, text",
     [
-        ("locked", "precondition", "ロックを解除"),
+        ("locked", "precondition", "security unlock-keychain"),
         ("denied", "refused", "許可されなかった"),
         ("not_found", "refused", "資格情報を Keychain に置かなかった"),
         ("unavailable", "precondition", "起動できない"),
@@ -158,7 +158,7 @@ def test_5138_mac_a_failed_write_keeps_the_state_and_a_rerun_continues(mac):
     mac.fail["write"] = "locked"
     with pytest.raises(account_login.LoginError) as exc:
         _mac_login(mac)
-    assert exc.value.kind == "precondition" and "ロックを解除" in str(exc.value)
+    assert exc.value.kind == "precondition" and "security unlock-keychain" in str(exc.value)
     pending = reg.pending_dir(mac.store, "work1")
     assert json.loads((pending / "commit.json").read_text())["stage"] == "started"
     assert _mac_item(mac, pending=True) is not None and reg.names(mac.store) == []
@@ -245,7 +245,7 @@ def test_5138_mac_a_commit_with_an_unreadable_pending_item_keeps_everything(mac,
         _mac_login(mac)
     monkeypatch.setattr(account_register, "_write_commit", real)
     mac.fail["read"] = "locked"
-    with pytest.raises(account_login.LoginError, match="ロックを解除"):
+    with pytest.raises(account_login.LoginError, match="security unlock-keychain"):
         account_login.add(mac.store, "work1", None, mac.env, now=2000.0)
     assert (reg.pending_dir(mac.store, "work1") / "commit.json").is_file() and _mac_item(mac, pending=True) is not None
 
@@ -358,7 +358,7 @@ def test_5138_mac_an_expired_pending_item_that_cannot_be_deleted_is_tried_once(m
     _mac_start(mac)
     mac.fail["delete"] = "locked"
     mac.calls.clear()
-    with pytest.raises(account_login.LoginError, match="ロックを解除"):
+    with pytest.raises(account_login.LoginError, match="security unlock-keychain"):
         account_login.add(mac.store, "work1", None, mac.env, now=5000.0)
     assert mac.calls.count("delete") == 1
 

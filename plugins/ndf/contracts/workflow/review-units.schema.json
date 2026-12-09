@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "review-units.schema.json",
   "title": "単位のファイル",
-  "description": "実装計画と組になる issues/issue-<番号の並び>-plan.units.json の形（#3702）。レビューの単位（1 本の PR として実装・レビュー・マージするタスクのまとまり）と、その依存・触るファイル・見込みの行数・満たす受け入れ条件を持つ。実行順とマージの順は依存から導くので書かない。読む側は ndf.core.plan.units_files",
+  "description": "実装計画と組になる issues/<番号の並び>/plan.units.json の形（#3702）。レビューの単位（1 本の PR として実装・レビュー・マージするタスクのまとまり）と、その依存・触るファイル・見込みの行数・満たす受け入れ条件を持つ。実行順とマージの順は依存から導くので書かない。読む側は ndf.core.plan.units_files",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "issues", "tasks", "units"],

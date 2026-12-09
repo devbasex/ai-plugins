@@ -20,7 +20,7 @@ NDF（`ndf records glossary`・`ndf records spec`）はこの形でだけ読み�
   "source": "docs/glossary/glossary.json",
   "document": "docs/glossary.md",
   "check": {
-    "paths": ["issues/*-requirements.md", "issues/*-design.md", "issues/*-design-decisions.md"],
+    "paths": ["issues/*/requirements.md", "issues/*/design.md", "issues/*/design-decisions.md", "issues/*/design-detail.md"],
     "term_sections": ["用語"]
   }
 }

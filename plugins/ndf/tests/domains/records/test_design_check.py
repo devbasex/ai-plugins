@@ -180,7 +180,7 @@ def test_blank_and_numbers() -> None:
 
 FORK = "f" * 40
 START = "s" * 40
-D1, D2, D3 = "issues/issue-1-design.md", "issues/issue-2-design.md", "issues/issue-3-design-detail.md"
+D1, D2, D3 = "issues/1/design.md", "issues/2/design.md", "issues/3/design-detail.md"
 CLEAN = "## 決定の記録\n\nA を採る\n"
 
 
@@ -249,19 +249,19 @@ def _hunk(path: str, header: str, *body: str, old: Optional[str] = None) -> str:
 
 def test_from_base_collects_added_modified_renamed_and_untracked_but_not_deleted(tmp_path: Path) -> None:
     after1 = CLEAN + "利用者が決める\n"
-    _tree(tmp_path, {D1: after1, D2: CLEAN, "issues/issue-9-design.md": CLEAN, "docs/a.md": "利用者が決める\n", D3: CLEAN})
+    _tree(tmp_path, {D1: after1, D2: CLEAN, "issues/9/design.md": CLEAN, "docs/a.md": "利用者が決める\n", D3: CLEAN})
     fake = FakeGit(
-        name_status=f"M\0{D1}\0A\0{D2}\0D\0issues/issue-5-design.md\0M\0docs/a.md\0R095\0issues/issue-7-design.md\0{D3}\0",
-        untracked="issues/issue-9-design.md\0",
-        patch=_hunk(D1, "@@ -3,0 +4 @@", "+利用者が決める") + _hunk(D3, "@@ -3 +3 @@", "-A", "+A を採る", old="issues/issue-7-design.md"),
-        before={D1: CLEAN, "issues/issue-7-design.md": "## 決定の記録\n\nA\n"},
+        name_status=f"M\0{D1}\0A\0{D2}\0D\0issues/5/design.md\0M\0docs/a.md\0R095\0issues/7/design.md\0{D3}\0",
+        untracked="issues/9/design.md\0",
+        patch=_hunk(D1, "@@ -3,0 +4 @@", "+利用者が決める") + _hunk(D3, "@@ -3 +3 @@", "-A", "+A を採る", old="issues/7/design.md"),
+        before={D1: CLEAN, "issues/7/design.md": "## 決定の記録\n\nA\n"},
     )
-    assert _base(tmp_path, fake) == {D1: frozenset({4}), D2: None, D3: frozenset({3}), "issues/issue-9-design.md": None}
+    assert _base(tmp_path, fake) == {D1: frozenset({4}), D2: None, D3: frozenset({3}), "issues/9/design.md": None}
     diff = [c for c in fake.calls if "-U0" in c]
-    assert len(diff) == 1 and diff[0][-3:] == (D1, "issues/issue-7-design.md", D3)
+    assert len(diff) == 1 and diff[0][-3:] == (D1, "issues/7/design.md", D3)
     assert all(a in diff[0] for a in ("--find-renames", "--no-ext-diff", "--no-textconv", "--no-color", "--inter-hunk-context=0"))
     assert ("-c", "core.quotePath=false") == diff[0][:2]
-    assert ("blobs", f"{FORK}:{D1}", f"{FORK}:issues/issue-7-design.md") in fake.calls
+    assert ("blobs", f"{FORK}:{D1}", f"{FORK}:issues/7/design.md") in fake.calls
     assert ("merge-base", START, "HEAD") in fake.calls
     found = design_check.check(design_check.from_base(tmp_path, "main", "origin", git_of=lambda _: fake))  # type: ignore[arg-type,return-value]
     assert [i["name"] for i in found["items"]] == [f"{D1}:4"]
@@ -316,12 +316,12 @@ def test_pure_rename_sees_no_line(tmp_path: Path) -> None:
 
 
 def test_paths_with_spaces_and_quotes_are_bound_to_their_targets(tmp_path: Path) -> None:
-    spaced, tabbed = "issues/issue-1-design a b.md", "issues/issue-2-design\tx.md"
+    spaced, tabbed = "issues/1/design a b.md", "issues/2/design\tx.md"
     _tree(tmp_path, {spaced: CLEAN + "x\n", tabbed: CLEAN + "y\n"})
     patch = (
         f"diff --git a/{spaced} b/{spaced}\n--- a/{spaced}\t\n+++ b/{spaced}\t\n@@ -3,0 +4 @@\n+x\n"
-        'diff --git "a/issues/issue-2-design\\tx.md" "b/issues/issue-2-design\\tx.md"\n'
-        '--- "a/issues/issue-2-design\\tx.md"\n+++ "b/issues/issue-2-design\\tx.md"\n@@ -3,0 +4 @@\n+y\n'
+        'diff --git "a/issues/2/design\\tx.md" "b/issues/2/design\\tx.md"\n'
+        '--- "a/issues/2/design\\tx.md"\n+++ "b/issues/2/design\\tx.md"\n@@ -3,0 +4 @@\n+y\n'
     )
     fake = FakeGit(name_status=f"M\0{spaced}\0M\0{tabbed}\0", patch=patch, before={spaced: CLEAN, tabbed: CLEAN})
     assert _base(tmp_path, fake) == {spaced: frozenset({4}), tabbed: frozenset({4})}

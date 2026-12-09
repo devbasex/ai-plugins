@@ -21,10 +21,12 @@
 from __future__ import annotations
 
 import os
+import re
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional, TypeVar
+from urllib.parse import urlsplit, urlunsplit
 
 from ndf import identity, place_paths
 from ndf.adapters import git
@@ -35,6 +37,12 @@ from ndf.core import legacy_store
 IGNORE_ALL = "*\n"
 # 機械の状態の保存先の行と、旧位置のパスを読み替える対象の行
 VAR, STATE = "ndf-var", "ndf-state"
+# チェックアウトの識別のファイル（表 ndf-files の行）
+CHECKOUT_ID = "checkout-id"
+# スプリントの文脈で、チェックアウトの識別を持つキー（作成が書き、人に聞く一覧の保存が照らす。#5300 の決定 5）
+CONTEXT_CHECKOUT = "checkout_id"
+# `uuid.uuid4().hex` の形。チェックアウトの識別（文脈のスキーマの checkout_id と同じ）と、人に聞く一覧の識別子が使う
+UUID_HEX = re.compile(r"[0-9a-f]{32}")
 # 移し替えを済ませた共通ディレクトリ
 _MIGRATED: set[Path] = set()
 T = TypeVar("T")
@@ -89,6 +97,96 @@ def forget() -> None:
     """プロセスの中で覚えた起点と、移し替えを済ませた記録を消す。"""
     git.forget_roots()
     _MIGRATED.clear()
+
+
+def _without_userinfo(url: str) -> str:
+    """URL の userinfo（`user:token@`）を外す。トークンを DB へ残さず、トークンの入れ替えで識別を変えない。"""
+    parts = urlsplit(url)
+    if not parts.scheme or "@" not in parts.netloc:
+        # scp の形（git@host:o/r）と userinfo の無い URL はそのまま
+        return url
+    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
+
+
+def repo_id(cwd: Path) -> str:
+    """リポジトリの識別。リモート名のリモートの URL（userinfo を外す）、無ければ git の共通ディレクトリの親の絶対パス。
+
+    git の外と、主 worktree かリモート名を決められないときは `PlaceError`（パスへ代えるのはリモートが無いときだけ）。
+    """
+    return repo_ids(cwd)[0]
+
+
+def repo_ids(cwd: Path) -> tuple[str, Optional[str]]:
+    """リポジトリの識別（`repo_id` と同じ値）と、GitHub の `<所有者>/<リポジトリ>`（GitHub のリモートでなければ None）。
+
+    両方が要る呼び手が、同じリモートの URL を git から読み直さずに済むよう、1 回読んだ URL から両方を求める。"""
+    repo = git.Git(cwd)
+    try:
+        remote = repo.remote()
+    except git.GitError as exc:
+        raise PlaceError("precondition", f"{cwd} のリポジトリの識別を求められない: {exc}") from None
+    try:
+        url = repo.remote_url(remote)
+    except git.GitError:
+        # リモートの無いリポジトリ。識別に使うだけで開かないので、`--separate-git-dir` やサブモジュールでも同じ求め方にする
+        return str(common_dir(cwd).parent), None
+    return _without_userinfo(url), git.repo_of_url(url)
+
+
+def read_checkout_id(cwd: Path) -> Optional[str]:
+    """チェックアウト（メインディレクトリ）の識別。まだ作っていなければ None。worktree からもメインディレクトリのファイルを読む。
+
+    中身が識別の形（32 桁の 16 進）でなければ `PlaceError`（空や途中のファイルを識別として使わない）。"""
+    path = file_path(CHECKOUT_ID, cwd)
+    if not os.path.lexists(path):
+        return None
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        try:
+            value = os.read(fd, 64).decode("utf-8", "replace").strip()
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise PlaceError("precondition", f"チェックアウトの識別を読めない: {exc}", (path,)) from None
+    if not UUID_HEX.fullmatch(value):
+        raise PlaceError("precondition", f"チェックアウトの識別 {path} の中身が識別の形でない", (path,))
+    return value
+
+
+def publish_new(path: Path, data: bytes) -> bool:
+    """`path` が無ければ、中身を書き終えた一時のファイルを `0600` でその名前へリンクして公開する（既にあれば上書きせず偽）。
+
+    読み手が作りかけの空のファイルを見ないよう、名前は中身がそろってから付ける。"""
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            os.write(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        os.link(tmp, path)
+        return True
+    except FileExistsError:  # noqa: NDF401 ファイル: 同時に作った別の処理が先に名前を付けた。呼び手はその中身を読む
+        return False
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def checkout_id(cwd: Path) -> str:
+    """チェックアウトの識別（無作為な UUID）。無ければ、既にあれば上書きしない作り方（`0600`）で作る（#5300 の決定 5）。
+
+    値はパスもホスト名も含まないので、別のホストの同じパスの clone とも重ならない。同時に作った別の処理があれば、その値を使う。"""
+    found = read_checkout_id(cwd)
+    if found is not None:
+        return found
+    path = prepare_file(CHECKOUT_ID, cwd)
+    value = uuid.uuid4().hex
+    try:
+        made = publish_new(path, f"{value}\n".encode())
+    except OSError as exc:
+        raise PlaceError("precondition", f"チェックアウトの識別を作れない: {exc}", (path,)) from None
+    return value if made else checkout_id(cwd)
 
 
 def _identity() -> identity.PluginIdentity:

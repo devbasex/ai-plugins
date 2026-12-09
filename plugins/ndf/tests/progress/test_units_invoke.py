@@ -37,7 +37,7 @@ pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
 BRANCH = "sprint/s1"
 PROJECT = {"ci": {"required_checks": ["pytest"]}}
-PLAN = "issues/issue-3-plan.md"
+PLAN = "issues/3/plan.md"
 PLAN_WITHOUT_UNITS = "# 3: 実装計画\n\n## タスク分解\n\n### Task 1: 読む\n"
 PLAN_WITH_UNITS = """# 3: 実装計画
 
@@ -68,7 +68,7 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def _commit_plan(repo: Path, text: str) -> None:
-    (repo / "issues").mkdir(exist_ok=True)
+    (repo / PLAN).parent.mkdir(parents=True, exist_ok=True)
     (repo / PLAN).write_text(text, encoding="utf-8")
     _git(repo, "add", "issues")
     _git(repo, "commit", "-q", "-m", "plan")
@@ -179,7 +179,7 @@ def test_a_fetch_that_fails_for_another_reason_stops_before_reading_the_plans(sp
 
 
 def test_an_uncommitted_plan_without_units_does_not_stop_a_sprint_without_units(sprint, tmp_path):
-    (sprint / "issues").mkdir()
+    (sprint / PLAN).parent.mkdir(parents=True, exist_ok=True)
     (sprint / PLAN).write_text(PLAN_WITHOUT_UNITS, encoding="utf-8")
 
     assert units_invoke.prepare(_run(sprint), tmp_path / "w", sprint) is None
@@ -269,7 +269,7 @@ def test_an_uncommitted_plan_stops_a_sprint_with_units(sprint, tmp_path, change)
         _commit_plan(sprint, PLAN_WITH_UNITS)
         (sprint / PLAN).write_text(PLAN_WITH_UNITS + "\n追記\n", encoding="utf-8")
     else:
-        (sprint / "issues").mkdir()
+        (sprint / PLAN).parent.mkdir(parents=True, exist_ok=True)
         (sprint / PLAN).write_text(PLAN_WITH_UNITS, encoding="utf-8")
 
     with pytest.raises(plan_runs.UnitsStopped) as raised:
@@ -472,7 +472,7 @@ def test_resume_of_a_refused_round_skips_the_lint_only_when_the_pass_matches_the
 
 # --- 単位のファイルから流す（#3702） --------------------------------------------------------------
 
-UNIT_FILE_PATH = "issues/issue-3-plan.units.json"
+UNIT_FILE_PATH = "issues/3/plan.units.json"
 LIMITS = ud.Limits(target=400, max=1000)
 CRITERIA = {3: 2, 4: 1}
 FILE_PLAN = """# 3: 実装計画
@@ -513,7 +513,7 @@ def _unit_doc(lines: int = 10) -> dict:
 
 
 def _commit_files(repo: Path, doc: dict | None = None, plan: str = FILE_PLAN) -> str:
-    (repo / "issues").mkdir(exist_ok=True)
+    (repo / PLAN).parent.mkdir(parents=True, exist_ok=True)
     (repo / PLAN).write_text(plan, encoding="utf-8")
     if doc is not None:
         (repo / UNIT_FILE_PATH).write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
@@ -554,12 +554,12 @@ def _stopped(run: StageRun, work: Path, repo: Path) -> plan_runs.UnitsStopped:
 def test_the_lineup_from_files_follows_the_merge_order_and_keeps_the_tasks_of_each_unit():
     two = {**_unit_doc(), "issues": [3, 5]}
     two["tasks"] = [{**t, "issue": 5 if t["id"] == "T2" else 3} for t in two["tasks"]]
-    files = [ud.parse(two, "issues/issue-3-5-plan.units.json"), ud.single(4)]
+    files = [ud.parse(two, "issues/3-5/plan.units.json"), ud.single(4)]
     views = ud.judge(files, LIMITS, {3: 2, 4: 1, 5: 1}, propose=False).views
 
     reader, omitted, writer = units_files.lineup_from_files(views, files)
 
-    assert (reader.name, reader.issue, reader.plan, reader.supplemented) == ("読み手", 3, "issues/issue-3-5-plan.md", False)
+    assert (reader.name, reader.issue, reader.plan, reader.supplemented) == ("読み手", 3, "issues/3-5/plan.md", False)
     assert reader.tasks == (3, 1) and reader.task_ids == (("T3", 3), ("T1", 3))
     assert reader.criteria == ((3, 1),) and reader.after == ()
     assert (omitted.name, omitted.issue, omitted.plan, omitted.supplemented, omitted.tasks) == ("issue-4", 4, "", True, ())
@@ -590,7 +590,8 @@ def test_a_sprint_made_after_this_change_stops_when_a_table_has_no_unit_file(spr
 
 def test_a_table_beside_unit_files_of_other_issues_stops_instead_of_joining_it_into_one_unit(sprint, tmp_path):
     _commit_files(sprint, _unit_doc())
-    (sprint / "issues" / "issue-4-plan.md").write_text(PLAN_WITH_UNITS, encoding="utf-8")
+    (sprint / "issues" / "4").mkdir(parents=True, exist_ok=True)
+    (sprint / "issues" / "4" / "plan.md").write_text(PLAN_WITH_UNITS, encoding="utf-8")
     _git(sprint, "add", "issues")
     _git(sprint, "commit", "-q", "-m", "plan 4")
 
@@ -600,7 +601,7 @@ def test_a_table_beside_unit_files_of_other_issues_stops_instead_of_joining_it_i
 
 
 def test_an_uncommitted_unit_file_stops(sprint, tmp_path):
-    (sprint / "issues").mkdir()
+    (sprint / PLAN).parent.mkdir(parents=True, exist_ok=True)
     (sprint / UNIT_FILE_PATH).write_text(json.dumps(_unit_doc()), encoding="utf-8")
 
     stopped = _stopped(_run(sprint), tmp_path / "w", sprint)
@@ -806,7 +807,7 @@ def test_units_from_files_without_approval_judges_by_the_counted_criteria(sprint
 
 def test_units_from_files_turns_an_unreadable_file_into_an_invalid_stop(sprint):
     _commit_files(sprint, _unit_doc())
-    plans = [review_units_decide.PlanDoc("issues/issue-4-plan.md", {4}, PLAN_WITH_UNITS)]
+    plans = [review_units_decide.PlanDoc("issues/4/plan.md", {4}, PLAN_WITH_UNITS)]
 
     with pytest.raises(plan_runs.UnitsStopped) as raised:
         _from_files(sprint, plan_runs.SprintPlan(), lambda ns: dict(CRITERIA), plans)

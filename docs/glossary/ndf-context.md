@@ -13,7 +13,7 @@ context window の量を測り、工程境界で会話を続けるか切るか�
 | 親エージェント | — | その記録を起動したエージェント。.meta.json の toolUseId でたどる（parent_agent_id） | 起動元 | — | `docs/specifications/ndf-context-window-metrics.md` |
 | ピーク使用量 | — | 応答ごとの入力トークンの合計の最大 | 最大充填 | — | `docs/specifications/ndf-context-window-metrics.md` |
 | 合成応答 | — | API を呼ばずに Claude Code が記録へ書いた応答（message.model が <synthetic>） | 合成の応答 | — | `docs/specifications/ndf-context-window-metrics.md` |
-| カットポイント | — | context window を切ってよい 4 点。3 層ではフェーズの境になる | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
+| カットポイント | — | context window を切ってよい 4 点。Claude Code では、文脈の量が判断開始の値以上なら新しい会話へ切り替え、少なければ同じ会話で次の工程へ進む。Codex など中継の無いランタイムでは、これまでどおりこの点で会話を切り替える。3 層ではフェーズの境になる | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | ポーリング | — | 待つ間に、状態を確かめる呼び出しを繰り返すこと | — | — | `docs/specifications/ndf-token-waits-and-context-cut.md` |
 | フォアグラウンド Bash | — | run_in_background を付けずに実行する Bash。終わるまで呼び出しが返らない | 前景の Bash | — | `docs/specifications/ndf-token-waits-and-context-cut.md` |
 | コンテキスト量 | — | 1 回の API 呼び出しで読んだトークン数（input_tokens + cache_read_input_tokens + cache_creation_input_tokens） | 文脈量 | — | `docs/specifications/ndf-token-waits-and-context-cut.md` |
@@ -25,7 +25,7 @@ context window の量を測り、工程境界で会話を続けるか切るか�
 | 起動の共有処理 | — | LLM の CLI と Jev を起動する処理を集めた 4 か所（launch-cli.sh・supervise_lib/claude.py の call_claude・lib/auth.py のモデルの確認・lib/jev.py の _post）。起動の後に使用量の使用量ログへ 1 行を書く | — | — | `docs/specifications/ndf-usage-ledger-by-runtime.md` |
 | Claude の使用量ログの全体 | — | Claude の使用量の使用量ログの claude -p の行（usage）とサブエージェントの行に、行ごとの modelUsage の和から usage と親を同じくするサブエージェントの行を引いた残り（hook の効かない claude -p の中のサブエージェント）と、会話の記録だけの claude -p の会話（セッション ID が使用量ログに無いもの）を足した値。同じ呼び出しは 1 回だけ数える。トークン削減の効果を測る主な値 | — | — | `docs/specifications/ndf-usage-ledger-by-runtime.md` |
 | 会話の記録だけの呼び出し | — | 使用量の使用量ログに行が無く、Claude Code の会話の記録（~/.claude/projects/）にだけ残る claude -p の会話とサブエージェント。使用量ログができる前の分と、NDF のコードの外で打った claude -p が当たる | — | — | `docs/specifications/ndf-usage-ledger-by-runtime.md` |
-| 判断開始の値 | — | これ以上になったら hook（guard `context-limit`）が conductor に利用者の入力ごとに 1 度知らせ、conductor が次の切りどころで引継ぎ文書を書いて切る文脈の量（既定 450,000。上限の設定の `context.decide-from`）。工程の途中の Tool は止めない | — | — | `docs/specifications/ndf-context-thresholds.md` |
+| 判断開始の値 | — | これ以上になったら hook（guard `context-limit`）が conductor に利用者の入力ごとに 1 度知らせ、conductor が次の切りどころで引継ぎ文書を書いて切る文脈の量（既定 450,000。上限の設定の `context.decide-from`）。起動し直しの経路を選ぶ基準にも使う（基準の SSOT は plugins/ndf/skills/development-workflow/references/context-window.md の「起動し直しの経路」）。工程の途中の Tool は止めない | — | — | `docs/specifications/ndf-context-thresholds.md` |
 | 運用上限 | — | これ以上になったら hook が引継ぎに必要な呼び出しを除く Tool の呼び出しを止め続け、中継のラッパーが子に引継ぎを頼む文脈の量（既定 600,000。上限の設定の `context.limit`。`NDF_CONTEXT_LIMIT` で替える）。判断開始の値と組で 1 通りに働き、方針の名前を持たない | 再起動の方針、現行方式、試行方式、適用値 | — | `docs/specifications/ndf-context-thresholds.md` |
 | 容量の余白 | — | 実行環境の窓の上限（または自動圧縮が始まる量）から、次の作業・ツール結果・出力と進行の保存のために空けておく量 | — | — | `docs/specifications/ndf-context-restart-policy.md` |
 | 再起動の理由 | — | 会話を切った・止めたときの理由（`ndf relay context record --reason`）。容量・運用上限・費用・独立性・手動・カットポイントと、オーガナイザーの長い待ちの 7 つ。容量と費用は過去の行を読むために残り、今は書かない | — | — | `docs/specifications/ndf-context-thresholds.md` |

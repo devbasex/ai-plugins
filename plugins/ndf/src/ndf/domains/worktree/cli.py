@@ -81,7 +81,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     sub.add_parser("list", help=COMMANDS["list"])
     k = sub.add_parser("cleanup", help=COMMANDS["cleanup"])
-    k.add_argument("--dry-run", action="store_true", help="判断だけを出し、何も消さない")
+    k.add_argument(cli.DRY_RUN, action="store_true", help="判断だけを出し、何も消さない")
     sub.add_parser("session", help=COMMANDS["session"])
     g = sub.add_parser("guard", help=COMMANDS["guard"])
     g.add_argument("paths", nargs="*")

@@ -168,10 +168,10 @@ def _world() -> tuple[FakeHub, FakeGit]:
         ["design/issue-2489", "design/4053-parallel-design-ahead", "design/4054-4055-x", "design/feature-x", "sprint/900-x"], 100
     )]  # fmt: skip
     paths = [
-        "issues/issue-4049-4050-design.md",
-        "issues/issue-9051-design-detail.md",
+        "issues/4049-4050/design.md",
+        "issues/9051/design-detail.md",
         "issues/issue-4052-x-design.md",
-        "issues/issue-30-plan.md",
+        "issues/30/plan.md",
     ]
     return FakeHub({10: 63, 11: 63}, issues, pulls), FakeGit(paths)
 
@@ -225,7 +225,7 @@ def test_refresh_lists_open_issues_without_plan_rows_or_designs_in_priority_orde
     assert out["status"] == "ok" and out["metrics"]["reused"] is False
     assert _issues_of(out) == [5, 40, 30, 900, 4052, 3]
     assert fake.writes() == 0
-    assert git.fetched == [("origin", "main")] and git.listed == [("ls-tree", "--name-only", "origin/main", "issues/")]
+    assert git.fetched == [("origin", "main")] and git.listed == [("ls-tree", "-r", "--name-only", "origin/main", "issues/")]
     view, _ = _view(opened, pid)
     assert view.idle.listed["milestones"] == [1, 7, 63]
 
@@ -395,7 +395,7 @@ def test_refresh_reads_the_base_through_the_configured_remote(opened):
     pid = _plan(opened)
     fake, git = _world()
     _refresh(opened, pid, fake, git, extra=(1,), base=BaseRef("upstream", "main", "upstream/main"))
-    assert git.fetched == [("upstream", "main")] and git.listed[0][2] == "upstream/main"
+    assert git.fetched == [("upstream", "main")] and git.listed[0][3] == "upstream/main"
 
 
 def test_refresh_without_any_milestone_needs_the_milestone_option(opened):

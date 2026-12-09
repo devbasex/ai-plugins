@@ -203,7 +203,7 @@ def test_issue_3955_claude_first_seated_in_a_full_round_is_not_limited(wt: Path,
 
 @pytest.mark.parametrize(
     ("path", "distinction"),
-    [("issues/issue-7-design.md", True), ("issues/issue-7-requirements.md", True), ("notes.md", False)],
+    [("issues/7/design.md", True), ("issues/7/requirements.md", True), ("notes.md", False)],
 )
 def test_issue_4543_the_distinction_goes_only_with_design_documents(tmp_path: Path, monkeypatch, path: str, distinction: bool) -> None:
     """設計書か要求仕様のコピーを変える PR だけが、レビュー担当と修正担当へ書き分けの小見出しを渡す（git は起動しない）。"""
@@ -221,7 +221,7 @@ def test_issue_4543_the_distinction_goes_only_with_design_documents(tmp_path: Pa
         assert (_stripped() in prompt) is not distinction
     # 要求仕様のコピーを変える PR だけが、修正担当へコピーへの指摘の扱いを、基準の全文より前に渡す（決定 7）
     handling = criteria_decide.fixer_requirements_copy()
-    copy = path.endswith("-requirements.md")
+    copy = path.endswith("/requirements.md")
     assert handling not in review
     assert (handling in fix) is copy
     if copy:

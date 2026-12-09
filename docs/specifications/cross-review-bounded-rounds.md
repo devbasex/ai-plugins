@@ -47,7 +47,7 @@ NDF の cross-review（`ndf-cross-review`）の中の仕様である。
 - 含む: ラウンドの数え方と終わり方、状態の保存先、レビューが読む範囲、ラウンドの中のテスト、CI の失敗の入力、
   未解決の指摘の確かめ直し、新しい指摘の出所の記録、実装と設計のプランのレビューの前後の順
 - 含まない: 修正担当が結果を書かずに終わったときのやり直し、AI の自由記述の公開の扱い、重要度の下げ方、効果の指標。
-  要求仕様 [issue-4850-requirements.md](../../issues/issue-4850-requirements.md) の受け入れ条件 21〜35 が扱う
+  要求仕様 [issue-4850-requirements.md](../../issues/4850/requirements.md) の受け入れ条件 21〜35 が扱う
 
 ## 仕様
 
@@ -280,6 +280,6 @@ sandbox は、手元で実行できるリポジトリの種類を狭めるので
 
 ## 関連リンク
 
-- 要求仕様: [issue-4850-requirements.md](../../issues/issue-4850-requirements.md)・https://github.com/devbasex/ai-plugins/issues/4850
+- 要求仕様: [issue-4850-requirements.md](../../issues/4850/requirements.md)・https://github.com/devbasex/ai-plugins/issues/4850
 - 実装の PR: https://github.com/devbasex/ai-plugins/pull/4995
 - 2 ラウンド目以降の線引き: [cross-review-later-rounds-and-leftovers.md](cross-review-later-rounds-and-leftovers.md)
