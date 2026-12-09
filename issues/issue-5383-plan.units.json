@@ -1,0 +1,495 @@
+{
+  "version": 1,
+  "issues": [
+    5383
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "耐久ワークフローの入口の後でも `ndf` が古い `bin` を指す不具合の再現テスト",
+      "files": [
+        "plugins/ndf/tests/progress/test_plan_keep.py"
+      ],
+      "lines": 40,
+      "criteria": [
+        "5383:1",
+        "5383:2"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "環境をそろえる規則を共通のモジュールへ移す",
+      "files": [
+        "plugins/ndf/src/ndf/version_env.py",
+        "plugins/ndf/src/ndf/domains/relay/session_env.py",
+        "plugins/ndf/src/ndf/domains/relay/plugin_update.py::major_changed",
+        "plugins/ndf/contracts/domains/env.json",
+        "plugins/ndf/src/ndf/checks/children.json",
+        "plugins/ndf/tests/identity/test_version_env.py",
+        "plugins/ndf/tests/domains/relay/test_relay_parts.py"
+      ],
+      "lines": 380,
+      "criteria": [
+        "5383:1",
+        "5383:5",
+        "5383:6"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "見守りプロセスと耐久ワークフローの入口で環境をそろえる",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_keep",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_run",
+        "plugins/ndf/tests/progress/test_plan_keep.py"
+      ],
+      "lines": 60,
+      "criteria": [
+        "5383:1",
+        "5383:2",
+        "5383:3",
+        "5383:4"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "実行のロックの今の持ち主を返す",
+      "files": [
+        "plugins/ndf/src/ndf/core/durable_locks.py",
+        "plugins/ndf/src/ndf/core/durable.py::run_lock_path",
+        "plugins/ndf/src/ndf/core/durable.py::run_lock",
+        "plugins/ndf/tests/core/test_durable_locks.py"
+      ],
+      "lines": 150,
+      "criteria": [
+        "5383:7"
+      ],
+      "after": []
+    },
+    {
+      "id": "T5",
+      "title": "残った耐久ワークフローを照合して止める",
+      "files": [
+        "plugins/ndf/src/ndf/upgrade_handoff.py::process_started",
+        "plugins/ndf/src/ndf/upgrade_handoff.py::write_private",
+        "plugins/ndf/src/ndf/upgrade_handoff.py::log_line",
+        "plugins/ndf/src/ndf/progress/plan/keep_leftover.py",
+        "plugins/ndf/src/ndf/progress/plan/keep.py",
+        "plugins/ndf/src/ndf/progress/plan/keep_decide.py",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/tests/progress/test_plan_keep.py"
+      ],
+      "lines": 420,
+      "criteria": [
+        "5383:7",
+        "5383:8",
+        "5383:15"
+      ],
+      "after": [
+        "T3",
+        "T4"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "外部へ操作する耐久ステップが、済んだ操作を打ち直さないことを確かめる",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/tests/progress/test_plan_run_upgrade.py"
+      ],
+      "lines": 120,
+      "criteria": [
+        "5383:8"
+      ],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "メジャーバージョンが違う導入へは移らない",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/keep_decide.py",
+        "plugins/ndf/src/ndf/progress/plan/keep.py",
+        "plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::find_keeper",
+        "plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::formats_for",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_status",
+        "plugins/ndf/tests/progress/test_plan_keep.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "5383:11"
+      ],
+      "after": [
+        "T2",
+        "T5"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "確かめた入口へ移り、移った先で移行元を読む",
+      "files": [
+        "plugins/ndf/src/ndf/upgrade_handoff.py::handoff_path",
+        "plugins/ndf/src/ndf/upgrade_handoff.py::read_handoff",
+        "plugins/ndf/src/ndf/upgrade_handoff.py::same_lock_fd",
+        "plugins/ndf/src/ndf/upgrade_handoff.py::ndf_command",
+        "plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::Upgrade",
+        "plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::arrive",
+        "plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::child_env",
+        "plugins/ndf/src/ndf/progress/plan/keep.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_status",
+        "plugins/ndf/contracts/limits/parallel-run.upgrade.json",
+        "plugins/ndf/src/ndf/contracts/limits.py",
+        "plugins/ndf/contracts/schemas/limits.schema.json",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/tests/progress/test_plan_keep.py"
+      ],
+      "lines": 380,
+      "criteria": [
+        "5383:4",
+        "5383:14",
+        "5383:15"
+      ],
+      "after": [
+        "T7"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "確かめの期間に M の子が動かなければ N の子で続ける",
+      "files": [
+        "plugins/ndf/src/ndf/upgrade_handoff.py::read_hold",
+        "plugins/ndf/src/ndf/upgrade_handoff.py::write_hold",
+        "plugins/ndf/src/ndf/upgrade_handoff.py::retry_seconds",
+        "plugins/ndf/src/ndf/progress/plan/keep_output.py",
+        "plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::save_hold",
+        "plugins/ndf/src/ndf/progress/plan/keep.py",
+        "plugins/ndf/src/ndf/progress/plan/keep_decide.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_status",
+        "plugins/ndf/tests/progress/test_plan_keep.py"
+      ],
+      "lines": 480,
+      "criteria": [
+        "5383:6",
+        "5383:14",
+        "5383:15"
+      ],
+      "after": [
+        "T8"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "M の見守りプロセスが入口で失敗したら N へ戻る",
+      "files": [
+        "plugins/ndf/bin/ndf",
+        "plugins/ndf/bin/start.py",
+        "plugins/ndf/bin/keep_back.py",
+        "plugins/ndf/tests/bin/test_start.py"
+      ],
+      "lines": 250,
+      "criteria": [
+        "5383:6",
+        "5383:14"
+      ],
+      "after": [
+        "T9"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "`ndf relay upgrade` と合図のファイルを足す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/signals.py::write_upgrade",
+        "plugins/ndf/src/ndf/domains/relay/signals.py::read_upgrade",
+        "plugins/ndf/src/ndf/domains/relay/signals.py::update_upgrade",
+        "plugins/ndf/src/ndf/domains/relay/cli_upgrade.py",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::_parser",
+        "plugins/ndf/src/ndf/domains/relay/cli.py::HANDLERS",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/tests/domains/relay/test_relay_cli.py"
+      ],
+      "lines": 330,
+      "criteria": [
+        "5383:11",
+        "5383:13",
+        "5383:14"
+      ],
+      "after": [
+        "T4",
+        "T8"
+      ]
+    },
+    {
+      "id": "T12",
+      "title": "ラッパーの状態と一覧に起動したバージョンを載せ、読み込んだバージョンを記録する",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/signals.py::write_loaded",
+        "plugins/ndf/src/ndf/domains/relay/signals.py::read_loaded",
+        "plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._write_state",
+        "plugins/ndf/src/ndf/domains/relay/hub.py::listing",
+        "plugins/ndf/src/ndf/domains/hooks/guards/relay_busy.py::check",
+        "plugins/ndf/contracts/hooks/guards.json",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper_upgrade.py"
+      ],
+      "lines": 200,
+      "criteria": [
+        "5383:9",
+        "5383:15"
+      ],
+      "after": [
+        "T11"
+      ]
+    },
+    {
+      "id": "T13",
+      "title": "耐久ワークフローの入口への到達・再開・再開の前の失敗を記録する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_upgrade.py::entered",
+        "plugins/ndf/src/ndf/progress/plan/run_upgrade.py::first_execution",
+        "plugins/ndf/src/ndf/progress/plan/run_upgrade.py::failed_before_resume",
+        "plugins/ndf/src/ndf/progress/plan/run.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_run",
+        "plugins/ndf/tests/progress/test_plan_run_upgrade.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "5383:2",
+        "5383:8",
+        "5383:15"
+      ],
+      "after": [
+        "T3",
+        "T5",
+        "T6"
+      ]
+    },
+    {
+      "id": "T14",
+      "title": "耐久ワークフローが観測の中でレーンへ合図を送る",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::upgrade_targets",
+        "plugins/ndf/src/ndf/progress/plan/run_upgrade.py::signal_lanes",
+        "plugins/ndf/src/ndf/progress/plan/run.py::observe",
+        "plugins/ndf/src/ndf/progress/lane/launch.py::upgrade",
+        "plugins/ndf/tests/progress/test_plan_run_upgrade.py"
+      ],
+      "lines": 300,
+      "criteria": [
+        "5383:10",
+        "5383:11",
+        "5383:13"
+      ],
+      "after": [
+        "T11",
+        "T13"
+      ]
+    },
+    {
+      "id": "T15",
+      "title": "切り替えの判断に `upgrade` の手を足す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/switch_decide.py",
+        "plugins/ndf/tests/domains/relay/test_relay_decide.py"
+      ],
+      "lines": 200,
+      "criteria": [
+        "5383:9",
+        "5383:10",
+        "5383:11",
+        "5383:12",
+        "5383:13"
+      ],
+      "after": [
+        "T2",
+        "T11"
+      ]
+    },
+    {
+      "id": "T16",
+      "title": "確かめた起動先で同じ会話を `--resume` で起動し直す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/wrapper_upgrade.py",
+        "plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._relaunch",
+        "plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._start",
+        "plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._loop",
+        "plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._state",
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper_upgrade.py"
+      ],
+      "lines": 450,
+      "criteria": [
+        "5383:9",
+        "5383:12",
+        "5383:13",
+        "5383:15"
+      ],
+      "after": [
+        "T12",
+        "T15"
+      ]
+    },
+    {
+      "id": "T17",
+      "title": "M で起動できないレーンを N で同じ会話のまま続ける",
+      "files": [
+        "plugins/ndf/src/ndf/domains/relay/wrapper_launch.py",
+        "plugins/ndf/src/ndf/domains/relay/wrapper_upgrade.py",
+        "plugins/ndf/tests/domains/relay/test_relay_wrapper_upgrade.py"
+      ],
+      "lines": 300,
+      "criteria": [
+        "5383:6",
+        "5383:14",
+        "5383:15"
+      ],
+      "after": [
+        "T16"
+      ]
+    },
+    {
+      "id": "T18",
+      "title": "手順書を手で起動し直さなくてもそろう振る舞いに合わせる",
+      "files": [
+        "plugins/ndf/skills/development-workflow/references/parallel.md",
+        "plugins/ndf/skills/development-workflow/references/relay.md"
+      ],
+      "lines": 40,
+      "criteria": [],
+      "after": [
+        "T14",
+        "T17"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "環境をそろえる",
+      "tasks": [
+        "T1",
+        "T2",
+        "T3"
+      ],
+      "after": []
+    },
+    {
+      "name": "残った耐久ワークフローを止める",
+      "tasks": [
+        "T4",
+        "T5",
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "環境をそろえる",
+          "reason": "同じ test_plan_keep.py を触る。止めた後に起動する子は、入口でそろえた環境で動く必要がある"
+        }
+      ]
+    },
+    {
+      "name": "移ってよいかの確かめ",
+      "tasks": [
+        "T7",
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "残った耐久ワークフローを止める",
+          "reason": "移行の手が stop_tree で旧版の子を止める。keep.py・keep_decide.py・ndf-files.json・test_plan_keep.py も触る"
+        }
+      ]
+    },
+    {
+      "name": "N での継続と戻り",
+      "tasks": [
+        "T9",
+        "T10"
+      ],
+      "after": [
+        {
+          "unit": "移ってよいかの確かめ",
+          "reason": "N での継続が handoff.json と確かめた入口を読む。keep.py・cli.py の _cmd_status・test_plan_keep.py も触る"
+        }
+      ]
+    },
+    {
+      "name": "合図の受け口",
+      "tasks": [
+        "T11",
+        "T12"
+      ],
+      "after": [
+        {
+          "unit": "残った耐久ワークフローを止める",
+          "reason": "ndf relay upgrade が実行のロックの持ち主（run_holder）を読む"
+        },
+        {
+          "unit": "移ってよいかの確かめ",
+          "reason": "同じ ndf-files.json を触る"
+        }
+      ]
+    },
+    {
+      "name": "合図を送る",
+      "tasks": [
+        "T13",
+        "T14"
+      ],
+      "after": [
+        {
+          "unit": "合図の受け口",
+          "reason": "送る側が ndf relay upgrade の結果の形と一覧の launched を読む"
+        },
+        {
+          "unit": "残った耐久ワークフローを止める",
+          "reason": "同じ run.py と test_plan_run_upgrade.py を触り、記録の行に upgrade_handoff.log_line を使う"
+        },
+        {
+          "unit": "環境をそろえる",
+          "reason": "同じ cli.py の _cmd_run を触る"
+        }
+      ]
+    },
+    {
+      "name": "レーンを起動し直す",
+      "tasks": [
+        "T15",
+        "T16"
+      ],
+      "after": [
+        {
+          "unit": "合図の受け口",
+          "reason": "upgrade.json・loaded.json の読み書きと、wrapper.py の状態の項目を使う。同じ test_relay_wrapper_upgrade.py を触る"
+        },
+        {
+          "unit": "移ってよいかの確かめ",
+          "reason": "上限の設定 parallel-run.upgrade の loaded_seconds を読む"
+        }
+      ]
+    },
+    {
+      "name": "N で続けるレーンと手順書",
+      "tasks": [
+        "T17",
+        "T18"
+      ],
+      "after": [
+        {
+          "unit": "レーンを起動し直す",
+          "reason": "N での継続が wrapper_upgrade の起動し直しの上に積む。同じ wrapper_upgrade.py と test_relay_wrapper_upgrade.py を触る"
+        },
+        {
+          "unit": "合図を送る",
+          "reason": "手順書が合図の送信の振る舞いを書く"
+        }
+      ]
+    }
+  ]
+}
