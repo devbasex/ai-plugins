@@ -65,6 +65,12 @@ def _id_name_of(ticket: Ticket, key: str) -> Optional[dict[str, Any]]:
     return None if ident is None and name is None else dict(id=ident, name=name)
 
 
+def _name_of(ticket: Ticket, key: str) -> Optional[str]:
+    """`<key>_name` の値（無ければ `None`）。"""
+    found = _id_name_of(ticket, key)
+    return None if found is None else found["name"]
+
+
 def _human_body(description: str) -> str:
     """棚卸しが読み書きする本文。NDF のまとまりを除いた人が書いた部分（まとまりの前の文と後ろの文）。"""
     split = issue_body.split_body(description)
@@ -100,7 +106,7 @@ def closed_since(ctx: TicketsContext, since: str) -> list[dict[str, Any]]:
     """`since`（ISO 8601）以降に閉じた、設定のプロジェクトのチケットの番号と対象バージョンの名前。"""
     found = read.ticket_list(ctx, dict(project_id=ctx.cfg.project, status_id="closed", closed_on=f">={since}"))
     return [
-        dict(number=int(t.number), milestone=None if (v := _id_name_of(t, "fixed_version")) is None else v["name"])
+        dict(number=int(t.number), milestone=_name_of(t, "fixed_version"))
         for t in found
         if t.closed_on is not None and t.closed_on >= since
     ]
