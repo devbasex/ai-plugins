@@ -186,7 +186,8 @@
       ],
       "after": [
         "T5",
-        "T13"
+        "T13",
+        "T9"
       ]
     },
     {
@@ -464,6 +465,10 @@
         {
           "unit": "GitHub への参照",
           "reason": "requirements_refs と ticket_ref_hits を使い、同じ issue_values.py を後から触る"
+        },
+        {
+          "unit": "完了とクローズ",
+          "reason": "完了を返す wait が、完了とクローズが redmine の分岐を足す with_purge を呼ぶ"
         }
       ]
     },
