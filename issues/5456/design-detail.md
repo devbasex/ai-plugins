@@ -202,7 +202,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `store_prefix` | `testenv_name` の要約値（SHA-1 の先頭 6 桁） | `testenv_decide.py` を読んだ | 使えない。6 桁では衝突の余地が大きく、長さの揃わない環境名を含む。要約の計算（`hashlib.sha1(..., usedforsecurity=False)`）は同じ形に揃える |
+| `store_prefix` | `testenv_name` の要約値（SHA-1 の先頭 6 桁） | `testenv_decide.py` を読んだ | 使えない。要約値は 6 桁しかなく、衝突の余地が大きい。また、要約値は環境名の末尾に付くだけで、環境名そのものは長さが揃わない（`testenv_name` はリポジトリ名とブランチ名を頭に付ける）。要約の計算（`hashlib.sha1(..., usedforsecurity=False)`）は同じ形に揃える |
 
 ### 単体テストの観点
 
