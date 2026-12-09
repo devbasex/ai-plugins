@@ -12,6 +12,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.adapters.git import Git, GitError
+from ndf.core import issue_docs
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan import runner as plan_runner
 from ndf.core.plan import units_files
@@ -279,7 +280,7 @@ def _file_mismatches(
     read = [n for n in issues if n not in unread]
     parsed: dict[str, ud.UnitFile] = {}
     try:
-        old_listing = units_files.migrated_listing(approved.listing())
+        old_listing = issue_docs.migrated_listing(approved.listing())
         old_names, new_names = sorted(old_listing), sorted(listing)
         old_read = set(units_files.find_paths(approved, read, old_names).values())
         new_read = set(units_files.find_paths(now, read, new_names).values())

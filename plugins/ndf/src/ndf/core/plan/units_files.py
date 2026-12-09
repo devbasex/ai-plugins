@@ -18,7 +18,6 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters.git import END_OF_OPTIONS, Git
 from ndf.contracts import limits
-from ndf.core import issue_docs
 from ndf.core.production_merge import PROJECT_FILE
 from ndf.core.plan import inputs_decide, issue_paths, queue_decide, review_units_decide
 from ndf.core.plan import units_decide as ud
@@ -507,29 +506,15 @@ def lineup_from_files(views: Sequence[ud.View], files: Sequence[ud.UnitFile]) ->
     return tuple(units)
 
 
-def migrated_listing(listing: Mapping[str, Optional[tuple[str, str, str]]]) -> dict[str, Optional[tuple[str, str, str]]]:
-    """一覧の旧い形のパスを、`ndf records issues migrate` が移す先のパス（`issue_docs.migrated_path`）へ写す（#5449・#5484）。
-
-    移行の前に承認したスプリントでも、移した後の今のパスで承認の時点のコミットを読むためである。値（コミットの項目）は
-    元のパスのものを保つので、`read_all` は写したパスのまま旧い形の中身を読む。移す先が同じコミットに既にあれば写さない。
-    """
-    out = dict(listing)
-    for path, entry in listing.items():
-        moved = issue_docs.migrated_path(path)
-        if moved is not None and moved not in listing:
-            del out[path]
-            out[moved] = entry
-    return out
-
-
-def task_texts(tree: Tree, units: Sequence[Unit]) -> dict[str, list[str]]:
+def task_texts(
+    tree: Tree, units: Sequence[Unit], listing: Optional[Mapping[str, Optional[tuple[str, str, str]]]] = None
+) -> dict[str, list[str]]:
     """単位のキー（`unit_key`）ごとの、担当タスクの「タスク分解」の本文（依存の順）。補った単位は入らない。
 
     実装計画はまとめて 1 回で読み、1 度だけ解析する。本文が無いか、見出しが 2 つ以上あるタスクがあれば止める。
+    `listing` を渡すと、その一覧のパスでコミットを読む（移行の前のコミットを移した後のパスで読む。#5484）。
     """
     held = [u for u in units if not u.supplemented]
-    # 承認の時点のコミットが移行の前なら、旧い形の実装計画を移した後のパスで読む（#5484）
-    listing = migrated_listing(tree.listing()) if tree.commit is not None else None
     texts = tree.read_all(list(dict.fromkeys(u.plan for u in held)), listing)
     parsed = {path: task_bodies(text) if text is not None else {} for path, text in texts.items()}
     out: dict[str, list[str]] = {}

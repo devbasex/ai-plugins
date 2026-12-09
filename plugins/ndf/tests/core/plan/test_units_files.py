@@ -17,7 +17,7 @@ from ndf.adapters.git import Git
 from ndf.core.plan import cli, review_units_decide
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan import units_files as uf
-from ndf.progress import design_record, units_criteria
+from ndf.progress import design_record, units_criteria, units_invoke
 
 from . import _plan_helpers as H
 
@@ -954,7 +954,7 @@ def test_task_texts_reads_a_legacy_plan_of_the_approval_under_the_migrated_path(
     git_sandbox.sh(root, "mv", "issues/issue-7-plan.md", "issues/7/plan.md", identity=True)
     _commit(root)
 
-    got = uf.task_texts(uf.Tree(root, approved), [_plan_unit("issues/7/plan.md")])
+    got = units_invoke.approved_texts(root, approved, [_plan_unit("issues/7/plan.md")])
 
     assert got == {review_units_decide.unit_key(7, "A"): ["### Task 1: 再現テスト\n\n本文 1", "### Task 2: 直し\n\n本文 2"]}
 
@@ -965,6 +965,6 @@ def test_task_texts_prefers_the_new_path_when_the_commit_has_both(tmp_path):
     _put(root, "7/plan.md", _PLAN_WITH_TASKS)
     commit = _commit(root)
 
-    got = uf.task_texts(uf.Tree(root, commit), [_plan_unit("issues/7/plan.md")])
+    got = units_invoke.approved_texts(root, commit, [_plan_unit("issues/7/plan.md")])
 
     assert len(got[review_units_decide.unit_key(7, "A")]) == 2
