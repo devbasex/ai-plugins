@@ -143,7 +143,9 @@
         "plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::Upgrade",
         "plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::arrive",
         "plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::child_env",
+        "plugins/ndf/src/ndf/progress/plan/keep_leftover.py::assembling",
         "plugins/ndf/src/ndf/progress/plan/keep.py",
+        "plugins/ndf/src/ndf/progress/plan/keep_decide.py",
         "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_status",
         "plugins/ndf/contracts/limits/parallel-run.upgrade.json",
         "plugins/ndf/src/ndf/contracts/limits.py",
@@ -151,9 +153,10 @@
         "plugins/ndf/contracts/domains/ndf-files.json",
         "plugins/ndf/tests/progress/test_plan_keep.py"
       ],
-      "lines": 380,
+      "lines": 420,
       "criteria": [
         "5383:4",
+        "5383:8",
         "5383:14",
         "5383:15"
       ],

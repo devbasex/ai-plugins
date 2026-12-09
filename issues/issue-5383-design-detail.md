@@ -53,7 +53,7 @@ plugins/ndf/
 | `bin/ndf` | 変更 | 依存の用意の失敗を `start.sync_failed` へ渡す（分岐は持たない） | `start.py` | シェル | `stop_sync_failed`（新設） |
 | `src/ndf/core/durable_locks.py` | 変更 | 実行のロックの今の持ち主を返す | 無し（追加の依存） | モジュール | `Holder`・`uses_file`・`run_holder`（新設） |
 | `src/ndf/core/durable.py` | 変更 | ロックのパスを 1 か所で作る | `durable_locks` | モジュール | `run_lock_path`（新設）、`run_lock`（呼ぶだけ） |
-| `src/ndf/progress/plan/keep_leftover.py` | 新設 | 残った耐久ワークフローを照合して止める | `psutil`・`durable`・`upgrade_handoff` | モジュール | `judge`・`look`・`stop_tree`・`remaining`（新設） |
+| `src/ndf/progress/plan/keep_leftover.py` | 新設 | 残った耐久ワークフローを照合して止める | `psutil`・`durable`・`upgrade_handoff` | モジュール | `judge`・`look`・`stop_tree`・`remaining`・`assembling`（新設） |
 | `src/ndf/progress/plan/keep_output.py` | 新設 | 確かめの期間の子の出力を受けて分類する | `launch` | モジュール | `open_capture`・`relay_tail`・`classify`（新設） |
 | `src/ndf/progress/plan/keep_upgrade.py` | 新設 | 移行・保留・`lanes status` の項目 | `upgrade_handoff`・`version_env`・`keep_leftover` | `Upgrade` | `arrive`・`child_env`・`save_hold`・`find_keeper`・`formats_for`（新設） |
 | `src/ndf/progress/plan/keep.py` | 変更 | 見守りプロセスの手 | 上の 3 つ | `_Keeper`・`Ports` | `probe`・`_popen_run`・`_run_down_told`・`_observe_child`・`_hand_start`・`_hand_tell`・`_hand_migrate`・`run`・`hold_lock`（変更）、`_hand_stop_leftover`・`_hand_fall_back`・`_hand_retry_new`・`_hand_settle`・`_hand_settle_origin`（新設）、`_stop_child`・`_read_outcome`（削除） |
@@ -161,6 +161,7 @@ plugins/ndf/
 | `look` | `keep_leftover.py` | 新設 | `look(where: Where, plan: str, record: Path) -> Leftover \| None` | ロックの持ち主と `stopping.json` を読み、止める相手（`stoppable`）か、止められない残り（`blocked`）を返す |
 | `stop_tree` | `keep_leftover.py` | 新設 | `stop_tree(pid: int, record: Path, seconds: float) -> int` | 決定 3 の 4 の順で本体と子孫を止め、止めた子孫の数を返す |
 | `remaining` | `keep_leftover.py` | 新設 | `remaining(record: Path) -> list[int]` | `stopping.json` のうち生きている pid。0 件ならファイルを消す |
+| `assembling` | `keep_leftover.py` | 新設 | `assembling(pid: int) -> bool` | 子の子孫に、`ndf_command` で読んだ引数が `plan next` で始まるプロセス（組み立てのプラン）があるか。途中で消えた子孫は飛ばす（設計書の決定 3 の 7） |
 | `open_capture` | `keep_output.py` | 新設 | `open_capture(record: Path, serial: int) -> IO[bytes]` | `child-<回>.out` を 0600 で作る |
 | `classify` | `keep_output.py` | 新設 | `classify(path: Path, offset: int, code: int) -> tuple[str \| None, str]` | 子の出力から `metrics.outcome` と、分類の項目（`cause.kind` か `status`）と終了コードだけの理由を返す |
 | `relay_tail` | `keep_output.py` | 新設 | `relay_tail(path: Path, offset: int, log: Path) -> int` | `offset` より後の完結した行を `run.log` へ足し、次の位置を返す |
@@ -170,7 +171,7 @@ plugins/ndf/
 | `probe` | `keep.py` | 変更 | `probe(entry: Path, plan: str, cwd: Path, runner=None) -> Probe \| None` | 返りを `Probe(formats, retry_at, capped)` にする。`formats` に `held` を足す（`metrics.formats` に `hold` がある）。`held` のときだけ `retry_at`（壁時計の秒）と `capped` を `hold` の項目から入れる |
 | `_popen_run` | `keep.py` | 変更 | `_popen_run(argv, cwd: Path, out: IO[bytes], env: Mapping[str, str] \| None = None) -> Child` | 子の環境と出力先を受ける |
 | `_run_down_told` | `keep.py` | 変更 | `_run_down_told(where, plan) -> frozenset[str]` | 知らせ済みの導入済みのバージョンの集合を返す。形の番号の違いの知らせと `upgrade_failed` のリクエストの両方を数える |
-| `_observe_child` | `keep.py` | 変更 | シグネチャは今のまま | 子が無い見回りは `look`、動いていれば `relay_tail` と保留の時刻も読む |
+| `_observe_child` | `keep.py` | 変更 | シグネチャは今のまま | 子が無い見回りは `look`、動いていれば `relay_tail` と保留の時刻と、子の子孫に組み立てのプランがあるか（`assembling`）も読む。`assembling` は `needs_probe` の前に読む |
 | `_hand_start` | `keep.py` | 変更 | シグネチャは今のまま | `child_env` で起動し、確かめの期間は出力を `open_capture` へつなぐ |
 | `_hand_tell` | `keep.py` | 変更 | シグネチャは今のまま | 知らせの理由を、形の番号の違いかメジャーの違いにする |
 | `_hand_migrate` | `keep.py` | 変更 | シグネチャは今のまま | 入口を読み直して確かめた入口と違えば移らない。`stop_tree` で止め、確かめた入口の根で `version_env.align` した環境を渡して `os.execve` する。`OSError` なら N のまま続ける |
@@ -277,6 +278,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `judge`・`look` | 設計書のテスト設計の 7 の行 | 起動と同じ秒の `at`・`child-*.out` だけを開く子 | 条件を 1 つずつ外す・`AccessDenied` |
+| `assembling` | 孫の `start.py plan next <プラン>` で真 | 別のセッションに切り離した子孫・子孫 0 件 | 途中で消える子孫 |
 | `stop_tree`・`remaining` | 本体と子孫の一時停止・集め直し・記録・SIGTERM の順。本体が uv で、その子の Python が一時停止の後に子コマンドを起動しようとしても記録から漏れない | 子孫 0 件・集め直しで 1 件増える | 書けない・消える・残る |
 | `open_capture`・`classify`・`relay_tail` | 分類の行だけが `run.log` に出る | 改行の無い末尾 | 署名付き URL を含む結果 JSON・読めない |
 | `arrive`・`child_env`・`save_hold` | 設計書のテスト設計の 14 の行 | 期限ちょうど・上限の回数・`hold.json` の `version` が自分と違う（N へ戻った見守りプロセス。保留の状態を作らず、`hold.json` を残す） | 照合の外れ・書けない |
@@ -294,7 +296,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `_no_child` | `keep_decide.py` | 新設 | `_no_child(policy, state, seen) -> tuple[Step, State]` | 残りがあれば `stop_leftover` か `wait`、無ければ `start` |
-| `needs_probe` | `keep_decide.py` | 変更 | `needs_probe(state: State, installed: str \| None, now: float) -> bool` | メジャーが違えば偽。`now`（壁時計の秒）が `State.hold_until` の前なら偽 |
+| `needs_probe` | `keep_decide.py` | 変更 | `needs_probe(state: State, installed: str \| None, now: float, assembling: bool) -> bool` | メジャーが違えば偽。`now`（壁時計の秒）が `State.hold_until` の前なら偽。組み立てのプランが走っていれば偽 |
 | `decide` | `keep_decide.py` | 変更 | シグネチャは今のまま | 下の表の手を返す |
 | `_exited` | `keep_decide.py` | 変更 | シグネチャは今のまま | 確かめの期間の失敗が上限なら `fall_back` |
 | `_probed` | `keep_decide.py` | 変更 | シグネチャは今のまま | `held` は `seen.hold_retry_at` を `State.hold_until` に入れて `watch`。`seen.hold_capped` なら、`State.checked` に導入済みのバージョンを入れて判定済みにする（`checked` は真偽でなくバージョンの文字列） |
@@ -318,9 +320,9 @@ plugins/ndf/
 | `decide` | 子が計画の終わりの語で終わった | `finish`（利用者の `lanes stop` を含み、N の子を起動しない） |
 | `decide` | 確かめの期間の M の子の失敗が `attempts` 回・残りが無い | `fall_back`（`failures` を 0 に戻す） |
 | `decide` | ほかの異常終了 | 今の `wait` か `give_up` |
-| `decide` | 保留の状態がある（`hold.json` の `version` が自分）・N の子が動作中・`seen.now` が `State.hold_until` 以後・回数が上限の前 | `retry_new`（`failures` を 0 に戻す） |
+| `decide` | 保留の状態がある（`hold.json` の `version` が自分）・N の子が動作中・`seen.now` が `State.hold_until` 以後・回数が上限の前・組み立てのプランが走っていない（`seen.assembling` が偽） | `retry_new`（`failures` を 0 に戻す） |
 | `decide` | 導入済みのメジャーが違う・そのバージョンを知らせていない | `tell_format` |
-| `decide` | 形の番号が `same` | `migrate` |
+| `decide` | 形の番号が `same`・組み立てのプランが走っていない | `migrate` |
 | `decide` | `held`・上限の前 | `watch`（`hold_until` に `retry_at`。`checked` にしない） |
 | `decide` | `held`・上限に達した・そのバージョンを知らせていない | `tell_format`（種類 `upgrade_failed`。`checked` にし、`told` に足す） |
 | `decide` | `held`・上限に達した・知らせ済み | `watch`（`checked` にする） |
@@ -335,7 +337,7 @@ plugins/ndf/
 
 保留の時刻は壁時計の秒で比べる。`retry_at` は `hold.json` の壁時計の秒で、プロセスをまたいで比べるためである。一方、今の `Ports.clock` は `time.monotonic` で、子の動作の秒（`uptime`）を測るのに使っている。そのため、`Ports` に壁時計 `wall: Callable[[], float] = time.time` を足し、`_observe_child` が `Seen.now` に入れる。`keep_decide` は今と同じく時計を読まず、`Seen.now` と、`needs_probe` の引数 `now` だけを使う。`Ports.clock` を保留の比べに使わない。単調時計の値は起動からの秒で、壁時計の `retry_at` よりずっと小さいので、比べると「時刻の前」がいつまでも真になる。
 
-`Seen` には、`now: float`（壁時計の秒）と、`probe` の返りから写す `hold_retry_at: float | None`・`hold_capped: bool` を足す。`State` には `hold_until: float | None`（壁時計の秒）を足す。M の見守りプロセスの保留（`retry_new` の判定）も同じ `hold_until` を使い、`arrive` と `save_hold` が `hold.json` の `retry_at` を入れる。
+`Seen` には、`now: float`（壁時計の秒）と、`probe` の返りから写す `hold_retry_at: float | None`・`hold_capped: bool` と、子の子孫に組み立てのプランがあるか（`assembling: bool`）を足す。組み立てのプランが走る間は `needs_probe` が偽なので `lanes status` を打たず、`migrate` と `retry_new` も選ばない（設計書の決定 3 の 7）。`State` には `hold_until: float | None`（壁時計の秒）を足す。M の見守りプロセスの保留（`retry_new` の判定）も同じ `hold_until` を使い、`arrive` と `save_hold` が `hold.json` の `retry_at` を入れる。
 
 - 上限の前の `held`: `checked` にせず、`State.hold_until` に `retry_at` を入れる。`needs_probe` は、今の時刻が `hold_until` の前なら偽を返し、`lanes status` を打たない。時刻の後の見回りで打ち直し、`hold` が付かなければ移る。N へ戻った見守りプロセスがもう一度移れるのは、この打ち直しによる
 - 上限に達した `held`: 今の `different` と同じく `checked` を導入済みのバージョンにし、打ち直さない。導入済みのバージョンが変われば、今と同じく打ち直す。そのバージョンを `told` に持っていなければ、`_hand_tell` が計画のリクエスト（種類 `upgrade_failed`）を 1 回書く。上限に達したことを知らせる担当を、ここで決める。M の見守りプロセスの入口の失敗（`go_back` の経路）では、`keep_back.py` は標準ライブラリだけで動き計画のリクエストを書けないので、戻った N が書く。M の見守りプロセスが `save_hold` の後に既に書いていれば、`_run_down_told` がそのバージョンを返すので、N は二度書かない。この変更を含まない N は `held` を「形の番号が違う」と読み、今の `tell_format` の知らせを 1 回書く
@@ -356,7 +358,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `decide`・`_no_child`・`_exited`・`_probed`・`needs_probe` | 上の表の 1 行に 1 件 | 失敗が `attempts - 1` と `attempts`・バージョンが 2 回上がる・`fall_back` の後の N の子の最初の異常終了は `wait`（`give_up` でない）・`retry_new` の後の M の子の最初の失敗は `wait`・`held` の `hold_until` の前は `needs_probe` が偽で、後は真（`now` は壁時計の秒で与え、単調時計の小さな値を渡すと真にならないことも確かめる）・上限に達した `held` は打ち直さない・N の子が `stable_seconds` を越えても `hold.json` が残る | `blocked`・残りがある `fall_back` |
+| `decide`・`_no_child`・`_exited`・`_probed`・`needs_probe` | 上の表の 1 行に 1 件 | 失敗が `attempts - 1` と `attempts`・バージョンが 2 回上がる・`fall_back` の後の N の子の最初の異常終了は `wait`（`give_up` でない）・`retry_new` の後の M の子の最初の失敗は `wait`・組み立てのプランが走る間は `needs_probe` が偽で `migrate`・`retry_new` にならず、終わった次の見回りでなる・`held` の `hold_until` の前は `needs_probe` が偽で、後は真（`now` は壁時計の秒で与え、単調時計の小さな値を渡すと真にならないことも確かめる）・上限に達した `held` は打ち直さない・N の子が `stable_seconds` を越えても `hold.json` が残る | `blocked`・残りがある `fall_back` |
 
 ## 実行のロックの持ち主
 
