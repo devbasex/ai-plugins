@@ -34,6 +34,7 @@ from ndf.adapters import claude_choice
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub
 from ndf.contracts import causes, internal, result, worker_paths
+from ndf.contracts.lane_wait import TURN_END
 from ndf.contracts.worker_kinds import (
     DELIVERY,
     PRODUCT_VERSION,
@@ -216,7 +217,11 @@ def present(
         return _restart(st, v, asked, out, exc.why)
     if sent is not None:
         metrics["release_request"] = sent
-    return command.with_warnings(gate_result(q, metrics, path), before=warned)
+    got = gate_result(q, metrics, path)
+    if sent is not None and sent.get("kind") == "plan":
+        # 回答の後に耐久ワークフローが起動し直すのは計画のリクエストだけなので、そのときだけターンを終える合図を足す（#5350 の決定 4）
+        got["summary"] = f"{got['summary']}。{TURN_END}"
+    return command.with_warnings(got, before=warned)
 
 
 class _Outdated(Exception):
