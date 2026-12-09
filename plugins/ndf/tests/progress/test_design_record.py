@@ -266,6 +266,42 @@ def test_mismatches_reports_a_record_head_that_cannot_be_fetched(work):
     assert len(found) == 1 and "f" * 40 in found[0]
 
 
+def _approved_before_migration(root) -> dict:
+    """旧い形（`issues/issue-<番号>-<名前>`）で承認し、その後に新しい形へ移した作業場所の記録（#5449）。"""
+    moves = {
+        "7/plan.units.json": "issue-7-plan.units.json",
+        "8/plan.units.json": "issue-8-plan.units.json",
+        "7-8-9/design.md": "issue-7-8-9-design.md",
+    }
+    record = _record(root)
+    for new, old in moves.items():
+        git_sandbox.sh(root, "mv", f"issues/{new}", f"issues/{old}", identity=True)
+    record["review"]["head"] = _commit(root)
+    for new, old in moves.items():
+        git_sandbox.sh(root, "mv", f"issues/{old}", f"issues/{new}", identity=True)
+    _commit(root)
+    return record
+
+
+def test_mismatches_maps_the_legacy_files_of_the_approval_to_the_migrated_paths(work):
+    record = _approved_before_migration(work)
+
+    compared = dr.mismatches(record, uf.Tree(work, "HEAD"), CONTEXT)
+
+    assert compared.differences == []
+    assert compared.targets is not None
+
+
+def test_mismatches_still_names_a_content_change_across_the_migration(work):
+    record = _approved_before_migration(work)
+    _put(work, "7/plan.units.json", _unit_doc(7, lines=11))
+    _commit(work)
+
+    found = _mismatches(work, record)
+
+    assert len(found) == 1 and found[0].startswith("issues/7/plan.units.json: ") and "中身が違う" in found[0]
+
+
 def _files(root, record) -> list[ud.UnitFile]:
     tree = uf.Tree(root, record["review"]["head"])
     return [uf.load(tree, path) for path in sorted(uf.find_paths(tree, record["targets"]["issues"]).values())]
