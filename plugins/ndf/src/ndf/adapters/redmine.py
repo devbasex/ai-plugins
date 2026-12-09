@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from collections.abc import Iterator, Mapping, MutableMapping
 from enum import StrEnum, auto
@@ -225,7 +226,8 @@ class Client:
         """1 回の要求を送り、`(状態, 本文, ヘッダーを書き終えたか)` を返す。`req.ok` の状態以外は `RedmineError`。"""
         key = self._key if self._key is not None else held_key()
         if not key:
-            raise RedmineError(Kind.no_key, f"API キーが無い（環境変数 {KEY_ENV} を入れた会話で打つ）")
+            hint = "。ndf relay run が起動した会話にはキーを渡さない。キーを入れたシェルから command claude で起動した会話で打つ" if os.environ.get("NDF_RELAY_DIR") else ""
+            raise RedmineError(Kind.no_key, f"API キーが無い（環境変数 {KEY_ENV} を入れた会話で打つ{hint}）")
         url = self._base + req.path
         if req.params:
             url = str(httpx.URL(url, params=dict(req.params)))
