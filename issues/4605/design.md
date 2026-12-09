@@ -11,7 +11,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は、要求仕様書 [issue-4605-requirements.md](./issue-4605-requirements.md) にある（要求の正）。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は、要求仕様書 [issue-4605-requirements.md](requirements.md) にある（要求の正）。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 プランのテンプレートの CI の待ちは `--test={{tests}}` を持つ。しかし、`ndf progress` が差し込みを埋める出所の表には `tests` の行が無い。そのため、既定の空の並びが入る。
 
@@ -214,7 +214,7 @@ suite の種類は `kind` で分ける。
 | 決定 2（一時的な取得の失敗） | ワークフローの照会が失敗した（`aliased_partial` が読めなかったと返した）とき、分類を確定させず、`_github_stopped` と同じ停止理由（`retry_after` があれば `infra_wait`）で返す | 失敗したファイルを飛ばして `check_failed` を返すと落ちる |
 | 決定 2（読む時点と回数） | 必須のチェックがすべて通るコミットではワークフローを読まない。落ちた必須のチェックがあるコミットでは、4 ファイルを 1 回の GraphQL の要求で読み、同じ SHA の落ちを読み直しても再取得しない | パスごとに要求を送るか、読み直しのたびに取得すると、要求の回数で落ちる |
 
-詳細設計: [issue-4605-design-detail.md](./issue-4605-design-detail.md)。新設する関数が 2 つ以上あり、`HeadReader` の項目を変えるので別ファイルにした。判定の関数は `adapters/ci.py` に置く。`testing/declared.py` は、`adapters/ci.py` の名前の規則を import できないためである。理由は、詳細設計の「モジュールマップ」の分け方の理由にある。
+詳細設計: [issue-4605-design-detail.md](design-detail.md)。新設する関数が 2 つ以上あり、`HeadReader` の項目を変えるので別ファイルにした。判定の関数は `adapters/ci.py` に置く。`testing/declared.py` は、`adapters/ci.py` の名前の規則を import できないためである。理由は、詳細設計の「モジュールマップ」の分け方の理由にある。
 
 ## 設計の結果
 

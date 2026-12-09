@@ -4,9 +4,9 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4912-requirements.md](./issue-4912-requirements.md) 。課題は https://github.com/devbasex/ai-plugins/issues/4912 である。受け入れ条件は `4912:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-4912-design.md](./issue-4912-design.md)
-- 詳細設計書: [issue-4912-design-detail.md](./issue-4912-design-detail.md)
+- 要求仕様: [issue-4912-requirements.md](requirements.md) 。課題は https://github.com/devbasex/ai-plugins/issues/4912 である。受け入れ条件は `4912:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-4912-design.md](design.md)
+- 詳細設計書: [issue-4912-design-detail.md](design-detail.md)
 - モード: `standard`（スプリントの課題が 5 件あり、工程のテンプレートと設計 PR の head のブランチを変えるため）
 
 ## 修正対象
@@ -50,7 +50,7 @@
 ### Task 2: 設計 PR のブランチ名の規則を置き、設計のプランが別のブランチから PR を出して 2 つの git ref へ送る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/branch_strategy.py`・`plugins/ndf/src/ndf/progress/invoke.py`・`plugins/ndf/src/ndf/core/route/__init__.py`・`plugins/ndf/src/ndf/core/route/launch_scripts.py`・`plugins/ndf/contracts/templates/params.json`・`plugins/ndf/contracts/templates/parts/steps.json`・`design.json`・`document-review.json`・`design-pr-review.json`・`docs-ci.json`・`design-detail.json`・`implementation-plan.json`・`document-rebuild.json`・`close.json`・`fix.json`・`impl.json`・`plan-to-spec.json`・`check.json`・`merge.json`・`design-merge.json`（テンプレートはどれも `plugins/ndf/contracts/templates/` の下）・`plugins/ndf/src/ndf/core/converge/workspace.py`（新設）・`plugins/ndf/src/ndf/domains/crossrefactor/workspace.py`・`plugins/ndf/src/ndf/domains/crossreview/cli.py`・`plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`・`plugins/ndf/src/ndf/domains/crossreview/drive.py`・`plugins/ndf/src/ndf/domains/crossreview/store.py`・`plugins/ndf/src/ndf/domains/crossreview/push.py`・`plugins/ndf/src/ndf/domains/crossreview/fixer.py`・`plugins/ndf/tests/progress/test_design_pr_branch.py`・`plugins/ndf/tests/progress/test_sprint_templates.py`
-- **変更内容:** 詳細設計の「設計 PR のブランチ名の規則」「設計のプランの push と PR を読むステップ」「レビューの起動が読むブランチ」のとおりにする。`push-design` は並びのブランチすべてへ同じ HEAD を `--atomic` で 1 回に送り、2 つが同じブランチなら 1 要素の並びにする。設計 PR をレビューするときは、cross-review の起動を設計 PR の head から作った専用の作業場所で行い、修正担当の直しの SHA だけを設計 PR へ送る。専用の作業場所は同じ PR の起動のあいだ使い回す。利用者の作業場所のコミットは送らず、終えるときに設計 PR の head へ fast-forward かマージでそろえ、そろえられなければ止める（詳細設計の「レビューの起動が読むブランチ」）。範囲の外のモードでは `pr_branch` がスプリントブランチ名のままである（決定 3）。`standard`・`legacy-refactor` でも、`design/` を付けるのは設計 PR を扱う 7 つのテンプレート（`DESIGN_PR_TEMPLATES`。一覧は詳細設計の [内部のデータと定数](./issue-4912-design-detail.md#内部のデータと定数) と [設計のプランの push と PR を読むステップ](./issue-4912-design-detail.md#設計のプランの-push-と-pr-を読むステップ) を正とする）だけで、`impl`・`fix` などの `pr_branch` はスプリントブランチ名（単位のブランチ名）のままである
+- **変更内容:** 詳細設計の「設計 PR のブランチ名の規則」「設計のプランの push と PR を読むステップ」「レビューの起動が読むブランチ」のとおりにする。`push-design` は並びのブランチすべてへ同じ HEAD を `--atomic` で 1 回に送り、2 つが同じブランチなら 1 要素の並びにする。設計 PR をレビューするときは、cross-review の起動を設計 PR の head から作った専用の作業場所で行い、修正担当の直しの SHA だけを設計 PR へ送る。専用の作業場所は同じ PR の起動のあいだ使い回す。利用者の作業場所のコミットは送らず、終えるときに設計 PR の head へ fast-forward かマージでそろえ、そろえられなければ止める（詳細設計の「レビューの起動が読むブランチ」）。範囲の外のモードでは `pr_branch` がスプリントブランチ名のままである（決定 3）。`standard`・`legacy-refactor` でも、`design/` を付けるのは設計 PR を扱う 7 つのテンプレート（`DESIGN_PR_TEMPLATES`。一覧は詳細設計の [内部のデータと定数](design-detail.md#内部のデータと定数) と [設計のプランの push と PR を読むステップ](design-detail.md#設計のプランの-push-と-pr-を読むステップ) を正とする）だけで、`impl`・`fix` などの `pr_branch` はスプリントブランチ名（単位のブランチ名）のままである
 - **満たす受け入れ条件:** 4912:1・4912:2・4912:4・4912:5
 - **進め方:** 失敗するテスト（設計書のテスト設計の 1・2・4・5、範囲の外のモード、`standard` の `impl` で `pr_branch` が `branch` のままであること、レビューの起動が `pr_branch` で PR を探すこと）→ 通す最小の実装（Task 1 のテストも通る）→ 整理。受け入れ条件 5 は既存のテスト `test_a_push_after_the_approval_sends_the_gate_back_to_waiting` を変えずに通すことで確かめる
 
