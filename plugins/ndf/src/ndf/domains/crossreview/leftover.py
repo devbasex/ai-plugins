@@ -251,6 +251,11 @@ class _Filing:
     def fail(self, ident: str, reason: str) -> None:
         self.errors[ident] = reason
 
+    def fail_all(self, idents: Iterable[str], reason: str) -> None:
+        """どの識別値にも同じ理由の失敗を記録する。"""
+        for ident in idents:
+            self.fail(ident, reason)
+
     def done(self, ident: str, url: str) -> None:
         for row in self.rows[ident]:
             row[Filed.URL] = url
@@ -456,8 +461,7 @@ class _Filing:
         try:
             filer = self.port.filer_id()
         except Exception as exc:  # noqa: BLE001 ネットワーク: 起票に使う利用者を読めなければ作らない
-            for ident in idents:
-                self.fail(ident, _reason(exc))
+            self.fail_all(idents, _reason(exc))
             return None
         self.data[self.port.account_key] = list(dict.fromkeys([*self.ticket_ids(), filer]))
         self.save()
@@ -468,8 +472,8 @@ class _Filing:
             at = self.write()
         except Exception as exc:  # noqa: BLE001 ネットワーク: 記録を書けないまま作ると、打ち直しで 2 件になる
             self.unsure_post = self.record_id is None and not _refused(exc)
+            self.fail_all(idents, f"起票の記録を書けない: {_reason(exc)}")
             for ident in idents:
-                self.fail(ident, f"起票の記録を書けない: {_reason(exc)}")
                 # 作っていない識別値は、結果の書き込みに試みた記録として残さない
                 del self.entries[ident]
             self.entries.update(before)
