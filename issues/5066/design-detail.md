@@ -283,15 +283,26 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `write_targets` | `reader_launch.py` | 新設 | `write_targets(store: Path, check: str, cwd: Path, targets: Sequence[ReadTarget]) -> Path` | 対象の名前・読ませるファイルの絶対パス・ハッシュの種類（`blob` か `sha256`）と、担当の作業ディレクトリを `<確認の ID>.targets.json` に置き換えで書く |
+| `write_targets` | `reader_launch.py` | 新設 | `write_targets(store: Path, check: str, cwd: Path, width: int, targets: Sequence[ReadTarget]) -> Path` | 対象ごとの `ReadTarget` と、担当の作業ディレクトリ・リポジトリの blob の id の桁数（`width`）を `<確認の ID>.targets.json` に置き換えで書く |
 | `hook_settings` | `reader_launch.py` | 新設 | `hook_settings(store: Path, check: str) -> Path` | PreToolUse（`matcher` は `Agent`）の hook で `ndf document-rebuild reader-launched --store <置き場> --check <確認の ID>` を打つ設定を、`<確認の ID>.hooks.json` に書く。`ndf` は絶対パス（`identity.entrypoint`）で書く |
-| `record_launch` | `reader_launch.py` | 新設 | `record_launch(store: Path, check: str) -> int` | `<確認の ID>.reads.jsonl` の lock を取り、行の数 + 1 を番号として、`targets.json` の対象ごとのハッシュを 1 行足す。文書（`blob`）は担当の作業ディレクトリで `git hash-object --stdin-paths` を 1 回打って求める。承認資料と抜き出し（`sha256`）はファイルを読んで求める。番号を返す |
-| `fill_hashes` | `reader_launch.py` | 新設 | `fill_hashes(store: Path, check: str, report: Mapping[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]` | 担当の記録の各確かめの `launch` の番号の行から、その対象のハッシュを `hash` に入れた記録と、番号の行が無い確かめの欠けを返す |
+| `record_launch` | `reader_launch.py` | 新設 | `record_launch(store: Path, check: str) -> int` | `<確認の ID>.reads.jsonl` の lock を取り、行の数 + 1 を番号として、`targets.json` の対象ごとのハッシュを 1 行足す。種類ごとの求め方は下の表のとおりで、`git hash-object --stdin-paths` は 1 行につき 1 回だけ打つ。抜き出しを読ませる直してよい文書は、抜き出しの id（`part`）と全体の blob の id（`whole`）の両方を書く。番号を返す |
+| `fill_hashes` | `reader_launch.py` | 新設 | `fill_hashes(store: Path, check: str, report: Mapping[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]` | 担当の記録の各確かめの `launch` の番号の行から、その対象のハッシュを `hash` に入れた記録と、番号の行が無い確かめの欠けを返す。行に `part` と `whole` の両方がある対象は、1 回目の確かめに `part`、2 回目に `whole` を入れる |
 | `reader-launched` サブコマンド | `cli.py` | 新設 | `ndf document-rebuild reader-launched --store <置き場> --check <確認の ID>` | 標準入力（hook の入力）を読み捨て、`record_launch` を呼ぶ。hook の決まりに合わせ、許可を返さず終了コード 0 で終える |
 
 `verify_worker` は、`fill_hashes` が返した記録で、これまでの `_as_whole` と `_target_gap` を行う。`fill_hashes` の欠けは `_target_gap` の欠けに足す。
 
-`ReadTarget` は、対象の名前・読ませるファイル・ハッシュの種類を持つ。読ませるファイルは、`plan_reads` が決めた起動指示のパス（文書の全体なら担当の作業ディレクトリのファイル、抜き出しなら保存先の抜き出し、承認資料なら作業用のファイル、質問の文なら一覧）と同じにする。
+`ReadTarget` は、対象の名前・読ませるファイル・ハッシュの種類・質問のキー（種類が `key` のときだけ）・全体のファイル（抜き出しを読ませる直してよい文書のときだけ）を持つ。読ませるファイルは、`plan_reads` が決めた起動指示のパス（文書の全体なら担当の作業ディレクトリのファイル、抜き出しなら保存先の抜き出し、承認資料なら作業用のファイル、質問の文なら一覧）と同じにする。
+
+ハッシュの種類は 4 つで、今の照合（`gate.current_hash` と `gate._as_whole`）が比べる値と同じにする。
+
+| 種類 | 対象 | 求め方 | 照合する相手 |
+| --- | --- | --- | --- |
+| `blob` | 文書の全体（と、抜き出しを読ませる直してよい文書の全体のファイル） | 担当の作業ディレクトリで `git hash-object --stdin-paths` | `current_hash` の文書の blob |
+| `part` | 文書の抜き出し | 抜き出しのバイト列から `mvv.blob_id(raw, width)`（Git を起動しない。`_plan_doc` が `Read.part_blob` を求めるのと同じ関数） | `_as_whole` が全体の blob へ読み替える |
+| `sha256` | 承認資料 | ファイルを読んで SHA-256 | `current_hash` の承認資料の SHA-256 |
+| `key` | 質問の文 | `targets.json` の質問のキー（`plan.key`）を写す。ファイルは読まない | `current_hash` の質問のキー |
+
+2 回目に全体を読ませるのは、直した後の抜き出しが古い本文のままで、担当は Bash を持たず、保存先の抜き出しは守る入力なので書き換えられないからである（設計書の決定 1 の「直した文書の読ませ直し」）。担当への指示（`contracts/worker/document-rebuild-gate.md`）に、抜き出しを読ませた文書を直したら 2 回目は全体のパスを読ませると書く。
 
 副作用: `write_targets`・`hook_settings` は記録の置き場にファイルを書く。`record_launch` は `reads.jsonl` に 1 行足す。どれも担当が書ける場所（担当の作業ディレクトリと保存先）の外である。
 
@@ -309,7 +320,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `hook_settings` | `domains/hooks/registration.py`（中継の子へ `--settings` で渡す起床の hook） | 読んだ | `--settings` で hook を渡す前例。hook の入口を絶対パスで書く理由（プラグインの根の環境変数が渡らない）も同じである。設定の形は Claude Code の hook の設定で、関数は確認のものとして別に置く |
-| `record_launch` | `gate.current_hash`、`gate._digest` | `gate.py` を読んだ | 1 ファイルの計算はこの 2 つと同じ規則にする。`gate.py` を取り込まないため、`_digest` は `gate_workspace` へ移したものを使い、blob は `git hash-object --stdin-paths` でまとめて求める |
+| `record_launch` | `gate.current_hash`、`gate._digest`、`mvv.blob_id` | `gate.py`・`records/mvv.py` を読んだ | 種類ごとの計算はこの 3 つと同じ規則にする。`gate.py` を取り込まないため、`_digest` は `gate_workspace` へ移したものを使い、文書の全体の blob は `git hash-object --stdin-paths` でまとめて求め、抜き出しは `mvv.blob_id` で求める |
 | `fill_hashes` | `gate._as_whole` | 同上 | 抜き出しのハッシュから全体のハッシュへの読み替えは、これまでどおり `_as_whole` が行う |
 
 ### 単体テストの観点
@@ -317,8 +328,8 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `write_targets`・`hook_settings` | 書いた設定の hook が `Agent` にだけ当たり、`ndf` の絶対パスを打つ | 対象が 1 つ | — |
-| `record_launch` | 2 回呼ぶと番号 1・2 の行ができ、間に文書を書き換えると 2 行目のハッシュが変わる | 同時に 2 回呼んでも番号が重ならない（別の `FileLock` で順を作る） | 対象のファイルが無いとハッシュが null |
-| `fill_hashes` | `launch` の番号の行のハッシュが `hash` に入る | 抜き出しを読ませた対象 | 行の無い番号が欠けになる |
+| `record_launch` | 2 回呼ぶと番号 1・2 の行ができ、間に文書を書き換えると 2 行目のハッシュが変わる。文書の全体は `git hash-object` の値、抜き出しは `mvv.blob_id` の値、承認資料は SHA-256、質問の文は `targets.json` の質問のキーになる | 同時に 2 回呼んでも番号が重ならない（別の `FileLock` で順を作る）。抜き出しを読ませる直してよい文書は `part` と `whole` の両方が入る | 対象のファイルが無いとハッシュが null |
+| `fill_hashes` | `launch` の番号の行のハッシュが `hash` に入る | 抜き出しを読ませた対象の 1 回目の `hash` は、`_as_whole` で開始時の全体の blob に読み替わる（作った時点の抜き出しの `part` が `Read.part_blob` と一致する）。2 回目は `whole` が入り、直した後の今の blob と一致する | 行の無い番号が欠けになる |
 
 ## 読ませる文書の決め方と確かめの場所
 
