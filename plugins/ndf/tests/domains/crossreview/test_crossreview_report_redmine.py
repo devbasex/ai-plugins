@@ -40,3 +40,21 @@ def test_issue_5418_8_report_files_to_redmine_once_and_writes_only_the_reference
     assert made == [101] and github.issues == []
     assert store.read_object(path)["findings"][0]["issue"] == "redmine#101"
     assert "redmine#101" in hub.comments[-1][2] and "https://redmine" not in hub.comments[-1][2]
+
+
+def test_issue_5418_8_report_does_not_publish_the_values_of_a_broken_redmine_setting(
+    repos: Repos, tmp_path: Path, capsys, monkeypatch, hub, caplog
+) -> None:
+    _filing(monkeypatch, hub, repos, "redmine")
+    project(repos.main)
+    monkeypatch.setenv("REDMINE_URL", "http://user:pass@redmine.internal.test")
+    state_dir = tmp_path / "st"
+    path = state_dir / store.STATE_NAME.format(pr=7)
+    store.write_object(path, _left_state())
+    _report_of(state_dir, capsys)
+    comment = hub.comments[-1][2]
+    assert cli_report.REDMINE_UNREADABLE in comment
+    for written in (comment, path.read_text(encoding="utf-8")):
+        assert "redmine.internal" not in written and "user:pass" not in written
+    # 詳しい理由は手元のログにだけ出す
+    assert "REDMINE_URL" in caplog.text

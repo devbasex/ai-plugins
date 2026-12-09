@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Callable, ContextManager, NamedTuple, Optional, Protocol
@@ -13,6 +14,11 @@ from typing import Any, Callable, ContextManager, NamedTuple, Optional, Protocol
 from ndf.core import places, tracker
 from ndf.domains import tickets
 from ndf.domains.crossreview import drive_mvv, journal, leftover, report_decide, store, threads
+
+log = logging.getLogger(__name__)
+
+# Redmine の設定を読めないときの注意。PR のコメントに載るので、設定の値（URL など）を入れない。詳しい理由は手元のログに出す
+REDMINE_UNREADABLE = "直さずに残した指摘を起票していない（Redmine の設定を読めない）"
 
 
 class ReportHub(Protocol):
@@ -118,7 +124,8 @@ def _file_leftovers(held: store.Held, ref: store.StateRef, data: dict[str, Any],
         try:
             port = leftover.RedmineFiling(port, tickets.context_of(main))
         except tracker.ConfigError as exc:
-            port, note = None, f"直さずに残した指摘を起票していない（Redmine の設定を読めない: {exc}）"
+            log.warning("Redmine の設定を読めない: %s", exc)
+            port, note = None, REDMINE_UNREADABLE
     if port is None or note is not None:
         # 見送るときは元の PR のロックを取らない（取れなくても記録のコメントを書く）
         leftover.defer(data, rows, note)

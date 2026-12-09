@@ -237,14 +237,14 @@ class _Filing:
     texts: dict[str, tuple[str, str, str]] = field(default_factory=dict)
     urls: list[str] = field(default_factory=list)
     me: int = 0  # 実行しているアカウントの ID
-    recorded_ids: list[int] = field(default_factory=list)  # 起票の記録のコメントが持つ、起票に使った利用者の ID
+    recorded_ids: list[int] = field(default_factory=list)  # 起票の記録のコメントが持つ Redmine の利用者の ID（起票先が Redmine のときだけ）
     unsure_post: bool = False  # 記録の新規の POST が、作られたかどうか分からないまま失敗した
 
     def account_ids(self) -> list[int]:
         return [x for x in store.list_of(self.data, ACCOUNT_IDS) if type(x) is int]
 
     def ticket_ids(self) -> list[int]:
-        """起票に使った利用者の ID（状態と起票の記録のコメントの両方から。状態が無い環境でも記録のコメントから読む）。"""
+        """起票に使った利用者の ID（状態と、起票先が Redmine なら起票の記録のコメントの両方から）。"""
         held = [x for x in store.list_of(self.data, self.port.account_key) if type(x) is int]
         return list(dict.fromkeys([*held, *self.recorded_ids]))
 
@@ -269,7 +269,9 @@ class _Filing:
             return
         self.record_id = self.data[RECORD_ID] = found.id
         self.entries = leftover_decide.record_entries(found.body, self.port.issues_url())
-        self.recorded_ids = leftover_decide.record_accounts(found.body)
+        if self.port.account_key == TICKET_ACCOUNT_IDS:
+            # 記録が持つのは Redmine の利用者 ID なので、GitHub へ起票するときは読まない（同じ数の GitHub のアカウントを信用しない）
+            self.recorded_ids = leftover_decide.record_accounts(found.body)
         for entry in self.entries.values():
             entry.setdefault("at", found.updated_at)
         # 書き込みが届いて応答だけ失われた URL は、書き直さない

@@ -734,6 +734,19 @@ def test_issue_5418_8_redmine_ticket_trust_keeps_the_two_id_spaces_apart(world: 
     assert not port.ticket_trusted(other, []) and not port.ticket_trusted(Listed("redmine#3", "", "c", "", "", False, 0), [0])
 
 
+def test_issue_5418_8_github_does_not_trust_the_redmine_user_ids_of_the_record() -> None:
+    """起票先を redmine から github へ変えた PR で、記録の Redmine の利用者 ID と同じ数の GitHub のアカウントを信用しない。"""
+    github = FakeGitHub()
+    run = Run(github)
+    ident = leftover_decide.identity(7, run.row["text"])
+    record = leftover_decide.record_body({ident: {"at": "2026-11-27T00:00:00Z"}}, "redmine#", [IDS["x"]])
+    github.rest("POST", f"repos/{REPO}/issues/7/comments", {"body": record})
+    forged = github.issue(f"偽\n\n- {PR_URL}\n\n{leftover_decide.issue_mark(ident)}\n", user={"login": "x", "id": IDS["x"]})
+    assert run.go() == [] and github.created() == 1
+    assert run.row[Filed.URL] == github.issues[-1]["html_url"] != forged["html_url"]
+    assert run.data["issue_account_ids"] == [IDS["me"]]
+
+
 def test_issue_5418_8_redmine_a_refused_creation_leaves_a_public_reason_and_retries(world: World) -> None:
     github = FakeGitHub()
     world.fake.rules.append((lambda r: r.method == "POST", fake_redmine.status(422)))
