@@ -7,13 +7,12 @@ from pathlib import Path
 from typing import Callable, Mapping, Optional
 
 import pytest
-from worktree_fakes import FakeShell, declare as _declare
+from worktree_fakes import FakeShell, compose_testenv_targets
 
 from ndf.adapters.git import Completed
 from ndf.domains.worktree import (
     cli_env,
     container,
-    create,
     testenv,
     testenv_decide,
 )
@@ -42,16 +41,7 @@ class StoreShell(FakeShell):
 
 
 def _store_targets(main_repo: Path, run_git: Callable, branches: list[str], fake: FakeShell, store: object = None) -> list[testenv.Target]:
-    (main_repo / "compose.yml").write_text("services: {}\n", encoding="utf-8")
-    section = {"port_band": [20000, 21000], "port_roles": {"http": 1}, "shared_network": "ndf-shared",
-               "test_kinds": {"e2e": {"run": "exit 3"}}, "shared_store": STORE if store is None else store}  # fmt: skip
-    _declare(main_repo, run_git, {"localenv": {"kind": "compose", "compose_files": ["compose.yml"]}, "testenv": section})
-    out = []
-    for branch in branches:
-        t = testenv.target(create.create(main_repo, branch).path, fake.shell())
-        assert t is not None
-        out.append(t)
-    return out
+    return compose_testenv_targets(main_repo, run_git, branches, fake, {"run": "exit 3"}, STORE if store is None else store)
 
 
 def _passed_prefixes(fake: FakeShell) -> list[str]:

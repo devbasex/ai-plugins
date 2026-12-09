@@ -10,7 +10,7 @@ from typing import Callable, Mapping, Optional
 
 import pytest
 
-from worktree_fakes import FakeShell, declare as _declare
+from worktree_fakes import FakeShell, compose_testenv_targets, declare as _declare
 
 from ndf.adapters.git import Completed, Git
 from ndf.domains.worktree import (
@@ -793,13 +793,7 @@ def test_testenv_cli_values_fit_result_schema(main_repo: Path, run_git: Callable
 # 共用のストアを設定しないときの振る舞い（#5456 の受け入れ条件 8）。共用のモードを足した後も、今と同じ出力と呼び出しであること。
 def _plain_testenv(main_repo: Path, run_git: Callable, wt_branch: str, fake: FakeShell) -> testenv.Target:
     """`shared_store` と `expose` を書かない設定のテスト環境（`sh -c` は共用のストアの消す処理だけが打ちうる）。"""
-    (main_repo / "compose.yml").write_text("services: {}\n", encoding="utf-8")
-    section = {"port_band": [20000, 21000], "port_roles": {"http": 1}, "shared_network": "ndf-shared",
-               "test_kinds": {"e2e": {"run": "exit 3", "base_url_env": "BASE_URL"}}}  # fmt: skip
-    _declare(main_repo, run_git, {"localenv": {"kind": "compose", "compose_files": ["compose.yml"]}, "testenv": section})
-    wt = create.create(main_repo, wt_branch).path
-    t = testenv.target(wt, fake.shell())
-    assert t is not None
+    (t,) = compose_testenv_targets(main_repo, run_git, [wt_branch], fake, {"run": "exit 3", "base_url_env": "BASE_URL"})
     return t
 
 
