@@ -175,10 +175,13 @@ def _te_store_up(tool: str, t: testenv.Target, args: argparse.Namespace) -> dict
     store = testenv_store.parse(t.section, t.main_dir.name)
     if store is None:
         return result.result(tool, result.OK, "共用のストアの設定が無い（適用外）")
-    testenv_store.start(store, t.main_dir, t.shell)
+    testenv_store.start_store(store, t.main_dir, t.shell)
     services = list(store.services)
     return result.result(
-        tool, result.OK, f"共用のストアを起動した: {store.project}（{', '.join(services)}）", metrics={"project": store.project, "services": services}
+        tool,
+        result.OK,
+        f"共用のストアを起動した: {store.project}（{', '.join(services)}）",
+        metrics=dict(project=store.project, services=services),
     )
 
 

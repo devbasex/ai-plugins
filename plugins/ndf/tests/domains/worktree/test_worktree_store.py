@@ -156,32 +156,32 @@ def test_services_asks_docker_ps_once_with_the_project_label_only() -> None:
     assert Fake(ps_rc=1).shell().services("p") == []
 
 
-def test_start_runs_compose_up_wait_in_the_main_directory_with_the_network(tmp_path: Path) -> None:
+def test_start_store_runs_compose_up_wait_in_the_main_directory_with_the_network(tmp_path: Path) -> None:
     store = _full(tmp_path)
     fake = Fake()
-    testenv_store.start(store, tmp_path, fake.shell())
+    testenv_store.start_store(store, tmp_path, fake.shell())
     real = os.path.realpath(tmp_path / "docker" / "compose.store.yml")
     argv, cwd, env = fake.calls[0]
     assert argv == ["sh", "compose", "-p", "example-store", "-f", real, "up", "-d", "--wait", "mysql", "valkey"]
     assert cwd == tmp_path and env == {"NDF_SHARED_NETWORK": "example-test-net"}
 
 
-def test_start_fails_without_docker_and_on_nonzero_exit(tmp_path: Path) -> None:
+def test_start_store_fails_without_docker_and_on_nonzero_exit(tmp_path: Path) -> None:
     store = _full(tmp_path)
     with pytest.raises(testenv_store.StoreError, match="実行系"):
-        testenv_store.start(store, tmp_path, container.Shell(runner=Fake(), docker="no-such-docker-cmd"))
+        testenv_store.start_store(store, tmp_path, container.Shell(runner=Fake(), docker="no-such-docker-cmd"))
     with pytest.raises(testenv_store.StoreError) as err:
-        testenv_store.start(store, tmp_path, Fake(rc=1).shell())
+        testenv_store.start_store(store, tmp_path, Fake(rc=1).shell())
     assert "example-store" in str(err.value) and "1" in str(err.value) and "secret-stderr" not in str(err.value)
 
 
-def test_stopped_calls_ps_once_and_lists_missing_services_in_config_order() -> None:
+def test_stopped_services_calls_ps_once_and_lists_missing_services_in_config_order() -> None:
     store = _store("x.yml")
     store = testenv_store.Store(store.project, store.compose_files, ("mysql", "valkey"), "P", "true", "")
     fake = Fake({"example-store": ["mysql", "valkey"]})
-    assert testenv_store.stopped(store, fake.shell()) == [] and len(fake.calls) == 1
-    assert testenv_store.stopped(store, Fake({"example-store": ["valkey"]}).shell()) == ["mysql"]
-    assert testenv_store.stopped(store, Fake(ps_rc=1).shell()) == ["mysql", "valkey"]
+    assert testenv_store.stopped_services(store, fake.shell()) == [] and len(fake.calls) == 1
+    assert testenv_store.stopped_services(store, Fake({"example-store": ["valkey"]}).shell()) == ["mysql"]
+    assert testenv_store.stopped_services(store, Fake(ps_rc=1).shell()) == ["mysql", "valkey"]
 
 
 def test_strays_lists_store_services_running_in_the_worktree_project() -> None:
@@ -220,24 +220,24 @@ def test_ensure_running_refuses_when_a_worktree_project_runs_a_store_service() -
     assert "mysql" in str(err.value) and "--no-deps" in str(err.value)
 
 
-def test_drop_runs_the_command_in_the_main_directory_with_prefix_and_project(tmp_path: Path) -> None:
+def test_drop_prefix_runs_the_command_in_the_main_directory_with_prefix_and_project(tmp_path: Path) -> None:
     store = testenv_store.Store("example-store", ("x.yml",), ("mysql",), "TEST_DB_PREFIX", "secret-cmd -p123", "")
     fake = Fake({"example-store": ["mysql"]})
-    testenv_store.drop(store, tmp_path, fake.shell(), "feat_a_1")
+    testenv_store.drop_prefix(store, tmp_path, fake.shell(), "feat_a_1")
     argv, cwd, env = fake.calls[-1]
     assert argv == ["sh", "-c", "secret-cmd -p123"] and cwd == tmp_path
     assert env == {"NDF_STORE_PREFIX": "feat_a_1", "NDF_STORE_PROJECT": "example-store", "TEST_DB_PREFIX": "feat_a_1"}
 
 
-def test_drop_does_not_run_when_the_store_is_stopped_and_hides_the_command_on_failure(tmp_path: Path) -> None:
+def test_drop_prefix_does_not_run_when_the_store_is_stopped_and_hides_the_command_on_failure(tmp_path: Path) -> None:
     store = testenv_store.Store("example-store", ("x.yml",), ("mysql",), "P", "secret-cmd -p123", "")
     fake = Fake()
     with pytest.raises(testenv_store.StoreError):
-        testenv_store.drop(store, tmp_path, fake.shell(), "pre")
+        testenv_store.drop_prefix(store, tmp_path, fake.shell(), "pre")
     assert all("-c" not in c[0] for c in fake.calls)
     fake = Fake({"example-store": ["mysql"]}, rc=1)
     with pytest.raises(testenv_store.StoreError) as err:
-        testenv_store.drop(store, tmp_path, fake.shell(), "pre")
+        testenv_store.drop_prefix(store, tmp_path, fake.shell(), "pre")
     text = str(err.value)
     assert all(w in text for w in ("example-store", "pre", "1"))
     assert "secret-cmd" not in text and "secret-stderr" not in text

@@ -112,7 +112,7 @@ def _file_args(store: Store, main_dir: Path) -> list[str]:
 _NO_DOCKER = "コンテナの実行系が見つからない"
 
 
-def start(store: Store, main_dir: Path, shell: container.Shell) -> None:
+def start_store(store: Store, main_dir: Path, shell: container.Shell) -> None:
     """共用のストアを `docker compose up -d --wait` で起動する（冪等）。失敗は `StoreError`。"""
     if not shell.has_docker():
         raise StoreError(_NO_DOCKER)
@@ -122,7 +122,7 @@ def start(store: Store, main_dir: Path, shell: container.Shell) -> None:
         raise StoreError(f"共用のストア {store.project} を起動できない（終了コード {done.returncode}）")
 
 
-def stopped(store: Store, shell: container.Shell) -> list[str]:
+def stopped_services(store: Store, shell: container.Shell) -> list[str]:
     """共用のストアのプロジェクトで動いていないサービスの名前（設定の順）。`docker ps` の失敗は全部止まっているとみなす。"""
     running = set(shell.services(store.project))
     return [s for s in store.services if s not in running]
@@ -138,7 +138,7 @@ def ensure_running(store: Store, shell: container.Shell, environment: Optional[s
     """共用のストアが動いていなければ、`environment` を渡したときは worktree 側にも共用のサービスが動けば `StoreError`。"""
     if not shell.has_docker():
         raise StoreError(_NO_DOCKER)
-    down = stopped(store, shell)
+    down = stopped_services(store, shell)
     if down:
         network = f"（shared_network: {store.network}）" if store.network else ""
         raise StoreError(
@@ -153,7 +153,7 @@ def ensure_running(store: Store, shell: container.Shell, environment: Optional[s
             )
 
 
-def drop(store: Store, main_dir: Path, shell: container.Shell, prefix: str) -> None:
+def drop_prefix(store: Store, main_dir: Path, shell: container.Shell, prefix: str) -> None:
     """共用のストアが動いているのを確かめてから、1 つの接頭辞のデータを消す `drop_command` を打つ。失敗は `StoreError`。
 
     失敗の文には `drop_command` と標準エラーを載せない（資格情報を含みうる）。
