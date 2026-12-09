@@ -9,6 +9,8 @@ import pytest
 
 from ndf.contracts import causes
 from ndf.progress import lane, plan, store
+from ndf.progress.lane import launch
+from ndf.progress.lane.types import LaneRow
 from ndf.progress.plan import cli as plan_cli
 from plan_decls import REPO, doc, sprint_decl, sprint_doc, work
 from plan_decls import decl as _decl
@@ -235,3 +237,29 @@ def test_cli_lane_add_takes_a_sprint_plan_file_and_the_row_to_replace(no_git, ca
     items = {i["lane"]: i for i in out["items"]}
     assert [r["state"] for r in items["la"]["rows"]] == ["pending", "pending", "cancelled"]
     assert [(r["row"], r["work"]) for r in items["lb"]["rows"]] == [("r1", "w3")] and items["lb"]["after"] == ["la/r1", "la/r2"]
+
+
+
+def _added_row(capsys, tmp_path, *args: str) -> LaneRow:
+    """計画 p6 のレーン la へ `row add` で行を足し、足した行を状態の表示から読む（#5055）。"""
+    _cli(capsys, "start", _write(tmp_path / "p6.json", _doc(sprint_decl("la", "sa"))), _write(tmp_path / "sa.json", SA))
+    code, out = _cli(capsys, "row", "add", "p6", "la", "--issues", "9", *args, "--reason", "続きを足す")
+    assert code == 0 and out["status"] == "ok", out
+    _, status = _cli(capsys, "status", "p6")
+    row = status["items"][0]["rows"][-1]
+    return LaneRow(key=row["row"], input=row["input"], state=row["state"])
+
+
+def _new_argv(row: LaneRow) -> list[str]:
+    new, *_ = launch.start_commands("p6", "la", "lane-id", row)
+    return new["argv"]
+
+
+@pytest.mark.parametrize(("args", "recorded"), [(("--args", "a", "b"), ["a", "b"]), ((), [])])
+def test_row_add_records_plain_args_as_before(no_git, capsys, tmp_path, args, recorded):
+    row = _added_row(capsys, tmp_path, *args)
+    assert row.input["args"] == recorded
+    # 行の引数に --mode が無ければ、起動の指示に既定のモードが足される
+    argv = _new_argv(row)
+    assert argv[argv.index("--mode") + 1] == launch.DEFAULT_MODE and argv.count("--mode") == 1
+    assert argv[len(argv) - len(recorded):] == recorded
