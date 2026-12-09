@@ -259,7 +259,7 @@ class Overwrite(NamedTuple):
 @dataclass(frozen=True)
 class WriteResult:
     """書き込みの結果。`sent` は Redmine へ送ったか（反映済みの記録・同じ値で送らなかったときは偽）、`skipped` は送らなかった理由、
-    `overwritten` は上書きした履歴（`None` は「確かめられない」）、`closed` は書いた後の `is_closed`、`unverified` は確かめられなかった項目。
+    `overwritten` は上書きした履歴（`None` は「確かめられない」）、`closed` は書いた後の `is_closed`。
     """
 
     number: int
@@ -269,7 +269,6 @@ class WriteResult:
     overwritten: Optional[tuple[Overwrite, ...]] = ()
     closed: Optional[bool] = None
     ident: Optional[str] = None
-    unverified: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
