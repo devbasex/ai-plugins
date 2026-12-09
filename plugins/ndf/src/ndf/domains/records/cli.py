@@ -257,6 +257,14 @@ def _env_inputs(stages: Sequence[str], inputs: Any) -> dict[str, Any]:
     raise _InputError("input_missing", f"工程の入力（環境変数 {INPUT_ENV}）にキーが足りない: " + "; ".join(got.missing))
 
 
+def _parsed_env_input(raw: str) -> Any:
+    """`NDF_STAGE_INPUT` の値を JSON として読む。読めなければ `invalid` で止める。"""
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise _InputError("invalid", f"工程の入力（環境変数 {INPUT_ENV}）を JSON として読めない") from exc
+
+
 def _mvv_inputs(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     """判定の入力。`NDF_STAGE_INPUT`（プランの経路）か `--machine`（ステートマシンの ID）のどちらか一方から決める。"""
     raw = os.environ.get(INPUT_ENV)
@@ -276,11 +284,7 @@ def _mvv_inputs(args: argparse.Namespace, root: Path) -> dict[str, Any]:
             raise _InputError("", "", exc.stopped(TOOL)) from exc
     if raw is None:
         raise _InputError("invalid", f"工程の入力（環境変数 {INPUT_ENV} の JSON object か --machine <ステートマシンの ID>）が無い")
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise _InputError("invalid", f"工程の入力（環境変数 {INPUT_ENV}）を JSON として読めない") from exc
-    return _env_inputs(mvv_gate.GATE_STAGES[args.gate], parsed)
+    return _env_inputs(mvv_gate.GATE_STAGES[args.gate], _parsed_env_input(raw))
 
 
 # --expect-pr の番号が判定する PR と違うときの要約。どちらの PR の番号も載せない（結果は承認資料へ写されうる）
@@ -756,11 +760,7 @@ def _design_mock(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     if raw is None:
         return result.stopped(TOOL, "invalid", f"工程の入力（環境変数 {INPUT_ENV} の JSON object）が無い")
     try:
-        inputs = json.loads(raw)
-    except json.JSONDecodeError:
-        return result.stopped(TOOL, "invalid", f"工程の入力（環境変数 {INPUT_ENV}）を JSON として読めない")
-    try:
-        checked = _env_inputs((screen_mock.STAGE,), inputs)
+        checked = _env_inputs((screen_mock.STAGE,), _parsed_env_input(raw))
     except _InputError as exc:
         return result.stopped(TOOL, exc.kind, exc.summary)
     return screen_mock.by_review(checked, _repo_hub)
