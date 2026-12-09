@@ -799,7 +799,7 @@ def _results_table(text: str) -> Optional[list[list[str]]]:
 
 
 def _results_rows(text: str) -> Optional[tuple[list[str], list[tuple[int, list[str]]]]]:
-    """`_results_table` の (見出しの行, [(課題の番号, 本文の行)])。課題のセルが `#<番号>` でない行・課題の列に届かない行は
+    """`_results_table` の (見出しの行, [(Issue の番号, 本文の行)])。Issue のセルが `#<番号>` でない行・Issue の列に届かない行は
     除く。表が無ければ None。"""
     rows = _results_table(text)
     if rows is None:
@@ -811,7 +811,7 @@ def _results_rows(text: str) -> Optional[tuple[list[str], list[tuple[int, list[s
 
 
 def design_cells(text: str) -> dict[int, list[str]]:
-    """「設計の結果」の表の {課題の番号: 触るファイルのセル（行の順）}。表は `design_handlings` と同じもの。"""
+    """「設計の結果」の表の {Issue の番号: 触るファイルのセル（行の順）}。表は `design_handlings` と同じもの。"""
     found = _results_rows(text)
     if found is None:
         return {}

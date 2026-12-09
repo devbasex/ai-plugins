@@ -22,8 +22,6 @@ SETTINGS_ID = "design-settings"
 SETTINGS_SCHEMA = contracts.schema_path(f"ndf-settings/{SETTINGS_ID}")
 
 
-# PR の本文の部品の表（`pr_body.PR_BODY`）でのこのセクションの行
-SECTION_ID = "screen-mock"
 # 設計書の「画面モック」のセクションの理由の行の頭
 NOTE_HEADS = ("測定の外れ:", "画面を変えない:", "撮れない:")
 UNCHANGED = "画面を変えない:"
@@ -91,9 +89,14 @@ def settings_of(text: Optional[str]) -> Optional[tuple[str, ...]]:
     return None if found is None else tuple(found["paths"])
 
 
+def _section(key: str) -> Any:
+    """PR の本文の部品の表（`pr_body.PR_BODY`）のこのセクションの行の列 `key`。"""
+    return facts.value(pr_body.PR_BODY, "screen-mock", key)
+
+
 def heading() -> str:
     """セクションの見出し（`## 画面モック`）。PR の本文と設計書が同じ値を使う。"""
-    return facts.value(pr_body.PR_BODY, SECTION_ID, "text")
+    return _section("text")
 
 
 def mock_section(text: str, folder: str) -> Optional[Section]:
@@ -288,7 +291,7 @@ def _insertion(raw: Sequence[str], lines: Sequence[str], nl: str) -> tuple[str, 
 
     `order` が 60 より大きい最初の行のマーカー・署名の行の直前で分け、無ければ末尾で分ける。前の文は改行で終え、空行で区切る。
     """
-    stops = pr_body.stop_heads(facts.value(pr_body.PR_BODY, SECTION_ID, "order"))
+    stops = pr_body.stop_heads(_section("order"))
     at = next((i for i, line in _visible(lines, stops) if line.startswith(stops)), len(raw))
     before = "".join(raw[:at])
     if before and not before.endswith("\n"):
