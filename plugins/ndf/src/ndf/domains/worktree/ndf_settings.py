@@ -118,7 +118,7 @@ def _local_overrides(path: Path) -> tuple[dict[str, Any], tuple[str, ...]]:
             if key not in LOCAL_SILENT:
                 ignored.append(key)
             continue
-        value, dropped = (_strip_local_testenv(data[key]) if key == TESTENV else (data[key], []))
+        value, dropped = _strip_local_testenv(data[key]) if key == TESTENV else (data[key], [])
         ignored.extend(dropped)
         if value or not dropped:  # 除いて空になった testenv は重ねない
             keep[key] = value
