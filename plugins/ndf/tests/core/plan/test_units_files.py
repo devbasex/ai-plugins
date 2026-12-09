@@ -946,7 +946,7 @@ def _plan_unit(plan: str) -> review_units_decide.Unit:
 
 
 def test_task_texts_reads_a_legacy_plan_of_the_approval_under_the_migrated_path(tmp_path):
-    """移行の前に承認したコミットでも、移した後のパスの単位から Task の本文を読む（#5484）。"""
+    """移行の前に承認したコミットでも、移した後のパスのユニットから Task の本文を読む（#5484）。"""
     root = H.make_repo(tmp_path / "repo")
     _put(root, "issue-7-plan.md", _PLAN_WITH_TASKS)
     approved = _commit(root)
