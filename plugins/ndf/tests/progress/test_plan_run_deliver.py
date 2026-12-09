@@ -272,7 +272,7 @@ def test_4261_a_batched_release_result_relaunches_the_lane_with_the_goal_line(op
 
 
 def test_4261_a_relaunch_takes_the_prefix_from_the_chosen_entry_or_does_not_launch(opened, delivering, monkeypatch):
-    """自分の版の定義が読めなくても、起動先の導入先の定義から前置きを組む。起動先の名前も読めなければ起動せずに `ok` が偽。"""
+    """自分のバージョンの定義が読めなくても、起動先の導入先の定義から前置きを組む。起動先の名前も読めなければ起動せずに `ok` が偽。"""
 
     def broken():
         raise identity.IdentityError("消えた")

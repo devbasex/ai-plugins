@@ -525,7 +525,7 @@ def test_4575_a_log_that_cannot_be_written_warns_and_keeps_the_launch(relaunch, 
 
 @pytest.fixture
 def answered(opened, where, monkeypatch, tmp_path):
-    """回答が載ったレーン a の作業 r1（課題 3370・3691）を、本物の DB で `launch_lane` へ通す。`replace` へ渡した入力を `firsts` に貯める。"""
+    """回答が載ったレーン a の作業 r1（Issue 3370・3691）を、本物の DB で `launch_lane` へ通す。`replace` へ渡した入力を `firsts` に貯める。"""
     firsts: list[str] = []
     root = tmp_path / "cache" / "1.0.0"
     manifest = identity.manifest_path(root)
@@ -558,7 +558,7 @@ def test_4261_the_input_after_a_cancel_has_no_goal_line(answered):
 
 
 def _without_own_manifest(monkeypatch):
-    """旧版の保存先が片付けられ、自分の版の `plugin.json` を読めない状態。"""
+    """古いバージョンの保存先が片付けられ、自分のバージョンの `plugin.json` を読めない状態。"""
 
     def broken():
         raise identity.IdentityError("消えた")
@@ -567,7 +567,7 @@ def _without_own_manifest(monkeypatch):
 
 
 def test_4261_the_launch_after_an_answer_takes_the_prefix_from_the_chosen_entry_when_the_own_version_is_gone(answered, monkeypatch):
-    """起動先が現行版の導入先を指していれば、自分の版の定義が読めなくても、その定義から前置きを組んで起動する。"""
+    """起動先が現行バージョンの導入先を指していれば、自分のバージョンの定義が読めなくても、その定義から前置きを組んで起動する。"""
     spec, sid, seq, firsts, _root = answered
     _without_own_manifest(monkeypatch)
     assert run.launch_lane.__wrapped__(spec, "a", "r1", {"resume": sid, "seq": seq}) == OK

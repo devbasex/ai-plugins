@@ -278,9 +278,9 @@ def _workflow_args(lane: str, row: LaneRow) -> list[str]:
     return [f"#{i}" for i in row.input["issues"]]
 
 
-def _prefix(entry: Optional[Path]) -> str:
+def _goal_skill_prefix(entry: Optional[Path]) -> str:
     """`/goal` コマンドの行の Skill の前置き。`entry`（起動に使う `bin/ndf`）があればその導入先のプラグイン定義の名前から、
-    無ければ自分の版の定義から読む。導入先の名前を読めなければ `Unsupported`。"""
+    無ければ自分のバージョンの定義から読む。導入先の名前を読めなければ `Unsupported`。"""
     if entry is None:
         return identity.load().prefix
     name = identity.name_of(_root_of(entry))
@@ -291,8 +291,8 @@ def _prefix(entry: Optional[Path]) -> str:
 
 def with_goal(lane: str, row: LaneRow, body: str, entry: Optional[Path] = None) -> str:
     """`body` の前に、行を始める入力と同じ `/goal` コマンドの行を付ける（#4261）。`entry` は起動に使う `bin/ndf` で、
-    渡されたらその導入先の定義から前置きを読む（旧版の保存先が片付けられても組める）。"""
-    return f"{_goal_line(_workflow_args(lane, row), _prefix(entry))} {GOAL_END}。{body}"
+    渡されたらその導入先の定義から前置きを読む（古いバージョンの保存先が片付けられても組める）。"""
+    return f"{_goal_line(_workflow_args(lane, row), _goal_skill_prefix(entry))} {GOAL_END}。{body}"
 
 
 def start_prompt(plan: str, lane: str, lane_table: str, row: LaneRow) -> str:

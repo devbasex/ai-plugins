@@ -68,13 +68,13 @@ from typing import Any
 
 from ndf.contracts import facts, limits, result
 from ndf.core import durable, loop, places
-from ndf.core.plan import steps as plan_steps
-from ndf.progress import command, lane, model, stages, store
+from ndf.progress import command, lane, model, store
 from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine, rules
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
 from ndf.progress.plan import idle, release_assemble, release_shared, run_assemble, run_decide, run_order, touches
+from ndf.progress.plan.run_merge import merge_counted
 from ndf.progress.plan.run_decide import (
     Assemble,
     Assign,
@@ -128,12 +128,6 @@ REPORT_ACTOR = model.WORKFLOW_ACTOR
 RUN_LOG = "run.log"
 # 返送の打ち直しの回数と、渡してから受け取った記録を待つ秒の上限（#4304）
 DELIVER_LIMITS = "parallel-run.deliver"
-# PR のマージの記録として数えるステップ（工程「Pull Request」の `pr-merge`、デプロイの `release`）とマージの語（#4304 の I6）
-MERGE_STEPS = ("pr-merge", "release")
-MERGE_COUNTED = (plan_steps.MERGED, plan_steps.ALREADY)
-# スプリントのステートマシンのステップの記録と、工程の開き直しの事象の種類
-STEP_EVENT = model.rules()[("sprint", "step_recorded")].kind
-REOPENED = stages.REOPENED_EVENT
 
 
 @dataclass(frozen=True)
@@ -269,31 +263,6 @@ def last_moved(conn: Any, view: lane.PlanView, rows: dict[str, list[lane.LaneRow
         if times:
             out[name] = max(times).isoformat()
     return out
-
-
-def merge_recorded(payload: Mapping[str, Any]) -> bool:
-    """ステップの記録 1 件が PR のマージの記録か: 数えるステップの結果が ok で、`metrics.merge` がマージ済みの語。
-
-    回答の待ちの記録は結果を持たず、止まったステップの結果は ok でないので数えない。"""
-    report = payload.get("report")
-    if payload.get("step") not in MERGE_STEPS or not isinstance(report, dict):
-        return False
-    metrics = report.get("metrics")
-    return report.get("status") == result.OK and isinstance(metrics, dict) and metrics.get("merge") in MERGE_COUNTED
-
-
-def merge_counted(events: Sequence[model.Event]) -> bool:
-    """スプリントの事象に、数える PR のマージの記録があるか。直近の工程の開き直し（どの工程のものでも）より前の記録は数えない。
-
-    開き直しは過去の事象を消さないので、事象を番号の順に読み、開き直しで数え直す。マージを先送りした記録（`deferred`）と
-    値の無い記録は数えない（外すのが遅れるだけで、重なる触る場所を見落とす側には倒れない）。"""
-    counted = False
-    for ev in events:
-        if ev.draft.kind == REOPENED:
-            counted = False
-        elif ev.draft.kind == STEP_EVENT and ev.draft.payload is not None and merge_recorded(ev.draft.payload):
-            counted = True
-    return counted
 
 
 def merged_rows(conn: Any, view: lane.PlanView, rows: dict[str, list[lane.LaneRow]]) -> list[tuple[str, str, str, bool]]:

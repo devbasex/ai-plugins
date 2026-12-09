@@ -83,7 +83,7 @@ def test_4261_with_goal_puts_the_goal_line_of_the_row_before_the_body_as_it_is()
 
 
 def test_4261_with_goal_reads_the_prefix_from_the_given_entry_not_from_the_own_version(tmp_path, monkeypatch):
-    """起動先の導入先の `plugin.json` の名前から前置きを組む。自分の版の定義が読めなくても組める。読めない導入先は `Unsupported`。"""
+    """起動先の導入先の `plugin.json` の名前から前置きを組む。自分のバージョンの定義が読めなくても組める。読めない導入先は `Unsupported`。"""
     root = tmp_path / "cache" / "2.0.0"
     manifest = identity.manifest_path(root)
     manifest.parent.mkdir(parents=True)
