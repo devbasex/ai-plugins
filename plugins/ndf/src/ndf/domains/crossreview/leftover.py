@@ -746,9 +746,21 @@ class GitHubIssues:
         return str(self._write(lambda: self.publisher.create_issue(title, body, mark=mark)).url)
 
 
-# 作られていないとはっきり分かる書き込みの失敗の種類（`WriteError.kind`。`_refused` の対象にする）
+# 作られていないとはっきり分かる書き込みの失敗の種類（`WriteError.kind`。`_refused` の対象にする）。
+# `field` と `invalid` は `WriteError` だけの停止理由で、`Kind` に無い
 _NOT_CREATED = frozenset(
-    {"rejected", "field", "invalid", "auth", "forbidden", "no_key", "blocked", "no_endpoint", "endpoint_mismatch", "endpoint_from_project"}
+    {
+        "field",
+        "invalid",
+        Kind.rejected,
+        Kind.auth,
+        Kind.forbidden,
+        Kind.no_key,
+        Kind.blocked,
+        Kind.no_endpoint,
+        Kind.endpoint_mismatch,
+        Kind.endpoint_from_project,
+    }
 )
 _REJECTED = 422
 
