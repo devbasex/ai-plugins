@@ -601,9 +601,9 @@ def read_prose(lines: list[ProseLine]) -> ProseReading:
     return ProseReading("closing_report" if _closing_report(unquoted, kinds) else "report", delegated)
 
 
-def _own_sentences(lines: list[ProseLine]) -> list[str]:
-    """かぎ括弧の引用の中身を除いた、見出しでない本文の文（`asks_user`・`lane_report_only` が読む）。"""
-    return _sentences([line.text for line in _unquoted_lines(lines) if not line.heading])
+def _own_sentences(unquoted: list[ProseLine]) -> list[str]:
+    """引用を外し済みの行（`_unquoted_lines` の返り）の、見出しでない本文の文（`asks_user`・`lane_report_only` が読む）。"""
+    return _sentences([line.text for line in unquoted if not line.heading])
 
 
 def asks_user(lines: list[ProseLine]) -> bool:
@@ -612,16 +612,17 @@ def asks_user(lines: list[ProseLine]) -> bool:
     `_waits` と違い最後の 3 行に絞らず全体を見る。質問・承認・選択を求める見出しか判断できない見出し（ASKS・REQUESTS・
     UNSURE）か、別の場所の待ちの報告だけでない回答・承認を待つ文があれば真。
     """
-    kinds = _heading_kinds(_unquoted_lines(lines))
+    unquoted = _unquoted_lines(lines)
+    kinds = _heading_kinds(unquoted)
     if any(kind in (ASKS, *_DELEGATED) for kind in kinds.values()):
         return True
-    return any(_asks_reply(s) and not _only_elsewhere(s) for s in _own_sentences(lines))
+    return any(_asks_reply(s) and not _only_elsewhere(s) for s in _own_sentences(unquoted))
 
 
 def lane_report_only(lines: list[ProseLine]) -> bool:
     """見出しでない本文の文がすべて、待ちの形でない「〜ました」「〜でした」の報告か、別の場所の待ちの報告だけか
     （文が無ければ真。#5350 の決定 3）。"""
-    return all(_plain_reports([s]) or _only_elsewhere(s) for s in _own_sentences(lines))
+    return all(_plain_reports([s]) or _only_elsewhere(s) for s in _own_sentences(_unquoted_lines(lines)))
 
 
 def prose_kind(lines: list[ProseLine]) -> str:
