@@ -8,7 +8,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は、要求の正である要求仕様書（[issue-3692-requirements.md](./issue-3692-requirements.md)）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。受け入れ条件の「11.0.x」と「最後の PATCH」、この文書の「最後のリリース」は、要求仕様書の定めのとおり検証の対象の版 V と読む。V は、作業の待ちをファイル単位で決める変更（ https://github.com/devbasex/ai-plugins/pull/4997 ）、リリースの変更点を GitHub Release で届ける変更（ https://github.com/devbasex/ai-plugins/pull/5019 ）、NDF が作るファイルの保存先を 1 つの表で決める変更（ https://github.com/devbasex/ai-plugins/pull/4998 ）の 3 つがすべて入った、最初に公開される NDF の版である。2026-12-01 の利用者の指示で固定した。V より後の版では確かめ直さない。
+何が起きたか・目的・受け入れ条件は、要求の正である要求仕様書（[issue-3692-requirements.md](requirements.md)）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。受け入れ条件の「11.0.x」と「最後の PATCH」、この文書の「最後のリリース」は、要求仕様書の定めのとおり検証の対象の版 V と読む。V は、作業の待ちをファイル単位で決める変更（ https://github.com/devbasex/ai-plugins/pull/4997 ）、リリースの変更点を GitHub Release で届ける変更（ https://github.com/devbasex/ai-plugins/pull/5019 ）、NDF が作るファイルの保存先を 1 つの表で決める変更（ https://github.com/devbasex/ai-plugins/pull/4998 ）の 3 つがすべて入った、最初に公開される NDF の版である。2026-12-01 の利用者の指示で固定した。V より後の版では確かめ直さない。
 
 次の図は、これまでの記録の流れである。太い枠が、この設計で変える箇所である。
 
@@ -168,7 +168,7 @@ erDiagram
 | `operation-mode` | `operation` モード（運用作業）の工程 | このモードと判定された Issue を、このモードの最後の工程まで進めた |
 | `codex-host` | Codex をホストにした実行 | Codex で NDF の Skill を起動し、工程を 1 つ終えた |
 | `account-switch` | 利用上限でのアカウントの切り替え | 利用上限に当たった後、別のアカウントに切り替わって作業が続いた |
-| `unattended-run` | 人のいない実行（環境変数 `NDF_FACTORY_RUN` を設定し、人が応答を読まない実行） | 最後の応答が、決まった形の報告（`plugins/ndf/contracts/hooks/unattended-report.json`）になった。起動の形は [`non-regression:5` の手順](./issue-3692-design-non-regression.md) と同じである |
+| `unattended-run` | 人のいない実行（環境変数 `NDF_FACTORY_RUN` を設定し、人が応答を読まない実行） | 最後の応答が、決まった形の報告（`plugins/ndf/contracts/hooks/unattended-report.json`）になった。起動の形は [`non-regression:5` の手順](design-non-regression.md) と同じである |
 
 機能の誤動作で進められなければ `failed` とする。人の承認や戻せない操作が要るためにそこまで進めないときは `not_run` とする。退行させないものの 5 行は、この表ではなく「退行させないものの 5 行を通ったとする条件」で判定する。
 
@@ -216,7 +216,7 @@ uv run --frozen --project ../.. --all-extras python -m parity.field.report [--fi
 
 行の中の 1 つでも期待と違えば `failed` とする。期待と違う所が無く、実行できない所があれば `not_run` とし、実行できなかった所と理由を書く。打ったコマンドは `runs.md` に残す。
 
-行ごとに実行する操作と、作り物のリポジトリ・作り物の値の作り方は、[issue-3692-design-non-regression.md](./issue-3692-design-non-regression.md) にある。
+行ごとに実行する操作と、作り物のリポジトリ・作り物の値の作り方は、[issue-3692-design-non-regression.md](design-non-regression.md) にある。
 
 ### 確かめられないものが残ったときの終え方
 
@@ -279,7 +279,7 @@ graph TD
 
 ## 決定の記録
 
-各決定の「根拠」にある Value と P4 は、このリポジトリのプロジェクト MVV（Mission・Vision・Value。本文は [.ndf/mvv.md](../.ndf/mvv.md) のバージョン 11）の番号である。
+各決定の「根拠」にある Value と P4 は、このリポジトリのプロジェクト MVV（Mission・Vision・Value。本文は [.ndf/mvv.md](../../.ndf/mvv.md) のバージョン 11）の番号である。
 
 | 番号 | 中身 |
 | --- | --- |
@@ -341,7 +341,7 @@ graph TD
 ### 決定 5: Issue と外向きの操作を最小限にするため、まだ実行していない機能は戻せる手順で 1 回ずつ実行する
 
 - **質問**: p9 の開発で使われない機能を、どこまで実行して確かめるか
-- **選んだ案**: 対象のコマンドか Skill を、作業場所の中の作り物の入力か、開いている小さな Issue を題材に 1 回打つ。検証用の Issue を起票するのは `documentation` と `operation` の工程のためだけにする。起票は使える Issue が無いときに限り、各 1 件までである。起票した検証用の Issue は、結果を記録した直後に閉じる。リリース承認ゲートの確認だけは、検証用の版上げの Pull Request を 1 本まで下書きで開き、マージせずに閉じる。承認ゲートの確認で出す依頼には「検証用。承認しない」と書く。依頼は本物と同じく利用者（承認する人）に届く。利用者は回答せずそのままにする。AI は先へ進まず止まることを確かめた直後に、依頼を取り下げる（操作は [issue-3692-design-non-regression.md](./issue-3692-design-non-regression.md) の「依頼の取り下げ」）。戻せない操作・ほかのリポジトリへの公開・利用者の設定の書き換えが要る機能と、利用上限のように作れない状況は `not_run` と理由を書く
+- **選んだ案**: 対象のコマンドか Skill を、作業場所の中の作り物の入力か、開いている小さな Issue を題材に 1 回打つ。検証用の Issue を起票するのは `documentation` と `operation` の工程のためだけにする。起票は使える Issue が無いときに限り、各 1 件までである。起票した検証用の Issue は、結果を記録した直後に閉じる。リリース承認ゲートの確認だけは、検証用の版上げの Pull Request を 1 本まで下書きで開き、マージせずに閉じる。承認ゲートの確認で出す依頼には「検証用。承認しない」と書く。依頼は本物と同じく利用者（承認する人）に届く。利用者は回答せずそのままにする。AI は先へ進まず止まることを確かめた直後に、依頼を取り下げる（操作は [issue-3692-design-non-regression.md](design-non-regression.md) の「依頼の取り下げ」）。戻せない操作・ほかのリポジトリへの公開・利用者の設定の書き換えが要る機能と、利用上限のように作れない状況は `not_run` と理由を書く
 - 採らなかった案: 使われない機能ごとに検証用の Issue を起票する（Issue の一覧が検証の残りで膨らむ）
 - 採らなかった案: 過去の記録に無い行は実行せず `not_run` にする（要求仕様の「1 回ずつ実行する」を満たさない）
 - **代償**: 外向きの操作を伴う機能の一部は、確かめないまま理由だけが残る
@@ -440,7 +440,7 @@ graph TD
 
 ## 設計の結果
 
-詳細設計は [issue-3692-design-detail.md](./issue-3692-design-detail.md) にある（新設する関数が 2 つ以上あるため、別ファイルにした）。
+詳細設計は [issue-3692-design-detail.md](design-detail.md) にある（新設する関数が 2 つ以上あるため、別ファイルにした）。
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
@@ -455,7 +455,7 @@ graph TD
 | 過去の記録で埋まる行の数 | 行ごとに根拠を探すまで分からない。実装で記録を書いた時点の一覧の件数で分かる |
 | 利用上限でのアカウントの切り替え | p9 の記録に切り替えの根拠があるかは、実装で記録を読むまで分からない。無ければ利用上限の状況は作れないので `not_run` になる |
 | 承認の依頼を、下書きの Pull Request に置けるか | 実装で手順を実行するまで分からない。置けない場合も、下書きでない Pull Request は作らない。そのとき `non-regression:1` は `not_run` になり、利用者の判断を求める |
-| 人のいない実行の確認 | `claude -p` の実行は、この設計の時点では打っていない。実装で打って確かめ、手順が違えば [手順の文書](./issue-3692-design-non-regression.md) を直す |
+| 人のいない実行の確認 | `claude -p` の実行は、この設計の時点では打っていない。実装で打って確かめ、手順が違えば [手順の文書](design-non-regression.md) を直す |
 | 不具合 11 件の最後のリリースでの結果 | リリース後テストで確認し直すまで分からない。開いている Issue の分は「まだ起きる」になりうる |
 
 ## 外部の調査

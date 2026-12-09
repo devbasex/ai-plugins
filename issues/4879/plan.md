@@ -4,11 +4,11 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4879-requirements.md](./issue-4879-requirements.md)（まとめの Issue https://github.com/devbasex/ai-plugins/issues/4879 ）
+- 要求仕様: [issue-4879-requirements.md](requirements.md)（まとめの Issue https://github.com/devbasex/ai-plugins/issues/4879 ）
 - 受け入れ条件の指し方: 受け入れ条件は `4879:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-4879-design.md](./issue-4879-design.md)
-- 詳細設計書: [issue-4879-design-detail.md](./issue-4879-design-detail.md) と続きの [issue-4879-design-detail-2.md](./issue-4879-design-detail-2.md)（直す担当 `ci-fix`・`fix`）。関数の仕様・異常系・単体テストの観点はここにある
-- 決定の記録: [issue-4879-design-decisions.md](./issue-4879-design-decisions.md)
+- 設計書: [issue-4879-design.md](design.md)
+- 詳細設計書: [issue-4879-design-detail.md](design-detail.md) と続きの [issue-4879-design-detail-2.md](design-detail-2.md)（直す担当 `ci-fix`・`fix`）。関数の仕様・異常系・単体テストの観点はここにある
+- 決定の記録: [issue-4879-design-decisions.md](design-decisions.md)
 - モード: `standard`（`ndf refactor run` の結果 JSON の終わり方と再開の判定という公開インタフェースを変え、触るファイルが多いため）
 
 ## 修正対象

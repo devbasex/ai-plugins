@@ -1,7 +1,7 @@
 # #3572 の決定の記録: リポジトリごとのブランチ戦略で承認した head だけを本番へ入れ、同時の承認は merge queue で確かめる
 
-設計文書 [issue-3572-design.md](issue-3572-design.md) の決定の記録（決定 1〜26）である。不変条件（I1〜I18）・外部の調査（STD1〜STD11・PRD1〜PRD3・LIB1〜LIB4）・
-用語は、設計文書の同じ名前の章の意味で使う。確かめ 1〜7 は [issue-3572-design-evidence.md](issue-3572-design-evidence.md) にある。
+設計文書 [issue-3572-design.md](design.md) の決定の記録（決定 1〜26）である。不変条件（I1〜I18）・外部の調査（STD1〜STD11・PRD1〜PRD3・LIB1〜LIB4）・
+用語は、設計文書の同じ名前の章の意味で使う。確かめ 1〜7 は [issue-3572-design-evidence.md](design-evidence.md) にある。
 
 置き換えた決定は消さずに残し、見出しの直後に状態の行（`状態: superseded（決定 N）` か `状態: 一部 superseded（…は決定 N）`）を置く。
 状態の行の無い決定は有効である。

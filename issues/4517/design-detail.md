@@ -1,6 +1,6 @@
 # #4517 の詳細設計: モード判定の場所と即時修正のモード
 
-設計文書 [issue-4517-design.md](./issue-4517-design.md) の決定を、ファイルと関数の粒度へ下ろした文書である。基準の中身（課題ごとの判定・4 条件・境界事例・スプリントのモードの規則）は設計文書の「判定の基準」にあり、実装で `references/mode-criteria.md` へ移す。
+設計文書 [issue-4517-design.md](design.md) の決定を、ファイルと関数の粒度へ下ろした文書である。基準の中身（課題ごとの判定・4 条件・境界事例・スプリントのモードの規則）は設計文書の「判定の基準」にあり、実装で `references/mode-criteria.md` へ移す。
 
 ## 地図
 
@@ -505,7 +505,7 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 
 | 外部の系 | 適用の前に判定するもの | 適用するもの |
 | --- | --- | --- |
-| dry-run を持つ（IaC の `terraform plan` など） | [operation-run.md](../plugins/ndf/skills/development-workflow/references/operation-run.md) の dry-run が出す実行計画。リソース・モジュールの追加や削除、構成の変更が出ていないかを、`mode-criteria.md` の `operation` の問い（変えるのが値だけか）で判定する | 判定した実行計画を制限された保存先のファイルに保存し（`terraform plan -out` など）、その保存した計画だけを適用する。適用の時点で計画を作り直さない |
+| dry-run を持つ（IaC の `terraform plan` など） | [operation-run.md](../../plugins/ndf/skills/development-workflow/references/operation-run.md) の dry-run が出す実行計画。リソース・モジュールの追加や削除、構成の変更が出ていないかを、`mode-criteria.md` の `operation` の問い（変えるのが値だけか）で判定する | 判定した実行計画を制限された保存先のファイルに保存し（`terraform plan -out` など）、その保存した計画だけを適用する。適用の時点で計画を作り直さない |
 | dry-run を持たない（権限・リポジトリの設定など） | 変える前の今の設定の値と、リクエストで指定する予定の値を並べる。対象、変わる項目、確かめられる副作用を確かめ、値以外の変更（項目の追加や削除など）が含まれないことを判定する。並べた値は判定の作業の中だけで読み、記録には書かない | 判定したリクエストを制限された保存先に保存し、そのまま適用する。適用の後に実際の値を測り、記録には項目名と変更の種類と、測った値が予定どおりだったかの真偽だけを書く |
 
 値以外の変更が出たら、適用せずに工程「実装」を失敗にし、`mode_check` に `standard` と根拠を残す。書き方は次のとおりで、記録にも、流し直し先へ写す `rerun_floor` にも、実値は入らない。後は上の流し直しと同じである。

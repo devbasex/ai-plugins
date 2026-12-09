@@ -11,7 +11,7 @@
 - **働く範囲**: ndf-next（`plugins/ndf-next/`）を使う利用者のリポジトリ。リリースのサブコマンド（NDF の内部の呼び名は「副命令」）`ndf release-steps` と本番のプランのテンプレート、ndf-next のリリースの workflow（`.github/workflows/ndf-next-release.yml`）が働く。今の NDF（`plugins/ndf/`）と今の CD（`.github/workflows/release-cd.yml`）は 11.0.0 の入れ替えまで変えない
 - **リポジトリごとに違うもの（設定ファイルで受ける）**: ブランチ戦略は `.ndf/worktree.json` の `branch_flow`、マージの方式は `.ndf/project.json` の `production_merge.method` で受ける。検証環境は `.ndf/project.json` の `delivery` の検証の行、バージョンの置き場は `.ndf/release.json` の `version_store` で受ける（形は「設定ファイルの形」）。必須のチェックの待ちの秒は引数 `ci_budget` で受ける
 - **ai-plugins だけの事情（設定ファイルの値へ移すもの）**: `trunk` の行・`merge-queue`・検証用マーケットプレイス `ai-plugins-next` と検証用ブランチ `verify/next`・バージョンの置き場 `plugin`・タグ `ndf--v<バージョン>`。どれも ai-plugins の設定ファイルの値で、ndf-next のコードに決め打たない
-- **キーと値の名前**: ブランチ戦略のキーと値は #3613 の改名の後の名前（`branch_flow.release_strategy` と `merge_base_branch`・`release_branch`・`trunk`）で書く。値と取り込み方の表の行の名前は同じである。改名と移行のコマンドは #3613 が持つ（決定 26）。要求（ [issue-3572-requirements.md](issue-3572-requirements.md) ）と利用者の指示の原文は改名の前の名前で書かれており、下の読み替えの表で読む
+- **キーと値の名前**: ブランチ戦略のキーと値は #3613 の改名の後の名前（`branch_flow.release_strategy` と `merge_base_branch`・`release_branch`・`trunk`）で書く。値と取り込み方の表の行の名前は同じである。改名と移行のコマンドは #3613 が持つ（決定 26）。要求（ [issue-3572-requirements.md](requirements.md) ）と利用者の指示の原文は改名の前の名前で書かれており、下の読み替えの表で読む
 - **当たるモード**: リリース承認ゲートを通る本番のリリース（デプロイの工程）と、その前後のスプリントの PR・検証環境の更新・CD のバージョン上げ
 
 | 要求と利用者の指示の原文の名前（改名の前） | この設計の名前（#3613 の改名の後） |
@@ -41,21 +41,21 @@
 | --- | --- | --- |
 | STD1・STD10 | 外部の一次情報 | マージの API とキューへ入れる API は、どちらも承認した head（`sha`・`expectedHeadOid`）を受け、違えば GitHub が断る |
 | STD7・STD8・STD9 | 外部の一次情報 | merge queue は main の先端と前に並ぶ PR を合わせた一時のコミットで必須のチェックを回し、通ったものだけを順にマージする。Organization の public か Enterprise Cloud の private で使える |
-| 確かめ 7（2026-11-15） | 実測 | 公開リポジトリの記録で、キューで確かめた一時のコミットがそのまま PR のマージコミットになり、`merged_by` はキューへ入れた人だった（[issue-3572-design-evidence.md](issue-3572-design-evidence.md) ） |
+| 確かめ 7（2026-11-15） | 実測 | 公開リポジトリの記録で、キューで確かめた一時のコミットがそのまま PR のマージコミットになり、`merged_by` はキューへ入れた人だった（[issue-3572-design-evidence.md](design-evidence.md) ） |
 | 確かめ 6（2026-11-15） | 実測 | ai-plugins の main の必須のチェックは `strict` が偽で、merge queue も無い。後にマージする PR は先の PR を取り込まずに入れる |
 | 確かめ 1〜3（2026-11-15） | 実測 | 同じリポジトリを違う名前と ref で登録すると両方が残り、検証用ブランチの作り直しが更新で入り、正式版の登録は変わらない |
 | リリース 8（2026-11-14）・リリース 14（2026-11-15） | 実測 | 承認の後に直しの worker が承認の外のコミット（168affe0・5538d759）を積んだ |
 | 利用者の指示（2026-11-16 01:1x JST、課題の本文の「設計のやり直し」） | 利用者の指示の原文 | 「取り込み方の表から `promote-whole`・`promote-selected` を**外さない**。GitHub flow は宣言で選ぶ行の 1 つとして足す」「**同時に承認されたスプリントの組み合わせは、GitHub の merge queue で確かめてから入れる。**」（名前は改名の前。「適用範囲」の読み替えの表で `merge_base_branch`・`release_branch` に当たる） |
 | 利用者の指示（2026-11-15、課題の本文の「承認とマージの扱い」） | 利用者の指示の原文 | 「リリース承認と github 操作による merge は等価とします」 |
 
-要求と受け入れ条件は #3572 の本文にある（コピーは [issue-3572-requirements.md](issue-3572-requirements.md) ）。この文書は「どう作るか」だけを扱う。
+要求と受け入れ条件は #3572 の本文にある（コピーは [issue-3572-requirements.md](requirements.md) ）。この文書は「どう作るか」だけを扱う。
 #3119 の設計の差分は [issue-3119-design.md](https://github.com/devbasex/ai-plugins/blob/759d2a3858fa0b384e555da8edf25763dccd2bd3/issues/issue-3119-design.md) の決定 21 にあり、その判断は決定 25 が持つ。
 
 | 分けた文書 | 中身 |
 | --- | --- |
-| [issue-3572-design-decisions.md](issue-3572-design-decisions.md) | 決定の記録（決定 1〜26。置き換えた決定は superseded と置き換え先を添えて残す） |
-| [issue-3572-design-evidence.md](issue-3572-design-evidence.md) | 実物の確かめ（確かめ 1〜7。打ったコマンドと出力） |
-| [issue-3572-design-detail.md](issue-3572-design-detail.md) | 詳細設計（ファイル配置・関数の仕様・異常系の処理。#3587 の先端 d7d5fe0b1 からの差分） |
+| [issue-3572-design-decisions.md](design-decisions.md) | 決定の記録（決定 1〜26。置き換えた決定は superseded と置き換え先を添えて残す） |
+| [issue-3572-design-evidence.md](design-evidence.md) | 実物の確かめ（確かめ 1〜7。打ったコマンドと出力） |
+| [issue-3572-design-detail.md](design-detail.md) | 詳細設計（ファイル配置・関数の仕様・異常系の処理。#3587 の先端 d7d5fe0b1 からの差分） |
 
 ## ドメインモデル
 
@@ -517,7 +517,7 @@ head が動いた（`refused`）・キューから外れた（`queue_removed`）
 
 ## 決定の記録
 
-決定 1〜26 は [issue-3572-design-decisions.md](issue-3572-design-decisions.md) にある。
+決定 1〜26 は [issue-3572-design-decisions.md](design-decisions.md) にある。
 
 | # | 決定 | 状態 |
 | --- | --- | --- |
@@ -594,7 +594,7 @@ head が動いた（`refused`）・キューから外れた（`queue_removed`）
 | 検証用マーケットプレイス（`ai-plugins-next`、検証用ブランチ `verify/next`）をリリース対象の取得元として足してよいか（決定 9・21） | P1 | リリース対象の取得元を 1 つ足す。登録した利用者は消す操作が要る |
 | `AGENTS.md` の「版とリリースの方針」と、`.ndf/project.json`・`.ndf/release.json`・`.ndf/worktree.json` の ai-plugins の値を書き換えてよいか（決定 12・23） | C7 | 利用者の設定と指示書の運用の節の書き換えである。この課題の実装 PR が書き換えるのは `AGENTS.md` の 1 段落（11.0.0 で移ることと正本の節へのリンク。決定 12）だけで、設定ファイルの 3 つは書き換えない（実装はスキーマと読み分けだけ）。設定ファイルの値と `AGENTS.md` のチャネルの表は 11.0.0 の入れ替え（#3304）の PR が書き換える。どちらも PR の中でコミットし、リリース承認ゲートで人が見る |
 | `verify-ref` が `pull_request_target` の出来事で `NDF_RELEASE_TOKEN` を使い、未承認の PR の head を検証用ブランチへ取り込んで push し、種類 `deploy` では設定ファイルのコマンドを流してよいか（決定 9・21） | C1 | 秘密を持つジョブが、承認の前の PR の中身を扱う。PR 側のコードを実行しない分け方は「非機能の実現方式」の行。検証用ブランチの push は、push したコミットの木の `push` の workflow を起動しうる。含める PR はフォークでない PR だけで、作者は書き込みの権限を持ち同じ workflow を自分の push で起動できるため、できることは広がらない、という前提で受けてよいか。起動の絞り込みは本番ブランチの木の `push` の workflow の `branches` で行う（同じ行）。staging へ配ったコードが何を実行するかは、コマンドの先の配り方が持つ |
-| 実物の確かめの 1 回で、利用者の登録の `lastUpdated` が書き換わったことをどう扱うか（受け入れ条件 2d） | C6 | 受け入れ条件 2d は利用者の登録を変えない場所で確かめることを求める。1 回（取得に失敗した試み）で利用者の登録の `lastUpdated` が 2026-11-15T11:53:54Z に書き換わった。取得元と ref は前後で同じだった（[issue-3572-design-evidence.md](issue-3572-design-evidence.md) ） |
+| 実物の確かめの 1 回で、利用者の登録の `lastUpdated` が書き換わったことをどう扱うか（受け入れ条件 2d） | C6 | 受け入れ条件 2d は利用者の登録を変えない場所で確かめることを求める。1 回（取得に失敗した試み）で利用者の登録の `lastUpdated` が 2026-11-15T11:53:54Z に書き換わった。取得元と ref は前後で同じだった（[issue-3572-design-evidence.md](design-evidence.md) ） |
 
 ## 未確認のまま残ること
 
@@ -620,7 +620,7 @@ head が動いた（`refused`）・キューから外れた（`queue_removed`）
 | p6-redesign:1-2 | 検証環境を設定ファイルで選ぶ。バージョン上げの対象を設定ファイルで受け、プラグイン固有の決め打ちを残さない | 直した | 決定 21（`marketplace`・`deploy`）、決定 22（`version_store` のアダプタ・`write_bump` の決め打ちの箇所・#3615 との境）、「設定ファイルの形」、I18 |
 | p6-redesign:1-3 | 同時に承認された PR の組み合わせを merge queue で確かめてから入れる。承認は各 PR の head に付いたまま | 直した | 決定 17・18、「処理の流れ」の `merge-queue` の図と同時の承認の段落、I14、受け入れ条件 22 のテスト設計 |
 | p6-redesign:1-4 | merge queue を使うかを設定ファイルで選び、`strict` を別の値として持ち、どちらでもない設定を許さない | 直した | 決定 17・19、I15、「設定ファイルの形」のマージの方式の行、受け入れ条件 23・24 のテスト設計 |
-| p6-redesign:1-5 | `enqueuePullRequest` とキューの一時のコミットの CI を実物で確かめる。キューで落ちた PR の扱い | 直した | [issue-3572-design-evidence.md](issue-3572-design-evidence.md) の確かめ 4〜7、決定 18（外れた PR は `reject` だけ）、I16。ruleset の書き換えが要る確かめは「未確認のまま残ること」に手順と一緒に置いた |
+| p6-redesign:1-5 | `enqueuePullRequest` とキューの一時のコミットの CI を実物で確かめる。キューで落ちた PR の扱い | 直した | [issue-3572-design-evidence.md](design-evidence.md) の確かめ 4〜7、決定 18（外れた PR は `reject` だけ）、I16。ruleset の書き換えが要る確かめは「未確認のまま残ること」に手順と一緒に置いた |
 | p6-redesign:1-6 | バージョン上げの PR と merge queue の関係 | 直した | 決定 20（マージの方式があるとき、バージョン上げの PR もキューか最新の取り込みの規則を通し、迂回しない）、I17、受け入れ条件 26 のテスト設計 |
 | p6-redesign:1-7 | ruleset へ merge queue を足す操作を「人へ残す判断」に載せ、実行は実装のとき | 直した | 「人へ残す判断」の C2 の 1 行目、決定 23（足す時点と設定の案） |
 | p6-redesign:1-8 | 置き換える決定を superseded として残し、新しい決定を書く | 直した | 決定の記録の決定 5・7・9・14・15 の冒頭の状態の行と置き換え先、決定 16〜25 |
@@ -629,4 +629,4 @@ head が動いた（`refused`）・キューから外れた（`queue_removed`）
 | 追記（#3615 との境） | 決定 7・9 を #3615 と食い違わない形で直し、バージョンの置き場・タグと CHANGELOG の形・配り方は設定ファイルとアダプタで受ける。境を決定の記録に書く | 直した | 決定 21（検証環境の種類）・決定 22（バージョンの置き場のアダプタと #3615 との境の表）、決定 7・9 の superseded の行、「適用範囲」の #3615 の段落 |
 | 追記（代表のリポジトリでの振る舞い） | 「適用範囲」に、Web サービス・develop を持つリポジトリ・設定ファイルの無いリポジトリで何が起きるかを書く | 直した | 「適用範囲」の代表のリポジトリでの振る舞いの表（5 行） |
 | p6-redesign:1-13 | ブランチ戦略のキーを `branch_flow.release_strategy`、値を `merge_base_branch`・`release_branch`・`trunk` にし、古い名前を残さない。改名の実装と移行は #3613 が持つ | 直した | この文書・決定の記録・[`issue-3119-design.md`](https://github.com/devbasex/ai-plugins/blob/759d2a3858fa0b384e555da8edf25763dccd2bd3/issues/issue-3119-design.md) の決定 21 とその不変条件・[`issue-3119-design-detail.md`](https://github.com/devbasex/ai-plugins/blob/759d2a3858fa0b384e555da8edf25763dccd2bd3/issues/issue-3119-design-detail.md) の設定ファイルの値・用語集の 4 行を新しい名前へ書き直した。「適用範囲」の「キーと値の名前」、決定 26（#3613 との境・#3587 の取り込みの順）、決定 24 の 11 行目。詳細設計（`issue-3572-design-detail.md`）も新しい名前で書いた。[`issue-3119-design.md`](https://github.com/devbasex/ai-plugins/blob/759d2a3858fa0b384e555da8edf25763dccd2bd3/issues/issue-3119-design.md) の決定 1〜10 と、用語集の「取り込み方」の行は、今の NDF（`plugins/ndf/`）が読むキーの事実で、改名は #3613 が持つため残した |
-| p6-ghflow:1-1〜1-11 | 前の差し戻し（GitHub flow の 5 項目・決定 1・2・承認とマージの等価・#3576・#3119・#3587・検証用マーケットプレイスの確かめ・`CHANGELOG.md`） | 直した | 5 項目は決定 5〜7・9・10 を `trunk` の行の決定として残した。決定 1〜4・8・11〜13 は有効のまま。#3119・#3587 は決定 25・24 へ置き換えた。確かめ 1〜3 は [issue-3572-design-evidence.md](issue-3572-design-evidence.md) へ移した |
+| p6-ghflow:1-1〜1-11 | 前の差し戻し（GitHub flow の 5 項目・決定 1・2・承認とマージの等価・#3576・#3119・#3587・検証用マーケットプレイスの確かめ・`CHANGELOG.md`） | 直した | 5 項目は決定 5〜7・9・10 を `trunk` の行の決定として残した。決定 1〜4・8・11〜13 は有効のまま。#3119・#3587 は決定 25・24 へ置き換えた。確かめ 1〜3 は [issue-3572-design-evidence.md](design-evidence.md) へ移した |

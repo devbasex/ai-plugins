@@ -6,7 +6,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-4100-requirements.md](./issue-4100-requirements.md)、正は #4100 の本文）にある。直す対象は #4044 の設計文書 [issue-4044-design.md](./issue-4044-design.md) と詳細設計 [issue-4044-design-detail.md](./issue-4044-design-detail.md) で、コードはまだ無い。パスは `plugins/ndf/` からの相対で書く。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4100-requirements.md](requirements.md)、正は #4100 の本文）にある。直す対象は #4044 の設計文書 [issue-4044-design.md](../4044/design.md) と詳細設計 [issue-4044-design-detail.md](../4044/design-detail.md) で、コードはまだ無い。パスは `plugins/ndf/` からの相対で書く。
 
 ```mermaid
 flowchart LR
@@ -31,11 +31,11 @@ flowchart LR
 | --- | --- | --- |
 | 接続先の解き方（実装済み） | `default_url` は `NDF_PROGRESS_DB` の値をそのまま返す。`sqlite_path` は SQLite のファイルのパスを `os.path.realpath` で解く（開くプロセスの作業ディレクトリから） | `src/ndf/progress/store.py` |
 | 計画のプロセスの作業ディレクトリ（実装済み） | `ndf lanes run` は計画のチェックアウトを作業ディレクトリにして切り離して起動される。DB を開くのも索引を書くのもこのプロセスである | `src/ndf/progress/plan/run.py` の `detach`・`advance` |
-| `store.index_url`（#4044 の設計） | URL からパスワードと認証情報のクエリだけを除いた文字列を `url` に、除いたものが無かったかを `exact` に入れる。SQLite の相対パスは相対のまま残す | [issue-4044-design-detail.md](./issue-4044-design-detail.md) の「関数」の表 |
+| `store.index_url`（#4044 の設計） | URL からパスワードと認証情報のクエリだけを除いた文字列を `url` に、除いたものが無かったかを `exact` に入れる。SQLite の相対パスは相対のまま残す | [issue-4044-design-detail.md](../4044/design-detail.md) の「関数」の表 |
 | `store.indexed_url`（#4044 の設計） | `exact` が真なら `db["url"]` をそのまま返す | 同上 |
 | `machine_seats`・`_cmd_seats`（#4044 の設計） | `machine_seats` は名前と読めない計画の鍵の 2 つを返す。`_cmd_seats` の結果は `metrics.legacy` を持つと書くが、作る材料が無い | 同上の「関数」の表と「`machine_seats`・`_cmd_seats`」 |
 | `Seats`・`seats.read`（#4044 の設計） | `Seats(names, note)`。成功した結果の `metrics` を運ばない | 同上の「`seats.read`」 |
-| 確定仕様の書き直し（#4044 の設計） | 「常に成り立つ条件」に、上限を下げない限り続きの起動の後も上限を超えない行を足す。「リレーハブの起動の判定」の最後の段落を「上限を下げた直後だけ超え得る」にする。既知の限界には上限を下げなくても超え得る 6 行を足す | 同上の「確定仕様の書き直し」、[issue-4044-design.md](./issue-4044-design.md) の「解き方の全体像」の最後の項目（「4 つの場面」と書く） |
+| 確定仕様の書き直し（#4044 の設計） | 「常に成り立つ条件」に、上限を下げない限り続きの起動の後も上限を超えない行を足す。「リレーハブの起動の判定」の最後の段落を「上限を下げた直後だけ超え得る」にする。既知の限界には上限を下げなくても超え得る 6 行を足す | 同上の「確定仕様の書き直し」、[issue-4044-design.md](../4044/design.md) の「解き方の全体像」の最後の項目（「4 つの場面」と書く） |
 
 3 点はどれも #4044 の設計文書の中の欠けで、直す場所も #4044 の実装なので、1 本の設計にまとめる。
 

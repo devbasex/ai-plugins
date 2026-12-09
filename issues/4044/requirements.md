@@ -116,7 +116,7 @@ NDF の並列開発では、複数の claude を同時に動かす。1 本の cl
 | --- | --- |
 | https://github.com/devbasex/ai-plugins/issues/3989 | 上限の数え方と起動の許可を作った課題 |
 | https://github.com/devbasex/ai-plugins/pull/4087 | この課題の設計（マージ済み）。実装はまだ無い |
-| https://github.com/devbasex/ai-plugins/issues/4100 | マージ済みの設計（実装前）に残る次の 3 点の欠けを直す課題。(1) データベースを相対パスで指定した計画では、別のデータベースを数える設計になっている。(2) 古い形式の索引の計画を数え落としても知らせない。(3) 守れない保証を仕様に書くことになっている。この 3 点の直しは、この課題の実装に含める。要求は [issue-4100-requirements.md](./issue-4100-requirements.md) に書いてある |
+| https://github.com/devbasex/ai-plugins/issues/4100 | マージ済みの設計（実装前）に残る次の 3 点の欠けを直す課題。(1) データベースを相対パスで指定した計画では、別のデータベースを数える設計になっている。(2) 古い形式の索引の計画を数え落としても知らせない。(3) 守れない保証を仕様に書くことになっている。この 3 点の直しは、この課題の実装に含める。要求は [issue-4100-requirements.md](../4100/requirements.md) に書いてある |
 | https://github.com/devbasex/ai-plugins/issues/4575 | シートの記録が無いレーンの打ち直しを入れた課題。上の設計より後に入った |
 
 ## 前提
