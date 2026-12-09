@@ -8,6 +8,7 @@
 - 個人設定は `LOCAL_KEYS` の項目だけを重ねる（運用を決める項目は共有設定だけが持つ。リモート名 `remote` もここに入れず、
   `adapters/git.py` の `remote_of` が共有設定から読む）。壊れていても共有の
   運用を止めず、反映しなかった項目と理由を `local_ignored` に載せる
+- 個人設定の `testenv` からは `LOCAL_TESTENV_EXCLUDED`（`expose`・`shared_store`）を除く。除いて空なら `testenv` ごと重ねない
 
 スプリントの起点と PR のマージ先は、worktree の設定ではなくブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）
 から読む（`strategy`。`Strategy.sprint_start_ref`・`Strategy.pr_target`）。スプリントの開始時にはセクションの全体を
@@ -34,6 +35,8 @@ DEPS = "deps"
 LOCALENV = "localenv"
 TESTENV = "testenv"
 LOCAL_KEYS: dict[str, type] = {"follow_branch": bool, LOCALENV: dict, TESTENV: dict}
+# 個人設定の testenv から重ねない項目（追跡されない設定から、人の操作なしで動くコマンドや公開の設定を差し込ませない。#5456 の決定 8）
+LOCAL_TESTENV_EXCLUDED = ("expose", "shared_store")
 # 個人設定で反映しない項目のうち、報告もしないもの
 LOCAL_SILENT = ("version", "$schema")
 # スプリントの開始時のスナップショットを置く状態のファイルの名前（状態の保存先の下）
@@ -92,6 +95,12 @@ def read_object(path: Path) -> dict[str, Any]:
     return data
 
 
+def _strip_local_testenv(section: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+    """個人設定の `testenv` から `LOCAL_TESTENV_EXCLUDED` を除いた値と、除いた項目の名前（`testenv.expose` の形）。"""
+    kept = {k: v for k, v in section.items() if k not in LOCAL_TESTENV_EXCLUDED}
+    return kept, [f"{TESTENV}.{k}" for k in sorted(LOCAL_TESTENV_EXCLUDED) if k in section]
+
+
 def _local_overrides(path: Path) -> tuple[dict[str, Any], tuple[str, ...]]:
     """個人設定から重ねる項目と、反映しなかった項目（名前の順）。読めなければ全体を反映しない。"""
     if not path.exists():
@@ -105,7 +114,13 @@ def _local_overrides(path: Path) -> tuple[dict[str, Any], tuple[str, ...]]:
     for key in sorted(data):
         want = LOCAL_KEYS.get(key)
         if want is not None and isinstance(data[key], want):
-            keep[key] = data[key]
+            value = data[key]
+            if key == TESTENV:
+                value, dropped = _strip_local_testenv(value)
+                ignored.extend(dropped)
+                if not value and dropped:
+                    continue
+            keep[key] = value
         elif key not in LOCAL_SILENT:
             ignored.append(key)
     return keep, tuple(ignored)
