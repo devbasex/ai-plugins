@@ -33,7 +33,7 @@ plugins/ndf/
     └── progress/test_screen_mock_material.py *
 ```
 
-依存の向き: `cli` → `screen_mock` → `screen_mock_rules` の一方向である。`screen_mock_rules` は `ndf.contracts`（`facts`・`schema_errors`）と `ndf.core.plan.inputs_decide` だけを読む。`asking` は `screen_mock` を import せず、ステップの出力（`outputs.screen_mock`）の辞書だけを読む。工程の層（`progress`）から記録の層（`domains/records`）へ依存しないためである。循環は無い。
+依存の向き: `cli` → `screen_mock` → `screen_mock_rules` の一方向である。`screen_mock_rules` が読む先は、下の表の「依存する先」の列のとおりである。`asking` は `screen_mock` を import せず、ステップの出力（`outputs.screen_mock`）の辞書だけを読む。工程の層（`progress`）から記録の層（`domains/records`）へ依存しないためである。循環は無い。
 
 分け方の理由: 判定を `screen_mock_rules` に、読み書きを `screen_mock` に分ける。この分け方は records の既存の組（`design_check_rules`・`design_check`、`mvv_decide`・`mvv`）に倣う。判定を副作用なしに置くと、不足の 5 つの規則と本文の書き換えを単体で確かめられる。git と GitHub の偽物が要らない（決定 8・決定 9）。
 
@@ -86,7 +86,7 @@ plugins/ndf/
 - `body_with`
   - 事後条件: `## 画面モック` の外の行は 1 文字も変わらない（I4）。同じ `block` で 2 回打っても同じ本文になる
 - `judge`
-  - 事後条件: 検査が無効なら `Verdict.items` は空で、同じ指摘は `Verdict.warnings` にある。`Verdict.images` は `mock/` に実在する PNG だけを持つ
+  - 事後条件: 検査が無効なら `Verdict.items` は空にし、有効なときに `items` へ入る指摘を `Verdict.warnings` に入れる。`Verdict.images` は `mock/` に実在する PNG だけを持つ
 
 `outside_of` を分けるのは、判定（`judge`）が本文の外の文を、書き換える中身（`block_of`）より先に要るためである。境界の規則は `_span` だけが持つので、2 か所に分かれない。
 
@@ -96,7 +96,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `settings_of` | 設定を読めない | JSON として読めない・重複したキー | `contracts.parse_json` | `MockError` を上げて呼び出し元へ返す | `precondition`、終了コード 1。要約に `.ndf/design.json` とスキーマの誤り | 書き込み前なので後始末なし。直して打ち直せる |
 | `settings_of` | 設定の形が違う | `screen_mock.paths` が無い・空・文字列でない | `contracts.schema_errors(…, "ndf-settings/design")` | 同上 | 同上 | 同上 |
-| `section_of` | 画像の行の指す先が `./mock/<名前>.png` の形でない | 手で別の場所を指した | 行の解析 | `Image.path` を None にして続ける。`judge` が `screen_mock_broken` にする | 不足の 1 件（`name` は書いた指す先） | — |
+| `section_of` | 画像の行の指す先が `./mock/<名前>.png` の形でない | 手で別の場所を指した | 行の解析 | `Image.path` を None にして続ける。`judge` が `screen_mock_broken` にする | 不足の 1 件（`name` には、設計書に書かれた画像のリンク先をそのまま入れる） | — |
 | `judge` | 不足がある | 5 つの規則のどれか | 規則の判定 | 検査が有効なら `items`、無効なら `warnings` に入れて返す | 呼び出し元が `check_failed` にする | — |
 
 `./mock/` の外を指す画像を不足にするのは、設計書の決定に無い扱いである。検査は `mock/` のファイルの有無しか確かめられず、外を指す画像は、レビューした HEAD のファイルかどうかを保証できないためである（I2）。
@@ -107,11 +107,11 @@ plugins/ndf/
 
 | ディレクトリの条件 | 画面を変えるか | 当てる規則 |
 | --- | --- | --- |
-| 設計書のどれかに `画面を変えない:` の行がある | 変えない | 当てない。理由の行は `notes` に載せる |
+| 設計書のどれかの「画面モック」のセクションに `画面を変えない:` の行がある（`Section.unchanged` が真） | 変えない | 当てない。理由の行は `notes` に載せる |
 | 有効で、触るファイルのどれかがパターンに当たり、設計書が無い | 変える | `screen_design_missing` |
 | セクションがある（画像か `測定の外れ:`・`撮れない:` の行を持つ）、または、有効で触るファイルのどれかがパターンに当たる | 変える | `mock/` が空なら `screen_mock_missing`。HTML か PNG のどちらかが 0 件なら `screen_mock_incomplete`。セクションの画像が `mock/` に無ければ `screen_mock_broken` |
 | 上のどれでもない | 変えない | 当てない |
-| （画面を変えるかによらず）`mock/` に PNG がある | — | セクションの画像にも `outside` にもパスが現れない PNG ごとに `screen_mock_unreferenced` |
+| （1 行目に当たらなければ、画面を変えるかによらず）`mock/` に PNG がある | — | セクションの画像にも `outside` にもパスが現れない PNG ごとに `screen_mock_unreferenced` |
 
 - パターンの一致は `github_rules.glob_match(path, pattern)` を使う（GitHub のルールセットと同じ規則。設計の「入出力のコントラクト」）
 - 繰り返しの終わる条件: ディレクトリ・触るファイル・パターン・PNG のどれも有限の並びを 1 回ずつ回るだけである
@@ -174,16 +174,16 @@ plugins/ndf/
 
 - `gate`
   - 事前条件: `inputs` は工程「ドキュメントレビュー」の入力の規約を通っている。規約は `definition.stage_input_errors(definition.stage_io("document-review"), …)` で、`_design_mock` が確かめる
-  - 事後条件: 検査が無効で、どのディレクトリにもセクションと `mock/` のファイルが無ければ、GitHub へつながずに `ok`（I3）
+  - 事後条件: 検査が無効で、どのディレクトリにもセクションも `mock/` のファイルも無ければ、GitHub へつながずに `ok`（I3）
   - 副作用: GitHub の PR を読む。本文が変わるときだけ PR の本文を書き換える
 - `by_pr`
   - 事後条件: PR の head のコミットを手元で読めなければ、PR の本文を書かずに止まる
   - 副作用: GitHub の PR を読み、本文が変わるときだけ書き換える
 - `_publish`
-  - 事後条件: 本文の書き換えは不足を調べる前に済む（止まった場合も、そろっている画像は PR で見られる。設計の「処理の流れ」）。秘密の検査は `publish.Publisher(hub).edit_body` を通す
+  - 事後条件: 本文の書き換えは、不足で `check_failed` を返す前に済む（止まった場合も、そろっている画像は PR で見られる。設計の「処理の流れ」）。秘密の検査は `publish.Publisher(hub).edit_body` を通す
   - 副作用: PR の本文の PATCH（多くて 1 回）
 
-`by_pr` は I3 の早い終わりを持たない。人が番号を指して打つ形で、PR の head を読まなければ読むコミットが決まらないためである。
+`by_pr` は、I3 のように PR を読まずに `ok` を返す分岐を持たない。人が番号を指して打つ形で、PR の head を読まなければ読むコミットが決まらないためである。
 
 ### 異常系の処理
 
@@ -211,7 +211,7 @@ plugins/ndf/
 | `_publish` | 有効で `items` がある | 本文を書いた後に `check_failed` |
 | `_publish` | それ以外 | `ok`（`outputs.screen_mock`、無効なら指摘を `warnings` に） |
 
-- 無効のリポジトリで、前の回にセクションを本文へ載せた後に設計書からセクションと `mock/` を消した場合、I3 により本文の古いセクションは残る。設計書から画面モックを消すのは画面を変えない設計へ変えたときで、そのときは「画面モック」の欄が承認資料に出ないので、承認する人の判断の材料には入らない
+- 検査が無効なリポジトリで、前の回に本文へ載せたセクションは、設計書からセクションと `mock/` を消しても本文に残る（I3）。設計書から画面モックを消すのは、画面を変えない設計へ変えたときである。そのときは「画面モック」の欄が承認資料に出ないので、承認する人の判断の材料には入らない
 
 ### 並行と排他
 
@@ -285,7 +285,7 @@ plugins/ndf/
 | `material` | `src/ndf/progress/gate/asking.py` | 変更 | 変えない | 「## MVV 判定」の欄の後に `_mock_section` の行を足す |
 
 - `mock_lines`
-  - 事後条件: `out.head` が `head`（質問の見る head）と違えば、画像を載せず「別の head で確かめた画像なので PR で見る」の 1 行だけを返す。画像も理由の行も無ければ空
+  - 事後条件: `out.head` が `head`（この承認の質問が対象にする PR の head）と違えば、画像を載せず「別の head で確かめた画像なので PR で見る」の 1 行だけを返す。画像も理由の行も無ければ空
 
 `out.head` と見る head が違うときに画像を載せないのは、設計書の決定に無い扱いである。手で終えた回答待ちなどで、確かめた head と承認する head がずれた資料に古い画像を出さないためである（MVV 判定の欄の `_mismatch` と同じ考え方）。
 
