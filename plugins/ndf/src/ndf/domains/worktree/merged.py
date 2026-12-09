@@ -315,5 +315,8 @@ def after_merge(main_dir: Path, numbers: list[int], hub: PullsReader, snapshot: 
     # worktree の消えた割り当てのテスト環境を回収する（排他の外で行う。並列のレーンのクリーンアップを待たせない）
     t = testenv.target(main_dir)
     if t is not None:
-        rec.items.extend({**i, "swept": True} for i in testenv.reclaim(t))
+        try:
+            rec.items.extend({**i, "swept": True} for i in testenv.reclaim(t))
+        except testenv.TestenvError as exc:  # worktree とブランチは片付け済み。全体を止めず、回収しなかったことを残す
+            rec.add("testenv", "reclaim", outcomes.KEPT, f"回収しなかった: {exc}", swept=True)
     return rec
