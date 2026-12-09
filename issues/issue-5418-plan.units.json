@@ -207,6 +207,7 @@
         "plugins/ndf/src/ndf/domains/records/issues_conditions.py",
         "plugins/ndf/src/ndf/domains/records/issues_cleanup.py",
         "plugins/ndf/src/ndf/domains/records/issues_purge.py",
+        "plugins/ndf/src/ndf/domains/records/issues_entry.py",
         "plugins/ndf/tests/domains/records/test_issues_ticket_states.py"
       ],
       "lines": 420,
