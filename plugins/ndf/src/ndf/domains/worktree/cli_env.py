@@ -174,7 +174,7 @@ def _te_unexpose(tool: str, t: testenv.Target, args: argparse.Namespace) -> dict
 
 
 def _te_store_up(tool: str, t: testenv.Target, args: argparse.Namespace) -> dict[str, Any]:
-    store = testenv_store.parse(t.section, t.main_dir.name)
+    store = testenv.shared_store(t)
     if store is None:
         return result.result(tool, result.OK, "共用のストアの設定が無い（適用外）")
     testenv_store.start_store(store, t.main_dir, t.shell)
