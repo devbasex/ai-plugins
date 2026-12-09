@@ -60,6 +60,21 @@ def test_issue_shape_carries_version_by_id_and_name_and_hides_ndf_section(redmin
     assert ir.parent_of(redmine_world.ctx, 4) == 2
 
 
+@pytest.mark.parametrize(("status", "state"), [(1, "open"), (5, "closed"), (6, "closed")])
+def test_issue_state_matches_the_issue_shape_and_reads_the_ticket_once(redmine_world: World, status: int, state: str) -> None:
+    redmine_world.fake.add(4, "題", "人の文\n" + issue_body.encode_block("## 進行\n- 実装"), status=status)
+    assert ir.issue(redmine_world.ctx, 4)["state"] == state
+    before = redmine_world.fake.count("GET", r"/issues/4\.json")
+    assert ir.issue_state(redmine_world.ctx, 4) == state
+    assert redmine_world.fake.count("GET", r"/issues/4\.json") == before + 1
+
+
+def test_issue_state_stops_on_a_missing_ticket(redmine_world: World) -> None:
+    with pytest.raises(RedmineError) as caught:
+        ir.issue_state(redmine_world.ctx, 404)
+    assert caught.value.kind == Kind.not_found
+
+
 def test_open_issues_stops_on_a_read_failure(redmine_world: World) -> None:
     redmine_world.fake.add(1)
     redmine_world.fake.rules.append((lambda r: r.url.path == "/issues.json", fake_redmine.status(403)))
