@@ -1,0 +1,188 @@
+"""Issue の管理先（GitHub か Redmine か）の判定と、Redmine の設定・参照の書き方・作業の全体のブランチの判定（#5418）。
+
+HTTP も状態ディレクトリも読まない純粋な関数だけを置く。GitHub か Redmine かを分けるのはこのモジュールだけで、
+工程の各コマンドは `kind_of(main) == "redmine"` だけで分け、ほかの値では今の経路を通す。
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from collections.abc import Collection, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Optional
+from urllib.parse import urlsplit
+
+from ndf import contracts
+from ndf.contracts.closing import CLOSING
+from ndf.core import places
+
+SUMMARY_FORM = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
+_PREFIX_FORM = re.compile(r"[a-z0-9-]+(/[a-z0-9-]+)*/")
+_STATUS_KEYS = ("done", "rejected", "reopen")
+_BARE = re.compile(r"(?<![\w/#])#(\d+)\b")
+
+
+class ConfigError(ValueError):
+    """設定の項目の誤り。`str` の先頭が項目名（例: `issues.redmine.statuses.done`）。"""
+
+
+class RefError(ValueError):
+    """チケットの参照かブランチの要約の書き方の誤り。"""
+
+
+@dataclass(frozen=True)
+class RedmineConfig:
+    """`issues.redmine` と環境変数 `REDMINE_URL`。`url` は GitHub に書く参照の URL（任意）、`endpoint` はキーの送り先。"""
+
+    url: Optional[str]
+    url_public: bool
+    endpoint: Optional[str]
+    project: str
+    statuses: Mapping[str, int]
+    branch_prefix: str
+
+
+def _settings(main: Path) -> Any:
+    try:
+        return json.loads(places.settings_path("project", main).read_text(encoding="utf-8"))
+    except (OSError, ValueError, places.PlaceError):
+        return None
+
+
+def kind_of(main: Path) -> Optional[str]:
+    """`.ndf/project.json` の `issues.primary`。値は丸めない（`markdown` は `markdown`）。未設定・読めない・`unknown` は None。"""
+    issues = (_settings(main) or {}).get("issues") if isinstance(_settings(main), Mapping) else None
+    value = issues.get("primary") if isinstance(issues, Mapping) else None
+    return value if isinstance(value, str) and value and value != "unknown" else None
+
+
+def _https(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.startswith("https://") or not urlsplit(value).hostname:
+        raise ConfigError(f"{field} は https:// で始まる URL で書く: {value!r}")
+    return value.rstrip("/")
+
+
+def _ndf_prefixes() -> tuple[str, ...]:
+    return tuple(contracts.load_json("workflow/progress.json")["branch_prefixes"].values())
+
+
+def redmine_config(main: Path, env: Mapping[str, str]) -> RedmineConfig:
+    """`issues.redmine` を読んで確かめる。誤りは `ConfigError`。`REDMINE_URL` が無くてもここでは止めない。"""
+    doc = _settings(main)
+    issues = doc.get("issues") if isinstance(doc, Mapping) else None
+    raw = issues.get("redmine") if isinstance(issues, Mapping) else None
+    if not isinstance(raw, Mapping):
+        raise ConfigError("issues.redmine が無い")
+    url = _https(raw["url"], "issues.redmine.url") if "url" in raw else None
+    given = env.get("REDMINE_URL")
+    endpoint = _https(given, "REDMINE_URL") if given else None
+    project = raw.get("project")
+    if not isinstance(project, str) or not project:
+        raise ConfigError("issues.redmine.project は文字列で書く")
+    found = raw.get("statuses")
+    if not isinstance(found, Mapping):
+        raise ConfigError("issues.redmine.statuses は done・rejected・reopen を持つ表で書く")
+    statuses: dict[str, int] = {}
+    for key in _STATUS_KEYS:
+        value = found.get(key)
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise ConfigError(f"issues.redmine.statuses.{key} は整数で書く: {value!r}")
+        statuses[key] = value
+    prefix = raw.get("branch_prefix")
+    if not isinstance(prefix, str) or not _PREFIX_FORM.fullmatch(prefix):
+        raise ConfigError(f"issues.redmine.branch_prefix は英小文字・数字・ハイフン・/ で書き、/ で終える: {prefix!r}")
+    for own in _ndf_prefixes():
+        if prefix.startswith(own) or own.startswith(prefix):
+            raise ConfigError(f"issues.redmine.branch_prefix {prefix!r} は NDF の接頭辞 {own!r} と重なる")
+    return RedmineConfig(url, url is not None, endpoint, project, statuses, prefix)
+
+
+def endpoint_of(url: str) -> str:
+    """接続先の識別子（`url` の SHA-256 の先頭 16 文字）。"""
+    return hashlib.sha256(url.encode("utf-8")).hexdigest()[:16]
+
+
+def _origin(url: str) -> Optional[str]:
+    parts = urlsplit(url)
+    if parts.scheme.lower() not in ("http", "https") or not parts.hostname:
+        return None
+    port = parts.port
+    default = 443 if parts.scheme.lower() == "https" else 80
+    host = parts.hostname.lower()
+    return f"{parts.scheme.lower()}://{host}" + (f":{port}" if port and port != default else "")
+
+
+def _base(cfg: RedmineConfig) -> str:
+    base = cfg.url or cfg.endpoint
+    if base is None:
+        raise RefError("接続先の URL が無い（issues.redmine.url か環境変数 REDMINE_URL）")
+    return base
+
+
+def parse_ref(text: str, cfg: RedmineConfig) -> int:
+    """`redmine#123`・`<url>/issues/123`・`#123`・`123` をチケット番号にする。誤りは `RefError`。"""
+    hint = "redmine#<番号> か <url>/issues/<番号> で書く"
+    value = text.strip()
+    simple = re.fullmatch(r"(?:redmine)?#?(\d+)", value)
+    if simple:
+        return int(simple.group(1))
+    base = _base(cfg)
+    parts = urlsplit(value)
+    path = re.sub(r"\.json$", "", parts.path.rstrip("/"))
+    found = re.fullmatch(r"(.*)/issues/(\d+)", path)
+    mine = urlsplit(base)
+    try:
+        same = _origin(value) is not None and _origin(value) == _origin(base)
+    except ValueError:
+        same = False
+    if not (found and same and found.group(1) == mine.path.rstrip("/")):
+        raise RefError(f"チケットを指す参照として読めない: {text!r}（{hint}）")
+    return int(found.group(2))
+
+
+def ticket_url(cfg: RedmineConfig, number: int) -> str:
+    return f"{_base(cfg)}/issues/{int(number)}"
+
+
+def github_ref(number: int) -> str:
+    """GitHub に書く参照。"""
+    return f"redmine#{int(number)}"
+
+
+def bare_refs(text: str, numbers: Collection[int]) -> tuple[str, ...]:
+    """対象の番号を `#<番号>` だけの形か closing keywords の形で書いた箇所（`redmine#<番号>` は返さない）。"""
+    wanted = {int(n) for n in numbers}
+    found: list[str] = []
+    for line in text.splitlines():
+        hits = [m.group(0) for m in CLOSING.finditer(line) if _bare_number(m.group(1)) in wanted]
+        if not hits:
+            hits = [m.group(0) for m in _BARE.finditer(line) if int(m.group(1)) in wanted]
+        found.extend(hits)
+    return tuple(found)
+
+
+def _bare_number(target: str) -> Optional[int]:
+    return int(target[1:]) if re.fullmatch(r"#\d+", target) else None
+
+
+def is_work_branch(branch: str, main: Path) -> bool:
+    """作業の全体のブランチか。`sprint/` は接頭辞だけで照らし、`redmine` では `<branch_prefix><数字>-` も。git を読まない。"""
+    if branch.startswith("sprint/"):
+        return True
+    if kind_of(main) != "redmine":
+        return False
+    try:
+        prefix = redmine_config(main, {}).branch_prefix
+    except ConfigError:
+        return False
+    return re.match(re.escape(prefix) + r"\d+-", branch) is not None
+
+
+def work_branch_name(cfg: RedmineConfig, number: int, summary: str) -> str:
+    """`<branch_prefix><番号>-<要約>`。要約の形の誤りは `RefError`。"""
+    if not SUMMARY_FORM.fullmatch(summary):
+        raise RefError(f"要約は英小文字・数字を - でつないだ形で書く（{SUMMARY_FORM.pattern}）: {summary!r}")
+    return f"{cfg.branch_prefix}{int(number)}-{summary}"
