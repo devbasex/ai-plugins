@@ -179,9 +179,9 @@ graph TD
 
 - 質問: 担当が担当の作業ディレクトリで直した設計 PR の文書を、どの順で確かめ、どうやって PR へ届けるか。届かなかった直しをどう扱うか
 - 選んだ案: 次の順に進める。届ける対象は、直してよいファイルのうちリポジトリの文書（相対のパスのもの）で、担当の作業ディレクトリで中身が変わったものである。保存先の下のファイル（承認資料の作業用のファイル・題の案）は、今と同じく担当が直接書くので届けない
-  1. 開始時の固定: 設計のゲートは、これまでどおり、コマンドを打ったディレクトリの HEAD が PR の head と同じで変更が無いことを確かめる（`same_tree`）。照らした PR の head の SHA を開始時の head とし、worktree の作成・読ませる対象の決定・差分の計算・コミットの親・push の条件のすべてにこの SHA を使う。コマンドを打ったディレクトリの HEAD は読み直さない。push する先のブランチは、最初に PR を読んだときの head のブランチ（`run.pr.head_ref`）に固定する
+  1. 開始時の固定: 最初に PR を読んだ後、保存先に送る前の情報（下の 5）があれば、`same_tree` より先に 2 の最初の箇条で照らす。送った直後に落ちた回は、PR の head が送ったコミットへ進んでいるのに、コマンドを打ったディレクトリの HEAD は元の head のまま残る。先に `same_tree` を確かめると、この回は必ず止まり、続きから始められない。送る前の情報が無いか、2 の最初の箇条に当たらなければ、設計のゲートは、これまでどおり、コマンドを打ったディレクトリの HEAD が PR の head と同じで変更が無いことを確かめる（`same_tree`）。照らした PR の head の SHA を開始時の head とし、worktree の作成・読ませる対象の決定・差分の計算・コミットの親・push の条件のすべてにこの SHA を使う。コマンドを打ったディレクトリの HEAD は読み直さない。push する先のブランチは、最初に PR を読んだときの head のブランチ（`run.pr.head_ref`）に固定する
   2. 前の回の続き: 同じ PR について、前の回が残した直しか送る前の情報（下の 5・6）が保存先にあれば、PR の今の head（1 で読んだもの）と照らす
-     - 送る前の情報があり、PR の head がそこに書いたコミットと同じなら、前の回の push は届いている。担当を起動せずに、残した確かめた版のハッシュとそのコミットで記録を書き、6 の残した直しを消し、再レビューへ戻す結果を返す
+     - 送る前の情報があり、PR の head がそこに書いたコミットと同じなら、前の回の push は届いている。この回は `same_tree` を確かめず、担当も起動しない。代わりに、コマンドを打ったディレクトリの HEAD が、送る前の情報の開始時の head か、送ったコミットであることを確かめる。どちらかなら、残した確かめた版のハッシュとそのコミットで記録を書き、6 の残した直しと送る前の情報を消し、再レビューへ戻す結果を返す。結果には 8 と同じ `outputs.review_again.sync` を入れ、元の head には送る前の情報の開始時の head を書く。呼び出し側は 8 の条件で追いつかせる。HEAD がどちらでもなければ（利用者が別のコミットへ切り替えた）、記録を書かずに `precondition` で止まり、送る前の情報を消さずに残す
      - それ以外で、PR の head が残した直しの元の版と同じで、この回が文書を直してよい回（`--no-doc-fix` でなく、再レビューを解消する `--reviewed` の回でもない）で、直しの全部のパスがこの回の直してよい文書に入っていれば、読ませる対象を決める前に担当の作業ディレクトリを作り、直しを当てる（`git apply`）
      - 文書を直してよい回でなければ、直しを当てずに残したまま確認を進め、結果（`outputs.kept_fix`）に場所と「当てなかった」ことを書く。この回の記録は PR の head の本文だけで作る
      - ほかの場合（元の版が違う・直してよい文書の外のパスがある・当てる途中でぶつかる）は、担当を起動せずに `precondition` で止まり、残した直しの場所を理由に書く。残した直しは当てず、消しもせずに保存先へ残し、結果（`outputs.kept_fix`）に場所と「当てなかった」ことを書く。元の版が違う PR へ当てると、PR で進んだ変更を確かめていない直しで上書きしうる。消すと、担当が直した内容が失われる
@@ -194,18 +194,20 @@ graph TD
      - 送った後、`--porcelain` の出力で、更新された ref が `refs/heads/<ブランチ>` の 1 つだけであることを確かめる
      - push が通ったら、記録の置き場の記録（決定 2）に push したコミットを書き、その後に記録（読ませた結果の行と再レビュー待ちの行）を、確かめた版のハッシュとこのコミットで書く。最後に、送る前の情報と残した直しを消す。push が通る前には記録を書かない
   7. 届かなかった回: 4 で欠けがあった回（終了コード 6 の `incomplete`）、担当が止まった回、5 の確かめで違った回、6 の送り先の確かめで止まった回、6 の push が断られた回は、記録を書かない。直してよい文書が開始時の head から変わっていれば、担当の作業ディレクトリの作業ファイルの中身と開始時の head との差分（`git diff --binary <開始時の head> -- <文書>`。作業ファイルを比べる形で、5 のコミットは使わない）を、保存先の PR ごとの決まった名前のファイルに書く。隣の記録には、対象の PR・元の版（開始時の head）・文書の一覧・止まった理由を書く。止まりの結果に、そのファイルの場所を載せる（`outputs.kept_fix`）。差分を書けなければ、担当の作業ディレクトリをそのまま残し、場所を `outputs.kept_worktrees` で知らせる。書けたら、担当の作業ディレクトリを開始時の head へ戻し（`git checkout --detach <開始時の head>` と、書き出した文書の取り消し）、決定 2 の条件で外す。push が通信の失敗で結果が分からない回は、送る前の情報を消さずに残し、次の回が 2 で PR の実際の head と照らして決める
-  8. 追いつかせる条件: 確認のコマンドは、コマンドを打ったディレクトリのファイルとブランチを書き換えない。push が通った回は、結果の `outputs.review_again.sync` に、作業場所（コマンドを打ったディレクトリの絶対パス）・ブランチ・取得元（リモートの名前と PR の head のリポジトリ）・元の head・push したコミットを入れる。呼び出し側（工程を進める AI と `ndf progress`）は、追いつかせる条件の関数（`docrebuild` に置く）で次をすべて確かめたときだけ、`git fetch <リモート> refs/heads/<ブランチ>` の後に `git merge --ff-only <push したコミット>` を打つ
+  8. 追いつかせる条件: 確認のコマンドは、コマンドを打ったディレクトリのファイルとブランチを書き換えない。push が通った回は、結果の `outputs.review_again.sync` に、作業場所（コマンドを打ったディレクトリの絶対パス）・ブランチ・取得元（リモートの名前と PR の head のリポジトリ）・元の head・push したコミットを入れる。呼び出し側（`ndf progress`、工程を進める AI、工程の外で gate を打つ AI）は、追いつかせる条件の関数（`docrebuild` に置く）で次をすべて確かめたときだけ、`git fetch <リモート> refs/heads/<ブランチ>` の後に `git merge --ff-only <push したコミット>` を打つ。作業場所とブランチが合い、HEAD が既に push したコミットなら、追いついているとして何も打たずに成功を返す（2 の最初の箇条で、前の回の後に人が追いつかせた場合）
      - 自分の作業場所が `sync` の作業場所と同じ
      - 取り出しているブランチが `sync` のブランチと同じ
      - HEAD が元の head と同じ
      - 取ってきたリモートのブランチが push したコミットと同じ
      - 届けた文書にコミットしていない変更が無い
-     1 つでも違えば追いつかせない。`ndf progress` は、設計のレビューへ戻す前にこの関数を使い、追いつかせられなければ戻さずに `precondition` で止まり、違った条件を理由に書く。工程を進める AI も同じ関数（`ndf document-rebuild sync` で呼ぶ）を使い、`git pull` は打たない
+     1 つでも違えば追いつかせない。呼び出し側ごとの使い方は次のとおりである。どの呼び出し側も `git pull` は打たない
+     - `ndf progress`: `review_again` を受けて設計のレビューへ戻す経路は 2 つあり、どちらも戻す前にこの関数を使う。1 つは通常の経路で、読み手役のステップの結果を事象にするとき（`progress/run.py` の `_run_step`。`_step_draft` が `review_again_drafts` を呼ぶ前。`_step_draft` は事象を組むだけで作業場所を持たないので、作業場所を持つ `_run_step` で確かめる）。もう 1 つは、読み手役のステップを持たない古い定義のスプリントで `ndf document-rebuild gate` を直接打つとき（`progress/gate/rechecking.py` の `_reread_direct`）。どちらも、追いつかせられなければ設計のレビューへ戻さずに `precondition` で止まり、違った条件を理由に書く
+     - 工程を進める AI と、工程の外の承認で `ndf document-rebuild gate` を直接打つ AI: 同じ関数を `ndf document-rebuild sync`（新しいサブコマンド）で呼ぶ。工程の外で gate を打つ手順書は、承認ゲートの質問の手順（`plugins/ndf/skills/development-workflow/references/approval-request.md` の「承認ゲートの質問」）とリリースの手順（`plugins/ndf/skills/release/references/release-steps.md`）である。これまでは gate がコマンドを打ったディレクトリでコミットしていたので、どちらの手順書にも追いつかせる手順が無い。この変更で、両方の手順書に「結果に `outputs.review_again` が返ったら `ndf document-rebuild sync` を打つ。追いつかせられなければ、承認を求める手順をそこで止め、違った条件を人へ伝える」と書き足す。サブコマンドの説明（`plugins/ndf/docs/contracts/commands.md`）は、引数の定義から `ndf check --write-spec` で作り直す
 - 結果の形: `contracts/schemas/result.schema.json` の `outputs` に、次の 3 つを同じ変更で足す。`docrebuild.cli.adopt` の検証はこのスキーマを使うので、足さないと `invalid` になる。`kept_fix` と `kept_worktrees` は該当する回にだけ出す任意の項目にする。`review_again` は push が通った回にだけ出すので、`sync` はその必須の項目にする。今の呼び出し側が読む `commit` と `docs` は変えない
-  - `review_again.sync`: 作業場所・ブランチ・リモート・リポジトリ・元の head・コミット。`review_again` を読む `rechecking.py` は、同じ変更でこれを使う
+  - `review_again.sync`: 作業場所・ブランチ・リモート・リポジトリ・元の head・コミット。`review_again` を受けて設計のレビューへ戻す `progress/run.py` の `_run_step` と `progress/gate/rechecking.py` の `_reread_direct` は、同じ変更でこれを使う（8）
   - `kept_fix`: 残した直しのファイルの場所・PR・元の版・当てたか
   - `kept_worktrees`: 外さずに残した担当の作業ディレクトリの場所の並び
-- 理由: 担当の作業ディレクトリで確かめれば、担当が正しく直して読ませ直した文書を、直す前の古い本文と照らして止まることが無い。開始時の SHA を全部の手順に通せば、照らした後に利用者がコミットを切り替えても、PR に無い版を確認しない。確かめた版をそのまま担当の作業ディレクトリでコミットすれば、コミットに入るのは読み手役が確かめた版だけになる。blob を `--path` 付きで求めれば、改行を変換するリポジトリでも、正しい直しがコミットの確かめで止まらない。送り先を PR の head のリポジトリ 1 つに限り、タグを送らなければ、別のリポジトリへの公開（C5）と CD の外でのタグの公開（P3）が起きない。記録を push の後に書けば、PR に無い版を読ませ済みと記録しない。送る前の情報を残し、次の回が PR の実際の head と照らせば、送った直後に落ちても再レビュー待ちから続けられる。届かなかった回の差分を作業ファイルから作れば、確かめで断ったコミットと作業ファイルが違っても、担当が直した中身を失わない。コマンドを打ったディレクトリの追いつきは、その作業場所を使う呼び出し側が、ブランチ・HEAD・取得元・送ったコミットを照らしてから行えば、案内の文に従って別のブランチを動かすことが無い
+- 理由: 担当の作業ディレクトリで確かめれば、担当が正しく直して読ませ直した文書を、直す前の古い本文と照らして止まることが無い。開始時の SHA を全部の手順に通せば、照らした後に利用者がコミットを切り替えても、PR に無い版を確認しない。確かめた版をそのまま担当の作業ディレクトリでコミットすれば、コミットに入るのは読み手役が確かめた版だけになる。blob を `--path` 付きで求めれば、改行を変換するリポジトリでも、正しい直しがコミットの確かめで止まらない。送り先を PR の head のリポジトリ 1 つに限り、タグを送らなければ、別のリポジトリへの公開（C5）と CD の外でのタグの公開（P3）が起きない。記録を push の後に書けば、PR に無い版を読ませ済みと記録しない。送る前の情報を残し、次の回が `same_tree` より先に PR の実際の head と照らし、追いつかせる条件を返せば、送った直後に落ちても再レビュー待ちから続けられる。届かなかった回の差分を作業ファイルから作れば、確かめで断ったコミットと作業ファイルが違っても、担当が直した中身を失わない。コマンドを打ったディレクトリの追いつきは、その作業場所を使う呼び出し側が、ブランチ・HEAD・取得元・送ったコミットを照らしてから行えば、案内の文に従って別のブランチを動かすことが無い
 - 採らなかった案: 確かめた版をコマンドを打ったディレクトリへコピーしてから、そこでコミットして push する（コピー先が開始時のままかの確かめからコピーまでの間の編集を上書きする。コミットがその時点の作業ファイルを取り込む。利用者が同じ SHA の別のブランチへ切り替えると、そのブランチにコミットを作る）
 - 採らなかった案: 確認のコマンドが push の後に `git merge --ff-only` を打つ（確かめから打つまでの間に同じ SHA の別のブランチへ切り替えると、そのブランチを動かす）
 - 採らなかった案: 追いつかせるコマンドとして `git pull --ff-only` を案内する（打つ時点に取り出しているブランチを、その upstream から更新するので、切り替えた別のブランチを動かしうる）
@@ -229,7 +231,7 @@ graph TD
 - 壊れうる箇所: 直した文書のコミットと push（`push_fixed`）は、コマンドを打ったディレクトリから担当の作業ディレクトリへ場所が移り、送り先の確かめ・`--no-follow-tags`・`--force-with-lease` を足し、記録は push の後に書く。コマンドを打ったディレクトリの HEAD は動かない。これまでのテストが、コマンドを打ったディレクトリの HEAD が新しいコミットになることを期待していれば、リモートの PR のブランチと `outputs.review_again.sync` を確かめる形に直す。`open_review_again` の、コマンドを打ったディレクトリの HEAD にだけあるコミットを push する経路は、この設計の行では使わなくなる
 - 壊れうる箇所: 結果ファイル（`--out`）の書き込みは、保存先の lock の内側へ移る（`docrebuild/cli.py` の `main`）。lock を取れなかった回は結果ファイルを書かない
 - 壊れうる箇所: 担当の起動（`drive.run_worker_at`）は、起動する前に記録の置き場へ所有の記録を書く。`ndf worker run`（`core/worker.py`）は、担当の実行中の印の lock を取り、Linux では子孫の引き取り手になってから Claude Code を起動し、子が無くなるまで待ってから終わる。ほかの工程から呼ぶ `ndf worker run` には実行中の印の引数を渡さず、これまでと同じに動く
-- 壊れうる箇所: 結果の規約（`contracts/schemas/result.schema.json`）の `outputs` に `review_again.sync`・`kept_fix`・`kept_worktrees` を足す。`review_again` を読む `ndf progress`（`progress/gate/rechecking.py`）は、設計のレビューへ戻す前に追いつかせる条件の関数を使う。`review_again` を読むほかの呼び出し側は無い（2026-12-07 に `grep -rn review_again plugins/ndf/src/ndf/progress` で、`rechecking.py` と `stages.py` だけが読むことを確かめた）
+- 壊れうる箇所: 結果の規約（`contracts/schemas/result.schema.json`）の `outputs` に `review_again.sync`・`kept_fix`・`kept_worktrees` を足す。`ndf progress` は、`review_again` を受けて設計のレビューへ戻す 2 つの経路（通常の読み手役のステップの `progress/run.py` の `_run_step` と、古い定義のスプリントの `progress/gate/rechecking.py` の `_reread_direct`）の両方で、戻す前に追いつかせる条件の関数を使う。2026-12-09 に `grep -rn review_again plugins/ndf/src/ndf/progress` で、`review_again` を読むのは `run.py`・`rechecking.py`・`stages.py` だけで、`stages.py` は値を取り出す関数（`review_again_of`）と戻すステップの一覧だけを持つことを確かめた。工程の外で gate を直接打つ AI の手順書にも、追いつかせる手順を足す（決定 3 の 8）
 - 壊れうる箇所: 保存先の表に、所有の記録の置き場（メインディレクトリの `.ndf/var/state/gate-worktrees/`）の行を足す
 - 壊れうる箇所: 既存のテストの偽の担当は、保存先の親（コマンドを打ったディレクトリ）へ書いて外の変更を作っている（`test_stops_without_records` の `outside-file`）。偽の担当が受け取る作業ディレクトリへ書くように直す
 - 壊れうる箇所: 確定仕様の手順 4・5 は、担当がコマンドを打ったディレクトリで動き、起動の前からある変更を中身で比べると書いている（[ndf-reading-check-before-approval-gate.md](../docs/specifications/ndf-reading-check-before-approval-gate.md) ）。同じ変更で書き直す
@@ -265,10 +267,10 @@ graph TD
 | 決定 3（改行の変換） | `.gitattributes` で `*.md text eol=crlf` にしたリポジトリで、担当が CRLF の文書を直すと、コミットの確かめを通って push される | blob を `--path` 無しで求めると落ちる |
 | 決定 3（送り先） | リモートに `pushurl` で別のリポジトリを足すと、送らずに `precondition` で止まる。`push.followTags` を有効にし、届ける文書のコミットから届く注釈付きタグを作っても、リモートにタグが送られない | 送り先を確かめないか、`--no-follow-tags` を外すと落ちる |
 | 決定 3（push の条件） | 担当が動いている間に、リモートの PR のブランチを進めるか、開始時の head の祖先へ巻き戻すか、消すと、push は断られ、ブランチはそのままで、記録は書かれず、直しが保存先に残る | 条件を付けない push にするか、記録を push の前に書くと落ちる |
-| 決定 3（送った後の中断） | 送る前の情報を残した状態で、PR の head がそのコミットになっている（送った直後に落ちたのに見立てる）とき、次の確認は担当を起動せずに記録を書き、再レビューへ戻す結果を返す | 送る前の情報を照らさずに直しを当てようとして止まると落ちる |
+| 決定 3（送った後の中断） | 送る前の情報を残した状態で、PR の head がそのコミットになり、コマンドを打ったディレクトリの HEAD は開始時の head のままのとき（送った直後に落ちたのに見立てる）、次の確認は担当を起動せずに記録を書き、`outputs.review_again.sync` を付けて再レビューへ戻す結果を返す。コマンドを打ったディレクトリの HEAD が開始時の head でも送ったコミットでもなければ、記録を書かずに `precondition` で止まり、送る前の情報が残る | `same_tree` を先に確かめて止まるか、送る前の情報を照らさずに直しを当てようとして止まるか、`sync` を付けないと落ちる |
 | 決定 3（止まった回） | 偽の担当が直してよい文書を直し、直してよいファイルの外も書き換えると、終了コード 6 で止まり、コミットも push も記録もされず、コマンドを打ったディレクトリの文書は開始時のままである。作業ファイルの中身から作った差分が保存先に残り、`outputs.kept_fix` にその場所が載る。コミットの確かめで違った回も、残る差分は作業ファイルの中身から作られる | 止まった回にもコミットするか、残す差分をコミットから作ると落ちる |
 | 決定 3（続きから始める） | 前の回が残した直しがある状態で同じ PR の確認を打つと、当てた文書は前に読ませた blob と同じでも読ませる対象に入り、全文・抜き出し・ハッシュが当てた後の本文から作られる。push が通ると残した直しのファイルが消える。`--no-doc-fix` の回は直しを当てず、残したまま `outputs.kept_fix` に「当てなかった」と載り、記録は PR の head の本文で作られる。直しにこの回の直してよい文書の外のパスがあれば、担当を起動せずに止まる | 直しを当てないか、当てた文書を対象から外すか、許可を確かめずに当てると落ちる |
-| 決定 3（追いつかせる条件） | 追いつかせる条件の関数に、ブランチ・HEAD・取ってきたリモートのブランチ・作業場所のどれか 1 つが違う状態を渡すと、追いつかせずに違った条件を返す。すべて合えば、早送りでブランチが push したコミットになる。`ndf progress` は、追いつかせられないとき設計のレビューへ戻さずに止まる | 条件の 1 つを確かめないか、`git pull` で追いつかせると落ちる |
+| 決定 3（追いつかせる条件） | 追いつかせる条件の関数に、ブランチ・HEAD・取ってきたリモートのブランチ・作業場所のどれか 1 つが違う状態を渡すと、追いつかせずに違った条件を返す。すべて合えば、早送りでブランチが push したコミットになる。`ndf progress` は、通常の読み手役のステップの経路（`_run_step`）と古い定義のスプリントの経路（`_reread_direct`）のどちらでも、追いつかせられないとき設計のレビューへ戻さずに止まる | 条件の 1 つを確かめないか、片方の経路で確かめないか、`git pull` で追いつかせると落ちる |
 | 決定 3（結果の形） | `outputs.review_again.sync`・`kept_fix`・`kept_worktrees` を含む結果が、`docrebuild.cli.adopt` の検証を通る | スキーマに足さないと `invalid` で落ちる |
 | 決定 3（リンク） | 担当の作業ディレクトリの文書か途中のディレクトリをシンボリックリンクに置き換えると、どの文書もコミットせずに止まる。リンク先のファイルは読まれず、変わらない | 確かめた版の読み取りがリンクをたどると落ちる |
 
@@ -276,7 +278,7 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5066 | 実装する | — | `plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/drive.py`、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/src/ndf/core/converge/worktree.py`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/src/ndf/progress/gate/rechecking.py`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`、`plugins/ndf/tests/core/converge/test_converge_locks.py`、`docs/specifications/ndf-reading-check-before-approval-gate.md` |
+| #5066 | 実装する | — | `plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/drive.py`、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/src/ndf/core/converge/worktree.py`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/src/ndf/progress/gate/rechecking.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/contracts/schemas/io/document-rebuild.args.schema.json`、`plugins/ndf/contracts/schemas/io/document-rebuild.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`（`ndf check --write-spec` で作り直す）、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`、`plugins/ndf/tests/core/converge/test_converge_locks.py`、`docs/specifications/ndf-reading-check-before-approval-gate.md` |
 
 ## 外部の調査
 
