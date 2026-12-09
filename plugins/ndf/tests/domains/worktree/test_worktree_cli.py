@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Optional
 
 import pytest
 
@@ -12,6 +12,7 @@ from ndf import cli
 from ndf.adapters.git import Completed
 from ndf.contracts import result
 from ndf.domains.worktree import container
+from worktree_fakes import declare
 
 
 def _run(capsys: pytest.CaptureFixture[str], last_result: Callable, *argv: str) -> tuple[int, dict]:
@@ -170,17 +171,16 @@ def _fake_docker(monkeypatch: pytest.MonkeyPatch, rc: int) -> list[list[str]]:
     return calls
 
 
-def _store_up_repo(main_repo: Path, run_git: Callable, with_store: bool) -> None:
+def _store_up_repo(main_repo: Path, run_git: Callable, with_store: bool, test_kinds: Optional[dict] = None) -> None:
     section: dict = {"port_band": [20000, 21000], "port_roles": {"http": 1}}
     if with_store:
         (main_repo / "docker").mkdir()
         (main_repo / "docker" / "s.yml").write_text("services: {}\n", encoding="utf-8")
         section["shared_store"] = {"project": "shared-store", "compose_files": ["docker/s.yml"], "services": ["mysql"],
                                    "prefix_env": "P", "drop_command": "true"}  # fmt: skip
-    (main_repo / ".ndf" / "worktree.json").write_text(json.dumps({"version": 1, "testenv": section}), encoding="utf-8")
-    run_git(main_repo, "add", "-A")
-    run_git(main_repo, "commit", "-q", "-m", "declare")
-    run_git(main_repo, "push", "-q", "origin", "develop")
+    if test_kinds is not None:
+        section["test_kinds"] = test_kinds
+    declare(main_repo, run_git, {"testenv": section})
 
 
 def test_testenv_store_up_starts_the_store(
