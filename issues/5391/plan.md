@@ -4,13 +4,13 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5391-requirements.md](./issue-5391-requirements.md)
+- 要求仕様: [issue-5391-requirements.md](requirements.md)
   - 課題: https://github.com/devbasex/ai-plugins/issues/5391
   - 受け入れ条件は `5391:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5391-design.md](./issue-5391-design.md)
-  - データ構造と処理の流れ: [issue-5391-design-behavior.md](./issue-5391-design-behavior.md)
-  - 決定: [issue-5391-design-decisions.md](./issue-5391-design-decisions.md)
-  - ファイルと関数の粒度（詳細設計書）: [issue-5391-design-detail.md](./issue-5391-design-detail.md)
+- 設計書: [issue-5391-design.md](design.md)
+  - データ構造と処理の流れ: [issue-5391-design-behavior.md](design-behavior.md)
+  - 決定: [issue-5391-design-decisions.md](design-decisions.md)
+  - ファイルと関数の粒度（詳細設計書）: [issue-5391-design-detail.md](design-detail.md)
 - モード: `standard`（新しいコマンドと計画の状態を足して公開インタフェースに触れ、触るファイルが 4 を超えるため）
 
 ## 修正対象

@@ -1,6 +1,6 @@
 # 設計承認ゲートの変更要求: 指摘を直す担当へ届け、直さないまま承認ゲートへ戻らないようにする詳細設計（#4431）
 
-元の設計書は [issue-4431-design.md](./issue-4431-design.md) である。新設する関数が 2 つ以上あり、`gate/entry.py` の `work_argv`・`_outputs_of` のシグネチャを変えるので、別ファイルにした。
+元の設計書は [issue-4431-design.md](design.md) である。新設する関数が 2 つ以上あり、`gate/entry.py` の `work_argv`・`_outputs_of` のシグネチャを変えるので、別ファイルにした。
 
 ## モジュールマップ
 
@@ -237,7 +237,7 @@ plugins/ndf/
 - `FindingJournal.pending` は、同じ id の行が決定済みなら修正担当に渡さない。2 回目の指摘は修正担当に届かない
 - `from_fixer` は 1 回目の見送りの行を読み、2 回目の指摘を処理しないまま承認ゲートの待ちへ戻る
 
-今の仕組みでも、変更要求を受けると工程の世代が 1 つ上がる（[folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_answered`）。そのため、工程の id と世代の組は変更要求のイベントごとに 1 つに決まる。起動（`write_findings` が書く id）と出力（`cmd_run` が読む行）の両方を同じ id にそろえ、今回の要求に対応する行だけを使う。
+今の仕組みでも、変更要求を受けると工程の世代が 1 つ上がる（[folding.py](../../plugins/ndf/src/ndf/progress/folding.py) の `_answered`）。そのため、工程の id と世代の組は変更要求のイベントごとに 1 つに決まる。起動（`write_findings` が書く id）と出力（`cmd_run` が読む行）の両方を同じ id にそろえ、今回の要求に対応する行だけを使う。
 
 - `_fix_record`
   - 一部を直したかどうかは、本文を伏せる前に決める。担当の結果に `fixed_part` があれば `split: true`、無ければ `split: false` を項目に付け、そのあとで `reason`・`fixed_part`・`deferred_part` を伏せる。公開範囲を照会できずに 3 つの本文がすべて null になっても、`split` と `outcome` は真偽値と固定の値なので伏せずに残す。こうすると、本文を失っても `from_fixer` が直した部分と見送った部分の 2 つの outcome を復元できる
@@ -289,12 +289,12 @@ plugins/ndf/
 
 | # | 値 | 読む場所 |
 | --- | --- | --- |
-| 1 | 今の世代の済んだステップの outputs の `change_request` | `stages.step_outputs`。今の仕組みでも、変更要求を受けると済んだステップの記録（`done`）が空になる（[folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_answered`）。そのため、前の世代の outputs は入らない |
+| 1 | 今の世代の済んだステップの outputs の `change_request` | `stages.step_outputs`。今の仕組みでも、変更要求を受けると済んだステップの記録（`done`）が空になる（[folding.py](../../plugins/ndf/src/ndf/progress/folding.py) の `_answered`）。そのため、前の世代の outputs は入らない |
 | 2 | 変更要求のイベントの `seen.head` | `StepProgress` に `requested_head` として持たせる |
 | 3 | PR の今の head | 今の承認ゲートの待ちが承認の対象を照合するときと同じ経路で読む（`run_approval._standing` が呼ぶ `d.env.standing`。対象の PR は `approval_decide.target_pr` で決める） |
 | 4 | 今回の変更要求の id（`expected_request`） | 今の工程の id と世代から `request_id` で求める |
 
-この設計では、止めたときに、流し直しの起点を失敗のイベントに載せる。次の開始で、`folding` がその起点から承認ゲートまでの済んだステップを未了に戻すようにする。これまでの打ち直しは、失敗したステップ（承認ゲート）だけを流し直し、済んだステップを残していた。この処理は [folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_started` にある。起点を載せないと、指摘を受ける担当（文書を直す worker と cross-review の直す担当）のステップが流れず、承認ゲートは同じ判定で止まり続ける。これは、設計書の「未確認のまま残ること」の「止まった後の打ち直し」を、コードで確かめた結果である。
+この設計では、止めたときに、流し直しの起点を失敗のイベントに載せる。次の開始で、`folding` がその起点から承認ゲートまでの済んだステップを未了に戻すようにする。これまでの打ち直しは、失敗したステップ（承認ゲート）だけを流し直し、済んだステップを残していた。この処理は [folding.py](../../plugins/ndf/src/ndf/progress/folding.py) の `_started` にある。起点を載せないと、指摘を受ける担当（文書を直す worker と cross-review の直す担当）のステップが流れず、承認ゲートは同じ判定で止まり続ける。これは、設計書の「未確認のまま残ること」の「止まった後の打ち直し」を、コードで確かめた結果である。
 
 ### 関数の仕様
 

@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5004-requirements.md](./issue-5004-requirements.md)
-- 設計書: [issue-5004-design.md](./issue-5004-design.md)、詳細設計書: [issue-5004-design-detail.md](./issue-5004-design-detail.md)
+- 要求仕様: [issue-5004-requirements.md](requirements.md)
+- 設計書: [issue-5004-design.md](design.md)、詳細設計書: [issue-5004-design-detail.md](design-detail.md)
 - モード: `standard`（スプリントの課題が 5 つ（#4336・#4592・#4806・#5004・#5164）あり、実装計画を省く条件「課題 1」に当たらない）
 
 ## 修正対象

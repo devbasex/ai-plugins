@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4987-requirements.md](./issue-4987-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4987 ）。受け入れ条件は `4987:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-4987-design.md](./issue-4987-design.md)・詳細設計書: [issue-4987-design-detail.md](./issue-4987-design-detail.md)
+- 要求仕様: [issue-4987-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4987 ）。受け入れ条件は `4987:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-4987-design.md](design.md)・詳細設計書: [issue-4987-design-detail.md](design-detail.md)
 - モード: `standard`（スプリントの課題が 5 件あり、工程「ドキュメントレビュー」のテンプレートと cross-review の結果を変えるため）
 
 ## 修正対象
