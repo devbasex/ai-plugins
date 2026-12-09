@@ -27,7 +27,10 @@ plugins/ndf/
 
 依存の向き: テスト 2 本 → `shard.py`・ワークフロー 2 本。ワークフロー 2 本 → `shard.py`（利用先へコピーした後に `python3` で打つ）。参照文書 3 本 → ワークフロー 2 本・`shard.py`・`external-dependencies.md`（リンクと使い方の説明だけで、コードは import しない）。`SKILL.md` → 参照文書。`shard.py` は標準ライブラリだけに依存し、リポジトリのほかのコードを import しない。一方向で循環は無い。
 
-分け方の理由: 決定 1（Skill の中に文書・テンプレート・スクリプトを置く）と決定 2（`shard.py` は利用先がコピーして使うので、リポジトリの `scripts/pytest_shard.py` とは import で共有せず別に持つ）。
+分け方の理由: 決定 1 と決定 2 である。
+
+- 決定 1: Skill の中に文書・テンプレート・スクリプトを置く
+- 決定 2: `shard.py` は利用先がコピーして使う。そのため、リポジトリの `scripts/pytest_shard.py` とは import で共有せず別に持つ
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -42,7 +45,7 @@ plugins/ndf/
 | `plugins/ndf/tests/skills/test_ci_shard.py` | 新設 | `shard.py` の入力と出力の対を確かめる | `shard.py` | テストモジュール | 単体テストの観点の表の行ごとに 1 件以上 |
 | `plugins/ndf/tests/skills/test_ci_test_workflows.py` | 新設 | テンプレートの構造を YAML として読んで確かめる（動かさない） | ワークフロー 2 本 | テストモジュール | 同上 |
 
-利用先での置き場は、テンプレートが呼ぶ形で次に決める（テンプレートと参照文書の例で同じ値を使う）。
+利用先での置き場は次のパスにする。テンプレートと参照文書の例は、このパスを前提に同じ値を使う。
 
 | 利用先のファイル | 中身 |
 | --- | --- |
@@ -57,10 +60,10 @@ plugins/ndf/
 
 分け方の理由:
 
-- **読む関数・計算する関数・サブコマンドの関数の 3 層に分ける。** 計算（`assign_files`・`seconds_by_file`・`count_by_file`）はファイルを読まず標準出力にも出さない関数にし、単体テストが XML や一覧を作らずに値を渡して確かめられるようにする。サブコマンドの関数（`cmd_*`）は読む関数と計算する関数をつなぎ、終了コードを返すだけにする（決定 2 の「入力のファイルだけを読む」を保つ）
+- **読む関数・計算する関数・サブコマンドの関数の 3 層に分ける。** 計算（`assign_files`・`seconds_by_file`・`count_by_file`）は、ファイルを読まず標準出力にも出さない関数にする。単体テストが XML や一覧を作らずに、値を渡して確かめられるようにするためである。サブコマンドの関数（`cmd_*`）は読む関数と計算する関数をつなぎ、終了コードを返すだけにする（決定 2 の「入力のファイルだけを読む」を保つ）
 - **入力の誤りは例外 `InputError` で集め、終了コード 2 への変換は `main` の 1 か所にする。** 関数ごとに `sys.exit(2)` を散らすと、単体テストが `SystemExit` を捕まえることになり、検査の失敗（1）と入力の誤り（2）の区別も追いにくくなる
-- **`file_of_classname` を別の関数にする。** JUnit XML の `classname` からファイルを割り出す処理は `seconds` と `check` の両方が使い、ファイルシステムを何度も引くので、同じ `classname` は 1 回だけ引く（`functools.lru_cache`）。これを `case_file` の中に置くと、キャッシュの鍵に `testcase` 要素が混ざる
-- **`scripts/pytest_shard.py` の `assign_files` と割り当ての規則は同じで、コードは別に持つ。** `scripts/` は利用先へ配られず、`shard.py` は利用先がコピーして使うので、import でそろえる手段が無い（決定 2 の代償）。違いは「重さの決め方」の 2 点だけである（下の表の下に理由を書く）
+- **`file_of_classname` を別の関数にする。** JUnit XML の `classname` からファイルを割り出す処理は、`seconds` と `check` の両方が使う。この処理はファイルシステムを何度も引くので、同じ `classname` は 1 回だけ引く（`functools.lru_cache`）。これを `case_file` の中に置くと、キャッシュの鍵に `testcase` 要素が混ざる
+- **`scripts/pytest_shard.py` の `assign_files` と割り当ての規則は同じで、コードは別に持つ。** `scripts/` は利用先へ配られず、`shard.py` は利用先がコピーして使うので、import でそろえる手段が無い（決定 2 の代償）。違いは「重さの決め方」の 2 点だけである（理由は下の「設計書に無く、詳細設計で新たに決めた扱い」に書く）
 
 ### 関数の仕様
 
@@ -81,13 +84,7 @@ plugins/ndf/
 | `cmd_seconds` | `shard.py` | 新設 | `(args: argparse.Namespace) -> int` | 実測秒の表を `--out` へ書く |
 | `cmd_check` | `shard.py` | 新設 | `(args: argparse.Namespace) -> int` | 収集した総件数と走らせた件数を比べ、一致なら 0、違えば 1 を返す |
 
-設計書に無く、詳細設計で新たに決めた扱いは次の 3 つである。
-
-- **秒が 0 以下か有限でないファイルは、表に無いものとして扱う（`read_seconds`）。** 速いテストのファイルは秒が 0 に丸まる。0 のまま重さに使うと、合計が増えないので、いちばん小さいシャードは番号 0 のまま動かず、全ファイルがシャード 0 へ入る。表へ書く秒は小数 3 桁で丸め、丸めても 0 のものは書かない
-- **中央値は、今回収集したファイルのうち表に有効な秒があるものの秒の中央値とする（偶数個のときは上側の値。`statistics.median_high`）。** 消えたファイルの秒に引きずられず、`scripts/pytest_shard.py` の `assign_files` と同じ結果になる。重さが 1 つも決まらないときは、どのファイルも 1 とする（受け入れ条件 7）
-- **`seconds` は、読めない XML が 1 つでもあれば表を書き換えない。** 1 つでも欠けると、そのシャードのファイルが表から抜けて、次の割り当てが偏る。設計書の「XML が 1 つも読めない」は、読める XML が 1 つも得られないときを含み、この扱いはそれを広げたものである。`check` は読めない XML を入力の誤り（2）とする
-
-（事前条件・事後条件・副作用）
+事前条件・事後条件・副作用を持つ関数は次のとおりである。
 
 - `read_collected`
   - 事前条件: `path` は読めるテキストファイル
@@ -106,9 +103,17 @@ plugins/ndf/
   - 事後条件: 戻り値の 1 つ目はすべての XML の `testcase` を、ファイルの辞書順・文書の順に並べたもの。2 つ目は読めなかった XML ごとの「`<パス>`: `<原因>`」
   - 副作用: ディレクトリの下の `*.xml` を再帰して読む
 - `cmd_seconds`
-  - 事前条件: `--out` の親ディレクトリが無ければ作る
+  - 事前条件: 無し
   - 事後条件: 終了コード 0 のとき、`--out` は `{"summary": "<固定の 1 文>", "seconds": {"<ファイル>": <秒>}}`（キーの辞書順）。それ以外のとき、`--out` は変更前のまま
-  - 副作用: `--out` を同じディレクトリの一時ファイルへ書いてから `os.replace` で置き換える
+  - 副作用: `--out` の親ディレクトリが無ければ作る。`--out` を同じディレクトリの一時ファイルへ書いてから `os.replace` で置き換える
+
+設計書に無く、詳細設計で新たに決めた扱いは次の 3 つである。
+
+- **秒が 0 以下か有限でないファイルは、表に無いものとして扱う（`read_seconds`）。** 速いテストのファイルは秒が 0 に丸まる。0 のまま重さに使うと、合計が増えないので、いちばん小さいシャードは番号 0 のまま動かず、全ファイルがシャード 0 へ入る。表へ書く秒は小数 3 桁で丸め、丸めても 0 のものは書かない
+- **中央値は、今回収集したファイルのうち表に有効な秒があるものの秒の中央値とする（偶数個のときは上側の値。`statistics.median_high`）。** 消えたファイルの秒に引きずられず、`scripts/pytest_shard.py` の `assign_files` と同じ結果になる。重さが 1 つも決まらないときは、どのファイルも 1 とする（受け入れ条件 7）
+- **`seconds` は、読めない XML が 1 つでもあれば表を書き換えない。** 1 つでも欠けると、そのシャードのファイルが表から抜けて、次の割り当てが偏る。設計書は、XML が 1 つも読めないときに表を書き換えないと決めている。この扱いは、それを「読めない XML が 1 つでもあるとき」へ広げたものである
+
+あわせて、`check` は読めない XML を入力の誤り（2）とする。
 
 ### 異常系の処理
 
@@ -214,8 +219,8 @@ plugins/ndf/
 
 分け方の理由:
 
-- **plan・test・ci-test の 3 ジョブは 2 本で同じ文にする。** コピーして使う 1 本だけで完結させ、再利用できるワークフローへは切り出さない（設計書の「構成要素」の下の段落）。違うのは、test ジョブが DB とキャッシュを立てる手順だけである（services の形は `services:`、compose の形は手順の `docker compose up --wait`）
-- **`services:` の `image` には `env` を使えない。** GitHub Actions の文脈の使える範囲の表（`jobs.<job_id>.services` は `github, needs, strategy, matrix, vars, inputs` で、`env` を含まない）で確かめた。そのため services の形の DB とキャッシュのイメージは `services:` の中に直接書き、「書き換える所」のコメントを付ける。設計書の非機能の表の「イメージの名前は `env` の 1 つ」は、compose の形（利用先の定義ファイルの 1 か所）と、移行済みイメージの例の `env` に当たる。services の形のイメージは `services:` の 1 か所である
+- **2 本のテンプレートで、plan・test・ci-test の 3 ジョブの定義を同じにする。** コピーして使う 1 本だけで完結させ、再利用できるワークフローへは切り出さない（設計書の「構成要素」の下の段落）。2 本で違うのは、test ジョブが DB とキャッシュを立てる手順だけである（services の形は `services:`、compose の形は手順の `docker compose up --wait`）
+- **`services:` の `image` には `env` を使えない。** GitHub Actions の文脈の使える範囲の表で確かめた。`jobs.<job_id>.services` で使えるのは `github, needs, strategy, matrix, vars, inputs` で、`env` を含まない。そのため services の形の DB とキャッシュのイメージは `services:` の中に直接書き、「書き換える所」のコメントを付ける。設計書の非機能の表の「イメージの名前は `env` の 1 つ」は、次の 2 つに当たる。compose の形（利用先の定義ファイルの 1 か所）と、移行済みイメージの例の `env` である。services の形のイメージは `services:` の 1 か所である
 - **test ジョブは `fail-fast: false`。** 1 つのシャードが落ちても残りを最後まで走らせ、全シャードの JUnit XML を成果物に残す（落ちたテストを `ndf ci watch` が成果物から読める）。ci-test ジョブは、どれかが失敗なら件数の突き合わせまで進まずに落ちる
 
 テンプレートの先頭の `env` と、書き換える所のコメントの付け方は次のとおりである。
@@ -234,13 +239,13 @@ plugins/ndf/
 | ジョブ | needs・if | 手順（上から順） | 出力と成果物 |
 | --- | --- | --- | --- |
 | `plan` | なし | 1. チェックアウト 2. 依存のインストール（書き換える所）3. テストの収集 `python -m pytest --collect-only -q > collected.txt` 4. `collected` を成果物にする 5. シャードの番号の一覧を作る `jq -nc --argjson n "$SHARD_TOTAL" '[range($n)]'` を `shards` へ出す | 出力 `shards`（JSON の配列。`[0,1,2]` の形）。成果物 `collected` |
-| `test`（表示名 `test (<番号>)`） | `needs: plan`。`strategy.fail-fast: false`・`matrix.shard: ${{ fromJSON(needs.plan.outputs.shards) }}` | 1. チェックアウト 2. 依存のインストール（書き換える所）3. DB とキャッシュを立てる（services の形はジョブの `services:`、compose の形は手順 `docker compose up -d --wait`）4. `collected` を取得 5. `python3 .github/ci-test-shard.py assign --collected collected.txt --total "$SHARD_TOTAL" --index "$SHARD" --seconds .github/ci-test-seconds.json > shard-files.txt`（`id: assign`）6. 持ち分が空でなければ、`mapfile -t files < shard-files.txt` で配列に読み、`python -m pytest "${files[@]}" --junitxml="junit-$SHARD/junit.xml"` を走らせる（空なら手順 6 と 7 を `if` で飛ばす）7. `junit-$SHARD` を成果物にする（`if: always()`・`if-no-files-found: ignore`） | 成果物 `junit-<番号>`（持ち分が空のシャードは作らない） |
+| `test`（表示名 `test (<番号>)`） | `needs: plan`。`strategy.fail-fast: false`・`matrix.shard: ${{ fromJSON(needs.plan.outputs.shards) }}` | 1. チェックアウト 2. 依存のインストール（書き換える所）3. DB とキャッシュを立てる（services の形はジョブの `services:`、compose の形は手順 `docker compose up -d --wait`）4. `collected` を取得 5. `python3 .github/ci-test-shard.py assign --collected collected.txt --total "$SHARD_TOTAL" --index "$SHARD" --seconds .github/ci-test-seconds.json > shard-files.txt`（`id: assign`）6. 持ち分が空でなければ、`mapfile -t files < shard-files.txt` で配列に読み、`python -m pytest "${files[@]}" --junitxml="junit-$SHARD/junit.xml"` を走らせる（空なら手順 6 と 7 を `if` で飛ばす）7. `junit-$SHARD` を成果物にする（`if: always() && steps.assign.outputs.run == 'true'`・`if-no-files-found: ignore`。テストが失敗しても、持ち分があれば XML を残す） | 成果物 `junit-<番号>`（持ち分が空のシャードは作らない） |
 | `ci-test` | `needs: [plan, test]`・`if: always()` | 1. 結果を確かめる（下の注）2. チェックアウト 3. `collected` を取得 4. `junit-*` を `pattern: junit-*` で `junit/` の下へ取得 5. `python3 .github/ci-test-shard.py check --collected collected.txt --junit junit` | 必須のチェックの結果 |
 
-- 手順 1（結果を確かめる）: `PLAN_RESULT: ${{ needs.plan.result }}`・`TEST_RESULT: ${{ needs.test.result }}` を `env` で受け、どちらかが `success` でなければエラーメッセージを出して終了コード 1 で終える。`${{ }}` をスクリプトの本文へ埋め込まない
-- 持ち分が空かの判定は、`[ -s shard-files.txt ]` の結果を `$GITHUB_OUTPUT` の `run=true` か `run=false` へ書き、`if: steps.assign.outputs.run == 'true'` で受ける
+- 手順 1（結果を確かめる）: `PLAN_RESULT: ${{ needs.plan.result }}`・`TEST_RESULT: ${{ needs.test.result }}` を `env` で受ける。どちらかが `success` でなければ、エラーメッセージを出して終了コード 1 で終える。`${{ }}` をスクリプトの本文へ埋め込まない
+- 持ち分が空かの判定: `[ -s shard-files.txt ]` の結果を、`$GITHUB_OUTPUT` の `run=true` か `run=false` へ書く。後の手順は `if: steps.assign.outputs.run == 'true'` で受ける
 - シャードの番号は `env: SHARD: ${{ matrix.shard }}` で受け、スクリプトの本文へ `${{ }}` を埋め込まない
-- DB の接続設定: ユーザー名・パスワード・DB 名はテンプレートの中の作り物の値にし、`DB_HOST`・`DB_PORT` は `env` に書く。期待値（サービス名・ポート）は接続の設定とは別に取る（`external-dependencies.md` の条件 (b)）。services の形ではテストのコードの定数で、compose の形では compose の定義から読むか同じく定数で取る
+- DB の接続設定: ユーザー名・パスワード・DB 名はテンプレートの中の作り物の値にし、`DB_HOST`・`DB_PORT` は `env` に書く。テストは、実際の接続先を期待値（サービス名・ポート）と比べて、CI のサービスであることを確かめる（`external-dependencies.md` の条件 (b)）。期待値は接続の設定とは別に取る。services の形ではテストのコードの定数で、compose の形では compose の定義から読むか同じく定数で取る
 
 ### 2 つの形の違い
 
@@ -291,10 +296,10 @@ plugins/ndf/
 | 表の「CI のサービス」の行（74 行目） | 条件 (a)(b) を両方満たすときだけ認める | 同じ。行の語を「ワークフローが起動するサービス」に合わせる |
 | 条件 (b) の指す範囲（80 行目） | 「ワークフローで定義したサービス」 | 「ワークフローが起動するサービス（`services:` か、手順が `docker compose up` で起動する compose の定義のサービス）」 |
 | 期待値の取り方（82 行目） | テストのコードの定数か、ワークフローの定義ファイルから読む | compose の定義から読む（`docker compose config --format json`）ことを足す |
-| 手元で同じ compose を起動する場合 | 無い | 「CI の実行ではないので『CI のサービス』を満たさない。『それ以外』の行の条件を求める」を足す |
+| 手元で同じ compose を起動する場合 | 無い | 「CI の実行ではないので『CI のサービス』を満たさない。表の『それ以外』の行の条件を求める」を足す |
 
-- 事前条件: 実装のステップで、`docs/specifications/` に `external-dependencies.md` の条件のコピーがあれば、同じ変更の中で同じ言い方にそろえる（設計書の「影響と危険」）
-- 異常系: 文を直した後、直した行から見て #5454 の条件の ID と矛盾する記述が残っていないかを、同じ節を読み直して確かめる
+- 事前条件: 実装のステップで、`docs/specifications/` に `external-dependencies.md` の条件のコピーがあるかを見る。あれば、同じ変更の中で同じ言い方にそろえる（設計書の「影響と危険」）
+- 異常系: 文を直した後、同じ節を読み直す。条件 (a)(b) に触れているほかの記述が、直した後の条件と食い違っていないかを確かめる（条件 (a)(b) は #5454 が置いた）
 
 ## テスト
 
@@ -313,9 +318,9 @@ plugins/ndf/
 
 | 観点 | 正常 | 壊したときに落ちるべきこと |
 | --- | --- | --- |
-| ジョブの形 | 2 本とも `plan`・`test`・`ci-test` の 3 ジョブ。`test` は `needs: plan` で `matrix.shard` が `fromJSON` で受ける | ジョブを足す・消す・`fromJSON` を外す |
+| ジョブの形 | 2 本とも `plan`・`test`・`ci-test` の 3 ジョブ。`test` は `needs: plan` を持ち、`matrix.shard` を `fromJSON` で受ける | ジョブを足す・消す・`fromJSON` を外す |
 | 必須のチェック | 必須のチェックになる `ci-test` ジョブの `name` が `ci-test`、`test` の表示名が `ci-test` でない（受け入れ条件 11・12） | `test` の `name` を `ci-test` にする |
-| シャードの数 | `env.SHARD_TOTAL` の 1 か所にあり、ワークフローの本文のほかの場所に数字の 6 が出ない | matrix の並びに数を直接書く |
+| シャードの数 | `env.SHARD_TOTAL` の 1 か所にあり、ワークフローの本文のほかの場所（matrix の並びなど）にシャードの数の 6 を値として書いていない | matrix の並びに数を直接書く |
 | 集約ジョブ | `ci-test` が `if: always()` で、`needs.plan.result`・`needs.test.result` が `success` でなければ落ちる手順を持つ（13） | `if: always()` を外す・`skipped` を成功にする |
 | DB とキャッシュ | services の形は `services` に DB とキャッシュを持ち、ポートが `5432:5432` のように固定の対。compose の形は `docker compose` で `--wait` を付けて立てる手順を持つ（1・2） | ポートを `5432/tcp` に変える・サービスを消す・compose の手順を消す |
 | 2 本の同じ部分 | `plan` と `ci-test` の定義が 2 本で同じ | 片方の `plan` だけを直す |
