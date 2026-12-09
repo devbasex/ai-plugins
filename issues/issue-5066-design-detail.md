@@ -214,7 +214,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `busy` | `worker_busy.py` | 新設 | `busy(path: Path, *, wait: Callable = os.waitpid, candidates: Optional[Callable[[], list[tuple[int, int]]]] = None, sleep: Callable = time.sleep, clock: Callable = time.monotonic) -> Iterator[Descendants]` | 印の lock を取り、状態のファイルに `running` を書く。Linux では子孫の引き取り手になる。`candidates` が None なら、Linux では `direct_children`、ほかでは `session_processes` を使う。抜けるときは例外でも `Descendants.wait` を呼び、待ち終えれば `done`、上限を超えれば `left` を書いてから lock を放す |
+| `busy` | `worker_busy.py` | 新設 | `busy(path: Path, *, wait: Callable = os.waitpid, candidates: Optional[Callable[[], list[tuple[int, int]]]] = None, sleep: Callable = time.sleep, clock: Callable = time.monotonic) -> Iterator[Descendants]` | 印の lock を取り、状態のファイルに `running` を書く。Linux では子孫の引き取り手になる。`candidates` が None なら、`become_subreaper` が真のときは `direct_children`、偽のとき（Linux でない、`prctl` の呼び出しの失敗）は `session_processes` を使う。OS の種類では選ばない。抜けるときは例外でも `Descendants.wait` を呼び、待ち終えれば `done`、上限を超えれば `left` を書いてから lock を放す |
 | `busy_state` | `worker_busy.py` | 新設 | `busy_state(path: Path) -> str` | lock を待たずに取れなければ `busy`。取れて状態が `running` か `left` なら `abandoned`。ほか（状態が `done`、ファイルが無い）は `free`。試しに取った lock はすぐ放す |
 | `become_subreaper` | `worker_busy.py` | 新設 | `become_subreaper() -> bool` | Linux で `prctl` を呼ぶ。できなければ偽 |
 | `direct_children` | `worker_busy.py` | 新設 | `direct_children() -> list[tuple[int, int]]` | Linux で使う。自分の直接の子の番号とセッションの ID の組を返す。`/proc/self/task/*/children` を読み、番号ごとに `os.getsid` を呼ぶ |
@@ -240,12 +240,13 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
   - 1 秒ごとに、終わった子を `os.waitpid(-1, WNOHANG)` で回収する。1 回の呼び出しで回収できる子は 1 つなので、0 を返すか `ChildProcessError` になるまで繰り返す。この呼び出しは生きている子の番号を返さないので、残る子の判定には使わない
   - 回収を済ませてから、`candidates` で、待つ候補のプロセスの番号とセッションの ID の組を得る。回収していない終わった子（ゾンビ）も `/proc` の一覧と `os.getsid` に現れるので、回収より先に呼ぶと、終わった子を待ち続ける
   - 組のうち、Claude Code のセッションの ID を持つものが 1 つも無ければ待ち終える
-  - Linux の候補は、自分の直接の子（`direct_children`）である。セッションに残る孫は、親が終われば引き取り手の直接の子になるので、次の回の候補に現れる
-  - Linux 以外の候補は、動いているすべてのプロセス（`session_processes`）である。子孫の引き取り手になれないので、親が先に終わった孫は init や launchd の子になり、直接の子の一覧には現れないためである
+  - 候補は、`become_subreaper` が引き取り手になれたかで選ぶ。Linux でも `prctl` が失敗すれば引き取り手になれないので、OS の種類では選ばない
+  - 引き取り手になれた回の候補は、自分の直接の子（`direct_children`）である。セッションに残る孫は、親が終われば引き取り手の直接の子になるので、次の回の候補に現れる
+  - 引き取り手になれなかった回（Linux 以外と、Linux で `prctl` が失敗した回）の候補は、動いているすべてのプロセス（`session_processes`）である。親が先に終わった孫は init や launchd の子になり、直接の子の一覧には現れないためである
   - `wait`・`candidates`・`sleep`・`clock` はどれも引数で差し替えられるので、単体テストは子のプロセスを起動せず、実時間も待たない
 - 上限を超えたら、状態のファイルに `left` と残った子孫の番号を書き、`LeftBehind` を送出する。`worker` の入口は `precondition`（担当の子孫が残った）にする。状態が `left` のまま残るので、印の lock が空いても `busy_state` は `abandoned` を返す。gate と回収はその worktree を外さず、人へ戻す
 - `ndf worker run` が強制で終わらされると、印の lock は OS がすぐに放す。lock の記述子は子へ継がれない（PEP 446）ので、子孫は lock を持たない。そのため、印の lock だけでは担当の子孫が残っているかを見分けられない。状態のファイルは `running` のまま残るので、`busy_state` は `abandoned` を返し、上限を超えた場合と同じく人へ戻す
-- Linux 以外でも、上の `session_processes` で Claude Code のセッションのプロセスを探し、同じ範囲と上限で待つ。読むのは、Linux では自分の直接の子、Linux 以外ではすべてのプロセスの、番号とセッションの ID だけである
+- 引き取り手になれなかった回も、上の `session_processes` で Claude Code のセッションのプロセスを探し、同じ範囲と上限で待つ。読むのは、引き取り手になれた回は自分の直接の子、なれなかった回はすべてのプロセスの、番号とセッションの ID だけである
 
 ### 異常系の処理
 
@@ -269,7 +270,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `busy`・`busy_state` | 抜けると状態が `done` になり `free` | 例外で抜けても待つ。状態のファイルが無ければ `free` | 取られていると `AlreadyBusy` と `busy`。lock が空いて状態が `running`（強制で終わらされたのに見立てる）か `left` なら `abandoned` |
-| `become_subreaper` | 呼び出しを差し替えて真 | Linux でなければ偽 | 呼び出しの失敗で偽 |
+| `become_subreaper` | 呼び出しを差し替えて真。`busy` の候補が `direct_children` になる | Linux でなければ偽 | 呼び出しの失敗で偽。Linux でも `busy` の候補が `session_processes` になる |
 | `Descendants.wait`・`started` | `candidates` が空を返すと終わる | 子が複数。`candidates` が Claude Code と別のセッションの組だけを返せば待たずに終わる。`wait` が終わった子を続けて 3 つ返すと、同じ回のうちに 3 回呼んでから `candidates` を呼ぶ（呼ぶ順を記録する偽物で確かめる） | `candidates` が同じセッションの組を返す間は lock が取れない。時計を差し替えて上限を超えさせると `LeftBehind` で、状態が `left`（`wait`・`candidates`・`sleep`・`clock` を差し替え、子は起動せず、実時間も待たない） |
 | `direct_children` | 差し替えた `/proc` の読み取りと `getsid` から組を作る | 子が無ければ空 | 読む間に終わった子（`getsid` の `ProcessLookupError`）は飛ばす |
 | `session_processes` | 差し替えた `process_iter` と `getsid` から組を作る | 親が先に終わった孫（直接の子でない番号）も組に入る | 読む間に終わったプロセスと、`getsid` が `PermissionError` のプロセスは飛ばす |
