@@ -161,4 +161,4 @@ docker run -d -e MYSQL_ALLOW_EMPTY_PASSWORD=yes mysql:8.0 \
 - 待つ上限や時間の延長
 - 除外のマーカー（skip など）
 
-あわせて、遅いテストは待つか子のプロセスを起動しているかをまず疑う（[SKILL.md](../SKILL.md) の「テストに書かないもの」）。
+遅いテストでまず疑うことは [SKILL.md](../SKILL.md) の「テストに書かないもの」にある。
