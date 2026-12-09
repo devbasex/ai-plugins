@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "issues": [
+    4804
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "差し込みを埋める処理を fill.py へ移す（振る舞いを変えない）",
+      "files": [
+        "plugins/ndf/src/ndf/core/route/fill.py",
+        "plugins/ndf/src/ndf/core/route/__init__.py::used_names",
+        "plugins/ndf/src/ndf/core/route/__init__.py::_fill_text",
+        "plugins/ndf/src/ndf/core/route/__init__.py::_expand_list_item",
+        "plugins/ndf/src/ndf/core/route/__init__.py::_fill_item",
+        "plugins/ndf/src/ndf/core/route/__init__.py::_fill",
+        "plugins/ndf/src/ndf/core/route/__init__.py::RouteError",
+        "plugins/ndf/src/ndf/core/route/__init__.py::Value",
+        "plugins/ndf/src/ndf/core/route/__init__.py::_PARAM"
+      ],
+      "lines": 130,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "既定値の中の差し込みが埋まらない不具合の再現テスト",
+      "files": [
+        "plugins/ndf/tests/route/test_templates.py"
+      ],
+      "lines": 30,
+      "criteria": [
+        "4804:1"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "値を決める時点で既定値の中の差し込みを埋め、足りない値で止める",
+      "files": [
+        "plugins/ndf/src/ndf/core/route/fill.py::default_deps",
+        "plugins/ndf/src/ndf/core/route/fill.py::fill_defaults",
+        "plugins/ndf/src/ndf/core/route/__init__.py::_used_by",
+        "plugins/ndf/src/ndf/core/route/__init__.py::resolve",
+        "plugins/ndf/tests/route/test_templates.py",
+        "plugins/ndf/tests/route/test_flows.py"
+      ],
+      "lines": 220,
+      "criteria": [
+        "4804:1",
+        "4804:2",
+        "4804:3",
+        "4804:5",
+        "4804:6"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "テンプレートの検査で既定値のままでも組む",
+      "files": [
+        "plugins/ndf/src/ndf/core/route/__init__.py::_sample_render_errors",
+        "plugins/ndf/tests/route/test_templates.py"
+      ],
+      "lines": 80,
+      "criteria": [
+        "4804:4"
+      ],
+      "after": [
+        "T3"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "差し込みの処理を fill.py へ移す",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "既定値の中の差し込みを埋める",
+      "tasks": [
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "差し込みの処理を fill.py へ移す",
+          "reason": "埋める処理を fill.py に足す。__init__.py は行数の上限（1000 行）に達していて関数を足せない"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,265 @@
+{
+  "version": 1,
+  "issues": [
+    5066
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "記録の書き込みを gate.py から gate_records.py へ移す（振る舞いを変えない）",
+      "files": [
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::write_records",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::_put_file",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::Final",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate_records.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/__init__.py"
+      ],
+      "lines": 200,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "担当の実行中にほかのプロセスが書いたファイルを欠けに挙げる不具合の再現テスト",
+      "files": [
+        "plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate_worktree.py"
+      ],
+      "lines": 50,
+      "criteria": [
+        "5066:1"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "担当の実行中の印を持ち、子孫がすべて終わるまで ndf worker run を終えない",
+      "files": [
+        "plugins/ndf/src/ndf/core/worker_busy.py",
+        "plugins/ndf/src/ndf/core/worker.py::Handoff",
+        "plugins/ndf/src/ndf/core/worker.py::_add_run",
+        "plugins/ndf/src/ndf/core/worker.py::_cmd_run",
+        "plugins/ndf/src/ndf/core/worker.py::delegate",
+        "plugins/ndf/src/ndf/adapters/claude.py::LaunchOptions",
+        "plugins/ndf/src/ndf/adapters/claude.py::_gated",
+        "plugins/ndf/contracts/schemas/io/worker.args.schema.json",
+        "plugins/ndf/tests/core/test_worker_busy.py"
+      ],
+      "lines": 320,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T4",
+      "title": "確認の worktree を所有の記録と照らして作り、外し、回収する",
+      "files": [
+        "plugins/ndf/src/ndf/core/converge/worktree.py",
+        "plugins/ndf/contracts/domains/locations.json",
+        "plugins/ndf/tests/core/converge/test_converge_locks.py"
+      ],
+      "lines": 320,
+      "criteria": [],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "追いつかせる条件を確かめ、ndf progress が条件の合うときだけ設計のレビューへ戻す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/docrebuild/catchup.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/cli.py::sync",
+        "plugins/ndf/src/ndf/domains/docrebuild/__init__.py",
+        "plugins/ndf/src/ndf/progress/run_review_again.py",
+        "plugins/ndf/src/ndf/progress/run.py::_run_step",
+        "plugins/ndf/src/ndf/progress/run.py::review_again_drafts",
+        "plugins/ndf/src/ndf/progress/gate/rechecking.py::_reread_direct",
+        "plugins/ndf/tests/domains/docrebuild/test_catchup.py",
+        "plugins/ndf/tests/progress/test_run_review_again.py"
+      ],
+      "lines": 380,
+      "criteria": [],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "担当を専用の作業ディレクトリで動かし、そこと保存先の入力だけで確かめる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/docrebuild/gate_workspace.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::plan_reads",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::_plan_doc",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::verify_worker",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::current_hash",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::_as_whole",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::_outside_fixable",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::drive_gate",
+        "plugins/ndf/src/ndf/domains/docrebuild/drive.py::run_worker_at",
+        "plugins/ndf/src/ndf/domains/docrebuild/cli.py::main",
+        "plugins/ndf/src/ndf/domains/docrebuild/__init__.py",
+        "plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py",
+        "plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate_worktree.py",
+        "plugins/ndf/tests/domains/docrebuild/test_gate_workspace.py"
+      ],
+      "lines": 480,
+      "criteria": [
+        "5066:1",
+        "5066:2",
+        "5066:3",
+        "5066:4"
+      ],
+      "after": [
+        "T2",
+        "T3",
+        "T4"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "確かめた版を担当の作業ディレクトリでコミットして PR へ送り、追いつかせる条件を結果で返す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::push_fixed",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::complete_check",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate_records.py::write_pushed",
+        "plugins/ndf/src/ndf/domains/records/pull_view.py",
+        "plugins/ndf/contracts/schemas/result.schema.json",
+        "plugins/ndf/contracts/schemas/io/document-rebuild.result.schema.json",
+        "plugins/ndf/tests/domains/docrebuild/test_gate_publish.py",
+        "plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate_worktree.py"
+      ],
+      "lines": 350,
+      "criteria": [],
+      "after": [
+        "T5",
+        "T6"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "止まった回と送れなかった回の直しを残し、次の回が続きから始める",
+      "files": [
+        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py::keep_fix",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py::read_kept",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py::apply_kept",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py::write_sending",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py::read_sending",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py::restore_start",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py::drop_pr_files",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::complete_check",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::drive_gate",
+        "plugins/ndf/contracts/schemas/result.schema.json",
+        "plugins/ndf/contracts/schemas/io/document-rebuild.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/document-rebuild.result.schema.json",
+        "plugins/ndf/tests/domains/docrebuild/test_gate_publish.py",
+        "plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate_worktree.py"
+      ],
+      "lines": 420,
+      "criteria": [],
+      "after": [
+        "T7"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "追いつかせる手順と担当の作業ディレクトリでの流れを手順書と確定仕様に書く",
+      "files": [
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/skills/development-workflow/references/approval-request.md",
+        "plugins/ndf/skills/release/references/release-steps.md",
+        "docs/specifications/ndf-reading-check-before-approval-gate.md"
+      ],
+      "lines": 80,
+      "criteria": [],
+      "after": [
+        "T8"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "記録の書き込みを分ける",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "担当の実行中の印",
+      "tasks": [
+        "T3"
+      ],
+      "after": []
+    },
+    {
+      "name": "確認の worktree の所有と回収",
+      "tasks": [
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "担当の実行中の印",
+          "reason": "回収の条件に、担当の実行中の印（worker_busy）が空いたかを使う"
+        }
+      ]
+    },
+    {
+      "name": "追いつかせる条件",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "記録の書き込みを分ける",
+          "reason": "同じ docrebuild/__init__.py のモジュールの一覧を直す"
+        }
+      ]
+    },
+    {
+      "name": "担当の作業ディレクトリで確かめて送る",
+      "tasks": [
+        "T2",
+        "T6",
+        "T7"
+      ],
+      "after": [
+        {
+          "unit": "記録の書き込みを分ける",
+          "reason": "push の後に書く記録（write_pushed）を gate_records.py に足し、gate.py は行数の上限に近い"
+        },
+        {
+          "unit": "確認の worktree の所有と回収",
+          "reason": "担当の作業ディレクトリを、所有の記録と lock つきの worktree で作り、回収する"
+        },
+        {
+          "unit": "担当の実行中の印",
+          "reason": "担当が終わったかを、実行中の印の lock が空いたかで見分ける"
+        },
+        {
+          "unit": "追いつかせる条件",
+          "reason": "送った後に返す追いつかせる条件を、ndf progress が確かめてから設計のレビューへ戻す"
+        },
+        {
+          "unit": "承認資料の 3 行を読めない理由",
+          "issue": 5125,
+          "reason": "同じ test_docrebuild_gate.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "直しの保持と再開",
+      "tasks": [
+        "T8",
+        "T9"
+      ],
+      "after": [
+        {
+          "unit": "担当の作業ディレクトリで確かめて送る",
+          "reason": "残す直しは担当の作業ディレクトリの作業ファイルから作り、送る前の情報は push の流れに足す"
+        }
+      ]
+    }
+  ]
+}
