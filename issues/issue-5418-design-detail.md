@@ -686,7 +686,7 @@ ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `RedmineFiling.search` | `domains/crossreview/leftover.py` | 新設 | `(self, ident: str) -> list[Listed]` | 指摘の識別子でチケットを探す（`read.search_all`） |
+| `RedmineFiling.search` | `domains/crossreview/leftover.py` | 新設 | `(self, ident: str) -> list[Listed]` | 指摘の識別子でチケットを探す（`read.search_all`）。検索の結果は作者と本文の全文を持たないので、見つけた番号を `read.ticket_list({"issue_id": "<番号,…>", "status_id": "*"})` で読み直し、その結果から `Listed` を作る |
 | `RedmineFiling.recent` | `domains/crossreview/leftover.py` | 新設 | `(self, since: str) -> list[Listed]` | 設定のプロジェクトで `since` 以降に作られたチケットを返す |
 | `RedmineFiling.issues` | `domains/crossreview/leftover.py` | 新設 | `(self, urls: Sequence[str]) -> dict[str, Optional[Listed]]` | 記録にある参照（`redmine#<番号>`。設定の `url` のチケットの URL も受ける）ごとに読んだ結果を、受け取った文字列をキーにして返す。`Listed.url` も `redmine#<番号>` にする |
 | `RedmineFiling.create` | `domains/crossreview/leftover.py` | 新設 | `(self, title: str, body: str, mark: str) -> str` | PR の番号と指摘の識別子を由来の鍵にして `write.create` で起票し、`redmine#<番号>` を返す。本文は、`body` の後ろに `ndf-id` の行、最後の行に目印（`mark`）の順に並べる |
@@ -704,7 +704,9 @@ ndf/
 
 - PR のコメント（起票の記録）の作者は、今のとおり GitHub のアカウントで `_trusts` を当てる
 - 検索・一覧・記録で見つけたチケットの作者は、`port.ticket_trusted(listed, recorded)` で確かめる。`_match`・`_named` はこれを呼ぶ。GitHub の実装は今の `_trusts` と同じ判定にする
-- `RedmineFiling` の `Listed` は、`author` を Redmine の `author.name`、`author_id` を `author.id`、`association` を空文字で埋める
+- `RedmineFiling` の `Listed` は、`Ticket` の `author_name` を `author` に、`author_id` を `author_id` に入れ、`association` を空文字で埋める。`Ticket` の作者は `to_ticket` が応答の `author.id`・`author.name` から取る（「Redmine のアダプター」の変換の表）。`domains/crossreview` は Redmine の応答の形を読まず、`read.py` が返す `Ticket` だけを使う
+- `RedmineFiling.search` は、検索の API（`read.search_all`）の結果から番号だけを取る。検索の結果は作者を持たず、本文も全文でないためである。見つけた番号は、一覧の照会（`read.ticket_list` に `issue_id` と `status_id=*` を渡す）で 100 件ずつ読み直し、その `Ticket` から `Listed` を作る。読み取りの回数は、検索のページの数に、見つけた番号の数を 100 で割って切り上げた回数を足したものである（ふつうは検索 1 回と読み直し 1 回）。番号ごとの `read.ticket` は使わない。読み直しの照会に無い番号（権限で見えないもの）は結果に入れない
+- `RedmineFiling.recent` と `issues` も、一覧の照会か `read.ticket` で読んだ `Ticket` から `Listed` を作るので、作者が入る
 - `RedmineFiling.ticket_trusted` は、`author_id` が 0 より大きく、今のキーの Redmine の利用者（`read.current_user`。1 プロセスに 1 回読む）か、記録の `ticket_account_ids` の値のときだけ真を返す。GitHub の権限では確かめない
 - `_Filing.done` は、`redmine` のとき今の Redmine の利用者 ID を記録の `ticket_account_ids` に足す。GitHub の ID の `issue_account_ids` と同じ並びに入れないのは、別の番号の空間で、同じ数が別の人を指しうるためである。この記録は GitHub の信用できるアカウントが書いた PR のコメントにあるので、別のマシンや状態の無い環境で別の利用者が打ち直しても、前に起票した利用者のチケットを信用できる
 
@@ -734,7 +736,7 @@ ndf/
 | `record_body`・`record_entries`（`RedmineFiling.issues_url`） | `redmine#123` を書いた記録を読み戻すと `redmine#123` になる | — | `issues_url` を GitHub の URL のままにすると記録から番号が消えて落ちる |
 | `RedmineFiling.ticket_trusted` | 今の Redmine の利用者か、記録の `ticket_account_ids` の利用者が作ったチケットを信用し、同じ指摘を 2 件にしない | 別の利用者が状態の無い環境で打ち直しても、記録の `ticket_account_ids` の利用者のチケットを信用する。GitHub の ID と同じ数の Redmine の利用者 ID は、`issue_account_ids` にあっても信用しない | ほかの利用者が目印を書いたチケットは信用せず、起票を抑えられない。`author_id` が 0 なら信用しない |
 | `RedmineFiling.issues` | `redmine#<番号>` を受けて、同じ文字列をキーにした結果を返す | チケットの URL でも同じ番号を読む | 404 のチケットは `None` |
-| `RedmineFiling.search` | 閉じたチケットも見つける | 検索の 2 ページ目にある重複も見つける | 読み切れない検索で重複なしとしない。401 で理由 |
+| `RedmineFiling.search` | 閉じたチケットも見つける。見つけたチケットの `Listed` に作者の ID と名前が入り、今の利用者の起票を `ticket_trusted` が信用して 2 件目を起票しない | 検索の 2 ページ目にある重複も見つける。見つけた 3 件を 1 回の一覧の照会で読み直し、番号ごとの GET が 0 件 | 読み切れない検索で重複なしとしない。401 で理由。読み直しで作者を取らずに検索の結果から `Listed` を作ると、`author_id` が 0 で信用されず落ちる |
 
 ## 棚卸し（`domains/backlog/`）
 
