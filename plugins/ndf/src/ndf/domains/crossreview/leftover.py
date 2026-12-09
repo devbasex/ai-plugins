@@ -815,13 +815,8 @@ class RedmineFiling:
 
     def ticket_trusted(self, listed: Listed, recorded: Collection[int]) -> bool:
         """作者が今のキーの Redmine の利用者か、前に起票に使った利用者（`recorded`）のときだけ信用する。GitHub の権限では確かめない。"""
-        if listed.author_id <= 0:
-            return False
-        try:
-            mine = read.current_user(self.ctx)
-        except RedmineError as exc:
-            raise self._failed("起票に使う利用者を読めない", exc) from exc
-        return listed.author_id == mine or listed.author_id in recorded
+        # 作者が分からない（0）チケットでは、利用者を読みに行かない
+        return listed.author_id > 0 and leftover_decide.trusted(listed.author_id, self.filer_id(), recorded)
 
     @staticmethod
     def _failed(reason: str, exc: Exception, status: Optional[int] = None) -> FilingFailed:
