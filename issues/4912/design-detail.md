@@ -1,6 +1,6 @@
 # 設計 PR: スプリントブランチと別のブランチから出し、承認のマージでスプリントブランチが残るようにする詳細設計（#4912）
 
-元の設計書は [issue-4912-design.md](./issue-4912-design.md) である。新設する関数が 6 つ（`design_pr_branch`・`_fill_pr_branch`・`detached_workspace`・`release_workspace`・`sync_clean`・`_push_refs`）と型が 1 つ（`FixedRange`）ある。`launch_scripts.review_launch` のシグネチャも変えるので、別ファイルにした。
+元の設計書は [issue-4912-design.md](design.md) である。新設する関数が 6 つ（`design_pr_branch`・`_fill_pr_branch`・`detached_workspace`・`release_workspace`・`sync_clean`・`_push_refs`）と型が 1 つ（`FixedRange`）ある。`launch_scripts.review_launch` のシグネチャも変えるので、別ファイルにした。
 
 ## モジュールマップ
 
@@ -146,7 +146,7 @@ plugins/ndf/
 
 | テンプレート | 出所 |
 | --- | --- |
-| `design`・`document-review` | 工程「設計」のステップ `design`・`design-review` が流す（[contracts/workflow/stages](../plugins/ndf/contracts/workflow/stages) の `design.json`） |
+| `design`・`document-review` | 工程「設計」のステップ `design`・`design-review` が流す（[contracts/workflow/stages](../../plugins/ndf/contracts/workflow/stages) の `design.json`） |
 | `design-detail`・`implementation-plan`・`document-rebuild` | `standard`・`legacy-refactor` の工程「詳細設計」「計画」「ドキュメント再構成」が流す（同じディレクトリの `design-detail.json`・`plan-design.json`・`document-rebuild.json`） |
 | `design-pr-review`・`docs-ci` | 工程「ドキュメントレビュー」のステップ `design-pr-review`・`docs-ci` が流す（同じディレクトリの `document-review.json`） |
 
@@ -201,7 +201,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 
 今の cross-review は、次のように動く。
 
-- cross-review は、PR を読んだときに、PR の head のブランチが「レビューするブランチ」と同じかを確かめる（[reviewed_pr.py](../plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py) の `seen` ）。レビューするブランチは起動の `--branch` で、無ければ作業場所のブランチである
+- cross-review は、PR を読んだときに、PR の head のブランチが「レビューするブランチ」と同じかを確かめる（[reviewed_pr.py](../../plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py) の `seen` ）。レビューするブランチは起動の `--branch` で、無ければ作業場所のブランチである
 - 作業場所はスプリントブランチにいる。設計 PR を `design/` のブランチに分けると、この確かめで PR の head のブランチとレビューするブランチが一致しなくなる
 - 一致しないと、`--follow-base` のレビューした対象が `null` になる
 
@@ -211,7 +211,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 
 そのため、この設計では、レビューするブランチ（`--branch`）がチェックアウト中のブランチと違うとき、cross-review の 1 回の起動を、利用者の作業場所から切り離した専用の作業場所で行う。
 
-- 専用の作業場所は、設計 PR の head から detached で作る。置き場所は cross-review の PR ごとの保存先の下である。cross-refactoring が PR の head から detached の作業場所（`work/`）を作る前例（[crossrefactor/workspace.py](../plugins/ndf/src/ndf/domains/crossrefactor/workspace.py) の `prepare`・`release`）と同じ形にする。作り方と片付けの処理は、2 つの Skill で分けずに共通の部品へ移して使う
+- 専用の作業場所は、設計 PR の head から detached で作る。置き場所は cross-review の PR ごとの保存先の下である。cross-refactoring が PR の head から detached の作業場所（`work/`）を作る前例（[crossrefactor/workspace.py](../../plugins/ndf/src/ndf/domains/crossrefactor/workspace.py) の `prepare`・`release`）と同じ形にする。作り方と片付けの処理は、2 つの Skill で分けずに共通の部品へ移して使う
 - 専用の作業場所は、同じ PR の起動のあいだ使い回す。最初の起動で 1 回だけ作り（`git worktree add --detach`）、2 回目からは登録を確かめて使う。片付けは、cross-review が PR の保存先を消すとき（`store.sweep`。PR が閉じて保持の日数が過ぎたとき）に、保存先を消す前に `git worktree remove` で行う
 - 専用の作業場所の同期は、新しい関数 `sync_clean` で行い、今の `sync_worktree` は使わない。`sync_worktree` は、追跡ファイルに未コミットの変更があると止まる。修正担当が途中で止まった後に打ち直すと、同期で止まってしまう。`sync_clean` は、同期の後の状態を次の 2 つのどちらかにする
   - 前の起動が記録した修正のうち送れなかったものを、設計 PR の先頭の上へ載せ直した状態（再開）
@@ -231,7 +231,7 @@ PR の本文を組む `ndf records requirements pr-body --branch={{branch}}` は
 
 この設計では、起動を終えるときに、利用者の作業場所を、この起動で確定した設計 PR の head へ合わせる。直した後の設計の検査と push は、利用者の作業場所で動くためである。
 
-確定した head は、起動の終わりに次の 3 つがすべて同じ SHA を指すと確かめた値である。今の `outputs.reviewed` は、相手役が読んだ head が、起動の始めに読んだ PR の head か、この起動が送った修正のコミットであることしか確かめない（[reviewed_pr.py](../plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py) の `confirmed`）。レビューの途中に別の担当が設計 PR を進めても非 null のまま残るので、そのまま使うと利用者の作業場所を古い SHA へそろえてしまう。
+確定した head は、起動の終わりに次の 3 つがすべて同じ SHA を指すと確かめた値である。今の `outputs.reviewed` は、相手役が読んだ head が、起動の始めに読んだ PR の head か、この起動が送った修正のコミットであることしか確かめない（[reviewed_pr.py](../../plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py) の `confirmed`）。レビューの途中に別の担当が設計 PR を進めても非 null のまま残るので、そのまま使うと利用者の作業場所を古い SHA へそろえてしまう。
 
 | 照合する値 | 読み方 |
 | --- | --- |

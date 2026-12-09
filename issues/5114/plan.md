@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5114-requirements.md](./issue-5114-requirements.md)。課題は https://github.com/devbasex/ai-plugins/issues/5114 にある。受け入れ条件は `5114:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5114-design.md](./issue-5114-design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 0・シグネチャを変える関数 0）
+- 要求仕様: [issue-5114-requirements.md](requirements.md)。課題は https://github.com/devbasex/ai-plugins/issues/5114 にある。受け入れ条件は `5114:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5114-design.md](design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 0・シグネチャを変える関数 0）
 - モード: `standard`（スプリントの課題が 6 件あるため）
 
 ## 修正対象

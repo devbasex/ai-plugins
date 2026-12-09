@@ -11,7 +11,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5041-requirements.md](./issue-5041-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5041-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 必須のチェックの並びは、工程に入ったときに 1 度だけ設定から読み込まれ、プランの引数に固定される。その後、プランはマージ先をマージして PR を作り、CI の待ちに着く。
 
@@ -137,7 +137,7 @@ graph TD
 | 決定 1（テンプレート） | 組んだプランの CI の待ちの引数に `--test` が無い | テンプレートに `--test={{tests}}` を残すと、消した差し込み `tests` を参照してプランを組めず落ちる |
 | ユニットのキー | `workflow.unit_required_checks` を持つ設定で組んだユニットのプランの CI の待ちが、`--required-key=workflow.unit_required_checks` を持つ | `ci.required_checks` のキーで組むと落ちる |
 
-詳細設計: [issue-5041-design-detail.md](./issue-5041-design-detail.md) 。新設する関数が 2 つ以上あり、`HeadReader` の項目を変えるので、別ファイルにした。
+詳細設計: [issue-5041-design-detail.md](design-detail.md) 。新設する関数が 2 つ以上あり、`HeadReader` の項目を変えるので、別ファイルにした。
 
 ## 設計の結果
 

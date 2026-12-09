@@ -1,10 +1,10 @@
 # 設計 PR のレビュー: 設計の検査の直しの後の再レビューが、直したバージョンを読んで「レビューした対象」を返す（#4987）
 
-これまで、設計 PR のレビューで設計の検査の指摘を直した後の再レビューが、レビューした対象を空で返し、工程「ドキュメントレビュー」が `approval_stale` で失敗していた（[要求仕様](./issue-4987-requirements.md)）。この設計では、テンプレート `design-pr-review` で、直したコミットを PR へ push してから再レビューする順に並べ替える。あわせて、再レビューがレビューした対象を返せないときは、前のステップの値で補わずに、返せなかった理由を載せて止める。採らなかった形は決定の記録に、外部の調査は末尾にある。
+これまで、設計 PR のレビューで設計の検査の指摘を直した後の再レビューが、レビューした対象を空で返し、工程「ドキュメントレビュー」が `approval_stale` で失敗していた（[要求仕様](requirements.md)）。この設計では、テンプレート `design-pr-review` で、直したコミットを PR へ push してから再レビューする順に並べ替える。あわせて、再レビューがレビューした対象を返せないときは、前のステップの値で補わずに、返せなかった理由を載せて止める。採らなかった形は決定の記録に、外部の調査は末尾にある。
 
 ## 今の姿
 
-要求仕様書（[issue-4987-requirements.md](./issue-4987-requirements.md)。要求の正本）が、2026-11-30 の事象と根本原因を示している。根本原因は、再レビューが push より前に動き、PR の head が直す前のままであることである。
+要求仕様書（[issue-4987-requirements.md](requirements.md)。要求の正本）が、2026-11-30 の事象と根本原因を示している。根本原因は、再レビューが push より前に動き、PR の head が直す前のままであることである。
 
 ```mermaid
 graph TD
@@ -16,11 +16,11 @@ graph TD
     E --> F[工程が reviewed を読む<br/>null なら approval_stale]
 ```
 
-- テンプレート `design-pr-review`（[design-pr-review.json](../plugins/ndf/contracts/templates/design-pr-review.json)）のステップは、次の順に並ぶ
+- テンプレート `design-pr-review`（[design-pr-review.json](../../plugins/ndf/contracts/templates/design-pr-review.json)）のステップは、次の順に並ぶ
   - `review` → `design-check` →（落ちれば）`design-check-repeat` → `design-check-fix` → `review-fixed` → `design-check` → … → `push`
-- cross-review の `--follow-base` の起動は、起動の時点で、対象の PR の head がレビューするブランチの先頭と同じかを確かめる。確かめられなければ `outputs.reviewed` を `null` にする（[cli_args.py](../plugins/ndf/src/ndf/domains/crossreview/cli_args.py) の `--follow-base` の説明）
-- プランの結果の `outputs` は、ステップの `outputs` を後のステップの値が勝つ形で重ねる（[runner.py](../plugins/ndf/src/ndf/core/plan/runner.py)）。`review-fixed` の `null` が `review` の値を上書きする
-- 工程の側は、結果に `outputs.reviewed` が無いか `null` なら `approval_stale` で止める。止める処理は [plan_runs.py](../plugins/ndf/src/ndf/progress/plan_runs.py) の `require_reviewed` である。止まり方は正しく、問題は `null` が返ることである
+- cross-review の `--follow-base` の起動は、起動の時点で、対象の PR の head がレビューするブランチの先頭と同じかを確かめる。確かめられなければ `outputs.reviewed` を `null` にする（[cli_args.py](../../plugins/ndf/src/ndf/domains/crossreview/cli_args.py) の `--follow-base` の説明）
+- プランの結果の `outputs` は、ステップの `outputs` を後のステップの値が勝つ形で重ねる（[runner.py](../../plugins/ndf/src/ndf/core/plan/runner.py)）。`review-fixed` の `null` が `review` の値を上書きする
+- 工程の側は、結果に `outputs.reviewed` が無いか `null` なら `approval_stale` で止める。止める処理は [plan_runs.py](../../plugins/ndf/src/ndf/progress/plan_runs.py) の `require_reviewed` である。止まり方は正しく、問題は `null` が返ることである
 
 ## 文脈と制約
 
@@ -47,7 +47,7 @@ graph TD
 
 ## 処理の流れ
 
-テンプレート `design-pr-review` のステップを、次の並びにする。`{"use": ...}` は共通のステップの定義（[parts/steps.json](../plugins/ndf/contracts/templates/parts/steps.json)）を使うことを表す。
+テンプレート `design-pr-review` のステップを、次の並びにする。`{"use": ...}` は共通のステップの定義（[parts/steps.json](../../plugins/ndf/contracts/templates/parts/steps.json)）を使うことを表す。
 
 | 順 | ステップ | 何をするか | 次へ |
 | --- | --- | --- | --- |
@@ -66,13 +66,13 @@ graph TD
 
 `fix-push` の次を 5 に変えるのは、最後の push の拒否を解消してコミットが変わったとき、その head を再レビューしてから終えるためである。今のように 2 へ戻すと、2 の検査が通ればそのまま 8 で終わる。レビューした対象は前の head のままになる。
 
-同じスプリントの #4912（[issue-4912-design.md](./issue-4912-design.md)）の設計では、push が設計 PR のブランチ（`pr_branch`）とスプリントブランチ（`branch`）の 2 つの git ref へ同時に送るようになる。すると、設計 PR の git ref が進んでいなくても、スプリントブランチ側の更新が拒まれただけでこの分岐に入る。そのため、この経路も再レビューを通す。
+同じスプリントの #4912（[issue-4912-design.md](../4912/design.md)）の設計では、push が設計 PR のブランチ（`pr_branch`）とスプリントブランチ（`branch`）の 2 つの git ref へ同時に送るようになる。すると、設計 PR の git ref が進んでいなくても、スプリントブランチ側の更新が拒まれただけでこの分岐に入る。そのため、この経路も再レビューを通す。
 
 ### 2 つの git ref への push の拒否を解消する
 
 `fix-push` と `fix-push-fixed` は、#4912 の 2 つの git ref への push の拒否も解消する。今の作業 `fix-push` の入力は `branch` と `remote` だけで、設計 PR のブランチを知らない。そのため、次の 2 つを足す。
 
-- 作業の定義（[kinds.json](../plugins/ndf/contracts/worker/kinds.json)）の `fix-push` の `optional_inputs` に `design_branch` を足す
+- 作業の定義（[kinds.json](../../plugins/ndf/contracts/worker/kinds.json)）の `fix-push` の `optional_inputs` に `design_branch` を足す
   - 差し込み `design_branch` は、設計 PR のブランチ（`pr_branch`）がスプリントブランチ（`branch`）と違うときだけ値を持つ。名前と値を作る条件は、詳細設計の「作業 `fix-push` への設計 PR のブランチの受け渡し」が決める。差し込み `pr_branch` はどのモードでも値を持つので、作業の入力には使わない
 - 同じく `optional_inputs` に `published_commits` を足す。値は、下の「公開を取り消されたコミットを送らない」の、承認して公開したコミットの一覧である
 - `fix-push` の作業の説明に、次の指示を足す（中身は 1 つで、読みやすいよう手順に分けて示す）。「入力 `design_branch` があれば、push は `branch` と `design_branch` の 2 つの git ref へ同時に送られる。次の順に進める。
@@ -346,7 +346,7 @@ push が拒まれたら、`recover` は強制の push を打ち直さず、上�
 
 `recover` は、操作の前に `recovery_applying`、済んだ後に `recovery_applied` を記録する。中断の後に同じ `recover` を打つか、`ndf progress next` が返す `pending` のコマンドを打つと、上の確かめの順で、済んだ操作を飛ばして残りを続ける。
 
-スプリントブランチにだけあるコミットを取り込まないのは、そのコミットが公開してよい内容かを NDF が確かめられないためである。設計 PR は公開のリポジトリにあり、閲覧者がいる。公開していない情報（インフラの実際の値・社内の事情など）を置くことは、MVV の P4 で人の承認が必要である。設計 PR のブランチの側だけにあるコミットは、すでに設計 PR で公開されている中身である。そのため、取り込んでも判断は不要である。この規則は、#5392 の承認の前の確認が push の拒否から再開するときの規則と同じである（[issue-5392-design.md](./issue-5392-design.md) の決定 3）。
+スプリントブランチにだけあるコミットを取り込まないのは、そのコミットが公開してよい内容かを NDF が確かめられないためである。設計 PR は公開のリポジトリにあり、閲覧者がいる。公開していない情報（インフラの実際の値・社内の事情など）を置くことは、MVV の P4 で人の承認が必要である。設計 PR のブランチの側だけにあるコミットは、すでに設計 PR で公開されている中身である。そのため、取り込んでも判断は不要である。この規則は、#5392 の承認の前の確認が push の拒否から再開するときの規則と同じである（[issue-5392-design.md](../5392/design.md) の決定 3）。
 
 拒まれた git ref の名前は、worker が 2 つのリモートの先頭と手元の HEAD を比べて見つける。プランは push のステップの標準エラーを値として残さない。そのため、比べた結果が拒まれた git ref を示す唯一の手掛かりになる。直す担当が設計 PR のブランチだけへ push した後（#4912 の決定 2 の代償）は、設計 PR 側だけが進んだ状態で拒まれる。この場合も、設計 PR 側をマージすれば 2 つの git ref へ fast-forward で送れる。
 
@@ -374,7 +374,7 @@ push が拒まれたら、`recover` は強制の push を打ち直さず、上�
 
 - 質問: 再レビューがレビューした対象を返せなかったとき（push の後に別の push が入ったなど）、どう止めるか
 - 選んだ案: 今と同じく `require_reviewed` が `approval_stale` で止める。そのうえで、次の 2 つを足す。
-  - cross-review を `--follow-base` で起動したときは、結果の `outputs` に `reviewed` と並べて `reviewed_reason` を必ず書く。`reviewed_reason` の値は、`reviewed` を決められたときは `null`、決められなかったときは理由の文（例: PR の head が手元の先頭と違う）である。書く場所は [crossreview/cli.py](../plugins/ndf/src/ndf/domains/crossreview/cli.py) の `_ALWAYS_OUTPUTS` である。ここは `reviewed` を全結果の `outputs` に載せている
+  - cross-review を `--follow-base` で起動したときは、結果の `outputs` に `reviewed` と並べて `reviewed_reason` を必ず書く。`reviewed_reason` の値は、`reviewed` を決められたときは `null`、決められなかったときは理由の文（例: PR の head が手元の先頭と違う）である。書く場所は [crossreview/cli.py](../../plugins/ndf/src/ndf/domains/crossreview/cli.py) の `_ALWAYS_OUTPUTS` である。ここは `reviewed` を全結果の `outputs` に載せている
   - 理由の文は、決める箇所ごとの固定の文に、PR の番号と SHA だけを差し込んで組む。外部コマンドの出力や例外の文はそのまま入れない。そのうえで、結果の `outputs` に載せる前に、`crossreview/cli.py` が結果の値に通している既存の秘匿処理（`run_log.redact`）を通す。`require_reviewed` は、伏せた後の文をそのまま停止の詳細へ写す
   - `require_reviewed` は、プランの結果の `outputs.reviewed_reason` を、`approval_stale` の停止の詳細に載せる。`reviewed_reason` が無いか `null` のまま `reviewed` が `null` のときは、「再レビューが理由を返さなかった」と載せる
   - `reviewed` を `null` に決める箇所は 5 つである。cross-review が駆動の結果を得ずに止まる 1 つと、駆動の結果を得た後に、読んだラウンド・読んだ PR・比較元のどれかが決まらない 4 つ（読んだ PR は、PR を読めない場合と、読んだ head が PR の head でも送ったコミットでもない場合の 2 つに分かれる）である。5 つのそれぞれに固定の文を 1 つ当て、どれにも当たらないのに `null` になる実装の誤りには予備の文を 1 つ当てる。箇所・条件・文は、詳細設計の「再レビューが返せなかった理由」の分岐の表 1 つにまとめる。表を 1 つにするのは、箇所ごとに表を分けると、箇所と文の数が表の間で食い違っても気づけないためである
@@ -407,11 +407,11 @@ push が拒まれたら、`recover` は強制の push を打ち直さず、上�
 - 承認ゲートの前の CI（ステップ `docs-ci`）は、PR の head とマージ先がレビューの結果と同じかを確かめ、違えば `approval_stale` で止まる。この確かめは一致を作らない
   - 再レビューの後にコミットが変わらない成功経路では、最後の push は設計 PR の git ref を更新しない。そのため、`docs-ci` はその head がレビューの結果と一致することを確認できる
   - 最後の push の拒否を解消して head が変わった場合は、上の「処理の流れ」の 9 → 5 の経路で、新しい head の再レビューが済むまで終わらない
-- 同じスプリントの #4912（[issue-4912-design.md](./issue-4912-design.md)）は、共通の `push` のステップが送る git ref を 2 つにする
+- 同じスプリントの #4912（[issue-4912-design.md](../4912/design.md)）は、共通の `push` のステップが送る git ref を 2 つにする
   - 増やす `push-fixed` も共通の `push` を使うので、そのまま当たる
   - 承認の前の確認（設計承認ゲートの前に、読み手役の AI が文書を読み、worker がその指摘で直すステップ）が直して push するときも、#4912 の決定 7 で 2 つの git ref をそろえる。そのため、再レビューの後に手元の先頭が変わらなければ、最後の `push` は `probe` で済む（決定 1 の代償）
   - 2 つの課題は同じテンプレートのファイルを触るので、実装は 1 本ずつ流れる
-- 同じスプリントの #4431（[issue-4431-design.md](./issue-4431-design.md)）は、`findings.json` で変更要求の指摘を cross-review へ渡す
+- 同じスプリントの #4431（[issue-4431-design.md](../4431/design.md)）は、`findings.json` で変更要求の指摘を cross-review へ渡す
   - 再レビューのステップも今と同じく `{{findings}}` を受ける。そのため、並べ替えで指摘が渡らなくなることは無い
 
 ## テスト設計
@@ -431,7 +431,7 @@ push が拒まれたら、`recover` は強制の push を打ち直さず、上�
 | 決定 1 の代償 | 再レビューの後に手元の先頭が変わらないとき、最後の `push` が `git push` を打たない（`probe` で済む） | 最後の `push` から `probe` を外すと落ちる |
 | 4 | 設計の検査が指摘を出さないとき、最初の `review` の `outputs.reviewed` が承認の対象になる（既存のテスト 8 件。`test_a_design_pr_review_without_the_reviewed_target_stops_as_approval_stale` を含む） | 検査が通る経路にも再レビューを足すと落ちる |
 
-詳細設計: [issue-4987-design-detail.md](./issue-4987-design-detail.md)（新設する関数が 2 つあるので別ファイルにした）
+詳細設計: [issue-4987-design-detail.md](design-detail.md)（新設する関数が 2 つあるので別ファイルにした）
 
 ## 設計の結果
 
@@ -457,11 +457,11 @@ push が拒まれたら、`recover` は強制の push を打ち直さず、上�
 | 再レビュー | テンプレート `design-pr-review` のステップ `review-fixed`。設計の検査の直しの後に、直したバージョンを cross-review でレビューし直す |
 | 承認の対象 | 工程「ドキュメントレビュー」が、ステップ `design-pr-review` の結果の `outputs.reviewed` から決める、承認ゲートで承認する PR と head |
 | cross-review・相手役 | 複数の AI にレビューさせ、指摘を修正担当の AI に直させる仕組み（`ndf cross-review run`）。レビューする AI を相手役と呼ぶ |
-| プラン | 工程のステップが流す手順の並び。[contracts/templates](../plugins/ndf/contracts/templates) のテンプレートに値を差し込んで組む |
+| プラン | 工程のステップが流す手順の並び。[contracts/templates](../../plugins/ndf/contracts/templates) のテンプレートに値を差し込んで組む |
 | worker | 1 つの作業（設計の検査の直し・push の拒否の解消など）を任される AI。プランのステップが `ndf answer work` で起動する |
-| `probe` | 外部への操作のステップが、操作の前に相手の状態を読んで済んでいるかを確かめるコマンド。済んでいれば操作を打たない（[core/plan/steps.py](../plugins/ndf/src/ndf/core/plan/steps.py)） |
+| `probe` | 外部への操作のステップが、操作の前に相手の状態を読んで済んでいるかを確かめるコマンド。済んでいれば操作を打たない（[core/plan/steps.py](../../plugins/ndf/src/ndf/core/plan/steps.py)） |
 | モード | スプリントの進め方の種類（`standard`・`legacy-refactor`・`light`・`operation`・`documentation`）。どの工程とステップを通るかがモードで決まる |
-| MVV・Value <番号> | このリポジトリのプロジェクト MVV（[.ndf/mvv.md](../.ndf/mvv.md)。Mission・Vision・Value をまとめた判断の基準）の「Value」の節の <番号> 番目の項目。1 つの項目は複数の箇条を持ち、根拠にはその中の該当する箇条を引く |
+| MVV・Value <番号> | このリポジトリのプロジェクト MVV（[.ndf/mvv.md](../../.ndf/mvv.md)。Mission・Vision・Value をまとめた判断の基準）の「Value」の節の <番号> 番目の項目。1 つの項目は複数の箇条を持ち、根拠にはその中の該当する箇条を引く |
 
 ## 外部の調査
 

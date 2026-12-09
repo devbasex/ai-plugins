@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4594-requirements.md](./issue-4594-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4594 ）。受け入れ条件は `4594:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-4594-design.md](./issue-4594-design.md)、詳細設計書: [issue-4594-design-detail.md](./issue-4594-design-detail.md)
+- 要求仕様: [issue-4594-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4594 ）。受け入れ条件は `4594:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-4594-design.md](design.md)、詳細設計書: [issue-4594-design-detail.md](design-detail.md)
 - モード: `standard`。`ndf ci merge` に引数 `--ready` と停止理由 `checks_pending` が増え、スプリントの課題が 6 件あるため
 
 ## 修正対象

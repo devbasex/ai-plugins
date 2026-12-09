@@ -6,7 +6,7 @@
 
 NDF でスプリントを流すと、最初の工程「要求と受け入れ条件」で、要求仕様書を書く AI（作業の担当。worker）は手順どおりに作業を終えた。それでも、工程の出力の検査に断られて先へ進めなかった。
 
-作業の担当は、要求と受け入れ条件が同じ Issue が複数あると判断した。手順書（[requirements-design の手順 7a](../plugins/ndf/skills/requirements-design/SKILL.md) ）と作業への指示のとおり、まとめ用の Issue を起票し、その番号の要求仕様書を 1 本だけ書いた。ところが工程の出力の検査は、スプリントの Issue ごとに要求仕様書があることを求め、まとめ用の番号の要求仕様書を断った。
+作業の担当は、要求と受け入れ条件が同じ Issue が複数あると判断した。手順書（[requirements-design の手順 7a](../../plugins/ndf/skills/requirements-design/SKILL.md) ）と作業への指示のとおり、まとめ用の Issue を起票し、その番号の要求仕様書を 1 本だけ書いた。ところが工程の出力の検査は、スプリントの Issue ごとに要求仕様書があることを求め、まとめ用の番号の要求仕様書を断った。
 
 これは 2026-12-02 から 2026-12-07 までに 5 回起きた（NDF 11.2.1〜11.3.3）。そのたびに、スプリントを進める AI（conductor）が、スプリントを作り直す次の手当てをした。
 
@@ -26,7 +26,7 @@ NDF でスプリントを流すと、最初の工程「要求と受け入れ条�
 
 ## 今の姿
 
-要求仕様書と Issue は 1 対 1 である。同じ要求仕様書で扱える Issue が複数あれば、まとめ用の Issue を 1 件起票し、その番号で要求仕様書を 1 本だけ書く。まとめ用の Issue の本文の 1 行目は `まとめ: #7 #8` の形で、この行がまとめた Issue の一覧の正である。この決まりは手順書（[requirements-design の手順 7・7a](../plugins/ndf/skills/requirements-design/SKILL.md) ）と確定仕様（[ndf-requirements-doc-as-source.md の「まとめ用の Issue」](../docs/specifications/ndf-requirements-doc-as-source.md) ）にある。確定仕様は「コードは足していない」と書いている。
+要求仕様書と Issue は 1 対 1 である。同じ要求仕様書で扱える Issue が複数あれば、まとめ用の Issue を 1 件起票し、その番号で要求仕様書を 1 本だけ書く。まとめ用の Issue の本文の 1 行目は `まとめ: #7 #8` の形で、この行がまとめた Issue の一覧の正である。この決まりは手順書（[requirements-design の手順 7・7a](../../plugins/ndf/skills/requirements-design/SKILL.md) ）と確定仕様（[ndf-requirements-doc-as-source.md の「まとめ用の Issue」](../../docs/specifications/ndf-requirements-doc-as-source.md) ）にある。確定仕様は「コードは足していない」と書いている。
 
 確定仕様は、まとめ用の Issue を作る時点を 2 つに分けている。
 
@@ -37,9 +37,9 @@ NDF でスプリントを流すと、最初の工程「要求と受け入れ条�
 
 一方、手順書の手順 7a と作業種別 `requirements` の起動指示は、要求の工程の作業の担当に、工程の中でまとめ用の Issue を起票させる。手順書は、工程の中での起票を「始めた後」の扱いとは書いていない。
 
-**工程の出力の検査は、スプリントを作ったときの Issue の番号だけから、受けるパスを決める。** 検査（[requirements_stage.py](../plugins/ndf/src/ndf/progress/requirements_stage.py) の `recorded_docs`）は、スプリントの Issue ごとの `issues/issue-<番号>-requirements.md` だけを受ける。それ以外のパスと、欠けたパスを断る。まとめ用の Issue の本文の 1 行目は、どこからも読まれない。
+**工程の出力の検査は、スプリントを作ったときの Issue の番号だけから、受けるパスを決める。** 検査（[requirements_stage.py](../../plugins/ndf/src/ndf/progress/requirements_stage.py) の `recorded_docs`）は、スプリントの Issue ごとの `issues/issue-<番号>-requirements.md` だけを受ける。それ以外のパスと、欠けたパスを断る。まとめ用の Issue の本文の 1 行目は、どこからも読まれない。
 
-**Issue ごとに要求仕様書を書いても通らない。** 要求仕様書の読み込み（[requirements_decide.py](../plugins/ndf/src/ndf/core/requirements_decide.py) の `parse_doc`）は、`元の Issue:` の行がファイル名の番号の 1 件だけであることを求める。そのため、同じ要求を Issue の数だけコピーするしかない。コピーは、手順 7a の「元の Issue には要求仕様書を作らない」に反する。
+**Issue ごとに要求仕様書を書いても通らない。** 要求仕様書の読み込み（[requirements_decide.py](../../plugins/ndf/src/ndf/core/requirements_decide.py) の `parse_doc`）は、`元の Issue:` の行がファイル名の番号の 1 件だけであることを求める。そのため、同じ要求を Issue の数だけコピーするしかない。コピーは、手順 7a の「元の Issue には要求仕様書を作らない」に反する。
 
 ## 何を足すか・変えるか
 
@@ -113,7 +113,7 @@ requirements_docs: 要求仕様書のパスが無い: issues/issue-4805-requirem
 - 作業の結果がパスの一覧を工程へ渡せない不具合（[#4974](https://github.com/devbasex/ai-plugins/issues/4974) で扱う。作業の結果の受け取り方が原因で、この Issue とは別の原因である）
 - 計画を組むときのまとめ方（確定仕様の今の扱いのまま。計画の側の検査は足さないと確定仕様で決めている）
 - まとめ用の Issue を作るかの判断の基準と、本文の書式（手順 7a のまま）
-- ~~まとめた元の Issue を閉じる手順（[progress-tracking の「まとめ用の Issue を閉じた後」](../plugins/ndf/skills/progress-tracking/SKILL.md) のまま）~~ → 閉じる手順の本体は今のまま。閉じる対象を要求の工程で確かめた番号に限る照合だけを含む（2026-12-07、設計のレビュー。受け入れ条件 13）
+- ~~まとめた元の Issue を閉じる手順（[progress-tracking の「まとめ用の Issue を閉じた後」](../../plugins/ndf/skills/progress-tracking/SKILL.md) のまま）~~ → 閉じる手順の本体は今のまま。閉じる対象を要求の工程で確かめた番号に限る照合だけを含む（2026-12-07、設計のレビュー。受け入れ条件 13）
 
 ## 前提
 

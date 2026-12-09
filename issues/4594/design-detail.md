@@ -1,6 +1,6 @@
 # 実装の工程: ユニットの PR の Draft を外してマージする処理の詳細設計（#4594）
 
-元の設計書: [issue-4594-design.md](./issue-4594-design.md)
+元の設計書: [issue-4594-design.md](design.md)
 
 この文書で使う語:
 

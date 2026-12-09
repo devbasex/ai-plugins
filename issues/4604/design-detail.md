@@ -1,6 +1,6 @@
 # CI の待ち: 必須のチェックが現れないときに衝突を読む監視の詳細設計（#4604）
 
-元の設計書: [issue-4604-design.md](./issue-4604-design.md)
+元の設計書: [issue-4604-design.md](design.md)
 
 ## モジュールマップ
 

@@ -1,10 +1,10 @@
 # 設計承認ゲートの変更要求: 指摘が直す担当へ届き、直さないまま同じ設計で承認ゲートへ戻らないようにする（#4431）
 
-これまで、設計承認ゲートで変更を求めても指摘が直す担当の AI に届かず、設計書が直らないまま同じ head で承認ゲートへ戻っていた（[要求仕様](./issue-4431-requirements.md)）。この設計では、指摘ファイルのパスを文書を直す worker（設計の worker と設計の検査の直し）の起動指示の入力として渡して編集の前に読むよう指示し、cross-review の直す担当へは今と同じ `findings.json` で渡す。この設計では、担当が指摘ごとに直したか見送ったかを「変更要求の処理の記録」として結果に残し、承認ゲートは、直した記録と head の変化がそろうか、すべての指摘を理由付きで見送ったときだけ質問し、ほかは質問を出さずに工程を止める。採らなかった形は決定の記録に、外部の調査は末尾にある。
+これまで、設計承認ゲートで変更を求めても指摘が直す担当の AI に届かず、設計書が直らないまま同じ head で承認ゲートへ戻っていた（[要求仕様](requirements.md)）。この設計では、指摘ファイルのパスを文書を直す worker（設計の worker と設計の検査の直し）の起動指示の入力として渡して編集の前に読むよう指示し、cross-review の直す担当へは今と同じ `findings.json` で渡す。この設計では、担当が指摘ごとに直したか見送ったかを「変更要求の処理の記録」として結果に残し、承認ゲートは、直した記録と head の変化がそろうか、すべての指摘を理由付きで見送ったときだけ質問し、ほかは質問を出さずに工程を止める。採らなかった形は決定の記録に、外部の調査は末尾にある。
 
 ## 今の姿
 
-要求仕様書（[issue-4431-requirements.md](./issue-4431-requirements.md)。要求の正本）が、4 つのスプリントで指摘が届かなかった事象と、2 つの根本原因を示している。この文書は、指摘を直す担当へ届ける形と、届かなかったときに承認ゲートの前で止める形だけを書く。
+要求仕様書（[issue-4431-requirements.md](requirements.md)。要求の正本）が、4 つのスプリントで指摘が届かなかった事象と、2 つの根本原因を示している。この文書は、指摘を直す担当へ届ける形と、届かなかったときに承認ゲートの前で止める形だけを書く。
 
 ```mermaid
 graph TD
@@ -22,14 +22,14 @@ graph TD
 | 経路 | 場所 |
 | --- | --- |
 | 環境変数 `NDF_STAGE_NOTES` | 無し（読む処理が無い） |
-| Skill を直接呼ぶ工程の質問の末尾 | [skill_invoke.py](../plugins/ndf/src/ndf/progress/skill_invoke.py) |
-| 設計 PR のレビューの `findings.json` | [plan_runs.py](../plugins/ndf/src/ndf/progress/plan_runs.py) の `write_findings` |
+| Skill を直接呼ぶ工程の質問の末尾 | [skill_invoke.py](../../plugins/ndf/src/ndf/progress/skill_invoke.py) |
+| 設計 PR のレビューの `findings.json` | [plan_runs.py](../../plugins/ndf/src/ndf/progress/plan_runs.py) の `write_findings` |
 
 - プランの worker の起動指示は、作業の定義の入力と `values.json` の値だけから組まれる。指摘はどちらにも入らない。組む処理は次の 2 つである
-  - [gate/entry.py](../plugins/ndf/src/ndf/progress/gate/entry.py) の `work_prompt`
-  - [worker_kinds.py](../plugins/ndf/src/ndf/contracts/worker_kinds.py) の `kind_values`
-- 承認ゲートの待ちは、先の承認が無ければそのまま質問を返す。変更要求の後に head が動いたかは見ない。処理は [run_approval.py](../plugins/ndf/src/ndf/progress/run_approval.py) の `prior_approval` にある
-- 2026-12-07 の main（NDF 11.3.5）では、工程「設計」の承認ゲート（ステップ `design-gate`）を通るのは `documentation` のモードだけである。定義は [design.json](../plugins/ndf/contracts/workflow/stages/design.json) の `modes` にある。`light`・`operation` の工程「設計」には承認ゲートが無く、変更要求が起きない。工程「ドキュメントレビュー」の承認ゲートは `standard`・`legacy-refactor` が通る
+  - [gate/entry.py](../../plugins/ndf/src/ndf/progress/gate/entry.py) の `work_prompt`
+  - [worker_kinds.py](../../plugins/ndf/src/ndf/contracts/worker_kinds.py) の `kind_values`
+- 承認ゲートの待ちは、先の承認が無ければそのまま質問を返す。変更要求の後に head が動いたかは見ない。処理は [run_approval.py](../../plugins/ndf/src/ndf/progress/run_approval.py) の `prior_approval` にある
+- 2026-12-07 の main（NDF 11.3.5）では、工程「設計」の承認ゲート（ステップ `design-gate`）を通るのは `documentation` のモードだけである。定義は [design.json](../../plugins/ndf/contracts/workflow/stages/design.json) の `modes` にある。`light`・`operation` の工程「設計」には承認ゲートが無く、変更要求が起きない。工程「ドキュメントレビュー」の承認ゲートは `standard`・`legacy-refactor` が通る
 
 ## 文脈と制約
 
@@ -41,7 +41,7 @@ graph TD
 
 ## 解き方の全体像
 
-この設計では、変更要求のある世代でプランを組むたびに、指摘を `change-request.md` として書く。書く場所は、各ステップがプランを実行するときの保存先である。`values.json`・`findings.json`・プランの JSON と同じディレクトリになる。その場所は、今ある [run.py](../plugins/ndf/src/ndf/progress/run.py) の `step_dir` が `<作業の保存先>/<工程の id>/<ステップの id>-g<世代>` として決める。この設計では、そのパスを工程の入力 `change_request` として `values.json` に載せる。あわせて、文書を直す worker の作業の定義の `optional_inputs` に `change_request` を持たせ、起動指示の「入力」の欄に指摘ファイルのパスが載るようにする。入力 `change_request` に値があるときだけ、「入力」の欄のその行の直後に、編集の前に開いて読むよう指示する文が加わる（作業の定義の新しい項目 `when_input`。決定 1）。作業の説明（`summary`）は変えない。cross-review の直す担当には、今と同じ `findings.json` で渡す。
+この設計では、変更要求のある世代でプランを組むたびに、指摘を `change-request.md` として書く。書く場所は、各ステップがプランを実行するときの保存先である。`values.json`・`findings.json`・プランの JSON と同じディレクトリになる。その場所は、今ある [run.py](../../plugins/ndf/src/ndf/progress/run.py) の `step_dir` が `<作業の保存先>/<工程の id>/<ステップの id>-g<世代>` として決める。この設計では、そのパスを工程の入力 `change_request` として `values.json` に載せる。あわせて、文書を直す worker の作業の定義の `optional_inputs` に `change_request` を持たせ、起動指示の「入力」の欄に指摘ファイルのパスが載るようにする。入力 `change_request` に値があるときだけ、「入力」の欄のその行の直後に、編集の前に開いて読むよう指示する文が加わる（作業の定義の新しい項目 `when_input`。決定 1）。作業の説明（`summary`）は変えない。cross-review の直す担当には、今と同じ `findings.json` で渡す。
 
 この設計では、指摘を受けた担当は、指摘を 1 件ずつに分け、それぞれ直したか見送ったかを結果の `outputs.change_request` に残すようにする。承認ゲートの待ちは、質問を返す前に、この世代のステップの結果からその記録を読むようにする。直した指摘があれば、PR の head が変更要求のときから動いているときだけ質問する。直した指摘があって head が動いていなければ、見送った指摘があっても止める。すべての指摘を理由付きで見送ったときは、head によらず質問する。質問するときは、見送った指摘ごとの理由を添える。記録が無いか形が違えば、質問を出さずに工程を止める。
 
@@ -65,8 +65,8 @@ graph TD
 - 質問: プランで流す worker へ、指摘をどの経路で渡すか
 - 選んだ案: 次の 3 つを行う。
   - 各ステップがプランを実行するときの保存先へ、指摘を `change-request.md` として書く。保存先は `values.json` と同じディレクトリである（上の「解き方の全体像」）。そのパスを工程の入力 `change_request` として `values.json` の `inputs` に載せる。指摘の無い起動では値を載せない。`optional_inputs` は空の値を起動指示に出さないので、起動指示は変わらない
-  - 作業 `design` と `design-check-fix` の `optional_inputs` に `change_request` を足す。作業の定義は [kinds.json](../plugins/ndf/contracts/worker/kinds.json) にある
-  - 同じ 2 つの作業の定義に、入力に値があるときだけ効く項目 `when_input` を足す。形は `{"change_request": {"note": "<指示の文>", "outputs": ["change_request"]}}` である。入力 `change_request` に値があるときだけ、起動指示を組む処理（[gate/entry.py](../plugins/ndf/src/ndf/progress/gate/entry.py)）が次の 2 つを足す
+  - 作業 `design` と `design-check-fix` の `optional_inputs` に `change_request` を足す。作業の定義は [kinds.json](../../plugins/ndf/contracts/worker/kinds.json) にある
+  - 同じ 2 つの作業の定義に、入力に値があるときだけ効く項目 `when_input` を足す。形は `{"change_request": {"note": "<指示の文>", "outputs": ["change_request"]}}` である。入力 `change_request` に値があるときだけ、起動指示を組む処理（[gate/entry.py](../../plugins/ndf/src/ndf/progress/gate/entry.py)）が次の 2 つを足す
     - 「入力」の欄の `change_request` の行の直後に、`note` の文を足す
     - `outputs` の名前を結果の契約に足す。起動指示の「結果ファイルに必ず入れる outputs」の行（`_outputs_of`）と、`ndf worker run` へ渡す `--require-output`（`work_argv`）の両方である
   - `note` の文は次のとおりである。「この入力は、承認する人が設計承認ゲートで書いた変更要求の指摘ファイルである。文書を編集する前に開いて読む。指摘を 1 件ずつに分け、それぞれ直すか見送るかを決め、結果の `outputs.change_request` に記録する（決定 3）。ファイルを読めなければ、文書を編集せずに `cause` を `precondition` にして止まる」
@@ -107,7 +107,7 @@ graph TD
   | 書き手 | 書く場所 | 工程の記録に残る経路 |
   | --- | --- | --- |
   | 文書を直す worker（`design`・`design-check-fix`） | 作業の結果ファイルの `outputs.change_request`。決定 1 の `when_input` で、指摘があるときだけ結果の契約に入る | `ndf worker run` が契約の値として確かめて工程へ渡す。プランの結果は、ステップの `outputs` を後のステップの値が勝つ形で重ねる。そのため、工程のステップの結果の `outputs.change_request` に、最後に書いた担当の記録が残る |
-  | cross-review の直す担当（変更要求の指摘（id は工程と世代ごとに作る。規則は[詳細設計](./issue-4431-design-detail.md)の「cross-review の処理の記録」の `request_id`）） | 直す担当の処理結果（直したか、区分 `needs_user` の見送りと理由）。一部だけ直して残りを見送ったときは、見送りの結果に 2 つの欄を足す。直した指摘を書く `fixed_part` と、見送った指摘を書く `deferred_part` である（この設計で足す。変更要求の指摘のときだけ読み、`fixed_part` があれば `deferred_part` も必須にする） | cross-review は指摘ファイルの全体を 1 つの指摘 id として扱い、担当の結果の欄から項目を次のように作る。直したときは `finding` を「変更要求の指摘の全体」とする `fixed` の 1 項目。見送っただけのときは `finding` を「変更要求の指摘の全体」、`reason` を担当の理由とする `deferred` の 1 項目。一部だけ直したときは、`finding` を `fixed_part` とする `fixed` の項目と、`finding` を `deferred_part`、`reason` を担当の理由とする `deferred` の項目の 2 項目。レビューの起動が、その処理結果を自分の結果の `outputs.change_request` に同じ形で出す。出す箇所が今のコードに無ければ足す（下の「未確認のまま残ること」） |
+  | cross-review の直す担当（変更要求の指摘（id は工程と世代ごとに作る。規則は[詳細設計](design-detail.md)の「cross-review の処理の記録」の `request_id`）） | 直す担当の処理結果（直したか、区分 `needs_user` の見送りと理由）。一部だけ直して残りを見送ったときは、見送りの結果に 2 つの欄を足す。直した指摘を書く `fixed_part` と、見送った指摘を書く `deferred_part` である（この設計で足す。変更要求の指摘のときだけ読み、`fixed_part` があれば `deferred_part` も必須にする） | cross-review は指摘ファイルの全体を 1 つの指摘 id として扱い、担当の結果の欄から項目を次のように作る。直したときは `finding` を「変更要求の指摘の全体」とする `fixed` の 1 項目。見送っただけのときは `finding` を「変更要求の指摘の全体」、`reason` を担当の理由とする `deferred` の 1 項目。一部だけ直したときは、`finding` を `fixed_part` とする `fixed` の項目と、`finding` を `deferred_part`、`reason` を担当の理由とする `deferred` の項目の 2 項目。レビューの起動が、その処理結果を自分の結果の `outputs.change_request` に同じ形で出す。出す箇所が今のコードに無ければ足す（下の「未確認のまま残ること」） |
 
   承認ゲートの待ちは、同じ工程の今の世代（この変更要求で上がった世代）のステップの結果だけを読む。前の世代の記録は使わない。判定は次のとおりである。
 
@@ -165,8 +165,8 @@ graph TD
 - 理由: 指摘は設計の中身を直す依頼で、受け取って意味があるのは設計の文書を書き換える担当である。CI と push の直しは落ちた原因だけを直す作業で、指摘を渡すと範囲の外の書き換えが起きる。組み直しは直す作業でないため、要求仕様も渡すことを条件にしていない（起票者の推定 S1）
 - 採らなかった案: 変更要求の世代のすべての作業へ渡す（CI の直しが設計の中身まで書き換え、範囲の外の差分が増える）
 - 代償: 組み直しが、指摘で決めた内容を書き換えることは防げない。書き換えが起きうるのは、変更要求の世代で組み直しが動く工程「設計」（`documentation` のモード）だけで、cross-review はその書き換えを戻さない。モードごとの扱いは次のとおりである（2026-12-07 の main のコードで確かめた）
-  - `documentation` の工程「設計」: テンプレート `design` は、設計の worker（`design`）の後に組み直し（`rebuild`）を流し、その後の cross-review（`review`・`review-fixed`）へは `--findings {state_dir}/rebuild.json` で組み直しの結果だけを渡す（[design.json](../plugins/ndf/contracts/templates/design.json)）。変更要求の指摘は渡らないので、cross-review は組み直しが指摘で決めた内容を書き換えたかを見分けない。cross-review は渡された足すべき内容を、直したか見送ったかを決めた後は未決に戻さない（[crossreview/journal.py](../plugins/ndf/src/ndf/domains/crossreview/journal.py) の `pending`）。書き換えは、承認ゲートで承認する人が設計 PR の差分を読んで見つける
-  - `standard`・`legacy-refactor` の工程「ドキュメントレビュー」: 変更要求の世代で流れるステップ（`design-pr-review`・`units-check`・`docs-ci`・`design-mvv`・`design-reading`・`design-gate`・`design-merge-approved`・`design-sync`）に組み直しは無い（[document-review.json](../plugins/ndf/contracts/workflow/stages/document-review.json)）。組み直しは前の工程「ドキュメント再構成」にだけあるので、指摘を直した後に組み直しが書き換えることは起きない
+  - `documentation` の工程「設計」: テンプレート `design` は、設計の worker（`design`）の後に組み直し（`rebuild`）を流し、その後の cross-review（`review`・`review-fixed`）へは `--findings {state_dir}/rebuild.json` で組み直しの結果だけを渡す（[design.json](../../plugins/ndf/contracts/templates/design.json)）。変更要求の指摘は渡らないので、cross-review は組み直しが指摘で決めた内容を書き換えたかを見分けない。cross-review は渡された足すべき内容を、直したか見送ったかを決めた後は未決に戻さない（[crossreview/journal.py](../../plugins/ndf/src/ndf/domains/crossreview/journal.py) の `pending`）。書き換えは、承認ゲートで承認する人が設計 PR の差分を読んで見つける
+  - `standard`・`legacy-refactor` の工程「ドキュメントレビュー」: 変更要求の世代で流れるステップ（`design-pr-review`・`units-check`・`docs-ci`・`design-mvv`・`design-reading`・`design-gate`・`design-merge-approved`・`design-sync`）に組み直しは無い（[document-review.json](../../plugins/ndf/contracts/workflow/stages/document-review.json)）。組み直しは前の工程「ドキュメント再構成」にだけあるので、指摘を直した後に組み直しが書き換えることは起きない
 - 根拠: Value 9「1 つのモジュール・クラス・関数が 1 つの責務を持ち、名前から役割が読める」（MVV バージョン 11）
 
 ### 決定 5: 工程「設計」でも同じ仕組みが働くよう、モードでなく工程の実行の指摘の有無で渡す
@@ -187,8 +187,8 @@ graph TD
 壊れうる箇所と扱い:
 
 - 承認ゲートの待ちで止める判定が誤ると、正しく直した設計でも質問が出なくなる。判定は、今の世代の処理の記録と head の比較だけで決める（決定 3 の表）。テスト設計の受け入れ条件 3 の行で、質問する向きと止める向きの両方を縛る
-- 同じスプリントの #4912（[issue-4912-design.md](./issue-4912-design.md)）は設計 PR の head のブランチを変える。この設計の head の比較は PR の head の SHA を見るので、ブランチ名が変わっても影響しない
-- 同じスプリントの #4987（[issue-4987-design.md](./issue-4987-design.md)）は、テンプレート `design-pr-review` のステップの順を変える。この設計はそのテンプレートを変えない。足すのは作業の定義と保存先のファイルだけなので、衝突しない
+- 同じスプリントの #4912（[issue-4912-design.md](../4912/design.md)）は設計 PR の head のブランチを変える。この設計の head の比較は PR の head の SHA を見るので、ブランチ名が変わっても影響しない
+- 同じスプリントの #4987（[issue-4987-design.md](../4987/design.md)）は、テンプレート `design-pr-review` のステップの順を変える。この設計はそのテンプレートを変えない。足すのは作業の定義と保存先のファイルだけなので、衝突しない
 - `values.json` の `inputs` に値が 1 つ増える。`values.json` を読む側は名前で値を引くので、知らない名前は読み飛ばす
 
 ## テスト設計
@@ -203,7 +203,7 @@ graph TD
 | 4 | 指摘の無い初回の起動と、変更要求の無い世代での `ndf progress retry` の起動で、設計の worker と設計の検査の直しの起動指示と `ndf worker run` の引数が、変更の前と同じ文字列になる | 指摘が無いときも `change_request` を空で載せる・`note` の文か `--require-output change_request` を足す・`summary` に指示を足すと落ちる |
 | 5 | 受け入れ条件 1 と 2 の行が、変更要求を記録したステートマシンから工程の作業を組む形で確かめている | — |
 
-詳細設計: [issue-4431-design-detail.md](./issue-4431-design-detail.md) 。新設する関数が 2 つ以上あり、`work_argv`・`_outputs_of` のシグネチャを変えるので別ファイルにした。
+詳細設計: [issue-4431-design-detail.md](design-detail.md) 。新設する関数が 2 つ以上あり、`work_argv`・`_outputs_of` のシグネチャを変えるので別ファイルにした。
 
 ## 設計の結果
 
@@ -245,19 +245,19 @@ graph TD
 | --- | --- |
 | 変更要求 | 設計承認ゲートへの「変更を求める」回答（`ndf answer --result request_changes --notes <指摘ファイル>`）。回答はイベント `answered` に、指摘の本文（`notes`）と回答者が見た対象（`seen`。PR と head）を持って記録される |
 | 指摘 | 変更要求に添えた指摘ファイルの本文 |
-| 世代 | 承認ゲートを持つ工程の流し直しの回数。変更要求で 1 つ上がり、工程のステップを初めから流し直す（[folding.py](../plugins/ndf/src/ndf/progress/folding.py) の `_answered`） |
+| 世代 | 承認ゲートを持つ工程の流し直しの回数。変更要求で 1 つ上がり、工程のステップを初めから流し直す（[folding.py](../../plugins/ndf/src/ndf/progress/folding.py) の `_answered`） |
 | 設計の検査 | 設計書が決まりどおりに書かれているかを機械で確かめるコマンド（`ndf records design check`）。たとえば、設計書の「人へ残す判断」の行に番号があるかを確かめる |
 | 設計の検査の直し | 設計の検査が指摘を出したときに、その指摘に沿って設計書を直し、コミットする worker の作業（作業の定義 `design-check-fix`） |
-| 文書を直す worker | プランのステップが `ndf answer work` で起動する worker のうち、設計の文書を直す作業。作業の定義（[kinds.json](../plugins/ndf/contracts/worker/kinds.json)）の `design` と `design-check-fix` |
+| 文書を直す worker | プランのステップが `ndf answer work` で起動する worker のうち、設計の文書を直す作業。作業の定義（[kinds.json](../../plugins/ndf/contracts/worker/kinds.json)）の `design` と `design-check-fix` |
 | 起動指示 | `ndf answer work` が作業の定義と `values.json` から組み、worker に渡す本文（`<作業名>.prompt.md`）。作業の定義の `inputs` と `optional_inputs` の値が「入力」の欄に 1 行ずつ載る |
-| 見送り | 指摘を受けた担当が、指摘を直さずに理由を添えて終えること。cross-review では、変更要求の指摘は区分 `needs_user` の見送りだけが認められる（[plan_runs.py](../plugins/ndf/src/ndf/progress/plan_runs.py) の `CHANGE_REQUEST`） |
+| 見送り | 指摘を受けた担当が、指摘を直さずに理由を添えて終えること。cross-review では、変更要求の指摘は区分 `needs_user` の見送りだけが認められる（[plan_runs.py](../../plugins/ndf/src/ndf/progress/plan_runs.py) の `CHANGE_REQUEST`） |
 | 変更要求の処理の記録 | 指摘を受けた担当が結果の `outputs.change_request` に残す、指摘ごとの直したか見送ったかと見送りの理由の配列（決定 3） |
 | 読み手役 | 承認の前の確認（ステップ `design-reading`）で、設計の文書を読み手の立場で読み、通じない文を指摘する AI |
 | conductor | スプリントの工程を `ndf progress next` などで進める、進行役の AI。止まった工程の理由を読んで次の手を決める |
-| プラン | 工程のステップが流す手順の並び（[contracts/templates](../plugins/ndf/contracts/templates) のテンプレートに値を差し込んで組む）。ステップごとにコマンドか worker の作業を起動する |
+| プラン | 工程のステップが流す手順の並び（[contracts/templates](../../plugins/ndf/contracts/templates) のテンプレートに値を差し込んで組む）。ステップごとにコマンドか worker の作業を起動する |
 | cross-review | 複数の AI にレビューさせ、指摘を修正担当の AI に直させる仕組み（`ndf cross-review run`）。レビューする AI を相手役、指摘を直す AI を直す担当と呼ぶ |
 | モード | スプリントの進め方の種類（`standard`・`legacy-refactor`・`light`・`operation`・`documentation`）。どの工程とステップを通るかがモードで決まる（工程の定義の `modes`） |
-| MVV・Value <番号> | このリポジトリのプロジェクト MVV（[.ndf/mvv.md](../.ndf/mvv.md)。Mission・Vision・Value をまとめた判断の基準）の「Value」の節の <番号> 番目の項目。1 つの項目は複数の箇条を持ち、根拠にはその中の該当する箇条を引く |
+| MVV・Value <番号> | このリポジトリのプロジェクト MVV（[.ndf/mvv.md](../../.ndf/mvv.md)。Mission・Vision・Value をまとめた判断の基準）の「Value」の節の <番号> 番目の項目。1 つの項目は複数の箇条を持ち、根拠にはその中の該当する箇条を引く |
 
 ## 外部の調査
 

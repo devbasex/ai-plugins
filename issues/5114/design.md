@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5114-requirements.md](./issue-5114-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5114-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 ユニットのレビューは、関連テストのコマンドを設定の suite から選ぶ。設定は `.ndf/project.json` の `test.suites` である。選ぶのは、テストのファイルに `paths` が当たる最初の suite の `scope_command` である。選ぶ処理は `plugins/ndf/src/ndf/testing/scoped.py` の `scoped_runs` にある。設定はマージ先のコミットから読む。
 
