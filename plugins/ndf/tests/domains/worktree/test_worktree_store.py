@@ -9,9 +9,10 @@ from typing import Any
 import pytest
 
 from ndf.adapters.git import Completed
-from ndf.domains.worktree import container, testenv_store
+from ndf.domains.worktree import container, testenv_decide, testenv_store
 
 REPO = "My_Repo"
+PREFIX = testenv_decide.store_prefix("my_repo-wt-a")
 GOOD: dict[str, Any] = {
     "project": "example-store",
     "compose_files": ["docker/compose.store.yml"],
@@ -223,21 +224,32 @@ def test_ensure_running_refuses_when_a_worktree_project_runs_a_store_service() -
 def test_drop_prefix_runs_the_command_in_the_main_directory_with_prefix_and_project(tmp_path: Path) -> None:
     store = testenv_store.Store("example-store", ("x.yml",), ("mysql",), "TEST_DB_PREFIX", "secret-cmd -p123", "")
     fake = Fake({"example-store": ["mysql"]})
-    testenv_store.drop_prefix(store, tmp_path, fake.shell(), "feat_a_1")
+    testenv_store.drop_prefix(store, tmp_path, fake.shell(), PREFIX)
     argv, cwd, env = fake.calls[-1]
     assert argv == ["sh", "-c", "secret-cmd -p123"] and cwd == tmp_path
-    assert env == {"NDF_STORE_PREFIX": "feat_a_1", "NDF_STORE_PROJECT": "example-store", "TEST_DB_PREFIX": "feat_a_1"}
+    assert env == {"NDF_STORE_PREFIX": PREFIX, "NDF_STORE_PROJECT": "example-store", "TEST_DB_PREFIX": PREFIX}
 
 
 def test_drop_prefix_does_not_run_when_the_store_is_stopped_and_hides_the_command_on_failure(tmp_path: Path) -> None:
     store = testenv_store.Store("example-store", ("x.yml",), ("mysql",), "P", "secret-cmd -p123", "")
     fake = Fake()
     with pytest.raises(testenv_store.StoreError):
-        testenv_store.drop_prefix(store, tmp_path, fake.shell(), "pre")
+        testenv_store.drop_prefix(store, tmp_path, fake.shell(), PREFIX)
     assert all("-c" not in c[0] for c in fake.calls)
     fake = Fake({"example-store": ["mysql"]}, rc=1)
     with pytest.raises(testenv_store.StoreError) as err:
-        testenv_store.drop_prefix(store, tmp_path, fake.shell(), "pre")
+        testenv_store.drop_prefix(store, tmp_path, fake.shell(), PREFIX)
     text = str(err.value)
-    assert all(w in text for w in ("example-store", "pre", "1"))
+    assert all(w in text for w in ("example-store", PREFIX, "1"))
     assert "secret-cmd" not in text and "secret-stderr" not in text
+
+
+@pytest.mark.parametrize(
+    "prefix", ["", "wt", "w", PREFIX[:-1], PREFIX + "0", PREFIX.upper(), "xx" + PREFIX[2:], PREFIX + "*", " " + PREFIX]
+)
+def test_drop_prefix_refuses_a_prefix_not_made_by_store_prefix_without_running_anything(tmp_path: Path, prefix: str) -> None:
+    store = testenv_store.Store("example-store", ("x.yml",), ("mysql",), "P", "secret-cmd", "")
+    fake = Fake({"example-store": ["mysql"]})
+    with pytest.raises(testenv_store.StoreError) as err:
+        testenv_store.drop_prefix(store, tmp_path, fake.shell(), prefix)
+    assert fake.calls == [] and "secret-cmd" not in str(err.value)

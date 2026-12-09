@@ -26,6 +26,8 @@ PROJECT_ENV = "NDF_STORE_PROJECT"
 STORE_UP = "ndf worktree testenv store-up"
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 _WHERE = f"testenv.{KEY}"
+# 消してよい接頭辞の形（`testenv_decide.store_prefix` が作る値だけ）
+_PREFIX = re.compile(rf"{re.escape(testenv_decide.STORE_PREFIX_HEAD)}[0-9a-f]{{{testenv_decide.STORE_PREFIX_DIGEST}}}")
 
 
 class StoreError(Exception):
@@ -157,7 +159,11 @@ def drop_prefix(store: Store, main_dir: Path, shell: container.Shell, prefix: st
     """共用のストアが動いているのを確かめてから、1 つの接頭辞のデータを消す `drop_command` を打つ。失敗は `StoreError`。
 
     失敗の文には `drop_command` と標準エラーを載せない（資格情報を含みうる）。
+    `prefix` が `testenv_decide.store_prefix` の作る形でなければ、何も打たずに `StoreError`。
+    `drop_command` は前方一致で消す作りが普通で、空や短い接頭辞は全部の worktree のデータを消しうるため。
     """
+    if not _PREFIX.fullmatch(prefix):
+        raise StoreError(f"共用のストア {store.project} の接頭辞の形が違うので消さない: {prefix!r}")
     ensure_running(store, shell)
     env = {PREFIX_ENV: prefix, PROJECT_ENV: store.project, store.prefix_env: prefix}
     done = shell.sh(store.drop_command, main_dir, env)
