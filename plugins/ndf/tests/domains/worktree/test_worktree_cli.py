@@ -135,3 +135,21 @@ def test_trash_requires_approved_names(main_repo: Path, capsys: pytest.CaptureFi
     assert code != 0 and out["cause"]["kind"] == "invalid"
     code, out = _run(capsys, last_result, "--cwd", str(main_repo), "trash", "--ref", "develop")
     assert code == 0 and out["metrics"] == {"removed": 0, "candidates": 0}
+
+
+def test_testenv_env_without_shared_store_keeps_todays_output(
+    main_repo: Path, run_git: Callable, capsys: pytest.CaptureFixture[str], last_result: Callable
+) -> None:
+    """共用のストアを設定しないと、`env` の結果 JSON に `store_prefix` が現れない（#5456 の受け入れ条件 8）。"""
+    section = {"port_band": [20000, 21000], "port_roles": {"http": 1}}
+    (main_repo / ".ndf" / "worktree.json").write_text(json.dumps({"version": 1, "testenv": section}), encoding="utf-8")
+    run_git(main_repo, "add", "-A")
+    run_git(main_repo, "commit", "-q", "-m", "declare")
+    run_git(main_repo, "push", "-q", "origin", "develop")
+    _run(capsys, last_result, "--cwd", str(main_repo), "create", "feat/env")
+    wt = main_repo / ".worktrees" / "feat" / "env"
+    code, out = _run(capsys, last_result, "--cwd", str(wt), "testenv", "env")
+    assert code == 0 and out["status"] == result.OK
+    assert set(out["items"][0]) == {"environment", "slot", "worktree", "branch", "ports"}
+    assert set(out["metrics"]) == {"environment", "slot", "worktree", "branch", "ports"}
+    assert "store_prefix" not in json.dumps(out)
