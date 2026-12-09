@@ -285,10 +285,15 @@ def _goaled(args: list[str], prefix: str, body: str) -> str:
     return f"{_goal_line(args, prefix)} {GOAL_END}。{body}"
 
 
+def _loop_args(lane: str) -> list[str]:
+    """開発ループの行の Skill の引数 `--loop <レーン>`。`_workflow_args` と `goal_prompt` が共有する。"""
+    return ["--loop", lane]
+
+
 def _workflow_args(lane: str, row: LaneRow) -> list[str]:
     """Skill の引数。スプリントの行は課題（`#<番号>`）、開発ループの行は `--loop <レーン>`。"""
     if row.input.get("kind") == LOOP_KIND:
-        return ["--loop", lane]
+        return _loop_args(lane)
     return [f"#{i}" for i in row.input["issues"]]
 
 
@@ -317,9 +322,9 @@ def start_prompt(plan: str, lane: str, lane_table: str, row: LaneRow) -> str:
 def goal_prompt(plan: str, lane: str, sprint_id: str, loop: Optional[str] = None, takeover: bool = False) -> str:
     """認証の失敗で `/goal` が外れたレーンを再起動する入力（再開の指示による起動し直しも使う。#4575）。目標を入れ直し、
     スプリントを止まった所から続ける。`takeover` なら、開発ループの行は引き継ぎを並びの先頭に置く。"""
-    args = ["--loop", loop] if loop is not None else []
+    args = _loop_args(loop) if loop is not None else []
     commands = [*_taking_over(sprint_id, loop, takeover), _going_on(sprint_id, loop)]
-    return _goaled(args, identity.load().prefix, prompt(plan, lane, commands))
+    return _goaled(args, _goal_skill_prefix(None), prompt(plan, lane, commands))
 
 
 def prompt(plan: str, lane: str, commands: list[dict[str, Any]]) -> str:
