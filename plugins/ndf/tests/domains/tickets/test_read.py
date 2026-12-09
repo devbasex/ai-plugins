@@ -289,6 +289,22 @@ def test_closed_states_reads_in_one_query_and_leaves_copies_alone(world: World) 
         read.read_copy(world.ctx, 1)
 
 
+def test_closed_states_queries_in_chunks_of_100_and_keeps_the_chunks_it_could_read(world: World) -> None:
+    numbers = list(range(1001, 1202))
+    for number in numbers:
+        world.fake.add(number, status=5 if number == 1201 else 1)
+    chunks = [numbers[:100], numbers[100:200], numbers[200:]]
+    sent_ids = [",".join(map(str, chunk)) for chunk in chunks]
+    world.fake.rules.append((lambda r: r.url.params.get("issue_id") == sent_ids[1], lambda r: httpx.Response(500, json={})))
+    # 番号は重複を除いて昇順に並べてから分ける
+    got = read.closed_states(world.ctx, [*reversed(numbers), 1001])
+    assert got.closed == {n: n == 1201 for n in chunks[0] + chunks[2]}
+    assert got.unread == set(chunks[1]) and got.reason
+    sent = [query for method, path, query, _ in world.fake.requests if (method, path) == ("GET", "/issues.json")]
+    assert [q["issue_id"] for q in sent] == [[ids] for ids in sent_ids]
+    assert [q["status_id"] for q in sent] == [["*"]] * 3
+
+
 def test_closed_states_without_key_marks_everything_unread(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(redmine, "_held", None)
     got = read.closed_states(world.ctx, [1, 2])

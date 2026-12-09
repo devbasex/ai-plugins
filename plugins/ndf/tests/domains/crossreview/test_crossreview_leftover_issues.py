@@ -8,7 +8,7 @@ from typing import Any
 
 import fake_redmine
 import pytest
-from tickets_world import KEY, World, project
+from tickets_world import KEY, URL, World, project
 
 from ndf.adapters import publish, redmine
 from ndf.adapters.github import GitHub, GitHubError, Viewer
@@ -785,6 +785,38 @@ def test_issue_5418_8_redmine_issues_read_references_and_return_none_for_missing
     got = port.issues(["redmine#150", "redmine#999", "not-a-ref"])
     assert got["redmine#150"] is not None and got["redmine#150"].url == "redmine#150"
     assert got["redmine#999"] is None and got["not-a-ref"] is None
+
+
+def test_redmine_issues_are_queried_in_chunks_of_100_including_closed(world: World) -> None:
+    port = RedmineRun(FakeGitHub(), world).port
+    numbers = list(range(1001, 1202))
+    for number in numbers:
+        world.fake.add(number, status=5 if number in (1100, 1201) else 1)
+    refs = [f"redmine#{n}" for n in numbers]
+    # 同じチケットを指す参照が 2 つあっても、照会する番号は 1 つ
+    by_url = f"{URL}/issues/1001"
+    got = port.issues([refs[0], by_url, *refs[1:]])
+    assert {ref: found and found.url for ref, found in got.items()} == {by_url: refs[0], **{ref: ref for ref in refs}}
+    sent = [query for method, path, query, _ in world.fake.requests if (method, path) == ("GET", "/issues.json")]
+    chunks = [numbers[:100], numbers[100:200], numbers[200:]]
+    assert [q["issue_id"] for q in sent] == [[",".join(map(str, chunk))] for chunk in chunks]
+    assert [q["status_id"] for q in sent] == [["*"]] * 3
+
+
+def test_redmine_issues_without_a_readable_reference_send_no_query(world: World) -> None:
+    port = RedmineRun(FakeGitHub(), world).port
+    assert port.issues([]) == {} and port.issues(["not-a-ref"]) == {"not-a-ref": None}
+    assert world.fake.requests == []
+
+
+def test_redmine_issues_fail_as_a_whole_when_a_later_chunk_is_unreadable(world: World) -> None:
+    port = RedmineRun(FakeGitHub(), world).port
+    for number in range(1001, 1102):
+        world.fake.add(number)
+    world.fake.rules.append((lambda r: r.url.params.get("issue_id") == "1101", fake_redmine.status(500)))
+    with pytest.raises(leftover.FilingFailed, match="^チケットを読めない$"):
+        port.issues([f"redmine#{n}" for n in range(1001, 1102)])
+    assert world.fake.rules == []
 
 
 def test_issue_5418_8_primary_of_accepts_redmine(tmp_path: Path) -> None:
