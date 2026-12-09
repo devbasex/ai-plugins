@@ -129,6 +129,7 @@ I3 が当たる場面: データの接頭辞は環境名から決まり、環境
 | `testenv_decide`（変更） | 環境名からデータの接頭辞を作る純粋な関数を足す（決定 2） |
 | `testenv`（変更） | `assign` が共用のモードで行に `store_prefix` を書く（設定の前に取った未解放の行にも書き足す。決定 10）。`up`・`run_test` が走る前に生死を確かめる。`test_values` が `prefix_env` で、`compose_values` が `NDF_STORE_PREFIX` で接頭辞を渡す。`down`・`_reclaim_one` が、ボリュームを消す条件のときに接頭辞の DB とキーを消す。`_reclaim_one` はコンテナの無い（NONE）行でも消す（決定 7・I3・I5） |
 | `cli_env`（変更） | アクション `store-up` を足す |
+| `merged`（変更） | マージの後の片付けで、回収が設定の誤りで止まっても片付けの記録を返し、回収しなかったことを `kept` の 1 件にする |
 | `ndf_settings`（変更） | 個人設定の `testenv` から `expose` と `shared_store` を除いて重ねる（決定 8） |
 | 設定のスキーマ `worktree.schema.json`（変更） | `testenv.shared_store` の項目を足す |
 | 割り当て表のスキーマ `registry.schema.json`（変更） | 行の `store_prefix` を足す |
@@ -177,7 +178,7 @@ graph LR
 
 `shared_store` が無いときは、どの振る舞いも今のまま変わらない。
 
-`shared_store` があって必須の項目が欠けているか、`project` が I6 に反するときは、共用のモードの操作が `precondition` で止まる。止まる操作は `store-up`・`env`・`up`・`test`・`down`・回収である。どの項目がどう違うかは `summary` に示す。
+`shared_store` があって必須の項目が欠けているか、`project` が I6 に反するときは、共用のモードの操作が `precondition` で止まる。止まる操作は `store-up`・`env`・`up`・`test`・`down`・回収である。どの項目がどう違うかは `summary` に示す。ただし、マージの後の片付け（`ndf worktree merged`）が最後に呼ぶ回収では、片付け全体を止めない。worktree とブランチの片付けは回収の前に済んでいるので、回収しなかったことを理由とともに `kept` の 1 件として結果に載せる。
 
 個人設定（`.ndf/worktree.local.json`）の `testenv.shared_store` と `testenv.expose` は重ねない（決定 8）。
 
@@ -462,7 +463,7 @@ flowchart TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5456 | 実装する | — | `plugins/ndf/src/ndf/domains/worktree/testenv_store.py`（新設）、`plugins/ndf/src/ndf/domains/worktree/testenv.py`、`plugins/ndf/src/ndf/domains/worktree/testenv_decide.py`、`plugins/ndf/src/ndf/domains/worktree/cli_env.py`、`plugins/ndf/src/ndf/domains/worktree/ndf_settings.py`、`plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json`、`plugins/ndf/skills/worktree/schemas/registry.schema.json`、`plugins/ndf/skills/worktree/references/test-execution.md`、`plugins/ndf/skills/worktree/references/ndf-settings.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/tests/domains/worktree/test_worktree_store.py`（新設）、`plugins/ndf/tests/domains/worktree/test_worktree_envs.py`、`plugins/ndf/tests/domains/worktree/test_worktree_env_decide.py`、`plugins/ndf/tests/domains/worktree/test_worktree_cli.py` |
+| #5456 | 実装する | — | `plugins/ndf/src/ndf/domains/worktree/testenv_store.py`（新設）、`plugins/ndf/src/ndf/domains/worktree/testenv.py`、`plugins/ndf/src/ndf/domains/worktree/testenv_decide.py`、`plugins/ndf/src/ndf/domains/worktree/cli_env.py`、`plugins/ndf/src/ndf/domains/worktree/merged.py`、`plugins/ndf/src/ndf/domains/worktree/ndf_settings.py`、`plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json`、`plugins/ndf/skills/worktree/schemas/registry.schema.json`、`plugins/ndf/skills/worktree/references/test-execution.md`、`plugins/ndf/skills/worktree/references/ndf-settings.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/tests/domains/worktree/test_worktree_store.py`（新設）、`plugins/ndf/tests/domains/worktree/test_worktree_envs.py`、`plugins/ndf/tests/domains/worktree/test_worktree_env_decide.py`、`plugins/ndf/tests/domains/worktree/test_worktree_cli.py`、`plugins/ndf/tests/domains/worktree/test_worktree_merged.py` |
 
 ## 人へ残す判断
 

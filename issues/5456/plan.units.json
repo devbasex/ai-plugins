@@ -93,7 +93,9 @@
         "plugins/ndf/src/ndf/domains/worktree/testenv.py::down",
         "plugins/ndf/src/ndf/domains/worktree/testenv.py::_reclaim_one",
         "plugins/ndf/src/ndf/domains/worktree/testenv.py::reclaim",
-        "plugins/ndf/tests/domains/worktree/test_worktree_envs.py"
+        "plugins/ndf/src/ndf/domains/worktree/merged.py::after_merge",
+        "plugins/ndf/tests/domains/worktree/test_worktree_envs.py",
+        "plugins/ndf/tests/domains/worktree/test_worktree_merged.py"
       ],
       "lines": 300,
       "criteria": ["5456:4", "5456:5", "5456:6"],

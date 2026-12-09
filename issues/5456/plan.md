@@ -18,13 +18,14 @@
 | `plugins/ndf/src/ndf/domains/worktree/testenv_decide.py` | `store_prefix` を新設し、`compose_values` のキーを定数 `SHARED_NETWORK_ENV` に置き換える |
 | `plugins/ndf/src/ndf/domains/worktree/testenv.py` | `shared_store`・`_check_store`・`_discarding`・`_prefix_to_drop`・`_drop_data` を新設し、`assign`・`compose_values`・`up`・`test_values`・`run_test`・`_down_args`・`down`・`_reclaim_one`・`reclaim` を変える |
 | `plugins/ndf/src/ndf/domains/worktree/cli_env.py` | `_te_store_up` を新設し、`_te_env`・`run_testenv`・`TESTENV`・`TESTENV_HANDLERS` を変える |
+| `plugins/ndf/src/ndf/domains/worktree/merged.py` | `after_merge` で `testenv.reclaim` の `TestenvError` を受け、回収しなかったことを `kept` の 1 件にする |
 | `plugins/ndf/src/ndf/domains/worktree/ndf_settings.py` | `_strip_local_testenv` と `LOCAL_TESTENV_EXCLUDED` を新設し、`_local_overrides` を変える |
 | `plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json` | `testenv.shared_store` の形を足す |
 | `plugins/ndf/skills/worktree/schemas/registry.schema.json` | 割り当て表の行の `store_prefix` の形を足す |
 | `plugins/ndf/skills/worktree/references/test-execution.md` | 分離の範囲を決める図に共用のモードを足し、利用先が直すこと（接頭辞の受け取り・`--no-deps`・テンプレートの DB の名前・`drop_command` の見本）を書く |
 | `plugins/ndf/skills/worktree/references/ndf-settings.md` | 個人設定から `shared_store` と `expose` を除くことを書く |
 | `plugins/ndf/docs/contracts/ndf-settings.md`・`plugins/ndf/docs/contracts/commands.md` | `ndf check --write-spec` で作り直す（手で直さない） |
-| `plugins/ndf/tests/domains/worktree/test_worktree_store.py`（新設）・`test_worktree_envs.py`・`test_worktree_env_decide.py`・`test_worktree_cli.py` | 詳細設計書の各節の「単体テストの観点」と、設計書の「テスト設計」の行 |
+| `plugins/ndf/tests/domains/worktree/test_worktree_store.py`（新設）・`test_worktree_envs.py`・`test_worktree_env_decide.py`・`test_worktree_cli.py`・`test_worktree_merged.py` | 詳細設計書の各節の「単体テストの観点」と、設計書の「テスト設計」の行 |
 
 ## タスク分解
 
@@ -79,14 +80,16 @@
 
 ### Task 7: 破棄・worktree を外すとき・回収で、その接頭辞の DB とキーだけを消す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/worktree/testenv.py`（`_discarding`・`_prefix_to_drop`・`_drop_data`・`_down_args`・`down`・`_reclaim_one`・`reclaim`）、`plugins/ndf/tests/domains/worktree/test_worktree_envs.py`
-- **変更内容:** 消す条件・消す接頭辞の判定（I3）・消す処理を 1 つずつの関数にし、`down` と `_reclaim_one` の両方から呼ぶ（決定 7）。消せなければ `down` は解放せず、回収は `kept` を返す（I5）。`reclaim` は先頭で設定を確かめる
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/worktree/testenv.py`（`_discarding`・`_prefix_to_drop`・`_drop_data`・`_down_args`・`down`・`_reclaim_one`・`reclaim`）、`plugins/ndf/src/ndf/domains/worktree/merged.py`（`after_merge`）、`plugins/ndf/tests/domains/worktree/test_worktree_envs.py`、`plugins/ndf/tests/domains/worktree/test_worktree_merged.py`
+- **変更内容:** 消す条件・消す接頭辞の判定（I3）・消す処理を 1 つずつの関数にし、`down` と `_reclaim_one` の両方から呼ぶ（決定 7）。消せなければ `down` は解放せず、回収は `kept` を返す（I5）。`_drop_data` は判定の直前に割り当て表を読み直し、同じ回収で解放した行を未解放と数えない。`reclaim` は先頭で設定を確かめ、誤りがあれば `TestenvError` を投げる。マージの後の片付け（`merged.after_merge`）はそれを受け、回収しなかったことを `kept` の 1 件にする
 - **満たす受け入れ条件:** 4、5、6
 - **進め方:** 次のテストを先に書いて落とす。
   - その worktree の接頭辞でだけ `drop_command` が 1 回打たれる
   - NONE の行でも打たれる
   - `down --volumes` で、共用のプロジェクト名が docker の引数に現れない
   - `drop_command` の失敗で行が残る
+  - worktree の消えた同じ接頭辞の 2 行を、1 回の回収で両方解放し、`drop_command` を 1 回打つ
+  - `after_merge` で回収が設定の誤りを投げても、片付けの記録が返り、`kept` の 1 件が載る
 
 ### Task 8: 個人設定の testenv から shared_store と expose を除く
 

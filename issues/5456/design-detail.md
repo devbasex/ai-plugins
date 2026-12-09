@@ -11,6 +11,7 @@ plugins/ndf/
 │   ├── testenv_decide.py      データの接頭辞を作る純粋な関数を足す
 │   ├── testenv.py             割り当て・テスト・破棄・回収から testenv_store を呼ぶ
 │   ├── cli_env.py             アクション store-up を足す
+│   ├── merged.py              マージの後の回収で、設定の誤りを kept の記録にする
 │   └── ndf_settings.py        個人設定の testenv から expose と shared_store を除く
 ├── contracts/schemas/ndf-settings/worktree.schema.json
 ├── skills/worktree/schemas/registry.schema.json
@@ -18,14 +19,17 @@ plugins/ndf/
     ├── test_worktree_store.py*
     ├── test_worktree_envs.py
     ├── test_worktree_env_decide.py
-    └── test_worktree_cli.py
+    ├── test_worktree_cli.py
+    └── test_worktree_merged.py
 ```
 
-依存の向き: `cli_env` → `testenv` → `testenv_store` → `testenv_decide`・`container`・`deps` の一方向で、循環は無い。`cli_env` は `store-up` のときだけ `testenv_store` を直接呼ぶ。`testenv_store` は `testenv`（`Target` 型と `TestenvError`）を参照しない。
+依存の向き: `cli_env`・`merged` → `testenv` → `testenv_store` → `testenv_decide`・`container`・`deps` の一方向で、循環は無い（`merged` から `testenv` への依存は今からある）。`cli_env` は `store-up` のときだけ `testenv_store` を直接呼ぶ。`testenv_store` は `testenv`（`Target` 型と `TestenvError`）を参照しない。
 
 分け方の理由: 共用のストアは別の集約（設計書の「集約」の表）で、`testenv.py` へ足すと割り当ての集約と責務が混ざる（設計書の「影響と危険」の `testenv.py` の行）。`testenv_store` が `Target` を受け取らないのは、`testenv` から `testenv_store` への一方向の依存にするためである（設計書の構成要素の表）。
 
-`testenv_store` の失敗は `StoreError` で返し、`testenv` の境界で `TestenvError` へ包み直す。今の呼び出し元（`cli_env.run_testenv`・`testenv_sweep.close_for_removal`・`_reclaim_one`）は `TestenvError` を受ける。包み直せば、これらに新しい例外の型を足さずに済む。この設計では、`cli_env` の `store-up` だけが、起動の `testenv_store.start` を `testenv` を通さずに直接呼ぶ。そのため、`run_testenv` で `StoreError` も受けるようにする。
+`testenv_store` の失敗は `StoreError` で返し、`testenv` の境界で `TestenvError` へ包み直す。今の呼び出し元のうち、`cli_env.run_testenv`・`testenv_sweep.close_for_removal`・`_reclaim_one` は `TestenvError` を受ける。包み直せば、これらに新しい例外の型を足さずに済む。
+
+`merged.after_merge` は、マージの後の片付けの最後に `testenv.reclaim` を呼ぶが、今は `TestenvError` を受けない。今の `reclaim` は例外を投げないためである。この設計では `reclaim` が設定の誤りで `TestenvError` を投げるので、`after_merge` でこれを受ける（下の「merged」）。この設計では、`cli_env` の `store-up` だけが、起動の `testenv_store.start` を `testenv` を通さずに直接呼ぶ。そのため、`run_testenv` で `StoreError` も受けるようにする。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -33,6 +37,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/worktree/testenv_decide.py` | 変更 | 環境名からデータの接頭辞を作る | 無し | モジュール | `store_prefix`（新設）、`compose_values`（変更。定数 `SHARED_NETWORK_ENV` を使う） |
 | `plugins/ndf/src/ndf/domains/worktree/testenv.py` | 変更 | 割り当て・起動・テスト・破棄・回収で共用のストアを扱う | `testenv_store` ほか今のまま | モジュール | `shared_store`・`_check_store`・`_discarding`・`_prefix_to_drop`・`_drop_data`（新設）、`assign`・`compose_values`・`up`・`test_values`・`run_test`・`_down_args`・`down`・`_reclaim_one`・`reclaim`（変更） |
 | `plugins/ndf/src/ndf/domains/worktree/cli_env.py` | 変更 | アクション `store-up` を受け、`env` の出力に接頭辞を足す | `testenv`・`testenv_store` | モジュール | `_te_store_up`（新設）、`_te_env`・`run_testenv`（変更）、定数 `TESTENV`・`TESTENV_HANDLERS`（変更） |
+| `plugins/ndf/src/ndf/domains/worktree/merged.py` | 変更 | マージの後の回収が設定の誤りで止まっても、片付けの記録を返す | 今のまま（`testenv`） | モジュール | `after_merge`（変更） |
 | `plugins/ndf/src/ndf/domains/worktree/ndf_settings.py` | 変更 | 個人設定の `testenv` から 2 つの項目を除いて重ねる | 今のまま | モジュール | `_strip_local_testenv`（新設）、`_local_overrides`（変更） |
 | `plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json` | 変更 | `testenv.shared_store` の形を定める | 無し | — | — |
 | `plugins/ndf/skills/worktree/schemas/registry.schema.json` | 変更 | 割り当て表の行の `store_prefix` の形を定める | 無し | — | — |
@@ -40,6 +45,7 @@ plugins/ndf/
 | `plugins/ndf/tests/domains/worktree/test_worktree_envs.py` | 変更 | `testenv` と `ndf_settings` の振る舞いのテスト | `testenv`・`ndf_settings` | — | — |
 | `plugins/ndf/tests/domains/worktree/test_worktree_env_decide.py` | 変更 | `store_prefix` のテスト | `testenv_decide` | — | — |
 | `plugins/ndf/tests/domains/worktree/test_worktree_cli.py` | 変更 | `store-up` と `env` の結果 JSON のテスト | `cli_env` | — | — |
+| `plugins/ndf/tests/domains/worktree/test_worktree_merged.py` | 変更 | マージの後の回収が設定の誤りで止まったときの記録のテスト | `merged` | — | — |
 
 手順書（`test-execution.md`・`ndf-settings.md`）と生成する契約の文書は関数を持たないので、この文書では扱わない。生成する契約の文書は `ndf check --write-spec` で作り直す（設計書の構成要素の表）。
 
@@ -223,7 +229,7 @@ plugins/ndf/
 | `_check_store` | `testenv.py` | 新設 | `_check_store(t: Target, row: dict[str, Any]) -> None` | 共用のモードなら、共用のストアが動いていて I1 に反しないことを確かめる |
 | `_discarding` | `testenv.py` | 新設 | `_discarding(t: Target, volumes: bool) -> bool` | ボリュームと接頭辞のデータを消す条件（`--volumes` か `discard_volumes` が無し・`true`）かを返す |
 | `_prefix_to_drop` | `testenv.py` | 新設 | `_prefix_to_drop(row: dict[str, Any], rows: list[dict[str, Any]]) -> Optional[str]` | 行の `store_prefix` を返す。行に無いか、同じ接頭辞の未解放の別の行があれば `None`（I3・決定 10） |
-| `_drop_data` | `testenv.py` | 新設 | `_drop_data(t: Target, row: dict[str, Any], rows: list[dict[str, Any]]) -> None` | 共用のモードで消す接頭辞があれば `testenv_store.drop` を打ち、失敗を `TestenvError` にする |
+| `_drop_data` | `testenv.py` | 新設 | `_drop_data(t: Target, row: dict[str, Any]) -> None` | 割り当て表をその場で読み直し（`t.book.rows()`）、`_prefix_to_drop` に渡す。共用のモードで消す接頭辞があれば `testenv_store.drop` を打ち、失敗を `TestenvError` にする |
 | `assign` | `testenv.py` | 変更 | 変えない | これまでのポートの書き込みに加え、共用のモードでは行に `store_prefix` が無ければ同じ書き込みで足し、返す行に含める（決定 10） |
 | `compose_values` | `testenv.py` | 変更 | 変えない | これまでの値に加え、行に `store_prefix` があれば `NDF_STORE_PREFIX` を渡す。設定は読まない |
 | `up` | `testenv.py` | 変更 | 変えない | `assign` の後、compose を打つ前に `_check_store` で確かめる |
@@ -236,6 +242,8 @@ plugins/ndf/
 
 `_prefix_to_drop` を `Target` を受けない関数にするのは、I3 の判定を割り当て表の行だけで単体テストできるようにするためである。
 
+`_drop_data` は、呼び出し元から行の一覧を受け取らず、判定の直前に割り当て表を読み直す。`reclaim` がループの前に読んだ一覧を使うと、同じ回収で解放した行が未解放に見え続けるためである。たとえば、同じブランチの worktree を NDF を通さずに 2 回消すと、同じ接頭辞を持つ未解放の行が 2 つ残る。古い一覧で判定すると、どちらの行でももう一方が未解放に見え、2 行とも接頭辞を消さずに解放される。解放した行は次の回収でも対象にならないので、そのデータは消えずに残る（受け入れ条件 5 を満たさない）。読み直せば、先の行を消さずに解放した後、後の行の判定ではその行が解放済みに見え、後の行で接頭辞を消す。
+
 `reclaim` は先頭で設定を確かめる。設定の誤りを 1 件ごとの `kept` に散らさず、操作全体を `precondition` で止めるためである（設計書の「設定」の節: 止まる操作に回収を含む）。
 
 - `assign`
@@ -243,7 +251,7 @@ plugins/ndf/
   - 副作用: 割り当て表の書き込み（今のポートの書き込みと同じ 1 回）
 - `_drop_data`
   - 事前条件: 環境のコンテナの破棄が通ったか、コンテナが無いと確かめた
-  - 副作用: `testenv_store.drop`（`docker ps` と `sh -c <drop_command>`）
+  - 副作用: 割り当て表の読み取り（1 回）と、`testenv_store.drop`（`docker ps` と `sh -c <drop_command>`）
 - `down`
   - 事後条件: 戻ったとき、消す条件なら接頭辞の DB とキーが消え、行は解放されている。`TestenvError` を投げたとき、行は未解放のまま残る
 - `_reclaim_one`
@@ -261,7 +269,7 @@ plugins/ndf/
 | `_drop_data` | 消せない | 止まっている・`drop_command` の失敗 | `testenv_store.drop` | `TestenvError` へ包み直して返す | 呼び出し元に従う | 呼び出し元に従う |
 | `down` | 消せない | 同上 | `_drop_data` | 解放せずに `TestenvError` を返す（I5） | `stopped`（`precondition`）。文の頭に「データの接頭辞を消せない。スロットは解放していない」 | コンテナの破棄は済んでいる。`down` を打ち直すと、compose の `down` は冪等で、消す処理だけがやり直される |
 | `_reclaim_one` | 消せない | 同上 | `_drop_data` | `kept` を返し、行を残す（I5） | `items[].reason` にプロジェクト・接頭辞・終了コード。全体の終了コードは 0 | 次の回収では、コンテナが無いので NONE の経路で消す処理だけをやり直す |
-| `reclaim` | 設定の誤り | `StoreError` | 先頭の `shared_store` | 1 件も回収せずに `TestenvError` を返す | `stopped`（`precondition`） | 設定を直して打ち直す |
+| `reclaim` | 設定の誤り | `StoreError` | 先頭の `shared_store` | 1 件も回収せずに `TestenvError` を返す | `ndf worktree testenv reclaim` では `stopped`（`precondition`）。`ndf worktree merged` では、`after_merge` が受けて回収の結果を `kept` にする（下の「merged」） | 設定を直して打ち直す |
 
 worktree を外す処理（`testenv_sweep.close_for_removal`）は、今のまま `TestenvError` を受けて理由を返す。そのため、`down` が失敗すると worktree が残る（決定 4）。
 
@@ -283,7 +291,7 @@ worktree を外す処理（`testenv_sweep.close_for_removal`）は、今のま�
 
 I3 の「別の行」を `worktree` の違いで判定するのは、同じ `worktree` の未解放の行は `acquire` が 1 つしか作らないためである（設計書の I3 の段落）。行の `id` で判定すると、`id` を持たない古い行で判定を誤る。
 
-- 計算量の注意: `_prefix_to_drop` は割り当て表の全行を 1 回なめる。行の数はスロットの数（64）と解放済みの行で、回収 1 回あたり行の数の 2 乗になるが、数百行の規模では問題にならない
+- 計算量の注意: `_drop_data` は呼ばれるたびに割り当て表のファイルを 1 回読み、`_prefix_to_drop` は全行を 1 回なめる。行の数はスロットの数（64）と解放済みの行で、回収 1 回あたり、ファイルの読み取りは消す対象の行の数だけ、行の比較は行の数の 2 乗になる。数百行の規模では問題にならない
 
 ### 内部のデータと定数
 
@@ -330,10 +338,10 @@ I3 の「別の行」を `worktree` の違いで判定するのは、同じ `wor
 | `run_test` | 3 つの worktree が `test` を打つ間、docker へ渡る共用のストアのプロジェクト名を含む引数は `ps` だけ（受け入れ条件 1・I4） | — | 止まっていればテストのコマンドを起動せずに `TestenvError`（受け入れ条件 7） |
 | `_discarding` | `--volumes` で真 | `discard_volumes` が無し・`true` で真、`false` で偽 | — |
 | `_prefix_to_drop` | 行の値を返す | 行に `store_prefix` が無ければ `None` | 同じ値の未解放の別の行があれば `None`（I3） |
-| `_drop_data` | 共用のモードで `drop_command` が 1 回打たれる | 共用のモードでなければ何も打たない | `drop_command` が 1 で `TestenvError` |
+| `_drop_data` | 共用のモードで `drop_command` が 1 回打たれる | 共用のモードでなければ何も打たない。呼ぶ前に割り当て表で解放した同じ接頭辞の行は、未解放と数えない | `drop_command` が 1 で `TestenvError` |
 | `down` | worktree を外すと、その worktree の接頭辞でだけ `drop_command` が 1 回打たれる（受け入れ条件 4） | `discard_volumes: false` では打たれない（決定 7）。`--volumes` でも docker へ渡る引数に共用のストアのプロジェクト名が現れない（受け入れ条件 6・I4） | `drop_command` が 1 で `TestenvError`、行は未解放のまま（I5） |
 | `_reclaim_one` | 消えた worktree の接頭辞でだけ `drop_command` が打たれる（受け入れ条件 5） | NONE（コンテナが無い）でも compose を打たずに `drop_command` が打たれてから解放される。`store_prefix` の無い行では打たれない（決定 10） | `drop_command` が 1 で `kept`、`reason` にプロジェクトと終了コード（I5） |
-| `reclaim` | 共用のモードでなければ今と同じ（受け入れ条件 8） | — | 設定の誤りで、1 件も回収せずに `TestenvError` |
+| `reclaim` | 共用のモードでなければ今と同じ（受け入れ条件 8） | worktree の消えた未解放の 2 行が同じ接頭辞を持つと、1 回の回収で 2 行とも解放され、`drop_command` がその接頭辞で 1 回だけ打たれる（受け入れ条件 5・I3） | 設定の誤りで、1 件も回収せずに `TestenvError` |
 
 ## cli_env（変更）
 
@@ -366,6 +374,30 @@ I3 の「別の行」を `worktree` の違いで判定するのは、同じ `wor
 | --- | --- | --- | --- |
 | `_te_store_up` | `ok` と、`summary`・`metrics` にプロジェクトとサービス | `shared_store` が無ければ `ok` と「適用外」 | 起動が終了コード 1 で `stopped`（`precondition`） |
 | `_te_env` | 共用のモードで `store_prefix` が載る | 共用のモードでなければ今と同じ項目（受け入れ条件 8） | — |
+
+## merged（変更）
+
+満たす決定: 無し（`testenv.reclaim` が `TestenvError` を投げるようになることへの追従）
+
+分け方の理由: `after_merge` が回収を呼ぶのは、worktree とブランチを片付けた後である。そこで設定の誤りを `cli.run` まで流すと、Python のトレースバックで落ち、片付けの記録と結果 JSON が返らない。回収だけが行われなかったことを、記録の 1 件として返す。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `after_merge` | `merged.py` | 変更 | 変えない | これまでの片付けに加え、`testenv.reclaim` の `TestenvError` を受け、回収しなかったことを記録の 1 件にする |
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `after_merge` | 回収が設定の誤りで止まる | `testenv.reclaim` の `TestenvError` | `except testenv.TestenvError` | `rec.add("testenv", "reclaim", outcomes.KEPT, <例外の文>)` を足し、片付けの記録を返す | 結果 JSON の `items[]` に `kept` の 1 件。`reason` は設定の誤りの文（`shared_store` の項目と期待する形）。全体の終了コードは今と同じ | worktree とブランチの片付けは済んでいる。設定を直した後、次の `merged` か `ndf worktree testenv reclaim` で回収する |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `after_merge` | — | — | `testenv.reclaim` が `TestenvError` を投げても、片付けの記録が返り、`kind` が `testenv`・`result` が `kept` の 1 件が載る |
 
 ## ndf_settings（変更）
 
@@ -423,4 +455,4 @@ I3 の「別の行」を `worktree` の違いで判定するのは、同じ `wor
 - 関数を持たない手順書 2 本: `test-execution.md`・`ndf-settings.md`
 - 生成する契約の文書 2 本: `plugins/ndf/docs/contracts/ndf-settings.md`・`commands.md`
 
-設計書の構成要素の表の 9 行は、どれもこの文書の小見出しかモジュールマップの補足に下りている。
+設計書の構成要素の表の 10 行は、どれもこの文書の小見出しかモジュールマップの補足に下りている。
