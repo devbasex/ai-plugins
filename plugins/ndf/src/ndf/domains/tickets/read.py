@@ -355,11 +355,6 @@ def version_list(ctx: TicketsContext) -> list[Version]:
 # --- `issues/` の文書の片付け ---
 
 
-def _why_unread(exc: RedmineError) -> str:
-    """読めなかった理由と直し方。キーの値は含めない。"""
-    return f"{exc}"
-
-
 def _closed_in_chunk(ctx: TicketsContext, client: Client, query: Mapping[str, str]) -> tuple[dict[int, bool], Optional[str]]:
     """1 回の照会（`number_queries` の 1 つ）の開閉を読む。`(読めた開閉, 読めなかった理由)`。"""
     closed: dict[int, bool] = {}
@@ -369,9 +364,9 @@ def _closed_in_chunk(ctx: TicketsContext, client: Client, query: Mapping[str, st
             try:
                 closed[int(raw["number"])] = bool(with_closed(ctx, raw)["is_closed"])
             except RedmineError as exc:
-                reason = reason or _why_unread(exc)
+                reason = reason or str(exc)
     except RedmineError as exc:
-        reason = reason or _why_unread(exc)
+        reason = reason or str(exc)
     return closed, reason
 
 
@@ -383,7 +378,7 @@ def closed_states(ctx: TicketsContext, numbers: Iterable[int]) -> ClosedStates:
     try:
         client = client_of(ctx)
     except RedmineError as exc:
-        return ClosedStates({}, frozenset(wanted), _why_unread(exc))
+        return ClosedStates({}, frozenset(wanted), str(exc))
     closed: dict[int, bool] = {}
     reason: Optional[str] = None
     for query in number_queries(wanted):
