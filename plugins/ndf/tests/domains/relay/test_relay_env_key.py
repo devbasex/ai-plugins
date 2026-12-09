@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import runpy
+import sys
+
 import pytest
 
-from ndf import cli
 from ndf.adapters import redmine, run_log
 from ndf.domains.relay import hub, session_env
 
@@ -17,11 +20,11 @@ def _reset(monkeypatch):
     monkeypatch.setattr(run_log, "_extra_secrets", [])
 
 
-def test_main_takes_the_key_out_of_the_environment_and_masks_it(monkeypatch, capsys, tmp_path):
+def test_entrypoint_takes_the_key_out_of_the_environment_and_masks_it(monkeypatch, capsys, tmp_path):
     monkeypatch.setenv(redmine.KEY_ENV, KEY)
-    cli.main(["--version"])
-    import os
-
+    monkeypatch.setattr(sys, "argv", ["ndf", "--version"])
+    with pytest.raises(SystemExit):
+        runpy.run_module("ndf", run_name="__main__")
     assert redmine.KEY_ENV not in os.environ
     assert redmine.held_key() == KEY
     assert KEY in run_log.secret_values()

@@ -29,7 +29,6 @@ import os
 import sys
 
 from ndf import contracts, identity
-from ndf.adapters import redmine
 from ndf.contracts import internal, result
 
 log = logging.getLogger(__name__)
@@ -124,8 +123,6 @@ def _usage(name: str) -> str:
 
 def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    # API キーは起動の直後に環境から外し、子のプロセスへ引き継がない（#5418）
-    redmine.take_key(os.environ)
     fmt, args, bad = _output_format(args)
     result.choose_format(fmt)
     try:
