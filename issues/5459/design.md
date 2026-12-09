@@ -459,7 +459,7 @@ sequenceDiagram
 | 設定の形 | `screen_mock` の形が違う `.ndf/design.json` は `precondition` で止まる | 読めない設定を無効とみなすように壊すと落ちる |
 | 進行中のスプリント | `design-mock` を持たない写しで始めたステートマシンは、`docs-ci` を終えた後に `design-mvv` へ進む。写しが `design-mock` を持てば、`docs-ci` の後に `design-mock` へ進む。テストは `plugins/ndf/tests/progress/test_design_record.py` に足す | 今の定義のステップを開始済みの写しへ足すように壊すと落ちる |
 
-詳細設計は別ファイル `design-detail.md` に書く（新設する関数が 2 つ以上あるため）。
+詳細設計は別ファイルの詳細設計書（[design-detail.md](./design-detail.md)）に書く（新設する関数が 17 個あるため）。
 
 ## 設計の結果
 
