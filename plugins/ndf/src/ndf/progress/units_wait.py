@@ -418,10 +418,11 @@ class UnitsReader:
 
 
 class WaitFor(NamedTuple):
-    """`ndf progress wait` の待ち方。`seconds` は待つ秒数の上限、`after` は返す単位の止まりの下限の時刻（epoch 秒。`--after`）。"""
+    """`ndf progress wait` の待ち方。`seconds` は待つ秒数の上限、`after` は返す単位の止まりの下限の時刻（epoch 秒。`--after`）、`cwd` は打った場所。"""
 
     seconds: float
     after: Optional[float] = None
+    cwd: Optional[Path] = None
 
 
 def _after_args(after: Optional[float]) -> tuple[str, ...]:

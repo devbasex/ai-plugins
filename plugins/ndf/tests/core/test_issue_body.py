@@ -97,11 +97,11 @@ def no_tables(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_progress_records_read_once_and_write_only_a_changed_body(cwd: Path) -> None:
     store = Store()
-    items, errors = records.sync_records(_view([1]), cwd, lambda _: store)
+    items, errors = records.sync_records(_view([1]), cwd, lambda _: lambda _kind: store)
     assert (items, errors) == ([{"kind": "issue", "number": 1, "changed": True}], [])
     assert store.calls == [("read", 1), ("write", 1)]
     store.calls.clear()
-    items, errors = records.sync_records(_view([1]), cwd, lambda _: store)
+    items, errors = records.sync_records(_view([1]), cwd, lambda _: lambda _kind: store)
     assert (items, errors) == ([{"kind": "issue", "number": 1, "changed": False}], [])
     assert store.calls == [("read", 1)]
 
@@ -109,7 +109,7 @@ def test_progress_records_read_once_and_write_only_a_changed_body(cwd: Path) -> 
 @pytest.mark.parametrize("broken", ["broken_read", "broken_write"])
 def test_progress_records_report_a_failed_target_and_continue(cwd: Path, broken: str) -> None:
     store = Store(**{broken: {1}})
-    items, errors = records.sync_records(_view([1, 2], pr=3), cwd, lambda _: store)
+    items, errors = records.sync_records(_view([1, 2], pr=3), cwd, lambda _: lambda _kind: store)
     assert [(i["kind"], i["number"]) for i in items] == [("issue", 2), ("pr", 3)]
     assert len(errors) == 1 and str(errors[0]).startswith("issue #1 の進捗記録を書けない: ")
 
@@ -140,7 +140,7 @@ def test_a_batch_resolves_the_lock_folder_once(cwd: Path, monkeypatch: pytest.Mo
 
     monkeypatch.setattr(issue_body.places, "prepare_locks", prepare_locks)
     store = Store()
-    assert records.sync_records(_view([1, 2], pr=3), cwd, lambda _: store)[1] == []
+    assert records.sync_records(_view([1, 2], pr=3), cwd, lambda _: lambda _kind: store)[1] == []
     assert len(resolved) == 1
 
     class TwoIssues(Hub):
@@ -276,7 +276,7 @@ def test_the_three_writers_take_the_same_lock_and_keep_each_others_sections(
     view: Any = SimpleNamespace(
         rows={}, snap=SimpleNamespace(mode="standard", stages=stages), context=lambda: {"issues": [1]}, last_pr=lambda: None
     )
-    assert records.sync_records(view, cwd, lambda _: store)[1] == []
+    assert records.sync_records(view, cwd, lambda _: lambda _kind: store)[1] == []
     doc = parse_doc("issues/1/requirements.md", REQUIREMENTS, source="worktree", commit=None, repo="o/r")
     monkeypatch.setattr(acceptance, "find_docs", lambda _cwd, ns, base: {1: doc})
     record = SimpleNamespace(
@@ -309,7 +309,7 @@ def test_an_unavailable_lock_is_reported_per_target_without_touching_the_body(
         held = nullcontext()
     with held:
         if writer == "progress":
-            errors = records.sync_records(_view([1]), cwd, lambda _: store)[1]
+            errors = records.sync_records(_view([1]), cwd, lambda _: lambda _kind: store)[1]
             assert len(errors) == 1 and str(errors[0]).startswith("issue #1 の進捗記録を書けない: ")
         else:
             got = cleanup_stage.record_cleanup_stage(Hub(store), [10], cwd)  # type: ignore[arg-type]
@@ -327,7 +327,7 @@ def test_the_pr_section_puts_the_run_lines_before_the_stage_lines(cwd: Path, mon
     view = _view([1, 2], pr=3, stages=[SimpleNamespace(name="要求")])
     view.rows = {"要求": finished}
     store = Store()
-    assert records.sync_records(view, cwd, lambda _: store)[1] == []
+    assert records.sync_records(view, cwd, lambda _: lambda _kind: store)[1] == []
     body = store.bodies[3]
     assert f"{records.PR_SECTION}\n\n{run_trailer_decide.run_lines([1, 2], tables, RUN, 'standard')}\n\n- 要求 — 2026-11-29 10:00\n" in body
     assert run_trailer_decide.parse_trailer(body) == run_trailer_decide.Trailer((1, 2), tuple(tables), RUN, "standard")
@@ -337,7 +337,7 @@ def test_the_pr_section_puts_the_run_lines_before_the_stage_lines(cwd: Path, mon
 
 def test_a_pr_without_tables_writes_the_run_lines(cwd: Path) -> None:
     store = Store()
-    assert records.sync_records(_view([1], pr=3, mode="legacy-refactor"), cwd, lambda _: store)[1] == []
+    assert records.sync_records(_view([1], pr=3, mode="legacy-refactor"), cwd, lambda _: lambda _kind: store)[1] == []
     assert run_trailer_decide.parse_trailer(store.bodies[3]) == run_trailer_decide.Trailer((1,), (), RUN, "legacy-refactor")
 
 
@@ -347,7 +347,7 @@ def test_tables_that_cannot_be_read_stop_only_the_pr_target(cwd: Path, monkeypat
 
     monkeypatch.setattr(records, "pr_tables", broken)
     store = Store()
-    items, errors = records.sync_records(_view([1], pr=3), cwd, lambda _: store)
+    items, errors = records.sync_records(_view([1], pr=3), cwd, lambda _: lambda _kind: store)
     assert [(i["kind"], i["number"]) for i in items] == [("issue", 1)]
     assert [str(e) for e in errors] == ["pr #3 の進捗記録を書けない: 起点が無い"]
     assert ("read", 3) not in store.calls

@@ -24,7 +24,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github_pulls import pull_url
 from ndf.contracts import result
-from ndf.core import branch_strategy
+from ndf.core import branch_strategy, tracker
 from ndf.progress import command, lane, model, stages, store
 from ndf.progress.lane import liveness
 from ndf.progress.plan import idle, run
@@ -273,8 +273,10 @@ class GitHubFacts:
     warnings: list[str]
 
 
-def read_github(make: Callable[[], Any], issues: Iterable[int]) -> GitHubFacts:
-    """課題の題（1 束）と開いた PR の一覧を読む。読めない部分は欄を空にして理由を返す。"""
+def read_github(make: Callable[[], Any], issues: Iterable[int], tickets: bool = False) -> GitHubFacts:
+    """Issue の題（1 束）と開いた PR の一覧を読む。読めない部分は欄を空にして理由を返す。
+
+    `tickets` が真（Issue を Redmine で管理する）なら、番号の同じ GitHub の Issue は別のものなので題を読まない（#5418）。"""
     try:
         gh = make()
     except (github.GitHubError, GitError) as exc:
@@ -282,7 +284,7 @@ def read_github(make: Callable[[], Any], issues: Iterable[int]) -> GitHubFacts:
     warnings: list[str] = []
     titles: Optional[dict[int, str]] = None
     pulls: list[Pull] = []
-    wanted = sorted(set(issues))
+    wanted = [] if tickets else sorted(set(issues))
     try:
         got = gh.nodes(wanted, "issue", "title") if wanted else {}
         titles = {n: str(v["title"]) for n, v in got.items() if v.get("title")}
@@ -318,6 +320,7 @@ class Sources:
     probes: liveness.Probes
     hub: Callable[[], Any]
     release: Callable[[], tuple[Any, ReleaseRef]]
+    tickets: bool = False  # Issue を Redmine で管理するか
 
 
 def _unreleased(release: Callable[[], tuple[Any, ReleaseRef]]) -> tuple[Optional[dict[str, Any]], list[str]]:
@@ -343,7 +346,7 @@ def report_of(
     status["metrics"]["open_requests"] = [{**r, "kind": kinds.get(r["request"])} for r in status["metrics"]["open_requests"]]
     free, warnings = idle.free_of(view, rows, sources.probes.wrappers())
     live = [i for i in status["items"] if i["state"] not in DONE_STATES]
-    hub = read_github(sources.hub, {n for i in live for n in issues_of(current_row(i))})
+    hub = read_github(sources.hub, {n for i in live for n in issues_of(current_row(i))}, sources.tickets)
     unreleased, gaps = _unreleased(sources.release)
     idle_lanes = {name: spec.idle for name, spec in view.lanes.items() if spec.idle is not None}
     facts = Facts(
@@ -377,7 +380,8 @@ def command_report(plan: str, where: run.Where) -> dict[str, Any]:
         git = Git(where.cwd)
         return git, release_ref(git, command.strategy(where.cwd))
 
-    out = report_of(pid, view, rows, sprints, Sources(run.probes(where.repo, plan), hub, release), datetime.now(UTC))
+    sources = Sources(run.probes(where.repo, plan), hub, release, tracker.redmine_main(where.cwd) is not None)
+    out = report_of(pid, view, rows, sprints, sources, datetime.now(UTC))
     if opened:
         out.setdefault("warnings", []).extend(opened)
     return out

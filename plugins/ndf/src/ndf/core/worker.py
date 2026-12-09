@@ -80,7 +80,7 @@ from ndf.core import durable_locks, worker_append, worker_choice, worker_closing
 from ndf.core.plan import model, runner
 from ndf.core.plan.records import PROGRESS_FILE
 from ndf.core.worker_guard import WorkerError, check_held
-from ndf.core.worker_outcome import FreshResult, Uncleared, checked_outcome, require_outputs
+from ndf.core.worker_outcome import FreshResult, Uncleared, checked_outcome, optional_outputs, require_outputs
 
 log = logging.getLogger(__name__)
 
@@ -692,7 +692,8 @@ def _cmd_run(a: argparse.Namespace) -> int:
     if done.cause is not None:
         out = result.stopped(TOOL, done.cause, done.detail, items=items, metrics=metrics)
     else:
-        checked = require_outputs(report, a.require_output, version_number=a.require_version_number)
+        optional = optional_outputs(handoff.kind)
+        checked = require_outputs(report, a.require_output, version_number=a.require_version_number, optional=optional)
         out = checked_outcome(handoff.kind, handoff.result_file, checked, items, metrics)
     if done.notice is not None:
         out.setdefault("warnings", []).append(done.notice)

@@ -43,7 +43,7 @@ def written_docs(root: Path, issues: list[int]) -> list[str]:
 
 def ok_result(r: invoke.StageRun, values: dict) -> invoke.StageResult:
     """定義した出力を `values` から持つ ok の結果。要求仕様書のパスは、`values` の作業場所に書いてから返す。"""
-    outputs = {k: values[k] for k in r.outputs if k != requirements_stage.DOCS}
+    outputs = {k: values[k] for k in r.outputs if k not in (requirements_stage.DOCS, "retro_url")}  # retro_url は Redmine の工程だけが返す
     if requirements_stage.DOCS in r.outputs:
         outputs[requirements_stage.DOCS] = written_docs(Path(values["worktree"]), r.inputs["issues"])
     return invoke.finished(r, result.result("plan", "ok", f"{r.step} を終えた", outputs=outputs or None))
