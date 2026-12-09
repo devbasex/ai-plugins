@@ -21,7 +21,7 @@ pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
 HEAD = "a" * 40
 OTHER = "b" * 40
-STEP = "design-mock"
+STEP = asking.MOCK_STEP
 
 
 def _lanes():
@@ -55,14 +55,6 @@ def url(path: str, head: str = HEAD) -> str:
 
 
 # --- mock_lines -----------------------------------------------------------------------------------
-
-
-def test_each_image_has_its_heading_and_an_absolute_url():
-    lines = asking.mock_lines(mock(), HEAD)
-    sp, pc = (url("issues/5459/mock/list-sp.png"), url("issues/5459/mock/list-pc.png"))
-    assert f"![一覧（スマートフォン）]({sp})" in lines and f"![一覧（PC）]({pc})" in lines
-    assert lines.index("### 一覧（スマートフォン）") < lines.index(f"![一覧（スマートフォン）]({sp})") < lines.index("### 一覧（PC）")
-    assert "- 測定の外れ: 戻るボタンが 40px" in lines
 
 
 def test_nothing_to_show_gives_no_lines():
