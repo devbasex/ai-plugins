@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-4059-requirements.md](./issue-4059-requirements.md)、正は #4059 の本文）にある。前提は #4016 の確定仕様（[ndf-github-write-gate.md](../docs/specifications/ndf-github-write-gate.md)。実装済み）である。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4059-requirements.md](requirements.md)、正は #4059 の本文）にある。前提は #4016 の確定仕様（[ndf-github-write-gate.md](../../docs/specifications/ndf-github-write-gate.md)。実装済み）である。
 
 ```mermaid
 flowchart TD
@@ -308,7 +308,7 @@ sequenceDiagram
 
 ## どこを変えるか
 
-詳細設計は別のファイル [issue-4059-design-detail.md](./issue-4059-design-detail.md) にある（新設する関数が 2 つ以上あるため）。
+詳細設計は別のファイル [issue-4059-design-detail.md](design-detail.md) にある（新設する関数が 2 つ以上あるため）。
 
 ## 設計の結果
 

@@ -1,6 +1,6 @@
 # relay: macOS でも子を止めて切り替え、Keychain のロックと消えた作業ディレクトリを正しく案内するの詳細設計（#5331）
 
-元の設計書: [issue-5331-design.md](./issue-5331-design.md)
+元の設計書: [issue-5331-design.md](design.md)
 
 ## モジュールマップ
 

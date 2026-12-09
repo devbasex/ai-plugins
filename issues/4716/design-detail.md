@@ -1,6 +1,6 @@
 # 工程「リファクタリング」「コードレビュー」: スプリントの開いている PR だけを対象にし、無ければ走らずに止まるの詳細設計（#4716）
 
-元の設計書は [issue-4716-design.md](./issue-4716-design.md) である。この文書は、設計書の決定 1〜5 を、ファイルと関数の粒度へ下ろす。
+元の設計書は [issue-4716-design.md](design.md) である。この文書は、設計書の決定 1〜5 を、ファイルと関数の粒度へ下ろす。
 
 この文書で使う語は次のとおりである。
 
@@ -13,7 +13,7 @@
 - 提案の担当: `ndf refactor run` が起動し、改善の項目を提案させる AI
 - 相手役: `ndf cross-review run` が起動し、レビューをさせる AI
 - `gathered`: 実装単位の PR をすべて集めた時点のスプリントブランチのコミット。`ndf progress gathered` が記録する。範囲が「まだレビューしていない差分」（`unreviewed_diff`）のステップでは、`unreviewed_range`（`progress/command.py`。`invoke.py` が呼ぶ）がこの記録を読み、レビューの `--base`（差分の起点）にする
-- #4634: 同じスプリントで、差分の起点の求め方を変える別の設計（[issue-4634-design.md](./issue-4634-design.md) ）
+- #4634: 同じスプリントで、差分の起点の求め方を変える別の設計（[issue-4634-design.md](../4634/design.md) ）
 
 別ファイルにしたのは、関数の数が多いためである。新設する関数が 8 つ、シグネチャを変える既存の関数が 3 つ（`launch_scripts.review_launch`・`launch_scripts.refactor_launch`・`crossreview/cli.py` の `_run_locked`）ある。
 

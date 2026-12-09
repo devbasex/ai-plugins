@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5331-requirements.md](./issue-5331-requirements.md)（Issue の本文は報告で、受け入れ条件を持たない）
-- 設計書: [issue-5331-design.md](./issue-5331-design.md)、詳細設計書: [issue-5331-design-detail.md](./issue-5331-design-detail.md)
+- 要求仕様: [issue-5331-requirements.md](requirements.md)（Issue の本文は報告で、受け入れ条件を持たない）
+- 設計書: [issue-5331-design.md](design.md)、詳細設計書: [issue-5331-design-detail.md](design-detail.md)
 - モード: standard（3 件の不具合を relay とエントリポイントの複数のファイルで直し、設計承認ゲートを通す。conductor の判定）
 
 ## 修正対象

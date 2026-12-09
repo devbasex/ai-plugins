@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-2468-requirements.md](./issue-2468-requirements.md)、正は #2468 の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-2468-requirements.md](requirements.md)、正は #2468 の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 ```mermaid
 flowchart TD
@@ -149,7 +149,7 @@ flowchart TD
 
 `seconds` と `usd` の上限を倍精度の最大値にするのは、`1e309` のように JSON の読み込みで無限大になる値を、スキーマ（`maximum`）と実行時の検査の両方で同じように拒むためである。
 
-- ラウンドの上限は、`--max-rounds`（省けば #3780 が決める既定。`--purpose design` は 3、ほかは 4。[#3780 の確定仕様](../docs/specifications/cross-review-later-rounds-and-leftovers.md) の決定 6）と `limits.rounds` の 2 つである。`--max-rounds` は今回の保存先の使用回数と、`limits.rounds` は指定した保存先を合算した使用回数と比べ、どちらかの残りが 0 になれば止める
+- ラウンドの上限は、`--max-rounds`（省けば #3780 が決める既定。`--purpose design` は 3、ほかは 4。[#3780 の確定仕様](../../docs/specifications/cross-review-later-rounds-and-leftovers.md) の決定 6）と `limits.rounds` の 2 つである。`--max-rounds` は今回の保存先の使用回数と、`limits.rounds` は指定した保存先を合算した使用回数と比べ、どちらかの残りが 0 になれば止める
 - `limits` を読むのは、メインディレクトリの `.ndf` と `review.json` がどちらもシンボリックリンクでない場合だけである。その場合に限り、形の違う値は今の `focus` の誤りと同じく `invalid` で止まる
 - どちらかがシンボリックリンクなら、リンク先は PR が書き換えられることがあるので、`limits` のキーの有無も値も見ずに既定を使う。リンク先に形の違う `limits` があってもレビューは止まらない。読まなかったことは `warnings` に 1 行出す
 
@@ -174,7 +174,7 @@ flowchart TD
 - その head が今の head かその祖先である
 - 比較基点がそのラウンドの記録と違う場合は、比較基点の変化で新しく PR の変更になったファイルが無い
 
-最後の条件は、比較基点が変わると、読んだ差分にも読んだ後の差分にも出ない箇所が PR の変更になることがあるためである。新しく PR の変更になったファイルは、そのラウンドの head を「前の head」、今の head を「今の head」として、[#3780 の「範囲の起点の条件」](../docs/specifications/cross-review-later-rounds-and-leftovers.md)の手順で求める。差分を足して渡すときと同じ手順なので、前の PR の差分から消えただけのファイルは数えない。1 つでもあるか、比べられなければ、全員が読めた head は無いものとして扱う。競合の無いベースブランチの取り込みでは、この条件で外れない。
+最後の条件は、比較基点が変わると、読んだ差分にも読んだ後の差分にも出ない箇所が PR の変更になることがあるためである。新しく PR の変更になったファイルは、そのラウンドの head を「前の head」、今の head を「今の head」として、[#3780 の「範囲の起点の条件」](../../docs/specifications/cross-review-later-rounds-and-leftovers.md)の手順で求める。差分を足して渡すときと同じ手順なので、前の PR の差分から消えただけのファイルは数えない。1 つでもあるか、比べられなければ、全員が読めた head は無いものとして扱う。競合の無いベースブランチの取り込みでは、この条件で外れない。
 
 今の head を「読んだ」と言えるのは、全員が読めた head が今の head と同じときだけである。相手役を足して打ち直した場合、足した相手役はどのラウンドも読んでいないので、全員が読めた head は無い。最後のラウンドで修正を送った直後に上限で終わる場合、修正のコミットは誰も読んでいないので「読んでいない」に当たる。
 
@@ -195,7 +195,7 @@ flowchart TD
 | `--max-rounds`（省いたときの既定を含む） | `--max-rounds` を大きくして打ち直す |
 | `limits.rounds`・`limits.seconds`・`limits.usd` | 実行者のメインディレクトリの `.ndf/review.json` の同じキーを大きくする。秒と費用の既定に当たった場合は、そのキーを足す。引数では超えられない。`.ndf` か `review.json` がシンボリックリンクだと `limits` は読まれないので、`.ndf` と `review.json` を通常のディレクトリとファイルとして置いてから書くことも示す |
 
-全員が読めた head が無い場合は、到達した上限を上げて打ち直すと読んでいない分を読むことも示す。読む範囲は [#3780 の「範囲の起点の条件」](../docs/specifications/cross-review-later-rounds-and-leftovers.md)で決まる（そのラウンドの head が今の head の祖先なら、前の head からの差分に新しく PR の変更になったファイルを足したもの、ほかは PR の全差分）。
+全員が読めた head が無い場合は、到達した上限を上げて打ち直すと読んでいない分を読むことも示す。読む範囲は [#3780 の「範囲の起点の条件」](../../docs/specifications/cross-review-later-rounds-and-leftovers.md)で決まる（そのラウンドの head が今の head の祖先なら、前の head からの差分に新しく PR の変更になったファイルを足したもの、ほかは PR の全差分）。
 
 #### 差分のレビューへの引き継ぎ
 
@@ -297,19 +297,19 @@ sequenceDiagram
 
 直さずに残した行は、保護の種類を持たない（保護の対象は残さない）。そのため、直さずに残した行を `same_as` で指す保護の対象の言い換えは、新しい行になって修正担当へ渡る。
 
-今回の保護の種類（`secret`・`authz`・`user_data`・`irreversible`・`safety`）は、相手役の `protect` と判定役の `tracks` のうちこの 5 つに当たるものである（定義は [#4363 の「回答の形」](../docs/specifications/cross-review-heavy-finding-verification.md)）。行の `protect` には、見送る前に示された種類が残っている。そのため、見送った保護の対象を言い換えた指摘は、保護の種類が増えなければ同じ行にまとまる。先頭の一致だけで `same_as` が無い指摘は、保護の種類にかかわらず上の表の最後の行に当たる。
+今回の保護の種類（`secret`・`authz`・`user_data`・`irreversible`・`safety`）は、相手役の `protect` と判定役の `tracks` のうちこの 5 つに当たるものである（定義は [#4363 の「回答の形」](../../docs/specifications/cross-review-heavy-finding-verification.md)）。行の `protect` には、見送る前に示された種類が残っている。そのため、見送った保護の対象を言い換えた指摘は、保護の種類が増えなければ同じ行にまとまる。先頭の一致だけで `same_as` が無い指摘は、保護の種類にかかわらず上の表の最後の行に当たる。
 
 **同じ行へ反映した後**（本文の全体が一致した場合と、`same_as` でまとめた場合の両方）は次のとおりである。重要度は判定役の確認（#4363）を反映した今回の値で、「変えた行」は今回の指摘の位置で判断する。
 
 | 行 | 修正へ戻す条件 | 戻さないとき |
 | --- | --- | --- |
-| #3780 の直さずに残した行（`parked`） | 今回の指摘が、critical・変えた行への major・保護の対象の major・判定を依頼して確認できなかった指摘のどれかに当たれば `parked` を外す（優先順位は [#3780 の「処理の流れ」](../docs/specifications/cross-review-later-rounds-and-leftovers.md)の表） | `reraised` を付けて、残したままにする |
+| #3780 の直さずに残した行（`parked`） | 今回の指摘が、critical・変えた行への major・保護の対象の major・判定を依頼して確認できなかった指摘のどれかに当たれば `parked` を外す（優先順位は [#3780 の「処理の流れ」](../../docs/specifications/cross-review-later-rounds-and-leftovers.md)の表） | `reraised` を付けて、残したままにする |
 | 見送りの行 | 今回の `protect` で保護の種類が増えるか、重要度が上がるか、下の「見送りの理由の確認」で理由がまだ成り立つと確かめられなければ、未解決へ戻す（`journal._revive`） | `reraised` を付ける |
 
 **見送りの理由の確認**: 保護の対象の指摘は、種類と重要度が同じでも、後の差分で実際に起きるようになることがある。そこで、次の両方に当たる出直しは、判定役へ見送りの理由も渡して確かめる。本文の全体が一致して同じ行と決まる指摘も、この確認のためには判定役へ渡す。
 
 - 行か今回の指摘が保護の対象である
-- 見送りを決めた後に、指摘の根拠となる差分が加わりうる。今の head が行の `skipped_head` と違うか、比較基点が行の `skipped_base` と違って新しく PR の変更になったファイルがある。後者は `skipped_head` を「前の head」として [#3780 の「範囲の起点の条件」](../docs/specifications/cross-review-later-rounds-and-leftovers.md)の手順で求め、比べられない場合も当たる
+- 見送りを決めた後に、指摘の根拠となる差分が加わりうる。今の head が行の `skipped_head` と違うか、比較基点が行の `skipped_base` と違って新しく PR の変更になったファイルがある。後者は `skipped_head` を「前の head」として [#3780 の「範囲の起点の条件」](../../docs/specifications/cross-review-later-rounds-and-leftovers.md)の手順で求め、比べられない場合も当たる
 
 判定役は、見送りの理由が成り立たなくなったかを回答の `skip_broken` で答える。成り立たなくなったと示せれば `true`、今も成り立つと確認した場合は `false`、判断できない場合は `null` を返す。確かめられなかった指摘は見送りのままにしない。利用者のデータなどに関わる欠陥が、判定役の失敗だけで修正の対象から外れないようにするためである。
 
@@ -328,7 +328,7 @@ sequenceDiagram
 直さずに残す指摘の分け方は次のとおりである。表の 2 つの欄は、記録する者が違う。
 
 - **見送りの区分**（行の `defer`）: 修正担当が指摘を見送るときに書く。`needs_user` は利用者の判断が要る、`filed` は範囲外として起票し番号を理由に書いた、`not_applicable` は指摘の前提が違うか意図どおり、である
-- **指摘の種類**: 行の `protect` と判定役の `tracks` を合わせたものである。`delivered`・`safety`・`secret`・`user_data`・`irreversible`・`approval` のどれかがあれば、起票してよい指摘である（[#3780 の決定 5](../docs/specifications/cross-review-later-rounds-and-leftovers.md)）。`authz` だけの指摘は起票しない
+- **指摘の種類**: 行の `protect` と判定役の `tracks` を合わせたものである。`delivered`・`safety`・`secret`・`user_data`・`irreversible`・`approval` のどれかがあれば、起票してよい指摘である（[#3780 の決定 5](../../docs/specifications/cross-review-later-rounds-and-leftovers.md)）。`authz` だけの指摘は起票しない
 
 上の行ほど優先する。見送りの区分が `filed`・`not_applicable` なら、指摘の種類を見ない。
 
@@ -339,9 +339,9 @@ sequenceDiagram
 | 区分 `needs_user` か区分の無い、出直した見送り | 起票してよい指摘なら起票。ほかは記録のコメント |
 | 秒・費用・ラウンドの上限で残った未解決の重い指摘 | 起票してよい指摘なら起票。ほかは記録のコメント |
 
-起票の形と秘密を伏せる順は #3780 と同じである。指摘の本文の全文を先に伏せ、その結果から題を切り出す（[#3780 の「起票の形」](../docs/specifications/cross-review-later-rounds-and-leftovers.md)）。出直した見送りと上限で残った指摘の起票も、この順を通る。途中で切れた秘密は伏せられないまま公開されうるためである。
+起票の形と秘密を伏せる順は #3780 と同じである。指摘の本文の全文を先に伏せ、その結果から題を切り出す（[#3780 の「起票の形」](../../docs/specifications/cross-review-later-rounds-and-leftovers.md)）。出直した見送りと上限で残った指摘の起票も、この順を通る。途中で切れた秘密は伏せられないまま公開されうるためである。
 
-MVV に反する指摘と、相手役が `protect` を書いた指摘は、判定役へ渡さないことがあり、`tracks` が無い（[#4363 の「処理の流れ」](../docs/specifications/cross-review-heavy-finding-verification.md)）。その場合の指摘の種類は、行の `protect` だけで決める。
+MVV に反する指摘と、相手役が `protect` を書いた指摘は、判定役へ渡さないことがあり、`tracks` が無い（[#4363 の「処理の流れ」](../../docs/specifications/cross-review-heavy-finding-verification.md)）。その場合の指摘の種類は、行の `protect` だけで決める。
 
 上限は実行を止めるだけで、指摘を直さずに終える決定ではない。2 つの状態の移り方は次のとおりである。
 
@@ -528,7 +528,7 @@ MVV に反する指摘と、相手役が `protect` を書いた指摘は、判�
 
 ## 設計の結果
 
-詳細設計（ファイルと関数の粒度）は [issue-2468-design-detail.md](./issue-2468-design-detail.md) にある。触るファイルのうち、`drive.py` の分離、見送りの時点の記録、上限で終わったラウンドの扱い、上限の値の保存先、生成物、テストは詳細設計でコードを読んで足した（理由は詳細設計の地図）。
+詳細設計（ファイルと関数の粒度）は [issue-2468-design-detail.md](design-detail.md) にある。触るファイルのうち、`drive.py` の分離、見送りの時点の記録、上限で終わったラウンドの扱い、上限の値の保存先、生成物、テストは詳細設計でコードを読んで足した（理由は詳細設計の地図）。
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |

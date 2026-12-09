@@ -3,8 +3,8 @@
 受け入れ条件のハッシュ値: #5204=c95aaedf72ac
 
 ## 関連リンク
-- 要求仕様: [issue-5204-requirements.md](./issue-5204-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5204 ）。受け入れ条件は番号で指す
-- 設計書: [issue-5204-design.md](./issue-5204-design.md)、詳細設計書: [issue-5204-design-detail.md](./issue-5204-design-detail.md)
+- 要求仕様: [issue-5204-requirements.md](requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5204 ）。受け入れ条件は番号で指す
+- 設計書: [issue-5204-design.md](design.md)、詳細設計書: [issue-5204-design-detail.md](design-detail.md)
 - 前提の PR: https://github.com/devbasex/ai-plugins/pull/5198 （#5120。利用者がリリースを承認済みで、この計画を書いた 2026-12-04 の時点では `main` へ未マージ）。**#5198 が `main` へマージされたことを確かめ、スプリントのブランチへ `main` を取り込んでから、最初の単位を流す**（設計書の決定 12）。#5198 は Task 14 の書き換え先（`progress/recover.py` など）を足し、ほかの単位が触る `finish_decide.py`・`rounds_decide.py`・`drive.py`・`domains/crossreview/cli.py` も変える。取り込む前に流すと、単位の差分が #5198 の形と食い違う
 - モード: `standard`（機能追加。公開インタフェース（`ndf cross-review decide`・`ndf lanes consult`・`ndf lanes answer` の回答・`--stop-on-hold`）が変わり、触るファイルが 4 を超え、新設する関数があるため、設計書・詳細設計書・実装計画のどれも省かない）
 

@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4635-requirements.md](./issue-4635-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4635-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 この文書の 2 つの語は、次の意味で使う。
 
@@ -29,7 +29,7 @@ graph TD
 
 | 点 | 今の構造 | 確かめた根拠 |
 | --- | --- | --- |
-| 終わったかの決め方 | サブエージェントの会話の記録の最後の `assistant` が応答の終わり（`end_turn` など）で、答えの無い Tool の呼び出しが無ければ、終わったとみなす | [plugins/ndf/src/ndf/domains/relay/observe.py](../plugins/ndf/src/ndf/domains/relay/observe.py) の `_ended_subagent` と `_turn` |
+| 終わったかの決め方 | サブエージェントの会話の記録の最後の `assistant` が応答の終わり（`end_turn` など）で、答えの無い Tool の呼び出しが無ければ、終わったとみなす | [plugins/ndf/src/ndf/domains/relay/observe.py](../../plugins/ndf/src/ndf/domains/relay/observe.py) の `_ended_subagent` と `_turn` |
 | サブエージェントの待ち方 | サブエージェントも、自分がバックグラウンドで起動した作業の完了を待つ間は応答を終え、完了の通知（`<task-notification>`）を受けて応答を再開する | 2026-12-01 に手元の会話の記録の新しい順に 400 件を読み、20 件で「`end_turn` の応答の直後に完了の通知」の並びを見つけた（スクリプトは下の補足） |
 | Claude Code の起動の記録 | サブエージェントの会話の記録の隣に `agent-<ID>.meta.json` があり、終わると `finished: true` が書かれる。利用者が止めたものは `stoppedByUser: true` を持ち、`finished` を持たない | 2026-12-01 に 4,566 件を読んだ。`finished: true` が 4,503 件、`finished` の無いものが 63 件（うち 3 件が `stoppedByUser: true`）。`finished: true` のうち隣に会話の記録がある 4,499 件で、起動の記録の更新は会話の記録の最後の書き込みの 0.1 秒後（中央値。最大 10.2 秒）で、最後の書き込みより 1 秒以上前に書かれたものは 0 件だった |
 
@@ -54,8 +54,8 @@ graph TD
 
 ## 文脈と制約
 
-- 生死の判定（[liveness.py](../plugins/ndf/src/ndf/progress/lane/liveness.py)）の規則そのものは変えない。対象は `idle_conductor` の規則で、conductor が応答を終え、バックグラウンドの作業が 0 件のまま 600 秒を過ぎたら止まりとする。変えるのは「走っている作業の数」の数え方だけである
-- 閾値の 600 秒（[parallel-run.idle.json](../plugins/ndf/contracts/limits/parallel-run.idle.json)）は変えない（要求仕様書の「含まない」）
+- 生死の判定（[liveness.py](../../plugins/ndf/src/ndf/progress/lane/liveness.py)）の規則そのものは変えない。対象は `idle_conductor` の規則で、conductor が応答を終え、バックグラウンドの作業が 0 件のまま 600 秒を過ぎたら止まりとする。変えるのは「走っている作業の数」の数え方だけである
+- 閾値の 600 秒（[parallel-run.idle.json](../../plugins/ndf/contracts/limits/parallel-run.idle.json)）は変えない（要求仕様書の「含まない」）
 - シェルのバックグラウンドの作業の数え方は変えない（要求仕様書の「含まない」）
 - 確かめられない作業は走っているとみなす（止まりの側へ倒さない）という、これまでの方針を守る（受け入れ条件 4）
 - `agent-<ID>.meta.json` は Claude Code の公開の文書に無い。これまでの NDF はこのファイルを読んでいない。この設計で読み始めるため、形が変わったときの落ち先を決めておく必要がある
@@ -124,7 +124,7 @@ graph TD
   - **救済と、見落とす範囲**: ラッパーが落ちた場合は、生死の判定の別の規則（ラッパーが一覧に無く、スプリントが conductor の手を待っている。`ended`）で知らせる。そのため、見落とすのは「ラッパーは生きていて、conductor が応答せず、Stop の一覧に `finished` の無い残りがある」形だけである
   - 既存のテスト `test_4036_a_finished_subagent_is_left_out_and_moves_the_time` は**変えずに残す**。このテストは起動の記録を置かないので、決定 2（起動の記録が無いときはこれまでの判定）の側を縛るテストとして、これまでの判定のまま通る。起動の記録がある場合の「終わったら数から外す」は、新しく足すテスト（「どこを変えるか」の (2)・(3)）で縛る
   - **移行**: 要らない。この設計は Claude Code が書く記録を読むだけで、NDF が保存する値（計画のステートマシン・ラッパーの状態・Stop の一覧）の形も、`ndf lanes status` の出力の形も変えない（「どこを変えるか」の 4 行がすべてで、保存の形に触れる行が無いことを確かめた）
-  - 同じファイル [observe.py](../plugins/ndf/src/ndf/domains/relay/observe.py) は、同じスプリントのほかの 2 件のどちらも触らない
+  - 同じファイル [observe.py](../../plugins/ndf/src/ndf/domains/relay/observe.py) は、同じスプリントのほかの 2 件のどちらも触らない
     - #5006（ https://github.com/devbasex/ai-plugins/issues/5006 ）: レーンの Pull Request の衝突と遅れをオーガナイザーへ知らせる変更
     - #5009（ https://github.com/devbasex/ai-plugins/issues/5009 ）: `ndf progress show` の工程の一覧に失敗の原因を載せる変更
 

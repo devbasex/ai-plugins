@@ -1,6 +1,6 @@
 # 開発の流れ: バージョン番号の無いリリースを記録し、課題を閉じる判定に使う（#4580）
 
-設計書 [issue-4580-design.md](./issue-4580-design.md) の「入出力のコントラクト」と「処理の流れ」のうち、リリースの記録と課題を閉じる判定の部分を分けたファイルである。「決定 N」は設計書の「決定の記録」の決定を、「Value N」は同じ章の MVV の項目を指す。「値」と「同じ値の記録」の意味は、設計書の「解き方の全体像」の定義と同じである。
+設計書 [issue-4580-design.md](design.md) の「入出力のコントラクト」と「処理の流れ」のうち、リリースの記録と課題を閉じる判定の部分を分けたファイルである。「決定 N」は設計書の「決定の記録」の決定を、「Value N」は同じ章の MVV の項目を指す。「値」と「同じ値の記録」の意味は、設計書の「解き方の全体像」の定義と同じである。
 
 ## バージョンの無いリリース記録の書き方
 
@@ -102,7 +102,7 @@ push は、GitHub のリポジトリのアクティビティ（[List repository 
 
 ### CD の結果の照会
 
-CD の結果は、今の読み方（[release-steps.md](../plugins/ndf/skills/release/references/release-steps.md) の「CD の結果」）のまま、push の `after` を `--commit` に渡して読む。
+CD の結果は、今の読み方（[release-steps.md](../../plugins/ndf/skills/release/references/release-steps.md) の「CD の結果」）のまま、push の `after` を `--commit` に渡して読む。
 
 ```bash
 gh run list --workflow <workflow のファイル名> --branch <本番ブランチ> --commit <push の after> --event push --json databaseId,status,conclusion,url
@@ -112,7 +112,7 @@ gh run list --workflow <workflow のファイル名> --branch <本番ブラン�
 
 SHA で絞るので、後に同じ workflow が何回動いても、取得の上限に押し出されない。後の push の実行は数えない。push の配布が失敗し、後の push で配り直した場合、この PR の記録は失敗のまま残る。後の push で revert されていないかを、コミットからは確かめられないためである。この場合、課題は今の手順と同じく、人が確かめてから手で閉じる。
 
-結果をコマンドで読む配布先（`result.command`）は、今の読み方の契約（[cd-setup.md](../plugins/ndf/skills/release/references/cd-setup.md) の「結果の読み方を決める」）のまま、`{revision}` を push の `after` の 40 桁の SHA に置き換えて実行する。終了コード 0 は成功、75 は未完了（待つ）、1 は失敗、それ以外は未確定である。配布の手段が GitHub Actions でないリポジトリでも、宣言を書き換えずに CD の結果で記録できるようにするためである。コマンドは 1 回の照会で 1 回実行し、待つときは照会の間隔ごとに打ち直す。コマンドの出力は記録に残さない。
+結果をコマンドで読む配布先（`result.command`）は、今の読み方の契約（[cd-setup.md](../../plugins/ndf/skills/release/references/cd-setup.md) の「結果の読み方を決める」）のまま、`{revision}` を push の `after` の 40 桁の SHA に置き換えて実行する。終了コード 0 は成功、75 は未完了（待つ）、1 は失敗、それ以外は未確定である。配布の手段が GitHub Actions でないリポジトリでも、宣言を書き換えずに CD の結果で記録できるようにするためである。コマンドは 1 回の照会で 1 回実行し、待つときは照会の間隔ごとに打ち直す。コマンドの出力は記録に残さない。
 
 #### 結果を読むコマンドの実行の境界
 
@@ -494,7 +494,7 @@ sequenceDiagram
 - **配布先ごとのテストを始める**: 記録された配布先から、ほかの配布先を待たずに始める。通常の進行では、`record` の結果の `recorded` に入った配布先と、手元に保存した課題の一覧から、テストする組を決める（「テストする組の引き方」）
 - **デプロイの工程を終える・レーンへリリース結果を知らせる**: `record` の結果の `complete` が真になり、デプロイの工程が始めたテストがすべて記録を書いたときだけ行う。`complete` が偽のままでデプロイの工程を終えたりレーンへ知らせたりすると、残りの配布先が未反映のままレーンが最終工程へ進むためである
 
-オーガナイザーとレーンの conductor の分担は次のとおりである。オーガナイザーは、`record` を打つところから、レーンへリリース結果を知らせるところまでを受け持ち、レーンの工程は進めない。知らせるのは、`complete` が真になり、デプロイ中に始めたテストがすべて記録を書いた後で、`ndf lanes release` で各レーンへ知らせる。知らせを受けたレーンの工程（リリース後テスト・振り返り・課題を閉じる）を進めるのは、そのレーンのスプリントの進行担当（conductor）である。役割の説明は [3 層で工程を通す](../plugins/ndf/skills/development-workflow/references/agent-layers.md) と [並列開発のオーガナイザー](../plugins/ndf/skills/development-workflow/references/parallel.md) にある。
+オーガナイザーとレーンの conductor の分担は次のとおりである。オーガナイザーは、`record` を打つところから、レーンへリリース結果を知らせるところまでを受け持ち、レーンの工程は進めない。知らせるのは、`complete` が真になり、デプロイ中に始めたテストがすべて記録を書いた後で、`ndf lanes release` で各レーンへ知らせる。知らせを受けたレーンの工程（リリース後テスト・振り返り・課題を閉じる）を進めるのは、そのレーンのスプリントの進行担当（conductor）である。役割の説明は [3 層で工程を通す](../../plugins/ndf/skills/development-workflow/references/agent-layers.md) と [並列開発のオーガナイザー](../../plugins/ndf/skills/development-workflow/references/parallel.md) にある。
 
 `record` は、本番の PR ごとに、反映を確かめた時点ごとに打つ。対象の配布先へまとめて反映したなら 1 回で、段階的に配るなら配布先ごとに打つ。含めた PR の全部へ 1 回で書くので、N 本のレーンの変更を 1 本の本番の PR にまとめたときも、配布先ごとに 1 回で済む。レーンの PR を 1 本ずつ本番ブランチへマージしたときは、本番の PR が N 本あるので、その N 倍になる。ある配布先の `record` を打ち忘れると、その配布先の `verification-record` が「反映の記録が無い」で止まり、`close-check` は「反映がそろっていない」で閉じない。
 

@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-4104-requirements.md](./issue-4104-requirements.md)、正は #4104 の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4104-requirements.md](requirements.md)、正は #4104 の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 ```mermaid
 flowchart LR
@@ -298,7 +298,7 @@ sequenceDiagram
 
 ## 設計の結果
 
-詳細設計は [issue-4104-design-detail.md](./issue-4104-design-detail.md) にある（新設する関数 4 つ・シグネチャを変える関数と型 11 個）。
+詳細設計は [issue-4104-design-detail.md](design-detail.md) にある（新設する関数 4 つ・シグネチャを変える関数と型 11 個）。
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |

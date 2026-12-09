@@ -2,8 +2,8 @@
 
 設計文書の構成要素とデータ構造・入出力の契約を、ファイルと関数の粒度へ下ろした文書である。元にしたのは次の章である。
 
-- [issue-3092-design.md](issue-3092-design.md) の「構成要素」
-- [issue-3092-design-runtime.md](issue-3092-design-runtime.md) の「構成要素の図と配置」「データ構造」「入出力の契約」
+- [issue-3092-design.md](design.md) の「構成要素」
+- [issue-3092-design-runtime.md](design-runtime.md) の「構成要素の図と配置」「データ構造」「入出力の契約」
 
 決定の番号（決定 <番号>）・不変条件（I<番号>）・事象の種類は設計文書の番号と名前を指す。語の定義は設計文書の「語と参照先」と「用語」にある。
 
