@@ -299,12 +299,12 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*'
 | tickets のコマンド | Task 6 | 5418:7・5418:13・5418:14 | 260 | 4 | チケットの読み書き（サブコマンドが read.py と write.py を呼ぶ） | 8 |  |
 | 起票 | Task 10 | 5418:7・5418:8 | 300 | 4 | チケットの読み書き（起票を write.create で送り、重複の探索に read.search_all を使う） | 9 |  |
 | API キーの保持 | Task 7 | 5418:16・5418:22 | 180 | 3 | Redmine のアダプター（起動の直後にアダプターの take_key でキーを取り出す） | 6 |  |
-| 工程の読み書き | Task 8 | 5418:1・5418:4・5418:5・5418:14・5418:17 | 460 | 6 | 本文の NDF のセクション（進捗記録を body_store で本文の NDF のセクションに書く）、GitHub への参照（requirements_refs と ticket_ref_hits を使い、同じ issue_values.py を後から触る）、完了とクローズ（完了を返す wait が、この単位が redmine の分岐を足す with_purge を呼ぶ） | 11 |  |
+| 工程の読み書き | Task 8 | 5418:1・5418:4・5418:5・5418:14・5418:17 | 460 | 6 | 本文の NDF のセクション（進捗記録を body_store で本文の NDF のセクションに書く）、GitHub への参照（requirements_refs と ticket_ref_hits を使い、同じ issue_values.py を後から触る）、完了とクローズ（完了を返す wait が、完了とクローズが redmine の分岐を足す with_purge を呼ぶ） | 13 |  |
 | 完了とクローズ | Task 9 | 5418:2・5418:5・5418:6・5418:9 | 420 | 5 | 本文の NDF のセクション（確認の表とクリーンアップの記録を body_store で書き、クローズを write.set_status で送る）、GitHub への参照（referenced_issues の prefix を使い、同じ acceptance_record.py を後から触る） | 10 |  |
-| 棚卸し | Task 11 | 5418:10 | 520 | 5 | 本文の NDF のセクション（本文の訂正を BodyLocks と split_body を使って書き、一覧を read.py で読む） | 12 |  |
+| 棚卸し | Task 11 | 5418:10 | 520 | 5 | 本文の NDF のセクション（本文の訂正を BodyLocks と split_body を使って書き、一覧を read.py で読む） | 11 |  |
 | ブランチ | Task 12 | 5418:19・5418:20 | 260 | 2 | 退行テストと管理先の判定（is_work_branch と work_branch_name を使う） | 3 |  |
 | GitHub への参照 | Task 13 | 5418:21 | 340 | 2 | 退行テストと管理先の判定（github_ref と bare_refs を使う） | 4 |  |
-| 手順書 | Task 14 | 5418:2・5418:15・5418:18 | 360 | 5 | tickets のコマンド（手順書が ndf tickets のサブコマンドを書く）、ブランチ（手順書が worktree create --ticket --summary を書く）、GitHub への参照（手順書が GitHub に書く参照の形を書く） | 13 |  |
+| 手順書 | Task 14 | 5418:2・5418:15・5418:18 | 360 | 5 | tickets のコマンド（手順書が ndf tickets のサブコマンドを書く）、ブランチ（手順書が worktree create --ticket --summary を書く）、GitHub への参照（手順書が GitHub に書く参照の形を書く） | 12 |  |
 | 通しの確かめ | Task 15 | 5418:2・5418:14・5418:23 | 220 | 7 | API キーの保持（通しのテストがこの単位の振る舞いを通る）、工程の読み書き（通しのテストがこの単位の振る舞いを通る）、完了とクローズ（通しのテストがこの単位の振る舞いを通る）、起票（通しのテストがこの単位の振る舞いを通る）、棚卸し（通しのテストがこの単位の振る舞いを通る）、ブランチ（通しのテストがこの単位の振る舞いを通る）、GitHub への参照（通しのテストがこの単位の振る舞いを通る） | 14 |  |
 
 ## 並列と直列
