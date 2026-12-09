@@ -375,17 +375,35 @@ def sprint_row(conn: sa.Connection, sprint_id: str) -> Optional[tuple[str, str, 
     return (view.machine_id, lane, row) if lane and row else None
 
 
+def no_lane_row(sprint_id: str) -> model.Refused:
+    """`row end`・`row resumed` に、どのレーンの行にも無い ID が渡されたときの断り（#4558）。"""
+    return model.Refused(
+        f"スプリント {sprint_id} を持つレーンの行が無い。"
+        "スプリントのステートマシンの ID（`sprint:<…>`。`ndf lanes status` の行の `sprint_id`）を渡す"
+    )
+
+
 def end_row(conn: sa.Connection, sprint_id: str, outcome: str, actor: str) -> Optional[dict[str, Any]]:
-    """スプリントの終わりをレーンのステートマシンの行へ写す唯一の関数（決定 17）。次に始める行を返す。
+    """スプリントの終わりをレーンの行へ写す（決定 17）。行を引いて `end_found_row` へ渡し、次に始める行を返す。
 
     スプリントのステートマシンの `completed` か `cancelled` を書いたのと同じトランザクションの中で呼ぶ。
-    レーンの行が無ければ None。同じスプリントの行が既に終わっていれば書かずに同じ結果を返す（冪等）。
-    行を終えたら、計画へ知らせ `lane_row_ended`（レーン・行・終わり方）を同じトランザクションで書く（#4050）。
-    終わった（完了か中止の）計画のステートマシンへは書けないので、知らせを書かない（中止した計画の実行中の行の終わり）。
+    レーンの行が無ければ何も書かずに None（レーンの外のスプリント）。
     """
     found = sprint_row(conn, sprint_id)
     if found is None:
         return None
+    return end_found_row(conn, found, sprint_id, outcome, actor)
+
+
+def end_found_row(
+    conn: sa.Connection, found: tuple[str, str, LaneRow], sprint_id: str, outcome: str, actor: str
+) -> Optional[dict[str, Any]]:
+    """`sprint_row` で引いた行を終える、スプリントの終わりをレーンのステートマシンの行へ写す唯一の関数。次に始める行（無ければ None）を返す。
+
+    同じスプリントの行が既に終わっていれば書かずに同じ結果を返す（冪等）。
+    行を終えたら、計画へ知らせ `lane_row_ended`（レーン・行・終わり方）を同じトランザクションで書く（#4050）。
+    終わった（完了か中止の）計画のステートマシンへは書けないので、知らせを書かない（中止した計画の実行中の行の終わり）。
+    """
     plan_id, lane, row = found
     if row.state == RUNNING:
         draft = model.EventDraft("row_ended", actor, row.key, state=outcome, payload={"sprint_id": sprint_id})

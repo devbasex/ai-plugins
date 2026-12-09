@@ -934,15 +934,45 @@ def test_cli_row_start_resumed_end_by_sprint(repo, capsys, tmp_path):
     code, out = _cli(capsys, "row", "end", sid, "--outcome", "completed")
     next_row = {"lane": "a", "row": "r2", "input": {"kind": "sprint", "issues": [2]}, "waiting_after": []}
     assert code == 0 and _ok_row(out) == (f"スプリント {sid} の行を完了にした", {"next_row": next_row})
+    # #4558 の条件 5: 最後の行を終えると ok と次の行 null を返す（「次の行が無い」を「行が無い」と取り違えない）
+    last = _sprint_of_lane(repo, "a", "s2")
+    _cli(capsys, "row", "start", "p6", "a", "r2", "--sprint", last)
+    code, out = _cli(capsys, "row", "end", last, "--outcome", "completed")
+    assert code == 0 and _ok_row(out) == (f"スプリント {last} の行を完了にした", {"next_row": None})
+    # #4558 の条件 6: 終わった行へ同じ ID で再度 end しても、何も書かずに ok を返す（冪等）
+    before = _event_counts(repo)
+    code, out = _cli(capsys, "row", "end", last, "--outcome", "completed")
+    assert code == 0 and _ok_row(out) == (f"スプリント {last} の行を完了にした", {"next_row": None})
+    assert _event_counts(repo) == before
 
 
-def test_cli_row_by_sprint_does_not_read_the_plan(repo, capsys, tmp_path):
-    # NOTE: 現状固定。end と resumed は計画を引かず、知らないスプリントでも ok（行が無ければ null）を返す
+def _event_counts(repo: Path) -> dict[str, int]:
+    root = command.store_root_of(repo)
+    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
+        view, _ = lane.read_plan(conn, plan.plan_id(command.repo_id(repo), "p6"))
+        ids = [view.machine_id, *(s.machine_id for s in view.lanes.values())]
+        return {i: len(store.read_events(conn, i)) for i in ids}
+
+
+def _outside_sprint(repo: Path) -> str:
+    root = command.store_root_of(repo)
+    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
+        return store.create_machine(conn, ("sprint", command.repo_id(repo), "outside"), None, None, [])
+
+
+@pytest.mark.parametrize("which", ["unknown", "row_name", "outside"])
+def test_cli_row_end_and_resumed_refuse_an_id_without_a_lane_row(repo, capsys, tmp_path, which):
+    # #4558 の条件 1〜4: どのレーンの行にも無い ID（ステートマシンの無い ID・行の名前・レーンの子でないスプリント）は、
+    # 何も書かずに refused（終了コード 1）で断り、渡した ID とスプリントのステートマシンの ID を渡す案内を返す
     _cli(capsys, "start", _plan_file(tmp_path / "plan.json", _doc(_decl("a", [[1]]))))
-    code, out = _cli(capsys, "row", "end", "nothing", "--outcome", "completed")
-    assert code == 0 and _ok_row(out) == ("スプリント nothing の行を完了にした", {"next_row": None})
-    code, out = _cli(capsys, "row", "resumed", "nothing")
-    assert code == 0 and _ok_row(out) == ("スプリント nothing の回答の後の next を記録した", {"seq": None})
+    sid = {"unknown": lambda: "nothing", "row_name": lambda: "r1", "outside": lambda: _outside_sprint(repo)}[which]()
+    before = _event_counts(repo)
+    for argv in (("end", sid, "--outcome", "completed"), ("resumed", sid)):
+        code, out = _cli(capsys, "row", *argv)
+        assert out["status"] == "stopped" and code == causes.exit_code("refused") == 1
+        assert out["cause"]["kind"] == "refused" and sid in out["cause"]["detail"]
+        assert "スプリントのステートマシンの ID" in out["cause"]["detail"]
+    assert _event_counts(repo) == before
 
 
 @pytest.mark.parametrize(

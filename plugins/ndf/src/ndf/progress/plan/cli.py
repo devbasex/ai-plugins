@@ -512,12 +512,17 @@ def _row_start(a: argparse.Namespace, conn: sa.Connection, pid: str) -> dict[str
 
 
 def _row_end(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
-    nxt = lane.end_row(conn, a.sprint_id, a.outcome, "conductor")
+    found = lane.sprint_row(conn, a.sprint_id)
+    if found is None:
+        raise lane.no_lane_row(a.sprint_id)
+    nxt = lane.end_found_row(conn, found, a.sprint_id, a.outcome, "conductor")
     return _ok(f"スプリント {a.sprint_id} の行を{model.label(a.outcome)}にした", next_row=nxt)
 
 
 def _row_resumed(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
     seq = lane.record_resumed(conn, a.sprint_id, "conductor")
+    if seq is None:
+        raise lane.no_lane_row(a.sprint_id)
     return _ok(f"スプリント {a.sprint_id} の回答の後の next を記録した", seq=seq)
 
 
