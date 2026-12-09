@@ -45,7 +45,7 @@ plugins/ndf/
 | パス（`plugins/ndf/` から） | 種類 | 役割 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `src/ndf/version_env.py` | 新設 | 環境を 1 つのバージョンにそろえる規則 | `identity`・`contracts.facts` | モジュール | `align`・`apply`・`same_major`・`_foreign`（新設）、`_resolve`・`_venv_home`（`session_env` から移す） |
-| `src/ndf/upgrade_handoff.py` | 新設 | 引き継ぎと保留のファイル、プロセスの照合、記録の行 | 標準ライブラリ | モジュール | `process_started`・`ndf_command`・`same_lock_fd`・`write_private`・`handoff_path`・`read_handoff`・`read_hold`・`write_hold`・`retry_seconds`・`log_line`（新設） |
+| `src/ndf/upgrade_handoff.py` | 新設 | 引き継ぎと保留のファイル、プロセスの照合、記録の行 | 標準ライブラリ | モジュール | `process_started`・`ndf_command`・`same_lock_fd`・`write_private`・`handoff_path`・`read_handoff`・`read_hold`・`write_hold`・`next_hold`・`retry_seconds`・`log_line`（新設） |
 | `bin/keep_back.py` | 新設 | 見守りプロセスを N へ戻す | `upgrade_handoff` | モジュール | `go_back`・`main`（新設） |
 | `bin/start.py` | 変更 | 移行直後の `lanes keep` の失敗を受ける | `keep_back` | モジュール | `run_guarded`（新設）、`main`（変更） |
 | `bin/ndf` | 変更 | 依存の用意の失敗で出力を載せない・戻る | `keep_back.py` | シェル | `stop_sync_failed`（新設） |
@@ -164,7 +164,7 @@ plugins/ndf/
 | `relay_tail` | `keep_output.py` | 新設 | `relay_tail(path: Path, offset: int, log: Path) -> int` | `offset` より後の完結した行を `run.log` へ足し、次の位置を返す |
 | `arrive` | `keep_upgrade.py` | 新設 | `arrive(where: Where, plan: str, record: Path, lock_fd: int \| None) -> Upgrade \| None` | `handoff.json` か `hold.json` から移行の状態を作り、入口への到達の行を書く。`hold.json` から作るのは、その `version` が自分のバージョンのときだけ |
 | `child_env` | `keep_upgrade.py` | 新設 | `child_env(upgrade: Upgrade \| None, on_origin: bool, environ: Mapping[str, str]) -> dict[str, str]` | 子の環境（`on_origin` なら N の根でそろえる）に `NDF_UPGRADE_FROM`・`NDF_UPGRADE_ATTEMPT` を足す |
-| `save_hold` | `keep_upgrade.py` | 新設 | `save_hold(record: Path, upgrade: Upgrade, cause: str) -> Hold` | 失敗の回数を 1 足し、次に試す時刻を決めて `hold.json` に書く |
+| `save_hold` | `keep_upgrade.py` | 新設 | `save_hold(record: Path, upgrade: Upgrade, cause: str) -> Hold` | `upgrade_handoff.next_hold` で次の保留を作り、`write_hold` で `hold.json` に書く。回数と時刻の規則は持たない |
 | `probe` | `keep.py` | 変更 | `probe(entry: Path, plan: str, cwd: Path, runner=None) -> Probe \| None` | 返りを `Probe(formats, retry_at, capped)` にする。`formats` に `held` を足す（`metrics.formats` に `hold` がある）。`held` のときだけ `retry_at`（壁時計の秒）と `capped` を `hold` の項目から入れる |
 | `_popen_run` | `keep.py` | 変更 | `_popen_run(argv, cwd: Path, out: IO[bytes], env: Mapping[str, str] \| None = None) -> Child` | 子の環境と出力先を受ける |
 | `_run_down_told` | `keep.py` | 変更 | `_run_down_told(where, plan) -> frozenset[str]` | 知らせ済みの導入済みのバージョンの集合を返す。形の番号の違いの知らせと `upgrade_failed` のリクエストの両方を数える |
@@ -465,6 +465,7 @@ plugins/ndf/
 | `read_handoff` | `upgrade_handoff.py` | 新設 | `read_handoff(path, pid: int, lock_fd: int, now: float, ttl: float) -> dict \| None` | 決定 6 の 2 の照合に合う中身 |
 | `read_hold` | `upgrade_handoff.py` | 新設 | `read_hold(record: Path, installed: str \| None) -> dict \| None` | 決定 6 の 6 の条件に合う中身。外れれば消す |
 | `write_hold` | `upgrade_handoff.py` | 新設 | `write_hold(record: Path, hold: Mapping) -> None` | `hold.json` を書く |
+| `next_hold` | `upgrade_handoff.py` | 新設 | `next_hold(prev: Mapping \| None, version: str, origin: Mapping, attempt: str, cause: str, now: float, limits: Mapping) -> dict` | 保留の回数の規則の唯一の置き場。前の保留と上限の値（`seconds`・`max_seconds`・`attempts`）を受けて、次の保留を返す |
 | `retry_seconds` | `upgrade_handoff.py` | 新設 | `retry_seconds(seconds: float, max_seconds: float, failures: int) -> float` | 倍々の間隔 |
 | `log_line` | `upgrade_handoff.py` | 新設 | `log_line(record: Path, event: str, **values: object) -> None` | `run.log` へ `ndf upgrade:` で始まる 1 行 |
 | `go_back` | `keep_back.py` | 新設 | `go_back(argv: Sequence[str], pid: int, reason: str, code: int, environ, execv) -> int` | 照合し、保留を書き、出力を `keep-back.out` へつなぎ直し、環境を呼び出し元の値へ戻して N へ `execv` する |
@@ -477,7 +478,11 @@ plugins/ndf/
 
 - `go_back`
   - 事前条件: `argv` は `lanes keep <計画> --lock-fd <fd>`
-  - 保留の回数: `go_back` は、計画の記録の `hold.json` が同じ M（`version` が自分）なら、その `failures` に 1 を足し、`attempt` と移行元を引き継ぐ。無い・別のバージョンなら `failures` を 1 にする。次に試す時刻は `retry_seconds(seconds, max_seconds, failures)` で決め、`failures` が `attempts` に達したら `capped` にする（`retry_at` を書かない）。回数は `keep_upgrade.save_hold` と同じ規則で、`keep_back.py` は標準ライブラリだけで同じ計算をするため、`upgrade_handoff.retry_seconds` と上限の設定のファイルを読む
+  - 保留の回数: `go_back` は、計画の記録の `hold.json` を読み、上限の設定のファイルの値と一緒に `upgrade_handoff.next_hold` へ渡し、返った保留を `write_hold` で書く。回数と時刻の規則は、`keep_upgrade.save_hold` と同じ `next_hold` だけが持ち、`go_back` には書かない。`next_hold` は標準ライブラリだけで動くので、依存の仮想環境の無い `keep_back.py` からも呼べる
+- `next_hold` の規則
+  - `prev` の `version` が `version` と同じなら、`failures` に 1 を足し、`attempt` と移行元（`origin_root`・`origin_entry`・`origin_version`）を `prev` から引き継ぐ。`prev` が無い・別のバージョンなら、`failures` を 1 にし、引数の `attempt` と `origin` を使う
+  - `failures` が `attempts` に達していなければ、`retry_at` を `now + retry_seconds(seconds, max_seconds, failures)` にする。達していれば `capped` を真にし、`retry_at` を書かない
+  - `cause` は今回の失敗の種類に置き換える
   - 事後条件: 戻れるときは、`hold.json` を書いた後に同じ引数で N の `bin/ndf` に置き換わる。`execv` へ渡す環境は、M の `bin/ndf` が書いた値（`CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` など）を含まず、`NDF_CALLER_*` の写しも含まない
   - 副作用: `hold.json`・`run.log`・標準出力と標準エラーの付け替え・`execv`
 
@@ -536,6 +541,7 @@ plugins/ndf/
 | `write_private` | `signals.replace_json`・`keep.save_start` | 両方を読んだ | `signals` は `domains` なので読めない。`save_start` の形を関数にする |
 | `handoff_path`・`read_handoff`・`read_hold`・`write_hold` | 無し | `grep -rn "handoff.json\|hold.json" src` | 新設（`records handoff` は引継ぎ文書で別のもの） |
 | `retry_seconds` | `keep_decide._exited` の式 | `keep_decide.py` を読んだ | 式を移し、`_exited` もこれを呼ぶ |
+| `next_hold` | 無し | `grep -rn "failures" src/ndf/progress/plan` | 新設。`save_hold` と `go_back` の 2 か所が呼ぶ（MVV の Value 11 の「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」） |
 | `log_line` | `keep._runlog` | `keep.py` を読んだ | `_runlog` は見守りプロセスの接頭辞を持つ。値つきの行は新設 |
 | `go_back`・`main`・`run_guarded`・`stop_sync_failed` | `start.emit_deps_missing`・`stop_deps_missing` | `bin/` を読んだ | 結果 JSON は今の関数で組む |
 
@@ -545,6 +551,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `process_started`・`ndf_command`・`same_lock_fd` | 自分の pid・本物の形の引数 | `/proc` が無い経路・`start.py` が末尾 | 無い pid・閉じた fd |
 | `write_private`・`handoff_path`・`read_handoff`・`read_hold`・`write_hold`・`retry_seconds`・`log_line` | 往復 | 期限ちょうど・頭打ち | 壊れた JSON・書けない |
+| `next_hold` | 同じバージョンの前の保留で `failures` が 1 増え、`attempt` と移行元を引き継ぐ | 無い・別のバージョンの前の保留で 1 から・`attempts - 1` から `attempts` になると `capped` で `retry_at` が無い | 壊れた前の保留（数でない `failures`）は無いものとして扱う |
 | `go_back`・`main`・`run_guarded` | 同じ M の `hold.json` があれば `failures` に 1 を足し、無ければ 1 で書く。`go_back` → 移り直し（`arrive` が回数を引き継ぐ）→ `go_back` を `attempts` 回繰り返すと `capped` になり、N は打ち直さない。偽の `execv` へ同じ引数。`execv` の環境に M の `CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` と `NDF_CALLER_*` が無く、呼び出し元の値がある | ループに入った直後の例外・`NDF_CALLER_*` が無い環境（何も戻さない）・`run_guarded` の経路では `version_env.apply` の前の環境を渡す | 照合の外れ・`execv` の失敗 |
 | `stop_sync_failed` | `lanes keep` で出力が載らない | ほかの引数は今の理由 | `python3` の失敗 |
 | `run`（`keep`）・`hold_lock` | ループの後に排他を閉じる | `cli.main` を通して `_Keeper.__init__` の `SQLAlchemyError` と `arrive` の例外を起こし、例外とその traceback が解放された後（`gc.collect()` の後）に、`--lock-fd` のディスクリプタが開いていて `same_lock_fd` の照合を通る。例外を保持したまま調べるテストにしない | `--lock-fd` が無い起動は今のまま閉じる |

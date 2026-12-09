@@ -167,6 +167,7 @@
       "files": [
         "plugins/ndf/src/ndf/upgrade_handoff.py::read_hold",
         "plugins/ndf/src/ndf/upgrade_handoff.py::write_hold",
+        "plugins/ndf/src/ndf/upgrade_handoff.py::next_hold",
         "plugins/ndf/src/ndf/upgrade_handoff.py::retry_seconds",
         "plugins/ndf/src/ndf/progress/plan/keep_output.py",
         "plugins/ndf/src/ndf/progress/plan/keep_upgrade.py::save_hold",
