@@ -15,7 +15,7 @@ from typing import Any, NamedTuple
 from ndf.adapters import git, github_pulls
 from ndf.contracts import result
 from ndf.contracts.exit_codes import OK
-from ndf.core import places, tracker
+from ndf.core import tracker
 
 # GitHub の closing keywords（SSOT は `ndf.contracts.closing.CLOSING`。リリース記録の読み取りも同じ形で Issue を集める）
 CLOSING = github_pulls.CLOSING
@@ -63,11 +63,8 @@ def closing_commits(repo: git.Git, base: str, numbers: Collection[int] = ()) -> 
 def ref_prefix_of(cwd: Path) -> str:
     """作業場所のメインディレクトリの参照の接頭辞（`tracker.ref_prefix`）。git の作業場所でなければ空（今の `#<番号>` の形）。
 
-    メインディレクトリは `.git` の配置から求め、git を起動しない（`places.layout_main_dir`）。"""
-    try:
-        return tracker.ref_prefix(places.layout_main_dir(cwd))
-    except places.PlaceError:  # noqa: NDF401 ファイル: git の作業場所でない所は管理先を読めないので今の形にする
-        return ""
+    メインディレクトリは `.git` の配置から求め、git を起動しない（`tracker.redmine_main`）。"""
+    return tracker.REDMINE if tracker.redmine_main(cwd) is not None else ""
 
 
 def _items(hits: Sequence[ClosingHit]) -> list[dict[str, Any]]:
