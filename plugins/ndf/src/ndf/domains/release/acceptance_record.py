@@ -43,9 +43,17 @@ from ndf.domains.release.acceptance_record_decide import (
 
 # 含めた PR を読む GraphQL の選択（`Pull.from_graphql` が読む項目に、マージした時刻とマージコミットの第 1 親を足す）
 MERGED_FIELDS = f"{PULL_FIELDS} mergedAt mergeCommit {{ oid parents(first: 1) {{ nodes {{ oid }} }} }}"
-# 本文の `Refs #<番号>` の行（`progress.issue_values.requirements_refs` が書く形）
-_REFS = re.compile(r"^Refs((?:\s+#[1-9][0-9]*)+)\s*$", re.MULTILINE)
-_NUMBER = re.compile(r"#([1-9][0-9]*)")
+
+
+def _refs(prefix: str) -> re.Pattern[str]:
+    """本文の `Refs {prefix}#<番号>` の行（`progress.issue_values.requirements_refs` と `pr` のテンプレートが書く形）。"""
+    return re.compile(rf"^Refs((?:\s+{re.escape(prefix)}#[1-9][0-9]*)+)\s*$", re.MULTILINE)
+
+
+def _ref_number(prefix: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<!\S){re.escape(prefix)}#([1-9][0-9]*)")
+
+
 # 書いた結果
 WRITTEN, KEPT = "written", "kept"
 
@@ -60,10 +68,13 @@ class _Facts(NamedTuple):
     trusted: bool
 
 
-def referenced_issues(body: str, repo: str) -> tuple[int, ...]:
-    """「通した工程」の行が無い PR の Issue: 本文の `Refs #<番号>` の行と closing keywords の番号（小さい順・重複なし）。"""
-    found = {int(n) for m in _REFS.finditer(body) for n in _NUMBER.findall(m.group(1))}
-    return tuple(sorted(found | set(closing_keyword_issues(body, repo))))
+def referenced_issues(body: str, repo: str, prefix: str = "") -> tuple[int, ...]:
+    """「通した工程」の行が無い PR の Issue: 本文の `Refs {prefix}#<番号>` の行と closing keywords の番号（小さい順・重複なし）。
+
+    `prefix` が空でなければ（`redmine`）`Refs` の行だけを読み、GitHub の closing keywords の番号は拾わない（#5418）。"""
+    number = _ref_number(prefix)
+    found = {int(n) for m in _refs(prefix).finditer(body) for n in number.findall(m.group(1))}
+    return tuple(sorted(found if prefix else found | set(closing_keyword_issues(body, repo))))
 
 
 def _merge_parent(raw: Mapping[str, Any]) -> str:
@@ -99,12 +110,14 @@ def _pull_facts(hub: GitHub, numbers: Sequence[int], release: Optional[Pull], co
     return out
 
 
-def _run_entry(n: int, facts: _Facts, trailer: Optional[run_trailer_decide.Trailer], bodies: Mapping[int, str], repo: str) -> RunEntry:
+def _run_entry(
+    n: int, facts: _Facts, trailer: Optional[run_trailer_decide.Trailer], bodies: Mapping[int, str], repo: str, prefix: str = ""
+) -> RunEntry:
     """含めた PR 1 本の `runs` の 1 件。「通した工程」の行が無ければ `Refs` と closing keywords の Issue だけを持つ。
 
     確認の表は、`確認の表` の行の Issue の本文の、その実行と要求仕様書の組の表をコピーする（表が無ければ行の無い表）。"""
     if trailer is None:
-        return RunEntry(n, facts.head, facts.base, facts.merged_at, referenced_issues(facts.body, repo), "", "", ())
+        return RunEntry(n, facts.head, facts.base, facts.merged_at, referenced_issues(facts.body, repo, prefix), "", "", ())
     tables = []
     for issue, path in trailer.tables:
         table = inputs_decide.read_tables(bodies[issue] if issue in bodies else "").get((trailer.run, path))
@@ -112,20 +125,21 @@ def _run_entry(n: int, facts: _Facts, trailer: Optional[run_trailer_decide.Trail
     return RunEntry(n, facts.head, facts.base, facts.merged_at, trailer.issues, trailer.run, trailer.mode, tuple(tables))
 
 
-def build_map(hub: GitHub, rec: record_decide.Record, release: Optional[Pull], commit: str) -> AcceptanceMap:
+def build_map(hub: GitHub, rec: record_decide.Record, release: Optional[Pull], commit: str, prefix: str = "") -> AcceptanceMap:
     """リリース記録 `rec` の含めた PR から対応の記録を作る。`release` は本番へ入れた PR（作らない形では None）、`commit` は本番へ
     入れたコミット。
 
     含めた PR と `確認の表` の Issue の本文を各 1 回のまとめた読み取りで読む。信用しない書き手の PR の本文からは
-    「通した工程」の行を読まない。マージしていない PR があれば `AcceptanceError`。"""
+    「通した工程」の行を読まない。マージしていない PR があれば `AcceptanceError`。`prefix` は参照の接頭辞（`tracker.ref_prefix`。
+    `redmine` なら `redmine#<番号>` の形だけを読む。#5418）。"""
     if not commit:
         raise AcceptanceError(f"値 {rec.version} の本番へ入れたコミットが読めない。対応の記録を作れない")
     facts = _pull_facts(hub, rec.included, release, commit)
-    trailers = {n: run_trailer_decide.parse_trailer(f.body) if f.trusted else None for n, f in facts.items()}
+    trailers = {n: run_trailer_decide.parse_trailer(f.body, prefix) if f.trusted else None for n, f in facts.items()}
     wanted = sorted({issue for t in trailers.values() if t is not None for issue, _ in t.tables})
     got = hub.nodes(wanted, "issue", "body") if wanted else {}
     bodies = {n: text_of(v.get("body")) for n, v in got.items()}
-    runs = tuple(_run_entry(n, facts[n], trailers[n], bodies, hub.repo) for n in rec.included)
+    runs = tuple(_run_entry(n, facts[n], trailers[n], bodies, hub.repo, prefix) for n in rec.included)
     made = AcceptanceMap(
         commit, release.number if release else None, release.head_sha if release else None, runs, {}, rec.version, rec.unit
     )

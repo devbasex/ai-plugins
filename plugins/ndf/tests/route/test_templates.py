@@ -15,7 +15,7 @@ from ndf.core.route import launch_scripts
 from ndf.core.plan import assemble_decide, model
 from ndf.progress import definition, units_invoke
 
-from ._flow import fake_bin, plan_of, run_step, step_of, stopped, values, walk
+from ._flow import fake_bin, git, plan_of, run_step, step_of, stopped, values, walk
 
 
 def test_all_templates_render_into_valid_plans():
@@ -654,3 +654,58 @@ def test_review_command_picks_the_purpose_of_the_template(name, purpose):
     assert argv[argv.index("--purpose") + 1] == purpose
     # 状態の保存先はレビューがリポジトリと PR の番号から決める（#4850 の決定 1・11）
     assert "--state-dir" not in argv
+
+
+# --- Redmine のチケットを指す参照（#5418 の受け入れ条件 21） ---
+
+
+def _pr_repo(tmp_path, subject: str):
+    """`origin/main` の上に件名 `subject` のコミットを 1 つ持つリポジトリ。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "u1")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "commit", "-q", "--allow-empty", "-m", subject)
+    return repo
+
+
+def _pr_step(ref_prefix: str):
+    return step_of(plan_of("pull_request", branch="u1", base="main", remote="origin", refs=["123"], ref_prefix=ref_prefix), "pr")
+
+
+def test_pr_of_redmine_writes_the_ticket_ref(tmp_path):
+    repo = _pr_repo(tmp_path, "直す （redmine#123）")
+    got = run_step(_pr_step("redmine"), repo, _recording_gh(tmp_path, f"echo {_PR_URL}"))
+    assert got["status"] == "ok"
+    args = (tmp_path / "gh-args").read_text(encoding="utf-8")
+    assert "Refs redmine#123" in args and "Refs #123" not in args
+
+
+def test_pr_of_github_keeps_the_bare_ref(tmp_path):
+    repo = _pr_repo(tmp_path, "直す （#123）")
+    assert run_step(_pr_step(""), repo, _recording_gh(tmp_path, f"echo {_PR_URL}"))["status"] == "ok"
+    assert "Refs #123" in (tmp_path / "gh-args").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("subject", ["直す （#123）", "直す #123 の件", "Fixes #123"])
+def test_pr_of_redmine_does_not_create_a_pr_from_a_bare_ref(tmp_path, subject):
+    repo = _pr_repo(tmp_path, subject)
+    got = run_step(_pr_step("redmine"), repo, _recording_gh(tmp_path, f"echo {_PR_URL}"))
+    assert (got["status"], got["kind"]) == ("stopped", "invalid")
+    assert not (tmp_path / "gh-args").exists()
+
+
+def test_pr_of_redmine_does_not_stop_on_another_number(tmp_path):
+    repo = _pr_repo(tmp_path, "直す （redmine#123） #1234 も見た")
+    assert run_step(_pr_step("redmine"), repo, _recording_gh(tmp_path, f"echo {_PR_URL}"))["status"] == "ok"
+
+
+def test_pr_probe_of_redmine_reads_the_ticket_ref(tmp_path):
+    step = _pr_step("redmine")
+    listed = [{"number": 12, "body": "b\nRefs redmine#123\n", "isCrossRepository": False}]
+    done = _probe_of(step, tmp_path, _listing_gh(tmp_path, listed), _state(tmp_path))
+    assert done.returncode == 0 and json.loads(done.stdout)["outputs"] == {"pr": 12}
+    bare = [{"number": 12, "body": "b\nRefs #123\n", "isCrossRepository": False}]
+    done = _probe_of(step, tmp_path / "b", _listing_gh(tmp_path / "b", bare), _state(tmp_path))
+    assert json.loads(done.stdout)["gaps"][0]["name"] == "Refs redmine#123"

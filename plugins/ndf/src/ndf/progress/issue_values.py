@@ -17,7 +17,7 @@ from typing import Any, Optional
 from ndf.adapters import git, github
 from ndf.contracts import worker_paths
 from ndf.contracts.worker_kinds import VALUES_FILE
-from ndf.core import route
+from ndf.core import route, tracker
 from ndf.core.requirements_decide import Doc
 
 # 課題の本文を書き出す保存先のファイルと、題の写し（プランの実行の保存先の下）
@@ -112,14 +112,19 @@ def _held_title(wd: worker_paths.WorkDir, copy_name: str, body_name: str, repo: 
     return held["title"] if isinstance(held.get("title"), str) else None
 
 
-def requirements_refs(docs: Sequence[Doc], issues: Sequence[int], repo: str) -> str:
+def requirements_refs(docs: Sequence[Doc], issues: Sequence[int], repo: str, cfg: Optional[tracker.RedmineConfig] = None) -> str:
     """PR の本文: 要求仕様書ごとのリンクの行（読んだコミットを指す）と、全 Issue の `Refs #<番号>` の行（どちらも重ねない）。
 
-    `Refs` の行の形は `pr` のテンプレートと同じで、スプリントを閉じる工程が本文から Issue を拾う。
+    `Refs` の行の形は `pr` のテンプレートと同じで、スプリントを閉じる工程が本文から Issue を拾う。`cfg`（Redmine の設定）を
+    渡せば `Refs redmine#<番号>` と書き、設定に `url` を置いたリポジトリでだけチケットの URL の行も足す（#5418）。
     """
     paths = {doc.path: doc.commit for doc in docs}
     lines = [f"要求仕様書: [{path}](https://github.com/{repo}/blob/{commit}/{path})" for path, commit in paths.items()]
-    return "\n".join([*lines, *(f"Refs #{n}" for n in dict.fromkeys(issues))]) + "\n"
+    numbers = list(dict.fromkeys(issues))
+    if cfg is None:
+        return "\n".join([*lines, *(f"Refs #{n}" for n in numbers)]) + "\n"
+    urls = [f"チケット: {tracker.ticket_url(cfg, n)}" for n in numbers] if cfg.url_public else []
+    return "\n".join([*lines, *urls, *(f"Refs {tracker.github_ref(n)}" for n in numbers)]) + "\n"
 
 
 def clear_values(state_dirs: Iterable[Path]) -> None:

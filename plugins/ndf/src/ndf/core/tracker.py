@@ -19,6 +19,8 @@ from ndf import contracts
 from ndf.contracts.closing import CLOSING
 from ndf.core import places
 
+# 管理先の値 `redmine`。GitHub に書く参照の接頭辞（`redmine#<番号>`）も同じ語である
+REDMINE = "redmine"
 SUMMARY_FORM = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 _PREFIX_FORM = re.compile(r"[a-z0-9-]+(/[a-z0-9-]+)*/")
 _BARE = re.compile(r"(?<![\w/#])#(\d+)\b")
@@ -149,7 +151,12 @@ def ticket_url(cfg: RedmineConfig, number: int) -> str:
 
 def github_ref(number: int) -> str:
     """GitHub に書く参照。"""
-    return f"redmine#{int(number)}"
+    return f"{REDMINE}#{int(number)}"
+
+
+def ref_prefix(main: Path) -> str:
+    """GitHub に書く参照の接頭辞。`redmine` のリポジトリなら `redmine`、ほかは空（今の `#<番号>` の形）。"""
+    return REDMINE if kind_of(main) == REDMINE else ""
 
 
 def bare_refs(text: str, numbers: Collection[int]) -> tuple[str, ...]:

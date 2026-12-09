@@ -28,7 +28,7 @@ from ndf.adapters import github, github_pulls
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHubError
 from ndf.contracts import result, worker_paths
-from ndf.core import branch_strategy, issue_docs, requirements_docs
+from ndf.core import branch_strategy, issue_docs, places, requirements_docs, tracker
 from ndf.core.plan import review_units_decide
 from ndf.core.requirements_decide import Doc, RequirementsError, needs_requirements
 from ndf.domains.release import acceptance_record
@@ -366,6 +366,20 @@ def _checked_docs(args: argparse.Namespace, root: Path, issues: Sequence[int]) -
     return docs, repo
 
 
+def _redmine_cfg(root: Path) -> Optional[tracker.RedmineConfig]:
+    """作業場所のメインディレクトリの設定が `redmine` ならその設定、ほかは None。設定の誤りは `Stop`（invalid。#5418）。"""
+    try:
+        main = places.main_dir(root)
+    except places.PlaceError as exc:
+        raise Stop("precondition", f"メインディレクトリを求められない: {exc}") from None
+    if tracker.kind_of(main) != tracker.REDMINE:
+        return None
+    try:
+        return tracker.redmine_config(main, os.environ)
+    except tracker.ConfigError as exc:
+        raise Stop("invalid", f"Redmine の設定の誤り: {exc}。設定を直して、もう一度実行する") from None
+
+
 def _pr_body(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     """push した head の要求仕様書から PR の本文を作って `--out` を置き換え、`--` の後のコマンドへ置き換わる。
 
@@ -377,9 +391,10 @@ def _pr_body(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     if wrote:
         try:
             docs, repo = _checked_docs(args, root, issues)
+            cfg = _redmine_cfg(root)
             with _stops(), worker_paths.open_or_create(args.out.parent) as wd:
                 worker_paths.check_writable(wd, args.out.name)
-                worker_paths.write_file(wd, args.out.name, issue_values.requirements_refs(docs, issues, repo), private=True)
+                worker_paths.write_file(wd, args.out.name, issue_values.requirements_refs(docs, issues, repo, cfg), private=True)
                 worker_paths.check_unshared(wd, args.out.name)
         except (RequirementsError, Stop) as exc:
             return _stopped(exc)

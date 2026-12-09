@@ -453,3 +453,10 @@ def test_holder_acceptance_stops_on_an_edited_trusted_record() -> None:
     hub.comments_of[11] = [_comment(_acceptance_body("1" * 40), edited=True)]
     with pytest.raises(AcceptanceError, match="編集"):
         _holder(hub)
+
+
+def test_referenced_issues_of_redmine_read_only_the_ticket_refs() -> None:
+    # #5418: `redmine` では `Refs redmine#<番号>` だけを拾い、GitHub の `Refs #<番号>` と closing keywords の番号は拾わない
+    body = "本文\n\nRefs redmine#123 redmine#7\nRefs #9\nCloses #11\n"
+    assert acceptance_record.referenced_issues(body, "o/r", prefix="redmine") == (7, 123)
+    assert acceptance_record.referenced_issues(body, "o/r") == (9, 11)

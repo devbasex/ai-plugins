@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import stat
+import subprocess
 from pathlib import Path
 
 import git_sandbox
@@ -448,3 +450,28 @@ def test_show_with_release_reads_the_version_deleted_after_release(
     assert (code != 0, got["cause"]["kind"]) == (True, "precondition")
     code, got = _run(capsys, last_result, repo, "show", "--issue", "7", "--release", "30")
     assert (code != 0, got["cause"]["kind"]) == (True, "invalid")
+
+
+# Redmine のリポジトリの PR の本文（#5418）
+
+
+def _with_tracker(tmp_path: Path, issues: dict) -> Path:
+    main = tmp_path / "main"
+    main.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(main)], check=True)
+    (main / ".ndf").mkdir()
+    (main / ".ndf" / "project.json").write_text(json.dumps({"issues": issues}), encoding="utf-8")
+    return main
+
+
+def test_pr_body_takes_the_redmine_setting_only_in_a_redmine_repository(tmp_path: Path) -> None:
+    redmine = {"project": "ndf", "statuses": {"done": 5, "rejected": 6, "reopen": 2}, "branch_prefix": "feature/"}
+    cfg = requirements_cmd._redmine_cfg(_with_tracker(tmp_path / "r", {"primary": "redmine", "redmine": redmine}))
+    assert cfg is not None and not cfg.url_public
+    assert requirements_cmd._redmine_cfg(_with_tracker(tmp_path / "g", {"primary": "github"})) is None
+
+
+def test_pr_body_stops_on_a_broken_redmine_setting(tmp_path: Path) -> None:
+    with pytest.raises(requirements_cmd.Stop) as raised:
+        requirements_cmd._redmine_cfg(_with_tracker(tmp_path, {"primary": "redmine", "redmine": {"project": "ndf"}}))
+    assert raised.value.kind == "invalid"
