@@ -299,7 +299,7 @@ ndf lanes report <計画の名前>
 
 | 行う側 | 行う時点 | 行う条件 | 最終工程 |
 | --- | --- | --- | --- |
-| `retrospective` | 記録を投稿し、課題の本文に辿る経路の行を足した後 | 振り返りを通る変更 | 振り返り |
+| `retrospective` | 記録を投稿し、チケットに振り返りへ辿る経路を作った後 | 振り返りを通る変更 | 振り返り |
 | `release-verification` | リリース後テストの記録を書いた後 | 後に振り返りが続かない変更（振り返りを通らない `operation`） | リリース後テスト |
 | `release` | デプロイを終えた後 | 後にリリース後テストも振り返りも続かない変更（`light`、どちらも通らない `operation`） | デプロイ |
 
@@ -315,9 +315,9 @@ ndf lanes report <計画の名前>
 **`approval.target` が `production_pr` でバージョンの保存先がある設定でデプロイした実行と、まとめの PR で入った実行は、この手順の代わりに下の「[機械が読むリリース記録を書けない設定](#機械が読むリリース記録を書けない設定)」に従う。** まとめの PR で入った実行の読み替えは [references/bundle-close.md](references/bundle-close.md) にある。
 
 **それ以外で、デプロイを飛ばした実行でなければ、先に `records` を打たずに `ndf records close-release` を打つ。** 対応の記録
-（リリース記録の PR の、本番へ入れた要求仕様書と確認の表の記録）があるリリースでは、このコマンドが閉じる判定・`gh issue close`・
+（リリース記録の PR の、本番へ入れた要求仕様書と確認の表の記録）があるリリースでは、このコマンドが閉じる判定・チケットのクローズ・
 閉じた後の確かめ直し（閉じている間に記録が変わった Issue の開き直し）・確認の表の整理（`prune`）までを 1 回で行う。
-手順書の AI は `close-check`・`gh issue close`・確かめ直し・`prune` を組み立てない。途中で止まると閉じた Issue と表が食い違うためである。
+手順書の AI は `close-check`・チケットのクローズ・確かめ直し・`prune` を組み立てない。途中で止まると閉じた Issue と表が食い違うためである。
 
 ```bash
 ndf records close-release --pr <記録の PR> --version <値> [--unit <リリースの単位>] [--release <本番の PR>] --stage <最終工程> [--require]
@@ -330,11 +330,11 @@ ndf records close-release --pr <記録の PR> --version <値> [--unit <リリー
 | `ok` | `items[].result`（`closed`・`already_closed`・`not_closed`・`gate`・`reopened`・`failed`）を手順 5 の表にして報告する |
 | `stopped`（`incomplete`） | 読み直し・開き直し・表の整理の途中で止まり、状態ファイル（メインディレクトリの `.ndf/closing/`）が残っている。同じコマンドを打ち直すと続きから進む |
 | `stopped`（`store_in_use`） | 同じリリースの `close-release` が動いている。終わってから打ち直す |
-| `stopped`（`precondition`） | 何も閉じていないか、状態ファイルを読めない。`summary` の理由を報告の「失敗」に載せる |
+| `stopped`（`precondition`） | 何も閉じていないか、状態ファイルを読めない。結果に `next` があれば、それを打ってから `close-release` を打ち直す（`ask` のキーがあれば `summary` の案内に従って埋める）。`next` が無ければ、`summary` の理由を報告の「失敗」に載せる |
 | `stopped`（`not_applicable`） | 対応の記録が無いリリース（更新より前の workflow が書いたリリースなど）。`outputs` は `release-steps records --bodies` と同じ形なので、`<作業の保存先>/records.json` へ保存し、手順 2 から進む |
 
 **デプロイを飛ばした実行と、`close-release` が `not_applicable` を返したときは、下の手順で閉じる。** 記録と本文の読み取りを
-`ndf release-steps records` で、閉じる条件の判定を `ndf records close-check` で行い、閉じるのは `gh` で手で行う。
+`ndf release-steps records` で、閉じる条件の判定を `ndf records close-check` で行い、チケットを閉じるのは手で行う。
 
 1. **記録の PR と値を決め、記録を読む。** 記録の PR はリリース記録を持つ PR である（下の「リリース記録」。別の実行なら
    `retrospective` の「Pull Request の番号を特定する」で引く）。**workflow でリリースする形とバージョン番号を持たないリポジトリでは、
@@ -357,8 +357,8 @@ ndf records close-release --pr <記録の PR> --version <値> [--unit <リリー
    ```bash
    ndf release-steps records --pr <スプリントの PR> --pr-body-only > <作業の保存先>/records.json
    ```
-2. **スプリント課題を集める。** `gh` を打たず、手順 1 の出力の `outputs.bodies` の本文から、closing keywords（`Closes #N` などの記法）と
-   参照（`Refs #N`。下の「既定ブランチ宛ての Pull Request の参照」）が指す課題を集める。**`trusted` が偽の本文からは集めず、**
+2. **スプリント課題を集める。** `gh` を打たず、手順 1 の出力の `outputs.bodies` の本文から、closing keywords と `Refs` の
+   参照が指す課題を集める（拾う形は [課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の「マージした Pull Request の本文から拾う参照」の行）。**`trusted` が偽の本文からは集めず、**
    その PR の番号と「本文の書き手に write 以上の権限が無い」を報告に載せる。PR の本文が指さない課題（`pace: fast` の実装 PR など）は、
    閉じる理由を確かめてから足す。0 件なら推測で足さず、PR が参照した番号を報告に並べて止まる
 3. **課題ごとに閉じる条件を確かめる**（下の「閉じる条件」）。手順 1 で保存したファイルを渡す
@@ -386,12 +386,12 @@ ndf records close-release --pr <記録の PR> --version <値> [--unit <リリー
    | 結果の値 | 条件 3 の扱い |
    | --- | --- |
    | `conditions.release_verification.excluded` が真 | 最終工程が `リリース後テスト` でも、テストの記録の存在を求めない（渡した記録の不合格と保留は `close-check` が引き続き見る） |
-   | `conditions.retrospective_line.enforced` が偽 | 最終工程が `振り返り` でも、「振り返り:」の行を確かめない |
+   | `conditions.retrospective_line.enforced` が偽 | 最終工程が `振り返り` でも、振り返りへ辿る記録を確かめない |
 
    `outputs.release.unconfirmed` に載った届け先は、反映を CD の結果でなく、実環境の確認（`observed`）か申告（`attested`）で
    記録した届け先である。閉じる報告に届け先の名前と区分を載せる
-4. **閉じる。** 条件を満たした課題だけを `gh issue close <課題> --comment "<最終工程> を終えたので閉じる（記録: <記録の PR の URL>）"`
-   で閉じ、`gh issue view <課題> --json state` で `CLOSED` を確かめる。**閉じるときに本文の受け入れ条件へ `[x]` を付けない。**
+4. **閉じる。** 条件を満たした課題だけを、理由 `<最終工程> を終えたので閉じる（記録: <記録の PR の URL>）` を添えて閉じ、
+   閉じたことを確かめる（どちらのコマンドも [課題管理ツールごとの事情の「6 状態と閉じる」](../development-workflow/references/issue-trackers.md#6-状態と閉じる)）。**閉じるときに本文の受け入れ条件へ `[x]` を付けない。**
    受け入れ条件は要求仕様書だけが持ち、Issue の本文は報告のまま残すためである（マージの後の本文の書き込みも無くなる）。
    バージョン番号を持たないリポジトリと `conditions.release_verification.excluded` が真の経路で `close-check` の結果の
    `outputs.verified` が偽なら、閉じる報告に「テストで未確認」と書く
@@ -399,10 +399,10 @@ ndf records close-release --pr <記録の PR> --version <値> [--unit <リリー
 
 | 結果 | 意味 | 報告に載せるもの |
 | --- | --- | --- |
-| 閉じた | この手順で閉じた | 番号と戻し方（`gh issue reopen <課題>`） |
+| 閉じた | この手順で閉じた | 番号と戻し方（開き直すコマンド。手順 4 と同じセクション） |
 | 前から閉じていた | 手順の前から閉じていた（既定ブランチへのマージで GitHub が閉じた場合を含む） | 番号。閉じる条件を満たさなければ、その理由を添え、受け入れ条件を確かめるか開き直すかを人が決める（開き直さない） |
 | 閉じなかった | 閉じる条件に当たらない | 番号と理由（いつ閉じるか） |
-| 失敗 | 状態か本文を読めない、閉じた後も `CLOSED` でない | 番号・理由・やり直すコマンド。最終工程を完了と報告せず、棚卸しへ進まずに止まる |
+| 失敗 | 状態か本文を読めない、閉じたことを確かめられない | 番号・理由・やり直すコマンド。最終工程を完了と報告せず、棚卸しへ進まずに止まる |
 
 ### まとめ用の Issue を閉じた後
 
@@ -411,9 +411,9 @@ ndf records close-release --pr <記録の PR> --version <値> [--unit <リリー
 
 1. 元の Issue の報告を読み、報告された不具合がまとめ用の Issue の受け入れ条件で直ったことを、その条件の確認の記録
    （`ndf loop acceptance show --issue <まとめ用の番号> --release <記録の PR> --version <値>`）で確かめる
-2. 直っていれば、`gh issue close <元の番号> --comment "まとめ用の Issue #<番号> で直したので閉じる（確認の記録: <URL>）"` で閉じる
-3. 直っていなければ開いたままにし、まとめ用の Issue の 1 行目の一覧からその番号を外す（`gh issue edit <まとめ用の番号> --body-file <直した本文>`。
-   変えるのは 1 行目だけ）。閉じなかった理由を報告に載せる
+2. 直っていれば、理由 `まとめ用の Issue <チケットを指す書き方> で直したので閉じる（確認の記録: <URL>）` を添えて、上の手順 4 のコマンドで閉じる
+3. 直っていなければ開いたままにし、まとめ用の Issue の 1 行目の一覧からその番号を外す（チケットの本文を直す。コマンドは
+   [課題管理ツールごとの事情の「5 本文とコメント」](../development-workflow/references/issue-trackers.md#5-本文とコメント)。変えるのは 1 行目だけ）。閉じなかった理由を報告に載せる
 
 閉じなかった課題があっても棚卸しへ進む。人は報告で閉じなかった課題と理由を読み、条件を満たす工程を通してから
 この手順をやり直すか、確かめて手で閉じる。
@@ -424,7 +424,7 @@ ndf records close-release --pr <記録の PR> --version <値> [--unit <リリー
 | --- | --- | --- |
 | 1 | 本番へ入れたバージョンのリリース記録がある（デプロイを飛ばした実行は、飛ばした記録がある）。バージョン番号を持たないリポジトリでは、今回の対象の届け先のすべてに反映の記録がある（`close-check` の `outputs.release.complete`） | スプリント課題すべてを OPEN のまま残す |
 | 2 | リリース後テストの記録がある経路では、その課題の行に不合格（`failed`）が無く、保留（`not_run`）も無い。`not_run` があれば閉じるかを人が決める。`--require` では記録そのものが要る。バージョン番号を持たないリポジトリでは、対象の届け先ごとに判定し、その課題の行が無い届け先があれば `--require` で閉じない | その課題を OPEN のまま残す（`not_run` なら人が決める課題として報告する） |
-| 3 | その課題の最終工程の記録がある。`デプロイ` は条件 1、`リリース後テスト` は条件 2 がそれに当たる。`振り返り` は課題の本文に行頭から `振り返り: https://github.com/<所有者>/<リポジトリ>/(issues\|pull)/<番号>#issuecomment-<識別子>` の行があり、記録の PR の最後のリリース記録より後に書かれたものである。前の実行の振り返りの行は数えない | その課題を OPEN のまま残す |
+| 3 | その課題の最終工程の記録がある。`デプロイ` は条件 1、`リリース後テスト` は条件 2 がそれに当たる。`振り返り` は、振り返りへ辿る記録がチケットにあり、記録の PR の最後のリリース記録より後に書かれたものである（記録の形と確かめ方は [課題管理ツールごとの事情の「8 振り返りの保存先」](../development-workflow/references/issue-trackers.md#8-振り返りの保存先)）。前の実行の振り返りの記録は数えない | その課題を OPEN のまま残す |
 
 **開発版のデプロイは閉じる条件を満たさない。** 利用者が常用するバージョンにまだ届いていない段階で、
 確かめていないことが終わったように見える。
@@ -459,7 +459,7 @@ ndf records close-release --pr <記録の PR> --version <値> [--unit <リリー
 | --- | --- | --- |
 | 1 | 本番の PR の内容が本番ブランチに入っていて、`段階: 本番` の `## リリース記録` のコメントがある | どの課題も閉じない |
 | 2 | リリース後テストを通る経路では、上で選んだ行に課題の行があり（要求仕様書に受け入れ条件があればそのすべてに行がある）、課題の行がすべて `合格` である | `不合格`、課題の行が無い、行の無い受け入れ条件がある、のどれかなら閉じない。`保留` だけが残る課題は、閉じるかを人が決める |
-| 3 | 最終工程が `振り返り` なら、課題の本文の「振り返り:」の行が指すコメントが、そのリリース記録より後に投稿されている | その課題は閉じない |
+| 3 | 最終工程が `振り返り` なら、チケットの振り返りへ辿る記録（上の条件 3 と同じ形）が、そのリリース記録より後のものである | その課題は閉じない |
 
 `.ndf/project.json` の `workflow.close` で外した条件は、上の「手順」の 3 と同じ扱いにする。条件を満たした課題は、
 人に問わずに上の手順 4 のとおりに閉じ（コメントの記録の URL は本番の PR。本文の受け入れ条件へ `[x]` は付けない）、
@@ -468,11 +468,10 @@ ndf records close-release --pr <記録の PR> --version <値> [--unit <リリー
 
 ### 既定ブランチ宛ての Pull Request の参照
 
-**既定ブランチ宛ての Pull Request の本文には closing keywords を書かず、`Refs #<番号>` で参照する。** GitHub は既定ブランチへの
+**既定ブランチ宛ての Pull Request の本文には closing keywords を書かず、`Refs` とチケットを指す書き方で参照する。** GitHub は既定ブランチへの
 マージの時点に closing keywords の課題を閉じ、最終工程より先に閉じてしまう。`Refs` の形では GitHub は閉じず、手順 2 が
-スプリント課題として集める。マージ先が既定ブランチでない Pull Request（スプリントブランチ宛て）は closing keywords で書いてよい。
-
-指し先は closing keywords と同じ 3 つ（`#<番号>`・`<所有者>/<リポジトリ>#<番号>`・課題の URL）で、1 つの指し先に 1 つ書く。
+スプリント課題として集める。参照の形と、マージ先が既定ブランチでない Pull Request（スプリントブランチ宛て）に closing keywords を書くかは、
+[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)にある。1 つの指し先に 1 つ書く。
 コミットメッセージには closing keywords を書かない（push の前の `ndf worker closing-check --base <参照>` が止める）。
 
 ### リリース記録
