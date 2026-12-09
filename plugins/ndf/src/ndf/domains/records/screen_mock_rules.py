@@ -175,7 +175,7 @@ def _touches_screen(folder: Folder, patterns: Optional[tuple[str, ...]]) -> bool
     """触るファイルのどれかが画面のパターンに合うか。検査が無効（`patterns` が None）なら False。"""
     return patterns is not None and any(
         glob_match(path, pattern)
-        for path in sorted(touched_files(folder.designs, _folder_issues(folder.path), folder.unit_files))
+        for path in touched_files(folder.designs, _folder_issues(folder.path), folder.unit_files)
         for pattern in patterns
     )
 
