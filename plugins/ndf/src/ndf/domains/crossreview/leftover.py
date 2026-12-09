@@ -828,9 +828,7 @@ class RedmineFiling:
         wanted = list(dict.fromkeys(numbers))
         found: dict[int, Listed] = {}
         try:
-            for start in range(0, len(wanted), 100):
-                chunk = wanted[start : start + 100]
-                params = {"issue_id": ",".join(map(str, chunk)), "status_id": "*"}
+            for params in read.number_queries(wanted):
                 found.update({t.number: _ticket_of(t) for t in read.ticket_list(self.ctx, params)})
         except RedmineError as exc:
             raise self._failed("チケットを読めない", exc) from exc

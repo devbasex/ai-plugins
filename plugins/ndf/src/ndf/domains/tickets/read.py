@@ -13,7 +13,7 @@ import json
 import os
 import tomllib
 import uuid
-from collections.abc import Collection, Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -336,6 +336,12 @@ def ticket_list(ctx: TicketsContext, params: Mapping[str, str], max_pages: Optio
     return [Ticket.of(with_closed(ctx, raw), now) for raw in client.tickets(sent, max_pages)]
 
 
+def number_queries(numbers: Sequence[int]) -> Iterator[dict[str, str]]:
+    """番号のチケットを、閉じたものも含めて `_CHUNK` 件ずつ照会する一覧の条件。番号は渡された順に分ける（重複は呼び出し側が除く）。"""
+    for start in range(0, len(numbers), _CHUNK):
+        yield {"issue_id": ",".join(map(str, numbers[start : start + _CHUNK])), "status_id": "*"}
+
+
 def search_all(ctx: TicketsContext, words: str) -> SearchResult:
     """設定のプロジェクトの開いた・閉じたチケットを検索する（キーが必須）。"""
     return client_of(ctx).search(ctx.cfg.project, words, int(limits.value("redmine.request", "pages")))
@@ -354,12 +360,12 @@ def _why_unread(exc: RedmineError) -> str:
     return f"{exc}"
 
 
-def _closed_in_chunk(ctx: TicketsContext, client: Client, chunk: list[int]) -> tuple[dict[int, bool], Optional[str]]:
-    """番号の 1 ひとまとまりの開閉を読む。`(読めた開閉, 読めなかった理由)`。"""
+def _closed_in_chunk(ctx: TicketsContext, client: Client, query: Mapping[str, str]) -> tuple[dict[int, bool], Optional[str]]:
+    """1 回の照会（`number_queries` の 1 つ）の開閉を読む。`(読めた開閉, 読めなかった理由)`。"""
     closed: dict[int, bool] = {}
     reason: Optional[str] = None
     try:
-        for raw in client.tickets({"issue_id": ",".join(str(n) for n in chunk), "status_id": "*"}):
+        for raw in client.tickets(query):
             try:
                 closed[int(raw["number"])] = bool(with_closed(ctx, raw)["is_closed"])
             except RedmineError as exc:
@@ -380,8 +386,8 @@ def closed_states(ctx: TicketsContext, numbers: Iterable[int]) -> ClosedStates:
         return ClosedStates({}, frozenset(wanted), _why_unread(exc))
     closed: dict[int, bool] = {}
     reason: Optional[str] = None
-    for start in range(0, len(wanted), _CHUNK):
-        got, why = _closed_in_chunk(ctx, client, wanted[start : start + _CHUNK])
+    for query in number_queries(wanted):
+        got, why = _closed_in_chunk(ctx, client, query)
         closed.update(got)
         reason = reason or why
     unread = frozenset(wanted) - closed.keys()
