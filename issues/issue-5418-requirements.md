@@ -95,6 +95,7 @@ NDF が Redmine を読むだけでは、この手間は残る。進捗記録・�
 - 共通原則の C8 の改訂（「外部の課題管理」から、GitHub Issues と `issues.primary` で設定した課題管理を除く）
 - Redmine の接続の設定と、API キーを環境変数から読むこと
 - Redmine のチケット番号からのブランチ名
+- 手順を課題管理ツールを抽象化した語で書き、課題管理ツールごとの事情を 1 つの参照文書にまとめること（2026-12-09、利用者の変更要求による）
 
 含まない:
 - `issues.primary` が `markdown` など、`github` と `redmine` 以外の値のときの新しい振る舞い（利用先の要望が無く、今の振る舞いを保つため）
@@ -170,6 +171,10 @@ API キーと退行:
       前提の確認: `uv run --frozen --project plugins/ndf pytest -c plugins/ndf/pyproject.toml --rootdir plugins/ndf plugins/ndf/tests/domains/crossreview/test_crossreview_report.py -q -k 'primary or issue'` → 32 件が通る（11.3.6、2026-12-08）
 - [ ] 24. `issues.primary` に `markdown` など `github` と `redmine` 以外の値を書いたリポジトリの振る舞いが変わらない（退行しない）
 - [ ] 25. Redmine の REST API への接続はテストで差し替え、テストは実際の Redmine のサーバーに接続しない
+
+手順の書き方（2026-12-09、利用者の変更要求により足した）:
+
+- [ ] 26. 手順（Skill の本文と references・エージェント定義・worker の作業の定義の `summary`）は課題管理ツールを抽象化した語で書かれ、`github` と `redmine` の分岐を持たない。課題管理ツールごとの事情（チケットを指す書き方・使うコマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先・原文の引用の扱い）は、1 つの参照文書にだけある。`grep -rniE 'redmine|ndf tickets' --include='*.md' plugins/ndf/skills plugins/ndf/agents` の当たりがその参照文書だけで、`plugins/ndf/contracts/worker/kinds.json` に `redmine` の語が無いことで確かめる
 
 最初の版の受け入れ条件のうち、改訂で逆の内容になったもの（どれも 2026-12-08 の Issue の改訂による）:
 

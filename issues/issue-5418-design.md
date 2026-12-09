@@ -9,6 +9,8 @@ Redmine でチケットを管理する利用先は、チケットごとに GitHu
 
 2026-12-08 の設計承認ゲートで、利用者は書き込みの承認を外し、GitHub の Issue の運用を超える制約を掛けないよう求めた（決定の記録の冒頭に原文がある）。この版は、その変更要求に合わせて書き直したものである。接続先を承認の証跡と照らす仕組みと、GitHub へ出す前の公開の承認も、同じ理由で外した。
 
+2026-12-09 に、利用者は手順書ごとに `github` と `redmine` の分岐を書き足すのをやめ、手順を課題管理ツールを抽象化した語で書き、ツールごとの事情を 1 つの参照文書にまとめるよう求めた（決定 17）。手順書ごとの分岐を書くとしていた記述は、この形へ寄せ直した。
+
 ## 今の姿
 
 何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5418-requirements.md](./issue-5418-requirements.md) 。要求はこちらを正とする）にある。
@@ -62,6 +64,7 @@ graph TB
 - 工程の記録は、GitHub と同じくチケットの本文のセクションに書く。GitHub でコメントにしている記録は注記にする（決定 9）
 - API キーを使うのは、利用者が `REDMINE_API_KEY` を入れて始めた会話で打つ `ndf` のコマンドだけである。キーは、利用者が環境変数 `REDMINE_URL` に入れた接続先にだけ送る。リポジトリの設定ファイルだけでは送り先は変わらない（決定 5）。NDF が起動する AI はコピーを読み、書き込みの案を呼び出し元へ返す（決定 8）
 - GitHub の PR の題と本文は、チケットの題と本文の原文から作らない。題は AI が書き直して工程に渡し、本文は参照と要求仕様書へのリンクだけにする（決定 16）
+- 手順（Skill の本文・references・エージェント定義・worker の作業の定義）は、「課題管理ツールにチケットを起票する」「チケットを閉じる」のように課題管理ツールを抽象化した語で書き、`github` と `redmine` の分岐を書かない。チケットを指す書き方・コマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先などのツールごとの事情は、新設の参照文書 `skills/development-workflow/references/issue-trackers.md`（課題管理ツールごとの事情）の 1 か所にまとめ、手順はそのセクションを指す（決定 17。「手順と課題管理ツールごとの事情」）
 
 ## ドメインモデル
 
@@ -116,6 +119,7 @@ E5（NDF が書き込みの承認を得た）は、書き込みごとの承認�
 | F1 | Redmine のチケットを指して工程を始め、完了まで通す | 開発者 |
 | F3 | 接続先とプロジェクトを設定する | リポジトリの管理者 |
 | F4 | 範囲外の起票・残した指摘の起票・まとめ・棚卸しを Redmine に行う | 開発者 |
+| F5 | 課題管理ツールによらない手順を読み、ツールごとの具体的な書き方とコマンドを 1 つの参照文書のセクションで引く | 手順を読む AI・手順を書く開発者 |
 
 F2（Redmine への書き込みの内容を見て、承認するか見送る）は、書き込みごとの承認を求めないので、この版では無い。
 
@@ -137,7 +141,9 @@ F2（Redmine への書き込みの内容を見て、承認するか見送る）�
 | GitHub の Issue を番号で読む箇所（`progress/plan/idle.py`・`report.py`・`core/refs/__init__.py`・`core/plan/cli.py` の `_criteria_counts`） | `redmine` では読まない。`ndf plan units` が `legacy-refactor` で課題の本文から受け入れ条件を数える所は、チケットの本文から数える |
 | `issues/` の文書の片付け（`domains/records/issues_cmd.py`・`issues_conditions.py`・`issues_entry.py`） | `ndf records issues check`・`propose`・`cleanup`・`cleanup --purge` が `issues/<番号>/` の課題の開閉を読む所。`redmine` では、メインディレクトリの設定で管理先を決め、GitHub の Issue を読まずに、チケットの開閉を一覧の照会でまとめて Redmine から読む。読めなければ開閉を「確かめられない」にし、退避と削除へ進めない。削除は背景へ回さず、キーを持つ前景のコマンドの中で進める |
 | 設定と表（`contracts/` のスキーマ・環境変数・サブコマンド・状態のファイル・時間の上限） | 設定の項目・`REDMINE_API_KEY`・新しいサブコマンドと保存先を足す |
-| 共通原則と手順書（`contracts/data/ndf-common-principles.md`・新設 `skills/development-workflow/references/redmine.md`・各 Skill） | C8 の行を改める（決定 6）。`redmine` の手順は参照 1 本にまとめ、各 Skill は 1 行で指す |
+| 共通原則（`contracts/data/ndf-common-principles.md`） | C8 の行を改める（決定 6） |
+| 課題管理ツールごとの事情（新設 `skills/development-workflow/references/issue-trackers.md`） | GitHub Issues と Redmine のチケットを指す書き方・コマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先などを、セクションごとに 2 つのツールで並べて持つ唯一の文書（決定 17） |
+| 手順（各 Skill の本文と references・`contracts/worker/kinds.json` の `summary`） | 課題管理ツールを抽象化した語で書き、ツールごとの事情は参照文書のセクションを指す。`github` と `redmine` の分岐を書かない（決定 17） |
 
 ```mermaid
 graph TB
@@ -155,6 +161,48 @@ graph TB
 ```
 
 依存は上から下だけにする。層の順は構造の検査（`checks/rules.json` の `layers`）のとおり `adapters` < `core` < `progress` < `domains` で、下の層は上の層を import しない。そのため、`progress` と `core/issue_body` は `domains/tickets` を直接読まず、それぞれの層に置いた口（`progress/tickets_port` の Protocol `Tickets` と `core/issue_body` の Protocol `TicketIO`）で受ける。実装を差し込むのは一番上のエントリポイントの `__main__.py` で、今の Issue の文書の片付け（`command.set_issue_docs`）と同じ形である。`domains/crossreview` と `domains/backlog` は `domains/tickets` の公開する関数だけを使い、Redmine のアダプターを直接読まない。
+
+### 手順と課題管理ツールごとの事情
+
+**手順の本文は、課題管理ツールを抽象化した語で書き、`github` と `redmine` の分岐を書かない（決定 17）。** ツールごとの事情は、新設の参照文書 `skills/development-workflow/references/issue-trackers.md`（課題管理ツールごとの事情）の 1 か所にまとめ、手順はそのセクションを相対パスで指す。たとえば Skill `estimate` の手順 1 は、今の「課題番号なら `gh issue view <番号>` で本文を読む」を「チケットを読む（コマンドは [課題管理ツールごとの事情](../development-workflow/references/issue-trackers.md) の「チケットを読む」）」に書き換える。参照文書のセクションは、GitHub Issues なら `gh issue view <番号>`、Redmine なら `ndf tickets show <番号>` を並べて示す。
+
+コード（`ndf` のサブコマンドの出力・差し込みの値 `ref_prefix`・worker へ渡す規則文 `WORK_RULES`・`closing-check` の検査）がツールの違いを吸収する所は、このセクションの前までの設計のままにする。参照文書が持つのは、手順を読む AI が自分で打つコマンドと書く形だけである。
+
+手順の本文で使う語と、指す参照文書のセクションは次のとおりである。
+
+| 手順の本文の語 | 指すセクション |
+| --- | --- |
+| 課題管理ツール・チケット | 1「課題管理ツールの決め方と接続」 |
+| チケットを指す書き方で書く（コミット・PR の本文・文書の参照の行） | 2「チケットを指す書き方」 |
+| チケットを読む・チケットの進行を読む・実装の PR を引く | 3「チケットを読む」 |
+| チケットを探す・課題管理ツールにチケットを起票する・チケットに由来を残す | 4「探す・起票する」 |
+| チケットの本文の NDF のセクションに書く・チケットの本文を直す・チケットにコメントを残す | 5「本文とコメント」 |
+| チケットを閉じる・やらないとして閉じる・重複として閉じる・開き直す | 6「状態と閉じる」 |
+| マイルストーン・sub-issue・ラベル・順位の表（棚卸しの NDF の語） | 7「GitHub だけの概念の対応先」 |
+| 振り返りを置く・振り返りへ辿る経路を作る | 8「振り返りの置き場」 |
+| 要求仕様書・設計書・PR にチケットの内容を載せる | 9「GitHub に載せる内容」 |
+| 作業の全体のブランチを作る | 10「作業の全体のブランチ」 |
+
+参照文書の目次（セクションの並び）と、各セクションに並べる事情は次のとおりである。どのセクションも、GitHub Issues と Redmine の 2 列の表で書く。
+
+| セクション | GitHub Issues | Redmine |
+| --- | --- | --- |
+| 1 課題管理ツールの決め方と接続 | `issues.primary` が `github` か未設定。認証は `gh` | `issues.primary` が `redmine`。設定 `issues.redmine`、環境変数 `REDMINE_URL`・`REDMINE_API_KEY`（プロジェクトの Claude Code と Codex の設定に置かない）。キーを入れたシェルから `command claude` で起動した会話で工程を進め、`ndf relay run` が起動した会話・並列開発計画のレーン・Factory では工程を通せない（決定 5・8） |
+| 2 チケットを指す書き方 | `#<番号>`。コミットは `（#<番号>）`、PR の本文は既定ブランチ宛てで `Refs #<番号>`、ほかは closing keywords を本文だけに書く | `redmine#<番号>`。設定に `url` があれば URL も書く。コミットは `（redmine#<番号>）`、PR の本文は `Refs redmine#<番号>`。closing keywords と `#<番号>` だけの形を書かない。`closing-check` に `--ticket` と PR の `--title`・`--body-file` を渡す。マージした PR の本文からは `Refs redmine#<番号>` を拾う（決定 1・「GitHub に書く形」） |
+| 3 チケットを読む | `gh issue view <番号>`（本文の `## 進行`・`createdAt`・`closedAt`）。実装の PR は `closedByPullRequestsReferences` | `ndf tickets show <番号>`（`sections` の `## 進行`・`created_on`・`closed_on`・注記の種類と作成時刻）。実装の PR は `gh pr list --state all --search "redmine#<番号> in:body"`。同じ番号の GitHub の Issue を読まない |
+| 4 探す・起票する | `gh issue list --state all --search`・`gh issue create`・由来は `gh issue comment` | `ndf tickets search`・`ndf tickets create --key`・由来は `ndf tickets note <重複先> --kind origin --key <元のチケット番号>-<範囲外の項目の短い名前>`（起票の `--key` と同じ値）。必須の項目は `--draft`・`--field` で足す（決定 11・12） |
+| 5 本文とコメント | 進行と確認の表は本文のセクション（`## 進行` など）。本文を直すのは `gh issue edit --body-file`。コメントは `gh issue comment` | 進行と確認の表は本文の NDF のセクション（工程のコマンドが書く）。本文を直すのは `ndf tickets show` で読んで `ndf tickets edit --since` で書く。コメントに当たる記録は注記（決定 9） |
+| 6 状態と閉じる | `gh issue close`（`--reason "not planned"`・`--duplicate-of`）・`gh issue reopen`・`gh issue view --json state` | `ndf tickets status <番号> done\|rejected\|reopen --key`。重複で閉じる側は残す側への由来の注記と `rejected`。設定の状態の ID を使う（決定 13） |
+| 7 GitHub だけの概念の対応先 | マイルストーン・ラベル・sub-issue・順位の表 | 決定 14 の表（対象バージョン・トラッカー・優先度・親チケット）と、写せないもの（順位の表・マイルストーンの作成と順序の変更） |
+| 8 振り返りの置き場 | 全文を Issue か PR のコメントに置き、Issue の本文に `振り返り: <URL>` の行を足す。手で閉じる条件 3 はこの行 | 全文を記録の PR のコメント 1 件に置き、チケットへは種類 `retro` の注記で指す（工程を通さないときは `ndf tickets note --kind retro`）。手で閉じる条件 3 は最後のリリースの記録より後の種類 `retro` の注記（「振り返りの記録」） |
+| 9 GitHub に載せる内容 | Issue の原文を要求仕様書の「リクエスト（原文）」に引用してよい | 原文を引用しない。「リクエスト（原文）」の欄はチケットの参照と読んだ日付。要求・受け入れ条件・「起票者の推定」・設計・PR・コミット・振り返りには書き直した事実を載せ、題を載せるときも書き直す。設定に `url` が無ければ Redmine の URL を書かない（決定 16） |
+| 10 作業の全体のブランチ | `ndf worktree create sprint/<名前>` | `ndf worktree create --ticket <番号> --summary <要約>`。作業の全体のブランチが残っている間は `branch_prefix` を変えない（決定 15） |
+
+**手順の本文を書き換える対象は、そのリポジトリの課題管理ツールのチケットを読み書きする手順である。** 書き換えの前後と指すセクションは、詳細設計書の「設定と表・手順書」の表にある。次のものは書き換えない。
+
+- 相手が GitHub のリポジトリそのものである手順（上流のリポジトリへの起票の `out-of-scope/references/issue-target.md`、別のリポジトリへ渡る並列開発計画の `development-workflow/references/parallel-cross-repo.md`、マージした PR を読む `gh pr` のコマンド）
+- 棚卸しの手順のマイルストーン・sub-issue・ラベルの語。`ndf issues` のコマンドが受ける NDF の語として残し、Redmine での対応先はセクション 7 が持つ
+- 例として GitHub のコマンドを挙げているだけの文（`development-workflow/references/work-vessels.md` の読む量の例など）
 
 ## データ構造
 
@@ -299,7 +347,7 @@ URL は、スキーム・ホスト・ポート・ベースパス（接続先の�
 | `edit <番号> --file <本文> --since <履歴の番号>` | 人が書いた部分を `<本文>` で置き換え、NDF のまとまりはそのまま残して、読み直す。`<本文>` は `show` が返した本文を直したもので、目印の行 `<!-- ndf-block -->` の位置に今のまとまりを戻す（目印の行が無ければ末尾に置き、2 つ以上なら止まる）。`--since` は `show` が返した最後の履歴の番号で、それより後に本文を変えた履歴があれば、書かずに止まる | `gh issue edit --body-file` |
 | `status <番号> done\|rejected\|reopen --key <鍵> [--note-file <内容>] [--field k=v…] [--draft <識別子>] [--resend]` | 状態を変え、理由の注記を同じ更新で付けて、読み直す。`--key` は理由の注記の由来の鍵（「書き込みの識別子」） | `gh issue close`・`reopen` |
 
-工程の記録（NDF のセクション）の更新は、工程のコマンドが `BodyStore` を通して行う。`edit` は、今の手順で AI が `gh issue edit --body` で本文を直す所に当たる。例は、まとめ用の課題の 1 行目の一覧から直っていない番号を外す手順（Skill `progress-tracking`）と、見積もりで本文を書き直す手順（Skill `estimate`）である。`redmine` の手順書は、これらを `ndf tickets show` で読み、直したファイルを `ndf tickets edit` で書くように案内する。振り返りの「振り返り:」の行を足す手順は、`redmine` では要らない（「GitHub に書く形」の後の「振り返りの記録」）。`--since` で止めるのは、`show` で読んでから `edit` で書くまでの間が AI の作業を挟んで長く、その間の人の編集を AI が古い本文で消しうるためである。対象バージョンと親チケットの変更は、棚卸しのコマンド（`ndf issues`）が行う。
+工程の記録（NDF のセクション）の更新は、工程のコマンドが `BodyStore` を通して行う。`edit` は、今の手順で AI が `gh issue edit --body` で本文を直す所に当たる。例は、まとめ用の課題の 1 行目の一覧から直っていない番号を外す手順（Skill `progress-tracking`）と、見積もりで本文を書き直す手順（Skill `estimate`）である。手順の本文は「チケットの本文を直す」と書き、参照文書のセクション 5「本文とコメント」が、GitHub Issues の `gh issue edit --body-file` と、Redmine の `ndf tickets show` で読んで `ndf tickets edit` で書く形を並べる（「手順と課題管理ツールごとの事情」）。振り返りの「振り返り:」の行を足すかも、参照文書のセクション 8「振り返りの置き場」が持つ（「GitHub に書く形」の後の「振り返りの記録」）。`--since` で止めるのは、`show` で読んでから `edit` で書くまでの間が AI の作業を挟んで長く、その間の人の編集を AI が古い本文で消しうるためである。対象バージョンと親チケットの変更は、棚卸しのコマンド（`ndf issues`）が行う。
 
 **下書きは、止まった書き込みを同じ形で打ち直すための記録である。** 下書きは、操作の種類（起票・注記・状態の変更）・宛先（注記と状態の変更ではチケット番号。起票では設定のプロジェクト）・由来の鍵・送ろうとした項目と値のすべてを持つ。`--draft <識別子>` で打つと、下書きの操作の種類と宛先が、打ったサブコマンドと引数の番号に合うときだけ使う。合わなければ、下書きの種類と宛先を示して止まる。由来の鍵は下書きから読むので、`--draft` では `--key` を渡さない（渡して下書きと違えば止まる）。
 
@@ -407,9 +455,9 @@ PR の題と本文も、チケットの題と本文の原文から作らない�
 
 **この設計では、指す注記の由来の鍵を、全文を置いたコメントの識別子で決める。** 振り返りを打ち直すと worker が新しいコメントを投稿するので、識別子が変わり、新しい注記が書ける。振り返りの後にそのチケットのリリースの記録が新しくなっても、打ち直せば新しい注記がリリースの記録より後にでき、`NO_RETRO` から抜け出せる。由来の鍵を PR の番号だけで作ると、同じ PR の振り返りがいつも同じ識別子になり、反映済みの前の注記の番号が返るだけで新しい注記が書けない（「書き込みの記録の状態」）。同じ実行の中の打ち直し（注記を書く途中で止まった場合など）では、手元に残した同じ URL を使うので、同じ注記を 2 回書かない。
 
-**キーを持つ前景の会話で、工程を通さずに Skill `retrospective` を進めるときは、AI が同じ注記を CLI で書く。** 全文を `gh pr comment` で投稿した後、対象のチケットごとに `ndf tickets note <番号> --kind retro --key <コメントの識別子> --file <「振り返り: <URL>」の 1 行のファイル>` を打つ。由来の鍵は工程の経路と同じ `retro:<コメントの識別子>` になるので、両方の経路で書いても注記は 1 件である。Skill `retrospective` の「辿る経路を作る」（本文に「振り返り:」の行を足す手順）は、`redmine` では行わない。
+**キーを持つ前景の会話で、工程を通さずに Skill `retrospective` を進めるときは、AI が同じ注記を CLI で書く。** 全文を `gh pr comment` で投稿した後、対象のチケットごとに `ndf tickets note <番号> --kind retro --key <コメントの識別子> --file <「振り返り: <URL>」の 1 行のファイル>` を打つ。由来の鍵は工程の経路と同じ `retro:<コメントの識別子>` になるので、両方の経路で書いても注記は 1 件である。Skill `retrospective` の「辿る経路を作る」は、「振り返りへ辿る経路をチケットに作る」と抽象化した語で書き、本文に「振り返り:」の行を足すか種類 `retro` の注記を書くかは、参照文書のセクション 8「振り返りの置き場」が持つ。Skill の本文に `redmine` の分岐は書かない（決定 17）。
 
-**AI が手で閉じる条件を確かめる経路でも、`redmine` では種類 `retro` の注記を見る。** Skill `progress-tracking` には、`close-release` が `not_applicable` を返したときと、デプロイを飛ばした実行で、AI が閉じる条件を確かめる手順がある。その条件 3 は、最終工程が `振り返り` のとき、課題の本文の `振り返り: https://github.com/…` の行を求めている。`redmine` では、この条件 3 を「最後のリリースの記録より後に書いた、種類 `retro` の注記がある」に読み替える。AI は `ndf tickets show <番号>` が返す注記の種類と作成時刻で確かめる。
+**AI が手で閉じる条件を確かめる経路でも、`redmine` では種類 `retro` の注記を見る。** Skill `progress-tracking` には、`close-release` が `not_applicable` を返したときと、デプロイを飛ばした実行で、AI が閉じる条件を確かめる手順がある。その条件 3 は、最終工程が `振り返り` のとき、課題の本文の `振り返り: https://github.com/…` の行を求めている。Skill の本文の条件 3 は「最後のリリースの記録より後に、振り返りへ辿る記録がチケットにある」と抽象化した語で書く。確かめ方は参照文書のセクション 8 が持ち、`redmine` では「最後のリリースの記録より後に書いた、種類 `retro` の注記がある」を、`ndf tickets show <番号>` が返す注記の種類と作成時刻で確かめる。
 
 
 ### 作業の全体のブランチを作るコマンド
@@ -430,7 +478,7 @@ PR の題と本文も、チケットの題と本文の原文から作らない�
 
 **PR が工程の PR かの判定では、`branch_prefix` を設定の履歴とも照らす。** 今の `domains/release/process_pulls.py` は、PR の head を今の設定で見分ける。工程の PR と決まらなければ、PR を開いてからマージ先が指した各コミットの `.ndf/project.json` でも見分け直す（`judge`）。この設計では、各版の設定から、`branch_strategy` に加えて `issues.primary` と `issues.redmine.branch_prefix` も読む。どれかの版で `redmine` かつ head が `<branch_prefix><数字>-` で始まれば、工程の PR とする。ある版の設定を読めないときは、今のとおり「決められない」（`UNDECIDED`）にする。リリース処理は今も版ごとの設定を読んでいるので、読む項目を足すだけである。
 
-**承認の検査・マージ済みの判定・後片付けは、今の設定の接頭辞で判定する。** 管理先の部品の 1 つの関数（「構成要素」のブランチの判定）が答える。`sprint/` で始まる名前と、`redmine` では今の `<branch_prefix><数字>-` で始まる名前を、作業の全体のブランチとする。接頭辞の変更の履歴は読まない。手順書（`references/redmine.md`）には、作業の全体のブランチが残っている間は `branch_prefix` を変えないと書く。`sprint/` を自分で比べているのを 1 つの関数にまとめるのは、名前の違いで承認の検査が外れないためである。
+**承認の検査・マージ済みの判定・後片付けは、今の設定の接頭辞で判定する。** 管理先の部品の 1 つの関数（「構成要素」のブランチの判定）が答える。`sprint/` で始まる名前と、`redmine` では今の `<branch_prefix><数字>-` で始まる名前を、作業の全体のブランチとする。接頭辞の変更の履歴は読まない。参照文書（`references/issue-trackers.md`）のセクション 10「作業の全体のブランチ」に、作業の全体のブランチが残っている間は `branch_prefix` を変えないと書く。`sprint/` を自分で比べているのを 1 つの関数にまとめるのは、名前の違いで承認の検査が外れないためである。
 
 
 ## 処理の流れ
@@ -561,13 +609,14 @@ API キーを使うのは、利用者が `REDMINE_API_KEY` を入れて始めた
 
 ## 決定の記録
 
-決定 1〜16 は [issue-5418-design-decisions.md](./issue-5418-design-decisions.md) にある。決定 7 は欠番である。承認する人が先に確かめるのは、次の 5 つである。
+決定 1〜17 は [issue-5418-design-decisions.md](./issue-5418-design-decisions.md) にある。決定 7 は欠番である。承認する人が先に確かめるのは、次の 6 つである。
 
 - 書き込みごとの承認を求めず、各操作が直接書くこと（決定 3・4）
 - 共通原則の C8 の改め方（決定 6）
 - 工程の記録をチケットの本文に書くこと（決定 9）
 - API キーを渡す範囲（決定 8）
 - GitHub に載せる内容（決定 16）
+- 手順を課題管理ツールを抽象化した語で書き、ツールごとの事情を 1 つの参照文書にまとめること（決定 17）
 
 ## 影響と危険
 
@@ -601,10 +650,12 @@ API キーを使うのは、利用者が `REDMINE_API_KEY` を入れて始めた
 | 用語 | 意味 | 用語集への反映 |
 | --- | --- | --- |
 | Issue の管理先 | Issue かチケットを読み書きする先。`.ndf/project.json` の `issues.primary` が決める | 追加 |
-| 本文の NDF のセクション | NDF が進捗記録と確認の表を書く、Redmine のチケットの本文の末尾の `<pre>` のまとまり。GitHub の Issue の本文の `## 進行` などに当たる | 追加 |
+| 本文の NDF のセクション | チケットの本文のうち、NDF が進捗記録と確認の表を書く部分。GitHub の Issue では本文の `## 進行` などのセクション、Redmine では本文の末尾の `<pre>` のまとまり | 追加 |
 | 書き込みの記録 | 起票と注記ごとに、送ったかと結果を手元に残す記録。応答を受け取れなかった書き込みを打ち直すときに使う | 追加 |
 | チケットのコピー | 前景のコマンドが Redmine から読んで手元に置いた題・本文・状態。キーを持たないプロセスが読む | 追加 |
 | 前景のコマンド | 利用者がキーを入れて起動した会話で、AI がシェルツールで打つか、利用者が端末で打つ `ndf` のコマンド。NDF が起動した AI・レーン・人のいない実行の印の環境変数を持たない | 追加 |
+| チケット | 課題管理ツールの 1 件。GitHub Issues では Issue、Redmine ではチケットを指す。手順の本文はツールによらずこの語で書く | 追加 |
+| 課題管理ツールごとの事情 | GitHub Issues と Redmine で違う、チケットを指す書き方・コマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先などを、セクションごとに並べて持つ参照文書（`skills/development-workflow/references/issue-trackers.md`）。手順はこの文書のセクションを指す | 追加 |
 | 作業の全体のブランチ | 1 回のスプリントの作業を集め、承認ゲートを通ってベースブランチへ入るブランチ。今は `sprint/<名前>` で、課題ごとのブランチ（`feat/issue-<番号>-<名前>`）はここから切る。`redmine` のリポジトリでは `<branch_prefix><番号>-<要約>` も含む | 追加 |
 
 ## テスト設計
@@ -629,7 +680,7 @@ Redmine の応答は差し替える。
 | AC12・I4 | 応答を失った起票と注記を打ち直しても 1 件のまま。初回の送信では探索の GET が 0 回。見つからなければ送り直さずに止まり、`--resend` で送る。起票の探索は状態を問わず作成者と作成日で絞り、5 ページで終えられなければ止まる。キーの利用者が変わった後は、一覧が 0 件でも送り直さない。番号を受け取った後の読み直しの不一致では、打ち直しても `--resend` でも POST しない。状態だけが反映された後の打ち直しで、理由の注記は 1 件のまま | 送る前の識別子の検索を外す。識別子を呼び出しごとの乱数にする。初回でも探す。0 件を「無い」とする。読み直しの不一致を「失敗」にする。理由の注記に識別子を付けない |
 | AC13 | 422 で値を作らず下書きが残り、`--draft` と `--field` で値を足すと起票と状態の変更ができる。表に無い項目と操作が決める項目（`project_id`・`status_id`）を、`--field`・内容のファイル・下書きのどれで渡しても断る。注記の下書きを `create --draft` で使うと止まる | 既定値を入れる。下書きを消す。許可の表を `cli.py` の `--field` だけに当てる |
 
-### 受け入れ条件 14〜25
+### 受け入れ条件 14〜26
 
 | 受け入れ条件・不変条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
@@ -645,6 +696,7 @@ Redmine の応答は差し替える。
 | AC22・I1・I2 | 目立つ値のキーが、出力・書いたファイル・送る本文・子の環境と引数に現れない。`ndf relay spawn` の環境は `REDMINE_API_KEY` を空文字で持ち、`ndf relay run` は最初の会話にも起動し直す会話にもキーを渡さない。NDF が起動した AI とレーンの `ndf` は Redmine へ接続せずに止まる。設定の接続先と違うホストへの転送を追わない。キーは `REDMINE_URL` へだけ送り、`REDMINE_URL` が無いか、設定の `url` と違えば、リクエストを 0 件のまま止まる | 取り出しを外す。伏せ字の対象に足さない。spawn の環境でキーを上書きしない。キーの無いプロセスで接続する。転送を追う。設定の `url` を送り先にする |
 | AC23・AC24・I7 | 今あるテストがすべて通り、`markdown` の値でも今と同じ呼び出しになる | `redmine` 以外を管理先の分岐で変える |
 | AC25 | テストが実際のサーバーへ接続しない | 差し替えを外すと接続の拒否で落ちる |
+| AC26 | 手順の本文に `github` と `redmine` の分岐が無く、ツールごとの事情は参照文書 1 か所にある（文書の確かめ。`grep -rniE 'redmine\|ndf tickets' --include='*.md' plugins/ndf/skills plugins/ndf/agents` の当たりが参照文書だけで、`contracts/worker/kinds.json` の `summary` に `redmine` が無い。`.md` の文言を固定するテストは書かない） | — |
 | GitHub に載せる内容 | cross-review の起票の結果を書き戻す PR のコメントに、Redmine の `errors` の文と題が出ない。設定に `url` を置かないリポジトリでは、PR の本文・コメント・要求仕様書の参照の行に Redmine の URL が出ない。工程が作る PR の題と本文に、チケットの題と本文の原文が出ない（`legacy-refactor` と、`refs` の無いプランを含む）。`--pr-title` が無ければ工程に入らない | 書き戻しに URL か `errors` の文を入れる。`issue_values` がチケットの題と本文を `title`・`body_file` に写す |
 | `Refs` の行 | `redmine` のリポジトリで、`pr.json` と `requirements_refs` が `Refs redmine#<番号>` を書き、`pr.json` の既存の PR の確かめと `referenced_issues` がその行から番号を読む。`github` のリポジトリでは今のとおり `Refs #<番号>` | 書く所か読む所の片方だけを切り替える |
 | 「通した工程」の番号の行 | `redmine` のリポジトリで、`run_lines` が「対象の Issue」と「確認の表」を `redmine#<番号>` で書き、`parse_trailer` がその行から番号とパスを読む。`github` では今のとおり `#<番号>` | `run_lines` か `parse_trailer` の片方だけを切り替える |
@@ -659,7 +711,7 @@ Redmine の応答は差し替える。
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5418 | 実装する | — | `plugins/ndf/src/ndf/core/tracker.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/adapters/http.py`、`plugins/ndf/src/ndf/domains/tickets/__init__.py`、`plugins/ndf/src/ndf/domains/tickets/read.py`、`plugins/ndf/src/ndf/domains/tickets/write.py`、`plugins/ndf/src/ndf/domains/tickets/cli.py`、`plugins/ndf/src/ndf/core/issue_body.py`、`plugins/ndf/src/ndf/cli.py`、`plugins/ndf/src/ndf/adapters/run_log.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/worktree/create.py`、`plugins/ndf/src/ndf/domains/worktree/cli.py`、`plugins/ndf/contracts/schemas/io/worktree.args.schema.json`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/records.py`、`plugins/ndf/src/ndf/progress/issue_values.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/units_criteria.py`、`plugins/ndf/src/ndf/progress/tickets_port.py`、`plugins/ndf/src/ndf/domains/tickets/progress_port.py`、`plugins/ndf/src/ndf/__main__.py`、`plugins/ndf/src/ndf/progress/units_guard.py`、`plugins/ndf/src/ndf/progress/model.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`、`plugins/ndf/src/ndf/progress/plan/report.py`、`plugins/ndf/src/ndf/core/refs/__init__.py`、`plugins/ndf/src/ndf/core/plan/cli.py`、`plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/core/requirements_decide.py`、`plugins/ndf/src/ndf/core/run_trailer_decide.py`、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/contracts/schemas/io/worker.args.schema.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/workflow/stages/retrospective.json`、`plugins/ndf/src/ndf/core/worker_outcome.py`、`plugins/ndf/src/ndf/contracts/worker_kinds.py`、`plugins/ndf/src/ndf/domains/records/requirements_cmd.py`、`plugins/ndf/contracts/templates/pr.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/src/ndf/domains/loop/acceptance.py`、`plugins/ndf/src/ndf/domains/loop/acceptance_release.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/records/cleanup_stage.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/src/ndf/domains/records/issues_conditions.py`、`plugins/ndf/src/ndf/domains/records/issues_cleanup.py`、`plugins/ndf/src/ndf/domains/records/issues_purge.py`、`plugins/ndf/src/ndf/domains/records/issues_quarantine.py`、`plugins/ndf/src/ndf/domains/records/issues_entry.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/release/acceptance_prune.py`、`plugins/ndf/src/ndf/domains/release/record_read.py`、`plugins/ndf/src/ndf/domains/release/process_pulls.py`、`plugins/ndf/src/ndf/domains/materials/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_report.py`、`plugins/ndf/src/ndf/domains/backlog/issues_redmine.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/src/ndf/domains/backlog/actions.py`、`plugins/ndf/src/ndf/domains/backlog/reparent.py`、`plugins/ndf/src/ndf/domains/backlog/settle.py`、`plugins/ndf/src/ndf/domains/backlog/tables.py`、`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`、`plugins/ndf/src/ndf/domains/worktree/cleanup.py`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/schemas/io/tickets.args.schema.json`、`plugins/ndf/contracts/schemas/io/tickets.result.schema.json`、`plugins/ndf/contracts/schemas/io/progress.args.schema.json`、`plugins/ndf/contracts/limits/redmine.request.json`、`plugins/ndf/contracts/data/ndf-common-principles.md`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/development-workflow/references/redmine.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/out-of-scope/SKILL.md`、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/requirements-design/references/spec-template.md`、`plugins/ndf/skills/design/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/merged/SKILL.md`、`plugins/ndf/skills/estimate/references/rules.md`、`plugins/ndf/skills/estimate/SKILL.md`、`plugins/ndf/skills/development-workflow/references/context-window.md`、`plugins/ndf/skills/issue-plan-strategy/SKILL.md`、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/plan-to-spec/SKILL.md`、`plugins/ndf/tests/core/test_tracker.py`、`plugins/ndf/tests/adapters/test_redmine.py`、`plugins/ndf/tests/domains/tickets/test_write.py`、`plugins/ndf/tests/domains/tickets/test_cli.py`、`plugins/ndf/tests/domains/tickets/test_workflow.py`、`plugins/ndf/tests/domains/backlog/test_issues_redmine.py`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-workflow.md` |
+| #5418 | 実装する | — | `plugins/ndf/src/ndf/core/tracker.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/adapters/http.py`、`plugins/ndf/src/ndf/domains/tickets/__init__.py`、`plugins/ndf/src/ndf/domains/tickets/read.py`、`plugins/ndf/src/ndf/domains/tickets/write.py`、`plugins/ndf/src/ndf/domains/tickets/cli.py`、`plugins/ndf/src/ndf/core/issue_body.py`、`plugins/ndf/src/ndf/cli.py`、`plugins/ndf/src/ndf/adapters/run_log.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/worktree/create.py`、`plugins/ndf/src/ndf/domains/worktree/cli.py`、`plugins/ndf/contracts/schemas/io/worktree.args.schema.json`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/records.py`、`plugins/ndf/src/ndf/progress/issue_values.py`、`plugins/ndf/src/ndf/progress/invoke.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/units_criteria.py`、`plugins/ndf/src/ndf/progress/tickets_port.py`、`plugins/ndf/src/ndf/domains/tickets/progress_port.py`、`plugins/ndf/src/ndf/__main__.py`、`plugins/ndf/src/ndf/progress/units_guard.py`、`plugins/ndf/src/ndf/progress/model.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`、`plugins/ndf/src/ndf/progress/plan/report.py`、`plugins/ndf/src/ndf/core/refs/__init__.py`、`plugins/ndf/src/ndf/core/plan/cli.py`、`plugins/ndf/src/ndf/core/issue_docs.py`、`plugins/ndf/src/ndf/core/requirements_decide.py`、`plugins/ndf/src/ndf/core/run_trailer_decide.py`、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/contracts/schemas/io/worker.args.schema.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/workflow/stages/retrospective.json`、`plugins/ndf/src/ndf/core/worker_outcome.py`、`plugins/ndf/src/ndf/contracts/worker_kinds.py`、`plugins/ndf/src/ndf/domains/records/requirements_cmd.py`、`plugins/ndf/contracts/templates/pr.json`、`plugins/ndf/contracts/templates/params.json`、`plugins/ndf/src/ndf/domains/loop/acceptance.py`、`plugins/ndf/src/ndf/domains/loop/acceptance_release.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/records/cleanup_stage.py`、`plugins/ndf/src/ndf/domains/records/issues_cmd.py`、`plugins/ndf/src/ndf/domains/records/issues_conditions.py`、`plugins/ndf/src/ndf/domains/records/issues_cleanup.py`、`plugins/ndf/src/ndf/domains/records/issues_purge.py`、`plugins/ndf/src/ndf/domains/records/issues_quarantine.py`、`plugins/ndf/src/ndf/domains/records/issues_entry.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/release/acceptance_prune.py`、`plugins/ndf/src/ndf/domains/release/record_read.py`、`plugins/ndf/src/ndf/domains/release/process_pulls.py`、`plugins/ndf/src/ndf/domains/materials/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_report.py`、`plugins/ndf/src/ndf/domains/backlog/issues_redmine.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/src/ndf/domains/backlog/actions.py`、`plugins/ndf/src/ndf/domains/backlog/reparent.py`、`plugins/ndf/src/ndf/domains/backlog/settle.py`、`plugins/ndf/src/ndf/domains/backlog/tables.py`、`plugins/ndf/src/ndf/domains/worktree/merged_decide.py`、`plugins/ndf/src/ndf/domains/worktree/cleanup.py`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/schemas/io/tickets.args.schema.json`、`plugins/ndf/contracts/schemas/io/tickets.result.schema.json`、`plugins/ndf/contracts/schemas/io/progress.args.schema.json`、`plugins/ndf/contracts/limits/redmine.request.json`、`plugins/ndf/contracts/data/ndf-common-principles.md`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/development-workflow/references/issue-trackers.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/out-of-scope/SKILL.md`、`plugins/ndf/skills/requirements-design/SKILL.md`、`plugins/ndf/skills/requirements-design/references/spec-template.md`、`plugins/ndf/skills/design/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/backlog-refinement/references/no-work.md`、`plugins/ndf/skills/backlog-refinement/references/overhaul.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/merged/SKILL.md`、`plugins/ndf/skills/estimate/references/rules.md`、`plugins/ndf/skills/estimate/SKILL.md`、`plugins/ndf/skills/development-workflow/references/context-window.md`、`plugins/ndf/skills/issue-plan-strategy/SKILL.md`、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/plan-to-spec/SKILL.md`、`plugins/ndf/tests/core/test_tracker.py`、`plugins/ndf/tests/adapters/test_redmine.py`、`plugins/ndf/tests/domains/tickets/test_write.py`、`plugins/ndf/tests/domains/tickets/test_cli.py`、`plugins/ndf/tests/domains/tickets/test_workflow.py`、`plugins/ndf/tests/domains/backlog/test_issues_redmine.py`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-workflow.md` |
 
 ## 人へ残す判断
 

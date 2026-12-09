@@ -95,7 +95,7 @@ ndf/
   - `limits/redmine.request.json`・`tickets.*.schema.json`
   - `templates/pr.json`・`templates/params.json`・`worker.args.schema.json`・`worker/kinds.json`
   - `schemas/result.schema.json`・`workflow/context.schema.json`・`workflow/stages/retrospective.json`
-- 手順書
+- 手順書（新設の参照文書 `skills/development-workflow/references/issue-trackers.md` と、抽象化した語へ書き換える各 Skill。下の「設定と表・手順書」）
 - テストのファイル
 
 どれを足すかは設計書の「設計の結果」と「内部のデータと定数」（各節）にある。
@@ -143,7 +143,7 @@ ndf/
 | `is_work_branch` | `redmine`、今の接頭辞で `<接頭辞><数字>-` に当たる | `True` |
 | `is_work_branch` | 上のどれにも当たらない | `False`（`redmine` 以外のリポジトリでは、今と同じ答え） |
 
-リリース処理（`process_pulls.classify_with_history`）は、PR を開いてからの版で `issues.primary` が `redmine` だった版の接頭辞でも照らす。手元の判定は今の設定の接頭辞だけを見るので、手順書には、作業の全体のブランチが残っている間は `branch_prefix` を変えないと書く。
+リリース処理（`process_pulls.classify_with_history`）は、PR を開いてからの版で `issues.primary` が `redmine` だった版の接頭辞でも照らす。手元の判定は今の設定の接頭辞だけを見るので、参照文書（`references/issue-trackers.md`）のセクション 10「作業の全体のブランチ」に、作業の全体のブランチが残っている間は `branch_prefix` を変えないと書く。
 
 ### 内部のデータと定数
 
@@ -219,7 +219,7 @@ ndf/
 | `notes` | `journals[].notes` | 改行を LF にそろえ、空の注記を除く | 空の並び |
 | `journals` | `journals[]` | `id`・`user_id`・`created_on`・`notes`（改行を LF にそろえる）・`details`（`property`・`name`・`old_value`・`new_value`。`description` の値も改行を LF にそろえる） | 空の並び |
 | `last_journal_id` | `journals[].id` の最大 | 整数 | `0`（履歴が無い） |
-| `created_on`・`updated_on` | 同じ名前 | そのまま（秒の単位。比べる境目には使わない。`created_on` は Skill `estimate` が実績の経過を読むのに使う） | `None` |
+| `created_on`・`updated_on` | 同じ名前 | そのまま（秒の単位。比べる境目には使わない。`created_on` は、見積もりの手順が参照文書のセクション 3 で実績の経過を読むのに使う） | `None` |
 | `status_id`・`tracker_id`・`priority_id`・`assigned_to_id`・`category_id`・`fixed_version_id`・`project_id` | `status`・`tracker`・`priority`・`assigned_to`・`category`・`fixed_version`・`project` の `id` | 入れ子の `{id, name}` を `id` の整数にする | `None`（値が無い） |
 | `parent_id` | `parent.id` | 整数にする | `None`（親が無い） |
 | `start_date`・`due_date`・`estimated_hours`・`done_ratio` | 同じ名前 | そのまま | `None` |
@@ -961,7 +961,7 @@ ndf/
 
 ## 設定と表・手順書
 
-満たす決定: 決定 6・8・15、受け入れ条件 3・15・18
+満たす決定: 決定 6・8・15・17、受け入れ条件 3・15・18・26
 
 この構成要素は関数を持たない。足す行と項目は次のとおりで、どれも設計書の「入出力のコントラクト」が中身を持つ。
 
@@ -976,17 +976,32 @@ ndf/
 | `contracts/limits/redmine.request.json` | 時間の上限・探索のページの上限 |
 | `contracts/templates/pr.json`・`params.json` | 差し込みの値 `ref_prefix` と、それで切り替える `Refs` の行の書き方・確かめ方・件名の検査（「GitHub に書く参照」） |
 | `contracts/schemas/io/worker.args.schema.json` | `closing-check` の `--ticket`・`--title`・`--body-file` |
-| `contracts/worker/kinds.json` | 作業の定義の欄 `optional_outputs`（結果ファイルにあれば形を確かめて渡し、無くても欠けにしないキー。先頭の `summary` の欄の説明にも足す）。`retrospective` は `outputs` を空のまま、`optional_inputs` に `pr`、`optional_outputs` に `retro_url`（振り返りの全文を投稿した PR のコメントの URL）を持つ。`summary` には、`redmine` では全文を入力の `pr` の PR のコメントへ 1 件投稿して URL を返し、Redmine には書かないことと、決定 16 の公開の制限（チケットの題・本文・注記の原文を書かない。題が要るときは書き直す・チケットは `redmine#<番号>` で指す・設定に `url` が無ければ Redmine の URL を書かない）を足す（設計書の「振り返りの記録」） |
+| `contracts/worker/kinds.json` | 作業の定義の欄 `optional_outputs`（結果ファイルにあれば形を確かめて渡し、無くても欠けにしないキー。先頭の `summary` の欄の説明にも足す）。`retrospective` は `outputs` を空のまま、`optional_inputs` に `pr`、`optional_outputs` に `retro_url`（振り返りの全文を投稿した PR のコメントの URL）を持つ。`summary` には、全文の置き場とチケットへ辿る経路は参照文書のセクション 8「振り返りの置き場」に、全文に載せる内容はセクション 9「GitHub に載せる内容」に従うことを、`redmine` の分岐を書かずに足す（決定 17。`redmine` で入力の `pr` の PR のコメントへ投稿して `retro_url` を返すことは、セクション 8 が持つ。設計書の「振り返りの記録」） |
 | `contracts/schemas/result.schema.json` | `$defs/outputs` の `retro_url`（`https://github.com/<所有者>/<リポジトリ>/pull/<番号>#issuecomment-<識別子>` の形の文字列）。`additionalProperties: false` なので、無いと `require_outputs` が形の違う値と判定する |
 | `contracts/workflow/context.schema.json` | 文脈のキー `retro_url`（同じ形）。工程の値の確かめが閉じた語彙で照らすため |
 | `contracts/workflow/stages/retrospective.json` | `metadata.ndf` の `optional_inputs` に `pr`、`outputs` と `optional_outputs` に `retro_url`。`outputs` に無いと、`plan_runs.finished` が結果の `retro_url` を捨てる |
-| `skills/pr/SKILL.md`・`skills/merged/SKILL.md` | `redmine` では、コミットで `（redmine#<番号>）`、PR の本文で `Refs redmine#<番号>` と書き、`closing-check` に `--ticket` と PR の `--title`・`--body-file` を渡すこと。`merged` は `Refs redmine#<番号>` から課題を拾うこと |
+| `skills/development-workflow/references/issue-trackers.md`（新設） | 課題管理ツールごとの事情の参照文書（決定 17）。目次と各セクションの中身は設計書の「手順と課題管理ツールごとの事情」の表のとおりで、どのセクションも GitHub Issues と Redmine の 2 列で書く。手順の本文で使う語とセクションの対応の表を冒頭に置く。手順の文書の中でこの文書だけが `gh issue` と `ndf tickets` のコマンドを並べ、`redmine` の事情（接続の設定・キーを持つ会話の始め方・工程を通せない起動の形・`branch_prefix` を変えないこと・原文を引用しないこと）を持つ |
+| `contracts/worker/kinds.json` の `requirements`・`design`・`design-detail` | `summary` に、チケットの原文の扱いとチケットを指す書き方は参照文書のセクション 9「GitHub に載せる内容」とセクション 2「チケットを指す書き方」に従うことを足す。`redmine` の分岐は書かない（決定 17）。これらの worker は Skill を読んで書くが、起動指示にもセクションを指す 1 文を載せ、Skill の手順を読み落としても原文を書かないようにする（`retrospective` と同じ扱い） |
 | `contracts/data/ndf-common-principles.md` | C8 の行の改訂（決定 6） |
-| `skills/issue-plan-strategy/SKILL.md`・`skills/issue-plan-strategy/references/parallel-plan.md`・`skills/plan-to-spec/SKILL.md` | GitHub の Issue を番号で直接読む・閉じる手順の `redmine` の分岐。課題を読む `gh issue view <番号>`（`issue-plan-strategy`・`plan-to-spec`）は `ndf tickets show <番号>` で読み、重複を統合して閉じる `gh issue close <番号> --duplicate-of <残す側>`（`parallel-plan.md`）は、残す側への由来の注記と `ndf tickets status <番号> rejected --key <鍵> --note-file <理由>` で閉じる。`redmine` では同じ番号の GitHub の Issue を読まず、閉じない（受け入れ条件 2・不変条件 I5） |
-| `skills/requirements-design/SKILL.md`・`skills/requirements-design/references/spec-template.md`・`skills/design/SKILL.md`・`skills/development-workflow/references/redmine.md` | 決定 16 の、要求仕様書と設計書への公開の制限。今の `requirements-design` の手順 1 と `spec-template.md` の「リクエスト（原文）」の欄は、リクエストの文を原文のまま引用せよと指示している。これを残すと、非公開の Redmine のチケットの本文と注記の原文が、要求仕様書としてそのまま GitHub にコミットされる。そこで次を書く。(1) `requirements-design` の手順 1 と `spec-template.md` の「リクエスト（原文）」の欄に、`redmine` では原文を引用せず、欄にはチケットの参照（`redmine#<番号>`。設定に `url` があればチケットの URL も）と、読んだ日付だけを書くこと。要求と受け入れ条件には、作業に必要な事実を書き直して載せること。「起票者の推定」の欄も、原文を引かずに書き直した条件で書くこと。(2) `design` の手順 3（設計文書を書く）と手順 6（詳細設計を書く）に、`redmine` ではチケットの題・本文・注記の原文を引用せず、書き直した事実と `redmine#<番号>` の参照で書くこと。(3) `redmine.md` に、この制限の全体（要求仕様書・設計書・詳細設計・実装計画・PR・コミット・振り返りのコメントのどれにも原文を載せない・題が要るときは書き直す・設定に `url` が無ければ Redmine の URL を書かない）を書き、各 Skill の 1 行から指す |
-| `contracts/worker/kinds.json` の `requirements`・`design`・`design-detail` | `summary` に、`redmine` では決定 16 の公開の制限（チケットの題・本文・注記の原文を引用しない・「リクエスト（原文）」の欄はチケットの参照にする・`redmine#<番号>` で指す・設定に `url` が無ければ Redmine の URL を書かない）を足す。これらの worker は Skill を読んで書くが、起動指示にも載せて、Skill の分岐を読み落としても原文を書かないようにする（`retrospective` と同じ扱い） |
-| `skills/development-workflow/references/context-window.md`・`skills/estimate/SKILL.md` | GitHub の Issue を番号で直接読む手順の `redmine` の分岐。これを書かないと、`redmine` のリポジトリでも同じ番号の無関係な GitHub の Issue を読み、誤ったモード・worktree・工程や本文を元に作業を進める。`context-window.md` の「状態を戻す」の表では、行 1 の本文の `## 進行` を `gh issue view <番号> --json body` でなく `ndf tickets show <番号>` の結果の `sections` から読む。行 3 の実装の Pull Request は、`closedByPullRequestsReferences` の代わりに、本文に `Refs redmine#<番号>` を持つ PR を `gh pr list --state all --search "redmine#<番号> in:body"` で引く。`estimate` の手順 1 は対象を `ndf tickets show <番号>` で読み、手順 4 は近い課題を `ndf tickets search "<語>"`（閉じたチケットも返す）で探し、手順 5 は実績の作成と完了の時刻を `ndf tickets show` の `created_on`・`closed_on` から、閉じた PR を上と同じ `gh pr list --search` から読む。手順の冒頭の `gh issue view` の例にも、`redmine` ではこの形で読むことを 1 行添える。どちらの文書も、`redmine` では同じ番号の GitHub の Issue を読まない |
-| `skills/development-workflow/references/redmine.md` と各 Skill（`estimate/references/rules.md` を含む） | `redmine` の手順の参照 1 本と、各 Skill からの 1 行。振り返りの全文は記録の PR のコメントに 1 件だけ置き、チケットには工程のコマンドが種類 `retro` の指す注記を書くので「振り返り:」の行を足さないこと（工程を通さないときは `ndf tickets note --kind retro --key <コメントの識別子>` で書く）、`progress-tracking` の手で閉じる条件 3 を `redmine` では「最後のリリースの記録より後の種類 `retro` の注記がある」と書くこと、`gh issue edit --body` の代わりに `ndf tickets show` と `ndf tickets edit` を使うことを書く。キーを入れたシェルからラッパーを通さずに（`command claude` で）起動した会話で工程を進めること、`ndf relay run` が起動した会話（`ndf self install` が置くラッパーで `claude` と打った会話を含む）・並列開発計画のレーン・Factory では工程を通せないことを書く |
+
+**各手順書は、次の表のとおり、GitHub 固有の書き方を抽象化した語と参照文書のセクションへ寄せる（決定 17）。** どの行も `redmine` の分岐を足さない。書き換えた後の手順は、GitHub Issues のリポジトリでも、参照文書の GitHub Issues の列のコマンドで今と同じ操作になる。
+
+| 手順書 | 今の GitHub 固有の書き方 | 書き換えた後の語 | 指すセクション |
+| --- | --- | --- | --- |
+| `skills/development-workflow/SKILL.md` | 範囲外の起票・作業の全体のブランチ（`sprint/<名前>`）の書き方 | 課題管理ツールにチケットを起票する・作業の全体のブランチを作る | 4・10 |
+| `skills/development-workflow/references/context-window.md` | 「状態を戻す」の表の行 1 の `gh issue view <番号> --json body` と、行 3 の `closedByPullRequestsReferences` | チケットの進行を読む・チケットの実装の PR を引く | 3 |
+| `skills/out-of-scope/SKILL.md` | 起票先が開発対象のときの `gh issue list --search`・`gh issue comment`・`gh issue create` | チケットを探す・チケットに由来を残す・課題管理ツールにチケットを起票する（上流のリポジトリへの起票は今のまま） | 4 |
+| `skills/requirements-design/SKILL.md`・`references/spec-template.md` | 手順 1 と「リクエスト（原文）」の欄の原文の引用、題の `（#<番号>）` | チケットの内容を載せる・チケットを指す書き方で書く | 9・2 |
+| `skills/design/SKILL.md` | 手順 3・6 で設計書にチケットの内容を載せる所、closing keywords を書かない理由 | チケットの内容を載せる・チケットを指す書き方で書く | 9・2 |
+| `skills/backlog-refinement/SKILL.md`・`references/no-work.md`・`references/overhaul.md` | `gh issue list --state open`・`gh issue close --reason "not planned"` | チケットを読む・やらないとして閉じる（マイルストーン・sub-issue・ラベルは NDF の語のまま） | 3・6・7 |
+| `skills/progress-tracking/SKILL.md` | `gh issue close --comment`・`gh issue view --json state`・`gh issue reopen`・まとめ用の 1 行目の一覧の `gh issue edit --body-file`・閉じる条件 3 の本文の「振り返り:」の行 | チケットを閉じる・開き直す・チケットの本文を直す・振り返りへ辿る記録がチケットにある | 6・5・8 |
+| `skills/retrospective/SKILL.md` | 本文へ「振り返り:」の行を足す `gh issue view`・`gh issue edit --body-file`、Issue へのコメント | 振り返りを置く・振り返りへ辿る経路をチケットに作る | 8・9 |
+| `skills/worktree/SKILL.md` | `ndf worktree create sprint/<名前>` | 作業の全体のブランチを作る | 10 |
+| `skills/pr/SKILL.md` | コミットの `（#123）`・PR の本文の `Refs #<番号>`・`closing-check` の引数 | チケットを指す書き方で書く | 2 |
+| `skills/merged/SKILL.md` | 本文の `Refs #N` からの拾い方・`gh issue view --json state` | チケットを指す書き方を読む・チケットを読む | 2・3 |
+| `skills/estimate/SKILL.md`・`references/rules.md` | 手順 1 の `gh issue view`・手順 4 の `gh issue list --state closed --search`・手順 5 の `createdAt`・`closedAt`・`rules.md` の `gh issue edit --body-file` | チケットを読む・チケットを探す・チケットの本文を直す | 3・4・5 |
+| `skills/issue-plan-strategy/SKILL.md`・`references/parallel-plan.md` | `gh issue view <num>`・重複の統合の `gh issue close --duplicate-of` | チケットを読む・重複として閉じる | 3・6 |
+| `skills/plan-to-spec/SKILL.md` | 手順 2 の `gh issue view` | チケットを読む | 3 |
 
 ### 単体テストの観点
 

@@ -187,7 +187,8 @@
       "after": [
         "T5",
         "T13",
-        "T9"
+        "T9",
+        "T14"
       ]
     },
     {
@@ -311,37 +312,57 @@
     },
     {
       "id": "T14",
-      "title": "手順書・共通原則・用語を書く",
+      "title": "課題管理ツールごとの事情の参照文書・共通原則・用語を書く",
       "files": [
-        "plugins/ndf/skills/development-workflow/references/redmine.md",
-        "plugins/ndf/skills/development-workflow/SKILL.md",
-        "plugins/ndf/skills/out-of-scope/SKILL.md",
-        "plugins/ndf/skills/requirements-design/SKILL.md",
-        "plugins/ndf/skills/backlog-refinement/SKILL.md",
-        "plugins/ndf/skills/progress-tracking/SKILL.md",
-        "plugins/ndf/skills/retrospective/SKILL.md",
-        "plugins/ndf/skills/worktree/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/issue-trackers.md",
         "plugins/ndf/contracts/data/ndf-common-principles.md",
         "docs/glossary/glossary.json",
         "docs/glossary.md",
-        "docs/glossary/ndf-workflow.md",
-        "plugins/ndf/skills/pr/SKILL.md",
-        "plugins/ndf/skills/merged/SKILL.md",
-        "plugins/ndf/skills/issue-plan-strategy/SKILL.md",
-        "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
-        "plugins/ndf/skills/plan-to-spec/SKILL.md",
-        "plugins/ndf/skills/estimate/references/rules.md"
+        "docs/glossary/ndf-workflow.md"
       ],
-      "lines": 360,
+      "lines": 230,
       "criteria": [
-        "5418:2",
         "5418:15",
-        "5418:18"
+        "5418:18",
+        "5418:26"
       ],
       "after": [
         "T6",
         "T12",
         "T13"
+      ]
+    },
+    {
+      "id": "T17",
+      "title": "各手順書の GitHub 固有の書き方を、抽象化した語と参照文書へ寄せる",
+      "files": [
+        "plugins/ndf/skills/development-workflow/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/context-window.md",
+        "plugins/ndf/skills/out-of-scope/SKILL.md",
+        "plugins/ndf/skills/requirements-design/SKILL.md",
+        "plugins/ndf/skills/requirements-design/references/spec-template.md",
+        "plugins/ndf/skills/design/SKILL.md",
+        "plugins/ndf/skills/backlog-refinement/SKILL.md",
+        "plugins/ndf/skills/backlog-refinement/references/no-work.md",
+        "plugins/ndf/skills/backlog-refinement/references/overhaul.md",
+        "plugins/ndf/skills/progress-tracking/SKILL.md",
+        "plugins/ndf/skills/retrospective/SKILL.md",
+        "plugins/ndf/skills/worktree/SKILL.md",
+        "plugins/ndf/skills/pr/SKILL.md",
+        "plugins/ndf/skills/merged/SKILL.md",
+        "plugins/ndf/skills/estimate/SKILL.md",
+        "plugins/ndf/skills/estimate/references/rules.md",
+        "plugins/ndf/skills/issue-plan-strategy/SKILL.md",
+        "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
+        "plugins/ndf/skills/plan-to-spec/SKILL.md"
+      ],
+      "lines": 260,
+      "criteria": [
+        "5418:2",
+        "5418:26"
+      ],
+      "after": [
+        "T14"
       ]
     },
     {
@@ -470,6 +491,10 @@
         {
           "unit": "完了とクローズ",
           "reason": "完了を返す wait が、完了とクローズが redmine の分岐を足す with_purge を呼ぶ"
+        },
+        {
+          "unit": "参照文書",
+          "reason": "作業の定義の summary が参照文書の節を指す"
         }
       ]
     },
@@ -526,22 +551,34 @@
       ]
     },
     {
-      "name": "手順書",
+      "name": "参照文書",
       "tasks": [
         "T14"
       ],
       "after": [
         {
           "unit": "tickets のコマンド",
-          "reason": "手順書が ndf tickets のサブコマンドを書く"
+          "reason": "参照文書が ndf tickets のサブコマンドを書く"
         },
         {
           "unit": "ブランチ",
-          "reason": "手順書が worktree create --ticket --summary を書く"
+          "reason": "参照文書が worktree create --ticket --summary を書く"
         },
         {
           "unit": "GitHub への参照",
-          "reason": "手順書が GitHub に書く参照の形を書く"
+          "reason": "参照文書が GitHub に書く参照の形を書く"
+        }
+      ]
+    },
+    {
+      "name": "手順の抽象化",
+      "tasks": [
+        "T17"
+      ],
+      "after": [
+        {
+          "unit": "参照文書",
+          "reason": "手順が参照文書の節を指す"
         }
       ]
     },
