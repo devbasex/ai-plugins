@@ -6,10 +6,12 @@
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
 
+from ndf import identity
 from ndf.progress import lane, plan, store
 from ndf.progress.lane import launch
 from ndf.progress.plan import run, run_decide
@@ -19,6 +21,15 @@ from plan_decls import decl as _decl
 from plan_decls import doc as _doc
 
 POLICY = Policy(poll=30.0, attempts=2)
+GOAL_HEAD = f"/goal /ndf:development-workflow #1 -- {launch.GOAL_END}。"
+
+
+def plugin_entry(root):
+    """名前 `ndf` の `plugin.json` を持つプラグインの根を作り、その `bin/ndf` を返す（`installed_entry` が選ぶ起動先）。"""
+    manifest = identity.manifest_path(root)
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"name": "ndf", "version": root.name}), encoding="utf-8")
+    return identity.entrypoint(root)
 
 
 @pytest.fixture(autouse=True)
@@ -201,7 +212,8 @@ def delivering(opened, progress_url, root, tmp_path, monkeypatch):
 
     monkeypatch.setattr(run.delivery, "to_wrapper", to_wrapper)
     monkeypatch.setattr(launch, "replace", replace)
-    monkeypatch.setattr(launch, "installed_entry", lambda cwd: tmp_path / "bin" / "ndf")
+    entry = plugin_entry(tmp_path / "cache" / "1.0.0")
+    monkeypatch.setattr(launch, "installed_entry", lambda cwd: entry)
     pid = _create(opened, _doc(_decl("a", [[1]])))
     with store.transaction(opened) as conn:
         view, _ = lane.read_plan(conn, pid)
@@ -210,7 +222,7 @@ def delivering(opened, progress_url, root, tmp_path, monkeypatch):
     def step(request, row, close=False):
         return run.deliver.__wrapped__(spec, request, "a", row, close)
 
-    return SimpleNamespace(pid=pid, seen=seen, step=step)
+    return SimpleNamespace(pid=pid, seen=seen, step=step, entry=entry)
 
 
 def _request(st, pid, key):
@@ -228,6 +240,7 @@ def test_4304_a_wrapper_with_the_question_open_gets_the_answer_on_the_screen_and
     ((lane_name, tool_use_id, line),) = delivering.seen["answer"]
     assert (lane_name, tool_use_id) == ("a", "t-1") and f"ndf lanes row resumed {sid}" in line
     assert delivering.seen["replace"] == []
+    assert not line.startswith("/goal")
     assert _request(opened, delivering.pid, key)[0].delivered == "screen"
 
 
@@ -240,7 +253,21 @@ def test_4304_a_lane_without_the_question_open_is_relaunched_with_the_answer(ope
     assert got["ok"] is True and got["via"] == "launch"
     ((lane_name, first, seated),) = delivering.seen["replace"]
     assert lane_name == "a" and seated is True and f"ndf lanes row resumed {sid}" in first and "A 案" in first
+    assert first.startswith(GOAL_HEAD) and "/goal" not in first[len(GOAL_HEAD) :]
     assert _request(opened, delivering.pid, key)[0].delivered == "launch"
+
+
+def test_4261_a_batched_release_result_relaunches_the_lane_with_the_goal_line(opened, delivering):
+    """まとめたリリースの結果は質問への回答ではないので画面へ渡せず、起動し直しの入力が `/goal` コマンドの行で始まる。"""
+    with store.transaction(opened) as conn:
+        sid = _start(conn, delivering.pid, "a", "r1")
+        key = plan.open_request(conn, delivering.pid, {"lane": "a", "kind": "release"}, "リリースしたい", "workflow")
+        plan.record_release(conn, delivering.pid, [key], plan.ReleaseAnswer(plan.RELEASED, "出した", "10.28.0", "https://github.com/o/r/pull/900"))
+    row = _request(opened, delivering.pid, key)[1].key
+    got = delivering.step(key, row)
+    assert got["ok"] is True and got["via"] == "launch" and delivering.seen["answer"] == []
+    ((_, first, _),) = delivering.seen["replace"]
+    assert first.startswith(GOAL_HEAD) and "まとめたリリースの結果" in first and f"ndf lanes row resumed {sid}" in first
 
 
 def test_4304_an_answer_put_on_the_screen_once_is_redelivered_by_relaunching(opened, delivering):
