@@ -479,12 +479,12 @@ plugins/ndf/
 - `go_back`
   - 事前条件: `argv` は `lanes keep <計画> --lock-fd <fd>`
   - 保留の回数: `go_back` は、計画の記録の `hold.json` を読み、上限の設定のファイルの値と一緒に `upgrade_handoff.next_hold` へ渡し、返った保留を `write_hold` で書く。回数と時刻の規則は、`keep_upgrade.save_hold` と同じ `next_hold` だけが持ち、`go_back` には書かない。`next_hold` は標準ライブラリだけで動くので、依存の仮想環境の無い `keep_back.py` からも呼べる
-- `next_hold` の規則
+  - 事後条件: 戻れるときは、`hold.json` を書いた後に同じ引数で N の `bin/ndf` に置き換わる。`execv` へ渡す環境は、M の `bin/ndf` が書いた値（`CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` など）を含まず、`NDF_CALLER_*` の写しも含まない
+  - 副作用: `hold.json`・`run.log`・標準出力と標準エラーの付け替え・`execv`
+- `next_hold`（前の保留から次の保留を作る。値を返すだけで、ファイルの読み書きも `execv` もしない。`hold.json` を読み書きするのは呼び手の `save_hold` と `go_back` である）
   - `prev` の `version` が `version` と同じなら、`failures` に 1 を足し、`attempt` と移行元（`origin_root`・`origin_entry`・`origin_version`）を `prev` から引き継ぐ。`prev` が無い・別のバージョンなら、`failures` を 1 にし、引数の `attempt` と `origin` を使う
   - `failures` が `attempts` に達していなければ、`retry_at` を `now + retry_seconds(seconds, max_seconds, failures)` にする。達していれば `capped` を真にし、`retry_at` を書かない
   - `cause` は今回の失敗の種類に置き換える
-  - 事後条件: 戻れるときは、`hold.json` を書いた後に同じ引数で N の `bin/ndf` に置き換わる。`execv` へ渡す環境は、M の `bin/ndf` が書いた値（`CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` など）を含まず、`NDF_CALLER_*` の写しも含まない
-  - 副作用: `hold.json`・`run.log`・標準出力と標準エラーの付け替え・`execv`
 
 詳細設計で決めた扱いは次のとおりである。
 
@@ -552,7 +552,7 @@ plugins/ndf/
 | `process_started`・`ndf_command`・`same_lock_fd` | 自分の pid・本物の形の引数 | `/proc` が無い経路・`start.py` が末尾 | 無い pid・閉じた fd |
 | `write_private`・`handoff_path`・`read_handoff`・`read_hold`・`write_hold`・`retry_seconds`・`log_line` | 往復 | 期限ちょうど・頭打ち | 壊れた JSON・書けない |
 | `next_hold` | 同じバージョンの前の保留で `failures` が 1 増え、`attempt` と移行元を引き継ぐ | 無い・別のバージョンの前の保留で 1 から・`attempts - 1` から `attempts` になると `capped` で `retry_at` が無い | 壊れた前の保留（数でない `failures`）は無いものとして扱う |
-| `go_back`・`main`・`run_guarded` | 同じ M の `hold.json` があれば `failures` に 1 を足し、無ければ 1 で書く。`go_back` → 移り直し（`arrive` が回数を引き継ぐ）→ `go_back` を `attempts` 回繰り返すと `capped` になり、N は打ち直さない。偽の `execv` へ同じ引数。`execv` の環境に M の `CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` と `NDF_CALLER_*` が無く、呼び出し元の値がある | ループに入った直後の例外・`NDF_CALLER_*` が無い環境（何も戻さない）・`run_guarded` の経路では `version_env.apply` の前の環境を渡す | 照合の外れ・`execv` の失敗 |
+| `go_back`・`main`・`run_guarded` | 読んだ `hold.json` を `next_hold` へ渡し、返った保留を `write_hold` で書く（回数の増え方の場合分けは `next_hold` の行だけで確かめる）。`go_back` → 移り直し（`arrive` が回数を引き継ぐ）→ `go_back` を `attempts` 回繰り返すと `capped` になり、N は打ち直さない。偽の `execv` へ同じ引数。`execv` の環境に M の `CLAUDE_PLUGIN_ROOT`・`UV_PROJECT_ENVIRONMENT`・`PYTHONPATH` と `NDF_CALLER_*` が無く、呼び出し元の値がある | ループに入った直後の例外・`NDF_CALLER_*` が無い環境（何も戻さない）・`run_guarded` の経路では `version_env.apply` の前の環境を渡す | 照合の外れ・`execv` の失敗 |
 | `stop_sync_failed` | `lanes keep` で出力が載らない | ほかの引数は今の理由 | `python3` の失敗 |
 | `run`（`keep`）・`hold_lock` | ループの後に排他を閉じる | `cli.main` を通して `_Keeper.__init__` の `SQLAlchemyError` と `arrive` の例外を起こし、例外とその traceback が解放された後（`gc.collect()` の後）に、`--lock-fd` のディスクリプタが開いていて `same_lock_fd` の照合を通る。例外を保持したまま調べるテストにしない | `--lock-fd` が無い起動は今のまま閉じる |
 
