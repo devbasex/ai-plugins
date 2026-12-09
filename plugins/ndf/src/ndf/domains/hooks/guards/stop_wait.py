@@ -164,9 +164,12 @@ def _lane_signal(ctx, svc, key: str) -> Verdict:
         # 上限は束ね役が通して待ちの知らせを書く。モデルを呼ばない
         return _result(None, "skip:limit", True)
     text = reply_judge.judge_text(ctx.last_reply, ctx.reply_code_lines, int(reply_judge.judge_setting("max_chars")))
-    if _quick_skip(ctx, svc, text, background=False) is not None or _seconds(ctx, svc) < MIN_SECONDS:
+    if _quick_skip(ctx, svc, text, background=False) is not None:
         return _result(None, "rule:lane_unsure", True)
-    judge, wait, judged = _ask(svc, text, _seconds(ctx, svc))
+    seconds = _seconds(ctx, svc)
+    if seconds < MIN_SECONDS:
+        return _result(None, "rule:lane_unsure", True)
+    judge, wait, judged = _ask(svc, text, seconds)
     if judge != "model":
         return _result(None, "rule:lane_unsure", True, judged)
     return _result(None, judge, True, judged) if wait else _lane_pass(svc, key, judge, judged)
