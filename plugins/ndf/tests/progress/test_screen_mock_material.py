@@ -76,6 +76,53 @@ def test_a_shared_store_shows_the_count_of_notes_instead_of_the_text():
     assert f"![一覧（PC）]({url('issues/5459/mock/list-pc.png')})" in lines
 
 
+def test_image_blocks_are_separated_by_one_blank_line_and_notes_follow_them():
+    sp, pc = (url("issues/5459/mock/list-sp.png"), url("issues/5459/mock/list-pc.png"))
+    assert asking.mock_lines(mock(), HEAD) == [
+        "### 一覧（スマートフォン）",
+        "",
+        f"![一覧（スマートフォン）]({sp})",
+        "",
+        "### 一覧（PC）",
+        "",
+        f"![一覧（PC）]({pc})",
+        "",
+        "- 測定の外れ: 戻るボタンが 40px",
+    ]
+
+
+def test_images_without_notes_end_with_the_last_image_and_no_trailing_blank():
+    sp, pc = (url("issues/5459/mock/list-sp.png"), url("issues/5459/mock/list-pc.png"))
+    assert asking.mock_lines(mock(notes=[]), HEAD) == [
+        "### 一覧（スマートフォン）",
+        "",
+        f"![一覧（スマートフォン）]({sp})",
+        "",
+        "### 一覧（PC）",
+        "",
+        f"![一覧（PC）]({pc})",
+    ]
+
+
+def test_a_single_image_without_notes_has_no_trailing_blank():
+    one = [{"alt": "詳細", "path": "issues/5459/mock/detail.png"}]
+    assert asking.mock_lines(mock(images=one, notes=[]), HEAD) == [
+        "### 詳細",
+        "",
+        f"![詳細]({url('issues/5459/mock/detail.png')})",
+    ]
+
+
+def test_notes_without_images_are_only_the_bullets():
+    assert asking.mock_lines(mock(images=[]), HEAD) == ["- 測定の外れ: 戻るボタンが 40px"]
+    assert asking.mock_lines(mock(images=[]), HEAD, private=False) == ["- 理由の行 1 件（PR で見る）"]
+
+
+def test_a_shared_store_puts_the_count_after_the_blank_line_of_the_last_image():
+    lines = asking.mock_lines(mock(), HEAD, private=False)
+    assert lines[-3:] == [f"![一覧（PC）]({url('issues/5459/mock/list-pc.png')})", "", "- 理由の行 1 件（PR で見る）"]
+
+
 @pytest.mark.parametrize("head", [OTHER, None])
 def test_images_checked_on_another_head_are_not_shown(head):
     lines = asking.mock_lines(mock(), head)
