@@ -24,7 +24,7 @@
 | `src/ndf/progress/plan/keep_leftover.py`（新設） | 残った耐久ワークフローを照合して止める。`judge`・`look`・`stop_tree`・`remaining` |
 | `src/ndf/progress/plan/keep_output.py`（新設） | 確かめの期間の子の出力を受けて分類する。`open_capture`・`relay_tail`・`classify` |
 | `src/ndf/progress/plan/keep_upgrade.py`（新設） | 移行・保留・`lanes status` の項目。`Upgrade`・`arrive`・`child_env`・`save_hold`・`find_keeper`・`formats_for` |
-| `src/ndf/progress/plan/keep.py` | `probe`・`_popen_run`・`_run_down_told`・`_observe_child`・`_hand_start`・`_hand_tell`・`_hand_migrate` を変える。`_hand_stop_leftover`・`_hand_fall_back`・`_hand_retry_new`・`_hand_settle` を新設し、`_stop_child`・`_read_outcome` を消す |
+| `src/ndf/progress/plan/keep.py` | `probe`・`_popen_run`・`_run_down_told`・`_observe_child`・`_hand_start`・`_hand_tell`・`_hand_migrate`・`run` を変える。`_hand_stop_leftover`・`_hand_fall_back`・`_hand_retry_new`・`_hand_settle` を新設し、`_stop_child`・`_read_outcome` を消す |
 | `src/ndf/progress/plan/keep_decide.py` | `needs_probe`・`decide`・`_exited`・`_probed` を変え、`_no_child` を新設する。メジャーの違いで移らない判断と、残りを止める手・N での継続の判断を足す（決定 4・決定 6） |
 | `src/ndf/progress/plan/cli.py` | `_cmd_keep`・`_cmd_run` の入口で環境をそろえる。`_cmd_status` に `major`・`hold` の項目と `handoff.json` の書き込みを足す |
 | `src/ndf/progress/plan/run_upgrade.py`（新設） | 耐久ワークフローの記録の行と合図の送信。`first_execution`・`entered`・`failed_before_resume`・`signal_lanes` |
@@ -127,8 +127,8 @@
 
 ### Task 10: M の見守りプロセスが入口で失敗したら N へ戻る
 
-- **対象ファイル:** `plugins/ndf/bin/ndf`・`plugins/ndf/bin/start.py`・`plugins/ndf/bin/keep_back.py`・`plugins/ndf/tests/bin/test_start.py`
-- **変更内容:** `bin/ndf` は `lanes keep`・`lanes run` の依存の用意の失敗で uv の出力を載せず、`deps_missing` と終了コードだけを返す。`lanes keep <計画> --lock-fd <fd>` なら `keep_back.py` へ `exec` する。`start.py` は `lanes keep` の入口の例外を受け、照合の合う `handoff.json` があれば `hold.json` を書いて N へ戻る（決定 6 の 4、決定 8）
+- **対象ファイル:** `plugins/ndf/bin/ndf`・`plugins/ndf/bin/start.py`・`plugins/ndf/bin/keep_back.py`・`plugins/ndf/src/ndf/progress/plan/keep.py::run`・`plugins/ndf/tests/bin/test_start.py`
+- **変更内容:** `bin/ndf` は `lanes keep`・`lanes run` の依存の用意の失敗で uv の出力を載せず、`deps_missing` と終了コードだけを返す。`lanes keep <計画> --lock-fd <fd>` なら `keep_back.py` へ `exec` する。`start.py` は `lanes keep` の入口の例外を受け、照合の合う `handoff.json` があれば `hold.json` を書いて N へ戻る（決定 6 の 4、決定 8）。`keep.run` は、ループに入る前の例外では排他のディスクリプタを閉じずに上げ、戻りの `execv` の前に継承する設定へ戻す。戻る前に、環境を `NDF_CALLER_*` から呼び出し元の値へ戻す（`run_guarded` の経路では `version_env.apply` の前の写しを使う）
 - **満たす受け入れ条件:** 5383:6・5383:14
 - **進め方:** 失敗するテスト（設計書のテスト設計の 6・決定 8 の `bin/ndf` の行、14・決定 6 の入口の例外と依存の用意の失敗の行。`execv` と uv は偽の口で与える）→ 通す最小の実装 → 整理
 
