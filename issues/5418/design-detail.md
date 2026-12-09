@@ -250,6 +250,7 @@ ndf/
 | `Client.*` | `RedmineError("auth" / "forbidden" / "not_found", status)` | 401・403・404 | 状態の番号 | 呼び出し元へ返す | HTTP の状態とチケット番号 | 読み取りでは、呼び出し側（`read.py`）がそのチケットのコピーを消す |
 | `Client.create`・`update` | `RedmineError("rejected", 422, errors)` | 入力の拒否 | 状態の番号と `errors` | 呼び出し元へ返す | Redmine が返した `errors` の文 | 内容は下書きに残る。`create --draft --field` で値を足して送り直せる |
 | `Client.*` | `RedmineError("timeout" / "connect")` | `request_json` が `(0, None)` を返した | 返り値 | 呼び出し元へ返す。書く処理は、`on_send` が呼ばれたかどうかで扱いを分ける | 時間の上限の秒と、起票と注記の識別子 | 打ち直したときに扱う |
+| `Client.*` | `RedmineError("too_large")` | 応答の本文が `redmine.request` の `max_bytes`（16 MiB）を超え、`request_json` が `(BODY_TOO_LARGE, None)` を返した（注記の多いチケットの `include=journals`・本文込みの 100 件のページ） | 返り値 | 呼び出し元へ返す。時間切れ（`timeout`）と取り違えない | 上限のバイト数と、上限を持つ方針の名前 | 打ち直しても同じ。上限を見直すまで止まる |
 | `Client.*` | `RedmineError("redirect")` | 3xx | 状態の番号 | 呼び出し元へ返す | 状態と、`url` を確かめる案内 | 転送先へキーを送らない |
 | `Client.*` | `RedmineError("server", status)` | 5xx | 状態の番号 | 呼び出し元へ返す。書く処理は、`on_send` が呼ばれていれば結果不明として扱う（下の `write.py`） | 状態の番号 | 読み取りは打ち直せる |
 | `Client.create` | `RedmineError("no_id")` | 201 だが応答の本文から `issue.id` を読めない | 応答の本文 | 呼び出し元へ返す。書く処理は結果不明として扱う | 起票の識別子 | 打ち直したときに `write.resolve_unknown` が探す |

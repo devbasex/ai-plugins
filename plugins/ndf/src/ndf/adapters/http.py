@@ -284,6 +284,8 @@ def fetch_body(
 # ---- request_json ----
 
 _BODY_MAX = 1024 * 1024  # request_json が読む本文の上限（バイト）
+# `RequestOptions.max_bytes` を渡した呼び出しで、本文が上限を超えたときの状態（時間切れ・接続の失敗の 0 と分ける）
+BODY_TOO_LARGE = -2
 _USER_AGENT = "ndf-claude-accounts"
 
 Resolve = Callable[..., Any]
@@ -524,7 +526,9 @@ class RequestOptions:
     `transport` はテストが渡す httpx の転送（期限の層とプロキシを通らない）、`hooks` はヘッダーの書き込みの前後の手。
     `send_timeout` は要求のヘッダーを書き始めてから応答を読み終えるまでの上限で、渡すと `timeout` は接続
     （名前解決・TCP・プロキシ・TLS）までの上限になる（更新の POST。#5215 の決定 6 の段階 5）。
-    `strict_json` を偽にすると、本文の文字列に生の制御文字（`\x01` など）が混ざった JSON も読む（Redmine の応答。#5418）。"""
+    `strict_json` を偽にすると、本文の文字列に生の制御文字（`\x01` など）が混ざった JSON も読む（Redmine の応答。#5418）。
+    `max_bytes` を渡すと、読む本文の上限をその値にし、超えたら `(0, None)` でなく `(BODY_TOO_LARGE, None)` を返す
+    （打ち直しても同じになる失敗を、時間切れと取り違えさせない。#5418）。"""
 
     body: dict[str, Any] | None = None
     before_send: Callable[[], str | None] | None = None
@@ -532,6 +536,7 @@ class RequestOptions:
     hooks: SendHooks | None = None
     send_timeout: float | None = None
     strict_json: bool = True
+    max_bytes: int | None = None
 
 
 _NO_OPTIONS = RequestOptions()
@@ -603,7 +608,8 @@ def request_json(
     応答を読み終えるまでは `send_timeout`）。環境変数のプロキシ（`HTTPS_PROXY`・`NO_PROXY` など）に従い、
     プロキシ越しの往復も同じ期限で縛る。転送は追わない（3xx はその状態を返し、転送先へ見出しを送らない）。
     接続先に当たるプロキシの設定だけを組み（`_env_proxy`）、その設定が使えなければ（読めない URL を含む）直接つながず `(0, None)`。
-    期限に達した・接続・URL の失敗・見出しに送れない値がある・本文が 1 MiB を超えたときは `(0, None)`、
+    期限に達した・接続・URL の失敗・見出しに送れない値がある・本文が 1 MiB を超えたときは `(0, None)`
+    （`options.max_bytes` を渡せば上限はその値で、超えたときは `(BODY_TOO_LARGE, None)`）、
     本文が読めない・JSON の object でなければ `(状態, None)`。
     `options.before_send` は接続の前に呼び、文字列（送らない理由）が返れば送らずに `(-1, None)`。
     `options.hooks.on_start` がヘッダーを書き始める直前に理由を返したときも、ヘッダーを書かずに `(-1, None)`。
@@ -637,13 +643,13 @@ def request_json(
             httpx.Client(transport=transport, timeout=timeout, follow_redirects=False, event_hooks={"request": [hook]}) as client,
             client.stream(method, url, headers=hdrs, json=options.body) as resp,
         ):
-            raw = _read_capped(resp)
+            raw = _read_capped(resp, _BODY_MAX if options.max_bytes is None else options.max_bytes)
     except _NotSent:
         return -1, None
     except (httpx.RequestError, httpx.InvalidURL, UnicodeEncodeError):
         return 0, None
     if raw is None:
-        return 0, None
+        return (0 if options.max_bytes is None else BODY_TOO_LARGE), None
     try:
         data = json.loads(raw, strict=options.strict_json)
     except (ValueError, RecursionError):
@@ -652,13 +658,13 @@ def request_json(
     return resp.status_code, data if isinstance(data, dict) else None
 
 
-def _read_capped(resp: httpx.Response) -> bytes | None:
-    """本文を `_BODY_MAX` まで読む。超えれば None。"""
+def _read_capped(resp: httpx.Response, cap: int) -> bytes | None:
+    """本文を `cap` バイトまで読む。超えれば None。"""
     parts: list[bytes] = []
     size = 0
     for chunk in resp.iter_bytes():
         size += len(chunk)
-        if size > _BODY_MAX:
+        if size > cap:
             return None
         parts.append(chunk)
     return b"".join(parts)

@@ -203,6 +203,22 @@ def test_ticket_no_response_after_send_is_timeout() -> None:
     assert "秒" in str(info.value)
 
 
+def test_request_json_body_over_max_bytes_is_distinct_from_timeout() -> None:
+    options = http.RequestOptions(transport=_serve_body(b'{"a": "' + b"x" * 64 + b'"}'), max_bytes=16)
+    assert http.request_json("GET", URL + "/x", {}, 5, options) == (http.BODY_TOO_LARGE, None)
+
+
+def test_ticket_body_over_limit_is_too_large_not_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    real = redmine.limits.value
+    monkeypatch.setattr(redmine.limits, "value", lambda name, key: 64 if key == "max_bytes" else real(name, key))
+    journals = [{"id": i, "user": {"id": 7}, "notes": "長い注記" * 10, "created_on": "t", "details": []} for i in range(5)]
+    client, _ = _client(lambda request: _json(200, {"issue": _raw_issue(journals=journals)}))
+    with pytest.raises(redmine.RedmineError) as info:
+        client.ticket(5)
+    assert info.value.kind == "too_large"
+    assert info.value.sent is True
+
+
 def test_no_key_does_not_send() -> None:
     client, transport = _client(lambda request: _json(200, {"issue": _raw_issue()}), key=None)
     with pytest.raises(redmine.RedmineError) as info:
