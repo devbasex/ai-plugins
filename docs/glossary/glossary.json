@@ -7988,6 +7988,42 @@
       "source": "plugins/ndf/skills/tdd-cycle/references/external-dependencies.md"
     },
     {
+      "term": "シャード",
+      "context": "ndf-ci-test",
+      "meaning": "テストを並列に走らせるために分けた 1 つ分。CI では 1 つのジョブが 1 つのシャードを走らせ、割り当ての粒度はテストのファイルである",
+      "pending_source": "issues/5455/design.md"
+    },
+    {
+      "term": "集約ジョブ",
+      "context": "ndf-ci-test",
+      "meaning": "すべてのシャードの結果をまとめて 1 つの結論を出すジョブ。必須のチェックの名前はこのジョブの名前だけにする",
+      "pending_source": "issues/5455/design.md"
+    },
+    {
+      "term": "実測秒の表",
+      "context": "ndf-ci-test",
+      "meaning": "テストのファイルごとの実測の秒数を持つ表。シャードへの割り当ての重さに使い、JUnit XML から作る",
+      "pending_source": "issues/5455/design.md"
+    },
+    {
+      "term": "件数の突き合わせ",
+      "context": "ndf-ci-test",
+      "meaning": "収集したテストの総件数と、全シャードが走らせた件数の合計を比べ、違えば止めること",
+      "pending_source": "issues/5455/design.md"
+    },
+    {
+      "term": "サービスコンテナ",
+      "context": "ndf-ci-test",
+      "meaning": "GitHub Actions のジョブが、ワークフローの `services:` で定義して立てるコンテナ",
+      "pending_source": "issues/5455/design.md"
+    },
+    {
+      "term": "移行済みイメージ",
+      "context": "ndf-ci-test",
+      "meaning": "移行（マイグレーション）を適用した DB を作り込んだコンテナのイメージ。タグは作り込みの手順・DB のバージョン・移行ファイルの内容から決める",
+      "pending_source": "issues/5455/design.md"
+    },
+    {
       "term": "収集の確かめ",
       "context": "ndf-cross-refactoring",
       "meaning": "cross-refactoring が、足したテストを全体の実行が収集するかを suite の `collect_command` で確かめる工程。成功と読む終了コードは suite の設定から読み、設定が無ければ 0 だけ",
@@ -9249,56 +9285,56 @@
       "context": "ndf-workflow",
       "meaning": "Issue かチケットを読み書きする先。.ndf/project.json の issues.primary が決める",
       "source": "",
-      "pending_source": "issues/issue-5418-design.md"
+      "pending_source": "issues/5418/design.md"
     },
     {
       "term": "本文の NDF のセクション",
       "context": "ndf-workflow",
       "meaning": "チケットの本文のうち、NDF が進捗記録と確認の表を書く部分。GitHub の Issue では本文の `## 進行` などのセクション、Redmine では本文の末尾の `<pre>` のまとまり",
       "source": "",
-      "pending_source": "issues/issue-5418-design.md"
+      "pending_source": "issues/5418/design.md"
     },
     {
       "term": "書き込みの記録",
       "context": "ndf-workflow",
       "meaning": "Redmine への起票と注記ごとに、送ったかと結果を手元に残す記録。応答を受け取れなかった書き込みをやり直すときに使う",
       "source": "",
-      "pending_source": "issues/issue-5418-design.md"
+      "pending_source": "issues/5418/design.md"
     },
     {
       "term": "チケットのコピー",
       "context": "ndf-workflow",
       "meaning": "前景のコマンドが Redmine から読んで手元に置いた題・本文・状態。API キーを持たないプロセスが読む",
       "source": "",
-      "pending_source": "issues/issue-5418-design.md"
+      "pending_source": "issues/5418/design.md"
     },
     {
       "term": "前景のコマンド",
       "context": "ndf-workflow",
       "meaning": "利用者がキーを入れて起動した会話で AI がシェルツールで打つか、利用者が端末で打つ `ndf` のコマンド。会話の中のサブエージェントが打つものも含む。`ndf relay run` が起動した会話（最初の会話と、ラッパーのシェル関数を通して `claude` と打って始めた会話を含む）、NDF が起動した AI、レーン、人のいない実行で打つものは含まない",
       "source": "",
-      "pending_source": "issues/issue-5418-design.md"
+      "pending_source": "issues/5418/design.md"
     },
     {
       "term": "チケット",
       "context": "ndf-workflow",
       "meaning": "課題管理ツールの 1 件。GitHub Issues では Issue、Redmine ではチケットを指す。手順の本文はツールによらずこの語で書く",
       "source": "",
-      "pending_source": "issues/issue-5418-design.md"
+      "pending_source": "issues/5418/design.md"
     },
     {
       "term": "課題管理ツールごとの事情",
       "context": "ndf-workflow",
       "meaning": "GitHub Issues と Redmine で違う、チケットを指す書き方・コマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先などを、セクションごとに並べて持つ参照文書。手順はこの文書のセクションを指す",
       "source": "",
-      "pending_source": "issues/issue-5418-design.md"
+      "pending_source": "issues/5418/design.md"
     },
     {
       "term": "作業の全体のブランチ",
       "context": "ndf-workflow",
       "meaning": "1 回のスプリントの作業を集め、承認ゲートを通ってベースブランチへ入るブランチ。今は `sprint/<名前>` で、Issue ごとのブランチ（`feat/issue-<番号>-<名前>`）はここから切る。`redmine` のリポジトリでは `<branch_prefix><番号>-<要約>` も含む",
       "source": "",
-      "pending_source": "issues/issue-5418-design.md"
+      "pending_source": "issues/5418/design.md"
     },
     {
       "term": "信頼の境界と失敗の形",
