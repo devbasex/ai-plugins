@@ -179,11 +179,13 @@ graph TD
 | 6 | 本番ブランチ宛てでない PR では、今と同じく `not_applicable` で終え、状態を付けない | 本番ブランチ宛てでない PR を止まりや承認の判定へ回すと落ちる |
 | 決定 1 の範囲 | 上限による 403（再試行の目安あり）は、今と同じく `infra_wait` になる | 403 をすべて権限の不足にすると落ちる |
 
+関数の置き場所・仕様・異常系・単体テストの観点は [詳細設計](./issue-5107-design-detail.md) にある。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5107 | 実装する | — | `plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/github_limits.py`、`plugins/ndf/src/ndf/domains/release/record.py`、`plugins/ndf/src/ndf/domains/release/land.py`、`plugins/ndf/src/ndf/domains/release/land_outcome.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/domains/release/record_unversioned.py`、`.github/workflows/release-cd.yml`、`.github/workflows/ndf-release-reusable.yml`、`plugins/ndf/tests/domains/release/test_release_steps_cli.py`、`plugins/ndf/tests/domains/release/test_release_approval.py` |
+| #5107 | 実装する | — | `plugins/ndf/src/ndf/domains/release/cli.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/github_limits.py`、`plugins/ndf/src/ndf/domains/release/record.py`、`plugins/ndf/src/ndf/domains/release/land.py`、`plugins/ndf/src/ndf/domains/release/land_outcome.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/domains/release/record_unversioned.py`、`plugins/ndf/src/ndf/adapters/github_report.py`（新設）、`plugins/ndf/src/ndf/domains/release/github_stops.py`（新設）、`plugins/ndf/src/ndf/domains/release/notes.py`、`plugins/ndf/src/ndf/domains/release/tagging.py`、`plugins/ndf/src/ndf/domains/release/trail.py`、`plugins/ndf/src/ndf/domains/release/dispatch.py`、`plugins/ndf/src/ndf/domains/release/assembled_pulls.py`、`plugins/ndf/src/ndf/adapters/github_queue.py`、`plugins/ndf/src/ndf/adapters/github_actions.py`、`plugins/ndf/src/ndf/adapters/github_rules.py`、`plugins/ndf/src/ndf/adapters/merge_queue.py`、`plugins/ndf/src/ndf/core/release_config.py`、`.github/workflows/release-cd.yml`、`.github/workflows/ndf-release-reusable.yml`、`plugins/ndf/tests/domains/release/test_release_steps_cli.py`、`plugins/ndf/tests/domains/release/test_release_approval.py` |
 
 ## 外部の調査
 

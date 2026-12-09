@@ -1,0 +1,519 @@
+# 承認資料の確認: 確認の担当を専用の作業ディレクトリで動かし、担当が変えたファイルだけで止まるようにする詳細設計（#5066）
+
+構成と決定は [設計書](./issue-5066-design.md) にある。この文書は、関数の置き場所・仕様・異常系・単体テストの観点を決める。手順の順序と条件は設計書の決定に従い、ここでは繰り返さない。
+
+## モジュールマップ
+
+```text
+plugins/ndf/src/ndf/
+├── core/
+│   ├── worker.py               担当の起動のコマンド
+│   ├── worker_busy.py *        実行中の印と、子孫の終わりの待ち
+│   └── converge/worktree.py    worktree の lock・所有の記録・回収
+├── domains/docrebuild/
+│   ├── gate.py                 確認の流れ
+│   ├── gate_workspace.py *     保存先の排他・担当の作業ディレクトリ・保存先の入力の確かめ
+│   ├── gate_publish.py *       コミット・push・送る前の情報・残した直し
+│   ├── gate_records.py *       手順 9 の記録の書き込み
+│   ├── catchup.py *            追いつかせる条件
+│   ├── drive.py                担当の起動の呼び出し
+│   └── cli.py                  サブコマンド
+└── progress/
+    └── run_review_again.py *   設計のレビューへ戻す事象
+```
+
+依存の向き: `cli` → `gate`・`gate_workspace`・`catchup`。`gate` → `gate_workspace`・`gate_publish`・`gate_records`・`catchup`・`drive`。新設の 4 モジュールは `gate` を実行時に取り込まない（`gate_records` は型の注記にだけ使う）。`gate_workspace` → `core/converge/worktree` → `core/worker_busy`。`core/worker` → `core/worker_busy`。`progress/run`・`progress/gate/rechecking` → `progress/run_review_again` → `catchup`。
+
+分け方の理由: 設計書は担当の作業ディレクトリなどを `gate.py` の中に置くとしている。しかし `gate.py`（868 行）に全部を足すと、行数の上限（1000 行）を超える。そこで、確認の流れと判定を `gate.py` に残し、Git とファイルの操作を役割ごとに分ける。`progress/run.py`（1000 行）と `core/worker.py`（989 行）も同じ理由で、足す処理を別のモジュールに置く。
+
+| パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
+| --- | --- | --- | --- | --- | --- |
+| `plugins/ndf/src/ndf/core/worker_busy.py` | 新設 | 担当の実行中の印を持ち、子孫がすべて終わるまで待つ | `filelock`・`psutil` | `Descendants`・`AlreadyBusy` | `busy`・`is_free`・`become_subreaper`・`Descendants.started`・`Descendants.wait` |
+| `plugins/ndf/src/ndf/core/worker.py` | 変更 | 起動の設定の根と実行中の印を引数で受ける | `worker_busy` ほか | `Handoff` | `_add_run`・`_cmd_run`・`delegate` |
+| `plugins/ndf/src/ndf/adapters/claude.py` | 変更 | 起動した子のプロセス番号を呼び手へ伝える | 変わらない | `LaunchOptions` | `_gated` |
+| `plugins/ndf/src/ndf/core/converge/worktree.py` | 変更 | 確認の worktree を、所有の記録と照らして作り、外し、回収する | `git`・`worker_busy`・`filelock` | `Holder`・`Owned` | `held_reason`・`parse_holder`・`write_owned`・`owned_records`・`add_owned`・`same_owner`・`remove_owned`・`reclaim` |
+| `plugins/ndf/contracts/domains/locations.json` | 変更 | 所有の記録の置き場 `gate-worktrees` を足す | — | — | — |
+| `plugins/ndf/src/ndf/domains/docrebuild/gate_workspace.py` | 新設 | 1 回の確認の排他・作業ディレクトリ・入力の確かめを持つ | `converge/worktree`・`worker_busy`・`places`・`drive` | `Workspace` | `state_lock`・`running_check`・`Workspace.ensure`・`Workspace.close`・`input_digests`・`changed_inputs` |
+| `plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py` | 新設 | 確かめた版を送り、届かなかった直しを残して当てる | `git`・`github_pulls`・`drive` | `Sending`・`Kept` | `commit_fixed`・`check_destination`・`push_commit`・`write_sending`・`read_sending`・`keep_fix`・`read_kept`・`apply_kept`・`restore_start`・`drop_pr_files` |
+| `plugins/ndf/src/ndf/domains/docrebuild/gate_records.py` | 新設 | 手順 9 の記録を書く | `reading` | `Final` | `write_records`（移す）・`write_pushed`・`put_file`（移す） |
+| `plugins/ndf/src/ndf/domains/docrebuild/catchup.py` | 新設 | 追いつかせる条件を作り、確かめて早送りする | `git` | `catchup` | `sync_of`・`catch_up` |
+| `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | 変更 | 確認の流れを組む | 上の新設モジュール | `Run`・`Plan` | 「確認の流れ」の各表 |
+| `plugins/ndf/src/ndf/domains/docrebuild/drive.py` | 変更 | 起動の設定の根と実行中の印を渡す | 変わらない | `drive` | `run_worker_at` |
+| `plugins/ndf/src/ndf/domains/docrebuild/cli.py` | 変更 | `gate` を排他の内側で打ち、`sync` を持つ | `gate_workspace`・`catchup` | `cli` | `main`・`sync` サブコマンド |
+| `plugins/ndf/src/ndf/domains/docrebuild/__init__.py` | 変更 | モジュールの一覧を直す | — | — | — |
+| `plugins/ndf/src/ndf/domains/records/pull_view.py` | 変更 | PR の head のリポジトリを読む | 変わらない | `PullView` | — |
+| `plugins/ndf/src/ndf/progress/run_review_again.py` | 新設 | 追いつかせられるときだけ、設計のレビューへ戻す事象を作る | `catchup`・`model`・`stages` | `run_review_again` | `step_event`・`review_again_drafts`（移す）・`blocked_catch_up` |
+| `plugins/ndf/src/ndf/progress/run.py`・`progress/gate/rechecking.py` | 変更 | 戻す前に追いつかせる | `run_review_again` | — | `_run_step`・`_reread_direct` |
+| `plugins/ndf/contracts/schemas/result.schema.json` と `schemas/io/` の `worker.args`・`document-rebuild.args`・`document-rebuild.result` | 変更 | 結果と引数の形を足す | — | — | — |
+| `plugins/ndf/docs/contracts/commands.md`・Skill の手順書 2 つ・`docs/specifications/ndf-reading-check-before-approval-gate.md` | 変更 | 追いつかせる手順と新しい流れを書く | — | — | — |
+| `plugins/ndf/tests/` の下のテスト | 変更・新設 | 設計書のテスト設計を確かめる | — | — | — |
+
+## 保存先の排他
+
+満たす決定: 決定 2
+
+分け方の理由: 排他は結果ファイルを書き終えるまで持つので、取るのは `cli.main`、実体は `gate_workspace` に置く。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `state_lock` | `gate_workspace.py` | 新設 | `state_lock(state_dir: Path) -> Iterator[None]`（コンテキストマネージャー） | `<保存先>/gate.lock` を待たずに取り、抜けるときに放す |
+| `running_check` | `gate_workspace.py` | 新設 | `running_check(store: Path, state_dir: Path) -> Optional[str]` | この保存先の所有の記録のうち、実行中の印が取れないものの確認の ID を返す |
+| `main` | `cli.py` | 変更 | 変えない | `gate` のときは、`_act` と `--out` の書き込みを `state_lock` の内側で行う |
+
+`state_lock` の副作用: 保存先のディレクトリと `gate.lock` を作る。`gate.lock` は消さない。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `state_lock` | lock を取れない | 同じ保存先で別の確認が動いている | lock の取得 | `Precondition` を送出する | `main` は標準出力だけに `precondition`（終了コード 3）を返し、`--out` を書かない | 何も書かない。先の確認の後で打ち直す |
+| `main` | 排他の中の失敗 | これまでと同じ | これまでと同じ | これまでと同じ | これまでと同じ | lock は抜けるときに放す |
+
+`running_check` が ID を返したら、`drive_gate` は承認資料などを書く前に `precondition` で止まる。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `state_lock` | `filelock`（依存に入っている） | `pyproject.toml` と `grep -rn "FileLock" src` | `FileLock` を使い、取り方だけを 1 つにまとめる |
+| `running_check` | `owned_records`・`is_free`（どちらも新設） | この文書の下の仕様 | 2 つを組み合わせるだけである |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `state_lock` | 抜けた後に取り直せる | 保存先がまだ無い | 先に取られていると `Precondition` |
+| `running_check` | 記録が無ければ None | 別の保存先の記録は数えない | 印が取られていると ID |
+| `main` | `--out` に結果を書く | `sync` は排他を取らない | 取れない回は `--out` を作らない |
+
+## 担当の作業ディレクトリ
+
+満たす決定: 決定 1、決定 2、受け入れ条件 1、2、4
+
+分け方の理由: 1 回の確認で使う worktree の場所と状態を 1 つのオブジェクトにまとめ、`gate.py` は作る・閉じるの 2 つだけを呼ぶ。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `Workspace.ensure` | `gate_workspace.py` | 新設 | `ensure(self) -> Path` | 初回は回収の後に worktree を作る。2 回目以降は同じパスを返す |
+| `Workspace.close` | `gate_workspace.py` | 新設 | `close(self) -> list[Path]` | 条件を満たせば外し、残した worktree（回収で残ったものを含む）を返す |
+
+`Workspace` は `repo`・`store`・`state_dir`・`check`・`pr`・`head` を持つ。場所は `<保存先>/worktree-<確認の ID>` で、作る前に決まる。
+
+`Workspace.ensure` の副作用: 所有の記録を書き、worktree を作る。`Workspace.close` の副作用: lock を外し、worktree・実行中の印のファイル・記録を消す。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `Workspace.ensure` | worktree を作れない | 同じ場所に何かがある、Git の失敗 | `add_owned` | `Precondition` を送出する。何も消さない | `precondition`、終了コード 3 | `creating` の記録は次の回収が片付ける |
+| `Workspace.close` | 外せない | 未保存のファイル、HEAD の違い、担当が動いている | `remove_owned` | 送出せず、残した場所を返す | 結果の `outputs.kept_worktrees` | worktree と lock を残す。人が中を見て消す |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `Workspace.ensure` | `release/workspace.py`・`crossrefactor/workspace.py`、`lock_review_worktree` | 各モジュールを読んだ | どれも作った後に lock するか lock しない。作成と lock を 1 回のコマンドで行う形は無い |
+| `Workspace.close` | `converge/worktree.release` | `core/converge/worktree.py` を読んだ | cross 系の持ち主の照らし方で、無視されるファイルと HEAD を確かめないので使えない |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `Workspace.ensure` | detached で lock の付いた worktree ができる | 2 回呼んでも 1 つ | 場所が使われていると消さずに `Precondition` |
+| `Workspace.close` | 変更が無ければ消える | 作っていない回は何もしない | 無視されるファイルがあると残る |
+
+## worktree の lock と回収
+
+満たす決定: 決定 2
+
+分け方の理由: lock の理由の形は cross 系の作業と同じ部品を使うので、同じモジュールに置く。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `held_reason` | `converge/worktree.py` | 変更 | `held_reason(tool: str, pr: int, host: Optional[str] = None, at: Optional[str] = None, check: Optional[str] = None) -> str` | `check` があれば理由の末尾に `id=` を足す |
+| `parse_holder` | `converge/worktree.py` | 変更 | 変えない | `id=` のある理由とない理由の両方を読み、`Holder.check` に入れる |
+| `write_owned` | `converge/worktree.py` | 新設 | `write_owned(store: Path, owned: Owned) -> None` | `<確認の ID>.json` を置き換えで書く |
+| `owned_records` | `converge/worktree.py` | 新設 | `owned_records(store: Path, host: str) -> list[Owned]` | このホストの記録を読む |
+| `add_owned` | `converge/worktree.py` | 新設 | `add_owned(repo: git.Git, store: Path, owned: Owned, reason: str) -> Owned` | `creating` を書き、hook を動かさずに lock つきで作り、`created` にする |
+| `same_owner` | `converge/worktree.py` | 新設 | `same_owner(owned: Owned, block: Mapping[str, str]) -> bool` | Git の登録 1 件が、記録と同じ確認のものかを判定する |
+| `remove_owned` | `converge/worktree.py` | 新設 | `remove_owned(repo: git.Git, store: Path, owned: Owned) -> Optional[str]` | 外してよい条件を確かめて外す。外せなければ理由を返す |
+| `reclaim` | `converge/worktree.py` | 新設 | `reclaim(repo: git.Git, store: Path, host: str) -> list[Path]` | 回収の lock を取り、終わった回の worktree と記録を片付け、残した場所を返す |
+
+事後条件: `remove_owned` は `--force` を使わない。理由を返すときは worktree・lock・記録のどれも変えない。
+
+副作用: `write_owned`・`add_owned`・`remove_owned`・`reclaim` は、記録の置き場と Git の worktree の登録を変える。
+
+### 内部のデータと定数
+
+`Owned` は、ホスト・確認の ID・worktree の場所・保存先・元の head・状態（`creating`・`created`・`unlocking`）・push を確かめたコミットを持つ。置き場は `places.resolve("gate-worktrees", cwd)`（メインディレクトリの `.ndf/var/state/gate-worktrees`。追跡せず、持ち主だけが読める）である。lock の Tool の名前は `document-rebuild-gate` にする。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `write_owned` | 書けない | 権限・容量 | 書き込み | `OSError` を送出する | `precondition`、終了コード 3 | worktree を作る前なら何も残らない |
+| `add_owned` | 作れない | Git の失敗 | `git worktree add` | `GitError` を送出する | 呼び手が `precondition` にする | 次の回収が記録を片付ける |
+| `remove_owned` | 外せない | 条件を満たさない、Git の失敗 | 各確かめ | 理由を返す | `outputs.kept_worktrees` | 条件がそろえば次の回収が外す |
+| `reclaim` | 回収の lock を取れない | 別の確認が回収中 | lock の取得 | 回収を飛ばす | 出力は変わらない | 次の回が回収する |
+| `reclaim` | 記録が読めない | 壊れた JSON | `owned_records` | その記録を飛ばし、ログに残す | 出力は変わらない | 記録は残す |
+
+### 分岐の条件と結果
+
+`reclaim` は記録ごとに、上から順に見る。
+
+| 条件 | 結果 |
+| --- | --- |
+| 実行中の印が取れない | 触らない |
+| 場所が登録にも無く、ディレクトリも無い | 記録と印のファイルを消す |
+| `same_owner` が偽 | worktree には触らず、場所を返す |
+| 偽でなく、`remove_owned` が理由を返す | 残して、場所を返す |
+| ほか | 外す |
+
+cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つの回収は互いの worktree に当たらない。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `write_owned`・`owned_records` | `files.write_json`、保存先の表 `places` | `grep -rn "def write_json" src` | 書き込みと場所の解決はこの 2 つを使う |
+| `add_owned` | `lock_review_worktree` | `core/converge/worktree.py` を読んだ | 作成済みの worktree へ後から lock する関数で、作成と同時には掛けられない |
+| `same_owner` | `holder_of`・`parse_holder` | 同上 | 理由の読み取りは `parse_holder` を使う |
+| `remove_owned` | `release` | 同上 | 条件が違う。上の「担当の作業ディレクトリ」と同じ |
+| `reclaim` | `orphans`・`sweep_orphans` | 同上 | プロセスの有無で lock の持ち主を見る回収で、所有の記録と実行中の印を読まない。登録の読み方（`_blocks`）は使う |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `held_reason`・`parse_holder` | `id=` が往復する | `id=` の無い既存の理由が読める | — |
+| `write_owned`・`owned_records` | 書いた記録が読める | 別のホストは返さない | 壊れた記録を飛ばす |
+| `add_owned` | 記録が `created` になる | 作る前に `creating` がある | 作れないと `GitError` |
+| `same_owner` | `id=` が一致 | `unlocking` で HEAD が一致し lock が無い | 場所だけの一致は偽 |
+| `remove_owned` | 記録と印が消える | push 済みのコミットが HEAD | 追跡しないファイル・無視されるファイル・別の HEAD で残る |
+| `reclaim` | 別の保存先の回の残りを外す | 外し済みの記録を消す | lock が取られていれば飛ばす |
+
+## 担当の起動
+
+満たす決定: 決定 1、決定 2
+
+分け方の理由: 実行中の印と子孫の待ちは、確認に限らない起動の性質なので、`ndf worker run` の側のモジュールに置く。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `busy` | `worker_busy.py` | 新設 | `busy(path: Path, *, wait: Callable = os.wait, sleep: Callable = time.sleep) -> Iterator[Descendants]` | 印の lock を取り、Linux では子孫の引き取り手になる。抜けるときは例外でも子孫の終わりを待ってから放す |
+| `is_free` | `worker_busy.py` | 新設 | `is_free(path: Path) -> bool` | lock を待たずに取れるかを返し、取れたら放す |
+| `become_subreaper` | `worker_busy.py` | 新設 | `become_subreaper() -> bool` | Linux で `prctl` を呼ぶ。できなければ偽 |
+| `Descendants.started` | `worker_busy.py` | 新設 | `started(self, pid: int) -> None` | 起動した Claude Code の番号を覚える |
+| `Descendants.wait` | `worker_busy.py` | 新設 | `wait(self) -> None` | Linux では子が無くなるまで待つ。ほかでは同じセッションのプロセスが無くなるまで待つ |
+| `run_worker_at` | `drive.py` | 変更 | `run_worker_at(state_dir: Path, cwd: Path, kind: str, prompt: str, runner: Runner, settings_root: Optional[Path] = None, busy: Optional[Path] = None) -> tuple[dict[str, Any], Path]` | 値があれば `--settings-root`・`--busy-lock` を渡す |
+| `delegate` | `worker.py` | 変更 | 変えない | 起動の設定を `handoff.settings_root` があればそこから読み、`handoff.started` を `LaunchOptions` へ渡す |
+| `_cmd_run` | `worker.py` | 変更 | 変えない | `--busy-lock` があれば、起動を `busy` の内側で行う |
+
+`Handoff` に `settings_root`・`started`、`LaunchOptions` に `started: Optional[Callable[[int], None]]` を足す。`_gated` は子を起動した直後に `started` を呼ぶ。引数を渡さない呼び出しは、これまでと同じに動く。
+
+`busy` の副作用: 印のファイルを作り、プロセスを子孫の引き取り手にする。`become_subreaper` の副作用: プロセスの属性を変える。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `busy` | lock を取れない | 同じ印の担当が動いている | lock の取得 | `AlreadyBusy` を送出し、`worker` の入口が `precondition` にする | `precondition`、終了コード 3 | Claude Code を起動しない |
+| `busy` | 子孫が終わらない | 担当が常駐するプロセスを残した | `Descendants.wait` | 待ち続ける（決定 2） | 結果が返らない | プロセスを人が止めれば抜ける |
+| `become_subreaper` | `prctl` が使えない | Linux でない、呼び出しの失敗 | 戻り値 | 偽を返し、セッションで待つ形にする | 出力は変わらない | — |
+
+常駐するプロセス（MCP のサーバー、`gpg-agent`、SSH の接続の共有、`git fsmonitor` など）が担当の子孫に残ると、`ndf worker run` は返らない。実装では、実際の起動で担当が何を残すかを確かめる。残るものがあれば、設計の決定の見直しが必要になる。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `busy`・`is_free` | `filelock`、`gate_workspace.state_lock` | `grep -rn "FileLock" src` | `FileLock` を使う。`state_lock` は確認の側のモジュールにあり、`core` からは使えない |
+| `become_subreaper` | `adapters/process_group.py` | 読んだ | プロセスの組を止める部品で、引き取り手になる処理は無い |
+| `Descendants.started`・`Descendants.wait` | `process_group.stop_group`、`psutil` | 同上 | 止める部品はあるが、終わりを待つ部品は無い。Linux 以外の一覧は `psutil` を使う |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `busy`・`is_free` | 抜けると空く | 例外で抜けても待つ | 取られていると `AlreadyBusy` と偽 |
+| `become_subreaper` | 呼び出しを差し替えて真 | Linux でなければ偽 | 呼び出しの失敗で偽 |
+| `Descendants.wait`・`started` | `wait` が子なしを返すと終わる | 子が複数 | 子が残る間は lock が取れない（子は起動せず、実時間も待たない） |
+| `run_worker_at`・`delegate`・`_cmd_run` | 起動の設定の根が渡る | 引数が無ければこれまでの argv | — |
+
+## 読ませる文書の決め方と確かめの場所
+
+満たす決定: 決定 1、決定 3、受け入れ条件 1、3、4
+
+分け方の理由: どちらも `gate.py` の既存の関数が読む場所を変えるだけなので、場所を返すメソッドを `Run` に 1 つずつ置く。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `Run.docs_root` | `gate.py` | 新設 | `docs_root(self) -> Path` | worktree を作っていればその場所、なければ `args.cwd` |
+| `Run.docs_git` | `gate.py` | 新設 | `docs_git(self) -> git.Git` | `docs_root` の Git |
+| `doc_file`・`current_hash`・`dirty_files`・`_as_whole` | `gate.py` | 変更 | 変えない | 文書と変更の一覧を `docs_root` から読む |
+| `plan_reads`・`_plan_doc` | `gate.py` | 変更 | 変えない | 全体を読ませるパスを worktree にする。直しを当てた文書は必ず対象にし、当てた後の本文から作る |
+| `verify_worker` | `gate.py` | 変更 | `verify_worker(run, plan, report, before, inputs: Mapping[Path, Optional[str]]) -> dict[str, Mapping[str, Any]]` | これまでの欠けに、保存先の入力の変化を足す |
+
+`Plan` に `applied`（直しを当てた文書）と `read_blobs`（読ませた本文の blob）を足す。`_as_whole` は抜き出しのハッシュを `read_blobs` の値へ読み替える。文書の全体の内容（`complete_check` の `contents`）も `docs_root` から読む。
+
+### 異常系の処理
+
+どれも読むだけで、失敗の扱いはこれまでと同じである（`drive.regular_file` の拒否と `Precondition`）。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `Run.docs_root`・`Run.docs_git` | `Run.args.cwd`・`Run.g` | `gate.py` を読んだ | コマンドを打ったディレクトリだけを指す。PR の読み取りと `same_tree` はそのまま使う |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `Run.docs_root`・`Run.docs_git` | worktree を指す | 担当を起動しない回は `args.cwd` | — |
+| `doc_file`・`current_hash`・`dirty_files`・`_as_whole` | 担当が直した後の本文で照合が通る | 抜き出しを読ませた文書 | 文書がリンクなら止まる |
+| `plan_reads`・`_plan_doc` | 起動指示のパスが worktree | 当てた文書は blob が同じでも対象 | — |
+| `verify_worker` | 欠けが無い | コマンドを打ったディレクトリの変更は挙がらない | 直してよいファイルの外の変更で `Incomplete` |
+
+## 保存先の入力の確かめ
+
+満たす決定: 決定 1、受け入れ条件 3
+
+分け方の理由: 保存先は worktree の外にあるので、`git status` と別の比べが必要である。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `input_digests` | `gate_workspace.py` | 新設 | `input_digests(files: Iterable[Path]) -> dict[Path, Optional[str]]` | 起動の前の SHA-256 を取る |
+| `changed_inputs` | `gate_workspace.py` | 新設 | `changed_inputs(before: Mapping[Path, Optional[str]]) -> list[dict[str, str]]` | 変わったか消えたファイルを「直してよいファイルの外を変えた」の欠けにする |
+
+対象は、質問の一覧・質問の文・素材のファイル・前に読ませた承認資料・文書の抜き出し・起動指示のうち、直してよいファイルでないものである。承認資料の作業用のファイルは、直してよい回だけ除く。起動指示は担当の起動の直前に書かれるので、期待する値を書く内容の文字列から作る。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `input_digests` | `gate._digest` | `gate.py` を読んだ | 1 ファイルの計算は `_digest` を使う。`gate_workspace` へ移し、`gate.py` はそこから取り込む |
+| `changed_inputs` | `_outside_fixable` | 同上 | `git status` の一覧の比べで、保存先の外れた場所を比べられない |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `input_digests`・`changed_inputs` | 変化が無ければ空 | 無いファイルが無いまま | 書き換え・削除が欠けになる（保存先が無視される場所でも） |
+
+## 確かめた版のコミットと push、直しの保持
+
+満たす決定: 決定 3
+
+分け方の理由: Git の操作と保存先の 2 つの情報を `gate_publish` に置き、呼ぶ順序と記録は `gate.py` が持つ。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `commit_fixed` | `gate_publish.py` | 新設 | `commit_fixed(g: git.Git, start: str, verified: Mapping[str, bytes], number: int) -> str` | 確かめた版だけをコミットし、親・差分のパス・blob を確かめる |
+| `check_destination` | `gate_publish.py` | 新設 | `check_destination(g: git.Git, remote: str, head_repo: str) -> None` | 実際の送り先が PR の head のリポジトリ 1 つかを確かめる |
+| `push_commit` | `gate_publish.py` | 新設 | `push_commit(g: git.Git, remote: str, branch: str, start: str, commit: str) -> str` | 条件を付けて送り、`pushed`・`rejected`・`unknown` を返す |
+| `write_sending`・`read_sending` | `gate_publish.py` | 新設 | `write_sending(state_dir: Path, sending: Sending) -> None`、`read_sending(state_dir: Path, pr: int) -> Optional[Sending]` | 送る前の情報を書き、読む |
+| `keep_fix` | `gate_publish.py` | 新設 | `keep_fix(g: git.Git, state_dir: Path, pr: int, start: str, docs: Sequence[str], why: str) -> Optional[Path]` | 作業ファイルと開始時の head の差分を保存先へ書く。変化が無ければ None |
+| `read_kept` | `gate_publish.py` | 新設 | `read_kept(state_dir: Path, pr: int) -> Optional[Kept]` | 残した直しを読む |
+| `apply_kept` | `gate_publish.py` | 新設 | `apply_kept(g: git.Git, kept: Kept, start: str, fixable: Collection[str]) -> list[str]` | 元の版とパスを確かめて当て、当てた文書を返す |
+| `restore_start` | `gate_publish.py` | 新設 | `restore_start(g: git.Git, start: str, docs: Sequence[str]) -> None` | worktree の文書を取り消し、開始時の head へ戻す |
+| `drop_pr_files` | `gate_publish.py` | 新設 | `drop_pr_files(state_dir: Path, pr: int) -> None` | 送る前の情報と残した直しを消す |
+| `write_pushed` | `gate_records.py` | 新設 | `write_pushed(record: Mapping[str, Any]) -> None` | push した回の記録（読ませた行・承認資料・完了の行）を書く |
+| `push_fixed` | `gate.py` | 変更 | `push_fixed(run: Run, docs: Sequence[str], record: Optional[Mapping[str, Any]]) -> str` | コミット・送る前の情報・送り先の確かめ・push・記録を、決定 3 の順に呼ぶ |
+
+事後条件:
+
+- `commit_fixed` はコミットの hook を動かす。確かめで違えば、コミットを送らない
+- `keep_fix` が差分を作るのは作業ファイルからで、コミットからではない
+- `apply_kept` が `Precondition` を送出するときは、何も当てず、残した直しを消さない
+
+副作用: `commit_fixed`・`apply_kept`・`restore_start` は worktree を、`push_commit` はリモートを、`write_sending`・`keep_fix`・`drop_pr_files` は保存先を、`write_pushed` は記録を、`push_fixed` はこれらの全部を変える。
+
+### 内部のデータと定数
+
+| 名前 | 保存する場所 | 中身 |
+| --- | --- | --- |
+| `Sending` | `<保存先>/sending-pr<番号>.json` | PR・ブランチ・開始時の head・コミット・文書の一覧・確かめた版のハッシュ・`record` |
+| `record`（`Sending` の中） | 同上 | 記録の基本の値（リポジトリ・確認の ID・ブランチ・ゲート・PR）、読ませた行、承認資料の最終版の本文、完了の行のハッシュ。差し戻す回は null |
+| `Kept` | `<保存先>/kept-fix-pr<番号>.patch` と `.json` | 差分と、PR・元の版・文書の一覧・止まった理由 |
+
+`record` を送る前の情報に含めるのは、送った直後に落ちた回が、担当を起動せずに記録を書くためである。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `commit_fixed` | コミットできない、確かめで違う | hook の失敗や書き換え | コミットの直後 | `Precondition` を送出する | `precondition`、終了コード 3。`outputs.kept_fix` | 直しを残して worktree を戻し、外す |
+| `check_destination` | 送り先が違う・複数 | `pushurl`・`pushInsteadOf` | `Git.push_repos` との比べ | `Precondition` を送出する | 同上 | 送らない。設定を直して打ち直す |
+| `push_commit` | 断られた | ブランチが進んだ・巻き戻った・消えた | `--porcelain` の `!` の行 | `rejected` を返す | `precondition`。`outputs.kept_fix` | 送る前の情報を消し、直しを残す |
+| `push_commit` | 結果が分からない | 通信の失敗 | 状態の行が無い | `unknown` を返す | `precondition` | 送る前の情報を残し、次の回が PR の head と照らす |
+| `write_sending` | 書けない | 権限・容量 | 書き込み | `OSError` を送出する | `precondition` | push しない |
+| `keep_fix` | 差分を書けない | 権限・容量・Git の失敗 | 書き込み | None を返さず送出する | `outputs.kept_worktrees` | worktree をそのまま残す |
+| `apply_kept` | 当てられない | 元の版が違う、直してよい文書の外のパス、ぶつかる | `git apply --numstat -z` と `git apply` | `Precondition` を送出する | `precondition`。`outputs.kept_fix`（`applied` は偽） | 残した直しを消さない |
+| `restore_start` | 戻せない | Git の失敗 | 各コマンド | 送出する | `outputs.kept_worktrees` | worktree を残す。直しは保存済み |
+| `drop_pr_files` | 消せない | 権限 | 削除 | ログに残して続ける | 出力は変わらない | 次の回は PR の head と照らして扱う |
+| `write_pushed` | 書けない | 記録の読み書きの失敗 | 書き込み | これまでと同じく送出する | `precondition` | 送る前の情報が残るので、次の回が書き直す |
+| `push_fixed` | 上の各失敗 | 同上 | 同上 | 送出する | 同上 | push の前の失敗は記録を書かない |
+
+`read_sending`・`read_kept` は、ファイルが無ければ None を返し、壊れていれば `Precondition` を送出する。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `commit_fixed` | `push_fixed`、`Git.run_bytes`・`tree_entries`・`diff_between` | `gate.py`・`adapters/git.py` を読んだ | 今の `push_fixed` はコミットを確かめない。確かめは 3 つの部品で組む |
+| `check_destination` | `Git.push_repos`、`github_pulls.same_repo` | 同上 | そのまま使い、条件だけを書く |
+| `push_commit` | `_push_head`、`Git.attempt` | 同上 | `_push_head` は条件を付けず、結果を区別しないので置き換える |
+| `write_sending`・`read_sending`・`read_kept`・`drop_pr_files` | `files.write_json`、`gate._put_file` | `grep -rn "def write_json" src` | 書き込みは `write_json` を使う。PR ごとのファイル名を 1 か所にする |
+| `keep_fix`・`apply_kept` | `grep -rn "apply\b\|--binary" src` | 検索した | 差分を残して当てる部品は無い |
+| `restore_start` | `converge/worktree.detach_clean` | `core/converge/worktree.py` を読んだ | 追跡しないファイルも消すので使えない。担当の残したファイルは人へ戻す |
+| `write_pushed` | `write_records` の push した回の分岐 | `gate.py` を読んだ | その分岐を切り出し、`write_records` と再開の両方が呼ぶ |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `commit_fixed` | 確かめた版の blob のコミット | `eol=crlf` の文書 | hook が書き換えると `Precondition` |
+| `check_destination` | 1 つで一致 | 大文字と小文字の違い | `pushurl` の追加 |
+| `push_commit` | `pushed` | `push.followTags` でもタグを送らない | 進んだ・巻き戻った・消えたブランチで `rejected` |
+| `write_sending`・`read_sending` | 往復する | `record` が null | 壊れたファイル |
+| `keep_fix`・`read_kept` | 差分が残る | 変化が無ければ書かない | コミットと違う作業ファイルは作業ファイルが残る |
+| `apply_kept` | 当たる | 複数の文書 | 元の版の違い・範囲の外のパス・ぶつかり |
+| `restore_start`・`drop_pr_files` | 開始時の中身になる | 消すファイルが無い | — |
+| `write_pushed`・`push_fixed` | 記録が push の後に書かれる | 差し戻す回は読ませた行を書かない | 断られた回は記録が無い |
+
+## 確認の流れ
+
+満たす決定: 決定 2、決定 3、受け入れ条件 2、3
+
+分け方の理由: `drive_gate` は 60 行の上限があるので、担当の起動と、作業ディレクトリの後始末を関数に分ける。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `resume_sent` | `gate.py` | 新設 | `resume_sent(run: Run) -> Optional[dict[str, Any]]` | `open_review_again` と `same_tree` より先に、送る前の情報を PR の head と照らす。届いていれば記録を書いて再レビューへ戻す結果を返す |
+| `run_reader` | `gate.py` | 新設 | `run_reader(run: Run, plan: Plan, runner: drive.Runner) -> tuple[Optional[dict[str, Any]], dict[str, Mapping[str, Any]]]` | 作業ディレクトリを用意して担当を起動し、実行中の印を確かめてから `verify_worker` を呼ぶ |
+| `finish_workspace` | `gate.py` | 新設 | `finish_workspace(run: Run, plan: Optional[Plan], out: dict[str, Any]) -> dict[str, Any]` | 届かなかった直しを残して worktree を戻し、閉じて、`kept_fix`・`kept_worktrees` を結果に足す |
+| `open_review_again` | `gate.py` | 変更 | 変えない | PR の head がコミットを含まなければ `review_cancelled` にする。戻す結果に `sync` を足す |
+| `_review_again` | `gate.py` | 変更 | `_review_again(check: str, commit: str, docs: list[str], sync: Mapping[str, str]) -> dict[str, Any]` | `outputs.review_again.sync` を入れる |
+| `complete_check` | `gate.py` | 変更 | 変えない | push した回は、再レビュー待ちの行と記録を `push_fixed` が書いた後に、CI を待つ |
+
+`_push_head` は消す。push の後の順序は、所有の記録にコミットを書く、再レビュー待ちの行、記録（差し戻す回は書かない）、送る前の情報と残した直しの削除、CI の待ち、PR の取得し直しである。
+
+`resume_sent` の副作用: 再レビュー待ちの行（まだ無ければ）と記録を書き、送る前の情報と残した直しを消し、CI を待つ。`run_reader` の副作用: worktree を作り、担当を起動し、前の回の直しを当てる。`finish_workspace` の副作用: 保存先に直しを書き、worktree を戻して外す。
+
+### 分岐の条件と結果
+
+`resume_sent` は上から順に見る。
+
+| 条件 | 結果 |
+| --- | --- |
+| 送る前の情報が無い | None |
+| PR の head が開始時の head | 送る前の情報を消して None（直しは次の手順で当てる） |
+| PR の head が送ったコミットでない | None（残した直しの扱いは決定 3 の 2 に従う） |
+| コマンドを打ったディレクトリの HEAD が開始時の head でも送ったコミットでもない | `Precondition`。情報は残す |
+| ほか | 記録を書き、`review_again` を返す |
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `resume_sent` | CI が通らない | CI の失敗 | `_wait_ci` | これまでと同じ `CheckFailed` | これまでと同じ | 記録は済み。再レビュー待ちの行から続く |
+| `resume_sent` | HEAD が違う | 利用者が切り替えた | HEAD の確かめ | `Precondition` | `precondition`、終了コード 3 | 情報を残す。戻して打ち直す |
+| `run_reader` | 担当が返っても印が取れない | `ndf worker run` が子孫を残して終わらされた | `is_free` | 確かめずに `Precondition` | `precondition`。`outputs.kept_worktrees` | worktree に触らない |
+| `run_reader` | 担当が止まった・欠けがある | これまでと同じ | `worker_report`・`verify_worker` | これまでと同じ結果か `Incomplete` | 終了コードはこれまでと同じ（欠けは 6） | `finish_workspace` が直しを残す |
+| `finish_workspace` | 直しを残せない | `keep_fix` の失敗 | 同左 | worktree を外さない | 元の止まりに `outputs.kept_worktrees` を足す | 人が worktree から取り出す |
+
+`finish_workspace` は元の結果の種類と終了コードを変えない。どの出口でも 1 回呼ぶ。
+
+### 並行と排他
+
+| lock | 持つ間 | 取れないとき |
+| --- | --- | --- |
+| `<保存先>/gate.lock` | 確認の始めから `--out` を書き終えるまで | 何も書かずに止まる |
+| `<置き場>/<確認の ID>.busy` | `ndf worker run` が子孫の終わりを待つまで | その worktree を扱わない |
+| `<置き場>/reclaim.lock` | 回収の間 | 回収を飛ばす |
+
+どれも待たずに取るので、取る順によるデッドロックは起きない。
+
+### ログと記録の出力
+
+回収で触らなかった worktree と読めなかった記録は、警告のログに場所を残す。保存先の入力と差分の中身はログに出さない。
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `resume_sent` | `open_review_again` | `gate.py` を読んだ | 記録の再レビュー待ちの行から続ける関数で、行が書かれる前に落ちた回を扱えない |
+| `run_reader`・`finish_workspace` | `drive_gate` の中の処理、`_leave_unmasked` | 同上 | `drive_gate` の起動の部分を移す。`_leave_unmasked` は承認資料の戻しにこれまでどおり使う |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `resume_sent` | 担当を起動せず記録と `sync` | PR の head が開始時のまま | HEAD の違いで情報を残して止まる |
+| `run_reader` | 担当の cwd が worktree | 読ませる対象が無ければ呼ばず、worktree を作らない | 印が取られたままなら確かめない |
+| `finish_workspace` | worktree と記録が残らない | 直しが無ければ `kept_fix` を足さない | 残せなければ worktree を残す |
+| `open_review_again`・`_review_again`・`complete_check` | 結果に `sync` がある | PR の head がコミットを含まない | — |
+
+## 追いつかせる条件
+
+満たす決定: 決定 3
+
+分け方の理由: 確認のコマンドと `ndf progress` の両方が使うので、`gate.py` を取り込まないモジュールに置く。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `sync_of` | `catchup.py` | 新設 | `sync_of(g: git.Git, remote: str, repo: str, branch: str, commit: str) -> dict[str, str]` | `workdir`・`branch`・`remote`・`repo`・`base`・`commit` を作る。`base` はコミットの親 |
+| `catch_up` | `catchup.py` | 新設 | `catch_up(review_again: Mapping[str, Any], cwd: Path) -> Optional[str]` | 決定 3 の 8 の条件を確かめて早送りする。できなければ違った条件を返す |
+| `blocked_catch_up` | `run_review_again.py` | 新設 | `blocked_catch_up(report: Mapping[str, Any], cwd: Path) -> Optional[str]` | 結果に `review_again` があれば `catch_up` を呼ぶ。無ければ None |
+| `_run_step` | `run.py` | 変更 | 変えない | 読み手役のステップが成功しても、追いつかせられなければ `precondition` の失敗の事象にする |
+| `_reread_direct` | `rechecking.py` | 変更 | 変えない | 追いつかせられなければ `precondition` の止まりを返す |
+
+`cli.py` の `sync` サブコマンドは、`ndf document-rebuild sync --result <gate の --out> --out <ファイル>` で `catch_up` を呼ぶ。`--result` に `review_again` が無ければ、何もせずに成功を返す。
+
+結果の形は `result.schema.json` の `outputs` に足す。`review_again` の必須に `sync` を加える。任意の項目として、`kept_fix`（`path`・`pr`・`base`・`applied`）と `kept_worktrees`（パスの並び）を足す。
+
+`catch_up` の副作用: `git fetch` と `git merge --ff-only` を打つ。
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `catch_up` | 条件が違う、fetch や早送りの失敗 | 利用者の切り替え・編集、通信 | 各確かめと Git の戻り | 送出せず、理由を返す | `sync` サブコマンドは `precondition`、終了コード 3 | 作業場所は変わらない。直して打ち直せる |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `sync_of`・`catch_up` | `converge/worktree` の同期（`SyncResult`）、`grep -rn "ff-only" src` | 読んで検索した | 取り出しているブランチと取得元を照らして早送りする部品は無い |
+| `blocked_catch_up` | `stages.review_again_of` | `progress/stages.py` を読んだ | 値の取り出しはこれを使う |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `sync_of` | 6 つの値がそろう | — | — |
+| `catch_up` | 早送りする | HEAD が既にコミットなら何も打たない | 作業場所・ブランチ・HEAD・取得元・取ってきた先・未コミットの変更の違い |
+| `blocked_catch_up`・`_run_step`・`_reread_direct` | 追いつけばレビューへ戻す | `review_again` の無い結果 | 追いつけなければ戻さずに止まる |
+
+## 手順書と確定仕様
+
+`approval-request.md` の「承認ゲートの質問」と `release-steps.md` に、`ndf document-rebuild sync` を打つ手順を足す（決定 3 の 8）。確定仕様の手順 4・5 は、担当の作業ディレクトリでの流れに書き直す。既存のテスト `test_stops_without_records` の偽の担当は、受け取った作業ディレクトリへ書く形に直す。

@@ -121,11 +121,13 @@ graph TD
 | 決定 3（照合） | 既定値の中だけで使う名前を `params` に書いたテンプレートは検査を通り、書かないテンプレートは「params に無い差し込みを使う」で落ちる | 照合の使う名前に既定値の依存先を数えないと、書いた側が「使わない差し込み」で落ちる |
 | 決定 3（実行） | 既定値に依存先を持つ差し込みに値を渡すと、依存先の値を渡さなくても組める | 既定値を採らない差し込みの依存先も求めると「値が無い」で落ちる |
 
+関数の置き場所・仕様・異常系・単体テストの観点は [詳細設計](./issue-4804-design-detail.md) にある。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4804 | 実装する | — | `plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/route/test_flows.py` |
+| #4804 | 実装する | — | `plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/core/route/fill.py`（新設）、`plugins/ndf/tests/route/test_templates.py`、`plugins/ndf/tests/route/test_flows.py` |
 
 ## 外部の調査
 

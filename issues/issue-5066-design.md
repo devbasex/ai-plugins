@@ -274,11 +274,13 @@ graph TD
 | 決定 3（結果の形） | `outputs.review_again.sync`・`kept_fix`・`kept_worktrees` を含む結果が、`docrebuild.cli.adopt` の検証を通る | スキーマに足さないと `invalid` で落ちる |
 | 決定 3（リンク） | 担当の作業ディレクトリの文書か途中のディレクトリをシンボリックリンクに置き換えると、どの文書もコミットせずに止まる。リンク先のファイルは読まれず、変わらない | 確かめた版の読み取りがリンクをたどると落ちる |
 
+関数の置き場所・仕様・異常系・単体テストの観点は [詳細設計](./issue-5066-design-detail.md) にある。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5066 | 実装する | — | `plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/domains/docrebuild/drive.py`、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/src/ndf/core/converge/worktree.py`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/src/ndf/progress/gate/rechecking.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/contracts/schemas/io/document-rebuild.args.schema.json`、`plugins/ndf/contracts/schemas/io/document-rebuild.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`（`ndf check --write-spec` で作り直す）、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`、`plugins/ndf/tests/core/converge/test_converge_locks.py`、`docs/specifications/ndf-reading-check-before-approval-gate.md` |
+| #5066 | 実装する | — | `plugins/ndf/src/ndf/domains/docrebuild/gate.py`、`plugins/ndf/src/ndf/core/worker_busy.py`（新設）、`plugins/ndf/src/ndf/domains/docrebuild/gate_workspace.py`（新設）、`plugins/ndf/src/ndf/domains/docrebuild/gate_publish.py`（新設）、`plugins/ndf/src/ndf/domains/docrebuild/gate_records.py`（新設）、`plugins/ndf/src/ndf/domains/docrebuild/catchup.py`（新設）、`plugins/ndf/src/ndf/progress/run_review_again.py`（新設）、`plugins/ndf/src/ndf/domains/docrebuild/__init__.py`、`plugins/ndf/src/ndf/domains/records/pull_view.py`、`plugins/ndf/src/ndf/adapters/claude.py`、`plugins/ndf/contracts/domains/locations.json`、`plugins/ndf/contracts/schemas/io/worker.args.schema.json`、`plugins/ndf/src/ndf/domains/docrebuild/drive.py`、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/src/ndf/core/converge/worktree.py`、`plugins/ndf/src/ndf/domains/docrebuild/cli.py`、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/src/ndf/progress/gate/rechecking.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/contracts/schemas/io/document-rebuild.args.schema.json`、`plugins/ndf/contracts/schemas/io/document-rebuild.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`（`ndf check --write-spec` で作り直す）、`plugins/ndf/skills/development-workflow/references/approval-request.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py`、`plugins/ndf/tests/core/converge/test_converge_locks.py`、`docs/specifications/ndf-reading-check-before-approval-gate.md`、`plugins/ndf/tests/` の下の新しいテスト（詳細設計の単体テストの観点） |
 
 ## 外部の調査
 
