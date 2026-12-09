@@ -46,7 +46,13 @@ def github_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 @pytest.fixture
-def flow(world: World, github_calls: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], last_result: Callable[[str], dict]) -> Any:
+def flow(
+    world: World,
+    github_calls: list[str],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    last_result: Callable[[str], dict],
+) -> Any:
     world.fake.add(TICKET, subject=TITLE, description=BODY)
     monkeypatch.setattr(acceptance, "find_docs", lambda cwd, ns, base: {n: DOC for n in ns})
     monkeypatch.setattr(acceptance, "_hub", lambda cwd: pytest.fail("GitHub を読んだ"))
