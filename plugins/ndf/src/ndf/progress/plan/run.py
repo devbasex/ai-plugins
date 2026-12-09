@@ -592,10 +592,23 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
             first = launch.with_goal(lane_name, ran, first, chosen)
         except launch.Unsupported as exc:
             return {"ok": False, "final": True, "detail": str(exc)}
-    got = go(seated=True, chosen=chosen)
+    return _continue_seated(own, wrapper, lambda: where, act.recovery, lambda held=(), seated=False: go(held, seated, chosen))
+
+
+def _continue_seated(
+    own: machine.PlanLanes,
+    wrapper: str,
+    place: Callable[[], machine.PlanPlace],
+    recovery: bool,
+    go: Callable[..., dict[str, Any]],
+) -> dict[str, Any]:
+    """動いているレーンの続きの起動（`launch_lane` の続きの分岐と `_relaunch`）。行を始めた起動の席を使って打ち（`go(seated=True)`）、
+    登録簿に席が無ければ起動の許可を通して席の指定を外して打ち直す（`_retry_without_seat`）。`go` は `held` と `seated` を受ける。
+    `place` は打ち直すときだけ呼ぶ（所在を作れない URL でも、席で打てた起動は失敗にしない）。"""
+    got = go(seated=True)
     if not got.get("no_seat"):
         return got
-    return _retry_without_seat(own, wrapper, where, act.recovery, lambda held: go(held, chosen=chosen))
+    return _retry_without_seat(own, wrapper, place(), recovery, go)
 
 
 def _seat(view: lane.PlanView, lane_name: str, row: str) -> str:
@@ -746,11 +759,7 @@ def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str, work: 
     def go(held: tuple[str, ...] = (), seated: bool = False) -> dict[str, Any]:
         return launch.replace(spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), goal_first, launch.Seat(seat, seated, held, chosen))
 
-    got = go(seated=True)
-    if not got.get("no_seat"):
-        return got
-    where = machine.indexed_place(spec)
-    return _retry_without_seat(own, wrapper, where, False, go)
+    return _continue_seated(own, wrapper, lambda: machine.indexed_place(spec), False, go)
 
 
 @durable.step
