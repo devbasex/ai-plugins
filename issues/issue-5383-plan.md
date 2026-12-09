@@ -35,7 +35,7 @@
 | `src/ndf/domains/relay/cli_upgrade.py`（新設） | `ndf relay upgrade`。`parser`・`run`・`check_target` |
 | `src/ndf/domains/relay/cli.py` | `_parser` にサブコマンドを登録し、`HANDLERS` に 1 行足す |
 | `src/ndf/domains/relay/switch_decide.py` | `judge_signal`・`_upgrade` を新設し、`decide` に `upgrade` の手を足す。`SectionState` に `upgrade_safe` を足す |
-| `src/ndf/domains/relay/wrapper_upgrade.py`（新設） | 起動し直し・N での継続・読み込みの確かめ。`UpgradeSteps` の `_upgrade_state`・`_on_upgrade`・`_restart_pinned`・`_fall_back`・`_check_loaded`・`_log_restart`・`managed_enabled` |
+| `src/ndf/domains/relay/wrapper_upgrade.py`（新設） | 起動し直し・N での継続・読み込みの確かめ。`UpgradeSteps` の `_upgrade_state`・`_on_upgrade`・`_restart_pinned`・`_fall_back`・`_check_loaded`・`_hook_ready`・`_log_restart`・`managed_enabled` |
 | `src/ndf/domains/relay/wrapper.py` | `_relaunch`・`_start`・`_state`・`_loop`・`_write_state` を変え、起動先の指定と状態の項目（`launched`・`launch`・`upgrade`）を足す |
 | `src/ndf/domains/relay/wrapper_launch.py` | `LaunchFailure` を新設し、起動先を指定した起動し直しでは `_spawn_target` が失敗を区分で返す |
 | `src/ndf/domains/relay/session_env.py` | `with_launched_ndf` を `version_env` を呼ぶ形にし、`should_drop`・`_resolve`・`_venv_home` を消す |
@@ -170,14 +170,14 @@
 ### Task 16: 確かめた起動先で同じ会話を `--resume` で起動し直す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/wrapper_upgrade.py`・`plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._relaunch`・`plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._start`・`plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._loop`・`plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._state`・`plugins/ndf/tests/domains/relay/test_relay_wrapper_upgrade.py`
-- **変更内容:** 子を止める前に導入の一覧で M を確かめて N の起動先を控え、止める直前の照合（`_stop_if_clear` の `allow`）を通してから、確かめた起動先で `--plugin-dir` を渡して起動する。管理設定の判定と、`loaded.json` による読み込みの確かめを足し、`version_restart` の行を書く（決定 6 のラッパーの 5〜7・9、決定 8）
+- **変更内容:** 子を止める前に導入の一覧で M を確かめて N の起動先を控え、止める直前の照合（`_stop_if_clear` の `allow`）を通してから、確かめた起動先で `--plugin-dir` を渡して起動する。管理設定の判定と、子を止める前の M の hook の仮想環境の確かめ（`_hook_ready`）と、`loaded.json` による読み込みの確かめを足し、`version_restart` の行を書く（決定 6 のラッパーの 5〜7・9、決定 8）
 - **満たす受け入れ条件:** 5383:9・5383:12・5383:13・5383:15
 - **進め方:** 失敗するテスト（設計書のテスト設計の 9・決定 6、12・決定 6、13・I4 の戻した後の入れ直し、14・決定 6 の `--plugin-dir` と管理設定の行）→ 通す最小の実装 → 整理
 
 ### Task 17: M で起動できないレーンを N で同じ会話のまま続ける
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`・`plugins/ndf/src/ndf/domains/relay/wrapper_upgrade.py`・`plugins/ndf/tests/domains/relay/test_relay_wrapper_upgrade.py`
-- **変更内容:** 起動先を指定した起動し直しでは、`_spawn_target` が失敗を `LaunchFailure`（`stopped`・`child_left`・`start_failed` と終了コード）で返す。`start_failed` のときだけ控えた N で起動し、合図の起動の ID を書き換えて失敗の回数と次に試す時刻を引き継ぐ。理由は区分と終了コードから作り、例外の文を写さない（決定 6 のラッパーの 8、決定 8）
+- **変更内容:** 起動先を指定した起動し直しでは、`_spawn_target` が失敗を `LaunchFailure`（`stopped`・`child_left`・`start_failed` と終了コード）で返す。`start_failed` のときと、M の起動で読み込みを確かめられない（`load_unconfirmed`）ときに控えた N で起動し、合図の起動の ID を書き換えて失敗の回数と次に試す時刻を引き継ぐ。理由は区分と終了コードから作り、例外の文を写さない（決定 6 のラッパーの 8、決定 8）
 - **満たす受け入れ条件:** 5383:6・5383:14・5383:15
 - **進め方:** 失敗するテスト（設計書のテスト設計の 6・決定 8 の起動の失敗の行、14・決定 6 のラッパーの N での継続・往復・`loaded.json` の無い N・`_spawn_target` の区分の行）→ 通す最小の実装 → 整理
 

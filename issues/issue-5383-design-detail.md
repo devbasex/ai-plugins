@@ -65,7 +65,7 @@ plugins/ndf/
 | `src/ndf/domains/relay/cli_upgrade.py` | 新設 | `ndf relay upgrade` | `signals`・`registry`・`progress`・`core.durable` | モジュール | `parser`・`run`・`check_target`（新設） |
 | `src/ndf/domains/relay/cli.py` | 変更 | サブコマンドを登録する | `cli_upgrade` | モジュール | `_parser`（変更）、`HANDLERS` に 1 行 |
 | `src/ndf/domains/relay/switch_decide.py` | 変更 | 合図の受理と `upgrade` の手の判断 | `version_env` | `SectionState` | `judge_signal`・`_upgrade`（新設）、`decide`（変更） |
-| `src/ndf/domains/relay/wrapper_upgrade.py` | 新設 | 起動し直し・N での継続・読み込みの確かめ | `signals`・`account_effective`・`wrapper_launch` | `UpgradeSteps` | `_upgrade_state`・`_on_upgrade`・`_restart_pinned`・`_fall_back`・`_check_loaded`・`_log_restart`・`managed_enabled`（新設） |
+| `src/ndf/domains/relay/wrapper_upgrade.py` | 新設 | 起動し直し・N での継続・読み込みの確かめ | `signals`・`account_effective`・`wrapper_launch`・`domains.hooks.env` | `UpgradeSteps` | `_upgrade_state`・`_on_upgrade`・`_restart_pinned`・`_fall_back`・`_check_loaded`・`_hook_ready`・`_log_restart`・`managed_enabled`（新設） |
 | `src/ndf/domains/relay/wrapper.py` | 変更 | 起動先の指定と状態の項目 | `wrapper_upgrade` | `Wrapper`・`Launch`・`Section` | `_relaunch`・`_start`・`_state`・`_loop`・`_write_state`（変更） |
 | `src/ndf/domains/relay/wrapper_launch.py` | 変更 | 起動の失敗を区分で返す | 無し（追加の依存） | `LaunchFailure`・`LaunchSteps` | `_spawn_target`（変更） |
 | `src/ndf/domains/relay/session_env.py` | 変更 | 中継の `PATH` の規則を `version_env` へ移す | `version_env` | モジュール | `with_launched_ndf`（変更）、`should_drop`・`_resolve`・`_venv_home`（削除） |
@@ -815,7 +815,8 @@ plugins/ndf/
 | `_on_upgrade` | `wrapper_upgrade.py` | 新設 | `_on_upgrade(step: Step, sec: Section) -> Ended \| None` | 決定 6 のラッパーの 5〜8 |
 | `_restart_pinned` | `wrapper_upgrade.py` | 新設 | `_restart_pinned(step, sec, target: plugin_update.Target) -> Ended \| None` | 起動先を指定して `_relaunch` し、確かめの待ちを置く |
 | `_fall_back` | `wrapper_upgrade.py` | 新設 | `_fall_back(step, sec, origin: plugin_update.Target, failure: LaunchFailure) -> Ended \| None` | N で起動し直し、合図を新しい起動の ID へ書き換える |
-| `_check_loaded` | `wrapper_upgrade.py` | 新設 | `_check_loaded() -> Ended \| None` | `loaded.json`（N では `busy` も）を読み、成功か失敗を決める |
+| `_check_loaded` | `wrapper_upgrade.py` | 新設 | `_check_loaded() -> Ended \| None` | `loaded.json`（N では `busy` も）を読み、成功か失敗を決める。M で失敗したら子を止めて `_fall_back` へ回す |
+| `_hook_ready` | `wrapper_upgrade.py` | 新設 | `_hook_ready(root: Path) -> bool` | 起動先の根の hook の仮想環境（`env.venv_python(env.Ident.of(root))`）が実行できるか。無ければ `env.kick_prepare` を呼んで偽を返す |
 | `_log_restart` | `wrapper_upgrade.py` | 新設 | `_log_restart(result: str, **values: object) -> None` | `version_restart` の行 |
 | `managed_enabled` | `wrapper_upgrade.py` | 新設 | `managed_enabled(environ: Mapping[str, str]) -> bool` | 管理設定で `ndf@…` が有効か |
 | `_relaunch` | `wrapper.py` | 変更 | `_relaunch(step, sec, choice, reason, handover_asked, target: plugin_update.Target \| None = None)` | `target` があれば導入の一覧を読み直さず、作業ディレクトリと停止の要求だけを確かめる |
@@ -835,10 +836,12 @@ plugins/ndf/
 
 詳細設計で決めた扱いは次のとおりである。
 
+- `_on_upgrade` は、起動先を確かめた後、子を止める前に `_hook_ready` を呼ぶ。偽なら子を止めず、合図の `retry_at` を `parallel-run.upgrade` の間隔で書いて次の見回りへ回す。用意の失敗の記録（`env.failed_path`）があるときだけ失敗の回数を足す。hook の仮想環境が無い版の最初の起動では hook が `hooks/boot.py` として動き、`loaded.json` を書かないためである
 - N の起動先は、今の子の `launched_root` とする。分からなければ起動し直さない（`launched` が null のラッパーには合図が送られない）
 - 読み込みを確かめるまで `launched` は null にする。送り手は null の宛先へ送らないので、確かめ中に合図が重ならない
 - 確かめ中は合図を読まない。起動の ID が変わっているので、読むと自分の合図を消してしまう
 - 確かめ中に子が終わったら、期限を待たず `load_unconfirmed` と終了コードで失敗にする
+- M の起動の `load_unconfirmed` は、子を止めた後に `_fall_back` で控えた N へ起動し直す。止まるのは N への起動で確かめられないときだけである
 - 失敗で子が動いていれば `_stop_if_clear` で止める。質問があってロックの中の照合が通らなければ、次の見回りで止める
 
 ### 異常系の処理
@@ -855,7 +858,9 @@ plugins/ndf/
 | `_restart_pinned` | `stopped`・`child_left` | 停止の要求・子の残り | 同上 | N を起動せず止まる | 区分 | 今と同じ |
 | `_restart_pinned` | アカウントの用意の失敗 | 今の経路の失敗 | `_start` の `Ended` | N を起動せず止まる（N でも同じ失敗になる） | 今の文 | 今と同じ |
 | `_fall_back` | N でも起動できない | N が消えた | `_start` の戻り | 止まる | `failed` と区分 | `ndf relay restart` |
-| `_check_loaded` | 期限切れ・バージョンが違う・子が終わった | hook が動かない | `read_loaded`・`read_busy` | 子を止めて終わる | `failed`（`load_unconfirmed`） | `ndf relay restart` |
+| `_check_loaded` | M で期限切れ・バージョンが違う・子が終わった | hook が動かない | `read_loaded` | 子を止めて `_fall_back` で N へ起動し直す | `failed`（`load_unconfirmed`）の後に `fallback` | N で続く |
+| `_check_loaded` | N で期限切れ・バージョンが違う・子が終わった | hook が動かない | `read_loaded`・`read_busy` | 子を止めて終わる | `failed`（`load_unconfirmed`） | `ndf relay restart` |
+| `_hook_ready` | M の hook の仮想環境が無い | 依存が変わった版の最初の起動 | `venv_python` が実行できない | 子を止めず、用意を起動して次の見回りで確かめ直す。用意の失敗の記録があれば回数を足し、上限で `refused` | `log.jsonl` に `hook_env_missing` | 用意ができれば次の見回りで起動し直す |
 | `_log_restart` | 書けない | 権限 | 今の `append_log` | 続ける | 無し | 不要 |
 | `managed_enabled` | 設定を読めない・壊れている | 権限 | `OSError`・`ValueError` | 固定されているとして扱い、子を止めない | `refused`（`managed_pinned`） | 設定が直れば次の合図 |
 
@@ -883,6 +888,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `_upgrade_state`・`_on_upgrade`・`_restart_pinned`・`_fall_back` | `_on_resume`・`_relaunch`・`_stop_if_clear`・`_confirm_plugin` | `wrapper.py`・`wrapper_stop.py`・`wrapper_update.py` を読んだ | 使う。`_on_resume` はアカウントの替えを持つので呼ばない |
 | `_check_loaded` | `signals.read_busy`・`_first_payout` の期限の見方 | 読んだ | `read_busy` を使う |
+| `_hook_ready` | `hooks/env.venv_python`・`kick_prepare`・`failed_path` | `domains/hooks/boot.py`・`env.py` を読んだ | 使う。boot の経路は標準ライブラリだけで Python 3.9 でも動く必要があり、`signals`（`identity` が 3.11 の `datetime.UTC` を使う）を読めないので、boot の経路で `loaded.json` を書く案は採らない |
 | `_log_restart` | `Wrapper._log` | 読んだ | 使う |
 | `managed_enabled` | `account_effective.MANAGED_FILES`・`MANAGED_DIR`・`REMOTE_SETTINGS`・`key_helper.listing` | `grep -rn "managed-settings" src` | 場所と列挙を使う |
 
@@ -892,7 +898,8 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `_upgrade_state`・`_on_upgrade` | 設計書のテスト設計の 9・12・13・14 の行 | 確かめの間に質問が入る | 異常系の各行 |
 | `_restart_pinned`・`_fall_back` | `--plugin-dir` と `PATH` | 回数が上限 | `LaunchFailure` の 3 区分 |
-| `_check_loaded`・`_log_restart` | `loaded_json`・`session_start` | 期限ちょうど | 別の起動の記録・子の終了 |
+| `_check_loaded`・`_log_restart` | `loaded_json`・`session_start` | 期限ちょうど | 別の起動の記録・子の終了・M の `load_unconfirmed` で N へ起動し直す |
+| `_hook_ready` | 仮想環境がある | 用意の途中 | 仮想環境が無い（子を止めない）・用意の失敗の記録がある |
 | `managed_enabled` | 有効・無効 | ファイルが無い | 壊れた JSON |
 
 ## 起動の結果
