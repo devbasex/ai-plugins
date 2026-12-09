@@ -8,9 +8,9 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件（例 a〜p の表を含む）は要求仕様書（[issue-5037-requirements.md](./issue-5037-requirements.md)。要求の正）にあります。この文書は「どう解くか」と「なぜその解き方か」だけを書きます。要求仕様の「検証用の環境」は、この文書では「未公開環境」と呼びます（決定 2）。
+何が起きたか・目的・受け入れ条件（例 a〜p の表を含む）は要求仕様書（[issue-5037-requirements.md](requirements.md)。要求の正）にあります。この文書は「どう解くか」と「なぜその解き方か」だけを書きます。要求仕様の「検証用の環境」は、この文書では「未公開環境」と呼びます（決定 2）。
 
-この文書でいう MVV は、Mission・Vision・Value で書いた判断基準です。この文書に出てくる AI は、次のように呼び分けます（層の定めは [agent-layers.md](../plugins/ndf/skills/development-workflow/references/agent-layers.md)、cross-review の担当は [cross-review の SKILL.md](../plugins/ndf/skills/cross-review/SKILL.md)）。
+この文書でいう MVV は、Mission・Vision・Value で書いた判断基準です。この文書に出てくる AI は、次のように呼び分けます（層の定めは [agent-layers.md](../../plugins/ndf/skills/development-workflow/references/agent-layers.md)、cross-review の担当は [cross-review の SKILL.md](../../plugins/ndf/skills/cross-review/SKILL.md)）。
 
 | 呼び名 | すること |
 | --- | --- |
@@ -175,7 +175,7 @@ graph TD
 | --- | --- | --- |
 | 進捗の保存先の記録（MVV 判定の出力と、cross-review の要約を持つ工程の出力） | 上の条件に当たる | `environment` と `reason` を伏せる。件数と、`C1`〜`C4` の形に合う `item` は残す |
 | 承認資料 | 上の条件に当たる | 件数・`item`・全文の参照先だけを載せる |
-| supervisor が返すリリース承認ゲートの資料（呼び出し元を経て転送される。NDF のコードではなく、supervisor の AI が手順書 [approval-request.md](../plugins/ndf/skills/development-workflow/references/approval-request.md) に従って組む） | 常に | 同上。この載せ方を手順書の「判定を載せる」に足す |
+| supervisor が返すリリース承認ゲートの資料（呼び出し元を経て転送される。NDF のコードではなく、supervisor の AI が手順書 [approval-request.md](../../plugins/ndf/skills/development-workflow/references/approval-request.md) に従って組む） | 常に | 同上。この載せ方を手順書の「判定を載せる」に足す |
 | PR の判定のコメント、cross-review の記録のコメントと要約、`mvv-validation.jsonl`（所有者だけが読める）、工程の報告 | 伏せない | 全文を残し、後から追えるようにする。秘密の値の伏せ方は今の判定の理由と同じ |
 
 定義の `targets` は、どの記録・コメント・承認資料にもコピーしません。
@@ -316,7 +316,7 @@ conductor・supervisor・worker は参照コマンドで定義を引きます。
 
 AI が Bash で直接打つ `gh pr merge` は、今の hook `merge-production` では、自動で本番へ届く構成と、設定を読めない構成だけを止めます。この設計では、今の hook が通している呼び出しも、定義を変えるマージになり得れば止めて `ndf ci merge` へ案内します。
 
-hook は通信しない決まり（[ndf-rebuild.md](../docs/specifications/ndf-rebuild.md) の IH7）なので、PR のマージ先と中身を知りません。そこで、定義を変え得るかを手元の clone で決めます。
+hook は通信しない決まり（[ndf-rebuild.md](../../docs/specifications/ndf-rebuild.md) の IH7）なので、PR のマージ先と中身を知りません。そこで、定義を変え得るかを手元の clone で決めます。
 
 | 手元の clone の状態 | 扱い |
 | --- | --- |
@@ -413,7 +413,7 @@ graph TD
 
 ## 決定の記録
 
-各決定の「根拠: Value <番号>」は、ai-plugins の MVV（[.ndf/mvv.md](../.ndf/mvv.md)。バージョン 11）の判断の基準を指します。引いている Value の要旨は次のとおりです。
+各決定の「根拠: Value <番号>」は、ai-plugins の MVV（[.ndf/mvv.md](../../.ndf/mvv.md)。バージョン 11）の判断の基準を指します。引いている Value の要旨は次のとおりです。
 
 | 番号 | 要旨 |
 | --- | --- |
@@ -665,7 +665,7 @@ AI の判定そのものは自動テストで確かめられないため、要�
 
 ## どこを変えるか
 
-新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、ファイルと関数の粒度は詳細設計書 [issue-5037-design-detail.md](./issue-5037-design-detail.md) に書きました。
+新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、ファイルと関数の粒度は詳細設計書 [issue-5037-design-detail.md](design-detail.md) に書きました。
 
 ## 設計の結果
 

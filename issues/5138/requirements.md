@@ -20,9 +20,9 @@
 
 | 機能 | 何のためにあるか | Linux での動き | macOS での動き | 約束の SSOT |
 | --- | --- | --- | --- | --- |
-| ラッパーの子の判定（`ndf relay notice`） | 会話の中から、自分がラッパーの直接の子かを判定し、アナウンスの文を選ぶ | 直接の子なら中（`position: relay`）と判定する | ネイティブインストールの claude では、直接の子でも外（`not-child`）と判定する | [relay.md の「fork したセッションで進めたとき」](../plugins/ndf/skills/development-workflow/references/relay.md) |
-| レーンの生死の判定のうち、バックグラウンドのシェルの数 | 応答を終えたまま何もしていない conductor のレーンを、止まりとして知らせる（判定の種類 `idle_conductor`） | ラッパーの子の claude の下にある、Bash の Tool のシェルを数える | シェルを数えず、この判定は働かない。レーンは動いているとみなされる | [ndf-lane-idle-conductor.md](../docs/specifications/ndf-lane-idle-conductor.md) の「シェルの生死を確かめられないマシン」 |
-| アカウントの登録（`ndf relay account add`） | 利用上限で止まらずに、別のアカウントで同じ会話を続ける（アカウントの切り替え） | 登録できる | 登録の前に止まる | [relay-accounts.md](../plugins/ndf/skills/development-workflow/references/relay-accounts.md)・[ndf-relay-account-config-dir.md](../docs/specifications/ndf-relay-account-config-dir.md) |
+| ラッパーの子の判定（`ndf relay notice`） | 会話の中から、自分がラッパーの直接の子かを判定し、アナウンスの文を選ぶ | 直接の子なら中（`position: relay`）と判定する | ネイティブインストールの claude では、直接の子でも外（`not-child`）と判定する | [relay.md の「fork したセッションで進めたとき」](../../plugins/ndf/skills/development-workflow/references/relay.md) |
+| レーンの生死の判定のうち、バックグラウンドのシェルの数 | 応答を終えたまま何もしていない conductor のレーンを、止まりとして知らせる（判定の種類 `idle_conductor`） | ラッパーの子の claude の下にある、Bash の Tool のシェルを数える | シェルを数えず、この判定は働かない。レーンは動いているとみなされる | [ndf-lane-idle-conductor.md](../../docs/specifications/ndf-lane-idle-conductor.md) の「シェルの生死を確かめられないマシン」 |
+| アカウントの登録（`ndf relay account add`） | 利用上限で止まらずに、別のアカウントで同じ会話を続ける（アカウントの切り替え） | 登録できる | 登録の前に止まる | [relay-accounts.md](../../plugins/ndf/skills/development-workflow/references/relay-accounts.md)・[ndf-relay-account-config-dir.md](../../docs/specifications/ndf-relay-account-config-dir.md) |
 | 作業ディレクトリの表示 | 作業ディレクトリが消えていて子を起動できないとき、停止理由にそのディレクトリを出す | 消えたディレクトリのパスを出す | 環境変数 `PWD` の値か「不明」を出す | 確定仕様に記載なし（`plugins/ndf/src/ndf/domains/relay/cli.py` の `_cwd`） |
 | 設定の一時ファイルの掃除 | API キーで子を起動するとき、終わったプロセスが残した設定の一時ファイルを消す | 消す | 消さずに残す | 確定仕様に記載なし（`plugins/ndf/src/ndf/domains/relay/account_choice.py` の `_sweep`） |
 
@@ -107,7 +107,7 @@ macOS で NDF のラッパーを使う利用者が、Linux の利用者と同じ
 
 含まない:
 
-- ラッパーの外で `/proc` を読む箇所。停止の判定の hook（`plugins/ndf/src/ndf/domains/hooks/reply_judge.py`）は、確定仕様（[ndf-hook-stop-wait-judge.md](../docs/specifications/ndf-hook-stop-wait-judge.md)）が「`/proc` の無い環境（macOS）ではモデルを呼ばず、ルールの判定だけで決まる」と定めている。ほかに `progress/plan/release_ports.py`・`adapters/launch_candidates.py`・`contracts/worker_paths.py` と、テストの実行の仕組み（`testing/machine.py`・`testing/isolation.py`。`isolation.py` は macOS の代わりの読み方を持つ）が `/proc` を読む（2026-12-02 に `grep -rn "/proc" plugins/ndf/src/ndf --include=*.py` で確かめた。`domains/relay/hub.py`・`domains/hooks/guards/stop_wait.py`・`adapters/launch_approval.py` はコメントで触れるだけで読まない）。どれも利用者の報告の範囲（ラッパー）の外で、macOS で困るかは別に確かめる
+- ラッパーの外で `/proc` を読む箇所。停止の判定の hook（`plugins/ndf/src/ndf/domains/hooks/reply_judge.py`）は、確定仕様（[ndf-hook-stop-wait-judge.md](../../docs/specifications/ndf-hook-stop-wait-judge.md)）が「`/proc` の無い環境（macOS）ではモデルを呼ばず、ルールの判定だけで決まる」と定めている。ほかに `progress/plan/release_ports.py`・`adapters/launch_candidates.py`・`contracts/worker_paths.py` と、テストの実行の仕組み（`testing/machine.py`・`testing/isolation.py`。`isolation.py` は macOS の代わりの読み方を持つ）が `/proc` を読む（2026-12-02 に `grep -rn "/proc" plugins/ndf/src/ndf --include=*.py` で確かめた。`domains/relay/hub.py`・`domains/hooks/guards/stop_wait.py`・`adapters/launch_approval.py` はコメントで触れるだけで読まない）。どれも利用者の報告の範囲（ラッパー）の外で、macOS で困るかは別に確かめる
 - macOS の CI を足すこと（汎用性の課題で 11.x へ回した項目。 https://github.com/devbasex/ai-plugins/issues/3388 ）
 - npm で導入した claude（node で動く形）。この要求ではネイティブインストールの claude だけを扱う
 - Windows

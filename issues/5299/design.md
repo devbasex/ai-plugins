@@ -1,10 +1,10 @@
 # 並列開発計画: 2 本以上のレーンの順序を 1 回の操作で入れ替えられるようにする（#5299）
 
-`ndf lanes set` は、1 本のレーンを変えるたびに計画の検査をかけていた。そのため、重なる 2 本のレーンの順序を入れ替える途中の状態が必ずどちらかの規則に当たり、入れ替えられなかった（[要求仕様](./issue-5299-requirements.md)）。この設計では、`ndf lanes set` に JSON ファイルで複数のレーンの変更を渡せるようにし、すべての変更を当てた後の状態に検査を 1 回だけかけ、通れば 1 つのトランザクションで記録する。形を選んだ理由は決定の記録に、調べた標準と製品は末尾の外部の調査に、この文書で使う語は最後の章にある。
+`ndf lanes set` は、1 本のレーンを変えるたびに計画の検査をかけていた。そのため、重なる 2 本のレーンの順序を入れ替える途中の状態が必ずどちらかの規則に当たり、入れ替えられなかった（[要求仕様](requirements.md)）。この設計では、`ndf lanes set` に JSON ファイルで複数のレーンの変更を渡せるようにし、すべての変更を当てた後の状態に検査を 1 回だけかけ、通れば 1 つのトランザクションで記録する。形を選んだ理由は決定の記録に、調べた標準と製品は末尾の外部の調査に、この文書で使う語は最後の章にある。
 
 ## 今の姿
 
-要求仕様書（[issue-5299-requirements.md](./issue-5299-requirements.md)。要求を決める正本）が、入れ替えに 4 手の回避が必要だった事象を示している。この文書は、複数のレーンの変更を 1 回で渡す形と、検査の時点だけを書く。
+要求仕様書（[issue-5299-requirements.md](requirements.md)。要求を決める正本）が、入れ替えに 4 手の回避が必要だった事象を示している。この文書は、複数のレーンの変更を 1 回で渡す形と、検査の時点だけを書く。
 
 ```mermaid
 graph TD
@@ -17,9 +17,9 @@ graph TD
     CHK -->|いいえ| OK[記録された]
 ```
 
-- `change_lane`（[plan/__init__.py](../plugins/ndf/src/ndf/progress/plan/__init__.py)）は、計画のロック（`lock_plan`）を取って計画を読み直し、変更前の検査の結果を取ってから、1 本のレーンの変更を追記する。変更前に無かった誤りが出れば断る。断るとトランザクションが戻り、追記は残らない
-- 検査（`plan_errors`）は I13（同時に動き得るレーンの触る場所の重なり）と I21（`after` の輪）を含む。どちらも追記後の計画全体を見る（[rules.py](../plugins/ndf/src/ndf/progress/lane/rules.py)）
-- コマンドの引数は、位置引数 `lane` が 1 つ、`--touches`・`--after` が 1 本分である（[cli.py](../plugins/ndf/src/ndf/progress/plan/cli.py)）。複数のレーンを 1 回で渡す形は無かった
+- `change_lane`（[plan/__init__.py](../../plugins/ndf/src/ndf/progress/plan/__init__.py)）は、計画のロック（`lock_plan`）を取って計画を読み直し、変更前の検査の結果を取ってから、1 本のレーンの変更を追記する。変更前に無かった誤りが出れば断る。断るとトランザクションが戻り、追記は残らない
+- 検査（`plan_errors`）は I13（同時に動き得るレーンの触る場所の重なり）と I21（`after` の輪）を含む。どちらも追記後の計画全体を見る（[rules.py](../../plugins/ndf/src/ndf/progress/lane/rules.py)）
+- コマンドの引数は、位置引数 `lane` が 1 つ、`--touches`・`--after` が 1 本分である（[cli.py](../../plugins/ndf/src/ndf/progress/plan/cli.py)）。複数のレーンを 1 回で渡す形は無かった
 - 結果の `metrics.changes` は、コマンドに入力した値（`after` の作業の名前を行のキーへ置き換える前の値）を返していた。記録には置き換えた後の値を書いていた
 
 ## 文脈と制約
@@ -197,7 +197,7 @@ sequenceDiagram
 
 ### #5298 と進める順序
 
-同じスプリントの #5298（書き足すだけのファイルの重なりを数えない課題。[issue-5298-design.md](./issue-5298-design.md)）も、同じファイルを触る。重なるファイルは `plan/__init__.py`・`plan/cli.py`・`lane/rules.py`・`lane/fold.py`・`lane/types.py` である。実装は次の順に直列で進める。
+同じスプリントの #5298（書き足すだけのファイルの重なりを数えない課題。[issue-5298-design.md](../5298/design.md)）も、同じファイルを触る。重なるファイルは `plan/__init__.py`・`plan/cli.py`・`lane/rules.py`・`lane/fold.py`・`lane/types.py` である。実装は次の順に直列で進める。
 
 1. #5299 が先に、`set` の共通の本体（`change_lanes`）を作る。1 本の `set`（`change_lane`）も、`set --from` も、この本体を通す
 2. #5298 は後から、`change_lanes` に次の 2 つの扱いを足す。どちらも `change_lanes` を通すので、1 本の `set` と `set --from` の両方に同じ扱いが当たる

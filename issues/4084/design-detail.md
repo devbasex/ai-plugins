@@ -1,6 +1,6 @@
 # #4084 の詳細設計: 単一値の criteria を空の並びと読み、例外で実際に渡した回だけを数える
 
-設計文書 [issue-4084-design.md](./issue-4084-design.md) の解き方を、ファイルと関数の粒度へ下ろした文書である。#4045 の詳細設計 [issue-4045-design-detail.md](./issue-4045-design-detail.md) に対する変更として書く。新設する関数が 1 つ（`criteria_decide.kept_needed`）、シグネチャを変える関数が 4 つ（`journal.FindingJournal.apply_fix`・`drive._fix_prompt`・`drive._fix_record`・`drive._take_fix`）あるので別ファイルにした。前提のコードは `sprint/p12-lcrfast-r1`（head `68d887913`）の形で、パスは `plugins/ndf/` からの相対で書く。
+設計文書 [issue-4084-design.md](design.md) の解き方を、ファイルと関数の粒度へ下ろした文書である。#4045 の詳細設計 [issue-4045-design-detail.md](../4045/design-detail.md) に対する変更として書く。新設する関数が 1 つ（`criteria_decide.kept_needed`）、シグネチャを変える関数が 4 つ（`journal.FindingJournal.apply_fix`・`drive._fix_prompt`・`drive._fix_record`・`drive._take_fix`）あるので別ファイルにした。前提のコードは `sprint/p12-lcrfast-r1`（head `68d887913`）の形で、パスは `plugins/ndf/` からの相対で書く。
 
 ## 地図
 

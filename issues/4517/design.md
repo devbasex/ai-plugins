@@ -1,10 +1,10 @@
 # モード判定: 即時修正をモードに加え、課題ごとに計画とスプリントの開始で判定する（#4517）
 
-11 系のスプリント 61 本がすべて `standard` で流れ、軽い仕事 52 本は判定を通らずにマージされていた（[要求仕様](./issue-4517-requirements.md)）。判定の基準を 1 つのファイルに移し、「値だけを変える」を `operation`、「1 つの手順書に閉じる直し」を `light`、「4 条件を満たす不具合」を新しいモード `hotfix`（即時修正）へ振り分ける。判定は開発計画の行と工程「要求と受け入れ条件」の終わりの 2 か所で行い、`--mode` は仮の工程表を作る参考の値にする。判定し直した分布は「判定し直した分布」に、採らなかった案は各決定の「採らなかった案」に、外部の手法は「外部の調査」にある。
+11 系のスプリント 61 本がすべて `standard` で流れ、軽い仕事 52 本は判定を通らずにマージされていた（[要求仕様](requirements.md)）。判定の基準を 1 つのファイルに移し、「値だけを変える」を `operation`、「1 つの手順書に閉じる直し」を `light`、「4 条件を満たす不具合」を新しいモード `hotfix`（即時修正）へ振り分ける。判定は開発計画の行と工程「要求と受け入れ条件」の終わりの 2 か所で行い、`--mode` は仮の工程表を作る参考の値にする。判定し直した分布は「判定し直した分布」に、採らなかった案は各決定の「採らなかった案」に、外部の手法は「外部の調査」にある。
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-4517-requirements.md](./issue-4517-requirements.md)、正は #4517 の本文）にある。ここには設計に要る今の構造だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4517-requirements.md](requirements.md)、正は #4517 の本文）にある。ここには設計に要る今の構造だけを書く。
 
 ```mermaid
 flowchart LR
@@ -184,7 +184,7 @@ flowchart LR
 
 | モード | 変えること |
 | --- | --- |
-| `operation` | 工程「実装」は、リポジトリのファイルの値は直接編集し、外部の系は今のとおり [operation-run.md](../plugins/ndf/skills/development-workflow/references/operation-run.md) の実行で変える。**外部へ適用する前に、dry-run（IaC では実行計画）の結果か、dry-run の無い系では今の値と変える予定の値を `operation` の問いで照らし、リソースや構成の変更が出たら適用せずに工程を失敗で返す。適用するのは判定した実行計画かリクエストだけである**（完了判定より前に外部が変わるため。詳細設計の「`operation` の外部への適用の前の確かめ」）。値だけの変更でテストがあれば完了判定で走らせる。ほかの行は変えない |
+| `operation` | 工程「実装」は、リポジトリのファイルの値は直接編集し、外部の系は今のとおり [operation-run.md](../../plugins/ndf/skills/development-workflow/references/operation-run.md) の実行で変える。**外部へ適用する前に、dry-run（IaC では実行計画）の結果か、dry-run の無い系では今の値と変える予定の値を `operation` の問いで照らし、リソースや構成の変更が出たら適用せずに工程を失敗で返す。適用するのは判定した実行計画かリクエストだけである**（完了判定より前に外部が変わるため。詳細設計の「`operation` の外部への適用の前の確かめ」）。値だけの変更でテストがあれば完了判定で走らせる。ほかの行は変えない |
 | `light` | 行は変えない。基準が広がり、1 つの Skill に閉じる手順書の直しが入る。加えてコードレビューと完了判定の照らし直し（決定 9）を通る。振る舞いの確認の扱いは下の「`light` の手順書の直しと振る舞いの確認」 |
 | `legacy-refactor` | 工程「要求と受け入れ条件」の行を先頭に足す。判定はこの工程の中で行うので、どのモードの工程表もこの行から始まる必要がある。このモードの要求仕様は今と同じく書かず、工程は判定の作業だけを通す |
 | すべて | 工程「要求と受け入れ条件」の最後に判定の作業 `mode` を通す |
@@ -515,7 +515,7 @@ flowchart LR
 | --- | --- | --- | --- |
 | #4517 | 実装する | — | `plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/mode-criteria.md`、`plugins/ndf/skills/development-workflow/references/workflow-modes.md`、`plugins/ndf/skills/development-workflow/references/stage-notes.md`、`plugins/ndf/skills/development-workflow/references/agent-layers.md`、`plugins/ndf/skills/development-workflow/references/conductor-entrypoints.md`、`plugins/ndf/skills/development-workflow/references/glossary.md`、`plugins/ndf/skills/development-workflow/references/loop.md`、`plugins/ndf/skills/development-workflow/references/operation-run.md`、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/issue-plan-strategy/references/execution-plan.md`、`plugins/ndf/skills/out-of-scope/SKILL.md`、`plugins/ndf/skills/quality-gates/SKILL.md`、`plugins/ndf/skills/release-verification/SKILL.md`、`plugins/ndf/agents/worker.md`、`plugins/ndf/contracts/templates/fix.json`（削除）、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/src/ndf/core/route/__init__.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/contracts/workflow/modes/hotfix.json`（新設）、`plugins/ndf/skills/development-workflow/references/document-types.md`、`plugins/ndf/skills/document-drafting/references/type-repo-knowledge.md`（新設）、`plugins/ndf/skills/document-drafting/SKILL.md`、`plugins/ndf/skills/document-rebuild/references/related-skills.md`、`plugins/ndf/skills/design/SKILL.md`、`plugins/ndf/skills/release/SKILL.md`、`plugins/ndf/contracts/workflow/stages/design.json`、`plugins/ndf/contracts/workflow/stages/implement.json`、`plugins/ndf/contracts/workflow/stages/document-rebuild.json`、`plugins/ndf/contracts/workflow/stages/deploy.json`、`plugins/ndf/contracts/workflow/stages/worktree.json`、`plugins/ndf/contracts/templates/worktree.json`、`plugins/ndf/contracts/workflow/stage-io.schema.json`、`plugins/ndf/contracts/workflow/stages/document-sources.json`、`plugins/ndf/contracts/workflow/stages/layout-review.json`、`plugins/ndf/contracts/workflow/stages/plan-to-spec.json`、`plugins/ndf/contracts/workflow/stages/release-verification.json`、`plugins/ndf/contracts/workflow/modes/legacy-refactor.json`、`plugins/ndf/contracts/workflow/modes/standard.json`、`plugins/ndf/contracts/workflow/modes/light.json`、`plugins/ndf/contracts/workflow/modes/operation.json`、`plugins/ndf/contracts/workflow/modes/documentation.json`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/contracts/workflow/stages/post-release-review.json`（新設）、`plugins/ndf/contracts/workflow/stages/requirements.json`、`plugins/ndf/contracts/workflow/context.schema.json`、`plugins/ndf/contracts/workflow/parallel-plan.schema.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/src/ndf/progress/command.py`、`plugins/ndf/src/ndf/progress/judgment.py`（新設）、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/tests/progress/test_judgment.py`（新設）、`plugins/ndf/tests/progress/test_command.py`、`plugins/ndf/tests/progress/test_lane_launch.py`、`plugins/ndf/tests/progress/test_definition.py`、`plugins/ndf/tests/progress/test_run.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_post_release.py`（新設） |
 
-ファイルの役割・関数の責務・異常系は詳細設計（[issue-4517-design-detail.md](./issue-4517-design-detail.md)）にある。
+ファイルの役割・関数の責務・異常系は詳細設計（[issue-4517-design-detail.md](design-detail.md)）にある。
 
 ## 人へ残す判断
 

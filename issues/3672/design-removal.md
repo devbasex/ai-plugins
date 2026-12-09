@@ -1,7 +1,7 @@
 # #3672 の削除の一覧と、置き換える設計・子の Issue の行き先
 
-設計文書 [issue-3672-design.md](issue-3672-design.md) から分けた文書である。決定の番号は
-[issue-3672-design-decisions.md](issue-3672-design-decisions.md) を、不変条件の番号（`I<数>`）は設計文書の「ドメインモデル」を指す。
+設計文書 [issue-3672-design.md](design.md) から分けた文書である。決定の番号は
+[issue-3672-design-decisions.md](design-decisions.md) を、不変条件の番号（`I<数>`）は設計文書の「ドメインモデル」を指す。
 
 この文書は受け入れ条件 1・21・25 の材料を持つ。
 
@@ -32,7 +32,7 @@
 ほかの `scripts/repo-assumptions-allow/` の例外は、一覧に載せない。`worktree.schema.json`・`production-merge.md`・`project-analysis.md`・`declaration.md` を指す例外で、指す先のファイルが残るためである。
 書き直した後に当たりが無くなった例外は、実装の PR で消す。
 
-複数のファイルにまたがる行（D32・D33・D34・D36・D37）のパスは、[issue-3672-design-removal-paths.md](issue-3672-design-removal-paths.md) に 1 ファイル 1 行で並べた。
+複数のファイルにまたがる行（D32・D33・D34・D36・D37）のパスは、[issue-3672-design-removal-paths.md](design-removal-paths.md) に 1 ファイル 1 行で並べた。
 その文書は語の集合に `dev_workflow`・`delivery` を足して数え直したため、上の表の件数と違う。
 
 `plugins/ndf/scripts/lib/gh_pr_info.py` と `plugins/ndf/skills/cross-review/scripts/` の当たりは、一覧に載せない。
@@ -105,11 +105,11 @@
 | # | パス | 対象 | 置き換え先 |
 | --- | --- | --- | --- |
 | D31 | `plugins/ndf/skills/worktree/references/declaration.md`・`plugins/ndf-next/skills/worktree/references/declaration.md` | ブランチ運用の宣言のセクション（宣言のセクションを手で書く手順を含む） | 作成のコマンドを打つ手順と、新しいセクションを読む案内（受け入れ条件 7） |
-| D32 | 10 系の Skill の本文とエージェントの定義 24 ファイル（パスは [issue-3672-design-removal-paths.md](issue-3672-design-removal-paths.md) の D32-1〜D32-24） | 旧いキーの説明 | 新しいセクションのキーの説明 |
+| D32 | 10 系の Skill の本文とエージェントの定義 24 ファイル（パスは [issue-3672-design-removal-paths.md](design-removal-paths.md) の D32-1〜D32-24） | 旧いキーの説明 | 新しいセクションのキーの説明 |
 | D33 | 11.0 の Skill の本文・契約の文書（`plugins/ndf-next/docs/contracts/`）・エージェントの定義 26 ファイル（パスは同じ文書の D33-1〜D33-26） | 同上 | 同上 |
 | D34 | `docs/specifications/` の確定仕様 20 ファイル（パスは同じ文書の D34-1〜D34-20） | 旧いキーの説明 | この課題の確定仕様（`plan-to-spec`）が置き換え、旧い説明を消す |
 | D35 | `docs/glossary/glossary.json`・`docs/glossary.md` | 旧いキーを語として持つ項目 | 新しいセクションの語（設計文書の「用語」の表） |
-| D36 | `AGENTS.md`（19〜20 行目と、「Git運用ルール」「版とリリースの方針」「安定版と実験版」「ベストプラクティス」のセクション）・`CLAUDE.md`（「版ごとの判断の記録」のセクション）・`CONTRIBUTING.md`・`plugins/ndf/README.md`・`docs/versioning-and-distribution.md`（パスとセクションは同じ文書の D36-1〜D36-8） | `base_branch`・`follow_branch` の説明と、develop と開発版のチャネルの説明（PR の宛先 develop・`--base develop` の検査・チャネルの表・開発版の接尾辞・開発版を試す手順）。「版を上げるのはスプリント単位」の規則（決定 16） | ai-plugins の値（[issue-3672-design-ai-plugins.md](issue-3672-design-ai-plugins.md)）の説明。安定版の直しは正式版の PATCH で届ける（決定 16）。C7 |
+| D36 | `AGENTS.md`（19〜20 行目と、「Git運用ルール」「版とリリースの方針」「安定版と実験版」「ベストプラクティス」のセクション）・`CLAUDE.md`（「版ごとの判断の記録」のセクション）・`CONTRIBUTING.md`・`plugins/ndf/README.md`・`docs/versioning-and-distribution.md`（パスとセクションは同じ文書の D36-1〜D36-8） | `base_branch`・`follow_branch` の説明と、develop と開発版のチャネルの説明（PR の宛先 develop・`--base develop` の検査・チャネルの表・開発版の接尾辞・開発版を試す手順）。「版を上げるのはスプリント単位」の規則（決定 16） | ai-plugins の値（[issue-3672-design-ai-plugins.md](design-ai-plugins.md)）の説明。安定版の直しは正式版の PATCH で届ける（決定 16）。C7 |
 
 **テスト**
 
@@ -139,7 +139,7 @@
 
 | 設計 | この設計が置き換える部分 | 残る部分と行き先 |
 | --- | --- | --- |
-| #3119（閉じた） | ai-plugins のブランチ運用（スプリントブランチを main から切り、リリースブランチで届ける） | 無し。ai-plugins の値は [issue-3672-design-ai-plugins.md](issue-3672-design-ai-plugins.md) が持つ |
+| #3119（閉じた） | ai-plugins のブランチ運用（スプリントブランチを main から切り、リリースブランチで届ける） | 無し。ai-plugins の値は [issue-3672-design-ai-plugins.md](design-ai-plugins.md) が持つ |
 | #3121（閉じた） | ブランチ運用の宣言の形（起点・結合・リリースの組み方） | 無し。不合格の条件 7・10 は #3309・#3310 が持ち、この課題の子で解く |
 | #3572（`issues/issue-3572-design*.md`、PR #3628 でマージ済み） | 設定ファイルの形（3 か所に分けた形）・行の値・ai-plugins の値 | 承認した先端だけをマージする仕組み（本番のプランから worker を外す・head の一致の確認・`merge-queue` と `strict` の判定・人のマージの記録）は、この設計の I5〜I7 と決定 6・7 が取り込む。11.0 の実装はこの課題の 11.0 の読み手の部分で行う |
 | 設計 PR #3649（#3572 の出し直し、開いたまま） | 宣言を 1 つのセクションにまとめる差分（handoff `branch-strategy-one-file.md`）と ai-plugins の値 | **閉じる。** 取り込む部分は上の行と同じ。#3119 の設計の差分（決定 21・25）も、この設計の ai-plugins の値が置き換える |
@@ -189,4 +189,4 @@
 | #3618 | 両方 | 子として後で直す | 守りの全体（レッドライン・設計の型・レビュー）のうち、CI の検査だけをこの Issue が足す |
 | #3679 | 10 系 | 範囲の外 | 版の要るまとめの一時レーンの作り直し（リリース後テストの判断待ち・保留が問いにならない不具合）で、ブランチ戦略の宣言に依らない。この Issue でも子としても直さない |
 
-数: この Issue で解決 14 本、子として後で直す 18 本、閉じる 0 本（計 32 本）。範囲の外の #3679 は子の Issue ではないため数に入れない（影響評価 [issue-3672-design-impact.md](issue-3672-design-impact.md) の「既存の機能と設定」）。
+数: この Issue で解決 14 本、子として後で直す 18 本、閉じる 0 本（計 32 本）。範囲の外の #3679 は子の Issue ではないため数に入れない（影響評価 [issue-3672-design-impact.md](design-impact.md) の「既存の機能と設定」）。

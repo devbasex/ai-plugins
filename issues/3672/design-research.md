@@ -1,7 +1,7 @@
 # #3672 の外部の調査
 
-設計文書 [issue-3672-design.md](issue-3672-design.md) から分けた外部の調査である。標準・仕様（`STD<数>`）・主要な製品（`PRD<数>`）・ライブラリとサービス（`LIB<数>`）の番号は、
-設計文書・[決定の記録](issue-3672-design-decisions.md)・[削除の一覧](issue-3672-design-removal.md) から参照される。
+設計文書 [issue-3672-design.md](design.md) から分けた外部の調査である。標準・仕様（`STD<数>`）・主要な製品（`PRD<数>`）・ライブラリとサービス（`LIB<数>`）の番号は、
+設計文書・[決定の記録](design-decisions.md)・[削除の一覧](design-removal.md) から参照される。
 
 ## 外部の調査
 

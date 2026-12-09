@@ -25,9 +25,9 @@
 
 | 工程（ステップ） | これまでの PR の選び方 | 根拠 |
 | --- | --- | --- |
-| リファクタリング（`refactor`） | `gh pr view <ブランチ名> --json number` の番号を `--pr` に渡していた。番号が読めなければ、PR が無いとして `precondition` で止まり、工程「実装」の PR を作るよう示していた | [launch_scripts.py の `REFACTOR_WITH_PR`](../plugins/ndf/src/ndf/core/route/launch_scripts.py) |
-| コードレビュー（`review`。プラン `cross-review`） | 同じく `gh pr view <ブランチ名>` の番号を渡していた | [launch_scripts.py の `REVIEW_WITH_PR`](../plugins/ndf/src/ndf/core/route/launch_scripts.py)、[code-review.json](../plugins/ndf/contracts/workflow/stages/code-review.json) |
-| 実装（`impl`）・設計 PR のレビュー（`design-pr-review`） | ブランチから引き直さず、保存した番号か決まった設計 PR の番号を使っていた（#4369 の決定） | [launch_scripts.py の `REVIEW_WITH_SAVED_PR`・`REVIEW_WITH_PR_URL`](../plugins/ndf/src/ndf/core/route/launch_scripts.py) |
+| リファクタリング（`refactor`） | `gh pr view <ブランチ名> --json number` の番号を `--pr` に渡していた。番号が読めなければ、PR が無いとして `precondition` で止まり、工程「実装」の PR を作るよう示していた | [launch_scripts.py の `REFACTOR_WITH_PR`](../../plugins/ndf/src/ndf/core/route/launch_scripts.py) |
+| コードレビュー（`review`。プラン `cross-review`） | 同じく `gh pr view <ブランチ名>` の番号を渡していた | [launch_scripts.py の `REVIEW_WITH_PR`](../../plugins/ndf/src/ndf/core/route/launch_scripts.py)、[code-review.json](../../plugins/ndf/contracts/workflow/stages/code-review.json) |
+| 実装（`impl`）・設計 PR のレビュー（`design-pr-review`） | ブランチから引き直さず、保存した番号か決まった設計 PR の番号を使っていた（#4369 の決定） | [launch_scripts.py の `REVIEW_WITH_SAVED_PR`・`REVIEW_WITH_PR_URL`](../../plugins/ndf/src/ndf/core/route/launch_scripts.py) |
 
 `gh pr view <ブランチ名>` は、そのブランチを head にした開いている PR があればそれを返し、無ければマージ済みや閉じた PR を返す。2026-12-06 に gh 2.106.0 で確かめた。
 
@@ -104,7 +104,7 @@ interrupted: 3600 秒で打ち切った
 - [ ] 1. 前提: スプリントブランチを head にしたマージ済みの PR があり、開いている PR は無い
       操作: 工程「リファクタリング」を既定の起動で流す
       結果: 改善の提案の担当を起動せず、マージ済みの PR へのコミットや push もせずに、停止理由 `precondition` で止まり、結果の説明にスプリントの PR を作るよう書く
-      変更（2026-12-07）: 当初の結果は「`ndf refactor run` を打たずに」だった。設計で PR を選ぶ処理を `ndf refactor run` の中へ移した（[設計書の決定 1](./issue-4716-design.md)）ため、コマンドは起動したうえで PR を選べずに止まる。利用者から見える結果（作業を始めずに止まり、PR を作るよう示す）は変わらない
+      変更（2026-12-07）: 当初の結果は「`ndf refactor run` を打たずに」だった。設計で PR を選ぶ処理を `ndf refactor run` の中へ移した（[設計書の決定 1](design.md)）ため、コマンドは起動したうえで PR を選べずに止まる。利用者から見える結果（作業を始めずに止まり、PR を作るよう示す）は変わらない
 - [ ] 2. 1 と同じ状態で工程「コードレビュー」を既定の起動で流すと、相手役を起動せずに、停止理由 `precondition` で止まる
 - [ ] 3. スプリントブランチを head にした開いている PR が、ベースブランチと違うブランチをマージ先にするものしか無ければ、2 つの工程は作業（改善の提案やレビューの担当の起動、コミット、push）を始めずに `precondition` で止まる
 - [ ] 4. スプリントブランチを head にしたマージ済みの PR と、ベースブランチへの開いている PR の両方があるとき、2 つの工程は開いている PR を対象に処理を進める（その PR へ結果を書き、その PR の CI を待つ）
@@ -118,7 +118,7 @@ interrupted: 3600 秒で打ち切った
 
 | 対象 | 影響 |
 | --- | --- |
-| 公開インタフェース | 既存の引数は変わらない。既定の起動が PR を選ぶ規則と、止まる場面が変わる。<br>この変更では、`ndf refactor run`・`ndf cross-review run` に、`--pr` の代わりに渡せる引数 `--pr-base`（選ぶ PR のマージ先）を足す。当初は「引数の形は変えない」としていたが、設計で足すことにした。<br>理由: これまでは起動の手順の中の `gh` が PR を選んでおり、作業場所に複数のリモートがあると、照会するリポジトリが、コマンドが PR へ書き込むリポジトリとずれることがあった。PR を選ぶ処理をコマンドの中へ移し、書き込むのと同じリポジトリで選ぶ（[設計書の決定 1](./issue-4716-design.md)） |
+| 公開インタフェース | 既存の引数は変わらない。既定の起動が PR を選ぶ規則と、止まる場面が変わる。<br>この変更では、`ndf refactor run`・`ndf cross-review run` に、`--pr` の代わりに渡せる引数 `--pr-base`（選ぶ PR のマージ先）を足す。当初は「引数の形は変えない」としていたが、設計で足すことにした。<br>理由: これまでは起動の手順の中の `gh` が PR を選んでおり、作業場所に複数のリモートがあると、照会するリポジトリが、コマンドが PR へ書き込むリポジトリとずれることがあった。PR を選ぶ処理をコマンドの中へ移し、書き込むのと同じリポジトリで選ぶ（[設計書の決定 1](design.md)） |
 | 重さ | これまでは、対象の PR が無いと別の PR を選び、リファクタリングが 1 時間待って打ち切られるか、コードレビューが 1 回も走らずに止まることがあった。従来は、工程を流す前にスプリントの PR（Draft でよい）を作って回避していた。この変更の後は、対象の PR が無ければ待たずにすぐ止まり、PR を作るよう示す |
 | データ | 変えない |
 | 既存の振る舞い | 工程「リファクタリング」と工程「コードレビュー」の既定の起動。最終ゲートの待ちの出力 |

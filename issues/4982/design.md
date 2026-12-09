@@ -37,7 +37,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-4982-requirements.md](./issue-4982-requirements.md)。まとめの課題は #4982 https://github.com/devbasex/ai-plugins/issues/4982 ）にある。この文書の「受け入れ条件 N」はその番号である。パスは `plugins/ndf/` からの相対で書く。コードの識別子の `seat`・`Seat` は、数え方の状態を指す。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4982-requirements.md](requirements.md)。まとめの課題は #4982 https://github.com/devbasex/ai-plugins/issues/4982 ）にある。この文書の「受け入れ条件 N」はその番号である。パスは `plugins/ndf/` からの相対で書く。コードの識別子の `seat`・`Seat` は、数え方の状態を指す。
 
 この設計がまとめる元の課題の指摘は次のとおりである。
 
@@ -52,7 +52,7 @@
 
 **#4091 と #4085 の要求と設計を #4982 の 1 本にまとめたのは、#4085 の 3 点はどれも、#4091 で作る「待機中のスプリントを一時停止して再開する仕組み」の同じ不足（数え方の状態の持ち方）が原因だったためである。** #4050 の詳細設計の旧版は、数え方の状態を事象の番号の大小の組み合わせ（一時停止を記録した番号と再開した番号の比べなど）で表し、操作ごとに別の条件で読み直していた。組み合わせの抜けが、操作ごとに別の穴になった。状態そのものを 1 つの値で持てば、この種の穴は生まれない。同じ原因の #4088（ https://github.com/devbasex/ai-plugins/issues/4088 ）の 1・2 点も、受け入れ条件 5・6 として満たす。#4088 は 3〜7 点が別に残るので、#4982 を進める今のスプリントでは閉じない。
 
-2026-11-30 に main の `1dda49771` で確かめた。#4050 は 11.0.59 で実装された（確定仕様 [ndf-parallel-plan-phases-and-idle-list.md](../docs/specifications/ndf-parallel-plan-phases-and-idle-list.md)）。待機中のスプリントは同時実行数に数えられたまま動き、一時停止して同時実行数から外す仕組みは無い。
+2026-11-30 に main の `1dda49771` で確かめた。#4050 は 11.0.59 で実装された（確定仕様 [ndf-parallel-plan-phases-and-idle-list.md](../../docs/specifications/ndf-parallel-plan-phases-and-idle-list.md)）。待機中のスプリントは同時実行数に数えられたまま動き、一時停止して同時実行数から外す仕組みは無い。
 
 ```mermaid
 flowchart TD
@@ -87,7 +87,7 @@ flowchart TD
 - 計画ごとに耐久ワークフローは 1 本で、操作を 1 つずつ実行する（要求仕様の前提 1）。中断した耐久ステップは、回復のときに同じ引数で再実行される（`src/ndf/core/durable.py` の `step`）
 - 別の計画の耐久ワークフローと、オーガナイザー・conductor の CLI は同時に書く。計画とレーンのステートマシンへの書き込みは計画の排他（`lock_plan`）を、マシン全体の起動は起動の排他（`admit.lock`）を通る
 - ラッパーの一覧（`launch.wrappers()`）は読めないことがある（`None`）。読めない間は「動いていない」とみなさない。一覧は止まった後も残る登録の項目（`registered: true, running: false`）も返す。そのため、動いているかは名前の有無でなく `liveness.wrapper_running` で読む。この文書の「動いている」「動いていない」はすべてこの判定である
-- これまで `count` は、記録の上で数えるレーンと、一覧で動いているラッパーの和集合を取って数えてきた。この設計でも変えないので、一時停止中のスプリントのラッパーが手動の再起動で動き出しても、一覧に動いていると出た時点から数える。起動の途中で一覧に出る前のラッパーは見えない。起動の途中を確かめる仕組みは #4103（ https://github.com/devbasex/ai-plugins/issues/4103 。設計は [issue-4103-design.md](./issue-4103-design.md) でマージ済み）が持つ
+- これまで `count` は、記録の上で数えるレーンと、一覧で動いているラッパーの和集合を取って数えてきた。この設計でも変えないので、一時停止中のスプリントのラッパーが手動の再起動で動き出しても、一覧に動いていると出た時点から数える。起動の途中で一覧に出る前のラッパーは見えない。起動の途中を確かめる仕組みは #4103（ https://github.com/devbasex/ai-plugins/issues/4103 。設計は [issue-4103-design.md](../4103/design.md) でマージ済み）が持つ
 - 手動の `ndf relay restart` が数えるレーンの名前（`held`）を読んで上限を判定する変更は、#4044（ https://github.com/devbasex/ai-plugins/issues/4044 。設計はマージ済みで、実装はまだ）が持つ
 - import の向きは、承認ゲート（`progress/gate`）→ 計画（`progress/plan`）→ レーン（`progress/lane`）である。計画とレーンは承認ゲートを import しない（`plan/__init__.py` の `RELEASE_KIND` の注記）
 - 中継を別のプラグインへ分ける #4171（ https://github.com/devbasex/ai-plugins/issues/4171 ）は開いていて、設計の文書は main に無い。今の NDF とリレーハブとの取り決めは、起動の要求に載せる数えるレーンの名前の一覧（`held_seats`）である
@@ -208,7 +208,7 @@ T6 の行き先は次のとおりである。
 
 ほかの一時停止中のスプリントは、この設計では指示を「済ませる」（`done`）に分け、再開の操作を作らない。一時停止中のスプリントは、ラッパーが止まっているのが正しい状態だからである。今の分類のままでは、実装の待ちで一時停止したスプリントが「消えた」になり、待ちが解けていないのに conductor が起動する。そのスプリントは同じ待ちではもう一度は一時停止できないので、待ちが解けるまで同時実行数に数えられ続ける。
 
-- 今の分類の順は [ndf-parallel-resume-lost-lanes.md](../docs/specifications/ndf-parallel-resume-lost-lanes.md) の「指示のあった作業の分類」にある。分類の順は、今の順 2（ラッパーが動いていれば `done`）の次に「一時停止中で、計画が中止でなく、回答の後の next を待っていないスプリントは `done`」を足す。分類の材料（`Materials`）に、一時停止中かを足す
+- 今の分類の順は [ndf-parallel-resume-lost-lanes.md](../../docs/specifications/ndf-parallel-resume-lost-lanes.md) の「指示のあった作業の分類」にある。分類の順は、今の順 2（ラッパーが動いていれば `done`）の次に「一時停止中で、計画が中止でなく、回答の後の next を待っていないスプリントは `done`」を足す。分類の材料（`Materials`）に、一時停止中かを足す
 - 済ませた後の起動は、指示の無いときと同じ操作が受け持つ。待ちが解ければ待ちが解けた後の起動が、回答が記録されれば回答の後の next が、承認の質問が未回答のまま無効になれば出し直しの起動が、T4 を通って起動する
 - 起動の失敗が回数の上限に達したスプリントは、指示を済ませても再実行しない。今のとおり `launch_failed` のリクエストを閉じると再実行する
 
@@ -554,7 +554,7 @@ sequenceDiagram
 - **質問**: 一時停止中へ移す前の「ラッパーがもう起動しない」の確かめを、この課題でどこまで持つか
 - **選んだ案**: この課題は、一覧を読めてラッパーが動いていないことだけで T2・T6・T7 を書く
   - 排他は `lock_plan` だけにし、リレーがラッパーを起動するコードと止めるコードは変えない（`src/ndf/domains/relay/` で変えるのは、質問のファイルに区分を足す `signals.py` だけである）
-  - 起動の途中のラッパーを一覧に出して見分けることと、手動の再起動と起動の許可を順番に実行させること（直列化）は、#4103 の設計（起動の券と起動の目印。[issue-4103-design.md](./issue-4103-design.md)）が持つ。#4103 は T2・T6・T7 の条件を「ラッパーが動いておらず、起動の途中でもない」に置き換える
+  - 起動の途中のラッパーを一覧に出して見分けることと、手動の再起動と起動の許可を順番に実行させること（直列化）は、#4103 の設計（起動の券と起動の目印。[issue-4103-design.md](../4103/design.md)）が持つ。#4103 は T2・T6・T7 の条件を「ラッパーが動いておらず、起動の途中でもない」に置き換える
   - 実装の順は #4044 → この課題 → #4103 である（#4103 の設計がこの課題の 4 つの状態を前提にするため）
 - 採らなかった案: ハブの排他の中で溜まった起動の要求を処理してから一覧を読み、tmux のセッションの有無も読む（#4091 の前の設計。3 ラウンドの cross-review で毎回新しい経路の穴が出て、#4103 の設計が別の仕組みで置き換えた）
 - 採らなかった案: #4103 の実装を待ってからこの課題を実装する（#4103 の設計はこの課題の状態と遷移を前提にするので、順が逆になる）
@@ -704,19 +704,19 @@ sequenceDiagram
 
 | 確定仕様の箇所 | 書き換え |
 | --- | --- |
-| [ndf-parallel-plan-phases-and-idle-list.md](../docs/specifications/ndf-parallel-plan-phases-and-idle-list.md) の「背景」の決定 15 の行 | 待機中のスプリントは一時停止して同時実行数から外し、一時停止中のスプリントの再開は上限の判定を通す（#4091）と書く |
+| [ndf-parallel-plan-phases-and-idle-list.md](../../docs/specifications/ndf-parallel-plan-phases-and-idle-list.md) の「背景」の決定 15 の行 | 待機中のスプリントは一時停止して同時実行数から外し、一時停止中のスプリントの再開は上限の判定を通す（#4091）と書く |
 | 同 「対象範囲」の含まないの #4091 の行 | 消す |
 | 同 不変条件の注記「I3・I8・I11 は #4091 へ分けた」 | `ndf-parallel-machine-plan-limit.md` の数え方の状態の節を指す |
 | 同 `wakeable_lanes` の空きが 2 以上の規則 | 規則は変えず、理由の文を数え方の状態に合わせる |
 | 同 「既知の限界」の、待ちの行が上限の 1 本分を使い続けるという項目 | 消す |
-| [ndf-parallel-resume-lost-lanes.md](../docs/specifications/ndf-parallel-resume-lost-lanes.md) の「指示のあった作業の分類」 | 一時停止中のスプリントを `done` に分ける順を足す |
-| [ndf-parallel-machine-plan-limit.md](../docs/specifications/ndf-parallel-machine-plan-limit.md) の「稼働中の数の数え方」 | 数えるかを `LaneRow.counted`（一時停止中のスプリントを数えない）で決める形にし、数え方の状態の表と状態と事象の表を足す |
+| [ndf-parallel-resume-lost-lanes.md](../../docs/specifications/ndf-parallel-resume-lost-lanes.md) の「指示のあった作業の分類」 | 一時停止中のスプリントを `done` に分ける順を足す |
+| [ndf-parallel-machine-plan-limit.md](../../docs/specifications/ndf-parallel-machine-plan-limit.md) の「稼働中の数の数え方」 | 数えるかを `LaneRow.counted`（一時停止中のスプリントを数えない）で決める形にし、数え方の状態の表と状態と事象の表を足す |
 | 同 「常に成り立つ条件」 | S1・S2 を足す |
 | 同 `ndf lanes status` | `seat` の項目を足す |
 
 ## どこを変えるか
 
-ファイルと関数の単位は、詳細設計書 [issue-4982-design-detail.md](./issue-4982-design-detail.md) にある。
+ファイルと関数の単位は、詳細設計書 [issue-4982-design-detail.md](design-detail.md) にある。
 
 ## 設計の結果
 
@@ -729,7 +729,7 @@ sequenceDiagram
 
 表の「マージする」は PR のマージではなく、まとめの課題 #4982 の要求と設計にまとめて実装することを指す。#4103 はこの表に載せない（保留中の別の設計。決定 8）。
 
-実装の順とタスクの分け方は、実装計画 [issue-4982-plan.md](./issue-4982-plan.md)（単位のファイルを含む）にある。
+実装の順とタスクの分け方は、実装計画 [issue-4982-plan.md](plan.md)（単位のファイルを含む）にある。
 
 ## 未確認のまま残ること
 
