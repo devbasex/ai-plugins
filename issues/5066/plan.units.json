@@ -42,7 +42,6 @@
         "plugins/ndf/src/ndf/core/worker.py::_cmd_run",
         "plugins/ndf/src/ndf/core/worker.py::delegate",
         "plugins/ndf/src/ndf/core/worker.py::_args_for",
-        "plugins/ndf/src/ndf/adapters/claude.py::permission_args",
         "plugins/ndf/contracts/schemas/io/worker.args.schema.json",
         "plugins/ndf/tests/core/test_worker_busy.py"
       ],

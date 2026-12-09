@@ -40,8 +40,7 @@ plugins/ndf/src/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/core/worker_busy.py` | 新設 | 担当の実行中の印と、終わり方の状態を持つ | `filelock` | `AlreadyBusy` | `busy`・`busy_state` |
-| `plugins/ndf/src/ndf/core/worker.py` | 変更 | tools の権限で起動する引数（Tool の一覧・書ける場所・読み取りだけを許す場所・hook の設定）と実行中の印を引数で受ける | `worker_busy` ほか | `Handoff` | `_add_run`・`_cmd_run`・`delegate`・`_args_for` |
-| `plugins/ndf/src/ndf/adapters/claude.py` | 変更 | 読み取りだけを許す場所を `--allowed-tools` の `Read(...)` で渡す | 変わらない | `ClaudeCall`（`read_only` を足す） | `permission_args`・`claude_launch` |
+| `plugins/ndf/src/ndf/core/worker.py` | 変更 | tools の権限で起動する引数（Tool の一覧・書ける場所・hook の設定）と実行中の印を引数で受ける | `worker_busy` ほか | `Handoff` | `_add_run`・`_cmd_run`・`delegate`・`_args_for` |
 | `plugins/ndf/src/ndf/core/converge/worktree.py` | 変更 | 確認の worktree を、所有の記録と照らして作り、外し、回収する | `git`・`worker_busy`・`filelock` | `Holder`・`Owned` | `held_reason`・`parse_holder`・`write_owned`・`owned_records`・`add_owned`・`same_owner`・`remove_owned`・`drop_removed`・`reclaim` |
 | `plugins/ndf/contracts/domains/locations.json` | 変更 | 所有の記録の置き場 `gate-worktrees` を足す | — | — | — |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate_workspace.py` | 新設 | 1 回の確認の排他・作業ディレクトリ・入力の確かめを持つ | `converge/worktree`・`worker_busy`・`places`・`drive` | `Workspace` | `state_lock`・`running_check`・`Workspace.ensure`・`Workspace.close`・`input_digests`・`changed_inputs` |
@@ -242,15 +241,15 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | --- | --- | --- | --- | --- |
 | `busy` | `worker_busy.py` | 新設 | `busy(path: Path) -> Iterator[None]`（コンテキストマネージャー） | 印の lock を待たずに取り、状態のファイルに `running` を書く。抜けるときは例外でも `done` を書いてから lock を放す |
 | `busy_state` | `worker_busy.py` | 新設 | `busy_state(path: Path) -> str` | lock を待たずに取れなければ `busy`。取れて状態が `running` なら `abandoned`。ほか（状態が `done`、ファイルが無い）は `free`。試しに取った lock はすぐ放す |
-| `run_worker_at` | `drive.py` | 変更 | `run_worker_at(state_dir: Path, cwd: Path, kind: str, prompt: str, runner: Runner, launch: Optional[Confined] = None) -> tuple[dict[str, Any], Path]` | `launch` があれば `--tools`・`--add-dir`・`--read-only-dir`・`--hook-settings`・`--busy-lock` を渡す |
-| `_add_run` | `worker.py` | 変更 | 変えない | `--tools`・`--add-dir`（複数可）・`--read-only-dir`（複数可）・`--hook-settings`・`--busy-lock` を足す |
-| `_args_for` | `worker.py` | 変更 | `_args_for(system, root, cwd, grant=None, confined: Optional[Confined] = None) -> claude.PluginArgs` | `confined` があれば `claude.ClaudeCall(system, Permission.TOOLS, tools=..., readable=..., read_only=...)` で引数を作り、`--settings <hook の設定>` を足す |
+| `run_worker_at` | `drive.py` | 変更 | `run_worker_at(state_dir: Path, cwd: Path, kind: str, prompt: str, runner: Runner, launch: Optional[Confined] = None) -> tuple[dict[str, Any], Path]` | `launch` があれば `--tools`・`--add-dir`・`--hook-settings`・`--busy-lock` を渡す |
+| `_add_run` | `worker.py` | 変更 | 変えない | `--tools`・`--add-dir`（複数可）・`--hook-settings`・`--busy-lock` を足す |
+| `_args_for` | `worker.py` | 変更 | `_args_for(system, root, cwd, grant=None, confined: Optional[Confined] = None) -> claude.PluginArgs` | `confined` があれば `claude.ClaudeCall(system, Permission.TOOLS, tools=..., readable=...)` で引数を作り、`--settings <hook の設定>` を足す |
 | `delegate` | `worker.py` | 変更 | 変えない | `handoff.confined` があれば `launch_settings.prepared` を呼ばずに `_args_for` へ渡す。無ければこれまでどおり |
 | `_cmd_run` | `worker.py` | 変更 | 変えない | `--busy-lock` があれば、`_deliver` を `busy` の内側で呼ぶ |
 
-`Confined` は、Tool の一覧・書ける場所として足すディレクトリの並び・読み取りだけを許すディレクトリの並び（読ませ直し用の抜き出しの置き場所）・hook の設定のファイル・実行中の印のファイルを持つ（`drive.py` に置き、`worker.py` は引数から同じ形を作る）。`Handoff` に `confined: Optional[Confined]` を足す。引数を渡さない呼び出しは、これまでと同じに full の起動で、起動の設定を読む。
+`Confined` は、Tool の一覧・書ける場所として足すディレクトリの並び（保存先と、読ませ直し用の抜き出しの置き場所の `<確認の ID>.reread/`）・hook の設定のファイル・実行中の印のファイルを持つ（`drive.py` に置き、`worker.py` は引数から同じ形を作る）。`Handoff` に `confined: Optional[Confined]` を足す。引数を渡さない呼び出しは、これまでと同じに full の起動で、起動の設定を読む。
 
-`claude.permission_args` に、読み取りだけを許す場所の並び（`read_only`）を足す。渡すと、`--allowed-tools` に場所ごとの `Read(//<絶対パス>/**)` を足す。`--add-dir` には足さないので、その場所への Write と Edit は dontAsk で断られる。渡さない呼び出しはこれまでと同じ引数になる。tools の権限で `readable` を渡すと、`--tools`・`--allowed-tools`・`--restricted`・`--add-dir`・`--permission-mode dontAsk` が出る（[claude.py](../../plugins/ndf/src/ndf/adapters/claude.py) の `permission_args`）。`--settings` は `permission_args` の外で、`_args_for` が足す。
+`claude.permission_args` は変えない。読ませ直し用の抜き出しの置き場所は、保存先と同じく `readable` に並べて `--add-dir` で渡す。`--allowed-tools` の `Read(//<場所>/**)` だけで読ませる形は採らない。確定仕様（[cross-review-participants-and-seats.md](../../docs/specifications/cross-review-participants-and-seats.md) の「読み取りの境界」）のとおり、`--restricted` の起動は範囲の外の読み取りを許可の規則によらず断るからである。置き場所は担当も書けるので、書き換えは `fill_hashes` の照らし合わせで止める。tools の権限で `readable` を渡すと、`--tools`・`--allowed-tools`・`--restricted`・`--add-dir`・`--permission-mode dontAsk` が出る（[claude.py](../../plugins/ndf/src/ndf/adapters/claude.py) の `permission_args`）。`--settings` は `permission_args` の外で、`_args_for` が足す。
 
 `busy` の副作用: 印のファイルと、その隣の状態のファイル（`<確認の ID>.busy-state`）を作る。状態のファイルを印と分けるのは、`filelock` が lock のファイルを開くときに中身を切り詰めるためである。
 
@@ -276,7 +275,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `busy`・`busy_state` | 抜けると状態が `done` になり `free` | 例外で抜けても `done`。状態のファイルが無ければ `free` | 取られていると `AlreadyBusy` と `busy`。lock が空いて状態が `running`（強制で終わらされたのに見立てる）なら `abandoned` |
-| `_args_for`・`delegate` | `confined` があると、引数に `--tools Read,Grep,Glob,Write,Edit,Agent`・`--add-dir <保存先>`・`--permission-mode dontAsk`・`--settings <hook の設定>` と、読ませ直し用の抜き出しの置き場所の `Read(//<場所>/**)` が出て、Bash が出ない。その置き場所は `--add-dir` に出ない | `.ndf/launch.json` に工程の指定があっても、`confined` のある起動は `launch_settings.prepared` を呼ばない（呼ぶと落ちる偽物で確かめる） | Tool の一覧が空で `precondition` |
+| `_args_for`・`delegate` | `confined` があると、引数に `--tools Read,Grep,Glob,Write,Edit,Agent`・`--add-dir <保存先>`・`--permission-mode dontAsk`・`--settings <hook の設定>` が出て、Bash が出ない。読ませ直し用の抜き出しの置き場所は `<確認の ID>.reread/` だけが `--add-dir` に出て、`<確認の ID>.old/` と記録の置き場の全体は出ない | `.ndf/launch.json` に工程の指定があっても、`confined` のある起動は `launch_settings.prepared` を呼ばない（呼ぶと落ちる偽物で確かめる） | Tool の一覧が空で `precondition` |
 | `run_worker_at`・`_cmd_run` | 引数が `ndf worker run` の argv に渡る | 引数が無ければこれまでの argv | — |
 
 ## 読み手役を立てた時点のハッシュ
@@ -292,7 +291,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | `write_targets` | `reader_launch.py` | 新設 | `write_targets(store: Path, check: str, cwd: Path, width: int, targets: Sequence[ReadTarget]) -> Path` | 対象ごとの `ReadTarget` と、担当の作業ディレクトリ・リポジトリの blob の id の桁数（`width`）を `<確認の ID>.targets.json` に置き換えで書く。抜き出しを読ませる直してよい文書の前の中身（`Read.old`）を `<確認の ID>.old/<文書のパス>` に書く |
 | `hook_settings` | `reader_launch.py` | 新設 | `hook_settings(store: Path, check: str) -> Path` | PreToolUse（`matcher` は `Agent`）の hook で `ndf document-rebuild reader-launched --store <置き場> --check <確認の ID>` を打つ設定を、`<確認の ID>.hooks.json` に書く。`ndf` は絶対パス（`identity.entrypoint`）で書く |
 | `record_launch` | `reader_launch.py` | 新設 | `record_launch(store: Path, check: str) -> int` | `<確認の ID>.reads.jsonl` の lock を取り、行の数 + 1 を番号として、`targets.json` の対象ごとのハッシュを 1 行足す。種類ごとの求め方は下の表のとおりで、`git hash-object --stdin-paths` は 1 行につき 1 回だけ打つ。抜き出しを読ませる直してよい文書は、読ませ直し用の抜き出しを今の中身から作り直して書いた後に、最初の抜き出しの id（`part`）と読ませ直し用の抜き出しの id（`reread`）の両方を書く。番号を返す |
-| `fill_hashes` | `reader_launch.py` | 新設 | `fill_hashes(store: Path, check: str, report: Mapping[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]` | 担当の記録の各確かめの `launch` の番号の行から、その対象のハッシュを `hash` に入れた記録と、番号の行が無い確かめの欠けを返す。行に `part` と `reread` の両方がある対象は、1 回目の確かめに `part`、2 回目に `reread` を入れる |
+| `fill_hashes` | `reader_launch.py` | 新設 | `fill_hashes(store: Path, check: str, report: Mapping[str, Any]) -> tuple[dict[str, Any], list[dict[str, str]]]` | 担当の記録の各確かめの `launch` の番号の行から、その対象のハッシュを `hash` に入れた記録と、番号の行が無い確かめの欠けを返す。行に `part` と `reread` の両方がある対象は、1 回目の確かめに `part`、2 回目に `reread` を入れる。あわせて、読ませ直し用の抜き出しのファイルごとに、今の中身の id を最後の行の `reread` と照らし、違うか消えていれば「直してよいファイルの外を変えた」の欠けを返す |
 | `reader-launched` サブコマンド | `cli.py` | 新設 | `ndf document-rebuild reader-launched --store <置き場> --check <確認の ID>` | 標準入力（hook の入力）を読み捨て、`record_launch` を呼ぶ。hook の決まりに合わせ、許可を返さず終了コード 0 で終える |
 
 `verify_worker` は、`fill_hashes` が返した記録で、これまでの `_as_whole` と `_target_gap` を行う。`fill_hashes` の欠けは `_target_gap` の欠けに足す。
@@ -301,7 +300,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 - 前の中身（`Read.old`）: gate が担当を起動する前に、記録の置き場の `<確認の ID>.old/<文書のパス>` に書く。hook は読むだけで、書き換えない
 - 読ませ直し用の抜き出し: hook が Agent の呼び出しごとに、記録の置き場の `<確認の ID>.reread/<文書のパス>` に書く
-- 読み手役に読み取りを許すのは `.reread/` だけで、`.old/` には許さない（担当の起動の `Read(//<場所>/**)` は `.reread/` のディレクトリだけを指す）。どちらも担当の書ける場所の外にある
+- 担当の起動の `--add-dir` に足すのは `.reread/` だけで、`.old/` は足さない。`.old/` は担当の書ける場所の外にあり、担当は読むことも書くこともできない。`.reread/` は担当も書けるので、hook が最後に書いた中身との照らし合わせ（`fill_hashes`）で書き換えを止める
 
 読ませるファイルは、`plan_reads` が決めた起動指示のパス（文書の全体なら担当の作業ディレクトリのファイル、抜き出しなら保存先の抜き出し、承認資料なら作業用のファイル、質問の文なら一覧）と同じにする。
 
@@ -317,7 +316,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 
 読ませ直し用の抜き出しを hook が作るのは、担当が Bash を持たず、保存先の最初の抜き出しは守る入力なので書き換えられないからである。2 回目も変わった段落とその前後だけを読ませ、読み手役の入力のトークンをこれまでと同じにする（設計書の決定 1 の「直した文書の読ませ直し」）。記録の置き場に置くのは、保存先に置くと、hook が書いた後に担当が書き換えて読み手役に読ませられ、記録した id と読み手役が読んだ中身が食い違っても、どの確かめにも現れないからである。担当への指示（`contracts/worker/document-rebuild-gate.md`）に、抜き出しを読ませた文書を直したら、2 回目の読み手役には起動指示に載った読ませ直し用の抜き出しを読ませると書く。hook はどの Agent の呼び出しでも作り直すので、作り直しの費用は、Agent の呼び出しごとに、抜き出しを読ませる直してよい文書 1 件につきファイルの読み書き 1 回と段落の比べ 1 回である（Git は起動しない）。
 
-副作用: `write_targets`・`hook_settings` は記録の置き場にファイルを書く。`write_targets` は前の中身を `<確認の ID>.old/` の下に書く。`record_launch` は `reads.jsonl` に 1 行足し、読ませ直し用の抜き出しを記録の置き場の `<確認の ID>.reread/` の下に書く（`.old/` は読むだけ）。どれも担当が書ける場所（担当の作業ディレクトリと保存先）の外にあるので、担当は書き換えられない。
+副作用: `write_targets`・`hook_settings` は記録の置き場にファイルを書く。`write_targets` は前の中身を `<確認の ID>.old/` の下に書く。`record_launch` は `reads.jsonl` に 1 行足し、読ませ直し用の抜き出しを記録の置き場の `<確認の ID>.reread/` の下に書く（`.old/` は読むだけ）。`.reread/` を除き、どれも担当が書ける場所（担当の作業ディレクトリ・保存先・`.reread/`）の外にあるので、担当は書き換えられない。
 
 ### 異常系の処理
 
@@ -343,7 +342,7 @@ cross 系の `sweep_orphans` は記録の置き場を読まないので、2 つ�
 | `write_targets`・`hook_settings` | 書いた設定の hook が `Agent` にだけ当たり、`ndf` の絶対パスを打つ | 対象が 1 つ | — |
 | `record_launch` | 2 回呼ぶと番号 1・2 の行ができ、間に文書を書き換えると 2 行目のハッシュが変わる。文書の全体は `git hash-object` の値、抜き出しは `mvv.blob_id` の値、承認資料は SHA-256、質問の文は `targets.json` の質問のキーになる | 同時に 2 回呼んでも番号が重ならない（別の `FileLock` で順を作る）。抜き出しを読ませる直してよい文書は `part` と `reread` の両方が入り、読ませ直し用の抜き出しが今の中身の変わった段落とその前後だけになる | 対象のファイルが無いとハッシュが null |
 | `record_launch`（承認資料） | CRLF を含む承認資料（PR の本文を Web 画面で編集したのに見立てる）で、hook の値が `current_hash` と同じになり、1 回目の確かめが通る | 改行が LF だけの承認資料 | — |
-| `fill_hashes` | `launch` の番号の行のハッシュが `hash` に入る | 抜き出しを読ませた対象の 1 回目の `hash` は、`_as_whole` で開始時の全体の blob に読み替わる（作った時点の抜き出しの `part` が `Read.part_blob` と一致する）。2 回目は `reread` が入り、`_as_whole` で直した後の今の blob に読み替わる | 行の無い番号が欠けになる |
+| `fill_hashes` | `launch` の番号の行のハッシュが `hash` に入る | 抜き出しを読ませた対象の 1 回目の `hash` は、`_as_whole` で開始時の全体の blob に読み替わる（作った時点の抜き出しの `part` が `Read.part_blob` と一致する）。2 回目は `reread` が入り、`_as_whole` で直した後の今の blob に読み替わる | 行の無い番号が欠けになる。最後の hook の後に読ませ直し用の抜き出しを書き換えるか消すと、「直してよいファイルの外を変えた」の欠けになる |
 
 ## 読ませる文書の決め方と確かめの場所
 

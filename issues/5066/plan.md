@@ -17,8 +17,7 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/core/worker_busy.py`（新設） | 担当の実行中の印（lock）と、終わり方の状態を持つ。`busy`・`busy_state`・`AlreadyBusy` |
-| `plugins/ndf/src/ndf/core/worker.py` | `Handoff`・`_add_run`・`_cmd_run`・`delegate`・`_args_for` が、tools の権限で起動する引数（Tool の一覧・書ける場所・読み取りだけを許す場所・hook の設定）と実行中の印を引数で受ける |
-| `plugins/ndf/src/ndf/adapters/claude.py` | `permission_args` が、読み取りだけを許す場所の並びを受け、`--allowed-tools` に `Read(//<場所>/**)` を足す |
+| `plugins/ndf/src/ndf/core/worker.py` | `Handoff`・`_add_run`・`_cmd_run`・`delegate`・`_args_for` が、tools の権限で起動する引数（Tool の一覧・書ける場所・hook の設定）と実行中の印を引数で受ける |
 | `plugins/ndf/src/ndf/core/converge/worktree.py` | 確認の worktree を、所有の記録と照らして作り、外し、回収する（`Holder`・`Owned`・`held_reason`・`parse_holder`・`write_owned`・`owned_records`・`add_owned`・`same_owner`・`remove_owned`・`reclaim`） |
 | `plugins/ndf/contracts/domains/locations.json` | 所有の記録の置き場 `gate-worktrees` を足す |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate_workspace.py`（新設） | 保存先の排他・担当の作業ディレクトリ・保存先の入力の確かめ（`state_lock`・`running_check`・`Workspace`・`input_digests`・`changed_inputs`） |
@@ -80,10 +79,9 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*' ':(exclu
 - **対象ファイル:**
   - `plugins/ndf/src/ndf/core/worker_busy.py`
   - `plugins/ndf/src/ndf/core/worker.py`
-  - `plugins/ndf/src/ndf/adapters/claude.py`
   - `plugins/ndf/contracts/schemas/io/worker.args.schema.json`
   - `plugins/ndf/tests/core/test_worker_busy.py`
-- **変更内容:** 詳細設計書の「担当の起動」のとおり（設計書の決定 1・2）。最初に、設計書の「確かめていないこと」の 4 項目を、`claude -p` を tools の権限の引数で起動して確かめる。1 つでも前提と違えば、実装を進めずに conductor へ知らせ、設計へ戻す
+- **変更内容:** 詳細設計書の「担当の起動」のとおり（設計書の決定 1・2）。最初に、設計書の「確かめていないこと」の 3 項目を、`claude -p` を tools の権限の引数で起動して確かめる。1 つでも前提と違えば、実装を進めずに conductor へ知らせ、設計へ戻す
 - **満たす受け入れ条件:** 無し（設計書の決定 1 の Tool の組と、決定 2 の担当の終わりを満たす部品）
 - **進め方:** 失敗するテスト（設計書のテスト設計の決定 1 の Tool の組の行と、決定 2 の担当の終わりの行のうち `ndf worker run` の印の所。Claude Code の起動の関数を偽物にし、子のプロセスを起動しない）→ 通す最小の実装 → 整理
 
@@ -199,7 +197,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)issues/issue-*' ':(exclu
 | リスク | 対処 |
 | --- | --- |
 | 確認の流れの単位は見込みが 880 行で、上限の 1,000 行に近い | 実装の途中で上限を超えそうなら、Task 8 の送り先の確かめとリンクの確かめを後の単位へ移せるかを、単位の PR を出す前に conductor へ知らせる（承認の後の単位のファイルは書き換えない） |
-| Claude Code の 4 つの振る舞い（Agent で立てた読み手役の Tool、`--settings` の hook、書ける場所の外の読み取り、場所を指定した読み取りの許可）を確かめていない | Task 3 の最初に確かめる。前提と違えば実装を進めずに設計へ戻す（設計書の「確かめていないこと」） |
+| Claude Code の 3 つの振る舞い（Agent で立てた読み手役の Tool、`--settings` の hook、書ける場所の外の読み取り）を確かめていない | Task 3 の最初に確かめる。前提と違えば実装を進めずに設計へ戻す（設計書の「確かめていないこと」） |
 
 ## 完了の定義
 
