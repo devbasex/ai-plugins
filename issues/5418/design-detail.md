@@ -1,9 +1,9 @@
 # development-workflow: Redmine のチケットを、GitHub の Issue と同じ運用で読み書きできるの詳細設計（#5418）
 
-- 元の設計書: [issue-5418-design.md](./issue-5418-design.md)
-- 決定の中身: [issue-5418-design-decisions.md](./issue-5418-design-decisions.md)
-- 受け入れ条件: [issue-5418-requirements.md](./issue-5418-requirements.md)
-- 用語: [設計書の「用語」](./issue-5418-design.md#用語)（「作業の全体のブランチ」「前景のコマンド」など、この文書で説明せずに使う語の意味）
+- 元の設計書: [issue-5418-design.md](design.md)
+- 決定の中身: [issue-5418-design-decisions.md](design-decisions.md)
+- 受け入れ条件: [issue-5418-requirements.md](requirements.md)
+- 用語: [設計書の「用語」](design.md#用語)（「作業の全体のブランチ」「前景のコマンド」など、この文書で説明せずに使う語の意味）
 
 この詳細設計は、設計書の構成要素をファイルと関数の粒度へ下ろす。新設する関数は 2 つ以上あり、既存の関数の受ける値も変える。`worktree create` は引数を足す。`request_json` は `RequestOptions` に項目を足すが、シグネチャは変えない。そのため、設計書に畳まずに別ファイルにした。以下の「新設」「変更」は、この設計で作る関数・変える関数を指す。
 

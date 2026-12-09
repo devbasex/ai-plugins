@@ -13,7 +13,7 @@ Redmine でチケットを管理する利用先は、チケットごとに GitHu
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5418-requirements.md](./issue-5418-requirements.md) 。要求はこちらを正とする）にある。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5418-requirements.md](requirements.md) 。要求はこちらを正とする）にある。
 
 ```mermaid
 graph TB
@@ -343,7 +343,7 @@ cross-review の残した指摘の起票では、`ndf-id` の行を、今の指�
 
 接続を変える変数は、利用者のシェルか利用者の設定（`~/.claude/settings.json`）に置く。
 
-**Codex のプロジェクトの設定が接続を変える変数を定義していても、接続せずに止まる。** NDF は Codex でも動く。Codex は、プロジェクトのルートから作業ディレクトリまでの各 `.codex/config.toml` のうち、信頼したディレクトリのものを読む（[docs/specifications/ndf-cli-launcher-and-self-install.md](../docs/specifications/ndf-cli-launcher-and-self-install.md) の設定の読み順）。その `[shell_environment_policy]` の `set` は、シェルのコマンドの環境変数を上書きできる。Codex の作業ディレクトリも `ndf` を打つディレクトリと同じとは限らない。そこで `client_of` は、Claude Code の設定と同じ検査の範囲のすべての `.codex/config.toml` を `tomllib` で読む。`shell_environment_policy.set` が接続を変える変数を定義していれば、そのファイルの場所と変数の名前を示して止まる。信頼したかどうかは読まずに、あれば止める。読めない・TOML でないファイルは飛ばす。接続を変える変数は、利用者のシェルか利用者の Codex の設定（`~/.codex/config.toml`）に置く。
+**Codex のプロジェクトの設定が接続を変える変数を定義していても、接続せずに止まる。** NDF は Codex でも動く。Codex は、プロジェクトのルートから作業ディレクトリまでの各 `.codex/config.toml` のうち、信頼したディレクトリのものを読む（[docs/specifications/ndf-cli-launcher-and-self-install.md](../../docs/specifications/ndf-cli-launcher-and-self-install.md) の設定の読み順）。その `[shell_environment_policy]` の `set` は、シェルのコマンドの環境変数を上書きできる。Codex の作業ディレクトリも `ndf` を打つディレクトリと同じとは限らない。そこで `client_of` は、Claude Code の設定と同じ検査の範囲のすべての `.codex/config.toml` を `tomllib` で読む。`shell_environment_policy.set` が接続を変える変数を定義していれば、そのファイルの場所と変数の名前を示して止まる。信頼したかどうかは読まずに、あれば止める。読めない・TOML でないファイルは飛ばす。接続を変える変数は、利用者のシェルか利用者の Codex の設定（`~/.codex/config.toml`）に置く。
 
 この 2 つの検査は、どちらも手元の値とファイルを読むだけで、API の呼び出しと承認は増えない。接続のたびに GitHub の設定や承認の証跡と照らすことはしない。`.ndf/project.json` の Redmine の設定の変更は C7 に当たり、ほかの `.ndf/` の変更と同じく PR のレビューで見る。
 
@@ -644,7 +644,7 @@ API キーを使うのは、利用者が `REDMINE_API_KEY` を入れて始めた
 
 ## 決定の記録
 
-決定 1〜17 は [issue-5418-design-decisions.md](./issue-5418-design-decisions.md) にある。決定 7 は欠番である。承認する人が先に確かめるのは、次の 6 つである。
+決定 1〜17 は [issue-5418-design-decisions.md](design-decisions.md) にある。決定 7 は欠番である。承認する人が先に確かめるのは、次の 6 つである。
 
 - 書き込みごとの承認を求めず、各操作が直接書くこと（決定 3・4）
 - 共通原則の C8 の改め方（決定 6）
@@ -740,7 +740,7 @@ Redmine の応答は差し替える。
 | 起票と検索のプロジェクト | 起票の `project_id` を `--field`・内容のファイル・下書きのどれでも変えられない。検索は設定のプロジェクトの中だけを探す | `project_id` を許可の表に入れる。検索をサーバー全体にする |
 
 
-詳細設計は [issue-5418-design-detail.md](./issue-5418-design-detail.md) にある。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるので、別ファイルにした。
+詳細設計は [issue-5418-design-detail.md](design-detail.md) にある。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるので、別ファイルにした。
 
 ## 設計の結果
 
