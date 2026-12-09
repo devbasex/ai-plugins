@@ -266,20 +266,28 @@ def body_with(body: str, block: str) -> str:
     if span is None:
         if not block:
             return body
-        stops = _stop_heads(facts.value(PR_BODY, SECTION_ID, "order"))
-        at = next((i for i, line in _visible(lines, stops) if line.startswith(stops)), len(raw))
-        before = "".join(raw[:at])
-        if before and not before.endswith("\n"):
-            before += nl
-        if before and lines[at - 1].strip():
-            before += nl
-        span, raw = (1, 1), [before, *raw[at:]]
-    start, end = span
-    after = "".join(raw[end:])
+        before, after = _insertion(raw, lines, nl)
+    else:
+        before, after = "".join(raw[: span[0]]), "".join(raw[span[1] :])
     if not block:
-        return "".join(raw[:start]) + after
+        return before + after
     section = nl.join([heading(), "", *block.strip("\n").split("\n")]) + nl + (nl if after else "")
-    return "".join(raw[:start]) + section + after
+    return before + section + after
+
+
+def _insertion(raw: Sequence[str], lines: Sequence[str], nl: str) -> tuple[str, str]:
+    """セクションが無いときの差し込み位置の前後の文。
+
+    `order` が 60 より大きい最初の行のマーカー・署名の行の直前で分け、無ければ末尾で分ける。前の文は改行で終え、空行で区切る。
+    """
+    stops = _stop_heads(facts.value(PR_BODY, SECTION_ID, "order"))
+    at = next((i for i, line in _visible(lines, stops) if line.startswith(stops)), len(raw))
+    before = "".join(raw[:at])
+    if before and not before.endswith("\n"):
+        before += nl
+    if before and lines[at - 1].strip():
+        before += nl
+    return before, "".join(raw[at:])
 
 
 def outside_of(body: str) -> str:
