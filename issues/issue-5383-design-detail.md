@@ -2,6 +2,8 @@
 
 元の設計書は [issue-5383-design.md](./issue-5383-design.md) である。この文書の「決定 3」「受け入れ条件 14」などの番号は、設計書と要求仕様書（[issue-5383-requirements.md](./issue-5383-requirements.md)）の番号を指す。以下、N は古いバージョン、M は新しく導入されたバージョンを表す。
 
+「形の番号」は、記録の形の番号（新旧のバージョンが同じ計画の記録を読めるかを表す番号の組。`ndf lanes status` の結果の `metrics.formats`）を指す。見守りプロセスは、導入済みのバージョンの形の番号を自分と比べた結果を、`same`（同じ）・`different`（違う）・`held`（M を保留中）で扱う。「確かめの期間」は、M へ移った直後と、保留から M を試し直したときに起動した子が `parallel-run.keep` の `stable_seconds` の間動き続けるまでの期間である。
+
 ## モジュールマップ
 
 `*` は新設するファイルである。テストのファイルは設計書の「設計の結果」に挙げる。
@@ -295,7 +297,7 @@ plugins/ndf/
 | `needs_probe` | `keep_decide.py` | 変更 | `needs_probe(state: State, installed: str \| None, now: float) -> bool` | メジャーが違えば偽。`now`（壁時計の秒）が `State.hold_until` の前なら偽 |
 | `decide` | `keep_decide.py` | 変更 | シグネチャは今のまま | 下の表の手を返す |
 | `_exited` | `keep_decide.py` | 変更 | シグネチャは今のまま | 確かめの期間の失敗が上限なら `fall_back` |
-| `_probed` | `keep_decide.py` | 変更 | シグネチャは今のまま | `held` は `seen.hold_retry_at` を `State.hold_until` に入れて `watch`。`seen.hold_capped` なら判定済み（`State.checked`）にする |
+| `_probed` | `keep_decide.py` | 変更 | シグネチャは今のまま | `held` は `seen.hold_retry_at` を `State.hold_until` に入れて `watch`。`seen.hold_capped` なら、`State.checked` に導入済みのバージョンを入れて判定済みにする（`checked` は真偽でなくバージョンの文字列） |
 
 ### 異常系の処理
 
@@ -420,7 +422,7 @@ plugins/ndf/
 詳細設計で決めた条件は次のとおりである。
 
 - `hold` を足すのは、`hold.json` のバージョンが自分で、次に試す時刻の前か、回数が上限のときだけである。時刻の後は足さないので、N へ戻った見守りプロセスはもう一度移れる。`hold` の値は `{"retry_at": <次に試す時刻>, "capped": <上限に達したか>}` で、この変更を含む N の見守りプロセスはこれで次に `lanes status` を打つ時刻を決める（見守りプロセスの判断のセクション）
-- `handoff.json` は、祖先の見守りプロセスがあり、バージョンが違い、`major` も `hold` も足さないときに書く。形の番号を比べるのは見守りプロセスなので、移らない場合にも `handoff.json` を書くことがある。その `handoff.json` は、期限（`stable_seconds`）と親の照合で使われない
+- `handoff.json` は、祖先の見守りプロセスがあり、バージョンが違い、`major` も `hold` も足さないときに書く。形の番号を比べるのは見守りプロセスなので、移らない場合にも `handoff.json` を書くことがある。その `handoff.json` は、期限（`stable_seconds`）が切れるか、親の照合に外れるので、後で使われることは無い
 - 保留を試し直すときの `attempt` は `hold.json` の値を使う
 - 祖先に uv のプロセスもあるが、近い順の最初に当たるのは Python の見守りプロセスである
 
@@ -796,7 +798,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `judge_signal` | `switch_decide.py` | 新設 | `judge_signal(signal: Mapping, launch: str, launched: str \| None, own: str, run_alive: bool, now: float) -> str` | `drop`・`refuse`・`wait`・`ready` |
 | `_upgrade` | `switch_decide.py` | 新設 | `_upgrade(state: SectionState) -> Step \| None` | 止めてよい時点と作業 0 件なら `upgrade` の手 |
-| `decide` | `switch_decide.py` | 変更 | シグネチャは今のまま | 見回りの替えが無く、`_alive` が `active` か、監視だけが残る止まりの `wait_background`（`MONITOR_WAIT`）を返したときに `_upgrade` |
+| `decide` | `switch_decide.py` | 変更 | シグネチャは今のまま | 見回りでのアカウントの切り替え（利用上限の手前の切り替え）の手が出ていないときに、`_alive` が `active` を返すか、監視だけが残って止まったときの `wait_background`（`MONITOR_WAIT`）を返したら、`_upgrade` を呼ぶ |
 
 今の `_alive` は、作業が 0 件で監視だけが残る子の出力と入力が `relay.stall`（1,800 秒）止まると、`active` ではなく `wait_background`（`MONITOR_WAIT`）を返す。`ndf lanes wait` などを監視として残して 30 分以上待っているレーンは、この分岐に当たる。そのため `decide` は、この分岐でも `_upgrade` を呼び、`upgrade` の手が返れば `wait_background` より先にそれを使う。監視の待ちを返すのは `_upgrade` が None を返したときだけである。作業が 1 件以上残る止まり（`found.count` がある）は今のまま `wait_background` で、`_upgrade` を呼ばない。
 
