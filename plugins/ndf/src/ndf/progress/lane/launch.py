@@ -280,6 +280,11 @@ def _goal_line(args: list[str], prefix: str) -> str:
     return " ".join([GOAL, skill, *args, "--"])
 
 
+def _goaled(args: list[str], prefix: str, body: str) -> str:
+    """`body` の前に `/goal` コマンドの行と終わりの条件を付ける。`with_goal` と `goal_prompt` が共有する組み方。"""
+    return f"{_goal_line(args, prefix)} {GOAL_END}。{body}"
+
+
 def _workflow_args(lane: str, row: LaneRow) -> list[str]:
     """Skill の引数。スプリントの行は課題（`#<番号>`）、開発ループの行は `--loop <レーン>`。"""
     if row.input.get("kind") == LOOP_KIND:
@@ -301,7 +306,7 @@ def _goal_skill_prefix(entry: Optional[Path]) -> str:
 def with_goal(lane: str, row: LaneRow, body: str, entry: Optional[Path] = None) -> str:
     """`body` の前に、行を始める入力と同じ `/goal` コマンドの行を付ける（#4261）。`entry` は起動に使う `bin/ndf` で、
     渡されたらその導入先の定義から前置きを読む（古いバージョンの保存先が片付けられても組める）。"""
-    return f"{_goal_line(_workflow_args(lane, row), _goal_skill_prefix(entry))} {GOAL_END}。{body}"
+    return _goaled(_workflow_args(lane, row), _goal_skill_prefix(entry), body)
 
 
 def start_prompt(plan: str, lane: str, lane_table: str, row: LaneRow) -> str:
@@ -314,7 +319,7 @@ def goal_prompt(plan: str, lane: str, sprint_id: str, loop: Optional[str] = None
     スプリントを止まった所から続ける。`takeover` なら、開発ループの行は引き継ぎを並びの先頭に置く。"""
     args = ["--loop", loop] if loop is not None else []
     commands = [*_taking_over(sprint_id, loop, takeover), _going_on(sprint_id, loop)]
-    return f"{_goal_line(args, identity.load().prefix)} {GOAL_END}。{prompt(plan, lane, commands)}"
+    return _goaled(args, identity.load().prefix, prompt(plan, lane, commands))
 
 
 def prompt(plan: str, lane: str, commands: list[dict[str, Any]]) -> str:
