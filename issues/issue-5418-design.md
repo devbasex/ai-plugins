@@ -90,7 +90,7 @@ Redmine との関係は腐敗防止層（Anticorruption Layer）にする。Redm
 | # | 集約 | 条件 | 破れたときの扱い |
 | --- | --- | --- | --- |
 | I1 | チケット | NDF が Redmine へ出すリクエストは、キーを持つ前景のコマンドだけが出す。キーを持たないプロセスは Redmine へ接続しない | テストで落とす |
-| I2 | 管理先の設定 | API キーは、利用者が環境変数 `REDMINE_URL` に入れた接続先にだけ送り、転送を追わない。設定に `url` があって `REDMINE_URL` と違えば送らない。プロジェクトの `.claude/settings.json` と `.claude/settings.local.json`（メインディレクトリ、作業ツリーの根から作業ディレクトリまでの各ディレクトリ、会話を始めたディレクトリのもの）が `env` で、またはプロジェクトの Codex の設定 `.codex/config.toml` の `[shell_environment_policy]` の `set` で `REDMINE_URL` を定義していれば送らない | 送らずに止まる |
+| I2 | 管理先の設定 | API キーは、利用者が環境変数 `REDMINE_URL` に入れた接続先にだけ送り、転送を追わない。設定に `url` があって `REDMINE_URL` と違えば送らない。メインディレクトリの下と今の作業ツリーの根の下のすべての `.claude/settings.json`・`.claude/settings.local.json` の `env`、または `.codex/config.toml` の `[shell_environment_policy]` の `set` が、接続を変える変数（`REDMINE_URL`・プロキシ・TLS の CA の変数。「設定」）のどれかを定義していれば送らない | 送らずに止まる |
 | I3 | チケット | 読み直して反映を確かめるまで、書き込みを成功にしない | 失敗として理由を出す |
 | I4 | 書き込みの記録 | 同じ識別子の起票と注記は、Redmine に 2 件にならない | 応答を受け取れなかった 1 件は、打ち直しのときに識別子を探す。見つからないときは送り直さずに止まる |
 | I5 | 管理先の設定 | `redmine` のリポジトリでは、NDF は GitHub の Issue を作らず・書き換えず・クローズしない | テストで落とす |
@@ -174,11 +174,11 @@ graph TB
 | --- | --- |
 | 課題管理ツール・チケット | 1「課題管理ツールの決め方と接続」 |
 | チケットを指す書き方で書く（コミット・PR の本文・文書の参照の行） | 2「チケットを指す書き方」 |
-| チケットを読む・チケットの進行を読む・実装の PR を引く | 3「チケットを読む」 |
+| チケットを読む・開いたチケットを全件読む・チケットの進行を読む・実装の PR を引く | 3「チケットを読む」 |
 | チケットを探す・課題管理ツールにチケットを起票する・チケットに由来を残す | 4「探す・起票する」 |
 | チケットの本文の NDF のセクションに書く・チケットの本文を直す・チケットにコメントを残す | 5「本文とコメント」 |
 | チケットを閉じる・やらないとして閉じる・重複として閉じる・開き直す | 6「状態と閉じる」 |
-| マイルストーン・sub-issue・ラベル・順位の表（棚卸しの NDF の語） | 7「GitHub だけの概念の対応先」 |
+| マイルストーン・sub-issue・ラベル・順位の表（棚卸しの NDF の語）・親子を結ぶ・親の子と子の親を読む・マイルストーンの説明を読む | 7「GitHub だけの概念の対応先」 |
 | 振り返りを置く・振り返りへ辿る経路を作る | 8「振り返りの置き場」 |
 | 要求仕様書・設計書・PR にチケットの内容を載せる | 9「GitHub に載せる内容」 |
 | 作業の全体のブランチを作る | 10「作業の全体のブランチ」 |
@@ -189,11 +189,11 @@ graph TB
 | --- | --- | --- |
 | 1 課題管理ツールの決め方と接続 | `issues.primary` が `github` か未設定。認証は `gh` | `issues.primary` が `redmine`。設定 `issues.redmine`、環境変数 `REDMINE_URL`・`REDMINE_API_KEY`（プロジェクトの Claude Code と Codex の設定に置かない）。キーを入れたシェルから `command claude` で起動した会話で工程を進め、`ndf relay run` が起動した会話・並列開発計画のレーン・Factory では工程を通せない（決定 5・8） |
 | 2 チケットを指す書き方 | `#<番号>`。コミットは `（#<番号>）`、PR の本文は既定ブランチ宛てで `Refs #<番号>`、ほかは closing keywords を本文だけに書く | `redmine#<番号>`。設定に `url` があれば URL も書く。コミットは `（redmine#<番号>）`、PR の本文は `Refs redmine#<番号>`。closing keywords と `#<番号>` だけの形を書かない。`closing-check` に `--ticket` と PR の `--title`・`--body-file` を渡す。マージした PR の本文からは `Refs redmine#<番号>` を拾う（決定 1・「GitHub に書く形」） |
-| 3 チケットを読む | `gh issue view <番号>`（本文の `## 進行`・`createdAt`・`closedAt`）。実装の PR は `closedByPullRequestsReferences` | `ndf tickets show <番号>`（`sections` の `## 進行`・`created_on`・`closed_on`・注記の種類と作成時刻）。実装の PR は `gh pr list --state all --search "redmine#<番号> in:body"`。同じ番号の GitHub の Issue を読まない |
-| 4 探す・起票する | `gh issue list --state all --search`・`gh issue create`・由来は `gh issue comment` | `ndf tickets search`・`ndf tickets create --key`・由来は `ndf tickets note <重複先> --kind origin --key <元のチケット番号>-<範囲外の項目の短い名前>`（起票の `--key` と同じ値）。必須の項目は `--draft`・`--field` で足す（決定 11・12） |
+| 3 チケットを読む | `gh issue view <番号>`（本文の `## 進行`・`createdAt`・`closedAt`）。開いた課題の全件は `gh issue list --state open --limit 1000 --json number,title,labels,milestone,body`。実装の PR は `closedByPullRequestsReferences` | `ndf tickets show <番号>`（`sections` の `## 進行`・`created_on`・`closed_on`・親チケット・注記の種類と作成時刻）。開いたチケットの全件は `ndf tickets list`（本文・トラッカー・対象バージョン・親チケットつき。全ページを読むので件数の上限は無い）。実装の PR は `gh pr list --state all --search "redmine#<番号> in:body"`。同じ番号の GitHub の Issue を読まない |
+| 4 探す・起票する | `gh issue list --state all --search`・本文とコメントから探す `gh search issues --match body --match comments`・`gh issue create`・由来は `gh issue comment` | `ndf tickets search`（開いた・閉じたチケットの題・本文・注記から探す）・`ndf tickets create --key`・由来は `ndf tickets note <重複先> --kind origin --key <元のチケット番号>-<範囲外の項目の短い名前>`（起票の `--key` と同じ値）。必須の項目は `--draft`・`--field` で足す（決定 11・12） |
 | 5 本文とコメント | 進行と確認の表は本文のセクション（`## 進行` など）。本文を直すのは `gh issue edit --body-file`。コメントは `gh issue comment` | 進行と確認の表は本文の NDF のセクション（工程のコマンドが書く）。本文を直すのは `ndf tickets show` で読んで `ndf tickets edit --since` で書く。コメントに当たる記録は注記（決定 9） |
-| 6 状態と閉じる | `gh issue close`（`--reason "not planned"`・`--duplicate-of`）・`gh issue reopen`・`gh issue view --json state` | `ndf tickets status <番号> done\|rejected\|reopen --key`。重複で閉じる側は残す側への由来の注記と `rejected`。設定の状態の ID を使う（決定 13） |
-| 7 GitHub だけの概念の対応先 | マイルストーン・ラベル・sub-issue・順位の表 | 決定 14 の表（対象バージョン・トラッカー・優先度・親チケット）と、写せないもの（順位の表・マイルストーンの作成と順序の変更） |
+| 6 状態と閉じる | `gh issue close`（`--reason "not planned"`・`--duplicate-of`。理由は `--comment`）・`gh issue reopen`・`gh issue view --json state` | `ndf tickets status <番号> done\|rejected\|reopen --key <鍵> --note-file <理由>`。`--note-file` は `gh issue close --comment` に当たり、理由の注記を同じ更新で付ける。省けるが、理由を添えて閉じる手順では必ず渡す。重複で閉じる側は残す側への由来の注記と `rejected`。設定の状態の ID を使う（決定 13） |
+| 7 GitHub だけの概念の対応先 | マイルストーン・ラベル・sub-issue・順位の表。親子を結ぶのは `gh api --method POST repos/<所有者>/<リポジトリ>/issues/<親>/sub_issues`、親の子は `gh api .../issues/<親>/sub_issues`、子の親は GraphQL の `parent`。マイルストーンの説明は `gh api repos/<所有者>/<リポジトリ>/milestones` | 決定 14 の表（対象バージョン・トラッカー・優先度・親チケット）と、写せないもの（順位の表・マイルストーンの作成と順序の変更）。親子を結ぶのは `ndf tickets parent <子> <親>`、親の子は `ndf tickets list --parent <親>`、子の親は `ndf tickets show <子>` の `parent`。マイルストーンの説明に当たるもの（「並列の組」の表）は持たないので、表が無いときの手順で進める |
 | 8 振り返りの置き場 | 全文を Issue か PR のコメントに置き、Issue の本文に `振り返り: <URL>` の行を足す。手で閉じる条件 3 はこの行 | 全文を記録の PR のコメント 1 件に置き、チケットへは種類 `retro` の注記で指す（工程を通さないときは `ndf tickets note --kind retro`）。手で閉じる条件 3 は最後のリリースの記録より後の種類 `retro` の注記（「振り返りの記録」） |
 | 9 GitHub に載せる内容 | Issue の原文を要求仕様書の「リクエスト（原文）」に引用してよい | 原文を引用しない。「リクエスト（原文）」の欄はチケットの参照と読んだ日付。要求・受け入れ条件・「起票者の推定」・設計・PR・コミット・振り返りには書き直した事実を載せ、題を載せるときも書き直す。設定に `url` が無ければ Redmine の URL を書かない（決定 16） |
 | 10 作業の全体のブランチ | `ndf worktree create sprint/<名前>` | `ndf worktree create --ticket <番号> --summary <要約>`。作業の全体のブランチが残っている間は `branch_prefix` を変えない（決定 15） |
@@ -201,7 +201,7 @@ graph TB
 **手順の本文を書き換える対象は、そのリポジトリの課題管理ツールのチケットを読み書きする手順である。** 書き換えの前後と指すセクションは、詳細設計書の「設定と表・手順書」の表にある。次のものは書き換えない。
 
 - 相手が GitHub のリポジトリそのものである手順（上流のリポジトリへの起票の `out-of-scope/references/issue-target.md`、別のリポジトリへ渡る並列開発計画の `development-workflow/references/parallel-cross-repo.md`、マージした PR を読む `gh pr` のコマンド）
-- 棚卸しの手順のマイルストーン・sub-issue・ラベルの語。`ndf issues` のコマンドが受ける NDF の語として残し、Redmine での対応先はセクション 7 が持つ
+- 棚卸しの手順のマイルストーン・sub-issue・ラベルの語。`ndf issues` のコマンドが受ける NDF の語として残し、Redmine での対応先はセクション 7 が持つ。残すのは語だけで、手順の中で GitHub の Issue の親子やマイルストーンを直に読み書きする `gh api`・`gh search issues` のコマンドは書き換える対象である
 - 例として GitHub のコマンドを挙げているだけの文（`development-workflow/references/work-vessels.md` の読む量の例など）
 
 ## データ構造
@@ -315,8 +315,20 @@ cross-review の残した指摘の起票では、`ndf-id` の行を、今の指�
 
 **会話を始めたディレクトリは、`ndf` のプロセスからは分からない。** サブディレクトリで会話を始めれば、そのディレクトリの `.claude/settings*.json` が効く。しかし、Claude Code が会話を始めたディレクトリを渡す環境変数 `CLAUDE_PROJECT_DIR` は、hook に渡すものである。2026-12-09 に Claude Code のシェルツールで `env` を打って確かめたところ、`CLAUDE_CODE_SESSION_ID` などはあったが、`CLAUDE_PROJECT_DIR` は無かった。そこで、`client_of` は会話を始めたディレクトリを特定せず、会話を始めうるディレクトリをすべて読む。読むのは、メインディレクトリの下と、今の作業ツリーの根の下（メインディレクトリの外にあるとき）のすべての `.claude/settings.json` と `.claude/settings.local.json` である。メインディレクトリの下には `.worktrees/` もあるので、別の作業ツリーで会話を始めてからこの作業ツリーへ `cd` した場合も含む。どれかの `env` が接続を変える変数を定義していれば、そのファイルの場所と変数の名前を示して止まる。
 
-- たどり方: ディレクトリをたどり、シンボリックリンクはたどらない。`.git` の中は読まない
+- たどり方: ディレクトリをたどる。ディレクトリのシンボリックリンクはたどらない。`.git` の中と、依存と生成物のディレクトリ（`node_modules`・`.venv`・`venv`・`__pycache__`・`.tox`・`.nox`・`.mypy_cache`・`.pytest_cache`・`.ruff_cache`・`site-packages`）の中も読まない
+- シンボリックリンクの設定: `.claude`・`.codex` のディレクトリか、その中の設定ファイルがシンボリックリンクなら、解決先を読む。リポジトリはシンボリックリンクをコミットでき、Claude Code と Codex はリンク先の設定を読むためである。解決先がリポジトリの外でも読む
 - 1 プロセスに 1 回だけたどる。git も API も呼ばない
+- 作業ツリーの根: `ndf` を打ったプロセスの作業ディレクトリから上へたどり、`.git` を持つ最初のディレクトリにする（詳細設計書の `context_of`）
+
+**依存と生成物のディレクトリを除くのは、たどる時間を抑えるためである。** 2026-12-09 に、作業ツリーを 233 個持つこのリポジトリのメインディレクトリで測った結果は次のとおりである。
+
+| たどり方 | 見るエントリの数 | かかった時間 |
+| --- | --- | --- |
+| `.git` だけを除く | 約 424 万 | 3.8〜12.8 秒（ファイルの情報がキャッシュにあるとき）、116 秒（初回） |
+| `.git` と依存と生成物のディレクトリを除く | 約 152 万 | 1.6〜1.8 秒（キャッシュにあるとき）、6.2 秒（初回） |
+| 作業ツリー 1 つ（このリポジトリの作業ツリーの根から、除いてたどる） | 約 4,600 | 4 ミリ秒 |
+
+除いても、作業ツリーが多いリポジトリでは Redmine へ接続するコマンドのたびに 2 秒近くかかる。作業ツリーの少ないリポジトリでは数十ミリ秒以内である。候補を git で求める方式は採らない。作業ツリーごとに git を 1 回起動すると 1 回 15 ミリ秒前後で、233 個では約 3.5 秒かかり、たどるより遅い。さらに、無視されたファイルの `.claude/settings.local.json` や、キーを持たない AI が作業ツリーに書いた未追跡のファイルを、追跡中のファイルの一覧からは拾えない。
 - 読めない・JSON でないファイルは、Claude Code も使わないので飛ばす
 
 接続を変える変数は、利用者のシェルか利用者の設定（`~/.claude/settings.json`）に置く。
@@ -340,8 +352,10 @@ URL は、スキーム・ホスト・ポート・ベースパス（接続先の�
 
 | コマンド | すること | 当たる `gh` の操作 |
 | --- | --- | --- |
-| `show <番号>` | 題・本文・状態・注記・最後の履歴の番号を返し、コピーを置き換える。本文は人が書いた部分で、NDF のまとまりの位置には目印の行 `<!-- ndf-block -->` を置く。注記はそれぞれ作成時刻（`created_on`）を持ち、NDF のまとまりで包んだ注記は種類（`retro`・`origin`・`close`）も持つ。NDF のまとまりの中身（`## 進行` などのセクション）は、本文と別の項目 `sections` で返す（引継ぎの後に進行を戻す手順が読む）。チケットの作成と完了の時刻（`created_on`・`closed_on`）も返す（見積もりが実績の経過を読む） | `gh issue view` |
+| `show <番号>` | 題・本文・状態・注記・最後の履歴の番号を返し、コピーを置き換える。本文は人が書いた部分で、NDF のまとまりの位置には目印の行 `<!-- ndf-block -->` を置く。注記はそれぞれ作成時刻（`created_on`）を持ち、NDF のまとまりで包んだ注記は種類（`retro`・`origin`・`close`）も持つ。NDF のまとまりの中身（`## 進行` などのセクション）は、本文と別の項目 `sections` で返す（引継ぎの後に進行を戻す手順が読む）。親チケットの番号（`parent`）も返す（棚卸しが子の親を読む）。チケットの作成と完了の時刻（`created_on`・`closed_on`）も返す（見積もりが実績の経過を読む） | `gh issue view` |
 | `search <語>` | 開いたチケットと閉じたチケットを検索する | `gh issue list --search` |
+| `list [--state open\|closed\|all] [--parent <番号>]` | 設定のプロジェクトのチケットを全ページ読み、番号・題・人が書いた本文・状態・トラッカー・対象バージョン・親チケット・優先度を返す。既定は開いたチケットだけ。`--parent` を渡すと、その親チケットの子だけを返す。コピーは置き換えない | `gh issue list --json`・`gh api .../sub_issues` |
+| `parent <子の番号> (<親の番号>\|--none)` | 子チケットの親を変え（`--none` で外し）、読み直す。今の親と同じなら送らない | `gh api --method POST .../sub_issues` |
 | `create --file <内容> --key <鍵> [--field k=v…] [--draft <識別子>] [--resend]` | 設定のプロジェクトに起票し、読み直して番号を返す。`<内容>` は題・本文・親チケットを持つ JSON のファイル（形は `tickets.args.schema.json`）。`--draft` は、前に止まった起票の下書きを使う。`--resend` は「結果の分からない送信」で止まった 1 件を送り直す | `gh issue create` |
 | `note <番号> (--kind <種類> --file <内容> --key <鍵> \| --draft <識別子>) [--resend]` | 注記を種類 `<種類>` の NDF のまとまりで包んで書き、読み直す。`<種類>` は `retro`（振り返りを指す注記）と `origin`（起票の由来の注記）だけを受ける。ほかの値は、理由の注記の `close`（`status` が書く）を含めて引数の誤りとして送らずに止まる。由来の鍵は `<種類>:<鍵>` にする。`--draft` では種類と鍵を下書きから読み、`--kind` か `--key` を渡して下書きと違えば止まる。`--field` は受けない | `gh issue comment` |
 | `edit <番号> --file <本文> --since <履歴の番号>` | 人が書いた部分を `<本文>` で置き換え、NDF のまとまりはそのまま残して、読み直す。`<本文>` は `show` が返した本文を直したもので、目印の行 `<!-- ndf-block -->` の位置に今のまとまりを戻す（目印の行が無ければ末尾に置き、2 つ以上なら止まる）。`--since` は `show` が返した最後の履歴の番号で、それより後に本文を変えた履歴があれば、書かずに止まる | `gh issue edit --body-file` |
@@ -591,8 +605,9 @@ API キーを使うのは、利用者が `REDMINE_API_KEY` を入れて始めた
 | NDF が起動した AI が、NDF のコマンドで Redmine へ接続する | 防ぐ | キーを持たないので、`ndf` が接続を断る |
 | 転送（3xx）でキーを別のホストへ送らせる | 防ぐ | 転送を追わない |
 | リポジトリの `.ndf/project.json` の `url` だけを書き換える（別の clone・書き換えられた作業ツリー） | 防ぐ | キーの送り先は `REDMINE_URL` で決まり、設定の `url` と違えば送らずに止まる（決定 5） |
-| リポジトリの `.claude/settings.json` と `.claude/settings.local.json` の `env` で `REDMINE_URL` を定義する（サブディレクトリに置くものを含む） | 防ぐ | `client_of` が、メインディレクトリ・作業ツリーの根から作業ディレクトリまで・会話を始めたディレクトリのこれらのファイルを読み、定義があれば接続せずに止まる（決定 5） |
-| リポジトリの `.codex/config.toml` の `[shell_environment_policy]` の `set` で `REDMINE_URL` を定義する | 防ぐ | `client_of` がメインディレクトリと、作業ツリーの根から作業ディレクトリまでの `.codex/config.toml` を読み、定義があれば接続せずに止まる（決定 5） |
+| リポジトリの `.claude/settings.json` と `.claude/settings.local.json` の `env` で、接続を変える変数（`REDMINE_URL`・プロキシ・TLS の CA の変数）を定義する（サブディレクトリ・別の作業ツリーに置くもの、シンボリックリンクにしたものを含む） | 防ぐ | `client_of` が、メインディレクトリの下と今の作業ツリーの根の下のすべてのこれらのファイルを読み、定義があれば接続せずに止まる（決定 5・「設定」） |
+| リポジトリの `.codex/config.toml` の `[shell_environment_policy]` の `set` で、接続を変える変数を定義する | 防ぐ | `client_of` が、同じ範囲のすべての `.codex/config.toml` を読み、定義があれば接続せずに止まる（決定 5・「設定」） |
+| 依存と生成物のディレクトリ（`node_modules` など）の中に `.claude/settings.json` を置き、利用者がそこで会話を始める | 防がない | 検査の時間を抑えるため、これらのディレクトリはたどらない（「設定」）。利用者がそこで会話を始めることは想定しない |
 | 信頼した作業ツリーの hook など、利用者の権限でコマンドを動かす仕組みがキーを読み出す | 防がない | 利用者と同じ権限で動くので、環境変数からキーを読める（下の行と同じ） |
 | 会話の AI が `REDMINE_URL` を書き換え、その場で `ndf` のコマンドを打つ | 防がない | 利用者の側の値どおりに送る。キーを入れた会話の AI は、もともと環境変数からキーを読める（下の行） |
 | キーを読み出して、`curl` などで Redmine へ直接書く・キーを出力に出す | 防がない | キーを入れた会話の AI は環境変数から、キーを持たないプロセスは上の場所から、キーを読める |
