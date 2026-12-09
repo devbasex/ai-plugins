@@ -1,6 +1,6 @@
 # #4092 の詳細設計: 索引の後始末を解決済みの所在から読み取りだけで開く
 
-設計文書 [issue-4092-design.md](./issue-4092-design.md) の解き方を、ファイルと関数の粒度へ下ろした文書である。#4051 の詳細設計 [issue-4051-design-detail.md](./issue-4051-design-detail.md) の「索引を消す条件」「耐久ワークフローの終わり」を置き換える。新設する関数が 1 つ（`machine.read_plan_at`）と #4051 の実装が足す `store.open_reader`（仕様は #4044 の詳細設計）、シグネチャを変える関数が 1 つ（`run._indexed_until_done`。#4051 の設計の形からも変わる）あるので別ファイルにした。パスは `plugins/ndf/` からの相対で書く。
+設計文書 [issue-4092-design.md](design.md) の解き方を、ファイルと関数の粒度へ下ろした文書である。#4051 の詳細設計 [issue-4051-design-detail.md](../4051/design-detail.md) の「索引を消す条件」「耐久ワークフローの終わり」を置き換える。新設する関数が 1 つ（`machine.read_plan_at`）と #4051 の実装が足す `store.open_reader`（仕様は #4044 の詳細設計）、シグネチャを変える関数が 1 つ（`run._indexed_until_done`。#4051 の設計の形からも変わる）あるので別ファイルにした。パスは `plugins/ndf/` からの相対で書く。
 
 ## 地図
 

@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5009-requirements.md](./issue-5009-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5009 ）。受け入れ条件は `5009:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5009-design.md](./issue-5009-design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 1・シグネチャを変える関数 0）
+- 要求仕様: [issue-5009-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5009 ）。受け入れ条件は `5009:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5009-design.md](design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 1・シグネチャを変える関数 0）
 - モード: `standard`（`ndf progress show` の出力の規約にキーを足し、スプリントの課題が 3 件あるため）
 
 ## 修正対象

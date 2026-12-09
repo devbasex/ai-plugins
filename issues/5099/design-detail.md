@@ -1,6 +1,6 @@
 # #5099 の詳細設計: 検査の構成が無い merge queue のリポジトリでも、承認済みの PR を手動マージなしで出す
 
-設計書 [issue-5099-design.md](./issue-5099-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。読み手は実装する人とコードレビュー担当で、要る構成要素の小見出しだけを引いて読む。要求は [issue-5099-requirements.md](./issue-5099-requirements.md) にある。
+設計書 [issue-5099-design.md](design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。読み手は実装する人とコードレビュー担当で、要る構成要素の小見出しだけを引いて読む。要求は [issue-5099-requirements.md](requirements.md) にある。
 
 別ファイルにした理由は、新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるためである。新設の関数は 5 つのモジュールで数十個あり、シグネチャを変える関数は `ci_plan._queue_plan` と `merge_approval.render_enqueue` である。
 

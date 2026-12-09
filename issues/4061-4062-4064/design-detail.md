@@ -1,6 +1,6 @@
 # #4061 #4062 #4064 の詳細設計: 子の会話の見分け・中継の変数の契約・締め切りでの確定した拒否
 
-設計文書 [issue-4061-4062-4064-design.md](./issue-4061-4062-4064-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。パスは `plugins/ndf/` からの相対で書く。#4049 の実装（`relay/signals.py` の `relay_session`・`SESSION_ENV`・`launch_env(directory, launch, session_id)`、`hooks/guards/relay_busy.py`）がマージされた後の形を前提にする。
+設計文書 [issue-4061-4062-4064-design.md](design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。パスは `plugins/ndf/` からの相対で書く。#4049 の実装（`relay/signals.py` の `relay_session`・`SESSION_ENV`・`launch_env(directory, launch, session_id)`、`hooks/guards/relay_busy.py`）がマージされた後の形を前提にする。
 
 ## 地図
 

@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4044-requirements.md](./issue-4044-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4044-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 パスは `plugins/ndf/` からの相対で書く。
 
 ```mermaid
@@ -44,7 +44,7 @@ flowchart LR
 - どの行を数えるかの規則（`lanes_of`・`held_seats`）と、索引を消す条件は、下の表の別の課題が変える。この課題はどちらも変えない
 - 公開インタフェースは、サブコマンド `ndf lanes seats` を 1 つ足すほかは変えない
 - この課題の以前の設計には、欠けが 3 点見つかった。相対パスの接続先で別の DB を数える、旧い形の索引の数え落としを知らせない、守れない保証を書く、の 3 点である
-  - #4100 の設計（[issue-4100-design.md](./issue-4100-design.md)。PR #4107 でマージ済み）がこの 3 点を直し、直しを #4044 の実装に含めると決めた
+  - #4100 の設計（[issue-4100-design.md](../4100/design.md)。PR #4107 でマージ済み）がこの 3 点を直し、直しを #4044 の実装に含めると決めた
   - この文書はその 3 点を取り込んだ形で書く
 
 この文書で番号を挙げる課題は、次のとおりである。
@@ -342,7 +342,7 @@ sequenceDiagram
 | 1・3 の前提 | バージョン 1 の索引の計画は、起動の許可は数え、`ndf lanes seats` は `unreadable` と `metrics.legacy` に載せ、頼む側の `warnings` に 1 行出る。`legacy` が読めなくても名前は載る。次の起動の許可でバージョン 2 になる | バージョン 1 を捨てる・件数を運ばない・索引を 2 回読むと落ちる |
 | 6 | 確定仕様の該当のセクションと決定 7 の表を、`hub.py`・`machine.py` と読み合わせる（文言のテストは書かない） | — |
 
-詳細設計は [issue-4044-design-detail.md](./issue-4044-design-detail.md) にある（新設する関数が 2 つ以上あり、シグネチャを変える関数があるため別ファイル）。
+詳細設計は [issue-4044-design-detail.md](design-detail.md) にある（新設する関数が 2 つ以上あり、シグネチャを変える関数があるため別ファイル）。
 
 ## 設計の結果
 
@@ -350,7 +350,7 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | #4044 | 実装する | — | `plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/seats.py`（新設）、`plugins/ndf/src/ndf/domains/relay/subcommand.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`、`plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/contracts/limits/relay.seats.json`（新設）、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`、`docs/specifications/ndf-parallel-machine-plan-limit.md`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_store_sqlite.py` |
 
-#4100 は単独では実装せず、#4044 の実装に含める。その設計（[issue-4100-design.md](./issue-4100-design.md)）の「設計の結果」で決まっている。
+#4100 は単独では実装せず、#4044 の実装に含める。その設計（[issue-4100-design.md](../4100/design.md)）の「設計の結果」で決まっている。
 
 ## 未確認のまま残ること
 

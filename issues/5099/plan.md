@@ -3,8 +3,8 @@
 受け入れ条件のハッシュ値: #5099=58323f7a4790
 
 ## 関連リンク
-- 要求仕様: [issue-5099-requirements.md](./issue-5099-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5099 ）。受け入れ条件は番号で指す
-- 設計書: [issue-5099-design.md](./issue-5099-design.md)、詳細設計書: [issue-5099-design-detail.md](./issue-5099-design-detail.md)
+- 要求仕様: [issue-5099-requirements.md](requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5099 ）。受け入れ条件は番号で指す
+- 設計書: [issue-5099-design.md](design.md)、詳細設計書: [issue-5099-design-detail.md](design-detail.md)
 - モード: `standard`（公開インタフェースが変わる機能追加。設計書と詳細設計書があるため、実装計画も省かない）
 
 ## 修正対象

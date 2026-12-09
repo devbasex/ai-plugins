@@ -1,8 +1,8 @@
 # #5132 の詳細設計: 読み手役の記録を調べる guard を外し、区分の見分けを `ask-forward` へ移す
 
-設計文書 [issue-5132-design.md](./issue-5132-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。なぜ guard を外すか、採らなかった案、手順書と確定仕様の直し方は設計文書にあり、ここでは繰り返さない。別ファイルにしたのは、既存の関数のシグネチャを 1 つ変える（`ask._write_relay` の引数 `extra` を外す）ためである。
+設計文書 [issue-5132-design.md](design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。なぜ guard を外すか、採らなかった案、手順書と確定仕様の直し方は設計文書にあり、ここでは繰り返さない。別ファイルにしたのは、既存の関数のシグネチャを 1 つ変える（`ask._write_relay` の引数 `extra` を外す）ためである。
 
-読み手役は、会話の経緯を知らずに文書を読み、読み手に通じない文を指摘する AI である。これまで guard `reading-check` は、読み手役がその質問の文を確かめた記録（`ndf records reading add` や `ndf document-rebuild gate` が書く `reading-checks.jsonl`）が無い承認・判断の質問を止めていた。中継・オーガナイザー・レーンの意味は、要求仕様書 [issue-5132-requirements.md](./issue-5132-requirements.md) の「用語」にある。
+読み手役は、会話の経緯を知らずに文書を読み、読み手に通じない文を指摘する AI である。これまで guard `reading-check` は、読み手役がその質問の文を確かめた記録（`ndf records reading add` や `ndf document-rebuild gate` が書く `reading-checks.jsonl`）が無い承認・判断の質問を止めていた。中継・オーガナイザー・レーンの意味は、要求仕様書 [issue-5132-requirements.md](requirements.md) の「用語」にある。
 
 ## 地図
 

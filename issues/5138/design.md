@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5138-requirements.md](./issue-5138-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5138-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 変える箇所は、ラッパーの中でプロセスの情報を読む 4 か所と、アカウントの資格情報を読み書きする 3 か所である。
 
@@ -39,7 +39,7 @@ graph TD
 - CI は Linux だけで動く。macOS の振る舞いは、プロセスの情報と Keychain の読み書きを差し替えた単体テストで確かめ、実機ではリリース後に確かめる
 - psutil 7.2.2 はすでに NDF の依存にある（`plugins/ndf/pyproject.toml`）。新しい依存を足すには設計承認ゲートでの確認が要る（要求仕様の「境界」）
 - macOS の claude は資格情報を Keychain に置く。`CLAUDE_CONFIG_DIR` があると、項目の名前の末尾へそのパスのハッシュを足す（要求仕様の前提 1。外部の調査の STD1・PRD1）。項目の名前は claude が決め、NDF は合わせる側である。ただし環境変数 `CLAUDE_SECURESTORAGE_CONFIG_DIR` があると、claude はその値で項目の名前と予備のファイルの場所を決める（PRD1）。これまで、この変数は子へそのまま渡っていた
-- 資格情報の値を結果 JSON・ログ・アカウントの保存先の外のファイルに出さない（要求仕様の「非機能の条件」）。脅威の範囲は、うっかりの利用者と、同じマシンの別の利用者だけである（[ndf-relay-account-config-dir.md](../docs/specifications/ndf-relay-account-config-dir.md) の「セキュリティ」）
+- 資格情報の値を結果 JSON・ログ・アカウントの保存先の外のファイルに出さない（要求仕様の「非機能の条件」）。脅威の範囲は、うっかりの利用者と、同じマシンの別の利用者だけである（[ndf-relay-account-config-dir.md](../../docs/specifications/ndf-relay-account-config-dir.md) の「セキュリティ」）
 - ラッパーの外で `/proc` を読む箇所（停止の判定の hook など）は変えない（要求仕様の「対象範囲」）
 
 ## 解き方の全体像
@@ -91,7 +91,7 @@ graph TD
 
 ### 不変条件
 
-番号は [ndf-relay-account-config-dir.md](../docs/specifications/ndf-relay-account-config-dir.md) の通し番号に続ける（I1・I5 はその文書の条件を macOS へ広げる）。
+番号は [ndf-relay-account-config-dir.md](../../docs/specifications/ndf-relay-account-config-dir.md) の通し番号に続ける（I1・I5 はその文書の条件を macOS へ広げる）。
 
 | # | 集約 | 条件 | 破れたときの扱い |
 | --- | --- | --- | --- |
@@ -464,8 +464,8 @@ sequenceDiagram
   - 登録済みアカウントの子と、登録・ログアウトの環境へ `CLAUDE_SECURESTORAGE_CONFIG_DIR` を渡さなくなる（決定 7）。Linux でこの変数を設定している利用者では、登録済みアカウントの子の資格情報の保存先が、アカウントの設定ディレクトリへ戻る。従量の接続と API キーの子には、これまでどおり渡る
   - `adapters/training_cache.py` にも Keychain を読む処理がある（学習の設定の確かめ。既定の設定ディレクトリだけを読む）。ラッパーの外の処理なので、この設計では変えない
   - 次の箇所は macOS で働かないと書いているため、実装の中で直す
-    - 確定仕様: [ndf-relay-account-config-dir.md](../docs/specifications/ndf-relay-account-config-dir.md) ・ [ndf-lane-idle-conductor.md](../docs/specifications/ndf-lane-idle-conductor.md) ・ [ndf-relay-launch-failure.md](../docs/specifications/ndf-relay-launch-failure.md)
-    - 手順書 [relay-accounts.md](../plugins/ndf/skills/development-workflow/references/relay-accounts.md) の「Linux だけで使える」
+    - 確定仕様: [ndf-relay-account-config-dir.md](../../docs/specifications/ndf-relay-account-config-dir.md) ・ [ndf-lane-idle-conductor.md](../../docs/specifications/ndf-lane-idle-conductor.md) ・ [ndf-relay-launch-failure.md](../../docs/specifications/ndf-relay-launch-failure.md)
+    - 手順書 [relay-accounts.md](../../plugins/ndf/skills/development-workflow/references/relay-accounts.md) の「Linux だけで使える」
 
 ### 代表のリポジトリでの振る舞い
 
@@ -523,7 +523,7 @@ macOS の振る舞いは、psutil の返りと `security` コマンドの実行�
 
 受け入れ条件 15（実機で次のセッションへ自動で切り替わる）は、受け入れ条件 1 が満たされたうえでの通しの確かめである。リリース後テストで利用者の Mac で確かめる。
 
-詳細設計は別ファイルにした（新設する関数は 37 個、シグネチャを変える関数は 9 個）: [issue-5138-design-detail.md](./issue-5138-design-detail.md)
+詳細設計は別ファイルにした（新設する関数は 37 個、シグネチャを変える関数は 9 個）: [issue-5138-design-detail.md](design-detail.md)
 
 ## 設計の結果
 

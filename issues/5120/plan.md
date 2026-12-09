@@ -3,10 +3,10 @@
 受け入れ条件のハッシュ値: #5120=492fd73b8a18
 
 ## 関連リンク
-- 要求仕様: [issue-5120-requirements.md](./issue-5120-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5120 ）。受け入れ条件は番号で指す
-- 設計書: [issue-5120-design.md](./issue-5120-design.md)
-- 詳細設計書: [issue-5120-design-detail.md](./issue-5120-design-detail.md)
-- 実績の集計: [issue-5120-design-evidence.md](./issue-5120-design-evidence.md)
+- 要求仕様: [issue-5120-requirements.md](requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5120 ）。受け入れ条件は番号で指す
+- 設計書: [issue-5120-design.md](design.md)
+- 詳細設計書: [issue-5120-design-detail.md](design-detail.md)
+- 実績の集計: [issue-5120-design-evidence.md](design-evidence.md)
 - モード: `standard`（公開インタフェース（`.ndf/review.json` の `limits` のキー）が変わる機能追加。設計書と詳細設計書があるため、実装計画も省かない）
 
 ## 修正対象
@@ -62,7 +62,7 @@
 
 ### Task 5: 実績の集計スクリプトを置き、既定の値を初期値へ上げて決め方を契約の説明に書く
 - **対象ファイル:** `experimental/ndf/cross_review_rounds.py`（新設）、`issues/issue-5120-design-evidence.md`、`plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`cross-review.max-rounds.json`、`cross-review.extension-rounds.json`、`plugins/ndf/tests/domains/crossreview/test_crossreview_max_rounds.py`
-- **変更内容:** `collect`・`percentile`・`main` を置く。[実績の集計](./issue-5120-design-evidence.md) の「集計の入力」の表は、PR と区分の組ごとに数え終えた行（日時を固定した当時の入力）で、スクリプトの入力の形（状態 JSON を置いたディレクトリ）ではない。固定表を読む入力の形は新設しない。確かめは次の 2 つで行う。(1) 当時の表の件数・90 パーセンタイル・据え置くか動かすかの判定は、固定表の行から設計書の決定 1 の規則で再計算する。(2) スクリプトには、固定表の各行と同じ組・通常ラウンド数・延長ラウンド数・`reviewed_sections` の有無・最後の判定になる作り物の状態 JSON を一時ディレクトリに置いて渡す。出力の設計側・実装側の件数、延長を使った組の数、90 パーセンタイル、3 つの値の判定が、(1) の再計算と一致することを照合する。集計文書の当時の表は書き換えない。ai-plugins と nd-factory の今の置き場を渡して得た結果は、計測時点と入力範囲（リポジトリ・置き場・件数）を付けて、集計文書の別の表に記録する（集計文書の「再現の手順」）。今の置き場の結果で件数が下限に届き、規則が初期値と違う値を出すなら、契約を書き換えず設計へ戻す（設計書の「未確認のまま残ること」）。契約の 3 つの `count` を、設計 PR の通常 5（`cross-review.max-rounds.design.json`）・ほかの通常 10（`cross-review.max-rounds.json`）・延長 15（`cross-review.extension-rounds.json`）に変える。契約の 3 つの説明（`summary`）に、集計で規則が値を決められず、利用者の決定で多めの初期値を置き、集計を取り直して絞ることを書く（`read_by` は Task 2・3 で直し終えている）。既定の数に依る既存のテストは、期待値を新しい値に合わせる。`test_crossreview_max_rounds.py` の `test_default_max_rounds_depends_on_the_purpose` は、`--max-rounds` を省いた行の期待値（設計 3・ほか 4）を文字列リテラルで持つ。この期待値を契約から読んだ値（設計 5・ほか 10）と比べる形に直す（設計書の「テスト設計」の 7 の行）。ほかに既定の数に依って落ちるテストが CI で出たら、同じく契約から読む形か、`RunConfig` に上限を明示する形に直す
+- **変更内容:** `collect`・`percentile`・`main` を置く。[実績の集計](design-evidence.md) の「集計の入力」の表は、PR と区分の組ごとに数え終えた行（日時を固定した当時の入力）で、スクリプトの入力の形（状態 JSON を置いたディレクトリ）ではない。固定表を読む入力の形は新設しない。確かめは次の 2 つで行う。(1) 当時の表の件数・90 パーセンタイル・据え置くか動かすかの判定は、固定表の行から設計書の決定 1 の規則で再計算する。(2) スクリプトには、固定表の各行と同じ組・通常ラウンド数・延長ラウンド数・`reviewed_sections` の有無・最後の判定になる作り物の状態 JSON を一時ディレクトリに置いて渡す。出力の設計側・実装側の件数、延長を使った組の数、90 パーセンタイル、3 つの値の判定が、(1) の再計算と一致することを照合する。集計文書の当時の表は書き換えない。ai-plugins と nd-factory の今の置き場を渡して得た結果は、計測時点と入力範囲（リポジトリ・置き場・件数）を付けて、集計文書の別の表に記録する（集計文書の「再現の手順」）。今の置き場の結果で件数が下限に届き、規則が初期値と違う値を出すなら、契約を書き換えず設計へ戻す（設計書の「未確認のまま残ること」）。契約の 3 つの `count` を、設計 PR の通常 5（`cross-review.max-rounds.design.json`）・ほかの通常 10（`cross-review.max-rounds.json`）・延長 15（`cross-review.extension-rounds.json`）に変える。契約の 3 つの説明（`summary`）に、集計で規則が値を決められず、利用者の決定で多めの初期値を置き、集計を取り直して絞ることを書く（`read_by` は Task 2・3 で直し終えている）。既定の数に依る既存のテストは、期待値を新しい値に合わせる。`test_crossreview_max_rounds.py` の `test_default_max_rounds_depends_on_the_purpose` は、`--max-rounds` を省いた行の期待値（設計 3・ほか 4）を文字列リテラルで持つ。この期待値を契約から読んだ値（設計 5・ほか 10）と比べる形に直す（設計書の「テスト設計」の 7 の行）。ほかに既定の数に依って落ちるテストが CI で出たら、同じく契約から読む形か、`RunConfig` に上限を明示する形に直す
 - **満たす受け入れ条件:** 1、2
 - **進め方:** 集計スクリプトにはテスト駆動を適用しない。単体テストを持たない実験版で（設計書の決定 5）、詳細設計書の「単体テストの観点」の表を作り物の状態データで手元で打って確かめる。既定の値の変更は、先に既存のテストの期待値を契約から読む形に直し、契約の数を変えても通ることを CI で確かめる
 

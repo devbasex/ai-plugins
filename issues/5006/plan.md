@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5006-requirements.md](./issue-5006-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5006 ）。受け入れ条件は `5006:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5006-design.md](./issue-5006-design.md)。詳細設計書は [issue-5006-design-detail.md](./issue-5006-design-detail.md)。関数の仕様・異常系・単体テストの観点は詳細設計書にある
+- 要求仕様: [issue-5006-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5006 ）。受け入れ条件は `5006:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5006-design.md](design.md)。詳細設計書は [issue-5006-design-detail.md](design-detail.md)。関数の仕様・異常系・単体テストの観点は詳細設計書にある
 - モード: `standard`（新しい種類の知らせと `ndf lanes status` の項目を足し、プロジェクトの設定の項目も足すため）
 
 ## 修正対象
