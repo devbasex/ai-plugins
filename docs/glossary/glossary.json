@@ -9377,7 +9377,7 @@
     {
       "term": "改名の途中の記録",
       "context": "ndf-relay",
-      "meaning": "改名が途中で失敗したときに、同じ引数の rename で続きから終えるため、アカウントの保存先の .renaming/<新しい名前>.json に置く記録（旧い名前・新しい名前・登録の世代）。改名が終わると消す",
+      "meaning": "改名が途中で失敗したときに、同じ引数の rename で続きから終えるための記録（旧い名前・新しい名前・登録の世代・登録の指紋・Keychain の識別子など）。改名の途中はアカウントの保存先の .renaming/active/<新しい名前>.json に置き、改名を終えたら .renaming/done/<新しい名前>.json へ移す。完了後の記録は、終えた後の打ち直しに同じ結果を返すために残す",
       "source": "",
       "pending_source": "issues/5253/design.md"
     }

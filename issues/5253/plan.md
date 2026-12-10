@@ -1,6 +1,6 @@
 # 中継: 登録済みアカウントの名前を、ログインし直さずに 1 回のコマンドで変えられるようにするの実装計画（#5253）
 
-受け入れ条件のハッシュ値: #5253=896c44db0a44
+受け入れ条件のハッシュ値: #5253=490ec8e77e91
 
 ## 関連リンク
 
@@ -14,10 +14,10 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/domains/relay/rename_records.py`（新設） | `RenameRecord`・`RenameRecordError` と、`fingerprint`・`check_dirs`・`active`・`involving`・`done`・`write_active`・`finish`・`drop`・`busy_text`、定数 `RENAMING_DIR`・`ACTIVE`・`DONE`・`MOVED_KINDS` |
-| `plugins/ndf/src/ndf/domains/relay/rename_links.py`（新設） | `copy_fetch`・`drop_fetch`・`move_held`・`retarget_pin`・`pinned_through`・`chosen_through`・`held_through` |
+| `plugins/ndf/src/ndf/domains/relay/rename_records.py`（新設） | `RenameRecord`・`RenameRecordError` と、`fingerprint`・`check_dirs`・`active`・`involving`・`done`・`write_active`・`finish`・`drop`・`moved_dir`・`busy_text`、定数 `RENAMING_DIR`・`ACTIVE`・`DONE`・`MOVED_KINDS` |
+| `plugins/ndf/src/ndf/domains/relay/rename_links.py`（新設） | `copy_fetch`・`drop_fetch`・`move_held`・`retarget_pin`・`name_through`・`pinned_through`・`chosen_through`・`held_through` |
 | `plugins/ndf/src/ndf/domains/relay/account_rename.py`（新設） | `rename`・`Renamed`・`RenameError`・`Step` と、`_locks`・`_occupied`・`_judge`・`_begin`・`_copy`・`_move`・`_fix_statusline`・`_retarget`・`_clean`・`_withdraw` |
-| `plugins/ndf/src/ndf/domains/relay/accounts.py` | `pin_lock` を新設し、`use`（`store` を書く）・`clear`（錠の中で消す）を変える |
+| `plugins/ndf/src/ndf/domains/relay/accounts.py` | `pin_lock`・`pin_entry` を新設し、`use`（`store` を書く）・`clear`（錠の中で消す）・`pinned`（`pin_entry` を呼ぶ）を変える |
 | `plugins/ndf/src/ndf/domains/relay/account_metered.py` | `retarget_keys` を新設し、`add_api_key` の確定で結び付き先と終えていない改名を確かめ直す |
 | `plugins/ndf/src/ndf/domains/relay/account_login.py` | `read_item_marked`・`put_item_copy`・`drop_item_marked` を新設し、`_admit`（終えていない改名の名前を拒む）・`_own_mark`（完了の記録の `new_mark` を引く）を変える |
 | `plugins/ndf/src/ndf/adapters/keychain.py` | `Marked`・`read_marked`・`_run_both`・`_mark_of` を新設する |
@@ -26,7 +26,7 @@
 | `plugins/ndf/src/ndf/domains/relay/wrapper.py` | `Wrapper._explicit` が `rename_links.pinned_through` を読む |
 | `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py` | 取得の判断で指定を読む 1 か所が `rename_links.pinned_through` を読む |
 | `plugins/ndf/src/ndf/domains/relay/session_env.py` | `_set_values` が `rename_links.chosen_through` を呼ぶ |
-| `plugins/ndf/src/ndf/domains/relay/launch_inputs.py` | `Reader._held_until` が `rename_links.held_through` を呼び、キャッシュの鍵に `.renaming/active/` の stat を足す |
+| `plugins/ndf/src/ndf/domains/relay/launch_inputs.py` | `Reader.renames` を新設し、`Reader.read` が 1 回呼んで `Inputs.renames` に入れる。`Reader._held_until` が `rename_links.held_through` を呼び、キャッシュの鍵に `.renaming/active/` の stat を足す |
 | `plugins/ndf/src/ndf/domains/relay/account_choice.py` | `usable` が `rename_links.held_through` を呼ぶ |
 | `plugins/ndf/contracts/domains/ndf-files.json` | 改名の記録の置き場 `relay-renaming-active`・`relay-renaming-done` の行を足す |
 | `plugins/ndf/contracts/schemas/io/relay.args.schema.json`・`relay.result.schema.json` | `rename` の引数と、結果の `moved`（`MOVED_KINDS` と同じ列挙）を足す |
@@ -58,12 +58,13 @@
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/keychain.py`、`plugins/ndf/src/ndf/domains/relay/account_login.py`、`plugins/ndf/tests/domains/relay/test_rename_keychain.py`（新設）
 - **変更内容:** `keychain.Marked`・`read_marked`・`_run_both`・`_mark_of` と、`account_login.read_item_marked`・`put_item_copy`・`drop_item_marked` を足す
 - **満たす受け入れ条件:** 無し（条件 17 の土台）
-- **進め方:** `security` の起動を偽にして、1 回の起動で識別子と値を返すこと・起動引数と `repr` に値が出ないこと・終了コード 44 と失敗の種類のテストを先に書き、実装で通す
+- **前提（着手の前に済ませる）:** 設計書の「確かめられなかったこと」のとおり、macOS の手元で作り物の項目（使っていないアカウント名・サービス名と、作り物の値・16 進の識別子）を作り、`security find-generic-password -a <アカウント名> -s <サービス名> -g` の標準出力と標準エラーを採る。識別子（`gena`）と値の行が、文字列で出る形と 16 進で出る形の両方を採る（値に英数字以外を含む項目も作る）。採った出力を `test_rename_keychain.py` の入力として置き、採った後に作り物の項目を消す。開発の環境は Linux なので、採取は macOS の手元を持つ人に頼む。採った出力が設計書の想定と違えば、Task 3 に着手せず設計に戻す
+- **進め方:** 前提で採った出力を偽の `security` の出力に使い、識別子と値を取り出す処理がその入力で正しく動くこと、`security` の起動を偽にして、1 回の起動で識別子と値を返すこと・起動引数と `repr` に値が出ないこと・終了コード 44 と失敗の種類のテストを先に書き、実装で通す
 
 ### Task 4: 使用率の記録・外したアカウント・`use` の指定を移す関数と、指定の錠
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/src/ndf/domains/relay/rename_links.py`（新設）、`plugins/ndf/src/ndf/domains/relay/cli_account.py::run`、`plugins/ndf/tests/domains/relay/test_rename_links.py`（新設）
-- **変更内容:** `accounts.pin_lock` を足し、`use`・`clear` を錠の中で書くように変える。`use` は `store` を書く。`rename_links` に `copy_fetch`・`drop_fetch`・`move_held`・`retarget_pin` を足す。`cli_account.run` は `use` へ登録簿のパスを渡す（詳細設計書の `use` の説明。モジュールマップの表には無いが、`use` の呼び手がここだけのため足す）
+- **変更内容:** `accounts.pin_lock`・`accounts.pin_entry` を足し、`use`・`clear` を錠の中で書くように変える。`pinned` は `pin_entry` を呼ぶ形にする。`use` は `store` を書く。`rename_links` に `copy_fetch`・`drop_fetch`・`move_held`・`retarget_pin` を足す。`cli_account.run` は `use` へ登録簿のパスを渡す（詳細設計書の `use` の説明。モジュールマップの表には無いが、`use` の呼び手がここだけのため足す）
 - **満たす受け入れ条件:** 無し（条件 4・5 の土台）
 - **進め方:** 単体テストの観点の表（同じ中身のコピー・世代を持たない登録のファイル名・別の世代の項目を動かさない・決定 5 の表の 4 行・並行した `use` の書き込みが失われない）を先に書き、実装で通す
 
@@ -112,7 +113,7 @@
 ### Task 11: 移動の後に止まった改名を、起動の側が新しい名前へ読み替える
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/rename_links.py::pinned_through`・`::chosen_through`・`::held_through`、`plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._explicit`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py::_set_values`、`plugins/ndf/src/ndf/domains/relay/launch_inputs.py::Reader._held_until`、`plugins/ndf/src/ndf/domains/relay/account_choice.py::usable`、`plugins/ndf/tests/domains/relay/test_rename_launch.py`（新設）
-- **変更内容:** 詳細設計書の「起動の側の読み替え」のとおり、3 つの読み替えの関数を足し、5 つの読み手が呼ぶ関数を替える。`.renaming/active/` は 1 回の判断で 1 回だけ一覧する
+- **変更内容:** 詳細設計書の「起動の側の読み替え」のとおり、4 つの読み替えの関数（`name_through`・`pinned_through`・`chosen_through`・`held_through`）と `Reader.renames` を足し、5 つの読み手が呼ぶ関数を替える。`.renaming/active/` は 1 回の判断で 1 回だけ一覧する
 - **満たす受け入れ条件:** 無し（設計書の「移動処理の後に失敗したとき」の「この版のラッパー」の列を縛る）
 - **進め方:** 旧い名前の指定が新しい名前へ読み替わり知らせが 1 回出ること・旧い名前に登録が有れば読み替えないこと・壊れた記録で起動が止まらないことのテストを先に書き、実装で通す
 
@@ -167,7 +168,7 @@
 | --- | --- |
 | 既存のファイルが検査の規則 `lines`（1,000 行の上限）を超える。`accounts.py`（966 行）に `pin_lock` と `use`・`clear` の変更、`account_login.py`（896 行）に Task 3・9・10 の変更、`wrapper.py`（926 行）・`account_choice.py`（939 行）に読み替えの呼び出しを足す | 各単位で `ndf check` の `lines` を通してからマージする。超えるときは、その単位の中で足す関数を新設のモジュール（`rename_links.py`・`rename_records.py`）へ寄せ、詳細設計書の分け方の理由と同じ考え方で処理する |
 | 同じファイルを触る別の Issue「登録するつもりのアカウントを確かめない」（ https://github.com/devbasex/ai-plugins/issues/5252 ）が `cli_account.py`・`account_login.py` を変える | 実装のマージのときに突き合わせる（設計書の「影響と危険」）。この計画の単位は関数の名前で触る範囲を書いたので、衝突した関数を特定しやすい |
-| macOS の Keychain の写しは開発の環境で実機を確かめられない | Task 3・9 は `security` の起動を偽にして、呼び出しの順と引数を縛る。実機の確認はリリース後（要求仕様書の「リリース後の確認の計画」の条件 17） |
+| macOS の Keychain の写しは開発の環境で実機を確かめられない | `security -g` の出力の形は、Task 3 の前提として実装の前に macOS の手元で採り、テストの入力にする。Task 3・9 は `security` の起動を偽にして、呼び出しの順と引数を縛る。改名の全体の実機の確認はリリース後（要求仕様書の「リリース後の確認の計画」の条件 17） |
 | 開発者の手元の実際の登録簿を書き換える | テストはすべて一時ディレクトリの登録簿で行う（要求仕様書の「境界」） |
 
 ## 完了の定義
