@@ -34,6 +34,10 @@ NDF_SCHEMA = "workflow/ndf.schema.json"
 # 承認ゲートを MVV 判定で省ける進め方（文脈の pace の一部）・省いた回答の回答した者・判定の結果を持つ文脈のキー
 MVV_PACES = contracts.schema_enum(CONTEXT, "/$defs/mvv_pace")
 MVV_SERVICE, MVV_KEY = "service:mvv", "mvv_gate"
+# 画面モックを確かめるステップ（工程「ドキュメントレビュー」。承認資料の「画面モック」の欄と承認の記録の流し直しが参照する）
+MOCK_STEP = "design-mock"
+# 画面モックを確かめるステップの出力のキー（`workflow/context.schema.json` の `$defs/screen_mock`。承認資料の「画面モック」の欄が読む）
+SCREEN_MOCK_KEY = "screen_mock"
 # 判定の入力に、省かない判定のときだけ足すキー（工程の定義の inputs ではない。`ndf records mvv gate` が読む）
 NO_SKIP = "no_skip"
 # 起きたリリースの追認の回答を示す payload のキー（事前の承認と取り違えない。#4520）

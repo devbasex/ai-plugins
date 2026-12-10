@@ -41,6 +41,31 @@
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "記録した時点の内容の SHA-256"}
       }
     },
+    "screen_mock": {
+      "type": "object",
+      "description": "ステップ design-mock が確かめた画面モックの載せ方（ndf records design mock --design-gate の outputs.screen_mock）。承認資料の「画面モック」の欄が読む。画像は head のコミットのファイルを指す",
+      "additionalProperties": false,
+      "required": ["enabled", "repo", "head", "images", "notes"],
+      "properties": {
+        "enabled": {"type": "boolean", "description": "画面モックの検査が有効か（.ndf/design.json に screen_mock があるか）"},
+        "repo": {"type": "string", "minLength": 1, "description": "設計 PR のリポジトリ（<所有者>/<リポジトリ>）"},
+        "head": {"type": "string", "minLength": 1, "description": "確かめたコミット。画像はこのコミットのファイルを指す"},
+        "images": {
+          "type": "array",
+          "description": "本文に載せた画像",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["alt", "path"],
+            "properties": {
+              "alt": {"type": "string", "description": "画像の代替テキスト"},
+              "path": {"type": "string", "minLength": 1, "description": "リポジトリの根からの PNG のパス"}
+            }
+          }
+        },
+        "notes": {"type": "array", "items": {"type": "string"}, "description": "設計書の「画面モック」のセクションの理由の行（測定の外れ・画面を変えない・撮れない）"}
+      }
+    },
     "distribution_id": {"type": "string", "allOf": [{"pattern": "\\S"}, {"not": {"pattern": "[\\r\\n]"}}], "description": "リリースの識別子（出したものを指す値）の唯一の定義。改行を含まない、空白だけでない 1 行。リリース後テストの記録の version もここを参照する（#4513）"},
     "plain_pace": {"enum": ["normal"], "description": "利用者の承認でゲートを通る進め方"},
     "mvv_pace": {"enum": ["fast", "auto"], "description": "承認ゲートを MVV 判定で省ける進め方"},

@@ -25,6 +25,8 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `code-metrics` | `ndf` repo:.ndf | `code-metrics.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `design` | `issues` repo:issues | `<n>/design.md` | document | 追跡 | 設計の工程 | archived | 内部（予告なく変えてよい） |
 | `design-detail` | `issues` repo:issues | `<n>/design-detail.md` | document | 追跡 | 詳細設計の工程 | archived | 内部（予告なく変えてよい） |
+| `design-mock` | `issues` repo:issues | `<n>/mock/<名前>` | document | 追跡 | 設計の工程 | archived | 内部（予告なく変えてよい） |
+| `design-settings` | `ndf` repo:.ndf | `design.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `estimate` | `ndf` repo:.ndf | `estimate.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `gate-rejections` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `gate-rejections.jsonl` | record | — | 承認ゲート（P2） | kept | 公開 |
 | `glossary` | `ndf` repo:.ndf | `glossary.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
