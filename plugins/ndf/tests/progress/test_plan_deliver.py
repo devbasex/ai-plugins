@@ -431,6 +431,36 @@ def test_close_delivered_keeps_a_request_given_back_after_a_partial_receipt_open
     assert (closed, before, after) == (False, False, True)
 
 
+def test_close_delivered_reads_a_reserved_request_on_the_row_of_the_reservation_not_by_the_delivery(opened):
+    # 作業を特定できない回答を渡した後に予約が覆ったら、渡した記録では閉じず、予約の行の受領を待つ
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        key = _question(conn, pid)
+        _answer(conn, pid, key, "returned", "戻す", "organizer")
+        assert deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN) is True
+        _reserve(conn, pid, "K", [key])
+        (got,) = _pending(conn, pid)
+        before = deliver.close_delivered(conn, pid, key)
+        sid = _running(conn, pid)
+        lane.record_resumed(conn, sid, "conductor", "K", [key])
+        after = deliver.close_delivered(conn, pid, key)
+        row = _row(conn, pid).key
+    assert (got.row, got.resumed) == (row, False)
+    assert (before, after) == (False, True)
+
+
+def test_close_delivered_does_not_take_a_resumed_of_a_reservation_as_the_receipt_of_an_answer_outside_it(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        sid, first, second = _two_answered(conn, pid)
+        _reserve(conn, pid, "K", [first])
+        lane.record_resumed(conn, sid, "conductor", "K", [first])
+        outside = deliver.close_delivered(conn, pid, second)
+        lane.record_resumed(conn, sid, "conductor")
+        whole = deliver.close_delivered(conn, pid, second)
+    assert (outside, whole) == (False, True)
+
+
 # --- to_wrapper の結果の分け方と withdraw（#5151 の決定 2・8）------------------------------------------------
 
 

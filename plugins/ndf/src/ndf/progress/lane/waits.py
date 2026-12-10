@@ -296,15 +296,31 @@ def _approval_waits(view: PlanView, lane: str) -> list[tuple[Wait, bool]]:
     return found
 
 
+def covering(view: PlanView, lane: str, wait: Wait) -> Optional[StandbyMark]:
+    """レーン `lane` の待ち `wait` を覆う予約（そのキーの最後の記録が `standby_left` のとき、その記録）。覆われていなければ None。
+
+    覆いの唯一の判定で、待機の判定（`standby_of`）とリクエストを閉じる判定（`deliver`）が使う。`standby_returned` が最後の
+    キーは、待ちに戻ったので覆われていない。"""
+    mark = view.standby_marks.get((lane, wait.reason, wait.key))
+    return mark if mark is not None and mark.kind == MARK_LEFT else None
+
+
+def acted(row: LaneRow, mark: StandbyMark, key: Optional[str] = None) -> bool:
+    """行 `row` が予約 `mark` の手のキーを持つ `row_resumed` を記録したか。`key` を渡せば、`answered` にそのキーを含むものに限る。
+
+    予約に覆われた待ちの受領の唯一の判定で、`_wait_received` とリクエストを閉じる判定（`deliver`）が使う。行が予約の行でなければ偽。"""
+    if row.key != mark.row:
+        return False
+    return any(act == mark.act and (key is None or key in keys) for act, keys in row.resumed_acts)
+
+
 def _wait_received(view: PlanView, row: LaneRow, mark: StandbyMark, wait: Wait) -> bool:
     """予約 `mark` が覆った待ち `wait` をレーンが受け取ったか。承認は回答の渡しの記録か、予約の手のキーと承認のキーを持つ `row_resumed`、
     フェーズの待ちは予約の手のキーを持つ `row_resumed`。"""
-    answered = {key for act, keys in row.resumed_acts if act == mark.act for key in keys}
-    acts = {act for act, _ in row.resumed_acts}
     if wait.reason == PHASE_WAIT:
-        return mark.act in acts
+        return acted(row, mark)
     request = view.requests.get(wait.key)
-    return wait.key in answered or (request is not None and request.delivered is not None)
+    return acted(row, mark, wait.key) or (request is not None and request.delivered is not None)
 
 
 def standby_of(view: PlanView, lanes: Lanes, lane: str) -> Standby:
@@ -323,12 +339,10 @@ def standby_of(view: PlanView, lanes: Lanes, lane: str) -> Standby:
         return Standby()
     found = [phase] if isinstance(phase, tuple) else []
     found += _approval_waits(view, lane)
-    marks = view.standby_marks
-    covered = [(w, done) for w, done in found if (m := marks.get((lane, w.reason, w.key))) is not None and m.kind == MARK_LEFT]
-    open_ = [(w, done) for w, done in found if (w, done) not in covered]
+    open_ = [(w, done) for w, done in found if covering(view, lane, w) is None]
     unreceived = [
         m
-        for (name, reason, key), m in marks.items()
+        for (name, reason, key), m in view.standby_marks.items()
         if name == lane and m.kind == MARK_LEFT and m.row == row.key and not _wait_received(view, row, m, Wait(reason, key))
     ]
     reserved = min(unreceived, key=lambda m: m.seq, default=None)

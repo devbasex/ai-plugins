@@ -1,10 +1,11 @@
 """回答の返送の部品（#4304）: 返送の対象の選び方・会話へ入力する回答の 1 行・ラッパーへの受け渡し・渡した記録と閉じ方。
 
 - 返送の対象は、回答（`request_answered`）かリリースの結果（`release_recorded`）があり、開いているレーンのリクエスト
-- レーンが受け取ったかは、レーンの作業の `resumed_seq` が回答の `row_answered` の番号以上か（`LaneRow.awaiting_next` と同じ比べ方）。
-  待機を出る手の予約（`standby_left`）に覆われたリクエストは、予約の `act` を持ち `answered` にそのキーを含む `row_resumed` だけで
-  受け取ったとみなす（#5151 の決定 4。一部の承認だけを受け取った再開で、残りを閉じない）
-- リクエストは受け取った記録の後に閉じる（I1）。レーンの作業を特定できなかった回答は、渡した記録で閉じる
+- レーンが受け取ったかは、レーンの作業の行全体の再開（`act` を持たない `row_resumed`）の番号が回答の `row_answered` の番号以上か。
+  予約を指定した再開は、予約に載せた回答だけの受領なので数えない（#5151）。待機を出る手の予約に覆われたリクエスト（`waits.covering`）は、
+  予約の行で、予約の `act` を持ち `answered` にそのキーを含む `row_resumed`（`waits.acted`）だけで受け取ったとみなす
+  （#5151 の決定 4。一部の承認だけを受け取った再開で、残りを閉じない）
+- リクエストは受け取った記録の後に閉じる（I1）。予約に覆われず、レーンの作業も特定できなかった回答だけは、渡した記録で閉じる
 
 耐久ワークフロー（`run.deliver`）が使い、ここでは手を選ばない。
 """
@@ -19,7 +20,7 @@ from ndf.contracts import limits, result
 from ndf.progress import lane, model
 from ndf.progress import plan as table
 from ndf.progress.lane import launch
-from ndf.progress.lane.types import APPROVAL_WAIT
+from ndf.progress.lane.types import APPROVAL_WAIT, Wait
 from ndf.progress.plan.run_decide import DELIVERY_FAILED, WATCHED_STATES
 
 # 回答を渡した経路（`answer_delivered` の `via`）: 開いた質問の画面へ入力した・回答の後の起動し直しで渡した
@@ -50,13 +51,19 @@ def _row_of(request: lane.Request, rows: list[lane.LaneRow]) -> Optional[lane.La
     return next((r for r in rows if r.sprint_id == sprint_id), None) if sprint_id else None
 
 
-def _received(view: lane.PlanView, request: lane.Request, row: Optional[lane.LaneRow]) -> bool:
-    """レーンが回答を受け取ったか。予約の記録（`standby_left` か `standby_returned`）が覆ったリクエストは、そのキーの最後の記録の
-    `act` を持ち、`answered` にキーを含む `row_resumed` があるときだけ真。覆われていないリクエストは行全体の番号で比べる。"""
-    mark = view.standby_marks.get((str(request.lane), APPROVAL_WAIT, request.key))
+def _received(view: lane.PlanView, request: lane.Request, rows: list[lane.LaneRow]) -> tuple[str, bool]:
+    """回答を載せたレーンの作業のキー（特定できなければ空の文字列）と、レーンが回答を受け取ったか。
+
+    予約に覆われたリクエストは、予約の行（`StandbyMark.row`）を作業とし、`waits.acted` が真のときだけ受け取ったとする。
+    覆われていないリクエストは、行全体の再開の番号（`LaneRow.resumed_whole_seq`）が回答の番号以上かで比べる。"""
+    mark = lane.waits.covering(view, str(request.lane), Wait(APPROVAL_WAIT, request.key))
     if mark is not None:
-        return row is not None and any(act == mark.act and request.key in keys for act, keys in row.resumed_acts)
-    return row is not None and 0 < row.answered_seq <= row.resumed_seq
+        row = next((r for r in rows if r.key == mark.row), None)
+        return mark.row, row is not None and lane.waits.acted(row, mark, request.key)
+    row = _row_of(request, rows)
+    if row is None:
+        return "", False
+    return row.key, 0 < row.answered_seq <= row.resumed_whole_seq
 
 
 def pending(view: lane.PlanView, rows: Mapping[str, list[lane.LaneRow]]) -> list[Delivery]:
@@ -66,9 +73,8 @@ def pending(view: lane.PlanView, rows: Mapping[str, list[lane.LaneRow]]) -> list
     targets = [r for r in view.open_requests() if r.lane in order and (r.answer is not None or r.release is not None)]
     out = []
     for r in sorted(targets, key=lambda r: order[str(r.lane)]):
-        row = _row_of(r, rows[str(r.lane)])
-        key = row.key if row is not None else ""
-        out.append(Delivery(r.key, str(r.lane), key, r.delivered is not None, _received(view, r, row), r.key in failing))
+        key, received = _received(view, r, rows[str(r.lane)])
+        out.append(Delivery(r.key, str(r.lane), key, r.delivered is not None, received, r.key in failing))
     return out
 
 
@@ -172,7 +178,7 @@ def to_wrapper(wrapper: str, tool_use_id: str, line: str, run: Optional[Any] = N
 
     `require_cache` なら `--require-cache` を付ける（#5151 の決定 2）。入らなかった結果は 2 つに分ける。確定して入らない
     （原因が `cache_expired`・`unsupported`・`no_question`・`not_entered`）なら `settled` と `cause` を、結果の待ち時間を過ぎた未確定（原因 `pending`）なら `pending` と
-    `attempt` を足す。呼び手は未確定の試行を `withdraw` で取り下げてから次の手を決める。
+    `attempt` を足す。呼び手は未確定の試行を `withdraw_attempt` で取り下げてから次の手を決める。
     """
     out, unreadable = _relay_answer(wrapper, tool_use_id, ["--line", line, *(["--require-cache"] if require_cache else [])], run)
     if out is None:
@@ -194,6 +200,7 @@ def withdraw_attempt(wrapper: str, tool_use_id: str, attempt: str, run: Optional
 
     `withdrawn` は要求を消せた（この試行は入らない）、`taken` はラッパーが既に要求を取った（結果を待つ）、`settled` は既に結果がある、
     `busy` はラッパーの排他を取れなかった。結果を読めないときも、取り下げたと確かめられないので `busy` を返す（次の周で確かめ直す）。
+    試行が入らないとみなしてよいのは `withdrawn` だけで、ほかの 3 つでは呼び手は予約を残し、次の周でこの試行の結果を確かめる。
     """
     out, _ = _relay_answer(wrapper, tool_use_id, ["--withdraw", attempt], run)
     got = out.get("withdraw") if out is not None else None
@@ -234,9 +241,10 @@ def record_delivered(conn: Any, plan_id: str, request: str, via: str) -> bool | 
 def close_delivered(conn: Any, plan_id: str, request: str) -> bool | None:
     """レーンが受け取った記録（`_received`）を確かめ、リクエストを閉じる（`request_closed`。書き込み元は耐久ワークフロー）。
 
-    予約に覆われたリクエストは、予約の `act` を持ち `answered` にそのキーを含む `row_resumed` があるときだけ閉じる（#5151 の決定 4）。
+    予約に覆われたリクエストは、予約の行に、予約の `act` を持ち `answered` にそのキーを含む `row_resumed` があるときだけ閉じる
+    （#5151 の決定 4）。作業のキーには予約の行が入るので、渡した記録だけでは閉じない。
 
-    レーンの作業を特定できなかった回答は、渡した記録で閉じる。受け取った記録が無ければ書かずに偽。計画が動いていない・
+    予約に覆われず、レーンの作業も特定できなかった回答だけは、渡した記録で閉じる。受け取った記録が無ければ書かずに偽。計画が動いていない・
     リクエストが閉じていれば書かずに None。
     """
     got = _watched_request(conn, plan_id, request)

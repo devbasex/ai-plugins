@@ -362,6 +362,9 @@ class LaneRow:
     ended_at: Optional[datetime] = None
     # `act` を持つ `row_resumed` の（手のキー, 受け取った承認のキー）の並び（#5151）
     resumed_acts: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    # 行全体の再開（`act` を持たない `row_resumed`）の最後の番号。`resumed_seq` は予約を指定した再開でも進むので、予約に覆われない
+    # 回答の受領はこちらで比べる（#5151。予約の外の回答を、予約を指定した受領で受け取ったことにしない）
+    resumed_whole_seq: int = 0
 
     @property
     def implementing(self) -> bool:

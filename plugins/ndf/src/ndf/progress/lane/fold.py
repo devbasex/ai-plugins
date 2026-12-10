@@ -421,11 +421,11 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
 
 
 def _apply_resumed(row: LaneRow, ev: model.Event) -> LaneRow:
-    """`row_resumed`: 再開の番号。`act` があれば（手のキー, 受け取った承認のキー）も足す（#5151。中身の無い今の `row_resumed` は番号だけ）。"""
+    """`row_resumed`: 再開の番号。`act` があれば（手のキー, 受け取った承認のキー）を足し、無ければ行全体の再開の番号も進める（#5151）。"""
     payload = ev.draft.payload if isinstance(ev.draft.payload, dict) else {}
     row = replace(row, resumed_seq=ev.seq)
     if not isinstance(payload.get("act"), str):
-        return row
+        return replace(row, resumed_whole_seq=ev.seq)
     answered = payload.get("answered")
     keys = tuple(str(k) for k in answered) if isinstance(answered, list) else ()
     return replace(row, resumed_acts=(*row.resumed_acts, (payload["act"], keys)))
