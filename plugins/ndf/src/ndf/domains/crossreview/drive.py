@@ -781,7 +781,7 @@ def _tests_resume(run: _Run, plan: rd.RoundPlan) -> Optional[dict[str, Any]]:
     head = run.g.rev_parse("HEAD")
     if not rd.tests_resume(record, head, True):
         return None
-    return record if rd.tests_resume(record, head, scope_decide.same_review(record, _basis(run, head, run.cfg.may_fill))) else None
+    return record if scope_decide.same_review(record, _basis(run, head, run.cfg.may_fill)) else None
 
 
 def _fix_required(
