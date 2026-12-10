@@ -389,31 +389,9 @@ def test_5550_a_launch_step_retries_a_store_busy_before_launching_and_the_workfl
     assert got["final"] is True and len(opened_count) == 2
 
 
-def test_5550_a_busy_write_after_delivering_is_not_resent_and_record_delivery_writes_it(opened, delivering, dbos_session, monkeypatch):
-    """送った後の書き込みの `StoreBusy` は `unrecorded` として返り、送る関数は 1 回だけ。`record_delivery` が記録を書く（I6）。"""
-    with store.transaction(opened) as conn:
-        _sid, key = _answered_question(conn, delivering.pid)
-    row = _request(opened, delivering.pid, key)[1].key
-    real = run.delivery.record_delivered
-    failed = []
-
-    def busy_once(conn, plan_id, request, via):
-        if not failed:
-            failed.append(via)
-            raise _busy()
-        return real(conn, plan_id, request, via)
-
-    monkeypatch.setattr(run.delivery, "record_delivered", busy_once)
-    got = durable.start(_deliver_flow, "wf-5550-deliver", delivering.spec, key, row)
-    assert durable.status("wf-5550-deliver") == "SUCCESS"
-    assert got["ok"] is True and got["via"] == "screen" and got["unrecorded"] is True
-    assert len(delivering.seen["answer"]) == 1 and delivering.seen["replace"] == []
-    assert failed == ["screen"]
-    assert _request(opened, delivering.pid, key)[0].delivered == "screen"
-
-
-def test_5550_record_delivery_retries_a_store_busy_and_writes_once(opened, delivering, dbos_session, monkeypatch):
-    """`record_delivery` の書き込みの `StoreBusy` はステップのリトライで繰り返し、記録は 1 件だけ書く。"""
+def test_5550_a_busy_write_after_delivering_is_not_resent_and_record_delivery_writes_it_once(opened, delivering, dbos_session, monkeypatch):
+    """送った後の書き込みの `StoreBusy` は `unrecorded` として返り、送る関数は 1 回だけで起動し直さない。`record_delivery` の書き込みの
+    `StoreBusy` はステップのリトライで繰り返し、記録は 1 件だけ書く（I6）。"""
     with store.transaction(opened) as conn:
         _sid, key = _answered_question(conn, delivering.pid)
     row = _request(opened, delivering.pid, key)[1].key
@@ -427,13 +405,38 @@ def test_5550_record_delivery_retries_a_store_busy_and_writes_once(opened, deliv
         return real(conn, plan_id, request, via)
 
     monkeypatch.setattr(run.delivery, "record_delivered", busy_twice)
-    got = durable.start(_deliver_flow, "wf-5550-record", delivering.spec, key, row)
-    assert durable.status("wf-5550-record") == "SUCCESS"
+    got = durable.start(_deliver_flow, "wf-5550-deliver", delivering.spec, key, row)
+    assert durable.status("wf-5550-deliver") == "SUCCESS"
+    assert got["ok"] is True and got["via"] == "screen" and got["unrecorded"] is True
     # 1 回目は `deliver` の中で受け止め、2 回目は `record_delivery` のリトライで流し直して 3 回目で書けた
-    assert got["unrecorded"] is True and len(calls) == 3 and len(delivering.seen["answer"]) == 1
+    assert calls == ["screen"] * 3
+    assert len(delivering.seen["answer"]) == 1 and delivering.seen["replace"] == []
+    assert _request(opened, delivering.pid, key)[0].delivered == "screen"
     with store.transaction(opened) as conn:
         events = [e for e in store.read_events(conn, delivering.pid) if e.draft.kind == "answer_delivered"]
     assert len(events) == 1
+
+
+@durable.workflow
+def _touches_flow(spec: dict) -> dict:
+    return run.observe_touches(spec)
+
+
+def test_5550_a_busy_first_read_of_the_touches_cycle_is_retried_by_the_step(dbos_session, monkeypatch):
+    """観測の周の最初の DB 読みが 1 回 `StoreBusy` を受けると、周もステップも受け止めずにリトライし、周をやり直す。"""
+    reads = []
+
+    def own_db(ctx, body):
+        reads.append(ctx.pid)
+        if len(reads) == 1:
+            raise _busy()
+        raise model.Refused("計画は動いていない")
+
+    monkeypatch.setattr(run.touches, "_on_own_db", own_db)
+    spec = {"url": "sqlite:///unused", "root": "unused", "plan_id": "x-5550", "plan": "p6", "repo": REPO, "cwd": "unused", "poll": 60}
+    got = durable.start(_touches_flow, "wf-5550-touches", spec)
+    assert durable.status("wf-5550-touches") == "SUCCESS"
+    assert reads == ["x-5550", "x-5550"] and got["completable"] is False
 
 
 def test_5550_deliver_does_not_send_when_the_lane_already_received_the_answer(opened, delivering):

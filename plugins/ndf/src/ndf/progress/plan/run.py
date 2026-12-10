@@ -869,6 +869,8 @@ def observe_touches(spec: dict[str, Any]) -> dict[str, Any]:
     started = time.monotonic()
     try:
         out = touches.observe_cycle(spec, touches.memory_of(spec["plan_id"]))
+    except store.StoreBusy:
+        raise  # DB の混雑はステップのリトライで観測をやり直す（#5550 の決定 3）
     except Exception as exc:  # noqa: BLE001 外部コマンド: 観測の失敗でレーンの起動と生死の判定を止めない
         print(f"ndf lanes: 触る場所の観測を打ち切った: {type(exc).__name__}: {exc}", file=sys.stderr)
         out = {"completable": False}

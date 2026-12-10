@@ -865,6 +865,9 @@ def observe_cycle(spec: Mapping[str, Any], memory: Memory) -> dict[str, Any]:
         ctx = _cycle(spec, memory)
         if ctx.view.state in run_decide.WATCHED_STATES:
             _one_round(ctx)
+    except store.StoreBusy:
+        # DB の混雑は周を打ち切って耐久ステップ `run.observe_touches` のリトライへ渡す（#5550 の決定 3）
+        raise
     except (store.Conflict, model.Refused, machine.UNREADABLE) as exc:
         _tell(f"この周を打ち切る: {type(exc).__name__}: {exc}")
         if ctx is not None:
