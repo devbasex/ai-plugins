@@ -31,7 +31,7 @@ PR https://github.com/devbasex/ai-plugins/pull/5158 では、レーンの AI が
 
 表は、この変更の前の仕組みで起きたことである。当時の仕組みでは、レビューできる回数（ラウンドの数）に 2 つの枠があった。1 つは通常のレビューの回数で、`--max-rounds` で決めていた。もう 1 つは、通常のレビュー回数とは別に、追加でレビューできる回数（延長ラウンド）であった。追加できる回数は、既定の 2 回に、承認時に変更を求められた回数を足した数であった。通常のレビュー回数を増やしても、この枠は広がらなかった。
 
-どちらの枠も「ラウンドの区分」ごとに数えていた。ラウンドの区分は、cross-review がレビューの回数を数える単位で、工程から打つときは `<工程の id>.g<世代>.r<戻し回数>` の名前で分かれる（例 `implement.g0.r0`）。同じ名前の区分で打ち直す限り、使った回数は戻らなかった。この変更の後に使える追加のレビューの枠は、下の受け入れ条件と設計書（[issue-5204-design.md](./issue-5204-design.md)）にある。
+どちらの枠も「ラウンドの区分」ごとに数えていた。ラウンドの区分は、cross-review がレビューの回数を数える単位で、工程から打つときは `<工程の id>.g<世代>.r<戻し回数>` の名前で分かれる（例 `implement.g0.r0`）。同じ名前の区分で打ち直す限り、使った回数は戻らなかった。この変更の後に使える追加のレビューの枠は、下の受け入れ条件と設計書（[issue-5204-design.md](design.md)）にある。
 
 利用者は 2026-12-03 に「そもそも cross-review に『人に戻す』なんていう選択肢なかったと思うのですが、最近発生しているのはなぜ？」と質問した。続けて同じ日に、cross-review が人へ戻す動きをすべて廃止し、レーンの conductor → オーガナイザー → ラウンドの追加の順で判断するという方針を出した（原文は末尾の「リクエスト（原文）」）。
 
@@ -41,13 +41,13 @@ PR https://github.com/devbasex/ai-plugins/pull/5158 では、レーンの AI が
 
 ## 今の姿
 
-cross-review は、PR を相手役（レビューする AI。codex・kiro など）に読ませ、修正担当（指摘を直す AI）に直させるラウンドを、直すものが無くなるまで回す。手順書は [plugins/ndf/skills/cross-review/SKILL.md](../plugins/ndf/skills/cross-review/SKILL.md) にある。
+cross-review は、PR を相手役（レビューする AI。codex・kiro など）に読ませ、修正担当（指摘を直す AI）に直させるラウンドを、直すものが無くなるまで回す。手順書は [plugins/ndf/skills/cross-review/SKILL.md](../../plugins/ndf/skills/cross-review/SKILL.md) にある。
 
 これまで、cross-review が止まったときの判断は、次の 6 か所で人へ戻していた。
 
 | # | 止まり方 | これまでの扱い | 根拠 |
 | --- | --- | --- | --- |
-| H1 | 必ず人の承認が要る操作の番号（共通原則の `C<番号>`・MVV の `P<番号>`）が付いた指摘 | 修正担当へ渡さず「人の承認を待つ」として残す。単位のレビューでは工程を止める（欠けの種類 `held_finding`） | SKILL.md の MVV の表。単位のレビューで止めるのは 11.0.45 から（工程「実装」を単位ごとに流す変更 https://github.com/devbasex/ai-plugins/issues/4369 、確定仕様 [docs/specifications/ndf-implement-stage-review-units.md](../docs/specifications/ndf-implement-stage-review-units.md) の決定 14） |
+| H1 | 必ず人の承認が要る操作の番号（共通原則の `C<番号>`・MVV の `P<番号>`）が付いた指摘 | 修正担当へ渡さず「人の承認を待つ」として残す。単位のレビューでは工程を止める（欠けの種類 `held_finding`） | SKILL.md の MVV の表。単位のレビューで止めるのは 11.0.45 から（工程「実装」を単位ごとに流す変更 https://github.com/devbasex/ai-plugins/issues/4369 、確定仕様 [docs/specifications/ndf-implement-stage-review-units.md](../../docs/specifications/ndf-implement-stage-review-units.md) の決定 14） |
 | H2 | 修正担当が「利用者の判断が要る」として見送った指摘（見送りの区分 `needs_user`） | 単位のレビューでは H1 と同じく `held_finding` で止める | `finish_decide.py` の冒頭の説明 |
 | H3 | 予備延長枠（延長ラウンドを回せる数）を使い切り、未解決の指摘か `critical` が残る（`no_extension_round`） | 打ち直さずに人へ戻す。未解決が 0 件なら AI の責了で進める（ https://github.com/devbasex/ai-plugins/pull/5199 で先に変えた） | SKILL.md の結果の表 |
 | H4 | 最後のラウンドで `critical` が残る（`max_rounds`） | 修正担当を起動せずに人へ戻す | SKILL.md の終わり方の表 |
@@ -64,7 +64,7 @@ cross-review は、PR を相手役（レビューする AI。codex・kiro など
 
 H7 も、cross-review が止まったときの判断を利用者へ戻す動きである。止まる理由（H3 の `no_extension_round`）は同じで、判断を問う場所が cross-review の手順書ではなく工程の層にあるだけである。そのため、オーガナイザーが 2026-12-04 にこの Issue の範囲へ足した（ #5204 の本文の節「範囲に足す経路（2026-12-04 オーガナイザー）」）。H3 だけを直して H7 を残すと、設計 PR のドキュメントレビューでは、同じ止まりで利用者への質問が出続ける。
 
-一方、共通原則（ [plugins/ndf/contracts/data/ndf-common-principles.md](../plugins/ndf/contracts/data/ndf-common-principles.md) ）は「承認は既存の承認ゲートで取り、新しい承認の工程を作らない」と約束している。H1 の止まりは、レビューの途中に承認の工程を足したのと同じ働きをしていた。
+一方、共通原則（ [plugins/ndf/contracts/data/ndf-common-principles.md](../../plugins/ndf/contracts/data/ndf-common-principles.md) ）は「承認は既存の承認ゲートで取り、新しい承認の工程を作らない」と約束している。H1 の止まりは、レビューの途中に承認の工程を足したのと同じ働きをしていた。
 
 レーンの中の conductor（スプリントを進める AI）は、判断が要ると質問をオーガナイザー（並列開発計画を統括する AI）へ送る。これまで、質問の分類（`ndf-ask:redline:C1` など）の付いた質問はすべて利用者へ届いた。オーガナイザーが回答を記録するコマンド `ndf lanes answer --by organizer` は、レーンへ戻す `returned` しか記録できない（ `plugins/ndf/src/ndf/progress/plan/__init__.py` の回答の検査）。
 

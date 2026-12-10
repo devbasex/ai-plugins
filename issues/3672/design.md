@@ -25,12 +25,12 @@
 
 | 値 | 置く所 | 持つ Issue |
 | --- | --- | --- |
-| 種類 `plugin` の既定と同じ値（[issue-3672-design-ai-plugins.md](issue-3672-design-ai-plugins.md) ） | `.ndf/project.json` の `branch_strategy` | #3672 |
+| 種類 `plugin` の既定と同じ値（[issue-3672-design-ai-plugins.md](design-ai-plugins.md) ） | `.ndf/project.json` の `branch_strategy` | #3672 |
 | main の ruleset（承認の数 0・merge queue・タグの保護） | GitHub のリポジトリの設定 | #3672（#3641 をこの課題の中で解決する） |
 | develop の更新を止め、開発版（`-dev.N`・`release-dev.yml`）をやめる | `.ndf/` と `.github/workflows/` | 同上 |
 
 3 行とも、受け入れ条件 24（承認 1 回で正式版を出す）の前に終える。ruleset が承認 1 を求めたままでは、`via: gate` の ai-plugins は I10 で止まるためである。
-新しい NDF を出す PR・`.ndf/` を移す PR・宛先の検査の PR の順序と、その間に NDF の工程を通さない手順は [issue-3672-design-ai-plugins.md](issue-3672-design-ai-plugins.md) の「移行の順序」にある。
+新しい NDF を出す PR・`.ndf/` を移す PR・宛先の検査の PR の順序と、その間に NDF の工程を通さない手順は [issue-3672-design-ai-plugins.md](design-ai-plugins.md) の「移行の順序」にある。
 
 ## あるべき姿
 
@@ -40,7 +40,7 @@
 - 代表の種類 5 つ（`web-develop`・`web-trunk`・`mobile`・`docs`・`plugin`）を、開発版の有無に依らず同じ工程で扱える。開発版の無いリポジトリでは、承認前の試用（決定 15）が開発版の役を担う
 - ai-plugins は種類 `plugin` の既定と同じ値（main だけの trunk・merge queue・承認 1 回）で動き、その値は製品の既定に入らない
 
-要求と受け入れ条件の全体は [issue-3672-requirements.md](issue-3672-requirements.md) にある。
+要求と受け入れ条件の全体は [issue-3672-requirements.md](requirements.md) にある。
 
 ## あるべき姿の根拠
 
@@ -50,19 +50,19 @@
 | PRD1〜PRD4・STD2 | 外部の一次情報 | plugin を配る 8 リポジトリのうち 7 つが main だけで開発する。trunk-based development は長く残るブランチを勧めない |
 | STD1・STD3 | 外部の一次情報 | マージとキューへの投入は承認した head を渡せ、違えば GitHub が断る。merge queue は組み合わせを一時のコミットで確かめる |
 | `docs/ndf-12-survey/03-release.md` の §1.2・§2（PR #3669） | 実測 | 承認の後の止まり 6/15 回の原因は 2 つ目の承認・版数の衝突・リリースブランチの消失で、版数・承認を複数の場所に持つことから起きる |
-| 旧い宣言を読むコードの数（[issue-3672-design-removal.md](issue-3672-design-removal.md) の「数えた範囲」） | 実測 | 10 系 57・11.0 21 のファイルが 4 か所を別々に読む |
+| 旧い宣言を読むコードの数（[issue-3672-design-removal.md](design-removal.md) の「数えた範囲」） | 実測 | 10 系 57・11.0 21 のファイルが 4 か所を別々に読む |
 | 利用者の指示（2026-11-16、#3672 の本文の「依頼（原文）」と設計承認ゲートの第 1 回の指示） | 利用者の指示の原文 | 「宣言の CRUD」「ai-plugins は plugin 開発のベストプラクティスへ移す」「従来の仕組みの削除」 |
 
-要求と受け入れ条件は #3672 の本文にある（コピーは [issue-3672-requirements.md](issue-3672-requirements.md) ）。この文書は「どう作るか」だけを扱う。
+要求と受け入れ条件は #3672 の本文にある（コピーは [issue-3672-requirements.md](requirements.md) ）。この文書は「どう作るか」だけを扱う。
 
 | 分けた文書 | 中身 |
 | --- | --- |
-| [issue-3672-design-decisions.md](issue-3672-design-decisions.md) | 決定の記録（決定 1〜17） |
-| [issue-3672-design-research.md](issue-3672-design-research.md) | 外部の調査（STD1〜STD11・PRD1〜PRD6・LIB1〜LIB6）と確かめられなかったこと |
-| [issue-3672-design-ai-plugins.md](issue-3672-design-ai-plugins.md) | ai-plugins の値・今の運用から変える点・残る危険・移行の順序と PR への割り当て |
-| [issue-3672-design-removal.md](issue-3672-design-removal.md) | 削除の一覧（D1〜D37）・置き換える設計と設計 PR #3649・#3650 の行き先・子の Issue 32 本の行き先 |
-| [issue-3672-design-removal-paths.md](issue-3672-design-removal-paths.md) | 削除の一覧のうち複数のファイルにまたがる行（D32・D33・D34・D36・D37）のパス |
-| [issue-3672-design-impact.md](issue-3672-design-impact.md) | 影響評価（工程表の行・既存の機能と設定・方針の文書・利用者の環境ごとの影響と扱い） |
+| [issue-3672-design-decisions.md](design-decisions.md) | 決定の記録（決定 1〜17） |
+| [issue-3672-design-research.md](design-research.md) | 外部の調査（STD1〜STD11・PRD1〜PRD6・LIB1〜LIB6）と確かめられなかったこと |
+| [issue-3672-design-ai-plugins.md](design-ai-plugins.md) | ai-plugins の値・今の運用から変える点・残る危険・移行の順序と PR への割り当て |
+| [issue-3672-design-removal.md](design-removal.md) | 削除の一覧（D1〜D37）・置き換える設計と設計 PR #3649・#3650 の行き先・子の Issue 32 本の行き先 |
+| [issue-3672-design-removal-paths.md](design-removal-paths.md) | 削除の一覧のうち複数のファイルにまたがる行（D32・D33・D34・D36・D37）のパス |
+| [issue-3672-design-impact.md](design-impact.md) | 影響評価（工程表の行・既存の機能と設定・方針の文書・利用者の環境ごとの影響と扱い） |
 
 ## ドメインモデル
 
@@ -150,7 +150,7 @@ GitHub との間は**腐敗防止層**で、ruleset と merge queue の語はリ
 
 ## 外部の調査
 
-標準・仕様（`STD<数>`）・主要な製品（`PRD<数>`）・ライブラリとサービス（`LIB<数>`）の調べと、確かめられなかったことは [issue-3672-design-research.md](issue-3672-design-research.md) にある。
+標準・仕様（`STD<数>`）・主要な製品（`PRD<数>`）・ライブラリとサービス（`LIB<数>`）の調べと、確かめられなかったことは [issue-3672-design-research.md](design-research.md) にある。
 
 ## 機能一覧
 
@@ -453,7 +453,7 @@ NDF が作るコミット（`merge`・`squash`）は、メッセージの末尾�
 
 ## 決定の記録
 
-決定の記録は [issue-3672-design-decisions.md](issue-3672-design-decisions.md) にある。
+決定の記録は [issue-3672-design-decisions.md](design-decisions.md) にある。
 
 ## テスト設計
 
@@ -461,7 +461,7 @@ NDF が作るコミット（`merge`・`squash`）は、メッセージの末尾�
 
 | 受け入れ条件・不変条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
-| 1 | （設計承認ゲートを通ったマージ。置き換える設計と #3649・#3650 の行き先は [issue-3672-design-removal.md](issue-3672-design-removal.md) の表） | — |
+| 1 | （設計承認ゲートを通ったマージ。置き換える設計と #3649・#3650 の行き先は [issue-3672-design-removal.md](design-removal.md) の表） | — |
 | 2・I2・R1〜R10 | 規則ごとに落ちる入力をスキーマへ渡すと落ち、5 種の既定は通る。要求の例「trunk なのに版数の置き場が無い」は、版数の置き場を要る承認の対象 `release_pr` の組（R4 の落ちる入力）として落ちることを確かめる。`trunk`・`production_pr`・`none` は種類 `web-trunk` と `docs` の既定として通ることを確かめる（版数を持たない継続的なデプロイと文書を表すため。決定 8）。`merge_base_branch`・`release_pr`・`none` も通る | 規則を 1 つ消すと、その規則の落ちる入力が通る。R4 を `trunk` 全体へ広げると `web-trunk`・`docs` の既定が落ちる |
 | 3 | スキーマに `promotion`・`whole`・`selected` が無く、`release_strategy` の値が改名表と同じ | 旧い名前を足すと落ちる |
 | 4・5・6 | 5 種の宣言から、10 系と 11.0 の部品が PR の宛先・リリースの PR・マージの主体と方式を「代表のリポジトリの種類の既定」の 2 つ目の表のとおりに返す | 表の 1 セルを変えると、その種類のテストが落ちる |
@@ -480,8 +480,8 @@ NDF が作るコミット（`merge`・`squash`）は、メッセージの末尾�
 | 21・I8 | 削除の一覧の各行のパスに消す語が残れば落ちる | 一覧の行を 1 つ残すと落ちる |
 | 22・I3・I4 | 旧いキーを置いたリポジトリで、10 系と 11.0 の worktree の用意・PR の作成・リリース・マージが止まり、旧いキーの位置と移行のコマンドを出す | 既定値へ倒して進むように壊すと落ちる |
 | 23 | `glossary.py check` の廃止した語の当たりが 0 件 | 廃止した語を書くと落ちる |
-| 24 | （リリース後テスト。ruleset を変えた後の最初の正式版を、ai-plugins で承認 1 回で出す。順序は [issue-3672-design-ai-plugins.md](issue-3672-design-ai-plugins.md) の「移行の順序」） | — |
-| 25 | （[issue-3672-design-removal.md](issue-3672-design-removal.md) の「子の Issue の行き先」） | — |
+| 24 | （リリース後テスト。ruleset を変えた後の最初の正式版を、ai-plugins で承認 1 回で出す。順序は [issue-3672-design-ai-plugins.md](design-ai-plugins.md) の「移行の順序」） | — |
+| 25 | （[issue-3672-design-removal.md](design-removal.md) の「子の Issue の行き先」） | — |
 | I1・I6・I13 | セクションが 2 か所にあると止まる / `merge-queue` で迂回が書けない / スナップショットと今のセクションの違いを出す | それぞれ外すと落ちる |
 
 ## 設計の結果
@@ -490,11 +490,11 @@ NDF が作るコミット（`merge`・`squash`）は、メッセージの末尾�
 | --- | --- | --- | --- |
 | #3672 | 実装する | — | `plugins/ndf-next/contracts/schemas/declarations/project.schema.json`、`plugins/ndf-next/contracts/schemas/declarations/worktree.schema.json`、`plugins/ndf-next/contracts/schemas/declarations/supervise.schema.json`、`plugins/ndf-next/contracts/schemas/declarations/release.schema.json`、`plugins/ndf-next/contracts/domains/branch-strategy-presets.json`（新設）、`plugins/ndf-next/contracts/domains/ndf-settings-renames.json`（#3613 の前にマージするなら新設）、`plugins/ndf-next/contracts/domains/branch-flows.json`、`plugins/ndf-next/contracts/schemas/io/branch-strategy.result.schema.json`（新設）、`plugins/ndf-next/src/ndf/core/branch_strategy.py`（新設）、`plugins/ndf-next/src/ndf/core/branch_strategy_legacy.py`（新設）、`plugins/ndf-next/src/ndf/domains/project/strategy_measure.py`（新設）、`plugins/ndf-next/src/ndf/domains/project/strategy_write.py`（新設）、`plugins/ndf-next/src/ndf/domains/project/strategy_migrate.py`（新設）、`plugins/ndf-next/src/ndf/domains/project/cli.py`、`plugins/ndf-next/src/ndf/domains/worktree/declaration.py`、`plugins/ndf-next/src/ndf/domains/release/declaration.py`、`plugins/ndf-next/src/ndf/domains/release/land.py`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/skills/worktree/schemas/worktree.schema.json`、`plugins/ndf/skills/release/schemas/release.schema.json`、`plugins/ndf/scripts/data/branch-strategy-presets.json`（新設）、`plugins/ndf/scripts/data/ndf-settings-renames.json`（新設）、`plugins/ndf/scripts/lib/branch_strategy.py`（新設）、`plugins/ndf/scripts/lib/branch_strategy_legacy.py`（新設）、`plugins/ndf/scripts/lib/branch_flow.py`、`plugins/ndf/scripts/project-decl.py`、`plugins/ndf/scripts/project_lib/branch_strategy_measure.py`（新設）、`plugins/ndf/scripts/project_lib/branch_strategy_write.py`（新設）、`plugins/ndf/scripts/project_lib/branch_strategy_migrate.py`（新設）、`plugins/ndf/scripts/project_lib/measure_branch_flow.py`、`plugins/ndf/scripts/release_lib/promotion.py`、`plugins/ndf/scripts/release_lib/strategy_route.py`（新設）、`plugins/ndf/scripts/release_lib/land.py`（新設）、`plugins/ndf/scripts/release_lib/approval_trail.py`、`plugins/ndf/scripts/lib/release_case.py`、`plugins/ndf/scripts/lib/gh_graphql.py`、`plugins/ndf/scripts/lib/deps.py`、`plugins/ndf/pyproject.toml`、`plugins/ndf/uv.lock`、`plugins/ndf-next/src/ndf/adapters/github.py`、`plugins/ndf/scripts/supervise_lib/decl.py`、`plugins/ndf/scripts/supervise_lib/sprint_waves.py`、`plugins/ndf/scripts/release-steps.py`、`plugins/ndf/scripts/worktree-setup.sh`、`plugins/ndf/skills/development-workflow/references/project-analysis.md`、`plugins/ndf/skills/worktree/references/declaration.md`、`scripts/check-legacy-branch-decl.py`（新設）、`scripts/legacy-branch-decl.json`（新設）、`scripts/check-skill-repo-assumptions.py`、`scripts/check-ndf-contracts.py`、`scripts/check-pr-base.sh`、`.github/workflows/pr-base-guard.yml`、`scripts/ndf-choices.json`、`.ndf/project.json`、`.ndf/worktree.json`、`.ndf/supervise.json`、`.github/workflows/release-dev.yml`、`AGENTS.md`、`docs/versioning-and-distribution.md`、`plugins/ndf/scripts/tests/test_branch_strategy.py`（新設）、`plugins/ndf-next/tests/test_branch_strategy.py`（新設）、`scripts/tests/test_check_legacy_branch_decl.py`（新設） |
 
-削除の一覧（D1〜D37）の残りのファイルは、計画が上の表と [issue-3672-design-removal.md](issue-3672-design-removal.md) から実装の PR へ割る。
+削除の一覧（D1〜D37）の残りのファイルは、計画が上の表と [issue-3672-design-removal.md](design-removal.md) から実装の PR へ割る。
 
 ## 影響評価
 
-工程表の行ごと・既存の機能と設定・方針の文書・利用者の環境ごとの影響と扱いは [issue-3672-design-impact.md](issue-3672-design-impact.md) にある。設計の結果の表に無い触るファイルも同じ文書の「この評価で足す触るファイル」にある。
+工程表の行ごと・既存の機能と設定・方針の文書・利用者の環境ごとの影響と扱いは [issue-3672-design-impact.md](design-impact.md) にある。設計の結果の表に無い触るファイルも同じ文書の「この評価で足す触るファイル」にある。
 開発版を前提にしていた次の 3 つは、決定の記録で決めた。
 
 | 影響 | 決めたこと |
@@ -514,7 +514,7 @@ NDF が作るコミット（`merge`・`squash`）は、メッセージの末尾�
 | ai-plugins の `.ndf/` と `AGENTS.md`・`CLAUDE.md` の運用のセクションを書き換える | C7 | 利用者の設定と指示書の運用のセクションの書き換え |
 | ai-plugins の Codex の取得元を、版上げの PR のマージでだけ進む ref（CD が進めるブランチかタグ）へ移すか、main のままにして Codex の利用者にスプリントの PR が届くことを受け入れるか | P1 | 取得元の ref の変更は利用者全員に効く。main のままなら決定 12 の 1 番目の理由は Codex に当てはまらない（STD10）。移す場合、Codex のマーケットプレイスの登録が ref を指定できるかは未確認で、実装の前に確かめる |
 | `merge-queue` の版上げの PR で、承認の後に入ったスプリントの PR が同じ正式版に入る差（「本番の PR の確かめ」）を受け入れるか。受け入れないなら、承認から投入までスプリントの PR のキューへの投入を止めて、承認の範囲を版上げの PR の head に固定する | P1（要求の対象範囲「承認とマージの 1 本化」と受け入れ条件 24） | 受け入れると、人が見た範囲の外の変更が正式版になり、要求の「承認の後にコミットを積まない」と食い違う。止めると、承認を待つ間スプリントのマージが止まり（Value 5）、決定 8 が採らなかった形になる。どちらも要求か決定を変える判断で、設計の中で決めない |
-| ai-plugins の移行（ruleset の変更・develop の更新の停止・開発版をやめる）を、この課題の中で行うか、#3641 で行うか | C2・P1（要求の範囲の変更） | 要求の目的の表と子の Issue の表は #3641 を「ai-plugins の移行の実施先として残る」とし、この設計は受け入れ条件 24 の前提としてこの課題の中で行い #3641 を「この Issue で解決」にしている（「ai-plugins だけの事情」、[issue-3672-design-removal.md](issue-3672-design-removal.md) の「子の Issue の行き先」）。この設計を採るなら要求の本文を直し、採らないなら受け入れ条件 24 を #3641 へ移す |
+| ai-plugins の移行（ruleset の変更・develop の更新の停止・開発版をやめる）を、この課題の中で行うか、#3641 で行うか | C2・P1（要求の範囲の変更） | 要求の目的の表と子の Issue の表は #3641 を「ai-plugins の移行の実施先として残る」とし、この設計は受け入れ条件 24 の前提としてこの課題の中で行い #3641 を「この Issue で解決」にしている（「ai-plugins だけの事情」、[issue-3672-design-removal.md](design-removal.md) の「子の Issue の行き先」）。この設計を採るなら要求の本文を直し、採らないなら受け入れ条件 24 を #3641 へ移す |
 | ai-plugins の develop ブランチを消すか | C4 | ブランチの削除は戻せない。この設計は更新を止めるところまでを行い、消すかを決めない |
 | ai-plugins のリリース前の直しを、開発版の代わりに正式版の PATCH をスプリントの終わりを待たずに出して届けるか（決定 16）。`AGENTS.md` の「版を上げるのはスプリント単位でマージが終わった後」を改める | P1・C7 | 正式版を出す単位の規則が変わり、利用者へ届く回数が増える。規則は `AGENTS.md` の運用のセクションにある |
 | ai-plugins のプロジェクト MVV（`.ndf/mvv.md`）の Value 5 の「開発版のチャネル・導入の確認・自動テストがそれを守る」を、承認前の試用（決定 15）へ改めるか | C7 | MVV の改訂は利用者の承認で成立する。改めると承認済みのハッシュが変わり、承認し直すまで `pace: auto`・`fast` が断られる |
@@ -532,7 +532,7 @@ NDF が作るコミット（`merge`・`squash`）は、メッセージの末尾�
 
 ## ai-plugins の値
 
-ai-plugins のセクションの値・出典・今の運用から変える点・残る危険は [issue-3672-design-ai-plugins.md](issue-3672-design-ai-plugins.md) にある。
+ai-plugins のセクションの値・出典・今の運用から変える点・残る危険は [issue-3672-design-ai-plugins.md](design-ai-plugins.md) にある。
 
 ## 出し直しの指摘への対応
 
@@ -540,7 +540,7 @@ ai-plugins のセクションの値・出典・今の運用から変える点・
 | --- | --- | --- | --- |
 | p6-lunify:1-1 | 宣言の CRUD の表。作るのは Skill かスクリプト。新規は種類の既定、既存は事例と文書から根拠つき。食い違いと根拠不足は問う | 直した | 「宣言の CRUD」「入出力の契約」「処理の流れ」の「作る・更新する」、決定 4〜6、I2・I11 |
 | p6-lunify:1-2 | ai-plugins を plugin 開発のベストプラクティスへ。出典つき、GitHub flow を決め打たない、変える点の表、作成のスクリプトの「plugin」の既定と一致 | 直した | 「ai-plugins の値」と「今の運用から変える点」、「外部の調査」の STD2〜STD5・STD9・STD10・PRD1〜PRD6、決定 12、受け入れ条件 15 のテスト |
-| p6-lunify:1-3 | 旧い 4 か所の宣言・読むコード・文書と Skill の本文・旧い分岐を消し、検査で止める。削除の一覧を書く | 直した | [issue-3672-design-removal.md](issue-3672-design-removal.md) の「削除の一覧」（D1〜D37）、I4・I8、決定 10・13 |
+| p6-lunify:1-3 | 旧い 4 か所の宣言・読むコード・文書と Skill の本文・旧い分岐を消し、検査で止める。削除の一覧を書く | 直した | [issue-3672-design-removal.md](design-removal.md) の「削除の一覧」（D1〜D37）、I4・I8、決定 10・13 |
 | p6-lunify:1-4 | #3572 の設計と設計 PR #3649 を取り込み、置き換える対象にする | 直した | 決定 7・8・14、removal の「置き換える設計と開いている設計 PR の行き先」 |
 | p6-lunify:1-5 | #3641 の設計 PR #3650 を取り込む | 直した | 決定 7（`serial` を採らない）・決定 14、removal の同じ表 |
 | p6-lunify:1-6 | `branch-strategy-one-file.md` を取り込む | 直した | 決定 1・2（1 つのファイルの 1 つのセクションと、そのセクションのスキーマでの組み合わせの検査） |
@@ -553,10 +553,10 @@ ai-plugins のセクションの値・出典・今の運用から変える点・
 | p6-lunify:2-2 | 文書の区切りも「セクション」にそろえ、1 語 1 意味にする | 直した | 設計の 1 組の文書の区切り（「CHANGELOG のセクション」「運用のセクション」の表の見出しなど）。用語集では見出し語 6 つ（ドメインモデル・MVV・更新情報・版・手で足した・工程が足す の「セクション」）へ改名し、旧い名前を廃止した語に載せた。設計と用語集の外（Skill の本文・コード）に残る「節」は、廃止した語の検査が追加した行で直す |
 | p6-lunify:2-3 | 用語集の行も同じに直し、用語チェックを通す | 直した | `docs/glossary/glossary.json`（「ブランチ戦略の宣言」ほかの意味の説明）を直し、`glossary.py render` で `docs/glossary.md` を作り直した。`glossary.py check` は設計の 1 組の 4 ファイルと用語集の全体で当たり 0 件 |
 | p6-lunify:2-4 | 中身（決定・値・削除の一覧）は変えない | 直した | 語の置き換えだけで、決定・値・削除の一覧（D1〜D37）は変えていない。`design-survey.py check` は指摘 0 件 |
-| p6-lunify:3-1 | `pace: auto`・`fast` と開発ループが開発版のチャネルとインストール確認を条件にしている。開発版の無いブランチ戦略で、条件と「実践投入」を何で代えるかを決める | 直した | 決定 15（承認前の試用の表）、「用語」の承認前の試用・実践投入、[issue-3672-design-impact.md](issue-3672-design-impact.md) の「既存の機能と設定」、ai-plugins の値の「今の運用から変える点」 |
+| p6-lunify:3-1 | `pace: auto`・`fast` と開発ループが開発版のチャネルとインストール確認を条件にしている。開発版の無いブランチ戦略で、条件と「実践投入」を何で代えるかを決める | 直した | 決定 15（承認前の試用の表）、「用語」の承認前の試用・実践投入、[issue-3672-design-impact.md](design-impact.md) の「既存の機能と設定」、ai-plugins の値の「今の運用から変える点」 |
 | p6-lunify:3-2 | リリース前の修正を使う手段（今は `-dev.N`）を、実験版の経路で代えるか正式版の頻度を上げるかを決め、ai-plugins の値に書く | 直した | 決定 16（正式版の PATCH を早く出す。実験版の経路は広げない）、ai-plugins の値の「今の運用から変える点」。版を出す単位の変更は「人へ残す判断」（P1・C7） |
 | p6-lunify:3-3 | 承認資料の「開発版のデプロイで確かめたこと」と `verify-install --ref` の develop からのインストール確認。開発版の無いリポジトリで承認の前に何を確かめるかを決める | 直した | 決定 17（承認前の試用で確かめ、`verify-install` は版上げの PR の head を受ける）、「未確認のまま残ること」の `/` を含む ref、影響評価の「この評価で足す触るファイル」 |
-| p6-lunify:3-4 | 削除の一覧 D36 に `AGENTS.md` の「Git運用ルール」「版とリリースの方針」「安定版と実験版」と `CLAUDE.md` の該当箇所を足し、パスの一覧も合わせる | 直した | [issue-3672-design-removal.md](issue-3672-design-removal.md) の D36、[issue-3672-design-removal-paths.md](issue-3672-design-removal-paths.md) の D36-1〜D36-8。調べて見つかった `AGENTS.md` の「ベストプラクティス」・`CONTRIBUTING.md`・`plugins/ndf/README.md` も同じ行に足した |
+| p6-lunify:3-4 | 削除の一覧 D36 に `AGENTS.md` の「Git運用ルール」「版とリリースの方針」「安定版と実験版」と `CLAUDE.md` の該当箇所を足し、パスの一覧も合わせる | 直した | [issue-3672-design-removal.md](design-removal.md) の D36、[issue-3672-design-removal-paths.md](design-removal-paths.md) の D36-1〜D36-8。調べて見つかった `AGENTS.md` の「ベストプラクティス」・`CONTRIBUTING.md`・`plugins/ndf/README.md` も同じ行に足した |
 | p6-lunify:3-5 | 「あるべき姿の根拠」の直前に「あるべき姿」のセクションを足し、要約と要求へのリンクを書く | 直した | 「あるべき姿」 |
-| p6-lunify:3-6 | 「影響評価」のセクションを足し、工程表の行・既存の機能と設定・方針の文書・利用者の環境ごとに影響の有無と扱いを表で書く。3-1〜3-4 はその表の行にする | 直した | 「影響評価」と [issue-3672-design-impact.md](issue-3672-design-impact.md) （設計文書が長くなるため分けた） |
-| p6-lunify:3-7 | 版の要るまとめの一時レーンの作り直し（#3679）を、置き換える設計・子の Issue の表に「範囲の外」として 1 行で触れる | 直した | [issue-3672-design-removal.md](issue-3672-design-removal.md) の「子の Issue の行き先」の #3679 の行、影響評価の「既存の機能と設定」 |
+| p6-lunify:3-6 | 「影響評価」のセクションを足し、工程表の行・既存の機能と設定・方針の文書・利用者の環境ごとに影響の有無と扱いを表で書く。3-1〜3-4 はその表の行にする | 直した | 「影響評価」と [issue-3672-design-impact.md](design-impact.md) （設計文書が長くなるため分けた） |
+| p6-lunify:3-7 | 版の要るまとめの一時レーンの作り直し（#3679）を、置き換える設計・子の Issue の表に「範囲の外」として 1 行で触れる | 直した | [issue-3672-design-removal.md](design-removal.md) の「子の Issue の行き先」の #3679 の行、影響評価の「既存の機能と設定」 |

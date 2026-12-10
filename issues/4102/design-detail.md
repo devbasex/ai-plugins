@@ -1,6 +1,6 @@
 # #4102 の詳細設計: 起動ごとの次のセグメントのマーカーと、ラッパーの読み・引き継ぎ・掃除
 
-設計文書 [issue-4102-design.md](./issue-4102-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。パスは `plugins/ndf/` からの相対で書く。#4049 の実装（`relay/signals.py` の `LAUNCH_ID_RE`・`drop_other_busy`・`STOP_LOCK`、`relay_mark.py` の件数の書き込み）と、#4061・#4062 の実装（`signals.relay_role` と `relay_mark.py` の頭の判定）がマージされた後の形を前提にする。
+設計文書 [issue-4102-design.md](design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。パスは `plugins/ndf/` からの相対で書く。#4049 の実装（`relay/signals.py` の `LAUNCH_ID_RE`・`drop_other_busy`・`STOP_LOCK`、`relay_mark.py` の件数の書き込み）と、#4061・#4062 の実装（`signals.relay_role` と `relay_mark.py` の頭の判定）がマージされた後の形を前提にする。
 
 ## 地図
 

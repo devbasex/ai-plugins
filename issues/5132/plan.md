@@ -3,8 +3,8 @@
 受け入れ条件のハッシュ値: #5132=8b1d474c500a
 
 ## 関連リンク
-- 要求仕様: [issue-5132-requirements.md](./issue-5132-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5132 ）。受け入れ条件は番号で指す
-- 設計書: [issue-5132-design.md](./issue-5132-design.md)、詳細設計書: [issue-5132-design-detail.md](./issue-5132-design-detail.md)
+- 要求仕様: [issue-5132-requirements.md](requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5132 ）。受け入れ条件は番号で指す
+- 設計書: [issue-5132-design.md](design.md)、詳細設計書: [issue-5132-design-detail.md](design-detail.md)
 - モード: `standard`。公開インタフェースが変わる機能追加で、課題が 2 つあるため、実装計画を省く条件に当たらない
 
 ## 修正対象

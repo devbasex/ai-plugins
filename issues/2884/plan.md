@@ -3,8 +3,8 @@
 受け入れ条件のハッシュ値: #2884=855147c62813
 
 ## 関連リンク
-- 要求仕様: [issue-2884-requirements.md](./issue-2884-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/2884 ）。受け入れ条件は番号で指す
-- 設計書: [issue-2884-design.md](./issue-2884-design.md)、詳細設計書: [issue-2884-design-detail.md](./issue-2884-design-detail.md)
+- 要求仕様: [issue-2884-requirements.md](requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/2884 ）。受け入れ条件は番号で指す
+- 設計書: [issue-2884-design.md](design.md)、詳細設計書: [issue-2884-design-detail.md](design-detail.md)
 - モード: `standard`（設定 `.ndf/glossary.json` の形とコマンドのインターフェースが変わる機能追加。設計書と詳細設計書があり、公開インタフェースに触れ、触るファイルが 4 を超えるので、実装計画も省かない）
 
 ## 修正対象

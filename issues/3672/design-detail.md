@@ -1,13 +1,13 @@
 # #3672 の詳細設計: ブランチ戦略の宣言を 1 つのセクションで表し、10 系と 11.0 をそのセクションだけで動かす
 
-設計文書 [issue-3672-design.md](issue-3672-design.md) の「構成要素」と「データ構造」「処理の流れ」を、ファイルと関数の粒度へ下ろした文書である。
+設計文書 [issue-3672-design.md](design.md) の「構成要素」と「データ構造」「処理の流れ」を、ファイルと関数の粒度へ下ろした文書である。
 本文の番号は次の文書を指す。
 
 | 番号 | 指す文書 |
 | --- | --- |
 | 不変条件（`I<数>`）・組み合わせの規則（`R<数>`）・ドメインイベント（`E<数>`） | 設計文書 |
-| 決定の番号 | [issue-3672-design-decisions.md](issue-3672-design-decisions.md) |
-| 削除の一覧（`D<数>`） | [issue-3672-design-removal.md](issue-3672-design-removal.md) |
+| 決定の番号 | [issue-3672-design-decisions.md](design-decisions.md) |
+| 削除の一覧（`D<数>`） | [issue-3672-design-removal.md](design-removal.md) |
 
 **10 系と 11.0 は同じ名前・同じ責務の関数を 1 つずつ持つ。** 表では 1 行に両方の置き場を並べ、シグネチャは 10 系の形で書く（11.0 は同じ引数を `Path`・`Optional` の型注釈で持つ）。
 2 つの系の結果の形は、設計文書の「入出力の契約」のスキーマ 1 つで縛る。
@@ -139,7 +139,7 @@ CI の検査は契約とコードを読むだけで、工程の部品から呼�
 
 ### 実装の PR への割り当て
 
-ai-plugins で上の表のファイルを 3 本の PR（実装の PR・移行の PR・宛先の検査の PR）へ割る表は、[issue-3672-design-ai-plugins.md](issue-3672-design-ai-plugins.md) の「PR への割り当て」にある。
+ai-plugins で上の表のファイルを 3 本の PR（実装の PR・移行の PR・宛先の検査の PR）へ割る表は、[issue-3672-design-ai-plugins.md](design-ai-plugins.md) の「PR への割り当て」にある。
 
 ## クラスと関数の構造
 

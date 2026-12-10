@@ -21,19 +21,19 @@
 | 利用者の指示の原文（2026-11-12） | 利用者の指示 | 「スクリプトはこの目録に従って次にやるべきことを判断し、その工程が終ったら終了マークをつける」「DBOSを採用し、定義の書式は標準を借りる、で決定」 |
 | 計画 p5 のレーン lci の 2026-11-12 のまとめ | 実測 | 最後の検査が本番のリリースの後に置かれ、出し済みの差分をレビューした（#3126）。順序の決まりを定義で検査する根拠 |
 
-要求と受け入れ条件は #3092 の本文にある（コピーは [issue-3092-requirements.md](issue-3092-requirements.md) の「受け入れ条件」）。取り込んだ #3097・#3098 の受け入れ条件は、その 13〜21 にある。この文書は「どう作るか」だけを扱う。データ構造・入出力の契約・処理の流れ・非機能・移行は [issue-3092-design-runtime.md](issue-3092-design-runtime.md) にある。
+要求と受け入れ条件は #3092 の本文にある（コピーは [issue-3092-requirements.md](requirements.md) の「受け入れ条件」）。取り込んだ #3097・#3098 の受け入れ条件は、その 13〜21 にある。この文書は「どう作るか」だけを扱う。データ構造・入出力の契約・処理の流れ・非機能・移行は [issue-3092-design-runtime.md](design-runtime.md) にある。
 
 ## 語と参照先
 
-語の定義は用語集（[docs/glossary.md](../docs/glossary.md) ）が正である。この文書で新しく決める語は「ドメインモデル」の「用語」にある。
+語の定義は用語集（[docs/glossary.md](../../docs/glossary.md) ）が正である。この文書で新しく決める語は「ドメインモデル」の「用語」にある。
 
 | 語・番号 | 意味と参照先 |
 | --- | --- |
-| conductor・オーガナイザー・レーン・並列の計画・計画の台帳 | 用語集の同じ見出し。役割の関係は [docs/ndf-parallel-model.md](../docs/ndf-parallel-model.md) にある |
-| 耐久ワークフロー | 用語集では DBOS のワークフローの 1 回の実行を指す。**この文書では、並列の計画を進める耐久ワークフロー `parallel-<計画名>` だけを指す**（`parallel.py start` が切り離して起動する `parallel.py run`。正本は [docs/specifications/ndf-parallel-organizer.md](../docs/specifications/ndf-parallel-organizer.md) ）。スプリントを流す DBOS のワークフローは「進行表のワークフロー」と呼び分ける |
-| 工程表の行名（工程の名前） | `development-workflow` の [SKILL.md](../plugins/ndf/skills/development-workflow/SKILL.md) の「モードごとに起動する Skill」の表の 1 列目。進捗記録の `stage` と同じ字である |
-| 受け入れ条件の番号・要求の S<番号>・未決の番号 | [issue-3092-requirements.md](issue-3092-requirements.md) の「受け入れ条件」・「起票者の推定」・「未決」 |
-| 決定の「根拠」の `Value <番号>（MVV 版 7）` | プロジェクト MVV（[.ndf/mvv.md](../.ndf/mvv.md) ）の Value の番号。版は `.ndf/mvv.json` の承認の版 |
+| conductor・オーガナイザー・レーン・並列の計画・計画の台帳 | 用語集の同じ見出し。役割の関係は [docs/ndf-parallel-model.md](../../docs/ndf-parallel-model.md) にある |
+| 耐久ワークフロー | 用語集では DBOS のワークフローの 1 回の実行を指す。**この文書では、並列の計画を進める耐久ワークフロー `parallel-<計画名>` だけを指す**（`parallel.py start` が切り離して起動する `parallel.py run`。正本は [docs/specifications/ndf-parallel-organizer.md](../../docs/specifications/ndf-parallel-organizer.md) ）。スプリントを流す DBOS のワークフローは「進行表のワークフロー」と呼び分ける |
+| 工程表の行名（工程の名前） | `development-workflow` の [SKILL.md](../../plugins/ndf/skills/development-workflow/SKILL.md) の「モードごとに起動する Skill」の表の 1 列目。進捗記録の `stage` と同じ字である |
+| 受け入れ条件の番号・要求の S<番号>・未決の番号 | [issue-3092-requirements.md](requirements.md) の「受け入れ条件」・「起票者の推定」・「未決」 |
+| 決定の「根拠」の `Value <番号>（MVV 版 7）` | プロジェクト MVV（[.ndf/mvv.md](../../.ndf/mvv.md) ）の Value の番号。版は `.ndf/mvv.json` の承認の版 |
 
 ## ドメインモデル
 
@@ -44,7 +44,7 @@
 | NDF の開発ワークフロー（`ndf-workflow`） | 工程・アクティビティ・進行表・終了の印・組み換え・レーン・計画 |
 | Neural Development Factory（`ndf-factory`） | 進行表の画面と、PostgreSQL の進行表の DB |
 
-関係は**公開された言語**とする。進行表の DB のスキーマと進行の事象の形を、文書化した共通の形式にする。2 つの形は [issue-3092-design-runtime.md](issue-3092-design-runtime.md) の「データ構造」にある。Factory はこれを読むだけで、書き込みは NDF の進行表のスクリプトを通す。
+関係は**公開された言語**とする。進行表の DB のスキーマと進行の事象の形を、文書化した共通の形式にする。2 つの形は [issue-3092-design-runtime.md](design-runtime.md) の「データ構造」にある。Factory はこれを読むだけで、書き込みは NDF の進行表のスクリプトを通す。
 
 ### 集約
 
@@ -66,7 +66,7 @@
 | I3 | スプリントの進行表 | 工程とアクティビティの行が終了になるのは、出力が出力の規約に合ったときだけ | 終了の印を付けず「失敗」にし、conductor へ返す |
 | I4 | スプリントの進行表 | 実行中の行は無効にできない | 操作を断る |
 | I5 | スプリントの進行表 | モードは上げる方向だけ変わる | 下げる操作を断る（新しい進行表を作る） |
-| I6 | すべての進行表 | 事象の種類ごとに書ける役が決まっている（[issue-3092-design-runtime.md](issue-3092-design-runtime.md) の「事象の種類と書き手の表」） | 追記を断る |
+| I6 | すべての進行表 | 事象の種類ごとに書ける役が決まっている（[issue-3092-design-runtime.md](design-runtime.md) の「事象の種類と書き手の表」） | 追記を断る |
 | I7 | 工程の定義 | 工程とアクティビティのすべてが入力と出力の規約を参照し、参照先がある | 登録（CI と実行の前の検査）を断る |
 | I8a | 工程の定義 | 取り込み前の検査（レビューとテストのアクティビティ）は、同じ範囲の本番へ出すアクティビティより前にある | 本番へ出すアクティビティより後ろに同じ範囲のレビューかテストがあれば、登録を断る |
 | I8b | 工程の定義 | リリースした版を確かめるアクティビティ（リリース後テスト）は、モードの工程の並びで本番へ出すアクティビティより後ろにある | 本番へ出すアクティビティより前にあるか、モードに本番へ出すアクティビティが無ければ、登録を断る |
@@ -203,7 +203,7 @@
 | 耐久ワークフロー（`lib/parallel_run.py`） | 計画の進行表とレーンの進行表を読み、起こせるスプリントを決め、レーンを止める |
 | 耐久の記録の包み（`lib/durable.py`） | DBOS の起動に進行表の DB の URL と実行者の ID を渡せるようにする |
 
-構成要素の関係と配置の図、パッケージの構成は [issue-3092-design-runtime.md](issue-3092-design-runtime.md) の「構成要素の図と配置」にある。
+構成要素の関係と配置の図、パッケージの構成は [issue-3092-design-runtime.md](design-runtime.md) の「構成要素の図と配置」にある。
 
 ## 決定の記録
 
@@ -283,7 +283,7 @@ DBOS の `fork_workflow` で指定したステップから流し直す形は、�
 
 `progress.py next` は DBOS を起動し、途中の実行を回復して、承認ゲートかリリースの結果の待ちに入るか、失敗するか、完了するまで流す。待ちに入ったら耐久の記録を途中のまま残して `gate` で返す。答えは `progress.py answer` が DB へ送るため、プロセスが無い間も失われない。conductor は答えの後に同じ `progress.py next` を打つ。
 
-この流れが頼る DBOS の挙動は、手元の 3.1.0 で次の 4 つを確かめた（2026-11-13）。コマンドと出力は [issue-3092-design-dbos-behavior.md](issue-3092-design-dbos-behavior.md) にある。
+この流れが頼る DBOS の挙動は、手元の 3.1.0 で次の 4 つを確かめた（2026-11-13）。コマンドと出力は [issue-3092-design-dbos-behavior.md](design-dbos-behavior.md) にある。
 
 | 確かめたこと | 結果 |
 | --- | --- |
@@ -294,14 +294,14 @@ DBOS の `fork_workflow` で指定したステップから流し直す形は、�
 
 `recv` の待ちの上限は、DBOS が開始の時刻からの期限として実行の控えに残す（`_sys_db.py` の `recv_setup` が `record_sleep` を呼ぶ）。期限を過ぎた後に回復すると、答えが無くても `None` で戻る。このため上限は承認待ちの期間より長い 30 日にし、`None` が戻ったら工程を失敗にする。待ちに入ったことは、アクティビティがプロセスの中の印で主のスレッドへ知らせる。主のスレッドは `gate` の結果を書いてからプロセスを終える。抜け方は実測で確かめた `os._exit` に揃え、ほかの抜け方での実行の状態は確かめていない。
 
-並列の計画の耐久ワークフローは、この決定で新しく置く常駐ではない。今と同じく、オーガナイザーが `parallel.py start` で切り離して起動し、計画が終わると抜ける。この起動と終わり方は [docs/specifications/ndf-parallel-organizer.md](../docs/specifications/ndf-parallel-organizer.md) にある。計画の外の単独のスプリントには、耐久ワークフローが無い。変わるのは、耐久ワークフローが 1 周ごと（`NDF_PARALLEL_POLL`。既定 60 秒）に読む先が、計画の台帳から計画の進行表とレーンの進行表になることだけである。
+並列の計画の耐久ワークフローは、この決定で新しく置く常駐ではない。今と同じく、オーガナイザーが `parallel.py start` で切り離して起動し、計画が終わると抜ける。この起動と終わり方は [docs/specifications/ndf-parallel-organizer.md](../../docs/specifications/ndf-parallel-organizer.md) にある。計画の外の単独のスプリントには、耐久ワークフローが無い。変わるのは、耐久ワークフローが 1 周ごと（`NDF_PARALLEL_POLL`。既定 60 秒）に読む先が、計画の台帳から計画の進行表とレーンの進行表になることだけである。
 
 次のスプリントを conductor へ伝える経路は、次の 2 つに分ける。
 
 | 場面 | 誰が伝えるか | どう伝えるか |
 | --- | --- | --- |
 | レーンの conductor が動いている | `progress.py next` の結果 | 完了の結果の `metrics.next_row` に、同じレーンの次の行を載せる。`after` が満たされていれば、conductor は続けて `progress.py new --lane <ID> --row <番号>` を打つ。満たされていなければ `metrics.next_row` は `waiting_after` で、conductor は自分を止める。次の行が無ければ `null` で、conductor は自分を止める |
-| レーンの conductor が止まっている | 耐久ワークフロー | 実行中の行が無く、`after` を満たす未着手の行があるレーンを、今の耐久ステップ `parallel.launch`（`relay.py spawn`。[docs/specifications/ndf-parallel-durable-lane-launch.md](../docs/specifications/ndf-parallel-durable-lane-launch.md) ）で起こす。最初の入力は、その行の `progress.py new` の引数である |
+| レーンの conductor が止まっている | 耐久ワークフロー | 実行中の行が無く、`after` を満たす未着手の行があるレーンを、今の耐久ステップ `parallel.launch`（`relay.py spawn`。[docs/specifications/ndf-parallel-durable-lane-launch.md](../../docs/specifications/ndf-parallel-durable-lane-launch.md) ）で起こす。最初の入力は、その行の `progress.py new` の引数である |
 
 耐久ワークフローは conductor へメッセージを送らず、起こすだけである。起きた conductor は、レーンの進行表を読んで行を実行中にする（E4）。1 台に 1 つの常駐やレーンごとの常駐は、ローカルで追加の常駐を要さない条件（非機能）に反するため採らない。進行表のワークフローを耐久ワークフローの中で流す形は、レーンの作業（worktree・Claude の起動）をオーガナイザーのプロセスへ寄せることになるため採らない。耐久ワークフローが conductor へメッセージで次の行を送る形は、止まっている conductor が受け取れず、起こす経路が別に要るため採らない。
 
@@ -361,7 +361,7 @@ DBOS の `fork_workflow` で指定したステップから流し直す形は、�
 
 ### 決定 13: 書き手を階層ごとに 1 つに寄せるため、事象の種類ごとに書ける役を表で持ち、追記の関数が検査する
 
-追記の関数は、事象とその書き手の役（進行表のワークフロー・conductor・オーガナイザー・耐久ワークフロー・取り込み）を受ける。[issue-3092-design-runtime.md](issue-3092-design-runtime.md) の「事象の種類と書き手の表」にない組は断る。役はエントリポイント（`progress.py` の副命令・`parallel.py` の副命令・ワークフローの中）が決め、利用者は渡さない。脅威はうっかりの書き込みで、なりすましは考えない。
+追記の関数は、事象とその書き手の役（進行表のワークフロー・conductor・オーガナイザー・耐久ワークフロー・取り込み）を受ける。[issue-3092-design-runtime.md](design-runtime.md) の「事象の種類と書き手の表」にない組は断る。役はエントリポイント（`progress.py` の副命令・`parallel.py` の副命令・ワークフローの中）が決め、利用者は渡さない。脅威はうっかりの書き込みで、なりすましは考えない。
 
 DB の権限（ロール）で分ける形は、SQLite で表せないため採らない。
 
@@ -431,7 +431,7 @@ E13 を事象として受けて、別のプロセスが後でレーンの進行�
 
 ### 決定 19: 取り込みで終わっていない工程を終了と誤らないため、工程は当たるステージがすべて終わったときだけ終了にし、一部だけなら失敗にして conductor へ渡す。取り込みは 1 つのトランザクションで行い、失敗したら何も書かない
 
-ステージと工程の対応（[issue-3092-design-runtime.md](issue-3092-design-runtime.md) の「移行」）は 1 対 1 でない。1 つの工程に 2 つ以上のステージが当たるとき（例: `実装レビュー` に `検査` と `実装レビュー`、`デプロイ` に `開発版`・`デプロイ`・`本番`）は、次の規則で決める。
+ステージと工程の対応（[issue-3092-design-runtime.md](design-runtime.md) の「移行」）は 1 対 1 でない。1 つの工程に 2 つ以上のステージが当たるとき（例: `実装レビュー` に `検査` と `実装レビュー`、`デプロイ` に `開発版`・`デプロイ`・`本番`）は、次の規則で決める。
 
 | 当たるステージの終わり | 取り込んだ工程の状態 | 理由の欄 |
 | --- | --- | --- |
@@ -507,7 +507,7 @@ conductor は、ほかの失敗と同じく `retry`・`finish`・`cancel` から
 | 8・I7 | 規約の参照の無い工程と、規約に合わない出力の例を契約の検査が落とす | 工程の文書から規約の参照を消す・参照先のファイルを消す |
 | 9 | 進行表の結合のテストが、SQLite と PostgreSQL の 2 つの URL で同じく通る | 方言に依る SQL を書く・URL を固定する |
 | 10・I1・I6 | 同じスプリントの 2 つ目の作成が、計画の外の単独のスプリントでも、中止の後でも断られて今の ID が返る。オーガナイザーと耐久ワークフローの役で工程の状態の事象を書くと断られる | 一意の制約に空を許す列を戻す・書き手の表を外す |
-| 11 | 工程の遷移を書く箇所の検索（[issue-3092-design-runtime.md](issue-3092-design-runtime.md) の「遷移を書く箇所の検索」）の結果が、残した理由の一覧と一致する | 手順書に `--from` の組み立てを戻す |
+| 11 | 工程の遷移を書く箇所の検索（[issue-3092-design-runtime.md](design-runtime.md) の「遷移を書く箇所の検索」）の結果が、残した理由の一覧と一致する | 手順書に `--from` の組み立てを戻す |
 | 12・I8a・I8b・I9・I10 | 2026-11-12 のまとめのプランを定義の形に直した例が、本番の後のレビュー・範囲がベースブランチ・同じ範囲の 2 度目のコードのレビューの 3 つで断られる。同じ範囲に `kind: test` を 2 つ置いた定義も断られる。5 つのモードの定義（コードレビューとドキュメントレビューを両方持つもの、本番の後にリリース後テストを持つもの）は通る | 順序の検査の 1 つを外す・I10 を範囲だけで判定する・I10 をレビューだけに当てる |
 | 13・17・I12a・I12b・I13・I18〜I21 | レーンの進行表への書き込みが、同時に動き得る別のレーンの行との触る場所の重なり・実行中と完了の行の書き換え・別のレーンの `after` が指す行の削除と後ろへの移動・課題の重なり・上限・`after` の輪で断られる。`after` とレーンの中の並びで前後が決まる行の間の触る場所の重なりは通り、`after: A1` の B1 と A2 の重なりは断られる | 検査を飛ばして書く・計画の進行表の決まりを読まない |
 | 14 | スプリントの進行表の完了でレーンの進行表の行が同じトランザクションで完了になる。`next` の結果の `metrics.next_row` が次の行を返し、無ければ `null` でレーンが止まる。止まったレーンに `after` を満たす行があれば耐久ワークフローが起こす | レーンの進行表への反映を別のトランザクションにする・次の行を飛ばす |

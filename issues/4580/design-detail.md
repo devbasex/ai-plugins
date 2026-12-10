@@ -1,6 +1,6 @@
 # #4580 の詳細設計: 開発の流れをプロジェクトの設定で選べるようにする
 
-設計文書 [issue-4580-design.md](./issue-4580-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。書き方は `design` の `references/detailed-design.md` にある。別ファイルにする条件の正本は `requirements-design` の `references/document-roles.md` の「詳細設計を別ファイルにする条件」で、`detailed-design.md` はそれを引き写している。
+設計文書 [issue-4580-design.md](design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。書き方は `design` の `references/detailed-design.md` にある。別ファイルにする条件の正本は `requirements-design` の `references/document-roles.md` の「詳細設計を別ファイルにする条件」で、`detailed-design.md` はそれを引き写している。
 
 別ファイルにした理由: 新設する関数が 52（「関数の仕様」の表の `新設` の行から、型 13 とファイル 3 を除いて数えた）あり、シグネチャを変える既存の関数が 3 つ（`close_decide.verdict` の引数の名前と返り、`record.write_verification` の引数、`GitHub._read_permission` の返り）あるため（上の正本の「詳細設計を別ファイルにする条件」）。型 `record_decide.Record` と `github.Authored` は項目を足すだけで、既定値を持つので今の呼び出しは変わらない。
 

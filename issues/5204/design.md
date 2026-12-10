@@ -6,7 +6,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5204-requirements.md](./issue-5204-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5204-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 要求仕様の 2 つの報告（#5185 と #5181）は、根本原因が同じなので 1 本の要求仕様書にまとめてある。共通の原因は、cross-review が止まったときの判断を「人」が行う前提で作られ、AI が決めた内容をレビューへ戻す入口を持たないことである。
 
@@ -67,7 +67,7 @@ flowchart TB
 - 人の承認は、設計承認ゲートとリリース承認ゲートの 2 つだけで取る。承認ゲートを足さない（要求仕様の「含まない」と共通原則）
 - 共通原則の「必ず人の承認が要る操作」の表（C1〜C8）は変えない
 - 環境の不備による停止（`precondition`・`deps_missing`・`work_stopped`・`wait_timeout`・`infra_wait`・`mvv_record_failed`）の扱いは変えない
-- cross-review は `progress/` を読まない（依存は `progress` → `ndf cross-review` の一方向。確定仕様 [cross-review-round-pools.md](../docs/specifications/cross-review-round-pools.md) の「外部連携」）
+- cross-review は `progress/` を読まない（依存は `progress` → `ndf cross-review` の一方向。確定仕様 [cross-review-round-pools.md](../../docs/specifications/cross-review-round-pools.md) の「外部連携」）
 - 承認ゲートの変更要求で工程に入り直したときのラウンドの区分の名前の進み方（`<工程の id>.g<世代>.r<戻し回数>`）は変えない（受け入れ条件 17）
 - 後方互換は求めない（MVV の Value 4「普及のフェーズに入るまで、後方互換は求めない」）。`--stop-on-hold` と欠けの種類 `held_finding` は残さずに消してよい
 - 修正担当は PR のファイルを直してコミットするだけで、秘密の値・ruleset・本番の設定をその場で変えない（要求仕様の前提 2）
@@ -623,7 +623,7 @@ sequenceDiagram
   - `review-criteria.json` の `defer`
   - `fixer.py` の指示
   - `plan_runs.CHANGE_REQUEST`
-  - 文書の書き方の基準の「課題の本文から写した範囲」の扱い（確定仕様 [ndf-writing-criteria-and-reading-check.md](../docs/specifications/ndf-writing-criteria-and-reading-check.md) ）
+  - 文書の書き方の基準の「課題の本文から写した範囲」の扱い（確定仕様 [ndf-writing-criteria-and-reading-check.md](../../docs/specifications/ndf-writing-criteria-and-reading-check.md) ）
   - `mvv_decide._SETTLED_DEFERS`
 - 根拠: Value 1「利用者が手を止めるのは、作るかを決めるときと、出してよいかを決めるときだけである」・Value 14「語は業界に流通している語で 1 語 1 意味にそろい」（MVV バージョン 11）
 
@@ -866,7 +866,7 @@ sequenceDiagram
 
 ## 設計の結果
 
-ファイルと関数の粒度の設計は、詳細設計書 [issue-5204-design-detail.md](./issue-5204-design-detail.md) にある（新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるので、別ファイルにした）。
+ファイルと関数の粒度の設計は、詳細設計書 [issue-5204-design-detail.md](design-detail.md) にある（新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるので、別ファイルにした）。
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |

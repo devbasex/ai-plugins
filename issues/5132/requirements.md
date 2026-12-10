@@ -29,9 +29,9 @@
 
 SSOT（その事実の唯一の保存先）:
 
-- 決まりの経緯と理由: [docs/specifications/ndf-reading-check-before-approval-gate.md](../docs/specifications/ndf-reading-check-before-approval-gate.md)
-- guard の一覧: [plugins/ndf/contracts/hooks/guards.json](../plugins/ndf/contracts/hooks/guards.json) の `reading-check` と `ask-forward`
-- 質問の前に読み手役に読ませる手順: [approval-request.md の「読み手役の確認」](../plugins/ndf/skills/development-workflow/references/approval-request.md#読み手役の確認)
+- 決まりの経緯と理由: [docs/specifications/ndf-reading-check-before-approval-gate.md](../../docs/specifications/ndf-reading-check-before-approval-gate.md)
+- guard の一覧: [plugins/ndf/contracts/hooks/guards.json](../../plugins/ndf/contracts/hooks/guards.json) の `reading-check` と `ask-forward`
+- 質問の前に読み手役に読ませる手順: [approval-request.md の「読み手役の確認」](../../plugins/ndf/skills/development-workflow/references/approval-request.md#読み手役の確認)
 
 ### エンジニア向けの補足
 

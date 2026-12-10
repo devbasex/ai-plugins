@@ -22,8 +22,8 @@ NDF の並列開発計画（以下、計画）は、複数の課題を同時に�
 
 判定の約束は、次の 2 か所にある。
 
-- 判定の規則: [plugins/ndf/src/ndf/progress/lane/liveness.py](../plugins/ndf/src/ndf/progress/lane/liveness.py) の冒頭の規則 6（バックグラウンドの作業が無いまま閾値を過ぎたときだけ止まりにする）
-- バックグラウンドの作業の数え方: [plugins/ndf/src/ndf/domains/relay/observe.py](../plugins/ndf/src/ndf/domains/relay/observe.py) の `conductor_activity`（シェルだけでなくサブエージェントも数え、確かめられない作業は走っているとみなす）
+- 判定の規則: [plugins/ndf/src/ndf/progress/lane/liveness.py](../../plugins/ndf/src/ndf/progress/lane/liveness.py) の冒頭の規則 6（バックグラウンドの作業が無いまま閾値を過ぎたときだけ止まりにする）
+- バックグラウンドの作業の数え方: [plugins/ndf/src/ndf/domains/relay/observe.py](../../plugins/ndf/src/ndf/domains/relay/observe.py) の `conductor_activity`（シェルだけでなくサブエージェントも数え、確かめられない作業は走っているとみなす）
 
 起票の本文は「見張りはシェルの作業だけを数え、サブエージェントを数えていない」と推していたが、調べた結果は違った。11.0.45 の時点で、既にサブエージェントを数える作りだった（`git show ndf--v11.0.45:plugins/ndf/src/ndf/domains/relay/observe.py` に `_others`・`_ended_subagent` がある）。
 
@@ -34,8 +34,8 @@ NDF の並列開発計画（以下、計画）は、複数の課題を同時に�
 ### エンジニア向けの補足
 
 - 終わったサブエージェントの見分け方は `_ended_subagent` で、サブエージェントの記録の最後の `assistant` の `stop_reason` が終わりを示し、未回答の `tool_use` が無ければ終わりとみなす
-- この振る舞いは既存のテスト `test_4036_a_finished_subagent_is_left_out_and_moves_the_time`（[plugins/ndf/tests/domains/relay/test_relay_observe.py](../plugins/ndf/tests/domains/relay/test_relay_observe.py)）が固定している。このテストが縛る「本当に終わったサブエージェントを数から外す」振る舞いは、受け入れ条件 3 で保つ側に当たる。この要求で変えるのは、待っているだけのサブエージェントの扱いだけである。テストを残すか書き換えるかは設計が決める（設計書の「影響と危険」）。2026-12-01 に `pytest plugins/ndf/tests/domains/relay/test_relay_observe.py plugins/ndf/tests/progress/test_plan_run_stall.py -k "4036 or subagent"` で 42 件が通ることを確かめた
-- 閾値の 10 分は [plugins/ndf/contracts/limits/parallel-run.idle.json](../plugins/ndf/contracts/limits/parallel-run.idle.json) の 600 秒
+- この振る舞いは既存のテスト `test_4036_a_finished_subagent_is_left_out_and_moves_the_time`（[plugins/ndf/tests/domains/relay/test_relay_observe.py](../../plugins/ndf/tests/domains/relay/test_relay_observe.py)）が固定している。このテストが縛る「本当に終わったサブエージェントを数から外す」振る舞いは、受け入れ条件 3 で保つ側に当たる。この要求で変えるのは、待っているだけのサブエージェントの扱いだけである。テストを残すか書き換えるかは設計が決める（設計書の「影響と危険」）。2026-12-01 に `pytest plugins/ndf/tests/domains/relay/test_relay_observe.py plugins/ndf/tests/progress/test_plan_run_stall.py -k "4036 or subagent"` で 42 件が通ることを確かめた
+- 閾値の 10 分は [plugins/ndf/contracts/limits/parallel-run.idle.json](../../plugins/ndf/contracts/limits/parallel-run.idle.json) の 600 秒
 
 ## 事象
 

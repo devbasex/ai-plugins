@@ -15,7 +15,7 @@
 
 ## 種類
 
-不具合（コマンドの約束（[commands.md](../plugins/ndf/docs/contracts/commands.md) の `ndf lanes row start` の `--sprint` は「スプリントのステートマシンの ID」）と結果の形の約束（成功の `ok` は書いたことを表す）が既にあり、それに反する振る舞いを直すため。残った行を直す手段は、その不具合を直すための従の部分である）
+不具合（コマンドの約束（[commands.md](../../plugins/ndf/docs/contracts/commands.md) の `ndf lanes row start` の `--sprint` は「スプリントのステートマシンの ID」）と結果の形の約束（成功の `ok` は書いたことを表す）が既にあり、それに反する振る舞いを直すため。残った行を直す手段は、その不具合を直すための従の部分である）
 
 ## 今の姿
 
@@ -23,16 +23,16 @@
 
 **根本原因は 3 つある。** いずれも今のバージョン（11.3.1、コミット f69a9d9ca）のコードで確かめた。
 
-1. 行を実行中にするコマンド（`ndf lanes row start`）は、渡された ID が実在し、そのレーンのスプリントを指すかを確かめずに記録する。conductor は、直前の `ndf progress new` の結果の ID で `--sprint` を埋める手順になっているが（[launch.py](../plugins/ndf/src/ndf/progress/lane/launch.py) の `start_commands`）、AI が誤ってスプリントの名前（接頭辞の無い形）を渡しても断られない
+1. 行を実行中にするコマンド（`ndf lanes row start`）は、渡された ID が実在し、そのレーンのスプリントを指すかを確かめずに記録する。conductor は、直前の `ndf progress new` の結果の ID で `--sprint` を埋める手順になっているが（[launch.py](../../plugins/ndf/src/ndf/progress/lane/launch.py) の `start_commands`）、AI が誤ってスプリントの名前（接頭辞の無い形）を渡しても断られない
 2. 行の終わりを記録するコマンド（`ndf lanes row end`）は、ID からレーンの行が見つからないと何も書かない。それでも結果は `ok` で「行を完了にした」と返す。同じく ID で行を探す `ndf lanes answered` は、行が無ければ断っている。回答の後の再開を記録する `ndf lanes row resumed` も、行が無いときに `ok` を返す
-3. 行を中止にするコマンド（`ndf lanes row cancel`）は、未着手の行しか中止にできない（[progress.json](../plugins/ndf/contracts/workflow/progress.json) の事象 `row_cancelled` の `from` が `pending` だけ）。行を完了・中止にする事象 `row_ended` は、上の 2 の経路（ID で行を探す）からしか書かれない。このため、誤った ID を持つ実行中の行を閉じる手段も、ID を直す手段も CLI に無い
+3. 行を中止にするコマンド（`ndf lanes row cancel`）は、未着手の行しか中止にできない（[progress.json](../../plugins/ndf/contracts/workflow/progress.json) の事象 `row_cancelled` の `from` が `pending` だけ）。行を完了・中止にする事象 `row_ended` は、上の 2 の経路（ID で行を探す）からしか書かれない。このため、誤った ID を持つ実行中の行を閉じる手段も、ID を直す手段も CLI に無い
 
 **誤った ID で残った行が招くこと。** 行が実行中である限り、そのレーンは稼働中のレーンに数えられ、マシン全体の同時実行の上限のうち 1 つを使い続ける。耐久ワークフローは、触る場所の観測のたびにその行のスプリントを読もうとして失敗し、再開の判定では、記録を読めないレーンを起動し直さず、次の判定へ回し続ける（このため、いつまでも起動されない）。
 
 ### エンジニア向けの補足
 
-- 1 の記録は `ndf.progress.lane.start_row`（[lane/\_\_init\_\_.py](../plugins/ndf/src/ndf/progress/lane/__init__.py) の 341 行目）。payload の `sprint_id` へ引数をそのまま入れる
-- 2 は `ndf.progress.lane.end_row`（同じファイルの 378 行目）が `sprint_row` で行を見つけられないと `None` を返し、CLI の `_row_end`（[plan/cli.py](../plugins/ndf/src/ndf/progress/plan/cli.py) の 502 行目）が `None` を区別せず `_ok` を返す。`_row_resumed`（同 507 行目）も `record_resumed` の `None` を区別しない。`_cmd_answered`（同 428 行目）は `None` のとき `model.Refused` を投げる
+- 1 の記録は `ndf.progress.lane.start_row`（[lane/\_\_init\_\_.py](../../plugins/ndf/src/ndf/progress/lane/__init__.py) の 341 行目）。payload の `sprint_id` へ引数をそのまま入れる
+- 2 は `ndf.progress.lane.end_row`（同じファイルの 378 行目）が `sprint_row` で行を見つけられないと `None` を返し、CLI の `_row_end`（[plan/cli.py](../../plugins/ndf/src/ndf/progress/plan/cli.py) の 502 行目）が `None` を区別せず `_ok` を返す。`_row_resumed`（同 507 行目）も `record_resumed` の `None` を区別しない。`_cmd_answered`（同 428 行目）は `None` のとき `model.Refused` を投げる
 - `end_row` が `None` を返すこと自体は、レーンの外のスプリント（並列開発計画を使わないスプリント）の完了でも呼ばれるため、関数としては正しい振る舞いである（`ndf.progress.gate.answering` の 837 行目）
 - 観測の失敗は `ndf.progress.plan.touches` の 229 行目が書く「スプリント <ID> を読めない: Refused」である
 

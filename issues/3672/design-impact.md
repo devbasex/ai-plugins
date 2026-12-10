@@ -1,8 +1,8 @@
 # #3672 の影響評価
 
-設計文書 [issue-3672-design.md](issue-3672-design.md) から分けた文書である。決定の番号は
-[issue-3672-design-decisions.md](issue-3672-design-decisions.md) を、削除の一覧の番号（`D<数>`）は
-[issue-3672-design-removal.md](issue-3672-design-removal.md) を指す。
+設計文書 [issue-3672-design.md](design.md) から分けた文書である。決定の番号は
+[issue-3672-design-decisions.md](design-decisions.md) を、削除の一覧の番号（`D<数>`）は
+[issue-3672-design-removal.md](design-removal.md) を指す。
 
 この設計が入ると、ブランチ戦略を読む部品だけでなく、開発版のチャネルを前提にした工程と運用も変わる。
 とくに ai-plugins と代表の種類 `web-trunk`・`docs`・`plugin` は開発版を持たないため、開発版を条件にしていた機能が断られる。
@@ -51,7 +51,7 @@
 | リリース前の直しを使う手段（p6-lunify:3-2） | 有り | 今は開発版（`-dev.N`）でリリース前の直しをレーンへすぐ入れている（例: lguard の 10.27.73-dev.2）。開発版をやめると、この手段が無くなる | この設計で直す（決定 16。ai-plugins の値に書く）。版を出す単位の規則の変更は人へ残す（P1・C7） |
 | 承認資料とリリース後テストの導入の確認（p6-lunify:3-3） | 有り | 承認資料の「開発版のデプロイで確かめたこと」（`references/approval-request.md` の「リリース（`release`）」）と、`release-verification-steps.py verify-install --ref` の develop からの導入は、開発版を前提にする | この設計で直す（決定 17） |
 | 実験版の経路 | 無し | 決定 16 で開発版の代わりに使わないと決めたため、置き場・経路・台帳を変えない | — |
-| ai-plugins の `.ndf/pace.json` | 有り | `fast.verify`・`auto.verify` が `verify-install --ref develop` を打つ | この設計で直す（決定 15・17。移行の PR に載せる。[issue-3672-design-ai-plugins.md](issue-3672-design-ai-plugins.md) の「PR への割り当て」） |
+| ai-plugins の `.ndf/pace.json` | 有り | `fast.verify`・`auto.verify` が `verify-install --ref develop` を打つ | この設計で直す（決定 15・17。移行の PR に載せる。[issue-3672-design-ai-plugins.md](design-ai-plugins.md) の「PR への割り当て」） |
 | MVV 判定（`mvv-gate.py`） | 有り（小） | ai-plugins のプロジェクト MVV の Value 5 が「開発版のチャネル・導入の確認・自動テストがそれを守る」と書く。改めると承認済みのプロジェクト MVV のハッシュが変わり、`pace` の条件の「プロジェクト MVV が改訂されていない」で断られるため、改訂の承認が要る | 人へ残す（C7） |
 | hook と CI の宛先の検査 | 有り | `scripts/check-pr-base.sh`・`.github/workflows/pr-base-guard.yml` が develop 宛てを前提にする | この設計で直す（D27。移行の順序の手順 4） |
 

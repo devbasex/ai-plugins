@@ -8,7 +8,7 @@
 
 このときの NDF（11.2.0）では、上限に達して止まった作業の結果 JSON が、必須の項目（足りないものの一覧）を欠いていたため、JSON の形を確かめる検査で断られ、止まった理由も次に何をすればよいかも読めなかった。1 件の作業は「中止」になり、作業の画面も消えた。
 
-形の検査で断られる不具合と、先の工程が使い切ったラウンドを後の工程が引き継ぐ不具合は、11.2.1 で直った（[ndf-stage-failure-gaps-and-hand-finish-record.md](../docs/specifications/ndf-stage-failure-gaps-and-hand-finish-record.md)・[cross-review-round-pools.md](../docs/specifications/cross-review-round-pools.md)）。残ったのは、ラウンドの数そのものである。これまで、ラウンドの数は NDF が決めた既定の値で固定されていた。既定の値は実績から決めた値ではなく、プロジェクトの側から変える手段もなかった。
+形の検査で断られる不具合と、先の工程が使い切ったラウンドを後の工程が引き継ぐ不具合は、11.2.1 で直った（[ndf-stage-failure-gaps-and-hand-finish-record.md](../../docs/specifications/ndf-stage-failure-gaps-and-hand-finish-record.md)・[cross-review-round-pools.md](../../docs/specifications/cross-review-round-pools.md)）。残ったのは、ラウンドの数そのものである。これまで、ラウンドの数は NDF が決めた既定の値で固定されていた。既定の値は実績から決めた値ではなく、プロジェクトの側から変える手段もなかった。
 
 利用者は、nd-factory の開発に支障が出ているため、優先度を高めて次の 2 点を入れるよう指示した。
 
@@ -45,7 +45,7 @@ AI のレビューは、1 つの PR を何回かのラウンドに分けて読�
 - 既定の値: `plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`（3）・`cross-review.max-rounds.json`（4）・`cross-review.extension-rounds.json`（2）。読むのは `ndf.domains.crossreview.settings.default_max_rounds` と `ndf.domains.crossreview.drive`
 - 手で変える手段: `ndf cross-review run --max-rounds`。`plugins/ndf/src/ndf/progress/` は `--max-rounds` を渡さない（2026-12-02 に `grep -rn "max-rounds\|max_rounds"` で 0 件を確かめた）
 - プロジェクトの設定: `.ndf/review.json` の `limits` は秒（`seconds`）・費用（`usd`）・ラウンド（`rounds`。1 以上の整数）を受け、形を検証する（`criteria_decide.ProjectLimits`・`review.schema.json`、`settings.py` の `ReviewSettings`・`read_settings`）。どれもレビューの停止にも上限にも使われない。延長ラウンドの数はどの手段でも変えられない
-- 数え方の決まり（PR を通して数える・区分ごとに数える）: [cross-review-bounded-rounds.md](../docs/specifications/cross-review-bounded-rounds.md)・[cross-review-round-pools.md](../docs/specifications/cross-review-round-pools.md)
+- 数え方の決まり（PR を通して数える・区分ごとに数える）: [cross-review-bounded-rounds.md](../../docs/specifications/cross-review-bounded-rounds.md)・[cross-review-round-pools.md](../../docs/specifications/cross-review-round-pools.md)
 - 過去のレビューの記録: 各 PR のレビューの状態とラウンドの記録が `.ndf/cross-review/<owner>/<repo>/pr-<番号>/` に残る（このリポジトリの手元で 303 個の JSON ファイル、2026-12-02）
 
 ## 何を足すか・変えるか
@@ -140,11 +140,11 @@ AI のレビューは、1 つの PR を何回かのラウンドに分けて読�
 
 | 用語 | 意味 |
 | --- | --- |
-| 通常ラウンド | レビューが最初から番号の順に回すラウンド。1 つの区分の中で上限（設計 PR は 3、ほかは 4）まで回す。詳しくは用語集の定義（[docs/glossary/ndf-cross-review.md](../docs/glossary/ndf-cross-review.md)） |
+| 通常ラウンド | レビューが最初から番号の順に回すラウンド。1 つの区分の中で上限（設計 PR は 3、ほかは 4）まで回す。詳しくは用語集の定義（[docs/glossary/ndf-cross-review.md](../../docs/glossary/ndf-cross-review.md)） |
 | 延長ラウンド | 通常ラウンドを使い切った後に、critical の指摘を直した後などの条件で 1 つずつ足すラウンド。回せる数は区分ごとに予備延長枠の大きさまで。詳しくは用語集の定義 |
 | 予備延長枠 | 用語集の定義のとおり。この要求で「延長ラウンドの値」と書くのは、予備延長枠の基本の大きさ（今は 2）である |
 | ラウンドの区分 | 用語集の定義のとおり |
-| プロジェクトの設定 | 用語集の定義（[docs/glossary/ndf-project-settings.md](../docs/glossary/ndf-project-settings.md)）のとおり |
+| プロジェクトの設定 | 用語集の定義（[docs/glossary/ndf-project-settings.md](../../docs/glossary/ndf-project-settings.md)）のとおり |
 
 ## ドメインイベント
 

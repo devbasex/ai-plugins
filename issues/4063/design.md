@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-4063-requirements.md](./issue-4063-requirements.md)、正は #4063 の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。パスは `plugins/ndf/` からの相対で書く。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4063-requirements.md](requirements.md)、正は #4063 の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。パスは `plugins/ndf/` からの相対で書く。
 
 ```mermaid
 flowchart LR
