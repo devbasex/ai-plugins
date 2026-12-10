@@ -204,6 +204,7 @@ def fork_now(counted, monkeypatch):
     1 回目の読みで終わる。見回りが先に取り出したときは取り出す実行が無く、`fork` の結果待ちへ任せる。
     """
     import sys
+    import uuid
 
     # DBOS を読むのは殻だけなので、殻が読んだ DBOS のモジュールから引く
     execute_dequeued_workflow = sys.modules["dbos._core"].execute_dequeued_workflow
@@ -214,8 +215,11 @@ def fork_now(counted, monkeypatch):
         handle = real(workflow_id, start_step, **kwargs)
         dbos = durable._dbos_runtime._get_dbos_instance()
         queue = dbos._registry.get_internal_queue()
-        for claimed in dbos._sys_db.start_queued_workflows(queue, params.executor_id, params.app_version, None):
-            execute_dequeued_workflow(dbos, dbos._sys_db.get_workflow_status(claimed)).get_result()
+        # キューの見回りと同じく、取り出しごとに印（owner_xid）を作り、取り出しと実行に同じ印を渡す
+        owner_xid = str(uuid.uuid4())
+        claimed, _ = dbos._sys_db.start_queued_workflows(queue, params.executor_id, params.app_version, None, owner_xid=owner_xid)
+        for claimed_id in claimed:
+            execute_dequeued_workflow(dbos, dbos._sys_db.get_workflow_status(claimed_id), owner_xid).get_result()
         return handle
 
     monkeypatch.setattr(durable.DBOS, "fork_workflow", staticmethod(fork_and_run))
