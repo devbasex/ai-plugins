@@ -50,6 +50,7 @@ from ndf.progress import (
     run_view,
     stages,
     store,
+    store_defer,
     tickets_port,
     tickets_stage,
     units_guard,
@@ -129,8 +130,8 @@ def migrate_definition(st: store.Store, machine_id: str) -> Optional[int]:
     return seqs[0] if seqs else None
 
 
-def read(st: store.Store, machine_id: str) -> View:
-    return store.read(st, lambda conn: view(conn, machine_id))
+def read(st: store.Store, machine_id: str, deadline: Optional[float] = None) -> View:
+    return store.read(st, lambda conn: view(conn, machine_id), deadline)
 
 
 def append(
@@ -689,7 +690,8 @@ def wait(
     interval = limits.value(WAIT_POLL, "interval")
     deadline = clock() + window.seconds
     # 工程を打ち直す前の作業で止まった単位を数えないように、既定はステートマシンの最後の事象より後の止まりだけを読む
-    after = window.after if window.after is not None else read(st, machine_id).events[-1].at.timestamp()
+    absorbed = functools.partial(store_defer.absorbed, deadline=deadline, clock=clock, sleep=sleep, interval=interval)
+    after = window.after if window.after is not None else absorbed(lambda d: read(st, machine_id, d)).events[-1].at.timestamp()
     units = units_wait.UnitsWatch(lambda: units_wait.current_root(work_root(st.root, machine_id)), after)
     while is_live(st, machine_id):
         back = units.poll()
@@ -700,9 +702,9 @@ def wait(
             items = units_wait.unit_rows(units.units, machine_id, window.after)
             return result.stopped(TOOL, "wait_timeout", detail, items=items, next=units_wait.wait_command(machine_id, window.after))
         sleep(interval)
-    v = read(st, machine_id)
+    v = absorbed(lambda d: read(st, machine_id, d))
     m = decide(v)
-    held = run_view.peek_phase(st, v, m.stage if m.action == Action.START else None, env)
+    held = absorbed(lambda d: run_view.peek_phase(st, v, m.stage if m.action == Action.START else None, env, d))
     out = run_view.phase_report(TOOL, _metrics(v, m), held, v.machine_id) if held is not None else report(v, m, st)
     return tickets_stage.finished_wait(out, v, st, window.cwd, env.records if env is not None else tracker_records)
 
