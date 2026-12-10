@@ -400,7 +400,10 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     if row is None:
         return None
     if d.kind == "row_answered":
-        return replace(row, answered_seq=ev.seq, answered_at=ev.at)
+        answer = d.payload.get("answer") if isinstance(d.payload, dict) else None
+        key = answer.get("request") if isinstance(answer, dict) else None
+        unreceived = (*row.unreceived, key if isinstance(key, str) else None)
+        return replace(row, answered_seq=ev.seq, answered_at=ev.at, unreceived=unreceived)
     if d.kind == "row_resumed":
         return _apply_resumed(row, ev)
     if d.kind == ROW_ENTERED:
@@ -421,14 +424,16 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
 
 
 def _apply_resumed(row: LaneRow, ev: model.Event) -> LaneRow:
-    """`row_resumed`: 再開の番号。`act` があれば（手のキー, 受け取った承認のキー）も足す（#5151。中身の無い今の `row_resumed` は番号だけ）。"""
+    """`row_resumed`: 再開の番号。`act` があれば（手のキー, 受け取った承認のキー）を足し、受け取っていない回答から `answered` の
+    キーだけを外す。無ければ行全体の再開の番号も進め、受け取っていない回答をすべて外す（#5151）。"""
     payload = ev.draft.payload if isinstance(ev.draft.payload, dict) else {}
     row = replace(row, resumed_seq=ev.seq)
     if not isinstance(payload.get("act"), str):
-        return row
+        return replace(row, resumed_whole_seq=ev.seq, unreceived=())
     answered = payload.get("answered")
     keys = tuple(str(k) for k in answered) if isinstance(answered, list) else ()
-    return replace(row, resumed_acts=(*row.resumed_acts, (payload["act"], keys)))
+    left = tuple(k for k in row.unreceived if k is None or k not in keys)
+    return replace(row, resumed_acts=(*row.resumed_acts, (payload["act"], keys)), unreceived=left)
 
 
 def _apply_entered(row: LaneRow, ev: model.Event) -> LaneRow:

@@ -163,7 +163,7 @@
 | `ndf lanes row carry` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`row`（string・必須・位置）: 行のキー（r1 など）<br>`--issues`（array of integer・必須）<br>`--reason`（string・必須） |
 | `ndf lanes row end` | `sprint_id`（string・必須・位置）<br>`--outcome`（string・必須・値 `completed`・`cancelled`） |
 | `ndf lanes row move` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`row`（string・必須・位置）: 行のキー（r1 など）<br>`--index`（integer・必須）: 並びの位置（0 が先頭）<br>`--reason`（string・必須） |
-| `ndf lanes row resumed` | `sprint_id`（string・必須・位置） |
+| `ndf lanes row resumed` | `sprint_id`（string・必須・位置）<br>`--act`（string・任意）: 待機を出る手のキー（standby_left の act）<br>`--answered`（array of string・任意）: 受け取った承認のリクエストのキー（1 件ずつ繰り返す） |
 | `ndf lanes row start` | `plan`（string・必須・位置）<br>`lane`（string・必須・位置）<br>`row`（string・必須・位置）: 行のキー（r1 など）<br>`--sprint`（string・必須）: スプリントのステートマシンの ID |
 | `ndf lanes run` | `plan`（string・必須・位置）<br>`--instructed`（boolean・任意）: 再開の指示を書かない（start が書いてから切り離して打つ） |
 | `ndf lanes seats` | 引数を受けない |

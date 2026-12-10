@@ -191,8 +191,8 @@ def delivering(opened, progress_url, root, tmp_path, monkeypatch):
     """返送の耐久ステップを、偽の `ndf relay answer`（`seen["answer"]`）と偽の起動し直し（`seen["replace"]`）で打つ関数。"""
     seen = {"answer": [], "replace": [], "answer_result": OK, "replace_result": {"ok": True, "detail": "起動した"}}
 
-    def to_wrapper(repo, plan_name, lane_name, tool_use_id, line, run=None):
-        seen["answer"].append((lane_name, tool_use_id, line))
+    def to_wrapper(wrapper, tool_use_id, line, run=None, require_cache=False):
+        seen["answer"].append((wrapper, tool_use_id, line))
         return seen["answer_result"]
 
     def replace(repo, plan_name, lane_name, cwd, first, seat):
@@ -210,7 +210,7 @@ def delivering(opened, progress_url, root, tmp_path, monkeypatch):
     def step(request, row, close=False):
         return run.deliver.__wrapped__(spec, request, "a", row, close)
 
-    return SimpleNamespace(pid=pid, seen=seen, step=step)
+    return SimpleNamespace(pid=pid, seen=seen, step=step, plan_name=view.name)
 
 
 def _request(st, pid, key):
@@ -225,8 +225,11 @@ def test_4304_a_wrapper_with_the_question_open_gets_the_answer_on_the_screen_and
     row = _request(opened, delivering.pid, key)[1].key
     got = delivering.step(key, row)
     assert got["ok"] is True and got["via"] == "screen"
-    ((lane_name, tool_use_id, line),) = delivering.seen["answer"]
-    assert (lane_name, tool_use_id) == ("a", "t-1") and f"ndf lanes row resumed {sid}" in line
+    ((wrapper, tool_use_id, line),) = delivering.seen["answer"]
+    assert (wrapper, tool_use_id) == (
+        launch.wrapper_name(REPO, delivering.plan_name, "a"),
+        "t-1",
+    ) and f"ndf lanes row resumed {sid}" in line
     assert delivering.seen["replace"] == []
     assert _request(opened, delivering.pid, key)[0].delivered == "screen"
 
