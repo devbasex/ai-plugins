@@ -12,7 +12,7 @@ import pytest
 import strategy_fixture
 
 from ndf import contracts, identity
-from ndf.adapters.git import Completed, Git, GitError
+from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes
 from ndf.core import durable
 from ndf.contracts import internal

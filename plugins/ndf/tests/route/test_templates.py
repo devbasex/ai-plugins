@@ -9,11 +9,12 @@ import subprocess
 
 import pytest
 
+from ndf.adapters.git import Git
 from ndf.contracts.exit_codes import OK
 from ndf.core import route
 from ndf.core.route import launch_scripts
 from ndf.core.plan import assemble_decide, model
-from ndf.progress import definition, units_invoke
+from ndf.progress import command, definition, units_invoke
 
 from ._flow import fake_bin, plan_of, run_step, step_of, stopped, values, walk
 
@@ -232,8 +233,8 @@ def test_impl_acceptance_defaults_to_the_issue():
 def test_refactor_launch_wraps_the_refactor_run_with_the_branch_and_the_base():
     # #3908 の決定 7: 設定が無いときの {{refactor}}。PR の番号と触るファイルは打つ時点に読むので、包みの位置引数に
     # ブランチ（$0）と起点（$1）を渡し、$2 以降を ndf refactor run の argv にする
-    got = launch_scripts.refactor_launch("sprint/s1", "origin/develop", ["--required", "test", "lint"])
-    assert got[:5] == ["bash", "-c", launch_scripts.REFACTOR_WITH_PR, "sprint/s1", "origin/develop"]
+    got = launch_scripts.refactor_launch("sprint/s1", "refs/remotes/origin/develop", "origin/develop", ["--required", "test", "lint"])
+    assert got[:5] == ["bash", "-c", launch_scripts.REFACTOR_WITH_PR, "sprint/s1", "refs/remotes/origin/develop"]
     assert got[5:] == ["ndf", "refactor", "run", "--branch", "sprint/s1", "--base", "origin/develop", "--required", "test", "lint"]
 
 
@@ -257,11 +258,14 @@ def _run_refactor_wrap(tmp_path, gh_body: str) -> list[str]:
 
     git("init", "-q")
     git("commit", "-q", "--allow-empty", "-m", "base")
-    git("branch", "start")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
     (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
     git("add", "a.py")
     git("commit", "-q", "-m", "add")
-    argv = launch_scripts.refactor_launch("sprint/s1", "start", ["--required", "test"])
+    # 同じ名前のタグは別のコミット（HEAD）を指す。短い名前を git diff に渡すとタグが選ばれて差分が空になる（#4634）
+    git("tag", "origin/main")
+    start = command.base_ref(Git(repo), "main")
+    argv = launch_scripts.refactor_launch("sprint/s1", start.ref, start.arg, ["--required", "test"])
     argv[argv.index("ndf")] = str(entry)
     args = tmp_path / "args"
     env = {**os.environ, "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}", "ARGS_FILE": str(args)}
@@ -273,6 +277,7 @@ def test_refactor_wrap_passes_only_the_number_when_gh_writes_to_stderr(tmp_path)
     # gh は AI_AGENT・CLAUDECODE があると成功しても標準エラーに hint を出す。番号に混ぜない
     got = _run_refactor_wrap(tmp_path, "echo 'hint: use gh event listen' >&2\necho 42")
     assert got[got.index("--pr") + 1 :] == ["42", "--scope", "./a.py"]
+    assert got[got.index("--base") + 1] == "origin/main"
 
 
 def test_refactor_wrap_keeps_the_gh_message_in_the_stopped_result_without_a_pr(tmp_path):
