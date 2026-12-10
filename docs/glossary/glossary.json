@@ -9014,6 +9014,13 @@
       "source": "docs/specifications/ndf-parallel-unattended-progress.md"
     },
     {
+      "term": "一時的な失敗",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画の耐久ワークフローで、時間が経てば解ける失敗。ステートマシンの DB の混雑による StoreBusy（database is locked で待ちの上限を超えたもの）だけを指し、コードの例外は含めない。耐久ステップの中でリトライし、上限を超えて記録されたら失敗したステップから流し直す（#5550）",
+      "source": "",
+      "pending_source": "issues/5550/design.md"
+    },
+    {
       "term": "回答の返送",
       "context": "ndf-parallel",
       "meaning": "オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること",
