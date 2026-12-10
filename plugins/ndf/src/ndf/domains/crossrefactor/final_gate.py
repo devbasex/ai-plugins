@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -170,6 +171,8 @@ def run_gate(
     port = ci_port if ci_port is not None else CiPort()
     for round_no in range(cfg.max_fix + 1):  # noqa: NDF201 上限: 最終ゲートの周は cfg.max_fix + 1 回まで
         sha = send(g, cfg.branch)
+        # 待ちの途中でステップの上限に打ち切られても、何を待っていたかがログに残るように、待つ前に出す（#4716）
+        print(f"最終ゲート: PR #{cfg.pr} の HEAD {sha} の CI を待つ（{round_no + 1} 周目）", file=sys.stderr, flush=True)
         ensure_mergeable(hub, cfg.pr, sleep)
         watched = port.wait(hub, sha, cfg)
         kind = watched.cause(cfg.tests)
