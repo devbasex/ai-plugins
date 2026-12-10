@@ -53,7 +53,8 @@ plugins/ndf/
 | `src/ndf/domains/release/record_share.py` | 変更 | 共有した記録を読む | `ndf.safe_read` | モジュール | `_read_regular`（変更） |
 | `src/ndf/progress/recover.py` | 変更 | レビューの設定 `review.json` を読む | `ndf.safe_read` | モジュール | `_read_at`（変更） |
 | `src/ndf/checks/copy_dup.py` | 変更 | 名前の一致に加え、本体の一致でコピーを数える | `ast`・`ndf.checks.model` | モジュール | `BODY_RULE`・`normalized_body`・`same_bodies`・`check_body`・`_Renamer`（新設） |
-| `src/ndf/checks/run.py` | 変更 | 新しい規則をラチェットの規則として登録する | `ndf.checks.copy_dup` | モジュール | `RATCHETED`（変更） |
+| `src/ndf/checks/run.py` | 変更 | 新しい規則をラチェットの規則として登録し、組のほかの関数が変更したファイルにある指摘も残す | `ndf.checks.copy_dup` | モジュール | `RATCHETED`・`ratcheted`（変更） |
+| `src/ndf/checks/model.py` | 変更 | 指摘に組のほかのファイルを持たせ、新しい設定値を確かめる | 無し | モジュール | `Finding`・`load_rules`（変更） |
 | `src/ndf/checks/rules.json` | 変更 | 比べる本体の最小のノードの数を持つ | 無し | 設定 | `copy_dup.min_body_nodes`（新設） |
 | `src/ndf/checks/ratchet.json` | 変更 | `copy-dup-body` の基準の最初の行と、下げた `copy-dup` の基準を持つ | 無し | 設定 | `rules.copy-dup-body`（新設）・`rules.copy-dup`（変更） |
 | `src/ndf/checks/child_deps.py` | 変更 | 表のすべての子について `needs` の輪を見つける | `ndf.checks.model` | モジュール | `check`（変更）・`_every_closure`（新設） |
@@ -245,7 +246,14 @@ plugins/ndf/
   - 事前条件: `node` はモジュールの最上位の関数である（入れ子の関数は対象外）
   - 事後条件: 同じ入力には、Python の版によらず同じ文字列を返す
 - `same_bodies`
-  - 事後条件: 組の中の関数を（ファイル, 行）の昇順に並べ、先頭を元とする。指摘は、元以外の関数のファイルと行に付け、文に元のファイル・行・関数名と、直し方の正本（`checks/README.md` の「コピーで生まれた重複の規則」）を書く
+  - 事後条件: 組の中の関数を（ファイル, 行）の昇順に並べ、先頭を元とする。指摘は、元以外の関数のファイルと行に付け、件数は組の関数の数から 1 を引いた数にする。文には、組のすべての関数（ファイル・行・関数名）と、直し方の正本（`checks/README.md` の「コピーで生まれた重複の規則」）を書く。指摘の `related` には、組のほかの関数のファイルを入れる
+
+指摘の文と `related` に組のすべての関数を入れるのは、通常の CI の出力から直す関数を見失わないためである。`run.ratcheted` は、基準を超えた規則の指摘のうち、変更したファイルにある指摘だけを残す。辞書順で先頭のファイルへコピーを足すと、新しい関数が元になり、指摘は変更していない既存の関数のファイルに付く。そのため、指摘のファイルだけで選ぶと、基準を超えたという要約しか残らない。この設計では、`ratcheted` が、指摘のファイルか `related` のどれかが変更したファイルにあれば、その指摘を残す。件数の数え方は変えない。
+
+| 関数 | 保存先 | 種類 | 変える中身 |
+| --- | --- | --- | --- |
+| `Finding` | `src/ndf/checks/model.py` | 変更 | 既定値が空の欄 `related: tuple[str, ...] = ()` を足す。ほかの規則は渡さないので、今の指摘は変わらない。`as_item` の出力は変えない |
+| `ratcheted` | `src/ndf/checks/run.py` | 変更 | 残す条件に「`related` のどれかが変更したファイルにある」を足す |
 
 `same_bodies` は、`copy-dup` の `allow_names` を当てない。`allow_names` は、`check`・`main` のような入口の名前が偶然同じになることを許す設定で、名前の違う同じ本体を許す理由にはならないためである。
 
@@ -296,7 +304,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `check_body` | 構文を解けないファイル | 壊れた `.py` | `run.unparsable`（今の検査） | このファイルを数えない。違反は今の規則が出す | 今の `ndf check` の出力のまま | 無し |
-| `check_body` | 設定が無い | `rules.json` に `copy_dup.min_body_nodes` が無い | `rules["copy_dup"]["min_body_nodes"]` の読み取り | 止める（`KeyError` を今の規則と同じく設定の誤りとして扱う） | `ndf check` が設定の誤りを出す | `rules.json` を直して再実行する |
+| `load_rules` | 設定が無い・値が不正 | `rules.json` の `copy_dup.min_body_nodes` が無い、または 1 以上の整数でない（真偽値も不正とする） | `model.load_rules` で、今の最上位のキーの確かめの後 | `CheckError` を送出して止める。`KeyError` に任せない。`run.main` は `KeyError` を捕まえず、traceback が利用者に出るためである | `ndf check` が `config_broken` の結果 JSON を出す（今の `load_rules` の失敗と同じ） | `rules.json` を直して再実行する |
 | `run` のラチェット | 件数が 1 件以上で基準の行が無い | `ratchet.json` に `copy-dup-body` の行を足していない | 今のラチェットの処理 | 止める（`config_broken`。`checks/README.md` の今の決まり） | `ndf check` が `config_broken` を返す | 実装の PR で行を足して再実行する |
 
 ### 内部のデータと定数
@@ -325,7 +333,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `normalized_body` | 名前・局所変数名・docstring・型注釈・デコレータだけが違う 2 つの関数で同じ文字列。引数の名前を付け替えただけの組（`a - b` と `x - y`）で同じ | 本体のノードが `min_nodes` ちょうどで比べ、1 少ないと `None` | 引数を逆の順で使う組（`a - b` と `b - a`）・呼ぶ先の違う組・`async` の違う組で違う文字列。内包表記の中の `:=` と、内側の関数から外側の名前を参照する組が、名前を付け替えても同じ。外側の局所名を、内側の `nonlocal` 宣言と参照と一緒に改名した組が同じ。外側と内側で同じ名前を使う既定値（`def g(a=a)` の既定値は外側の `a`）と、名前を付け替えた組（`def g(y=x)`）が同じ。外側と内側で同じ名前を使う内包表記（`[x for x in x]` の反復対象は外側の `x`）と、名前を付け替えた組（`[z for z in y]`）が同じ |
 | `same_bodies` | 同じ本体で名前の違う 2 つの関数を別のファイルに置くと 1 件 | 同名の 3 本のうち 1 本を改名すると 2 件。名前の分かれた既存の組へ別の名前のコピーを足すと 1 件増える | 本体の違う同名の組は 0 件。同じファイルの中だけの組は 0 件。同じ本体で名前も同じ組は 0 件（`copy-dup` が数える） |
-| `check_body` | `ndf check` の入口を同じプロセスで呼び、基準の行を持つ `ratchet.json` の下でコピーを足すと、`copy-dup-body` が基準を超えて失敗する（テスト設計の 7） | — | `ndf check` 全体が、両方の規則で基準以下で通る（テスト設計の 12） |
+| `check_body` | `ndf check` の入口を同じプロセスで呼び、基準の行を持つ `ratchet.json` の下でコピーを足すと、`copy-dup-body` が基準を超えて失敗する（テスト設計の 7） | 辞書順で既存のファイルより前に来る新しいファイルへコピーを足し、変更したファイルをその新しいファイルだけにすると（`run._changed_paths` を差し替え、git の子のプロセスは起動しない）、結果に基準超過の要約に加えて `copy-dup-body` の指摘が 1 件残り、その文に新しいファイルの関数がある | `ndf check` 全体が、両方の規則で基準以下で通る（テスト設計の 12）。`rules.json` から `copy_dup.min_body_nodes` を外すか 0・真偽値・文字列にすると、入口が traceback でなく `config_broken` の結果 JSON を返す |
 
 ## 子の表と `child-deps`
 
