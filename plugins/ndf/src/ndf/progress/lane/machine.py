@@ -12,6 +12,10 @@
 - 索引はバージョン 2 で、チェックアウトの保存先と、認証情報を除いた DB の接続先も持つ（#4044）。計画を持たない側（`ndf lanes seats`）は
   `machine_seats` で索引の計画だけを Git を起動せず読み取り専用で読み、実行中の行を持つレーンの名前を作る。バージョン 1 の索引は
   起動の許可が今のとおり数え、`machine_seats` は開かずに件数だけを返す。次の起動の許可がバージョン 2 に書き直す
+- 待機レーン（計画の記録から `waits.standby_of` が判定する、待ちだけのレーン。`PlanLanes.standby`）は稼働中の数にも稼働中のレーンとして
+  数えず、ラッパーが動いていても引く。`Count.total` が稼働中の数、`Count.alive`（`total` に待機レーンの数を足した値）が残りうる claude の
+  数である。`machine-lanes` は稼働中の数で、行を始める起動に限り `machine-total`（残りうる数が上限 × 倍率 `parallel-machine.standby`）も
+  判定する（#5151）
 - ステートマシンを読めない計画は `unreadable` に載せる（そのラッパーは一覧で動いていれば 2 で数える）
 - 数えてから起動するまでを、マシンの起動の排他（`<状態の保存先>/parallel/admit.lock`）の中で行う。起動の排他を
   `parallel-machine.admit-lock` の秒の間に取れなければ、その読み直しでは起動せずに待たせる
@@ -48,18 +52,17 @@ from ndf.progress import command, model, store
 from ndf.progress.lane import PlanSide, PlanView, launch, liveness, read_view
 from ndf.progress.lane.types import LaneRow, RUNNING
 
-# マシンの上限の設定（`ndf.contracts.named_cap` と同じ値）と、起動の排他を待つ上限の設定
+# マシンの上限の設定（`ndf.contracts.named_cap` と同じ値）と、起動の排他を待つ上限の設定（排他は `ndf.core.durable_locks`）
 CAP_POLICY = named_cap.POLICY
 LOCK_POLICY = "parallel-machine.admit-lock"
-# 起動の排他のファイル（状態の保存先からの相対パス。#2999 の決定 4）と、取り直す間隔の秒
-LOCK_PATH = Path("parallel") / "admit.lock"
-LOCK_POLL_SECONDS = 0.2
 # マシンの計画の索引の保存先（状態の保存先からの相対パス。#3989 の決定 3）
 INDEX_PATH = Path("parallel") / "plans"
 INDEX_VERSION = 2
 T = TypeVar("T")
 # 待たせた理由: 上限に当たった・起動の排他を取れなかった・ラッパーの一覧を読めなかった
-RULE, LOCK, OBSERVE = launch.MACHINE_LANES, "lock", "observe"
+RULE, LOCK, OBSERVE, TOTAL = launch.MACHINE_LANES, "lock", "observe", "machine-total"
+# 残りうる数の上限の倍率の設定（項目 `factor`）
+STANDBY_POLICY = "parallel-machine.standby"
 # 計画のステートマシンを読めないときに飛ばす例外
 _UNREADABLE = (
     model.Refused,
@@ -77,20 +80,28 @@ UNREADABLE = _UNREADABLE
 @dataclass(frozen=True)
 class PlanLanes:
     """1 つの計画のレーン。`key` は計画の所在（ステートマシンの ID か、読めなければ `<作業ディレクトリ>:<計画>`）、
-    `lanes` は（ラッパーの名前, 実行中の行を持つか）、`readable` はステートマシンを読めたか。"""
+    `lanes` は（ラッパーの名前, 実行中の行を持つか）、`readable` はステートマシンを読めたか、`standby` は待機レーンの
+    （ラッパーの名前, 理由。承認の待ちを持てば `approval`、ほかは `phase`）。"""
 
     key: str
     lanes: tuple[tuple[str, bool], ...] = ()
     readable: bool = True
+    standby: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
 class Count:
-    """マシンの数え方の結果。`total` は数えたラッパーの数、`lanes` は数えたラッパー、`unreadable` は読めない計画。"""
+    """マシンの数え方の結果。`total` は待機レーンを引いた稼働中の数、`lanes` は数えたラッパー、`unreadable` は読めない計画、
+    `standby` は待機レーンのラッパーの名前。`alive` は稼働中の数に待機レーンの数を足した、残りうる claude の数。"""
 
     total: int
     lanes: tuple[str, ...]
     unreadable: tuple[str, ...]
+    standby: tuple[str, ...] = ()
+
+    @property
+    def alive(self) -> int:
+        return self.total + len(self.standby)
 
 
 class PlanPlace(NamedTuple):
@@ -138,12 +149,14 @@ def _conductor(row: Mapping[str, Any]) -> bool:
 
 def count(plans: Sequence[PlanLanes], listed: Mapping[str, Mapping[str, Any]], skip: str) -> Count:
     """稼働中のレーンと動いているラッパーを 1 本ずつ数える。`listed` はラッパーの一覧（名前 → 行）、`skip` は起動しようとしている
-    レーンのラッパー（数えない。空なら今動いている分のすべて）。"""
+    レーンのラッパー（数えない。空なら今動いている分のすべて）。読めた計画の待機レーンは、実行中の行も動いているラッパーも稼働中の
+    数から引き、`standby` に載せる（ラッパーが消えていても載る。読めない計画のレーンは待機と読まない。`skip` は待機にも数えない）。"""
+    standby = set(standby_seats(plans, skip))
     live = {name for p in plans if p.readable for name, running_row in p.lanes if running_row}
     running = {name for name, row in listed.items() if liveness.wrapper_running(row)}
-    seen = (live | running) - {skip}
+    seen = (live | running) - {skip} - standby
     unreadable = tuple(sorted({p.key for p in plans if not p.readable}))
-    return Count(len(seen), tuple(sorted(seen)), unreadable)
+    return Count(len(seen), tuple(sorted(seen)), unreadable, tuple(sorted(standby)))
 
 
 def admit(total: int, cap: int) -> bool:
@@ -152,23 +165,35 @@ def admit(total: int, cap: int) -> bool:
 
 
 def waiting(reason: str, got: Optional[Count], cap: Optional[int]) -> dict[str, Any]:
-    """起動せずに待たせた起動の結果（耐久ワークフローは失敗に数えない）。排他の待ちは数えていないので数と上限が null。"""
+    """起動せずに待たせた起動の結果（耐久ワークフローは失敗に数えない）。排他の待ちは数えていないので数と上限が null。
+    `machine-total` の待ちは、`machine_lanes` が稼働中の数、`cap` が残りうる数の上限（上限 × 倍率）で、`standby`（待機の数）と `total`（残りうる数）も持つ。"""
     total = got.total if got is not None else None
     body = {"reason": reason, "machine_lanes": total, "cap": cap, "unreadable": list(got.unreadable) if got is not None else []}
+    if reason == TOTAL and got is not None:
+        body.update({"standby": len(got.standby), "total": got.alive})
     detail = {
         RULE: f"マシンで稼働中のレーンとラッパー {total} 本にこのレーンを足すと上限 {cap} を超えるので起動を待つ",
         LOCK: "マシンの起動の排他を取れないので、次の読み直しまで起動を待つ",
         OBSERVE: f"ラッパーの一覧を読めず、自分の計画の稼働中のレーン {total} 本にこのレーンを足すと上限 {cap} を超えるので起動を待つ",
+        TOTAL: f"稼働中と待機中のレーン {body.get('total')} 本（待機 {body.get('standby')} 本）にこのレーンを足すと上限 {cap} を超えるので起動を待つ",
     }[reason]
     return {"ok": False, "waiting": body, "detail": detail}
 
 
-def over_cap(got: Count, limit: int, observed: bool) -> Optional[dict[str, Any]]:
+def over_cap(got: Count, limit: int, observed: bool, total_limit: Optional[int] = None) -> Optional[dict[str, Any]]:
     """数えた結果 `got` と上限 `limit` から待たせるかを決める。収まれば None、超えれば待たせた起動の結果（`waiting`）。
-    `observed` はラッパーの一覧を読めたか（読めなければ待ちの理由を `OBSERVE` にする）。"""
-    if admit(got.total, limit):
-        return None
-    return waiting(RULE if observed else OBSERVE, got, limit)
+    稼働中の数で `machine-lanes` を判定し、`total_limit` があれば続けて残りうる数で `machine-total` を判定する（稼働中で超えるなら
+    `machine-lanes` が先）。`observed` はラッパーの一覧を読めたか（読めなければ `machine-lanes` の待ちの理由を `OBSERVE` にする）。"""
+    if not admit(got.total, limit):
+        return waiting(RULE if observed else OBSERVE, got, limit)
+    if total_limit is not None and not admit(got.alive, total_limit):
+        return waiting(TOTAL, got, total_limit)
+    return None
+
+
+def total_cap(limit: int) -> int:
+    """残りうる claude の数の上限（上限 × 倍率 `parallel-machine.standby` の `factor`）。小数点以下は切り捨てる。値が壊れていれば `LimitsError`。"""
+    return int(limit * limits.value(STANDBY_POLICY, "factor"))
 
 
 def cap(environ: Optional[Mapping[str, str]] = None, state_dir: Optional[Path] = None) -> int:
@@ -181,7 +206,7 @@ def cap(environ: Optional[Mapping[str, str]] = None, state_dir: Optional[Path] =
 
 
 def lanes_of(view: PlanView, rows: Mapping[str, list[LaneRow]]) -> PlanLanes:
-    """読んだ計画のレーン（ラッパーの名前・実行中の行を持つか）。"""
+    """読んだ計画のレーン（ラッパーの名前・実行中の行を持つか）。待機レーン（`PlanLanes.standby`）は空のまま返す（除外の有効化は後のタスク）。"""
     lanes = tuple((launch.view_wrapper(view, name), any(r.state == RUNNING for r in rows[name])) for name in view.lanes)
     return PlanLanes(view.machine_id, lanes)
 
@@ -418,27 +443,20 @@ def held_seats(plans: Sequence[PlanLanes], skip: str) -> tuple[str, ...]:
     return tuple(sorted({name for p in plans if p.readable for name, running_row in p.lanes if running_row} - {skip}))
 
 
+def standby_seats(plans: Sequence[PlanLanes], skip: str) -> tuple[str, ...]:
+    """数えた計画のうち待機レーンのラッパーの名前（`skip` を除く）。読めない計画のレーンは待機と読まない。許可とハブへ同じ値を渡す。"""
+    return tuple(sorted({name for p in plans if p.readable for name, _ in p.standby} - {skip}))
+
+
 def lock_path() -> Path:
-    return identity.load().state_dir / LOCK_PATH
-
-
-class LockBusy(Exception):
-    """マシンの起動の排他を上限の秒の間に取れない。"""
+    return locks.admit_lock_path(identity.load().state_dir)
 
 
 @contextlib.contextmanager
-def admit_lock(seconds: float, clock: Callable[[], float] = time.monotonic) -> Iterator[None]:
-    """マシンの起動の排他。`seconds` の間に取れなければ `LockBusy`。"""
-    handle = durable.open_lock_file(lock_path())
-    try:
-        deadline = clock() + seconds
-        while not locks.try_flock(handle, fcntl.LOCK_EX):
-            if clock() >= deadline:
-                raise LockBusy(f"マシンの起動の排他を {seconds:g} 秒の間に取れない: {lock_path()}")
-            time.sleep(LOCK_POLL_SECONDS)
+def _admit_lock() -> Iterator[None]:
+    """マシンの起動の排他を `parallel-machine.admit-lock` の秒の間取る。取れなければ `locks.AdmitBusy`。"""
+    with locks.admit_lock(lock_path(), limits.seconds(LOCK_POLICY)):
         yield
-    finally:
-        handle.close()
 
 
 def lock_free() -> bool:
@@ -453,36 +471,67 @@ def lock_free() -> bool:
         handle.close()
 
 
+def _counted(
+    own: PlanLanes, lane_wrapper: str, listed: Callable[[], Optional[Mapping[str, Mapping[str, Any]]]]
+) -> tuple[Sequence[PlanLanes], Count, bool]:
+    """排他の中の数え上げ（`admitted` と `recounted` が共有する）。計画のレーンと、数えた結果と、一覧を読めたか。
+    一覧を読めなければ、ほかの計画を数えられないので自分の計画の実行中の行だけで決める。"""
+    table = listed()
+    plans, seen = (machine_plans(own, table), table) if table is not None else ([own], {})
+    return plans, count(plans, seen, lane_wrapper), table is not None
+
+
+Go = Callable[[tuple[str, ...], tuple[str, ...]], dict[str, Any]]
+
+
 def admitted(
     own: PlanLanes,
     lane_wrapper: str,
     listed: Callable[[], Optional[Mapping[str, Mapping[str, Any]]]],
-    go: Callable[[tuple[str, ...]], dict[str, Any]],
+    go: Go,
     where: PlanPlace,
+    starts: bool = True,
 ) -> dict[str, Any]:
     """マシンの起動の排他の中で上限を読んで数え、収まれば計画を索引に書いてから `go`（ラッパーを置き換えて起動する）を打つ。
-    収まらなければ待たせる。上限の値が壊れていれば打ち直しても同じなので `final` の失敗にする。
+    収まらなければ待たせる。上限の値と倍率が壊れていれば再び実行しても同じなので `final` の失敗にする。
 
-    `go` には、数えた計画のうち実行中の行を持つレーンの名前を、ラッパーの生死にかかわらず渡す（`held_seats`）。リレーハブはそれと
-    自分が見る動いているラッパーの和集合を数えて最終の判定をする（許可の後・ハブの判定の前にラッパーだけが止まり、許可を通らない
-    起動が空きに入っても、和集合が上限を超えない。#3989 の決定 3・7）。"""
+    `starts` は行を始める起動で、真のときだけ残りうる数の上限（`machine-total`）も判定する。待機を出る手と続きの起動は偽で呼ぶ。
+
+    `go(held, standby)` には、数えた計画のうち実行中の行を持つレーンの名前を、ラッパーの生死にかかわらず `held`（`held_seats`）で、
+    待機レーンの名前を `standby`（`count` が作った `Count.standby`。`held` の部分集合）で渡す。リレーハブは `held` と自分が見る動いているラッパーの
+    和集合から `standby` を引いて最終の判定をする（許可の後・ハブの判定の前にラッパーだけが止まり、許可を通らない起動が空きに入っても、
+    和集合が上限を超えない。#3989 の決定 3・7）。"""
     try:
-        with admit_lock(limits.seconds(LOCK_POLICY)):
+        with _admit_lock():
             try:
                 limit = cap()
-            except named_cap.NamedCapError as exc:
+                total_limit = total_cap(limit) if starts else None
+            except (named_cap.NamedCapError, limits.LimitsError) as exc:
                 return {"ok": False, "final": True, "detail": str(exc)}
-            table = listed()
-            # 一覧を読めなければ、ほかの計画を数えられないので自分の計画の実行中の行だけで決める
-            plans, seen = (machine_plans(own, table), table) if table is not None else ([own], {})
-            got = count(plans, seen, lane_wrapper)
-            held = over_cap(got, limit, table is not None)
+            plans, got, observed = _counted(own, lane_wrapper, listed)
+            held = over_cap(got, limit, observed, total_limit)
             if held is not None:
                 return held
             try:
                 index_plan(where)
             except OSError as exc:
                 return {"ok": False, "detail": f"マシンの計画の索引を書けない: {exc}"}
-            return go(held_seats(plans, lane_wrapper))
-    except LockBusy:
+            return go(held_seats(plans, lane_wrapper), got.standby)
+    except locks.AdmitBusy:
+        return waiting(LOCK, None, None)
+
+
+def recounted(
+    own: PlanLanes,
+    lane_wrapper: str,
+    listed: Callable[[], Optional[Mapping[str, Mapping[str, Any]]]],
+    go: Go,
+) -> dict[str, Any]:
+    """引き継いだ予約の再実行。`admitted` と同じ起動の排他の中で同じ数え上げをして、上限の判定と索引の書き込みをせずに
+    `go(held, standby)` を排他を持ったまま呼ぶ。予約したレーンは待ちが覆われていて稼働中に数えられ、空きを取り直さない。"""
+    try:
+        with _admit_lock():
+            plans, got, _ = _counted(own, lane_wrapper, listed)
+            return go(held_seats(plans, lane_wrapper), got.standby)
+    except locks.AdmitBusy:
         return waiting(LOCK, None, None)
