@@ -173,9 +173,7 @@ def test_approved_tests_stops_on_a_broken_base_setting(work):
 
 def _settings_run(g: Any, base: str, digest: Any = None) -> SimpleNamespace:
     """`drive_tests.test_settings` と `stopped_settings` が読み書きする `drive._Run` の欄だけを持つ差し替え。"""
-    return SimpleNamespace(
-        g=g, cfg=SimpleNamespace(base_commit=base), test_digest=digest, suites=None, env_allow=(), suites_differ=False, warnings=[]
-    )
+    return SimpleNamespace(g=g, cfg=SimpleNamespace(base_commit=base), test_digest=digest, suites=None, env_allow=(), warnings=[])
 
 
 def test_test_settings_reads_git_once_and_keeps_the_digest():
@@ -204,13 +202,11 @@ def test_stopped_settings_reads_git_once_when_not_read_yet():
     assert run.warnings == []
 
 
-def test_stopped_settings_does_not_tell_that_the_tests_ran_when_the_pr_changes_the_suites():
-    # テストに進まずに止まるので、マージ先の設定で実行したとは伝えない。後でテストに進めば 1 回だけ伝える（Value 13）
+def test_a_changed_suites_is_told_once_when_the_settings_are_read():
+    # 読んだ設定の事実として 1 回だけ伝える。テストを実行したとは言わない（テストの前に止まっても正しい文。Value 13）
     g = _BlobsGit(_project(SUITES), _project([]))
     run = _settings_run(g, "base")
     assert drive_tests.stopped_settings(run) == round_tests.settings_hash(SUITES)
-    assert run.warnings == []
-    drive_tests.test_settings(run)
     drive_tests.test_settings(run)
     assert run.warnings == [drive_tests.SUITES_DIFFER]
     assert g.blob_calls == 1

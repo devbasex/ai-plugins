@@ -26,7 +26,9 @@ CI_KEY = "ci"
 CI_UNREAD = "CI の結果を読めない（待たずに進み、次のラウンドで読み直す）: {error}"
 # (b) の停止でラウンドテストの設定を読めないときの注意（#5108）
 STOPPED_UNREAD = "止まる時点のラウンドテストの設定を読めないので、開き直したときに回し直す: {reason}"
-SUITES_DIFFER = f"PR が `{round_tests.PROJECT_FILE}` の `test.suites` を変えているが、関連するテストはマージ先の設定で実行した（PR の設定はマージの後から使う）"
+# PR が `test.suites` を変えているときの注意。設定を読んだ事実だけを伝え、実行したかは言わない（実行の有無と件数はテストの記録が
+# 伝える。フォーク・関連するテストの無い PR・テストの前の停止では 1 件も実行しない。Value 13）
+SUITES_DIFFER = f"PR が `{round_tests.PROJECT_FILE}` の `test.suites` を変えているが、ラウンドテストはマージ先の設定を使う（PR の設定はマージの後から使う）"
 
 
 def read_ci(run: Any, round_no: int, head: str) -> Optional[dict[str, Any]]:
@@ -150,33 +152,23 @@ def resume_tests(run: Any, launch: Launcher, record: dict[str, Any]) -> Optional
     return after_tests(run, round_no, record, str(record[fin.TESTS].get("from") or record.get(scope_decide.BASE)), launch)
 
 
-def _load_settings(run: Any) -> str:
-    """ラウンドテストの設定をマージ先のコミットから 1 回だけ読み、設定のハッシュを返す。PR が `test.suites` を変えていれば
-    `run.suites_differ` を立てるだけで、注意には載せない（載せるのは設定でテストに進む `test_settings`）。"""
+def test_settings(run: Any) -> str:
+    """ラウンドテストの設定をマージ先のコミットから 1 回だけ読み、設定のハッシュを返す。PR が `test.suites` を変えていれば、読んだ
+    ときに 1 回だけ注意（`SUITES_DIFFER`）に載せる。"""
     if run.test_digest is None:
         approved = round_tests.approved_tests(run.g, run.cfg.base_commit)
         run.suites, run.env_allow = approved.suites, approved.env_allow
         run.test_digest = round_tests.settings_hash(run.suites, run.env_allow)
-        run.suites_differ = approved.differs
+        if approved.differs:
+            run.warnings.append(SUITES_DIFFER)
     return run.test_digest
-
-
-def test_settings(run: Any) -> str:
-    """ラウンドテストの設定をマージ先のコミットから 1 回だけ読み、設定のハッシュを返す。PR が `test.suites` を変えていれば注意に
-    1 回だけ載せる（先に `stopped_settings` が読んでいても、ここで載せる）。"""
-    digest = _load_settings(run)
-    if run.suites_differ:
-        run.warnings.append(SUITES_DIFFER)
-        run.suites_differ = False
-    return digest
 
 
 def stopped_settings(run: Any) -> Optional[str]:
     """上限で止まる（#5108 の決定 1 の (b)）ときに記録へ書くラウンドテストの設定のハッシュ。読み込み済みなら Git を起動しない。
-    読めなければ注意に載せて None を返す（相手役の結果を記録に入れた後なので止めない。開き直しは比べられない欠けとして回し直す）。
-    テストに進まずに止まるので、マージ先の設定で実行したという注意（`SUITES_DIFFER`）は載せない（Value 13）。"""
+    読めなければ注意に載せて None を返す（相手役の結果を記録に入れた後なので止めない。開き直しは比べられない欠けとして回し直す）。"""
     try:
-        return _load_settings(run)
+        return test_settings(run)
     except DriveStopped as exc:
         run.warnings.append(STOPPED_UNREAD.format(reason=exc))
         return None
