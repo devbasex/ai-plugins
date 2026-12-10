@@ -184,7 +184,8 @@ def select(work: Path, g: git.Git, start: str, head: str, carried: Sequence[str]
     """`<start>..<head>` で変わったファイルと引き継いだファイルから、テストのファイルとコマンドを決める。
 
     選んだファイルと引き継いだファイルのうち、もう追跡されていないもの（消したテスト）は外す（存在しないファイルを
-    コマンドに入れない）。git の誤りは `DriveStopped("precondition")`。
+    コマンドに入れない）。引き継いだファイルは、選ぶファイルと同じく `related.is_collected` が偽のもの（`conftest.py` などの
+    テストでない補助のファイル）も外す（#5121）。git の誤りは `DriveStopped("precondition")`。
     """
     try:
         changed = [p for p in g.run("diff", "--name-only", "--no-renames", start, head, "--").splitlines() if p]
@@ -193,7 +194,7 @@ def select(work: Path, g: git.Git, start: str, head: str, carried: Sequence[str]
         raise DriveStopped("precondition", f"関連するテストを選べない（{start}..{head}）: {exc}") from None
     picked = related.picked_in(work, changed, tracked)
     known = set(tracked)
-    kept = tuple(sorted({f for f in carried if f in known}))
+    kept = tuple(sorted({f for f in carried if f in known and related.is_collected(f)}))
     files = sorted({f for f in picked.files if f in known} | set(kept))
     runs, rest = scoped.scoped_runs(suites, files)
     unrunnable = tuple(f for f in rest if related.is_test_file(f))
