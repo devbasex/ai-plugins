@@ -31,18 +31,20 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/values.py` | 変更 | 接続先の形を確かめ、そろえ、表示用の形にする | 標準ライブラリ | モジュール | `endpoint_problem`（新設）・`endpoint_key`（`core/tracker.py` から移す・変更）・`endpoint_shown`（新設） |
 | `plugins/ndf/src/ndf/core/tracker.py` | 変更 | 設定と `REDMINE_URL` を確かめ、参照を読む | `values` | モジュール | `_https`（変更）・`parse_ref`（変更）・`endpoint_key`（削除。`values` へ移す）・`_url_origin`（削除） |
-| `plugins/ndf/src/ndf/adapters/redmine_key.py` | 新設 | 本人だけが読めるファイルを開いた実体で確かめて読み書きする | `values` | モジュール | `home_dir`・`open_private`・`has_acl`・`read_key`・`set_key`・`remove_key`・`key_status`・`plan_store_key`・`plan_lock`・`read_plan_endpoint`・`write_plan_endpoint`・`drop_plan_endpoint`・`write_launch_values`・`peek_launch_values`・`take_launch_values`・`drop_launch_values`・`sweep_launch_values` |
-| `plugins/ndf/src/ndf/adapters/redmine.py` | 変更 | キーを持つかを答え、REST API を呼ぶ | `redmine_key`・`values`・`http`・`run_log` | モジュール・`Client` | `held_key`（変更）・`key_refusal`（新設）・`no_key_reason`（変更）・`keyed_start_hint`（削除）・`Client.__init__`（変更）・`Client._call`（変更） |
+| `plugins/ndf/src/ndf/adapters/redmine_key.py` | 新設 | 本人だけが読めるファイルを開いた実体で確かめて読み書きする | `values` | モジュール | `home_dir`・`_open_home`・`open_private`・`has_acl`・`read_key`・`set_key`・`remove_key`・`key_status`・`plan_store_key`・`plan_lock`・`read_plan_endpoint`・`write_plan_endpoint`・`drop_plan_endpoint`・`write_launch_values`・`peek_launch_values`・`bind_launch_name`・`take_launch_values`・`drop_launch_values`・`sweep_launch_values`・`hub_store_key` |
+| `plugins/ndf/src/ndf/adapters/redmine.py` | 変更 | キーを持つかを答え、REST API を呼ぶ | `redmine_key`・`values`・`http`・`run_log` | モジュール・`Client` | `held_key`（変更）・`key_refusal`（新設）・`key_endpoint`（新設）・`no_key_reason`（変更）・`keyed_start_hint`（削除）・`Client.__init__`（変更）・`Client._call`（変更） |
 | `plugins/ndf/src/ndf/adapters/agents.py` | 変更 | AI の起動の引数にマーカーの届け方を足す | `contracts.facts` | モジュール | `marker_args`（新設） |
+| `plugins/ndf/src/ndf/adapters/claude.py` | 変更 | Claude Code の `--settings` にマーカーを入れ、設定を適用した後の値を確かめる | `agents` | モジュール | `plugin_args`（変更）・起動の直前の確かめ（変更） |
 | `plugins/ndf/src/ndf/domains/tickets/context.py` | 変更 | 管理先を確かめて文脈を作る | `tracker`・`redmine_key` | モジュール | `context_of`（変更）・`user_config_dirs`（変更） |
-| `plugins/ndf/src/ndf/domains/tickets/read.py` | 変更 | 送り先を確かめて `Client` を作り、チケットを読む | `redmine`・`values` | モジュール | `client_of`（変更）・`ticket`（変更）・`read_copy`（変更） |
+| `plugins/ndf/src/ndf/domains/tickets/read.py` | 変更 | 送り先を確かめて `Client` を作り、チケットを読む | `redmine`・`values` | モジュール | `client_of`（変更）・`ticket`（変更）・`read_copy`（変更）・`_config_hits`（変更） |
 | `plugins/ndf/src/ndf/domains/tickets/cli.py` | 変更 | `ndf tickets key` を文脈を開く前に振り分ける | `redmine_key`・`values` | モジュール | `main`（変更）・`key_main`（新設） |
 | `plugins/ndf/src/ndf/domains/records/close_release.py` | 変更 | 停止理由の文を差し替える | `redmine` | モジュール | `_closing_context` の停止の文（変更） |
 | `plugins/ndf/src/ndf/domains/records/issues_entry.py` | 変更 | 停止理由の文を差し替える | `redmine` | モジュール | 停止の文を作る所（変更） |
 | `plugins/ndf/src/ndf/domains/release/acceptance_record.py` | 変更 | 停止理由の文を差し替える | `redmine` | モジュール | 停止の文を作る所（変更） |
-| `plugins/ndf/src/ndf/domains/relay/hub.py` | 変更 | 新しい種別の要求を照合して起動し、起動の値のファイルを片付ける | `redmine_key`・`registry` | モジュール | `handle`（変更）・`spawn`（変更）・`restart`（変更）・`spawn_env`（変更）・`_launch`（変更）・`_launch_matches`（新設）・`drain`（変更） |
-| `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | 要求元で接続先を決め、`ndf relay run` で取り出す | `redmine_key`・`tracker`・`progress.plan` | モジュール | `_hub`（変更）・`_launch_endpoint`（新設）・`_run`（変更）・`_adopt_launch_values`（新設） |
-| `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | 計画の接続先を決め、耐久ワークフローの入口で読み直す | `redmine_key`・`tracker` | モジュール | `_fix_plan_endpoint`（新設）・`_dispatch`（変更）・`_cmd_run`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/hub.py` | 変更 | 新しい種別の要求を照合して起動し、起動の値のファイルを片付ける | `redmine_key`・`registry` | モジュール | `handle`（変更）・`spawn`（変更）・`restart`（変更）・`spawn_env`（変更）・`_launch`（変更）・`_launch_matches`（新設）・`launch_base_kind`（新設）・`_carries_cap`（変更）・`submit`（変更）・`drain`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | 要求元で接続先を決め、`ndf relay run` で取り出す | `redmine_key`・`tracker`・`progress.plan` | モジュール | `_hub`（変更）・`_launch_endpoint`（新設）・`_run`（変更）・`_adopt_launch_values`（新設）・`_parser`（変更）・`OWN_OPTIONS`（変更） |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | 計画の接続先を決め、耐久ワークフローの入口で読み直し、計画の終わりで消す | `redmine_key`・`tracker`・`places` | モジュール | `_fix_plan_endpoint`（新設）・`_plan_endpoint`（新設）・`_drop_finished_endpoint`（新設）・`_dispatch`（変更）・`_cmd_run`（変更）・`_ensure_keeper`（変更） |
+| `plugins/ndf/src/ndf/progress/plan/keep.py` | 変更 | 接続先の記録が無くて止まった耐久ワークフローを起動し直さない | — | モジュール | `run` の結果の分類（変更） |
 | `plugins/ndf/contracts/domains/env.json` | 変更 | `REDMINE_URL` を tmux の引数に載せない | — | 表 `env` | `REDMINE_URL` の行の `tmux_arg: false` と説明 |
 | 表 `runtimes`（`plugins/ndf/contracts/domains/runtimes.json`） | 変更 | ランタイムごとのマーカーの届け方 | — | 表 `runtimes` | 列 `child_marker_args` |
 | `plugins/ndf/docs/contracts/env.md` | 変更 | 環境変数の表の文書を作り直す | — | — | — |
@@ -125,10 +127,10 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 | --- | --- | --- | --- | --- |
 | `home_dir` | `plugins/ndf/src/ndf/adapters/redmine_key.py` | 新設 | `() -> Path` | `pwd.getpwuid(os.getuid()).pw_dir` を返す。テストはこの関数を差し替える |
 | `read_key` | 同上 | 新設 | `(endpoint: str) -> str` | 開いた実体を確かめてキーのファイルを読み、そろえた接続先のキーを返す |
-| `set_key` | 同上 | 新設 | `(endpoint: str, key: str) -> None` | ロックの下で、接続先のキーを置くか置き換え、ファイル全体を入れ替える |
-| `remove_key` | 同上 | 新設 | `(endpoint: str) -> bool` | ロックの下で、接続先の項目だけを消す。項目が無ければファイルを変えずに偽を返す |
-| `key_status` | 同上 | 新設 | `() -> KeyStatus` | 接続先ごとの状態と、形の違う項目名の件数を返す。キーの値を返さない |
-| `_parse_entries` | 同上 | 新設 | `(raw: bytes) -> Entries` | UTF-8 の JSON を、重複した項目名を検出しながら読み、項目を「使える」「形が違う」「項目名が違う」に分ける |
+| `set_key` | 同上 | 新設 | `(endpoint: str, key: str) -> None` | ロックの下で、接続先のキーを置くか置き換え、ファイル全体を入れ替える。既存のキーの置き換えは戻せない操作で、設計書の「人へ残す判断」に載せる |
+| `remove_key` | 同上 | 新設 | `(endpoint: str) -> bool` | ロックの下で、接続先の項目だけを消す。項目が無ければファイルを変えずに偽を返す。削除は戻せない操作で、設計書の「人へ残す判断」に載せる |
+| `key_status` | 同上 | 新設 | `() -> KeyStatus` | 接続先ごとの状態と、形の違う項目名の件数を返す。キーの値を返さない。項目の状態は `_parse_entries` の結果をそのまま使う |
+| `_parse_entries` | 同上 | 新設 | `(raw: bytes) -> Entries` | UTF-8 の JSON を、重複した項目名を検出しながら読み、項目を「使える」「値が使えない（原因つき）」「項目名が違う」に分ける |
 | `_rewrite_keys` | 同上 | 新設 | `(change: Callable[[dict[str, str]], Optional[dict[str, str]]]) -> bool` | ロックを取ってから読み、`change` の結果を一時ファイル経由で入れ替える。`change` が `None` を返せば書かない |
 
 - `read_key`
@@ -148,9 +150,11 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 | --- | --- | --- | --- | --- | --- | --- |
 | `read_key` | 原因「無い」 | `.config`・`.config/ndf`・`redmine.json` が無いか、接続先の項目が無い | `open_private` の `FileNotFoundError`、項目の検索 | 呼び出し元へ返す | 「Redmine の API キーが無い。`REDMINE_URL=<接続先> ndf tickets key set` で置く」。`stopped` | `set` の後に打ち直せる |
 | `read_key` | 原因「権限が広い」 | 階層・ファイルの持ち主か権限か ACL が表に外れる | `open_private` | 呼び出し元へ返す | 外れたパス・条件・直すコマンド（ACL のときは外すコマンドを出さず、ACL の用途を確かめてから外すよう案内する）。`stopped` | 直して打ち直せる |
-| `read_key` | 原因「読めない」 | JSON でない、トップレベルがオブジェクトでない、項目名の重複、今の接続先の値の型が違う、ACL を確かめられない | `_parse_entries`、`has_acl` | 呼び出し元へ返す | 「キーのファイルを読めない（項目名の重複）」など。キーの値は出さない。`stopped` | ファイルを直すか `set` で置き直す |
-| `read_key` | 原因「空」 | 今の接続先の値が空文字 | `_parse_entries` | 呼び出し元へ返す | 「キーが空」と `set` の案内。`stopped` | 置き直せる |
-| `set_key`・`remove_key` | 書かずに止まる | 階層の確かめに外れる、ほかの項目の形が違う、項目名の重複、一時ファイルが ACL を受け継いだ | `open_private`・`_parse_entries`・`has_acl` | 止める | 原因と直し方。`stopped` | 一時ファイルは消してから止まる。直して打ち直せる |
+| `read_key` | 原因「読めない」（ファイル全体） | JSON でない、トップレベルがオブジェクトでない、項目名の重複 | `_parse_entries` | 呼び出し元へ返す | 「キーのファイルを読めない（項目名の重複）」など。キーの値は出さない。下の「壊れたファイルの直し方」の手順を案内し、`set` での置き直しは案内しない。`stopped` | 利用者がファイルを直してから打ち直せる |
+| `read_key` | 原因「読めない」（今の接続先の値） | 今の接続先の値が文字列でない、空白か制御文字を含む | `_parse_entries` の `Entries.bad_values` | 呼び出し元へ返す | 「この接続先のキーの形が違う」と `set` の案内。`stopped` | `set` で置き直せる（ほかの項目はそのまま残る） |
+| `read_key` | 原因「読めない」（ACL） | ACL を確かめられない | `has_acl` | 呼び出し元へ返す | 「ACL を確かめられない（<パス>）」。`stopped` | 下の「ACL の確かめ」の案内に従う |
+| `read_key` | 原因「空」 | 今の接続先の値が空文字 | `_parse_entries` の `Entries.bad_values` | 呼び出し元へ返す | 「キーが空」と `set` の案内。`stopped` | `set` で置き直せる |
+| `set_key`・`remove_key` | 書かずに止まる | 階層の確かめに外れる、ファイル全体が読めない、項目名の重複、指定した接続先以外の項目の値か項目名の形が違う、一時ファイルが ACL を受け継いだ | `open_private`・`_parse_entries`・`has_acl` | 止める | 原因と直し方。ファイルの形が原因なら「壊れたファイルの直し方」を案内する。`stopped` | 一時ファイルは消してから止まる。直して打ち直せる |
 | `set_key`・`remove_key` | 入れ替えの失敗 | `os.replace` の `OSError` | `_rewrite_keys` | 止める | 「キーのファイルを入れ替えられない」と `OSError` の種類。`stopped` | 一時ファイルを消す。`redmine.json` は前の中身のまま。打ち直せる |
 | `key_status` | 階層の確かめに外れる | 読み取りと同じ | `open_private` | 状態として返す | 外れたパスと条件を一覧に出す。`ok` | — |
 
@@ -165,10 +169,26 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 | `_parse_entries` | UTF-8 でない・JSON でない・トップレベルがオブジェクトでない | `KeyFileError(unreadable)` |
 | `_parse_entries` | `object_pairs_hook` が同じ項目名を 2 回受けた | `KeyFileError(unreadable, "項目名の重複")` |
 | `_parse_entries` | 項目名が `endpoint_problem` を通らないか、`endpoint_key(項目名) != 項目名` | `Entries.bad_names` の件数に数える |
-| `_parse_entries` | 項目名は正しく、値が文字列でない・空・空白か制御文字を含む | `Entries.bad_values` に項目名を入れる |
+| `_parse_entries` | 項目名は正しく、値が空文字 | `Entries.bad_values` に、項目名と原因 `Cause.empty` の組を入れる |
+| `_parse_entries` | 項目名は正しく、値が文字列でない・空白か制御文字を含む | `Entries.bad_values` に、項目名と原因 `Cause.unreadable` の組を入れる |
 | `_parse_entries` | どれにも当たらない | `Entries.keys` に入れる |
 
-`read_key` は、`Entries.keys` に今の接続先があればそれを使い、`bad_values` にあれば「空」か「読めない」で止まる。`set_key`・`remove_key` は、`bad_names` か `bad_values` が 1 つでもあれば書かない。
+`_parse_entries` が値の原因まで決めるので、`read_key` と `key_status` は同じ判定結果を使い、JSON を別に検査しない。`read_key` は、`Entries.keys` に今の接続先があればそれを使い、`bad_values` にあれば、そこに入っている原因（「空」か「読めない」）で止まる。`key_status` は、`bad_values` の項目を表示用の接続先と原因（「空」か「形が違う」）で出す。`key_status` に渡すのは `Entries` の項目名と原因だけで、キーの値と元の不正な値は渡さない。
+
+`set_key`・`remove_key` が書くかどうかは、次の表で決める。指定した接続先の値だけが使えない場合は、その値を置き換えるか消しても、ほかの接続先のキーは失われない。そのため、この場合だけは書く。
+
+| ファイルの状態 | `set_key` | `remove_key` |
+| --- | --- | --- |
+| ファイル全体が読めない・項目名の重複がある | 書かずに止まる | 書かずに止まる |
+| 指定した接続先以外に、`bad_values` か `bad_names` の項目がある | 書かずに止まる | 書かずに止まる |
+| 指定した接続先の値だけが `bad_values` にある | その項目を新しいキーで置き換える。ほかの項目はそのまま残す | その項目を消す。ほかの項目はそのまま残す |
+| どれにも当たらない | 置くか置き換える | 消すか、項目が無ければ偽 |
+
+壊れたファイルの直し方: ファイル全体が読めないときと、ほかの接続先の項目の形が違うときは、NDF は書き換えない。直さずに書けば、ほかの接続先のキーを黙って消すためである。停止理由では、次の手順を案内する。キーの値は出さない。
+
+1. `ndf tickets key status` で、外れている項目（表示用の接続先と原因）と形の違う項目名の件数を確かめる
+2. エディタで `~/.config/ndf/redmine.json` を開き、重複した項目名や形の違う項目を直す。直し方が分からなければ、ファイルを本人だけが読める別の名前（例: `redmine.json.broken`）へ移す
+3. ファイルを移したときは、`REDMINE_URL=<接続先> ndf tickets key set` で接続先ごとにキーを置き直す。移したファイルから、ほかの接続先のキーを取り出して置き直せる
 
 ### 内部のデータと定数
 
@@ -179,7 +199,7 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 | `Cause` | 型（`StrEnum`） | 同上 | `missing`・`too_open`・`unreadable`・`empty` |
 | `Refusal` | 型（`NamedTuple`） | 同上 | `cause: Cause`、`path: Optional[Path]`、`condition: str`、`fix: Optional[str]`（直すコマンド） |
 | `KeyFileError` | 型（例外） | 同上 | `refusal: Refusal` を持つ |
-| `Entries` | 型（`NamedTuple`） | 同上 | `keys: dict[str, str]`、`bad_values: tuple[str, ...]`、`bad_names: int` |
+| `Entries` | 型（`NamedTuple`） | 同上 | `keys: dict[str, str]`、`bad_values: dict[str, Cause]`（項目名から原因 `empty` か `unreadable`）、`bad_names: int` |
 | `KeyStatus` | 型（`NamedTuple`） | 同上 | `rows: tuple[StatusRow, ...]`、`bad_names: int`、`refusal: Optional[Refusal]` |
 
 ### 並行と排他
@@ -210,10 +230,10 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `read_key` | 2 つの接続先を持つファイルから今の接続先のキーを返す | 末尾の `/` や大文字のホストの違う `REDMINE_URL` でも同じ項目を読む | 無い・権限が広い（`.config` が `0775`）・リンク・ACL・壊れた JSON・オブジェクトでない・重複・空の各場合に `Cause` と理由が合い、理由にキーの値が無い |
-| `set_key` | 新しい接続先を足し、ほかの項目を残す。作ったディレクトリが `0700`、ファイルが `0600` | 同じ接続先へもう一度打つと置き換わる | ほかの項目の形が違う・重複・一時ファイルの ACL で書かずに止まり、一時ファイルが残らない |
-| `remove_key` | 指定の項目だけが消える | 項目が無ければファイルを変えずに偽 | 書かずに止まる場合は `set_key` と同じ |
-| `key_status` | 接続先ごとに表示用の形で並ぶ | 形の違う項目名は件数だけ | 権限の外れを一覧に出す |
+| `read_key` | 2 つの接続先を持つファイルから今の接続先のキーを返す | 末尾の `/` や大文字のホストの違う `REDMINE_URL` でも同じ項目を読む | 無い・権限が広い（`.config` が `0775`）・リンク・ACL・壊れた JSON・オブジェクトでない・重複・空・型違いの各場合に `Cause` と理由が合い、理由にキーの値が無い。空文字は「空」、数の値は「読めない」になる。壊れた JSON と重複の理由に `set` の案内が無く、直し方の手順がある |
+| `set_key` | 新しい接続先を足し、ほかの項目を残す。作ったディレクトリが `0700`、ファイルが `0600` | 同じ接続先へもう一度打つと置き換わる。指定した接続先の値だけが空か型違いのファイルで、その項目が置き換わり、ほかの項目が前と同じ値で残る | ほかの項目の形が違う・重複・壊れた JSON・一時ファイルの ACL で書かずに止まり、ファイルが前と同じ中身で、一時ファイルが残らない |
+| `remove_key` | 指定の項目だけが消える | 項目が無ければファイルを変えずに偽。指定した接続先の値だけが型違いなら、その項目だけが消える | 書かずに止まる場合は `set_key` と同じ |
+| `key_status` | 接続先ごとに表示用の形で並ぶ | 形の違う項目名は件数だけ。空文字の項目は「空」、型違いの項目は「形が違う」で出る | 権限の外れを一覧に出す。出力に元の不正な値が無い |
 | `_rewrite_keys` | ロックを取った後に読む | A がロックを持つ間に始めた B は、A の入れ替えの後の中身を読む | `os.replace` の失敗で一時ファイルが消える |
 
 ## ACL の確かめ
@@ -226,17 +246,22 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `open_private` | `plugins/ndf/src/ndf/adapters/redmine_key.py` | 新設 | `(rules: Sequence[DirRule], create: bool) -> int` | `/` からホームの親までを確かめ、ホームから `rules` の順に `O_NOFOLLOW \| O_DIRECTORY` と `dir_fd` で 1 階層ずつ開いて確かめ、最後のディレクトリの記述子を返す |
-| `has_acl` | 同上 | 新設 | `(fd: int, default: bool) -> bool` | 開いた記述子にアクセスの ACL（`default` なら継承の指定の ACL も）があるかを返す |
+| `open_private` | `plugins/ndf/src/ndf/adapters/redmine_key.py` | 新設 | `(rules: Sequence[DirRule], create: bool) -> int` | `_open_home` が返したホームの記述子を基準に、`rules` の順に `O_NOFOLLOW \| O_DIRECTORY` と `dir_fd` で 1 階層ずつ開いて確かめ、最後のディレクトリの記述子を返す |
+| `has_acl` | 同上 | 新設 | `(fd: int, default: bool) -> bool` | 開いた記述子に、本人以外へ権限を足しうる ACL（`default` なら継承の指定の ACL も）があるかを返す。確かめられなければ `KeyFileError(unreadable)` |
 | `_check_file` | 同上 | 新設 | `(fd: int, shown: Path) -> None` | 開いたファイルが通常のファイルで、持ち主が自分で、`0o077` のビットが無く、ACL が無いことを確かめる |
-| `_check_ancestors` | 同上 | 新設 | `(home: Path) -> None` | `/` からホームの親までの各階層が、持ち主が自分か root で、グループかほかの利用者が書き込めるなら sticky ビットを持つことを確かめる |
+| `_open_home` | 同上 | 新設 | `() -> int` | `/` を `O_DIRECTORY` で開き、そこから `os.path.realpath(home_dir())` の各階層を `O_NOFOLLOW \| O_DIRECTORY` と `dir_fd` で 1 階層ずつ開く。開いた各階層を `os.fstat` で確かめ、ホームの記述子を返す |
 
 - `open_private`
   - 事前条件: `rules` は設計書の表の並び（キーのファイルなら `.config`・`.config/ndf`、記録なら `.local`・`.local/state`・`.local/state/ndf`・`redmine`・`plans` か `launch`）
   - 事後条件: 返した記述子のディレクトリと、そこまでの各階層が表の条件を満たす。呼び出し元が記述子を閉じる
   - 副作用: `create` が真なら、無い階層を `os.mkdir(名前, 0o700, dir_fd=親)` で作り、作った後に開いて確かめる
+- `_open_home`
+  - 事後条件: `/` からホームまでの各階層は、確かめたその記述子を基準に次の階層を開いたものである。パスから開き直す処理は無い。ホームの親までの各階層は、持ち主が自分か root で、グループかほかの利用者が書き込めるなら sticky ビットを持つ。ホームは「ホームディレクトリ」の規則を満たす
+  - 副作用: 途中の記述子は、次の階層を開いた後に閉じる
 - `has_acl`
   - 副作用: macOS では `ctypes` で libc を読み込む。外部のコマンドを起動しない
+
+確かめた階層とキーを読み書きする階層を一致させるため、`/` からホームまでも、ホームから下と同じく記述子を基準に開く。これまでの案の `_check_ancestors(home) -> None` は `os.stat` でパスを調べるだけで、開いた記述子を返さなかった。この設計では `_open_home` に置き換え、`open_private` はその記述子だけを使う。ホームのパスに `/home` → `/usr/home` のようなリンクが含まれうるので、`realpath` で解決したパスを 1 階層ずつ開く。解決の後にリンクへ差し替えられた階層は `O_NOFOLLOW` の `ELOOP` で止まる。
 
 ### 異常系の処理
 
@@ -244,19 +269,26 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 | --- | --- | --- | --- | --- | --- | --- |
 | `open_private` | 原因「無い」 | 階層が無く `create` が偽 | `os.open` の `FileNotFoundError` | 呼び出し元へ返す | 呼び出し元の文 | 開いた記述子を閉じる。再実行できる |
 | `open_private` | 原因「権限が広い」 | シンボリックリンク（`ELOOP`）、持ち主が違う、ビットが広い、ACL がある | `os.open` の `OSError(ELOOP)`、`os.fstat`、`has_acl` | 呼び出し元へ返す | パス・条件・直すコマンド（例: `chmod g-w /home/<利用者>/.config`） | 開いた記述子を閉じる。直して打ち直せる |
-| `_check_ancestors` | 原因「権限が広い」 | 上の階層の持ち主が他人か、sticky ビット無しで書き込める | `os.stat` | 呼び出し元へ返す | パスと条件。直すコマンドは出さない（root の管理する階層のため） | 再実行できる |
-| `has_acl` | 確かめられない | macOS で関数を読み込めない、`errno` が `ENOENT` 以外 | `ctypes` の呼び出し | 呼び出し元へ返す（原因「読めない」） | 「ACL を確かめられない（<パス>）」 | 再実行できる |
+| `_open_home` | 原因「権限が広い」 | 上の階層の持ち主が他人か、sticky ビット無しで書き込める。解決した後の階層がリンクに差し替えられた | `os.open` の `OSError(ELOOP)`、`os.fstat` | 呼び出し元へ返す | パスと条件。直すコマンドは出さない（root の管理する階層のため） | 開いた記述子を閉じる。再実行できる |
+| `has_acl` | 確かめられない | macOS で関数を読み込めない、`errno` が `ENOENT` 以外。Linux で NFSv4 などの別の形式の ACL の属性がある | `ctypes` の呼び出し、`os.listxattr` | 呼び出し元へ返す（原因「読めない」） | 「ACL を確かめられない（<パス>）」と、ACL を確かめられるファイルシステムのホームで使うか、環境変数 `REDMINE_API_KEY` で渡すよう案内する | 再実行できる |
 | `has_acl` | Linux で拡張属性を読めない | `os.listxattr` の `ENOTSUP` | `os.listxattr` | ACL 無しとして続ける | 無し | — |
 
 Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決めた。拡張属性を持たないファイルシステム（一部の tmpfs・overlay）は POSIX ACL も持てないため、ACL が付いていることは無い。`ENOTSUP` 以外の `OSError` は「確かめられない」とする。
+
+NFSv4 では、ACL は POSIX ACL の属性ではなく `system.nfs4_acl` の属性で見える（[Linux の NFS クライアント実装](https://github.com/torvalds/linux/blob/master/fs/nfs/nfs4proc.c)）。NFSv4 の ACL はモードのビットと別に読み取りを許せるので、POSIX ACL の属性だけを見ると、ほかの利用者が読めるファイルを見逃す。そこで、Linux では POSIX ACL 以外の ACL の属性（下の `FOREIGN_ACL_XATTRS`）があれば、中身を解釈せずに「確かめられない」とし、キーも接続先の値も使わない。NFSv4 の ACL はモードのビットだけのファイルにも付くので、NFSv4 のホームの利用者は、この変更ではキーのファイルを使えない。代わりに環境変数のキーで今までどおり使える（設計書の「未確認のまま残ること」）。
 
 ### 分岐の条件と結果
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `has_acl` | `sys.platform` が `linux` | `os.listxattr(fd)` に `system.posix_acl_access`（`default` なら `system.posix_acl_default` も）があれば真 |
-| `has_acl` | `sys.platform` が `darwin` | `acl_get_fd_np(fd, ACL_TYPE_EXTENDED)` が `NULL` で `errno == ENOENT` なら偽、`NULL` でなければ `acl_free` して真、ほかは確かめられない |
+| `has_acl` | `sys.platform` が `linux`・`FOREIGN_ACL_XATTRS` のどれかがある | 確かめられない |
+| `has_acl` | `sys.platform` が `linux`・上に当たらない | `os.listxattr(fd)` に `system.posix_acl_access`（`default` なら `system.posix_acl_default` も）があれば真 |
+| `has_acl` | `sys.platform` が `darwin`・`acl_get_fd_np(fd, ACL_TYPE_EXTENDED)` が `NULL` で `errno == ENOENT` | 偽 |
+| `has_acl` | `sys.platform` が `darwin`・ACL を得た | `acl_get_entry` で項目を順に読み、`acl_get_tag_type` が `ACL_EXTENDED_ALLOW` の項目が 1 つでもあれば真、拒否（`ACL_EXTENDED_DENY`）の項目だけなら偽。最後に `acl_free` する。途中の関数が失敗すれば確かめられない |
+| `has_acl` | `sys.platform` が `darwin`・ほかの失敗 | 確かめられない |
 | `has_acl` | ほかの OS | 確かめられない |
+
+macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた。macOS の標準のホームディレクトリは、最初から `group:everyone deny delete` という拒否だけの ACL を持つ。ACL の有無だけで判定すると、macOS の利用者は標準の状態で必ず「権限が広い」で止まる。拒否の項目は、モードのビットが許す権限を狭めるだけで、本人以外に権限を足さない。そのため、許可の項目（`ACL_EXTENDED_ALLOW`）だけを外れとして扱う。ホームに限らず、すべての階層とファイルに同じ判定を使う。Linux の POSIX ACL は許可の項目しか持たないので、属性があれば外れとする今の判定のままでよい。
 
 ### 内部のデータと定数
 
@@ -266,6 +298,9 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 | `KEY_RULES` | 定数 | 同上 | `.config`（`0o022`）・`ndf`（`0o077`、継承の ACL も見る） |
 | `STATE_RULES` | 定数 | 同上 | `.local`・`state`・`ndf`（`0o022`）・`redmine`（`0o077`、継承の ACL も見る） |
 | `ACL_TYPE_EXTENDED` | 定数 | 同上 | `0x00000100`（macOS の `sys/acl.h`） |
+| `ACL_EXTENDED_ALLOW`・`ACL_EXTENDED_DENY` | 定数 | 同上 | `1`・`2`（macOS の `sys/acl.h` の `acl_tag_t`） |
+| `ACL_FIRST_ENTRY`・`ACL_NEXT_ENTRY` | 定数 | 同上 | `0`・`-1`（macOS の `sys/acl.h`。`acl_get_entry` の項目の指定） |
+| `FOREIGN_ACL_XATTRS` | 定数 | 同上 | `system.nfs4_acl`・`system.nfs4_dacl`・`system.nfs4_sacl`・`system.richacl`・`system.cifs_acl`・`system.cifs_ntsd`（中身を解釈しない ACL の属性） |
 
 ホームディレクトリの規則（持ち主が自分か root、`0o022`）は、`open_private` が `rules` の前に必ず当てる。
 
@@ -275,15 +310,15 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 | --- | --- | --- | --- |
 | `has_acl` | `domains/entry/place.py` の `/bin/ls -lde` | `grep -rn "ls\", \"-lde\|-lde" plugins/ndf/src/ndf` | 使わない（設計書の方式の比較の表） |
 | `open_private`・`_check_file` | `core/places.py` の `read_checkout_id`（`O_NOFOLLOW` で開く） | `grep -rn "O_NOFOLLOW" plugins/ndf/src/ndf` | 使えない。最後のファイルだけを `O_NOFOLLOW` で開き、途中の階層を確かめない |
-| `_check_ancestors` | 無し | `grep -rn "S_ISVTX" plugins/ndf/src/ndf` | 該当なし |
+| `_open_home` | 無し | `grep -rn "S_ISVTX" plugins/ndf/src/ndf` | 該当なし |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `open_private` | 一時ディレクトリのホームで、作って開いた記述子を返す | `umask 002` で作っても `0700` になる。共用の `.local/state/ndf` が `0755` でも通る | 途中がリンク・持ち主が違う・グループから書ける各場合に、パスと直すコマンドが理由にある |
-| `has_acl` | 差し替えた `os.listxattr` が ACL の名前を返せば真 | `ENOTSUP` で偽 | 差し替えた libc の読み込みの失敗と `EINVAL` で確かめられない。外部のコマンドを起動しない |
-| `_check_ancestors` | `/tmp` の sticky ビットを許す | — | sticky の無いグループ書き込みの階層で止まる |
+| `has_acl` | 差し替えた `os.listxattr` が ACL の名前を返せば真 | `ENOTSUP` で偽。差し替えた libc が拒否の項目（`group:everyone deny delete` に当たる）だけを返せば偽 | 差し替えた `os.listxattr` が `system.nfs4_acl` を返すと確かめられない。差し替えた libc が許可の項目を 1 つ含めば真。libc の読み込みの失敗・`EINVAL`・`acl_get_entry` の失敗で確かめられない。外部のコマンドを起動しない |
+| `_open_home` | `/tmp` の sticky ビットを許す。差し替えた `os.open` の呼び出しが、どれも前の階層の記述子を `dir_fd` に持つ | ホームのパスにリンクを含む場合は、解決した後のパスを開く | sticky の無いグループ書き込みの階層で止まる。解決した後の階層がリンクなら `ELOOP` で止まる |
 
 ## キーを持つかを答える処理
 
@@ -297,6 +332,7 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 | --- | --- | --- | --- | --- |
 | `held_key` | `plugins/ndf/src/ndf/adapters/redmine.py` | 変更 | `() -> Optional[str]`（変えない） | `NDF_AI_CHILD` があれば `None`。無ければ環境変数のキー、無ければ `REDMINE_URL` の接続先でキーのファイルを 1 度だけ読み、得た値を、記録に出すときに伏せる値の一覧（`run_log.add_secret`）に加えて返す |
 | `key_refusal` | 同上 | 新設 | `() -> Optional[Refusal]` | 直前の `held_key` で得られなかった原因を返す |
+| `key_endpoint` | 同上 | 新設 | `() -> Optional[str]` | `held_key` がキーのファイルから選んだキーについて、選ぶときに使ったそろえた接続先を返す。環境変数のキーとキーを持たないときは `None` |
 | `no_key_reason` | 同上 | 変更 | `() -> str`（変えない） | 原因ごとの文と `ndf tickets key set` の案内を返す。「`command claude`」の案内を出さない |
 | `keyed_start_hint` | 同上 | 削除 | — | 呼ぶ所を `no_key_reason` へ向ける |
 
@@ -330,13 +366,16 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `_held` | モジュールの変数 | `plugins/ndf/src/ndf/adapters/redmine.py` | `None`（`take_key` が入れる。今のまま） |
-| `_looked` | モジュールの変数 | 同上 | `None`。判定の結果（`str` か `Refusal`）を覚える |
+| `_looked` | モジュールの変数 | 同上 | `None`。判定の結果を覚える。キーのファイルから得たときは `FileKey`、環境変数のキーは `str`、得られなかったときは `Refusal` |
+| `FileKey` | 型（`NamedTuple`） | 同上 | `endpoint: str`（選ぶときに使ったそろえた接続先）、`key: str` |
+
+キーのファイルのキーは、選んだ接続先と組で覚える。同じプロセスの中で、文脈（`context_of` に渡す `env`）が読む接続先と、`held_key` がキーを選んだプロセスの環境の `REDMINE_URL` が違うことがある。組で覚えておけば、`client_of` は `Client` を作る前に、送り先（`endpoint_key(ctx.cfg.endpoint)`）と `key_endpoint()` が一致するかを確かめられる。一致しなければ、キーを送らずに止まる（「停止理由を出す所」の `client_of`）。環境変数のキーは、利用者が送り先を決めて入れた値なので、今のとおり接続先と組にしない。
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `held_key` | ファイルのキーを返し、伏せる値に加わる | 2 回呼んでもファイルを 1 回しか開かない（差し替えた `read_key` の呼び出しの数） | マーカーがあると、環境変数のキーとファイルの両方があっても `None` で、ファイルを開かない |
+| `held_key` | ファイルのキーを返し、伏せる値に加わる。`key_endpoint()` が選んだそろえた接続先を返す | 2 回呼んでもファイルを 1 回しか開かない（差し替えた `read_key` の呼び出しの数）。環境変数のキーでは `key_endpoint()` が `None` | マーカーがあると、環境変数のキーとファイルの両方があっても `None` で、ファイルを開かない |
 | `no_key_reason` | 原因ごとに `ndf tickets key set` の案内がある | — | 文に「`command claude`」とキーの値が無い |
 
 ## Redmine の REST API の部品
@@ -378,9 +417,19 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `context_of` | `plugins/ndf/src/ndf/domains/tickets/context.py` | 変更 | シグネチャは変えない | `tracker.kind_of(main) != tracker.REDMINE` なら `ConfigError` で止まる |
-| `user_config_dirs` | 同上 | 変更 | `(env: Mapping[str, str], scan_roots: Sequence[Path]) -> tuple[Path, ...]` | `redmine_key.home_dir()` の `.claude`・`.codex` と、`CLAUDE_CONFIG_DIR`・`CODEX_HOME` が指す場所のうち、リンクを解決した後に `scan_roots` の下に無いものだけを返す |
+| `user_config_dirs` | 同上 | 変更 | `(env: Mapping[str, str], scan_roots: Sequence[Path], upward_dirs: Sequence[Path]) -> tuple[Path, ...]` | `redmine_key.home_dir()` の `.claude`・`.codex` と、`CLAUDE_CONFIG_DIR`・`CODEX_HOME` が指す場所のうち、下の「検査から外す条件」を満たすものだけを、解決する前の絶対パスで返す |
+| `_config_hits` | `plugins/ndf/src/ndf/domains/tickets/read.py` | 変更 | シグネチャは変えない | 検査するディレクトリを飛ばすのは、解決する前の絶対パスが `user_dirs` のどれかと同じときだけにする。リンクを解決した先が一致しても飛ばさない |
 
-`user_config_dirs` に引数 `scan_roots` を足すのは、決定 9 の「検査の範囲の下に無いと確かめる」を関数の中で行うためである。`context_of` は `scan_roots_of` の結果を渡す。`TicketsContext.endpoint_id` は `values.endpoint_key` を呼ぶよう向け直すだけで、シグネチャを変えない。
+`user_config_dirs` に引数 `scan_roots` と `upward_dirs` を足すのは、決定 9 の「検査の範囲の下に無いと確かめる」を関数の中で行うためである。`project_defines` は `scan_roots` の下と、`upward_dirs` の各ディレクトリの `.claude`・`.codex` の両方を検査するので、両方を範囲として渡す。`context_of` は `scan_roots_of` の結果と `upward` を渡す。`TicketsContext.endpoint_id` は `values.endpoint_key` を呼ぶよう向け直すだけで、シグネチャを変えない。
+
+検査から外す条件は、次のとおりである。元の場所とリンクの解決先を、2 つの検査範囲で同じに扱う。
+
+| 候補 | 利用者の設定とみなす（検査から外す）条件 |
+| --- | --- |
+| ホームの `.claude`・`.codex` | 解決した後のパスが、`scan_roots` のどれの下にも無く、ホーム以外の `upward_dirs` の `.claude`・`.codex` の解決した後のパスとも一致しない |
+| `CLAUDE_CONFIG_DIR`・`CODEX_HOME` が指す場所 | 上と同じ条件に加え、解決する前のパスも `scan_roots` の下に無い |
+
+`_config_hits` は、これまでリンクの解決先が利用者の設定の候補に一致すると、元のディレクトリごと飛ばしていた。この設計では、解決する前の絶対パスが候補と同じときだけ飛ばす。リポジトリの `.claude` を環境変数の候補と同じ場所へのリンクにしても、そのディレクトリは検査される。環境変数の候補は、リポジトリの設定で値を変えられるため、一致しただけでプロジェクトの設定を外す理由にしない。ホームが `upward_dirs` に含まれるとき（リポジトリがホームの下にあるとき）は、ホームの `.claude` の解決する前のパスが候補と同じなので、今のとおり利用者の設定として飛ばす。
 
 ### 異常系の処理
 
@@ -394,7 +443,8 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `context_of` | Redmine のリポジトリで文脈を作る | — | `github` と未設定で `ConfigError` |
-| `user_config_dirs` | 差し替えた `home_dir` の `.claude`・`.codex` を返す | `HOME` を書き換えても結果が変わらない | `CLAUDE_CONFIG_DIR` をリポジトリの中へ向けると外れる。`~/.claude` がリポジトリの中へのリンクだと外れる |
+| `user_config_dirs` | 差し替えた `home_dir` の `.claude`・`.codex` を返す | `HOME` を書き換えても結果が変わらない。リポジトリがホームの下にあっても、リンクでないホームの `.claude` は返す | `CLAUDE_CONFIG_DIR` をリポジトリの中へ向けると外れる。`~/.claude` がリポジトリの中か、ホーム以外の上の階層の `.claude` へのリンクだと外れる |
+| `_config_hits` | 候補と同じパスのディレクトリを飛ばす | — | リポジトリの `.claude` が `CLAUDE_CONFIG_DIR` の指す場所へのリンクでも検査する。上の階層の `.claude` が候補へのリンクでも検査する |
 
 ## キーの登録のコマンド
 
@@ -407,28 +457,34 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `main` | `plugins/ndf/src/ndf/domains/tickets/cli.py` | 変更 | `(argv: list[str]) -> int`（変えない） | `argv[0] == "key"` なら `key_main(argv[1:])` を返し、ほかは今のとおり |
-| `key_main` | 同上 | 新設 | `(argv: list[str]) -> int` | `set`・`remove`・`status` を受け、`NDF_AI_CHILD` のあるプロセスでは `set`・`remove` を断る。接続先は `REDMINE_URL` だけから、キーは標準入力だけから受ける |
-| `_read_key_input` | 同上 | 新設 | `(stdin: TextIO) -> str` | 端末なら `getpass.getpass` で表示せずに問い、ほかは 1 行を読む。前後の改行を除く |
+| `key_main` | 同上 | 新設 | `(argv: list[str]) -> int` | `set`・`remove`・`status` を受け、`NDF_AI_CHILD` のあるプロセスでは `set`・`remove` を断る。`set`・`remove` は接続先を `REDMINE_URL` だけから受けて確かめる。`status` は `REDMINE_URL` を読まず、無くても通る。キーは標準入力だけから受ける |
+| `_read_key_input` | 同上 | 新設 | `(stdin: TextIO) -> str` | 端末なら表示を止めて問い、止められなければ読まずに止まる。端末でなければ 1 行を読む。前後の改行を除く |
 
 - `key_main`
   - 事前条件: 無し（リポジトリの外でも打てる）
   - 副作用: `set_key`・`remove_key` を通してキーのファイルを書く
-- 引数のパーサーは `--url` も `--key` も持たない。受け付けない引数は argparse の誤り（終了コード 2）になる
+- 引数は argparse で読まない。`argv` がちょうど `["set"]`・`["remove"]`・`["status"]` のどれか（と `-h`・`--help`）でなければ、入力値を引用しない決まった文「`ndf tickets key` は `set`・`remove`・`status` だけを受け、ほかの引数を受け付けない。キーは標準入力、接続先は `REDMINE_URL` で渡す」を標準エラーへ出し、終了コード 2 を返す。argparse の誤りは、不明なオプションと値を標準エラーに引用するので、利用者が誤って `--key <値>` を打つと、キーが標準エラーの収集先に残るためである
+- `_read_key_input` は、端末のとき、`warnings.catch_warnings()` の下で `getpass.GetPassWarning` を例外に変えてから `getpass.getpass` を呼ぶ。Python の `getpass` は、端末の表示を止められないと `GetPassWarning` を出し、表示したまま入力を読み続ける。警告を例外に変えると、読み始める前に止まる。止まったときは「端末の表示を止められないので、キーを読まずに止まった。キーはパイプかファイルのリダイレクトで標準入力から渡す」と出す。文にキーは含まれない（まだ読んでいない）
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `key_main` | AI からの `set`・`remove` | `NDF_AI_CHILD` がある | 関数の先頭 | 止める | 「キーの登録と削除は利用者が打つ」。`stopped` | ファイルを変えない |
-| `key_main` | 接続先が無いか形に合わない | `REDMINE_URL` が無い、`endpoint_problem` が条件の名前を返す | 関数の中 | 止める | 入力元と条件の名前。値は出さない。`stopped` | ファイルを変えない |
+| `key_main` | 引数の誤り | 受け付けない引数（`--key`・`--url` を含む） | 関数の先頭 | 止める | 入力値を引用しない決まった文を標準エラーへ。終了コード 2 | ファイルを変えない |
+| `key_main`（`set`・`remove` だけ） | 接続先が無いか形に合わない | `REDMINE_URL` が無い、`endpoint_problem` が条件の名前を返す | 関数の中 | 止める | 入力元と条件の名前。値は出さない。`stopped` | ファイルを変えない |
+| `_read_key_input` | 表示を止められない | 端末の設定を変えられない（`GetPassWarning`） | `getpass` の警告 | 読まずに止める | 「端末の表示を止められないので、キーを読まずに止まった」と標準入力で渡す案内。`stopped` | ファイルを変えない |
 | `_read_key_input` | 空のキー・空白か制御文字を含む | 入力の誤り | 関数の中 | 止める | 「キーが空か、空白・制御文字を含む」。`stopped` | ファイルを変えない |
+
+`status` は全部の項目を出す操作なので（設計書の決定 6）、接続先を確かめない。`REDMINE_URL` の無いシェルからも、登録の一覧を確かめられる。
 | `key_main` | `KeyFileError` | `set_key`・`remove_key` の失敗 | 呼んだ所 | 止める | `Refusal` の文。`stopped` | 直して打ち直せる |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `key_main` | リポジトリの外の作業ディレクトリで、`NDF_FACTORY_RUN` があっても `set` が通る | `status` は `NDF_AI_CHILD` があっても通る。`remove` で項目が無ければ「無い」 | `NDF_AI_CHILD` で `set`・`remove` を断る。`--url` で argparse の誤り。出力にキーの値が無い |
+| `key_main` | リポジトリの外の作業ディレクトリで、`NDF_FACTORY_RUN` があっても `set` が通る | `status` は `NDF_AI_CHILD` があっても通る。`status` は `REDMINE_URL` が無くても、形に合わない値があっても通る。`remove` で項目が無ければ「無い」 | `NDF_AI_CHILD` で `set`・`remove` を断る。`--url <値>`・`--key <架空のキー>` で終了コード 2 になり、標準エラーに渡した値が無い。出力にキーの値が無い |
+| `_read_key_input` | 端末でない標準入力から 1 行を読む | — | 差し替えた `getpass` が `GetPassWarning` を出すと、標準入力を読まずに止まる |
 | `main` | `key` 以外は今のとおり `open_context()` を通る | — | `key` で `open_context()` を呼ばない（差し替えて確かめる） |
 
 ## AI の起動
@@ -448,19 +504,28 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 - `agents.py` の `_start`（相手役と修正担当）
 - 委譲の `domains/settings/delegate_run_cli.py`（`NDF_AI_CHILD=1` を足して CLI へ置き換える）
 
-後者は設計書の「設計の結果」の触るファイルに無いので、実装の前に設計書へ足す必要がある。Claude Code を起動する `claude.py` は、列の値が空なので変えない。Claude Code の行は空の配列、Codex の行は `["-c", "shell_environment_policy.set.NDF_AI_CHILD=\"1\""]` にする。agy と kiro は、シェルのコマンドの環境を絞る設定があるかを確かめていない。そのため、本体の環境に入れるだけの空の配列にする。設計書の「未確認のまま残ること」の Codex の行と同じく、実装のときに確かめる。
+後者と、下の `claude.py` は、設計書の「設計の結果」の触るファイルに足した。Codex の行は `["-c", "shell_environment_policy.set.NDF_AI_CHILD=\"1\""]` にする。agy と kiro は、シェルのコマンドの環境を絞る設定があるかを確かめていない。そのため、本体の環境に入れるだけの空の配列にする。設計書の「未確認のまま残ること」の Codex の行と同じく、実装のときに確かめる。
+
+Claude Code は、本体の環境に入れたマーカーを、設定の `env` が上書きしうる。Claude Code はリポジトリの `.claude/settings.json`・`.claude/settings.local.json` の `env` を、子の環境より後から重ねる（今の `account_effective.effective_env` も同じ順で重ねる）。リポジトリの設定が `NDF_AI_CHILD` を空にすれば、AI の打つ `ndf` は利用者のキーで Redmine へ接続する。そこで、Claude Code にも次の 2 つを足し、`claude.py` を変える（設計書の「設計の結果」の触るファイルに足す）。
+
+1. 起動の引数の `--settings` の JSON に `{"env": {"NDF_AI_CHILD": "1"}}` を入れる。`claude.py` は既に `--settings` で `enabledPlugins` を渡す（`plugin_args`）ので、同じ JSON オブジェクトに `env` を足し、`--settings` を 2 つにしない。外す登録が無く `--settings` を付けていなかったときも、`env` だけの `--settings` を付ける。`--settings` の層はプロジェクトとローカルの設定より後に重なるので、リポジトリの設定では上書きできない。表 `runtimes` の Claude Code の行の `child_marker_args` は、この `env` の項目を表す値（`{"settings_env": {"NDF_AI_CHILD": "1"}}`）にし、`claude.py` が `--settings` の JSON に合わせる
+2. 起動の直前に、組み立てた引数に `--settings` がちょうど 1 つで、その JSON の `env.NDF_AI_CHILD` が `"1"` かを確かめる。呼び出し元から別の `--settings` が渡されて 1 つにまとめられないときは、AI を起動せずに「NDF_AI_CHILD を設定で守れないので、NDF が起動する AI を起動できない」と出して止まる
+
+`--settings` より後に重なるのは、管理の設定（マシンの管理者が置く）と、組織のサーバーから配る設定だけである。どちらもリポジトリを変更できる人には変えられないので、要求の「含まない」（同じ利用者や管理者の権限での操作）として扱い、確かめない。`account_effective.effective_env` で適用後の値を確かめる案は採らない。`effective_env` は `domains/relay` にあり、`adapters/claude.py` から読むと依存の向き（`domains` → `adapters`）に反するためである。保証できない場合に起動しないのは、マーカーの無い AI が利用者のキーで接続すると、受け入れ条件 11 に反するためである。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `marker_args` | 列が無い | ランタイムを足したときの入れ忘れ | 関数の中と、表の規約の検査 | 止める（起動しない） | 「<ランタイム> にマーカーの届け方が無い」。`stopped` | 表を直す |
+| `claude.py` の起動 | `--settings` の JSON にマーカーを入れられない | 呼び出し元が別の `--settings` を渡した | 起動の直前の確かめ | 止める（起動しない） | 「NDF_AI_CHILD を設定で守れない」。`stopped` | 呼び出し元を直す |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `marker_args` | Codex の起動の引数に `shell_environment_policy.set.NDF_AI_CHILD` がある | Claude Code は空 | 列の無い行で止まる。表のどの行も列を持つ |
+| `marker_args` | Codex の起動の引数に `shell_environment_policy.set.NDF_AI_CHILD` がある | Claude Code の `--settings` の JSON が 1 つで、`enabledPlugins` と `env.NDF_AI_CHILD` の両方を持つ | 列の無い行で止まる。表のどの行も列を持つ |
+| `claude.py` の起動 | リポジトリの `.claude/settings.json` の `env` が `NDF_AI_CHILD` を空にしても、起動の引数の `--settings` の層が後に重なる（`account_effective.effective_env` をテストの中で使い、適用後の値が `"1"` になることを確かめる） | — | 呼び出し元が別の `--settings` を渡すと、起動せずに止まる |
 
 ## 計画の接続先の記録
 
@@ -473,16 +538,21 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `plan_store_key` | `plugins/ndf/src/ndf/adapters/redmine_key.py` | 新設 | `(checkout_id: str, plan_id: str) -> str` | 2 つを `\0` でつないだ文字列の SHA-256 の 16 進を返す |
-| `plan_lock` | 同上 | 新設 | `(store_key: str) -> ContextManager[None]` | `plans/<保存キー>.lock` に `fcntl.flock(LOCK_EX)` を取り、区間を出るときに放す |
-| `read_plan_endpoint` | 同上 | 新設 | `(store_key: str) -> Optional[PlanEndpoint]` | 記録を確かめて読み、接続先と状態（仮・確定）を返す。無ければ `None` |
-| `write_plan_endpoint` | 同上 | 新設 | `(store_key: str, endpoint: str, settled: bool) -> None` | 一時ファイル経由で記録を書く |
-| `drop_plan_endpoint` | 同上 | 新設 | `(store_key: str) -> None` | 記録とロックのファイルを消す |
+| `plan_lock` | 同上 | 新設 | `(store_key: str) -> ContextManager[None]` | `plans/<保存キー>.lock` を開いて `fcntl.flock(LOCK_EX)` を取り、取った記述子とその名前のファイルが同じ実体かを確かめる。違えば閉じて開き直す。区間を出るときに放す |
+| `read_plan_endpoint` | 同上 | 新設 | `(store_key: str) -> Optional[str]` | 記録を確かめて読み、そろえた接続先を返す。無ければ `None` |
+| `write_plan_endpoint` | 同上 | 新設 | `(store_key: str, endpoint: str) -> None` | 一時ファイル経由で記録を書く |
+| `drop_plan_endpoint` | 同上 | 新設 | `(store_key: str) -> None` | 記録を消し、続けてロックのファイルを消す |
 
 - `write_plan_endpoint`・`drop_plan_endpoint`
   - 事前条件: 呼び出し元が `plan_lock` の区間の中にいる
   - 副作用: `.local/state/ndf/redmine/plans` を `0700` で作りうる
+- `plan_lock`
+  - 手順: (1) `plans` の記述子を基準に `<保存キー>.lock` を `O_CREAT | O_NOFOLLOW` で開き、`_check_file` で確かめる。(2) `LOCK_EX` を取る。(3) `os.fstat(記述子)` と `os.stat(名前, dir_fd=plans, follow_symlinks=False)` の `st_dev`・`st_ino` を比べる。名前が無いか実体が違えば、記述子を閉じて (1) へ戻る
+  - 事後条件: 区間の中では、その名前のロックのファイルを持つのは 1 つの処理だけである
 
 `\0` でつなぐのは、詳細設計で決めた。区切りの `\0` は、チェックアウト ID（32 桁の 16 進）にも計画 ID にも現れない字であるためである。
+
+ロックを保持したまま `drop_plan_endpoint` がロックのファイルを消すと、同じ実体のロックを待っていた処理は、消えた実体のロックを得る。続いて名前から新しく作った処理は、別の実体のロックを得る。そのままでは 2 つの処理が同時に区間へ入る。そこで、`plan_lock` はロックを取った後に、名前が今も同じ実体を指すかを確かめ、違えば取り直す。消えた実体のロックを得た処理は、名前が無いか別の実体を指すので取り直し、新しい実体のロックの順番に並ぶ。こうすれば、役目を終えたロックのファイルを片付けても、区間に入る処理は 1 つに保たれる。ロックのファイルは中身を持たないので、記録だけを消してロックのファイルを残す案もある。その案では、終わった計画の数だけ空のファイルが残るので採らない。
 
 ### 異常系の処理
 
@@ -496,15 +566,14 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `PlanEndpoint` | 型（`NamedTuple`） | `plugins/ndf/src/ndf/adapters/redmine_key.py` | `endpoint: str`、`settled: bool` |
-| 記録の本文 | JSON | `.local/state/ndf/redmine/plans/<保存キー>.json` | `{"endpoint": "<そろえた形>", "settled": true}` |
+| 記録の本文 | JSON | `.local/state/ndf/redmine/plans/<保存キー>.json` | `{"endpoint": "<そろえた形>"}` |
 
 ### 並行と排他
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 同じ計画への 2 つの `ndf lanes start` | 計画の接続先の記録と計画の状態 | `plan_lock` の区間の中で、記録の確定と計画の状態の変更を行う | 強制終了で「仮」が残ると、次の `start` が無いものとして決め直す |
-| 片付けと再開 | 記録 | 片付けも `plan_lock` を取る | どちらかが先に終わる。片付けが先なら再開は決め直す |
+| 同じ計画への 2 つの `ndf lanes start` | 計画の接続先の記録と計画の状態 | `plan_lock` の区間の中で、記録の書き込みと計画の状態の変更を行う | 記録と計画の対応は「計画の開始と再開と耐久ワークフローの起動」の「記録と計画の対応」で決める |
+| 片付けと再開 | 記録とロックのファイル | 片付けも `plan_lock` を取り、区間の中で記録とロックのファイルを消す | 待っていた再開は、ロックを取った後に実体の違いに気づいて取り直す。片付けが先なら再開は決め直す |
 
 ### 既存の部品の再利用
 
@@ -519,32 +588,74 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `plan_store_key` | 同じ組で同じ値 | 同じ計画 ID と違うチェックアウト ID で違う値 | — |
-| `read_plan_endpoint`・`write_plan_endpoint` | 書いた値を読む。ファイルが `0600` | 「仮」と「確定」を読み分ける | グループに読める・持ち主が違う・ACL・階層がリンクの各場合に値を使わない |
-| `plan_lock` | 2 つ目の取得が 1 つ目を放すまで待つ | — | ロックのファイルが確かめに外れると止まる |
+| `read_plan_endpoint`・`write_plan_endpoint` | 書いた値を読む。ファイルが `0600` | 無ければ `None` | グループに読める・持ち主が違う・ACL・階層がリンクの各場合に値を使わない |
+| `plan_lock` | ロックを取った後に実体を比べ、同じなら区間に入る | 差し替えた `os.stat` が 1 回目に別の実体（または `FileNotFoundError`）を返すと、記述子を閉じて開き直し、2 回目で区間に入る | ロックのファイルが確かめに外れると止まる |
+| `drop_plan_endpoint` | 記録とロックのファイルが消える | 記録が無くてもロックのファイルを消す | — |
+
+`plan_lock` のテストは、実際のロックの待ちと子プロセスを使わない。`fcntl.flock` と `os.stat` を差し替え、同じプロセスの中で、取る順序と、実体が違ったときに取り直す分岐を確かめる。
 
 ## 計画の開始と再開と耐久ワークフローの起動
 
 満たす決定: 決定 5・8、受け入れ条件 2・3・12
 
-分け方の理由: 開始の前処理（`_fix_plan_endpoint`）を `_dispatch` から呼ぶ。接続先は、計画の状態を変えるトランザクション（`COMMANDS[a.action]`）の前に決め、トランザクションの後に確定させる。この 2 つを 1 つのロックの区間に入れるためである。`_cmd_run` は入口で記録を読むだけにし、`run.advance` には触れない。
+分け方の理由: 開始の前処理（`_fix_plan_endpoint`）を `_dispatch` から呼ぶ。接続先は、計画の状態を変えるトランザクション（`COMMANDS[a.action]`）の前に決めて書く。この 2 つを 1 つのロックの区間に入れるためである。`_cmd_run` は入口で記録を読むだけにし、`run.advance` には触れない。記録を消す処理（`_drop_finished_endpoint`）は、接続先を最後に使う処理が終わった後に呼ぶ。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_fix_plan_endpoint` | `plugins/ndf/src/ndf/progress/plan/cli.py` | 新設 | `(a: argparse.Namespace, where: run.Where) -> ContextManager[None]` | Redmine のリポジトリなら、`plan_lock` を取り、設計書の決定 5 の表のとおり接続先を決めて「仮」で書き、区間の正常な終わりで「確定」にし、例外で終われば自分が作った記録を消す。ほかの管理先では何もしない |
+| `_fix_plan_endpoint` | `plugins/ndf/src/ndf/progress/plan/cli.py` | 新設 | `(a: argparse.Namespace, where: run.Where) -> ContextManager[None]` | Redmine のリポジトリなら、`plan_lock` を取り、下の「記録と計画の対応」で記録を読み分け、設計書の決定 5 の表のとおり接続先を決めて、トランザクションの前に記録を書く。区間が例外で終われば、この呼び出しが書いた記録を消す。ほかの管理先では何もしない |
 | `_dispatch` | 同上 | 変更 | シグネチャは変えない | `start` のとき、トランザクションを `_fix_plan_endpoint` の区間の中で行う |
-| `_cmd_run` | 同上 | 変更 | シグネチャは変えない | Redmine の計画なら、最初に記録を読み、「確定」の接続先で `os.environ["REDMINE_URL"]` を置き換え、記録が無いか「仮」なら `REDMINE_URL` を消す |
-| 計画の終わりの処理 | `progress/plan/run.py` の完了・中止を確定する所（設計書の「設計の結果」に無い。実装の前に設計書へ足す） | 変更 | シグネチャは変えない | 完了か中止を確定した後、`plan_lock` の下で `drop_plan_endpoint` を呼ぶ |
+| `_plan_endpoint` | 同上 | 新設 | `(where: run.Where, plan: str) -> PlanEndpointState` | `read_checkout_id` と `plan_lock` の下で記録を読み、「ある（接続先）」「無い」「読めない（`Refusal`）」のどれかを返す。チェックアウト ID が無ければ「無い」 |
+| `_cmd_run` | 同上 | 変更 | シグネチャは変えない | Redmine の計画なら、最初に `_plan_endpoint` を呼ぶ。「ある」なら `os.environ["REDMINE_URL"]` をその値で置き換えて続ける。「無い」か「読めない」なら、耐久ワークフローを起動せずに、結果の符号 `endpoint_unrecorded` で止まる |
+| `_ensure_keeper` | 同上 | 変更 | シグネチャは変えない | Redmine の計画で `_plan_endpoint` が「ある」でなければ、見守りプロセスを起動せずに、`--resume` の案内を `warnings` へ足す。計画が終わっていれば `_drop_finished_endpoint` を呼ぶ |
+| `_drop_finished_endpoint` | 同上 | 新設 | `(where: run.Where, plan: str) -> None` | `plan_lock` の下で計画の状態を読み、下の「記録を消す時点」に当たれば `drop_plan_endpoint` を呼ぶ |
+| `keep.run` の結果の分類 | `plugins/ndf/src/ndf/progress/plan/keep.py` | 変更 | シグネチャは変えない | 耐久ワークフローが `endpoint_unrecorded` で終わったら、起動し直さずに見守りを終える |
 
 - `_fix_plan_endpoint`
   - 事前条件: `start` の引数の確かめ（`_check_start`）を通っている
-  - 事後条件: 区間を正常に出たとき、記録は「確定」で、計画の状態の変更も確定している
-  - 副作用: 記録とロックのファイルを書く
+  - 事後条件: 区間を正常に出たとき、記録があり、計画の状態の変更もコミットしている。区間が例外で終わったとき、この呼び出しが新しく書いた記録は無い
+  - 副作用: 記録とロックのファイルを書く。チェックアウト ID が無ければ作る
 
-計画の保存キーは、`places.read_checkout_id(where.cwd)` と `plan_id(where.repo, 計画の名前)` から作る。計画の名前は、`--resume` なら引数、計画のファイルなら `read_inputs` で読んだ `name` である。`_check_start` の後に読み、`a` に置いて `_cmd_create` と共有する。
+計画の保存キーは、チェックアウト ID と `plan_id(where.repo, 計画の名前)` から作る。計画の名前は、`--resume` なら引数、計画のファイルなら `read_inputs` で読んだ `name` である。`_check_start` の後に読み、`a` に置いて `_cmd_create` と共有する。
 
-計画の記録を片付けるコマンドは、設計書の「設計の結果」で「計画の片付け」とだけ書かれている。今のコードでは場所を確かめられなかった（`grep -rn "record_dir(" plugins/ndf/src/ndf` で、`.ndf/parallel/<計画>/` を消す処理は見つからない）。そのため、片付けで `drop_plan_endpoint` を呼ぶ場所は実装のときに決める。無ければ、計画の終わりの処理だけで消える。
+チェックアウト ID の扱いは、呼ぶ所で分ける。今の `ndf lanes start` の保存先の準備は ID を発行せず、`places.read_checkout_id` は未発行なら `None` を返すためである。
+
+| 呼ぶ所 | 使う関数 | ID が無いとき |
+| --- | --- | --- |
+| `_fix_plan_endpoint`（新しく始める・再開する） | `places.checkout_id(where.cwd)`（無ければ作る） | 作ってから保存キーを作る。新しいチェックアウトの最初の計画でも止まらない |
+| `_cmd_run`・`_ensure_keeper`・`_drop_finished_endpoint`・レーンの `_launch_endpoint` | `places.read_checkout_id` | 記録が「無い」として扱う。共通の値で代用しない。代用すると別のチェックアウトの計画と接続先を共有するためである |
+
+記録と計画の対応: 記録は、計画の状態を変えるトランザクションの前に書く。これまでの案は、コミットの後に「仮」を「確定」へ書き換えていた。その案では、コミットの直後の強制終了や書き換えの失敗で、開始済みの計画に「仮」の記録が残り、再開が別の接続先を選びえた。この設計では「仮」と「確定」を設けず、記録が有効かを計画の保存先と合わせて決める。
+
+| 記録 | 計画の保存先に計画がある（`store.read_machine` が値を返す） | 扱い |
+| --- | --- | --- |
+| ある | ある | 有効。記録の値を使う |
+| ある | 無い | 古い記録（書いた後、コミットの前に強制終了した）。`_fix_plan_endpoint` は無いものとして決め直し、上書きする |
+| 無い | ある | この変更より前に始めた計画か、片付けた計画。`_fix_plan_endpoint` はシェルの値で決めて書く |
+| 無い | 無い | 新しい計画。`_fix_plan_endpoint` はシェルの値で決めて書く |
+
+障害が起きた時点ごとの結果は次のとおりである。
+
+| 障害の時点 | 残る状態 | 次の `ndf lanes start` |
+| --- | --- | --- |
+| 記録を書く前（書き込みの失敗を含む） | 記録も計画の状態も変わらない | 前と同じに決める |
+| 記録を書いた後、コミットの前の例外 | `_fix_plan_endpoint` が自分の書いた記録を消す | 前と同じに決める |
+| 記録を書いた後、コミットの前の強制終了（新しい計画） | 記録だけがあり、計画は無い | 古い記録として決め直す |
+| 記録を書いた後、コミットの前の強制終了（再開） | 記録があり、計画は前の状態のまま | 記録を有効として使う。記録の値は、同じ計画の再開のためにシェルの値を確かめて書いたものである |
+| コミットの後 | 記録と計画の両方がある | 記録の値を使う |
+
+`PlanEndpointState` は `_plan_endpoint` の結果の型（`NamedTuple`）で、`endpoint: Optional[str]`（「ある」のときの接続先）と `refusal: Optional[Refusal]`（「読めない」のときの理由）を持つ。どちらも `None` なら「無い」である。
+
+記録を消す時点: 接続先を最後に使うのは、耐久ワークフローが計画の終わりを処理し終えたときである。中止は `progress/plan/cli.py` の `_cmd_stop` が `stop_plan` で状態を変えるが、その時点では実行中のレーンが残り、耐久ワークフローが後から中止をレーンへ届ける。届けるためにレーンを起動し直すことがあり、そのときも接続先が要る。そのため、状態を変えた時点では消さない。
+
+| 計画の終わり方 | 記録を消す所 | 条件 |
+| --- | --- | --- |
+| 完了 | `_cmd_run` の終わり（`run.advance` が返った後）の `_drop_finished_endpoint` | 計画が完了の状態で、耐久ワークフローが正常に終わった |
+| 中止 | 同上 | 計画が中止の状態で、耐久ワークフローが中止をすべてのレーンへ届け終えて正常に終わった。`cancel_failed` で終わったときは、`ndf lanes run` の打ち直しで使うので消さない |
+| 見守りプロセスが止まっている間に終わった計画 | 後で打たれた `ndf lanes` のコマンドの `_ensure_keeper` の `_drop_finished_endpoint` | 計画が完了か中止の状態で、計画のレーンの行がすべて終わりの状態（`lane.DONE_STATES`）にあり、見守りプロセスが動いていない |
+
+計画の記録を片付けるコマンドは、設計書の「設計の結果」で「計画の片付け」とだけ書かれている。今のコードでは場所を確かめられなかった（`grep -rn "record_dir(" plugins/ndf/src/ndf` で、`.ndf/parallel/<計画>/` を消す処理は見つからない）。片付けのコマンドが見つかれば、そこからも `_drop_finished_endpoint` を呼ぶ。見つからなくても、上の表の 3 つの経路で消える。
 
 ### 異常系の処理
 
@@ -553,32 +664,40 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 | `_fix_plan_endpoint` | 記録が無く、`REDMINE_URL` が無い・形に合わない・設定の `url` と違う | 利用者の環境 | 関数の中 | 止める（`model.Refused`） | 入力元と条件の名前、表示用の形。`stopped` | 記録も計画の状態も変えない。直して打ち直せる |
 | `_fix_plan_endpoint` | 記録があり、`REDMINE_URL` が記録と違う | 別の接続先のシェル | 関数の中 | 止める | 両方の表示用の形と「別の計画として始める」案内 | 同上 |
 | `_fix_plan_endpoint` | `KeyFileError` | 保存先の階層が確かめに外れる | `open_private` | 止める | パスと `chmod g-w` の案内 | 計画の状態を変える前に止まる |
-| `_fix_plan_endpoint` | 区間の中のトランザクションが例外 | 計画の状態の変更の失敗 | 区間の `except` | 自分が作った記録を消し、例外をそのまま返す | 元の例外の文 | 前からの記録は残す |
-| `_cmd_run` | 記録が無いか「仮」 | この変更より前に始めた計画、強制終了 | 関数の先頭 | `REDMINE_URL` を消して続ける | Redmine を読み書きする所で「この計画は接続先を記録していない。`REDMINE_URL` を設定して `ndf lanes start --resume <計画>` を打つ」 | `--resume` の後に続けられる |
-| `_cmd_run` | `KeyFileError` | 記録が確かめに外れる | 関数の先頭 | `REDMINE_URL` を消して続ける | 同上に、外れたパスと条件を添える | 直して続けられる |
+| `_fix_plan_endpoint` | 区間の中のトランザクションが例外 | 計画の状態の変更の失敗 | 区間の `except` | この呼び出しが書いた記録を消し、例外をそのまま返す | 元の例外の文 | 前からの記録は残す |
+| `_cmd_run` | 記録が無い・読めない・チェックアウト ID が無い | この変更より前に始めた計画、片付けた計画、記録の確かめの外れ | 関数の先頭 | 耐久ワークフローを起動せずに止まる。環境変数のキーがあっても同じ | 「この計画は接続先を記録していない（読めない）。`REDMINE_URL` を設定して `ndf lanes start --resume <計画>` を打つ」。読めないときは外れたパスと条件を添える。`stopped`（符号 `endpoint_unrecorded`） | `--resume` が記録を書き、その後処理が見守りプロセスを起動する。利用者が `run` を打ち直す必要は無い |
+| `_ensure_keeper` | 同上 | 同上 | 関数の中 | 見守りプロセスを起動しない | 同じ案内を `warnings` に足す | 同上 |
+
+記録の欠落と破損は、キーの有無より先に、Redmine を使う入口（耐久ワークフローの起動とレーンの起動）で止める。`held_key` は環境変数のキーを `REDMINE_URL` より先に返し、`no_key_reason` は計画の記録の理由を知らない。キーを読む所まで進めると、利用者にはキーの再登録か `REDMINE_URL` の不足が案内され、`--resume` で直ることが伝わらないためである。
 
 ### 分岐の条件と結果
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `_fix_plan_endpoint` | 管理先が Redmine でない | 何もしない。`REDMINE_URL` を記録しない |
-| `_fix_plan_endpoint` | 記録が無いか「仮」・`REDMINE_URL` が確かめを通る | シェルの値を「仮」で書き、区間の終わりで「確定」 |
-| `_fix_plan_endpoint` | 記録が「確定」・`REDMINE_URL` 無し | 記録の値で進む |
-| `_fix_plan_endpoint` | 記録が「確定」・`REDMINE_URL` が同じ形 | 記録の値で進む |
-| `_fix_plan_endpoint` | 記録が「確定」・`REDMINE_URL` が違う形 | 止まる |
+| `_fix_plan_endpoint` | 有効な記録が無い（「記録と計画の対応」）・`REDMINE_URL` が確かめを通る | シェルの値をトランザクションの前に書く |
+| `_fix_plan_endpoint` | 有効な記録がある・`REDMINE_URL` 無し | 記録の値で進む |
+| `_fix_plan_endpoint` | 有効な記録がある・`REDMINE_URL` が同じ形 | 記録の値で進む |
+| `_fix_plan_endpoint` | 有効な記録がある・`REDMINE_URL` が違う形 | 止まる |
+| `_cmd_run`・`_ensure_keeper` | `_plan_endpoint` が「ある」 | 記録の値で続ける |
+| `_cmd_run`・`_ensure_keeper` | `_plan_endpoint` が「無い」か「読めない」 | 耐久ワークフローも見守りプロセスも起動しない |
 
 ### 並行と排他
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| `ndf lanes start` と見守りプロセスが起動した `_cmd_run` | 記録 | `_cmd_run` はロックを取らずに読み、「仮」を使わない | `_cmd_run` は「確定」の後にしか起動されない |
+| `ndf lanes start` と、見守りプロセスの起動し直し・別の `ndf lanes` コマンドの `_ensure_keeper`・前景の `ndf lanes run` | 記録 | `_cmd_run` と `_ensure_keeper` も `_plan_endpoint` で `plan_lock` を取ってから読む。`start` が書いている途中の記録は読まない | `start` が先なら記録の値で起動する。`_cmd_run` が先で記録が無ければ、耐久ワークフローを起動せずに止まり、見守りプロセスも終わる。後から `start --resume` が記録を書き、その後処理が見守りプロセスを起動するので、利用者は再開を打ち直さない |
+| 耐久ワークフローの終わりと、別の `_ensure_keeper` | 記録 | どちらも `_drop_finished_endpoint` で `plan_lock` を取る | 先に消した側の後は、もう一方が記録の無いことを確かめて何もしない |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_fix_plan_endpoint` | 新しい計画で記録が「確定」になる | 「仮」だけが残った状態から決め直す。同じ計画のファイルを渡した `start` も、記録があれば再開として扱う | 並べた 2 つの `start` の後の側が違う接続先で止まる。状態の変更の失敗で、作った記録が残らない。GitHub Issues のリポジトリで記録しない |
-| `_cmd_run` | 別の `REDMINE_URL` のシェルから打っても記録の値を使う | — | 記録が無いと `REDMINE_URL` が消える |
+| `_fix_plan_endpoint` | 新しい計画で、コミットの後に記録がある | 記録だけがあり計画が無い状態から、別の `REDMINE_URL` で決め直す（コミットの前の強制終了）。記録と計画がある状態で、記録の値を使う（コミットの後の強制終了）。同じ計画のファイルを渡した `start` も、記録があれば再開として扱う。チェックアウト ID が無い新しいチェックアウトで、ID を作って記録する | 並べた 2 つの `start` の後の側が違う接続先で止まる。記録の書き込みの失敗で、計画の状態が変わらない。状態の変更の失敗で、作った記録が残らない。GitHub Issues のリポジトリで記録しない |
+| `_cmd_run` | 別の `REDMINE_URL` のシェルから打っても記録の値を使う | 計画が完了で正常に終わると記録が消え、`cancel_failed` では残る | 記録が無い・読めない・チェックアウト ID が無いと、環境変数のキーがあっても耐久ワークフローを起動せず `endpoint_unrecorded` で止まり、案内に `--resume` がある |
+| `_ensure_keeper` | 記録があれば今のとおり見守りプロセスを起動する | 見守りプロセスが動かず、終わった計画のレーンの行がすべて終わりの状態なら記録を消す | 記録が無ければ見守りプロセスを起動せず、`warnings` に `--resume` の案内がある |
+| `keep.run` | — | — | 耐久ワークフローが `endpoint_unrecorded` で終わると、起動し直さずに見守りを終える |
+| `_cmd_stop` | 中止の状態を確定しても記録を消さない | — | — |
 
 ## レーンの起動の値
 
@@ -599,70 +718,111 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `write_launch_values` | `plugins/ndf/src/ndf/adapters/redmine_key.py` | 新設 | `(values: LaunchValues) -> LaunchHandle` | 時刻と乱数から識別子を作り、`launch/<識別子>.json` を `0600` で書き、そのファイルに `LOCK_SH` を取った記述子を持つ `LaunchHandle` を返す |
-| `peek_launch_values` | 同上 | 新設 | `(ident: str) -> LaunchValues` | 確かめて読む。消さない（ハブの照合が使う） |
-| `take_launch_values` | 同上 | 新設 | `(ident: str) -> LaunchValues` | 同じディレクトリの別の名前へ `os.rename` で移してから読み、読んだ後に消す |
-| `drop_launch_values` | 同上 | 新設 | `(ident: str) -> None` | ファイルを消す。無ければ何もしない |
-| `sweep_launch_values` | 同上 | 新設 | `(referenced: Callable[[str], bool]) -> int` | `launch/` のファイルのうち、`LOCK_EX` を待たずに取れて（要求元が終わっている）、`referenced(識別子)` が偽のものを消し、消した数を返す |
-| `_launch_endpoint` | `plugins/ndf/src/ndf/domains/relay/cli.py` | 新設 | `(action: str, name: str, cwd: Path, plan: Optional[str], entry: Optional[Mapping[str, Any]]) -> Optional[LaunchValues]` | 起動先が Redmine のリポジトリなら、設計書の決定 5 の表のとおり接続先を決め、確かめた `LaunchValues` を返す。Redmine でなければ `None` |
-| `_hub` | 同上 | 変更 | シグネチャは変えない | `_launch_endpoint` が値を返せば `write_launch_values` で書き、新しい種別の要求に識別子だけを載せる。`submit` が答えずに終わり、要求のファイルを消せたら `drop_launch_values` を呼ぶ |
-| `_adopt_launch_values` | 同上 | 新設 | `(ident: Optional[str], name: str, cwd: Path) -> Optional[str]` | `ident` があれば取り出して対象を照合し、`os.environ["REDMINE_URL"]` を置き換える。`ident` が無く `NDF_RELAY_SPAWNED` があれば `REDMINE_URL` を消す。失敗なら理由を返す |
-| `_run` | 同上 | 変更 | シグネチャは変えない | ラッパーの状態を書く前に `_adopt_launch_values` を呼び、理由が返れば起動の失敗として終わる |
-| `_launch_matches` | `plugins/ndf/src/ndf/domains/relay/hub.py` | 新設 | `(req: Mapping[str, Any], entries: Mapping[str, Mapping[str, Any]]) -> Optional[str]` | 新しい種別の要求なら、`peek_launch_values` で読んだ対象を要求の対象と登録簿の項目に照らし、食い違えば理由を返す |
-| `handle` | 同上 | 変更 | シグネチャは変えない | 新しい 3 つの種別を受け、`spawn`・`restart` へ渡す |
-| `spawn`・`restart` | 同上 | 変更 | シグネチャは変えない | 対象を止める前に `_launch_matches` を呼び、断れば `drop_launch_values` を呼ぶ。登録簿の項目に世代（`launch_gen`）を書く |
+| `write_launch_values` | `plugins/ndf/src/ndf/adapters/redmine_key.py` | 新設 | `(hub_key: str, values: LaunchValues) -> LaunchHandle` | 時刻と乱数から識別子を作る。`launch/<ハブの保存キー>/` に一時の名前で `0600` のファイルを書き、その記述子に `LOCK_SH` を取ってから、`<識別子>.json` の名前で公開する。記述子を持つ `LaunchHandle` を返す |
+| `peek_launch_values` | 同上 | 新設 | `(ident: str) -> LaunchValues` | 識別子の形を確かめ、`launch` のディレクトリの記述子を基準に確かめて読む。消さない（ハブの照合が使う） |
+| `bind_launch_name` | 同上 | 新設 | `(ident: str, name: str) -> None` | 名前を省いた起動で、ハブが割り当てた名前をファイルの `name` に書く。同じディレクトリの一時ファイル経由で入れ替える |
+| `take_launch_values` | 同上 | 新設 | `(ident: str) -> LaunchValues` | 識別子の形を確かめ、同じディレクトリの `<識別子>.taken` へ `os.rename` で移してから、移したファイルに `LOCK_SH` を取って読み、読んだ後に消す |
+| `drop_launch_values` | 同上 | 新設 | `(ident: str) -> None` | 識別子の形を確かめ、`<識別子>.json` と `<識別子>.taken` のうち、持ち主が自分の通常のファイルだけを消す。無ければ何もしない |
+| `sweep_launch_values` | 同上 | 新設 | `(hub_key: str, referenced: Callable[[str], bool]) -> int` | `launch/<ハブの保存キー>/` のファイル（`.json` と `.taken`）のうち、`LOCK_EX` を待たずに取れて、`referenced(識別子)` が偽のものを消し、消した数を返す |
+| `hub_store_key` | 同上 | 新設 | `(hub_dir: Path) -> str` | ハブの状態ディレクトリの解決した後のパスの SHA-256 の先頭 16 文字を返す |
+| `_launch_endpoint` | `plugins/ndf/src/ndf/domains/relay/cli.py` | 新設 | `(action: str, name: Optional[str], cwd: Path, plan: Optional[str], entry: Optional[Mapping[str, Any]]) -> Optional[LaunchValues]` | 起動先が Redmine のリポジトリなら、設計書の決定 5 の表のとおり接続先を決め、確かめた `LaunchValues` を返す。`name` は省いた起動では `None` のまま書く。Redmine でなければ `None` |
+| `_hub` | 同上 | 変更 | シグネチャは変えない | `_launch_endpoint` が値を返せば `write_launch_values` で書き、新しい種別の要求に識別子だけを載せる。`submit` が時間切れで終わり、要求が未処理と確定したときだけ `drop_launch_values` を呼ぶ。`ls` では、ハブの排他を待たずに取れたときだけ `sweep_launch_values` を呼ぶ |
+| `_adopt_launch_values` | 同上 | 新設 | `(ident: Optional[str], expected: LaunchTarget) -> Optional[str]` | `ident` があれば取り出し、ファイルの対象を `expected` と照合し、`os.environ["REDMINE_URL"]` を置き換える。`ident` が無く `NDF_RELAY_SPAWNED` があれば `REDMINE_URL` を消す。失敗なら、値を含まない理由を返す |
+| `_run` | 同上 | 変更 | シグネチャは変えない | `--launch-values` を受ける。ラッパーの状態を書く前に `_adopt_launch_values` を呼ぶ。理由が返れば、既存の判定で断るときと同じく今回の起動の終わりの記録（`stopped`）に理由を書いて終わる |
+| `_parser`・`OWN_OPTIONS` | 同上 | 変更 | — | `run` のパーサーに `--launch-values` を足し、`OWN_OPTIONS["run"]` にも足す。足さないと、`_split_claude_args` が未登録のオプションの手前に `--` を挿入し、識別子が Claude Code の引数へ回る |
+| `submit` | `plugins/ndf/src/ndf/domains/relay/hub.py` | 変更 | シグネチャは変えない | 時間切れのとき、`requests-v2/<要求 ID>.json` の `unlink` が成功すれば「未処理」、`FileNotFoundError` なら「ハブが引き受けた」と区別して返す。引き受けた後は、結果を書かせないために `<要求 ID>.claimed` を消すだけにする |
+| `drain` | 同上 | 変更 | シグネチャは変えない | 要求を処理する前に、ハブの排他の下で `<要求 ID>.json` を `<要求 ID>.claimed` へ `os.rename` で移して引き受ける。移せなければ処理しない。処理の後、`.claimed` が残っていれば結果を書いて消す。排他を取った直後に残っている `.claimed`（前のハブが処理の途中で終わった）は、失敗の結果を書いて消す。最後に `sweep_launch_values` を呼ぶ |
+| `_launch_matches` | 同上 | 新設 | `(req: Mapping[str, Any], entries: Mapping[str, Mapping[str, Any]], name: str) -> Optional[str]` | 新しい種別の要求なら、`peek_launch_values` で読んだ対象を、要求の対象・ハブが決めた名前・登録簿の項目に照らし、食い違えば理由を返す |
+| `launch_base_kind` | 同上 | 新設 | `(kind: str) -> str` | 新しい種別を、同じ起動の種類の今の種別へ対応づける（`LAUNCH_BASE_KINDS`）。今の種別はそのまま返す |
+| `handle` | 同上 | 変更 | シグネチャは変えない | `launch_base_kind` で振り分け、新しい 3 つの種別を `spawn`・`restart` へ渡す |
+| `_carries_cap`・`spawn` の置き換えの判定・席の照合 | 同上 | 変更 | シグネチャは変えない | 種別の比較をすべて `launch_base_kind(kind)` で行う |
+| `spawn`・`restart` | 同上 | 変更 | シグネチャは変えない | 名前を決めた後、対象を止める前に `_launch_matches` を呼び、断れば `drop_launch_values` を呼ぶ。名前を省いた起動では、照合の後に `bind_launch_name` で割り当てた名前を書く。登録簿の項目に世代（`launch_gen`）を書く |
 | `_launch` | 同上 | 変更 | シグネチャは変えない | 識別子があれば `ndf relay run` の引数に `--launch-values <識別子>` を足す。tmux の起動か `_confirm` が失敗すれば `drop_launch_values` を呼ぶ |
-| `spawn_env` | 同上 | 変更 | シグネチャは変えない | 返す環境から `REDMINE_URL` を外す |
-| `drain` | 同上 | 変更 | シグネチャは変えない | 要求を処理し終えた後、ハブの排他の下で `sweep_launch_values` を呼ぶ |
+| `spawn_env` | 同上 | 変更 | シグネチャは変えない | 返す環境から `REDMINE_URL` を外す。`NDF_RELAY_PLAN` は計画が無くても空の値で必ず入れ、tmux のサーバーに残った別の計画名で上書きされないようにする |
 
 - `write_launch_values`
-  - 事後条件: 返した `LaunchHandle` を閉じるまで、`sweep_launch_values` はそのファイルを消さない
-  - 副作用: `.local/state/ndf/redmine/launch` を `0700` で作りうる
+  - 事後条件: 返した `LaunchHandle` を閉じるまで、`sweep_launch_values` はそのファイルを消さない。`<識別子>.json` の名前が見えた時点で、ファイルには既に `LOCK_SH` が掛かっている（一時の名前のファイルは `sweep_launch_values` の対象にしない）
+  - 副作用: `.local/state/ndf/redmine/launch/<ハブの保存キー>` を `0700` で作りうる
 - `take_launch_values`
-  - 事後条件: 同じ識別子で 2 つのプロセスが取り出しても、1 つだけが値を得る
-- `_launch_endpoint` の計画の保存キーは、`places.read_checkout_id(cwd)` と `progress.plan.plan_id(command.repo_id(cwd), plan)` から作る
+  - 事後条件: 同じ識別子で 2 つのプロセスが取り出しても、1 つだけが値を得る。取り出しの途中で終わったときは `<識別子>.taken` が残り、`sweep_launch_values` が回収する
+- `_launch_endpoint` の計画の保存キーは、`places.read_checkout_id(cwd)` と `progress.plan.plan_id(command.repo_id(cwd), plan)` から作る。チェックアウト ID が無ければ、計画の記録が無いものとして止まる
+
+識別子の形と扱い: 識別子は `<ハブの保存キー 16 桁の 16 進>-<time.time_ns() の 20 桁>-<secrets.token_hex(8) の 16 桁>` で、`LAUNCH_IDENT` の正規表現に完全に一致するものだけを受け付ける。ハブの要求の保存先は信頼しないので、`peek`・`take`・`drop`・`bind` は最初に形を確かめ、外れればファイルに触れずに「識別子の形が違う」で断る。形を確かめた識別子から、ハブの保存キーの部分でディレクトリを決める。開くのは、`open_private` で開いた `launch/<ハブの保存キー>` の記述子を基準にした `<識別子>.json` と `<識別子>.taken` だけで、パスの文字列では開かない。消す前には `os.stat(名前, dir_fd=…, follow_symlinks=False)` で、持ち主が自分の通常のファイルかを確かめ、外れれば消さない。識別子を拒むこと（形の確かめ）と、消してよいファイルかを確かめることを分けるので、照合に失敗した識別子を削除の処理へ渡しても、起動の値のファイル以外は動かない。
+
+起動の値のファイルの管理の範囲は、ハブと同じにする。`launch/` は OS の利用者につき 1 つだが、ハブの排他と要求の保存先（`requests-v2`）は、`NDF_STATE_HOME`・`XDG_STATE_HOME` で選んだ状態の保存先ごとに別である。そのまま 1 つの `launch/` を片付けると、別の状態の保存先のハブが処理中の要求のファイルまで消しうる。そこで、要求を書くハブの状態ディレクトリから `hub_store_key` を求め、`launch/<ハブの保存キー>/` に置く。`sweep_launch_values` は、自分のハブの保存キーのディレクトリだけを片付ける。
+
+ハブの引き受け: 今の `hub.drain` は、要求を読んで処理した後に要求のファイルを消す。そのため、要求元が時間切れで `unlink` に成功しても、ハブが処理していないとは限らない。この設計では、ハブが処理を始める前に `.claimed` へ移して引き受け、移せたときだけ処理する。要求元の `unlink` とハブの `rename` は、どちらか一方だけが成功する。
+
+| 要求元の時間切れの `unlink` | 意味 | 起動の値のファイルを消す側 |
+| --- | --- | --- |
+| 成功 | ハブは引き受けていない。この要求は処理されない | 要求元 |
+| `FileNotFoundError` | ハブが引き受けた（処理中か処理済み） | 要求元は消さない。ハブ（照合で断った・起動に失敗した）か、取り出した `ndf relay run` が消す。どちらでもなければ取り残しとして `sweep_launch_values` が消す |
+
+ハブが引き受けた後に要求元が起動の値のファイルを消すと、ハブが旧レーンを止めた後で引き継ぎのファイルが無くなり、後継も立たない。この契約はそれを防ぐ。旧版のハブは `*.json` だけを読み、`.claimed` を作らないので、新しい種別の要求を「知らないリクエスト」と断る今の振る舞いは変わらない。
+
+新旧の種別の対応: 新しい種別は、ハブの中のどの判定でも、同じ起動の種類の今の種別として扱う。上限の引き継ぎ（`_carries_cap`）・席の照合・既存のレーンの置き換えの判定は、すべて `launch_base_kind` の結果で比べる。
+
+| 新しい種別 | 対応する今の種別 | 要求元 |
+| --- | --- | --- |
+| `SPAWN_LAUNCH`（`spawn-launch`） | `HELD_SPAWN`（`spawn-held`） | `ndf relay spawn`（置き換えでない） |
+| `REPLACE_LAUNCH`（`replace-launch`） | `REPLACE`（`replace`） | `ndf relay spawn --replace` |
+| `RESTART_LAUNCH`（`restart-launch`） | `restart` | `ndf relay restart` |
+
+名前を省いた起動: `ndf relay spawn` は `--name` を省ける。省いたときは、要求元が `LaunchValues.name` を `None` で書き、ハブが排他の下で `_spawn_admitted` で名前を割り当てる。ハブは割り当てた名前で照合し、`bind_launch_name` でファイルの `name` に書いてから、`--name <割り当てた名前>` で `ndf relay run` を起動する。`ndf relay run` はファイルの `name` と自分の `--name` の一致を求める。`name` が `None` のまま残ったファイルは、取り出しで断る。
+
+今回の起動の値: `_adopt_launch_values` は、照合する値を `LaunchTarget`（`name`・`cwd`・`plan`）として明示的に受け取る。`_run` は、`name` を `--name`、`cwd` を起動した作業ディレクトリの解決した後のパス、`plan` を環境の `NDF_RELAY_PLAN`（空なら `None`）から作る。ハブの `spawn_env` が `NDF_RELAY_PLAN` を計画の有無によらず必ず入れるので、tmux のサーバーに別の計画名が残っていても、今回の起動の値で照合できる。計画外の起動では、ファイルの `plan` も `None` で、両方が `None` のときに一致とみなす。
+
+起動に失敗した理由の受け渡し: 起動の値を取り出せないとき、`_run` はラッパーの状態を書かない。ただし、`_confirm` が期限まで待たないよう、既存の判定で断るときと同じく、今回の起動の終わりの記録（`stopped`）に値を含まない理由（「起動の値のファイルが無い」「対象が違う」など）を書いてから終わる。`_confirm` はこの記録を `ended` として読み、期限を待たずに要求元へ理由を返す。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_launch_endpoint` | 接続先が決まらない | 計画の記録が無いか「仮」、要求元の `REDMINE_URL` が無い・形に合わない・設定の `url` と違う | 関数の中 | 止める（要求を書かない） | 入力元と条件の名前、表示用の形。`stopped` | 何も書かない。直して打ち直せる |
+| `_launch_endpoint` | 計画の接続先が決まらない | 計画のレーンで、計画の記録が無い・読めない・チェックアウト ID が無い | 関数の中 | 止める（要求を書かない）。環境変数のキーがあっても同じ | `_cmd_run` と同じ `--resume` の案内。読めないときは外れたパスと条件を添える。`stopped` | 何も書かない。`--resume` の後に続けられる |
+| `_launch_endpoint` | 接続先が決まらない | 計画の外の起動で、要求元の `REDMINE_URL` が無い・形に合わない・設定の `url` と違う | 関数の中 | 止める（要求を書かない） | 入力元と条件の名前、表示用の形。`stopped` | 何も書かない。直して打ち直せる |
 | `_hub` | 起動の値のファイルを書けない | `KeyFileError`・`OSError` | `write_launch_values` | 止める | パスと条件。`stopped` | 書きかけの一時ファイルを消す |
+| `_hub` | 時間切れ（ハブが引き受けた） | ハブの処理が長い | `submit` | 起動の値のファイルを消さずに終わる | 「ハブが処理を引き受けた。結果は `ndf relay ls` で確かめる」。`stopped` | ハブか `ndf relay run` が消す |
+| `peek`・`take`・`drop`・`bind` | 識別子の形が違う | 要求の保存先の書き換え | 関数の先頭 | 断る。ファイルに触れない | 「識別子の形が違う」。識別子は出さない | — |
 | `_launch_matches` | 対象が食い違う | ハブの要求の保存先の書き換え、置き換えと起動し直しの重なり | 関数の中 | 断る（対象を止めない） | 「起動の値のファイルの対象が要求と違う」。`invalid` | ハブが `drop_launch_values` |
 | `_launch_matches` | ファイルが無い・確かめに外れる | 取り残しの片付けの誤り、権限 | `peek_launch_values` | 断る | 理由とパス。`precondition` | ハブが `drop_launch_values` |
 | `_launch` | tmux の起動か `_confirm` の失敗 | 既存の起動の失敗 | 今の判定 | 今のまま断る | 今の文 | ハブが `drop_launch_values` |
-| `_adopt_launch_values` | 取り出せない | 先に取り出された、無い、読めない、確かめに外れる、対象が自分と違う | 関数の中 | 起動の失敗として終わる | 値を出さずに理由。`stopped` | ファイルは `take_launch_values` の中で消える。ハブは成功を返さない |
-| `sweep_launch_values` | 1 件を消せない | `OSError` | 関数の中 | 次のファイルへ進む | 無し | 次の `drain` で消す |
+| `_adopt_launch_values` | 取り出せない | 先に取り出された、無い、読めない、確かめに外れる、対象が自分と違う、名前が割り当てられていない | 関数の中 | 起動の失敗として終わる | 値を出さずに理由を、今回の起動の終わりの記録に書く。`_confirm` が期限を待たずに要求元へ返す | ファイルは `take_launch_values` の中で消える。途中で終われば `.taken` が残り、`sweep_launch_values` が消す |
+| `sweep_launch_values` | 1 件を消せない | `OSError` | 関数の中 | 次のファイルへ進む | 無し | 次の `drain` か `ls` で消す |
 
 ### 内部のデータと定数
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `LaunchValues` | 型（`NamedTuple`） | `plugins/ndf/src/ndf/adapters/redmine_key.py` | `endpoint`・`kind`・`name`・`cwd`・`plan: Optional[str]`・`gen: Optional[str]`（起動し直しの登録の世代） |
-| `LaunchHandle` | 型 | 同上 | `ident: str` と、`LOCK_SH` を持つ記述子。`close()` で放す |
+| `LaunchValues` | 型（`NamedTuple`） | `plugins/ndf/src/ndf/adapters/redmine_key.py` | `endpoint`・`kind`・`name: Optional[str]`（省いた起動では `None`。ハブが割り当てた名前を書く）・`cwd`・`plan: Optional[str]`・`gen: Optional[str]`（起動し直しの登録の世代） |
+| `LaunchTarget` | 型（`NamedTuple`） | `plugins/ndf/src/ndf/domains/relay/cli.py` | `name: str`・`cwd: str`・`plan: Optional[str]` |
+| `LaunchHandle` | 型 | `plugins/ndf/src/ndf/adapters/redmine_key.py` | `ident: str` と、`LOCK_SH` を持つ記述子。`close()` で放す |
+| `LAUNCH_IDENT` | 定数 | 同上 | `^[0-9a-f]{16}-[0-9]{20}-[0-9a-f]{16}$` |
 | `SPAWN_LAUNCH`・`REPLACE_LAUNCH`・`RESTART_LAUNCH` | 定数 | `plugins/ndf/src/ndf/domains/relay/hub.py` | `"spawn-launch"`・`"replace-launch"`・`"restart-launch"`。`RESENT_KINDS` に加える |
+| `LAUNCH_BASE_KINDS` | 定数 | 同上 | `{SPAWN_LAUNCH: HELD_SPAWN, REPLACE_LAUNCH: REPLACE, RESTART_LAUNCH: "restart"}` |
 | 要求の項目 `launch_values` | 要求の JSON の項目 | ハブの要求 | 起動の値のファイルの識別子 |
 | 登録簿の項目 `launch_gen` | 登録簿の項目 | `registry` の項目 | 登録を書くたびに `uuid4().hex` |
 
-取り残しの判定は、設計書の「書かれた要求の識別子の要求のファイルが無いもの」を、詳細設計で次の 2 つの条件に置き換える。どちらも満たすファイルだけを消す。
+取り残しの判定は、設計書の「書かれた要求の識別子の要求のファイルが無いもの」を、詳細設計で次の 2 つの条件に置き換える。どちらも満たすファイル（`.json` と `.taken`）だけを消す。
 
-- 要求の保存先（`requests-v2/*.json`）のどの要求も、項目 `launch_values` にその識別子を持たない。要求 ID ではなく起動の値のファイルの識別子で照らすのは、旧版のハブが断ったときに要求元が新しい要求 ID で書き直す（`submit`）ため、ファイルに書いた要求 ID が古くなるためである
-- 要求元がファイルに持つ `LOCK_SH` を、`LOCK_EX | LOCK_NB` で取れる。要求元がファイルを書いてから要求を書くまでの間に `drain` が走っても消さないためである。要求元が強制終了すれば、OS がロックを放すので取り残しとして消える
+- 要求の保存先（`requests-v2/*.json` と `requests-v2/*.claimed`）のどの要求も、項目 `launch_values` にその識別子を持たない。要求 ID ではなく起動の値のファイルの識別子で照らすのは、旧版のハブが断ったときに要求元が新しい要求 ID で書き直す（`submit`）ため、ファイルに書いた要求 ID が古くなるためである
+- ファイルの `LOCK_SH` を、`LOCK_EX | LOCK_NB` で取れる。要求元は公開する前から、取り出す `ndf relay run` は読み終えるまで `LOCK_SH` を持つ。要求元がファイルを書いてから要求を書くまでの間や、取り出しの途中に `drain` が走っても消さないためである。要求元か取り出す側が強制終了すれば、OS がロックを放すので取り残しとして消える
 
 ### 並行と排他
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 要求元の書き込みと `drain` の片付け | `launch/<識別子>.json` | 要求元の `LOCK_SH` と、片付けの `LOCK_EX \| LOCK_NB` | 要求元が終われば次の `drain` で片付く |
+| 要求元の書き込みと `drain` の片付け | `launch/<ハブの保存キー>/<識別子>.json` | 要求元が一時の名前で `LOCK_SH` を取ってから公開し、片付けは `LOCK_EX \| LOCK_NB` | 要求元が終われば次の `drain` で片付く |
+| 別の状態の保存先のハブの片付け | 同上 | 片付けるのは自分のハブの保存キーのディレクトリだけ | 別のハブのファイルに触れない |
 | 同じ識別子を取り出す 2 つの `ndf relay run` | 同上 | `os.rename` の成否で 1 つに決める | 負けた側は起動の失敗で終わる |
+| 取り出しの途中と `drain` の片付け | `<識別子>.taken` | 取り出す側の `LOCK_SH` | 途中で終われば次の `drain` か `ls` で片付く |
 | 置き換えと起動し直しの重なり | 登録簿の項目 | ハブの排他（今のまま）と `launch_gen` の照合 | 世代が違えば断る |
-| 要求元の時間切れとハブの処理 | 要求のファイル | 要求元は `unlink` が成功したとき（ハブがまだ消していない）だけ起動の値のファイルを消す | ハブが処理の途中なら、起動の値のファイルが無いので照合か取り出しで断る。レーンは起動しないので安全側に倒れる |
+| 要求元の時間切れとハブの処理 | 要求のファイル | ハブは処理の前に `.claimed` へ移して引き受け、要求元は `.json` の `unlink` の成否で未処理かを決める | 一方だけが成功する。引き受けた後は要求元が起動の値のファイルを消さないので、ハブが旧レーンを止めた後でも後継が起動できる |
 
 ### ログと記録の出力
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `_launch_endpoint`・`_launch_matches`・`_adopt_launch_values` | 表示用の形・識別子・断った理由 | 結果 JSON・`hub-log.jsonl` | 接続に使う URL（ベースパス） |
+| `_launch_endpoint`・`_launch_matches`・`_adopt_launch_values` | 表示用の形・識別子・断った理由 | 結果 JSON・`hub-log.jsonl` | 接続に使う URL（ベースパス）。形の外れた識別子 |
 | `_launch` | `--launch-values <識別子>` | tmux の起動の引数 | 接続先そのもの |
 
 ### 既存の部品の再利用
@@ -670,6 +830,7 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `write_launch_values`・`peek_launch_values`・`take_launch_values`・`drop_launch_values` | `domains/relay/signals.py` の `replace_json`、ハブの要求のファイル | `grep -rn "def replace_json\|REQUESTS_DIR" plugins/ndf/src/ndf/domains/relay` | 使えない。ハブの状態ディレクトリに置き、本人だけの確かめを持たない（決定 5） |
+| `write_launch_values` の公開 | `core/places.py` の `publish_new`（一時の名前で書いてから `os.link` で名前を付ける） | `grep -rn "def publish_new" plugins/ndf/src/ndf` | 形を倣う。`dir_fd` で開かず ACL を確かめないので、そのままは使わない |
 | `sweep_launch_values` | 無し | `grep -rn "def .*sweep\|def .*prune" plugins/ndf/src/ndf/domains/relay` | 該当なし |
 | `_launch_endpoint` | `tracker.redmine_main`・`tracker.redmine_config` | `grep -rn "def redmine_main\|def redmine_config" plugins/ndf/src/ndf` | 使う（起動先の判定と設定の `url`） |
 | `_adopt_launch_values` | `again.NAME` を読んで消す `_run` の処理 | `grep -rn "again.NAME" plugins/ndf/src/ndf` | 形を倣う（読んだら消す） |
@@ -679,12 +840,20 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_launch_endpoint` | 計画のレーンは記録の値、`spawn --cwd` は要求元の値、`restart` は登録簿の計画の記録の値 | Redmine でない作業場所から `--cwd <Redmine>` で起動先を Redmine と判定 | 要求元の値が無い・形に合わない・`url` と違うときに要求を書かない |
-| `_adopt_launch_values` | 別の `REDMINE_URL` を持つ tmux のサーバーでも、ファイルの値で置き換わる | `--launch-values` の無いハブの起動で `REDMINE_URL` が消える | 無い・2 回目の取り出し・対象違いで起動の失敗 |
-| `_launch_matches` | 対象が一致すれば通る | 世代だけが違えば断る | ファイルが無ければ断る |
-| `sweep_launch_values` | 要求の無いファイルを消す | 要求元が `LOCK_SH` を持つ間は消さない。書き直しで要求 ID が変わっても消さない | 1 件の `OSError` で止まらない |
-| `spawn_env` | 返す環境に `REDMINE_URL` が無い | — | — |
+| `_launch_endpoint` | 計画のレーンは記録の値、`spawn --cwd` は要求元の値、`restart` は登録簿の計画の記録の値 | Redmine でない作業場所から `--cwd <Redmine>` で起動先を Redmine と判定。名前を省いた `spawn` で `name` が `None` | 要求元の値が無い・形に合わない・`url` と違うときに要求を書かない。計画の記録が無いと、環境変数のキーがあっても `--resume` を案内する |
+| `write_launch_values` | 公開した名前のファイルに `LOCK_SH` が掛かっている（差し替えた `os.link` の呼び出しの前に `flock` が呼ばれた順序で確かめる） | — | — |
+| `peek`・`take`・`drop`・`bind` | 形に合う識別子で動く | — | `../x`・`a/b`・別の長さの識別子で、差し替えた `os.open`・`os.unlink` が呼ばれずに断る。リンクか他人のファイルを `drop` が消さない |
+| `take_launch_values` | 読んだ後に `.taken` が消える | 差し替えた `os.rename` が `FileNotFoundError` を出すと、先に取り出されたものとして断る | 読む途中の失敗で `.taken` が残る |
+| `_adopt_launch_values` | 別の `REDMINE_URL` を持つ tmux のサーバーでも、ファイルの値で置き換わる | `--launch-values` の無いハブの起動で `REDMINE_URL` が消える。計画外の起動で、環境の `NDF_RELAY_PLAN` が空ならファイルの `plan` の `None` と一致する | 無い・2 回目の取り出し・対象違い・名前が `None` のままで起動の失敗。理由が今回の起動の終わりの記録に書かれる |
+| `_run`（入口） | ハブの `_launch` が組み立てる引数の並びを、そのまま `ndf relay` の入口（`main`）に通すと、`--launch-values` が `_run` に届き、Claude Code の引数に回らない | — | — |
+| `_launch_matches` | 対象が一致すれば通る | 世代だけが違えば断る。名前を省いた要求は、ハブが決めた名前で照合する | ファイルが無ければ断る |
+| `sweep_launch_values` | 要求の無いファイルと、取り残しの `.taken` を消す | 要求元か取り出す側が `LOCK_SH` を持つ間は消さない。書き直しで要求 ID が変わっても消さない。`.claimed` の要求が指すファイルは消さない。別のハブの保存キーのディレクトリに触れない | 1 件の `OSError` で止まらない |
+| `submit`・`drain` | ハブが `.claimed` へ移してから処理する | 要求元の `unlink` が先なら、ハブは処理しない。ハブの `rename` が先なら、要求元は起動の値のファイルを消さない | 前のハブが残した `.claimed` を、次の `drain` が失敗の結果にして消す |
+| `launch_base_kind` | 新しい 3 つの種別が今の種別に対応する | `REPLACE_LAUNCH` で席を指定しない要求に上限が載り、置き換えとして扱われる（`spawn --replace` が通常の起動として断られない） | — |
+| `spawn_env` | 返す環境に `REDMINE_URL` が無い | 計画が無いとき `NDF_RELAY_PLAN` が空の値で入る | — |
 | `handle` | 新しい種別を受ける | — | 旧版のハブを差し替えて断らせると、要求元が書き直す |
+
+ロックと改名の競合は、実際のロックの待ちや子プロセスを使わずに確かめる。`fcntl.flock`・`os.rename`・`os.unlink` を差し替え、同じプロセスの中で、呼ばれる順序と、競合に負けたときの分岐を確かめる。
 
 ## チケットの参照
 
@@ -728,7 +897,7 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 | --- | --- | --- | --- | --- |
 | `ticket` | `plugins/ndf/src/ndf/domains/tickets/read.py` | 変更 | `(ctx: TicketsContext, number: int) -> Ticket`（変えない） | キーを持たないとき、`NDF_AI_CHILD` があればコピーを読み、無ければ `RedmineError(Kind.no_key, no_key_reason())` で止まる |
 | `read_copy` | 同上 | 変更 | シグネチャは変えない | コピーが無いときの文から「`command claude`」の案内を消し、「呼び出し元に読ませる」とだけ書く |
-| `client_of` | 同上 | 変更 | シグネチャは変えない | 食い違いの理由に `endpoint_shown` の形だけを入れる。`Client(endpoint, held_key(), transport)` でキーを渡す |
+| `client_of` | 同上 | 変更 | シグネチャは変えない | 食い違いの理由に `endpoint_shown` の形だけを入れる。`key_endpoint()` が `None` でなく、送り先の `endpoint_key(ctx.cfg.endpoint)` と違えば、`Client` を作らずに止まる。一致すれば `Client(endpoint, held_key(), transport)` でキーを渡す |
 | 停止の文 | `plugins/ndf/src/ndf/domains/records/close_release.py`・`plugins/ndf/src/ndf/domains/records/issues_entry.py`・`plugins/ndf/src/ndf/domains/release/acceptance_record.py` | 変更 | シグネチャは変えない | 「環境変数を入れた会話で打つ」の文を `no_key_reason()` に置き換える |
 | `progress/tickets_stage.py` の停止の文 | — | 変えない | — | 既に `no_key_reason()` を使うので、文が新しくなるだけ |
 
@@ -739,13 +908,14 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 | `ticket` | キーが無い（マーカー無し） | キーのファイルの原因 | `held_key` | 止める。コピーがあっても返さない | 原因と `ndf tickets key set` の案内。`stopped` | `set` の後に打ち直せる |
 | `ticket` | コピーが無い（マーカーあり） | 呼び出し元がコピーを置いていない | `read_copy` | 止める（`CopyUnavailable`） | 「チケット <番号> のコピーが無い。呼び出し元に読ませる」 | 呼び出し元が読んだ後に続けられる |
 | `client_of` | `endpoint_mismatch` | `REDMINE_URL` と設定の `url` が違う | 関数の中 | 止める | 両方の表示用の形。`stopped` | 直して打ち直せる |
+| `client_of` | `endpoint_mismatch` | キーのファイルのキーを選んだ接続先と、送り先が違う | 関数の中 | 止める。キーを送らない | 両方の表示用の形と「キーを選んだ接続先と送り先が違う」。`stopped` | 同じ `REDMINE_URL` で打ち直せる |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `ticket` | キーのファイルのキーで読み、コピーを置き換える | マーカーありでコピーを読む | マーカー無しでキーが無ければ、コピーがあっても止まる |
-| `client_of` | 確かめを通れば `Client` にキーを渡す | — | 食い違いの理由に URL のベースパスが無い |
+| `client_of` | 確かめを通れば `Client` にキーを渡す | 環境変数のキーは接続先の組を確かめずに渡す | 食い違いの理由に URL のベースパスが無い。プロセスの環境の `REDMINE_URL` で選んだファイルのキーを、別の接続先の `env` で作った文脈へ渡すと、`Client` を作らずに止まる |
 | 停止の文（3 か所） | — | — | 文に「`command claude`」が無く `ndf tickets key set` がある |
 
 ## 課題管理ツールごとの事情
