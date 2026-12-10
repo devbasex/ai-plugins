@@ -9,7 +9,7 @@
   並べたキーでキーごとに上書きする。値が null のキーは消す。`pr_source` は PR の番号の取り方を持つキーで、
   展開の時点で run へ差し込む。共有の `ci` は番号の取り方だけをこれで差し替える
 
-差し込み `{{名前}}` はここで埋める。実行のときの差し込み `{名前}`（`{state_dir}` など）はプランの実行（`runner`）が
+差し込み `{{名前}}` は組む時点で埋める（`ndf.core.route.fill`）。実行のときの差し込み `{名前}`（`{state_dir}` など）はプランの実行（`runner`）が
 埋めるので触らない。並びの名前は引数の要素ごとに展開する: 要素がその名前だけなら並びを差し込み、ほかの字を含めば
 値ごとに要素を作る（空の並びなら要素ごと消える）。1 つの要素に並びの名前を 2 つ置くと誤り。
 
@@ -57,12 +57,11 @@ import argparse
 import copy
 import json
 import os
-import re
 import tempfile
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Optional, Union
+from typing import Any, Optional
 
 from ndf import cli, contracts
 from ndf.adapters import git, github, github_merge
@@ -74,6 +73,7 @@ from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import model, steps
 from ndf.core.requirements_decide import needs_requirements
 from ndf.core.route import acceptance_args, launch_scripts, lint, local_tests
+from ndf.core.route.fill import RouteError, Value, _fill, used_names  # 呼び手は route の名前で受ける
 from ndf.core.route.lint_steps import LINT_STEPS, LINT_TEST_STEPS, plan_switches, plan_workdir
 from ndf.core.route.lint_steps import declares_lint, has_lint_steps  # noqa: F401  呼び手は route の名前で受ける
 from ndf.core.route.repeat import append_key, cause_key, read_keys, repeated, streak
@@ -101,7 +101,6 @@ TARGET_KEYS = ("next", "on_fail", "resume")
 TARGET_TABLE_KEYS = ("on_cause", "on_answer")
 # 同じ原因の続きの上限の設定
 REPEAT_LIMIT = "supervise.step-rerun"
-_PARAM = re.compile(r"\{\{([a-z_][a-z0-9_]*)\}\}")
 # 受け入れ条件の確かめ（`ndf loop acceptance check`）の引数の旗（`acceptance_args` が持つ。行数の上限のため移した）
 ACCEPTANCE_ISSUE = acceptance_args.ISSUE
 ACCEPTANCE_CRITERIA = acceptance_args.CRITERIA
@@ -114,12 +113,6 @@ REVIEW_SOURCES = {"design-pr-review": ("design_pr",)}
 BASE = "base"
 # `REVIEW_SOURCES` のテンプレートで、補いが元の差し込みを読む差し込み
 REVIEW_FILLED = frozenset({"review", BASE})
-
-Value = Union[str, list[str]]
-
-
-class RouteError(contracts.ContractError):
-    """テンプレートが読めない・形が違う・差し込みの値が欠ける。"""
 
 
 @dataclass(frozen=True)
@@ -298,55 +291,6 @@ def unit_template(t: Template, repo: str, drop: Collection[str]) -> Template:
     plan = without_steps(expanded(t), drop)
     found = [{**s, "run": [*s["run"], "--repo", repo]} if s["id"] in CI_WAIT_STEPS else s for s in plan["steps"]]
     return replace(t, plan={**plan, "steps": found})
-
-
-def used_names(value: Any) -> set[str]:
-    """値の中の `{{名前}}` の名前。"""
-    if isinstance(value, str):
-        return set(_PARAM.findall(value))
-    if isinstance(value, (Mapping, list)):
-        children = value.values() if isinstance(value, Mapping) else value
-        return set().union(*(used_names(v) for v in children))
-    return set()
-
-
-def _fill_text(text: str, values: Mapping[str, Value]) -> str:
-    def one(m: re.Match) -> str:
-        value = values[m.group(1)]
-        if isinstance(value, list):
-            raise RouteError(f"並びの差し込み {m.group(1)} は引数の並びの中にだけ置ける: {text}")
-        return value
-
-    return _PARAM.sub(one, text)
-
-
-def _expand_list_item(item: str, name: str, values: Mapping[str, Value]) -> list[str]:
-    """並びの名前 `name` を含む要素を展開する。要素がその名前だけなら並びを差し込み、ほかの字を含めば値ごとに作る。"""
-    if item == "{{" + name + "}}":
-        return list(values[name])
-    return [_fill_text(item.replace("{{" + name + "}}", v), values) for v in values[name]]
-
-
-def _fill_item(item: Any, values: Mapping[str, Value]) -> list[Any]:
-    """並びの要素 1 つを埋め、展開した要素の並びを返す。"""
-    if not isinstance(item, str):
-        return [_fill(item, values)]
-    lists = [n for n in dict.fromkeys(_PARAM.findall(item)) if isinstance(values[n], list)]
-    if not lists:
-        return [_fill_text(item, values)]
-    if len(lists) > 1:
-        raise RouteError(f"1 つの要素に並びの差し込みが 2 つある: {item}")
-    return _expand_list_item(item, lists[0], values)
-
-
-def _fill(value: Any, values: Mapping[str, Value]) -> Any:
-    if isinstance(value, str):
-        return _fill_text(value, values)
-    if isinstance(value, Mapping):
-        return {k: _fill(v, values) for k, v in value.items()}
-    if isinstance(value, list):
-        return [x for item in value for x in _fill_item(item, values)]
-    return value
 
 
 def _check_unknown(t: Template, given: Mapping[str, Value]) -> None:
