@@ -13,7 +13,7 @@
 | `cache-log.jsonl` | 同上 | 起床の記録（待ちの始まりと終わり・起床・その結果・やめた理由）。`ndf relay cache report` が集計する（#4068） |
 | `answer.json` | `ndf relay answer` | 開いている質問の ID と回答の 1 行。ラッパーが子を止め、同じ会話をその 1 行で続ける（#4304） |
 | `answer-result.json` | 中継のラッパー | 回答の結果（`entered`・`failed`・`cache-expired`）。`ndf relay answer` が読んで成否を返す（#4304） |
-| `answer-withdrawn.json` | `ndf relay answer --withdraw` | 要求を取り下げた質問と試行の ID の組。次の試行や別の質問の取り下げでも消えず、同じ取り下げをもう一度実行しても `withdrawn` を返す。ラッパーは記録のある試行を入力しない（#5151） |
+| `answer-withdrawn.json` | `ndf relay answer --withdraw` | 要求を取り下げた質問と試行の ID の組。次の試行や別の質問の取り下げでも消えず、同じ取り下げをもう一度実行しても `withdrawn` を返す。ラッパーは記録のある試行を入力せず、次に起動したときに片付ける（#5151） |
 | `denials-<起動の ID>.json` | PreToolUse の hook（`ask-forward`） | レーンで拒否した質問の、理由ごとの回数と区分の無い質問の通算。通した質問と `ndf relay denials-reset` が戻す（#4304） |
 | `denied.json` | 同上 | 拒否が上限を越えた質問と理由。ラッパーが読んで子を止める（#4304） |
 
@@ -518,6 +518,8 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
         before = read_answer_result(directory)
         if before is not None and before["result"] != "entered":
             drop(directory, ANSWER_RESULT_FILE)
+        if _withdrawn_pairs(directory) is None:  # 壊れた取り下げの記録は、新しい要求を書く前に作り直す（要求は置き換わる）
+            drop(directory, ANSWER_WITHDRAWN_FILE)
         request = {"tool_use_id": tool_use_id, "line": line, "attempt": attempt, "require_cache": require_cache, "at": now_iso()}
         replace_json(directory / ANSWER_FILE, request)
         return "written"
@@ -531,20 +533,23 @@ def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float
     もう一度実行すれば `withdrawn` を返す。記録の後に要求を消せずに終わっていれば、もう一度実行したときに消し直す（ラッパーも
     記録のある試行を入力しない）。要求が無く同じ試行の結果があれば `settled`、どちらも無ければラッパーが要求を取った後なので
     `taken`（結果を待つ）。排他を `wait` 秒までに取れなければ `busy`。記録できなければ要求を消さずに `busy`。
+    記録が壊れて読めなければ、今の要求の組だけで作り直す（要求は 1 つしか無いので、入力を防ぐのに必要な記録はその組だけである）。
     """
     with held(directory / STOP_LOCK, wait) as got:
         if not got:
             return "busy"
         asked = read_answer_signal(directory)
         mine = asked is not None and asked["tool_use_id"] == tool_use_id and asked.get("attempt") == attempt
-        if answer_withdrawn(directory, tool_use_id, attempt):
+        drawn = _withdrawn_pairs(directory)
+        pair = {"tool_use_id": tool_use_id, "attempt": attempt}
+        if drawn is not None and pair in drawn:
             if mine:
                 drop(directory, ANSWER_FILE)
             return "withdrawn"
         if mine:
             try:
-                drawn = _withdrawn_pairs(directory)
-                replace_json(directory / ANSWER_WITHDRAWN_FILE, {"withdrawn": [*drawn, {"tool_use_id": tool_use_id, "attempt": attempt}]})
+                kept = drawn if drawn is not None else []  # 読めない記録は今の組だけで作り直す
+                replace_json(directory / ANSWER_WITHDRAWN_FILE, {"withdrawn": [*kept, pair]})
             except OSError:  # noqa: NDF401 ファイル: 記録できなければ要求を残し、取り下げを確定しない
                 return "busy"
             drop(directory, ANSWER_FILE)
@@ -555,23 +560,46 @@ def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float
         return "taken"
 
 
-def _withdrawn_pairs(directory: Path) -> list[dict[str, str]]:
-    """`answer-withdrawn.json` に記録した、取り下げた質問と試行の ID の組。無い・形が違う要素は外す。
+def _withdrawn_pairs(directory: Path) -> Optional[list[dict[str, str]]]:
+    """`answer-withdrawn.json` に記録した、取り下げた質問と試行の ID の組。ファイルが無ければ空、壊れて読めないか形が違えば None。
 
-    組はラッパーが動く間、消さずに足していく。取り下げは回答の待ち時間が切れた試行にしか打たないので、件数は少ない。
+    読めない記録を空として扱うと、取り下げた試行の要求を入力してしまうので、無い場合と分ける。
     """
-    got = _read_or_empty(directory / ANSWER_WITHDRAWN_FILE).get("withdrawn")
-    pairs = got if isinstance(got, list) else []
-    return [
-        {"tool_use_id": p["tool_use_id"], "attempt": p["attempt"]}
-        for p in pairs
-        if isinstance(p, dict) and isinstance(p.get("tool_use_id"), str) and isinstance(p.get("attempt"), str)
-    ]
+    try:
+        data = _read(directory / ANSWER_WITHDRAWN_FILE)
+    except (SignalError, OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない記録は呼び出し元が取り下げ済みかもしれないとして扱う
+        return None
+    if data is None:
+        return []
+    pairs = data.get("withdrawn")
+    if not isinstance(pairs, list) or not all(
+        isinstance(p, dict) and isinstance(p.get("tool_use_id"), str) and isinstance(p.get("attempt"), str) for p in pairs
+    ):
+        return None
+    return [{"tool_use_id": p["tool_use_id"], "attempt": p["attempt"]} for p in pairs]
 
 
-def answer_withdrawn(directory: Path, tool_use_id: str, attempt: Optional[str]) -> bool:
-    """質問 `tool_use_id` の試行 `attempt` を取り下げた記録があるか。試行の ID が無い要求（古い CLI が書いた要求）は偽。"""
-    return attempt is not None and {"tool_use_id": tool_use_id, "attempt": attempt} in _withdrawn_pairs(directory)
+def answer_withdrawn(directory: Path, tool_use_id: str, attempt: Optional[str]) -> Optional[bool]:
+    """質問 `tool_use_id` の試行 `attempt` を取り下げた記録があるか。記録を読めなければ None（取り下げ済みかもしれない）。
+
+    試行の ID が無い要求（古い CLI が書いた要求）は取り下げられないので偽。
+    """
+    if attempt is None:
+        return False
+    drawn = _withdrawn_pairs(directory)
+    return None if drawn is None else {"tool_use_id": tool_use_id, "attempt": attempt} in drawn
+
+
+def forget_withdrawn(directory: Path) -> None:
+    """ラッパーの起動の始めに、前の実行の取り下げの記録を片付ける（子を止める排他の中で呼ぶ）。
+
+    記録が必要なのは、要求を書いたラッパーが動いている間（残った要求の入力を防ぐ・同じ取り下げをもう一度実行して同じ結果を返す）
+    である。前の実行が残した要求が取り下げ済みか、記録を読めなければ、その要求を消してから記録を消す。
+    """
+    asked = read_answer_signal(directory)
+    if asked is not None and answer_withdrawn(directory, asked["tool_use_id"], asked.get("attempt")) is not False:
+        drop(directory, ANSWER_FILE)
+    drop(directory, ANSWER_WITHDRAWN_FILE)
 
 
 def _strings(path: Path, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:

@@ -54,3 +54,39 @@ def test_the_wrapper_does_not_enter_a_request_whose_withdrawal_is_recorded(patro
     p.look()
     assert len(p.spawn.calls) == 1 and p.sec.child.alive
     assert not (p.w.dir / signals.ANSWER_FILE).exists() and signals.read_answer_result(p.w.dir) is None
+
+
+def test_the_wrapper_holds_a_request_while_the_withdrawal_record_is_unreadable(patrol):
+    p = patrol()
+    _question(p.w.dir, "Q", p.sec.session_id, p.sec.launch)
+    _asked(p.w.dir, "Q", "a1")
+    (p.w.dir / signals.ANSWER_WITHDRAWN_FILE).write_text("{", encoding="utf-8")
+    assert signals.answer_withdrawn(p.w.dir, "Q", "a1") is None
+    p.look()
+    assert len(p.spawn.calls) == 1 and p.sec.child.alive  # 取り下げ済みかもしれない要求は入力しない
+    assert (p.w.dir / signals.ANSWER_FILE).exists() and signals.read_answer_result(p.w.dir) is None
+    assert signals.withdraw_answer(p.w.dir, "Q", "a1", 0.1) == "withdrawn"  # 取り下げは記録を作り直して確定する
+    assert signals.answer_withdrawn(p.w.dir, "Q", "a1") is True
+
+
+def test_a_new_request_rebuilds_an_unreadable_withdrawal_record(tmp_path):
+    d = tmp_path / "w"
+    d.mkdir()
+    _question(d, "Q")
+    (d / signals.ANSWER_WITHDRAWN_FILE).write_text("[]", encoding="utf-8")
+    _asked(d, "Q", "a2")
+    assert signals.answer_withdrawn(d, "Q", "a2") is False
+
+
+def test_the_wrapper_start_drops_a_withdrawn_request_and_the_records(tmp_path):
+    d = tmp_path / "w"
+    d.mkdir()
+    _question(d, "Q")
+    _asked(d, "Q", "a1")
+    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"
+    _asked(d, "Q", "a1")  # 記録の後に要求を消せずに終わった状態
+    signals.forget_withdrawn(d)
+    assert not (d / signals.ANSWER_FILE).exists() and not (d / signals.ANSWER_WITHDRAWN_FILE).exists()
+    _asked(d, "Q", "a2")
+    signals.forget_withdrawn(d)
+    assert (d / signals.ANSWER_FILE).exists()  # 取り下げていない要求は残す

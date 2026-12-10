@@ -78,7 +78,7 @@ class AnswerSteps:
         if now is None or now["tool_use_id"] != tool_use_id or now.get("attempt") != attempt:
             return
         signals.drop(self.dir, signals.ANSWER_FILE)
-        if not signals.answer_withdrawn(self.dir, tool_use_id, attempt):
+        if signals.answer_withdrawn(self.dir, tool_use_id, attempt) is not True:  # 取り下げを読めなくても、書くのは入力しない結果だけ
             self._answer_result(tool_use_id, result, detail, attempt)
 
     def _answer_result(self, tool_use_id: str, result: str, detail: str, attempt: Optional[str] = None) -> None:
@@ -121,7 +121,7 @@ class AnswerSteps:
         """質問の hook と同じ排他の中で、開いている質問の ID が `tool_use_id` と同じことを確かめ、起動の記録と質問を外してから子を止める。
 
         返りは `stopped`・`held`（排他を取れない・外せない）・`mismatch`（質問が閉じたか替わった）・`alive`（子が終わらない）・
-        `withdrawn`（読んだ後に要求が取り下げられた）・`expired`（要求が `require_cache` で、会話のキャッシュが失効したか確かめられない。子は止めない）。
+        `withdrawn`（読んだ後に要求が取り下げられた。取り下げの記録を読めない間は `held`）・`expired`（要求が `require_cache` で、会話のキャッシュが失効したか確かめられない。子は止めない）。
         質問のファイルが在っても止める（`_stop_if_clear` は質問が在ると止めないので使わない）。子を止めると決めたら、同じ排他の中で
         `answer.json` を消してから止める（排他を放した後に来た取り下げは、消した要求を対象にしない）。`mismatch` と `expired` も、
         同じ排他の中で試行の ID が一致する要求だけを消し、結果を書く（排他を放した後に書かれた次の試行の要求を消さない）。
@@ -131,8 +131,9 @@ class AnswerSteps:
         with signals.held(self.dir / signals.STOP_LOCK, 0) as got:
             if not got:
                 return "held"
-            if asked is not None and not self._request_kept(asked):
-                return "withdrawn"
+            kept = self._request_kept(asked) if asked is not None else "kept"
+            if kept != "kept":  # 取り下げを読めない間は、要求を残して子を止めない
+                return "held" if kept == "unknown" else "withdrawn"
             try:
                 question = signals.read_question(self.dir)
             except signals.SignalError:  # 読めない質問は ID を確かめられないので、閉じたとして扱う
@@ -148,17 +149,28 @@ class AnswerSteps:
             signals.drop(self.dir, signals.ANSWER_FILE)
             return "stopped" if self._stop_child(sec) else "alive"
 
-    def _request_kept(self, asked: Mapping[str, Any]) -> bool:
+    def _request_kept(self, asked: Mapping[str, Any]) -> str:
         """読んだ要求（`asked`）と同じ試行の要求が、取り下げられずに `answer.json` に今も残っているか（排他の中で呼ぶ）。
 
+        返りは `kept`（残っている）・`withdrawn`（消えたか、取り下げの記録がある）・`unknown`（取り下げの記録を読めない）。
         取り下げの記録がある試行は、要求が残っていても入力しない。取り下げが記録の後に要求を消せずに終わった場合で、残った要求はここで消す。
         """
         now = signals.read_answer_signal(self.dir)
-        same = now is not None and now["tool_use_id"] == asked["tool_use_id"] and now.get("attempt") == asked.get("attempt")
-        if same and signals.answer_withdrawn(self.dir, asked["tool_use_id"], asked.get("attempt")):
+        if now is None or now["tool_use_id"] != asked["tool_use_id"] or now.get("attempt") != asked.get("attempt"):
+            return "withdrawn"
+        drawn = signals.answer_withdrawn(self.dir, asked["tool_use_id"], asked.get("attempt"))
+        if drawn is None:
+            return "unknown"
+        if drawn:
             signals.drop(self.dir, signals.ANSWER_FILE)
-            return False
-        return same
+            return "withdrawn"
+        return "kept"
+
+    def _forget_withdrawn(self) -> None:
+        """起動の始めに、前の実行の取り下げの記録を子を止める排他の中で片付ける。排他を取れなければ残す（次の起動で片付ける）。"""
+        with signals.held(self.dir / signals.STOP_LOCK, float(limits.value("hook.ask-forward", "seconds"))) as got:
+            if got:
+                signals.forget_withdrawn(self.dir)
 
     def _note_answer(self, sec: Section, alive: bool) -> None:
         """回答の 1 行で続けた子が 1 行を受けたら `entered` を、受ける前に止まるか終われば `failed` を書く。
