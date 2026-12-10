@@ -16,6 +16,7 @@ plugins/ndf/src/ndf/
     ├── account_rename.py           # * 新設: 改名の手順の本体
     ├── accounts.py                 # 変更: use・clear が指定の錠を取る。use が登録簿のパスを書く。指定の登録簿を読む pin_entry
     ├── account_metered.py          # 変更: API キーの結び付きの付け替えと、add_api_key の確定の見直し
+    ├── account_files.py            # 変更: 保留の書き戻しの結果に、保留のファイルを片付けた結果（cleanup）を足す
     ├── account_login.py            # 変更: add の拒否、Keychain のコピーと削除、remove の識別子の引き方
     ├── cli_account.py              # 変更: rename のサブコマンド、remove の拒否
     ├── cli.py                      # 変更: モジュールの説明のサブコマンドの一覧だけ
@@ -26,7 +27,7 @@ plugins/ndf/src/ndf/
     └── account_choice.py           # 変更: 同上
 ```
 
-依存の向き: `rename_records` は `account_registry` だけに依存する（末端）。`rename_links` は `accounts`・`account_registry`・`rename_records` に依存する。`account_rename` は 6 つのモジュールに依存する（`rename_records`・`rename_links`・`accounts`・`account_registry`・`account_metered`・`account_login`）。`cli_account` が `account_rename` を呼ぶ。`account_login`・`account_metered` は `rename_records` だけを読む。起動の側（`wrapper`・`wrapper_launch`・`session_env`・`launch_inputs`・`account_choice`）は `rename_links` を読む。どの依存も一方向で、`account_registry` と `accounts` は新しいモジュールを import しない。そのため循環は無い。
+依存の向き: `rename_records` は `account_registry` だけに依存する（末端）。`rename_links` は `accounts`・`account_registry`・`rename_records` に依存する。`account_rename` は 6 つのモジュールに依存する（`rename_records`・`rename_links`・`accounts`・`account_registry`・`account_metered`・`account_login`）。`cli_account` が `account_rename` を呼び、`use` の枝で `rename_links` も読む。`account_login`・`account_metered` は `rename_records` だけを読む。起動の側（`wrapper`・`wrapper_launch`・`session_env`・`launch_inputs`・`account_choice`）は `rename_links` を読む。どの依存も一方向で、`account_registry` と `accounts` は新しいモジュールを import しない。そのため循環は無い。
 
 分け方の理由:
 
@@ -46,7 +47,7 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/domains/relay/account_login.py` | 変更 | `add` で改名の途中の名前を拒み、改名の Keychain のコピー・削除と `remove` の識別子の引き方を持つ | `rename_records` を足す | モジュール `account_login` | `read_item_marked`・`put_item_copy`・`drop_item_marked`（新設）、`_admit`・`_own_mark`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/account_files.py` | 変更 | 保留の書き戻しの結果に、消すはずの保留を片付けた結果を載せる | 変更なし | モジュール `account_files`、`Applied` | `Applied`（`cleanup` を足す）・`_apply`（消せたことを確かめられないと `unconfirmed`、実体が変わって消さないと `replaced`） |
 | `plugins/ndf/src/ndf/adapters/keychain.py` | 変更 | 主キーの項目の識別子と値を 1 回の起動で読む | 変更なし | モジュール `keychain`、`Marked` | `read_marked`・`_run_both`・`_mark_of`（新設） |
-| `plugins/ndf/src/ndf/domains/relay/cli_account.py` | 変更 | `rename` の引数を受けて結果 JSON にし、`remove` で改名の途中の名前を拒む | `account_rename`・`rename_records` を足す | モジュール `cli_account` | `_acc_rename`（新設）、`_acc_remove`・`_account_registry`・`parser`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/cli_account.py` | 変更 | `rename` の引数を受けて結果 JSON にし、`remove` で改名の途中の名前を拒む | `account_rename`・`rename_records`・`rename_links` を足す | モジュール `cli_account` | `_acc_rename`（新設）、`_acc_remove`・`_account_registry`・`parser`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | モジュールの説明（docstring）のサブコマンドの一覧に `rename` を足す | 変更なし | モジュール `cli` | 関数の変更なし |
 | `plugins/ndf/src/ndf/domains/relay/wrapper.py` | 変更 | 起動先の並びに使う指定を読み替えて読み、知らせを画面に出す | `rename_links` を足す | `Wrapper` | `_explicit`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py` | 変更 | 取得の判断に使う環境変数 `NDF_CLAUDE_ACCOUNT` と指定の両方を読み替えて読む | `rename_links` を足す | 起動の判断のクラス | `_initial`（変更。引数と返りは変えない） |
@@ -62,6 +63,7 @@ plugins/ndf/src/ndf/
 | --- | --- |
 | `account_registry.py` | `rename_records.py` と `cli_account.py` |
 | `account_register.py`（`add` の拒否） | 登録の排他の中の確かめを持つ `account_login._admit` |
+| （設計書の構成要素の表に無い） | `account_files.py` を変える。保留の書き戻しの結果（`Applied`）に、保留のファイルを片付けた結果（`cleanup`）を足す（「保留が残ったときの案内」） |
 
 `_admit` は、`add` のログインの前（`add` の `code` が無い枝）と認可コードを渡した後の確定の前の両方で、登録の排他の中で呼ばれる。
 
@@ -96,7 +98,7 @@ plugins/ndf/src/ndf/
 | `write_active` | `rename_records.py` | 新設 | `write_active(store: Path, rec: RenameRecord) -> None` | 記録を `.renaming/active/<new>.json` へ 0600 で書く（置き換え） |
 | `finish` | `rename_records.py` | 新設 | `finish(store: Path, rec: RenameRecord) -> None` | 記録を `active/` から `done/` へ 1 回の `os.replace` で移す（同じ名前の完了の記録は置き換わる） |
 | `drop` | `rename_records.py` | 新設 | `drop(store: Path, rec: RenameRecord, place: str) -> bool` | `active` か `done` の記録を消す（取り下げ・「もう無い」・`remove`・次の改名の完了）。消す直前に同じファイルを読み直し、`old`・`new`・`fingerprint`・`new_mark` が `rec` と同じときだけ消して真を返す。違えば消さずに偽 |
-| `moved_dir` | `rename_records.py` | 新設 | `moved_dir(store: Path, rec: RenameRecord) -> bool` | 設計書の「移動を済ませたかの判定」の表で、この改名が設定ディレクトリの移動を済ませたか（移動の履歴）だけを返す。新しい名前のディレクトリが今も改名した登録かは返さない。再実行の判定（`account_rename._judge`）と起動の側の読み替え（`rename_links`）は、履歴をこの関数だけで決め、今の登録の照合（`new_matches`）と組み合わせる |
+| `moved_dir` | `rename_records.py` | 新設 | `moved_dir(store: Path, rec: RenameRecord) -> bool` | 設計書の「移動を済ませたかの判定」の表で、この改名が設定ディレクトリの移動を済ませたか（移動の履歴）を返す。記録の `moved` に `config_dir` があれば真。無くて `moving` が真なら、新しい名前のディレクトリの指紋が一致し、旧い名前が無いか不一致のときに真（このときだけディレクトリを読む）。新しい名前のディレクトリが今も改名した登録かは、この関数では決めず、`new_matches` で別に確かめる。再実行の判定（`account_rename._judge`）と起動の側の読み替え（`rename_links`）は、履歴をこの関数だけで決め、今の登録の照合（`new_matches`）と組み合わせる |
 | `new_matches` | `rename_records.py` | 新設 | `new_matches(store: Path, rec: RenameRecord) -> bool` | 新しい名前のディレクトリが今あり、その `account.json` の指紋が記録と同じかを返す（今の登録の照合） |
 | `busy_text` | `rename_records.py` | 新設 | `busy_text(rec: RenameRecord) -> str` | 「改名が途中で止まっている。`ndf relay account rename <旧> <新>` を実行し直して終えてから…」の案内の文を作る |
 
@@ -133,7 +135,7 @@ plugins/ndf/src/ndf/
 | シンボリックリンク | リンク先を開かず、コピーもしない。`readlink` でリンク先のパスだけを控え、リンクそのものを `mv` で `.renaming/` の外へ移す（`mv` はリンクをたどらない）。リンク先の中身は記録ではないので、以下の手順で読まない |
 | ディレクトリ・そのほかの特殊ファイル | 中身を開かず、そのまま `mv` で `.renaming/` の外へ移す |
 
-シンボリックリンクと特殊ファイルは記録として読めないので、手順 3 の「特定できない」として扱う。
+シンボリックリンクと特殊ファイルは記録として読めないので、復旧の手順 3 の「特定できない」として扱う。
 
 **2. 置き場で分ける。** `.renaming/active/` の記録は終えていない改名の記録、`.renaming/done/` の記録は完了の記録である。ファイル名から新しい名前（`new`）が分かる。
 
@@ -161,7 +163,7 @@ plugins/ndf/src/ndf/
 | 旧い名前 | 新しい名前のサービス名で、識別子が写しの `new_mark` の項目（改名が作った写し） | 無し | `new_mark` を読めない |
 | 新しい名前 | 旧い名前のサービス名で、識別子が写しの `old_mark` の項目 | 新しい名前のサービス名で、識別子が写しの `new_mark` の項目があること（片付け処理と同じ条件。改名の写しが新しい名前の資格情報として残っている） | `new_mark` か `old_mark` を読めない・新しい名前のサービス名に `new_mark` の項目が無い（別の資格情報が新しいサービス名を使っているか、新しい名前の資格情報が無い。旧い項目が残った唯一の資格情報でありうるので保全する） |
 
-**4a. 改名した登録が新しい名前にあれば、付け替えの残りを手で終える。** 記録を移した後は、同じ `rename` を実行し直しても「旧い名前が未登録」で止まり、続きから進めない。移動の後に止まった改名では、次の記録が旧い名前のまま残りうる。どれも、改名した登録が新しい名前にあると手順 3 で特定できたときだけ行う。特定できなければ行わず、記録の保全までで止める。
+**4a. 改名した登録が新しい名前にあれば、付け替えの残りを手で終える。** 記録を移した後は、同じ `rename` を実行し直しても「旧い名前が未登録」で止まり、続きから進めない。移動の後に止まった改名では、次の記録が旧い名前のまま残りうる。どれも、改名した登録が新しい名前にあると復旧の手順 3 で特定できたときだけ行う。特定できなければ行わず、記録の保全までで止める。
 
 この手順では、ファイルを消さず、API キーの登録簿（キーの値を平文で含む `api-keys.json`）を開かず、API キーを登録し直さない。直すのは、記録の写しから読み取れた値で、改名した登録のものと照合できた項目だけである。照合に使う値（`state_dir`・`store`・`generation`・`new_generation`・`new_mark`）を読み取れない項目は、直さずに残す。残したときに起きることは、表の「直さずに残したとき」の列のとおりで、どれも起動を止めない。
 
@@ -174,22 +176,22 @@ plugins/ndf/src/ndf/
 | `use` の指定 | 記録の `state_dir` の `relay/accounts/pinned.json` を開き、`account` と `store` を読む（`ndf relay account show` は環境変数 `NDF_CLAUDE_ACCOUNT` を先に返すので、保存済みの指定の確かめには使わない）。あわせて、旧い名前に今の登録が無いこと（`<登録簿>/<旧>/` が無い）を確かめる | 次の 3 つをすべて満たすときだけ、`pinned.json` の `account` の値だけを新しい名前へ書き換える（権限を保つ。`store` は変えない）。`account` が旧い名前である。`store` が記録の `store` と同じか、無い。旧い名前に今の登録が無い。`ndf relay account use <新>` は使わない（`use` は新しい名前の外した間も解くので、認証の失敗で外していた状態が消えるため）。旧い名前に今の登録があれば、指定がその登録を指すのか改名前の登録を指すのか区別できないので、変えない | その場所の指定が効かない。決定 5 の別の場所に残った指定と同じ扱い |
 | 一時的に外したアカウントの記録 | 記録の `state_dir` の `relay/accounts/held.json` の、旧い名前の下の `generation` の項目（`until` は終わりの時刻） | 項目があり、旧い名前に今の登録が無いか、今の登録の世代が `generation` と違うときだけ、その項目を新しい名前の下の `new_generation` の項目へ移す。新しい名前の下に同じ世代の項目があれば、`until` の遅い方を残す（付け替え処理と同じ規則）。移す間は、どの名前でも `ndf relay account` の操作と子の起動を動かさない | 外していた間が新しい名前に効かず、認証に失敗するアカウントが起動先に選ばれうる。選ばれた後は、既存の認証の失敗の扱いで外し直される（設計書の旧い版のラッパーと同じ） |
 | API キーの結び付き | 確かめない（登録簿を開かない） | 何もしない。手で直す手段は用意しない（結び付きだけを付け替えるコマンドが無く、`add-api-key` で登録し直すと有料のキーの確認が走り、月額の設定と行の世代が作り直されるため） | 一覧の結び付き先が旧い名前のままになる。API キーへの切り替えは結び付きを読まないので動く。旧い名前を別の登録に使い直すと、その登録へ API キーを足す `add-api-key` は、残った結び付きを「1 アカウントに 1 本」の既存の結び付きとみなして拒む。足すには、残ったキーを `ndf relay account remove <キーの名前>` で外す（キーの値が登録簿から消え、取り消せない。値を手元に持つときだけ外す） |
-| 世代を持たない登録の Keychain の識別子 | 記録の写しの `new_mark` | 控えておく（新しい名前（以下、今回の改名先）の項目の識別子で、手順 5 の完了の記録の `new_mark` と同じ役目）。後で使う場面は下の 2 つに分かれる | 今回の改名先の項目の持ち主を確かめられず、`remove` の後も残る |
+| 世代を持たない登録の Keychain の識別子 | 記録の写しの `new_mark` | 控えておく。これは新しい名前（以下、今回の改名先）の項目の識別子で、復旧の手順 5 の完了の記録の `new_mark` と同じ役目を持つ。後で使う場面は下の 2 つに分かれる | 今回の改名先の項目の持ち主を確かめられず、`remove` の後も残る |
 | 旧い名前の使用率の記録 | `<登録簿>/.usage-fetch/<旧>/` | 何もしない（消さない） | 旧い名前を同じ世代で使い直したときだけ、その使用率が参考に使われる。起動先の選択は取り直しで正される |
 
-控えた `new_mark` は、次の 2 つの場面で使う。どちらも、手順 4 と同じく、サービス名と識別子で選んで消す（`security delete-generic-password -s <サービス名> -G <new_mark>`）。
+控えた `new_mark` は、次の 2 つの場面で使う。どちらも、復旧の手順 4 と同じく、サービス名と識別子で選んで消す（`security delete-generic-password -s <サービス名> -G <new_mark>`）。
 
 | 場面 | 消してよい条件 | 消す項目 |
 | --- | --- | --- |
 | 今回の改名先を `remove` した後 | `remove` が終わり、`Purged.left`（識別子で選べない項目を残した）の警告が出たとき | 今回の改名先のサービス名で、識別子が控えた `new_mark` の項目 |
 | 今回の改名先を、さらに別の名前（次の改名先）へ改名した後 | 次の改名が `ok` で終わり、次の改名先のサービス名に、次の改名が作った項目があると `security find-generic-password -s <次の改名先のサービス名>` で確かめられたとき。確かめられなければ消さない（今回の改名先の項目が、その登録に残った唯一の資格情報でありうる） | 今回の改名先のサービス名で、識別子が控えた `new_mark` の項目（次の改名のコピー元。次の改名は `old_mark` 無しとして残し、警告する） |
 
-改名した登録が旧い名前にあれば（移動の前に止まった）、旧い名前の登録はそのまま使える。手順 4 で写しを片付けた後、同じ `rename <旧> <新>` を実行し直せば、初めからやり直せる。
+改名した登録が旧い名前にあれば（移動の前に止まった）、旧い名前の登録はそのまま使える。復旧の手順 4 で写しを片付けた後、同じ `rename <旧> <新>` を実行し直せば、初めからやり直せる。
 
 **5. 完了の記録（`done`）は識別子を引き継ぐ。** 完了の記録は、世代を持たない登録の `remove` と次の改名が、今の Keychain 項目を識別するのに使う（`new_mark`）。世代を持つ登録では識別子が世代と同じなので、完了の記録が無くても困らない。
 
 - JSON の形だけが壊れているなら、元の場所で形を直す
-- 直せず、写しから `new_mark` を読めたなら、元の場所の記録を `.renaming/` の外へ移し、写しの `new_mark` を控えておく。後で登録を `remove` すると、NDF は項目を識別できずに残す（既存の `Purged.left` の警告）。そのときは、手順 4 と同じく、サービス名と控えた `new_mark` で選んで消す（`security delete-generic-password -s <サービス名> -G <new_mark>`）
+- 直せず、写しから `new_mark` を読めたなら、元の場所の記録を `.renaming/` の外へ移し、写しの `new_mark` を控えておく。後で登録を `remove` すると、NDF は項目を識別できずに残す（既存の `Purged.left` の警告）。そのときは、復旧の手順 4 と同じく、サービス名と控えた `new_mark` で選んで消す（`security delete-generic-password -s <サービス名> -G <new_mark>`）
 - `new_mark` も読めないなら、元の場所の記録を `.renaming/` の外へ移す。識別子を引き継げないので、`remove` の後に残った項目は持ち主を確かめられず、NDF も利用者も消さない。残したくなければ、`ndf relay account add <名前>` でログインし直す（登録し直すと、項目に新しい世代の識別子が付き、以後は NDF が消せる）
 
 ### 内部のデータと定数
@@ -269,7 +271,7 @@ plugins/ndf/src/ndf/
 | `_judge` | 使用中 | 旧い名前で子が動いている | `account_registry.any_live_lease`（使用の届けを消さない） | `RenameError("refused")` | `refused`。「子を終えてから同じ `rename` を実行し直す」 | 何も書いていない。再実行のときは、前回の改名の記録をそのまま残す |
 | `_judge` | 削除の途中 | `.removing/<旧>/` が残る | `account_registry.removing` | `RenameError("refused")` | `refused`。`remove <旧>` を先に終える案内 | 何も書いていない |
 | `_begin` | 新しい名前が API キーの名前と重なる | 確かめの後に `add-api-key` が結び付けた | API キーの登録簿の排他の中の `account_registry.key_names` | `RenameError("refused")` | `refused` | 記録を書く前に止まる |
-| `rename`（手順 7） | 保留を当てられない | 保留か資格情報を確かめられない・認証ファイルへ書けない・保留が旧版で当ててよいか分からない | `account_dir.settle_pending` の返り値によらず、呼んだ後も `.ndf-oauth-pending.json` が残る | `RenameError("refused")` | `refused`。案内は、保留が残った理由で分ける（下の「保留が残ったときの案内」の表）。結果・ログ・例外には理由の符号と保留のファイルのパスだけを載せる | `FRESH` は記録を書いていない。`RESUME` は、旧い名前でログインし直す必要があるときだけ取り下げてから止まり、ほかは記録を残す（下の「保留が残ったときの案内」） |
+| `rename`（`rename` の流れの手順 7） | 保留を当てられない | 保留か資格情報を確かめられない・認証ファイルへ書けない・保留が旧版で当ててよいか分からない | `account_dir.settle_pending` の返り値によらず、呼んだ後も `.ndf-oauth-pending.json` が残る | `RenameError("refused")` | `refused`。案内は、保留が残った理由で分ける（下の「保留が残ったときの案内」の表）。結果・ログ・例外には理由の符号と保留のファイルのパスだけを載せる | `FRESH` は記録を書いていない。`RESUME` は、旧い名前でログインし直す必要があるときだけ取り下げてから止まり、ほかは記録を残す（下の「保留が残ったときの案内」） |
 | `_copy` | Keychain の読み書きの失敗 | ロック・時間切れ・拒否 | `keychain.Marked.kind`・`Result.kind` | `RenameError("unknown")` | `unknown`。同じ `rename` の再実行の案内 | 記録を残す。再実行がコピー処理から進む |
 | `_move` | rename が失敗する | 移し先ができた・権限 | `OSError` | 送出する | `unknown`。再実行の案内 | `moving` は真、`moved` に `config_dir` は無いまま。旧い名前が一致して残るので、再実行で `_judge` が `RESUME` と判定する |
 | `_move` | rename の後、`moved` へ `config_dir` を書けない | 権限・容量 | `OSError` | 送出する | 同上 | `moving` は真。`rename_records.moved_dir` が新しい名前の指紋の一致から移動済みと判定するので、再実行は `AFTER_MOVE` へ進み、起動の側も読み替える。その後に旧い中継で新しい名前を外されても、`moving` が真なので `GONE_AFTER` になり、旧い側の残りも片付く |
@@ -285,11 +287,11 @@ plugins/ndf/src/ndf/
 
 #### 保留が残ったときの案内
 
-手順 7 で保留が残ったときは、残った理由の符号と保留のファイルのパスを示し、理由ごとに既存の仕組みで進める操作を案内する。改名を拒むかどうかは、返り値ではなく、呼んだ後に保留のファイルが残っているかで決める。返り値が `written` や `none` でも、ファイルが残ることがあるためである。
+`rename` の流れの手順 7（保留の解消）で保留が残ったときは、残った理由の符号と保留のファイルのパスを示し、理由ごとに既存の仕組みで進める操作を案内する。改名を拒むかどうかは、返り値ではなく、呼んだ後に保留のファイルが残っているかで決める。返り値が `written` や `none` でも、ファイルが残ることがあるためである。
 
 **理由の符号の取り出し方。** 結果・ログ・例外に載せるのは、次の手順で取り出した文字列の符号と、保留のファイルのパスだけである。`settle_pending` の返り値をそのまま載せない。`Settled.applied` の `auth` と `pending` は資格情報と保留のトークンを含み、`Settled.local` も表示に要らないためである。
 
-- `settle_pending` が文字列を返したときは、その文字列（`kept`・`stuck`・`not_account_local`）を符号にする。手順 7 は書き込みのゲートを渡さないので、`held_pending` は返らない
+- `settle_pending` が文字列を返したときは、その文字列（`kept`・`stuck`・`not_account_local`）を符号にする。`rename` の流れの手順 7 は、`settle_pending` に引数 `gate`（保留の書き戻しを始めてよいかを決める `WriteGate`。一覧の取得が渡す）を渡さないので、`held_pending` は返らない
 - `Settled` を返したときは、`applied.result`（`written`・`none`・`untrusted`・`unwritable`）と、次に足す `applied.cleanup` を符号に使う。`applied.auth` は、下の 2 つの判定（`untrusted` の分け方とログインの切れ）にだけ使い、表示しない
 
 **片付けの結果を見分けるために、`account_files.Applied` に `cleanup: str = ""` を足す。** 既存の `account_files._apply` は、当て終えた保留（`written`）と不要と判定した保留（`none`）を消すとき、消す前の `stat` と `unlink` の失敗を握りつぶし、保留の実体が変わっていれば黙って消さずに残す。そのため、これまでの返り値では、消せたか分からない保留と、旧版で当ててよいか分からないために残した保留（`_pending_action` の `hold`。消さない）を区別できなかった。この設計では、`_apply` が `cleanup` に次の値を入れる。
@@ -302,7 +304,7 @@ plugins/ndf/src/ndf/
 
 `account_files.py` は今 993 行で、検査の規則 `lines` の上限（1,000 行を超えると落ちる）に収まるよう、足すのは 7 行以内にする。
 
-**`untrusted` は、保留を開けたかで 2 つに分ける。** 既存の `_judge` は、保存先の検査（`_open_pending` の `_pending_safe`。所有者・モード・拡張 ACL・所有権を無視するボリュームを、設定ディレクトリと保留のファイルの両方に掛ける）で止めたときと、中身を文字列に変換できないときは、資格情報を読まずに `untrusted` を返す（`applied.auth` が None）。保留を開けて、中身が NDF の書いたものと確かめられない（`seal` が合わない）ときは、読んだ資格情報を付けて返す（`applied.auth` が None でない）。前者は所有者とアクセス権を直せば解消しうるが、ログイン情報が変わっても解消しない。後者はログイン情報が変わると解消する。
+**`untrusted` は、保留を開けたかで 2 つに分ける。** `account_files` の既存の `_judge` は、保存先の検査（`_open_pending` の `_pending_safe`。所有者・モード・拡張 ACL・所有権を無視するボリュームを、設定ディレクトリと保留のファイルの両方に掛ける）で止めたときと、中身を文字列に変換できないときは、資格情報を読まずに `untrusted` を返す（`applied.auth` が None）。保留を開けて、中身が NDF の書いたものと確かめられない（`seal` が合わない）ときは、読んだ資格情報を付けて返す（`applied.auth` が None でない）。前者は所有者とアクセス権を直せば解消しうるが、ログイン情報が変わっても解消しない。後者はログイン情報が変わると解消する。
 
 **ログインが切れているかは、`applied.auth` があるときだけ `account_dir.login_ended(applied.auth, <今>)` で判定する。** 読んだ資格情報が無いとき（`applied.auth` が None）は、切れていないとして扱う。
 
@@ -315,7 +317,7 @@ plugins/ndf/src/ndf/
 | 上と同じ理由で、ログインが切れていない | 残す（ログイン情報が変われば再開できる） |
 | `kept`・片付けを確かめられない・保留を開けない `untrusted`・`not_account_local` | 残す（待つか、設定ディレクトリを直せば再開できる） |
 
-案内には `ndf relay account list` の実行も Claude Code の起動も載せない。一覧の取得は改名と同じ `settle_pending` を呼ぶだけで、改名を実行し直すのと結果が変わらない。通常の `claude` の起動は、ラッパーが選んだアカウントで起動するので、旧い名前のアカウントの保留を当てるとは限らない。利用者に保留のファイルを手で移させる手順も案内しない。資格情報を含むファイルを NDF の外で扱わせることになるためである。
+案内には、保留を当てる手段としての `ndf relay account list` の実行も Claude Code の起動も載せない（例外は、保留を開けない `untrusted` の案内の最後の文で、`add <旧>` でログインし直せる時期、つまり旧い名前に再登録が必要と出たかを確かめる手段として `list` を挙げる）。一覧の取得は改名と同じ `settle_pending` を呼ぶだけで、改名を実行し直すのと結果が変わらない。通常の `claude` の起動は、ラッパーが選んだアカウントで起動するので、旧い名前のアカウントの保留を当てるとは限らない。利用者に保留のファイルを手で移させる手順も案内しない。資格情報を含むファイルを NDF の外で扱わせることになるためである。
 
 案内の文は次の表のとおりである。「<パス>」には保留のファイルのパスを入れる。
 
@@ -324,11 +326,11 @@ plugins/ndf/src/ndf/
 | `kept` | 排他を取れない、保留を一時的に読めない、macOS で Keychain がロックされている・応答しない、確かめた後に認証ファイルが置き換わった、排他のファイルを作れない、認証ファイルへの書き込みに失敗した（権限・容量）。返り値ではこれらを区別できない | 「ログイン情報の更新を、今は認証ファイルへ反映できませんでした（理由: kept。保留のファイル: <パス>）。原因は、ほかの処理が更新している途中か、書き込みの失敗です。しばらく待ってから、同じ引数で `ndf relay account rename <旧> <新>` を実行し直してください。同じ結果が続くときは、macOS なら Keychain のロックが解除されているか、設定ディレクトリに空き容量と書き込みの権限があるかを確かめてから、実行し直してください」 |
 | 片付けを確かめられない（`written` か `none` で、`cleanup` が `unconfirmed`） | 保留を当て終えたか、不要と判定したが、保留のファイルを消せたことを確かめられなかった | 「ログイン情報の更新は処理しましたが、保留のファイルを消せたことを確かめられませんでした（保留のファイル: <パス>）。設定ディレクトリを参照・書き込みできる権限があるかを確かめてから、同じ引数で `ndf relay account rename <旧> <新>` を実行し直してください。実行し直すと、この保留は不要と判定され、消されます」 |
 | 保留を開けない `untrusted`（macOS だけ。`applied.auth` が None） | 設定ディレクトリか保留のファイルの、所有者が本人でない・グループか他人に権限がある・拡張 ACL が付いている・所有権を無視するボリュームにある。または保留の中身を文字列に変換できない | 「ログイン情報の更新を保存している場所を、本人だけのものと確かめられないため、反映していません（理由: untrusted。保留のファイル: <パス>）。設定ディレクトリと保留のファイルの両方について、所有者が本人であること、グループと他人に権限が無いこと、拡張 ACL（アクセス制御リスト）が付いていないことを確かめ、直してから、同じ引数で `ndf relay account rename <旧> <新>` を実行し直してください。ログイン情報が変わるのを待っても、この状態は解消しません。直しても同じ結果になるときは、保留の中身を読めません。`ndf relay account list` で旧い名前のアカウントに再登録が必要と出た後に、`ndf relay account add <旧>` でログインし直してから改名してください」 |
-| 保留を開けた `untrusted`（macOS だけ。`applied.auth` が None でない） | 保留の中身が NDF の書いたものと確かめられない（`seal` が合わない） | 「ログイン情報の更新が、NDF が書いたままの内容と確かめられないため、反映していません（理由: untrusted。保留のファイル: <パス>）」と、`unwritable` の行の案内の 3 文目以降 |
+| 保留を開けた `untrusted`（macOS だけ。`applied.auth` が None でない） | 保留の中身が NDF の書いたものと確かめられない（`seal` が合わない） | 「ログイン情報の更新が、NDF が書いたままの内容と確かめられないため、反映していません（理由: untrusted。保留のファイル: <パス>）」と、`unwritable` の行の案内の 3 文目（「保存されたログイン情報が変わると」で始まる文）以降。ログインが切れているときは、`unwritable` の行と同じく、ログインし直しの文も続ける |
 | `not_account_local` | 設定ディレクトリかその中のファイル（認証ファイル・設定ファイル・保留など）が、シンボリックリンクかハードリンクで、共有の設定や別のアカウントと実体を共有している（`account_dir.check_local`）。認証ファイルを読めない場合は、ここではなく `stuck` か `kept` になる（`account_files._unread_verdict`） | 「旧い名前のアカウントの設定ディレクトリ（<設定ディレクトリのパス>）が、このアカウントだけの実体と確かめられません（理由: not_account_local。保留のファイル: <パス>）。改名はしていません。設定ディレクトリと中のファイルがシンボリックリンクやハードリンクでほかと共有されていないかを確かめ、このアカウントだけの実体に戻してから、同じ引数で `ndf relay account rename <旧> <新>` を実行し直してください」 |
 | `stuck` | 保留が壊れている・形が違う（Linux で文字列に変換できない場合を含む）、資格情報のトークンの組を読めない、Linux で確かめた実体のまま認証ファイルを開けない、macOS で Keychain の項目が無い・壊れている。待っても変わらない | 「ログイン情報の更新か、今のログイン情報を確かめられないため、改名できません（理由: stuck。保留のファイル: <パス>）。`ndf relay account add <旧>` で旧い名前のアカウントにログインし直してから、同じ引数で `ndf relay account rename <旧> <新>` を実行してください」 |
 | `unwritable`（macOS だけ） | 保留を当てると、Keychain へ書き込む 1 行が `security` の上限を超える。行の長さは `mcpOAuth` などほかの欄でも変わり、確かめるたびに測り直す | 「今の内容では、ログイン情報の更新が Keychain に書き込める長さを超えるため、反映できません（理由: unwritable。保留のファイル: <パス>）。ログイン情報のほかの欄が変わらない間は、同じ操作を実行しても反映できません。保存されたログイン情報が変わると（Claude Code が旧い名前のアカウントでトークンを更新したときなど）、この保留は不要と判定されて消え、改名できるようになります。そのときは同じ引数で `ndf relay account rename <旧> <新>` を実行し直してください」。ログインが切れているときは、この後に「旧い名前のアカウントのログインが切れています。`ndf relay account add <旧>` でログインし直してから、同じ引数で改名を実行してください」を続ける |
-| 旧版の保留（`none` で `cleanup` が `""`） | 当ててよいかを判断できない（`_pending_action` の `hold`。当てずに消さずに残す） | 「以前の版の NDF が残したログイン情報の更新があり、当ててよいかを判断できないため、反映していません（保留のファイル: <パス>）」と、`unwritable` の行の案内の 3 文目以降 |
+| 旧版の保留（`none` で `cleanup` が `""`） | 当ててよいかを判断できない（`_pending_action` の `hold`。当てずに消さずに残す） | 「以前の版の NDF が残したログイン情報の更新があり、当ててよいかを判断できないため、反映していません（保留のファイル: <パス>）」と、`unwritable` の行の案内の 3 文目（「保存されたログイン情報が変わると」で始まる文）以降。ログインが切れているときは、`unwritable` の行と同じく、ログインし直しの文も続ける |
 
 `stuck` の案内とログインが切れたときの案内の `add <旧>` は、既存の判定（`account_relogin.relogin_admission`）が通す。この判定は、保留が `stuck` のときと、ログインが切れているときに登録し直しを許す。macOS で Keychain の項目が無いときも `stuck` になるので、ログインし直すと項目が作り直され、手順 8 のコピー元の確かめも通る。登録し直しは、残った保留を消さずにアカウントの `backups/` へ移す（既存の動き。`plugins/ndf/skills/development-workflow/references/relay-accounts.md` の「保留ファイルを確かめられない間は」の段落）。更新の排他が残っているときは、この判定が `BUSY` か `LEFTOVER` で拒み、既存の `add` の案内を出す。
 
@@ -360,7 +362,7 @@ plugins/ndf/src/ndf/
 | `_judge` | 記録が無い・旧い名前が未登録 | 完了の記録（`done(store, new)`）を見る。記録の `old` が今回の旧い名前で、旧い名前が何も無く、新しい名前の指紋が一致すれば `DONE`（記録の `login_needed` が真なら、1 回目と同じ `RenameError("refused")` と案内）。そうでなければ `RenameError("refused")`（未登録） |
 | `_judge` | 終えていない記録があり、引数が今回と違う | `RenameError("refused")`。案内は `busy_text`（I3） |
 | `_judge` | 終えていない記録・記録の `store` が今の登録簿と違う | `RenameError("refused")`。始めた登録簿で実行し直す案内 |
-| `_judge` | 終えていない記録・旧が一致・新が空き | `RESUME`（使用中を確かめ直し、手順 7 の保留の解消と手順 8 のコピー元の確かめの後、コピー処理から） |
+| `_judge` | 終えていない記録・旧が一致・新が空き | `RESUME`（使用中を確かめ直し、`rename` の流れの手順 7 の保留の解消と手順 8 のコピー元の確かめの後、コピー処理から） |
 | `_judge` | 終えていない記録・旧が一致・新が空きでないか、新しい名前の主キーの項目が `new_mark` を持たない | `WITHDRAW`（取り下げて `refused`。案内は別の名前で改名し直す） |
 | `_judge` | 終えていない記録・`rename_records.moved_dir` が真・`new_matches` が真（旧が無いか不一致） | `AFTER_MOVE`（`moved` に `config_dir` が無ければ足し、`name` とステータスラインの残りを済ませてから付け替え処理へ） |
 | `_judge` | 終えていない記録・旧も新も無いか不一致・`moving` が偽（`AFTER_MOVE` の行より先に判定する。`moved_dir` が真でも、新しい名前の登録が消えていればここか次の行へ来る） | `GONE_BEFORE`（`_withdraw(after_move=False)` の後 `refused`） |
@@ -468,7 +470,7 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- | --- |
 | `copy_fetch` | `rename_links.py` | 新設 | `copy_fetch(store: Path, old: str, generation: str, new: str, new_generation: str) -> bool` | `fetch_path(old, generation)` を `fetch_path(new, new_generation)` へ 0600 でコピーする。元が無ければ偽 |
 | `drop_fetch` | `rename_links.py` | 新設 | `drop_fetch(store: Path, name: str, generation: str, keep_if: Optional[str]) -> bool` | その世代のファイルを消し、ディレクトリが空なら消す。`keep_if` がその名前に今ある登録の世代と同じなら消さずに偽 |
-| `move_held` | `rename_links.py` | 新設 | `move_held(state_dir: Path, old: str, generation: str, new: str, new_generation: str, old_current: Optional[str]) -> bool` | `held.json` の錠の中で、旧い名前の下の `generation` の項目だけを新しい名前の下の `new_generation` へ移す。新しい名前の下に同じ世代の項目があれば、終わりの遅い方を残す（設計書の「外したアカウントの項目が重なったとき」）。`old_current`（呼び手が登録の排他の中で読んだ、旧い名前の今の登録の世代。無ければ None）が `generation` と同じなら、どちらの登録の項目か区別できないので移さずに偽を返す。呼び手（`_retarget`）は偽を受けたら、旧い名前の下に残した警告を足し、`moved` に `held` を足す |
+| `move_held` | `rename_links.py` | 新設 | `move_held(state_dir: Path, old: str, generation: str, new: str, new_generation: str, old_current: Optional[str]) -> bool` | `held.json` の錠の中で、旧い名前の下の `generation` の項目だけを新しい名前の下の `new_generation` へ移す。新しい名前の下に同じ世代の項目があれば、終わりの遅い方を残す（設計書の「外したアカウントの項目が重なったとき」）。`old_current`（呼び手が登録の排他の中で読んだ、旧い名前の今の登録の世代。無ければ None）が `generation` と同じなら、どちらの登録の項目か区別できないので移さずに偽を返す。呼び手（`_retarget`）は偽（区別できずに移さなかった）を受けたら、「旧い名前の下に、外したアカウントの記録を残した」という警告を足す。真でも偽でも、`moved` に `held` を足す |
 | `retarget_pin` | `rename_links.py` | 新設 | `retarget_pin(state_dir: Path, store: Path, old: str, new: str, old_reused: bool) -> Optional[str]` | `pin_lock` の中で指定を読み直し、決定 5 の表のとおり書き換える。警告があれば返す |
 | `name_through` | `rename_links.py` | 新設 | `name_through(name: str, store: Path, records: Sequence[RenameRecord]) -> tuple[str, Optional[str]]` | 1 つの名前を、下の「読み替えの条件」で読み替える。返りは（名前, 知らせの文）。環境変数の名前と指定の名前の両方がこれを通る |
 | `pinned_through` | `rename_links.py` | 新設 | `pinned_through(state_dir: Path, store: Path, records: Sequence[RenameRecord]) -> tuple[Optional[str], Optional[str]]` | `accounts.pin_entry` で指定の名前と `store` を読み、`store` が今の登録簿と同じか無いときだけ `name_through` を通す。返りは（名前, 知らせの文） |
@@ -553,7 +555,7 @@ plugins/ndf/src/ndf/
 
 分け方の理由: 読み替えは `rename_links` の関数に集め、起動の側は呼ぶ関数を替えるだけにした。起動で増える読み取りは、1 回の判断で `.renaming/active/` の一覧 1 回に収める。
 
-記録を読むのは `launch_inputs.Reader` だけにし、読み手はそこから受け取る。
+ラッパーの中で記録を読むのは `launch_inputs.Reader` だけにし、ラッパーの読み手はそこから受け取る。ラッパーの外の読み手（`session_env._set_values` と `account_choice.usable`）は、それぞれ `rename_records.active` を 1 回だけ読む。
 
 - `Reader.renames()` を新設する。`.renaming/active/` の stat を取り、前回と同じならキャッシュの記録を返し、違うとき（初回を含む）だけ `rename_records.active` を 1 回呼ぶ。`RenameRecordError` なら空の記録をキャッシュし、知らせの文を 1 回だけ返す
 - `Reader.read` は、最初に `renames()` を 1 回呼び、結果を `Inputs.renames` に入れ、同じ値を `_held_until` へ渡す
