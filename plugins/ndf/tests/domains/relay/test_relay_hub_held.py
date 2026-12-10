@@ -1,4 +1,5 @@
 """リレーハブ: 通常の起動と再起動も、要求の held（実行中の行を持つレーンの名前）を数える（#4044 の決定 1）。
+要求の standby（待機レーンの名前。held の部分集合）は本数から引く（#5151 の I6・I7）。
 
 上限 2 本で、ラッパーが止まったレーンを held で数え、別の名前の起動と再起動を断る。続きの起動の後も上限を超えない。
 """
@@ -101,3 +102,83 @@ def test_4044_a_plain_spawn_of_a_registered_name_is_refused_when_the_names_are_u
     assert "ndf relay restart lane-a" in got.summary and not ctx.tmux.has("lane-a")
     assert registry.read_registry(hub.hub_dir(ctx.state_dir))["lane-a"] == before
     assert hub.submit(ctx, {"kind": "spawn", "name": "fresh", "held_unknown": True}).ok
+
+
+def _two_running(ctx):
+    """上限 2 で、実行中の行を持つレーン lane-a・lane-b のラッパーが動いている。lane-b は待機レーン（#5151）。"""
+    named_cap.write(ctx.state_dir, 2)
+    assert hub.submit(ctx, _replace("lane-a", seat="lane:x:a")).ok
+    assert hub.submit(ctx, _replace("lane-b", seat="lane:x:b")).ok
+    return ["lane-a", "lane-b"]
+
+
+def test_5151_a_replace_spawn_does_not_count_the_standby_lane_and_the_cap_still_holds(ctx):
+    """受け入れ条件 4・I6: 待機レーン lane-b のラッパーが動いていても、許可が --standby で渡せば本数に入れず通す。
+    上限ちょうどで通り、もう 1 本は断る。"""
+    held = _two_running(ctx)
+    plain = hub.submit(ctx, {**_replace("lane-c", seat="lane:x:c"), "held": held})
+    assert plain.cause == "refused" and plain.items == [{"refusal": "max-named", "running": 2, "cap": 2}]
+    assert hub.submit(ctx, {**_replace("lane-c", seat="lane:x:c"), "held": held, "standby": ["lane-b"]}).ok
+    got = hub.submit(ctx, {**_replace("lane-d", seat="lane:x:d"), "held": held + ["lane-c"], "standby": ["lane-b"]})
+    assert got.cause == "refused" and got.items == [{"refusal": "max-named", "running": 2, "cap": 2}]
+    assert _live(ctx) == ["lane-a", "lane-b", "lane-c"]
+
+
+@pytest.mark.parametrize("standby", [["other"], "lane-b", [3, ""]])
+def test_5151_standby_names_outside_held_or_of_a_wrong_shape_are_not_subtracted(ctx, standby):
+    """I7: held に無い名前と形の違う standby は引かない。動いている lane-b はそのまま 1 本と数える。"""
+    _two_running(ctx)
+    got = hub.submit(ctx, {**_replace("lane-c", seat="lane:x:c"), "held": ["lane-a"], "standby": standby})
+    assert got.cause == "refused" and got.items == [{"refusal": "max-named", "running": 2, "cap": 2}]
+
+
+def test_5151_a_plain_spawn_of_a_standby_name_is_still_refused_and_keeps_the_seat(ctx):
+    """I7: 待機レーンの名前も held に残るので、その名前の通常の起動は空きがあっても断り、登録の席を変えない。"""
+    held = _two_running(ctx)
+    assert hub.submit(ctx, {"kind": "stop", "name": "lane-b"}).ok
+    named_cap.write(ctx.state_dir, 5)
+    got = hub.submit(ctx, {"kind": hub.HELD_SPAWN, "name": "lane-b", "args": ["--other"], "held": held, "standby": ["lane-b"]})
+    assert (got.ok, got.cause, got.items) == (False, "refused", [])
+    assert registry.read_registry(hub.hub_dir(ctx.state_dir))["lane-b"]["seat"] == "lane:x:b"
+
+
+def test_5151_a_restart_does_not_count_the_standby_lane(ctx):
+    """restart も要求の standby を本数から引く。lane-a を止めて lane-c を起動した後、lane-a の restart は待機レーン lane-b を引けば通る。"""
+    _two_running(ctx)
+    assert hub.submit(ctx, {"kind": "stop", "name": "lane-a"}).ok
+    assert hub.submit(ctx, _replace("lane-c", seat="lane:x:c")).ok
+    held = ["lane-a", "lane-b", "lane-c"]
+    got = hub.submit(ctx, {"kind": "restart", "name": "lane-a", "held": held})
+    assert got.cause == "refused" and not ctx.tmux.has("lane-a")
+    assert hub.submit(ctx, {"kind": "restart", "name": "lane-a", "held": held, "standby": ["lane-b"]}).ok
+    assert _live(ctx) == ["lane-a", "lane-b", "lane-c"]
+
+
+def test_5151_a_target_also_named_in_standby_is_subtracted_only_once(ctx):
+    """対象が standby にもあっても 1 回だけ引く。lane-a の置き換えは、lane-b を数えて上限 2 に収まり、lane-c は断る。"""
+    held = _two_running(ctx)
+    assert hub.submit(ctx, {**_replace("lane-a", seat="lane:x:a"), "held": held, "standby": ["lane-a"]}).ok
+    named_cap.write(ctx.state_dir, 1)
+    got = hub.submit(ctx, {**_replace("lane-a", seat="lane:x:a"), "held": held, "standby": ["lane-a"]})
+    assert got.cause == "refused" and got.items == [{"refusal": "max-named", "running": 1, "cap": 1}]
+
+
+def test_5151_relay_spawn_passes_standby_to_the_hub_and_the_admitted_launch_goes_through(ctx, monkeypatch, capsys):
+    """受け入れ条件 4: `ndf relay spawn --replace --standby <名前>` を繰り返すと要求の standby に載り、許可が通した起動をハブが断らない。"""
+    from ndf.domains.relay import cli
+
+    held = _two_running(ctx)
+    monkeypatch.setattr(cli, "hub_context", lambda environ: ctx)
+    argv = ["spawn", "--name", "lane-c", "--replace", "--seat", "lane:x:c", "--held", held[0], "--held", held[1]]
+    assert cli.main([*argv, "--standby", "lane-b", "--standby", "lane-z"]) == 0
+    assert _live(ctx) == ["lane-a", "lane-b", "lane-c"]
+    assert cli._parse([*argv, "--standby", "lane-b"]).standby == ["lane-b"]
+
+
+def test_5151_relay_spawn_refuses_standby_without_replace(capsys):
+    from ndf.domains.relay import cli
+
+    with pytest.raises(SystemExit) as exc:
+        cli._parse(["spawn", "--name", "l1", "--standby", "w-b"])
+    assert exc.value.code == 2
+    assert capsys.readouterr().err.rstrip("\n").endswith("error: --standby は --replace を要する")
