@@ -403,19 +403,18 @@ def synced_base(
     def sync(branch: str) -> worktree.SyncResult:
         return worktree.sync_worktree(g, cfg.branch, remote, base_branch=branch)
 
-    if cfg.follow_base:
+    def target(role: str) -> str:
+        # PR の今のマージ先を、取得するリモートが PR のベースリポジトリと一致すると確かめてから返す（#3702・#5108）
         branch = _merge_target(cfg, reader_for, open_window)
-        check_base_source(cfg, reader_for, g, remote, branch)
+        check_base_source(cfg, reader_for, g, remote, branch, role)
+        return branch
+
+    if cfg.follow_base:
+        branch = target("比較元")
         synced = sync(branch)
         return Based(synced, branch, synced.base, remote)
 
-    def target() -> str:
-        # `--base` がコミットの起動も、取得するリモートが PR のベースリポジトリと一致すると確かめてから取得する（#5108）
-        branch = _merge_target(cfg, reader_for, open_window)
-        check_base_source(cfg, reader_for, g, remote, branch, "MVV とラウンドテストの設定を読む先")
-        return branch
-
-    synced, base = worktree.fetch_base(g, cfg.base, remote, sync, target)
+    synced, base = worktree.fetch_base(g, cfg.base, remote, sync, lambda: target("MVV とラウンドテストの設定を読む先"))
     return Based(synced, base.branch, base.commit if base.commit is not None else synced.base, remote)
 
 
