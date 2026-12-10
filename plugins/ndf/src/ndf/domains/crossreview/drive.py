@@ -852,7 +852,8 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
     cfg = run.cfg
     prs = carry.reader(cfg, reader_for, run.warnings)
     run.target_repo = prs.repo() if prs is not None else None
-    prior = carry.read_prior(prs, run.warnings)
+    prior = carry.read_threads(prs, run.warnings)
+    prior = prior._replace(comments=carry.read_comments(prs, run.warnings))
     _note_lost_progress(run, prior)
     run.read_pr = reviewed_pr.seen(run, prior.pr)
     run.local_ok = drive_tests.local_ok(prs, run.warnings)
