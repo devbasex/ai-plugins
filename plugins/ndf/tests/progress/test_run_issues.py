@@ -61,7 +61,7 @@ def env(repo, monkeypatch):
         launch=lambda st_, tid, cwd: launched.append(tid),
         invoker=invoker,
         prepare=lambda r, work_dir, cwd: None,
-        records=lambda cwd: _Records(),
+        records=lambda cwd: lambda _kind: _Records(),
         sleep=lambda _s: None,
     )
     return SimpleNamespace(env=e, calls=calls, launched=launched)

@@ -12,11 +12,12 @@ from typing import Optional
 
 from ndf.adapters import github
 from ndf.adapters.git import Git
-from ndf.core import branch_strategy, issue_body, requirements_docs
+from ndf.core import branch_strategy, issue_body, places, requirements_docs, tracker
 from ndf.core.plan import inputs_decide
 from ndf.core.plan.cli import CriteriaStopped
 from ndf.core.plan.review_units_decide import PlanDoc, Unit, UnitsUnreadable, lineup, with_checked_digests
 from ndf.core.requirements_decide import Doc, RequirementsError, needs_requirements
+from ndf.progress import tickets_port
 from ndf.progress.plan_runs import StageRun, UnitsStopped
 
 
@@ -55,10 +56,12 @@ def _found(g: Git, remote: str, issues: Sequence[int], root: Path, ref: Optional
 def requirement_counts(root: Path, issues: Sequence[int], mode: str, ref: Optional[str]) -> Optional[dict[int, int]]:
     """`ndf plan units` が使う受け入れ条件の数（`ndf.cli.PARTS` が渡す）。工程「実装」と同じ読み出しで要求仕様書から数える。
 
-    要求仕様書を持たないモード（`legacy-refactor`）は None で、呼び手が Issue の本文から数える。
+    要求仕様書を持たないモード（`legacy-refactor`）は None で、呼び手が Issue の本文から数える。管理先が Redmine なら、呼び手は
+    チケットを読めないので、ここでチケットの本文から数えて返す（#5418）。
     """
     if not needs_requirements(mode):
-        return None
+        main = tracker.redmine_main(root)
+        return None if main is None else _ticket_counts(main, issues)
     g = Git(root)
     try:
         docs = _found(g, g.remote(), issues, root, ref)
@@ -66,6 +69,18 @@ def requirement_counts(root: Path, issues: Sequence[int], mode: str, ref: Option
         hint = "。モードが legacy-refactor なら --mode legacy-refactor を渡す" if not mode and exc.cause == "incomplete" else ""
         raise CriteriaStopped(exc.cause, exc.detail + hint, exc.gaps) from None
     return doc_counts(docs)(issues)
+
+
+def _ticket_counts(main: Path, issues: Sequence[int]) -> dict[int, int]:
+    """チケットの本文の受け入れ条件の数。読めない番号があれば `CriteriaStopped`。"""
+    try:
+        bodies = issue_body.body_store(main, tickets_port.tickets().ticket_io).read_many(issues)
+    except tickets_port.FAILURES as exc:
+        raise CriteriaStopped(tickets_port.stop_kind(exc), f"チケットの本文を読めない: {exc}") from None
+    unread = [n for n in issues if bodies[n] is None]
+    if unread:
+        raise CriteriaStopped("precondition", f"チケット {', '.join(f'#{n}' for n in unread)} の本文を読めない")
+    return {n: _body_count(bodies[n]) for n in issues}
 
 
 def read_units(g: Git, remote: str, plans: Sequence[PlanDoc], issues: Sequence[int], mode: str, root: Path) -> tuple[Unit, ...]:
@@ -78,7 +93,7 @@ def read_units(g: Git, remote: str, plans: Sequence[PlanDoc], issues: Sequence[i
         counts = {n: len(docs[n].criteria) for n in issues}
         digests = {n: docs[n].criteria_digest for n in issues}
     else:
-        counts = count_sprint_criteria(g, remote, issues)
+        counts = body_counts(g, remote, root)(issues)
     try:
         return lineup(plans, counts, issues, digests)
     except UnitsUnreadable as exc:
@@ -90,10 +105,22 @@ def _body_count(body: Optional[str]) -> int:
     return len(inputs_decide.criteria(body)) if body is not None else 0
 
 
-def count_sprint_criteria(g: Git, remote: str, issues: Sequence[int]) -> dict[int, int]:
-    """Issue の本文の受け入れ条件の数（要求仕様書を持たない `legacy-refactor`）。本文は数えるためだけに使い、ほかへ渡さない。"""
+def count_sprint_criteria(g: Git, remote: str, issues: Sequence[int], main: Path) -> dict[int, int]:
+    """Issue の本文の受け入れ条件の数（要求仕様書を持たない `legacy-refactor`）。本文は数えるためだけに使い、ほかへ渡さない。
+
+    `main` はメインディレクトリ。管理先が Redmine ならチケットの本文から数え、読めないチケットを 0 件と数えずに止める（#5418）。"""
+    if tracker.kind_of(main) == tracker.REDMINE:
+        try:
+            return _ticket_counts(main, issues)
+        except CriteriaStopped as exc:
+            raise UnitsStopped(exc.kind, str(exc)) from None
     bodies = issue_body.GitHubBodies(github.GitHub(g.remote_repo(remote), github.client())).read_many(issues)
     return {n: _body_count(bodies[n]) for n in issues}
+
+
+def body_counts(g: Git, remote: str, root: Path) -> Callable[[Sequence[int]], dict[int, int]]:
+    """Issue かチケットの本文の受け入れ条件の数を数える（要求仕様書を持たない `legacy-refactor` の `doc_counts`）。"""
+    return lambda issues: count_sprint_criteria(g, remote, issues, places.main_dir(root))
 
 
 def doc_counts(docs: Mapping[int, Doc]) -> Callable[[Sequence[int]], dict[int, int]]:
@@ -120,6 +147,14 @@ def stale_digests(g: Git, units: Sequence[Unit]) -> bool:
     return any(docs[issue].criteria_digest != digest for issue, digest in held.items())
 
 
+def _recorded_bodies(sprint: Path, repo: str, issues: Sequence[int]) -> Mapping[int, Optional[str]]:
+    """確認の記録を持つ本文。管理先が Redmine なら、キーの無い worker が手元に残した記録を重ねたチケットの本文（#5418）。"""
+    main = tracker.redmine_main(sprint)
+    if main is not None:
+        return tickets_port.tickets().acceptance_bodies(main, issues)
+    return issue_body.GitHubBodies(github.GitHub(repo, github.client())).read_many(issues)
+
+
 def all_recorded(run: StageRun, sprint: Path, remote: str, repo: str) -> None:
     """すべての単位のマージの後に、全 Issue の全条件を、Issue の本文の 1 回の照会で実際の記録と照らす。
 
@@ -131,7 +166,7 @@ def all_recorded(run: StageRun, sprint: Path, remote: str, repo: str) -> None:
     run_mark = run_of(run)
     issues = sorted({int(n) for n in run.inputs["issues"]})
     docs = requirements(Git(sprint), remote, issues, sprint)
-    got = issue_body.GitHubBodies(github.GitHub(repo, github.client())).read_many(issues)
+    got = _recorded_bodies(sprint, repo, issues)
     left: list[str] = []
     for issue in issues:
         doc, body = docs[issue], got[issue]

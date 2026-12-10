@@ -115,7 +115,7 @@ def _blockers(run: _Run, rows: Sequence[QuarantineRow], unsafe: dict[int, str], 
     listed = run.listed
     out = _local_blockers(run, rows, unsafe)
     left = [issues_conditions.Target(r.index, listed.data["repo"], listed.source(r.index)) for r in rows if r.index not in out]
-    for index, verdict in issues_conditions.check(hub, left).items():
+    for index, verdict in issues_conditions.check(hub, left, issues_conditions.states_of(run.main)).items():
         if verdict.result != issues_decide.CHECK_OK:
             out[int(str(index))] = str(verdict.reason)
     return out

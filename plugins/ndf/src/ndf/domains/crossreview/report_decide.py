@@ -301,7 +301,8 @@ def _left_label(f: Mapping[str, Any], repo: Optional[str]) -> str:
     """直さずに残した指摘の終わり方（起票の URL か、記録のみ）。プロジェクト MVV に反する指摘は、その項目を添える。"""
     url = _own_issue(f.get(leftover_decide.Filed.URL), repo)
     # `#番号` で出す。完全な URL は、所有者名が手元のアカウント名と同じだと伏せ字で開けなくなる
-    label = f"直さずに残した（起票: #{url.rsplit('/', 1)[-1]}）" if url else "直さずに残した（記録のみ）"
+    ref = url if url and "#" in url else f"#{url.rsplit('/', 1)[-1]}" if url else None  # Redmine の参照は `redmine#<番号>` のまま
+    label = f"直さずに残した（起票: {ref}）" if ref else "直さずに残した（記録のみ）"
     item = f.get(MVV)
     return f"{label}・MVV の {item} に反する" if item else label
 

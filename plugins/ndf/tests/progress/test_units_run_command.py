@@ -94,7 +94,7 @@ def flow(repo):
         launch=lambda st_, tid, cwd: got.launched.append(tid),
         invoker=invoker,
         prepare=lambda r, work_dir, cwd: None,
-        records=lambda cwd: lanes._NoRecords(),
+        records=lambda cwd: lambda _kind: lanes._NoRecords(),
         sleep=lambda _s: None,
     )
     return got
@@ -204,7 +204,7 @@ def test_units_run_repeated_after_success_returns_the_first_result_without_touch
         opened.append(cwd)
         if not writable:
             raise github.GitHubError("応答の本文", status=403)
-        return lanes._NoRecords()
+        return lambda _kind: lanes._NoRecords()
 
     first = units_cli.run_implement(st, tid, repo, replace(flow.env, records=records))
     assert any("HTTP 403" in w for w in first.get("warnings", [])) is not writable, first

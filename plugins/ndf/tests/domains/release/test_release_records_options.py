@@ -25,7 +25,7 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
         seen.append(("read", pr))
         return record.Records(None, ())
 
-    def read_release(hub, pr, select, bodies, issues):
+    def read_release(hub, pr, select, bodies, issues, ensure=None):
         seen.append(("read_release", pr, select, bodies, issues))
         return {"release": None, "verifications": []}
 
