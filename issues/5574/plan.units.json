@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "issues": [5574],
+  "tasks": [
+    {"id": "T1", "title": "今の振る舞いを縛る退行テストを置く", "files": ["plugins/ndf/tests/adapters/test_redmine.py", "plugins/ndf/tests/domains/relay/test_relay_redmine_key.py"], "lines": 90, "criteria": ["5574:10"], "after": []},
+    {"id": "T2", "title": "接続先の形を限り、表示用の形を作る", "files": ["plugins/ndf/src/ndf/values.py", "plugins/ndf/src/ndf/core/tracker.py", "plugins/ndf/src/ndf/domains/tickets/context.py", "plugins/ndf/src/ndf/domains/tickets/read.py", "plugins/ndf/tests/test_values_endpoint.py", "plugins/ndf/tests/core/test_tracker.py"], "lines": 260, "criteria": ["5574:8"], "after": []},
+    {"id": "T3", "title": "本人だけが読めるファイルを、開いた実体で確かめる部品を作る", "files": ["plugins/ndf/src/ndf/adapters/redmine_key.py", "plugins/ndf/tests/adapters/test_redmine_key.py"], "lines": 350, "criteria": ["5574:7"], "after": []},
+    {"id": "T4", "title": "キーのファイルを読み書きする", "files": ["plugins/ndf/src/ndf/adapters/redmine_key.py", "plugins/ndf/tests/adapters/test_redmine_key.py"], "lines": 380, "criteria": ["5574:7"], "after": ["T2", "T3"]},
+    {"id": "T5", "title": "キーを持つかの判定と停止理由を、キーのファイルに合わせる", "files": ["plugins/ndf/src/ndf/adapters/redmine.py", "plugins/ndf/src/ndf/domains/tickets/context.py", "plugins/ndf/src/ndf/domains/tickets/read.py", "plugins/ndf/src/ndf/domains/records/close_release.py", "plugins/ndf/src/ndf/domains/records/issues_entry.py", "plugins/ndf/src/ndf/domains/release/acceptance_record.py", "plugins/ndf/tests/adapters/test_redmine.py", "plugins/ndf/tests/domains/tickets/test_read.py", "plugins/ndf/tests/domains/relay/test_relay_redmine_key.py"], "lines": 390, "criteria": ["5574:1", "5574:5", "5574:8", "5574:9", "5574:10", "5574:11", "5574:12", "5574:13"], "after": ["T1", "T2", "T4"]},
+    {"id": "T6", "title": "キーの登録のコマンドを足す", "files": ["plugins/ndf/src/ndf/domains/tickets/cli.py", "plugins/ndf/tests/domains/tickets/test_cli.py"], "lines": 260, "criteria": ["5574:4", "5574:5"], "after": ["T5"]},
+    {"id": "T7", "title": "NDF が起動した AI の打つコマンドまでマーカーを届ける", "files": ["plugins/ndf/src/ndf/adapters/agents.py", "plugins/ndf/contracts/domains/runtimes.json", "plugins/ndf/src/ndf/domains/settings/delegate_run_cli.py", "plugins/ndf/tests/adapters/test_agents_run.py", "plugins/ndf/tests/domains/settings/test_delegate_run_cli.py"], "lines": 130, "criteria": ["5574:11"], "after": []},
+    {"id": "T8", "title": "計画の接続先の記録を読み書きする", "files": ["plugins/ndf/src/ndf/adapters/redmine_key.py", "plugins/ndf/tests/adapters/test_redmine_key.py"], "lines": 220, "criteria": ["5574:3", "5574:5"], "after": ["T4"]},
+    {"id": "T9", "title": "計画の開始・再開と耐久ワークフローの起動で接続先を決める", "files": ["plugins/ndf/src/ndf/progress/plan/cli.py", "plugins/ndf/src/ndf/progress/plan/run.py", "plugins/ndf/tests/progress/test_plan_keep.py"], "lines": 380, "criteria": ["5574:3", "5574:12"], "after": ["T8"]},
+    {"id": "T10", "title": "レーンの起動の値のファイルを読み書きする", "files": ["plugins/ndf/src/ndf/adapters/redmine_key.py", "plugins/ndf/tests/adapters/test_redmine_key.py"], "lines": 260, "criteria": ["5574:6"], "after": ["T8"]},
+    {"id": "T11", "title": "ハブが起動の値のファイルを照合し、ndf relay run が取り出す", "files": ["plugins/ndf/src/ndf/domains/relay/hub.py", "plugins/ndf/src/ndf/domains/relay/cli.py", "plugins/ndf/tests/domains/relay/test_relay_redmine_key.py", "plugins/ndf/tests/domains/relay/test_relay_hub.py"], "lines": 380, "criteria": ["5574:2", "5574:6"], "after": ["T5", "T10"]},
+    {"id": "T12", "title": "要求元が接続先を決めてレーンへ渡し、tmux の引数と環境から外す", "files": ["plugins/ndf/src/ndf/domains/relay/cli.py", "plugins/ndf/src/ndf/domains/relay/hub.py", "plugins/ndf/contracts/domains/env.json", "plugins/ndf/tests/domains/relay/test_relay_redmine_key.py", "plugins/ndf/tests/domains/relay/test_relay_cli.py"], "lines": 300, "criteria": ["5574:2", "5574:3", "5574:6"], "after": ["T9", "T11"]},
+    {"id": "T13", "title": "課題管理ツールごとの事情の文書を書き直す", "files": ["plugins/ndf/skills/development-workflow/references/issue-trackers.md"], "lines": 80, "criteria": ["5574:14"], "after": ["T6", "T12"]}
+  ],
+  "units": [
+    {"name": "退行テストと接続先の形", "tasks": ["T1", "T2"], "after": []},
+    {"name": "開いた実体の確かめ", "tasks": ["T3"], "after": []},
+    {"name": "キーのファイル", "tasks": ["T4"], "after": [
+      {"unit": "開いた実体の確かめ", "reason": "キーのファイルを、確かめの部品（open_private・has_acl）で開く。同じ新設のファイルに足す"},
+      {"unit": "退行テストと接続先の形", "reason": "キーのファイルの項目名を、values.py へ移した endpoint_problem・endpoint_key でそろえる"}
+    ]},
+    {"name": "キーを持つかの判定", "tasks": ["T5"], "after": [
+      {"unit": "キーのファイル", "reason": "held_key がキーのファイルを read_key で読む"},
+      {"unit": "退行テストと接続先の形", "reason": "同じファイル（tickets/context.py・tickets/read.py・退行テストのファイル）を触り、表示用の形 endpoint_shown を使う"}
+    ]},
+    {"name": "キーの登録のコマンド", "tasks": ["T6"], "after": [
+      {"unit": "キーを持つかの判定", "reason": "人のいない実行のテストが、set で置いたキーで読み書きできることを、ファイルを読む held_key で確かめる"}
+    ]},
+    {"name": "AI へのマーカー", "tasks": ["T7"], "after": []},
+    {"name": "計画の接続先の記録", "tasks": ["T8"], "after": [
+      {"unit": "キーのファイル", "reason": "同じ新設のファイル redmine_key.py の末尾へ足すので、並べると行が衝突する"}
+    ]},
+    {"name": "計画の開始と耐久ワークフロー", "tasks": ["T9"], "after": [
+      {"unit": "計画の接続先の記録", "reason": "ndf lanes start と _cmd_run が plan_lock・read_plan_endpoint・write_plan_endpoint を使う"}
+    ]},
+    {"name": "起動の値のファイル", "tasks": ["T10"], "after": [
+      {"unit": "計画の接続先の記録", "reason": "同じ新設のファイル redmine_key.py の末尾へ足すので、並べると行が衝突する"}
+    ]},
+    {"name": "ハブの照合と取り出し", "tasks": ["T11"], "after": [
+      {"unit": "起動の値のファイル", "reason": "ハブと ndf relay run が peek_launch_values・take_launch_values・sweep_launch_values を使う"},
+      {"unit": "キーを持つかの判定", "reason": "同じテストのファイル test_relay_redmine_key.py を触る"}
+    ]},
+    {"name": "レーンへの受け渡しと文書", "tasks": ["T12", "T13"], "after": [
+      {"unit": "ハブの照合と取り出し", "reason": "要求元が書く新しい種別の要求を、ハブと ndf relay run が受け取れるようにしてから書き始める。同じファイル hub.py・relay/cli.py を触る"},
+      {"unit": "計画の開始と耐久ワークフロー", "reason": "計画のレーンの接続先を、ndf lanes start が書いた計画の接続先の記録から読む"},
+      {"unit": "キーの登録のコマンド", "reason": "文書に載せる ndf tickets key のコマンドを、書く前に打って確かめる"}
+    ]}
+  ]
+}
