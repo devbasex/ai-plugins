@@ -257,9 +257,9 @@ def test_failed_round_tests_and_a_record_without_handed_given_do_not_force_a_rer
     checked: list[tuple[str, Any]] = []
     real = drive_mvv._check_final_head
 
-    def check(run: Any, final: str, rounds: int, local: Any = None) -> Any:
+    def check(run: Any, final: str, rounds: int, local: Any = None, *, reused: bool = False) -> Any:
         checked.append((final, local))
-        return real(run, final, rounds, local)
+        return real(run, final, rounds, local, reused=reused)
 
     monkeypatch.setattr(drive_mvv, "_check_final_head", check)
     fake, got = _reopen(capsys, monkeypatch, st, wt)

@@ -370,7 +370,7 @@ def _summary(
     前回の収束と責了は、根拠の記述を確かめ終えた head のものだけを返すので、確かめ直さない（`scope_decide.read_by_all_head`）。上限で
     止まった結果 `spent` はそうとは限らないので、止まったときの head で確かめ直し、引き継いだ足すべき内容を要約に残す（#5108）。"""
     rounds, (local, carried) = len(ran), (spent.head, spent.carried) if spent is not None else (None, ())
-    check = drive_mvv._FinalCheck(True) if reused and local is None else drive_mvv._check_final_head(run, final, rounds, local)
+    check = drive_mvv._check_final_head(run, final, rounds, local, reused=reused)
     if not reused:  # 前回の結果を返すだけの打ち直しは、別の費用を負う先に指標を書かない
         experiment.record(run.data, list(run.journal.rows.values()), run.seats, final)
     path = run.cfg.state_dir / SUMMARY_NAME

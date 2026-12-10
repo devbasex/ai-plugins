@@ -173,7 +173,9 @@ def test_resumed_tests_followed_by_another_pool_report_the_resumed_head(got: Sim
     """r1-4: 再開した区分のラウンドの後ろに、別の区分の `incomplete_reviewers` のラウンドがあっても、テストを再開して収束すれば、
     結果のレビュー済み HEAD は再開したラウンドの head（h3）になる。状態ファイルの末尾（別の区分）からは選ばない。要約は実物を通す。"""
     monkeypatch.setattr(drive, "_summary", SUMMARY)
-    monkeypatch.setattr(drive.drive_mvv, "_check_final_head", lambda run, final, n, local=None: drive.drive_mvv._FinalCheck(True))
+    monkeypatch.setattr(
+        drive.drive_mvv, "_check_final_head", lambda run, final, n, local=None, reused=False: drive.drive_mvv._FinalCheck(True)
+    )
     monkeypatch.setattr(drive.drive_mvv, "_mvv_results", lambda run: (None, None))
     monkeypatch.setattr(drive.experiment, "record", lambda *a, **k: None)
     last = {"fix": {"commit": "h3", "fixed": []}, fin.TESTS: copy.deepcopy(NOT_RUN)}
