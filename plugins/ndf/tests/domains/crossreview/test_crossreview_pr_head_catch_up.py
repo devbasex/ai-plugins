@@ -315,6 +315,23 @@ def test_the_same_stale_head_is_checked_against_git_once(monkeypatch: pytest.Mon
     assert (len(reads), checked) == (7, [OLD])
 
 
+@pytest.mark.parametrize(("before_sync", "want"), [(False, True), (True, False)], ids=["first-read", "re-read-after-discard"])
+def test_a_first_read_with_a_missing_page_is_used_only_when_it_is_the_first_read(
+    monkeypatch: pytest.MonkeyPatch, before_sync: bool, want: bool
+) -> None:
+    """一覧の続きを読めなかった 1 回目は、起動で初めて読む回なら一致した PR を使い（#3780）、同期の前の一覧を捨てて取り直す回なら使わない。"""
+    clock = Clock()
+    _, run, _ = _catch_up(monkeypatch, clock, TIP)
+    run.catch_up_until = clock.now + 60 if before_sync else None
+
+    def read(warnings: list[str], window: Any) -> carry.Prior:
+        warnings.append("読めない")
+        return carry.Prior(pr=_pr(TIP))
+
+    got = reviewed_pr.catch_up(run, read, clock.sleep, clock, lambda until, c, call: call())
+    assert (got.pr == _pr(TIP), run.warnings, clock.waits) == (want, ["読めない"], [])
+
+
 @pytest.mark.parametrize("left", [-1, 0.001, 60], ids=["past", "just-before", "ahead"])
 def test_a_list_read_before_the_sync_is_used_whatever_the_time(monkeypatch: pytest.MonkeyPatch, left: float) -> None:
     """同期の前に読んだ一致する一覧は、時刻によらず `bounded` を通さずに受け取り、待ちも読み直しもしない。"""

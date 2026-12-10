@@ -153,13 +153,14 @@ class _Reading:
             return _Try(carry.Prior(), None, False)
 
     def _once(self) -> _Try:
-        """1 回読む。2 回目からの回で一覧を最後まで読めなかったら（注意がある）、その回の PR を使わない。一覧の欠けた回で
-        レビューを始めると、スレッドに残った前の実行の未解決の指摘を引き継げない。1 回目は最初の応答の PR を使う（#3780）。"""
+        """1 回読む。読み直しの回で一覧を最後まで読めなかったら（注意がある）、その回の PR を使わない。一覧の欠けた回で
+        レビューを始めると、スレッドに残った前の実行の未解決の指摘を引き継げない。読み直しの回とは、2 回目からの回と、同期の前の
+        一覧を head の変化で捨てて取り直す 1 回目である。起動で初めて PR を読む 1 回目だけは、最初の応答の PR を使う（#3780）。"""
         try:
             prior = self._read()
         except threads.HeadMoved as moved:
             return self._moved(moved)
-        if self.tried > 1 and self.warnings:
+        if self.warnings and (self.tried > 1 or self.run.catch_up_until is not None):
             return _Try(prior._replace(pr=None), None, False)
         return _Try(prior, None, seen(self.run, prior.pr) is None and prior.pr is not None and self._behind(prior.pr))
 
