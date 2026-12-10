@@ -33,7 +33,7 @@ def wrapper_child(wrapper: str) -> Optional[tuple[int, Optional[int]]]:
         return None
     if state is None or not isinstance(state.get("pid"), int):
         return None
-    grand = state.get("child_pid")
+    grand = state.get(registry.CHILD_PID)
     return state["pid"], grand if isinstance(grand, int) else None
 
 

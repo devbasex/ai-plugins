@@ -9,6 +9,7 @@ Claude Code が中断として閉じ、1 行を次の入力として受ける（
 
 from __future__ import annotations
 
+import stat
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
@@ -99,7 +100,9 @@ class AnswerSteps:
         """結果を書いた試行の、取って結果をまだ書いていない目印（`answer-taken/<試行の ID>`）を消す（#5151）。消せなければ残す
         （待機を出る手は目印の指す試行の SSOT の状態で決めるので、残った目印は処理中と読まれない。次の起動の始めに消す）。"""
         if signals.valid_attempt(attempt):
-            _unlink_mark(self.dir / signals.ANSWER_TAKEN_DIR / attempt)
+            marks = taken_marks(self.dir)
+            if marks is not None:
+                _unlink_mark(marks / attempt)
 
     def _cache_alive(self, sec: Section) -> bool:
         """子の会話のキャッシュが、今の時刻まで生きていると会話の記録から言えるか。記録の場所が無ければ偽。"""
@@ -174,8 +177,10 @@ class AnswerSteps:
             return True
         try:
             # 待機を出る手が、試行の SSOT をすべて読まずに処理中の試行を見つける目印（中身は空。#5151）
-            marks = self.dir / signals.ANSWER_TAKEN_DIR
-            marks.mkdir(exist_ok=True)
+            (self.dir / signals.ANSWER_TAKEN_DIR).mkdir(exist_ok=True)
+            marks = taken_marks(self.dir)
+            if marks is None:  # ラッパーの保存先の中のディレクトリでなければ（別の場所へのリンクなど）、目印を置かず要求も取らない
+                return False
             (marks / attempt).touch()
             signals.write_attempt(self.dir, tool_use_id, attempt, "taken")
         except OSError:  # noqa: NDF401 ファイル: 書けなければ要求を残し、次の見回りで取り直す
@@ -206,9 +211,7 @@ class AnswerSteps:
         with signals.held(self.dir / signals.STOP_LOCK, float(limits.value("hook.ask-forward", "seconds"))) as got:
             if got:
                 signals.forget_withdrawn(self.dir)
-                marks = self.dir / signals.ANSWER_TAKEN_DIR
-                for mark in sorted(marks.iterdir()) if marks.is_dir() else []:
-                    _unlink_mark(mark)
+                clear_taken(self.dir)
 
     def _note_answer(self, sec: Section, alive: bool) -> None:
         """回答の 1 行で続けた子が 1 行を受けたら `entered` を、受ける前に止まるか終われば `failed` を書く。
@@ -231,6 +234,34 @@ class AnswerSteps:
         elif not alive:
             sec.answering = None
             self._answer_result(tool_use_id, "failed", ENDED_EARLY, attempt)
+
+
+def taken_marks(directory: Path) -> Optional[Path]:
+    """処理中の試行の目印の保存先（`<ラッパーの保存先>/answer-taken`）。リンクをたどらずに確かめ、ラッパーの保存先の中の
+    ディレクトリそのもののときだけ返す。無い・リンク・ディレクトリでなければ None（別の場所のファイルを消さない。#5151）。"""
+    marks = directory / signals.ANSWER_TAKEN_DIR
+    try:
+        found = marks.lstat()
+    except OSError:  # noqa: NDF401 ファイル: 無い・読めない保存先には目印が無いとして扱う
+        return None
+    return marks if stat.S_ISDIR(found.st_mode) else None
+
+
+def clear_taken(directory: Path) -> None:
+    """ラッパーの保存先の、処理中の試行の目印をすべて消す（起動の始めに、子を止める排他の中で呼ぶ）。保存先がリンクなら何も消さず、
+    中の項目も、試行の ID の形の名前でディレクトリでないものだけを消す（リンクの項目はリンクだけが消える）。"""
+    marks = taken_marks(directory)
+    for mark in sorted(marks.iterdir()) if marks is not None else []:
+        if signals.valid_attempt(mark.name) and not _dir_entry(mark):
+            _unlink_mark(mark)
+
+
+def _dir_entry(path: Path) -> bool:
+    """リンクをたどらずに、ディレクトリか（目印でない項目を消さない）。読めなければ真（消さない側に倒す）。"""
+    try:
+        return stat.S_ISDIR(path.lstat().st_mode)
+    except OSError:  # noqa: NDF401 ファイル: 読めない項目は消さない
+        return True
 
 
 def _unlink_mark(path: Path) -> None:

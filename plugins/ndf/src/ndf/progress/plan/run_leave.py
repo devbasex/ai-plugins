@@ -273,8 +273,8 @@ def _record_received(spec: dict[str, Any], keys: Sequence[str]) -> None:
 def _in_flight(view: lane.PlanView, act: Leave, mark: Any, wrapper: str) -> bool:
     """処理中か: 生きているラッパーに回答の要求がある・ラッパーが回答の要求を取って（`taken`）結果をまだ書いていない・
     ハブに未処理の要求がある・予約の後に起動した子が生きている。予約と同じ（`pid`, `child_pid`）の子は予約より前からいる子で、数えない。
-    ラッパーは `taken` を書いて要求を消した後、同じプロセスのまま子を起動し直す（状態に `child_pid` を書かない）ので、その間は
-    要求も子の違いも見えず、`taken` でだけ見分けられる。"""
+    ラッパーは `taken` を書いて要求を消した後、同じプロセスのまま子を起動し直し、起動し直した後に状態の `child_pid` を書き直す。
+    起動し直している間は要求も子の違いも見えないので、`taken` で見分ける（起動し直した後は `child_pid` の違いでも分かる）。"""
     probe = leave_probe.installed()
     if probe.hub_pending(wrapper):
         return True

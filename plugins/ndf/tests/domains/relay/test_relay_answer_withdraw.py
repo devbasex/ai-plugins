@@ -291,3 +291,32 @@ def test_a_result_is_not_published_when_its_record_cannot_be_written(tmp_path, m
     monkeypatch.setattr(signals, "write_attempt", fail)
     assert not signals.write_answer_result(d, "Q", "entered", "", "a1")
     assert signals.read_answer_result(d) is None  # SSOT に無い確定を公開しない
+
+
+# --- 処理中の試行の目印の片付け（#5151 の r4-1）---------------------------------------------------------------
+
+
+def test_clearing_the_taken_marks_does_not_follow_a_link_to_another_directory(tmp_path):
+    # 目印の保存先が別のディレクトリへのリンクなら、リンク先の利用者のファイルを消さない
+    from ndf.domains.relay import wrapper_answer
+
+    wrapper, elsewhere = tmp_path / "wrapper", tmp_path / "elsewhere"
+    wrapper.mkdir()
+    elsewhere.mkdir()
+    kept = elsewhere / ("a" * 32)
+    kept.write_text("利用者のファイル")
+    (wrapper / signals.ANSWER_TAKEN_DIR).symlink_to(elsewhere, target_is_directory=True)
+    wrapper_answer.clear_taken(wrapper)
+    assert kept.read_text() == "利用者のファイル" and wrapper_answer.taken_marks(wrapper) is None
+
+
+def test_clearing_the_taken_marks_removes_only_the_marks_of_attempts(tmp_path):
+    from ndf.domains.relay import wrapper_answer
+
+    marks = tmp_path / signals.ANSWER_TAKEN_DIR
+    marks.mkdir()
+    (marks / ("a" * 32)).touch()
+    (marks / "not an attempt.txt").write_text("x")
+    (marks / ("b" * 32)).mkdir()
+    wrapper_answer.clear_taken(tmp_path)
+    assert sorted(p.name for p in marks.iterdir()) == ["b" * 32, "not an attempt.txt"]

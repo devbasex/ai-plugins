@@ -881,7 +881,10 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
     def _write_state(self, state: str, reason: str, stall: Optional[str] = None) -> None:
         """`wrapper.json` に状態と理由を書く。`stall` は止まりの原因（質問の止まりは `ask`。#4304）。"""
         sec = self.section
-        key = (state, reason, sec.number if sec else 0, stall)
+        # 回答を入力すると同じセグメントのまま子を起動し直すので、子の pid も書き直しの判定に含める（#5151）
+        grand = getattr(sec.child, "pid", None) if sec else None
+        child_pid = grand if isinstance(grand, int) else None
+        key = (state, reason, sec.number if sec else 0, stall, child_pid)
         if key == self.last_state:
             return
         self.last_state = key
@@ -899,6 +902,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
                     signals.ANSWER_FEATURES
                 ),  # 回答の要求の項目への対応（`ndf relay answer --require-cache` が書く前に読む。#5151）
                 "section": sec.number if sec else None,
+                registry.CHILD_PID: child_pid,  # 今の子のプロセス（待機を出る手が、予約の後に起動した子かを見分ける。#5151）
                 "session_id": sec.session_id if sec else None,
                 "account": sec.account if sec else None,
                 # 会話の記録の場所は、子に渡した環境で組んだもの（一覧を呼ぶ側の環境に依らない。#4036）
