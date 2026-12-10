@@ -85,11 +85,14 @@ def test_a_round_of_an_earlier_version_is_neither_reused_nor_an_origin() -> None
     """PR 5577 の r5-1・r7-1: 前のバージョンは `--base` をコミット B に固定しても比較元の名前にマージ先のブランチを書き、M まで
     差し引いた。マージ先のリベースで merge-base が B に戻り、そのブランチを `--base` にすると、記録と今回の比較基点・比較元の名前は
     どちらも同じになる。それでも当時の差し引きが空だったとは確かめられないので、再利用も起点もしない。"""
-    row = _record(base="B", mvv={scope_decide.MVV_BRANCH: "main", "id": APPROVED})
+    # PR と比較元が今回と同じ記録にし、範囲の記録の欠けだけで外れることを確かめる（r8-6）
+    row = _record(base="B", pr="o/r#1", mvv={scope_decide.MVV_BRANCH: "main", "id": APPROVED})
     now = NOW._replace(base="B", base_branch="main", left_out="")
     assert scope_decide.left_out_of(row) is None
     assert scope_decide.returns_left_out(row, now) is True and scope_decide.origin_record({"rounds": [row]}, now) is None
-    assert scope_decide.same_review({**row, "pr": "o/r#1", "focus": ["今の重点"], "unit": "u2"}, now) is False
+    assert scope_decide.origin_record({"rounds": [{**row, LEFT: ""}]}, now) == {**row, LEFT: ""}
+    assert scope_decide.same_review({**row, "focus": ["今の重点"], "unit": "u2"}, now) is False
+    assert scope_decide.same_review({**row, LEFT: "", "focus": ["今の重点"], "unit": "u2"}, now) is True
     assert scope_decide.left_out_of({**row, LEFT: "m"}) == "m"
 
 
@@ -466,4 +469,7 @@ def test_review_scope_reads_the_target_only_when_a_round_may_be_an_origin() -> N
     target = local_scope._Target(REF, "b", False)
     assert local_scope._with_target(_git(asked), (FULL, []), {"head": "p"}, scope_decide.Basis(), target, False) == (FULL, [])
     assert local_scope._with_target(_git(asked), (SINCE, []), None, scope_decide.Basis(), target, False) == (SINCE, [])
+    # 差し引いた範囲の記録の無い前のバージョンの記録は、マージ先を読まずに全差分にする（r8-5）
+    for every in (False, True):
+        assert local_scope._with_target(_git(asked), (SINCE, []), {"head": "p"}, scope_decide.Basis(), target, every) == (FULL, [])
     assert asked == []

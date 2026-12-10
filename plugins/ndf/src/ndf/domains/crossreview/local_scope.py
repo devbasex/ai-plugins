@@ -215,22 +215,24 @@ def _with_target(
 
     `record` は範囲の起点に選んだラウンドの記録である（head の SHA から探し直さない）。差し引く範囲の条件は起点を外すだけなので、
     ほかの条件で前のラウンドからの範囲に決まったときだけ、マージ先を読む。条件を満たさなければ全差分にする。PR の開閉で結果が
-    変わるときは、開いている場合の範囲を返し `OPEN_UNKNOWN` を添える。
+    変わるときは、開いている場合の範囲を返し `OPEN_UNKNOWN` を添える。差し引いた範囲を決められない記録（前のバージョン）は、
+    `run` も今回の値によらず起点に使わないので、マージ先を読まずに全差分にする（PR 5577 の r6-3・r8-5）。
 
-    マージ先を読めないときは、次のとおりにする（PR 5577 の r6-3）。差し引いた範囲を決められない記録は、`run` も起点に使わないので
-    全差分にする。設計の PR は今回の差し引きが変わるだけで `run` が全差分を読むので、いつも `TARGET_UNKNOWN` を添える。実装の PR は、
+    マージ先を読めないときは、次のとおりにする（PR 5577 の r6-3）。設計の PR は今回の差し引きが変わるだけで `run` が全差分を読むので、
+    いつも `TARGET_UNKNOWN` を添える。実装の PR は、
     起点のラウンドが差し引いていたときだけ添える（差し引いていなければ、今回の値によらず戻る変更は無い）。
     """
     scope, notes = found
     if scope.kind != scope_decide.SINCE or record is None:
         return scope, notes
     full = scope_decide.Scope(scope_decide.FULL, None, ())
+    recorded = scope_decide.left_out_of(record)
+    if recorded is None:
+        # 差し引いた範囲を決められない記録（前のバージョン）は、今回の値によらず run も起点に使わない。マージ先を読まない（r8-5）
+        return full, notes
     basis = basis._replace(base=target.base)
     read = _left_outs(g, target)
     if read is None:
-        recorded = scope_decide.left_out_of(record)
-        if recorded is None:
-            return full, notes
         return scope, [*notes, TARGET_UNKNOWN] if every or recorded else notes
     outs, head = read
     kept = [_survives(g, record, basis._replace(left_out=v), every, head) for v in outs]

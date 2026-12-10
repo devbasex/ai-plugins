@@ -451,6 +451,15 @@ def reusable_record(record: Mapping[str, Any], basis: Basis, head: str, digest: 
     return tests.get("head") == head and tests.get("status") in fin.TESTS_SETTLED
 
 
+def rereads_earlier_version(record: Mapping[str, Any], basis: Basis, head: str, digest: str) -> bool:
+    """前のバージョンの記録に差し引いた範囲（`LEFT_OUT`）が無いことだけが、前回の結果を返せない理由か（PR 5577 の r8-4）。範囲を
+    照らさなければ `reusable_record` に当たる記録である。真なら、相手役は全差分を読み直すが、計画は延長枠でなく残りの通常枠で回す
+    （`rounds_decide.plan` の `reread`）。延長枠を使い切った収束済みの PR でも、バージョンを上げただけで上限の設定の変更を求めない。"""
+    if basis.left_out is None or left_out_of(record) is not None:
+        return False
+    return reusable_record(record, basis._replace(left_out=None), head, digest)
+
+
 def review_scope(every_section: bool, round_no: int, prev_head: Optional[str], sections: Iterable[str], reviewed: Collection[str]) -> Scope:
     """ラウンド `round_no`（1 から）の範囲。`every_section`（設計の PR）なら、`reviewed`（前のラウンドまでに詳細レビューを
     通ったセクション）に無いセクションが残る間は全差分を見る。"""

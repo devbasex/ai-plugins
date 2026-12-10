@@ -383,6 +383,20 @@ def test_a_signed_off_round_is_reused_or_rerun_like_a_converged_one() -> None:
     assert rd.plan(signed, None, counts, False).start is rd.Start.RERUN
 
 
+def test_rereading_an_old_record_uses_a_normal_round_while_one_is_left() -> None:
+    """前のバージョンの記録だけが理由の掛け直しは、延長枠が尽きていても、残りの通常枠で読み直す（PR 5577 の r8-4）。通常枠が
+    尽きていれば、ほかの掛け直しと同じく延長枠を使う。"""
+    counts = rd.Counts(4, 1, 0, 0)
+    spent = [*_normal(2), _r(3, CR, kind=rd.EXTENSION, extended=rd.RERUN, last=True, fix=FIX), _r(4, fin.CONVERGED, last=False)]
+    p = rd.plan(spent, None, counts, False, reread=True)
+    assert p.start is rd.Start.RERUN and p.reread
+    assert rd.next_slot(p, spent, 5, rd.first_extend(p, spent[-1])) == rd.Slot(5, rd.NORMAL, None, True)
+    assert rd.next_slot(p._replace(reread=False), spent, 5, rd.first_extend(p, spent[-1])) is None
+    full = _normal(4, fin.CONVERGED)
+    p = rd.plan(full, None, counts, False, reread=True)
+    assert rd.next_slot(p, full, 5, rd.first_extend(p, full[-1])) == rd.Slot(5, rd.EXTENSION, rd.RERUN, True)
+
+
 def test_tests_resume_needs_the_same_head_and_conditions() -> None:
     last = _r(2, fin.ERROR, tests={"status": fin.TEST_NOT_RUN, "head": "h"})
     assert rd.tests_resume(last, "h", True)

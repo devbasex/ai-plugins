@@ -801,23 +801,26 @@ def _fix_required(
     return None
 
 
-def _reusable(run: _Run) -> bool:
+def _reusable(run: _Run) -> tuple[bool, bool]:
     """前回の結果をそのまま返せるか（最後のラウンドが収束か責了で、その head（責了は責了としたコミット）が今の HEAD、比較基点が
     今の `--base` と HEAD の merge-base の SHA と同じで、今回の相手役が全員そのラウンドを読んでいて、未解決の指摘も決めていない足すべき内容も無い）。
     比較基点が違えば PR の全差分が変わっている（PR 3944 の r2-1）。読んでいない相手役がいれば全差分から読ませる（r2-2）。
     そのラウンドと今の重点が違えば、足した重点でまだ読んでいないので回し直す（r4-3）。単位の指示の中身が違えば、今の範囲で
     まだ読んでいないので回し直す（#4369）。PR を巻き直した後（#3780）と、そのラウンドが読んだ PR が違うとき（#4369。識別子の記録が無い
     ラウンドは、読んだ PR の確認を求める起動だけが違うとみなす）は回し直す。MVV が違えば、今の MVV に反しないかをまだ
-    確かめていないので回し直す（#4076）。"""
+    確かめていないので回し直す（#4076）。2 つ目の値は `scope_decide.rereads_earlier_version`（計画の `reread`。PR 5577 の r8-4）。"""
     last = store.last_round(run.data)
     if last.get("verdict") not in fin.REVIEWED:
-        return False
+        return False, False
     head = run.g.rev_parse("HEAD")
     # 前回埋めた席を欠けた相手役の代わりにも数える（名指しが 1 者なら数えない。#3955）。テストの記録も同じ head・設定で要る（#4850）
-    if not scope_decide.reusable_record(last, _basis(run, head, run.cfg.may_fill), head, drive_tests.test_settings(run)):
-        return False
+    basis, digest = _basis(run, head, run.cfg.may_fill), drive_tests.test_settings(run)
+    reusable = scope_decide.reusable_record(last, basis, head, digest)
+    if not reusable and not scope_decide.rereads_earlier_version(last, basis, head, digest):
+        return False, False
     open_, handed = run.journal.pending(run.cfg.handed)
-    return not open_ and not handed
+    settled = not open_ and not handed
+    return settled and reusable, settled and not reusable
 
 
 def drive(
@@ -900,7 +903,8 @@ def _plan(run: _Run) -> rd.RoundPlan:
     recorded = run.data.get(rd.GATE_REJECTIONS)
     counts = rd.Counts(run.cfg.max_rounds, run.cfg.extension_rounds, run.cfg.gate_rejections, recorded if type(recorded) is int else 0)
     try:
-        plan = rd.plan(store.list_of(run.data, store.ROUNDS), _pending_record(run), counts, _reusable(run), _run_pool(run))
+        reusable, reread = _reusable(run)
+        plan = rd.plan(store.list_of(run.data, store.ROUNDS), _pending_record(run), counts, reusable, _run_pool(run), reread)
     except ValueError as exc:
         raise DriveStopped("precondition", str(exc)) from exc
     if plan.rejections and plan.rejections != recorded:

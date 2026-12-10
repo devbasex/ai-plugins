@@ -114,7 +114,8 @@ class Counts(NamedTuple):
 
 class RoundPlan(NamedTuple):
     """PR を通した数。`normal` は `--max-rounds`、`reserve` は予備延長枠の大きさ、`rejections` は状態へ書く変更要求の回数。
-    `stopped_kind`・`stopped_extended` は `RESUME` のときの止まったラウンドの `kind` と `extended`。"""
+    `stopped_kind`・`stopped_extended` は `RESUME` のときの止まったラウンドの `kind` と `extended`。`reread` は、前のバージョンの記録
+    だけが理由の `RERUN`（差し引いた範囲の記録が無いので収束を再利用できない。PR 5577 の r8-4）で、通常枠が残っていれば通常ラウンドで読み直す。"""
 
     start: Start
     normal: int
@@ -124,6 +125,7 @@ class RoundPlan(NamedTuple):
     extension_used: int
     stopped_kind: Optional[str] = None
     stopped_extended: Optional[str] = None
+    reread: bool = False
 
 
 def kind_of(row: Mapping[str, Any]) -> str:
@@ -165,10 +167,17 @@ def _start(last: Mapping[str, Any]) -> Start:
 
 
 def plan(
-    rounds: Sequence[Mapping[str, Any]], pending: Optional[Mapping[str, Any]], counts: Counts, reusable: bool, pool: str = ""
+    rounds: Sequence[Mapping[str, Any]],
+    pending: Optional[Mapping[str, Any]],
+    counts: Counts,
+    reusable: bool,
+    pool: str = "",
+    reread: bool = False,
 ) -> RoundPlan:
     """起動の扱いと、`pool` の区分で数えた数。`pending` は判定待ちのラウンドの記録、`reusable` は前回の結果を返す条件を満たすか。
-    前回の結果を返す判定だけは PR 全体の最後のラウンドで決める。判定待ちの記録が `kind` を持たなければ `ValueError`。"""
+    前回の結果を返す判定だけは PR 全体の最後のラウンドで決める。`reread` は、前のバージョンの記録に差し引いた範囲が無いことだけが
+    前回の結果を返せない理由か（PR 5577 の r8-4）。区分の最後のラウンドが PR 全体の最後で `RERUN` になるときだけ計画に残す。
+    判定待ちの記録が `kind` を持たなければ `ValueError`。"""
     if pending is not None and KIND not in pending:
         raise ValueError("判定待ちのラウンドの記録がラウンドの種類（kind）を持たない")
     named = bool(pool)
@@ -193,7 +202,7 @@ def plan(
     last = mine[-1]
     start = _start(last)
     if start is not Start.RESUME:
-        return base._replace(start=start)
+        return base._replace(start=start, reread=reread and start is Start.RERUN and last is whole_last)
     extended = last.get(EXTENDED)
     stopped = kind_of(last)
     return base._replace(start=start, stopped_kind=stopped, stopped_extended=extended if stopped == EXTENSION else None)
@@ -282,9 +291,10 @@ def reserve_short(plan_: RoundPlan, done: Sequence[Mapping[str, Any]]) -> bool:
 
 def next_slot(plan_: RoundPlan, done: Sequence[Mapping[str, Any]], number: int, extend: Optional[str]) -> Optional[Slot]:
     """次のラウンド。回せなければ None。`extend` が `critical` で予備延長枠が残らず、最後のラウンドが critical と同じに扱う項目を
-    直した `changes_required` なら、`pre_fix` を通さずに修正担当を起動した誤りとして `ValueError`。"""
+    直した `changes_required` なら、`pre_fix` を通さずに修正担当を起動した誤りとして `ValueError`。前のバージョンの記録だけが理由の
+    掛け直し（`plan_.reread`）は、通常枠が残っていれば通常ラウンドで回し、延長枠を使わない（PR 5577 の r8-4）。"""
     normal_left = plan_.normal - _count(done, NORMAL)
-    if extend is None and normal_left > 0:
+    if (extend is None or (extend == RERUN and plan_.reread)) and normal_left > 0:
         return Slot(number, NORMAL, None, normal_left == 1)
     reason = RESUMED if extend is None else extend
     if _extension_left(plan_, done) > 0:
