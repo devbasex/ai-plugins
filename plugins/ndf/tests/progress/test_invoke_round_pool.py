@@ -67,7 +67,7 @@ def test_the_round_pool_name_changes_with_each_reentry_of_the_stage():
 
 
 def test_unit_review_command_gets_the_round_pool_only_when_it_is_the_default():
-    # #5042: 単位の経路も、既定の起動だけに区分の名前を足し、設定（workflow.launch.review）の起動は触らない
+    # #5042: ユニットの経路も、既定の起動だけに区分の名前を足し、設定（workflow.launch.review）の起動は触らない
     from ndf.progress import units_invoke
 
     run_ = invoke.StageRun("plan", "impl", {}, (), "", "s", stage_id="implement", generation=1, resets=0)

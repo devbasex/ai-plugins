@@ -385,7 +385,7 @@ def _last_read(state: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
 def origin_record(state: Mapping[str, Any], basis: Basis) -> Optional[Mapping[str, Any]]:
     """差分の起点にするラウンドの記録（#3780）。相手役の全員が読めた最後のラウンドで、今回の席（`basis.reviewers`）の全員が
     読み、読んだ PR（`basis.pr`）と比較元のブランチ（`basis.base_branch`）が同じで、差し引いた変更が戻らない（`returns_left_out` が真でない。
-    祖先の確かめが必要な組は `round_scope.read_origin` が確かめる）ものを返し、ほかは None。比較基点・重点・単位の
+    祖先の確かめが必要な組は `round_scope.read_origin` が確かめる）ものを返し、ほかは None。比較基点・重点・ユニットの
     指示・MVV は見ない。収束を使い回す条件（`read_by_all_head`）と違い、一度も読まれていない内容が残る場合だけ起点を無くす。
     比較元のブランチが変われば、新しい比較元から入った変更を前の head からの差分で見落とさないよう全差分にする（#3702 に合わせる）。"""
     record = _last_read(state)

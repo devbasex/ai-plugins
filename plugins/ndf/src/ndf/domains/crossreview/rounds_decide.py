@@ -112,7 +112,7 @@ class Counts(NamedTuple):
     recorded_rejections: int
 
 
-def counts(cfg: Any, data: Mapping[str, Any]) -> Counts:
+def round_counts(cfg: Any, data: Mapping[str, Any]) -> Counts:
     """起動の設定 `cfg`（`RunConfig`）と状態 `data` から計画に渡す数を組み立てる。状態の `gate_rejections` は int でなければ 0 と読む。"""
     recorded = data.get(GATE_REJECTIONS)
     return Counts(cfg.max_rounds, cfg.extension_rounds, cfg.gate_rejections, recorded if type(recorded) is int else 0)

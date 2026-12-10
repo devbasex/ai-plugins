@@ -1,4 +1,4 @@
-"""差分の起点にするラウンド（`scope_decide.origin_record`）の席・比較元のブランチ・同じ PR の照合（#3780・#3702・#3955）。"""
+"""差分の起点にするラウンド（`scope_decide.origin_record`）の席・比較元のブランチ・同じ PR かの確かめ（#3780・#3702・#3955）。"""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def test_origin_needs_the_same_base_branch(recorded: dict, now: Optional[str], u
 
 
 def test_origin_ignores_the_mvv_and_its_check_even_with_the_same_base_branch() -> None:
-    """比較元が同じなら、MVV の値・根拠の確かめ・比較基点・重点・単位の指示が違っても起点にする。"""
+    """比較元が同じなら、MVV の値・根拠の確かめ・比較基点・重点・ユニットの指示が違っても起点にする。"""
     row = _record(mvv={BRANCH: "main", "id": "approved:1:x:y"}, focus=["前"], unit="u1", **{fin.MVV_CHECKED: False})
     now = scope_decide.Basis("b9", ("codex",), ("今",), APPROVED, unit="u2", base_branch="main")
     assert _origin(row, now) == row

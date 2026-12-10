@@ -32,7 +32,7 @@ def _plan(rounds: list[dict], *, reusable: bool, reread: bool, rejections: int =
     ("reusable", "reread", "start", "flag"),
     [
         (True, False, rd.Start.REUSE, False),
-        # 両方満たせば再利用が先に当たり、読み直しの印は立たない
+        # 両方満たせば再利用が先に当たり、読み直しのフラグは立たない
         (True, True, rd.Start.REUSE, False),
         (False, True, rd.Start.RERUN, True),
         (False, False, rd.Start.RERUN, False),

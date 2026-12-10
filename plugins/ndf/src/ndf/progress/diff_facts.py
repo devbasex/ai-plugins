@@ -184,7 +184,7 @@ def _sprint_branch(git: Git, context: Mapping[str, Any]) -> str:
     return str(context.get("branch") or git.head_name())
 
 
-def _remote_name(git: Git) -> Optional[str]:
+def _pr_remote(git: Git) -> Optional[str]:
     """PR を読むリモートの名前。リモートを持たないリポジトリ（PR が無い）では None。"""
     return git.remote() if git.run("remote").split() else None
 
@@ -198,7 +198,7 @@ def _remote_tip(git: Git, context: Mapping[str, Any], gathered: str) -> Optional
     name = _sprint_branch(git, context)
     if name == "HEAD":
         return None
-    far = _remote_name(git)
+    far = _pr_remote(git)
     if far is None:
         return None
     try:
@@ -217,7 +217,7 @@ def _merge_tip(git: Git, context: Mapping[str, Any], cwd: Path) -> tuple[str, bo
     マージ先は開いた PR のマージ先（cross-review の比較元と同じ）で、PR が無ければブランチ戦略の設定のスプリントの PR のマージ先。
     手元のブランチは古いことがあるのでリモートから取得した SHA を読み、リモートを持たないリポジトリだけ手元のブランチを読む。
     """
-    far = _remote_name(git)
+    far = _pr_remote(git)
     name = _sprint_branch(git, context)
     found = _open_pr_target(git, far, name) if far and name != "HEAD" else None
     base = found or strategy(cwd).pr_target("sprint")
@@ -262,7 +262,9 @@ def _code_touched(git: Git, gathered: str, head: str, cwd: Path) -> bool:
         "--no-show-signature", "--no-follow", "-z", f"{gathered}..{head}",
     )  # fmt: skip
     outside, dropped = _code_pathspecs(cwd)
-    return any(_any_path(git.run(*log, "--", *spec)) for spec in (outside, dropped) if spec is not None)
+    if outside is not None and _any_path(git.run(*log, "--", *outside)):
+        return True
+    return dropped is not None and _any_path(git.run(*log, "--", *dropped))
 
 
 def _any_path(listed: str) -> bool:

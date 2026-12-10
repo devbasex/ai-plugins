@@ -67,7 +67,7 @@ def exhausted(run: Any, pool: str, pending: Optional[Mapping[str, Any]], basis_o
         if rows is None:
             return None
         last, stopped = rows[-1], str(rows[-1][rd.POOL])
-        counts = rd.counts(run.cfg, run.data)
+        counts = rd.round_counts(run.cfg, run.data)
         plan = rd.spent_plan(rows, counts, stopped)
         if plan is None:
             return None
