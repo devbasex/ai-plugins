@@ -14,6 +14,7 @@
 | `answer.json` | `ndf relay answer` | 開いている質問の ID と回答の 1 行。ラッパーが子を止め、同じ会話をその 1 行で続ける（#4304） |
 | `answer-result.json` | 中継のラッパー | 回答の結果（`entered`・`failed`・`cache-expired`）。`ndf relay answer` が読んで成否を返す（#4304） |
 | `answer-attempts/<試行の ID>.json` | `ndf relay answer --withdraw` と中継のラッパー | 試行ごとの SSOT。質問の ID と、試行の状態（`withdrawn`・`taken`・`entered`・`failed`・`cache-expired`）を 1 つのファイルに上書きする。取り下げとラッパーの確定は、どちらも要求を消す前にここへ書く。ラッパーの再起動の後も消さないので、同じ取り下げをもう一度実行しても同じ結果を返す。取り下げの記録だけは、次の試行の要求を書くときに消す（#5151） |
+| `answer-withdrawals/<試行の ID>` | `ndf relay answer --withdraw` | 取り下げた試行の目印（中身は空）。次の試行の要求を書くとき、試行の SSOT をすべて読まずに取り下げの記録だけを見つけて消すために置く（#5151） |
 | `denials-<起動の ID>.json` | PreToolUse の hook（`ask-forward`） | レーンで拒否した質問の、理由ごとの回数と区分の無い質問の通算。通した質問と `ndf relay denials-reset` が戻す（#4304） |
 | `denied.json` | 同上 | 拒否が上限を越えた質問と理由。ラッパーが読んで子を止める（#4304） |
 
@@ -55,6 +56,8 @@ ANSWER_RESULTS = ("entered", "failed", "cache-expired")
 ANSWER_ATTEMPTS_DIR = "answer-attempts"
 ATTEMPT_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ATTEMPT_STATES = ("withdrawn", "taken", *ANSWER_RESULTS)
+# 取り下げた試行の目印の保存先（`<試行の ID>`）。回答を書くたびに SSOT をすべて読まないよう、取り下げの記録だけを列挙する（#5151）
+ANSWER_WITHDRAWALS_DIR = "answer-withdrawals"
 # ラッパーが回答の要求について対応する項目（`wrapper.json` の `answer_features`。無い状態のファイルは対応しない旧いラッパー。#5151）
 ANSWER_FEATURES = ("attempt", "require_cache", "withdraw")
 # レーンで拒否した質問の起動ごとの記録の名前の頭と、上限を越えた拒否のファイル。区分の無い質問の理由のキーの頭（#4304）
@@ -542,20 +545,36 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
 
 
 def _clear_withdrawals(directory: Path, attempt: str) -> None:
-    """次の試行の要求を書いた後に、ほかの試行の取り下げの記録を消す（排他の中で呼ぶ。#5151 の r5-1）。
+    """次の試行の要求を書いた後に、ほかの試行の取り下げの記録を消す（排他の中で呼ぶ。#5151 の r5-1・r14-1）。
 
     呼び出し元は次の試行へ移ったので、前の試行の取り下げはもう実行されない。消した試行は SSOT も要求も無いので、取り下げを
     もう一度実行しても `withdrawn` を返す。取り下げ以外の記録（`taken`・結果）は `settled`・`taken` の判定に使うので残す。
-    消せない記録は残す（同じ判定を返すので、次の要求で消し直す）。
+    取り下げの目印（`ANSWER_WITHDRAWALS_DIR`）だけを列挙するので、取り下げが無ければ確定した試行の件数によらず読むのは目印の
+    保存先の 1 回だけである。消せない記録と目印は残す（同じ判定を返すので、次の要求で消し直す）。
     """
+    marks = directory / ANSWER_WITHDRAWALS_DIR
     try:
-        paths = list((directory / ANSWER_ATTEMPTS_DIR).glob("*.json"))
-    except OSError:  # noqa: NDF401 ファイル: 一覧を読めなければ残し、次の要求で片付ける
+        names = os.listdir(marks)
+    except OSError:  # noqa: NDF401 ファイル: 目印が無い（取り下げが無い）か読めなければ残し、次の要求で片付ける
         return
-    for path in paths:
-        if path.stem != attempt and read_or_empty(path).get("state") == "withdrawn":
-            with suppress(OSError):  # noqa: NDF402 ファイル: 残っても取り下げの判定は同じ
-                path.unlink(missing_ok=True)
+    for name in names:
+        if name == attempt or not valid_attempt(name):
+            continue
+        record = _attempt_path(directory, name)
+        try:
+            if read_or_empty(record).get("state") == "withdrawn":
+                record.unlink(missing_ok=True)
+            (marks / name).unlink(missing_ok=True)
+        except OSError:  # noqa: NDF401 ファイル: 残っても取り下げの判定は同じ。次の要求で消し直す
+            continue
+
+
+def _mark_withdrawn(directory: Path, attempt: str) -> None:
+    """取り下げた試行の目印を置く（排他の中で呼ぶ）。置けなくても取り下げの判定は SSOT で決まるので、記録が残るだけである。"""
+    marks = directory / ANSWER_WITHDRAWALS_DIR
+    with suppress(OSError):  # noqa: NDF402 ファイル: 目印が無ければ取り下げの記録が消されずに残るだけで、判定は変わらない
+        marks.mkdir(parents=True, exist_ok=True)
+        (marks / attempt).touch()
 
 
 def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float) -> str:
@@ -588,6 +607,7 @@ def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float
                 write_attempt(directory, tool_use_id, attempt, "withdrawn")
             except OSError:  # noqa: NDF401 ファイル: 記録できなければ要求を残し、取り下げを確定しない
                 return "busy"
+            _mark_withdrawn(directory, attempt)
         if mine:
             drop(directory, ANSWER_FILE)
         return "withdrawn"

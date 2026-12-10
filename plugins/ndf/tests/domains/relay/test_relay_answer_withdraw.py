@@ -47,6 +47,32 @@ def test_a_withdrawal_is_kept_after_another_question_is_withdrawn(tmp_path):
     assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # 別の質問の取り下げで上書きされない
 
 
+def test_the_next_request_drops_only_the_withdrawals_without_reading_the_settled_records(tmp_path, monkeypatch):
+    """r14-1: 次の要求は取り下げの目印だけを見て消す。確定した試行の SSOT は読まずに残す。"""
+    d = tmp_path / "w"
+    d.mkdir()
+    _question(d, "Q")
+    _asked(d, "Q", "a0")
+    _taken(d, "Q", "a0")
+    _asked(d, "Q", "a1")
+    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"
+    read = []
+    real = signals.read_or_empty
+    def counted(path: Path) -> dict:
+        if path.parent.name == signals.ANSWER_ATTEMPTS_DIR:
+            read.append(path.stem)
+        return real(path)
+
+    monkeypatch.setattr(signals, "read_or_empty", counted)
+    _asked(d, "Q", "a2")
+    assert read == ["a1"]  # 確定した試行（a0）の SSOT は読まない
+    assert signals.attempt_state(d, "Q", "a1") is None and signals.attempt_state(d, "Q", "a0") == "taken"
+    assert not list((d / signals.ANSWER_WITHDRAWALS_DIR).iterdir())
+    read.clear()
+    _asked(d, "Q", "a3")
+    assert read == []  # 取り下げが無ければ SSOT を 1 件も読まない
+
+
 def test_a_request_left_after_the_record_is_dropped_by_the_next_withdrawal(tmp_path):
     d = tmp_path / "w"
     d.mkdir()
