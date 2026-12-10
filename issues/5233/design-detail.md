@@ -73,8 +73,8 @@ plugins/ndf/
 | `src/ndf/domains/crossreview/drive.py` | 変更 | README の確かめに使う値を起動の始めに残し、差分と宣言から、修正担当に README を読む項目を足すかを決める（README は開かず、確かめもしない） | `criteria_decide`・`reviewed_pr` | モジュール | `_Run.readme_checked`・`_Run.readme_commit`・`_Run.base_source`・`_Run.prior_pr`・`_Run.fetched_repo`・`_Run.copy_dup`（新設）・`_start`・`_drive_rounds`・`_prepare_round`（変更） |
 | `src/ndf/domains/crossreview/fixer.py` | 変更 | 条件に合うときだけ、項目を組む直前に取得元を 1 回確かめ、指示へ項目を足す | `criteria_decide`・`reviewed_pr` | モジュール | `FixRun.copy_dup`・`_readme_commit`（新設）・`_fix_prompt`（変更）。`FixRun` に `_Run` の確かめの値（`readme_checked`・`readme_commit`・`prior_pr`・`fetched_repo`・`base_source`）を読み書きする項目を足す |
 | `agents/worker.md` | 変更 | worker に README を読む指示を渡す | 無し | 文書 | 「守る規則」（変更） |
-| `src/ndf/domains/records/cli.py` | 変更 | `records mvv current` の結果に、MVV を読んだマージ先のコミット ID を足す（worker が README を読むコミット） | `ndf.domains.records.mvv` | モジュール | `_mvv_current`（変更） |
-| `skills/development-workflow/references/project-mvv.md` | 変更 | 起動指示の MVV の欄の 1 行に `コミット <ID>` を足す | 無し | 文書 | 「承認済みの MVV を受け取る」（変更） |
+| `src/ndf/domains/records/cli.py` | 変更 | `records mvv current` の結果に、取得元を確かめたときだけ README 用のコミット ID・リポジトリ・マージ先（`readme`）を足す（worker が README を読むコミット） | `ndf.domains.records.mvv` | モジュール | `_mvv_current`（変更） |
+| `skills/development-workflow/references/project-mvv.md` | 変更 | 起動指示の MVV の欄の 1 行に、`readme` があるときだけ `README <ID>（<所有者>/<リポジトリ> の <マージ先>）` を足す | 無し | 文書 | 「承認済みの MVV を受け取る」（変更） |
 | `tests/test_safe_read.py` | 新設 | `safe_read` の 2 つの関数を縛る | `ndf.safe_read` | テスト | — |
 | `tests/checks/test_copy_dup.py`・`tests/checks/test_child_deps.py`・`tests/domains/crossreview/test_crossreview_criteria.py`・`tests/domains/release/test_release_record_unversioned.py` | 変更 | 新しい規則・輪の検出・指示の条件・共有の記録の壊れた UTF-8 を縛る | 各モジュール | テスト | — |
 
@@ -493,7 +493,7 @@ plugins/ndf/
 
 満たす決定: 決定 6・7、受け入れ条件 9・10・11
 
-分け方の理由: 決まりの本文は `checks/README.md` にだけ書く（決定 7）。`children.json` の `summary` には、実装の PR の中で行ってよい子の表の変更（決定 6 の条件を満たす `needs` の追加）の要点だけを足す。worker（1 つの作業を受けて実行するエージェント）と修正担当は別のエージェントで、読む指示の置き方が違う。worker には、定義 `agents/worker.md` の守る規則に読む指示を常に置く。当てるのは NDF 自身のコード（`plugins/ndf/`）に対する `ndf check` の `copy-dup`・`copy-dup-body` の指摘を直すときで、宣言や差分による条件は無い（文は設計書の決定 7 の 1）。worker も、作業ツリーの README は手順に使わない。作業ツリーには、ほかの人が作った PR の変更が入っていることがあるためである。worker は、起動指示の MVV の欄にあるコミット ID で `git show '<コミット>:plugins/ndf/src/ndf/checks/README.md'` を打ち、その出力を、下の「読ませる README の版と、読む時点」と同じ `awk` で節に絞って読む。短い参照名（`origin/<マージ先>` など）は使わない。同じ名前のローカルの参照で、読むコミットを差し替えられるためである。MVV の欄にコミットが無ければ README を使わず、指摘を直さずに呼び出し元へ返す。コミットは、呼び出し元が MVV の欄を書くために打つ `ndf records mvv current --base <マージ先>` が決める。このコマンドは同じ起動の中でマージ先を取得し、完全な参照名 `refs/remotes/<リモート>/<マージ先>` を解決して MVV を読む（`records/cli.py` の `_base_mvv`）。この設計では、その結果に `commit`（`Snapshot.commit`）を足し、`project-mvv.md` の MVV の欄の 1 行に `コミット <ID>` を足す。呼び出し元の取得と照会は増えず、worker が起動するプロセスは `git show` と `awk` の 2 つである。修正担当への項目は、要求仕様書の扱いの項目（`requirements_copy`）と同じ形にする。項目の文は `review-criteria.json` に置き、`criteria_decide` がそれを返す。項目を足すかどうかは、プロジェクトの宣言（`.ndf/review.json` の `copy_dup`）と差分で決める。宣言の検証と条件の判定は、入出力を持たない関数（`copy_dup_of`・`copy_dup_applies`）に分ける。cross-review の側は README を開かない。MVV は、リポジトリの使命・目指す姿・大事にする価値を書いた宣言である。cross-review は今も、起動の始めに PR のマージ先のブランチの先頭から MVV を読んでいる。この設計では、修正担当が、指摘を直すときに、MVV と同じコミットから README の対象の節だけを Git で読む（下の「読ませる README の版と、読む時点」）。
+分け方の理由: 決まりの本文は `checks/README.md` にだけ書く（決定 7）。`children.json` の `summary` には、実装の PR の中で行ってよい子の表の変更（決定 6 の条件を満たす `needs` の追加）の要点だけを足す。worker（1 つの作業を受けて実行するエージェント）と修正担当は別のエージェントで、読む指示の置き方が違う。worker には、定義 `agents/worker.md` の守る規則に読む指示を常に置く。当てるのは NDF 自身のコード（`plugins/ndf/`）に対する `ndf check` の `copy-dup`・`copy-dup-body` の指摘を直すときで、宣言や差分による条件は無い（文は設計書の決定 7 の 1）。worker も、作業ツリーの README は手順に使わない。作業ツリーには、ほかの人が作った PR の変更が入っていることがあるためである。worker は、起動指示の MVV の欄にある README 用のコミット ID で `git --no-replace-objects show '<コミット>:plugins/ndf/src/ndf/checks/README.md'` を打ち、その出力を、下の「読ませる README の版と、読む時点」と同じ `awk` で節に絞って読む。短い参照名（`origin/<マージ先>` など）は使わない。同じ名前のローカルの参照で、読むコミットを差し替えられるためである。README 用のコミットが無いとき、読み取りが失敗したとき、節を取り出せないときの扱いは、下の異常系の表の「worker の `git show`」の行のとおりである。コミットは、呼び出し元が MVV の欄を書くために打つ `ndf records mvv current --base <マージ先>` が決める。このコマンドは同じ起動の中でマージ先を取得し、完全な参照名 `refs/remotes/<リモート>/<マージ先>` を解決して MVV を読む（`records/cli.py` の `_base_mvv`）。MVV の承認は README の出所を保証しないので、この設計では、取得元も確かめる。取得に使ったリモートが、メインディレクトリの `.ndf/worktree.json` の `remote`（`git.remote_of`。今も `_base_mvv` が `Git.remote()` で使うリモート）で、その URL が GitHub のリポジトリを指す（`Git.remote_repo`）ときだけ、結果に `readme`（`commit`・`repo`・`branch`）を足す。この設定は実行者が置き、作業ツリーの外にあるので、PR もフォークの更新者も書き換えられない。`project-mvv.md` の MVV の欄の 1 行には、`readme` があるときだけ `README <ID>（<所有者>/<リポジトリ> の <マージ先>）` を足す。増える Git の起動は、`records mvv current` の 1 回につき `git remote get-url` の 1 回で、worker が起動するプロセスは `git --no-replace-objects show` と `awk` の 2 つである。修正担当への項目は、要求仕様書の扱いの項目（`requirements_copy`）と同じ形にする。項目の文は `review-criteria.json` に置き、`criteria_decide` がそれを返す。項目を足すかどうかは、プロジェクトの宣言（`.ndf/review.json` の `copy_dup`）と差分で決める。宣言の検証と条件の判定は、入出力を持たない関数（`copy_dup_of`・`copy_dup_applies`）に分ける。cross-review の側は README を開かない。MVV は、リポジトリの使命・目指す姿・大事にする価値を書いた宣言である。cross-review は今も、起動の始めに PR のマージ先のブランチの先頭から MVV を読んでいる。この設計では、修正担当が、指摘を直すときに、MVV と同じコミットから README の対象の節だけを Git で読む（下の「読ませる README の版と、読む時点」）。
 
 決定 7 が倣う `requirements_copy` の条件は、`drive._prepare_round` が決めている。同じ形にするには `drive.py` を変える必要があるので、`drive.py` を触るファイルに入れる。設計書の「設計の結果」の触るファイルにも入っている。
 
@@ -566,14 +566,16 @@ MVV と同じコミットであることだけでは、README を手順として
 
 修正担当は、`ndf check` の `copy-dup` か `copy-dup-body` の指摘を直すときにだけ、README の対象の節を読む。指摘を知る経路（レビューの指摘・CI の失敗・自分で打った `ndf check`）は問わない。修正担当は自分の直しで新しいコピーを作り、自分で打った `ndf check` で初めて指摘を見ることがあるので、項目は条件に合う修正担当の起動に毎回足す。項目の文は「指摘を見たら読む」という条件つきにし、指摘の無い起動では README を読まない。
 
-読むのは README の全体でなく、宣言した見出しから、同じか上の階層の次の見出しの手前までである。修正担当は、項目に書いた次のコマンドを打つ。`git show` の出力を `awk` で絞り、絞った分だけを修正担当の文脈に入れる。
+読むのは README の全体でなく、宣言した見出しから、同じか上の階層の次の見出しの手前までである。修正担当と worker は、次のコマンドを打つ。`git show` の出力を `awk` で絞り、絞った分だけを文脈に入れる。
 
 ````bash
-git show '<コミット>:<README のパス>' | H='<見出しの行>' awk 'BEGIN { h = ENVIRON["H"]; n = index(h, " ") - 1 } /^ ? ? ?(```|~~~)/ { f = !f; if (p) print; next } f { if (p) print; next } p && /^ ? ? ?#+([ \t]|$)/ { s = $0; sub(/^ +/, "", s); match(s, /^#+/); if (RLENGTH <= n) exit } p { print; next } $0 == h { p = 1; print }'
+set -o pipefail; git --no-replace-objects show '<コミット>:<README のパス>' | H='<見出しの行>' awk 'BEGIN { h = ENVIRON["H"]; n = index(h, " ") - 1 } /^ ? ? ?(```|~~~)/ { f = !f; if (p) print; next } f { if (p) print; next } p && /^ ? ? ?#+([ \t]|$)/ { s = $0; sub(/^ +/, "", s); match(s, /^#+/); if (RLENGTH <= n) exit } p { print; next } $0 == h { p = 1; print }'
 ````
 
 コマンドは、次のことを守るように組む。
 
+- **Git の置換参照を無効にする。** `git show` は、完全なコミット ID を渡しても、作業場所の `refs/replace` にある置換を既定で当てる。置換を作れる者が、マージ先を更新する権限なしに別の README を読ませられないよう、`--no-replace-objects` を付ける
+- **読み取りの失敗を見分ける。** `set -o pipefail` で `git show` の失敗をコマンドの終了コードに残す。終了コードが 0 でないか、出力が空（宣言した見出しが無い）なら、読めなかったとして扱う
 - **見出しは宣言した文字のまま照合する。** 見出しは `awk -v` でなく環境変数 `H` で渡し、`ENVIRON` から読む。`awk -v` は値の中の逆スラッシュをエスケープとして解釈するので、見出しに `\n` のような文字があると改行に変わり、一致しなくなる。`ENVIRON` の値は解釈されない
 - **コードフェンスの中の行は、見出しとして扱わない。** 行頭（空白 3 つまで）の `` ``` `` か `~~~` でフェンスの内外を切り替え、フェンスの中の行では節の始まりも終わりも判定しない。節の中に Markdown の見出しを含むコード例を置いても、例の途中で切れない
 - **節の始まりは、節を見つけるまでだけ判定する。** 節に入った後は、終わりの判定を先に行う。同じ名前の見出しが後ろにあっても、そこで止まる
@@ -658,6 +660,8 @@ Setext 見出し（下線で書く見出し）は判定しない。下線の `--
 | `readme_source_ok` | 取得元かマージ先を確かめられない | フォークを指すリモート・マージ先と違う `--base` のブランチ・`Reader` が無い（GitHub から PR を読めない）・スレッドの一覧の最初の応答を読めない | `fixer._readme_commit` | README を手順として渡さない（`readme_commit` が `None`）。レビューは止めない | 結果の注意に 1 行（どちらを確かめられなかったか） | 取得元を PR のベースリポジトリにし、`--base` にマージ先を渡して起動し直す |
 | `_fix_prompt` | README を読ませるコミットが無い | `_readme_commit` が `None`（上の確かめが偽・MVV のスナップショットが無い） | `_fix_prompt` | 項目を足さない | 無し（確かめが偽の理由は上の行の注意） | 無し |
 | 修正担当の `git show` | README が読むコミットに無い、または宣言した見出しが README に無い（出力が空） | 宣言のパスの誤り・README がまだマージされていない | 修正担当 | 修正担当は読めなかったことを結果の理由に書き、指摘の直し方は自分で判断する | 修正担当の結果の理由 | 宣言を直すか README をマージした後、cross-review を起動し直す。読むコミットは起動の始めに決めるので、同じ起動の次のラウンドでは読めない |
+| worker の `git show` | README 用のコミットが MVV の欄に無い・読み取りが失敗した（終了コードが 0 でない）・宣言した見出しが無い（出力が空） | `records mvv current` が取得元を確かめられなかった・README がまだマージされていない・見出しの誤り | worker | その `copy-dup`・`copy-dup-body` の指摘を直さない（改名も共通化もしない）。ほかの作業は続ける。修正担当と違い、worker の直しの後には指摘を見直すラウンドが無いので、決まりを読まずに直させない | 報告に読めなかった理由と直していない指摘を書き、作業の結果ファイルを `gate`（判断が要る）で返す | 呼び出し元が原因を直し、同じ作業を worker に出し直す |
+| `_mvv_current` | README 用のコミットを載せない | 取得に使ったリモートが `.ndf/worktree.json` の `remote` でない、または URL が GitHub のリポジトリでない | `records/cli.py` | `readme` を結果に足さない。MVV の結果は今のまま返す | 結果の注意に 1 行 | リモートの設定を直して打ち直す |
 | `fixer_copy_dup` | 表に項目が無い | `review-criteria.json` の書き間違い | 表の読み取り | 止める（今の `requirements_copy` と同じく `KeyError`） | cross-review が起動の誤りで止まる | 表を直して再実行する |
 
 ### 内部のデータと定数

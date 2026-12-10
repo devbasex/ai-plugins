@@ -175,12 +175,12 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/src/ndf/domains/crossreview/drive.py`
   - `plugins/ndf/src/ndf/domains/crossreview/fixer.py`
   - `plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py`
-  - `plugins/ndf/src/ndf/domains/records/cli.py`（`records mvv current` の結果に `commit` を足す）
-  - `plugins/ndf/skills/development-workflow/references/project-mvv.md`（MVV の欄の 1 行に `コミット <ID>` を足す）
+  - `plugins/ndf/src/ndf/domains/records/cli.py`（`records mvv current` の結果に、取得元を確かめたときだけ `readme` を足す）
+  - `plugins/ndf/skills/development-workflow/references/project-mvv.md`（MVV の欄の 1 行に、`readme` があるときだけ `README <ID>（<所有者>/<リポジトリ> の <マージ先>）` を足す）
   - `plugins/ndf/tests/domains/records/test_mvv_current.py`
-- **変更内容:** 設計書の決定 7 と詳細設計書の「直し方の決まりと、worker・修正担当への読む指示」のとおり。決まりの本文（共通にしない関数を `copy_dup.kept` に載せる手順を含む）は README の 1 か所だけに置き、`worker.md` と `review-criteria.json` には読む指示だけを置く。worker が読むコミットは、呼び出し元が今も起動指示に写す MVV の欄から受け取る。そのため、`ndf records mvv current` の結果に、取得したマージ先のコミット ID（`commit`）を足し、`project-mvv.md` の MVV の欄の 1 行にも載せる。`agent-layers.md` の「supervisor → worker」は MVV の欄をそのまま写す契約なので変えない。ai-plugins の `.ndf/review.json` に `copy_dup` の宣言を足す。この書き換えは共通原則 C7 に当たるので、実装の PR の承認資料に差分を載せ、リリース承認ゲートで人が見る（自動の承認では通さない。設計書の「人の承認」）
+- **変更内容:** 設計書の決定 7 と詳細設計書の「直し方の決まりと、worker・修正担当への読む指示」のとおり。決まりの本文（共通にしない関数を `copy_dup.kept` に載せる手順を含む）は README の 1 か所だけに置き、`worker.md` と `review-criteria.json` には読む指示だけを置く。worker が読むコミットは、呼び出し元が今も起動指示に写す MVV の欄から受け取る。そのため、`ndf records mvv current` の結果に、取得元が `.ndf/worktree.json` の `remote` で GitHub のリポジトリを指すと確かめたときだけ、README 用のコミット ID・リポジトリ・マージ先（`readme`）を足し、`project-mvv.md` の MVV の欄の 1 行にも載せる。worker と修正担当の読み取りは `git --no-replace-objects show` にし、読めないときの worker の扱い（指摘を直さず `gate` で返す）を `worker.md` に書く。`agent-layers.md` の「supervisor → worker」は MVV の欄をそのまま写す契約なので変えない。ai-plugins の `.ndf/review.json` に `copy_dup` の宣言を足す。この書き換えは共通原則 C7 に当たるので、実装の PR の承認資料に差分を載せ、リリース承認ゲートで人が見る（自動の承認では通さない。設計書の「人の承認」）
 - **満たす受け入れ条件:** 5233:9
-- **進め方:** 失敗するテスト（`.ndf/review.json` の `copy_dup` の宣言があり、差分が宣言したパスの下を含むときだけ `copy_dup_applies` が真。宣言が無ければ、同じディレクトリ構成のリポジトリでも偽。`.ndf/review.json` がシンボリックリンクか、実体がレビューする作業ツリーの中にあるときは、宣言を読まず検証もしない。`_prepare_round` は README を開かない。取得元がフォークのときと、`--base` がマージ先と違うブランチのときは、`readme_source_ok` が偽で項目が入らない。`readme_source_ok` は GitHub を呼ばず、`--follow-base` で確かめた取得元があれば `git remote get-url` も打たない。`_fix_prompt` の項目には取得元を確かめた MVV のスナップショットのコミットと、宣言の README のパスと見出しが入り、作業ツリーの README のパスも、`--base` に渡したコミットも入らない。項目の文面は照合しない。`ndf records mvv current` の結果の `commit` が、取得したマージ先の先頭のコミット ID と一致する）→ 実装 → 整理
+- **進め方:** 失敗するテスト（`.ndf/review.json` の `copy_dup` の宣言があり、差分が宣言したパスの下を含むときだけ `copy_dup_applies` が真。宣言が無ければ、同じディレクトリ構成のリポジトリでも偽。`.ndf/review.json` がシンボリックリンクか、実体がレビューする作業ツリーの中にあるときは、宣言を読まず検証もしない。`_prepare_round` は README を開かない。取得元がフォークのときと、`--base` がマージ先と違うブランチのときは、`readme_source_ok` が偽で項目が入らない。`readme_source_ok` は GitHub を呼ばず、`--follow-base` で確かめた取得元があれば `git remote get-url` も打たない。`_fix_prompt` の項目には取得元を確かめた MVV のスナップショットのコミットと、宣言の README のパスと見出しが入り、作業ツリーの README のパスも、`--base` に渡したコミットも入らない。項目の文面は照合しない。`ndf records mvv current` の結果の `readme.commit` が、取得したマージ先の先頭のコミット ID と一致する。取得に使ったリモートの URL が GitHub のリポジトリでないときは `readme` が無く、注意が 1 行残る）→ 実装 → 整理
 
 ## レビューの単位
 
