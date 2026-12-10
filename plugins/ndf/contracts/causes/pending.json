@@ -1,0 +1,7 @@
+{
+  "meaning": "待ち時間内に回答の入力の結果が得られなかった状態で、ラッパーが後から入力する可能性が残る（not_entered とは別）。呼び出し元は結果に載る試行の ID で取り下げ（--withdraw）を試み、その結果を確認してから再起動するか決める",
+  "std_type": "timeout",
+  "exit": "failed",
+  "route": "step",
+  "retry": null
+}

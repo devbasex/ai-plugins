@@ -12,7 +12,9 @@
 | `keep-<会話の ID>.json` | 起床の hook（Stop のバックグラウンド）と UserPromptSubmit の guard（`turn`） | 会話ごとのキャッシュの起床の状態（世代・待ち・起床のフラグ）。子を止める排他の中で書く（#4068） |
 | `cache-log.jsonl` | 同上 | 起床の記録（待ちの始まりと終わり・起床・その結果・やめた理由）。`ndf relay cache report` が集計する（#4068） |
 | `answer.json` | `ndf relay answer` | 開いている質問の ID と回答の 1 行。ラッパーが子を止め、同じ会話をその 1 行で続ける（#4304） |
-| `answer-result.json` | 中継のラッパー | 回答の結果（`entered`・`failed`）。`ndf relay answer` が読んで成否を返す（#4304） |
+| `answer-result.json` | 中継のラッパー | 回答の結果（`entered`・`failed`・`cache-expired`）。`ndf relay answer` が読んで成否を返す（#4304） |
+| `answer-attempts/<試行の ID>.json` | `ndf relay answer --withdraw` と中継のラッパー | 試行ごとの SSOT。質問の ID と、試行の状態（`withdrawn`・`taken`・`entered`・`failed`・`cache-expired`）を 1 つのファイルに上書きする。取り下げとラッパーの確定は、どちらも要求を消す前にここへ書く。ラッパーの再起動の後も消さないので、同じ取り下げをもう一度実行しても同じ結果を返す。取り下げの記録だけは、次の試行の要求を書くときに消す（#5151） |
+| `answer-withdrawals/<試行の ID>` | `ndf relay answer --withdraw` | 取り下げた試行の目印（中身は空）。取り下げを SSOT に書く前に置く。次の試行の要求を書くとき、試行の SSOT をすべて読まずに取り下げの記録だけを見つけて消すために置く（採用の根拠の実測は issues/5151/design-detail.md。#5151） |
 | `denials-<起動の ID>.json` | PreToolUse の hook（`ask-forward`） | レーンで拒否した質問の、理由ごとの回数と区分の無い質問の通算。通した質問と `ndf relay denials-reset` が戻す（#4304） |
 | `denied.json` | 同上 | 拒否が上限を越えた質問と理由。ラッパーが読んで子を止める（#4304） |
 
@@ -34,7 +36,6 @@ import os
 import re
 import tempfile
 import time
-from collections import Counter
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
@@ -50,10 +51,17 @@ ACTIVITY_FILE = "activity.json"
 # 開いている質問への回答の 1 行（`ndf relay answer` が書き、ラッパーが読む）と、その結果（ラッパーが書く。#4304）
 ANSWER_FILE = "answer.json"
 ANSWER_RESULT_FILE = "answer-result.json"
-ANSWER_RESULTS = ("entered", "failed")
+ANSWER_RESULTS = ("entered", "failed", "cache-expired")
+# 試行ごとの SSOT の保存先（`<試行の ID>.json`）と、試行の ID の形（ファイルの名前に使う）。状態は取り下げ・ラッパーが要求を取った・結果（#5151）
+ANSWER_ATTEMPTS_DIR = "answer-attempts"
+ATTEMPT_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+ATTEMPT_STATES = ("withdrawn", "taken", *ANSWER_RESULTS)
+# 取り下げた試行の目印の保存先（`<試行の ID>`）。回答を書くたびに SSOT をすべて読まないよう、取り下げの記録だけを列挙する（#5151）
+ANSWER_WITHDRAWALS_DIR = "answer-withdrawals"
+# ラッパーが回答の要求について対応する項目（`wrapper.json` の `answer_features`。無い状態のファイルは対応しない旧いラッパー。#5151）
+WITHDRAW = "withdraw"
+ANSWER_FEATURES = ("attempt", "require_cache", WITHDRAW)
 # レーンで拒否した質問の起動ごとの記録の名前の頭と、上限を越えた拒否のファイル。区分の無い質問の理由のキーの頭（#4304）
-DENIALS_PREFIX = "denials-"
-DENIED_FILE = "denied.json"
 NO_SOURCE = "no_source:"
 BUSY_PREFIX = "busy-"
 BUSY_SOURCES = ("session", "start", "stop")
@@ -379,7 +387,7 @@ def question_source(tool_input: Any) -> Optional[str]:
     return source if isinstance(source, str) else None
 
 
-def _question_fields(payload: Mapping[str, Any]) -> tuple[Any, Any, Optional[str]]:
+def question_fields(payload: Mapping[str, Any]) -> tuple[Any, Any, Optional[str]]:
     """AskUserQuestion の入力から質問の ID・本文・区分を取り出す（`write_question` と `write_denied` が共有する）。"""
     tool_input = payload.get("tool_input")
     questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
@@ -402,7 +410,7 @@ def write_question(
     渡さない更新前のラッパーは `launch.json` を書かないので、そのラッパーの下で更新後の hook が動いても質問を出せる。
     今のラッパーは起動の前に `launch.json` を書く（起動に失敗しても None を書く）ので、その下では書かずに偽になる。
     """
-    tool_use_id, questions, source = _question_fields(payload)
+    tool_use_id, questions, source = question_fields(payload)
     data = {
         "session_id": session_id,
         "tool_use_id": tool_use_id,
@@ -493,12 +501,22 @@ def dashed_line(line: str) -> bool:
     return line.startswith("-")
 
 
-def write_answer(directory: Path, tool_use_id: str, line: str, wait: float) -> str:
+def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, attempt: str, require_cache: bool = False) -> str:
     """同じ ID の質問が開いていれば `answer.json` を書き、`written` を返す。開いていなければ何も書かずに `no_question`。
 
-    質問のファイルと同じ排他の中で、開いている質問の ID を確かめてから書く。前の試行の `failed` の結果は同じ排他の中で消す
-    （前の失敗を今の試行の結果として読まない）。排他を `wait` 秒までに取れなければ `busy`。`written` は渡せたことを表さない
-    （渡せたかはラッパーが `answer-result.json` に書く。#4304）。
+    質問のファイルと同じ排他の中で、開いている質問の ID を確かめてから書く。要求には試行の ID（`attempt`）と、会話のキャッシュが
+    生きているときだけ渡すか（`require_cache`）を載せる。排他を `wait` 秒までに取れなければ `busy`。`written` は渡せたことを表さない
+    （渡せたかはラッパーが試行の SSOT と `answer-result.json` に書く。#4304・#5151）。
+
+    ラッパーがまだ取っていない前の試行の要求は、1 回の rename で新しい要求に置き換わる。置き換えの前に前の試行へ何も記録しないので、
+    新しい要求を保存できずに終わっても、前の要求はそのまま残ってラッパーが処理する。置き換わった前の試行は、SSOT が無く要求も
+    残っていないので、取り下げが `withdrawn` と判定する（ラッパーは SSOT に `taken` を書いてから要求を消すので、SSOT の無い試行は入力されない）。
+
+    前の試行の `entered` 以外の結果（`failed`・`cache-expired`）は、同じ排他の中で `answer-result.json` から消す。消す時点は、
+    前の結果に試行の ID があるかで分ける。
+    - 試行の ID が無い結果（試行の ID に対応しない旧いラッパーが書いた結果）: 旧いラッパーの今回の結果も試行の ID を持たず、
+      `ndf relay answer` は両者を見分けられない。そこで要求を書く前に消し、消せなければ要求を書かずに `stale` を返す（もう一度実行できる）
+    - 試行の ID がある結果: 今回の試行と ID が違うので取り違えない。要求を置き換えた後に消し、消せなくても `written` を返す
     """
     with held(directory / STOP_LOCK, wait) as got:
         if not got:
@@ -510,122 +528,218 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float) -> s
         if question is None or question_id(question) != tool_use_id:
             return "no_question"
         before = read_answer_result(directory)
-        if before is not None and before["result"] == "failed":
-            drop(directory, ANSWER_RESULT_FILE)
-        replace_json(directory / ANSWER_FILE, {"tool_use_id": tool_use_id, "line": line, "at": now_iso()})
+        if before is not None and before["result"] == "entered":
+            before = None
+        if before is not None and not isinstance(before.get("attempt"), str):
+            try:
+                drop(directory, ANSWER_RESULT_FILE)
+            except OSError:  # noqa: NDF401 ファイル: 旧いラッパーの今回の結果と見分けられないので、要求を書かずにやり直しを求める
+                return "stale"
+            before = None
+        request = {"tool_use_id": tool_use_id, "line": line, "attempt": attempt, "require_cache": require_cache, "at": now_iso()}
+        replace_json(directory / ANSWER_FILE, request)
+        _clear_withdrawals(directory, attempt)
+        if before is not None:
+            with suppress(OSError):  # noqa: NDF402 ファイル: 要求は確定した。試行の ID が違う前の結果は今の試行の結果と読まない
+                drop(directory, ANSWER_RESULT_FILE)
         return "written"
 
 
-def _strings(path: Path, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:
+def _clear_withdrawals(directory: Path, attempt: str) -> None:
+    """次の試行の要求を書いた後に、ほかの試行の取り下げの記録を消す（排他の中で呼ぶ。#5151 の r5-1・r14-1）。
+
+    呼び出し元は次の試行へ移ったので、前の試行の取り下げはもう実行されない。消した試行は SSOT も要求も無いので、取り下げを
+    もう一度実行しても `withdrawn` を返す。取り下げ以外の記録（`taken`・結果）は `settled`・`taken` の判定に使うので残す。
+    取り下げの目印（`ANSWER_WITHDRAWALS_DIR`）だけを列挙するので、取り下げが無ければ確定した試行の件数によらず読むのは目印の
+    保存先の 1 回だけである。消せない記録と目印は残す（同じ判定を返すので、次の要求で消し直す）。
+    """
+    marks = directory / ANSWER_WITHDRAWALS_DIR
+    try:
+        names = os.listdir(marks)
+    except OSError:  # noqa: NDF401 ファイル: 目印が無い（取り下げが無い）か読めなければ残し、次の要求で片付ける
+        return
+    for name in names:
+        if name == attempt or not valid_attempt(name):
+            continue
+        record = _attempt_path(directory, name)
+        try:
+            if read_or_empty(record).get("state") == "withdrawn":
+                record.unlink(missing_ok=True)
+            (marks / name).unlink(missing_ok=True)
+        except OSError:  # noqa: S112 ファイル: 残っても取り下げの判定は同じ。次の要求で消し直す
+            continue
+
+
+def _mark_withdrawn(directory: Path, attempt: str) -> None:
+    """取り下げる試行の目印を置く（排他の中で、SSOT へ `withdrawn` を書く前に呼ぶ。#5151 の r15-1）。
+
+    次の要求は目印だけを列挙して取り下げの記録を消すので、目印の無い `withdrawn` の記録は片付けの対象から漏れる。そこで目印を
+    先に置き、置けなければ `OSError` を呼び出し元へ送出して取り下げを確定させない。目印だけが残っても、次の要求が記録を読んで
+    `withdrawn` でなければ記録を残し、目印だけを消す。
+    """
+    marks = directory / ANSWER_WITHDRAWALS_DIR
+    marks.mkdir(parents=True, exist_ok=True)
+    (marks / attempt).touch()
+
+
+def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float) -> str:
+    """同じ試行の要求を取り下げる。排他（ラッパーが子を止める排他と同じ）の中で、試行の SSOT を見て決める。
+
+    排他を `wait` 秒までに取れなければ `busy` を返す。SSOT の状態ごとの返りは次のとおり。
+    - `withdrawn` が記録済み: `withdrawn`（記録の後に要求を消せずに残っていれば、ここで消し直す）
+    - ラッパーの結果（`entered`・`failed`・`cache-expired`）: `settled`
+    - `taken`（ラッパーが要求を取って処理している）: `taken`（結果を待つ）
+    - SSOT が無く、同じ質問と試行の要求が残っている: 取り下げの目印を置き、取り下げを SSOT に記録してから要求を消し、`withdrawn` を
+      返す。目印か記録を書けなければ要求を残して `busy` を返す（もう一度実行すれば目印から置き直す）
+    - SSOT が無く、要求も残っていない: 次の試行の要求に置き換わったか、書かれなかった試行である。ラッパーは SSOT に `taken` を
+      書いてから要求を消すので、この試行は入力されない。`withdrawn` を返す
+    - SSOT が読めない: 要求が残っていれば SSOT を書き直して取り下げる。残っていなければ確定したか分からないので `taken` を返す
+    """
+    with held(directory / STOP_LOCK, wait) as got:
+        if not got:
+            return "busy"
+        asked = read_answer_signal(directory)
+        mine = asked is not None and asked["tool_use_id"] == tool_use_id and asked.get("attempt") == attempt
+        state = attempt_state(directory, tool_use_id, attempt)
+        if state in ANSWER_RESULTS:
+            return "settled"
+        if state == "taken" or (state == UNREADABLE and not mine):
+            return "taken"
+        if state is None and not mine:
+            return "withdrawn"
+        if state != "withdrawn":
+            try:
+                _mark_withdrawn(directory, attempt)
+                write_attempt(directory, tool_use_id, attempt, "withdrawn")
+            except OSError:  # noqa: NDF401 ファイル: 目印か記録を書けなければ要求を残し、取り下げを確定しない
+                return "busy"
+        if mine:
+            drop(directory, ANSWER_FILE)
+        return "withdrawn"
+
+
+# 試行の SSOT が壊れて読めないことを表す `attempt_state` の返り
+UNREADABLE = "attempt-unreadable"
+
+
+def valid_attempt(attempt: str) -> bool:
+    """試行の ID が SSOT のファイルの名前に使える形か（`ndf relay answer` は `uuid.uuid4().hex` を作る）。"""
+    return ATTEMPT_RE.match(attempt) is not None
+
+
+def _attempt_path(directory: Path, attempt: str) -> Path:
+    if not valid_attempt(attempt):
+        raise ValueError(f"試行の ID の形が違う: {attempt!r}")
+    return directory / ANSWER_ATTEMPTS_DIR / f"{attempt}.json"
+
+
+def write_attempt(directory: Path, tool_use_id: str, attempt: str, state: str, detail: str = "") -> None:
+    """試行の SSOT に状態を上書きする（排他の中で呼ぶ）。書けない理由の `OSError` は呼び出し元へ送出する。"""
+    replace_json(_attempt_path(directory, attempt), {"tool_use_id": tool_use_id, "state": state, "detail": detail, "at": now_iso()})
+
+
+def read_attempt(directory: Path, tool_use_id: str, attempt: str) -> Optional[dict[str, Any]]:
+    """質問 `tool_use_id` の試行 `attempt` の SSOT。無いか別の質問の SSOT なら None、読めないか形が違えば `SignalError`。"""
+    try:
+        data = _read(_attempt_path(directory, attempt))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SignalError(f"試行の SSOT を読めない（{attempt}）: {exc}") from exc
+    if data is None or data.get("tool_use_id") != tool_use_id:
+        return None
+    if data.get("state") not in ATTEMPT_STATES:
+        raise SignalError(f"試行の SSOT の形が違う（{attempt}）")
+    return data
+
+
+def attempt_state(directory: Path, tool_use_id: str, attempt: str) -> Optional[str]:
+    """試行の状態（`ATTEMPT_STATES` のどれか）。SSOT が無ければ None、読めなければ `UNREADABLE`。"""
+    try:
+        data = read_attempt(directory, tool_use_id, attempt)
+    except SignalError:  # 読めない SSOT は、呼び出し元が確定したか分からないとして扱う
+        return UNREADABLE
+    return None if data is None else data["state"]
+
+
+def attempt_result(directory: Path, tool_use_id: str, attempt: str) -> Optional[dict[str, Any]]:
+    """試行の結果（`result`・`detail`・`attempt`）。結果がまだ無いか読めなければ None。"""
+    try:
+        data = read_attempt(directory, tool_use_id, attempt)
+    except SignalError:  # noqa: NDF401 ファイル: 読めない SSOT は結果が無いとして待ち、待ち時間を過ぎたら未確定（pending）で返す
+        return None
+    if data is None or data["state"] not in ANSWER_RESULTS:
+        return None
+    detail = data.get("detail")
+    return {"tool_use_id": tool_use_id, "result": data["state"], "detail": detail if isinstance(detail, str) else "", "attempt": attempt}
+
+
+def answer_withdrawn(directory: Path, tool_use_id: str, attempt: Optional[str]) -> Optional[bool]:
+    """質問 `tool_use_id` の試行 `attempt` を取り下げたか。
+
+    SSOT を読めなければ None（取り下げ済みかもしれない）。試行の ID が無い要求（古い CLI が書いた要求）は取り下げられないので偽。
+    """
+    if attempt is None:
+        return False
+    state = attempt_state(directory, tool_use_id, attempt)
+    if state == UNREADABLE:
+        return None
+    return state == "withdrawn"
+
+
+def forget_withdrawn(directory: Path) -> None:
+    """ラッパーの起動の始めに、前の実行が残した取り下げ済みの要求を消す（子を止める排他の中で呼ぶ）。
+
+    取り下げが SSOT を書いた後に要求を消せずに終わった場合に残る要求である。試行の SSOT は消さない（再起動の後も、同じ取り下げを
+    もう一度実行して同じ結果を返すため）。SSOT を読めない要求は残す（取り下げていない回答を失わない。ラッパーはその要求を入力せず、
+    その試行の取り下げか次の回答の要求が片付ける）。
+    """
+    asked = read_answer_signal(directory)
+    if asked is not None and answer_withdrawn(directory, asked["tool_use_id"], asked.get("attempt")) is True:
+        drop(directory, ANSWER_FILE)
+
+
+def strings(path: Path, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:
     """`keys` がどれも文字列の JSON の中身。無い・読めない・形が違えば None。"""
-    data = _read_or_empty(path)
+    data = read_or_empty(path)
     return data if all(isinstance(data.get(key), str) for key in keys) else None
 
 
 def read_answer_signal(directory: Path) -> Optional[dict[str, Any]]:
     """`answer.json`（`tool_use_id`・`line`・`at`）。無い・読めない・形が違えば None。"""
-    return _strings(directory / ANSWER_FILE, ("tool_use_id", "line"))
+    return strings(directory / ANSWER_FILE, ("tool_use_id", "line"))
 
 
-def write_answer_result(directory: Path, tool_use_id: str, result: str, detail: str = "") -> bool:
-    """回答の結果 `answer-result.json`（`result` は `entered`・`failed`）を書く。書けなければ偽。"""
-    data = {"tool_use_id": tool_use_id, "result": result, "detail": detail, "at": now_iso()}
+def write_answer_result(directory: Path, tool_use_id: str, result: str, detail: str = "", attempt: Optional[str] = None) -> bool:
+    """回答の結果（`result` は `ANSWER_RESULTS` のどれか）を書く。書けなければ偽。
+
+    `attempt` があれば、先に試行の SSOT へ書いて確定させる。`ndf relay answer` は自分の試行の結果を SSOT から読み、取り下げも
+    SSOT で確定を確かめる。SSOT を書けなければ確定させず、`answer-result.json` も書かない。`answer-result.json` は質問ごとの
+    最新の結果で、入力済みの質問へもう一度実行した回答を成功で返す確かめと、試行の ID に対応しない旧いラッパーとの受け渡しに使う。
+    """
     try:
-        replace_json(directory / ANSWER_RESULT_FILE, data)
-    except OSError:  # noqa: NDF401 ファイル: 書けなければ ndf relay answer が結果の無い時間切れで断る
+        if attempt is not None:
+            write_attempt(directory, tool_use_id, attempt, result, detail)
+        replace_json(
+            directory / ANSWER_RESULT_FILE,
+            {"tool_use_id": tool_use_id, "result": result, "detail": detail, "attempt": attempt, "at": now_iso()},
+        )
+    except OSError:  # noqa: NDF401 ファイル: 書けなければ ndf relay answer が結果の無い時間切れ（pending）で返す
         return False
     return True
 
 
 def read_answer_result(directory: Path) -> Optional[dict[str, Any]]:
     """回答の結果。無い・読めない・形が違えば None。"""
-    got = _strings(directory / ANSWER_RESULT_FILE, ("tool_use_id", "result"))
+    got = strings(directory / ANSWER_RESULT_FILE, ("tool_use_id", "result"))
     return got if got is not None and got["result"] in ANSWER_RESULTS else None
 
 
-def _denials_path(directory: Path, launch: Optional[str]) -> Optional[Path]:
-    """起動ごとの拒否の記録のファイル。起動の ID が無いか形が違えば None（環境変数の値をファイルの名前に使わない）。"""
-    return directory / f"{DENIALS_PREFIX}{launch}.json" if launch is not None and LAUNCH_ID_RE.fullmatch(launch) else None
-
-
-def _read_or_empty(path: Path) -> dict[str, Any]:
+def read_or_empty(path: Path) -> dict[str, Any]:
     """シグナルファイルの中身。無い・読めない・壊れていれば空。"""
     try:
         got = _read(path)
     except (SignalError, OSError, UnicodeDecodeError):  # 壊れた記録は空から数え直す
         got = None
     return {} if got is None else got
-
-
-def _denial_counts(data: Mapping[str, Any]) -> tuple[dict[str, int], int]:
-    """拒否の記録の（理由のキーごとの回数, 通算）。形が違えば空と 0（数え直す）。"""
-    reasons, total = data.get("reasons"), data.get("total")
-    counts = {k: v for k, v in reasons.items() if isinstance(v, int)} if isinstance(reasons, dict) else {}
-    return counts, total if isinstance(total, int) else 0
-
-
-def bump_denial(directory: Path, launch: Optional[str], session_id: str, key: str, wait: float) -> Optional[tuple[int, int]]:
-    """起動ごとの拒否の記録の、理由のキー `key` の回数を 1 つ進め、（その理由の回数, 区分の無い質問の通算）を返す（#4304）。
-
-    通算は区分の無い質問（キーが `NO_SOURCE` で始まる）でだけ進む。質問のファイルと同じ排他（`STOP_LOCK`）を `wait` 秒まで
-    待って取る。取れない・起動の ID が無いか形が違えば数えずに None。書けない `OSError` は呼び出し元へ送出する。
-    """
-    path = _denials_path(directory, launch)
-    if path is None:
-        return None
-    with held(directory / STOP_LOCK, wait) as got:
-        if not got:
-            return None
-        reasons, total = _denial_counts(_read_or_empty(path))
-        counts = Counter(reasons)
-        counts[key] += 1
-        total += 1 if key.startswith(NO_SOURCE) else 0
-        replace_json(path, {"session_id": session_id, "reasons": dict(counts), "total": total, "at": now_iso()})
-        return counts[key], total
-
-
-def reset_denials(directory: Path, wait: float, total_only: bool = False) -> bool:
-    """拒否の記録を 0 に戻す。`total_only` は区分の無い質問の通算だけを戻す（`ndf relay denials-reset`。#4304）。
-
-    起動を問わず保存先の記録をすべて戻す（前の起動の記録は読まれない）。排他を `wait` 秒までに取れなければ偽。
-    書けない `OSError` は呼び出し元へ送出する。
-    """
-    with held(directory / STOP_LOCK, wait) as got:
-        if not got:
-            return False
-        for path in directory.glob(f"{DENIALS_PREFIX}*.json"):
-            if not total_only:
-                path.unlink(missing_ok=True)
-                continue
-            data = _read_or_empty(path)
-            replace_json(path, {**data, "reasons": _denial_counts(data)[0], "total": 0, "at": now_iso()})
-        return True
-
-
-def write_denied(directory: Path, launch: Optional[str], session_id: str, payload: Mapping[str, Any], reason: str, wait: float) -> bool:
-    """拒否が上限を越えた質問と理由を `denied.json` に書く（ラッパーが読んで子を止める。#4304）。
-
-    質問のファイルと同じ排他を `wait` 秒まで待って取る。取れなければ偽。書けない `OSError` は呼び出し元へ送出する。
-    """
-    tool_use_id, questions, source = _question_fields(payload)
-    data = {
-        "launch": launch,
-        "session_id": session_id,
-        "tool_use_id": tool_use_id,
-        "questions": questions,
-        "source": source,
-        "reason": reason,
-        "at": now_iso(),
-    }
-    with held(directory / STOP_LOCK, wait) as got:
-        if got:
-            replace_json(directory / DENIED_FILE, data)
-        return got
-
-
-def read_denied(directory: Path) -> Optional[dict[str, Any]]:
-    """`denied.json`（拒否が上限を越えた質問と理由）。無い・読めない・`reason` が文字列でなければ None（#4304）。"""
-    return _strings(directory / DENIED_FILE, ("reason",))
 
 
 def drop(directory: Path, name: str) -> None:

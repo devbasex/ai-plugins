@@ -203,7 +203,7 @@ def to_wrapper(wrapper: str, tool_use_id: str, line: str, run: Optional[Any] = N
     cause = out.get("cause")
     kind = cause["kind"] if isinstance(cause, dict) and "kind" in cause else out["status"]
     got: dict[str, Any] = {"ok": False, "detail": f"{kind}: {out['summary']}"}
-    if kind in ("cache_expired", "unsupported", "no_question", "not_entered"):
+    if kind in ("cache_expired", result.UNSUPPORTED, "no_question", "not_entered"):
         got.update(settled=True, cause=kind)
     elif kind == "pending":
         got.update(pending=True, attempt=_item_value(out, "attempt"))

@@ -17,7 +17,8 @@
     ndf relay mark <session_id>                               # 子へ入力を送る前に中継のマーカーを立てる
                                                               # （docs/specifications/ndf-rebuild.md の決定 92）
     ndf relay decide < セグメントの状態の JSON                       # セグメントを切り替えるかの判断（#2962）
-    ndf relay answer <名前> --tool-use-id <ID> --line <1 行>   # 開いている質問へ回答の 1 行を渡す（#4304）
+    ndf relay answer <名前> --tool-use-id <ID> --line <1 行> [--require-cache]   # 開いている質問へ回答の 1 行を渡す（#4304・#5151）
+    ndf relay answer <名前> --tool-use-id <ID> --withdraw <試行の ID>           # 結果が未確定の回答の要求を取り下げる（#5151）
     ndf relay denials-reset <名前>                            # レーンの区分の無い質問の拒否の通算を 0 に戻す（#4304）
 
 サブコマンドの説明は `COMMANDS` と `cli_account` の `ACCOUNT_COMMANDS`・`ACCOUNT_REGISTRY`、`cli_context` の `CONTEXT_COMMANDS`・`cli_cache` の `CACHE_COMMANDS` の表から作り、`--help` の一覧と実装が食い違わない（#2898）。
@@ -34,6 +35,7 @@ import sys
 import termios
 import time
 import tty
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional, Sequence
 
@@ -61,6 +63,7 @@ from ndf.domains.relay import (
     seats,
     session_env,
     signals,
+    signals_denial,
     stop_signal,
     switch_decide,
     wrapper,
@@ -141,29 +144,95 @@ def _answer(args: argparse.Namespace) -> int:
     打ってしまう取り違えを防ぐものである。わざと変数を外して打つ（`env -u`）のは防がない。利用者のアカウントで動く AI による
     偽装は脅威の対象に入れない、という前提（設計の決定 5 の「残る危険」）による。`-` で始まる行は、claude がオプションとして
     読むので断る（`signals.dashed_line`）。同じ ID を入力済みなら打ち直しは成功で返す。
-    結果は `relay.lanes-ask` の `answer_seconds` まで待ち、`entered` なら成功、`failed` と時間切れは `not_entered` で断る。
+    結果は `relay.lanes-ask` の `answer_seconds` まで待つ。要求ごとに試行の ID（`attempt`）を作り、同じ ID の結果だけを読む。
+    `entered` なら成功、`cache-expired` は `cache_expired`、ラッパーが書いた `failed` は `not_entered` で断る。待ち時間を過ぎたら
+    未確定の `pending`（試行の ID 付き）で断り、`--withdraw <試行の ID>` で要求を取り下げられる。`--require-cache` は、ラッパーが
+    子を止める直前に会話のキャッシュを確かめて、失効か不明なら子を止めずに断らせる（#5151）。要求を書く前にラッパーの状態の
+    `answer_features` を読み、対応しなければ要求を書かずに `unsupported` で断る（旧いラッパーはキャッシュを確かめずに子を止めるため）。
     """
     if actors.relay_plan(os.environ) or os.environ.get("NDF_ORGANIZER_DIR"):
         return result.emit(
             result.stopped(TOOL, "refused", "レーンからは回答を渡せない（環境変数 NDF_RELAY_PLAN か NDF_ORGANIZER_DIR がある）")
         )
-    if signals.dashed_line(args.line):
+    if args.line is not None and signals.dashed_line(args.line):
         return result.emit(result.stopped(TOOL, "invalid", "回答の 1 行が - で始まる（claude の起動の引数でオプションとして読まれる）"))
     directory = registry.wrapper_dir(identity.load().state_dir, args.name)
     tid = args.tool_use_id
+    if args.withdraw is not None:
+        return _withdraw_request(directory, tid, args.withdraw)
     if _already_entered(directory, tid):
         return result.emit(result.result(TOOL, result.OK, f"質問 {tid} への回答は入力済み"))
     if not identity.lock_held(directory / registry.LOCK_FILE):
         return result.emit(result.stopped(TOOL, "no_question", f"ラッパー {args.name} が動いていない"))
+    features = _answer_features(directory)
+    if args.require_cache and "require_cache" not in features:
+        return result.emit(
+            result.stopped(TOOL, result.UNSUPPORTED, f"ラッパー {args.name} は --require-cache に対応していない（要求を書いていない）")
+        )
+    attempt = uuid.uuid4().hex
     deadline = time.monotonic() + limits.value("relay.lanes-ask", "answer_seconds")
-    written = signals.write_answer(directory, tid, args.line, max(0.0, deadline - time.monotonic()))
+    written = signals.write_answer(directory, tid, args.line, max(0.0, deadline - time.monotonic()), attempt, args.require_cache)
     if written == "no_question":
         return result.emit(result.stopped(TOOL, "no_question", f"ラッパー {args.name} で質問 {tid} が開いていない"))
-    got = _wait_result(directory, tid, deadline) if written == "written" else None
-    if got is not None and got["result"] == "entered":
-        return result.emit(result.result(TOOL, result.OK, f"質問 {tid} への回答の 1 行を会話へ入力した"))
-    detail = got["detail"] if got is not None and got.get("detail") else "上限までに入力の結果が無い"
-    return result.emit(result.stopped(TOOL, "not_entered", f"質問 {tid} への回答を入力できなかった: {detail}"))
+    if written == "busy":  # 要求を書いていないので、待つ試行も取り下げる試行も無い
+        return result.emit(
+            result.stopped(TOOL, "transient", f"ラッパー {args.name} の質問のファイルの排他を取れず、回答を書いていない。もう一度実行する")
+        )
+    if written == "stale":  # 要求を書いていないので、待つ試行も取り下げる試行も無い
+        return result.emit(
+            result.stopped(TOOL, "transient", f"ラッパー {args.name} の前の回答の結果を消せず、回答を書いていない。もう一度実行する")
+        )
+    got = _wait_result(directory, tid, attempt, deadline, legacy="attempt" not in features)
+    return result.emit(_answer_outcome(tid, attempt, got))
+
+
+def _answer_outcome(tool_use_id: str, attempt: str, got: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """自分の試行の結果（無ければ None）を `ndf relay answer` の結果へ直す。結果が無いのは未確定の `pending`。"""
+    if got is None:
+        return result.stopped(TOOL, "pending", f"質問 {tool_use_id} への回答の結果が上限までに無い（試行 {attempt}）", instance=attempt)
+    if got["result"] == "entered":
+        return result.result(TOOL, result.OK, f"質問 {tool_use_id} への回答の 1 行を会話へ入力した")
+    if got["result"] == "cache-expired":
+        return result.stopped(TOOL, "cache_expired", f"質問 {tool_use_id} の会話のキャッシュが失効したか確かめられない。子は止めていない")
+    detail = got["detail"] if got.get("detail") else "入力の結果が失敗"
+    return result.stopped(TOOL, "not_entered", f"質問 {tool_use_id} への回答を入力できなかった: {detail}")
+
+
+def _answer_features(directory: Path) -> list:
+    """ラッパーの状態（`wrapper.json`）の `answer_features`。無い・読めない・形が違えば空（対応しない旧いラッパーとして読む）。"""
+    try:
+        state = registry.read_state(directory)
+    except registry.RegistryError:  # 書きかけ・壊れた状態は対応を確かめられないので、対応しないとして読む
+        return []
+    got = state.get("answer_features") if state is not None else None
+    return got if isinstance(got, list) else []
+
+
+def _withdraw_request(directory: Path, tool_use_id: str, attempt: str) -> int:
+    """`ndf relay answer --withdraw`: 同じ試行の要求を取り下げ、`withdrawn`・`taken`・`settled` を `metrics.withdraw` に載せて返す。
+
+    取り下げに対応しない古いラッパー（`answer_features` に `withdraw` が無い）は、要求を読んだ後に排他の中で要求が残っているかを
+    確かめずに入力する。要求を消しても入力を止められないので、要求に触れずに `unsupported` で断る（入力されたかは未確定のまま）。
+    """
+    if not signals.valid_attempt(attempt):
+        return result.emit(result.stopped(TOOL, "invalid", f"試行の ID の形が違う: {attempt}"))
+    if signals.WITHDRAW not in _answer_features(directory):
+        return result.emit(
+            result.stopped(
+                TOOL, result.UNSUPPORTED, f"ラッパーが取り下げに対応していない。試行 {attempt} の要求は消しておらず、入力されたかは未確定"
+            )
+        )
+    wait = limits.value("relay.lanes-ask", "answer_seconds")
+    got = signals.withdraw_answer(directory, tool_use_id, attempt, wait)
+    if got == "busy":
+        return result.emit(
+            result.stopped(
+                TOOL,
+                "transient",
+                f"試行 {attempt} の取り下げの排他を取れないか、取り下げを記録できなかった（要求は消していない）。もう一度実行する",
+            )
+        )
+    return result.emit(result.result(TOOL, result.OK, f"試行 {attempt} の取り下げ: {got}", metrics={signals.WITHDRAW: got}))
 
 
 def _denials_reset(args: argparse.Namespace) -> int:
@@ -174,7 +243,7 @@ def _denials_reset(args: argparse.Namespace) -> int:
     directory = registry.wrapper_dir(identity.load().state_dir, args.name)
     if not identity.lock_held(directory / registry.LOCK_FILE):
         return result.emit(result.result(TOOL, result.OK, f"ラッパー {args.name} が動いていないので、戻す記録は無い"))
-    if not signals.reset_denials(directory, float(limits.value("hook.ask-forward", "seconds")), total_only=True):
+    if not signals_denial.reset_denials(directory, float(limits.value("hook.ask-forward", "seconds")), total_only=True):
         return result.emit(result.stopped(TOOL, "transient", f"ラッパー {args.name} の質問のファイルの排他を取れなかった。打ち直す"))
     return result.emit(result.result(TOOL, result.OK, f"ラッパー {args.name} の区分の無い質問の拒否の通算を 0 に戻した"))
 
@@ -184,13 +253,22 @@ def _already_entered(directory: Path, tool_use_id: str) -> bool:
     return got is not None and got["tool_use_id"] == tool_use_id and got["result"] == "entered"
 
 
-def _wait_result(directory: Path, tool_use_id: str, deadline: float) -> Optional[dict[str, Any]]:
-    """同じ ID の回答の結果を `deadline`（`time.monotonic`）まで待つ。来なければ None。"""
+def _wait_result(directory: Path, tool_use_id: str, attempt: str, deadline: float, legacy: bool = False) -> Optional[dict[str, Any]]:
+    """同じ ID・同じ試行の回答の結果を `deadline`（`time.monotonic`）まで待つ。結果は試行の SSOT から読み、ほかの試行の結果は読まない。来なければ None。
+
+    `legacy` は、ラッパーが試行の ID に対応しない古いバージョン（`wrapper.json` の `answer_features` に `attempt` が無い）であること。
+    旧いラッパーは結果に試行の ID を書かないので、同じ質問の ID で試行の ID の無い結果を自分の試行の結果として読む
+    （前の試行の `entered` 以外の結果は `write_answer` が消し、`entered` は書く前に `_already_entered` が返すので、残った前の結果を読まない）。
+    """
     tick = limits.value("relay.tick", "interval")
     while True:
-        got = signals.read_answer_result(directory)
-        if got is not None and got["tool_use_id"] == tool_use_id:
+        got = signals.attempt_result(directory, tool_use_id, attempt)
+        if got is not None:
             return got
+        if legacy:
+            got = signals.read_answer_result(directory)
+            if got is not None and got["tool_use_id"] == tool_use_id and got.get("attempt") is None:
+                return got
         left = deadline - time.monotonic()
         if left <= 0:
             return None
@@ -602,7 +680,13 @@ def _parser() -> argparse.ArgumentParser:
     p["mark"].add_argument("session_id")
     p["answer"].add_argument("name", help="回答を渡す名前つきのラッパー")
     p["answer"].add_argument("--tool-use-id", required=True, help="開いている質問の ID（AskUserQuestion の tool_use_id）")
-    p["answer"].add_argument("--line", required=True, help="会話へ入力する回答の 1 行（- で始まる行は断る）")
+    mode = p["answer"].add_mutually_exclusive_group(required=True)
+    line = mode.add_argument("--line", help="会話へ入力する回答の 1 行（- で始まる行は断る）")
+    withdraw = mode.add_argument("--withdraw", metavar="ATTEMPT", help="結果が未確定（pending）の回答の要求を、その試行の ID で取り下げる")
+    line.ndf_one_of = withdraw.ndf_one_of = ("--line", "--withdraw")  # 引数のスキーマと引数の表にも、どちらか一方が必須と載せる
+    p["answer"].add_argument(
+        "--require-cache", action="store_true", help="会話のキャッシュが生きていると確かめられたときだけ渡す（失効か不明なら子を止めない）"
+    )
     p["denials-reset"].add_argument("name", help='拒否の通算を戻す名前つきのラッパー（レーンでは "$NDF_RELAY_NAME"）')
     return parser
 

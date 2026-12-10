@@ -376,6 +376,7 @@ def test_state_file_records_the_wrapper_and_the_section(tmp_path):
         "state": "stopped",
         "reason": ended.reason,
         "stall": None,
+        "answer_features": ["attempt", "require_cache", "withdraw"],
         "section": 1,
         "session_id": argv[2],
         "account": None,

@@ -12,7 +12,17 @@ from pathlib import Path
 
 import pytest
 from ndf.contracts import limits
-from ndf.domains.relay import accounts, registry, signals, stop_signal, switch_decide, wrapper, wrapper_ask, wrapper_launch
+from ndf.domains.relay import (
+    accounts,
+    registry,
+    signals,
+    signals_denial,
+    stop_signal,
+    switch_decide,
+    wrapper,
+    wrapper_ask,
+    wrapper_launch,
+)
 from ndf.domains.relay.account_decide import Usage
 from relay_children import (
     LIMIT_LINE,
@@ -20,6 +30,7 @@ from relay_children import (
     FakeChild,
     log_rows,
     no_work,
+    open_question,
     put_usages,
     register,
     rows_of,
@@ -361,7 +372,7 @@ class AnsweredChild(AskingChild):
         at, tid, line = self.answer
         alive = super().isalive()
         if self.polls == at and self.wrote is None:
-            self.wrote = signals.write_answer(self.where[0], tid, line, 0.1)
+            self.wrote = signals.write_answer(self.where[0], tid, line, 0.1, "a1")
         return alive
 
 
@@ -405,14 +416,9 @@ def test_an_answer_to_another_question_is_dropped_without_stopping_the_child(tmp
     assert (got["tool_use_id"], got["result"]) == ("Q", "failed")
 
 
-def _open_question(p, qid: str = "Q") -> None:
-    payload = {"tool_use_id": qid, "tool_input": {"questions": [{"question": qid}]}}
-    assert signals.write_question(p.w.dir / signals.QUESTION_FILE, p.sec.session_id, payload, 0.1, launch=p.sec.launch)
-
-
 def test_stop_for_answer_does_not_stop_the_child_for_another_question(patrol):
     p = patrol()
-    _open_question(p, "R")
+    open_question(p, "R")
     assert p.w._stop_for_answer(p.sec, "Q") == "mismatch"
     assert p.sec.child.alive and signals.question_present(p.w.dir)
 
@@ -420,8 +426,8 @@ def test_stop_for_answer_does_not_stop_the_child_for_another_question(patrol):
 def test_an_answer_is_kept_while_the_stop_lock_is_held(patrol, hold_lock):
     # 子を止める排他を質問の hook が持っていれば、answer.json を残して次の見回りで止め直す
     p = patrol()
-    _open_question(p)
-    assert signals.write_answer(p.w.dir, "Q", "回答", 0.1) == "written"
+    open_question(p)
+    assert signals.write_answer(p.w.dir, "Q", "回答", 0.1, "a1") == "written"
     fd = hold_lock(p.w.dir / signals.STOP_LOCK)
     try:
         assert p.look().kind == "answer"
@@ -436,7 +442,7 @@ def test_an_answer_is_kept_while_the_stop_lock_is_held(patrol, hold_lock):
 def test_an_answer_line_starting_with_a_dash_is_failed_without_stopping_the_child(patrol):
     # ndf relay answer を通らずに書かれた - で始まる行も、claude の起動の引数に載せない
     p = patrol()
-    _open_question(p)
+    open_question(p)
     signals.replace_json(p.w.dir / signals.ANSWER_FILE, {"tool_use_id": "Q", "line": "--dangerously-skip-permissions", "at": "x"})
     assert p.look().kind != "answer"
     assert p.sec.child.alive and len(p.spawn.calls) == 1
@@ -471,13 +477,13 @@ def test_an_answer_dropped_by_a_child_that_must_end_is_failed(patrol):
 def test_write_answer_needs_the_same_open_question_and_clears_a_failed_result(tmp_path):
     d = tmp_path / "w"
     d.mkdir()
-    assert signals.write_answer(d, "Q", "回答", 0.1) == "no_question"
+    assert signals.write_answer(d, "Q", "回答", 0.1, "a1") == "no_question"
     payload = {"tool_use_id": "Q", "tool_input": {"questions": []}}
     assert signals.write_question(d / signals.QUESTION_FILE, "s", payload, 0.1)
-    assert signals.write_answer(d, "R", "回答", 0.1) == "no_question"
+    assert signals.write_answer(d, "R", "回答", 0.1, "a1") == "no_question"
     assert not (d / signals.ANSWER_FILE).exists()
     assert signals.write_answer_result(d, "Q", "failed", "前の試行")
-    assert signals.write_answer(d, "Q", "回答", 0.1) == "written"
+    assert signals.write_answer(d, "Q", "回答", 0.1, "a1") == "written"
     assert signals.read_answer_result(d) is None  # 前の試行の失敗を今の試行の結果として読まない
     got = signals.read_answer_signal(d)
     assert (got["tool_use_id"], got["line"]) == ("Q", "回答")
@@ -523,7 +529,7 @@ def test_decide_holds_a_question_stall_without_restarting_the_ended_child(exit_c
     assert switch_decide.decide(_state(**ended, ask_held="done", must_end=True, end_ready=True)).kind == "wait"
 
 
-def test_decide_stalls_on_denials_over_the_limit_even_without_an_open_question():
+def test_decide_stalls_on_denials_over_the_limit_even_without_anopen_question():
     step = switch_decide.decide(_state(question=False, question_id=None, denied="同じ理由の拒否が 4 回続いた"))
     assert step.kind == "ask_stalled" and "同じ理由の拒否が 4 回続いた" in step.reason
 
@@ -547,7 +553,7 @@ def test_a_question_that_cannot_reach_the_plan_is_retried_with_doubling_interval
     asked: list = []
     p = patrol(ask_plan=_failing_plan(asked, []))
     child = p.sec.child
-    _open_question(p)
+    open_question(p)
     assert p.look().kind == "forward" and len(asked) == 1
     state, reason = p.state()
     assert state == "waiting" and "計画のリクエストへ載せられない" in reason
@@ -571,7 +577,7 @@ def test_a_question_stall_is_held_and_reposted_until_it_reaches_the_plan_once(pa
     asked: list = []
     results: list = []
     p = patrol(ask_plan=_failing_plan(asked, results))
-    _open_question(p)
+    open_question(p)
     for s in [0, 5, 10, 20, 40]:
         p.later(s)
     assert p.look().kind == "ask_stalled" and len(asked) == 5
@@ -594,12 +600,12 @@ def test_denials_over_the_limit_stop_the_child_without_putting_the_question_on_t
     p = patrol(ask_plan=_failing_plan(asked, []))
     child = p.sec.child
     payload = {"tool_use_id": "D", "tool_input": {"questions": [{"question": "どちらにする？"}]}}
-    assert signals.write_denied(p.w.dir, p.sec.launch, p.sec.session_id, payload, "同じ理由の拒否が 4 回続いた", 0.1)
+    assert signals_denial.write_denied(p.w.dir, p.sec.launch, p.sec.session_id, payload, "同じ理由の拒否が 4 回続いた", 0.1)
     assert p.look().kind == "ask_stalled"
     data = registry.read_state(p.w.dir)
     assert not child.isalive() and (data["state"], data["stall"]) == ("stalled", "ask")
     assert "同じ理由の拒否が 4 回続いた" in data["reason"] and str(p.w.dir / wrapper_ask.KEPT_FILE) in data["reason"]
-    assert not (p.w.dir / signals.DENIED_FILE).exists()
+    assert not (p.w.dir / signals_denial.DENIED_FILE).exists()
     # 拒否で止めた質問は載せ直さない
     assert [p.later(1000).kind for _ in range(2)] == ["wait"] * 2 and asked == [] and len(p.spawn.made) == 1
 
@@ -607,9 +613,9 @@ def test_denials_over_the_limit_stop_the_child_without_putting_the_question_on_t
 def test_denials_of_another_launch_are_dropped_without_stopping_the_child(patrol):
     p = patrol()
     payload = {"tool_use_id": "D", "tool_input": {"questions": [{"question": "q"}]}}
-    assert signals.write_denied(p.w.dir, "0" * 32, p.sec.session_id, payload, "前の起動の拒否", 0.1)
+    assert signals_denial.write_denied(p.w.dir, "0" * 32, p.sec.session_id, payload, "前の起動の拒否", 0.1)
     assert p.look().kind != "ask_stalled" and p.sec.child.isalive()
-    assert not (p.w.dir / signals.DENIED_FILE).exists()
+    assert not (p.w.dir / signals_denial.DENIED_FILE).exists()
 
 
 def test_a_question_that_cannot_be_kept_still_stalls_without_a_path(patrol, monkeypatch):
@@ -618,7 +624,7 @@ def test_a_question_that_cannot_be_kept_still_stalls_without_a_path(patrol, monk
     def refuse(self, sec, question):
         raise PermissionError("書けない")
 
-    _open_question(p)
+    open_question(p)
     for s in [0, 5, 10, 20, 40]:
         p.later(s)
     monkeypatch.setattr(wrapper.Wrapper, "_keep_question", refuse)
@@ -636,7 +642,7 @@ def test_a_held_question_stall_ends_on_the_stop_signal(tmp_path, monkeypatch):
     def started(directory, session_id, launch):
         child.where = (directory, session_id, launch)
         payload = {"tool_use_id": "D", "tool_input": {"questions": [{"question": "q"}]}}
-        assert signals.write_denied(directory, launch, session_id, payload, "拒否が続いた", 0.1)
+        assert signals_denial.write_denied(directory, launch, session_id, payload, "拒否が続いた", 0.1)
 
     child.started = started
     real = wrapper.Wrapper._write_state
@@ -663,11 +669,11 @@ def test_a_held_question_stall_ends_on_the_stop_signal(tmp_path, monkeypatch):
 def test_failures_of_another_question_are_counted_again_from_one(patrol):
     asked: list = []
     p = patrol(ask_plan=_failing_plan(asked, []))
-    _open_question(p, "A")
+    open_question(p, "A")
     for s in [0, 5, 10]:
         p.later(s)
     # A の次の打ち直し（20 秒後）を待たずに B を打ち、B の間隔は 5・10 秒から始まる
-    _open_question(p, "B")
+    open_question(p, "B")
     assert p.look().kind == "forward"
     assert _tries(p, [4, 1]) == ["wait", "forward"]
     assert _tries(p, [9, 1]) == ["wait", "forward"]
@@ -683,7 +689,7 @@ def test_the_retry_time_starts_when_the_failed_try_returns_and_is_capped_while_h
 
     p = patrol(ask_plan=slow_plan, ask_retry=wrapper_ask.AskRetry(2, 5.0, 8.0))
     holder.append(p)
-    _open_question(p)
+    open_question(p)
     assert p.look().kind == "forward"
     assert _tries(p, [4, 1]) == ["wait", "forward"]
     assert p.look().kind == "ask_stalled"
