@@ -869,7 +869,11 @@ def _no_wait(monkeypatch) -> None:
     monkeypatch.setattr(limits, "value", lambda name, key, real=limits.value: 0.0 if key == "answer_seconds" else real(name, key))
 
 
-@pytest.mark.parametrize("state", [None, {}, {"answer_features": ["attempt"]}, {"answer_features": "require_cache"}], ids=["no-state", "no-features", "old", "bad-shape"])
+@pytest.mark.parametrize(
+    "state",
+    [None, {}, {"answer_features": ["attempt"]}, {"answer_features": "require_cache"}],
+    ids=["no-state", "no-features", "old", "bad-shape"],
+)
 def test_require_cache_to_a_wrapper_without_the_feature_is_unsupported_and_writes_nothing(asked_wrapper, capsys, last_result, state):
     if state is not None:
         _wrapper_state(asked_wrapper, **state)

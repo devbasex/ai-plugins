@@ -894,7 +894,9 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
                 "state": state,
                 "reason": reason,
                 "stall": stall,
-                "answer_features": list(signals.ANSWER_FEATURES),  # 回答の要求の項目への対応（`ndf relay answer --require-cache` が書く前に読む。#5151）
+                "answer_features": list(
+                    signals.ANSWER_FEATURES
+                ),  # 回答の要求の項目への対応（`ndf relay answer --require-cache` が書く前に読む。#5151）
                 "section": sec.number if sec else None,
                 "session_id": sec.session_id if sec else None,
                 "account": sec.account if sec else None,

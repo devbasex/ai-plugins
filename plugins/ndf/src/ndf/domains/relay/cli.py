@@ -163,7 +163,9 @@ def _answer(args: argparse.Namespace) -> int:
     if not identity.lock_held(directory / registry.LOCK_FILE):
         return result.emit(result.stopped(TOOL, "no_question", f"ラッパー {args.name} が動いていない"))
     if args.require_cache and "require_cache" not in _answer_features(directory):
-        return result.emit(result.stopped(TOOL, "unsupported", f"ラッパー {args.name} は --require-cache に対応していない（要求を書いていない）"))
+        return result.emit(
+            result.stopped(TOOL, "unsupported", f"ラッパー {args.name} は --require-cache に対応していない（要求を書いていない）")
+        )
     attempt = uuid.uuid4().hex
     deadline = time.monotonic() + limits.value("relay.lanes-ask", "answer_seconds")
     written = signals.write_answer(directory, tid, args.line, max(0.0, deadline - time.monotonic()), attempt, args.require_cache)
@@ -621,7 +623,9 @@ def _parser() -> argparse.ArgumentParser:
     mode = p["answer"].add_mutually_exclusive_group(required=True)
     mode.add_argument("--line", help="会話へ入力する回答の 1 行（- で始まる行は断る）")
     mode.add_argument("--withdraw", metavar="ATTEMPT", help="結果が未確定（pending）の回答の要求を、その試行の ID で取り下げる")
-    p["answer"].add_argument("--require-cache", action="store_true", help="会話のキャッシュが生きていると確かめられたときだけ渡す（失効か不明なら子を止めない）")
+    p["answer"].add_argument(
+        "--require-cache", action="store_true", help="会話のキャッシュが生きていると確かめられたときだけ渡す（失効か不明なら子を止めない）"
+    )
     p["denials-reset"].add_argument("name", help='拒否の通算を戻す名前つきのラッパー（レーンでは "$NDF_RELAY_NAME"）')
     return parser
 
