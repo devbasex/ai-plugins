@@ -1,0 +1,191 @@
+# NDF のコード: ファイルの安全な読み取りを 1 か所にまとめ、名前を変えて隠したコピーを copy-dup が数えるようにする実装計画（#5233）
+
+受け入れ条件のハッシュ値: #5233=9717d2289cd7
+
+## 関連リンク
+
+- 要求仕様: [requirements.md](./requirements.md)
+  - 課題: https://github.com/devbasex/ai-plugins/issues/5233
+  - 受け入れ条件は `5233:<番号>` で指す。取り消し線で変えた条件 7 は、変更後の条件 7 を指す
+- 設計書: [design.md](./design.md)
+- 詳細設計書: [design-detail.md](./design-detail.md)
+- モード: `standard`（複数のモジュールにまたがり、新設する関数が 2 つ以上あるため。設計書の「影響と危険」）
+
+## 修正対象
+
+詳細設計書の「モジュールマップ」から写す。パスは `plugins/ndf/` からの相対で、関数ごとの仕様と失敗の返し方は詳細設計書の各節にある。
+
+| ファイル | 変える中身 |
+| --- | --- |
+| `src/ndf/safe_read.py`（新設）・`tests/test_safe_read.py`（新設） | `open_regular`・`read_regular`・`_open_checked`（詳細設計書の「共有モジュール `ndf.safe_read`」） |
+| `src/ndf/checks/children.json` | X0 の `packages` に `ndf.safe_read` を足す（設計書の「子の表の変更」）。`summary` に実装の PR の中で足せる変更の要点を足す |
+| 17 ファイルの呼び出し元（`adapters/launch_candidates.py`・`core/places.py`・`core/route/lint_secret.py`・`progress/recover.py`・`domains/entry/legacy.py`・`domains/release/record_share.py`・`domains/records/` の 6 ファイル・`domains/relay/` の 5 ファイル） | 自分の `os.open` と種類の確認を `safe_read` の呼び出しに替える。失敗の返し方は詳細設計書の「17 ファイルの呼び出し元」の異常系の表のとおり今のまま |
+| `src/ndf/checks/copy_dup.py`・`run.py`・`rules.json`・`ratchet.json`・`tests/checks/test_copy_dup.py` | 規則 `copy-dup-body`（`BODY_RULE`・`normalized_body`・`_Renamer`・`same_bodies`・`check_body`）、`RATCHETED` への登録、`copy_dup.min_body_nodes`、基準の行 |
+| `src/ndf/checks/child_deps.py`・`tests/checks/test_child_deps.py` | `_every_closure` で表のすべての子の `needs` の輪を見つける |
+| `src/ndf/checks/README.md` | 「子の表の規則」に実装の PR の中で足せる変更と条件、「コピーで生まれた重複の規則」に直し方の決まり |
+| `agents/worker.md`・`contracts/data/review-criteria.json`・`src/ndf/domains/crossreview/{criteria_decide,drive,fixer}.py`・`tests/domains/crossreview/test_crossreview_criteria.py` | worker と修正担当に README の決まりを読ませる指示 |
+
+転記元の表に無いファイルは、Task 1 の退行テストのファイルだけである。理由は Task 1 に書いた。
+
+見込みの行数は追加と削除の和である。工程が書く `issues/5233/` の文書は数えない。
+
+```bash
+git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
+```
+
+## タスク分解
+
+分け方と順番の理由: 種類は機能追加なので、最初に、寄せる呼び出し元の今の失敗の返し方を縛る退行テストを置く（Task 1）。後のタスクは、依存の向きの既定（共有の部品を作る → 使う側を切り替える → 検査と決まりを足す）の順に積む。共有モジュール（Task 2）ができる前は呼び出し元を寄せられないので、呼び出し元の 3 つのタスク（Task 3〜5）はその後に置く。呼び出し元はパッケージごとに 3 つに分けた。1 つにすると見込みが 500 行を超え、レビューで 17 ファイルの失敗の返し方を一度に読むことになるためである。規則 `copy-dup-body`（Task 6）は、読み取りのコピーを寄せた後に置く。最初の基準の値を、寄せた後に測った件数にするためである（設計書の「壊れうる箇所 3」）。決まりの文書と読む指示（Task 8・9）は、`copy-dup-body` の名前と指摘を前提に書くので最後に置く。`child-deps` の輪の検出（Task 7）はほかのタスクに依存しないが、決まり（Task 8）の条件 2 が頼る検査なので Task 8 の前に置く。どのタスクも、終えた時点で今あるテストがすべて通る。
+
+### Task 1: 寄せる前の呼び出し元の失敗の返し方を縛る退行テスト
+
+- **対象ファイル:**
+  - `plugins/ndf/tests/domains/relay/test_account_dir.py`
+  - `plugins/ndf/tests/domains/records/test_cli.py`
+  - `plugins/ndf/tests/domains/relay/test_relay_key_helper.py`
+  - `plugins/ndf/tests/adapters/test_launch_requests.py`
+  - `plugins/ndf/tests/domains/entry/test_legacy.py`
+- **変更内容:** 詳細設計書の「17 ファイルの呼び出し元」の単体テストの観点のうち、今のコードで既に成り立つ振る舞いを先に縛る。`_read_fixed` は固定のパスにディレクトリがあると `_Outside`、`_existing_refusal` は置き換え先がディレクトリだとリンクの場合と違う値、`file_sha` は設定ファイルが無いと `view_sha({})` と同じ値で、壊れた JSON・UTF-8 でない中身・桁の多すぎる整数で `None`、`_read_opened_regular` は読む前後で状態が違えば `EAGAIN` の `OSError`、`domains/entry/place.py` の追記は読んだ時と追記の直前で状態が違えば追記しない（既存のテストが無いときだけ足す）。どのファイルも転記元の表に無いが、寄せた後に失敗の返し方が変わらないこと（受け入れ条件 6）を、今の振る舞いのうちに縛るために足す。FIFO のテストは今のコードでは止まるので、ここでは足さず Task 5 で足す
+- **満たす受け入れ条件:** 5233:6
+- **進め方:** 今のコードで通るテストを書く（退行テストなので最初から通る）。`os.fstat` の差し替えで状態を変え、実時間の待ちと子のプロセスは使わない
+
+### Task 2: 共有モジュール `ndf.safe_read` を X0 に置く
+
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/safe_read.py`
+  - `plugins/ndf/tests/test_safe_read.py`
+  - `plugins/ndf/src/ndf/checks/children.json`
+- **変更内容:** 詳細設計書の「共有モジュール `ndf.safe_read`」のとおり、`open_regular`・`read_regular`・`_open_checked` を作る。`children.json` の X0 の `packages` に `ndf.safe_read` を足す（設計書の「子の表の変更」の 1 行。`closed` は真のまま）
+- **満たす受け入れ条件:** 5233:1・5233:3・5233:4・5233:5
+- **進め方:** 失敗するテスト（リンクで `ELOOP` と `None`、書き込む側の端を先に開いた FIFO とディレクトリで `EINVAL` と `None` で記述子の数が変わらない、`os.open` に渡すフラグに `O_NOFOLLOW` と `O_NONBLOCK` がある、通常のファイルで中身と読む前の状態、`os.fstat` を差し替えても返す状態は 1 回目）→ 通す最小の実装 → 整理
+
+### Task 3: adapters・core・progress・entry・release の呼び出し元を寄せる
+
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/adapters/launch_candidates.py`（`_read_opened_regular`）
+  - `plugins/ndf/src/ndf/core/places.py`（`read_checkout_id`）
+  - `plugins/ndf/src/ndf/core/route/lint_secret.py`（`_read_secret`）
+  - `plugins/ndf/src/ndf/progress/recover.py`（`_read_at`）
+  - `plugins/ndf/src/ndf/domains/entry/legacy.py`（`_read_nofollow`）
+  - `plugins/ndf/src/ndf/domains/release/record_share.py`（`_read_regular`）
+  - `plugins/ndf/src/ndf/checks/ratchet.json`
+- **変更内容:** 詳細設計書の「17 ファイルの呼び出し元」の関数の仕様のとおりに替える。`legacy`・`record_share` は `read_regular`、残りは `open_regular` を使う。`launch_candidates` は読む前後の状態の照合を残し、`follow_links=not strict` を渡す唯一の呼び出し元にする。`lint_secret` は読んだ後の `S_ISREG` の確認を外し、所有者とモードの確認だけを残す。寄せて `copy-dup` の件数が減ったら、`ndf check --write-spec` で `ratchet.json` の基準を下げる（転記元の表の `ratchet.json` の行）
+- **満たす受け入れ条件:** 5233:2・5233:6・5233:12
+- **進め方:** 呼び出し元ごとに、Task 1 と既存のテストを通したまま替える（振る舞いを変えないので新しい失敗するテストは置かない）→ 整理
+
+### Task 4: records の呼び出し元を寄せる
+
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/records/cli.py`（`_existing_refusal`）
+  - `plugins/ndf/src/ndf/domains/records/issues_ask.py`（`refusal_secret`）
+  - `plugins/ndf/src/ndf/domains/records/issues_files.py`（`file_bytes`）
+  - `plugins/ndf/src/ndf/domains/records/issues_migrate_park.py`（`approved_leaf`）
+  - `plugins/ndf/src/ndf/domains/records/issues_quarantine.py`（`read_digest`）
+  - `plugins/ndf/src/ndf/domains/records/issues_replace.py`（`_leaf_state`）
+  - `plugins/ndf/src/ndf/checks/ratchet.json`
+- **変更内容:** 6 ファイルとも `open_regular` を使う（読む途中の `OSError` を送出する、または理由の文を返すため）。`_existing_refusal` は `EINVAL` を「通常ファイルでない」の文へ分ける。`_leaf_state` の送出の型は `OSError` のまま。件数が減れば Task 3 と同じく基準を下げる
+- **満たす受け入れ条件:** 5233:2・5233:6・5233:12
+- **進め方:** Task 3 と同じ
+
+### Task 5: relay の呼び出し元を寄せる
+
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/domains/relay/account_dir.py`（`_read_fixed`）
+  - `plugins/ndf/src/ndf/domains/relay/account_files.py`（`_open_fixed`）
+  - `plugins/ndf/src/ndf/domains/relay/account_relogin.py`（`login_org`）
+  - `plugins/ndf/src/ndf/domains/relay/account_sync.py`（`_open_side`・`_plain`）
+  - `plugins/ndf/src/ndf/domains/relay/key_helper.py`（`_read`・`file_sha`・`read_pin`）
+  - `plugins/ndf/tests/domains/relay/test_relay_key_helper.py`
+  - `plugins/ndf/src/ndf/checks/ratchet.json`
+- **変更内容:** `login_org` は `read_regular`、残りは `open_regular` を使う。`_read_fixed` は `EINVAL` を `ELOOP` と同じく `_Outside` にする。`file_sha` は `os.path.realpath` で解決したパスを渡し、失敗の返し方は設計書の `file_sha` の表のまま。FIFO で `file_sha` が待たずに `None` を返すテストを足す（今のコードでは止まるので、寄せた後にだけ書ける）。件数が減れば基準を下げる。秘密と認証の設定を読む経路なので、所有者・モード・リンク数・実体の一致の確認は呼び出し元に残す（設計書の「壊れうる箇所 5」）
+- **満たす受け入れ条件:** 5233:2・5233:6・5233:12
+- **進め方:** FIFO の失敗するテスト（今は止まるので、テストの側で書き込む側の端を先に開いておく）→ 替える → 整理
+
+### Task 6: 本体の一致でコピーを数える規則 `copy-dup-body` を足す
+
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/checks/copy_dup.py`
+  - `plugins/ndf/src/ndf/checks/run.py`（`RATCHETED`）
+  - `plugins/ndf/src/ndf/checks/rules.json`
+  - `plugins/ndf/src/ndf/checks/ratchet.json`
+  - `plugins/ndf/tests/checks/test_copy_dup.py`
+- **変更内容:** 詳細設計書の「規則 `copy-dup-body`」のとおり。`min_body_nodes` は初期値 20 で数え直して決め、`ratchet.json` に `copy-dup-body` の最初の行を、寄せた後に測った件数で足す（新しい規則の最初の行で、基準を上げる経路ではない）
+- **満たす受け入れ条件:** 5233:7・5233:8・5233:12
+- **進め方:** 失敗するテスト（名前・局所名・docstring・型注釈だけが違う組で同じ文字列、`a - b` と `b - a` で違う文字列、同名の 3 本のうち 1 本の改名で 2 件、既存の組へのコピーの追加で 1 件増える、本体の違う同名の組と改名で 0 件、`ndf check` の入口を同じプロセスで呼んで基準を超えると失敗）→ 実装 → 整理
+
+### Task 7: `child-deps` が表のすべての子について `needs` の輪を見つける
+
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/checks/child_deps.py`
+  - `plugins/ndf/tests/checks/test_child_deps.py`
+- **変更内容:** 詳細設計書の「子の表と `child-deps`」のとおり、`_every_closure` を足し、`check` の頭で呼ぶ
+- **満たす受け入れ条件:** 5233:10
+- **進め方:** 失敗するテスト（モジュールを持たず表の書き手でもない子どうしの `needs` に輪を足すと `CheckError`）→ 実装 → 整理
+
+### Task 8: 実装の PR の中で足せる子の表の変更を決まりに書く
+
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/checks/README.md`（「子の表の規則」）
+  - `plugins/ndf/src/ndf/checks/children.json`（`summary`）
+- **変更内容:** 設計書の決定 6 の 4 つの条件を README の「子の表の規則」に書き、`summary` に要点を足す。子を足す・消す、`packages`・`tables`・`closed`・`order`・`lane` の変更は今までどおり設計書の「子の表の変更」を経ると書く
+- **満たす受け入れ条件:** 5233:10・5233:11
+- **進め方:** 文書の変更なのでテスト駆動にしない。`.md` の文言を照合するテストは書かない（リポジトリの方針）。子の表の既存のテスト（`test_child_deps.py`）が通ることと、レビューが読んで確かめる
+
+### Task 9: copy-dup の直し方の決まりを置き、worker と修正担当に読ませる
+
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/checks/README.md`（「コピーで生まれた重複の規則」）
+  - `plugins/ndf/agents/worker.md`
+  - `plugins/ndf/contracts/data/review-criteria.json`
+  - `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`
+  - `plugins/ndf/src/ndf/domains/crossreview/drive.py`
+  - `plugins/ndf/src/ndf/domains/crossreview/fixer.py`
+  - `plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py`
+- **変更内容:** 設計書の決定 7 と詳細設計書の「直し方の決まりと、worker・修正担当への読む指示」のとおり。決まりの本文は README の 1 か所だけに置き、`worker.md` と `review-criteria.json` には読む指示だけを置く
+- **満たす受け入れ条件:** 5233:9
+- **進め方:** 失敗するテスト（差分が `plugins/ndf/src/ndf/` の下を含み README があるときだけ `copy_dup_applies` が真で、`_fix_prompt` に項目が入る。利用先のファイルだけの差分と README の無い作業ツリーでは入らない。項目の文面は照合しない）→ 実装 → 整理
+
+## レビューの単位
+
+分け方の理由: 見込みの合計は約 1,600 行で、上限の 1,000 行を超えるので、タスクの依存の向き（共有の部品 → 呼び出し元 → 検査 → 決まり）で 5 つに分けた。退行テスト（Task 1）は小さく、共有モジュールと同じく呼び出し元より前に要るので、最初の単位にまとめた。呼び出し元の 3 つのタスクは、合わせると 520 行になるので 2 つの単位に分けた。relay を別の単位にしたのは、秘密と認証の設定を読む経路が集まり、リリース承認ゲートで人が見る差分（設計書の「人の承認」）を 1 つの PR に絞るためである。呼び出し元の 2 つの単位と「本体の比較」は、どれも `ratchet.json` の基準の行を書き換えるので直列にした。「本体の比較」は 410 行で目安の 400 行を少し超えるが分けない。正規化と組の集計と規則の登録は、片方だけでは `ndf check` の件数として確かめられないためである。「決まりと読む指示」は、README を触る Task 8・9 と、Task 8 が頼る Task 7 を束ねた。
+
+| 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 共有の読み取り | Task 1・2 | 5233:1・5233:3・5233:4・5233:5・5233:6 | 400 | 1 | 無し | 1 |  |
+| 呼び出し元（adapters・core・progress・entry・release・records） | Task 3・4 | 5233:2・5233:6・5233:12 | 310 | 2 | 共有の読み取り（呼び出し元が ndf.safe_read の open_regular・read_regular を呼び、退行テストを置いたテストのファイルを触る） | 2 |  |
+| 呼び出し元（relay） | Task 5 | 5233:2・5233:6・5233:12 | 210 | 3 | 共有の読み取り（呼び出し元が ndf.safe_read を呼び、退行テストを置いた test_relay_key_helper.py に FIFO のテストを足す）、呼び出し元（adapters・core・progress・entry・release・records）（どちらも寄せて減った copy-dup の件数へ ratchet.json の基準を下げるので、同じ行を順に書き換える） | 3 |  |
+| 本体の比較 | Task 6 | 5233:7・5233:8・5233:12 | 410 | 4 | 呼び出し元（relay）（copy-dup-body の最初の基準は、読み取りのコピーを寄せた後に測った件数にする（設計書の「壊れうる箇所 3」）。ratchet.json も同じファイルを触る） | 4 |  |
+| 決まりと読む指示 | Task 7・8・9 | 5233:9・5233:10・5233:11 | 265 | 5 | 本体の比較（README の直し方の決まりと worker・修正担当への読む指示が、規則 copy-dup-body の名前と指摘を前提にする）、共有の読み取り（同じ children.json を触る（X0 の packages の後に summary を足す）） | 5 |  |
+
+## 並列と直列
+
+| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
+| --- | --- | --- | --- |
+| 1 | 共有の読み取り | 共有の読み取り: 無し | 無し |
+| 2 | 呼び出し元（adapters・core・progress・entry・release・records） | 呼び出し元（adapters・core・progress・entry・release・records）: 無し | 共有の読み取り → 呼び出し元（adapters・core・progress・entry・release・records）: 呼び出し元が ndf.safe_read の open_regular・read_regular を呼び、退行テストを置いたテストのファイルを触る |
+| 3 | 呼び出し元（relay） | 呼び出し元（relay）: 無し | 共有の読み取り → 呼び出し元（relay）: 呼び出し元が ndf.safe_read を呼び、退行テストを置いた test_relay_key_helper.py に FIFO のテストを足す<br>呼び出し元（adapters・core・progress・entry・release・records） → 呼び出し元（relay）: どちらも寄せて減った copy-dup の件数へ ratchet.json の基準を下げるので、同じ行を順に書き換える |
+| 4 | 本体の比較 | 本体の比較: 無し | 呼び出し元（relay） → 本体の比較: copy-dup-body の最初の基準は、読み取りのコピーを寄せた後に測った件数にする（設計書の「壊れうる箇所 3」）。ratchet.json も同じファイルを触る |
+| 5 | 決まりと読む指示 | 決まりと読む指示: 無し | 本体の比較 → 決まりと読む指示: README の直し方の決まりと worker・修正担当への読む指示が、規則 copy-dup-body の名前と指摘を前提にする<br>共有の読み取り → 決まりと読む指示: 同じ children.json を触る（X0 の packages の後に summary を足す） |
+
+## リファクタリングの時機
+
+| 時機 | 対象 | 理由 |
+| --- | --- | --- |
+| 実装の前（準備のリファクタリング） | しない | 既存のファイルへの変更は、どれも 1〜3 個の関数の中で開く処理を差し替えるか、関数と設定を足すだけである。触る既存のファイルで大きいものは `domains/relay/account_files.py` 993 行・`domains/crossreview/drive.py` 988 行・`domains/records/issues_ask.py` 911 行だが、触るのは関数 1 つずつである。同じ既存のファイルを触るタスクは 9 つのうち `ratchet.json` の 4 つ（基準の行だけ）と `README.md`・`children.json` の 2 つずつ。関係するテストは `test_copy_dup.py` 8 個・`test_child_deps.py` 12 個・`test_crossreview_criteria.py` 28 個・`test_relay_key_helper.py` 10 個・`test_account_dir.py` 47 個・`test_cli.py`（records）32 個 |
+| 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
+| スプリントの終わり（cross-refactoring） | `lint_secret._read_secret` と `issues_ask.refusal_secret`（どちらも決めたバイト数だけ秘密の値を読み、所有者とモードを確かめる）、`relay` の `account_dir._read_fixed`・`account_files._open_fixed`・`account_sync._open_side`（開いた後に記録した実体との一致を確かめる同じ形） | 寄せた後も、開いた後の確認が同じ形で 2〜3 か所に残る。単位をまたぐもの（`lint_secret` と `issues_ask`）があり、局所の整理では見えない |
+
+## リスクと対処
+
+| リスク | 対処 |
+| --- | --- |
+| `domains/relay/*`・`domains/records/*`・`children.json` を触る別の変更と衝突する（設計書の「壊れうる箇所 4」） | 呼び出し元は該当の関数だけを替え、`children.json` は 1 行の追加に留める。先にマージされた側に合わせて取り込む |
+| FIFO で止まっていた 6 ファイルが、寄せた後は止まらず「読めない」になる（設計書の「壊れうる箇所 2」） | 止まる挙動に頼るテストが無いことを、各単位で既存のテストを通して確かめる |
+| `copy-dup-body` の最初の件数と `min_body_nodes` が、設計の試算（34 組・閾値 20）と違う | Task 6 で寄せた後に数え直し、測った値を基準と閾値にする |
+
+## 完了の定義
+
+- [ ] 受け入れ条件（5233:1〜5233:12）をすべて満たし、条件ごとに確かめ方と結果が対応している
+- [ ] `uv run --frozen --project . --all-extras pytest plugins/ndf/tests -q -n 4`、`ndf check`、`bash scripts/check-lint.sh` が通る
+- [ ] 手動確認（マージ前）: `git grep -l O_NOFOLLOW -- 'plugins/ndf/src/ndf/*.py'` のうち `S_ISREG` を持つファイルで、自分で読み取りの処理を持つのが `safe_read.py` と `contracts/worker_paths.py` だけである（受け入れ条件 2）。README と `worker.md`・`review-criteria.json` に受け入れ条件 9〜11 の決まりと読む指示がある
+- [ ] リリース承認ゲートの承認資料に、秘密と認証の設定を読む経路の差分と、残した検査を守る既存のテストが通ったことを載せる（設計書の「人の承認」）
