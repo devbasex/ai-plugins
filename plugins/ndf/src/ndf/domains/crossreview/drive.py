@@ -657,7 +657,7 @@ def _count_rejections(run: _Run, data: dict[str, Any]) -> None:
 def _round_results(run: _Run, round_no: int, prep: reviewing.Prepared, launch: Launcher) -> reviewing.Reviewed:
     """相手役の結果。判定待ちで残った同じ対象のラウンドがあれば使い、結果の無い席か、残っていなければ全部の席を起動して
     受け取る（#4363）。"""
-    held = reviewing.kept(run, round_no, prep, _basis(run, prep.head, run.cfg.may_fill))
+    held = reviewing.kept(run, round_no, prep, _basis_of(run)(prep.head))
     if held is not None and not held.unread:
         return held
     if run.unread_reviews is not None:
@@ -781,7 +781,7 @@ def _tests_resume(run: _Run, plan: rd.RoundPlan) -> Optional[dict[str, Any]]:
     head = run.g.rev_parse("HEAD")
     if not rd.tests_resume(record, head, True):
         return None
-    return record if scope_decide.same_review(record, _basis(run, head, run.cfg.may_fill)) else None
+    return record if scope_decide.same_review(record, _basis_of(run)(head)) else None
 
 
 def _fix_required(
@@ -818,7 +818,8 @@ def _fix_required(
 
 
 def _basis_of(run: _Run) -> Callable[[str], scope_decide.Basis]:
-    """head から再利用の条件を作る関数（席の埋め合わせは設定のまま。`_reusable` と `_previous_result` で共有）。"""
+    """head から再利用の条件を作る関数（席の埋め合わせは設定のまま）。判定待ちのラウンドの再利用・テストから続ける記録・前回の結果の
+    再利用で、席の埋め合わせを含む条件はすべてここから作る。"""
     return lambda head: _basis(run, head, run.cfg.may_fill)
 
 
