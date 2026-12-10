@@ -56,7 +56,7 @@ from ndf.progress.plan.release_answer import ReleaseAnswer as ReleaseAnswer
 from ndf.progress.plan.release_answer import release_answer_errors as release_answer_errors
 from ndf.progress.plan.release_answer import released_where as released_where
 from ndf.progress.plan.run_decide import RELEASE_READY
-from ndf.progress.lane.types import MOVED
+from ndf.progress.lane.types import MOVED, QUESTION_KIND as QUESTION_KIND, RELEASE_KIND as RELEASE_KIND
 from ndf.progress.plan.status_view import (
     ANSWER_NEXT as ANSWER_NEXT,
     REJECTED as REJECTED,
@@ -743,11 +743,8 @@ def open_request(conn: sa.Connection, pid: str, body: dict[str, Any], reason: st
     return key
 
 
-# レーンの質問（AskUserQuestion）のリクエストの種類（中継のラッパーが `ndf lanes question` で書く。#3035）
-QUESTION_KIND = "lane_question"
-# レーンのリリース承認のリクエストの種類（`ndf.progress.gate` が書く。リクエストの ID の頭にも使う）。再開の指示の分類も読むので、
-# `progress.gate` から読む向きの輪を作らないようここに置く（#4575）
-RELEASE_KIND = "lane-release"
+# レーンの質問（AskUserQuestion）の `QUESTION_KIND`（中継のラッパーが `ndf lanes question` で書く。#3035）と、レーンのリリース承認の
+# `RELEASE_KIND`（`ndf.progress.gate` が書く）は、待機の判定も読むので `lane.types` が持つ（#5151。再開の指示の分類も読む。#4575）
 
 
 def lane_of_wrapper(view: lane.PlanView, wrapper: str) -> Optional[str]:

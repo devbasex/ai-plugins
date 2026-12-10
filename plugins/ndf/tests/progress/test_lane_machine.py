@@ -789,7 +789,11 @@ def test_5151_a_loop_lane_waiting_for_a_question_or_the_release_is_counted(opene
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, doc(_loop_lane("a")), True)
         _start_row(conn, pid, "a", "a-r1")
-        body = {"lane": "a", "kind": plan.QUESTION_KIND, "source": "ndf-gate:1"} if kind == "question" else {"lane": "a", "kind": plan.RELEASE_KIND}
+        body = (
+            {"lane": "a", "kind": plan.QUESTION_KIND, "source": "ndf-gate:1"}
+            if kind == "question"
+            else {"lane": "a", "kind": plan.RELEASE_KIND}
+        )
         plan.open_request(conn, pid, body, "待つ", "workflow")
     assert _counted(opened, pid).total == 1
 

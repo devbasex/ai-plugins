@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from ndf.contracts import limits
 from ndf.progress import definition, stages
@@ -27,16 +27,24 @@ from ndf.progress.lane.rules import (
     touch_hit,
 )
 from ndf.progress.lane.types import (
+    APPROVAL_WAIT,
     CANCELLED,
     COMPLETED,
     DONE_STATES,
+    GATE_SOURCE_PREFIX,
     PENDING,
+    PHASE_WAIT,
+    QUESTION_KIND,
+    RELEASE_KIND,
     RUNNING,
     TOUCHES_OVERLAP,
     WAITING_AFTER,
     Lanes,
     LaneRow,
     PlanView,
+    Standby,
+    StandbyMark,
+    Wait,
 )
 
 
@@ -242,3 +250,71 @@ def phase_wait(view: PlanView, lanes: Lanes, lane: str, row: LaneRow, phase: str
 def held_waits(view: PlanView, lanes: Lanes, lane: str, row: LaneRow) -> dict[str, list[str]]:
     """待ちの行が待ったフェーズのそれぞれで、保存した登録のまま求め直した待つ先（フェーズ → 待つ先）。"""
     return {p: phase_wait(view, lanes, lane, row, p, row.held_paths) for p in row.held_phase}
+
+
+# --- 待機レーンの判定（#5151） -------------------------------------------------------------------------
+
+
+PhaseWait = tuple[Wait, bool] | Literal["none", "unreadable"]
+
+
+def _phase_wait(view: PlanView, lanes: Lanes, lane: str, row: LaneRow) -> PhaseWait:
+    """行のフェーズの待ち。最後の `row_held` が最後の `row_entered` より新しければ、キーが `row_held` の番号の待ちと、解けたか
+    （`held_waits` がどのフェーズでも空か）を返す。`row_held` を持たない行と、`row_entered` の方が新しい行は正常な待ちなしで `"none"`。
+    `row_held` の中身（待ったフェーズ）を解釈できなければ `"unreadable"`。
+    """
+    if row.held_seq == 0 or row.entered_seq > row.held_seq:
+        return "none"
+    known = definition.load_phases()
+    if not row.held_phase or any(p not in known for p in row.held_phase):
+        return "unreadable"
+    return Wait(PHASE_WAIT, str(row.held_seq)), not any(held_waits(view, lanes, lane, row).values())
+
+
+def _approval_waits(view: PlanView, lane: str) -> list[tuple[Wait, bool]]:
+    """レーンの閉じていない承認の待ちと、解けたか。承認ゲートの質問（区分が `ndf-gate:` で始まる `lane_question`）は回答の記録で、
+    リリースのリクエスト（`lane-release`）は結果の記録（`Request.release`）で解けたとする。区分の無い質問は待ちに数えない。"""
+    found: list[tuple[Wait, bool]] = []
+    for r in view.open_requests():
+        if r.lane != lane:
+            continue
+        kind, source = r.body.get("kind"), r.body.get("source")
+        if kind == QUESTION_KIND and isinstance(source, str) and source.startswith(GATE_SOURCE_PREFIX):
+            found.append((Wait(APPROVAL_WAIT, r.key), r.answer is not None))
+        elif kind == RELEASE_KIND:
+            found.append((Wait(APPROVAL_WAIT, r.key), r.release is not None))
+    return found
+
+
+def _received(view: PlanView, row: LaneRow, mark: StandbyMark, wait: Wait) -> bool:
+    """予約 `mark` が覆った待ち `wait` をレーンが受け取ったか。承認は回答の渡しの記録か、予約の手のキーと承認のキーを持つ `row_resumed`、
+    フェーズの待ちは予約の手のキーを持つ `row_resumed`。"""
+    answered = {key for act, keys in row.resumed_acts if act == mark.act for key in keys}
+    acts = {act for act, _ in row.resumed_acts}
+    if wait.reason == PHASE_WAIT:
+        return mark.act in acts
+    request = view.requests.get(wait.key)
+    return wait.key in answered or (request is not None and request.delivered is not None)
+
+
+def standby_of(view: PlanView, lanes: Lanes, lane: str) -> Standby:
+    """レーンの待機の判定（唯一の判定）。覆われていない待ちと、そのうち解けた待ち、未完了の予約を返す。待ちが空なら待機レーンでない。
+
+    スプリントの行が実行中でないレーンと、開発ループの行のレーンは空。判定に必要な値を欠くレーン（フェーズの待ちを解釈できない）も
+    空で返し、呼び手は 1 本と数える（多い側に倒す）。覆われたとは、そのキーの最後の記録が `standby_left` であること。
+    未完了の予約 `reserved` は、覆われた待ちのうち受領の記録が無いものの `standby_left`（無ければ None）で、待ちとは独立に返す。
+    """
+    row = next((r for r in lanes[lane] if r.state == RUNNING), None) if lane in lanes else None
+    if row is None or row.input.get("kind") != "sprint":
+        return Standby()
+    phase = _phase_wait(view, lanes, lane, row)
+    if phase == "unreadable":
+        return Standby()
+    found = [phase] if isinstance(phase, tuple) else []
+    found += _approval_waits(view, lane)
+    marks = view.standby_marks
+    covered = [(w, done) for w, done in found if (m := marks.get((lane, w.reason, w.key))) is not None and m.kind == "left"]
+    open_ = [(w, done) for w, done in found if (w, done) not in covered]
+    unreceived = [m for w, _ in covered if not _received(view, row, (m := marks[(lane, w.reason, w.key)]), w)]
+    reserved = min(unreceived, key=lambda m: m.seq, default=None)
+    return Standby(tuple(w for w, _ in open_), tuple(w for w, done in open_ if done), reserved)

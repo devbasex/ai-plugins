@@ -19,6 +19,8 @@ from ndf.progress.lane.types import (
     LANE_INPUT_KINDS,
     LANE_ROW_ENDED,
     LIFT_RULE,
+    APPROVAL_WAIT,
+    PHASE_WAIT,
     MERGE_FILES_SET,
     MOVED,
     ORDER_CHECKED,
@@ -51,6 +53,8 @@ from ndf.progress.lane.types import (
     Request,
     RowTouches,
     ScopeChange,
+    StandbyMark,
+    Wait,
 )
 
 
@@ -275,6 +279,41 @@ def _fold_dispatched(view: PlanView, ev: model.Event) -> PlanView:
     return replace(view, assemblies=got)
 
 
+def _covered(covers: Any) -> tuple[Wait, ...]:
+    """`covers` の待ち。配列の項目のうち、理由が `phase`・`approval` で、キーが文字列のものだけを順に返す（形の違う項目は飛ばす）。"""
+    if not isinstance(covers, list):
+        return ()
+    return tuple(
+        Wait(c["reason"], c["key"])
+        for c in covers
+        if isinstance(c, dict) and c.get("reason") in (PHASE_WAIT, APPROVAL_WAIT) and isinstance(c.get("key"), str)
+    )
+
+
+def _child_of(child: Any) -> Optional[tuple[int, Optional[int]]]:
+    """`standby_left` の `child`（ラッパーの `pid` と子の `child_pid`）。読めなければ None。"""
+    if not isinstance(child, dict) or not isinstance(child.get("pid"), int):
+        return None
+    grand = child.get("child_pid")
+    return child["pid"], grand if isinstance(grand, int) else None
+
+
+def _fold_standby(view: PlanView, ev: model.Event) -> PlanView:
+    """`standby_left`・`standby_returned`（#5151）。載せた待ちのキーごとに、最後の記録を置き換える。同じキーに続く `standby_left` は 1 つになる。"""
+    d = ev.draft
+    body = d.payload or {}
+    lane = str(body.get("lane", d.row_key))
+    covers = _covered(body.get("covers"))
+    if d.kind == "standby_left":
+        kind = "left"
+    else:
+        cause = body.get("cause")
+        kind = f"returned-{cause}" if cause in ("partial", "spent") else "returned"
+    mark = StandbyMark(kind, str(body.get("act", "")), str(body.get("row", "")), ev.seq, ev.at, covers, _child_of(body.get("child")))
+    marks = {**view.standby_marks, **{(lane, w.reason, w.key): mark for w in covers}}
+    return replace(view, standby_marks=marks)
+
+
 _PLAN_FOLDS: dict[str, Callable[[PlanView, model.Event], PlanView]] = {
     "lane_added": _fold_lane,
     LANE_CHANGED: _fold_lane,
@@ -289,6 +328,8 @@ _PLAN_FOLDS: dict[str, Callable[[PlanView, model.Event], PlanView]] = {
     MERGE_FILES_SET: lambda view, ev: apply_merge_files(view, ev.draft.payload, ev.seq),
     ORDER_KEPT: _fold_order_kept,
     ORDER_CHECKED: _fold_order_checked,
+    "standby_left": _fold_standby,
+    "standby_returned": _fold_standby,
     "lane_decided": lambda view, ev: replace(view, decided=(*view.decided, {"lane": ev.draft.row_key, **ev.draft.payload})),
     "release_assembly_started": lambda view, ev: replace(view, assemblies=(*view.assemblies, dict(ev.draft.payload))),
     "release_dispatched": _fold_dispatched,
@@ -348,7 +389,7 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     if d.kind == "row_answered":
         return replace(row, answered_seq=ev.seq, answered_at=ev.at)
     if d.kind == "row_resumed":
-        return replace(row, resumed_seq=ev.seq)
+        return _apply_resumed(row, ev)
     if d.kind == ROW_ENTERED:
         return _apply_entered(row, ev)
     if d.kind == ROW_HELD:
@@ -364,6 +405,17 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     return replace(
         _stamped_by_state(row, ev), state=d.state, sprint_id=sprint if sprint is not None else row.sprint_id, reason=d.reason, gated=gated
     )
+
+
+def _apply_resumed(row: LaneRow, ev: model.Event) -> LaneRow:
+    """`row_resumed`: 再開の番号。`act` があれば（手のキー, 受け取った承認のキー）も足す（#5151。中身の無い今の `row_resumed` は番号だけ）。"""
+    payload = ev.draft.payload or {}
+    row = replace(row, resumed_seq=ev.seq)
+    if not isinstance(payload.get("act"), str):
+        return row
+    answered = payload.get("answered")
+    keys = tuple(str(k) for k in answered) if isinstance(answered, list) else ()
+    return replace(row, resumed_acts=(*row.resumed_acts, (payload["act"], keys)))
 
 
 def _apply_entered(row: LaneRow, ev: model.Event) -> LaneRow:

@@ -41,6 +41,13 @@ TOUCHES_RETRY, TOUCHES_COMPARED = "touches_retry", "touches_compared"
 TOUCHES_OVERLAP = "touches_overlap"
 # 取得の失敗の回数のキー（`touches_retry` と読み損ねた計画）と、比べられないまま完了した相手のキー（`plan_completed`）
 FAILURES, UNVERIFIED = "failures", "unverified"
+# レーンの質問（AskUserQuestion）のリクエストの種類（中継のラッパーが書く。#3035）と、レーンのリリース承認のリクエストの種類（`ndf.progress.gate` が書く。
+# リクエストの ID の頭にも使う）。待機の判定（`waits.standby_of`）が読むので、計画のパッケージを読まない向きでここに置く（#5151）
+QUESTION_KIND, RELEASE_KIND = "lane_question", "lane-release"
+# 承認ゲートの質問の区分の頭（`Request.body` の `source`）。この区分で始まる質問だけが待機の待ちになる
+GATE_SOURCE_PREFIX = "ndf-gate:"
+# 待機の待ちの理由: フェーズの待ちと、承認の回答待ち
+PHASE_WAIT, APPROVAL_WAIT = "phase", "approval"
 # 行の入力の args に --mode が無いときのモード
 DEFAULT_MODE = "standard"
 # 空いた時間にやることの一覧の事象（計画。#4050 の決定 7）と、一覧を作り直す時点になる行の終わりの知らせ（計画）
@@ -188,6 +195,40 @@ class Request:
 
 
 @dataclass(frozen=True)
+class Wait:
+    """待機レーンの待ち 1 つ。`reason` は `phase`（キーは `row_held` の番号）か `approval`（キーはリクエストのキー）。"""
+
+    reason: str
+    key: str
+
+
+@dataclass(frozen=True)
+class StandbyMark:
+    """計画の事象 `standby_left`（`kind` は `left`）か `standby_returned`（`returned`。事由があれば `returned-partial`・`returned-spent`）1 件（#5151）。
+
+    `act` は待機を出る手のキー、`row` は行のキー、`seq` は事象の番号、`covers` は事象が載せた待ち全体。`child` は `standby_left` が残した
+    （ラッパーの pid, 子の child_pid）で、予約より前から生きている子と見分けるために使う。
+    """
+
+    kind: str
+    act: str
+    row: str
+    seq: int
+    at: datetime
+    covers: tuple[Wait, ...]
+    child: Optional[tuple[int, Optional[int]]] = None
+
+
+@dataclass(frozen=True)
+class Standby:
+    """`waits.standby_of` の返り。`waits` は覆われていない待ち、`released` はそのうち解けた待ち、`reserved` は未完了の予約（待ちとは独立）。"""
+
+    waits: tuple[Wait, ...] = ()
+    released: tuple[Wait, ...] = ()
+    reserved: Optional[StandbyMark] = None
+
+
+@dataclass(frozen=True)
 class PlanView:
     """計画のステートマシンの畳み込み。"""
 
@@ -239,6 +280,8 @@ class PlanView:
     # レーンのステートマシンの番号は `lane.read_view` が足す）
     checked: Optional[Checked] = None
     input_seqs: dict[str, int] = field(default_factory=dict)
+    # （レーン, 待ちの理由, 待ちのキー）→ そのキーの最後の `standby_left`・`standby_returned`（#5151）
+    standby_marks: dict[tuple[str, str, str], StandbyMark] = field(default_factory=dict)
 
     def open_requests(self) -> list[Request]:
         return [r for r in self.requests.values() if r.closed is None]
@@ -302,6 +345,8 @@ class LaneRow:
     started_seq: int = 0
     started_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
+    # `act` を持つ `row_resumed` の（手のキー, 受け取った承認のキー）の並び（#5151）
+    resumed_acts: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     @property
     def implementing(self) -> bool:
