@@ -107,7 +107,7 @@
         },
         "machine": {
           "type": "object",
-          "description": "マシン全体の稼働中の数と上限（status。生死を読んだときだけ）。lanes は稼働中のレーンと動いているラッパーの数、cap は上限（読めなければ null）、unreadable は読めない計画、others はほかの計画のステートマシンを読んだか、error は上限を読めないときの文"
+          "description": "マシン全体の稼働中の数と上限（status。生死を読んだときだけ）。lanes は稼働中のレーンと動いているラッパーの数（待機レーンを除く。#5151）、standby は待機レーンの数、total は lanes に standby を足した残りうる数、cap は上限（読めなければ null）、unreadable は読めない計画、others はほかの計画のステートマシンを読んだか、error は上限を読めないときの文"
         },
         "open_requests": {
           "type": "array",
@@ -301,6 +301,23 @@
             "type": "string",
             "description": "実行中の行を持つレーンのラッパーの名前（seats）"
           },
+          "standby": {
+            "type": [
+              "string",
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["reason", "key"],
+              "properties": {
+                "reason": {"type": "string", "enum": ["phase", "approval"]},
+                "key": {"type": "string"}
+              }
+            },
+            "description": "待機レーンの待機（#5151）。seats では待機の理由（phase・approval）か null。status では待機レーンだけが持ち、覆われていない待ちの並び（reason は phase か approval、key は row_held の番号かリクエストのキー）"
+          },
           "state": {
             "type": [
               "string",
@@ -346,7 +363,7 @@
           },
           "machine_wait": {
             "type": "object",
-            "description": "起動の待ち（status。起動できる行を持つのに待つときだけ）。reason は machine-lanes（マシンの上限）・lock（起動の排他）・observe（ラッパーの一覧を読めない）、machine_lanes は数えた稼働中の数、cap は上限（lock では null）、unreadable は読めない計画"
+            "description": "起動の待ち（status。起動できる行を持つのに待つときだけ）。reason は machine-lanes（マシンの上限）・machine-total（残りうる数の上限 = 上限 × 倍率。#5151）・lock（起動の排他）・observe（ラッパーの一覧を読めない）、machine_lanes は数えた稼働中の数（待機レーンを除く）、cap は上限（machine-total では残りうる数の上限、lock では null）、machine-total は standby・total も持つ、unreadable は読めない計画"
           },
           "sprint_id": {
             "type": "string",

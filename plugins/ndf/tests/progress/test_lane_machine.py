@@ -277,7 +277,7 @@ def test_4044_lanes_seats_reads_three_indexed_plans_without_a_child_process(othe
     out = plan_cli._cmd_seats(io.StringIO("[]"))
     want = sorted(launch.wrapper_name(repo, name, "a") for name in ("q1", "q2", "q3"))
     assert out["status"] == "ok"
-    assert out["items"] == [{"name": n} for n in want]
+    assert out["items"] == [{"name": n, "standby": None} for n in want]
     assert out["metrics"] == {"unreadable": [], "legacy": 0}, out["metrics"]
 
 
@@ -609,7 +609,15 @@ def test_status_shows_a_lane_waiting_for_the_machine_and_the_machine_summary(ope
     out = _status(opened, monkeypatch, [decl("a", [[1]])], listed)
     (item,) = out["items"]
     assert item["machine_wait"] == {"reason": "machine-lanes", "machine_lanes": 6, "cap": 6, "unreadable": ["/other:q1"]}
-    assert out["metrics"]["machine"] == {"lanes": 6, "cap": 6, "unreadable": ["/other:q1"], "others": True, "error": None}
+    assert out["metrics"]["machine"] == {
+        "lanes": 6,
+        "standby": 0,
+        "total": 6,
+        "cap": 6,
+        "unreadable": ["/other:q1"],
+        "others": True,
+        "error": None,
+    }
 
 
 def test_status_without_a_wakeable_lane_reads_no_other_plan(opened, monkeypatch):
@@ -665,7 +673,7 @@ def test_machine_waits_without_the_lock_makes_every_wakeable_lane_wait_for_it_wi
     waits, summary = plan.machine_waits(view, rows, {"x-0": _row()}, False)
     assert waits == {"a": LOCK_WAIT, "b": LOCK_WAIT, "c": LOCK_WAIT}
     assert skips == [""]
-    assert summary == {"lanes": 1, "cap": 6, "unreadable": ["/other:q1"], "others": True, "error": None}
+    assert summary == {"lanes": 1, "standby": 0, "total": 1, "cap": 6, "unreadable": ["/other:q1"], "others": True, "error": None}
 
 
 def test_machine_waits_without_the_lock_and_an_unreadable_list_still_waits_for_the_lock(opened):
@@ -673,13 +681,13 @@ def test_machine_waits_without_the_lock_and_an_unreadable_list_still_waits_for_t
     view, rows = _view_rows(opened, THREE[:2])
     waits, summary = plan.machine_waits(view, rows, None, False)
     assert waits == {"a": LOCK_WAIT, "b": LOCK_WAIT}
-    assert summary == {"lanes": 0, "cap": 6, "unreadable": [], "others": False, "error": None}
+    assert summary == {"lanes": 0, "standby": 0, "total": 0, "cap": 6, "unreadable": [], "others": False, "error": None}
 
 
 def test_machine_waits_without_the_lock_and_without_a_wakeable_lane_has_no_wait(opened):
     view, rows = _view_rows(opened, THREE[:1], pause=True)
     waits, summary = plan.machine_waits(view, rows, {"x-0": _row()}, False)
-    assert waits == {} and summary == {"lanes": 1, "cap": 6, "unreadable": [], "others": False, "error": None}
+    assert waits == {} and summary == {"lanes": 1, "standby": 0, "total": 1, "cap": 6, "unreadable": [], "others": False, "error": None}
 
 
 def test_machine_waits_with_a_broken_cap_reports_the_cap_before_the_lock(opened, monkeypatch):
@@ -707,7 +715,7 @@ def test_machine_waits_with_the_lock_counts_each_wakeable_lane_skipping_itself(o
     waits, summary = plan.machine_waits(view, rows, listed, True)
     assert skips == ["", a, b]
     assert waits == {"b": {"reason": "machine-lanes", "machine_lanes": 2, "cap": 2, "unreadable": []}}
-    assert summary == {"lanes": 2, "cap": 2, "unreadable": [], "others": True, "error": None}
+    assert summary == {"lanes": 2, "standby": 0, "total": 2, "cap": 2, "unreadable": [], "others": True, "error": None}
 
 
 def test_status_with_an_unreadable_list_waits_by_the_own_plan(opened, monkeypatch):

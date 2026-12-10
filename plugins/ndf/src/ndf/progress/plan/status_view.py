@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from ndf import cli as top
 from ndf.contracts import limits, named_cap, result
 from ndf.progress import lane, model
-from ndf.progress.lane import launch, liveness, machine
+from ndf.progress.lane import launch, liveness, machine, waits
 
 # 結果 JSON の tool の名前（サブコマンドのモジュール `cli` の名前から引く）。`ndf.cli` を `cli` の名で束ねると、
 # 副モジュール `ndf.progress.plan.cli` を読む前の `from ndf.progress.plan import cli` が `ndf.cli` を返す
@@ -92,6 +92,10 @@ def machine_waits(
     `listed` はラッパーの一覧（読めなければ None）、`free` はマシンの起動の排他を今取れたか。ほかの計画のステートマシンは、
     起動できるレーンがあるときだけ 1 回読み、集計とレーンごとの判定が同じ読み取りを使う。上限を読めなければ待ちを載せず、
     集計の `cap` を null・`error` に文を載せる（`status` を止めない）。
+
+    集計の `lanes` は待機レーンを除いた稼働中の数、`standby` は待機レーンの数、`total` は残りうる数（`machine.count` の `Count` を
+    そのまま載せ、数え直さない）。起動できるレーンは行を始めるので、残りうる数の上限（`machine-total`）も当てる。倍率を読めなければ
+    上限と同じく待ちを載せず `error` に文を載せる（#5151）。
     """
     wakeable = lane.wakeable_lanes(view, rows)
     own = machine.lanes_of(view, rows)
@@ -100,10 +104,18 @@ def machine_waits(
     others = bool(wakeable) and listed is not None
     found = machine.machine_plans(own, table) if others else [own]
     total = machine.count(found, table, "")
-    summary: dict[str, Any] = {"lanes": total.total, "cap": None, "unreadable": list(total.unreadable), "others": others}
+    summary: dict[str, Any] = {
+        "lanes": total.total,
+        "standby": len(total.standby),
+        "total": total.alive,
+        "cap": None,
+        "unreadable": list(total.unreadable),
+        "others": others,
+    }
     try:
         limit = machine.cap()
-    except named_cap.NamedCapError as exc:
+        total_limit = machine.total_cap(limit)
+    except (named_cap.NamedCapError, limits.LimitsError) as exc:
         return {}, {**summary, "error": str(exc)}
     summary = {**summary, "cap": limit, "error": None}
     if not free:
@@ -111,7 +123,7 @@ def machine_waits(
     out = {}
     for name, _ in wakeable:
         got = machine.count(found, table, launch.wrapper_name(str(view.repo), view.name, name))
-        held = machine.over_cap(got, limit, listed is not None)
+        held = machine.over_cap(got, limit, listed is not None, total_limit)
         if held is not None:
             out[name] = held["waiting"]
     return out, summary
@@ -123,11 +135,23 @@ def _kept_after(spec: lane.LaneSpec) -> dict[str, Any]:
     return {"kept_after": kept} if kept else {}
 
 
+def _standby_items(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]]) -> dict[str, list[dict[str, str]]]:
+    """待機レーン（レーン → 覆われていない待ちの理由とキー。#5151）。待機レーンかは数える側と同じ `machine.lanes_of` の判定に従い、
+    待ちの中身は唯一の判定 `waits.standby_of` から読む。"""
+    seated = {name for name, _ in machine.lanes_of(view, rows).standby}
+    return {
+        name: [{"reason": w.reason, "key": w.key} for w in waits.standby_of(view, rows, name).waits]
+        for name in view.lanes
+        if launch.view_wrapper(view, name) in seated
+    }
+
+
 def _lane_items(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], now: datetime) -> list[dict[str, Any]]:
     """レーンごとの表示の基本の項目（生死とマシンの上限の待ちは呼び手が足す）。
 
-    `goal` はスプリント実行計画を指すレーンだけに載せる。従来形式の計画で空の欄を毎回返さないため。
+    `goal` はスプリント実行計画を指すレーンだけに載せる。従来形式の計画で空の欄を毎回返さないため。`standby` は待機レーンだけに載せる。
     """
+    standby = _standby_items(view, rows)
     return [
         {
             "lane": name,
@@ -136,6 +160,7 @@ def _lane_items(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], now: d
             **({"goal": spec.goal} if spec.goal is not None else {}),
             "after": list(spec.after),
             **_kept_after(spec),
+            **({"standby": standby[name]} if name in standby else {}),
             "rows": [_row_item(r, now, _held_item(view, rows, name, r) if r.holding else None) for r in rows[name]],
         }
         for name, spec in view.lanes.items()

@@ -174,7 +174,8 @@ def _cmd_seats(stdin: Optional[TextIO] = None) -> dict[str, Any]:
 
     標準入力の `ndf relay ls` の `items`（登録簿の一覧）から、計画の索引にある計画だけを読む。子プロセスは起動しない
     （Git も `ndf relay ls` も呼ばない）。端末なら待たずに止める。読めない計画は読めた分で続け、`metrics.unreadable` に載せる。
-    `items` の要素は共通の結果の規約でオブジェクトに限るので、名前は `{"name": ...}` で返す。"""
+    `items` の要素は共通の結果の規約でオブジェクトに限るので、名前は `{"name": ..., "standby": ...}` で返す。`standby` は待機レーンなら
+    待機の理由（`phase`・`approval`）、ほかは null（#5151）。"""
     src = stdin if stdin is not None else sys.stdin
     detail = "登録簿の一覧（ndf relay ls の items の JSON 配列）を標準入力に渡す"
     if src.isatty():
@@ -186,11 +187,12 @@ def _cmd_seats(stdin: Optional[TextIO] = None) -> dict[str, Any]:
     if listed is None:
         return result.stopped(TOOL, "invalid", detail)
     seated = machine.machine_seats(listed)
+    reasons = dict(seated.standby)
     return result.result(
         TOOL,
         result.OK,
         f"実行中の行を持つレーンのラッパー: {len(seated.names)} 本",
-        items=[{"name": n} for n in sorted(seated.names)],
+        items=[{"name": n, "standby": reasons.get(n)} for n in sorted(seated.names)],
         metrics={"unreadable": list(seated.unreadable), "legacy": seated.legacy},
     )
 

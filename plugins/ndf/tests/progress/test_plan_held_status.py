@@ -4,7 +4,11 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+import pytest
+
+from ndf.contracts import limits
 from ndf.progress import lane, model, plan, store
+from ndf.progress.lane import launch, liveness, machine, waits
 from plan_decls import REPO, doc
 from plan_decls import decl as _decl
 from plan_rows import run_sprint as _run_sprint
@@ -67,3 +71,98 @@ def test_end_row_writes_one_lane_row_ended_to_the_plan(opened):
         view, events = lane.read_plan(conn, pid)
     ended = [e.draft for e in events if e.draft.kind == "lane_row_ended"]
     assert [(d.row_key, d.actor, d.payload) for d in ended] == [("a", "workflow", {"lane": "a", "row": "r1", "outcome": "completed"})]
+
+
+# --- 待機レーンの見え方（#5151 の Task 8。受け入れ条件 11） ---------------------------------------------------
+
+
+def _with_standby(monkeypatch):
+    """`machine.lanes_of` が `waits.standby_of` で待機レーンを載せる形（除外を有効にするタスクの形）に差し替える。"""
+    real = machine.lanes_of
+
+    def lanes_of(view, rows):
+        got = real(view, rows)
+        found = {n: waits.standby_of(view, rows, n).waits for n in view.lanes}
+        standby = tuple(
+            (launch.view_wrapper(view, n), "approval" if any(w.reason == "approval" for w in ws) else "phase")
+            for n, ws in found.items()
+            if ws
+        )
+        return machine.PlanLanes(got.key, got.lanes, got.readable, standby)
+
+    monkeypatch.setattr(machine, "lanes_of", lanes_of)
+
+
+def _held_three(st, end_a=False):
+    """a の行が実行中、`after: [a]` の b の行が実装の待ち、c が起動できる計画。`end_a` なら a の行を終える（b は待機のまま）。"""
+    with store.transaction(st) as conn:
+        decls = [_decl("a", [[1]]), _decl("b", [[2]], after=("a",)), _decl("c", [[3]], touches=("src/c",))]
+        pid = plan.create_plan(conn, REPO, _doc(*decls), True)
+    a = _run_sprint(st, pid, "a", "r1", "sa", outcome=None)
+    b = _run_sprint(st, pid, "b", "r1", "sb", outcome=None)
+    with store.transaction(st) as conn:
+        lane.hold_phases(conn, b, [lane.HoldItem("実装", "implement", ("a",))])
+        if end_a:
+            lane.end_row(conn, a, "completed", "workflow")
+    return pid
+
+
+def _probed(st, pid):
+    found = liveness.Probes(wrapper_name=lambda name: f"w-{name}", wrappers=lambda: {}, sprint=lambda sid: None)
+    with store.transaction(st) as conn:
+        return plan.status(conn, pid, datetime.now(UTC), found)
+
+
+def test_5151_status_shows_the_standby_reason_and_leaves_the_standby_lane_out_of_the_machine_lanes(opened, monkeypatch):
+    """待機レーン b の行に待機の理由とキーが載り、マシンの数（lanes）は待機レーンを除き、standby・total が載る。"""
+    _with_standby(monkeypatch)
+    pid = _held_three(opened)
+    out = _probed(opened, pid)
+    lanes = {i["lane"]: i for i in out["items"]}
+    with store.transaction(opened) as conn:
+        view, rows = lane.read_view(conn, pid)
+    key = str(next(r for r in rows["b"] if r.holding).held_seq)
+    assert lanes["b"]["standby"] == [{"reason": "phase", "key": key}]
+    assert "standby" not in lanes["a"] and "standby" not in lanes["c"]
+    got = out["metrics"]["machine"]
+    assert (got["lanes"], got["standby"], got["total"]) == (1, 1, 2)
+
+
+def test_5151_status_without_the_standby_exclusion_shows_no_standby(opened):
+    """除外を有効にする前（`lanes_of` が待機を載せない）は、待機の項目を出さず、待機の数は 0 である。"""
+    pid = _held_three(opened)
+    out = _probed(opened, pid)
+    assert all("standby" not in i for i in out["items"])
+    got = out["metrics"]["machine"]
+    assert (got["lanes"], got["standby"], got["total"]) == (2, 0, 2)
+
+
+@pytest.mark.parametrize(("total_cap", "wait"), [(None, None), (1, "machine-total")])
+def test_5151_machine_waits_applies_the_total_cap_to_a_lane_that_starts_a_row(opened, monkeypatch, total_cap, wait):
+    """上限 1・倍率 2 で稼働 0・待機 1 なら、残りうる数 + 1 が 2 ちょうどで c は待たない。残りうる数の上限が 1 なら machine-total で待つ。"""
+    _with_standby(monkeypatch)
+    pid = _held_three(opened, end_a=True)
+    monkeypatch.setattr(machine, "cap", lambda *a, **k: 1)
+    if total_cap is not None:
+        monkeypatch.setattr(machine, "total_cap", lambda limit: total_cap)
+    with store.transaction(opened) as conn:
+        view, rows = lane.read_view(conn, pid)
+    got, summary = plan.machine_waits(view, rows, {}, True)
+    assert (summary["lanes"], summary["standby"], summary["total"]) == (0, 1, 1)
+    if wait is None:
+        assert "c" not in got
+    else:
+        assert got["c"] == {"reason": "machine-total", "machine_lanes": 0, "cap": 1, "unreadable": [], "standby": 1, "total": 1}
+
+
+def test_5151_machine_waits_with_a_broken_factor_reports_the_error_without_waits(opened, monkeypatch):
+    pid = _held_three(opened)
+
+    def broken(limit):
+        raise limits.LimitsError("倍率が壊れている")
+
+    monkeypatch.setattr(machine, "total_cap", broken)
+    with store.transaction(opened) as conn:
+        view, rows = lane.read_view(conn, pid)
+    got, summary = plan.machine_waits(view, rows, {}, True)
+    assert got == {} and "倍率が壊れている" in summary["error"]

@@ -17,8 +17,8 @@ class _Done:
         self.stdout, self.returncode, self.stderr = stdout, code, stderr
 
 
-def _seats_out(names, legacy=0):
-    items = [{"name": n} for n in names]
+def _seats_out(names, legacy=0, standby=None):
+    items = [{"name": n, "standby": (standby or {}).get(n)} for n in names]
     return json.dumps({"tool": "lanes", "status": "ok", "summary": "s", "items": items, "metrics": {"unreadable": [], "legacy": legacy}})
 
 
@@ -117,7 +117,8 @@ def _fake_seats(monkeypatch, got):
 )
 def test_lane_seats_gives_the_held_names_and_the_warnings(monkeypatch, got, held, unknown, warned):
     calls = _fake_seats(monkeypatch, got)
-    names, unread, warnings = cli._lane_seats(cli.hub_context({}))
+    names, unread, warnings, standby = cli._lane_seats(cli.hub_context({}))
+    assert standby == []
     assert names == held and unread is unknown and len(warnings) == warned and len(calls) == 1
     if got.names is None:
         assert warnings == [got.note]
@@ -131,8 +132,8 @@ def test_lane_seats_warns_without_reading_names_when_the_registry_cannot_be_read
         raise error
 
     monkeypatch.setattr(hub, "listing", broken)
-    names, unknown, warnings = cli._lane_seats(cli.hub_context({}))
-    assert names is None and unknown and len(warnings) == 1 and calls == []
+    names, unknown, warnings, standby = cli._lane_seats(cli.hub_context({}))
+    assert names is None and unknown and len(warnings) == 1 and calls == [] and standby == []
 
 
 def _fake_submit(monkeypatch, outcome=None):
@@ -217,5 +218,134 @@ def test_4044_spawn_and_restart_through_the_hub_count_the_stopped_lane(tmp_path,
         got = last_result(capsys.readouterr().out)
         assert got["items"] == [{"refusal": "max-named", "running": 2, "cap": 2}] and not ctx.tmux.has("other")
         assert {r["name"] for r in calls[0]} == {"other", "lane-a", "lane-b"}
+    finally:
+        ctx.tmux.close()
+
+
+# --- 待機レーンの名前と起動の排他（#5151 の Task 7） ---------------------------------------------------------
+
+
+def test_5151_seats_read_collects_the_standby_names_and_skips_other_shapes(tmp_path):
+    """項目の standby が文字列の名前だけを待機レーンに集める。形が違う項目は待機と読まない（多い側に倒れる）。"""
+    out = _seats_out(["w-a", "w-b", "w-c"], standby={"w-b": "approval", "w-c": "phase"})
+    assert seats.read(5, [], runner=lambda *a, **k: _Done(out)) == seats.Seats(("w-a", "w-b", "w-c"), "", 0, (), ("w-b", "w-c"))
+    odd = json.dumps({"status": "ok", "items": [{"name": "w-a", "standby": 1}, {"name": "w-b", "standby": ""}, {"name": "w-c"}]})
+    assert seats.read(5, [], runner=lambda *a, **k: _Done(odd)).standby == ()
+
+
+def test_5151_lane_seats_gives_the_standby_names(monkeypatch):
+    _fake_seats(monkeypatch, seats.Seats(("w-a", "w-b"), "", 0, (), ("w-b",)))
+    assert cli._lane_seats(cli.hub_context({})) == (["w-a", "w-b"], False, [], ["w-b"])
+
+
+@pytest.mark.parametrize("argv", [["spawn", "--name", "other"], ["restart", "other"]])
+def test_5151_spawn_and_restart_carry_the_standby_names(monkeypatch, capsys, argv):
+    _fake_seats(monkeypatch, seats.Seats(("w-a", "w-b"), "", 0, (), ("w-b",)))
+    sent = _fake_submit(monkeypatch)
+    assert cli.main(argv) == 0
+    assert sent[0]["held"] == ["w-a", "w-b"] and sent[0]["standby"] == ["w-b"]
+
+
+def _admit_path():
+    from ndf.core import durable_locks as locks
+
+    return locks.admit_lock_path(cli.hub_context({}).state_dir)
+
+
+def _taken(path):
+    """別の開いたファイルから起動の排他を待たずに試し、ほかが持っているか（取れなければ真）。"""
+    import fcntl
+
+    from ndf.core import durable_locks as locks
+
+    handle = locks.open_lock_file(path)
+    try:
+        return not locks.try_flock(handle, fcntl.LOCK_EX)
+    finally:
+        handle.close()
+
+
+@pytest.mark.parametrize("argv", [["spawn", "--name", "other"], ["restart", "other"]])
+def test_5151_i4_a_plain_launch_waits_for_the_plan_lock_and_reads_the_seats_after_it_is_released(monkeypatch, capsys, argv):
+    """I4（通常の起動との競合）: 計画の許可が排他を持って B の standby_left を書く間に通常の起動を頼むと、頼む側は排他を待ち、
+    放された後に seats を読む。B は待機でなくなっているので standby に載らない。待つ間に断られず、放された後に処理される。"""
+    from ndf.core import durable_locks as locks
+
+    state = {"standby": ("lane-b",)}
+    reads = []
+
+    def read(timeout, listed, *a, **k):
+        reads.append(state["standby"])
+        return seats.Seats(("lane-a", "lane-b"), "", 0, (), state["standby"])
+
+    monkeypatch.setattr(seats, "read", read)
+    sent = _fake_submit(monkeypatch)
+    path = _admit_path()
+    plan = locks.open_lock_file(path)
+    import fcntl
+
+    assert locks.try_flock(plan, fcntl.LOCK_EX)
+    waits = []
+
+    def plan_writes_and_releases(seconds):
+        # 計画の許可が standby_left を書いて排他を放す（実時間を待たない）
+        waits.append(seconds)
+        state["standby"] = ()
+        plan.close()
+
+    monkeypatch.setattr(locks.time, "sleep", plan_writes_and_releases)
+    assert cli.main(argv) == 0
+    assert len(waits) == 1 and reads == [()] and sent[0]["standby"] == [] and sent[0]["held"] == ["lane-a", "lane-b"]
+
+
+def test_5151_i4_the_plan_admission_waits_while_a_plain_launch_holds_the_lock(monkeypatch, capsys):
+    """I4: 通常の起動が先に排他を持つ間（seats を読む前から結果を受けるまで）は、計画の許可は排他を取れない。結果の後は放す。"""
+    path = _admit_path()
+    seen = []
+    monkeypatch.setattr(seats, "read", lambda *a, **k: seen.append(("seats", _taken(path))) or seats.Seats((), "", 0))
+    monkeypatch.setattr(hub, "submit", lambda ctx, req: seen.append(("submit", _taken(path))) or hub.Outcome(True, "起動した"))
+    assert cli.main(["spawn", "--name", "other"]) == 0
+    assert seen == [("seats", True), ("submit", True)] and not _taken(path)
+
+
+@pytest.mark.parametrize("argv", [["spawn", "--name", "other"], ["restart", "other"]])
+def test_5151_i4_a_plain_launch_that_cannot_take_the_lock_within_hub_wait_sends_nothing(monkeypatch, capsys, last_result, argv):
+    """I4: relay.hub-wait の間に排他を取れなければ、seats を読まず要求も送らず、送っていないと分かる失敗（admit_busy）を返す。"""
+    import fcntl
+
+    from ndf.core import durable_locks as locks
+
+    monkeypatch.setenv("NDF_RELAY_HUB_WAIT", "0.001")
+    calls = _fake_seats(monkeypatch, seats.Seats(("w-a",), "", 0))
+    sent = _fake_submit(monkeypatch)
+    plan = locks.open_lock_file(_admit_path())
+    try:
+        assert locks.try_flock(plan, fcntl.LOCK_EX)
+        monkeypatch.setattr(locks.time, "sleep", lambda s: None)  # 1 ミリ秒の上限の間、実時間の間隔を空けずに取り直す
+        code = cli.main(argv)
+    finally:
+        plan.close()
+    got = last_result(capsys.readouterr().out)
+    assert code == causes.exit_code("admit_busy") and got["cause"]["kind"] == "admit_busy"
+    assert "送っていない" in got["summary"] and calls == [] and sent == []
+
+
+def test_5151_i7_a_plain_spawn_of_a_standby_lane_through_the_hub_is_refused_and_keeps_the_seat(
+    tmp_path, hold_lock, monkeypatch, capsys, last_result
+):
+    """I7: seats が待機と読んだ名前の通常の spawn は、held に残るのでハブが断り、登録の席と起動引数を変えない。"""
+    from ndf.contracts import named_cap
+    from relay_hub_fakes import hub_context
+
+    ctx = hub_context(tmp_path, hold_lock)
+    try:
+        named_cap.write(ctx.state_dir, 5)
+        assert hub.submit(ctx, {"kind": hub.REPLACE, "name": "lane-b", "seat": "lane:x:b", "seated": False, "args": ["--first"]}).ok
+        assert hub.submit(ctx, {"kind": "stop", "name": "lane-b"}).ok
+        before = registry.read_registry(hub.hub_dir(ctx.state_dir))["lane-b"]
+        monkeypatch.setattr(cli, "hub_context", lambda environ: ctx)
+        _fake_seats(monkeypatch, seats.Seats(("lane-b",), "", 0, (), ("lane-b",)))
+        assert cli.main(["spawn", "--name", "lane-b", "--", "--other"]) == causes.exit_code("refused")
+        assert registry.read_registry(hub.hub_dir(ctx.state_dir))["lane-b"] == before and not ctx.tmux.has("lane-b")
     finally:
         ctx.tmux.close()

@@ -131,11 +131,13 @@ def indexed_place(spec: Mapping[str, Any]) -> PlanPlace:
 
 class Seated(NamedTuple):
     """索引の計画から作ったレーンの名前（#4044）。`names` は実行中の行を持つレーンのラッパーの名前、`unreadable` は読めない
-    計画の所在（`<作業ディレクトリ>:<計画の名前>`）、`legacy` はバージョン 1 の索引の計画の件数（開かずに unreadable に載る）。"""
+    計画の所在（`<作業ディレクトリ>:<計画の名前>`）、`legacy` はバージョン 1 の索引の計画の件数（開かずに unreadable に載る）。
+    `standby` は待機レーンの（ラッパーの名前, 理由）で、`ndf lanes seats` の項目に理由を載せる（#5151）。"""
 
     names: tuple[str, ...]
     unreadable: tuple[str, ...]
     legacy: int
+    standby: tuple[tuple[str, str], ...] = ()
 
 
 def entry_key(row: Mapping[str, Any]) -> str:
@@ -427,7 +429,8 @@ def machine_seats(listed: Mapping[str, Mapping[str, Any]], until: Optional[float
     outside = {f"{cwd}:{plan}" for cwd, plan in discover(listed) if (str(cwd), plan) not in known}
     unreadable = {p.key for p in plans if not p.readable} | outside
     legacy = sum(1 for p in places if not p.located)
-    return Seated(held_seats(plans, ""), tuple(sorted(unreadable)), legacy)
+    standby = tuple(sorted({pair for p in plans if p.readable for pair in p.standby}))
+    return Seated(held_seats(plans, ""), tuple(sorted(unreadable)), legacy, standby)
 
 
 def machine_count(own: PlanLanes, listed: Mapping[str, Mapping[str, Any]], skip: str) -> Count:
