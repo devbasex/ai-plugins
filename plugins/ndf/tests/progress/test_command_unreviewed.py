@@ -215,14 +215,18 @@ def test_code_in_unreviewed_diff_cannot_be_decided_when_the_pr_tip_lost_gathered
         _judged(repo, gathered)
 
 
-# --- main をマージした履歴（#4721 の受け入れ条件 3・4） --------------------------------------------
+# --- main をマージした履歴（#4721 の受け入れ条件 1・3・4） ------------------------------------------
 
 
 def test_unreviewed_diff_leaves_out_code_that_only_came_with_the_merge_of_the_base(repo):
+    # 判定は不要で、相手役へ渡す差分にもファイルが 1 つも無い（不変条件 I1）
     gathered = _gathered(repo)
     _on(repo, "develop", {"src/main.py": "m = 1\n"})
     _merge(repo)
     assert _judged(repo, gathered) is False
+    g = git_mod.Git(repo)
+    handed = changes.merged_since(g, gathered, _git(repo, "rev-parse", "HEAD"), "develop")
+    assert handed.text == "" and changes.handed_files(g, handed) == ()
 
 
 def test_unreviewed_diff_leaves_out_the_merge_that_only_the_pr_head_has(repo, tmp_path, monkeypatch):
