@@ -239,7 +239,7 @@ sequenceDiagram
 
 ## 決定の記録
 
-各決定の「根拠」に挙げる Value は、このリポジトリで AI と人が判断するときの基準（MVV。Mission は何のためにやるか、Vision は目指す姿、Value は判断の基準。バージョン 11、[.ndf/mvv.md](../../.ndf/mvv.md)）の Value の番号と見出しである。
+各決定の「根拠」に挙げる Value は、このリポジトリで AI と人が使う判断の基準（MVV。Mission は何のためにやるか、Vision は目指す姿、Value は判断の基準。バージョン 11、[.ndf/mvv.md](../../.ndf/mvv.md)）の Value の番号と見出しである。
 
 ### 決定 1: 手元の確かめが git の設定に左右されないよう、設定を持たない一時の置き場で `git merge-tree` を打つ
 
