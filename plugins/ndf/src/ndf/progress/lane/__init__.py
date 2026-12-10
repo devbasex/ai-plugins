@@ -430,9 +430,15 @@ def record_answer(conn: sa.Connection, sprint_id: str, answer: dict[str, Any], a
     return _mark(conn, sprint_id, lambda r: model.EventDraft("row_answered", actor, r.key, payload={"answer": answer}))
 
 
-def record_resumed(conn: sa.Connection, sprint_id: str, actor: str) -> Optional[int]:
-    """conductor が回答の後の `ndf progress next` を打ったマーカー。レーンの外なら None。"""
-    return _mark(conn, sprint_id, lambda r: model.EventDraft("row_resumed", actor, r.key))
+def record_resumed(
+    conn: sa.Connection, sprint_id: str, actor: str, act: Optional[str] = None, answered: Sequence[str] = ()
+) -> Optional[int]:
+    """conductor が回答の後の `ndf progress next` を打ったマーカー。レーンの外なら None。
+
+    `act` があれば、待機を出る手の受領として中身に `act` と受け取った承認のキー `answered` を載せる（#5151 の決定 4）。
+    `act` が無ければ中身を持たない今の事象。"""
+    payload = {"act": act, "answered": list(answered)} if act is not None else None
+    return _mark(conn, sprint_id, lambda r: model.EventDraft("row_resumed", actor, r.key, payload=payload))
 
 
 # フェーズの境の事象の書き手（フェーズに入るのは、行の conductor が打つ `ndf progress next`・`work`）
