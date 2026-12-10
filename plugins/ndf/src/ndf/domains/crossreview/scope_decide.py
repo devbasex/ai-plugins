@@ -391,11 +391,11 @@ def origin_record(state: Mapping[str, Any], basis: Basis) -> Optional[Mapping[st
     record = _last_read(state)
     if record is None or not record.get("head"):
         return None
-    if basis.reviewers is not None and not _seated_read(record, basis):
+    # 席・比較元のブランチ・同じ PR だけを照らす（差し引いた範囲は一致でなく `returns_left_out` で見る）
+    seats = basis._replace(base=None, focus=None, unit=None, mvv=None, left_out=None)
+    if not _matches(record, seats, checked=False):
         return None
-    if basis.base_branch is not None and _mvv_record(record).get(MVV_BRANCH) != basis.base_branch:
-        return None
-    return record if _same_pr(record, basis) and returns_left_out(record, basis) is not True else None
+    return record if returns_left_out(record, basis) is not True else None
 
 
 def starts_from_signed_off(record: Mapping[str, Any], basis: Basis) -> bool:
