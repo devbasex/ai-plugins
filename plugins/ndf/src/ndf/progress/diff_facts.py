@@ -179,13 +179,18 @@ def code_in_unreviewed_diff(context: Mapping[str, Any], cwd: Path) -> bool:
         raise FactUnknown(f"つなぎ目の差分を求められない: {exc}") from exc
 
 
+def _sprint_branch(git: Git, context: Mapping[str, Any]) -> str:
+    """スプリントブランチの名前。文脈の `branch` が無ければ手元の HEAD のブランチ名（detached HEAD なら `HEAD`）。"""
+    return str(context.get("branch") or git.head_name())
+
+
 def _remote_tip(git: Git, context: Mapping[str, Any], gathered: str) -> Optional[str]:
     """レビューする PR の HEAD（`<リモート>/<スプリントブランチ>`）を取得して返す。
 
     リモートを持たないリポジトリ（PR が無い）と detached HEAD（ブランチが決まらない）では手元だけを見るので None。
     取得できない・`gathered` が HEAD の祖先でなければ `FactUnknown`（PR の中身を確かめずに工程を飛ばさない）。
     """
-    name = str(context.get("branch") or git.head_name())
+    name = _sprint_branch(git, context)
     if name == "HEAD" or not git.run("remote").split():
         return None
     far = git.remote()
@@ -206,7 +211,7 @@ def _merge_tip(git: Git, context: Mapping[str, Any], cwd: Path) -> tuple[str, bo
     手元のブランチは古いことがあるのでリモートから取得した SHA を読み、リモートを持たないリポジトリだけ手元のブランチを読む。
     """
     far = git.remote() if git.run("remote").split() else None
-    name = str(context.get("branch") or git.head_name())
+    name = _sprint_branch(git, context)
     found = _open_pr_target(git, far, name) if far and name != "HEAD" else None
     base = found or strategy(cwd).pr_target("sprint")
     if base.startswith("-"):
