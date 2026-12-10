@@ -104,17 +104,51 @@ def _local_sections(g: git.Git, base: str, wt: Path) -> tuple[list[str], Optiona
         return [], f"変わった文書のセクションを手元のオブジェクトだけで読めないので、全差分を範囲にした: {exc}"
 
 
+class _Target(NamedTuple):
+    """取得済みの PR のマージ先の参照から求めた、HEAD との merge-base（`base`）と、HEAD がマージ先の祖先か（`behind`。PR の開閉で
+    `run` の差し引く範囲が変わる）。"""
+
+    base: str
+    behind: bool
+
+
+def _target_of(g: git.Git, rounds: list, ref: Optional[str], known: Optional[str]) -> Optional[_Target]:
+    """PR のマージ先の参照 `ref` から `_Target` を求める（前のラウンドが無ければ求めない。参照を読めなければ None）。`known` は
+    求め済みの merge-base（`--base` がマージ先のブランチそのもの）。Git の起動は、HEAD の解決と、`known` が無ければ merge-base の
+    1〜2 回である（PR 5577 の r4-1・r4-5）。"""
+    if not rounds or ref is None:
+        return None
+    try:
+        base = known or g.merge_base(ref, "HEAD")
+        return _Target(base, base == g.rev_parse("HEAD"))
+    except git.GitError:  # noqa: NDF401 外部コマンド: 参照を読めなければ、run が全差分を読みうる注意を添える
+        return None
+
+
+def _target_basis(basis: scope_decide.Basis, target: Optional[_Target]) -> scope_decide.Basis:
+    """`run` と同じく、マージ先から差し引く範囲を照らす条件を足す。開閉を読まないので、HEAD がマージ先の祖先なら照らさず、注意で
+    知らせる（`_with_target`）。"""
+    return basis if target is None or target.behind else basis._replace(target_base=target.base)
+
+
 def _implementation(
-    g: git.Git, data: Mapping[str, Any], seats: tuple[str, ...], current: changes.Range, branch: Optional[str]
-) -> tuple[scope_decide.Scope, list[str]]:
-    """実装の PR の範囲と注意（`run` と同じ `round_scope.read_since`。#3780。比較元のブランチ `branch` も照らす。#3702）。"""
+    g: git.Git,
+    data: Mapping[str, Any],
+    seats: tuple[str, ...],
+    current: changes.Range,
+    branch: Optional[str],
+    target: Optional[_Target],
+) -> tuple[scope_decide.Scope, list[str], Optional[Mapping[str, Any]]]:
+    """実装の PR の範囲と注意と、起点に選んだラウンドの記録（`run` と同じ `round_scope.read_since`。#3780。比較元のブランチ `branch`
+    も照らす。#3702）。"""
     number, rewound = scope_decide.current_number(data), scope_decide.is_rewound(data)
-    basis = scope_decide.Basis(reviewers=seats, number=number, rewound=rewound, base_branch=branch)
+    basis = _target_basis(scope_decide.Basis(reviewers=seats, number=number, rewound=rewound, base_branch=branch), target)
     since = round_scope.read_since(g, data, basis, current)
     if since is not None and not since.comparable:
-        return scope_decide.Scope(scope_decide.FULL, None, ()), [round_scope.UNCOMPARABLE]
+        return scope_decide.Scope(scope_decide.FULL, None, ()), [round_scope.UNCOMPARABLE], None
     prev = None if since is None else since.previous.head
-    return scope_decide.review_scope(False, len(store.list_of(data, store.ROUNDS)) + 1, prev, (), ()), []
+    scope = scope_decide.review_scope(False, len(store.list_of(data, store.ROUNDS)) + 1, prev, (), ())
+    return scope, [], None if since is None else since.record
 
 
 def decide(
@@ -136,45 +170,41 @@ def decide(
     if unread is not None:
         # 全差分に決まっているので、範囲を変えない MVV を読まない
         return scope_decide.Scope(scope_decide.FULL, None, ()), [unread]
+    # `--base` がブランチなら、比較元はマージ先の参照の先頭そのもの（`_local_base`）なので、merge-base を求め直さない
+    same = based.mvv_ref is not None and based.commit == based.mvv_ref
+    target = _target_of(g, rounds, f"refs/remotes/{remote}/{based.branch}" if based.branch else None, merge_base if same else None)
     if not every_section():
-        scope, notes = _implementation(g, data, resolved.seats.names, changes.Range(merge_base, "HEAD"), based.branch)
-        return _with_target(g, data, scope, notes, f"refs/remotes/{remote}/{based.branch}" if based.branch else None)
+        scope, notes, record = _implementation(g, data, resolved.seats.names, changes.Range(merge_base, "HEAD"), based.branch, target)
+        return _with_target(scope, notes, record, target)
     now, unsure = _local_mvv(wt, based.mvv_ref)
     unit = scope_decide.unit_id(resolved.unit)
     number = scope_decide.current_number(data)
     seats, focus, rewound = resolved.seats.names, resolved.settings.focus, scope_decide.is_rewound(data)
     # `run` と同じく比較元のブランチも照らす（`--base` を替えた打ち直しは全差分。PR 4638 の r1-1）
     basis = scope_decide.Basis(merge_base, seats, focus, now, unit=unit, number=number, rewound=rewound, base_branch=based.branch)
+    basis = _target_basis(basis, target)
     prev, reviewed = round_scope.latest_start(g, data, basis, "HEAD"), round_scope.reviewed(g, data, basis, True)
     found = scope_decide.review_scope(True, len(rounds) + 1, prev, sections, reviewed)
     got = round_scope.descended(g, found, "HEAD")
-    return _with_target(g, data, got, unsure if rounds else [], f"refs/remotes/{remote}/{based.branch}" if based.branch else None)
+    return _with_target(got, unsure if rounds else [], scope_decide.read_by_all_record(data, basis), target)
 
 
 def _with_target(
-    g: git.Git, data: Mapping[str, Any], scope: scope_decide.Scope, notes: list[str], target: Optional[str]
+    scope: scope_decide.Scope, notes: list[str], record: Optional[Mapping[str, Any]], target: Optional[_Target]
 ) -> tuple[scope_decide.Scope, list[str]]:
-    """前のラウンドからの範囲に、`run` が全差分を読みうるときの注意を添える（PR 5577 の r3-2）。
+    """前のラウンドからの範囲に、`run` が全差分を読みうるときの注意を添える（PR 5577 の r3-2・r4-5）。
 
-    `run` は、HEAD が PR のマージ先の祖先で PR が閉じていると、マージ先の変更を差し引かない。このとき、前のラウンドが差し引いていれば
-    （`scope_decide.subtracted`）、差し引いた変更が差分に戻るので、前のラウンドを起点にせず全差分を読む。`review-scope` は開閉を
-    読まないので、前のラウンドが差し引いていて、HEAD が取得済みのマージ先の参照 `target` の祖先なら `OPEN_UNKNOWN` を添える。
-    参照を読めなければ `TARGET_UNKNOWN` を添える。Git の起動は、前のラウンドが差し引いていたときの祖先の確かめ 1 回だけである。
+    `record` は範囲の起点に選んだラウンドの記録である（head の SHA から探し直すと、責了としたコミットを起点にしたときや、同じ head の
+    記録が複数あるときに、別のラウンドを選ぶ）。マージ先から差し引く範囲は、取得済みのマージ先の参照で `run` と同じく照らし済み
+    （`_target_basis`）なので、照らせなかった次の 2 つだけを知らせる。どちらも、起点のラウンドが差し引いていた（決められない記録を
+    含む）ときだけである。
+    - HEAD がマージ先の祖先: `run` は PR が閉じていれば差し引かず、差し引いた変更が戻るので全差分を読む（`OPEN_UNKNOWN`）
+    - マージ先の参照を読めない: 差し引く範囲が同じかを確かめられない（`TARGET_UNKNOWN`）
     """
-    record = _origin_of(data, scope)
-    if record is None or not scope_decide.subtracted(record):
+    if scope.kind != scope_decide.SINCE or record is None:
         return scope, notes
-    try:
-        if target is not None and not g.is_ancestor("HEAD", target):
-            return scope, notes
-    except git.GitError:
-        target = None
+    if target is not None and not target.behind:
+        return scope, notes
+    if not scope_decide.subtracted(record, None if target is None else target.base):
+        return scope, notes
     return scope, [*notes, OPEN_UNKNOWN if target is not None else TARGET_UNKNOWN]
-
-
-def _origin_of(data: Mapping[str, Any], scope: scope_decide.Scope) -> Optional[Mapping[str, Any]]:
-    """前のラウンドからの範囲の起点（`scope.base`）を head に持つ、最後のラウンドの記録。全差分なら None。"""
-    if scope.kind != scope_decide.SINCE:
-        return None
-    rounds = [r for r in store.list_of(data, store.ROUNDS) if isinstance(r, Mapping) and r.get("head") == scope.base]
-    return rounds[-1] if rounds else None

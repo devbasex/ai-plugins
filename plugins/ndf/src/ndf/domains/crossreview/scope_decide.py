@@ -301,27 +301,67 @@ def _same_pr(record: Mapping[str, Any], basis: Basis) -> bool:
     return str(record[PR]).casefold() == basis.pr.casefold() if PR in record else basis.pr_optional
 
 
+# 差し引いた範囲を記録から決められない（`TARGET_BASE` を書く前のバージョンの記録。PR 5577 の r4-2）
+UNSURE = "?"
+
+
+def _end_of(record: Mapping[str, Any], target_now: Optional[str]) -> Optional[str]:
+    """ラウンドがマージ先から差し引いた変更の終わりのコミット（比較基点からこのコミットまでにマージ先で入った変更を差し引いた）。
+    差し引かなかったら None、記録から決められなければ `UNSURE`（PR 5577 の r4-1〜r4-3）。
+
+    `git_merge.merged_start` と同じ決め方をする。merge-base（`TARGET_BASE`）が比較基点なら差し引かない。head なら、開いていたときだけ
+    head まで差し引く。ほかは merge-base まで差し引く。`TARGET_BASE` の無い記録は、今の merge-base `target_now` がその比較基点と同じ
+    ときだけ、差し引かなかったと決める（マージ先が先へ進むだけなら、当時の merge-base は今の merge-base の祖先である）。"""
+    if TARGET_BASE not in record:
+        return None if target_now is not None and target_now == record.get(BASE) else UNSURE
+    target = record[TARGET_BASE]
+    if target == record.get(BASE):
+        return None
+    if target == record.get("head"):
+        return target if record.get(OPENED) is True else None
+    return target
+
+
+def _end_now(basis: Basis) -> Optional[str]:
+    """今回マージ先から差し引く変更の終わりのコミット（差し引かなければ None。`basis.target_base` があるときだけ呼ぶ）。`opened` は
+    merge-base が head のときだけ書くので、偽なら差し引かず、真なら head（＝merge-base）まで差し引く。"""
+    if basis.target_base == basis.base or basis.opened is False:
+        return None
+    return basis.target_base
+
+
 def _same_subtraction(record: Mapping[str, Any], basis: Basis) -> bool:
-    """ラウンドを読んだときと今回とで、マージ先から差し引く範囲が同じか。マージ先との merge-base（`TARGET_BASE`）と、それが head
-    のときの PR の開閉（`OPENED`）を照らす（違えば読んだ範囲が違う。PR 5577 の r1-2・r3-1）。"""
-    if basis.target_base is not None and TARGET_BASE in record and record[TARGET_BASE] != basis.target_base:
+    """ラウンドを読んだときと今回とで、マージ先から実際に差し引いた範囲が同じか（PR 5577 の r1-2・r3-1・r4-3）。比較基点は
+    `_matches` が照らすので、差し引いた変更の終わりを比べる。merge-base の SHA が変わっても、どちらも差し引かなければ同じである
+    （マージ先を取り込まずに収束した PR を、マージした後に読み直す。r4-4）。記録から決められなければ違うとみなす（r4-2）。"""
+    if basis.target_base is None:
+        return True
+    end = _end_of(record, basis.target_base)
+    return end != UNSURE and end == _end_now(basis)
+
+
+def restored(record: Mapping[str, Any], basis: Basis) -> bool | tuple[str, str]:
+    """前のラウンドの head を差分の起点にすると、そのラウンドが差し引いたマージ先の変更が今回の全差分に戻り、誰も読まないか
+    （PR 5577 の r3-1・r4-1・r4-2）。真なら起点にしない。`(前, 今)` なら、前が今の祖先でなければ戻る（呼び手が Git で確かめる）。
+
+    head が進むと merge-base も変わるので、一致では照らさない。前のラウンドが差し引いた変更の終わり（`_end_of`）が、今回の全差分が
+    除く範囲の終わりの祖先なら戻らない。今回の終わりは、差し引かない（merge-base が head で PR が閉じている）なら比較基点、ほかは
+    merge-base である。マージ先をリベースして merge-base が前へ戻ると、前に差し引いた変更が戻る。`basis.target_base` の無い起動
+    （確かめない）は戻らないとみなす。"""
+    if basis.target_base is None:
         return False
-    return basis.opened is None or (record.get(OPENED) is True) == basis.opened
+    end = _end_of(record, basis.target_base)
+    if end is None:
+        return False
+    later = basis.base if basis.opened is False else basis.target_base
+    if end == UNSURE or later is None:
+        return True
+    return False if end == later else (end, later)
 
 
-def _nothing_restored(record: Mapping[str, Any], basis: Basis) -> bool:
-    """前のラウンドの head を差分の起点にしても、そのラウンドが差し引いたマージ先の変更が今回の差分に戻らないか（PR 5577 の r3-1）。
-
-    head が進むと merge-base も変わるので、`_same_subtraction` のように一致では照らさない。戻るのは、今回が差し引かない（head が
-    マージ先の祖先で PR が閉じている。`basis.opened` が偽）のに、前のラウンドが差し引いていた（開いていたか、マージ先と分かれていた）
-    ときだけである。"""
-    return basis.opened is not False or not subtracted(record)
-
-
-def subtracted(record: Mapping[str, Any]) -> bool:
-    """ラウンドがマージ先の変更を差し引いて読んだとみなすか。PR が開いていたか、head がマージ先と分かれていた（`TARGET_BASE` が
-    head でない。分かれていても差し引く変更が無いことはあるが、差し引いたとみなす）。記録の無いラウンドは差し引かなかったとみなす。"""
-    return record.get(OPENED) is True or (TARGET_BASE in record and record[TARGET_BASE] != record.get("head"))
+def subtracted(record: Mapping[str, Any], target_now: Optional[str] = None) -> bool:
+    """ラウンドがマージ先の変更を差し引いて読んだとみなすか（決められない記録も含む）。`target_now` は今の merge-base（`_end_of`）。"""
+    return _end_of(record, target_now) is not None
 
 
 def _matches(record: Mapping[str, Any], basis: Basis, checked: bool = True) -> bool:
@@ -374,7 +414,8 @@ def _last_read(state: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
 
 def origin_record(state: Mapping[str, Any], basis: Basis) -> Optional[Mapping[str, Any]]:
     """差分の起点にするラウンドの記録（#3780）。相手役の全員が読めた最後のラウンドで、今回の席（`basis.reviewers`）の全員が
-    読み、読んだ PR（`basis.pr`）とマージ先から差し引く範囲（`basis.target_base`・`basis.opened`）と比較元のブランチ（`basis.base_branch`）が同じものを返し、ほかは None。比較基点・重点・単位の
+    読み、読んだ PR（`basis.pr`）と比較元のブランチ（`basis.base_branch`）が同じで、差し引いた変更が戻らない（`restored` が真でない。
+    祖先の確かめが要る組は `round_scope.read_origin` が確かめる）ものを返し、ほかは None。比較基点・重点・単位の
     指示・MVV は見ない。収束を使い回す条件（`read_by_all_head`）と違い、一度も読まれていない内容が残る場合だけ起点を無くす。
     比較元のブランチが変われば、新しい比較元から入った変更を前の head からの差分で見落とさないよう全差分にする（#3702 に合わせる）。"""
     record = _last_read(state)
@@ -384,7 +425,7 @@ def origin_record(state: Mapping[str, Any], basis: Basis) -> Optional[Mapping[st
         return None
     if basis.base_branch is not None and _mvv_record(record).get(MVV_BRANCH) != basis.base_branch:
         return None
-    return record if _same_pr(record, basis) and _nothing_restored(record, basis) else None
+    return record if _same_pr(record, basis) and restored(record, basis) is not True else None
 
 
 def starts_from_signed_off(record: Mapping[str, Any], basis: Basis) -> bool:
