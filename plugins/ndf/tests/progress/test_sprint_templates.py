@@ -100,7 +100,7 @@ def _sprint(repo: Path, monkeypatch, gathered: str, defaults: dict = DEFAULTS, p
                 # 工程「実装」の最後のステップ（ndf progress gathered）は集めた時点を返す
                 out = result.result("progress", "ok", "集めた時点", outputs={"gathered": values["gathered"]})
                 return subprocess.CompletedProcess(argv, 0, json.dumps(out) + "\n", "")
-            if r.step in ("units-check", "design-sync"):
+            if r.step in ("units-check", "design-sync", "design-mock"):
                 held = {"design_units": values["design_units"]} if r.step == "units-check" else None
                 out = result.result("progress", "ok", f"{r.step} を終えた", outputs=held)
                 return subprocess.CompletedProcess(argv, 0, json.dumps(out) + "\n", "")

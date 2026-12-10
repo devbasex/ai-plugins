@@ -158,6 +158,38 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "design mock",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--design-gate": {
+          "type": "boolean",
+          "description": "工程の入力（環境変数 NDF_STAGE_INPUT）のレビューした HEAD を読む"
+        },
+        "--pr": {
+          "type": "integer",
+          "description": "PR の番号。PR の今の head を読む（--issue が必要）"
+        },
+        "--issue": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "--pr で確かめる Issue の番号（何度でも）"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "glossary meanings",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

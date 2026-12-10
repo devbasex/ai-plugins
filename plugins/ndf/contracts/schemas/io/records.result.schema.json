@@ -248,11 +248,11 @@
           },
           "name": {
             "type": "string",
-            "description": "確かめの名前（preflight）か、指摘した行の「パス:行」（design check）"
+            "description": "確かめの名前（preflight）か、指摘した行の「パス:行」（design check）か、不足したもの（design mock。ディレクトリ・PNG のパス・指した先）"
           },
           "rule": {
             "type": "string",
-            "description": "指摘の規則（design check の unnamed_redline）"
+            "description": "指摘の規則（design check の unnamed_redline、design mock の screen_design_missing・screen_mock_missing・screen_mock_incomplete・screen_mock_unreferenced・screen_mock_broken）"
           },
           "text": {
             "type": "string",
