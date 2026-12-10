@@ -184,20 +184,20 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 共有の読み取り | Task 1・2 | 5233:1・5233:3・5233:4・5233:5・5233:6 | 400 | 1 | 無し | 1 |  |
-| 子の表の輪の検出 | Task 7 | 5233:10 | 80 | 1 | 無し | 2 |  |
 | 呼び出し元（adapters・core・progress・entry・release・records） | Task 3・4 | 5233:2・5233:6・5233:12 | 310 | 2 | 共有の読み取り（呼び出し元が ndf.safe_read の open_regular・read_regular を呼び、退行テストを置いたテストのファイルを触る） | 3 |  |
 | 呼び出し元（relay） | Task 5 | 5233:2・5233:6・5233:12 | 210 | 3 | 共有の読み取り（呼び出し元が ndf.safe_read を呼び、退行テストを置いた test_relay_key_helper.py に FIFO のテストを足す）、呼び出し元（adapters・core・progress・entry・release・records）（どちらも寄せて減った copy-dup の件数へ ratchet.json の基準を下げるので、同じ行を順に書き換える） | 4 |  |
 | 本体の比較 | Task 6 | 5233:7・5233:8・5233:12 | 410 | 4 | 呼び出し元（relay）（copy-dup-body の最初の基準は、読み取りのコピーを寄せた後に測った件数にする（設計書の「壊れうる箇所 3」）。ratchet.json も同じファイルを触る） | 5 |  |
+| 子の表の輪の検出 | Task 7 | 5233:10 | 80 | 1 | 無し | 2 |  |
 | 決まりと読む指示 | Task 8・9 | 5233:9・5233:10・5233:11 | 205 | 5 | 本体の比較（README の直し方の決まりと worker・修正担当への読む指示が、規則 copy-dup-body の名前と指摘を前提にする）、共有の読み取り（同じ children.json を触る（X0 の packages の後に summary を足す））、子の表の輪の検出（README に書く決まりの条件 2 が、表のすべての子の輪を見る検査を前提にする） | 6 |  |
 
 ## 並列と直列
 
 | 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
-| 1 | 共有の読み取り、子の表の輪の検出 | 共有の読み取り: 子の表の輪の検出<br>子の表の輪の検出: 共有の読み取り | 無し |
-| 2 | 呼び出し元（adapters・core・progress・entry・release・records） | 呼び出し元（adapters・core・progress・entry・release・records）: 無し | 共有の読み取り → 呼び出し元（adapters・core・progress・entry・release・records）: 呼び出し元が ndf.safe_read の open_regular・read_regular を呼び、退行テストを置いたテストのファイルを触る |
-| 3 | 呼び出し元（relay） | 呼び出し元（relay）: 無し | 共有の読み取り → 呼び出し元（relay）: 呼び出し元が ndf.safe_read を呼び、退行テストを置いた test_relay_key_helper.py に FIFO のテストを足す<br>呼び出し元（adapters・core・progress・entry・release・records） → 呼び出し元（relay）: どちらも寄せて減った copy-dup の件数へ ratchet.json の基準を下げるので、同じ行を順に書き換える |
-| 4 | 本体の比較 | 本体の比較: 無し | 呼び出し元（relay） → 本体の比較: copy-dup-body の最初の基準は、読み取りのコピーを寄せた後に測った件数にする（設計書の「壊れうる箇所 3」）。ratchet.json も同じファイルを触る |
+| 1 | 共有の読み取り、子の表の輪の検出 | 共有の読み取り: 子の表の輪の検出<br>子の表の輪の検出: 共有の読み取り、呼び出し元（adapters・core・progress・entry・release・records）、呼び出し元（relay）、本体の比較 | 無し |
+| 2 | 呼び出し元（adapters・core・progress・entry・release・records） | 呼び出し元（adapters・core・progress・entry・release・records）: 子の表の輪の検出 | 共有の読み取り → 呼び出し元（adapters・core・progress・entry・release・records）: 呼び出し元が ndf.safe_read の open_regular・read_regular を呼び、退行テストを置いたテストのファイルを触る |
+| 3 | 呼び出し元（relay） | 呼び出し元（relay）: 子の表の輪の検出 | 共有の読み取り → 呼び出し元（relay）: 呼び出し元が ndf.safe_read を呼び、退行テストを置いた test_relay_key_helper.py に FIFO のテストを足す<br>呼び出し元（adapters・core・progress・entry・release・records） → 呼び出し元（relay）: どちらも寄せて減った copy-dup の件数へ ratchet.json の基準を下げるので、同じ行を順に書き換える |
+| 4 | 本体の比較 | 本体の比較: 子の表の輪の検出 | 呼び出し元（relay） → 本体の比較: copy-dup-body の最初の基準は、読み取りのコピーを寄せた後に測った件数にする（設計書の「壊れうる箇所 3」）。ratchet.json も同じファイルを触る |
 | 5 | 決まりと読む指示 | 決まりと読む指示: 無し | 本体の比較 → 決まりと読む指示: README の直し方の決まりと worker・修正担当への読む指示が、規則 copy-dup-body の名前と指摘を前提にする<br>共有の読み取り → 決まりと読む指示: 同じ children.json を触る（X0 の packages の後に summary を足す）<br>子の表の輪の検出 → 決まりと読む指示: README に書く決まりの条件 2 が、表のすべての子の輪を見る検査を前提にする |
 
 ## リファクタリングの時機
