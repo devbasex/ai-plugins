@@ -942,8 +942,8 @@ def advance(where: Where, plan: str, pol: Policy, before: Callable[[], None] | N
     """
     os.environ[identity.env_name("lanes-run")] = plan
     plan_id = table.plan_id(where.repo, plan)
-    with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
-        view, _ = lane.read_plan(conn, plan_id)
+    with store.open_store(where.url, where.root) as st:
+        view, _ = store.read(st, lambda conn: lane.read_plan(conn, plan_id))
     if view.state == run_decide.COMPLETED:
         return RunState(outcome=run_decide.OUTCOME_COMPLETED).as_result()
     with durable.session(where.root, run_key(plan), before=before, revision=LANES_REVISION), _indexed_until_done(plan_id):

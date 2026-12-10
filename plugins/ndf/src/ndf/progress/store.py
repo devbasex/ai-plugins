@@ -303,7 +303,8 @@ def _translated(store: Store, bounded: bool = False) -> Iterator[None]:
 
 
 def _read_version(engine: sa.Engine) -> Optional[int]:
-    with engine.connect() as conn:
+    # 読むだけの接続は `BEGIN IMMEDIATE` を打たない。別の接続が書き込みの排他を持っていても、表のバージョンを読める
+    with engine.connect().execution_options(**{READ_ONLY: True}) as conn:
         if not sa.inspect(conn).has_table(VERSIONS.name):
             return None
         return conn.execute(sa.select(VERSIONS.c.value).where(VERSIONS.c.key == SCHEMA_VERSION_KEY)).scalar()
@@ -592,6 +593,18 @@ def read_within(store: Store, body: Callable[[sa.Connection], T], deadline: floa
             return body(conn)
 
     return _within_deadline(store, work, deadline)
+
+
+def read(store: Store, body: Callable[[sa.Connection], T], deadline: Optional[float] = None) -> T:
+    """読むだけの処理 `body(conn)` を打つ。SQLite は書き込みの排他を取らずに読み、PostgreSQL は `transaction` で読む。
+
+    `body` は読むだけの関数に限る（`READ_ONLY` は `BEGIN` の種類を選ぶだけで、書き込みを拒まない）。
+    SQLite の `deadline` を省けば、今から `progress.busy-timeout` までを期限にする。PostgreSQL は `deadline` を使わない
+    （接続の時間切れは `StoreUnreachable` のまま）。"""
+    if store.path is None:
+        with transaction(store) as conn:
+            return body(conn)
+    return read_within(store, body, time.monotonic() + limits.seconds(BUSY_TIMEOUT) if deadline is None else deadline)
 
 
 def budget(url: str, peer_wait: float) -> float:

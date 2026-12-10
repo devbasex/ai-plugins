@@ -31,7 +31,7 @@ def test_the_lanes_revision_enters_the_app_version_and_the_workflow_id():
 def test_advance_opens_the_durable_session_with_the_lanes_revision(monkeypatch, tmp_path):
     monkeypatch.setenv("NDF_LANES_RUN", "")
     monkeypatch.setattr(run.store, "open_store", lambda *a: contextlib.nullcontext())
-    monkeypatch.setattr(run.store, "transaction", lambda st: contextlib.nullcontext())
+    monkeypatch.setattr(run.store, "read", lambda st, body, deadline=None: body(None))
     monkeypatch.setattr(run.lane, "read_plan", lambda conn, pid: (SimpleNamespace(state="running"), None))
     seen = []
 
