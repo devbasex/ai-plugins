@@ -201,12 +201,13 @@ def plan(
     rejected = not named and counts.rejections > counts.recorded_rejections
     if rejected and mine:
         return base._replace(start=Start.REJECTED)
-    if not rejected and reusable and whole_last.get("verdict") in _REUSABLE:
-        # 前回の結果を返せるかは区分に関わらず PR 全体の最後のラウンドだけで決める（枠切れの区分の古い判定に左右されない）
-        return base._replace(start=Start.REUSE)
-    if not rejected and reread and whole_last.get("verdict") in _REUSABLE:
-        # 前のバージョンで返せた結果を、区分の止まり方（延長枠切れ・途中の停止）によらず起動の区分の通常枠で読み直す（r9-1・r9-2）
-        return base._replace(start=Start.RERUN, reread=True)
+    if not rejected and whole_last.get("verdict") in _REUSABLE:
+        if reusable:
+            # 前回の結果を返せるかは区分に関わらず PR 全体の最後のラウンドだけで決める（枠切れの区分の古い判定に左右されない）
+            return base._replace(start=Start.REUSE)
+        if reread:
+            # 前のバージョンで返せた結果を、区分の止まり方（延長枠切れ・途中の停止）によらず起動の区分の通常枠で読み直す（r9-1・r9-2）
+            return base._replace(start=Start.RERUN, reread=True)
     if not mine:
         return base  # 区分に記録が無ければ、変更要求が増えていても通常ラウンドから始める
     last = mine[-1]
