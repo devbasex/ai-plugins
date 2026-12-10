@@ -11,6 +11,7 @@
 | 使用量の使用量ログ（応答ごとの数え方・期間・JST の両端・保存先・停止の差） | `usage_decide`・`usage` |
 | MVV の記録（検証の再利用・改訂の兆候・判定の材料と指示文） | `mvv_decide`・`mvv_material_decide`・`mvv` |
 | 設計の検査（番号の無い「人へ残す判断」の行と表の行。MVV 判定の表の確かめも判定を使う） | `design_check_rules`・`design_check` |
+| 画面モックの判定（画面を変えるか・不足・PR の本文のセクション）と、設計 PR の本文への掲載 | `screen_mock_rules`・`screen_mock` |
 | 手順 0 の 3 つの確かめのまとめ | `preflight_decide`・`preflight` |
 | 工程の終わり（スプリントを閉じる条件・クリーンアップの工程の記録・gws の認証） | `close_decide`・`cleanup_stage`・`gws` |
 | 読み手役への指示・確認した記録・質問を出す前に足りないもの | `reading_decide`・`reading` |
