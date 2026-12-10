@@ -808,9 +808,7 @@ def test_a_request_withdrawn_after_it_was_read_does_not_stop_the_child(patrol):
     drawn = []
     p.look(between=lambda: drawn.append(signals.withdraw_answer(p.w.dir, "Q", "a1", 0.1)))
     assert drawn == ["withdrawn"]
-    assert len(p.spawn.calls) == 1 and p.sec.child.alive
-    got = signals.read_answer_result(p.w.dir)  # 取り下げた側が書いた結果だけが残り、ラッパーは結果を書かない
-    assert (got["result"], got["attempt"]) == ("withdrawn", "a1")
+    assert len(p.spawn.calls) == 1 and p.sec.child.alive and signals.read_answer_result(p.w.dir) is None
 
 
 def test_withdraw_answer_tells_withdrawn_settled_taken_and_busy(tmp_path, hold_lock):
@@ -829,6 +827,7 @@ def test_withdraw_answer_tells_withdrawn_settled_taken_and_busy(tmp_path, hold_l
     assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn" and not (d / signals.ANSWER_FILE).exists()
     assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # もう一度実行しても取り下げた結果を返す
     assert signals.write_answer(d, "Q", "回答", 0.1, "a2") == "written"
+    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # 次の試行の要求を書いた後も変わらない
     (d / signals.ANSWER_FILE).unlink()  # ラッパーが要求を取った後
     assert signals.withdraw_answer(d, "Q", "a2", 0.1) == "taken"
     assert signals.write_answer_result(d, "Q", "failed", "x", "a2")
@@ -932,17 +931,17 @@ def test_a_result_of_another_attempt_is_not_read_as_this_result(asked_wrapper, m
     assert out["cause"]["kind"] == "pending" and len(out["cause"]["instance"]) == 32
 
 
-def test_withdraw_removes_a_pending_request_and_reports_withdrawn_again(asked_wrapper, monkeypatch, capsys, last_result):
+@pytest.mark.parametrize("features", [list(signals.ANSWER_FEATURES), None], ids=["new", "old"])
+def test_withdraw_removes_a_pending_request_only_on_a_wrapper_that_supports_it(asked_wrapper, monkeypatch, capsys, last_result, features):
+    if features is not None:
+        _wrapper_state(asked_wrapper, answer_features=features)
     _no_wait(monkeypatch)
     assert cli.main(ASK) != 0
-    attempt = last_result(capsys.readouterr().out)["cause"]["instance"]
-    assert (asked_wrapper / signals.ANSWER_FILE).exists()
-    drawn = ["answer", "lane-1", "--tool-use-id", "Q", "--withdraw", attempt]
-    assert cli.main(drawn) == 0
-    assert last_result(capsys.readouterr().out)["metrics"] == {"withdraw": "withdrawn"}
-    assert not (asked_wrapper / signals.ANSWER_FILE).exists()
-    assert cli.main(drawn) == 0  # もう一度実行しても同じ結果を返す
-    assert last_result(capsys.readouterr().out)["metrics"] == {"withdraw": "withdrawn"}
+    drawn = ["answer", "lane-1", "--tool-use-id", "Q", "--withdraw", last_result(capsys.readouterr().out)["cause"]["instance"]]
+    for _ in range(2):  # もう一度実行しても同じ結果を返す
+        out = last_result((cli.main(drawn), capsys.readouterr().out)[1])
+        assert out["metrics"] == {"withdraw": "withdrawn"} if features else out["cause"]["kind"] == "unsupported"
+    assert (asked_wrapper / signals.ANSWER_FILE).exists() is (features is None)  # 古いラッパーの要求は消さない
 
 
 def test_cache_expired_does_not_drop_a_request_of_the_next_attempt(patrol):

@@ -188,8 +188,6 @@ def _answer_outcome(tool_use_id: str, attempt: str, got: Optional[Mapping[str, A
         return result.result(TOOL, result.OK, f"質問 {tool_use_id} への回答の 1 行を会話へ入力した")
     if got["result"] == "cache-expired":
         return result.stopped(TOOL, "cache_expired", f"質問 {tool_use_id} の会話のキャッシュが失効したか確かめられない。子は止めていない")
-    if got["result"] == "withdrawn":
-        return result.stopped(TOOL, "not_entered", f"質問 {tool_use_id} への回答の要求は取り下げられた（試行 {attempt}）")
     detail = got["detail"] if got.get("detail") else "入力の結果が失敗"
     return result.stopped(TOOL, "not_entered", f"質問 {tool_use_id} への回答を入力できなかった: {detail}")
 
@@ -205,11 +203,27 @@ def _answer_features(directory: Path) -> list:
 
 
 def _withdraw_request(directory: Path, tool_use_id: str, attempt: str) -> int:
-    """`ndf relay answer --withdraw`: 同じ試行の要求を取り下げ、`withdrawn`・`taken`・`settled` を `metrics.withdraw` に載せて返す。"""
+    """`ndf relay answer --withdraw`: 同じ試行の要求を取り下げ、`withdrawn`・`taken`・`settled` を `metrics.withdraw` に載せて返す。
+
+    取り下げに対応しない古いラッパー（`answer_features` に `withdraw` が無い）は、要求を読んだ後に排他の中で要求が残っているかを
+    確かめずに入力する。要求を消しても入力を止められないので、要求に触れずに `unsupported` で断る（入力されたかは未確定のまま）。
+    """
+    if "withdraw" not in _answer_features(directory):
+        return result.emit(
+            result.stopped(
+                TOOL, "unsupported", f"ラッパーが取り下げに対応していない。試行 {attempt} の要求は消しておらず、入力されたかは未確定"
+            )
+        )
     wait = limits.value("relay.lanes-ask", "answer_seconds")
     got = signals.withdraw_answer(directory, tool_use_id, attempt, wait)
     if got == "busy":
-        return result.emit(result.stopped(TOOL, "transient", f"試行 {attempt} の取り下げの排他を取れなかった。もう一度実行する"))
+        return result.emit(
+            result.stopped(
+                TOOL,
+                "transient",
+                f"試行 {attempt} の取り下げの排他を取れないか、取り下げを記録できなかった（要求は消していない）。もう一度実行する",
+            )
+        )
     return result.emit(result.result(TOOL, result.OK, f"試行 {attempt} の取り下げ: {got}", metrics={"withdraw": got}))
 
 
