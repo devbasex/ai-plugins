@@ -122,7 +122,7 @@ graph TD
 
 | 要素 | 責務 |
 | --- | --- |
-| DB を開く処理（`progress/store.py`） | 表のバージョンの読み（`_read_version`）に実行オプション `READ_ONLY` を付け、排他を取らない読み取りにする。読むだけの処理のエントリポイントとして `read(store, body)` を足す。SQLite なら既存の `read_within` を、PostgreSQL なら今の `transaction` を呼ぶだけで、読み取りの実装は新しく作らない（決定 1） |
+| DB を開く処理（`progress/store.py`） | 表のバージョンの読み（`_read_version`）に実行オプション `READ_ONLY` を付け、排他を取らない読み取りにする。読むだけの処理のエントリポイントとして `read(store, body, deadline=None)` を足す。SQLite なら既存の `read_within` を、PostgreSQL なら今の `transaction` を呼ぶだけで、読み取りの実装は新しく作らない。`open_store` は、`open_existing` と同じく 1 つの `Until` を作り、`Store` と SQLite の Engine（`_sqlite_engine(path, until)`）の両方に渡す。これで、`read_within` が置いた期限が接続の `busy_timeout` に入る（決定 1） |
 | 計画のコマンド（`progress/plan/cli.py`） | `wait`・`status` と、その後の見守りプロセスの確かめの読みを `store.read(store, body)` へ移す（SQLite だけが `read_within` を通る。決定 1）。止まりの種類 `workflow_failed` を結果へ変える（決定 1・6） |
 | 計画の始め方（`progress/plan/__init__.py`） | `start` が、計画が動いている間に打たれても、その時点で `ERROR` の実行の ID（と `--rerun` の ID）を載せたイベント `plan_resumed` を書く（決定 5） |
 | 計画を始める前後の処理（`progress/plan/cli.py` の `_read_start`・`_cmd_create`・`_detach_keep`）と引数（`progress/plan/cli_parser.py`） | `start` の前に、対象の計画の名前を決め（`--resume` の引数か、計画ファイルの名前）、耐久ワークフローの記録から `ERROR` の実行の ID を読む。`start` の後は、見守りプロセスが動いていなければ起動する。動いていても、`keep.lock` を持つのが起動し直しをやめた知らせを書いた見守りプロセス（終わる途中）なら、`ndf lanes keep --succeed` を切り離して起動する（決定 7）。`start` に `--rerun`、`keep` に `--succeed` を足す |
@@ -267,15 +267,22 @@ sequenceDiagram
 ### 決定 1: 読むだけの処理が書き込みの排他の列に並ばないよう、表のバージョンの読みに `READ_ONLY` を付け、読むだけの 5 つの読み（3 つのコマンド・見守りプロセスの確かめ・`advance` の冒頭）を、SQLite では既存の `read_within` へ移す
 
 - 質問: 読むだけの処理を、どの形で排他を取らない読み取りにするか
-- 選んだ案: 表のバージョンの読み（`_read_version`）は、接続に実行オプション `READ_ONLY` を付けて読む。これで `BEGIN` で始まり、排他を取らない。読むだけのトランザクションは新しく作らず、既存の `store.read_within` を共用する。移すのは SQLite のときだけで、PostgreSQL のときは今の `store.transaction` のまま読む。この使い分けは、`store.py` に足す 1 つの関数（`read(store, body)`）が持ち、5 つの経路はその関数だけを呼ぶ。新しい読み取りの実装は作らない。DB は今と同じ `open_store` で開く
+- 選んだ案: 表のバージョンの読み（`_read_version`）は、接続に実行オプション `READ_ONLY` を付けて読む。これで `BEGIN` で始まり、排他を取らない。読むだけのトランザクションは新しく作らず、既存の `store.read_within` を共用する。移すのは SQLite のときだけで、PostgreSQL のときは今の `store.transaction` のまま読む。この使い分けは、`store.py` に足す 1 つの関数（`read(store, body, deadline=None)`）が持ち、5 つの経路はその関数だけを呼ぶ。新しい読み取りの実装は作らない。DB は今と同じ `open_store` で開く。ただし `open_store` は、これまで `_sqlite_engine(path)` に期限を渡しておらず、接続の `busy_timeout` には残り時間によらず 30 秒が入っていた。この設計では、`open_existing` と同じく 1 つの `Until` を `Store` と SQLite の Engine の両方に渡し、読みの期限を接続の設定に反映させる
 
-| 移す読み | SQLite のとき | PostgreSQL のとき |
-| --- | --- | --- |
-| `ndf lanes wait` の読み直し（`_cmd_wait`） | `read_within(store, body, deadline)`。期限は、読むたびに今の時刻に `progress.busy-timeout`（30 秒）を足した時刻で、待ちの中では「待ちの期限 + 30 秒」を越えない。決定 2 の吸収は、待ちの上限の秒で区切る | `store.transaction` のまま（変えない） |
-| `ndf lanes status`（`_cmd_status`） | 同上 | 同上 |
-| その後の見守りプロセスの確かめ（`_ensure_keeper`） | 同上 | 同上 |
-| `ndf progress wait` の読み直し（`progress/run.py` の `wait`・`run_view.peek_phase`） | 同上 | 同上 |
-| `advance` の冒頭の計画の読み（`plan/run.py`） | 同上 | 同上 |
+5 つの経路は、どれも `store.read(store, body, deadline)` だけを呼び、`read_within` を直接は呼ばない。期限を渡すのは、待ちの期限を持つ 2 つの `wait` だけである。
+
+| 移す読み | `store.read` に渡す期限 |
+| --- | --- |
+| `ndf lanes wait` の読み直し（`_cmd_wait`） | 待ちの処理が求めた読みの期限。読むたびに、今の時刻に `progress.busy-timeout`（30 秒）を足した時刻と「待ちの期限 + 30 秒」の早いほうを渡す。決定 2 の吸収は、待ちの上限の秒で区切る |
+| `ndf progress wait` の読み直し（`progress/run.py` の `wait`・`run_view.peek_phase`） | 同じく、待ちの処理が求めた読みの期限を渡す |
+| `ndf lanes status`（`_cmd_status`） | 省略する |
+| その後の見守りプロセスの確かめ（`_ensure_keeper`） | 省略する |
+| `advance` の冒頭の計画の読み（`plan/run.py`） | 省略する |
+
+`store.read` は、DB の種類で次のように振る舞う。
+
+- SQLite の場合: `read_within` を呼ぶ。期限を省略すると、今の単調時刻に `progress.busy-timeout`（30 秒）を足した時刻を期限にする。`open_store` が `Store` と Engine に同じ `Until` を渡すので、この期限の残り時間が接続の `PRAGMA busy_timeout` に入る
+- PostgreSQL の場合: これまでどおり `store.transaction` を使い、読みの期限は適用しない
 
 PostgreSQL で `transaction` のまま読むのは、振る舞いを変えないためである。PostgreSQL の `transaction` は `BEGIN IMMEDIATE` を打たず、もともと書き込みの排他を取らない。`BEGIN IMMEDIATE` は SQLite の Engine にだけ付けている。一方、`read_within` は PostgreSQL では期限付きのスレッド（`store_deadline.run`）で動く。このスレッドは、接続の時間切れと取り消し（SQLSTATE `57014`）を `StoreBusy` に変える。`transaction` では、同じ失敗は `StoreUnreachable`（DB へ繋げない）として返っていた。PostgreSQL の経路まで `read_within` へ移すと、接続の失敗が混雑（終了コード 75）として返り、待ちのコマンドが読み直しを続けてしまう。
 
@@ -497,6 +504,7 @@ PostgreSQL で `transaction` のまま読むのは、振る舞いを変えない
 | 9・I3 | fork した実行で、失敗したステップより前に済んだステップが流れない | fork の起点を 1（先頭）にする |
 | 10 | 子の止まりが `store_busy` なら知らせの `cause` が `store_busy`、`workflow_failed` なら `workflow_failed`、そのほかは `other` | `cause` を子の結果から読まずに固定する |
 | 11 | `workflow_failed` の知らせに、ステップの名前・例外の要約・`ndf lanes start --resume <計画>` が載る | 項目のどれかを落とす |
+| 決定 1（読みの期限） | `open_store` で開いた SQLite の `Store` に、既定の 30 秒より短い期限で `read(store, body, deadline)` を呼ぶと、接続の `PRAGMA busy_timeout` に既定の 30 秒ではなく期限までの残り時間が入る。時計（`store_deadline.remaining` か単調時刻）を差し替え、`set_trace_callback` で打たれた PRAGMA の値を読んで確かめ、本物の時間は待たない | `open_store` が `_sqlite_engine(path)` に `Until` を渡さない・`Store` と Engine に別の `Until` を渡す |
 | 決定 1（PostgreSQL） | PostgreSQL の URL の `Store` では、`read(store, body)` が `transaction` を通る。接続の時間切れを（接続の関数を差し替えて）起こしたとき、`ndf lanes status` と `ndf lanes wait` の結果がこれまでどおり止まりの種類 `store_unreachable` になり、`store_busy`（終了コード 75）にならない。待ちも読み直しを続けない | `read` を PostgreSQL でも `read_within` へ向ける |
 | 12・I5 | 状態を変えるコマンドは `BEGIN IMMEDIATE` で始まる。書き込みの排他を持つ接続がある間も、読むだけのトランザクションは確定した行を読む | `store.transaction` を `BEGIN` にする |
 | I1 | fork の後も元の実行の記録は `ERROR` のまま残る | fork の代わりに元の記録の状態を書き換える |
