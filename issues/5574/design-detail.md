@@ -31,7 +31,7 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/values.py` | 変更 | 接続先の形を確かめ、そろえ、表示用の形にする | 標準ライブラリ | モジュール | `endpoint_problem`（新設）・`endpoint_key`（`core/tracker.py` から移す・変更）・`endpoint_shown`（新設） |
 | `plugins/ndf/src/ndf/core/tracker.py` | 変更 | 設定と `REDMINE_URL` を確かめ、参照を読む | `values` | モジュール | `_https`（変更）・`parse_ref`（変更）・`endpoint_key`（削除。`values` へ移す）・`_url_origin`（削除） |
-| `plugins/ndf/src/ndf/adapters/redmine_key.py` | 新設 | 本人だけが読めるファイルを開いた実体で確かめて読み書きする | `values` | モジュール | `home_dir`・`_open_home`・`open_private`・`has_acl`・`read_key`・`append_key_log`・`set_key`・`remove_key`・`key_status`・`checkout_ident`・`checkout_match`・`plan_store_key`・`plan_lock`・`read_plan_endpoint`・`write_plan_endpoint`・`drop_plan_endpoint`・`plan_records`・`write_launch_values`・`peek_launch_values`・`bind_launch_name`・`take_launch_values`・`drop_launch_values`・`sweep_launch_values`・`hub_store_key` |
+| `plugins/ndf/src/ndf/adapters/redmine_key.py` | 新設 | 本人だけが読めるファイルを開いた実体で確かめて読み書きする | `values` | モジュール | `home_dir`・`_open_home`・`open_private`・`has_acl`・`read_key`・`append_key_log`・`set_key`・`remove_key`・`key_status`・`checkout_ident`・`checkout_match`・`own_record`・`plan_store_key`・`plan_lock`・`read_plan_records`・`write_plan_record`・`drop_plan_record`・`plan_records`・`write_launch_values`・`peek_launch_values`・`bind_launch_name`・`take_launch_values`・`drop_launch_values`・`sweep_launch_values`・`hub_store_key` |
 | `plugins/ndf/src/ndf/adapters/redmine.py` | 変更 | キーを持つかを答え、REST API を呼ぶ | `redmine_key`・`values`・`http`・`run_log` | モジュール・`Client` | `held_key`（変更）・`key_refusal`（新設）・`key_endpoint`（新設）・`no_key_reason`（変更）・`keyed_start_hint`（削除）・`Client.__init__`（変更）・`Client._call`（変更） |
 | `plugins/ndf/src/ndf/adapters/agents.py` | 変更 | AI の起動の引数にマーカーの届け方を足す | `contracts.facts` | モジュール | `marker_args`（新設） |
 | `plugins/ndf/src/ndf/adapters/claude.py` | 変更 | Claude Code の `--settings` にマーカーを入れ、起動の直前に子へ渡す設定の値を確かめる | `agents` | モジュール | `marker_settings`・`marker_held`（新設）・`call_claude`・`_launch_once`（変更） |
@@ -149,7 +149,7 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `read_key` | 原因「無い」 | `.config`・`.config/ndf`・`redmine.json` が無いか、接続先の項目が無い | `open_private` の `FileNotFoundError`、項目の検索 | 呼び出し元へ返す | 「Redmine の API キーが無い。`REDMINE_URL=<接続先> ndf tickets key set` で置く」。`stopped` | `set` の後に打ち直せる |
+| `read_key` | 原因「無い」 | `.config`・`.config/ndf`・`redmine.json` が無いか、接続先の項目が無い | `open_private` の `FileNotFoundError`、項目の検索 | 呼び出し元へ返す | 「Redmine の API キーが無い。接続先を環境変数 `REDMINE_URL` に設定してから `ndf tickets key set` で置く」。設定の手順は「計画の開始と再開と耐久ワークフローの起動」の「接続先の渡し方」と同じく、URL をコマンドの行に書かせない。`stopped` | `set` の後に打ち直せる |
 | `read_key` | 原因「権限が広い」 | 階層・ファイルの持ち主か権限か ACL が表に外れる | `open_private` | 呼び出し元へ返す | 外れたパス・条件・直すコマンド（ACL のときは外すコマンドを出さず、ACL の用途を確かめてから外すよう案内する）。`stopped` | 直して打ち直せる |
 | `read_key` | 原因「読めない」（ファイル全体） | JSON でない、トップレベルがオブジェクトでない、項目名の重複 | `_parse_entries` | 呼び出し元へ返す | 「キーのファイルを読めない（項目名の重複）」など。キーの値は出さない。下の「壊れたファイルの直し方」の手順を案内し、`set` での置き直しは案内しない。`stopped` | 利用者がファイルを直してから打ち直せる |
 | `read_key` | 原因「読めない」（今の接続先の値） | 今の接続先の値が文字列でない、空白か制御文字を含む | `_parse_entries` の `Entries.bad_values` | 呼び出し元へ返す | 「この接続先のキーの形が違う」と `set` の案内。`stopped` | `set` で置き直せる（ほかの項目はそのまま残る） |
@@ -189,7 +189,7 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 
 1. `ndf tickets key status` で、外れている項目（表示用の接続先と原因）と形の違う項目名の件数を確かめる
 2. エディタで `~/.config/ndf/redmine.json` を開き、重複した項目名や形の違う項目を直す。直し方が分からなければ、ファイルを本人だけが読める別の名前（例: `redmine.json.broken`）へ移す
-3. ファイルを移したときは、`REDMINE_URL=<接続先> ndf tickets key set` で接続先ごとにキーを置き直す。移したファイルから、ほかの接続先のキーを取り出して置き直せる
+3. ファイルを移したときは、接続先ごとに、その接続先を「接続先の渡し方」のとおり `REDMINE_URL` に設定してから `ndf tickets key set` を打ち、キーを置き直す。移したファイルから、ほかの接続先のキーを取り出して置き直せる
 
 ### 内部のデータと定数
 
@@ -616,26 +616,27 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 
 満たす決定: 決定 5・8、受け入れ条件 3・5
 
-分け方の理由: 記録の読み書き（`read_plan_endpoint`・`write_plan_endpoint`・`drop_plan_endpoint`）とロック（`plan_lock`）を分ける。呼び出し元（`ndf lanes start`・計画の終わり・片付け）が、ロックの区間の中で計画の状態の変更と記録の変更をまとめて行うためである。チェックアウトの識別（`checkout_ident`・`checkout_match`）も分ける。計画の開始と、レーンの起動の要求元が、同じ規則で記録を照合するためである。
+分け方の理由: 記録の読み書き（`read_plan_records`・`write_plan_record`・`drop_plan_record`）とロック（`plan_lock`）を分ける。呼び出し元（`ndf lanes start`・計画の終わり・片付け）が、ロックの区間の中で計画の状態の変更と記録の変更をまとめて行うためである。チェックアウトの識別（`checkout_ident`・`own_record`）も分ける。計画の開始と、レーンの起動の要求元が、同じ規則で記録を照合するためである。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `checkout_ident` | `plugins/ndf/src/ndf/adapters/redmine_key.py` | 新設 | `(main_dir: Path) -> CheckoutIdent` | 呼び出し元が渡したメインディレクトリを `O_DIRECTORY` で開き、`os.fstat` の `st_dev`・`st_ino` と、解決した後のパスを返す。メインディレクトリの求め方は下の「チェックアウトの識別」 |
-| `checkout_match` | 同上 | 新設 | `(record: PlanRecord, now: CheckoutIdent) -> Match` | 記録が今のチェックアウトのものかを、下の「チェックアウトの識別」の表のとおり `same`・`moved`・`other` で返す |
+| `checkout_match` | 同上 | 新設 | `(record: PlanRecord, now: CheckoutIdent) -> Match` | 1 つの記録が今のチェックアウトのものかを、下の「チェックアウトの識別」の表のとおり `same`・`moved`・`other` で返す |
+| `own_record` | 同上 | 新設 | `(records: Sequence[PlanRecord], now: CheckoutIdent) -> Union[PlanRecord, None, Ambiguous]` | 同じ保存キーの記録の中から今のチェックアウトの記録を選ぶ。`same` が 1 つあればそれ、無ければ `moved` がちょうど 1 つならそれ、`moved` が 2 つ以上なら `Ambiguous`、どれも無ければ `None` を返す |
 | `plan_store_key` | 同上 | 新設 | `(ino: int, plan_id: str) -> str` | メインディレクトリの `st_ino` の 10 進と計画 ID を `\0` でつないだ文字列の SHA-256 の 16 進 64 文字を返す。`st_dev` は含めない |
-| `plan_lock` | 同上 | 新設 | `(store_key: str) -> ContextManager[None]` | `plans/<保存キー>.lock` を開いて `fcntl.flock(LOCK_EX)` を取り、取った記述子とその名前のファイルが同じ実体かを確かめる。違えば閉じて開き直す。区間を出るときに放す |
-| `read_plan_endpoint` | 同上 | 新設 | `(store_key: str) -> Optional[PlanRecord]` | 記録のファイルを確かめて読み、`PlanRecord` のすべての項目の形と、`plan_store_key(record.ino, record.plan_id)` が `store_key` と同じことを確かめて返す。無ければ `None`。外れれば `KeyFileError` |
-| `write_plan_endpoint` | 同上 | 新設 | `(store_key: str, record: PlanRecord) -> None` | `read_plan_endpoint` と同じ確かめを書く前に当て、一時ファイル経由で記録を書く |
-| `drop_plan_endpoint` | 同上 | 新設 | `(store_key: str) -> None` | 記録を消し、続けてロックのファイルを消す |
-| `plan_records` | 同上 | 新設 | `() -> Iterator[tuple[str, Union[PlanRecord, KeyFileError]]]` | `plans` のディレクトリを 1 回読み、記録ごとに保存キーと、`read_plan_endpoint` の結果か読めない理由を返す。片付け（`_sweep_orphan_endpoints`）が使う |
+| `plan_lock` | 同上 | 新設 | `(store_key: str, wait: bool = True) -> ContextManager[bool]` | `plans/<保存キー>.lock` を開いて `fcntl.flock(LOCK_EX)` を取り、取った記述子とその名前のファイルが同じ実体かを確かめる。違えば閉じて開き直す。`wait` が偽なら `LOCK_NB` で取り、取れなければ区間に入らずに偽を返す。区間を出るときに放す |
+| `read_plan_records` | 同上 | 新設 | `(store_key: str) -> tuple[PlanRecord, ...]` | 記録のファイルを確かめて読み、どの記録も `PlanRecord` のすべての項目の形を持ち、`plan_store_key(record.ino, record.plan_id)` が `store_key` と同じことを確かめて返す。ファイルが無ければ空。外れれば `KeyFileError` |
+| `write_plan_record` | 同上 | 新設 | `(store_key: str, record: PlanRecord) -> None` | 読んだ記録のうち、`record` と同じチェックアウト（`checkout_match` が `same` か `moved`）の 1 つを `record` で置き換え、無ければ足す。ほかのチェックアウトの記録はそのまま残す。`read_plan_records` と同じ確かめを書く前に当て、一時ファイル経由で書く |
+| `drop_plan_record` | 同上 | 新設 | `(store_key: str, record: PlanRecord) -> None` | `ino` と `token` が `record` と同じ記録だけを消す。記録が 1 つも残らなければ、ファイルを消し、続けてロックのファイルを消す |
+| `plan_records` | 同上 | 新設 | `() -> Iterator[tuple[str, Union[tuple[PlanRecord, ...], KeyFileError]]]` | `plans` のディレクトリを 1 回読み、ファイルごとに保存キーと、`read_plan_records` の結果か読めない理由を返す。片付け（`_sweep_plan_records`）だけが使う |
 
-- `write_plan_endpoint`・`drop_plan_endpoint`
+- `write_plan_record`・`drop_plan_record`
   - 事前条件: 呼び出し元が `plan_lock` の区間の中にいる
   - 副作用: `.local/state/ndf/redmine/plans` を `0700` で作りうる
 - `plan_lock`
-  - 手順: (1) `plans` の記述子を基準に `<保存キー>.lock` を `O_CREAT | O_NOFOLLOW` で開き、`_check_file` で確かめる。(2) `LOCK_EX` を取る。(3) `os.fstat(記述子)` と `os.stat(名前, dir_fd=plans, follow_symlinks=False)` の `st_dev`・`st_ino` を比べる。名前が無いか実体が違えば、記述子を閉じて (1) へ戻る
+  - 手順: (1) `plans` の記述子を基準に `<保存キー>.lock` を `O_CREAT | O_NOFOLLOW` で開き、`_check_file` で確かめる。(2) `LOCK_EX` を取る（`wait` が偽なら `LOCK_EX | LOCK_NB`）。(3) `os.fstat(記述子)` と `os.stat(名前, dir_fd=plans, follow_symlinks=False)` の `st_dev`・`st_ino` を比べる。名前が無いか実体が違えば、記述子を閉じて (1) へ戻る
   - 事後条件: 区間の中では、その名前のロックのファイルを持つのは 1 つの処理だけである
 
 `\0` でつなぐのは、詳細設計で決めた。区切りの `\0` は、`st_ino` の 10 進にも計画 ID にも現れない字であるためである。
@@ -644,24 +645,44 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 
 - メインディレクトリは、計画の状態の保存先の基準と同じ主 worktree のルートを `places` から受け取る。計画の開始と耐久ワークフローでは、`command.prepare_checkout_store` が保存先を求める途中で `places.main_dir` が返した値である。レーンの起動の要求元では、管理先の判定（`tracker.redmine_main`）が使った `places.layout_main_dir` の値である。どちらも同じディレクトリを返す。Git の管理ディレクトリ（共通ディレクトリ）の親は使わない。`git init --separate-git-dir` などで管理ディレクトリを別の場所に置くと、その親は主 worktree と別の場所になり、同じ親の下に管理ディレクトリを置いた 2 つのチェックアウトが同じ識別になるためである
 - 保存キーには `st_ino` だけを入れ、`st_dev` を入れない。`st_dev` は、btrfs のサブボリュームや overlayfs などで、再起動・再マウント・コンテナの作り直しのたびに変わりうる。保存キーに入れると、同じ場所の同じチェックアウトの記録を読めなくなる
+- 1 つの保存キーのファイルは、チェックアウトごとの記録を並べて持つ。別のファイルシステムの別のチェックアウトで `st_ino` と計画 ID がたまたま重なっても、それぞれの記録を別々に持てる
 - 記録には `st_dev`・`st_ino`・解決した後のパスを書き、読むときに `checkout_match` で次のように照合する
 
 | 記録と今のメインディレクトリ | 結果 | 扱い |
 | --- | --- | --- |
-| `st_ino` が同じで、パスと `st_dev` の両方が同じ | `same` | そのまま使う |
-| `st_ino` が同じで、パスか `st_dev` の片方だけが違う | `moved` | 同じチェックアウトとして使う。ロックの区間の中で、記録のパスと `st_dev` を今の値に書き直す。同じファイルシステムの中でチェックアウトを移したときと、再マウントで `st_dev` が変わったときに当たる |
-| `st_ino` が違う、または `st_ino` が同じでパスと `st_dev` の両方が違う | `other` | 別のチェックアウトの記録として扱い、使わず、消さず、上書きしない |
+| `st_ino` が同じで、パスと `st_dev` の両方が同じ | `same` | 今のチェックアウトの記録として使う |
+| `st_ino` が同じで、パスか `st_dev` の片方だけが違う | `moved` | 今のチェックアウトの記録として使う。ロックの区間の中で、記録のパスと `st_dev` を今の値に書き直す。同じファイルシステムの中でチェックアウトを移したときと、再マウントで `st_dev` が変わったときに当たる |
+| `st_ino` が違う、または `st_ino` が同じでパスと `st_dev` の両方が違う | `other` | 別のチェックアウトの記録として、使わず、上書きせずに残す |
 
-同じ場所に clone し直したときは `st_ino` が変わり、別のチェックアウトとして扱う。`other` の行の 2 つ目は、別のファイルシステムの別のチェックアウトで `st_ino` と計画 ID がたまたま重なった場合と、移した上に再マウントした場合である。どちらも記録だけでは見分けられないので、「計画の開始と再開と耐久ワークフローの起動」の「読めない記録の直し方」の「別のチェックアウトの記録」の行のとおり利用者に確かめさせる。
+同じ場所に clone し直したときは `st_ino` が変わり、別のチェックアウトとして扱う。移した上に再マウントしたチェックアウトは `other` になり、今のチェックアウトの記録が無いものとして扱う。このときは `--resume` で接続先を指定し直す。前の記録は、下の「記録の回収」で消える。`moved` の記録が 2 つ以上あるとき（`own_record` が `Ambiguous` を返す）は、どれが今のチェックアウトのものか決められないので、記録を変えずに止まる（「計画の開始と再開と耐久ワークフローの起動」の「読めない記録の直し方」）。
 
-ロックを保持したまま `drop_plan_endpoint` がロックのファイルを消すと、同じ実体のロックを待っていた処理は、消えた実体のロックを得る。続いて名前から新しく作った処理は、別の実体のロックを得る。そのままでは 2 つの処理が同時に区間へ入る。そこで、`plan_lock` はロックを取った後に、名前が今も同じ実体を指すかを確かめ、違えば取り直す。消えた実体のロックを得た処理は、名前が無いか別の実体を指すので取り直し、新しい実体のロックの順番に並ぶ。こうすれば、役目を終えたロックのファイルを片付けても、区間に入る処理は 1 つに保たれる。ロックのファイルは中身を持たないので、記録だけを消してロックのファイルを残す案もある。その案では、終わった計画の数だけ空のファイルが残るので採らない。
+最後に使った日: 記録の項目 `seen_at` は、そのチェックアウトが記録を最後に使った日（UTC）である。`_fix_plan_endpoint`・`_plan_endpoint` が、ロックの区間の中で記録を読んで使ったとき、`seen_at` が今日でなければ今日に書き直す。書き直しは計画ごとに 1 日 1 回までである。
+
+記録の回収: 片付け（`_sweep_plan_records`）は、次の 2 つに当たる記録を消す。チェックアウトを消したときに残った記録も、2 つ目の条件で消える。
+
+| 記録 | 消す条件 | 根拠 |
+| --- | --- | --- |
+| 今のチェックアウトの記録（`same`・`moved`） | 計画の保存先に計画が無いか、計画の状態の `endpoint_token` が記録の `token` と違う | コミットの前に終わった開始の取り残しで、計画と対応しない |
+| 別のチェックアウトの記録（`other`） | 記録の `main_dir` のパスが無いか、そのパスのディレクトリの `st_ino` が記録と違い、かつ `seen_at` から保持期間（宣言 `redmine.plan-record-retention`、既定 30 日）が過ぎている | 記録のパスにそのチェックアウトが無い。移しただけのチェックアウトは、使えば `moved` として `main_dir` と `seen_at` が書き直されるので、保持期間の間に一度でも使えば消えない |
+
+移したチェックアウトと消したチェックアウトは、元のパスだけでは見分けられない。そこで、移したチェックアウトは使われれば記録が書き直されることを根拠にし、保持期間のあいだ使われずに元のパスにも無い記録を、消したチェックアウトの記録とみなす。移したまま保持期間を超えて使わなかった計画は記録を失うが、`--resume` で接続先を指定し直せば続けられる。記録の本文は `0600` で守り、保持期間を過ぎれば消える。
+
+片付けを打つ時点と費用: 片付けは、`ndf lanes start` の初めに、前の片付けから間隔（宣言 `redmine.plan-record-sweep`、既定 24 時間）が過ぎていたときだけ打つ。前の片付けの時刻は `plans/.swept` の更新時刻で持つ。通常の開始で増えるのは、このファイルの `stat` の 1 回だけである。片付けを打つ回は、`plans` のディレクトリを 1 回読み、記録のファイルの数だけ小さな JSON を読む。プロセスは起動しない。ファイルごとのロックは `plan_lock(wait=False)` で取り、ほかの処理が持っているファイルは待たずに次の回へ回す。開始する計画そのものの記録は、`_fix_plan_endpoint` が待つロックの下で扱うので、片付けは触れない。
+
+| 案 | 開始 1 回の費用 | 消したチェックアウトの記録 | 採否 |
+| --- | --- | --- | --- |
+| 開始のたびに `plans` の全体を読む | ディレクトリを 1 回読み、記録の数だけ JSON を読む | 消せる | 採らない。記録の数に比例する費用が、開始のたびに掛かる |
+| 今のチェックアウトの記録だけを索引で選んで読む | 索引の読み書き | 今のチェックアウトの記録しか見ないので、消したチェックアウトの記録を消せない | 採らない |
+| 間隔を空けて全体を読む | `stat` の 1 回（間隔ごとに 1 回だけ全体を読む） | 消せる | 採る |
+
+ロックを保持したまま `drop_plan_record` がロックのファイルを消すと、同じ実体のロックを待っていた処理は、消えた実体のロックを得る。続いて名前から新しく作った処理は、別の実体のロックを得る。そのままでは 2 つの処理が同時に区間へ入る。そこで、`plan_lock` はロックを取った後に、名前が今も同じ実体を指すかを確かめ、違えば取り直す。消えた実体のロックを得た処理は、名前が無いか別の実体を指すので取り直し、新しい実体のロックの順番に並ぶ。こうすれば、役目を終えたロックのファイルを片付けても、区間に入る処理は 1 つに保たれる。ロックのファイルは中身を持たないので、記録だけを消してロックのファイルを残す案もある。その案では、終わった計画の数だけ空のファイルが残るので採らない。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `read_plan_endpoint` | `KeyFileError` | 階層かファイルが確かめに外れる、JSON が壊れている、項目が欠けているか形が違う、保存キーが記録の項目から求めた値と違う、接続先が `endpoint_problem` に外れる | `open_private`・`_check_file`・読み取り | 呼び出し元へ返す | 外れたパスと条件と直すコマンド | 直して打ち直せる |
-| `write_plan_endpoint` | `KeyFileError`・`OSError` | 書く記録の形が違う、確かめに外れる、一時ファイルの ACL、`os.replace` の失敗 | 同上 | 呼び出し元へ返す | 同上 | 一時ファイルを消す |
+| `read_plan_records` | `KeyFileError` | 階層かファイルが確かめに外れる、JSON が壊れている、項目が欠けているか形が違う、保存キーが記録の項目から求めた値と違う、接続先が `endpoint_problem` に外れる | `open_private`・`_check_file`・読み取り | 呼び出し元へ返す | 外れたパスと条件と直すコマンド | 直して打ち直せる |
+| `write_plan_record` | `KeyFileError`・`OSError` | 書く記録の形が違う、確かめに外れる、一時ファイルの ACL、`os.replace` の失敗 | 同上 | 呼び出し元へ返す | 同上 | 一時ファイルを消す |
 | `plan_lock` | `KeyFileError` | ロックのファイルが確かめに外れる | `_check_file` | 呼び出し元へ返す | 同上 | — |
 | `checkout_ident` | `OSError` | メインディレクトリを開けない | `os.open` | 呼び出し元へ返す | パスと原因 | 直して打ち直せる |
 
@@ -669,19 +690,23 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| 記録の本文 | JSON | `.local/state/ndf/redmine/plans/<保存キー>.json` | `PlanRecord` の項目をそのまま書く |
-| `PlanRecord` | 型（`NamedTuple`） | `plugins/ndf/src/ndf/adapters/redmine_key.py` | `endpoint: str`（そろえた形）・`plan_id: str`・`plan_name: str`・`dev: int`・`ino: int`・`main_dir: str`（解決した後のパス）・`token: str`（`uuid4().hex`。計画の状態の `endpoint_token` と対応づける） |
+| 記録の本文 | JSON | `.local/state/ndf/redmine/plans/<保存キー>.json` | `{"records": [<PlanRecord の項目>, ...]}` |
+| `PlanRecord` | 型（`NamedTuple`） | `plugins/ndf/src/ndf/adapters/redmine_key.py` | `endpoint: str`（そろえた形）・`plan_id: str`・`plan_name: str`・`dev: int`・`ino: int`・`main_dir: str`（解決した後のパス）・`token: str`（`uuid4().hex`。計画の状態の `endpoint_token` と対応づける）・`seen_at: str`（最後に使った日。UTC の `YYYY-MM-DD`） |
 | `CheckoutIdent` | 型（`NamedTuple`） | 同上 | `main_dir: str`・`dev: int`・`ino: int` |
 | `Match` | 型（`StrEnum`） | 同上 | `same`・`moved`・`other` |
+| `Ambiguous` | 型 | 同上 | `own_record` が今のチェックアウトの記録を 1 つに決められないことを示す |
+| `redmine.plan-record-retention` | 上限の設定 | `plugins/ndf/contracts/limits/redmine.plan-record-retention.json`（`limits.value("redmine.plan-record-retention", "days")` で読む） | 30（日） |
+| `redmine.plan-record-sweep` | 上限の設定 | `plugins/ndf/contracts/limits/redmine.plan-record-sweep.json`（`limits.value("redmine.plan-record-sweep", "hours")` で読む） | 24（時間） |
 
-書き込みと読み込みと片付けは、どれも `PlanRecord` の同じ形を確かめる。保存キーは SHA-256 なので、保存キーから計画 ID やチェックアウトは復元できない。そのため、片付けと照合に要る項目はすべて記録に書く。どれも秘密を含まない。
+書き込みと読み込みと片付けは、どれも `PlanRecord` の同じ形を確かめる。保存キーは SHA-256 なので、保存キーから計画 ID やチェックアウトは復元できない。そのため、片付けと照合に要る項目はすべて記録に書く。`PlanRecord.endpoint` は、トークンを含みうるベースパスを持つ秘密になりうる。そのため、記録の本文と `PlanRecord` の全体を、表示・ログ・結果の JSON・例外の文に出さない。出すのは、`endpoint_shown` の表示用の形と、`plan_name`・`main_dir`・`seen_at` だけである。
 
 ### 並行と排他
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | 同じ計画への 2 つの `ndf lanes start` | 計画の接続先の記録と計画の状態 | `plan_lock` の区間の中で、記録の書き込みと計画の状態の変更を行う | 記録と計画の対応は「計画の開始と再開と耐久ワークフローの起動」の「記録と計画の対応」で決める |
-| 片付けと再開 | 記録とロックのファイル | 片付けも `plan_lock` を取り、区間の中で記録とロックのファイルを消す | 待っていた再開は、ロックを取った後に実体の違いに気づいて取り直す。片付けが先なら再開は決め直す |
+| 片付けと、別の計画の開始・再開・耐久ワークフロー | 記録とロックのファイル | 片付けは `plan_lock(wait=False)` で取れたファイルだけを扱う | 取れなかったファイルは次の片付けで扱う。開始する側は片付けを待たない |
+| 片付けと、同じ保存キーのファイルを使う処理 | 同上 | 片付けが先に取れば、区間の中で記録とロックのファイルを消す | 待っていた処理は、ロックを取った後に実体の違いに気づいて取り直す |
 
 ### 既存の部品の再利用
 
@@ -690,17 +715,17 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 | `plan_lock` | `progress/plan/keep.py` の `hold_lock`、`identity.lock_held` | `grep -rn "def hold_lock\|flock" plugins/ndf/src/ndf/progress/plan` | 使えない。ロックのファイルをリポジトリの中の記録のディレクトリに置き、本人だけの確かめを持たない |
 | `plan_store_key` | `values.text_digest` | `grep -rn "def text_digest" plugins/ndf/src/ndf` | 使う |
 | `checkout_ident` | `core/places.py` の `read_checkout_id`・`checkout_id` | `grep -rn "def read_checkout_id\|def checkout_id" plugins/ndf/src/ndf` | 使わない。リポジトリの中の `.ndf/var/checkout-id` を読むので、差し替えられる |
-| `read_plan_endpoint`・`write_plan_endpoint`・`drop_plan_endpoint` | `progress/plan/keep.py` の `save_start`・`read_start` | `grep -rn "def save_start\|def read_start" plugins/ndf/src/ndf` | 使えない。リポジトリの中の `start.json` を書く（決定 5 の採らなかった案） |
+| `read_plan_records`・`write_plan_record`・`drop_plan_record` | `progress/plan/keep.py` の `save_start`・`read_start` | `grep -rn "def save_start\|def read_start" plugins/ndf/src/ndf` | 使えない。リポジトリの中の `start.json` を書く（決定 5 の採らなかった案） |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `plan_store_key` | 同じ組で同じ値 | 同じ計画 ID と違う `st_ino` で違う値 | — |
-| `checkout_ident`・`checkout_match` | 同じメインディレクトリで `same` | 差し替えた `os.fstat` で `st_dev` だけを変えると `moved`。同じ `st_ino` のディレクトリを別のパスへ移すと `moved`。`.ndf/var/checkout-id` を書き換えても結果が変わらない | 別のディレクトリで `other`。`st_ino` が同じでパスと `st_dev` の両方が違うと `other` |
-| `read_plan_endpoint`・`write_plan_endpoint` | 書いた `PlanRecord` をそのまま読む。ファイルが `0600` | 無ければ `None` | グループに読める・持ち主が違う・ACL・階層がリンクの各場合に値を使わない。項目の欠けた記録、保存キーと項目が合わない記録を読まない。項目の欠けた `PlanRecord` を書かない |
-| `plan_lock` | ロックを取った後に実体を比べ、同じなら区間に入る | 差し替えた `os.stat` が 1 回目に別の実体（または `FileNotFoundError`）を返すと、記述子を閉じて開き直し、2 回目で区間に入る | ロックのファイルが確かめに外れると止まる |
-| `drop_plan_endpoint` | 記録とロックのファイルが消える | 記録が無くてもロックのファイルを消す | — |
+| `checkout_ident`・`checkout_match`・`own_record` | 同じメインディレクトリで `same` | 差し替えた `os.fstat` で `st_dev` だけを変えると `moved`。同じ `st_ino` のディレクトリを別のパスへ移すと `moved`。`.ndf/var/checkout-id` を書き換えても結果が変わらない。同じ保存キーに別のチェックアウトの記録（`other`）があっても、今のチェックアウトの記録を選ぶ | 別のディレクトリで `other`。`st_ino` が同じでパスと `st_dev` の両方が違うと `other`。`moved` が 2 つあると `Ambiguous` |
+| `read_plan_records`・`write_plan_record` | 書いた `PlanRecord` をそのまま読む。ファイルが `0600` | 無ければ空。同じ保存キーに 2 つのチェックアウトの記録を書くと両方が残り、片方を書き直してももう一方が変わらない | グループに読める・持ち主が違う・ACL・階層がリンクの各場合に値を使わない。項目の欠けた記録、保存キーと項目が合わない記録を読まない。項目の欠けた `PlanRecord` を書かない |
+| `plan_lock` | ロックを取った後に実体を比べ、同じなら区間に入る | 差し替えた `os.stat` が 1 回目に別の実体（または `FileNotFoundError`）を返すと、記述子を閉じて開き直し、2 回目で区間に入る。`wait=False` で差し替えた `fcntl.flock` が `BlockingIOError` を出すと、区間に入らずに偽を返す | ロックのファイルが確かめに外れると止まる |
+| `drop_plan_record` | 指定した記録だけが消え、ほかのチェックアウトの記録が残る | 最後の記録を消すと、ファイルとロックのファイルが消える | — |
 
 `plan_lock` のテストは、実際のロックの待ちと子プロセスを使わない。`fcntl.flock` と `os.stat` を差し替え、同じプロセスの中で、取る順序と、実体が違ったときに取り直す分岐を確かめる。
 
@@ -708,27 +733,37 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 
 満たす決定: 決定 5・8、受け入れ条件 2・3・12
 
-分け方の理由: 開始の前処理（`_fix_plan_endpoint`）を `_dispatch` から呼ぶ。接続先は、計画の状態を変えるトランザクション（`COMMANDS[a.action]`）と同じロックの区間で決め、トランザクションの前に書く。記録が有効かは、記録の `token` と、同じトランザクションで計画の状態に書く `endpoint_token` が一致するかで決める（下の「記録と計画の対応」）。`_cmd_run` は入口で記録を読むだけにし、`run.advance` には触れない。見守りプロセスを起動する前の確かめ（`_keeper_allowed`）は、見守りプロセスを起動するすべての経路が通る 1 つの関数に置く。記録を消す処理（`_drop_finished_endpoint`）は、接続先を最後に使う処理が終わった後に呼ぶ。
+分け方の理由: 開始の前処理（`_fix_plan_endpoint`）を `_dispatch` から呼ぶ。接続先は、計画の状態を変えるトランザクション（`COMMANDS[a.action]`）と同じロックの区間で決める。有効な記録が無いときだけ、トランザクションの前に記録を書く。記録が有効かは、記録の `token` と、同じトランザクションで計画の状態に書く `endpoint_token` が一致するかで決める（下の「記録と計画の対応」）。記録と計画の状態を同じロックの下で読んで有効かを判定する処理（`plan_endpoint`）は、耐久ワークフローとレーンの起動の要求元が共有するので、`progress/plan/endpoint.py` に置く。`_cmd_run` は入口で記録を読むだけにし、`run.advance` には触れない。見守りプロセスを起動する前の確かめ（`_keeper_allowed`）は、見守りプロセスを起動するすべての経路が通る 1 つの関数に置く。記録を消す処理（`_drop_finished_endpoint`）は、接続先を最後に使う処理が終わった後に呼ぶ。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_fix_plan_endpoint` | `plugins/ndf/src/ndf/progress/plan/cli.py` | 新設 | `(a: argparse.Namespace, where: run.Where) -> ContextManager[None]` | Redmine のリポジトリなら、`plan_lock` を取り、下の「記録と計画の対応」で記録を読み分け、設計書の決定 5 の表のとおり接続先を決める。有効な記録が無ければ、新しい `token` を持つ記録をトランザクションの前に書き、トランザクションに `token` を渡す。区間が例外で終われば、この呼び出しが書いた記録を消す。ほかの管理先では何もしない |
-| `_dispatch` | 同上 | 変更 | シグネチャは変えない | `start` のとき、トランザクションを `_fix_plan_endpoint` の区間の中で行い、区間が決めた `token` をトランザクションへ渡す |
-| `start_from` | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | 引数 `endpoint_token: Optional[str] = None` を足す | 値があれば、計画を作るか始めるのと同じトランザクションの中で、計画の状態の項目 `endpoint_token` に書く。計画のファイルが合わずに断るときは書かない |
-| `_plan_endpoint` | 同上 | 新設 | `(where: run.Where, plan: str) -> PlanEndpointState` | `where.checkout` と計画 ID から保存キーを作り、`plan_lock` の下で記録と計画の状態の `endpoint_token` を読み、「ある（接続先）」「無い」「読めない（`Refusal`）」のどれかを返す。`checkout_match` が `moved` なら、区間の中で記録のパスと `st_dev` を書き直す |
+| `plan_endpoint` | `plugins/ndf/src/ndf/progress/plan/endpoint.py` | 新設 | `(store_url: str, store_root: Path, checkout: CheckoutIdent, plan_id: str) -> PlanEndpointState` | 保存キーを作り、`plan_lock` の下で記録を読み、`own_record` で今のチェックアウトの記録を選ぶ。同じ区間の中で計画の状態の `endpoint_token` を読み、記録の `token` と一致すれば「ある」を返す。一致しないか記録が無ければ「無い」、読めないか `Ambiguous` なら「読めない」を返す。「ある」のとき、`moved` の書き直しと `seen_at` の書き直しを区間の中で行う |
+| `_fix_plan_endpoint` | `plugins/ndf/src/ndf/progress/plan/cli.py` | 新設 | `(a: argparse.Namespace, where: run.Where) -> ContextManager[None]` | Redmine のリポジトリなら、`plan_lock` を取り、下の「記録と計画の対応」で記録を読み分け、設計書の決定 5 の表のとおり接続先を決める。有効な記録が無ければ、新しい `token` を持つ記録をトランザクションの前に書く。有効な記録があれば、その接続先と `token` を使い、記録を書かない。どちらの場合も、使う `token` を `a.endpoint_token` に置く。区間が例外で終わったときの扱いは下の「例外で終わったとき」。ほかの管理先では何もしない |
+| `_dispatch` | 同上 | 変更 | シグネチャは変えない | `start` のとき、トランザクションを `_fix_plan_endpoint` の区間の中で行う |
+| `_cmd_create` | 同上 | 変更 | シグネチャは変えない | `a.endpoint_token` があれば、計画ファイルを渡す経路（`start_from`）と `--resume` の経路（`resume_plan`）のどちらでも、計画の ID が決まった後に、同じトランザクションの中で `set_endpoint_token` を呼ぶ。`start_from`・`resume_plan` が断って例外を出したときは呼ばれない |
+| `set_endpoint_token` | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 新設 | `(conn: sa.Connection, pid: str, token: str) -> None` | 計画の状態の項目 `endpoint_token` に `token` を書く。呼び出し元のトランザクションの中で書き、自分ではコミットしない |
+| `_plan_endpoint` | `plugins/ndf/src/ndf/progress/plan/cli.py` | 新設 | `(where: run.Where, plan: str) -> PlanEndpointState` | `where` の保存先・`where.checkout`・`plan_id(where.repo, plan)` で `plan_endpoint` を呼ぶ |
 | `_keeper_allowed` | 同上 | 新設 | `(where: run.Where, plan: str) -> Optional[str]` | Redmine の計画で `_plan_endpoint` が「ある」でなければ、見守りプロセスを起動しない理由（下の案内の文）を返す。ほかの管理先と「ある」なら `None` |
 | `_cmd_run` | 同上 | 変更 | シグネチャは変えない | Redmine の計画なら、最初に `_plan_endpoint` を呼ぶ。「ある」なら `os.environ["REDMINE_URL"]` をその値で置き換えて続ける。「無い」か「読めない」なら、耐久ワークフローを起動せずに `result.stopped(TOOL, "work_stopped", <案内>, metrics={"outcome": "endpoint_unrecorded"})` を返す |
 | `_ensure_keeper`・`_cmd_wait` | 同上 | 変更 | シグネチャは変えない | `keep.ensure` を呼ぶ前に `_keeper_allowed` を呼び、理由が返れば見守りプロセスを起動せずに理由を `warnings` へ足す。`_cmd_wait` は、このとき `wait.report` に見守りプロセスの不在の定型の警告（`KEEPER_DOWN` の `--resume` の案内）を出させず、`_keeper_allowed` の理由だけを出す。`_ensure_keeper` は、計画が終わっていれば `_drop_finished_endpoint` も呼ぶ |
-| `_drop_finished_endpoint` | 同上 | 新設 | `(where: run.Where, plan: str) -> None` | `plan_lock` の下で計画の状態を読み、下の「記録を消す時点」に当たれば `drop_plan_endpoint` を呼ぶ |
-| `_sweep_orphan_endpoints` | 同上 | 新設 | `(where: run.Where) -> int` | `ndf lanes start` の初めに呼ぶ。`plan_records` で読んだ記録のうち、`checkout_match` が `same` か `moved` で（このチェックアウトの記録）、有効でないもの（計画が無いか、計画の状態の `endpoint_token` が記録の `token` と違う）を、それぞれの `plan_lock` の下で確かめ直して消す。`other` の記録と、読めない記録は消さない |
+| `_drop_finished_endpoint` | 同上 | 新設 | `(where: run.Where, plan: str) -> None` | `plan_lock` の下で記録と計画の状態を読み、`own_record` が選んだ今のチェックアウトの記録があり、その `token` が計画の `endpoint_token` と同じで、下の「記録を消す時点」に当たるときだけ、その記録を `drop_plan_record` で消す。同じ保存キーの別のチェックアウトの記録には触れない |
+| `_sweep_plan_records` | 同上 | 新設 | `(where: run.Where, starting: str) -> int` | `ndf lanes start` の初めに呼ぶ。「計画の接続先の記録」の「片付けを打つ時点と費用」の間隔が過ぎていたときだけ、`plan_records` で読んだ記録のうち「記録の回収」の表に当たるものを、`plan_lock(wait=False)` で取れたファイルの区間の中で確かめ直して消す。開始する計画の保存キー（`starting`）のファイルと、読めないファイルは扱わない |
 | `keep.run` の結果の分類 | `plugins/ndf/src/ndf/progress/plan/keep.py` | 変更 | シグネチャは変えない | `_read_outcome` が読む `metrics.outcome` が `endpoint_unrecorded` なら、起動し直さずに見守りを終える |
 
 - `_fix_plan_endpoint`
   - 事前条件: `start` の引数の確かめ（`_check_start`）を通っている
-  - 事後条件: 区間を正常に出たとき、記録があり、計画の状態の変更と、記録と同じ `endpoint_token` もコミットしている。区間が例外で終わったとき、この呼び出しが新しく書いた記録は無い
+  - 事後条件: 区間を正常に出たとき、今のチェックアウトの有効な記録があり、計画の状態の変更と、記録と同じ `endpoint_token` もコミットしている
   - 副作用: 記録とロックのファイルを書く
+
+例外で終わったとき: 区間の中で例外が出ても、コミットが終わったかは例外の種類だけでは分からない。コミットの処理そのものが例外を出すことがあるためである。そこで、`_fix_plan_endpoint` は、この呼び出しが記録を書いた場合だけ、ロックを持ったまま新しい接続で計画の状態の `endpoint_token` を読み直し、次のように扱う。どの場合も元の例外をそのまま返す。
+
+| 読み直した `endpoint_token` | 意味 | 記録 |
+| --- | --- | --- |
+| この呼び出しの `token` と同じ | コミットが終わっていた | 残す |
+| 違う、または計画が無い | ロールバックが確かめられた | この呼び出しが書いた記録を消す |
+| 読めない | コミットの結果が分からない | 残す。有効かは次に読む処理が `endpoint_token` との照合で決める |
 
 耐久ワークフローの止まり方を見守りプロセスへ伝える項目は、結果 JSON の `metrics.outcome` の 1 つに決める。停止理由（`cause.kind`）は、宣言済みの `work_stopped` を使い、新しい停止理由を宣言しない。今の `keep._read_outcome` は `metrics.outcome` だけを読むので、書く側と読む側がこの項目でそろう。
 
@@ -736,75 +771,76 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 
 チェックアウトの識別は、「計画の接続先の記録」の「チェックアウトの識別」のとおりに求めて照合する。`run.Where` に項目 `main_dir`（主 worktree のルート）と `checkout`（`CheckoutIdent`）を足し、`_where` で 1 度だけ求める。`main_dir` は、`command.prepare_checkout_store` が状態の保存先を求める途中で `places.main_dir` から得た値を返すように変えて受け取り、git を打ち足さない。Git の管理ディレクトリの親からは求めない。
 
-記録と計画の対応: 記録は、どの開始でもトランザクションの前に書く。記録が有効かは、記録の `token` と、計画の状態の項目 `endpoint_token` が一致するかで決める。`endpoint_token` は、`start_from` が計画を作るか始めるのと同じトランザクションで書く。そのため、コミットした開始の記録だけが有効になり、コミットの前に終わった開始と、トランザクションの中で断られた開始の記録は有効にならない。コミットの後に書く処理が無いので、コミットの直後に中断しても、再開に使った接続先は有効な記録として残り、見守りプロセスはそのまま起動できる。これまでの案は、既存の計画に初めて書く記録をコミットの後に書いていた。その案では、コミットの直後の中断で、再開済みの計画に記録が無くなり、利用者が `--resume` と接続先を打ち直す必要があった。
+記録と計画の対応: 有効な記録が無い場合は、計画の状態を変えるトランザクションの前に、新しい `token` を持つ記録を書く。有効な記録があれば、その接続先と `token` を使い、記録を書き直さない。どちらの場合も、使う `token` を、`_cmd_create` が計画を作るか始めるのと同じトランザクションで計画の状態の `endpoint_token` に書く。計画ファイルを渡す開始も `--resume` も `_cmd_create` を通るので、どちらの経路でも書く。記録が有効なのは、記録の `token` と計画の状態の `endpoint_token` が一致するときだけである。そのため、コミットした開始の記録だけが有効になり、コミットの前に終わった開始と、トランザクションの中で断られた開始の記録は有効にならない。コミットの後に書く処理が無いので、コミットの直後に中断しても、再開に使った接続先は有効な記録として残り、見守りプロセスはそのまま起動できる。これまでの案は、既存の計画に初めて書く記録をコミットの後に書いていた。その案では、コミットの直後の中断で、再開済みの計画に記録が無くなり、利用者が `--resume` と接続先を打ち直す必要があった。
 
 | 開始の前の状態 | 使う接続先 | 書くもの |
 | --- | --- | --- |
-| 有効な記録がある（記録の `token` が計画の `endpoint_token` と同じ） | 記録の値 | 記録は書き直さない（`checkout_match` が `moved` のときのパスと `st_dev` を除く）。トランザクションには同じ `token` を渡す |
-| 計画が無い（新しい計画） | シェルの値 | 新しい `token` を持つ記録をトランザクションの前に書き、同じ `token` をトランザクションへ渡す |
-| 計画があり、有効な記録が無い（この変更より前に始めた計画、片付けた計画、前の開始がコミットの前に終わった計画） | シェルの値 | 同上。前の開始が残した有効でない記録は上書きする |
-| 記録の `checkout_match` が `other` | — | 書かずに止まる（下の「読めない記録の直し方」の「別のチェックアウトの記録」） |
+| 今のチェックアウトの有効な記録がある（記録の `token` が計画の `endpoint_token` と同じ） | 記録の値 | 記録は書き直さない（`moved` のときのパスと `st_dev`、`seen_at` を除く）。同じ `token` を計画の状態に書く |
+| 計画が無い（新しい計画） | シェルの値 | 新しい `token` を持つ記録をトランザクションの前に書き、同じ `token` を計画の状態に書く |
+| 計画があり、今のチェックアウトの有効な記録が無い（この変更より前に始めた計画、片付けた計画、前の開始がコミットの前に終わった計画） | シェルの値 | 同上。今のチェックアウトの有効でない記録は書き直す |
+| 同じ保存キーに別のチェックアウトの記録（`other`）だけがある | シェルの値 | 上と同じ。別のチェックアウトの記録はそのまま残す |
+| `own_record` が `Ambiguous` を返す | — | 書かずに止まる（下の「読めない記録の直し方」） |
 
-今の `start_from` は、同じ名前の計画に別の計画のファイルを渡すとトランザクションの中で断る。断られた開始は `endpoint_token` を書かないので、その開始が書いた記録は有効にならず、次の見守りプロセスはその接続先を使わない。
+今の `start_from` は、同じ名前の計画に別の計画のファイルを渡すとトランザクションの中で断る。`resume_plan` は、計画が無ければ断る。断られた開始では `set_endpoint_token` が呼ばれないので、その開始が書いた記録は有効にならず、次の見守りプロセスはその接続先を使わない。
 
 障害が起きた時点ごとの結果は次のとおりである。
 
 | 障害の時点 | 残る状態 | 次の `ndf lanes start` と見守りプロセス |
 | --- | --- | --- |
 | 記録を書く前（書き込みの失敗を含む） | 記録も計画の状態も変わらない | 前と同じに決める |
-| 記録を書いた後、コミットの前の例外 | `_fix_plan_endpoint` が自分の書いた記録を消す | 前と同じに決める |
-| 記録を書いた後、コミットの前の強制終了 | 記録はあるが、`token` が計画の `endpoint_token` と違う（新しい計画なら計画が無い） | 有効でない記録として決め直し、上書きする。始め直さなくても `_sweep_orphan_endpoints` が消す。見守りプロセスは起動しない |
-| コミットの後 | 記録と計画の `endpoint_token` が一致する | 記録の値を使う。見守りプロセスは記録の値で起動する |
+| 記録を書いた後、ロールバックが確かめられた例外 | `_fix_plan_endpoint` が自分の書いた記録を消す | 前と同じに決める |
+| 記録を書いた後、コミットの結果が分からない例外 | 記録が残る | `endpoint_token` と一致すれば有効な記録として使い、違えば有効でない記録として決め直す |
+| 記録を書いた後、コミットの前の強制終了 | 記録はあるが、`token` が計画の `endpoint_token` と違う（新しい計画なら計画が無い） | 有効でない記録として決め直し、書き直す。片付けも消す。見守りプロセスは起動しない |
+| コミットの後（例外か強制終了を含む） | 記録と計画の `endpoint_token` が一致する | 記録の値を使う。見守りプロセスは記録の値で起動する |
 
-`PlanEndpointState` は `_plan_endpoint` の結果の型（`NamedTuple`）で、`endpoint: Optional[str]`（「ある」のときの接続先）と `refusal: Optional[Refusal]`（「読めない」のときの理由）を持つ。どちらも `None` なら「無い」である。
+`PlanEndpointState` は `plan_endpoint` の結果の型（`NamedTuple`）で、`endpoint: Optional[str]`（「ある」のときの接続先）と `refusal: Optional[Refusal]`（「読めない」のときの理由）を持つ。どちらも `None` なら「無い」である。
 
-記録を消す時点: 接続先を最後に使うのは、耐久ワークフローが計画の終わりを処理し終えたときである。中止は `progress/plan/cli.py` の `_cmd_stop` が `stop_plan` で状態を変えるが、その時点では実行中のレーンが残り、耐久ワークフローが後から中止をレーンへ届ける。届けるためにレーンを起動し直すことがあり、そのときも接続先が要る。そのため、状態を変えた時点では消さない。
+記録を消す時点: 接続先を最後に使うのは、耐久ワークフローが計画の終わりを処理し終えたときである。中止は `progress/plan/cli.py` の `_cmd_stop` が `stop_plan` で状態を変えるが、その時点では実行中のレーンが残り、耐久ワークフローが後から中止をレーンへ届ける。届けるためにレーンを起動し直すことがあり、そのときも接続先が要る。そのため、状態を変えた時点では消さない。どの経路も、消すのは今のチェックアウトの記録で、`token` が計画の `endpoint_token` と同じものだけである。
 
 | 計画の終わり方 | 記録を消す所 | 条件 |
 | --- | --- | --- |
 | 完了 | `_cmd_run` の終わり（`run.advance` が返った後）の `_drop_finished_endpoint` | 計画が完了の状態で、耐久ワークフローが正常に終わった |
 | 中止 | 同上 | 計画が中止の状態で、耐久ワークフローが中止をすべてのレーンへ届け終えて正常に終わった。`cancel_failed` で終わったときは、`ndf lanes run` の打ち直しで使うので消さない |
 | 見守りプロセスが止まっている間に終わった計画 | 後で打たれた `ndf lanes` のコマンドの `_ensure_keeper` の `_drop_finished_endpoint` | 計画が完了か中止の状態で、計画のレーンの行がすべて終わりの状態（`lane.DONE_STATES`）にあり、見守りプロセスが動いていない |
-| コミットの前に終わった開始（取り残し） | 次の `ndf lanes start`（どの計画でも）の `_sweep_orphan_endpoints` | 記録の `checkout_match` が `same` か `moved`（このチェックアウトの記録）で、計画の保存先に記録の計画 ID の計画が無いか、計画の `endpoint_token` が記録の `token` と違う |
+| コミットの前に終わった開始（取り残し）と、消したチェックアウトの記録 | `ndf lanes start` の `_sweep_plan_records` | 「計画の接続先の記録」の「記録の回収」の表 |
 
-片付けは、今のチェックアウトの記録だけを消す。記録のメインディレクトリのパスが無いことや、`st_dev` が変わったことだけでは消さない。チェックアウトを同じファイルシステムの中で移したときと、再マウントで `st_dev` が変わったときも、`checkout_match` が `moved` と判定し、計画が進行中なら記録を残す。別のチェックアウトの記録（`other`）は、そのチェックアウトの計画の保存先を読まないと有効かを確かめられないので、消さない。別のチェックアウトの記録を消せるのは、そのチェックアウトで打たれた `ndf lanes start` の片付けか、計画の終わりの処理だけである。チェックアウトごと消した場合は、記録が残る。残った記録は本人だけが読めるファイルで、ほかの記録と同じ保護の下にある
-
-計画の記録を片付けるコマンドは、設計書の「設計の結果」で「計画の片付け」とだけ書かれている。今のコードでは場所を確かめられなかった（`grep -rn "record_dir(" plugins/ndf/src/ndf` で、`.ndf/parallel/<計画>/` を消す処理は見つからない）。そのため、片付けのコマンドには頼らず、上の表の 4 つの経路で消す。`_sweep_orphan_endpoints` は、`plans` のディレクトリを 1 回読み、記録ごとに小さな JSON を読むだけで、プロセスを起動しない。打つのは計画の開始のときだけである。
+計画の記録を片付けるコマンドは、設計書の「設計の結果」で「計画の片付け」とだけ書かれている。今のコードでは場所を確かめられなかった（`grep -rn "record_dir(" plugins/ndf/src/ndf` で、`.ndf/parallel/<計画>/` を消す処理は見つからない）。そのため、片付けのコマンドには頼らず、上の表の 4 つの経路で消す。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_fix_plan_endpoint` | 記録が無く、`REDMINE_URL` が無い・形に合わない・設定の `url` と違う | 利用者の環境 | 関数の中 | 止める（`model.Refused`） | 入力元と条件の名前、表示用の形。`stopped` | 記録も計画の状態も変えない。直して打ち直せる |
-| `_fix_plan_endpoint` | 記録があり、`REDMINE_URL` が記録と違う | 別の接続先のシェル | 関数の中 | 止める | 両方の表示用の形と「別の計画として始める」案内 | 同上 |
-| `_fix_plan_endpoint` | `KeyFileError` | 保存先の階層か記録が確かめに外れる | `open_private`・`read_plan_endpoint` | 止める。記録を消しも上書きもしない | 下の「読めない記録の直し方」の原因ごとの案内 | 計画の状態を変える前に止まる |
-| `_fix_plan_endpoint` | 区間の中のトランザクションが例外 | 計画の状態の変更の失敗 | 区間の `except` | この呼び出しが書いた記録を消し、例外をそのまま返す | 元の例外の文 | 前からの有効な記録は書き直していないので残る |
-| `_fix_plan_endpoint`・`_plan_endpoint` | 別のチェックアウトの記録 | 同じ保存キーの記録の `checkout_match` が `other` | `checkout_match` | 止める。記録を消しも上書きもしない | 下の「読めない記録の直し方」の「別のチェックアウトの記録」の案内 | 計画の状態を変える前に止まる |
-| `_cmd_run` | 記録が無い | この変更より前に始めた計画、片付けた計画、開始がコミットの前に終わった計画（記録の `token` が計画の `endpoint_token` と違う） | 関数の先頭 | 耐久ワークフローを起動せずに止まる。環境変数のキーがあっても同じ | 「この計画は接続先を記録していない。`REDMINE_URL` を設定して `ndf lanes start --resume <計画>` を打つ」。`stopped`（`cause.kind` は `work_stopped`、`metrics.outcome` は `endpoint_unrecorded`） | `--resume` が記録を書き、その後処理が見守りプロセスを起動する。利用者が `run` を打ち直す必要は無い |
-| `_cmd_run` | 記録が読めない | 記録の権限・ACL・JSON の破損 | 関数の先頭 | 同上 | `--resume` は案内しない。下の「読めない記録の直し方」の原因ごとの案内。`stopped`（同上） | 直した後に `ndf lanes run` か、次の `ndf lanes` のコマンドで見守りプロセスが起動する |
+| `_fix_plan_endpoint` | 有効な記録が無く、`REDMINE_URL` が無い・形に合わない・設定の `url` と違う | 利用者の環境 | 関数の中 | 止める（`model.Refused`） | 入力元と条件の名前、表示用の形。`stopped` | 記録も計画の状態も変えない。直して打ち直せる |
+| `_fix_plan_endpoint` | 有効な記録があり、`REDMINE_URL` が記録と違う | 別の接続先のシェル | 関数の中 | 止める | 両方の表示用の形と「別の計画として始める」案内 | 同上 |
+| `_fix_plan_endpoint` | `KeyFileError` か `Ambiguous` | 保存先の階層か記録が確かめに外れる、今のチェックアウトの記録を 1 つに決められない | `open_private`・`read_plan_records`・`own_record` | 止める。記録を消しも上書きもしない | 下の「読めない記録の直し方」の原因ごとの案内 | 計画の状態を変える前に止まる |
+| `_fix_plan_endpoint` | 区間の中の例外 | 計画の状態の変更かコミットの失敗 | 区間の `except` | 上の「例外で終わったとき」のとおり、読み直した `endpoint_token` で記録を残すか消すかを決め、例外をそのまま返す | 元の例外の文 | 前からの有効な記録は書き直していないので残る |
+| `_cmd_run` | 記録が無い | この変更より前に始めた計画、片付けた計画、開始がコミットの前に終わった計画（記録の `token` が計画の `endpoint_token` と違う） | 関数の先頭 | 耐久ワークフローを起動せずに止まる。環境変数のキーがあっても同じ | 「この計画は接続先を記録していない。接続先を、下の「接続先の渡し方」のとおり環境変数 `REDMINE_URL` に設定してから `ndf lanes start --resume <計画>` を打つ」。`stopped`（`cause.kind` は `work_stopped`、`metrics.outcome` は `endpoint_unrecorded`） | `--resume` が記録を書き、その後処理が見守りプロセスを起動する。利用者が `run` を打ち直す必要は無い |
+| `_cmd_run` | 記録が読めない | 記録の権限・ACL・JSON の破損・今のチェックアウトの記録を 1 つに決められない | 関数の先頭 | 同上 | `--resume` は案内しない。下の「読めない記録の直し方」の原因ごとの案内。`stopped`（同上） | 直した後に `ndf lanes run` か、次の `ndf lanes` のコマンドで見守りプロセスが起動する |
 | `_ensure_keeper`・`_cmd_wait` | 同上 | 同上 | `_keeper_allowed` | 見守りプロセスを起動しない | 同じ案内を `warnings` に足す | 同上 |
 
 記録の欠落と読み取りの拒否は、キーの有無より先に、Redmine を使う入口（耐久ワークフローの起動とレーンの起動）で止める。`held_key` は環境変数のキーを使いうるし、`no_key_reason` は計画の記録の理由を知らない。キーを読む所まで進めると、利用者にはキーの再登録か `REDMINE_URL` の不足が案内され、計画の記録を直せば続くことが伝わらないためである。
 
-読めない記録の直し方: 記録が保護の条件に外れたときは、開始の側も同じ確かめで止まる。そのため、`--resume` を案内しても直らない。原因ごとに次のように案内し、どの場合も記録を NDF が消したり上書きしたりしない。古い接続先は、利用者が直した記録から読める。
+接続先の渡し方: 接続先の URL はベースパスにトークンを含みうるので、案内では URL をコマンドの行に書かせない。`REDMINE_URL=<接続先> ndf …` の形で打つと、シェルの履歴に URL が残るためである。案内は、環境変数の名前 `REDMINE_URL` と、履歴に残さずに設定する手順（`read -rs REDMINE_URL && export REDMINE_URL` を打ち、URL を貼り付けて Enter を押す）を示し、その後に打つコマンドを `ndf lanes start --resume <計画>` のように URL を含まない形で示す。
+
+読めない記録の直し方: 記録が保護の条件に外れたときは、開始の側も同じ確かめで止まる。そのため、`--resume` を案内しても直らない。原因ごとに次のように案内し、どの場合も記録を NDF が消したり上書きしたりしない。案内の文に、記録の本文と接続先の URL は出さない（「計画の接続先の記録」の「内部のデータと定数」）。
 
 | 原因 | 案内 | 直した後 |
 | --- | --- | --- |
 | 権限が広い・持ち主が違う | 外れたパスと条件と直すコマンド（例: `chmod 600 <記録のパス>`） | 同じ記録をそのまま使う |
 | ACL がある・確かめられない | ACL の用途を確かめてから外すよう案内する（外すコマンドは出さない） | 同じ記録をそのまま使う |
-| 別のチェックアウトの記録（`checkout_match` が `other`） | 記録の `main_dir` と今のメインディレクトリを示す。記録の `main_dir` のチェックアウトがもう無いか、今のチェックアウトをそこから移して再マウントした場合は、記録を本人だけが読める別の名前へ移してから `REDMINE_URL=<計画を始めた時の接続先> ndf lanes start --resume <計画>` を打つよう案内する | `--resume` で書き直した記録を使う |
-| JSON が壊れている・項目が欠けている・接続先が形に合わない | 記録のパスを示し、エディタで `PlanRecord` の形に直すか、計画を始めた時の接続先が分かっていれば、記録を本人だけが読める別の名前へ移してから `REDMINE_URL=<その接続先> ndf lanes start --resume <計画>` を打つよう案内する | 直した記録か、`--resume` で書き直した記録を使う |
+| 今のチェックアウトの記録を 1 つに決められない（`Ambiguous`） | 記録のパスと、候補の記録の `main_dir`・`seen_at` を示す。今のチェックアウトのものでない記録をエディタで消すか、ファイルを本人だけが読める別の名前へ移してから、「接続先の渡し方」のとおり `REDMINE_URL` を設定し、`ndf lanes start --resume <計画>` を打つよう案内する | 直した記録か、`--resume` で書き直した記録を使う |
+| JSON が壊れている・項目が欠けている・接続先が形に合わない | 記録のパスを示し、エディタで `PlanRecord` の形に直すか、計画を始めた時の接続先が分かっていれば、ファイルを本人だけが読める別の名前へ移してから、「接続先の渡し方」のとおり `REDMINE_URL` を設定し、`ndf lanes start --resume <計画>` を打つよう案内する | 直した記録か、`--resume` で書き直した記録を使う |
 
 ### 分岐の条件と結果
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `_fix_plan_endpoint` | 管理先が Redmine でない | 何もしない。`REDMINE_URL` を記録しない |
-| `_fix_plan_endpoint` | 有効な記録が無い（計画の有無によらない）・`REDMINE_URL` が確かめを通る | シェルの値と新しい `token` をトランザクションの前に書き、トランザクションが同じ `token` を計画の状態に書く |
-| `_fix_plan_endpoint` | 有効な記録がある・`REDMINE_URL` 無し | 記録の値で進む |
-| `_fix_plan_endpoint` | 有効な記録がある・`REDMINE_URL` が同じ形 | 記録の値で進む |
+| `_fix_plan_endpoint` | 有効な記録が無い（計画の有無によらない）・`REDMINE_URL` が確かめを通る | シェルの値と新しい `token` をトランザクションの前に書き、`_cmd_create` が同じ `token` を計画の状態に書く |
+| `_fix_plan_endpoint` | 有効な記録がある・`REDMINE_URL` 無し | 記録の値と `token` で進む。記録は書かない |
+| `_fix_plan_endpoint` | 有効な記録がある・`REDMINE_URL` が同じ形 | 同上 |
 | `_fix_plan_endpoint` | 有効な記録がある・`REDMINE_URL` が違う形 | 止まる |
-| `_fix_plan_endpoint` | 記録が読めないか、`checkout_match` が `other` | 止まる（記録を変えない） |
+| `_fix_plan_endpoint` | 記録が読めないか、`Ambiguous` | 止まる（記録を変えない） |
 | `_cmd_run`・`_keeper_allowed` | `_plan_endpoint` が「ある」 | 記録の値で続ける |
 | `_cmd_run`・`_keeper_allowed` | `_plan_endpoint` が「無い」か「読めない」 | 耐久ワークフローも見守りプロセスも起動しない |
 
@@ -812,20 +848,22 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| `ndf lanes start` と、見守りプロセスの起動し直し・別の `ndf lanes` コマンドの `_ensure_keeper`・`ndf lanes wait`・前景の `ndf lanes run` | 記録 | `_cmd_run` と `_keeper_allowed` も `_plan_endpoint` で `plan_lock` を取ってから読む。`start` が書いている途中の記録は読まない | `start` が先なら記録の値で起動する。`_cmd_run` が先で記録が無ければ、耐久ワークフローを起動せずに止まり、見守りプロセスも終わる。後から `start --resume` が記録を書き、その後処理が見守りプロセスを起動するので、利用者は再開を打ち直さない |
+| `ndf lanes start` と、見守りプロセスの起動し直し・別の `ndf lanes` コマンドの `_ensure_keeper`・`ndf lanes wait`・前景の `ndf lanes run` | 記録 | `_cmd_run` と `_keeper_allowed` も `plan_endpoint` で `plan_lock` を取ってから読む。`start` が書いている途中の記録は読まない | `start` が先なら記録の値で起動する。`_cmd_run` が先で記録が無ければ、耐久ワークフローを起動せずに止まり、見守りプロセスも終わる。後から `start --resume` が記録を書き、その後処理が見守りプロセスを起動するので、利用者は再開を打ち直さない |
 | 耐久ワークフローの終わりと、別の `_ensure_keeper` | 記録 | どちらも `_drop_finished_endpoint` で `plan_lock` を取る | 先に消した側の後は、もう一方が記録の無いことを確かめて何もしない |
-| `_sweep_orphan_endpoints` と、同じ計画の開始 | 記録 | 記録ごとに `plan_lock` を取り、記録が有効でないことを区間の中で確かめ直す | 開始が先にコミットすれば `endpoint_token` が一致するので消さない |
+| `_sweep_plan_records` と、別の計画の開始・耐久ワークフロー | 記録 | 片付けは `plan_lock(wait=False)` で取れたファイルだけを扱う | 取れなかったファイルは次の片付けで扱う。開始は、開始する計画と関係の無いロックを待たない |
+| `_sweep_plan_records` と、同じ計画の開始 | 記録 | 片付けは開始する計画の保存キーのファイルを扱わない。ほかのプロセスの開始とは、`plan_lock` の区間の中で記録が有効でないことを確かめ直す | 開始が先にコミットすれば `endpoint_token` が一致するので消さない |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_fix_plan_endpoint` | 新しい計画で、コミットの後に記録があり、記録の `token` と計画の `endpoint_token` が同じ | 新しい計画で、記録だけがあり計画が無い状態から、別の `REDMINE_URL` で決め直す（コミットの前の強制終了）。既存の計画に記録の無い状態で、差し替えたトランザクションがコミットの前に例外を出すと記録が残らない。既存の計画の再開でコミットの直後に中断したとき（差し替えた区間の終わりで例外を出す）、記録が有効のまま残り、`_plan_endpoint` が「ある」を返す。同じ名前の計画に別の計画のファイルを渡した開始が断られると、記録が有効にならない。同じ計画のファイルを渡した `start` も、記録があれば再開として扱う | 並べた 2 つの `start` の後の側が違う接続先で止まる。記録の書き込みの失敗で、計画の状態が変わらない（新しい計画）。状態の変更の失敗で、作った記録が残らない。記録が読めないと、記録を変えずに原因ごとの案内で止まる。GitHub Issues のリポジトリで記録しない |
-| 保存キーとチェックアウトの識別 | 同じメインディレクトリと計画 ID で同じ値 | 同じ計画 ID と別のメインディレクトリで別の値。差し替えた `os.fstat` で `st_dev` だけを変えても同じ保存キーで記録を読み、記録の `dev` が書き直される。`--separate-git-dir` で管理ディレクトリを同じ親の下に置いた 2 つのチェックアウトで、保存キーが別になる | `.ndf/var/checkout-id` を書き換えても保存キーが変わらない |
-| `_cmd_run` | 別の `REDMINE_URL` のシェルから打っても記録の値を使う | 計画が完了で正常に終わると記録が消え、`cancel_failed` では残る | 記録が無いと、環境変数のキーがあっても耐久ワークフローを起動せず、結果 JSON の `metrics.outcome` が `endpoint_unrecorded` で案内に `--resume` がある。記録が読めないと、案内に `--resume` が無く原因ごとの直し方がある |
+| `_fix_plan_endpoint` | 新しい計画で、コミットの後に記録があり、記録の `token` と計画の `endpoint_token` が同じ。記録の無い既存の計画を `--resume` で再開すると、`resume_plan` の経路でも計画の状態に `endpoint_token` が書かれ、`_plan_endpoint` が「ある」を返す | 有効な記録のある再開で、記録のファイルが書き直されない（`seen_at` が今日なら更新時刻も変わらない）。新しい計画で、記録だけがあり計画が無い状態から、別の `REDMINE_URL` で決め直す（コミットの前の強制終了）。既存の計画に記録の無い状態で、差し替えたトランザクションがコミットの前に例外を出すと記録が残らない。差し替えたコミットが、計画の状態を書いた後に例外を出すと、記録が有効のまま残り、`_plan_endpoint` が「ある」を返す。読み直しの接続を失敗させると記録が残る。同じ名前の計画に別の計画のファイルを渡した開始が断られると、記録が有効にならない。同じ計画のファイルを渡した `start` も、記録があれば再開として扱う | 並べた 2 つの `start` の後の側が違う接続先で止まる。記録の書き込みの失敗で、計画の状態が変わらない（新しい計画）。記録が読めないと、記録を変えずに原因ごとの案内で止まる。GitHub Issues のリポジトリで記録しない |
+| 保存キーとチェックアウトの識別 | 同じメインディレクトリと計画 ID で同じ値 | 同じ計画 ID と別のメインディレクトリで別の値。差し替えた `os.fstat` で `st_dev` だけを変えても同じ保存キーで記録を読み、記録の `dev` が書き直される。`--separate-git-dir` で管理ディレクトリを同じ親の下に置いた 2 つのチェックアウトで、保存キーが別になる。同じ保存キーに別のチェックアウトの記録があっても、計画を始められ、両方の記録が残る | `.ndf/var/checkout-id` を書き換えても保存キーが変わらない |
+| `_cmd_run` | 別の `REDMINE_URL` のシェルから打っても記録の値を使う | 計画が完了で正常に終わると記録が消え、`cancel_failed` では残る | 記録が無いと、環境変数のキーがあっても耐久ワークフローを起動せず、結果 JSON の `metrics.outcome` が `endpoint_unrecorded` で案内に `--resume` がある。案内の文に `REDMINE_URL=` の形のコマンドが無い。記録が読めないと、案内に `--resume` が無く原因ごとの直し方がある |
 | `keep.run` | — | — | 差し替えた耐久ワークフローの出力に、`_cmd_run` が実際に返す結果 JSON を流すと、`_read_outcome` が `endpoint_unrecorded` を読み、起動し直さずに見守りを終える |
 | `_ensure_keeper`・`_cmd_wait` | 記録があれば今のとおり見守りプロセスを起動する | 見守りプロセスが動かず、終わった計画のレーンの行がすべて終わりの状態なら記録を消す（`_ensure_keeper`） | 記録が無ければ、どちらも差し替えた `keep.ensure` を呼ばず、`warnings` に案内がある。記録が読めないとき、`_cmd_wait` の `warnings` に `--resume` の文（`KEEPER_DOWN` を含む）が無く、原因ごとの直し方がある |
-| `_sweep_orphan_endpoints` | 計画の無い記録と、`token` が計画の `endpoint_token` と違う記録を消す | 有効な記録と、別のチェックアウトの記録は消さない。チェックアウトを移した後（記録のパスが無い）も、`st_dev` が変わった後も、進行中の計画の記録を消さない | 読めない記録を消さない |
+| `_drop_finished_endpoint` | 終わった計画の今のチェックアウトの記録を消す | 同じ保存キーに別のチェックアウトの進行中の記録があると、その記録が残る | `token` が計画の `endpoint_token` と違う記録を消さない |
+| `_sweep_plan_records` | 計画の無い記録と、`token` が計画の `endpoint_token` と違う今のチェックアウトの記録を消す。元のパスに無く、`seen_at` から保持期間を過ぎた別のチェックアウトの記録を消す | 間隔が過ぎていなければ `plans` を読まない（差し替えた `os.scandir` が呼ばれない）。差し替えた `fcntl.flock` が別の計画のファイルで `BlockingIOError` を出すと、待たずにそのファイルを飛ばし、開始が続く。チェックアウトを移した後（記録のパスが無い）も、`st_dev` が変わった後も、保持期間の中なら記録を消さない | 読めない記録を消さない |
 | `_cmd_stop` | 中止の状態を確定しても記録を消さない | — | — |
 
 ## レーンの起動の値
@@ -888,11 +926,11 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 - `--plan-store-key` の受け取り: `relay/cli.py` の `_parser` の `spawn` のパーサーに `--plan-store-key` を足し、`OWN_OPTIONS["spawn"]` にも足す。`--launch-values` と同じく、足さないと `_split_claude_args` が未登録のオプションの手前に `--` を挿入し、保存キーが Claude Code の引数へ回る
 - 渡された保存キーの確かめ: 受け取った側は、起動先のリポジトリの設定に `url` があるかによらず、次をすべて確かめる。どれかに外れれば、要求を書かずに「計画の記録が起動対象と違う」で止まる
   1. 保存キーが 16 進 64 文字の形である
-  2. `read_plan_endpoint` で読んだ記録の `plan_name` が、引数の `--plan` と同じである
+  2. `read_plan_records` で読んだ記録の `plan_name` が、引数の `--plan` と同じである
   3. 記録の `checkout_match` が、起動先のメインディレクトリ（`tracker.redmine_main` が求めた値）の `checkout_ident` に対して `same` か `moved` である
   4. 設定に `url` があれば、記録の接続先とそろえた形が同じである
 
-  計画 ID は保存キーに含まれ、`read_plan_endpoint` が記録の項目と保存キーの一致を確かめる。そのため、ほかの計画やほかのチェックアウトの保存キーを渡しても、2 と 3 で外れる
+  計画 ID は保存キーに含まれ、`read_plan_records` が記録の項目と保存キーの一致を確かめる。そのため、ほかの計画やほかのチェックアウトの保存キーを渡しても、2 と 3 で外れる
 
 識別子の形と扱い: 識別子は `<ハブの保存キー 16 桁の 16 進>-<time.time_ns() の 20 桁>-<secrets.token_hex(8) の 16 桁>` で、`LAUNCH_IDENT` の正規表現に完全に一致するものだけを受け付ける。ハブの要求の保存先は信頼しないので、`peek`・`take`・`drop`・`bind` は最初に形を確かめ、外れればファイルに触れずに「識別子の形が違う」で断る。続けて、識別子の中のハブの保存キーが、呼び出し元が別に渡した保存キーと同じかを確かめ、違えばファイルに触れずに「別のハブの識別子」で断る。渡す保存キーは、ハブ（照合・失敗時の削除）では処理しているハブの状態ディレクトリから、`ndf relay run`（取り出し）では自分の状態の保存先から、要求元（削除）では要求を書いたハブの状態ディレクトリから、それぞれ `hub_store_key` で求める。識別子の中の値だけで選ぶと、要求の保存先を書き換えられる別の利用者が、同じ起動対象を持つ別のハブの識別子を指定して、そのハブの接続先を先に取り出させたり消させたりできるためである。ディレクトリは、確かめた保存キーで決める。開くのは、`open_private` で開いた `launch/<ハブの保存キー>` の記述子を基準にした `<識別子>.json` と `<識別子>.taken` だけで、パスの文字列では開かない。消す前には `os.stat(名前, dir_fd=…, follow_symlinks=False)` で、持ち主が自分の通常のファイルかを確かめ、外れれば消さない。形の確かめと持ち主の確かめは、起動の値のファイル以外を動かさないための防ぎである。その要求がファイルを消してよいかは別に決める（下の「照合に失敗した要求の扱い」）。
 
@@ -1098,7 +1136,7 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 
 分け方の理由: 文書の変更で、関数を持たない。`plugins/ndf/skills/development-workflow/references/issue-trackers.md` のセクション 1「課題管理ツールの決め方と接続」に、次の 3 つを書く。
 
-- キーの置き方: `REDMINE_URL=<接続先> ndf tickets key set` に標準入力で渡す。確かめは `ndf tickets key status`、消すのは `remove`
+- キーの置き方: 接続先を、履歴に残さない手順（`read -rs REDMINE_URL && export REDMINE_URL`）で環境変数 `REDMINE_URL` に設定し、`ndf tickets key set` にキーを標準入力で渡す。確かめは `ndf tickets key status`、消すのは `remove`
 - 工程を進められる会話と実行: キーのファイルを置けば、ラッパーの会話・レーン・耐久ワークフロー・人のいない実行で進められる。NDF が起動した AI は接続しない
 - Factory との取り決め: 設計書の決定 7 の 3 つの箇条。あわせて、Factory の実行ジョブは未登録の接続先にキーを置くだけで、登録済みのキーの置き換え（`set --replace`）と削除（`remove`）は断られ、利用者本人が打つこと
 
