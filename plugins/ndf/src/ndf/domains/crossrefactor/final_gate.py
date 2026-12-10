@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -26,6 +27,8 @@ CI_WAIT_POLICY = "test-run.ci-wait"
 CHECK_WAIT_POLICY = "test-triage.check-wait"
 # GitHub が衝突をまだ計算しているときに読み直す回数
 RECHECK_READS = 3
+# 周ごとに CI を待つ前に標準エラーへ出す 1 行（#4716）
+_WAITING = "最終ゲート: PR #{pr} の HEAD {sha} の CI を待つ（{round} 周目）"
 
 
 class GateStopped(Exception):
@@ -187,6 +190,8 @@ def run_gate(
     port = ci_port if ci_port is not None else CiPort()
     for round_no in range(cfg.max_fix + 1):  # noqa: NDF201 上限: 最終ゲートの周は cfg.max_fix + 1 回まで
         sha = send(g, cfg.branch)
+        # 待ちの途中でステップの上限に打ち切られても、何を待っていたかがログに残るように、待つ前に出す（#4716）
+        print(_WAITING.format(pr=cfg.pr, sha=sha, round=round_no + 1), file=sys.stderr, flush=True)
         ensure_mergeable(hub, cfg.pr, sleep)
         watched = port.wait(hub, sha, cfg)
         kind = watched.cause(cfg.tests)
