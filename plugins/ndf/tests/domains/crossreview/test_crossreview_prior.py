@@ -150,8 +150,8 @@ def _run_with(capsys, monkeypatch, fake: Fake, wt: Path, base: str = "origin/mai
 
 def test_converged_review_runs_again_when_the_merge_base_moves(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """PR 3944 の r1-10・r2-1: 比較基点は `--base` の名前でなく merge-base の SHA で比べる。同じ名前でも参照先が動いて
-    merge-base が変われば、同じ head でも前回の収束を返さず回し直す。比較元が head まで進み PR が開いていなければ、前のラウンドが
-    差し引いた変更が差分に戻るので、前の head を起点にせず全差分を読む（PR 5577 の r3-1）。"""
+    merge-base が変われば、同じ head でも前回の収束を返さず回し直す。前のラウンドは比較元がマージ先そのもので、マージ先から何も
+    差し引いていないので、比較元が head まで進んでも差分に戻る変更は無く、前の head を起点にする（PR 5577 の r4-3）。"""
     state_dir = tmp_path / "st"
     sh(wt, "push", "-q", "origin", "origin/main:refs/heads/stack")
     _run_with(capsys, monkeypatch, Fake(state_dir, {"codex": [[]], "kiro": [[]]}), wt, "stack")
@@ -164,7 +164,7 @@ def test_converged_review_runs_again_when_the_merge_base_moves(wt: Path, tmp_pat
     assert sorted(moved.calls) == ["codex", "kiro"]
     rounds = _state(state_dir)["rounds"]
     assert rounds[0]["base"] != rounds[1]["base"] == sh(wt, "rev-parse", "HEAD").strip()
-    assert [r["scope"] for r in rounds] == ["full", "full"]
+    assert [r["scope"] for r in rounds] == ["full", "since"]
 
 
 def test_reviewer_who_did_not_read_the_full_diff_reads_it_again(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

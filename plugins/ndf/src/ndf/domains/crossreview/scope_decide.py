@@ -347,8 +347,14 @@ def restored(record: Mapping[str, Any], basis: Basis) -> bool | tuple[str, str]:
     head が進むと merge-base も変わるので、一致では照らさない。前のラウンドが差し引いた変更の終わり（`_end_of`）が、今回の全差分が
     除く範囲の終わりの祖先なら戻らない。今回の終わりは、差し引かない（merge-base が head で PR が閉じている）なら比較基点、ほかは
     merge-base である。マージ先をリベースして merge-base が前へ戻ると、前に差し引いた変更が戻る。`basis.target_base` の無い起動
-    （確かめない）は戻らないとみなす。"""
+    （確かめない）は戻らないとみなす。
+
+    `TARGET_BASE` の無い記録は、差し引いたとしても当時の merge-base まで（マージ先が先へ進むだけなら、今の merge-base の祖先）
+    なので、今回も merge-base まで差し引くなら戻らない。今回が差し引かない（PR が閉じて merge-base が head）ときだけ、差し引か
+    なかったと決められなければ戻るとみなす（PR 5577 の r4-2）。"""
     if basis.target_base is None:
+        return False
+    if TARGET_BASE not in record and basis.opened is not False:
         return False
     end = _end_of(record, basis.target_base)
     if end is None:
