@@ -301,10 +301,11 @@ def _schema_validator(rel: str) -> Draft202012Validator:
 
 def schema_errors(instance: Any, rel: str) -> list[str]:
     """`instance` を `contracts/<rel>` のスキーマで確かめ、誤りを `<場所>: <理由>` の並びで返す。空なら合う。"""
-    return _errors(_schema_validator(rel), instance)
+    return validator_errors(_schema_validator(rel), instance)
 
 
-def _errors(validator: Draft202012Validator, instance: Any) -> list[str]:
+def validator_errors(validator: Draft202012Validator, instance: Any) -> list[str]:
+    """`instance` を `validator` で確かめ、誤りを `<場所>: <理由>` の並び（昇順）で返す。空なら合う。"""
     found = sorted(("/".join(str(p) for p in e.absolute_path) or "(最上位)", e.message) for e in validator.iter_errors(instance))
     return [f"{where}: {message}" for where, message in found]
 
@@ -335,7 +336,7 @@ def require_schema(instance: Any, rel: str, error_cls: type[ContractError], labe
 def require_shipped(instance: Any, rel: str, error_cls: type[ContractError], label: str) -> None:
     """`require_schema` と同じだが、プラグインのスキーマ自体は確かめ直さない（CI が確かめる。短い間に何度も起動する子が使う）。"""
     with raised_as(error_cls):
-        errs = _errors(_shipped_validator(rel), instance)
+        errs = validator_errors(_shipped_validator(rel), instance)
     _refuse(errs, error_cls, label)
 
 

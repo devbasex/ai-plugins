@@ -5,7 +5,7 @@
   "description": "contracts/workflow/progress.json の形。状態の語が表の中で食い違わないこと（from・state が row_states にあるなど）は、読み手（ndf.progress.model）が確かめる",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "summary", "row_states", "table_states", "terminal", "labels", "actors", "events", "reason_required", "gates", "branch_prefixes"],
+  "required": ["version", "summary", "row_states", "table_states", "terminal", "labels", "actors", "events", "payloads", "reason_required", "gates", "branch_prefixes"],
   "properties": {
     "version": {"const": 1},
     "summary": {"type": "string", "minLength": 1},
@@ -38,9 +38,15 @@
           "state": {
             "description": "事象の後の状態。配列なら、下書きがそのどれかを持つ。無ければ状態を変えない",
             "oneOf": [{"type": "string"}, {"$ref": "#/$defs/names"}]
-          }
+          },
+          "payload": {"type": "string", "minLength": 1, "description": "事象の中身の形（payloads の名前）。あれば書く前にその形で確かめる。無ければ中身の形を確かめない"}
         }
       }
+    },
+    "payloads": {
+      "type": "object",
+      "description": "事象の中身の形（JSON Schema 2020-12）。名前 → スキーマ。スキーマどうしは #/$defs/<名前> で参照する",
+      "additionalProperties": {"type": "object"}
     },
     "reason_required": {"$ref": "#/$defs/names"},
     "gates": {"type": "object", "additionalProperties": {"type": "string", "minLength": 1}},
