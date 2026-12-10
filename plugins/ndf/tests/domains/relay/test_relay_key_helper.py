@@ -195,10 +195,23 @@ def test_5233_6_file_sha_of_a_missing_settings_file_is_that_of_an_empty_object(t
 
 @pytest.mark.parametrize(
     "content",
-    [b"{broken", b'{"a": "\xff\xfe"}', b'{"a": ' + b"1" * (sys.get_int_max_str_digits() + 1) + b"}"],
-    ids=["broken-json", "not-utf8", "too-many-digits"],
+    [b"{broken", b'{"a": "\xff\xfe"}'],
+    ids=["broken-json", "not-utf8"],
 )
 def test_5233_6_file_sha_of_an_unparsable_settings_file_is_none(tmp_path, content):
     path = tmp_path / "settings.json"
     path.write_bytes(content)
     assert key_helper.file_sha(path) is None
+
+
+def test_5233_6_file_sha_of_a_settings_file_with_too_many_digits_is_none(tmp_path):
+    # 起動時の桁数上限（0 で無効にもできる）に依らないよう、正の上限をテストの中で決めて戻す
+    limit = 640
+    saved = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(limit)
+    try:
+        path = tmp_path / "settings.json"
+        path.write_bytes(b'{"a": ' + b"1" * (limit + 1) + b"}")
+        assert key_helper.file_sha(path) is None
+    finally:
+        sys.set_int_max_str_digits(saved)
