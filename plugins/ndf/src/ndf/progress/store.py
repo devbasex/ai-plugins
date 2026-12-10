@@ -609,29 +609,6 @@ def read(store: Store, body: Callable[[sa.Connection], T], deadline: Optional[fl
     return read_within(store, body, time.monotonic() + limits.seconds(BUSY_TIMEOUT) if deadline is None else deadline)
 
 
-class Deferred:
-    """混雑でこの回は読めなかったことを表す印の型（値は `DEFERRED` の 1 つだけ）。`None` は読めた結果として使われるので分ける。"""
-
-    __slots__ = ()
-
-
-DEFERRED = Deferred()
-
-
-def read_or_defer(call: Callable[[float], T], deadline: float, clock: Callable[[], float]) -> T | Deferred:
-    """待ちの中の読み `call(読みの期限)` を打つ。受けた時点が待ちの期限 `deadline` より前の `StoreBusy` は `DEFERRED` にする（#5550 の決定 2）。
-
-    読みの期限は今と `deadline` のそれぞれに `progress.busy-timeout` を足した早いほう。期限を過ぎて受けた `StoreBusy` と
-    ほかの例外はそのまま外へ出す。`call` の戻り値は `None` を含めてそのまま返す。"""
-    busy = limits.seconds(BUSY_TIMEOUT)
-    try:
-        return call(min(clock(), deadline) + busy)
-    except StoreBusy:
-        if clock() < deadline:
-            return DEFERRED
-        raise
-
-
 def budget(url: str, peer_wait: float) -> float:
     """1 回の DB の操作の予算の秒。PostgreSQL は接続 2 本ぶんの接続の待ちの上限（ホストの数 × 2 秒）を足す。"""
     # 複数のホストを並べた URL は SQLAlchemy の解析が断るので、backend は接頭辞で見分ける

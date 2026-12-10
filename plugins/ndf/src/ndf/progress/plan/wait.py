@@ -15,7 +15,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from ndf.contracts import limits
-from ndf.progress import lane, model, store
+from ndf.progress import lane, model, store_defer
 from ndf.progress import plan as table
 from ndf.progress.plan import wait_decide
 from ndf.progress.plan.wait_decide import Seen
@@ -48,8 +48,8 @@ def wait(
     deadline = clock() + seconds
     flag = keeper_known
     while True:
-        seen = store.read_or_defer(read, deadline, clock)
-        if isinstance(seen, store.Deferred):
+        seen = store_defer.read_or_defer(read, deadline, clock)
+        if isinstance(seen, store_defer.Deferred):
             sleep(min(interval, max(0.0, deadline - clock())))
             continue
         warn, after = wait_decide.keeper_step(seen.keeper, flag)

@@ -12,7 +12,7 @@ from plan_cli_calls import run_cli as _cli
 from plan_cli_calls import write_plan_file as _plan_file
 
 from ndf.contracts import limits
-from ndf.progress import lane, plan, store
+from ndf.progress import lane, plan, store, store_defer
 from ndf.progress.plan import keep, wait, wait_decide
 from ndf.progress.plan.wait_decide import Seen
 from plan_decls import REPO, decl, doc
@@ -281,15 +281,15 @@ def _busy():
 
 def test_read_or_defer_returns_the_value_and_none_as_it_is():
     clock = _Clock()
-    assert store.read_or_defer(lambda _d: 7, 10, clock) == 7
-    assert store.read_or_defer(lambda _d: None, 10, clock) is None
+    assert store_defer.read_or_defer(lambda _d: 7, 10, clock) == 7
+    assert store_defer.read_or_defer(lambda _d: None, 10, clock) is None
 
 
 def test_read_or_defer_defers_a_busy_read_before_the_deadline():
     def call(_d):
         raise _busy()
 
-    assert store.read_or_defer(call, 10, _Clock(5)) is store.DEFERRED
+    assert store_defer.read_or_defer(call, 10, _Clock(5)) is store_defer.DEFERRED
 
 
 def test_read_or_defer_raises_a_busy_read_received_after_the_deadline_even_if_it_started_before():
@@ -300,15 +300,17 @@ def test_read_or_defer_raises_a_busy_read_received_after_the_deadline_even_if_it
         raise _busy()
 
     with pytest.raises(store.StoreBusy):
-        store.read_or_defer(call, 10, clock)
+        store_defer.read_or_defer(call, 10, clock)
 
 
-def test_read_or_defer_passes_a_read_deadline_capped_at_the_wait_deadline_plus_the_busy_timeout():
+def test_read_or_defer_passes_a_read_deadline_capped_at_the_wait_deadline_plus_the_busy_timeout(monkeypatch):
+    """読みの期限は、差し替えた時計でなく store.read が比べる time.monotonic() の時刻で渡す。"""
     busy = limits.seconds(store.BUSY_TIMEOUT)
+    monkeypatch.setattr(store_defer.time, "monotonic", lambda: 1000.0)
     got: list[float] = []
-    store.read_or_defer(got.append, 10, _Clock(0))
-    store.read_or_defer(got.append, 10, _Clock(25))
-    assert got == [busy, 10 + busy]
+    store_defer.read_or_defer(got.append, 10, _Clock(0))
+    store_defer.read_or_defer(got.append, 10, _Clock(25))
+    assert got == [1000 + busy, 1000 - 15 + busy]
 
 
 def test_read_or_defer_lets_other_errors_through_before_and_after_the_deadline():
@@ -317,7 +319,7 @@ def test_read_or_defer_lets_other_errors_through_before_and_after_the_deadline()
 
     for now in (0, 20):
         with pytest.raises(ValueError):
-            store.read_or_defer(call, 10, _Clock(now))
+            store_defer.read_or_defer(call, 10, _Clock(now))
 
 
 def test_wait_reads_again_after_a_busy_read_and_returns_the_notice():
