@@ -82,7 +82,7 @@ def got(monkeypatch) -> SimpleNamespace:
         seen.resumed.append(record["round"])
         return seen.resumed_to
 
-    monkeypatch.setattr(drive, "_reusable", lambda run: False)
+    monkeypatch.setattr(drive, "_reusable", lambda run: (False, False))
     monkeypatch.setattr(drive, "_save", lambda run: None)
     monkeypatch.setattr(drive, "_summary", summary)
     monkeypatch.setattr(drive, "_tests_resume", _not_run_last)

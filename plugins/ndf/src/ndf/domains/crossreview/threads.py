@@ -93,12 +93,14 @@ class Port(Protocol):
 
 class ReadPr(NamedTuple):
     """スレッドと同じ応答から実際に読んだ PR。`ident` は `<所有者>/<リポジトリ>#<番号>`、`branch`・`head` は head ブランチと
-    その先頭のコミット、`head_repo` は head ブランチのあるリポジトリ（応答に無ければ空）。"""
+    その先頭のコミット、`head_repo` は head ブランチのあるリポジトリ（応答に無ければ空）。`opened` は PR がまだ開いていると
+    応答で確かめたか。"""
 
     ident: str
     branch: str
     head: str
     head_repo: str
+    opened: bool = False
 
 
 class Window(NamedTuple):
@@ -530,7 +532,7 @@ class GitHubPort:
         self._threads: Optional[dict[int, tuple[str, bool]]] = None
         self._base: Optional[str] = None
         # スレッドと同じ応答から読んだ head ブランチ・その先頭・head のリポジトリ
-        self._read: tuple[str, str, str] = ("", "", "")
+        self._read: tuple[str, str, str, bool] = ("", "", "", False)
         # `base` が先に読んだスレッド（次の `open_threads` が 1 回だけ使う）
         self._ahead: Optional[list[prior_decide.Thread]] = None
         # 期限の内でだけ送る口と、その期限（`_within_of`）
@@ -597,7 +599,7 @@ class GitHubPort:
             try:
                 self._ahead = self._listed(window, steady=True)
             except HeadMoved:
-                self._threads, self._read = None, ("", "", "")
+                self._threads, self._read = None, ("", "", "", False)
         if not self._base:
             raise self.errors(f"PR #{self.pr} のマージ先のブランチを読めない（応答に無い）")
         return self._base
@@ -626,8 +628,8 @@ class GitHubPort:
 
     def read_pr(self) -> Optional[ReadPr]:
         """スレッドの一覧と同じ応答から読んだ PR（読んでいないか、応答に head が無ければ None。要求を足さない）。"""
-        branch, head, head_repo = self._read
-        return ReadPr(f"{self.hub.repo}#{self.pr}", branch, head, head_repo) if branch and head else None
+        branch, head, head_repo, opened = self._read
+        return ReadPr(f"{self.hub.repo}#{self.pr}", branch, head, head_repo, opened) if branch and head else None
 
     def changed(self) -> frozenset[str]:
         """PR の変更ファイル（1 回だけ読み、`open_thread` と共有する）。"""
@@ -711,7 +713,7 @@ class GitHubPort:
     def _listed(self, window: Optional[Window], steady: bool) -> list[prior_decide.Thread]:
         """スレッドの一覧を GitHub から読む。`steady` なら、ページの間で head が変わると `HeadMoved`。読んだ PR は読み始めに消し、
         この回に読めたページの値だけを持つ（後続のページで失敗しても最初のページの head は返し、前の回の head は返さない）。"""
-        self._read = ("", "", "")
+        self._read = ("", "", "", False)
         hub = self.hub if window is None else self._within_of(window)
         out = []
         # 読んだ一覧を resolve でも使う（起動の始めに読んだスレッドを書く側で取り直さない。PR 3944 の r6-8）
@@ -784,18 +786,18 @@ class GitHubPort:
         `window.keep` が最初のページの PR を断れば、そのページのスレッドも返さず（本文の確かめの要求を送らない）、後続のページを
         読まない。`steady` なら、途中で head が変われば `HeadMoved`。"""
         after: Optional[str] = None
-        opened: Optional[tuple[str, str, str]] = None
+        first: Optional[tuple[str, str, str, bool]] = None
         while True:
             pull = self._page(after, window)["pullRequest"]
             base, head = target_of(pull)
             fork = pull.get("headRepository")
             head_repo = _text(fork.get("nameWithOwner")) if isinstance(fork, Mapping) else ""
-            self._read = _text(pull.get("headRefName")), head, head_repo
-            if opened is None:
-                self._base, opened = base, self._read
-            elif steady and self._read[:2] != opened[:2]:
+            self._read = _text(pull.get("headRefName")), head, head_repo, pull.get("state") == "OPEN"
+            if first is None:
+                self._base, first = base, self._read
+            elif steady and self._read[:2] != first[:2]:
                 ident = f"{self.hub.repo}#{self.pr}"
-                raise HeadMoved(ReadPr(ident, *opened), ReadPr(ident, *self._read))
+                raise HeadMoved(ReadPr(ident, *first), ReadPr(ident, *self._read))
             if after is None and window is not None and not window.keep(self.read_pr()):
                 return
             page = pull["reviewThreads"]
@@ -839,7 +841,7 @@ FILES_PAGE = 100
 # 一覧を読み切るページの上限の方針
 LIST_PAGES = "github.list-pages"
 THREADS_QUERY = """query($owner:String!,$name:String!,$pr:Int!,$after:String){repository(owner:$owner,name:$name){
-pullRequest(number:$pr){baseRefName headRefName headRefOid headRepository{nameWithOwner} reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor}
+pullRequest(number:$pr){state baseRefName headRefName headRefOid headRepository{nameWithOwner} reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor}
 nodes{id isResolved path line comments(first:1){nodes{databaseId body author{login}}}
 replies:comments(last:20){nodes{databaseId body author{login}}}}}}}}"""
 # 行の位置の誤りの理由（1 件ずつなら書ける。`pull_request_review_thread.path` の `could not be resolved` を含む）

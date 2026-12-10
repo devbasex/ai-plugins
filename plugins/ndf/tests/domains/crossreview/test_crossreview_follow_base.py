@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from ndf.adapters import git, git_merge
-from ndf.domains.crossreview import changes, leftover_decide, reviewed_pr, threads
+from ndf.domains.crossreview import changes, leftover_decide, reviewed_pr, reviewing, threads
 
 from ._repos import BRANCH, Repos, commit, sh
 from .test_crossreview_run import PR, Fake, Recording, _push_to_pr, _run, _state
@@ -355,3 +356,42 @@ def test_issue_4850_17_a_git_without_merge_tree_stops(repos: Repos) -> None:
     g = git.Git.offline(repos.other)
     with pytest.raises(git.GitError, match="2.38"):
         git_merge.merged_tree(g, "HEAD", "nosuch")
+
+
+def test_a_fast_forward_of_the_target_is_left_out_only_while_the_pr_is_open(repos: Repos) -> None:
+    """起点の後にコミットを足さずマージ先を fast-forward でマージした直後は、PR が開いていれば差分が空になる。開いていると
+    確かめていなければ、マージ先へ入った後の読み直しと見分けられないので `<起点>..<HEAD>` のまま（#4721 の決定 2）。"""
+    g = git.Git.offline(repos.other)
+    start = sh(repos.other, "rev-parse", "HEAD").strip()
+    head = commit(repos.other, "mine.txt", "main の変更\n", "main")
+    assert "mine.txt" in changes.merged_since(g, start, head, head).text
+    opened = changes.merged_since(g, start, head, head, opened=True)
+    assert opened.text == "" and opened.tree is not None
+
+
+@pytest.mark.parametrize(("read", "expect"), [(True, True), (False, False), (None, False)])
+def test_the_round_diff_tells_whether_the_pr_read_is_open(monkeypatch: pytest.MonkeyPatch, read: object, expect: bool) -> None:
+    seen: list[bool] = []
+    monkeypatch.setattr(changes, "merged_since", lambda _g, _base, _head, _target, opened, end: seen.append((opened, end)))
+    pr = None if read is None else threads.ReadPr("o/r#9", "feat/x", "h0", "o/r", bool(read))
+    # HEAD がマージ先の祖先（fast-forward の直後）。差し引く変更の終わりは、ラウンドの記録と同じ値を渡す（PR 5577 の r5-4）
+    run = SimpleNamespace(g=None, cfg=SimpleNamespace(target_commit=None, base_commit="b"), merge_bases={"h": "h"}, read_pr=pr)
+    reviewing.merged_diff(run, "s", "h")
+    assert seen == [(expect, "h" if expect else "")] and run.merge_bases["left-out:s..h"] == seen[0][1]
+
+
+@pytest.mark.parametrize("merge_base", ["h", "m"])
+def test_the_merge_base_with_the_target_is_asked_once_per_head(merge_base: str) -> None:
+    """PR 5577 の r2-3・r3-1: マージ先との merge-base は、記録・再利用の確かめ・ラウンドの差分で共有し、head ごとに 1 回だけ求める。"""
+    asked: list[tuple[str, str]] = []
+    g = SimpleNamespace(merge_base=lambda a, b: asked.append((a, b)) or merge_base)
+    run = SimpleNamespace(g=g, cfg=SimpleNamespace(target_commit="t", base_commit="b"), merge_bases={})
+    assert reviewing.target_base(run, "h") == merge_base and reviewing.target_base(run, "h") == merge_base
+    assert asked == [("t", "h")]
+
+
+def test_the_left_out_end_recorded_with_the_same_base_is_not_asked_again() -> None:
+    """PR 5577 の r6-5: 同じ比較基点で今の merge-base を終わりに記録したラウンドがあれば、祖先の確かめを打たない。"""
+    g = SimpleNamespace(merge_base=lambda a, b: "m", is_ancestor=lambda a, b: pytest.fail("祖先の確かめを打った"))
+    run = SimpleNamespace(g=g, cfg=SimpleNamespace(target_commit="t", base_commit="b"), merge_bases={}, read_pr=None)
+    assert reviewing.left_out(run, "b1", "h", [{"base": "b1", "left_out": "m"}]) == "m"

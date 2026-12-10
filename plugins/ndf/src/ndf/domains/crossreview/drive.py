@@ -43,12 +43,9 @@
 
 状態ファイルへ rounds・reviewed_sections・ジャーナル（findings）をラウンドごとに書き、終わったら、最後のコミットの根拠の記述を
 確かめてから `summary.json`（`finish_decide` が読む形）を書き、MVV に反するとした指摘を MVV の記録に残す（#4076）。始めに worktree の管理情報を確かめ（#3109）、origin の先頭へ合わせ（#2440）、
-前の起動が残した修正の結果ファイルを読み込む（#2770）。別の保存先で始めた起動は、前の実行が PR に開いたまま残した
-自分の指摘のスレッドと、最新の記録のコメントに残ったスレッドの無い未解決の指摘を引き継ぐ（`carry`。#3941）。最後のラウンドが収束か責了で、そのラウンドテストが同じ head・設定で通っていて、その head（責了は責了としたコミット）と比較基点（`--base` と HEAD の
-merge-base の SHA）と MVV とレビューの単位の指示が今と同じで、今回の相手役が全員そのラウンドを読んでいれば、相手役を起動せずに前回の結果を返す（#3941）。修正の結果は状態ファイルへ書いてから結果ファイルを
-ラウンドの名前へ移し、送る（push が例外で止まっても、次の起動が記録から再開できる）。上限で止まった区分の後に別の区分で起動され、
-head・条件・上限が同じで変更要求も新しい足すべき内容も無ければ、同じく相手役を起動せずに止まった結果を返す（`drive_reuse`。#5108）。前の起動が送れなかった修正の
-コミットが残っていれば、始めに送ってから進む。
+前の起動が残した修正の結果ファイルを読み込む（#2770）。別の保存先で始めた起動は、前の実行が PR に開いたまま残した自分の指摘のスレッドと、最新の記録のコメントに残ったスレッドの無い未解決の指摘を引き継ぐ（`carry`。#3941）。収束か責了で終わった
+結果と、上限で止まった区分の結果は、HEAD とレビューの条件が変わらなければ相手役を起動せずに返す（条件は `drive_reuse`。#3941・#5108）。
+修正の結果は状態ファイルへ書いてから結果ファイルをラウンドの名前へ移して送り、送れなかったコミットは次の起動が始めに送る。
 """
 
 from __future__ import annotations
@@ -529,6 +526,7 @@ def _basis(run: _Run, head: str, stand_in: bool = False) -> scope_decide.Basis:
         pr_optional=not run.cfg.check_pr,
         rewound=rewound,
         base_branch=run.mvv_branch,
+        left_out=reviewing.left_out(run, base, head, store.list_of(run.data, store.ROUNDS)),
     )
 
 
@@ -641,6 +639,7 @@ def _round_record(run: _Run, slot: rd.Slot, prep: reviewing.Prepared) -> dict[st
         record[scope_decide.UNIT] = scope_decide.unit_id(run.cfg.unit)
     if run.read_pr is not None:
         record[scope_decide.PR] = run.read_pr.ident
+    record[scope_decide.LEFT_OUT] = reviewing.left_out(run, prep.base, prep.head)
     if run.filled:
         # 埋めた後のすべてのラウンドに書く（#3955）
         record[scope_decide.FILLED] = [f.record() for f in run.filled]
@@ -773,10 +772,10 @@ def _judged(run: _Run, slot: rd.Slot, record: dict[str, Any], prep: reviewing.Pr
 
 def _tests_resume(run: _Run, plan: rd.RoundPlan) -> Optional[dict[str, Any]]:
     """今回の区分の最後のラウンドが `not_run` で止まり、HEAD とレビューの条件が同じなら、その記録（テストから続ける。#4850 の決定 6）。
-    別の区分のラウンドが後にあっても続ける。通っても未解決の指摘が残れば、呼び手が修正のラウンドへ続ける。未対応の変更要求（`--findings`）か承認ゲートの変更要求の増加があれば続けない。"""
+    別の区分のラウンドが後にあっても続ける。通っても未解決の指摘が残れば、呼び手が修正のラウンドへ続ける。未対応の変更要求（`--findings`）か承認ゲートの変更要求の増加か、前のバージョンの記録の読み直し（`plan.reread`。r9-2）なら続けない。"""
     pooled = rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run))
     record = pooled[-1] if pooled else {}
-    if plan.start is rd.Start.REJECTED or run.journal.pending(run.cfg.handed)[1]:
+    if plan.start is rd.Start.REJECTED or plan.reread or run.journal.pending(run.cfg.handed)[1]:
         return None
     head = run.g.rev_parse("HEAD")
     if not rd.tests_resume(record, head, True):
@@ -817,8 +816,8 @@ def _fix_required(
     return None
 
 
-def _reusable(run: _Run) -> bool:
-    """前回の収束か責了の結果をそのまま返せるか（`drive_reuse.reviewed_result`）。"""
+def _reusable(run: _Run) -> tuple[bool, bool]:
+    """前回の収束か責了の結果をそのまま返せるかと、読み直すか（`drive_reuse.reviewed_result`）。"""
     return drive_reuse.reviewed_result(run, lambda head: _basis(run, head, run.cfg.may_fill))
 
 
@@ -913,7 +912,8 @@ def _plan(run: _Run) -> rd.RoundPlan:
     recorded = run.data.get(rd.GATE_REJECTIONS)
     counts = rd.Counts(run.cfg.max_rounds, run.cfg.extension_rounds, run.cfg.gate_rejections, recorded if type(recorded) is int else 0)
     try:
-        plan = rd.plan(store.list_of(run.data, store.ROUNDS), _pending_record(run), counts, _reusable(run), _run_pool(run))
+        reusable, reread = _reusable(run)
+        plan = rd.plan(store.list_of(run.data, store.ROUNDS), _pending_record(run), counts, reusable, _run_pool(run), reread)
     except ValueError as exc:
         raise DriveStopped("precondition", str(exc)) from exc
     if plan.rejections and plan.rejections != recorded:

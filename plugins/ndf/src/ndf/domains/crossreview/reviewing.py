@@ -12,10 +12,20 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, NamedTuple, Optional, Protocol
 
-from ndf.adapters import git, run_log
+from ndf.adapters import git, git_merge, run_log
 from ndf.contracts import limits, writing
 from ndf.core.converge import oscillation, participants
-from ndf.domains.crossreview import changes, criteria_decide, leftover_decide, prior_decide, round_scope, scope_decide, seats, store
+from ndf.domains.crossreview import (
+    changes,
+    criteria_decide,
+    leftover_decide,
+    prior_decide,
+    round_scope,
+    scope_decide,
+    seats,
+    store,
+    threads,
+)
 from ndf.domains.crossreview.fixer import Launcher
 from ndf.domains.crossreview.journal import FindingJournal
 from ndf.domains.records import mvv
@@ -60,6 +70,7 @@ class ReviewingRun(seats.SeatRun, Protocol):
     process: list[dict[str, str]]
     history: list[frozenset[str]]
     merge_bases: dict[str, str]
+    read_pr: Optional[threads.ReadPr]
 
     def input_path(self, round_no: int, suffix: str) -> Path: ...
 
@@ -387,10 +398,50 @@ def _full_diff(run: ReviewingRun, round_no: int, prep: Prepared) -> Path:
 
 def merged_diff(run: ReviewingRun, base: str, head: str) -> changes.MergedDiff:
     """`base` から `head` までの、マージ先のマージで入った変更を差し引いた差分（#4850 の決定 8）。マージ先は `--base` がコミットなら
-    PR のマージ先の先頭（`target_commit`）。マージ先が比較元と同じなら、求め済みの merge-base を使う（PR 3944 の r3-5）。"""
+    PR のマージ先の先頭（`target_commit`）。マージ先が比較元と同じなら、求め済みの merge-base を使う（PR 3944 の r3-5）。
+    読んだ PR が開いていることは、fast-forward でマージした直後を差し引くために渡す（#4721 の決定 2）。差し引く変更の終わりは、
+    ラウンドの記録と同じ `left_out` の値を使う（PR 5577 の r5-4）。"""
     target = run.cfg.target_commit or run.cfg.base_commit
-    known = run.merge_bases.get(head) if target == run.cfg.base_commit else None
-    return changes.merged_since(run.g, base, head, target, known)
+    if base == head:
+        # 同じ SHA どうしの差分は空なので、merge-base も差し引く範囲も求めない
+        return changes.merged_since(run.g, base, head, target)
+    return changes.merged_since(run.g, base, head, target, _opened(run), left_out(run, base, head))
+
+
+def _opened(run: ReviewingRun) -> bool:
+    """読んだ PR が開いていたか（読んだ PR が無い起動は偽）。"""
+    return run.read_pr is not None and run.read_pr.opened
+
+
+def _target_key(run: ReviewingRun, head: str) -> str:
+    """`merge_bases` で、`head` と差分の比較に使うマージ先の先頭の merge-base を引くキー。マージ先が比較元と同じなら、比較元との
+    merge-base（`drive._merge_base` が `head` のキーで書く）と同じ値なので共有する。"""
+    target = run.cfg.target_commit or run.cfg.base_commit
+    return head if target == run.cfg.base_commit else f"{target}...{head}"
+
+
+def target_base(run: ReviewingRun, head: str) -> str:
+    """`head` と差分の比較に使うマージ先の先頭の merge-base。`head` ごとに 1 回だけ求め、ラウンドの差分（`merged_diff`）と
+    `left_out` が使う（PR 5577 の r3-1）。"""
+    key = _target_key(run, head)
+    if key not in run.merge_bases:
+        run.merge_bases[key] = run.g.merge_base(run.cfg.target_commit or run.cfg.base_commit, head)
+    return run.merge_bases[key]
+
+
+def left_out(run: ReviewingRun, base: str, head: str, rounds: Sequence[object] = ()) -> str:
+    """`base` から `head` までの差分から差し引くマージ先の変更の終わり（`git_merge.left_out_end`。差し引かなければ空文字列）。
+    起点と head の組ごとに 1 回だけ求め、ラウンドの差分・ラウンドの記録（`scope_decide.LEFT_OUT`）・再利用の確かめが共有する
+    （PR 5577 の r5-2・r5-4）。前のラウンドの記録 `rounds` に、同じ比較基点で今の merge-base を終わりに記録したものがあれば、
+    merge-base が比較基点の祖先でないことは確かめ済みなので、祖先の確かめを打たない（r6-5）。"""
+    key = f"left-out:{base}..{head}"
+    if key not in run.merge_bases:
+        target = target_base(run, head)
+        seen = target not in (base, head) and any(
+            isinstance(r, Mapping) and r.get(scope_decide.BASE) == base and r.get(scope_decide.LEFT_OUT) == target for r in rounds
+        )
+        run.merge_bases[key] = target if seen else git_merge.left_out_end(run.g, base, head, target, _opened(run))
+    return run.merge_bases[key]
 
 
 def write_diff(run: ReviewingRun, round_no: int, suffix: str, base: str, head: str) -> Path:

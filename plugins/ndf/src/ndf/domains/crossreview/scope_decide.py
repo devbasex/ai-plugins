@@ -36,6 +36,11 @@ UNIT = "unit"
 PR = "pr"
 # ラウンドの記録のキー（そのラウンドを回したときの状態の今の PR 番号。巻き直し `state-file --current` の前後を見分ける。#3780）
 PR_NUMBER = "pr_number"
+# ラウンドの記録のキー（そのラウンドの全差分が差し引いた、マージ先の変更の終わりのコミット。`git_merge.left_out_end` の値で、
+# 差し引かなければ空文字列）。`--base` を集めた時点に固定すると、PR をマージした後も比較基点 `BASE` は変わらないが、差し引く範囲は
+# 変わり、差し引いた変更が差分に戻る。記録の無いラウンド（これを足す前のバージョンが書いた）は、差し引いた範囲を決められない
+# （PR 5577 の r3-1・r5-1・r5-4）
+LEFT_OUT = "left_out"
 # ラウンドの記録のキー（そのラウンドのレビューに使った MVV。#4076）と、その中身のキー。`MVV_ID` は MVV を見分ける値
 # （`mvv_decide.identity_of`）、`MVV_BRANCH` は MVV を読んだブランチ（`--base` がコミットのときに、`review-scope` が
 # GitHub へ問い合わせずに同じブランチの MVV を読むのに使う）。MVV を読んだブランチはそのラウンドの比較元のブランチと同じ値なので、
@@ -240,7 +245,8 @@ class Basis(NamedTuple):
     単位の指示を見分ける値（`unit_id`。#4369）。`pr` は今回確認できた PR の識別子（確認できなければ None。
     #4369）で、`pr_optional` が真なら識別子の記録の無いラウンドも合う（読んだ PR の確認を求めない起動）。`number` は状態の
     今の PR 番号（`current_number`）、`rewound` はその番号が巻き直し後のものか（`is_rewound`。#3780）。
-    `base_branch` は今回の比較元のブランチ（`run` と `review-scope` はいつも渡す。#3702・PR 4638 の r1-1）。"""
+    `base_branch` は今回の比較元のブランチ（`run` と `review-scope` はいつも渡す。#3702・PR 4638 の r1-1）。`left_out` は今回の
+    全差分が差し引くマージ先の変更の終わり（`LEFT_OUT` と同じ形。None は確かめない。PR 5577 の r5-4）。"""
 
     base: Optional[str] = None
     reviewers: Optional[Collection[str]] = None
@@ -253,6 +259,7 @@ class Basis(NamedTuple):
     pr_optional: bool = False
     rewound: bool = False
     base_branch: Optional[str] = None
+    left_out: Optional[str] = None
 
 
 def current_number(state: Mapping[str, Any]) -> Optional[int]:
@@ -289,6 +296,44 @@ def _same_pr(record: Mapping[str, Any], basis: Basis) -> bool:
     return str(record[PR]).casefold() == basis.pr.casefold() if PR in record else basis.pr_optional
 
 
+def left_out_of(record: Mapping[str, Any]) -> Optional[str]:
+    """ラウンドの全差分が差し引いたマージ先の変更の終わり（`LEFT_OUT`）。決められなければ None。
+
+    範囲の記録の無いラウンド（前のバージョンが書いた）は決められない。前のバージョンは、`--base` をコミットに固定しても比較元の
+    ブランチの名前（`MVV_BRANCH`）に PR のマージ先を書き、PR のマージ先との merge-base まで差し引いたが、その merge-base を記録して
+    いない。今の比較基点や比較元の名前が同じでも、マージ先をリベースした後は当時の差し引きが空だったと確かめられない
+    （PR 5577 の r4-2・r5-1・r7-1）。"""
+    end = record.get(LEFT_OUT)
+    return end if isinstance(end, str) else None
+
+
+def same_subtraction(record: Mapping[str, Any], basis: Basis) -> bool:
+    """ラウンドを読んだときと今回とで、マージ先から実際に差し引いた範囲が同じか（PR 5577 の r1-2・r3-1・r4-3・r5-2）。比較基点は
+    `_matches` が照らすので、差し引いた変更の終わり（`left_out_of`）を比べる。決められなければ違うとみなす（r4-2・r5-1）。"""
+    return basis.left_out is None or left_out_of(record) == basis.left_out
+
+
+def returns_left_out(record: Mapping[str, Any], basis: Basis) -> bool | tuple[str, str]:
+    """前のラウンドの head を差分の起点にすると、そのラウンドが差し引いたマージ先の変更が今回の全差分に戻り、誰も読まないか
+    （PR 5577 の r3-1・r4-1・r5-1）。真なら起点にしない。`(前, 今)` なら、前が今の祖先でなければ戻る（呼び手が Git で確かめる）。
+
+    head が進むと差し引く範囲も変わるので、一致では照らさない。前のラウンドが差し引いた変更の終わりが、今回の全差分が除く範囲の
+    終わり（今回が差し引くならその終わり、差し引かないなら比較基点）の祖先なら戻らない。マージ先をリベースして merge-base が前へ
+    戻ると、前に差し引いた変更が戻る。差し引いた範囲を決められないラウンドは戻るとみなす。`basis.left_out`
+    の無い起動（確かめない）は戻らないとみなす。"""
+    if basis.left_out is None:
+        return False
+    end = left_out_of(record)
+    if end is None:
+        return True
+    if not end:
+        return False
+    later = basis.left_out or basis.base
+    if later is None:
+        return True
+    return False if end == later else (end, later)
+
+
 def _matches(record: Mapping[str, Any], basis: Basis, checked: bool = True) -> bool:
     """ラウンドの記録が `basis` に合うか。`basis` の値があれば、比較基点（`BASE`）が違う・そのラウンドを読んだ相手役
     （`REVIEWERS`）に無い相手役がいる・重点（`FOCUS`）か単位の指示（`UNIT`）か読んだ PR（`PR`）か MVV（`MVV`）か比較元のブランチ
@@ -304,7 +349,7 @@ def _matches(record: Mapping[str, Any], basis: Basis, checked: bool = True) -> b
     # 単位の指示の無いラウンドはキーを持たず、指示の無い起動（`unit_id` は空）と合う
     if basis.unit is not None and (record[UNIT] if UNIT in record else "") != basis.unit:
         return False
-    if not _same_pr(record, basis):
+    if not _same_pr(record, basis) or not same_subtraction(record, basis):
         return False
     if basis.base_branch is not None and _mvv_record(record).get(MVV_BRANCH) != basis.base_branch:
         return False
@@ -339,7 +384,8 @@ def _last_read(state: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
 
 def origin_record(state: Mapping[str, Any], basis: Basis) -> Optional[Mapping[str, Any]]:
     """差分の起点にするラウンドの記録（#3780）。相手役の全員が読めた最後のラウンドで、今回の席（`basis.reviewers`）の全員が
-    読み、読んだ PR（`basis.pr`）と比較元のブランチ（`basis.base_branch`）が同じものを返し、ほかは None。比較基点・重点・単位の
+    読み、読んだ PR（`basis.pr`）と比較元のブランチ（`basis.base_branch`）が同じで、差し引いた変更が戻らない（`returns_left_out` が真でない。
+    祖先の確かめが必要な組は `round_scope.read_origin` が確かめる）ものを返し、ほかは None。比較基点・重点・単位の
     指示・MVV は見ない。収束を使い回す条件（`read_by_all_head`）と違い、一度も読まれていない内容が残る場合だけ起点を無くす。
     比較元のブランチが変われば、新しい比較元から入った変更を前の head からの差分で見落とさないよう全差分にする（#3702 に合わせる）。"""
     record = _last_read(state)
@@ -349,7 +395,7 @@ def origin_record(state: Mapping[str, Any], basis: Basis) -> Optional[Mapping[st
         return None
     if basis.base_branch is not None and _mvv_record(record).get(MVV_BRANCH) != basis.base_branch:
         return None
-    return record if _same_pr(record, basis) else None
+    return record if _same_pr(record, basis) and returns_left_out(record, basis) is not True else None
 
 
 def starts_from_signed_off(record: Mapping[str, Any], basis: Basis) -> bool:
@@ -403,6 +449,15 @@ def reusable_record(record: Mapping[str, Any], basis: Basis, head: str, digest: 
     if read != head or not isinstance(tests, Mapping) or not same_conditions(record, basis, digest, checked=True):
         return False
     return tests.get("head") == head and tests.get("status") in fin.TESTS_SETTLED
+
+
+def rereads_earlier_version(record: Mapping[str, Any], basis: Basis, head: str, digest: str) -> bool:
+    """前のバージョンの記録に差し引いた範囲（`LEFT_OUT`）が無いことだけが、前回の結果を返せない理由か（PR 5577 の r8-4）。範囲を
+    照らさなければ `reusable_record` に当たる記録である。真なら、相手役は全差分を読み直すが、計画は延長枠でなく残りの通常枠で回す
+    （`rounds_decide.plan` の `reread`）。延長枠を使い切った収束済みの PR でも、バージョンを上げただけで上限の設定の変更を求めない。"""
+    if basis.left_out is None or left_out_of(record) is not None:
+        return False
+    return reusable_record(record, basis._replace(left_out=None), head, digest)
 
 
 def review_scope(every_section: bool, round_no: int, prev_head: Optional[str], sections: Iterable[str], reviewed: Collection[str]) -> Scope:
