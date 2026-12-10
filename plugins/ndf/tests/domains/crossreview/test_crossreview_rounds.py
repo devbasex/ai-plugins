@@ -535,7 +535,7 @@ def test_drive_plan_adds_rejections_only_when_the_resumed_pool_is_the_default(
     monkeypatch, pending_pool: str, reserve: int, recorded: int
 ) -> None:
     """`--round-pool` と `--gate-rejections` を付けた起動が判定待ちのラウンドを再開するとき、回数を足すかは実際に再開する区分で決める
-    （CLI の契約。PR 5568 の指摘 r2-1）。単独の CLI 起動と工程から組んだ起動は同じ引数で同じ入口を通るので、どちらもこの扱いになる。"""
+    （CLI のコントラクト。PR 5568 の指摘 r2-1）。単独の CLI 起動と工程から組んだ起動は同じ引数で同じエントリポイントを通るので、どちらもこの扱いになる。"""
     from ndf.domains.crossreview import drive
 
     monkeypatch.setattr(drive, "_save", lambda run: None)
