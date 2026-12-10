@@ -246,8 +246,7 @@ class Basis(NamedTuple):
     #4369）で、`pr_optional` が真なら識別子の記録の無いラウンドも合う（読んだ PR の確認を求めない起動）。`number` は状態の
     今の PR 番号（`current_number`）、`rewound` はその番号が巻き直し後のものか（`is_rewound`。#3780）。
     `base_branch` は今回の比較元のブランチ（`run` と `review-scope` はいつも渡す。#3702・PR 4638 の r1-1）。`left_out` は今回の
-    全差分が差し引くマージ先の変更の終わり（`LEFT_OUT` と同じ形。None は確かめない。PR 5577 の r5-4）。`plain` は今回のマージ先が
-    比較元そのもの（`--base` がマージ先のブランチ）か。範囲の記録の無い前のバージョンの記録を移すのに使う（`left_out_of`。r6-6）。"""
+    全差分が差し引くマージ先の変更の終わり（`LEFT_OUT` と同じ形。None は確かめない。PR 5577 の r5-4）。"""
 
     base: Optional[str] = None
     reviewers: Optional[Collection[str]] = None
@@ -261,7 +260,6 @@ class Basis(NamedTuple):
     rewound: bool = False
     base_branch: Optional[str] = None
     left_out: Optional[str] = None
-    plain: bool = False
 
 
 def current_number(state: Mapping[str, Any]) -> Optional[int]:
@@ -298,27 +296,24 @@ def _same_pr(record: Mapping[str, Any], basis: Basis) -> bool:
     return str(record[PR]).casefold() == basis.pr.casefold() if PR in record else basis.pr_optional
 
 
-def left_out_of(record: Mapping[str, Any], basis: Basis) -> Optional[str]:
+def left_out_of(record: Mapping[str, Any]) -> Optional[str]:
     """ラウンドの全差分が差し引いたマージ先の変更の終わり（`LEFT_OUT`）。決められなければ None。
 
-    範囲の記録の無いラウンド（前のバージョンが書いた）は、前のバージョンもマージ先が比較元そのものなら比較基点からの merge-base を
-    差し引く起点にしたので、何も差し引いていない。今回のマージ先が比較元そのもので（`basis.plain`）、そのラウンドの比較元の
-    ブランチが今回と同じなら、同じ指定で回したラウンドとみなし、差し引かなかった（空文字列）と決める。マージ先の履歴が前へ
-    進んだかは仮定しない。ほかは差し引いた範囲を決められない（PR 5577 の r4-2・r5-1・r6-6〜r6-8）。"""
-    if LEFT_OUT in record:
-        end = record[LEFT_OUT]
-        return end if isinstance(end, str) else None
-    same = basis.base_branch is not None and _mvv_record(record).get(MVV_BRANCH) == basis.base_branch
-    return "" if basis.plain and same else None
+    範囲の記録の無いラウンド（前のバージョンが書いた）は決められない。前のバージョンは、`--base` をコミットに固定しても比較元の
+    ブランチの名前（`MVV_BRANCH`）に PR のマージ先を書き、PR のマージ先との merge-base まで差し引いたが、その merge-base を記録して
+    いない。今の比較基点や比較元の名前が同じでも、マージ先をリベースした後は当時の差し引きが空だったと確かめられない
+    （PR 5577 の r4-2・r5-1・r7-1）。"""
+    end = record.get(LEFT_OUT)
+    return end if isinstance(end, str) else None
 
 
 def same_subtraction(record: Mapping[str, Any], basis: Basis) -> bool:
     """ラウンドを読んだときと今回とで、マージ先から実際に差し引いた範囲が同じか（PR 5577 の r1-2・r3-1・r4-3・r5-2）。比較基点は
     `_matches` が照らすので、差し引いた変更の終わり（`left_out_of`）を比べる。決められなければ違うとみなす（r4-2・r5-1）。"""
-    return basis.left_out is None or left_out_of(record, basis) == basis.left_out
+    return basis.left_out is None or left_out_of(record) == basis.left_out
 
 
-def restored(record: Mapping[str, Any], basis: Basis) -> bool | tuple[str, str]:
+def returns_left_out(record: Mapping[str, Any], basis: Basis) -> bool | tuple[str, str]:
     """前のラウンドの head を差分の起点にすると、そのラウンドが差し引いたマージ先の変更が今回の全差分に戻り、誰も読まないか
     （PR 5577 の r3-1・r4-1・r5-1）。真なら起点にしない。`(前, 今)` なら、前が今の祖先でなければ戻る（呼び手が Git で確かめる）。
 
@@ -328,7 +323,7 @@ def restored(record: Mapping[str, Any], basis: Basis) -> bool | tuple[str, str]:
     の無い起動（確かめない）は戻らないとみなす。"""
     if basis.left_out is None:
         return False
-    end = left_out_of(record, basis)
+    end = left_out_of(record)
     if end is None:
         return True
     if not end:
@@ -389,8 +384,8 @@ def _last_read(state: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
 
 def origin_record(state: Mapping[str, Any], basis: Basis) -> Optional[Mapping[str, Any]]:
     """差分の起点にするラウンドの記録（#3780）。相手役の全員が読めた最後のラウンドで、今回の席（`basis.reviewers`）の全員が
-    読み、読んだ PR（`basis.pr`）と比較元のブランチ（`basis.base_branch`）が同じで、差し引いた変更が戻らない（`restored` が真でない。
-    祖先の確かめが要る組は `round_scope.read_origin` が確かめる）ものを返し、ほかは None。比較基点・重点・単位の
+    読み、読んだ PR（`basis.pr`）と比較元のブランチ（`basis.base_branch`）が同じで、差し引いた変更が戻らない（`returns_left_out` が真でない。
+    祖先の確かめが必要な組は `round_scope.read_origin` が確かめる）ものを返し、ほかは None。比較基点・重点・単位の
     指示・MVV は見ない。収束を使い回す条件（`read_by_all_head`）と違い、一度も読まれていない内容が残る場合だけ起点を無くす。
     比較元のブランチが変われば、新しい比較元から入った変更を前の head からの差分で見落とさないよう全差分にする（#3702 に合わせる）。"""
     record = _last_read(state)
@@ -400,7 +395,7 @@ def origin_record(state: Mapping[str, Any], basis: Basis) -> Optional[Mapping[st
         return None
     if basis.base_branch is not None and _mvv_record(record).get(MVV_BRANCH) != basis.base_branch:
         return None
-    return record if _same_pr(record, basis) and restored(record, basis) is not True else None
+    return record if _same_pr(record, basis) and returns_left_out(record, basis) is not True else None
 
 
 def starts_from_signed_off(record: Mapping[str, Any], basis: Basis) -> bool:

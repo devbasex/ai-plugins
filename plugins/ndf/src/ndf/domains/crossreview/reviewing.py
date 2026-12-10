@@ -405,7 +405,7 @@ def merged_diff(run: ReviewingRun, base: str, head: str) -> changes.MergedDiff:
     if base == head:
         # 同じ SHA どうしの差分は空なので、merge-base も差し引く範囲も求めない
         return changes.merged_since(run.g, base, head, target)
-    return changes.merged_since(run.g, base, head, target, target_base(run, head), _opened(run), left_out(run, base, head))
+    return changes.merged_since(run.g, base, head, target, _opened(run), left_out(run, base, head))
 
 
 def _opened(run: ReviewingRun) -> bool:
@@ -440,7 +440,7 @@ def left_out(run: ReviewingRun, base: str, head: str, rounds: Sequence[object] =
         seen = target not in (base, head) and any(
             isinstance(r, Mapping) and r.get(scope_decide.BASE) == base and r.get(scope_decide.LEFT_OUT) == target for r in rounds
         )
-        run.merge_bases[key] = target if seen else git_merge.left_out_end(run.g, base, head, target, _opened(run)) or ""
+        run.merge_bases[key] = target if seen else git_merge.left_out_end(run.g, base, head, target, _opened(run))
     return run.merge_bases[key]
 
 

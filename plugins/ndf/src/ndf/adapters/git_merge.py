@@ -33,9 +33,9 @@ class MergedStart(NamedTuple):
     conflicted: tuple[str, ...]
 
 
-def left_out_end(g: Git, start: str, head: str, target: str, opened: bool) -> Optional[str]:
+def left_out_end(g: Git, start: str, head: str, target: str, opened: bool) -> str:
     """`start` から `head` までの差分から差し引く、マージ先の変更の終わりのコミット（`start` からこのコミットまでにマージ先で入った
-    変更を差し引く）。差し引かなければ None。`target` は `head` とマージ先の先頭の merge-base、`opened` は PR がまだ開いていると呼び手が
+    変更を差し引く）。差し引かなければ空文字列。`target` は `head` とマージ先の先頭の merge-base、`opened` は PR がまだ開いていると呼び手が
     確かめたか。差分の生成（`merged_start`）と、cross-review のラウンドの記録・再利用が、この 1 つの規則を使う（PR 5577 の r5-4）。
 
     `target` が `start` かその祖先なら、`start` の後のマージは無い。`target` が `head` そのものになる履歴は、PR がマージ先へ入った
@@ -43,24 +43,22 @@ def left_out_end(g: Git, start: str, head: str, target: str, opened: bool) -> Op
     このときは祖先の確かめを打たない（PR 5577 の r1-6）。
     """
     if target == head and target != start:
-        return head if opened else None
+        return head if opened else ""
     if target == start or g.is_ancestor(target, start):
-        return None
+        return ""
     return target
 
 
-def merged_start(
-    g: Git, start: str, head: str, tip: str, target: Optional[str] = None, opened: bool = False, end: Optional[str] = None
-) -> MergedStart:
+def merged_start(g: Git, start: str, head: str, tip: str, opened: bool = False, end: Optional[str] = None) -> MergedStart:
     """`start` から `head` までの差分から、`start` より後にマージ先（先頭 `tip`）のマージで入った変更を除くための比較の起点（#4721 の
-    決定 2）。`start` と `head` は完全な SHA で、`start` は `head` の祖先であること。`target` は求め済みの `head` と `tip` の
-    merge-base、`opened` は PR がまだ開いていると呼び手が確かめたか。差し引く変更の終わりは `left_out_end` が決める。求め済みなら
-    `end` に渡す（空文字列は差し引かない）。
+    決定 2）。`start` と `head` は完全な SHA で、`start` は `head` の祖先であること。`opened` は PR がまだ開いていると呼び手が
+    確かめたか。差し引く変更の終わりは `left_out_end` が決める。求め済みなら `end` に渡す（空文字列は差し引かない。渡せば
+    merge-base も祖先の確かめも打たない）。
 
     `head` まで差し引くときは、`start` が `head` の祖先なので自動マージの結果は `head` のツリーと決まり、`merge-tree` を打たない。
     """
     if end is None:
-        end = left_out_end(g, start, head, target or g.merge_base(head, tip), opened) or ""
+        end = left_out_end(g, start, head, g.merge_base(head, tip), opened)
     if not end:
         return MergedStart(None, ())
     if end == head:

@@ -76,20 +76,21 @@ def test_the_round_is_used_only_while_the_same_changes_of_the_target_are_left_ou
     変更が差分に戻るなら起点にも使わない。"""
     row = _record(pr="o/r#1", **recorded)
     basis = NOW._replace(base="b1", left_out=now)
-    assert scope_decide.restored(row, basis) == back
+    assert scope_decide.returns_left_out(row, basis) == back
     assert (scope_decide.origin_record({"rounds": [row]}, basis) == row) is (back is not True)
     assert scope_decide.same_review({**row, "focus": ["今の重点"], "unit": "u2", "mvv": {"id": APPROVED}}, basis) is reuse
 
 
-def test_a_round_of_an_earlier_version_is_moved_only_when_the_target_was_the_base() -> None:
-    """PR 5577 の r6-6〜r6-8: 範囲の記録の無い前のバージョンの記録は、マージ先が比較元そのもので比較元のブランチが同じときだけ、
-    何も差し引かなかったと決める。ほかは決められないので、再利用も起点もしない。"""
-    row = _record(mvv={scope_decide.MVV_BRANCH: "main"})
-    now = scope_decide.Basis("b1", base_branch="main", left_out="")
-    assert scope_decide.left_out_of(row, now) is None and scope_decide.restored(row, now) is True
-    assert scope_decide.left_out_of(row, now._replace(plain=True)) == "" and scope_decide.restored(row, now._replace(plain=True)) is False
-    assert scope_decide.left_out_of(row, now._replace(plain=True, base_branch="develop")) is None
-    assert scope_decide.left_out_of({**row, LEFT: "m"}, now) == "m"
+def test_a_round_of_an_earlier_version_is_neither_reused_nor_an_origin() -> None:
+    """PR 5577 の r5-1・r7-1: 前のバージョンは `--base` をコミット B に固定しても比較元の名前にマージ先のブランチを書き、M まで
+    差し引いた。マージ先のリベースで merge-base が B に戻り、そのブランチを `--base` にすると、記録と今回の比較基点・比較元の名前は
+    どちらも同じになる。それでも当時の差し引きが空だったとは確かめられないので、再利用も起点もしない。"""
+    row = _record(base="B", mvv={scope_decide.MVV_BRANCH: "main", "id": APPROVED})
+    now = NOW._replace(base="B", base_branch="main", left_out="")
+    assert scope_decide.left_out_of(row) is None
+    assert scope_decide.returns_left_out(row, now) is True and scope_decide.origin_record({"rounds": [row]}, now) is None
+    assert scope_decide.same_review({**row, "pr": "o/r#1", "focus": ["今の重点"], "unit": "u2"}, now) is False
+    assert scope_decide.left_out_of({**row, LEFT: "m"}) == "m"
 
 
 def _head(cwd: Path) -> str:
@@ -127,7 +128,7 @@ def test_origin_is_dropped_when_the_changes_left_out_of_the_target_would_return(
 
 
 def test_origin_does_not_ask_again_whether_the_previous_head_is_an_ancestor(monkeypatch: pytest.MonkeyPatch) -> None:
-    """PR 5577 の r5-7: 開いた PR が続けて fast-forward したとき、差し引いた変更の確かめは前の head の確かめと同じ組なので打ち直さない。"""
+    """PR 5577 の r5-7: 開いた PR が続けて fast-forward したとき、差し引いた変更の確かめは前の head の確かめと同じ組なので、もう 1 回は打たない。"""
     asked: list[tuple[str, str]] = []
     g = SimpleNamespace(is_ancestor=lambda a, b: asked.append((a, b)) or True)
     row = _record(head="h1", base="b1", left_out="h1")
@@ -456,13 +457,13 @@ def test_review_scope_checks_what_run_leaves_out_of_the_target(
     record = {"round": 1, "head": "p", "base": "b", **recorded}
     basis = scope_decide.Basis("b" if every else None)
     g = _git(asked, merge_base=merge_base if merge_base is not None else "h")
-    assert local_scope._with_target(g, SINCE, [], record, basis, target, every) == expect
+    assert local_scope._with_target(g, (SINCE, []), record, basis, target, every) == expect
 
 
 def test_review_scope_reads_the_target_only_when_a_round_may_be_an_origin() -> None:
     """PR 5577 の r5-6: 前のラウンドからの範囲に決まらなければ、マージ先を読まない。"""
     asked: list[str] = []
     target = local_scope._Target(REF, "b", False)
-    assert local_scope._with_target(_git(asked), FULL, [], {"head": "p"}, scope_decide.Basis(), target, False) == (FULL, [])
-    assert local_scope._with_target(_git(asked), SINCE, [], None, scope_decide.Basis(), target, False) == (SINCE, [])
+    assert local_scope._with_target(_git(asked), (FULL, []), {"head": "p"}, scope_decide.Basis(), target, False) == (FULL, [])
+    assert local_scope._with_target(_git(asked), (SINCE, []), None, scope_decide.Basis(), target, False) == (SINCE, [])
     assert asked == []

@@ -62,15 +62,15 @@ def read_origin(
     """差分の起点（`scope_decide.origin_record` のラウンドの比較基点と head。#3780）。起点の記録が無いか、比較基点の記録が
     無いか、その head が `head` の祖先でなければ None。`confirmed` は `head` の祖先と確かめ済みのコミットで、記録の head が
     同じなら git を起動しない。"""
-    found = _origin(g, state, basis, head, confirmed)
+    found = _origin_and_range(g, state, basis, head, confirmed)
     return None if found is None else found[1]
 
 
-def _origin(
+def _origin_and_range(
     g: git.Git, state: Mapping[str, Any], basis: scope_decide.Basis, head: str, confirmed: Optional[str] = None
 ) -> Optional[tuple[Mapping[str, Any], changes.Range]]:
     """`read_origin` の起点のラウンドの記録と範囲。前のラウンドが差し引いた変更が戻るかを Git で確かめる必要があれば（
-    `scope_decide.restored` が組を返す）、祖先の確かめを打ち、戻るなら起点にしない（PR 5577 の r4-1）。"""
+    `scope_decide.returns_left_out` が組を返す）、祖先の確かめを打ち、戻るなら起点にしない（PR 5577 の r4-1）。"""
     record = scope_decide.origin_record(state, basis)
     if record is None:
         return None
@@ -79,8 +79,8 @@ def _origin(
         return None
     if prev != confirmed and not _reachable_from(g, prev, head):
         return None
-    back = scope_decide.restored(record, basis)
-    # 前の head が今の head の祖先なのは確かめ済みなので、同じ組（開いた PR が続けて fast-forward した）は問い直さない（PR 5577 の r5-7）
+    back = scope_decide.returns_left_out(record, basis)
+    # 前の head が今の head の祖先なのは確かめ済みなので、同じ組（開いた PR が続けて fast-forward した）は確かめ直さない（PR 5577 の r5-7）
     if isinstance(back, tuple) and back != (prev, head) and not _reachable_from(g, *back):
         return None
     return record, changes.Range(base, prev)
@@ -89,7 +89,7 @@ def _origin(
 def read_since(g: git.Git, state: Mapping[str, Any], basis: scope_decide.Basis, current: changes.Range) -> Optional[Since]:
     """実装の PR の差分の起点（`read_origin` のラウンドの `start_of`）と、前の head からの差分に出ないので足すファイル。起点が
     無ければ None。"""
-    found = _origin(g, state, basis, current.head)
+    found = _origin_and_range(g, state, basis, current.head)
     if found is None:
         return None
     record, previous = found

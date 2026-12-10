@@ -367,7 +367,7 @@ def test_a_fast_forward_of_the_target_is_left_out_only_while_the_pr_is_open(repo
 @pytest.mark.parametrize(("read", "expect"), [(True, True), (False, False), (None, False)])
 def test_the_round_diff_tells_whether_the_pr_read_is_open(monkeypatch: pytest.MonkeyPatch, read: object, expect: bool) -> None:
     seen: list[bool] = []
-    monkeypatch.setattr(changes, "merged_since", lambda _g, _base, _head, _target, _known, opened, end: seen.append((opened, end)))
+    monkeypatch.setattr(changes, "merged_since", lambda _g, _base, _head, _target, opened, end: seen.append((opened, end)))
     pr = None if read is None else threads.ReadPr("o/r#9", "feat/x", "h0", "o/r", bool(read))
     # HEAD がマージ先の祖先（fast-forward の直後）。差し引く変更の終わりは、ラウンドの記録と同じ値を渡す（PR 5577 の r5-4）
     run = SimpleNamespace(g=None, cfg=SimpleNamespace(target_commit=None, base_commit="b"), merge_bases={"h": "h"}, read_pr=pr)
@@ -386,7 +386,7 @@ def test_the_merge_base_with_the_target_is_asked_once_per_head(merge_base: str) 
 
 
 def test_the_left_out_end_recorded_with_the_same_base_is_not_asked_again() -> None:
-    """PR 5577 の r6-5: 同じ比較基点で今の merge-base を終わりに記録したラウンドがあれば、祖先の確かめを打ち直さない。"""
+    """PR 5577 の r6-5: 同じ比較基点で今の merge-base を終わりに記録したラウンドがあれば、祖先の確かめを打たない。"""
     g = SimpleNamespace(merge_base=lambda a, b: "m", is_ancestor=lambda a, b: pytest.fail("祖先の確かめを打った"))
     run = SimpleNamespace(g=g, cfg=SimpleNamespace(target_commit="t", base_commit="b"), merge_bases={}, read_pr=None)
     assert reviewing.left_out(run, "b1", "h", [{"base": "b1", "left_out": "m"}]) == "m"

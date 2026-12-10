@@ -146,7 +146,7 @@ def decide(
     )
     if not every_section():
         scope, notes, record, basis = _implementation(g, data, resolved.seats.names, changes.Range(merge_base, "HEAD"), based.branch)
-        return _with_target(g, scope, notes, record, basis, target, False)
+        return _with_target(g, (scope, notes), record, basis, target, False)
     now, unsure = _local_mvv(wt, based.mvv_ref)
     unit = scope_decide.unit_id(resolved.unit)
     number = scope_decide.current_number(data)
@@ -157,7 +157,7 @@ def decide(
     found = scope_decide.review_scope(True, len(rounds) + 1, prev, sections, reviewed)
     got = round_scope.descended(g, found, "HEAD")
     record = scope_decide.read_by_all_record(data, basis)
-    return _with_target(g, got, unsure if rounds else [], record, basis, target, True)
+    return _with_target(g, (got, unsure if rounds else []), record, basis, target, True)
 
 
 class _Target(NamedTuple):
@@ -182,17 +182,17 @@ def _left_outs(g: git.Git, target: _Target) -> Optional[tuple[tuple[str, ...], O
         merge_base = g.merge_base(target.ref, head)
         if merge_base == head and head != target.base:
             return (head, ""), head
-        return (git_merge.left_out_end(g, target.base, head, merge_base, False) or "",), head
+        return (git_merge.left_out_end(g, target.base, head, merge_base, False),), head
     except git.GitError:  # noqa: NDF401 外部コマンド: 参照を読めなければ、run が全差分を読みうる注意を添える
         return None
 
 
-def _kept(g: git.Git, record: Mapping[str, Any], basis: scope_decide.Basis, every: bool, head: Optional[str]) -> bool:
+def _survives(g: git.Git, record: Mapping[str, Any], basis: scope_decide.Basis, every: bool, head: Optional[str]) -> bool:
     """起点のラウンドが、差し引く範囲の条件 `basis.left_out` でも `run` の起点に残るか。設計の PR は収束の再利用と同じく差し引いた
-    範囲の一致（`scope_decide.same_subtraction`）、実装の PR は差し引いた変更が戻らないか（`scope_decide.restored`）で決める。"""
+    範囲の一致（`scope_decide.same_subtraction`）、実装の PR は差し引いた変更が戻らないか（`scope_decide.returns_left_out`）で決める。"""
     if every:
         return scope_decide.same_subtraction(record, basis)
-    back = scope_decide.restored(record, basis)
+    back = scope_decide.returns_left_out(record, basis)
     if not isinstance(back, tuple):
         return not back
     if back == (record.get("head"), head):
@@ -205,14 +205,13 @@ def _kept(g: git.Git, record: Mapping[str, Any], basis: scope_decide.Basis, ever
 
 def _with_target(
     g: git.Git,
-    scope: scope_decide.Scope,
-    notes: list[str],
+    found: tuple[scope_decide.Scope, list[str]],
     record: Optional[Mapping[str, Any]],
     basis: scope_decide.Basis,
     target: _Target,
     every: bool,
 ) -> tuple[scope_decide.Scope, list[str]]:
-    """前のラウンドからの範囲を、`run` と同じくマージ先から差し引く範囲でも照らす（PR 5577 の r3-2・r4-5・r5-5・r5-6）。
+    """ほかの条件で決めた範囲と注意 `found` を、`run` と同じくマージ先から差し引く範囲でも照らす（PR 5577 の r3-2・r4-5・r5-5・r5-6）。
 
     `record` は範囲の起点に選んだラウンドの記録である（head の SHA から探し直さない）。差し引く範囲の条件は起点を外すだけなので、
     ほかの条件で前のラウンドからの範囲に決まったときだけ、マージ先を読む。条件を満たさなければ全差分にする。PR の開閉で結果が
@@ -222,17 +221,18 @@ def _with_target(
     全差分にする。設計の PR は今回の差し引きが変わるだけで `run` が全差分を読むので、いつも `TARGET_UNKNOWN` を添える。実装の PR は、
     起点のラウンドが差し引いていたときだけ添える（差し引いていなければ、今回の値によらず戻る変更は無い）。
     """
+    scope, notes = found
     if scope.kind != scope_decide.SINCE or record is None:
         return scope, notes
     full = scope_decide.Scope(scope_decide.FULL, None, ())
-    basis = basis._replace(base=target.base, plain=target.same)
-    found = _left_outs(g, target)
-    if found is None:
-        recorded = scope_decide.left_out_of(record, basis)
+    basis = basis._replace(base=target.base)
+    read = _left_outs(g, target)
+    if read is None:
+        recorded = scope_decide.left_out_of(record)
         if recorded is None:
             return full, notes
         return scope, [*notes, TARGET_UNKNOWN] if every or recorded else notes
-    outs, head = found
-    kept = [_kept(g, record, basis._replace(left_out=v), every, head) for v in outs]
+    outs, head = read
+    kept = [_survives(g, record, basis._replace(left_out=v), every, head) for v in outs]
     chosen = scope if kept[0] else full
     return chosen, [*notes, OPEN_UNKNOWN] if len(set(kept)) > 1 else notes
