@@ -19,7 +19,8 @@
 実行が決まった名前として持ち、上書きを断るためである。止まったプランを打ち直すときは、前の回の結果の打ち直し（`next` の `--from`）と
 同じく止まったステップから新しい回を始め、差し込み `progress_attempt` に打ち直しの数を載せて回のキーを変える。同じ引数で
 打ち直すと、プランは前の回のバックアップの結果を返すだけだからである。実装のプランが PR の番号の記録を持たずに、番号を読む
-ステップへ PR のステップを通らずに進む所で止まっていれば、PR のステップから始める（`plan_start`）。skill と script は入力の作業場所で打つ。
+ステップへ PR のステップを通らずに進む所で止まっていれば、PR のステップから始める（`plan_start`）。保存した差し込みが前の
+バージョンの既定の起動なら、再実行のときに今の既定の起動に組み直す（`_relaunched`）。skill と script は入力の作業場所で打つ。
 
 工程の入力に無い差し込みは、値の性質ごとの出所（`FILL_SOURCES`）から埋める（#3092）。課題の題と本文は課題から写し、
 テストのコマンド・必須のチェック・レビューと組み直しとリファクタリングの起動は `.ndf/project.json` の設定から読み（レビューは設定が
@@ -31,6 +32,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -459,6 +461,63 @@ def _fill_refactor(
     return refactor_values.fill(t, values, issues, state_dir, project=project)
 
 
+def launch_configured(location: Path, key: str) -> bool:
+    """作業場所の設定に、差し込み `key`（`review`・`refactor`）を差し替える起動（`workflow.launch.<key>`）があるか。
+
+    設定を読めなければ `route.RouteError`。
+    """
+    return _project_value(key, _project(location)) is not None
+
+
+def _relaunched(run: StageRun, t: route.Template, held: Mapping[str, Any], work_dir: Path, cwd: Path) -> dict[str, route.Value]:
+    """保存した差し込み。前のバージョンの既定の起動は、今の既定の起動に組み直して `values.json` を書き直す（#4716 の決定 5）。
+
+    前のバージョンの台本はマージ済みの PR も選ぶためである。設定に差し替える起動（`launch_configured`）があれば、同じ形でも
+    利用者が書いた起動なので触らない。ブランチと区分は引き継ぎ、差分の起点とマージ先は今の規則で決め直す。
+    """
+    values: dict[str, route.Value] = dict(held["values"])
+    review = launch_scripts.legacy_review(t.name, values.get("review"), plan_runs.POOL_FLAG)
+    refactor = launch_scripts.legacy_refactor(values.get("refactor"))
+    location = work_location(run, cwd)
+    rebuilt: dict[str, route.Value] = {}
+    if review is not None and not launch_configured(location, "review"):
+        rebuilt["review"] = _rebuilt_review(t, values, review, run, cwd)
+    if refactor is not None and not launch_configured(location, "refactor"):
+        rebuilt["refactor"] = _rebuilt_refactor(t, {**values, "branch": refactor}, run, work_dir, location)
+    if not rebuilt:
+        return values
+    values = {**values, **rebuilt}
+    write_values(work_dir, run.name, values, held["inputs"], (held["local_tests"], held["lint"]), released_of(held))
+    print(
+        f"ℹ 前のバージョンが組んだ既定の起動（{'・'.join(rebuilt)}）を今の既定の起動に組み直した。"
+        "PR を選び直すので、前の実行と別の PR になれば、前の PR の作業の記録は引き継がない",
+        file=sys.stderr,
+    )
+    return values
+
+
+def _rebuilt_review(
+    t: route.Template, values: Mapping[str, route.Value], legacy: launch_scripts.LegacyLaunch, run: StageRun, cwd: Path
+) -> route.Value:
+    """初回と同じ関数（`route.launch_values`・`_fill_review`）で組み直した `review`。区分の引数は後ろに付け直す。"""
+    kept = {**{k: v for k, v in values.items() if k != "review"}, "branch": legacy.branch}
+    launched = route.launch_values(t, kept)
+    if "review" not in launched:
+        raise TemplateValuesMissing(t.name, {"review": FROM_PROJECT})
+    out = {**kept, "review": launched["review"]}
+    review = {**out, **_fill_review(t, out, run, cwd, by_default=True)}["review"]
+    return [*review, plan_runs.POOL_FLAG, legacy.pool] if legacy.pool is not None else review
+
+
+def _rebuilt_refactor(t: route.Template, values: Mapping[str, route.Value], run: StageRun, state_dir: Path, location: Path) -> route.Value:
+    """初回と同じ関数（`refactor_values.fill`）で組み直した `refactor`（候補のファイルも書き直す）。"""
+    kept = {k: v for k, v in values.items() if k != "refactor"}
+    filled = _fill_refactor(t, kept, run, state_dir, project=_project(location))
+    if "refactor" not in filled:
+        raise TemplateValuesMissing(t.name, {"refactor": FROM_PROJECT})
+    return filled["refactor"]
+
+
 def _fill_from_issue(
     run: StageRun, work_dir: Path, location: Path, wanted: Mapping[str, str]
 ) -> tuple[dict[str, route.Value], dict[str, str]]:
@@ -587,10 +646,12 @@ def _prepared(run: StageRun, work_dir: Path, cwd: Path) -> PreparedPlan:
     """同じ保存先に同じプランの `values.json` があればその値、無い（か別のプランのもの）なら `prepare_plan` で組んだ値。
 
     テンプレートはどちらも `_template_of` のもの（名前で引き直すと、上書きで外したステップが打ち直しで戻る）。
+    使い回す値の前のバージョンの既定の起動は、`_relaunched` が組み直す。
     """
     t, held = _template_of(run), places.relocated(read_values(work_dir), places.read_pair(cwd))
     if t is not None and held is not None and held["plan"] == run.name:
-        return PreparedPlan(t, held["values"], held["local_tests"], held["lint"], released_of(held))
+        values = _relaunched(run, t, held, work_dir, cwd)
+        return PreparedPlan(t, values, held["local_tests"], held["lint"], released_of(held))
     prepared = prepare_plan(run, work_dir, cwd)
     assert prepared is not None  # 単位に分けない呼び出し（`invoke` が `plain` にしたもの）だけがここへ来る
     return prepared

@@ -339,7 +339,7 @@ def resolve(t: Template, given: Mapping[str, Value], *, local_tests: bool = True
 
 
 # `ndf refactor run` の手元の経路の引数と、手元の経路のプランが `refactor` の後に足す引数（#4566）
-LOCAL_TEST_FLAG = "--local-test"
+LOCAL_TEST_FLAG = launch_scripts.LOCAL_TEST_FLAG
 # テンプレートの名前はファイル名の本体（同じ綴りの保存先の表の行とは別のもの）
 REFACTOR_TEMPLATE = Path("cross-refactoring.json").stem
 PUSHED_OUT = ["--pushed-out", "{state_dir}/pushed-sha"]
