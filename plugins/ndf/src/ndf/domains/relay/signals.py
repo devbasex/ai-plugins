@@ -518,10 +518,11 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
         before = read_answer_result(directory)
         if before is not None and before["result"] != "entered":
             drop(directory, ANSWER_RESULT_FILE)
-        if _withdrawn_pairs(directory) is None:  # 壊れた取り下げの記録は、新しい要求を書く前に作り直す（要求は置き換わる）
-            drop(directory, ANSWER_WITHDRAWN_FILE)
+        unreadable = _withdrawn_pairs(directory) is None
         request = {"tool_use_id": tool_use_id, "line": line, "attempt": attempt, "require_cache": require_cache, "at": now_iso()}
         replace_json(directory / ANSWER_FILE, request)
+        if unreadable:  # 壊れた取り下げの記録は、要求を置き換えた後に消す（書けずに終われば、記録が古い要求の入力を止めたまま）
+            drop(directory, ANSWER_WITHDRAWN_FILE)
         return "written"
 
 
@@ -594,10 +595,13 @@ def forget_withdrawn(directory: Path) -> None:
     """ラッパーの起動の始めに、前の実行の取り下げの記録を片付ける（子を止める排他の中で呼ぶ）。
 
     記録が必要なのは、要求を書いたラッパーが動いている間（残った要求の入力を防ぐ・同じ取り下げをもう一度実行して同じ結果を返す）
-    である。前の実行が残した要求が取り下げ済みか、記録を読めなければ、その要求を消してから記録を消す。
+    である。前の実行が残した要求が取り下げ済みなら、その要求を消してから記録を消す。記録を読めなければ、要求も記録も残す
+    （取り下げていない回答を失わない。ラッパーは読めない間その要求を入力せず、取り下げのやり直しか次の回答の要求が記録を作り直す）。
     """
+    if _withdrawn_pairs(directory) is None:
+        return
     asked = read_answer_signal(directory)
-    if asked is not None and answer_withdrawn(directory, asked["tool_use_id"], asked.get("attempt")) is not False:
+    if asked is not None and answer_withdrawn(directory, asked["tool_use_id"], asked.get("attempt")) is True:
         drop(directory, ANSWER_FILE)
     drop(directory, ANSWER_WITHDRAWN_FILE)
 

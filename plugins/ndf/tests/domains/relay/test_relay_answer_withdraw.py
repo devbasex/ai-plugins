@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from ndf.domains.relay import signals
 
 
@@ -90,3 +91,29 @@ def test_the_wrapper_start_drops_a_withdrawn_request_and_the_records(tmp_path):
     _asked(d, "Q", "a2")
     signals.forget_withdrawn(d)
     assert (d / signals.ANSWER_FILE).exists()  # 取り下げていない要求は残す
+
+
+def test_the_wrapper_start_keeps_the_request_and_an_unreadable_record(tmp_path):
+    d = tmp_path / "w"
+    d.mkdir()
+    _question(d, "Q")
+    _asked(d, "Q", "a1")
+    (d / signals.ANSWER_WITHDRAWN_FILE).write_text("{", encoding="utf-8")
+    signals.forget_withdrawn(d)  # 取り下げていないかもしれない回答を失わない
+    assert (d / signals.ANSWER_FILE).exists() and signals.answer_withdrawn(d, "Q", "a1") is None
+
+
+def test_an_unreadable_record_stays_when_the_new_request_cannot_be_written(tmp_path, monkeypatch):
+    d = tmp_path / "w"
+    d.mkdir()
+    _question(d, "Q")
+    _asked(d, "Q", "a1")
+    (d / signals.ANSWER_WITHDRAWN_FILE).write_text("{", encoding="utf-8")
+
+    def fail(path, data):
+        raise OSError("書けない")
+
+    monkeypatch.setattr(signals, "replace_json", fail)
+    with pytest.raises(OSError):
+        signals.write_answer(d, "Q", "回答", 0.1, "a2")
+    assert signals.read_answer_signal(d)["attempt"] == "a1" and signals.answer_withdrawn(d, "Q", "a1") is None
