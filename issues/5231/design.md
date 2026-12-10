@@ -520,11 +520,13 @@ git の衝突は一時ディレクトリの実リポジトリで、GitHub の応
 | 15 | `mergeable` が null の間は衝突の有無を決めない（既存の `test_github_pull.py` を残す） | null を false に読む |
 | 16 | `mergeStateStatus` が `BLOCKED` か `BEHIND` で `mergeable` が true の PR を、`conflict-check` も `ndf ci watch` も衝突と扱わない（今は縛るテストが無いので足す） | `conflict-check` が `DIRTY` 以外も衝突にする |
 
+詳細設計（ファイル配置・関数の責務・異常系の処理）は [design-detail.md](./design-detail.md) にある。
+
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5231 | 実装する | — | `plugins/ndf/src/ndf/adapters/git_merge.py`、`plugins/ndf/src/ndf/ci_base_check.py`（新設）、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/ci.py`、`plugins/ndf/src/ndf/core/plan/queue_decide.py`、`plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/domains/locations.json`、`plugins/ndf/src/ndf/progress/units_flow.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/units_wait.py`、`plugins/ndf/tests/adapters/test_git_merged_tree.py`、`plugins/ndf/tests/adapters/test_ci_base_check.py`（新設）、`plugins/ndf/tests/adapters/test_ci_cli_merge_base_check.py`（新設）、`plugins/ndf/tests/progress/test_units_flow_outside.py`（新設）、`plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py` |
+| #5231 | 実装する | — | `plugins/ndf/src/ndf/adapters/git_merge.py`、`plugins/ndf/src/ndf/ci_base_check.py`（新設）、`plugins/ndf/src/ndf/ci_base_record.py`（新設）、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/ci.py`、`plugins/ndf/src/ndf/core/plan/queue_decide.py`、`plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/domains/locations.json`、`plugins/ndf/contracts/limits/base-check.record-lock.json`（新設）、`plugins/ndf/src/ndf/domains/worktree/merged.py`、`plugins/ndf/src/ndf/progress/units_flow.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/units_wait.py`、`plugins/ndf/tests/adapters/test_git_merged_tree.py`、`plugins/ndf/tests/adapters/test_ci_base_check.py`（新設）、`plugins/ndf/tests/adapters/test_ci_base_record.py`（新設）、`plugins/ndf/tests/adapters/test_ci_cli_merge_base_check.py`（新設）、`plugins/ndf/tests/progress/test_units_flow_outside.py`（新設）、`plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py` |
 
 ## 未確認のまま残ること
 
