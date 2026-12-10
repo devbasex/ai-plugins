@@ -124,13 +124,15 @@ graph TD
 | --- | --- |
 | DB を開く処理（`progress/store.py`） | 表のバージョンの読み（`_read_version`）に実行オプション `READ_ONLY` を付け、排他を取らない読み取りにする。読むだけの処理の入口として `read(store, body)` を足す。SQLite なら既存の `read_within` を、PostgreSQL なら今の `transaction` を呼ぶだけで、読み取りの実装は新しく作らない（決定 1） |
 | 計画のコマンド（`progress/plan/cli.py`） | `wait`・`status` と、その後の見守りプロセスの確かめの読みを `store.read(store, body)` へ移す（SQLite だけが `read_within` を通る。決定 1）。止まりの種類 `workflow_failed` を結果へ変える（決定 1・6） |
-| 計画の始め方（`progress/plan/__init__.py`） | `start` が、計画が動いている間に打たれても、イベント `plan_resumed` を書く（決定 5） |
+| 計画の始め方（`progress/plan/__init__.py`） | `start` が、計画が動いている間に打たれても、イベント `plan_resumed` を書く（決定 5）。起動し直しをやめた知らせを閉じたかを、呼び手へ返す（決定 7） |
+| 計画を始めた後の見守りプロセスの起動（`progress/plan/cli.py` の `_detach_keep`）と引数（`progress/plan/cli_parser.py`） | `start` が起動し直しをやめた知らせを閉じたときは、`keep.alive` によらず `ndf lanes keep --succeed` を切り離して起動する（決定 7） |
 | 計画のイベントの種類の表（`contracts/workflow/progress.json`） | `plan_resumed`（書き込み元はオーガナイザー）を足す（決定 5） |
 | 計画の待ち（`progress/plan/wait.py`） | 待ちの上限の秒の中で受けた `StoreBusy` を吸収し、次の読み直しで続ける（決定 2） |
 | ステートマシンの待ち（`progress/run.py`・`progress/run_view.py`） | `ndf progress wait` の読みを `store.read(store, body)` へ移し（SQLite だけが `read_within` を通る）、上限の秒の中の `StoreBusy` を吸収する（決定 1・2） |
 | 耐久の層（`core/durable.py`） | 止まりの種類を指定してリトライする耐久ステップの付け方、実行の失敗の読み（失敗したステップの `function_id`・名前・例外）、次の ID への fork を持つ（決定 3・4） |
 | 計画の耐久ワークフロー（`progress/plan/run.py`・`progress/plan/run_assemble.py`） | 決定 3 の表の 12 個の耐久ステップを `StoreBusy` でリトライする付け方にする。`deliver` は送った後の書き込みの `StoreBusy` を結果として返し、そのときだけ新しい DB だけのステップ `record_delivery` で書き直す。`advance` が失敗の記録を見分けて fork するか `workflow_failed` で終わる。今回の実行がリトライを使い切った例外も同じ判定で結果へ変える。冒頭の読みを `store.read(store, body)` にする（決定 1・3・4・5） |
-| 見守りプロセス（`progress/plan/keep.py`・`progress/plan/keep_decide.py`） | 子の結果の止まりの種類と失敗の要約を読み、知らせ `run_down` に原因と続けるコマンドを足す。失敗の記録ではすぐ起動し直しをやめる（決定 6・7） |
+| 見守りプロセス（`progress/plan/keep.py`・`progress/plan/keep_decide.py`） | 子の結果の止まりの種類と失敗の要約を読み、知らせ `run_down` に原因と続けるコマンドを足す。失敗の記録ではすぐ起動し直しをやめる（決定 6・7）。`--succeed` のときは、排他が空くのを決まった秒まで待つ（決定 7） |
+| 後を継ぐ見守りプロセスの待ちの上限（`contracts/limits/plan.keep-succeed.json`、新設） | `--succeed` の見守りプロセスが、前の見守りプロセスの排他（`keep.lock`）が空くのを待つ上限の秒（30 秒）を持つ（決定 7） |
 | 止まりの種類の表（`contracts/causes/workflow_failed.json`） | 「耐久ワークフローの記録がコードの例外で終わっている」を新しい種類として持つ（決定 6） |
 | リトライの値（`contracts/limits/cause.store-busy.json`） | 値（3 回・30 秒・2 倍・頭打ち 120 秒）は変えない。読み手の一覧 `read_by` に、耐久ステップのリトライで読む `ndf.core.durable` を足す（決定 3） |
 | オーガナイザーの手順書（`skills/development-workflow/references/parallel.md`） | 知らせ `run_down` の表の行に、原因ごとの対応を書く（決定 6） |
@@ -360,17 +362,26 @@ PostgreSQL で `transaction` のまま読むのは、振る舞いを変えない
 2. 知らせ `run_down` を開くトランザクションで、先に計画の排他（`lane.lock_plan`）を取り、`failed_at` より後の `plan_resumed` を読む。あれば知らせを開かず、すぐ次の子を起動して見守りを続ける
 3. 無ければ、同じトランザクションで知らせを開いてコミットし、これまでの諦めたときと同じく終わる
 
-`start` は、これまでどおり `start_plan` の中で計画の排他（`lane.lock_plan`）を取ってから、`plan_resumed` を追記し、開いた知らせを閉じる。2 と 3 も同じ排他を取るので、`start` と知らせを開く処理は必ずどちらかが先に確定する。`lock_plan` は、PostgreSQL では計画のキーのアドバイザリロック（`pg_advisory_xact_lock`）で待ち合わせる。SQLite では何もしないが、どちらも書き込みのトランザクション（`BEGIN IMMEDIATE`）なので、同時には 1 つしか動かない。
+この設計では、`start` が `start_plan` で計画の排他（`lane.lock_plan`）を取った後に `plan_resumed` を追記する。開いている知らせは、これまでどおり同じトランザクションで閉じる。2 と 3 も同じ排他を取るので、`start` と知らせを開く処理は必ずどちらかが先に確定する。`lock_plan` は、PostgreSQL では計画のキーのアドバイザリロック（`pg_advisory_xact_lock`）で待ち合わせる。SQLite では何もしないが、どちらも書き込みのトランザクション（`BEGIN IMMEDIATE`）なので、同時には 1 つしか動かない。
 
-- `start` が先に確定した場合: 2 が `plan_resumed` を読み、知らせを開かずに次の子を起動する。開いたままの知らせは残らない
-- 知らせが先に確定した場合: `start` がその知らせを閉じる。見守りプロセスが終わった後なら、`start` が見守りプロセスを起動する
+次の子を起動する役は、どちらが先に確定したかで決まり、ファイルの排他（`keep.lock`）を放す順序には左右されない。3 で開いた知らせ（`gave_up` が真の `run_down`）は、「この見守りプロセスは終わる」という DB 上の印も兼ねる。
 
-残る順序が 1 つある。3 のコミットの後、見守りプロセスが排他（`keep.lock`）を放す前に `start` が `keep.alive` を確かめると、`start` は見守りプロセスを起動せず、見守りプロセスはそのまま終わる。オーガナイザーは `start` をもう一度打つ必要がある。この順序は、`workflow_failed` に限らず、今の見守りプロセスのすべての終わり方（混雑で 5 回失敗して諦めた・計画を区切りで止めた）で起きる。そのため、この設計の範囲から外し、見守りプロセスの終わり方の全体として https://github.com/devbasex/ai-plugins/issues/5558 で直す。
+| 先に確定した側 | 次の子を起動する役 | どう起動するか |
+| --- | --- | --- |
+| `start` | 今の見守りプロセス | 2 が `plan_resumed` を読み、知らせを開かずに次の子を起動して見守りを続ける。`start` は見守りプロセスが動いていると見て、新しく起動しない |
+| 知らせ | `start` | `start` は、起動し直しをやめた知らせを同じトランザクションで閉じたら、`keep.alive` の結果によらず、見守りプロセスを切り離して起動する（`keep.detach`）。このとき、新しい見守りプロセスに「前の見守りプロセスの後を継ぐ」（`--succeed`）を付ける |
+
+`--succeed` を付けた見守りプロセスは、排他（`keep.lock`）を待たずに取れなければすぐ終わる、というこれまでの扱い（`already`）をしない。代わりに、決まった秒（新しい値 `contracts/limits/plan.keep-succeed.json`、30 秒）まで排他が空くのを待つ。前の見守りプロセスは知らせをコミットした後に終わるだけなので、排他はすぐ空く。`ndf lanes status`・`wait` の `keep.alive` は排他を取ってすぐ放すので、待つ間に重なっても取り損ねない。待ち切れなければ、ほかの見守りプロセスが動いているとみなし、これまでどおり `already` で終わる。
+
+起動するのは、知らせを閉じた `start` だけである。終わる側の見守りプロセスは、後継を起動しない。そのため、1 回の再開で `ndf lanes keep` が 2 本起動されることは無い。止まった間に DB を読み続けるプロセスも残らない。混雑で 5 回失敗して諦めた見守りプロセスも、同じ知らせを開いて終わるので、同じ扱いで続く。
+
+計画を区切りで止めた後の再開は、起動し直しをやめた知らせを開かずに見守りプロセスが終わるので、この表の外である。この順序は、この設計で変えない終わり方で、 https://github.com/devbasex/ai-plugins/issues/5558 で扱う。
 
 - 採らなかった案: これまでどおり 5 回起動し直す（結果の変わらない起動で DB を開き、知らせを遅らせる）
 - 採らなかった案: 諦めた見守りプロセスを終わらせず、`plan_resumed` を読み直しの間隔ごとに読んで待つ（止まった計画ごとに見守りプロセスが 1 本残り、再開されない間も毎分 DB を読む。Value 2「利用者が払う費用（LLM の token・API の利用料・CI の時間・マシンの資源）が小さい」に反する。計画を区切りで止めたときの終わり方の順序と、読みが混雑したときの扱いも、別に決める必要がある）
 - 採らなかった案: 諦めた見守りプロセスが排他を放した後に `plan_resumed` を読み直し、あれば後継の見守りプロセスを起動して終わる（後継が排他を取る時点で、`start` や `ndf lanes status`・`wait` の `keep.alive` が排他を一時的に持っていると、後継は「既に動いている」と見て終わり、誰も計画を進めない。`start` と後継の両方が `ndf lanes keep` を起動することもある）
-- 代償: 見守りプロセスの判断に、止まりの種類による分岐が 1 つ増える。見守りプロセスが終わる直前に `start` が入る順序は、これまでと同じく残る（ https://github.com/devbasex/ai-plugins/issues/5558 ）
+- 採らなかった案: `start` が `keep.alive` で見守りプロセスが動いていると見たら起動しない、というこれまでの判定のまま使う（知らせのコミットの後、見守りプロセスが排他を放す前に `start` が確かめると、誰も次の子を起動しない。同じ再開の操作でも、排他を放す順序で結果が変わる）
+- 代償: 見守りプロセスの判断に、止まりの種類による分岐が 1 つ増える。`ndf lanes keep` に引数 `--succeed` と待ちの上限の値が 1 つ増える。`--succeed` の見守りプロセスは、前の見守りプロセスが終わるまで最長 30 秒待つ
 - 根拠: Value 2「役に立たない繰り返し（同じ指摘の出し直し、指摘の無いレビューの追加）に費用を使わない」（MVV バージョン 11）
 
 ### 決定 8: 範囲を根本原因の 2 つに絞るため、`ndf progress next` の排他の中で読む範囲は縮めない
@@ -460,7 +471,8 @@ PostgreSQL で `transaction` のまま読むのは、振る舞いを変えない
 | I1 | fork の後も元の実行の記録は `ERROR` のまま残る | fork の代わりに元の記録の状態を書き換える |
 | I2 | 実行 `k+1` が既にあれば、実行 `k` の `ERROR` から fork しない | 実行 `k+1` の有無を見ずに fork する |
 | I4 | コードの例外の記録の後に `start` が無い間、見守りプロセスは 1 回目で起動し直しをやめ、`advance` は fork しない | 見守りプロセスが `workflow_failed` でも 5 回起動し直す |
-| 決定 7（順序） | 偽の子が `workflow_failed` を返した後の 2 つの時点で `plan_resumed` を書く。(1) 知らせを開くトランザクションより前: 知らせを開かずに次の子を起動し、見守りを続ける。(2) 知らせを開いた後: `start` が知らせを閉じ、見守りプロセスは終わる。どちらでも、開いたままの知らせは残らない。見守りプロセスは子のプロセスを起動せず、関数を差し替えて確かめる | 知らせを開くトランザクションで `lock_plan` を取らずに読む・`plan_resumed` を読まずに知らせを開く |
+| 決定 7（順序） | 偽の子が `workflow_failed` を返した後の 3 つの時点で `start` を打つ。(1) 知らせを開くトランザクションより前: 見守りプロセスが知らせを開かずに次の子を起動し、`keep.detach` は呼ばれない。(2) 知らせのコミットの後、前の見守りプロセスが排他を放す前（`keep.alive` は動いていると返す）: `start` が知らせを閉じ、`--succeed` 付きで `keep.detach` を 1 回呼ぶ。後継は排他が空くまで待ってから取り、次の子を起動する。(3) 前の見守りプロセスが終わった後: (2) と同じく `start` が 1 回起動し、後継はすぐ排他を取る。どの時点でも、`start` は 1 回で次の子が起動し、`ndf lanes keep` の起動は高々 1 回で、開いたままの知らせは残らない。排他・起動・子は関数を差し替えて確かめ、本物の時間は待たない | 知らせを閉じたときも `keep.alive` で起動を決める・`--succeed` でも排他を待たずに終わる・終わる側が後継を起動する |
+| 決定 7（`--succeed` の待ち） | `--succeed` の見守りプロセスで、排他の取得が 2 回失敗した後に取れれば見守りを始める。待ちの上限まで取れなければ `already` で終わる。`keep.alive` の一時的な取得が重なっても取り損ねない | 1 回目の失敗で終わる |
 | 決定 7（PostgreSQL） | PostgreSQL の偽の接続で、知らせを開くトランザクションと `start` のトランザクションが、どちらも先に `lock_plan` を呼ぶ | 知らせを開く処理から `lock_plan` を外す |
 
 リトライを動かすテスト（条件 6・7 と I6）は、本物の時間を待たない。リトライの値は、DBOS を起動してステップを登録するとき（`durable._load`）に `cause.store-busy` から読むので、テストは読む関数を差し替えて、最初の間隔 0 秒・回数 3 回の値を渡してから DBOS を起動する。DB の `StoreBusy` も、要求仕様書の検証手段のとおり、接続か関数を差し替えて起こし、30 秒の `busy_timeout` を待たない。
@@ -469,7 +481,7 @@ PostgreSQL で `transaction` のまま読むのは、振る舞いを変えない
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5550 | 実装する | — | `plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/src/ndf/progress/plan/wait.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/run_view.py`、`plugins/ndf/src/ndf/core/durable.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_assemble.py`、`plugins/ndf/src/ndf/progress/plan/keep.py`、`plugins/ndf/src/ndf/progress/plan/keep_decide.py`、`plugins/ndf/contracts/causes/workflow_failed.json`、`plugins/ndf/contracts/limits/cause.store-busy.json`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/tests/progress/test_store_sqlite.py`、`plugins/ndf/tests/progress/test_plan_wait.py`、`plugins/ndf/tests/progress/test_wait_units.py`、`plugins/ndf/tests/core/test_durable.py`、`plugins/ndf/tests/progress/test_plan_run_failed.py`（新設）、`plugins/ndf/tests/progress/test_plan_keep.py` |
+| #5550 | 実装する | — | `plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/src/ndf/progress/plan/wait.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/progress/run_view.py`、`plugins/ndf/src/ndf/core/durable.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_assemble.py`、`plugins/ndf/src/ndf/progress/plan/keep.py`、`plugins/ndf/src/ndf/progress/plan/keep_decide.py`、`plugins/ndf/contracts/causes/workflow_failed.json`、`plugins/ndf/contracts/limits/cause.store-busy.json`、`plugins/ndf/contracts/limits/plan.keep-succeed.json`（新設）、`plugins/ndf/src/ndf/progress/plan/cli_parser.py`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/tests/progress/test_store_sqlite.py`、`plugins/ndf/tests/progress/test_plan_wait.py`、`plugins/ndf/tests/progress/test_wait_units.py`、`plugins/ndf/tests/core/test_durable.py`、`plugins/ndf/tests/progress/test_plan_run_failed.py`（新設）、`plugins/ndf/tests/progress/test_plan_keep.py` |
 
 ## 未確認のまま残ること
 
