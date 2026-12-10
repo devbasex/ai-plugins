@@ -693,3 +693,81 @@ def test_cli_cache_report_reads_every_wrapper_log_and_counts_broken_lines(capsys
 def test_cli_cache_report_refuses_a_bad_since(capsys):
     assert cli.main(["cache", "report", "--since", "昨日"]) == causes.exit_code("invalid")
     assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["status"] == "stopped"
+
+
+# ---------------------------------------------------------------- reusable（返送の直前の寿命の判定。#5151 の決定 2）
+
+MARGIN = 600.0
+
+
+def _alive(rows, now, margin=MARGIN):
+    return keep_cache.reusable(rows, now, margin)
+
+
+def test_reusable_one_hour_write_lives_until_3600_minus_margin():
+    rows = tail(said("x"), call("m1", text("done"), usage=use(w1h=300), at=T0))
+    inside = T0 + 3600 - MARGIN - 1
+    assert _alive(rows, inside) == keep_cache.CacheLeft(True, "1h")
+    # ちょうど 3,600 − 余白 秒は失効
+    assert _alive(rows, T0 + 3600 - MARGIN) == keep_cache.CacheLeft(False, "1h")
+    assert _alive(rows, T0 + 3600) == keep_cache.CacheLeft(False, "1h")
+
+
+def test_reusable_five_minute_write_is_expired_because_the_margin_leaves_nothing():
+    rows = tail(said("x"), call("m1", text("done"), usage=use(w5m=300), at=T0))
+    assert _alive(rows, T0 + 1) == keep_cache.CacheLeft(False, "5m")
+
+
+def test_reusable_read_only_reply_takes_the_ttl_of_the_latest_earlier_write_from_its_own_time():
+    rows = tail(
+        said("x", at=T0),
+        call("m1", text("a"), usage=use(w1h=300), at=T0),
+        said("y", at=T0 + 100),
+        call("m2", text("b"), usage=use(read=300), at=T0 + 2000),
+    )
+    # 起点は最後の応答の時刻（書き込みの応答の時刻ではない）
+    assert _alive(rows, T0 + 2000 + 3600 - MARGIN - 1) == keep_cache.CacheLeft(True, "1h")
+    assert _alive(rows, T0 + 2000 + 3600 - MARGIN) == keep_cache.CacheLeft(False, "1h")
+
+
+def test_reusable_read_only_reply_after_a_five_minute_write_is_expired():
+    rows = tail(call("m1", text("a"), usage=use(w5m=300), at=T0), said("y"), call("m2", text("b"), usage=use(read=300), at=T0 + 10))
+    assert _alive(rows, T0 + 11) == keep_cache.CacheLeft(False, "5m")
+
+
+def test_reusable_read_only_reply_with_no_write_in_reach_is_expired():
+    rows = tail(said("y"), call("m2", text("b"), usage=use(read=300), at=T0))
+    assert _alive(rows, T0 + 1) == keep_cache.CacheLeft(False, "no-write")
+
+
+def test_reusable_no_write_and_no_read_is_not_cached():
+    rows = tail(said("y"), call("m2", text("b"), usage=use(), at=T0))
+    assert _alive(rows, T0 + 1) == keep_cache.CacheLeft(False, "no-cache")
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        "",
+        tail(said("x")),
+        tail(call("m1", text("a"), usage=use(w1h=300), at=T0), BOUNDARY),
+        tail(call("m1", text("a"), usage=use(w1h=300), at=T0)) + '{"type": "assi',
+        tail(json.dumps({"type": "assistant", "timestamp": "not-a-time", "message": {"id": "m", "usage": use(w1h=1)}})),
+        tail(call("m1", text("a"), usage=use(w1h=300, split=False), at=T0)),
+    ],
+    ids=["empty", "no-reply", "boundary", "partial", "bad-time", "no-split"],
+)
+def test_reusable_unreadable_records_are_expired(rows):
+    assert _alive(rows, T0 + 1) == keep_cache.CacheLeft(False, "unreadable")
+
+
+def test_reusable_is_decided_by_the_record_alone():
+    # 状態の寿命を受けないので、同じ記録と時刻からは同じ結果になる
+    rows = tail(said("y"), call("m2", text("b"), usage=use(read=300), at=T0))
+    assert _alive(rows, T0 + 1) == _alive(rows, T0 + 1) == keep_cache.CacheLeft(False, "no-write")
+
+
+def test_reusable_uses_the_adopted_line_of_a_call_with_split_rows():
+    # 同じ message.id の物理行が複数あるときは最も新しい行を採る
+    rows = tail(said("x"), call("m1", text("a"), usage=use(w1h=300), at=T0), call("m1", text("a"), usage=use(read=5), at=T0))
+    assert _alive(rows, T0 + 1) == keep_cache.CacheLeft(False, "no-write")
