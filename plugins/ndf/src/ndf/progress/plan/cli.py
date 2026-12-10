@@ -152,15 +152,19 @@ def _init(conn: sa.Connection, repo: str, inputs: PlanInputs, merge: MergeSource
     return check_created(conn, make_plan(conn, repo, doc, False, sprint_plans, source_of(inputs)), merge)
 
 
+def _status_read(conn: sa.Connection, repo: str, plan: str) -> tuple[str, Any, Any]:
+    pid = _pid(conn, repo, plan)
+    view, rows = lane.read_view(conn, pid)
+    return pid, view, rows
+
+
 def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     """計画の状態。生死の材料（`ndf progress wait` など同じ DB を開くサブコマンド）は、ステートマシンを読んでトランザクションを
     閉じてから読む（耐久ワークフローの `observe` と同じ順）。
 
     `metrics.formats` は自分の形の番号。見守りプロセスが、導入済みのバージョンのこの値を読む（#4304 の決定 13）。"""
     with store.open_store(where.url, where.root) as st:
-        with store.transaction(st) as conn:
-            pid = _pid(conn, where.repo, a.plan)
-            view, rows = lane.read_view(conn, pid)
+        pid, view, rows = store.read(st, lambda conn: _status_read(conn, where.repo, a.plan))
         warnings = list(st.warnings)
     out = status_of(pid, view, rows, datetime.now(UTC), run.probes(where.repo, a.plan))
     out["metrics"]["formats"] = lane.current_formats()
@@ -697,15 +701,21 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
 
 
 def _ensure_keeper(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -> dict[str, Any]:
-    """サブコマンドの後に、見守りプロセスが居なければ起動し直す。起動し直せない計画の警告を `warnings` へ足す。"""
+    """サブコマンドの後に、見守りプロセスが居なければ起動し直す。起動し直せない計画の警告を `warnings` へ足す。
+
+    `wait` の後は打たない。待ちの最後の読みが既に `keep.ensure` を通し、結果を `keeper` と警告に載せている。"""
     plan = getattr(a, "plan", None)
-    if COMMANDS.get(a.action) is _cmd_create or SESSIONS.get(a.action) is _cmd_run or not isinstance(plan, str):
+    if COMMANDS.get(a.action) is _cmd_create or SESSIONS.get(a.action) in (_cmd_run, _cmd_wait) or not isinstance(plan, str):
         return out
     pid = plan_id(where.repo, plan)
-    with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
-        if store.read_machine(conn, pid) is None:
-            return out
-        view, _ = lane.read_plan(conn, pid)
+
+    def load(conn: sa.Connection) -> Any:
+        return None if store.read_machine(conn, pid) is None else lane.read_plan(conn, pid)[0]
+
+    with store.open_store(where.url, where.root) as st:
+        view = store.read(st, load)
+    if view is None:
+        return out
     _, warning = keep.ensure(where, plan, view, os.environ)
     if warning is not None:
         out.setdefault("warnings", []).append(warning)
@@ -752,9 +762,10 @@ def _cmd_wait(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
         pid = plan_id(where.repo, a.plan)
 
         def read() -> wait.Seen:
-            with store.transaction(st) as conn:
-                seen = wait.read_seen(conn, pid, a.after, wait.now())
-                view, _ = lane.read_plan(conn, pid)
+            def load(conn: sa.Connection) -> tuple[wait.Seen, Any]:
+                return wait.read_seen(conn, pid, a.after, wait.now()), lane.read_plan(conn, pid)[0]
+
+            seen, view = store.read(st, load)
             state, _ = keep.ensure(where, a.plan, view, os.environ)
             return replace(seen, keeper="down" if state == "down" else "up")
 

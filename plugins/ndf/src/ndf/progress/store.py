@@ -233,7 +233,7 @@ class Store:
     stack: ExitStack = field(default_factory=ExitStack)
     # 保存先の閲覧範囲を開いた OS の利用者だけに限れたか（`restrict`）。偽なら判定の自由記述を伏せて書く（#3959）
     private: bool = False
-    # SQLite の接続へ当てる締め切り（`open_existing` の `deadline` と `run_within`）
+    # SQLite の接続へ当てる締め切り（`open_existing` の `deadline`・`run_within`・`read_within`。`open_store` も同じものを渡す）
     until: store_deadline.Until = field(default_factory=store_deadline.Until)
 
     def close(self) -> None:
@@ -303,7 +303,8 @@ def _translated(store: Store, bounded: bool = False) -> Iterator[None]:
 
 
 def _read_version(engine: sa.Engine) -> Optional[int]:
-    with engine.connect() as conn:
+    # 読むだけの接続は `BEGIN IMMEDIATE` を打たない。別の接続が書き込みの排他を持っていても、表のバージョンを読める
+    with engine.connect().execution_options(**{READ_ONLY: True}) as conn:
         if not sa.inspect(conn).has_table(VERSIONS.name):
             return None
         return conn.execute(sa.select(VERSIONS.c.value).where(VERSIONS.c.key == SCHEMA_VERSION_KEY)).scalar()
@@ -411,7 +412,9 @@ def open_store(url: str, root: Path, now: Optional[datetime] = None) -> Store:
             return store
         private = restrict(root, path)
         stack.enter_context(db_lock(path, exclusive=False))
-        store = Store(url, root, _sqlite_engine(path), path, stack=stack, private=private)
+        # エンジンと `Store` に同じ `Until` を渡し、`read_within` などの締め切りの残りを接続の `busy_timeout` に届ける
+        until = store_deadline.Until()
+        store = Store(url, root, _sqlite_engine(path, until), path, stack=stack, private=private, until=until)
         if durable.is_fresh(root / CHECKED_MARK, now):
             ensure_schema(store, now)
         else:
@@ -592,6 +595,18 @@ def read_within(store: Store, body: Callable[[sa.Connection], T], deadline: floa
             return body(conn)
 
     return _within_deadline(store, work, deadline)
+
+
+def read(store: Store, body: Callable[[sa.Connection], T], deadline: Optional[float] = None) -> T:
+    """読むだけの処理 `body(conn)` を打つ。SQLite は書き込みの排他を取らずに読み、PostgreSQL は `transaction` で読む。
+
+    `body` は読むだけの関数に限る（`READ_ONLY` は `BEGIN` の種類を選ぶだけで、書き込みを拒まない）。
+    SQLite の `deadline` を省けば、今から `progress.busy-timeout` までを期限にする。PostgreSQL は `deadline` を使わない
+    （接続の時間切れは `StoreUnreachable` のまま）。"""
+    if store.path is None:
+        with transaction(store) as conn:
+            return body(conn)
+    return read_within(store, body, time.monotonic() + limits.seconds(BUSY_TIMEOUT) if deadline is None else deadline)
 
 
 def budget(url: str, peer_wait: float) -> float:

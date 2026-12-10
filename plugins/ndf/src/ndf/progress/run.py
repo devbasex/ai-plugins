@@ -130,8 +130,7 @@ def migrate_definition(st: store.Store, machine_id: str) -> Optional[int]:
 
 
 def read(st: store.Store, machine_id: str) -> View:
-    with store.transaction(st) as conn:
-        return view(conn, machine_id)
+    return store.read(st, lambda conn: view(conn, machine_id))
 
 
 def append(
