@@ -55,7 +55,7 @@ from ndf.domains.relay.account_sync import ONBOARDING_KEYS as ONBOARDING_KEYS
 from ndf.domains.relay.account_sync import SHARED_KEYS as SHARED_KEYS
 from ndf.domains.relay.account_sync import sync_config as sync_config
 
-RECHECK_LIMIT = "relay.keychain-recheck"  # macOS の判定を使い回す上限と、既定の Keychain のパスを引き直す間隔（秒）
+RECHECK_LIMIT = account_files.RECHECK_LIMIT  # macOS の判定を使い回す上限と、既定の Keychain のパスを引き直す間隔（秒）
 LEGACY_CONFIG_FILE = reg.LEGACY_CONFIG_FILE
 # アカウント固有の項目（symlink にしない）。前方一致は書き込みの一時ファイルと排他を含む
 LOCAL_PREFIXES = (reg.CRED_FILE, reg.CONFIG_FILE, ".oauth_refresh.lock")

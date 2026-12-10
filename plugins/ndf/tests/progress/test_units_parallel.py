@@ -780,8 +780,8 @@ def test_the_next_step_for_the_state(kind, resent, expected):
 
 # --- run_stage を通す ---------------------------------------------------------------------------
 
-PLAN_PATH = "issues/issue-3-plan.md"
-UNITS_PATH = "issues/issue-3-plan.units.json"
+PLAN_PATH = "issues/3/plan.md"
+UNITS_PATH = "issues/3/plan.units.json"
 
 
 def _task(tid: str, criteria=()) -> dict:

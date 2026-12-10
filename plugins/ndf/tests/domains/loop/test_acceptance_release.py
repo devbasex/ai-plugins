@@ -28,7 +28,7 @@ VERSION = "1.2.4"
 
 def _doc(issue: int, *criteria: str) -> Doc:
     text = f"元の Issue: https://github.com/o/r/issues/{issue}\n\n## 受け入れ条件\n\n" + "".join(f"- [ ] {c}\n" for c in criteria)
-    return parse_doc(f"issues/issue-{issue}-requirements.md", text.encode(), source="release", commit="c" * 40, repo="o/r")
+    return parse_doc(f"issues/{issue}/requirements.md", text.encode(), source="release", commit="c" * 40, repo="o/r")
 
 
 DOCS = {7: _doc(7, "甲", "乙"), 8: _doc(8, "丙")}
@@ -233,6 +233,7 @@ class _FakeGit:
 @pytest.fixture
 def prune(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys, last_result) -> Callable[..., dict]:
     monkeypatch.setattr(acceptance_release.git, "Git", _FakeGit)
+    (tmp_path / ".git").mkdir()
     # 本文のロックの保存先は `places` が git で求める。git を起動しない代わりを使うので、保存先も差し替える
     monkeypatch.setattr(places, "prepare_locks", lambda cwd: Path(cwd) / "locks")
     hub = _PruneHub(_map())

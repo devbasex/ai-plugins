@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・受け入れ条件は要求仕様（[issue-4061-4062-4064-requirements.md](../issue-4061-4062-4064-requirements.md)、正は各課題の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。パスは `plugins/ndf/` からの相対で書く。
+この設計は、3 つの課題（#4061・#4062・#4064）を対象に書いた当時の設計である。2026-11-29 に、締め切り時の拒否を扱う #4064 は棚卸しで取りやめて閉じた（ https://github.com/devbasex/ai-plugins/issues/4064 ）。そのため、いま実装の対象は #4061・#4062 だけで、#4064 の設計を引き継ぐ課題は無い（決定 8）。実装対象の受け入れ条件は、[子の会話だけが中継へ書く条件](../4061/requirements.md)（#4061）と [環境変数の契約をそろえる条件](../4062/requirements.md)（#4062）にある。正は各課題の本文である。締め切り時の拒否に関する条件は、履歴として #4064 の元の要求仕様（[3 つの課題をまとめていた元の要求仕様](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-4061-4062-4064-requirements.md)）を参照する。この文書は「どう解くか」と「なぜその解き方か」だけを書く。パスは `plugins/ndf/` からの相対で書く。
 
 **3 つを 1 本にまとめた理由**: どれも hook の guard が「自分が何に対して書いてよいか」を入力から決められないことが原因である。#4061 は会話を、#4064 は先の guard の判定を知らない。#4062 は #4061 が頼る環境変数の契約の載せ漏れである。直すファイル（`hooks/guards/ask.py`・#4049 の `relay_busy.py`・`relay/signals.py`）も重なる。
 
@@ -233,6 +233,11 @@ flowchart LR
 - 採らなかった案: 3 課題を 1 本の PR にする（#4064 はエントリポイントと dispatch の契約で、中継の見分けとレビューの観点が違う。1 本だと差分が 600 行を越えうる）
 - 採らなかった案: #4064 を #4049 より前に置く（`relay-busy` が無いので決定 6 の半分を後で足し直す）
 - **代償**: #4049 のマージを待つ。待つ間はほかのレーンの設計を進める（#4069 の方針）
+- **2026-11-29 の変更**: #4064 は棚卸しで取りやめて閉じた。実際の運用で起きた記録が無く、直す費用に見合わないと判断したためである。そのため 2 本目の PR は出さず、実装は 1 本目（#4061・#4062）だけにする。引き継ぐ課題は無い
+  - **履歴として残すもの**（実装しない）: 表の「1 本目の後」の行（当時の計画）、#4064 の受け入れ条件 9〜14、決定 5・6、詳細設計の「確定した拒否の受け渡し（`dispatch.run`・`main`）」と「先の拒否を見る guard（`ask-forward`・`relay-busy`）」、それらのテスト
+  - **実装しない振る舞い**: 決定 6 の、先の拒否を後の guard へ渡して `ask-forward` と `relay-busy` が書かない振る舞い。締め切りに達しない呼び出しでも実装しない
+  - **実装するもの**: #4061・#4062 の PR では、受け入れ条件 1〜8 に対応する変更だけを実装する
+  - **開き直したとき**: 同じ事象が運用で起きて #4064 を開き直したときは、この設計を起点に 2 本目の PR を出す
 - 根拠: Value 5 / Value 2（MVV バージョン 11）。Value 5「並べられる作業は並べて進め、待つだけで止まらない」・Value 2（rebase と衝突の手直しに費用を使わない）
 
 ### 決定 9: 利用者の全体の設計方針（#4069）に照らし、この設計は文脈とリソースの方針を変えず、待ちの誤りを減らす側に働く
@@ -312,15 +317,22 @@ flowchart LR
 
 ## どこを変えるか
 
-詳細設計は [issue-4061-4062-4064-design-detail.md](design-detail.md) にある（新設する関数 1（`signals.relay_role`）・シグネチャを変える関数 3（`dispatch.run`・`ask.on_deadline`・`relay_busy.on_deadline`）のため。`GuardServices` に項目が 1 つ増え、#4049 の `relay_busy._target` は `signals.relay_role` へ移して消す）。
+詳細設計は [issue-4061-4062-4064-design-detail.md](design-detail.md) にある。#4061・#4062 の PR が変えるのは次のとおりで、公開する契約は環境変数の契約（`contracts/domains/env.json`）の 3 行だけである。
+
+- 新設する関数 1: `signals.relay_role`
+- guard の `check` の変更: `ask`・`ask_clear`・`relay_mark`・`relay_busy`・`context_limit`。#4049 の `relay_busy.is_child`（#4049 の設計での名前は `_target`）の判定は `signals.relay_role` へ移して消す。`is_child` は 4 か所から呼ばれている。`relay_busy.check` の SessionStart と PreToolUse の処理、`relay_busy.on_deadline`、`relay_mark` の Stop の処理（`_counts`）である。この 4 か所の参照をすべて解消してから関数を消す。`relay_busy.check` の 2 か所と `relay_busy.on_deadline` は `relay_role` に置き換える。`is_child` を差し替えている既存のテスト（`tests/domains/hooks/test_relay_busy.py` の `test_calls_that_cannot_start_a_work_do_not_read_the_env_contract`）も、差し替える先を `relay_role` に変える。`_counts` は `relay_role` を呼び直さず、`relay_mark.check` の頭で判定済みの会話の役割を使う（同じ判定を 1 回の Stop で 2 回しない）
+- `relay_busy.on_deadline` の本体の変更: 引数は今の 2 つ（`env`・`payload`）のまま、子の会話かの見分けだけを `signals.relay_role` に置き換える
+- `ask.on_deadline` の本体の変更: 引数は今の 2 つ（`env`・`payload`）のまま、締め切りのときも `signals.relay_role` で子の会話かを見分ける。子の会話でなければ None を返し、子の会話で起動の ID があるときだけ質問を消す処理へ進む（詳細設計の「子の会話の見分け」の `ask-forward`（`on_deadline`）の行）
+
+当時の設計にあった、シグネチャを変える関数 3（`dispatch.run`・`ask.on_deadline`・`relay_busy.on_deadline`）、`GuardServices` に増やす項目、`contracts/hooks/guards.json` の `on_deadline` の第 3 引数の説明は、取りやめた #4064 のもので、履歴として残すだけである（決定 8）。#4061・#4062 の PR では変えない。
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4061 | 実装する | — | `plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask_clear.py`、`plugins/ndf/src/ndf/domains/hooks/guards/relay_mark.py`、`plugins/ndf/src/ndf/domains/hooks/guards/relay_busy.py`、`plugins/ndf/src/ndf/domains/hooks/guards/context_limit.py`、`plugins/ndf/skills/development-workflow/references/relay.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`plugins/ndf/tests/domains/hooks/test_guards.py`、`plugins/ndf/tests/domains/hooks/test_ask_clear.py`、`plugins/ndf/tests/domains/hooks/_hooks.py`、`plugins/ndf/tests/domains/relay/test_relay_parts.py` |
+| #4061 | 実装する | — | `plugins/ndf/src/ndf/domains/relay/signals.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask_clear.py`、`plugins/ndf/src/ndf/domains/hooks/guards/relay_mark.py`、`plugins/ndf/src/ndf/domains/hooks/guards/relay_busy.py`、`plugins/ndf/src/ndf/domains/hooks/guards/context_limit.py`、`plugins/ndf/skills/development-workflow/references/relay.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`plugins/ndf/tests/domains/hooks/test_guards.py`、`plugins/ndf/tests/domains/hooks/test_ask_clear.py`、`plugins/ndf/tests/domains/hooks/test_relay_busy.py`、`plugins/ndf/tests/domains/hooks/_hooks.py`、`plugins/ndf/tests/domains/relay/test_relay_parts.py` |
 | #4062 | 実装する | — | `plugins/ndf/contracts/domains/env.json`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/tests/domains/relay/test_relay_parts.py` |
-| #4064 | 実装する | — | `plugins/ndf/src/ndf/domains/hooks/main.py`、`plugins/ndf/src/ndf/domains/hooks/dispatch.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask.py`、`plugins/ndf/src/ndf/domains/hooks/guards/relay_busy.py`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/docs/contracts/hooks.md`、`plugins/ndf/tests/domains/hooks/test_dispatch.py`、`plugins/ndf/tests/domains/hooks/test_guards.py` |
+| #4064 | 実装しない（2026-11-29 に取りやめ。決定 8。下の触るファイルは当時の設計） | — | `plugins/ndf/src/ndf/domains/hooks/main.py`、`plugins/ndf/src/ndf/domains/hooks/dispatch.py`、`plugins/ndf/src/ndf/domains/hooks/guards/ask.py`、`plugins/ndf/src/ndf/domains/hooks/guards/relay_busy.py`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/docs/contracts/hooks.md`、`plugins/ndf/tests/domains/hooks/test_dispatch.py`、`plugins/ndf/tests/domains/hooks/test_guards.py` |
 
 ## 未確認のまま残ること
 

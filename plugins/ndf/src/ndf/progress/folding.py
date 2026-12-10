@@ -16,6 +16,7 @@ from ndf.contracts import causes, facts, result
 from ndf.core import merge_approval
 from ndf.progress import definition, invoke, model, stages
 from ndf.progress.run_view import (
+    ACTOR,
     ANSWERED,
     APPROVAL_POSTING,
     FAILED,
@@ -403,3 +404,22 @@ def recovery_records(events: Iterable[model.Event], stop: int) -> Recovery:
         if name is not None and name not in found and p.get("stop") == stop:
             found[name] = p
     return Recovery(**found)
+
+
+def step_event(v: View, stage: str, payload: dict[str, Any]) -> model.EventDraft:
+    """工程 `stage` のステップ記録の事象の下書き。"""
+    return model.EventDraft(STEP_EVENT, ACTOR, stage, payload=payload, rev=v.rev)
+
+
+def review_again_drafts(v: View, s: stages.StageDef, gate: Optional[str], report: Mapping[str, Any]) -> list[model.EventDraft]:
+    """`outputs.review_again` を受けて、設計のレビューから承認ゲート `gate` の前までのステップを未了に戻す事象（#4446）。
+    最初の事象が戻したことと `review_again` のコミットを持ち、工程の記録に残る（`folding.reading_args` が読む）。"""
+    again = stages.review_again_of(report)
+    if again is None:
+        return []
+    gen, why = step_progress(v, s.name).generation, f"読み手役の直しで文書を push した（{again['commit']}）ので、設計のレビューから流し直す"
+    drafts = [
+        {"step": i, "status": stages.RESET, "report": None, "generation": gen, "reason": why} for i in stages.review_again_steps(s, gate)
+    ]
+    drafts[0].update({stages.REVIEW_AGAIN: again, "gate": gate})
+    return [step_event(v, s.name, p) for p in drafts]

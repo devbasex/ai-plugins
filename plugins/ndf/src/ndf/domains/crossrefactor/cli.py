@@ -3,7 +3,7 @@
     ndf refactor touched --base <起点> --scope <保存先>... [--head HEAD] [--symbols <ファイル>:<名前>...] [--work <dir>]
     ndf refactor tests --changed <ファイル>... [--work <dir>]
     ndf refactor collected --paths <ファイル>... [--timeout <秒>] [--work <dir>]
-    ndf refactor run --pr <N> --branch <head> --base <起点> --scope <保存先>...
+    ndf refactor run (--pr <N> | --pr-base <マージ先>) --branch <head> --base <起点> --scope <保存先>...
                      (--required <チェック>... [--ci-test <名前>...] | --local-test [--pushed-out <ファイル>])
                      [--symbols <ファイル>:<名前>...] [--participants <ランタイム>...] [--max-fix <回>]
                      [--budget-minutes <分>] [--safety-net-minutes <分>] [--candidates <ファイル>] [--work <dir>]
@@ -21,7 +21,9 @@
   （無ければ実効の予算 × 設定の倍率）。安全網で止まったら、上限を大きくして打ち直すと続ける。`--candidates` は実装計画が
   挙げたスプリントの終わりの候補のファイルで、提案の指示文に載る。中身が前回と違えば前回の結果も未完了の状態も使わない。
   最終ゲートの確かめ先は `--required`（必須のチェックを CI で待つ）と `--local-test`（手元でテスト全体を打つ。設定の手段が
-  手元のテストのときだけ受ける）のどちらか 1 つ（#4566）。`--pushed-out` は手元の経路で合わせる先の SHA を書き出すファイル
+  手元のテストのときだけ受ける）のどちらか 1 つ（#4566）。`--pushed-out` は手元の経路で合わせる先の SHA を書き出すファイル。
+  `--pr-base` は `--pr` の代わりに渡し、head が `--branch` でそのマージ先へ出した開いた PR を選ぶ。選べなければ、担当を
+  起動せずに `precondition` で止まる（#4716）
 - `state`: 状態ファイルの中身（項目・工程の起点・最終ゲートの記録）を出す
 - `scope-args`: 検査のプランが `run` の `--scope` へ渡す範囲を組む（#1484）
 - `release`: 作業場所を片付ける（NDF の lock だけを外す）。worktree が残らなければ状態ファイルをログの記録だけにする
@@ -34,6 +36,7 @@
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import time
 from collections.abc import Callable
 from pathlib import Path, PurePosixPath
@@ -43,7 +46,7 @@ from ndf import cli, identity
 from ndf.adapters import git, github
 from ndf.contracts import causes, limits, result
 from ndf.core import places
-from ndf.core.converge import participants, worktree
+from ndf.core.converge import participants, sprint_pr, worktree
 from ndf.domains.crossrefactor import collect, drive, final_gate, items_decide, local_gate, scope, store, workspace
 from ndf.testing import declared, means
 from ndf.testing import slots
@@ -125,8 +128,32 @@ def run_config(a: argparse.Namespace) -> drive.RunConfig:
     )
 
 
+def _picked_pr(a: argparse.Namespace, ports: drive.Ports) -> drive.Ports | dict[str, Any]:
+    """`--pr-base` なら開いた PR を選んで `a.pr` に入れ、選ぶのに使った GitHub の部品を引き継ぐ `Ports` を返す。
+
+    選べなければ `precondition` の結果を返す。作業の記録の保存先は PR の番号で決まるので、`drive` の前に呼ぶ。
+    """
+    if a.pr_base is None:
+        return ports
+    work = git.Git(Path(a.work))
+    try:
+        hub = ports.github(work)
+    except github.GitHubError as exc:
+        # `main` は GitHubError を transient にする。PR を選べない失敗はここで precondition にそろえる
+        unpicked = sprint_pr.unauthenticated(work.remote_repo(), exc)
+        return result.stopped(TOOL, "precondition", unpicked.detail, summary=unpicked.summary)
+    got = sprint_pr.pick(hub, a.branch, a.pr_base)
+    if isinstance(got, sprint_pr.Unpicked):
+        return result.stopped(TOOL, "precondition", got.detail, summary=got.summary)
+    a.pr = got
+    return dataclasses.replace(ports, hub=lambda _work: hub)
+
+
 def _run(a: argparse.Namespace) -> dict[str, Any]:
-    done = drive.drive(run_config(a))
+    ports = _picked_pr(a, drive.Ports())
+    if isinstance(ports, dict):
+        return ports
+    done = drive.drive(run_config(a), ports)
     if done.kind == "ok":
         return result.result(TOOL, "ok", done.detail, done.items, done.metrics)
     return result.stopped(TOOL, done.kind, done.detail, items=done.items, metrics=done.metrics)
@@ -237,7 +264,11 @@ def _parser() -> argparse.ArgumentParser:
 
 def _drive_parsers(sub: Any) -> tuple[argparse.ArgumentParser, ...]:
     r = sub.add_parser("run", help="1 回の実行を提案から最終ゲートまで進める")
-    r.add_argument("--pr", type=int, required=True)
+    # PR の番号か、PR を選ぶマージ先のどちらか一方だけを受ける。引数のスキーマでもどちらか一方だけを通す（`checks.spec_args`）
+    either = ("--pr", "--pr-base")
+    target = r.add_mutually_exclusive_group(required=True)
+    for action in (target.add_argument("--pr", type=int), target.add_argument("--pr-base")):
+        action.ndf_one_of = either
     r.add_argument("--branch", required=True)
     r.add_argument("--base", required=True)
     r.add_argument("--scope", nargs="+", required=True)

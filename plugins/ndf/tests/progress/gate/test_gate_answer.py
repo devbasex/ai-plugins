@@ -9,7 +9,10 @@ import pytest
 
 from ndf import cli, identity
 from ndf.contracts import result
-from ndf.progress import gate, invoke, lane, model, run, store
+from ndf.progress import gate, invoke, lane, model, plan, run, store
+from plan_decls import REPO
+from plan_decls import decl as _decl
+from plan_decls import doc as _doc
 
 pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
@@ -176,7 +179,7 @@ def test_reread_asks_again_with_a_new_question_after_the_reading_step(st, env, n
     after = _waiting(st, tid)
     assert out["status"] == "gate" and after.id != before.id and _readings(st, tid) == 2
     pushed = "c" * 40
-    again = {"commit": pushed, "docs": ["issues/issue-9999-design.md"]}
+    again = {"commit": pushed, "docs": ["issues/9999/design.md"]}
     fixed = result.result("script", "ok", "文書を直した", outputs={"review_again": again})
     review = run.Env(
         **{
@@ -201,6 +204,29 @@ def test_the_sprint_completion_ends_the_lane_row(st, env, lane_sprint, flow):
     assert flow.turn(tid, with_lane)["metrics"]["register"]["phase"] == "spec"
     assert flow.turn(tid, with_lane, spec_paths=[])["metrics"]["state"] == "completed"
     assert _lane_rows(st, pid)[0].state == lane.COMPLETED
+
+
+def test_the_sprint_completion_outside_a_lane_ends_no_lane_row(st, env, new_table, flow):
+    # #4558 の条件 7: 承認の回答の処理（`lane_env`）がレーンの外のスプリントを完了まで進めても、例外にならず、
+    # 計画とレーンのステートマシンへ何も書かない（行を探して無ければ書かずに続ける）
+    with store.transaction(st) as conn:
+        pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[3092], [2]])), True)
+        view, _ = lane.read_plan(conn, pid)
+    ids = [pid, *(s.machine_id for s in view.lanes.values())]
+
+    def counts():
+        with store.transaction(st) as conn:
+            return [len(store.read_events(conn, i)) for i in ids]
+
+    before = counts()
+    tid = new_table()
+    with_lane = gate.lane_env(env)
+    flow.turn(tid, with_lane)
+    _give(st, tid, _waiting(st, tid))
+    assert flow.turn(tid, with_lane)["metrics"]["stage"] == "デプロイ"
+    _give(st, tid, _waiting(st, tid), key="k-2")
+    assert flow.turn(tid, with_lane)["metrics"]["state"] == "completed"
+    assert counts() == before
 
 
 def test_ask_waits_for_the_plan_gate_and_the_entry_is_on_the_command_table(capsys):

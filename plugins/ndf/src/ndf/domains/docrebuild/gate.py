@@ -11,7 +11,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import re
 import string
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -45,7 +44,6 @@ PARTS_DIR = "parts"
 DESIGN, RELEASE = "design", "release"
 # 設計 PR の文書のうち読み手役に読ませるもの（要求仕様のコピー・設計書・詳細設計書。実装計画は書いた担当が読み直す）。
 # 要求仕様書の判定は cross-review と同じ `issue_docs.requirements_issue` を使う（#4735 の決定 11）
-GATE_DESIGNS = re.compile(r"^issues/issue-\d+(?:-\d+)*-(?:design|design-detail)\.md$")
 TITLE, BODY = reading.SENT_BACK_TARGETS
 TARGET_NAMES = {TITLE: "題", BODY: "本文"}
 MATERIAL_SHA, MATERIAL_FILE_SHA, BODY_SHA = reading.MATERIAL_SHA, reading.MATERIAL_FILE_SHA, reading.BODY_SHA
@@ -341,7 +339,7 @@ def working_material(run: Run, rows: Sequence[Mapping[str, Any]]) -> tuple[str, 
 
 def gate_doc(path: str) -> bool:
     """`path` が読み手役に読ませる文書（要求仕様書・設計書・詳細設計書）か。"""
-    return issue_docs.requirements_issue(path) is not None or GATE_DESIGNS.match(path) is not None
+    return issue_docs.requirements_issue(path) is not None or issue_docs.is_design_or_detail(path)
 
 
 def gate_docs(run: Run) -> dict[str, str]:

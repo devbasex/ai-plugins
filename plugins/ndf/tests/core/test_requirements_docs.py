@@ -15,8 +15,10 @@ from ndf.contracts import worker_paths, worker_paths_open
 from ndf.core.plan import inputs_decide
 from ndf.core import requirements_decide as rd
 from ndf.core import requirements_docs as docs
+from ndf.core import requirements_history as history
 
-PATH = "issues/issue-7-requirements.md"
+PATH = "issues/7/requirements.md"
+LEGACY = "issues/issue-7-requirements.md"
 ORIGIN = "元の Issue: https://github.com/o/r/issues/{}\n"
 
 
@@ -365,12 +367,13 @@ def test_lookup_keeps_the_found_documents_and_the_missing_numbers() -> None:
 
 # 読み先を順にたどる読み出し（`ndf.core.requirements_docs`）
 
-NINE = "issues/issue-9-requirements.md"
+NINE = "issues/9/requirements.md"
+LEGACY_NINE = "issues/issue-9-requirements.md"
 
 
 def _write(repo: Path, path: str = PATH, number: int = 7, mark: str = "甲") -> Path:
     target = repo / path
-    target.parent.mkdir(exist_ok=True)
+    target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(_doc_text(number, criteria=f"- [ ] {mark}\n"), encoding="utf-8")
     return target
 
@@ -566,6 +569,11 @@ BASE, KEPT, DELETE = "b" * 40, "c" * 40, "d" * 40
 OLD, NINE_ID = "1" * 40, "9" * 40
 
 
+def _pairs(*numbers: int) -> tuple[str, ...]:
+    """番号ごとの（新しい形・旧い形）の候補のパス。起点のツリーの一覧はこの 2 本を 1 回で調べる。"""
+    return tuple(path for n in numbers for path in (f"issues/{n}/requirements.md", f"issues/issue-{n}-requirements.md"))
+
+
 def _counting(entries, store=None, log=()) -> _CountingGit:
     return _CountingGit(entries, store or {}, list(log))
 
@@ -582,21 +590,21 @@ def test_lookup_reads_the_history_and_the_base_tree_within_the_limit(tmp_path: P
         f"{KEPT}:issues": ("tree", {"issue-7-requirements.md": ("100644", OLD)}),
         f"{DELETE}:issues": ("tree", {}),
     }
-    log = [(DELETE, (KEPT,), [("D", PATH, OLD, "100644")])]
-    git = _counting([("100644", "blob", NINE_ID, NINE)], store, log)
+    log = [(DELETE, (KEPT,), [("D", LEGACY, OLD, "100644")])]
+    git = _counting([("100644", "blob", NINE_ID, LEGACY_NINE)], store, log)
     got = _counted_lookup(tmp_path, git, 7, 9, 10, 11)
     assert {n: (d.source, d.commit) for n, d in got.docs.items()} == {7: ("history", KEPT), 9: ("tree", BASE)}
     assert got.missing == (10, 11)
     # このブランチで消えた要求仕様書と起点のツリーの要求仕様書の本文は、1 回の `cat-file` でまとめて読む（詳細設計の上限）
     assert Counter(git.started) == {"rev-parse": 2, "log": 1, "ls-tree": 1, "cat-file": 1}
     # 起点のツリーは `issues/` の全体でなく、照会の番号のパスだけを 1 回で一覧にする
-    assert git.listed == [tuple(f"issues/issue-{n}-requirements.md" for n in (7, 9, 10, 11))]
+    assert git.listed == [_pairs(7, 9, 10, 11)]
 
 
 def test_lookup_reads_numbers_found_in_the_history_without_the_base_tree(tmp_path: Path) -> None:
     # 全部の番号が履歴で見つかれば、起点のツリーを読まない（手元に無くても止まらない）
     store = {OLD: ("blob", _doc_text(7).encode()), f"{KEPT}:issues": ("tree", {"issue-7-requirements.md": ("100644", OLD)})}
-    git = _counting(None, store, [(DELETE, (KEPT,), [("D", PATH, OLD, "100644")])])
+    git = _counting(None, store, [(DELETE, (KEPT,), [("D", LEGACY, OLD, "100644")])])
     got = _counted_lookup(tmp_path, git)
     assert (got.docs[7].source, got.docs[7].commit) == ("history", KEPT)
     assert Counter(git.started) == {"rev-parse": 2, "log": 1, "cat-file": 1}
@@ -606,10 +614,10 @@ def test_lookup_reads_the_base_tree_for_a_number_restored_on_the_branch(tmp_path
     # 消した後で戻した番号は、履歴では選ばれないので起点のツリーを読む
     restored = ("tree", {"issue-7-requirements.md": ("100644", OLD)})
     store = {OLD: ("blob", _doc_text(7).encode()), f"{KEPT}:issues": restored, f"{DELETE}:issues": restored}
-    git = _counting([("100644", "blob", OLD, PATH)], store, [(DELETE, (KEPT,), [("D", PATH, OLD, "100644")])])
+    git = _counting([("100644", "blob", OLD, LEGACY)], store, [(DELETE, (KEPT,), [("D", LEGACY, OLD, "100644")])])
     got = _counted_lookup(tmp_path, git)
     assert (got.docs[7].source, got.docs[7].commit) == ("tree", BASE)
-    assert git.listed == [(PATH,)]
+    assert git.listed == [_pairs(7)]
 
 
 def test_lookup_shares_the_base_tree_between_unrecorded_and_restored_numbers(tmp_path: Path) -> None:
@@ -621,12 +629,12 @@ def test_lookup_shares_the_base_tree_between_unrecorded_and_restored_numbers(tmp
         f"{KEPT}:issues": restored,
         f"{DELETE}:issues": restored,
     }
-    log = [(DELETE, (KEPT,), [("D", PATH, OLD, "100644")])]
-    git = _counting([("100644", "blob", OLD, PATH), ("100644", "blob", NINE_ID, NINE)], store, log)
+    log = [(DELETE, (KEPT,), [("D", LEGACY, OLD, "100644")])]
+    git = _counting([("100644", "blob", OLD, LEGACY), ("100644", "blob", NINE_ID, LEGACY_NINE)], store, log)
     got = _counted_lookup(tmp_path, git, 7, 9)
     assert {n: (d.source, d.commit) for n, d in got.docs.items()} == {7: ("tree", BASE), 9: ("tree", BASE)}
     assert Counter(git.started) == {"rev-parse": 2, "log": 1, "ls-tree": 1, "cat-file": 1}
-    assert git.listed == [(PATH, NINE)]
+    assert git.listed == [_pairs(7, 9)]
     # 戻した番号の起点の本文は削除直前の内容と同じ id なので、1 回の読み出しの中でも 1 回だけ読む
     assert [name for names in git.read for name in names].count(OLD) == 1
 
@@ -640,8 +648,8 @@ def test_lookup_does_not_read_the_base_body_of_a_number_found_in_the_history(tmp
         f"{KEPT}:issues": ("tree", {"issue-7-requirements.md": ("100644", OLD)}),
         f"{DELETE}:issues": ("tree", {}),
     }
-    log = [(DELETE, (KEPT,), [("D", PATH, OLD, "100644")])]
-    git = _counting([("100644", "blob", base_seven, PATH), ("100644", "blob", NINE_ID, NINE)], store, log)
+    log = [(DELETE, (KEPT,), [("D", LEGACY, OLD, "100644")])]
+    git = _counting([("100644", "blob", base_seven, LEGACY), ("100644", "blob", NINE_ID, LEGACY_NINE)], store, log)
     got = _counted_lookup(tmp_path, git, 7, 9)
     assert {n: (d.source, d.commit) for n, d in got.docs.items()} == {7: ("history", KEPT), 9: ("tree", BASE)}
     assert Counter(git.started) == {"rev-parse": 2, "log": 1, "ls-tree": 1, "cat-file": 1}
@@ -659,8 +667,8 @@ def test_lookup_reads_the_base_body_of_a_restored_number_after_the_history(tmp_p
         f"{KEPT}:issues": ("tree", {"issue-7-requirements.md": ("100644", OLD)}),
         f"{DELETE}:issues": restored,
     }
-    log = [(DELETE, (KEPT,), [("D", PATH, OLD, "100644")])]
-    git = _counting([("100644", "blob", base_seven, PATH), ("100644", "blob", NINE_ID, NINE)], store, log)
+    log = [(DELETE, (KEPT,), [("D", LEGACY, OLD, "100644")])]
+    git = _counting([("100644", "blob", base_seven, LEGACY), ("100644", "blob", NINE_ID, LEGACY_NINE)], store, log)
     got = _counted_lookup(tmp_path, git, 7, 9)
     assert {n: (d.source, d.commit) for n, d in got.docs.items()} == {7: ("tree", BASE), 9: ("tree", BASE)}
     assert git.read[1:] == [(base_seven,)]
@@ -672,7 +680,7 @@ def test_lookup_reads_the_given_ref_with_one_listing_and_one_read(tmp_path: Path
     got = docs.lookup([9, 7], root=tmp_path, git=git, repo="o/r", base="main", remote="origin", ref="HEAD")
     assert (got.docs[9].source, got.missing) == ("tree", (7,))
     assert Counter(git.started) == {"rev-parse": 1, "ls-tree": 1, "cat-file": 1}
-    assert git.listed == [(PATH, NINE)]
+    assert git.listed == [_pairs(7, 9)]
 
 
 def test_lookup_reads_the_tree_without_the_replace_refs(repo: Path) -> None:
@@ -697,8 +705,8 @@ def test_lookup_does_not_take_an_unreadable_base_tree_as_absent(tmp_path: Path) 
 
 
 def test_lookup_does_not_take_an_unreadable_body_as_absent(tmp_path: Path) -> None:
-    detail = _stops(lambda: _counted_lookup(tmp_path, _counting([("100644", "blob", OLD, PATH)]))).detail
-    assert PATH in detail and BASE in detail and "\n" not in detail
+    detail = _stops(lambda: _counted_lookup(tmp_path, _counting([("100644", "blob", OLD, LEGACY)]))).detail
+    assert LEGACY in detail and BASE in detail and "\n" not in detail
 
 
 def test_lookup_reads_only_the_names_of_the_numbers(tmp_path: Path) -> None:
@@ -738,7 +746,7 @@ def test_worktree_candidates_stop_when_the_root_cannot_be_opened(tmp_path: Path)
 
 def test_worktree_candidates_read_only_the_exact_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # 大文字と小文字を区別しない作業場所（名前で開くと別の名前のファイルも開ける）でも、記録された名前が違えば読まない
-    _write(tmp_path, "issues/Issue-7-requirements.md")
+    _write(tmp_path, "issues/7/Requirements.md")
     monkeypatch.setattr(worker_paths, "read_bytes", lambda *a, **k: pytest.fail("名前の違うファイルを開いた"))
     assert docs.worktree_candidates(tmp_path, frozenset({7})) == {}
 
@@ -756,9 +764,9 @@ def test_worktree_candidates_read_a_folder_without_the_list_permission(tmp_path:
 @pytest.mark.parametrize(
     ("recorded", "expected"),
     [
-        ({"ISSUES", "issue-7-requirements.md"}, []),
-        ({"issues", "Issue-7-requirements.md"}, []),
-        ({"issues", "issue-7-requirements.md"}, [PATH]),
+        ({"ISSUES", "7", "requirements.md"}, []),
+        ({"issues", "7", "Requirements.md"}, []),
+        ({"issues", "7", "requirements.md"}, [PATH]),
     ],
 )
 def test_worktree_candidates_on_a_case_folding_filesystem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recorded, expected) -> None:
@@ -816,12 +824,12 @@ def test_tree_candidates_read_regular_files_and_stop_on_a_link(repo: Path) -> No
     _write(repo).chmod(0o755)
     _write(repo, "issues/issue-78-requirements.md", 78)
     at = _commit(repo, "executable")
-    assert list(docs.tree_candidates(Git(repo), at, frozenset({7}))) == [PATH]
+    assert list(docs.tree_candidates(Git(repo), at, frozenset({7}))[0]) == [PATH]
     (repo / PATH).unlink()
     (repo / PATH).symlink_to("issue-78-requirements.md")
     linked = _commit(repo, "link")
     _stops(lambda: docs.tree_candidates(Git(repo), linked, frozenset({7})))
-    assert list(docs.tree_candidates(Git(repo), linked, frozenset({78}))) == ["issues/issue-78-requirements.md"]
+    assert list(docs.tree_candidates(Git(repo), linked, frozenset({78}))[0]) == ["issues/issue-78-requirements.md"]
 
 
 def test_tree_candidates_stop_on_a_directory_of_the_name(repo: Path) -> None:
@@ -832,13 +840,113 @@ def test_tree_candidates_stop_on_a_directory_of_the_name(repo: Path) -> None:
 
 
 def test_worktree_candidates_list_each_folder_once_on_a_case_folding_filesystem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # 区別しないファイルシステムでも、一覧の列挙は照会ごとに根と `issues/` の 1 回ずつで、候補の数だけ増えない
+    # 区別しないファイルシステムでも、一覧の列挙は照会ごとに根・`issues/`・見つかった番号のディレクトリの 1 回ずつで、同じディレクトリを読み直さない
     _write(tmp_path)
     _write(tmp_path, NINE, 9)
     listed: list[int] = []
     monkeypatch.setattr(docs, "_folds_case", lambda *a: True)
-    monkeypatch.setattr(
-        docs, "_entry_names", lambda fd: listed.append(fd) or {"issues", "issue-7-requirements.md", "issue-9-requirements.md"}
-    )
+    monkeypatch.setattr(docs, "_entry_names", lambda fd: listed.append(fd) or {"issues", "7", "9", "requirements.md"})
     assert sorted(docs.worktree_candidates(tmp_path, frozenset({7, 9, 10}))) == [PATH, NINE]
-    assert len(listed) == len(set(listed)) == 2
+    assert len(listed) == len(set(listed)) == 4
+
+
+# --- 履歴を新旧の両方の形で読む（#5300 の決定 3「履歴を読む経路」） ----------------------------------------------
+
+NEW = "issues/7/requirements.md"
+
+
+def _put(repo: Path, path: str, number: int = 7, mark: str = "甲") -> None:
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
+    _write(repo, path, number, mark)
+
+
+def _at(repo: Path, *paths: tuple[str, str]) -> str:
+    """`paths`（パス, 内容）のファイルを持つコミットを作り、起点のリモート追跡ブランチをそれに向け、作業場所はその親へ戻す。"""
+    parent = git_sandbox.sh(repo, "rev-parse", "HEAD", strip=True)
+    for path, mark in paths:
+        _put(repo, path, mark=mark)
+    at = _commit(repo, "docs")
+    _track(repo, at)
+    git_sandbox.sh(repo, "checkout", "-q", "-b", "elsewhere", parent)
+    return at
+
+
+def test_ref_reads_a_commit_that_has_only_the_legacy_form(repo: Path) -> None:
+    _put(repo, LEGACY)
+    at = _commit(repo, "legacy")
+    got = _lookup(repo, ref=at)
+    assert (got.docs[7].path, got.docs[7].source, got.docs[7].commit, got.warnings) == (LEGACY, "tree", at, ())
+
+
+def test_ref_and_the_base_tree_and_the_release_read_the_same_new_form_when_both_exist(repo: Path) -> None:
+    # 移行で衝突して旧い形を残したコミット。3 つの読み方が同じ新しい形の本文を返し、旧い形が残っていることを警告で知らせる
+    at = _at(repo, (LEGACY, "旧"), (NEW, "新"))
+    by_ref = _lookup(repo, ref=at)
+    by_base = _lookup(repo)
+    mapping = {"commit": at, "runs": []}
+    by_release = history.release_docs(Git(repo), "origin", mapping, frozenset({7}), "o/r", None)
+    assert [d.path for d in (by_ref.docs[7], by_base.docs[7], by_release[0])] == [NEW] * 3
+    assert by_ref.docs[7].body == by_base.docs[7].body == by_release[0].body and "新" in by_ref.docs[7].body
+    assert LEGACY in by_ref.warnings[0] and by_base.warnings == by_ref.warnings
+
+
+def test_release_reads_a_commit_that_has_only_the_legacy_form(repo: Path) -> None:
+    at = _at(repo, (LEGACY, "旧"))
+    got = history.release_docs(Git(repo), "origin", {"commit": at, "runs": []}, frozenset({7}), "o/r", None)
+    assert [(d.path, d.commit) for d in got] == [(LEGACY, at)]
+
+
+def test_the_base_tree_reads_the_new_form_that_replaced_the_legacy_one(repo: Path) -> None:
+    at = _at(repo, (NEW, "新"))
+    got = _lookup(repo)
+    assert (got.docs[7].path, got.docs[7].source, got.docs[7].commit) == (NEW, "tree", at)
+
+
+def test_the_history_reads_the_last_body_before_the_confirmation_across_the_migration(repo: Path) -> None:
+    # 旧い形で作り、移行で新しい形へ移し、新しい形で直し、確定仕様化で消した履歴。消す直前の本文を返し、移行の前の本文は返さない
+    _track(repo, git_sandbox.sh(repo, "rev-parse", "HEAD", strip=True))
+    _put(repo, LEGACY, mark="移行の前")
+    _commit(repo, "旧い形")
+    (repo / LEGACY).unlink()
+    _put(repo, NEW, mark="移行の前")
+    _commit(repo, "移行")
+    _put(repo, NEW, mark="移行の後")
+    last = _commit(repo, "直す")
+    (repo / NEW).unlink()
+    _commit(repo, "確定仕様化")
+    got = _lookup(repo).docs[7]
+    assert (got.source, got.path, got.commit) == ("history", NEW, last) and "移行の後" in got.body
+
+
+def test_a_migration_alone_is_not_counted_as_a_deletion(repo: Path) -> None:
+    # 旧い形を消したコミットの結果のツリーに新しい形があれば配置の変更。履歴の削除に数えず、起点のツリーの本文を読む
+    start = git_sandbox.sh(repo, "rev-parse", "HEAD", strip=True)
+    _put(repo, LEGACY)
+    _track(repo, _commit(repo, "旧い形"))
+    (repo / LEGACY).unlink()
+    _put(repo, NEW, mark="新")
+    _commit(repo, "移行")
+    git_sandbox.sh(repo, "checkout", "-q", "-b", "other", start)
+    _put(repo, NEW, mark="新")
+    _commit(repo, "手元")
+    # 手元では新しい形が作業場所にあるので、起点のツリー（旧い形）を読むのは作業場所を空にした場合
+    (repo / NEW).unlink()
+    got = _lookup(repo).docs[7]
+    assert got.source != "history"
+
+
+def test_one_query_starts_the_same_git_processes_however_many_commits_are_candidates(tmp_path: Path) -> None:
+    # 新旧の形の削除と移行のコミットが何件あっても、起動は起点の解決・履歴・本文の各 1 回以下で、コミットごとの `ls-tree` は無い
+    commits = [f"{n:040x}" for n in range(10, 16)]
+    store = {OLD: ("blob", _doc_text(7).encode())}
+    log = []
+    for at, parent in zip(commits, [KEPT, *commits]):
+        store[f"{at}:issues"] = ("tree", {"7": ("040000", "t" * 40)})
+        store[f"{at}:issues/7"] = ("tree", {"requirements.md": ("100644", OLD)})
+        store[f"{parent}:issues"] = ("tree", {"issue-7-requirements.md": ("100644", OLD)})
+        log.append((at, (parent,), [("D", LEGACY, OLD, "100644"), ("A", NEW, "0" * 40, "100644")]))
+    git = _counting([("100644", "blob", OLD, NEW)], store, log)
+    got = _counted_lookup(tmp_path, git)
+    # 旧い形の削除はどれも配置の変更なので、履歴の削除に数えず、起点のツリーを読む
+    assert (got.docs[7].source, got.docs[7].path) == ("tree", NEW)
+    assert Counter(git.started) == {"rev-parse": 2, "log": 1, "ls-tree": 1, "cat-file": 1}

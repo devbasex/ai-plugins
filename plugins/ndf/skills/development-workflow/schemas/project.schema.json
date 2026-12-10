@@ -113,7 +113,7 @@
     },
     "workflow": {
       "type": "object",
-      "description": "工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close）",
+      "description": "工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close）と、重なってもマージで解くファイルの一覧（merge_files）",
       "properties": {
         "stages": {
           "type": "object",
@@ -137,6 +137,9 @@
             }
           },
           "additionalProperties": false
+        },
+        "merge_files": {
+          "$ref": "#/$defs/MergeFiles"
         },
         "launch": {
           "type": "object",
@@ -209,6 +212,10 @@
     {
       "by": "ndf cross-review run",
       "when": "残した指摘を起票するかを決めるときに issues.primary をメインディレクトリから読む（ndf cross-review report も同じ。#3780）"
+    },
+    {
+      "by": "ndf lanes",
+      "when": "並列開発計画の検査と順序付けで、workflow.merge_files（重なってもマージで解くファイルの一覧）を計画のリポジトリの主の作業ディレクトリの設定ファイルから読む（#5298）"
     }
   ],
   "examples": [
@@ -1785,6 +1792,41 @@
       "title": "Environment",
       "type": "object"
     },
+    "IssuesRedmine": {
+      "additionalProperties": false,
+      "description": "primary が redmine のときの Redmine の設定。API キーは環境変数 REDMINE_API_KEY、キーの送り先は環境変数 REDMINE_URL に置く（#5418）",
+      "properties": {
+        "url": {
+          "description": "GitHub に書く参照の URL（任意。公開してよいときだけ書く）。https:// で始まる",
+          "pattern": "^https://",
+          "type": "string"
+        },
+        "project": {
+          "description": "既定のプロジェクトの識別子",
+          "minLength": 1,
+          "type": "string"
+        },
+        "statuses": {
+          "additionalProperties": false,
+          "description": "完了・やらない・開き直しに使う状態の ID",
+          "properties": {
+            "done": {"type": "integer"},
+            "rejected": {"type": "integer"},
+            "reopen": {"type": "integer"}
+          },
+          "required": ["done", "rejected", "reopen"],
+          "type": "object"
+        },
+        "branch_prefix": {
+          "description": "作業の全体のブランチの接頭辞（例: feature/）。英小文字・数字・ハイフン・/ で書き、/ で終える。NDF の接頭辞（sprint/・feat/・design/・release/）と重ならない",
+          "pattern": "^[a-z0-9-]+(/[a-z0-9-]+)*/$",
+          "type": "string"
+        }
+      },
+      "required": ["project", "statuses", "branch_prefix"],
+      "title": "IssuesRedmine",
+      "type": "object"
+    },
     "Issues": {
       "additionalProperties": false,
       "properties": {
@@ -1799,6 +1841,9 @@
           },
           "title": "Others",
           "type": "array"
+        },
+        "redmine": {
+          "$ref": "#/$defs/IssuesRedmine"
         }
       },
       "required": [
@@ -2055,6 +2100,14 @@
       },
       "title": "Seeds",
       "type": "object"
+    },
+    "MergeFiles": {
+      "type": "array",
+      "description": "重なってもマージで解くファイルの一覧（gitignore の書式の行の並び。先頭が ! の行は除外）。並列開発計画（ndf lanes）が、触る場所の重なりがすべてこの一覧のファイルなら、前後の順序を求めない。計画のリポジトリの主の作業ディレクトリの設定を読む。製品の既定は空。# で始まる行はコメントで、計画に記録しない。資格情報に見える行（トークン・認証ヘッダー・資格情報を含む URL・--token=<値> などのコマンドの引数・行の先頭から書いた password= などの代入）が 1 行でもあれば、一覧全体を使わず、その位置だけを警告する。/ を含むパスの中の = と : はファイル名の一部として扱う。ルートのファイル名が token=expired.json や authorization:example.json のように代入やヘッダーに見えるときは、先頭に / を付けて /token=expired.json と書く",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
     },
     "ReviewUnits": {
       "type": "object",

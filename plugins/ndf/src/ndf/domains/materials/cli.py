@@ -17,13 +17,15 @@
 from __future__ import annotations
 
 import argparse
+from collections.abc import Callable
 from pathlib import Path
 
 from ndf import cli
 from ndf.adapters import git, github
 from ndf.contracts import result
-from ndf.core import branch_strategy, requirements_docs
+from ndf.core import branch_strategy, issue_body, requirements_docs, tracker
 from ndf.core.requirements_decide import Doc, RequirementsError
+from ndf.domains import tickets
 from ndf.domains.materials import collect
 
 TOOL = cli.tool_of(__name__)
@@ -37,7 +39,7 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
-def _body_reader(name: str):
+def _body_reader(name: str) -> Callable[[int], str]:
     """`name`（`<所有者>/<リポジトリ>`。要求仕様書の読み出しで解いたもの）の Issue の本文を返す関数。"""
     hub: list[github.GitHub] = []
 
@@ -47,6 +49,18 @@ def _body_reader(name: str):
                 hub.append(github.GitHub(name, github.client()))
             return hub[0].issue_body(number).body
         except github.GitHubError as exc:
+            raise ValueError(str(exc)) from exc
+
+    return body_of
+
+
+def _ticket_reader(main: Path) -> Callable[[int], str]:
+    """管理先が Redmine のメインディレクトリ `main` の、チケットの本文を返す関数。読めなければ `ValueError`。"""
+
+    def body_of(number: int) -> str:
+        try:
+            return issue_body.body_store(main, tickets.ticket_io).read(number)
+        except tickets.FAILURES as exc:
             raise ValueError(str(exc)) from exc
 
     return body_of
@@ -82,7 +96,9 @@ def main(argv: list[str]) -> int:
         name, docs = _requirements_by_issue(root, repo, args.issue)
     except RequirementsError as exc:
         return result.emit(result.stopped(TOOL, exc.cause, exc.detail))
-    found = collect.gather(root, args.issue, files, _body_reader(name), docs)
+    main_dir = tracker.redmine_main(root)
+    body_of = _body_reader(name) if main_dir is None else _ticket_reader(main_dir)
+    found = collect.gather(root, args.issue, files, body_of, docs)
     metrics: dict[str, object] = {"issues": len(found.items), "gaps": len(found.gaps)}
     if found.gaps:
         detail = f"{len(found.gaps)} 件の課題の本文を読めない"

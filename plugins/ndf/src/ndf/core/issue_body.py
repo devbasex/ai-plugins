@@ -4,29 +4,47 @@
 （`ndf.domains.records.cleanup_stage`）が同じ本文を PATCH で丸ごと書き換えるので、3 つともここを通す。ロックの外で読んだ
 本文は PATCH しない。画面の編集と別のマシンの書き込みはロックの外にあり、本文の更新には「読んだ後に変わっていなければ書く」という指定が
 無いので防げない（消えた内容は GitHub の編集履歴から戻す）。
+
+管理先が Redmine のリポジトリ（`tracker.kind_of`）では、`body_store` がチケットの本文の保存先 `RedmineBodies` を返す（#5418）。書いた後の
+読み直しで見つけた上書きは `Rewritten.overwritten` で返す。
 """
 
 from __future__ import annotations
 
+import re
+import secrets
+import string
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import NamedTuple, Optional, Protocol
+from typing import Any, NamedTuple, Optional, Protocol
 
 from filelock import FileLock, Timeout
 
-from ndf.adapters.github import BODY_FIELDS, GitHub
+from ndf.adapters.git import Git
+from ndf.adapters.github import BODY_FIELDS, GitHub, client
+from ndf.adapters.redmine import Kind, RedmineError
 from ndf.contracts import limits
-from ndf.core import places
+from ndf.core import places, tracker
+from ndf.core.tracker import Overwrite, Ticket, WriteResult
+
+
+class Written(NamedTuple):
+    """書いた後に読み直した本文（`read` と同じ形）と、上書きした履歴（`None` は「確かめられない」）。"""
+
+    body: str
+    overwritten: Optional[tuple[Overwrite, ...]] = ()
 
 
 class BodyStore(Protocol):
-    """本文の読み書きの差し替え口。"""
+    """本文の読み書きの差し替え口。`write` は、書いた後に自分で読み直した保存先だけが `Written` を返す。"""
 
     def read(self, number: int) -> str: ...
 
-    def write(self, number: int, body: str) -> None: ...
+    def read_many(self, numbers: Iterable[int]) -> dict[int, Optional[str]]: ...
+
+    def write(self, number: int, body: str) -> Optional[Written]: ...
 
 
 @dataclass(frozen=True)
@@ -58,11 +76,61 @@ def _body_of(node: object) -> Optional[str]:
 
 
 class Rewritten(NamedTuple):
-    """書き換えの結果。最後に読んだか書いた本文・1 度でも書いたか・確かめが通ったか（`verify` が無ければ真）。"""
+    """書き換えの結果。最後に読んだか書いた本文・1 度でも書いたか・確かめが通ったか（`verify` が無ければ真）・上書きした履歴。
+
+    `overwritten` の `None` は、上書きの有無を「確かめられない」。空の組（上書き無し）と分けて扱う。
+    """
 
     body: str
     wrote: bool
     settled: bool
+    overwritten: Optional[tuple[Overwrite, ...]] = ()
+
+
+def merged_overwrites(old: Optional[tuple[Overwrite, ...]], new: Optional[tuple[Overwrite, ...]]) -> Optional[tuple[Overwrite, ...]]:
+    """2 回の書き込みの上書きの報告を集める。上書きが 1 件も無く、どちらかが「確かめられない」なら `None`。"""
+    if old is not None and new is not None:
+        return old + new
+    known = old if new is None else new
+    if not known:
+        return None
+    return known
+
+
+def body_lock_wait() -> float:
+    """本文のロックと、本文へ書く前の手元の記録のロックを待つ秒。"""
+    return limits.seconds("locks.append")
+
+
+def overwrite_extra(found: Iterable[tuple[int, Optional[tuple[Overwrite, ...]]]], more: Iterable[str] = ()) -> dict[str, Any]:
+    """番号ごとの上書きの報告（`Rewritten.overwritten`）を、工程の結果に足す項目（`outputs`・`warnings`）にする。上書きが無ければ空。
+
+    `more` は、同じ `warnings` の後ろに足すほかの警告。"""
+    rows: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for issue, overwritten in found:
+        if overwritten is None:
+            warnings.append(f"チケット #{issue}: 本文を書く間のほかの人の編集を上書きしたかを確かめられない")
+            continue
+        for o in overwritten:
+            rows.append({"issue": issue, **o._asdict()})
+            warnings.append(
+                f"チケット #{issue}: 本文を書く間の編集（履歴 {o.journal_id}・利用者 {o.user_id}・{o.created_on}）を上書きした。"
+                "必要なら Redmine の履歴から戻す"
+            )
+    warnings.extend(more)
+    return {**({"outputs": dict(overwritten=rows)} if rows else {}), **({"warnings": warnings} if warnings else {})}
+
+
+def add_overwrites(out: dict[str, Any], found: Iterable[tuple[int, Optional[tuple[Overwrite, ...]]]]) -> dict[str, Any]:
+    """組み終えた結果 `out` に、番号ごとの上書きの報告を足して返す。前から載っている報告と警告は残す。"""
+    extra = overwrite_extra(found)
+    if "warnings" in extra:
+        out["warnings"] = [*(out["warnings"] if "warnings" in out else ()), *extra["warnings"]]
+    if "outputs" in extra:
+        outputs = out["outputs"] if "outputs" in out else {}
+        out["outputs"] = {**outputs, **{k: [*(outputs[k] if k in outputs else ()), *rows] for k, rows in extra["outputs"].items()}}
+    return out
 
 
 class LockError(OSError):
@@ -90,6 +158,31 @@ class BodyLocks:
         return self.directory / f"acceptance-{int(issue)}.lock"
 
 
+def _rewrite_locked(
+    store: BodyStore, issue: int, change: Callable[[str], str], verify: Optional[Callable[[str], bool]], retries: int
+) -> Rewritten:
+    """ロックを持ったまま、読む・差し替える・書く・確かめるを `retries` 回までやり直す（`rewrite` の本体）。"""
+    body, wrote = store.read(issue), False
+    overwritten: Optional[tuple[Overwrite, ...]] = ()
+    for _ in range(1 + retries):
+        if verify is not None and verify(body):
+            break
+        new = change(body)
+        if new == body:
+            break
+        written = store.write(issue, new)
+        wrote = True
+        if written is not None:
+            body, overwritten = (written.body, merged_overwrites(overwritten, written.overwritten))
+        elif verify is None:
+            body = new
+        else:
+            body = store.read(issue)
+        if verify is None:
+            break
+    return Rewritten(body, wrote, verify is None or verify(body), overwritten)
+
+
 def rewrite(
     store: BodyStore,
     locks: BodyLocks,
@@ -102,11 +195,11 @@ def rewrite(
     """番号のロックの中で本文を読み、`change` で差し替え、変わったときだけ PATCH する。
 
     `verify` を渡すと、読んだ本文が通れば書かず、書いた後は読み直して確かめ、通らなければ読んだ本文から `retries` 回まで
-    やり直す。`change` は同じ入力で同じ本文を返すこと。ロックを待ち切れなければ `filelock.Timeout`、ロックを用意できなければ
-    `LockError`、読み書きの失敗は `store` の例外（GitHub は `GitHubError`）をそのまま返す。
+    やり直す。`change` は同じ入力で同じ本文を返すこと。`store.write` が `Written` を返せば、その本文で確かめて
+    読み直さない。ロックを待ち切れなければ `filelock.Timeout`、ロックを用意できなければ `LockError`、読み書きの失敗は `store` の例外（GitHub は `GitHubError`）をそのまま返す。
     """
     path = locks.path(issue)
-    lock = FileLock(str(path), timeout=limits.seconds("locks.append"))
+    lock = FileLock(str(path), timeout=body_lock_wait())
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         lock.acquire()
@@ -115,18 +208,171 @@ def rewrite(
     except OSError as exc:
         raise LockError(f"本文のロックを用意できない: {exc}") from exc
     try:
-        body, wrote = store.read(issue), False
-        for _ in range(1 + retries):
-            if verify is not None and verify(body):
-                break
-            new = change(body)
-            if new == body:
-                break
-            store.write(issue, new)
-            wrote = True
-            if verify is None:
-                return Rewritten(new, True, True)
-            body = store.read(issue)
-        return Rewritten(body, wrote, verify is None or verify(body))
+        return _rewrite_locked(store, issue, change, verify, retries)
     finally:
         lock.release()
+
+
+# --- Redmine の本文の NDF のまとまり（#5418）。HTTP も Redmine も読まない純粋な関数 ---
+
+SECTIONS_SEPARATOR = "<!-- ndf-sections -->"
+_NONCE_LENGTH = 16
+_BLOCK = re.compile(r"<pre>\r?\nndf-block-begin ([a-z][a-z-]*) ([A-Za-z0-9]{16})\r?\n(.*?)\r?\nndf-block-end \1 \2\r?\n</pre>", re.DOTALL)
+_ESCAPED = re.compile(r"&(amp|lt);")
+
+
+class Block(NamedTuple):
+    """`<pre>` のまとまりの種類と、エスケープを戻した中身。"""
+
+    kind: str
+    text: str
+
+
+class SplitBody(NamedTuple):
+    """本文を分けた結果。まとまりの前と後ろ（人が書いた文）と、まとまりの中身（無ければ空）。"""
+
+    before: str
+    sections: str
+    after: str
+
+
+def encode_block(text: str, kind: str = "record") -> str:
+    """中身の `&` と `<` を置き換え、種類と乱数の目印を付けて `<pre>` で囲む。乱数が中身に出たら作り直す。"""
+    alphabet = string.ascii_letters + string.digits
+    while True:
+        nonce = "".join(secrets.choice(alphabet) for _ in range(_NONCE_LENGTH))
+        if nonce not in text:
+            break
+    body = text.replace("&", "&amp;").replace("<", "&lt;")
+    return f"<pre>\nndf-block-begin {kind} {nonce}\n{body}\nndf-block-end {kind} {nonce}\n</pre>"
+
+
+def _unescaped(raw: str) -> str:
+    return _ESCAPED.sub(lambda m: "&" if m.group(1) == "amp" else "<", raw.replace("\r\n", "\n"))
+
+
+def decode_block(text: str) -> Optional[Block]:
+    """`text` の中の最初のまとまりを取り出す。開始と終了の乱数か種類がそろわなければ None。"""
+    found = _BLOCK.search(text)
+    return Block(found.group(1), _unescaped(found.group(3))) if found else None
+
+
+def id_line(ident: str) -> str:
+    """起票と注記の末尾に書く、再実行での重複を見分ける識別子の行。"""
+    return f"ndf-id: {ident}"
+
+
+def with_id_line(body: str, ident: str, keep_last: Optional[str] = None) -> str:
+    """本文の末尾に識別子の行を足す。`keep_last` の行で本文が終わるときは、その行を最後に残して前へ入れる。"""
+    lines = body.rstrip("\n").split("\n")
+    if keep_last is not None and lines[-1] == keep_last:
+        head = "\n".join(lines[:-1]).rstrip("\n")
+        return (f"{head}\n\n" if head else "") + f"{id_line(ident)}\n\n{keep_last}\n"
+    return f"{body.rstrip(chr(10))}\n\n{id_line(ident)}\n"
+
+
+def split_body(description: str) -> SplitBody:
+    """本文を、まとまりの前の文・まとまりの中身・後ろの文に分ける。まとまりが 2 つ以上なら最後のものを使う。"""
+    found = [m for m in _BLOCK.finditer(description) if m.group(1) == "record"]
+    if not found:
+        return SplitBody(description, "", "")
+    last = found[-1]
+    return SplitBody(description[: last.start()], _unescaped(last.group(3)), description[last.end() :])
+
+
+def join_body(split: SplitBody) -> str:
+    """人の文（前と後ろ）の後ろに、区切りの行と NDF のセクションの中身を並べる（GitHub の本文と同じ形）。まとまりが無ければ人の文だけ。"""
+    human = split.before + split.after
+    return f"{human}\n{SECTIONS_SEPARATOR}\n{split.sections}" if split.sections else human
+
+
+# --- Redmine の本文の保存先（#5418）---
+
+# `read` が返す文で、人の文に残った古いまとまりの代わりに出す行（中身を出すと、古い `## 進行` を今のセクションと取り違える）
+_OLD_BLOCK = "<!-- ndf-old-block -->"
+
+
+class TicketIO(Protocol):
+    """チケットの読み書きの口。`core/` は `domains/` を読まないので、呼び出し側が実装（`domains/tickets.ticket_io`）を渡す。"""
+
+    def ticket(self, number: int) -> Ticket: ...
+
+    def update_body(self, number: int, description: str, read: Ticket) -> WriteResult: ...
+
+
+def _human_text(split: SplitBody) -> str:
+    """人の文。中に残った古いまとまりは 1 行のコメント `_OLD_BLOCK` に置き換える。"""
+    return _BLOCK.sub(_OLD_BLOCK, split.before + split.after)
+
+
+def _store_view(description: str) -> str:
+    """`read` が返す形（GitHub の本文と同じ形）。"""
+    split = split_body(description)
+    return join_body(SplitBody(_human_text(split), split.sections, ""))
+
+
+def _sections_in(body: str, split: SplitBody) -> str:
+    """`read` が返した文を書き換えた `body` から、NDF のセクションを取り出す。人の文が `split` と違えば `ValueError`。
+
+    セクションがまだ無い文には区切りの行が無い。呼び出し側は末尾の改行を落としてから足すので、末尾の改行の数の違いは変更とみなさない。
+    """
+    human = _human_text(split)
+    if split.sections:
+        head = f"{human}\n{SECTIONS_SEPARATOR}"
+    else:
+        head = human.rstrip("\n") if human.strip() else ""
+    rest = body[len(head) :]
+    if not body.startswith(head) or (head and rest and not rest.startswith("\n")):
+        raise ValueError("人が書いた部分が読んだときと違う（NDF のセクションだけを差し替えるか、末尾へ足す）")
+    return rest.lstrip("\n")
+
+
+def _with_sections(split: SplitBody, sections: str) -> str:
+    """人の文（前と後ろ）をそのまま残し、まとまりだけを包み直した本文。初めて足すまとまりは行の先頭から始める。"""
+    if not sections:
+        return split.before + split.after
+    starts_line = split.sections or not split.before or split.before.endswith("\n")
+    return split.before + ("" if starts_line else "\n") + encode_block(sections) + split.after
+
+
+@dataclass(frozen=True)
+class RedmineBodies:
+    """Redmine のチケットの本文の読み書き。NDF のセクションだけを差し替え、人の文はそのまま送る。"""
+
+    io: TicketIO
+    # 番号 → 直前の `read` が読んだチケット。書くときの基準と、上書きを見分ける境目になる
+    _read: dict[int, Ticket] = field(default_factory=dict, compare=False, repr=False)
+
+    def read(self, number: int) -> str:
+        found = self.io.ticket(number)
+        self._read[number] = found
+        return _store_view(found.description)
+
+    def read_many(self, numbers: Iterable[int]) -> dict[int, Optional[str]]:
+        """番号の順に `read` と同じ文を返す。Redmine に無いチケット（404）は None、ほかの失敗は例外のまま返す。"""
+        return {int(n): self._body_or_none(int(n)) for n in numbers}
+
+    def _body_or_none(self, number: int) -> Optional[str]:
+        try:
+            return _store_view(self.io.ticket(number).description)
+        except RedmineError as exc:
+            if exc.kind is Kind.not_found:
+                return None
+            raise
+
+    def write(self, number: int, body: str) -> Written:
+        """`read` が返した文を書き換えた `body` を書く。人の文が変わっていれば、書かずに `ValueError`。
+
+        読んだチケットは 1 回の書き込みで使い切る。続けて書くときは読み直し、自分の先の書き込みを上書きと数えない。
+        """
+        base = self._read.pop(number, None) or self.io.ticket(number)
+        split = split_body(base.description)
+        result = self.io.update_body(number, _with_sections(split, _sections_in(body, split)), base)
+        return Written(_store_view("" if result.body is None else result.body), result.overwritten)
+
+
+def body_store(main: Path, io_of: Callable[[Path], TicketIO]) -> BodyStore:
+    """Issue の本文の保存先。管理先が `redmine` ならチケット、そのほかは GitHub の Issue。`io_of` は `redmine` のときだけ呼ぶ。"""
+    if tracker.kind_of(main) == tracker.REDMINE:
+        return RedmineBodies(io_of(main))
+    return GitHubBodies(GitHub(Git(main).remote_repo(), client()))

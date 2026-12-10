@@ -814,8 +814,8 @@ def _fix_required(
 
 
 def _basis_of(run: _Run) -> Callable[[str], scope_decide.Basis]:
-    """head から再利用の条件を作る関数（席の埋め合わせは設定のまま）。判定待ちのラウンドの再利用・テストから続ける記録・前回の結果の
-    再利用で、席の埋め合わせを含む条件はすべてここから作る。"""
+    """head から再利用の条件を作る関数（席のフォールバックは設定のまま）。判定待ちのラウンドの再利用・テストから続ける記録・前回の結果の
+    再利用で、席のフォールバックを含む条件はすべてここから作る。"""
     return lambda head: _basis(run, head, run.cfg.may_fill)
 
 

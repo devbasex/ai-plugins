@@ -1,0 +1,12 @@
+{
+  "summary": "Redmine の REST API の要求の上限。timeout は接続（名前解決・TCP・TLS）までの秒、seconds は要求を送り始めてから応答を読み終えるまでの秒、max_bytes は読む応答の本文のバイト数（注記の多いチケットの include=journals や本文込みの 100 件のページが収まる大きさ。超えたら時間切れと分けて止める）、pages は結果の分からない起票を探すときに読む一覧のページ数の上限",
+  "timeout": 10,
+  "seconds": 30,
+  "max_bytes": 16777216,
+  "pages": 5,
+  "read_by": [
+    "ndf.adapters.redmine",
+    "ndf.domains.tickets.read",
+    "ndf.domains.tickets.write"
+  ]
+}

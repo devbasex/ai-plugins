@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
+from ndf.adapters import git_index
 from ndf.adapters.git import Git, GitError, mask_urls, picked_marker, same_worktree, worktree_identity
 from ndf.adapters.git_untracked import untracked_in_the_way
 from ndf.adapters.github import GitHubError, Pull
@@ -346,7 +347,7 @@ def _take_base_side(g: Git, files: Sequence[str], design_head: str) -> list[str]
     git が片側を `<パス>~HEAD` などへ移し、その名前はどのツリーにも無いので、手で解く側に残す。"""
     if g.commit_or_none(design_head) is None:
         return list(files)
-    index = g.unmerged_entries()
+    index = git_index.unmerged_entries(g)
     ours, designed, theirs = (_tree_entries(g, c, files) for c in ("HEAD", design_head, "MERGE_HEAD"))
     left = []
     for path in files:

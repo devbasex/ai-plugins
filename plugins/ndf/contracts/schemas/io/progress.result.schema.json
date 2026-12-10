@@ -400,6 +400,10 @@
             "type": "string",
             "description": "上書きせずに残したファイルの場所（move-requirements が precondition で止まったとき）"
           },
+          "set_aside": {
+            "type": "string",
+            "description": "移送先で置き換えた旧いファイルを消さずに残した場所。置き換える前から開いている記述子があったか、書き込みリースを使えなかったとき（move-requirements）"
+          },
           "error": {
             "type": "string",
             "description": "定義の誤り（invalid で止まったとき）"

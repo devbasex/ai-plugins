@@ -505,7 +505,13 @@ def _read_pending_item(store: Path, name: str, config_dir: Path, environ: Mappin
     """macOS: ログインした資格情報の入った途中の項目を読む。読めない・項目が無い・1 行に収まらないときは決定 8 の文で止まる。"""
     got = account_files.item_read(_target(store, name, environ, pending=True))
     if account_register.keychain_failed(got):
-        raise keychain_failure(got, name, fallback=(config_dir / reg.CRED_FILE).is_file())
+        fallback = (config_dir / reg.CRED_FILE).is_file()
+        # claude が Keychain に書けず予備のファイルへ逃がしたときだけ、原因がロックかを確かめる（#5331 の決定 3）
+        if fallback and account_files.item_missing(got):
+            locked = account_files.keychain_locked()
+            if locked is not None:
+                raise keychain_failure(keychain.Result("locked"), name, keychain_file=locked)
+        raise keychain_failure(got, name, fallback=fallback)
     body = _parse_body(got.value)
     if body is None:
         raise LoginError("refused", "ログインが通らなかった。登録しない")

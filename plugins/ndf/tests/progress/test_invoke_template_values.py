@@ -66,7 +66,7 @@ def test_one_issue_fills_the_acceptance_of_the_issue_and_the_default_review(tmp_
     got = _values(tmp_path, _impl_run(repo, [3092]), repo)
     assert filled == [3092]
     assert got["issue"] == "3092" and got["acceptance"] == ["--issue", "3092", "--run", RUN, "--mode", "light"]
-    assert got["review"] == launch_scripts.review_launch("impl", "sprint/s1", "origin/develop")
+    assert got["review"] == launch_scripts.review_launch("impl", "sprint/s1", "origin/develop", "develop")
 
 
 def test_the_launch_values_are_the_same_as_the_single_route_on_the_same_values(tmp_path, filled):

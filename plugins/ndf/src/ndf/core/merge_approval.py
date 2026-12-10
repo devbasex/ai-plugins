@@ -620,6 +620,11 @@ ENTRY_MARK = f"<!-- {_NS}:merge-queue-entry -->"
 DEQUEUE_MARK = f"<!-- {_NS}:merge-queue-dequeue -->"
 DEQUEUE_RESULT_MARK = f"<!-- {_NS}:merge-queue-dequeue-result -->"
 REMOVAL_MARK = f"<!-- {_NS}:merge-queue-removal -->"
+# 承認に結び付いた通常のマージの、送信の記録・突き合わせの記録・判定を保留したマージの記録のマーカー（書式と読み手は
+# `ci_queue_merged`。#4990）。保留の記録は判定の値を持たないので、突き合わせの記録と別のマーカーにする
+PLAIN_SEND_MARK = f"<!-- {_NS}:merge-send -->"
+PLAIN_CHECK_MARK = f"<!-- {_NS}:merge-check -->"
+PLAIN_HELD_MARK = f"<!-- {_NS}:merge-held -->"
 APPROVAL_LINE, TURN_LINE, PRESENTED_LINE = "承認:", "順番:", "提示:"
 CONFIG_LINE, ENTRY_LINE = release_approval.CONFIG_LINE, "追加時刻:"
 CHECKED_LINE, BASIS_LINE, WHY_LINE = "確かめた項目の追加時刻:", "根拠の回答:", "理由:"

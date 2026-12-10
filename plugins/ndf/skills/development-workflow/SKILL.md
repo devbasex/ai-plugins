@@ -21,8 +21,8 @@ description: "Classify a change into 5 workflow modes and route it to the requir
 
 | 進め方 | モードを判定する単位 | ブランチ |
 | --- | --- | --- |
-| `normal`・`auto` | スプリントのベースブランチ宛て Pull Request | スプリントブランチ（`sprint/<名前>`）をベースブランチから切り、レビューの単位ごとの worktree はそこから切る。単位の PR はスプリントブランチへ集め、ベースブランチへの Pull Request はスプリントで 1 本にする |
-| `fast` | 実装の Pull Request 1 本 | スプリントブランチを作らず、実装の Pull Request がベースブランチへ直接入る（「進め方」のセクション） |
+| `normal`・`auto` | スプリントのベースブランチ宛て Pull Request | 作業の全体のブランチ（スプリントブランチ。作り方と名前は [課題管理ツールごとの事情の「10 作業の全体のブランチ」](references/issue-trackers.md#10-作業の全体のブランチ)）をベースブランチから切り、レビューの単位ごとの worktree はそこから切る。単位の PR はスプリントブランチへ集め、ベースブランチへの Pull Request はスプリントで 1 本にする |
+| `fast` | 実装の Pull Request 1 本 | スプリントブランチを作らず、実装の Pull Request がベースブランチへ直接入る（「進め方」のセクション。ブランチの名前は同じ参照） |
 
 - **モードの違う課題を 1 つのスプリントへ混ぜない。** 混ざるなら高い方のモードで進めるか、スプリントを分ける
 - **スプリントの大きさは、同時に回せる本数（フェーズは 3 本まで）とリリースの間隔（1 バージョンを 1〜2 日）で切る。**
@@ -178,9 +178,9 @@ pace: fast
 | 要求と受け入れ条件 | **文書の要否は [document-roles.md の「省いてよい文書と条件」](../requirements-design/references/document-roles.md#省いてよい文書と条件) が決める。** 省いても工程の行は残す（扱いは下の「文書を省いたときの工程」）。設計書を省くかは、この工程の終わりで 4 つの値を数えて決める |
 | 作業場所の用意 | **モードを判定した後に行う。** 要求と受け入れ条件は `issues/` に書くため、メインディレクトリのままで済む。開発の変更は `.worktrees/<ブランチ名>` の worktree の中で行う。後から移すと、メインディレクトリに差分が残ったまま並行作業が始まる。`light` でも、プロダクションコードの文言やテストを触るなら worktree を使う。`issues/` `docs/` と各ランタイムの設定だけで収まる変更は、メインディレクトリのままでよい |
 | 設計 | **文書の要否は [document-roles.md の「省いてよい文書と条件」](../requirements-design/references/document-roles.md#省いてよい文書と条件) が決める。** 省いても工程の行は残す（扱いは下の「文書を省いたときの工程」）。設計書を省いたときも設計 Pull Request と設計承認ゲートは残し、この工程が実装計画を書いて載せる |
-| 詳細設計 | **文書の要否は [document-roles.md の「省いてよい文書と条件」](../requirements-design/references/document-roles.md#省いてよい文書と条件) が決める。** 省いても工程の行は残す（扱いは下の「文書を省いたときの工程」）。**設計の直後に置き、`standard`・`legacy-refactor` だけが通る。** モジュールマップ（ファイルの保存先）・クラスと関数の構造・関数ごとの責務と異常系の処理を、実装の前に決める（`design` の手順「詳細設計を書く」）。**`legacy-refactor` は常に `issues/issue-<番号の並び>-design-detail.md`（番号の並びは設計書と同じ）を別ファイルで書く。** **`standard` だけは書く先を 2 つの数で選ぶ。** 新設する関数が 2 つ以上か、シグネチャを変える関数があれば別ファイルで書き、それ以外は設計書の「どこを変えるか」のセクションへ畳む（条件は [document-roles.md の「詳細設計を別ファイルにする条件」](../requirements-design/references/document-roles.md#詳細設計を別ファイルにする条件)）。設計のプランは、詳細設計のステップの前に設計文書だけを 1 つの AI にレビューさせ、指摘を直してから詳細設計へ進む。**承認ゲートを増やさない。** 詳細設計は設計 Pull Request に載り、設計承認ゲートで設計とまとめて 1 回見る。畳んだときの工程の完了とレビュー対象・理由は [references/stage-notes.md](references/stage-notes.md) にある |
+| 詳細設計 | **文書の要否は [document-roles.md の「省いてよい文書と条件」](../requirements-design/references/document-roles.md#省いてよい文書と条件) が決める。** 省いても工程の行は残す（扱いは下の「文書を省いたときの工程」）。**設計の直後に置き、`standard`・`legacy-refactor` だけが通る。** モジュールマップ（ファイルの保存先）・クラスと関数の構造・関数ごとの責務と異常系の処理を、実装の前に決める（`design` の手順「詳細設計を書く」）。**`legacy-refactor` は常に `issues/<番号の並び>/design-detail.md`（番号の並びは設計書と同じ）を別ファイルで書く。** **`standard` だけは書く先を 2 つの数で選ぶ。** 新設する関数が 2 つ以上か、シグネチャを変える関数があれば別ファイルで書き、それ以外は設計書の「どこを変えるか」のセクションへ畳む（条件は [document-roles.md の「詳細設計を別ファイルにする条件」](../requirements-design/references/document-roles.md#詳細設計を別ファイルにする条件)）。設計のプランは、詳細設計のステップの前に設計文書だけを 1 つの AI にレビューさせ、指摘を直してから詳細設計へ進む。**承認ゲートを増やさない。** 詳細設計は設計 Pull Request に載り、設計承認ゲートで設計とまとめて 1 回見る。畳んだときの工程の完了とレビュー対象・理由は [references/stage-notes.md](references/stage-notes.md) にある |
 | ドキュメント再構成 | 書き上げた設計文書を章立てから組み直す。`document-rebuild` が決める・測る・組み直す・整える・測り直すの手順を持ち、整える手順で `document-style` のセルフチェックとキーワードの確かめを通す（`document-style` はこの工程で掛かり、工程表に別の行を持たない）。**レビューの前に置く。** 後に置くと、レビュー担当が構成の指摘と内容の指摘を同時に出し、どちらの指摘なのかが混ざる |
-| ドキュメントレビュー | 設計 Pull Request は、実装より先にマージする。`standard`・`legacy-refactor` の設計 Pull Request には、設計文書、実装計画、単位のファイルを載せる。**マージには人間の承認が要る**（止まり方は「自走で工程を通す」）。**`standard`・`legacy-refactor` は、この Pull Request を `cross-review` → 単位のファイルの確かめ → CI → MVV 判定 → 承認の前の確認 → 設計承認ゲート → 承認した HEAD のマージ → 承認した文書のスプリントブランチへの反映 の順に通す。** 設計承認ゲートはここに 1 つだけある。ほかのモードは `pr` → `cross-review` → `merged` を順に呼ぶ。head のブランチ名は `design/` で始め、マージした後は実装用の worktree を作り直す |
+| ドキュメントレビュー | 設計 Pull Request は、実装より先にマージする。`standard`・`legacy-refactor` の設計 Pull Request には、設計文書、実装計画、単位のファイルを載せる。**マージには人間の承認が必要**（止まり方は「自走で工程を通す」）。**`standard`・`legacy-refactor` は、この Pull Request を `cross-review` → 単位のファイルの確かめ → CI → 画面モックの掲載と確かめ（`standard` だけ）→ MVV 判定 → 承認の前の確認 → 設計承認ゲート → 承認した HEAD のマージ → 承認した文書のスプリントブランチへの反映 の順に通す。** 設計承認ゲートはここに 1 つだけある。画面モックの掲載と確かめは、工程のプランを使わないときも承認を求める前に `ndf records design mock --pr <番号> --issue <番号>` を打って通す（画面を変える設計の PNG を PR の本文へ載せ、検査を有効にしたリポジトリでは不足で止まる。[screen-mock.md](../design/references/screen-mock.md)）。ほかのモードは `pr` → `cross-review` → `merged` を順に呼ぶ。head のブランチ名は `design/` で始め、マージした後は実装用の worktree を作り直す |
 | 計画 | **文書の要否は [document-roles.md の「省いてよい文書と条件」](../requirements-design/references/document-roles.md#省いてよい文書と条件) が決める。** 省いても工程の行は残す（扱いは下の「文書を省いたときの工程」）。`standard`・`legacy-refactor` は詳細設計の直後に置き、実装計画と単位のファイルを書いて `ndf plan units render` を通し、設計 Pull Request に載せる。`operation`・`documentation` は実装のフェーズで書く。単位がスプリントの中の実装の単位と実装のプランになり、「リファクタリングの時機」の行が工程「実装」と「リファクタリング」へ渡る（`implementation-plan` の「欄の行が渡る先」） |
 | 実装 | **レビューの単位ごとに実装のプランを 1 本流し、単位の PR に `cross-review` を収束まで掛けてからスプリントブランチへマージする。** 工程「コードレビュー」の行を足さずに単位のレビューを置くためで、5 つのモードすべてで当たる。マージはレビューした HEAD でだけ行う。すべての単位をマージしたら、集めた時点を出力 `gathered` に書いて終える。流し方（工程を自動で進める経路と `ndf progress units run`）と、古いスプリントの扱いは [references/agent-layers.md](references/agent-layers.md) の「実装のフェーズの単位」 |
 | 実装（`operation`） | **実行そのものを指す。** 行は増やさない。呼ぶのは `tdd-cycle` でも `refactoring` でもなく、[references/operation-run.md](references/operation-run.md) が定める手順である。実行の範囲・記録・失敗したときの止め方はそちらが持つ。**「本番系へ届く操作」の承認ゲート（リリース承認ゲート）に当たる** |
@@ -197,7 +197,7 @@ pace: fast
 
 | 省いた文書 | 工程の扱い |
 | --- | --- |
-| 設計書 | 工程「設計」で実装計画（`issues/issue-<番号>-plan.md`。頭に `省いた文書: 設計書（<値>）` の行）を書き、要求仕様書とともに設計 Pull Request に載せる。ドキュメント再構成・ドキュメントレビュー・設計承認ゲートは、その 2 つを対象に今のとおり通す。工程「詳細設計」は、出力の `summary` に「設計 PR の実装計画に含めた」と書いて終える。工程「計画」は、`standard`・`legacy-refactor` では本文を変えずに単位のファイルと 2 つの表だけを足し、ほかのモードでは `summary` に「設計 PR の実装計画に含めた」と書いて終える |
+| 設計書 | 工程「設計」で実装計画（`issues/<番号>/plan.md`。頭に `省いた文書: 設計書（<値>）` の行）を書き、要求仕様書とともに設計 Pull Request に載せる。ドキュメント再構成・ドキュメントレビュー・設計承認ゲートは、その 2 つを対象に今のとおり通す。工程「詳細設計」は、出力の `summary` に「設計 PR の実装計画に含めた」と書いて終える。工程「計画」は、`standard`・`legacy-refactor` では本文を変えずに単位のファイルと 2 つの表だけを足し、ほかのモードでは `summary` に「設計 PR の実装計画に含めた」と書いて終える |
 | 詳細設計書 | 工程「詳細設計」は、出力の `summary` に「設計書の『どこを変えるか』に畳んだ」と書いて終える |
 | 実装計画 | 工程「計画」は、出力の `summary` に「省いた」と書き、省いた課題の番号を `plan_omitted` に返して終える。レビューの単位は課題 1 つ |
 | スプリント実行計画 | 工程の行を持たない（`issue-plan-strategy` の `sprint-plan.md` の「書かない」と同じ） |
@@ -434,7 +434,7 @@ conductor がフェーズごとにプランをキューで流す（[references/w
 
 **棚卸しの報告を受けて工程を記録し終えたら、conductor は作業メモのフォルダも消す。** 消す前の確認とコマンドは [references/notes-dir.md](references/notes-dir.md) にある。
 
-出す時点・アナウンス・新しい会話が状態を戻す手順は、`context-window.md` の「新しい会話で戻す」にある。
+出す時点・アナウンス・新しい会話が状態を戻す手順は、`context-window.md` の「新しい会話で戻す」にある。再開した作業場所に旧い形の Issue の文書があれば、`restart` の[旧い形の文書の移行](../restart/SKILL.md#旧い形の文書の移行)のとおり `ndf records issues migrate` で移す。工程を止めるのは、今回の工程が読む文書を移せないか、その移行が承認を待つときだけである。ほかの Issue の文書の承認待ちは、`next` が返した工程を進めながら並行して聞く。承認が必要なものは `propose` で一覧を保存して聞き、利用者の回答を受けてから `answer --sha256 --via` で記録する（回答が無いまま打たない）。
 
 **カットポイントの再起動はラッパーが自動で行う（Claude Code だけ）。** 利用者が `claude` と打つと alias がラッパーを挟む。
 ラッパーは conductor が出した `ndf-next` のブロックを拾い、`/exit`・プラグインの更新・次のセッションの起動を行う。始め方・止め方・上限は [references/relay.md](references/relay.md)、利用上限でのアカウントの切り替えは [references/relay-accounts.md](references/relay-accounts.md)、バックグラウンドの作業が残る間の待ち方は [references/relay-background.md](references/relay-background.md) にある。
@@ -463,7 +463,7 @@ ndf relay notice || echo outside
 ## 範囲外の課題を見つけたとき
 
 この変更の受け入れ条件にも、直す対象にも含まれない課題は、**見つけたその場で `out-of-scope` が
-issue にする**。呼び出し元・3 択の判断・振り返りでの拾い方は `out-of-scope` の SKILL.md にある。
+課題管理ツールにチケットを起票する**（コマンドは [課題管理ツールごとの事情の「4 探す・起票する」](references/issue-trackers.md#4-探す起票する)）。呼び出し元・3 択の判断・振り返りでの拾い方は `out-of-scope` の SKILL.md にある。
 
 ## 途中でモードが変わったとき
 

@@ -105,7 +105,7 @@ def _finish(monkeypatch, done):
     monkeypatch.setattr(run, "step_progress", lambda v, name: SimpleNamespace(done=done))
     written: list = []
     d = SimpleNamespace(write=lambda *drafts: written.extend(drafts), warnings=[], cwd=Path("."))
-    run._finish_stage(d, SimpleNamespace(rev=5), s)
+    run._finish_stage(d, SimpleNamespace(rev=5, context=dict), s)
     return s, written, d
 
 

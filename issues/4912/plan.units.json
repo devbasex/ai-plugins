@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "issues": [4912],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "設計 PR の head がスプリントブランチのままである不具合の再現テスト",
+      "files": ["plugins/ndf/tests/progress/test_design_pr_branch.py"],
+      "lines": 50,
+      "criteria": ["4912:1"],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "設計 PR のブランチ名の規則を置き、設計のプランが別のブランチから PR を出して 2 つの git ref へ送る",
+      "files": [
+        "plugins/ndf/src/ndf/core/branch_strategy.py::design_pr_branch",
+        "plugins/ndf/src/ndf/core/branch_strategy.py::DESIGN_PR_PREFIX",
+        "plugins/ndf/src/ndf/progress/invoke.py::_fill_pr_branch",
+        "plugins/ndf/src/ndf/progress/invoke.py::_fill_from_sources",
+        "plugins/ndf/src/ndf/progress/invoke.py::_fill_review",
+        "plugins/ndf/src/ndf/progress/invoke.py::FILL_SOURCES",
+        "plugins/ndf/src/ndf/core/route/__init__.py::derived_locally",
+        "plugins/ndf/src/ndf/core/route/__init__.py::_review_value",
+        "plugins/ndf/src/ndf/core/route/launch_scripts.py::review_launch",
+        "plugins/ndf/src/ndf/core/converge/workspace.py",
+        "plugins/ndf/src/ndf/domains/crossrefactor/workspace.py::prepare",
+        "plugins/ndf/src/ndf/domains/crossrefactor/workspace.py::release",
+        "plugins/ndf/src/ndf/domains/crossreview/cli.py::cmd_run",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py::synced_base",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_resend",
+        "plugins/ndf/src/ndf/domains/crossreview/store.py::sweep",
+        "plugins/ndf/src/ndf/domains/crossreview/push.py::FixedRange",
+        "plugins/ndf/src/ndf/domains/crossreview/push.py::push_fix",
+        "plugins/ndf/src/ndf/domains/crossreview/fixer.py::send_fix",
+        "plugins/ndf/contracts/templates/params.json",
+        "plugins/ndf/contracts/templates/parts/steps.json",
+        "plugins/ndf/contracts/templates/design.json",
+        "plugins/ndf/contracts/templates/document-review.json",
+        "plugins/ndf/contracts/templates/design-pr-review.json",
+        "plugins/ndf/contracts/templates/docs-ci.json",
+        "plugins/ndf/contracts/templates/design-detail.json",
+        "plugins/ndf/contracts/templates/implementation-plan.json",
+        "plugins/ndf/contracts/templates/document-rebuild.json",
+        "plugins/ndf/contracts/templates/close.json",
+        "plugins/ndf/contracts/templates/fix.json",
+        "plugins/ndf/contracts/templates/impl.json",
+        "plugins/ndf/contracts/templates/plan-to-spec.json",
+        "plugins/ndf/contracts/templates/check.json",
+        "plugins/ndf/contracts/templates/merge.json",
+        "plugins/ndf/contracts/templates/design-merge.json",
+        "plugins/ndf/tests/progress/test_design_pr_branch.py",
+        "plugins/ndf/tests/progress/test_sprint_templates.py"
+      ],
+      "lines": 340,
+      "criteria": ["4912:1", "4912:2", "4912:4", "4912:5"],
+      "after": ["T1"]
+    },
+    {
+      "id": "T3",
+      "title": "反映の確かめが、分けた設計 PR をスプリントの PR のマージ先と照合する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/units_sync.py::_check_merged",
+        "plugins/ndf/tests/progress/test_design_pr_branch.py"
+      ],
+      "lines": 90,
+      "criteria": ["4912:3", "4912:4"],
+      "after": ["T2"]
+    },
+    {
+      "id": "T4",
+      "title": "承認の前の確認に、工程が持つ設計 PR の番号を渡す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/folding.py::reading_run",
+        "plugins/ndf/tests/progress/test_design_pr_branch.py"
+      ],
+      "lines": 70,
+      "criteria": [],
+      "after": ["T2"]
+    },
+    {
+      "id": "T5",
+      "title": "承認の前の確認が直しを送るとき、同じコミットを 2 つの git ref へ送る",
+      "files": [
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::_push_refs",
+        "plugins/ndf/src/ndf/domains/docrebuild/gate.py::_push_head",
+        "plugins/ndf/tests/progress/test_design_pr_branch.py"
+      ],
+      "lines": 130,
+      "criteria": ["4912:2", "4912:4"],
+      "after": ["T2"]
+    }
+  ],
+  "units": [
+    {"name": "設計 PR を別のブランチから出す", "tasks": ["T1", "T2"], "after": []},
+    {
+      "name": "反映と承認の前の確認が設計 PR のブランチを読む",
+      "tasks": ["T3", "T4", "T5"],
+      "after": [
+        {"unit": "設計 PR を別のブランチから出す", "reason": "3 つの読み手がブランチ名の規則（design_pr_branch）を使い、同じ test_design_pr_branch.py にテストを足す"}
+      ]
+    }
+  ]
+}

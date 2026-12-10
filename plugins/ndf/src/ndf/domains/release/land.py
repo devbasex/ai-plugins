@@ -41,12 +41,23 @@ from urllib.parse import quote
 
 from ndf.adapters import ci, github_merge, github_queue, merge_queue
 from ndf.adapters.github import MERGE_COMMIT, MERGE_QUEUE_PENDING, GitHub, GitHubError, MergeOutcome, Pull, text_of
-from ndf.adapters.github_rules import BYPASS_ORDER, REQUIRED_RULE, RuleFacts
+from ndf.adapters.github_rules import BYPASS_ORDER, INTEGRATION_ID, REQUIRED_RULE, RuleFacts
 from ndf.adapters.publish import Publisher
 from ndf.core import branch_strategy, merge_method, release_config
 from ndf.core.branch_strategy import TRAILER_HEAD, TRAILER_PR, TRAILER_TIP, Strategy
-from ndf.domains.release import approval_decide, done_read, included_decide, names_decide, record, route_decide, trail
+from ndf.domains.release import (
+    acceptance_ensure,
+    acceptance_record,
+    approval_decide,
+    done_read,
+    included_decide,
+    names_decide,
+    record,
+    route_decide,
+    trail,
+)
 from ndf.domains.release import queue_guard, required_checks
+from ndf.domains.release.acceptance_record_decide import Deferred
 from ndf.domains.release.land_judge import Gauged as Gauged
 from ndf.domains.release.land_judge import admin_bypasses, approval_state, config_of, gauge
 from ndf.domains.release.land_judge import read_release_settings as read_release_settings
@@ -231,6 +242,13 @@ def _counted(status: dict) -> bool:
     return text_of(status.get("context")) != approval_decide.STATUS_CONTEXT
 
 
+class Unrecorded(NamedTuple):
+    """マージの直後のリリース記録の残り。`reason` は書けなかった理由（書けたか不要なら None）、`deferred` は対応の記録を後回しにしたユニット。"""
+
+    reason: Optional[str]
+    deferred: tuple[Deferred, ...] = ()
+
+
 @dataclass(frozen=True)
 class Lander:
     """1 つのリポジトリのリリースの PR を、ブランチ戦略の設定 `strategy` の主体と方式で入れる。
@@ -250,6 +268,8 @@ class Lander:
     run: Optional[tuple[int, str]] = None
     # リリース記録を書く関数（テストが差し替える。書けなければ理由の文）
     record: Optional[Callable[[Pull, Optional[str]], Optional[str]]] = None
+    # 対応の記録を作るときの Issue の読み先（None なら GitHub の Issue。#5418）
+    source: Optional[acceptance_record.IssueSource] = None
     # 判定で読んだリポジトリの既定のブランチ（`--approval` の最初の確かめが、完了の記録を書いた実行の ref と照らす）
     default_branch: str = ""
     # マージ先のブランチ → チェックの一覧が空のまま待つ上限の秒（そのブランチの設定から解く。None なら見張らない。#5230）
@@ -276,7 +296,7 @@ class Lander:
     def required(self, branch: str) -> Required:
         """マージ先のブランチの規則（ruleset。全ページ）と従来の保護の必須のチェック（承認の commit status を除く）。"""
         pairs: list[tuple[str, int | None]] = [
-            (text_of(check["context"]), required_checks.app_of_id(check.get("integration_id")))
+            (text_of(check["context"]), required_checks.app_of_id(check.get(INTEGRATION_ID)))
             for rule in self.hub.branch_rules(branch)
             if rule.get("type") == REQUIRED_RULE
             for check in rule["parameters"][REQUIRED_RULE]
@@ -843,34 +863,37 @@ class Lander:
                 synced = self._record(pull, synced)
         return self._finish(pull, synced, unrecorded)
 
-    def _record_release(self, pull: Pull, sha: Optional[str]) -> Optional[str]:
+    def _record_release(self, pull: Pull, sha: Optional[str]) -> Unrecorded:
         """`--approval` を受けた実行で、本番の PR のマージを確かめた直後（戻す PR より先）に、リリース記録を書く（これまで共通の
-        workflow が `release-steps record` で書いたもの）。書けたか要らなければ None、書けなければ理由の文。版上げの PR を作らない
-        設定（`route_of` の `release_pr`・`bump` が偽）では書かない。記録は既にある記録を重ねずに書く（`record.write`）。"""
+        workflow が `release-steps record` で書いたもの）。返すのは、書けなかった理由の文（書けたか不要なら None）と、対応の記録を
+        後回しにしたユニット（#5418）。版上げの PR を作らない設定（`route_of` の `release_pr`・`bump` が偽）では書かない。記録は既にある記録を重ねずに書く（`record.write`）。"""
         # まとめの PR は版数を上げないので、リリース記録を書かない。入れた後の再開では、入れた時点の設定が今と違いうるので
         # ブランチ名で決める（まとめの書式の名前からは版数を読めず、記録はどの設定でも書けない。PR 5197 の r1-20）
         if self.approval is None or names_decide.is_bundle_branch(pull.head_ref):
-            return None
+            return Unrecorded(None)
         if self.record is not None:
-            return self.record(pull, sha)
+            return Unrecorded(self.record(pull, sha))
         route = route_decide.route_of(self.strategy)
         if not (route.release_pr and route.bump):
-            return None
+            return Unrecorded(None)
         formats = names_decide.formats_of(self.strategy.section["release"])
+        source = self.source if self.source is not None else acceptance_record.github_issues(self.hub)
         try:
-            record.write(self.hub, pull.number, self.production, formats, sha)
+            _made, _written, put_off = record.write(self.hub, pull.number, self.production, source, formats, sha)
         except (record.RecordError, GitHubError) as exc:
-            return str(exc)
-        return None
+            return Unrecorded(str(exc))
+        return Unrecorded(None, tuple(put_off))
 
-    def _finish(self, pull: Pull, done: Landed, unrecorded: Optional[str]) -> Landed:
+    def _finish(self, pull: Pull, done: Landed, unrecorded: Unrecorded) -> Landed:
         """`--approval` を受けた実行で、本番の PR・戻す PR・リリース記録をすべて終えたときだけ、後処理の完了の記録を 1 件書き、
-        `GITHUB_OUTPUT`（`output`）へ `done_comment` を書く。どれかが残れば書かない（リリース記録が欠けたまま完了と扱わない）。"""
+        `GITHUB_OUTPUT`（`output`）へ `done_comment` を書く。どれかが残れば書かない（リリース記録が欠けたまま完了と扱わない）。
+        後回しにした対応の記録は残りと数えず、説明に書く（#5418）。"""
         if self.approval is None:
             return done
-        if unrecorded is not None:
+        done = done._replace(detail=done.detail + acceptance_ensure.deferred_note(unrecorded.deferred))
+        if unrecorded.reason is not None:
             return done._replace(
-                kind=done.kind or "unknown", detail=f"{done.detail}。リリース記録を書けない（本番は出ている）: {unrecorded}"
+                kind=done.kind or "unknown", detail=f"{done.detail}。リリース記録を書けない（本番は出ている）: {unrecorded.reason}"
             )
         if not done.merged or done.kind is not None or done.record_error is not None:
             return done

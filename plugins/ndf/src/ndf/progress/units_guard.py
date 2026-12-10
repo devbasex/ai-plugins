@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import internal
+from ndf.core import places, tracker
 from ndf.core.plan import files as plan_files
 from ndf.progress import command, design_record, model, plan_runs, run_view, stages, store, units_invoke
 from ndf.progress.issue_values import UNITS_DIR
@@ -81,7 +82,7 @@ def _covers(context: Mapping[str, Any], issues: Collection[int], base: str) -> b
     return bool(set(issues) & {int(n) for n in held}) or ("branch" in context and context["branch"] == base)
 
 
-def _sprints(st: store.Store, repo: str, issues: Collection[int], base: str) -> list[run_view.View]:
+def _sprints(st: store.Store, repo: str, issues: Collection[int], base: str, main: Path) -> list[run_view.View]:
     """リポジトリの、終わっていないスプリントのうちプランに当たるもの。
 
     全事象は候補のスプリントの分だけ読む（過去のスプリントが増えても、無関係なプランの読み込みを増やさない）。候補は
@@ -91,7 +92,7 @@ def _sprints(st: store.Store, repo: str, issues: Collection[int], base: str) -> 
     with store.transaction(st) as conn:
         definitions = store.read_sprint_definitions(conn, repo)
         outputs: dict[str, list[model.Event]] = {}
-        if base.startswith(model.branch_prefix("sprint")):
+        if tracker.is_work_branch(base, main):
             outputs = store.read_events_of_kind(conn, definitions.keys(), stages.OUTPUTS_EVENT)
         views = []
         for mid, (rev, saved) in definitions.items():
@@ -114,7 +115,7 @@ def _matches_launch(st: store.Store, view: run_view.View, branch: str, base: str
     return held == _guard_entry(branch, base, approval, issues, digest)
 
 
-def guard(st: store.Store, repo: str, issues: Collection[int], base: str, branch: str, instructions: Instructions) -> list[str]:
+def guard(st: store.Store, cwd: Path, issues: Collection[int], base: str, branch: str, instructions: Instructions) -> list[str]:
     """プランを通さない理由。空なら通す。指示のファイルを読めなければ `Unreadable`。
 
     `issues` は実装の対象の全課題。承認が要るスプリントの起動の記録と一致し、レビューが読む指示も同じ中身なら通す。
@@ -123,11 +124,12 @@ def guard(st: store.Store, repo: str, issues: Collection[int], base: str, branch
     """
     # 当たるスプリントが無くても、渡された指示を読めないプランは通さない
     digest = _instruction_hash(instructions.plan)
-    found = _sprints(st, repo, issues, base)
+    main = places.main_dir(cwd)
+    found = _sprints(st, command.repo_id(cwd), issues, base, main)
     gated = [v for v in found if design_record.required(v.snap)]
     if not gated:
         registered = any("branch" in c and c["branch"] == base for c in (v.context() for v in found))
-        if registered or not base.startswith(model.branch_prefix("sprint")):
+        if registered or not tracker.is_work_branch(base, main):
             return []
         return [f"マージ先 {base} のスプリントが状態の保存先に無く、分け方の承認が要るかを判定できない"]
     if _instruction_hash(instructions.review) != digest:

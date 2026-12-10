@@ -16,7 +16,7 @@ from ndf.adapters import github
 from ndf.domains.records import mvv_gate
 from ndf.domains.records import mvv_material_decide as mm
 
-A, B, C, D = (f"issues/issue-{n}-design.md" for n in (1, 2, 3, 4))
+A, B, C, D = (f"issues/{n}/design.md" for n in (1, 2, 3, 4))
 TARGET = {"repo": "o/r", "pr": 5, "base": "main", "head": "h", "production": False}
 STOP_TABLE = mm.STOP_REASONS["table_unreadable"]
 STOP_BASE = mm.STOP_REASONS["base_unreadable"]
