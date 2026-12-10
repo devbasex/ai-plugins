@@ -329,9 +329,7 @@ def test_check_docs_passes_a_table_with_the_parallel_heading_of_the_previous_ver
     tree = uf.Tree(tmp_path)
     views = uf.check(tree, [7], [], LIMITS, {7: 0}, False).judgement.views
     rendered = uf.render_tables(_plan(1), views)
-    _put(
-        tmp_path, "7/plan.md", rendered.replace("| 並列に進められる単位 |", "| 並列に流れる単位（依存が無く、触るファイルが重ならない） |")
-    )
+    _put(tmp_path, "7/plan.md", rendered.replace(f"| {uf._PARALLEL_HEAD[2]} |", f"| {uf._LEGACY_PARALLEL_HEADS[0]} |"))
 
     assert uf.check(tree, [7], [], LIMITS, {7: 0}, True).stale_tables == ()
 
@@ -340,7 +338,7 @@ def test_check_docs_passes_a_rendered_plan_that_quotes_the_previous_parallel_hea
     _units(tmp_path, "7")
     tree = uf.Tree(tmp_path)
     views = uf.check(tree, [7], [], LIMITS, {7: 0}, False).judgement.views
-    quote = "```\n| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |\n```\n"
+    quote = "```\n| " + " | ".join((*uf._PARALLEL_HEAD[:2], uf._LEGACY_PARALLEL_HEADS[0], uf._PARALLEL_HEAD[3])) + " |\n```\n"
     _put(tmp_path, "7/plan.md", uf.render_tables(_plan(1) + quote, views))
 
     assert uf.check(tree, [7], [], LIMITS, {7: 0}, True).stale_tables == ()

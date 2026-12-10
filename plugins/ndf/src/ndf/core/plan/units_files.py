@@ -53,7 +53,7 @@ _PARALLEL_HEAD = (
     "並列に進められる単位",
     "直列に残す依存と理由",
 )
-# 旧版の render が書いた「並列と直列」の列の見出し。旧版で検査を通った実装計画を、版上げの後も同じ内容のまま通す
+# 旧版の render が「並列と直列」の表に書いた 3 列目の見出し。旧版で検査を通った実装計画を、版上げの後も同じ内容のまま通す
 _LEGACY_PARALLEL_HEADS = ("並列に流れる単位（依存が無く、触るファイルが重ならない）",)
 _NONE = review_units_decide.NO_CRITERIA
 _JOIN = "、"
@@ -431,24 +431,26 @@ def _report(
         gap = _task_gap(plan, "" if text is None else text, unit_file)
         if gap is not None:
             gaps.append(gap)
-        if text is not None and render_tables(text, judgement.views, unit_file.path) != _current_heads(_newlines(text)):
+        if text is not None and _stale(text, judgement.views, unit_file.path):
             stale.append(plan)
     return Report(judgement, (), tuple(gaps), tuple(stale), tuple(files), {}, dict(criteria))
 
 
-def _current_heads(text: str) -> str:
-    """「並列と直列」の生成表の見出しの行だけ、旧版の列の見出しを今の見出しに読み替えた全文。
+def _stale(plan: str, views: Sequence[ud.View], file: str) -> bool:
+    """表を書き直すと実装計画が変わるか。「並列と直列」の生成表の見出しの行だけは、旧版の列の見出しを今の見出しとみなす。
 
-    表の比較だけに使い、`render` は今の見出しで書き直す。本文やコードブロックに引いた旧版の見出しは読み替えない。
+    見出しの行の位置は書き直しで得たものを使い、全文を解析し直さない。表の行数が違えば位置がずれるが、そのときは
+    見出しの行のほかも違うので、結果は変わらない。本文やコードブロックに引いた旧版の見出しは読み替えない。
     """
-    slot = review_units_decide.table_slot(text, _PARALLEL_TITLE, _PARALLEL_HEAD[:2])
-    if slot is None or slot.table is None:
-        return text
-    lines = text.split("\n")
-    head = slot.table.start
-    for legacy in _LEGACY_PARALLEL_HEADS:
-        lines[head] = lines[head].replace(f"| {legacy} |", f"| {_PARALLEL_HEAD[2]} |")
-    return "\n".join(lines)
+    old = _newlines(plan)
+    new, head = _render(old, views, file)
+    if new == old or head is None:
+        return new != old
+    lines = old.split("\n")
+    if head < len(lines):
+        for legacy in _LEGACY_PARALLEL_HEADS:
+            lines[head] = lines[head].replace(f"| {legacy} |", f"| {_PARALLEL_HEAD[2]} |")
+    return new != "\n".join(lines)
 
 
 def paired_plan(units_path: str) -> str:
@@ -644,14 +646,19 @@ def differs(a: ud.UnitFile, b: ud.UnitFile) -> bool:
 def render_tables(plan: str, views: Sequence[ud.View], file: Optional[str] = None) -> str:
     """実装計画の「レビューの単位」と「並列と直列」の表を書き直した全文（改行は LF）。
 
-    `views` は全ファイルの単位で、`file` の単位だけを行にする（省けばすべて）。別のファイルの単位は依存と並列の相手として
+    `views` は全ファイルのユニットで、`file` のユニットだけを行にする（省けばすべて）。別のファイルのユニットは依存と並列の相手として
     名前に課題の番号を添える。置き換えるのは、列の見出しが生成する表のものを持つ表（下位の見出しより手前）だけで、前後の文と
     ほかの表は残す。その表が無ければ、セクションのほかの表と下位の見出しより手前（どちらも無ければ終わり）に足し、セクションが
     無ければ「タスク分解」の後（「並列と直列」は「レビューの単位」の後）に足す。
     """
+    return _render(_newlines(plan), views, file)[0]
+
+
+def _render(plan: str, views: Sequence[ud.View], file: Optional[str]) -> tuple[str, Optional[int]]:
+    """`render_tables` の全文と、置き換えた「並列と直列」の表の見出しの行の番号（足したときは None）。"""
     mine = [v for v in views if file is None or v.file == file]
-    text = _put_table(
-        _newlines(plan),
+    text, _ = _put_table(
+        plan,
         review_units_decide.UNITS_HEADING,
         review_units_decide.REQUIRED_COLUMNS,
         _markdown_table(_UNITS_HEAD, _unit_cells(mine, views)),
@@ -768,17 +775,20 @@ def _parallel_rows(mine: Sequence[ud.View], views: Sequence[ud.View]) -> list[li
     return rows
 
 
-def _put_table(text: str, title: str, columns: Sequence[str], table: list[str], after: str) -> str:
-    """`title` のセクションの、列の見出しに `columns` を持つ表を `table` にする。無ければ足す。"""
+def _put_table(text: str, title: str, columns: Sequence[str], table: list[str], after: str) -> tuple[str, Optional[int]]:
+    """`title` のセクションの、列の見出しに `columns` を持つ表を `table` にする。無ければ足す。
+
+    置き換えたときは表の先頭の行の番号も返し、足したときは None を返す。
+    """
     lines = text.split("\n")
     slot = review_units_decide.table_slot(text, title, columns)
     if slot is None:
         previous = review_units_decide.table_slot(text, after, ())
-        return _add_block(lines, len(lines) if previous is None else previous.end, [f"## {title}", "", *table])
+        return _add_block(lines, len(lines) if previous is None else previous.end, [f"## {title}", "", *table]), None
     if slot.table is None:
-        return _add_block(lines, slot.at, table)
+        return _add_block(lines, slot.at, table), None
     lines[slot.table.start : slot.table.stop] = table
-    return "\n".join(lines)
+    return "\n".join(lines), slot.table.start
 
 
 def _add_block(lines: list[str], at: int, block: list[str]) -> str:
