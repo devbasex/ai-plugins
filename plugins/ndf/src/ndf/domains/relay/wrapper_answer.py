@@ -9,7 +9,6 @@ Claude Code が中断として閉じ、1 行を次の入力として受ける（
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
@@ -42,6 +41,7 @@ class AnswerSteps:
     _child_alive: Callable[[Section], Ended]
     _relaunch: Callable[..., Optional[Ended]]
     _transcript: Callable[[Section], Path]
+    _note_taking: Callable[[str, str], None]
     wall: Any
     s: Any
 
@@ -166,10 +166,9 @@ class AnswerSteps:
         if attempt is None:
             return True
         try:
-            # 待機を出る手が、試行の SSOT をすべて読まずにこの質問の試行だけを読む索引（追記だけで消さない。#5151）
-            signals.note_taken(self.dir, tool_use_id, attempt)
-            # このプロセスが取ったと残す（前の実行が取ったまま終わった試行を、今の実行の処理中と読ませない）
-            signals.write_attempt(self.dir, tool_use_id, attempt, "taken", pid=os.getpid())
+            # 待機を出る手が、試行の SSOT をすべて読まずに処理中の回答を見つけるよう、状態（`wrapper.json`）にも書く（#5151）
+            self._note_taking(tool_use_id, attempt)
+            signals.write_attempt(self.dir, tool_use_id, attempt, "taken")
         except OSError:  # noqa: NDF401 ファイル: 書けなければ要求を残し、次の見回りで取り直す
             return False
         return True
@@ -193,7 +192,7 @@ class AnswerSteps:
 
     def _forget_withdrawn(self) -> None:
         """起動の始めに、前の実行が残した取り下げ済みの要求を子を止める排他の中で消す。排他を取れなければ残す（次の起動で片付ける）。
-        前の実行が要求を取ったまま結果を書かずに終わった試行は、SSOT の `pid` が今の実行と違うので、待機を出る手は処理中と読まない（#5151）。"""
+        前の実行が要求を取ったまま結果を書かずに終わった試行は、この実行の状態の `taking` に無いので、待機を出る手は処理中と読まない（#5151）。"""
         with signals.held(self.dir / signals.STOP_LOCK, float(limits.value("hook.ask-forward", "seconds"))) as got:
             if got:
                 signals.forget_withdrawn(self.dir)

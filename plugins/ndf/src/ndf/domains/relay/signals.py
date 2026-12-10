@@ -14,7 +14,7 @@
 | `answer.json` | `ndf relay answer` | 開いている質問の ID と回答の 1 行。ラッパーが子を止め、同じ会話をその 1 行で続ける（#4304） |
 | `answer-result.json` | 中継のラッパー | 回答の結果（`entered`・`failed`・`cache-expired`）。`ndf relay answer` が読んで成否を返す（#4304） |
 | `answer-attempts/<試行の ID>.json` | `ndf relay answer --withdraw` と中継のラッパー | 試行ごとの SSOT。質問の ID と、試行の状態（`withdrawn`・`taken`・`entered`・`failed`・`cache-expired`）を 1 つのファイルに上書きする。取り下げとラッパーの確定は、どちらも要求を消す前にここへ書く。ラッパーの再起動の後も消さないので、同じ取り下げをもう一度実行しても同じ結果を返す。取り下げの記録だけは、次の試行の要求を書くときに消す（#5151） |
-| `answer-taken-index/<質問の ID の SHA-256 の先頭 32 桁>.jsonl` | 中継のラッパー | 質問ごとに、ラッパーが要求を取った試行の ID を 1 行ずつ追記する索引。試行の SSOT へ `taken` を書く前に追記し、消さない（試行の SSOT と同じく、ラッパーの保存先がある間は残る）。待機を出る手が、試行の SSOT をすべて読まずに、その質問の試行の SSOT だけを読んで処理中の試行を見つけるために置く（採用の根拠の実測は issues/5151/design-detail.md。#5151） |
+| `wrapper.json` の `taking` | 中継のラッパー | ラッパーがこの実行で要求を取った回答の質問と試行の ID。要求を取るとき、試行の SSOT へ `taken` を書く前に書く。ラッパーの状態の一部なので、起動のたびに書き直され、別のファイルを置かない。待機を出る手が、試行の SSOT をすべて読まずに処理中の回答を見つけるために置く（採用の根拠の実測は issues/5151/design-detail.md。#5151） |
 | `answer-withdrawals/<試行の ID>` | `ndf relay answer --withdraw` | 取り下げた試行の目印（中身は空）。取り下げを SSOT に書く前に置く。次の試行の要求を書くとき、試行の SSOT をすべて読まずに取り下げの記録だけを見つけて消すために置く（採用の根拠の実測は issues/5151/design-detail.md。#5151） |
 | `denials-<起動の ID>.json` | PreToolUse の hook（`ask-forward`） | レーンで拒否した質問の、理由ごとの回数と区分の無い質問の通算。通した質問と `ndf relay denials-reset` が戻す（#4304） |
 | `denied.json` | 同上 | 拒否が上限を越えた質問と理由。ラッパーが読んで子を止める（#4304） |
@@ -32,11 +32,9 @@ hook の経路へ入れない）。
 from __future__ import annotations
 
 import fcntl
-import hashlib
 import json
 import os
 import re
-import stat
 import tempfile
 import time
 from contextlib import contextmanager, suppress
@@ -59,8 +57,8 @@ ANSWER_RESULTS = ("entered", "failed", "cache-expired")
 ANSWER_ATTEMPTS_DIR = "answer-attempts"
 ATTEMPT_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ATTEMPT_STATES = ("withdrawn", "taken", *ANSWER_RESULTS)
-# 取り下げた試行の目印の保存先と、要求を取った試行の質問ごとの索引の保存先。SSOT をすべて読まずに見つけるために置く（#5151）
-ANSWER_WITHDRAWALS_DIR, ANSWER_TAKEN_INDEX_DIR = "answer-withdrawals", "answer-taken-index"
+# 取り下げた試行の目印の保存先。SSOT をすべて読まずに見つけるために置く（#5151）
+ANSWER_WITHDRAWALS_DIR = "answer-withdrawals"
 # ラッパーが回答の要求について対応する項目（`wrapper.json` の `answer_features`。無い状態のファイルは対応しない旧いラッパー。#5151）
 WITHDRAW = "withdraw"
 ANSWER_FEATURES = ("attempt", "require_cache", WITHDRAW)
@@ -636,68 +634,9 @@ def _attempt_path(directory: Path, attempt: str) -> Path:
     return directory / ANSWER_ATTEMPTS_DIR / f"{attempt}.json"
 
 
-def write_attempt(directory: Path, tool_use_id: str, attempt: str, state: str, detail: str = "", pid: Optional[int] = None) -> None:
-    """試行の SSOT に状態を上書きする（排他の中で呼ぶ）。書けない理由の `OSError` は呼び出し元へ送出する。
-    `pid` は `taken` を書いたラッパーのプロセス（前の実行が取ったまま終わった試行を、今の実行の処理中と読まないため。#5151）。"""
-    record = {"tool_use_id": tool_use_id, "state": state, "detail": detail, "at": now_iso(), **({"pid": pid} if pid is not None else {})}
-    replace_json(_attempt_path(directory, attempt), record)
-
-
-# 索引の保存先と索引のファイルを開くフラグ。リンクをたどらず、追記だけをする（別の場所のファイルへ書かない。#5151）
-_INDEX_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_INDEX_FLAGS = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC
-
-
-def _taken_index_name(tool_use_id: str) -> str:
-    """質問 `tool_use_id` の索引のファイルの名前（質問の ID の形によらずファイル名に使えるよう、SHA-256 の先頭 32 桁にする）。"""
-    return hashlib.sha256(tool_use_id.encode("utf-8")).hexdigest()[:32] + ".jsonl"
-
-
-def note_taken(directory: Path, tool_use_id: str, attempt: str) -> None:
-    """質問 `tool_use_id` の索引へ、ラッパーが要求を取った試行の ID を 1 行追記する（排他の中で、SSOT へ `taken` を書く前に呼ぶ）。
-
-    索引は追記だけで、消さない。索引の保存先・索引がリンクか、索引が通常のファイルでない・ほかの名前と共有されていれば書かずに
-    `OSError` を送出する（呼び出し元は要求を取らない）。追記した後に SSOT を書けずに終わっても、索引の行は `taken` でない試行を
-    指すだけなので処理中とは読まれない（#5151）。"""
-    if not valid_attempt(attempt):
-        raise ValueError(f"試行の ID の形が違う: {attempt!r}")
-    index = directory / ANSWER_TAKEN_INDEX_DIR
-    index.mkdir(exist_ok=True)
-    folder = os.open(index, _INDEX_DIR_FLAGS)
-    try:
-        fd = os.open(_taken_index_name(tool_use_id), _INDEX_FLAGS, 0o600, dir_fd=folder)
-        try:
-            found = os.fstat(fd)
-            if not stat.S_ISREG(found.st_mode) or found.st_nlink != 1:
-                raise OSError(f"試行の索引が通常のファイルでない: {index / _taken_index_name(tool_use_id)}")
-            os.write(fd, f"{attempt}\n".encode("ascii"))
-        finally:
-            os.close(fd)
-    finally:
-        os.close(folder)
-
-
-def taken_attempts(directory: Path, tool_use_id: str) -> list[str]:
-    """質問 `tool_use_id` の索引にある試行の ID（追記した順、重複なし）。索引が無い・読めなければ空。"""
-    path = directory / ANSWER_TAKEN_INDEX_DIR / _taken_index_name(tool_use_id)
-    try:
-        text = path.read_text(encoding="ascii")
-    except (OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 索引が無ければ、ラッパーが取った試行は無い
-        return []
-    return list(dict.fromkeys(a for a in text.split() if valid_attempt(a)))
-
-
-def taken_by(directory: Path, tool_use_id: str, pid: Optional[int]) -> bool:
-    """質問 `tool_use_id` の試行のうち、プロセス `pid` のラッパーが要求を取って結果をまだ書いていない（SSOT が `taken`）ものがあるか。
-    索引が指す試行の SSOT だけを読む。`pid` が None（ラッパーの状態を読めない）なら、どのプロセスの `taken` も数える（処理中の側に倒す）。"""
-    for attempt in taken_attempts(directory, tool_use_id):
-        try:
-            data = read_attempt(directory, tool_use_id, attempt)
-        except SignalError:  # noqa: S112 ファイル: 読めない SSOT は `taken` と確かめられない（これまでの判定と同じ）
-            continue
-        if data is not None and data["state"] == "taken" and (pid is None or data.get("pid") == pid):
-            return True
-    return False
+def write_attempt(directory: Path, tool_use_id: str, attempt: str, state: str, detail: str = "") -> None:
+    """試行の SSOT に状態を上書きする（排他の中で呼ぶ）。書けない理由の `OSError` は呼び出し元へ送出する。"""
+    replace_json(_attempt_path(directory, attempt), {"tool_use_id": tool_use_id, "state": state, "detail": detail, "at": now_iso()})
 
 
 def read_attempt(directory: Path, tool_use_id: str, attempt: str) -> Optional[dict[str, Any]]:

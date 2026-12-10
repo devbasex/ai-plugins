@@ -293,43 +293,23 @@ def test_a_result_is_not_published_when_its_record_cannot_be_written(tmp_path, m
     assert signals.read_answer_result(d) is None  # SSOT に無い確定を公開しない
 
 
-# --- 処理中の試行の索引（#5151 の r6）---------------------------------------------------------------
+# --- 処理中の回答の見分け（#5151 の r7）---------------------------------------------------------------
 
 
-def test_only_the_attempts_the_running_wrapper_took_are_in_flight(tmp_path):
-    # 索引が指す、この質問の試行の記録だけを読み、今のラッパーのプロセスが取った `taken` だけを処理中と数える
-    signals.note_taken(tmp_path, "Q", "a1")
-    signals.write_attempt(tmp_path, "Q", "a1", "taken", pid=1)  # 前の実行が取ったまま終わった試行
-    signals.note_taken(tmp_path, "Q", "a2")  # 索引へ追記した後、記録を書く前に終わった試行
-    assert signals.taken_attempts(tmp_path, "Q") == ["a1", "a2"]
-    assert not signals.taken_by(tmp_path, "Q", 2)
-    signals.note_taken(tmp_path, "Q", "a3")
-    signals.write_attempt(tmp_path, "Q", "a3", "taken", pid=2)
-    assert signals.taken_by(tmp_path, "Q", 2) and not signals.taken_by(tmp_path, "R", 2)
-    signals.write_attempt(tmp_path, "Q", "a3", "entered")
-    assert not signals.taken_by(tmp_path, "Q", 2)
+def test_the_wrapper_state_reports_only_the_answer_taken_in_this_run_and_not_settled(tmp_path, monkeypatch):
+    # 照合は状態（`wrapper.json`）を 1 回読み、`taking` が指す試行の記録が `taken` のときだけ処理中の回答の質問を返す
+    from ndf.domains.relay import leave_probe, registry
 
-
-def test_the_taken_index_is_not_written_through_a_link(tmp_path):
-    # 索引の保存先か索引そのものがリンクなら、リンク先へ書かず、要求も取らない
-    import os
-
-    import pytest
-
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    linked = tmp_path / "linked"
-    linked.mkdir()
-    (linked / signals.ANSWER_TAKEN_INDEX_DIR).symlink_to(elsewhere, target_is_directory=True)
-    with pytest.raises(OSError):
-        signals.note_taken(linked, "Q", "a1")
-    assert os.listdir(elsewhere) == []
-    target = tmp_path / "利用者のファイル"
-    target.write_text("x")
-    signals.note_taken(tmp_path, "Q", "a1")
-    index = next((tmp_path / signals.ANSWER_TAKEN_INDEX_DIR).iterdir())
-    index.unlink()
-    index.symlink_to(target)
-    with pytest.raises(OSError):
-        signals.note_taken(tmp_path, "Q", "a2")
-    assert target.read_text() == "x"
+    monkeypatch.setattr(leave_probe, "wrapper_directory", lambda wrapper: tmp_path)
+    taking = {"tool_use_id": "Q", "attempt": "a1"}
+    registry.write_state(tmp_path, {"pid": 7, registry.CHILD_PID: 8, registry.TAKING: taking})
+    assert leave_probe.wrapper_state("w") == (7, 8, None)  # 記録がまだ無い（`taken` を書く前）
+    signals.write_attempt(tmp_path, "Q", "a1", "taken")
+    got = leave_probe.wrapper_state("w")
+    assert got == (7, 8, "Q") and got.child == (7, 8)
+    signals.write_attempt(tmp_path, "Q", "a1", "entered")
+    assert leave_probe.wrapper_state("w").taking is None
+    # 次の実行は `taking` の無い状態を書き直すので、前の実行が取ったまま終わった試行は処理中と読まない
+    signals.write_attempt(tmp_path, "Q", "a2", "taken")
+    registry.write_state(tmp_path, {"pid": 7, registry.CHILD_PID: None, registry.TAKING: None})
+    assert leave_probe.wrapper_state("w").taking is None

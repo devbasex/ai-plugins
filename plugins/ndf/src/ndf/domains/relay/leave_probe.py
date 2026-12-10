@@ -25,16 +25,31 @@ def wrapper_alive(wrapper: str) -> bool:
     return identity.lock_held(wrapper_directory(wrapper) / registry.LOCK_FILE)
 
 
-def wrapper_child(wrapper: str) -> Optional[tuple[int, Optional[int]]]:
-    """ラッパーの状態の（`pid`, `child_pid`）。状態が無い・壊れていれば None。`child_pid` を書かない状態では None を持つ。"""
+def wrapper_state(wrapper: str) -> Optional[port.WrapperState]:
+    """ラッパーの状態（`wrapper.json`）を 1 回読んだ値。状態が無い・壊れていれば None。
+
+    `taking` は、状態の `taking`（ラッパーがこの実行で要求を取った回答の質問と試行の ID）が指す試行の記録が `taken` のときだけ、
+    その質問の ID を持つ。結果を書いた試行と、記録を読めない試行は処理中と数えない。ラッパーは起動のたびに状態を書き直すので、
+    前の実行が取ったまま終わった試行は状態に残らない（#5151）。"""
+    directory = wrapper_directory(wrapper)
     try:
-        state = registry.read_state(wrapper_directory(wrapper))
+        state = registry.read_state(directory)
     except registry.RegistryError:  # noqa: NDF401 ファイル: 壊れた状態はラッパーが無いのと同じに読む
         return None
     if state is None or not isinstance(state.get("pid"), int):
         return None
     grand = state.get(registry.CHILD_PID)
-    return state["pid"], grand if isinstance(grand, int) else None
+    return port.WrapperState(state["pid"], grand if isinstance(grand, int) else None, _taking(directory, state.get(registry.TAKING)))
+
+
+def _taking(directory: Path, taking: Any) -> Optional[str]:
+    """状態の `taking` が指す試行の記録が `taken` なら、その質問の ID。ほかは None。"""
+    if not isinstance(taking, dict):
+        return None
+    tool_use_id, attempt = taking.get("tool_use_id"), taking.get("attempt")
+    if not isinstance(tool_use_id, str) or not isinstance(attempt, str) or not signals.valid_attempt(attempt):
+        return None
+    return tool_use_id if signals.attempt_state(directory, tool_use_id, attempt) == "taken" else None
 
 
 def pending_answer_request(wrapper: str) -> Optional[dict[str, Any]]:
@@ -54,16 +69,6 @@ def answer_entered(wrapper: str, tool_use_id: str) -> bool:
     return got is not None and got["tool_use_id"] == tool_use_id and got["result"] == "entered"
 
 
-def answer_taken(wrapper: str, tool_use_id: str) -> bool:
-    """質問 `tool_use_id` の試行のうち、今のラッパーのプロセスが要求を取って（試行の記録が `taken`）結果をまだ書いていないものがあるか。
-
-    ラッパーは質問ごとの索引へ試行の ID を追記し、試行の記録へ自分の `pid` 付きで `taken` を書いてから `answer.json` を消し、同じ
-    プロセスのまま子を起動し直す（`wrapper_answer._taken`）。索引が指す、この質問の試行の記録だけを読み、記録の `pid` が状態
-    （`wrapper.json`）の `pid` と同じものだけを数える。前の実行が取ったまま終わった試行は数えない（根拠の実測は issues/5151/design-detail.md）。"""
-    state = wrapper_child(wrapper)
-    return signals.taken_by(wrapper_directory(wrapper), tool_use_id, state[0] if state is not None else None)
-
-
 def _request_target(path: Path) -> Optional[str]:
     """ハブの要求ファイルが指すラッパーの名前。読めない・形が違う要求（処理中のものか書きかけ）は None。"""
     try:
@@ -80,4 +85,4 @@ def hub_has_request(wrapper: str) -> bool:
 
 
 # `ndf lanes` の `main` が受け取り、計画の流れ（`ndf.progress.plan.run_leave`）が読む部品（`ndf.cli.PARTS`）
-PROBE = port.Probe(wrapper_alive, wrapper_child, pending_answer_request, attempt_outcome, answer_entered, hub_has_request, answer_taken)
+PROBE = port.Probe(wrapper_alive, wrapper_state, pending_answer_request, attempt_outcome, answer_entered, hub_has_request)

@@ -7,7 +7,24 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, NamedTuple, Optional
+
+
+class WrapperState(NamedTuple):
+    """ラッパーの状態（`wrapper.json`）から照合が読む値。1 回の読み取りで、子の見分けと処理中の回答の見分けに使う。
+
+    - `pid`・`child_pid`: ラッパーと今の子のプロセス。`child_pid` を書かない状態では None
+    - `taking`: ラッパーがこの実行で要求を取り、結果をまだ書いていない回答の質問の ID（試行の記録が `taken`）。無ければ None
+    """
+
+    pid: int
+    child_pid: Optional[int]
+    taking: Optional[str] = None
+
+    @property
+    def child(self) -> tuple[int, Optional[int]]:
+        """（`pid`, `child_pid`）の組（予約のときの組と比べて、予約の後に起動した子かを見分ける）。"""
+        return self.pid, self.child_pid
 
 
 @dataclass(frozen=True)
@@ -15,22 +32,19 @@ class Probe:
     """リレーの記録の読み口。引数の先頭はラッパーの名前。
 
     - `alive`: ラッパーのプロセスが動いているか（`relay.lock` を持つプロセスがいるか）
-    - `child`: ラッパーの状態の（`pid`, `child_pid`）。状態が無い・壊れていれば None。`child_pid` を書かない状態では None を持つ
+    - `state`: ラッパーの状態（`WrapperState`）。状態が無い・壊れていれば None
     - `answer_request`: ラッパーに残っている回答の要求（`answer.json`）。無ければ None
     - `attempt_result`: 試行の回答の結果（`entered`・`failed`・`cache-expired`）。引数は（ラッパー, `tool_use_id`, 試行）。結果がまだ無ければ None
     - `entered`: 質問 `tool_use_id` の回答が入力済みか（質問ごとの最新の結果が `entered`）
     - `hub_pending`: ハブに、そのラッパーの未処理の要求（起動・置き換えなど）があるか
-    - `taken`: 質問 `tool_use_id` の試行のうち、ラッパーが要求を取り（試行の記録が `taken`）、結果をまだ書いていないものがあるか。
-      ラッパーは `taken` を書いて `answer.json` を消した後、同じプロセスのまま子を起動し直すので、要求も別の子も見えない間を見分ける
     """
 
     alive: Callable[[str], bool]
-    child: Callable[[str], Optional[tuple[int, Optional[int]]]]
+    state: Callable[[str], Optional[WrapperState]]
     answer_request: Callable[[str], Optional[dict[str, Any]]]
     attempt_result: Callable[[str, str, str], Optional[str]]
     entered: Callable[[str, str], bool]
     hub_pending: Callable[[str], bool]
-    taken: Callable[[str, str], bool]
 
 
 _installed: list[Probe] = []

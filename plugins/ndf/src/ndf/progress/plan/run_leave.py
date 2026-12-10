@@ -60,7 +60,8 @@ def _reserve(conn: Any, plan_id: str, act: Leave, wrapper: str) -> bool:
     wanted = {Wait(reason, key) for reason, key in act.covers}
     if not got.waits or set(got.released) != set(got.waits) or set(got.waits) != wanted:
         return False
-    held = leave_probe.installed().child(wrapper)
+    now = leave_probe.installed().state(wrapper)
+    held = None if now is None else now.child
     body: dict[str, Any] = {"lane": act.lane, "row": act.row, "act": act.key, "covers": _covers_doc(act.covers)}
     body["child"] = None if held is None else {"pid": held[0], "child_pid": held[1]}
     table._append(conn, plan_id, [model.EventDraft("standby_left", REPORT_ACTOR, act.lane, payload=body)])
@@ -273,8 +274,9 @@ def _record_received(spec: dict[str, Any], keys: Sequence[str]) -> None:
 def _in_flight(view: lane.PlanView, act: Leave, mark: Any, wrapper: str) -> bool:
     """処理中か: 生きているラッパーに回答の要求がある・ラッパーが回答の要求を取って（`taken`）結果をまだ書いていない・
     ハブに未処理の要求がある・予約の後に起動した子が生きている。予約と同じ（`pid`, `child_pid`）の子は予約より前からいる子で、数えない。
-    ラッパーは `taken` を書いて要求を消した後、同じプロセスのまま子を起動し直し、起動し直した後に状態の `child_pid` を書き直す。
-    起動し直している間は要求も子の違いも見えないので、`taken` で見分ける（起動し直した後は `child_pid` の違いでも分かる）。"""
+    ラッパーは `taken` と状態の `taking` を書いて要求を消した後、同じプロセスのまま子を起動し直し、起動し直した後に状態の `child_pid` を
+    書き直す。起動し直している間は要求も子の違いも見えないので、状態の `taking` で見分ける（起動し直した後は `child_pid` の違いでも分かる）。
+    ラッパーの状態は 1 回だけ読み、処理中の回答と子の違いの両方に使う。"""
     probe = leave_probe.installed()
     if probe.hub_pending(wrapper):
         return True
@@ -282,11 +284,13 @@ def _in_flight(view: lane.PlanView, act: Leave, mark: Any, wrapper: str) -> bool
         return False
     if probe.answer_request(wrapper) is not None:
         return True
-    asked = [view.requests[k] for k in act.requests if k in view.requests]
-    if any(r.body.get("tool_use_id") and probe.taken(wrapper, str(r.body["tool_use_id"])) for r in asked):
+    now = probe.state(wrapper)  # 状態は 1 回だけ読み、処理中の回答と子の違いの両方に使う
+    if now is None:
+        return False
+    asked = {str(view.requests[k].body.get("tool_use_id")) for k in act.requests if k in view.requests}
+    if now.taking is not None and now.taking in asked:
         return True
-    now = probe.child(wrapper)
-    return now is not None and now != mark.child
+    return now.child != mark.child
 
 
 def _settled_try(spec: dict[str, Any], view: lane.PlanView, act: Leave, wrapper: str, attempt: str | None) -> tuple[str, int | None]:

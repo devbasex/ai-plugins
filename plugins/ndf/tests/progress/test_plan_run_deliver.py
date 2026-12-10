@@ -326,7 +326,6 @@ def leaving(opened, progress_url, root, tmp_path, monkeypatch):
     2 件目（`t-2`）は `add_second` で開いて回答する（予約は覆われていない待ちのすべてを覆うときだけ書く）。"""
     seen = {"answer": [], "replace": [], "admitted": 0, "withdraw": [], "answer_result": OK, "replace_results": []}
     probe = {"alive": False, "child": None, "request": None, "attempt": None, "entered": set(), "hub": False, "withdraw": "withdrawn"}
-    probe["taken"] = set()
 
     def to_wrapper(wrapper, tool_use_id, line, run=None, require_cache=False):
         seen["answer"].append((tool_use_id, require_cache))
@@ -348,12 +347,11 @@ def leaving(opened, progress_url, root, tmp_path, monkeypatch):
     monkeypatch.setattr(launch, "installed_entry", lambda cwd: tmp_path / "bin" / "ndf")
     fake = leave_probe.Probe(
         lambda wrapper: probe["alive"],
-        lambda wrapper: probe["child"],
+        lambda wrapper: None if probe["child"] is None else leave_probe.WrapperState(*probe["child"]),
         lambda wrapper: probe["request"],
         lambda wrapper, tuid, attempt: probe["attempt"],
         lambda wrapper, tuid: tuid in probe["entered"],
         lambda wrapper: probe["hub"],
-        lambda wrapper, tuid: tuid in probe["taken"],
     )
     monkeypatch.setattr(leave_probe, "_installed", [fake])
     pid = _create(opened, _doc(_decl("a", [[1]])))
@@ -590,23 +588,24 @@ def test_5151_a_reservation_must_cover_every_released_wait(opened, leaving):
 
 
 def test_5151_an_attempt_the_wrapper_took_but_has_not_settled_is_in_flight(opened, leaving, monkeypatch, tmp_path):
-    # 実際のラッパーの記録: 質問ごとの索引へ試行の ID を追記し、試行の記録へ自分の pid 付きで `taken` を書き、`answer.json` を消し、
+    # 実際のラッパーの記録: 状態（`wrapper.json`）の `taking` に質問と試行の ID を書き、試行の記録へ `taken` を書き、`answer.json` を消し、
     # 同じプロセスのまま子を起動し直す。起動し直した子の `child_pid` を状態に書くまでは、要求も子の違いも見えない。
     # 予約の後に返送の結果を耐久ステップへ残す前に途切れても、同じ回答をもう一度送らない（r1-3）
     import dataclasses
 
     from ndf.domains.relay import leave_probe as relay_probe
-    from ndf.domains.relay import signals
+    from ndf.domains.relay import registry, signals
 
     directory = tmp_path / "wrapper"
     directory.mkdir()
     monkeypatch.setattr(relay_probe, "wrapper_directory", lambda wrapper: directory)
-    real = dataclasses.replace(relay_probe.PROBE, alive=lambda wrapper: True, child=lambda wrapper: (10, None), hub_pending=lambda w: False)
+    real = dataclasses.replace(relay_probe.PROBE, alive=lambda wrapper: True, hub_pending=lambda w: False)
     monkeypatch.setattr(leave_probe, "_installed", [real])
+    registry.write_state(directory, {"pid": 10, registry.CHILD_PID: None, registry.TAKING: None})  # 予約のときの状態
     act = _reserved(opened, leaving, route="deliver")
     attempt = "0123456789abcdef0123456789abcdef"
-    signals.note_taken(directory, "t-1", attempt)
-    signals.write_attempt(directory, "t-1", attempt, "taken", pid=10)
+    registry.write_state(directory, {"pid": 10, registry.CHILD_PID: None, registry.TAKING: {"tool_use_id": "t-1", "attempt": attempt}})
+    signals.write_attempt(directory, "t-1", attempt, "taken")
     got = leaving.step(act)
     assert got["waiting"] == {"reason": "in-flight"} and leaving.seen["answer"] == [] and leaving.seen["replace"] == []
     # ラッパーが結果 `entered` を書けば受領として記録し、何も打たない
