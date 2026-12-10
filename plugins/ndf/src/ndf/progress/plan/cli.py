@@ -123,19 +123,50 @@ def _check_start(a: argparse.Namespace, cwd: Path) -> None:
     a.known_repo = repo
 
 
+def _failed_runs(root: Path, plan: str) -> list[str]:
+    """計画の耐久ワークフローの記録のうち、状態が `ERROR` の実行の ID。DBOS は起動せず、計画の DB へは書かない。
+
+    記録が無い・読めないときは空（`--rerun` を付けていれば `start_plan` が断る）。
+    """
+    key = run.run_key(plan)
+    url = durable.run_url(root, key)
+    path = store.sqlite_path(url)
+    if path is not None and not path.is_file():
+        return []
+    try:
+        return [w.workflow_id for w in durable.workflows(url, key) if w.status == "ERROR"]
+    except Exception:  # noqa: BLE001 記録を読めない原因は問わない。失敗した実行は無いものとして続ける（理由は下のログに残す）
+        log.warning("計画の耐久ワークフローの記録を読めなかった", extra={"plan": plan}, exc_info=True)
+        return []
+
+
+def _read_for_start(a: argparse.Namespace, cwd: Path) -> None:
+    """`start` の前処理。対象の計画の名前を決め、計画ファイルなら読んだ入力を `a.start_inputs` に置き、
+    耐久ワークフローの記録から状態が `ERROR` の実行の ID を `a.failed_runs` に置く。
+
+    名前は `--resume` の引数か、計画ファイルの `plan_doc_of` の名前で、どちらで打っても同じ計画の同じ ID を読む。
+    計画ファイルと記録は DB のトランザクションの外で読む（`_read_merge_files` と同じ扱い）。
+    """
+    if a.resume is not None:
+        name = a.resume
+    else:
+        a.start_inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
+        name = plan_doc_of(a.start_inputs)[0]["name"]
+    a.failed_runs = _failed_runs(command.store_root_of(cwd), name)
+
+
 def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
     """計画を作る（`init`・`start`）。`start` は作ってあれば始め、実行中か区切りで止めた計画なら同じトランザクションで
     再開の指示を書く（#4575 の決定 1）。前の状態（作ったときは None）を `a.prior` に置き、後処理（`_detach_run`）が読む。"""
     a.prior = None
     merge = a.merge_source
     if a.resume is not None:
-        pid, a.prior = resume_plan(conn, repo, a.resume, merge)
+        pid, a.prior = resume_plan(conn, repo, a.resume, merge, a.failed_runs, a.rerun)
     else:
-        inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
         if a.action == "start":
-            pid, a.prior = start_from(conn, repo, inputs, merge)
+            pid, a.prior = start_from(conn, repo, a.start_inputs, merge, a.failed_runs, a.rerun)
         else:
-            pid = _init(conn, repo, inputs, merge)
+            pid = _init(conn, repo, read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)]), merge)
     if a.prior in RECOVERED_STATES:
         lane.request_recovery(conn, pid, "organizer")
     view, _ = lane.read_plan(conn, pid)
@@ -655,7 +686,7 @@ _BEFORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {
     "set": _then(_read_changes, _read_merge_files),
     "lane": _read_merge_files,
     "init": _read_merge_files,
-    "start": _read_merge_files,
+    "start": _then(_read_merge_files, _read_for_start),
 }
 
 

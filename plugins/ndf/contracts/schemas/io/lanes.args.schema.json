@@ -857,6 +857,13 @@
         "--resume": {
           "type": "string",
           "description": "ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画のファイルと一緒には渡さない"
+        },
+        "--rerun": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "失敗した耐久ワークフローの実行を、記録の続きから流し直す指定（繰り返せる）。失敗した実行の ID だけを受ける"
         }
       },
       "required": [
