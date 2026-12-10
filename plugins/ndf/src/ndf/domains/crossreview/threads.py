@@ -601,7 +601,7 @@ class GitHubPort:
             try:
                 self._ahead = self._listed(window, steady=True)
             except HeadMoved:
-                self._threads, self._read = None, ("", "", "", False)
+                self._threads, self._read = None, UNREAD_PR
         if not self._base:
             raise self.errors(f"PR #{self.pr} のマージ先のブランチを読めない（応答に無い）")
         return self._base
