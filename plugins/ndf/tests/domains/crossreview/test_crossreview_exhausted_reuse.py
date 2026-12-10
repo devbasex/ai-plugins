@@ -19,9 +19,10 @@ from typing import Any
 import pytest
 
 from ndf.adapters import agents
-from ndf.domains.crossreview import store
+from ndf.domains.crossreview import scope_decide, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
+from ndf.domains.records import mvv_decide
 
 from ._repos import BRANCH, Repos, commit, run_cli, sh
 from .test_crossreview_max_rounds import CRITICAL, _declare
@@ -171,3 +172,190 @@ def test_a_stop_recorded_without_a_pool_is_not_judged(repos: Repos, wt: Path, tm
     got = _launch(capsys, monkeypatch, fake, wt, "--max-rounds", "1", *_pool(POOL_B))
     _ran_from_round_one(st, fake, len(rows))
     assert not any("上限で止まった" in str(w) for w in got["warnings"])
+
+
+# --- 上限で止まった区分の判定（rounds_decide）と、レビューの条件の比較（scope_decide）の単体テスト -------------------------
+
+CR = rd.CHANGES_REQUIRED
+UNMOVED = {"commit": "h1", "advanced": False}  # 修正担当がコミットを進めなかった修正
+
+
+def _row(n: int, kind: str, verdict: str = CR, pool: Any = POOL_A, **extra: Any) -> dict[str, Any]:
+    row: dict[str, Any] = {"round": n, "verdict": verdict, rd.KIND: kind, rd.LAST: True, "head": f"h{n}", rd.POOL: pool, **extra}
+    if kind == rd.EXTENSION:
+        row[rd.EXTENDED] = rd.CRITICAL_FIXED
+    return row
+
+
+# (a) 修正担当が直さないまま、通常ラウンド 1 と延長ラウンド 1 を使い切った区分
+ROWS_A = [_row(1, rd.NORMAL, fix=dict(UNMOVED)), _row(2, rd.EXTENSION, fix={"commit": "h2", "advanced": False})]
+# (b) 通常ラウンドで critical を直し、延長ラウンドでも critical が出たが、その修正を読む延長枠が残らないので止めた区分
+FIXED = {"fix": {"commit": "c1", "pushed": "c1", "advanced": True}, rd.CRITICAL_KEY: True}
+ROWS_B = [_row(1, rd.NORMAL, **FIXED), _row(2, rd.EXTENSION, fin.MAX_ROUNDS, head="c1", **{rd.CRITICAL_KEY: True})]
+# (c) 通常枠を残したまま延長枠を下げたので、通常ラウンドで直した critical を読む延長ラウンドが残らない区分
+ROWS_C = [_row(1, rd.NORMAL, **{**FIXED, rd.LAST: False})]
+
+
+def _counts(max_rounds: int, reserve: int) -> rd.Counts:
+    return rd.Counts(max_rounds, reserve, 0, 0)
+
+
+@pytest.mark.parametrize("verdict", [CR, fin.MAX_ROUNDS])
+def test_stopped_rows_returns_the_pool_of_the_last_round(verdict: str) -> None:
+    """最後の記録が別の名前の区分の `changes_required` か `max_rounds` なら、その区分の記録だけを返す。"""
+    older = _row(1, rd.NORMAL, fin.CONVERGED, pool="older")
+    rows = [older, _row(2, rd.NORMAL), _row(3, rd.EXTENSION, verdict)]
+    assert rd.stopped_rows(rows, None, POOL_B) == rows[1:]
+
+
+@pytest.mark.parametrize(
+    ("rows", "pending", "pool"),
+    [
+        (ROWS_A, None, POOL_A),  # 同じ区分
+        ([_row(1, rd.NORMAL, fin.ERROR)], None, POOL_B),  # 誤りで止まった記録
+        ([_row(1, rd.NORMAL, fin.CONVERGED)], None, POOL_B),
+        (ROWS_A, {"round": 3, rd.KIND: rd.NORMAL, rd.POOL: POOL_B}, POOL_B),  # 判定待ちの記録がある
+        (ROWS_A, None, ""),  # 今の区分が空
+        ([], None, POOL_B),
+    ],
+)
+def test_stopped_rows_is_none_outside_the_target(rows: list, pending: Any, pool: str) -> None:
+    assert rd.stopped_rows(rows, pending, pool) is None
+
+
+def test_stopped_rows_without_a_pool_key_is_none() -> None:
+    """区分の名前の無い起動の記録は判定の対象にしない（不変条件 I2。注意も載せない）。"""
+    row = _row(1, rd.NORMAL)
+    row.pop(rd.POOL)
+    assert rd.stopped_rows([row], None, POOL_B) is None
+
+
+def test_stopped_rows_with_a_pool_that_is_not_a_string_is_unjudgeable() -> None:
+    with pytest.raises(rd.Unjudgeable):
+        rd.stopped_rows([_row(1, rd.NORMAL, pool=3)], None, POOL_B)
+
+
+@pytest.mark.parametrize(
+    ("rows", "counts"),
+    [
+        (ROWS_A, _counts(1, 1)),
+        (ROWS_B, _counts(1, 1)),
+        (ROWS_C, _counts(3, 0)),
+        (ROWS_C, _counts(9, 0)),  # (c) の延長枠不足は --max-rounds を上げても解けない
+    ],
+)
+def test_spent_returns_the_plan_when_no_round_is_left(rows: list, counts: rd.Counts) -> None:
+    got = rd.spent(rows, counts, POOL_A)
+    assert got is not None and (got.normal_used, got.extension_used) == (rd._count(rows, rd.NORMAL), rd._count(rows, rd.EXTENSION))
+
+
+@pytest.mark.parametrize(
+    ("rows", "counts"),
+    [
+        ([_row(1, rd.NORMAL, fix=dict(UNMOVED), **{rd.LAST: False})], _counts(2, 1)),  # 通常ラウンドの途中
+        (ROWS_A, _counts(1, 2)),  # 延長枠を上げた
+        (ROWS_B, _counts(1, 2)),
+        (ROWS_C, _counts(3, 1)),
+        (ROWS_A, _counts(2, 1)),  # --max-rounds を上げた
+        (ROWS_B, _counts(2, 1)),
+    ],
+)
+def test_spent_is_none_when_a_round_is_left(rows: list, counts: rd.Counts) -> None:
+    assert rd.spent(rows, counts, POOL_A) is None
+
+
+def test_spent_without_a_kind_is_unjudgeable() -> None:
+    row = _row(1, rd.NORMAL)
+    row.pop(rd.KIND)
+    with pytest.raises(rd.Unjudgeable):
+        rd.spent([row], _counts(1, 1), POOL_A)
+
+
+@pytest.mark.parametrize(
+    ("last", "head"),
+    [
+        ({"head": "h1", "fix": {"commit": "p1", "pushed": "p1", "advanced": True}}, "p1"),
+        ({"head": "h1", "fix": dict(UNMOVED)}, "h1"),  # 全件を見送り、何も送らなかった
+        ({"head": "h1"}, "h1"),
+        (
+            {"head": "h1", "fix": {"pushed": "p1", "advanced": True}, rd.TEST_FIXES: [{"pushed": "p2", "advanced": True}]},
+            "p2",
+        ),
+        ({"head": "h1", "fix": {"pushed": "p1", "advanced": True}, rd.TEST_FIXES: [{"commit": "h1", "advanced": False}]}, "p1"),
+    ],
+)
+def test_stopped_head_is_the_last_sent_commit(last: dict, head: str) -> None:
+    assert rd.stopped_head(last) == head
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        {"fix": dict(UNMOVED)},  # head が無い
+        {"head": "h1", "fix": {"commit": "p1", "advanced": True}},  # コミットを進めたのに送っていない
+        # 後のテストの修正がコミットを進めたのに送る前に止まった（前の fix の pushed へは戻らない）
+        {"head": "h1", "fix": {"pushed": "p1", "advanced": True}, rd.TEST_FIXES: [{"commit": "t2", "advanced": True}]},
+    ],
+)
+def test_stopped_head_that_cannot_be_decided_is_unjudgeable(last: dict) -> None:
+    with pytest.raises(rd.Unjudgeable):
+        rd.stopped_head(last)
+
+
+GIVEN = {rd.HANDED_GIVEN: [{"id": "rebuild-1", "text": "見出しを直す"}]}
+
+
+@pytest.mark.parametrize(
+    ("last", "undecided", "known"),
+    [
+        (GIVEN, [fin.Handed("rebuild-1", "見出しを直す")], True),
+        (GIVEN, [], True),
+        ({}, [], True),  # handed_given の無い記録は空の並び
+        ({}, [fin.Handed("rebuild-1", "見出しを直す")], False),
+        (GIVEN, [fin.Handed("rebuild-1", "表を直す")], False),  # 同じ id で本文が違う
+        (GIVEN, [fin.Handed("rebuild-2", "見出しを直す")], False),
+    ],
+)
+def test_handed_known(last: dict, undecided: list, known: bool) -> None:
+    assert rd.handed_known(last, undecided) is known
+
+
+@pytest.mark.parametrize("ignored", [False, True])
+def test_exhausted_detail_puts_the_reuse_before_the_stop_detail(ignored: bool) -> None:
+    """受け入れ条件 2: 前回の結果を返したことと回し直す手段の後に、止まった区分の延長枠切れの文（必要な値と続け方）が続く。"""
+    plan_ = rd.spent(ROWS_B, _counts(1, 1), POOL_A)
+    assert plan_ is not None
+    got = rd.exhausted_detail(plan_, POOL_A, ignored)
+    assert got.startswith(rd.EXHAUSTED_REUSED) and got.endswith(rd.no_reserve_detail(plan_, POOL_A, ignored))
+
+
+# --- レビューの条件の比較（scope_decide.same_conditions） -----------------------------------------------------
+
+APPROVED_MVV = f"{mvv_decide.State.APPROVED}:abc"
+BASIS = scope_decide.Basis(base="b0", reviewers=("codex", "kiro"), mvv=APPROVED_MVV, base_branch="main")
+RECORD = {"base": "b0", "reviewers": ["codex", "kiro"], "mvv": {"id": APPROVED_MVV, "mvv_branch": "main"}}
+
+
+@pytest.mark.parametrize(
+    ("record", "same"),
+    [
+        ({**RECORD, fin.TESTS: {"settings": "d0"}}, True),
+        ({**RECORD, rd.STOPPED_TEST_SETTINGS: "d0"}, True),  # (b) で止まった記録
+        ({**RECORD, rd.STOPPED_TEST_SETTINGS: "d1"}, False),
+        ({**RECORD, "base": "b1", fin.TESTS: {"settings": "d0"}}, False),  # 比較の起点が違う
+        ({**RECORD, "reviewers": ["codex"], fin.TESTS: {"settings": "d0"}}, False),  # kiro が読んでいない
+        ({**RECORD, "mvv": {"id": "draft:x", "mvv_branch": "main"}, fin.TESTS: {"settings": "d0"}}, False),
+        ({**RECORD, "base": "b1"}, False),  # 条件が合わなければ、ハッシュが無くても偽
+        (RECORD, None),  # ハッシュが無い
+    ],
+)
+def test_same_conditions(record: dict, same: Any) -> None:
+    assert scope_decide.same_conditions(record, BASIS, "d0") is same
+
+
+def test_same_conditions_checks_the_mvv_evidence_only_when_asked() -> None:
+    """MVV の根拠の確かめ（`mvv_checked`）は既定では見ず、`reusable_record` が渡す `checked=True` のときだけ見る。"""
+    record = {**RECORD, fin.TESTS: {"settings": "d0"}}
+    assert scope_decide.same_conditions(record, BASIS, "d0") is True
+    assert scope_decide.same_conditions(record, BASIS, "d0", checked=True) is False
+    assert scope_decide.same_conditions({**record, fin.MVV_CHECKED: True}, BASIS, "d0", checked=True) is True
