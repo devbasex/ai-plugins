@@ -741,7 +741,10 @@ class FindingJournal:
 
     def pending(self, handed: Sequence[fin.Handed]) -> tuple[list[dict[str, Any]], list[fin.Handed]]:
         """修正担当へ渡す未解決の指摘と、まだ決めていない足すべき内容。"""
-        undecided = [h for h in handed if h.id not in self.rows or self.rows[h.id].get("outcome") not in fin.DECIDED]
+        # 同じ id でも本文が違えば、前の本文への決定は当てない（同じ位置の依頼の差し替え。PR 5584 の r2-2）
+        undecided = [
+            h for h in handed if (row := self.rows.get(h.id)) is None or row.get("outcome") not in fin.DECIDED or row.get("text") != h.text
+        ]
         return self.handable(), undecided
 
     def apply_fix(
@@ -765,7 +768,7 @@ class FindingJournal:
                 row[FIXER_REASON] = reason
                 continue
             taken.append(item)
-            if row is None and fid in texts:
+            if fid in texts and (row is None or (row.get("by") == BY_HANDED and row.get("text") != texts[fid])):
                 row = self.rows[fid] = _journal_row(fid, round_no, texts[fid], BY_HANDED)
             if row is None:
                 continue

@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 from ndf.adapters import agents
-from ndf.domains.crossreview import drive_mvv, drive_reuse, drive_tests, scope_decide, store
+from ndf.domains.crossreview import drive, drive_mvv, drive_reuse, drive_tests, scope_decide, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.settings import DriveStopped
@@ -264,7 +264,8 @@ def test_failed_round_tests_and_a_record_without_handed_given_do_not_force_a_rer
     monkeypatch.setattr(drive_mvv, "_check_final_head", check)
     fake, got = _reopen(capsys, monkeypatch, st, wt)
     _returned(fake, got, st, data["rounds"])
-    assert checked == [(fin.MAX_ROUNDS, sh(wt, "rev-parse", "HEAD").strip())]
+    # 修正担当がコミットを進めない停止なので、止まったときの head は最後のラウンドの読んだ head である
+    assert checked == [(fin.MAX_ROUNDS, data["rounds"][-1]["head"])]
     assert not any("比べられない" in str(w) for w in got["warnings"])
 
 
@@ -298,8 +299,9 @@ def _findings(tmp_path: Path, *items: str) -> tuple[str, str]:
 
 def test_only_findings_not_given_to_the_stopped_round_run_again(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """受け入れ条件 1 の例外: 止まったラウンドで渡した足すべき内容をそのまま渡し直せば前回の結果を返し、同じ位置の本文を差し替えると
-    回し直して、新しい本文を修正担当へ渡す。渡し直さずに開き直しても、止まったラウンドで決めていなかった足すべき内容は、結果の
-    判定で扱わなかった欠けとして残る（PR 5584 の r1-1）。"""
+    回し直して、新しい本文を修正担当へ渡す。前の本文を直したとした後でも、同じ位置の別の本文は決めていないものとして渡す（PR 5584
+    の r2-2）。渡し直さずに開き直しても、止まったラウンドで決めていなかった足すべき内容は、結果の判定で扱わなかった欠けとして
+    残り、保存した要約を `finish --summary` で判定し直しても同じ欠けになる（r1-1・r2-1）。"""
     st = tmp_path / "st"
     _declare(repos.main, {"extension_rounds": 1})
     given = _findings(tmp_path, "見出しを直す")
@@ -312,9 +314,18 @@ def test_only_findings_not_given_to_the_stopped_round_run_again(repos: Repos, wt
     fake, got = _reopen(capsys, monkeypatch, st, wt)
     _returned(fake, got, st, rows)
     assert got["status"] != "ok" and fin.GAP_UNHANDLED in [g["kind"] for g in got["gaps"]]
+    _, again = run_cli(capsys, "finish", "--summary", str(st / drive.SUMMARY_NAME))
+    assert again["status"] != "ok" and fin.GAP_UNHANDLED in [g["kind"] for g in again["gaps"]]
+    # 前の本文を直したとした記録にしてから、同じ位置（rebuild-1）に別の本文を渡す
+    ref = store.state_pr(st, PR)
+    data = store.read_object(ref.path)
+    next(f for f in data["findings"] if f["id"] == "rebuild-1")["outcome"] = fin.FIXED
+    store.write_object(ref.path, data)
     fake, _ = _reopen(capsys, monkeypatch, st, wt, *_findings(tmp_path, "表を直す"))
     _ran_from_round_one(st, fake, len(rows))
     assert any("表を直す" in spec.argv[-1] for spec in fake.launches if spec.agent == "claude")
+    row = next(f for f in _state(st)["findings"] if f["id"] == "rebuild-1")
+    assert (row["text"], row["outcome"]) == ("表を直す", fin.FIXED)
 
 
 def _broken(change: str, st: Path) -> None:

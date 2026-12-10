@@ -69,6 +69,7 @@ TESTS_SETTLED = (TEST_PASSED, TEST_NONE, TEST_UNRUNNABLE)
 # ラウンドテストの前に上限で止まったラウンド（修正の前の判定で止めた。#5108 の (b)）の記録の、止まる時点のラウンドテストの設定の
 # ハッシュのキー。ラウンドテストの記録（`TESTS` の `settings`）の代わりに、開き直しでレビューの条件を比べるのに使う
 STOPPED_TEST_SETTINGS = "stopped_test_settings"
+CARRIED = "carried_handed"  # 要約の、止まったラウンドから引き継いだ足すべき内容（#5108）
 # 欠けの種類
 GAP_UNRESOLVED = review_gaps.GAP_UNRESOLVED
 GAP_UNHANDLED = review_gaps.GAP_UNHANDLED
@@ -128,7 +129,8 @@ class Review(NamedTuple):
     `deps_missing`）と詳細で、欠けの判定より先に当てる。`incomplete`（延長ラウンドが残らない）と `work_stopped`（最後のラウンドが
     誤りで終わった）の `stop` は、指摘を数えた後に当てる。`tests` は最後のラウンドテストの記録（`rounds[].tests`。無ければ None。#4850）。
     `signed_off` は責了の記録（`rounds[].signed_off`。責了でなければ None）。`extension` は延長枠切れの停止の `required` と
-    `unreviewed_fix`（#5120）。"""
+    `unreviewed_fix`（#5120）。`carried` は、上限で止まった結果を返すときに、止まったラウンドから引き継いだまだ決めていない
+    足すべき内容（`--findings` で渡し直さなくても結果の判定で扱う。要約に保存して `finish` が読み戻す。#5108）。"""
 
     final: str
     rounds: int
@@ -139,6 +141,7 @@ class Review(NamedTuple):
     tests: Optional[dict[str, Any]] = None
     signed_off: Optional[dict[str, Any]] = None
     extension: Optional[dict[str, Any]] = None
+    carried: tuple[Handed, ...] = ()
 
 
 class Verdict(NamedTuple):
@@ -214,7 +217,7 @@ def _handed(handed: Sequence[Handed], findings: Sequence[Finding]) -> tuple[list
     decisions, gaps = [], []
     for h in handed:
         found = by_id.get(h.id)
-        if found is None:
+        if found is None or found.text != h.text:  # 同じ位置の別の本文への決定を当てない
             gaps.append(_gap(GAP_UNHANDLED, h.id, f"レビューで直したとも見送ったとも決めていない: {h.text or h.id}"))
         elif _settled(found):
             decisions.append(_handed_decision(h, found))
@@ -285,7 +288,8 @@ def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Ver
     early = _early(review)
     if early is not None:
         return early
-    decisions, gaps = _handed(handed, review.findings)
+    ids = {h.id for h in handed}
+    decisions, gaps = _handed((*handed, *(h for h in review.carried if h.id not in ids)), review.findings)
     gaps = _finding_gaps(review.findings, mvv_checked=review.mvv_checked, unsent_citations=review.unsent_citations) + gaps
     counts = _counts(review.findings)
     if review.stop is not None and review.stop[0] == "incomplete":  # 予備延長枠を使い切った（ラウンドを足さずに人へ戻す。#4850 の決定 4）
@@ -381,6 +385,7 @@ def as_review(data: Mapping[str, Any]) -> Review:
         tests=tests if isinstance(tests, dict) else None,
         signed_off=signed if isinstance(signed, dict) else None,
         extension=extension if isinstance(extension, dict) else None,
+        carried=as_handed(store.list_of(data, CARRIED)),
     )
 
 
@@ -397,6 +402,7 @@ def summary_of(review: Review, pr: int) -> dict[str, Any]:
         **({TESTS: review.tests} if review.tests is not None else {}),
         **({SIGNED: review.signed_off} if review.signed_off is not None else {}),
         **({EXTENSION: review.extension} if review.extension is not None else {}),
+        **({CARRIED: [dict(h._asdict()) for h in review.carried]} if review.carried else {}),
     }
 
 
