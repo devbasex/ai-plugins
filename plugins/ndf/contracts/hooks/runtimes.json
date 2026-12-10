@@ -50,6 +50,7 @@
           "optional": ["transcript_path", "last_assistant_message", "background_tasks"],
           "outputs": {
             "pushback": {"decision": "block", "reason": "{reason}"},
+            "halt": {"continue": false, "stopReason": "{reason}"},
             "advise": {"systemMessage": "{context}"}
           }
         },

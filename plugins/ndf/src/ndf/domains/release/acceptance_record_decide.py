@@ -19,7 +19,8 @@ import json
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional, Protocol, TypeVar
 
-from ndf import contracts, identity
+from ndf import cli, contracts, identity
+from ndf.contracts import result
 from ndf.core.plan.inputs_decide import TableRow
 from ndf.core.requirements_decide import DIGEST_CHARS
 from ndf.domains.release import record_decide
@@ -33,7 +34,34 @@ ACCEPTANCE_SCHEMA = f"{record_decide.ACCEPTANCE_SCHEMA_FILE}#/$defs/{ACCEPTANCE_
 
 
 class AcceptanceError(Exception):
-    """対応の記録を作れない・読めない（含めた PR が未マージ・記録が無い・投稿の後に編集された・形が違う）。"""
+    """対応の記録を作れない・読めない（含めた PR が未マージ・記録が無い・投稿の後に編集された・形が違う）。
+
+    `command` は、打てば先へ進めるコマンド（結果 JSON の `command` の形）。呼び出し側が結果の `next` に載せる。"""
+
+    def __init__(self, detail: str, command: Optional[dict[str, Any]] = None) -> None:
+        super().__init__(detail)
+        self.command = command
+
+
+class Deferred(NamedTuple):
+    """対応の記録を後回しにしたリリース記録のユニット（#5418）。`commit` は本番へ入れたコミット（決められなければ None）。"""
+
+    pr: int
+    version: str
+    unit: Optional[str]
+    commit: Optional[str]
+    release_pr: Optional[int]
+    included: tuple[int, ...]
+
+
+def acceptance_command(d: Deferred) -> dict[str, Any]:
+    """後回しにした対応の記録を足す `release-steps record-acceptance`。コミットが決まらなければ、打つ側が `--commit` を埋める。"""
+    argv = ["--pr", str(d.pr), "--version", d.version]
+    argv += ["--commit", d.commit] if d.commit is not None else []
+    argv += ["--release-pr", str(d.release_pr)] if d.release_pr is not None else []
+    argv += [word for n in d.included for word in ("--included", str(n))]
+    argv += ["--unit", d.unit] if d.unit is not None else []
+    return result.command(cli.tool_of(f"{__package__}.cli"), "record-acceptance", *argv, ask=() if d.commit is not None else ("commit",))
 
 
 class Commented(Protocol):

@@ -972,3 +972,13 @@ def test_comment_summary_line_counts_each_finding_in_one_class(findings: list[di
     # 指摘でない値は数えない
     body = report_decide.comment(7, {"rounds": [{"round": 1}, None], "findings": [*findings, "x"]}, None)
     assert f"\n終わり方: 途中（終わり方の記録が無い）。ラウンド 1・{summary}\n" in body
+
+
+def test_issue_5418_the_github_primary_files_the_same_issue_as_before(repos: Repos, tmp_path: Path, capsys, monkeypatch, hub) -> None:
+    """退行テスト: `issues.primary` が `github` なら、残した指摘は今と同じ GitHub の POST で 1 件起票される。"""
+    github = _filing(monkeypatch, hub, repos, "github")
+    state_dir = tmp_path / "st"
+    store.write_object(state_dir / store.STATE_NAME.format(pr=7), _left_state())
+    got = _report_of(state_dir, capsys)
+    assert [c for c in github.calls if c[0] == "POST" and c[1] == "repos/o/r/issues"] and len(github.issues) == 1
+    assert not any("issues.primary" in w for w in got.get("warnings", ()))

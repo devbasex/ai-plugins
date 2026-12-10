@@ -101,14 +101,24 @@ def _safe_name(name: str, what: str) -> str:
     return name
 
 
+# 環境から取り出して持っている秘密の値（`add_secret`）。環境変数には無いので、`secret_values` が環境の値に足して返す
+_extra_secrets: list[str] = []
+
+
+def add_secret(value: str) -> None:
+    """環境に無い秘密の値（環境から取り出して持つ API キーなど）を、伏せる値に足す。短すぎる値は伏せない（`SECRET_MIN`）。"""
+    if len(value) >= SECRET_MIN and value not in _extra_secrets:
+        _extra_secrets.append(value)
+
+
 def secret_values() -> list[str]:
-    """伏せる値（名前が秘密の形の環境変数と、環境変数の表で `secret` の値）。長いものから並べ、短い値が長い値の一部を先に伏せないようにする。
+    """伏せる値（名前が秘密の形の環境変数と、環境変数の表で `secret` の値、`add_secret` で足した値）。長いものから並べ、短い値が長い値の一部を先に伏せないようにする。
 
     表の `secret` は名前の形に当たらない秘密（ステートマシンの DB の URL は資格情報を含みうる。B8）を拾う。
     """
     marked = set(facts.ids("env", secret=True))
     found = [v for k, v in os.environ.items() if (SECRET_NAME.search(k) or k in marked) and len(v) >= SECRET_MIN]
-    return sorted(found, key=len, reverse=True)
+    return sorted({*found, *_extra_secrets}, key=len, reverse=True)
 
 
 def _occurrences(text: str, value: str) -> list[tuple[int, int]]:

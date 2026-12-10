@@ -28,10 +28,10 @@ from ndf.domains.docrebuild.select_decide import Target
 HEAD = "a" * 40
 BASE_SHA = "b" * 40
 LOCAL_SHA = "c" * 40
-DESIGN = "issues/issue-75-design.md"
-OTHER_DESIGN = "issues/issue-4000-design.md"
-REQ = "issues/issue-75-requirements.md"
-PLAN = "issues/issue-75-plan.md"
+DESIGN = "issues/75/design.md"
+OTHER_DESIGN = "issues/4000/design.md"
+REQ = "issues/75/requirements.md"
+PLAN = "issues/75/plan.md"
 OMITTED_PLAN = "# 計画\n\n省いた文書: 設計書（課題 1・公開インタフェース 変わらない）\n\n## 修正対象\n"
 
 
@@ -207,53 +207,56 @@ def test_inspect_sorts_regular_files_links_and_unreadable_plans(tmp_path: Path) 
     _write(tmp_path, DESIGN)
     _write(tmp_path, "docs/real.md")
     os.symlink(tmp_path / "docs/real.md", tmp_path / "docs/link.md")
-    (tmp_path / "issues/issue-1-plan.md").write_bytes(b"\xff\xfe")
+    for number in ("1", "2"):
+        (tmp_path / "issues" / number).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "issues/1/plan.md").write_bytes(b"\xff\xfe")
     _write(tmp_path, "issues/real-plan.md", OMITTED_PLAN)
-    os.symlink(tmp_path / "issues/real-plan.md", tmp_path / "issues/issue-2-plan.md")
+    os.symlink(tmp_path / "issues/real-plan.md", tmp_path / "issues/2/plan.md")
     _write(tmp_path, PLAN, OMITTED_PLAN)
     found = [
         Target(DESIGN, "design"),
         Target("docs/link.md", "manuscript"),
         Target("docs/gone.md", "manuscript"),
-        Target("issues/issue-1-plan.md", "plan"),
-        Target("issues/issue-2-plan.md", "plan"),
+        Target("issues/1/plan.md", "plan"),
+        Target("issues/2/plan.md", "plan"),
         Target(PLAN, "plan"),
-        Target("issues/issue-3-plan.md", "plan"),
+        Target("issues/3/plan.md", "plan"),
     ]
     seen = drive.inspect(tmp_path, found)
-    assert seen.regular == {DESIGN, "issues/issue-1-plan.md", PLAN}
-    assert "issues/issue-3-plan.md" not in seen.present and "docs/link.md" in seen.present
+    assert seen.regular == {DESIGN, "issues/1/plan.md", PLAN}
+    assert "issues/3/plan.md" not in seen.present and "docs/link.md" in seen.present
     assert seen.excluded["docs/link.md"] == "通常ファイルでない"
-    assert seen.excluded["issues/issue-2-plan.md"] == "通常ファイルでない"
+    assert seen.excluded["issues/2/plan.md"] == "通常ファイルでない"
     assert seen.excluded["docs/gone.md"] == "作業場所に無い"
     assert seen.plans == {PLAN: OMITTED_PLAN}
-    assert seen.unreadable == {"issues/issue-1-plan.md": "UTF-8 で読めない"}
+    assert seen.unreadable == {"issues/1/plan.md": "UTF-8 で読めない"}
 
 
 def test_requirements_follow_every_issue_in_the_design_name(tmp_path: Path) -> None:
-    """課題 7 だけを進めても、`issue-7-8-design.md` には課題 7 と 8 の要求仕様が組になり、別の設計書の要求仕様は混ざらない。"""
-    for rel in ("issues/issue-7-requirements.md", "issues/issue-8-requirements.md", "issues/issue-9-requirements.md"):
+    """課題 7 だけを進めても、`7-8/design.md` には課題 7 と 8 の要求仕様が組になり、別の設計書の要求仕様は混ざらない。"""
+    for rel in ("issues/7/requirements.md", "issues/8/requirements.md", "issues/9/requirements.md"):
         _write(tmp_path, rel)
-    targets = [Target("issues/issue-7-8-design.md", "design"), Target("issues/issue-9-design.md", "design"), Target(PLAN, "plan")]
+    targets = [Target("issues/7-8/design.md", "design"), Target("issues/9/design.md", "design"), Target(PLAN, "plan")]
     assert drive.requirements_of(tmp_path, targets) == {
-        "issues/issue-7-8-design.md": ["issues/issue-7-requirements.md", "issues/issue-8-requirements.md"],
-        "issues/issue-9-design.md": ["issues/issue-9-requirements.md"],
+        "issues/7-8/design.md": ["issues/7/requirements.md", "issues/8/requirements.md"],
+        "issues/9/design.md": ["issues/9/requirements.md"],
     }
 
 
 def test_requirements_skip_links_and_other_numbers(tmp_path: Path) -> None:
     """番号の一部（`78`）・番号をまとめた名前（`7-8`）・リンクは組にしない。"""
-    for rel in ("issues/issue-8-requirements.md", "issues/issue-7-8-requirements.md", "issues/issue-78-requirements.md"):
+    for rel in ("issues/8/requirements.md", "issues/7-8/requirements.md", "issues/78/requirements.md"):
         _write(tmp_path, rel)
-    (tmp_path / "issues/issue-7-requirements.md").symlink_to(tmp_path / "issues/issue-78-requirements.md")
-    targets = [Target("issues/issue-7-8-design.md", "design")]
-    assert drive.requirements_of(tmp_path, targets) == {"issues/issue-7-8-design.md": ["issues/issue-8-requirements.md"]}
+    (tmp_path / "issues/7").mkdir()
+    (tmp_path / "issues/7/requirements.md").symlink_to(tmp_path / "issues/78/requirements.md")
+    targets = [Target("issues/7-8/design.md", "design")]
+    assert drive.requirements_of(tmp_path, targets) == {"issues/7-8/design.md": ["issues/8/requirements.md"]}
 
 
 def test_requirements_are_not_read_through_a_linked_issues_directory(tmp_path: Path) -> None:
     """`issues/` が作業場所の外を指すリンクなら、その中の要求仕様書を組にしない。"""
     cwd, outside = tmp_path / "work", tmp_path / "outside"
-    _write(outside, "issue-75-requirements.md")
+    _write(outside, "75/requirements.md")
     cwd.mkdir()
     (cwd / "issues").symlink_to(outside, target_is_directory=True)
     assert drive.requirements_of(cwd, [Target(DESIGN, "design")]) == {}
@@ -391,15 +394,15 @@ def test_drive_hands_only_this_issues_design(tmp_path: Path) -> None:
 
 
 def test_drive_pairs_requirements_with_each_design(tmp_path: Path) -> None:
-    """工程の課題が 7 だけでも、`issue-7-8-design.md` の行に課題 8 の要求仕様が添えられる。"""
-    design = "issues/issue-7-8-design.md"
-    for rel in (design, "issues/issue-7-requirements.md", "issues/issue-8-requirements.md"):
+    """工程の課題が 7 だけでも、`7-8/design.md` の行に課題 8 の要求仕様が添えられる。"""
+    design = "issues/7-8/design.md"
+    for rel in (design, "issues/7/requirements.md", "issues/8/requirements.md"):
         _write(tmp_path, rel)
     fake = FakeGit({"HEAD": HEAD, "refs/remotes/origin/main": BASE_SHA}, diff=[design])
     worker = FakeWorker(_report(readers=[_reader(design)]))
     assert _run(tmp_path, fake, worker, issues=(7,))["status"] == "ok"
     line = next(ln for ln in worker.prompt.splitlines() if "組になる要求仕様書:" in ln)
-    assert "`issues/issue-7-requirements.md`" in line and "`issues/issue-8-requirements.md`" in line
+    assert "`issues/7/requirements.md`" in line and "`issues/8/requirements.md`" in line
 
 
 @pytest.mark.parametrize(("base", "remote"), [("main", "origin"), ("trunk", "up")])

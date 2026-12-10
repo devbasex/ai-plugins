@@ -508,12 +508,17 @@ def _row_start(a: argparse.Namespace, conn: sa.Connection, pid: str) -> dict[str
 
 
 def _row_end(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
-    nxt = lane.end_row(conn, a.sprint_id, a.outcome, "conductor")
+    found = lane.sprint_row(conn, a.sprint_id)
+    if found is None:
+        raise lane.no_lane_row(a.sprint_id)
+    nxt = lane.end_found_row(conn, found, a.sprint_id, a.outcome, "conductor")
     return _ok(f"スプリント {a.sprint_id} の行を{model.label(a.outcome)}にした", next_row=nxt)
 
 
 def _row_resumed(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
     seq = lane.record_resumed(conn, a.sprint_id, "conductor")
+    if seq is None:
+        raise lane.no_lane_row(a.sprint_id)
     return _ok(f"スプリント {a.sprint_id} の回答の後の next を記録した", seq=seq)
 
 
@@ -546,6 +551,7 @@ def _idle_refresh(a: argparse.Namespace, where: run.Where, pid: str, st: store.S
 
     def source_of() -> idle.Source:
         # 作り直すときだけ組む。使い回すときに git と gh を起動しない（#4088 の決定 24・I20）
+        idle.refuse_tickets(where.cwd)
         git = Git(where.cwd)
         base = lane.base_ref_of(where.cwd)
         return idle.Source(github.GitHub(git.remote_repo(base.remote), github.client()), git, base)

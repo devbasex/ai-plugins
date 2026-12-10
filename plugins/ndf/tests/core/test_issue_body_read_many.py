@@ -152,7 +152,7 @@ def test_units_with_requirements_do_not_read_the_bodies(monkeypatch, hub):
 
 def _doc(issue: int, *criteria: str) -> Any:
     text = f"元の Issue: https://github.com/o/r/issues/{issue}\n\n## 受け入れ条件\n\n" + "".join(f"- [ ] {c}\n" for c in criteria)
-    return parse_doc(f"issues/issue-{issue}-requirements.md", text.encode(), source="worktree", commit=None, repo="o/r")
+    return parse_doc(f"issues/{issue}/requirements.md", text.encode(), source="worktree", commit=None, repo="o/r")
 
 
 def _recorded(doc: Any) -> str:

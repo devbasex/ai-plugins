@@ -18,6 +18,7 @@ from ndf.adapters.transcript import read_tail
 from ndf.domains.hooks import reply_wait, strict_shell, tables
 from ndf.domains.hooks.strict import _SHELLS, TOOL_INPUT
 from ndf.domains.hooks.transcript_tail import asked_since_prompt, last_assistant_text, last_assistant_uuid
+from ndf.domains.hooks.transcript_tail import last_tool_result as _last_tool_result
 from ndf.values import DQUOTE_ESCAPABLE
 
 # 待ちのループ（本体と条件の位置を持たせる。`until` も `while_statement` として読まれる。`for` は数えない）
@@ -913,6 +914,11 @@ class HookContext:
     def asked_this_turn(self) -> bool:
         """今の利用者の入力の後に `AskUserQuestion` で人へ問うたか。"""
         return asked_since_prompt(self.transcript_tail)
+
+    @cached_property
+    def last_tool_result(self) -> Optional[tuple[str, str]]:
+        """会話の記録の末尾の最後の Tool の結果（`tool_use_id` と本文）。guard `stop-wait` が終える文の対応付けに読む（#5350）。"""
+        return _last_tool_result(self.transcript_tail)
 
     @property
     def stop_hook_active(self) -> bool:

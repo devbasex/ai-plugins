@@ -12,6 +12,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.adapters.git import Git, GitError
+from ndf.core import issue_docs
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan import runner as plan_runner
 from ndf.core.plan import units_files
@@ -26,7 +27,7 @@ REVIEW_STAGE_ID, GATE = stages.REVIEW_STAGE_ID, "design"
 IMPLEMENT_DEFINITION = PurePosixPath("workflow/stages/implement.json")
 _RESPLIT = "変更を求めて実装計画を分け直す"
 # `approval_stale` で止まったら、工程の先頭から流し直すステップ
-STALE_STEPS = (*stages.CARRIED_STEPS.values(), "docs-ci", "design-mvv", "design-merge-approved")
+STALE_STEPS = (*stages.CARRIED_STEPS.values(), "docs-ci", model.MOCK_STEP, "design-mvv", "design-merge-approved")
 
 
 def _stage_by_id(snap: stages.Snapshot, stage_id: str) -> Optional[stages.StageDef]:
@@ -279,7 +280,7 @@ def _file_mismatches(
     read = [n for n in issues if n not in unread]
     parsed: dict[str, ud.UnitFile] = {}
     try:
-        old_listing = approved.listing()
+        old_listing = issue_docs.migrated_listing(approved.listing())
         old_names, new_names = sorted(old_listing), sorted(listing)
         old_read = set(units_files.find_paths(approved, read, old_names).values())
         new_read = set(units_files.find_paths(now, read, new_names).values())

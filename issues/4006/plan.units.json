@@ -1,0 +1,158 @@
+{
+  "version": 1,
+  "issues": [
+    4006
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "変えた後も残る今の起動の振る舞いを確かめる",
+      "files": [
+        "plugins/ndf/tests/bin/test_start.py"
+      ],
+      "lines": 10,
+      "criteria": [
+        "4006:4"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "環境の名前と記録の規則を 1 か所に置く",
+      "files": [
+        "plugins/ndf/src/ndf/core/cli_venv.py",
+        "plugins/ndf/src/ndf/domains/hooks/env.py::lock_hash",
+        "plugins/ndf/tests/bin/test_launch_info.py"
+      ],
+      "lines": 300,
+      "criteria": [
+        "4006:1",
+        "4006:2"
+      ],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "起動が uv.lock ごとの環境を名前で選び、無ければ作る",
+      "files": [
+        "plugins/ndf/bin/launch_info.py",
+        "plugins/ndf/bin/ndf",
+        "plugins/ndf/tests/bin/test_launch_info.py"
+      ],
+      "lines": 350,
+      "criteria": [
+        "4006:1",
+        "4006:2",
+        "4006:5"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "確定仕様の環境の置き場所を uv.lock ごとの名前にする",
+      "files": [
+        "docs/specifications/ndf-rebuild.md"
+      ],
+      "lines": 20,
+      "criteria": [
+        "4006:7"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "走っているプロセスが自分の環境に共有のロックを持つ",
+      "files": [
+        "plugins/ndf/src/ndf/core/cli_venv.py::hold_running",
+        "plugins/ndf/src/ndf/core/cli_venv.py::remember_id",
+        "plugins/ndf/src/ndf/core/cli_venv.py::current_id",
+        "plugins/ndf/src/ndf/core/cli_venv.py::mark_used_current",
+        "plugins/ndf/bin/start.py::hold_venv",
+        "plugins/ndf/bin/start.py::main",
+        "plugins/ndf/src/ndf/child_command.py",
+        "plugins/ndf/src/ndf/progress/run.py::launch_worker",
+        "plugins/ndf/src/ndf/progress/gate/entry.py::_cmd_work",
+        "plugins/ndf/tests/bin/test_start.py",
+        "plugins/ndf/tests/test_child_command.py"
+      ],
+      "lines": 430,
+      "criteria": [
+        "4006:3",
+        "4006:4",
+        "4006:6"
+      ],
+      "after": [
+        "T1",
+        "T2"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "使われなくなった NDF の環境を片付ける",
+      "files": [
+        "plugins/ndf/src/ndf/domains/hooks/env.py::kick_cli_prune",
+        "plugins/ndf/src/ndf/domains/hooks/env.py::prune_cli",
+        "plugins/ndf/src/ndf/domains/hooks/env.py::_retire_cli_env",
+        "plugins/ndf/src/ndf/domains/hooks/env.py::main",
+        "plugins/ndf/bin/start.py::prune_due",
+        "plugins/ndf/bin/start.py::main",
+        "plugins/ndf/contracts/limits/hook.venv-keep.json",
+        "plugins/ndf/contracts/limits/cli.venv-prune-interval.json",
+        "plugins/ndf/tests/domains/hooks/test_env.py",
+        "plugins/ndf/tests/bin/test_start.py"
+      ],
+      "lines": 640,
+      "criteria": [
+        "4006:6"
+      ],
+      "after": [
+        "T2",
+        "T5"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "uv.lock ごとの環境で起動する",
+      "tasks": [
+        "T1",
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "after": []
+    },
+    {
+      "name": "走っているプロセスのロック",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "uv.lock ごとの環境で起動する",
+          "reason": "hold_running・mark_used_current が名前と記録の規則（cli_venv.py の paths・hold・mark_used）を使う。同じ cli_venv.py と test_start.py も触る"
+        }
+      ]
+    },
+    {
+      "name": "使われなくなった環境の片付け",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "uv.lock ごとの環境で起動する",
+          "reason": "片付けが来歴のマーカーと記録の規則（cli_venv.py の state_of・open_record・hold・retire_to_trash・remove_trash）を使う"
+        },
+        {
+          "unit": "走っているプロセスのロック",
+          "reason": "ロックを持つ側が無いまま片付けを入れると、走っているプロセスの環境を消しうる。同じ start.py::main と test_start.py も触る"
+        }
+      ]
+    }
+  ]
+}

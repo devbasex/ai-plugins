@@ -202,6 +202,36 @@
       }
     },
     {
+      "design-mock": {
+        "call": "ndf.script",
+        "with": {
+          "argv": [
+            "ndf",
+            "records",
+            "design",
+            "mock",
+            "--design-gate"
+          ]
+        },
+        "metadata": {
+          "ndf": {
+            "kind": "record",
+            "range": "none",
+            "modes": [
+              "standard"
+            ]
+          }
+        },
+        "output": {
+          "schema": {
+            "resource": {
+              "endpoint": "file:///workflow/stage-io.schema.json#/$defs/report"
+            }
+          }
+        }
+      }
+    },
+    {
       "design-mvv": {
         "call": "ndf.script",
         "with": {

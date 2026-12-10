@@ -77,8 +77,8 @@ def test_path_present_accepts_a_path_relative_to_a_subdirectory():
 
 def test_a_cell_delegating_files_to_a_split_document_names_the_linked_document():
     """#2453 の再現: 触るファイルのセルが分割した設計文書へのリンクで委ねていれば、リンクの中をパスに数えず委ねた文書として返す。"""
-    cell = "`a.py`。ループの側の触るファイルは [issue-1-design-lane-loop.md](issue-1-design-lane-loop.md) にある"
-    assert files_cell(cell) == (("a.py",), ("issue-1-design-lane-loop.md",))
+    cell = "`a.py`。ループの側の触るファイルは [1/design-lane-loop.md](1/design-lane-loop.md) にある"
+    assert files_cell(cell) == (("a.py",), ("1/design-lane-loop.md",))
     assert files_cell("`a.py`、`b.py`") == (("a.py", "b.py"), ())
 
 

@@ -129,7 +129,11 @@ def _is_array(action: argparse.Action) -> bool:
 
 
 def _is_repeated(action: argparse.Action) -> bool:
-    """繰り返しごとに値の配列を取る（`action="append"` で `nargs` が `*`・`+`・数）。値は 1 回分の配列の配列になる。"""
+    """繰り返しごとに値の配列を取る（`action="append"` で `nargs` が `*`・`+`・数）。値は 1 回分の配列の配列になる。
+
+    `action="extend"`（`_AppendAction` の子）は繰り返しても 1 つの配列へつなぐので含めない。"""
+    if isinstance(action, argparse._ExtendAction):
+        return False
     return isinstance(action, argparse._AppendAction) and (action.nargs in ("*", "+") or isinstance(action.nargs, int))
 
 

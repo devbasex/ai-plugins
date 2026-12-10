@@ -75,9 +75,8 @@
 | 触る場所の見込み | 作業の `touches`（見込みで、書いた場所の外を変えても失敗にしない） |
 | 依存 | 下の手順 3 の「一方が他方の終わりを待つ組」 |
 
-```bash
-gh api "repos/{owner}/{repo}/milestones" --jq '.[] | select(.title | startswith("10 ")) | .description'
-```
+マイルストーンの説明を読むコマンドは [課題管理ツールごとの事情の「7 GitHub だけの概念の対応先」](../../development-workflow/references/issue-trackers.md#7-github-だけの概念の対応先) にある。読んだ一覧から、題が対象のマイルストーンの連番（例: `10 `）で
+始まるものの説明を使う。当たるものを持たない課題管理ツールでは、上の表が無いときの進め方に従う。
 
 次の順で決める。
 

@@ -146,16 +146,16 @@ def test_docs_and_issues_markdown_only_diff_skips(mod, repo):
     base = git(repo, "rev-parse", "HEAD")
     write(repo, "docs/other.md", "changed\n")
     write(repo, "docs/specifications/new-spec.md", "# 新しい確定仕様\n")
-    write(repo, "issues/issue-1-design.md", "# 設計\n")
+    write(repo, "issues/1/design.md", "# 設計\n")
     head = commit(repo, "docs")
     skip, reason = decide(mod, repo, base, head)
     assert skip, reason
 
 
 def test_deleted_issue_markdown_skips(mod, repo):
-    write(repo, "issues/issue-1-design.md", "# 設計\n")
+    write(repo, "issues/1/design.md", "# 設計\n")
     base = commit(repo, "plan")
-    (repo / "issues/issue-1-design.md").unlink()
+    (repo / "issues/1/design.md").unlink()
     head = commit(repo, "plan-to-spec")
     assert decide(mod, repo, base, head)[0]
 
@@ -177,7 +177,7 @@ def test_tested_docs_only_diff_skips_with_their_tests(mod, repo):
     write(repo, "docs/glossary.md", "changed\n")
     write(repo, "docs/glossary/glossary.json", "{}\n")
     write(repo, "docs/specifications/a.md", "# a\n")
-    write(repo, "issues/issue-1-design.md", "# 設計\n")
+    write(repo, "issues/1/design.md", "# 設計\n")
     head = commit(repo, "design")
     d = mod.decide(str(repo), "pull_request", base, head, "o/r", "pytest.yml", api=none_passed)
     assert d.skip and d.docs_tests == ("scripts/tests/test_x.py",), d.reason
@@ -209,7 +209,7 @@ def test_ndf_source_diff_runs_heavy_jobs(mod, repo, workflow):
     """入れ替え（#3304）の後、NDF のテストは根の pytest.yml が回す。plugins/ndf のコードの差分は省かない。"""
     base = git(repo, "rev-parse", "HEAD")
     write(repo, "plugins/ndf/src/ndf/cli.py", "X = 1\n")
-    write(repo, "issues/issue-1-design.md", "# 設計\n")
+    write(repo, "issues/1/design.md", "# 設計\n")
     head = commit(repo, "ndf")
     skip, reason = decide(mod, repo, base, head, workflow=workflow)
     assert not skip, reason

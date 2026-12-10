@@ -418,11 +418,13 @@ def _publish_lock(wd: WorkDir, name: str) -> None:
         _clean_tmp(wd, tmp_fd, tmp, owned, created=created, published=True)
 
 
-def create_file(wd: WorkDir, name: str, data: bytes) -> bool:
+def create_file(wd: WorkDir, name: str, data: bytes, *, owner_only: bool = False) -> bool:
     """`name` が無いときだけ `data` のファイルを作る。作れば真、名前が埋まっていれば何も変えずに偽。
 
     私有の一時ディレクトリに書いてから `os.link` で公開する（既にある名前を上書きしない）。公開の前に親から継いだ拡張 ACL を外し、
     アクセス権は作成のときの umask に従う（コミット済みの内容へ戻すファイルを、ほかの追跡ファイルと同じ権限で作るため。#4735）。
+    `owner_only` なら、公開の前に所有者だけが読み書きできる権限（0600）にする（`write_file` の `owner_only` と同じ。要求仕様書の
+    写しを、利用者のファイルを上書きせずに作るため。PR 5371 の r12-1）。
     """
     _check_name(name)
     tmp, tmp_fd = _make_tmp_dir(wd)
@@ -434,6 +436,8 @@ def create_file(wd: WorkDir, name: str, data: bytes) -> bool:
         created = True
         with os.fdopen(fd, "wb") as f:
             _drop_inherited_acl(f.fileno(), name)
+            if owner_only:
+                os.fchmod(f.fileno(), 0o600)
             f.write(data)
         try:
             os.link("data", name, src_dir_fd=tmp_fd, dst_dir_fd=wd.fd, follow_symlinks=False)

@@ -23,6 +23,8 @@ SCHEMA = "workflow/progress.schema.json"
 NEW = "new"
 # ステートマシンの識別子に入れるリポジトリの短いキーの長さ（sha256 の 16 進の桁数）
 REPO_KEY_LENGTH = 12
+# リポジトリごとの記録の階層と、その名前（リポジトリに 1 つ。#5300 の決定 5）
+REPO_LEVEL, REPO_ISSUES = "repo", "issues"
 # ステートマシンのワークフロー（耐久ワークフロー）が事象を書くときの書き手（progress.json の actors のキー）
 WORKFLOW_ACTOR = "workflow"
 # スプリントの文脈のスキーマ
@@ -32,6 +34,10 @@ NDF_SCHEMA = "workflow/ndf.schema.json"
 # 承認ゲートを MVV 判定で省ける進め方（文脈の pace の一部）・省いた回答の回答した者・判定の結果を持つ文脈のキー
 MVV_PACES = contracts.schema_enum(CONTEXT, "/$defs/mvv_pace")
 MVV_SERVICE, MVV_KEY = "service:mvv", "mvv_gate"
+# 画面モックを確かめるステップ（工程「ドキュメントレビュー」。承認資料の「画面モック」の欄と承認の記録の流し直しが参照する）
+MOCK_STEP = "design-mock"
+# 画面モックを確かめるステップの出力のキー（`workflow/context.schema.json` の `$defs/screen_mock`。承認資料の「画面モック」の欄が読む）
+SCREEN_MOCK_KEY = "screen_mock"
 # 判定の入力に、省かない判定のときだけ足すキー（工程の定義の inputs ではない。`ndf records mvv gate` が読む）
 NO_SKIP = "no_skip"
 # 起きたリリースの追認の回答を示す payload のキー（事前の承認と取り違えない。#4520）
@@ -40,7 +46,7 @@ AFTER_RELEASE = "after_release"
 MVV_GATE_STEPS = {gate: f"{gate}-mvv" for gate in contracts.schema_enum(CONTEXT, "/$defs/mvv_gate/properties/gate")}
 # 承認ゲートが人の回答を待つと決まった工程の MVV 判定へ渡す引数（`ndf records mvv gate`。判定は打つが省かない。#4795）
 ASK_HUMAN_FLAG = "--ask-human"
-# ステートマシンの ID を受ける引数（`ndf records mvv gate`・`ndf worktree remove`・`ndf loop close-plan`）
+# ステートマシンの ID を受ける引数（`ndf records mvv gate`・`ndf records issues`・`ndf worktree remove`・`ndf loop close-plan`）
 MACHINE_FLAG = "--machine"
 # MVV 判定で省いてよい承認ゲートの区分。リリース承認ゲートは保留を読む PR の範囲が決まるまで省かない（#3959 の決定 3。#4105 が足す）
 MVV_SKIP_GATES: tuple[str, ...] = ("design",)
@@ -367,6 +373,13 @@ def machine_id(level: str, repo: str, name: str) -> str:
     """ステートマシンの識別子 `<階層>:<リポジトリの短いキー>:<名前>`。同じ 3 つの値から常に同じ文字列（決定 15）。"""
     key = hashlib.sha256(repo.encode()).hexdigest()[:REPO_KEY_LENGTH]
     return f"{level}:{key}:{name}"
+
+
+def repo_machine_id(repo: str) -> str:
+    """リポジトリごとの記録（階層 `repo`）のステートマシンの識別子。リポジトリに 1 つで、工程も状態も持たない（#5300 の決定 5）。
+
+    人に聞く一覧の拒否（`issues_refused`）と完全な削除の写し（`issues_purged`）を、スプリントをまたいで読めるように置く。"""
+    return machine_id(REPO_LEVEL, repo, REPO_ISSUES)
 
 
 def resulting_state(level: str, draft: EventDraft) -> Optional[str]:

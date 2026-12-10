@@ -29,7 +29,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
-from ndf.contracts import facts, limits
+from ndf.contracts import facts, limits, pr_body
 from ndf.contracts.closing import CLOSING
 from ndf.core import release_approval
 from ndf.domains.release import approval_decide, record_decide
@@ -41,8 +41,7 @@ END_MARK = f"<!-- {_NS}:release-notes-end -->"
 TRAILER = "Ndf-Notes"
 # 承認済みの head から組み直すときの知らせのコメントの目印（目印と head の SHA で、同じ知らせを足さない）
 RESET_MARK = f"<!-- {_NS}:release-notes-reset -->"
-# PR の本文の部品の表と、変更点に使うセクションの行
-PR_BODY = "pr-body"
+# 変更点に使う、PR の本文の部品の表（`pr_body.PR_BODY`）のセクションの行
 CHANGES, MIGRATION, REPLACES = "changes", "migration", "replaces"
 # 提示のコメントの長さの上限の方針
 BODY_LIMIT = "github.body-chars"
@@ -135,13 +134,13 @@ class _Line(NamedTuple):
 
 
 def _heading(section: str) -> str:
-    return facts.value(PR_BODY, section, "text")
+    return facts.value(pr_body.PR_BODY, section, "text")
 
 
 def _change_section_lines(body: str) -> dict[str, list[_Line]]:
     """本文をセクションごとの行に分ける（見出しの行・区切りの行・closing keywords の行は含まず、文の中の closing keywords は外す）。"""
     heads = {_heading(s): s for s in (CHANGES, MIGRATION, REPLACES)}
-    stops = tuple(r["text"] for r in facts.rows(PR_BODY) if r["kind"] != "section")
+    stops = pr_body.stop_heads()
     out: dict[str, list[_Line]] = {s: [] for s in heads.values()}
     current: str | None = None
     fence: str | None = None

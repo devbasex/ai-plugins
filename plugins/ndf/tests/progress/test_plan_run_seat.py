@@ -6,8 +6,11 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
+from ndf import identity
 from ndf.progress import lane, plan, store
 from ndf.progress.lane import launch
 from ndf.progress.plan import run
@@ -16,6 +19,8 @@ from plan_decls import decl as _decl
 from plan_decls import doc as _doc
 
 OK = {"ok": True, "detail": "起動した"}
+# 返送の対象の行（`_relaunch` が `/goal` コマンドの行の Skill の引数を決める）
+WORK = SimpleNamespace(key="r1", input={"kind": "sprint", "issues": [1]})
 
 
 @pytest.fixture
@@ -63,7 +68,11 @@ def real(opened, progress_url, root, tmp_path, monkeypatch):
 
     monkeypatch.setattr(launch, "replace", replace)
     monkeypatch.setattr(launch, "wrappers", lambda run=None, activity=False: {})
-    monkeypatch.setattr(launch, "installed_entry", lambda cwd: tmp_path / "bin" / "ndf")
+    root = tmp_path / "cache" / "1.0.0"
+    manifest = identity.manifest_path(root)
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text('{"name": "ndf", "version": "1.0.0"}', encoding="utf-8")
+    monkeypatch.setattr(launch, "installed_entry", lambda cwd: identity.entrypoint(root))
     monkeypatch.setattr(run, "first_input", lambda conn, pid, act: "入力")
     with store.transaction(opened) as conn:
         pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
@@ -79,7 +88,7 @@ def test_a_relaunch_takes_the_seat_of_the_lane_machine_and_the_row(real):
     """返送の起動し直しは、DB のレーンのステートマシンの ID と行のキーの席を、席の指定付きで打つ。"""
     spec, machine_id, seen, answers = real
     answers[:] = [OK]
-    assert run._relaunch(spec, "a", "r1", "続き") == OK
+    assert run._relaunch(spec, "a", "r1", "続き", WORK) == OK
     (seat,) = seen
     assert (seat.seat, seat.seated) == (f"{machine_id}:r1", True)
 
@@ -88,7 +97,7 @@ def test_a_relaunch_without_a_seat_retries_with_the_same_seat_unseated(real):
     """席が無いと断られた起動し直しは、同じ席の値で席の指定を外して打ち直す。"""
     spec, machine_id, seen, answers = real
     answers[:] = [NO_SEAT, OK]
-    assert run._relaunch(spec, "a", "r1", "続き") == {**OK, "no_seat": True}
+    assert run._relaunch(spec, "a", "r1", "続き", WORK) == {**OK, "no_seat": True}
     first, again = seen
     assert (first.seat, first.seated) == (f"{machine_id}:r1", True)
     assert (again.seat, again.seated) == (f"{machine_id}:r1", False)
@@ -99,7 +108,7 @@ def test_a_continuing_launch_and_a_relaunch_take_the_same_seat(real):
     spec, machine_id, seen, answers = real
     answers[:] = [OK, OK]
     assert run.launch_lane.__wrapped__(spec, "a", "r1", {"resume": "s1", "seq": 3}) == OK
-    assert run._relaunch(spec, "a", "r1", "続き") == OK
+    assert run._relaunch(spec, "a", "r1", "続き", WORK) == OK
     by_launch, by_relaunch = seen
     assert by_launch.seat == by_relaunch.seat == f"{machine_id}:r1"
     assert by_launch.seated is by_relaunch.seated is True

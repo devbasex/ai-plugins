@@ -113,7 +113,7 @@ ndf worktree --cwd <メインディレクトリ> merged <PR番号>...
 - **退避先は、そのブランチを含むバージョンが本番へ出たときに `release` のクリーンアップが回収の候補として挙げ、人の承認（`ndf-ask:redline:C4`）を得てから消す**（`ndf worktree trash --ref <本番に出たコミット>` が候補を挙げ、承認の後に `--yes --only <承認した退避先>...` を付けて、その名前の退避先だけを消す。候補を挙げた後に増えた退避先は消さない）。退避先は Git に無い利用者のファイルを含み消すと戻せないため、本番の承認だけでは消さない（共通原則の C3・C4）。それまでは残す。退避先とブランチの対応は退避先の隣のジャーナル `<退避先>.json`（`branch`・`head`・`merge_commit`・`discarded`）が持ち、`head` か `merge_commit` が本番のコミットに含まれれば候補になる。ジャーナルの無い退避先は消さずに件数だけを報告する
 - 追跡ファイルの未コミットの変更（modified / staged / 削除）は退避の対象でなく `--force` が消すため、残っていれば外さず `kept` にする（`reason` に件数とファイル名）。コミットするか捨ててから、もう一度実行する
 - worktree を外す直前に開いた公開を閉じ、テスト環境を破棄する（ボリュームも既定で消す。`.ndf/worktree.json` の `testenv.discard_volumes` が `false` なら残す）。公開を閉じられなければ `kept` で、`reason` に環境名・URL・打ち直しのコマンドが載る。破棄できなければ worktree は外れ、`reason` に環境名が載る
-- 片付けの最後に、worktree の消えた割り当てのテスト環境を回収する（全体で 300 秒まで。ボリュームは上の破棄と同じ設定に従う）。結果は `swept` が `true` の行で `items` に載る（`result` は `reclaimed` / `released` / `failed` / `foreign` / `exposed` / `deferred` / `unseen`）。回収の失敗で `status` と終了コードは変わらない。結果の読み方は `worktree` の `references/test-execution.md` の「クリーンアップ」にある
+- 片付けの最後に、worktree の消えた割り当てのテスト環境を回収する（全体で 300 秒まで。ボリュームは上の破棄と同じ設定に従う）。結果は `swept` が `true` の行で `items` に載る（`result` は `reclaimed` / `released` / `failed` / `foreign` / `exposed` / `deferred` / `unseen` / `kept`）。`kept` は回収しなかった行で、`reason` に理由が載る。理由は 2 つある。共用のストア（`testenv.shared_store`）の設定の誤りで回収を始めなかった場合は、`name` が `reclaim` の 1 件になる。worktree とブランチの片付けは済んでいる。接頭辞の DB とキーを消せなかった場合（共用のストアが止まっている・`drop_command` が 0 以外で終わった）は、割り当ての行ごとに 1 件で、行は解放せず残る。回収の失敗で `status` と終了コードは変わらない。結果の読み方は `worktree` の `references/test-execution.md` の「クリーンアップ」にある
 - 外す worktree は、PR の head のブランチを checkout したものだけである。レビュー worktree（`cross-review` / `cross-refactoring` が使う一時の worktree）はこのコマンドの対象に入らない
 - 読み手役に読ませた承認資料のコピー（NDF の状態の保存先の `reading-materials/`）は、同じリポジトリの閉じた PR のものを消す（引数で渡していない PR も対象）。渡していない PR の状態は、GitHub の呼び出しを増やさない範囲で確かめる。確かめられなかった PR のコピーは残し、次のクリーンアップで確かめる。消したコピーは `items` に載らない
 - 片付けの後に、PR が閉じる課題の本文へ工程「クリーンアップ」の記録を付けるときは `ndf records cleanup-stage <PR番号>...` を打つ（記録済みの課題は打ち直さない）
@@ -158,15 +158,15 @@ ndf worktree --cwd <メインディレクトリ> merged <PR番号>
 クリーンアップで行うのは、**スプリント課題のうち OPEN のものをメモして報告へ載せること**だけである。
 
 ```bash
-# 1. 本文から closing keywords と参照（Refs）の指し先を取り出す（当たりが無ければ grep が 1 で終わる）
-gh pr view <PR番号> --json body -q .body | grep -oiE '(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?):? *(https://github\.com/[^ ]+/issues/[0-9]+|([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)'
-
-# 2. 指し先ごとに、まだ OPEN のものだけに絞り、報告へ載せる（他のリポジトリの指し先は --repo を付ける）
-gh issue view <番号> [--repo <所有者>/<リポジトリ>] --json state -q .state    # OPEN / CLOSED
+# 本文から closing keywords と参照（Refs）の指し先の候補を取り出す（当たりが無ければ grep が 1 で終わる）
+gh pr view <PR番号> --json body -q .body | grep -oiE '(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?):? *(https://github\.com/[^ ]+/issues/[0-9]+|([A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)?)?#[0-9]+)'
 ```
 
-- GitHub の closing keywords（PR 本文に `Closes #123` のように書くと、マージ時にその課題を自動で閉じる機能）も参照（`Refs #N`。`progress-tracking` の「スプリントを閉じる」）も 1 つも無ければ何もしない
-- 指し先が課題の URL のときは、URL の `<所有者>/<リポジトリ>` と番号を `gh issue view` に渡す
+- 候補のうち、[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の「マージした Pull Request の本文から拾う参照」の行の形だけを指し先にする。
+  1 つも無ければ何もしない
+- 指し先のチケットを 1 件ずつ読み、閉じていないものだけを報告へ載せる（状態を読むコマンドは [課題管理ツールごとの事情の「6 状態と閉じる」](../development-workflow/references/issue-trackers.md#6-状態と閉じる)の
+  「閉じたことを確かめる」の行）
+- 指し先が別のリポジトリの課題（`<所有者>/<リポジトリ>#<番号>` か課題の URL）のときは、その `<所有者>/<リポジトリ>` を `--repo` で、番号を引数で渡す
 - 既定ブランチへマージしたリポジトリでは GitHub が先に閉じている。その場合はこの一覧が
   空になるだけで、扱いは変わらない
 
@@ -236,7 +236,7 @@ ndf progress show <ステートマシンの ID>   # ID は ndf progress new の�
 | 対象外 | 名前と理由（起点 / 本番チャネル / 現在のブランチ / fork / HEAD が `headRefOid` と違う / 対応する Pull Request が無い）。HEAD が違う・Pull Request が無いリモートブランチには、HEAD のハッシュと `headRefOid`、マージ後に積まれたコミット（`git log --oneline <headRefOid>..origin/<名前>`）を添える |
 | 止まった対象 | 「止まる条件」の「止まったときの一覧」と、同意の結果 |
 | 未完了 | 退避が失敗した worktreeのパス、退避先・退避済みのパス・失敗したパスと `mv` の出力（退避済みのものは退避先に残す。戻すなら同じ `mv` の逆）、「原因を取り除いた後に `/ndf:merged <PR番号>` をもう一度実行する」 |
-| スプリント課題 | このマージの closing keywords（`Closes #N` などの記法）と参照（`Refs #N`）が指す課題のうち OPEN のもの。「閉じるのはスプリントの最終工程（`progress-tracking` の「スプリントを閉じる」）」と添える |
+| スプリント課題 | このマージの Pull Request の本文の参照（「スプリント課題を報告する」で拾ったもの）が指す課題のうち OPEN のもの。「閉じるのはスプリントの最終工程（`progress-tracking` の「スプリントを閉じる」）」と添える |
 | スプリントの最後か | 最後 / 残りあり / **判断できない** |
 
 あわせて次も載せる。

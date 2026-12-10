@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ndf.adapters import git as git_mod
+from ndf.adapters import git_index
 from ndf.domains.release import included_decide
 
 # 承認資料のために組む一時の作業場所の名前の頭
@@ -50,10 +51,11 @@ def _record_contained(repo_git: git_mod.Git, sha: str, subject: str) -> None:
     スプリントの PR は、先に入れた PR が後の PR のコミットを含んでいても、件名で first-parent の履歴に残す。承認資料の含む PR は
     first-parent の件名から数えるので、入力の順によらず、マージすると決めた PR がすべて載る（#5119）。"""
     head = repo_git.rev_parse("HEAD")
-    made = repo_git.run("commit-tree", "-p", head, "-p", sha, "-m", subject, f"{head}^{{tree}}").strip()
-    moved = repo_git.attempt("update-ref", "--no-deref", "HEAD", made, head)
-    if moved.returncode != 0:
-        raise UnitsError(f"{subject} のコミットへ HEAD を進められない: {moved.stderr.strip()[-TAIL:]}")
+    made = git_index.commit_tree(repo_git, f"{head}^{{tree}}", head, sha, message=subject)
+    try:
+        git_index.move_head(repo_git, made, head, subject, deref=False)
+    except git_mod.GitError as exc:
+        raise UnitsError(f"{subject} のコミットへ HEAD を進められない: {str(exc)[-TAIL:]}") from None
 
 
 def _merge_unit(repo_git: git_mod.Git, unit: str, sha: str, branch: str, subject: str, record: bool) -> None:
