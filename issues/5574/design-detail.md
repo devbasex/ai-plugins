@@ -55,7 +55,7 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 | `plugins/ndf/src/ndf/adapters/redmine.py` | 変更 | キーを持つかを答え、REST API を呼ぶ | `redmine_key`・`values`・`http`・`run_log` | モジュール・`Client` | `take_key`（変更）・`held_key`（変更）・`key_refusal`（新設）・`key_endpoint`（新設）・`no_key_reason`（変更）・`keyed_start_hint`（削除）・`Client.__init__`（変更）・`Client._call`（変更） |
 | `plugins/ndf/src/ndf/adapters/agents.py` | 変更 | AI の起動の引数にマーカーの届け方を足す | `contracts.facts` | モジュール | `marker_args`（新設） |
 | `plugins/ndf/src/ndf/adapters/claude.py` | 変更 | Claude Code の `--settings` にマーカーを入れ、起動の直前に子へ渡す設定の値を確かめる | `agents` | モジュール | `marker_settings`・`marker_held`（新設）・`call_claude`・`_launch_once`（変更） |
-| `plugins/ndf/src/ndf/domains/tickets/context.py` | 変更 | 管理先を確かめて文脈を作る | `tracker`・`redmine_key` | モジュール | `context_of`（変更）・`ConfigDir`（新設）・`TicketsContext`（変更）・`user_config_dirs`（変更） |
+| `plugins/ndf/src/ndf/domains/tickets/context.py` | 変更 | 管理先を確かめて文脈を作る | `tracker`・`redmine_key` | モジュール | `context_of`（変更）・`ConfigDir`（新設）・`TicketsContext`（変更）・`via_scope`（新設）・`user_config_dirs`（変更） |
 | `plugins/ndf/src/ndf/domains/tickets/read.py` | 変更 | 送り先を確かめて `Client` を作り、チケットを読む | `redmine`・`values` | モジュール | `client_of`（変更）・`ticket`（変更）・`read_copy`（変更）・`project_defines`（変更）・`_config_hits`（変更） |
 | `plugins/ndf/src/ndf/domains/tickets/cli.py` | 変更 | `ndf tickets key` を文脈を開く前に振り分ける | `redmine_key`・`values` | モジュール | `main`（変更）・`key_main`（新設） |
 | `plugins/ndf/src/ndf/domains/records/close_release.py` | 変更 | 停止理由の文を差し替える | `redmine` | モジュール | `_closing_context` の停止の文（変更） |
@@ -470,19 +470,19 @@ macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた
 
 分け方の理由: 決定 3 のとおり、`context_of` が自分で管理先を確かめる。決定 9 のとおり、利用者の設定とみなす場所を OS の利用者の情報から求める。
 
-この節で変える検査: `project_defines`（`_config_hits`）は、Claude Code と Codex が読む設定ファイルが、Redmine への接続を変える環境変数を定めていないかを調べる。定めていれば、`client_of` がキーを送らずに止まる（受け入れ条件 8）。この設計では、検査を設定ファイルごとに判定し、次の 3 つを守る。
+この節で変える検査: `project_defines`（`_config_hits`）は、Claude Code と Codex が読む設定ファイルが、Redmine への接続を変える環境変数を定めていないかを調べる。定めていれば、`client_of` がキーを送らずに止まる（受け入れ条件 8）。この設計では、リポジトリが中身や参照先を決められる設定ファイルを 1 つ残らず検査し、利用者自身の設定だけを検査から外す。判定は設定ファイルごとに行い、次の 3 つを守る。
 
-1. 利用者自身の設定（ホームの `.claude`・`.codex` と、`CLAUDE_CONFIG_DIR`・`CODEX_HOME` が指すディレクトリ）だけを検査から外す。外すのは、そのディレクトリが検査の範囲の外にあり、かつ、ファイルの実体も範囲の外にあるときだけである
-2. 利用者の設定とみなせない設定ディレクトリは、名前が `.claude`・`.codex` でなくても検査する。ランタイムが実際に読む場所だからである
-3. 検査の範囲の中で見つけた `.claude`・`.codex` は、リンクの解決先が利用者の設定と同じ場所でも検査する
+1. 検査の範囲を走査して見つけた `.claude`・`.codex` は、リンクの解決先がどこでも、すべての設定ファイルを検査する
+2. 利用者の設定の候補（ホームの `.claude`・`.codex` と、`CLAUDE_CONFIG_DIR`・`CODEX_HOME` が指すディレクトリ）の設定ファイルは、パスをたどる途中で検査の範囲を経由するものだけを検査する。候補のディレクトリ自体が範囲を経由すれば、名前が `.claude`・`.codex` でなくても、中のすべての設定ファイルが検査の対象になる
+3. 作業ディレクトリより上の階層で見つけた `.claude`・`.codex` は、置き場所と種類が候補と同じなら候補と同じ扱いにし、そうでなければすべての設定ファイルを検査する
 
 ### 言葉の定義
 
 | 言葉 | 意味 | 求め方 |
 | --- | --- | --- |
 | 検査の範囲 | `scan_roots`。メインディレクトリ、`git worktree list` に登録された別の worktree のすべて、今の作業ディレクトリを含む worktree | `scan_roots_of` の結果を、それぞれ `os.path.realpath` で解決したもの |
-| 置き場所 | 設定ディレクトリが置かれた場所。親のディレクトリまではリンクを解決し、最後の名前は解決しない。ホームが別名（`/home/u` が `/data/u` へのリンクなど）で登録されていても、同じディレクトリは同じ置き場所になる。設定ディレクトリ自体がリンクかどうかは、置き場所を変えない | 絶対パスにしてから `Path(os.path.realpath(p.parent)) / p.name` |
-| 実体 | リンクをすべて解決したパス | `Path(os.path.realpath(p))` |
+| 範囲を経由する | パスを先頭の要素から 1 つずつたどり、シンボリックリンクに当たれば読んだ先へ置き換えてたどり続けるとき、途中に現れるどれかのパスが検査の範囲の下にある。リンクそのものの位置と、リンクの読み先の両方を数える。リンクを 40 回たどっても終わらなければ、経由するとみなす | `via_scope` |
+| 置き場所 | 設定ディレクトリの、親ディレクトリの実体（`os.path.realpath`）と、最後の名前の組。2 つの置き場所は、親ディレクトリの実体と最後の名前がともに一致するときだけ一致する。設定ディレクトリ自体がリンクかどうかと、その解決先は、比較に使わない。置き場所は、ホームが別名（`/home/u` が `/data/u` へのリンクなど）で登録されているときに、上の階層の `.claude` と候補を突き合わせるためだけに使う。リポジトリが参照先を決められるかの判定には使わない（それは「範囲を経由する」で判定する） | 絶対パスにしてから `Path(os.path.realpath(p.parent)) / p.name` |
 | 範囲の下 | パスが、検査の範囲のどれかと同じか、その下にある | `Path.is_relative_to` |
 
 ### 関数の仕様
@@ -490,40 +490,44 @@ macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `context_of` | `plugins/ndf/src/ndf/domains/tickets/context.py` | 変更 | シグネチャは変えない | `tracker.kind_of(main) != tracker.REDMINE` なら `ConfigError` で止まる。`TicketsContext` の `config_dirs` に `user_config_dirs(env, scan_roots)` の結果を入れる |
-| `ConfigDir` | 同上 | 新設 | `NamedTuple`: `place: Path`（置き場所）、`kind: Literal["claude", "codex"]`、`user: bool` | ランタイムが読む設定ディレクトリ 1 つと、利用者の設定とみなすか |
+| `ConfigDir` | 同上 | 新設 | `NamedTuple`: `path: Path`（解決しない絶対パス）、`place: Path`（置き場所）、`kind: Literal["claude", "codex"]` | 利用者の設定の候補 1 つ |
 | `TicketsContext` | 同上 | 変更 | 項目 `user_dirs: tuple[Path, ...]` を `config_dirs: tuple[ConfigDir, ...]` に置き換える | — |
-| `user_config_dirs` | 同上 | 変更 | `(env: Mapping[str, str], scan_roots: Sequence[Path]) -> tuple[ConfigDir, ...]` | 候補の 4 つ（`redmine_key.home_dir()` の `.claude`・`.codex`、`CLAUDE_CONFIG_DIR`・`CODEX_HOME` が空でなければその場所）を、下の「利用者の設定とみなす条件」で判定して、置き場所の形で返す。条件を満たさない候補も `user=False` で返す |
-| `project_defines` | `plugins/ndf/src/ndf/domains/tickets/read.py` | 変更 | シグネチャは変えない | 検査する設定ディレクトリの一覧を作り、各ディレクトリを `_config_hits` に渡す。一覧は、`scan_roots` の下の各ディレクトリと `upward_dirs` の各ディレクトリの `.claude`・`.codex`（`user=False`）と、`ctx.config_dirs` の全部である。同じ置き場所が 2 回出たら 1 つにまとめ、`user` はどちらも真のときだけ真にする |
-| `_config_hits` | 同上 | 変更 | `(target: ConfigDir, scan_roots: Collection[Path]) -> Iterator[tuple[Path, str]]` | `kind` が `claude` なら `settings.json`・`settings.local.json`、`codex` なら `config.toml` を読む。`user` が偽なら全部のファイルを検査する。`user` が真なら、実体が範囲の下にあるファイルだけを検査する |
+| `via_scope` | 同上 | 新設 | `(path: Path, scan_roots: Collection[Path]) -> bool` | 上の「範囲を経由する」を判定する。存在しない要素に当たれば、そこまでで判定する |
+| `user_config_dirs` | 同上 | 変更 | `(env: Mapping[str, str], scan_roots: Sequence[Path]) -> tuple[ConfigDir, ...]` | 候補（`redmine_key.home_dir()` の `.claude`・`.codex`、`CLAUDE_CONFIG_DIR`・`CODEX_HOME` が空でなければその場所）を返す。`(place, kind)` が同じ候補は 1 つにまとめる。`HOME` は読まない |
+| `project_defines` | `plugins/ndf/src/ndf/domains/tickets/read.py` | 変更 | シグネチャは変えない | 下の「検査の順序」のとおりに設定ディレクトリを 1 つずつ `_config_hits` に渡し、最初に見つかった変数で打ち切る |
+| `_config_hits` | 同上 | 変更 | `(directory: Path, kind: Literal["claude", "codex"], only_via_scope: bool, scan_roots: Collection[Path]) -> Iterator[tuple[Path, str]]` | `kind` が `claude` なら `settings.json`・`settings.local.json`、`codex` なら `config.toml` を読む。`only_via_scope` が偽なら全部のファイルを、真なら `via_scope` が真のファイルだけを検査する |
 
-`user_config_dirs` は、候補を上の階層（`upward_dirs`）の `.claude`・`.codex` と照合しない。ホームの `.claude` が上の階層の `.claude` へのリンクでも、上の階層の `.claude` は置き場所が候補と違うので、`project_defines` が必ず検査するためである。`TicketsContext.endpoint_id` は `values.endpoint_key` を呼ぶよう向け直すだけで、シグネチャを変えない。
+### 検査の順序
 
-### 利用者の設定とみなす条件
+`project_defines` は、検査するディレクトリの一覧を先に作らない。次の順に 1 つずつ求めて検査し、接続を変える変数が見つかった時点で打ち切る。
 
-候補は、次の 2 つをどちらも満たすときだけ、利用者の設定（`user=True`）とみなす。ホームの候補と環境変数の候補で、条件は同じである。
+1. 検査の範囲の下を走査して見つけた `.claude`・`.codex` を、`only_via_scope=False` で検査する。範囲の下のディレクトリは利用者の設定になりえないので、置き場所を求めない
+2. `upward_dirs` の各ディレクトリの `.claude`・`.codex` を、下から順に 1 つずつ検査する。範囲の下にあるものは 1 で検査したので飛ばす。そのほかは、その時点で置き場所を 1 回求める。`(place, kind)` が候補と同じなら、候補の `path` を `only_via_scope=True` で検査し、その候補を検査済みにする。同じでなければ、`only_via_scope=False` で検査する
+3. 検査済みでない候補を、`only_via_scope=True` で検査する
 
-- 置き場所が範囲の下に無い（`CLAUDE_CONFIG_DIR` を、リポジトリの中のリンク `<リポジトリ>/cfg` へ向けた場合を外す）
-- 実体が範囲の下に無い（`~/.claude` を、リポジトリの中へのリンクにした場合を外す）
+候補の置き場所は、`context_of` が `user_config_dirs` で 1 回だけ求める（候補は多くて 4 つ）。上の階層の置き場所は、2 でそのディレクトリに着いたときに求める。そのため、1 で打ち切れる場合に足される処理は、候補の 4 つの置き場所を求めるだけである。
 
-利用者の設定とみなしても、設定ファイルは 1 つずつ確かめる。`~/.claude/settings.json` がリポジトリの中のファイルへのリンクなら、そのファイルは検査する（`_config_hits` の `user` が真のときの規則）。
+重複は `(place, kind)` で判定する。同じディレクトリを Claude Code と Codex の両方が使う場合は、`kind` の違う 2 つの項目として残り、`settings.json`・`settings.local.json` と `config.toml` の両方を検査する。
 
-検査を飛ばすかは、検査の範囲で見つけた `.claude`・`.codex` の置き場所が、`user=True` の候補の置き場所と同じかで決める。実体が同じかでは決めない。リポジトリの `.claude` を、範囲の外のディレクトリ `/tmp/x` へのリンクにし、`CLAUDE_CONFIG_DIR` を `/tmp/x` に向けても、リポジトリの `.claude` の置き場所は `<リポジトリ>/.claude` で候補と違うので、検査される。リポジトリがホームの下にあるときは、上の階層のホームの `.claude` の置き場所が候補と同じなので、利用者の設定として扱う。ホームが別名で登録されていても、置き場所は親までリンクを解決するので一致する。
+リポジトリがホームの下にあるときは、2 で上の階層のホームの `.claude` に着く。その置き場所はホームの `.claude` の候補と同じなので、候補と同じ扱いになり、範囲を経由しない設定ファイルは検査しない。ホームが別名で登録されていても、置き場所は親ディレクトリの実体で比べるので一致する。
+
+`HOME` は候補を求めるのに使わない。`HOME` を書き換えても候補は変わらない。`HOME` をリポジトリの中へ向けた場合、その場所の `.claude`・`.codex` は範囲の下にあるので、1 ですべての設定ファイルを検査する。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `context_of` | `ConfigError` | 管理先が Redmine でない | 関数の先頭 | 止める | 「`issues.primary` が `redmine` でない」。`stopped` | — |
-| `user_config_dirs` | 候補が範囲の下にある | `HOME`・`CLAUDE_CONFIG_DIR`・`CODEX_HOME` をリポジトリの中へ向けた。ホームの設定ディレクトリがリポジトリの中へのリンク | 置き場所と実体を `scan_roots` と比べる | `user=False` で返し、その場所の設定ファイルを検査する | 無し。接続を変える変数があれば `client_of` が止まる | — |
-| `_config_hits` | 利用者の設定のファイルが範囲の下にある | 設定ファイル単位のリンク | ファイルの実体と `scan_roots` の比較 | そのファイルを検査する | 同上 | — |
+| `_config_hits` | 候補の設定ファイルが範囲を経由する | `CLAUDE_CONFIG_DIR`・`CODEX_HOME` が範囲の中か、範囲の中のリンクを通る場所を指す。OS から求めたホームの `.claude`・`.codex` か、その中の設定ファイルが、範囲の中か範囲の中のリンクを通る場所を指す | `via_scope` | そのファイルを検査する | 無し。接続を変える変数があれば `client_of` が止まる | — |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `context_of` | Redmine のリポジトリで文脈を作る | — | `github` と未設定で `ConfigError` |
-| `user_config_dirs` | 差し替えた `home_dir` の `.claude`・`.codex` を `user=True` で返す | `HOME` を書き換えても結果が変わらない。リポジトリがホームの下にあっても、リンクでないホームの `.claude` は `user=True`。ホームを別名のパスで登録し（`home_dir` がリンク）、作業ディレクトリを実体のパスにしても、ホームの `.claude` の置き場所が上の階層の `.claude` と一致する | `CLAUDE_CONFIG_DIR`・`CODEX_HOME` をリポジトリの中か、リポジトリの中のリンクへ向けると `user=False`。登録済みの別の worktree の中へ向けても `user=False`。`~/.claude` がリポジトリの中へのリンクだと `user=False` |
-| `project_defines` | 利用者の設定だけに接続を変える変数があっても、何も返さない | ホームの別名の登録で、ホームの `settings.json` の `REDMINE_URL` を返さない | `CLAUDE_CONFIG_DIR` をリポジトリの中の `.claude` でない名前のディレクトリ（`<リポジトリ>/conf`）へ向け、その `settings.json` に `HTTPS_PROXY` を書くと返す。`CODEX_HOME` でも同じ。`~/.claude/settings.json` がリポジトリの中のファイルへのリンクだと返す。リポジトリの `.claude` を範囲の外の `/tmp/x` へのリンクにし、`CLAUDE_CONFIG_DIR` を `/tmp/x` に向け、`/tmp/x/settings.json` に `REDMINE_URL` を書くと返す。上の階層の `.claude` が候補へのリンクでも返す |
+| `via_scope` | 範囲の外の普通のパスで偽 | 範囲の中にあるリンクを途中に挟み、最終的な実体は範囲の外になるパスで真。リンクの循環で真 | — |
+| `user_config_dirs` | 差し替えた `home_dir` の `.claude`・`.codex` を返す | `HOME` を書き換えても結果が変わらない。`CLAUDE_CONFIG_DIR` がホームの `.claude` と同じなら 1 つにまとまる。同じディレクトリを `CLAUDE_CONFIG_DIR` と `CODEX_HOME` に指定すると、`kind` の違う 2 つが返る | — |
+| `project_defines` | 利用者の設定だけに接続を変える変数があっても何も返さない。リポジトリがホームの下にあり、ホームの `settings.json` に `REDMINE_URL` があっても返さない | ホームを別名のパスで登録し（`home_dir` がリンク）、作業ディレクトリを実体のパスにしても、ホームの `settings.json` の `REDMINE_URL` を返さない。最初の `.claude` で変数が見つかると、上の階層の置き場所を求めない（`os.path.realpath` の呼び出しを数える） | `CLAUDE_CONFIG_DIR`・`CODEX_HOME` をリポジトリの中の `.claude`・`.codex` でない名前のディレクトリ（`<リポジトリ>/conf`）へ向け、その設定に `HTTPS_PROXY` を書くと返す。登録済みの別の worktree の中へ向けても返す。`CLAUDE_CONFIG_DIR` が、リポジトリの中のリンクを途中に通って範囲の外を指しても返す。`~/.claude/settings.json` がリポジトリの中のファイルへのリンクでも、リポジトリの中のリンクを通って範囲の外のファイルを指しても返す。リポジトリの `.claude` を範囲の外の `/tmp/x` へのリンクにし、`CLAUDE_CONFIG_DIR` を `/tmp/x` に向け、`/tmp/x/settings.json` に `REDMINE_URL` を書くと返す。同じディレクトリを `CLAUDE_CONFIG_DIR` と `CODEX_HOME` に指定してリポジトリの中へ向け、`config.toml` にだけ変数を書いても返す。上の階層のホーム以外の `.claude` が候補へのリンクでも返す。`HOME` をリポジトリの中のディレクトリへ向け、その `.claude/settings.json` に変数を書くと返す |
 
 ## キーの登録のコマンド
 
