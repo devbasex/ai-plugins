@@ -36,7 +36,7 @@ worker へ委ねるときは、起動指示へこれをコピーし、本文を�
 ### 1. 対象 plan と実装範囲を特定する
 
 1. 引数がファイルパスならその plan を読む
-2. 引数が PR / issue 番号なら `gh pr view` / `gh issue view` とローカルファイル検索で関連 plan を探す
+2. 引数が PR 番号なら `gh pr view` で、課題番号ならチケットを読んで（コマンドは [課題管理ツールごとの事情の「3 チケットを読む」](../development-workflow/references/issue-trackers.md#3-チケットを読む)）、ローカルファイル検索とあわせて関連 plan を探す
 3. 引数がない場合は以下を確認する:
    - `git status --short`
    - `git branch --show-current`

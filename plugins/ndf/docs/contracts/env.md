@@ -151,6 +151,8 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_WORKFLOW_MODE` | ndf | string | — | プランの実行がステップの子へ渡す工程のモード（工程の入力の mode。standard など。#2944）。起動の値を選ぶ処理は、引数の mode が無ければこの値を使用量ログと実験の記録の行の mode にする。割り付ける組と確率は変えない。工程の入力に mode が無ければプランの実行が子の環境から外し、行の欄を省く。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
 | `NDF_WORKTREE_BASE` | user | path | — | cross 系の作業場所の保存先。無ければメインディレクトリの下 | 内部（予告なく変えてよい） |
 | `PATH` | user | string | — | 外部 CLI（gh・claude・codex）の実行ファイルを探す道。下限の比べ（cli_floor）が、起動へ渡す環境に無ければこのプロセスの値で、起動と同じ実行ファイルを解く。どちらにも無ければ既定の道（os.defpath） | 内部（予告なく変えてよい） |
+| `REDMINE_API_KEY` | user | string | 秘密 | Redmine の API キー。issues.primary が redmine のときにチケットの読み書きへ使う。REDMINE_URL の接続先にだけ送る。無ければチケットを書かず、コピーを読むだけ（#5418） | 内部（予告なく変えてよい） |
+| `REDMINE_URL` | user | string | — | Redmine の接続先の URL（https:// で始まる）。API キーの送り先。設定の issues.redmine.url（GitHub に書く参照の URL。任意）とは別の項目で、両方あれば違うときは送らずに止まる（#5418） | 内部（予告なく変えてよい） |
 | `SHELL` | user | path | — | 利用者のシェル。ndf self install は名前が bash か zsh のときだけ起動ファイルに ndf.sh を読む 1 行を足す。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `SLACK_BOT_TOKEN` | user | string | 秘密 | Slack の通知のトークン。無ければ通知しない | 内部（予告なく変えてよい） |
 | `SLACK_CHANNEL_ID` | user | string | — | Slack の通知先のチャンネル | 内部（予告なく変えてよい） |

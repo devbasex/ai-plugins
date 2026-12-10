@@ -47,8 +47,8 @@ from ndf import contracts, identity
 from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, facts, internal, result
-from ndf.core import branch_strategy, durable, places
-from ndf.progress import definition, model, requirements_stage, stages, store
+from ndf.core import acceptance_port, branch_strategy, durable, places
+from ndf.progress import definition, issue_args, model, requirements_stage, stages, store, tickets_port
 from ndf.progress.issue_docs_port import IssueDocs
 from ndf.progress.settings_roots import declared_stages, ndf_settings, read_json, roots_once, settings_root
 from ndf.testing import means
@@ -167,8 +167,7 @@ def base_refs_once() -> Iterator[None]:
 def base_ref(git: Git, base: str) -> BaseRef:
     """差分の起点: 作業場所で追跡ブランチ `<リモート名>/<base>` を読めればそれ、読めなければ手元の `base`（#4634）。
 
-    手元のブランチは取得しても進まず、古いと分岐点が戻ってほかの変更が差分に入るので、追跡ブランチを先に使う。
-    短い名前は同じ名前のタグが先に選ばれるので、差分には完全な名前を渡す。
+    手元のブランチは取得しても進まず古いと分岐点が戻るので追跡ブランチを先に使い、差分には（同名のタグより先に選ばれるよう）完全な名前を渡す。
     工程の条件 `code_in_diff`（`_sprint_range`）とリファクタリングの既定の起動（`refactor_values`）が同じ起点を使い、
     `base_refs_once` の中では先に求めた起点を引き継ぐ（git を打ち直さない）。
     """
@@ -180,8 +179,7 @@ def base_ref(git: Git, base: str) -> BaseRef:
         short = f"{git.remote()}/{base}"
         found = BaseRef(f"refs/remotes/{short}", short)
         git.rev_parse(found.ref)
-    except GitError:
-        # リモート名を読めないか追跡ブランチが無ければ、手元のブランチを使う
+    except GitError:  # リモート名を読めないか追跡ブランチが無ければ、手元のブランチを使う
         found = BaseRef(f"refs/heads/{base}", base)
     if held is not None:
         held[key] = found
@@ -572,7 +570,9 @@ def _prepare_new(
         finished, docs = requirements_stage.creation_finish(snap, a.requirements, given, cwd, a.issues)
     run_of = requirements_stage.context_run(machine_context(carry.current), a.carry) if carry else None
     context = {"issues": a.issues, "mode": a.mode, "pace": a.pace, "mvv_ref": mvv_ref(cwd), **_carried(a, snap, disables, carry, repo)}
-    context.update({**docs, "run": run_of or requirements_stage.run_mark(model.machine_id("sprint", repo, a.name))})
+    context.update(
+        {**issue_args.titled(a.pr_title), **docs, "run": run_of or requirements_stage.run_mark(model.machine_id("sprint", repo, a.name))}
+    )
     # チェックアウトの識別。人に聞く一覧（`ndf records issues propose`）が、このチェックアウトのスプリントかを照らす（#5300 の決定 5）
     context[places.CONTEXT_CHECKOUT] = places.checkout_id(cwd)
     errs = contracts.schema_errors(context, definition.CONTEXT)
@@ -591,6 +591,7 @@ def _loop_new(a: argparse.Namespace) -> tuple[stages.Snapshot, dict[str, Any], l
             ("--requirements", a.requirements),
             ("--disable", a.disable),
             ("--carry", a.carry),
+            ("--pr-title", a.pr_title),
         )
         if given
     ]
@@ -614,6 +615,7 @@ def _cmd_new(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any
     # 引数の不足はリポジトリの識別（origin の URL を解く）より先に invalid で返す
     if a.loop is None and (a.mode is None or not a.issues):
         raise definition.WorkflowDefError(["--mode と --issues（開発ループの行なら --loop）を渡す"])
+    a.issues = issue_args.numbers(a.issues, a.pr_title, cwd)
     if a.loop is not None:
         snap, doc, drafts = _loop_new(a)
         repo = repo_id(cwd)
@@ -824,7 +826,7 @@ def parser(driving: Optional[AddSubcommands] = None, extra: Iterable[AddSubcomma
     new = sub.add_parser("new", help="スプリントのステートマシンを作る")
     new.add_argument("name", help="スプリント名")
     new.add_argument("--mode")
-    new.add_argument("--issues", type=int, nargs="+")
+    issue_args.add_issue_arguments(new)
     new.add_argument("--loop", help="開発ループの行のステートマシンを作る（工程なし。ループの名前）")
     new.add_argument("--pace", default="normal")
     new.add_argument("--disable", type=_disable_item, action="append", default=[], help="<工程>=<理由>")
@@ -917,6 +919,7 @@ STOPPABLE = (
     places.PlaceError,
     subprocess.CalledProcessError,
     sa.exc.SQLAlchemyError,
+    *tickets_port.FAILURES,
 )
 
 
@@ -941,7 +944,7 @@ def _cause_only(cause: str) -> Callable[[Exception], dict[str, Any]]:
 
 
 # 例外の種類 → 止まった結果への変換（前から引く）
-_STOPPED_FROM: tuple[tuple[type[Exception], Callable[[Any], dict[str, Any]]], ...] = (
+_STOPPED_FROM: tuple[tuple[type[Exception] | tuple[type[Exception], ...], Callable[[Any], dict[str, Any]]], ...] = (
     (sa.exc.SQLAlchemyError, functools.partial(stopped_db, TOOL)),
     (model.Refused, functools.partial(stopped_refused, TOOL)),
     (durable.StoreStopped, lambda exc: exc.stopped(TOOL)),
@@ -952,6 +955,7 @@ _STOPPED_FROM: tuple[tuple[type[Exception], Callable[[Any], dict[str, Any]]], ..
     (GitError, _cause_only("invalid")),
     (identity.IdentityError, _cause_only("config_broken")),
     (places.PlaceError, lambda exc: result.stopped(TOOL, exc.kind, exc.detail)),
+    (tickets_port.FAILURES, lambda exc: result.stopped(TOOL, tickets_port.stop_kind(exc), str(exc))),
 )
 
 
@@ -983,6 +987,7 @@ def run_main(ap: argparse.ArgumentParser, dispatch: Callable[[argparse.Namespace
         except STOPPABLE as exc:
             # 工程が例外で止まった結果は、エントリポイントが読んだ報告の警告を持たないので、報告を消さずに次の next・work へ残す
             out, carried = stopped_from(exc), False
+        out = acceptance_port.with_overwrites(out)  # チケットの本文へ書く間に上書きした編集（#5418）
         if getattr(a, "cwd", None) is not None:
             result.carry_cwd(out, _target_cwd(a), (TOOL, "answer"))
         code, delivered = result.emit_delivered(out)

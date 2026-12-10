@@ -44,7 +44,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, exit_codes, internal, limits, result, worker_paths
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
-from ndf.core import actors, durable, places
+from ndf.core import actors, durable, places, tracker
 from ndf.core.plan import files, inputs_decide, model, queue_decide, queue_run, runner, units_files, wait_decide
 
 TOOL = runner.TOOL
@@ -309,6 +309,8 @@ def _criteria_counts(
     found = counted(root, issues, mode, ref)
     if found is not None:
         return found
+    if tracker.redmine_main(root) is not None:  # 同じ番号の GitHub の Issue は別のものなので読まない
+        raise _UnitsStopped("precondition", "チケットの本文から受け入れ条件を数えられない（`ndf plan units` はエントリポイントから打つ）")
     bodies = _hub(root).nodes(issues, "issue", "body")
     unread = [n for n in issues if n not in bodies or not isinstance(bodies[n].get("body"), str)]
     if unread:

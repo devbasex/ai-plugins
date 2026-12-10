@@ -25,6 +25,15 @@
       "phase": "retrospective",
       "inputs": [
         "issues"
+      ],
+      "optional_inputs": [
+        "pr"
+      ],
+      "outputs": [
+        "retro_url"
+      ],
+      "optional_outputs": [
+        "retro_url"
       ]
     }
   },

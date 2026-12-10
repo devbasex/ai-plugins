@@ -6,7 +6,9 @@ from typing import Optional
 
 import pytest
 
-from ndf.core import issue_docs
+from ndf.core import issue_docs, tracker
+from ndf.core.requirements_decide import Doc
+from ndf.progress import issue_values
 
 
 @pytest.mark.parametrize(
@@ -317,3 +319,55 @@ def test_chosen_path_takes_the_new_shape_and_warns_when_both_are_present() -> No
     chosen, warning = issue_docs.chosen_path(_NEW, _LEGACY, {_NEW, _LEGACY})
     assert chosen == _NEW
     assert warning is not None and _LEGACY in warning
+
+
+# Redmine のチケットを指す参照（#5418 の詳細設計の「GitHub に書く参照」）
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "元の Issue: redmine#123",
+        "元の Issue: redmine#123 https://redmine.example.com/redmine/issues/123",
+        "元の Issue: https://redmine.example.com/redmine/issues/123",
+    ],
+)
+def test_origin_issues_reads_the_redmine_forms(line: str) -> None:
+    assert issue_docs.origin_issues(f"# 題\n\n{line}\n", "o/r") == frozenset({123})
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "元の Issue: redmine#123 https://redmine.example.com/redmine/issues/124",
+        "元の Issue: https://github.com/o/other/issues/123",
+        "元の Issue: #123",
+    ],
+)
+def test_origin_issues_does_not_take_mismatched_or_bare_forms(line: str) -> None:
+    assert issue_docs.origin_issues(f"# 題\n\n{line}\n", "o/r") == frozenset()
+
+
+def _doc(issue: int) -> Doc:
+    return Doc(f"issues/{issue}/requirements.md", "head", "c" * 40, issue, "", (), "")
+
+
+def _cfg(url: Optional[str]) -> tracker.RedmineConfig:
+    return tracker.RedmineConfig(url, url is not None, None, "ndf", {"done": 5, "rejected": 6, "reopen": 2}, "feature/")
+
+
+def test_requirements_refs_of_github_keep_the_bare_refs() -> None:
+    assert issue_values.requirements_refs([_doc(7)], [7], "o/r").splitlines()[-1] == "Refs #7"
+
+
+def test_requirements_refs_of_redmine_write_the_ticket_ref_and_the_url_when_public() -> None:
+    text = issue_values.requirements_refs([_doc(123)], [123], "o/r", _cfg("https://redmine.example.com/redmine"))
+    assert "Refs redmine#123" in text.splitlines()
+    assert "https://redmine.example.com/redmine/issues/123" in text
+    assert not tracker.bare_refs(text, [123])
+
+
+def test_requirements_refs_of_redmine_without_a_public_url_write_no_url() -> None:
+    text = issue_values.requirements_refs([_doc(123)], [123], "o/r", _cfg(None))
+    assert "Refs redmine#123" in text.splitlines()
+    assert "redmine" not in text.replace("Refs redmine#123", "") and not tracker.bare_refs(text, [123])

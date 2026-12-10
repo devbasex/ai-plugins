@@ -551,6 +551,7 @@ def _idle_refresh(a: argparse.Namespace, where: run.Where, pid: str, st: store.S
 
     def source_of() -> idle.Source:
         # 作り直すときだけ組む。使い回すときに git と gh を起動しない（#4088 の決定 24・I20）
+        idle.refuse_tickets(where.cwd)
         git = Git(where.cwd)
         base = lane.base_ref_of(where.cwd)
         return idle.Source(github.GitHub(git.remote_repo(base.remote), github.client()), git, base)

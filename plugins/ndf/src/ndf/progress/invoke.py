@@ -53,7 +53,7 @@ from ndf.contracts.worker_kinds import (
     write_released,
     write_values,
 )
-from ndf.core import durable, places, production_merge, route
+from ndf.core import durable, places, production_merge, route, tracker
 from ndf.core.route import launch_scripts, lint_steps
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import files as plan_files
@@ -68,6 +68,7 @@ from ndf.progress import (
     refactor_values,
     skill_invoke,
     stages,
+    tickets_port,
     units_invoke,
 )
 from ndf.progress.command import PROJECT_FILE, FactUnknown, unreviewed_range  # noqa: F401  FactUnknown は呼び手が invoke の名前で受ける
@@ -331,7 +332,13 @@ def template_values(
     """
     _require_approval_record(t, run)
     names, values, wanted = _fill_from_sources(t, run, project=project, local_tests=local_tests)
-    values = {**values, **_fill_production_gate(t, run), **_fill_reviewed(t, run), **plan_runs.findings_values(t)}
+    values = {
+        **values,
+        **_fill_production_gate(t, run),
+        **_fill_reviewed(t, run),
+        **plan_runs.findings_values(t),
+        **_fill_prefix(t, values, cwd),
+    }
     filled = rebuild_values.fill(t, values, issue_values.issue_numbers(run.inputs), run.inputs.get("mode"), cwd, project=project)
     if filled.undecided is not None:
         raise TemplateValuesMissing(t.name, {"rebuild": FROM_PROJECT}, {"rebuild": filled.undecided.fields()})
@@ -413,6 +420,12 @@ def _fill_refs(t: route.Template, values: Mapping[str, route.Value], run: StageR
         return {}
     issues = issue_values.issue_numbers(run.inputs)
     return {"refs": issues} if issues else {}
+
+
+def _fill_prefix(t: route.Template, values: Mapping[str, route.Value], cwd: Path) -> dict[str, route.Value]:
+    """PR の本文の `Refs` の番号の前に置く接頭辞（`{{ref_prefix}}`）。管理先が Redmine のリポジトリだけ入れる（#5418）。"""
+    main = tracker.redmine_main(cwd) if "ref_prefix" in t.params and "ref_prefix" not in values else None
+    return {} if main is None else {"ref_prefix": tracker.ref_prefix(main)}
 
 
 # 課題を読んだ後に決まりうる差し込み（課題の出所と、`route.launched` が補う `review`・`acceptance`・設計 PR のレビューの
@@ -901,6 +914,9 @@ def invoke(
     `runner` は plan・script の子プロセスを、`call_claude` は skill の `claude -p` を打つ。skill と script は、入力に
     作業場所（`worktree`）があればそこで打つ（プランは埋めたプランの作業場所で受ける）。
     """
+    unread = tickets_port.copies(run.kind, run.inputs, cwd, run.since)
+    if unread is not None:
+        return StageResult(unread, {})
     if run.kind == PLAN and run.per_unit:
         units = _units_stage(run, cwd, work_dir, runner)
         if units is not None:

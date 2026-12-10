@@ -11,7 +11,7 @@ from ndf.contracts.worker_kinds import VALUES_FILE
 from ndf.core import route
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import runner as plan_runner
-from ndf.progress import plan_runs
+from ndf.progress import plan_runs, tickets_port
 from ndf.progress.command import FactUnknown
 from ndf.progress.input_errors import ApprovalRecordMissing, KindInputsMissing, TemplateValuesMissing
 
@@ -37,6 +37,7 @@ PLAN_FAILURES = (
     worker_paths.EntryError,
     internal.InternalError,
     plan_runs.UnitsStopped,
+    *tickets_port.FAILURES,
 )
 
 
@@ -73,6 +74,8 @@ def plan_failure(name: str, exc: Exception) -> Optional[dict[str, Any]]:
     if isinstance(exc, github.GitHubError):
         detail = f"プランのテンプレート {name} の差し込みを GitHub から読めない: {exc}"
         return result.stopped(PLAN, _github_kind(exc), detail, retry_after=exc.retry_after)
+    if isinstance(exc, tickets_port.FAILURES):
+        return result.stopped(PLAN, tickets_port.stop_kind(exc), f"プラン {name} の対象のチケットを読めないか、その設定が足りない: {exc}")
     found = next(((kind, form) for types, kind, form in _PLAN_STOPS if isinstance(exc, types)), None)
     if found is not None:
         return result.stopped(PLAN, found[0], found[1].format(name=name, exc=exc))

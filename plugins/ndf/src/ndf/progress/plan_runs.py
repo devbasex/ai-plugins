@@ -6,6 +6,7 @@ import json
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -89,6 +90,8 @@ class StageRun:
     start: Optional[str] = None
     # 単位ごとに流す工程だけが持つ、スプリントの保存した状態（#3702）
     sprint: Optional[SprintPlan] = None
+    # 工程に入った時刻。チケットのコピーを読み直すかの境目（#5418）
+    since: Optional[datetime] = None
 
     def plain(self) -> StageRun:
         """単位に分けない呼び出し。入力の `branch` は除く（残すと差し込みの `branch` になり、作業場所の今のブランチを使わない）。"""

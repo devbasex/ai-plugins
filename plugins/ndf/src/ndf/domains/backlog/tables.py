@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from ndf.adapters.github import GitHub, GitHubError
-from ndf.domains.backlog import issues_gh
+from ndf.domains.backlog import issues_gh, issues_redmine
 from ndf.domains.backlog import table_decide as td
 
 TOO_LONG = issues_gh.UNPROCESSABLE
@@ -32,6 +32,12 @@ def _write_one(gh: GitHub, number: int, desc: str, ms: dict[str, Any]) -> tuple[
             limit = nxt
             continue
         return "written", limit
+
+
+def not_written(tables: list[dict[str, Any]]) -> dict[str, Any]:
+    """Redmine には順位の表の対応先が無いので書かず、理由を返す。順位は棚卸しの報告に出す（決定 14）。"""
+    return {"written": [], "unchanged": [], "failed": [], "truncated": {},
+            issues_redmine.NOT_DONE: issues_redmine.not_done("rank_table", milestones=[t["title"] for t in tables])}  # fmt: skip
 
 
 def write(gh: GitHub, tables: list[dict[str, Any]]) -> dict[str, Any]:

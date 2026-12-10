@@ -7,6 +7,7 @@ from pathlib import Path
 
 import git_sandbox
 import pytest
+from tickets_world import joined
 
 from ndf.core import requirements_decide as rd
 from ndf.domains.materials import cli, collect
@@ -364,10 +365,25 @@ def test_main_reports_gaps_as_incomplete(tmp_path, monkeypatch, capsys, last_res
     monkeypatch.setattr(cli.branch_strategy, "load", lambda _root: _Strategy())
     monkeypatch.setattr(cli.requirements_docs, "lookup", lambda numbers, **_place: rd.Lookup({}, tuple(numbers)))
     monkeypatch.setattr(cli, "_body_reader", reader)
+    (tmp_path / ".git").mkdir()  # 管理先の判定に git を起動させない
     assert cli.main(["--issue", "7", "--root", str(tmp_path)]) == 6
     got = last_result(capsys.readouterr().out)
     assert got["cause"]["kind"] == "incomplete"
     assert got["gaps"][0]["name"] == "#7"
+
+
+def test_main_reads_the_ticket_when_the_tracker_is_redmine(tmp_path, monkeypatch, capsys, last_result):
+    w = joined(tmp_path, monkeypatch)
+    w.fake.add(7, description="## 影響範囲\n\nsrc/a.py を直す")
+    monkeypatch.setattr(cli.git, "Git", _FakeGit)
+    monkeypatch.setattr(cli.branch_strategy, "load", lambda _root: _Strategy())
+    monkeypatch.setattr(cli.requirements_docs, "lookup", lambda numbers, **_place: rd.Lookup({}, tuple(numbers)))
+    monkeypatch.setattr(cli, "_body_reader", lambda _name: pytest.fail("GitHub の Issue を読んだ"))
+    assert cli.main(["--issue", "7", "--root", str(w.main)]) == 0
+    assert last_result(capsys.readouterr().out)["items"][0]["number"] == 7 and w.fake.count("GET", "/issues/7.json") == 1
+    # 無いチケットは読めなかった Issue になる
+    assert cli.main(["--issue", "9", "--root", str(w.main)]) == 6
+    assert last_result(capsys.readouterr().out)["gaps"][0]["name"] == "#9"
 
 
 def test_main_outside_git_is_a_precondition(tmp_path, capsys, last_result):

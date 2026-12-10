@@ -9254,7 +9254,7 @@
     {
       "term": "本文の NDF のセクション",
       "context": "ndf-workflow",
-      "meaning": "チケットの本文のうち、NDF が進捗記録と確認の表を書く部分。GitHub の Issue では本文の `## 進行` などのセクション、Redmine では本文の末尾の `<pre>` のまとまり",
+      "meaning": "チケットの本文のうち、NDF が進捗記録と確認の表を書く部分。GitHub の Issue では本文の `## 進行` などのセクション、Redmine では本文の中に目印で囲んで置く `<pre>` のまとまり（初めて書くときは末尾に足す）",
       "source": "",
       "pending_source": "issues/5418/design.md"
     },
@@ -9290,8 +9290,7 @@
       "term": "課題管理ツールごとの事情",
       "context": "ndf-workflow",
       "meaning": "GitHub Issues と Redmine で違う、チケットを指す書き方・コマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先などを、セクションごとに並べて持つ参照文書。手順はこの文書のセクションを指す",
-      "source": "",
-      "pending_source": "issues/5418/design.md"
+      "source": "plugins/ndf/skills/development-workflow/references/issue-trackers.md"
     },
     {
       "term": "作業の全体のブランチ",
