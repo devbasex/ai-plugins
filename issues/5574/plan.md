@@ -53,70 +53,70 @@
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/redmine_key.py`（新設）、`plugins/ndf/tests/adapters/test_redmine_key.py`（新設）
 - **変更内容:** 詳細設計書の「ACL の確かめ」。`home_dir`・`_open_home`・`open_private`・`has_acl`・`_check_file` と、`DirRule`・`KEY_RULES`・`STATE_RULES`・`FOREIGN_ACL_XATTRS`・`Cause`・`Refusal`・`KeyFileError`
 - **満たす受け入れ条件:** 7
-- **進め方:** 失敗するテスト（途中がリンク・グループが書ける・ACL がある・`umask 002` で作る・`/` からの各階層を前の記述子を基準に開く・NFSv4 の ACL の属性で確かめられない・macOS の拒否だけの ACL を許し許可の項目で止まる）→ 通す最小の実装 → 整理。ACL は `os.listxattr` と libc の読み込みを差し替えて確かめる
+- **進め方:** 失敗するテスト（途中がリンク・グループが書ける・ACL がある・`umask 002` で作る・`/` からの各階層を前の記述子を基準に開く・NFSv4 の ACL の属性で確かめられない・macOS の拒否だけの ACL を許し許可の項目で止まる）→ 通す最小の実装 → 整理。ACL は `os.listxattr` と libc の読み込みを差し替えて確かめる。あわせて、macOS の `acl_get_entry` が最後の項目の次で返す `-1` と `EINVAL` を列挙の正常な終わりとして偽にし、それ以外の `errno` とタグの読み取りの失敗を確かめられないとするテストを足す
 
 ### Task 4: キーのファイルを読み書きする
 
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/redmine_key.py`、`plugins/ndf/tests/adapters/test_redmine_key.py`
 - **変更内容:** 詳細設計書の「キーのファイルの部品」。`read_key`・`set_key`・`remove_key`・`key_status`・`_parse_entries`・`_rewrite_keys`
 - **満たす受け入れ条件:** 7
-- **進め方:** 失敗するテスト（項目名の重複・形の違う項目・ロックを取った後に読む順序・一時ファイルの ACL）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（項目名の重複・形の違う項目・ロックを取った後に読む順序・一時ファイルの ACL）→ 通す最小の実装 → 整理。あわせて、同じ値の `set` は書かずに成功し、違う値は `replace` が偽なら止まる、操作の記録にキーとベースパスが無い、のテストを足す
 
 ### Task 5: キーを持つかの判定と停止理由を、キーのファイルに合わせる
 
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/domains/tickets/context.py`、`plugins/ndf/src/ndf/domains/tickets/read.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/records/issues_entry.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/tests/adapters/test_redmine.py`、`plugins/ndf/tests/domains/tickets/test_read.py`、`plugins/ndf/tests/domains/relay/test_relay_redmine_key.py`
 - **変更内容:** 詳細設計書の「キーを持つかを答える処理」「Redmine の REST API の部品」「チケットの文脈」「停止理由を出す所」。`keyed_start_hint` を消すので、呼ぶ 4 か所を同じタスクで `no_key_reason()` へ向ける
 - **満たす受け入れ条件:** 1、5、8、9、10、11、12、13
-- **進め方:** 失敗するテスト（ラッパーの会話の中でキーのファイルから読み書きする、マーカーがあると両方のキーがあっても送らない、マーカーが無くキーが無ければコピーがあっても止まる、理由にキーの値と「`command claude`」が無い）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（ラッパーの会話の中でキーのファイルから読み書きする、マーカーがあると両方のキーがあっても送らない、マーカーが無くキーが無ければコピーがあっても止まる、理由にキーの値と「`command claude`」が無い）→ 通す最小の実装 → 整理。あわせて、環境変数のキーは起動の直後の `REDMINE_URL` と組にし、`REDMINE_URL` を別の接続先へ置き換えたときと起動の直後に `REDMINE_URL` が無いときに使わない、のテストを足す
 
 ### Task 6: キーの登録のコマンドを足す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/tickets/cli.py`、`plugins/ndf/tests/domains/tickets/test_cli.py`
 - **変更内容:** 詳細設計書の「キーの登録のコマンド」。`main` の先頭で `key` を振り分け、`key_main`・`_read_key_input` を足す
 - **満たす受け入れ条件:** 4、5
-- **進め方:** 失敗するテスト（リポジトリの外で `NDF_FACTORY_RUN` があっても `set` が通り、その後に読み書きできる、マーカーのあるプロセスで `set`・`remove` を断る、`--url` を受け付けない）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（リポジトリの外で `NDF_FACTORY_RUN` があっても `set` が通り、その後に読み書きできる、マーカーのあるプロセスで `set`・`remove` を断る、`--url` を受け付けない）→ 通す最小の実装 → 整理。あわせて、`NDF_FACTORY_RUN` のあるプロセスで `set --replace` と `remove` を断り記録に `refused` が残る、`status` が接続先ごとに最後の操作を出す、のテストを足す
 
 ### Task 7: NDF が起動した AI の打つコマンドまでマーカーを届ける
 
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/agents.py`、`plugins/ndf/src/ndf/adapters/claude.py`、`plugins/ndf/contracts/domains/runtimes.json`、`plugins/ndf/src/ndf/domains/settings/delegate_run_cli.py`、`plugins/ndf/tests/adapters/test_agents_run.py`、`plugins/ndf/tests/adapters/test_claude.py`、`plugins/ndf/tests/domains/settings/test_delegate_run_cli.py`
 - **変更内容:** 詳細設計書の「AI の起動」。`marker_args` と表 `runtimes` の列 `child_marker_args` を足し、`claude.py` が `--settings` の JSON へマーカーを入れる。`claude.py` と `delegate_run_cli.py` は設計書の「設計の結果」に無いが、詳細設計書の「AI の起動」が足すと決めているので足す
 - **満たす受け入れ条件:** 11
-- **進め方:** 失敗するテスト（Codex の起動の引数に `shell_environment_policy.set.NDF_AI_CHILD` がある、列の無い行で止まる、Claude Code の `--settings` の JSON がマーカーを持ちリポジトリの設定の `env` で上書きされない、別の `--settings` を渡されると起動しない）→ 通す最小の実装 → 整理。設計書の「未確認のまま残ること」にある Codex のコマンドの環境は、このタスクで NDF が使う版の Codex で確かめ、結果を単位の PR に書く
+- **進め方:** 失敗するテスト（Codex の起動の引数に `shell_environment_policy.set.NDF_AI_CHILD` がある、列の無い行で止まる、Claude Code の `--settings` の JSON がマーカーを持ちリポジトリの設定の `env` で上書きされない、別の `--settings` を渡されると起動しない）→ 通す最小の実装 → 整理。設計書の「未確認のまま残ること」にある Codex のコマンドの環境は、このタスクで NDF が使う版の Codex で確かめ、結果を単位の PR に書く。あわせて、マーカーの合成を `claude.py` の `_launch_once`（権限によらずすべての起動が通る所）に置き、権限が `FULL` でない起動と、従量アカウントの選択で `--settings` がファイルに置き換わった起動でもマーカーが残る、のテストを足す
 
 ### Task 8: 計画の接続先の記録を読み書きする
 
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/redmine_key.py`、`plugins/ndf/tests/adapters/test_redmine_key.py`
 - **変更内容:** 詳細設計書の「計画の接続先の記録」。`plan_store_key`・`plan_lock`・`read_plan_endpoint`・`write_plan_endpoint`・`drop_plan_endpoint`
 - **満たす受け入れ条件:** 3、5
-- **進め方:** 失敗するテスト（グループに読める・持ち主が違う・階層がリンクのときに値を使わない、同じ計画 ID と違うチェックアウト ID で別の保存キーになる、ロックを取った後に実体が違えば取り直す、`drop_plan_endpoint` が記録とロックのファイルを消す）→ 通す最小の実装 → 整理。`plan_lock` のテストは、実際のロックの待ちと子プロセスを使わず、`fcntl.flock` と `os.stat` を差し替えて、同じプロセスの中で取る順序と取り直しの分岐を確かめる
+- **進め方:** 失敗するテスト（グループに読める・持ち主が違う・階層がリンクのときに値を使わない、同じ計画 ID と違うチェックアウト ID で別の保存キーになる、ロックを取った後に実体が違えば取り直す、`drop_plan_endpoint` が記録とロックのファイルを消す）→ 通す最小の実装 → 整理。`plan_lock` のテストは、実際のロックの待ちと子プロセスを使わず、`fcntl.flock` と `os.stat` を差し替えて、同じプロセスの中で取る順序と取り直しの分岐を確かめる。あわせて、保存キーをメインディレクトリの実体の識別から作り、`.ndf/var/checkout-id` を書き換えても保存キーが変わらない、のテストを足す
 
 ### Task 9: 計画の開始・再開と耐久ワークフローの起動で接続先を決める
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/keep.py`、`plugins/ndf/tests/progress/test_plan_keep.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/keep.py`、`plugins/ndf/src/ndf/progress/plan/run.py`（`Where.main_dir`）、`plugins/ndf/src/ndf/progress/command.py`（`prepare_checkout_store`）、`plugins/ndf/tests/progress/test_plan_keep.py`
 - **変更内容:** 詳細設計書の「計画の開始と再開と耐久ワークフローの起動」。`_fix_plan_endpoint`・`_plan_endpoint`・`_drop_finished_endpoint` を足し、`_dispatch`・`_cmd_run`・`_ensure_keeper` と `keep.run` の結果の分類を変える。`_fix_plan_endpoint` は `places.checkout_id` で ID を用意し、ほかは `read_checkout_id` で ID が無ければ記録が無いものとして扱う。記録を消すのは、耐久ワークフローが計画の終わりを処理し終えた後と、見守りプロセスが止まっている間に終わった計画を `_ensure_keeper` が見つけたときである。中止の状態を確定する `_cmd_stop` では消さない。`keep.py` は設計書の「設計の結果」に無いが、詳細設計書が足すと決めているので足す。計画の記録を片付けるコマンドで記録を消す場所は、詳細設計書のとおりこのタスクで探し、あれば足す
 - **満たす受け入れ条件:** 3、12
-- **進め方:** 失敗するテスト（記録のある計画を `REDMINE_URL` の無いシェルから再開できる、別の `REDMINE_URL` で止まる、並べた 2 つの `start`、コミットの前の強制終了（記録だけがあり計画が無い）とコミットの後の強制終了（記録と計画がある）、チェックアウト ID の無い新しいチェックアウト、記録が無いと環境変数のキーがあっても耐久ワークフローを起動せず `--resume` を案内する、完了と中止の後に記録が消え `cancel_failed` では残る、見守りプロセスが止まった間に終わった計画の記録を `_ensure_keeper` が消す、GitHub Issues のリポジトリでは記録しない、`start.json` に `REDMINE_URL` が無い）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（記録のある計画を `REDMINE_URL` の無いシェルから再開できる、別の `REDMINE_URL` で止まる、並べた 2 つの `start`、コミットの前の強制終了（記録だけがあり計画が無い）とコミットの後の強制終了（記録と計画がある）、チェックアウト ID の無い新しいチェックアウト、記録が無いと環境変数のキーがあっても耐久ワークフローを起動せず `--resume` を案内する、完了と中止の後に記録が消え `cancel_failed` では残る、見守りプロセスが止まった間に終わった計画の記録を `_ensure_keeper` が消す、GitHub Issues のリポジトリでは記録しない、`start.json` に `REDMINE_URL` が無い）→ 通す最小の実装 → 整理。あわせて、既存の計画に記録の無い開始はコミットの後に書く（コミットの前の失敗と、同じ名前の別の計画のファイルで断られた開始で記録が残らない）、記録が読めないときは記録を変えずに原因ごとの案内で止まり `--resume` を案内しない、`ndf lanes wait` も記録が無ければ見守りプロセスを起動しない、`_cmd_run` が実際に返す結果 JSON を `keep._read_outcome` に通すと起動し直さない、計画の無い取り残しの記録を次の `ndf lanes start` が消す、のテストを足す
 
 ### Task 10: レーンの起動の値のファイルを読み書きする
 
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/redmine_key.py`、`plugins/ndf/tests/adapters/test_redmine_key.py`
 - **変更内容:** 詳細設計書の「レーンの起動の値」のうち、ファイルの部品（`write_launch_values`・`peek_launch_values`・`bind_launch_name`・`take_launch_values`・`drop_launch_values`・`sweep_launch_values`・`hub_store_key`・`LaunchValues`・`LaunchHandle`・`LAUNCH_IDENT`）
 - **満たす受け入れ条件:** 6
-- **進め方:** 失敗するテスト（`os.rename` が先に移されたと答えると取り出しを断る、公開の前に `LOCK_SH` を取る、要求元か取り出す側が `LOCK_SH` を持つ間は片付けない、取り出しの途中で残った `.taken` を片付ける、別のハブの保存キーのディレクトリに触れない、形の外れた識別子でファイルに触れない、1 件の `OSError` で片付けが止まらない）→ 通す最小の実装 → 整理。競合は、実際のロックの待ちと子プロセスを使わず、`fcntl.flock`・`os.rename`・`os.unlink` を差し替えて、同じプロセスの中で順序と競合に負けたときの分岐を確かめる
+- **進め方:** 失敗するテスト（`os.rename` が先に移されたと答えると取り出しを断る、公開の前に `LOCK_SH` を取る、要求元か取り出す側が `LOCK_SH` を持つ間は片付けない、取り出しの途中で残った `.taken` を片付ける、別のハブの保存キーのディレクトリに触れない、形の外れた識別子でファイルに触れない、1 件の `OSError` で片付けが止まらない）→ 通す最小の実装 → 整理。競合は、実際のロックの待ちと子プロセスを使わず、`fcntl.flock`・`os.rename`・`os.unlink` を差し替えて、同じプロセスの中で順序と競合に負けたときの分岐を確かめる。あわせて、書き手が公開の前に終わった `.tmp`・`.bind.tmp` を片付け、書き込み中（`LOCK_SH` がある）の一時ファイルを残す、のテストを足す
 
 ### Task 11: ハブが起動の値のファイルを照合し、`ndf relay run` が取り出す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/tests/domains/relay/test_relay_redmine_key.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`
 - **変更内容:** 詳細設計書の「レーンの起動の値」のうち、使う側（`hub.py` の `handle`・`spawn`・`restart`・`_launch`・`_launch_matches`・`launch_base_kind`・`_carries_cap`・`submit`・`drain`、`relay/cli.py` の `_run`・`_adopt_launch_values`・`run` のパーサーと `OWN_OPTIONS`）と、新しい 3 つの要求の種別。`drain` は処理の前に要求を `.claimed` へ移して引き受け、最後に `sweep_launch_values` を呼ぶ。`ndf relay ls` も、ハブの排他を待たずに取れたときに `sweep_launch_values` を呼ぶ
 - **満たす受け入れ条件:** 2、6
-- **進め方:** 失敗するテスト（グローバル環境に別の `REDMINE_URL` を持つ tmux のサーバーでもファイルの値で置き換わる、ファイルが無ければ起動の失敗で、理由が期限を待たずに要求元へ返る、対象や世代の食い違いで断る、旧版のハブが断ると書き直す、ハブの `_launch` が組み立てる引数の並びをそのまま `ndf relay` の入口に通すと `--launch-values` が `_run` に届く、名前を省いた `spawn` がハブの割り当てた名前で起動する、計画外の起動で別の計画名の残る tmux のサーバーでも照合が通る、`spawn --replace` の新しい種別が置き換えとして扱われ上限が載る、ハブが引き受けた後の時間切れで要求元が起動の値のファイルを消さない）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（グローバル環境に別の `REDMINE_URL` を持つ tmux のサーバーでもファイルの値で置き換わる、ファイルが無ければ起動の失敗で、理由が期限を待たずに要求元へ返る、対象や世代の食い違いで断る、旧版のハブが断ると書き直す、ハブの `_launch` が組み立てる引数の並びをそのまま `ndf relay` の入口に通すと `--launch-values` が `_run` に届く、名前を省いた `spawn` がハブの割り当てた名前で起動する、計画外の起動で別の計画名の残る tmux のサーバーでも照合が通る、`spawn --replace` の新しい種別が置き換えとして扱われ上限が載る、ハブが引き受けた後の時間切れで要求元が起動の値のファイルを消さない）→ 通す最小の実装 → 整理。あわせて、照合に失敗した要求でハブが起動の値のファイルを消さず要求元が消す、Redmine でない起動先の `restart` も世代が変わっていれば対象を止めない、前のハブが残した `.claimed` を登録簿の `launch_request` で確かめて成功・失敗・結果不明を答える、取り出しの失敗で `wrapper.json` に `state: stopped` と理由が書かれ `_confirm` が期限を待たずに返す、のテストを足す
 
 ### Task 12: 要求元が接続先を決めてレーンへ渡し、tmux の引数と環境から外す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/tests/domains/relay/test_relay_redmine_key.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`（`--plan-store-key`）、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/tests/domains/relay/test_relay_redmine_key.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`
 - **変更内容:** 詳細設計書の「レーンの起動の値」のうち、要求元（`relay/cli.py` の `_hub`・`_launch_endpoint`）と `hub.py` の `spawn_env`（`REDMINE_URL` を外し、`NDF_RELAY_PLAN` を必ず入れる）。環境変数の表の `REDMINE_URL` の行に `tmux_arg: false` を足し、`REDMINE_API_KEY` の行の説明を改め、`env.md` を作り直す
 - **満たす受け入れ条件:** 2、3、6
-- **進め方:** 失敗するテスト（計画のレーンは記録の値、`spawn --cwd` は起動先で Redmine と判定する、処理する側の環境の値を使わない、`new-session` の引数と tmux へ渡す環境に `REDMINE_URL` が無い、GitHub Issues のレーンでは `REDMINE_URL` が消える）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（計画のレーンは記録の値、`spawn --cwd` は起動先で Redmine と判定する、処理する側の環境の値を使わない、`new-session` の引数と tmux へ渡す環境に `REDMINE_URL` が無い、GitHub Issues のレーンでは `REDMINE_URL` が消える）→ 通す最小の実装 → 整理。あわせて、耐久ワークフローが `--plan-store-key` を渡す計画のレーンでは、要求元がリポジトリの識別を求め直さない（差し替えた `command.repo_id` が呼ばれない）、のテストを足す
 
 ### Task 13: 課題管理ツールごとの事情の文書を書き直す
 
