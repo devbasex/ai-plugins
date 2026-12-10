@@ -80,7 +80,7 @@ plugins/ndf/
   - 事後条件: SQLite のとき、別の接続が `BEGIN IMMEDIATE` を持っていても `body` が動く。PostgreSQL のとき、`transaction` と同じ接続・同じ失敗の形（`StoreUnreachable` など）になり、`deadline` は使わない
   - 副作用: SQLite は `deadline`（省けば `time.monotonic() + limits.seconds("progress.busy-timeout")`）を期限として `read_within` を呼ぶ。期限を超えれば `StoreBusy`
 - `read_or_defer`
-  - 事後条件: 読みの期限は `min(clock() + busy-timeout, deadline + busy-timeout)` である。そのため、待ちの期限の前に始めた読みも、コマンドの期限（待ちの期限 + busy-timeout）を越えない。`StoreBusy` を受けたときは、受けた時点の `clock()` で判定する（読み始める前の時刻では判定しない）。`StoreBusy` 以外の例外は何も変えずに外へ出す
+  - 事後条件: 読みの期限は `min(clock() + busy-timeout, deadline + busy-timeout)` である。この期限は、SQLite の接続時の `busy_timeout`（ロックを待つ長さ）と、読み始める前の確かめにだけ使われる。そのため、ロックの待ちは「待ちの期限 + busy-timeout」より先へ延びない。読みの SQL 文の実行は期限で打ち切らないので、読み全体が終わる時刻は保証しない（設計書の決定 2）。`StoreBusy` を受けたときは、受けた時点の `clock()` で判定する（読み始める前の時刻では判定しない）。`StoreBusy` 以外の例外は何も変えずに外へ出す
 
 注: `read` は読み取り専用を接続の設定で強制しない。`read_within` の `READ_ONLY` は `BEGIN`（`DEFERRED`）を選ぶだけで、SQLite の接続は書き込みを拒まず、正常に終われば `body` の書き込みもコミットする。そこで、`body` を読むだけの関数に限ることを `read` の契約にする。5 つの経路の `body` が呼ぶのは、既存の読む関数（`_pid`・`lane.read_view`・`lane.read_plan`・`wait.read_seen`・`store.read_machine`・`progress.run.view`）だけである。書き込みを拒む接続（`PRAGMA query_only`）は採らない。`read_within` の既存の呼び手（`recover.py`・`lane/machine.py`）の振る舞いまで変わるためである。
 
@@ -102,7 +102,7 @@ plugins/ndf/
 | `ndf progress wait`（`progress.run.wait`） | ループの前の `read`（既定の `after` を求める） | `store.read` | `read_or_defer` で包み、`DEFERRED` の間だけ繰り返す |
 | 同上 | ループの後の `read` と `run_view.peek_phase` | `store.read` | それぞれを `read_or_defer` で包み、`DEFERRED` の間だけ繰り返す。`peek_phase` が `None` を返したとき（フェーズの境ではない・待ちが無い）は読めた結果なので、読み直さずにそのまま結果を返す。ループを抜けた時点が待ちの期限の前なら、期限まで吸収する |
 
-繰り返すかどうかは、戻り値が `DEFERRED` かどうか（`is store.DEFERRED`）だけで決める。`None` を読み直しの条件にしない。`DEFERRED` の回は、`sleep(min(interval, max(0, deadline - clock())))` の後に読み直す。待ちの期限を越えて眠らないためである。この扱いで、SQLite の待ちのループの読みがかかる時間の上限は「待ちの上限の秒 + busy-timeout（30 秒）」になる。これまでも、待ちの上限の後に最大 30 秒の読みが 1 回あったので、上限は伸びない。待ちの前に DB を開く処理（`open_store`）と、PostgreSQL の読みは、この上限に含めない（設計書の決定 2）。どちらもこれまでと同じ区切り（開く処理は共有ロックと既定の `busy_timeout`、PostgreSQL は接続の時間切れ）のまま変えない。
+繰り返すかどうかは、戻り値が `DEFERRED` かどうか（`is store.DEFERRED`）だけで決める。`None` を読み直しの条件にしない。`DEFERRED` の回は、`sleep(min(interval, max(0, deadline - clock())))` の後に読み直す。待ちの期限を越えて眠らないためである。この扱いで、SQLite の待ちのループの読みがロックを待つのは「待ちの上限の秒 + busy-timeout（30 秒）」までになる。これまでも、待ちの上限の後に最大 30 秒のロック待ちが 1 回あったので、この長さは伸びない。読みの SQL 文の実行は期限で打ち切らないので、コマンドが終わる時刻の上限ではない（設計書の決定 2）。待ちの前に DB を開く処理（`open_store`）と、PostgreSQL の読みは、読みの期限の対象に含めない（設計書の決定 2）。どちらもこれまでと同じ区切り（開く処理は共有ロックと既定の `busy_timeout`、PostgreSQL は接続の時間切れ）のまま変えない。
 
 `_cmd_wait` の後に `_ensure_keeper` を打たないのは、待ちの最後の読みが既に `keep.ensure` を通していて、その結果を `seen.keeper` と警告（`KEEPER_DOWN`）として返すからである。これまでは、同じ確かめのために DB をもう 1 回開いて読み、この読みが混雑すると、待ちで得た知らせを返せずに終了コード 75 で終わっていた。
 
@@ -140,7 +140,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `read` | SQLite で、別の接続が `BEGIN IMMEDIATE` を持ったまま `body` の結果が返る。PostgreSQL の `Store` では `transaction` を通る（接続の関数を差し替える） | 期限を省くと `progress.busy-timeout`、渡すとその値 | PostgreSQL で接続の時間切れを起こすと `StoreUnreachable`（`store_busy` にならない） |
-| `read_or_defer` | 例外が無ければ戻り値。`call` が `None` を返せば `None` が返り、`DEFERRED` にならない | 読み始めは期限の前で、`StoreBusy` を受けた時点が期限の後なら外へ出る（差し替えた `clock` を `call` の中で進める）。読みの期限が `deadline + busy-timeout` を越えない | `StoreBusy` 以外の例外は期限の前後の両方で外へ出る |
+| `read_or_defer` | 例外が無ければ戻り値。`call` が `None` を返せば `None` が返り、`DEFERRED` にならない | 読み始めは期限の前で、`StoreBusy` を受けた時点が期限の後なら外へ出る（差し替えた `clock` を `call` の中で進める）。`call` に渡す読みの期限が `deadline + busy-timeout` を越えない（渡した値を記録して確かめる。SQL 文の打ち切りは確かめない） | `StoreBusy` 以外の例外は期限の前後の両方で外へ出る |
 | `wait`（plan） | 1 回目の読みが `StoreBusy`・2 回目で待つ先が解け、通常の結果が返る | 受けた時点が期限の後の `StoreBusy` なら `store_busy` で終わる。`StoreBusy` の回は `keeper_step` に渡さない。眠る秒は期限までの残りを越えない | — |
 | `wait`（run） | ループの前の `read`、ループの後の `read`、`peek_phase` のそれぞれで 1 回の `StoreBusy` を吸収して通常の結果が返る。フェーズの境ではない・待ちが無いために `peek_phase` が `None` を返すときは、`peek_phase` を 1 回だけ呼んで結果を返す（差し替えた `peek_phase` の呼び出し回数と `sleep` が呼ばれないことで確かめ、本物の時間は待たない） | `timeout` が 0 のときは吸収しない | — |
 | `_ensure_keeper` | `ndf lanes wait` の後に DB を開かない（`open_store` が呼ばれない）。待ちの最後の読みで見守りプロセスが居なければ、警告 `KEEPER_DOWN` が結果に載る | — | — |
