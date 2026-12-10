@@ -7,6 +7,7 @@ import subprocess
 
 import pytest
 
+from ndf.contracts import result
 from ndf.progress import lane, model, plan, store
 from ndf.progress.lane import launch
 from ndf.progress.plan import deliver
@@ -431,6 +432,25 @@ def test_close_delivered_keeps_a_request_given_back_after_a_partial_receipt_open
     assert (closed, before, after) == (False, False, True)
 
 
+def test_close_delivered_keeps_a_given_back_request_open_across_a_whole_resume_for_another_question(opened):
+    # 予約から戻した回答は、同じ行の別の質問の返送で打たれた行全体の再開では閉じず、次の予約の受領で閉じる
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        sid, first, second = _two_answered(conn, pid)
+        _reserve(conn, pid, "K", [first, second])
+        lane.record_resumed(conn, sid, "conductor", "K", [first])
+        _reserve(conn, pid, "K", [second], kind="standby_returned", cause="partial")
+        other = _question(conn, pid)
+        _answer(conn, pid, other, "C 案", "三つ目")
+        lane.record_resumed(conn, sid, "conductor")
+        whole = (deliver.close_delivered(conn, pid, other), deliver.close_delivered(conn, pid, second))
+        _reserve(conn, pid, "K2", [second])
+        lane.record_resumed(conn, sid, "conductor", "K2", [second])
+        after = deliver.close_delivered(conn, pid, second)
+    assert whole == (True, False)
+    assert after is True
+
+
 def test_close_delivered_reads_a_reserved_request_on_the_row_of_the_reservation_not_by_the_delivery(opened):
     # 作業を特定できない回答を渡した後に予約が覆ったら、渡した記録では閉じず、予約の行の受領を待つ
     pid = _planned(opened)
@@ -461,11 +481,34 @@ def test_close_delivered_does_not_take_a_resumed_of_a_reservation_as_the_receipt
     assert (outside, whole) == (False, True)
 
 
+def test_a_resumed_of_a_reservation_keeps_the_row_awaiting_an_answer_outside_it(opened):
+    # 予約に載せた回答だけの受領では、予約の外の回答を待つ行のまま（再起動の判断が回答の後の再開経路を選べる）
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        sid, first, second = _two_answered(conn, pid)
+        _reserve(conn, pid, "K", [first])
+        lane.record_resumed(conn, sid, "conductor", "K", [first])
+        outside = _row(conn, pid).awaiting_next
+        lane.record_resumed(conn, sid, "conductor", "K2", [second])
+        both = _row(conn, pid).awaiting_next
+    assert (outside, both) == (True, False)
+
+
 # --- to_wrapper の結果の分け方と withdraw（#5151 の決定 2・8）------------------------------------------------
 
 
-def _stopped(kind, **extra):
-    return json.dumps({"status": "stopped", "summary": "s", "cause": {"kind": kind}, **extra})
+# `ndf relay answer` の結果は共通の結果生成関数で組む（`attempt`・`withdraw` は `items` の要素の欄で運ぶ）。停止理由の種類
+# `pending`・`cache_expired`・`unsupported` を表へ足すのは relay の CLI の側なので、`cause` は `result.result` へ直に渡す
+_RELAY = "relay"
+
+
+def _stopped(kind, **item):
+    cause = {"kind": kind, "detail": "s"}
+    return json.dumps(result.result(_RELAY, result.STOPPED, "s", items=[item] if item else None, cause=cause))
+
+
+def _withdrawn(outcome):
+    return json.dumps(result.result(_RELAY, result.OK, "s", items=[{"withdraw": outcome}]))
 
 
 def test_to_wrapper_with_require_cache_passes_the_flag():
@@ -491,7 +534,7 @@ def test_to_wrapper_returns_a_result_past_its_wait_as_pending_with_the_attempt()
 
 @pytest.mark.parametrize("outcome", ["withdrawn", "taken", "settled", "busy"])
 def test_withdraw_passes_the_attempt_to_the_wrapper_and_reads_the_outcome(outcome):
-    run = _Runner(stdout=json.dumps({"status": "ok", "summary": "s", "withdraw": outcome}))
+    run = _Runner(stdout=_withdrawn(outcome))
     assert deliver.withdraw_attempt(_WRAPPER, "t-1", "at1", run) == outcome
     ((argv, _),) = run.calls
     assert argv[1:] == ["relay", "answer", launch.wrapper_name(REPO, "p", "a"), "--tool-use-id", "t-1", "--withdraw", "at1"]
@@ -503,7 +546,7 @@ def test_withdraw_passes_the_attempt_to_the_wrapper_and_reads_the_outcome(outcom
         _Runner(raises=subprocess.TimeoutExpired(["ndf"], 1)),
         _Runner(raises=OSError("打てない")),
         _Runner(stdout="JSON でない行"),
-        _Runner(stdout=json.dumps({"status": "ok", "summary": "s", "withdraw": "知らない値"})),
+        _Runner(stdout=_withdrawn("知らない値")),
     ],
 )
 def test_withdraw_reads_an_unreadable_result_as_busy(run):

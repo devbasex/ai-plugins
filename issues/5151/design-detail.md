@@ -138,9 +138,10 @@ contracts/
 | `PlanView.standby_tries` | `src/ndf/progress/lane/types.py` | 変更 | `dict[tuple[str, str], tuple[int, str, Optional[str]]]`（鍵は レーン・予約の `act`、値は 事象の番号・`outcome`・`attempt`） | 予約の手ごとの最後の `standby_tried`。照合が「予約の後に打った試行」を事象の番号で見分けるために使う |
 | `LaneRow.resumed_acts` | `src/ndf/progress/lane/types.py` | 変更 | `tuple[tuple[str, tuple[str, ...]], ...]` | `act` を持つ `row_resumed` の（手のキー, 受け取った承認のキー）の並び |
 | `LaneRow.resumed_whole_seq` | `src/ndf/progress/lane/types.py` | 変更 | `int`（既定 0） | `act` を持たない `row_resumed`（行全体の再開）の最後の番号。`resumed_seq` は予約を指定した再開でも進むので、予約に覆われない回答を受け取ったかはこの番号で比べる。予約を指定した再開は、予約に載せた回答だけを受け取った記録だからである |
+| `LaneRow.unreceived` | `src/ndf/progress/lane/types.py` | 新設 | `tuple[Optional[str], ...]`（既定は空） | 行に載った回答（`row_answered`）のうち、まだ受け取っていない回答のリクエストのキーを載った順に持つ（キーの無い回答は None）。`LaneRow.awaiting_next`（回答の後の再開を待つ行か）は、`resumed_seq` との比較ではなく、これが空でないかで判定する。予約を指定した再開でも `resumed_seq` は進むので、番号で比べると、予約の外の回答を受け取る前に回答待ちが解けたことになり、会話が消えたときに再起動の判断が回答の後の再開経路を選ばないためである |
 | `_fold_standby` | `src/ndf/progress/lane/fold.py` | 新設 | `(view: PlanView, ev: model.Event) -> PlanView` | `standby_left`・`standby_returned` の `covers` のキーごとに `standby_marks` を上書きする |
 | `_fold_tried` | `src/ndf/progress/lane/fold.py` | 新設 | `(view: PlanView, ev: model.Event) -> PlanView` | `standby_tried` で `standby_tries` の（レーン, `act`）を上書きする |
-| `_row_from` | `src/ndf/progress/lane/fold.py` | 変更 | 変えない | `row_resumed` の中身に `act` があれば `resumed_acts` へ足す。中身の無い今の `row_resumed` は今のまま `resumed_seq` を進め、`resumed_whole_seq` も同じ番号へ進める |
+| `_row_from` | `src/ndf/progress/lane/fold.py` | 変更 | 変えない | `row_resumed` の中身に `act` があれば `resumed_acts` へ足し、`unreceived` から `answered` のキーだけを外す。中身の無い今の `row_resumed` は今のまま `resumed_seq` を進め、`resumed_whole_seq` も同じ番号へ進め、`unreceived` を空にする。`row_answered` は中身の `answer.request` のキーを `unreceived` へ足す |
 
 同じキーに `standby_left` が続いても、辞書の上書きなので 1 つに畳まれる（入出力のコントラクトの「同じキーに `standby_left` が続いても 1 回と畳む」）。
 
@@ -344,7 +345,7 @@ contracts/
 | --- | --- | --- | --- | --- | --- | --- |
 | `leave_standby` | 上限で待つ | `admitted` の待ち | `admitted` の返り | `{"ok": False, "waiting": ...}` を返す。判断は失敗に数えず、その周の行を始める手と割り当てを止める | `machine_wait` | 次の周で打ち直す |
 | `_reserve` | 書けない | 計画が止まった・待ちが解けていない・覆うキーが既に覆われた | 同じトランザクションの読み直し | 打たずに `{"ok": False, "stale": True}` を返す（失敗に数えない） | 無し | 次の周の写しで決め直す |
-| `_send_leave` | 返送が確定して入らない: `cache-expired`・`no_question`・`unsupported`・`withdrawn`・`not_entered`（ラッパーが書いた失敗の結果。待ち時間切れは含まない） | キャッシュの失効・質問が閉じた・ラッパーが `require_cache` に対応しない・入力できなかった・取り下げた | `ndf relay answer` の結果 | 同じ予約のまま続きの起動へ進む（決定 2・8）。どれも、ラッパーがこの試行の回答を後から入れることは無い | 無し | — |
+| `_send_leave` | 返送が確定して入らない: `to_wrapper` の返りの `settled` が真（`ndf relay answer` が返した原因が `cache_expired`・`no_question`・`unsupported`・`not_entered`）か、`withdraw_attempt` の返りが `withdrawn`。待ち時間切れ（原因 `pending`）は含まない | キャッシュの失効・質問が閉じた・ラッパーが `require_cache` に対応しない・入力できなかった・取り下げた | `ndf relay answer` の結果 | 同じ予約のまま続きの起動へ進む（決定 2・8）。どれも、ラッパーがこの試行の回答を後から入れることは無い | 無し | — |
 | `_send_leave` | 返送の結果が未確定: `pending` | 結果の待ち時間を過ぎた（ラッパーが処理していない・遅い・旧い版） | `ndf relay answer` の結果 | 続きの起動へ進む前に、同じ試行の要求を取り下げる（`ndf relay answer --withdraw <attempt>`。`relay/signals.py` の `withdraw_answer`）。取り下げは `deliver.withdraw_attempt` で打つ。取り下げられた（`withdrawn`）なら上の行と同じく続きの起動へ進む。ラッパーが既に要求を取っていた（`taken`）か、既に結果がある（`settled`）か、取り下げたかを確かめられない（`busy`）ときは、続きの起動へ進まない。予約を残して `in-flight` の待ちを返し、次の周の照合でこの試行の結果を読む。`busy` を「入らない」とみなして起動すると、後から回答が入った会話を置き換えるおそれがあるためである | 無し | 次の周で照合する |
 | `_send_leave` | 続きの起動が `no-seat` | 登録簿に席が無い | `launch.replace` の返り | `_retry_without_seat` を、受け取った `counted` 付きで打つ（同じ排他の中で、許可も数え上げも呼び直さない） | 無し | — |
 | `_send_leave` | 続きの起動の失敗 | ハブの断り・ラッパーの起動の失敗 | `launch.replace` の返り | 失敗を返し、判断が `_fail` で数える。その試行が最後（残りの試行が 1 回）か `final` なら `_return_reservation`（受領していないキーだけを戻す） | 尽きたら、`route` が `deliver` の手は `delivery_failed`、`launch` の手は `launch_failed` の知らせ（`_leave_limit`） | 知らせを閉じると、戻したキーで、もう一度許可を通して打ち直す |
@@ -524,9 +525,9 @@ contracts/
 | --- | --- | --- | --- | --- |
 | `leave_line` | `src/ndf/progress/plan/deliver.py` | 新設 | `(plan: str, requests: Sequence[lane.Request], row: lane.LaneRow, loop: Optional[str], act: str, takeover: bool) -> str` | 覆った回答の部分を計画の並びの順に並べ、末尾で 1 回だけ `resume_commands(..., act, answered)` の再開と工程の続行を指示する 1 行 |
 | `answer_line` | `src/ndf/progress/plan/deliver.py` | 変更 | `(plan, request, row, loop, takeover=False, act: Optional[str] = None) -> str` | `act` があれば `row resumed` に `--act` と `--answered <そのリクエスト>` を載せる |
-| `to_wrapper` | `src/ndf/progress/plan/deliver.py` | 変更 | `(wrapper: str, tool_use_id: str, line: str, run=None, require_cache: bool = False) -> dict[str, Any]`（`wrapper` はレーンのラッパーの名前で、呼び手が `launch.wrapper_name(repo, plan, lane_name)` で組む） | `require_cache` なら `--require-cache` を付ける。結果を、確定して入らない（`{"ok": False, "settled": True, "cause": ...}`。原因は `cache_expired`・`unsupported`・`no_question`・`not_entered`）と、未確定（`{"ok": False, "pending": True, "attempt": ...}`）に分けて返す |
-| `withdraw_attempt` | `src/ndf/progress/plan/deliver.py` | 新設 | `(wrapper: str, tool_use_id: str, attempt: str, run=None) -> Literal["withdrawn", "taken", "settled", "busy"]` | `ndf relay answer --withdraw <attempt>` を打つ。`withdrawn` は要求を消せた（この試行は入らない）、`taken` はラッパーが既に要求を取った（結果を待つ）、`settled` は既に結果がある、`busy` はラッパーの排他を取れなかったか、結果を読めなかった（取り下げたか分からない）。`withdrawn` のときだけ、呼び手は試行が入らないとみなしてよい。ほかの 3 つは結果が未確定なので、呼び手は予約を残し、次の周の照合でこの試行の結果を確かめる |
-| `_received` | `src/ndf/progress/plan/deliver.py` | 変更 | `(view: lane.PlanView, request: lane.Request, rows: list[lane.LaneRow]) -> tuple[str, bool]` | 回答を載せた作業のキーと、受け取ったかを返す。予約に覆われたリクエスト（`waits.covering`）は、予約の行を作業とし、`waits.acted(行, 予約, キー)` が真のときだけ受け取ったとする。覆われていないリクエストは、今の作業の引き方で行を引き、行全体の再開の番号（`resumed_whole_seq`）が回答の番号以上かで比べる。予約を指定した再開は数えない |
+| `to_wrapper` | `src/ndf/progress/plan/deliver.py` | 変更 | `(wrapper: str, tool_use_id: str, line: str, run=None, require_cache: bool = False) -> dict[str, Any]`（`wrapper` はレーンのラッパーの名前で、呼び手が `launch.wrapper_name(repo, plan, lane_name)` で組む） | `require_cache` なら `--require-cache` を付ける。結果を、確定して入らない（`{"ok": False, "settled": True, "cause": ...}`。原因は `cache_expired`・`unsupported`・`no_question`・`not_entered`）と、未確定（`{"ok": False, "pending": True, "attempt": ...}`）に分けて返す。`attempt` は、`ndf relay answer` の結果の `items` の要素の欄 `attempt` から読む（下の `_answer` の行） |
+| `withdraw_attempt` | `src/ndf/progress/plan/deliver.py` | 新設 | `(wrapper: str, tool_use_id: str, attempt: str, run=None) -> Literal["withdrawn", "taken", "settled", "busy"]` | `ndf relay answer --withdraw <attempt>` を打ち、結果の `items` の要素の欄 `withdraw` を読む（下の `_answer` の行）。`withdrawn` は要求を消せた（この試行は入らない）、`taken` はラッパーが既に要求を取った（結果を待つ）、`settled` は既に結果がある、`busy` はラッパーの排他を取れなかったか、結果を読めなかった（取り下げたか分からない）。`withdrawn` のときだけ、呼び手は試行が入らないとみなしてよい。ほかの 3 つは結果が未確定なので、呼び手は予約を残し、次の周の照合でこの試行の結果を確かめる |
+| `_received` | `src/ndf/progress/plan/deliver.py` | 変更 | `(view: lane.PlanView, request: lane.Request, rows: list[lane.LaneRow]) -> tuple[str, bool]` | 回答を載せた作業のキーと、受け取ったかを返す。予約に覆われたリクエスト（`waits.covering`）は、予約の行を作業とし、`waits.acted(行, 予約, キー)` が真のときだけ受け取ったとする。予約から待ちに戻されたリクエスト（そのキーの最後の記録が `standby_returned`）は、次の予約がそのキーの受領を記録するまで受け取っていないとする。戻した後に同じ行の別の質問の返送で打たれた行全体の再開で、戻した回答まで閉じないためである。どちらでもないリクエストは、今の作業の引き方で行を引き、行全体の再開の番号（`resumed_whole_seq`）が回答の番号以上かで比べる。予約を指定した再開は数えない |
 | `close_delivered` | `src/ndf/progress/plan/deliver.py` | 変更 | 変えない | `_received` が真のときだけ閉じる。回答を渡した記録だけで閉じるのは、予約に覆われず、作業も特定できない回答に限る |
 
 ### 異常系の処理
@@ -569,7 +570,7 @@ contracts/
 | `write_answer` | `src/ndf/domains/relay/signals.py` | 変更 | `(directory, tool_use_id, line, wait, attempt: str, require_cache: bool = False) -> str` | 要求に `attempt`・`require_cache` を載せる。前の試行の結果が `entered` 以外なら同じ排他の中で消す |
 | `write_answer_result` | `src/ndf/domains/relay/signals.py` | 変更 | `(directory, tool_use_id, result, detail="", attempt: Optional[str] = None) -> bool` | 結果に `attempt` を書く |
 | `read_answer_signal`・`read_answer_result` | `src/ndf/domains/relay/signals.py` | 変更 | 変えない | `attempt`・`require_cache` を返りに含める。`ANSWER_RESULTS` に `cache-expired` を足す |
-| `_answer` | `src/ndf/domains/relay/cli.py` | 変更 | 変えない | 試行ごとに `attempt` を作り、`--require-cache` を要求へ渡し、`cache-expired` を結果の原因 `cache_expired` で返す。`--require-cache` のときは、要求を書く前に `wrapper.json` の `answer_features` を読み、`require_cache` が無いか読めなければ要求を書かずに原因 `unsupported` で返す。結果の待ち時間を過ぎたら原因 `pending` と `attempt` を返す。`--withdraw <attempt>` なら `withdraw_answer` の結果を返す |
+| `_answer` | `src/ndf/domains/relay/cli.py` | 変更 | 変えない | 試行ごとに `attempt` を作り、`--require-cache` を要求へ渡し、`cache-expired` を結果の原因 `cache_expired` で返す。`--require-cache` のときは、要求を書く前に `wrapper.json` の `answer_features` を読み、`require_cache` が無いか読めなければ要求を書かずに原因 `unsupported` で返す。結果の待ち時間を過ぎたら原因 `pending` と `attempt` を返す。`--withdraw <attempt>` なら `withdraw_answer` の結果を返す。`attempt` と取り下げの結果は、結果のトップレベルではなく `items` の要素の欄（`{"attempt": ...}`・`{"withdraw": ...}`）に載せる。共通の結果生成関数（`ndf.contracts.result.result`）はトップレベルに知らない項目を受け付けず、`outputs` は語彙を閉じているが、`items` の要素は欄を閉じていないので、結果の契約を変えずに運べるためである。停止理由の表には `pending`・`cache_expired`・`unsupported` を足す |
 | `_wait_result` | `src/ndf/domains/relay/cli.py` | 変更 | `(directory, tool_use_id, attempt: str, deadline) -> Optional[dict[str, Any]]` | 自分の `attempt` を持つ結果だけを今回の結果として読む |
 
 - `reusable`
@@ -588,7 +589,7 @@ contracts/
 | `_cache_alive` | 会話の記録の場所が無い | 子の起動の記録が無い | `self._transcript(sec)` | 偽（失効とみなす） | 無し | — |
 | `_on_answer` | 失効 | 上の判定 | `_stop_for_answer` の `expired` | 子を止めず、質問を閉じず、`answer.json` を消して `cache-expired` を書く | `ndf relay answer` が `stopped`（原因 `cache_expired`）・終了コード 1 | 起動の手が同じ予約で続きの起動を打つ |
 | `_on_answer` | 質問の排他を取れない | hook が持つ | `_stop_for_answer` の `held` | 今のとおり要求を残し、次の見回りで止める直前にもう一度判定する | 無し | — |
-| `_wait_result` | 自分の `attempt` の結果が来ない | ラッパーが処理していない・遅い | 締め切り | これまでは `not_entered` を返していたが、この設計では未確定の `pending` を返す。ラッパーが書いた `not_entered`（確定した失敗）と区別する | `stopped`（原因 `pending`、`attempt` 付き） | `--withdraw <attempt>` で取り下げてから打ち直す。`taken` なら結果を待つ |
+| `_wait_result` | 自分の `attempt` の結果が来ない | ラッパーが処理していない・遅い | 締め切り | これまでは `not_entered` を返していたが、この設計では未確定の `pending` を返す。ラッパーが書いた `not_entered`（確定した失敗）と区別する | `stopped`（原因 `pending`、`items` の要素に `attempt`） | `--withdraw <attempt>` で取り下げてから打ち直す。`taken` なら結果を待つ |
 
 ### 内部のデータと定数
 

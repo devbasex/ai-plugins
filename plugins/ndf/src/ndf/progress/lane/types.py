@@ -366,6 +366,9 @@ class LaneRow:
     # 行全体の再開（`act` を持たない `row_resumed`）の最後の番号。`resumed_seq` は予約を指定した再開でも進むので、予約に覆われない
     # 回答の受領はこちらで比べる（#5151。予約の外の回答を、予約を指定した受領で受け取ったことにしない）
     resumed_whole_seq: int = 0
+    # 載った回答（`row_answered`）のうち、まだ受け取っていない回答のリクエストのキー（キーの無い回答は None）を載った順に持つ。
+    # 行全体の再開ですべて外れ、予約を指定した再開では `answered` のキーだけが外れる（#5151。予約の外の回答を受け取ったことにしない）
+    unreceived: tuple[Optional[str], ...] = ()
 
     @property
     def implementing(self) -> bool:
@@ -404,8 +407,9 @@ class LaneRow:
 
     @property
     def awaiting_next(self) -> bool:
-        """回答が載った後に conductor がまだ `ndf progress next` を打っていない実行中の行か。"""
-        return self.state == RUNNING and self.answered_seq > self.resumed_seq
+        """回答が載った後に conductor がまだ `ndf progress next` を打っていない実行中の行か。予約を指定した再開は、その `answered` に
+        載せた回答だけを受け取った記録なので、ほかの回答が残れば真のまま（`unreceived`。#5151）。"""
+        return self.state == RUNNING and bool(self.unreceived)
 
     def stalled(self, now: datetime, grace_seconds: float) -> bool:
         """回答の後の next 待ちのまま、回答が載ってから猶予の秒以上たったか（載った時刻が無ければ 0 秒とみなす）。"""

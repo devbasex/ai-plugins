@@ -4,7 +4,8 @@
 - レーンが受け取ったかは、レーンの作業の行全体の再開（`act` を持たない `row_resumed`）の番号が回答の `row_answered` の番号以上か。
   予約を指定した再開は、予約に載せた回答だけの受領なので数えない（#5151）。待機を出る手の予約に覆われたリクエスト（`waits.covering`）は、
   予約の行で、予約の `act` を持ち `answered` にそのキーを含む `row_resumed`（`waits.acted`）だけで受け取ったとみなす
-  （#5151 の決定 4。一部の承認だけを受け取った再開で、残りを閉じない）
+  （#5151 の決定 4。一部の承認だけを受け取った再開で、残りを閉じない）。予約から待ちに戻されたリクエスト（最後の記録が
+  `standby_returned`）は、次の予約がそのキーの受領を記録するまで受け取っていないとする
 - リクエストは受け取った記録の後に閉じる（I1）。予約に覆われず、レーンの作業も特定できなかった回答だけは、渡した記録で閉じる
 
 耐久ワークフロー（`run.deliver`）が使い、ここでは手を選ばない。
@@ -55,11 +56,17 @@ def _received(view: lane.PlanView, request: lane.Request, rows: list[lane.LaneRo
     """回答を載せたレーンの作業のキー（特定できなければ空の文字列）と、レーンが回答を受け取ったか。
 
     予約に覆われたリクエストは、予約の行（`StandbyMark.row`）を作業とし、`waits.acted` が真のときだけ受け取ったとする。
-    覆われていないリクエストは、行全体の再開の番号（`LaneRow.resumed_whole_seq`）が回答の番号以上かで比べる。"""
-    mark = lane.waits.covering(view, str(request.lane), Wait(APPROVAL_WAIT, request.key))
+    予約から待ちに戻されたリクエスト（そのキーの最後の記録が `standby_returned`）は、次の予約がそのキーの受領を記録するまで
+    受け取っていないとする。戻した後に別の回答のために打たれた行全体の再開で、戻した回答まで受け取ったことにしないためである。
+    どちらでもないリクエストは、行全体の再開の番号（`LaneRow.resumed_whole_seq`）が回答の番号以上かで比べる。"""
+    wait = Wait(APPROVAL_WAIT, request.key)
+    mark = lane.waits.covering(view, str(request.lane), wait)
     if mark is not None:
         row = next((r for r in rows if r.key == mark.row), None)
         return mark.row, row is not None and lane.waits.acted(row, mark, request.key)
+    returned = view.standby_marks.get((str(request.lane), wait.reason, wait.key))
+    if returned is not None:
+        return returned.row, False
     row = _row_of(request, rows)
     if row is None:
         return "", False
@@ -173,12 +180,20 @@ def _relay_answer(wrapper: str, tool_use_id: str, extra: Sequence[str], run: Opt
     return out, ""
 
 
+def _item_value(out: Mapping[str, Any], key: str) -> Any:
+    """結果の `items` の要素のうち、最初に `key` を持つ要素のその値（無ければ None）。`ndf relay answer` は、試行の ID（`attempt`）と
+    取り下げの結果（`withdraw`）を `items` の要素の欄で返す（#5151。`items` の要素は欄を閉じないので、結果の契約を変えずに運べる）。"""
+    items = out.get("items")
+    found = (i[key] for i in items if isinstance(i, dict) and key in i) if isinstance(items, list) else iter(())
+    return next(found, None)
+
+
 def to_wrapper(wrapper: str, tool_use_id: str, line: str, run: Optional[Any] = None, require_cache: bool = False) -> dict[str, Any]:
     """`ndf relay answer` を打ち、`{"ok": 真偽, "detail": 文}` を返す。`ok` はラッパーが回答の 1 行を会話へ入力したときだけ真。
 
     `require_cache` なら `--require-cache` を付ける（#5151 の決定 2）。入らなかった結果は 2 つに分ける。確定して入らない
     （原因が `cache_expired`・`unsupported`・`no_question`・`not_entered`）なら `settled` と `cause` を、結果の待ち時間を過ぎた未確定（原因 `pending`）なら `pending` と
-    `attempt` を足す。呼び手は未確定の試行を `withdraw_attempt` で取り下げてから次の手を決める。
+    `attempt`（結果の `items` の要素の欄）を足す。呼び手は未確定の試行を `withdraw_attempt` で取り下げてから次の手を決める。
     """
     out, unreadable = _relay_answer(wrapper, tool_use_id, ["--line", line, *(["--require-cache"] if require_cache else [])], run)
     if out is None:
@@ -191,7 +206,7 @@ def to_wrapper(wrapper: str, tool_use_id: str, line: str, run: Optional[Any] = N
     if kind in ("cache_expired", "unsupported", "no_question", "not_entered"):
         got.update(settled=True, cause=kind)
     elif kind == "pending":
-        got.update(pending=True, attempt=out.get("attempt"))
+        got.update(pending=True, attempt=_item_value(out, "attempt"))
     return got
 
 
@@ -199,11 +214,11 @@ def withdraw_attempt(wrapper: str, tool_use_id: str, attempt: str, run: Optional
     """未確定の試行 `attempt` の回答の要求を取り下げる（`ndf relay answer --withdraw <attempt>`。#5151 の決定 8）。
 
     `withdrawn` は要求を消せた（この試行は入らない）、`taken` はラッパーが既に要求を取った（結果を待つ）、`settled` は既に結果がある、
-    `busy` はラッパーの排他を取れなかった。結果を読めないときも、取り下げたと確かめられないので `busy` を返す（次の周で確かめ直す）。
+    `busy` はラッパーの排他を取れなかった。結果は `items` の要素の欄 `withdraw` で受け取る。結果を読めないときも、取り下げたと確かめられないので `busy` を返す（次の周で確かめ直す）。
     試行が入らないとみなしてよいのは `withdrawn` だけで、ほかの 3 つでは呼び手は予約を残し、次の周でこの試行の結果を確かめる。
     """
     out, _ = _relay_answer(wrapper, tool_use_id, ["--withdraw", attempt], run)
-    got = out.get("withdraw") if out is not None else None
+    got = _item_value(out, "withdraw") if out is not None else None
     return got if isinstance(got, str) and got in ("withdrawn", "taken", "settled", "busy") else "busy"  # type: ignore[return-value]
 
 
