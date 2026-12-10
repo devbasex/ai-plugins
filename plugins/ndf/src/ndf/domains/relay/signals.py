@@ -13,7 +13,7 @@
 | `cache-log.jsonl` | 同上 | 起床の記録（待ちの始まりと終わり・起床・その結果・やめた理由）。`ndf relay cache report` が集計する（#4068） |
 | `answer.json` | `ndf relay answer` | 開いている質問の ID と回答の 1 行。ラッパーが子を止め、同じ会話をその 1 行で続ける（#4304） |
 | `answer-result.json` | 中継のラッパー | 回答の結果（`entered`・`failed`・`cache-expired`）。`ndf relay answer` が読んで成否を返す（#4304） |
-| `answer-withdrawn.json` | `ndf relay answer --withdraw` | 要求を取り下げた試行の ID（同じ質問の分だけ）。次の試行の要求を書いても消えず、同じ取り下げをもう一度実行しても `withdrawn` を返す（#5151） |
+| `answer-withdrawn.json` | `ndf relay answer --withdraw` | 要求を取り下げた質問と試行の ID の組。次の試行や別の質問の取り下げでも消えず、同じ取り下げをもう一度実行しても `withdrawn` を返す。ラッパーは記録のある試行を入力しない（#5151） |
 | `denials-<起動の ID>.json` | PreToolUse の hook（`ask-forward`） | レーンで拒否した質問の、理由ごとの回数と区分の無い質問の通算。通した質問と `ndf relay denials-reset` が戻す（#4304） |
 | `denied.json` | 同上 | 拒否が上限を越えた質問と理由。ラッパーが読んで子を止める（#4304） |
 
@@ -526,21 +526,25 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
 def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float) -> str:
     """同じ試行の要求を取り下げる。排他（ラッパーが子を止める排他と同じ）の中で決める。
 
-    要求が残っていれば、同じ排他の中でその試行の ID を `answer-withdrawn.json` に記録してから要求を消し、`withdrawn` を返す
-    （ラッパーはこの試行を入れない）。記録は回答の結果のファイルと分けてあり、次の試行の要求を書いても消えないので、同じ試行の
-    取り下げをもう一度実行しても `withdrawn` を返す。要求が無く同じ試行の結果があれば `settled`、どちらも無ければラッパーが
-    要求を取った後なので `taken`（結果を待つ）。排他を `wait` 秒までに取れなければ `busy`。記録できなければ要求を消さずに `busy`。
+    要求が残っていれば、同じ排他の中で質問と試行の ID の組を `answer-withdrawn.json` に記録してから要求を消し、`withdrawn` を返す。
+    記録は回答の結果のファイルと分け、質問ごとに上書きせずに足していく。次の試行や別の質問の取り下げの後でも、同じ取り下げを
+    もう一度実行すれば `withdrawn` を返す。記録の後に要求を消せずに終わっていれば、もう一度実行したときに消し直す（ラッパーも
+    記録のある試行を入力しない）。要求が無く同じ試行の結果があれば `settled`、どちらも無ければラッパーが要求を取った後なので
+    `taken`（結果を待つ）。排他を `wait` 秒までに取れなければ `busy`。記録できなければ要求を消さずに `busy`。
     """
     with held(directory / STOP_LOCK, wait) as got:
         if not got:
             return "busy"
-        drawn = _withdrawn_attempts(directory, tool_use_id)
-        if attempt in drawn:
-            return "withdrawn"
         asked = read_answer_signal(directory)
-        if asked is not None and asked["tool_use_id"] == tool_use_id and asked.get("attempt") == attempt:
+        mine = asked is not None and asked["tool_use_id"] == tool_use_id and asked.get("attempt") == attempt
+        if answer_withdrawn(directory, tool_use_id, attempt):
+            if mine:
+                drop(directory, ANSWER_FILE)
+            return "withdrawn"
+        if mine:
             try:
-                replace_json(directory / ANSWER_WITHDRAWN_FILE, {"tool_use_id": tool_use_id, "attempts": [*drawn, attempt]})
+                drawn = _withdrawn_pairs(directory)
+                replace_json(directory / ANSWER_WITHDRAWN_FILE, {"withdrawn": [*drawn, {"tool_use_id": tool_use_id, "attempt": attempt}]})
             except OSError:  # noqa: NDF401 ファイル: 記録できなければ要求を残し、取り下げを確定しない
                 return "busy"
             drop(directory, ANSWER_FILE)
@@ -551,11 +555,23 @@ def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float
         return "taken"
 
 
-def _withdrawn_attempts(directory: Path, tool_use_id: str) -> list[str]:
-    """`answer-withdrawn.json` の、質問 `tool_use_id` で取り下げた試行の ID。別の質問の記録・無い・形が違えば空（書くときに置き換える）。"""
-    data = _read_or_empty(directory / ANSWER_WITHDRAWN_FILE)
-    got = data.get("attempts") if data.get("tool_use_id") == tool_use_id else None
-    return [a for a in got if isinstance(a, str)] if isinstance(got, list) else []
+def _withdrawn_pairs(directory: Path) -> list[dict[str, str]]:
+    """`answer-withdrawn.json` に記録した、取り下げた質問と試行の ID の組。無い・形が違う要素は外す。
+
+    組はラッパーが動く間、消さずに足していく。取り下げは回答の待ち時間が切れた試行にしか打たないので、件数は少ない。
+    """
+    got = _read_or_empty(directory / ANSWER_WITHDRAWN_FILE).get("withdrawn")
+    pairs = got if isinstance(got, list) else []
+    return [
+        {"tool_use_id": p["tool_use_id"], "attempt": p["attempt"]}
+        for p in pairs
+        if isinstance(p, dict) and isinstance(p.get("tool_use_id"), str) and isinstance(p.get("attempt"), str)
+    ]
+
+
+def answer_withdrawn(directory: Path, tool_use_id: str, attempt: Optional[str]) -> bool:
+    """質問 `tool_use_id` の試行 `attempt` を取り下げた記録があるか。試行の ID が無い要求（古い CLI が書いた要求）は偽。"""
+    return attempt is not None and {"tool_use_id": tool_use_id, "attempt": attempt} in _withdrawn_pairs(directory)
 
 
 def _strings(path: Path, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:

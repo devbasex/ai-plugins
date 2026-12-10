@@ -70,12 +70,16 @@ class AnswerSteps:
                 self._settle_locked(tool_use_id, "failed", detail, attempt)
 
     def _settle_locked(self, tool_use_id: str, result: str, detail: str, attempt: Optional[str]) -> None:
-        """排他の中で呼ぶ。`answer.json` が同じ質問・同じ試行の要求なら消して結果を書く。別の要求なら何も変えない。"""
+        """排他の中で呼ぶ。`answer.json` が同じ質問・同じ試行の要求なら消して結果を書く。別の要求なら何も変えない。
+
+        取り下げを記録した試行の要求（記録の後に消せずに残ったもの）は、消すだけで結果を書かない。
+        """
         now = signals.read_answer_signal(self.dir)
         if now is None or now["tool_use_id"] != tool_use_id or now.get("attempt") != attempt:
             return
         signals.drop(self.dir, signals.ANSWER_FILE)
-        self._answer_result(tool_use_id, result, detail, attempt)
+        if not signals.answer_withdrawn(self.dir, tool_use_id, attempt):
+            self._answer_result(tool_use_id, result, detail, attempt)
 
     def _answer_result(self, tool_use_id: str, result: str, detail: str, attempt: Optional[str] = None) -> None:
         """回答の結果を要求と同じ試行の ID で `answer-result.json` と `log.jsonl` に書く。"""
@@ -145,9 +149,16 @@ class AnswerSteps:
             return "stopped" if self._stop_child(sec) else "alive"
 
     def _request_kept(self, asked: Mapping[str, Any]) -> bool:
-        """読んだ要求（`asked`）と同じ試行の要求が、`answer.json` に今も残っているか（排他の中で呼ぶ）。"""
+        """読んだ要求（`asked`）と同じ試行の要求が、取り下げられずに `answer.json` に今も残っているか（排他の中で呼ぶ）。
+
+        取り下げの記録がある試行は、要求が残っていても入力しない。取り下げが記録の後に要求を消せずに終わった場合で、残った要求はここで消す。
+        """
         now = signals.read_answer_signal(self.dir)
-        return now is not None and now["tool_use_id"] == asked["tool_use_id"] and now.get("attempt") == asked.get("attempt")
+        same = now is not None and now["tool_use_id"] == asked["tool_use_id"] and now.get("attempt") == asked.get("attempt")
+        if same and signals.answer_withdrawn(self.dir, asked["tool_use_id"], asked.get("attempt")):
+            signals.drop(self.dir, signals.ANSWER_FILE)
+            return False
+        return same
 
     def _note_answer(self, sec: Section, alive: bool) -> None:
         """回答の 1 行で続けた子が 1 行を受けたら `entered` を、受ける前に止まるか終われば `failed` を書く。
