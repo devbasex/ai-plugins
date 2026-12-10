@@ -996,3 +996,36 @@ def test_a_result_without_an_attempt_is_read_only_from_an_old_wrapper(asked_wrap
     cli.main(ASK)
     out = last_result(capsys.readouterr().out)
     assert (out["status"] if kind == "ok" else out["cause"]["kind"]) == kind
+
+
+@pytest.mark.parametrize("previous", ["a0", None], ids=["with-attempt", "without-attempt"])
+def test_an_old_wrapper_result_is_read_after_a_previous_result_could_not_be_dropped(
+    asked_wrapper, monkeypatch, capsys, last_result, previous
+):
+    # 試行の ID に対応しない旧いラッパー（answer_features が無い）は、今回の結果も試行の ID 無しで書く
+    assert signals.write_answer_result(asked_wrapper, "Q", "failed", "前", previous)
+    real = signals.drop
+
+    def fail(directory, name):
+        if name == signals.ANSWER_RESULT_FILE:
+            raise OSError("消せない")
+        real(directory, name)
+
+    monkeypatch.setattr(signals, "drop", fail)
+    _wrapper_replies_bare(monkeypatch, asked_wrapper, "entered")
+    assert (cli.main(ASK) == 0) is (previous is not None)
+    out = last_result(capsys.readouterr().out)
+    if previous is not None:  # 前の結果は試行の ID が違うので読まず、旧いラッパーが書いた今回の結果を読む
+        assert out["status"] == "ok"
+    else:  # 前の結果と今回の結果を見分けられないので、要求を書かずにやり直しを求める
+        assert out["cause"]["kind"] == "transient" and signals.read_answer_signal(asked_wrapper) is None
+
+
+def _wrapper_replies_bare(monkeypatch, d: Path, result: str) -> None:
+    """要求を見た最初の待ちで、旧いラッパーの代わりに試行の ID の無い結果を書く。"""
+
+    def reply(seconds):
+        assert signals.read_answer_signal(d) is not None
+        assert signals.write_answer_result(d, "Q", result, "d", None)
+
+    monkeypatch.setattr(cli.time, "sleep", reply)

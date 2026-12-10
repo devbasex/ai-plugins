@@ -168,11 +168,12 @@ def test_a_new_request_over_an_unreadable_record_is_entered_and_the_old_one_is_n
     assert not (d / signals.ANSWER_WITHDRAWN_FILE).exists()
 
 
-def test_a_written_request_keeps_its_attempt_when_the_previous_result_cannot_be_dropped(tmp_path, monkeypatch):
+@pytest.mark.parametrize("previous, written", [("a0", "written"), (None, "stale")], ids=["with-attempt", "old-wrapper"])
+def test_a_previous_result_that_cannot_be_dropped(tmp_path, monkeypatch, previous, written):
     d = tmp_path / "w"
     d.mkdir()
     _question(d, "Q")
-    assert signals.write_answer_result(d, "Q", "failed", "x", "a0")
+    assert signals.write_answer_result(d, "Q", "failed", "x", previous)
     real = signals.drop
 
     def fail(directory, name):
@@ -181,6 +182,9 @@ def test_a_written_request_keeps_its_attempt_when_the_previous_result_cannot_be_
         real(directory, name)
 
     monkeypatch.setattr(signals, "drop", fail)
-    assert signals.write_answer(d, "Q", "回答", 0.1, "a1") == "stale"
-    assert signals.read_answer_signal(d)["attempt"] == "a1"
-    assert signals.read_answer_result(d)["attempt"] == "a0"  # 残った前の結果は試行の ID が違う
+    assert signals.write_answer(d, "Q", "回答", 0.1, "a1") == written
+    if written == "written":  # 試行の ID が違う前の結果は残っても読み分けられるので、要求を確定する
+        assert signals.read_answer_signal(d)["attempt"] == "a1"
+    else:  # 旧いラッパーの今回の結果と見分けられないので、要求を書かない
+        assert signals.read_answer_signal(d) is None
+    assert signals.read_answer_result(d)["attempt"] == previous

@@ -502,11 +502,14 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
     """同じ ID の質問が開いていれば `answer.json` を書き、`written` を返す。開いていなければ何も書かずに `no_question`。
 
     質問のファイルと同じ排他の中で、開いている質問の ID を確かめてから書く。要求には試行の ID（`attempt`）と、会話のキャッシュが
-    生きているときだけ渡すか（`require_cache`）を載せる。前の試行の `entered` 以外の結果（`failed`・`cache-expired`）は、要求を
-    置き換えた後に同じ排他の中で消す（前の結果を今の試行の結果として読まない。置き換えに失敗すれば前の結果を残す）。
-    排他を `wait` 秒までに取れなければ `busy`。`written` は渡せたことを表さない（渡せたかはラッパーが `answer-result.json` に書く。
-    #4304・#5151）。要求を置き換えた後に前の結果を消せなければ `stale` を返す（要求は確定している。前の結果は試行の ID が違うので、
-    呼び出し元は試行の ID が一致する結果だけを読む）。
+    生きているときだけ渡すか（`require_cache`）を載せる。排他を `wait` 秒までに取れなければ `busy`。`written` は渡せたことを表さない
+    （渡せたかはラッパーが `answer-result.json` に書く。#4304・#5151）。
+
+    前の試行の `entered` 以外の結果（`failed`・`cache-expired`）は、同じ排他の中で消す。消す時点は、前の結果に試行の ID があるかで分ける。
+    - 試行の ID が無い結果（試行の ID に対応しない旧いラッパーが書いた結果）: 旧いラッパーの今回の結果も試行の ID を持たず、
+      `ndf relay answer` は両者を見分けられない。そこで要求を書く前に消し、消せなければ要求を書かずに `stale` を返す（もう一度実行できる）
+    - 試行の ID がある結果: 今回の試行と ID が違うので取り違えない。要求を置き換えた後に消し（置き換えに失敗すれば前の結果を残し、
+      前の試行の取り下げに `settled` を返せる）、消せなくても `written` を返す
 
     取り下げの記録が壊れて読めなければ、要求を置き換える前に、記録を読める形で作り直す。作り直した記録には、元の要求の組を
     「取り下げたか分からない組」（`unknown`）として残す。ファイルの置き換えはどちらも 1 回の rename なので、どこで止まっても
@@ -522,17 +525,23 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
         if question is None or question_id(question) != tool_use_id:
             return "no_question"
         before = read_answer_result(directory)
+        if before is not None and before["result"] == "entered":
+            before = None
+        if before is not None and not isinstance(before.get("attempt"), str):
+            try:
+                drop(directory, ANSWER_RESULT_FILE)
+            except OSError:  # noqa: NDF401 ファイル: 旧いラッパーの今回の結果と見分けられないので、要求を書かずにやり直しを求める
+                return "stale"
+            before = None
         if _withdrawal_record(directory) is None:
             old = read_answer_signal(directory)
             unknown = [_pair(old)] if old is not None and isinstance(old.get("attempt"), str) else []
             replace_json(directory / ANSWER_WITHDRAWN_FILE, {"withdrawn": [], "unknown": unknown})
         request = {"tool_use_id": tool_use_id, "line": line, "attempt": attempt, "require_cache": require_cache, "at": now_iso()}
         replace_json(directory / ANSWER_FILE, request)
-        if before is not None and before["result"] != "entered":
-            try:
+        if before is not None:
+            with suppress(OSError):  # noqa: NDF402 ファイル: 要求は確定した。試行の ID が違う前の結果は今の試行の結果と読まない
                 drop(directory, ANSWER_RESULT_FILE)
-            except OSError:  # noqa: NDF401 ファイル: 要求は確定したので試行の ID を返す。残った前の結果は試行の ID で読み分ける
-                return "stale"
         return "written"
 
 
