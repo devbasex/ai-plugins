@@ -563,6 +563,7 @@ MERGED = [
     ("見出しを直す", GIVEN, NEW, [("rebuild-1", "見出しを直す", fin.FIXED)]),  # 中断した run が直した前の本文（r4-1）
     (None, GIVEN, (), [("rebuild-1", "見出しを直す", fin.FIXED)]),  # 候補が 1 つで text が無い
     (None, {rd.HANDED_GIVEN: []}, NEW, [("rebuild-1", "表を直す", fin.FIXED)]),  # 空の記録でもホストの決定を記録する（r5-1）
+    ("表を直す", {}, (), None),  # 記録にも --findings にも無い id へ text を書いた（照らす本文が無い。r8-3）
 ]
 
 
@@ -583,6 +584,20 @@ def test_merge_fix_records_only_a_decision_whose_text_is_known(tmp_path: Path, t
         return
     fixer.merge_fix(tmp_path, PR, path, handed)
     assert [(f["id"], f["text"], f["outcome"]) for f in _state(tmp_path)["findings"]] == rows
+
+
+def test_merge_fix_stops_on_a_decision_for_an_older_handed_text_without_findings(tmp_path: Path) -> None:
+    """PR 5584 の r8-3: `--findings` を渡さずに、前に記録した足すべき内容と同じ id の新しい本文への決定をマージすると、前の本文の
+    行へ当てずに止まり、結果ファイルを残す。"""
+    ref = store.state_pr(tmp_path, PR)
+    old = {"id": "rebuild-1", "text": "見出しを直す", "round": 1, "outcome": fin.FIXED, "reason": None, "by": journal.BY_HANDED}
+    store.write_object(ref.path, {"pr": PR, "target_repo": "o/r", "rounds": [{"round": 2, "verdict": CR}], "findings": [old]})
+    path = store.fix_result_path(tmp_path, ref)
+    item = {"id": "rebuild-1", "outcome": fin.SKIPPED, "text": "表を直す"}
+    path.write_text(json.dumps({"pr": PR, "commit": "c1", "findings": [item]}, ensure_ascii=False), encoding="utf-8")
+    with pytest.raises(store.FixResultMismatch, match="rebuild-1"):
+        fixer.merge_fix(tmp_path, PR, path, ())
+    assert path.is_file() and _state(tmp_path)["findings"] == [old]
 
 
 @pytest.mark.parametrize("ignored", [False, True])

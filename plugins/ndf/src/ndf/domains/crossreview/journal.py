@@ -94,15 +94,27 @@ def _handed_text(known: Sequence[str], told: Any) -> Optional[str]:
     return known[0] if len(known) == 1 else None
 
 
-def _check_handed(items: Sequence[Any], texts: Mapping[str, Sequence[str]]) -> None:
-    """足すべき内容への決定のうち、どの本文への決定か決められないものがあれば `store.FixResultMismatch`（何も書き換える前に呼ぶ）。"""
+def _unlisted_handed(row: Optional[Mapping[str, Any]], told: Any) -> bool:
+    """渡した一覧に id の無い結果の行（行の `text` が `told`、その id のジャーナルの行が `row`）が、照らす本文の無い足すべき内容への
+    決定か。`text` を書いた新しい id と、前に記録した足すべき内容の行と本文の合わない結果が当たる（PR 5584 の r8-3）。"""
+    if row is None:
+        return isinstance(told, str)
+    return row.get("by") == BY_HANDED and told != row.get("text")
+
+
+def _check_handed(items: Sequence[Any], texts: Mapping[str, Sequence[str]], rows: Mapping[str, Mapping[str, Any]]) -> None:
+    """足すべき内容への決定のうち、どの本文への決定か決められないものがあれば `store.FixResultMismatch`（何も書き換える前に呼ぶ）。
+    渡した一覧（`texts`）に id が無くても、足すべき内容への決定と見分けられる行（`_unlisted_handed`）は止める。"""
     unsure = [
-        str(item.get("id"))
+        fid
         for item in items
         if isinstance(item, dict)
         and item.get("outcome") in fin.DECIDED
-        and str(item.get("id")) in texts
-        and _handed_text(texts[str(item.get("id"))], item.get("text")) is None
+        and (
+            _handed_text(texts[fid], item.get("text")) is None
+            if (fid := str(item.get("id"))) in texts
+            else _unlisted_handed(rows.get(fid), item.get("text"))
+        )
     ]
     if unsure:
         raise store.FixResultMismatch(
@@ -783,11 +795,12 @@ class FindingJournal:
         送り直した後に直したへ戻るためである（#4109）。
 
         足すべき内容への決定は、id と本文の組を確かめられたものだけを記録する（`_handed_text`）。確かめられない決定が 1 件でもあれば、
-        どの行も書き換えずに `store.FixResultMismatch` で止める（結果ファイルを直してマージし直せる。PR 5584 の r6-1・r6-2・r7-1・r7-2）。"""
+        どの行も書き換えずに `store.FixResultMismatch` で止める（結果ファイルを直してマージし直せる。PR 5584 の r6-1・r6-2・r7-1・r7-2）。
+        `handed` に id の無い結果でも、足すべき内容への決定と見分けられれば止める（`_unlisted_handed`。r8-3）。"""
         texts: dict[str, list[str]] = {}
         for h in dict.fromkeys(handed):
             texts.setdefault(h.id, []).append(h.text)
-        _check_handed(items, texts)
+        _check_handed(items, texts, self.rows)
         taken = []
         for item in items:
             if not isinstance(item, dict) or item.get("outcome") not in fin.DECIDED:
