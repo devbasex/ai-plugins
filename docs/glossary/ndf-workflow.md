@@ -157,3 +157,4 @@ NDF が提供する工程・承認ゲート・モード・ステップの語。d
 | チケット | — | 課題管理ツールの 1 件。GitHub Issues では Issue、Redmine ではチケットを指す。手順の本文はツールによらずこの語で書く | — | — | — |
 | 課題管理ツールごとの事情 | — | GitHub Issues と Redmine で違う、チケットを指す書き方・コマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先などを、セクションごとに並べて持つ参照文書。手順はこの文書のセクションを指す | — | — | `plugins/ndf/skills/development-workflow/references/issue-trackers.md` |
 | 作業の全体のブランチ | — | 1 回のスプリントの作業を集め、承認ゲートを通ってベースブランチへ入るブランチ。今は `sprint/<名前>` で、Issue ごとのブランチ（`feat/issue-<番号>-<名前>`）はここから切る。`redmine` のリポジトリでは `<branch_prefix><番号>-<要約>` も含む | — | — | — |
+| キーのファイル | — | 利用者のホームの .config/ndf/redmine.json。Redmine の接続先ごとの API キーを持ち、利用者本人だけが読める権限（0600）で置く。ndf tickets key set が書き、Redmine へ接続する ndf のプロセスが読む | — | — | — |
