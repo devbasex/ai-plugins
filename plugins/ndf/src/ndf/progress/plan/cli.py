@@ -761,11 +761,11 @@ def _cmd_wait(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     with store.open_store(where.url, where.root) as st:
         pid = plan_id(where.repo, a.plan)
 
-        def read() -> wait.Seen:
+        def read(deadline: float) -> wait.Seen:
             def load(conn: sa.Connection) -> tuple[wait.Seen, Any]:
                 return wait.read_seen(conn, pid, a.after, wait.now()), lane.read_plan(conn, pid)[0]
 
-            seen, view = store.read(st, load)
+            seen, view = store.read(st, load, deadline)
             state, _ = keep.ensure(where, a.plan, view, os.environ)
             return replace(seen, keeper="down" if state == "down" else "up")
 
