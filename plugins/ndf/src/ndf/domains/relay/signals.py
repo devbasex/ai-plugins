@@ -13,7 +13,7 @@
 | `cache-log.jsonl` | 同上 | 起床の記録（待ちの始まりと終わり・起床・その結果・やめた理由）。`ndf relay cache report` が集計する（#4068） |
 | `answer.json` | `ndf relay answer` | 開いている質問の ID と回答の 1 行。ラッパーが子を止め、同じ会話をその 1 行で続ける（#4304） |
 | `answer-result.json` | 中継のラッパー | 回答の結果（`entered`・`failed`・`cache-expired`）。`ndf relay answer` が読んで成否を返す（#4304） |
-| `answer-withdrawn.json` | `ndf relay answer --withdraw` | 要求を取り下げた質問と試行の ID の組。次の試行や別の質問の取り下げでも消えず、同じ取り下げをもう一度実行しても `withdrawn` を返す。ラッパーは記録のある試行を入力せず、次に起動したときに片付ける。壊れた記録を `ndf relay answer` が作り直すときは、元の要求の組を取り下げたか分からない組（`unknown`）として残し、ラッパーはその要求を入力しない（#5151） |
+| `answer-attempts/<試行の ID>.json` | `ndf relay answer --withdraw` と中継のラッパー | 試行ごとの正本。質問の ID と、試行の状態（`withdrawn`・`taken`・`entered`・`failed`・`cache-expired`）を 1 つのファイルに上書きする。取り下げとラッパーの確定は、どちらも要求を消す前にここへ書く。ラッパーの再起動や次の試行の後も消さないので、同じ取り下げをもう一度実行しても同じ結果を返す（#5151） |
 | `denials-<起動の ID>.json` | PreToolUse の hook（`ask-forward`） | レーンで拒否した質問の、理由ごとの回数と区分の無い質問の通算。通した質問と `ndf relay denials-reset` が戻す（#4304） |
 | `denied.json` | 同上 | 拒否が上限を越えた質問と理由。ラッパーが読んで子を止める（#4304） |
 
@@ -51,11 +51,10 @@ ACTIVITY_FILE = "activity.json"
 ANSWER_FILE = "answer.json"
 ANSWER_RESULT_FILE = "answer-result.json"
 ANSWER_RESULTS = ("entered", "failed", "cache-expired")
-# `ndf relay answer --withdraw` が要求を消した試行の記録。`answer-result.json` と分け、次の試行の要求を書いても消さない（#5151）
-ANSWER_WITHDRAWN_FILE = "answer-withdrawn.json"
-# ラッパーが確定させた試行の結果の記録（1 行に 1 つ追記）。`answer-result.json` は次の試行の結果で消えるか上書きされるので、
-# 取り下げは試行の ID でこちらを見て `settled` を返す（#5151）
-ANSWER_SETTLED_FILE = "answer-settled.jsonl"
+# 試行ごとの正本の置き場（`<試行の ID>.json`）と、試行の ID の形（ファイルの名前に使う）。状態は取り下げ・ラッパーが要求を取った・結果（#5151）
+ANSWER_ATTEMPTS_DIR = "answer-attempts"
+ATTEMPT_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+ATTEMPT_STATES = ("withdrawn", "taken", *ANSWER_RESULTS)
 # ラッパーが回答の要求について対応する項目（`wrapper.json` の `answer_features`。無い状態のファイルは対応しない旧いラッパー。#5151）
 ANSWER_FEATURES = ("attempt", "require_cache", "withdraw")
 # レーンで拒否した質問の起動ごとの記録の名前の頭と、上限を越えた拒否のファイル。区分の無い質問の理由のキーの頭（#4304）
@@ -503,20 +502,17 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
 
     質問のファイルと同じ排他の中で、開いている質問の ID を確かめてから書く。要求には試行の ID（`attempt`）と、会話のキャッシュが
     生きているときだけ渡すか（`require_cache`）を載せる。排他を `wait` 秒までに取れなければ `busy`。`written` は渡せたことを表さない
-    （渡せたかはラッパーが `answer-result.json` に書く。#4304・#5151）。
+    （渡せたかはラッパーが試行の正本と `answer-result.json` に書く。#4304・#5151）。
 
-    前の試行の `entered` 以外の結果（`failed`・`cache-expired`）は、同じ排他の中で消す。消す時点は、前の結果に試行の ID があるかで分ける。
+    ラッパーがまだ取っていない前の試行の要求は、1 回の rename で新しい要求に置き換わる。置き換えの前に前の試行へ何も記録しないので、
+    新しい要求を保存できずに終わっても、前の要求はそのまま残ってラッパーが処理する。置き換わった前の試行は、正本が無く要求も
+    残っていないので、取り下げが `withdrawn` と判定する（ラッパーは正本に `taken` を書いてから要求を消すので、正本の無い試行は入力されない）。
+
+    前の試行の `entered` 以外の結果（`failed`・`cache-expired`）は、同じ排他の中で `answer-result.json` から消す。消す時点は、
+    前の結果に試行の ID があるかで分ける。
     - 試行の ID が無い結果（試行の ID に対応しない旧いラッパーが書いた結果）: 旧いラッパーの今回の結果も試行の ID を持たず、
       `ndf relay answer` は両者を見分けられない。そこで要求を書く前に消し、消せなければ要求を書かずに `stale` を返す（もう一度実行できる）
-    - 試行の ID がある結果: 今回の試行と ID が違うので取り違えない。要求を置き換えた後に消し（置き換えに失敗すれば前の結果を残し、
-      前の試行の取り下げに `settled` を返せる）、消せなくても `written` を返す
-
-    ラッパーがまだ取っていない前の試行の要求（`answer.json` に残っている要求）を置き換えるときは、置き換える前に、同じ排他の中で
-    その試行を取り下げの記録に足す。ラッパーは記録のある試行を入力しないので、置き換えの途中で止まっても前の試行は入力されず、
-    前の試行の ID で取り下げを実行すれば `withdrawn` を返す（結果の来ない `taken` を返さない）。
-    取り下げの記録が壊れて読めなければ、要求を置き換える前に、記録を読める形で作り直す。作り直した記録には、元の要求の組を
-    「取り下げたか分からない組」（`unknown`）として残す。ファイルの置き換えはどちらも 1 回の rename なので、どこで止まっても
-    元の要求は入力されずに残るか、新しい要求に置き換わって記録が読める状態になる（バックアップのファイルを作らず、後から戻す処理も必要ない）。
+    - 試行の ID がある結果: 今回の試行と ID が違うので取り違えない。要求を置き換えた後に消し、消せなくても `written` を返す
     """
     with held(directory / STOP_LOCK, wait) as got:
         if not got:
@@ -536,15 +532,6 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
             except OSError:  # noqa: NDF401 ファイル: 旧いラッパーの今回の結果と見分けられないので、要求を書かずにやり直しを求める
                 return "stale"
             before = None
-        old = read_answer_signal(directory)
-        replaced = [_request_pair(old)] if old is not None and isinstance(old.get("attempt"), str) else []
-        record = _withdrawal_record(directory)
-        if record is None:
-            replace_json(directory / ANSWER_WITHDRAWN_FILE, {"withdrawn": [], "unknown": replaced})
-        elif replaced and replaced[0] not in record[0]:
-            drawn, unknown = record
-            rest = [u for u in unknown if u != replaced[0]]
-            replace_json(directory / ANSWER_WITHDRAWN_FILE, {"withdrawn": [*drawn, *replaced], "unknown": rest})
         request = {"tool_use_id": tool_use_id, "line": line, "attempt": attempt, "require_cache": require_cache, "at": now_iso()}
         replace_json(directory / ANSWER_FILE, request)
         if before is not None:
@@ -554,130 +541,117 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
 
 
 def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float) -> str:
-    """同じ試行の要求を取り下げる。排他（ラッパーが子を止める排他と同じ）の中で決める。
+    """同じ試行の要求を取り下げる。排他（ラッパーが子を止める排他と同じ）の中で、試行の正本を見て決める。
 
-    要求が残っていれば、同じ排他の中で質問と試行の ID の組を `answer-withdrawn.json` に記録してから要求を消し、`withdrawn` を返す。
-    記録は回答の結果のファイルと分け、質問ごとに上書きせずに足していく。次の試行や別の質問の取り下げの後でも、同じ取り下げを
-    もう一度実行すれば `withdrawn` を返す。記録の後に要求を消せずに終わっていれば、もう一度実行したときに消し直す（ラッパーも
-    記録のある試行を入力しない）。次の回答の要求が置き換えた試行は、`write_answer` が記録に足す（記録が壊れていて「取り下げたか
-    分からない組」に残した試行は、ここで取り下げた組へ移す）ので `withdrawn` を返す。要求が無く同じ試行の結果を
-    ラッパーが確定させていれば `settled`（次の試行の要求や結果の後も、確定した結果の記録で確かめる）、どちらも無ければ
-    ラッパーが要求を取った後なので `taken`（結果を待つ）。排他を `wait` 秒までに取れなければ `busy`。記録できなければ要求を消さずに `busy`。
-    記録が壊れて読めなければ、今の要求の組だけで作り直す（要求は 1 つしか無いので、入力を防ぐのに必要な記録はその組だけである）。
+    排他を `wait` 秒までに取れなければ `busy` を返す。正本の状態ごとの返りは次のとおり。
+    - `withdrawn` が記録済み: `withdrawn`（記録の後に要求を消せずに残っていれば、ここで消し直す）
+    - ラッパーの結果（`entered`・`failed`・`cache-expired`）: `settled`
+    - `taken`（ラッパーが要求を取って処理している）: `taken`（結果を待つ）
+    - 正本が無く、同じ質問と試行の要求が残っている: 取り下げを正本に記録してから要求を消し、`withdrawn` を返す。
+      記録できなければ要求を残して `busy` を返す
+    - 正本が無く、要求も残っていない: 次の試行の要求に置き換わったか、書かれなかった試行である。ラッパーは正本に `taken` を
+      書いてから要求を消すので、この試行は入力されない。`withdrawn` を返す
+    - 正本が読めない: 要求が残っていれば正本を書き直して取り下げる。残っていなければ確定したか分からないので `taken` を返す
     """
     with held(directory / STOP_LOCK, wait) as got:
         if not got:
             return "busy"
         asked = read_answer_signal(directory)
         mine = asked is not None and asked["tool_use_id"] == tool_use_id and asked.get("attempt") == attempt
-        record = _withdrawal_record(directory)
-        drawn, unknown = record if record is not None else ([], [])  # 読めない記録は今の組だけで作り直す
-        pair = {"tool_use_id": tool_use_id, "attempt": attempt}
-        if record is not None and pair in drawn:
-            if mine:
-                drop(directory, ANSWER_FILE)
+        state = attempt_state(directory, tool_use_id, attempt)
+        if state in ANSWER_RESULTS:
+            return "settled"
+        if state == "taken" or (state == UNREADABLE and not mine):
+            return "taken"
+        if state is None and not mine:
             return "withdrawn"
-        if mine or pair in unknown:  # 取り下げたか分からない組は、ラッパーが入力せず、次の要求が置き換えた試行である
+        if state != "withdrawn":
             try:
-                rest = [u for u in unknown if u != pair]
-                replace_json(directory / ANSWER_WITHDRAWN_FILE, {"withdrawn": [*drawn, pair], "unknown": rest})
+                write_attempt(directory, tool_use_id, attempt, "withdrawn")
             except OSError:  # noqa: NDF401 ファイル: 記録できなければ要求を残し、取り下げを確定しない
                 return "busy"
-            if mine:
-                drop(directory, ANSWER_FILE)
-            return "withdrawn"
-        return "settled" if _answer_settled(directory, pair) else "taken"
+        if mine:
+            drop(directory, ANSWER_FILE)
+        return "withdrawn"
 
 
-def _answer_settled(directory: Path, pair: Mapping[str, str]) -> bool:
-    """質問と試行の ID の組 `pair` の結果を、ラッパーが確定させたか。
+# 試行の正本が壊れて読めないことを表す `attempt_state` の返り
+UNREADABLE = "unreadable"
 
-    今の `answer-result.json` に加えて、確定した結果の記録（`answer-settled.jsonl`）を見る。`answer-result.json` は次の試行の
-    要求で消えるか次の結果で上書きされるので、それだけを見ると、同じ取り下げをもう一度実行したときに `taken` へ変わる。
-    """
-    done = read_answer_result(directory)
-    if done is not None and done["tool_use_id"] == pair["tool_use_id"] and done.get("attempt") == pair["attempt"]:
-        return True
+
+def valid_attempt(attempt: str) -> bool:
+    """試行の ID が正本のファイルの名前に使える形か（`ndf relay answer` は `uuid.uuid4().hex` を作る）。"""
+    return ATTEMPT_RE.match(attempt) is not None
+
+
+def _attempt_path(directory: Path, attempt: str) -> Path:
+    if not valid_attempt(attempt):
+        raise ValueError(f"試行の ID の形が違う: {attempt!r}")
+    return directory / ANSWER_ATTEMPTS_DIR / f"{attempt}.json"
+
+
+def write_attempt(directory: Path, tool_use_id: str, attempt: str, state: str, detail: str = "") -> None:
+    """試行の正本に状態を上書きする（排他の中で呼ぶ）。書けない理由の `OSError` は呼び出し元へ送出する。"""
+    replace_json(_attempt_path(directory, attempt), {"tool_use_id": tool_use_id, "state": state, "detail": detail, "at": now_iso()})
+
+
+def read_attempt(directory: Path, tool_use_id: str, attempt: str) -> Optional[dict[str, Any]]:
+    """質問 `tool_use_id` の試行 `attempt` の正本。無いか別の質問の正本なら None、読めないか形が違えば `SignalError`。"""
     try:
-        lines = (directory / ANSWER_SETTLED_FILE).read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 無い・読めない記録は確定を示せないので、結果を待つ案内（taken）にする
-        return False
-    for line in lines:
-        try:
-            row = json.loads(line)
-        except ValueError:  # noqa: S112 ファイル: 書きかけの行は飛ばす
-            continue
-        if isinstance(row, dict) and row.get("tool_use_id") == pair["tool_use_id"] and row.get("attempt") == pair["attempt"]:
-            return True
-    return False
-
-
-def _request_pair(request: Mapping[str, Any]) -> dict[str, str]:
-    """要求の質問と試行の ID の組。"""
-    return {"tool_use_id": request["tool_use_id"], "attempt": request["attempt"]}
-
-
-def _request_pairs(value: Any) -> Optional[list[dict[str, str]]]:
-    """質問と試行の ID の組の一覧。形が違えば None。"""
-    if not isinstance(value, list) or not all(
-        isinstance(p, dict) and isinstance(p.get("tool_use_id"), str) and isinstance(p.get("attempt"), str) for p in value
-    ):
+        data = _read(_attempt_path(directory, attempt))
+    except (OSError, UnicodeDecodeError) as exc:
+        raise SignalError(f"試行の正本を読めない（{attempt}）: {exc}") from exc
+    if data is None or data.get("tool_use_id") != tool_use_id:
         return None
-    return [_request_pair(p) for p in value]
+    if data.get("state") not in ATTEMPT_STATES:
+        raise SignalError(f"試行の正本の形が違う（{attempt}）")
+    return data
 
 
-def _withdrawal_record(directory: Path) -> Optional[tuple[list[dict[str, str]], list[dict[str, str]]]]:
-    """`answer-withdrawn.json` の、取り下げた組（`withdrawn`）と取り下げたか分からない組（`unknown`）。
-
-    ファイルが無ければどちらも空、壊れて読めないか形が違えば None。読めない記録を空として扱うと、取り下げた試行の要求を
-    入力してしまうので、無い場合と分ける。`unknown` は、壊れた記録を `write_answer` が作り直したときの元の要求の組である。
-    """
+def attempt_state(directory: Path, tool_use_id: str, attempt: str) -> Optional[str]:
+    """試行の状態（`ATTEMPT_STATES` のどれか）。正本が無ければ None、読めなければ `UNREADABLE`。"""
     try:
-        data = _read(directory / ANSWER_WITHDRAWN_FILE)
-    except (SignalError, OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない記録は呼び出し元が取り下げ済みかもしれないとして扱う
+        data = read_attempt(directory, tool_use_id, attempt)
+    except SignalError:  # 読めない正本は、呼び出し元が確定したか分からないとして扱う
+        return UNREADABLE
+    return None if data is None else data["state"]
+
+
+def attempt_result(directory: Path, tool_use_id: str, attempt: str) -> Optional[dict[str, Any]]:
+    """試行の結果（`result`・`detail`・`attempt`）。結果がまだ無いか読めなければ None。"""
+    try:
+        data = read_attempt(directory, tool_use_id, attempt)
+    except SignalError:  # noqa: NDF401 ファイル: 読めない正本は結果が無いとして待ち、待ち時間を過ぎたら未確定（pending）で返す
         return None
-    if data is None:
-        return [], []
-    drawn, unknown = _request_pairs(data.get("withdrawn")), _request_pairs(data["unknown"]) if "unknown" in data else []
-    return None if drawn is None or unknown is None else (drawn, unknown)
+    if data is None or data["state"] not in ANSWER_RESULTS:
+        return None
+    detail = data.get("detail")
+    return {"tool_use_id": tool_use_id, "result": data["state"], "detail": detail if isinstance(detail, str) else "", "attempt": attempt}
 
 
 def answer_withdrawn(directory: Path, tool_use_id: str, attempt: Optional[str]) -> Optional[bool]:
-    """質問 `tool_use_id` の試行 `attempt` を取り下げた記録があるか。
+    """質問 `tool_use_id` の試行 `attempt` を取り下げたか。
 
-    記録を読めないか、取り下げたか分からない組として記録していれば None（取り下げ済みかもしれない）。試行の ID が無い要求
-    （古い CLI が書いた要求）は取り下げられないので偽。
+    正本を読めなければ None（取り下げ済みかもしれない）。試行の ID が無い要求（古い CLI が書いた要求）は取り下げられないので偽。
     """
     if attempt is None:
         return False
-    record = _withdrawal_record(directory)
-    if record is None:
+    state = attempt_state(directory, tool_use_id, attempt)
+    if state == UNREADABLE:
         return None
-    pair = {"tool_use_id": tool_use_id, "attempt": attempt}
-    if pair in record[0]:
-        return True
-    return None if pair in record[1] else False
+    return state == "withdrawn"
 
 
 def forget_withdrawn(directory: Path) -> None:
-    """ラッパーの起動の始めに、前の実行の取り下げの記録を片付ける（子を止める排他の中で呼ぶ）。
+    """ラッパーの起動の始めに、前の実行が残した取り下げ済みの要求を消す（子を止める排他の中で呼ぶ）。
 
-    記録が必要なのは、要求を書いたラッパーが動いている間（残った要求の入力を防ぐ・同じ取り下げをもう一度実行して同じ結果を返す）
-    である。前の実行が残した要求が取り下げ済みなら、その要求を消してから記録を消す。取り下げたかを確かめられなければ（記録を
-    読めないか、取り下げたか分からない組）、要求も記録も残す（取り下げていない回答を失わない。ラッパーはその要求を入力せず、
-    その試行の取り下げか次の回答の要求が片付ける）。確定した結果の記録（`answer-settled.jsonl`）も、取り下げの記録と同じく
-    前の実行の分なので消す。
+    取り下げが正本を書いた後に要求を消せずに終わった場合に残る要求である。試行の正本は消さない（再起動の後も、同じ取り下げを
+    もう一度実行して同じ結果を返すため）。正本を読めない要求は残す（取り下げていない回答を失わない。ラッパーはその要求を入力せず、
+    その試行の取り下げか次の回答の要求が片付ける）。
     """
-    drop(directory, ANSWER_SETTLED_FILE)
-    if _withdrawal_record(directory) is None:
-        return
     asked = read_answer_signal(directory)
-    drawn = False if asked is None else answer_withdrawn(directory, asked["tool_use_id"], asked.get("attempt"))
-    if drawn is None:
-        return
-    if drawn:
+    if asked is not None and answer_withdrawn(directory, asked["tool_use_id"], asked.get("attempt")) is True:
         drop(directory, ANSWER_FILE)
-    drop(directory, ANSWER_WITHDRAWN_FILE)
 
 
 def strings(path: Path, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:
@@ -692,18 +666,21 @@ def read_answer_signal(directory: Path) -> Optional[dict[str, Any]]:
 
 
 def write_answer_result(directory: Path, tool_use_id: str, result: str, detail: str = "", attempt: Optional[str] = None) -> bool:
-    """回答の結果 `answer-result.json`（`result` は `ANSWER_RESULTS` のどれか）を書く。書けなければ偽。
+    """回答の結果（`result` は `ANSWER_RESULTS` のどれか）を書く。書けなければ偽。
 
-    `attempt` は要求の試行の ID。`ndf relay answer` は自分の試行の結果だけを読む。
+    `attempt` があれば、先に試行の正本へ書いて確定させる。`ndf relay answer` は自分の試行の結果を正本から読み、取り下げも
+    正本で確定を確かめる。正本を書けなければ確定させず、`answer-result.json` も書かない。`answer-result.json` は質問ごとの
+    最新の結果で、入力済みの質問への打ち直しを成功で返す確かめと、試行の ID に対応しない旧いラッパーとの受け渡しに使う。
     """
-    data = {"tool_use_id": tool_use_id, "result": result, "detail": detail, "attempt": attempt, "at": now_iso()}
     try:
-        replace_json(directory / ANSWER_RESULT_FILE, data)
-    except OSError:  # noqa: NDF401 ファイル: 書けなければ ndf relay answer が結果の無い時間切れで断る
+        if attempt is not None:
+            write_attempt(directory, tool_use_id, attempt, result, detail)
+        replace_json(
+            directory / ANSWER_RESULT_FILE,
+            {"tool_use_id": tool_use_id, "result": result, "detail": detail, "attempt": attempt, "at": now_iso()},
+        )
+    except OSError:  # noqa: NDF401 ファイル: 書けなければ ndf relay answer が結果の無い時間切れ（pending）で返す
         return False
-    if attempt is not None:  # 取り下げが、次の試行の後も試行の ID で確定を確かめられるよう残す
-        with suppress(OSError):  # noqa: NDF402 ファイル: 結果は書けた。残せなければ、次の試行の後の取り下げが taken を返す
-            append_jsonl(directory / ANSWER_SETTLED_FILE, {"tool_use_id": tool_use_id, "attempt": attempt, "result": result})
     return True
 
 

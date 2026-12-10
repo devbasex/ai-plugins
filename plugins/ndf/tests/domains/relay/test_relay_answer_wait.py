@@ -133,7 +133,7 @@ def test_withdraw_answer_tells_withdrawn_settled_taken_and_busy(tmp_path, hold_l
     payload = {"tool_use_id": "Q", "tool_input": {"questions": []}}
     assert signals.write_question(d / signals.QUESTION_FILE, "s", payload, 0.1)
     assert signals.write_answer(d, "Q", "回答", 0.1, "a1") == "written"
-    assert signals.withdraw_answer(d, "Q", "other", 0.1) == "taken"  # 別の試行の要求は消さない
+    assert signals.withdraw_answer(d, "Q", "other", 0.1) == "withdrawn"  # 取られていない試行は入力されない。別の試行の要求は消さない
     assert (d / signals.ANSWER_FILE).exists()
     fd = hold_lock(d / signals.STOP_LOCK)
     try:
@@ -144,7 +144,8 @@ def test_withdraw_answer_tells_withdrawn_settled_taken_and_busy(tmp_path, hold_l
     assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # もう一度実行しても取り下げた結果を返す
     assert signals.write_answer(d, "Q", "回答", 0.1, "a2") == "written"
     assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # 次の試行の要求を書いた後も変わらない
-    (d / signals.ANSWER_FILE).unlink()  # ラッパーが要求を取った後
+    signals.write_attempt(d, "Q", "a2", "taken")  # ラッパーが要求を取った後（正本に taken を書いてから要求を消す）
+    (d / signals.ANSWER_FILE).unlink()
     assert signals.withdraw_answer(d, "Q", "a2", 0.1) == "taken"
     assert signals.write_answer_result(d, "Q", "failed", "x", "a2")
     assert signals.withdraw_answer(d, "Q", "a2", 0.1) == "settled"

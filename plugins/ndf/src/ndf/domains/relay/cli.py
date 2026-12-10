@@ -213,6 +213,8 @@ def _withdraw_request(directory: Path, tool_use_id: str, attempt: str) -> int:
     取り下げに対応しない古いラッパー（`answer_features` に `withdraw` が無い）は、要求を読んだ後に排他の中で要求が残っているかを
     確かめずに入力する。要求を消しても入力を止められないので、要求に触れずに `unsupported` で断る（入力されたかは未確定のまま）。
     """
+    if not signals.valid_attempt(attempt):
+        return result.emit(result.stopped(TOOL, "invalid", f"試行の ID の形が違う: {attempt}"))
     if "withdraw" not in _answer_features(directory):
         return result.emit(
             result.stopped(
@@ -251,7 +253,7 @@ def _already_entered(directory: Path, tool_use_id: str) -> bool:
 
 
 def _wait_result(directory: Path, tool_use_id: str, attempt: str, deadline: float, legacy: bool = False) -> Optional[dict[str, Any]]:
-    """同じ ID・同じ試行の回答の結果を `deadline`（`time.monotonic`）まで待つ。ほかの試行の結果は読まない。来なければ None。
+    """同じ ID・同じ試行の回答の結果を `deadline`（`time.monotonic`）まで待つ。結果は試行の正本から読み、ほかの試行の結果は読まない。来なければ None。
 
     `legacy` は、ラッパーが試行の ID に対応しない古いバージョン（`wrapper.json` の `answer_features` に `attempt` が無い）であること。
     旧いラッパーは結果に試行の ID を書かないので、同じ質問の ID で試行の ID の無い結果を自分の試行の結果として読む
@@ -259,13 +261,13 @@ def _wait_result(directory: Path, tool_use_id: str, attempt: str, deadline: floa
     """
     tick = limits.value("relay.tick", "interval")
     while True:
-        got = signals.read_answer_result(directory)
-        if (
-            got is not None
-            and got["tool_use_id"] == tool_use_id
-            and (got.get("attempt") == attempt or (legacy and got.get("attempt") is None))
-        ):
+        got = signals.attempt_result(directory, tool_use_id, attempt)
+        if got is not None:
             return got
+        if legacy:
+            got = signals.read_answer_result(directory)
+            if got is not None and got["tool_use_id"] == tool_use_id and got.get("attempt") is None:
+                return got
         left = deadline - time.monotonic()
         if left <= 0:
             return None
