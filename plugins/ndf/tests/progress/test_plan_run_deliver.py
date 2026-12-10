@@ -590,7 +590,8 @@ def test_5151_a_reservation_must_cover_every_released_wait(opened, leaving):
 
 
 def test_5151_an_attempt_the_wrapper_took_but_has_not_settled_is_in_flight(opened, leaving, monkeypatch, tmp_path):
-    # 実際のラッパーの記録: 試行の記録に `taken` を書き、`answer.json` を消し、同じプロセスのまま子を起動し直す（`child_pid` は書かない）。
+    # 実際のラッパーの記録: 取った試行の目印（`answer-taken.json`）と試行の記録の `taken` を書き、`answer.json` を消し、
+    # 同じプロセスのまま子を起動し直す（`child_pid` は書かない）。
     # 予約の後に返送の結果を耐久ステップへ残す前に途切れても、同じ回答をもう一度送らない（r1-3）
     import dataclasses
 
@@ -604,6 +605,7 @@ def test_5151_an_attempt_the_wrapper_took_but_has_not_settled_is_in_flight(opene
     monkeypatch.setattr(leave_probe, "_installed", [real])
     act = _reserved(opened, leaving, route="deliver")
     attempt = "0123456789abcdef0123456789abcdef"
+    signals.replace_json(directory / signals.ANSWER_TAKEN_FILE, {"tool_use_id": "t-1", "attempt": attempt})
     signals.write_attempt(directory, "t-1", attempt, "taken")
     got = leaving.step(act)
     assert got["waiting"] == {"reason": "in-flight"} and leaving.seen["answer"] == [] and leaving.seen["replace"] == []
@@ -620,20 +622,11 @@ def test_5151_a_pending_attempt_that_entered_during_the_check_is_recorded_and_no
     leaving.probe["withdraw"] = "taken"
     act = _reserved(opened, leaving, route="deliver")
     leaving.step(act)
-    import dataclasses
-
-    seen = []
-
-    def entered(wrapper, tool_use_id):
-        # 1 回目（先の受領の確かめ）はまだ入力されておらず、2 回目（試行の結果を読んだ後）には入力済み
-        seen.append(tool_use_id)
-        return len(seen) > 1
-
-    (probe,) = leave_probe._installed
-    leave_probe._installed[:] = [dataclasses.replace(probe, entered=entered)]
+    # ラッパーは試行の SSOT を先に書く。質問ごとの最新の結果（`answer-result.json`）はまだ入力済みでなくても受領とする（r2-1）
     leaving.probe["attempt"] = "entered"
+    assert leaving.probe["entered"] == set()
     got = leaving.step(act)
-    assert got["ok"] is True and got["sent"] is False and leaving.seen["replace"] == [] and len(seen) == 2
+    assert got["ok"] is True and got["sent"] is False and leaving.seen["replace"] == []
     assert _events(opened, leaving.pid, "answer_delivered") == [{"via": "reconcile"}]
 
 
@@ -658,3 +651,26 @@ def test_5151_the_answer_is_sent_outside_the_machine_admission_lock(leaving, mon
     monkeypatch.setattr(run.delivery, "to_wrapper", to_wrapper)
     got = leaving.step(leaving.leave(route="deliver"))
     assert got["ok"] is True and held == [True] and leaving.seen["admitted"] == 1
+
+
+def test_5151_a_new_approval_opened_after_the_reservation_returns_it_instead_of_launching(opened, leaving):
+    # 予約と起動が別の排他になったので、起動の直前に覆われていない待ちを確かめる（r2-3）
+    act = _reserved(opened, leaving)
+    with store.transaction(opened) as conn:
+        plan.open_request(
+            conn, leaving.pid, {"lane": "a", "kind": plan.QUESTION_KIND, "source": "ndf-gate:1", "tool_use_id": "t-3"}, "承認", "workflow"
+        )
+    got = leaving.step(act)
+    assert got["stale"] is True and got["sent"] is False and leaving.seen["replace"] == []
+    (back,) = _events(opened, leaving.pid, "standby_returned")
+    assert back["cause"] == "new_wait" and back["covers"] == [{"reason": "approval", "key": leaving.first}]
+
+
+def test_5151_a_new_launch_only_leave_counts_the_machine_once(leaving, monkeypatch):
+    # 返送を挟まない新しい続きの起動は、予約を書いた admitted の数え上げのまま起動する（r2-4）
+    listed = []
+    monkeypatch.setattr(launch, "wrappers", lambda run=None, activity=False: listed.append(1))
+    recounted = []
+    monkeypatch.setattr(run_leave.machine, "recounted", lambda *a, **k: recounted.append(1) or {"ok": False})
+    got = leaving.step(leaving.leave())
+    assert got["launched"] is True and leaving.seen["admitted"] == 1 and len(listed) == 1 and recounted == []

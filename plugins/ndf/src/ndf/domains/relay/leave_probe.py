@@ -57,12 +57,14 @@ def answer_entered(wrapper: str, tool_use_id: str) -> bool:
 def answer_taken(wrapper: str, tool_use_id: str) -> bool:
     """質問 `tool_use_id` の試行のうち、ラッパーが要求を取って（試行の記録が `taken`）結果をまだ書いていないものがあるか。
 
-    ラッパーは試行の記録へ `taken` を書いてから `answer.json` を消し、同じプロセスのまま子を起動し直して、結果（`entered` など）で
-    上書きする（`wrapper_answer._stop_for_answer`）。読めない記録は質問を確かめられないので数えない。"""
+    ラッパーは最後に取った試行を `answer-taken.json` へ書き、試行の記録へ `taken` を書いてから `answer.json` を消し、同じプロセスのまま
+    子を起動し直して、結果（`entered` など）で試行の記録を上書きする（`wrapper_answer._taken`）。ラッパーが同時に持つ要求は 1 件なので、
+    目印が指す試行の記録だけを読む（確定済みの試行の記録は読まない）。"""
     directory = wrapper_directory(wrapper)
-    found = directory / signals.ANSWER_ATTEMPTS_DIR
-    attempts = [p.stem for p in sorted(found.glob("*.json"))] if found.is_dir() else []
-    return any(signals.attempt_state(directory, tool_use_id, a) == "taken" for a in attempts if signals.valid_attempt(a))
+    got = signals.strings(directory / signals.ANSWER_TAKEN_FILE, ("tool_use_id", "attempt"))
+    if got is None or got["tool_use_id"] != tool_use_id or not signals.valid_attempt(str(got["attempt"])):
+        return False
+    return signals.attempt_state(directory, tool_use_id, str(got["attempt"])) == "taken"
 
 
 def _request_target(path: Path) -> Optional[str]:

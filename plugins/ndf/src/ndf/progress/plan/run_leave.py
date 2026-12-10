@@ -69,12 +69,22 @@ def _reserve(conn: Any, plan_id: str, act: Leave, wrapper: str) -> bool:
 
 def _still_reserved(conn: Any, plan_id: str, act: Leave) -> tuple[lane.PlanView, dict[str, list[lane.LaneRow]]] | None:
     """返送か続きの起動の直前に、計画の排他の中で予約がまだ有効かを確かめる。計画が動いていて、`act.row` がレーンの実行中の行で、
-    予約に受領していない待ちが残っていれば、読み直した計画と順番表。ほかは None（中止・取り下げ・受領の後に打たない）。"""
+    予約に受領していない待ちが残っていれば、読み直した計画と順番表。ほかは None（中止・取り下げ・受領の後に打たない）。
+
+    予約の後に、覆われていない待ち（新しく開いた承認など）がレーンに増えていれば、予約は `_reserve` が断る形になっている。古い回答
+    だけを載せて会話を置き換えないよう、同じ排他の中で予約を戻し（`standby_returned`、事由 `new_wait`）、None を返して判断に任せる。"""
     lane.lock_plan(conn, plan_id)
     view, rows = lane.read_view(conn, plan_id)
     if view.state != run_decide.RUNNING or _running_row(rows, act) is None or not _unreceived(view, rows, act):
         return None
+    if waits.standby_of(view, rows, act.lane).waits:
+        _return_reservation(conn, plan_id, act, OPENED)
+        return None
     return view, rows
+
+
+# 予約の後に覆われていない待ちが開いたので予約を戻した事由（`standby_returned` の `cause`）
+OPENED = "new_wait"
 
 
 def _stale_reservation() -> dict[str, Any]:
@@ -99,7 +109,7 @@ def _unreceived(view: lane.PlanView, rows: Mapping[str, list[lane.LaneRow]], act
 
 def _return_reservation(conn: Any, plan_id: str, act: Leave, cause: str) -> bool:
     """予約のうち受領の記録が無い待ちだけを戻す（`standby_returned`）。計画が止まっているか、どれも戻すものが無ければ書かずに偽。
-    `cause` は一部受領なら `partial`、試行が尽きたか `final` の失敗なら `spent`。"""
+    `cause` は一部受領なら `partial`、試行が尽きたか `final` の失敗なら `spent`、予約の後に覆われていない待ちが開いたなら `new_wait`。"""
     lane.lock_plan(conn, plan_id)
     view, rows = lane.read_view(conn, plan_id)
     back = _unreceived(view, rows, act) if view.state in run_decide.WATCHED_STATES else []
@@ -280,13 +290,14 @@ def _in_flight(view: lane.PlanView, act: Leave, mark: Any, wrapper: str) -> bool
 
 
 def _settled_try(spec: dict[str, Any], view: lane.PlanView, act: Leave, wrapper: str, attempt: str | None) -> tuple[str, int | None]:
-    """返送が未確定（`pending`）だった試行の続き。その試行の結果があり、回答が入力済み（質問ごとの最新の結果が `entered`）なら、受領として `answer_delivered`（経路 `reconcile`）を
-    書いて `done`（先の受領の確かめの後に結果が入った場合）。ほかの結果なら入らないと確定したので `continue`。結果が無くラッパーが
+    """返送が未確定（`pending`）だった試行の続き。その試行の結果（試行の SSOT）が `entered` なら、受領として `answer_delivered`
+    （経路 `reconcile`）を書いて `done`（先の受領の確かめの後に結果が入った場合。ラッパーは SSOT を `answer-result.json` より先に書くので、
+    SSOT だけで決める）。ほかの結果なら入らないと確定したので `continue`。結果が無くラッパーが
     終わっていれば、残った要求を取り下げてから `continue`（取り下げられなければ `in-flight`）。ラッパーが動いている間は `in-flight`。"""
     asked = view.requests.get(act.requests[0]) if act.requests else None
     tool_use = str(asked.body.get("tool_use_id")) if asked is not None else ""
     outcome = leave_probe.installed().attempt_result(wrapper, tool_use, attempt) if attempt else None
-    if outcome is not None and asked is not None and leave_probe.installed().entered(wrapper, tool_use):
+    if outcome == "entered" and asked is not None:
         _record_received(spec, [asked.key])
         return "done", None
     if outcome is not None:
@@ -310,9 +321,10 @@ def _plan_lanes(spec: dict[str, Any]) -> machine.PlanLanes:
 def leave_standby(spec: dict[str, Any], leave: dict[str, Any]) -> dict[str, Any]:
     """待機を出る手を打つ耐久ステップ（#5151）。`leave` は `Leave` の項目の辞書。
 
-    予約が無ければ `admitted(starts=False)` の中で `_reserve` だけをする（予約でスロットを確保する）。引き継いだ予約（`reserved`）は、
-    先に排他の外で `_check_inherited` する。続けて、返送はマシンの起動の排他の外で打ち（結果と取り下げの結果を待つ間、ほかの計画の
-    起動を止めない）、続きの起動は起動の許可を取り直さず `recounted` の中で数え直して打つ。どちらも直前に計画の排他の中で計画が
+    予約が無ければ `admitted(starts=False)` の中で `_reserve` を書き（予約でスロットを確保する）、続きの起動だけの手はそのまま同じ排他の
+    中で起動する。引き継いだ予約（`reserved`）は、先に排他の外で `_check_inherited` する。返送はマシンの起動の排他の外で打ち（結果と
+    取り下げの結果を待つ間、ほかの計画の起動を止めない）、返送の後の続きの起動と引き継いだ予約の起動は、許可を取り直さず `recounted` の
+    中で数え直して打つ。どちらも直前に計画の排他の中で計画が
     動いていて予約が有効かを確かめる。残りの試行を使い切る失敗・一部だけの受領では、受領していないキーだけを `standby_returned` で戻す。
     結果の `sent` は返送か起動を打ったか。"""
     act = _leave_of(leave)
@@ -322,14 +334,15 @@ def leave_standby(spec: dict[str, Any], leave: dict[str, Any]) -> dict[str, Any]
         ended, left, extra, launch_only = _inherited_verdict(spec, act)
         if ended is not None:
             return ended
+        got = None
     else:
         left, extra, launch_only = act.left, {}, False
-        held = machine.admitted(
+        got = machine.admitted(
             _plan_lanes(spec), wrapper, launch.wrappers, _reserving(spec, act, wrapper), machine.indexed_place(spec), starts=False
         )
-        if not held.get("ok"):
-            return {"sent": False, **held}
-    got = _deliver_leave(spec, act, wrapper) if act.route == "deliver" and not launch_only else None
+        got = None if got.get(RESERVED) else got
+    if got is None:
+        got = _deliver_leave(spec, act, wrapper) if act.route == "deliver" and not launch_only else None
     if got is None:
         got = machine.recounted(_plan_lanes(spec), wrapper, launch.wrappers, lambda h, s: _launch_leave(spec, act, (h, s)))
     got = {"sent": False, **extra, **got} if got.get("waiting") else {**extra, **got}
@@ -340,15 +353,22 @@ def leave_standby(spec: dict[str, Any], leave: dict[str, Any]) -> dict[str, Any]
 
 
 def _reserving(spec: dict[str, Any], act: Leave, wrapper: str) -> machine.Go:
-    """マシンの起動の排他（`admitted`）の中で予約だけを書く手。返送と続きの起動は排他の外で打つ。"""
+    """マシンの起動の排他（`admitted`）の中で予約を書く手。続きの起動だけの手は、同じ排他の中で数えた（`held`, `standby`）のまま
+    続けて起動する（数え直さない）。返送の手は予約だけを書いて `reserved` を返し、返送は排他の外で打つ。"""
 
-    def reserve(_held: tuple[str, ...], _standby: tuple[str, ...]) -> dict[str, Any]:
+    def reserve(held: tuple[str, ...], standby: tuple[str, ...]) -> dict[str, Any]:
         with _conn(spec) as conn:
             if not _reserve(conn, spec["plan_id"], act, wrapper):
                 return {"ok": False, "sent": False, "stale": True, "detail": "待ちが解けたままでなくなったので予約しない"}
-        return {"ok": True}
+        if act.route == "deliver":
+            return {"ok": True, RESERVED: True}
+        return _launch_leave(spec, act, (held, standby))
 
     return reserve
+
+
+# `_reserving` が予約だけを書いて返したことを表す結果のキー
+RESERVED = "reserved"
 
 
 def _inherited_verdict(spec: dict[str, Any], act: Leave) -> tuple[dict[str, Any] | None, int, dict[str, Any], bool]:

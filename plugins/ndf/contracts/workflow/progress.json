@@ -149,7 +149,7 @@
       }
     },
     "standby_returned": {
-      "description": "予約を放す（#5151）。covers は戻すキーだけ。cause は一部受領なら partial、試行が尽きたか final の失敗なら spent",
+      "description": "予約を放す（#5151）。covers は戻すキーだけ。cause は一部受領なら partial、試行が尽きたか final の失敗なら spent、予約の後に覆われていない待ちが開いたなら new_wait",
       "type": "object",
       "additionalProperties": false,
       "required": ["lane", "row", "act", "covers", "cause"],
@@ -159,7 +159,7 @@
         "act": {"type": "string", "minLength": 1},
         "covers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/standby_cover"}},
         "child": {"$ref": "#/$defs/standby_child"},
-        "cause": {"enum": ["partial", "spent"]}
+        "cause": {"enum": ["partial", "spent", "new_wait"]}
       }
     }
   },

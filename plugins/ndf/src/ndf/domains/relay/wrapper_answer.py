@@ -165,6 +165,10 @@ class AnswerSteps:
         if attempt is None:
             return True
         try:
+            # 待機を出る手が、試行の SSOT をすべて読まずに取った試行を見つける目印（#5151）
+            signals.replace_json(
+                self.dir / signals.ANSWER_TAKEN_FILE, {"tool_use_id": tool_use_id, "attempt": attempt, "at": signals.now_iso()}
+            )
             signals.write_attempt(self.dir, tool_use_id, attempt, "taken")
         except OSError:  # noqa: NDF401 ファイル: 書けなければ要求を残し、次の見回りで取り直す
             return False
