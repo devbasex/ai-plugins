@@ -127,11 +127,20 @@ graph TD
 既定では最後の要素のリンクを拒否する。承認候補の掃除で反映先の内容を照合するときだけ、呼び出し元は `follow_links` を真にして既存のリンクをたどる。どちらの場合も FIFO で待たず、開いた記述子で通常のファイルと確かめてから読む（FIFO・ディレクトリ・デバイスは表のとおり `EINVAL`）。
 
 - **反映先とは**: 起動の承認（`adapters/launch_approval.py`）で、承認の候補（`candidate.json`）を反映する先の、利用者の worktree の中のファイルである。候補のディレクトリの `source.json` の `target` にパスがある
-- **たどる理由**: 掃除は、反映先の今の中身のハッシュを、候補を作った時のハッシュと照合する。そして、反映先が変わった候補を片付ける（`launch_approval._moved_target`）。利用者の worktree では、反映先そのものや親のディレクトリが利用者の置いたリンクであることがある。リンクを拒否すると反映先の今の中身を照合できず、反映先を変えた候補を片付けられない。今のコードも、反映先だけはリンクをたどって読む（`regular_version(..., strict=False)`）
-- **候補の側は今の契約のまま**: 候補のディレクトリの中の項目（`candidate.json`・`source.json` など）は、今までどおり、親のディレクトリもファイルもリンクをたどらずに開く。親は呼び出し元が `O_NOFOLLOW` で開いて `dir_fd` で渡し、ファイルは既定の `open_regular` で開く。読み取りの前後の状態の照合も、上のとおり呼び出し元に残す
-- `follow_links` を真にしてよい呼び出し元は、反映先を読むこの 1 か所だけである。偽のときだけが「リンクをたどらない」の保証である
+- **たどる理由**: 掃除は、反映先の今の中身のハッシュを、候補を作った時のハッシュと照合し、反映先の変化を掃除の判定材料にする（`launch_approval._moved_target`）。反映先が変わっても、承認を続けられる候補（回答待ちのリクエストと、回答で承認の行を書いたが反映が済んでいないリクエストの候補。`launch_approval._live` が判定する）は掃除から除く。この除外の判定は変えずに残し、ハッシュの変化だけで掃除へ進めない。利用者の worktree では、反映先そのものや親のディレクトリが利用者の置いたリンクであることがある。リンクを拒否すると反映先の今の中身を照合できない。今のコードも、反映先だけはリンクをたどって読む（`regular_version(..., strict=False)`）
+- **候補の側は今の契約のまま**: 候補のディレクトリの中の項目（`candidate.json`・`source.json` など）は、今までどおり、親のディレクトリもファイルもリンクをたどらずに開く。親は呼び出し元が `O_NOFOLLOW` で開いて `dir_fd` で渡し、ファイルは既定の `open_regular` で開く。既定の `open_regular` は親のディレクトリを守らないので、呼び出し元の親の開き方は外さない。読み取りの前後の状態の照合も、上のとおり呼び出し元に残す
+- **`follow_links` の真偽が決めること**: 偽の場合は、渡したパスの最後の要素にあるリンクを拒否する。親のディレクトリの扱いは、真偽によらず呼び出し元が決める（`dir_fd` で渡すか、パスのまま渡すか）
+- **`follow_links` を真にしてよい呼び出し元**: 反映先を読むこの 1 か所だけである。この制限は `follow_links` の使い方だけを縛る
 
-引数の名前・型・返り値の型は詳細設計が決める。この節で決めるのは、上の表の振る舞い、状態を取る時点、リンクをたどる例外の範囲である。
+### 呼び出し元がパスを解決してから渡す読み取り
+
+`follow_links` を使わずに、呼び出し元が先にパスを解決してから読む読み取りもある。この解決は今のまま呼び出し元に残す。
+
+- `domains/relay/key_helper.py` の `file_sha` は、Claude Code の設定ファイル（`~/.claude/settings.json` など）を、`os.path.realpath` で実パスに解いてから開く。dotfiles の管理で設定ファイルをリンクにしている利用者がいるためで、アカウントを固定した照合（`account_effective._layer`）と同じ読み方である
+- 寄せた後も `realpath` での解決は残し、解決した後のパスを既定（`follow_links` が偽）の `open_regular` へ渡す。解決した後に差し替えられたリンクは、今までどおりたどらない
+- 解決をやめると、リンクで管理された設定ファイルが `ELOOP` で読めず、照合が失敗する
+
+引数の名前・型・返り値の型は詳細設計が決める。この節で決めるのは、上の表の振る舞い、状態を取る時点、リンクをたどる例外の範囲、呼び出し元に残すパスの解決である。
 
 ## 処理の流れ
 
@@ -141,17 +150,26 @@ copy-dup の指摘を受けた側（worker・cross-review の修正担当）は�
 graph TD
     A[copy-dup が<br/>同名の関数を指摘] --> B{同名の関数の<br/>本体を比べて同じか}
     B -->|違う| D[名前を変えて分ける]
-    B -->|同じ| H{呼び出し契約と副作用を比べる<br/>デコレータ・型注釈・既定値}
+    B -->|同じ| H{呼び出し契約と副作用を比べる<br/>デコレータ・型注釈・既定値・<br/>モジュールの名前の束縛}
     A2[copy-dup-body が<br/>本体の同じ組を指摘] --> H
     H -->|同じ| C[関数ごと共通の関数へまとめる]
-    H -->|違う| C2[同じ本体の処理だけを共通の関数へ移し<br/>デコレータなどの違いは各関数に残す]
+    H -->|違う| K{違いを引数などで<br/>保てるか}
+    K -->|保てる| C2[同じ本体の処理だけを共通の関数へ移し<br/>デコレータなどの違いは各関数に残す]
+    K -->|保てない| N[共通にせず今の関数を残す<br/>理由を PR の本文に書く]
     C --> E{共通の関数を読むと<br/>child-deps が落ちるか}
     C2 --> E
     E -->|落ちる| F[needs を足す<br/>実装の PR の中で]
     E -->|落ちない| G[そのまま呼ぶ]
 ```
 
-呼び出し契約と副作用で比べるのは、デコレータ（キャッシュ・登録・再試行など）、引数と返り値の型注釈、引数の既定値である。違いがあれば、関数そのものは別々に残し、本体の処理だけを共通の関数へ移して各関数から呼ぶ。
+呼び出し契約と副作用で比べるのは、次の 4 つである。
+
+- デコレータ（キャッシュ・登録・再試行など）
+- 引数と返り値の型注釈
+- 引数の既定値
+- 本体が参照するモジュールの名前の束縛。`copy-dup-body` は、関数の中で束縛しない名前（モジュールの定数・ヘルパー・インポートした名前）を文字のまま比べる（決定 4）。同じ名前でも、ファイルごとに別の値や処理を指すことがある。共通の関数を置くモジュールから見て、同じ値と処理を指すかを確かめる
+
+違いがあれば、関数そのものは別々に残し、本体の処理だけを共通の関数へ移して各関数から呼ぶ。束縛の違いは、違う値や関数を引数で渡して保つ。引数で保てない（たとえば、モジュールの状態を書き換える処理で、渡し方を変えると振る舞いが変わる）ときは、共通にせず、今の関数を残す。その場合は、関数の名前を変えずに残し、残す理由を PR の本文に書く。
 
 ## 決定の記録
 
@@ -249,7 +267,7 @@ graph TD
 - 質問: 設計の承認を取り直さずに実装の中で行ってよい子の表の変更を、どこまでにするか（要求仕様の未決 4）
 - 選んだ案: 次の条件をすべて満たす変更だけを、実装の PR の中で行ってよい
   1. 既にある子の `needs` へ、既にある子の記号を足す（消さない・差し替えない）
-  2. `ndf check` の `child-deps` が、足した後に違反を出さない。見るのは、読む先が `needs` の閉包にあること（IG1）、順番とレーン（IG2）、`needs` の輪（循環）である
+  2. `ndf check` の `child-deps` が、足した後に違反を出さず、途中で止まらない。見るのは、読む先が `needs` の閉包にあること（IG1）、順番とレーン（IG2）、子の `needs` の輪（循環）である。輪は、`child_deps.closure` が閉包をたどる途中で見つけ、`config_broken` で検査を止める。これまで閉包を計算するのは、import を持つモジュールのオーナーの子と、同じ表へ書く子だけだったので、どちらにも当たらない子を含む輪は見逃しうる。この設計では、`child-deps` が表のすべての子の閉包を計算し、輪をすべての子について判定するようにする（`checks/child_deps.py` を直し、`needs` に輪を足した表で止まるテストを足す）。コードの import の輪を見る規則（`run.py` の `structure.cycles`）は、子の表の輪を見ないので、この条件の判定には使わない
   3. 足したことと理由（どの関数を共通にするためか）を PR の本文に書く
   4. レビューが `children.json` の差分を、本文に書いた行と 1 行ずつ突き合わせる
 
@@ -265,8 +283,10 @@ graph TD
 
 - 質問: copy-dup の指摘を受けた worker と cross-review の修正担当に、どこで直し方を渡すか
 - 選んだ案: 決まりの本文は `checks/README.md` の「コピーで生まれた重複の規則」の 1 か所だけに書く。決まりの中身は「同名の関数は本体を比べ、同じなら呼び出し契約と副作用を比べたうえで共有できる処理を共通の関数にまとめ、違うときだけ名前を変えて分ける。`copy-dup-body` の指摘も同じ手順で直す。共通にするために子の表の `needs` を足すのは実装の PR の中でよい（条件は子の表の規則）」である（手順の図は「処理の流れ」）。残りの 2 経路には、決まりの本文を写さず、読む指示だけを置く
-  1. `agents/worker.md` の守る規則に、「`copy-dup`・`copy-dup-body` の指摘を直す前に、`plugins/ndf/src/ndf/checks/README.md` の『コピーで生まれた重複の規則』を読み、その手順で直す」を足す
-  2. 修正担当への指示。`contracts/data/review-criteria.json` に、上と同じ読む指示の項目を足す。`criteria_decide.py` がその項目を `fixer.py` の指示へ足す（テストを `run` が打つ旨の項目 `fixer_tests_by_run` と同じ形）
+  1. `agents/worker.md` の守る規則に、「NDF 自身のコード（`plugins/ndf/`）に対する `ndf check` の `copy-dup`・`copy-dup-body` の指摘を直す前に、作業ツリーの `plugins/ndf/src/ndf/checks/README.md` の『コピーで生まれた重複の規則』を読み、その手順で直す」を足す。対象を NDF 自身の検査の指摘に限るので、利用先のプロジェクトで同じ名前の別の検査の指摘を受けても、この決まりは当てない
+  2. 修正担当への指示。`contracts/data/review-criteria.json` に、上と同じ読む指示の項目を足す。`criteria_decide.py` がその項目の文を返し、`fixer.py` は条件に合うときだけ指示へ足す。条件は、PR の差分が `plugins/ndf/src/ndf/` の下のファイルを含み、修正担当の作業ツリーに `plugins/ndf/src/ndf/checks/README.md` があることである。要求仕様書を変える PR にだけ扱いを足す今の項目（`fixer_requirements_copy`。差分のファイルで決める）と同じ形にする
+
+  修正担当への指示は、利用先のプロジェクトの PR でも同じ経路で組まれる。`ndf check` は `plugins/ndf/` だけを見る検査なので（`checks/README.md` の冒頭）、`copy-dup` の指摘が出るのは NDF 自身を直す PR だけである。条件を付けずに足すと、利用先の修正担当が ai-plugins にしか無いパスを探し、利用先の独自の検査に NDF の直し方を当てうる（Value 4「ai-plugins の流儀を、使う側のプロジェクトに持ち込まない」）。読む先は、導入済みのプラグインではなく作業ツリーの README とする。NDF 自身を直す PR では作業ツリーが ai-plugins なので、PR が README の決まりを変えたときも、直している版の決まりを読める。作業ツリーの外から参照させる経路は作らない
 - 理由: 指摘を受けた側は、worker は agent の定義、修正担当は組み立てられた指示を読む。どちらにも、指摘を受けたときに読む節を名指しで置かなければ、決まりを読まずに改名で通す直し方が続く。読む指示が直す前の手順に入るので、受け入れ条件 9 の「読む手順に決まりがある」を満たす。本文を 1 か所に置くので、決まりを改訂しても worker と修正担当が同じ版を読む（Value 11「文書も正本が 1 か所にあり、写さずに指す」）。修正担当への指示は `review-criteria.json` の項目から組むので、毎回同じ文が渡る（Value 3「同じ手順は毎回同じ結果になる」）
 - 採らなかった案: worker.md と `review-criteria.json` の項目にも決まりの本文を写す（読む指示を飛ばされても本文が目に入る。ただし、改訂のたびに 3 か所を揃える必要があり、ずれると worker と修正担当が違う直し方を利用者の PR に当てる。Value 11 に反する）
 - 採らなかった案: `copy-dup` の指摘の文（`ndf check` の出力）へ足す（指摘の文を照合する既存のテストが多く、直すテストが増える。指摘を受けた側が必ず読む手順を置く場所を優先した。`copy-dup-body` の指摘の文は新しく作るので、共通にするとよい旨を含める）
@@ -313,12 +333,15 @@ graph TD
 | 3 | リンクを渡すと、`open_regular` は `ELOOP` の `OSError`、`read_regular` は `None`。リンク先の中身は返らない | `O_NOFOLLOW` を外すとリンク先を読み、落ちる |
 | 4 | 2 つのテストで確かめ、どちらも実時間の待ちと子のプロセスを使わない。(a) `os.open` を差し替えて渡されたフラグを捕まえ、`O_NONBLOCK` と `O_NOFOLLOW` が含まれることを確かめる。(b) 書き込む側の端を先に開いた FIFO（`os.mkfifo` の後、同じプロセスで `O_RDWR` などで開いておく）を渡すと、すぐに `EINVAL` の `OSError`（`read_regular` は `None`）になり、開いた記述子を閉じる（開いている記述子の数が呼ぶ前と同じ） | `O_NONBLOCK` を外すと (a) が落ちる。種類の確認を外すか、送出の前に閉じないと (b) が落ちる |
 | 5 | 通常のファイルを渡すと、`read_regular` は中身と状態を返し、`open_regular` は読める記述子を返す | 種類の確認を外し、ディレクトリを通すと落ちる（ディレクトリで `EINVAL`）。確認の順序を誤り、中身を返さなければ落ちる |
+| 5（状態の時点） | `os.fstat` を差し替え、同じ記述子に対して 1 回目と 2 回目で違う状態を返すようにする。`read_regular` が返す状態は、読み取りの前に取った 1 回目の状態である。実時間の待ちと子のプロセスは使わない | 読み取りの後に状態を取り直して返すと落ちる |
 | 6 | 寄せた 17 ファイルの既存のテストが、変更の前と同じく通る | 呼び出し元の失敗の返し方（`None`・例外の種類・理由の文）を変えると、その呼び出し元のテストが落ちる |
+| 6（前後の照合） | `launch_candidates` の読み取りで、`os.fstat` を差し替えて読み取りの前と後で違う状態を返すと、読み取りが失敗する（`EAGAIN` の `OSError`）。`domains/entry/place.py` の追記は、読んだときの状態と追記の直前の状態が違えば追記しない（既存のテストで縛る。無ければ同じ差し替えの形で足す）。どちらも実時間の待ちと子のプロセスは使わない | 寄せるときに前後の照合を外すと、前者が落ちる。`read_regular` が読み取り後の状態を返すと、後者の照合が別の版の状態と比べることになり、5（状態の時点）が落ちる |
 | 7 | ノードが `min_body_nodes` 以上で、本体が同じで名前だけが違う 2 つの最上位の関数を別のファイルに置くと、`copy-dup-body` が 1 件出る。局所変数名・docstring・型注釈だけが違う組も同じ。名前の分かれた既存の組へ別の名前のコピーを足すと 1 件増える。同名の 3 本のうち 1 本を改名すると 2 件増える。CLI の検証（子のプロセスを起動せず、`ndf check` の入口の関数を同じプロセスで呼ぶ）では、基準の行を持つ `ratchet.json` の下で、このコピーを足した差分を検査すると、`copy-dup-body` の指摘が出て、ラチェットが基準を超えたとして失敗を返す | 名前を比べる実装に戻すと出ず、落ちる。局所の名前を比べに含めると、局所名を変えた組が出ず落ちる。1 組 1 件で数えると、既存の組への追加と 3 本の改名で件数が増えず落ちる |
 | 7（区別） | 引数の名前を付け替えただけの組（`def f(a, b): return a - b` と `def g(x, y): return x - y` の形）は同じ本体として数える。引数を逆の順で使う組（`def f(a, b): return a - b` と `def g(a, b): return b - a` の形）は数えない。テストでは、どちらの組も本体のノードが `min_body_nodes` 以上になるよう、同じ前後の処理を足して書く | 参照の出現順だけで名前を置き換えると、逆の順で使う組が同じになり落ちる |
 | 8 | 本体が違う同名の関数の組は `copy-dup-body` に出ない（`copy-dup` が名前で数える）。片方を別の名前に変えた後も、`copy-dup-body` の件数は増えない（本体が違うので組にならない） | 本体の一致を見ずに名前の違いだけで数えると、本体が違う組が出て落ちる |
-| 9 | 修正担当への指示を組む関数の出力に、表の新しい項目が入る（項目の文面は照合しない） | 項目を表から外す・指示へ足さないと、指示に入らず落ちる |
+| 9 | 修正担当への指示を組む関数の出力に、差分が `plugins/ndf/src/ndf/` の下を含み作業ツリーに README があるときだけ、表の新しい項目が入る。差分が利用先のファイルだけのときは入らない（項目の文面は照合しない） | 項目を表から外す・指示へ足さないと、NDF 自身の PR で指示に入らず落ちる。条件を外すと、利用先の PR の指示に入って落ちる |
 | 10・11 | レビューが README の「子の表の規則」を読んで確かめる。子の表の既存の規則（child-deps のテスト）が通る | 子を足す・消す・`closed`・`order`・`lane` を実装の中で許す書き方にすると、レビューで見つかる |
+| 10（輪） | 子の表の `needs` に輪を足すと、輪に入る子がどのモジュールも持たず表の書き手でもなくても、`child-deps` が輪を見つけて検査を止める（`config_broken`） | import を持つ子だけの閉包を計算する今の形に戻すと、その輪が見逃されて落ちる |
 | 12 | `ndf check` 全体（ラチェット）が、`copy-dup`・`copy-dup-body` の両方で基準以下の件数で通る | 寄せずに基準だけを下げる・`copy-dup-body` の基準を実測より小さくすると落ちる |
 
 詳細設計は、別ファイル `issues/5233/design-detail.md` に書く。新設する関数が 2 つ（`open_regular`・`read_regular`）あるためである。このファイルはまだ無い。この設計書のレビューの指摘を直した後に、同じ設計 PR へ足し、設計承認ゲートで設計書とまとめて見る（`design` の Skill の「詳細設計を書く」の順序）。
@@ -335,7 +358,7 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5233 | 実装する | — | `plugins/ndf/src/ndf/safe_read.py`、`plugins/ndf/tests/test_safe_read.py`、`plugins/ndf/src/ndf/adapters/launch_candidates.py`、`plugins/ndf/src/ndf/core/places.py`、`plugins/ndf/src/ndf/core/route/lint_secret.py`、`plugins/ndf/src/ndf/domains/entry/legacy.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/issues_ask.py`、`plugins/ndf/src/ndf/domains/records/issues_files.py`、`plugins/ndf/src/ndf/domains/records/issues_migrate_park.py`、`plugins/ndf/src/ndf/domains/records/issues_quarantine.py`、`plugins/ndf/src/ndf/domains/records/issues_replace.py`、`plugins/ndf/src/ndf/domains/relay/account_dir.py`、`plugins/ndf/src/ndf/domains/relay/account_files.py`、`plugins/ndf/src/ndf/domains/relay/account_relogin.py`、`plugins/ndf/src/ndf/domains/relay/account_sync.py`、`plugins/ndf/src/ndf/domains/relay/key_helper.py`、`plugins/ndf/src/ndf/domains/release/record_share.py`、`plugins/ndf/src/ndf/progress/recover.py`、`plugins/ndf/src/ndf/checks/copy_dup.py`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/src/ndf/checks/rules.json`、`plugins/ndf/src/ndf/checks/ratchet.json`、`plugins/ndf/src/ndf/checks/children.json`、`plugins/ndf/src/ndf/checks/README.md`、`plugins/ndf/tests/checks/test_copy_dup.py`、`plugins/ndf/agents/worker.md`、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py` |
+| #5233 | 実装する | — | `plugins/ndf/src/ndf/safe_read.py`、`plugins/ndf/tests/test_safe_read.py`、`plugins/ndf/src/ndf/adapters/launch_candidates.py`、`plugins/ndf/src/ndf/core/places.py`、`plugins/ndf/src/ndf/core/route/lint_secret.py`、`plugins/ndf/src/ndf/domains/entry/legacy.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/issues_ask.py`、`plugins/ndf/src/ndf/domains/records/issues_files.py`、`plugins/ndf/src/ndf/domains/records/issues_migrate_park.py`、`plugins/ndf/src/ndf/domains/records/issues_quarantine.py`、`plugins/ndf/src/ndf/domains/records/issues_replace.py`、`plugins/ndf/src/ndf/domains/relay/account_dir.py`、`plugins/ndf/src/ndf/domains/relay/account_files.py`、`plugins/ndf/src/ndf/domains/relay/account_relogin.py`、`plugins/ndf/src/ndf/domains/relay/account_sync.py`、`plugins/ndf/src/ndf/domains/relay/key_helper.py`、`plugins/ndf/src/ndf/domains/release/record_share.py`、`plugins/ndf/src/ndf/progress/recover.py`、`plugins/ndf/src/ndf/checks/copy_dup.py`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/src/ndf/checks/rules.json`、`plugins/ndf/src/ndf/checks/ratchet.json`、`plugins/ndf/src/ndf/checks/children.json`、`plugins/ndf/src/ndf/checks/child_deps.py`、`plugins/ndf/tests/checks/test_child_deps.py`、`plugins/ndf/src/ndf/checks/README.md`、`plugins/ndf/tests/checks/test_copy_dup.py`、`plugins/ndf/agents/worker.md`、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py` |
 
 ## 未確認のまま残ること
 
