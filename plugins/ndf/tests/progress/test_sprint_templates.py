@@ -564,3 +564,34 @@ def test_a_design_pr_review_without_the_reviewed_target_stops_as_approval_stale(
     got = invoke.invoke(run_, planned, tmp_path, runner=runner)
 
     assert (got.status, got.cause["kind"] if got.cause else None) == (("stopped", "approval_stale") if stale else ("ok", None))
+
+
+# --- 作る先と探す先のマージ先（#4716 の受け入れ条件 6） ---------------------------------------
+
+
+def _pr_base_of(step: dict) -> str:
+    """PR を作るステップ（共通ステップ `pr`）の `--base` に渡すマージ先。台本の位置引数は `$0` が head、`$1` がマージ先。"""
+    run = step["run"]
+    return run[run.index("-c") + 3]
+
+
+def _review_pr_base(step: dict) -> str:
+    run = step["run"]
+    return run[run.index("--pr-base") + 1]
+
+
+@pytest.mark.parametrize("kind", ["web-develop", "web-trunk"])
+def test_4716_6_the_review_picks_the_pr_on_the_base_the_pr_step_creates_it_on(planned, tmp_path, kind):
+    # 設定 sprint.doc_prs が base（web-develop）でも sprint（web-trunk）でも、作る先と探す先が同じ値になる
+    strategy_fixture.write(planned, kind, PROJECT_WITHOUT_REVIEW)
+    inputs = {"mode": "documentation"}
+    design = _rendered(_review_run(planned, "design", "design", inputs=inputs), planned, tmp_path / "design")
+    design_review = _rendered(_review_run(planned, "document-review", "design-review", inputs=inputs), planned, tmp_path / "dr")
+    docs_pr = _rendered(_review_run(planned, "pr", "docs-pr", inputs=inputs), planned, tmp_path / "docs-pr")
+    docs_review = _rendered(_review_run(planned, "document-review", "docs-review", inputs=inputs), planned, tmp_path / "docs-review")
+    base = _pr_base_of(design["pr"])
+    # (1) テンプレート design の同じプランの pr とレビュー、(2) 設計の工程の pr と design-review、(3) 文書の工程の docs-pr と docs-review
+    assert _review_pr_base(design["review"]) == base
+    assert _review_pr_base(design_review["review"]) == base
+    assert _review_pr_base(docs_review["review"]) == _pr_base_of(docs_pr["pr"]) == base
+    assert design["review"]["run"][design["review"]["run"].index("--branch") + 1] == BRANCH
