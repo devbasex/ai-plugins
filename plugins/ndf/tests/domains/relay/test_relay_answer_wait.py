@@ -144,7 +144,7 @@ def test_withdraw_answer_tells_withdrawn_settled_taken_and_busy(tmp_path, hold_l
     assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # もう一度実行しても取り下げた結果を返す
     assert signals.write_answer(d, "Q", "回答", 0.1, "a2") == "written"
     assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # 次の試行の要求を書いた後も変わらない
-    signals.write_attempt(d, "Q", "a2", "taken")  # ラッパーが要求を取った後（正本に taken を書いてから要求を消す）
+    signals.write_attempt(d, "Q", "a2", "taken")  # ラッパーが要求を取った後（SSOT に taken を書いてから要求を消す）
     (d / signals.ANSWER_FILE).unlink()
     assert signals.withdraw_answer(d, "Q", "a2", 0.1) == "taken"
     assert signals.write_answer_result(d, "Q", "failed", "x", "a2")

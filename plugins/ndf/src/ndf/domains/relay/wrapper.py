@@ -323,7 +323,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
                 return Ended("refused", f"{self.s.name} のラッパーは既に動いている")
             # 前の実行が残したシグナルファイルは、混在の判定で待つ前に消す。待つ間に届いた停止は、最初の子を起動する前に処理する
             stop_signal.drop_stop(self.dir)
-            self._forget_withdrawn()  # 前の実行が取り下げたのに消せずに残った要求を片付ける。試行の正本は残す（#5151）
+            self._forget_withdrawn()  # 前の実行が取り下げたのに消せずに残った要求を片付ける。試行の SSOT は残す（#5151）
             # ほかのラッパーを確かめる前に自分のバージョンを書き、同時に起動したラッパーに旧い NDF と読ませない。判定を通るまでは
             # `starting` と書き、ハブに起動したと返させない（#4575 の決定 7）
             self._write_state(registry.STARTING, STARTING_REASON)

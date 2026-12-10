@@ -1,7 +1,7 @@
-"""回答の要求の取り下げと、試行ごとの正本（#5151）。
+"""回答の要求の取り下げと、試行ごとの SSOT（#5151）。
 
-取り下げとラッパーの確定は、どちらも要求を消す前に試行の正本（`answer-attempts/<試行の ID>.json`）へ書く。正本は次の試行や
-ラッパーの再起動の後も残るので、同じ取り下げをもう一度実行すれば同じ結果を返す。正本の無い試行は、ラッパーが要求を取って
+取り下げとラッパーの確定は、どちらも要求を消す前に試行の SSOT（`answer-attempts/<試行の ID>.json`）へ書く。SSOT は次の試行や
+ラッパーの再起動の後も残るので、同じ取り下げをもう一度実行すれば同じ結果を返す。SSOT の無い試行は、ラッパーが要求を取って
 いないので入力されない。
 """
 
@@ -24,7 +24,7 @@ def _asked(d: Path, qid: str, attempt: str) -> None:
 
 
 def _taken(d: Path, qid: str, attempt: str) -> None:
-    """ラッパーが要求を取った状態（正本に taken を書いてから要求を消す）。"""
+    """ラッパーが要求を取った状態（SSOT に taken を書いてから要求を消す）。"""
     signals.write_attempt(d, qid, attempt, "taken")
     signals.drop(d, signals.ANSWER_FILE)
 
@@ -92,7 +92,7 @@ def test_the_wrapper_holds_a_request_while_its_record_is_unreadable(patrol):
     p.look()
     assert len(p.spawn.calls) == 1 and p.sec.child.alive  # 取り下げ済みかもしれない要求は入力しない
     assert (p.w.dir / signals.ANSWER_FILE).exists() and signals.read_answer_result(p.w.dir) is None
-    assert signals.withdraw_answer(p.w.dir, "Q", "a1", 0.1) == "withdrawn"  # 取り下げは正本を書き直して確定する
+    assert signals.withdraw_answer(p.w.dir, "Q", "a1", 0.1) == "withdrawn"  # 取り下げは SSOT を書き直して確定する
     assert signals.answer_withdrawn(p.w.dir, "Q", "a1") is True
 
 
@@ -229,4 +229,4 @@ def test_a_result_is_not_published_when_its_record_cannot_be_written(tmp_path, m
 
     monkeypatch.setattr(signals, "write_attempt", fail)
     assert not signals.write_answer_result(d, "Q", "entered", "", "a1")
-    assert signals.read_answer_result(d) is None  # 正本に無い確定を公開しない
+    assert signals.read_answer_result(d) is None  # SSOT に無い確定を公開しない

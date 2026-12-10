@@ -253,7 +253,7 @@ def _already_entered(directory: Path, tool_use_id: str) -> bool:
 
 
 def _wait_result(directory: Path, tool_use_id: str, attempt: str, deadline: float, legacy: bool = False) -> Optional[dict[str, Any]]:
-    """同じ ID・同じ試行の回答の結果を `deadline`（`time.monotonic`）まで待つ。結果は試行の正本から読み、ほかの試行の結果は読まない。来なければ None。
+    """同じ ID・同じ試行の回答の結果を `deadline`（`time.monotonic`）まで待つ。結果は試行の SSOT から読み、ほかの試行の結果は読まない。来なければ None。
 
     `legacy` は、ラッパーが試行の ID に対応しない古いバージョン（`wrapper.json` の `answer_features` に `attempt` が無い）であること。
     旧いラッパーは結果に試行の ID を書かないので、同じ質問の ID で試行の ID の無い結果を自分の試行の結果として読む

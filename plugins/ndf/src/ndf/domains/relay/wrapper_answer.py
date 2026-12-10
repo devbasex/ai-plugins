@@ -72,10 +72,10 @@ class AnswerSteps:
     def _settle_locked(self, tool_use_id: str, result: str, detail: str, attempt: Optional[str]) -> None:
         """排他の中で呼ぶ。`answer.json` が同じ質問・同じ試行の要求なら消して結果を書く。別の要求なら何も変えない。
 
-        取り下げを記録した試行の要求（記録の後に消せずに残ったもの）は、消すだけで結果を書かない。試行の正本を読めない間は、
+        取り下げを記録した試行の要求（記録の後に消せずに残ったもの）は、消すだけで結果を書かない。試行の SSOT を読めない間は、
         要求も結果も変えない（再起動の後は前の質問が閉じたと読むので、ここで消すと取り下げていないかもしれない回答の本文を失う。
-        要求は、その試行の取り下げか次の回答の要求が片付ける）。結果は要求を消す前に正本へ書き、書けなければ要求を残して
-        次の見回りで書き直す（正本の無い試行を、取り下げが「入力されない」と判定するため）。
+        要求は、その試行の取り下げか次の回答の要求が片付ける）。結果は要求を消す前に SSOT へ書き、書けなければ要求を残して
+        次の見回りで書き直す（SSOT の無い試行を、取り下げが「入力されない」と判定するため）。
         """
         now = signals.read_answer_signal(self.dir)
         if now is None or now["tool_use_id"] != tool_use_id or now.get("attempt") != attempt:
@@ -88,7 +88,7 @@ class AnswerSteps:
         signals.drop(self.dir, signals.ANSWER_FILE)
 
     def _answer_result(self, tool_use_id: str, result: str, detail: str, attempt: Optional[str] = None) -> bool:
-        """回答の結果を要求と同じ試行の ID で試行の正本・`answer-result.json`・`log.jsonl` に書く。正本を書けなければ偽。"""
+        """回答の結果を要求と同じ試行の ID で試行の SSOT・`answer-result.json`・`log.jsonl` に書く。SSOT を書けなければ偽。"""
         wrote = signals.write_answer_result(self.dir, tool_use_id, result, detail, attempt)
         self._log({"kind": "answer_result", "tool_use_id": tool_use_id, "result": result, "reason": detail, "attempt": attempt})
         return wrote
@@ -128,7 +128,7 @@ class AnswerSteps:
         """質問の hook と同じ排他の中で、開いている質問の ID が `tool_use_id` と同じことを確かめ、起動の記録と質問を外してから子を止める。
 
         返りは `stopped`・`held`（排他を取れない・外せない）・`mismatch`（質問が閉じたか替わった）・`alive`（子が終わらない）・
-        `withdrawn`（読んだ後に要求が取り下げられた。試行の正本を読めない間は `held`）・`expired`（要求が `require_cache` で、会話のキャッシュが失効したか確かめられない。子は止めない）。
+        `withdrawn`（読んだ後に要求が取り下げられた。試行の SSOT を読めない間は `held`）・`expired`（要求が `require_cache` で、会話のキャッシュが失効したか確かめられない。子は止めない）。
         質問のファイルが在っても止める（`_stop_if_clear` は質問が在ると止めないので使わない）。子を止めると決めたら、同じ排他の中で
         `answer.json` を消してから止める（排他を放した後に来た取り下げは、消した要求を対象にしない）。`mismatch` と `expired` も、
         同じ排他の中で試行の ID が一致する要求だけを消し、結果を書く（排他を放した後に書かれた次の試行の要求を消さない）。
@@ -139,7 +139,7 @@ class AnswerSteps:
             if not got:
                 return "held"
             kept = self._request_kept(asked) if asked is not None else "kept"
-            if kept != "kept":  # 試行の正本を読めない間は、要求を残して子を止めない
+            if kept != "kept":  # 試行の SSOT を読めない間は、要求を残して子を止めない
                 return "held" if kept == "unknown" else "withdrawn"
             try:
                 question = signals.read_question(self.dir)
@@ -157,10 +157,10 @@ class AnswerSteps:
             return "stopped" if self._stop_child(sec) else "alive"
 
     def _taken(self, tool_use_id: str, attempt: Optional[str]) -> bool:
-        """要求を消す前に、試行の正本へ `taken` を書く（排他の中で呼ぶ）。書けなければ偽で、要求を残して子を止めない。
+        """要求を消す前に、試行の SSOT へ `taken` を書く（排他の中で呼ぶ）。書けなければ偽で、要求を残して子を止めない。
 
-        取り下げは、正本が無く要求も残っていない試行を「次の要求に置き換わった・入力されない」と判定する。この判定が成り立つよう、
-        ラッパーが要求を取った試行には必ず正本を残す。試行の ID が無い要求（古い CLI が書いた要求）は取り下げられないので書かない。
+        取り下げは、SSOT が無く要求も残っていない試行を「次の要求に置き換わった・入力されない」と判定する。この判定が成り立つよう、
+        ラッパーが要求を取った試行には必ず SSOT を残す。試行の ID が無い要求（古い CLI が書いた要求）は取り下げられないので書かない。
         """
         if attempt is None:
             return True
@@ -173,7 +173,7 @@ class AnswerSteps:
     def _request_kept(self, asked: Mapping[str, Any]) -> str:
         """読んだ要求（`asked`）と同じ試行の要求が、取り下げられずに `answer.json` に今も残っているか（排他の中で呼ぶ）。
 
-        返りは `kept`（残っている）・`withdrawn`（消えたか、取り下げの記録がある）・`unknown`（試行の正本を読めない）。
+        返りは `kept`（残っている）・`withdrawn`（消えたか、取り下げの記録がある）・`unknown`（試行の SSOT を読めない）。
         取り下げの記録がある試行は、要求が残っていても入力しない。取り下げが記録の後に要求を消せずに終わった場合で、残った要求はここで消す。
         """
         now = signals.read_answer_signal(self.dir)
