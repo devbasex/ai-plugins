@@ -38,6 +38,8 @@ class Policy(NamedTuple):
     max_seconds: Optional[float] = None
     stable_seconds: Optional[float] = None
     per_call: Optional[float] = None
+    # 最初の 1 回からの実経過の上限の秒（`cross-review.pr-head-catch-up`。#4754）
+    budget: Optional[float] = None
     attempts: Optional[int] = None
     same_cause: Optional[int] = None
     count: Optional[int] = None

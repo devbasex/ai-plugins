@@ -8,11 +8,16 @@ from __future__ import annotations
 import functools
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Optional
 
+import httpx
 import pytest
+from githubkit import GitHub as Client
 
-from ndf.domains.crossreview import drive, store, threads
+from ndf.adapters import git, github, github_limits
+from ndf.contracts import limits
+from ndf.domains.crossreview import carry, drive, reviewed_pr, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 
 from ._repos import BRANCH, sh
@@ -44,7 +49,7 @@ class Clock:
 
 class Scripted(FakePort):
     """スレッドの一覧を読むたびに、`heads` の次の head を持つ PR を返す偽物（尽きたら最後の head）。`takes` は 1 回の
-    読み込みで進む秒。`seeded` が真なら、`conftest` が状態に対象のリポジトリを書く（読んだ PR の確認が要らない状態）。"""
+    読み込みで進む秒。`seeded` が真なら、`conftest` が状態に対象のリポジトリを書く（読んだ PR の確認が不要な状態）。"""
 
     def __init__(self, clock: Clock, *heads: str, branch: str = BRANCH, takes: float = 0, seeded: bool = False):
         super().__init__()
@@ -71,7 +76,7 @@ class Scripted(FakePort):
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     fake = Clock()
-    monkeypatch.setattr(drive, "drive", functools.partial(drive.drive, sleep=fake.sleep, clock=fake))
+    monkeypatch.setattr(drive, "drive", functools.partial(drive.drive, timer=reviewed_pr.Timer(fake.sleep, fake)))
     return fake
 
 
@@ -85,7 +90,7 @@ def _old(wt: Path) -> str:
 
 
 def _checked_run(capsys, monkeypatch, wt: Path, tmp_path: Path) -> tuple[Fake, dict, Path]:
-    """読んだ PR の確認が要る起動（`--reviewed-pr-out`）。"""
+    """読んだ PR の確認が必要な起動（`--reviewed-pr-out`）。"""
     fake = Fake(tmp_path / "st", dict(QUIET))
     pr_out = tmp_path / "reviewed-pr"
     _, got = _run(capsys, monkeypatch, fake, wt, "--reviewed-out", str(tmp_path / "head"), "--reviewed-pr-out", str(pr_out))
@@ -114,7 +119,7 @@ def test_a_head_that_stays_stale_stops_at_the_limit(wt: Path, tmp_path: Path, ca
 
 def test_slow_reads_stop_before_two_minutes(wt: Path, tmp_path: Path, capsys, monkeypatch, hub, clock: Clock) -> None:
     """受け入れ条件 3: 読み込みが時間を使っても、最初の読み込みから 120 秒を超える前に読み直しを終える。"""
-    hub.port = port = Scripted(clock, _old(wt), takes=20)
+    hub.port = port = Scripted(clock, _old(wt), takes=22)
     fake, got, _ = _checked_run(capsys, monkeypatch, wt, tmp_path)
     assert (got["cause"]["kind"], fake.calls) == ("precondition", [])
     assert 1 < port.listed < 7 and clock.elapsed <= 120
@@ -147,7 +152,7 @@ def test_a_matching_head_starts_without_waiting(wt: Path, tmp_path: Path, capsys
 
 
 def test_a_run_that_needs_no_check_does_not_wait(wt: Path, tmp_path: Path, capsys, monkeypatch, hub, clock: Clock) -> None:
-    """働く範囲: 読んだ PR の確認が要らない起動は、祖先の古い head を読んでも待たずに進む。"""
+    """働く範囲: 読んだ PR の確認が不要な起動は、祖先の古い head を読んでも待たずに進む。"""
     hub.port = port = Scripted(clock, _old(wt), seeded=True)
     fake = Fake(tmp_path / "st", dict(QUIET))
     _, got = _run(capsys, monkeypatch, fake, wt)
@@ -155,9 +160,7 @@ def test_a_run_that_needs_no_check_does_not_wait(wt: Path, tmp_path: Path, capsy
     assert port.listed == 1
 
 
-def test_saved_rounds_without_a_target_stop_before_reading_again(
-    wt: Path, tmp_path: Path, capsys, monkeypatch, hub, clock: Clock
-) -> None:
+def test_saved_rounds_without_a_target_stop_before_reading_again(wt: Path, tmp_path: Path, capsys, monkeypatch, hub, clock: Clock) -> None:
     """働く範囲: 対象のリポジトリの記録が無く保存済みのラウンドがある状態は、読み直さずにその理由で止まる。"""
     hub.port = Scripted(clock, _old(wt))
     state_dir = tmp_path / "st"
@@ -167,3 +170,265 @@ def test_saved_rounds_without_a_target_stop_before_reading_again(
     _, got = _run(capsys, monkeypatch, fake, wt)
     assert (got["cause"]["kind"], fake.calls, clock.waits) == ("precondition", [], [])
     assert store.target_unknown(state_dir) in got["summary"]
+
+
+def test_the_policy_keeps_the_waits_within_two_minutes() -> None:
+    """受け入れ条件 3: 待ちの合計も、実経過の上限も 120 秒以下である。"""
+    attempts, interval = limits.value(reviewed_pr.CATCH_UP, "attempts"), limits.value(reviewed_pr.CATCH_UP, "interval")
+    assert attempts * interval <= 120 and limits.value(reviewed_pr.CATCH_UP, "budget") <= 120
+
+
+def test_the_time_before_the_sync_counts_against_the_limit(wt: Path, tmp_path: Path, capsys, monkeypatch, hub, clock: Clock) -> None:
+    """受け入れ条件 3: `--follow-base` の起動は同期の前に PR を読むので、その時間も含めて 120 秒を超える前に読み直しを終える。"""
+
+    class SlowBase(Scripted):
+        def base(self, window: Any = None) -> str:
+            assert window is not None
+            self.clock.now += 50
+            return "main"
+
+    hub.port = SlowBase(clock, _old(wt))
+    monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: REPO)
+    fake = Fake(tmp_path / "st", dict(QUIET))
+    _, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
+    assert (got["cause"]["kind"], fake.calls) == ("precondition", [])
+    assert clock.elapsed <= 120 and clock.waits == [10] * 6
+
+
+def test_a_read_before_the_sync_that_runs_out_of_time_stops_before_the_sync(
+    wt: Path, tmp_path: Path, capsys, monkeypatch, hub, clock: Clock
+) -> None:
+    """同期の前の読み込みが期限を過ぎたら、同期せずに、マージ先を読めない理由で止まる。"""
+    hub.port = Scripted(clock, _tip(wt))
+
+    def expired(until: float, clock_: Any, call: Any) -> Any:
+        raise threads.Expired
+
+    monkeypatch.setattr(threads, "bounded", expired)
+    monkeypatch.setattr(reviewed_pr.worktree, "sync_worktree", lambda *a, **k: pytest.fail("同期した"))
+    fake = Fake(tmp_path / "st", dict(QUIET))
+    _, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
+    assert (got["cause"]["kind"], fake.calls) == ("precondition", [])
+    assert "マージ先のブランチを読めない" in got["summary"] and "期限（120 秒）を過ぎた" in got["summary"]
+
+
+# --- 読み直しの繰り返し（`reviewed_pr.catch_up`） ------------------------------------------------
+
+
+TIP, OLD, ELSEWHERE = "tip", "old", "elsewhere"
+
+
+def _pr(head: str) -> threads.ReadPr:
+    return threads.ReadPr("o/r#9", BRANCH, head, "o/r")
+
+
+def _catch_up(monkeypatch: pytest.MonkeyPatch, clock: Clock, *rounds: Any, check: bool = True) -> tuple[Any, SimpleNamespace, list]:
+    """`rounds` を順に読み込みの結果にする（head の文字列か、送出する例外。尽きたら最後を繰り返す）。祖先は `OLD` だけ。"""
+    monkeypatch.setattr(reviewed_pr, "behind", lambda run, pr, until=None: pr is not None and pr.head == OLD)
+    run = SimpleNamespace(
+        cfg=SimpleNamespace(check_pr=check, branch=BRANCH),
+        data={store.REPO_KEY: "o/r"},
+        synced_head=TIP,
+        sent=TIP,
+        warnings=[],
+        catch_up_until=None,
+    )
+    reads: list[Any] = []
+
+    def read(warnings: list[str], window: Any) -> carry.Prior:
+        got = rounds[min(len(reads), len(rounds) - 1)]
+        reads.append(window)
+        if isinstance(got, Exception):
+            raise got
+        return carry.Prior(pr=_pr(got))
+
+    def inline(until: float, clock_: Any, call: Any) -> Any:
+        return call()
+
+    return lambda: reviewed_pr.catch_up(run, read, clock.sleep, clock, inline), run, reads
+
+
+def test_a_run_without_the_check_reads_once_without_a_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    go, _, reads = _catch_up(monkeypatch, Clock(), OLD, check=False)
+    assert go().pr == _pr(OLD) and reads == [None]
+
+
+@pytest.mark.parametrize("last", [TIP, OLD])
+def test_a_head_that_moved_to_a_readable_one_is_read_again(monkeypatch: pytest.MonkeyPatch, last: str) -> None:
+    """読み込みの途中で head が手元の先頭かその祖先へ変わった回は、一覧を捨てて読み直す。"""
+    clock = Clock()
+    go, _, reads = _catch_up(monkeypatch, clock, threads.HeadMoved(_pr(OLD), _pr(last)), TIP)
+    assert go().pr == _pr(TIP) and (len(reads), clock.waits) == (2, [10])
+
+
+def test_a_head_that_moved_elsewhere_is_not_read_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """受け入れ条件 4: 祖先でない head へ変わった回は、待たずに `HeadMoved` を出す。"""
+    clock = Clock()
+    go, _, reads = _catch_up(monkeypatch, clock, threads.HeadMoved(_pr(OLD), _pr(ELSEWHERE)))
+    with pytest.raises(threads.HeadMoved):
+        go()
+    assert (len(reads), clock.waits) == (1, [])
+
+
+def test_a_head_that_keeps_moving_never_returns_a_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """最後の読み直しまで head が変わり続けたら、最初のページが一致していても PR を返さない。"""
+    clock = Clock()
+    go, run, reads = _catch_up(monkeypatch, clock, threads.HeadMoved(_pr(TIP), _pr(OLD)))
+    with pytest.raises(threads.HeadMoved):
+        go()
+    assert (len(reads), len(clock.waits), run.warnings) == (7, 6, [])
+
+
+def test_a_read_past_the_deadline_returns_no_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    go, run, reads = _catch_up(monkeypatch, Clock(), OLD, threads.Expired())
+    assert go().pr is None and len(reads) == 2
+    assert run.warnings == [reviewed_pr.EXPIRED.format(budget=120)]
+
+
+def test_a_later_read_that_fails_does_not_keep_the_previous_head(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2 回目からの読めなかった回は PR を返さない（前の回に読んだ head で読み直しを続けない）。"""
+    clock = Clock()
+    go, run, _ = _catch_up(monkeypatch, clock, OLD)
+    read_count: list[int] = []
+
+    def read(warnings: list[str], window: Any) -> carry.Prior:
+        read_count.append(1)
+        if len(read_count) > 1:
+            warnings.append("読めない")
+        return carry.Prior(pr=_pr(OLD))
+
+    got = reviewed_pr.catch_up(run, read, clock.sleep, clock, lambda until, c, call: call())
+    assert (got.pr, len(read_count), run.warnings) == (None, 2, ["読めない"])
+
+
+@pytest.mark.parametrize(
+    ("head", "branch", "want"),
+    [("old", BRANCH, True), ("tip", BRANCH, False), ("missing", BRANCH, False), ("old", "other/branch", False)],
+)
+def test_behind_is_only_an_ancestor_of_the_same_branch(wt: Path, head: str, branch: str, want: bool) -> None:
+    sha = {"old": _old(wt), "tip": _tip(wt), "missing": "0" * 40}[head]
+    run = SimpleNamespace(cfg=SimpleNamespace(branch=BRANCH), g=git.Git(wt), synced_head=_tip(wt), sent=_tip(wt))
+    assert reviewed_pr.behind(run, threads.ReadPr("o/r#9", branch, sha, "o/r"), time.monotonic() + 60) is want
+
+
+# --- スレッドの一覧の期限と打ち切り（`threads`） -------------------------------------------------
+
+
+class Pages:
+    """ページごとに `heads` の head を返す、スレッドの一覧の偽の GitHub。"""
+
+    repo = "o/r"
+
+    def __init__(self, *heads: str):
+        self.heads = heads
+        self.requests: list[tuple[Any, Optional[float]]] = []
+
+    def within(self, remaining: Any) -> "Pages":
+        return self
+
+    def repository(self, query: str, variables: dict, timeout: Optional[float] = None) -> dict:
+        at = int(variables["after"] or 0)
+        self.requests.append((variables["after"], timeout))
+        page = {"pageInfo": {"hasNextPage": at + 1 < len(self.heads), "endCursor": str(at + 1)}, "nodes": []}
+        pull = {"baseRefName": "main", "headRefName": BRANCH, "headRefOid": self.heads[at], "reviewThreads": page}
+        return {"pullRequest": {**pull, "headRepository": {"nameWithOwner": "o/r"}}}
+
+
+def _port(hub: Pages) -> threads.GitHubPort:
+    return threads.GitHubPort(hub, None, 9, RuntimeError)
+
+
+def _window(keep: bool = True, left: float = 100) -> threads.Window:
+    return threads.Window(left, lambda: 0.0, lambda pr: keep)
+
+
+def test_a_stale_first_page_ends_the_read() -> None:
+    """決定 3: 古い head の回は、一覧が複数ページでも最初のページの要求だけで終える。要求の時間の上限は残りの秒。"""
+    hub = Pages(OLD, OLD)
+    _port(hub).open_threads(_window(keep=False))
+    assert hub.requests == [(None, 100)]
+
+
+def test_without_a_window_every_page_is_read_even_if_the_head_moves() -> None:
+    hub = Pages(OLD, TIP)
+    _port(hub).open_threads()
+    assert len(hub.requests) == 2
+
+
+def test_a_head_that_moves_between_pages_is_reported() -> None:
+    with pytest.raises(threads.HeadMoved) as moved:
+        carry.read_threads(_port(Pages(OLD, TIP)), [], _window())
+    assert (moved.value.first.head, moved.value.last.head) == (OLD, TIP)
+
+
+def test_no_request_is_sent_after_the_deadline() -> None:
+    hub, warnings = Pages(TIP), []
+    with pytest.raises(threads.Expired):
+        carry.read_threads(_port(hub), warnings, _window(left=0))
+    assert (hub.requests, warnings) == ([], [])
+
+
+@pytest.mark.parametrize(("heads", "requests"), [((TIP, TIP), 2), ((OLD, TIP), 4)])
+def test_the_list_read_before_the_sync_is_kept_only_when_the_head_stayed(heads: tuple[str, str], requests: int) -> None:
+    """決定 5: 同期の前の読み込みでページの間に head が変わると、マージ先の名前だけを使い、一覧も PR も残さない。"""
+    hub = Pages(*heads)
+    port = _port(hub)
+    assert port.base(_window()) == "main"
+    assert (port.read_pr() is None) == (heads[0] != heads[1])
+    port.open_threads()
+    assert len(hub.requests) == requests
+
+
+def test_a_secondary_rate_limit_wait_past_the_deadline_is_not_taken() -> None:
+    calls: list[int] = []
+
+    class Limited(Exception):
+        secondary, hinted, retry_after = True, True, 30.0
+
+    def call() -> None:
+        calls.append(1)
+        raise Limited
+
+    with pytest.raises(threads.Expired):
+        threads.patient(call, Limited, lambda s: pytest.fail("待った"), until=29, clock=lambda: 0.0)
+    assert len(calls) == 1
+
+
+def test_bounded_does_not_call_after_the_deadline() -> None:
+    with pytest.raises(threads.Expired):
+        threads.bounded(0, lambda: 0.0, lambda: pytest.fail("呼んだ"))
+
+
+# --- 期限の内でだけ送る GitHub の口（`GitHub.within`） ------------------------------------------
+
+
+def _hub(sent: list[httpx.Request], status: int = 200) -> github.GitHub:
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(status, json={"data": {"viewer": {"login": "me", "databaseId": 1}, "repository": {}}})
+
+    return github.GitHub("o/r", Client("t", transport=httpx.MockTransport(handler), http_cache=False))
+
+
+@pytest.mark.parametrize("call", [lambda h: h.repository("query{x}"), lambda h: h.viewer()], ids=["page", "viewer"])
+def test_nothing_is_sent_when_no_time_is_left(call: Any) -> None:
+    sent: list[httpx.Request] = []
+    with pytest.raises(github_limits.Expired):
+        call(_hub(sent).within(lambda: 0.0))
+    assert sent == []
+
+
+@pytest.mark.parametrize("first", ["original", "within"])
+def test_the_viewer_is_read_once_for_both(first: str) -> None:
+    sent: list[httpx.Request] = []
+    original = _hub(sent)
+    limited = original.within(lambda: 60.0)
+    pair = (original, limited) if first == "original" else (limited, original)
+    assert [h.viewer().login for h in pair] == ["me", "me"] and len(sent) == 1
+
+
+def test_a_server_error_is_not_resent_when_the_wait_does_not_fit() -> None:
+    sent: list[httpx.Request] = []
+    with pytest.raises(github.GitHubError):
+        _hub(sent, status=502).within(lambda: 0.5).repository("query{x}")
+    assert len(sent) == 1

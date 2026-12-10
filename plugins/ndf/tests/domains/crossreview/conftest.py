@@ -94,7 +94,7 @@ class FakePort:
         self.changed_reads += 1
         return _Everything() if self.files is None else frozenset(self.files)
 
-    def base(self):
+    def base(self, window=None):
         self.base_reads += 1
         if self.base_ref is None:
             raise RuntimeError("PR を読めない")
@@ -113,7 +113,7 @@ class FakePort:
         """フォークでない PR と、その作者の権限（`access` を差し替えると、ラウンドテストを手元で実行しない PR になる。#4850）。"""
         return self.access
 
-    def open_threads(self):
+    def open_threads(self, window=None):
         self.thread_reads += 1
         out = []
         for t in [*self.left, *self.made.get(self.pr, [])]:

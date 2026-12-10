@@ -50,13 +50,16 @@ def reader(cfg: RunConfig, reader_for: Optional[ReaderFor], warnings: list[str])
         return None
 
 
-def read_threads(prs: Optional[threads.Reader], warnings: list[str]) -> Prior:
+def read_threads(prs: Optional[threads.Reader], warnings: list[str], window: Optional[threads.Window] = None) -> Prior:
     """PR のスレッドの一覧と、同じ応答から読んだ PR（コメントは空）。読めなければ注意に載せてスレッドを空にする。
-    読んだ PR の識別は一覧の最初の応答で分かるので、一覧の続きを読めなくても返す（#3780）。"""
+    読んだ PR の識別は一覧の最初の応答で分かるので、一覧の続きを読めなくても返す（#3780）。読み込みの途中で head が
+    変わった（`threads.HeadMoved`）・`window` の期限を過ぎた（`threads.Expired`）ときは、そのまま呼び手へ出す（#4754）。"""
     if prs is None:
         return Prior()
     try:
-        left = list(prs.open_threads())
+        left = list(prs.open_threads() if window is None else prs.open_threads(window))
+    except (threads.HeadMoved, threads.Expired):
+        raise
     except Exception as exc:  # noqa: BLE001 ネットワーク: 読めなくてもレビューは進め、注意に残す
         warnings.append(f"PR のスレッドを読めない（前の実行が残した未解決の指摘を引き継がない）: {exc}")
         left = []
@@ -64,7 +67,7 @@ def read_threads(prs: Optional[threads.Reader], warnings: list[str]) -> Prior:
 
 
 def read_comments(prs: Optional[threads.Reader], warnings: list[str]) -> list[prior_decide.Remark]:
-    """引き継ぎの確かめに要る PR コメント（1 回の起動で 1 回だけ読む）。読めなければ注意に載せて空。"""
+    """引き継ぎの確かめに使う PR コメント（1 回の起動で 1 回だけ読む）。読めなければ注意に載せて空。"""
     if prs is None:
         return []
     try:
