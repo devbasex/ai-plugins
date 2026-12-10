@@ -743,9 +743,7 @@ def deliver(spec: dict[str, Any], request: str, lane_name: str, row: str, close:
     tool_use_id = found.body.get("tool_use_id")
     detail = "画面へ渡す質問が無い"
     if tool_use_id and found.delivered != delivery.VIA_SCREEN:
-        sent = delivery.to_wrapper(
-            launch.wrapper_name(spec["repo"], spec["plan"], lane_name), str(tool_use_id), line
-        )
+        sent = delivery.to_wrapper(launch.wrapper_name(spec["repo"], spec["plan"], lane_name), str(tool_use_id), line)
         if sent["ok"]:
             return _delivered(spec, request, delivery.VIA_SCREEN, sent)
         detail = str(sent["detail"])

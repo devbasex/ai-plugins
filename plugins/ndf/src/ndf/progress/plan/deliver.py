@@ -174,9 +174,7 @@ def to_wrapper(wrapper: str, tool_use_id: str, line: str, run: Optional[Any] = N
     （原因が `cache_expired`・`unsupported`・`no_question`・`not_entered`）なら `settled` と `cause` を、結果の待ち時間を過ぎた未確定（原因 `pending`）なら `pending` と
     `attempt` を足す。呼び手は未確定の試行を `withdraw` で取り下げてから次の手を決める。
     """
-    out, unreadable = _relay_answer(
-        wrapper, tool_use_id, ["--line", line, *(["--require-cache"] if require_cache else [])], run
-    )
+    out, unreadable = _relay_answer(wrapper, tool_use_id, ["--line", line, *(["--require-cache"] if require_cache else [])], run)
     if out is None:
         return {"ok": False, "detail": unreadable}
     if out["status"] == result.OK:

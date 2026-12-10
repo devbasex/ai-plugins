@@ -226,7 +226,10 @@ def test_4304_a_wrapper_with_the_question_open_gets_the_answer_on_the_screen_and
     got = delivering.step(key, row)
     assert got["ok"] is True and got["via"] == "screen"
     ((wrapper, tool_use_id, line),) = delivering.seen["answer"]
-    assert (wrapper, tool_use_id) == (launch.wrapper_name(REPO, delivering.plan_name, "a"), "t-1") and f"ndf lanes row resumed {sid}" in line
+    assert (wrapper, tool_use_id) == (
+        launch.wrapper_name(REPO, delivering.plan_name, "a"),
+        "t-1",
+    ) and f"ndf lanes row resumed {sid}" in line
     assert delivering.seen["replace"] == []
     assert _request(opened, delivering.pid, key)[0].delivered == "screen"
 
