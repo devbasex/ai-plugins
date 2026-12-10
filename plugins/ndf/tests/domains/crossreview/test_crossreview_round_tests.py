@@ -193,6 +193,22 @@ def test_select_keeps_the_carried_tests_with_an_empty_change(work):
     assert [r.files for r in sel.runs] == [("tests/test_foo.py",)]
 
 
+@pytest.mark.parametrize(
+    "support",
+    [
+        ["tests/core/_durable_run.py"],  # テストの置く場所にあり、pytest が集めない名前
+        ["tests/conftest.py"],
+        ["tests/conftest.py", "other/tests/conftest.py"],  # 同じ名前のファイルが別の場所にもある
+    ],
+)
+def test_select_drops_a_carried_support_file(work, support):
+    head = _commit(work, {path: "import sys\n" for path in support}, "補助のファイル")
+    sel = round_tests.select(work, git.Git(work), head, head, ["tests/test_foo.py", *support], SUITES)
+    assert sel.files == ("tests/test_foo.py",)
+    assert sel.carried == ("tests/test_foo.py",)
+    assert [r.command for r in sel.runs] == ["pytest -q tests/test_foo.py"]
+
+
 def test_select_drops_a_carried_test_that_is_no_longer_tracked(work):
     start = _head(work)
     sh(work, "rm", "-q", "tests/test_bar.py")
@@ -518,6 +534,33 @@ def test_run_round_tests_keeps_the_commands_done_before_a_stop_and_reuses_them(w
         ("pytest -q tests/test_bar.py", True),
         ("pytest -x tests/test_foo.py", False),
     ]
+
+
+def _carried_from_a_failed_round(files: list[str]) -> list[str]:
+    """`files` で落ちた前のラウンドの記録から、次のラウンドへ引き継ぐファイル。"""
+    digest = round_tests.settings_hash(SUITES)
+    record = {"settings": digest, "status": "failed", "runs": [{"command": "c", "files": files, "passed": False}]}
+    return round_tests.carried_of(record, digest)
+
+
+def test_run_round_tests_removes_a_support_file_left_in_the_previous_record(work, launched):
+    head = _commit(work, {"tests/core/_durable_run.py": "import sys\n"}, "補助のファイル")
+    carried = _carried_from_a_failed_round(["tests/core/_durable_run.py", "tests/test_foo.py"])
+    record = round_tests.run_round_tests(_Run(work), head, carried, lambda failed: True)
+    assert [c["command"] for c in launched] == ["pytest -q tests/test_foo.py"]
+    assert record["carried"] == ["tests/test_foo.py"]  # 前に落ちたテストは引き継いで実行する
+    assert record["status"] == "passed"
+
+
+def test_run_round_tests_does_not_warn_about_a_carried_support_file_with_a_runner(work, launched):
+    """suite が `runner` を持つと補助のファイルはどの suite にも入らない。外したファイルは警告にも載せない。"""
+    support = ["tests/core/_durable_run.py", "tests/conftest.py"]
+    head = _commit(work, {path: "import sys\n" for path in support}, "補助のファイル")
+    run = _Run(work, suites=[{**SUITES[0], "runner": "pytest"}])
+    record = round_tests.run_round_tests(run, head, [*support, "tests/test_foo.py"], lambda failed: True)
+    assert [c["command"] for c in launched] == ["pytest -q tests/test_foo.py"]
+    assert record["unrunnable"] == []
+    assert run.warnings == []
 
 
 def test_run_round_tests_for_an_untrusted_pr_starts_nothing(work, launched):
