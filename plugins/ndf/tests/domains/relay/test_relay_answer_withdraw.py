@@ -195,7 +195,7 @@ def test_a_request_replaced_before_the_wrapper_takes_it_is_withdrawn(tmp_path):
     d.mkdir()
     _question(d, "Q")
     _asked(d, "Q", "a1")
-    _asked(d, "Q", "a2")  # ラッパーが取る前に回答を打ち直した
+    _asked(d, "Q", "a2")  # ラッパーが取る前に回答をもう一度実行した
     assert signals.answer_withdrawn(d, "Q", "a1") is True and signals.answer_withdrawn(d, "Q", "a2") is False
     assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # 結果の来ない taken を返さない
     assert signals.read_answer_signal(d)["attempt"] == "a2"  # 次の試行の要求は消さない
@@ -224,6 +224,6 @@ def test_a_settled_attempt_stays_settled_after_the_next_answer(tmp_path, result)
     _asked(d, "Q", "a2")
     signals.drop(d, signals.ANSWER_FILE)
     assert signals.write_answer_result(d, "Q", "failed", "y", "a2")  # 前の結果を消すか上書きした後
-    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "settled"  # 打ち直しても同じ結果
+    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "settled"  # もう一度実行しても同じ結果
     signals.forget_withdrawn(d)
     assert not (d / signals.ANSWER_SETTLED_FILE).exists()  # 前の実行の記録はラッパーの起動の始めに消す

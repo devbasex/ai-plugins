@@ -586,10 +586,10 @@ def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float
             if mine:
                 drop(directory, ANSWER_FILE)
             return "withdrawn"
-        return "settled" if _settled(directory, pair) else "taken"
+        return "settled" if _answer_settled(directory, pair) else "taken"
 
 
-def _settled(directory: Path, pair: Mapping[str, str]) -> bool:
+def _answer_settled(directory: Path, pair: Mapping[str, str]) -> bool:
     """質問と試行の ID の組 `pair` の結果を、ラッパーが確定させたか。
 
     今の `answer-result.json` に加えて、確定した結果の記録（`answer-settled.jsonl`）を見る。`answer-result.json` は次の試行の
@@ -600,14 +600,12 @@ def _settled(directory: Path, pair: Mapping[str, str]) -> bool:
         return True
     try:
         lines = (directory / ANSWER_SETTLED_FILE).read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:
-        return False
-    except (OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない記録は確定を示せないので、結果を待つ案内（taken）にする
+    except (OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 無い・読めない記録は確定を示せないので、結果を待つ案内（taken）にする
         return False
     for line in lines:
         try:
             row = json.loads(line)
-        except ValueError:  # 書きかけの行は飛ばす
+        except ValueError:  # noqa: S112 ファイル: 書きかけの行は飛ばす
             continue
         if isinstance(row, dict) and row.get("tool_use_id") == pair["tool_use_id"] and row.get("attempt") == pair["attempt"]:
             return True
