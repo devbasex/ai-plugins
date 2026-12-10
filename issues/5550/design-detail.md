@@ -140,7 +140,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `read` | SQLite で、別の接続が `BEGIN IMMEDIATE` を持ったまま `body` の結果が返る。PostgreSQL の `Store` では `transaction` を通る（接続の関数を差し替える） | 期限を省くと `progress.busy-timeout`、渡すとその値 | PostgreSQL で接続の時間切れを起こすと `StoreUnreachable`（`store_busy` にならない） |
-| `read_or_defer` | 例外が無ければ戻り値。`call` が `None` を返せば `None` が返り、`DEFERRED` にならない | 読み始めは期限の前で、`StoreBusy` を受けた時点が期限の後なら外へ出る（差し替えた `clock` を `call` の中で進める）。`call` に渡す読みの期限が `deadline + busy-timeout` を越えない（渡した値を記録して確かめる。SQL 文の打ち切りは確かめない） | `StoreBusy` 以外の例外は期限の前後の両方で外へ出る |
+| `read_or_defer` | 例外が無ければ戻り値。`call` が `None` を返せば `None` が返り、`DEFERRED` にならない | 読み始めは待ちの期限の前で、`StoreBusy` を受けた時点が待ちの期限の後なら外へ出る（差し替えた `clock` を `call` の中で進める）。`StoreBusy` を受けた時点が読みの期限の前でも待ちの期限の後なら外へ出し、`DEFERRED` にしない。`call` に渡す読みの期限が `deadline + busy-timeout` を越えない（渡した値を記録して確かめる。SQL 文の打ち切りは確かめない） | `StoreBusy` 以外の例外は期限の前後の両方で外へ出る |
 | `wait`（plan） | 1 回目の読みが `StoreBusy`・2 回目で待つ先が解け、通常の結果が返る | 受けた時点が期限の後の `StoreBusy` なら `store_busy` で終わる。`StoreBusy` の回は `keeper_step` に渡さない。眠る秒は期限までの残りを越えない | — |
 | `wait`（run） | ループの前の `read`、ループの後の `read`、`peek_phase` のそれぞれで 1 回の `StoreBusy` を吸収して通常の結果が返る。フェーズの境ではない・待ちが無いために `peek_phase` が `None` を返すときは、`peek_phase` を 1 回だけ呼んで結果を返す（差し替えた `peek_phase` の呼び出し回数と `sleep` が呼ばれないことで確かめ、本物の時間は待たない） | `timeout` が 0 のときは吸収しない | — |
 | `_ensure_keeper` | `ndf lanes wait` の後に DB を開かない（`open_store` が呼ばれない）。待ちの最後の読みで見守りプロセスが居なければ、警告 `KEEPER_DOWN` が結果に載る | — | — |
