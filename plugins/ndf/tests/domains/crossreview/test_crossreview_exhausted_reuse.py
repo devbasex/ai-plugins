@@ -76,7 +76,7 @@ def _stop(
         got = _launch(capsys, monkeypatch, fake, wt, "--max-rounds", "1", *_pool(pool), reviewers=reviewers)
         assert [r["verdict"] for r in _state(st)["rounds"]] == [rd.CHANGES_REQUIRED, rd.CHANGES_REQUIRED]
     if path == "c":
-        # 同じ区分の打ち直しは、次のラウンドが無いので誰も起動せずに止まる
+        # 同じ区分でもう一度起動すると、次のラウンドが無いので相手役を起動せずに止まる
         idle = Fake(st, {})
         got = _launch(capsys, monkeypatch, idle, wt, "--max-rounds", "1", *_pool(pool), reviewers=reviewers)
         assert idle.calls == [] and fin.GAP_NO_EXTENSION in [g["kind"] for g in got["gaps"]]
@@ -245,7 +245,7 @@ def test_stopped_rows_with_a_pool_that_is_not_a_string_is_unjudgeable() -> None:
     ],
 )
 def test_spent_returns_the_plan_when_no_round_is_left(rows: list, counts: rd.Counts) -> None:
-    got = rd.spent(rows, counts, POOL_A)
+    got = rd.spent_plan(rows, counts, POOL_A)
     assert got is not None and (got.normal_used, got.extension_used) == (rd._count(rows, rd.NORMAL), rd._count(rows, rd.EXTENSION))
 
 
@@ -261,14 +261,14 @@ def test_spent_returns_the_plan_when_no_round_is_left(rows: list, counts: rd.Cou
     ],
 )
 def test_spent_is_none_when_a_round_is_left(rows: list, counts: rd.Counts) -> None:
-    assert rd.spent(rows, counts, POOL_A) is None
+    assert rd.spent_plan(rows, counts, POOL_A) is None
 
 
 def test_spent_without_a_kind_is_unjudgeable() -> None:
     row = _row(1, rd.NORMAL)
     row.pop(rd.KIND)
     with pytest.raises(rd.Unjudgeable):
-        rd.spent([row], _counts(1, 1), POOL_A)
+        rd.spent_plan([row], _counts(1, 1), POOL_A)
 
 
 @pytest.mark.parametrize(
@@ -323,7 +323,7 @@ def test_handed_known(last: dict, undecided: list, known: bool) -> None:
 @pytest.mark.parametrize("ignored", [False, True])
 def test_exhausted_detail_puts_the_reuse_before_the_stop_detail(ignored: bool) -> None:
     """受け入れ条件 2: 前回の結果を返したことと回し直す手段の後に、止まった区分の延長枠切れの文（必要な値と続け方）が続く。"""
-    plan_ = rd.spent(ROWS_B, _counts(1, 1), POOL_A)
+    plan_ = rd.spent_plan(ROWS_B, _counts(1, 1), POOL_A)
     assert plan_ is not None
     got = rd.exhausted_detail(plan_, POOL_A, ignored)
     assert got.startswith(rd.EXHAUSTED_REUSED) and got.endswith(rd.no_reserve_detail(plan_, POOL_A, ignored))

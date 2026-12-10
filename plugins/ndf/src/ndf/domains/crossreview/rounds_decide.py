@@ -11,7 +11,7 @@
 - `tests_resume`: 止まったラウンドテストから続けるか（決定 6 の「`not_run` の再開」）
 - `unreviewed_fix`・`reserve_short`: 最後のラウンドの修正を相手役がまだ読んでおらず、読む延長ラウンドが残らない状態（#5120）
 - `normalize_legacy`: 11.0.54 までの状態から移すラウンドに種類を書く（決定 13 の「正規化」）
-- `stopped_rows`・`spent`・`stopped_head`・`handed_known`・`exhausted_detail`: 上限で止まった区分を、新しい材料の無い開き直しで
+- `stopped_rows`・`spent_plan`・`stopped_head`・`handed_known`・`exhausted_detail`: 上限で止まった区分を、新しい材料の無い開き直しで
   回し直さないための判定（#5108 の決定 1・3）。比べられない記録の欠けは `Unjudgeable` で送る
 
 状態もファイルも読まない。
@@ -382,7 +382,7 @@ def stopped_rows(rounds: Sequence[Mapping[str, Any]], pending: Optional[Mapping[
     return in_pool(rounds, stopped)
 
 
-def spent(rows: Sequence[Mapping[str, Any]], counts: Counts, pool: str) -> Optional[RoundPlan]:
+def spent_plan(rows: Sequence[Mapping[str, Any]], counts: Counts, pool: str) -> Optional[RoundPlan]:
     """止まった区分 `pool` の記録 `rows` に今の上限 `counts` で計画を当て直し、次のラウンドが無ければその計画（あれば None）。
     延長枠不足（`reserve_short`。#5108 の (c)）は通常枠が残っていても起き、`--max-rounds` を上げても解けないので、計画をそのまま返す。
     ほかは次のラウンドが無く、今の `--max-rounds` が使った通常ラウンドの数以下のときだけ返す（決定 1 の (1')。(b) の記録は延長枠だけを
