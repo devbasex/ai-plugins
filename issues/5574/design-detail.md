@@ -117,7 +117,7 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 
 満たす決定: 決定 1・2・6、受け入れ条件 5・7・9・10
 
-分け方の理由: 読み取り（`read_key`）と書き換え（`set_key`・`remove_key`）と一覧（`key_status`）を分けるのは、決定 6 のとおり書き換えだけがロックを取り、読み取りはロックを取らないためである。ファイルの中身の確かめ（`_parse_entries`）は 3 つが共有する。
+分け方の理由: 読み取り（`read_key`）と書き換え（`set_key`・`remove_key`）と一覧（`key_status`）を分ける。決定 6 のとおり、書き換えだけがロックを取り、読み取りはロックを取らないためである。ファイルの中身の確かめ（`_parse_entries`）は 3 つが共有する。
 
 ### 関数の仕様
 
@@ -443,7 +443,12 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 | --- | --- | --- | --- | --- |
 | `marker_args` | `plugins/ndf/src/ndf/adapters/agents.py` | 新設 | `(runtime: str) -> tuple[str, ...]` | 表 `runtimes` の列 `child_marker_args` を返す。列の無い行は `ValueError` で止める |
 
-`marker_args` の値は、`ai_child_env()` を子の環境に足して Codex を起動する所の起動の引数に足す。今のコードでは `agents.py` の `_start`（相手役と修正担当）と、委譲の `domains/settings/delegate_run_cli.py`（`NDF_AI_CHILD=1` を足して CLI へ置き換える）が当たる。後者は設計書の「設計の結果」の触るファイルに無いので、実装の前に設計書へ足す必要がある。Claude Code を起動する `claude.py` は、列の値が空なので変えない。Claude Code の行は空の配列、Codex の行は `["-c", "shell_environment_policy.set.NDF_AI_CHILD=\"1\""]` にする。agy と kiro は、シェルのコマンドの環境を絞る設定があるかを確かめていないので、本体の環境に入れるだけの空の配列にする（設計書の「未確認のまま残ること」の Codex の行と同じく、実装のときに確かめる）。
+`marker_args` の値は、`ai_child_env()` を子の環境に足して Codex を起動する所の起動の引数に足す。今のコードで当たるのは次の 2 か所である。
+
+- `agents.py` の `_start`（相手役と修正担当）
+- 委譲の `domains/settings/delegate_run_cli.py`（`NDF_AI_CHILD=1` を足して CLI へ置き換える）
+
+後者は設計書の「設計の結果」の触るファイルに無いので、実装の前に設計書へ足す必要がある。Claude Code を起動する `claude.py` は、列の値が空なので変えない。Claude Code の行は空の配列、Codex の行は `["-c", "shell_environment_policy.set.NDF_AI_CHILD=\"1\""]` にする。agy と kiro は、シェルのコマンドの環境を絞る設定があるかを確かめていない。そのため、本体の環境に入れるだけの空の配列にする。設計書の「未確認のまま残ること」の Codex の行と同じく、実装のときに確かめる。
 
 ### 異常系の処理
 
@@ -539,7 +544,7 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 
 計画の保存キーは、`places.read_checkout_id(where.cwd)` と `plan_id(where.repo, 計画の名前)` から作る。計画の名前は、`--resume` なら引数、計画のファイルなら `read_inputs` で読んだ `name` である。`_check_start` の後に読み、`a` に置いて `_cmd_create` と共有する。
 
-計画の記録を片付けるコマンドは、設計書の「設計の結果」で「計画の片付け」とだけ書かれ、今のコードで場所を確かめられなかった（`grep -rn "record_dir(" plugins/ndf/src/ndf` で、`.ndf/parallel/<計画>/` を消す処理は見つからない）。そのため、片付けで `drop_plan_endpoint` を呼ぶ場所は実装のときに決める。無ければ、計画の終わりの処理だけで消える。
+計画の記録を片付けるコマンドは、設計書の「設計の結果」で「計画の片付け」とだけ書かれている。今のコードでは場所を確かめられなかった（`grep -rn "record_dir(" plugins/ndf/src/ndf` で、`.ndf/parallel/<計画>/` を消す処理は見つからない）。そのため、片付けで `drop_plan_endpoint` を呼ぶ場所は実装のときに決める。無ければ、計画の終わりの処理だけで消える。
 
 ### 異常系の処理
 
@@ -579,7 +584,16 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 
 満たす決定: 決定 5・8、受け入れ条件 2・3・6・12
 
-分け方の理由: 起動の値のファイルの読み書き（`redmine_key.py`）、要求元の接続先の決定（`relay/cli.py` の `_launch_endpoint`）、ハブの照合（`hub.py` の `_launch_matches`）、取り出し（`relay/cli.py` の `_adopt_launch_values`）を分ける。決定 5 のとおり、値を書く側・照合する側・使う側が別のプロセスであり、それぞれの側の関数が自分の確かめだけを持つためである。
+分け方の理由: 次の 4 つを分ける。
+
+| 処理 | 置く所 |
+| --- | --- |
+| 起動の値のファイルの読み書き | `redmine_key.py` |
+| 要求元の接続先の決定 | `relay/cli.py` の `_launch_endpoint` |
+| ハブの照合 | `hub.py` の `_launch_matches` |
+| 取り出し | `relay/cli.py` の `_adopt_launch_values` |
+
+決定 5 のとおり、値を書く側・照合する側・使う側が別のプロセスであり、それぞれの側の関数が自分の確かめだけを持つためである。
 
 ### 関数の仕様
 
