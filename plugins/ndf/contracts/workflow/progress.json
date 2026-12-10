@@ -90,6 +90,7 @@
     {"level": "plan", "kind": "default_order_checked", "actors": ["workflow"], "scope": "table"},
     {"level": "plan", "kind": "standby_left", "actors": ["workflow"], "scope": "row", "payload": "standby_left"},
     {"level": "plan", "kind": "standby_returned", "actors": ["workflow"], "scope": "row", "payload": "standby_returned"},
+    {"level": "plan", "kind": "standby_tried", "actors": ["workflow"], "scope": "row", "payload": "standby_tried"},
     {"level": "plan", "kind": "lane_held", "actors": ["conductor"], "scope": "row"},
     {"level": "plan", "kind": "lane_row_ended", "actors": ["workflow", "conductor"], "scope": "row"},
     {"level": "plan", "kind": "idle_listed", "actors": ["organizer"], "scope": "table"},
@@ -132,6 +133,19 @@
         "act": {"type": "string", "minLength": 1},
         "covers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/standby_cover"}},
         "child": {"$ref": "#/$defs/standby_child"}
+      }
+    },
+    "standby_tried": {
+      "description": "予約の手が、後の照合で結果を確かめる試行を打った記録（#5151）。launching は続きの起動をリレーハブへ頼む直前、pending は返送の結果が待ち時間の内に確定せず取り下げられなかった（attempt はその試行の ID）",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lane", "row", "act", "outcome"],
+      "properties": {
+        "lane": {"type": "string", "minLength": 1},
+        "row": {"type": "string", "minLength": 1},
+        "act": {"type": "string", "minLength": 1},
+        "outcome": {"enum": ["launching", "pending"]},
+        "attempt": {"type": "string", "minLength": 1}
       }
     },
     "standby_returned": {

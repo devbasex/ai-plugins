@@ -323,6 +323,11 @@ def _wait_received(view: PlanView, row: LaneRow, mark: StandbyMark, wait: Wait) 
     return acted(row, mark, wait.key) or (request is not None and request.delivered is not None)
 
 
+def received(view: PlanView, row: LaneRow, mark: StandbyMark, wait: Wait) -> bool:
+    """予約 `mark` が覆った待ち `wait` をレーンが受け取ったか（待機を出る手の照合と記録が使う公開の口。判定は `_wait_received`）。"""
+    return _wait_received(view, row, mark, wait)
+
+
 def standby_of(view: PlanView, lanes: Lanes, lane: str) -> Standby:
     """レーンの待機の判定（唯一の判定）。覆われていない待ちと、そのうち解けた待ち、未完了の予約を返す。待ちが空なら待機レーンでない。
 

@@ -301,3 +301,244 @@ def test_4304_policy_reads_the_delivery_limits_and_the_spec_carries_them(monkeyp
     spec = run.spec_of(where, "plan:x", "p", pol)
     assert (spec["deliver_attempts"], spec["deliver_grace"]) == (3, 600.0)
     assert run.spec_of(where, "plan:x", "p", Policy(poll=1.0, attempts=1))["deliver_grace"] is None
+
+
+# --- 待機を出る手 leave_standby（#5151 の受け入れ条件 5・9・10） -------------------------------------------------------
+
+
+def _gate(conn, pid, tool_use_id):
+    """承認ゲートの質問を開いて回答を記録し、リクエストのキーを返す。"""
+    key = plan.open_request(
+        conn, pid, {"lane": "a", "kind": plan.QUESTION_KIND, "source": "ndf-gate:1", "tool_use_id": tool_use_id}, "承認", "workflow"
+    )
+    plan.answer_request(conn, pid, key, plan.RequestAnswer("A 案", "推奨", "human"))
+    return key
+
+
+def _events(st, pid, kind):
+    with store.transaction(st) as conn:
+        return [e.draft.payload for e in store.read_events(conn, pid) if e.draft.kind == kind]
+
+
+@pytest.fixture
+def leaving(opened, progress_url, root, tmp_path, monkeypatch):
+    """`leave_standby` を、偽の `ndf relay answer`・起動・ラッパーの状態で打つ。承認 2 件（`t-1`・`t-2`）を回答済みの実行中のレーン a。"""
+    seen = {"answer": [], "replace": [], "admitted": 0, "withdraw": [], "answer_result": OK, "replace_results": []}
+    probe = {"alive": False, "child": None, "request": None, "attempt": None, "entered": set(), "hub": False, "withdraw": "withdrawn"}
+
+    def to_wrapper(wrapper, tool_use_id, line, run=None, require_cache=False):
+        seen["answer"].append((tool_use_id, require_cache))
+        return seen["answer_result"]
+
+    def replace(repo, plan_name, lane_name, cwd, first, seat):
+        seen["replace"].append(seat)
+        return seen["replace_results"].pop(0) if seen["replace_results"] else {"ok": True, "detail": "起動した"}
+
+    def withdraw(wrapper, tool_use_id, attempt, run=None):
+        seen["withdraw"].append(attempt)
+        return probe["withdraw"]
+
+    real = run.machine.admitted
+    monkeypatch.setattr(run.machine, "admitted", lambda *a, **k: (seen.__setitem__("admitted", seen["admitted"] + 1), real(*a, **k))[1])
+    monkeypatch.setattr(run.delivery, "to_wrapper", to_wrapper)
+    monkeypatch.setattr(run.delivery, "withdraw_attempt", withdraw)
+    monkeypatch.setattr(launch, "replace", replace)
+    monkeypatch.setattr(launch, "installed_entry", lambda cwd: tmp_path / "bin" / "ndf")
+    monkeypatch.setattr(run.leave_probe, "alive", lambda wrapper: probe["alive"])
+    monkeypatch.setattr(run.leave_probe, "child", lambda wrapper: probe["child"])
+    monkeypatch.setattr(run.leave_probe, "answer_request", lambda wrapper: probe["request"])
+    monkeypatch.setattr(run.leave_probe, "attempt_result", lambda wrapper, tuid, attempt: probe["attempt"])
+    monkeypatch.setattr(run.leave_probe, "entered", lambda wrapper, tuid: tuid in probe["entered"])
+    monkeypatch.setattr(run.leave_probe, "hub_pending", lambda wrapper: probe["hub"])
+    pid = _create(opened, _doc(_decl("a", [[1]])))
+    with store.transaction(opened) as conn:
+        sid = _start(conn, pid, "a", "r1")
+        first, second = _gate(conn, pid, "t-1"), _gate(conn, pid, "t-2")
+        view, _ = lane.read_plan(conn, pid)
+    spec = {"url": progress_url, "root": str(root), "plan_id": pid, "plan": view.name, "repo": REPO, "cwd": str(tmp_path)}
+
+    def leave(keys=None, **extra):
+        keys = keys or (first,)
+        body = {"lane": "a", "row": "r1", "sprint": sid, "seq": 7, "covers": tuple(("approval", k) for k in keys), "requests": tuple(keys)}
+        return run_decide.Leave(**{**body, **extra})
+
+    def step(act):
+        import dataclasses
+
+        return run.leave_standby.__wrapped__(spec, dataclasses.asdict(act))
+
+    return SimpleNamespace(pid=pid, sid=sid, first=first, second=second, seen=seen, probe=probe, leave=leave, step=step, spec=spec)
+
+
+def test_5151_leave_reserves_then_puts_the_answer_on_the_screen_and_records_it_once_entered(opened, leaving):
+    act = leaving.leave(route="deliver")
+    got = leaving.step(act)
+    assert got["ok"] is True and got["sent"] is True and got["received"] == [leaving.first]
+    assert leaving.seen["answer"] == [("t-1", True)] and leaving.seen["replace"] == [] and leaving.seen["admitted"] == 1
+    (left,) = _events(opened, leaving.pid, "standby_left")
+    assert left["act"] == act.key and left["covers"] == [{"reason": "approval", "key": leaving.first}]
+    assert _events(opened, leaving.pid, "answer_delivered") == [{"via": "screen"}]
+    assert _events(opened, leaving.pid, "standby_returned") == []
+
+
+def test_5151_a_settled_refusal_continues_on_the_same_reservation_without_recording_a_receipt(opened, leaving):
+    leaving.seen["answer_result"] = {"ok": False, "detail": "cache_expired: 失効", "settled": True, "cause": "cache_expired"}
+    act = leaving.leave(route="deliver")
+    got = leaving.step(act)
+    assert got["ok"] is True and got["launched"] is True and got["sent"] is True
+    assert len(leaving.seen["replace"]) == 1 and len(_events(opened, leaving.pid, "standby_left")) == 1
+    # 起動の成功は受領の証拠にしない。起動を頼む前に launching を書く
+    assert _events(opened, leaving.pid, "answer_delivered") == []
+    (tried,) = _events(opened, leaving.pid, "standby_tried")
+    assert tried["outcome"] == "launching" and tried["act"] == act.key and got["tried"] > 0
+    assert _events(opened, leaving.pid, "standby_returned") == []
+
+
+def test_5151_a_pending_attempt_that_cannot_be_withdrawn_keeps_the_reservation_and_does_not_launch(opened, leaving):
+    leaving.seen["answer_result"] = {"ok": False, "detail": "pending", "pending": True, "attempt": "k1"}
+    leaving.probe["withdraw"] = "taken"
+    got = leaving.step(leaving.leave(route="deliver"))
+    assert got["waiting"] == {"reason": "in-flight"} and got["sent"] is True and leaving.seen["replace"] == []
+    (tried,) = _events(opened, leaving.pid, "standby_tried")
+    assert (tried["outcome"], tried["attempt"]) == ("pending", "k1")
+    assert _events(opened, leaving.pid, "standby_returned") == []
+    # 取り下げられれば続きの起動へ進む
+    leaving.probe["withdraw"] = "withdrawn"
+    again = leaving.step(leaving.leave(route="deliver", reserved=leaving.leave(route="deliver").key))
+    assert again["launched"] is True
+
+
+def test_5151_no_seat_retry_reuses_the_counted_seats_and_does_not_admit_again(leaving):
+    leaving.seen["replace_results"] = [{"ok": False, "no_seat": True, "detail": "席が無い"}]
+    got = leaving.step(leaving.leave())
+    assert got["ok"] is True and got["no_seat"] is True and leaving.seen["admitted"] == 1
+    first, second = leaving.seen["replace"]
+    assert (first.seated, second.seated) == (True, False) and (first.held, first.standby) == (second.held, second.standby)
+
+
+def test_5151_the_last_failed_attempt_returns_only_the_unreceived_keys(opened, leaving):
+    leaving.seen["replace_results"] = [{"ok": False, "detail": "ハブの断り"}]
+    got = leaving.step(leaving.leave((leaving.first, leaving.second), left=1))
+    assert got["ok"] is False and got["sent"] is True
+    (back,) = _events(opened, leaving.pid, "standby_returned")
+    assert back["cause"] == "spent" and {c["key"] for c in back["covers"]} == {leaving.first, leaving.second}
+
+
+def test_5151_a_failed_attempt_with_attempts_left_keeps_the_reservation(opened, leaving):
+    leaving.seen["replace_results"] = [{"ok": False, "detail": "ハブの断り"}]
+    got = leaving.step(leaving.leave(left=2))
+    assert got["ok"] is False and _events(opened, leaving.pid, "standby_returned") == []
+
+
+def test_5151_an_admission_wait_writes_no_reservation(opened, leaving, monkeypatch):
+    monkeypatch.setattr(run.machine, "admitted", lambda *a, **k: run.machine.waiting(run.machine.RULE, None, 3))
+    got = leaving.step(leaving.leave())
+    assert got["waiting"]["reason"] == run.machine.RULE and got["sent"] is False
+    assert _events(opened, leaving.pid, "standby_left") == []
+
+
+def _reserved(opened, leaving, keys=None, **extra):
+    """予約だけを書いた状態（`_reserve` の直後に途切れた計画）の `Leave`（`reserved` が立つ）。"""
+    act = leaving.leave(keys, **extra)
+    with store.transaction(opened) as conn:
+        assert run._reserve(conn, leaving.pid, act, "w") is True
+    return leaving.leave(keys, reserved=act.key, **extra)
+
+
+def test_5151_a_reservation_cut_off_right_after_it_is_written_is_resumed_on_the_same_reservation(opened, leaving):
+    act = _reserved(opened, leaving, route="deliver")
+    snap = _snapshot(opened, leaving.pid)
+    (item,) = snap["standby"]
+    assert item["reserved"] == act.key and item["covers"] == [["approval", leaving.first]] and item["requests"] == [leaving.first]
+    assert item["route"] == "deliver" and snap["waiting"] == []
+    got = leaving.step(act)
+    assert got["ok"] is True and got["received"] == [leaving.first] and len(_events(opened, leaving.pid, "standby_left")) == 1
+    assert leaving.seen["admitted"] == 0
+
+
+def test_5151_a_launch_that_succeeded_but_was_never_received_is_retried_and_counted_once(opened, leaving):
+    act = _reserved(opened, leaving, left=2)
+    first = leaving.step(act)
+    assert len(leaving.seen["replace"]) == 1
+    # 子が受領せずに終わった（受領の記録も生きた子も無い）: 失敗に 1 回数えて、残りの 1 回で打ち直す
+    got = leaving.step(act)
+    assert got["unreceived"] > 0 and got["unreceived"] == first["tried"] and got["launched"] is True and len(leaving.seen["replace"]) == 2
+
+
+def test_5151_an_attempt_already_counted_by_the_decision_is_not_counted_again(opened, leaving):
+    act = _reserved(opened, leaving, left=1)
+    first = leaving.step(act)
+    # 判断が同じ試行を失敗に数え済み（`counted`）なら、残りが 1 回でも打つ
+    counted = leaving.leave(reserved=act.key, left=1, counted=first["tried"])
+    got = leaving.step(counted)
+    assert got["launched"] is True and len(leaving.seen["replace"]) == 2 and _events(opened, leaving.pid, "standby_returned") == []
+
+
+def test_5151_an_unreceived_launch_with_one_attempt_left_returns_the_reservation_without_launching(opened, leaving):
+    act = _reserved(opened, leaving, left=1)
+    leaving.step(act)
+    sent = len(leaving.seen["replace"])
+    got = leaving.step(act)
+    assert got["ok"] is False and got["sent"] is False and got["unreceived"] > 0 and len(leaving.seen["replace"]) == sent
+    (back,) = _events(opened, leaving.pid, "standby_returned")
+    assert back["cause"] == "spent"
+
+
+def test_5151_a_partial_receipt_returns_only_the_unreceived_key(opened, leaving):
+    act = _reserved(opened, leaving, (leaving.first, leaving.second))
+    with store.transaction(opened) as conn:
+        lane.record_resumed(conn, leaving.sid, "conductor", act.key, [leaving.first])
+    got = leaving.step(act)
+    assert got["partial"] is True and leaving.seen["replace"] == [] and leaving.seen["answer"] == []
+    (back,) = _events(opened, leaving.pid, "standby_returned")
+    assert back["cause"] == "partial" and back["covers"] == [{"reason": "approval", "key": leaving.second}]
+
+
+def test_5151_an_entered_answer_is_recorded_by_reconcile_and_not_sent_again(opened, leaving):
+    act = _reserved(opened, leaving, route="deliver")
+    leaving.probe["entered"] = {"t-1"}
+    got = leaving.step(act)
+    assert got["ok"] is True and got["sent"] is False and leaving.seen["answer"] == [] and leaving.seen["replace"] == []
+    assert _events(opened, leaving.pid, "answer_delivered") == [{"via": "reconcile"}]
+
+
+def test_5151_a_running_wrapper_with_an_open_answer_request_is_in_flight_and_nothing_is_sent(opened, leaving):
+    act = _reserved(opened, leaving, route="deliver")
+    leaving.probe.update(alive=True, request={"tool_use_id": "t-1", "line": "x"})
+    got = leaving.step(act)
+    assert got["waiting"] == {"reason": "in-flight"} and got["sent"] is False and leaving.seen["replace"] == []
+
+
+def test_5151_a_child_that_was_already_there_at_the_reservation_is_not_in_flight(opened, leaving):
+    leaving.probe.update(alive=True, child=(10, 11))
+    with store.transaction(opened) as conn:
+        act = leaving.leave()
+        assert run._reserve(conn, leaving.pid, act, "w") is True
+    act = leaving.leave(reserved=act.key)
+    got = leaving.step(act)
+    assert got["launched"] is True and len(leaving.seen["replace"]) == 1
+    # 予約の後に別の子が起動していれば処理中
+    leaving.probe.update(alive=True, child=(10, 12))
+    again = leaving.step(act)
+    assert again["waiting"] == {"reason": "in-flight"} and len(leaving.seen["replace"]) == 1
+
+
+def test_5151_a_late_settled_pending_attempt_continues_with_the_launch_only(opened, leaving):
+    leaving.seen["answer_result"] = {"ok": False, "detail": "pending", "pending": True, "attempt": "k1"}
+    leaving.probe["withdraw"] = "taken"
+    act = _reserved(opened, leaving, route="deliver")
+    leaving.step(act)
+    assert leaving.seen["replace"] == []
+    leaving.probe["attempt"] = "cache-expired"
+    sent = len(leaving.seen["answer"])
+    got = leaving.step(act)
+    assert got["launched"] is True and len(leaving.seen["answer"]) == sent
+
+
+def test_5151_the_snapshot_keeps_a_lane_with_an_unresolved_wait_out_of_standby(opened, leaving):
+    with store.transaction(opened) as conn:
+        plan.open_request(
+            conn, leaving.pid, {"lane": "a", "kind": plan.QUESTION_KIND, "source": "ndf-gate:1", "tool_use_id": "t-3"}, "承認", "workflow"
+        )
+    snap = _snapshot(opened, leaving.pid)
+    assert snap["standby"] == [] and snap["waiting"] == [leaving.sid]

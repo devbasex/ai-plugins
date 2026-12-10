@@ -324,6 +324,15 @@ def _fold_standby(marks: dict[tuple[str, str, str], StandbyMark], ev: model.Even
         marks[(lane, w.reason, w.key)] = mark
 
 
+def _fold_tried(tries: dict[tuple[str, str], tuple[int, str, Optional[str]]], ev: model.Event) -> None:
+    """`standby_tried`（#5151）。レーンと予約の手のキーごとに、最後の記録（事象の番号・`outcome`・`attempt`）へ置き換える。"""
+    d = ev.draft
+    body = d.payload if isinstance(d.payload, dict) else {}
+    lane = str(body["lane"]) if "lane" in body else d.row_key
+    attempt = body.get("attempt")
+    tries[(lane, _mark_text(body, "act"))] = (ev.seq, _mark_text(body, "outcome"), attempt if isinstance(attempt, str) else None)
+
+
 _PLAN_FOLDS: dict[str, Callable[[PlanView, model.Event], PlanView]] = {
     "lane_added": _fold_lane,
     LANE_CHANGED: _fold_lane,
@@ -362,13 +371,18 @@ def fold_plan(machine_id: str, events: list[model.Event], repo: Optional[str] = 
     state = model.table_state("plan", events)
     view = _plan_base(machine_id, created[0].draft.payload, state, repo)
     marks: dict[tuple[str, str, str], StandbyMark] = {}
+    tries: dict[tuple[str, str], tuple[int, str, Optional[str]]] = {}
     for ev in events:
         if ev.draft.kind in _STANDBY_KINDS:
             _fold_standby(marks, ev)
+        elif ev.draft.kind == "standby_tried":
+            _fold_tried(tries, ev)
         else:
             view = _fold_plan_event(view, ev)
         view = _note_input(view, ev)
-    return replace(view, merge_files=build_merge_files(view.merge_files.lines), idle=fold_idle(events), standby_marks=marks)
+    return replace(
+        view, merge_files=build_merge_files(view.merge_files.lines), idle=fold_idle(events), standby_marks=marks, standby_tries=tries
+    )
 
 
 def fold_idle(events: Iterable[model.Event]) -> IdleFold:
