@@ -2,7 +2,7 @@
 
 - 完了の記録が残っていて PR の head と結果を変える引数が同じなら、前回の結果を返す。案内には drive が持つ手段だけを
   書く（`finished_decide`。drive は打ち直しの引数を持たないので、状態ファイルを消す手順を案内する。#2057）
-- 記録と今回で `--base` の表記（`main` と `origin/main`）だけが違い、そのブランチを今回取得できたなら、同じ引数とみなす。
+- 記録と今回で `--base` の表記（`<ブランチ>` と `<リモート>/<ブランチ>`）だけが違い、そのブランチを今回取得できたなら、同じ引数とみなす。
   範囲などほかの引数は文字列のまま比べる（#4634。`_compare_args`・`_fetch_if_spelling`・`_accepted_args`）
 - 作業場所は `workspace` が用意し、再開では作り直さずに登録を確かめる（#3106）
 - 承認済みのプロジェクト MVV があれば、提案と計画の担当の指示文に、本文と NDF の共通原則のスナップショットのパスを載せる。
@@ -758,7 +758,7 @@ def _compare_args(recorded: Sequence[str], current: Sequence[str], remote: str) 
     """記録の引数と今回の引数を比べる（先頭が `--base`）。取得しない。
 
     `BASE_SPELLING` は、先頭より後ろがすべて同じで、先頭の 2 つの値が違い、どちらも完全な SHA でなく、`worktree.base_branch` を
-    当てると同じ空でない名前になるときだけ（この変更の前の既定の起動の `main` と、後の `origin/main` の組）。
+    当てると同じ空でない名前になるときだけ（この変更の前の既定の起動の `<ブランチ>` と、後の `<リモート>/<ブランチ>` の組）。
     """
     recorded, current = list(recorded), list(current)
     if recorded == current:
