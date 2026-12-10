@@ -378,6 +378,8 @@ def test_state_file_records_the_wrapper_and_the_section(tmp_path):
         "stall": None,
         "answer_features": ["attempt", "require_cache", "withdraw"],
         "section": 1,
+        "child_pid": 4242,
+        "taking": None,
         "session_id": argv[2],
         "account": None,
     }

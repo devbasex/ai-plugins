@@ -6,7 +6,7 @@ DB も DBOS も読まない値の型だけを持つ。判断の決まりは `run
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 from ndf.progress.lane.types import PAUSED
 
@@ -122,6 +122,38 @@ class Launch:
     def sprint(self) -> Optional[str]:
         """続きの起動が対象にするスプリントの ID（行を始める起動と止める手は None）。"""
         return self.goal or self.resume or self.cancel
+
+
+@dataclass(frozen=True)
+class Leave:
+    """待機レーン `lane` の行 `row`（スプリント `sprint`）が待機を出る手（#5151）。解けた待ち `covers`（理由, キー）を 1 つの予約で覆い、
+    返送か続きの起動を打つ。`requests` は覆う承認のリクエストのキー（計画の並びの順）、`reserved` は引き継ぐ予約の手のキー、`spent` は
+    試行が尽きて戻されたキーについての（キー, 戻した予約の手のキー）。`route` は開いた質問へ返送を試すか（`deliver`）、続きの起動だけか
+    （`launch`）、`left` はこの手で使える試行の残り（1 以上）、`counted` はこのキーで最後に失敗に数えた試行の `standby_tried` の番号。
+
+    `key` は (1) `reserved` があればその値、(2) 覆うキーがすべて `spent` に載り、載った手のキーがすべて同じならその値、
+    (3) ほかは回答の後の起動のキー（`_next_key(sprint, seq)`）。同じ回答からは同じキーになり、受け入れ条件 9 の重複を防ぐ。"""
+
+    lane: str
+    row: str
+    sprint: str
+    seq: int
+    covers: tuple[tuple[str, str], ...]
+    requests: tuple[str, ...]
+    reserved: Optional[str] = None
+    spent: tuple[tuple[str, str], ...] = ()
+    route: Literal["deliver", "launch"] = "launch"
+    left: int = 1
+    counted: Optional[int] = None
+
+    @property
+    def key(self) -> str:
+        if self.reserved is not None:
+            return self.reserved
+        acts = {act for _, act in self.spent}
+        if len(acts) == 1 and {key for _, key in self.covers} <= {key for key, _ in self.spent}:
+            return next(iter(acts))
+        return _next_key(self.sprint, self.seq)
 
 
 @dataclass(frozen=True)
@@ -262,4 +294,4 @@ class Touches:
     """レーンの触る場所の観測を 1 周打つ手（#4295）。"""
 
 
-Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Lift, Assemble, Settle, Touches, Sleep]
+Act = Union[Observe, Launch, Leave, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Lift, Assemble, Settle, Touches, Sleep]

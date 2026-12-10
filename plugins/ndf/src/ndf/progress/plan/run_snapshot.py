@@ -55,6 +55,11 @@ class Snapshot:
     urgent: bool = False
     # 外す候補（`lift.lift_candidates`）がある動いている計画か（#5298）。前のバージョンの写しには無いので、偽で補う
     lifts: bool = False
+    # 待機を出る手の対象（#5151）。1 件は {lane, row, sid, seq, covers, requests, reserved, spent, vanished, route}。すべての待ちが解けた
+    # 待機レーンと、未完了の予約を持つレーンの 2 種類がある。前のバージョンの写しには無いので、空で補う
+    standby: list[Any] = field(default_factory=list)
+    # 待機中で解けていない待ちが残り、予約を持たないレーンのスプリントの ID（`standby` とは重ならない）。前のバージョンの写しには無い
+    waiting: list[Any] = field(default_factory=list)
 
     @classmethod
     def of(cls, doc: dict[str, Any]) -> Snapshot:
@@ -140,6 +145,11 @@ def with_urgent(snap: dict[str, Any], urgent: bool) -> dict[str, Any]:
 def with_lifts(snap: dict[str, Any], lifts: bool) -> dict[str, Any]:
     """写しへ、既定の順序が足した `after` を外す候補があるかを載せる（#5298）。"""
     return replace(Snapshot.of(snap), lifts=lifts).as_dict()
+
+
+def with_standby(snap: dict[str, Any], standby: Sequence[dict[str, Any]], waiting: Sequence[str]) -> dict[str, Any]:
+    """写しへ、待機を出る手の対象（`run.snapshot_of` が作る項目の並び）と、待ちが残る待機レーンのスプリントを載せる（#5151）。"""
+    return replace(Snapshot.of(snap), standby=[dict(item) for item in standby], waiting=list(waiting)).as_dict()
 
 
 def with_idle(

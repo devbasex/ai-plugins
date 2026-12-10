@@ -70,10 +70,12 @@ from ndf.contracts import facts, limits, result
 from ndf.core import durable, loop, places
 from ndf.progress import command, lane, model, store
 from ndf.progress import plan as table
-from ndf.progress.lane import launch, lift, liveness, machine, rules
+from ndf.progress.lane import launch, lift, liveness, machine, rules, waits
+from ndf.progress.lane.types import APPROVAL_WAIT, PHASE_WAIT, Standby
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
-from ndf.progress.plan import idle, release_assemble, release_shared, run_assemble, run_decide, run_order, touches
+from ndf.progress.plan import idle, release_assemble, release_shared, run_assemble, run_decide, run_order, run_seat, touches
+from ndf.progress.plan.run_leave import leave_standby
 from ndf.progress.plan.run_merged import _live, last_moved, merged_rows
 from ndf.progress.plan.run_decide import (
     Assemble,
@@ -82,6 +84,7 @@ from ndf.progress.plan.run_decide import (
     Deliver,
     Done,
     Launch,
+    Leave,
     Lift,
     Observe,
     Order,
@@ -335,7 +338,65 @@ def snapshot_of(
     overlaps = [r.key for r in view.open_requests() if r.body.get("kind") == rules.TOUCHES_OVERLAP]
     snap = run_decide.with_progress(snap, deliveries, overlaps)
     snap = run_decide.with_lifts(snap, view.state == lane.RUNNING and bool(lift.lift_candidates(view, rows)))
+    standby, waiting = _leave_targets(view, rows, found)
+    snap = run_decide.with_standby(snap, standby, waiting)
     return run_decide.with_halts(snap, _halts(view, rows, found))
+
+
+def _leave_targets(
+    view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], found: liveness.Probes | None
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """待機を出る手の対象（`Snapshot.standby`）と、待ちが残る待機レーンのスプリント（`Snapshot.waiting`）（#5151）。
+
+    レーンごとに `waits.standby_of` を 1 回呼ぶ。未完了の予約を持つレーンは待ちの一致を見ずに予約から復元し、予約が無く待ちのすべてが
+    解けたレーンは待ちから作る。待ちが残り予約が無いレーンは `waiting` に載せる。"""
+    items: list[dict[str, Any]] = []
+    waiting: list[str] = []
+    table = found.wrappers() if found is not None else None
+    for name in view.lanes:
+        row = next((r for r in rows[name] if r.state == lane.RUNNING and r.sprint_id), None)
+        got = waits.standby_of(view, rows, name)
+        if row is None or (not got.waits and got.reserved is None):
+            continue
+        if got.reserved is None and set(got.released) != set(got.waits):
+            waiting.append(str(row.sprint_id))
+            continue
+        items.append(_standby_item(view, name, row, got, table, found))
+    return items, waiting
+
+
+def _standby_item(
+    view: lane.PlanView,
+    name: str,
+    row: lane.LaneRow,
+    got: Standby,
+    table: Mapping[str, Mapping[str, Any]] | None,
+    found: liveness.Probes | None,
+) -> dict[str, Any]:
+    """`Snapshot.standby` の 1 件。`got.reserved` があればその予約の手と覆いを、無ければ解けた待ちを覆いにする。"""
+    covers = got.reserved.covers if got.reserved is not None else got.waits
+    approvals = {w.key for w in covers if w.reason == APPROVAL_WAIT}
+    requests = [k for k in view.requests if k in approvals]
+    marks = [view.standby_marks.get((name, w.reason, w.key)) for w in covers]
+    seqs = [row.held_seq if w.reason == PHASE_WAIT else row.answered_seq for w in covers]
+    seqs += [m.seq for m in marks if m is not None and m.kind == "returned-partial"]
+    spent = [(w.key, m.act) for w, m in zip(covers, marks) if m is not None and m.kind == "returned-spent"]
+    single = len(requests) == 1 and len(covers) == 1
+    tool_use = view.requests[requests[0]].body.get("tool_use_id") if single else None
+    deliver = bool(tool_use) and view.requests[requests[0]].delivered != delivery.VIA_SCREEN
+    wrapper = found.wrapper_name(name) if found is not None else launch.view_wrapper(view, name)
+    return dict(
+        lane=name,
+        row=row.key,
+        sid=row.sprint_id,
+        seq=max(seqs, default=0),
+        covers=[[w.reason, w.key] for w in covers],
+        requests=requests,
+        reserved=got.reserved.act if got.reserved is not None else None,
+        spent=[list(x) for x in spent],
+        vanished=table is not None and not liveness.wrapper_running(table.get(wrapper)),
+        route="deliver" if deliver else "launch",
+    )
 
 
 def _delivering(deliveries: Sequence[delivery.Delivery]) -> set[tuple[str, str]]:
@@ -527,7 +588,7 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
             first = first_input(conn, spec["plan_id"], act)
             view, rows = lane.read_view(conn, spec["plan_id"])
             own = machine.lanes_of(view, rows)
-            seat = _seat(view, lane_name, row)
+            seat = run_seat.seat_of(view, lane_name, row)
             ran = next((r for r in rows[lane_name] if r.key == row), None) if lane_name in rows else None
     except launch.Unsupported as exc:
         return {"ok": False, "final": True, "detail": str(exc)}
@@ -548,7 +609,7 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
 
     if act.recovery:
         # 再開の指示による起動し直しは、打つ直前に一覧を読み直し、動いている conductor を置き換えない（#4575 の決定 5）
-        skipped = _relaunch_check(launch.wrappers(), wrapper)
+        skipped = run_seat.relaunch_check(launch.wrappers(), wrapper)
         if skipped is not None:
             return skipped
     where = machine.indexed_place(spec)
@@ -559,46 +620,7 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
     got = go(seated=True, chosen=chosen)
     if not got.get("no_seat"):
         return got
-    return _retry_without_seat(own, wrapper, where, act.recovery, lambda held, standby: go(held, standby, chosen=chosen))
-
-
-def _seat(view: lane.PlanView, lane_name: str, row: str) -> str:
-    """行を始めた起動の席（`マシン ID:行`）。続きの起動はこの席を使う（`launch_lane` と `_relaunch`）。"""
-    return f"{view.lanes[lane_name].machine_id}:{row}"
-
-
-def _retry_without_seat(
-    own: machine.PlanLanes,
-    wrapper: str,
-    where: machine.PlanPlace,
-    recovery: bool,
-    go: machine.Go,
-) -> dict[str, Any]:
-    """登録簿に席が無い（手で起動したレーンなど）続きの起動の打ち直し。起動の許可（レーン数の上限の判定）を通して、席の指定を
-    外して打ち直す。導入先は選び直さない（#4575 の決定 6）。上限に当たれば起動の待ちで、失敗に数えない。起動し直し（`recovery`）
-    は、許可が数えるために読んだ一覧でもう一度確かめてから打つ。結果には `no_seat` を付ける。"""
-    seen: list[Mapping[str, Mapping[str, Any]] | None] = []
-
-    def listed() -> Mapping[str, Mapping[str, Any]] | None:
-        seen.append(launch.wrappers())
-        return seen[-1]
-
-    def again(held: tuple[str, ...], standby: tuple[str, ...]) -> dict[str, Any]:
-        skipped = _relaunch_check(seen[-1], wrapper) if recovery and seen else None
-        return skipped if skipped is not None else go(held, standby)
-
-    retried = machine.admitted(own, wrapper, listed, again, where, starts=False)
-    return {**retried, "no_seat": True}
-
-
-def _relaunch_check(listing: Mapping[str, Mapping[str, Any]] | None, wrapper: str) -> dict[str, Any] | None:
-    """再開の指示による起動し直しを打つ前の確かめ。一覧を読めなければ打たずに失敗、期待する名前のラッパーが動いていれば打たずに
-    成功の結果を返す。打ってよければ None。"""
-    if listing is None:
-        return {"ok": False, "detail": f"ラッパーの一覧を読めないので、{wrapper} を起動し直さない"}
-    if liveness.wrapper_running(listing.get(wrapper)):
-        return {"ok": True, "detail": f"ラッパー {wrapper} が既に動いているので、起動し直さない"}
-    return None
+    return run_seat.retry_without_seat(own, wrapper, where, act.recovery, lambda held, standby: go(held, standby, chosen=chosen))
 
 
 def _recovery_reason(act: Launch) -> str:
@@ -706,7 +728,7 @@ def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str) -> dic
     with _conn(spec) as conn:
         view, rows = lane.read_view(conn, spec["plan_id"])
         own = machine.lanes_of(view, rows)
-        seat = _seat(view, lane_name, row)
+        seat = run_seat.seat_of(view, lane_name, row)
     wrapper = launch.wrapper_name(spec["repo"], spec["plan"], lane_name)
     chosen = launch.installed_entry(Path(spec["cwd"]))
 
@@ -719,7 +741,7 @@ def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str) -> dic
     if not got.get("no_seat"):
         return got
     where = machine.indexed_place(spec)
-    return _retry_without_seat(own, wrapper, where, False, go)
+    return run_seat.retry_without_seat(own, wrapper, where, False, go)
 
 
 @durable.step
@@ -853,6 +875,8 @@ def _perform(spec: dict[str, Any], act: run_decide.Act) -> Done:
     if isinstance(act, Launch):
         how = {k: v for k, v in dataclasses.asdict(act).items() if k not in ("lane", "row")}
         return Done(act, launch_lane(spec, act.lane, act.row, how))
+    if isinstance(act, Leave):
+        return Done(act, leave_standby(spec, dataclasses.asdict(act)))
     if isinstance(act, Complete):
         return Done(act, complete(spec, [list(s) for s in act.skipped]))
     if isinstance(act, Assign):

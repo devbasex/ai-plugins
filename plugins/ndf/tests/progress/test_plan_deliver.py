@@ -417,6 +417,18 @@ def test_close_delivered_closes_only_the_requests_named_by_the_resumed_of_the_re
     assert view.requests[first].closed is not None and view.requests[second].closed is None
 
 
+def test_close_delivered_records_the_receipt_of_a_reserved_request_before_closing_it(opened):
+    # 続きの起動で全件を受領すると、待機を出る手は予約を写しから落とす。閉じる側が受領の証拠で `answer_delivered` を補う（#5151 の r1-5）
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        sid, first, second = _two_answered(conn, pid)
+        _reserve(conn, pid, "K", [first, second])
+        lane.record_resumed(conn, sid, "conductor", "K", [first, second])
+        assert (deliver.close_delivered(conn, pid, first), deliver.close_delivered(conn, pid, second)) == (True, True)
+        got = [e.draft.payload for e in store.read_events(conn, pid) if e.draft.kind == "answer_delivered"]
+    assert got == [{"via": "reconcile"}, {"via": "reconcile"}]
+
+
 def test_close_delivered_keeps_a_request_given_back_after_a_partial_receipt_open(opened):
     pid = _planned(opened)
     with store.transaction(opened) as conn:
@@ -497,18 +509,18 @@ def test_a_resumed_of_a_reservation_keeps_the_row_awaiting_an_answer_outside_it(
 # --- to_wrapper の結果の分け方と withdraw（#5151 の決定 2・8）------------------------------------------------
 
 
-# `ndf relay answer` の結果は共通の結果生成関数で組む（`attempt`・`withdraw` は `items` の要素の欄で運ぶ）。停止理由の種類
+# `ndf relay answer` の結果は共通の結果生成関数で組む（試行の ID は `cause.instance`、取り下げの結果は `metrics.withdraw`）。停止理由の種類
 # `pending`・`cache_expired`・`unsupported` を表へ足すのは relay の CLI の側なので、`cause` は `result.result` へ直に渡す
 _RELAY = "relay"
 
 
-def _stopped(kind, **item):
-    cause = {"kind": kind, "detail": "s"}
-    return json.dumps(result.result(_RELAY, result.STOPPED, "s", items=[item] if item else None, cause=cause))
+def _stopped(kind, instance=None):
+    cause = {"kind": kind, "detail": "s", **({"instance": instance} if instance else {})}
+    return json.dumps(result.result(_RELAY, result.STOPPED, "s", cause=cause))
 
 
 def _withdrawn(outcome):
-    return json.dumps(result.result(_RELAY, result.OK, "s", items=[{"withdraw": outcome}]))
+    return json.dumps(result.result(_RELAY, result.OK, "s", metrics={"withdraw": outcome}))
 
 
 def test_to_wrapper_with_require_cache_passes_the_flag():
@@ -528,7 +540,7 @@ def test_to_wrapper_returns_an_answer_that_will_never_enter_as_settled(kind):
 
 
 def test_to_wrapper_returns_a_result_past_its_wait_as_pending_with_the_attempt():
-    got = deliver.to_wrapper(_WRAPPER, "t-1", "l", _Runner(stdout=_stopped("pending", attempt="at1")), require_cache=True)
+    got = deliver.to_wrapper(_WRAPPER, "t-1", "l", _Runner(stdout=_stopped("pending", instance="at1")), require_cache=True)
     assert got["ok"] is False and got["pending"] is True and got["attempt"] == "at1" and "settled" not in got
 
 
@@ -552,3 +564,30 @@ def test_withdraw_passes_the_attempt_to_the_wrapper_and_reads_the_outcome(outcom
 def test_withdraw_reads_an_unreadable_result_as_busy(run):
     # 取り下げたか分からないときは、入らないとみなさない（次の周で確かめ直す）
     assert deliver.withdraw_attempt(_WRAPPER, "t-1", "at1", run) == "busy"
+
+
+# --- 実際の `ndf relay answer` が出す結果で読む（#5151 の r1-1）------------------------------------------------
+# 試行の ID は `cause.instance`、取り下げの結果は `metrics.withdraw` に載る。relay の CLI の結果を作る関数の出力をそのまま読ませる
+
+
+_ATTEMPT = "0123456789abcdef0123456789abcdef"
+
+
+def test_to_wrapper_reads_the_attempt_of_a_pending_answer_from_the_relay_cli_output():
+    from ndf.domains.relay import cli as relay_cli
+
+    out = json.dumps(relay_cli._answer_outcome("t-1", _ATTEMPT, None))
+    got = deliver.to_wrapper(_WRAPPER, "t-1", "l", _Runner(stdout=out), require_cache=True)
+    assert got["pending"] is True and got["attempt"] == _ATTEMPT
+
+
+@pytest.mark.parametrize("outcome", ["withdrawn", "taken", "settled", "busy"])
+def test_withdraw_reads_the_outcome_from_the_relay_cli_output(outcome, monkeypatch, tmp_path, capsys):
+    from ndf.domains.relay import cli as relay_cli
+    from ndf.domains.relay import signals
+
+    monkeypatch.setattr(relay_cli, "_answer_features", lambda directory: [signals.WITHDRAW])
+    monkeypatch.setattr(signals, "withdraw_answer", lambda directory, tool_use_id, attempt, wait: outcome)
+    relay_cli._withdraw_request(tmp_path, "t-1", _ATTEMPT)
+    printed = capsys.readouterr().out
+    assert deliver.withdraw_attempt(_WRAPPER, "t-1", _ATTEMPT, _Runner(stdout=printed)) == outcome

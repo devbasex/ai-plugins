@@ -85,6 +85,7 @@ COMMANDS: dict[str, str] = {
 # サブコマンドの `main` へキーワードで渡す、上の層の部品（引数の名前 → `<モジュール>:<属性>`）。サブコマンドのモジュールが
 # 依存の向き（`checks/children.json`）で直に読めないものを、すべてのサブコマンドを振り分けるここで組む
 PARTS: dict[str, dict[str, str]] = {
+    "lanes": {"relay_probe": "ndf.domains.relay.leave_probe:PROBE"},
     "plan": {"requirement_counts": "ndf.progress.units_criteria:requirement_counts"},
 }
 # NDF 自身の開発のサブコマンド（使い方の表示に出さない。名前で呼べば動く。#3617 の決定 11）

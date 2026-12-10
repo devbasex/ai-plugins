@@ -24,8 +24,9 @@ from ndf.progress.lane import launch
 from ndf.progress.lane.types import APPROVAL_WAIT, Wait
 from ndf.progress.plan.run_decide import DELIVERY_FAILED, WATCHED_STATES
 
-# 回答を渡した経路（`answer_delivered` の `via`）: 開いた質問の画面へ入力した・回答の後の起動し直しで渡した
-VIA_SCREEN, VIA_LAUNCH = "screen", "launch"
+# 回答を渡した経路（`answer_delivered` の `via`）: 開いた質問の画面へ入力した・回答の後の起動し直しで渡した・
+# 待機を出る手の予約で、受領の証拠（入力の結果 `entered`・予約の `act` を持つ `row_resumed`）から後で補った（#5151）
+VIA_SCREEN, VIA_LAUNCH, VIA_RECONCILE = "screen", "launch", "reconcile"
 # 返送できないことを知らせるリクエスト（種類は `run_decide.DELIVERY_FAILED`）の中身で、返送の対象のリクエストのキーを持つ項目
 DELIVERY_FIELD = "deliver"
 # `ndf relay answer` を待つ時間のうち、ラッパーの入力を待つ上限（`answer_seconds`）の外の、サブコマンドの起動と結果の出力の秒
@@ -158,6 +159,7 @@ def answer_seconds() -> float:
 
 # `ndf relay answer --withdraw` の結果。`busy` はラッパーの排他を取れないか結果を読めない（取り下げたか分からない）
 Withdrawal = Literal["withdrawn", "taken", "settled", "busy"]
+WITHDRAWN: Withdrawal = "withdrawn"
 
 
 def _relay_answer(wrapper: str, tool_use_id: str, extra: Sequence[str], run: Optional[Any]) -> tuple[Optional[dict[str, Any]], str]:
@@ -180,12 +182,17 @@ def _relay_answer(wrapper: str, tool_use_id: str, extra: Sequence[str], run: Opt
     return out, ""
 
 
-def _item_value(out: Mapping[str, Any], key: str) -> Any:
-    """結果の `items` の要素のうち、最初に `key` を持つ要素のその値（無ければ None）。`ndf relay answer` は、試行の ID（`attempt`）と
-    取り下げの結果（`withdraw`）を `items` の要素の欄で返す（#5151。`items` の要素は欄を閉じないので、結果のコントラクトを変えずに運べる）。"""
-    items = out.get("items")
-    found = (i[key] for i in items if isinstance(i, dict) and key in i) if isinstance(items, list) else iter(())
-    return next(found, None)
+def _pending_attempt(out: Mapping[str, Any]) -> Optional[str]:
+    """未確定（`pending`）の結果が持つ試行の ID。`ndf relay answer` は `cause.instance` に載せる（#5151）。無ければ None。"""
+    cause = out.get("cause")
+    got = cause.get("instance") if isinstance(cause, dict) else None
+    return got if isinstance(got, str) and got else None
+
+
+def _withdraw_outcome(out: Mapping[str, Any]) -> Any:
+    """`ndf relay answer --withdraw` の結果が `metrics.withdraw` に載せた取り下げの結果（#5151）。無ければ None。"""
+    metrics = out.get("metrics")
+    return metrics.get("withdraw") if isinstance(metrics, dict) else None
 
 
 def to_wrapper(wrapper: str, tool_use_id: str, line: str, run: Optional[Any] = None, require_cache: bool = False) -> dict[str, Any]:
@@ -193,7 +200,7 @@ def to_wrapper(wrapper: str, tool_use_id: str, line: str, run: Optional[Any] = N
 
     `require_cache` なら `--require-cache` を付ける（#5151 の決定 2）。入らなかった結果は 2 つに分ける。確定して入らない
     （原因が `cache_expired`・`unsupported`・`no_question`・`not_entered`）なら `settled` と `cause` を、結果の待ち時間を過ぎた未確定（原因 `pending`）なら `pending` と
-    `attempt`（結果の `items` の要素の欄）を足す。呼び手は未確定の試行を `withdraw_attempt` で取り下げてから次の手を決める。
+    `attempt`（結果の `cause.instance`）を足す。呼び手は未確定の試行を `withdraw_attempt` で取り下げてから次の手を決める。
     """
     out, unreadable = _relay_answer(wrapper, tool_use_id, ["--line", line, *(["--require-cache"] if require_cache else [])], run)
     if out is None:
@@ -206,7 +213,7 @@ def to_wrapper(wrapper: str, tool_use_id: str, line: str, run: Optional[Any] = N
     if kind in ("cache_expired", result.UNSUPPORTED, "no_question", "not_entered"):
         got.update(settled=True, cause=kind)
     elif kind == "pending":
-        got.update(pending=True, attempt=_item_value(out, "attempt"))
+        got.update(pending=True, attempt=_pending_attempt(out))
     return got
 
 
@@ -214,11 +221,11 @@ def withdraw_attempt(wrapper: str, tool_use_id: str, attempt: str, run: Optional
     """未確定の試行 `attempt` の回答の要求を取り下げる（`ndf relay answer --withdraw <attempt>`。#5151 の決定 8）。
 
     `withdrawn` は要求を消せた（この試行は入らない）、`taken` はラッパーが既に要求を取った（結果を待つ）、`settled` は既に結果がある、
-    `busy` はラッパーの排他を取れなかった。結果は `items` の要素の欄 `withdraw` で受け取る。結果を読めないときも、取り下げたと確かめられないので `busy` を返す（次の周で確かめ直す）。
+    `busy` はラッパーの排他を取れなかった。結果は `metrics.withdraw` で受け取る。結果を読めないときも、取り下げたと確かめられないので `busy` を返す（次の周で確かめ直す）。
     試行が入らないとみなしてよいのは `withdrawn` だけで、ほかの 3 つでは呼び手は予約を残し、次の周でこの試行の結果を確かめる。
     """
     out, _ = _relay_answer(wrapper, tool_use_id, ["--withdraw", attempt], run)
-    got = _item_value(out, "withdraw") if out is not None else None
+    got = _withdraw_outcome(out) if out is not None else None
     return got if isinstance(got, str) and got in ("withdrawn", "taken", "settled", "busy") else "busy"  # type: ignore[return-value]
 
 
@@ -257,7 +264,8 @@ def close_delivered(conn: Any, plan_id: str, request: str) -> bool | None:
     """レーンが受け取った記録（`_received`）を確かめ、リクエストを閉じる（`request_closed`。書き込み元は耐久ワークフロー）。
 
     予約に覆われたリクエストは、予約の行に、予約の `act` を持ち `answered` にそのキーを含む `row_resumed` があるときだけ閉じる
-    （#5151 の決定 4）。作業のキーには予約の行が入るので、渡した記録だけでは閉じない。
+    （#5151 の決定 4）。作業のキーには予約の行が入るので、渡した記録だけでは閉じない。その `row_resumed` が受領の証拠なので、渡した記録
+    （`answer_delivered`）が無ければ経路 `reconcile` で補ってから閉じる（続きの起動で受領したとき、待機を出る手は起動の成功では書かない）。
 
     予約に覆われず、レーンの作業も特定できなかった回答だけは、渡した記録で閉じる。受け取った記録が無ければ書かずに偽。計画が動いていない・
     リクエストが閉じていれば書かずに None。
@@ -269,5 +277,8 @@ def close_delivered(conn: Any, plan_id: str, request: str) -> bool | None:
     found = next((d for d in pending(view, rows) if d.request == request), None)
     if found is None or not (found.resumed if found.row else found.delivered):
         return False
+    covered = lane.waits.covering(view, found.lane, Wait(APPROVAL_WAIT, request)) is not None
+    if covered and view.requests[request].delivered is None:
+        table._append(conn, plan_id, [model.EventDraft("answer_delivered", model.WORKFLOW_ACTOR, request, payload={"via": VIA_RECONCILE})])
     table.close_request(conn, plan_id, request, f"レーン {found.lane} が回答を受け取った", model.WORKFLOW_ACTOR)
     return True
