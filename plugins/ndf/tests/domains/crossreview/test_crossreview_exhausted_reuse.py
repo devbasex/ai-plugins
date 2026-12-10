@@ -19,9 +19,10 @@ from typing import Any
 import pytest
 
 from ndf.adapters import agents
-from ndf.domains.crossreview import scope_decide, store
+from ndf.domains.crossreview import drive_mvv, drive_tests, scope_decide, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
+from ndf.domains.crossreview.settings import DriveStopped
 from ndf.domains.records import mvv_decide
 
 from ._repos import BRANCH, Repos, commit, run_cli, sh
@@ -178,6 +179,178 @@ def test_a_stop_recorded_without_a_pool_is_not_judged(repos: Repos, wt: Path, tm
     got = _launch(capsys, monkeypatch, fake, wt, "--max-rounds", "1", *_pool(POOL_B))
     _ran_from_round_one(st, fake, len(rows))
     assert not any("上限で止まった" in str(w) for w in got["warnings"])
+
+
+# --- 新しい材料の無い開き直しは、前回の止まった結果を返す -------------------------------------------------------
+
+
+def _reopen(capsys, monkeypatch, st: Path, wt: Path, *extra: str, pool: str = POOL_B) -> tuple[Fake, dict]:
+    """区分 `pool` で開き直し、相手役の偽物と結果 JSON を返す。通常ラウンドの上限は 1。"""
+    fake = Fake(st, {"codex": [[]], "kiro": [[]]})
+    return fake, _launch(capsys, monkeypatch, fake, wt, "--max-rounds", "1", *_pool(pool), *extra)
+
+
+def _returned(fake: Fake, got: dict, st: Path, rows: list) -> None:
+    """相手役も修正担当も起動せず、ラウンドも足さずに、前回の結果を返したことと続け方を伝えた。"""
+    assert (fake.calls, _state(st)["rounds"]) == ([], rows)
+    told = [str(w) for w in got["warnings"] if str(w).startswith(rd.EXHAUSTED_REUSED)]
+    assert len(told) == 1 and "`limits.extension_rounds` を 2 以上" in told[0]
+
+
+@pytest.mark.parametrize("path", ["a", "b", "c"])
+def test_a_limit_stop_is_returned_again_without_new_material(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, path: str
+) -> None:
+    """受け入れ条件 1・2: (a)・(b)・(c) のどの経路で上限まで回して止まっても、同じ HEAD・同じ条件の区分 B の起動は相手役を起動せず、
+    前回と同じ `incomplete` の結果を返す。ラウンドテストの設定のハッシュを別に書くのは、テストの前に止まる (b) の記録だけである。
+    返した結果は何度開き直しても同じになる。"""
+    st = tmp_path / "st"
+    stopped = _stop(path, repos, wt, st, capsys, monkeypatch)
+    rows = _state(st)["rounds"]
+    assert [rd.STOPPED_TEST_SETTINGS in r for r in rows] == [False, path == "b"]
+    for pool in (POOL_B, "design-review.g2.r0"):
+        fake, got = _reopen(capsys, monkeypatch, st, wt, pool=pool)
+        _returned(fake, got, st, rows)
+        assert (got["status"], got["cause"]["kind"]) == (stopped["status"], stopped["cause"]["kind"])
+
+
+def test_a_stop_for_a_lack_of_extension_rounds_keeps_its_gaps(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """受け入れ条件 1・2: 最後の critical の修正を読む延長ラウンドが残らない停止（通常枠は残る）は、同じ設定の区分 B でも相手役を
+    起動せず、元の停止と同じ判定・欠け（延長枠切れの項目を含む）を返す。止まったときの head は、送った修正のコミットである。"""
+    st = tmp_path / "st"
+    _declare(repos.main, {"extension_rounds": 2})
+    script = {"codex": [[{"text": "一つ目が消える", **CRITICAL}], [{"text": "二つ目が消える", **CRITICAL}]], "kiro": [[], []]}
+    _launch(capsys, monkeypatch, Fake(st, script), wt, "--max-rounds", "1", *_pool(POOL_A))
+    # 延長ラウンドの修正を送ったところで起動が終わった記録にして、延長枠を使った数まで下げる
+    ref = store.state_pr(st, PR)
+    data = store.read_object(ref.path)
+    data["rounds"] = data["rounds"][:2]
+    data["rounds"][-1]["verdict"] = rd.CHANGES_REQUIRED
+    store.write_object(ref.path, data)
+    sent = data["rounds"][-1]["fix"]["pushed"]
+    assert sent == sh(wt, "rev-parse", "HEAD").strip() != data["rounds"][-1]["head"]
+    _declare(repos.main, {"extension_rounds": 1})
+    run = ("--max-rounds", "3")
+    idle = Fake(st, {})
+    stopped = _launch(capsys, monkeypatch, idle, wt, *run, *_pool(POOL_A))
+    assert idle.calls == [] and fin.GAP_NO_EXTENSION in [g["kind"] for g in stopped["gaps"]]
+    rows = _state(st)["rounds"]
+    fake = Fake(st, {})
+    got = _launch(capsys, monkeypatch, fake, wt, *run, *_pool(POOL_B))
+    _returned(fake, got, st, rows)
+    assert (got["status"], got["cause"]["kind"], got["gaps"]) == (stopped["status"], stopped["cause"]["kind"], stopped["gaps"])
+
+
+def test_failed_round_tests_and_a_record_without_handed_given_do_not_force_a_rerun(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """受け入れ条件 5・不変条件 I2: 止まったラウンドで実行したテストが失敗していても、`handed_given` を持たない記録でも、条件が同じなら
+    前回の結果を返し、比べられない注意は載せない。MVV の根拠は返す前に確かめ直す。"""
+    st = tmp_path / "st"
+    _stop("a", repos, wt, st, capsys, monkeypatch)
+    ref = store.state_pr(st, PR)
+    data = store.read_object(ref.path)
+    data["rounds"][-1].pop(rd.HANDED_GIVEN)
+    data["rounds"][-1][fin.TESTS]["status"] = fin.TEST_FAILURE
+    store.write_object(ref.path, data)
+    checked: list[str] = []
+    real = drive_mvv._check_final_head
+
+    def check(run: Any, final: str, rounds: int) -> Any:
+        checked.append(final)
+        return real(run, final, rounds)
+
+    monkeypatch.setattr(drive_mvv, "_check_final_head", check)
+    fake, got = _reopen(capsys, monkeypatch, st, wt)
+    _returned(fake, got, st, data["rounds"])
+    assert checked == [fin.MAX_ROUNDS]
+    assert not any("比べられない" in str(w) for w in got["warnings"])
+
+
+def test_a_gate_rejection_after_a_limit_stop_runs_the_new_pool(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """受け入れ条件 3: 状態より多い `--gate-rejections` の起動は区分 B の 1 回目から回る。ラウンドを保存する前に中断した起動は回数を
+    書かないので、同じ引数で実行し直しても回る。回数はラウンドと一緒に状態へ書く。"""
+    st = tmp_path / "st"
+    _stop("a", repos, wt, st, capsys, monkeypatch)
+    before = len(_state(st)["rounds"])
+
+    class _Interrupted(BaseException):
+        pass
+
+    class _Killed(Fake):
+        def __call__(self, spec: agents.Launch) -> agents.AgentStatus:
+            raise _Interrupted
+
+    with pytest.raises(_Interrupted):
+        _launch(capsys, monkeypatch, _Killed(st, {}), wt, "--max-rounds", "1", *_pool(POOL_B), "--gate-rejections", "1")
+    assert rd.GATE_REJECTIONS not in _state(st)
+    fake, _ = _reopen(capsys, monkeypatch, st, wt, "--gate-rejections", "1")
+    _ran_from_round_one(st, fake, before)
+    assert _state(st)[rd.GATE_REJECTIONS] == 1
+
+
+def _findings(tmp_path: Path, *items: str) -> tuple[str, str]:
+    path = tmp_path / "findings.json"
+    path.write_text(json.dumps({"items": list(items)}, ensure_ascii=False), encoding="utf-8")
+    return "--findings", str(path)
+
+
+def test_only_findings_not_given_to_the_stopped_round_run_again(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """受け入れ条件 1 の例外: 止まったラウンドで渡した足すべき内容をそのまま渡し直せば前回の結果を返し、同じ位置の本文を差し替えると
+    回し直して、新しい本文を修正担当へ渡す。"""
+    st = tmp_path / "st"
+    _declare(repos.main, {"extension_rounds": 1})
+    given = _findings(tmp_path, "見出しを直す")
+    _launch(capsys, monkeypatch, _Unfixed(st, {}), wt, "--max-rounds", "1", *_pool(POOL_A), *given)
+    rows = _state(st)["rounds"]
+    assert rows[-1]["verdict"] == fin.MAX_ROUNDS
+    assert rows[-1][rd.HANDED_GIVEN] == [{"id": "rebuild-1", "text": "見出しを直す"}]
+    fake, got = _reopen(capsys, monkeypatch, st, wt, *given)
+    _returned(fake, got, st, rows)
+    fake, _ = _reopen(capsys, monkeypatch, st, wt, *_findings(tmp_path, "表を直す"))
+    _ran_from_round_one(st, fake, len(rows))
+    assert any("表を直す" in spec.argv[-1] for spec in fake.launches if spec.agent == "claude")
+
+
+def _broken(change: str, st: Path) -> None:
+    """止まった記録から、比べるための値を欠けさせる。"""
+    ref = store.state_pr(st, PR)
+    data = store.read_object(ref.path)
+    last = data["rounds"][-1]
+    if change == "pool":
+        last[rd.POOL] = 3
+    elif change == "head":
+        last.pop("head")
+        last.pop("fix", None)
+    elif change == "settings":
+        last.pop(rd.STOPPED_TEST_SETTINGS)
+    store.write_object(ref.path, data)
+
+
+@pytest.mark.parametrize("change", ["pool", "head", "settings", "unreadable_settings"])
+def test_a_record_that_cannot_be_compared_runs_again_with_a_warning(
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, change: str
+) -> None:
+    """不変条件 I2: 比べるための値が記録に欠けているか、今のラウンドテストの設定を読めなければ、注意を載せて回し直す
+    （相手役の起動の前には止めない）。"""
+    st = tmp_path / "st"
+    _stop("b", repos, wt, st, capsys, monkeypatch)
+    before = len(_state(st)["rounds"])
+    _broken(change, st)
+    if change == "unreadable_settings":
+        real = drive_tests.test_settings
+        failed: list[bool] = []
+
+        def once(run: Any) -> str:
+            if not failed:
+                failed.append(True)
+                raise DriveStopped("precondition", "設定が JSON でない")
+            return real(run)
+
+        monkeypatch.setattr(drive_tests, "test_settings", once)
+    fake, got = _reopen(capsys, monkeypatch, st, wt)
+    assert {"codex", "kiro"} <= set(fake.calls) and len(_state(st)["rounds"]) > before
+    assert any("上限で止まった区分の記録を比べられないので回し直す" in str(w) for w in got["warnings"])
 
 
 # --- 上限で止まった区分の判定（rounds_decide）と、レビューの条件の比較（scope_decide）の単体テスト -------------------------
