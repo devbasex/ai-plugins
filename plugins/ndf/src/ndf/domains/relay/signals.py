@@ -565,7 +565,7 @@ def _clear_withdrawals(directory: Path, attempt: str) -> None:
             if read_or_empty(record).get("state") == "withdrawn":
                 record.unlink(missing_ok=True)
             (marks / name).unlink(missing_ok=True)
-        except OSError:  # noqa: NDF401 ファイル: 残っても取り下げの判定は同じ。次の要求で消し直す
+        except OSError:  # noqa: S112 ファイル: 残っても取り下げの判定は同じ。次の要求で消し直す
             continue
 
 
