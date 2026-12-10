@@ -121,7 +121,7 @@ def test_an_unreadable_record_stays_when_the_new_request_cannot_be_written(tmp_p
 
 def test_the_wrapper_keeps_a_request_of_a_closed_question_while_the_record_is_unreadable(patrol):
     p = patrol()
-    _question(p.w.dir, "Q", "前の実行", "前の起動")  # 再起動の前の子の質問（今の子のものでない）
+    _question(p.w.dir, "Q", "前の実行")  # 再起動の前の子の質問（セッションが違い、今の子のものでない）
     _asked(p.w.dir, "Q", "a1")
     (p.w.dir / signals.ANSWER_WITHDRAWN_FILE).write_text("{", encoding="utf-8")
     p.look()
