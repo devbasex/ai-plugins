@@ -103,3 +103,48 @@ def test_a_continuing_launch_and_a_relaunch_take_the_same_seat(real):
     by_launch, by_relaunch = seen
     assert by_launch.seat == by_relaunch.seat == f"{machine_id}:r1"
     assert by_launch.seated is by_relaunch.seated is True
+
+
+# --- 起動の許可が待機レーンを引き、`--standby` の名前を席に載せる（#5151 の Task 6。受け入れ条件 4） ---------------------------
+
+
+@pytest.fixture
+def standing(fake_launch_lane, monkeypatch):
+    """自分の計画のレーン `names`（実行中の行を持つ）がすべて待機レーンの状態で、レーン a の作業 r1 を起動する関数。"""
+    fake = fake_launch_lane()
+
+    def launch_with(how, *results, cap, names=("w-b",)):
+        lanes = tuple((name, True) for name in names)
+        monkeypatch.setattr(
+            run.machine,
+            "lanes_of",
+            lambda view, rows: run.machine.PlanLanes("plan:own", lanes, standby=tuple((n, "approval") for n in names)),
+        )
+        got = fake.launch_with(how, *results, cap=cap)
+        return got, list(fake.seen["replace"])
+
+    return launch_with
+
+
+def test_5151_a_starting_launch_passes_the_standby_lanes_in_the_seat(standing):
+    """待機レーンは稼働中に数えない（上限 1・待機 1 でも行を始められる）。許可が数えた待機レーンの名前を席の `standby` で渡す。"""
+    got, (seat,) = standing({}, OK, cap=1)
+    assert got == OK
+    assert (seat.seated, seat.held, seat.standby) == (False, ("w-b",), ("w-b",))
+
+
+def test_5151_a_starting_launch_waits_when_the_standby_lanes_fill_the_total(standing):
+    """待機 2 本と起動 1 本が残りうる数の上限（上限 1 × 2）を超える行を始める起動は `machine-total` で待ち、ハブへ打たない。"""
+    got, seats = standing({}, OK, cap=1, names=("w-b", "w-c"))
+    assert got["ok"] is False and got["waiting"]["reason"] == run.machine.TOTAL and seats == []
+
+
+def test_5151_a_continuing_launch_passes_no_standby_and_skips_the_total(standing):
+    """続きの起動は席を使い、`machine-total` の判定を通らない（待機 2 本が残りうる数の上限を超えていても打つ）。"""
+    got, (seat,) = standing({"resume": "s1", "seq": 3}, OK, cap=1, names=("w-b", "w-c"))
+    assert got == OK and (seat.seated, seat.standby) == (True, ())
+
+
+def test_5151_a_continuing_launch_without_a_seat_passes_the_standby_lanes_without_the_total(standing):
+    got, (_, retried) = standing({"resume": "s1", "seq": 3}, NO_SEAT, OK, cap=1, names=("w-b", "w-c"))
+    assert got == {**OK, "no_seat": True} and (retried.seated, retried.standby) == (False, ("w-b", "w-c"))

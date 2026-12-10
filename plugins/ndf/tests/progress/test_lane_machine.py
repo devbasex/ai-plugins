@@ -353,7 +353,7 @@ def test_the_admission_hands_every_live_lane_to_the_hub_whatever_its_wrapper_doe
     許可の後にラッパーだけが止まっても数え落とさない。#3989 の決定 3・7）。"""
     own = machine.PlanLanes("plan:own", (("w-a", False), ("w-b", True), ("w-c", True)))
     seen = []
-    go = lambda held: seen.append(held) or {"ok": True, "detail": "起動した"}  # noqa: E731
+    go = lambda held, standby: seen.append(held) or {"ok": True, "detail": "起動した"}  # noqa: E731
     named_cap.write(identity.load().state_dir, 6)
     listed = {"w-c": _row(plan_name="p6", cwd="/own"), "org": {"name": "org", "running": True, "role": "organizer"}}
     assert machine.admitted(own, "w-a", lambda: listed, go, machine.PlanPlace("plan:own", "/own", "p6"))["ok"]
@@ -420,7 +420,7 @@ def test_two_plans_admitting_at_once_count_inside_the_lock_and_do_not_pass_the_c
             record("listed")
             return dict(shared)
 
-        def go(_held):
+        def go(_held, _standby=()):
             record("go")
             shared[wrapper] = _row(plan_name=plan_name, cwd="/own")
             # 起動したラッパーを足した後の本数で確かめる（3 本の状態で起動を許す誤りは 4 本で落ちる）
@@ -487,7 +487,7 @@ def test_a_busy_lock_makes_the_admission_wait_without_counting(monkeypatch, no_w
 
 def test_an_unreadable_list_decides_by_the_own_plan_alone(monkeypatch):
     own = machine.PlanLanes("plan:own", (("w-b", True),))
-    go = lambda _held: {"ok": True, "detail": "起動した"}  # noqa: E731
+    go = lambda _held, _standby: {"ok": True, "detail": "起動した"}  # noqa: E731
     named_cap.write(identity.load().state_dir, 2)
     assert machine.admitted(own, "w-a", lambda: None, go, _place())["ok"]
     named_cap.write(identity.load().state_dir, 1)
@@ -502,7 +502,7 @@ def test_a_broken_cap_is_a_final_failure_and_not_an_exception(monkeypatch, env):
     if not env:
         (identity.load().state_dir / "relay" / "hub").mkdir(parents=True, exist_ok=True)
         named_cap.path(identity.load().state_dir).write_text("[]", encoding="utf-8")
-    got = machine.admitted(machine.PlanLanes("plan:own"), "w-a", lambda: {}, lambda _held: {"ok": True, "detail": ""}, _place())
+    got = machine.admitted(machine.PlanLanes("plan:own"), "w-a", lambda: {}, lambda _held, _standby: {"ok": True, "detail": ""}, _place())
     assert got["ok"] is False and got["final"] is True and "waiting" not in got
 
 
@@ -510,7 +510,7 @@ def test_a_new_cap_takes_effect_on_the_next_admission_in_the_same_process(monkey
     """マシンの設定を書くと、同じプロセスの次の判定から新しい値を使う。下げても動いているラッパーには何もしない（受け入れ条件 10）。"""
     _all_listed(monkeypatch)
     listed = {"o-a": _row(), "o-b": _row()}
-    go = lambda _held: {"ok": True, "detail": "起動した"}  # noqa: E731
+    go = lambda _held, _standby: {"ok": True, "detail": "起動した"}  # noqa: E731
     named_cap.write(identity.load().state_dir, 2)
     assert machine.admitted(machine.PlanLanes("plan:own"), "w-a", lambda: listed, go, _place())["waiting"]["cap"] == 2
     named_cap.write(identity.load().state_dir, 3)
@@ -564,7 +564,7 @@ def test_waiting_lanes_start_in_plan_order_once_a_seat_frees(monkeypatch):
     def perform(act):
         if isinstance(act, Launch):
 
-            def go(_held):
+            def go(_held, _standby=()):
                 listed[act.lane] = _row(plan_name="p6", cwd="/own")
                 launched.append(act.lane)
                 return {"ok": True, "detail": "起動した"}
@@ -828,6 +828,145 @@ def test_5151_lowering_the_cap_below_the_running_count_stops_no_running_lane(mon
     stopped = []
     monkeypatch.setattr(launch, "stop", lambda *a, **k: stopped.append(a))
     named_cap.write(identity.load().state_dir, 1)
-    got = machine.admitted(own, "w-a", lambda: listed, lambda held: {"ok": True, "detail": ""}, _place())
+    got = machine.admitted(own, "w-a", lambda: listed, lambda held, standby: {"ok": True, "detail": ""}, _place())
     assert got["waiting"]["machine_lanes"] == 4 and got["waiting"]["cap"] == 1
     assert stopped == [] and set(listed) == {"o-0", "o-1", "o-2"}
+
+
+# --- 待機レーンを数えから外す・起動の許可が待機レーンを引く（#5151 の Task 6） -------------------------------------------
+
+
+def _standing(*names, reason="approval"):
+    return tuple((name, reason) for name in names)
+
+
+def _two_lane_plan(standby=("o-b",), key="plan:other"):
+    """レーン 3 本のうち o-b が実行中の行を持つ。`standby` の名前は待機レーン（`PlanLanes.standby` を直接与える）。"""
+    return machine.PlanLanes(key, (("o-a", False), ("o-b", True), ("o-c", True)), standby=_standing(*standby))
+
+
+def test_5151_count_takes_the_standby_lane_and_its_running_wrapper_out_of_the_running_total():
+    """受け入れ条件 1・I1: 待機レーンは、実行中の行を持っていても動いているラッパーがあっても稼働中の数に入らず、`standby` に載る。"""
+    listed = {"o-b": _row(), "o-c": _row()}
+    got = machine.count([_two_lane_plan()], listed, "")
+    assert got.total == 1 and got.lanes == ("o-c",) and got.standby == ("o-b",) and got.alive == 2
+
+
+def test_5151_count_keeps_a_standby_lane_whose_wrapper_is_gone_in_the_possible_total():
+    """I5: ラッパーが消えた待機レーンも、残りうる claude の数 `alive` の和に残る。"""
+    got = machine.count([_two_lane_plan()], {}, "")
+    assert got.total == 1 and got.standby == ("o-b",) and got.alive == 2
+
+
+def test_5151_count_does_not_treat_an_unreadable_plan_lane_as_standby():
+    """I2: 読めない計画のレーンは待機と読まず、動いているラッパーを 1 本ずつ数える。"""
+    broken = machine.PlanLanes("/x:q", standby=_standing("o-b"), readable=False)
+    got = machine.count([broken], {"o-b": _row()}, "")
+    assert got.total == 1 and got.standby == () and got.unreadable == ("/x:q",)
+
+
+def test_5151_count_does_not_count_the_lane_to_launch_as_standby():
+    """起動しようとしているレーン自身は、待機レーンでも稼働中にも残りうる数にも数えない。"""
+    got = machine.count([_two_lane_plan(standby=("o-b",))], {}, "o-b")
+    assert got.standby == () and got.alive == got.total == 1
+
+
+def test_5151_standby_seats_names_the_standby_lanes_of_the_readable_plans_without_the_skipped_one():
+    plans = [_two_lane_plan(("o-b", "o-c")), machine.PlanLanes("/x:q", standby=_standing("z"), readable=False)]
+    assert machine.standby_seats(plans, "") == ("o-b", "o-c")
+    assert machine.standby_seats(plans, "o-c") == ("o-b",)
+
+
+@pytest.mark.parametrize(("limit", "want"), [(1, 2), (3, 6), (7, 14)])
+def test_5151_total_cap_is_the_cap_times_the_factor_from_the_limits_file(limit, want):
+    assert machine.total_cap(limit) == want
+
+
+def test_5151_the_factor_comes_from_the_limits_file_as_2(monkeypatch):
+    from ndf.contracts import limits
+
+    assert limits.value("parallel-machine.standby", "factor") == 2
+    real = limits.value
+    monkeypatch.setattr(
+        limits, "value", lambda name, key: 1.5 if (name, key) == ("parallel-machine.standby", "factor") else real(name, key)
+    )
+    assert machine.total_cap(3) == 4  # 小数点以下は切り捨てる
+
+
+def test_5151_over_cap_judges_the_total_after_the_running_cap_and_only_when_asked():
+    """受け入れ条件 I5: 稼働中の数で `machine-lanes`、`total_limit` があれば残りうる数で `machine-total`。稼働中で超えるなら `machine-lanes` が先。"""
+    got = machine.Count(2, ("o-a", "o-c"), (), ("s-1", "s-2"))  # 稼働中 2・待機 2・残りうる 4
+    assert machine.over_cap(got, 3, True) is None
+    assert machine.over_cap(got, 3, True, 5) is None  # alive + 1 == 5 は通る
+    held = machine.over_cap(got, 3, True, 4)
+    assert held is not None and held["waiting"]["reason"] == machine.TOTAL
+    assert held["waiting"]["standby"] == 2 and held["waiting"]["total"] == 4
+    first = machine.over_cap(machine.Count(3, ("a", "b", "c"), (), ("s",)), 3, True, 4)
+    assert first is not None and first["waiting"]["reason"] == machine.RULE
+
+
+def _admit(own, listed, go, starts=True, wrapper="w-a"):
+    return machine.admitted(own, wrapper, lambda: listed, go, _place(), starts=starts)
+
+
+def test_5151_admission_hands_the_standby_lanes_to_go_and_counts_them_in_the_total_only_for_a_starting_launch(monkeypatch):
+    """受け入れ条件 1・I5・4: `go(held, standby)` に待機レーンの名前を渡す。`machine-total` を判定するのは行を始める起動（`starts`）だけ。"""
+    named_cap.write(identity.load().state_dir, 2)  # 残りうる数の上限は 2 × 2 = 4
+    own = machine.PlanLanes(
+        "plan:own", (("w-a", False), ("w-b", True), ("s-1", True), ("s-2", True), ("s-3", True)), standby=_standing("s-1", "s-2", "s-3")
+    )
+    seen = []
+    go = lambda held, standby: seen.append((held, standby)) or {"ok": True, "detail": "起動した"}  # noqa: E731
+    _all_listed(monkeypatch)
+    held = _admit(own, {}, go)
+    assert held["waiting"]["reason"] == machine.TOTAL and seen == []  # 稼働中 1 + 待機 3 + 1 = 5 > 4
+    got = _admit(own, {}, go, starts=False)
+    assert got["ok"] and seen == [(("s-1", "s-2", "s-3", "w-b"), ("s-1", "s-2", "s-3"))]
+
+
+def test_5151_a_standby_wrapper_that_is_gone_still_fills_the_total(monkeypatch):
+    named_cap.write(identity.load().state_dir, 1)  # 残りうる数の上限は 2
+    own = machine.PlanLanes("plan:own", (("s-1", True), ("w-a", False)), standby=_standing("s-1"))
+    _all_listed(monkeypatch)
+    assert _admit(own, {}, lambda held, standby: {"ok": True, "detail": ""})["ok"]  # 稼働中 0 + 待機 1 + 1 == 2 は通る
+    two = machine.PlanLanes("plan:own", (("s-1", True), ("s-2", True), ("w-a", False)), standby=_standing("s-1", "s-2"))
+    assert _admit(two, {}, lambda held, standby: {"ok": True, "detail": ""})["waiting"]["reason"] == machine.TOTAL
+
+
+def test_5151_a_broken_factor_is_a_final_failure_for_a_starting_launch_only(monkeypatch):
+    from ndf.contracts import limits
+
+    real = limits.value
+
+    def broken(name, key):
+        if (name, key) == ("parallel-machine.standby", "factor"):
+            raise limits.LimitsError("倍率が壊れている")
+        return real(name, key)
+
+    named_cap.write(identity.load().state_dir, 2)
+    monkeypatch.setattr(limits, "value", broken)
+    _all_listed(monkeypatch)
+    go = lambda held, standby: {"ok": True, "detail": ""}  # noqa: E731
+    got = _admit(machine.PlanLanes("plan:own"), {}, go)
+    assert got["ok"] is False and got["final"] is True and "waiting" not in got
+    assert _admit(machine.PlanLanes("plan:own"), {}, go, starts=False)["ok"]
+
+
+def test_5151_recounted_runs_go_inside_the_lock_with_a_fresh_count_and_no_cap_check(monkeypatch):
+    """引き継いだ予約の再実行: 稼働中の数が上限ちょうどでも待たず、別レーンが待機に入った後の `standby` で `go` を呼ぶ。索引は書かない。"""
+    events = []
+    monkeypatch.setattr(locks, "admit_lock", _lock(events.append))
+    monkeypatch.setattr(machine, "index_plan", lambda where: events.append("index"))
+    named_cap.write(identity.load().state_dir, 1)
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True)), standby=_standing("w-b"))
+    _all_listed(monkeypatch)
+    got = machine.recounted(
+        own, "w-a", lambda: {}, lambda held, standby: events.append(("go", held, standby)) or {"ok": True, "detail": ""}
+    )
+    assert got["ok"] and events == ["lock-in", ("go", ("w-b",), ("w-b",)), "lock-out"]
+
+
+def test_5151_recounted_waits_on_the_lock(monkeypatch):
+    monkeypatch.setattr(locks, "admit_lock", _lock(lambda _event: None, busy=True))
+    got = machine.recounted(machine.PlanLanes("plan:own"), "w-a", lambda: {}, lambda held, standby: {"ok": True, "detail": ""})
+    assert got["waiting"]["reason"] == machine.LOCK

@@ -533,10 +533,14 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
         return {"ok": False, "final": True, "detail": str(exc)}
     wrapper = launch.wrapper_name(spec["repo"], spec["plan"], lane_name)
 
-    def go(held: tuple[str, ...] = (), seated: bool = False, chosen: Path | None = None) -> dict[str, Any]:
+    def go(
+        held: tuple[str, ...] = (), standby: tuple[str, ...] = (), *, seated: bool = False, chosen: Path | None = None
+    ) -> dict[str, Any]:
         # 前の行を終えた conductor のラッパーも同じ名前で残るので、置き換えて起動する。止めるのはハブが上限を判定した後（#3989 の決定 7）。
-        # `held` は起動の許可が数えた、実行中の行を持つレーン（ラッパーの生死を問わない。ハブが動いているラッパーとの和集合を数える。決定 3）
-        got = launch.replace(spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), first, launch.Seat(seat, seated, held, chosen))
+        # `held` は起動の許可が数えた、実行中の行を持つレーン（ラッパーの生死を問わない。ハブが動いているラッパーとの和集合を数える。決定 3）。
+        # `standby` はそのうち待機レーンで、ハブが本数から引く（#5151）
+        seat_args = launch.Seat(seat, seated, held, chosen, standby)
+        got = launch.replace(spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), first, seat_args)
         if act.recovery and got.get("ok"):
             work = launch.loop_of(lane_name, ran) if ran is not None else None
             _log_recovery(spec, lane_name, wrapper, row, f"開発ループ {work}" if work else str(act.sprint), _recovery_reason(act))
@@ -549,13 +553,13 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
             return skipped
     where = machine.indexed_place(spec)
     if not act.continues:
-        return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where)
+        return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where, starts=True)
     # 動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）は、行を始めた起動の席を使い、上限で待たせない
     chosen = launch.installed_entry(Path(spec["cwd"]))
     got = go(seated=True, chosen=chosen)
     if not got.get("no_seat"):
         return got
-    return _retry_without_seat(own, wrapper, where, act.recovery, lambda held: go(held, chosen=chosen))
+    return _retry_without_seat(own, wrapper, where, act.recovery, lambda held, standby: go(held, standby, chosen=chosen))
 
 
 def _seat(view: lane.PlanView, lane_name: str, row: str) -> str:
@@ -568,7 +572,7 @@ def _retry_without_seat(
     wrapper: str,
     where: machine.PlanPlace,
     recovery: bool,
-    go: Callable[[tuple[str, ...]], dict[str, Any]],
+    go: machine.Go,
 ) -> dict[str, Any]:
     """登録簿に席が無い（手で起動したレーンなど）続きの起動の打ち直し。起動の許可（レーン数の上限の判定）を通して、席の指定を
     外して打ち直す。導入先は選び直さない（#4575 の決定 6）。上限に当たれば起動の待ちで、失敗に数えない。起動し直し（`recovery`）
@@ -579,11 +583,11 @@ def _retry_without_seat(
         seen.append(launch.wrappers())
         return seen[-1]
 
-    def again(held: tuple[str, ...]) -> dict[str, Any]:
+    def again(held: tuple[str, ...], standby: tuple[str, ...]) -> dict[str, Any]:
         skipped = _relaunch_check(seen[-1], wrapper) if recovery and seen else None
-        return skipped if skipped is not None else go(held)
+        return skipped if skipped is not None else go(held, standby)
 
-    retried = machine.admitted(own, wrapper, listed, again, where)
+    retried = machine.admitted(own, wrapper, listed, again, where, starts=False)
     return {**retried, "no_seat": True}
 
 
@@ -706,8 +710,10 @@ def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str) -> dic
     wrapper = launch.wrapper_name(spec["repo"], spec["plan"], lane_name)
     chosen = launch.installed_entry(Path(spec["cwd"]))
 
-    def go(held: tuple[str, ...] = (), seated: bool = False) -> dict[str, Any]:
-        return launch.replace(spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), first, launch.Seat(seat, seated, held, chosen))
+    def go(held: tuple[str, ...] = (), standby: tuple[str, ...] = (), *, seated: bool = False) -> dict[str, Any]:
+        return launch.replace(
+            spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), first, launch.Seat(seat, seated, held, chosen, standby)
+        )
 
     got = go(seated=True)
     if not got.get("no_seat"):
