@@ -313,7 +313,7 @@ def standby_of(view: PlanView, lanes: Lanes, lane: str) -> Standby:
     スプリントの行が実行中でないレーンと、開発ループの行のレーンは空。判定に必要な値を欠くレーン（フェーズの待ちを解釈できない）も
     空で返し、呼び手は 1 本と数える（多い側に倒す）。覆われたとは、そのキーの最後の記録が `standby_left` であること。
     未完了の予約 `reserved` は、実行中の行の最後の記録が `standby_left` のキーのうち受領の記録が無いものの `standby_left`（無ければ None）で、
-    今の待ちの一覧とは独立に、レーンと実行中の行の索引 `standby_left` から引く（`row_entered` で待ちが消えても、受領の前なら予約を返す）。
+    今の待ちの一覧とは独立に `standby_marks` から引く（`row_entered` で待ちが消えても、受領の前なら予約を返す）。
     """
     row = next((r for r in lanes[lane] if r.state == RUNNING), None) if lane in lanes else None
     if row is None or row.input.get("kind") != "sprint":
@@ -326,7 +326,10 @@ def standby_of(view: PlanView, lanes: Lanes, lane: str) -> Standby:
     marks = view.standby_marks
     covered = [(w, done) for w, done in found if (m := marks.get((lane, w.reason, w.key))) is not None and m.kind == MARK_LEFT]
     open_ = [(w, done) for w, done in found if (w, done) not in covered]
-    held = view.standby_left[(lane, row.key)].items() if (lane, row.key) in view.standby_left else ()
-    unreceived = [m for (reason, key), m in held if not _wait_received(view, row, m, Wait(reason, key))]
+    unreceived = [
+        m
+        for (name, reason, key), m in marks.items()
+        if name == lane and m.kind == MARK_LEFT and m.row == row.key and not _wait_received(view, row, m, Wait(reason, key))
+    ]
     reserved = min(unreceived, key=lambda m: m.seq, default=None)
     return Standby(tuple(w for w, _ in open_), tuple(w for w, done in open_ if done), reserved)

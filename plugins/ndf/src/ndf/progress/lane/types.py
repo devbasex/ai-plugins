@@ -297,9 +297,6 @@ class PlanView:
     input_seqs: dict[str, int] = field(default_factory=dict)
     # （レーン, 待ちの理由, 待ちのキー）→ そのキーの最後の `standby_left`・`standby_returned`（#5151）
     standby_marks: dict[tuple[str, str, str], StandbyMark] = field(default_factory=dict)
-    # （レーン, 行）→（待ちの理由, 待ちのキー）→ 最後の記録が `standby_left` のキーの予約。未完了の予約を、計画全体の記録を
-    # 走査せずにレーンの実行中の行から引くための索引（`standby_marks` と同じ畳み込みで作る。#5151）
-    standby_left: dict[tuple[str, str], dict[tuple[str, str], StandbyMark]] = field(default_factory=dict)
 
     def open_requests(self) -> list[Request]:
         return [r for r in self.requests.values() if r.closed is None]

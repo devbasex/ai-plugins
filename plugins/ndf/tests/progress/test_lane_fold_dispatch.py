@@ -452,15 +452,3 @@ def test_a_standby_returned_needs_a_cause_of_partial_or_spent():
     for bad in ({**body}, {**body, "cause": "other"}):
         with pytest.raises(model.Refused, match="コントラクトの形と違う"):
             model.check_event("plan", {}, "running", _plan_draft("standby_returned", bad))
-
-
-def test_the_left_index_keeps_only_keys_whose_last_mark_is_left_under_the_lane_and_row():
-    view = _fold(
-        _standby("standby_left", "K1", [("approval", "A"), ("approval", "B")]),
-        _standby("standby_returned", "K1", [("approval", "B")], cause="partial"),
-        _standby("standby_left", "K2", [("phase", "4")], row="r2"),
-    )
-    assert {k: {w: m.act for w, m in v.items()} for k, v in view.standby_left.items()} == {
-        ("a", "r1"): {("approval", "A"): "K1"},
-        ("a", "r2"): {("phase", "4"): "K2"},
-    }
