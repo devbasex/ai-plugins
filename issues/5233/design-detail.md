@@ -7,9 +7,12 @@
 `*` は新設するファイルである。パスは `plugins/ndf/` からの相対で書く。NDF のコードは「子」と呼ぶまとまりに分かれ、子ごとの行を子の表（`checks/children.json`）が持つ。行には、子が持つパッケージ（`packages`）と、先に必要な子（`needs`）がある。X0 は、子のうち、パッケージを持つすべての子から import してよい子である（設計書の決定 1）。
 
 ```text
+.ndf/review.json                            # ai-plugins の宣言。copy_dup を足す
 plugins/ndf/
 ├── agents/worker.md
 ├── contracts/data/review-criteria.json
+├── contracts/schemas/ndf-settings/review.schema.json
+├── docs/contracts/ndf-settings.md
 ├── src/ndf/
 │   ├── safe_read.py *                      # X0。標準ライブラリだけを読む
 │   ├── adapters/launch_candidates.py
@@ -19,7 +22,7 @@ plugins/ndf/
 │   ├── domains/records/{cli,issues_ask,issues_files,issues_migrate_park,issues_quarantine,issues_replace}.py
 │   ├── domains/relay/{account_dir,account_files,account_relogin,account_sync,key_helper}.py
 │   ├── domains/release/record_share.py
-│   ├── domains/crossreview/{criteria_decide,drive,fixer}.py
+│   ├── domains/crossreview/{criteria_decide,drive,fixer,settings}.py
 │   ├── progress/recover.py
 │   └── checks/{copy_dup,child_deps,run}.py・{rules,ratchet,children}.json・README.md
 └── tests/
@@ -28,9 +31,9 @@ plugins/ndf/
     └── domains/crossreview/test_crossreview_criteria.py
 ```
 
-依存の向き: 17 ファイルの呼び出し元（`adapters`・`core`・`domains`・`progress`）から `ndf.safe_read` への一方向である。`ndf.safe_read` は `os`・`stat`・`errno` だけを import し、NDF のモジュールを import しないので、循環依存はできない。検査（`ndf.checks`）の側の変更は `copy_dup` → `model` の今の向きのままで、`run` が `copy_dup` の新しい規則を登録する。cross-review の側は `drive` → `criteria_decide` → `review-criteria.json` と、`fixer` → `criteria_decide` の今の向きのままで、`drive` から X0 の `ndf.safe_read` への向きが 1 本増える（README を読むため）。
+依存の向き: 17 ファイルの呼び出し元（`adapters`・`core`・`domains`・`progress`）から `ndf.safe_read` への一方向である。`ndf.safe_read` は `os`・`stat`・`errno` だけを import し、NDF のモジュールを import しないので、循環依存はできない。検査（`ndf.checks`）の側の変更は `copy_dup` → `model` の今の向きのままで、`run` が `copy_dup` の新しい規則を登録する。cross-review の側は `drive` → `criteria_decide` → `review-criteria.json` と、`fixer` → `criteria_decide`、`settings` → `criteria_decide` の今の向きのままで、`drive` から X0 の `ndf.safe_read` への向きが 1 本増える（README を読むため）。
 
-分け方の理由: 置き場は決定 1、関数を 2 つに分けることは決定 2 による。`copy-dup-body` は、`copy-dup` と同じファイル `checks/copy_dup.py` に置く。`copy-dup` と同じく最上位の関数を集め、同じ `Finding` の形で返すためである。規則ごとにファイルを分けると、最上位の関数の集め方が 2 か所に分かれる。修正担当への指示の条件は、要求仕様書の扱いの項目（`requirements_copy`）と同じく `drive` が差分から決める（決定 7）。
+分け方の理由: 置き場は決定 1、関数を 2 つに分けることは決定 2 による。`copy-dup-body` は、`copy-dup` と同じファイル `checks/copy_dup.py` に置く。`copy-dup` と同じく最上位の関数を集め、同じ `Finding` の形で返すためである。規則ごとにファイルを分けると、最上位の関数の集め方が 2 か所に分かれる。修正担当への指示の条件は、要求仕様書の扱いの項目（`requirements_copy`）と同じく `drive` が差分から決める。ただし、項目を足すのは、プロジェクトが `.ndf/review.json` の `copy_dup` で読み取り先を宣言したときだけである（決定 7）。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -52,21 +55,24 @@ plugins/ndf/
 | `src/ndf/domains/relay/key_helper.py` | 変更 | 鍵の記録・設定のハッシュ・固定のファイルを読む | `ndf.safe_read` | モジュール | `_read`・`file_sha`・`read_pin`（変更） |
 | `src/ndf/domains/release/record_share.py` | 変更 | 共有した記録を読む | `ndf.safe_read` | モジュール | `_read_regular`（変更） |
 | `src/ndf/progress/recover.py` | 変更 | レビューの設定 `review.json` を読む | `ndf.safe_read` | モジュール | `_read_at`（変更） |
-| `src/ndf/checks/copy_dup.py` | 変更 | 名前の一致に加え、本体の一致でコピーを数える | `ast`・`ndf.checks.model` | モジュール | `BODY_RULE`・`normalized_body`・`same_bodies`・`check_body`・`_Renamer`（新設） |
+| `src/ndf/checks/copy_dup.py` | 変更 | 名前の一致に加え、本体の一致でコピーを数える。残すと決めた関数を両方の規則で数えない | `ast`・`ndf.checks.model` | モジュール | `BODY_RULE`・`normalized_body`・`same_bodies`・`check_body`・`_Renamer`・`_key`（新設）・`check`（変更） |
 | `src/ndf/checks/run.py` | 変更 | 新しい規則をラチェットの規則として登録し、元の関数が変更したファイルにある指摘も残す | `ndf.checks.copy_dup` | モジュール | `RATCHETED`・`ratcheted`（変更） |
 | `src/ndf/checks/model.py` | 変更 | 指摘に元の関数のファイルを持たせ、新しい設定値を確かめる | 無し | モジュール | `Finding`・`load_rules`（変更） |
-| `src/ndf/checks/rules.json` | 変更 | 比べる本体の最小のノードの数を持つ | 無し | 設定 | `copy_dup.min_body_nodes`（新設） |
+| `src/ndf/checks/rules.json` | 変更 | 比べる本体の最小のノードの数と、共通にせず残す関数の一覧を持つ | 無し | 設定 | `copy_dup.min_body_nodes`・`copy_dup.kept`（新設） |
 | `src/ndf/checks/ratchet.json` | 変更 | `copy-dup-body` の基準の最初の行と、下げた `copy-dup` の基準を持つ | 無し | 設定 | `rules.copy-dup-body`（新設）・`rules.copy-dup`（変更） |
 | `src/ndf/checks/child_deps.py` | 変更 | 表のすべての子について `needs` の輪を見つけ、その閉包を既存の検査でも使う | `ndf.checks.model` | モジュール | `check`・`import_findings`・`_reach`・`plan_findings`・`_table_findings`（変更）・`_every_closure`（新設） |
 | `src/ndf/checks/children.json` | 変更 | X0 に `ndf.safe_read` を足し、`summary` に実装の PR で足せる変更を書く | 無し | 設定 | X0 の `packages`・`summary`（変更） |
 | `src/ndf/checks/README.md` | 変更 | copy-dup の指摘の直し方と、子の表の変更の条件の正本 | 無し | 文書 | 「コピーで生まれた重複の規則」・「子の表の規則」（変更） |
-| `contracts/data/review-criteria.json` | 変更 | 修正担当に README を読ませる項目を持つ | 無し | 設定 | `document.copy_dup`（新設） |
-| `src/ndf/domains/crossreview/criteria_decide.py` | 変更 | 項目の文と、項目を足す条件を返す | `review-criteria.json` | モジュール | `copy_dup_readme`・`copy_dup_applies`・`fixer_copy_dup`（新設） |
-| `src/ndf/domains/crossreview/drive.py` | 変更 | 差分から項目を足すかを決め、作業ツリーの README を作業ツリーの中だけをたどって読み、写しを置く | `criteria_decide`・`ndf.safe_read` | モジュール | `_Run.copy_dup`・`_copy_dup_readme`（新設）・`_prepare_round`（変更） |
+| `contracts/data/review-criteria.json` | 変更 | 修正担当に README を読ませる項目の文を持つ | 無し | 設定 | `document.copy_dup`（新設） |
+| `contracts/schemas/ndf-settings/review.schema.json`・`docs/contracts/ndf-settings.md` | 変更 | `.ndf/review.json` の新しいキー `copy_dup` の形と意味を決める | 無し | 設定・文書 | `copy_dup`（新設） |
+| `.ndf/review.json`（リポジトリの根） | 変更 | ai-plugins が、修正担当に読ませる README と、項目を足す差分のパスを宣言する | 無し | 設定 | `copy_dup`（新設） |
+| `src/ndf/domains/crossreview/settings.py` | 変更 | 宣言の `copy_dup` を読み、`ReviewSettings` に持たせる | `criteria_decide` | モジュール | `ReviewSettings.copy_dup`（新設）・`read_settings`（変更） |
+| `src/ndf/domains/crossreview/criteria_decide.py` | 変更 | 項目の文、宣言の検証、項目を足す条件を返す | `review-criteria.json` | モジュール | `CopyDupDecl`・`copy_dup_of`・`copy_dup_applies`・`fixer_copy_dup`（新設） |
+| `src/ndf/domains/crossreview/drive.py` | 変更 | 差分と宣言から項目を足すかを決め、修正担当を起動する直前に、作業ツリーの README を作業ツリーの中だけをたどって読み、写しを置く | `criteria_decide`・`ndf.safe_read` | モジュール | `_Run.copy_dup_wanted`・`_Run.copy_dup`・`_copy_dup_readme`（新設）・`_prepare_round`・`_fix_required`（変更） |
 | `src/ndf/domains/crossreview/fixer.py` | 変更 | 条件に合うときだけ指示へ項目を足す | `criteria_decide` | モジュール | `FixRun.copy_dup`（新設）・`_fix_prompt`（変更） |
 | `agents/worker.md` | 変更 | worker に README を読む指示を渡す | 無し | 文書 | 「守る規則」（変更） |
 | `tests/test_safe_read.py` | 新設 | `safe_read` の 2 つの関数を縛る | `ndf.safe_read` | テスト | — |
-| `tests/checks/test_copy_dup.py`・`tests/checks/test_child_deps.py`・`tests/domains/crossreview/test_crossreview_criteria.py` | 変更 | 新しい規則・輪の検出・指示の条件を縛る | 各モジュール | テスト | — |
+| `tests/checks/test_copy_dup.py`・`tests/checks/test_child_deps.py`・`tests/domains/crossreview/test_crossreview_criteria.py`・`tests/domains/release/test_release_record_unversioned.py` | 変更 | 新しい規則・輪の検出・指示の条件・共有の記録の壊れた UTF-8 を縛る | 各モジュール | テスト | — |
 
 `contracts/worker_paths.py` は変えない（決定 5）。
 
@@ -135,7 +141,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `open_regular` | 通常のファイルで、読める記述子を返す。`dir_fd` を渡すと、その中の名前で開く | 空のファイルを開ける | リンクで `ELOOP`。FIFO（書き込む側の端を同じプロセスで先に開いておく）とディレクトリで `EINVAL`。どちらも、開いている記述子の数は呼ぶ前と同じ。無いと `FileNotFoundError`。`os.open` を差し替えて、渡すフラグに `O_NOFOLLOW` と `O_NONBLOCK` があることを確かめる。`follow_links=True` ではリンク先の通常のファイルを開き、FIFO は `EINVAL` |
-| `read_regular` | 中身と状態を返す。`os.fstat` を差し替えて 1 回目と 2 回目で違う状態を返させても、返す状態は 1 回目 | 空のファイルで `(b"", 状態)` | リンク・FIFO・ディレクトリ・無いファイルで `None`。読み取りを差し替えて `OSError` を出させると `None` で、記述子が閉じている |
+| `read_regular` | 中身と状態を返す。返す状態が読み取りの前のものであることは、呼ばれた回数でなく記述子の読み取り位置で確かめる。`os.fstat` を差し替え、渡された記述子の読み取り位置（`os.lseek(fd, 0, os.SEEK_CUR)`）が 0 なら本当の状態を、0 より先へ進んでいれば更新時刻を変えた状態を返す。返す状態の更新時刻が本当の状態と同じであることを確かめる。中身が空でないファイルで試す。こうすると、読み取りの後にだけ `fstat` を 1 回呼ぶ実装も、読み取りの後に取り直す実装も落ちる | 空のファイルで `(b"", 状態)` | リンク・FIFO・ディレクトリ・無いファイルで `None`。読み取りを差し替えて `OSError` を出させると `None` で、記述子が閉じている |
 
 ## 17 ファイルの呼び出し元
 
@@ -169,7 +175,7 @@ plugins/ndf/
 | `login_org` | `src/ndf/domains/relay/account_relogin.py` | 変更 | 変えない | `open_regular` で開き、同じ記述子でリンク数が 1 であることを確かめてから読み、組織の ID を取り出す。リンク数が 1 でなければ読まずに空の文字列を返す |
 | `_open_side`・`_plain` | `src/ndf/domains/relay/account_sync.py` | 変更 | 変えない | `open_regular` で開く。`_open_side` は実体を確かめて権限を絞り、`_plain` は `_load` に渡す |
 | `_read`・`file_sha`・`read_pin` | `src/ndf/domains/relay/key_helper.py` | 変更 | 変えない | `open_regular` で開く。`file_sha` は今のまま `os.path.realpath` で解決したパスを渡す |
-| `_read_regular` | `src/ndf/domains/release/record_share.py` | 変更 | 変えない | `read_regular` で読み、UTF-8 として解く |
+| `_read_regular` | `src/ndf/domains/release/record_share.py` | 変更 | 変えない | `read_regular` で読み、UTF-8 として解く。`read_regular` はバイト列を返し、解く処理を持たない。そのため、解けないときの `ValueError`（`UnicodeDecodeError`）を捕まえて `None` を返す処理は、この関数に残す |
 | `_read_at` | `src/ndf/progress/recover.py` | 変更 | 変えない | `open_regular(REVIEW_NAME, dir_fd=dir_fd)` で開いて読む |
 
 ### 異常系の処理
@@ -194,7 +200,7 @@ plugins/ndf/
 | `_read` | `FileNotFoundError` | `ValueError` | `ValueError` | `ValueError` |
 | `file_sha` | `view_sha({})` | `None` | `None` | `None`（設計書の `file_sha` の表） |
 | `read_pin` | `None` | `None` | `None` | `None` |
-| `_read_regular`（`record_share`） | `None` | `None` | `None` | `None` |
+| `_read_regular`（`record_share`） | `None` | `None` | `None` | `None`。UTF-8 として解けない中身も `None`（解く処理と `ValueError` の捕捉は呼び出し元に残す） |
 | `_read_at` | `None` | リンクは `Blocked`（`linked`）、ほかは送出 | 送出 | 送出 |
 
 表の `...` は、`_read_fixed` が「壊れた設定」を表すために返す `Ellipsis` である。
@@ -216,6 +222,7 @@ plugins/ndf/
 | `_read_opened_regular` | 既存のテストが通る | 同じ記述子で中身を読んだ後にだけ状態が変わると、`EAGAIN` の `OSError`（テスト設計の「6（前後の照合）」）。`os.fstat` は呼ばれた順番で返す値を変えず、渡された記述子の読み取り位置（`os.lseek(fd, 0, os.SEEK_CUR)`）が 0 より先へ進んでいるときだけ、更新時刻を変えた状態を返すように差し替える。寄せた後は `_open_checked` の `fstat` が増えるが、読む前の呼び出しはどれも本当の状態を受け取るので、前後の照合を残した実装では通り、照合を外すと落ちる。中身が空でないファイルで試す |
 | `_read_fixed` | 既存のテストが通る | 固定のパスを、記録した実体と違う別の通常のファイルに置き換えると `_Outside`（寄せる前から成り立つ）。固定のパスにディレクトリを置くと `_Outside`（寄せた後だけ成り立つ。上の「設計書の決定に無い扱い」の意図した変更） |
 | `_existing_refusal` | 既存のテストが通る | 置き換え先にディレクトリを置くと「通常ファイルでない」の文（文の照合はせず、リンクの場合と違う値になることを確かめる） |
+| `_read_regular`（`record_share`） | 既存のテストが通る | UTF-8 として解けないバイト列（`b"\xff\xfe"` など）を書いた共有の記録で、例外を送出せず `None`。解く処理の `ValueError` の捕捉を外すと落ちる |
 | `file_sha` | 既存の `test_i9_a_symlinked_user_settings_passes_the_helper_and_the_gate` が通る | 無いと `view_sha({})` と同じ値。壊れた JSON・UTF-8 でない中身・桁の多すぎる整数・FIFO で `None`（テスト設計の「6（`file_sha`）」） |
 | `domains/entry/place.py` の追記（変えない。`_read_nofollow` が返す読む前の状態を照合に使う。設計書の「状態を取る時点」） | 既存のテストが通る | 読んだ時と追記の直前で状態が違えば追記しない。既存のテストが無ければ足す |
 
@@ -238,13 +245,17 @@ plugins/ndf/
 | `BODY_RULE` | `src/ndf/checks/copy_dup.py` | 新設 | `BODY_RULE = "copy-dup-body"` | 規則の名前（定数） |
 | `normalized_body` | `src/ndf/checks/copy_dup.py` | 新設 | `normalized_body(node: ast.FunctionDef \| ast.AsyncFunctionDef, min_nodes: int) -> Optional[str]` | 決定 4 の正規化をした関数の構文木の文字列を返す。本体のノードが `min_nodes` に満たなければ `None` |
 | `_Renamer` | `src/ndf/checks/copy_dup.py` | 新設 | `class _Renamer(ast.NodeTransformer)` | 引数と局所名を、どの束縛を指すかで決まる記号へ置き換える |
+| `_key` | `src/ndf/checks/copy_dup.py` | 新設 | `_key(node: ast.AST) -> str` | 置き換えた後の構文木を、Python の版によらない文字列にする（`ast.dump` は使わない） |
 | `same_bodies` | `src/ndf/checks/copy_dup.py` | 新設 | `same_bodies(trees: Mapping[str, ast.Module], conf: Mapping[str, Any]) -> list[Finding]` | 最上位の関数を正規化した本体で組にし、2 つ以上のファイルにあり名前が 2 種類以上ある組の、元以外の関数ごとに 1 件の指摘を返す |
 | `check_body` | `src/ndf/checks/copy_dup.py` | 新設 | `check_body(scope: Scope, rules: dict[str, Any]) -> list[Finding]` | 製品のコードの構文木を集めて `same_bodies` を当てる（`run.RATCHETED` に登録する入口） |
 | `RATCHETED` | `src/ndf/checks/run.py` | 変更 | `dict[str, Rule]` | `BODY_RULE: copy_dup.check_body` を足す |
 
 - `normalized_body`
   - 事前条件: `node` はモジュールの最上位の関数である（入れ子の関数は対象外）
-  - 事後条件: 同じ入力には、Python の版によらず同じ文字列を返す
+  - 事後条件: 同じソースには、`requires-python` の範囲（3.11 以上）のどの版でも同じ文字列を返す。`None` を返すかどうか（閾値の判定）も版によらない
+- `_key`
+  - 手順: ノードの型名と、`_fields` の順に各フィールドの名前と値を書く。値が `None` か空の list のフィールドは書かない。位置の属性（`_attributes` の `lineno` など）は書かない
+  - 理由: `ast.dump` の出力は版で変わる。3.12 から関数とクラスに `type_params` のフィールドが入り、3.13 から `ast.dump` が `None` と空の list の値を既定で省く（[Python 3.11 の ast](https://docs.python.org/3.11/library/ast.html)・[Python 3.13 の ast.dump](https://docs.python.org/3.13/library/ast.html#ast.dump)）。空のフィールドを自分で省けば、3.11 に無いフィールドも、3.13 の省き方の違いも、同じ文字列になる。空でない `type_params` は 3.12 以降の構文にだけ現れ、3.11 では構文を解けないファイルとして今の検査が数えない
 - `same_bodies`
   - 事後条件: 組の中の関数を（ファイル, 行）の昇順に 1 回だけ並べ、先頭を元とする。指摘は、元以外の関数のファイルと行に付け、件数は組の関数の数から 1 を引いた数にする。文には、元の関数（ファイル・行・関数名）と、直し方の正本（`checks/README.md` の「コピーで生まれた重複の規則」）を書く。指摘の `related` には、元の関数のファイルだけを入れる
 
@@ -268,21 +279,37 @@ plugins/ndf/
 
 `same_bodies` は、`copy-dup` の `allow_names` を当てない。`allow_names` は、`check`・`main` のような入口の名前が偶然同じになることを許す設定で、名前の違う同じ本体を許す理由にはならないためである。
 
+#### 共通にせず残す関数（`copy_dup.kept`）
+
+設計書の「処理の流れ」で「共通にせず今の関数を残す」を選んだ関数は、`rules.json` の `copy_dup.kept` に載せる。載せた関数は、`copy-dup` と `copy-dup-body` のどちらの件数にも数えない。載せないと、残すと決めた新しいコピーが基準を超え、通常の CI が落ち続けるためである。
+
+| 項目 | 内容 |
+| --- | --- |
+| 形 | `[{"path": "<plugins/ndf/src/ndf/ からの相対のパス>", "name": "<最上位の関数の名前>", "reason": "<共通にしない理由>"}]`。既定は空の list |
+| 数えない範囲 | `copy-dup` は、名前ごとにファイルを数えるときに、載せた（パス, 名前）の関数を除く。除いた後に 2 つ以上のファイルに残らなければ数えない。`copy-dup-body` は、組を作る前に載せた関数を除く |
+| 確かめ | `load_rules` が、各項目の 3 つのキーがどれも空でない文字列であることを確かめる。違えば `CheckError`（`config_broken`）。載せた（パス, 名前）の最上位の関数が見つからない項目も、`check_body` が `CheckError` で止める。関数を消すか改名した後に項目が残ると、後から同じパスと名前で足した別の関数を黙って数えなくなるためである |
+| 誰が確かめるか | 項目を足した PR のレビューが、理由と、呼び出し契約と副作用の違いを読んで確かめる。件数のラチェットは項目の数を縛らない |
+
+既存の組と新しい組で扱いを変えない。基準の内に既にある組も、残すと決めたら同じく載せてよい（載せると件数が減るので、`ndf check --write-spec` で基準を下げる）。
+
 ### 分岐の条件と結果
 
-正規化では、関数の構文木を写してから、次の表のとおりに変える。`ast.dump` は位置の属性を含めずに書き出す。比べる範囲に、引数の数と並び・既定値・`async` かどうかが残る（決定 4 で除くものに入らないため）。
+正規化では、関数の構文木を写してから、次の表のとおりに変え、`_key` で文字列にする。比べる範囲に、引数の数と並び・既定値・`async` かどうかが残る（決定 4 で除くものに入らないため）。
 
 | 対象 | 正規化の後 |
 | --- | --- |
 | 関数の名前 | 空の文字列にする |
 | デコレータ・返り値の型注釈・引数の型注釈・`type_comment` | 外す |
 | 本体の先頭の docstring | 外す。外した後の本体が空なら `pass` を置く |
-| 引数（位置専用・通常・`*args`・キーワード専用・`**kwargs` の順） | 宣言上の位置で決まる記号にする |
-| 本体で最初に束縛した局所名 | 束縛した順の記号にする。引数とは別の並びにする |
+| 引数（位置専用・通常・`*args`・キーワード専用・`**kwargs` の順） | 束縛を持つスコープと、宣言上の位置で決まる記号にする |
+| 本体で最初に束縛した局所名 | 束縛を持つスコープと、束縛した順で決まる記号にする。引数とは別の並びにする |
 | 内側の `def`・`lambda`・内包表記 | 内側のスコープとして、上の 2 行を入れ子に当てる。外側の名前を参照すれば外側の記号を使う。どの部分を内側で解決するかは、下の「部分ごとのスコープ」の表に従う |
-| `class` の本体 | 内側のスコープとして名前を置き換える。ただし、その中の関数から名前を解決するときは、Python の規則のとおり `class` の本体を飛ばす |
+| `class` の本体 | 内側のスコープとして名前を置き換える。`class` の本体で評価する参照は、下の「`class` の本体の参照」の規則で解決する。その中の関数から名前を解決するときは、Python の規則のとおり `class` の本体を飛ばす |
+| `import` の束縛 | 下の「`import` の束縛」の規則で、参照先のモジュールを残し、局所名だけを記号にする |
 | `nonlocal` を宣言した名前 | 宣言（`ast.Nonlocal` の `names`）と、その名前の参照・代入に、外側の束縛と同じ記号を使う。内側のスコープの局所名としては数えない |
 | `global` を宣言した名前、どのスコープでも束縛しない名前 | 置き換えない |
+
+記号は `@<スコープの番号>.a<位置>`（引数）と `@<スコープの番号>.v<順番>`（局所名）の形にする。スコープの番号は、比べる関数自身を 0 とし、構文木を先頭から深さ優先でたどって内側のスコープに入った順に振る。位置だけで記号を作ると、内側の関数が外側の第 1 引数を読む組と、内側の第 1 引数を読む組が同じ記号になり、クロージャから読む値の違う関数が同じ本体になるためである。`@` は Python の識別子に使えないので、置き換えないモジュールの名前・組み込みの名前と同じ文字列にならない。
 
 `nonlocal` は同じ束縛を指す名前なので、外側の局所名を宣言・参照と一緒に改名したコピーは同じ本体になる。`global` はモジュールの名前を指し、改名すると別の名前を指すので残す。
 
@@ -295,13 +322,35 @@ plugins/ndf/
 | 内包表記・ジェネレータ式 | 最初の `for` の反復対象（`generators[0].iter`） | 最初の `for` の対象と条件、2 つ目以降の `for` のすべて、要素（辞書の内包表記はキーと値） |
 | `class` | デコレータ、基底クラス、キーワード引数。クラスの名前は外側の束縛 | 本体 |
 
-`class` の本体の中にある内包表記・ジェネレータ式・`lambda`・`def` は、2 つの表を合わせて扱う。最初の反復対象は、上の表のとおり `class` の本体で評価するので、`class` の本体で束縛した名前（クラスの属性）に解決してよい。それ以外の部分（要素・条件・2 つ目以降の `for`・`lambda` と `def` の本体）は内側のスコープで、名前を外へたどるときは `class` の本体を飛ばし、その外の関数かモジュールの名前に解決する（Python の言語リファレンスの「名前解決」 https://docs.python.org/3.11/reference/executionmodel.html#resolution-of-names ）。要素の名前をクラスの同名の属性に結び付けると、別のモジュールの変数を参照する関数どうしが同じ本体になる。
+`class` の本体の中にある内包表記・ジェネレータ式・`lambda`・`def` は、2 つの表を合わせて扱う。最初の反復対象（と `def`・`lambda` の既定値・デコレータ）は、上の表のとおり `class` の本体で評価するので、下の「`class` の本体の参照」の規則で解決する。それ以外の部分（要素・条件・2 つ目以降の `for`・`lambda` と `def` の本体）は内側のスコープで、名前を外へたどるときは `class` の本体を飛ばし、その外の関数かモジュールの名前に解決する（Python の言語リファレンスの「名前解決」 https://docs.python.org/3.11/reference/executionmodel.html#resolution-of-names ）。要素の名前をクラスの同名の属性に結び付けると、別のモジュールの変数を参照する関数どうしが同じ本体になる。
+
+#### `class` の本体の参照
+
+`class` の本体で評価する参照は、その時点でクラスの属性が束縛済みかどうかで参照先が変わる。Python は、`class` の本体のどこかで束縛する名前を、本体ではクラスの属性かモジュールの名前として探し、外側の関数の局所名を見ない。たとえば `ys = [i for i in range(x)]` の後で初めて `x = 1` を実行するクラスでは、`range(x)` は後の代入を参照せず、モジュールの `x` を読む。本体全体から集めた束縛だけで参照先を決めると、モジュールの変数を読む関数どうしが同じ本体になる。そのため、参照ごとに次の表で解決する。
+
+| 参照する名前 | 解決 |
+| --- | --- |
+| `class` の本体のどこでも束縛しない | 外側のスコープへたどる（外側の関数の局所名か、モジュールの名前） |
+| 参照より前に、`class` の本体の直下の文（`if`・`for`・`while`・`try`・`with`・`match` の中でない文）で束縛し、その間に `del` が無い | クラスの属性の記号にする |
+| 上のどちらにも当たらない（参照より後でだけ束縛する、条件の中でだけ束縛する、間に `del` がある） | 置き換えない。参照先がクラスの属性かモジュールの名前かを、構文木だけでは確定できないためである。置き換えなければ、名前の違うコピーは違う本体になり、誤って組にしない |
+
+#### `import` の束縛
+
+`import` は、参照先のモジュール（または `from` で取り出す名前）と、束縛する局所名が分かれている。参照先は置き換えずに残し、局所名だけを記号にする。参照先まで記号にすると、`import m` と `import n` のように読むモジュールの違う関数が同じ本体になる。局所名を残すと、`import m as x` と `import m as y` のように局所名だけを変えたコピーを見逃す。
+
+| 書き方 | 参照先（残す） | 束縛する局所名（記号にする） | 正規化の後の `alias` |
+| --- | --- | --- | --- |
+| `import m as x`・`from m import f as x` | `m`・`f` | `x` | `name` はそのまま、`asname` を記号にする |
+| `import a.b`（別名なし） | `a.b` | `a` | `name`・`asname`（`None`）をそのまま残す。本体の `a` の参照を、この束縛の記号にする |
+| `from m import f`（別名なし） | `f` | `f` | 同上。本体の `f` の参照を、この束縛の記号にする |
+
+別名なしの書き方は、別名ありの書き方と違う本体として扱う（`import a.b` は `a` を、`import a.b as x` は `a.b` を束縛し、参照先が違うため）。
 
 局所名として数える束縛は、次のとおりである。
 
 - 代入の左辺（`Store`・`Del` の `Name`）
 - `for` と `with ... as` の対象、`except ... as` の名前
-- `import` の名前（`import a.b` は `a`）
+- `import` の局所名（上の表）
 - 内側の `def` と `class` の名前
 - `match` の捕まえる名前
 
@@ -317,7 +366,8 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `check_body` | 構文を解けないファイル | 壊れた `.py` | `run.unparsable`（今の検査） | このファイルを数えない。違反は今の規則が出す | 今の `ndf check` の出力のまま | 無し |
-| `load_rules` | 設定が無い・値が不正 | `rules.json` の `copy_dup.min_body_nodes` が無い、または 1 以上の整数でない（真偽値も不正とする） | `model.load_rules` で、今の最上位のキーの確かめの後 | `CheckError` を送出して止める。`KeyError` に任せない。`run.main` は `KeyError` を捕まえず、traceback が利用者に出るためである | `ndf check` が `config_broken` の結果 JSON を出す（今の `load_rules` の失敗と同じ） | `rules.json` を直して再実行する |
+| `load_rules` | 設定が無い・値が不正 | `rules.json` の `copy_dup.min_body_nodes` が無い、または 1 以上の整数でない（真偽値も不正とする）。`copy_dup.kept` が list でない、または項目の `path`・`name`・`reason` のどれかが空でない文字列でない | `model.load_rules` で、今の最上位のキーの確かめの後 | `CheckError` を送出して止める。`KeyError` に任せない。`run.main` は `KeyError` を捕まえず、traceback が利用者に出るためである | `ndf check` が `config_broken` の結果 JSON を出す（今の `load_rules` の失敗と同じ） | `rules.json` を直して再実行する |
+| `check_body` | 残す関数の項目に当たる関数が無い | `copy_dup.kept` の（パス, 名前）の最上位の関数を消したか改名した | `check_body` で、構文木を集めた後 | `CheckError` を送出して止める | `ndf check` が `config_broken` と、当たらない項目を出す | 項目を消すか直して再実行する |
 | `run` のラチェット | 件数が 1 件以上で基準の行が無い | `ratchet.json` に `copy-dup-body` の行を足していない | 今のラチェットの処理 | 止める（`config_broken`。`checks/README.md` の今の決まり） | `ndf check` が `config_broken` を返す | 実装の PR で行を足して再実行する |
 
 ### 内部のデータと定数
@@ -325,16 +375,18 @@ plugins/ndf/
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `copy_dup.min_body_nodes` | 設定値 | `src/ndf/checks/rules.json` | 20（決定 4 の初期値。実装で数え直して決める） |
+| `copy_dup.kept` | 設定値 | `src/ndf/checks/rules.json` | 空の list（上の「共通にせず残す関数」） |
 | `rules.copy-dup-body` | 設定値 | `src/ndf/checks/ratchet.json` | 実装で測った件数（決定 3） |
 | `rules.copy-dup` の `max` | 設定値 | `src/ndf/checks/ratchet.json` | 寄せて減った分だけ `ndf check --write-spec` で下げる |
 
-本体のノードの数は、docstring を外した後の本体の文について、`ast.walk` が返すノードを数える。引数・デコレータ・型注釈は数えない。比べる対象を本体の大きさで決めるのが決定 4 の閾値の意図だからである。
+本体のノードの数は、docstring を外した後の本体の文について、`ast.walk` が返すノードを数える。引数・デコレータ・型注釈は数えない。比べる対象を本体の大きさで決めるのが決定 4 の閾値の意図だからである。`ast.walk` は `None` と空の list のフィールドから何も返さないので、3.12 で増えた `type_params` の空の list は数に入らず、閾値の判定は版によらない。
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `normalized_body`・`_Renamer` | `ast.NodeTransformer`・`ast.dump` | 標準ライブラリの仕様（設計書の LIB3・STD3） | 使う |
+| `normalized_body`・`_Renamer` | `ast.NodeTransformer` | 標準ライブラリの仕様（設計書の LIB3・STD3） | 使う |
+| `_key` | `ast.dump` | 3.11 と 3.13 の `ast` の文書を読んだ | 使わない。3.12 の `type_params` と、3.13 の空のフィールドの省き方で、同じソースの出力が版ごとに変わる（上の `_key` の理由） |
 | `_Renamer` | `symtable` | 手元の 3.13.18 で内包表記を含む関数の表を取った | 使わない。結果が Python の版で変わる（上の「分岐の条件と結果」） |
 | `normalized_body` | `src/ndf/checks/` の既存の正規化 | `git grep -n "NodeTransformer\|ast.dump\|symtable" -- plugins/ndf/src` | 使えない。`smells.py` が 2 つの式を `ast.dump` で比べるだけで、名前の置き換えは無い |
 | `same_bodies` | `copy_dup._places`・`_findings` | `src/ndf/checks/copy_dup.py` を読んだ | 使えない。名前か文字列ごとにファイルの数を数える形で、組の本数から 1 を引いた件数と、関数ごとの指摘を出せない |
@@ -344,16 +396,32 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `normalized_body` | 名前・局所変数名・docstring・型注釈・デコレータだけが違う 2 つの関数で同じ文字列。引数の名前を付け替えただけの組（`a - b` と `x - y`）で同じ | 本体のノードが `min_nodes` ちょうどで比べ、1 少ないと `None` | 引数を逆の順で使う組（`a - b` と `b - a`）・呼ぶ先の違う組・`async` の違う組で違う文字列。内包表記の中の `:=` と、内側の関数から外側の名前を参照する組が、名前を付け替えても同じ。外側の局所名を、内側の `nonlocal` 宣言と参照と一緒に改名した組が同じ。外側と内側で同じ名前を使う既定値（`def g(a=a)` の既定値は外側の `a`）と、名前を付け替えた組（`def g(y=x)`）が同じ。外側と内側で同じ名前を使う内包表記（`[x for x in x]` の反復対象は外側の `x`）と、名前を付け替えた組（`[z for z in y]`）が同じ。`class` の本体の内包表記で、反復対象と要素に同じ名前 `x` が現れる組（クラスの属性 `x` と関数の引数 `x` があり、`[x for _ in range(x)]` の反復対象はクラスの属性、要素は関数の引数）と、関数の引数だけを `a` に付け替えた組（`[a for _ in range(x)]`）が同じ。同じ形で要素がモジュールの変数を参照する組（クラスの属性 `y` があり、要素がモジュールの変数 `y` の組と、クラスの属性 `z` があり、要素がモジュールの変数 `z` の組）は違う文字列 |
-| `same_bodies` | 同じ本体で名前の違う 2 つの関数を別のファイルに置くと 1 件 | 同名の 3 本のうち 1 本を改名すると 2 件。名前の分かれた既存の組へ別の名前のコピーを足すと 1 件増える | 本体の違う同名の組は 0 件。同じファイルの中だけの組は 0 件。同じ本体で名前も同じ組は 0 件（`copy-dup` が数える） |
-| `check_body` | `ndf check` の入口を同じプロセスで呼び、基準の行を持つ `ratchet.json` の下でコピーを足すと、`copy-dup-body` が基準を超えて失敗する（テスト設計の 7） | 辞書順で既存のファイルより前に来る新しいファイルへコピーを足し、変更したファイルをその新しいファイルだけにすると、結果に基準超過の要約に加えて `copy-dup-body` の指摘が 1 件残り、その文に新しいファイルの関数がある | `ndf check` 全体が、両方の規則で基準以下で通る（テスト設計の 12）。`rules.json` から `copy_dup.min_body_nodes` を外すか 0・真偽値・文字列にすると、入口が traceback でなく `config_broken` の結果 JSON を返す |
+| `normalized_body` | 名前・局所変数名・docstring・型注釈・デコレータだけが違う 2 つの関数で同じ文字列。引数の名前を付け替えただけの組（`a - b` と `x - y`）で同じ | 本体のノードが `min_nodes` ちょうどで比べ、1 少ないと `None` | 引数を逆の順で使う組（`a - b` と `b - a`）・呼ぶ先の違う組・`async` の違う組で違う文字列。内包表記の中の `:=` と、内側の関数から外側の名前を参照する組が、名前を付け替えても同じ。外側の局所名を、内側の `nonlocal` 宣言と参照と一緒に改名した組が同じ。外側と内側で同じ名前を使う既定値（`def g(a=a)` の既定値は外側の `a`）と、名前を付け替えた組（`def g(y=x)`）が同じ。外側と内側で同じ名前を使う内包表記（`[x for x in x]` の反復対象は外側の `x`）と、名前を付け替えた組（`[z for z in y]`）が同じ。`class` の本体の内包表記で、反復対象と要素に同じ名前 `x` が現れる組（クラスの属性 `x` と関数の引数 `x` があり、`[x for _ in range(x)]` の反復対象はクラスの属性、要素は関数の引数）と、関数の引数だけを `a` に付け替えた組（`[a for _ in range(x)]`）が同じ。同じ形で要素がモジュールの変数を参照する組（クラスの属性 `y` があり、要素がモジュールの変数 `y` の組と、クラスの属性 `z` があり、要素がモジュールの変数 `z` の組）は違う文字列。`class` の本体で、`ys = [i for i in range(x)]` の後に初めて `x = 1` を書く組と、同じ形で `x` を `z` に付け替えた組は違う文字列（反復対象はモジュールの名前なので置き換えない）。反復対象の前に `x = 1` を直下で書く組と、`x` を `z` に付け替えた組は同じ文字列。反復対象の前に `if c: x = 1` と条件の中でだけ書く組と、付け替えた組は違う文字列。内側の関数が外側の第 1 引数を読む組（`def f(a): def g(b): return a`）と、内側の第 1 引数を読む組（`def f(a): def g(b): return b`）は違う文字列。`import m as x` と `import m as y`（どちらも局所名を本体で使う）は同じ文字列、`import m` と `import n` は違う文字列。`import a.b` を書いて `a.b.c()` を呼ぶ組どうしは同じ文字列で、`import a.b as x` を書いて `x.c()` を呼ぶ組とは違う文字列。`from m import f as g` と `from m import f as h` は同じ文字列 |
+| `_key` | 同じソースの関数を正規化した木と、その木の各関数とクラスに `type_params=[]` を足した写し（3.12 以降の形を同じプロセスで作る）で、同じ文字列。`kind=None` の `Constant` と、そのフィールドを持たない写しで同じ文字列 | 空でない list のフィールドは省かない | — |
+| `same_bodies` | 同じ本体で名前の違う 2 つの関数を別のファイルに置くと 1 件 | 同名の 3 本のうち 1 本を改名すると 2 件。名前の分かれた既存の組へ別の名前のコピーを足すと 1 件増える | 本体の違う同名の組は 0 件。同じファイルの中だけの組は 0 件。同じ本体で名前も同じ組は 0 件（`copy-dup` が数える）。`copy_dup.kept` に載せた関数は組に入らず、2 本の組の片方を載せると 0 件 |
+| `copy_dup.check`（`copy-dup`） | 既存のテストが通る | — | `copy_dup.kept` に載せた（パス, 名前）の関数を除くと、同名の関数が 1 つのファイルにしか残らない名前は 0 件 |
+| `check_body` | `ndf check` の入口を同じプロセスで呼び、基準の行を持つ `ratchet.json` の下でコピーを足すと、`copy-dup-body` が基準を超えて失敗する（テスト設計の 7） | 辞書順で既存のファイルより前に来る新しいファイルへコピーを足し、変更したファイルをその新しいファイルだけにすると、結果に基準超過の要約に加えて、そのコピーの組の `copy-dup-body` の指摘が 1 件残り、その文に新しいファイルの関数がある。同じ木に、変更したファイルと関係しない既存の組（どちらの関数も変更していないファイルにある）も置き、その組の指摘は残らない | 件数が基準より少ないと、基準を下げてコミットするよう求めて失敗する（今の `ratchet._verdict`）。`ndf check --write-spec` で基準を下げた後は、件数が基準と一致して通る（テスト設計の 12）。`rules.json` から `copy_dup.min_body_nodes` を外すか 0・真偽値・文字列にすると、入口が traceback でなく `config_broken` の結果 JSON を返す。`copy_dup.kept` の項目の `reason` が空・項目に当たる関数が無いと、同じく `config_broken` |
 
-`check_body` の入口のテストは、`run.main` を同じプロセスで呼び、Git の子のプロセスを 1 回も起動しない。`run.main` は、検査の前に `_repo_root` で `git rev-parse --show-toplevel` を起動し、基準を超えると `_changed_paths` で `git diff` と `git ls-files` を起動する。そのため、テストは次の 2 つを差し替える。
+`check_body` の入口のテストは、`run.main` を同じプロセスで呼び、子のプロセスを 1 回も起動しない。変更したファイルによる絞り込みを確かめるので、`--only` は渡さない。`--only copy-dup-body` を渡すと、`run._parts` が `ratcheted` に `listed=True` を渡し、`ratcheted` は `_changed_paths` を呼ばずにすべての指摘を残す。そのため、`related` の条件を実装し忘れても、テストが通ってしまう。
 
-- `run._repo_root`: テスト用のリポジトリの根を返す
-- `run._changed_paths`: テストで決めた変更ファイルの集合を返す
+`--only` を渡さないと、ほかの規則も当たる。`run.main` とほかの規則が起動する子のプロセスは次のとおりで、テストはそれぞれを差し替える。
 
-`--ratchet-base` と `--write-spec` は渡さない。`--ratchet-base` を渡すと `_ratchet_base` が `git cat-file` を、`--write-spec` を渡すと `ratcheted` が `git rev-parse HEAD` を起動するためである。渡すテストを書くときは、`run._ratchet_base` も差し替える。`--only copy-dup-body` を渡し、ほかの規則を当てない。ほかの規則には、子のプロセスを起動するもの（`checks/lint.py` が ruff を起動する）がある。
+| 起動する箇所 | 起動するもの | 差し替える先 | 差し替えた値 |
+| --- | --- | --- | --- |
+| `run.main` の検査の前 | `git rev-parse --show-toplevel` | `run._repo_root` | テスト用のリポジトリの根 |
+| `ratcheted` が基準超過の指摘を変更ファイルで選ぶとき | `git diff`・`git ls-files` | `run._changed_paths` | テストで決めた変更ファイルの集合 |
+| `smell_findings`（ほかの規則） | ruff | `run.lint.scan` | 指摘の無い結果（既存の `tests/checks/test_limits_readers.py` と同じ形） |
+
+テストが確かめるのは、結果のうち `copy-dup-body` の指摘だけである。ほかの規則の指摘は確かめない。
+
+オプションを渡すテストは、オプションごとに次の箇所も差し替える。差し替え先は、Git を起動する関数の呼び出しの経路で決まる。
+
+| オプション | Git を起動する箇所 | 差し替える先 |
+| --- | --- | --- |
+| `--ratchet-base` | `ratcheted` → `_ratchet_base` の `git cat-file` | `run._ratchet_base` |
+| `--write-spec`（件数が基準より少なく、基準を下げるとき） | `ratcheted` が直接呼ぶ `_git_stdout` の `git rev-parse HEAD` | `run._git_stdout`（`rev-parse HEAD` の呼び出しに、決めたコミットの値を返す） |
+
+`--write-spec` だけを渡すテストで `run._ratchet_base` を差し替えても、基準を下げる経路の `rev-parse HEAD` は止まらない。`--ratchet-base` を渡さないとき、`_ratchet_base` は Git を起動しない。
 
 ## 子の表と `child-deps`
 
@@ -386,58 +454,93 @@ plugins/ndf/
 
 満たす決定: 決定 6・7、受け入れ条件 9・10・11
 
-分け方の理由: 決まりの本文は `checks/README.md` にだけ書く（決定 7）。`children.json` の `summary` には、実装の PR の中で行ってよい子の表の変更（決定 6 の条件を満たす `needs` の追加）の要点だけを足す。`agents/worker.md` に足す読む指示の文は、設計書の決定 7 の 1 にある。修正担当への項目は、要求仕様書の扱いの項目（`requirements_copy`）と同じ形にする。項目の文と、条件に使うパスを `review-criteria.json` に置き、`criteria_decide` がそれを返す。`drive` が差分と作業ツリーから項目を足すかを決めて `_Run` に持ち、`fixer` が指示を組むときに足す。条件の判定（差分のファイルを見る部分）は、入出力を持たない関数 `copy_dup_applies` に分ける。README を開いて写す処理（ファイルの入出力）は `drive` に置く。`criteria_decide` は表から値を決めるだけのモジュールで、ファイルを読まないためである。
+分け方の理由: 決まりの本文は `checks/README.md` にだけ書く（決定 7）。`children.json` の `summary` には、実装の PR の中で行ってよい子の表の変更（決定 6 の条件を満たす `needs` の追加）の要点だけを足す。`agents/worker.md` に足す読む指示の文は、設計書の決定 7 の 1 にある。修正担当への項目は、要求仕様書の扱いの項目（`requirements_copy`）と同じ形にする。項目の文は `review-criteria.json` に置き、`criteria_decide` がそれを返す。項目を足すかどうかは、プロジェクトの宣言（`.ndf/review.json` の `copy_dup`）と差分で決める。宣言の検証と条件の判定は、入出力を持たない関数（`copy_dup_of`・`copy_dup_applies`）に分ける。README を開いて写す処理（ファイルの入出力）は `drive` に置く。`criteria_decide` は表と渡された値から決めるだけのモジュールで、ファイルを読まないためである。
 
 決定 7 が倣う `requirements_copy` の条件は、`drive._prepare_round` が決めている。同じ形にするには `drive.py` を変える必要があるので、`drive.py` を触るファイルに入れる。設計書の「設計の結果」の触るファイルにも入っている。
+
+### 項目を足す条件をプロジェクトの宣言で決める理由
+
+差分のパスと README の有無だけで決めると、同じディレクトリ構成を持つ利用先のリポジトリでも、修正担当に NDF 自身の直し方を渡す（Value 4「ai-plugins の流儀を、使う側のプロジェクトに持ち込まない」）。そのため、項目を足すのは、プロジェクトが `.ndf/review.json` の `copy_dup` で、読ませる README と、項目を足す差分のパスを宣言したときだけにする。ai-plugins は自分の `.ndf/review.json` にこの宣言を書く。宣言の無いプロジェクトでは、差分や作業ツリーの構成によらず項目を足さない。
+
+| 案 | 同じ構成の利用先で項目が足されるか | 採否 |
+| --- | --- | --- |
+| プロジェクトの宣言（`.ndf/review.json` の `copy_dup`）を条件にする（この設計） | 足されない。宣言したプロジェクトだけに足す | 採る。リポジトリごとの決まりを宣言の値で持つ今の形（`focus`・`fixer_sessions`）と同じで、NDF の製品の表にリポジトリの名前を持たない |
+| PR の対象のリポジトリ（`_Run.target_repo` の `<所有者>/<リポジトリ>`）が ai-plugins かを条件にする | 足されない | 採らない。製品の表に特定のリポジトリの名前を書くことになり、フォークや名前の変更で外れる。ほかのプロジェクトが `ndf check` を使い始めても選べない |
+| 差分のパスと README の有無だけで決める（これまでの案） | 足される | 採らない（上の理由） |
+
+宣言は、実行者のメインディレクトリの `.ndf/review.json` から読む（今の `read_settings` と同じ場所）。PR が書き換えられる作業ツリーの宣言は使わない。
+
+### 写しを作る時点
+
+README の写しは、修正担当を起動する直前（`_fix_required` が `fixer.run_fixer` を呼ぶ前）に作る。ラウンドの準備（`_prepare_round`）では、差分と宣言から項目を足すかどうか（`copy_dup_wanted`）だけを決め、README は読まない。費用が増える箇所なので、作る時点を次の 2 つの案で比べた（Value 2「費用が増える仕組みを足すときは、その理由と代わりの案が示される」）。
+
+| 案 | README の読み取りと写しの書き込み | 修正担当が読むまでの間に README が置き換わる幅 | 採否 |
+| --- | --- | --- | --- |
+| 修正担当を起動する直前に作る（この設計） | 修正担当を起動するラウンドだけ、各 1 回 | 写した後に置き換わっても、修正担当は写しを読むので影響しない | 採る |
+| ラウンドの準備で作る | 条件に合うラウンドは、修正担当を起動しないラウンド（指摘が無い・すべて見送り）も含めて各 1 回 | 同上 | 採らない。修正担当を起動しないラウンドで、使わない読み取りと書き込みが増える |
+
+どちらの案も、読み取りは同じ記述子の方法（下の `_copy_dup_readme`）で行う。修正担当がファイルを 1 回読むことは、パスを渡す場合と変わらないので、token は増えない。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `copy_dup_readme` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `copy_dup_readme() -> str` | 作業ツリーの根から README への相対のパスを、表から返す |
-| `copy_dup_applies` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `copy_dup_applies(files: Iterable[str]) -> bool` | 差分のファイルに NDF のコードの下のファイルがあるときだけ真を返す |
+| `CopyDupDecl` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `class CopyDupDecl(NamedTuple): code: str; readme: str` | 宣言の 2 つの値。`code` は項目を足す差分のパスの接頭辞、`readme` は作業ツリーの根から README への相対のパス |
+| `copy_dup_of` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `copy_dup_of(raw: Mapping[str, Any], where: str) -> Optional[CopyDupDecl]` | `.ndf/review.json` の中身から宣言を取り出す。キーが無ければ `None`。形が違えば `ReviewDeclInvalid` |
+| `copy_dup_applies` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `copy_dup_applies(decl: Optional[CopyDupDecl], files: Iterable[str]) -> bool` | 宣言があり、差分のファイルに `decl.code` で始まるものがあるときだけ真を返す |
 | `fixer_copy_dup` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `fixer_copy_dup(readme: str) -> str` | 修正担当への指示に足す、README の写しを読む項目の文を表から組み、写しのパス `readme` を入れて返す |
-| `_Run.copy_dup` | `src/ndf/domains/crossreview/drive.py` | 新設 | `copy_dup: Optional[Path] = None` | このラウンドで修正担当に読ませる README の写しのパス。項目を足さないときは `None` |
-| `_prepare_round` | `src/ndf/domains/crossreview/drive.py` | 変更 | 変えない | `requirements_copy` の隣で、`copy_dup_applies` が真のときだけ `_copy_dup_readme` を呼び、結果を `copy_dup` に入れる |
-| `_copy_dup_readme` | `src/ndf/domains/crossreview/drive.py` | 新設 | `_copy_dup_readme(run: _Run, round_no: int) -> Optional[Path]` | 作業ツリーの中だけをたどって README を開いて読み、ラウンドの資料のディレクトリへ写して、写しのパスを返す。開けない・読めない・書けなければ `None` |
+| `ReviewSettings.copy_dup` | `src/ndf/domains/crossreview/settings.py` | 新設 | `copy_dup: Optional[criteria_decide.CopyDupDecl] = None` | 宣言の値。宣言が無ければ `None` |
+| `read_settings` | `src/ndf/domains/crossreview/settings.py` | 変更 | 変えない | `fixer_sessions_of` の隣で `copy_dup_of` を呼び、結果を `ReviewSettings` に入れる |
+| `_Run.copy_dup_wanted` | `src/ndf/domains/crossreview/drive.py` | 新設 | `copy_dup_wanted: bool = False` | このラウンドで、修正担当を起動するなら README の写しを渡すか |
+| `_Run.copy_dup` | `src/ndf/domains/crossreview/drive.py` | 新設 | `copy_dup: Optional[Path] = None` | 修正担当に読ませる README の写しのパス。項目を足さないときは `None` |
+| `_prepare_round` | `src/ndf/domains/crossreview/drive.py` | 変更 | 変えない | `requirements_copy` の隣で、`copy_dup_applies(run.cfg.settings.copy_dup, changed.files)` を `copy_dup_wanted` に入れ、`copy_dup` を `None` に戻す。ファイルは読まない |
+| `_fix_required` | `src/ndf/domains/crossreview/drive.py` | 変更 | 変えない | `fixer.run_fixer` を呼ぶ前に、`copy_dup_wanted` が真なら `_copy_dup_readme` を呼び、結果を `copy_dup` に入れる |
+| `_copy_dup_readme` | `src/ndf/domains/crossreview/drive.py` | 新設 | `_copy_dup_readme(run: _Run, round_no: int) -> Optional[Path]` | 作業ツリーの中だけをたどって、宣言の README を開いて読み、ラウンドの資料のディレクトリへ写して、写しのパスを返す。開けない・読めない・リンク数が 1 でない・書けなければ `None` |
 | `FixRun.copy_dup` | `src/ndf/domains/crossreview/fixer.py` | 新設 | `copy_dup: Optional[Path]` | `_Run` の値を修正担当の側から読む |
 | `_fix_prompt` | `src/ndf/domains/crossreview/fixer.py` | 変更 | 変えない | `copy_dup` が `None` でなければ、`requirements_copy` の項目の隣に `fixer_copy_dup(str(copy_dup))` の文を足す |
 
-修正担当には、作業ツリーの README のパスではなく、ラウンドの準備で読んだ README の写しを読ませる。準備の時点でパスを確かめても、修正担当が後から同じパスを開くまでの間に、README か途中のディレクトリが作業ツリーの外を指すシンボリックリンクへ置き換わりうる。そうなると、確かめた結果と実際に読む先が食い違い、修正担当が作業ツリーの外にある利用者のファイルを読む。確かめた記述子から読んだ中身を写しておけば、修正担当が読むのは確かめた中身だけになる。写しはラウンドの資料のディレクトリ（`_Run.input_path`。相手役へ渡す差分のファイルと同じ置き場で、実行ごとに新しく作る）に置く。写しはラウンドの入力で、決まりの正本は README の 1 か所のままである（決定 7）。修正担当がファイルを 1 回読むことは、パスを渡す場合と変わらないので、token は増えない。
+修正担当には、作業ツリーの README のパスではなく、起動の直前に読んだ README の写しを読ませる。読む時点でパスを確かめても、修正担当が後から同じパスを開くまでの間に、README か途中のディレクトリが作業ツリーの外を指すシンボリックリンクへ置き換わりうる。そうなると、確かめた結果と実際に読む先が食い違い、修正担当が作業ツリーの外にある利用者のファイルを読む。確かめた記述子から読んだ中身を写しておけば、修正担当が読むのは確かめた中身だけになる。写しはラウンドの資料のディレクトリ（`_Run.input_path`。相手役へ渡す差分のファイルと同じ置き場で、実行ごとに新しく作る）に置く。写しはラウンドの入力で、決まりの正本は README の 1 か所のままである（決定 7）。
 
+- `copy_dup_of`
+  - 形: `"copy_dup": {"code": "<差分のパスの接頭辞>", "readme": "<README の相対のパス>"}`。ai-plugins の値は `{"code": "plugins/ndf/src/ndf/", "readme": "plugins/ndf/src/ndf/checks/README.md"}`
+  - 検証: どちらも空でない文字列で、`/` で始まらず、`..` の要素を含まない。違えば `ReviewDeclInvalid`（今の `fixer_sessions_of` と同じく、どちらの側にも黙って倒さない）
 - `_prepare_round`
-  - 副作用: 条件に合うときだけ、`_copy_dup_readme` で README を読み、ラウンドの資料のディレクトリへ写しを 1 つ書く
+  - 副作用: 無し（README を読まない）
+- `_fix_required`
+  - 副作用: `copy_dup_wanted` が真のときだけ、`_copy_dup_readme` で README を読み、ラウンドの資料のディレクトリへ写しを 1 つ書く
 - `_copy_dup_readme`
-  - 手順: 作業ツリーの根を `O_RDONLY | O_DIRECTORY | O_CLOEXEC` で開く。`copy_dup_readme()` の途中のディレクトリは、1 つずつ前の記述子を `dir_fd` に渡し、`O_NOFOLLOW` を足して開く。最後の名前は `read_regular(name, dir_fd=...)` で読む。読んだ中身を `run.input_path(round_no, ".copy-dup-readme.md")` へ書き、そのパスを返す。開いた記述子は、成否によらずすべて閉じる
-  - 作業ツリーの中に限る理由: 根から下のどの要素も、シンボリックリンクならたどらずに `ELOOP` で失敗する。`..` を含む相対パスは表に置かない。そのため、開けたときは必ず作業ツリーの中のファイルである。パスを文字列で解決して比べる方法（`Path.resolve`）は使わない。解決した後に置き換えられると効かないうえ、Python 3.11 の `Path.resolve(strict=True)` はリンクの輪で `OSError` でなく `RuntimeError` を送出するためである
-  - 事後条件: 例外を送出しない。無い・権限が無い・シンボリックリンク（輪を含む）・通常のファイルでない・写しを書けない、のどれも `None` を返す。開く・書く処理の失敗は `OSError` で、`read_regular` は読めないときに `None` を返すので、捕まえるのはこの 2 つだけで足りる
+  - 手順: 作業ツリーの根を `O_RDONLY | O_DIRECTORY | O_CLOEXEC` で開く。宣言の `readme` の途中のディレクトリは、1 つずつ前の記述子を `dir_fd` に渡し、`O_NOFOLLOW` を足して開く。最後の名前は `read_regular(name, dir_fd=...)` で読む。`read_regular` が返した状態（読む前に同じ記述子で取った `fstat`）の `st_nlink` が 1 でなければ、写さずに `None` を返す。1 なら、読んだ中身を `run.input_path(round_no, ".copy-dup-readme.md")` へ書き、そのパスを返す。開いた記述子は、成否によらずすべて閉じる
+  - 作業ツリーの中に限る理由: 根から下のどの要素も、シンボリックリンクならたどらずに `ELOOP` で失敗する。`..` を含む相対パスは宣言の検証で受けない。ハードリンクは `O_NOFOLLOW` と通常のファイルの確認のどちらも通るので、リンク数で拒否する。作業ツリーの中の README が、作業ツリーの外にも名前を持つファイルだと、外の利用者のファイルの中身を写すことになるためである。リンク数が 1 なら、開いた実体の名前は作業ツリーの中の 1 つだけである。読んだ中身はメモリにあるだけで、写しを書く前に拒否するので、修正担当の入力には入らない。パスを文字列で解決して比べる方法（`Path.resolve`）は使わない。解決した後に置き換えられると効かないうえ、Python 3.11 の `Path.resolve(strict=True)` はリンクの輪で `OSError` でなく `RuntimeError` を送出するためである
+  - 事後条件: 例外を送出しない。無い・権限が無い・シンボリックリンク（輪を含む）・通常のファイルでない・リンク数が 1 でない・写しを書けない、のどれも `None` を返す。開く・書く処理の失敗は `OSError` で、`read_regular` は読めないときに `None` を返すので、捕まえるのはこの 2 つだけで足りる
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_copy_dup_readme` | README を開けない・読めない | 無い・権限が無い・通常のファイルでない | `os.open`・`read_regular` | `OSError` を明示的に捕まえ、`None` を返す。`_prepare_round` は読む指示を足さずにラウンドを続ける | 無し | 次のラウンドで読み直す |
+| `copy_dup_of` | 宣言の形が違う | `.ndf/review.json` の `copy_dup` の書き間違い | `read_settings` | `ReviewDeclInvalid` を送出する（今の `fixer_sessions` の形の誤りと同じ） | cross-review が設定の誤りで止まる | 宣言を直して再実行する |
+| `_copy_dup_readme` | README を開けない・読めない | 無い・権限が無い・通常のファイルでない | `os.open`・`read_regular` | `OSError` を明示的に捕まえ、`None` を返す。`_fix_required` は読む指示を足さずに修正担当を起動する | 無し | 次のラウンドで読み直す |
 | `_copy_dup_readme` | README が作業ツリーの外を指す | README か途中のディレクトリがシンボリックリンク（作業ツリーの外を指すもの・輪になったものを含む） | `O_NOFOLLOW` の `ELOOP`・`read_regular` | `None` を返し、読む指示を足さない。リンクの先は開かない | 無し | 無し |
+| `_copy_dup_readme` | README が作業ツリーの外にも名前を持つ | ハードリンク（リンク数が 2 以上） | `read_regular` が返した状態の `st_nlink` | 写さずに `None` を返し、読む指示を足さない | 無し | 無し |
 | `_copy_dup_readme` | 写しを書けない | ディスクの空き・権限 | 写しの書き込み | `OSError` を捕まえ、`None` を返す | 無し | 次のラウンドで書き直す |
-| `copy_dup_readme`・`fixer_copy_dup` | 表に項目が無い | `review-criteria.json` の書き間違い | 表の読み取り | 止める（今の `requirements_copy` と同じく `KeyError`） | cross-review が起動の誤りで止まる | 表を直して再実行する |
+| `fixer_copy_dup` | 表に項目が無い | `review-criteria.json` の書き間違い | 表の読み取り | 止める（今の `requirements_copy` と同じく `KeyError`） | cross-review が起動の誤りで止まる | 表を直して再実行する |
 
 ### 内部のデータと定数
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `document.copy_dup.fixer` | 設定値 | `contracts/data/review-criteria.json` | README の「コピーで生まれた重複の規則」を、指示に入れた写しのパスで読み、その手順で直す旨の文。写しのパスを入れる場所 `{readme}` を持つ（決定 7 の 1 の文と同じ中身） |
-| `document.copy_dup.code` | 設定値 | 同上 | `plugins/ndf/src/ndf/` |
-| `document.copy_dup.readme` | 設定値 | 同上 | `plugins/ndf/src/ndf/checks/README.md` |
+| `copy_dup` | 宣言 | `.ndf/review.json`（ai-plugins） | `{"code": "plugins/ndf/src/ndf/", "readme": "plugins/ndf/src/ndf/checks/README.md"}` |
+| `copy_dup` の形 | スキーマ | `contracts/schemas/ndf-settings/review.schema.json` | 省略できる object。`code`・`readme` は必須の空でない文字列 |
 
-パスは `criteria_decide` の定数にせず、項目の文と同じ表に置く。項目の文がこの README を名指しするので、パスと文を同じ場所で直せるようにするためである。`review-criteria.json` の `summary` に、この項目の説明を足す。
+README のパスと差分のパスは、NDF の製品の表（`review-criteria.json`）に置かず、プロジェクトの宣言に置く。どのリポジトリの README を読ませるかはリポジトリごとの決まりで、製品の表に置くと、同じ構成の利用先にも当たるためである。`review-criteria.json` の `summary` に項目の説明を、`docs/contracts/ndf-settings.md` に宣言のキーの説明を足す。
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `fixer_copy_dup` | `criteria_decide.fixer_requirements_copy` | `git grep -n requirements_copy -- plugins/ndf/src` | 形を倣う。項目の文を返す関数は、項目ごとに 1 つ置く今の形に合わせる |
-| `copy_dup_applies` | `issue_docs.requirements_issue` | 同上 | 使えない。要求仕様書のパスを判定する関数で、NDF のコードの下かは見ない |
-| `copy_dup_readme` | 無し | `git grep -n "checks/README.md" -- plugins/ndf/src` | 新しく置く |
+| `copy_dup_of` | `criteria_decide.fixer_sessions_of` | `git grep -n fixer_sessions -- plugins/ndf/src` | 形を倣う。`.ndf/review.json` の 1 つのキーを検証して返す関数を、キーごとに 1 つ置く今の形に合わせる |
+| `copy_dup_applies` | `issue_docs.requirements_issue` | `git grep -n requirements_copy -- plugins/ndf/src` | 使えない。要求仕様書のパスを判定する関数で、宣言の接頭辞は見ない |
 
 ### 単体テストの観点
 
@@ -445,6 +548,9 @@ plugins/ndf/
 
 | 関数 | 正常 | 異常 |
 | --- | --- | --- |
-| `copy_dup_applies` | `plugins/ndf/src/ndf/` の下のファイルを含めば真 | `plugins/ndf/src/ndf/` の外のファイル（NDF を導入した利用先のリポジトリのファイルなど）だけの差分なら偽 |
+| `copy_dup_of` | 宣言があれば値を返し、無ければ `None` | `code`・`readme` が無い・空・文字列でない・`/` で始まる・`..` を含むと `ReviewDeclInvalid` |
+| `copy_dup_applies` | 宣言があり、差分に `code` で始まるファイルを含めば真 | 宣言が無ければ、差分に `plugins/ndf/src/ndf/` の下のファイルがあり作業ツリーに同じパスの README があっても偽（同じ構成の別のリポジトリ）。宣言があっても、差分が `code` の外のファイルだけなら偽 |
+| `_prepare_round` | 条件に合えば `copy_dup_wanted` が真になる | README を開かない（`os.open` を差し替えて、README のパスで呼ばれないことを確かめる） |
+| `_fix_required` | `copy_dup_wanted` が真なら、修正担当の起動の前に写しが作られ、`copy_dup` に入る | `copy_dup_wanted` が偽なら `_copy_dup_readme` を呼ばない |
 | `_fix_prompt` | `copy_dup` がパスなら、指示に `fixer_copy_dup()` の文が入り、その文に写しのパスがある | `None` なら入らない |
-| `_copy_dup_readme` | 作業ツリーの中の通常のファイルなら、同じ中身の写しを資料のディレクトリに書き、そのパスを返す | README が無い作業ツリーで `None`。README が作業ツリーの外のファイルを指すシンボリックリンク、途中のディレクトリが外を指すシンボリックリンク、輪になったシンボリックリンク（自分を指すリンク）のそれぞれで、例外を送出せず `None` で、写しを書かない。`os.open` を差し替えて `PermissionError` を送出させても、例外を送出せず `None` |
+| `_copy_dup_readme` | 作業ツリーの中の通常のファイルなら、同じ中身の写しを資料のディレクトリに書き、そのパスを返す | README が無い作業ツリーで `None`。README が作業ツリーの外のファイルを指すシンボリックリンク、途中のディレクトリが外を指すシンボリックリンク、輪になったシンボリックリンク（自分を指すリンク）のそれぞれで、例外を送出せず `None` で、写しを書かない。README が作業ツリーの外のファイルとのハードリンク（`os.link` で作る）のとき、`None` で写しを書かない。`os.open` を差し替えて `PermissionError` を送出させても、例外を送出せず `None` |

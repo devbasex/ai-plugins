@@ -20,10 +20,11 @@
 | `src/ndf/safe_read.py`（新設）・`tests/test_safe_read.py`（新設） | `open_regular`・`read_regular`・`_open_checked`（詳細設計書の「共有モジュール `ndf.safe_read`」） |
 | `src/ndf/checks/children.json` | X0 の `packages` に `ndf.safe_read` を足す（設計書の「子の表の変更」）。`summary` に実装の PR の中で足せる変更の要点を足す |
 | 17 ファイルの呼び出し元（`adapters/launch_candidates.py`・`core/places.py`・`core/route/lint_secret.py`・`progress/recover.py`・`domains/entry/legacy.py`・`domains/release/record_share.py`・`domains/records/` の 6 ファイル・`domains/relay/` の 5 ファイル） | 自分の `os.open` と種類の確認を `safe_read` の呼び出しに替える。失敗の返し方は詳細設計書の「17 ファイルの呼び出し元」の異常系の表のとおり今のまま |
-| `src/ndf/checks/copy_dup.py`・`run.py`・`model.py`・`rules.json`・`ratchet.json`・`tests/checks/test_copy_dup.py` | 規則 `copy-dup-body`（`BODY_RULE`・`normalized_body`・`_Renamer`・`same_bodies`・`check_body`）、`RATCHETED` への登録、元の関数のファイルが変更されたときも指摘を残す `ratcheted`・`Finding.related`、`copy_dup.min_body_nodes` とその確かめ（`load_rules`）、基準の行 |
+| `src/ndf/checks/copy_dup.py`・`run.py`・`model.py`・`rules.json`・`ratchet.json`・`tests/checks/test_copy_dup.py` | 規則 `copy-dup-body`（`BODY_RULE`・`normalized_body`・`_Renamer`・`same_bodies`・`check_body`）、`RATCHETED` への登録、元の関数のファイルが変更されたときも指摘を残す `ratcheted`・`Finding.related`、`copy_dup.min_body_nodes`・`copy_dup.kept` とその確かめ（`load_rules`）、版によらない比較の文字列（`_key`）、基準の行 |
 | `src/ndf/checks/child_deps.py`・`tests/checks/test_child_deps.py` | `_every_closure` で表のすべての子の `needs` の輪を見つける |
 | `src/ndf/checks/README.md` | 「子の表の規則」に実装の PR の中で足せる変更と条件、「コピーで生まれた重複の規則」に直し方の決まり |
-| `agents/worker.md`・`contracts/data/review-criteria.json`・`src/ndf/domains/crossreview/{criteria_decide,drive,fixer}.py`・`tests/domains/crossreview/test_crossreview_criteria.py` | worker と修正担当に README の決まりを読ませる指示 |
+| `agents/worker.md`・`contracts/data/review-criteria.json`・`contracts/schemas/ndf-settings/review.schema.json`・`docs/contracts/ndf-settings.md`・`.ndf/review.json`（リポジトリの根）・`src/ndf/domains/crossreview/{criteria_decide,settings,drive,fixer}.py`・`tests/domains/crossreview/test_crossreview_criteria.py` | worker と修正担当に README の決まりを読ませる指示。修正担当への指示は `.ndf/review.json` の `copy_dup` で宣言したプロジェクトにだけ足す |
+| `tests/domains/release/test_release_record_unversioned.py` | 共有の記録が UTF-8 として解けないときに `None` を返すことを縛る（Task 1） |
 
 転記元の表に無いファイルは、Task 1 の退行テストのファイルだけである。理由は Task 1 に書いた。
 
@@ -45,12 +46,14 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/tests/domains/relay/test_relay_key_helper.py`
   - `plugins/ndf/tests/adapters/test_launch_requests.py`
   - `plugins/ndf/tests/domains/entry/test_legacy.py`
+  - `plugins/ndf/tests/domains/release/test_release_record_unversioned.py`
 - **変更内容:** 詳細設計書の「17 ファイルの呼び出し元」の単体テストの観点のうち、今のコードで既に成り立つ振る舞いを先に縛る
   - `_read_fixed` は、固定のパスが記録した実体と違う別の通常のファイルに置き換わると `_Outside`。ディレクトリは使わない（今のコードでは `os.fdopen` が先に `IsADirectoryError` を送出するので、ディレクトリで `_Outside` になるのは Task 5 の意図した変更である）
   - `_existing_refusal` は、置き換え先がディレクトリだとリンクの場合と違う値
   - `file_sha` は、設定ファイルが無いと `view_sha({})` と同じ値。壊れた JSON・UTF-8 でない中身・桁の多すぎる整数で `None`
   - `_read_opened_regular` は、同じ記述子で中身を読んだ後にだけ状態が変わると `EAGAIN` の `OSError`。`os.fstat` の呼ばれた順番ではなく、記述子の読み取り位置が 0 より先へ進んだかで返す状態を変える（詳細設計書の単体テストの観点。寄せた後に `fstat` の呼び出しが増えても同じテストのまま通る）
   - `domains/entry/place.py` の追記は、読んだ時と追記の直前で状態が違えば追記しない（既存のテストが無いときだけ足す）
+  - `record_share._read_regular` は、UTF-8 として解けない共有の記録で `None`（`read_regular` はバイト列を返すので、解く処理と `ValueError` の捕捉は呼び出し元に残る）
 
   どのファイルも転記元の表に無い。寄せた後に失敗の返し方が変わらないこと（受け入れ条件 6）を、今の振る舞いのうちに縛るために足す。FIFO のテストは今のコードでは止まるので、ここでは足さず Task 5 で足す
 - **満たす受け入れ条件:** 5233:6
@@ -69,7 +72,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - 書き込む側の端を先に開いた FIFO とディレクトリで `EINVAL` と `None`。記述子の数が変わらない
   - `os.open` に渡すフラグに `O_NOFOLLOW` と `O_NONBLOCK` がある
   - 通常のファイルで、中身と読む前の状態
-  - `os.fstat` を差し替えても、返す状態は 1 回目
+  - `os.fstat` を、記述子の読み取り位置が 0 より先へ進んでいるときだけ違う状態を返すように差し替えても、返す状態は読む前のもの（読み取りの後にだけ `fstat` を呼ぶ実装で落ちる）
 
 ### Task 3: adapters・core・progress・entry・release の呼び出し元を寄せる
 
@@ -81,7 +84,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/src/ndf/domains/entry/legacy.py`（`_read_nofollow`）
   - `plugins/ndf/src/ndf/domains/release/record_share.py`（`_read_regular`）
   - `plugins/ndf/src/ndf/checks/ratchet.json`
-- **変更内容:** 詳細設計書の「17 ファイルの呼び出し元」の関数の仕様のとおりに替える。`legacy`・`record_share` は `read_regular`、残りは `open_regular` を使う。`launch_candidates` は読む前後の状態の照合を残し、`follow_links=not strict` を渡す唯一の呼び出し元にする。`lint_secret` は読んだ後の `S_ISREG` の確認を外し、所有者とモードの確認だけを残す。寄せて `copy-dup` の件数が減ったら、`ndf check --write-spec` で `ratchet.json` の基準を下げる（転記元の表の `ratchet.json` の行）
+- **変更内容:** 詳細設計書の「17 ファイルの呼び出し元」の関数の仕様のとおりに替える。`legacy`・`record_share` は `read_regular`、残りは `open_regular` を使う。`record_share` は UTF-8 として解く処理と `ValueError` の捕捉を自分の側に残す。`launch_candidates` は読む前後の状態の照合を残し、`follow_links=not strict` を渡す唯一の呼び出し元にする。`lint_secret` は読んだ後の `S_ISREG` の確認を外し、所有者とモードの確認だけを残す。寄せて `copy-dup` の件数が減ったら、`ndf check --write-spec` で `ratchet.json` の基準を下げる（転記元の表の `ratchet.json` の行）
 - **満たす受け入れ条件:** 5233:2・5233:6・5233:12
 - **進め方:** 呼び出し元ごとに、Task 1 と既存のテストを通したまま替える（振る舞いを変えないので新しい失敗するテストは置かない）→ 整理
 
@@ -132,9 +135,11 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - 既存の組へのコピーの追加で 1 件増える
   - 本体の違う同名の組と、その改名で 0 件
   - `ndf check` の入口を同じプロセスで呼び、基準を超えると失敗
-  - 辞書順で先頭に来る新しいファイルへコピーを足すと、変更したファイルの関数を文に含む指摘が結果に残る
-  - 入口のテストは、`run._repo_root` と `run._changed_paths` を差し替え、Git の子のプロセスを起動しない（詳細設計書の `check_body` の単体テストの観点）
-  - `copy_dup.min_body_nodes` が無い・不正だと、入口が `config_broken` を返す
+  - 辞書順で先頭に来る新しいファイルへコピーを足すと、変更したファイルの関数を文に含む指摘が結果に残る。変更したファイルと関係しない既存の組の指摘は残らない
+  - 入口のテストは `--only` を渡さず、`run._repo_root`・`run._changed_paths`・`run.lint.scan` を差し替え、子のプロセスを起動しない。`--write-spec` で基準を下げるテストは `run._git_stdout` の `rev-parse HEAD` も、`--ratchet-base` を渡すテストは `run._ratchet_base` も差し替える（詳細設計書の `check_body` の単体テストの観点）
+  - 件数が基準より少ないと失敗し、`--write-spec` で基準を下げた後に通る
+  - `copy_dup.min_body_nodes` が無い・不正、`copy_dup.kept` の項目が不正・当たる関数が無いと、入口が `config_broken` を返す。`kept` に載せた関数は `copy-dup` と `copy-dup-body` の件数に入らない
+  - 正規化の区別（詳細設計書の `normalized_body` と `_key` の単体テストの観点）: スコープの違う引数の参照、`class` の本体で後から束縛する名前と条件の中でだけ束縛する名前、`import` の参照先と局所名、`type_params=[]` を足した写しで同じ文字列
 
 ### Task 7: `child-deps` が表のすべての子について `needs` の輪を見つける
 
@@ -160,13 +165,17 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/src/ndf/checks/README.md`（「コピーで生まれた重複の規則」）
   - `plugins/ndf/agents/worker.md`
   - `plugins/ndf/contracts/data/review-criteria.json`
+  - `plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`
+  - `plugins/ndf/docs/contracts/ndf-settings.md`
+  - `.ndf/review.json`
   - `plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`
+  - `plugins/ndf/src/ndf/domains/crossreview/settings.py`
   - `plugins/ndf/src/ndf/domains/crossreview/drive.py`
   - `plugins/ndf/src/ndf/domains/crossreview/fixer.py`
   - `plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py`
-- **変更内容:** 設計書の決定 7 と詳細設計書の「直し方の決まりと、worker・修正担当への読む指示」のとおり。決まりの本文は README の 1 か所だけに置き、`worker.md` と `review-criteria.json` には読む指示だけを置く
+- **変更内容:** 設計書の決定 7 と詳細設計書の「直し方の決まりと、worker・修正担当への読む指示」のとおり。決まりの本文（共通にしない関数を `copy_dup.kept` に載せる手順を含む）は README の 1 か所だけに置き、`worker.md` と `review-criteria.json` には読む指示だけを置く。ai-plugins の `.ndf/review.json` に `copy_dup` の宣言を足す
 - **満たす受け入れ条件:** 5233:9
-- **進め方:** 失敗するテスト（差分が `plugins/ndf/src/ndf/` の下を含むときだけ `copy_dup_applies` が真。`_copy_dup_readme` が作業ツリーの中の README を写したときだけ、`_fix_prompt` に写しのパスを持つ項目が入る。利用先のファイルだけの差分と README の無い作業ツリーでは入らない。README か途中のディレクトリが作業ツリーの外を指すシンボリックリンクのとき、輪になったシンボリックリンクのとき、権限のため開けないときは、例外を出さずに項目を足さない。項目の文面は照合しない）→ 実装 → 整理
+- **進め方:** 失敗するテスト（`.ndf/review.json` の `copy_dup` の宣言があり、差分が宣言したパスの下を含むときだけ `copy_dup_applies` が真。宣言が無ければ、同じディレクトリ構成のリポジトリでも偽。`_prepare_round` は README を開かず、修正担当を起動する直前にだけ `_copy_dup_readme` が写しを作る。写したときだけ、`_fix_prompt` に写しのパスを持つ項目が入る。README か途中のディレクトリが作業ツリーの外を指すシンボリックリンクのとき、輪になったシンボリックリンクのとき、作業ツリーの外のファイルとのハードリンクのとき、権限のため開けないときは、例外を出さずに項目を足さない。項目の文面は照合しない）→ 実装 → 整理
 
 ## レビューの単位
 
