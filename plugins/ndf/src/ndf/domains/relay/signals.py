@@ -505,7 +505,8 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
     生きているときだけ渡すか（`require_cache`）を載せる。前の試行の `entered` 以外の結果（`failed`・`cache-expired`）は、要求を
     置き換えた後に同じ排他の中で消す（前の結果を今の試行の結果として読まない。置き換えに失敗すれば前の結果を残す）。
     排他を `wait` 秒までに取れなければ `busy`。`written` は渡せたことを表さない（渡せたかはラッパーが `answer-result.json` に書く。
-    #4304・#5151）。
+    #4304・#5151）。要求を置き換えた後に前の結果を消せなければ `stale` を返す（要求は確定している。前の結果は試行の ID が違うので、
+    呼び出し元は試行の ID が一致する結果だけを読む）。
 
     取り下げの記録が壊れて読めなければ、要求を置き換える前に、記録を読める形で作り直す。作り直した記録には、元の要求の組を
     「取り下げたか分からない組」（`unknown`）として残す。ファイルの置き換えはどちらも 1 回の rename なので、どこで止まっても
@@ -528,7 +529,10 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
         request = {"tool_use_id": tool_use_id, "line": line, "attempt": attempt, "require_cache": require_cache, "at": now_iso()}
         replace_json(directory / ANSWER_FILE, request)
         if before is not None and before["result"] != "entered":
-            drop(directory, ANSWER_RESULT_FILE)
+            try:
+                drop(directory, ANSWER_RESULT_FILE)
+            except OSError:  # noqa: NDF401 ファイル: 要求は確定したので試行の ID を返す。残った前の結果は試行の ID で読み分ける
+                return "stale"
         return "written"
 
 

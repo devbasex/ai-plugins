@@ -166,3 +166,21 @@ def test_a_new_request_over_an_unreadable_record_is_entered_and_the_old_one_is_n
     assert signals.withdraw_answer(d, "Q", "a2", 0.1) == "withdrawn" and signals.answer_withdrawn(d, "Q", "a2") is True
     signals.forget_withdrawn(d)
     assert not (d / signals.ANSWER_WITHDRAWN_FILE).exists()
+
+
+def test_a_written_request_keeps_its_attempt_when_the_previous_result_cannot_be_dropped(tmp_path, monkeypatch):
+    d = tmp_path / "w"
+    d.mkdir()
+    _question(d, "Q")
+    assert signals.write_answer_result(d, "Q", "failed", "x", "a0")
+    real = signals.drop
+
+    def fail(directory, name):
+        if name == signals.ANSWER_RESULT_FILE:
+            raise OSError("消せない")
+        real(directory, name)
+
+    monkeypatch.setattr(signals, "drop", fail)
+    assert signals.write_answer(d, "Q", "回答", 0.1, "a1") == "stale"
+    assert signals.read_answer_signal(d)["attempt"] == "a1"
+    assert signals.read_answer_result(d)["attempt"] == "a0"  # 残った前の結果は試行の ID が違う

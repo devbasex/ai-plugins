@@ -176,7 +176,8 @@ def _answer(args: argparse.Namespace) -> int:
         return result.emit(
             result.stopped(TOOL, "transient", f"ラッパー {args.name} の質問のファイルの排他を取れず、回答を書いていない。もう一度実行する")
         )
-    got = _wait_result(directory, tid, attempt, deadline, legacy="attempt" not in features)
+    # 前の結果を消せなかった（stale）ときは、試行の ID の無い前の結果を今の結果と読まないよう、旧いラッパーでも試行の ID で読み分ける
+    got = _wait_result(directory, tid, attempt, deadline, legacy="attempt" not in features and written != "stale")
     return result.emit(_answer_outcome(tid, attempt, got))
 
 
