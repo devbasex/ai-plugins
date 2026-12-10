@@ -99,6 +99,26 @@ def test_a_withdrawal_that_cannot_be_recorded_keeps_the_request_and_is_busy(tmp_
     assert signals.read_answer_signal(d)["attempt"] == "a1" and signals.answer_withdrawn(d, "Q", "a1") is False
 
 
+def test_a_withdrawal_whose_mark_cannot_be_made_is_busy_and_the_retry_is_cleared_by_the_next_request(tmp_path, monkeypatch):
+    """r15-1: 目印を置けなければ取り下げを確定させない。打ち直した取り下げの記録は、次の要求で片付く。"""
+    d = tmp_path / "w"
+    d.mkdir()
+    _question(d, "Q")
+    _asked(d, "Q", "a1")
+    real = signals._mark_withdrawn
+
+    def fail(*args, **kwargs):
+        raise OSError("置けない")
+
+    monkeypatch.setattr(signals, "_mark_withdrawn", fail)
+    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "busy"
+    assert signals.attempt_state(d, "Q", "a1") is None and signals.read_answer_signal(d)["attempt"] == "a1"
+    monkeypatch.setattr(signals, "_mark_withdrawn", real)
+    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"
+    _asked(d, "Q", "a2")
+    assert signals.attempt_state(d, "Q", "a1") is None  # 取り下げの記録は片付けの対象から漏れない
+
+
 def test_the_wrapper_does_not_enter_a_request_whose_withdrawal_is_recorded(patrol):
     p = patrol()
     _question(p.w.dir, "Q", p.sec.session_id, p.sec.launch)

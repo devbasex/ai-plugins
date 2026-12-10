@@ -570,11 +570,15 @@ def _clear_withdrawals(directory: Path, attempt: str) -> None:
 
 
 def _mark_withdrawn(directory: Path, attempt: str) -> None:
-    """取り下げた試行の目印を置く（排他の中で呼ぶ）。置けなくても取り下げの判定は SSOT で決まるので、記録が残るだけである。"""
+    """取り下げる試行の目印を置く（排他の中で、SSOT へ `withdrawn` を書く前に呼ぶ。#5151 の r15-1）。
+
+    次の要求は目印だけを列挙して取り下げの記録を消すので、目印の無い `withdrawn` の記録は片付けの対象から漏れる。そこで目印を
+    先に置き、置けなければ `OSError` を呼び出し元へ送出して取り下げを確定させない。目印だけが残っても、次の要求が記録を読んで
+    `withdrawn` でなければ記録を残し、目印だけを消す。
+    """
     marks = directory / ANSWER_WITHDRAWALS_DIR
-    with suppress(OSError):  # noqa: NDF402 ファイル: 目印が無ければ取り下げの記録が消されずに残るだけで、判定は変わらない
-        marks.mkdir(parents=True, exist_ok=True)
-        (marks / attempt).touch()
+    marks.mkdir(parents=True, exist_ok=True)
+    (marks / attempt).touch()
 
 
 def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float) -> str:
@@ -584,8 +588,8 @@ def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float
     - `withdrawn` が記録済み: `withdrawn`（記録の後に要求を消せずに残っていれば、ここで消し直す）
     - ラッパーの結果（`entered`・`failed`・`cache-expired`）: `settled`
     - `taken`（ラッパーが要求を取って処理している）: `taken`（結果を待つ）
-    - SSOT が無く、同じ質問と試行の要求が残っている: 取り下げを SSOT に記録してから要求を消し、`withdrawn` を返す。
-      記録できなければ要求を残して `busy` を返す
+    - SSOT が無く、同じ質問と試行の要求が残っている: 取り下げの目印を置き、取り下げを SSOT に記録してから要求を消し、`withdrawn` を
+      返す。目印か記録を書けなければ要求を残して `busy` を返す（もう一度実行すれば目印から置き直す）
     - SSOT が無く、要求も残っていない: 次の試行の要求に置き換わったか、書かれなかった試行である。ラッパーは SSOT に `taken` を
       書いてから要求を消すので、この試行は入力されない。`withdrawn` を返す
     - SSOT が読めない: 要求が残っていれば SSOT を書き直して取り下げる。残っていなければ確定したか分からないので `taken` を返す
@@ -604,10 +608,10 @@ def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float
             return "withdrawn"
         if state != "withdrawn":
             try:
+                _mark_withdrawn(directory, attempt)
                 write_attempt(directory, tool_use_id, attempt, "withdrawn")
-            except OSError:  # noqa: NDF401 ファイル: 記録できなければ要求を残し、取り下げを確定しない
+            except OSError:  # noqa: NDF401 ファイル: 目印か記録を書けなければ要求を残し、取り下げを確定しない
                 return "busy"
-            _mark_withdrawn(directory, attempt)
         if mine:
             drop(directory, ANSWER_FILE)
         return "withdrawn"
