@@ -27,6 +27,7 @@ DBOS は起動するか記録を読むときに初めて import する（`_load`
 
 耐久の記録へ書く値（ワークフローの入力・ステップの出力・メッセージ・例外）は、serializer（`_RedactingSerializer`）が
 秘密の環境変数の値とトークンの形を伏せてから書く。規則は `ndf.adapters.run_log.redact` と同じものを使う。
+リトライの上限を超えた例外の試行の履歴は、型の名前と止まりの種類だけにしてから書く（`durable_retry.strip_retry_history`）。
 
 DBOS のバージョンと表のバージョン（SQLite の `dbos_migrations.version`）は、保存先の `format.json` に形の番号と並べて書く。
 表のバージョンが古いキーのファイルは、DBOS が一方向に移す前に `dbos/backup/<キーの名前>-schema<バージョン>.sqlite` へバックアップを取る。
@@ -238,7 +239,7 @@ def _serializer_class(base: type) -> type:
         """
 
         def serialize(self, data: Any) -> str:
-            return str(super().serialize(_redact(data, run_log.secret_values())))
+            return str(super().serialize(_redact(retry_parts.strip_retry_history(data), run_log.secret_values())))
 
         def deserialize(self, serialized_data: str) -> Any:
             """読んだ値の中の旧位置のパスを新しい位置にする（前のバージョンの途中の実行を回復するため）。"""

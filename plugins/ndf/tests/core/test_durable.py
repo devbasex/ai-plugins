@@ -196,6 +196,32 @@ def counted(launched):
     raising.clear()
 
 
+@pytest.fixture
+def fork_now(counted, monkeypatch):
+    """`durable.fork` が DBOS の内部キューへ入れた実行を、キューの見回り（既定 1 秒）を待たずにこのスレッドで取り出して流す。
+
+    記録の写しと流し直しは本物の DBOS と SQLite のまま。取り出した実行の結果を待ってから返すので、`fork` の結果待ちは
+    1 回目の読みで終わる。見回りが先に取り出したときは取り出す実行が無く、`fork` の結果待ちへ任せる。
+    """
+    import sys
+
+    # DBOS を読むのは殻だけなので、殻が読んだ DBOS のモジュールから引く
+    execute_dequeued_workflow = sys.modules["dbos._core"].execute_dequeued_workflow
+    params = durable._dbos_runtime.GlobalParams
+    real = durable.DBOS.fork_workflow
+
+    def fork_and_run(workflow_id, start_step, **kwargs):
+        handle = real(workflow_id, start_step, **kwargs)
+        dbos = durable._dbos_runtime._get_dbos_instance()
+        queue = dbos._registry.get_internal_queue()
+        for claimed in dbos._sys_db.start_queued_workflows(queue, params.executor_id, params.app_version, None):
+            execute_dequeued_workflow(dbos, dbos._sys_db.get_workflow_status(claimed)).get_result()
+        return handle
+
+    monkeypatch.setattr(durable.DBOS, "fork_workflow", staticmethod(fork_and_run))
+    return counted
+
+
 def test_retrying_step_retries_its_kind_and_the_run_succeeds(counted):
     fail_until["busy_once"] = 1
     assert durable.start(busy_flow, "wf-busy-once") == ["before", "busy_once"]
@@ -220,7 +246,7 @@ def test_retrying_step_does_not_retry_other_exceptions(counted, make):
     assert found.kind == getattr(make(), "kind", None)
 
 
-def test_failure_reads_the_exceeded_step_and_fork_reruns_only_it(counted):
+def test_failure_reads_the_exceeded_step_and_fork_reruns_only_it(fork_now):
     attempts = int(durable._retry_values("store_busy")["attempts"])
     fail_until["busy_once"] = attempts
     with pytest.raises(Exception):
@@ -241,7 +267,7 @@ def test_failure_reads_the_exceeded_step_and_fork_reruns_only_it(counted):
     assert durable.status("wf-exceeded-2") == "SUCCESS"
 
 
-def test_fork_from_the_first_step_reruns_everything(counted):
+def test_fork_from_the_first_step_reruns_everything(fork_now):
     fail_until["busy_once"] = 99
     with pytest.raises(Exception):
         durable.start(busy_flow, "wf-all")
@@ -249,6 +275,25 @@ def test_fork_from_the_first_step_reruns_everything(counted):
     calls.clear()
     assert durable.fork("wf-all", 1, "wf-all-2") == ["before", "busy_once"]
     assert calls == {"plain_before": 1, "busy_once": 1}
+
+
+def test_exceeded_retry_history_keeps_only_type_and_kind(counted):
+    body = "利用者の回答の本文 user@example.com"
+    attempts = int(durable._retry_values("store_busy")["attempts"])
+    fail_until["busy_once"] = attempts
+    raising["busy_once"] = lambda: _busy(f"書き込みが待った {calls['busy_once']} 回目 {body}")
+    with pytest.raises(Exception):
+        durable.start(busy_flow, "wf-history")
+
+    steps = durable.DBOS.list_workflow_steps("wf-history", load_output=True)
+    for recorded in (steps[-1]["error"], durable.DBOS.get_workflow_status("wf-history").error):
+        assert type(recorded).__name__ == "DBOSMaxStepRetriesExceeded"
+        assert [(type(e), e.type_name, e.kind) for e in recorded.errors] == [
+            (durable.retry_parts.RetriedError, "StoreBusy", "store_busy")
+        ] * attempts
+        assert body not in repr(recorded.errors) and "回目" not in repr(recorded.errors)
+    found = durable.failure("wf-history")
+    assert found is not None and (found.error_type, found.kind, found.retried) == ("StoreBusy", "store_busy", True)
 
 
 class DBOSMaxStepRetriesExceeded(Exception):

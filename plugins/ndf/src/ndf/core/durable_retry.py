@@ -6,6 +6,7 @@ DBOS を呼ぶのは `ndf.core.durable` だけである。
 
 from __future__ import annotations
 
+import copy
 import logging
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -32,14 +33,50 @@ class Failure:
     retried: bool
 
 
+class RetriedError(Exception):
+    """リトライの履歴（`DBOSMaxStepRetriesExceeded.errors`）に記録する、試行の例外の代わり。
+
+    失敗の要約に使う型の名前と止まりの種類だけを持ち、本文を持たない（途中の試行の本文に資格情報や利用者のデータが入りうる）。
+    """
+
+    def __init__(self, type_name: str, kind: str | None) -> None:
+        super().__init__(type_name, kind)
+        self.type_name = type_name
+        self.kind = kind
+
+
+def _type_name(error: BaseException) -> str:
+    return error.type_name if isinstance(error, RetriedError) else type(error).__name__
+
+
+def _is_exceeded(error: BaseException) -> bool:
+    return type(error).__name__ == EXCEEDED and isinstance(getattr(error, "errors", None), list)
+
+
+def strip_retry_history(value: Any) -> Any:
+    """上限を超えたリトライの例外なら、`errors` の各例外を型の名前と止まりの種類だけの `RetriedError` にした写しを返す。
+
+    DBOS は試行のすべての例外を `errors` に入れて記録する。秘密の伏せ字の規則に当たらない本文も残さないため、記録へ書く前に落とす。
+    ほかの値はそのまま返す。
+    """
+    if not isinstance(value, BaseException) or not _is_exceeded(value):
+        return value
+    stripped = copy.copy(value)
+    stripped.errors = [  # type: ignore[attr-defined]
+        e if isinstance(e, RetriedError) else RetriedError(_type_name(e), getattr(e, "kind", None))
+        for e in value.errors  # type: ignore[attr-defined]
+    ]
+    return stripped
+
+
 def error_summary(error: BaseException | None) -> tuple[str, str | None, bool]:
     """例外の型の名前・止まりの種類・上限を超えたリトライか。読めない例外は `unknown`。"""
     if error is None:
         return "unknown", None, False
     inner = getattr(error, "errors", None)
-    if type(error).__name__ == EXCEEDED and isinstance(inner, list) and inner:
+    if _is_exceeded(error) and inner:
         kinds = {getattr(e, "kind", None) for e in inner}
-        return type(inner[-1]).__name__, kinds.pop() if len(kinds) == 1 else None, True
+        return _type_name(inner[-1]), kinds.pop() if len(kinds) == 1 else None, True
     return type(error).__name__, getattr(error, "kind", None), False
 
 
