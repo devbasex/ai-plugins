@@ -353,7 +353,7 @@ plugins/ndf/
 - `run._repo_root`: テスト用のリポジトリの根を返す
 - `run._changed_paths`: テストで決めた変更ファイルの集合を返す
 
-`--ratchet-base` と `--write-spec` は渡さない。`--ratchet-base` を渡すと `_ratchet_base` が `git cat-file` を、`--write-spec` を渡すと `ratcheted` が `git rev-parse HEAD` を起動するためである。渡すテストを書くときは、`run._ratchet_base` も差し替える。`--only copy-dup-body` を渡し、Git を読むほかの規則を当てない。
+`--ratchet-base` と `--write-spec` は渡さない。`--ratchet-base` を渡すと `_ratchet_base` が `git cat-file` を、`--write-spec` を渡すと `ratcheted` が `git rev-parse HEAD` を起動するためである。渡すテストを書くときは、`run._ratchet_base` も差し替える。`--only copy-dup-body` を渡し、ほかの規則を当てない。ほかの規則には、子のプロセスを起動するもの（`checks/lint.py` が ruff を起動する）がある。
 
 ## 子の表と `child-deps`
 
