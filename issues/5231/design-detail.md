@@ -2,6 +2,15 @@
 
 元の設計書: [design.md](./design.md)（要求仕様: [requirements.md](./requirements.md)）。この文書は、設計書の構成要素をファイルと関数の粒度へ下ろす。決定の中身は設計書の番号で指し、ここでは書き直さない。
 
+確かめの入口は 2 つあり、この文書では次の呼び名で指す。
+
+| 呼び名 | 何か |
+| --- | --- |
+| 一巡 | `ndf ci merge` がマージした直後に、マージ先へ出している開いたユニットの PR をすべて確かめる処理 |
+| ユニットのプランの 1 回 | ユニットのプランの確かめのステップが、そのユニットだけを確かめる処理 |
+
+「外の欄」「外のファイル」の「外」は、ユニットの触る範囲（`touches`）の外を指す。「反映」は、ユニットの PR のマージをユニットを流す処理が作業場所へ取り込むこと（`Order.finish`）を指す。
+
 ## モジュールマップ
 
 触るファイルだけを示す（`*` は新設）。
@@ -32,7 +41,7 @@ plugins/ndf/
 
 依存の向き: `ci_cli` → `ci_base_check` → `ci_base_record` → `git_merge`・`places`（保存先の表）。`progress/units_*` と `domains/worktree/merged` は `ci_base_record` だけを読み、`ci_base_check`（コマンドの入口）を読まない。`ci_base_record` は `git_merge` を読まず、古い組の判定には渡された `Git` を使う。循環は無い。
 
-分け方の理由: 記録を読む側（ユニットを流す処理・`units wait`・後片付け）と書く側（確かめ）が同じ記録の形を使うので、記録の部分を `ci_base_record` に分け、コマンドの入口を読まずに済むようにした（決定 7、設計書の「構成要素」の `ndf progress units wait`・ユニットを流す処理の行）。`git_merge` には merge-tree の呼び出しだけを足し、記録と判定は持たせない（責務を 1 つにするため。決定 1）。`ci_cli.py`（988 行）と `units_invoke.py`（996 行）は行数の上限に近いので、増やす行は `ci_cli.py` で 8 行以内、`units_invoke.py` で 2 行以内にし、残りは新設のモジュールへ置く。
+分け方の理由: 記録を読む側（ユニットを流す処理・`units wait`・後片付け）と書く側（確かめ）は、同じ記録の形を使う。そこで記録の部分を `ci_base_record` に分け、読む側がコマンドの入口を読まずに済むようにした（決定 7、設計書の「構成要素」の `ndf progress units wait`・ユニットを流す処理の行）。`git_merge` には merge-tree の呼び出しだけを足し、記録と判定は持たせない（責務を 1 つにするため。決定 1）。`ci_cli.py`（988 行）と `units_invoke.py`（996 行）は行数の上限に近いので、増やす行は `ci_cli.py` で 8 行以内、`units_invoke.py` で 2 行以内にし、残りは新設のモジュールへ置く。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -125,7 +134,7 @@ plugins/ndf/
 - 定数: `CLEAN = "clean"`・`CONFLICT = "conflict"`・`UNKNOWN = "unknown"`（結果）、`UNIT_INFIX = "-u"`（ユニットのブランチ名は `<スプリントブランチ>-u<課題>-<ダイジェスト>`。`units_invoke.py:373` の組み立てがこの定数を使う）。
 - `record_path`
   - 事前条件: `cwd` は同じリポジトリの worktree のどれか。`repo` は `<所有者>/<名前>`。
-  - 事後条件: どの worktree から呼んでも同じパス（保存先の行の起点が `main`）。
+  - 事後条件: どの worktree から呼んでも同じパス（保存先の行の起点がメインディレクトリ（`root: main`）のため）。
 - `put_check`
   - 事前条件: `field.pair` の 2 つは完全な SHA。
   - 事後条件: 書いたとき、外の欄は書く前と同じ。記録のマージ先がこの組のマージ先の子孫であるか、マージ先が同じで記録のユニットの SHA がこの組のユニットの子孫なら、書かない。
@@ -204,7 +213,7 @@ plugins/ndf/
 
 - `Sweep` は `NamedTuple`（`items: list[dict]`・`warnings: list[str]`）、`HeadRow` は `NamedTuple`（`number: int`・`ref: str`・`sha: str`・`same_repo: bool`）。
 - 責務か失敗の扱いを変える既存の関数: `ci_cli._merged`（`outcome.merged` のとき `attach_sweep` を呼ぶ）、`GitHub.open_heads`（`open_head_rows` から導く。返す値は同じ）。ほかの呼び出しは引数を足すだけなので、モジュールマップに名前だけ置く。
-- 呼ぶ側の決め方（詳細設計で決めた）: `_unit_rows` が同じリポジトリを見分けるのは `github_pulls.head_in_repo`（REST の head のリポジトリが null の消されたフォークも偽にする）で、`ndf ci merge` が今フォークを見分ける形（`Pull.cross_repository`）と同じ判定である。
+- 呼ぶ側の決め方（詳細設計で決めた）: `_unit_rows` は、同じリポジトリかを `github_pulls.head_in_repo` で見分ける（REST の head のリポジトリが null の消されたフォークも偽にする）。これは、`ndf ci merge` が今フォークを見分ける形（`Pull.cross_repository`）と同じ判定である。
 - `run_check`
   - 事前条件: 作業場所のブランチがユニットのブランチ（`--branch`）。`--remote`・`--base` は取得できる名前。
   - 事後条件: 終了コード 0 で返ったとき、作業場所は書き換わっていないか、HEAD がマージ先の SHA を親に持つマージのコミットに進んでいる（`metrics.merged` が真のときだけ）。終了コード 1 のとき、作業場所に衝突が展開されコミットされていない（マージのコミットがフックで拒まれたときは、結果が index に残りコミットされていない）。終了コード 2 のとき、作業場所と index は変わっていない。
@@ -250,7 +259,7 @@ plugins/ndf/
 | `clean` | `CONFLICT` | 入っていない | — | `_merge_in_worktree`。衝突を作業場所に出して 1。始まらなければ `UNKNOWN` で 0 |
 
 - 修正担当へ渡すファイル: 記録の衝突したファイルと、`_merge_in_worktree` が返した衝突したファイルの和集合（重複を除く）。
-- 「ドライバが関わるか」を判定できないとき（`_driver_involved` が `GitError`）は、関わると扱う。これまでの `git pull` と同じ結果になる側へ倒すためである。
+- 「ドライバが関わるか」を判定できないとき（`_driver_involved` が `GitError`）は、関わると扱う。これまでの `base-sync`（`git pull`）と同じ結果になる側へ倒すためである。
 - 記録の結果の再利用: `pair` が記録の確かめの欄の組と同じで、かつ結果が `CLEAN` でないか、`CLEAN` でマージ先が HEAD に入っているときだけ、`merge_check` を打たない。結果が `CLEAN` でマージ先が入っていないときは、マージに使うツリーを記録に持たせないので打ち直す。
 - 繰り返しの終わる条件: ユニットごとの確かめは、一巡で PR の数（`open_head_rows` のページ数に上限あり）を超えない。計算量は PR 数 N に対し merge-tree が N 回、`git fetch` と一時の置き場の作成が 1 回。
 
@@ -286,7 +295,7 @@ plugins/ndf/
 | `_unit_rows`・`open_head_rows` | `GitHub.open_heads`・`github_pulls.head_in_repo` | 読んだ | `open_heads` は同じ一覧を読むので、`open_head_rows` から導く。`head_in_repo` を使う |
 | `_fetch_units` | `git.tracking_refspec` | 読んだ | 使う（取得先を追跡ブランチの参照にして、SHA を `rev-parse` で読む） |
 | `sweep_after_merge` | `Git.remote_repo` | 読んだ | 使う |
-| `within` | `queue_decide.contains`・`overlaps` | 読んだ。ディレクトリをどれとも重ならないと読む（#1811） | 使えない（意味が違う）。`declares_dir`・`file_of`・`split_symbol`・`_norm` は使う |
+| `within` | `queue_decide.contains`・`overlaps` | 読んだ。キューが 2 本のプランを同時に流せるかの判定で、ディレクトリの値はどれとも重ならないと扱う（#1811） | 使えない（ここで知りたい「変えたファイルが触る範囲の中にあるか」と意味が違う）。`declares_dir`・`file_of`・`split_symbol`・`_norm` は使う |
 | `_driver_involved` | `git config`・`check-attr` を呼ぶ既存の関数 | `grep -rn 'check-attr\|get-regexp' src/ndf` | 無い。新しく書く |
 
 ### 単体テストの観点
@@ -304,9 +313,9 @@ plugins/ndf/
 
 満たす決定: 決定 4・5・7・9、受け入れ条件 5・6・16
 
-分け方の理由: ステップの並びは設定で、関数を持たない。戻り先は設計書の「処理の流れ」の表の「マージのコミットを作ったときに戻る先」どおりにする。`ndf ci base-check` の結果で push の経路へ戻る手段は、プランが終了コードから原因へ、原因から次のステップへ進める形（`exit_cause`・`on_cause`）しか持たないので、設計書の「マージのコミットを作ったことは `metrics.merged` で返す」を、確かめのステップの直後の小さなステップ（部品 `base-merged`）が `--out` の結果 JSON を読んで終了コード 1 の原因 `merged` に変える形で実現する。終了コード 0 は「進む」のまま（設計書の入出力のコントラクト）。
+分け方の理由: ステップの並びは設定で、関数を持たない。置き換える今の `base-merge`・`base-fetch` の役割は、設計書の決定 4 にある。戻り先は設計書の「処理の流れ」の表の「マージのコミットを作ったときに戻る先」どおりにする。プランが次のステップを選ぶ手段は、終了コードから原因へ、原因から次のステップへ進める形（`exit_cause`・`on_cause`）しか無い。そのため、`ndf ci base-check` の結果で push の経路へ戻る形は次のように実現する。設計書の「マージのコミットを作ったことは `metrics.merged` で返す」を受け、確かめのステップの直後の小さなステップ（部品 `base-merged`）が `--out` の結果 JSON を読み、終了コード 1 の原因 `merged` に変える。終了コード 0 は「進む」のまま（設計書の入出力のコントラクト）。
 
-| 置く場所（直後のステップ） | 確かめのステップ | マージしたときの戻り先 | 衝突のとき | 修正担当の後 |
+| 置く場所（確かめのステップの直後に来るステップ） | 確かめのステップ | マージしたときの戻り先 | 衝突のとき | 修正担当の後 |
 | --- | --- | --- | --- | --- |
 | 最初の push（`base-merge` を置き換える） | `base-check` | `lint` | `fix-base` | `lint` |
 | `ci-before-review`（`conflict-check` の後） | `base-check-before-ci` | `lint`（`push`→`pr`→`conflict-check`→この場所の順に通る） | `fix-base` | `lint` |
@@ -332,20 +341,20 @@ plugins/ndf/
 
 満たす決定: 決定 8、受け入れ条件 12・13、不変条件 I5
 
-分け方の理由: 設計書の決定 8 のとおり、待ちの状態を `Order` の中に持たず、`Order.next` のたびに記録の外の欄を読み直して決める（起動し直しても同じ判定になる）。外の欄を読む部分は `Order` の外（`units_flow.outside_reader`）で作って渡す（`Order` に記録の読み書きを知らせず、テストで偽の読み手を渡せるようにする）。`Order` には属性 `outside`（前の起動でマージ済みの単位）が既にあるので、新しい引数と属性は `beyond` と呼ぶ。
+分け方の理由: 設計書の決定 8 のとおり、待ちの状態を `Order` の中に持たず、`Order.next` のたびに記録の外の欄を読み直して決める（起動し直しても同じ判定になる）。外の欄を読む部分は `Order` の外（`units_flow.outside_reader`）で作って渡す（`Order` に記録の読み書きを知らせず、テストで偽の読み手を渡せるようにする）。`Order` には属性 `outside`（前の起動でマージ済みのユニット）が既にあるので、新しい引数と属性は `beyond` と呼ぶ。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Order.__init__` | `units_flow.py` | 変更 | `(self, units, merged, chained, beyond: Callable[[str], Sequence[str]] = lambda key: ()) -> None` | 単位のキーから、その単位が触る範囲の外で変えたファイルを返す読み手を受ける（既定は常に空） |
-| `Order.next` | `units_flow.py` | 変更 | `(self, running, held, failed: Collection[str] = ()) -> Optional[str]` | 候補から `_delayer` が相手を返す単位を外す。`failed` は止まりが確定した単位のキー |
-| `Order.waiting` | `units_flow.py` | 変更 | `(self, failed, halted) -> tuple[tuple[Unit, str], ...]` | 外のファイルで待たせている単位に理由「ユニット <名前> が触る範囲の外で <ファイル> を変えたので、その反映を待つ」を返す |
-| `Order._delayer` | `units_flow.py` | 新設 | `(self, key: str, failed: Collection[str]) -> Optional[tuple[str, str]]` | 単位 `key` を待たせている単位のキーとファイルを返す。無ければ None |
+| `Order.__init__` | `units_flow.py` | 変更 | `(self, units, merged, chained, beyond: Callable[[str], Sequence[str]] = lambda key: ()) -> None` | ユニットのキーから、そのユニットが触る範囲の外で変えたファイルを返す読み手を受ける（既定は常に空） |
+| `Order.next` | `units_flow.py` | 変更 | `(self, running, held, failed: Collection[str] = ()) -> Optional[str]` | 候補から `_delayer` が相手を返すユニットを外す。`failed` は止まりが確定したユニットのキー |
+| `Order.waiting` | `units_flow.py` | 変更 | `(self, failed, halted) -> tuple[tuple[Unit, str], ...]` | 外のファイルで待たせているユニットに理由「ユニット <名前> が触る範囲の外で <ファイル> を変えたので、その反映を待つ」を返す |
+| `Order._delayer` | `units_flow.py` | 新設 | `(self, key: str, failed: Collection[str]) -> Optional[tuple[str, str]]` | ユニット `key` を待たせているユニットのキーとファイルを返す。無ければ None |
 | `outside_reader` | `units_flow.py` | 新設 | `(cwd: Path, repo: str, branches: Mapping[str, str]) -> Callable[[str], tuple[str, ...]]` | キーからブランチ名を引き、`ci_base_record.outside_files(record_path(...))` を読む関数を返す |
 | `_Flow.fill` | `units_flow.py` | 変更 | （シグネチャは同じ） | `order.next` に `self.failures` のキーを渡す |
 
-- `_delayer(key, failed)`: 待たせる側は「始めた（`started`）が、まだ反映していない（`taken` に無い）単位」から、前の起動でマージ済みの単位（`outside`）と `failed` を除いたもの。その単位の `beyond` が返したファイルのうち、`key` の単位の `touches` の中にある（`queue_decide.within`）ものが 1 つでもあれば、その単位とファイルを返す。`key` の単位の `touches` が空（補った単位）なら None（補った単位は `late` の規則で単独に始まるため。詳細設計で決めた）。
+- `_delayer(key, failed)`: 待たせる側は「始めた（`started`）が、まだ反映していない（`taken` に無い）ユニット」から、前の起動でマージ済みのユニット（`outside`）と `failed` を除いたもの。そのユニットの `beyond` が返したファイルのうち、`key` のユニットの `touches` の中にある（`queue_decide.within`）ものが 1 つでもあれば、そのユニットとファイルを返す。`key` のユニットの `touches` が空（補ったユニット）なら None（補ったユニットは `late` の規則で単独に始まるため。詳細設計で決めた）。
 - 待たせる側が止まりとして確定する・反映される・外の欄が空になる、のどれかで、次の `next` から待ちは解ける（読み直すだけで、解除の処理を別に持たない）。
 - `outside_reader` の `branches`: キーからブランチ名を引く写像（`units_invoke` が `Requests` に渡している `branches` と同じもの）。
 
@@ -374,11 +383,11 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `Order.next`・`_delayer` | 外のファイルと触る範囲が重なる未開始の単位は、外を変えた単位が反映されるまで返らず、`waiting` が理由を返す。触る範囲がディレクトリで外のファイルがその下にあるときも待つ。始まった単位は止めない | 外を変えた単位が `failed` に入ったら始める。外の欄が空になったら始める。前の起動でマージ済みの単位（`hold`）は待たせる側に数えない。補った単位（`touches` が空）は遅らせない | 読み手が空を返すとき既定と同じ動き |
+| `Order.next`・`_delayer` | 外のファイルと触る範囲が重なる未開始のユニットは、外を変えたユニットが反映されるまで返らず、`waiting` が理由を返す。触る範囲がディレクトリで外のファイルがその下にあるときも待つ。始まったユニットは止めない | 外を変えたユニットが `failed` に入ったら始める。外の欄が空になったら始める。前の起動でマージ済みのユニット（`hold`）は待たせる側に数えない。補ったユニット（`touches` が空）は遅らせない | 読み手が空を返すとき既定と同じ動き |
 | `outside_reader` | 記録の外の欄のファイルを返す | 記録が無ければ空 | 壊れた記録で空 |
 | `unit_rows`（`units_wait.py`） | 記録があれば行に `base_check`・`outside` を足す | 記録が無い行は今のまま | — |
 
-`unit_rows` の変更: `records: Optional[Callable[[str], Record]] = None` を足し、渡されたときだけ各行に `ci_base_record.row_fields(records(u.branch))` を足す。`UnitNow.branch` は単位の保存先の道で、ユニットのブランチ名と同じ値か分からない（未確認）。実装の最初に `units_wait.Requests` の `branches` の鍵との対応を読み、同じでなければ道からブランチ名を引く写像を `units_invoke` から渡す。引けなければ行へ足さず、ほかの動作は変えない。
+`unit_rows` の変更: `records: Optional[Callable[[str], Record]] = None` を足し、渡されたときだけ各行に `ci_base_record.row_fields(records(u.branch))` を足す。`UnitNow.branch` はユニットの保存先のパスで、ユニットのブランチ名と同じ値か分からない（未確認）。実装の最初に `units_wait.Requests` の `branches` の鍵との対応を読み、同じでなければパスからブランチ名を引く写像を `units_invoke` から渡す。引けなければ行へ足さず、ほかの動作は変えない。
 
 ## 衝突の状態を HEAD で照らす処理
 
@@ -415,5 +424,5 @@ plugins/ndf/
 
 | 項目 | 内容 |
 | --- | --- |
-| `UnitNow.branch` とブランチ名 | `units wait` の行で記録を引くとき、`UnitNow.branch`（単位の保存先の道）がユニットのブランチ名と同じ値かを確かめていない。実装の最初に読んで決める（上の節） |
+| `UnitNow.branch` とブランチ名 | `units wait` の行で記録を引くとき、`UnitNow.branch`（ユニットの保存先のパス）がユニットのブランチ名と同じ値かを確かめていない。実装の最初に読んで決める（上の節） |
 | `fix-base` の入力の差し込み・`touches` の値の名前 | 上の「実装の最初に確かめること」の 2 点 |
