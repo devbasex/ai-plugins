@@ -14,6 +14,9 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Optional
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
+
 from ndf import contracts
 from ndf.contracts import internal
 
@@ -74,6 +77,8 @@ class EventRule:
     scope: str
     from_: Optional[tuple[str, ...]]
     state: Optional[str | tuple[str, ...]]
+    # 中身の形（progress.json の payloads の名前）。None なら中身の形を確かめない
+    payload: Optional[str] = None
 
 
 def _state_names(raw: dict[str, Any]) -> set[str]:
@@ -95,6 +100,8 @@ def _event_errors(raw: dict[str, Any], names: set[str]) -> list[str]:
         errs += [f"{where}: 知らない書き手 {a}" for a in ev["actors"] if a not in raw["actors"]]
         errs += [f"{where}: 知らない状態 {s}" for s in _listed(ev.get("from")) if s != NEW and s not in names]
         errs += [f"{where}: 知らない状態 {s}" for s in _listed(ev.get("state")) if s not in names]
+        if "payload" in ev and ev["payload"] not in raw["payloads"]:
+            errs.append(f"{where}: 知らない中身の形 {ev['payload']}")
     dup = contracts.duplicates(f"{ev['level']}/{ev['kind']}" for ev in raw["events"])
     return errs + [f"事象の種類が 2 つある: {d}" for d in dup]
 
@@ -109,7 +116,22 @@ def _consistency_errors(raw: dict[str, Any]) -> list[str]:
     ]
     kinds = {ev["kind"] for ev in raw["events"]}
     errs += [f"理由が要る事象の一覧に知らない種類: {k}" for k in raw["reason_required"] if k not in kinds]
+    errs += [f"中身の形がスキーマとして誤り: {e.message}" for e in _payload_schema_errors(raw["payloads"])]
     return errs + _event_errors(raw, names)
+
+
+def _payload_schema(payloads: Mapping[str, Any], name: str) -> dict[str, Any]:
+    """中身の形 `name` を確かめるスキーマ（2020-12 の検証器で読む）。形どうしの参照を解けるよう、`payloads` を `$defs` に置く。"""
+    return {**payloads[name], "$defs": dict(payloads)}
+
+
+def _payload_schema_errors(payloads: Mapping[str, Any]) -> list[SchemaError]:
+    """中身の形の全体（`$defs` に並べた 1 つのスキーマ）を 1 回だけ確かめる。形ごとに `$defs` を付けて確かめ直さない。"""
+    try:
+        Draft202012Validator.check_schema({"$defs": dict(payloads)})
+    except SchemaError as exc:
+        return [exc]
+    return []
 
 
 @contracts.cached_reader
@@ -125,6 +147,19 @@ def table() -> dict[str, Any]:
 
 
 @contracts.cached_reader
+def _payload_validator(name: str) -> Draft202012Validator:
+    """事象の中身の形 `name`（progress.json の `payloads`）の検証器。スキーマ自体は表を読むとき（`table`）に確かめてある。"""
+    return Draft202012Validator(_payload_schema(table()["payloads"], name))
+
+
+def payload_errors(rule: EventRule, payload: Any) -> list[str]:
+    """事象の中身がコントラクトの形に合わない場所と理由（`<場所>: <理由>`）。形を持たない事象と、合う中身は空。"""
+    if rule.payload is None:
+        return []
+    return contracts.validator_errors(_payload_validator(rule.payload), payload)
+
+
+@contracts.cached_reader
 def rules() -> dict[tuple[str, str], EventRule]:
     """（階層, 事象の種類）→ 決まり。"""
     out = {}
@@ -137,6 +172,7 @@ def rules() -> dict[tuple[str, str], EventRule]:
             ev["scope"],
             tuple(ev["from"]) if "from" in ev else None,
             tuple(state) if isinstance(state, list) else state,
+            ev.get("payload"),
         )
     return out
 
@@ -432,6 +468,9 @@ def _check_fields(level: str, rule: EventRule, draft: EventDraft) -> None:
         raise Refused(f"事象 {draft.kind} はステートマシン全体の事象で、行 {draft.row_key} には書けない")
     if isinstance(rule.state, tuple) and draft.state not in rule.state:
         raise Refused(f"事象 {draft.kind} の状態は {', '.join(rule.state)} のどれか（渡された値 {draft.state}）")
+    errs = payload_errors(rule, draft.payload)
+    if errs:
+        raise Refused(f"事象 {draft.kind} の中身がコントラクトの形と違う: {'; '.join(errs)}")
 
 
 def check_event(level: str, rows: Mapping[str, RowState], whole: Optional[str], draft: EventDraft) -> None:
