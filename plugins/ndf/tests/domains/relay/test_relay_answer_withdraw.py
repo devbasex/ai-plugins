@@ -297,26 +297,60 @@ def test_a_result_is_not_published_when_its_record_cannot_be_written(tmp_path, m
 
 
 def test_clearing_the_taken_marks_does_not_follow_a_link_to_another_directory(tmp_path):
-    # 目印の保存先が別のディレクトリへのリンクなら、リンク先の利用者のファイルを消さない
+    # 目印の保存先が別のディレクトリへのリンクなら、リンク先の利用者のファイルを消さず、目印も置かない
+    import pytest
+
     from ndf.domains.relay import wrapper_answer
 
     wrapper, elsewhere = tmp_path / "wrapper", tmp_path / "elsewhere"
     wrapper.mkdir()
     elsewhere.mkdir()
-    kept = elsewhere / ("a" * 32)
-    kept.write_text("利用者のファイル")
+    attempt = "a" * 32
+    signals.write_attempt(wrapper, "Q", attempt, "entered")
+    kept = elsewhere / attempt
+    kept.touch()
     (wrapper / signals.ANSWER_TAKEN_DIR).symlink_to(elsewhere, target_is_directory=True)
     wrapper_answer.clear_taken(wrapper)
-    assert kept.read_text() == "利用者のファイル" and wrapper_answer.taken_marks(wrapper) is None
+    wrapper_answer.drop_mark(wrapper, attempt)
+    with pytest.raises(OSError):
+        wrapper_answer.place_mark(wrapper, "b" * 32)
+    assert kept.exists() and not (elsewhere / ("b" * 32)).exists()
 
 
-def test_clearing_the_taken_marks_removes_only_the_marks_of_attempts(tmp_path):
+def test_clearing_the_taken_marks_removes_only_the_marks_ndf_placed(tmp_path):
+    # 消すのは、試行の記録が残っている試行の、空の通常ファイルの目印だけ。名前が試行の ID の形でも、記録の無いものは利用者のファイル
     from ndf.domains.relay import wrapper_answer
 
     marks = tmp_path / signals.ANSWER_TAKEN_DIR
     marks.mkdir()
-    (marks / ("a" * 32)).touch()
+    placed, written, folder = "a" * 32, "c" * 32, "b" * 32
+    for attempt in (placed, written, folder):
+        signals.write_attempt(tmp_path, "Q", attempt, "entered")
+    (marks / placed).touch()
+    (marks / "notes").touch()  # 試行の ID の形だが記録が無い
+    (marks / written).write_text("利用者のファイル")  # 空でない
+    (marks / folder).mkdir()
     (marks / "not an attempt.txt").write_text("x")
-    (marks / ("b" * 32)).mkdir()
     wrapper_answer.clear_taken(tmp_path)
-    assert sorted(p.name for p in marks.iterdir()) == ["b" * 32, "not an attempt.txt"]
+    assert sorted(p.name for p in marks.iterdir()) == sorted([folder, written, "notes", "not an attempt.txt"])
+
+
+def test_a_mark_that_is_a_link_is_not_followed(tmp_path):
+    # 同名の目印がリンクなら、リンク先の時刻も中身も変えずに要求を取らない
+    import os
+
+    import pytest
+
+    from ndf.domains.relay import wrapper_answer
+
+    target = tmp_path / "利用者のファイル"
+    target.write_text("x")
+    os.utime(target, (1, 1))
+    marks = tmp_path / "wrapper" / signals.ANSWER_TAKEN_DIR
+    marks.mkdir(parents=True)
+    (marks / ("a" * 32)).symlink_to(target)
+    with pytest.raises(OSError):
+        wrapper_answer.place_mark(tmp_path / "wrapper", "a" * 32)
+    assert target.stat().st_mtime == 1 and target.read_text() == "x"
+    assert wrapper_answer.place_mark(tmp_path / "wrapper", "b" * 32) is True
+    assert wrapper_answer.place_mark(tmp_path / "wrapper", "b" * 32) is False
