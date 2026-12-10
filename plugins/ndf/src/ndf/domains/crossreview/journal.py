@@ -755,8 +755,13 @@ class FindingJournal:
         値だけを残す（無い・知らない値の見送りは区分の無い見送りとして記録され、承認ゲートの保留になる。#3959）。
 
         NDF が機械で確かめて作った指摘（閉じるのは機械の確かめだけ）への結果は、終わり方を変えず、修正担当の理由だけを残す。返す件にも入れない。返した件のうち直した指摘は、修正のコミットを
-        送り直した後に直したへ戻るためである（#4109）。"""
-        texts = {h.id: h.text for h in handed}
+        送り直した後に直したへ戻るためである（#4109）。
+
+        足すべき内容への決定は、id と本文の組を確かめられたものだけを記録する。同じ id に本文が 2 つ以上あれば、結果の行の `text` と
+        同じ本文の組だけに当てる（確かめられない決定は記録せず返す件にも入れない。PR 5584 の r6-1・r6-2）。"""
+        texts: dict[str, list[str]] = {}
+        for h in dict.fromkeys(handed):
+            texts.setdefault(h.id, []).append(h.text)
         taken = []
         for item in items:
             if not isinstance(item, dict) or item.get("outcome") not in fin.DECIDED:
@@ -767,9 +772,10 @@ class FindingJournal:
             if row is not None and row.get("by") == BY_NDF:
                 row[FIXER_REASON] = reason
                 continue
+            unsure, row = self._handed_row(fid, item.get("text"), texts, round_no)
+            if unsure:
+                continue
             taken.append(item)
-            if fid in texts and (row is None or (row.get("by") == BY_HANDED and row.get("text") != texts[fid])):
-                row = self.rows[fid] = _journal_row(fid, round_no, texts[fid], BY_HANDED)
             if row is None:
                 continue
             row |= {"outcome": item["outcome"], "reason": reason}
@@ -784,6 +790,21 @@ class FindingJournal:
             if item["outcome"] == fin.FIXED:
                 row[REVIEW_FIXED_AT] = jsonl.now_exact()
         return taken
+
+    def _handed_row(self, fid: str, told: Any, texts: Mapping[str, list[str]], round_no: int) -> tuple[bool, Optional[dict[str, Any]]]:
+        """修正の結果の 1 行（id `fid`・行の `text` が `told`）の決定を当てる行と、決められずに記録しないか。`texts` は足すべき内容の
+        id ごとの本文の候補。候補が 1 つならその本文（その組だけを渡している）、2 つ以上なら `told` と同じ候補の行に当て、本文の違う
+        足すべき内容の行は作り直す（PR 5584 の r6-1・r6-2）。"""
+        row = self.rows.get(fid)
+        if fid not in texts:
+            return False, row
+        known = texts[fid]
+        text = known[0] if len(known) == 1 else told if isinstance(told, str) and told in known else None
+        if text is None:
+            return True, None
+        if row is None or (row.get("by") == BY_HANDED and row.get("text") != text):
+            row = self.rows[fid] = _journal_row(fid, round_no, text, BY_HANDED)
+        return False, row
 
     def reopen(self, fids: Sequence[str]) -> None:
         """直したとした指摘を未解決へ戻す（修正が PR に届かなかった）。"""

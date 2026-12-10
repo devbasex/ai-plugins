@@ -530,40 +530,51 @@ def test_carried_findings_are_matched_by_id_and_text() -> None:
 
 
 def test_a_left_fix_result_is_taken_with_the_findings_given_to_that_fixer(monkeypatch) -> None:
-    """PR 5584 の r3-1: 前の起動が残した修正の結果は、そのラウンドで修正担当へ渡した足すべき内容（`handed_given`）と組にして読み込む。
-    再起動で同じ位置の本文を書き換えても、前の本文への決定を新しい本文に記録しない。記録に無ければ今回の `--findings` を使う。"""
+    """PR 5584 の r3-1: 前の起動が残した修正の結果は、そのラウンドで修正担当へ渡した足すべき内容（`handed_given`）を候補に含めて
+    読み込む（今回の `--findings` も候補に並べ、どちらへの決定かは `apply_fix` が決める）。記録に無ければ今回の `--findings` だけを使う。"""
     taken: list[Any] = []
     monkeypatch.setattr(drive.store, "pending_fix_result", lambda *a: Path("fix.json"))
     monkeypatch.setattr(drive.fixer, "take_fix", lambda run, path, n, mvv=None, handed=None: taken.append(handed) or {"commit": "c1"})
     monkeypatch.setattr(drive.fixer, "check_advanced", lambda *a: None)
     monkeypatch.setattr(drive.fixer, "consume", lambda *a: None)
     monkeypatch.setattr(drive, "_save", lambda run: None)
-    cfg = SimpleNamespace(state_dir=None, handed=(fin.Handed("rebuild-1", "表を直す"),))
+    new = fin.Handed("rebuild-1", "表を直す")
+    cfg = SimpleNamespace(state_dir=None, handed=(new,))
     for given in (GIVEN, {}):
         last = {"round": 1, "head": "h1", "verdict": CR, rd.KIND: rd.NORMAL, rd.LAST: False, **given}
         drive._ingest_pending(SimpleNamespace(data={"rounds": [last]}, cfg=cfg, ref=None))
-    assert taken == [(fin.Handed("rebuild-1", "見出しを直す"),), cfg.handed]
+    assert taken == [(fin.Handed("rebuild-1", "見出しを直す"), new), cfg.handed]
 
 
-def test_fixer_handed_adds_findings_not_in_the_record() -> None:
-    """PR 5584 の r5-1: 記録の `handed_given` にある id はその本文を使い、無い id（空の記録を含む）は `--findings` から足す。"""
+def test_fixer_handed_lists_the_record_and_the_findings() -> None:
+    """PR 5584 の r5-1・r6-1: 記録の `handed_given` と `--findings` を、id と本文の組の重なりを除いて並べる（空の記録を含む）。"""
     old, new, extra = fin.Handed("rebuild-1", "見出しを直す"), fin.Handed("rebuild-1", "表を直す"), fin.Handed("rebuild-2", "図を足す")
-    assert rd.fixer_handed(GIVEN, (new, extra)) == (old, extra)
+    assert rd.fixer_handed(GIVEN, (old, new, extra)) == (old, new, extra)
     assert rd.fixer_handed({rd.HANDED_GIVEN: []}, (new, extra)) == (new, extra)
     assert rd.fixer_handed({}, (new,)) == (new,)
 
 
-@pytest.mark.parametrize(("given", "text"), [(GIVEN, "見出しを直す"), ({}, "表を直す"), ({rd.HANDED_GIVEN: []}, "表を直す")])
-def test_merge_fix_takes_the_result_with_the_findings_given_to_that_fixer(tmp_path: Path, given: dict, text: str) -> None:
-    """PR 5584 の r4-1: `merge-fix` も `run` の再開と同じく、ラウンドの `handed_given` を優先して結果と組にする（記録に無ければ
-    `--findings`）。中断中に同じ位置の本文を書き換えても、前の本文への決定を新しい本文に記録しない。記録が空でも、駆動の外で
-    ホストが直した `--findings` の決定はジャーナルの行にする（r5-1）。"""
+# 結果の行の text、記録した本文、`--findings` の本文から、記録される行（決められなければ無い）
+MERGED = [
+    (None, GIVEN, []),  # 同じ id に本文が 2 つあり、text が無いので決められない（r6-2）
+    ("表を直す", GIVEN, [("rebuild-1", "表を直す", fin.FIXED)]),  # ホストが直した新しい本文（r6-1）
+    ("見出しを直す", GIVEN, [("rebuild-1", "見出しを直す", fin.FIXED)]),  # 中断した run が直した前の本文（r4-1）
+    (None, {}, [("rebuild-1", "表を直す", fin.FIXED)]),
+    (None, {rd.HANDED_GIVEN: []}, [("rebuild-1", "表を直す", fin.FIXED)]),  # 空の記録でもホストの決定を記録する（r5-1）
+]
+
+
+@pytest.mark.parametrize(("told", "given", "rows"), MERGED)
+def test_merge_fix_records_only_a_decision_whose_text_is_known(tmp_path: Path, told: Any, given: dict, rows: list) -> None:
+    """PR 5584 の r4-1・r5-1・r6-1・r6-2: `merge-fix` は、中断した `run` の修正担当へ渡した本文（`handed_given`）と `--findings` の
+    本文のどちらへの決定かを、id と本文の組で確かめられたときだけ記録する。"""
     ref = store.state_pr(tmp_path, PR)
     store.write_object(ref.path, {"pr": PR, "target_repo": "o/r", "rounds": [{"round": 1, "verdict": CR, **given}], "findings": []})
     path = store.fix_result_path(tmp_path, ref)
-    path.write_text(json.dumps({"pr": PR, "commit": "c1", "findings": [{"id": "rebuild-1", "outcome": fin.FIXED}]}), encoding="utf-8")
+    item = {"id": "rebuild-1", "outcome": fin.FIXED, **({"text": told} if told else {})}
+    path.write_text(json.dumps({"pr": PR, "commit": "c1", "findings": [item]}, ensure_ascii=False), encoding="utf-8")
     fixer.merge_fix(tmp_path, PR, path, (fin.Handed("rebuild-1", "表を直す"),))
-    assert [(f["id"], f["text"], f["outcome"]) for f in _state(tmp_path)["findings"]] == [("rebuild-1", text, fin.FIXED)]
+    assert [(f["id"], f["text"], f["outcome"]) for f in _state(tmp_path)["findings"]] == rows
 
 
 @pytest.mark.parametrize("ignored", [False, True])

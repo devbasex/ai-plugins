@@ -424,14 +424,13 @@ def handed_known(last: Mapping[str, Any], undecided: Sequence[fin.Handed]) -> bo
 
 
 def fixer_handed(last: Mapping[str, Any], handed: Sequence[fin.Handed]) -> Sequence[fin.Handed]:
-    """修正の結果と組にする足すべき内容。ラウンド `last` の `handed_given` にある id はその本文を使い、無い id は今の `--findings` の
-    `handed` から足す。前の起動が残した修正の結果を読み込む `run` の再開と `merge-fix` が使う（PR 5584 の r3-1・r4-1・r5-1）。
-    中断した `run` の結果と、駆動の外でホストが作った結果は同じファイルで見分けられないので、どちらでも取りこぼさない形にする。
-    同じ位置の本文を書き換えても前の本文への決定を新しい本文に記録せず（新しい本文は次の `run` で修正担当へ渡る）、記録に無い
-    足すべき内容への決定もジャーナルの行にする。"""
+    """修正の結果と組にする足すべき内容の候補。ラウンド `last` の `handed_given`（中断した `run` の修正担当へ渡した本文）と、今の
+    `--findings` の `handed`（駆動の外でホストが直した本文）の両方を、id と本文の組の重なりを除いて並べる。前の起動が残した修正の
+    結果を読み込む `run` の再開と `merge-fix` が使う（PR 5584 の r3-1・r4-1・r5-1・r6-1）。同じ id に本文が 2 つあれば、どちらへの
+    決定かは結果の行の `text` で決める（`FindingJournal.apply_fix`。決められない決定は記録しない）。"""
     given = handed_given(last) if HANDED_GIVEN in last else ()
-    ids = {h.id for h in given}
-    return (*given, *(h for h in handed if h.id not in ids))
+    seen = set(given)
+    return (*given, *(h for h in handed if h not in seen))
 
 
 def handed_given(last: Mapping[str, Any]) -> tuple[fin.Handed, ...]:

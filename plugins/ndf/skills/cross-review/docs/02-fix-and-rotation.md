@@ -183,3 +183,5 @@ GitHub が秒を返さなければ、`contracts/limits/cross-review.secondary-ra
 `run` が止まった後に残った修正の結果ファイルを読み込むときは、`ndf cross-review fix-gate --pr <N>` で要否を
 確かめ、`next` に返った `ndf cross-review merge-fix --pr <N> --file <結果ファイル>` を打つ（`--state-dir` は `run` に渡したときだけ足す）。`run` と同じ形で
 ジャーナルへ写す。ホストが自分で直したときも、同じ形の結果ファイルを書いて `merge-fix` を通す（送るのは `push-fix`）。
+足すべき内容（`--findings`）への決定の行には、直した本文をキー `text` に写す。止まったラウンドで渡した本文と `--findings` の
+本文が同じ id で違うとき、`text` の無い決定はどちらの本文への決定か決められないので記録されない。
