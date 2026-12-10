@@ -1,6 +1,6 @@
 # Redmine: 利用者の側に一度置いた API キーで、ラッパーの会話・並列開発計画・人のいない実行が工程を進める実装計画（#5574）
 
-受け入れ条件のハッシュ値: #5574=d477aaecf27e
+受け入れ条件のハッシュ値: #5574=c6aa90b5e054
 
 ## 関連リンク
 
@@ -19,8 +19,8 @@
 | `plugins/ndf/src/ndf/adapters/redmine_key.py`（新設） | 本人だけが読めるファイルを開いた実体で確かめる部品、キーのファイル、計画の接続先の記録、起動の値のファイル |
 | `plugins/ndf/src/ndf/adapters/redmine.py` | `held_key` の判定の順序を変え、`key_refusal` を足し、`no_key_reason` の文を変え、`keyed_start_hint` を消す。`Client` はキーを引数だけで受ける |
 | `plugins/ndf/src/ndf/adapters/agents.py` | AI の打つシェルのコマンドまでマーカーを届ける起動の引数（`marker_args`） |
-| `plugins/ndf/src/ndf/domains/tickets/context.py` | `context_of` が管理先を確かめる。`user_config_dirs` が、OS の利用者の情報から求めたホームと環境変数の設定の場所を、解決せずに返す（`ConfigDir`）。`scan_roots_of` が走査の届かない worktree を起点に残す。`via_scope`・`root_ids`・`place_of` を新設する |
-| `plugins/ndf/src/ndf/domains/tickets/read.py` | `client_of` がキーを渡し、食い違いの理由に表示用の形だけを入れる。`ticket`・`read_copy` のキーが無いときの分岐と文。`project_defines`・`_config_hits` が設定ファイルごとに検査するかを決める |
+| `plugins/ndf/src/ndf/domains/tickets/context.py` | `context_of` が管理先を確かめる。`TicketsContext.endpoint_id` を `values.endpoint_key` へ向け直す。送り先の確かめが検査から外す利用者の設定の場所（`user_config_dirs`）は変えない（決定 9） |
+| `plugins/ndf/src/ndf/domains/tickets/read.py` | `client_of` がキーを渡し、食い違いの理由に表示用の形だけを入れる。`ticket`・`read_copy` のキーが無いときの分岐と文。リポジトリの設定の検査（`project_defines`・`_config_hits`）は変えない（決定 9） |
 | `plugins/ndf/src/ndf/domains/tickets/cli.py` | `ndf tickets key`（`set`・`remove`・`status`）を文脈を開く前に振り分ける |
 | `plugins/ndf/src/ndf/domains/records/close_release.py`・`issues_entry.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py` | 停止理由の文を `no_key_reason()` に置き換える |
 | `plugins/ndf/src/ndf/domains/relay/hub.py` | 新しい種別の要求の照合、起動の値のファイルの片付け、`spawn_env` から `REDMINE_URL` を外す |
