@@ -142,23 +142,6 @@ def _test_section(raw: Optional[bytes]) -> Mapping[str, Any]:
     return test if isinstance(test, dict) else {}
 
 
-def _base_test(g: git.Git, base: str) -> tuple[Mapping[str, Any], Optional[Mapping[str, Any]]]:
-    """マージ先のコミット `base` と作業場所の `HEAD` の `test` のセクションを 1 回の Git の起動で読む。`HEAD` の側は JSON でなければ None。"""
-    try:
-        blobs = g.blobs(f"{base}:{PROJECT_FILE}", f"HEAD:{PROJECT_FILE}")
-    except git.GitError as exc:
-        raise DriveStopped("precondition", f"マージ先の {PROJECT_FILE} を読めない: {exc}") from None
-    try:
-        approved = _test_section(blobs[0])
-    except ValueError as exc:
-        raise DriveStopped("precondition", f"マージ先 {base} の {PROJECT_FILE} が JSON でない: {exc}") from None
-    try:
-        head: Optional[Mapping[str, Any]] = _test_section(blobs[1])
-    except ValueError:
-        head = None  # 比べられない
-    return approved, head
-
-
 class Approved(NamedTuple):
     """マージ先のコミットから採ったラウンドテストの設定（`test.suites`・`test.env_allow`）と、作業場所の `HEAD` の `test.suites`
     がそれと違うか。`HEAD` の設定が JSON でなく比べられなければ `differs` は None。"""
@@ -174,7 +157,18 @@ def approved_tests(g: git.Git, base: str) -> Approved:
     `env_allow` は子へ渡す変数の名前（文字列でない要素と空の文字列は除く。設定に無ければ空）。`differs` が真か None なら
     呼び出し元が `warnings` に載せる。マージ先の設定を読めないか JSON でなければ `DriveStopped("precondition")`。
     """
-    approved, head = _base_test(g, base)
+    try:
+        blobs = g.blobs(f"{base}:{PROJECT_FILE}", f"HEAD:{PROJECT_FILE}")
+    except git.GitError as exc:
+        raise DriveStopped("precondition", f"マージ先の {PROJECT_FILE} を読めない: {exc}") from None
+    try:
+        approved = _test_section(blobs[0])
+    except ValueError as exc:
+        raise DriveStopped("precondition", f"マージ先 {base} の {PROJECT_FILE} が JSON でない: {exc}") from None
+    try:
+        head: Optional[Mapping[str, Any]] = _test_section(blobs[1])
+    except ValueError:
+        head = None  # HEAD の設定が JSON でなければ比べられない
     raw = approved.get("env_allow")
     env_allow = tuple(n for n in raw if isinstance(n, str) and n) if isinstance(raw, list) else ()
     differs = None if head is None else approved.get("suites") != head.get("suites")
