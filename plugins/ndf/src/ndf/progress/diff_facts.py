@@ -45,10 +45,16 @@ def diff_kinds(files: set[str], docs: set[str], behavior: set[str]) -> dict[str,
     }
 
 
+def _declared_patterns(project: Mapping[str, Any], key: str) -> Optional[list[str]]:
+    """設定 `docs.<key>` のパターンの並び。文字列の並びでなければ None（定義していない）。"""
+    value = definition.dig(project, "docs", key)
+    return value if isinstance(value, list) and all(isinstance(p, str) for p in value) else None
+
+
 def _doc_patterns(project: Mapping[str, Any], key: str, default: tuple[str, ...]) -> list[str]:
     """設定のパターン（根からのパス全体に当てる glob。`!` は前が当てたものを外す）。設定が並びの文字列でなければ `default`。"""
-    value = definition.dig(project, "docs", key)
-    return value if isinstance(value, list) and all(isinstance(p, str) for p in value) else list(default)
+    value = _declared_patterns(project, key)
+    return value if value is not None else list(default)
 
 
 def _pathspecs(project: Mapping[str, Any], key: str, default: tuple[str, ...]) -> list[str]:
@@ -73,8 +79,7 @@ def _code_pathspecs(cwd: Path) -> tuple[Optional[list[str]], Optional[list[str]]
 
 def behavior_declared(cwd: Path) -> bool:
     """`.ndf/project.json` が `docs.behavior`（振る舞いを決める文書のパターンの並び）を定義しているか。"""
-    value = definition.dig(ndf_settings(cwd, PROJECT_FILE), "docs", "behavior")
-    return isinstance(value, list) and all(isinstance(p, str) for p in value)
+    return _declared_patterns(ndf_settings(cwd, PROJECT_FILE), "behavior") is not None
 
 
 def strategy(cwd: Path) -> branch_strategy.Strategy:
