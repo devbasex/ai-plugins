@@ -116,12 +116,12 @@ def unit_review_launch(repo: str, command: Sequence[str]) -> list[str]:
     return ["sh", "-c", UNIT_REVIEW, repo, "{state_dir}", *command]
 
 
-def refactor_launch(branch: str, base_ref: str, gate: Sequence[str]) -> list[str]:
+def refactor_launch(branch: str, diff_ref: str, base: str, gate: Sequence[str]) -> list[str]:
     """設定が無いときの `{{refactor}}` の値（`REFACTOR_WITH_PR`）。PR の番号と触るファイルは打つ時点に読んで足す。
 
-    位置引数は `$0` がブランチ、`$1` が起点で、本文の先頭の `shift` の後の `"$@"` が `ndf refactor run` の argv になる。
+    位置引数は `$0` がブランチ、`$1` が `git diff` に渡す起点の参照 `diff_ref`（`base` は `--base` に渡す表記）で、本文の先頭の `shift` の後の `"$@"` が `ndf refactor run` の argv になる。
     `gate` は最終ゲートの確かめ先の引数（`--required <名前>...` か `--local-test`。#4566）。
     """
     entry = identity.FIXED_WORDS["entrypoint"]
-    run = [entry, "refactor", "run", "--branch", branch, "--base", base_ref, *gate]
-    return ["bash", "-c", REFACTOR_WITH_PR, branch, base_ref, *run]
+    run = [entry, "refactor", "run", "--branch", branch, "--base", base, *gate]
+    return ["bash", "-c", REFACTOR_WITH_PR, branch, diff_ref, *run]
