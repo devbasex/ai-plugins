@@ -777,14 +777,14 @@ def _compare_args(recorded: Sequence[str], current: Sequence[str], remote: str) 
     return ArgsMatch.BASE_SPELLING if name and name == worktree.base_branch(now, remote) else ArgsMatch.DIFFERENT
 
 
-def _fetch_if_spelling(cfg: RunConfig, repo: git.Git, recorded: Optional[Sequence[str]], remote: str) -> Optional[_Fetched]:
-    """比べた結果が `BASE_SPELLING` のときだけ、PR のブランチと `--base` のブランチを 1 回で取得して返す。
+def _fetch_if_spelling(cfg: RunConfig, repo: git.Git, match: Optional[ArgsMatch], remote: str) -> Optional[_Fetched]:
+    """比べた結果（`match`。記録が無ければ None）が `BASE_SPELLING` のときだけ、PR のブランチと `--base` のブランチを 1 回で取得して返す。
 
     取得しなかったときと、取得に失敗して取得先にブランチが無いと確かめたときは None。ブランチがあるのに取得できなかったときと、
     有無を照会できなかったときは取得の `GitError` を上げる（通信の失敗を引数の違いと取り違えない）。タグやコミットとして解決し直さず、
     GitHub にも照会しない。
     """
-    if recorded is None or _compare_args(recorded, cfg.args(), remote) is not ArgsMatch.BASE_SPELLING:
+    if match is not ArgsMatch.BASE_SPELLING:
         return None
     branch = worktree.base_branch(cfg.base, remote)
     try:
@@ -800,12 +800,16 @@ def _fetch_if_spelling(cfg: RunConfig, repo: git.Git, recorded: Optional[Sequenc
     return _Fetched(head=head, base_branch=branch, base_tip=tip, diff_base=tip)
 
 
-def _accepted_args(cfg: RunConfig, recorded: Optional[Sequence[str]], fetched: Optional[_Fetched], remote: str) -> list[str]:
-    """記録と比べる今回の引数の並び。`--base` の表記だけが違い、そのブランチを取得できたなら記録の並び、ほかは `cfg.args()`。"""
-    current = cfg.args()
-    if recorded is not None and fetched is not None and _compare_args(recorded, current, remote) is ArgsMatch.BASE_SPELLING:
+def _accepted_args(cfg: RunConfig, recorded: Optional[Sequence[str]], fetched: Optional[_Fetched], match: Optional[ArgsMatch]) -> list[str]:
+    """記録と比べる今回の引数の並び。`--base` の表記だけが違い（`match`）、そのブランチを取得できたなら記録の並び、ほかは `cfg.args()`。"""
+    if recorded is not None and fetched is not None and match is ArgsMatch.BASE_SPELLING:
         return list(recorded)
-    return current
+    return cfg.args()
+
+
+def _match_of(cfg: RunConfig, recorded: Optional[Sequence[str]], remote: str) -> Optional[ArgsMatch]:
+    """記録の引数と今回の引数を 1 回だけ比べる。記録が無ければ None。"""
+    return _compare_args(recorded, cfg.args(), remote) if recorded is not None else None
 
 
 def _read_mvv(run: _Run) -> str:
@@ -830,9 +834,10 @@ def _open_done(
     （`--pushed-out` を書いた結果を重ねたもの）を返す。確かめ直せない記録なら、片付けの記録（`KEEP_ON_RESET`）だけを残して状態を空にする。
     """
     recorded = state["done"].get("args")
-    fetched = _fetch_if_spelling(cfg, repo, recorded, remote)
+    match = _match_of(cfg, recorded, remote)
+    fetched = _fetch_if_spelling(cfg, repo, match, remote)
     head = fetched.head if fetched is not None else worktree.fetch_head(repo, cfg.branch)
-    accepted = _accepted_args(cfg, recorded, fetched, remote)
+    accepted = _accepted_args(cfg, recorded, fetched, match)
     reused = _reused(cfg, state, path, head, accepted)
     if reused is not None:
         return state, fetched, _with_pushed(cfg, reused, str(state["done"]["head"]))
@@ -856,9 +861,10 @@ def _open(cfg: RunConfig, ports: Ports, repo: git.Git, root: Path) -> tuple[Opti
             return None, reused
         checked = True
     unfinished = state.get("args") if state.get("branch") == cfg.branch else None
+    match = _match_of(cfg, unfinished, remote)
     if not checked:
-        fetched = _fetch_if_spelling(cfg, repo, unfinished, remote)
-    mismatch = _resume_mismatch(cfg, state, path, _accepted_args(cfg, unfinished, fetched, remote))
+        fetched = _fetch_if_spelling(cfg, repo, match, remote)
+    mismatch = _resume_mismatch(cfg, state, path, _accepted_args(cfg, unfinished, fetched, match))
     if mismatch is not None:
         return None, mismatch
     if "args" in state:
