@@ -58,6 +58,7 @@ def test_the_next_request_drops_only_the_withdrawals_without_reading_the_settled
     assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"
     read = []
     real = signals.read_or_empty
+
     def counted(path: Path) -> dict:
         if path.parent.name == signals.ANSWER_ATTEMPTS_DIR:
             read.append(path.stem)
