@@ -255,9 +255,7 @@ def _code_touched(git: Git, gathered: str, head: str, cwd: Path) -> bool:
         "--no-show-signature", "--no-follow", "-z", f"{gathered}..{head}",
     )  # fmt: skip
     outside, dropped = _code_pathspecs(cwd)
-    return (outside is not None and _any_path(git.run(*log, "--", *outside))) or (
-        dropped is not None and _any_path(git.run(*log, "--", *dropped))
-    )
+    return any(_any_path(git.run(*log, "--", *spec)) for spec in (outside, dropped) if spec is not None)
 
 
 def _any_path(listed: str) -> bool:
