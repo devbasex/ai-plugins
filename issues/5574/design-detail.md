@@ -13,7 +13,7 @@ plugins/ndf/src/ndf/
 ├── adapters/
 │   ├── redmine_key.py *              # キーのファイル・計画の接続先の記録・起動の値のファイル・ACL の確かめ
 │   ├── redmine.py                    # held_key の判定を変え、Client が自分でキーを得ないようにする
-│   └── agents.py                     # Codex のシェルのコマンドへマーカーを届ける
+│   └── agents.py                     # Codex のシェルのコマンドへマーカー NDF_AI_CHILD を届ける
 ├── domains/
 │   ├── tickets/{cli,context,read}.py # ndf tickets key、context_of の確かめ、停止の分岐
 │   ├── records/{close_release,issues_entry}.py
@@ -147,7 +147,7 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `read_key` | 原因「無い」 | `.config`・`.config/ndf`・`redmine.json` が無いか、接続先の項目が無い | `open_private` の `FileNotFoundError`、項目の検索 | 呼び出し元へ返す | 「Redmine の API キーが無い。`REDMINE_URL=<接続先> ndf tickets key set` で置く」。`stopped` | `set` の後に打ち直せる |
-| `read_key` | 原因「権限が広い」 | 階層・ファイルの持ち主か権限か ACL が表に外れる | `open_private` | 呼び出し元へ返す | 外れたパス・条件・直すコマンド（ACL のときはコマンドを出さず用途の確かめを案内）。`stopped` | 直して打ち直せる |
+| `read_key` | 原因「権限が広い」 | 階層・ファイルの持ち主か権限か ACL が表に外れる | `open_private` | 呼び出し元へ返す | 外れたパス・条件・直すコマンド（ACL のときは外すコマンドを出さず、ACL の用途を確かめてから外すよう案内する）。`stopped` | 直して打ち直せる |
 | `read_key` | 原因「読めない」 | JSON でない、トップレベルがオブジェクトでない、項目名の重複、今の接続先の値の型が違う、ACL を確かめられない | `_parse_entries`、`has_acl` | 呼び出し元へ返す | 「キーのファイルを読めない（項目名の重複）」など。キーの値は出さない。`stopped` | ファイルを直すか `set` で置き直す |
 | `read_key` | 原因「空」 | 今の接続先の値が空文字 | `_parse_entries` | 呼び出し元へ返す | 「キーが空」と `set` の案内。`stopped` | 置き直せる |
 | `set_key`・`remove_key` | 書かずに止まる | 階層の確かめに外れる、ほかの項目の形が違う、項目名の重複、一時ファイルが ACL を受け継いだ | `open_private`・`_parse_entries`・`has_acl` | 止める | 原因と直し方。`stopped` | 一時ファイルは消してから止まる。直して打ち直せる |
@@ -295,7 +295,7 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `held_key` | `plugins/ndf/src/ndf/adapters/redmine.py` | 変更 | `() -> Optional[str]`（変えない） | `NDF_AI_CHILD` があれば `None`。無ければ環境変数のキー、無ければ `REDMINE_URL` の接続先でキーのファイルを 1 度だけ読み、得た値を伏せる値に加えて返す |
+| `held_key` | `plugins/ndf/src/ndf/adapters/redmine.py` | 変更 | `() -> Optional[str]`（変えない） | `NDF_AI_CHILD` があれば `None`。無ければ環境変数のキー、無ければ `REDMINE_URL` の接続先でキーのファイルを 1 度だけ読み、得た値を、記録に出すときに伏せる値の一覧（`run_log.add_secret`）に加えて返す |
 | `key_refusal` | 同上 | 新設 | `() -> Optional[Refusal]` | 直前の `held_key` で得られなかった原因を返す |
 | `no_key_reason` | 同上 | 変更 | `() -> str`（変えない） | 原因ごとの文と `ndf tickets key set` の案内を返す。「`command claude`」の案内を出さない |
 | `keyed_start_hint` | 同上 | 削除 | — | 呼ぶ所を `no_key_reason` へ向ける |
@@ -482,7 +482,7 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
   - 事前条件: 呼び出し元が `plan_lock` の区間の中にいる
   - 副作用: `.local/state/ndf/redmine/plans` を `0700` で作りうる
 
-`\0` でつなぐのは、詳細設計で決めた。チェックアウト ID（32 桁の 16 進）と計画 ID の区切りが、どちらの値にも現れない字であるためである。
+`\0` でつなぐのは、詳細設計で決めた。区切りの `\0` は、チェックアウト ID（32 桁の 16 進）にも計画 ID にも現れない字であるためである。
 
 ### 異常系の処理
 
@@ -526,7 +526,7 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 
 満たす決定: 決定 5・8、受け入れ条件 2・3・12
 
-分け方の理由: 開始の前処理（`_fix_plan_endpoint`）を `_dispatch` から呼ぶ。計画の状態を変えるトランザクション（`COMMANDS[a.action]`）の前に決め、トランザクションの後に確定させる必要があり、両方を 1 つのロックの区間に入れるためである。`_cmd_run` は入口で記録を読むだけにし、`run.advance` には触れない。
+分け方の理由: 開始の前処理（`_fix_plan_endpoint`）を `_dispatch` から呼ぶ。接続先は、計画の状態を変えるトランザクション（`COMMANDS[a.action]`）の前に決め、トランザクションの後に確定させる。この 2 つを 1 つのロックの区間に入れるためである。`_cmd_run` は入口で記録を読むだけにし、`run.advance` には触れない。
 
 ### 関数の仕様
 
@@ -577,7 +577,7 @@ Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決め�
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_fix_plan_endpoint` | 新しい計画で記録が「確定」になる | 「仮」だけが残った状態から決め直す。同じ計画のファイルを渡した `start` も記録の有無で再開を見分ける | 並べた 2 つの `start` の後の側が違う接続先で止まる。状態の変更の失敗で、作った記録が残らない。GitHub Issues のリポジトリで記録しない |
+| `_fix_plan_endpoint` | 新しい計画で記録が「確定」になる | 「仮」だけが残った状態から決め直す。同じ計画のファイルを渡した `start` も、記録があれば再開として扱う | 並べた 2 つの `start` の後の側が違う接続先で止まる。状態の変更の失敗で、作った記録が残らない。GitHub Issues のリポジトリで記録しない |
 | `_cmd_run` | 別の `REDMINE_URL` のシェルから打っても記録の値を使う | — | 記録が無いと `REDMINE_URL` が消える |
 
 ## レーンの起動の値
