@@ -374,6 +374,20 @@ def read_by_all_head(state: Mapping[str, Any], basis: Basis = Basis()) -> Option
     return head if isinstance(head, str) else None
 
 
+def same_conditions(record: Mapping[str, Any], basis: Basis, digest: str, checked: bool = False) -> Optional[bool]:
+    """ラウンドの記録のレビューの条件とラウンドテストの設定のハッシュが、今回（`basis`・`digest`）と同じか（#5108 の決定 1 の (3)）。
+    先に条件を比べ、合わなければ（`_matches`）偽。合えば、記録のハッシュ（ラウンドテストの記録の `settings`、無ければ
+    `finish_decide.STOPPED_TEST_SETTINGS`）が `digest` と同じかを返し、ハッシュが記録に無ければ None。`checked` は MVV の根拠の
+    確かめを見るか（`reusable_record` だけが真を渡す）。"""
+    if not _matches(record, basis, checked):
+        return False
+    tests = record.get(fin.TESTS)
+    stored = tests.get("settings") if isinstance(tests, Mapping) else None
+    if stored is None:
+        stored = record.get(fin.STOPPED_TEST_SETTINGS)
+    return None if stored is None else stored == digest
+
+
 def reusable_record(record: Mapping[str, Any], basis: Basis, head: str, digest: str) -> bool:
     """前回の結果を返せる記録か（#4850 の決定 3・6・不変条件 I3）。収束で終わったラウンドならその head、責了で終わったラウンドなら
     責了としたコミット（`signed_off.commit`。修正の前に相手役が読んだ head は違ってよい）が今の HEAD で、記録が `basis` に合い
@@ -385,12 +399,10 @@ def reusable_record(record: Mapping[str, Any], basis: Basis, head: str, digest: 
         read, record = signed.get("commit"), {**record, fin.MVV_CHECKED: signed.get(fin.MVV_CHECKED)}
     else:
         read = record.get("head") if verdict == fin.CONVERGED else None
-    if read != head or not _matches(record, basis):
-        return False
     tests = record.get(fin.TESTS)
-    if not isinstance(tests, Mapping):
+    if read != head or not isinstance(tests, Mapping) or not same_conditions(record, basis, digest, checked=True):
         return False
-    return tests.get("head") == head and tests.get("settings") == digest and tests.get("status") in fin.TESTS_SETTLED
+    return tests.get("head") == head and tests.get("status") in fin.TESTS_SETTLED
 
 
 def review_scope(every_section: bool, round_no: int, prev_head: Optional[str], sections: Iterable[str], reviewed: Collection[str]) -> Scope:
