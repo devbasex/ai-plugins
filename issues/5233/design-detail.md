@@ -15,7 +15,7 @@ plugins/ndf/
 ├── docs/contracts/ndf-settings.md
 ├── src/ndf/
 │   ├── safe_read.py *                      # X0。標準ライブラリだけを読む
-│   ├── adapters/launch_candidates.py
+│   ├── adapters/{git,launch_candidates}.py
 │   ├── core/places.py
 │   ├── core/route/lint_secret.py
 │   ├── domains/entry/legacy.py
@@ -31,9 +31,9 @@ plugins/ndf/
     └── domains/crossreview/test_crossreview_criteria.py
 ```
 
-依存の向き: この設計で寄せた後の向きは、17 ファイルの呼び出し元（`adapters`・`core`・`domains`・`progress`）から `ndf.safe_read` への一方向になる。`ndf.safe_read` は `os`・`stat`・`errno` だけを import し、NDF のモジュールを import しないので、循環依存はできない。検査（`ndf.checks`）の側の変更は `copy_dup` → `model` の今の向きのままで、`run` が `copy_dup` の新しい規則を登録する。cross-review の側は `drive` → `criteria_decide` → `review-criteria.json` と、`fixer` → `criteria_decide`、`settings` → `criteria_decide` の今の向きのままで、新しい向きは増えない（cross-review の側は README を開かない）。
+依存の向き: この設計で寄せた後の向きは、17 ファイルの呼び出し元（`adapters`・`core`・`domains`・`progress`）から `ndf.safe_read` への一方向になる。`ndf.safe_read` は `os`・`stat`・`errno` だけを import し、NDF のモジュールを import しないので、循環依存はできない。検査（`ndf.checks`）の側の変更は `copy_dup` → `model` の今の向きのままで、`run` が `copy_dup` の新しい規則を登録する。cross-review の側は `drive` → `criteria_decide` → `review-criteria.json` と、`fixer` → `criteria_decide`、`settings` → `criteria_decide` の今の向きに、`fixer` → `reviewed_pr` と `settings` → `ndf.safe_read` が加わる。どちらも上の層から下の層か同じ子の中への向きで、輪はできない（cross-review の側は README を開かない）。宣言の型と例外は `criteria_decide` に置き、`ndf.contracts` には置かないので、`ndf.contracts` が cross-review を読む向きも生じない。
 
-分け方の理由: 置き場は決定 1、関数を 2 つに分けることは決定 2 による。`copy-dup-body` は、`copy-dup` と同じファイル `checks/copy_dup.py` に置く。`copy-dup` と同じく最上位の関数を集め、同じ `Finding` の形で返すためである。規則ごとにファイルを分けると、最上位の関数の集め方が 2 か所に分かれる。修正担当は、cross-review がレビューの指摘を直させるために起動する AI である。修正担当への指示には、条件に合うときだけ足す項目がある。今ある項目 `requirements_copy` は、PR の差分に要求仕様書があるときだけ要求仕様書の扱いを指示に足す項目で、足すかどうかを `drive` が差分から決めている。この設計で足す README を読む項目も、同じ形で `drive` が決める。ただし、項目を足すのは、プロジェクトが `.ndf/review.json` の `copy_dup` で読み取り先を宣言したときだけである（決定 7）。
+分け方の理由: 置き場は決定 1、関数を 2 つに分けることは決定 2 による。`copy-dup-body` は、`copy-dup` と同じファイル `checks/copy_dup.py` に置く。`copy-dup` と同じく最上位の関数を集め、同じ `Finding` の形で返すためである。規則ごとにファイルを分けると、最上位の関数の集め方が 2 か所に分かれる。修正担当は、cross-review がレビューの指摘を直させるために起動する AI である。修正担当への指示には、条件に合うときだけ足す項目がある。今ある項目 `requirements_copy` は、PR の差分に要求仕様書があるときだけ要求仕様書の扱いを指示に足す項目で、足すかどうかを `drive` が差分から決めている。この設計で足す README を読む項目は、差分ではなく、プロジェクトが `.ndf/review.json` の `copy_dup` で読み取り先を宣言したかで `fixer` が決める（決定 7。差分で決めない理由は「修正担当への項目を足す条件」）。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -66,21 +66,16 @@ plugins/ndf/
 | `contracts/data/review-criteria.json` | 変更 | 修正担当に README を読ませる項目の文を持つ | 無し | 設定 | `document.copy_dup`（新設） |
 | `contracts/schemas/ndf-settings/review.schema.json`・`docs/contracts/ndf-settings.md` | 変更 | `.ndf/review.json` の新しいキー `copy_dup` の形と意味を決める | 無し | 設定・文書 | `copy_dup`（新設） |
 | `.ndf/review.json`（リポジトリの根） | 変更 | ai-plugins が、修正担当に読ませる README とその節の見出し、項目を足す差分のパスを宣言する（共通原則 C7 に当たる設定の変更） | 無し | 設定 | `copy_dup`（新設） |
-| `src/ndf/domains/crossreview/settings.py` | 変更 | 宣言の `copy_dup` を、PR が書き換えられない場所の設定からだけ読み、`ReviewSettings` に持たせる | `ndf.contracts.copy_dup_decl` | モジュール | `ReviewSettings.copy_dup`（新設）・`read_settings`（変更） |
-| `src/ndf/domains/crossreview/criteria_decide.py` | 変更 | 項目の文と、項目を足す条件を返す（宣言の型と検証は `ndf.contracts.copy_dup_decl` から読む） | `review-criteria.json`・`ndf.contracts.copy_dup_decl` | モジュール | `copy_dup_applies`・`fixer_copy_dup`（新設） |
+| `src/ndf/domains/crossreview/settings.py` | 変更 | `.ndf/review.json` を、リンクをたどらない 1 回の読み取りで読み、その中身から重点・上限・会話の保存・宣言の `copy_dup` をまとめて組み立てる。PR が書き換えられない場所の宣言だけを `ReviewSettings` に持たせる | `ndf.safe_read`・`criteria_decide` | モジュール | `read_trusted_ndf`・`ReviewSettings.copy_dup`（新設）・`read_settings`（変更） |
+| `src/ndf/domains/crossreview/criteria_decide.py` | 変更 | 宣言の型と検証、修正担当への項目の文を返す。形の誤りは今の `ReviewDeclInvalid` で返す | `review-criteria.json` | モジュール | `CopyDupDecl`・`copy_dup_of`・`fixer_copy_dup`（新設） |
 | `src/ndf/domains/crossreview/threads.py` | 変更 | スレッドの一覧の最初の応答から読んだ PR に、マージ先のブランチを足す | 無し | モジュール | `ReadPr.base`（新設）・`read_pr`（変更） |
-| `src/ndf/domains/crossreview/reviewed_pr.py` | 変更 | README を読むコミットの取得元・ブランチ・通信を確かめる。`--follow-base` で読んだ取得元を残す | `threads`・`git` | モジュール | `readme_source_ok`・`Based.source`（新設）・`check_base_source`・`synced_base`（変更） |
+| `src/ndf/domains/crossreview/reviewed_pr.py` | 変更 | 宣言がある起動で、マージ先を取得する直前に取得元と通信を確かめ、その取得で得たコミットと組にして残す。修正担当への項目を組むときに、取得元・マージ先・取得のコミットを照合する | `threads`・`git` | モジュール | `ReadmeOrigin`・`Based.readme_origin`・`readme_source_ok`（新設）・`check_base_source`・`synced_base`（変更） |
 | `src/ndf/adapters/git.py` | 変更 | URL を読んだ場で取得元（URL を持たない `RemoteSource`）を作り、通信の相手の検証が有効かを確かめる | 無し | モジュール | `RemoteSource`・`source_of_url`・`Git.remote_source`・`transport_verified`（新設）・`Git.remote_repo`（変更） |
-| `src/ndf/domains/crossreview/repo.py`・`src/ndf/domains/crossreview/cli.py`・`src/ndf/domains/crossreview/threads.py` | 変更 | リモートから対象を決めたときに読んだ取得元を、`RepoTarget` から、PR を読む `threads.Reader` へ渡す | `ndf.adapters.git` | モジュール | `RepoTarget.source`・`Reader.fetched_source`（新設）・`_from_remote`（変更） |
-| `src/ndf/domains/crossreview/drive.py` | 変更 | README の確かめに使う値を起動の始めに残し、差分と宣言から、修正担当に README を読む項目を足すかを決める（README は開かず、確かめもしない） | `criteria_decide`・`reviewed_pr` | モジュール | `_Run.readme_checked`・`_Run.readme_commit`・`_Run.base_source`・`_Run.prior_pr`・`_Run.fetched_source`・`_Run.copy_dup`（新設）・`_start`・`_drive_rounds`・`_prepare_round`（変更） |
-| `src/ndf/domains/crossreview/fixer.py` | 変更 | 条件に合うときだけ、項目を組む直前に取得元を 1 回確かめ、指示へ項目を足す | `criteria_decide`・`reviewed_pr` | モジュール | `FixRun.copy_dup`・`_readme_commit`（新設）・`_fix_prompt`（変更）。`FixRun` に `_Run` の確かめの値（`readme_checked`・`readme_commit`・`prior_pr`・`fetched_source`・`base_source`）を読み書きする項目を足す |
-| `agents/worker.md` | 変更 | worker に README を読む指示を渡す | 無し | 文書 | 「守る規則」（変更） |
-| `src/ndf/contracts/copy_dup_decl.py` | 新設 | `.ndf/review.json` の `copy_dup` の宣言の型と検証（`crossreview` と `records` が共に使う） | `ndf.contracts` | モジュール | `CopyDupDecl`・`copy_dup_of`（新設） |
-| `src/ndf/domains/records/cli.py` | 変更 | `records mvv current` の結果に、認めたブランチ・取得元・通信の 3 つを確かめたときだけ README 用のコミット ID・リポジトリ・マージ先と、検証した宣言の README のパス・節の見出し・対象のパス（`readme`）を足す。確かめられなければ `readme_withheld` を足す（worker が README を読むコミットと節） | `ndf.domains.records.mvv` | モジュール | `_mvv_current`（変更） |
-| `skills/development-workflow/references/project-mvv.md` | 変更 | 起動指示の MVV の欄の 1 行を、呼び出し元が組まず、`records mvv current` の結果の `outputs.mvv.line` をそのまま写すようにする（形は「MVV の欄の 1 行の形（`outputs.mvv.line`）」） | 無し | 文書 | 「承認済みの MVV を受け取る」（変更） |
-| `docs/contracts/commands.md`・`skills/development-workflow/references/conductor-entrypoints.md`・`skills/development-workflow/references/agent-layers.md` | 変更 | `records mvv current` の引数 `--readme` を契約に書き、conductor が supervisor の起動指示の MVV の欄を書くときだけ渡す | 無し | 文書 | `records mvv current` の行・conductor の MVV の行（変更） |
+| `src/ndf/domains/crossreview/drive.py` | 変更 | README の確かめに使う値を起動の始めに残す（README は開かず、確かめもしない） | `reviewed_pr` | モジュール | `_Run.readme_checked`・`_Run.readme_commit`・`_Run.prior_pr`・`_Run.readme_origin`（新設）・`_start`・`_drive_rounds`（変更） |
+| `src/ndf/domains/crossreview/fixer.py` | 変更 | 宣言があるときだけ、項目を組む直前に取得元の照合を 1 回行い、指示へ項目を足す | `criteria_decide`・`reviewed_pr` | モジュール | `_readme_commit`（新設）・`_fix_prompt`（変更）。`FixRun` に `_Run` の確かめの値（`readme_checked`・`readme_commit`・`prior_pr`・`readme_origin`）を読み書きする項目を足す |
+| `agents/worker.md` | 変更 | worker に、どのプロジェクトにも当てはまる指示だけを渡す（copy-dup の関数の指摘を、中身が同じ関数の改名で通さず、共通にできなければ `gate` で返す）。README は読ませない | 無し | 文書 | 「守る規則」（変更） |
 | `tests/test_safe_read.py` | 新設 | `safe_read` の 2 つの関数を縛る | `ndf.safe_read` | テスト | — |
-| `tests/checks/test_copy_dup.py`・`tests/checks/test_child_deps.py`・`tests/domains/crossreview/test_crossreview_criteria.py`・`tests/domains/release/test_release_record_unversioned.py`・`tests/domains/records/test_mvv_current.py` | 変更 | 新しい規則・輪の検出・指示の条件・共有の記録の壊れた UTF-8・`records mvv current` の `readme` を縛る | 各モジュール | テスト | — |
+| `tests/checks/test_copy_dup.py`・`tests/checks/test_child_deps.py`・`tests/domains/crossreview/test_crossreview_criteria.py`・`tests/domains/release/test_release_record_unversioned.py` | 変更 | 新しい規則・輪の検出・指示の条件・共有の記録の壊れた UTF-8 を縛る | 各モジュール | テスト | — |
 
 `contracts/worker_paths.py` は変えない（決定 5）。
 
@@ -253,13 +248,14 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `BODY_RULE` | `src/ndf/checks/copy_dup.py` | 新設 | `BODY_RULE = "copy-dup-body"` | 規則の名前（定数） |
 | `normalized_body` | `src/ndf/checks/copy_dup.py` | 新設 | `normalized_body(node: ast.FunctionDef \| ast.AsyncFunctionDef) -> str` | 決定 4 の正規化をした関数の構文木の文字列を返す。閾値は見ない（閾値の判定は `_shape`） |
-| `_shape` | `src/ndf/checks/copy_dup.py` | 新設 | `_shape(node: ast.FunctionDef \| ast.AsyncFunctionDef) -> tuple[int, tuple[Any, ...]]` | 絞り込みの段 2。docstring を外した本体の文を `ast.walk` で 1 回たどり、本体のノードの数と、正規化の前に候補を絞るための形（`async` かどうか・引数の種類ごとの数・本体のノードの型名の並び）を返す。名前を置き換えても形は変わらないので、正規化した文字列が同じ 2 本は必ず同じ形になる。段 1 を通った関数にだけ当てる |
-| `_outline` | `src/ndf/checks/copy_dup.py` | 新設 | `_outline(node: ast.FunctionDef \| ast.AsyncFunctionDef) -> tuple[Any, ...]` | 絞り込みの段 1。`async` かどうか・引数の種類ごとの数・docstring を外した本体の直下の文の型名の並びを返す。本体の中へは降りない。正規化した文字列が同じ 2 本は、必ず同じ外形になる |
+| `_shape` | `src/ndf/checks/copy_dup.py` | 新設 | `_shape(node: ast.FunctionDef \| ast.AsyncFunctionDef) -> tuple[int, tuple[Any, ...]]` | 絞り込みの段 2。下の「比べる範囲」の走査（`_compared`）で本体を 1 回たどり、本体のノードの数と、正規化の前に候補を絞るための形（`async` かどうか・引数の種類ごとの数・本体のノードの型名の並び）を返す。名前を置き換えても形は変わらないので、正規化した文字列が同じ 2 本は必ず同じ形になる。段 1 を通った関数にだけ当てる |
+| `_outline` | `src/ndf/checks/copy_dup.py` | 新設 | `_outline(node: ast.FunctionDef \| ast.AsyncFunctionDef) -> tuple[Any, ...]` | 絞り込みの段 1。`async` かどうか・引数の種類ごとの数・docstring を外した本体の直下の文の型名の並びを返す。本体の中へは降りない。直下の文の型名は、正規化で外す部分（内側の関数の注釈・docstring・デコレータ）を含まないので、比べる範囲と同じ値になる。正規化した文字列が同じ 2 本は、必ず同じ外形になる |
+| `_compared` | `src/ndf/checks/copy_dup.py` | 新設 | `_compared(node: ast.FunctionDef \| ast.AsyncFunctionDef) -> Iterator[str]` | 下の「比べる範囲」のノードを先頭から深さ優先でたどり、ノードの型名を 1 つずつ返す。`_shape` のノードの数と形、`min_body_nodes` の判定は、どれもこの走査から作る |
 | `_Renamer` | `src/ndf/checks/copy_dup.py` | 新設 | `class _Renamer(ast.NodeTransformer)` | 引数と局所名を、どの束縛を指すかで決まる記号へ置き換える |
 | `_key` | `src/ndf/checks/copy_dup.py` | 新設 | `_key(node: ast.AST) -> str` | 置き換えた後の構文木を、Python の版によらない文字列にする（`ast.dump` は使わない） |
 | `same_bodies` | `src/ndf/checks/copy_dup.py` | 新設 | `same_bodies(trees: Mapping[str, ast.Module], conf: Mapping[str, Any], kept: Mapping[tuple[str, str], tuple[int, str]]) -> list[Finding]` | 最上位の関数を、「`copy-dup-body` の費用と、正規化する関数の絞り込み」の 3 段で絞る。`_outline` の外形と `_shape` の形のそれぞれで、組が 2 つ以上のファイルと 2 種類以上の関数名にまたがるときだけ次の段へ進め、本体のノードの数が閾値以上の関数だけを正規化する。正規化した本体で組にし、2 つ以上のファイルにあり名前が 2 種類以上ある組の、元以外の関数ごとに 1 件の指摘を返す。`kept`（`verified_kept` の返り値）にある関数は、その正規化した文字列を使い、正規化し直さない |
 | `check_body` | `src/ndf/checks/copy_dup.py` | 新設 | `check_body(scope: Scope, rules: dict[str, Any]) -> list[Finding]` | 製品のコードの構文木を集め、`verified_kept` で `kept` を確かめてから、その返り値を渡して `same_bodies` を当てる（`run.RATCHETED` に登録する入口） |
-| `verified_kept` | `src/ndf/checks/copy_dup.py` | 新設 | `verified_kept(trees: Mapping[str, ast.Module], conf: Mapping[str, Any]) -> dict[tuple[str, str], tuple[int, str]]` | `copy_dup.kept` の各項目の関数が最上位にあり、本体が一致することを確かめ、（パス, 名前）→（項目の番号, 正規化した文字列）の表を返す。当たらなければ `CheckError`。`check`（`copy-dup`）と `check_body`（`copy-dup-body`）の両方が、例外を当てる前にそれぞれ呼ぶ。結果は規則の間で共有しないが、`copy-dup-body` の中では `same_bodies` に渡し、同じ関数を規則の中で 2 回正規化しない（理由は下の「`copy-dup-body` の費用と、正規化する関数の絞り込み」） |
+| `verified_kept` | `src/ndf/checks/copy_dup.py` | 新設 | `verified_kept(trees: Mapping[str, ast.Module], conf: Mapping[str, Any]) -> dict[tuple[str, str], tuple[int, str]]` | `copy_dup.kept` の各項目の関数が、そのファイルの最上位にちょうど 1 つずつあることを確かめる。`body` が `same` の項目は本体が一致することも確かめ、（パス, 名前）→（項目の番号, 正規化した文字列）の表を返す。`body` が `differs` の項目は本体を比べず、表の文字列を空にする。当たらなければ `CheckError`。`check`（`copy-dup`）と `check_body`（`copy-dup-body`）の両方が、例外を当てる前にそれぞれ呼ぶ。結果は規則の間で共有しないが、`copy-dup-body` の中では `same_bodies` に渡し、同じ関数を規則の中で 2 回正規化しない（理由は下の「`copy-dup-body` の費用と、正規化する関数の絞り込み」） |
 | `check` | `src/ndf/checks/copy_dup.py` | 変更 | 変えない | 名前ごとにファイルを数える前に `verified_kept` を呼び、返った表で同じ項目のファイルをまとめる（下の「`copy-dup` の数え方」） |
 | `RATCHETED` | `src/ndf/checks/run.py` | 変更 | `dict[str, Rule]` | `BODY_RULE: copy_dup.check_body` を足す |
 
@@ -304,11 +300,12 @@ plugins/ndf/
 
 | 項目 | 内容 |
 | --- | --- |
-| 形 | `[{"functions": [{"path": "<plugins/ndf/src/ndf/ からの相対のパス>", "name": "<最上位の関数の名前>"}, ...], "reason": "<共通にしない理由>"}]`。`functions` は 2 本以上。既定は空の list |
-| `copy-dup-body` の数え方 | すべての関数を比べて組を作った後、組の中で同じ項目に載った関数をまとめて 1 本と数え、件数を「まとめた後の本数 − 1」にする。まとめた関数は、（ファイル, 行）が最も前の 1 本で代表させる。代表には、ほかの関数と同じ決まりで指摘を出す（組の元なら出さず、元でなければ 1 件出す）。代表以外のまとめた関数には、指摘を出さない。項目に載っていない関数が同じ組にあれば、その関数の指摘は今までどおり出る |
-| `copy-dup` の数え方 | 例外は、登録した関数（パスと名前の組）だけに当てる。ファイルの単位では当てない。名前ごとにファイルを数えるときに、まず、`kept` に登録した関数のうち、集計中の名前と一致するものだけを取り出す。次に、取り出した関数のうち同じ項目に属するもののファイルを、まとめて 1 つと数える。まとめた後に 2 つ以上のファイルが残れば数える。本体のノードの数によらず当てる。たとえば、`a.py` と `b.py` の `load` を 1 項目に登録していても、同じ 2 ファイルに後から足した `save` の重複は、`save` が登録されていないので今までどおり数える |
-| 確かめ | `load_rules` が、各項目の形（`functions` が 2 本以上の list で、`path`・`name`・`reason` がどれも空でない文字列）を確かめる。違えば `CheckError`（`config_broken`）。同じパスと名前の組を 2 つ以上の項目に登録することはできず、`load_rules` が `config_broken` で止める。項目が重なるのを許すと、A・B を 1 項目、B・C を別の項目に載せたときに、項目を連結する実装が、同じ組として承認していない A と C までまとめてしまうためである。この決まりは `copy-dup` と `copy-dup-body` の両方に当たり、数え方では、関数が属する項目は常に 1 つである。項目の関数が見つからない、または項目の関数の本体が一致しない（本体が変わった）ときも、`verified_kept` が `CheckError` で止める。`verified_kept` は `copy-dup` と `copy-dup-body` の両方が、例外を当てる前に呼ぶ。結果は規則の間で共有しないので、通常の検査で両方の規則を当てると、項目の関数の確かめの正規化は規則ごとに 1 回ずつ、合わせて 2 回になる。既存の `run.py` は `--only copy-dup` のとき `check_body` を当てないので、確かめを `check_body` だけに置くと、`ndf check --only copy-dup` で無効になった例外が当たり、通常の CI で初めて `config_broken` になるためである。関数を消すか、改名するか、本体を変えた後に項目が残ると、理由を確かめていない関数を黙って数えなくなるためである。本体の一致は、組を作る集計とは別に、項目の関数どうしの `normalized_body` の文字列を直接比べて確かめる。そのため、本体のノードの数が `min_body_nodes` 未満で `copy-dup-body` の集計の対象にならない関数も、項目に載せて確かめられる。同名の短い関数の組は既存の `copy-dup` が指摘し、直し方の決まりはその組にも `kept` への登録を求めるので、閾値で登録を拒むと、手順どおりに登録しても CI を通せないためである |
-| 誰が確かめるか | 項目を足した PR のレビューが、理由と、呼び出し契約と副作用の違いを読んで確かめる。件数のラチェットは項目の数を縛らない |
+| 形 | `[{"functions": [{"path": "<plugins/ndf/src/ndf/ からの相対のパス>", "name": "<最上位の関数の名前>"}, ...], "body": "same" または "differs", "reason": "<共通にしない理由>"}]`。`functions` は 2 本以上。`body` は省略でき、既定は `same`（設計書の「処理の流れ」の表）。`differs` の項目は、すべての関数が同じ名前である。既定は空の list |
+| 関数の指し方 | （パス, 名前）は、そのファイルの最上位にある関数をちょうど 1 つ指す。Python では、同じファイルの最上位に同じ名前の関数を複数置ける（`typing.overload` の宣言と実装を並べる場合や、条件で定義し分ける場合）。そのときは、どの定義の本体を確かめ、どの定義の正規化した文字列を `same_bodies` に渡すかが決まらないので、`verified_kept` が `CheckError` で登録を拒む。項目に登録できるのは、同じ名前の最上位の関数を 1 つだけ持つファイルの関数である。そうした関数を残すときは、片方の名前を変えるか、ファイルを分けてから登録する |
+| `copy-dup-body` の数え方 | `body` が `same` の項目だけを当てる。`differs` の項目は当てない（本体が違うので、項目の関数どうしは同じ組にならない）。すべての関数を比べて組を作った後、組の中で同じ項目に載った関数をまとめて 1 本と数え、件数を「まとめた後の本数 − 1」にする。まとめた関数は、（ファイル, 行）が最も前の 1 本で代表させる。代表には、ほかの関数と同じ決まりで指摘を出す（組の元なら出さず、元でなければ 1 件出す）。代表以外のまとめた関数には、指摘を出さない。項目に載っていない関数が同じ組にあれば、その関数の指摘は今までどおり出る |
+| `copy-dup` の数え方 | `body` が `same` と `differs` のどちらの項目も当てる。例外は、登録した関数（パスと名前の組）だけに当てる。ファイルの単位では当てない。名前ごとにファイルを数えるときに、まず、`kept` に登録した関数のうち、集計中の名前と一致するものだけを取り出す。次に、取り出した関数のうち同じ項目に属するもののファイルを、まとめて 1 つと数える。まとめた後に 2 つ以上のファイルが残れば数える。本体のノードの数によらず当てる。たとえば、`a.py` と `b.py` の `load` を 1 項目に登録していても、同じ 2 ファイルに後から足した `save` の重複は、`save` が登録されていないので今までどおり数える |
+| 確かめ | `load_rules` が、各項目の形（`functions` が 2 本以上の list で、`path`・`name`・`reason` がどれも空でない文字列）を確かめる。違えば `CheckError`（`config_broken`）。同じパスと名前の組を 2 つ以上の項目に登録することはできず、`load_rules` が `config_broken` で止める。項目が重なるのを許すと、A・B を 1 項目、B・C を別の項目に載せたときに、項目を連結する実装が、同じ組として承認していない A と C までまとめてしまうためである。この決まりは `copy-dup` と `copy-dup-body` の両方に当たり、数え方では、関数が属する項目は常に 1 つである。項目の関数が見つからない、項目の（パス, 名前）に当たる最上位の関数が 2 つ以上ある、または `body` が `same` の項目の関数の本体が一致しない（本体が変わった）ときも、`verified_kept` が `CheckError` で止める。`body` が `differs` の項目は、関数がそれぞれ 1 つだけあることだけを確かめ、本体は比べない。`body` の値が `same`・`differs` のどちらでもないとき、`differs` の項目の関数の名前がそろっていないときは、`load_rules` が `CheckError` で止める。`verified_kept` は `copy-dup` と `copy-dup-body` の両方が、例外を当てる前に呼ぶ。結果は規則の間で共有しないので、通常の検査で両方の規則を当てると、項目の関数の確かめの正規化は規則ごとに 1 回ずつ、合わせて 2 回になる。既存の `run.py` は `--only copy-dup` のとき `check_body` を当てないので、確かめを `check_body` だけに置くと、`ndf check --only copy-dup` で無効になった例外が当たり、通常の CI で初めて `config_broken` になるためである。関数を消すか、改名するか、本体を変えた後に項目が残ると、理由を確かめていない関数を黙って数えなくなるためである。本体の一致は、組を作る集計とは別に、項目の関数どうしの `normalized_body` の文字列を直接比べて確かめる。そのため、本体のノードの数が `min_body_nodes` 未満で `copy-dup-body` の集計の対象にならない関数も、項目に載せて確かめられる。同名の短い関数の組は既存の `copy-dup` が指摘し、直し方の決まりはその組にも `kept` への登録を求めるので、閾値で登録を拒むと、手順どおりに登録しても CI を通せないためである |
+| 誰が確かめるか | 項目を足した PR のレビューが、理由と、呼び出し契約と副作用の違いを読んで確かめる。`differs` の項目は本体の変化を検査が見張らないので、各関数が共通の関数を呼ぶラッパーであることと、外から呼ばれる名前を残す理由も、レビューが読んで確かめる。件数のラチェットは項目の数を縛らない |
 
 既存の組と新しい組で扱いを変えない。基準の内に既にある組も、残すと決めたら同じく載せてよい（載せると件数が減るので、`ndf check --write-spec` で基準を下げる）。
 
@@ -326,7 +323,7 @@ plugins/ndf/
 
 ##### 測ったもの
 
-2026-12-10 に、このブランチの `plugins/ndf/src/ndf/` で測った（741 ファイル、最上位の関数 12,016 本、Python 3.14.4、8 コア）。本体のノードの数は、この設計の定義（docstring を外した後の本体の文を `ast.walk` で数える。引数・デコレータ・型注釈は数えない）で数えた。時間はマシンの負荷で揺れるので、同じ処理の量を表すノードの数も載せる。
+2026-12-10 に、このブランチの `plugins/ndf/src/ndf/` で測った（741 ファイル、最上位の関数 12,016 本、Python 3.14.4、8 コア）。本体のノードの数は、前の版の設計の定義（docstring を外した後の本体の文を `ast.walk` で数える。最上位の関数の引数・デコレータ・型注釈は数えない）で数えた。下の「比べる範囲と検出の範囲」の定義との差は、内側の関数の注釈・docstring・デコレータの分だけである。時間はマシンの負荷で揺れるので、同じ処理の量を表すノードの数も載せる。
 
 | 測ったもの | 値 | 測り方 |
 | --- | --- | --- |
@@ -351,9 +348,25 @@ plugins/ndf/
 | 変更したファイルの関数だけを正規化する | 変更の量による | 既存の関数を正規化しないと、新しいコピーの元を見つけられない。件数のラチェットは全体の件数を数えるので、全体を数えない案では基準と比べられない | 採らない |
 | 正規化した文字列を、ファイルの内容ごとにディスクへ置いて使い回す | 2 回目以降は、変わったファイルの分だけ | 同じ | 採らない。正本の外に写した値を足すことになる（Value 8）。絞り込みの後に残る処理の大半は段 1 と段 2 の走査で、文字列を置いても減らない |
 
-##### 検出の範囲
+##### 比べる範囲と検出の範囲
 
-正規化は名前を記号に置き換え、docstring・型注釈・デコレータを外すだけで、本体のノードの型と並びを変えない。外形（段 1）と形（段 2）も、同じく docstring を外した本体と、名前を含まない値（`async` かどうか・引数の種類ごとの数・ノードの型名）だけから作る。そのため、正規化した文字列が同じ 2 本の関数は、外形も形も同じになる。外形か形の違う関数どうしを正規化しないことで、取りこぼす組は無い。外形と形は候補を絞るだけで、組は正規化した文字列で作るので、外形や形が偶然同じでも件数は変わらない。docstring だけの本体（正規化では `pass` を置く）は、本体のノードの数が閾値に届かないので、段 2 で外れる。
+閾値の判定・外形・形・正規化は、どれも同じ「比べる範囲」から作る。比べる範囲は、関数の本体から、正規化で外す部分を除いたものである。
+
+| 部分 | 比べる範囲に入るか |
+| --- | --- |
+| 最上位の関数自身の名前・デコレータ・引数と返り値の型注釈・`type_comment` | 入らない（本体の外にあり、本体の走査には元から入らない） |
+| 最上位の関数の本体の先頭の docstring | 入らない |
+| 本体の中の内側の関数（`def`・`async def`）のデコレータ・引数の型注釈・返り値の型注釈・`type_comment` | 入らない。どれも内側の関数のノードの子なので、本体を `ast.walk` でそのまま走査すると入ってしまう。走査の中で、内側の関数のノードに着いたら、これらの子へは降りない |
+| 内側の関数の本体の先頭の docstring | 入らない。外した後の本体が空なら、正規化と同じく `Pass` が 1 つあるものとして数える |
+| 内側の関数の名前・引数の並び・既定値・本体 | 入る（名前は正規化で記号になるが、ノードとしては残る） |
+| `lambda`・内包表記・内側の `class` の全体（`class` のデコレータ・基底クラス・docstring を含む） | 入る。正規化でも外さない |
+| 本体の中の変数の注釈（`x: int = 1` の `int`） | 入る。正規化でも外さない（決定 4 で外すのは関数の引数と返り値の型注釈だけ） |
+
+これまでの版の設計は、閾値と形を「docstring を外した本体を `ast.walk` で数える」と定めていた。この定め方では、内側の関数の引数に `: int` を書いたコピーと書かないコピーで、ノードの数と形が変わる（2026-12-10 に手元の Python で、`def f():` の本体に `def g(a: int): return a` を置いた関数は 8 ノード、`def g(a): return a` を置いた関数は 6 ノードになった）。正規化はこの注釈を外すので同じ文字列になるはずの 2 本が、形の段で別の組に分かれ、正規化まで残らない。そこで、`_compared` が上の表の範囲だけをたどり、閾値・外形・形をそこから作る。
+
+正規化は、比べる範囲の名前を記号に置き換えるだけで、比べる範囲のノードの型と並びを変えない。外形（段 1）と形（段 2）も、比べる範囲と、名前を含まない値（`async` かどうか・引数の種類ごとの数・ノードの型名）だけから作る。そのため、正規化した文字列が同じ 2 本の関数は、外形も形も同じになり、閾値の判定も同じになる。外形か形の違う関数どうしを正規化しないことで、取りこぼす組は無い。外形と形は候補を絞るだけで、組は正規化した文字列で作るので、外形や形が偶然同じでも件数は変わらない。docstring だけの本体（正規化では `pass` を置く）は、本体のノードの数が閾値に届かないので、段 2 で外れる。
+
+上の「測ったもの」の値は、前の版の定め方（内側の関数の注釈・docstring・デコレータも数える）で測った。比べる範囲から外す部分は内側の関数の一部だけなので、本体のノードの数は測った値以下になる。閾値の初期値と最初の基準の値は、実装でこの範囲で数え直して決める（Task 6）。
 
 ##### `kept` の確かめの正規化
 
@@ -376,8 +389,8 @@ plugins/ndf/
 | 対象 | 正規化の後 |
 | --- | --- |
 | 関数の名前 | 空の文字列にする |
-| デコレータ・返り値の型注釈・引数の型注釈・`type_comment` | 外す |
-| 本体の先頭の docstring | 外す。外した後の本体が空なら `pass` を置く |
+| デコレータ・返り値の型注釈・引数の型注釈・`type_comment` | 外す。最上位の関数だけでなく、本体の中の内側の関数（`def`・`async def`）のものも外す（範囲は上の「比べる範囲と検出の範囲」） |
+| 本体の先頭の docstring | 外す。外した後の本体が空なら `pass` を置く。内側の関数の本体の先頭の docstring も同じ |
 | 引数（位置専用・通常・`*args`・キーワード専用・`**kwargs` の順） | 束縛を持つスコープと、宣言上の位置で決まる記号にする |
 | 本体で最初に束縛した局所名 | 束縛を持つスコープと、束縛した順で決まる記号にする。引数とは別の並びにする |
 | 内側の `def`・`lambda`・内包表記 | 内側のスコープとして、上の 2 行を入れ子に当てる。外側の名前を参照すれば外側の記号を使う。どの部分を内側で解決するかは、下の「部分ごとのスコープ」の表に従う |
@@ -475,8 +488,8 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `check_body` | 構文を解けないファイル | 壊れた `.py` | `run.unparsable`（今の検査） | このファイルを数えない。違反は今の規則が出す | 今の `ndf check` の出力のまま | 無し |
-| `load_rules` | 設定が無い・値が不正 | `rules.json` の `copy_dup.min_body_nodes` が無い、または 1 以上の整数でない（真偽値も不正とする）。`copy_dup.kept` が list でない、項目の `path`・`name`・`reason` のどれかが空でない文字列でない、または同じパスと名前の組が 2 つ以上の項目にある | `model.load_rules` で、今の最上位のキーの確かめの後 | `CheckError` を送出して止める。`KeyError` に任せない。`run.main` は `KeyError` を捕まえず、traceback が利用者に出るためである | `ndf check` が `config_broken` の結果 JSON を出す（今の `load_rules` の失敗と同じ） | `rules.json` を直して再実行する |
-| `verified_kept` | 残す関数の項目に当たる関数が無い、または項目の関数の本体が一致しない | `copy_dup.kept` の（パス, 名前）の最上位の関数を消したか改名した、または項目の関数の一方の本体を変えた（`min_body_nodes` 未満の関数も同じく比べる） | `check`（`copy-dup`）と `check_body`（`copy-dup-body`）が構文木を集めた後に呼ぶ。`--only` でどちらか一方だけを選んでも確かめる | `CheckError` を送出して止める | `ndf check` が `config_broken` と、当たらない項目を出す | 項目を消すか直して再実行する |
+| `load_rules` | 設定が無い・値が不正 | `rules.json` の `copy_dup.min_body_nodes` が無い、または 1 以上の整数でない（真偽値も不正とする）。`copy_dup.kept` が list でない、項目の `path`・`name`・`reason` のどれかが空でない文字列でない、同じパスと名前の組が 2 つ以上の項目にある、`body` が `same`・`differs` のどちらでもない、または `differs` の項目の関数の名前がそろっていない | `model.load_rules` で、今の最上位のキーの確かめの後 | `CheckError` を送出して止める。`KeyError` に任せない。`run.main` は `KeyError` を捕まえず、traceback が利用者に出るためである | `ndf check` が `config_broken` の結果 JSON を出す（今の `load_rules` の失敗と同じ） | `rules.json` を直して再実行する |
+| `verified_kept` | 残す関数の項目に当たる関数が無いか 2 つ以上ある、または `same` の項目の関数の本体が一致しない | `copy_dup.kept` の（パス, 名前）の最上位の関数を消したか改名した、同じファイルの最上位に同じ名前の関数を足した（`typing.overload` など）、または `same` の項目の関数の一方の本体を変えた（`min_body_nodes` 未満の関数も同じく比べる） | `check`（`copy-dup`）と `check_body`（`copy-dup-body`）が構文木を集めた後に呼ぶ。`--only` でどちらか一方だけを選んでも確かめる | `CheckError` を送出して止める | `ndf check` が `config_broken` と、当たらない項目を出す | 項目を消すか直して再実行する |
 | `run` のラチェット | 件数が 1 件以上で基準の行が無い | `ratchet.json` に `copy-dup-body` の行を足していない | 今のラチェットの処理 | 止める（`config_broken`。`checks/README.md` の今の決まり） | `ndf check` が `config_broken` を返す | 実装の PR で行を足して再実行する |
 
 ### 内部のデータと定数
@@ -488,7 +501,7 @@ plugins/ndf/
 | `rules.copy-dup-body` | 設定値 | `src/ndf/checks/ratchet.json` | 実装で測った件数（決定 3） |
 | `rules.copy-dup` の `max` | 設定値 | `src/ndf/checks/ratchet.json` | 寄せて減った分だけ `ndf check --write-spec` で下げる |
 
-本体のノードの数は、docstring を外した後の本体の文について、`ast.walk` が返すノードを数える。引数・デコレータ・型注釈は数えない。比べる対象を本体の大きさで決めるのが決定 4 の閾値の意図だからである。`ast.walk` は `None` と空の list のフィールドから何も返さないので、3.12 で増えた `type_params` の空の list は数に入らず、閾値の判定は版によらない。
+本体のノードの数は、「比べる範囲と検出の範囲」の範囲を `_compared` でたどって数える。最上位の関数の引数・デコレータ・型注釈と、内側の関数の注釈・docstring・デコレータは数えない。比べる対象を、正規化で比べる本体の大きさで決めるのが決定 4 の閾値の意図だからである。`_compared` は `ast.walk` と同じく `None` と空の list のフィールドから何も返さないので、3.12 で増えた `type_params` の空の list は数に入らず、閾値の判定は版によらない。
 
 ### 既存の部品の再利用
 
@@ -507,11 +520,11 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `normalized_body` | 名前・局所変数名・docstring・型注釈・デコレータだけが違う 2 つの関数で同じ文字列。引数の名前を付け替えただけの組（`a - b` と `x - y`）で同じ | 閾値は見ないので、本体のノードの数が 1 つの関数にも文字列を返す | 引数を逆の順で使う組（`a - b` と `b - a`）・呼ぶ先の違う組・`async` の違う組で違う文字列。内包表記の中の `:=` と、内側の関数から外側の名前を参照する組が、名前を付け替えても同じ。外側の局所名を、内側の `nonlocal` 宣言と参照と一緒に改名した組が同じ。外側と内側で同じ名前を使う既定値（`def g(a=a)` の既定値は外側の `a`）と、名前を付け替えた組（`def g(y=x)`）が同じ。外側と内側で同じ名前を使う内包表記（`[x for x in x]` の反復対象は外側の `x`）と、名前を付け替えた組（`[z for z in y]`）が同じ。`class` の本体の内包表記で、反復対象と要素に同じ名前 `x` が現れる組（クラスの属性 `x` と関数の引数 `x` があり、`[x for _ in range(x)]` の反復対象はクラスの属性、要素は関数の引数）と、関数の引数だけを `a` に付け替えた組（`[a for _ in range(x)]`）が同じ。同じ形で要素がモジュールの変数を参照する組（クラスの属性 `y` があり、要素がモジュールの変数 `y` の組と、クラスの属性 `z` があり、要素がモジュールの変数 `z` の組）は違う文字列。`class` の本体で、`ys = [i for i in range(x)]` の後に初めて `x = 1` を書く組と、同じ形で `x` を `z` に付け替えた組は違う文字列（反復対象はモジュールの名前なので置き換えない）。反復対象の前に `x = 1` を直下で書く組と、`x` を `z` に付け替えた組も違う文字列（クラスの属性名を残す）。反復対象の前に値を伴わない `x: int` だけを書く組と、付け替えた組は違う文字列。反復対象の前に `if c: x = 1` と条件の中でだけ書く組と、付け替えた組は違う文字列。公開する属性名だけが違うクラス（`class C: size = 1` と `class C: length = 1`）を返す組は違う文字列。メソッドの引数と局所名だけを付け替えた組は同じ文字列。内側の関数が外側の第 1 引数を読む組（`def f(a): def g(b): return a`）と、内側の第 1 引数を読む組（`def f(a): def g(b): return b`）は違う文字列。`import m as x` と `import m as y`（どちらも局所名を本体で使う）は同じ文字列。`import m` を書いて `m.f()` を呼ぶ組と、`import m as x` を書いて `x.f()` を呼ぶ組も同じ文字列。`import m` と `import n` は違う文字列。`import a.b` を書いて `a.b.c()` を呼ぶ組どうしは同じ文字列で、`import a.b as x` を書いて `x.c()` を呼ぶ組とは違う文字列。`from m import f as g` と `from m import f as h` は同じ文字列で、`from m import f` を書いて `f()` を呼ぶ組とも同じ文字列。`class` の本体の `import json as codec` と `import json as parser` を持つクラスを返す組は違う文字列。外側の関数の局所名 `x` があり、`class` の本体で `global x` を宣言して `x` を読む組と、外側の局所名だけを `z` に改名した組は同じ文字列で、`global` の名前を `y` に変えた組とは違う文字列。外側の関数の局所名 `x` を、`class` の本体の `nonlocal x` と `x = 1` と一緒に `z` に改名した組は同じ文字列（`x` はクラスの属性にならない）。外側の関数の局所名 `x` を持ち、`class C:` の本体で `x = 1`、その中の `class D:` の本体で `y = x` を書く組と、外側の関数の局所名だけを `z` に改名し `y = z` とした組は同じ文字列（`C` の属性 `x` は残る）。`class C:` の本体で `x = 1` を書き、その中の `class D(x):` を書く組と、`C` の属性と基底クラスを `z` に改名した組は違う文字列（基底クラスは `C` の本体の属性 `x` を読む）。関数 `f` の局所名 `x`、その中の関数 `g` の `global x`、`g` の中の `class C:` の本体の `y = x` を持つ組と、`f` の局所名 `x` だけを `z` に改名した組は同じ文字列で、`g` の `global` と `y = x` の名前を `w` に変えた組とは違う文字列（`y = x` はモジュールの `x` を読む）。`class` の代わりに `g` の中の関数 `h` が `return x` を書く組も同じ結果になる |
 | `_outline` | この表の `normalized_body` の行で「同じ文字列」になる組は、どれも同じ外形を返す（外形で絞って取りこぼさない）。docstring の有無だけが違う 2 本は同じ外形 | 本体の直下の文の数が同じでも、型が違う組（`return` と `if`）は違う外形 | `async` の違う組・キーワード専用の引数の数が違う組は違う外形 |
-| `_shape` | この表の `normalized_body` の行で「同じ文字列」になる組は、どれも同じ形を返す（形で絞って取りこぼさない）。名前だけが違う 2 本は同じ形 | 本体のノードの数が閾値ちょうどの関数は数えた数が閾値と等しく、docstring だけを足しても数は変わらない | 本体のノードの型が 1 つ違う組（`a - b` と `a + b`、`a - b` と `a - b.c`）は違う形 |
+| `_shape` | この表の `normalized_body` の行で「同じ文字列」になる組は、どれも同じ形を返す（形で絞って取りこぼさない）。名前だけが違う 2 本は同じ形。内側の関数の引数の型注釈・返り値の型注釈・docstring・デコレータだけが違う 2 本は、同じノードの数と同じ形 | 本体のノードの数が閾値ちょうどの関数は数えた数が閾値と等しく、docstring だけを足しても数は変わらない | 本体のノードの型が 1 つ違う組（`a - b` と `a + b`、`a - b` と `a - b.c`）は違う形 |
 | `_key` | 同じソースの関数を正規化した木と、その木の各関数とクラスに `type_params=[]` を足した写し（3.12 以降の形を同じプロセスで作る）で、同じ文字列。`kind=None` の `Constant` と、そのフィールドを持たない写しで同じ文字列 | 空でない list のフィールドは省かない | — |
-| `same_bodies` | 同じ本体で名前の違う 2 つの関数を別のファイルに置くと 1 件。外形の組が 1 つのファイルだけか 1 種類の関数名だけの関数には `_shape` を呼ばず、形の組が同じ条件の関数には `normalized_body` を呼ばない（差し替えて呼ばれた関数を数える）。外形の段を省いて全関数に `_shape` を当てた場合と、同じ指摘を返す。`kept` に渡した関数には `normalized_body` を呼ばず、渡した文字列で組を作る | 同名の 3 本のうち 1 本を改名すると 2 件。名前の分かれた既存の組へ別の名前のコピーを足すと 1 件増える | 本体の違う同名の組は 0 件。同じファイルの中だけの組は 0 件。同じ本体で名前も同じ組は 0 件（`copy-dup` が数える）。2 本の組を両方 `copy_dup.kept` の 1 項目に載せると 0 件。その組の片方と同じ本体を、別のファイルへ別の名前でコピーすると 1 件である。指摘の付く先は、新旧のファイルの並びで決まる（「共通にせず残す関数」の数え方の表）。新しいファイルが（ファイル, 行）の順で載せた組より後ろなら、指摘は新しい関数に付き、文と `related` は載せた組の代表を指す。新しいファイルが前なら、新しい関数が組の元になり、指摘は載せた組の代表に付き、文と `related` は新しい関数を指す。テストは両方の並びのファイル名を明示して置く。組の 2 本のうち 1 本だけを載せた項目（`functions` が 1 本）は、`load_rules` が `CheckError`。組の 1 本と、本体の違う組の外の関数を 1 項目に載せると、`check_body` が `CheckError`（「共通にせず残す関数」の「確かめ」） |
-| `copy_dup.check`（`copy-dup`） | 既存のテストが通る | — | 同名の関数を持つ 2 つのファイルを 1 項目に載せると 0 件。同じ名前の関数を 3 つ目のファイルへ足すと 1 件。項目の関数の一方の本体を変えると、`ndf check --only copy-dup` の入口を同じプロセスで呼んだ結果が `config_broken` になる（`check_body` を当てない経路でも、本体の変わった組を例外にしない） |
-| `check_body` | `ndf check` の入口を同じプロセスで呼び、基準の行を持つ `ratchet.json` の下でコピーを足すと、`copy-dup-body` が基準を超えて失敗する（テスト設計の 7） | 辞書順で既存のファイルより前に来る新しいファイルへコピーを足し、変更したファイルをその新しいファイルだけにすると、結果に基準超過の要約に加えて、そのコピーの組の `copy-dup-body` の指摘が 1 件残り、その文に新しいファイルの関数がある。同じ木に、変更したファイルと関係しない既存の組（どちらの関数も変更していないファイルにある）も置き、その組の指摘は残らない | 件数が基準より少ないと、基準を下げてコミットするよう求めて失敗する（今の `ratchet._verdict`）。`ndf check --write-spec` で基準を下げた後は、件数が基準と一致して通る（テスト設計の 12）。`rules.json` から `copy_dup.min_body_nodes` を外すか 0・真偽値・文字列にすると、入口が traceback でなく `config_broken` の結果 JSON を返す。`copy_dup.kept` の項目の `reason` が空・項目に当たる関数が無いと、同じく `config_broken` |
+| `same_bodies` | 同じ本体で名前の違う 2 つの関数を別のファイルに置くと 1 件。本体の中に内側の関数を持ち、内側の関数の引数の `: int`・返り値の注釈・docstring・デコレータだけが違う 2 本を、名前を変えて別のファイルに置くと、比べる範囲のノードの数が `min_body_nodes` 以上なら 1 件（外形と形の段で外れず、正規化まで残る。生の `ast.walk` で形を作る実装では 0 件になり落ちる）。外形の組が 1 つのファイルだけか 1 種類の関数名だけの関数には `_shape` を呼ばず、形の組が同じ条件の関数には `normalized_body` を呼ばない（差し替えて呼ばれた関数を数える）。外形の段を省いて全関数に `_shape` を当てた場合と、同じ指摘を返す。`kept` に渡した関数には `normalized_body` を呼ばず、渡した文字列で組を作る | 同名の 3 本のうち 1 本を改名すると 2 件。名前の分かれた既存の組へ別の名前のコピーを足すと 1 件増える | 本体の違う同名の組は 0 件。同じファイルの中だけの組は 0 件。同じ本体で名前も同じ組は 0 件（`copy-dup` が数える）。2 本の組を両方 `copy_dup.kept` の 1 項目に載せると 0 件。その組の片方と同じ本体を、別のファイルへ別の名前でコピーすると 1 件である。指摘の付く先は、新旧のファイルの並びで決まる（「共通にせず残す関数」の数え方の表）。新しいファイルが（ファイル, 行）の順で載せた組より後ろなら、指摘は新しい関数に付き、文と `related` は載せた組の代表を指す。新しいファイルが前なら、新しい関数が組の元になり、指摘は載せた組の代表に付き、文と `related` は新しい関数を指す。テストは両方の並びのファイル名を明示して置く。組の 2 本のうち 1 本だけを載せた項目（`functions` が 1 本）は、`load_rules` が `CheckError`。組の 1 本と、本体の違う組の外の関数を 1 項目に載せると、`check_body` が `CheckError`（「共通にせず残す関数」の「確かめ」）。同じファイルの最上位に同じ名前の関数を 2 つ置き（`typing.overload` の宣言と実装の形）、その（パス, 名前）を項目に載せると、`check_body` も `--only copy-dup` の入口も `CheckError`。`body` が `differs` の項目は `same_bodies` の数え方に当てない |
+| `copy_dup.check`（`copy-dup`） | 既存のテストが通る。`a.py` と `b.py` に、本体の違う同名のラッパー `load`（それぞれ違う引数で共通の関数を呼ぶ）を置き、`body` を `differs` にした項目に載せると、`copy-dup` は 0 件で `config_broken` にもならない | — | `differs` の項目で、関数の名前がそろっていないと `load_rules` が `CheckError`。`differs` の項目の関数の一方を消すと `CheckError`。同名の関数を持つ 2 つのファイルを 1 項目に載せると 0 件。同じ名前の関数を 3 つ目のファイルへ足すと 1 件。項目の関数の一方の本体を変えると、`ndf check --only copy-dup` の入口を同じプロセスで呼んだ結果が `config_broken` になる（`check_body` を当てない経路でも、本体の変わった組を例外にしない） |
+| `check_body` | `ndf check` の入口を同じプロセスで呼び、基準の行を持つ `ratchet.json` の下でコピーを足すと、`copy-dup-body` が基準を超えて失敗する（テスト設計の 7）。本体が違う同名の関数の組を置いた木で、改名の前は `copy-dup` の関数の指摘が 1 件で入口が通り、片方を改名した後は基準を下げる前に失敗し、`--write-spec` で基準を下げた後は `copy-dup` と `copy-dup-body` の両方が基準と一致して通る（テスト設計の 8。受け入れ条件 8 の「改名した差分が既存の `copy-dup` で落ちない」を、`kept` の集計を入れた後の名前の集計で確かめる） | 辞書順で既存のファイルより前に来る新しいファイルへコピーを足し、変更したファイルをその新しいファイルだけにすると、結果に基準超過の要約に加えて、そのコピーの組の `copy-dup-body` の指摘が 1 件残り、その文に新しいファイルの関数がある。同じ木に、変更したファイルと関係しない既存の組（どちらの関数も変更していないファイルにある）も置き、その組の指摘は残らない | 件数が基準より少ないと、基準を下げてコミットするよう求めて失敗する（今の `ratchet._verdict`）。`ndf check --write-spec` で基準を下げた後は、件数が基準と一致して通る（テスト設計の 12）。`rules.json` から `copy_dup.min_body_nodes` を外すか 0・真偽値・文字列にすると、入口が traceback でなく `config_broken` の結果 JSON を返す。`copy_dup.kept` の項目の `reason` が空・項目に当たる関数が無いと、同じく `config_broken` |
 
 `check_body` の入口のテストは、`run.main` を同じプロセスで呼び、子のプロセスを 1 回も起動しない。変更したファイルによる絞り込みを確かめるので、`--only` は渡さない。`--only copy-dup-body` を渡すと、`run._parts` が `ratcheted` に `listed=True` を渡し、`ratcheted` は `_changed_paths` を呼ばずにすべての指摘を残す。そのため、`related` の条件を実装し忘れても、テストが通ってしまう。
 
@@ -561,121 +574,59 @@ plugins/ndf/
 | --- | --- | --- |
 | `check` | 今の表で、`ndf.safe_read` を読む 17 ファイルと X0 の行に違反が出ない（受け入れ条件 1 のうち、実際にある import の確かめ。import の無い子も含めて、`packages` を持つすべての子の `needs` の閉包に `ndf.safe_read` の所属先が入ることは、`test_safe_read.py` で `child_deps.load_children`・`closure`・`owner` を実際の表に当てて確かめる。所属先の子自身は自分で読めるものとして通し、ほかの子は追補の `needs` を含めない各子自身の `closure` で確かめる。追補を含める `_reach` では、子自身の `needs` から X0 を外しても追補の経路で通ってしまう） | どのモジュールも持たず、子の表の `tables`（データの表ごとに、その表へ書く子を並べた欄）にも載らない子を 2 つ置き、互いを `needs` に挙げて循環させると、`CheckError` で止まる（テスト設計の「10（輪）」）。`ndf.safe_read` を X0 の `packages` に足さないと、オーナーの無いモジュールとして指摘が出る |
 
-## 直し方の決まりと、worker・修正担当への読む指示
+## 直し方の決まりと、worker・修正担当への指示
 
 満たす決定: 決定 6・7、受け入れ条件 9・10・11
 
-分け方の理由: 決まりの本文は `checks/README.md` にだけ書く（決定 7）。`children.json` の `summary` には、実装の PR の中で行ってよい子の表の変更（決定 6 の条件を満たす `needs` の追加）の要点だけを足す。worker（1 つの作業を受けて実行するエージェント）と修正担当は別のエージェントで、読む指示の置き方が違う。NDF では、計画を進める AI（conductor）が工程ごとの担当（supervisor）を起動し、supervisor が worker を起動する。起動するときの指示文（起動指示）には、承認済みの MVV（リポジトリの使命・目指す姿・大事にする価値を書いた宣言）の版を示す欄（MVV の欄）がある。
+分け方の理由: 決まりの本文は `checks/README.md` にだけ書く（決定 7）。`children.json` の `summary` には、実装の PR の中で行ってよい子の表の変更（決定 6 の条件を満たす `needs` の追加）の要点だけを足す。worker（1 つの作業を受けて実行するエージェント）と修正担当は別のエージェントで、指示の置き方が違う。worker には定義の文だけを置き、README は読ませない。修正担当には、宣言したプロジェクトでだけ、README を読む項目を指示に足す。
 
-#### worker への読む指示
+#### worker への指示
 
-worker には、定義 `agents/worker.md` の守る規則に、起動指示の MVV の欄から README の行を受け取って読む指示を置く（文は設計書の決定 7 の 1）。worker.md には README のパス・見出し・対象のパスを書かない。配布する定義に ai-plugins の値を固定すると、別の README を宣言した利用者の worker が宣言に従えないためである。README の行は、修正担当と同じく、検証した `copy_dup` の宣言から作る。行には、コミット・リポジトリ・ブランチに加えて、README のパス（`readme`）・節の見出し（`section`）・対象のパス（`code`）が入る。worker が README を読むのは、`copy-dup`・`copy-dup-body` の指摘を直すために、対象のパス（行の `code`）の下のファイルを変更する場合だけで、その場合は、指摘の表示位置にかかわらず、変更の前に README の節を読む。指摘の位置だけでは決めない。`copy-dup` は複数のファイルを 1 つの指摘にまとめ、辞書順で先頭のファイルを指摘の位置にするので、位置が対象の外でも、共通化で対象の中のファイルを変えることがあるためである。対象のパスの下かどうかは、変更するファイルのリポジトリの根からの相対のパスが `code` で始まるかで決める（`code` は `/` で終わる。下の「関数の仕様」の `CopyDupDecl`）。この条件は、下の異常系の表の「worker の `git show`」の行と、MVV の欄が「README 未確認」の場合の保留にも同じく当てる。MVV の欄に README の行も「README 未確認」も無い呼び出し（宣言の無いプロジェクトと、認めたブランチと違うブランチの呼び出し）では、README を読まずに今までどおり直す。worker も、作業ツリーの README は手順に使わない。作業ツリーには、ほかの人が作った PR の変更が入っていることがあるためである。worker は、README の行のコミット ID とパスで `git --no-replace-objects show '<コミット>:<パス>'` を打ち、その出力を、下の「読ませる README の版と、読む時点」と同じ `awk` に行の見出しを渡して節に絞って読む。短い参照名（`origin/<マージ先>` など）は使わない。同じ名前のローカルの参照で、読むコミットを差し替えられるためである。MVV の欄が「README 未確認」のとき、読み取りが失敗したとき、節を取り出せないときの扱いは、下の異常系の表の「worker の `git show`」の行のとおりである。
+worker には、定義 `agents/worker.md` の守る規則に、どのプロジェクトにも当てはまる指示だけを置く（文は設計書の決定 7 の 1）。worker.md には README のパス・見出し・対象のパスを書かず、worker に README を読ませる経路も置かない。前の版の設計にあった、`records mvv current --readme` で README のコミットを決め、起動指示の MVV の欄に README の行を載せ、worker.md から読ませる経路は、設計の承認での利用者の変更要求（案 A）により、この設計から外した。前提から決め直す必要のある 3 点（プランから起動する worker の起動指示に MVV の欄が無い・スプリントブランチ宛ての実装で読むブランチが違う・宣言のファイルが Git で追跡されている）は、別の Issue（ https://github.com/devbasex/ai-plugins/issues/5600 ）で扱う。そのため、この設計は `records/cli.py`・`project-mvv.md`・`docs/contracts/commands.md`・`conductor-entrypoints.md`・`agent-layers.md` を変えない。
 
-#### README のコミットを決める `records mvv current --readme`
+worker の指示は、関数の指摘だけに当てる。指摘の種類は、指摘の文の書き出しで見分ける（設計書の「処理の流れ」）。
 
-コミットは、worker の起動指示の MVV の欄を書く呼び出し元が打つ `ndf records mvv current --base <マージ先> --readme` が決める。`--readme` はこの設計で足す引数で、渡したときだけ下の確かめを行う。渡さない呼び出し（MVV の本文だけを読む経路）は、今と同じく宣言を読まず、Git の起動も増えない（下の「起動の回数」）。このコマンドは、これまでも同じ起動の中でマージ先を取得し、完全な参照名 `refs/remotes/<リモート>/<マージ先>` を解決して MVV を読んでいる（`records/cli.py` の `_base_mvv`）。MVV の承認は README の出所を保証しないので、この設計では、取得元も確かめる。MVV の取得と読み取りは、下の確かめの結果によらず今のとおり行い、MVV の結果を返す。
-
-`--readme` を渡した呼び出しで、結果に `readme`（`commit`・`repo`・`branch` と、検証した宣言の `path`・`section`・`code`）を足すのは、次の 4 つ（R1〜R4）をこの順で確かめたときだけである。
-
-- R1: メインディレクトリの `.ndf/review.json` を、cross-review と同じ関数 `copy_dup_decl.read_copy_dup`（下の「宣言を読む場所と、採用しない条件」）で読み、その `copy_dup` を `copy_dup_decl.copy_dup_of` で検証し、`branch` が `--base` と一致する。
-- R2: 取得に使ったリモート（今の `_base_mvv` が `Git.remote()`、つまり `git.remote_of` で決めるリモート）が、`read_trusted_ndf(main, "worktree.json")` で読んだ `remote` と一致する。`git.remote_of` は `.ndf/worktree.json` のシンボリックリンクをたどるので、MVV の取得は今のまま `git.remote_of` で決め、その取得元を README 用には、リンクをたどらずに読んだ設定と一致したときだけ採用する。`worktree.json` が「拒否」なら R2 は偽にし、MVV の結果は今のまま返す。`worktree.json` のリンク先だけを書き換えられる人が、別の GitHub リモートの README を worker の手順にさせないためである。
-- R3: そのリモートの取得元（`Git.remote_source`）の形が安全である（`RemoteSource.secure`）。
-- R4: その通信で相手の検証が有効である（`transport_verified`）。
-
-R3・R4 は修正担当の確かめと同じ関数である（下の「取得元と通信の確かめ方」）。設定は実行者が置き、作業ツリーの外にあるので、PR もフォークの更新者も書き換えられない。
-
-#### MVV の欄の 1 行の形（`outputs.mvv.line`）
-
-この設計で、`records mvv current` の結果に、起動指示用の MVV の欄の 1 行 `outputs.mvv.line` を新しく足す。これまでは、呼び出し元が `project-mvv.md` の「承認済みの MVV を受け取る」の表に従って、結果の値からこの 1 行を自分で組んでいた。README の情報を足すと書式が複雑になり、呼び出し元ごとに組み違えるおそれがあるので、`records mvv current` が組み、`project-mvv.md` は呼び出し元に `line` をそのまま写させる。`line` は、MVV の結果を返すときは `--readme` の有無によらず常に入れる。`status` が `stopped` のときは、今と同じく MVV の結果を返さないので `line` も無い。この契約は `docs/contracts/commands.md` の `records mvv current` の行に書く。
-
-`line` は、基本形の後ろに、README の情報を改行なしで付けた 1 行である。基本形は、`project-mvv.md` が今、呼び出し元に書かせている MVV の欄の 1 行と同じである。
-
-| 結果 | 基本形 |
-| --- | --- |
-| `state` が `approved` | `MVV: バージョン <version>・本文 <path>・共通原則 <principles_path>（承認済み）` |
-| `state` が `absent`・`unapproved`・`mismatch` | `MVV: 無し（<state>）` |
-
-README の情報は、基本形の直後に区切り `。README ` を置き、その後ろに状態の語と、値を 1 行の JSON にしたものを付ける。値を JSON にするのは、宣言で許されるパスや見出しに `、`・`）`・`」` のような区切りに使いそうな文字が入っても、値の境界を取り違えないためである。
-
-| 場合 | `line` の完成形 |
-| --- | --- |
-| 採用（`readme` がある） | `<基本形>。README 採用 {"commit":"<ID>","repo":"<所有者>/<リポジトリ>","branch":"<マージ先>","path":"<path>","section":"<section>","code":"<code>"}` |
-| 未確認（`readme_withheld` がある） | `<基本形>。README 未確認 {"code":"<code>","reason":"<理由>"}` |
-| 対象外（`--readme` を渡さない・宣言が当たらない・宣言を読めない） | `<基本形>` のまま |
-
-- JSON は `json.dumps(<値>, ensure_ascii=False, separators=(",", ":"))` で作る。値の中の `"` と `\` は JSON のエスケープで表し、宣言の値は `copy_dup_of` が改行などの制御文字を拒むので、JSON は改行を含まない
-- 読む側（worker）は、行の中で最初の `。README ` を区切りとし、その後ろの語（`採用` か `未確認`）と、続く半角空白の後ろから行末までの JSON を読む。基本形は NDF が作るスナップショットのパスとバージョン・状態だけでできていて `。README ` を含まないので、最初の区切りが README の情報の始まりになる
-- 例（ai-plugins の採用の場合）: `MVV: バージョン 11・本文 /home/u/.local/state/ndf/snapshots/v11-1e1ad11e5310.md・共通原則 /home/u/.local/state/ndf/snapshots/principles-25bb76dc10d5.md（承認済み）。README 採用 {"commit":"<40 桁>","repo":"devbasex/ai-plugins","branch":"main","path":"plugins/ndf/src/ndf/checks/README.md","section":"## コピーで生まれた重複の規則","code":"plugins/ndf/src/ndf/"}`
-
-この設計書で MVV の欄の「README の行」と書くのは採用の場合の `。README 採用 ` から行末まで、「README 未確認」と書くのは未確認の場合の `。README 未確認 ` から行末までである。
-
-`readme_withheld` に対象のパスを持たせるのは、worker が指摘ごとに、直し先のファイルが宣言の対象の中か外かを決められるようにするためである。
-
-`readme` を足さないときは、理由で注意と MVV の欄を分ける（下の異常系の表の `_mvv_current` の 3 行）。worker が README の確認を求められるのは、MVV の欄が「README 未確認」の呼び出しだけである。
-
-| 当たる場合 | 注意 | 結果と MVV の欄 | Git の追加の起動 |
-| --- | --- | --- | --- |
-| `.ndf` か `.ndf/review.json` が無い・`copy_dup` か `branch` が無い・`branch` が `--base` と違う | 残さない（README を worker の手順に使わないプロジェクトと呼び出しである） | どちらも足さない。worker は README を読まずに直す | 無し |
-| `.ndf/review.json` を読めない・リンクである・宣言の形が違う（`ReviewDeclInvalid`） | 1 行（宣言を読めないこと。MVV の結果は返す） | どちらも足さない。宣言の有無が分からないので、宣言の無いプロジェクトの worker を止めない | 無し |
-| R2〜R4 のどれかが偽、または R1〜R4 をすべて満たしても README の本文を手元にそろえられない | 1 行（どの段で偽になったか。URL は書かない） | `readme_withheld` と「README 未確認」を足す。worker は、`copy-dup`・`copy-dup-body` の指摘のうち、直すときに対象のパスの下のファイルを変えるものだけを保留して `gate` で返す（指摘の位置だけでは決めない。設計書の決定 7 の 1 の例）。対象の外の指摘は今までどおり直す | R1 を満たしたときだけ。下の「起動の回数」 |
-
-#### 起動の回数
-
-README の確かめで Git の起動が増えるのは、`--readme` を渡し、R1 を満たした呼び出しだけである。`--readme` は、worker の起動指示に写す MVV の欄を書く呼び出しで、かつ、そのフェーズの worker がコードを変える作業を持つと起動の前に分かるときだけ渡す。コードを変える作業を持つのは、実装のフェーズ（プレリファクタリング・リファクタリングを含む）と即時修正である。設計・リリースなど、worker がコードを変えないフェーズでは渡さない。README を読む worker が起動しないフェーズで取得元と通信を調べても、結果を使わないためである。
-
-1 回あたりに増える起動は、宣言が当たれば、HTTPS で Git 5 回（`git remote get-url`・通信の検証の `git config` 2 回・README のツリーの項目の読み取り 1 回・本文の有無の確かめ 1 回）、SSH で Git 4 回と `ssh -G` 1 回である。コミットに README のパスが無いか、通常のファイルでない（シンボリックリンクなど）ときは、項目の読み取りで分かるので、本文の有無の確かめも取得もせず 1 回少ない。読むコミットのツリーに README があり、部分クローンでその本文だけが手元に無いときに限り、確かめたリモートからの取得と、取得の後の本文の再確認の 2 回が足される（HTTPS で Git 7 回、SSH で Git 6 回と `ssh -G` 1 回）。どの確かめも本文を読まないので、Git の版によらず、遅延取得の子のプロセス（`git fetch`）は起きない（下の関数の仕様の `ensure_readme_blob` の行）。宣言が無いか、認めたブランチと違えば 0 回である。既存の利用経路ごとの扱いは次のとおりである。
-
-| 経路 | `--readme` | 1 回あたりに増える起動 |
+| 指摘 | 書き出し | worker の扱い |
 | --- | --- | --- |
-| conductor が supervisor の起動指示の MVV の欄を書く（`conductor-entrypoints.md`・`agent-layers.md`。supervisor はこの欄を worker へそのまま写す） | コードを変えるフェーズだけ渡す | 渡したときは上の回数。渡さないフェーズは 0 回 |
-| 起動指示に MVV が無い supervisor が、配下の worker へ渡す欄を自分で書く（`agent-layers.md` の「supervisor → worker」の MVV の行） | 同じ条件で渡す | 同じ |
-| 起動指示に MVV が無い担当が、自分の判断に使うために打つ（`project-mvv.md` の「承認済みの MVV を受け取る」） | 渡さない | 0 回 |
-| 設計の Skill（`design/references/decisions.md`）と cross-refactoring の指示のテンプレート | 渡さない | 0 回 |
+| `copy-dup` の関数の指摘 | `同じ名前の関数 '<名前>' が …` | 中身が同じ関数を改名で通さない。共通の関数にまとめられれば直す。まとめられなければ直さず、`gate` で返す。中身の違う同名の関数は名前で分けてよい |
+| `copy-dup-body` の指摘 | `copy-dup-body` の規則名 | 同上（どれも中身が同じ関数の組） |
+| `copy-dup` の文字列の指摘 | `同じ文字列 '<文字列>' が …` | 今までどおり直す |
 
-`--readme` を渡す範囲は、次の案と比べて決めた（Value 2「費用が増える仕組みを足すときは、その理由と代わりの案が示される」）。
+worker は `copy_dup.kept` を自分で足さない。残すかどうかは呼び出し契約と副作用の判断で、README の決まりを読まない worker には判断の材料が無いためである。`gate` で返した指摘は呼び出し元が判断し、その変更の PR では、修正担当が README の決まりで直す。
 
-| 案 | 増える起動 | README の保護 | 採否 |
+#### 修正担当への項目を足す条件
+
+項目を足すのは、プロジェクトが `.ndf/review.json` の `copy_dup` を宣言し、その宣言を下の「宣言を読む場所と、採用しない条件」のとおり信頼できる場所から読めたときである。PR の差分が対象のパス（`code`）の下を含むかは条件にしない。修正担当は、元の差分に無い対象のパスの下のファイルを、直しの中で初めて変えることがあるためである。たとえば、元の PR が対象の外の `docs/tools/x.py` だけを変え、その関数と同じ名前の関数が対象の中の `plugins/ndf/src/ndf/y.py` にあると、修正担当は、共通の関数を対象の中に置くことがある。
+
+README を読むかどうかは、項目の文で決める。修正担当は、copy-dup の関数の指摘か `copy-dup-body` の指摘を直すために、対象のパスの下のファイルを 1 つでも変えるときに、変える前に README の節を読む。対象のパスの下かどうかは、変えるファイルのリポジトリの根からの相対のパスが `code` で始まるかで決める（`code` は `/` で終わる。下の「関数の仕様」の `CopyDupDecl`）。指摘の位置、元の差分、指摘を知った経路（レビューの指摘・CI の失敗・自分で打った `ndf check`）は問わない。`copy-dup` は複数のファイルを 1 つの指摘にまとめ、辞書順で先頭のファイルを指摘の位置にするので、位置が対象の外でも、直しで対象の中を変えることがあるためである。文字列の指摘と、対象のパスの下を変えない直しでは読まない。
+
+費用が増える箇所なので、次の案と比べた（Value 2「費用が増える仕組みを足すときは、その理由と代わりの案が示される」）。
+
+| 案 | 増える処理 | 対象の外の差分から対象の中を変える直しに README が届くか | 採否 |
 | --- | --- | --- | --- |
-| コードを変えるフェーズで、欄を書くときだけ先に確かめる（この設計） | コードを変えるフェーズごとに上の回数。worker の数によらない | コードを変える worker には届く | 採る |
-| worker の欄を書くたびに必ず確かめる | 設計・リリースのフェーズでも上の回数 | 同じ | 採らない。README を使う worker が起動しないフェーズの分だけ無駄になる |
-| worker が `copy-dup` の指摘を見たときに、自分で取得元と通信を確かめる | 指摘を見た worker ごとに上の回数 | 同じ | 採らない。並列の worker の数だけ増える。worker に取得元の確かめの手順を持たせることになり、手順が増える |
-
-先に確かめるのは、欄を 1 回書けば、同じフェーズの worker すべてに同じ結果を渡せるためである。worker がコードを変えないフェーズで、予定の外の worker が `copy-dup` の指摘を受けたときは、MVV の欄に README の行も「README 未確認」も無いので、README を読まずに直す。その変更も PR の `cross-review` で修正担当が README の決まりに照らして見るので、決まりを外れた直しはそこで見つかる。
-
-`project-mvv.md` と `agent-layers.md` の「supervisor → worker」の MVV の行には、`--readme` を渡す条件（worker へ写す欄で、コードを変えるフェーズ）を書く。conductor は計画の 1 フェーズに 1 回このコマンドを打つので、増えるのはフェーズごとに上の回数である。worker ごとには打たない。worker が起動するプロセスは、`git --no-replace-objects show` と `awk` の 2 つである。worker の読み取りは、部分クローンの遅延取得を止める（下の「読ませる README の版と、読む時点」の環境変数）ので、リモートとの通信を起こさない。修正担当への項目は、要求仕様書の扱いの項目（`requirements_copy`）と同じ形にする。項目の文は `review-criteria.json` に置き、`criteria_decide` がそれを返す。項目を足すかどうかは、プロジェクトの宣言（`.ndf/review.json` の `copy_dup`）と差分で決める。宣言の検証と条件の判定は、入出力を持たない関数（`copy_dup_of`・`copy_dup_applies`）に分ける。cross-review の側は README を開かない。MVV は、リポジトリの使命・目指す姿・大事にする価値を書いた宣言である。cross-review は今も、起動の始めに PR のマージ先のブランチの先頭から MVV を読んでいる。この設計では、修正担当が、指摘を直すときに、MVV と同じコミットから README の対象の節だけを Git で読む（下の「読ませる README の版と、読む時点」）。
-
-決定 7 が倣う `requirements_copy` の条件は、`drive._prepare_round` が決めている。同じ形にするには `drive.py` を変える必要があるので、`drive.py` を触るファイルに入れる。設計書の「設計の結果」の触るファイルにも入っている。
-
-### 項目を足す条件をプロジェクトの宣言で決める理由
-
-差分のパスと README の有無だけで決めると、同じディレクトリ構成を持つ利用先のリポジトリでも、修正担当に NDF 自身の直し方を渡す（Value 4「ai-plugins の流儀を、使う側のプロジェクトに持ち込まない」）。そのため、項目を足すのは、プロジェクトが `.ndf/review.json` の `copy_dup` で、読ませる README とその節の見出し、項目を足す差分のパスを宣言したときだけにする。ai-plugins は自分の `.ndf/review.json` にこの宣言を書く。宣言の無いプロジェクトでは、差分や作業ツリーの構成によらず項目を足さない。
-
-| 案 | 同じ構成の利用先で項目が足されるか | 採否 |
-| --- | --- | --- |
-| プロジェクトの宣言（`.ndf/review.json` の `copy_dup`）を条件にする（この設計） | 足されない。宣言したプロジェクトだけに足す | 採る。リポジトリごとの決まりを宣言の値で持つ今の形（`focus`・`fixer_sessions`）と同じで、NDF の製品の表にリポジトリの名前を持たない |
-| PR の対象のリポジトリ（`_Run.target_repo` の `<所有者>/<リポジトリ>`）が ai-plugins かを条件にする | 足されない | 採らない。製品の表に特定のリポジトリの名前を書くことになり、フォークや名前の変更で外れる。ほかのプロジェクトが `ndf check` を使い始めても選べない |
-| 差分のパスと README の有無だけで決める | 足される | 採らない（上の理由） |
+| 宣言したプロジェクトでは修正担当の起動ごとに項目を足し、読むかどうかは項目の文で決める（この設計） | 修正担当への指示に項目の文が 1 つ（`requirements_copy` の項目と同じく数文）。README の読み取りは、対象の中を変えて関数の指摘を直す起動だけ | 届く | 採る |
+| 差分が対象のパスの下を含むときだけ項目を足す（前の版の設計） | 差分が対象の外だけの PR では 0 | 届かない | 採らない |
+| 修正担当の直しが対象の中を変えたと分かってから、README を読む項目を足して修正担当をもう一度起動する | 該当する直しごとに、修正担当の起動が 1 回増える | 届くが、決まりを読まずに直した後になる | 採らない |
 
 #### 宣言を読む場所と、採用しない条件
 
-宣言は、cross-review も `records mvv current` も、同じ関数 `copy_dup_decl.read_copy_dup` で、実行者のメインディレクトリの `.ndf/review.json` から読む（今の `read_settings` と同じ場所）。PR の作成者や、リンク先を書き換えられる人が変えられる場所の宣言は受けない。`read_settings` は、今は設定ファイルのリンク先を読んでから、キーごとに扱いを決めている。`copy_dup` は、この関数で読む。
+宣言は、実行者のメインディレクトリの `.ndf/review.json` から読む（今の `read_settings` と同じ場所）。PR の作成者や、リンク先を書き換えられる人が変えられる場所の宣言は受けない。
 
-README の採用に使う設定は、`review.json` も `worktree.json` も、同じ関数 `copy_dup_decl.read_trusted_ndf(main, name)` で読む。この関数は、メインディレクトリ（Git の共通ディレクトリから求める、実行者が信頼する起点）から `.ndf` を `O_NOFOLLOW | O_DIRECTORY` で開き、その記述子を `dir_fd` にして `safe_read.open_regular(name, dir_fd=<記述子>)` で開いて読む。`safe_read` の `O_NOFOLLOW` が拒むのは最後の要素のリンクだけなので、`.ndf` 自体も記述子で開いて、途中の要素のリンクをたどらないようにする。`read_regular` は使わない。`read_regular` はファイルが無いときもリンクのときも `None` を返し、未設定と読み取りの拒否を区別できないためである。`open_regular` が送出する `OSError` の `errno` で、次の 3 つに分ける。
+`read_settings` は、`review.json` を 1 回だけ読み、その中身から、重点（`focus`）・会話の保存（`fixer_sessions`）・上限（`limits`）・`copy_dup` の宣言・PR の head の設定と比べる中身（`raw`）をすべて組み立てる。これまでの `read_settings` は、リンク先をたどって読んでから、キーごとに扱いを決めている。`copy_dup` だけを別の読み取りで読むと、別のセッションが設定を書き換えた時に、`raw` や重点は書き換える前の版、`copy_dup` は後の版から来ることがあり、結果に示す設定と修正担当が使う宣言が食い違うためである（Value 3「同じ手順は毎回同じ結果になる」）。
 
-| 結果 | 当たる場合 | 扱い |
+読み取りは、新しい関数 `read_trusted_ndf(main, "review.json")` で行う。この関数は、メインディレクトリから `.ndf` を `O_NOFOLLOW | O_DIRECTORY` で開き、その記述子を `dir_fd` にして `safe_read.open_regular("review.json", dir_fd=<記述子>)` で開いて読む。`safe_read` の `O_NOFOLLOW` が拒むのは最後の要素のリンクだけなので、`.ndf` 自体も記述子で開いて、途中の要素のリンクをたどらないようにする。`read_regular` は使わない。`read_regular` はファイルが無いときもリンクのときも `None` を返し、未設定と読み取りの拒否を区別できないためである。`open_regular` が送出する `OSError` の `errno` で、結果を次の 3 つに分ける。
+
+| 結果 | 当たる場合 | `read_settings` の扱い |
 | --- | --- | --- |
-| 未設定 | `.ndf` かファイルが存在しない（`ENOENT`） | 注意を残さない。`review.json` なら宣言が無いのと同じ。`worktree.json` なら、今の `git.remote_of` と同じ既定のリモートを使う。信頼できる `worktree.json` を読めて、`remote` が省略されている（`worktree.schema.json` では省略できる）ときも、同じ既定のリモートを使う。どちらも取得元を確かめられる設定で、保留する理由にならないためである |
-| 拒否 | `.ndf` がシンボリックリンクかディレクトリでない（`ELOOP`・`ENOTDIR`）、ファイルがシンボリックリンクか通常のファイルでない（`ELOOP`・`EINVAL`）、そのほかの読み取りの失敗 | 中身を見ない。注意を 1 行返す。リンク先は、PR の作成者や、実行者の設定を変える権限を持たない人が書き換えられることがある |
-| 読めた | 通常のファイルを読めた | 中身を返す |
+| 未設定 | `.ndf` かファイルが存在しない（`ENOENT`） | 今と同じく、上限の既定だけを持つ設定を返す。`copy_dup` は `None` で、注意を残さない |
+| 拒否 | `.ndf` がシンボリックリンクかディレクトリでない、ファイルがシンボリックリンクか通常のファイルでない、そのほかの読み取りの失敗 | `.ndf` か `review.json` がシンボリックリンク（今の `linked` の判定）なら、今のとおりリンク先を読み、重点・会話の保存・`raw` を組み立て、`limits` は読まない。`copy_dup` はキーの有無も値も見ずに `None` とし、注意を 1 行残す。リンク以外の拒否は、今と同じく `ReviewDeclInvalid`（読めない）で止める |
+| 読めた | 通常のファイルを読めた | 読んだバイト列を `raw` とし、1 回の解析の結果から、すべての値と `copy_dup_of` の宣言を組み立てる |
 
-`read_copy_dup` は、`read_trusted_ndf(main, "review.json")` の結果を `copy_dup_of` に通す。次のどれかに当たるときは、キーの有無も値も見ずに `None` とし、検証もしない。
+読めた場合でも、メインディレクトリの実体（`os.path.realpath`）の下の `.ndf` が、レビューする作業ツリーの中にあれば、`copy_dup` を `None` とし、注意を 1 行残す（今の `fixer_sessions` と同じ判定 `_inside`）。作業ツリーは PR の内容そのものである。`fixer_sessions` はこの場合に `ReviewDeclInvalid` で止めるが、`copy_dup` は止めない。項目が無くても修正担当は動け、止めると、リンクを通した設定を使う実行者のレビューがすべて止まるためである。読まなかったことは、今の `LIMITS_IGNORED` と同じく注意（`run.warnings`）に残す。
 
-| 当たる場合 | 理由 |
-| --- | --- |
-| `read_trusted_ndf` が「拒否」を返した | 上の表のとおり |
-| メインディレクトリの実体（`os.path.realpath`）の下の `.ndf` が、レビューする作業ツリーの中にある（今の `fixer_sessions` と同じ判定 `_inside`。cross-review だけ。`records mvv current` はレビューする作業ツリーを持たないので判定しない） | 作業ツリーは PR の内容そのものである |
+宣言の型（`CopyDupDecl`）と検証（`copy_dup_of`）は、`fixer_sessions_of` と同じく `domains/crossreview/criteria_decide.py` に置く。宣言を使うのは cross-review だけなので、`ndf.contracts` に置く必要が無い。形の誤りは、`criteria_decide.ReviewDeclInvalid` を今のまま使い、例外の型を動かさない。`ndf.contracts` から cross-review の例外を読む向きの依存は生じない。
 
-`fixer_sessions` はこの場合に `ReviewDeclInvalid` で止めるが、`copy_dup` は止めない。項目が無くても修正担当は動け、止めると、リンクを通した設定を使う実行者のレビューがすべて止まるためである。読まなかったことは、今の `LIMITS_IGNORED` と同じく注意（`run.warnings`）に残す。
+`.ndf/review.json` は Git で追跡されているので、メインディレクトリのファイルは、そこにチェックアウトしたブランチの内容になる。この性質は今の `read_settings` の重点・上限・会話の保存にも共通し、この設計では変えない。宣言の出所を確かめたコミットの中のファイルに移すことは、worker への経路とあわせて別の Issue（ https://github.com/devbasex/ai-plugins/issues/5600 の (c)）で扱う。
 
 ### 読ませる README の版と、読む時点
 
@@ -697,38 +648,49 @@ README の採用に使う設定は、`review.json` も `worktree.json` も、同
 
 #### README を手順として採用する条件
 
-MVV と同じコミットであることだけでは、README を手順として渡す根拠にならない。`mvv.of_base` が確かめるのは MVV の本文と承認の記録で、同じコミットの README が承認されたことは確かめないためである。また、今の `reviewed_pr.synced_base` が取得元のリモートと PR のベースリポジトリの一致を確かめるのは、`--follow-base` の起動だけである。通常の `--base` では、渡したブランチの先頭を使う。コミットを渡したときも、作業場所のリモートから、マージ先と同じ名前のブランチを取得する。この設計は `synced_base` と `check_base_source` の確かめ方を変えない（関数の仕様の表の `check_base_source` の行）。README のための確かめは、下のとおり別の関数 `readme_source_ok` で足す。これまでの `Git.remote_repo` と `fetch_repo` は、ホスト名が `github.com` なら `http://` や `git://` の URL からもリポジトリの名前を取り出していた。そのため、README を手順として採用するかの判定には、名前だけでなく URL の形と通信の検証も見る（下の「取得元と通信の確かめ方」）。`synced_base` の確かめだけに頼ると、フォークを指すリモートや、マージ先と違うブランチを渡した起動で、PR の作成者が書き込めるブランチの README を読むことになる。
+MVV と同じコミットであることだけでは、README を手順として渡す根拠にならない。`mvv.of_base` が確かめるのは MVV の本文と承認の記録で、同じコミットの README が承認されたことは確かめないためである。また、今の `reviewed_pr.synced_base` が取得元のリモートと PR のベースリポジトリの一致を確かめるのは、`--follow-base` の起動だけである。通常の `--base` では、渡したブランチの先頭を使う。コミットを渡したときも、作業場所のリモートから、マージ先と同じ名前のブランチを取得する。これまでの `Git.remote_repo` と `fetch_repo` は、ホスト名が `github.com` なら `http://` や `git://` の URL からもリポジトリの名前を取り出していた。そのため、README を手順として採用するかの判定には、名前だけでなく URL の形と通信の検証も見る（下の「取得元と通信の確かめ方」）。
 
-そこで、README を手順として渡すのは、読むコミットが「PR のベースリポジトリにある、PR のマージ先のブランチの先頭」だと確かめられたときだけにする。このブランチを更新できるのは、ベースリポジトリへの書き込み権限を持つ人と、リポジトリのマージの規則（ブランチ保護やマージキュー）を通った変更だけである。手順の README を変える権限は、このブランチを更新する権限と同じとみなす。それより狭く絞るかどうかはリポジトリのブランチ保護の設定で決まることで、NDF は独自の権限の確かめを足さない。この権限の付与は共通原則 C2（認証・認可を変える）に当たるので、設計承認ゲートとリリース承認ゲートの承認資料に載せ、人が見る（設計書の「影響と危険」の「人の承認（共通原則 C2）」）。
+そこで、README を手順として渡すのは、読むコミットが「PR のベースリポジトリにある、PR のマージ先のブランチの先頭」を、相手を確かめた通信で取得したものだと確かめられたときだけにする。このブランチを更新できるのは、ベースリポジトリへの書き込み権限を持つ人と、リポジトリのマージの規則（ブランチ保護やマージキュー）を通った変更だけである。手順の README を変える権限は、このブランチを更新する権限と同じとみなす。それより狭く絞るかどうかはリポジトリのブランチ保護の設定で決まることで、NDF は独自の権限の確かめを足さない。この権限の付与は共通原則 C2（認証・認可を変える）に当たるので、設計承認ゲートとリリース承認ゲートの承認資料に載せ、人が見る（設計書の「影響と危険」の「人の承認（共通原則 C2）」）。
 
-確かめは、修正担当への指示に README を読む項目を実際に組むときに、1 回の起動の中で最初の 1 回だけ行う。宣言があり、差分が宣言したパスの下を含み（`_Run.copy_dup` が真）、修正担当を起動するラウンドに限る。結果は起動の中で使い回す。GitHub の呼び出しは増えない。確かめる順は、Git を呼ばずに決まる条件を先にし、どれかが偽になった時点で止める。F1 `read`（`prior.pr`）か `target_repo` が無ければ偽。F2 読むブランチとマージ先の名前が違えば偽。F3 取得元を決める。起動の始めに取得元を読んでいれば（`--follow-base` の `Based.source` か、リモートから対象を決めた起動の `Reader.fetched_source()`）、それを使い、Git を起動しない。どちらも無い（未照会の）起動に限り、`Git.remote_source` で `git remote get-url` を 1 回打つ。照会して拒否された取得元（`RemoteSource.secure` が偽）は「未照会」と区別し、照会し直さない。F4 取得元のリポジトリ（`RemoteSource.repo`）が PR のベースリポジトリと違えば偽。F5 URL の形が、相手を認証し改変を防ぐ通信でなければ（`RemoteSource.secure` が偽）偽。F6 その通信で相手の検証が有効だと確かめられなければ（`transport_verified`）偽。F6 だけが、取得元が既知の起動でも Git を起動する（HTTPS で `git config` 2 回、SSH で `git config` 1 回と `ssh -G` 1 回）。すべて真なら、`ensure_readme_blob` で、読むコミットのツリーの README の項目を読み、本文が手元にあるかを確かめる（Git 2 回。README が無いか通常のファイルでなければ 1 回で見送る）。ツリーに通常のファイルの README があり、部分クローンで本文だけが手元に無いときだけ、確かめたリモートからの取得の 1 回と、取得の後の本文の再確認の 1 回の、合わせて Git 2 回を足す（下の関数の仕様の `ensure_readme_blob` の行）。
+確かめは 2 か所に分ける。取得元と通信は、マージ先を取得する直前に確かめ、その取得で得たコミットと組にして残す。PR のベースリポジトリとマージ先の名前は、GitHub から PR を読んだ後でないと分からないので、修正担当への項目を組むときに確かめる。
+
+1. **取得の直前（`synced_base`）**: 宣言がある（`cfg.settings.copy_dup` が `None` でない）起動に限り、同期で取得に使うリモート（`Based.remote`）について、取得元（`RemoteSource`）を読み、その形が安全なら（`RemoteSource.secure`）、通信の検証（`transport_verified`）を打つ。`--follow-base` の起動では、同期の前の `check_base_source` が読んだ取得元を使い、照会し直さない。ほかの起動では、取得の直前に `g.remote_source(remote)` を 1 回打つ。続けて今のとおり同期で取得し、その取得の中で解決したマージ先の先頭（`synced.base`）を、確かめの結果と組にして `Based.readme_origin`（`ReadmeOrigin`）に残す。照会の失敗（`GitError`）や検証の偽はレビューを止めず、`ReadmeOrigin.verified` を偽にし、理由を残す。宣言が無い起動では何もせず、`Based.readme_origin` は `None` である
+2. **項目を組むとき（`fixer._readme_commit`）**: 修正担当を起動するラウンドで、項目を組む直前に 1 回だけ、`readme_source_ok` で次の F1〜F5 をこの順で確かめる。どれも起動の中で既に読んだ値を比べるだけで、Git も GitHub も呼ばない。F1 `read`（`prior.pr`）か `target_repo` が無ければ偽。F2 読むブランチ（`_Run.mvv_branch`）とマージ先（`read.base`）の名前が違えば偽。F3 `ReadmeOrigin` が無いか、`verified` が偽なら偽。F4 取得元のリポジトリ（`ReadmeOrigin.source.repo`）が PR のベースリポジトリと違えば偽。F5 MVV のスナップショットのコミット（`_Run.snapshot.commit`）が、確かめた取得のコミット（`ReadmeOrigin.commit`）と違えば偽。すべて真なら、`ensure_readme_blob` で、読むコミットのツリーの README の項目を読み、本文が手元にあるかを確かめる（Git 2 回。README が無いか通常のファイルでなければ 1 回で見送る）。ツリーに通常のファイルの README があり、部分クローンで本文だけが手元に無いときだけ、`ReadmeOrigin.remote` からの取得の 1 回と、取得の後の本文の再確認の 1 回の、合わせて Git 2 回を足す（下の関数の仕様の `ensure_readme_blob` の行）
+
+取得元や通信の設定を、取得の後や修正担当を起動する時点で読み直しても、`_Run.snapshot.commit` を取得した通信の証跡にはならない。そのため、取得の直前に確かめた結果と、その取得で得たコミットを組にし、組と照合できないコミットは手順に採用しない（F5）。取得の直前の確かめから取得までの間に、別の手がリモートの URL や Git の設定を書き換える場合は残る。書き換えられるのは、作業場所の Git の設定を書ける実行者だけで、NDF の脅威の想定（うっかりの誤りと、権限の無い人）の外である。
 
 | 確かめること | 使う値（既に読んでいるもの） | 確かめ方 |
 | --- | --- | --- |
-| 読むブランチ（`_Run.mvv_branch`）が PR のマージ先と同じ名前 | `carry.read_prior` が引き継ぎのためにスレッドの一覧を読むときの、最初の応答にあるマージ先。`threads.ReadPr` に `base` を足し、`read_pr()` が同じ応答から返す | 名前を比べる。最初の応答を読めなかった（`prior.pr` が `None`）ときは偽 |
-| 取得元のリモートが PR のベースリポジトリと同じ | 取得元（`RemoteSource`。URL は持たず、リポジトリの名前・URL の形の判定・通信の種類だけを持つ）。`--follow-base` の起動では、同期の前の `check_base_source` が読んだ取得元を `Based.source` に残す。リモートから対象を決めた起動では、`resolve_target_repo` が URL を読んだ同じ場で作った取得元を `RepoTarget.source` に入れ、`crossreview/cli.py` が `Reader` を作るときに渡し、`Reader.fetched_source()` が返す | `RemoteSource.repo` を `Reader.repo()` と比べる。どちらの取得元も無い起動（`--repo` か状態ファイルで対象を決めた通常の `--base` の起動）に限り、`Git.remote_source` で照会する |
-| 取得元の通信が相手を認証し、改変を防ぐ | 上の行の取得元 | 2 段で確かめる。URL の形（`source_of_url` が URL を読んだ場で判定し、`RemoteSource.secure` に残す）と、Git の設定でその通信の相手の検証が有効なこと（`transport_verified`）である。詳しくは下の「取得元と通信の確かめ方」 |
+| 読むブランチが PR のマージ先と同じ名前 | `carry.read_prior` が引き継ぎのためにスレッドの一覧を読むときの、最初の応答にあるマージ先。`threads.ReadPr` に `base` を足し、`read_pr()` が同じ応答から返す | 名前を比べる。最初の応答を読めなかった（`prior.pr` が `None`）ときは偽 |
+| 取得元のリモートが PR のベースリポジトリと同じ | `ReadmeOrigin.source`（URL は持たず、リポジトリの名前・URL の形の判定・通信の種類だけを持つ） | `RemoteSource.repo` を `Reader.repo()` と比べる |
+| 取得元の通信が相手を認証し、改変を防ぐ | `ReadmeOrigin.verified` | 取得の直前に、URL の形（`source_of_url`）と、Git の設定でその通信の相手の検証が有効なこと（`transport_verified`）を確かめた結果。詳しくは下の「取得元と通信の確かめ方」 |
+| 読むコミットが、確かめた取得の結果である | `ReadmeOrigin.commit` と `_Run.snapshot.commit` | コミット ID を比べる |
 
-確かめる場所は、`fixer._fix_prompt` が README を読む項目を組む直前にする。次の 4 つの場合は項目を組まないので、確かめず、Git も起動しない。
+確かめる場所は `fixer._fix_prompt` が README を読む項目を組む直前にする。次の 3 つの場合は項目を組まないので、`readme_source_ok` を呼ばない。
 
 - 同じ PR の前回のレビュー結果をそのまま返して終わる起動（`Start.REUSE`）
 - ラウンドの上限を延ばすための予備の回数（予備延長枠）が足りず、担当を起動せずに終わる起動
-- 差分が宣言したパスの外だけの起動
 - 修正担当を起動しないラウンド
 
-最初に確かめた結果（`_Run.readme_checked` と `_Run.readme_commit`）は、同じ起動の後のラウンドで使い回し、取得元を調べ直さない。
+最初に確かめた結果（`_Run.readme_checked` と `_Run.readme_commit`）は、同じ起動の後のラウンドで使い回し、確かめ直さない。
 
-確かめに使う値は、どれも起動の始めに既に読んだものを `_Run` に残しておく。`_drive_rounds` は、`carry.read_prior` の直後に、返った `prior.pr` を `_Run.prior_pr` に、`Reader.fetched_source()` の値を `_Run.fetched_source` に入れる。PR のベースリポジトリは、今の `_Run.target_repo`（`Reader.repo()`）を使う。この時点では確かめをせず、Git も GitHub も呼ばない。
+確かめに使う値は、どれも起動の始めに既に読んだものを `_Run` に残しておく。`_start` は `Based.readme_origin` を `_Run.readme_origin` に入れる。`_drive_rounds` は、`carry.read_prior` の直後に、返った `prior.pr` を `_Run.prior_pr` に入れる。PR のベースリポジトリは、今の `_Run.target_repo`（`Reader.repo()`）を使う。
 
 マージ先を `Reader.base()` から読まないのは、スレッドの一覧を読み直すことがあるためである。`Reader.base()` は、まだ一覧を読んでいなければ一覧を読む。一覧の途中のページで例外が起きると、`Reader` は読んだ分を残さないので、後で一覧を先頭から読み直し、GraphQL の要求が失敗までのページ数だけ増える。`carry.read_prior` が引き継ぎのために読んだ応答のマージ先（`prior.pr` の `ReadPr.base`）なら、要求は増えない。一覧の続きのページで失敗しても、最初の応答のマージ先は残る。
 
-`--follow-base` の起動で取得元を 2 回調べないのは、同期の前の確かめと、README の確かめが、同じリモートの同じ取得元を見るためである。`--repo` で対象を渡した起動では `Reader.fetched_source()` が無いので、`check_base_source` と README の確かめがそれぞれ照会すると、`git remote get-url` が 1 回から 2 回に増える。`Based.source` を使えば、README の確かめは URL を照会し直さない。
-
 どれかが偽のとき、`Reader` が無いとき（GitHub から PR を読めない起動）、確かめの途中で例外が起きたときは、README を手順として渡さない（`_Run.readme_commit` を `None` にし、項目を足さない）。レビューは止めない。項目が無くても修正担当は動けるためである。渡さなかったことと理由は、注意（`run.warnings`）に 1 行残す。すべて真なら、`_Run.readme_commit` に `_Run.snapshot.commit` を入れる。どちらの場合も、起動の残りのラウンドでは確かめ直さない。
+
+取得の直前に確かめると、宣言したプロジェクトでは、修正担当を起動しない起動でも確かめの Git が増える。次の案と比べて決めた（Value 2）。
+
+| 案 | 宣言したプロジェクトの起動 1 回あたりに増える起動 | 読むコミットと確かめた通信の対応 | 採否 |
+| --- | --- | --- | --- |
+| 取得の直前に確かめ、取得で得たコミットと組にする（この設計） | HTTPS で Git 3 回（`git remote get-url`・`git config` 2 回）、SSH で Git 2 回と `ssh -G` 1 回。`--follow-base` では `git remote get-url` を `check_base_source` と共有するので 1 回少ない。宣言の無い起動では 0 回 | 取得と同じ時点の確かめで、取得で得たコミットと照合できる | 採る |
+| 修正担当への項目を組むときに確かめる（前の版の設計） | 修正担当を起動する起動だけ、同じ回数 | 取得の後の設定を見るので、読むコミットを取得した通信の証跡にならない | 採らない |
+| 項目を組むときに、確かめたリモートからマージ先を取得し直す | 修正担当を起動する起動だけ、上の回数に取得 1 回と解決 1 回 | 対応は取れるが、MVV を読んだコミットと README のコミットが分かれうる | 採らない。通信が 1 回増え、MVV と README の版がずれる |
 
 #### 取得元と通信の確かめ方
 
-README を手順として採用するときは、取得元の URL の形だけでなく、その取得で相手の検証が有効だったかも確かめる。URL の接頭辞だけでは、Git の設定で証明書やホスト鍵の検証を切っていても通ってしまうためである。確かめは修正担当と worker（`records mvv current`）で同じ関数を使う。
+README を手順として採用するときは、取得元の URL の形だけでなく、その取得で相手の検証が有効だったかも確かめる。URL の接頭辞だけでは、Git の設定で証明書やホスト鍵の検証を切っていても通ってしまうためである。確かめは、マージ先を取得する直前に `synced_base` が行う（上の「README を手順として採用する条件」）。
 
 | 段 | 関数 | 確かめること | Git の起動 |
 | --- | --- | --- | --- |
@@ -737,13 +699,12 @@ README を手順として採用するときは、取得元の URL の形だけ�
 
 `RemoteSource` は `repo: Optional[str]`（`<所有者>/<リポジトリ>`）・`secure: bool`・`kind: str`（`https`・`ssh`・`other`）・`match_url: Optional[str]`（HTTPS だけ。取得の URL からユーザー情報を除いた値）・`host: Optional[str]`（SSH だけ。URL のホストを小文字にした値で、`github.com` か `ssh.github.com`）・`port: Optional[int]`（SSH だけ。URL にポートがあるときだけ入れ、無ければ `None`）を持ち、取得の URL そのものは持たない。`match_url` は認証情報を含まないが、通信の検証の照会に渡すためだけに使い、結果・注意・状態には書かない。クエリ文字列かフラグメントのある URL は、認証情報を含みうるので `secure` を偽にする。取得元を読んだ場で URL から作り、以後は URL を渡さない。
 
-- **未照会と拒否を分ける**: 取得元を読んでいない値は `None`、読んで形が安全でなかった値は `secure` が偽の `RemoteSource` とする。`readme_source_ok` は、`None` のときだけ照会し、偽の `RemoteSource` では照会し直さずに偽を返す
-- **URL を残さない**: URL は認証情報を含み得る（`Git.remote_repo` の説明のとおり）。`RemoteSource`、偽の理由の文、注意（`run.warnings`・`records mvv current` の `warnings`）、`_Run`・`Based`・状態ファイル・結果 JSON のどれにも、生の URL を入れない。理由の文には、リポジトリの名前と、どの段で偽になったか（`取得元が違う`・`URL の形が安全でない`・`通信の検証を確かめられない`）だけを書く
-- **既存の URL 読み取りの場で判定する**: `Git.remote_repo` は `Git.remote_source(remote).repo` を返す形にし（名前が無ければ今と同じく `GitError`）、`resolve_target_repo` の `_from_remote` は `g.remote_source()` を 1 回呼んで、名前を `RepoTarget.repo` に、取得元を `RepoTarget.source` に入れる。`check_base_source` も、照会するときは `g.remote_source(remote)` を使い、返り値の取得元を `Based.source` に残す。どの経路も `git remote get-url` の回数は今と同じである
+- **URL を残さない**: URL は認証情報を含み得る（`Git.remote_repo` の説明のとおり）。`RemoteSource`、偽の理由の文、注意（`run.warnings`）、`_Run`・`Based`・`ReadmeOrigin`・状態ファイル・結果 JSON のどれにも、生の URL を入れない。理由の文には、リポジトリの名前と、どの段で偽になったか（`取得元が違う`・`URL の形が安全でない`・`通信の検証を確かめられない`）だけを書く
+- **既存の URL 読み取りの場で判定する**: `Git.remote_repo` は `Git.remote_source(remote).repo` を返す形にする（名前が無ければ今と同じく `GitError`）。`check_base_source` も、照会するときは `g.remote_source(remote)` を使い、読んだ取得元を返す。`synced_base` は、`--follow-base` の起動ではこの返り値を使い、ほかの起動では宣言があるときだけ、取得の直前に `g.remote_source(remote)` を 1 回打つ。宣言が無い起動の `git remote get-url` の回数は今と同じである
 
-この設計では、修正担当は、`ndf check` の `copy-dup` か `copy-dup-body` の指摘を直すときにだけ、README の対象の節を読むようにする。指摘を知る経路（レビューの指摘・CI の失敗・自分で打った `ndf check`）は問わない。修正担当は自分の直しで新しいコピーを作り、自分で打った `ndf check` で初めて指摘を見ることがあるので、項目は条件に合う修正担当の起動に毎回足す。項目の文は「指摘を見たら読む」という条件つきにし、指摘の無い起動では README を読まない。
+修正担当は、上の「修正担当への項目を足す条件」のとおり、対象のパスの下を変えて関数の指摘を直すときにだけ、README の対象の節を読む。修正担当は自分の直しで新しいコピーを作り、自分で打った `ndf check` で初めて指摘を見ることがあるので、項目は宣言したプロジェクトの修正担当の起動に毎回足す。項目の文は「対象の中を変えて指摘を直すときに読む」という条件つきにし、当たらない起動では README を読まない。
 
-読むのは README の全体でなく、宣言した見出しから、同じか上の階層の次の見出しの手前までである。修正担当と worker は、次のコマンドを打つ。`git show` の出力を `awk` で絞り、絞った分だけを文脈に入れる。
+読むのは README の全体でなく、宣言した見出しから、同じか上の階層の次の見出しの手前までである。修正担当は、次のコマンドを打つ。`git show` の出力を `awk` で絞り、絞った分だけを文脈に入れる。
 
 ````bash
 set -o pipefail; GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= git --no-replace-objects show '<コミット>:<README のパス>' | H='<見出しの行>' awk 'BEGIN { h = ENVIRON["H"]; n = index(h, " ") - 1 } d { next } /^ ? ? ?(```|~~~)/ { f = !f; if (p) print; next } f { if (p) print; next } p && /^ ? ? ?#+([ \t]|$)/ { s = $0; sub(/^ +/, "", s); match(s, /^#+/); if (RLENGTH <= n) { d = 1; next } } p { print; next } $0 == h { p = 1; print }'
@@ -751,7 +712,7 @@ set -o pipefail; GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= git --no-replace-object
 
 コマンドは、次のことを守るように組む。
 
-- **部分クローンの遅延取得を止める。** 部分クローンで README の本文（blob）が手元に無いと、`git show` は既定でリモートから取得する。この取得は、確かめた取得元とは別の設定（promisor のリモート）で、指摘を直す担当の起動ごとに起きる。そこで、既存の `adapters/git.py` の `NO_LAZY_FETCH`（`GIT_NO_LAZY_FETCH=1` と `GIT_ALLOW_PROTOCOL=`）と同じ環境変数を付け、取得させない。本文を手元にそろえるのは、README を採用すると決めた側（`records mvv current --readme` と修正担当への項目を組む `fixer._readme_commit`）の仕事にする。どちらも、取得元と通信を確かめた後に、`ensure_readme_blob` で、読むコミットのツリーに通常のファイルの README があるかと、その本文が手元にあるかを、本文を読まない 2 回の Git（`ls-tree` と `rev-list --missing=print`）で確かめる。ツリーに README が無いか、シンボリックリンクなど通常のファイルでなければ、取得せずに採用を見送る。ツリーにあって本文だけが手元に無いときに限り、確かめたリモートから本文を 1 回取得し、もう一度確かめる（取得と再確認で Git 2 回）。取得しても本文が無ければ README を採用しない（`records` では `readme_withheld`、修正担当では項目を足さない）
+- **部分クローンの遅延取得を止める。** 部分クローンで README の本文（blob）が手元に無いと、`git show` は既定でリモートから取得する。この取得は、確かめた取得元とは別の設定（promisor のリモート）で、指摘を直す担当の起動ごとに起きる。そこで、既存の `adapters/git.py` の `NO_LAZY_FETCH`（`GIT_NO_LAZY_FETCH=1` と `GIT_ALLOW_PROTOCOL=`）と同じ環境変数を付け、取得させない。本文を手元にそろえるのは、README を採用すると決めた側（修正担当への項目を組む `fixer._readme_commit`）の仕事にする。採用を決めた後に、`ensure_readme_blob` で、読むコミットのツリーに通常のファイルの README があるかと、その本文が手元にあるかを、本文を読まない 2 回の Git（`ls-tree` と `rev-list --missing=print`）で確かめる。ツリーに README が無いか、シンボリックリンクなど通常のファイルでなければ、取得せずに採用を見送る。ツリーにあって本文だけが手元に無いときに限り、確かめたリモートから本文を 1 回取得し、もう一度確かめる（取得と再確認で Git 2 回）。取得しても本文が無ければ README を採用しない（項目を足さない）。取得し直す通信は、マージ先を取得したときの通信と別だが、読む blob の ID は、確かめた取得で得たコミットのツリーから決まる。Git のオブジェクトは中身のハッシュ値で名前が決まるので、どこから取得しても、その ID の中身は確かめたコミットの README と同じである
 - **Git の置換参照を無効にする。** `git show` は、完全なコミット ID を渡しても、作業場所の `refs/replace` にある置換を既定で当てる。置換を作れる者が、マージ先を更新する権限なしに別の README を読ませられないよう、`--no-replace-objects` を付ける
 - **節の後ろも入力を最後まで読む。** 終わりの見出しで `awk` を `exit` させると、残りを書いている `git show` が SIGPIPE で終わり、`pipefail` の下では節を取り出せたのに失敗の終了コードになる。そのため、終わりの見出しの後は印（`d`）を立てて出力だけを止め、入力は最後まで読む。README の全体は 34,107 バイトで、読み切る手間は小さい
 - **読み取りの失敗を見分ける。** `set -o pipefail` で `git show` の失敗をコマンドの終了コードに残す。終了コードが 0 でないか、出力が空（宣言した見出しが無い）なら、読めなかったとして扱う
@@ -801,67 +762,57 @@ Setext 見出し（下線で書く見出し）は判定しない。下線の `--
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `CopyDupDecl` | `src/ndf/contracts/copy_dup_decl.py` | 新設 | `class CopyDupDecl(NamedTuple): code: str; readme: str; section: str; branch: Optional[str] = None` | 宣言の値。`code` は項目を足す差分のパスのディレクトリで、`/` で終わる。「対象のパスの下」とは、リポジトリの根からの相対のパスが `code` で始まることで、worker・修正担当・`copy_dup_applies` は同じこの判定を使う（`/` で終わることを求めるので、`src/pkg/` は `src/pkg_extra/x.py` を含まない）、`readme` はリポジトリの根から README への相対のパス、`section` は読ませる節の見出しの行、`branch` は README を worker の手順として読むことを認めるブランチ（省略すると worker には渡さない）。`crossreview`（子 M5）と `records`（子 M7）の両方の `needs` の閉包にある子 D1 に置くので、`records` は `crossreview` を import しない |
-| `copy_dup_of` | `src/ndf/contracts/copy_dup_decl.py` | 新設 | `copy_dup_of(raw: Mapping[str, Any], where: str) -> Optional[CopyDupDecl]` | `.ndf/review.json` の中身から宣言を取り出す。キーが無ければ `None`。形が違えば `ReviewDeclInvalid`。`crossreview`（子 M5）と `records`（子 M7）の両方が使うので、両方の `needs` の閉包にある子 D1 の `ndf.contracts` に置く（子の表は変えない） |
-| `copy_dup_applies` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `copy_dup_applies(decl: Optional[copy_dup_decl.CopyDupDecl], files: Iterable[str]) -> bool` | 宣言があり、差分のファイルに対象のパスの下のもの（`decl.code` で始まるもの。`code` は `/` で終わるので、ディレクトリの境で判定する）があるときだけ真を返す |
-| `fixer_copy_dup` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `fixer_copy_dup(commit: str, decl: copy_dup_decl.CopyDupDecl) -> str` | 修正担当への指示に足す項目の文を表から組み、上の「読ませる README の版と、読む時点」のコマンドに、読むコミット・README のパス・見出しの行を入れて返す |
-| `ReviewSettings.copy_dup` | `src/ndf/domains/crossreview/settings.py` | 新設 | `copy_dup: Optional[copy_dup_decl.CopyDupDecl] = None` | 宣言の値。宣言が無いか、上の「当たる場合」で読まなかったときは `None` |
-| `read_trusted_ndf` | `src/ndf/contracts/copy_dup_decl.py` | 新設 | `read_trusted_ndf(main: Path, name: str) -> tuple[str, Optional[bytes], Optional[str]]` | 上の「宣言を読む場所と、採用しない条件」のとおり、`.ndf` を記述子で開き、`safe_read.open_regular(name, dir_fd=...)` で読む。返すのは（`unset`・`refused`・`ok` のどれか, 中身, 注意の文）。`errno` が `ENOENT` なら `unset` で注意なし。開いた記述子は必ず閉じる。`review.json`（`read_copy_dup`）と、README 用の取得元を決める `worktree.json` の `remote`（`records/cli.py` の `_mvv_current`）の両方に使う |
-| `read_copy_dup` | `src/ndf/contracts/copy_dup_decl.py` | 新設 | `read_copy_dup(main: Path, worktree: Optional[Path]) -> tuple[Optional[CopyDupDecl], Optional[str]]` | `read_trusted_ndf(main, "review.json")` で読み、`ok` なら `copy_dup_of` に通す。`unset` なら注意なしの `(None, None)`。採用しない条件に当たれば、宣言を見ずに `(None, <注意の文>)` を返す。`worktree` は cross-review だけが渡す。cross-review と `records` が同じ条件で宣言を読むよう、両方がこの関数を使う。開いた記述子は必ず閉じる |
-| `read_settings` | `src/ndf/domains/crossreview/settings.py` | 変更 | 変えない | `copy_dup` は `read_copy_dup(<メインディレクトリ>, <レビューする作業ツリー>)` で読む。注意の文があれば `run.warnings` に残す |
+| `CopyDupDecl` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `class CopyDupDecl(NamedTuple): code: str; readme: str; section: str` | 宣言の値。`code` は対象のパスのディレクトリで、`/` で終わる。「対象のパスの下」とは、リポジトリの根からの相対のパスが `code` で始まることである（`/` で終わることを求めるので、`src/pkg/` は `src/pkg_extra/x.py` を含まない）。`readme` はリポジトリの根から README への相対のパス、`section` は読ませる節の見出しの行 |
+| `copy_dup_of` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `copy_dup_of(raw: Mapping[str, Any], where: str) -> Optional[CopyDupDecl]` | `.ndf/review.json` の解析した中身から宣言を取り出す。キーが無ければ `None`。形が違えば `ReviewDeclInvalid`（今の `fixer_sessions_of` と同じ場所・同じ例外） |
+| `fixer_copy_dup` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `fixer_copy_dup(commit: str, decl: CopyDupDecl) -> str` | 修正担当への指示に足す項目の文を表から組み、上の「読ませる README の版と、読む時点」のコマンドに、読むコミット・README のパス・見出しの行と、対象のパスを入れて返す |
+| `read_trusted_ndf` | `src/ndf/domains/crossreview/settings.py` | 新設 | `read_trusted_ndf(main: Path, name: str) -> tuple[str, Optional[bytes], Optional[str]]` | 上の「宣言を読む場所と、採用しない条件」のとおり、`.ndf` を記述子で開き、`safe_read.open_regular(name, dir_fd=...)` で読む。返すのは（`unset`・`refused`・`ok` のどれか, 中身, 注意の文）。`errno` が `ENOENT` なら `unset` で注意なし。開いた記述子は必ず閉じる |
+| `ReviewSettings.copy_dup` | `src/ndf/domains/crossreview/settings.py` | 新設 | `copy_dup: Optional[criteria_decide.CopyDupDecl] = None` | 宣言の値。宣言が無いか、上の表の「拒否」か作業ツリーの中の判定で読まなかったときは `None` |
+| `read_settings` | `src/ndf/domains/crossreview/settings.py` | 変更 | 変えない | 最初に `read_trusted_ndf(main, "review.json")` を 1 回呼ぶ。`ok` なら、その中身を `raw` とし、1 回の解析から重点・会話の保存・上限・`copy_dup` を組み立てる。`refused` でリンクなら今のリンク先の読み取りに戻し、`copy_dup` は `None` で注意を返す。リンク以外の `refused` は `ReviewDeclInvalid`。`unset` は今の「無い」と同じ |
 | `ensure_readme_blob` | `src/ndf/adapters/git.py` | 新設 | `ensure_readme_blob(g: Git, remote: str, commit: str, path: str) -> bool` | 次の順に確かめる。確かめの段（(1)・(2)）は `g.pinned()`（遅延取得なし・置換参照なし）で打ち、本文（blob の中身や大きさ）を読まない。(1) 既存の `Git.tree_entries(commit, path)`（`git ls-tree -z --full-tree`。大きさの `-l` は付けない）で項目を 1 回読む。項目が無い、種類が `blob` でない、またはモードが通常のファイル（`100644`・`100755`）でないときは、取得せずにその場で偽を返す。シンボリックリンク（モード `120000`）も種類は `blob` だが、`git show` が出すのはリンク先のパスの文字列で、宣言した節を取り出せないためである。(2) 項目の blob の ID で `git rev-list --objects --missing=print --no-walk <ID>` を 1 回打つ。`--missing=print` を付けた `rev-list` は、手元に無いオブジェクトを取得せずに `?<ID>` と出すので、`GIT_NO_LAZY_FETCH` を読まない版（2.43・2.44）でも遅延取得の子のプロセスを起こさない。`<ID>` が出れば真。(3) `?<ID>` が出たときだけ、取得元と通信を確かめたリモート `remote` から、その blob の ID だけを `git -c fetch.negotiationAlgorithm=noop fetch -q --no-tags --no-write-fetch-head --recurse-submodules=no --filter=blob:none --refmap= -- <remote> <ID>` で 1 回取得し、(2) で確かめ直す（取得と再確認で Git 2 回）。取得は通信を許す必要があるので、`g.pinned()` でなく、既存の取得と同じ端末の入力を求めない `g` で打つ。refspec に取得先を書かず `--refmap=` を付けるので追跡参照を変えず、`--no-write-fetch-head` で `FETCH_HEAD` も書かない。利用者や同じ Git ディレクトリを使う別の作業が読む直前の取得結果を、README の取得で置き換えないためである。既存の `Git.fetch` は `FETCH_HEAD` を書くので使わない。2026-12-10 に Git 2.53.0 の `--filter=blob:none` の一時の部分クローンで、(1) でシンボリックリンクがモード `120000` の `blob` として出ること、(2) で `GIT_TRACE` に子のプロセスの起動が出ずに `?<ID>` が出ること、(3) の後に `FETCH_HEAD` が無く参照の数が変わらないことを確かめた。手元にそろえば真。例外（ツリーも手元に無い部分クローンでの `GitError` など）は送出せず偽にする |
 | `ReadPr.base` | `src/ndf/domains/crossreview/threads.py` | 新設 | `base: str = ""` | スレッドの一覧の最初の応答から読んだ PR のマージ先のブランチ（`_thread_nodes` が既に `_base` に読んでいる値）。`read_pr()` が `ReadPr` に入れて返す。要求は足さない |
-| `Based.source` | `src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `source: Optional[git.RemoteSource] = None` | `--follow-base` の起動で、同期の前に `check_base_source` が読み、PR のベースリポジトリと一致すると確かめた取得元。同期に使った `Based.remote` の取得元である。ほかの起動では `None`（未照会） |
-| `check_base_source` | `src/ndf/domains/crossreview/reviewed_pr.py` | 変更 | 返り値を `None` から `git.RemoteSource`（読んだ取得元）に変える | 一致の確かめ方は変えない。照会するときは `fetch_repo` の代わりに `g.remote_source(remote)` を、既知のときは `Reader.fetched_source()` を使う。`synced_base` が返り値を `Based.source` に入れる |
+| `ReadmeOrigin` | `src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `class ReadmeOrigin(NamedTuple): remote: str; source: Optional[git.RemoteSource]; verified: bool; reason: str; commit: str` | 取得の直前に確かめた取得元と通信の結果と、その取得で得たマージ先の先頭のコミット。`source` は照会に失敗したときだけ `None`。`reason` は `verified` が偽のときの理由の文で、URL を含まない |
+| `Based.readme_origin` | `src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `readme_origin: Optional[ReadmeOrigin] = None` | 宣言がある起動で `synced_base` が入れる。宣言の無い起動では `None` |
+| `check_base_source` | `src/ndf/domains/crossreview/reviewed_pr.py` | 変更 | 返り値を `None` から `git.RemoteSource`（読んだ取得元）に変える | 一致の確かめ方は変えない。照会するときは `fetch_repo` の代わりに `g.remote_source(remote)` を使う |
+| `synced_base` | `src/ndf/domains/crossreview/reviewed_pr.py` | 変更 | 変えない | 宣言がある起動に限り、同期の取得の直前に、上の「README を手順として採用する条件」の 1 のとおり取得元と通信を確かめ、同期の後に `ReadmeOrigin(remote, source, verified, reason, synced.base)` を `Based.readme_origin` に入れる。確かめの失敗で同期もレビューも止めない |
 | `RemoteSource`・`source_of_url` | `src/ndf/adapters/git.py` | 新設 | `class RemoteSource(NamedTuple): repo: Optional[str]; secure: bool; kind: str; match_url: Optional[str] = None; host: Optional[str] = None; port: Optional[int] = None`・`source_of_url(url: str) -> RemoteSource` | 上の「取得元と通信の確かめ方」の URL の形の段。取得の URL もユーザー情報も持たない |
 | `Git.remote_source` | `src/ndf/adapters/git.py` | 新設 | `remote_source(self, remote: Optional[str] = None) -> RemoteSource` | `git remote get-url` を 1 回打ち、`source_of_url` に通して返す。読めなければ `GitError` |
 | `Git.remote_repo` | `src/ndf/adapters/git.py` | 変更 | 変えない | `remote_source(remote).repo` を返す。名前が無ければ今と同じく `GitError` |
 | `transport_verified` | `src/ndf/adapters/git.py` | 新設 | `transport_verified(g: Git, source: RemoteSource) -> tuple[bool, str]` | 上の「取得元と通信の確かめ方」の通信の検証の段。`source.secure` が偽なら Git を起動せず偽。理由の文に URL を入れない。例外は送出せず偽と理由にする |
-| `RepoTarget.source`・`Reader.fetched_source` | `src/ndf/domains/crossreview/repo.py`・`threads.py` | 新設 | `source: Optional[git.RemoteSource] = None`・`fetched_source(self) -> Optional[git.RemoteSource]` | リモートから対象を決めたとき（`_from_remote`）だけ、URL を読んだ同じ場で作った取得元を入れる。`crossreview/cli.py` が、今の `fetched_repo` を渡すのと同じ所で `Reader` に渡す。ほかの起動では `None` |
-| `readme_source_ok` | `src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `readme_source_ok(run_branch: str, target_repo: Optional[str], read: Optional[threads.ReadPr], known: Optional[git.RemoteSource], g: git.Git, remote: str) -> tuple[bool, str]` | 上の「README を手順として採用する条件」の F1〜F6 をこの順で確かめ、結果と、偽のときの理由を返す。マージ先は `read.base`。取得元は `known`（`_Run.base_source` か `_Run.fetched_source`）を使い、`None`（未照会）のときだけ `g.remote_source(remote)` で照会する。`secure` が偽の `known` では照会し直さない。GitHub を呼ばず、例外は送出せず偽と理由にする |
-| `_Run.readme_checked`・`_Run.readme_commit` | `src/ndf/domains/crossreview/drive.py` | 新設 | `readme_checked: bool = False`・`readme_commit: Optional[str] = None` | 確かめを済ませたかと、修正担当に README を読ませるコミット。`readme_source_ok` が真のときだけ `_Run.snapshot.commit` を入れる |
-| `_Run.prior_pr`・`_Run.fetched_source` | `src/ndf/domains/crossreview/drive.py` | 新設 | `prior_pr: Optional[threads.ReadPr] = None`・`fetched_source: Optional[git.RemoteSource] = None` | `_drive_rounds` が `carry.read_prior` の直後に、`prior.pr` と `Reader.fetched_source()` の値を入れる。確かめに使うだけで、ほかの判定には使わない |
-| `_Run.base_source` | `src/ndf/domains/crossreview/drive.py` | 新設 | `base_source: Optional[git.RemoteSource] = None` | `_start` が `Based.source` から入れる |
-| `_start` | `src/ndf/domains/crossreview/drive.py` | 変更 | 変えない | `Based.source` を `_Run.base_source` に入れる。README の確かめはしない |
-| `_drive_rounds` | `src/ndf/domains/crossreview/drive.py` | 変更 | 変えない | `carry.read_prior` の直後に `_Run.prior_pr` と `_Run.fetched_source` を入れる。確かめはしない |
-| `_Run.copy_dup` | `src/ndf/domains/crossreview/drive.py` | 新設 | `copy_dup: bool = False` | このラウンドの修正担当に、README を読む項目を足すか |
-| `_prepare_round` | `src/ndf/domains/crossreview/drive.py` | 変更 | 変えない | `requirements_copy` の隣で、`copy_dup_applies(cfg.settings.copy_dup, changed.files)` が真なら `copy_dup` を真にする。ファイルを読まず、取得元も確かめない |
-| `FixRun.copy_dup` | `src/ndf/domains/crossreview/fixer.py` | 新設 | `copy_dup: bool` | `_Run` の値を修正担当の側から読む |
-| `_readme_commit` | `src/ndf/domains/crossreview/fixer.py` | 新設 | `_readme_commit(run: FixRun) -> Optional[str]` | `run.readme_checked` が偽のときだけ `readme_source_ok` を呼び、真なら `ensure_readme_blob` で README の本文を手元にそろえてから、`readme_checked` と `readme_commit` を決める。どちらかが偽なら注意を 1 行残す。済んでいれば `readme_commit` を返すだけにする |
-| `_fix_prompt` | `src/ndf/domains/crossreview/fixer.py` | 変更 | 変えない | `copy_dup` が真なら `_readme_commit(run)` を呼び、値があれば `requirements_copy` の項目の隣に `fixer_copy_dup(<その値>, cfg.settings.copy_dup)` の文を足す。読むコミットは、取得元を確かめた MVV のスナップショットのコミットで、差分の比較元の `cfg.base_commit` は使わない |
+| `readme_source_ok` | `src/ndf/domains/crossreview/reviewed_pr.py` | 新設 | `readme_source_ok(run_branch: str, target_repo: Optional[str], read: Optional[threads.ReadPr], origin: Optional[ReadmeOrigin], snapshot_commit: Optional[str]) -> tuple[bool, str]` | 上の「README を手順として採用する条件」の F1〜F5 をこの順で確かめ、結果と、偽のときの理由を返す。入出力を持たず、Git も GitHub も呼ばない。例外は送出しない |
+| `_Run.readme_checked`・`_Run.readme_commit` | `src/ndf/domains/crossreview/drive.py` | 新設 | `readme_checked: bool = False`・`readme_commit: Optional[str] = None` | 確かめを済ませたかと、修正担当に README を読ませるコミット。`readme_source_ok` と `ensure_readme_blob` が真のときだけ `_Run.snapshot.commit` を入れる |
+| `_Run.prior_pr`・`_Run.readme_origin` | `src/ndf/domains/crossreview/drive.py` | 新設 | `prior_pr: Optional[threads.ReadPr] = None`・`readme_origin: Optional[reviewed_pr.ReadmeOrigin] = None` | `_start` が `Based.readme_origin` を、`_drive_rounds` が `carry.read_prior` の直後に `prior.pr` を入れる。確かめに使うだけで、ほかの判定には使わない |
+| `_start` | `src/ndf/domains/crossreview/drive.py` | 変更 | 変えない | `Based.readme_origin` を `_Run.readme_origin` に入れる。確かめはしない |
+| `_drive_rounds` | `src/ndf/domains/crossreview/drive.py` | 変更 | 変えない | `carry.read_prior` の直後に `_Run.prior_pr` を入れる。確かめはしない |
+| `_readme_commit` | `src/ndf/domains/crossreview/fixer.py` | 新設 | `_readme_commit(run: FixRun) -> Optional[str]` | `run.readme_checked` が偽のときだけ `readme_source_ok` を呼び、真なら `ensure_readme_blob(g, origin.remote, snapshot.commit, decl.readme)` で README の本文を手元にそろえてから、`readme_checked` と `readme_commit` を決める。どちらかが偽なら注意を 1 行残す。済んでいれば `readme_commit` を返すだけにする |
+| `_fix_prompt` | `src/ndf/domains/crossreview/fixer.py` | 変更 | 変えない | `cfg.settings.copy_dup` が `None` でなければ `_readme_commit(run)` を呼び、値があれば `requirements_copy` の項目の隣に `fixer_copy_dup(<その値>, cfg.settings.copy_dup)` の文を足す。読むコミットは、取得元を確かめた MVV のスナップショットのコミットで、差分の比較元の `cfg.base_commit` は使わない。`FixRun` に `_Run` の確かめの値（`readme_checked`・`readme_commit`・`prior_pr`・`readme_origin`）を読み書きする項目を足す |
 
 - `copy_dup_of`
-  - 形: `"copy_dup": {"code": "<対象のディレクトリ。/ で終わる>", "readme": "<README の相対のパス>", "section": "<読ませる節の見出しの行>", "branch": "<README を worker の手順として読むことを認めるブランチ>"}`。`branch` は省略でき、省くと worker には README を渡さない。ai-plugins の値は `{"code": "plugins/ndf/src/ndf/", "readme": "plugins/ndf/src/ndf/checks/README.md", "section": "## コピーで生まれた重複の規則", "branch": "main"}`
-  - 検証: 3 つとも空でない文字列で、`'` と改行などの制御文字を含まない（コマンドの単一引用符を崩さないため）。`code`・`readme` は `/` で始まらず、`:` を含まない（`git show` の `<コミット>:<パス>` を崩さないため）。`code`・`readme` は正規化済みの形だけを受け付ける。`/` で分けた要素（`code` は末尾の `/` の後ろを除く）に、空の要素（`//`）・`.`・`..` を含まない。差分のパスは既存の `changes.py` が `git diff --name-only --no-relative` で `src/pkg/x.py` の形で返すので、`./src/pkg/` のような形を受け付けると、宣言が有効でも前方一致せず、項目が付かないためである。宣言を読む側で正規化して受け付ける形にしないのは、宣言に書いた文字列と実際に使う値が分かれ、`records mvv current` の `code` と worker の判定が書いた値と食い違うためである。`code` は `/` で終わる。末尾に `/` の無い `src/pkg` を受け付けると、文字列の前方一致では隣のディレクトリの `src/pkg_extra/x.py` も対象になり、ディレクトリの境で判定する実装と結果が分かれるためである。`section` は 1 個から 6 個の `#` と半角空白で始まり、その後に文字がある。逆スラッシュは拒まない（見出しは環境変数で渡し、エスケープとして解釈されない）。違えば `ReviewDeclInvalid`（今の `fixer_sessions_of` と同じく、どちらの側にも黙って倒さない）
+  - 形: `"copy_dup": {"code": "<対象のディレクトリ。/ で終わる>", "readme": "<README の相対のパス>", "section": "<読ませる節の見出しの行>"}`。ai-plugins の値は `{"code": "plugins/ndf/src/ndf/", "readme": "plugins/ndf/src/ndf/checks/README.md", "section": "## コピーで生まれた重複の規則"}`。前の版の設計にあった `branch`（README を worker の手順として読むことを認めるブランチ）は、worker への経路を外したので置かない
+  - 検証: 3 つとも空でない文字列で、`'` と改行などの制御文字を含まない（コマンドの単一引用符を崩さないため）。`code`・`readme` は `/` で始まらず、`:` を含まない（`git show` の `<コミット>:<パス>` を崩さないため）。`code`・`readme` は正規化済みの形だけを受け付ける。`/` で分けた要素（`code` は末尾の `/` の後ろを除く）に、空の要素（`//`）・`.`・`..` を含まない。修正担当が変えるファイルのパスは `src/pkg/x.py` の形なので、`./src/pkg/` のような形を受け付けると、宣言が有効でも前方一致しないためである。`code` は `/` で終わる。末尾に `/` の無い `src/pkg` を受け付けると、文字列の前方一致では隣のディレクトリの `src/pkg_extra/x.py` も対象になり、ディレクトリの境で判定する読み方と結果が分かれるためである。`section` は 1 個から 6 個の `#` と半角空白で始まり、その後に文字がある。逆スラッシュは拒まない（見出しは環境変数で渡し、エスケープとして解釈されない）。知らないキー（前の版の `branch` を含む）があれば `ReviewDeclInvalid`。違えば `ReviewDeclInvalid`（今の `fixer_sessions_of` と同じく、どちらの側にも黙って倒さない）
 - `fixer_copy_dup` の文（`document.copy_dup.fixer`）
-  - 中身: `ndf check` の `copy-dup` か `copy-dup-body` の指摘を直すとき（レビューの指摘・CI の失敗・自分で打った `ndf check` のどれで知った場合も）は、直す前に、上の「読ませる README の版と、読む時点」のコマンドで、取得元を確かめたコミットの README から宣言した節だけを読み、その手順で直す。同じ起動の中で読むのは最初の 1 回だけで、2 件目以降の指摘は読んだ内容で直す。作業ツリーの同じファイルは PR の変更案で、手順としては使わない。指摘が無ければ読まない
-- `_prepare_round`
-  - 副作用: 無し（README を読まない）
+  - 中身: `ndf check` の `copy-dup` の関数の指摘（`同じ名前の関数 …` で始まる指摘）か `copy-dup-body` の指摘を直すために、`{code}` の下のファイルを 1 つでも変えるときは、変える前に、上の「読ませる README の版と、読む時点」のコマンドで、取得元を確かめたコミットの README から宣言した節だけを読み、その手順で直す。指摘の位置、元の差分、指摘を知った経路（レビューの指摘・CI の失敗・自分で打った `ndf check`）は問わない。同じ起動の中で読むのは最初の 1 回だけで、2 件目以降の指摘は読んだ内容で直す。作業ツリーの同じファイルは PR の変更案で、手順としては使わない。`copy_dup.kept` に `body` を `differs` とした項目を足したときは、そのことと理由を結果の理由に書く。文字列の指摘（`同じ文字列 …` で始まる指摘）と、`{code}` の下を変えない直しでは読まない
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `copy_dup_of` | 宣言の形が違う | `.ndf/review.json` の `copy_dup` の書き間違い | `read_settings`・`records/cli.py` の `_mvv_current` | cross-review では `ReviewDeclInvalid` を送出する（今の `fixer_sessions` の形の誤りと同じ）。`records mvv current` では送出せず、下の `_mvv_current` の行のとおり扱う | cross-review が設定の誤りで止まる | 宣言を直して再実行する |
+| `copy_dup_of` | 宣言の形が違う | `.ndf/review.json` の `copy_dup` の書き間違い | `read_settings` | `ReviewDeclInvalid` を送出する（今の `fixer_sessions` の形の誤りと同じ） | cross-review が設定の誤りで止まる | 宣言を直して再実行する |
 | `read_settings` | 宣言を受けない場所にある | `.ndf` か `review.json` がリンク、または実体が作業ツリーの中 | `read_settings` | `copy_dup` を読まず `None`。検証もしない。注意を残す | 結果の注意に 1 行 | 設定をメインディレクトリの通常のファイルにして再実行する |
-| `readme_source_ok` | 取得元・マージ先・通信を確かめられない | フォークを指すリモート・取得元の URL の形が安全でない（`http://`・`git://` など）・通信の検証を確かめられない（`http.sslVerify` が偽・`GIT_SSL_NO_VERIFY`・独自の SSH コマンド・ホスト鍵の検証が無効・SSH の設定で実際の接続先が GitHub の SSH の接続先でない）・マージ先と違う `--base` のブランチ・`Reader` が無い（GitHub から PR を読めない）・スレッドの一覧の最初の応答を読めない | `fixer._readme_commit` | README を手順として渡さない（`readme_commit` が `None`）。レビューは止めない | 結果の注意に 1 行（どの段で偽になったか。URL は書かない） | 取得元を PR のベースリポジトリにし、検証の有効な HTTPS か SSH で取得する設定にし、`--base` にマージ先を渡して起動し直す |
-| `_fix_prompt` | README を読ませるコミットが無い | `_readme_commit` が `None`（上の確かめが偽・MVV のスナップショットが無い） | `_fix_prompt` | 項目を足さない | 無し（確かめが偽の理由は上の行の注意） | 無し |
+| `synced_base` | 取得元か通信を確かめられない | 取得元の照会の失敗・URL の形が安全でない（`http://`・`git://` など）・通信の検証を確かめられない（`http.sslVerify` が偽・`GIT_SSL_NO_VERIFY`・独自の SSH コマンド・ホスト鍵の検証が無効・SSH の設定で実際の接続先が GitHub の SSH の接続先でない） | `synced_base` | `ReadmeOrigin.verified` を偽にし、理由を残す。同期とレビューは今のとおり続ける | 無し（理由は、修正担当への項目を組むときに下の行の注意に出る） | 無し |
+| `readme_source_ok` | 取得元・マージ先・通信・取得のコミットを確かめられない | 上の行の理由・フォークを指すリモート・マージ先と違う `--base` のブランチ・`Reader` が無い（GitHub から PR を読めない）・スレッドの一覧の最初の応答を読めない・MVV のスナップショットのコミットが確かめた取得のコミットと違う | `fixer._readme_commit` | README を手順として渡さない（`readme_commit` が `None`）。レビューは止めない | 結果の注意に 1 行（どの段で偽になったか。URL は書かない） | 取得元を PR のベースリポジトリにし、検証の有効な HTTPS か SSH で取得する設定にし、`--base` にマージ先を渡して起動し直す |
+| `_fix_prompt` | README を読ませるコミットが無い | `_readme_commit` が `None`（上の確かめが偽・`ensure_readme_blob` が偽・MVV のスナップショットが無い） | `_fix_prompt` | 項目を足さない | 無し（確かめが偽の理由は上の行の注意） | 無し |
 | 修正担当の `git show` | README が読むコミットに無い、または宣言した見出しが README に無い（出力が空） | 宣言のパスの誤り・README がまだマージされていない | 修正担当 | 修正担当は読めなかったことを結果の理由に書き、指摘の直し方は自分で判断する | 修正担当の結果の理由 | 宣言を直すか README をマージした後、cross-review を起動し直す。読むコミットは起動の始めに決めるので、同じ起動の次のラウンドでは読めない |
-| worker の `git show` | MVV の欄が「README 未確認」・読み取りが失敗した（終了コードが 0 でない）・宣言した見出しが無い（出力が空）。MVV の欄に README の行も「README 未確認」も無いときは失敗でなく、README を読まずに直す | `records mvv current` が取得元か通信を確かめられなかった・README がまだマージされていない・見出しの誤り | worker | `copy-dup`・`copy-dup-body` の指摘のうち、直すために対象のパス（README の行か「README 未確認」の行の `code`）の下のファイルを変更するものを直さない（改名も共通化もしない）。判定は上の「worker への読む指示」と同じく、指摘の表示位置でなく変更するファイルで行う。対象の外の指摘とほかの作業は続ける。修正担当と違い、worker の直しの後には指摘を見直すラウンドが無いので、決まりを読まずに直させない | 直さなかった指摘があるときだけ、報告に読めなかった理由と直していない指摘を書き、作業の結果ファイルを `gate`（判断が要る）で返す。対象の外の指摘しか無ければ `gate` にしない | 呼び出し元が原因を直し、同じ作業を worker に出し直す |
-| `_mvv_current` | README 用の宣言を読めない | `.ndf/review.json` を読めない・リンクである・JSON でない・`copy_dup` の形が違う（`ReviewDeclInvalid`） | `records/cli.py` | 例外を外へ出さず、`readme` を結果に足さない。MVV の結果は今のまま返す（README の宣言は任意の設定で、MVV を受け取れなくすると worker を起動できなくなるため） | 結果の注意に 1 行（宣言を読めないこと） | 宣言を直して打ち直す |
-| `_mvv_current` | README 用のコミットを載せない | 宣言が当たり（`copy_dup.branch` が `--base` と一致する）、取得に使ったリモートが `.ndf/worktree.json` の `remote` でない・取得元の URL の形が安全でない・通信の検証を確かめられない・README の本文を手元にそろえられない | `records/cli.py` | `readme` を結果に足さず、`readme_withheld` オブジェクト（`code` に宣言の対象のパス、`reason` に URL を含まない理由の文）を足す。MVV の結果は今のまま返す | 結果の注意に 1 行（どの段で偽になったか。URL は書かない）。MVV の欄は「README 未確認」 | リモートの設定を直して打ち直す |
-| `_mvv_current` | 宣言が当たらない（失敗ではない） | `.ndf` か `.ndf/review.json` が無い・`copy_dup` か `copy_dup.branch` が無い・`copy_dup.branch` が `--base` と違う | `records/cli.py` | `readme` も `readme_withheld` も足さず、注意も残さない。Git も起動しない。利用者が README の適用を認めていないブランチの呼び出しなので、worker は README を読まずに今までどおり直す（上の「当たる場合」の表の 1 行目） | 無し。MVV の欄は基本形のまま | 無し |
 | `fixer_copy_dup` | 表に項目が無い | `review-criteria.json` の書き間違い | 表の読み取り | 止める（今の `requirements_copy` と同じく `KeyError`） | cross-review が起動の誤りで止まる | 表を直して再実行する |
 
 ### 内部のデータと定数
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `document.copy_dup.fixer` | 設定値 | `contracts/data/review-criteria.json` | 上の「`fixer_copy_dup` の文」。読む先を入れる場所 `{commit}`・`{readme}`・`{section}` を持つ（決定 7 の 1 の文と同じ中身） |
-| `copy_dup` | 宣言 | `.ndf/review.json`（ai-plugins） | `{"code": "plugins/ndf/src/ndf/", "readme": "plugins/ndf/src/ndf/checks/README.md", "section": "## コピーで生まれた重複の規則", "branch": "main"}` |
-| `copy_dup` の形 | スキーマ | `contracts/schemas/ndf-settings/review.schema.json` | 省略できる object。`code`・`readme`・`section` は必須の空でない文字列で、`code` は `/` で終わる。`code`・`readme` の要素に空・`.`・`..` を含まないことは、スキーマでは書かず `copy_dup_of` が確かめる。`branch` は省略できる空でない文字列で、`'` と制御文字を含まない（`copy_dup_of` も同じ条件で確かめる） |
+| `document.copy_dup.fixer` | 設定値 | `contracts/data/review-criteria.json` | 上の「`fixer_copy_dup` の文」。読む先を入れる場所 `{commit}`・`{readme}`・`{section}`・`{code}` を持つ |
+| `copy_dup` | 宣言 | `.ndf/review.json`（ai-plugins） | `{"code": "plugins/ndf/src/ndf/", "readme": "plugins/ndf/src/ndf/checks/README.md", "section": "## コピーで生まれた重複の規則"}` |
+| `copy_dup` の形 | スキーマ | `contracts/schemas/ndf-settings/review.schema.json` | 省略できる object。`code`・`readme`・`section` は必須の空でない文字列で、`code` は `/` で終わる。ほかのキーは持たない。`code`・`readme` の要素に空・`.`・`..` を含まないことは、スキーマでは書かず `copy_dup_of` が確かめる |
 
-README のパス・見出し・差分のパスは、NDF の製品の表（`review-criteria.json`）に置かず、プロジェクトの宣言に置く。どのリポジトリの README のどの節を読ませるかはリポジトリごとの決まりで、製品の表に置くと、同じ構成の利用先にも当たるためである。`review-criteria.json` の `summary` に項目の説明を、`docs/contracts/ndf-settings.md` に宣言のキーの説明を足す。
+README のパス・見出し・対象のパスは、NDF の製品の表（`review-criteria.json`）に置かず、プロジェクトの宣言に置く。どのリポジトリの README のどの節を読ませるかはリポジトリごとの決まりで、製品の表に置くと、同じ構成の利用先にも当たるためである。`review-criteria.json` の `summary` に項目の説明を、`docs/contracts/ndf-settings.md` に宣言のキーの説明を足す。
 
 `.ndf/review.json` の書き換えは、共通原則の C7（利用者の設定 `.ndf/` を書き換える）に当たる。実装の PR の中でコミットし、設計承認ゲートとリリース承認ゲートで人が見る（設計書の「影響と危険」の「人の承認」）。
 
@@ -870,29 +821,24 @@ README のパス・見出し・差分のパスは、NDF の製品の表（`revie
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `fixer_copy_dup` | `criteria_decide.fixer_requirements_copy` | `git grep -n requirements_copy -- plugins/ndf/src` | 形を倣う。項目の文を返す関数は、項目ごとに 1 つ置く今の形に合わせる |
-| `copy_dup_of` | `criteria_decide.fixer_sessions_of` | `git grep -n fixer_sessions -- plugins/ndf/src` | 形を倣う。`.ndf/review.json` の 1 つのキーを検証して返す関数を、キーごとに 1 つ置く今の形に合わせる |
+| `copy_dup_of` | `criteria_decide.fixer_sessions_of` | `git grep -n fixer_sessions -- plugins/ndf/src` | 形と置き場を倣う。`.ndf/review.json` の 1 つのキーを検証して返す関数を、キーごとに 1 つ `criteria_decide` に置く今の形に合わせ、例外も同じ `ReviewDeclInvalid` を使う |
 | `read_settings` の読まない判定 | `settings.read_settings` の `linked`・`_inside` | `src/ndf/domains/crossreview/settings.py` を読んだ | 使う。`limits` のリンクの判定と、`fixer_sessions` の作業ツリーの中の判定をそのまま当てる |
-| `copy_dup_applies` | `issue_docs.requirements_issue` | `git grep -n requirements_copy -- plugins/ndf/src` | 使えない。要求仕様書のパスを判定する関数で、宣言の接頭辞は見ない |
+| `readme_source_ok` の取得元 | `reviewed_pr.check_base_source`・`fetch_repo` | `src/ndf/domains/crossreview/reviewed_pr.py` を読んだ | 返り値を取得元に変えて使う。`--follow-base` の起動で取得元を 2 回照会しない |
 
 ### 単体テストの観点
 
-項目の文面は照合しない（テスト設計の 9）。どのテストも子のプロセスを起動しない。
+項目の文面は照合しない（テスト設計の 9）。worker.md の文も照合しない（`.md` の文言を照合するテストは書かない方針）。どのテストも子のプロセスを起動しない。
 
 | 関数 | 正常 | 異常 |
 | --- | --- | --- |
-| `copy_dup_of` | 宣言があれば値を返し、無ければ `None`。`branch` は省略でき、省くと `None` | `code`・`readme`・`section` が無い・空・文字列でない・`'` か改行を含むと `ReviewDeclInvalid`。`code`・`readme` が `/` で始まる・`..` を含む・`:` を含むとき、`code` が `/` で終わらない（`src/pkg`）とき、`code`・`readme` に `.` の要素か空の要素がある（`./src/pkg/`・`src//pkg/`・`src/./pkg/`）ときと、`section` が `#` と半角空白で始まらないときも同じ。`branch` があって、空・文字列でない・`'` か制御文字を含むときも同じ |
+| `copy_dup_of` | 宣言があれば値を返し、無ければ `None` | `code`・`readme`・`section` が無い・空・文字列でない・`'` か改行を含むと `ReviewDeclInvalid`。`code`・`readme` が `/` で始まる・`..` を含む・`:` を含むとき、`code` が `/` で終わらない（`src/pkg`）とき、`code`・`readme` に `.` の要素か空の要素がある（`./src/pkg/`・`src//pkg/`・`src/./pkg/`）ときと、`section` が `#` と半角空白で始まらないときも同じ。知らないキー（`branch` を含む）があるときも同じ |
 | `read_trusted_ndf` | 通常のファイルで `ok` と中身。`.ndf` もファイルも無ければ `unset` で注意なし | `.ndf` かファイルがシンボリックリンク・ファイルが FIFO かディレクトリなら `refused` と注意。どの場合も開いた記述子の数が呼ぶ前と同じ |
-| `read_copy_dup` | メインディレクトリの `.ndf` の通常のファイルの宣言を返す。`review.json` が無ければ `None` で注意なし。`records` の呼び出し（`worktree` が `None`）でも同じ値を返す | `.ndf` がシンボリックリンク（リンク先に正しい宣言を置いても）・`review.json` がシンボリックリンクか FIFO・`.ndf` の実体がレビューする作業ツリーの中のときは、宣言を見ずに `None` と注意の文。どの場合も開いた記述子の数が呼ぶ前と同じ |
-| `read_settings` | メインディレクトリの通常のファイルの宣言を `copy_dup` に入れる | `review.json` か `.ndf` がシンボリックリンク、または実体がレビューする作業ツリーの中にあるときは、`copy_dup` を形の誤った値にしておいても例外を送出せず `None`。注意が 1 行残る |
-| `copy_dup_applies` | 宣言があり、差分に `code` で始まるファイルを含めば真（`code` が `src/pkg/` で差分が `src/pkg/x.py`） | 宣言が無ければ、差分に `plugins/ndf/src/ndf/` の下のファイルがあり作業ツリーに同じパスの README があっても偽（同じ構成の別のリポジトリ）。宣言があっても、差分が `code` の外のファイルだけなら偽。隣のディレクトリ（`code` が `src/pkg/` で差分が `src/pkg_extra/x.py`）も偽 |
-| `readme_source_ok` | `--base` がマージ先のブランチで、取得元が PR のベースリポジトリで、`secure` が真で、`transport_verified` が真なら真。通常の起動（`known` に `_Run.fetched_source`）、`--follow-base`（`known` に `_Run.base_source`）、未照会（`known` が `None`）の 3 つで確かめる | `--base` がマージ先と違うブランチ・取得元がフォーク・`read` が `None` と偽で、例外を送出しない。`known` があれば `Git.remote_source` を呼ばない。`known` が `None` なら 1 回だけ呼ぶ。`secure` が偽の `known` では `Git.remote_source` も `transport_verified` も呼ばずに偽。`transport_verified` が偽なら偽。`--base` がマージ先と違うか `read` が `None` なら、どちらも呼ばない（すべて差し替えて呼ばれた回数を確かめる）。理由の文に URL が入らない。GitHub を呼ばない。`_drive_rounds` と `_prepare_round` からは `readme_source_ok` を呼ばない（前回の結果を返す起動と、予備延長枠が足りず担当を起動しない起動） |
-| `synced_base` | `--follow-base` の起動で `Based.source` に確かめた取得元（`RemoteSource`）が入る | 通常の `--base` の起動では `None` |
+| `read_settings` | メインディレクトリの通常のファイルの宣言を `copy_dup` に入れる。`review.json` を開く回数が 1 回で、`raw` のバイト列と `copy_dup` が同じ読み取りから来る（`read_trusted_ndf` を差し替え、呼ばれた回数と、返したバイト列が `raw` になることを確かめる） | `review.json` か `.ndf` がシンボリックリンク、または実体がレビューする作業ツリーの中にあるときは、`copy_dup` を形の誤った値にしておいても例外を送出せず `None`。注意が 1 行残る。リンクのときの重点と会話の保存は今のとおりリンク先から読む |
+| `readme_source_ok` | マージ先のブランチ・PR のベースリポジトリの取得元・`verified` が真・スナップショットのコミットが `origin.commit` と同じなら真 | `--base` がマージ先と違うブランチ・取得元がフォーク・`read` が `None`・`origin` が `None`・`verified` が偽・スナップショットのコミットが `origin.commit` と違うと偽で、例外を送出しない。理由の文に URL が入らない。Git と GitHub を呼ばない（`git.Git` の実行を差し替え、呼ばれないことを確かめる）。`_drive_rounds` からは呼ばない（前回の結果を返す起動と、予備延長枠が足りず担当を起動しない起動） |
+| `synced_base` | 宣言がある起動で、`g.remote_source` と `transport_verified` が同期の取得より前に呼ばれ（呼ばれた順を記録して確かめる）、`Based.readme_origin.commit` が `synced.base` と同じ。`--follow-base` では `git remote get-url` が `check_base_source` の 1 回だけ | 宣言の無い起動では `readme_origin` が `None` で、`g.remote_source` も `transport_verified` も呼ばない。照会が `GitError` を送出しても、同期は続き `verified` が偽になる |
 | `source_of_url` | `https://github.com/o/r.git`・ユーザー情報付きの `https://x-access-token:<値>@github.com/o/r`・`ssh://git@github.com/o/r`・`git@github.com:o/r.git`・`ssh://git@ssh.github.com:443/o/r.git` は `secure` が真で `repo` が `o/r`。SSH の返り値の `host` と `port` は URL の値（`ssh://git@github.com/o/r` は `github.com` と `None`、`ssh.github.com:443` は `ssh.github.com` と 443） | `http://github.com/o/r`・`git://github.com/o/r`・`https://github.com.example.com/o/r`・`https://example.com@github.com.evil/o/r`・ポート 8443・クエリ文字列付きの HTTPS・ユーザーが `git` でない SSH・`ssh://git@github.com:443/o/r`・`ssh://git@ssh.github.com:22/o/r` は `secure` が偽。ユーザー情報付きの HTTPS の `match_url` は `https://github.com/o/r` で、どの返り値にもユーザー情報が残らない |
 | `transport_verified` | HTTPS で `--get-urlmatch` が未設定か真で、ユーザー名付きのキーに偽が無ければ真。別のホスト向けの `http.<URL>.sslVerify` が偽でも真（取得に当たらないため）。SSH で独自の指定が無く、`ssh -G` が `hostname github.com`・`port 22`・`stricthostkeychecking true` を返せば真。`ssh.github.com:443` の URL で `hostname ssh.github.com`・`port 443` を返したときも真。`ssh -G` に `-l git`・URL のホストと `-o SendEnv=GIT_PROTOCOL` が渡り、`-p` は URL にポートがあるときだけ渡る | `GIT_SSL_NO_VERIFY` がある・`--get-urlmatch` が偽（`.git` 付きの URL のキーを含む）・ユーザー名付きのキーのどれかが偽（理由の文にキーも URL も入らない）・照会の終了コードが 0 と 1 以外・`GIT_SSH_COMMAND`・`GIT_SSH`・`GIT_SSH_VARIANT`・`core.sshCommand`・`ssh.variant` のどれかがある・`ssh -G` が失敗・`stricthostkeychecking no`・`userknownhostsfile /dev/null` は偽。SSH の設定の `HostName` で `ssh -G` の `hostname` が GitHub の接続先でない値になったとき、`port` が接続先の組と合わない（`github.com` で 443 など）とき、`hostname` か `port` の行が無いときも、ホスト鍵の検証が有効でも偽。`secure` が偽なら Git を呼ばずに偽（Git と `ssh` の実行を差し替えて、渡した引数と呼ばれた回数を確かめる。子のプロセスは起動しない） |
-| `_from_remote` | リモートから対象を決めると、`RepoTarget.source` に取得元が入り、`git remote get-url` は今と同じ 1 回 | `--repo` か状態ファイルで決めたときは `None` |
-| `_mvv_current` | `--readme` を渡さなければ、宣言を読まず、`Git.remote_source` も `transport_verified` も呼ばない（MVV の本文だけを読む経路）。`--readme` を渡し、`copy_dup.branch` が `--base` と一致し、取得元と通信を確かめられれば `readme` が入り、その `path`・`section`・`code` が宣言の値と同じ（ai-plugins と違う README のパスと見出しを宣言しても、その値が入る）。`line` は、基本形の後ろの最初の `。README 採用 ` から行末までの JSON を読むと `readme` と同じ値になり、`、`・`）`・`」`・`"` を含む見出しも読み戻せる。`--readme` を渡さないときの `line` は基本形と同じ | `branch` が無い・違うときは `readme` も `readme_withheld` も無く、注意も無く、`Git.remote_source` を呼ばない。宣言の形が違う・`review.json` がリンクのときは `readme` も `readme_withheld` も無く、注意が 1 行あり、MVV の結果（`state`・`version`・`path`）は宣言が無いときと同じ。取得元か通信を確かめられないとき、`.ndf/worktree.json` がシンボリックリンク（MVV はリンク先の設定で今のとおり取得する）のとき、`ensure_readme_blob` が偽のときは `readme` が無く、`readme_withheld` と注意が 1 行あり、`readme_withheld.code` が宣言の `code` と同じで、どちらの文にも URL が入らない |
 | `read_pr` | 一覧の続きのページで例外が起きても、最初の応答のマージ先が `base` に入る | — |
-| `_prepare_round` | 条件に合えば `copy_dup` が真になる | 取得元を確かめない（`readme_source_ok` を差し替えて、呼ばれないことを確かめる）。README を開かない（`os.open` と `open` を差し替えて、README のパスで呼ばれないことを確かめる） |
-| `_readme_commit` | 2 ラウンドで修正担当を起動しても、`readme_source_ok` と `ensure_readme_blob` は 1 回だけ呼ばれる | 確かめが偽か `ensure_readme_blob` が偽なら `None` で、2 ラウンド目も呼び直さない |
+| `_readme_commit` | 2 ラウンドで修正担当を起動しても、`readme_source_ok` と `ensure_readme_blob` は 1 回だけ呼ばれる。`ensure_readme_blob` に `ReadmeOrigin.remote` が渡る | 確かめが偽か `ensure_readme_blob` が偽なら `None` で、2 ラウンド目も呼び直さない |
 | `ensure_readme_blob` | 通常のファイルの README の本文が手元にあれば（`rev-list` が `<ID>` を出す）、取得を呼ばずに真で、Git は 2 回 | コミットに README のパスが無い・パスがディレクトリ・パスがシンボリックリンク（モード `120000` の `blob`）なら、取得を呼ばずに偽で、Git は 1 回。本文が手元に無い（`?<ID>`）ときだけ、渡したリモートから 1 回取得し、確かめ直す。取得の引数は、blob の ID だけを refspec にし、`--no-write-fetch-head`・`--refmap=`・`--no-tags` を含み、`refs/` で始まる取得先を含まない。取得しても無ければ偽。どれも Git の実行を差し替えて、渡した引数・リモートと回数を確かめる（子のプロセスは起動しない） |
-| `_fix_prompt` | `copy_dup` が真なら、指示に `fixer_copy_dup()` の文が入り、その文に `_readme_commit` の値と、宣言の README のパスと見出しがある。`--base` にコミットを渡した起動（`cfg.base_commit` と `run.snapshot.commit` が違う）でも、`cfg.base_commit` は入らない。作業ツリーの README のパス（`cfg.worktree` の下の絶対パス）は入らない | 偽なら入らない |
+| `_fix_prompt` | 宣言があれば、差分が `code` の外のファイルだけでも、指示に `fixer_copy_dup()` の文が入り、その文に `_readme_commit` の値と、宣言の README のパス・見出し・対象のパスがある。`--base` にコミットを渡した起動（`cfg.base_commit` と `run.snapshot.commit` が違う）でも、`cfg.base_commit` は入らない。作業ツリーの README のパス（`cfg.worktree` の下の絶対パス）は入らない | 宣言が無ければ入らない。README を開かない（`os.open` と `open` を差し替えて、README のパスで呼ばれないことを確かめる） |
