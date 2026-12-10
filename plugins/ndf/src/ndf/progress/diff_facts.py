@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import contracts, identity
-from ndf.adapters import git_merge, github
+from ndf.adapters import git_merge, git_remote, github
 from ndf.adapters.git import Git, GitError
 from ndf.core import branch_strategy
 from ndf.progress import definition, model
@@ -45,11 +45,30 @@ def diff_kinds(files: set[str], docs: set[str], behavior: set[str]) -> dict[str,
     }
 
 
-def _pathspecs(project: Mapping[str, Any], key: str, default: tuple[str, ...]) -> list[str]:
-    """設定のパターン（根からのパス全体に当てる glob。`!` は前が当てたものを外す）を git の pathspec にする。"""
+def _doc_patterns(project: Mapping[str, Any], key: str, default: tuple[str, ...]) -> list[str]:
+    """設定のパターン（根からのパス全体に当てる glob。`!` は前が当てたものを外す）。設定が並びの文字列でなければ `default`。"""
     value = definition.dig(project, "docs", key)
-    patterns = value if isinstance(value, list) and all(isinstance(p, str) for p in value) else default
-    return [f":(exclude,glob){p[1:]}" if p.startswith("!") else f":(glob){p}" for p in patterns]
+    return value if isinstance(value, list) and all(isinstance(p, str) for p in value) else list(default)
+
+
+def _pathspecs(project: Mapping[str, Any], key: str, default: tuple[str, ...]) -> list[str]:
+    """設定のパターンを git の pathspec にする。"""
+    return [f":(exclude,glob){p[1:]}" if p.startswith("!") else f":(glob){p}" for p in _doc_patterns(project, key, default)]
+
+
+def _code_pathspecs(cwd: Path) -> tuple[Optional[list[str]], Optional[list[str]]]:
+    """コードのファイル（`docs.files` の文書でないファイル）を当てる 2 つの pathspec。どちらかが当てたパスがコードである（None は打たない）。
+
+    文書は「外さないパターンのどれか（無ければすべて）に当たり、外すパターンのどれにも当たらない」パスなので、その補集合は
+    「外さないパターンのどれにも当たらない」と「外すパターンのどれかに当たる」の和になる（git の pathspec は補集合を 1 つに書けない）。
+    パターンが無ければ文書は無く、すべてがコード（空の pathspec）。既定の設定は外すパターンを持たず、2 つ目は None になる。
+    """
+    patterns = _doc_patterns(ndf_settings(cwd, PROJECT_FILE), "files", DOC_FILES)
+    if not patterns:
+        return [], None
+    kept, dropped = [p for p in patterns if not p.startswith("!")], [p[1:] for p in patterns if p.startswith("!")]
+    outside = [f":(exclude,glob){p}" for p in kept] if kept else None  # 外さないパターンが無ければ、文書はすべてのパス
+    return outside, ([f":(glob){p}" for p in dropped] if dropped else None)
 
 
 def behavior_declared(cwd: Path) -> bool:
@@ -179,7 +198,7 @@ def _merge_tip(git: Git, context: Mapping[str, Any], cwd: Path) -> tuple[str, bo
     """マージ先の先頭のコミットと、スプリントブランチの開いた PR があったか（#4721 の決定 3）。
 
     マージ先は開いた PR のマージ先（cross-review の比較元と同じ）で、PR が無ければブランチ戦略の設定のスプリントの PR のマージ先。
-    手元のブランチは古いことがあるのでリモートから取得して読み、リモートを持たないリポジトリだけ手元のブランチを読む。
+    手元のブランチは古いことがあるのでリモートから取得した SHA を読み、リモートを持たないリポジトリだけ手元のブランチを読む。
     """
     far = git.remote() if git.run("remote").split() else None
     name = str(context.get("branch") or git.head_name())
@@ -190,10 +209,10 @@ def _merge_tip(git: Git, context: Mapping[str, Any], cwd: Path) -> tuple[str, bo
     if far is None:
         return git.rev_parse(f"refs/heads/{base}"), False
     try:
-        git.fetch_branch_or_raise(far, base)
+        # 取得した SHA だけを使い、追跡参照も利用者の `remote.<名前>.fetch` の対応先も書き換えない（PR 5577 の r1-1）
+        return git_remote.fetch_ref(git, far, f"refs/heads/{base}"), found is not None
     except GitError as exc:
         raise FactUnknown(f"マージ先のブランチ {base} を読み込めない: {exc}") from exc
-    return git.rev_parse(f"refs/remotes/{far}/{base}"), found is not None
 
 
 def _open_pr_target(git: Git, remote: str, branch: str) -> Optional[str]:
@@ -214,11 +233,26 @@ def _open_pr_target(git: Git, remote: str, branch: str) -> Optional[str]:
 def _code_touched(git: Git, gathered: str, head: str, cwd: Path) -> bool:
     """`<gathered>..<head>` のどれかのコミット（マージで入ったコミットを含む）がコードのファイルを変えたか。
 
-    マージのコミットは親ごとの差分を出し（`--diff-merges=separate`）、パスで絞っても履歴を間引かせない（`--full-history`）。
+    コードのファイルだけを pathspec で当てて（`_code_pathspecs`）、パスが 1 つでも出れば真。既定の設定では `git log` は 1 回で、
+    振る舞いを決める文書の一覧は読まない。マージのコミットは第一親（スプリントの側）との差分だけを出す
+    （`--diff-merges=first-parent`。マージ先の側の親との差分には、集めた時点までのスプリントの変更がすべて出る。PR 5577 の r1-3）。
+    マージ先から入った変更は、マージ先のコミットとマージのコミットの第一親との差分に出る。パスで絞っても履歴を間引かせず
+    （`--full-history`）、利用者の設定の署名の検証（`log.showSignature`）と名前の変更の追跡（`log.follow`）を継がない（PR 5577 の r1-5）。
     """
     shape = "--pretty=tformat:"  # コミットの見出しを出さず、パスだけにする
-    log = ("log", shape, "--name-only", "--no-renames", "--diff-merges=separate", "--full-history", "-z", f"{gathered}..{head}")
-    return diff_kinds(*_classified(git, log, cwd))["code_in_diff"]
+    log = (
+        "log", shape, "--name-only", "--no-renames", "--diff-merges=first-parent", "--full-history",
+        "--no-show-signature", "--no-follow", "-z", f"{gathered}..{head}",
+    )  # fmt: skip
+    outside, dropped = _code_pathspecs(cwd)
+    return (outside is not None and _any_path(git.run(*log, "--", *outside))) or (
+        dropped is not None and _any_path(git.run(*log, "--", *dropped))
+    )
+
+
+def _any_path(listed: str) -> bool:
+    """NUL 区切りの出力にパスが 1 つでもあるか。"""
+    return any(p.strip() for p in listed.split("\0"))
 
 
 def _code_since(git: Git, gathered: str, head: str, start: git_merge.MergedStart, cwd: Path) -> bool:

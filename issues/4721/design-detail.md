@@ -64,10 +64,10 @@ plugins/ndf/tests/
 
 - `merged_start`
   - 事前条件: `start` と `head` は完全な SHA で、`start` は `head` の祖先である。SHA でないと `target in (start, head)` の比較が名前と SHA の違いで外れる
-  - 事後条件: `target` が `start` と同じか `start` の祖先なら、また `target` が `head` と同じで `opened` が偽なら、`MergedStart(None, ())`。それ以外なら `MergedStart(<start と target をマージした tree>, <衝突したファイル>)`。`target` が `head` と同じで `opened` が真のとき（fast-forward の直後）は、`start` が `target` の祖先なので、マージした tree は `head` の tree と同じになり、差分は空になる
+  - 事後条件: `target` が `start` と同じか `start` の祖先なら、また `target` が `head` と同じで `opened` が偽なら、`MergedStart(None, ())`。それ以外なら `MergedStart(<start と target をマージした tree>, <衝突したファイル>)`。`target` が `head` と同じで `opened` が真のとき（fast-forward の直後）は、`start` が `target` の祖先なので、マージした tree は `head` の tree と同じになり、差分は空になる。このときは祖先の確かめも `merge-tree` も打たず、`<head>^{tree}` を返す（`merge-tree --write-tree` を持たない Git でも止まらない。PR 5577 の r1-6）
   - 副作用: Git の起動。`merge-base`・`merge-base --is-ancestor`・`merge-tree --write-tree` を、それぞれ 0 か 1 回打つ。作業場所と index は変えない
 
-`opened` は、PR がマージ先へ入った後の読み直しと、fast-forward の直後とを分けるための印である（設計書の決定 2）。Git の履歴だけでは 2 つを見分けられないので、呼び手が PR の状態から渡す。
+`opened` は、PR がマージ先へ入った後の読み直しと、fast-forward の直後とを分けるための印である（設計書の決定 2）。Git の履歴だけでは 2 つを見分けられないので、呼び手が PR の状態から渡す。開閉で読む範囲が変わるので、cross-review はラウンドの記録に読んだ PR が開いていたか（`scope_decide.OPENED`）を残し、収束の再利用（`_matches`）と次の差分の起点（`origin_record`）で今の開閉と照らす。記録の無いラウンドは、差し引かなかった（閉じていた）とみなす（PR 5577 の r1-2）。
 
 - cross-review: `reviewing.merged_diff` が、読んだ PR（`run.read_pr`）の `opened` を渡す。`opened` は、スレッドと head を読む今の GraphQL の照会に足した `state` が `OPEN` のときに真である。要求の回数は増えない。読んだ PR が無い起動は偽を渡し、今と同じく `start..head` の差分になる
 - 工程の判定: `code_in_unreviewed_diff` が、`_merge_tip` の返す「開いた PR があったか」を渡す
@@ -124,12 +124,12 @@ plugins/ndf/tests/
 
     | 場合 | マージ先 | 返す SHA |
     | --- | --- | --- |
-    | 手順 2 で PR がある | PR のマージ先 | リモートから取得した `refs/remotes/<リモート>/<マージ先>` |
-    | PR が無い | ブランチ戦略の設定のスプリントの PR のマージ先（`strategy(cwd).pr_target("sprint")`） | PR のときと同じく、リモートから取得した参照 |
+    | 手順 2 で PR がある | PR のマージ先 | リモートの `refs/heads/<マージ先>` を取得した SHA（`git_remote.fetch_ref`。追跡参照も利用者の `remote.<名前>.fetch` の対応先も書き換えない。PR 5577 の r1-1） |
+    | PR が無い | ブランチ戦略の設定のスプリントの PR のマージ先（`strategy(cwd).pr_target("sprint")`） | PR のときと同じく、リモートから取得した SHA |
     | リモートを持たないリポジトリ | 同上（設定のマージ先） | 手元のブランチ |
 
   - 副作用: Git の起動と GitHub の読み込み
-    - Git: `fetch` を 0 か 1 回、`rev-parse` を 1 回
+    - Git: `fetch` を 0 か 1 回（リモートを持たないリポジトリは `rev-parse` を 1 回）
     - GitHub: `_pr_target` を 0 か 1 回
 - `_pr_target`
   - 事後条件: 同じリポジトリの開いた PR の候補を、一覧の最後まで読んでから、マージ先の集合を求める。フォークの PR は集合に入れない（`open_pulls_of_head` の `forks` を既定の偽のまま渡す。理由は設計書の決定 3 の手順 2）。集合が空なら None、1 つならその名前を返す。2 つ以上なら `FactUnknown` を送る
@@ -157,7 +157,7 @@ plugins/ndf/tests/
 | `_remote_tip` | 取得できない | ネットワーク・権限 | `Git.fetch_branch_or_raise` | `FactUnknown`（今の `_remote_unreviewed_range` と同じ文） | 同上 | 同上 |
 | `_remote_tip` | 集めた時点がリモートの先頭の祖先でない | 履歴の書き換え | `Git.is_ancestor` | `FactUnknown`（今と同じ文） | 同上 | 同上 |
 | `_merge_tip` | マージ先の名前が `-` で始まる | 設定の誤り | 文字列の確かめ | `FactUnknown`（今の `_sprint_range` と同じ文） | 同上 | 設定を直せば再実行できる |
-| `_merge_tip` | マージ先を取得できない | ネットワーク・ブランチが無い | `Git.fetch_branch_or_raise` | `FactUnknown("マージ先 <ブランチ> を取得できない: <誤り>")` | 同上 | 同上 |
+| `_merge_tip` | マージ先を取得できない | ネットワーク・ブランチが無い | `git_remote.fetch_ref` | `FactUnknown("マージ先 <ブランチ> を取得できない: <誤り>")` | 同上 | 同上 |
 | `_pr_target` | PR を読めない | 認証・通信・GitHub の応答の誤り | `GitHub.open_pulls_of_head` の例外 | `FactUnknown("スプリントの PR のマージ先を読めない: <誤り>")` | 同上 | 同上 |
 | `_pr_target` | マージ先が 2 つ以上に分かれる | 同じ head の開いた PR が別のマージ先で 2 件以上ある | 返った PR の `base_ref` の集合 | `FactUnknown("スプリントのブランチを head に持つ開いた PR のマージ先が 1 つに決まらない: <ブランチ名の並び>")` | 同上 | PR を閉じれば再実行できる |
 
@@ -189,6 +189,6 @@ plugins/ndf/tests/
 | `code_in_unreviewed_diff` | main をマージしただけで偽・その後にコードを変えると真・コードの衝突を解消すると真（元の設計書のテスト設計の表の 3・4 の行）。リモートの先頭だけにマージがある場合も偽。集めた後にスプリントのコミットが無いまま main を fast-forward で取り込み、その後に文書だけを変えた直線の履歴でも偽（マージのコミットが無い）。fast-forward で取り込んだ後に一切コミットしない履歴でも、開いた PR があれば偽。コードを変えた main を取り込み、スプリントでそのファイルを集めた時点の中身へ戻すと真 | G と B がバイナリのファイルで衝突し、自動マージの tree に Git が残した側をそのまま採って解消した場合も、そのファイルがコードのファイルなら数えて真を返す（受け入れ条件 4・不変条件 I2）。マージが無ければ今と同じ（5）。`gathered` が無ければ真（6）。どのコミットもコードを変えていなければ PR も設定も読まない（`_pr_target` の差し替えが呼ばれない）。fast-forward で取り込んだ後に一切コミットせず、開いた PR が無ければ（マージ後の読み直し）、今と同じく G からの差分で真 | 取得できない・PR を読めない・`merge-tree` を使えないときに `FactUnknown` |
 | `_merge_tip` | PR のマージ先を読み、開いた PR があったことを返す（決定 3 の 2）。手元の main が古くても、リモートの先頭で B を求める（決定 3 の 4） | リモートを持たないリポジトリは手元のブランチ | PR を読めないときに `FactUnknown`（決定 3） |
 | `_pr_target` | 開いた PR が 1 件ならそのマージ先 | 0 件なら None。同じマージ先の 2 件ならそのマージ先。マージ先の違うフォークの PR があっても、同じリポジトリの PR のマージ先。`open_pulls_of_head` に一覧を読み終えるまで止めない `enough` を渡す | マージ先の違う 2 件で `FactUnknown`。新しい 2 件のマージ先が同じで 3 件目だけが違う 3 件でも `FactUnknown` |
-| `_code_touched` | main を取り込んだマージのコミットの、main の側の親との差分にだけコードがあっても真 | 文書だけを変えたコミットしか無ければ偽 | — |
+| `_code_touched` | main の変更をマージしたコミットの、第一親（スプリントの側）との差分にコードがあれば真 | 集めた時点までにコードがあっても、その後のコミットとマージの第一親との差分が文書だけなら偽（マージ先の側の親との差分は見ない。PR 5577 の r1-3） | — |
 | `range_names` | 今の `range_diff_kinds` のテストがそのまま通る | — | — |
 | `_code_since` | 衝突の無い自動マージで、main 側だけのファイルを数えない | 衝突したファイルが文書だけなら偽 | — |

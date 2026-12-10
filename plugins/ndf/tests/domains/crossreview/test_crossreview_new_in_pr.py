@@ -46,7 +46,10 @@ def test_origin_record_is_none_when_something_was_never_read(rounds: list) -> No
     assert scope_decide.origin_record({"rounds": rounds}, NOW) is None
 
 
-@pytest.mark.parametrize(("recorded", "now", "same"), [({}, False, True), ({}, True, False), ({"opened": True}, False, False), ({"opened": True}, True, True)])
+@pytest.mark.parametrize(
+    ("recorded", "now", "same"),
+    [({}, False, True), ({}, True, False), ({scope_decide.OPENED: True}, False, False), ({scope_decide.OPENED: True}, True, True)],
+)
 def test_the_round_is_used_only_when_the_pull_request_was_open_or_closed_as_now(recorded: dict, now: bool, same: bool) -> None:
     """PR 5577 の r1-2: fast-forward の直後は PR の開閉で読む範囲が変わるので、開閉が違うラウンドを起点にも収束の再利用にも使わない。"""
     row = _record(pr="o/r#1", **recorded)

@@ -109,11 +109,13 @@ def test_merged_start_keeps_the_start_when_the_target_is_head_and_the_pr_is_not_
     assert git_merge.merged_start(git_mod.Git(repo), start, head, head) == git_merge.MergedStart(None, ())
 
 
-def test_merged_start_right_after_a_fast_forward_with_an_open_pr_is_the_tree_of_head(tmp_path: Path) -> None:
+def test_merged_start_right_after_a_fast_forward_with_an_open_pr_is_the_tree_of_head(tmp_path: Path, monkeypatch) -> None:
+    """自動マージの結果は `head` のツリーと決まるので、`merge-tree` を打たない（PR 5577 の r1-6）。"""
     repo, _, start = _sprint(tmp_path)
     head = _commit(repo, "t.txt", "t\n", "after")
+    monkeypatch.setattr(git_merge, "merged_tree", lambda *_a: pytest.fail("merge-tree を打った"))
     got = git_merge.merged_start(git_mod.Git(repo), start, head, head, opened=True)
-    assert got == git_merge.MergedStart(git_sandbox.sh(repo, "rev-parse", f"{head}^{{tree}}").strip(), ())
+    assert got == git_merge.MergedStart(f"{head}^{{tree}}", ())
 
 
 def test_merged_start_uses_the_known_merge_base(tmp_path: Path) -> None:

@@ -26,7 +26,8 @@ def merged_tree(g: Git, ours: str, theirs: str) -> tuple[str, tuple[str, ...]]:
 
 
 class MergedStart(NamedTuple):
-    """比較の起点。`tree` は起点とマージ先をマージしたツリー（None なら起点のコミットそのもの）、`conflicted` は衝突したファイル。"""
+    """比較の起点。`tree` は起点とマージ先をマージしたツリー（ツリーの SHA か、`<コミット>^{tree}` の式。None なら起点のコミット
+    そのもの）、`conflicted` は衝突したファイル。"""
 
     tree: Optional[str]
     conflicted: tuple[str, ...]
@@ -38,9 +39,13 @@ def merged_start(g: Git, start: str, head: str, tip: str, target: Optional[str] 
     merge-base、`opened` は PR がまだ開いていると呼び手が確かめたか。
 
     `target` が `start` かその祖先なら、`start` の後のマージは無い。`target` が `head` そのものになる履歴は、PR がマージ先へ入った
-    後と、`start` の後に fast-forward でマージした直後の 2 つで、Git では見分けられないので、`opened` のときだけ差し引く。
+    後と、`start` の後に fast-forward でマージした直後の 2 つで、Git では見分けられないので、`opened` のときだけ差し引く。差し引く
+    ときは、`start` が `head` の祖先なので自動マージの結果は `head` のツリーと決まり、祖先の確かめも `merge-tree` も打たない
+    （PR 5577 の r1-6）。
     """
     target = target or g.merge_base(head, tip)
-    if target == start or (target == head and not opened) or g.is_ancestor(target, start):
+    if target == head and target != start:
+        return MergedStart(f"{head}^{{tree}}", ()) if opened else MergedStart(None, ())
+    if target == start or g.is_ancestor(target, start):
         return MergedStart(None, ())
     return MergedStart(*merged_tree(g, start, target))

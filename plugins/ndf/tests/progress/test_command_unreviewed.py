@@ -325,8 +325,11 @@ def test_unreviewed_diff_reads_the_base_from_the_remote_when_the_local_branch_is
     _merge(repo)
     _add_origin(repo, tmp_path)
     _git(repo, "branch", "-f", "develop", old)
+    _git(repo, "update-ref", "refs/remotes/origin/develop", old)
     _pr(monkeypatch, None)
     assert _judged(repo, gathered) is False
+    # 取得した SHA だけを使い、追跡参照は書き換えない（PR 5577 の r1-1）
+    assert _git(repo, "rev-parse", "refs/remotes/origin/develop") == old
 
 
 def test_unreviewed_diff_follows_the_base_of_the_pr_over_the_declared_one(repo, tmp_path, monkeypatch):
@@ -340,8 +343,8 @@ def test_unreviewed_diff_follows_the_base_of_the_pr_over_the_declared_one(repo, 
 
 
 def test_unreviewed_diff_does_not_read_the_pr_when_no_commit_changed_code(repo, tmp_path, monkeypatch):
-    # マージのコミットは親ごとの差分を出すので、集めたユニットも文書だけにする
-    gathered = _gathered(repo, unit={"docs/unit.md": "# u\n"})
+    # 集めたユニットのコードは、マージのコミットのマージ先の側の親との差分にだけ出るので数えない（PR 5577 の r1-3）
+    gathered = _gathered(repo)
     _on(repo, "develop", {"docs/main.md": "# m\n"})
     _merge(repo)
     _commit(repo, {"docs/a.md": "# a\n"})
