@@ -145,12 +145,12 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 
 並列か直列かは、同じ関数かテストのファイルを触るかで決める。同じファイルの別の関数だけを触る単位どうしは、並列に流す。例えば「読み取り」と「再開の合図」は、どちらも `plan/cli.py` を触るが、前者は `_cmd_status`・`_cmd_wait`・`_ensure_keeper`、後者は `_cmd_create`・`_read_failed_runs` を触るので並列に流す。統合のときは同じファイルの別の箇所の取り込みになる。同じ関数かテストのファイルを触る単位どうしは、直列にする。例えば「読み取り」と「待ちの吸収」は、同じ関数 `progress/run.py::wait`・`plan/cli.py::_cmd_wait` とテストのファイル `test_plan_wait.py`・`test_wait_units.py` を触るので、「読み取り」の後に「待ちの吸収」を流す。`plan.units.json` の `files` も、同じ基準で関数の粒度（`<ファイル>::<関数>`）に書いてある。
 
-| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、同じ関数とテストのファイルを触らない。同じファイルの別の関数は触ってよい） | 直列に残す依存と理由 |
+| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
-| 1 | 読み取り、耐久の層、再開の合図 | 読み取り: 耐久の層、ステップのリトライ、再開の合図、失敗の判定、知らせの原因<br>耐久の層: 読み取り、待ちの吸収、再開の合図<br>再開の合図: 読み取り、待ちの吸収、耐久の層、ステップのリトライ、知らせの原因 | 無し |
+| 1 | 読み取り、耐久の層、再開の合図 | 読み取り: 耐久の層、ステップのリトライ、再開の合図、失敗の判定、知らせの原因<br>耐久の層: 読み取り、待ちの吸収、再開の合図<br>再開の合図: 読み取り、待ちの吸収、耐久の層、ステップのリトライ | 無し |
 | 2 | 待ちの吸収、ステップのリトライ | 待ちの吸収: 耐久の層、ステップのリトライ、再開の合図、失敗の判定、失敗からの続き、知らせの原因、見守りの引き継ぎ<br>ステップのリトライ: 読み取り、待ちの吸収、再開の合図 | 読み取り → 待ちの吸収: 吸収は store.read の読みの上に積み、同じ関数 progress/run.py::wait・plan/cli.py::_cmd_wait・plan/cli.py::_ensure_keeper と同じテストのファイルを触る<br>耐久の層 → ステップのリトライ: 14 個のステップが durable.retrying_step で装飾される |
 | 3 | 失敗の判定 | 失敗の判定: 読み取り、待ちの吸収 | 耐久の層 → 失敗の判定: judge が durable.Failure と durable.retrying_names を読む<br>ステップのリトライ → 失敗の判定: unreceived が deliver.received を使い、judge がリトライを付けたステップの登録を前提にする<br>再開の合図 → 失敗の判定: judge が plan.Resumed を受け取る |
-| 4 | 失敗からの続き、知らせの原因 | 失敗からの続き: 待ちの吸収、知らせの原因<br>知らせの原因: 読み取り、待ちの吸収、再開の合図、失敗からの続き | 失敗の判定 → 失敗からの続き: advance が judge・failure_of・RunStopped を呼び、同じテストのファイル test_plan_run_failed.py を触る<br>読み取り → 失敗からの続き: 同じ関数 plan/run.py::advance の冒頭の読みを触る<br>再開の合図 → 失敗からの続き: advance が resumed_for で start の合図 plan_resumed を読む<br>失敗の判定 → 知らせの原因: 知らせが止まりの種類 workflow_failed と metrics.failure の形を読む |
+| 4 | 失敗からの続き、知らせの原因 | 失敗からの続き: 待ちの吸収、知らせの原因<br>知らせの原因: 読み取り、待ちの吸収、失敗からの続き | 失敗の判定 → 失敗からの続き: advance が judge・failure_of・RunStopped を呼び、同じテストのファイル test_plan_run_failed.py を触る<br>読み取り → 失敗からの続き: 同じ関数 plan/run.py::advance の冒頭の読みを触る<br>再開の合図 → 失敗からの続き: advance が resumed_for で start の合図 plan_resumed を読む<br>失敗の判定 → 知らせの原因: 知らせが止まりの種類 workflow_failed と metrics.failure の形を読む |
 | 5 | 見守りの引き継ぎ | 見守りの引き継ぎ: 待ちの吸収 | 知らせの原因 → 見守りの引き継ぎ: 同じ関数 keep.py::_hand_give_up と同じテストのファイル test_plan_keep.py を触る<br>再開の合図 → 見守りの引き継ぎ: _open_run_down が resumed_for を使い、同じ関数 cli_parser.py::parser と cli.py::_cmd_create を触る<br>失敗からの続き → 見守りの引き継ぎ: 規約のページ commands.md を同じく作り直し、後を継いだ見守りプロセスの子が advance の fork で続く |
 
 ## リファクタリングの時機
