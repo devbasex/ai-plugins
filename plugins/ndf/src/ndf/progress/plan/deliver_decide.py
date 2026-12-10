@@ -28,6 +28,12 @@ def _reportable(state: RunState, snap: Snapshot) -> list[Report]:
     return []
 
 
+def _standing_lanes(snap: Snapshot) -> set[str]:
+    """待機を出る手の対象のレーンと、待ちが残る待機レーン（写しの `waiting` のスプリントを `running` で引く）。"""
+    waiting = {str(sid) for sid in snap.waiting}
+    return {str(item["lane"]) for item in snap.standby} | {str(lane) for lane, _row, sid in snap.running if str(sid) in waiting}
+
+
 def _deliveries(state: RunState, snap: Snapshot, policy: Policy) -> list[Deliver]:
     """返送する・閉じるリクエストの手（#4304）。閉じる手を先に、それぞれ計画の並びの順に返す。
 
@@ -37,9 +43,12 @@ def _deliveries(state: RunState, snap: Snapshot, policy: Policy) -> list[Deliver
         return []
     closing: list[Deliver] = []
     sending: list[Deliver] = []
+    standing = _standing_lanes(snap)
     for request, lane, row, delivered, resumed, failed_open in snap.deliveries:
         if resumed or (not row and delivered):
             closing.append(Deliver(request, lane, row, close=True))
+            continue
+        if lane in standing:
             continue
         fails, waits = state.delivery(request)
         if failed_open or fails >= policy.deliver_attempts:

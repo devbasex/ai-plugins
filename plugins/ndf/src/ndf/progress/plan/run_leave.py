@@ -22,14 +22,9 @@ _conn = release_shared.plan_conn
 REPORT_ACTOR = model.WORKFLOW_ACTOR
 
 
-def _tupled(value: Any) -> Any:
-    """JSON を通ってリストになった組（入れ子も）を組へ戻す。"""
-    return tuple(_tupled(v) for v in value) if isinstance(value, list) else value
-
-
 def _leave_of(doc: Mapping[str, Any]) -> Leave:
     """耐久の記録に残した `Leave` の項目の辞書（JSON を通ると組がリストになる）から `Leave` を作る。"""
-    return Leave(**{k: _tupled(v) for k, v in doc.items()})
+    return Leave(**{k: run_decide.tupled(v) for k, v in doc.items()})
 
 
 def _write_tried(conn: Any, plan_id: str, act: Leave, outcome: str, attempt: str | None = None) -> int:

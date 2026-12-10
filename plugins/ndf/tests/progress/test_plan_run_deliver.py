@@ -674,3 +674,62 @@ def test_5151_a_new_launch_only_leave_counts_the_machine_once(leaving, monkeypat
     monkeypatch.setattr(run_leave.machine, "recounted", lambda *a, **k: recounted.append(1) or {"ok": False})
     got = leaving.step(leaving.leave())
     assert got["launched"] is True and leaving.seen["admitted"] == 1 and len(listed) == 1 and recounted == []
+
+
+# --- 待機レーンの返送を待機を出る手へ回す（#5151 の Task 14。受け入れ条件 3・9） ---------------------------------
+
+
+def _standby_snap(deliveries, standby=(), waiting=(), running=(("b", "r1", "sb"),)):
+    snap = run_decide.snapshot("running", False, [], [list(r) for r in running])
+    snap = run_decide.with_halts(run_decide.with_stalls(snap, []), [])
+    snap = run_decide.with_progress(snap, deliveries, [])
+    item = {"lane": "b", "row": "r1", "sid": "sb", "seq": 4, "covers": [["approval", "q1"]], "requests": ["q1"], "reserved": None}
+    standby_items = [{**item, "spent": [], "vanished": False, "route": "launch"}] if standby else []
+    return run_decide.with_standby(snap, standby_items, list(waiting))
+
+
+def test_5151_a_standby_lane_gets_a_leave_and_no_delivery_while_the_close_of_an_answered_request_stays():
+    """待機レーンの回答は返送せず待機を出る手が引き取る。レーンが受け取った（`resumed`）リクエストを閉じる手は今のまま作る。"""
+    sending = [["q1", "b", "r1", False, False, False]]
+    act, _, _ = _step(RunState(), Done(Observe(), _standby_snap(sending, standby=True)))
+    assert isinstance(act, run_decide.Leave) and not isinstance(act, Deliver)
+    closing = [["q1", "b", "r1", True, True, False]]
+    act, _, _ = _step(RunState(), Done(Observe(), _standby_snap(closing, standby=True)))
+    assert act == Deliver("q1", "b", "r1", close=True)
+
+
+def test_5151_a_standby_lane_with_a_wait_left_is_not_delivered_to_either():
+    """待ちが残る待機レーン（`waiting`）への返送は作らない。待機のままで、待ちが解けるまで何も打たない。"""
+    sending = [["q1", "b", "r1", False, False, False]]
+    act, _, _ = _step(RunState(), Done(Observe(), _standby_snap(sending, waiting=["sb"])))
+    assert act == Sleep(30.0)
+    act, _, _ = _step(RunState(), Done(Observe(), _standby_snap(sending)))
+    assert act == Deliver("q1", "b", "r1")
+
+
+def test_5151_the_lane_waiting_for_a_phase_goes_out_of_the_count_and_comes_back_as_a_leave_when_the_wait_resolves(opened):
+    """受け入れ条件 3: a が実装を進め、b が a を待つ待機レーンなら、数えるレーンは a だけで、待ちが解ければ判断が b の待機を出る手を出す。"""
+    from ndf.progress.lane import machine
+    from plan_rows import run_sprint
+
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(
+            conn, REPO, _doc(_decl("a", [[1]]), _decl("b", [[2]], after=("a",)), _decl("c", [[3]], touches=("src/c",))), True
+        )
+    a = run_sprint(opened, pid, "a", "r1", "sa", outcome=None)
+    b = run_sprint(opened, pid, "b", "r1", "sb", outcome=None)
+    with store.transaction(opened) as conn:
+        lane.hold_phases(conn, b, [lane.HoldItem("実装", "implement", ("a",))])
+        view, rows = lane.read_view(conn, pid)
+    own = machine.lanes_of(view, rows)
+    assert [name for name, _ in own.standby] == [launch.view_wrapper(view, "b")]
+    assert machine.count([own], {}, "").total == 1
+    snap = run.snapshot_of(view, rows)
+    assert run_decide.Snapshot.of(snap).waiting == [b] and run_decide.Snapshot.of(snap).standby == []
+    with store.transaction(opened) as conn:
+        lane.end_row(conn, a, "completed", "workflow")
+        view, rows = lane.read_view(conn, pid)
+    snap = run_decide.Snapshot.of(run.snapshot_of(view, rows))
+    assert snap.waiting == [] and [(i["lane"], i["sid"]) for i in snap.standby] == [("b", b)]
+    act, _, _ = _step(RunState(), Done(Observe(), run.snapshot_of(view, rows)))
+    assert isinstance(act, run_decide.Leave) and (act.lane, act.sprint) == ("b", b)

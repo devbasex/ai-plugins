@@ -131,13 +131,15 @@ def test_5151_status_shows_the_standby_reason_and_leaves_the_standby_lane_out_of
     assert (got["lanes"], got["standby"], got["total"]) == (1, 1, 2)
 
 
-def test_5151_status_without_the_standby_exclusion_shows_no_standby(opened):
-    """除外を有効にする前（`lanes_of` が待機を載せない）は、待機の項目を出さず、待機の数は 0 である。"""
-    pid = _held_three(opened)
+def test_5151_status_leaves_a_released_phase_wait_in_the_standby_until_the_lane_enters_the_phase(opened):
+    """受け入れ条件 11: `lanes_of` が待機を載せるので、既定のままでも待機レーン b は数から外れる。待ちが解けても（a が終わっても）
+    b の行が `row_entered` を書くまでは待機のままである。"""
+    pid = _held_three(opened, end_a=True)
     out = _probed(opened, pid)
-    assert all("standby" not in i for i in out["items"])
+    lanes = {i["lane"]: i for i in out["items"]}
+    assert [w["reason"] for w in lanes["b"]["standby"]] == ["phase"]
     got = out["metrics"]["machine"]
-    assert (got["lanes"], got["standby"], got["total"]) == (2, 0, 2)
+    assert (got["lanes"], got["standby"], got["total"]) == (0, 1, 1)
 
 
 @pytest.mark.parametrize(("total_cap", "wait"), [(None, None), (1, "machine-total")])

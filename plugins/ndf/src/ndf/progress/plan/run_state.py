@@ -91,6 +91,10 @@ class RunState:
     assemble_fails: int = 0
     # この観測の後に `Lift` を打ったか（#5298）
     lifted: bool = False
+    # この周に待機を出る手が稼働上限（`machine-lanes`・`machine-total`）で待ったか（#5151）。読み直しで偽に戻す。排他の待ち・確認の待ちでは立てない
+    standby_waited: bool = False
+    # 待機を出る手のキーごとに、最後に失敗に数えた試行の `standby_tried` の番号（#5151）。同じ試行を 2 回数えないために使う
+    unreceived: tuple[tuple[str, int], ...] = ()
 
     def count(self, key: str) -> int:
         return next((n for k, n in self.attempts if k == key), 0)

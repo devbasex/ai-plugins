@@ -84,12 +84,14 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+import dataclasses
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any, NamedTuple, Optional
 
 from ndf.core import loop
 from ndf.progress.lane import liveness
+from ndf.progress.lane.machine import CAP_WAITS
 
 # 計画の状態（コントラクト progress.json の table_states.plan）は、レーンの行の状態と同じ語の定数を使う
 from ndf.progress.lane.types import CANCELLED, COMPLETED, PAUSED, RUNNING
@@ -206,7 +208,7 @@ def not_skipped(items: Sequence[Sequence[int]], failed: Sequence[Sequence[int]])
     return [(int(i), int(s)) for i, s in items if int(i) not in skip]
 
 
-def _assignable(snap: Snapshot, acts: list[Launch], failed: Sequence[tuple[int, int]]) -> Optional[Assign]:
+def _assignable(snap: Snapshot, acts: list[Launch | Leave], failed: Sequence[tuple[int, int]]) -> Optional[Assign]:
     """手が 1 つも無く、計画が動いていて、マシンの空きが 1 以上なら、一覧のうち飛ばさない最初の課題を足す手（#4050 の受け入れ条件 12）。
 
     前に一覧から割り当てたレーンがまだ行を始めていなければ足さない。足すレーンの `after` は終わっていないレーンのすべてで、
@@ -284,7 +286,10 @@ def _open_works(state: RunState) -> list[dict[str, Any]]:
 def _recoveries(state: RunState) -> list[Launch]:
     """消えた作業の起動し直しの手（1 作業に 1 つ）。中止した計画は中止させる入力、回答の後の続きを待つ作業は回答の後の
     入力、ほかは `/goal` の行と続きの入力（目標の再設定のアカウントの確認と回数の上限は当てない）。"""
-    cancelling = _snap(state).state == CANCELLED
+    snap = _snap(state)
+    cancelling = snap.state == CANCELLED
+    leaving = {str(i["sid"]) for i in snap.standby}
+    waiting = {str(sid) for sid in snap.waiting}
     acts = []
     for w in _open_works(state):
         if w["kind"] != liveness.LOST:
@@ -292,9 +297,12 @@ def _recoveries(state: RunState) -> list[Launch]:
         lane, row, sid = w["lane"], w["row"], w["sid"]
         if cancelling:
             acts.append(Launch(lane, row, cancel=sid, recovery=True))
-        elif w["awaiting"]:
+        elif sid in leaving:
+            continue
+        elif w["awaiting"] and sid not in waiting:
             acts.append(Launch(lane, row, resume=sid, seq=w["answered_seq"], recovery=True))
         else:
+            # 待ちが残る待機レーンは回答済みでも回答の後の起動をせず、待機を保つ回復として `/goal` を入れ直す
             acts.append(Launch(lane, row, goal=sid, recovery=True))
     return acts
 
@@ -336,6 +344,45 @@ def _skip(state: RunState) -> set[str]:
     return set(state.launched) | set(state.tried) | set(state.failed)
 
 
+def _leaving(snap: Snapshot) -> set[str]:
+    """待機を出る手か待ちの解消を待つ待機レーンのスプリントの ID（写しの `standby` と `waiting`）。回答の後の起動と待ちの解けた後の
+    起動は `Leave` が代わるか、待ちが残るので作らない（#5151）。"""
+    return {str(item["sid"]) for item in snap.standby} | {str(sid) for sid in snap.waiting}
+
+
+def tupled(value: Any) -> Any:
+    """JSON を通ってリストになった組（入れ子も）を組へ戻す。"""
+    return tuple(tupled(v) for v in value) if isinstance(value, list) else value
+
+
+def _leave_limit(act: Leave, policy: Policy) -> tuple[int, str]:
+    """待機を出る手の試行の上限と、尽きたときの知らせの種類。返送を試す手は（`deliver_attempts`, `delivery_failed`）、続きの起動だけの手は
+    （`Policy.attempts`, `launch_failed`）。`_leave_acts` の `left`・`_after_leave` の失敗の数え方は、どれもこの 1 つの関数から得る。"""
+    return (policy.deliver_attempts, DELIVERY_FAILED) if act.route == "deliver" else (policy.attempts, LAUNCH_FAILED)
+
+
+def _leave_acts(state: RunState, policy: Policy) -> list[Leave]:
+    """写しの待機を出る手の対象から、待機を出る手を計画の並びの順に作る（#5151）。動いている計画だけで作る。
+
+    打った手（`launched`・`tried`）と失敗が尽きた手（`failed`）は作らない。ただし未完了の予約（`reserved` を持つ項目）は、受領の確認を
+    続けるので打った手（`launched`）でも作り、その周に試した手（`tried`）だけ除く。`spent` の手のキーのどれかが `failed` にある項目も作らない。
+    `left` は上限からそのキーの失敗の回数を引いた値で、0 以下の手は作らない。"""
+    snap = _snap(state)
+    if snap.state != RUNNING:
+        return []
+    counted = dict(state.unreceived)
+    found: list[Leave] = []
+    for item in snap.standby:
+        fields = {f.name: tupled(item[f.name]) for f in dataclasses.fields(Leave) if f.name in item}
+        act = Leave(sprint=item["sid"], **fields)
+        skipped = {*state.tried, *state.failed} if act.reserved is not None else _skip(state)
+        left = _leave_limit(act, policy)[0] - state.count(act.key)
+        if act.key in skipped or left <= 0 or any(mark in state.failed for _, mark in act.spent):
+            continue
+        found.append(replace(act, left=left, counted=counted.get(act.key)))
+    return found
+
+
 def _launches(snap: Snapshot) -> list[Launch]:
     """写しから作る起動の手。終わったレーンのラッパーを止める手・起動できる行を始める手・回答の後の next を打たせる手と
     待ちが解けた行を起動し直す手・実行中のスプリントを中止させる手（それぞれ計画の並びの順）。
@@ -343,9 +390,10 @@ def _launches(snap: Snapshot) -> list[Launch]:
     待ちが解けた行の起動し直しは、回答の後の next と同じ続きの起動（行を始めた席のまま。上限の判定を通さない）で、
     キーは待ちの事象の番号を含む。同じスプリントに回答の後の next があれば作らない（1 行に続きの手は 1 つ。#4050 の I10）。"""
     starts = [Launch(lane, row) for lane, row in snap.wakeable]
-    resumes = [Launch(lane, row, resume=sid, seq=seq) for lane, row, sid, seq in snap.answered]
+    standing = _leaving(snap)
+    resumes = [Launch(lane, row, resume=sid, seq=seq) for lane, row, sid, seq in snap.answered if sid not in standing]
     answered = {sid for _, _, sid, _ in snap.answered}
-    resumes += [Launch(lane, row, resume=sid, seq=seq) for lane, row, sid, seq in snap.released if sid not in answered]
+    resumes += [Launch(lane, row, resume=sid, seq=seq) for lane, row, sid, seq in snap.released if sid not in answered | standing]
     halts = [Launch(lane, row, halt=True) for lane, row in snap.halts]
     goals = [Launch(lane, row, goal=sid) for lane, row, sid in snap.relaunch]
     return halts + starts + resumes + goals + [Launch(lane, row, cancel=sid) for lane, row, sid in snap.running]
@@ -357,8 +405,10 @@ def _relaunchable(state: RunState, act: Launch, policy: Policy) -> bool:
     return act.key not in state.failed and done < policy.attempts
 
 
-def _candidates(state: RunState, policy: Policy) -> list[Launch]:
-    """起動してよいレーンの手（計画の並びの順）。止めた計画では、実行中のスプリントを中止させる手になる。
+def _candidates(state: RunState, policy: Policy) -> list[Launch | Leave]:
+    """起動してよいレーンの手。並びは止める手 → 待機を出る手 → 行を始める手 → 回答の後の起動・`/goal` の入れ直し・中止 → 消えた作業の起動し直し
+    （それぞれ計画の並びの順。#5151）。止めた計画では、実行中のスプリントを中止させる手になる。この周に待機を出る手が稼働上限で待ったなら
+    （`standby_waited`）、行を始める手を除く。
 
     指示がまだ済んでいない作業（#4575）は、回答の後・目標の再設定・中止の起動を候補にせず、消えた作業にだけ起動し直しの手を
     末尾に足す。"""
@@ -368,7 +418,11 @@ def _candidates(state: RunState, policy: Policy) -> list[Launch]:
     acts = [a for a in _launches(snap) if a.halt or ((a.cancel is not None) == cancelling and a.sprint not in pending)]
     skip = _skip(state)
     acts += _recoveries(state)
-    return [a for a in acts if a.key not in skip and (a.goal is None or a.recovery or _relaunchable(state, a, policy))]
+    kept = [a for a in acts if a.key not in skip and (a.goal is None or a.recovery or _relaunchable(state, a, policy))]
+    if state.standby_waited:
+        kept = [a for a in kept if a.halt or a.continues]
+    halts = [a for a in kept if a.halt]
+    return [*halts, *_leave_acts(state, policy), *(a for a in kept if not a.halt)]
 
 
 def _finish(state: RunState, outcome: str) -> loop.Next[Act, RunState]:
@@ -414,7 +468,7 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
         return loop.Next.step(pending[0], state)
     if found:
         return loop.Next.step(found[0], state)
-    assign = _assignable(snap, found, state.assign_failed)
+    assign = None if state.standby_waited else _assignable(snap, found, state.assign_failed)
     if assign is not None:
         return loop.Next.step(assign, state)
     if snap.state == CANCELLED and _cancels_given_up(state, snap):
@@ -486,13 +540,13 @@ def _after_assign(state: RunState, act: Assign, value: dict[str, Any], policy: P
     return loop.Next.step(_observe(state, policy), state)
 
 
-def _before_end(state: RunState, snap: Snapshot, found: list[Launch], policy: Policy) -> Optional[loop.Next[Act, RunState]]:
+def _before_end(state: RunState, snap: Snapshot, found: list[Launch | Leave], policy: Policy) -> Optional[loop.Next[Act, RunState]]:
     """計画を完了にする前・耐久ワークフローを終える前に打つ手（#3173）。無ければ None。
 
     終わったレーンのラッパーを止める。止める手が失敗して回数が残っていれば、読み直して止め直すまで完了も終わりも
     しない。尽きた止める手の知らせ（`halt_failed`）は、計画が動いていれば完了より先に書く（リクエストが開けば完了しない）。
     """
-    halts = [a for a in found if a.halt]
+    halts = [a for a in found if isinstance(a, Launch) and a.halt]
     if halts:
         return loop.Next.step(halts[0], state)
     notices = [u for u in state.unreported if u.kind == HALT_FAILED] if snap.state == RUNNING else []
@@ -533,26 +587,31 @@ def _reopen_closed(state: RunState, snap: Snapshot) -> RunState:
         state,
         failed=tuple(k for k in state.failed if k not in back),
         attempts=tuple((k, n) for k, n in state.attempts if k not in back),
+        unreceived=tuple((k, n) for k, n in state.unreceived if k not in back),
         reported=tuple(k for k in state.reported if k not in closed),
     )
 
 
-def _fail(state: RunState, act: Launch, detail: str, policy: Policy, final: bool) -> RunState:
+def _fail(state: RunState, act: Launch | Leave, detail: str, policy: Policy, final: bool) -> RunState:
     """起動の失敗を 1 回数える。回数が尽きたか打ち直しても起動できない失敗なら `failed` に残し、計画が動いていれば
-    知らせる前の起動（`unreported`）に置く（止めた計画のステートマシンへはリクエストを書けない）。"""
+    知らせる前の起動（`unreported`）に置く（止めた計画のステートマシンへはリクエストを書けない）。
+
+    待機を出る手（`Leave`）の上限と知らせの種類は `_leave_limit` が決める。`Leave` の `final` の失敗も `failed` にだけ入れ `final` に入れない
+    （予約を戻したレーンには待機を出る手のほかに再開の経路が無く、`final` に残すと知らせを閉じても動かないため。#5151）。"""
     lane, key = act.lane, act.key
+    halting = isinstance(act, Launch) and act.halt
+    limit, kind = _leave_limit(act, policy) if isinstance(act, Leave) else (policy.attempts, HALT_FAILED if halting else LAUNCH_FAILED)
     count = state.count(key) + 1
     attempts = tuple((k, n) for k, n in state.attempts if k != key) + ((key, count),)
     error = f"{key}: {detail}"
     state = replace(state, attempts=attempts, errors=(*state.errors, error))
-    if count < policy.attempts and not final:
+    if count < limit and not final:
         return state
     # 尽きた止める手は打ち直さない（オーガナイザーが手で止めてリクエストを閉じる。閉じた後に止め直してリクエストを開き直さない）
-    gave_up = final or act.halt
+    gave_up = (final and not isinstance(act, Leave)) or halting
     state = replace(state, failed=(*state.failed, key), final=(*state.final, key) if gave_up else state.final)
     if _snap(state).state == CANCELLED:
         return state
-    kind = HALT_FAILED if act.halt else LAUNCH_FAILED
     return replace(state, unreported=(*state.unreported, Report(lane, key, error, kind)))
 
 
@@ -651,6 +710,40 @@ def _after_launch(state: RunState, act: Launch, value: dict[str, Any], policy: P
         started = state.started if act.halt else (*state.started, act.key)
         return replace(state, launched=(*state.launched, act.key), started=started)
     return _fail(state, act, value["detail"], policy, bool(value.get("final")))
+
+
+def _wait_for_cap(value: dict[str, Any]) -> bool:
+    """待機を出る手の結果が、稼働上限（`machine-lanes`・`machine-total`）の待ちか。排他の待ち `lock` と確認の待ち `in-flight` は含まない。"""
+    waiting = value.get("waiting")
+    return bool(waiting) and waiting.get("reason") in CAP_WAITS
+
+
+def _after_leave(state: RunState, act: Leave, value: dict[str, Any], policy: Policy) -> loop.Next[Act, RunState]:
+    """待機を出る手の結果を受けて次の手を返す（#5151）。
+
+    (1) 前の試行が受領されずに終わった（`unreceived`）なら、その試行の番号が前に数えた番号と違うときだけ失敗を 1 回数える。
+    (2) 待ち（`waiting`）か写しが古かった（`stale`）なら失敗に数えない。稼働上限の待ちだけ、この周の行を始める手と割り当てを止める。
+    (3) 打っていない（`sent` が偽）なら終える。(4) 打ったなら、成功は `launched`・`started` に足し、失敗は 1 回数える。"""
+    state = replace(state, tried=(*state.tried, act.key))
+    number = value.get("unreceived")
+    if number is not None and dict(state.unreceived).get(act.key) != number:
+        state = replace(state, unreceived=(*((k, n) for k, n in state.unreceived if k != act.key), (act.key, number)))
+        state = _fail(state, act, str(value.get("detail")), policy, False)
+    if value.get("waiting") or value.get("stale"):
+        return _after_observe(replace(state, standby_waited=state.standby_waited or _wait_for_cap(value)), policy)
+    if not value.get("sent"):
+        if value.get("ok") is False and value.get("final"):
+            state = _fail(state, act, str(value.get("detail")), policy, True)
+        return _after_observe(state, policy)
+    ok = bool(value.get("ok"))
+    history = LaunchTry(act.lane, act.row, act.key, ok, str(value.get("detail")))
+    state = replace(state, history=(*state.history, history))
+    if ok:
+        return _after_observe(replace(state, launched=(*state.launched, act.key), started=(*state.started, act.key)), policy)
+    state = _fail(state, act, str(value.get("detail")), policy, bool(value.get("final")))
+    if value.get("tried") is not None:
+        state = replace(state, unreceived=(*((k, n) for k, n in state.unreceived if k != act.key), (act.key, value["tried"])))
+    return _after_observe(state, policy)
 
 
 def _after_withdraw(state: RunState, act: Withdraw, value: Any, policy: Policy) -> loop.Next[Act, RunState]:
@@ -788,6 +881,7 @@ def _after_report(state: RunState, act: Report, value: Any, policy: Policy) -> l
 # 結果を受けて次の手を返す関数（手の型 → 関数）
 _AFTER: dict[type, Callable[[RunState, Any, Any, Policy], loop.Next[Act, RunState]]] = {
     Deliver: _after_delivered,
+    Leave: _after_leave,
     Release: _after_release,
     Order: _after_order,
     Lift: _after_lift,
@@ -807,7 +901,9 @@ def decide(policy: Policy, state: RunState, done: Optional[Done]) -> loop.Next[A
     if isinstance(done.act, Observe):
         snap = Snapshot.of(done.value)
         continued = _continued(state)
-        reread = replace(_reopen_closed(state, snap), snapshot=snap, tried=(), observed=state.observed + 1, lifted=False)
+        reread = replace(
+            _reopen_closed(state, snap), snapshot=snap, tried=(), observed=state.observed + 1, lifted=False, standby_waited=False
+        )
         fresh = _expire_launched(_settle(reread), policy)
         return _after_observe(_notice_stalls(_tick_deliveries(fresh, policy), policy, continued), policy)
     if isinstance(done.act, Launch):
