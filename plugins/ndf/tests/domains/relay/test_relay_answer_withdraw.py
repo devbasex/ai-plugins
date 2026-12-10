@@ -100,7 +100,7 @@ def test_a_withdrawal_that_cannot_be_recorded_keeps_the_request_and_is_busy(tmp_
 
 
 def test_a_withdrawal_whose_mark_cannot_be_made_is_busy_and_the_retry_is_cleared_by_the_next_request(tmp_path, monkeypatch):
-    """r15-1: 目印を置けなければ取り下げを確定させない。打ち直した取り下げの記録は、次の要求で片付く。"""
+    """r15-1: 目印を置けなければ取り下げを確定させない。もう一度実行した取り下げの記録は、次の要求で片付く。"""
     d = tmp_path / "w"
     d.mkdir()
     _question(d, "Q")
