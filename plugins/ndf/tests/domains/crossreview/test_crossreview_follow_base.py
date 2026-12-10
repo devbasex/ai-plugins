@@ -354,7 +354,7 @@ def test_issue_4850_17_a_git_without_merge_tree_stops(repos: Repos) -> None:
 
 
 def test_a_fast_forward_of_the_target_is_left_out_only_while_the_pr_is_open(repos: Repos) -> None:
-    """起点の後にコミットを足さずマージ先を fast-forward で取り込んだ直後は、PR が開いていれば差分が空になる。開いていると
+    """起点の後にコミットを足さずマージ先を fast-forward でマージした直後は、PR が開いていれば差分が空になる。開いていると
     確かめていなければ、マージ先へ入った後の読み直しと見分けられないので `<起点>..<HEAD>` のまま（#4721 の決定 2）。"""
     g = git.Git.offline(repos.other)
     start = sh(repos.other, "rev-parse", "HEAD").strip()

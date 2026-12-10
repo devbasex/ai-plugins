@@ -38,7 +38,7 @@ def merged_start(g: Git, start: str, head: str, tip: str, target: Optional[str] 
     merge-base、`opened` は PR がまだ開いていると呼び手が確かめたか。
 
     `target` が `start` かその祖先なら、`start` の後のマージは無い。`target` が `head` そのものになる履歴は、PR がマージ先へ入った
-    後と、`start` の後に fast-forward で取り込んだ直後の 2 つで、Git では見分けられないので、`opened` のときだけ差し引く。
+    後と、`start` の後に fast-forward でマージした直後の 2 つで、Git では見分けられないので、`opened` のときだけ差し引く。
     """
     target = target or g.merge_base(head, tip)
     if target == start or (target == head and not opened) or g.is_ancestor(target, start):
