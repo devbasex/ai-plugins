@@ -190,7 +190,7 @@ def test_the_ci_route_records_the_names_of_the_passed_checks_and_not_a_test_pass
 
 
 def test_a_run_stopped_by_a_conflict_runs_only_the_final_gate_again(world, tmp_path) -> None:
-    # #5335: 最終ゲートが衝突で止まった後、衝突を解いて打ち直すと、担当を起動せずに最終ゲートから続ける
+    # #5335: 最終ゲートが衝突で止まった後、衝突を解いて実行し直すと、担当を起動せずに最終ゲートから続ける
     acts = base_acts()
     implement = acts["implement"]
 
