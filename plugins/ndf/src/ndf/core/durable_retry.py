@@ -60,43 +60,46 @@ def _keep(text: str) -> str:
     return text
 
 
-def strip_retry_history(value: Any, mask: Callable[[str], str] = _keep) -> Any:
+def strip_retry_history(value: Any) -> Any:
     """上限を超えたリトライの例外なら、`errors` の各例外を型の名前と止まりの種類だけの `RetriedError` にした写しを返す。
 
     DBOS は試行のすべての例外を `errors` に入れて記録する。秘密の伏せ字の規則に当たらない本文も残さないため、記録へ書く前に落とす。
-    残す型の名前と止まりの種類には `mask`（記録の伏せ字）を掛ける（動的に作った型の名前にも秘密が入りうる）。ほかの値はそのまま返す。
+    ほかの値はそのまま返す。伏せ字は、書き出すすべての `RetriedError` に `encode` が掛ける。
     """
     if not isinstance(value, BaseException) or not _is_exceeded(value):
         return value
     stripped = copy.copy(value)
     stripped.errors = [  # type: ignore[attr-defined]
-        e if isinstance(e, RetriedError) else RetriedError(mask(_type_name(e)), _mask_kind(getattr(e, "kind", None), mask))
+        e if isinstance(e, RetriedError) else RetriedError(_type_name(e), getattr(e, "kind", None))
         for e in value.errors  # type: ignore[attr-defined]
     ]
     return stripped
 
 
-def _mask_kind(kind: Any, mask: Callable[[str], str]) -> str | None:
-    return None if kind is None else mask(str(kind))
-
-
 class _StrippingPickler(pickle.Pickler):
-    """pickle が書くすべてのオブジェクト（辞書のキー・集合の要素・任意の属性の中も）で、上限超えの例外の試行の履歴を落とす。"""
+    """pickle が書くすべてのオブジェクト（辞書のキー・集合の要素・任意の属性の中も）で、上限超えの例外の試行の履歴を落とし、
+    残す `RetriedError` の型の名前と止まりの種類に伏せ字を掛ける。
+
+    `RetriedError` は、いま作ったものも、前の記録から読み直したものも、書き出すたびに伏せ字を通す。
+    """
 
     def __init__(self, file: io.BytesIO, mask: Callable[[str], str]) -> None:
         super().__init__(file)
         self.mask = mask
 
     def reducer_override(self, obj: Any) -> Any:
+        if isinstance(obj, RetriedError):
+            kind = None if obj.kind is None else self.mask(str(obj.kind))
+            return RetriedError, (self.mask(str(obj.type_name)), kind)
         if isinstance(obj, BaseException) and _is_exceeded(obj) and not all(isinstance(e, RetriedError) for e in obj.errors):  # type: ignore[attr-defined]
-            return strip_retry_history(obj, self.mask).__reduce_ex__(pickle.HIGHEST_PROTOCOL)
+            return strip_retry_history(obj).__reduce_ex__(pickle.HIGHEST_PROTOCOL)
         return NotImplemented
 
 
 def encode(data: Any, mask: Callable[[str], str] = _keep) -> str:
     """DBOS の既定の serializer と同じ形（pickle の base64）で書く。上限超えの例外は、どこに入っていても試行の履歴を落とす。
 
-    `mask` は残す型の名前と止まりの種類に掛ける伏せ字。
+    `mask` は、書き出すすべての `RetriedError` の型の名前と止まりの種類に掛ける伏せ字。
 
     入れ物の型ごとにたどると、たどらない入れ物（辞書のキー・集合など）で履歴が残るため、pickle の書き出しの 1 か所で落とす。
     """

@@ -390,6 +390,13 @@ def test_serializer_masks_the_kept_type_name_and_kind(monkeypatch):
     assert secret not in kept.type_name and secret not in str(kept.kind)
     assert kept.type_name.startswith("Err_") and str(kept.kind).startswith("kind-")
 
+    # 前の記録から読み直した、伏せ字を通っていない RetriedError を、辞書のキーと集合の要素に入れて書き直す
+    old = DBOSMaxStepRetriesExceeded([durable.retry_parts.RetriedError(f"Err_{secret}", f"kind-{secret}")])
+    again = serializer.deserialize(serializer.serialize({old: "キー", "set": {old}}))
+    for exceeded in (next(k for k in again if k != "set"), next(iter(again["set"]))):
+        (kept,) = exceeded.errors
+        assert secret not in kept.type_name and secret not in str(kept.kind)
+
 
 def test_error_summary_reads_the_kind_only_when_all_retried_errors_agree():
     mixed = DBOSMaxStepRetriesExceeded([_busy(), StoreUnreachable("x")])
