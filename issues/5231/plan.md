@@ -16,7 +16,7 @@
 | --- | --- |
 | `plugins/ndf/src/ndf/adapters/git_merge.py` | 設定を持たない一時の置き場での merge-tree。`Scratch`・`MergeCheck`・`AttrSourceUnsupported`・`scratch_env`・`scratch_repo`・`Scratch.run`・`merge_check`・`_read_merge_tree` を新設し、`merged_tree` は出力の読み取りを `_read_merge_tree` と共有する |
 | `plugins/ndf/src/ndf/ci_base_record.py`（新設） | 確かめの記録。`branch_key`（`units_wait._branch_key` を移す）・`record_path`・`writable_path`・`record_branches`・`read_record`・`put_check`・`put_outside`・`put_failure`・`is_older`・`remove_record`・`outside_files`・`row_fields`・`_update`・`_file_lock` と、型 `Pair`・`CheckField`・`OutsideField`・`FailField`・`Record`、定数 `CLEAN`・`CONFLICT`・`UNKNOWN`・`UP_TO_DATE`・`UNIT_INFIX` |
-| `plugins/ndf/src/ndf/ci_base_check.py`（新設） | マージ先の確かめ。ユニットのプランの 1 回（`add_base_check`・`run_check`・`_worktree_state`・`_still_as_checked`・`_checked`・`_driver_involved`・`_merge_clean`・`_merge_in_worktree`・`_outside_of`）と、マージの直後の一巡（`sweep_after_merge`・`attach_sweep`・`_fetch_units`・`_unit_rows`）、プランのステップの判断（`merged_verdict`・`run_merged`・`conflict_verdict`・`run_conflict_check`） |
+| `plugins/ndf/src/ndf/ci_base_check.py`（新設） | マージ先の確かめ。ユニットのプランの 1 回（`add_base_check`・`run_check`・`_worktree_state`・`_still_as_checked`・`_checked`・`_driver_involved`・`_merge_clean`・`_merge_in_worktree`・`_outside_of`）と、マージの直後の一巡（`sweep_after_merge`・`attach_sweep`・`_fetch_units`・`_unit_rows`）、プランのステップの判断（`sync_base`・`run_base_sync`・`conflict_verdict`・`run_conflict_check`） |
 | `plugins/ndf/src/ndf/adapters/github.py` | `GitHub.open_head_rows` を新設し、`GitHub.open_heads` をそこから導く（返す値は同じ） |
 | `plugins/ndf/src/ndf/adapters/ci.py` | `NoChecks.behind` の欄を足し、`NoChecks.__call__` は追いついていない間 `mergeable` を読まない |
 | `plugins/ndf/src/ndf/ci_cli.py` | `_parser` に `ndf ci base-check` を登録し、`_merged` が一巡を呼び、`HeadReader.behind` を新設して `_watch` で `NoChecks` へ渡す。増やす行は 8 行以内 |
@@ -25,10 +25,11 @@
 | `plugins/ndf/src/ndf/progress/units_flow.py` | `Order` が外のファイルを変えたユニットの反映まで、重なる未開始のユニットを待たせる（`Order.__init__`・`Order.next`・`Order.waiting`・`Order._delayer`）。`outside_reader` を新設し、`_Flow.fill` が止まりの確定した単位を渡す |
 | `plugins/ndf/src/ndf/progress/units_invoke.py` | `Order` へ読み手を渡し、`unit_branch` が `UNIT_INFIX` を使う。増やす行は 2 行以内 |
 | `plugins/ndf/src/ndf/progress/units_wait.py` | `_branch_key` を `ci_base_record.branch_key` へ移して 3 か所の呼び元（`resume_request`・`_own_record`・`Requests.take`）を差し替え、`unit_rows` が行に確かめの記録を足す |
-| `plugins/ndf/contracts/templates/impl.json`・`parts/steps.json` | 部品 `base-check`・`base-merged` を足し、確かめのステップを 6 か所に置き、分岐から入る辺を付け替える。部品 `base-sync` に終わっていないマージのガードを足す。`conflict-check` は `ndf ci conflict-check` に変え、PR の HEAD が手元の HEAD と同じときだけ `DIRTY` を衝突と読む。`fix-base-reviewed`・`fix-base-fixed` を足す |
+| `plugins/ndf/contracts/templates/impl.json`・`parts/steps.json` | 部品 `base-check` を足し、確かめのステップを 6 か所に置き、分岐から入る辺を付け替える。部品 `base-sync` は `ndf ci base-sync` に変え、終わっていないマージのガードと無視対象のファイルの保護を足す。`conflict-check` は `ndf ci conflict-check --repo {{repo}}` に変え、PR の HEAD が手元の HEAD と同じときだけ `DIRTY` を衝突と読む。`fix-base-reviewed`・`fix-base-fixed` を足す |
 | `plugins/ndf/contracts/worker/kinds.json` | `fix-base` の `optional_inputs` に `base_check` を足し、`summary` を変える |
 | `plugins/ndf/contracts/domains/locations.json` | 行 `base-check` を足す |
 | `plugins/ndf/contracts/limits/base-check.record-lock.json`（新設） | 記録のロックを待つ上限（30 秒） |
+| `plugins/ndf/contracts/causes/base_merged.json`（新設） | 確かめのステップが push の経路へ戻すときの原因 |
 | `plugins/ndf/tests/adapters/test_git_merged_tree.py` | `merge_check`・`scratch_env`・`scratch_repo` の単体テスト |
 | `plugins/ndf/tests/adapters/test_ci_base_record.py`（新設） | 確かめの記録の単体テスト |
 | `plugins/ndf/tests/adapters/test_ci_base_check.py`（新設） | ユニットのプランの 1 回の確かめの単体テスト |
@@ -71,10 +72,10 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 
 ### Task 4: ユニットのプランの 1 回の確かめ（`ndf ci base-check --branch`）
 
-- **対象ファイル:** `plugins/ndf/src/ndf/ci_base_check.py`（新設。`add_base_check`・`run_check`・`_worktree_state`・`_still_as_checked`・`_checked`・`_merge_clean`・`_merge_in_worktree`）・`plugins/ndf/src/ndf/ci_cli.py`（`_parser`）・`plugins/ndf/tests/adapters/test_ci_base_check.py`（新設）
-- **変更内容:** 詳細設計書の「マージ先の確かめ」のうち、ユニットのプランの 1 回の関数を書き、サブコマンドを登録する（決定 3〜6）。分岐の表の 7 行のうち、ドライバが関わらない行を通す。ドライバの判定は Task 5 まで「関わらない」を返す
+- **対象ファイル:** `plugins/ndf/src/ndf/ci_base_check.py`（新設。`add_base_check`・`run_check`・`_worktree_state`・`_still_as_checked`・`_checked`・`_merge_clean`・`_merge_in_worktree`）・`plugins/ndf/src/ndf/ci_cli.py`（`_parser`）・`plugins/ndf/contracts/causes/base_merged.json`（新設。`run_check` が返す原因）・`plugins/ndf/tests/adapters/test_ci_base_check.py`（新設）
+- **変更内容:** 詳細設計書の「マージ先の確かめ」のうち、ユニットのプランの 1 回の関数を書き、サブコマンドを登録する（決定 3〜6）。分岐の表の行のうち、ドライバが関わらない行と、`--require-pushed` の判定を通す。ドライバの判定は Task 5 まで「関わらない」を返す
 - **満たす受け入れ条件:** 5231:2・5231:3・5231:4・5231:7・5231:10
-- **進め方:** 分岐の表の行ごとに、一時のリポジトリで失敗するテスト → 通す最小の実装 → 整理。終わっていないマージで 2 を返し作業場所と index を変えない行（受け入れ条件 4）と、取得し直した後の衝突を「衝突あり」とする行（受け入れ条件 7）から始める
+- **進め方:** 分岐の表の行ごとに、一時のリポジトリで失敗するテスト → 通す最小の実装 → 整理。終わっていないマージで原因 `precondition` を返し作業場所と index を変えない行（受け入れ条件 4）と、取得し直した後の衝突を「衝突あり」とする行（受け入れ条件 7）から始める
 
 ### Task 5: 独自のマージドライバが関わるときは作業場所でマージする
 
@@ -99,10 +100,10 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 
 ### Task 8: ユニットのプランに確かめのステップを置き、`conflict-check` が HEAD を照らす
 
-- **対象ファイル:** `plugins/ndf/contracts/templates/impl.json`・`plugins/ndf/contracts/templates/parts/steps.json`・`plugins/ndf/contracts/worker/kinds.json`・`plugins/ndf/src/ndf/ci_base_check.py`（`merged_verdict`・`run_merged`・`conflict_verdict`・`run_conflict_check`・`add_base_check` の 2 つのサブコマンドの登録）・`plugins/ndf/tests/route/test_templates.py`・`plugins/ndf/tests/route/test_conflict_check.py`（新設）
-- **変更内容:** 詳細設計書の「ユニットのプランと契約の宣言」のとおりに、6 か所の確かめのステップ・分岐の辺の付け替え・戻り先・部品 `base-merged`、`fix-base` の入力、部品 `base-sync` の終わっていないマージのガード、`conflict-check` の HEAD の照合（`ndf ci conflict-check`）を置く（決定 4・5・9）。実装の最初に、詳細設計書の「実装の最初に確かめること」（`fix-base` の入力の差し込み方）を読んで決める
+- **対象ファイル:** `plugins/ndf/contracts/templates/impl.json`・`plugins/ndf/contracts/templates/parts/steps.json`・`plugins/ndf/contracts/worker/kinds.json`・`plugins/ndf/src/ndf/ci_base_check.py`（`sync_base`・`run_base_sync`・`conflict_verdict`・`run_conflict_check`・`add_base_check` の 2 つのサブコマンドの登録）・`plugins/ndf/tests/route/test_templates.py`・`plugins/ndf/tests/route/test_conflict_check.py`（新設）
+- **変更内容:** 詳細設計書の「ユニットのプランと契約の宣言」のとおりに、6 か所の確かめのステップ・分岐の辺の付け替え・原因 `base_merged` の戻り先、`fix-base` の入力、部品 `base-sync`（`ndf ci base-sync`。終わっていないマージのガードと無視対象のファイルの保護）、`conflict-check` の HEAD の照合（`ndf ci conflict-check --repo {{repo}}`）を置く（決定 4・5・9）。原因 `base_merged` の宣言（`contracts/causes/base_merged.json`）は、それを返す Task 4 で置く。実装の最初に、詳細設計書の「実装の最初に確かめること」（`fix-base` の入力の差し込み方）を読んで決める
 - **満たす受け入れ条件:** 5231:3・5231:4・5231:5・5231:6・5231:16
-- **進め方:** 失敗するテスト → 定義を足す → Task 1 のテストも通ることを確かめる。テストは次のとおりである。展開した経路で 6 か所のステップがあり、マージしたときにその場所の push の経路へ戻り、衝突で `fix-base` へ進む。`lint` へ入るすべての辺から `push` までに確かめがあり、`review-head`・`head-reviewed` の `unreviewed` と `push-fixed` の `next` が確かめへ進む（分岐から入る経路）。`conflict_verdict` は PR の HEAD が手元と違えば 0、`BLOCKED`・`BEHIND` で 0（同じプロセスで呼ぶ）。終わっていないマージがある一時のリポジトリで部品 `base-sync` の `run` を実 Git で打つと、終了コード 2 で `MERGE_HEAD` と index が変わらず、展開した経路で 2 が `fix-base` へ進まない（Git の動作を確かめる統合テスト）。`merged_verdict` は結果 JSON が無いとき、CI とレビューの前では未 push の HEAD で 1、push 済みで 0（同じプロセスで呼ぶ）
+- **進め方:** 失敗するテスト → 定義を足す → Task 1 のテストも通ることを確かめる。テストは次のとおりである。展開した経路で 6 か所のステップがあり、マージしたときにその場所の push の経路へ戻り、衝突で `fix-base` へ進む。`lint` へ入るすべての辺から `push` までに確かめがあり、`review-head`・`head-reviewed` の `unreviewed` と `push-fixed` の `next` が確かめへ進む（分岐から入る経路）。`conflict_verdict` は PR の HEAD が手元と違えば None（`ok`）、`BLOCKED`・`BEHIND` で None（同じプロセスで呼ぶ）。`run_conflict_check` は `--repo` のリポジトリの PR を読む（GitHub のテストダブルで、作業場所のリモートと違うリポジトリを渡して確かめる）。`sync_base` は `MERGE_HEAD` があると返す Git のテストダブルで、`fetch` も `merge` も呼ばずに原因 `precondition` を返し、`refused` を返すテストダブルで原因 `precondition`（`base_conflict` にしない）を返す（同じプロセスで呼び、`sh` も `git` も起動しない）。展開したプランがプランの検証（宣言済みの原因の照合を含む）を通り、`base-sync` の `precondition` が `fix-base` へ進まず、`base-check` の `base_merged` が表の戻り先へ進む。空の `touches` を展開した `--touches --out …` を `ndf ci base-check` のパーサーが受け付ける
 
 ### Task 9: CI の待ちが、PR の HEAD が追いつくまで衝突を判定しない
 

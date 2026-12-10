@@ -21,7 +21,8 @@ plugins/ndf/
 │   ├── domains/locations.json                 行 base-check を足す
 │   ├── limits/base-check.record-lock.json *   記録のロックを待つ上限
 │   ├── templates/impl.json                    確かめのステップ 6 か所・戻り先・分岐の付け替え
-│   ├── templates/parts/steps.json             部品 base-check・base-merged、base-sync のガード、conflict-check の置き換え
+│   ├── templates/parts/steps.json             部品 base-check、base-sync と conflict-check の置き換え
+│   ├── causes/base_merged.json *               確かめのステップが push の経路へ戻す原因
 │   └── worker/kinds.json                      fix-base の入力に base_check を足す
 └── src/ndf/
     ├── adapters/
@@ -47,7 +48,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/adapters/git_merge.py` | 変更 | 一時の置き場で merge-tree を打つ | `git_parse` | `Scratch`・`MergeCheck`・`AttrSourceUnsupported`（新設）・モジュール | `scratch_env`・`scratch_repo`・`Scratch.run`・`merge_check`・`_read_merge_tree`（新設）。`merged_tree`（読み取りを共有するだけ） |
 | `plugins/ndf/src/ndf/ci_base_record.py` | 新設 | 確かめの記録の保存先・更新・古い組の判定 | `places`・`limits`・`git`・`filelock` | `Pair`・`CheckField`・`OutsideField`・`FailField`・`Record`・モジュール | `branch_key`・`record_path`・`writable_path`・`record_branches`・`read_record`・`put_check`・`put_outside`・`put_failure`・`is_older`・`remove_record`・`outside_files`・`row_fields` |
-| `plugins/ndf/src/ndf/ci_base_check.py` | 新設 | 一巡とユニットのプランの 1 回の確かめ、`conflict-check` の判定 | `ci_base_record`・`git_merge`・`github`・`queue_decide` | `Checked`・モジュール | `add_base_check`・`run_check`・`sweep_after_merge`・`attach_sweep`・`merged_verdict`・`run_merged`・`conflict_verdict`・`run_conflict_check`・`_worktree_state`・`_still_as_checked`・`_checked`・`_driver_involved`・`_merge_clean`・`_merge_in_worktree`・`_outside_of`・`_unit_rows`・`_fetch_units` |
+| `plugins/ndf/src/ndf/ci_base_check.py` | 新設 | 一巡とユニットのプランの 1 回の確かめ、`conflict-check` の判定 | `ci_base_record`・`git_merge`・`github`・`queue_decide` | `Checked`・モジュール | `add_base_check`・`run_check`・`sweep_after_merge`・`attach_sweep`・`sync_base`・`run_base_sync`・`conflict_verdict`・`run_conflict_check`・`_worktree_state`・`_still_as_checked`・`_checked`・`_driver_involved`・`_merge_clean`・`_merge_in_worktree`・`_outside_of`・`_unit_rows`・`_fetch_units` |
 | `plugins/ndf/src/ndf/adapters/github.py` | 変更 | マージ先を指した開いた PR の head の一覧を読む | `github_pulls` | `GitHub` | `open_head_rows`（新設）・`open_heads`（`open_head_rows` から導く。結果は同じ） |
 | `plugins/ndf/src/ndf/adapters/ci.py` | 変更 | PR の HEAD が追いつくまで衝突を判定しない | — | `NoChecks` | `NoChecks.behind`（欄）・`NoChecks.__call__` |
 | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | merge の後に一巡を呼ぶ・watch に追いつきの判定を渡す | `ci_base_check` | `HeadReader`・モジュール | `HeadReader.behind`（新設）・`_merged`・`_watch`・`_parser` |
@@ -56,7 +57,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/progress/units_flow.py` | 変更 | 外のファイルを変えたユニットの反映まで、重なる未開始のユニットを待たせる | `ci_base_record`・`queue_decide` | `Order` | `Order.__init__`・`Order.hold`・`Order.next`・`Order.waiting`・`Order._delayer`（新設）・`outside_reader`（新設）・`_Flow.fill` |
 | `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | `Order` へ読み手を渡す | `units_flow`・`ci_base_record` | モジュール | `Order(...)` の呼び出し・ブランチ名の組み立て（接頭辞の定数を使う） |
 | `plugins/ndf/src/ndf/progress/units_wait.py` | 変更 | 鍵の関数を共通の場所へ移し、行に確かめの記録を足す | `ci_base_record` | モジュール | `_branch_key`（削除）・`unit_rows` |
-| `plugins/ndf/contracts/templates/impl.json`・`parts/steps.json`・`worker/kinds.json`・`domains/locations.json`・`limits/base-check.record-lock.json` | 変更・新設 | 確かめのステップと保存先・上限・入力を宣言する | — | 設定 | 関数は無い |
+| `plugins/ndf/contracts/templates/impl.json`・`parts/steps.json`・`worker/kinds.json`・`domains/locations.json`・`limits/base-check.record-lock.json`・`causes/base_merged.json` | 変更・新設 | 確かめのステップと保存先・上限・入力・原因を宣言する | — | 設定 | 関数は無い |
 
 ## 設定を持たない置き場での merge-tree
 
@@ -214,14 +215,14 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `add_base_check` | `ci_base_check.py` | 新設 | `(sub: Any, hub_of: Callable[[Namespace], GitHub]) -> None` | `ndf ci base-check`・`ndf ci base-merged`・`ndf ci conflict-check` を登録する（`ci_cli.py` の行は増やさない）。`base-check` は `--branch` を渡せばユニットのプランの 1 回、渡さなければ一巡（`--repo`・`--base`）。`--touches` は Task 6 で足す |
-| `run_check` | `ci_base_check.py` | 新設 | `(args: Namespace) -> dict` | 決定 4・5 のユニットのプランの 1 回。終了コードは結果 JSON の `status` と `cause` で返す |
+| `add_base_check` | `ci_base_check.py` | 新設 | `(sub: Any, hub_of: Callable[[Namespace], GitHub]) -> None` | `ndf ci base-check`・`ndf ci base-sync`・`ndf ci conflict-check` を登録する（`ci_cli.py` の行は増やさない）。`base-check` は `--branch` を渡せばユニットのプランの 1 回、渡さなければ一巡（`--repo`・`--base`）。`--touches` は Task 6 で足す |
+| `run_check` | `ci_base_check.py` | 新設 | `(args: Namespace) -> dict` | 決定 4・5 のユニットのプランの 1 回。結果 JSON を返し、`ci_cli.main` の `result.emit` が終了コードを決める（下の「結果と終了コード」） |
 | `sweep_after_merge` | `ci_base_check.py` | 新設 | `(hub: GitHub, g: Git, base: str) -> Sweep` | マージ先 `base` へ出している開いたユニットの PR すべてを確かめて記録し、`items` と `warnings` を返す。例外を上げない |
 | `attach_sweep` | `ci_base_check.py` | 新設 | `(out: dict, sweep: Sweep) -> dict` | `ndf ci merge` の結果 JSON へ `kind: "base_check"` の項目と `warnings` を足す。`status` と既存の項目は変えない |
-| `merged_verdict` | `ci_base_check.py` | 新設 | `(result: Optional[Mapping[str, Any]], before_push: bool, pushed: Callable[[], bool]) -> int` | 部品 `base-merged` の判断。`result` の `metrics.merged` が真なら 1、偽なら 0。`result` が None（無い・壊れている）なら、`before_push` が真で 0、偽なら `pushed()` が偽のとき 1。副作用を持たない |
-| `run_merged` | `ci_base_check.py` | 新設 | `(args: Namespace) -> dict` | `ndf ci base-merged`。結果 JSON を読み、`pushed` に `git merge-base --is-ancestor HEAD refs/remotes/<remote>/<branch>` を渡して `merged_verdict` を呼ぶ |
-| `conflict_verdict` | `ci_base_check.py` | 新設 | `(merge_state: str, head_sha: str, local_head: str) -> int` | `conflict-check` の判断。PR の HEAD が手元と違えば 0、`merge_state` が `dirty`（GitHub の `DIRTY` の小文字）なら 1、ほかは 0 を返す。副作用を持たない |
-| `run_conflict_check` | `ci_base_check.py` | 新設 | `(args: Namespace) -> dict` | `ndf ci conflict-check`。PR を 1 回読み（`Pull.merge_state`・`Pull.head_sha`）、作業場所の HEAD を読んで `conflict_verdict` に渡す。読めなければ 2（`precondition`） |
+| `sync_base` | `ci_base_check.py` | 新設 | `(g: Git, remote: str, base: str) -> dict` | 部品 `base-sync` の本体。終わっていないマージがあれば `git fetch` も `git merge` も打たず原因 `precondition` を返す。無ければ `git fetch <remote> <base>` の後に `git merge --no-edit --no-overwrite-ignore <取得した SHA>` を打ち（これまでの `git pull --no-rebase --no-edit` と同じ取り込み）、結果を `_merge_in_worktree` と同じ 3 つに分ける。`started` は `ok`、`conflict` は原因 `base_conflict`、`refused`（無視対象や追跡していないファイルを上書きする）は原因 `precondition` と理由 |
+| `run_base_sync` | `ci_base_check.py` | 新設 | `(args: Namespace) -> dict` | `ndf ci base-sync`。作業場所の `Git` を作って `sync_base` を呼ぶだけ |
+| `conflict_verdict` | `ci_base_check.py` | 新設 | `(merge_state: str, head_sha: str, local_head: str) -> Optional[str]` | `conflict-check` の判断。PR の HEAD が手元と違えば None（進む）、`merge_state` が `dirty`（GitHub の `DIRTY` の小文字）なら `"base_conflict"`、ほかは None を返す。副作用を持たない |
+| `run_conflict_check` | `ci_base_check.py` | 新設 | `(args: Namespace) -> dict` | `ndf ci conflict-check`。`--repo` のリポジトリの PR を 1 回読み（`Pull.merge_state`・`Pull.head_sha`）、作業場所の HEAD を読んで `conflict_verdict` に渡し、None なら `ok`、原因があればその `stopped` を返す。読めなければ原因 `precondition` |
 | `_worktree_state` | `ci_base_check.py` | 新設 | `(g: Git) -> str` | `"merging"`（`MERGE_HEAD` あり）・`"dirty"`（追跡するファイルに未コミットの変更あり）・`"clean"` を返す |
 | `_still_as_checked` | `ci_base_check.py` | 新設 | `(g: Git, branch: str, head_sha: str) -> bool` | 作業場所を書き換える直前に、今のブランチが `branch`、HEAD が照合した `head_sha`、`_worktree_state` が `"clean"` であることを確かめる |
 | `_checked` | `ci_base_check.py` | 新設 | `(g: Git, scratch: Callable[[], Scratch], path: Path, branch: str, pair: Pair, need_tree: bool) -> Checked` | 記録の結果を再利用するか照合し直すかを決める唯一の関数。照合したら `put_check` に書く。`scratch` は一時の置き場を必要になったときに作る関数 |
@@ -249,10 +250,14 @@ plugins/ndf/
 - 責務か失敗の扱いを変える既存の関数: `ci_cli._merged`（`outcome.merged` のとき `attach_sweep` を呼ぶ）、`GitHub.open_heads`（`open_head_rows` から導く。返す値は同じ）。ほかの呼び出しは引数を足すだけなので、モジュールマップに名前だけ置く。
 - 呼ぶ側の決め方（詳細設計で決めた）: `_unit_rows` は、同じリポジトリかを `github_pulls.head_in_repo` で見分ける（REST の head のリポジトリが null の消されたフォークも偽にする）。これは、`ndf ci merge` が今フォークを見分ける形（`Pull.cross_repository`）と同じ判定である。
 - `run_check`
-  - 事前条件: 作業場所のブランチがユニットのブランチ（`--branch`）。`--remote`・`--base` は取得できる名前。
-  - 事後条件: 終了コード 0 で返ったとき、作業場所は書き換わっていないか、HEAD が照合した HEAD とマージ先の SHA を親に持つマージのコミットに進んでいる（`metrics.merged` が真のときだけ）。終了コード 1 のとき、`MERGE_HEAD` が残り、コミットされていない。作業場所に衝突が展開されているか、作業場所のドライバがすべて解いて index に衝突が無いか、マージのコミットがフックで拒まれて結果が index に残っているかのどれかである。終了コード 2 のとき、作業場所と index は変わっていない。
+  - 事前条件: 作業場所のブランチがユニットのブランチ（`--branch`）。`--remote`・`--base` は取得できる名前。`--repo` はユニットの PR のリポジトリ（テンプレートの `{{repo}}`。記録の位置を決める。省けば作業場所のリモートから決める）。
+  - 引数 `--touches`: パスを 0 個以上受け取る（`nargs="*"`）。値が無ければ空の範囲として扱い、外のファイルを拾わない。空の配列を展開した `--touches --out …` の形も受け付ける。
+  - 引数 `--require-pushed`: レビューと CI の待ちの直前の 3 か所だけが付ける。付けたときは、ほかの結果が `ok` でも、手元の HEAD が追跡参照 `refs/remotes/<remote>/<branch>` に含まれなければ（`git merge-base --is-ancestor HEAD <追跡参照>` が偽）、原因 `base_merged` を返して push の経路へ戻す（「ユニットのプランと契約の宣言」）。
+  - 事後条件: `ok` で返ったとき、作業場所は書き換わっていない。原因 `base_merged` で返ったとき、HEAD が照合した HEAD とマージ先の SHA を親に持つマージのコミットに進んでいるか（`metrics.merged` が真）、手元の HEAD が push されていない（`--require-pushed`）。原因 `base_conflict` のとき、`MERGE_HEAD` が残り、コミットされていない。作業場所に衝突が展開されているか、作業場所のドライバがすべて解いて index に衝突が無いか、マージのコミットがフックで拒まれて結果が index に残っているかのどれかである。原因 `precondition` のとき、作業場所と index は変わっていない。
   - 結果 JSON の `metrics`: `record`（記録のパス）・`merged`・`result`（記録に書いた結果）・`pair`（この回に照合したマージ先とユニットの SHA。組を得られなければ null）・`files`（修正担当へ渡すファイル。分岐の表のとおり和集合で、この回の値に固定する）。修正担当はブランチ共通の記録ではなく、この `metrics.files` と `metrics.pair` を読む（「ユニットのプランと契約の宣言」の `fix-base`）。
-  - 副作用: `git fetch`・`git rev-parse`・`git merge-base --is-ancestor`・`git status`・`git diff` を起動する。記録の確かめの欄・外の欄・失敗の欄を書く。`--out` に結果 JSON を書く。
+  - 副作用: `git fetch`・`git rev-parse`・`git merge-base --is-ancestor`・`git status`・`git diff` を起動する（`--require-pushed` のときは `git merge-base --is-ancestor` がもう 1 回）。記録の確かめの欄・外の欄・失敗の欄を書く。`--out` に結果 JSON を書く。
+- 結果と終了コード: `run_check`・`sync_base`・`run_conflict_check` は結果 JSON だけを返し、`ci_cli.main` の `result.emit` が終了コードの表（`contracts/facts/exit-codes.json`）から終了コードを決める。この文書で「`ok`」「原因 `base_conflict`」「原因 `precondition`」「原因 `base_merged`」と書く結果の終了コードは、それぞれ 0・4・3・3 である。プランは終了コードでなく結果 JSON の `cause.kind` で次のステップを選ぶ（`core/plan/steps.py` は標準出力の最後の JSON の行から種類を読み、終了コードの表もルートの判定に終了コードを使わないと定める）。そのため、ステップには `exit_cause` を書かず、`on_cause` だけを書く。直接打つ利用者が受け取る終了コードも、ほかの `ndf ci` のサブコマンドと同じ表の値になる。
+- 原因 `base_merged` は新しく宣言する（`contracts/causes/base_merged.json`。意味は「確かめのステップがマージのコミットを作ったか、手元の HEAD が push されていない。push の経路へ戻る」、`exit` は `precondition`、`route` は `step`。既存の `unreviewed` と同じ形）。プランの検証（`model._kind_errors`）は `on_cause` の原因が宣言済みかを照合するので、宣言が無いとプランが流れない。
 - `sweep_after_merge`
   - 事前条件: 打った作業ディレクトリが、マージした PR のリポジトリの clone（`g.remote_repo()` が `hub.repo` と同じ）。
   - 事後条件: 作業場所・ブランチ・index を書き換えない。
@@ -266,38 +271,40 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `run_check` | 終わっていないマージが残っている | 利用者の手のマージ・修正担当の途中の停止 | `_worktree_state` が `"merging"` | 止める。作業場所と index を残し、記録に理由を書く | 結果 JSON の `cause.kind` が `precondition`、理由は「作業場所に終わっていないマージがある。`git commit` で終えるか `git merge --abort` で取り消してから再開する」。終了コード 2 | 利用者が終えるか取り消した後、同じ回でも新しい回でも再実行できる |
-| `run_check` | 未コミットの変更がある | worker の作業の途中・手の編集 | `_worktree_state` が `"dirty"` | 確かめと記録だけをして、作業場所を書き換えず 0 で進む | `warnings` に理由。0 | 再実行できる |
-| `run_check` | `git fetch`・SHA の読み取りの失敗（組を得る前） | 通信・参照が無い | `GitError` | 確かめの欄は書かない（照合していない組を書かないため）。失敗の欄（`put_failure`）に理由を書き、0 で進む（決定 6） | `warnings` に理由。`metrics.pair` は null。0 | 再実行できる |
-| `run_check` | merge-tree の失敗（組を得た後） | git の一時の失敗 | `GitError` | その組で記録の結果を `UNKNOWN` にして 0 で進む。次の回は同じ組でも照合し直す（`_checked` の表） | `warnings` に理由。0 | 再実行できる |
+| `run_check` | 終わっていないマージが残っている | 利用者の手のマージ・修正担当の途中の停止 | `_worktree_state` が `"merging"` | 止める。作業場所と index を残し、記録に理由を書く | 結果 JSON の `cause.kind` が `precondition`、理由は「作業場所に終わっていないマージがある。`git commit` で終えるか `git merge --abort` で取り消してから再開する」 | 利用者が終えるか取り消した後、同じ回でも新しい回でも再実行できる |
+| `run_check` | 未コミットの変更がある | worker の作業の途中・手の編集 | `_worktree_state` が `"dirty"` | 確かめと記録だけをして、作業場所を書き換えず `ok` で進む | `warnings` に理由。`ok` | 再実行できる |
+| `run_check` | `git fetch`・SHA の読み取りの失敗（組を得る前） | 通信・参照が無い | `GitError` | 確かめの欄は書かない（照合していない組を書かないため）。失敗の欄（`put_failure`）に理由を書き、`ok` で進む（決定 6） | `warnings` に理由。`metrics.pair` は null。`ok` | 再実行できる |
+| `run_check` | merge-tree の失敗（組を得た後） | git の一時の失敗 | `GitError` | その組で記録の結果を `UNKNOWN` にして `ok` で進む。次の回は同じ組でも照合し直す（`_checked` の表） | `warnings` に理由。`ok` | 再実行できる |
 | `run_check` | Git が 2.41 より前 | `--attr-source` が無い | `AttrSourceUnsupported` | 記録は `UNKNOWN`（理由: Git が古く設定を外した照合ができない）。作業場所が `"clean"` でマージ先が HEAD に入っていなければ、ドライバが関わるときと同じ作業場所のマージ（`_merge_in_worktree`）で取り込む。これまでの `base-sync` と同じ取り込みになり、最初の push の前の取り込みは失われない | 分岐の表の「ドライバが関わる」行と同じ。`warnings` に理由 | 再実行できる |
-| `run_check` | 照合の後にブランチ・HEAD・作業場所が変わった | 利用者のコミット・切り替え | `_still_as_checked` が偽 | 作業場所を書き換えず、`UNKNOWN`（理由: 照合の後に作業場所が変わった）で 0 | `warnings`。0 | 次の回が新しい HEAD で照合し直す |
-| `run_check` | `commit-tree`・`merge --ff-only` の失敗 | オブジェクトが無い・確かめの直後に HEAD が動いた・無視対象のファイルを上書きする | `_merge_clean` が偽 | `UNKNOWN` に直して 0 で進む。作業場所は書き換わらない（親を照合した HEAD に固定したので、HEAD が動けば `--ff-only` が進めない。`--no-overwrite-ignore` で無視対象のファイルも残る） | `warnings`。0 | 再実行できる |
-| `run_check` | 記録を書けない | ロック・容量 | `filelock.Timeout`・`OSError` | 理由を `warnings` に足して進む | `warnings`。確かめの結果で決まる終了コード | 再実行できる |
-| `_merge_in_worktree` | マージが始まらない | 追跡していないファイルや無視対象のファイルの上書き（`--no-overwrite-ignore`）など | `refused` | 作業場所を変えず、記録を `UNKNOWN` にして 0（`metrics.merged` は偽）。無視対象のファイルの中身は元のまま残る | `warnings`。0 | 再実行できる |
-| `_merge_in_worktree` | `git commit --no-edit` がフックで拒まれる | `pre-commit` の失敗 | `run_check`（ドライバが関わる経路） | `MERGE_HEAD` と index を残し、拒まれた理由を記録に書き、修正担当へ渡す（決定 5 の表） | 終了コード 1、`metrics.merged` は偽 | 修正担当が終えるまで、次の確かめのステップは 2 で止まる |
+| `run_check` | 照合の後にブランチ・HEAD・作業場所が変わった | 利用者のコミット・切り替え | `_still_as_checked` が偽 | 作業場所を書き換えず、`UNKNOWN`（理由: 照合の後に作業場所が変わった）で `ok` | `warnings`。`ok` | 次の回が新しい HEAD で照合し直す |
+| `run_check` | `commit-tree`・`merge --ff-only` の失敗 | オブジェクトが無い・確かめの直後に HEAD が動いた・無視対象のファイルを上書きする | `_merge_clean` が偽 | `UNKNOWN` に直して `ok` で進む。作業場所は書き換わらない（親を照合した HEAD に固定したので、HEAD が動けば `--ff-only` が進めない。`--no-overwrite-ignore` で無視対象のファイルも残る） | `warnings`。`ok` | 再実行できる |
+| `run_check` | 記録を書けない | ロック・容量 | `filelock.Timeout`・`OSError` | 理由を `warnings` に足して進む | `warnings`。確かめの結果で決まる結果 | 再実行できる |
+| `_merge_in_worktree` | マージが始まらない | 追跡していないファイルや無視対象のファイルの上書き（`--no-overwrite-ignore`）など | `refused` | 作業場所を変えず、記録を `UNKNOWN` にして `ok`（`metrics.merged` は偽）。無視対象のファイルの中身は元のまま残る | `warnings`。`ok` | 再実行できる |
+| `_merge_in_worktree` | `git commit --no-edit` がフックで拒まれる | `pre-commit` の失敗 | `run_check`（ドライバが関わる経路） | `MERGE_HEAD` と index を残し、拒まれた理由を記録に書き、修正担当へ渡す（決定 5 の表） | 原因 `base_conflict`、`metrics.merged` は偽 | 修正担当が終えるまで、次の確かめのステップは原因 `precondition` で止まる |
 | `sweep_after_merge` | clone の外・別のリポジトリ | `--repo` が clone と違う | `record_branches` の `PlaceError`、`g.remote_repo()` と `hub.repo` の比較 | 確かめず、`items` に「確かめられない」（理由: 対象のリポジトリの clone が無い）を 1 件、`warnings` に足す。記録は書かない | `ndf ci merge` の `status` は変えない | 再実行は不要（ユニットのプランの確かめが同じ衝突を拾う） |
 | `sweep_after_merge` | 段階 A: 対象の一覧を得る前の失敗（記録の置き場・GitHub の一覧） | 通信・上限 | `PlaceError`・`GitHubError` | PR もブランチも分からないので、`items` に PR 番号の無い「確かめられない」を 1 件と、`warnings` に 1 行を足す。ブランチの記録は書かない | `status` は変えない | 再実行できる |
 | `sweep_after_merge` | 段階 B: PR は分かったが SHA の組を得られない（`git fetch`・SHA の読み取りの失敗、取得した head が一覧の SHA と違う） | 通信・取得の間の push | `GitError`・`_fetch_units` の比較 | 対象の PR ごとに `items` へ「確かめられない」と理由を足し、`warnings` に 1 行を足す。ブランチの記録には、確かめの欄でなく失敗の欄（`put_failure`）に理由を書く。古い追跡参照の SHA を今回の組として書かない | `warnings` | 再実行できる。ユニットの次の確かめのステップが組を取り直す |
 | `sweep_after_merge` | 段階 C: 組を得た後の照合の失敗 | merge-tree の失敗・Git が 2.41 より前 | `GitError`・`AttrSourceUnsupported` | その PR の組で確かめの欄を `UNKNOWN` と理由で書き、`items` と `warnings` に足す | `warnings` | 再実行できる（`UNKNOWN` は再利用しない） |
+| `sync_base` | 無視対象か追跡していないファイルを上書きするのでマージが始まらない | マージ先が追加したパスに利用者のファイルがある | `git merge --no-overwrite-ignore` が `MERGE_HEAD` を作らずに失敗し、HEAD も変わらない | 作業場所を変えず止める。修正担当へ渡す衝突（`base_conflict`）と分ける | 原因 `precondition`、理由「マージ先が追加したパスに、作業場所の追跡していないか無視対象のファイルがある（<パス>）。移すか消してから再開する」 | 利用者がファイルを移した後に再実行できる |
+| `sync_base` | 終わっていないマージが残っている | 利用者の手のマージ | `_worktree_state` が `"merging"` | `git fetch` も `git merge` も打たない | 原因 `precondition`、理由は `run_check` と同じ | 終えるか取り消した後に再実行できる |
 | `open_head_rows` | ページ数の上限 | PR が多すぎる | `GitHub.pages` の `GitHubError` | 例外を上げ、`sweep_after_merge` が段階 A として受ける | `warnings` | 再実行できる |
 
-理由: 確かめの失敗でマージの結果を変えない（決定 6）。失敗を段階で分けるのは、確かめの欄に載る組を、実際に照合したか照合を試みた組だけにするためである。ユニット自身の確かめのステップも同じ考え方で、組を得る前の失敗は失敗の欄へ、組を得た後の失敗は確かめの欄の `UNKNOWN` へ書く。「`--ff-only` が進められなければ `UNKNOWN` に直して 0」は、HEAD がステップの間に動いたときに間違ったマージを残さないためである。
+理由: 確かめの失敗でマージの結果を変えない（決定 6）。失敗を段階で分けるのは、確かめの欄に載る組を、実際に照合したか照合を試みた組だけにするためである。ユニット自身の確かめのステップも同じ考え方で、組を得る前の失敗は失敗の欄へ、組を得た後の失敗は確かめの欄の `UNKNOWN` へ書く。「`--ff-only` が進められなければ `UNKNOWN` に直して `ok`」は、HEAD がステップの間に動いたときに間違ったマージを残さないためである。
 
 ### 分岐の条件と結果
 
-`run_check` が、確かめの結果と作業場所の状態から何をするか。上の行が先に当たる。マージ先が HEAD に入っているか（`git merge-base --is-ancestor <マージ先> HEAD`）は、`merging` の判定の後、`_checked` の前に 1 回だけ読む。入っていれば `UP_TO_DATE` を記録に書き、merge-tree を打たない。作業場所を書き換える行（「すること」に `_merge_clean`・`_merge_in_worktree` がある行）は、書き換える直前に `_still_as_checked` を確かめ、偽なら書き換えず `UNKNOWN` で 0 にする。
+`run_check` が、確かめの結果と作業場所の状態から何をするか。上の行が先に当たる。マージ先が HEAD に入っているか（`git merge-base --is-ancestor <マージ先> HEAD`）は、`merging` の判定の後、`_checked` の前に 1 回だけ読む。入っていれば `UP_TO_DATE` を記録に書き、merge-tree を打たない。作業場所を書き換える行（「すること」に `_merge_clean`・`_merge_in_worktree` がある行）は、書き換える直前に `_still_as_checked` を確かめ、偽なら書き換えず `UNKNOWN` で `ok` にする。`--require-pushed` の確かめは、表のどの行でも結果が `ok` になったときにだけ、最後に行う。
 
-| 作業場所の状態 | マージ先が HEAD に入っているか | 確かめの結果 | ドライバが関わるか | することと終了コード |
+| 作業場所の状態 | マージ先が HEAD に入っているか | 確かめの結果 | ドライバが関わるか | することと結果 |
 | --- | --- | --- | --- | --- |
-| `merging` | — | — | — | 書き換えず 2（`precondition`） |
-| 何でも | 入っている | `UP_TO_DATE` | — | 何もせず 0（`merged` は偽） |
-| `dirty` | 入っていない | 何でも | — | 書き換えず 0 |
-| `clean` | 入っていない | `UNKNOWN`（Git が古い以外の失敗） | — | 書き換えず 0 |
+| `merging` | — | — | — | 書き換えず原因 `precondition` |
+| 何でも | 入っている | `UP_TO_DATE` | — | 何もせず `ok`（`merged` は偽） |
+| `dirty` | 入っていない | 何でも | — | 書き換えず `ok` |
+| `clean` | 入っていない | `UNKNOWN`（Git が古い以外の失敗） | — | 書き換えず `ok` |
 | `clean` | 入っていない | `UNKNOWN`（Git が 2.41 より前） | 判定しない | 下の「関わる」行と同じ作業場所のマージで取り込む |
-| `clean` | 入っていない | `CLEAN` | 関わらない | `_merge_clean`（親は照合した HEAD とマージ先）。進めば 0（`merged` 真）、進めなければ `UNKNOWN` で 0 |
-| `clean` | 入っていない | `CLEAN` | 関わる | `_merge_in_worktree`。`started` なら `git commit --no-edit`（成功で 0・`merged` 真、拒まれれば 1）。`conflict` は 1。`refused` は `UNKNOWN` で 0 |
-| `clean` | 入っていない | `CONFLICT` | — | `_merge_in_worktree`。`conflict` なら衝突を作業場所に出して 1。`started`（作業場所の設定のドライバがすべて解いた）でもコミットせず、`MERGE_HEAD` を残して 1。`refused` は `UNKNOWN` で 0 |
+| `clean` | 入っていない | `CLEAN` | 関わらない | `_merge_clean`（親は照合した HEAD とマージ先）。進めば原因 `base_merged`（`merged` 真）、進めなければ `UNKNOWN` で `ok` |
+| `clean` | 入っていない | `CLEAN` | 関わる | `_merge_in_worktree`。`started` なら `git commit --no-edit`（成功で原因 `base_merged`・`merged` 真、拒まれれば原因 `base_conflict`）。`conflict` は原因 `base_conflict`。`refused` は `UNKNOWN` で `ok` |
+| `clean` | 入っていない | `CONFLICT` | — | `_merge_in_worktree`。`conflict` なら衝突を作業場所に出して原因 `base_conflict`。`started`（作業場所の設定のドライバがすべて解いた）でもコミットせず、`MERGE_HEAD` を残して原因 `base_conflict`。`refused` は `UNKNOWN` で `ok` |
 
 - 修正担当へ渡すファイル（`metrics.files`）: 記録に書いた確かめの衝突したファイルと、`_merge_in_worktree` が返した衝突したファイルの和集合（重複を除く）。`CONFLICT` の行で `started` のときは、作業場所の衝突が無いので、確かめで見つけたファイルだけになる。修正担当は、マーカーの無いこれらのファイルも両側の変更が残っているかを確かめる（設計書の決定 5 の 3）。
 - 「ドライバが関わるか」を判定できないとき（`_driver_involved` が `GitError`）は、関わると扱う。これまでの `base-sync`（`git pull`）と同じ結果になる側へ倒すためである。
@@ -344,10 +351,12 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `run_check` | 分岐の表の各行を、一時のリポジトリで 1 行ずつ通す。マージのコミットは親が 2 つで、1 つ目が照合した HEAD、2 つ目がマージ先で、前の HEAD が祖先に残る。結果 JSON の `metrics.files` と `metrics.pair` がこの回の値になる | マージ先が HEAD に入っている組は merge-tree を打たず `UP_TO_DATE`（打つ回数を数える）。ドライバ `true`＋`merge.renames=false` で確かめに出ない衝突が作業場所に出て、`metrics.files` に両方が入る。`CONFLICT` の組で作業場所のドライバがすべて解いたとき、`MERGE_HEAD` が残り 1 で、`metrics.files` に確かめで見つけたファイルが入る。無視対象のファイルとマージ先の追加したパスが重なるとき、無視対象のファイルの中身が残り `UNKNOWN` の 0（`_merge_clean` と `_merge_in_worktree` の両方の経路） | 終わっていないマージで 2 とし、作業場所と index が変わらない。フック（`pre-commit` が失敗）で拒まれて 1・`merged` 偽。取得失敗は確かめの欄を書かず失敗の欄に理由を書いて 0。照合の後に HEAD を 1 つ進めると書き換えず `UNKNOWN` の 0 で、進めたコミットの変更が作業ツリーに残る。`merge_check` が `AttrSourceUnsupported` を上げると（`launch` の差し替え）、作業場所のマージで取り込み、記録は `UNKNOWN` |
+| `run_check` | 分岐の表の各行を、一時のリポジトリで 1 行ずつ通す。マージのコミットは親が 2 つで、1 つ目が照合した HEAD、2 つ目がマージ先で、前の HEAD が祖先に残る。結果 JSON の `metrics.files` と `metrics.pair` がこの回の値になる | マージ先が HEAD に入っている組は merge-tree を打たず `UP_TO_DATE`（打つ回数を数える）。ドライバ `true`＋`merge.renames=false` で確かめに出ない衝突が作業場所に出て、`metrics.files` に両方が入る。`CONFLICT` の組で作業場所のドライバがすべて解いたとき、`MERGE_HEAD` が残り原因 `base_conflict` で、`metrics.files` に確かめで見つけたファイルが入る。無視対象のファイルとマージ先の追加したパスが重なるとき、無視対象のファイルの中身が残り `UNKNOWN` の `ok`（`_merge_clean` と `_merge_in_worktree` の両方の経路） | 終わっていないマージで原因 `precondition` とし、作業場所と index が変わらない。フック（`pre-commit` が失敗）で拒まれて原因 `base_conflict`・`merged` 偽。取得失敗は確かめの欄を書かず失敗の欄に理由を書いて `ok`。照合の後に HEAD を 1 つ進めると書き換えず `UNKNOWN` の `ok` で、進めたコミットの変更が作業ツリーに残る。`merge_check` が `AttrSourceUnsupported` を上げると（`launch` の差し替え）、作業場所のマージで取り込み、記録は `UNKNOWN` |
 | `_checked` | 組が違えば merge-tree を打って書く | 組が同じ `CONFLICT` と、`need_tree` が偽の `CLEAN` は打たない。`need_tree` が真の `CLEAN` は打ち直し、`tree` を返す | 同じ組で `UNKNOWN` を書いた後、次の呼び出しで merge-tree を打ち直し、成功すれば `CLEAN` に書き換わる |
 | `sweep_after_merge` | ユニットの PR が 2 本のとき、`git fetch` が 1 回、記録が 2 件、`items` が 2 件 | 記録が無ければ Git の `remote get-url`・`fetch` も GitHub の一覧も呼ばない（呼んだ回数を数える）。マージ済み・閉じた PR・フォークの同名ブランチを選ばない | clone の外では記録を書かず「確かめられない」を 1 件。段階 A（一覧の失敗）は PR 番号の無い 1 件で記録を書かない。段階 B（取得の失敗・head が動いた）は確かめの欄を変えず失敗の欄だけを書く。段階 C は確かめの欄が `UNKNOWN`。例外を上げない |
-| `merged_verdict` | `metrics.merged` が真なら 1、偽なら 0 | 結果が無いとき、`before_push` なら 0。そうでなければ未 push で 1、push 済みで 0（`pushed` は偽の関数を渡す） | — |
+| `run_check` の `--require-pushed` | 手元の HEAD が追跡参照に含まれれば `ok` | マージのコミットを作った後、結果を返す前に中断した状態（前の回の `base-check.json` に `merged: false` が残る）から再開すると、取り込み済みでも原因 `base_merged` を返す。push の後に打ち直すと `ok` | — |
+| `run_check` の `--touches` | `--touches a/ --out x` を受け付ける | 空の配列を展開した `--touches --out x` を受け付け、外のファイルを拾わない（同じプロセスでパーサーに渡して確かめる） | — |
+| `sync_base` | 終わっていないマージが無ければ取得とマージを打ち、`started` で `ok`、`conflict` で原因 `base_conflict` | 無視対象のファイルとマージ先の追加したパスが重なるとき、`refused` で原因 `precondition`（`base_conflict` にしない） | `MERGE_HEAD` があると返す Git のテストダブルで、`fetch` も `merge` も呼ばずに原因 `precondition`。子のプロセスを起動しない |
 | `conflict_verdict` | `DIRTY` で HEAD が同じなら 1 | PR の HEAD が手元と違えば `DIRTY` でも 0。`BLOCKED`・`BEHIND` は 0 | — |
 | `run_conflict_check` | GitHub のテストダブルが返す PR で `conflict_verdict` の結果を返す（同じプロセスで呼ぶ） | — | PR を読めないとき 2（`precondition`） |
 | `_driver_involved` | 属性 `merge=lockdrv` のファイルを両側が変えると真。片側だけなら偽 | 改名（`old`→`new`、`old` の内容変更）・日本語のパス・`merge.default` の上書き（一覧の最後の値）・`-merge` のファイル・`merge.default=text` | `git config` の一致が無い（終了コード 1）を空として扱う。`GitError` は真 |
@@ -359,26 +368,24 @@ plugins/ndf/
 
 満たす決定: 決定 4・5・7・9、受け入れ条件 5・6・16
 
-分け方の理由: ステップの並びは設定で、関数を持たない。置き換える今の `base-merge`・`base-fetch` の役割は、設計書の決定 4 にある。プランが次のステップを選ぶ手段は、終了コードから原因へ、原因から次のステップへ進める形（`exit_cause`・`on_cause`）しか無い。そのため、`ndf ci base-check` の結果で push の経路へ戻る形は次のように実現する。確かめのステップの直後に小さなステップ（部品 `base-merged`）を置き、マージのコミットを作ったときだけ終了コード 1 の原因 `merged` に変える。終了コード 0 は「進む」のまま（設計書の入出力のコントラクト）。
+分け方の理由: ステップの並びは設定で、関数を持たない。置き換える今の `base-merge`・`base-fetch` の役割は、設計書の決定 4 にある。プランは、ステップの結果 JSON の `cause.kind` で次のステップを選ぶ（`on_cause`）。そのため、確かめのステップは結果を原因で返す。マージのコミットを作ったとき、または手元の HEAD が push されていないときは原因 `base_merged` を返し、その場所の push の経路へ戻る。衝突は原因 `base_conflict`、終わっていないマージは原因 `precondition` で返し、ほかは `ok` で次のステップへ進む。結果を読み替えるための別のステップ（以前の案の部品 `base-merged`）は置かない。確かめのステップ自身が原因を返せば、ユニット 1 本あたりのコマンドの起動が確かめの回数（通常 5 回、レビューの前に取り込んで戻ると 8 回）だけ減るためである（設計書の決定 4 の代償）。
 
 確かめのステップは、配列に挿入するだけでは足りない。今の `impl.json` には、`review` と `ci` へ並びの順でなく分岐から入る辺がある（`review-head` と `head-reviewed` の `unreviewed` は `review` へ、`push-fixed` の `next` は `ci` へ進む）。そのため、下の表の「付け替える辺」もあわせて変える。最初の push の確かめは、今の `base-merge` の位置（`test` と `lint` の間）でなく、`lint` と `push` の間に置く。今の `lint` へは `base-sync`・`fix-push`・`fix-base`・`ci-local-before-review`・`ci-fix-lint-before-review`・`lint-test` の 6 つの辺が入り、`base-merge` の位置ではこれらの経路が確かめを通らずに push するためである（受け入れ条件 5 の「どの push の前でも」）。`push-reviewed`・`push-fixed` の前の確かめも同じく `lint-*` と push の間に置くので、6 か所の置き方がそろう。
 
-| 確かめのステップ | 入れる位置（既存の経路） | 付け替える辺 | マージしなかったときの進み先 | マージしたときの戻り先 | 衝突のとき | 修正担当の後 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `base-check` | `lint` と `push` の間。`base-merge` は消し、`test` の次は `lint` になる | 無し（`lint` へ入る経路はすべて `lint` の次のこの確かめを通る） | `base-merged` を経て `push` | `lint` | `fix-base` | `lint` |
-| `base-check-before-ci` | `conflict-check` と `ci-before-review` の間 | 無し（`ci-before-review` へ入るのは `conflict-check` の次だけ） | `base-merged-before-ci` を経て `ci-before-review` | `lint`（`lint`→`base-check`→`push`→`pr`→`conflict-check`→この確かめの順に通る） | `fix-base` | `lint` |
-| `base-check-review` | `ci-before-review` と `review` の間。`base-fetch` は消す | `review-head` と `head-reviewed` の `on_cause.unreviewed` を `review` から `base-check-review` へ | `base-merged-review` を経て `review` | `lint` | `fix-base` | `lint` |
-| `base-check-reviewed` | `lint-reviewed` と `push-reviewed` の間 | 無し（`lint-reviewed` へ入る経路はすべてこの確かめを通る） | `base-merged-reviewed` を経て `push-reviewed` | `lint-reviewed` | `fix-base-reviewed` | `lint-reviewed` |
-| `base-check-ci` | `review-head` と `ci` の間 | `push-fixed` の `next` を `ci` から `base-check-ci` へ | `base-merged-ci` を経て `ci` | `lint-reviewed` | `fix-base-reviewed` | `lint-reviewed` |
-| `base-check-fixed` | `lint-fixed` と `push-fixed` の間 | 無し（`lint-fixed` へ入る経路はすべてこの確かめを通る） | `base-merged-fixed` を経て `push-fixed` | `lint-fixed` | `fix-base-fixed` | `lint-fixed` |
+| 確かめのステップ | 入れる位置（既存の経路） | 付け替える辺 | `ok` のときの進み先 | 原因 `base_merged` の戻り先 | 原因 `base_conflict` の進み先 | 修正担当の後 | `--require-pushed` |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `base-check` | `lint` と `push` の間。`base-merge` は消し、`test` の次は `lint` になる | 無し（`lint` へ入る経路はすべて `lint` の次のこの確かめを通る） | `push` | `lint` | `fix-base` | `lint` | 付けない |
+| `base-check-before-ci` | `conflict-check` と `ci-before-review` の間 | 無し（`ci-before-review` へ入るのは `conflict-check` の次だけ） | `ci-before-review` | `lint`（`lint`→`base-check`→`push`→`pr`→`conflict-check`→この確かめの順に通る） | `fix-base` | `lint` | 付ける |
+| `base-check-review` | `ci-before-review` と `review` の間。`base-fetch` は消す | `review-head` と `head-reviewed` の `on_cause.unreviewed` を `review` から `base-check-review` へ | `review` | `lint` | `fix-base` | `lint` | 付ける |
+| `base-check-reviewed` | `lint-reviewed` と `push-reviewed` の間 | 無し（`lint-reviewed` へ入る経路はすべてこの確かめを通る） | `push-reviewed` | `lint-reviewed` | `fix-base-reviewed` | `lint-reviewed` | 付けない |
+| `base-check-ci` | `review-head` と `ci` の間 | `push-fixed` の `next` を `ci` から `base-check-ci` へ | `ci` | `lint-reviewed` | `fix-base-reviewed` | `lint-reviewed` | 付ける |
+| `base-check-fixed` | `lint-fixed` と `push-fixed` の間 | 無し（`lint-fixed` へ入る経路はすべてこの確かめを通る） | `push-fixed` | `lint-fixed` | `fix-base-fixed` | `lint-fixed` | 付けない |
 
-- 部品 `base-check`（`steps.json`）: `run` は `ndf ci base-check --branch {{branch}} --base {{base}} --remote {{remote}} --touches {{touches}} --out {state_dir}/base-check.json`、`exit_cause` は `{"1": "base_conflict", "2": "precondition"}`、`on_cause` は `{"base_conflict": "fix-base"}`、`next` は直後の `base-merged-*`。`touches` は `impl.json` の `params` にある値の名前である（読んで確かめた）。
-- 部品 `base-merged`: `run` は `ndf ci base-merged --result {state_dir}/base-check.json --remote {{remote}} --branch {{branch}}` で、次が push の場所では `--before-push` を足す。`metrics.merged` が真なら終了コード 1 を返す。判断は副作用の無い `merged_verdict` が持つ。`exit_cause` は `{"1": "merged"}`、`on_cause` の `merged` を上の「マージしたときの戻り先」にする。結果 JSON が無い・壊れているとき（マージの成功と結果の保存の間で中断した・保存に失敗した）は、マージしなかったとみなさず、置いた場所で分ける。
-  - 次が push の確かめ（`base-merged`・`base-merged-reviewed`・`base-merged-fixed`）: 0 で進む。次の push が手元の HEAD をそのまま送るので、手元だけで済んだマージも失われない。
-  - 次が CI の待ちかレビューの確かめ（`base-merged-before-ci`・`base-merged-review`・`base-merged-ci`）: 手元の HEAD が追跡参照 `refs/remotes/{{remote}}/{{branch}}` に含まれるか（`git merge-base --is-ancestor HEAD <追跡参照>`）で決める。含まれなければ未 push なので、終了コード 1（`merged`）で上の戻り先へ戻り、push の経路を通す。含まれれば 0。push のステップは成功すると追跡参照を進めるので、戻った後の同じ確かめは 0 で進み、繰り返さない。追跡参照が古いときは未 push の側に倒れ、push を 1 回打ち直すだけで済む。
+- 部品 `base-check`（`steps.json`）: `run` は `ndf ci base-check --repo {{repo}} --branch {{branch}} --base {{base}} --remote {{remote}} --out {state_dir}/base-check.json --touches {{touches}}` で、表の 3 か所は `--require-pushed` を足す。`exit_cause` は書かない。`on_cause` は `{"base_conflict": <表の進み先>, "base_merged": <表の戻り先>}`、`next` は表の「`ok` のときの進み先」。`touches` は `impl.json` の `params` にある値の名前で、空の配列のこともある（補ったユニット）。`--touches` は 0 個以上の値を受け取るので、空の配列から `--touches` だけが残っても引数の誤りにならない（「マージ先の確かめ」の `run_check` の引数）。
+- 中断からの再開: レビューと CI の待ちの直前の 3 か所は、`--require-pushed` で手元の HEAD が push 済みかを毎回確かめる。確かめのステップがマージのコミットを作った後、結果を返す前に中断しても、再開した同じステップは取り込み済み（`UP_TO_DATE`）と判定したうえで、HEAD が追跡参照に含まれないことから原因 `base_merged` を返し、push の経路へ戻る。前のステップの `base-check.json` が残っていても、それを読んで分岐しないので、古い `merged: false` に引きずられない。push のステップは成功すると追跡参照を進めるので、戻った後の同じ確かめは `ok` で進み、繰り返さない。追跡参照が古いときは未 push の側に倒れ、push を 1 回打ち直すだけで済む。次が push の 3 か所は付けない。中断から再開しても次の push が手元の HEAD をそのまま送るので、取り込みは失われない。
 - 3 つの `fix-base`: `fix-base-reviewed`・`fix-base-fixed` は、既存の部品 `fix-base` の `use` に `id` と `next` を変えて足す。ステップの `next` を場所ごとにそろえるのは、修正担当がマージのコミットを作った後に、その場所の push の経路へ戻すためである（既存の `fix-base` の `next` は `lint` のまま）。
-- `ci`・`conflict-check` の `base_conflict` から `base-sync` へ進む経路は残す（GitHub の判定は最終の判定として残す。不変条件 I6）。ただし部品 `base-sync` 自体は変える。`run` を、`git rev-parse -q --verify MERGE_HEAD` が成功したら（終わっていないマージがある）`precondition` の結果 JSON を出して終了コード 2 で止まり、無ければ今と同じ `git pull --no-rebase --no-edit` を打つシェルにする。`exit_cause` に `"2": "precondition"` を足し、`on_cause` は `base_conflict` だけを `fix-base` へ進める。これで、利用者が途中まで進めたマージに対して `git pull` が失敗し、その終了コード 1 が衝突と読まれて修正担当が利用者のマージをコミットすることが無くなる（設計書の決定 5 の 1）。理由の文は `run_check` の終了コード 2 と同じにする。
-- `conflict-check`（`impl.json` の `run` と `steps.json` の部品）: シェルと `gh pr view` をやめ、`ndf ci conflict-check --pr-file {state_dir}/pr-number`（部品では `--branch {{branch}}`）を打つ。判断は `conflict_verdict` が持つ。PR の HEAD（`Pull.head_sha`）が手元の `HEAD` と違えば判定せずに 0、`dirty` のときだけ終了コード 1（`base_conflict`）。`blocked`・`behind` を衝突と扱わない（受け入れ条件 16。今は縛るテストが無いので足す）。PR を読めないときは今と同じ 2（`precondition`）。PR の取得は今の `gh pr view` と同じ 1 回である。
+- `ci`・`conflict-check` の `base_conflict` から `base-sync` へ進む経路は残す（GitHub の判定は最終の判定として残す。不変条件 I6）。ただし部品 `base-sync` 自体は変える。`run` は `ndf ci base-sync --remote {{remote}} --base {{base}}` にし、判断は `sync_base` が持つ。`sync_base` は、終わっていないマージがあれば取得もマージもせず原因 `precondition` を返す（設計書の決定 5 の 1）。無ければ、これまでの `git pull --no-rebase --no-edit` と同じ取り込みを `--no-overwrite-ignore` 付きの `git merge` で行う。`git pull` は `--no-overwrite-ignore` を受け付けないためである。マージ先が追加したパスに利用者の無視対象のファイルがあれば、マージは始まらず、ファイルは元のまま残る。これは修正担当へ渡す衝突（原因 `base_conflict`）と分け、原因 `precondition` で止めて利用者にファイルを移すよう伝える。`exit_cause` は消し、`on_cause` は今と同じく `base_conflict` だけを `fix-base` へ進める。部品 `base-sync` を使うほかのテンプレート（`design.json` など 10 個。どれも `params` に `repo` を持つ）も同じ振る舞いになる。
+- `conflict-check`（`impl.json` の `run` と `steps.json` の部品）: シェルと `gh pr view` をやめ、`ndf ci conflict-check --repo {{repo}} --pr-file {state_dir}/pr-number`（部品では `--pr-file` の代わりに `--branch {{branch}}`）を打つ。PR の番号はリポジトリの中でしか一意でないので、PR を作ったリポジトリをテンプレートの `{{repo}}` で渡す。作業場所の既定のリモートからは決めない（リモートと PR の作成先が違う利用者で、別のリポジトリの同じ番号の PR を読まないため）。判断は `conflict_verdict` が持つ。PR の HEAD（`Pull.head_sha`）が手元の `HEAD` と違えば判定せずに `ok`、`dirty` のときだけ原因 `base_conflict`。`blocked`・`behind` を衝突と扱わない（受け入れ条件 16。今は縛るテストが無いので足す）。PR を読めないときは今と同じ原因 `precondition`。PR の取得は今の `gh pr view` と同じ 1 回である。`exit_cause` は書かない。
 - `kinds.json` の `fix-base`: `optional_inputs` に `base_check`（`{state_dir}/base-check.json` のパス）を足し、`summary` を次の内容に変える。「衝突を解き…。入力 `base_check` があり、その `metrics.pair` のマージ先の SHA が今の `MERGE_HEAD`、ユニットの SHA が今の `HEAD` と同じときだけ、`metrics.files` のファイルを読んでから解く。作業場所に衝突のマーカーが無いファイルも、`metrics.files` に載っていれば両側の変更が残っているかを確かめる。SHA が合わないか `metrics.pair` が null のときは、`base_check` を読まず作業場所の衝突だけを解く」。ブランチ共通の確かめの記録は読まない（並行する一巡が書き換えるため）。GitHub の判定から `base-sync` を経て `fix-base` に来たときは、`{state_dir}/base-check.json` は前の確かめのステップの結果である。`base-sync` が取り込んだマージ先が、その結果の組と同じときだけ SHA が合い、そのファイル一覧は今回のマージにも当てはまる。違えば SHA が合わず読まない。`base_check` が無い（ほかのテンプレートの `fix-base`）ときは今の振る舞いのまま。
 - `locations.json`: 行 `base-check`（`root: main`・`path: .ndf/var/base-check`・`tracked: false`・`class: machine`）。
 
