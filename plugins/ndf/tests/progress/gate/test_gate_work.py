@@ -287,7 +287,7 @@ def test_work_kinds_are_the_names_the_templates_hand_to_the_worker():
     kinds = gate.work_kinds()
     assert set(kinds) == set(_kinds_in_templates())
     # 空でよい入力（optional_inputs。#4369）と書き分けの小見出しを渡す値（distinction。#4543）は持つ作業だけが書く
-    assert len(kinds) == 22 and all(set(k) - {"optional_inputs", "distinction"} == KIND_KEYS for k in kinds.values())
+    assert len(kinds) == 22 and all(set(k) - {"optional_inputs", "optional_outputs", "distinction"} == KIND_KEYS for k in kinds.values())
 
 
 def test_templates_using_a_work_in_the_worktree_take_the_worktree():

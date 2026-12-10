@@ -212,7 +212,7 @@ class Rejudge:
         head = self._pull.head_ref
         keep = self._approved_entry(now)
         current = process_pulls.strategy_section(now.text)
-        if process_pulls.classify(head, [current]) is process_pulls.Kind.PROCESS:
+        if process_pulls.classify_now(head, now.text) is process_pulls.Kind.PROCESS:
             return self._moved(NEEDS_APPROVAL_NOW, keep)
         since = self._since
         if since is None:

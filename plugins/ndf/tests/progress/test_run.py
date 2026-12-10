@@ -106,7 +106,7 @@ def env(repo, monkeypatch):
         launch=lambda st_, tid, cwd: launched.append(tid),
         invoker=fake,
         prepare=lambda r, work_dir, cwd: None,  # 作業が偽物なのでプランの差し込みも組まない
-        records=lambda cwd: recs,
+        records=lambda cwd: lambda _kind: recs,
         sleep=slept.append,
     )
     return SimpleNamespace(env=e, fake=fake, records=recs, launched=launched, slept=slept)

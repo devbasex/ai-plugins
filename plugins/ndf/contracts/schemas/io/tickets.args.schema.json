@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/io/tickets.args.schema.json",
+  "title": "ndf tickets の引数",
+  "description": "ndf tickets が受ける引数。キーは引数の名前（オプションは -- の名前、位置引数は名前）。規約の生成が作り、手で直さない",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "create",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--file": {
+          "type": "string",
+          "description": "内容の JSON のファイル。subject（必須）・description・parent_issue_id を持つ"
+        },
+        "--key": {
+          "type": "string",
+          "description": "由来のキー（<元のチケット番号>-<項目の短い名前>。同じキーの起票は 1 件になる）"
+        },
+        "--field": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "足す Redmine の項目（繰り返せる。例: priority_id=3。custom_fields は [{\"id\": 1, \"value\": \"x\"}] の JSON）"
+        },
+        "--draft": {
+          "type": "string",
+          "description": "前に止まった書き込みの下書きの識別子（内容と由来のキーを下書きから読む）"
+        },
+        "--resend": {
+          "type": "boolean",
+          "description": "結果の分からない送信で止まった 1 件を、Redmine で確かめた後に送り直す"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "edit",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "number": {
+          "type": "string",
+          "description": "チケットの番号（123・redmine#123・チケットの URL）",
+          "x-ndf-positional": true
+        },
+        "--file": {
+          "type": "string",
+          "description": "show が返した description を直した本文のファイル"
+        },
+        "--since": {
+          "type": "integer",
+          "description": "show が返した last_journal_id。後に本文の編集があれば書かずに止まる"
+        }
+      },
+      "required": [
+        "subcommand",
+        "number",
+        "--file",
+        "--since"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "list",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "closed",
+            "all"
+          ],
+          "default": "open",
+          "description": "開閉での絞り込み"
+        },
+        "--parent": {
+          "type": "string",
+          "description": "この番号を親に持つチケットだけにする"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "note",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "number": {
+          "type": "string",
+          "description": "チケットの番号（123・redmine#123・チケットの URL）",
+          "x-ndf-positional": true
+        },
+        "--kind": {
+          "type": "string",
+          "enum": [
+            "retro",
+            "origin"
+          ],
+          "description": "注記の種類（retro は振り返り、origin は起票の由来）"
+        },
+        "--key": {
+          "type": "string",
+          "description": "由来のキー（同じ種類とキーの注記は 1 件になる）"
+        },
+        "--file": {
+          "type": "string",
+          "description": "注記の本文のファイル"
+        },
+        "--draft": {
+          "type": "string",
+          "description": "前に止まった書き込みの下書きの識別子（内容と由来のキーを下書きから読む）"
+        },
+        "--resend": {
+          "type": "boolean",
+          "description": "結果の分からない送信で止まった 1 件を、Redmine で確かめた後に送り直す"
+        }
+      },
+      "required": [
+        "subcommand",
+        "number"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "parent",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "number": {
+          "type": "string",
+          "description": "子のチケットの番号（123・redmine#123・チケットの URL）",
+          "x-ndf-positional": true
+        },
+        "parent": {
+          "type": "string",
+          "description": "親のチケットの番号（123・redmine#123・チケットの URL）",
+          "x-ndf-positional": true
+        },
+        "--none": {
+          "type": "boolean",
+          "description": "親チケットを外す"
+        }
+      },
+      "required": [
+        "subcommand",
+        "number"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "search",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "words": {
+          "type": "string",
+          "description": "検索する語",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "subcommand",
+        "words"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "show",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "number": {
+          "type": "string",
+          "description": "チケットの番号（123・redmine#123・チケットの URL）",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "subcommand",
+        "number"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "status",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "number": {
+          "type": "string",
+          "description": "チケットの番号（123・redmine#123・チケットの URL）",
+          "x-ndf-positional": true
+        },
+        "to": {
+          "type": "string",
+          "enum": [
+            "done",
+            "rejected",
+            "reopen"
+          ],
+          "description": "変える先（設定の issues.redmine.statuses の名前）",
+          "x-ndf-positional": true
+        },
+        "--key": {
+          "type": "string",
+          "description": "理由の注記の由来のキー（判定した PR の番号など）"
+        },
+        "--note-file": {
+          "type": "string",
+          "description": "状態の変更と一緒に付ける理由の注記のファイル"
+        },
+        "--field": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "足す Redmine の項目（繰り返せる。例: priority_id=3。custom_fields は [{\"id\": 1, \"value\": \"x\"}] の JSON）"
+        },
+        "--draft": {
+          "type": "string",
+          "description": "前に止まった書き込みの下書きの識別子（内容と由来のキーを下書きから読む）"
+        },
+        "--resend": {
+          "type": "boolean",
+          "description": "結果の分からない送信で止まった 1 件を、Redmine で確かめた後に送り直す"
+        }
+      },
+      "required": [
+        "subcommand",
+        "number",
+        "to"
+      ]
+    }
+  ]
+}

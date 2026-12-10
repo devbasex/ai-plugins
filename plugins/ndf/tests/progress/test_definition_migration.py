@@ -53,7 +53,7 @@ def _env(repo: Path, failing: set[str]) -> run.Env:
         launch=lambda st_, tid, cwd: None,
         invoker=invoker,
         prepare=lambda r, work_dir, cwd: None,
-        records=lambda cwd: lanes._NoRecords(),
+        records=lambda cwd: lambda _kind: lanes._NoRecords(),
         sleep=lambda _s: None,
     )
 

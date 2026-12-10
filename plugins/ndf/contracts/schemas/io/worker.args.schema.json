@@ -56,6 +56,18 @@
         "--cwd": {
           "type": "string",
           "default": "."
+        },
+        "--ticket": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          }
+        },
+        "--title": {
+          "type": "string"
+        },
+        "--body-file": {
+          "type": "string"
         }
       },
       "required": [

@@ -177,7 +177,7 @@ def prepare(run: StageRun, work_dir: Path, cwd: Path) -> Optional[Lineup]:
     mode = units_criteria.mode_of(run)
     if sprint.required or seen.unit_files:
         docs = units_criteria.requirements(g, remote, issues, root) if needs_requirements(mode) else None
-        counted = units_criteria.doc_counts(docs) if docs is not None else (lambda ns: units_criteria.count_sprint_criteria(g, remote, ns))
+        counted = units_criteria.doc_counts(docs) if docs is not None else units_criteria.body_counts(g, remote, root)
         units, source, checked, bodies = _units_from_files(g, root, sprint, issues, seen.plans, counted)
         if docs is not None:
             units = units_criteria.checked_digests(seen.plans, units, issues, docs)

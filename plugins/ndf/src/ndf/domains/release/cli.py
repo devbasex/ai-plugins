@@ -48,9 +48,11 @@ from ndf.adapters import ci, github_merge
 from ndf.adapters.github import GitHub
 from ndf.contracts import result, worker_kinds
 from ndf.core import branch_strategy, json_pointer, merge_approval, places, release_approval, release_config, requirements_history
+from ndf.core.acceptance_port import with_overwrites
 from ndf.core.production_merge import PROJECT_FILE
 from ndf.core.requirements_decide import RequirementsError
 from ndf.domains.release import (
+    acceptance_ensure,
     acceptance_record,
     acceptance_record_decide,
     approval_decide,
@@ -85,8 +87,7 @@ from ndf.domains.release import (
 from ndf.domains.release import dispatch_decide as dd
 from ndf.progress import release_local
 from ndf.domains.release import ndf_settings as decl_mod
-from ndf.domains.release import plugins as plugins_mod
-from ndf.domains.release import version_store as store_mod
+from ndf.domains.release import plugins as plugins_mod, version_store as store_mod
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(__name__)
@@ -467,6 +468,7 @@ def cmd_merge(args: argparse.Namespace) -> dict:
         output=written,
         run=_run_of_env(),
         default_branch=pair.default_branch,
+        source=acceptance_ensure.issue_source_of(_main_dir(args), hub),
     )
     done = lander.land(args.pr)
     route = route_decide.route_of(strategy)
@@ -525,8 +527,8 @@ def _record_args(args: argparse.Namespace, strategy: branch_strategy.Strategy) -
     return record_unversioned.Unversioned(args.version, environments, tuple(args.target), frozenset(args.observed), args.production_sha, "")
 
 
-def _hands(args: argparse.Namespace) -> record_unversioned.Hands:
-    return record_unversioned.Hands(git_mod.Git(Path(args.root)))
+def _hands(args: argparse.Namespace, hub: GitHub) -> record_unversioned.Hands:
+    return record_unversioned.Hands(git_mod.Git(Path(args.root)), acceptance_ensure.issue_source_of(_main_dir(args), hub))
 
 
 def _unversioned_result(args: argparse.Namespace, strategy: branch_strategy.Strategy, given: record_unversioned.Unversioned) -> dict:
@@ -535,7 +537,7 @@ def _unversioned_result(args: argparse.Namespace, strategy: branch_strategy.Stra
     given = given._replace(tip=f"refs/remotes/{remote}/{args.production}")
     try:
         got = record_unversioned.write_unversioned(
-            _hub(args, remote), _hands(args), args.pr, args.production, strategy.section["release"], given
+            hub := _hub(args, remote), _hands(args, hub), args.pr, args.production, strategy.section["release"], given
         )
     except record_unversioned.CommentLeft as exc:
         kind = "infra_wait" if exc.retry_after is not None else "unknown"
@@ -558,8 +560,10 @@ def _unversioned_result(args: argparse.Namespace, strategy: branch_strategy.Stra
         for state, by in (("failed", got.failed), ("pending", got.pending))
         for e, why in by.items()
     ]
+    put_off = [got.deferred] if got.deferred is not None else []
+    rows = acceptance_ensure.with_deferred(rows, put_off)
     if got.recorded or got.kept:
-        detail = f"値 {given.version} のリリース記録を書いた（書いた届け先 {record_decide.listed_names(got.recorded)}・既にあった届け先 {record_decide.listed_names(got.kept)}）"
+        detail = f"値 {given.version} のリリース記録を書いた（書いた届け先 {record_decide.listed_names(got.recorded)}・既にあった届け先 {record_decide.listed_names(got.kept)}）{acceptance_ensure.deferred_note(put_off)}"
         return result.result(TOOL, result.OK, detail, rows, outputs=outputs)
     if got.failed:
         return result.stopped(
@@ -577,17 +581,20 @@ def cmd_record(args: argparse.Namespace) -> dict:
     strategy = _strategy(args)
     given = _record_args(args, strategy)
     if args.correct_targets:
+        hub = _hub(args)
         fix = (args.version, tuple(args.target), args.reason, args.production_sha)
-        url = record_unversioned.correct_targets(_hub(args), _hands(args), args.pr, args.production, strategy.section["release"], fix)
+        url = record_unversioned.correct_targets(hub, _hands(args, hub), args.pr, args.production, strategy.section["release"], fix)
         return result.result(TOOL, result.OK, f"値 {args.version} の対象の一覧を {', '.join(sorted(set(args.target)))} へ訂正した: {url}")
     if given is not None:
         return _unversioned_result(args, strategy, given)
     formats = names_decide.formats_of(strategy.section["release"])
-    made, written = record.write(_hub(args), args.pr, args.production, formats, args.production_sha)
+    source = acceptance_ensure.issue_source_of(_main_dir(args), hub := _hub(args))
+    made, written, put_off = record.write(hub, args.pr, args.production, source, formats, args.production_sha)
     count = sum(1 for w in written if w.result == record.WRITTEN)
     outputs = {"product_version": made.version, "included": list(made.included)}
     detail = f"v{made.version} のリリース記録を {count} 件書いた（含めた PR {len(written)} 本。既にあった {len(written) - count} 本）"
-    return result.result(TOOL, result.OK, detail, [w.item() for w in written], outputs=outputs)
+    items = acceptance_ensure.with_deferred([w.item() for w in written], put_off)
+    return result.result(TOOL, result.OK, detail + acceptance_ensure.deferred_note(put_off), items, outputs=outputs)
 
 
 def _release_reader(args: argparse.Namespace, repo: str) -> acceptance_record.ReadDocs:
@@ -608,7 +615,9 @@ def _release_reader(args: argparse.Namespace, repo: str) -> acceptance_record.Re
 def cmd_record_acceptance(args: argparse.Namespace) -> dict:
     given = acceptance_record.given_of(args)
     hub = _hub(args)
-    state, made, url = acceptance_record.record_acceptance(hub, given, record.require_trusted_writer, _release_reader(args, hub.repo))
+    source = acceptance_ensure.issue_source_of(_main_dir(args), hub)
+    reader = _release_reader(args, hub.repo)
+    state, made, url = acceptance_record.record_acceptance(hub, given, record.require_trusted_writer, source, reader)
     issues = acceptance_record_decide.map_issues(made)
     items: list[dict[str, Any]] = [{"kind": "pull", "number": given.pr, "result": state}]
     if url:
@@ -686,7 +695,8 @@ def cmd_records(args: argparse.Namespace) -> dict:
     if args.merged_commit:
         raise record.RecordError("--merged-commit は --pr-body-only と一緒に渡す")
     if reads_release:
-        outputs = record_read.read_release(_hub(args), args.pr, select, args.bodies, args.issues)
+        ensure = acceptance_ensure.ensure_of(_main_dir(args), hub := _hub(args))
+        outputs = record_read.read_release(hub, args.pr, select, args.bodies, args.issues, ensure)
         version = outputs["release"]["version"] if outputs["release"] else "無し"
         checks = len(outputs["verifications"])
         detail = f"#{args.pr} の今回のリリースのリリース記録（値 {version}）とリリース後テストの記録 {checks} 件を読んだ"
@@ -975,6 +985,8 @@ def _stopped_of(exc: Exception, command: Optional[str] = None) -> dict:
         return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)
     if isinstance(exc, assemble.TooLong):
         return result.stopped(TOOL, "limit", str(exc), items=exc.items, outputs={"excess": exc.excess})
+    if isinstance(exc, acceptance_record_decide.AcceptanceError):
+        return result.stopped(TOOL, "precondition", str(exc), next=exc.command)
     kind = next(k for t, k in _ERRORS if isinstance(exc, t))
     return result.stopped(TOOL, kind, str(exc))
 
@@ -985,4 +997,4 @@ def main(argv: list[str]) -> int:
         out = HANDLERS[args.command](args)
     except (github_mod.GitHubError, *(t for t, _k in _ERRORS)) as exc:
         out = _stopped_of(exc, args.command)
-    return result.emit(out)
+    return result.emit(with_overwrites(out))

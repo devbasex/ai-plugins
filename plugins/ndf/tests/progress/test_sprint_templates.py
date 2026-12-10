@@ -110,7 +110,7 @@ def _sprint(repo: Path, monkeypatch, gathered: str, defaults: dict = DEFAULTS, p
                 out = result.result("records", "ok", "承認ゲートを人へ問う", outputs={"mvv_gate": held})
                 return subprocess.CompletedProcess(argv, 0, json.dumps(out) + "\n", "")
             plans.append(json.loads(Path(argv[argv.index("next") + 1]).read_text(encoding="utf-8")))
-            out = result.result("plan", "ok", f"{r.step} を終えた", outputs={k: values[k] for k in r.outputs} or None)
+            out = result.result("plan", "ok", f"{r.step} を終えた", outputs={k: values[k] for k in r.outputs if k in values} or None)
             return subprocess.CompletedProcess(argv, 0, json.dumps(out) + "\n", "")
 
         return runner
@@ -122,7 +122,7 @@ def _sprint(repo: Path, monkeypatch, gathered: str, defaults: dict = DEFAULTS, p
         facts=lambda words, ctx, cwd: {w: True for w in words},
         launch=lambda st_, tid, cwd: None,
         invoker=invoker,
-        records=lambda cwd: Records(),
+        records=lambda cwd: lambda _kind: Records(),
         sleep=lambda s: None,
     )
     return SimpleNamespace(env=env, plans=plans, observe=sprint_fixture.observed(values))

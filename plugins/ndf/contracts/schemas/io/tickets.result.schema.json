@@ -1,0 +1,370 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "tickets.result.schema.json",
+  "title": "ndf tickets の結果 JSON",
+  "description": "ndf tickets が標準出力の最後の 1 行に出す結果 JSON。共通の欄は結果のコントラクト（result.schema.json）が持ち、ここは metrics と items の形だけを足す。metrics と items の要素は閉じていて、載せた項目のほかの項目を持つと通らない",
+  "allOf": [
+    {
+      "$ref": "../result.schema.json"
+    }
+  ],
+  "properties": {
+    "tool": {
+      "const": "tickets"
+    },
+    "metrics": {
+      "type": "object",
+      "description": "ndf tickets の計測値",
+      "additionalProperties": false,
+      "properties": {
+        "number": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "チケットの番号（show と書き込み。止まったときは対象か起票した番号で、決まっていなければ null）"
+        },
+        "subject": {
+          "type": "string",
+          "description": "題（show）"
+        },
+        "description": {
+          "type": "string",
+          "description": "人が書いた本文。NDF のまとまりの位置に目印の行 <!-- ndf-block --> を置く（show）"
+        },
+        "is_closed": {
+          "type": "boolean",
+          "description": "閉じているか（show）"
+        },
+        "status_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "状態の ID（show）"
+        },
+        "status_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "状態の名前（show）"
+        },
+        "tracker_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "トラッカーの ID（show）"
+        },
+        "tracker_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "トラッカーの名前（show）"
+        },
+        "priority_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "優先度の ID（show）"
+        },
+        "priority_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "優先度の名前（show）"
+        },
+        "fixed_version_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "対象バージョンの ID（show）"
+        },
+        "fixed_version_name": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "対象バージョンの名前（show）"
+        },
+        "parent": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "description": "親チケットの番号（show）"
+        },
+        "sections": {
+          "type": "string",
+          "description": "本文の NDF のまとまりの中身（## 進行 など。無ければ空。show）"
+        },
+        "created_on": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "作成の時刻（show）"
+        },
+        "updated_on": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "更新の時刻（show）"
+        },
+        "closed_on": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "完了の時刻（show）"
+        },
+        "last_journal_id": {
+          "type": "integer",
+          "description": "最後の履歴の番号。edit の --since に渡す（show）"
+        },
+        "read_at": {
+          "type": "string",
+          "description": "Redmine から読んだ時刻。キーを持たないプロセスではコピーを置いたときの時刻（show）"
+        },
+        "tickets": {
+          "type": "integer",
+          "description": "返したチケットの数（search・list）"
+        },
+        "complete": {
+          "type": "boolean",
+          "description": "検索の結果を読み切ったか（search）"
+        },
+        "sent": {
+          "type": "boolean",
+          "description": "Redmine へ送ったか（create・note・edit・status・parent）"
+        },
+        "skipped": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "送らなかった理由。applied・found は反映済み、same は今の値と同じ、already_closed・already_open は状態がそのまま（create・note・edit・status・parent）"
+        },
+        "closed": {
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "description": "書いた後に閉じているか。読み直していなければ null（create・note・edit・status・parent）"
+        },
+        "ident": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "書き込みの識別子（create・note・status）"
+        },
+        "overwritten": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "description": "読んでから書くまでの間の、上書きした人の編集の履歴。確かめられなければ null（edit）",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "journal_id": {
+                "type": "integer",
+                "description": "履歴の番号"
+              },
+              "user_id": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "description": "利用者の ID"
+              },
+              "created_on": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "編集の時刻"
+              }
+            }
+          }
+        },
+        "error": {
+          "type": "string",
+          "description": "停止理由の種類（例: no_key・not_found・rejected・unknown・conflict・field・config）"
+        },
+        "errors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Redmine が入力を拒否した理由の文（422）"
+        },
+        "fields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "断った項目か、反映を確かめられなかった項目の名前"
+        },
+        "draft": {
+          "type": "string",
+          "description": "残した下書きの識別子。--draft に渡すと続きから書ける"
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "description": "注記（show）かチケット（search・list）の並び",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "number": {
+            "type": "integer",
+            "description": "チケットの番号（search・list）"
+          },
+          "subject": {
+            "type": "string",
+            "description": "題（list）"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "人が書いた本文（list）か、当たった本文（search）"
+          },
+          "is_closed": {
+            "type": "boolean",
+            "description": "閉じているか（list）"
+          },
+          "status_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "状態の ID（list）"
+          },
+          "status_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "状態の名前（list）"
+          },
+          "tracker_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "トラッカーの ID（list）"
+          },
+          "tracker_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "トラッカーの名前（list）"
+          },
+          "priority_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "優先度の ID（list）"
+          },
+          "priority_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "優先度の名前（list）"
+          },
+          "fixed_version_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "対象バージョンの ID（list）"
+          },
+          "fixed_version_name": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "対象バージョンの名前（list）"
+          },
+          "parent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "親チケットの番号（list）"
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "検索の結果の題（search）"
+          },
+          "closed": {
+            "type": "boolean",
+            "description": "閉じているか（search）"
+          },
+          "id": {
+            "type": "integer",
+            "description": "履歴の番号（show）"
+          },
+          "user_id": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "注記を書いた利用者の ID（show）"
+          },
+          "created_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "注記（show）かチケット（list）の作成の時刻"
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "NDF のまとまりの種類（retro・origin・close など）。人の注記は null（show）"
+          },
+          "text": {
+            "type": "string",
+            "description": "注記の本文。NDF のまとまりだけの注記は中身（show）"
+          },
+          "updated_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "更新の時刻（list）"
+          },
+          "closed_on": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "完了の時刻（list）"
+          }
+        }
+      }
+    }
+  }
+}
