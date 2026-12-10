@@ -22,6 +22,8 @@ from ndf.progress import design_record, units_criteria, units_invoke
 from . import _plan_helpers as H
 
 LIMITS = ud.Limits(target=400, max=1000)
+# 旧版の render が「並列と直列」の表に実際に書いた 3 列目の見出し。実装の定数から作らず、旧版の出力のまま固定する
+PREVIOUS_PARALLEL_HEAD = "並列に流れる単位（依存が無く、触るファイルが重ならない）"
 
 
 def _task(tid: str, *, lines: int = 10, files=(), after=(), criteria=(), **extra):
@@ -329,7 +331,7 @@ def test_check_docs_passes_a_table_with_the_parallel_heading_of_the_previous_ver
     tree = uf.Tree(tmp_path)
     views = uf.check(tree, [7], [], LIMITS, {7: 0}, False).judgement.views
     rendered = uf.render_tables(_plan(1), views)
-    _put(tmp_path, "7/plan.md", rendered.replace(f"| {uf._PARALLEL_HEAD[2]} |", f"| {uf._LEGACY_PARALLEL_HEADS[0]} |"))
+    _put(tmp_path, "7/plan.md", rendered.replace(f"| {uf._PARALLEL_HEAD[2]} |", f"| {PREVIOUS_PARALLEL_HEAD} |"))
 
     assert uf.check(tree, [7], [], LIMITS, {7: 0}, True).stale_tables == ()
 
@@ -338,7 +340,7 @@ def test_check_docs_passes_a_rendered_plan_that_quotes_the_previous_parallel_hea
     _units(tmp_path, "7")
     tree = uf.Tree(tmp_path)
     views = uf.check(tree, [7], [], LIMITS, {7: 0}, False).judgement.views
-    quote = "```\n| " + " | ".join((*uf._PARALLEL_HEAD[:2], uf._LEGACY_PARALLEL_HEADS[0], uf._PARALLEL_HEAD[3])) + " |\n```\n"
+    quote = "```\n| " + " | ".join((*uf._PARALLEL_HEAD[:2], PREVIOUS_PARALLEL_HEAD, uf._PARALLEL_HEAD[3])) + " |\n```\n"
     _put(tmp_path, "7/plan.md", uf.render_tables(_plan(1) + quote, views))
 
     assert uf.check(tree, [7], [], LIMITS, {7: 0}, True).stale_tables == ()

@@ -756,7 +756,7 @@ def _closures(views: Sequence[ud.View]) -> dict[tuple[str, str], set[tuple[str, 
 
 
 def _parallel_rows(mine: Sequence[ud.View], views: Sequence[ud.View]) -> list[list[str]]:
-    """実行順ごとの 1 行。並列に流れる単位は、どちらからも依存で届かず、触る範囲（`queue_decide.shared_hits`）が重ならない単位である。
+    """実行順ごとの 1 行。並列に進められるユニットは、どちらからも依存で届かず、触る範囲（`queue_decide.shared_hits`）が重ならないユニットである。
 
     計画を省いた課題の単位（`units_decide.single`。パスが空）は触るファイルが分からず直列に流すので、並列の相手にしない。
     """
