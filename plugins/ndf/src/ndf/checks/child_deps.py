@@ -17,7 +17,7 @@ docs/specifications/ndf-rebuild.md の決定 97（先に要るものを import �
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
@@ -138,13 +138,18 @@ def closure(child: str, children: Children) -> frozenset[str]:
     return frozenset(done - {child})
 
 
-def _reach(child: str, children: Children) -> frozenset[str]:
+def _every_closure(children: Children) -> dict[str, frozenset[str]]:
+    """子の記号 → 閉包。どの検査も読まない子の輪も止めるように、表のすべての子をたどる。輪があれば `CheckError`。"""
+    return {name: closure(name, children) for name in children.rows}
+
+
+def _reach(child: str, closures: Mapping[str, frozenset[str]]) -> frozenset[str]:
     """子のモジュールが読んでよい子: 自分・追補・それぞれの閉包。"""
-    names = [n for n in (child, child + ADDENDUM_MARK) if n in children.rows]
-    return frozenset(names).union(*(closure(n, children) for n in names))
+    names = [n for n in (child, child + ADDENDUM_MARK) if n in closures]
+    return frozenset(names).union(*(closures[n] for n in names))
 
 
-def import_findings(scope: Scope, children: Children) -> list[Finding]:
+def import_findings(scope: Scope, children: Children, closures: Mapping[str, frozenset[str]]) -> list[Finding]:
     """オーナーの無いモジュールと、IG1（閉包の外の子のモジュールを読む import）。"""
     by_module = scope.modules()
     known = set(by_module)
@@ -158,7 +163,7 @@ def import_findings(scope: Scope, children: Children) -> list[Finding]:
                     Finding(RULE, src.rel, 1, f"オーナーの子が children.json に無いモジュール: {module}。表を直す設計 PR を先に通す")
                 )
             continue
-        allowed = reach.setdefault(mine, _reach(mine, children))
+        allowed = reach.setdefault(mine, _reach(mine, closures))
         found += [
             Finding(RULE, src.rel, line, f"{mine} の先に要るものに無い {theirs} の {target} を読む（IG1）")
             for line, target, theirs in _owned_targets(src, module, known, children)
@@ -178,9 +183,9 @@ def _at(children: Children, name: str, detail: str) -> Finding:
     return Finding(RULE, children.rel, children.lines[name], detail)
 
 
-def plan_findings(children: Children, max_per_slot: int) -> list[Finding]:
+def plan_findings(children: Children, closures: Mapping[str, frozenset[str]], max_per_slot: int) -> list[Finding]:
     """IG2（順番とレーン）と、同じ表へ並行で書く子。指摘は 順番 → スロット → 表 の順に並べる。"""
-    return _order_findings(children) + _slot_findings(children, max_per_slot) + _table_findings(children)
+    return _order_findings(children) + _slot_findings(children, max_per_slot) + _table_findings(children, closures)
 
 
 def _order_findings(children: Children) -> list[Finding]:
@@ -213,13 +218,13 @@ def _slot_findings(children: Children, max_per_slot: int) -> list[Finding]:
     return found
 
 
-def _table_findings(children: Children) -> list[Finding]:
+def _table_findings(children: Children, closures: Mapping[str, frozenset[str]]) -> list[Finding]:
     """同じ表へ書く閉じていない子どうしで、どちらも他方の閉包に入らない組。"""
     found = []
     for table, writers in sorted(children.tables.items()):
         live = [w for w in writers if not children.rows[w].closed]
         for a, b in combinations(live, 2):
-            if a not in closure(b, children) and b not in closure(a, children):
+            if a not in closures[b] and b not in closures[a]:
                 detail = f"表 {table} へ {a} と {b} が並行で書く。先に要るもので順序を付け、後の子が衝突を解く"
                 found.append(_at(children, b, detail))
     return found
@@ -227,7 +232,8 @@ def _table_findings(children: Children) -> list[Finding]:
 
 def check(scope: Scope, children: Children, max_per_slot: int) -> list[Finding]:
     """見る範囲（検査が作った構文木の集まり）に、オーナー・IG1・IG2・表の書き手を当てる。"""
-    return import_findings(scope, children) + plan_findings(children, max_per_slot)
+    closures = _every_closure(children)
+    return import_findings(scope, children, closures) + plan_findings(children, closures, max_per_slot)
 
 
 def apply(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
