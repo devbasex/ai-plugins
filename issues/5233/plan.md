@@ -165,7 +165,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py`
 - **変更内容:** 設計書の決定 7 と詳細設計書の「直し方の決まりと、worker・修正担当への読む指示」のとおり。決まりの本文は README の 1 か所だけに置き、`worker.md` と `review-criteria.json` には読む指示だけを置く
 - **満たす受け入れ条件:** 5233:9
-- **進め方:** 失敗するテスト（差分が `plugins/ndf/src/ndf/` の下を含み README があるときだけ `copy_dup_applies` が真で、`_fix_prompt` に項目が入る。利用先のファイルだけの差分と README の無い作業ツリーでは入らない。項目の文面は照合しない）→ 実装 → 整理
+- **進め方:** 失敗するテスト（差分が `plugins/ndf/src/ndf/` の下を含み README があるときだけ `copy_dup_applies` が真で、`_fix_prompt` に項目が入る。利用先のファイルだけの差分と README の無い作業ツリーでは入らない。README が作業ツリーの外を指すシンボリックリンクのとき、README の状態を権限のため取れないときは、例外を出さずに項目を足さない。項目の文面は照合しない）→ 実装 → 整理
 
 ## レビューの単位
 

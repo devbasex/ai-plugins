@@ -62,7 +62,7 @@ plugins/ndf/
 | `src/ndf/checks/README.md` | 変更 | copy-dup の指摘の直し方と、子の表の変更の条件の正本 | 無し | 文書 | 「コピーで生まれた重複の規則」・「子の表の規則」（変更） |
 | `contracts/data/review-criteria.json` | 変更 | 修正担当に README を読ませる項目を持つ | 無し | 設定 | `document.copy_dup`（新設） |
 | `src/ndf/domains/crossreview/criteria_decide.py` | 変更 | 項目の文と、項目を足す条件を返す | `review-criteria.json` | モジュール | `copy_dup_readme`・`copy_dup_applies`・`fixer_copy_dup`（新設） |
-| `src/ndf/domains/crossreview/drive.py` | 変更 | 差分と作業ツリーから、項目を足すかを決める | `criteria_decide` | モジュール | `_Run.copy_dup`（新設）・`_prepare_round`（変更） |
+| `src/ndf/domains/crossreview/drive.py` | 変更 | 差分と作業ツリーから、項目を足すかを決める | `criteria_decide` | モジュール | `_Run.copy_dup`・`_copy_dup_readme_present`（新設）・`_prepare_round`（変更） |
 | `src/ndf/domains/crossreview/fixer.py` | 変更 | 条件に合うときだけ指示へ項目を足す | `criteria_decide` | モジュール | `FixRun.copy_dup`（新設）・`_fix_prompt`（変更） |
 | `agents/worker.md` | 変更 | worker に README を読む指示を渡す | 無し | 文書 | 「守る規則」（変更） |
 | `tests/test_safe_read.py` | 新設 | `safe_read` の 2 つの関数を縛る | `ndf.safe_read` | テスト | — |
@@ -379,17 +379,22 @@ plugins/ndf/
 | `fixer_copy_dup` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `fixer_copy_dup() -> str` | 修正担当への指示に足す、README を読む項目の文を表から返す |
 | `_Run.copy_dup` | `src/ndf/domains/crossreview/drive.py` | 新設 | `copy_dup: bool = False` | 項目を足すかどうかを、1 回の起動の値として持つ |
 | `_prepare_round` | `src/ndf/domains/crossreview/drive.py` | 変更 | 変えない | `requirements_copy` の隣で `copy_dup` を決める |
+| `_copy_dup_readme_present` | `src/ndf/domains/crossreview/drive.py` | 新設 | `_copy_dup_readme_present(root: Path) -> bool` | 作業ツリーの根 `root` の下の `copy_dup_readme()` が、リンクを解決した後も作業ツリーの中にある通常のファイルかを返す。確かめられなければ偽 |
 | `FixRun.copy_dup` | `src/ndf/domains/crossreview/fixer.py` | 新設 | `copy_dup: bool` | `_Run` の値を修正担当の側から読む |
 | `_fix_prompt` | `src/ndf/domains/crossreview/fixer.py` | 変更 | 変えない | `copy_dup` が真なら、`requirements_copy` の項目の隣に `fixer_copy_dup()` の文を足す |
 
 - `_prepare_round`
-  - 副作用: 作業ツリーに `copy_dup_readme()` のファイルがあるかを確かめる（読むだけ）
+  - 副作用: `_copy_dup_readme_present` で、作業ツリーに `copy_dup_readme()` のファイルがあるかを確かめる（状態を見るだけで、中身は読まない）
+- `_copy_dup_readme_present`
+  - 手順: `root` と `root / copy_dup_readme()` の両方を `Path.resolve(strict=True)` で解決し、解決した README のパスが解決した `root` の下にあること（`is_relative_to`）と、`os.stat` の結果が通常のファイルであることを確かめる。`Path.is_file()` だけでは判定しない。作業ツリーの外を指すシンボリックリンクも真になり、決定 7 の「作業ツリーの外から参照させる経路は作らない」に反するためである
+  - 事後条件: 例外を送出しない。`OSError`（無い・権限が無い・リンクの輪など）はすべて捕まえて偽を返す。Python 3.11 の `Path.is_file()` は権限の失敗（`PermissionError`）を偽にせず送出するので、この関数が明示的に捕まえる
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_prepare_round` | README の有無を確かめられない | 権限など | `Path.is_file` | 無いものとして項目を足さない（`is_file` は `OSError` を偽にする） | 無し | 次のラウンドで確かめ直す |
+| `_copy_dup_readme_present` | README の有無を確かめられない | 権限が無い・リンクの輪など | `Path.resolve(strict=True)`・`os.stat` | `OSError` を明示的に捕まえ、無いものとして偽を返す。`_prepare_round` は読む指示を足さずにラウンドを続ける | 無し | 次のラウンドで確かめ直す |
+| `_copy_dup_readme_present` | README が作業ツリーの外を指す | README のパスか途中のディレクトリが、作業ツリーの外を指すシンボリックリンク | 解決したパスの `is_relative_to` | 無いものとして偽を返し、読む指示を足さない | 無し | 無し |
 | `copy_dup_readme`・`fixer_copy_dup` | 表に項目が無い | `review-criteria.json` の書き間違い | 表の読み取り | 止める（今の `requirements_copy` と同じく `KeyError`） | cross-review が起動の誤りで止まる | 表を直して再実行する |
 
 ### 内部のデータと定数
@@ -418,3 +423,4 @@ plugins/ndf/
 | --- | --- | --- |
 | `copy_dup_applies` | `plugins/ndf/src/ndf/` の下のファイルを含み、README があれば真 | `plugins/ndf/src/ndf/` の外のファイル（NDF を導入した利用先のリポジトリのファイルなど）だけの差分なら偽。README が無ければ偽 |
 | `_fix_prompt` | `copy_dup` が真なら、指示に `fixer_copy_dup()` の文が入る | 偽なら入らない |
+| `_copy_dup_readme_present` | 作業ツリーの中の通常のファイルで真 | 作業ツリーの外のファイルを指すシンボリックリンクで偽。`os.stat` を差し替えて `PermissionError` を送出させても、例外を送出せず偽 |
