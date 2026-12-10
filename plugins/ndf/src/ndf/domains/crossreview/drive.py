@@ -176,6 +176,8 @@ class _Run:
     remote: str = ""
     synced_head: str = ""
     pushed: set[str] = field(default_factory=set)
+    # 同期の前に PR を読んだ起動が決めた、PR の head の読み直しの期限（#4754）
+    catch_up_until: Optional[float] = None
     # この起動でラウンドを数える区分（判定待ちを再開したときは記録された区分。最初に決めたら変えない）
     pool: Optional[str] = None
     # PR が足した根拠の記述の確かめ（`changes.CitationRun`）
@@ -293,10 +295,11 @@ def _snapshot(cfg: RunConfig, based: reviewed_pr.Based) -> mvv.Snapshot:
         raise DriveStopped("precondition", str(exc)) from exc
 
 
-def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_decide.Cleaner) -> _Run:
+def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_decide.Cleaner, clock: Callable[[], float]) -> _Run:
     worktree.registration(cfg.worktree)
     g = git.Git(cfg.worktree)
-    based = reviewed_pr.synced_base(cfg, g, reader_for)
+    before = reviewed_pr.BeforeSync(cfg, clock)
+    based = reviewed_pr.synced_base(cfg, g, reader_for, before)
     synced = based.synced
     if synced.conflicts:
         raise DriveStopped("precondition", worktree.conflict_detail(synced))
@@ -330,6 +333,7 @@ def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_
         sent=synced.remote,
         remote=based.remote,
         synced_head=synced.remote,
+        catch_up_until=before.until,
         clean=clean,
         seats=list(cfg.reviewers),
         filled=list(cfg.prefilled),
@@ -820,22 +824,23 @@ def drive(
     reader_for: Optional[carry.ReaderFor] = None,
     clean: report_decide.Cleaner = run_log.redact,
     ci_for: Optional[Callable[[], Optional[round_ci.CiPort]]] = None,
+    timer: reviewed_pr.Timer = reviewed_pr.Timer(),
 ) -> Outcome:
     """ラウンドを上限まで回し、要約を書いて返す。始められなければ `DriveStopped`・`worktree.WorktreeUnregistered`。
     `reader_for` は PR のコメントを読む口を作る（省けば読まない）。引き継ぎの確かめに要るもの（スレッドと PR コメント）は
     いつも読み、PR のマージ先は `--base` がコミットのときだけスレッドと同じ応答から読み、相手役へ渡す参考資料の残り（レビューコメントとレビュー本文）は相手役を初めて起動する直前に 1 回だけ読む（前回の結果を返すときと、判定待ちの結果だけで終わるときは読まない。PR 3944 の r2-10・#4363）。
     `clean` は、結果と MVV の記録に残す自由記述を伏せる処理（省けば秘密だけを伏せる）。`ci_for` は CI を読む口を作る（省けば
-    CI を読まない。#4850 の決定 7）。"""
+    CI を読まない。#4850 の決定 7）。`timer` は PR の head の反映を待つ読み直し（`reviewed_pr.catch_up`）の待ちと時計。"""
     cfg = settings.outside_checkout(cfg)
     try:
         cfg.state_dir.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         # 既存の通常ファイル・書き込めない場所を渡されても、トレースバックでなく前提の欠けとして返す（PR 3944 の r13-1）
         raise DriveStopped("precondition", f"状態の保存先 {cfg.state_dir} を作れない: {exc}") from exc
-    run = _start(cfg, reader_for, clean)
+    run = _start(cfg, reader_for, clean, timer.clock)
     run.ci_for = ci_for
     try:
-        return _drive_rounds(run, launch, reader_for)
+        return _drive_rounds(run, launch, reader_for, timer)
     finally:
         # 止まったときも資料を消す。消せなくても結果は変えない（次の実行は新しいディレクトリを作る。#3955）
         if run.input_dir is not None:
@@ -848,22 +853,22 @@ def _note_lost_progress(run: _Run, prior: carry.Prior) -> None:
         run.warnings.append(NO_STATE_WITH_RECORD)
 
 
-def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.ReaderFor]) -> Outcome:
+def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.ReaderFor], timer: reviewed_pr.Timer) -> Outcome:
     cfg = run.cfg
     prs = carry.reader(cfg, reader_for, run.warnings)
     run.target_repo = prs.repo() if prs is not None else None
-    prior = carry.read_prior(prs, run.warnings)
-    _note_lost_progress(run, prior)
-    run.read_pr = reviewed_pr.seen(run, prior.pr)
-    run.local_ok = drive_tests.local_ok(prs, run.warnings)
     # 保存済みのラウンドがどのリポジトリの PR のものか確かめられないので、後で読んだ PR へ結び直さない（#3780）
     if store.repo_of(run.data) is None and store.list_of(run.data, store.ROUNDS):
         raise DriveStopped("precondition", store.target_unknown(cfg.state_dir))
+    prior = reviewed_pr.read_checked(run, prs, timer)
+    run.read_pr = reviewed_pr.seen(run, prior.pr)
     reason = reviewed_pr.why_unread(run, prior.pr)
     if reason is not None:
-        # 読めなかった原因は注意にある。結果へ載る文なので秘密を伏せる
-        detail = [f"レビューを始める前に止めた。読んだ PR を確かめられない: {reason}。直したら同じコマンドを打ち直す", *run.warnings]
-        raise DriveStopped("precondition", "\n".join(str(line) for line in run_log.redact(detail)))
+        raise reviewed_pr.unread_stop(run, reason)
+    # 止まる起動では PR と作者の権限を照会しない（読み直しの期限に達した起動に要求を足さない）
+    run.local_ok = drive_tests.local_ok(prs, run.warnings)
+    prior = prior._replace(comments=carry.read_comments(prs, run.warnings))
+    _note_lost_progress(run, prior)
     if store.repo_of(run.data) is None and run.read_pr is not None:
         # 公開と起票先の確認に使う。head を確かめて読んだ PR のリポジトリだけを書く（#3780）
         run.data[store.REPO_KEY] = run.read_pr.ident.partition("#")[0]

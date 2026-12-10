@@ -1,0 +1,9 @@
+{
+  "summary": "cross-review がレビューの前に読んだ PR の head が手元の先頭の祖先（GitHub がまだ反映していない）のときの読み直し。最初の読み込みの後、attempts 回まで interval 秒ずつ空けて読み直し、最初の読み込みからの実経過は budget 秒を超えない（#4754）",
+  "attempts": 6,
+  "interval": 10,
+  "budget": 120,
+  "read_by": [
+    "ndf.domains.crossreview.reviewed_pr"
+  ]
+}

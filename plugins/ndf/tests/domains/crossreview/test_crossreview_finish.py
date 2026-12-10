@@ -415,11 +415,14 @@ def test_an_unconfirmed_pull_request_stops_before_the_reviewers(
 ) -> None:
     """確認を求める起動は、PR を読めないか head が違えば、相手役を起動せずに理由を返す。"""
     monkeypatch.setattr(carry, "reader", lambda cfg, reader_for, warnings: None)
-    monkeypatch.setattr(carry, "read_prior", lambda prs, warnings: carry.Prior(pr=pr))
+    monkeypatch.setattr(carry, "read_threads", lambda prs, warnings, window: carry.Prior(pr=pr))
     cfg = SimpleNamespace(check_pr=True, branch="feat/x")
-    run = SimpleNamespace(cfg=cfg, data={}, synced_head="h0", sent="h0", read_pr=None, warnings=[])
+    g = SimpleNamespace()
+    run = SimpleNamespace(cfg=cfg, g=g, data={}, synced_head="h0", sent="h0", read_pr=None, warnings=[], catch_up_until=None)
+    monkeypatch.setattr(reviewed_pr, "behind", lambda run, pr, until: False)
+    timer = reviewed_pr.Timer(lambda s: pytest.fail("待った"))
     with pytest.raises(drive.DriveStopped, match=reason) as stopped:
-        drive._drive_rounds(run, lambda spec: pytest.fail("相手役を起動した"), None)
+        drive._drive_rounds(run, lambda spec: pytest.fail("相手役を起動した"), None, timer)
     assert stopped.value.kind == "precondition"
     run.cfg.check_pr = False
     assert reviewed_pr.why_unread(run, pr) is not None  # 状態に対象のリポジトリが無いので、確認が要る
@@ -450,9 +453,8 @@ def test_the_pull_request_stays_identified_when_a_later_thread_page_fails() -> N
         return {"pullRequest": pull}
 
     port = threads.GitHubPort(SimpleNamespace(repo="o/r", repository=repository), None, 9, RuntimeError)
-    port.comments = lambda: []
     warnings: list[str] = []
-    prior = carry.read_prior(port, warnings)
+    prior = carry.read_threads(port, warnings)
     assert prior.pr == threads.ReadPr("o/r#9", "feat/x", "h0", "o/r") and prior.threads == []
     assert len(warnings) == 1 and "続きを読めない" in warnings[0]
 
