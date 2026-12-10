@@ -818,7 +818,7 @@ def _fix_required(
 
 
 def _basis_of(run: _Run) -> Callable[[str], scope_decide.Basis]:
-    """head から再利用の条件を作る関数（席の埋め合わせは設定のまま。`_reusable` と `_exhausted` で共有）。"""
+    """head から再利用の条件を作る関数（席の埋め合わせは設定のまま。`_reusable` と `_previous_result` で共有）。"""
     return lambda head: _basis(run, head, run.cfg.may_fill)
 
 
@@ -887,10 +887,8 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
     if carry.restate(run):
         _save(run)
     run.plan = _plan(run)
-    if (reviewed := _reviewed(run)) is not None:
-        return reviewed
-    if (spent := _exhausted(run)) is not None:
-        return spent
+    if (previous := _previous_result(run)) is not None:
+        return previous
     run.remarks = prior.comments
     run.unread_reviews = lambda: carry.read_reviews(prs, run.warnings)
     run.warnings += [seats.filled_warning(f, "起動の前") for f in cfg.prefilled]
@@ -900,22 +898,19 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
     return _rounds_from(run, launch)
 
 
-def _reviewed(run: _Run) -> Optional[Outcome]:
-    """head が変わっていなければ、前回の収束か責了の結果を返す（相手役の起動の分の費用をかけない。#3941）。"""
-    if run.plan.start is not rd.Start.REUSE:
-        return None
-    every, previous = store.list_of(run.data, store.ROUNDS), str(store.last_round(run.data)["verdict"])
-    run.process.append({"run": f"round {len(every)}", "result": f"head が変わっていないので前回の結果（{previous}）を返した"})
-    seats.reused_warnings(run)
-    return _summary(run, previous, every, reused=True)
-
-
-def _exhausted(run: _Run) -> Optional[Outcome]:
-    """上限で止まった区分の結果を返せるなら、相手役を起動せずに返す（`drive_reuse.exhausted`。#5108 の受け入れ条件 1・2）。"""
+def _previous_result(run: _Run) -> Optional[Outcome]:
+    """相手役を起動せずに前回の結果を返せるなら返す（返せなければ None）。head が変わっていなければ前回の収束か責了の結果を
+    返し（相手役の起動の分の費用をかけない。#3941）、上限で止まった区分の結果を返せるならそれを返す（`drive_reuse.exhausted`。
+    #5108 の受け入れ条件 1・2）。"""
+    if run.plan.start is rd.Start.REUSE:
+        every, previous = store.list_of(run.data, store.ROUNDS), str(store.last_round(run.data)["verdict"])
+        run.process.append({"run": f"round {len(every)}", "result": f"head が変わっていないので前回の結果（{previous}）を返した"})
+        seats.reused_warnings(run)
+        return _summary(run, previous, every, reused=True)
     spent = drive_reuse.exhausted(run, _run_pool(run), _pending_record(run), _basis_of(run))
-    if spent is None:
-        return None
-    return _summary(run, fin.MAX_ROUNDS, spent.rows, reused=True, spent=drive_reuse.restore_stop(run, spent))
+    if spent is not None:
+        return _summary(run, fin.MAX_ROUNDS, spent.rows, reused=True, spent=drive_reuse.restore_stop(run, spent))
+    return None
 
 
 def _plan(run: _Run) -> rd.RoundPlan:
