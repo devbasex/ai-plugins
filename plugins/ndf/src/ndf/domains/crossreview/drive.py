@@ -622,10 +622,11 @@ def _verdict(run: _Run, open_: Sequence[dict[str, Any]], handed: Sequence[fin.Ha
 
 def _round_record(run: _Run, slot: rd.Slot, prep: reviewing.Prepared) -> dict[str, Any]:
     """状態ファイルに残すラウンドの記録（ラウンドの種類と最後のラウンドかを含む）。判定と修正の結果は、決まってから呼び手が足す。"""
+    pool = _run_pool(run)
     record = {
         "round": slot.round,
         **slot.record(),
-        **({rd.POOL: _run_pool(run)} if _run_pool(run) else {}),
+        **({rd.POOL: pool} if pool else {}),
         "head": prep.head,
         scope_decide.PR_NUMBER: run.ref.current_pr,
         scope_decide.BASE: prep.base,
