@@ -16,6 +16,7 @@ import pytest
 from ndf import identity
 from ndf.contracts import named_cap
 from ndf.core import durable
+from ndf.core import durable_locks as locks
 from ndf.progress import command, lane, plan, store
 from ndf.progress.lane import launch, liveness, machine
 from ndf.progress.plan import run_decide
@@ -361,15 +362,15 @@ def test_the_admission_hands_every_live_lane_to_the_hub_whatever_its_wrapper_doe
 
 
 def _lock(record, busy=False):
-    """起動の排他（`machine.admit_lock`）の偽。オーナーがいる間（`busy` なら常に）入ろうとすると待たずに `LockBusy` を上げ、
+    """起動の排他（`durable_locks.admit_lock`）の偽。オーナーがいる間（`busy` なら常に）入ろうとすると待たずに `AdmitBusy` を上げ、
     入れたら出入りを `record` へ `lock-in`・`lock-out` として積む。"""
     held = False
 
     @contextlib.contextmanager
-    def admit_lock(_seconds, clock=None):
+    def admit_lock(_path, _seconds, clock=None):
         nonlocal held
         if busy or held:
-            raise machine.LockBusy("偽の錠にオーナーがいる")
+            raise locks.AdmitBusy("偽の錠にオーナーがいる")
         held = True
         record("lock-in")
         try:
@@ -402,7 +403,7 @@ def test_two_plans_admitting_at_once_count_inside_the_lock_and_do_not_pass_the_c
 
         return call
 
-    monkeypatch.setattr(machine, "admit_lock", _lock(record))
+    monkeypatch.setattr(locks, "admit_lock", _lock(record))
     for event, name in (("count", "count"), ("over_cap", "over_cap"), ("index", "index_plan")):
         monkeypatch.setattr(machine, name, recorded(event, getattr(machine, name)))
 
@@ -472,7 +473,7 @@ def test_a_busy_lock_makes_the_admission_wait_without_counting(monkeypatch, no_w
 
         return call
 
-    monkeypatch.setattr(machine, "admit_lock", _lock(lambda _event: None, busy=True))
+    monkeypatch.setattr(locks, "admit_lock", _lock(lambda _event: None, busy=True))
     for name in ("cap", "count", "over_cap", "index_plan"):
         monkeypatch.setattr(machine, name, counted(name))
     got = machine.admitted(machine.PlanLanes("plan:own"), "w-a", counted("listed", {}), counted("go", {"ok": True}), _place())
@@ -636,7 +637,7 @@ def test_status_reads_the_other_plans_once_for_all_wakeable_lanes(opened, monkey
 
 
 def test_status_names_the_lock_and_the_unreadable_list(opened, monkeypatch):
-    with machine.admit_lock(1.0):
+    with locks.admit_lock(machine.lock_path(), 1.0):
         out = _status(opened, monkeypatch, [decl("a", [[1]])], {})
     assert out["items"][0]["machine_wait"] == {"reason": "lock", "machine_lanes": None, "cap": None, "unreadable": []}
 

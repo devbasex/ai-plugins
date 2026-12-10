@@ -48,12 +48,9 @@ from ndf.progress import command, model, store
 from ndf.progress.lane import PlanSide, PlanView, launch, liveness, read_view
 from ndf.progress.lane.types import LaneRow, RUNNING
 
-# マシンの上限の設定（`ndf.contracts.named_cap` と同じ値）と、起動の排他を待つ上限の設定
+# マシンの上限の設定（`ndf.contracts.named_cap` と同じ値）と、起動の排他を待つ上限の設定（排他は `ndf.core.durable_locks`）
 CAP_POLICY = named_cap.POLICY
 LOCK_POLICY = "parallel-machine.admit-lock"
-# 起動の排他のファイル（状態の保存先からの相対パス。#2999 の決定 4）と、取り直す間隔の秒
-LOCK_PATH = Path("parallel") / "admit.lock"
-LOCK_POLL_SECONDS = 0.2
 # マシンの計画の索引の保存先（状態の保存先からの相対パス。#3989 の決定 3）
 INDEX_PATH = Path("parallel") / "plans"
 INDEX_VERSION = 2
@@ -419,26 +416,14 @@ def held_seats(plans: Sequence[PlanLanes], skip: str) -> tuple[str, ...]:
 
 
 def lock_path() -> Path:
-    return identity.load().state_dir / LOCK_PATH
-
-
-class LockBusy(Exception):
-    """マシンの起動の排他を上限の秒の間に取れない。"""
+    return locks.admit_lock_path(identity.load().state_dir)
 
 
 @contextlib.contextmanager
-def admit_lock(seconds: float, clock: Callable[[], float] = time.monotonic) -> Iterator[None]:
-    """マシンの起動の排他。`seconds` の間に取れなければ `LockBusy`。"""
-    handle = durable.open_lock_file(lock_path())
-    try:
-        deadline = clock() + seconds
-        while not locks.try_flock(handle, fcntl.LOCK_EX):
-            if clock() >= deadline:
-                raise LockBusy(f"マシンの起動の排他を {seconds:g} 秒の間に取れない: {lock_path()}")
-            time.sleep(LOCK_POLL_SECONDS)
+def _admit_lock() -> Iterator[None]:
+    """マシンの起動の排他を `parallel-machine.admit-lock` の秒の間取る。取れなければ `locks.AdmitBusy`。"""
+    with locks.admit_lock(lock_path(), limits.seconds(LOCK_POLICY)):
         yield
-    finally:
-        handle.close()
 
 
 def lock_free() -> bool:
@@ -467,7 +452,7 @@ def admitted(
     自分が見る動いているラッパーの和集合を数えて最終の判定をする（許可の後・ハブの判定の前にラッパーだけが止まり、許可を通らない
     起動が空きに入っても、和集合が上限を超えない。#3989 の決定 3・7）。"""
     try:
-        with admit_lock(limits.seconds(LOCK_POLICY)):
+        with _admit_lock():
             try:
                 limit = cap()
             except named_cap.NamedCapError as exc:
@@ -484,5 +469,5 @@ def admitted(
             except OSError as exc:
                 return {"ok": False, "detail": f"マシンの計画の索引を書けない: {exc}"}
             return go(held_seats(plans, lane_wrapper))
-    except LockBusy:
+    except locks.AdmitBusy:
         return waiting(LOCK, None, None)

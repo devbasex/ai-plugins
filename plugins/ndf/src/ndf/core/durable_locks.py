@@ -188,6 +188,35 @@ def try_flock(handle: IO[str], mode: int) -> bool:
     return True
 
 
+# マシンの起動の排他（状態の保存先からの相対パス。#2999 の決定 4）と、取り直す間隔の秒
+ADMIT_LOCK_PATH = Path("parallel") / "admit.lock"
+ADMIT_POLL_SECONDS = 0.2
+
+
+class AdmitBusy(Exception):
+    """マシンの起動の排他を上限の秒の間に取れない。"""
+
+
+def admit_lock_path(state_dir: Path) -> Path:
+    """マシンの起動の排他のファイル（`<状態の保存先>/parallel/admit.lock`）。"""
+    return state_dir / ADMIT_LOCK_PATH
+
+
+@contextmanager
+def admit_lock(path: Path, seconds: float, clock: Callable[[], float] = time.monotonic) -> Iterator[None]:
+    """マシンの起動の排他。`seconds` の間に取れなければ `AdmitBusy`。計画の起動の許可と、中継の `spawn`・`restart` が同じものを取る。"""
+    handle = open_lock_file(path)
+    try:
+        deadline = clock() + seconds
+        while not try_flock(handle, fcntl.LOCK_EX):
+            if clock() >= deadline:
+                raise AdmitBusy(f"マシンの起動の排他を {seconds:g} 秒の間に取れない: {path}")
+            time.sleep(ADMIT_POLL_SECONDS)
+        yield
+    finally:
+        handle.close()
+
+
 def lock_wait_seconds() -> float:
     """ロックを待つ上限の秒。"""
     return limits.seconds(LOCK_WAIT)
