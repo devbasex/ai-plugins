@@ -327,6 +327,14 @@ def test_3604_8_i1_check_account_skips_entities_outside_the_account(tmp_path, is
     assert _stamp(target) == before
 
 
+def test_5233_6_read_fixed_refuses_another_regular_file_at_the_fixed_path(tmp_path, iso):
+    w = _world(tmp_path)
+    local = ad.check_local(w["store"], w["acc"], w["shared_file"])
+    os.replace(_json(tmp_path / "other.json", {"oauthAccount": {}}), local.config)
+    with pytest.raises(ad._Outside):
+        ad._read_fixed(local, "config", local.config)
+
+
 def test_check_local_refuses_a_shared_file_under_the_store(tmp_path, iso):
     w = _world(tmp_path)
     inner = _json(w["store"] / "work2" / ".claude.json", {})
