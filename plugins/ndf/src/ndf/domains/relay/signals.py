@@ -261,28 +261,27 @@ def replace_text(
     gid: Optional[int] = None,
     guards: Optional[Guards] = None,
 ) -> None:
-    """親の保存先を作り、同じ保存先の一時の名前（`.<名前>.<pid>.tmp`）へ書いてから名前を変える。
-
-    `mode` を渡すと、一時のファイルを 0600 で作って書く前にその権限にする（秘密を持つ中身が一時でも広い権限で置かれない）。
-    `gid` を渡すと、一時のファイルを乱数の名前で排他的に作り（既存のファイルやリンクを開かない）、書く前にその所有グループと
-    権限にしてから `guards`（渡したときだけ。`Guards`）の確かめを呼ぶ。`guards.exclusive` が真なら、`path` が無いときだけ一時の
-    ファイルをハードリンクで公開する（既にあれば `FileExistsError`。確かめてから置くまでの間に現れたファイルも上書きしない）。
-    どこかで失敗したら一時のファイルを消して送出し、元を変えない。
-    `text` にバイト列を渡せるのは `gid` を渡す経路だけで、そのバイトをそのまま書く（UTF-8 で読めないバイトを変えない）。
-    """
+    """親の保存先を作り、同じ保存先の一時のファイルへ書いてから名前を変える。一時のファイルは乱数の名前で排他的に新しく作り
+    （`O_EXCL`。既存のファイルやリンクを開かず、リンク先を切り詰めない）、どこかで失敗したら消して送出し、元を変えない。
+    `mode` を渡すと一時のファイルを 0600 で作って書く前にその権限にし、渡さなければ 0666 から umask を引いた権限で作る。
+    `gid` を渡すと、書く前にその所有グループと権限にしてから `guards`（`Guards`）の確かめを呼ぶ。`guards.exclusive` が真なら、
+    `path` が無いときだけハードリンクで公開する（既にあれば `FileExistsError`）。バイト列を書けるのは `gid` を渡す経路だけ。"""
     path.parent.mkdir(parents=True, exist_ok=True)
     if gid is not None:
         _replace_owned(path, text, 0o600 if mode is None else mode, gid, guards or Guards())
         return
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    if mode is None:
-        tmp.write_text(text, encoding="utf-8")
-    else:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o666 if mode is None else 0o600)
+    try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            os.fchmod(f.fileno(), mode)
+            if mode is not None:
+                os.fchmod(f.fileno(), mode)
             f.write(text)
-    os.replace(tmp, path)
+        os.replace(tmp, path)
+    except BaseException:
+        with suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 一時のファイルが既に無ければ消す物が無い
+            os.unlink(tmp)
+        raise
 
 
 def _replace_owned(path: Path, text: str | bytes, mode: int, gid: int, guards: Guards) -> None:

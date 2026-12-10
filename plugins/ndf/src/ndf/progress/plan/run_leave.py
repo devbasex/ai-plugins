@@ -276,7 +276,7 @@ def _in_flight(view: lane.PlanView, act: Leave, mark: Any, wrapper: str) -> bool
     ハブに未処理の要求がある・予約の後に起動した子が生きている。予約と同じ（`pid`, `child_pid`）の子は予約より前からいる子で、数えない。
     ラッパーは `taken` と状態の `taking` を書いて要求を消した後、同じプロセスのまま子を起動し直し、起動し直した後に状態の `child_pid` を
     書き直す。起動し直している間は要求も子の違いも見えないので、状態の `taking` で見分ける（起動し直した後は `child_pid` の違いでも分かる）。
-    ラッパーの状態は 1 回だけ読み、処理中の回答と子の違いの両方に使う。"""
+    ラッパーの状態は 1 回だけ読み、処理中の回答と子の違いの両方に使う。試行の記録は、状態の `taking` が予約の質問のときだけ読む。"""
     probe = leave_probe.installed()
     if probe.hub_pending(wrapper):
         return True
@@ -288,7 +288,7 @@ def _in_flight(view: lane.PlanView, act: Leave, mark: Any, wrapper: str) -> bool
     if now is None:
         return False
     asked = {str(view.requests[k].body.get("tool_use_id")) for k in act.requests if k in view.requests}
-    if now.taking is not None and now.taking in asked:
+    if now.taking is not None and now.taking[0] in asked and probe.taken(wrapper, *now.taking):
         return True
     return now.child != mark.child
 

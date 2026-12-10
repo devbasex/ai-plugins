@@ -296,20 +296,36 @@ def test_a_result_is_not_published_when_its_record_cannot_be_written(tmp_path, m
 # --- 処理中の回答の見分け（#5151 の r7）---------------------------------------------------------------
 
 
-def test_the_wrapper_state_reports_only_the_answer_taken_in_this_run_and_not_settled(tmp_path, monkeypatch):
-    # 照合は状態（`wrapper.json`）を 1 回読み、`taking` が指す試行の記録が `taken` のときだけ処理中の回答の質問を返す
+def test_the_wrapper_state_reads_only_the_state_and_the_attempt_is_checked_apart(tmp_path, monkeypatch):
+    # 状態（`wrapper.json`）の読み取りは試行の記録を読まない。処理中かは `taking` が指す試行の記録で別に確かめる
     from ndf.domains.relay import leave_probe, registry
 
     monkeypatch.setattr(leave_probe, "wrapper_directory", lambda wrapper: tmp_path)
     taking = {"tool_use_id": "Q", "attempt": "a1"}
     registry.write_state(tmp_path, {"pid": 7, registry.CHILD_PID: 8, registry.TAKING: taking})
-    assert leave_probe.wrapper_state("w") == (7, 8, None)  # 記録がまだ無い（`taken` を書く前）
-    signals.write_attempt(tmp_path, "Q", "a1", "taken")
+    read = []
+    real = signals.attempt_state
+    monkeypatch.setattr(signals, "attempt_state", lambda *a: (read.append(a[2]), real(*a))[1])
     got = leave_probe.wrapper_state("w")
-    assert got == (7, 8, "Q") and got.child == (7, 8)
+    assert got == (7, 8, ("Q", "a1")) and got.child == (7, 8) and read == []
+    assert not leave_probe.attempt_taken("w", "Q", "a1")  # 記録がまだ無い（`taken` を書く前）
+    signals.write_attempt(tmp_path, "Q", "a1", "taken")
+    assert leave_probe.attempt_taken("w", "Q", "a1")
     signals.write_attempt(tmp_path, "Q", "a1", "entered")
-    assert leave_probe.wrapper_state("w").taking is None
-    # 次の実行は `taking` の無い状態を書き直すので、前の実行が取ったまま終わった試行は処理中と読まない
-    signals.write_attempt(tmp_path, "Q", "a2", "taken")
+    assert not leave_probe.attempt_taken("w", "Q", "a1")
+    # 次の実行は `taking` の無い状態を書き直すので、前の実行が取ったまま終わった試行は状態に残らない
     registry.write_state(tmp_path, {"pid": 7, registry.CHILD_PID: None, registry.TAKING: None})
     assert leave_probe.wrapper_state("w").taking is None
+
+
+def test_replacing_a_file_does_not_follow_a_link_at_a_temporary_name(tmp_path, monkeypatch):
+    # 状態の書き込みは、一時の名前を新しく作ってから置き換える。予測できる一時の名前のリンクの先を切り詰めない
+    import os
+
+    from ndf.domains.relay import registry
+
+    victim = tmp_path / "利用者のファイル"
+    victim.write_text("keep")
+    (tmp_path / f".{registry.STATE_FILE}.{os.getpid()}.tmp").symlink_to(victim)
+    registry.write_state(tmp_path, {"pid": 7})
+    assert victim.read_text() == "keep" and registry.read_state(tmp_path)["pid"] == 7

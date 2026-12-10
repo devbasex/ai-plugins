@@ -26,30 +26,33 @@ def wrapper_alive(wrapper: str) -> bool:
 
 
 def wrapper_state(wrapper: str) -> Optional[port.WrapperState]:
-    """ラッパーの状態（`wrapper.json`）を 1 回読んだ値。状態が無い・壊れていれば None。
+    """ラッパーの状態（`wrapper.json`）を 1 回読んだ値。状態が無い・壊れていれば None。試行の記録は読まない。
 
-    `taking` は、状態の `taking`（ラッパーがこの実行で要求を取った回答の質問と試行の ID）が指す試行の記録が `taken` のときだけ、
-    その質問の ID を持つ。結果を書いた試行と、記録を読めない試行は処理中と数えない。ラッパーは起動のたびに状態を書き直すので、
-    前の実行が取ったまま終わった試行は状態に残らない（#5151）。"""
-    directory = wrapper_directory(wrapper)
+    `taking` は、状態の `taking`（ラッパーがこの実行で最後に要求を取った回答の質問と試行の ID）。処理中かは `attempt_taken` で
+    確かめる。ラッパーは起動のたびに状態を書き直すので、前の実行が取ったまま終わった試行は状態に残らない（#5151）。"""
     try:
-        state = registry.read_state(directory)
+        state = registry.read_state(wrapper_directory(wrapper))
     except registry.RegistryError:  # noqa: NDF401 ファイル: 壊れた状態はラッパーが無いのと同じに読む
         return None
     if state is None or not isinstance(state.get("pid"), int):
         return None
     grand = state.get(registry.CHILD_PID)
-    return port.WrapperState(state["pid"], grand if isinstance(grand, int) else None, _taking(directory, state.get(registry.TAKING)))
+    return port.WrapperState(state["pid"], grand if isinstance(grand, int) else None, _taking(state.get(registry.TAKING)))
 
 
-def _taking(directory: Path, taking: Any) -> Optional[str]:
-    """状態の `taking` が指す試行の記録が `taken` なら、その質問の ID。ほかは None。"""
+def _taking(taking: Any) -> Optional[tuple[str, str]]:
+    """状態の `taking` の（質問の ID, 試行の ID）。形が違えば None。"""
     if not isinstance(taking, dict):
         return None
     tool_use_id, attempt = taking.get("tool_use_id"), taking.get("attempt")
     if not isinstance(tool_use_id, str) or not isinstance(attempt, str) or not signals.valid_attempt(attempt):
         return None
-    return tool_use_id if signals.attempt_state(directory, tool_use_id, attempt) == "taken" else None
+    return tool_use_id, attempt
+
+
+def attempt_taken(wrapper: str, tool_use_id: str, attempt: str) -> bool:
+    """試行 `attempt` の記録が `taken`（ラッパーが要求を取り、結果をまだ書いていない）か。結果を書いた・読めない・無ければ偽。"""
+    return signals.attempt_state(wrapper_directory(wrapper), tool_use_id, attempt) == "taken"
 
 
 def pending_answer_request(wrapper: str) -> Optional[dict[str, Any]]:
@@ -85,4 +88,4 @@ def hub_has_request(wrapper: str) -> bool:
 
 
 # `ndf lanes` の `main` が受け取り、計画の流れ（`ndf.progress.plan.run_leave`）が読む部品（`ndf.cli.PARTS`）
-PROBE = port.Probe(wrapper_alive, wrapper_state, pending_answer_request, attempt_outcome, answer_entered, hub_has_request)
+PROBE = port.Probe(wrapper_alive, wrapper_state, pending_answer_request, attempt_outcome, answer_entered, hub_has_request, attempt_taken)
