@@ -593,7 +593,7 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
    | 1 つで、値がファイルのパス | 合成できない理由を返す。ファイルの中身を新しいファイルへ写すことも、引数へ移すこともしない |
    | 2 つ以上、または JSON のオブジェクトでない | 合成できない理由を返す |
 
-2. 中継のアカウントを継いだ起動では、合成した引数が `plan_claude.begin`・`retry` へ渡る。従量アカウントの起動では、今の `account_choice` が `--settings` の JSON に従量の設定を重ねて一時ファイル（`Built.settings_file`）を書く。この重ね方を、元の JSON の `env` を残したまま自分の値を足す形に決め、`NDF_AI_CHILD` は `"1"` で書く。こうすると、子が読むファイル（`Built.argv`・`Built.settings_file`・`Built.owned`）にマーカーが入り、今の `reverify`（`made_files.in_place` と `verify`）と後始末（`made_files.drop_made`）が、そのファイルをそのまま確かめて消す。一時ファイルの書き先・権限・消す条件は今の `account_choice` のままで、この設計は新しいコピーを作らない
+2. 中継のアカウントを継いだ起動では、合成した引数が `plan_claude.begin`・`retry` へ渡る。従量アカウントの起動とキーの起動では、今の `account_choice` が `--settings` の JSON に従量の設定を重ねる。重ねた JSON をファイル（`Built.settings_file`）に書くのは、元の `--settings` がファイルのとき（`_key_write` の `from_file`）だけで、元が JSON の文字列なら、重ねた JSON を引数のまま子へ渡す。手順 1 で `--settings` のファイルを断るので、この設計の起動は常に JSON の文字列の経路を通り、一時ファイルは作られない。重ね方は、元の JSON の `env` を残したまま自分の値を足す形に決め、`NDF_AI_CHILD` は `"1"` で書く。こうすると、子が受け取る引数（`Built.argv`）の `--settings` の JSON にマーカーが入り、今の `reverify`（`verify`）がその引数をそのまま確かめ直す。この設計は、設定のファイルを新しく作らない
 3. `claude.py` の `_launch_once` は、スロットを取って `recheck` を打った後、起動の直前に `marker_held(run.argv)` で、子へ渡す引数の `--settings` がちょうど 1 つで、その JSON（ファイルなら読んだ中身）の `env.NDF_AI_CHILD` が `"1"` かを確かめる。合成できなかったときと確かめに外れたときは、AI を起動せずに「NDF_AI_CHILD を設定で守れないので、NDF が起動する AI を起動できない」と出して止まる
 
 `--settings` の層はプロジェクトとローカルの設定より後に重なるので、リポジトリの設定では上書きできない。`plugin_args` は `Permission.FULL` の起動だけが呼ぶので、合成はそこには置かない。
@@ -613,8 +613,8 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 | --- | --- | --- | --- |
 | `marker_args` | Codex の `args` に `shell_environment_policy.set.NDF_AI_CHILD` があり、`settings_env` が空。Claude Code の `settings_env` にマーカーがあり、`args` が空 | — | 列の無い行と、`args` が配列でない行で止まる。表のどの行も両方の項目を持つ |
 | `marker_settings` | 権限が `FULL` の起動で、`--settings` の JSON が 1 つで `enabledPlugins` と `env.NDF_AI_CHILD` の両方を持つ | 権限が `FULL` でない起動で `--settings` が無いとき、マーカーだけの `--settings` が付く | `--settings` が 2 つ、ファイルのパス、配列の JSON で、起動せずに止まる。ファイルのパスのとき、新しいファイルができない |
-| `call_claude`（エントリポイント） | 中継のアカウントを継がない起動（`NDF_CLAUDE_ACCOUNT` が無い）で、差し替えた子の起動が受け取る引数の `--settings` の `env.NDF_AI_CHILD` が `"1"` | 中継のアカウントを継いだ従量アカウントの起動で、子が受け取る `--settings` のファイル（`Built.settings_file`）の `env` に、従量の設定とマーカーの両方があり、起動の後に消える | — |
-| `AccountRun.recheck` | 従量アカウントの起動で、`recheck` が調べるファイルと `AccountRun.argv` の `--settings` が同じパスで、同じ実体を指す | `recheck` の前に一時ファイルの名前を別のファイルへ差し替えると、`made_files.in_place` が外れて起動しない | — |
+| `call_claude`（エントリポイント） | 中継のアカウントを継がない起動（`NDF_CLAUDE_ACCOUNT` が無い）で、差し替えた子の起動が受け取る引数の `--settings` の `env.NDF_AI_CHILD` が `"1"` | 中継のアカウントを継いだ従量アカウントの起動で、子が受け取る引数の `--settings` の JSON の `env` に、従量の設定とマーカーの両方があり、`Built.settings_file` が `None` である | — |
+| `AccountRun.recheck` | 従量アカウントの起動で、`recheck`（`reverify`）が確かめる引数と、子が受け取る引数が同じで、どちらの `--settings` にもマーカーがある | — | — |
 | `claude.py` の起動 | リポジトリの `.claude/settings.json` の `env` が `NDF_AI_CHILD` を空にしても、起動の引数の `--settings` の層が後に重なる（`account_effective.effective_env` をテストの中で使い、適用後の値が `"1"` になることを確かめる） | — | 呼び出し元が別の `--settings` を渡すと、起動せずに止まる |
 
 ## 計画の接続先の記録
