@@ -498,7 +498,7 @@ def admitted(
     `starts` は行を始める起動で、真のときだけ残りうる数の上限（`machine-total`）も判定する。待機を出る手と続きの起動は偽で呼ぶ。
 
     `go(held, standby)` には、数えた計画のうち実行中の行を持つレーンの名前を、ラッパーの生死にかかわらず `held`（`held_seats`）で、
-    待機レーンの名前を `standby`（`standby_seats`。`held` の部分集合）で渡す。リレーハブは `held` と自分が見る動いているラッパーの
+    待機レーンの名前を `standby`（`count` が作った `Count.standby`。`held` の部分集合）で渡す。リレーハブは `held` と自分が見る動いているラッパーの
     和集合から `standby` を引いて最終の判定をする（許可の後・ハブの判定の前にラッパーだけが止まり、許可を通らない起動が空きに入っても、
     和集合が上限を超えない。#3989 の決定 3・7）。"""
     try:
@@ -516,7 +516,7 @@ def admitted(
                 index_plan(where)
             except OSError as exc:
                 return {"ok": False, "detail": f"マシンの計画の索引を書けない: {exc}"}
-            return go(held_seats(plans, lane_wrapper), standby_seats(plans, lane_wrapper))
+            return go(held_seats(plans, lane_wrapper), got.standby)
     except locks.AdmitBusy:
         return waiting(LOCK, None, None)
 
@@ -531,7 +531,7 @@ def recounted(
     `go(held, standby)` を排他を持ったまま呼ぶ。予約したレーンは待ちが覆われていて稼働中に数えられ、空きを取り直さない。"""
     try:
         with _admit_lock():
-            plans, _, _ = _counted(own, lane_wrapper, listed)
-            return go(held_seats(plans, lane_wrapper), standby_seats(plans, lane_wrapper))
+            plans, got, _ = _counted(own, lane_wrapper, listed)
+            return go(held_seats(plans, lane_wrapper), got.standby)
     except locks.AdmitBusy:
         return waiting(LOCK, None, None)
