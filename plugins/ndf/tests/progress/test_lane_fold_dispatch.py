@@ -411,3 +411,44 @@ def test_a_phase_reservation_is_received_by_a_resumed_row_of_the_same_act():
     assert _standby_of(_plan(left), _lanes(held)).reserved is not None
     got = _standby_of(_plan(left), _lanes([*held, _lane_draft("row_resumed", {"act": "K1", "answered": []})]))
     assert got.reserved is None
+
+
+def test_a_phase_reservation_stays_after_the_row_entered_the_phase_until_the_row_resumed():
+    left = _standby("standby_left", "K1", [("phase", "3")])
+    entered = [_held("implement"), _lane_draft("row_entered", {"phase": "implement"})]
+    got = _standby_of(_plan(left), _lanes(entered))
+    assert got.waits == () and got.reserved == _plan(left).standby_marks[("a", "phase", "3")]
+    received = _lanes([*entered, _lane_draft("row_resumed", {"act": "K1", "answered": []})])
+    assert _standby_of(_plan(left), received).reserved is None
+
+
+def test_a_reservation_of_another_row_is_not_returned():
+    left = _standby("standby_left", "K1", [("approval", "q1")], row="r0")
+    assert _standby_of(_plan(_gate("q1"), left), _lanes()).reserved is None
+
+
+def _plan_draft(kind, payload):
+    return _draft(kind, "a", payload)
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"lane": "a", "row": "r1", "act": "K1", "covers": []},
+        {"lane": "a", "row": "r1", "act": "K1", "covers": [{"reason": "weird", "key": "1"}]},
+        {"lane": "a", "row": "r1", "covers": [{"reason": "phase", "key": "1"}]},
+        {"lane": "a", "row": "r1", "act": "K1", "covers": [{"reason": "phase", "key": "1"}], "child": {"pid": "x", "child_pid": None}},
+    ],
+)
+def test_a_standby_left_of_a_wrong_shape_is_refused_before_it_is_written(payload):
+    with pytest.raises(model.Refused, match="コントラクトの形と違う"):
+        model.check_event("plan", {}, "running", _plan_draft("standby_left", payload))
+
+
+def test_a_standby_returned_needs_a_cause_of_partial_or_spent():
+    body = {"lane": "a", "row": "r1", "act": "K1", "covers": [{"reason": "approval", "key": "q1"}]}
+    model.check_event("plan", {}, "running", _plan_draft("standby_left", {**body, "child": {"pid": 1, "child_pid": None}}))
+    model.check_event("plan", {}, "running", _plan_draft("standby_returned", {**body, "cause": "spent"}))
+    for bad in ({**body}, {**body, "cause": "other"}):
+        with pytest.raises(model.Refused, match="コントラクトの形と違う"):
+            model.check_event("plan", {}, "running", _plan_draft("standby_returned", bad))

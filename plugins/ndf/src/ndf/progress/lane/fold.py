@@ -305,8 +305,13 @@ def _mark_text(body: dict, key: str) -> str:
     return value if isinstance(value, str) else ""
 
 
-def _fold_standby(view: PlanView, ev: model.Event) -> PlanView:
-    """`standby_left`・`standby_returned`（#5151）。載せた待ちのキーごとに、最後の記録を置き換える。同じキーに続く `standby_left` は 1 つになる。"""
+# 待機の覆いの事象（#5151）。`fold_plan` が畳み込みの間だけ持つ辞書へ直に書く（事象ごとに `standby_marks` を写さない）
+_STANDBY_KINDS = frozenset({"standby_left", "standby_returned"})
+
+
+def _fold_standby(marks: dict[tuple[str, str, str], StandbyMark], ev: model.Event) -> None:
+    """`standby_left`・`standby_returned`（#5151）。載せた待ちのキーごとに、`marks` の最後の記録を置き換える。
+    同じキーに続く `standby_left` は 1 つになる。`marks` は呼び手（`fold_plan`）が畳み込みの間だけ持つ辞書である。"""
     d = ev.draft
     body = d.payload if isinstance(d.payload, dict) else {}
     lane = str(body["lane"]) if "lane" in body else d.row_key
@@ -315,8 +320,8 @@ def _fold_standby(view: PlanView, ev: model.Event) -> PlanView:
     if kind != MARK_LEFT and body.get("cause") in ("partial", "spent"):
         kind = f"{kind}-{body['cause']}"
     mark = StandbyMark(kind, _mark_text(body, "act"), _mark_text(body, "row"), ev.seq, ev.at, covers, _child_of(body.get("child")))
-    marks = {**view.standby_marks, **{(lane, w.reason, w.key): mark for w in covers}}
-    return replace(view, standby_marks=marks)
+    for w in covers:
+        marks[(lane, w.reason, w.key)] = mark
 
 
 _PLAN_FOLDS: dict[str, Callable[[PlanView, model.Event], PlanView]] = {
@@ -333,8 +338,6 @@ _PLAN_FOLDS: dict[str, Callable[[PlanView, model.Event], PlanView]] = {
     MERGE_FILES_SET: lambda view, ev: apply_merge_files(view, ev.draft.payload, ev.seq),
     ORDER_KEPT: _fold_order_kept,
     ORDER_CHECKED: _fold_order_checked,
-    "standby_left": _fold_standby,
-    "standby_returned": _fold_standby,
     "lane_decided": lambda view, ev: replace(view, decided=(*view.decided, {"lane": ev.draft.row_key, **ev.draft.payload})),
     "release_assembly_started": lambda view, ev: replace(view, assemblies=(*view.assemblies, dict(ev.draft.payload))),
     "release_dispatched": _fold_dispatched,
@@ -358,9 +361,14 @@ def fold_plan(machine_id: str, events: list[model.Event], repo: Optional[str] = 
         raise model.Refused(f"計画のステートマシン {machine_id} に計画の行が無い")
     state = model.table_state("plan", events)
     view = _plan_base(machine_id, created[0].draft.payload, state, repo)
+    marks: dict[tuple[str, str, str], StandbyMark] = {}
     for ev in events:
-        view = _note_input(_fold_plan_event(view, ev), ev)
-    return replace(view, merge_files=build_merge_files(view.merge_files.lines), idle=fold_idle(events))
+        if ev.draft.kind in _STANDBY_KINDS:
+            _fold_standby(marks, ev)
+        else:
+            view = _fold_plan_event(view, ev)
+        view = _note_input(view, ev)
+    return replace(view, merge_files=build_merge_files(view.merge_files.lines), idle=fold_idle(events), standby_marks=marks)
 
 
 def fold_idle(events: Iterable[model.Event]) -> IdleFold:

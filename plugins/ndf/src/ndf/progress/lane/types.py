@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Optional
 
+from ndf import contracts
 from ndf.progress.lane.merge_files import MergeFiles
 
 # 計画のステートマシンの中の、計画そのものの行のキー（規則・形の番号を持つ）。レーン名の形に当たらない語にする
@@ -44,8 +45,6 @@ FAILURES, UNVERIFIED = "failures", "unverified"
 # レーンの質問（AskUserQuestion）のリクエストの種類（中継のラッパーが書く。#3035）と、レーンのリリース承認のリクエストの種類（`ndf.progress.gate` が書く。
 # リクエストの ID の頭にも使う）。待機の判定（`waits.standby_of`）が読むので、計画のパッケージを読まない向きでここに置く（#5151）
 QUESTION_KIND, RELEASE_KIND = "lane_question", "lane-release"
-# 承認ゲートの質問の区分の頭（`Request.body` の `source`）。この区分で始まる質問だけが待機の待ちになる
-GATE_SOURCE_PREFIX = "ndf-gate:"
 # 待機の待ちの理由: フェーズの待ちと、承認の回答待ち
 PHASE_WAIT, APPROVAL_WAIT = "phase", "approval"
 # 行の入力の args に --mode が無いときのモード
@@ -192,6 +191,19 @@ class Request:
     level: Optional[str] = None
     dispatched: Optional[dict[str, Any]] = None
     closed_rule: Optional[str] = None
+
+
+@contracts.cached_reader
+def gate_source_prefix() -> str:
+    """承認ゲートの質問の区分の頭（`Request.body` の `source`）。guard `ask-forward` の `params`（`contracts/hooks/guards.json`）が持つ。"""
+    guards = contracts.load_json("hooks/guards.json")["guards"]
+    return next(g["params"]["gate_prefix"] for g in guards if "gate_prefix" in g["params"])
+
+
+def gate_source(body: Mapping[str, Any]) -> bool:
+    """リクエストの中身が承認ゲートの質問の区分を持つか。回答の記録（`plan.gate_question`）と待機の判定（`waits.standby_of`）が使う。"""
+    source = body.get("source")
+    return isinstance(source, str) and source.startswith(gate_source_prefix())
 
 
 @dataclass(frozen=True)

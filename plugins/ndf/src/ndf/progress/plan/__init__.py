@@ -24,7 +24,6 @@ from typing import Any, Optional
 import semver
 import sqlalchemy as sa
 
-from ndf import contracts
 from ndf.core import approval_words
 from ndf.progress import lane, model, store
 from ndf.progress.lane import launch, liveness
@@ -56,7 +55,7 @@ from ndf.progress.plan.release_answer import ReleaseAnswer as ReleaseAnswer
 from ndf.progress.plan.release_answer import release_answer_errors as release_answer_errors
 from ndf.progress.plan.release_answer import released_where as released_where
 from ndf.progress.plan.run_decide import RELEASE_READY
-from ndf.progress.lane.types import MOVED, QUESTION_KIND as QUESTION_KIND, RELEASE_KIND as RELEASE_KIND
+from ndf.progress.lane.types import MOVED, QUESTION_KIND as QUESTION_KIND, RELEASE_KIND as RELEASE_KIND, gate_source
 from ndf.progress.plan.status_view import (
     ANSWER_NEXT as ANSWER_NEXT,
     REJECTED as REJECTED,
@@ -858,10 +857,7 @@ class RequestAnswer:
 
 def gate_question(request: lane.Request) -> bool:
     """承認ゲートの質問か。区分の接頭辞は guard `ask-forward` の `params`（`contracts/hooks/guards.json`）が持つ。"""
-    guards = contracts.load_json("hooks/guards.json")["guards"]
-    prefix = next(g["params"]["gate_prefix"] for g in guards if "gate_prefix" in g["params"])
-    source = request.body.get("source")
-    return isinstance(source, str) and source.startswith(prefix)
+    return gate_source(request.body)
 
 
 def answerable_request(view: lane.PlanView, key: str, answer: RequestAnswer) -> lane.Request:

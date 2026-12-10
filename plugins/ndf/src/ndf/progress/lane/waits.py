@@ -31,7 +31,6 @@ from ndf.progress.lane.types import (
     CANCELLED,
     COMPLETED,
     DONE_STATES,
-    GATE_SOURCE_PREFIX,
     PENDING,
     PHASE_WAIT,
     QUESTION_KIND,
@@ -46,6 +45,7 @@ from ndf.progress.lane.types import (
     MARK_LEFT,
     StandbyMark,
     Wait,
+    gate_source,
 )
 
 
@@ -244,13 +244,22 @@ EXCLUSION_WAITS: dict[str, PhaseWait] = {
 
 def phase_wait(view: PlanView, lanes: Lanes, lane: str, row: LaneRow, phase: str, paths: Optional[tuple[str, ...]]) -> list[str]:
     """行が `phase` に入る前に待つ先。フェーズの表の排他の規則から判定を引く。空なら入ってよい。"""
-    rule = definition.load_phases()[phase].exclusion
-    return EXCLUSION_WAITS[rule](view, lanes, lane, row, phase, paths) if rule in EXCLUSION_WAITS else []
+    return _rule_wait(definition.load_phases()[phase].exclusion, (view, lanes, lane, row, phase, paths))
 
 
-def held_waits(view: PlanView, lanes: Lanes, lane: str, row: LaneRow) -> dict[str, list[str]]:
-    """待ちの行が待ったフェーズのそれぞれで、保存した登録のまま求め直した待つ先（フェーズ → 待つ先）。"""
-    return {p: phase_wait(view, lanes, lane, row, p, row.held_paths) for p in row.held_phase}
+def _rule_wait(rule: str, args: tuple[PlanView, Lanes, str, LaneRow, str, Optional[tuple[str, ...]]]) -> list[str]:
+    """排他の規則 `rule` の待つ先（`phase_wait` の引数の組 `args` で引く）。表に無い規則は待たない。"""
+    return EXCLUSION_WAITS[rule](*args) if rule in EXCLUSION_WAITS else []
+
+
+def held_waits(
+    view: PlanView, lanes: Lanes, lane: str, row: LaneRow, phases: Optional[Mapping[str, stages.PhaseDef]] = None
+) -> dict[str, list[str]]:
+    """待ちの行が待ったフェーズのそれぞれで、保存した登録のまま求め直した待つ先（フェーズ → 待つ先）。
+
+    `phases` は呼び手が既に読んだフェーズの表（`definition.load_phases`）。省くと 1 回だけ読み、どのフェーズの判定にも同じ表を使う。"""
+    known = definition.load_phases() if phases is None else phases
+    return {p: _rule_wait(known[p].exclusion, (view, lanes, lane, row, p, row.held_paths)) for p in row.held_phase}
 
 
 # --- 待機レーンの判定（#5151） -------------------------------------------------------------------------
@@ -269,7 +278,7 @@ def _phase_wait(view: PlanView, lanes: Lanes, lane: str, row: LaneRow) -> PhaseW
     known = definition.load_phases()
     if not row.held_phase or any(p not in known for p in row.held_phase):
         return "unreadable"
-    return Wait(PHASE_WAIT, str(row.held_seq)), not any(held_waits(view, lanes, lane, row).values())
+    return Wait(PHASE_WAIT, str(row.held_seq)), not any(held_waits(view, lanes, lane, row, known).values())
 
 
 def _approval_waits(view: PlanView, lane: str) -> list[tuple[Wait, bool]]:
@@ -279,8 +288,8 @@ def _approval_waits(view: PlanView, lane: str) -> list[tuple[Wait, bool]]:
     for r in view.open_requests():
         if r.lane != lane:
             continue
-        kind, source = r.body.get("kind"), r.body.get("source")
-        if kind == QUESTION_KIND and isinstance(source, str) and source.startswith(GATE_SOURCE_PREFIX):
+        kind = r.body.get("kind")
+        if kind == QUESTION_KIND and gate_source(r.body):
             found.append((Wait(APPROVAL_WAIT, r.key), r.answer is not None))
         elif kind == RELEASE_KIND:
             found.append((Wait(APPROVAL_WAIT, r.key), r.release is not None))
@@ -303,7 +312,8 @@ def standby_of(view: PlanView, lanes: Lanes, lane: str) -> Standby:
 
     スプリントの行が実行中でないレーンと、開発ループの行のレーンは空。判定に必要な値を欠くレーン（フェーズの待ちを解釈できない）も
     空で返し、呼び手は 1 本と数える（多い側に倒す）。覆われたとは、そのキーの最後の記録が `standby_left` であること。
-    未完了の予約 `reserved` は、覆われた待ちのうち受領の記録が無いものの `standby_left`（無ければ None）で、待ちとは独立に返す。
+    未完了の予約 `reserved` は、実行中の行の最後の記録が `standby_left` のキーのうち受領の記録が無いものの `standby_left`（無ければ None）で、
+    今の待ちの一覧とは独立に `standby_marks` から引く（`row_entered` で待ちが消えても、受領の前なら予約を返す）。
     """
     row = next((r for r in lanes[lane] if r.state == RUNNING), None) if lane in lanes else None
     if row is None or row.input.get("kind") != "sprint":
@@ -316,6 +326,10 @@ def standby_of(view: PlanView, lanes: Lanes, lane: str) -> Standby:
     marks = view.standby_marks
     covered = [(w, done) for w, done in found if (m := marks.get((lane, w.reason, w.key))) is not None and m.kind == MARK_LEFT]
     open_ = [(w, done) for w, done in found if (w, done) not in covered]
-    unreceived = [m for w, _ in covered if not _wait_received(view, row, (m := marks[(lane, w.reason, w.key)]), w)]
+    unreceived = [
+        m
+        for (name, reason, key), m in marks.items()
+        if name == lane and m.kind == MARK_LEFT and m.row == row.key and not _wait_received(view, row, m, Wait(reason, key))
+    ]
     reserved = min(unreceived, key=lambda m: m.seq, default=None)
     return Standby(tuple(w for w, _ in open_), tuple(w for w, done in open_ if done), reserved)
