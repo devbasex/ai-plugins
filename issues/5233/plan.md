@@ -45,7 +45,14 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/tests/domains/relay/test_relay_key_helper.py`
   - `plugins/ndf/tests/adapters/test_launch_requests.py`
   - `plugins/ndf/tests/domains/entry/test_legacy.py`
-- **変更内容:** 詳細設計書の「17 ファイルの呼び出し元」の単体テストの観点のうち、今のコードで既に成り立つ振る舞いを先に縛る。`_read_fixed` は固定のパスにディレクトリがあると `_Outside`、`_existing_refusal` は置き換え先がディレクトリだとリンクの場合と違う値、`file_sha` は設定ファイルが無いと `view_sha({})` と同じ値で、壊れた JSON・UTF-8 でない中身・桁の多すぎる整数で `None`、`_read_opened_regular` は読む前後で状態が違えば `EAGAIN` の `OSError`、`domains/entry/place.py` の追記は読んだ時と追記の直前で状態が違えば追記しない（既存のテストが無いときだけ足す）。どのファイルも転記元の表に無いが、寄せた後に失敗の返し方が変わらないこと（受け入れ条件 6）を、今の振る舞いのうちに縛るために足す。FIFO のテストは今のコードでは止まるので、ここでは足さず Task 5 で足す
+- **変更内容:** 詳細設計書の「17 ファイルの呼び出し元」の単体テストの観点のうち、今のコードで既に成り立つ振る舞いを先に縛る
+  - `_read_fixed` は、固定のパスにディレクトリがあると `_Outside`
+  - `_existing_refusal` は、置き換え先がディレクトリだとリンクの場合と違う値
+  - `file_sha` は、設定ファイルが無いと `view_sha({})` と同じ値。壊れた JSON・UTF-8 でない中身・桁の多すぎる整数で `None`
+  - `_read_opened_regular` は、読む前後で状態が違えば `EAGAIN` の `OSError`
+  - `domains/entry/place.py` の追記は、読んだ時と追記の直前で状態が違えば追記しない（既存のテストが無いときだけ足す）
+
+  どのファイルも転記元の表に無い。寄せた後に失敗の返し方が変わらないこと（受け入れ条件 6）を、今の振る舞いのうちに縛るために足す。FIFO のテストは今のコードでは止まるので、ここでは足さず Task 5 で足す
 - **満たす受け入れ条件:** 5233:6
 - **進め方:** 今のコードで通るテストを書く（退行テストなので最初から通る）。`os.fstat` の差し替えで状態を変え、実時間の待ちと子のプロセスは使わない
 
@@ -57,7 +64,12 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/src/ndf/checks/children.json`
 - **変更内容:** 詳細設計書の「共有モジュール `ndf.safe_read`」のとおり、`open_regular`・`read_regular`・`_open_checked` を作る。`children.json` の X0 の `packages` に `ndf.safe_read` を足す（設計書の「子の表の変更」の 1 行。`closed` は真のまま）
 - **満たす受け入れ条件:** 5233:1・5233:3・5233:4・5233:5
-- **進め方:** 失敗するテスト（リンクで `ELOOP` と `None`、書き込む側の端を先に開いた FIFO とディレクトリで `EINVAL` と `None` で記述子の数が変わらない、`os.open` に渡すフラグに `O_NOFOLLOW` と `O_NONBLOCK` がある、通常のファイルで中身と読む前の状態、`os.fstat` を差し替えても返す状態は 1 回目）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト → 通す最小の実装 → 整理。失敗するテストは次のとおり
+  - リンクで `ELOOP` と `None`
+  - 書き込む側の端を先に開いた FIFO とディレクトリで `EINVAL` と `None`。記述子の数が変わらない
+  - `os.open` に渡すフラグに `O_NOFOLLOW` と `O_NONBLOCK` がある
+  - 通常のファイルで、中身と読む前の状態
+  - `os.fstat` を差し替えても、返す状態は 1 回目
 
 ### Task 3: adapters・core・progress・entry・release の呼び出し元を寄せる
 
@@ -109,9 +121,15 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/src/ndf/checks/rules.json`
   - `plugins/ndf/src/ndf/checks/ratchet.json`
   - `plugins/ndf/tests/checks/test_copy_dup.py`
-- **変更内容:** 詳細設計書の「規則 `copy-dup-body`」のとおり。`min_body_nodes` は初期値 20 で数え直して決め、`ratchet.json` に `copy-dup-body` の最初の行を、寄せた後に測った件数で足す（新しい規則の最初の行で、基準を上げる経路ではない）
+- **変更内容:** 詳細設計書の「規則 `copy-dup-body`」のとおり。`min_body_nodes` は初期値 20 で数え直して決める。`ratchet.json` に `copy-dup-body` の最初の行を、寄せた後に測った件数で足す（新しい規則の最初の行で、基準を上げる経路ではない）
 - **満たす受け入れ条件:** 5233:7・5233:8・5233:12
-- **進め方:** 失敗するテスト（名前・局所名・docstring・型注釈だけが違う組で同じ文字列、`a - b` と `b - a` で違う文字列、同名の 3 本のうち 1 本の改名で 2 件、既存の組へのコピーの追加で 1 件増える、本体の違う同名の組と改名で 0 件、`ndf check` の入口を同じプロセスで呼んで基準を超えると失敗）→ 実装 → 整理
+- **進め方:** 失敗するテスト → 実装 → 整理。失敗するテストは次のとおり
+  - 名前・局所名・docstring・型注釈だけが違う組で同じ文字列
+  - `a - b` と `b - a` で違う文字列
+  - 同名の 3 本のうち 1 本の改名で 2 件
+  - 既存の組へのコピーの追加で 1 件増える
+  - 本体の違う同名の組と、その改名で 0 件
+  - `ndf check` の入口を同じプロセスで呼び、基準を超えると失敗
 
 ### Task 7: `child-deps` が表のすべての子について `needs` の輪を見つける
 
@@ -171,7 +189,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（準備のリファクタリング） | しない | 既存のファイルへの変更は、どれも 1〜3 個の関数の中で開く処理を差し替えるか、関数と設定を足すだけである。触る既存のファイルで大きいものは `domains/relay/account_files.py` 993 行・`domains/crossreview/drive.py` 988 行・`domains/records/issues_ask.py` 911 行だが、触るのは関数 1 つずつである。同じ既存のファイルを触るタスクは 9 つのうち `ratchet.json` の 4 つ（基準の行だけ）と `README.md`・`children.json` の 2 つずつ。関係するテストは `test_copy_dup.py` 8 個・`test_child_deps.py` 12 個・`test_crossreview_criteria.py` 28 個・`test_relay_key_helper.py` 10 個・`test_account_dir.py` 47 個・`test_cli.py`（records）32 個 |
+| 実装の前（プレリファクタリング） | しない | 既存のファイルへの変更は、どれも 1〜3 個の関数の中で開く処理を差し替えるか、関数と設定を足すだけである。触る既存のファイルで大きいものは `domains/relay/account_files.py` 993 行・`domains/crossreview/drive.py` 988 行・`domains/records/issues_ask.py` 911 行だが、触るのは関数 1 つずつである。同じ既存のファイルを触るタスクは 9 つのうち `ratchet.json` の 4 つ（基準の行だけ）と `README.md`・`children.json` の 2 つずつ。関係するテストは `test_copy_dup.py` 8 個・`test_child_deps.py` 12 個・`test_crossreview_criteria.py` 28 個・`test_relay_key_helper.py` 10 個・`test_account_dir.py` 47 個・`test_cli.py`（records）32 個 |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `lint_secret._read_secret` と `issues_ask.refusal_secret`（どちらも決めたバイト数だけ秘密の値を読み、所有者とモードを確かめる）、`relay` の `account_dir._read_fixed`・`account_files._open_fixed`・`account_sync._open_side`（開いた後に記録した実体との一致を確かめる同じ形） | 寄せた後も、開いた後の確認が同じ形で 2〜3 か所に残る。単位をまたぐもの（`lint_secret` と `issues_ask`）があり、局所の整理では見えない |
 
@@ -187,5 +205,5 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
 
 - [ ] 受け入れ条件（5233:1〜5233:12）をすべて満たし、条件ごとに確かめ方と結果が対応している
 - [ ] `uv run --frozen --project . --all-extras pytest plugins/ndf/tests -q -n 4`、`ndf check`、`bash scripts/check-lint.sh` が通る
-- [ ] 手動確認（マージ前）: `git grep -l O_NOFOLLOW -- 'plugins/ndf/src/ndf/*.py'` のうち `S_ISREG` を持つファイルで、自分で読み取りの処理を持つのが `safe_read.py` と `contracts/worker_paths.py` だけである（受け入れ条件 2）。README と `worker.md`・`review-criteria.json` に受け入れ条件 9〜11 の決まりと読む指示がある
+- [ ] 手動確認（マージ前）: 自分で読み取りの処理を持つのが `safe_read.py` と `contracts/worker_paths.py` だけである（受け入れ条件 2）。見るのは `git grep -l O_NOFOLLOW -- 'plugins/ndf/src/ndf/*.py'` のうち `S_ISREG` を持つファイルである。README と `worker.md`・`review-criteria.json` に受け入れ条件 9〜11 の決まりと読む指示がある
 - [ ] リリース承認ゲートの承認資料に、秘密と認証の設定を読む経路の差分と、残した検査を守る既存のテストが通ったことを載せる（設計書の「人の承認」）

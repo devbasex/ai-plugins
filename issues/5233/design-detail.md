@@ -4,7 +4,7 @@
 
 ## モジュールマップ
 
-`*` は新設するファイルである。パスは `plugins/ndf/` からの相対で書く。
+`*` は新設するファイルである。パスは `plugins/ndf/` からの相対で書く。NDF のコードは「子」と呼ぶまとまりに分かれ、子ごとの行を子の表（`checks/children.json`）が持つ。行には、子が持つパッケージ（`packages`）と、先に必要な子（`needs`）がある。X0 は、子のうち、パッケージを持つすべての子から import してよい子である（設計書の決定 1）。
 
 ```text
 plugins/ndf/
@@ -28,7 +28,7 @@ plugins/ndf/
     └── domains/crossreview/test_crossreview_criteria.py
 ```
 
-依存の向き: 17 ファイルの呼び出し元（`adapters`・`core`・`domains`・`progress`）から `ndf.safe_read` への一方向である。`ndf.safe_read` は `os`・`stat`・`errno` だけを読み、NDF のモジュールを読まないので、輪はできない。検査（`ndf.checks`）の側の変更は `copy_dup` → `model` の今の向きのままで、`run` が `copy_dup` の新しい規則を登録する。cross-review の側は `drive` → `criteria_decide` → `review-criteria.json` と、`fixer` → `criteria_decide` の今の向きのままである。
+依存の向き: 17 ファイルの呼び出し元（`adapters`・`core`・`domains`・`progress`）から `ndf.safe_read` への一方向である。`ndf.safe_read` は `os`・`stat`・`errno` だけを import し、NDF のモジュールを import しないので、循環依存はできない。検査（`ndf.checks`）の側の変更は `copy_dup` → `model` の今の向きのままで、`run` が `copy_dup` の新しい規則を登録する。cross-review の側は `drive` → `criteria_decide` → `review-criteria.json` と、`fixer` → `criteria_decide` の今の向きのままである。
 
 分け方の理由: 置き場は決定 1、関数を 2 つに分けることは決定 2 による。`copy-dup-body` は、`copy-dup` と同じファイル `checks/copy_dup.py` に置く。`copy-dup` と同じく最上位の関数を集め、同じ `Finding` の形で返すためである。規則ごとにファイルを分けると、最上位の関数の集め方が 2 か所に分かれる。修正担当への指示の条件は、要求仕様書の扱いの項目（`requirements_copy`）と同じく `drive` が差分から決める（決定 7）。
 
@@ -73,7 +73,7 @@ plugins/ndf/
 
 満たす決定: 決定 1・2、受け入れ条件 1・3・4・5
 
-分け方の理由: 外へ出す関数は決定 2 のとおり `open_regular` と `read_regular` の 2 つにする。安全に開く処理は内部の関数 `_open_checked` だけが持ち、開いた記述子と、開いた直後に取った状態の組を返す。2 つの外の関数はどちらもこれを呼ぶ。`read_regular` が返す状態は、読み取りの前に取った状態でなければならない（設計書の「状態を取る時点」）。`open_regular` を呼んだ後に `read_regular` で `fstat` を取り直すと、種類の確認と返す状態が別の `fstat` から来るので、テスト設計の「5（状態の時点）」が落ちる。`_open_checked` の 1 回の `fstat` を、種類の確認と返す状態の両方に使えば、どちらの関数も同じ 1 回の `fstat` に頼れる。
+分け方の理由: 外へ出す関数は決定 2 のとおり `open_regular` と `read_regular` の 2 つにする。安全に開く処理は内部の関数 `_open_checked` だけが持ち、開いた記述子と、開いた直後に取った状態の組を返す。2 つの外の関数はどちらもこれを呼ぶ。`read_regular` が返す状態は、読み取りの前に取った状態でなければならない（設計書の「状態を取る時点」）。`read_regular` を「`open_regular` で開いてから、もう一度 `fstat` を取る」形で作ると、種類の確認と返す状態が別々の `fstat` から来る。その場合、テスト設計の「5（状態の時点）」が落ちる。`_open_checked` の 1 回の `fstat` を、種類の確認と返す状態の両方に使えば、どちらの関数も同じ 1 回の `fstat` に頼れる。
 
 ### 関数の仕様
 
@@ -133,14 +133,14 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `open_regular` | 通常のファイルで、読める記述子を返す。`dir_fd` を渡すと、その中の名前で開く | 空のファイルを開ける | リンクで `ELOOP`。書き込む側の端を同じプロセスで先に開いた FIFO・ディレクトリで `EINVAL` になり、開いている記述子の数が呼ぶ前と同じ。無いと `FileNotFoundError`。`os.open` を差し替えて、渡すフラグに `O_NOFOLLOW` と `O_NONBLOCK` があることを確かめる。`follow_links=True` ではリンク先の通常のファイルを開き、FIFO は `EINVAL` |
+| `open_regular` | 通常のファイルで、読める記述子を返す。`dir_fd` を渡すと、その中の名前で開く | 空のファイルを開ける | リンクで `ELOOP`。FIFO（書き込む側の端を同じプロセスで先に開いておく）とディレクトリで `EINVAL`。どちらも、開いている記述子の数は呼ぶ前と同じ。無いと `FileNotFoundError`。`os.open` を差し替えて、渡すフラグに `O_NOFOLLOW` と `O_NONBLOCK` があることを確かめる。`follow_links=True` ではリンク先の通常のファイルを開き、FIFO は `EINVAL` |
 | `read_regular` | 中身と状態を返す。`os.fstat` を差し替えて 1 回目と 2 回目で違う状態を返させても、返す状態は 1 回目 | 空のファイルで `(b"", 状態)` | リンク・FIFO・ディレクトリ・無いファイルで `None`。読み取りを差し替えて `OSError` を出させると `None` で、記述子が閉じている |
 
 ## 17 ファイルの呼び出し元
 
 満たす決定: 決定 2、受け入れ条件 2・6
 
-分け方の理由: 設計書の「呼び出し元ごとの割り当て」の規則に照らして割り当てた。`read_regular` を使うのは、今の関数が、無い・リンク・通常でない・開けない・読む途中の失敗を、すべて同じ「読めない」にまとめている呼び出し元だけである。1 つでも区別するか、例外か理由の文を返すものは `open_regular` を使う。設計書で割り当てが決まっていなかった 6 ファイルは、次の理由で決めた。
+分け方の理由: 設計書の「呼び出し元ごとの割り当て」の規則に照らして割り当てた。`read_regular` を使うのは、今の関数が、無い・リンク・通常でない・開けない・読む途中の失敗を、すべて同じ「読めない」にまとめている呼び出し元だけである。次のどれかに当たる呼び出し元は `open_regular` を使う。失敗の種類を 1 つでも区別する。例外を送出する。理由の文を返す。設計書で割り当てが決まっていなかった 6 ファイルは、次の理由で決めた。あわせて、決定 2 の表にある `account_sync` の `_plain` の扱いも書く。
 
 - `legacy`・`account_relogin`・`record_share` は、読む途中の失敗も含めてすべて同じ値（`None` か空の文字列）にまとめているので、`read_regular` を使う
 - `issues_files`・`issues_migrate_park`・`issues_quarantine` は、開けないときは `None` を返すが、読む途中の `OSError` はそのまま送出している。`read_regular` にすると、この送出が `None` に変わるので、`open_regular` を使う
@@ -148,7 +148,7 @@ plugins/ndf/
 
 ### 関数の仕様
 
-どの関数も、シグネチャは変えない。変えるのは、開く処理と種類の確認を `safe_read` の呼び出しに替えることだけである。失敗の返し方は、下の表の右の列のとおりに今と同じに保つ。
+どの関数も、シグネチャは変えない。変えるのは、開く処理と種類の確認を `safe_read` の呼び出しに替えることだけである。失敗の返し方は今と同じに保つ。関数ごとの返し方は、下の「異常系の処理」の表にある。
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
@@ -172,7 +172,7 @@ plugins/ndf/
 
 ### 異常系の処理
 
-「通常でない」の列は、`safe_read` が `EINVAL` で知らせる場合である。これまでは、FIFO を渡すと開く時点で止まる呼び出し元が 6 ファイルあった。この変更の後は、どの呼び出し元も止まらずに下の扱いになる（設計書の「壊れうる箇所 2」）。どれも利用者に見える出力と終了コードは変えず、後始末は記述子を閉じることだけである。
+「通常でない」の列は、`safe_read` が `EINVAL` で知らせる場合である。これまでは、FIFO を渡すと、開く時点で書き込む側を待って戻らない呼び出し元が 6 ファイルあった（`lint_secret`・`key_helper`・`account_dir`・`places`・`issues_ask`・`recover`）。この変更の後は、どの呼び出し元も待たずに下の扱いになる（設計書の「壊れうる箇所 2」）。どれも利用者に見える出力と終了コードは変えず、後始末は記述子を閉じることだけである。
 
 | 関数 | 無い | リンク・開けない | 通常でない（`EINVAL`） | 読む途中の失敗 |
 | --- | --- | --- | --- | --- |
@@ -195,6 +195,8 @@ plugins/ndf/
 | `_read_regular`（`record_share`） | `None` | `None` | `None` | `None` |
 | `_read_at` | `None` | リンクは `Blocked`（`linked`）、ほかは送出 | 送出 | 送出 |
 
+表の `...` は、`_read_fixed` が「壊れた設定」を表すために返す `Ellipsis` である。
+
 設計書の決定に無い扱いを、ここで 3 つ決めた。
 
 - `_read_fixed` は、`EINVAL` を `ELOOP` と同じく `_Outside` にする。これまで、確かめた固定のパスにディレクトリなどが置かれると、開いた後の実体の照合で `_Outside` になっていた。`open_regular` は照合の前に `EINVAL` で失敗するので、`errno` で分けないと「壊れた設定」の `...` に変わる
@@ -213,7 +215,7 @@ plugins/ndf/
 | `_read_fixed` | 既存のテストが通る | 固定のパスにディレクトリを置くと `_Outside` |
 | `_existing_refusal` | 既存のテストが通る | 置き換え先にディレクトリを置くと「通常ファイルでない」の文（文の照合はせず、リンクの場合と違う値になることを確かめる） |
 | `file_sha` | 既存の `test_i9_a_symlinked_user_settings_passes_the_helper_and_the_gate` が通る | 無いと `view_sha({})` と同じ値。壊れた JSON・UTF-8 でない中身・桁の多すぎる整数・FIFO で `None`（テスト設計の「6（`file_sha`）」） |
-| `domains/entry/place.py` の追記（変えない） | 既存のテストが通る | 読んだ時と追記の直前で状態が違えば追記しない。既存のテストが無ければ足す |
+| `domains/entry/place.py` の追記（変えない。`_read_nofollow` が返す読む前の状態を照合に使う。設計書の「状態を取る時点」） | 既存のテストが通る | 読んだ時と追記の直前で状態が違えば追記しない。既存のテストが無ければ足す |
 
 ## `contracts/worker_paths.py`
 
@@ -261,12 +263,20 @@ plugins/ndf/
 | `class` の本体 | 内側のスコープとして名前を置き換える。ただし、その中の関数から名前を解決するときは、Python の規則のとおり `class` の本体を飛ばす |
 | `global`・`nonlocal` を宣言した名前、どのスコープでも束縛しない名前 | 置き換えない |
 
-局所名として数える束縛は、代入の左辺（`Store`・`Del` の `Name`）・`for` と `with ... as` の対象・`except ... as` の名前・`import` の名前（`import a.b` は `a`）・内側の `def` と `class` の名前・`match` の捕まえる名前である。内包表記の中の代入式（`:=`）の左辺は、内包表記を囲む関数のスコープの束縛として数える（PEP 572）。
+局所名として数える束縛は、次のとおりである。
+
+- 代入の左辺（`Store`・`Del` の `Name`）
+- `for` と `with ... as` の対象、`except ... as` の名前
+- `import` の名前（`import a.b` は `a`）
+- 内側の `def` と `class` の名前
+- `match` の捕まえる名前
+
+内包表記の中の代入式（`:=`）の左辺は、内包表記を囲む関数のスコープの束縛として数える（PEP 572）。
 
 - 繰り返しの終わる条件: 構文木を 1 回ずつ走査するだけで、繰り返しは木の大きさで終わる
 - 計算量の注意: ファイル数 × 関数の数で、正規化は各関数につき 2 回の走査（束縛を集める・置き換える）である。組にするのは文字列をキーにした辞書なので、組の数によらず線形である
 
-`symtable` の結果は使わない。内包表記を外側の関数へ畳むかどうかが Python の版で違い（3.13 では内包表記の名前が外側の局所名として出た。2026-12-10 に手元の 3.13.18 で確かめた）、`requires-python` の 3.11 以上のどの版で動かすかで件数が変わるためである（Value 3「同じ手順は毎回同じ結果になる」）。
+`symtable` の結果は使わない。内包表記を外側の関数へ畳むかどうかが、Python の版で違うためである（3.13 では内包表記の名前が外側の局所名として出た。2026-12-10 に手元の 3.13.18 で確かめた）。`requires-python` の 3.11 以上のどの版で動かすかで、件数が変わる（Value 3「同じ手順は毎回同じ結果になる」）。
 
 ### 異常系の処理
 
@@ -327,15 +337,15 @@ plugins/ndf/
 
 | 関数 | 正常 | 異常 |
 | --- | --- | --- |
-| `check` | 今の表で、`ndf.safe_read` を読む 17 ファイルと X0 の行に違反が出ない（受け入れ条件 1） | どのモジュールも持たず表の書き手でもない子どうしの `needs` に輪を足すと、`CheckError` で止まる（テスト設計の「10（輪）」）。`ndf.safe_read` を X0 の `packages` に足さないと、オーナーの無いモジュールとして指摘が出る |
+| `check` | 今の表で、`ndf.safe_read` を読む 17 ファイルと X0 の行に違反が出ない（受け入れ条件 1） | どのモジュールも持たず、同じ表へ書く子でもない子を 2 つ置き、互いを `needs` に挙げて循環させると、`CheckError` で止まる（テスト設計の「10（輪）」）。`ndf.safe_read` を X0 の `packages` に足さないと、オーナーの無いモジュールとして指摘が出る |
 
 ## 直し方の決まりと、worker・修正担当への読む指示
 
 満たす決定: 決定 6・7、受け入れ条件 9・10・11
 
-分け方の理由: 決まりの本文は `checks/README.md` だけが持ち（決定 7）、`children.json` の `summary` には実装の PR で足せる変更の要点だけを足す（決定 6）。修正担当への項目は、要求仕様書の扱いの項目（`requirements_copy`）と同じ形にする。項目の文と、条件に使うパスを `review-criteria.json` に置き、`criteria_decide` がそれを返す。`drive` が差分と作業ツリーから項目を足すかを決めて `_Run` に持ち、`fixer` が指示を組むときに足す。条件の判定（差分のファイルを見る部分）は、入出力を持たない関数 `copy_dup_applies` に分ける。作業ツリーに README があるかの確かめ（ファイルの入出力）は `drive` に置く。`criteria_decide` は表から値を決めるだけのモジュールで、ファイルを読まないためである。
+分け方の理由: 決まりの本文は `checks/README.md` にだけ書く（決定 7）。`children.json` の `summary` には、実装の PR の中で行ってよい子の表の変更（決定 6 の条件を満たす `needs` の追加）の要点だけを足す。`agents/worker.md` に足す読む指示の文は、設計書の決定 7 の 1 にある。修正担当への項目は、要求仕様書の扱いの項目（`requirements_copy`）と同じ形にする。項目の文と、条件に使うパスを `review-criteria.json` に置き、`criteria_decide` がそれを返す。`drive` が差分と作業ツリーから項目を足すかを決めて `_Run` に持ち、`fixer` が指示を組むときに足す。条件の判定（差分のファイルを見る部分）は、入出力を持たない関数 `copy_dup_applies` に分ける。作業ツリーに README があるかの確かめ（ファイルの入出力）は `drive` に置く。`criteria_decide` は表から値を決めるだけのモジュールで、ファイルを読まないためである。
 
-設計書の「設計の結果」の触るファイルには、`drive.py` が無かった。決定 7 が倣う `requirements_copy` の条件は `drive._prepare_round` が決めているので、同じ形にするには `drive.py` を変える必要がある。この詳細設計で `drive.py` を触るファイルに足し、設計書の「設計の結果」にも足した。
+決定 7 が倣う `requirements_copy` の条件は、`drive._prepare_round` が決めている。同じ形にするには `drive.py` を変える必要があるので、`drive.py` を触るファイルに入れる。設計書の「設計の結果」の触るファイルにも入っている。
 
 ### 関数の仕様
 
@@ -367,7 +377,7 @@ plugins/ndf/
 | `document.copy_dup.code` | 設定値 | 同上 | `plugins/ndf/src/ndf/` |
 | `document.copy_dup.readme` | 設定値 | 同上 | `plugins/ndf/src/ndf/checks/README.md` |
 
-パスは `criteria_decide` の定数にせず、項目の文と同じ表に置く。項目の文がこの README を名指しするので、パスと文を同じ場所で直せるようにするためである。`summary` に、この項目の説明を足す。
+パスは `criteria_decide` の定数にせず、項目の文と同じ表に置く。項目の文がこの README を名指しするので、パスと文を同じ場所で直せるようにするためである。`review-criteria.json` の `summary` に、この項目の説明を足す。
 
 ### 既存の部品の再利用
 
@@ -383,5 +393,5 @@ plugins/ndf/
 
 | 関数 | 正常 | 異常 |
 | --- | --- | --- |
-| `copy_dup_applies` | `plugins/ndf/src/ndf/` の下のファイルを含み、README があれば真 | 利用先のファイルだけの差分なら偽。README が無ければ偽 |
+| `copy_dup_applies` | `plugins/ndf/src/ndf/` の下のファイルを含み、README があれば真 | `plugins/ndf/src/ndf/` の外のファイル（NDF を導入した利用先のリポジトリのファイルなど）だけの差分なら偽。README が無ければ偽 |
 | `_fix_prompt` | `copy_dup` が真なら、指示に `fixer_copy_dup()` の文が入る | 偽なら入らない |
