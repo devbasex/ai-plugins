@@ -212,8 +212,9 @@ def _start_args(begin: argparse.ArgumentParser) -> None:
         action="append",
         default=[],
         metavar="実行 ID",
-        help="start は、実行履歴から確認できた失敗した実行の ID を、--rerun の指定に関係なく再開の記録 plan_resumed の failed に記録する。"
-        "実行履歴を読めない場合は、start は成功するが failed は空になり、--rerun を指定した場合はコマンドが拒否される。"
+        help="保存済みの計画の開始または再開が受理されると、start は実行履歴で確認できた失敗の ID を、"
+        "--rerun の指定に関係なく再開の記録 plan_resumed の failed に記録する（計画を新しく作るときは記録しない）。"
+        "実行履歴を読めない場合は failed を空にする。この場合、--rerun を指定すると拒否される。"
         "外部への操作（受け取りを確かめられない配信、GitHub を変えるリリース）が完了していないことを確かめ、"
         "流し直してよいと判断した失敗した実行にだけ、ID ごとに --rerun を指定して rerun にも記録する。failed に無い ID は拒否される",
     )
