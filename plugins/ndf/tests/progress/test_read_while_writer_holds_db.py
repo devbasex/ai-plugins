@@ -14,7 +14,6 @@ from result_json import last_result
 
 from ndf.core import durable
 from ndf.progress import command, run, store
-from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import keep
 
 
