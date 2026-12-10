@@ -72,13 +72,18 @@ class AnswerSteps:
     def _settle_locked(self, tool_use_id: str, result: str, detail: str, attempt: Optional[str]) -> None:
         """排他の中で呼ぶ。`answer.json` が同じ質問・同じ試行の要求なら消して結果を書く。別の要求なら何も変えない。
 
-        取り下げを記録した試行の要求（記録の後に消せずに残ったもの）は、消すだけで結果を書かない。
+        取り下げを記録した試行の要求（記録の後に消せずに残ったもの）は、消すだけで結果を書かない。取り下げの記録を読めない間は、
+        要求も結果も変えない（再起動の後は前の質問が閉じたと読むので、ここで消すと取り下げていないかもしれない回答の本文を失う。
+        要求は、その試行の取り下げか次の回答の要求が片付ける）。
         """
         now = signals.read_answer_signal(self.dir)
         if now is None or now["tool_use_id"] != tool_use_id or now.get("attempt") != attempt:
             return
+        drawn = signals.answer_withdrawn(self.dir, tool_use_id, attempt)
+        if drawn is None:
+            return
         signals.drop(self.dir, signals.ANSWER_FILE)
-        if signals.answer_withdrawn(self.dir, tool_use_id, attempt) is not True:  # 取り下げを読めなくても、書くのは入力しない結果だけ
+        if not drawn:
             self._answer_result(tool_use_id, result, detail, attempt)
 
     def _answer_result(self, tool_use_id: str, result: str, detail: str, attempt: Optional[str] = None) -> None:

@@ -504,7 +504,8 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
     質問のファイルと同じ排他の中で、開いている質問の ID を確かめてから書く。要求には試行の ID（`attempt`）と、会話のキャッシュが
     生きているときだけ渡すか（`require_cache`）を載せる。前の試行の `entered` 以外の結果（`failed`・`cache-expired`）は同じ排他の中で
     消す（前の結果を今の試行の結果として読まない）。排他を `wait` 秒までに取れなければ `busy`。`written` は渡せたことを表さない
-    （渡せたかはラッパーが `answer-result.json` に書く。#4304・#5151）。
+    （渡せたかはラッパーが `answer-result.json` に書く。#4304・#5151）。取り下げの記録が読めず、要求の置き換えと記録の削除を
+    両方は確定できなければ、元の要求に戻して `unsettled` を返す（`_replace_over_unreadable`）。
     """
     with held(directory / STOP_LOCK, wait) as got:
         if not got:
@@ -518,12 +519,48 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
         before = read_answer_result(directory)
         if before is not None and before["result"] != "entered":
             drop(directory, ANSWER_RESULT_FILE)
-        unreadable = _withdrawn_pairs(directory) is None
         request = {"tool_use_id": tool_use_id, "line": line, "attempt": attempt, "require_cache": require_cache, "at": now_iso()}
+        if _withdrawn_pairs(directory) is None:
+            return _replace_over_unreadable(directory, request)
         replace_json(directory / ANSWER_FILE, request)
-        if unreadable:  # 壊れた取り下げの記録は、要求を置き換えた後に消す（書けずに終われば、記録が古い要求の入力を止めたまま）
-            drop(directory, ANSWER_WITHDRAWN_FILE)
         return "written"
+
+
+def _replace_over_unreadable(directory: Path, request: Mapping[str, Any]) -> str:
+    """取り下げの記録が読めないときに要求を置き換え、壊れた記録を消す（子を止める排他の中で呼ぶ）。
+
+    記録が読めない間、ラッパーは要求を入力しない。新しい要求だけが残り記録が消えないと、試行の ID を返せずに要求が止まったままになる。
+    そこで元の要求をハードリンクで控えてから置き換え、記録を消せなければ控えから元の要求に戻して `unsettled` を返す（記録は
+    読めないままなので、元の要求も入力されない）。置き換えに失敗すれば元の要求のまま送出する。戻すことにも失敗すれば、新しい要求が
+    残ったまま `written` を返す（呼び出し元は試行の ID を返し、その ID での取り下げが記録を作り直す）。
+    """
+    path = directory / ANSWER_FILE
+    keep = directory / f".{ANSWER_FILE}.{os.getpid()}.keep"
+    try:
+        keep.unlink(missing_ok=True)
+        os.link(path, keep)
+        had = True
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 元の要求が無ければ、戻すときは新しい要求を消すだけ
+        had = False
+    except OSError:  # noqa: NDF401 ファイル: 元の要求を控えられなければ、置き換えずに元の要求を保つ
+        return "unsettled"
+    try:
+        replace_json(path, request)
+        try:
+            drop(directory, ANSWER_WITHDRAWN_FILE)
+        except OSError:  # noqa: NDF401 ファイル: 記録を消せなければ、元の要求に戻して置き換えを確定しない
+            try:
+                if had:
+                    os.replace(keep, path)
+                else:
+                    path.unlink(missing_ok=True)
+            except OSError:  # noqa: NDF401 ファイル: 戻せなければ新しい要求の試行の ID を返し、取り下げで片付けられるようにする
+                return "written"
+            return "unsettled"
+        return "written"
+    finally:
+        with suppress(OSError):  # noqa: NDF402 ファイル: 控えが残っても要求の読み手は読まない
+            keep.unlink(missing_ok=True)
 
 
 def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float) -> str:

@@ -117,3 +117,33 @@ def test_an_unreadable_record_stays_when_the_new_request_cannot_be_written(tmp_p
     with pytest.raises(OSError):
         signals.write_answer(d, "Q", "回答", 0.1, "a2")
     assert signals.read_answer_signal(d)["attempt"] == "a1" and signals.answer_withdrawn(d, "Q", "a1") is None
+
+
+def test_the_wrapper_keeps_a_request_of_a_closed_question_while_the_record_is_unreadable(patrol):
+    p = patrol()
+    _question(p.w.dir, "Q", "前の実行", "前の起動")  # 再起動の前の子の質問（今の子のものでない）
+    _asked(p.w.dir, "Q", "a1")
+    (p.w.dir / signals.ANSWER_WITHDRAWN_FILE).write_text("{", encoding="utf-8")
+    p.look()
+    assert signals.read_answer_signal(p.w.dir)["line"] == "回答"  # 取り下げていないかもしれない回答の本文を残す
+    assert signals.read_answer_result(p.w.dir) is None
+    assert signals.withdraw_answer(p.w.dir, "Q", "a1", 0.1) == "withdrawn"
+
+
+def test_a_new_request_is_undone_when_the_unreadable_record_cannot_be_dropped(tmp_path, monkeypatch):
+    d = tmp_path / "w"
+    d.mkdir()
+    _question(d, "Q")
+    _asked(d, "Q", "a1")
+    (d / signals.ANSWER_WITHDRAWN_FILE).write_text("{", encoding="utf-8")
+    real = signals.drop
+
+    def fail(directory, name):
+        if name == signals.ANSWER_WITHDRAWN_FILE:
+            raise OSError("消せない")
+        real(directory, name)
+
+    monkeypatch.setattr(signals, "drop", fail)
+    assert signals.write_answer(d, "Q", "新しい回答", 0.1, "a2") == "unsettled"
+    assert signals.read_answer_signal(d)["attempt"] == "a1" and signals.answer_withdrawn(d, "Q", "a1") is None
+    assert sorted(x.name for x in d.iterdir() if x.name.startswith(f".{signals.ANSWER_FILE}")) == []
