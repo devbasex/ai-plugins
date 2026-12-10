@@ -228,11 +228,26 @@ def _stale_develop(repo: Path) -> None:
     _git(repo, "merge", "-q", "--no-edit", ORIGIN_DEVELOP)
 
 
-def _run_launch(tmp_path: Path, repo: Path) -> list[str]:
-    """今の作業場所の既定の起動を組んで打ち、`ndf refactor run` の代わりの偽のエントリポイントが受けた引数を返す。"""
-    values: dict = {"branch": "sprint/s1"}
-    launch = refactor_values._default_launch(values, DEFAULT_PROJECT, str(repo))
+def _launch(repo: Path) -> list[str]:
+    """今の作業場所の既定の起動の並び（`bash -c 台本 ブランチ 差分の起点 ...`）。"""
+    launch = refactor_values._default_launch({"branch": "sprint/s1"}, DEFAULT_PROJECT, str(repo))
     assert launch is not None
+    return launch
+
+
+def _base_and_scope(repo: Path) -> tuple[str, list[str]]:
+    """既定の起動の `--base` の値と、台本が `--scope` に渡すファイル（差分の起点 `launch[4]` からの 3 ドットの差分）。
+
+    台本は打たず、範囲は本物の git で台本と同じ差分を読んで確かめる（子のプロセスを起動するテストを増やさない）。
+    """
+    launch = _launch(repo)
+    diff = Git(repo).run("diff", "--name-only", "--diff-filter=d", f"{launch[4]}...HEAD")
+    return launch[launch.index("--base") + 1], [f"./{name}" for name in diff.splitlines()]
+
+
+def _run_launch(tmp_path: Path, repo: Path) -> list[str]:
+    """既定の起動を偽の gh と偽のエントリポイントで打ち、エントリポイントが受けた引数を返す（台本の失敗の扱いを見る 1 件だけに使う）。"""
+    launch = _launch(repo)
     tools = tmp_path / "bin"
     tools.mkdir(exist_ok=True)
     for name, body in (("gh", "echo 7"), ("entry", 'printf "%s\\n" "$@" > "$ARGS_FILE"')):
@@ -245,15 +260,12 @@ def _run_launch(tmp_path: Path, repo: Path) -> list[str]:
     return args.read_text(encoding="utf-8").splitlines()
 
 
-def _base_and_scope(got: list[str]) -> tuple[str, list[str]]:
-    return got[got.index("--base") + 1], got[got.index("--scope") + 1 :]
-
-
 def test_the_scope_leaves_out_the_base_side_files_when_the_local_base_is_stale(tmp_path):
     # 受け入れ条件 1
     repo = _sprint_repo(tmp_path)
     _stale_develop(repo)
-    assert _base_and_scope(_run_launch(tmp_path, repo)) == ("origin/develop", ["./s.py"])
+    assert _launch(repo)[4] == ORIGIN_DEVELOP
+    assert _base_and_scope(repo) == ("origin/develop", ["./s.py"])
 
 
 def test_the_scope_is_taken_from_the_merge_base_when_the_local_base_is_up_to_date(tmp_path):
@@ -265,7 +277,7 @@ def test_the_scope_is_taken_from_the_merge_base_when_the_local_base_is_up_to_dat
     _advance_origin(repo, "other.py")
     _git(repo, "branch", "develop", ORIGIN_DEVELOP)
     before = [f"./{name}" for name in _git(repo, "diff", "--name-only", "--diff-filter=d", "develop...HEAD").splitlines()]
-    assert _base_and_scope(_run_launch(tmp_path, repo)) == ("origin/develop", before) == ("origin/develop", ["./s.py"])
+    assert _base_and_scope(repo) == ("origin/develop", before) == ("origin/develop", ["./s.py"])
 
 
 def test_the_scope_is_taken_from_the_local_base_without_a_remote(tmp_path):
@@ -274,26 +286,27 @@ def test_the_scope_is_taken_from_the_local_base_without_a_remote(tmp_path):
     _commit(repo, "base.py")
     _git(repo, "branch", "develop")
     _commit(repo, "s.py")
-    assert _base_and_scope(_run_launch(tmp_path, repo)) == ("develop", ["./s.py"])
+    assert _launch(repo)[4] == "refs/heads/develop"
+    assert _base_and_scope(repo) == ("develop", ["./s.py"])
 
 
 def test_moving_the_local_base_keeps_the_arguments_of_the_stopped_run(tmp_path):
     # 受け入れ条件 4: 手元の develop を、マージ済みの origin/develop まで進めても --base と --scope は同じ（再開を断られない）
     repo = _sprint_repo(tmp_path)
     _stale_develop(repo)
-    stopped = _run_launch(tmp_path, repo)
+    stopped = (_launch(repo), _base_and_scope(repo))
     _git(repo, "update-ref", "refs/heads/develop", ORIGIN_DEVELOP)
-    assert _run_launch(tmp_path, repo) == stopped
+    assert (_launch(repo), _base_and_scope(repo)) == stopped
 
 
 def test_merging_the_base_into_the_sprint_branch_keeps_the_arguments_of_the_stopped_run(tmp_path):
     # 受け入れ条件 5
     repo = _sprint_repo(tmp_path)
     _stale_develop(repo)
-    stopped = _run_launch(tmp_path, repo)
+    stopped = (_launch(repo), _base_and_scope(repo))
     _advance_origin(repo, "later.py")
     _git(repo, "merge", "-q", "--no-edit", ORIGIN_DEVELOP)
-    assert _run_launch(tmp_path, repo) == stopped
+    assert (_launch(repo), _base_and_scope(repo)) == stopped
 
 
 def test_the_default_launch_stops_without_running_when_the_diff_cannot_be_read(tmp_path):
