@@ -96,9 +96,14 @@ def _reused(cfg: RunConfig, state: Mapping[str, Any], path: Path, head: str, arg
     recorded = (done["head"] if "head" in done else None, done["args"] if "args" in done else None)
     hint = f"状態ファイル {path} を消してから同じコマンドを打ち直す"
     got = finished_decide.finished(recorded, (head, list(args)), reopen_flag=None, discard_hint=hint)
-    if not got.keep or (cfg.local_test and done.get("tests") == "passed" and not _same_tests(cfg, done, head)):
+    if not got.keep or (_tested_locally(cfg, done) and not _same_tests(cfg, done, head)):
         return None
     return Finish.from_json(done["result"], got.notes)
+
+
+def _tested_locally(cfg: RunConfig, done: Mapping[str, Any]) -> bool:
+    """手元の経路でテストを打って完了した記録か。"""
+    return cfg.local_test and done.get("tests") == "passed"
 
 
 def _same_tests(cfg: RunConfig, done: Mapping[str, Any], head: str) -> bool:
@@ -111,7 +116,7 @@ def _same_tests(cfg: RunConfig, done: Mapping[str, Any], head: str) -> bool:
 def _reverify(cfg: RunConfig, state: Mapping[str, Any], head: str, args: Sequence[str]) -> bool:
     """手元の経路で、テストを打って完了した記録の先頭と引数（`args`）が今と同じか（状態を捨てずに送った SHA を確かめ直す）。"""
     done = state["done"]
-    return cfg.local_test and done.get("tests") == "passed" and done.get("head") == head and done.get("args") == list(args)
+    return _tested_locally(cfg, done) and done.get("head") == head and done.get("args") == list(args)
 
 
 def _init(run: _Run) -> None:
