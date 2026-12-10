@@ -90,8 +90,16 @@ class AnswerSteps:
     def _answer_result(self, tool_use_id: str, result: str, detail: str, attempt: Optional[str] = None) -> bool:
         """回答の結果を要求と同じ試行の ID で試行の SSOT・`answer-result.json`・`log.jsonl` に書く。SSOT を書けなければ偽。"""
         wrote = signals.write_answer_result(self.dir, tool_use_id, result, detail, attempt)
+        if wrote and attempt is not None:
+            self._drop_taken(attempt)
         self._log({"kind": "answer_result", "tool_use_id": tool_use_id, "result": result, "reason": detail, "attempt": attempt})
         return wrote
+
+    def _drop_taken(self, attempt: str) -> None:
+        """結果を書いた試行の、取って結果をまだ書いていない目印（`answer-taken/<試行の ID>`）を消す（#5151）。消せなければ残す
+        （待機を出る手は目印の指す試行の SSOT の状態で決めるので、残った目印は処理中と読まれない。次の起動の始めに消す）。"""
+        if signals.valid_attempt(attempt):
+            _unlink_mark(self.dir / signals.ANSWER_TAKEN_DIR / attempt)
 
     def _cache_alive(self, sec: Section) -> bool:
         """子の会話のキャッシュが、今の時刻まで生きていると会話の記録から言えるか。記録の場所が無ければ偽。"""
@@ -165,10 +173,10 @@ class AnswerSteps:
         if attempt is None:
             return True
         try:
-            # 待機を出る手が、試行の SSOT をすべて読まずに取った試行を見つける目印（#5151）
-            signals.replace_json(
-                self.dir / signals.ANSWER_TAKEN_FILE, {"tool_use_id": tool_use_id, "attempt": attempt, "at": signals.now_iso()}
-            )
+            # 待機を出る手が、試行の SSOT をすべて読まずに処理中の試行を見つける目印（中身は空。#5151）
+            marks = self.dir / signals.ANSWER_TAKEN_DIR
+            marks.mkdir(exist_ok=True)
+            (marks / attempt).touch()
             signals.write_attempt(self.dir, tool_use_id, attempt, "taken")
         except OSError:  # noqa: NDF401 ファイル: 書けなければ要求を残し、次の見回りで取り直す
             return False
@@ -192,10 +200,15 @@ class AnswerSteps:
         return "kept"
 
     def _forget_withdrawn(self) -> None:
-        """起動の始めに、前の実行が残した取り下げ済みの要求を子を止める排他の中で消す。排他を取れなければ残す（次の起動で片付ける）。"""
+        """起動の始めに、前の実行が残した取り下げ済みの要求を子を止める排他の中で消す。排他を取れなければ残す（次の起動で片付ける）。
+        前の実行が要求を取ったまま結果を書かずに終わった試行の目印（`answer-taken/`）も消す。今の実行はその試行を処理しないので、
+        待機を出る手に処理中と読ませ続けない（#5151）。"""
         with signals.held(self.dir / signals.STOP_LOCK, float(limits.value("hook.ask-forward", "seconds"))) as got:
             if got:
                 signals.forget_withdrawn(self.dir)
+                marks = self.dir / signals.ANSWER_TAKEN_DIR
+                for mark in sorted(marks.iterdir()) if marks.is_dir() else []:
+                    _unlink_mark(mark)
 
     def _note_answer(self, sec: Section, alive: bool) -> None:
         """回答の 1 行で続けた子が 1 行を受けたら `entered` を、受ける前に止まるか終われば `failed` を書く。
@@ -218,3 +231,11 @@ class AnswerSteps:
         elif not alive:
             sec.answering = None
             self._answer_result(tool_use_id, "failed", ENDED_EARLY, attempt)
+
+
+def _unlink_mark(path: Path) -> None:
+    """処理中の試行の目印を消す。消せなければ残す（目印の指す試行の SSOT の状態で決めるので、残っても処理中と読まれない）。"""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:  # noqa: NDF401 ファイル: 消せない目印は次の起動の始めに消す
+        return

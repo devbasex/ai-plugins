@@ -590,7 +590,7 @@ def test_5151_a_reservation_must_cover_every_released_wait(opened, leaving):
 
 
 def test_5151_an_attempt_the_wrapper_took_but_has_not_settled_is_in_flight(opened, leaving, monkeypatch, tmp_path):
-    # 実際のラッパーの記録: 取った試行の目印（`answer-taken.json`）と試行の記録の `taken` を書き、`answer.json` を消し、
+    # 実際のラッパーの記録: 取った試行の目印（`answer-taken/<試行の ID>`）と試行の記録の `taken` を書き、`answer.json` を消し、
     # 同じプロセスのまま子を起動し直す（`child_pid` は書かない）。
     # 予約の後に返送の結果を耐久ステップへ残す前に途切れても、同じ回答をもう一度送らない（r1-3）
     import dataclasses
@@ -605,7 +605,8 @@ def test_5151_an_attempt_the_wrapper_took_but_has_not_settled_is_in_flight(opene
     monkeypatch.setattr(leave_probe, "_installed", [real])
     act = _reserved(opened, leaving, route="deliver")
     attempt = "0123456789abcdef0123456789abcdef"
-    signals.replace_json(directory / signals.ANSWER_TAKEN_FILE, {"tool_use_id": "t-1", "attempt": attempt})
+    (directory / signals.ANSWER_TAKEN_DIR).mkdir()
+    (directory / signals.ANSWER_TAKEN_DIR / attempt).touch()
     signals.write_attempt(directory, "t-1", attempt, "taken")
     got = leaving.step(act)
     assert got["waiting"] == {"reason": "in-flight"} and leaving.seen["answer"] == [] and leaving.seen["replace"] == []
