@@ -11,7 +11,7 @@ from collections.abc import Sequence
 from typing import Any, Optional
 
 from ndf.adapters.github import GitHubError
-from ndf.domains.crossreview import drive_mvv, fixer, fixgate_decide, round_ci, round_tests, scope_decide, store, threads
+from ndf.domains.crossreview import drive_mvv, fixer, fixgate_decide, reviewing, round_ci, round_tests, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.fixer import Launcher
@@ -167,7 +167,7 @@ def settings_commit(cfg: Any) -> str:
     （`cfg.target_commit`）で、差分の起点（`cfg.base_commit`）とは分ける。`--base` に完全な SHA を渡すと差分の起点は PR の
     ブランチの途中のコミットのことがあり、そこから読むと PR の作成者が `env_allow` を広げてレビューの実行者の認証情報を
     子へ渡せる。マージ先の先頭を取得しない呼び手（`target_commit` が無い）だけ差分の起点から読む。"""
-    return str(cfg.target_commit or cfg.base_commit)
+    return str(reviewing._target_tip(cfg))
 
 
 def test_settings(run: Any) -> str:

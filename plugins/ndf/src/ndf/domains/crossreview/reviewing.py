@@ -401,7 +401,7 @@ def merged_diff(run: ReviewingRun, base: str, head: str) -> changes.MergedDiff:
     PR のマージ先の先頭（`target_commit`）。マージ先が比較元と同じなら、求め済みの merge-base を使う（PR 3944 の r3-5）。
     読んだ PR が開いていることは、fast-forward でマージした直後を差し引くために渡す（#4721 の決定 2）。差し引く変更の終わりは、
     ラウンドの記録と同じ `left_out` の値を使う（PR 5577 の r5-4）。"""
-    target = run.cfg.target_commit or run.cfg.base_commit
+    target = _target_tip(run.cfg)
     if base == head:
         # 同じ SHA どうしの差分は空なので、merge-base も差し引く範囲も求めない
         return changes.merged_since(run.g, base, head, target)
@@ -416,13 +416,14 @@ def _opened(run: ReviewingRun) -> bool:
 def _target_key(run: ReviewingRun, head: str) -> str:
     """`merge_bases` で、`head` と差分の比較に使うマージ先の先頭の merge-base を引くキー。マージ先が比較元と同じなら、比較元との
     merge-base（`drive._merge_base` が `head` のキーで書く）と同じ値なので共有する。"""
-    target = run.cfg.target_commit or run.cfg.base_commit
+    target = _target_tip(run.cfg)
     return head if target == run.cfg.base_commit else f"{target}...{head}"
 
 
-def _target_tip(run: ReviewingRun) -> str:
-    """マージ先の先頭（`target_commit`。無ければ比較元の `base_commit`）。"""
-    return run.cfg.target_commit or run.cfg.base_commit
+def _target_tip(cfg: Any) -> str:
+    """起動の設定 `cfg` のマージ先の先頭（`target_commit`。無ければ比較元の `base_commit`）。ラウンドの差分・merge-base の
+    キー・ラウンドテストの設定を読むコミット（`drive_tests.settings_commit`）が共有する。"""
+    return cfg.target_commit or cfg.base_commit
 
 
 def target_base(run: ReviewingRun, head: str) -> str:
@@ -430,7 +431,7 @@ def target_base(run: ReviewingRun, head: str) -> str:
     `left_out` が使う（PR 5577 の r3-1）。"""
     key = _target_key(run, head)
     if key not in run.merge_bases:
-        run.merge_bases[key] = run.g.merge_base(_target_tip(run), head)
+        run.merge_bases[key] = run.g.merge_base(_target_tip(run.cfg), head)
     return run.merge_bases[key]
 
 
