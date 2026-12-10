@@ -437,10 +437,18 @@ def _report(
 
 
 def _current_heads(text: str) -> str:
-    """旧版の「並列と直列」の列の見出しを今の見出しに読み替えた全文。表の比較だけに使い、`render` は今の見出しで書き直す。"""
+    """「並列と直列」の生成表の見出しの行だけ、旧版の列の見出しを今の見出しに読み替えた全文。
+
+    表の比較だけに使い、`render` は今の見出しで書き直す。本文やコードブロックに引いた旧版の見出しは読み替えない。
+    """
+    slot = review_units_decide.table_slot(text, _PARALLEL_TITLE, _PARALLEL_HEAD[:2])
+    if slot is None or slot.table is None:
+        return text
+    lines = text.split("\n")
+    head = slot.table.start
     for legacy in _LEGACY_PARALLEL_HEADS:
-        text = text.replace(f"| {legacy} |", f"| {_PARALLEL_HEAD[2]} |")
-    return text
+        lines[head] = lines[head].replace(f"| {legacy} |", f"| {_PARALLEL_HEAD[2]} |")
+    return "\n".join(lines)
 
 
 def paired_plan(units_path: str) -> str:

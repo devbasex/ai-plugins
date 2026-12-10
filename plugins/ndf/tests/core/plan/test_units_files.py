@@ -336,6 +336,16 @@ def test_check_docs_passes_a_table_with_the_parallel_heading_of_the_previous_ver
     assert uf.check(tree, [7], [], LIMITS, {7: 0}, True).stale_tables == ()
 
 
+def test_check_docs_passes_a_rendered_plan_that_quotes_the_previous_parallel_heading(tmp_path):
+    _units(tmp_path, "7")
+    tree = uf.Tree(tmp_path)
+    views = uf.check(tree, [7], [], LIMITS, {7: 0}, False).judgement.views
+    quote = "```\n| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |\n```\n"
+    _put(tmp_path, "7/plan.md", uf.render_tables(_plan(1) + quote, views))
+
+    assert uf.check(tree, [7], [], LIMITS, {7: 0}, True).stale_tables == ()
+
+
 def test_check_docs_reports_tasks_on_one_side_and_duplicate_headings(tmp_path):
     _units(tmp_path, "7", tasks=[_task("T1"), _task("T3")])
     _put(tmp_path, "7/plan.md", _plan(1, 2, 2) + "```\n### Task 9: 例\n```\n")
