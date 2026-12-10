@@ -133,16 +133,11 @@ def may_run_locally(cross_repo: bool, permission: Optional[str]) -> bool:
     return not cross_repo and permission in github.WRITE_PERMISSIONS
 
 
-def _test_section(raw: Optional[bytes], where: str, strict: bool) -> Optional[Mapping[str, Any]]:
-    """`test` のセクション。ファイルが無ければ空。JSON でなければ、`strict` なら `DriveStopped`、そうでなければ None（比べられない）。"""
+def _test_section(raw: Optional[bytes]) -> Mapping[str, Any]:
+    """`test` のセクション。ファイルが無ければ空。JSON でなければ `ValueError`（扱いは呼ぶ側が決める）。"""
     if raw is None:
         return {}
-    try:
-        data = json.loads(raw)
-    except ValueError as exc:
-        if strict:
-            raise DriveStopped("precondition", f"{where} の {PROJECT_FILE} が JSON でない: {exc}") from None
-        return None
+    data = json.loads(raw)
     test = data.get("test") if isinstance(data, dict) else None
     return test if isinstance(test, dict) else {}
 
@@ -153,9 +148,15 @@ def _base_test(g: git.Git, base: str) -> tuple[Mapping[str, Any], Optional[Mappi
         blobs = g.blobs(f"{base}:{PROJECT_FILE}", f"HEAD:{PROJECT_FILE}")
     except git.GitError as exc:
         raise DriveStopped("precondition", f"マージ先の {PROJECT_FILE} を読めない: {exc}") from None
-    approved = _test_section(blobs[0], f"マージ先 {base}", strict=True)
-    assert approved is not None  # strict は None を返さない
-    return approved, _test_section(blobs[1], "作業場所の HEAD", strict=False)
+    try:
+        approved = _test_section(blobs[0])
+    except ValueError as exc:
+        raise DriveStopped("precondition", f"マージ先 {base} の {PROJECT_FILE} が JSON でない: {exc}") from None
+    try:
+        head: Optional[Mapping[str, Any]] = _test_section(blobs[1])
+    except ValueError:
+        head = None  # 比べられない
+    return approved, head
 
 
 class Approved(NamedTuple):
