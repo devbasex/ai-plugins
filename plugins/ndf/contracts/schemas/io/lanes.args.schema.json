@@ -679,6 +679,17 @@
         "sprint_id": {
           "type": "string",
           "x-ndf-positional": true
+        },
+        "--act": {
+          "type": "string",
+          "description": "待機を出る手のキー（standby_left の act）"
+        },
+        "--answered": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "受け取った承認のリクエストのキー（1 件ずつ繰り返す）"
         }
       },
       "required": [

@@ -143,22 +143,15 @@ def answer_seconds() -> float:
     return float(limits.value("relay.lanes-ask", "answer_seconds"))
 
 
-# `ndf relay answer` の原因のうち、ラッパーがこの試行の回答を後から入れることが無い（確定して入らない）もの（#5151 の決定 2・8）
-SETTLED_CAUSES = frozenset({"cache_expired", "unsupported", "no_question", "not_entered"})
-# 結果の待ち時間を過ぎた原因（未確定。`attempt` を持つ）
-PENDING_CAUSE = "pending"
 # `ndf relay answer --withdraw` の結果。`busy` はラッパーの排他を取れないか結果を読めない（取り下げたか分からない）
 Withdrawal = Literal["withdrawn", "taken", "settled", "busy"]
-WITHDRAWALS: frozenset[str] = frozenset({"withdrawn", "taken", "settled", "busy"})
 
 
-def _relay_answer(
-    repo: str, plan: str, lane_name: str, tool_use_id: str, extra: Sequence[str], run: Optional[Any]
-) -> tuple[Optional[dict[str, Any]], str]:
+def _relay_answer(wrapper: str, tool_use_id: str, extra: Sequence[str], run: Optional[Any]) -> tuple[Optional[dict[str, Any]], str]:
     """`ndf relay answer <ラッパー> --tool-use-id <ID> <extra>` を打ち、最後の結果 JSON と、読めないときの理由の文を返す。
 
     コマンドを待つ時間は `answer_seconds` に起動の秒を足した長さにする。`run` は `subprocess.run` の代わり（テスト用）。"""
-    argv = [str(launch.entry()), "relay", "answer", launch.wrapper_name(repo, plan, lane_name), "--tool-use-id", tool_use_id, *extra]
+    argv = [str(launch.entry()), "relay", "answer", wrapper, "--tool-use-id", tool_use_id, *extra]
     runner = run if run is not None else subprocess.run
     wait_seconds = answer_seconds() + STARTUP_SECONDS
     try:
@@ -174,17 +167,15 @@ def _relay_answer(
     return out, ""
 
 
-def to_wrapper(
-    repo: str, plan: str, lane_name: str, tool_use_id: str, line: str, run: Optional[Any] = None, require_cache: bool = False
-) -> dict[str, Any]:
+def to_wrapper(wrapper: str, tool_use_id: str, line: str, run: Optional[Any] = None, require_cache: bool = False) -> dict[str, Any]:
     """`ndf relay answer` を打ち、`{"ok": 真偽, "detail": 文}` を返す。`ok` はラッパーが回答の 1 行を会話へ入力したときだけ真。
 
     `require_cache` なら `--require-cache` を付ける（#5151 の決定 2）。入らなかった結果は 2 つに分ける。確定して入らない
-    （原因が `SETTLED_CAUSES`）なら `settled` と `cause` を、結果の待ち時間を過ぎた未確定（原因 `pending`）なら `pending` と
+    （原因が `cache_expired`・`unsupported`・`no_question`・`not_entered`）なら `settled` と `cause` を、結果の待ち時間を過ぎた未確定（原因 `pending`）なら `pending` と
     `attempt` を足す。呼び手は未確定の試行を `withdraw` で取り下げてから次の手を決める。
     """
     out, unreadable = _relay_answer(
-        repo, plan, lane_name, tool_use_id, ["--line", line, *(["--require-cache"] if require_cache else [])], run
+        wrapper, tool_use_id, ["--line", line, *(["--require-cache"] if require_cache else [])], run
     )
     if out is None:
         return {"ok": False, "detail": unreadable}
@@ -193,22 +184,22 @@ def to_wrapper(
     cause = out.get("cause")
     kind = cause["kind"] if isinstance(cause, dict) and "kind" in cause else out["status"]
     got: dict[str, Any] = {"ok": False, "detail": f"{kind}: {out['summary']}"}
-    if kind in SETTLED_CAUSES:
+    if kind in ("cache_expired", "unsupported", "no_question", "not_entered"):
         got.update(settled=True, cause=kind)
-    elif kind == PENDING_CAUSE:
+    elif kind == "pending":
         got.update(pending=True, attempt=out.get("attempt"))
     return got
 
 
-def withdraw(repo: str, plan: str, lane_name: str, tool_use_id: str, attempt: str, run: Optional[Any] = None) -> Withdrawal:
+def withdraw_attempt(wrapper: str, tool_use_id: str, attempt: str, run: Optional[Any] = None) -> Withdrawal:
     """未確定の試行 `attempt` の回答の要求を取り下げる（`ndf relay answer --withdraw <attempt>`。#5151 の決定 8）。
 
     `withdrawn` は要求を消せた（この試行は入らない）、`taken` はラッパーが既に要求を取った（結果を待つ）、`settled` は既に結果がある、
-    `busy` はラッパーの排他を取れなかった。結果を読めないときも、取り下げたと確かめられないので `busy` を返す（次の周で照合し直す）。
+    `busy` はラッパーの排他を取れなかった。結果を読めないときも、取り下げたと確かめられないので `busy` を返す（次の周で確かめ直す）。
     """
-    out, _ = _relay_answer(repo, plan, lane_name, tool_use_id, ["--withdraw", attempt], run)
+    out, _ = _relay_answer(wrapper, tool_use_id, ["--withdraw", attempt], run)
     got = out.get("withdraw") if out is not None else None
-    return got if isinstance(got, str) and got in WITHDRAWALS else "busy"  # type: ignore[return-value]
+    return got if isinstance(got, str) and got in ("withdrawn", "taken", "settled", "busy") else "busy"  # type: ignore[return-value]
 
 
 def watched_open(view: lane.PlanView, request: str) -> Optional[lane.Request]:

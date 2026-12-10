@@ -13,6 +13,8 @@ from ndf.progress.plan import deliver
 from plan_decls import REPO, doc
 from plan_decls import decl as _decl
 
+_WRAPPER = launch.wrapper_name(REPO, "p", "a")
+
 
 def _planned(st):
     with store.transaction(st) as conn:
@@ -178,7 +180,7 @@ def _result(status, kind=None):
 
 def test_to_wrapper_passes_the_line_to_the_wrapper_of_the_lane_and_reads_ok():
     run = _Runner(stdout="前の行\n" + _result("ok"))
-    got = deliver.to_wrapper(REPO, "p", "a", "t-1", "回答の 1 行", run)
+    got = deliver.to_wrapper(_WRAPPER, "t-1", "回答の 1 行", run)
     assert got["ok"] is True
     ((argv, kw),) = run.calls
     assert argv[1:] == ["relay", "answer", launch.wrapper_name(REPO, "p", "a"), "--tool-use-id", "t-1", "--line", "回答の 1 行"]
@@ -187,7 +189,7 @@ def test_to_wrapper_passes_the_line_to_the_wrapper_of_the_lane_and_reads_ok():
 
 @pytest.mark.parametrize("kind", ["no_question", "not_entered"])
 def test_to_wrapper_returns_a_stopped_answer_as_not_ok_with_its_cause(kind):
-    got = deliver.to_wrapper(REPO, "p", "a", "t-1", "l", _Runner(stdout=_result("stopped", kind)))
+    got = deliver.to_wrapper(_WRAPPER, "t-1", "l", _Runner(stdout=_result("stopped", kind)))
     assert got["ok"] is False and kind in got["detail"]
 
 
@@ -200,7 +202,7 @@ def test_to_wrapper_returns_a_stopped_answer_as_not_ok_with_its_cause(kind):
     ],
 )
 def test_to_wrapper_returns_a_timeout_or_an_unreadable_result_as_not_ok(run):
-    got = deliver.to_wrapper(REPO, "p", "a", "t-1", "l", run)
+    got = deliver.to_wrapper(_WRAPPER, "t-1", "l", run)
     assert got["ok"] is False and got["detail"]
 
 
@@ -438,29 +440,29 @@ def _stopped(kind, **extra):
 
 def test_to_wrapper_with_require_cache_passes_the_flag():
     run = _Runner(stdout=_result("ok"))
-    assert deliver.to_wrapper(REPO, "p", "a", "t-1", "l", run, require_cache=True)["ok"] is True
+    assert deliver.to_wrapper(_WRAPPER, "t-1", "l", run, require_cache=True)["ok"] is True
     ((argv, _),) = run.calls
     assert argv[-1] == "--require-cache"
     plain = _Runner(stdout=_result("ok"))
-    deliver.to_wrapper(REPO, "p", "a", "t-1", "l", plain)
+    deliver.to_wrapper(_WRAPPER, "t-1", "l", plain)
     assert "--require-cache" not in plain.calls[0][0]
 
 
 @pytest.mark.parametrize("kind", ["cache_expired", "unsupported", "no_question", "not_entered"])
 def test_to_wrapper_returns_an_answer_that_will_never_enter_as_settled(kind):
-    got = deliver.to_wrapper(REPO, "p", "a", "t-1", "l", _Runner(stdout=_stopped(kind)), require_cache=True)
+    got = deliver.to_wrapper(_WRAPPER, "t-1", "l", _Runner(stdout=_stopped(kind)), require_cache=True)
     assert got["ok"] is False and got["settled"] is True and got["cause"] == kind and "pending" not in got
 
 
 def test_to_wrapper_returns_a_result_past_its_wait_as_pending_with_the_attempt():
-    got = deliver.to_wrapper(REPO, "p", "a", "t-1", "l", _Runner(stdout=_stopped("pending", attempt="at1")), require_cache=True)
+    got = deliver.to_wrapper(_WRAPPER, "t-1", "l", _Runner(stdout=_stopped("pending", attempt="at1")), require_cache=True)
     assert got["ok"] is False and got["pending"] is True and got["attempt"] == "at1" and "settled" not in got
 
 
 @pytest.mark.parametrize("outcome", ["withdrawn", "taken", "settled", "busy"])
 def test_withdraw_passes_the_attempt_to_the_wrapper_and_reads_the_outcome(outcome):
     run = _Runner(stdout=json.dumps({"status": "ok", "summary": "s", "withdraw": outcome}))
-    assert deliver.withdraw(REPO, "p", "a", "t-1", "at1", run) == outcome
+    assert deliver.withdraw_attempt(_WRAPPER, "t-1", "at1", run) == outcome
     ((argv, _),) = run.calls
     assert argv[1:] == ["relay", "answer", launch.wrapper_name(REPO, "p", "a"), "--tool-use-id", "t-1", "--withdraw", "at1"]
 
@@ -475,5 +477,5 @@ def test_withdraw_passes_the_attempt_to_the_wrapper_and_reads_the_outcome(outcom
     ],
 )
 def test_withdraw_reads_an_unreadable_result_as_busy(run):
-    # 取り下げたか分からないときは、入らないとみなさない（次の周で照合し直す）
-    assert deliver.withdraw(REPO, "p", "a", "t-1", "at1", run) == "busy"
+    # 取り下げたか分からないときは、入らないとみなさない（次の周で確かめ直す）
+    assert deliver.withdraw_attempt(_WRAPPER, "t-1", "at1", run) == "busy"
