@@ -9,6 +9,8 @@ import time
 from collections.abc import Callable
 from typing import TypeVar
 
+import tenacity
+
 from ndf.contracts import limits
 from ndf.progress import store
 
@@ -28,13 +30,23 @@ def absorbed(
 
     読み直す前は期限までの残りを越えない間隔で眠り、眠った後にも期限を確かめる。期限に達していれば新しい読みを始めず、
     最後に受けた `StoreBusy` を外へ出す。ほかの例外はそのまま外へ出し、`call` の戻り値は `None` を含めてそのまま返す。"""
-    while True:
+    last: list[store.StoreBusy] = []
+
+    def attempt() -> T:
+        if last and clock() >= deadline:  # 眠った後に期限へ達していれば、新しい読みを始めない
+            raise last[-1]
         try:
             return call(_read_deadline(deadline, clock))
-        except store.StoreBusy:
-            rest = deadline - clock()  # 時計は 1 回だけ読む。判定と眠る秒の間に期限をまたぐと負の秒を渡すため
-            if rest <= 0:
-                raise
-            sleep(min(interval, rest))
-            if clock() >= deadline:
-                raise
+        except store.StoreBusy as exc:
+            last.append(exc)
+            raise
+
+    retrying = tenacity.Retrying(
+        retry=tenacity.retry_if_exception_type(store.StoreBusy),
+        stop=lambda _: clock() >= deadline,
+        # 判定と眠る秒の間に期限をまたいでも負の秒を渡さない
+        wait=lambda _: max(0.0, min(interval, deadline - clock())),
+        sleep=sleep,
+        reraise=True,
+    )
+    return retrying(attempt)
