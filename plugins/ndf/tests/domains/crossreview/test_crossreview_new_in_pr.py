@@ -81,6 +81,17 @@ def test_the_round_is_used_only_while_the_same_changes_of_the_target_are_left_ou
     assert scope_decide.same_review({**row, "focus": ["今の重点"], "unit": "u2", "mvv": {"id": APPROVED}}, basis) is reuse
 
 
+def test_a_round_of_an_earlier_version_is_moved_only_when_the_target_was_the_base() -> None:
+    """PR 5577 の r6-6〜r6-8: 範囲の記録の無い前のバージョンの記録は、マージ先が比較元そのもので比較元のブランチが同じときだけ、
+    何も差し引かなかったと決める。ほかは決められないので、再利用も起点もしない。"""
+    row = _record(mvv={scope_decide.MVV_BRANCH: "main"})
+    now = scope_decide.Basis("b1", base_branch="main", left_out="")
+    assert scope_decide.left_out_of(row, now) is None and scope_decide.restored(row, now) is True
+    assert scope_decide.left_out_of(row, now._replace(plain=True)) == "" and scope_decide.restored(row, now._replace(plain=True)) is False
+    assert scope_decide.left_out_of(row, now._replace(plain=True, base_branch="develop")) is None
+    assert scope_decide.left_out_of({**row, LEFT: "m"}, now) == "m"
+
+
 def _head(cwd: Path) -> str:
     return sh(cwd, "rev-parse", "HEAD").strip()
 
@@ -431,8 +442,10 @@ FULL = scope_decide.Scope(scope_decide.FULL, None, ())
         (True, {LEFT: "m"}, local_scope._Target(REF, "b", True), None, (FULL, [])),
         # マージ先を読めない: 起点のラウンドが差し引いていた（決められない記録を含む）ときだけ知らせる
         (False, {LEFT: "b0"}, local_scope._Target(None, "b", False), None, (SINCE, [local_scope.TARGET_UNKNOWN])),
-        (False, {}, local_scope._Target(REF, "b", False), git.GitError("無い"), (SINCE, [local_scope.TARGET_UNKNOWN])),
+        # 差し引いた範囲を決められない記録は run も起点に使わない。設計の PR は今回の値が変わるだけで全差分になる（r6-3）
+        (False, {}, local_scope._Target(REF, "b", False), git.GitError("無い"), (FULL, [])),
         (False, {LEFT: ""}, local_scope._Target(None, "b", False), None, (SINCE, [])),
+        (True, {LEFT: ""}, local_scope._Target(None, "b", False), None, (SINCE, [local_scope.TARGET_UNKNOWN])),
     ],
 )
 def test_review_scope_checks_what_run_leaves_out_of_the_target(

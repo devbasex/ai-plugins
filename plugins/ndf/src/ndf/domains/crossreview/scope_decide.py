@@ -246,7 +246,8 @@ class Basis(NamedTuple):
     #4369）で、`pr_optional` が真なら識別子の記録の無いラウンドも合う（読んだ PR の確認を求めない起動）。`number` は状態の
     今の PR 番号（`current_number`）、`rewound` はその番号が巻き直し後のものか（`is_rewound`。#3780）。
     `base_branch` は今回の比較元のブランチ（`run` と `review-scope` はいつも渡す。#3702・PR 4638 の r1-1）。`left_out` は今回の
-    全差分が差し引くマージ先の変更の終わり（`LEFT_OUT` と同じ形。None は確かめない。PR 5577 の r5-4）。"""
+    全差分が差し引くマージ先の変更の終わり（`LEFT_OUT` と同じ形。None は確かめない。PR 5577 の r5-4）。`plain` は今回のマージ先が
+    比較元そのもの（`--base` がマージ先のブランチ）か。範囲の記録の無い前のバージョンの記録を移すのに使う（`left_out_of`。r6-6）。"""
 
     base: Optional[str] = None
     reviewers: Optional[Collection[str]] = None
@@ -260,6 +261,7 @@ class Basis(NamedTuple):
     rewound: bool = False
     base_branch: Optional[str] = None
     left_out: Optional[str] = None
+    plain: bool = False
 
 
 def current_number(state: Mapping[str, Any]) -> Optional[int]:
@@ -296,11 +298,24 @@ def _same_pr(record: Mapping[str, Any], basis: Basis) -> bool:
     return str(record[PR]).casefold() == basis.pr.casefold() if PR in record else basis.pr_optional
 
 
+def left_out_of(record: Mapping[str, Any], basis: Basis) -> Optional[str]:
+    """ラウンドの全差分が差し引いたマージ先の変更の終わり（`LEFT_OUT`）。決められなければ None。
+
+    範囲の記録の無いラウンド（前のバージョンが書いた）は、前のバージョンもマージ先が比較元そのものなら比較基点からの merge-base を
+    差し引く起点にしたので、何も差し引いていない。今回のマージ先が比較元そのもので（`basis.plain`）、そのラウンドの比較元の
+    ブランチが今回と同じなら、同じ指定で回したラウンドとみなし、差し引かなかった（空文字列）と決める。マージ先の履歴が前へ
+    進んだかは仮定しない。ほかは差し引いた範囲を決められない（PR 5577 の r4-2・r5-1・r6-6〜r6-8）。"""
+    if LEFT_OUT in record:
+        end = record[LEFT_OUT]
+        return end if isinstance(end, str) else None
+    same = basis.base_branch is not None and _mvv_record(record).get(MVV_BRANCH) == basis.base_branch
+    return "" if basis.plain and same else None
+
+
 def same_subtraction(record: Mapping[str, Any], basis: Basis) -> bool:
     """ラウンドを読んだときと今回とで、マージ先から実際に差し引いた範囲が同じか（PR 5577 の r1-2・r3-1・r4-3・r5-2）。比較基点は
-    `_matches` が照らすので、差し引いた変更の終わり（`LEFT_OUT`）を比べる。範囲の記録の無いラウンドは、差し引いた範囲を決められない
-    ので違うとみなす（r4-2・r5-1）。"""
-    return basis.left_out is None or (LEFT_OUT in record and record[LEFT_OUT] == basis.left_out)
+    `_matches` が照らすので、差し引いた変更の終わり（`left_out_of`）を比べる。決められなければ違うとみなす（r4-2・r5-1）。"""
+    return basis.left_out is None or left_out_of(record, basis) == basis.left_out
 
 
 def restored(record: Mapping[str, Any], basis: Basis) -> bool | tuple[str, str]:
@@ -309,24 +324,19 @@ def restored(record: Mapping[str, Any], basis: Basis) -> bool | tuple[str, str]:
 
     head が進むと差し引く範囲も変わるので、一致では照らさない。前のラウンドが差し引いた変更の終わりが、今回の全差分が除く範囲の
     終わり（今回が差し引くならその終わり、差し引かないなら比較基点）の祖先なら戻らない。マージ先をリベースして merge-base が前へ
-    戻ると、前に差し引いた変更が戻る。範囲の記録の無いラウンドは、差し引いた範囲を決められないので戻るとみなす。`basis.left_out`
+    戻ると、前に差し引いた変更が戻る。差し引いた範囲を決められないラウンドは戻るとみなす。`basis.left_out`
     の無い起動（確かめない）は戻らないとみなす。"""
     if basis.left_out is None:
         return False
-    if LEFT_OUT not in record:
+    end = left_out_of(record, basis)
+    if end is None:
         return True
-    end = record[LEFT_OUT]
     if not end:
         return False
     later = basis.left_out or basis.base
-    if not isinstance(end, str) or later is None:
+    if later is None:
         return True
     return False if end == later else (end, later)
-
-
-def subtracted(record: Mapping[str, Any]) -> bool:
-    """ラウンドがマージ先の変更を差し引いて読んだとみなすか（範囲の記録の無いラウンドも含む）。"""
-    return record.get(LEFT_OUT) != ""
 
 
 def _matches(record: Mapping[str, Any], basis: Basis, checked: bool = True) -> bool:

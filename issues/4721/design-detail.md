@@ -15,13 +15,17 @@
 ```text
 plugins/ndf/src/ndf/
 ├── adapters/
-│   └── git.py                      # MergedStart・merged_tree・merged_start を足す
+│   └── git_merge.py                # MergedStart・merged_tree・left_out_end・merged_start を置く（git.py の行数の上限のため分けた）
 ├── domains/crossreview/
-│   ├── changes.py                  # _merged_tree を消し、merged_since が git.merged_start を呼ぶ
-│   ├── reviewing.py                # merged_diff が、読んだ PR が開いているかを merged_since へ渡す
+│   ├── changes.py                  # _merged_tree を消し、merged_since が git_merge.merged_start を呼ぶ。求め済みの E を end で渡す
+│   ├── reviewing.py                # 起点と HEAD の組ごとに E（left_out）を求め、merged_diff が開閉と E を merged_since へ渡す
+│   ├── drive.py                    # ラウンドの記録に E を書き、再利用と差分の起点の条件に今回の E を渡す
+│   ├── scope_decide.py             # 記録の E と今回の E で、収束の再利用と差分の起点を決める
+│   ├── round_scope.py              # 差分の起点で、前に差し引いた変更が戻らないかを Git で確かめる
+│   ├── local_scope.py              # review-scope が、取得済みのマージ先の参照から E を求めて同じ条件で照らす
 │   └── threads.py                  # PR のスレッドの照会で PR の状態（state）も読み、ReadPr に持たせる
 └── progress/
-    └── command.py                  # code_in_unreviewed_diff が git.merged_start を呼ぶ
+    └── command.py                  # code_in_unreviewed_diff が git_merge.merged_start を呼ぶ
 plugins/ndf/tests/
 ├── adapters/
 │   └── test_git_merged_tree.py *   # 移した処理の契約
@@ -29,15 +33,15 @@ plugins/ndf/tests/
     └── test_command.py             # 判定の受け入れ条件
 ```
 
-依存の向き（変更後）: `progress/command.py` と `domains/crossreview/changes.py` が、どちらも `adapters/git.py` を読む。`git.py` はどちらも読まない。読んでよい向きは依存の向きの表（`plugins/ndf/src/ndf/checks/children.json`）が決める。この表は、パッケージをまとまり（表では「子」と呼び、AD1・P1a・M5 などの名前を付ける）に分け、まとまりごとに、読んでよいまとまりと順番の数を決めている。Git を扱う層（`adapters/git.py` を含む AD1）は順番 3、工程（`progress/command.py` を含む P1a）は順番 4、cross-review（`domains/crossreview/` の M5）は順番 7 である。工程と cross-review はどちらも Git を扱う層を読めるが、工程は cross-review を読めない。変更の後も、下の層から上の層への読み込みは無く、循環も無い。
+依存の向き（変更後）: `progress/command.py` と `domains/crossreview/changes.py`・`reviewing.py` が、どちらも `adapters/git_merge.py` を読む。`git_merge.py` はどちらも読まない。読んでよい向きは依存の向きの表（`plugins/ndf/src/ndf/checks/children.json`）が決める。この表は、パッケージをまとまり（表では「子」と呼び、AD1・P1a・M5 などの名前を付ける）に分け、まとまりごとに、読んでよいまとまりと順番の数を決めている。Git を扱う層（`adapters/git.py` を含む AD1）は順番 3、工程（`progress/command.py` を含む P1a）は順番 4、cross-review（`domains/crossreview/` の M5）は順番 7 である。`adapters/git_merge.py` も AD1 に入る。工程と cross-review はどちらも Git を扱う層を読めるが、工程は cross-review を読めない。変更の後も、下の層から上の層への読み込みは無く、循環も無い。
 
-分け方の理由: 決定 2。比較の起点を決める処理は Git の操作（merge-base・祖先の確かめ・`merge-tree`）だけでできているので、両方が読める `adapters/git.py` に置く。マージ先の先頭をどこから読むか（決定 3）は工程の判定だけが使うので、`command.py` に置く。
+分け方の理由: 決定 2。比較の起点を決める処理は Git の操作（merge-base・祖先の確かめ・`merge-tree`）だけでできているので、両方が読める Git を扱う層に置く。`adapters/git.py` は行数の上限に近いので、`adapters/git_merge.py` に分けて置く。マージ先の先頭をどこから読むか（決定 3）は工程の判定だけが使うので、`command.py` に置く。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/adapters/git.py` | 変更 | 集めた時点 G と、HEAD が取り込んだマージ先の最新 B を自動マージし、比較の起点として返す | `git_parse`（`FULL_SHA`） | モジュール `git` | `MergedStart`（新設）、`merged_tree`（新設。`changes._merged_tree` を移す）、`merged_start`（新設） |
-| `plugins/ndf/src/ndf/domains/crossreview/changes.py` | 変更 | 相手役へ渡す差分を、移した処理で求めた起点から作る | `adapters.git` | モジュール `changes` | `merged_since`（変更。引数 `opened` を足す）、`_merged_tree`（削除） |
-| `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | 変更 | 相手役へ渡す差分を求めるとき、読んだ PR が開いているかを渡す | `changes`、`threads` | モジュール `reviewing` | `merged_diff`（変更）、`ReviewingRun`（欄 `read_pr` を足す。`drive._Run` は既に持つ） |
+| `plugins/ndf/src/ndf/adapters/git_merge.py` | 新設 | 差し引く変更の終わり E を決め、集めた時点 G と E を自動マージして比較の起点として返す | `git_parse`（`FULL_SHA`） | モジュール `git_merge` | `MergedStart`（新設）、`merged_tree`（新設。`changes._merged_tree` を移す）、`left_out_end`（新設）、`merged_start`（新設） |
+| `plugins/ndf/src/ndf/domains/crossreview/changes.py` | 変更 | 相手役へ渡す差分を、移した処理で求めた起点から作る | `adapters.git_merge` | モジュール `changes` | `merged_since`（変更。引数 `opened`・`end` を足す）、`_merged_tree`（削除） |
+| `plugins/ndf/src/ndf/domains/crossreview/reviewing.py` | 変更 | 相手役へ渡す差分を求めるとき、読んだ PR が開いているかと E を渡す | `changes`、`threads`、`adapters.git_merge` | モジュール `reviewing` | `merged_diff`（変更）、`target_base`（新設）、`left_out`（新設）、`ReviewingRun`（欄 `read_pr` を足す。`drive._Run` は既に持つ） |
 | `plugins/ndf/src/ndf/domains/crossreview/threads.py` | 変更 | PR のスレッドと head を読む照会で、PR の状態も読む | — | モジュール `threads` | `THREADS_QUERY`（`state` を足す）、`ReadPr`（欄 `opened: bool = False` を足す）、`GitHubPort.read_pr`（変更） |
 | `plugins/ndf/src/ndf/progress/command.py` | 変更 | 集めた後のコードレビューが必要かを、移した処理で求めた起点から決める | `adapters.git`、`adapters.github`、`core.branch_strategy` | モジュール `command` | `code_in_unreviewed_diff`（変更）、`_remote_tip`（変更。`_remote_unreviewed_range` を置き換える）、`_merge_tip`（新設）、`_pr_target`（新設）、`_code_touched`（新設）、`range_names`（新設）、`_code_since`（新設）、`range_diff_kinds`（呼ぶ関数を `range_names` に分けるだけ） |
 | `plugins/ndf/tests/adapters/test_git_merged_tree.py` | 新設 | 移した処理の 3 つの返り方を縛る | `adapters.git` | — | — |
@@ -45,23 +49,23 @@ plugins/ndf/tests/
 
 `plugins/ndf/src/ndf/adapters/github.py` は変えない（設計書の「設計の結果」の触るファイルからも外した）。スプリントのブランチを head に持つ開いた PR とそのマージ先は、既にある `GitHub.open_pulls_of_head` が返す `Pull.base_ref` で読める。
 
-設計の結果に無いファイルを 1 つ直す。`plugins/ndf/tests/domains/crossreview/test_crossreview_follow_base.py` は `changes._merged_tree` を呼んでいる。この呼ぶ先を `git.merged_tree` に変える。
+設計の結果に無いファイルを 1 つ直す。`plugins/ndf/tests/domains/crossreview/test_crossreview_follow_base.py` は `changes._merged_tree` を呼んでいる。この呼ぶ先を `git_merge.merged_tree` に変える。
 
 ## 比較の起点を決める処理（Git を扱う層）
 
 満たす決定: 決定 1、決定 2、受け入れ条件 1・2・4、不変条件 I1・I2
 
-分け方の理由: 決定 2 の契約を 1 つの関数 `merged_start` にし、`merge-tree` の起動と出力の読み取りを `merged_tree` に分ける。`merged_tree` は今の `changes._merged_tree` を中身を変えずに移したものである。テスト（`test_crossreview_follow_base.py`）が誤りの文を直接確かめているため、関数を分けたまま残す。`merged_start` は、求め済みの merge-base を省略できる引数で受ける。merge-base を既に求めた呼び手が、Git を打ち直さないためである。今の `reviewing.merged_diff` は、求め済みの merge-base を `known` として `changes.merged_since` の引数 `target` に渡している。`merged_since` はそれを `merged_start` の `target` へそのまま渡すので、`reviewing.py` は変えない。
+分け方の理由: 決定 2 の契約を 1 つの関数 `merged_start` にし、`merge-tree` の起動と出力の読み取りを `merged_tree` に分ける。`merged_tree` は今の `changes._merged_tree` を中身を変えずに移したものである。テスト（`test_crossreview_follow_base.py`）が誤りの文を直接確かめているため、関数を分けたまま残す。`merged_start` は、求め済みの merge-base を省略できる引数で受ける。merge-base を既に求めた呼び手が、Git を打ち直さないためである。この設計では、`reviewing.merged_diff` が、HEAD ごとに求めた merge-base（`reviewing.target_base`）と、起点と HEAD の組ごとに求めた E（`reviewing.left_out`）を `changes.merged_since` へ渡す。`merged_since` はそれを `merged_start` の `target` と `end` へそのまま渡す。ラウンドの記録に書く E と同じ値を使うので、`merged_start` は祖先の確かめを打ち直さない。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `MergedStart` | `plugins/ndf/src/ndf/adapters/git.py` | 新設 | `NamedTuple(tree: Optional[str], conflicted: tuple[str, ...])` | 比較の起点の tree と、自動マージで衝突したファイルを持つ。`tree` が None なら起点は集めた時点のコミットそのものである |
-| `merged_tree` | `plugins/ndf/src/ndf/adapters/git.py` | 新設 | `merged_tree(g: Git, ours: str, theirs: str) -> tuple[str, tuple[str, ...]]` | `ours` と `theirs` をメモリの上でマージした tree の ID と、衝突したファイルを返す（`changes._merged_tree` を移したもの） |
+| `MergedStart` | `plugins/ndf/src/ndf/adapters/git_merge.py` | 新設 | `NamedTuple(tree: Optional[str], conflicted: tuple[str, ...])` | 比較の起点の tree と、自動マージで衝突したファイルを持つ。`tree` が None なら起点は集めた時点のコミットそのものである |
+| `merged_tree` | `plugins/ndf/src/ndf/adapters/git_merge.py` | 新設 | `merged_tree(g: Git, ours: str, theirs: str) -> tuple[str, tuple[str, ...]]` | `ours` と `theirs` をメモリの上でマージした tree の ID と、衝突したファイルを返す（`changes._merged_tree` を移したもの） |
 | `left_out_end` | `plugins/ndf/src/ndf/adapters/git_merge.py` | 新設 | `left_out_end(g: Git, start: str, head: str, target: str, opened: bool) -> Optional[str]` | 差分から差し引くマージ先の変更の終わりのコミットを決める（差し引かなければ None）。差分の生成と、cross-review のラウンドの記録・再利用は、この 1 つの規則を使う（PR 5577 の r5-4） |
-| `merged_start` | `plugins/ndf/src/ndf/adapters/git.py` | 新設 | `merged_start(g: Git, start: str, head: str, tip: str, target: Optional[str] = None, opened: bool = False, end: Optional[str] = None) -> MergedStart` | 決定 2 の契約どおりに比較の起点を決める。`target` は `head` と `tip` の merge-base（省けばここで求める）。`opened` は、PR がまだ開いていると呼び手が確かめたときだけ真。`end` は求め済みの `left_out_end` の値（空文字列は差し引かない。省けばここで求める） |
-| `merged_since` | `plugins/ndf/src/ndf/domains/crossreview/changes.py` | 変更 | `merged_since(g: git.Git, start: str, head: str, base: str, target: Optional[str] = None, opened: bool = False) -> MergedDiff`（`opened` を足す） | 起点を `git.merged_start(g, start, head, base, target, opened)` で決め、`tree` が None なら `start..head` の差分を、あれば今と同じ手順で差分と行の帰属を返す |
+| `merged_start` | `plugins/ndf/src/ndf/adapters/git_merge.py` | 新設 | `merged_start(g: Git, start: str, head: str, tip: str, target: Optional[str] = None, opened: bool = False, end: Optional[str] = None) -> MergedStart` | 決定 2 の契約どおりに比較の起点を決める。`target` は `head` と `tip` の merge-base（省けばここで求める）。`opened` は、PR がまだ開いていると呼び手が確かめたときだけ真。`end` は求め済みの `left_out_end` の値（空文字列は差し引かない。省けばここで求める） |
+| `merged_since` | `plugins/ndf/src/ndf/domains/crossreview/changes.py` | 変更 | `merged_since(g: git.Git, start: str, head: str, base: str, target: Optional[str] = None, opened: bool = False, end: Optional[str] = None) -> MergedDiff`（`opened`・`end` を足す） | 起点を `git_merge.merged_start(g, start, head, base, target, opened, end)` で決め、`tree` が None なら `start..head` の差分を、あれば今と同じ手順で差分と行の帰属を返す |
 
 - `merged_start`
   - 事前条件: `start` と `head` は完全な SHA で、`start` は `head` の祖先である。SHA でないと `target in (start, head)` の比較が名前と SHA の違いで外れる
@@ -70,31 +74,38 @@ plugins/ndf/tests/
 
 `opened` は、PR がマージ先へ入った後の読み直しと、fast-forward の直後とを分けるための印である（設計書の決定 2）。Git の履歴だけでは 2 つを見分けられないので、呼び手が PR の状態から渡す。
 
-cross-review は、全差分から実際に差し引いたマージ先の変更の範囲をラウンドに記録し、収束の再利用と次の差分の起点をその範囲で照らす（PR 5577 の r1-2・r2-3・r2-5・r3-1）。`--base` を集めた時点に固定すると、PR をマージしても比較基点（`--base` と HEAD の merge-base）は変わらないが、差し引く範囲は変わるからである。差し引く範囲は、比較基点からあるコミット（以下 E）までにマージ先で入った変更である。E は `left_out_end` が、HEAD とマージ先の先頭の merge-base（以下 T）と PR の開閉から次のように決める。
+この設計では、cross-review が全差分から差し引くマージ先の変更の範囲をラウンドに記録し、収束の再利用と次の差分の起点をその範囲で照らす（PR 5577 の r1-2・r2-3・r2-5・r3-1）。これまでのラウンドの記録には、この範囲が無かった。`--base` を集めた時点に固定すると、PR をマージしても比較基点（`--base` と HEAD の merge-base）は変わらないが、差し引く範囲は変わる。そのため、これまでは差し引いた変更が差分に戻っても、前の収束を再利用していた。差し引く範囲は、比較基点からあるコミット（以下 E）までにマージ先で入った変更である。E は `left_out_end` が、HEAD とマージ先の先頭の merge-base（以下 T）と PR の開閉から次のように決める。
 
 - T が比較基点と同じか、その祖先なら、E は無しとする
 - T が HEAD なら、PR が開いているときだけ E を HEAD とする。T が HEAD になるのは、fast-forward でマージした直後と、PR がマージ先へ入った後である
 - それ以外では E を T とする。マージ先と分かれた履歴では、開閉によらず同じ範囲になる
 
-差分を作る `merged_start` も、この規則で求めた E を使う。そのため、ラウンドの記録と実際に読んだ差分は食い違わない（PR 5577 の r5-2・r5-4）。記録と照らし方は次のとおりである。
+この設計では、差分を作る `merged_start` も、この規則で求めた E を使う。そのため、ラウンドの記録と実際に読んだ差分は食い違わない（PR 5577 の r5-2・r5-4）。この設計で足す記録と照らし方は次のとおりである。
 
-- ラウンドの記録に E（`scope_decide.LEFT_OUT`。E が無しなら空文字列）を書く。E は起点と HEAD の組ごとに 1 回だけ求め、記録・再利用の確かめ・ラウンドの差分で共有する。T も HEAD ごとに 1 回だけ求める。マージ先が比較元と同じなら、T は比較基点と同じ値なので Git を打ち直さない
+- ラウンドの記録に E（`scope_decide.LEFT_OUT`。E が無しなら空文字列）を書く。E は起点と HEAD の組ごとに 1 回だけ求め（`reviewing.left_out`）、記録・再利用の確かめ・ラウンドの差分で共有する。T も HEAD ごとに 1 回だけ求める。マージ先が比較元と同じなら、T は比較基点と同じ値なので Git を打ち直さない。同じ比較基点で今の T を E に記録したラウンドがあれば、T が比較基点の祖先でないことは確かめ済みなので、祖先の確かめも打たない（PR 5577 の r6-5）
 - 収束の再利用（`_matches`）では、記録の E と今の E が同じときだけ再利用する。T の SHA が変わっても、どちらも E が無しなら再利用する。たとえば、マージ先を取り込まずに収束した PR を通常のマージコミットでマージした後に、同じ HEAD で読み直す場合である（PR 5577 の r4-3・r4-4）
 - 実装 PR の次の差分の起点（`round_scope.read_origin`）では、HEAD が進むと E も変わるので、一致では照らさない。前のラウンドが差し引いた変更が、今回の全差分に戻らないかを照らす。今回の全差分が除く範囲の終わりは、今の E があれば E、無ければ比較基点である。前のラウンドの E がその祖先なら戻らないので、前のラウンドを起点にする。祖先でなければ、起点にせず全差分を読む。マージ先をリベースして T が前へ戻った場合も、これで全差分になる（PR 5577 の r4-1）。祖先の確かめは、前のラウンドの E がその終わりと違い、前の HEAD が今の HEAD の祖先かの確かめと同じ組でもないときだけ打つ（PR 5577 の r5-7）
-- E の記録が無いラウンド（これを足す前のバージョンが書いた記録）は、差し引いた範囲を確かめられない。マージ先のリベースまで考えると、記録の値から範囲を推し量れないので、収束を再利用せず、差分の起点にもしない（PR 5577 の r4-2・r5-1）。版を上げた後の最初の 1 回だけ、全差分を読み直す
+- E の記録が無いラウンド（これを足す前のバージョンが書いた記録）は、次の表のとおり 2 つに分ける（PR 5577 の r4-2・r5-1・r6-6〜r6-8）。マージ先の履歴が前へ進んだとは仮定しない
 
-設計 PR と実装 PR では、前のラウンドを差分の起点にする条件が違う。実装 PR の `run` は、上の「戻らないか」で決める。設計 PR の `run` は、収束の再利用と同じ `_matches` で決めるので、E が変わると前のラウンドを起点にしない。HEAD がマージ先と分かれたままでも、マージ先の更新を取り込んで E が変われば、全差分を読む。
+| 前のバージョンの記録 | 扱い | 理由 |
+| --- | --- | --- |
+| 今回のマージ先が比較元そのもの（`--base` がマージ先のブランチ）で、記録の比較元のブランチが今回と同じ | E は無しとして移す。収束の再利用も差分の起点も、ほかの記録と同じ条件で使う | 前のバージョンも、マージ先が比較元そのものなら比較基点を merge-base として差し引いたので、何も差し引いていない。差分が変わらず収束済みの PR は、版を上げた後も、相手役を起動せずに前の結果を返して次の工程へ進む |
+| それ以外（`--base` をコミットに固定した PR など） | 収束を再利用せず、差分の起点にもしない。版を上げた後の最初の 1 回だけ、全差分を読み直す | 前のバージョンは、PR のマージ先との merge-base まで差し引いた。その merge-base は記録に無く、マージ先のリベースまで考えると今の値から推し量れない |
 
-`review-scope` は GitHub を読まないので、PR の開閉を確かめられない。そこで、取得済みの PR のマージ先の参照（`refs/remotes/<リモート>/<マージ先>`。`--base` に渡したコミットではない）から E を求め、`run` と同じ条件で前のラウンドを起点にできるかを決める。照らすのは、起点に選んだラウンドの記録である。HEAD の SHA から記録を探し直すと、責了としたコミットを起点にしたときや、同じ HEAD の記録が複数あるときに、別のラウンドを選ぶからである（PR 5577 の r2-2・r3-2・r3-3・r4-5）。
+この設計では、設計 PR と実装 PR で、前のラウンドを差分の起点にする条件が違う。実装 PR の `run` は、上の「戻らないか」で決める。設計 PR の `run` は、収束の再利用と同じ `_matches` で決めるので、E が変わると前のラウンドを起点にしない。HEAD がマージ先と分かれたままでも、マージ先の更新を取り込んで E が変われば、全差分を読む。
 
-差し引く範囲の条件は起点を外すだけなので、`review-scope` は、ほかの条件で前のラウンドからの範囲に決まったときだけマージ先を読む（PR 5577 の r5-6）。`--base` がマージ先のブランチそのものなら、E は無しと決まるので Git を起動しない。結果と注意は次の表のとおりである。
+`review-scope` はこれまでも GitHub に問い合わせていなかったので、PR の開閉を確かめられない。この設計では、取得済みの PR のマージ先の参照（`refs/remotes/<リモート>/<マージ先>`。`--base` に渡したコミットではない）から E を求め、`run` と同じ条件で前のラウンドを起点にできるかを決める。照らすのは、起点に選んだラウンドの記録である。HEAD の SHA から記録を探し直すと、責了としたコミットを起点にしたときや、同じ HEAD の記録が複数あるときに、別のラウンドを選ぶからである（PR 5577 の r2-2・r3-2・r3-3・r4-5）。
+
+差し引く範囲の条件は起点を外すだけなので、この設計の `review-scope` は、ほかの条件で前のラウンドからの範囲に決まったときだけマージ先を読む（PR 5577 の r5-6）。`--base` がマージ先のブランチそのものなら、E は無しと決まるので Git を起動しない。結果と注意は次の表のとおりである。
 
 | 場合 | 返す範囲 | 結果に添える注意 |
 | --- | --- | --- |
 | HEAD がマージ先の参照の祖先でない | `run` と同じ条件で照らした範囲 | 無し |
 | HEAD がマージ先の参照の祖先で、開いた場合と閉じた場合で結果が同じ | 同上 | 無し |
 | HEAD がマージ先の参照の祖先で、開いた場合と閉じた場合で結果が違う | 開いている場合の範囲 | PR が閉じていれば、`run` は違う範囲を読む（`local_scope.OPEN_UNKNOWN`）。設計 PR でも実装 PR でも、両方の場合を照らして決める（PR 5577 の r5-5） |
-| マージ先のブランチが分からないか参照を読めず、起点のラウンドが差し引いていた（記録の無いラウンドを含む） | 前のラウンドからの範囲 | マージ先を確かめられないので、`run` は全差分を読みうる（`local_scope.TARGET_UNKNOWN`） |
+| マージ先のブランチが分からないか参照を読めず、起点のラウンドに E の記録が無い（上の表で移せない前のバージョンの記録） | 全差分 | 無し。`run` もこの記録を起点に使わない（PR 5577 の r6-3） |
+| マージ先のブランチが分からないか参照を読めず、設計 PR か、起点のラウンドが何かを差し引いていた | 前のラウンドからの範囲 | マージ先を確かめられないので、`run` は全差分を読みうる（`local_scope.TARGET_UNKNOWN`）。設計 PR は今回の E が変わるだけで全差分になるので、前のラウンドが何も差し引いていなくても添える（PR 5577 の r6-3） |
+| マージ先のブランチが分からないか参照を読めず、実装 PR で、起点のラウンドが何も差し引いていない | 前のラウンドからの範囲 | 無し。前のラウンドが差し引いた変更が無いので、今回の E によらず差分に戻る変更は無い |
 
 `review-scope` で増える Git の起動は、前のラウンドからの範囲に決まり、`--base` がコミットのときの、HEAD の解決 1 回と merge-base 1 回と、祖先の確かめ 0〜2 回（E を決める 1 回と、差し引いた変更が戻らないかの 1 回）である。採らなかった案は、Git を起動せず、前のラウンドが差し引いていれば常に注意を添える案である。分かれた履歴のほとんどのラウンドで注意が出て、`run` が実際に全差分を読む場合と見分けられなくなるため採らなかった。
 

@@ -429,13 +429,18 @@ def target_base(run: ReviewingRun, head: str) -> str:
     return run.merge_bases[key]
 
 
-def left_out(run: ReviewingRun, base: str, head: str) -> str:
+def left_out(run: ReviewingRun, base: str, head: str, rounds: Sequence[object] = ()) -> str:
     """`base` から `head` までの差分から差し引くマージ先の変更の終わり（`git_merge.left_out_end`。差し引かなければ空文字列）。
     起点と head の組ごとに 1 回だけ求め、ラウンドの差分・ラウンドの記録（`scope_decide.LEFT_OUT`）・再利用の確かめが共有する
-    （PR 5577 の r5-2・r5-4）。"""
+    （PR 5577 の r5-2・r5-4）。前のラウンドの記録 `rounds` に、同じ比較基点で今の merge-base を終わりに記録したものがあれば、
+    merge-base が比較基点の祖先でないことは確かめ済みなので、祖先の確かめを打たない（r6-5）。"""
     key = f"left-out:{base}..{head}"
     if key not in run.merge_bases:
-        run.merge_bases[key] = git_merge.left_out_end(run.g, base, head, target_base(run, head), _opened(run)) or ""
+        target = target_base(run, head)
+        seen = target not in (base, head) and any(
+            isinstance(r, Mapping) and r.get(scope_decide.BASE) == base and r.get(scope_decide.LEFT_OUT) == target for r in rounds
+        )
+        run.merge_bases[key] = target if seen else git_merge.left_out_end(run.g, base, head, target, _opened(run)) or ""
     return run.merge_bases[key]
 
 

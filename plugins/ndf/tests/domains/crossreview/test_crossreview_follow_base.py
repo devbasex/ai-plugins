@@ -383,3 +383,10 @@ def test_the_merge_base_with_the_target_is_asked_once_per_head(merge_base: str) 
     run = SimpleNamespace(g=g, cfg=SimpleNamespace(target_commit="t", base_commit="b"), merge_bases={})
     assert reviewing.target_base(run, "h") == merge_base and reviewing.target_base(run, "h") == merge_base
     assert asked == [("t", "h")]
+
+
+def test_the_left_out_end_recorded_with_the_same_base_is_not_asked_again() -> None:
+    """PR 5577 の r6-5: 同じ比較基点で今の merge-base を終わりに記録したラウンドがあれば、祖先の確かめを打ち直さない。"""
+    g = SimpleNamespace(merge_base=lambda a, b: "m", is_ancestor=lambda a, b: pytest.fail("祖先の確かめを打った"))
+    run = SimpleNamespace(g=g, cfg=SimpleNamespace(target_commit="t", base_commit="b"), merge_bases={}, read_pr=None)
+    assert reviewing.left_out(run, "b1", "h", [{"base": "b1", "left_out": "m"}]) == "m"

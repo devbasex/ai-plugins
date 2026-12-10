@@ -522,7 +522,8 @@ def _basis(run: _Run, head: str, stand_in: bool = False) -> scope_decide.Basis:
         pr_optional=not run.cfg.check_pr,
         rewound=rewound,
         base_branch=run.mvv_branch,
-        left_out=reviewing.left_out(run, base, head),
+        left_out=reviewing.left_out(run, base, head, store.list_of(run.data, store.ROUNDS)),
+        plain=run.cfg.target_commit in (None, run.cfg.base_commit),
     )
 
 

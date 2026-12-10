@@ -216,16 +216,23 @@ def _with_target(
 
     `record` は範囲の起点に選んだラウンドの記録である（head の SHA から探し直さない）。差し引く範囲の条件は起点を外すだけなので、
     ほかの条件で前のラウンドからの範囲に決まったときだけ、マージ先を読む。条件を満たさなければ全差分にする。PR の開閉で結果が
-    変わるときは、開いている場合の範囲を返し `OPEN_UNKNOWN` を添える。マージ先を読めず、起点のラウンドが差し引いていた（決め
-    られない記録を含む）ときは `TARGET_UNKNOWN` を添える。
+    変わるときは、開いている場合の範囲を返し `OPEN_UNKNOWN` を添える。
+
+    マージ先を読めないときは、次のとおりにする（PR 5577 の r6-3）。差し引いた範囲を決められない記録は、`run` も起点に使わないので
+    全差分にする。設計の PR は今回の差し引きが変わるだけで `run` が全差分を読むので、いつも `TARGET_UNKNOWN` を添える。実装の PR は、
+    起点のラウンドが差し引いていたときだけ添える（差し引いていなければ、今回の値によらず戻る変更は無い）。
     """
     if scope.kind != scope_decide.SINCE or record is None:
         return scope, notes
+    full = scope_decide.Scope(scope_decide.FULL, None, ())
+    basis = basis._replace(base=target.base, plain=target.same)
     found = _left_outs(g, target)
     if found is None:
-        return scope, [*notes, TARGET_UNKNOWN] if scope_decide.subtracted(record) else notes
+        recorded = scope_decide.left_out_of(record, basis)
+        if recorded is None:
+            return full, notes
+        return scope, [*notes, TARGET_UNKNOWN] if every or recorded else notes
     outs, head = found
-    kept = [_kept(g, record, basis._replace(base=target.base, left_out=v), every, head) for v in outs]
-    full = scope_decide.Scope(scope_decide.FULL, None, ())
+    kept = [_kept(g, record, basis._replace(left_out=v), every, head) for v in outs]
     chosen = scope if kept[0] else full
     return chosen, [*notes, OPEN_UNKNOWN] if len(set(kept)) > 1 else notes
