@@ -116,7 +116,7 @@ def _consistency_errors(raw: dict[str, Any]) -> list[str]:
     ]
     kinds = {ev["kind"] for ev in raw["events"]}
     errs += [f"理由が要る事象の一覧に知らない種類: {k}" for k in raw["reason_required"] if k not in kinds]
-    errs += [f"中身の形 {name} がスキーマとして誤り: {e.message}" for name in raw["payloads"] for e in _payload_schema_errors(raw, name)]
+    errs += [f"中身の形がスキーマとして誤り: {e.message}" for e in _payload_schema_errors(raw["payloads"])]
     return errs + _event_errors(raw, names)
 
 
@@ -125,9 +125,10 @@ def _payload_schema(payloads: Mapping[str, Any], name: str) -> dict[str, Any]:
     return {**payloads[name], "$defs": dict(payloads)}
 
 
-def _payload_schema_errors(raw: dict[str, Any], name: str) -> list[SchemaError]:
+def _payload_schema_errors(payloads: Mapping[str, Any]) -> list[SchemaError]:
+    """中身の形の全体（`$defs` に並べた 1 つのスキーマ）を 1 回だけ確かめる。形ごとに `$defs` を付けて確かめ直さない。"""
     try:
-        Draft202012Validator.check_schema(_payload_schema(raw["payloads"], name))
+        Draft202012Validator.check_schema({"$defs": dict(payloads)})
     except SchemaError as exc:
         return [exc]
     return []

@@ -309,9 +309,12 @@ def _mark_text(body: dict, key: str) -> str:
 _STANDBY_KINDS = frozenset({"standby_left", "standby_returned"})
 
 
-def _fold_standby(marks: dict[tuple[str, str, str], StandbyMark], ev: model.Event) -> None:
+def _fold_standby(
+    marks: dict[tuple[str, str, str], StandbyMark], left: dict[tuple[str, str], dict[tuple[str, str], StandbyMark]], ev: model.Event
+) -> None:
     """`standby_left`・`standby_returned`（#5151）。載せた待ちのキーごとに、`marks` の最後の記録を置き換える。
-    同じキーに続く `standby_left` は 1 つになる。`marks` は呼び手（`fold_plan`）が畳み込みの間だけ持つ辞書である。"""
+    同じキーに続く `standby_left` は 1 つになる。`left` は最後の記録が `standby_left` のキーを（レーン, 行）ごとに持つ索引で、
+    キーの前の記録を外してから、今の記録が `standby_left` なら足す。どちらも呼び手（`fold_plan`）が畳み込みの間だけ持つ辞書である。"""
     d = ev.draft
     body = d.payload if isinstance(d.payload, dict) else {}
     lane = str(body["lane"]) if "lane" in body else d.row_key
@@ -321,7 +324,13 @@ def _fold_standby(marks: dict[tuple[str, str, str], StandbyMark], ev: model.Even
         kind = f"{kind}-{body['cause']}"
     mark = StandbyMark(kind, _mark_text(body, "act"), _mark_text(body, "row"), ev.seq, ev.at, covers, _child_of(body.get("child")))
     for w in covers:
+        before = marks.get((lane, w.reason, w.key))
+        if before is not None and before.kind == MARK_LEFT:
+            # 最後の記録が `standby_left` のキーは、必ずその記録の（レーン, 行）の索引にある
+            del left[(lane, before.row)][(w.reason, w.key)]
         marks[(lane, w.reason, w.key)] = mark
+        if kind == MARK_LEFT:
+            left.setdefault((lane, mark.row), {})[(w.reason, w.key)] = mark
 
 
 _PLAN_FOLDS: dict[str, Callable[[PlanView, model.Event], PlanView]] = {
@@ -362,13 +371,16 @@ def fold_plan(machine_id: str, events: list[model.Event], repo: Optional[str] = 
     state = model.table_state("plan", events)
     view = _plan_base(machine_id, created[0].draft.payload, state, repo)
     marks: dict[tuple[str, str, str], StandbyMark] = {}
+    left: dict[tuple[str, str], dict[tuple[str, str], StandbyMark]] = {}
     for ev in events:
         if ev.draft.kind in _STANDBY_KINDS:
-            _fold_standby(marks, ev)
+            _fold_standby(marks, left, ev)
         else:
             view = _fold_plan_event(view, ev)
         view = _note_input(view, ev)
-    return replace(view, merge_files=build_merge_files(view.merge_files.lines), idle=fold_idle(events), standby_marks=marks)
+    return replace(
+        view, merge_files=build_merge_files(view.merge_files.lines), idle=fold_idle(events), standby_marks=marks, standby_left=left
+    )
 
 
 def fold_idle(events: Iterable[model.Event]) -> IdleFold:
