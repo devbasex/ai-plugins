@@ -30,15 +30,16 @@ def absorbed(
 
     読み直す前は期限までの残りを越えない間隔で眠り、眠った後にも期限を確かめる。期限に達していれば新しい読みを始めず、
     最後に受けた `StoreBusy` を外へ出す。ほかの例外はそのまま外へ出し、`call` の戻り値は `None` を含めてそのまま返す。"""
-    last: list[store.StoreBusy] = []
+    last: store.StoreBusy | None = None  # 期限で外へ出すのは最後の 1 件だけなので、前の例外とトレースバックは持たない
 
     def attempt() -> T:
-        if last and clock() >= deadline:  # 眠った後に期限へ達していれば、新しい読みを始めない
-            raise last[-1]
+        nonlocal last
+        if last is not None and clock() >= deadline:  # 眠った後に期限へ達していれば、新しい読みを始めない
+            raise last
         try:
             return call(_read_deadline(deadline, clock))
         except store.StoreBusy as exc:
-            last.append(exc)
+            last = exc
             raise
 
     retrying = tenacity.Retrying(
