@@ -59,7 +59,8 @@ ATTEMPT_STATES = ("withdrawn", "taken", *ANSWER_RESULTS)
 # 取り下げた試行の目印の保存先（`<試行の ID>`）。回答を書くたびに SSOT をすべて読まないよう、取り下げの記録だけを列挙する（#5151）
 ANSWER_WITHDRAWALS_DIR = "answer-withdrawals"
 # ラッパーが回答の要求について対応する項目（`wrapper.json` の `answer_features`。無い状態のファイルは対応しない旧いラッパー。#5151）
-ANSWER_FEATURES = ("attempt", "require_cache", "withdraw")
+WITHDRAW = "withdraw"
+ANSWER_FEATURES = ("attempt", "require_cache", WITHDRAW)
 # レーンで拒否した質問の起動ごとの記録の名前の頭と、上限を越えた拒否のファイル。区分の無い質問の理由のキーの頭（#4304）
 NO_SOURCE = "no_source:"
 BUSY_PREFIX = "busy-"

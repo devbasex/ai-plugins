@@ -167,7 +167,7 @@ def _answer(args: argparse.Namespace) -> int:
     features = _answer_features(directory)
     if args.require_cache and "require_cache" not in features:
         return result.emit(
-            result.stopped(TOOL, "unsupported", f"ラッパー {args.name} は --require-cache に対応していない（要求を書いていない）")
+            result.stopped(TOOL, result.UNSUPPORTED, f"ラッパー {args.name} は --require-cache に対応していない（要求を書いていない）")
         )
     attempt = uuid.uuid4().hex
     deadline = time.monotonic() + limits.value("relay.lanes-ask", "answer_seconds")
@@ -216,10 +216,10 @@ def _withdraw_request(directory: Path, tool_use_id: str, attempt: str) -> int:
     """
     if not signals.valid_attempt(attempt):
         return result.emit(result.stopped(TOOL, "invalid", f"試行の ID の形が違う: {attempt}"))
-    if "withdraw" not in _answer_features(directory):
+    if signals.WITHDRAW not in _answer_features(directory):
         return result.emit(
             result.stopped(
-                TOOL, "unsupported", f"ラッパーが取り下げに対応していない。試行 {attempt} の要求は消しておらず、入力されたかは未確定"
+                TOOL, result.UNSUPPORTED, f"ラッパーが取り下げに対応していない。試行 {attempt} の要求は消しておらず、入力されたかは未確定"
             )
         )
     wait = limits.value("relay.lanes-ask", "answer_seconds")
@@ -232,7 +232,7 @@ def _withdraw_request(directory: Path, tool_use_id: str, attempt: str) -> int:
                 f"試行 {attempt} の取り下げの排他を取れないか、取り下げを記録できなかった（要求は消していない）。もう一度実行する",
             )
         )
-    return result.emit(result.result(TOOL, result.OK, f"試行 {attempt} の取り下げ: {got}", metrics={"withdraw": got}))
+    return result.emit(result.result(TOOL, result.OK, f"試行 {attempt} の取り下げ: {got}", metrics={signals.WITHDRAW: got}))
 
 
 def _denials_reset(args: argparse.Namespace) -> int:
