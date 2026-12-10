@@ -262,26 +262,33 @@ def test_request_close_refuses_a_run_down_that_gave_up_and_closes_a_format_diffe
 # --- 再開の記録 `plan_resumed`（#5550 の受け入れ条件 8） ---------------------------------------
 
 
+@pytest.fixture
+def lite(root):
+    """SQLite のステートマシンの DB。DB 製品に依らない確かめに使う（PostgreSQL の DB を作る子のプロセスを起動しない）。"""
+    with store.open_store(store.default_url(root), root) as st:
+        yield st
+
+
 def _resumed_events(st, pid):
     with store.transaction(st) as conn:
         return [e.draft.payload for e in store.read_events(conn, pid) if e.draft.kind == "plan_resumed"]
 
 
-def test_start_plan_on_a_running_plan_writes_the_failed_run_ids_in_plan_resumed(opened):
-    pid = _two(opened)
-    with store.transaction(opened) as conn:
+def test_start_plan_on_a_running_plan_writes_the_failed_run_ids_in_plan_resumed(lite):
+    pid = _two(lite)
+    with store.transaction(lite) as conn:
         plan.start_plan(conn, pid)
         assert plan.start_plan(conn, pid, failed=("wf-1", "wf-2"), rerun=("wf-2",)) == "running"
-    assert _resumed_events(opened, pid) == [{"failed": [], "rerun": []}, {"failed": ["wf-1", "wf-2"], "rerun": ["wf-2"]}]
+    assert _resumed_events(lite, pid) == [{"failed": [], "rerun": []}, {"failed": ["wf-1", "wf-2"], "rerun": ["wf-2"]}]
 
 
-def test_start_plan_refuses_a_rerun_id_that_is_not_failed_and_writes_nothing(opened, refused):
-    pid = _two(opened)
-    with store.transaction(opened) as conn:
+def test_start_plan_refuses_a_rerun_id_that_is_not_failed_and_writes_nothing(lite, refused):
+    pid = _two(lite)
+    with store.transaction(lite) as conn:
         events = len(store.read_events(conn, pid))
-    reason = refused(opened, lambda conn: plan.start_plan(conn, pid, failed=("wf-1",), rerun=("wf-9",)))
+    reason = refused(lite, lambda conn: plan.start_plan(conn, pid, failed=("wf-1",), rerun=("wf-9",)))
     assert "wf-9" in reason
-    with store.transaction(opened) as conn:
+    with store.transaction(lite) as conn:
         assert len(store.read_events(conn, pid)) == events
 
 
