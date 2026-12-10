@@ -447,7 +447,7 @@ def _list_pulls(ctx: Cycle, repo: str, targets: Sequence[_Target]) -> _Scan:
     memory, cwd = ctx.memory, targets[0].clone
     if repo in memory.listed:
         held, after, ended = memory.listed.pop(repo)
-        # 走査の後に終わった行があれば、終わりの後の走査が要るので読み直す
+        # 走査の後に終わった行があれば、終わりの後の走査が必要なので読み直す
         if {t.key for t in targets if t.ended} <= ended:
             if after is not None:
                 memory.since[repo] = after
