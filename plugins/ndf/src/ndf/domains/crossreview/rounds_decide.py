@@ -424,14 +424,8 @@ def stopped_head(last: Mapping[str, Any]) -> str:
     その修正が送ったコミットを持たない（送る前に止まった）か、`head` が無ければ `Unjudgeable`（それより前の修正へは戻らない）。"""
     test_fixes = last.get(TEST_FIXES)
     fixes = [last.get("fix"), *(test_fixes if isinstance(test_fixes, list) else ())]
-    for fix in reversed(fixes):
-        if not isinstance(fix, Mapping) or fix.get(ADVANCED) is False:
-            continue
-        pushed = fix.get("pushed")
-        if isinstance(pushed, str) and pushed:
-            return pushed
-        raise Unjudgeable("止まったときの head を決められない")
-    head = last.get("head")
+    advanced = [fix for fix in fixes if isinstance(fix, Mapping) and fix.get(ADVANCED) is not False]
+    head = advanced[-1].get("pushed") if advanced else last.get("head")
     if isinstance(head, str) and head:
         return head
     raise Unjudgeable("止まったときの head を決められない")
