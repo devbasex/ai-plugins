@@ -92,9 +92,9 @@
 ### Task 8: 途中で失敗した後の再実行・取り下げ・完了の記録
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/account_rename.py`、`plugins/ndf/tests/domains/relay/test_account_rename.py`
-- **変更内容:** `_judge` の再実行の判定の表の残りの行（`DONE`・`RESUME`・`AFTER_MOVE`・`WITHDRAW`・`GONE_BEFORE`・`GONE_AFTER`・別の改名の途中・別の登録簿の記録）と `_withdraw` を作る。完了で記録を `.renaming/done/` へ移し、終えた後の打ち直しに同じ `moved` を返す
+- **変更内容:** `_judge` の再実行の判定の表の残りの行（`DONE`・`RESUME`・`AFTER_MOVE`・`WITHDRAW`・`GONE_BEFORE`・`GONE_AFTER`・別の改名の途中・別の登録簿の記録）と `_withdraw` を作る。完了で記録を `.renaming/done/` へ移し、終えた後の再実行に同じ `moved` を返す
 - **満たす受け入れ条件:** 16・20
-- **進め方:** 4 つの処理の各直後に失敗を入れて同じ引数で打ち直すテストと、再実行の判定の表の各行のテストを先に書き、実装で通す
+- **進め方:** 4 つの処理の各直後に失敗を入れて同じ引数で実行し直すテストと、再実行の判定の表の各行のテストを先に書き、実装で通す
 
 ### Task 9: macOS の Keychain の項目を新しい名前へ写し、持ち主を確かめた旧い項目だけを消す
 

@@ -108,4 +108,4 @@
 | 古いエントリポイント | — | NDF 11.2 までの relay.py・relay.root・relay.version・ndf-relay と、それを呼ぶ 10.x の claude 関数のシェルの設定。ndf self install・uninstall が片付ける | — | — | `docs/specifications/ndf-cli-launcher-and-self-install.md` |
 | 打った時点の使用率 | — | コマンドを打った時刻以後に使用率の API から取れた値。自分の取得でも、ほかのプロセスが同じ時間に取った結果でもよい。一覧と最初のセグメントの選択はこれだけを使う | — | — | `docs/specifications/ndf-relay-fresh-usage.md` |
 | 改名 | — | 登録済みアカウントの名前を、ログインし直さずに別の名前へ変えること（ndf relay account rename <旧> <新>）。設定ディレクトリと、名前に結び付く記録をまとめて移す | — | — | — |
-| 改名の途中の記録 | — | 改名が途中で失敗したときに、同じ引数の rename で続きから終えるための記録（旧い名前・新しい名前・登録の世代・登録の指紋・Keychain の識別子など）。改名の途中はアカウントの保存先の .renaming/active/<新しい名前>.json に置き、改名を終えたら .renaming/done/<新しい名前>.json へ移す。完了後の記録は、終えた後の打ち直しに同じ結果を返すために残す | — | — | — |
+| 改名の途中の記録 | — | 改名が途中で失敗したときに、同じ引数の rename で続きから終えるための記録（旧い名前・新しい名前・登録の世代・登録の指紋・Keychain の識別子など）。改名の途中はアカウントの保存先の .renaming/active/<新しい名前>.json に置き、改名を終えたら .renaming/done/<新しい名前>.json へ移す。完了後の記録は、終えた後の再実行に同じ結果を返すために残す | — | — | — |
