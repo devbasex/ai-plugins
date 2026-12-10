@@ -113,7 +113,7 @@ def test_refactor_stage_of_the_workflow_builds_the_plan_with_the_candidates(tmp_
 
 def _default(gate: list[str]) -> list[str]:
     """追跡ブランチの無い作業場所の既定の起動（起点は手元の develop）。"""
-    return launch_scripts.refactor_launch("sprint/s1", "refs/heads/develop", "develop", gate)
+    return launch_scripts.refactor_launch("sprint/s1", "refs/heads/develop", "develop", "develop", gate)
 
 
 def _watch_load(monkeypatch) -> list[Path]:
@@ -125,7 +125,7 @@ def _watch_load(monkeypatch) -> list[Path]:
 
 
 def test_refactor_without_the_workflow_settings_is_the_default_launch(tmp_path, monkeypatch):
-    # #3908 の決定 7・受け入れ条件 2: `.ndf/project.json` に workflow が無ければ、既定の起動（REFACTOR_WITH_PR の包み）を組む。
+    # #3908 の決定 7・受け入れ条件 2: `.ndf/project.json` に workflow が無ければ、既定の起動（REFACTOR_WITH_SCOPE の包み）を組む。
     # 起点は読み込み済みの設定のマージ先（develop）を、工程の条件 code_in_diff と同じ規則で参照にしたもの
     seen = _watch_load(monkeypatch)
     values, _ = _refactor_values(tmp_path, monkeypatch, [1], lambda repo: None, DEFAULT_PROJECT)
@@ -143,7 +143,7 @@ def test_the_default_launch_takes_the_remote_of_the_worktree_as_the_stage_condit
     values, _ = _refactor_values(tmp_path, monkeypatch, [1], prepare, DEFAULT_PROJECT)
     repo = tmp_path / "repo"
     ref = command.BaseRef("refs/remotes/upstream/develop", "upstream/develop")
-    assert values["refactor"] == launch_scripts.refactor_launch("sprint/s1", *ref, ["--required", "test"])
+    assert values["refactor"] == launch_scripts.refactor_launch("sprint/s1", *ref, "develop", ["--required", "test"])
     assert command.base_ref(Git(repo), "develop") == ref
 
 
@@ -229,28 +229,28 @@ def _stale_develop(repo: Path) -> None:
 
 
 def _launch(repo: Path) -> list[str]:
-    """今の作業場所の既定の起動の並び（`bash -c 台本 ブランチ 差分の起点 ...`）。"""
+    """今の作業場所の既定の起動の並び（`bash -c 台本 差分の起点 ...`）。"""
     launch = refactor_values._default_launch({"branch": "sprint/s1"}, DEFAULT_PROJECT, str(repo))
     assert launch is not None
     return launch
 
 
 def _base_and_scope(repo: Path) -> tuple[str, list[str]]:
-    """既定の起動の `--base` の値と、台本が `--scope` に渡すファイル（差分の起点 `launch[4]` からの 3 ドットの差分）。
+    """既定の起動の `--base` の値と、台本が `--scope` に渡すファイル（差分の起点 `launch[3]` からの 3 ドットの差分）。
 
     台本は打たず、範囲は本物の git で台本と同じ差分を読んで確かめる（子のプロセスを起動するテストを増やさない）。
     """
     launch = _launch(repo)
-    diff = Git(repo).run("diff", "--name-only", "--diff-filter=d", f"{launch[4]}...HEAD")
+    diff = Git(repo).run("diff", "--name-only", "--diff-filter=d", f"{launch[3]}...HEAD")
     return launch[launch.index("--base") + 1], [f"./{name}" for name in diff.splitlines()]
 
 
 def _run_launch(tmp_path: Path, repo: Path) -> list[str]:
-    """既定の起動を偽の gh と偽のエントリポイントで打ち、エントリポイントが受けた引数を返す（台本の失敗の扱いを見る 1 件だけに使う）。"""
+    """既定の起動を偽のエントリポイントで打ち、エントリポイントが受けた引数を返す（台本の失敗の扱いを見る 1 件だけに使う）。"""
     launch = _launch(repo)
     tools = tmp_path / "bin"
     tools.mkdir(exist_ok=True)
-    for name, body in (("gh", "echo 7"), ("entry", 'printf "%s\\n" "$@" > "$ARGS_FILE"')):
+    for name, body in (("entry", 'printf "%s\\n" "$@" > "$ARGS_FILE"'),):
         (tools / name).write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
         (tools / name).chmod(0o755)
     launch[launch.index("ndf")] = str(tools / "entry")
@@ -264,7 +264,7 @@ def test_the_scope_leaves_out_the_base_side_files_when_the_local_base_is_stale(t
     # 受け入れ条件 1
     repo = _sprint_repo(tmp_path)
     _stale_develop(repo)
-    assert _launch(repo)[4] == ORIGIN_DEVELOP
+    assert _launch(repo)[3] == ORIGIN_DEVELOP
     assert _base_and_scope(repo) == ("origin/develop", ["./s.py"])
 
 
@@ -286,7 +286,7 @@ def test_the_scope_is_taken_from_the_local_base_without_a_remote(tmp_path):
     _commit(repo, "base.py")
     _git(repo, "branch", "develop")
     _commit(repo, "s.py")
-    assert _launch(repo)[4] == "refs/heads/develop"
+    assert _launch(repo)[3] == "refs/heads/develop"
     assert _base_and_scope(repo) == ("develop", ["./s.py"])
 
 

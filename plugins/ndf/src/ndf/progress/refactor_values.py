@@ -70,7 +70,7 @@ def _candidates(worktree: str, issues: Sequence[Any]) -> list[str]:
 def _default_launch(values: Mapping[str, route.Value], project: Mapping[str, Any], worktree: str) -> Optional[list[str]]:
     """設定（`workflow.launch.refactor`）が無いときの `refactor` の既定の起動（決まらなければ None）。
 
-    マージ先は読み込み済みの設定から（ファイルを読み直さない）、起点は工程の条件 `code_in_diff` と同じ規則
+    マージ先は読み込み済みの設定から（ファイルを読み直さない）求め、選ぶ PR のマージ先（`--pr-base`。#4716）に渡す。起点は工程の条件 `code_in_diff` と同じ規則
     （`command.base_ref`）で決める。最終ゲートの確かめ先は、工程の条件 `tests_verifiable` と同じ `means.decide` で決め、
     必須のチェックなら `--required <名前>...`、手元のテストなら `--local-test` を渡す（#4566 の不変条件 I1）。手段が無ければ None。
     ブランチ戦略の設定が検査に落ちれば `route.RouteError`（`route.default_base` と同じ理由の文）。
@@ -88,7 +88,7 @@ def _default_launch(values: Mapping[str, route.Value], project: Mapping[str, Any
     except branch_strategy.StrategyError as exc:
         raise route.RouteError(f"base を決められない: {exc.reason}") from None
     start = command.base_ref(Git(Path(worktree)), base)
-    return launch_scripts.refactor_launch(branch, start.ref, start.arg, gate)
+    return launch_scripts.refactor_launch(branch, start.ref, start.arg, base, gate)
 
 
 def fill(

@@ -436,7 +436,8 @@ def _fill_review(
 ) -> dict[str, route.Value]:
     """範囲がつなぎ目（`unreviewed_diff`）のステップの `{{review}}` の起点を、`unreviewed_range` で確かめた `gathered` にする。
 
-    既定の起動（`by_default`。`route.launch_values` が組んだもの）なら `review_launch` を `base=gathered` で組み直し、設定
+    既定の起動（`by_default`。`route.launch_values` が組んだもの）なら `review_launch` を `base=gathered` で組み直し（選ぶ PR の
+    マージ先は `route.review_pr_base` のまま）、設定
     （`workflow.launch.review`）の起動なら並びを書き換えずに後ろへ `--base <gathered>` を足す。`gathered` が入力に無ければ
     今のまま（空）。判定できなければ `FactUnknown`（工程の条件と同じ理由で止まる）。
     """
@@ -444,8 +445,9 @@ def _fill_review(
     if run.range != stages.UNREVIEWED_DIFF or GATHERED not in run.inputs or not isinstance(review, list):
         return {}
     _, _, gathered = unreviewed_range(run.inputs, cwd)
-    if by_default and isinstance(branch, str):
-        return {"review": launch_scripts.review_launch(t.name, branch, gathered)}
+    pr_base = route.review_pr_base(values) if by_default else None
+    if isinstance(branch, str) and pr_base is not None:
+        return {"review": launch_scripts.review_launch(t.name, branch, gathered, pr_base)}
     return {"review": [*review, "--base", gathered]}
 
 

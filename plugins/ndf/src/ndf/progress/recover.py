@@ -313,21 +313,21 @@ def restart_of(work_dir: Path) -> run_failed.Restart:
         return run_failed.Restart(False)
 
 
-# 既定のレビューの起動の並び（`launch_scripts.review_launch`）のうち、組む時点で決まる 2 つの値の目印
-_ARG0, _BASE = "\0arg0", "\0base"
+# 既定のレビューの起動の並び（`launch_scripts.review_launch`）のうち、組む時点で決まる 3 つの値の目印
+_ARG0, _BASE, _PR_BASE = "\0arg0", "\0base", "\0pr_base"
 
 
 def is_default_review(template: str, review: Any) -> bool:
     """差し込み `review` が、テンプレート `template` の既定の起動（設定で差し替えていない `ndf cross-review run`）か。
 
     工程から組んだ既定の起動は、後ろに区分の引数 `--round-pool <区分の名前>` が付く（`plan_runs.pool_values`）。"""
-    shape = launch_scripts.review_launch(template, _ARG0, _BASE)
+    shape = launch_scripts.review_launch(template, _ARG0, _BASE, _PR_BASE)
     if not isinstance(review, list) or not all(isinstance(x, str) for x in review):
         return False
     head, rest = review[: len(shape)], review[len(shape) :]
     if len(head) != len(shape) or not (rest == [] or (len(rest) == 2 and rest[0] == plan_runs.POOL_FLAG)):
         return False
-    return all(got == want or want in (_ARG0, _BASE) for got, want in zip(head, shape))
+    return all(got == want or want in (_ARG0, _BASE, _PR_BASE) for got, want in zip(head, shape))
 
 
 def launched_by_default(work_dir: Path, template: str) -> bool:

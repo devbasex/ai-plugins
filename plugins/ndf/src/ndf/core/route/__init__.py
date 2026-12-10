@@ -628,22 +628,32 @@ def stopped_after_test(step: str) -> bool:
     return step not in {"guard", "work", "acceptance", "test", "test-repeat", "fix"}
 
 
+def review_pr_base(values: Mapping[str, Value]) -> Optional[str]:
+    """既定のレビューが選ぶ PR のマージ先（`--pr-base`。#4716 の決定 2）。差し込み `base` があればその値、無ければ `repo` の
+    `default_base`（設定を読めなければ `RouteError`）。決まらなければ None。
+
+    PR を作るステップ（`pr`）と同じ差し込み `base` から決めるので、作る先と探す先が分かれない。テンプレートが `base` を
+    持たない（`cross-review` など）ときに `default_base` から補うのは、`derived` がテンプレートの params にある値しか補わない
+    ため（PR 3537 の指摘）。
+    """
+    base, repo = values.get("base"), values.get("repo")
+    if base is None and isinstance(repo, str) and repo:
+        base = default_base(Path(repo))
+    return base if isinstance(base, str) and base else None
+
+
 def _review_value(t: Template, values: Mapping[str, Value]) -> Optional[list[str]]:
     """設定が無いときの `{{review}}` の値（ブランチとマージ先が決まらなければ None）。
 
-    テンプレートが `base` を持たない（`cross-review` など）ときは、マージ先を `default_base` から決める（設定を読めなければ
-    `RouteError`）。`derived` はテンプレートの params にある値しか補わないため（PR 3537 の指摘）。実装のテンプレートは単位の
-    PR をレビューするので、起点を取得し直したリモートのマージ先（`<remote>/<base>`）にする（#3879 決定 2）。
+    マージ先は `review_pr_base` で決め、選ぶ PR のマージ先（`--pr-base`）にそのまま渡す。実装のテンプレートは単位の PR を
+    レビューするので、差分の起点を取得し直したリモートのマージ先（`<remote>/<base>`）にする（#3879 決定 2）。
     """
-    branch, base, repo = values.get("branch"), values.get("base"), values.get("repo")
-    if base is None and isinstance(repo, str) and repo:
-        base = default_base(Path(repo))
-    if not isinstance(branch, str) or not isinstance(base, str) or not branch or not base:
+    branch, pr_base = values.get("branch"), review_pr_base(values)
+    if not isinstance(branch, str) or not branch or pr_base is None:
         return None
-    if t.name == "impl":
-        base = f"{_given_remote(values) or git.default_remote()}/{base}"
+    base = f"{_given_remote(values) or git.default_remote()}/{pr_base}" if t.name == "impl" else pr_base
     target = _design_pr(values) if t.name in REVIEW_SOURCES else branch
-    return launch_scripts.review_launch(t.name, target, base)
+    return launch_scripts.review_launch(t.name, target, base, pr_base)
 
 
 def _design_pr(values: Mapping[str, Value]) -> str:
