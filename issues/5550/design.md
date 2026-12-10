@@ -122,7 +122,7 @@ graph TD
 
 | 要素 | 責務 |
 | --- | --- |
-| DB を開く処理（`progress/store.py`） | 表のバージョンの読み（`_read_version`）に実行オプション `READ_ONLY` を付け、排他を取らない読み取りにする。読むだけのトランザクションは新しく作らず、既存の `read_within` を使う（決定 1） |
+| DB を開く処理（`progress/store.py`） | 表のバージョンの読み（`_read_version`）に実行オプション `READ_ONLY` を付け、排他を取らない読み取りにする。読むだけの処理の入口として `read(store, body)` を足す。SQLite なら既存の `read_within` を、PostgreSQL なら今の `transaction` を呼ぶだけで、読み取りの実装は新しく作らない（決定 1） |
 | 計画のコマンド（`progress/plan/cli.py`） | `wait`・`status` と、その後の見守りプロセスの確かめの読みを `read_within` へ移す。止まりの種類 `workflow_failed` を結果へ変える（決定 1・6） |
 | 計画の始め方（`progress/plan/__init__.py`） | `start` が、計画が動いている間に打たれても、イベント `plan_resumed` を書く（決定 5） |
 | 計画のイベントの種類の表（`contracts/workflow/progress.json`） | `plan_resumed`（書き込み元はオーガナイザー）を足す（決定 5） |
@@ -144,7 +144,7 @@ graph TD
 | 名前 | 入力 | 出力（成功 / 失敗） | 失敗の形 | 互換性 |
 | --- | --- | --- | --- | --- |
 | 知らせ `run_down`（計画のリクエストの中身） | 見守りプロセスが起動し直しをやめたとき | 今の `kind`・`gave_up`・`reason`・`log` に、`cause`（`store_busy` / `workflow_failed` / `other`）を足す。`cause` が `workflow_failed` なら `workflow`（失敗した実行の ID）・`step`（ステップの名前）・`error`（下の「失敗の要約に載せてよいもの」）・`command`（`ndf lanes start --resume <計画>`）も足す | — | 項目を足すだけ。今の項目の意味は変えない。古い知らせ（`cause` が無い）は「そのほか」として読む |
-| `ndf lanes run <計画>` の結果 | 記録か今回の実行が、コードの例外の `ERROR` で終わり、その記録より後に `start` が打たれていない | 止まり（`status: stopped`）、`cause.kind: workflow_failed`、`metrics.failure` に `workflow`・`step`・`error` | 終了コード 1（止まりの種類の表の `failed`）。これまでは記録した例外の型で決まっていた（`StoreBusy` なら 75） | 呼ぶのは見守りプロセスだけである |
+| `ndf lanes run <計画>` の結果 | 記録か今回の実行が、コードの例外の `ERROR` で終わり、その記録より後に `start` が打たれていない | 止まり（`status: stopped`）、`cause.kind: workflow_failed`、`metrics.failure` に `workflow`・`step`・`error`・`failed_at`（失敗の記録の時刻。見守りプロセスが `plan_resumed` と比べる。決定 7） | 終了コード 1（止まりの種類の表の `failed`）。これまでは記録した例外の型で決まっていた（`StoreBusy` なら 75） | 呼ぶのは見守りプロセスだけである |
 | 同上 | 今回の実行（新しく始めた実行か fork した実行）で、リトライを使い切った例外が一時的な失敗だけだった | 止まり、`cause.kind: store_busy`（終了コード 75）。汎用の例外として返さない | — | 見守りプロセスは、これまでどおり間隔を広げて起動し直し、上限に達したら `cause: store_busy` の知らせを開く |
 | 計画のイベント `plan_resumed` | `ndf lanes start` が既存の計画を始めるか再開する | 計画のイベントを 1 件追記する（中身は無く、時刻だけを使う） | — | イベントの種類を足すだけ |
 | 読むだけのコマンド（`ndf lanes wait`・`ndf lanes status`・`ndf progress wait`） | 変えない | 変えない | 待ちの上限の秒を過ぎた後の読みが `StoreBusy` なら、これまでどおり `store_busy`（終了コード 75） | 変わらない |
@@ -159,6 +159,15 @@ graph TD
 | `error.summary` | 例外が NDF の止まりの種類（属性 `kind`）を持てば、`contracts/causes/` のその種類の要約（固定の文）。持たなければ「例外の本文は記録 `log` にある」の固定の文 |
 
 例外の本文は、これまでどおり子の出力として、計画の記録の保存先の `run.log`（知らせの `log` が指すファイル）にだけ残る。`step` はステップの関数名、`workflow` は実行の ID で、どちらも NDF が決めた値である。
+
+`error` だけを絞っても、本文は別の経路で知らせに入りうる。これまで、見守りプロセスは子の結果 JSON の `summary` を読み（`keep._read_outcome`）、「終了コード 75（`summary`）」の形で知らせの `reason` とリクエストの理由へ写していた。そこで、`advance` が `workflow_failed` と `store_busy` の結果を返すときは、結果 JSON の `summary` も次の決まった文だけから作る。結果 JSON のほかの項目にも例外の本文を入れない。
+
+| 結果 | `summary` |
+| --- | --- |
+| `workflow_failed` | 「耐久ワークフローの記録がコードの例外で終わっている」の固定の文に、ステップの名前と `error.type` を足した文 |
+| `store_busy`（今回の実行がリトライを使い切った・前の記録を読む前の読みが混雑した） | `contracts/causes/store_busy.json` の要約（固定の文） |
+
+見守りプロセスは、これまでどおり `summary` を `reason` へ写す。`summary` が決まった文だけになるので、知らせとリクエストの理由にも本文は入らない。
 
 ## 処理の流れ
 
@@ -193,6 +202,17 @@ sequenceDiagram
 
 11.3.x が残した `launch_lane`・`order_overlap` の `StoreBusy` の記録も、この判定で一時的な失敗になる。混雑が解けていれば、最初の起動し直しで続く。リトライを付けないリリースのステップが `StoreBusy` で終わった記録は、一時的な失敗に数えず、コードの例外と同じく人へ戻す（決定 3）。
 
+`deliver` だけは、記録した例外の形も見る。一時的な失敗に数えるのは、例外が `DBOSMaxStepRetriesExceeded` のときだけである。例外がそのままの `StoreBusy` なら、一時的な失敗に数えず人へ戻す。理由は次のとおりである。
+
+- この設計の版の `deliver` はリトライを付けるので、混雑で終わった記録は必ず `DBOSMaxStepRetriesExceeded` になる。外へ出る `StoreBusy` は送る前の読みのものだけなので、まだ送っていない
+- 11.3.x までの `deliver` はリトライを持たないので、そのままの `StoreBusy` が記録に残る。その `StoreBusy` が送る前の読みのものか、送った後の `answer_delivered` の書き込みのものかは、記録からは分からない。送った後のものを流し直すと、回答を送り直し、質問が閉じていれば動いているレーンを起動し直す
+
+人へ戻した `deliver` の記録は、次の手順で続ける。知らせ `run_down` には、`step` に `deliver` と、対象のリクエストを載せ、`command` にこの手順を載せる。
+
+1. オーガナイザーは、レーンが回答を受け取ったかを確かめる。確かめる材料は、`ndf lanes status` のレーンの状態（回答の後に作業が進んでいるか）と、レーンの画面である
+2. 受け取っていれば、既存の `ndf lanes request close <計画> <リクエスト> --reason <理由>` でリクエストを閉じる。流し直した `deliver` は、閉じたリクエストを見て何も送らずに終わる（今の `deliver` の `stale` の扱い）
+3. `ndf lanes start --resume <計画>` を打つ。`plan_resumed` が残るので、次の起動で fork される
+
 `advance` は、同じ判定を 2 か所で使う。1 つは前の実行の記録を読むときである。もう 1 つは、今回の実行（新しく始めた実行か fork した実行）が例外で終わったときである。今回の実行が一時的な失敗で終わったら、`advance` は止まりの種類 `store_busy`（終了コード 75）の結果を返して子を終える。見守りプロセスは、これまでどおり間隔を広げて起動し直す。次の子は、その記録を一時的な失敗として fork する。起動し直しの上限（5 回）に達したら、見守りプロセスは `cause: store_busy` の知らせを開く。今回の実行がコードの例外で終わったら、記録を読んだときと同じく `workflow_failed` を返す。
 
 この設計では、実行のステップの記録のうち `function_id` が最も大きいものを、失敗したステップとして扱う。DBOS は最初の失敗で実行を終えるためである。最後のステップに例外が無い（ステップの外で例外が起きた）ときは、最後の `function_id` の次から fork する。
@@ -210,18 +230,22 @@ sequenceDiagram
 ### 決定 1: 読むだけの処理が書き込みの排他の列に並ばないよう、表のバージョンの読みに `READ_ONLY` を付け、3 つのコマンド・見守りプロセスの確かめ・`advance` の冒頭の 5 つの読みを既存の `read_within` へ移す
 
 - 質問: 読むだけの処理を、どの形で排他を取らない読み取りにするか
-- 選んだ案: 表のバージョンの読み（`_read_version`）は、接続に実行オプション `READ_ONLY` を付けて読む。これで `BEGIN` で始まり、排他を取らない。読むだけのトランザクションは新しく作らず、既存の `store.read_within` を共用する。各経路と渡す期限は次の表のとおりである。DB は今と同じ `open_store` で開く
+- 選んだ案: 表のバージョンの読み（`_read_version`）は、接続に実行オプション `READ_ONLY` を付けて読む。これで `BEGIN` で始まり、排他を取らない。読むだけのトランザクションは新しく作らず、既存の `store.read_within` を共用する。移すのは SQLite のときだけで、PostgreSQL のときは今の `store.transaction` のまま読む。この使い分けは、`store.py` に足す 1 つの関数（`read(store, body)`）が持ち、5 つの経路はその関数だけを呼ぶ。新しい読み取りの実装は作らない。DB は今と同じ `open_store` で開く
 
-| 移す読み | 呼び出しの形 | 渡す期限 |
+| 移す読み | SQLite のとき | PostgreSQL のとき |
 | --- | --- | --- |
-| `ndf lanes wait` の読み直し（`_cmd_wait`） | `read_within(store, body, deadline)` | 読むたびに、今の時刻に `progress.busy-timeout`（30 秒）を足した時刻。決定 2 の吸収は、待ちの上限の秒で区切る |
+| `ndf lanes wait` の読み直し（`_cmd_wait`） | `read_within(store, body, deadline)`。期限は、読むたびに今の時刻に `progress.busy-timeout`（30 秒）を足した時刻。決定 2 の吸収は、待ちの上限の秒で区切る | `store.transaction` のまま（変えない） |
 | `ndf lanes status`（`_cmd_status`） | 同上 | 同上 |
 | その後の見守りプロセスの確かめ（`_ensure_keeper`） | 同上 | 同上 |
 | `ndf progress wait` の読み直し（`progress/run.py` の `wait`・`run_view.peek_phase`） | 同上 | 同上 |
 | `advance` の冒頭の計画の読み（`plan/run.py`） | 同上 | 同上 |
 
+PostgreSQL で `transaction` のまま読むのは、振る舞いを変えないためである。PostgreSQL の `transaction` は `BEGIN IMMEDIATE` を打たず、もともと書き込みの排他を取らない（`BEGIN IMMEDIATE` は SQLite の Engine にだけ付けている）。一方、`read_within` は PostgreSQL では期限付きのスレッド（`store_deadline.run`）で動き、接続の時間切れと取り消し（SQLSTATE `57014`）を `StoreBusy` に変える。`transaction` では、同じ失敗は `StoreUnreachable`（DB へ繋げない）として返っていた。PostgreSQL の経路まで `read_within` へ移すと、接続の失敗が混雑（終了コード 75）として返り、待ちのコマンドが読み直しを続けてしまう。
+
 - 理由: 開くだけで `BEGIN IMMEDIATE` を打つ箇所を直さないと、読むだけのコマンドも列に並び続ける。`read_within` は既に `READ_ONLY` で `BEGIN` を打ち、期限と閲覧範囲（`PRIVATE_KEY`）を接続へ置いている。同じ実装を使えば、期限と混雑の扱いが呼び出し元で分かれない。期限は、これまで書き込みの排他を待っていた上限（`progress.busy-timeout`、30 秒）と同じにする。そのため、混雑した DB で読みが諦めるまでの秒はこれまでと変わらない。`read_within` は呼び出しごとに接続を取るので、後で書くコマンドも同じ `Store` の `transaction` で書ける。`ndf progress wait` が Redmine のチケットを書き戻すのがこの例である。保存先の用意と移行も、これまでどおり `open_store` が行う
-- 採らなかった案: 読むだけのトランザクションの入口を `store.transaction` と並べて新しく作る（`read_within` と同じ読み取りが 2 つになり、期限と接続の扱いが分かれる）
+- 採らなかった案: 読むだけのトランザクションの実装を `store.transaction` と並べて新しく作る（`read_within` と同じ読み取りが 2 つになり、期限と接続の扱いが分かれる）
+- 採らなかった案: PostgreSQL も含めて 5 つの経路をすべて `read_within` へ移す（PostgreSQL では接続の失敗が `StoreBusy` に変わり、これまで `StoreUnreachable` で返っていた失敗が混雑として返る。「文脈と制約」の「PostgreSQL の経路の振る舞いを変えない」に反する）
+- 採らなかった案: 5 つの経路のそれぞれで SQLite か PostgreSQL かを分ける（同じ分岐が 5 か所に並ぶ）
 - 採らなかった案: 期限に `progress.recover-read`（2 秒）を使う（`recover` が「待たずに記録だけを読んで返す」ための値で、30 秒待っていた読みを 2 秒で諦めさせることになる）
 - 採らなかった案: 読むだけのコマンドを `open_existing(read_only=True)` で開く（保存先が用意されていないと断るので、初めて打つ `status` が止まる。後で書くコマンドは DB を 2 回開くことになる）
 - 採らなかった案: 読みを `BEGIN IMMEDIATE` のまま、排他を持つ時間を縮める（持つ時間が短くても列には並ぶので、30 秒の上限で打ち切られることは残る）
@@ -253,7 +277,7 @@ sequenceDiagram
 | `report`・`withdraw`・`release_touches`・`order_overlap`・`lift_order`・`complete`・`assign_idle` | 無い（DB へ書くだけ） | 書き込みのトランザクションの中 | 付ける | `StoreBusy` を受けたトランザクションは何も残さない。どれも書く前に排他の中で読み直し、書いた後なら書かない作りである |
 | `observe`・`observe_touches` | 読むだけ（ラッパーの一覧・git・GitHub の読み） | DB の読み | 付ける | 外の状態を変えない |
 | `launch_lane` | レーンの起動。`launch.replace` が、レーンの AI セッションを動かすプロセス（ラッパー）を同じ名前で置き換えて起動する。前のセッションが動いていれば止まる | 起動の前の DB の読みだけ。起動の後は DB へ書かず、ファイル `run.log` へ 1 行書くだけである | 付ける | `StoreBusy` を受けたときは、まだ起動していない |
-| `deliver` | 回答の返送。オーガナイザーや人がリクエストに記録した回答を、レーンの質問画面へ `ndf relay answer` で入力する。入力できなければ、回答を最初の入力にしてレーンを起動し直す | これまでは送る前の読みと、送った後の記録（`answer_delivered`）の書き込みの 2 か所だった。この設計では、送った後の書き込みが `StoreBusy` を受けたら、`deliver` の中で受け止めて「送ったが記録できなかった」（`unrecorded`）を結果として返す。外へ出す `StoreBusy` は送る前の読みのものだけになる | 付ける | `StoreBusy` が外へ出るときは、まだ送っていない。送った後は例外で終わらずに結果を返すので、その結果が記録に残り、リトライでも fork でも `deliver` は流れ直さない |
+| `deliver` | 回答の返送。オーガナイザーや人がリクエストに記録した回答を、レーンの質問画面へ `ndf relay answer` で入力する。入力できなければ、回答を最初の入力にしてレーンを起動し直す | これまでは送る前の読みと、送った後の記録（`answer_delivered`）の書き込みの 2 か所だった。この設計では、送った後の書き込みが `StoreBusy` を受けたら、`deliver` の中で受け止めて「送ったが記録できなかった」（`unrecorded`）を結果として返す。外へ出す `StoreBusy` は送る前の読みのものだけになる | 付ける | `StoreBusy` が外へ出るときは、まだ送っていない。送った後は例外で終わらずに結果を返すので、その結果が記録に残り、リトライでも fork でも `deliver` は流れ直さない。11.3.x までの版が残した `deliver` の `StoreBusy` の記録は送った後のものかもしれないので、自動では流し直さない（「処理の流れ」） |
 | `record_delivery`（新設） | 無い（`answer_delivered` を書くだけ） | 書き込みのトランザクションの中 | 付ける | `record_delivered` は同じ経路の記録が既にあれば書かない。`deliver` の結果が `unrecorded` のときだけ呼ぶ |
 | `assemble_release`・`settle_release`・`give_up_assembly`・`give_up_settlement` | git・GitHub の操作（ブランチ・PR・workflow の起動など） | 外の操作の後の DB の書き込み（例: workflow を起動した記録 `release_dispatched`） | 付けない | 外の操作の後に繰り返して結果が同じかを、この設計では確かめられない。`StoreBusy` で終わった記録は一時的な失敗に数えず、`workflow_failed` で人へ戻す |
 
@@ -314,8 +338,24 @@ sequenceDiagram
 - 質問: コードの例外の記録で落ちた子を、これまでどおり 5 回起動し直すか
 - 選んだ案: 見守りプロセスの判断（`keep_decide`）は、子の止まりの種類が `workflow_failed` なら、失敗の回数を数えずにすぐ起動し直しをやめ、知らせを開く。混雑（`store_busy`）とそのほかの止まりは、これまでどおり間隔を広げて 5 回まで起動し直す
 - 理由: オーガナイザーが `start` を打つまで、`advance` は同じ記録から同じ止まりを返す（決定 5）。起動し直しても結果は変わらず、知らせが約 75 秒（5・10・20・40 秒の間隔）遅れるだけである
+
+起動し直しをやめる処理と、オーガナイザーの `start` は、どちらの順で起きてもよいようにする。これまで、`start` は見守りプロセスが動いていれば新しく起動しなかった（`_detach_keep` の `keep.alive`）。そのため、見守りプロセスが諦めると決めた後、終わるまでの間に `start` が入ると、`plan_resumed` が残っても次の子を誰も起動しない。この設計では、見守りプロセスは次の順で諦める。
+
+1. 子の結果の `metrics.failure` から、失敗の記録の時刻（`failed_at`。DBOS の記録の `updated_at`）を読む
+2. 知らせ `run_down` を開くトランザクションの中で、`failed_at` より後の `plan_resumed` を読む。あれば知らせを開かず、すぐ次の子を起動する（諦めない）
+3. 無ければ知らせを開いてコミットし、見守りプロセスの排他（`keep.lock`）を放す
+4. 排他を放した後に、`failed_at` より後の `plan_resumed` をもう一度読む。あれば、`start` と同じく見守りプロセスを切り離して起動し（`keep.detach`）、自分は終わる
+
+`start` は `plan_resumed` をコミットしてから `keep.alive` を確かめる。次の 2 つのどちらかになるので、`start` が 1 回で済む。
+
+- `start` が見守りプロセスを「動いている」と見た場合: 見守りプロセスが排他を放すのは、それより後である。そのため、4 の読み直しが `plan_resumed` を見つけ、新しい見守りプロセスを起動する
+- `start` が「動いていない」と見た場合: `start` が見守りプロセスを起動する
+
+両方が起動しても、見守りプロセスの排他で 1 本だけが残る（今の `keep.run` が取る `keep.lock` の排他）。
+
 - 採らなかった案: これまでどおり 5 回起動し直す（結果の変わらない起動で DB を開き、知らせを遅らせる）
-- 代償: 見守りプロセスの判断に、止まりの種類による分岐が 1 つ増える
+- 採らなかった案: 諦めた見守りプロセスを終わらせず、`plan_resumed` を待って DB を読み続ける（計画ごとに、止まった後も動き続けるプロセスが残り、読みが続く）
+- 代償: 見守りプロセスの判断に、止まりの種類による分岐が 1 つ増える。諦めるときに `plan_resumed` を 2 回読む
 - 根拠: Value 2「役に立たない繰り返し（同じ指摘の出し直し、指摘の無いレビューの追加）に費用を使わない」（MVV バージョン 11）
 
 ### 決定 8: 範囲を根本原因の 2 つに絞るため、`ndf progress next` の排他の中で読む範囲は縮めない
@@ -394,15 +434,18 @@ sequenceDiagram
 | 8 | コードの例外の記録の後に `start` を打つと（`plan_resumed` が残ると）、次の起動で fork され、計画が先へ進む。`start` が無い間は `workflow_failed` で終わる。次の 2 つの場合も、`start` を 1 回打てば進む。(1) 知らせ `run_down` がまだ開いていない。(2) 11.3.x の形の記録（`cause` の無い知らせ） | `plan_resumed` の時刻の比べ方を外す（常に fork・常に止まる）・知らせが閉じたことを合図にする |
 | 8（時刻） | `ERROR` の記録より前の `plan_resumed` だけがあるときは、fork しない | 時刻を比べず、`plan_resumed` の有無だけで決める |
 | I6 | `deliver` で、送った後の書き込みに `StoreBusy` を起こすと、送る関数は 1 回だけ呼ばれ、`record_delivery` が `answer_delivered` を書く。`launch_lane` で、起動の前の読みに 1 回 `StoreBusy` を起こすと、起動の関数は 1 回だけ呼ばれる | `deliver` の中で送った後の `StoreBusy` を外へ出す |
+| `deliver` の旧版の記録 | 失敗したステップが `deliver` で、記録した例外がそのままの `StoreBusy`（11.3.x の形）なら、fork せず `workflow_failed` で終わり、知らせに対象のリクエストと続ける手順が載る。リクエストを閉じてから `start` を打つと、fork した `deliver` は何も送らない。`DBOSMaxStepRetriesExceeded` の形なら、人の操作なしに fork する | `deliver` の例外の形を見ずに一時的な失敗に数える |
 | 決定 3 の表 | リリースの 4 ステップで `StoreBusy` が出ると、リトライせず、記録は一時的な失敗に数えられず `workflow_failed` になる | リリースのステップにリトライを付ける |
-| 失敗の要約 | 例外の本文に作り物の資格情報（`ghp_` で始まる文字列・URL のパスワード）と利用者のデータの文字列を入れて落としたとき、`ndf lanes run` の結果 JSON と知らせ `run_down` のどこにもその文字列が無く、`error.type` と固定の `error.summary` だけが載る | `error` に `str(exc)` を載せる |
+| 失敗の要約 | 例外の本文に作り物の資格情報（`ghp_` で始まる文字列・URL のパスワード）と利用者のデータの文字列を入れて、コードの例外と、リトライを使い切った `StoreBusy` のそれぞれで落とす。`ndf lanes run` の結果 JSON の全体（`summary` を含む）、知らせ `run_down` の全体（`reason` を含む）、リクエストの理由のどこにもその文字列が無く、`error.type` と決まった文だけが載る | `error` か結果 JSON の `summary` に `str(exc)` を載せる |
 | 9・I3 | fork した実行で、失敗したステップより前に済んだステップが流れない | fork の起点を 1（先頭）にする |
 | 10 | 子の止まりが `store_busy` なら知らせの `cause` が `store_busy`、`workflow_failed` なら `workflow_failed`、そのほかは `other` | `cause` を子の結果から読まずに固定する |
 | 11 | `workflow_failed` の知らせに、ステップの名前・例外の要約・`ndf lanes start --resume <計画>` が載る | 項目のどれかを落とす |
+| 決定 1（PostgreSQL） | PostgreSQL の URL の `Store` では、`read(store, body)` が `transaction` を通る。接続の時間切れを（接続の関数を差し替えて）起こしたとき、`ndf lanes status` と `ndf lanes wait` の結果がこれまでどおり止まりの種類 `store_unreachable` になり、`store_busy`（終了コード 75）にならない。待ちも読み直しを続けない | `read` を PostgreSQL でも `read_within` へ向ける |
 | 12・I5 | 状態を変えるコマンドは `BEGIN IMMEDIATE` で始まる。書き込みの排他を持つ接続がある間も、読むだけのトランザクションは確定した行を読む | `store.transaction` を `BEGIN` にする |
 | I1 | fork の後も元の実行の記録は `ERROR` のまま残る | fork の代わりに元の記録の状態を書き換える |
 | I2 | 実行 `k+1` が既にあれば、実行 `k` の `ERROR` から fork しない | 実行 `k+1` の有無を見ずに fork する |
 | I4 | コードの例外の記録の後に `start` が無い間、見守りプロセスは 1 回目で起動し直しをやめ、`advance` は fork しない | 見守りプロセスが `workflow_failed` でも 5 回起動し直す |
+| 決定 7（順序） | 偽の子が `workflow_failed` を返した後の 3 つの時点で `plan_resumed` を書く。(1) 知らせを開く前: 知らせを開かずに次の子を起動する。(2) 知らせを開いた後で排他を放す前（`start` は見守りプロセスを動いていると見る）: 排他を放した後の読み直しで、見守りプロセスを起動し直す。(3) 排他を放した後: `start` が見守りプロセスを起動する。どの時点でも、`start` は 1 回で、計画が先へ進む。見守りプロセスは子のプロセスを起動せず、関数を差し替えて確かめる | 排他を放した後の読み直しを外す・知らせを開くトランザクションで読まない |
 
 リトライを動かすテスト（条件 6・7 と I6）は、本物の時間を待たない。リトライの値は、DBOS を起動してステップを登録するとき（`durable._load`）に `cause.store-busy` から読むので、テストは読む関数を差し替えて、最初の間隔 0 秒・回数 3 回の値を渡してから DBOS を起動する。DB の `StoreBusy` も、要求仕様書の検証手段のとおり、接続か関数を差し替えて起こし、30 秒の `busy_timeout` を待たない。
 
