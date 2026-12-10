@@ -202,7 +202,11 @@ def _received_keys(
         request = view.requests.get(key) if reason == APPROVAL_WAIT else None
         if waits.wait_received(view, row, mark, Wait(reason, key)):
             out.append((reason, key))
-        elif request is not None and request.body.get("tool_use_id") and leave_probe.installed().entered(wrapper, str(request.body["tool_use_id"])):
+        elif (
+            request is not None
+            and request.body.get("tool_use_id")
+            and leave_probe.installed().entered(wrapper, str(request.body["tool_use_id"]))
+        ):
             out.append((reason, key))
             record.append(key)
     if record:
