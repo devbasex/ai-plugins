@@ -486,7 +486,7 @@ def _cmd_units(a: argparse.Namespace) -> int:
     except units_files.UnitsFileError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
     except github.GitHubError as exc:
-        return result.emit(result.stopped(TOOL, "transient" if exc.passing else "precondition", f"GitHub を読めない: {exc}"))
+        return result.emit(result.stopped(TOOL, exc.stop_kind, f"GitHub を読めない: {exc}"))
     except (GitError, OSError, worker_paths.EntryError) as exc:
         return result.emit(result.stopped(TOOL, "precondition", str(exc)))
 

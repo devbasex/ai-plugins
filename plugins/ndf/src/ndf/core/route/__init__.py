@@ -951,4 +951,4 @@ def main(argv: list[str]) -> int:
     except git.GitError as exc:
         return result.emit(result.stopped(TOOL, "precondition", str(exc)))
     except github.GitHubError as exc:
-        return result.emit(result.stopped(TOOL, "transient" if exc.passing else "precondition", str(exc)))
+        return result.emit(result.stopped(TOOL, exc.stop_kind, str(exc)))

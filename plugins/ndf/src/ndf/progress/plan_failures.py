@@ -24,7 +24,7 @@ def _github_kind(exc: github.GitHubError) -> str:
     分け方は課題の参照の読み手（`ndf.core.refs` の `_unreadable`）と同じ。状態が 0 でも届いて断られた失敗（GraphQL の誤り・
     認証が無い）は precondition。
     """
-    return "transient" if exc.passing else "precondition"
+    return exc.stop_kind
 
 
 # プランを組むときに上がりうる例外（`plan_failure` が停止理由へ分ける型。`_call_plan` と `progress.run._start` が捕まえる）

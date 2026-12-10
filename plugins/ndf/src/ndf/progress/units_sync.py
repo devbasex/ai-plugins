@@ -211,8 +211,7 @@ def _check_merged(s: _Sync, hub: Hub) -> None:
     try:
         pull = hub(str(review["repo"])).pull(int(number))
     except github.GitHubError as exc:
-        kind = "transient" if exc.passing else "precondition"
-        raise _Stop(kind, f"PR #{number} を読めない: {exc}", exc.retry_after) from None
+        raise _Stop(exc.stop_kind, f"PR #{number} を読めない: {exc}", exc.retry_after) from None
     if not pull.merged:
         raise _Stop("precondition", f"PR #{number} がマージされていない")
     try:
