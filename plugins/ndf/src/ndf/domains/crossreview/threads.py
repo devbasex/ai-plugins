@@ -726,9 +726,7 @@ class GitHubPort:
             body = _text(first.get("body"))
             trusted = _marked(body) and self._trusted(first.get("author"), hub)
             replies = self._own_replies(node, first, hub) if trusted else ()
-            out.append(
-                prior_decide.Thread(key, body, entry[1], node.get("path"), node.get("line"), trusted, replies)
-            )
+            out.append(prior_decide.Thread(key, body, entry[1], node.get("path"), node.get("line"), trusted, replies))
         return out
 
     def _within_of(self, window: Window) -> Any:
