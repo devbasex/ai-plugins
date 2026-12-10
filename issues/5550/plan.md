@@ -115,10 +115,15 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 
 ### Task 9: 起動し直しをやめた見守りプロセスの後を、`start` が必要なときだけ起動する `--succeed` の見守りプロセスで継ぎ、知らせの書き込みの混雑を試し直す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/keep.py`（`_open_run_down`・`_hand_give_up`・`hold_lock_until`・`holder`・`succeeding`・`since_of`・`detach`・`run`・`_Keeper`・`Ports`）・`plugins/ndf/src/ndf/progress/plan/cli.py`（`_cmd_create`・`_detach_keep`・`_cmd_keep`）・`plugins/ndf/src/ndf/progress/plan/cli_parser.py`・`plugins/ndf/contracts/limits/plan.keep-succeed.json`（新設）・`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`（生成）・`plugins/ndf/docs/contracts/commands.md`（生成）・`plugins/ndf/tests/progress/test_plan_keep.py`
-- **変更内容:** 設計書の決定 7 の順序（知らせを開く前に `lock_plan` の中で失敗した実行の ID を載せた `plan_resumed` を読む、`start` は `keep.lock` の pid が知らせの `keeper_pid` と同じときか見守りプロセスがいないときだけ `--succeed` で 1 回起動し、受理済みの後継（`keep.succeed`）が動いていれば起動を省く、後継が排他を決まった秒まで待つ、知らせの書き込みが混雑したら同じ見守りプロセスで試し直し、最後の子を起動する直前に読んだ目印より後の `plan_resumed` があれば見守りを続ける）を書く
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/keep.py`（`_open_run_down`・`_hand_give_up`・`hold_lock_until`・`holder`・`succession`・`waiting_successor`・`mark_successor`・`clear_successor`・`_run_down_told`・`detach`・`run`・`_Keeper`・`Ports`）・`plugins/ndf/src/ndf/progress/plan/cli.py`（`_cmd_create`・`_detach_keep`・`_cmd_keep`）・`plugins/ndf/src/ndf/progress/plan/cli_parser.py`・`plugins/ndf/contracts/limits/plan.keep-succeed.json`（新設）・`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`（生成）・`plugins/ndf/docs/contracts/commands.md`（生成）・`plugins/ndf/tests/progress/test_plan_keep.py`
+- **変更内容:** 設計書の決定 7 の順序を書く。中身は次のとおりである
+  - 見守りプロセスは、知らせを開く前に、`lock_plan` の中で失敗した実行の ID を載せた `plan_resumed` を読む
+  - `start` の見守りプロセスの起動の手順は、詳細設計書の `_detach_keep` に従う。見守りプロセスがいない場合は通常の起動をする。動いている場合は、排他を持つ pid が知らせの `keeper_pid` と一致するときに `--succeed` での引き継ぎを検討する。待っている後継の確かめと起動の順序も、詳細設計書に従う
+  - 後継は排他を決まった秒まで待ち、取ったら `keep.succeed` を消す
+  - 知らせの書き込みが混雑したら、同じ見守りプロセスで試し直す
+  - 目印（詳細設計書の `since`）より後の `plan_resumed` があれば、知らせを開かずに見守りを続け、そのとき読んだ番号を新しい目印にする
 - **満たす受け入れ条件:** 5550:8
-- **進め方:** 設計書のテスト設計の「決定 7（順序）」の 3 つの時点と、起動が失敗した後の打ち直し、正常に動いている計画への `start`、知らせの書き込みの混雑の最中の `start`、諦めを決めた直後の `start`、終わる途中の見守りプロセスがいる間に続けて打った `start` のそれぞれで、失敗するテスト → 通す最小の実装 → 整理。排他・起動・子は関数を差し替え、本物の時間を待たない
+- **進め方:** 設計書のテスト設計の「決定 7（順序）」の 3 つの時点と、起動が失敗した後の打ち直し、正常に動いている計画への `start`、知らせの書き込みの混雑の最中の `start`、諦めを決めた直後の `start`、終わる途中の見守りプロセスがいる間に続けて打った `start`、前の見守りプロセスが排他を放してから後継が取るまでの間に打った `start` のそれぞれで、失敗するテスト → 通す最小の実装 → 整理。排他・起動・子は関数を差し替え、本物の時間を待たない
 
 ## レビューの単位
 
