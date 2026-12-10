@@ -36,6 +36,9 @@ UNIT = "unit"
 PR = "pr"
 # ラウンドの記録のキー（そのラウンドを回したときの状態の今の PR 番号。巻き直し `state-file --current` の前後を見分ける。#3780）
 PR_NUMBER = "pr_number"
+# ラウンドの記録のキー（そのラウンドの起動が読んだ PR が開いていたか。fast-forward でマージした直後は、開いていればマージ先の
+# 変更を差し引くので、開閉で読む範囲が変わる。記録の無いラウンドは差し引かなかった（偽）とみなす。#4721 の決定 2・PR 5577 の r1-2）
+OPENED = "opened"
 # ラウンドの記録のキー（そのラウンドのレビューに使った MVV。#4076）と、その中身のキー。`MVV_ID` は MVV を見分ける値
 # （`mvv_decide.identity_of`）、`MVV_BRANCH` は MVV を読んだブランチ（`--base` がコミットのときに、`review-scope` が
 # GitHub へ問い合わせずに同じブランチの MVV を読むのに使う）。MVV を読んだブランチはそのラウンドの比較元のブランチと同じ値なので、
@@ -240,7 +243,8 @@ class Basis(NamedTuple):
     単位の指示を見分ける値（`unit_id`。#4369）。`pr` は今回確認できた PR の識別子（確認できなければ None。
     #4369）で、`pr_optional` が真なら識別子の記録の無いラウンドも合う（読んだ PR の確認を求めない起動）。`number` は状態の
     今の PR 番号（`current_number`）、`rewound` はその番号が巻き直し後のものか（`is_rewound`。#3780）。
-    `base_branch` は今回の比較元のブランチ（`run` と `review-scope` はいつも渡す。#3702・PR 4638 の r1-1）。"""
+    `base_branch` は今回の比較元のブランチ（`run` と `review-scope` はいつも渡す。#3702・PR 4638 の r1-1）。`opened` は今回
+    読んだ PR が開いていたか（None は確かめない。PR 5577 の r1-2）。"""
 
     base: Optional[str] = None
     reviewers: Optional[Collection[str]] = None
@@ -253,6 +257,7 @@ class Basis(NamedTuple):
     pr_optional: bool = False
     rewound: bool = False
     base_branch: Optional[str] = None
+    opened: Optional[bool] = None
 
 
 def current_number(state: Mapping[str, Any]) -> Optional[int]:
@@ -289,6 +294,11 @@ def _same_pr(record: Mapping[str, Any], basis: Basis) -> bool:
     return str(record[PR]).casefold() == basis.pr.casefold() if PR in record else basis.pr_optional
 
 
+def _same_opened(record: Mapping[str, Any], basis: Basis) -> bool:
+    """ラウンドを読んだときの PR の開閉が今回と同じか（`OPENED`。違えば読んだ範囲が違いうる。PR 5577 の r1-2）。"""
+    return basis.opened is None or (record.get(OPENED) is True) == basis.opened
+
+
 def _matches(record: Mapping[str, Any], basis: Basis, checked: bool = True) -> bool:
     """ラウンドの記録が `basis` に合うか。`basis` の値があれば、比較基点（`BASE`）が違う・そのラウンドを読んだ相手役
     （`REVIEWERS`）に無い相手役がいる・重点（`FOCUS`）か単位の指示（`UNIT`）か読んだ PR（`PR`）か MVV（`MVV`）か比較元のブランチ
@@ -304,7 +314,7 @@ def _matches(record: Mapping[str, Any], basis: Basis, checked: bool = True) -> b
     # 単位の指示の無いラウンドはキーを持たず、指示の無い起動（`unit_id` は空）と合う
     if basis.unit is not None and (record[UNIT] if UNIT in record else "") != basis.unit:
         return False
-    if not _same_pr(record, basis):
+    if not _same_pr(record, basis) or not _same_opened(record, basis):
         return False
     if basis.base_branch is not None and _mvv_record(record).get(MVV_BRANCH) != basis.base_branch:
         return False
@@ -339,7 +349,7 @@ def _last_read(state: Mapping[str, Any]) -> Optional[Mapping[str, Any]]:
 
 def origin_record(state: Mapping[str, Any], basis: Basis) -> Optional[Mapping[str, Any]]:
     """差分の起点にするラウンドの記録（#3780）。相手役の全員が読めた最後のラウンドで、今回の席（`basis.reviewers`）の全員が
-    読み、読んだ PR（`basis.pr`）と比較元のブランチ（`basis.base_branch`）が同じものを返し、ほかは None。比較基点・重点・単位の
+    読み、読んだ PR（`basis.pr`）とその開閉（`basis.opened`）と比較元のブランチ（`basis.base_branch`）が同じものを返し、ほかは None。比較基点・重点・単位の
     指示・MVV は見ない。収束を使い回す条件（`read_by_all_head`）と違い、一度も読まれていない内容が残る場合だけ起点を無くす。
     比較元のブランチが変われば、新しい比較元から入った変更を前の head からの差分で見落とさないよう全差分にする（#3702 に合わせる）。"""
     record = _last_read(state)
@@ -349,7 +359,7 @@ def origin_record(state: Mapping[str, Any], basis: Basis) -> Optional[Mapping[st
         return None
     if basis.base_branch is not None and _mvv_record(record).get(MVV_BRANCH) != basis.base_branch:
         return None
-    return record if _same_pr(record, basis) else None
+    return record if _same_pr(record, basis) and _same_opened(record, basis) else None
 
 
 def starts_from_signed_off(record: Mapping[str, Any], basis: Basis) -> bool:
