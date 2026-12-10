@@ -51,7 +51,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/progress/plan/run_assemble.py` | 変更 | 打ち切りの 2 ステップ（`give_up_assembly`・`give_up_settlement`）の装飾を `retrying_step` にする | `durable` | モジュール | `give_up_assembly`・`give_up_settlement`（装飾だけ） |
 | `plugins/ndf/src/ndf/progress/plan/run.py` | 変更 | 耐久ステップのリトライと、`deliver` の分割と、`advance` の失敗の扱い | `durable`・`store`・`run_failed`・`deliver` | モジュール | `deliver`・`_delivered`・`advance`（変更）、`record_delivery`・`attempt_of`（新設。`attempt_of` は `workflow_id` の逆で、計画の実行の ID なら番号を返す）、12 個のステップの装飾（名前だけ。残る 2 つは `run_assemble.py`） |
 | `plugins/ndf/src/ndf/progress/plan/run_failed.py` | 新設 | 失敗の記録を、fork するか・人へ戻すかに判定し、結果の要約を組む | `durable`・`store`・`lane`・`causes`・`plan`（`Resumed`） | モジュール | `judge`・`needs_pending`・`needs_rerun`・`failure_of`・`RunStopped`（型）・`unreceived`（新設） |
-| `plugins/ndf/src/ndf/progress/plan/keep.py` | 変更 | 子の止まりの種類と失敗の要約を読み、知らせを書き（混雑したら試し直し）、`--succeed` を扱う | `keep_decide`・`plan` | モジュール | `_read_outcome`・`_open_run_down`・`_hand_give_up`・`detach`・`run`・`_Keeper`（変更）、`hold_lock_until`・`holder`・`since_of`（新設） |
+| `plugins/ndf/src/ndf/progress/plan/keep.py` | 変更 | 子の止まりの種類と失敗の要約を読み、知らせを書き（混雑したら試し直し）、`--succeed` を扱う | `keep_decide`・`plan` | モジュール | `_read_outcome`・`_open_run_down`・`_hand_give_up`・`detach`・`run`・`_Keeper`（変更）、`hold_lock_until`・`holder`・`succeeding`・`since_of`（新設） |
 | `plugins/ndf/src/ndf/progress/plan/keep_decide.py` | 変更 | 止まりの種類で、すぐ諦めるかを決め、知らせの理由と項目を組む | `causes` | モジュール | `Seen`・`_exited`（変更）、`cause_of`・`notice_of`・`Known`（新設） |
 | `plugins/ndf/contracts/causes/workflow_failed.json` | 新設 | 止まりの種類 `workflow_failed` | なし | 設定 | — |
 | `plugins/ndf/contracts/limits/plan.keep-succeed.json` | 新設 | `--succeed` が排他を待つ上限と間隔 | なし | 設定 | — |
@@ -416,6 +416,14 @@ DBOS 3.1.0 と 3.4.0 は、同じリトライのたびに、今の DBOS の span
 
 この比較は、DB の知らせとファイルの排他という、どちらも `start` の失敗で消えない状態だけから求める。そのため、知らせを閉じた後に `save_start` か起動が失敗しても、打ち直した `start` は同じ比較で引き継ぎが要ると分かる。前の見守りプロセスが終わった後に打ち直したときは、動いていないので起動する。これまでの案は、知らせを閉じたか（`closed_down`）だけで決めていたので、打ち直した `start` では知らせがもう閉じていて引き継ぎが要ると分からなかった。毎回 `--succeed` で起動する案も比べたが、正常に動いている計画への `start` 1 回ごとに `ndf lanes keep` の起動が 1 回増え、後継が 30 秒排他を試し続けるので採らない（Value 2）。`execv` による移行（`_hand_migrate`）は pid を変えないので、移行の後も比較は同じ結果になる。
 
+`start` を続けて打っても後継を重ねて起動しないように、受理された後継をファイル `keep.succeed` に残す。前の見守りプロセスが排他を持つ間は、何回 `start` を打っても `keep.lock` の pid が知らせの `keeper_pid` と同じなので、pid の比較だけでは毎回後継を起動してしまう。ファイルの排他で防げるのは同時に見守ることだけで、重なった後継はそれぞれ CLI として起動され、最長 30 秒排他を試す（Value 2）。そこで、この設計では次のようにする。
+
+- `--succeed` で後継を起動した `start` は、後継の pid と、引き継ぐ前の見守りプロセスの pid（知らせの `keeper_pid`）を `keep.succeed` に書く
+- 次の `start` は、pid の比較で引き継ぎが要ると分かっても、`keep.succeed` に書かれた引き継ぐ前の pid が同じで、後継の pid のプロセスがまだ動いていれば、起動を省く
+- 後継の起動に失敗したときは `keep.succeed` を書かないので、打ち直した `start` は起動する。後継が待ちの上限で `already` で終わったときも、その pid のプロセスはもういないので、次の `start` は起動する。打ち直せば起動できる性質は変わらない
+- 確かめから書き込みまでを `keep.succeed` のファイルの排他の中で行うので、同時に打った 2 つの `start` が両方とも起動することも無い
+- 後継が `keep.lock` を取った後は、`keep.lock` の pid が知らせの `keeper_pid` と違うので、`keep.succeed` を読む前に起動を省く。そのため、`keep.succeed` は消さずに次の上書きまで残してよい
+
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
@@ -424,8 +432,9 @@ DBOS 3.1.0 と 3.4.0 は、同じリトライのたびに、今の DBOS の span
 | `start_from`・`resume_plan` | `plan/__init__.py` | 変更 | 引数 `failed`・`rerun` を足して `start_plan` へ渡す。戻り値は変えない | — |
 | `_read_start` | `plan/cli.py` | 新設 | `_read_start(a: argparse.Namespace, cwd: Path) -> None` | `start` の前処理。対象の計画の名前を決め（`--resume` の引数か、計画ファイルの `plan_doc_of` の名前）、計画ファイルなら読んだ入力を `a.start_inputs` に置く。計画の耐久ワークフローの記録から状態が `ERROR` の実行の ID を読み、`a.failed_runs` に置く。記録が無ければ空。`_BEFORE` の `start` に、既存の `_read_merge_files` と並べて置く |
 | `_cmd_create` | `plan/cli.py` | 変更 | 変えない | `start` では計画ファイルを読み直さず `a.start_inputs` を使う。`a.failed_runs` と `a.rerun` を `start_from`・`resume_plan` へ渡す。読み終えた計画から、最新の起動し直しをやめた知らせの `keeper_pid` を `a.down_keeper` に置く |
-| `_detach_keep` | `plan/cli.py` | 変更 | 変えない | 見守りプロセスが動いていなければこれまでどおり起動する。動いていて、`keep.holder(record)` が `a.down_keeper` と同じなら `keep.detach(..., succeed=True)` を呼ぶ。違えば起動を省き、`keep_pid` を null にする（これまでと同じ） |
+| `_detach_keep` | `plan/cli.py` | 変更 | 変えない | 見守りプロセスが動いていなければこれまでどおり起動する。動いていて、`keep.holder(record)` が `a.down_keeper` と同じなら、`keep.succeeding(record, a.down_keeper)` の中で、受理済みの後継が無いときだけ `keep.detach(..., succeed=True)` を呼び、後継の pid を書く。受理済みの後継があれば起動を省き、`keep_pid` を null にする。`holder` が違えば起動を省き、`keep_pid` を null にする（これまでと同じ） |
 | `holder` | `plan/keep.py` | 新設 | `holder(record: Path) -> Optional[int]` | `keep.lock` に書かれた pid を読む。ファイルが無い・読めない・数でなければ None |
+| `succeeding` | `plan/keep.py` | 新設 | `succeeding(record: Path, after: int) -> ContextManager[Optional[Callable[[int], None]]]` | `keep.succeed` のファイルの排他を取り、`after` の後継として書かれた pid のプロセスが動いていれば None を返す。動いていなければ、後継の pid を書き込む関数を返す。ファイルが無い・読めない・形が違うときは、後継が無いとみなす |
 | `_cmd_keep` | `plan/cli.py` | 変更 | 変えない | `a.succeed` を `keep.run` へ渡す |
 | `parser` | `plan/cli_parser.py` | 変更 | — | `start` に `--rerun <実行 ID>`（繰り返せる）、`keep` に `--succeed` を足す |
 
@@ -444,13 +453,15 @@ DBOS 3.1.0 と 3.4.0 は、同じリトライのたびに、今の DBOS の span
 | `start_plan` | `--rerun` の ID が `failed` に無い | 失敗していない実行・別の計画の実行を指した | 書く前の検査 | 呼び出し元へ返す（`Refused`） | `refused`。何も書かない | ID を直して打ち直す |
 | `_read_start` | 記録を読めない | 記録のファイルが無い・壊れている | `durable.workflows` | 既定値で続ける（`failed` を空にする） |
 | `_read_start` | 計画ファイルを読めない・形が違う | 利用者の指定の誤り | `read_inputs`・`plan_doc_of` | 呼び出し元へ返す（これまで `_cmd_create` の中で返していた失敗と同じ形） | これまでと同じ | 直して打ち直す | 出力なし | `--rerun` を付けていれば上の行で断る。付けていなければ、合図の無い `plan_resumed` が書かれ、`advance` は人へ戻す側に倒れる |
-| `_detach_keep` | 見守りプロセスを起動できない | 保存先を書けない・起動に失敗 | `OSError` | 止める（`KeepStartError`。これまでと同じ） | `precondition` | 計画は始まっているので `start` を打ち直す。`plan_resumed` が 1 件増える。前の見守りプロセスが終わる途中なら、`keep.lock` の pid が知らせの `keeper_pid` と同じなので、打ち直しでも `--succeed` で起動し、後継が継ぐ |
+| `_detach_keep` | 見守りプロセスを起動できない | 保存先を書けない・起動に失敗 | `OSError` | 止める（`KeepStartError`。これまでと同じ） | `precondition` | 計画は始まっているので `start` を打ち直す。`plan_resumed` が 1 件増える。前の見守りプロセスが終わる途中なら、`keep.lock` の pid が知らせの `keeper_pid` と同じで、起動に失敗した回は `keep.succeed` を書いていないので、打ち直しでも `--succeed` で起動し、後継が継ぐ |
+| `succeeding` | `keep.succeed` を開けない・排他を取れない | 保存先を書けない | `OSError` | 呼び出し元へ返す（`_detach_keep` が `KeepStartError` にする） | `precondition` | 後継は起動していないので、直して `start` を打ち直す |
 
 ### 並行と排他
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| `start_plan` と見守りプロセスの知らせの書き込み（`_open_run_down`） | 計画のイベント | どちらも先に `lane.lock_plan`。SQLite は `BEGIN IMMEDIATE` で直列になり、PostgreSQL は計画のキーのアドバイザリロックで待ち合う（決定 7） | 先に確定した側が、次の子を起動する役を決める（決定 7 の表）。`start` を打ち直しても、`plan_resumed` が増え、終わる途中の見守りプロセスがいる間だけ `--succeed` の後継が 1 本増える。後継は `keep.lock` を取れたものだけが見守るので、二重に見守ることは無い |
+| `start_plan` と見守りプロセスの知らせの書き込み（`_open_run_down`） | 計画のイベント | どちらも先に `lane.lock_plan`。SQLite は `BEGIN IMMEDIATE` で直列になり、PostgreSQL は計画のキーのアドバイザリロックで待ち合う（決定 7） | 先に確定した側が、次の子を起動する役を決める（決定 7 の表）。`start` を打ち直すと `plan_resumed` が増える。後継は、終わる途中の見守りプロセスがいて、受理済みの後継（`keep.succeed`）が動いていないときだけ起動する。後継は `keep.lock` を取れたものだけが見守るので、二重に見守ることは無い |
+| 同時に打った `start` どうしの後継の起動 | `keep.succeed` | `succeeding` がファイルの排他（`flock`）を取り、確かめから後継の pid の書き込みまでを中で行う | 先に排他を取った `start` だけが後継を起動し、後の `start` は動いている後継を見て起動を省く。起動に失敗した `start` は書かないので、後の `start` が起動する |
 | `_read_start` と、耐久ワークフローの失敗 | DBOS の記録 | 取らない | 読んだ後に `ERROR` になった実行は `failed` に入らず、その実行は人へ戻す側に倒れる（もう 1 回 `start` を打てば合図が残る） |
 
 ### 内部のデータと定数
@@ -458,6 +469,7 @@ DBOS 3.1.0 と 3.4.0 は、同じリトライのたびに、今の DBOS の span
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `plan_resumed` | イベントの種類 | `contracts/workflow/progress.json` | `{"level": "plan", "kind": "plan_resumed", "actors": ["organizer"], "scope": "table"}`。状態を変えない（`state` を持たない）。中身は `failed`（`start` の時点で `ERROR` の実行の ID の並び）と `rerun`（`--rerun` の ID の並び） |
+| `keep.succeed` | ファイル（JSON） | 計画の記録の保存先（`keep.lock` と同じ場所） | `{"pid": <後継の pid>, "after": <引き継ぐ前の見守りプロセスの pid>}`。`start` が後継を起動したときだけ上書きする。消さない |
 
 ### 既存の部品の再利用
 
@@ -465,6 +477,7 @@ DBOS 3.1.0 と 3.4.0 は、同じリトライのたびに、今の DBOS の span
 | --- | --- | --- | --- |
 | `resumed_for`・`_read_start` | 計画のイベントを読む `lane.read_plan`、DBOS の記録を読む `durable.workflows`、計画ファイルを読む `read_inputs`・`plan_doc_of` | `plan/cli.py` の `_cmd_create`・`_init` を読んだ | 使う。名前の解決は既存の関数を前処理へ移すだけで、新しく作らない |
 | `holder` | `hold_lock`（取ったときに `keep.lock` を空にして自分の pid を書く）・`_hand_migrate`（`os.execv` で置き換わり、pid を変えない） | `plan/keep.py` を読んだ | 使う。書かれた pid を読む関数だけを足す |
+| `succeeding` | `durable_locks.try_flock`・`save_start`（一時ファイルを置き換えて書く） | `plan/keep.py`・`core/durable_locks.py` を読んだ | 使う。ファイルの排他は `flock`（待つ形）で取り、書き込みは `save_start` と同じ置き換えの形にする |
 
 ### 単体テストの観点
 
@@ -472,8 +485,9 @@ DBOS 3.1.0 と 3.4.0 は、同じリトライのたびに、今の DBOS の span
 | --- | --- | --- | --- |
 | `start_plan` | 動いていない計画で `plan_started` と `plan_resumed` が書かれる。動いている計画でも `plan_resumed` だけが書かれる。中身に `failed`・`rerun` が載る | `failed` が空でも `plan_resumed` は書かれる。開いた `gave_up` の知らせは閉じる | 完了した計画は `Refused`。`failed` に無い `rerun` の ID は `Refused` で何も書かない |
 | `_read_start` | `ERROR` の実行の ID だけを置く。`--resume <計画>` と、既存の計画の計画ファイルのどちらで打っても、同じ名前と同じ ID を置き、`plan_resumed` の `failed` に載る | 記録が無ければ空。計画ファイルは 1 回だけ読む（`_cmd_create` が読み直さない） | 読めない計画ファイルは、これまでと同じ失敗で止まる |
-| `_detach_keep` | 見守りプロセスが動いていなければ起動する。動いていて `keep.lock` の pid が知らせの `keeper_pid` と同じなら `succeed=True` で 1 回起動する | 動いていて pid が違う（正常に動いている）なら起動せず、`keep_pid` は null | 起動に失敗すると `KeepStartError`。知らせを閉じた後に起動が失敗し、前の見守りプロセスが `keep.lock` を持ったまま `start` を打ち直すと、`--succeed` の後継が起動され、前の見守りプロセスが終わった後に排他を取って次の子を起動する（排他・起動・子は関数を差し替える） |
+| `_detach_keep` | 見守りプロセスが動いていなければ起動する。動いていて `keep.lock` の pid が知らせの `keeper_pid` と同じなら `succeed=True` で 1 回起動する | 動いていて pid が違う（正常に動いている）なら起動せず、`keep_pid` は null | 起動に失敗すると `KeepStartError`。知らせを閉じた後に起動が失敗し、前の見守りプロセスが `keep.lock` を持ったまま `start` を打ち直すと、`--succeed` の後継が起動され、前の見守りプロセスが終わった後に排他を取って次の子を起動する（排他・起動・子は関数を差し替える）。前の見守りプロセスが排他を持つ間に `start` を 2 回打つと、後継の起動は 1 回だけで、2 回目の `keep_pid` は null。受理済みの後継のプロセスが終わった後に打った `start` は、もう一度起動する |
 | `holder` | 書かれた pid を返す | ファイルが無い・空・数でないとき None | — |
+| `succeeding` | 後継が無ければ書き込む関数を返し、書いた後継が動いていれば None | `after` が違う・pid のプロセスが動いていない・ファイルが無い・壊れているときは書き込む関数を返す（プロセスの有無は関数を差し替える） | 開けなければ `OSError` |
 
 ## 見守りプロセス（`plan/keep.py`・`plan/keep_decide.py`・契約と手順書）
 
@@ -492,7 +506,8 @@ DBOS 3.1.0 と 3.4.0 は、同じリトライのたびに、今の DBOS の span
 | `Known` | `plan/keep_decide.py` | 新設（型） | frozen の dataclass `Known(steps: frozenset[str], errors: frozenset[str])` | 解決に使う既知の値（計画の耐久ステップの名前と、例外のクラスの名前）。`keep` が組んで渡す |
 | `_read_outcome` | `plan/keep.py` | 変更 | `-> tuple[Optional[str], Optional[int], Optional[str], Optional[dict]]`（これまでは終わりの語と、`summary` から作った理由の 2 要素） | 結果 JSON から、終わりの語・終了コード・`cause.kind`・`metrics.failure` を読む。`summary` は読まない |
 | `_open_run_down` | `plan/keep.py` | 変更 | `_open_run_down(where, plan, body, reason, workflow: Optional[str] = None, rerun: bool = False, since: Optional[int] = None) -> bool`（`Ports.open_run_down` も同じ形） | 計画の排他の中で、`start` が先に確定したかを確かめる。`workflow` があれば `plan.resumed_for(events, workflow)` を読み、`rerun` が偽なら `failed`、真なら `rerun` が真のとき開かない。`workflow` が無く `since` があれば、番号が `since` より大きい `plan_resumed` があるとき開かない。開かなければ偽、開けば真。開くときは、`body` の `requests` のうち、この計画のリクエストのキーと計画のレーンに当たるものだけを残す |
-| `since_of` | `plan/keep.py` | 新設 | `since_of(where, plan) -> int` | 計画のイベントの最後の番号を `store.read` で読む（諦めを決めた時点の目印） |
+| `since_of` | `plan/keep.py` | 新設 | `since_of(where, plan) -> int` | 計画のイベントの最後の番号を `store.read` で読む（子を起動する直前の目印） |
+| `_hand_start` | `plan/keep.py` | 変更 | 変えない | 子を起動する前に `since_of` を読み、`self.since` に置く。読みが `StoreBusy` を受けたら、前に読めた値を残して起動する。1 度も読めていなければ、子を起動せず、読み直しの間隔の後に次の見回りで読み直す |
 | `_hand_give_up` | `plan/keep.py` | 変更 | 変えない | 知らせに `cause` と失敗の要約を載せる。`start` が先だったときは諦めず、次の子を起動する。書き込みが混雑したら、子を起動せずに書き込みだけを読み直しの間隔の後に試し直す |
 | `hold_lock_until` | `plan/keep.py` | 新設 | `hold_lock_until(record: Path, seconds: float, interval: float, ports: Ports) -> Optional[IO[str]]` | `hold_lock` が取れるまで `interval` 秒おきに `seconds` 秒まで試す。取れなければ None |
 | `detach` | `plan/keep.py` | 変更 | `detach(plan, cwd, env, succeed: bool = False) -> int` | `succeed` が真なら引数 `--succeed` を足して起動する |
@@ -503,12 +518,18 @@ DBOS 3.1.0 と 3.4.0 は、同じリトライのたびに、今の DBOS の span
   - 事後条件: 開く場合、`lock_plan` を取った同じトランザクションで知らせを書いてコミットする。偽を返すとき、何も書かない
   - 副作用: 計画のイベントを 1 件追記する（開くとき）
 - `_hand_give_up`
-  - 事後条件: 開いた知らせ（`gave_up` が真）が「この見守りプロセスは終わる」フラグを兼ねる（決定 7）。`start` が先だったときは `self.ended` を置かず、`self.child` を None にし、失敗の回数を 0 に戻して、次の見回りで子を起動する。諦めを決めたら、知らせを開く前に `since_of` で計画のイベントの最後の番号を読み、`since` として持つ。`since_of` か `_open_run_down` が `StoreBusy` を受けたときは、組んだ知らせ（本文・理由・`workflow`・`rerun`・`since`）を `self.pending_notice` に持ち、`self.ended` を置かず、子も起動しない。次の見回りは、子を起動する前に、`since` が無ければ読み直し、`pending_notice` の書き込みだけを試し直す。知らせの本文には、自分の pid（`keeper_pid`）を載せる
+  - 事後条件: 開いた知らせ（`gave_up` が真）が「この見守りプロセスは終わる」フラグを兼ねる（決定 7）。`start` が先だったときは `self.ended` を置かず、`self.child` を None にし、失敗の回数を 0 に戻して、次の見回りで子を起動する。諦めを決めた後は、計画のイベントを読み直さず、最後の子を起動する直前に `_hand_start` が読んだ `self.since` を目印に使う。`_open_run_down` が `StoreBusy` を受けたときは、組んだ知らせ（本文・理由・`workflow`・`rerun`・`since`）を `self.pending_notice` に持ち、`self.ended` を置かず、子も起動しない。次の見回りは、子を起動する前に、`pending_notice` の書き込みだけを、持っている同じ `since` で試し直す。知らせの本文には、自分の pid（`keeper_pid`）を載せる
   - 副作用: `run.log` へ 1 行、DB の計画へ知らせを書く。知らせの本文は `body`（下の「内部のデータと定数」）
 
 `_open_run_down` の引数を足すのは、`start` が先に確定したかの確かめと知らせを開く書き込みを、1 つのトランザクションに置くためである（別々に読むと、読みと書きの間に `start` が入る。決定 7）。確かめは、時刻ではなく失敗した実行の ID で行う（失敗の判定の節の「再開の合図は、時刻ではなく失敗した実行の ID で結び付ける」）。`rerun` は子の `metrics.failure.rerun` をそのまま渡す。外の操作を持つステップの失敗は、`--rerun` の付いた `start` だけを先に確定した `start` として数える。
 
-`workflow_failed` 以外の諦め（混雑で 5 回失敗した・そのほか）には、失敗した実行の ID が無い。この場合は、諦めを決めた時点の計画のイベントの番号 `since` を目印にする。番号は同じ計画の DB の中の連番なので、時計を比べずに前後が決まる。`since` より後の `plan_resumed` は、利用者かオーガナイザーが諦めの後に `start` を打ったことを示すので、見守りプロセスは知らせを開かず、子を起動して見守りを続ける。これが無いと、知らせの書き込みを試し直している間（間隔は最大 120 秒）に `start` が打たれても、見守りプロセスは古い混雑の知らせを書いて終わる。`start` の側は、まだ知らせが無い（`keeper_pid` の一致が無い）ので後継を起動せず、誰も次の子を起動しない。`since` を読む前に打たれた `start` は目印より前になり、見守りプロセスは知らせを開いて終わる。この場合は、開いた知らせの `keeper_pid` が `keep.lock` の pid と同じなので、次の `start` が後継を起動する。呼び出しは `_hand_tell`（形の番号の違い）も使うので、`workflow` と `since` の既定値を None にして、そのときは確かめず必ず開く。
+`workflow_failed` 以外の諦め（混雑で 5 回失敗した・そのほか）には、失敗した実行の ID が無い。この場合は、最後の子を起動する直前に読んだ計画のイベントの番号 `since` を目印にする。番号は同じ計画の DB の中の連番なので、時計を比べずに前後が決まる。
+
+`since` より後の `plan_resumed` は、最後の子を起動した後に、利用者かオーガナイザーが `start` を打ったことを示す。この `start` は、まだ知らせが無い（`keeper_pid` の一致が無い）ので後継を起動しない。そのため、見守りプロセスは知らせを開かず、子を起動して見守りを続ける（決定 7 の「`start` が先に確定した」行）。これが無いと、知らせの書き込みを試し直している間（間隔は最大 120 秒）に `start` が打たれても、見守りプロセスは古い混雑の知らせを書いて終わり、誰も次の子を起動しない。最後の子を起動するより前に打たれた `start` は、その子に反映されたうえで子が失敗しているので、目印より前になり、見守りプロセスは知らせを開いて終わる。
+
+目印を子の起動の前に読むのは、諦めを決めた後に読むと、`start` を見落とす期間が 2 つ残るからである。1 つは、諦めを決めてから番号を読むまでの間である。もう 1 つは、番号の読みが `StoreBusy` を受けて、次の見回りで読み直すまでの間である。どちらの間に確定した `plan_resumed` も目印に含まれ、見守りプロセスは古い知らせを開いて終わる。利用者は、一度 `start` が成功したのに、計画を進めるためにもう一度 `start` を打つことになる（Value 1・3）。子の起動の前の読みが `StoreBusy` を受けたときに前に読めた値を残すのは、古い目印はより多くの `plan_resumed` を「後」と数え、見守りを続ける側に倒れるからである。1 度も読めていないときに子を起動しないのは、子も同じ DB を開くので、混雑の間に起動しても同じ止まりになるからである。
+
+呼び出しは `_hand_tell`（形の番号の違い）も使うので、`workflow` と `since` の既定値を None にして、そのときは確かめず必ず開く。
 
 知らせの書き込みを同じ見守りプロセスの中で試し直すのは、見守りプロセスを終わらせると、起動し直せない場合があるからである。既存の `keep.ensure` は、秘密の環境変数があった環境で始めた計画（`start.json` に残せない変数を持つ計画）では見守りプロセスを自動で起動し直さず、警告だけを返す。そのため、書き込みの混雑で見守りプロセスが終わると、オーガナイザーは停止の理由も再開のコマンドも受け取れず、利用者が元の環境で `start` を打ち直すまで計画が止まる。同じ見守りプロセスが子の結果を持ったまま書き込みだけを試し直せば、利用者の操作は要らない（Value 1）。試し直しの間隔は `cause.store-busy` の値（30 秒から 2 倍、120 秒で頭打ち）を使い、回数の上限は持たない。試し直しの間も `keep.lock` を持ち続けるので、ほかの見守りプロセスは起動しない。
 
@@ -541,7 +562,9 @@ DBOS 3.1.0 と 3.4.0 は、同じリトライのたびに、今の DBOS の span
 | `notice_of` | `cause` が `store_busy`・`other` | 理由は「終了コード <code>（<止まりの種類の表の `meaning`>）」。`other` は「見守りプロセスの子が異常に終わった」の固定の文 |
 | `notice_of` | `cause` が `workflow_failed` | 理由は `workflow_failed` の `meaning` に、解決できたステップの名前と `error.type` を足した文。`error.summary` は子の値を使わず、`causes` の表から組み直す |
 | `notice_of` | 項目の解決 | `step` は `Known.steps`（`durable.step_names()`。計画の耐久ステップに付けた名前の登録簿）にあるときだけ載せる。`error.type` は `Known.errors`（見守りプロセスで読み込んだ `BaseException` の子孫のクラスの名前）にあれば載せ、無ければ `unknown`。`workflow` は `run.attempt_of(plan, workflow)`（`run.workflow_id` の逆）が番号を返すときだけ載せる。文字の形だけでは判定しない（英数字と `_` だけから成る資格情報も形の検査を通るため） |
-| `_hand_give_up` | `workflow` が無い諦め | `since_of` で `since` を読み、`since` を渡して `_open_run_down`。偽なら見守りを続ける |
+| `_hand_give_up` | `workflow` が無い諦め | 最後の子の起動の前に読んだ `self.since` を渡して `_open_run_down`（読み直さない）。偽なら見守りを続ける |
+| `_hand_start` | `since_of` が `StoreBusy`・前に読めた値がある | 前の値を残して子を起動する |
+| `_hand_start` | `since_of` が `StoreBusy`・1 度も読めていない | 子を起動せず、読み直しの間隔の後に次の見回りで読み直す |
 | `run` | `succeed` が偽 | `hold_lock`（待たない。これまでと同じ） |
 | `run` | `succeed` が真 | `hold_lock_until`（待つ） |
 
@@ -585,7 +608,8 @@ DBOS 3.1.0 と 3.4.0 は、同じリトライのたびに、今の DBOS の span
 | `_read_outcome` | `cause.kind`・`metrics.failure` を読む | `failure` の項目が足りないとき None | 結果 JSON が無いとき `cause` は `other` |
 | `notice_of` | 3 つの原因ごとの理由と項目 | `rerun` が真で `command` に `--rerun <workflow>` が付く | 旧形式の子の `summary`・汎用の失敗の `summary`・`failure` の各項目（`step`・`error.type`・`workflow`・`requests`）に作り物の資格情報を入れても、知らせの全体（`reason` を含む）とリクエストの理由のどこにも無い。資格情報には、`ghp_` で始まる文字列・URL のパスワードに加え、英数字と `_` だけから成る文字列を含める |
 | `_open_run_down` | `workflow` も `since` も無ければ必ず開く。`workflow` があれば、その ID を `failed` に持つ `plan_resumed` が無いとき開く。`since` があれば、それより後の `plan_resumed` が無いとき開く | ほかの実行の ID だけを持つ `plan_resumed` では開く。`rerun` が真のときは、`failed` だけに ID を持つ `plan_resumed` では開く | 合図があれば開かず偽。PostgreSQL の偽の接続で `lock_plan` が先に呼ばれる |
-| `_hand_give_up` | 知らせに `cause` と、`workflow_failed` なら `step`・`error`・`command` が載る。`deliver` なら `requests` も載る | `requests` が None で `reason` に固定の文が入る | `start` が先なら知らせを開かず、次の子を起動する。`_open_run_down` に 1 回 `StoreBusy` を起こすと、見守りプロセスは終わらず、子を起動せずに次の見回りで書き込み、知らせが 1 件だけ開く。混雑で諦めた知らせの書き込みを試し直している間に `start` を打つと、次の試し直しで知らせを開かずに子を起動し、`start` は後継を起動しない（後継の待ちの上限が先に切れても、見守りプロセスはいなくならない） |
+| `_hand_give_up` | 知らせに `cause` と、`workflow_failed` なら `step`・`error`・`command` が載る。`deliver` なら `requests` も載る | `requests` が None で `reason` に固定の文が入る | `start` が先なら知らせを開かず、次の子を起動する。`_open_run_down` に 1 回 `StoreBusy` を起こすと、見守りプロセスは終わらず、子を起動せずに次の見回りで書き込み、知らせが 1 件だけ開く。混雑で諦めた知らせの書き込みを試し直している間に `start` を打つと、次の試し直しで知らせを開かずに子を起動し、`start` は後継を起動しない（後継の待ちの上限が先に切れても、見守りプロセスはいなくならない）。諦めを決めた直後（最初の知らせの書き込みより前）に `start` が確定しても、同じく知らせを開かずに子を起動する。最初の知らせの書き込みが `StoreBusy` を受けた後に `start` が確定し、その後の試し直しで書き込めるときも、同じく知らせを開かない（目印は最後の子の起動の前の値のまま） |
+| `_hand_start` | 子を起動する前に `since_of` の値を `self.since` に置く | `since_of` が `StoreBusy` で前の値があれば、その値のまま起動する | 1 度も読めていなければ子を起動しない |
 | `hold_lock_until` | 2 回失敗した後に取れれば取る（待ちは差し替えた `sleep`・`clock`） | 上限ちょうどで 1 回だけ最後に試す | 上限まで取れなければ None |
 | `detach`・`run` | `succeed` が真で引数 `--succeed` が付き、排他を待つ。偽なら待たない | — | 取れなければ `already` |
-| 決定 7（順序） | 偽の子が `workflow_failed` を返した後、(1) 知らせを開くより前・(2) コミット後で排他を放す前・(3) 排他を放した後のそれぞれで `start` を打つと、次の子が起動し、見守る見守りプロセスは常に 1 本で、知らせが残らない。`ndf lanes keep` を起動するのは (2)・(3) の `start` だけで、(1) の `start` と、正常に動いている計画への `start` は起動しない | (2) の後に `save_start` か起動が失敗し、前の見守りプロセスが排他を持つ間に `start` を打ち直しても、後継が継ぐ | 終わる側の見守りプロセスが後継を起動すると、テストが落ちる |
+| 決定 7（順序） | 偽の子が `workflow_failed` を返した後、(1) 知らせを開くより前・(2) コミット後で排他を放す前・(3) 排他を放した後のそれぞれで `start` を打つと、次の子が起動し、見守る見守りプロセスは常に 1 本で、知らせが残らない。`ndf lanes keep` を起動するのは (2)・(3) の `start` だけで、(1) の `start` と、正常に動いている計画への `start` は起動しない | (2) の後に `save_start` か起動が失敗し、前の見守りプロセスが排他を持つ間に `start` を打ち直しても、後継が継ぐ。(2) の間に `start` を 2 回打っても、`ndf lanes keep` の起動は 1 回だけ | 終わる側の見守りプロセスが後継を起動すると、テストが落ちる |
