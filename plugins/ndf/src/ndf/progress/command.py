@@ -40,7 +40,6 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
-from urllib.parse import urlsplit, urlunsplit
 
 import sqlalchemy as sa
 
@@ -50,7 +49,8 @@ from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, facts, internal, result
 from ndf.core import branch_strategy, durable, places
 from ndf.progress import definition, model, requirements_stage, stages, store
-from ndf.progress.settings_roots import ndf_settings, ndf_settings_path, read_json, settings_file_at, roots_once, settings_root
+from ndf.progress.issue_docs_port import IssueDocs
+from ndf.progress.settings_roots import declared_stages, ndf_settings, read_json, roots_once, settings_root
 from ndf.testing import means
 
 # 結果 JSON の tool の名前はサブコマンドの名前（パッケージの名前）と同じ
@@ -74,30 +74,8 @@ def store_root_of(cwd: Path) -> Path:
     return places.prepare(places.STATE, cwd)
 
 
-def _without_userinfo(url: str) -> str:
-    """URL の userinfo（`user:token@`）を外す。トークンを DB へ残さず、トークンの入れ替えで識別を変えない。"""
-    parts = urlsplit(url)
-    if not parts.scheme or "@" not in parts.netloc:
-        # scp の形（git@host:o/r）と userinfo の無い URL はそのまま
-        return url
-    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
-
-
-def repo_id(cwd: Path) -> str:
-    """リポジトリの識別。リモート名のリモートの URL（userinfo を外す）、無ければ git の共通ディレクトリの親の絶対パス。
-
-    git の外と、主 worktree かリモート名を決められないときは `places.PlaceError`（パスへ代えるのはリモートが無いときだけ）。
-    """
-    git = Git(cwd)
-    try:
-        remote = git.remote()
-    except GitError as exc:
-        raise places.PlaceError("precondition", f"{cwd} のリポジトリの識別を求められない: {exc}") from None
-    try:
-        return _without_userinfo(git.remote_url(remote))
-    except GitError:
-        # リモートの無いリポジトリ。識別に使うだけで開かないので、`--separate-git-dir` やサブモジュールでも同じ求め方にする
-        return str(places.common_dir(cwd).parent)
+# リポジトリの識別は下の層（`core.places`）が持つ。呼び出し元（`command.repo_id`）は今の名前で読む（#5300）
+repo_id = places.repo_id
 
 
 # --- 工程の定義の条件（`when`）の語のうち、ステートマシンの外（git の差分と設定のファイル・スプリントの文脈）から求める語 ---
@@ -393,32 +371,6 @@ def facts_of(words: tuple[str, ...], context: Mapping[str, Any], cwd: Path) -> d
     return out
 
 
-def _declared(cwd: Path) -> dict[str, Any]:
-    """`.ndf/project.json` の `workflow.stages`（工程の名前 → 有効と理由）。ファイルか項目が無ければ空。"""
-    path = ndf_settings_path(cwd, PROJECT_FILE)
-    raw = settings_file_at(path)
-    workflow = raw.get("workflow")
-    declared = workflow.get("stages") if isinstance(workflow, dict) else None
-    if not isinstance(declared, dict):
-        return {}
-    errs = [f"workflow.stages.{name}: {e}" for name, value in declared.items() for e in _ndf_settings_errors(value)]
-    if errs:
-        raise contracts.ContractError(f"{path} の設定が形に合わない: {'; '.join(errs)}")
-    return declared
-
-
-def _ndf_settings_errors(value: Any) -> list[str]:
-    """工程の設定 1 つの形 `{"enabled": 真偽, "reason": 理由（無効のとき必須）}` を破る理由。"""
-    if not isinstance(value, dict):
-        return ['{"enabled": 真偽, "reason": 理由} の形でない']
-    if not isinstance(value.get("enabled"), bool):
-        return ["enabled が真偽でない"]
-    reason = value.get("reason")
-    if not value["enabled"] and not (isinstance(reason, str) and reason):
-        return ["無効にするときの reason が空か文字列でない"]
-    return []
-
-
 # --- ステートマシンの読み書き ---------------------------------------------------------------------
 
 
@@ -527,6 +479,32 @@ def machine_context(current: Current) -> dict[str, Any]:
     return stages.compose_context(current.raw["context"], stages.recorded_outputs(current.events, current.rev))
 
 
+def note_checkout(st: store.Store, machine_id: str, cwd: Path) -> None:
+    """この変更より前に作ったスプリントの工程の記録にチェックアウトの識別が無ければ、書き足す（`next`・`work`。#5300 の決定 5）。
+
+    書き足すのは、保存先がこのチェックアウトの既定の SQLite（`NDF_PROGRESS_DB` を設定していない）のときだけ。この保存先は
+    ほかの clone から書かれないので、そこにあるスプリントはこのチェックアウトで作ったものである。共有の保存先には元の
+    チェックアウトを示す記録が無いので書き足さない。worktree のパスとブランチ名は別のホストの clone でも同じになりうるので
+    根拠にしない。記録の形は作成（`_prepare_new`）と同じ文脈のキーで、どの工程にも属さない出力として書く。"""
+    if not st.url == store.default_url(st.root) == f"{durable.SQLITE_PREFIX}{st.root / store.DB_NAME}":
+        return
+    try:  # 保存先が `cwd` のチェックアウトのものでなければ（別の clone・Git の外）、`cwd` の識別はこのスプリントの根拠にならない
+        if places.resolve(places.STATE, cwd) != st.root:
+            return
+    except places.PlaceError:  # noqa: NDF401 外部コマンド: git の外は保存先を求められず、書き足さない
+        return
+
+    def write(conn: Any) -> list[int]:
+        current = read_current(conn, machine_id)
+        if model.is_terminal(model.table_state("sprint", current.events)) or places.CONTEXT_CHECKOUT in machine_context(current):
+            return []
+        outputs = {places.CONTEXT_CHECKOUT: places.checkout_id(cwd)}
+        draft = model.EventDraft(stages.OUTPUTS_EVENT, ACTOR, payload={"outputs": outputs}, rev=current.rev)
+        return store.append_events(conn, machine_id, [draft], current.events[-1].seq if current.events else 0)
+
+    retrying_transaction(st, write)
+
+
 def _read_carry(st: store.Store, machine_id: str) -> Carry:
     with store.transaction(st) as conn:
         current = read_current(conn, machine_id)
@@ -587,7 +565,7 @@ def _prepare_new(
     unknown = stages.unknown_stages(snap, disables)
     if unknown:
         raise definition.WorkflowDefError([f"--disable の工程がモード {a.mode} に無い: {', '.join(unknown)}"])
-    enabled = stages.resolve_enabled(snap, None, _declared(cwd), disables)
+    enabled = stages.resolve_enabled(snap, None, declared_stages(cwd, PROJECT_FILE), disables)
     finished, docs = [], {}
     if a.requirements is not None:
         given = read_json(Path(a.requirements))
@@ -595,6 +573,8 @@ def _prepare_new(
     run_of = requirements_stage.context_run(machine_context(carry.current), a.carry) if carry else None
     context = {"issues": a.issues, "mode": a.mode, "pace": a.pace, "mvv_ref": mvv_ref(cwd), **_carried(a, snap, disables, carry, repo)}
     context.update({**docs, "run": run_of or requirements_stage.run_mark(model.machine_id("sprint", repo, a.name))})
+    # チェックアウトの識別。人に聞く一覧（`ndf records issues propose`）が、このチェックアウトのスプリントかを照らす（#5300 の決定 5）
+    context[places.CONTEXT_CHECKOUT] = places.checkout_id(cwd)
     errs = contracts.schema_errors(context, definition.CONTEXT)
     if errs:
         raise definition.WorkflowDefError([f"スプリントの文脈: {e}" for e in errs])
@@ -690,7 +670,7 @@ def _cmd_toggle(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str,
     return write_stage_event(a, st, TOGGLE_KINDS[a.action], None)
 
 
-def _cmd_cancel(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
+def _cmd_cancel(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
     def build(rev: int, snap: stages.Snapshot, events: list[model.Event]) -> list[model.EventDraft]:
         folded = model.fold(events, rev)
         live = [s.name for s in snap.stages if s.name in folded and not model.is_terminal(folded[s.name].state)]
@@ -700,12 +680,17 @@ def _cmd_cancel(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str,
     with store.run_lock(st, a.machine_id):
         seqs = _append(st, a.machine_id, build)
     rows = len(seqs) - 1
-    return result.result(
+    out = result.result(
         TOOL,
         result.OK,
         f"ステートマシン {a.machine_id} を中止した（中止にした行 {rows}）",
         metrics={"machine_id": a.machine_id, "cancelled_rows": rows},
     )
+    if issue_docs is None:
+        return out
+    # 中止の事象を書いた後に、退避した文書の完全な削除を打つ。止まっても中止は取り消さない（#5300 の決定 5）
+    warnings: list[str] = []
+    return with_warnings(issue_docs.with_purge(out, st, cwd, a.machine_id, warnings), after=warnings)
 
 
 def _cmd_restore(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
@@ -879,6 +864,15 @@ def parser(driving: Optional[AddSubcommands] = None, extra: Iterable[AddSubcomma
     return ap
 
 
+issue_docs: Optional[IssueDocs] = None
+
+
+def set_issue_docs(docs: Optional[IssueDocs]) -> None:
+    """Issue の文書の移行と片付けを差し込む（一番上のエントリポイントが起動時に 1 回呼ぶ）。"""
+    global issue_docs
+    issue_docs = docs
+
+
 def with_warnings(out: dict[str, Any], before: Sequence[str] = (), after: Sequence[str] = ()) -> dict[str, Any]:
     """結果の `warnings` の前に `before`、後ろに `after` を足す。足すものが無ければ結果に触れない。"""
     if before or after:
@@ -982,13 +976,19 @@ def run_main(ap: argparse.ArgumentParser, dispatch: Callable[[argparse.Namespace
     except SystemExit as exc:
         # 使い方の誤りは argparse が標準エラーへ書いた。--help は 0
         return causes.exit_code("invalid") if exc.code else 0
-    try:
-        out = dispatch(a, _target_cwd(a))
-    except STOPPABLE as exc:
-        out = stopped_from(exc)
-    if getattr(a, "cwd", None) is not None:
-        result.carry_cwd(out, _target_cwd(a), (TOOL, "answer"))
-    return result.emit(out)
+    with contextlib.nullcontext(lambda: None) if issue_docs is None else issue_docs.collecting() as drop_reports:
+        try:
+            out = dispatch(a, _target_cwd(a))
+            carried = True
+        except STOPPABLE as exc:
+            # 工程が例外で止まった結果は、エントリポイントが読んだ報告の警告を持たないので、報告を消さずに次の next・work へ残す
+            out, carried = stopped_from(exc), False
+        if getattr(a, "cwd", None) is not None:
+            result.carry_cwd(out, _target_cwd(a), (TOOL, "answer"))
+        code, delivered = result.emit_delivered(out)
+        if delivered and carried:  # 背景の削除の報告は、結果に載せて出し終えた分だけ消す（#5300 の決定 5）
+            drop_reports()
+        return code
 
 
 def main(argv: list[str], driving: Optional[AddSubcommands] = None, extra: Iterable[AddSubcommands] = ()) -> int:

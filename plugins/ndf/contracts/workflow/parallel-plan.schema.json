@@ -40,6 +40,34 @@
         "sprint_plan": {"$ref": "#/$defs/name", "description": "最初の順番表を作業から作るスプリント実行計画の名前（ファイルは続けて渡す）"}
       }
     },
+    "lane_changes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["changes"],
+      "description": "複数のレーンの変更（ndf lanes set --from のファイル）。すべてを当てた後に計画の検査を 1 回かけ、1 つのトランザクションで記録する",
+      "properties": {
+        "changes": {
+          "type": "array",
+          "minItems": 1,
+          "description": "レーンごとの変更。順序は書き込みの順になる",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["lane"],
+            "anyOf": [{"required": ["after"]}, {"required": ["touches"]}],
+            "properties": {
+              "lane": {"$ref": "#/$defs/name", "description": "計画のレーンの名前。同じ名前を 2 回書かない"},
+              "after": {
+                "type": "array",
+                "items": {"type": "string", "minLength": 1},
+                "description": "新しい after（空の並びで空にする。書かなければ変えない）。値の形は lane の after と同じ"
+              },
+              "touches": {"$ref": "#/$defs/touches", "description": "新しい触る場所（書かなければ変えない）"}
+            }
+          }
+        }
+      }
+    },
     "input": {
       "oneOf": [
         {

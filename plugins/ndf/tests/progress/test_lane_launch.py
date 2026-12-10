@@ -11,6 +11,8 @@ import pytest
 
 from ndf import identity
 from ndf.adapters import claude
+from ndf.core.actors import TURN_END
+from ndf.progress import run_view
 from ndf.progress.lane import LaneRow, launch
 
 
@@ -71,6 +73,48 @@ def test_the_start_prompt_sets_the_goal_and_goes_on_past_starting_the_row():
     text = launch.start_prompt("p6", "lr", "lane-id", loop)
     assert text.startswith("/goal /ndf:development-workflow --loop lr -- ") and unattended.is_target(text)
     assert json.loads(text[text.index("[") :])[-1]["argv"][1:] == ["loop", "get", "lr"]
+
+
+def test_5350_the_goal_end_admits_the_way_the_phase_wait_ends_the_turn():
+    """フェーズの待ちの要約の末尾の終え方の文を、`/goal` の終わりの条件も持つ（持たないと判定役が待ちを読めず続けさせる）。"""
+    held = {"stage": ["実装"], "waiting": {"implement": ["l2"]}}
+    summary = run_view.phase_report("progress", {}, run_view.PhaseChoice(held=held))["summary"]
+    assert summary.rsplit("。", 1)[-1] in launch.GOAL_END
+
+
+def test_5350_the_goal_end_is_made_of_the_row_end_and_the_turn_end_signal_only():
+    """条件 9: 終わり方は行の終わりと、ターンを終える文を引いた報告の 2 つだけ（3 つ目を足すと待ちでない間も止まる）。"""
+    row_end, turn_end = launch.GOAL_ENDINGS
+    assert len(launch.GOAL_ENDINGS) == 2
+    assert "ndf lanes row end" in row_end and TURN_END in turn_end and TURN_END not in row_end
+    assert all(e in launch.GOAL_END for e in launch.GOAL_ENDINGS)
+
+
+def test_4261_with_goal_puts_the_goal_line_of_the_row_before_the_body_as_it_is():
+    """スプリントの行は記録の順の Issue、開発ループの行は `--loop <レーン>` の `/goal` コマンドの行で、本文は加工せずに続く。"""
+    body = "本文 `ndf lanes row resumed s1`\n2 行目"
+    end = launch.GOAL_END
+    assert launch.with_goal("a", _row(), body) == f"/goal /ndf:development-workflow #5 #6 -- {end}。{body}"
+    loop = LaneRow(key="r1", input={"kind": "loop", "loop": "backlog"}, state="pending")
+    assert launch.with_goal("lb", loop, body) == f"/goal /ndf:development-workflow --loop lb -- {end}。{body}"
+
+
+def test_4261_with_goal_reads_the_prefix_from_the_given_entry_not_from_the_own_version(tmp_path, monkeypatch):
+    """起動先の導入先の `plugin.json` の名前から前置きを組む。自分のバージョンの定義が読めなくても組める。読めない導入先は `Unsupported`。"""
+    root = tmp_path / "cache" / "2.0.0"
+    manifest = identity.manifest_path(root)
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"name": "other"}), encoding="utf-8")
+
+    def broken():
+        raise identity.IdentityError("消えた")
+
+    monkeypatch.setattr(launch.identity, "load", broken)
+    got = launch.with_goal("a", _row(), "本文", identity.entrypoint(root))
+    assert got.startswith("/goal /other:development-workflow #5 #6 -- ")
+    manifest.unlink()
+    with pytest.raises(launch.Unsupported):
+        launch.with_goal("a", _row(), "本文", identity.entrypoint(root))
 
 
 def test_sprint_names_of_two_plans_with_the_same_lane_do_not_collide():

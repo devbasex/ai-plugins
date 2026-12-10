@@ -2,7 +2,7 @@
 
 標準ライブラリだけを読み、NDF の本体を import しない（入れた先にはこのパッケージしか無い）。ファイルを読むだけで書かない。
 責務ごとのモジュール: 起動（`launch`）・Claude Code の判定（`claude`）・Codex の判定（`codex`）と信頼（`codex_trust`）・
-設定のファイルの読み取り（`sources`）・保存先（`places`）・調べた結果の形（`report`）・中身のダイジェスト（`digest`）。
+設定のファイルの読み取り（`sources`）・保存先（`places`）・調べた結果の形（`report`）・中身のダイジェスト（`digest`）・消えた作業ディレクトリの案内（`cwd_missing`。`bin/start.py` も読む）。
 `ndf` が PATH に無いセッションでは、`python3 -I <プラグインのディレクトリ>/cli/src/ndf_cli/__init__.py self install` で直に打つ。
 """
 

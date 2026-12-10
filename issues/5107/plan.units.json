@@ -1,0 +1,134 @@
+{
+  "version": 1,
+  "issues": [
+    5107
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "approval-check が 401 を不明の止まりで返す不具合の再現テスト",
+      "files": [
+        "plugins/ndf/tests/domains/release/test_release_steps_cli.py"
+      ],
+      "lines": 40,
+      "criteria": [
+        "5107:1"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "GitHub の誤りから、応答の本文を含まない理由の文と token の案内を作る",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/github_limits.py::GitHubError",
+        "plugins/ndf/src/ndf/adapters/github_limits.py::Failure",
+        "plugins/ndf/src/ndf/adapters/github_report.py",
+        "plugins/ndf/src/ndf/adapters/github.py::_translating",
+        "plugins/ndf/src/ndf/adapters/github.py::graphql",
+        "plugins/ndf/src/ndf/adapters/github_queue.py::leave_unverified",
+        "plugins/ndf/src/ndf/adapters/github_queue.py::update_ref",
+        "plugins/ndf/src/ndf/adapters/github_actions.py",
+        "plugins/ndf/src/ndf/adapters/github_rules.py",
+        "plugins/ndf/src/ndf/adapters/merge_queue.py",
+        "plugins/ndf/src/ndf/core/release_config.py",
+        "plugins/ndf/tests/adapters/test_github_report.py"
+      ],
+      "lines": 330,
+      "criteria": [
+        "5107:3"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "release-steps の止まりの種類を GitHub の誤りの中身で決める",
+      "files": [
+        "plugins/ndf/src/ndf/domains/release/github_stops.py",
+        "plugins/ndf/src/ndf/domains/release/cli.py::_stopped_of",
+        "plugins/ndf/tests/domains/release/test_release_steps_cli.py"
+      ],
+      "lines": 230,
+      "criteria": [
+        "5107:1",
+        "5107:2",
+        "5107:4",
+        "5107:5",
+        "5107:6"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "ワークフローで token の出所を宣言する",
+      "files": [
+        ".github/workflows/release-cd.yml",
+        ".github/workflows/ndf-release-reusable.yml"
+      ],
+      "lines": 20,
+      "criteria": [
+        "5107:2"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "GitHub の誤りを包み直す所と書き手の案内を共通の文にする",
+      "files": [
+        "plugins/ndf/src/ndf/domains/release/land.py",
+        "plugins/ndf/src/ndf/domains/release/land_outcome.py",
+        "plugins/ndf/src/ndf/domains/release/record.py",
+        "plugins/ndf/src/ndf/domains/release/record_unversioned.py",
+        "plugins/ndf/src/ndf/domains/release/assemble.py",
+        "plugins/ndf/src/ndf/domains/release/notes.py",
+        "plugins/ndf/src/ndf/domains/release/tagging.py",
+        "plugins/ndf/src/ndf/domains/release/trail.py",
+        "plugins/ndf/src/ndf/domains/release/dispatch.py",
+        "plugins/ndf/src/ndf/domains/release/assembled_pulls.py",
+        "plugins/ndf/tests/domains/release/test_release_approval.py",
+        "plugins/ndf/tests/domains/release/test_release_steps_cli.py"
+      ],
+      "lines": 330,
+      "criteria": [
+        "5107:3"
+      ],
+      "after": [
+        "T3"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "GitHub の誤りの止まりと理由の文",
+      "tasks": [
+        "T1",
+        "T2",
+        "T3",
+        "T4"
+      ],
+      "after": []
+    },
+    {
+      "name": "包み直す所の文",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "GitHub の誤りの止まりと理由の文",
+          "reason": "包み直す所が github_reason・token_hint を、tagging.py が github_stops.summary_of を使う"
+        },
+        {
+          "unit": "承認資料の 3 行を読めない理由",
+          "issue": 5125,
+          "reason": "同じ test_release_approval.py を触る"
+        }
+      ]
+    }
+  ]
+}

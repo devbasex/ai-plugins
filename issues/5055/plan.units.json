@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "issues": [
+    5055
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "今の --args の受け方を縛る退行テスト",
+      "files": [
+        "plugins/ndf/tests/progress/test_plan_lane_add.py"
+      ],
+      "lines": 40,
+      "criteria": [
+        "5055:4",
+        "5055:5"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "ハイフンで始まる値を 1 つずつ渡して、渡した順に記録する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_arg_args",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/progress/test_plan_lane_add.py"
+      ],
+      "lines": 50,
+      "criteria": [
+        "5055:1",
+        "5055:2",
+        "5055:3"
+      ],
+      "after": [
+        "T1"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "行の引数の受け方",
+      "tasks": [
+        "T1",
+        "T2"
+      ],
+      "after": []
+    }
+  ]
+}

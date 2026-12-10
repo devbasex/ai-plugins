@@ -15,7 +15,7 @@ from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import github_merge, github_queue
 from ndf.adapters.github import FileAt, GitHub, GitHubError, branch_file_room
-from ndf.adapters.github_pulls import PULL_FIELDS, Pull, text_of
+from ndf.adapters.github_pulls import PULL_FIELDS, Pull, merged_at_of, text_of
 from ndf.core import production_merge
 
 
@@ -153,7 +153,7 @@ def _pull_of(node: dict[str, Any]) -> PullState:
         pull.head_sha,
         pull.merged,
         pull.queued,
-        node.get("mergedAt") if isinstance(node.get("mergedAt"), str) else None,
+        merged_at_of(node),
         entry.get("enqueuedAt") if isinstance(entry, dict) and isinstance(entry.get("enqueuedAt"), str) else None,
         pull.merge_sha,
     )

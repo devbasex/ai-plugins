@@ -20,10 +20,11 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `backlog-journal` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/journal.json` | record | — | 棚卸し（M6） | kept | 内部（予告なく変えてよい） |
 | `backlog-rank` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/rank.json` | record | — | 棚卸し（M6） | replaced | 内部（予告なく変えてよい） |
 | `backlog-rejected` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/rejected.json` | record | — | 棚卸し（M6） | kept | 内部（予告なく変えてよい） |
+| `checkout-id` | `ndf-var` main:.ndf/var | `checkout-id` | record | — | 最初に必要とした処理（スプリントの作成。チェックアウトごとの無作為な識別。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
 | `close-release-state` | `ndf-closing` main:.ndf/closing | `pr<pr>-<key>.json` | record | — | スプリントを閉じる工程（records close-release。<pr> は記録の PR、<key> は値と単位の SHA-256 の先頭 12 桁） | run | 内部（予告なく変えてよい） |
 | `code-metrics` | `ndf` repo:.ndf | `code-metrics.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
-| `design` | `issues` repo:issues | `issue-<n>-design.md` | document | 追跡 | 設計の工程 | archived | 内部（予告なく変えてよい） |
-| `design-detail` | `issues` repo:issues | `issue-<n>-design-detail.md` | document | 追跡 | 詳細設計の工程 | archived | 内部（予告なく変えてよい） |
+| `design` | `issues` repo:issues | `<n>/design.md` | document | 追跡 | 設計の工程 | archived | 内部（予告なく変えてよい） |
+| `design-detail` | `issues` repo:issues | `<n>/design-detail.md` | document | 追跡 | 詳細設計の工程 | archived | 内部（予告なく変えてよい） |
 | `estimate` | `ndf` repo:.ndf | `estimate.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `gate-rejections` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `gate-rejections.jsonl` | record | — | 承認ゲート（P2） | kept | 公開 |
 | `glossary` | `ndf` repo:.ndf | `glossary.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
@@ -32,6 +33,11 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `instructions` | `ndf` repo:.ndf | `instructions.json` | ndf_settings | 追跡 | 人と解析（M7） | kept | 内部（予告なく変えてよい） |
 | `issue-items` | `ndf` repo:.ndf | `issue-items.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `issue-request` | `issue-request` env:.（NDF_ISSUE_REQUEST_FILE で差し替え） | `.` | exchange | — | 起票（M7） | kept | 公開 |
+| `issues-cleanup` | `ndf-var` main:.ndf/var | `issues-cleanup/<id>/` | record | — | ndf records issues cleanup（退避した文書と退避の記録。<id> は一覧の識別子。所有者だけの権限。役目を終えたら cleanup --purge が消す。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
+| `issues-list` | `ndf-var` main:.ndf/var | `issues-lists/<id>.json` | record | — | ndf records issues propose（人に聞く一覧。<id> は一覧の識別子。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
+| `issues-purge-report` | `ndf-var` main:.ndf/var | `issues-purge-reports/<id>.json` | exchange | — | ndf records issues cleanup --purge（利用者へ届ける、退避先に残した行と停止理由。<id> は実行ごとの識別子。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
+| `issues-purged` | `ndf-var` main:.ndf/var | `issues-purged.jsonl` | record | — | ndf records issues cleanup --purge（完全な削除の記録の SSOT。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
+| `issues-refusal-key` | `ndf-var` main:.ndf/var | `issues-refusal.key` | record | — | ndf records issues answer（拒否のキーの秘密の値。#5300 の決定 5） | kept | 内部（予告なく変えてよい） |
 | `launch` | `ndf` repo:.ndf | `launch.json` | ndf_settings | 追跡 | 人（Skill launch-config の承認の後の反映か、手の編集。#1959） | kept | 内部（予告なく変えてよい） |
 | `launch-answers` | `state-root` state:. | `launch-answers.jsonl` | record | — | 承認の質問への回答（hook launch-answer。#1959。追記だけ・所有者だけが読める） | kept | 公開 |
 | `launch-approvals` | `state-root` state:. | `launch-approvals.jsonl` | record | — | 起動の承認と取り消し（#1959。追記だけ・所有者だけが読める） | kept | 内部（予告なく変えてよい） |
@@ -92,8 +98,8 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `relay-wrapper-log` | `relay-wrappers` state:relay/wrappers | `<名前>/log.jsonl` | record | — | 中継のラッパー（M3b） | cleanup | 内部（予告なく変えてよい） |
 | `relay-wrapper-prev` | `relay-wrappers` state:relay/wrappers | `<名前>/wrapper.prev.json` | record | — | リレーハブ（起動の前に前の起動の wrapper.json を移す。#4575） | replaced | 内部（予告なく変えてよい） |
 | `release` | `ndf` repo:.ndf | `release.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
-| `requirements` | `issues` repo:issues | `issue-<n>-requirements.md` | document | 追跡 | 要求の工程 | archived | 内部（予告なく変えてよい） |
-| `requirements-stash` | `issues` repo:issues | `.ndf-move-<key>/<name>` | exchange | — | 作業場所の用意（progress move-requirements。<key> はステートマシンの ID の SHA-256 の先頭 12 桁、<name> は要求仕様書のファイル名。所有者だけのディレクトリ） | run | 内部（予告なく変えてよい） |
+| `requirements` | `issues` repo:issues | `<n>/requirements.md` | document | 追跡 | 要求の工程 | archived | 内部（予告なく変えてよい） |
+| `requirements-stash` | `issues` repo:issues | `<n>/.ndf-move-<key>-requirements.md/requirements.md` | exchange | — | 作業場所の用意（progress move-requirements。要求仕様書と同じ Issue のディレクトリ <n> に置く、所有者だけのディレクトリ。<key> はステートマシンの ID の SHA-256 の先頭 12 桁。移行の前のバージョンが作った退避先は issues/ の直下の .ndf-move-<key>-issue-<n>-requirements.md/issue-<n>-requirements.md で、移送をもう一度実行するとここへ移す） | run | 内部（予告なく変えてよい） |
 | `review` | `ndf` repo:.ndf | `review.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `runtime-policy` | `ndf` repo:.ndf | `runtimes.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `scratch` | `ndf-tmp` repo:.ndf/tmp | `<id>/` | record | — | 各サブコマンド | run | 内部（予告なく変えてよい） |

@@ -87,3 +87,8 @@ class Shell:
             filters += ["--filter", f"label={SERVICE_LABEL}={service}"]
         done = self.docker_run("ps", *filters, "--format", "{{.Names}}")
         return [n for n in done.stdout.split() if n] if done.returncode == 0 else []
+
+    def services(self, project: str) -> list[str]:
+        """プロジェクトで動いているサービスの名前（1 回の `docker ps`）。読めなければ空。"""
+        done = self.docker_run("ps", "--filter", f"label={PROJECT_LABEL}={project}", "--format", f'{{{{.Label "{SERVICE_LABEL}"}}}}')
+        return [n for n in done.stdout.split() if n] if done.returncode == 0 else []

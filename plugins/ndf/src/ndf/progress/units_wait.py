@@ -429,6 +429,12 @@ def _after_args(after: Optional[float]) -> tuple[str, ...]:
     return () if after is None else ("--after", repr(float(after)))
 
 
+def working_report(machine_id: str) -> dict[str, Any]:
+    """流す作業が動いていて、何も流さないときの結果。終わりは `wait` で待つ。"""
+    summary = f"ステートマシン {machine_id} を流す作業が動いている。終わりは wait で待つ"
+    return result.result(TOOL, result.OK, summary, metrics={"machine_id": machine_id}, next=wait_command(machine_id, None))
+
+
 def wait_command(machine_id: str, after: Optional[float]) -> dict[str, Any]:
     """`ndf progress wait` を打ち直すコマンド。`after` があれば、その時刻より後の単位の止まりだけを返す（`--after`）。"""
     return result.command(TOOL, "wait", machine_id, *_after_args(after))

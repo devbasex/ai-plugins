@@ -7,9 +7,9 @@
       "commit": "ab13452eda57701d103880b7fed8fe60456e178b"
     },
     "banned-word-migrating": {
-      "max": 7018,
+      "max": 7010,
       "measured": "2026-12-10",
-      "commit": "8046c525f901f95b946d961548cbc78e71cbde4a"
+      "commit": "5bd19f388a240d3a592a9b41a9f172277337458d"
     }
   }
 }

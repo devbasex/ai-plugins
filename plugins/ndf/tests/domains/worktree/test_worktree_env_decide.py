@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import pytest
 import strategy_fixture
 
@@ -264,3 +266,21 @@ def test_shell_targets_redirects_home_and_no_base(monkeypatch: pytest.MonkeyPatc
 )
 def test_shell_targets_andor_characterization(command: str, want: list[str]) -> None:
     assert write_target.shell_targets(command, "/r") == want
+
+
+# データの接頭辞（#5456 の決定 2・I2）
+def test_store_prefix_is_stable_per_environment_and_differs_between_them() -> None:
+    assert testenv_decide.store_prefix("repo-wt-feat-a-123abc") == testenv_decide.store_prefix("repo-wt-feat-a-123abc")
+    assert testenv_decide.store_prefix("repo-wt-feat-a-123abc") != testenv_decide.store_prefix("repo-wt-feat-b-456def")
+
+
+@pytest.mark.parametrize("environment", ["", "x" * 40, "repo-wt-feat-a-123abc"])
+def test_store_prefix_has_a_fixed_shape(environment: str) -> None:
+    got = testenv_decide.store_prefix(environment)
+    assert len(got) == 14 and re.fullmatch(r"wt[0-9a-f]{12}", got)
+    assert got.startswith(testenv_decide.STORE_PREFIX_HEAD) and testenv_decide.STORE_PREFIX_DIGEST == 12
+
+
+def test_compose_values_names_the_network_by_the_constant() -> None:
+    assert testenv_decide.SHARED_NETWORK_ENV == "NDF_SHARED_NETWORK"
+    assert testenv_decide.compose_values("e", 0, "/w", "net", {})[testenv_decide.SHARED_NETWORK_ENV] == "net"

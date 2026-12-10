@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "issues": [
+    5125
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "3 行を今と同じに比べる振る舞いを縛る退行テスト",
+      "files": [
+        "plugins/ndf/tests/domains/release/test_release_approval.py",
+        "plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py"
+      ],
+      "lines": 60,
+      "criteria": [
+        "5125:6",
+        "5125:7",
+        "5125:8"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "3 行を比べる共通の関数で、読めない書き方と行が無いことを見分け、読める書き方の例を添える",
+      "files": [
+        "plugins/ndf/src/ndf/core/release_approval.py::material_wrong",
+        "plugins/ndf/src/ndf/core/release_approval.py::_filled_line",
+        "plugins/ndf/tests/domains/release/test_release_approval.py",
+        "plugins/ndf/tests/domains/docrebuild/test_docrebuild_gate.py"
+      ],
+      "lines": 170,
+      "criteria": [
+        "5125:1",
+        "5125:2",
+        "5125:3",
+        "5125:5"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "release-steps present でも同じ区別と例が出ることを確かめる",
+      "files": [
+        "plugins/ndf/tests/domains/release/test_trail.py"
+      ],
+      "lines": 40,
+      "criteria": [
+        "5125:4"
+      ],
+      "after": [
+        "T2"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "承認資料の 3 行を読めない理由",
+      "tasks": [
+        "T1",
+        "T2",
+        "T3"
+      ],
+      "after": []
+    }
+  ]
+}

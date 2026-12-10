@@ -11,7 +11,7 @@ PR #4107（#4100 の設計）の cross-review のラウンド 1 で、相手役�
 cross-review の駆動（`plugins/ndf/src/ndf/domains/crossreview/drive.py`）は、修正担当の結果ファイルを `_fix_record` で読み、`journal.FindingJournal.apply_fix` で指摘の行の終わり方（直した・見送った）を上書きし、`apply_fix` が返した件のうち `fixed` の id をラウンドの修正の記録の `fixed` に保存する。コミットを送れなかったときは `reopen` が `fixed` の行を未解決へ戻し、次の起動の `_resend` が送り直せたら `restore_fixed` で `fixed` の行を直したへ戻す。
 
 - 今のコード（main `ec8340675`・`sprint/p12-lcrfast-r1` `bfc157af6`）の `apply_fix` は、結果の件をすべて上書きするので、`fix.fixed` の id は取り込んだ時点で必ず直したの行である。上書きを拒む経路は無く、この不具合は今のコードには無い
-- #4084 の設計（[issues/issue-4084-design.md](https://github.com/devbasex/ai-plugins/blob/main/issues/issue-4084-design.md) の決定 5、[issues/issue-4084-design-detail.md](https://github.com/devbasex/ai-plugins/blob/main/issues/issue-4084-design-detail.md) の `apply_fix` の行）は、#4076 との統合の後、行を新しい MVV の識別子で再判定したラウンド（`rejudged_round`）より前の起動の結果では、行の終わり方を上書きしないと決めた。一方で `apply_fix` が返す件と `_fix_record` が作る `fix.fixed` は今のまま（結果の `fixed` の件をすべて）なので、上書きを拒んだ id も `fix.fixed` に載る
+- #4084 の設計（[issues/issue-4084-design.md](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-4084-design.md) の決定 5、[issues/issue-4084-design-detail.md](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-4084-design-detail.md) の `apply_fix` の行）は、#4076 との統合の後、行を新しい MVV の識別子で再判定したラウンド（`rejudged_round`）より前の起動の結果では、行の終わり方を上書きしないと決めた。一方で `apply_fix` が返す件と `_fix_record` が作る `fix.fixed` は今のまま（結果の `fixed` の件をすべて）なので、上書きを拒んだ id も `fix.fixed` に載る
 
 ## 事象
 
@@ -55,7 +55,8 @@ cross-review の駆動（`plugins/ndf/src/ndf/domains/crossreview/drive.py`）�
 含む:
 - #4084 の詳細設計の `apply_fix` が返す件と、`_fix_record` が作る `fix.fixed`・`fix.reported` の契約
 - #4076 の詳細設計の `by: ndf` の行への結果（`apply_fix` が上書きしない）も同じ契約で `fix.fixed` に載せない（同じ原因・同じ形で、分けると片方だけが残るので範囲に入れた）
-- 上の契約に合わせた `issues/issue-4084-design-detail.md` と #4084 のテスト設計の直し（#4045 の実装の PR で行う）
+- ~~上の契約に合わせた `issues/issue-4084-design-detail.md` と #4084 のテスト設計の直し（#4045 の実装の PR で行う）~~ → 次の文へ変更（2026-12-08、#5300 で閉じた #4084 の文書を片付けたため。#4084 の文書は無くなったので、直しの反映先を #4045 の現行の文書にした）
+- 上の契約に合わせた直しを、#4084 の設計を当てる先の #4045 の設計文書と詳細設計（`issues/4045/design.md`・`issues/4045/design-detail.md`）に反映する（#4045 の実装の PR で行う）
 
 含まない:
 - `restore_fixed`・`reopen`・`_resend` の振る舞い（今のまま。読む記録が正しくなれば正しく動く）
@@ -72,7 +73,8 @@ cross-review の駆動（`plugins/ndf/src/ndf/domains/crossreview/drive.py`）�
 - [ ] 2. 拒んだ行の `kept_handed` の履歴は残る（テスト）
 - [ ] 3. `fix.reported` の件数と `fix.fixed` は、取り込みで行の終わり方を上書きした件だけから作られる。ジャーナルにも足すべき内容にも無い id の結果も入らない（テスト）
 - [ ] 4. 拒まずに取り込んだ `fixed` の行は今のとおり `fix.fixed` に載り、送れなかった後の送り直しで直したへ戻る（退行しないことのテスト）
-- [ ] 5. #4045 の実装の PR で、`issues/issue-4084-design-detail.md` と #4084 のテスト設計が 1〜4 に合わせて直っている
+- ~~[ ] 5. #4045 の実装の PR で、`issues/issue-4084-design-detail.md` と #4084 のテスト設計が 1〜4 に合わせて直っている~~ → 次の文へ変更（2026-12-08、#5300 で閉じた #4084 の文書を片付けたため。直す先の #4084 の文書が無くなったので、#4084 の設計を当てる先の #4045 の文書で確かめる）
+- [ ] 5. #4045 の実装の PR で、#4045 の設計文書と詳細設計（`issues/4045/design.md`・`issues/4045/design-detail.md`）の、#4084 の設計から写した箇所とテスト設計が 1〜4 に合わせて直っている
 
 ## 影響
 

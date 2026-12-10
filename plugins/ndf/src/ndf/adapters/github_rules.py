@@ -18,7 +18,7 @@ from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
 from ndf.adapters.github_limits import GitHubError
-from ndf.adapters.github_pulls import account_id_of
+from ndf.adapters.github_pulls import WHOLE_BLOB, account_id_of, whole_text
 
 # 迂回の可否（ruleset の `current_user_can_bypass`）の強さ。弱いほうを全体の値にする。`always`・`pull_requests_only` だけが
 # 本番の PR を越えられる（10 系の `release_case._BYPASS_ORDER` と同じ並び）
@@ -27,6 +27,12 @@ BYPASS_ORDER = ("never", "exempt", "pull_requests_only", "always")
 PULL_REQUEST_RULE = "pull_request"
 # 規則の種類（必須のチェック）。従来のブランチ保護の必須のチェックのキーも同じ名前
 REQUIRED_RULE = "required_status_checks"
+# 必須の承認の数の項目（ルールセットの `pull_request` の `parameters` と、従来の保護の `required_pull_request_reviews`）
+REVIEW_COUNT = "required_approving_review_count"
+# ブランチの GET（`branches/<branch>`）の従来の保護の項目
+PROTECTION = "protection"
+# ルールセットの必須チェックの送り手の GitHub App の項目（`parameters.required_status_checks` の要素）
+INTEGRATION_ID = "integration_id"
 
 
 class RuleFacts(NamedTuple):
@@ -49,13 +55,18 @@ class RuleFacts(NamedTuple):
 NO_RULES = RuleFacts(False, 0, False, False, None)
 
 
+def branch_path(repo: str, branch: str) -> str:
+    """ブランチの GET（`branches/<branch>`）のパス。ブランチ名の `/` もエンコードする。"""
+    return f"/repos/{repo}/branches/{quote(branch, safe='')}"
+
+
 def _weakest(bypasses: Iterable[Optional[str]]) -> Optional[str]:
     known = [b for b in bypasses if b in BYPASS_ORDER]
     return min(known, key=BYPASS_ORDER.index) if known else None
 
 
 def _review_count(raw: Any) -> int:
-    value = raw.get("required_approving_review_count") if isinstance(raw, dict) else None
+    value = raw.get(REVIEW_COUNT) if isinstance(raw, dict) else None
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
 
 
@@ -270,7 +281,7 @@ def _wild(pattern: str) -> bool:
 
 def _branch_exists(hub: Any, repo: str, name: str) -> bool:
     try:
-        hub.rest("GET", f"/repos/{repo}/branches/{quote(name, safe='')}")
+        hub.rest("GET", branch_path(repo, name))
     except GitHubError as exc:
         if exc.status == 404:
             return False
@@ -417,6 +428,19 @@ def _comment_edit(node: Any) -> Optional[dict]:
     edited, created = node["last_edited_at"], node.get("created_at")
     values = (cid, login, account_id_of(author), body, url, edited if isinstance(edited, str) else None, node["includes_created_edit"])
     return dict(zip(EDIT_KEYS, (*values, created if isinstance(created, str) else None)))
+
+
+# blob を oid で読む照会。無い oid は `object` が null で返る
+BLOB_TEXT_QUERY = (
+    "query($owner: String!, $name: String!, $oid: GitObjectID!) { repository(owner: $owner, name: $name) {"
+    f" object(oid: $oid) {WHOLE_BLOB} }} }}"
+)
+
+
+def blob_text_by_oid(hub: Any, oid: str) -> Optional[str]:
+    """blob `oid` の本文（承認したバージョンの設定を、今のブランチによらず読む。#4990）。無い・Blob でない・切り詰められた本文は None、
+    照会の失敗は `GitHubError`。"""
+    return whole_text(hub.repository(BLOB_TEXT_QUERY, {"oid": oid}).get("object"))
 
 
 def comments_since(hub: Any, number: int, since: str = "") -> list[dict]:

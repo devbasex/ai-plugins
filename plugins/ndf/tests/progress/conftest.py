@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import copy
 import functools
+import json
 import subprocess
 import time
 import uuid
@@ -26,7 +27,7 @@ from ndf.core import durable
 from ndf import contracts
 from ndf.progress import command, definition, model, store
 from ndf.progress.lane import launch, liveness
-from ndf.progress.plan import keep
+from ndf.progress.plan import keep, merge_sync
 from ndf.progress.plan import run as plan_run
 
 # モードの定義はテストの間に変わらない。読むたびに流す公式のスキーマでの検査（1 回 0.3〜1.7 秒）をモードごとに 1 回で済ませる
@@ -105,6 +106,20 @@ def _no_progress_db(monkeypatch):
     monkeypatch.delenv("NDF_PROGRESS_DB", raising=False)
 
 
+def _plugin_entry(root):
+    """名前 `ndf` の `plugin.json` を持つプラグインの根を作り、その `bin/ndf` を返す（`installed_entry` が選ぶ起動先）。"""
+    manifest = identity.manifest_path(root)
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({"name": "ndf", "version": root.name}), encoding="utf-8")
+    return identity.entrypoint(root)
+
+
+@pytest.fixture
+def plugin_entry():
+    """プラグインの根を受け、`plugin.json` を書いて `bin/ndf` を返す関数（バージョンは根のディレクトリの名前）。"""
+    return _plugin_entry
+
+
 def _refuse(what):
     def refuse(*_a, **_k):
         raise AssertionError(f"{what} を呼んだ（待たず、子のプロセスも起動しないテスト）")
@@ -144,6 +159,8 @@ def no_git(tmp_path, monkeypatch, detached, no_wait_no_child):
     root = tmp_path / "store"
     monkeypatch.setattr(command, "store_root_of", lambda _cwd: root)
     monkeypatch.setattr(command, "repo_id", lambda _cwd: "https://example.invalid/o/work")
+    # 一覧の設定は主の作業ディレクトリ（git で求める）から読む。この作業ディレクトリは `git init` しないので、その場所を主とする
+    monkeypatch.setattr(merge_sync, "main_worktree_of", lambda cwd: cwd)
 
     def probes(repo, name):
         return liveness.Probes(functools.partial(launch.wrapper_name, repo, name), lambda: {}, lambda _sid: None)
@@ -237,6 +254,11 @@ class _View:
     lanes = {"a": _Lane()}
 
 
+class _Row:
+    key = "r1"
+    input = {"kind": "sprint", "issues": [1]}
+
+
 @pytest.fixture
 def fake_launch_lane(monkeypatch, tmp_path):
     """`run.launch_lane` の読み取り（接続・最初の入力・レーンの一覧・稼働中のレーン）を偽にし、`installed_entry`・`replace`・
@@ -247,7 +269,11 @@ def fake_launch_lane(monkeypatch, tmp_path):
     def arrange(record=lambda seat: seat):
         seen = {"table": {}, "replace": [], "ls": 0, "entry": 0}
         answers: list[dict] = []
-        entry = tmp_path / "bin" / "ndf"
+        root = tmp_path / "cache" / "1.0.0"
+        manifest = identity.manifest_path(root)
+        manifest.parent.mkdir(parents=True)
+        manifest.write_text('{"name": "ndf", "version": "1.0.0"}', encoding="utf-8")
+        entry = identity.entrypoint(root)
 
         @contextmanager
         def conn(_spec):
@@ -267,7 +293,7 @@ def fake_launch_lane(monkeypatch, tmp_path):
 
         monkeypatch.setattr(plan_run, "_conn", conn)
         monkeypatch.setattr(plan_run, "first_input", lambda c, pid, act: "入力")
-        monkeypatch.setattr(plan_run.lane, "read_view", lambda c, pid: (_View(), {}))
+        monkeypatch.setattr(plan_run.lane, "read_view", lambda c, pid: (_View(), {"a": [_Row()]}))
         monkeypatch.setattr(plan_run.machine, "lanes_of", lambda view, rows: plan_run.machine.PlanLanes("plan:own", (("w-b", True),)))
         monkeypatch.setattr(launch, "installed_entry", chosen)
         monkeypatch.setattr(launch, "replace", replace)

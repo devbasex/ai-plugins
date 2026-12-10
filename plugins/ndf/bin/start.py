@@ -18,11 +18,12 @@ NDF が自分のパッケージを子で打つときは `ndf.child_command` の 
 from __future__ import annotations
 
 import csv
+import importlib.util
 import json
 import os
 import runpy
 import sys
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 from importlib import metadata
 from pathlib import Path
 
@@ -82,18 +83,35 @@ def stop(broken: list[str]) -> int:
 def emit_deps_missing(detail: str) -> int:
     """依存の欠けを結果 JSON（stopped・deps_missing）1 行で出し、説明を標準エラーへ書き、終了コードの表の deps_missing の
     終了コードを返す。隣のシェルのスクリプト（uv を入れられないとき）もここを呼ぶ。"""
+    return _emit_stopped("deps_missing", detail)
+
+
+def emit_cwd_missing(environ: Mapping[str, str]) -> int:
+    """作業ディレクトリが読めないことを結果 JSON（stopped・precondition）1 行で出し、説明を標準エラーへ書き、終了コードの表の
+    precondition の終了コードを返す（#5331 の決定 5）。隣のシェルのスクリプトが依存を用意する前に呼ぶ。
+
+    表示と文は、ランチャーと同じ `cli/src/ndf_cli/cwd_missing.py` を直に読んで組む（標準ライブラリだけのファイル。パッケージは import しない）。"""
+    path = ROOT / "cli" / "src" / "ndf_cli" / "cwd_missing.py"
+    spec = importlib.util.spec_from_file_location("_ndf_cwd_missing", path)
+    rule = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rule)
+    return _emit_stopped("precondition", rule.message(environ))
+
+
+def _emit_stopped(kind: str, detail: str) -> int:
+    """止まった結果 JSON を 1 行で出し、説明を標準エラーへ書き、終了コードの表の `kind` の終了コードを返す。"""
     report = {
         "tool": "cli",
         "status": "stopped",
         "summary": detail,
         "items": [],
         "metrics": {},
-        "cause": {"kind": "deps_missing", "detail": detail},
+        "cause": {"kind": kind, "detail": detail},
     }
     print(json.dumps(report, ensure_ascii=False))
     print(detail, file=sys.stderr)
     rows = json.loads((ROOT / "contracts" / "facts" / "exit-codes.json").read_text(encoding="utf-8"))["rows"]
-    return next(row["code"] for row in rows if row["id"] == "deps_missing")
+    return next(row["code"] for row in rows if row["id"] == kind)
 
 
 def restore_caller_env(env: MutableMapping[str, str]) -> None:

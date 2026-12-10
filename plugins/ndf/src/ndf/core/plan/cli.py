@@ -33,6 +33,7 @@ import argparse
 import contextlib
 import json
 import os
+import posixpath
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -436,12 +437,51 @@ def _checked_units(a: argparse.Namespace, targets: _Targets, reviewed: Optional[
     return result.result(TOOL, OK, summary, units + splits, metrics, warnings=warnings, outputs=outputs)
 
 
-def _refuse_changed(root: Path, texts: Mapping[str, units_files.Rewrite]) -> None:
-    """表を作るときに読んだ本文と今の中身が違う実装計画があれば止まる。"""
+def _refuse_changed(opened: Mapping[str, worker_paths.WorkDir], texts: Mapping[str, units_files.Rewrite]) -> None:
+    """表を作るときに読んだ本文と今の中身が違う実装計画があれば止まる。
+
+    一時ファイルを用意したのと同じ Issue のディレクトリの記述子から、リンクをたどらずに読む（PR 5371 の r1-2）。
+    """
     for plan, text in texts.items():
+        where, name = posixpath.split(plan)
         # 本文は改行を変えずに UTF-8 で読んでいるので、符号化し直すと読んだバイト列に戻る
-        if (root / plan).read_bytes() != text.before.encode("utf-8"):
+        if worker_paths.read_bytes(opened[where], name) != text.before.encode("utf-8"):
             raise _UnitsStopped("precondition", f"{plan} が読んだ後に変わったので、実装計画を書き換えない（打ち直す）")
+
+
+def _stage_plans(stack: contextlib.ExitStack, root: Path, texts: Mapping[str, units_files.Rewrite]) -> dict[str, worker_paths.WorkDir]:
+    """実装計画ごとの一時ファイルを用意し、Issue のディレクトリの記述子をパスごとに返す。置き換えは `stack` を抜けるときに行われる。
+
+    祖先のリンクを解くのは worktree の根だけで、`issues/` と Issue のディレクトリは根の記述子から 1 要素ずつリンクをたどらずに
+    開く。読んだ後に `issues/` か Issue のディレクトリを同じ本文を持つ別の場所へのリンクに差し替えられても、worktree の外の
+    実装計画を書き換えない（PR 5371 の r1-2・r2-1）。記述子はスタックに積むので、公開の後に閉じる。
+    """
+    top = stack.enter_context(worker_paths.open_resolved(root))
+    opened: dict[str, worker_paths.WorkDir] = {}
+    for plan, text in texts.items():
+        where, name = posixpath.split(plan)
+        try:
+            if where not in opened:
+                opened[where] = _issue_dir(stack, top, opened, where)
+            stack.enter_context(worker_paths.staged_write(opened[where], name, text.after))
+        except worker_paths.EntryUnsafe as exc:
+            raise _UnitsStopped(
+                "precondition",
+                f"{plan} は今のアクセス権を保って置き換えられないので、実装計画を書き換えない（{exc.kind}）",
+            ) from None
+    return opened
+
+
+def _issue_dir(
+    stack: contextlib.ExitStack, top: worker_paths.WorkDir, opened: dict[str, worker_paths.WorkDir], where: str
+) -> worker_paths.WorkDir:
+    """根からの相対パス `where` のディレクトリを、根の記述子 `top` から 1 要素ずつリンクをたどらずに開く。
+
+    開いた途中のディレクトリ（`issues/`）も `opened` に持ち、ほかの Issue のディレクトリを開くときに使い回す。"""
+    parent, child = posixpath.split(where)
+    base = top if not parent else opened.get(parent) or _issue_dir(stack, top, opened, parent)
+    opened[where] = stack.enter_context(worker_paths.open_existing_subdir(base, child))
+    return opened[where]
 
 
 def _render(targets: _Targets) -> None:
@@ -451,18 +491,12 @@ def _render(targets: _Targets) -> None:
     texts = units_files.rendered(tree, targets.issues, targets.omitted, limits_held)
     if not texts:
         return
-    # 実装計画はどれも `issues/` の直下にある。全部の準備（権限・ACL・所有者の確かめと一時ファイルへの書き込み）が済むまで
+    # 実装計画は Issue のディレクトリごとにある。全部の準備（権限・ACL・所有者の確かめと一時ファイルへの書き込み）が済むまで
     # どれも置き換えない。置き換えは `ExitStack` を抜けるときに行われる
-    try:
-        with worker_paths.open_resolved(targets.root / "issues") as wd, contextlib.ExitStack() as staged:
-            for plan, text in texts.items():
-                staged.enter_context(worker_paths.staged_write(wd, Path(plan).name, text.after))
-            # `ExitStack` の中で上げると、どの実装計画も置き換わらない
-            _refuse_changed(targets.root, texts)
-    except worker_paths.EntryUnsafe as exc:
-        raise _UnitsStopped(
-            "precondition", f"issues/{exc.name} は今のアクセス権を保って置き換えられないので、実装計画を書き換えない（{exc.kind}）"
-        ) from None
+    with contextlib.ExitStack() as staged:
+        opened = _stage_plans(staged, targets.root, texts)
+        # `ExitStack` の中で上げると、どの実装計画も置き換わらない
+        _refuse_changed(opened, texts)
 
 
 def _units(a: argparse.Namespace) -> dict[str, Any]:

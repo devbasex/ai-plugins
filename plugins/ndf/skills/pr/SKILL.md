@@ -128,7 +128,7 @@ gh pr edit <番号> --body-file /tmp/pr-body.md [--title "<タイトル>"]
 
 - 本文に `モード: <モード>` の 1 行を書く。モードは `development-workflow` が判定した値である。スプリントの Pull Request の
   「## 通した工程」はステートマシン（`ndf progress`）が書き直すため、手で書かない
-- **要求を本文へ写さない。** 設計と実装の Pull Request の本文は、要求仕様書（`issues/issue-<番号>-requirements.md`）へのリンクと
+- **要求を本文へ写さない。** 設計と実装の Pull Request の本文は、要求仕様書（`issues/<番号>/requirements.md`）へのリンクと
   `Refs #<番号>` だけで要求を指す。工程を流すプランでは、PR を作る直前に `ndf records requirements pr-body` が push した head の
   要求仕様書から本文を置き換えるので、手で写さない。要求を直すときは要求仕様書の差分にし、本文は書き替えない
 - `gh pr edit` が GraphQL の上限で断られたら、REST で打ち直す: `gh api -X PATCH repos/<所有者>/<リポジトリ>/pulls/<番号> -F body=@/tmp/pr-body.md`
@@ -186,8 +186,8 @@ URL は最終行に生のまま置く（Markdown リンクにすると利用者�
 | `## Summary` | 何を設計したかと、設計文書へのリンク。**解き方と決定を言い換えて書かない**（解き方は設計文書の `## 解き方の全体像`、決定は `## 決定の記録` を読む。`legacy-refactor` の設計文書は `## 目指す姿` を読む） |
 | `## Test plan` | 設計の段階で確かめたこと |
 
-**設計文書が 2 本以上あるときは、Summary に設計文書を、ファイル名の最初の課題番号の昇順に並べる。** 根本原因が共通で
-複数の課題を 1 本にまとめた設計文書（`issue-<番号1>-<番号2>-design.md`）は、名前の最初の番号で並べる。同じ Pull Request を
+**設計文書が 2 本以上あるときは、Summary に設計文書を、ディレクトリ名の最初の課題番号の昇順に並べる。** 根本原因が共通で
+複数の課題を 1 本にまとめた設計文書（`issues/<番号1>-<番号2>/design.md`）は、ディレクトリ名の最初の番号で並べる。同じ Pull Request を
 何度組んでも同じ順にするためで、承認資料（`development-workflow` の `approval-request.md` の「設計文書が 2 本以上の
 設計 Pull Request」）も同じ順で設計文書ごとのまとまりを並べる。
 

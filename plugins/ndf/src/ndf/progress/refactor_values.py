@@ -58,7 +58,7 @@ def _candidates(worktree: str, issues: Sequence[Any]) -> list[str]:
     """課題の実装計画のスプリントの終わりの行を、課題の番号を添えた候補の行にしたもの。"""
     lines: list[str] = []
     for number in issues:
-        plan = Path(worktree) / issue_docs.PLAN_FILE.format(number=number)
+        plan = Path(worktree) / issue_docs.plan_doc_path(number)
         if plan.is_file():
             lines += [
                 f"- #{number}: {target}" + (f"（理由: {why}）" if why else "")

@@ -117,6 +117,15 @@ Claude Code・Codex から呼ばれる hook の入出力である。SSOT は `co
 }
 ```
 
+判定 `halt` の出力:
+
+```json
+{
+  "continue": false,
+  "stopReason": "{reason}"
+}
+```
+
 判定 `pushback` の出力:
 
 ```json

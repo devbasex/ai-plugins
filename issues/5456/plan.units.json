@@ -1,0 +1,165 @@
+{
+  "version": 1,
+  "issues": [5456],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "共用のモードを設定しないときの振る舞いを縛る退行テスト",
+      "files": [
+        "plugins/ndf/tests/domains/worktree/test_worktree_envs.py",
+        "plugins/ndf/tests/domains/worktree/test_worktree_cli.py"
+      ],
+      "lines": 60,
+      "criteria": ["5456:8"],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "環境名からデータの接頭辞を作り、割り当て表の行の形に足す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/testenv_decide.py",
+        "plugins/ndf/skills/worktree/schemas/registry.schema.json",
+        "plugins/ndf/tests/domains/worktree/test_worktree_env_decide.py"
+      ],
+      "lines": 70,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "共用のストアの設定を読んで検査する",
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/testenv_store.py",
+        "plugins/ndf/contracts/schemas/ndf-settings/worktree.schema.json",
+        "plugins/ndf/tests/domains/worktree/test_worktree_store.py"
+      ],
+      "lines": 220,
+      "criteria": [],
+      "after": ["T2"]
+    },
+    {
+      "id": "T4",
+      "title": "共用のストアを起動し、生死を確かめ、接頭辞のデータを消すコマンドを打つ",
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/testenv_store.py",
+        "plugins/ndf/src/ndf/domains/worktree/container.py::Shell.services",
+        "plugins/ndf/src/ndf/domains/worktree/cli_env.py::_te_store_up",
+        "plugins/ndf/src/ndf/domains/worktree/cli_env.py::run_testenv",
+        "plugins/ndf/src/ndf/domains/worktree/cli_env.py::TESTENV",
+        "plugins/ndf/src/ndf/domains/worktree/cli_env.py::TESTENV_HANDLERS",
+        "plugins/ndf/tests/domains/worktree/test_worktree_store.py",
+        "plugins/ndf/tests/domains/worktree/test_worktree_cli.py"
+      ],
+      "lines": 380,
+      "criteria": [],
+      "after": ["T3"]
+    },
+    {
+      "id": "T5",
+      "title": "割り当てでデータの接頭辞を決め、テストと compose へ渡す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py::shared_store",
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py::assign",
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py::compose_values",
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py::test_values",
+        "plugins/ndf/src/ndf/domains/worktree/cli_env.py::_te_env",
+        "plugins/ndf/tests/domains/worktree/test_worktree_envs.py",
+        "plugins/ndf/tests/domains/worktree/test_worktree_cli.py"
+      ],
+      "lines": 200,
+      "criteria": ["5456:2", "5456:3"],
+      "after": ["T1", "T2", "T3"]
+    },
+    {
+      "id": "T6",
+      "title": "テストと起動の前に、共用のストアが動いているかを確かめる",
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py::_check_store",
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py::up",
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py::run_test",
+        "plugins/ndf/tests/domains/worktree/test_worktree_envs.py"
+      ],
+      "lines": 160,
+      "criteria": ["5456:1", "5456:7"],
+      "after": ["T4", "T5"]
+    },
+    {
+      "id": "T7",
+      "title": "破棄・worktree を外すとき・回収で、その接頭辞の DB とキーだけを消す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py::_discarding",
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py::_prefix_to_drop",
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py::_drop_data",
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py::_down_args",
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py::down",
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py::_reclaim_one",
+        "plugins/ndf/src/ndf/domains/worktree/testenv.py::reclaim",
+        "plugins/ndf/src/ndf/domains/worktree/merged.py::after_merge",
+        "plugins/ndf/tests/domains/worktree/test_worktree_envs.py",
+        "plugins/ndf/tests/domains/worktree/test_worktree_merged.py"
+      ],
+      "lines": 300,
+      "criteria": ["5456:4", "5456:5", "5456:6"],
+      "after": ["T4", "T5"]
+    },
+    {
+      "id": "T8",
+      "title": "個人設定の testenv から shared_store と expose を除く",
+      "files": [
+        "plugins/ndf/src/ndf/domains/worktree/ndf_settings.py::_strip_local_testenv",
+        "plugins/ndf/src/ndf/domains/worktree/ndf_settings.py::_local_overrides",
+        "plugins/ndf/src/ndf/domains/worktree/ndf_settings.py::LOCAL_TESTENV_EXCLUDED",
+        "plugins/ndf/tests/domains/worktree/test_worktree_envs.py"
+      ],
+      "lines": 70,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T9",
+      "title": "手順書に共用のモードを書き、生成する契約の文書を作り直す",
+      "files": [
+        "plugins/ndf/skills/worktree/references/test-execution.md",
+        "plugins/ndf/skills/worktree/references/ndf-settings.md",
+        "plugins/ndf/skills/merged/SKILL.md",
+        "plugins/ndf/docs/contracts/ndf-settings.md",
+        "plugins/ndf/docs/contracts/commands.md"
+      ],
+      "lines": 100,
+      "criteria": [],
+      "after": ["T4", "T7", "T8"]
+    }
+  ],
+  "units": [
+    {"name": "接頭辞と設定の検査", "tasks": ["T1", "T2", "T3"], "after": []},
+    {
+      "name": "共用のストアの起動と生死の確認",
+      "tasks": ["T4"],
+      "after": [
+        {"unit": "接頭辞と設定の検査", "reason": "起動・生死の確認・消すコマンドが、前の単位の parse が返す Store を受け、同じ新設の testenv_store.py と test_worktree_store.py に足す"}
+      ]
+    },
+    {
+      "name": "接頭辞を渡して生死を確かめる",
+      "tasks": ["T5", "T6"],
+      "after": [
+        {"unit": "接頭辞と設定の検査", "reason": "assign が store_prefix と testenv_store.parse を使い、退行テストと同じ test_worktree_envs.py に足す"},
+        {"unit": "共用のストアの起動と生死の確認", "reason": "_check_store が testenv_store.ensure_running を呼ぶ"}
+      ]
+    },
+    {
+      "name": "破棄と回収で接頭辞を消す",
+      "tasks": ["T7"],
+      "after": [
+        {"unit": "接頭辞を渡して生死を確かめる", "reason": "消す処理が、assign が割り当て表の行に書いた store_prefix と shared_store を読み、同じ test_worktree_envs.py に足す"}
+      ]
+    },
+    {
+      "name": "個人設定の除外と手順書",
+      "tasks": ["T8", "T9"],
+      "after": [
+        {"unit": "破棄と回収で接頭辞を消す", "reason": "手順書が store-up・接頭辞の受け取り・drop_command の振る舞いを書き、同じ test_worktree_envs.py に足す"}
+      ]
+    }
+  ]
+}

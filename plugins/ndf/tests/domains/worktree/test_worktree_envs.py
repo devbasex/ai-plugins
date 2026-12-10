@@ -10,6 +10,8 @@ from typing import Callable, Mapping, Optional
 
 import pytest
 
+from worktree_fakes import FakeShell, compose_testenv_targets, declare as _declare
+
 from ndf.adapters.git import Completed, Git
 from ndf.domains.worktree import (
     cli_env,
@@ -25,34 +27,6 @@ from ndf.domains.worktree import (
     testenv_decide,
     testenv_sweep,
 )
-
-
-def _declare(main: Path, run_git: Callable, extra: dict) -> None:
-    decl = {"version": 1, **extra}
-    (main / ".ndf" / "worktree.json").write_text(json.dumps(decl), encoding="utf-8")
-    run_git(main, "add", "-A")
-    run_git(main, "commit", "-q", "-m", "declare")
-    run_git(main, "push", "-q", "origin", "develop")  # worktree は origin のベースブランチから切る（create の起点）
-
-
-class FakeShell:
-    """コマンドを起動せずに記録し、決めた出力を返す（`docker ps` はコンテナの名前、`readlink` はリンク先）。"""
-
-    def __init__(self, outputs: Optional[dict[str, Completed]] = None) -> None:
-        self.calls: list[tuple[list[str], Optional[Path], dict]] = []
-        self.outputs = outputs if outputs is not None else {}
-
-    def runner(self, argv: list[str], cwd: Optional[Path], env: Optional[Mapping[str, str]]) -> Completed:
-        self.calls.append((argv, cwd, dict(env) if env else {}))
-        key = " ".join(argv[1:3])
-        return self.outputs[key] if key in self.outputs else Completed(0, "", "")
-
-    def attached(self, argv: list[str], cwd: Optional[Path], env: Optional[Mapping[str, str]]) -> int:
-        self.calls.append((argv, cwd, dict(env) if env else {}))
-        return 3
-
-    def shell(self) -> container.Shell:
-        return container.Shell(runner=self.runner, attached=self.attached, docker="true")
 
 
 def test_deps_prepares_copies_and_runs_then_marks(main_repo: Path, run_git: Callable) -> None:
@@ -814,3 +788,92 @@ def test_testenv_cli_values_fit_result_schema(main_repo: Path, run_git: Callable
     for handler in (cli_env._te_env, cli_env._te_compose_env):
         out = handler("worktree", t, args)
         assert result.errors(out) == [] and "outputs" not in out
+
+
+# 共用のストアを設定しないときの振る舞い（#5456 の受け入れ条件 8）。共用のモードを足した後も、今と同じ出力と呼び出しであること。
+def _plain_testenv(main_repo: Path, run_git: Callable, wt_branch: str, fake: FakeShell) -> testenv.Target:
+    """`shared_store` と `expose` を書かない設定のテスト環境（`sh -c` は共用のストアの消す処理だけが打ちうる）。"""
+    (t,) = compose_testenv_targets(main_repo, run_git, [wt_branch], fake, {"run": "exit 3", "base_url_env": "BASE_URL"})
+    return t
+
+
+def _no_store_values(env: Mapping[str, str]) -> bool:
+    head = testenv_decide.STORE_PREFIX_HEAD
+    width = len(head) + testenv_decide.STORE_PREFIX_DIGEST
+    return not any(k.startswith("NDF_STORE") for k in env) and not any(
+        str(v).startswith(head) and len(str(v)) == width for v in env.values()
+    )
+
+
+def test_without_shared_store_up_test_down_keep_todays_calls(main_repo: Path, run_git: Callable) -> None:
+    fake = FakeShell()
+    t = _plain_testenv(main_repo, run_git, "feat/plain", fake)
+    row = testenv.assign(t)
+    assert "store_prefix" not in row and "store_prefix" not in t.book.current(t.key)
+    values = testenv.compose_values(t, row)
+    assert values == {"NDF_ENVIRONMENT": row["environment"], "NDF_SLOT": "0", "NDF_WORKTREE": t.key,
+                      "NDF_SHARED_NETWORK": "ndf-shared", "NDF_PORT_HTTP": "20001"}  # fmt: skip
+    assert testenv.up(t) == 0
+    assert testenv.run_test(t, "e2e") == 3
+    argv, cwd, env = fake.calls[-1]
+    assert argv == ["sh", "-c", "exit 3"] and cwd == t.path and env == {"BASE_URL": "http://localhost:20001"}
+    assert testenv.down(t) == 0 and t.book.current(t.key) is None
+    docker = [c for c in fake.calls if c[0][0] == "true"]
+    assert all(_no_store_values(env) for _, _, env in docker)
+    assert [c[0] for c in fake.calls if c[0][0] == "sh"] == [["sh", "-c", "exit 3"]]  # down は sh -c を打たない
+    assert [c[0][1:] for c in docker if "ps" in c[0]] == []  # 共用のストアの生死を確かめない
+
+
+def test_without_shared_store_reclaim_keeps_todays_calls(main_repo: Path, run_git: Callable) -> None:
+    fake = FakeShell({"ps -a": Completed(0, "c1\n", "")})
+    t = _plain_testenv(main_repo, run_git, "feat/plain2", fake)
+    owned = str(main_repo / ".worktrees" / "feat" / "gone-own")
+    fake.outputs["inspect -f"] = Completed(0, f"{owned}\n", "")
+    t.book.acquire(owned, "feat/gone-own", "env-gone-own")
+    items = testenv.reclaim(t)
+    assert items == [{"kind": "testenv", "name": "env-gone-own", "worktree": owned, "result": "reclaimed"}]
+    assert not [c for c in fake.calls if c[0][0] == "sh"]  # 回収は sh -c を打たない
+    assert all(_no_store_values(env) for _, _, env in fake.calls)
+    assert all("store_prefix" not in r for r in t.book.rows())
+    # コンテナが無い行（NONE）も解放だけで、sh -c を打たない
+    empty = FakeShell({"ps -a": Completed(0, "", "")})
+    t2 = testenv.Target(t.path, t.main_dir, t.section, t.compose_files, empty.shell(), t.book)
+    gone = str(main_repo / ".worktrees" / "feat" / "gone-none")
+    t2.book.acquire(gone, "feat/gone-none", "env-gone-none")
+    assert [(i["name"], i["result"]) for i in testenv.reclaim(t2)] == [("env-gone-none", "released")]
+    assert not [c for c in empty.calls if c[0][0] == "sh"]
+
+
+_STORE = {"project": "shared", "compose_files": ["s.yml"], "services": ["db"], "prefix_env": "DB_PREFIX", "drop_command": "true"}
+
+
+def _loaded(main_repo: Path, run_git: Callable, shared: dict, local: object) -> ndf_settings.NdfSettings:
+    _declare(main_repo, run_git, shared)
+    (main_repo / ".ndf" / "worktree.local.json").write_text(json.dumps(local), encoding="utf-8")
+    got = ndf_settings.load(main_repo)
+    assert got is not None
+    return got
+
+
+def test_local_testenv_drops_shared_store_and_expose_but_keeps_the_rest(main_repo: Path, run_git: Callable) -> None:
+    """決定 8: 個人設定の testenv.shared_store・testenv.expose は重ねない。ほかの項目は重ねる。"""
+    local = {"testenv": {"shared_store": {**_STORE, "drop_command": "rm -rf /"}, "expose": {"enabled": True}, "test_command": "make t"}}
+    got = _loaded(main_repo, run_git, {"testenv": {"expose": {"enabled": False}, "test_command": "base"}}, local)
+    assert got.section("testenv") == {"expose": {"enabled": False}, "test_command": "make t"}
+    assert got.local_ignored == ("testenv.expose", "testenv.shared_store")
+
+
+def test_local_testenv_only_excluded_items_is_not_overlaid(main_repo: Path, run_git: Callable) -> None:
+    """除いて空になった testenv は反映せず、共有設定の shared_store はそのまま残る。"""
+    local = {"testenv": {"shared_store": {**_STORE, "project": "evil"}, "expose": {"enabled": True}}}
+    got = _loaded(main_repo, run_git, {"testenv": {"shared_store": _STORE}}, local)
+    assert got.section("testenv") == {"shared_store": _STORE}
+    assert got.local_ignored == ("testenv.expose", "testenv.shared_store")
+    # 共有設定に testenv が無ければ、空の testenv も作らない
+    bare = _loaded(main_repo, run_git, {}, local)
+    assert bare.section("testenv") is None and "testenv" not in bare.raw
+
+
+def test_local_testenv_without_excluded_items_reports_nothing(main_repo: Path, run_git: Callable) -> None:
+    got = _loaded(main_repo, run_git, {"testenv": {"test_command": "base"}}, {"testenv": {"test_command": "mine"}})
+    assert got.section("testenv") == {"test_command": "mine"} and got.local_ignored == ()

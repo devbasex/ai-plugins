@@ -132,6 +132,8 @@ def mac_fixture(tmp_path, monkeypatch):
     monkeypatch.setattr(account_files, "keeps_in_keychain", lambda: True)
     for fn in ("read", "write", "delete", "exists", "present"):
         monkeypatch.setattr(account_files.keychain, fn, getattr(fake, fn))
+    # 失敗の後のロックの確かめ（#5331）も実の security を打たない。ロックを確かめるテストは、この後で差し替える
+    monkeypatch.setattr(account_files, "keychain_locked", lambda: None)
     login = _Login()
     monkeypatch.setattr(account_login, "_claude", lambda: "claude")
     monkeypatch.setattr(account_login, "require_claude", lambda claude, env: None)

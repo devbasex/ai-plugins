@@ -36,14 +36,19 @@ class _Objects:
     def _get(self, spec: str):
         if spec in self.table:
             return ("blob", self.table[spec])
-        if not spec.endswith(":issues"):
+        commit, _, path = spec.partition(":")
+        if path != "issues" and not path.startswith("issues/"):
             return None
         ids = {value: key for key, value in self.table.items() if ":" not in key}
-        prefix = spec + "/"
-        return (
-            "tree",
-            {k[len(prefix) :]: (self.modes.get(k, "100644"), ids.get(v, "other")) for k, v in self.table.items() if k.startswith(prefix)},
-        )
+        prefix = f"{commit}:{path}/"
+        entries = {}
+        for key, value in self.table.items():
+            if not key.startswith(prefix):
+                continue
+            head, sep, _ = key[len(prefix) :].partition("/")
+            # Issue のディレクトリは、1 つ下のツリーとして読む（`<commit>:issues/<番号>`）
+            entries[head] = ("040000", f"tree-{head}") if sep else (self.modes.get(key, "100644"), ids.get(value, "other"))
+        return ("tree", entries) if entries else (("tree", {}) if path == "issues" else None)
 
 
 def _pick(touches, parents, read, *, heads=("h",), fallback=(), numbers=(7,), tip=None):
@@ -467,3 +472,102 @@ def test_release_docs_starts_git_once_per_step_regardless_of_counts(tmp_path: Pa
             ("cat-file", "--batch"),
         ]
     )
+
+
+# --- 新旧の両方の形を候補にする（#5300 の決定 3「履歴を読む経路」） ----------------------------------------------
+
+NEW7 = "issues/7/requirements.md"
+NEW8 = "issues/8/requirements.md"
+
+
+def test_the_last_body_before_the_confirmation_is_returned_after_a_migration() -> None:
+    # 旧い形で書き、移行（m）で新しい形へ移し、新しい形で直し（e）、確定仕様化（d）で消した履歴。移行の前の本文は返さない
+    touches = [
+        history.Touch("m", SINGLE, "D", "v1"),
+        history.Touch("m", NEW7, "A", "0" * 40),
+        history.Touch("e", NEW7, "M", "v1"),
+        history.Touch("d", NEW7, "D", "v2"),
+    ]
+    parents = {"m": ("b",), "e": ("m",), "d": ("e",)}
+    blobs = _Objects({"v1": b"V1", "v2": b"V2", f"b:{SINGLE}": b"V1", f"m:{NEW7}": b"V1", f"e:{NEW7}": b"V2"})
+    assert _pick(touches, parents, blobs, heads=("d",)) == {7: history.Deleted(NEW7, "e", b"V2")}
+
+
+def test_a_migration_is_not_a_deletion_even_when_the_new_form_was_there_before() -> None:
+    # 前のコミット（p）から新しい形があり、後のコミット（m）で旧い形だけを消した。結果のツリーに新しい形があるので削除に数えない
+    touches = [history.Touch("m", SINGLE, "D", "v1")]
+    parents = {"m": ("p",)}
+    blobs = _Objects({"v1": b"V1", f"p:{SINGLE}": b"V1", f"p:{NEW7}": b"V1", f"m:{NEW7}": b"V1"})
+    assert _pick(touches, parents, blobs, heads=("m",)) == {}
+
+
+def test_deleting_the_legacy_form_without_a_new_form_is_a_deletion() -> None:
+    touches = [history.Touch("d", SINGLE, "D", "v1")]
+    blobs = _Objects({"v1": b"V1", f"p:{SINGLE}": b"V1"})
+    assert _pick(touches, {"d": ("p",)}, blobs, heads=("d",)) == {7: history.Deleted(SINGLE, "p", b"V1")}
+
+
+def test_two_numbers_with_the_same_file_name_are_not_mixed_up() -> None:
+    # 同じ名前（requirements.md）を 2 つの番号が持つコミットで、消した 8 の本文を 7 のものと取り違えない
+    touches = [history.Touch("d", NEW8, "D", "v8")]
+    blobs = _Objects({"v7": b"V7", "v8": b"V8", f"p:{NEW7}": b"V7", f"p:{NEW8}": b"V8", f"d:{NEW7}": b"V7"})
+    got = _pick(touches, {"d": ("p",)}, blobs, heads=("d",), numbers=(7, 8))
+    assert got == {8: history.Deleted(NEW8, "p", b"V8")}
+
+
+def test_the_trees_of_every_candidate_commit_are_read_in_one_call() -> None:
+    # 候補のコミットの数によらず、`issues/` と番号ごとの Issue のディレクトリのツリーは 1 回の読み出しにまとめる
+    commits = [f"c{n}" for n in range(6)]
+    touches = [history.Touch(c, SINGLE, "D", "v1") for c in commits]
+    parents = {c: (f"p{c}",) for c in commits}
+    table = {"v1": b"V1", **{f"p{c}:{SINGLE}": b"V1" for c in commits}}
+    blobs = _Objects(table)
+    _pick(touches, parents, blobs, heads=tuple(commits), numbers=(7, 8))
+    assert len(blobs.calls) == 1
+
+
+def test_deleting_both_forms_in_one_commit_takes_the_new_form() -> None:
+    # 移行の衝突で新旧が並んで残り（p）、確定仕様化（d）で両方を一度に消した。削除の前のツリーで新しい形を採る
+    touches = [history.Touch("d", SINGLE, "D", "old"), history.Touch("d", NEW7, "D", "new")]
+    blobs = _Objects({"old": b"OLD", "new": b"NEW", f"p:{SINGLE}": b"OLD", f"p:{NEW7}": b"NEW"})
+    assert _pick(touches, {"d": ("p",)}, blobs, heads=("d",)) == {7: history.Deleted(NEW7, "p", b"NEW")}
+
+
+def test_the_heads_are_searched_for_either_form_before_the_fallback() -> None:
+    # 承認した PR の head（h）が旧い形を消し、リリースの側（s）が移行後の新しい形を消した。head の本文を採る
+    touches = [history.Touch("h", SINGLE, "D", "approved"), history.Touch("s", NEW7, "D", "other")]
+    parents = {"h": ("w",), "w": ("b",), "s": ("m",), "m": ("b",)}
+    blobs = _Objects(
+        {"approved": b"APPROVED", "other": b"OTHER", f"w:{SINGLE}": b"APPROVED", f"b:{SINGLE}": b"BASE", f"m:{NEW7}": b"OTHER"}
+    )
+    got = _pick(touches, parents, blobs, heads=("h",), fallback=("s",))
+    assert got == {7: history.Deleted(SINGLE, "w", b"APPROVED")}
+
+
+def test_a_document_made_again_after_the_deletion_on_the_heads_is_read_from_the_release() -> None:
+    # PR の head の履歴で旧い形を消し（h1）、後で新しい形を書き直し（a）、リリースの側（s）で確定仕様化して消した。
+    # 先に消した旧い形の本文ではなく、リリースの直前の新しい形の本文を採る
+    touches = [
+        history.Touch("h1", SINGLE, "D", "v1"),
+        history.Touch("a", NEW7, "A", "0" * 40),
+        history.Touch("s", NEW7, "D", "v2"),
+    ]
+    parents = {"h1": ("b",), "a": ("h1",), "s": ("a",)}
+    blobs = _Objects({"v1": b"V1", "v2": b"V2", f"b:{SINGLE}": b"V1", f"a:{NEW7}": b"V2"})
+    got = _pick(touches, parents, blobs, heads=("a",), fallback=("s",), tip="s")
+    assert got == {7: history.Deleted(NEW7, "a", b"V2")}
+
+
+def test_an_old_deletion_shared_with_the_release_does_not_replace_the_heads_deletion() -> None:
+    # 共通の履歴（c0）で消した後、PR で旧い形を足し直して（a1）消し（d1）、新しい形で作り直した（r）。リリースの側（s）は
+    # squash で追加と削除がまとまり、c0 より後の削除を持たない。共通の古い削除ではなく、PR が消す直前の本文を採る
+    touches = [
+        history.Touch("c0", SINGLE, "D", "v1"),
+        history.Touch("a1", SINGLE, "A", "0" * 40),
+        history.Touch("d1", SINGLE, "D", "v2"),
+        history.Touch("r", NEW7, "A", "0" * 40),
+    ]
+    parents = {"c0": ("b",), "a1": ("c0",), "d1": ("a1",), "r": ("d1",), "s": ("c0",)}
+    blobs = _Objects({"v1": b"V1", "v2": b"V2", f"b:{SINGLE}": b"V1", f"a1:{SINGLE}": b"V2", f"r:{NEW7}": b"V2"})
+    got = _pick(touches, parents, blobs, heads=("r",), fallback=("s",), tip="s")
+    assert got == {7: history.Deleted(SINGLE, "a1", b"V2")}

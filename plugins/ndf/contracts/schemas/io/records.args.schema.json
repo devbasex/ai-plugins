@@ -243,6 +243,316 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "issues answer",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--list": {
+          "type": "string",
+          "description": "一覧の識別子（propose の metrics.list）"
+        },
+        "--sha256": {
+          "type": "string",
+          "description": "質問に添えた一覧のファイルの SHA-256（propose の metrics.sha256）"
+        },
+        "--value": {
+          "type": "string",
+          "enum": [
+            "approved",
+            "refused"
+          ],
+          "description": "人の回答"
+        },
+        "--by": {
+          "type": "string",
+          "description": "回答者の名前（記録に残すだけで、人の回答かの判定には使わない）"
+        },
+        "--via": {
+          "type": "string",
+          "enum": [
+            "chat",
+            "lane"
+          ],
+          "description": "回答を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）"
+        },
+        "--answer-id": {
+          "type": "string",
+          "description": "レーンに届いた質問のリクエストの ID。--via lane の場合は必須で、省くと回答を記録しない"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--list",
+        "--sha256",
+        "--value",
+        "--by",
+        "--via"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "issues check",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--root": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "調べる作業場所（繰り返せる。既定は --cwd のリポジトリのルート）。何も書き換えない"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "issues cleanup",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--list": {
+          "type": "string",
+          "description": "退避するときに渡す、承認した一覧の識別子（cleanup --list <ID>）。追跡していないファイルを退避して中身を確かめる。--purge・--machine・--due とは一緒に渡さない"
+        },
+        "--purge": {
+          "type": "boolean",
+          "description": "完全に削除するときに渡す（cleanup --purge --machine <ID> か cleanup --purge --due）。完了か中止になったスプリントの、退避した文書を完全に削除する。--list とは一緒に渡さない"
+        },
+        "--machine": {
+          "type": "string",
+          "description": "--purge と一緒に渡す（--due とどちらか一方）。--with-retries を省くと、指定したスプリントの一覧だけを扱う。付けると、削除の再試行が必要な一覧を持つほかの完了・中止済みスプリントも削除処理の対象にする"
+        },
+        "--due": {
+          "type": "boolean",
+          "description": "--purge と一緒に渡す（--machine とどちらか一方）。続きの必要な一覧をすべて扱う"
+        },
+        "--report-file": {
+          "type": "boolean",
+          "description": "--purge と一緒にだけ渡せる。残した行と停止理由をファイルに書く（背景の起動）"
+        },
+        "--lock-fd": {
+          "type": "integer",
+          "description": "--purge と一緒にだけ渡せる。呼び出し元が取って引き継いだ一覧の保存先のロックの記述子"
+        },
+        "--with-retries": {
+          "type": "boolean",
+          "description": "--purge --machine と一緒にだけ渡せる。指定したスプリントに加え、削除の再試行が必要な一覧（一時的に確かめられなかった行が残る一覧）を持つほかの完了・中止済みスプリントも削除処理の対象にする。削除条件を満たす退避文書は完全に削除する（完了・中止の後の削除と同じ対象）"
+        }
+      },
+      "required": [
+        "subcommand"
+      ],
+      "dependentRequired": {
+        "--machine": [
+          "--purge"
+        ],
+        "--due": [
+          "--purge"
+        ],
+        "--report-file": [
+          "--purge"
+        ],
+        "--lock-fd": [
+          "--purge"
+        ],
+        "--with-retries": [
+          "--purge",
+          "--machine"
+        ]
+      },
+      "allOf": [
+        {
+          "oneOf": [
+            {
+              "required": [
+                "--list"
+              ]
+            },
+            {
+              "required": [
+                "--machine"
+              ]
+            },
+            {
+              "required": [
+                "--due"
+              ]
+            }
+          ]
+        },
+        {
+          "oneOf": [
+            {
+              "required": [
+                "--list"
+              ]
+            },
+            {
+              "required": [
+                "--purge"
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "issues migrate",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--root": {
+          "type": "string",
+          "description": "移す作業場所（既定は --cwd のリポジトリのルート）"
+        },
+        "--dry-run": {
+          "type": "boolean",
+          "description": "何も書かずに、移すファイルと残すファイルだけを返す"
+        },
+        "--with-settings": {
+          "type": "boolean",
+          "description": "用語集の設定の対象パスの旧い形の glob も新しい形にする。追跡している設定は、書き換える前の内容に対する個別の承認（操作 settings の一覧）があるか、スプリントの PR の承認ゲートで人が差分を見ると確かめられたときに書き換える。追跡していない設定は、個別の承認があるときだけ書き換える"
+        },
+        "--machine": {
+          "type": "string",
+          "description": "設定の差分をスプリントの PR の承認ゲートで人が見るかを確かめるスプリント（無ければ環境変数 NDF_MACHINE_ID。両方あれば同じであること）"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "issues propose",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--operation": {
+          "type": "string",
+          "enum": [
+            "migrate",
+            "settings",
+            "cleanup"
+          ],
+          "description": "一覧の操作（移行・設定の書き換え・片付け）"
+        },
+        "--root": {
+          "type": "string",
+          "description": "一覧を作る作業場所（既定は --cwd のリポジトリのルート）"
+        },
+        "--machine": {
+          "type": "string",
+          "description": "回答を記録し、完全に削除する契機にするスプリント（無ければ環境変数 NDF_MACHINE_ID）"
+        },
+        "--path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "一覧に載せる元のパス（繰り返せる。片付けでは省けない）"
+        },
+        "--destination": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "<元のパス>=<AI が確かめた中身を移した先>（片付け。確定仕様のパスか Issue・PR の URL）"
+        },
+        "--destination-version": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "<元のパス>=<確かめたときに読んだ、中身を移した先のバージョン>（片付け。commit:<SHA>,blob:<SHA> か body-sha256:<SHA-256>）"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--operation"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "issues restore",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--list": {
+          "type": "string",
+          "description": "退避した一覧の識別子（片付けの結果の restore に書いたもの）"
+        },
+        "--row": {
+          "type": "integer",
+          "description": "元のパスへ戻す一覧の行の番号"
+        },
+        "--by": {
+          "type": "string",
+          "description": "元のパスへ戻すと回答した人の名前（記録に残す）"
+        },
+        "--via": {
+          "type": "string",
+          "enum": [
+            "chat",
+            "lane"
+          ],
+          "description": "戻す指示を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）。answer の --via と同じ"
+        },
+        "--answer-id": {
+          "type": "string",
+          "description": "レーンに届いた質問のリクエストの ID。--via lane の場合は必須で、省くと何も動かさない"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--list",
+        "--row",
+        "--by",
+        "--via"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "mvv answer",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -599,7 +909,7 @@
         },
         "--out": {
           "type": "string",
-          "description": "要求仕様書の本文の出力先ディレクトリ。本文は元と同じファイル名で保存し、出力ファイルの権限を 0600 にする"
+          "description": "要求仕様書の本文の出力先ディレクトリ。本文は issue-<番号>-requirements.md の名前で保存し、出力ファイルの権限を 0600 にする"
         }
       },
       "required": [
@@ -621,7 +931,7 @@
         },
         "--plan": {
           "type": "string",
-          "description": "条件一覧のハッシュ値の行を書く実装計画（作業場所の issues/ の issue-<番号>-plan.md）"
+          "description": "条件一覧のハッシュ値の行を書く実装計画（作業場所の issues/<番号>/plan.md）"
         },
         "--base": {
           "type": "string",
