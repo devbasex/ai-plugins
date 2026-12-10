@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 from ndf.adapters import agents
-from ndf.domains.crossreview import drive, drive_mvv, drive_reuse, drive_tests, journal, scope_decide, store
+from ndf.domains.crossreview import drive, drive_mvv, drive_reuse, drive_tests, fixer, journal, scope_decide, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.settings import DriveStopped
@@ -542,7 +542,19 @@ def test_a_left_fix_result_is_taken_with_the_findings_given_to_that_fixer(monkey
     for given in (GIVEN, {}):
         last = {"round": 1, "head": "h1", "verdict": CR, rd.KIND: rd.NORMAL, rd.LAST: False, **given}
         drive._ingest_pending(SimpleNamespace(data={"rounds": [last]}, cfg=cfg, ref=None))
-    assert taken == [(fin.Handed("rebuild-1", "見出しを直す"),), None]
+    assert taken == [(fin.Handed("rebuild-1", "見出しを直す"),), cfg.handed]
+
+
+@pytest.mark.parametrize(("given", "text"), [(GIVEN, "見出しを直す"), ({}, "表を直す")])
+def test_merge_fix_takes_the_result_with_the_findings_given_to_that_fixer(tmp_path: Path, given: dict, text: str) -> None:
+    """PR 5584 の r4-1: `merge-fix` も `run` の再開と同じく、ラウンドの `handed_given` を優先して結果と組にする（記録に無ければ
+    `--findings`）。中断中に同じ位置の本文を書き換えても、前の本文への決定を新しい本文に記録しない。"""
+    ref = store.state_pr(tmp_path, PR)
+    store.write_object(ref.path, {"pr": PR, "target_repo": "o/r", "rounds": [{"round": 1, "verdict": CR, **given}], "findings": []})
+    path = store.fix_result_path(tmp_path, ref)
+    path.write_text(json.dumps({"pr": PR, "commit": "c1", "findings": [{"id": "rebuild-1", "outcome": fin.FIXED}]}), encoding="utf-8")
+    fixer.merge_fix(tmp_path, PR, path, (fin.Handed("rebuild-1", "表を直す"),))
+    assert [(f["id"], f["text"], f["outcome"]) for f in _state(tmp_path)["findings"]] == [("rebuild-1", text, fin.FIXED)]
 
 
 @pytest.mark.parametrize("ignored", [False, True])

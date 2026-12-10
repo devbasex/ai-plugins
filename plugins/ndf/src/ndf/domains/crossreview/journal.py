@@ -741,7 +741,7 @@ class FindingJournal:
 
     def pending(self, handed: Sequence[fin.Handed]) -> tuple[list[dict[str, Any]], list[fin.Handed]]:
         """修正担当へ渡す未解決の指摘と、まだ決めていない足すべき内容。"""
-        # 同じ id でも本文が違えば、前の本文への決定は当てない（同じ位置の依頼の差し替え。PR 5584 の r2-2）
+        # 同じ id でも本文が違えば、前の本文への決定は当てない（同じ位置の足すべき内容の差し替え。PR 5584 の r2-2）
         undecided = [
             h for h in handed if (row := self.rows.get(h.id)) is None or row.get("outcome") not in fin.DECIDED or row.get("text") != h.text
         ]

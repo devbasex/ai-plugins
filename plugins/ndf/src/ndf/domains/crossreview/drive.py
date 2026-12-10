@@ -264,7 +264,7 @@ def _ingest_pending(run: _Run) -> None:
         raise DriveStopped("work_stopped", str(gate.reason))
     if gate.kind == fixgate_decide.INGEST and pending is not None:
         try:
-            last["fix"] = fixer.take_fix(run, pending, len(rounds), handed=rd.handed_given(last) if rd.HANDED_GIVEN in last else None)
+            last["fix"] = fixer.take_fix(run, pending, len(rounds), handed=rd.fixer_handed(last, run.cfg.handed))
         except store.FixResultMismatch as exc:
             raise DriveStopped("invalid", f"前の起動が残した修正の結果を読み込めない: {exc}") from exc
         fixer.check_advanced(run, last)

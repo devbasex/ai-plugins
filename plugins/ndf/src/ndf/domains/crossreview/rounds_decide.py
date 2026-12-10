@@ -423,6 +423,13 @@ def handed_known(last: Mapping[str, Any], undecided: Sequence[fin.Handed]) -> bo
     return all(item in pairs for item in undecided)
 
 
+def fixer_handed(last: Mapping[str, Any], handed: Sequence[fin.Handed]) -> Sequence[fin.Handed]:
+    """ラウンド `last` で修正担当へ渡した足すべき内容。記録の `handed_given` を優先し、記録に無ければ今の `--findings` の `handed`。
+    前の起動が残した修正の結果を読み込む `run` の再開と `merge-fix` が使う（再起動の間に同じ位置の本文を書き換えても、前の本文への
+    決定を新しい本文に記録しない。PR 5584 の r3-1・r4-1）。"""
+    return handed_given(last) if HANDED_GIVEN in last else handed
+
+
 def handed_given(last: Mapping[str, Any]) -> tuple[fin.Handed, ...]:
     """止まったラウンドの `handed_given`（そのラウンドでまだ決めていなかった足すべき内容）。無い・読めない行は除く。"""
     given = last.get(HANDED_GIVEN)

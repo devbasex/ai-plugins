@@ -187,8 +187,7 @@ def take_fix(
     run: FixRun, path: Path, round_no: int, mvv: Optional[str] = None, handed: Optional[Sequence[fin.Handed]] = None
 ) -> dict[str, Any]:
     """修正の結果をジャーナルへ読み込む。結果ファイルは呼び手が状態ファイルへ書いてから `consume` で移す。`handed` はその修正担当へ
-    渡した足すべき内容（None なら今回の `--findings`）。前の起動が残した結果は、そのラウンドの `handed_given` を渡す（再起動で
-    `--findings` の同じ位置の本文を書き換えても、前の本文への決定を新しい本文に記録しない。PR 5584 の r3-1）。"""
+    渡した足すべき内容（None なら今回の `--findings`。前の起動が残した結果は `rd.fixer_handed` で選ぶ）。"""
     return _fix_record(run.journal, run.ref, path, run.cfg.handed if handed is None else handed, round_no, mvv)
 
 
@@ -201,7 +200,8 @@ def consume(path: Path, round_no: int, label: str = "round") -> None:
 def merge_fix(state_dir: Path, pr: int, path: Path, handed: Sequence[fin.Handed] = ()) -> int:
     """駆動の外で残った修正の結果ファイルを、最後のラウンドへ `run` と同じ形でマージする（`merge-fix`。#2770）。
     ジャーナルへ反映して状態ファイルへ書いてから結果ファイルを移し、マージしたラウンドの番号を返す。`handed` は `run` へ
-    渡した足すべき内容（`--findings`）で、その id の決定もジャーナルの行にする。
+    渡した足すべき内容（`--findings`）で、その id の決定もジャーナルの行にする。ラウンドに修正担当へ渡した記録（`handed_given`）が
+    あれば、`handed` でなくその記録と組にする（`run` の再開と同じ。PR 5584 の r4-1）。
     番号が合わなければ `store.FixResultMismatch`（何も書かない）。"""
     ref = store.state_pr(state_dir, pr)
     data = store.read_state(ref)
@@ -210,7 +210,7 @@ def merge_fix(state_dir: Path, pr: int, path: Path, handed: Sequence[fin.Handed]
         rounds.append({"round": 1})
     round_no = rounds[-1].get("round") or len(rounds)
     journal = FindingJournal(store.list_of(data, store.FINDINGS))
-    rounds[-1]["fix"] = _fix_record(journal, ref, path, handed, round_no)
+    rounds[-1]["fix"] = _fix_record(journal, ref, path, rd.fixer_handed(rounds[-1], handed), round_no)
     data[store.FINDINGS] = list(journal.rows.values())
     store.write_object(ref.path, data)
     consume(path, round_no)
