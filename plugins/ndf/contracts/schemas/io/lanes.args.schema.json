@@ -863,7 +863,7 @@
           "items": {
             "type": "string"
           },
-          "description": "失敗した実行の ID を再開の記録（plan_resumed）に追加する。複数指定する場合は ID ごとに --rerun を付ける。失敗した実行の ID だけを受ける"
+          "description": "再開のとき、失敗した実行の ID は付けなくても再開の記録 plan_resumed の failed に載る。外部への操作（受け取りを確かめられない配信、GitHub を変えるリリース）が完了していないことを確かめ、流し直してよいと判断した失敗した実行にだけ、ID ごとに --rerun を付けて rerun にも記録する。失敗した実行の ID だけを受ける"
         }
       },
       "required": [
