@@ -42,6 +42,7 @@ from ndf.adapters import cli_floor
 from ndf.adapters.claude import CLAUDE
 from ndf.contracts import causes, limits, named_cap, result
 from ndf.core import actors, places
+from ndf.core import durable_locks
 from ndf.domains.relay import (
     account_decide,
     account_files,
@@ -222,8 +223,9 @@ def _outcome(got: hub.Outcome, warnings: Sequence[str] = ()) -> int:
     return result.emit(result.stopped(TOOL, got.cause, got.summary, items=got.items, warnings=list(warnings)))
 
 
-def _lane_seats(ctx: hub.Context) -> tuple[Optional[list[str]], bool, list[str]]:
-    """通常の起動と再起動の要求に載せる `held`（実行中の行を持つレーンのラッパーの名前）・`held_unknown`・結果に載せる警告を返す（#4044）。
+def _lane_seats(ctx: hub.Context) -> tuple[Optional[list[str]], bool, list[str], list[str]]:
+    """通常の起動と再起動の要求に載せる `held`（実行中の行を持つレーンのラッパーの名前）・`held_unknown`・結果に載せる警告・`standby`
+    （そのうち待機レーンの名前。#5151）を返す（#4044）。
 
     登録簿の一覧を `ndf lanes seats` へ渡して名前を読む。登録簿か名前を読めなければ `held` は None で、`held_unknown` は真。
     名前を読めても、読めない計画（`metrics.unreadable`。PostgreSQL の接続先を確かめられず開かなかった計画とバージョン 1 の索引の
@@ -233,10 +235,10 @@ def _lane_seats(ctx: hub.Context) -> tuple[Optional[list[str]], bool, list[str]]
     try:
         listed = hub.listing(ctx)
     except (registry.RegistryError, OSError) as exc:  # 停止済みのラッパーの状態ファイルが読めなくても、起動の要求は送る
-        return None, True, [f"登録簿を読めないので、実行中の行を持つレーンを数えずに判定する: {exc}"]
+        return None, True, [f"登録簿を読めないので、実行中の行を持つレーンを数えずに判定する: {exc}"], []
     got = seats.read(limits.seconds("relay.seats"), listed)
     if got.names is None:
-        return None, True, [got.note]
+        return None, True, [got.note], []
     warnings = []
     if got.legacy is None:
         warnings.append("サブコマンド lanes seats の metrics.legacy を読めない（バージョン 1 の索引の計画を数えたか分からない）")
@@ -250,7 +252,32 @@ def _lane_seats(ctx: hub.Context) -> tuple[Optional[list[str]], bool, list[str]]
         warnings.append(
             f"読めない計画の実行中の行を持つレーンを数えていない（登録簿にある名前の spawn を断る）: {'・'.join(got.unreadable)}"
         )
-    return list(got.names), got.unreadable != (), warnings
+    return list(got.names), got.unreadable != (), warnings, list(got.standby)
+
+
+def _under_admit_lock(ctx: hub.Context, body: Callable[[], hub.Outcome]) -> hub.Outcome:
+    """マシンの起動の排他を `relay.hub-wait` の秒まで待って取り、`body` を呼んで放す（#5151 の決定 4）。
+
+    計画の起動の許可と同じ排他の中で `ndf lanes seats` を読んでハブの結果を受けるので、待機を出る手と通常の起動が同じ最後の空きを
+    両方で使わない。取れなければ要求を送らずに断る（何も送っていないので、もう一度実行してよい）。"""
+    try:
+        with durable_locks.admit_lock(durable_locks.admit_lock_path(ctx.state_dir), ctx.hub_wait.seconds):
+            return body()
+    except durable_locks.AdmitBusy as exc:
+        return hub.Outcome(False, f"起動の要求をリレーハブへ送っていない（もう一度実行してよい）: {exc}", "admit_busy")
+
+
+def _seated_submit(ctx: hub.Context, req: dict[str, Any], warnings: list[str]) -> hub.Outcome:
+    """通常の起動と再起動の要求に、`ndf lanes seats` で読んだ `held`・`standby`・`held_unknown` を載せて頼む（#4044・#5151）。"""
+    held, unknown, found, standby = _lane_seats(ctx)
+    warnings.extend(found)
+    if held is not None:
+        # 待機レーンの名前（held の部分集合）はハブが本数から引く（#5151 の I7）
+        req.update({"held": held, "standby": standby})
+    if unknown:
+        # 読めない計画が残ることを伝え、ハブに登録簿にある名前への通常の起動を断らせる（席を置き換えない。PR 5137 の r1-1・r5-1）
+        req["held_unknown"] = True
+    return hub.submit(ctx, req)
 
 
 def _hub(args: argparse.Namespace) -> int:
@@ -273,14 +300,10 @@ def _hub(args: argparse.Namespace) -> int:
     else:
         req = {"kind": args.action, "name": args.name}
     warnings: list[str] = []
-    # 通常の起動と再起動も、ラッパーの落ちたレーンを本数に数える（置き換え・続きの起動は今のまま。#4044）
+    # 通常の起動と再起動も、ラッパーの落ちたレーンを本数に数える（置き換え・続きの起動は今のまま。#4044）。seats を読む前から
+    # 結果を受けるまで起動の排他を持つ（#5151 の決定 4）
     if args.action == "restart" or args.action == "spawn" and not args.replace:
-        held, unknown, warnings = _lane_seats(ctx)
-        if held is not None:
-            req["held"] = held
-        if unknown:
-            # 読めない計画が残ることを伝え、ハブに登録簿にある名前への通常の起動を断らせる（席を置き換えない。PR 5137 の r1-1・r5-1）
-            req["held_unknown"] = True
+        return _outcome(_under_admit_lock(ctx, lambda: _seated_submit(ctx, req, warnings)), warnings)
     return _outcome(hub.submit(ctx, req), warnings)
 
 

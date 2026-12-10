@@ -308,12 +308,14 @@ class Seat(NamedTuple):
     数えたうちラッパーが動いていない稼働中のレーンの名前で、ハブはそれも数えて最終の判定をする（決定 3）。
 
     `entry` は打つ `bin/ndf` で、None なら打つたびに選ぶ（`installed_entry`）。同じ起動の中の席なしの打ち直しが、最初の起動と
-    同じ導入先を使い、選び直さないために渡す（#4575 の決定 6）。"""
+    同じ導入先を使い、選び直さないために渡す（#4575 の決定 6）。`standby` は `held` のうち待機レーンの名前で、ハブは本数から引く
+    （`--standby`。#5151）。"""
 
     seat: str
     seated: bool = False
     held: tuple[str, ...] = ()
     entry: Optional[Path] = None
+    standby: tuple[str, ...] = ()
 
 
 def spawn(repo: str, plan: str, lane: str, cwd: Path, first: str, run: Optional[Any] = None) -> dict[str, Any]:
@@ -330,6 +332,7 @@ def replace(repo: str, plan: str, lane: str, cwd: Path, first: str, seat: Seat) 
     打ち、導入先を選び直さない（#4575 の決定 6）。"""
     own = ["--replace", "--seat", seat.seat, *(["--seated"] if seat.seated else [])]
     own += [word for name in seat.held for word in ("--held", name)]
+    own += [word for name in seat.standby for word in ("--standby", name)]
     return _spawn(cwd, seat.entry, _spawn_args(repo, plan, lane, cwd, first, own), None)
 
 

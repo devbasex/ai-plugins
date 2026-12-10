@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any, Optional
 
 from ndf import contracts
+from ndf.contracts import named_cap
 from ndf.progress.lane.merge_files import MergeFiles
 
 # 計画のステートマシンの中の、計画そのものの行のキー（規則・形の番号を持つ）。レーン名の形に当たらない語にする
@@ -45,8 +46,8 @@ FAILURES, UNVERIFIED = "failures", "unverified"
 # レーンの質問（AskUserQuestion）のリクエストの種類（中継のラッパーが書く。#3035）と、レーンのリリース承認のリクエストの種類（`ndf.progress.gate` が書く。
 # リクエストの ID の頭にも使う）。待機の判定（`waits.standby_of`）が読むので、計画のパッケージを読まない向きでここに置く（#5151）
 QUESTION_KIND, RELEASE_KIND = "lane_question", "lane-release"
-# 待機の待ちの理由: フェーズの待ちと、承認の回答待ち
-PHASE_WAIT, APPROVAL_WAIT = "phase", "approval"
+# 待機の待ちの理由: フェーズの待ちと、承認の回答待ち（中継の読み手と同じ値を `named_cap` の 1 か所から引く）
+PHASE_WAIT, APPROVAL_WAIT = named_cap.STANDBY_PHASE, named_cap.STANDBY_APPROVAL
 # 行の入力の args に --mode が無いときのモード
 DEFAULT_MODE = "standard"
 # 空いた時間にやることの一覧の事象（計画。#4050 の決定 7）と、一覧を作り直す時点になる行の終わりの知らせ（計画）
