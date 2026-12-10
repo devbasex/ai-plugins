@@ -58,6 +58,9 @@ class Memory:
     # リポジトリ → 一覧の読み取り済み時刻と、途中で止めた走査の（開始の時刻, 次に読むページ）
     since: dict[str, datetime] = field(default_factory=dict)
     scans: dict[str, tuple[datetime, int]] = field(default_factory=dict)
+    # リポジトリ → 読み終えたが記録を書けなかった一覧（走査の結果, 書けたら進める読み取り済み時刻, 走査の時点で終わっていた行）。
+    # 次の周（耐久ステップのリトライを含む）は GitHub を読み直さずにこの結果から記録を書き直す（#5550）
+    listed: dict[str, tuple[_Scan, Optional[datetime], frozenset[RowKey]]] = field(default_factory=dict)
     # 行 → 読み残しの PR と、読み終えて書けていない組
     pending: dict[RowKey, dict[tuple[str, int], decide.Pull]] = field(default_factory=dict)
     done: dict[RowKey, list[dict[str, Any]]] = field(default_factory=dict)
@@ -434,6 +437,13 @@ def _scan_pages(ctx: Cycle, cwd: str, repo: str, started: Optional[datetime], pa
 def _list_pulls(ctx: Cycle, repo: str, targets: Sequence[_Target]) -> _Scan:
     """PR の一覧を更新の新しい順に読み取り済み時刻まで読む。途中で止めた走査は続きのページから読む。"""
     memory, cwd = ctx.memory, targets[0].clone
+    if repo in memory.listed:
+        held, after, ended = memory.listed.pop(repo)
+        # 走査の後に終わった行があれば、終わりの後の走査が要るので読み直す
+        if {t.key for t in targets if t.ended} <= ended:
+            if after is not None:
+                memory.since[repo] = after
+            return held
     starts = [t.row.started_at for t in targets if t.row.started_at is not None]
     if repo not in memory.since and starts:
         memory.since[repo] = min(starts) - timedelta(seconds=ctx.skew)
@@ -660,6 +670,8 @@ def _write_repo(
         _record(ctx, drafts)
     except store.StoreBusy:
         if scan.since is not None:
+            ended = frozenset(t.key for t in members if t.ended)
+            ctx.memory.listed[repo] = (scan, ctx.memory.since.get(repo), ended)
             ctx.memory.since[repo] = scan.since
         raise
     for target in members:
@@ -865,9 +877,13 @@ def observe_cycle(spec: Mapping[str, Any], memory: Memory) -> dict[str, Any]:
         ctx = _cycle(spec, memory)
         if ctx.view.state in run_decide.WATCHED_STATES:
             _one_round(ctx)
-    except store.StoreBusy:
-        # DB の混雑は周を打ち切って耐久ステップ `run.observe_touches` のリトライへ渡す（#5550 の決定 3）
-        raise
+    except store.StoreBusy as exc:
+        # 周の締め切りの前の混雑は、耐久ステップ `run.observe_touches` のリトライへ渡す（#5550 の決定 3）。締め切りに
+        # 届いた後は観測の予算を使い切っただけなので、これまでどおり周を打ち切って次の周へ回す
+        if ctx is None or time.monotonic() < ctx.deadline:
+            raise
+        _tell(f"この周を打ち切る: 周の締め切りに届いた: {exc}")
+        ctx.completable = False
     except (store.Conflict, model.Refused, machine.UNREADABLE) as exc:
         _tell(f"この周を打ち切る: {type(exc).__name__}: {exc}")
         if ctx is not None:

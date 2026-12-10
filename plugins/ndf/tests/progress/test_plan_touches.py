@@ -464,6 +464,38 @@ def test_designs_and_pull_files_are_recorded_and_an_overlap_is_told_once(running
     assert len(_notices(_view(running)[0])) == 1 and len([c for c in github.calls if "/files" in c]) == files_read
 
 
+def test_5550_a_busy_diff_write_is_retried_from_the_listed_pulls_without_listing_again(running, github, monkeypatch):
+    """PR の一覧を読んだ後の差分の記録が混雑すると、周は `StoreBusy` を投げ、次の周は一覧を読み直さずに記録を書く。"""
+    github.designs = {"a": ["src/x.py"], "b": ["src/y.py"]}
+    github.pulls = {5: ("sprint/a", "unit", ["src/x.py"])}
+    real, busy = touches._record, []
+
+    def record(ctx, drafts):
+        if not busy and any(d.payload.get("source") == touches.DIFF for d in drafts):
+            busy.append(len(drafts))
+            raise store.StoreBusy("書き込みが 30 秒を超えて待った: database is locked")
+        real(ctx, drafts)
+
+    monkeypatch.setattr(touches, "_record", record)
+    with pytest.raises(store.StoreBusy):
+        _observe(running)
+    listed = [c for c in github.calls if "state=all" in c]
+    _observe(running)
+    assert busy and [c for c in github.calls if "state=all" in c] == listed
+    assert _view(running)[0].touches[("a", "r1")].pulls == {("o/r", 5)} and running.memory.listed == {}
+
+
+def test_5550_a_cycle_past_its_deadline_is_cut_without_raising_store_busy(running, github, monkeypatch):
+    """観測の予算を使い切った `StoreBusy`（比較の前の締め切り）は、リトライへ渡さずに周だけを打ち切る。"""
+
+    def one_round(ctx):
+        ctx.deadline = touches.time.monotonic() - 1
+        touches.compare_overlaps(ctx)
+
+    monkeypatch.setattr(touches, "_one_round", one_round)
+    assert _observe(running) == {"found": 0, "noticed": 0, "completable": False}
+
+
 def test_design_overlap_makes_both_rows_wait_and_an_unreadable_design_keeps_the_setting(running, github):
     github.designs = {"a": ["src/same.py"], "b": ["src/same.py"]}
     _observe(running)
