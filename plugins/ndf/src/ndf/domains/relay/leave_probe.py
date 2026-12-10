@@ -54,6 +54,17 @@ def answer_entered(wrapper: str, tool_use_id: str) -> bool:
     return got is not None and got["tool_use_id"] == tool_use_id and got["result"] == "entered"
 
 
+def answer_taken(wrapper: str, tool_use_id: str) -> bool:
+    """質問 `tool_use_id` の試行のうち、ラッパーが要求を取って（試行の記録が `taken`）結果をまだ書いていないものがあるか。
+
+    ラッパーは試行の記録へ `taken` を書いてから `answer.json` を消し、同じプロセスのまま子を起動し直して、結果（`entered` など）で
+    上書きする（`wrapper_answer._stop_for_answer`）。読めない記録は質問を確かめられないので数えない。"""
+    directory = wrapper_directory(wrapper)
+    found = directory / signals.ANSWER_ATTEMPTS_DIR
+    attempts = [p.stem for p in sorted(found.glob("*.json"))] if found.is_dir() else []
+    return any(signals.attempt_state(directory, tool_use_id, a) == "taken" for a in attempts if signals.valid_attempt(a))
+
+
 def _request_target(path: Path) -> Optional[str]:
     """ハブの要求ファイルが指すラッパーの名前。読めない・形が違う要求（処理中のものか書きかけ）は None。"""
     try:
@@ -70,4 +81,4 @@ def hub_has_request(wrapper: str) -> bool:
 
 
 # `ndf lanes` の `main` が受け取り、計画の流れ（`ndf.progress.plan.run_leave`）が読む部品（`ndf.cli.PARTS`）
-PROBE = port.Probe(wrapper_alive, wrapper_child, pending_answer_request, attempt_outcome, answer_entered, hub_has_request)
+PROBE = port.Probe(wrapper_alive, wrapper_child, pending_answer_request, attempt_outcome, answer_entered, hub_has_request, answer_taken)

@@ -20,6 +20,8 @@ class Probe:
     - `attempt_result`: 試行の回答の結果（`entered`・`failed`・`cache-expired`）。引数は（ラッパー, `tool_use_id`, 試行）。結果がまだ無ければ None
     - `entered`: 質問 `tool_use_id` の回答が入力済みか（質問ごとの最新の結果が `entered`）
     - `hub_pending`: ハブに、そのラッパーの未処理の要求（起動・置き換えなど）があるか
+    - `taken`: 質問 `tool_use_id` の試行のうち、ラッパーが要求を取り（試行の記録が `taken`）、結果をまだ書いていないものがあるか。
+      ラッパーは `taken` を書いて `answer.json` を消した後、同じプロセスのまま子を起動し直すので、要求も別の子も見えない間を見分ける
     """
 
     alive: Callable[[str], bool]
@@ -28,6 +30,7 @@ class Probe:
     attempt_result: Callable[[str, str, str], Optional[str]]
     entered: Callable[[str, str], bool]
     hub_pending: Callable[[str], bool]
+    taken: Callable[[str, str], bool]
 
 
 _installed: list[Probe] = []
