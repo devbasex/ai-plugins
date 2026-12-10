@@ -176,14 +176,6 @@ def _answer(args: argparse.Namespace) -> int:
         return result.emit(
             result.stopped(TOOL, "transient", f"ラッパー {args.name} の質問のファイルの排他を取れず、回答を書いていない。もう一度実行する")
         )
-    if written == "unsettled":  # 元の要求に戻したので、待つ試行も取り下げる試行も無い
-        return result.emit(
-            result.stopped(
-                TOOL,
-                "transient",
-                f"ラッパー {args.name} の壊れた取り下げの記録を消せず、回答を書いていない。記録を確かめてもう一度実行する",
-            )
-        )
     got = _wait_result(directory, tid, attempt, deadline, legacy="attempt" not in features)
     return result.emit(_answer_outcome(tid, attempt, got))
 

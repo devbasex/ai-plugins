@@ -130,20 +130,39 @@ def test_the_wrapper_keeps_a_request_of_a_closed_question_while_the_record_is_un
     assert signals.withdraw_answer(p.w.dir, "Q", "a1", 0.1) == "withdrawn"
 
 
-def test_a_new_request_is_undone_when_the_unreadable_record_cannot_be_dropped(tmp_path, monkeypatch):
+def test_an_old_request_and_its_result_stay_when_the_request_is_not_replaced_after_the_record_is_rebuilt(tmp_path, monkeypatch):
+    d = tmp_path / "w"
+    d.mkdir()
+    _question(d, "Q")
+    _asked(d, "Q", "a1")
+    assert signals.write_answer_result(d, "Q", "failed", "x", "a0")
+    (d / signals.ANSWER_WITHDRAWN_FILE).write_text("{", encoding="utf-8")
+    real = signals.replace_json
+
+    def fail(path, data):  # 記録を作り直した後、要求を置き換える前に止まった状態
+        if path.name == signals.ANSWER_FILE:
+            raise OSError("書けない")
+        real(path, data)
+
+    monkeypatch.setattr(signals, "replace_json", fail)
+    with pytest.raises(OSError):
+        signals.write_answer(d, "Q", "新しい回答", 0.1, "a2")
+    assert signals.read_answer_signal(d)["attempt"] == "a1" and signals.answer_withdrawn(d, "Q", "a1") is None  # 元の要求は入力しない
+    assert signals.read_answer_result(d)["attempt"] == "a0"  # 新しい要求を確定するまで前の結果を残す
+    assert signals.withdraw_answer(d, "Q", "a0", 0.1) == "settled"
+    signals.forget_withdrawn(d)  # 次の起動も、取り下げたか分からない要求と記録を残す
+    assert signals.read_answer_signal(d)["attempt"] == "a1" and signals.answer_withdrawn(d, "Q", "a1") is None
+    assert sorted(x.name for x in d.iterdir() if x.name.startswith(".")) == []  # 控えのファイルを作らない
+
+
+def test_a_new_request_over_an_unreadable_record_is_entered_and_the_old_one_is_not(tmp_path):
     d = tmp_path / "w"
     d.mkdir()
     _question(d, "Q")
     _asked(d, "Q", "a1")
     (d / signals.ANSWER_WITHDRAWN_FILE).write_text("{", encoding="utf-8")
-    real = signals.drop
-
-    def fail(directory, name):
-        if name == signals.ANSWER_WITHDRAWN_FILE:
-            raise OSError("消せない")
-        real(directory, name)
-
-    monkeypatch.setattr(signals, "drop", fail)
-    assert signals.write_answer(d, "Q", "新しい回答", 0.1, "a2") == "unsettled"
-    assert signals.read_answer_signal(d)["attempt"] == "a1" and signals.answer_withdrawn(d, "Q", "a1") is None
-    assert sorted(x.name for x in d.iterdir() if x.name.startswith(f".{signals.ANSWER_FILE}")) == []
+    _asked(d, "Q", "a2")
+    assert signals.answer_withdrawn(d, "Q", "a2") is False and signals.answer_withdrawn(d, "Q", "a1") is None
+    assert signals.withdraw_answer(d, "Q", "a2", 0.1) == "withdrawn" and signals.answer_withdrawn(d, "Q", "a2") is True
+    signals.forget_withdrawn(d)
+    assert not (d / signals.ANSWER_WITHDRAWN_FILE).exists()
