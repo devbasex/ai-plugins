@@ -53,6 +53,9 @@ ANSWER_RESULT_FILE = "answer-result.json"
 ANSWER_RESULTS = ("entered", "failed", "cache-expired")
 # `ndf relay answer --withdraw` が要求を消した試行の記録。`answer-result.json` と分け、次の試行の要求を書いても消さない（#5151）
 ANSWER_WITHDRAWN_FILE = "answer-withdrawn.json"
+# ラッパーが確定させた試行の結果の記録（1 行に 1 つ追記）。`answer-result.json` は次の試行の結果で消えるか上書きされるので、
+# 取り下げは試行の ID でこちらを見て `settled` を返す（#5151）
+ANSWER_SETTLED_FILE = "answer-settled.jsonl"
 # ラッパーが回答の要求について対応する項目（`wrapper.json` の `answer_features`。無い状態のファイルは対応しない旧いラッパー。#5151）
 ANSWER_FEATURES = ("attempt", "require_cache", "withdraw")
 # レーンで拒否した質問の起動ごとの記録の名前の頭と、上限を越えた拒否のファイル。区分の無い質問の理由のキーの頭（#4304）
@@ -508,6 +511,9 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
     - 試行の ID がある結果: 今回の試行と ID が違うので取り違えない。要求を置き換えた後に消し（置き換えに失敗すれば前の結果を残し、
       前の試行の取り下げに `settled` を返せる）、消せなくても `written` を返す
 
+    ラッパーがまだ取っていない前の試行の要求（`answer.json` に残っている要求）を置き換えるときは、置き換える前に、同じ排他の中で
+    その試行を取り下げの記録に足す。ラッパーは記録のある試行を入力しないので、置き換えの途中で止まっても前の試行は入力されず、
+    前の試行の ID で取り下げを実行すれば `withdrawn` を返す（結果の来ない `taken` を返さない）。
     取り下げの記録が壊れて読めなければ、要求を置き換える前に、記録を読める形で作り直す。作り直した記録には、元の要求の組を
     「取り下げたか分からない組」（`unknown`）として残す。ファイルの置き換えはどちらも 1 回の rename なので、どこで止まっても
     元の要求は入力されずに残るか、新しい要求に置き換わって記録が読める状態になる（バックアップのファイルを作らず、後から戻す処理も必要ない）。
@@ -530,10 +536,15 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
             except OSError:  # noqa: NDF401 ファイル: 旧いラッパーの今回の結果と見分けられないので、要求を書かずにやり直しを求める
                 return "stale"
             before = None
-        if _withdrawal_record(directory) is None:
-            old = read_answer_signal(directory)
-            unknown = [_request_pair(old)] if old is not None and isinstance(old.get("attempt"), str) else []
-            replace_json(directory / ANSWER_WITHDRAWN_FILE, {"withdrawn": [], "unknown": unknown})
+        old = read_answer_signal(directory)
+        replaced = [_request_pair(old)] if old is not None and isinstance(old.get("attempt"), str) else []
+        record = _withdrawal_record(directory)
+        if record is None:
+            replace_json(directory / ANSWER_WITHDRAWN_FILE, {"withdrawn": [], "unknown": replaced})
+        elif replaced and replaced[0] not in record[0]:
+            drawn, unknown = record
+            rest = [u for u in unknown if u != replaced[0]]
+            replace_json(directory / ANSWER_WITHDRAWN_FILE, {"withdrawn": [*drawn, *replaced], "unknown": rest})
         request = {"tool_use_id": tool_use_id, "line": line, "attempt": attempt, "require_cache": require_cache, "at": now_iso()}
         replace_json(directory / ANSWER_FILE, request)
         if before is not None:
@@ -548,8 +559,10 @@ def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float
     要求が残っていれば、同じ排他の中で質問と試行の ID の組を `answer-withdrawn.json` に記録してから要求を消し、`withdrawn` を返す。
     記録は回答の結果のファイルと分け、質問ごとに上書きせずに足していく。次の試行や別の質問の取り下げの後でも、同じ取り下げを
     もう一度実行すれば `withdrawn` を返す。記録の後に要求を消せずに終わっていれば、もう一度実行したときに消し直す（ラッパーも
-    記録のある試行を入力しない）。要求が無く同じ試行の結果があれば `settled`、どちらも無ければラッパーが要求を取った後なので
-    `taken`（結果を待つ）。排他を `wait` 秒までに取れなければ `busy`。記録できなければ要求を消さずに `busy`。
+    記録のある試行を入力しない）。次の回答の要求が置き換えた試行は、`write_answer` が記録に足す（記録が壊れていて「取り下げたか
+    分からない組」に残した試行は、ここで取り下げた組へ移す）ので `withdrawn` を返す。要求が無く同じ試行の結果を
+    ラッパーが確定させていれば `settled`（次の試行の要求や結果の後も、確定した結果の記録で確かめる）、どちらも無ければ
+    ラッパーが要求を取った後なので `taken`（結果を待つ）。排他を `wait` 秒までに取れなければ `busy`。記録できなければ要求を消さずに `busy`。
     記録が壊れて読めなければ、今の要求の組だけで作り直す（要求は 1 つしか無いので、入力を防ぐのに必要な記録はその組だけである）。
     """
     with held(directory / STOP_LOCK, wait) as got:
@@ -564,18 +577,41 @@ def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float
             if mine:
                 drop(directory, ANSWER_FILE)
             return "withdrawn"
-        if mine:
+        if mine or pair in unknown:  # 取り下げたか分からない組は、ラッパーが入力せず、次の要求が置き換えた試行である
             try:
                 rest = [u for u in unknown if u != pair]
                 replace_json(directory / ANSWER_WITHDRAWN_FILE, {"withdrawn": [*drawn, pair], "unknown": rest})
             except OSError:  # noqa: NDF401 ファイル: 記録できなければ要求を残し、取り下げを確定しない
                 return "busy"
-            drop(directory, ANSWER_FILE)
+            if mine:
+                drop(directory, ANSWER_FILE)
             return "withdrawn"
-        done = read_answer_result(directory)
-        if done is not None and done["tool_use_id"] == tool_use_id and done.get("attempt") == attempt:
-            return "settled"
-        return "taken"
+        return "settled" if _settled(directory, pair) else "taken"
+
+
+def _settled(directory: Path, pair: Mapping[str, str]) -> bool:
+    """質問と試行の ID の組 `pair` の結果を、ラッパーが確定させたか。
+
+    今の `answer-result.json` に加えて、確定した結果の記録（`answer-settled.jsonl`）を見る。`answer-result.json` は次の試行の
+    要求で消えるか次の結果で上書きされるので、それだけを見ると、同じ取り下げをもう一度実行したときに `taken` へ変わる。
+    """
+    done = read_answer_result(directory)
+    if done is not None and done["tool_use_id"] == pair["tool_use_id"] and done.get("attempt") == pair["attempt"]:
+        return True
+    try:
+        lines = (directory / ANSWER_SETTLED_FILE).read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return False
+    except (OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない記録は確定を示せないので、結果を待つ案内（taken）にする
+        return False
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:  # 書きかけの行は飛ばす
+            continue
+        if isinstance(row, dict) and row.get("tool_use_id") == pair["tool_use_id"] and row.get("attempt") == pair["attempt"]:
+            return True
+    return False
 
 
 def _request_pair(request: Mapping[str, Any]) -> dict[str, str]:
@@ -631,8 +667,10 @@ def forget_withdrawn(directory: Path) -> None:
     記録が必要なのは、要求を書いたラッパーが動いている間（残った要求の入力を防ぐ・同じ取り下げをもう一度実行して同じ結果を返す）
     である。前の実行が残した要求が取り下げ済みなら、その要求を消してから記録を消す。取り下げたかを確かめられなければ（記録を
     読めないか、取り下げたか分からない組）、要求も記録も残す（取り下げていない回答を失わない。ラッパーはその要求を入力せず、
-    その試行の取り下げか次の回答の要求が片付ける）。
+    その試行の取り下げか次の回答の要求が片付ける）。確定した結果の記録（`answer-settled.jsonl`）も、取り下げの記録と同じく
+    前の実行の分なので消す。
     """
+    drop(directory, ANSWER_SETTLED_FILE)
     if _withdrawal_record(directory) is None:
         return
     asked = read_answer_signal(directory)
@@ -665,6 +703,9 @@ def write_answer_result(directory: Path, tool_use_id: str, result: str, detail: 
         replace_json(directory / ANSWER_RESULT_FILE, data)
     except OSError:  # noqa: NDF401 ファイル: 書けなければ ndf relay answer が結果の無い時間切れで断る
         return False
+    if attempt is not None:  # 取り下げが、次の試行の後も試行の ID で確定を確かめられるよう残す
+        with suppress(OSError):  # noqa: NDF402 ファイル: 結果は書けた。残せなければ、次の試行の後の取り下げが taken を返す
+            append_jsonl(directory / ANSWER_SETTLED_FILE, {"tool_use_id": tool_use_id, "attempt": attempt, "result": result})
     return True
 
 

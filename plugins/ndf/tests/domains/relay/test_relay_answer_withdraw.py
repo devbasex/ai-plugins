@@ -188,3 +188,42 @@ def test_a_previous_result_that_cannot_be_dropped(tmp_path, monkeypatch, previou
     else:  # 旧いラッパーの今回の結果と見分けられないので、要求を書かない
         assert signals.read_answer_signal(d) is None
     assert signals.read_answer_result(d)["attempt"] == previous
+
+
+def test_a_request_replaced_before_the_wrapper_takes_it_is_withdrawn(tmp_path):
+    d = tmp_path / "w"
+    d.mkdir()
+    _question(d, "Q")
+    _asked(d, "Q", "a1")
+    _asked(d, "Q", "a2")  # ラッパーが取る前に回答を打ち直した
+    assert signals.answer_withdrawn(d, "Q", "a1") is True and signals.answer_withdrawn(d, "Q", "a2") is False
+    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # 結果の来ない taken を返さない
+    assert signals.read_answer_signal(d)["attempt"] == "a2"  # 次の試行の要求は消さない
+
+
+def test_a_request_replaced_over_an_unreadable_record_is_withdrawn_by_its_attempt(tmp_path):
+    d = tmp_path / "w"
+    d.mkdir()
+    _question(d, "Q")
+    _asked(d, "Q", "a1")
+    (d / signals.ANSWER_WITHDRAWN_FILE).write_text("{", encoding="utf-8")
+    _asked(d, "Q", "a2")
+    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"
+    assert signals.answer_withdrawn(d, "Q", "a1") is True and signals.read_answer_signal(d)["attempt"] == "a2"
+
+
+@pytest.mark.parametrize("result", ["failed", "cache-expired", "entered"])
+def test_a_settled_attempt_stays_settled_after_the_next_answer(tmp_path, result):
+    d = tmp_path / "w"
+    d.mkdir()
+    _question(d, "Q")
+    _asked(d, "Q", "a1")
+    signals.drop(d, signals.ANSWER_FILE)  # ラッパーが要求を取った
+    assert signals.write_answer_result(d, "Q", result, "x", "a1")
+    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "settled"
+    _asked(d, "Q", "a2")
+    signals.drop(d, signals.ANSWER_FILE)
+    assert signals.write_answer_result(d, "Q", "failed", "y", "a2")  # 前の結果を消すか上書きした後
+    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "settled"  # 打ち直しても同じ結果
+    signals.forget_withdrawn(d)
+    assert not (d / signals.ANSWER_SETTLED_FILE).exists()  # 前の実行の記録はラッパーの起動の始めに消す
