@@ -8,6 +8,13 @@
       "$ref": "../result.schema.json"
     }
   ],
+  "$defs": {
+    "standby_reason": {
+      "type": "string",
+      "enum": ["phase", "approval"],
+      "description": "待機レーンの待機の理由（#5151）。phase はフェーズの待ち、approval は承認の回答待ち。計画の待機の判定と中継の読み手（ndf.contracts.named_cap.STANDBY_REASONS）はこの列挙から値を読む"
+    }
+  },
   "properties": {
     "tool": {
       "const": "lanes"
@@ -303,7 +310,7 @@
           },
           "standby": {
             "anyOf": [
-              {"type": "string", "enum": ["phase", "approval"]},
+              {"$ref": "#/$defs/standby_reason"},
               {"type": "null"},
               {
                 "type": "array",
@@ -312,7 +319,7 @@
                   "additionalProperties": false,
                   "required": ["reason", "key"],
                   "properties": {
-                    "reason": {"type": "string", "enum": ["phase", "approval"]},
+                    "reason": {"$ref": "#/$defs/standby_reason"},
                     "key": {"type": "string"}
                   }
                 }
