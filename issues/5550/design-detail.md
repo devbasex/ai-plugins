@@ -68,9 +68,10 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `read` | `progress/store.py` | 新設 | `read(store: Store, body: Callable[[sa.Connection], T], deadline: float \| None = None) -> T` | SQLite の `store` なら排他を取らずに読み、PostgreSQL なら今の `transaction` で読む |
-| `read_or_defer` | `progress/store.py` | 新設 | `read_or_defer(call: Callable[[float], T], deadline: float, clock: Callable[[], float]) -> T \| None` | 読みの期限を求めて `call(読みの期限)` を呼ぶ。`StoreBusy` を受けた時点で待ちの期限 `deadline` の前なら None（この回は読めなかった）にし、期限を過ぎていれば外へ出す |
+| `DEFERRED` | `progress/store.py` | 新設 | モジュールの定数（`Deferred` 型の唯一の値） | 「混雑でこの回は読めなかった」を表す印。`None` は読めた結果として使われるので（`peek_phase` が「フェーズの境ではない・待ちが無い」で返す）、`None` とは別の値にする |
+| `read_or_defer` | `progress/store.py` | 新設 | `read_or_defer(call: Callable[[float], T], deadline: float, clock: Callable[[], float]) -> T \| Deferred` | 読みの期限を求めて `call(読みの期限)` を呼ぶ。`StoreBusy` を受けた時点で待ちの期限 `deadline` の前なら `DEFERRED`（この回は読めなかった）を返し、期限を過ぎていれば外へ出す。`call` の戻り値は `None` を含めてそのまま返す |
 | `_read_version` | `progress/store.py` | 変更 | `_read_version(engine: sa.Engine) -> Optional[int]`（変えない） | 接続に `READ_ONLY` を付けて読み、`BEGIN IMMEDIATE` を打たない |
-| `wait` | `progress/plan/wait.py` | 変更 | `read` の型を `Callable[[float], Seen]`（読みの期限を受け取る）にする。ほかは変えない | ループの先頭の読みを `read_or_defer` で包み、None の回は間隔の後に読み直す |
+| `wait` | `progress/plan/wait.py` | 変更 | `read` の型を `Callable[[float], Seen]`（読みの期限を受け取る）にする。ほかは変えない | ループの先頭の読みを `read_or_defer` で包み、`DEFERRED` の回は間隔の後に読み直す |
 | `wait` | `progress/run.py` | 変更 | 変えない | DB を読む 3 か所（下の表）を `store.read` と `read_or_defer` で包む |
 | `_ensure_keeper` | `progress/plan/cli.py` | 変更 | 変えない | `_cmd_wait` の後は打たない（`_cmd_run` と同じ扱い） |
 
@@ -97,11 +98,11 @@ plugins/ndf/
 
 | 待ち | DB を読む箇所 | 読み方 | 混雑の吸収 |
 | --- | --- | --- | --- |
-| `ndf lanes wait`（`wait.wait`） | ループの先頭の `read`（`_cmd_wait` の `read`。`wait.read_seen`・`lane.read_plan`） | `store.read` | `read_or_defer` で包む。None の回は `keeper_step` を呼ばず `flag` も変えない |
-| `ndf progress wait`（`progress.run.wait`） | ループの前の `read`（既定の `after` を求める） | `store.read` | `read_or_defer` で包み、読めるまで繰り返す |
-| 同上 | ループの後の `read` と `run_view.peek_phase` | `store.read` | それぞれを `read_or_defer` で包み、読めるまで繰り返す。ループを抜けた時点が待ちの期限の前なら、期限まで吸収する |
+| `ndf lanes wait`（`wait.wait`） | ループの先頭の `read`（`_cmd_wait` の `read`。`wait.read_seen`・`lane.read_plan`） | `store.read` | `read_or_defer` で包む。`DEFERRED` の回は `keeper_step` を呼ばず `flag` も変えない |
+| `ndf progress wait`（`progress.run.wait`） | ループの前の `read`（既定の `after` を求める） | `store.read` | `read_or_defer` で包み、`DEFERRED` の間だけ繰り返す |
+| 同上 | ループの後の `read` と `run_view.peek_phase` | `store.read` | それぞれを `read_or_defer` で包み、`DEFERRED` の間だけ繰り返す。`peek_phase` が `None` を返したとき（フェーズの境ではない・待ちが無い）は読めた結果なので、読み直さずにそのまま結果を返す。ループを抜けた時点が待ちの期限の前なら、期限まで吸収する |
 
-None の回は、`sleep(min(interval, max(0, deadline - clock())))` の後に読み直す。待ちの期限を越えて眠らないためである。この扱いで、コマンドがかかる時間の上限は「待ちの上限の秒 + busy-timeout（30 秒）」になる。これまでも、待ちの上限の後に最大 30 秒の読みが 1 回あったので、上限は伸びない。
+繰り返すかどうかは、戻り値が `DEFERRED` かどうか（`is store.DEFERRED`）だけで決める。`None` を読み直しの条件にしない。`DEFERRED` の回は、`sleep(min(interval, max(0, deadline - clock())))` の後に読み直す。待ちの期限を越えて眠らないためである。この扱いで、SQLite の待ちのループの読みがかかる時間の上限は「待ちの上限の秒 + busy-timeout（30 秒）」になる。これまでも、待ちの上限の後に最大 30 秒の読みが 1 回あったので、上限は伸びない。待ちの前に DB を開く処理（`open_store`）と、PostgreSQL の読みは、この上限に含めない（設計書の決定 2）。どちらもこれまでと同じ区切り（開く処理は共有ロックと既定の `busy_timeout`、PostgreSQL は接続の時間切れ）のまま変えない。
 
 `_cmd_wait` の後に `_ensure_keeper` を打たないのは、待ちの最後の読みが既に `keep.ensure` を通していて、その結果を `seen.keeper` と警告（`KEEPER_DOWN`）として返すからである。これまでは、同じ確かめのために DB をもう 1 回開いて読み、この読みが混雑すると、待ちで得た知らせを返せずに終了コード 75 で終わっていた。
 
@@ -111,7 +112,7 @@ None の回は、`sleep(min(interval, max(0, deadline - clock())))` の後に読
 | --- | --- | --- | --- | --- | --- | --- |
 | `read` | 期限（30 秒）を超えても読めない | 書き込みの排他と別に、WAL のチェックポイントなどで読みも待たされた（まれ。STD2） | `read_within` の `_within_deadline` | 呼び出し元へ返す（`StoreBusy`） | `store_busy`・終了コード 75（これまでと同じ） | 何も書かないので打ち直せる |
 | `read`（PostgreSQL） | 接続の時間切れ・取り消し | DB へ繋げない | `transaction` の `_translated` | 呼び出し元へ返す（`StoreUnreachable`） | `store_unreachable`（これまでと同じ） | 打ち直せる |
-| `read_or_defer` | 受けた時点が待ちの期限より前の `StoreBusy` | 一時的な混雑 | `read_or_defer` が受けた時点の `clock()` | 既定値で続ける（None を返し、呼び出し元が間隔の後に読み直す） | 出力なし | 読み直しが繰り返せる |
+| `read_or_defer` | 受けた時点が待ちの期限より前の `StoreBusy` | 一時的な混雑 | `read_or_defer` が受けた時点の `clock()` | 既定値で続ける（`DEFERRED` を返し、呼び出し元が間隔の後に読み直す） | 出力なし | 読み直しが繰り返せる |
 | `read_or_defer` | 受けた時点が待ちの期限を過ぎた `StoreBusy` | 混雑が上限より長く続いた | 同上 | 呼び出し元へ返す | `store_busy`・終了コード 75（これまでと同じ） | 待ち直せる |
 | `_read_version` | `READ_ONLY` の接続で `BEGIN` が失敗 | DB が壊れている・開けない | `open_store` の `_translated` | 呼び出し元へ返す（これまでと同じ失敗の形） | これまでと同じ | これまでと同じ |
 
@@ -121,8 +122,8 @@ None の回は、`sleep(min(interval, max(0, deadline - clock())))` の後に読
 | --- | --- | --- |
 | `read` | `store.path` が SQLite（`sqlite_path(url)` が None でない） | `read_within(store, body, deadline か monotonic() + 30 秒)` |
 | `read` | PostgreSQL | `with transaction(store) as conn: return body(conn)` |
-| `read_or_defer` | `StoreBusy` が起きない | `call(読みの期限)` の戻り値 |
-| `read_or_defer` | `StoreBusy`・受けた時点の `clock()` が `deadline` より前 | None |
+| `read_or_defer` | `StoreBusy` が起きない | `call(読みの期限)` の戻り値（`None` もそのまま返す） |
+| `read_or_defer` | `StoreBusy`・受けた時点の `clock()` が `deadline` より前 | `DEFERRED` |
 | `read_or_defer` | `StoreBusy`・受けた時点の `clock()` が `deadline` 以後 | 例外をそのまま外へ出す |
 
 `--timeout 0` の `ndf progress wait` は、待ちの期限が今なので、`StoreBusy` を受けた時点で必ず期限を過ぎており、吸収しない（決定 2 の代償）。読みの期限は busy-timeout の 30 秒で、これまでと同じである。
@@ -139,9 +140,9 @@ None の回は、`sleep(min(interval, max(0, deadline - clock())))` の後に読
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `read` | SQLite で、別の接続が `BEGIN IMMEDIATE` を持ったまま `body` の結果が返る。PostgreSQL の `Store` では `transaction` を通る（接続の関数を差し替える） | 期限を省くと `progress.busy-timeout`、渡すとその値 | PostgreSQL で接続の時間切れを起こすと `StoreUnreachable`（`store_busy` にならない） |
-| `read_or_defer` | 例外が無ければ戻り値 | 読み始めは期限の前で、`StoreBusy` を受けた時点が期限の後なら外へ出る（差し替えた `clock` を `call` の中で進める）。読みの期限が `deadline + busy-timeout` を越えない | `StoreBusy` 以外の例外は期限の前後の両方で外へ出る |
+| `read_or_defer` | 例外が無ければ戻り値。`call` が `None` を返せば `None` が返り、`DEFERRED` にならない | 読み始めは期限の前で、`StoreBusy` を受けた時点が期限の後なら外へ出る（差し替えた `clock` を `call` の中で進める）。読みの期限が `deadline + busy-timeout` を越えない | `StoreBusy` 以外の例外は期限の前後の両方で外へ出る |
 | `wait`（plan） | 1 回目の読みが `StoreBusy`・2 回目で待つ先が解け、通常の結果が返る | 受けた時点が期限の後の `StoreBusy` なら `store_busy` で終わる。`StoreBusy` の回は `keeper_step` に渡さない。眠る秒は期限までの残りを越えない | — |
-| `wait`（run） | ループの前の `read`、ループの後の `read`、`peek_phase` のそれぞれで 1 回の `StoreBusy` を吸収して通常の結果が返る | `timeout` が 0 のときは吸収しない | — |
+| `wait`（run） | ループの前の `read`、ループの後の `read`、`peek_phase` のそれぞれで 1 回の `StoreBusy` を吸収して通常の結果が返る。フェーズの境ではない・待ちが無いために `peek_phase` が `None` を返すときは、`peek_phase` を 1 回だけ呼んで結果を返す（差し替えた `peek_phase` の呼び出し回数と `sleep` が呼ばれないことで確かめ、本物の時間は待たない） | `timeout` が 0 のときは吸収しない | — |
 | `_ensure_keeper` | `ndf lanes wait` の後に DB を開かない（`open_store` が呼ばれない）。待ちの最後の読みで見守りプロセスが居なければ、警告 `KEEPER_DOWN` が結果に載る | — | — |
 | `_read_version` | 別の接続が `BEGIN IMMEDIATE` を持ったまま表のバージョンを読める（SQLite の実行の記録に `BEGIN IMMEDIATE` が残らない） | — | — |
 
