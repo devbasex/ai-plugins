@@ -38,7 +38,7 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 
 - Redmine の API キーは、`ndf` の起動の直後に `redmine.take_key`（`plugins/ndf/src/ndf/__main__.py:37`）が `os.environ` から取り除く。さらに、子の会話の環境を作る `session_env.child_env` が取り除き（`domains/relay/session_env.py:117`）、ラッパーを起動する `hub.spawn_env` が tmux のグローバル環境の値を空文字で打ち消す（`domains/relay/hub.py:544`）。[#5418](https://github.com/devbasex/ai-plugins/issues/5418) の[決定 8](https://github.com/devbasex/ai-plugins/blob/main/issues/5418/design-decisions.md) による
 - 起動し直すかは、`progress/plan/keep.py` の `counted_secrets` が計画を始めた環境で数えた秘密の名前を `start.json` に残し、`keep_decide.restartable` が 1 件でもあれば起動し直さないと決める。数えるのは環境変数の表（`plugins/ndf/contracts/domains/env.json`）の列 `keeper` が認証の組（`auth`・`auth-any`・`header`・`aws`・`aws-key`・`foundry`）の行で、Redmine の行は `keeper` を持たないので数えない
-- 子へ渡さない変数は、表の列 `child` が決める。`drop` は渡すと子が動かなくなる変数（VS Code の git 認証の変数・`CLAUDECODE` など）、`account-drop`・`account-only-drop` は登録済みアカウント・従量の接続・API キーで子を起動するときに外す認証の変数である
+- 子へ渡さない変数は、表の列 `child` が決める。`drop` の変数は、渡すと子が動かなくなるので、どの子にも渡さない（VS Code の git 認証の変数・`CLAUDECODE` など）。`account-drop` の変数は、登録済みアカウント・従量課金の接続・API キーで子の claude を起動する場合に外す（Claude の認証の変数）。`account-only-drop` の変数は、登録済みアカウントで起動する場合だけ外す（資格情報の保存先の上書き `CLAUDE_SECURESTORAGE_CONFIG_DIR`）。従量課金の接続と API キーの起動では、利用者が指定した保存先を戻す。3 つの起動の形の説明は設計書（[design.md](./design.md) の「子の claude を起動する 3 つの形」）にある
 - 実行ログは、表で `secret: true` の変数の値と名前が秘密の形の変数の値を伏せる（`adapters/run_log.py` の `secret_values`。8 文字未満は伏せない。[#4492](https://github.com/devbasex/ai-plugins/issues/4492)）
 
 ## 何を足すか・変えるか
@@ -48,7 +48,7 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 | | これまで | この変更の後 |
 | --- | --- | --- |
 | Redmine の API キー（環境変数） | NDF が取り除き、どの子にも渡さない | 親の環境にあれば、ラッパーの会話・レーン・作業を任せた AI へそのまま届く |
-| 環境変数の表に行の無い秘密 | 受け継いで届く（扱いは表に行を足す人がその場で決めていた） | 受け継いで届く。表に行を足さなくても、足しても、子へ渡すかは変わらない |
+| 環境変数の表に行の無い秘密 | 起動元の環境を直接受け取る会話と処理には届いた。レーンを動かす仕組み（tmux）がすでに起動している場合は、その後にシェルで設定した値はレーンに届かなかった（扱いは表に行を足す人がその場で決めていた） | 起動を依頼したシェルにあれば、レーンを含むすべての子へ同じ値で届く。表に行を足さなくても、足しても、子へ渡すかは変わらない |
 | 子へ渡さない変数 | 表の列ごとに散らばり、理由は行ごとの説明にある | 1 か所の文書に一覧があり、行ごとに止める理由がある。理由は「渡すと子が動かない」か「利用者が選んだのとは違うアカウント・課金先で子が動く」のどちらか |
 | Claude の認証の秘密があった計画の起動し直し | 見守りプロセスは起動し直さない | 変えない（課金先が変わるのを防ぐ止め方として残す。起票者の推定 S6） |
 | ログ・結果・計画の記録への秘密の書き出し | 書かない・伏せる | 変えない |
@@ -94,7 +94,7 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 ## 前提
 
 - 前提 1: この変更の後、NDF が秘密を守るのは、ログ・結果の JSON・計画の記録・コミットへの書き出しだけとし、同じ利用者の権限で動くプロセスからは守らない（`gh` の資格情報と同じ扱い。決定の 1・2 から推した。起票者の推定 S7）
-- 前提 2: 今も、人のいない実行（Factory）が起動する子は、ラッパーやレーンと同じ、子の環境を作る処理を通る。通らない経路があれば、設計で同じ規則を当てる
+- 前提 2: 今も、人のいない実行（Factory）が起動する子は、ラッパーやレーンと同じ、子の環境を作る処理を通る。通らない経路があれば、設計で同じ規則を当てる。NDF の中の経路を確かめた結果と、Factory の側で確かめる範囲は、設計書（[design.md](./design.md) の「人のいない実行（Factory）から子までの経路」と「未確認のまま残ること」）にある
 
 ## 受け入れ条件
 
@@ -108,13 +108,16 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 - [ ] 6. 環境変数の表に `secret: true` の行を 1 つ足しても、その変数が子へ届くかは変わらない（足す前と後で、子の環境に同じ値で届く）
 - [ ] 7. 子へ渡さない変数の一覧が 1 か所の文書にあり、各行に止める理由がある。理由はどの行も「渡すと子が動かない」か「利用者が選んだのとは違うアカウント・課金先で子が動く」のどちらかである
 - [ ] 8. 今は子へ渡さない、渡すと子が動かなくなる変数（VS Code の git 認証の変数・`CLAUDECODE`・`CLAUDE_CODE_SESSION_ID` など、環境変数の表で列 `child` が `drop` の変数）は、今と同じく子へ渡さない（退行しない）
-- [ ] 9. 登録済みアカウント・従量の接続・API キーで子の claude を起動するとき、親の Claude の認証の変数を、今と同じく子へ渡さない（退行しない）
+- ~~9. 登録済みアカウント・従量の接続・API キーで子の claude を起動するとき、親の Claude の認証の変数を、今と同じく子へ渡さない（退行しない）~~ → 次の文へ変更（2026-12-10、設計のレビューで、従量課金と API キーの起動で資格情報の保存先を残すことが条件から抜けていると分かったため）
+- [ ] 9. 登録済みアカウント・従量課金の接続・API キーで子の claude を起動するとき、親の Claude の認証の変数を、今と同じく子へ渡さない。従量課金の接続と API キーで起動するときは、利用者が指定した資格情報の保存先（`CLAUDE_SECURESTORAGE_CONFIG_DIR`）を、今と同じく子へ渡す（退行しない）
 - [ ] 10. 計画を始めた環境に Claude の API キーなどの認証の秘密があった計画は、今と同じく見守りプロセスが起動し直さない（退行しない）
       前提の確認: origin/main（3581b9b34f）のテスト `plugins/ndf/tests/progress/test_plan_keep.py::test_a_plan_with_secrets_or_a_given_up_keeper_is_not_restartable` とコード（`keep_decide.restartable`）を読んで確かめた。実行はしていない
 - [ ] 11. 秘密の値は、今と同じく計画の記録（`start.json`）に書かれない（退行しない）
       前提の確認: 同じく `test_plan_keep.py::test_no_secret_variable_is_ever_saved` を読んで確かめた。実行はしていない
 - [ ] 12. `REDMINE_API_KEY` の値（8 文字以上）は、`ndf` の実行ログで今と同じく伏せられる（退行しない）
 - [ ] 13. ラッパーが起動した会話で Redmine のキーが無いとき、NDF が止まって出す説明に「`ndf relay run` が起動した会話にはキーを渡さない」の案内が出ない
+- [ ] 14. Redmine のキーを持つシェルからレーンを起動した後に、キーを持たないシェルから別のレーンを起動すると、後のレーンの環境に `REDMINE_API_KEY` と `REDMINE_URL` が無い（先に起動したシェルの値が、レーンを動かす仕組みに残っていても入らない）。条件 14・15 は 2026-12-10 に追加した（設計のレビューで、起動元に無い値がレーンに入りうると分かったため）
+- [ ] 15. 同じ NDF の状態保存先を使う 2 つのシェルから、ほぼ同時にレーンの起動を依頼すると、各レーンの環境は、それぞれ依頼したシェルの環境から作られる
 
 ## 非機能の条件
 
@@ -129,7 +132,7 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 | --- | --- |
 | 公開インタフェース | 変わる（互換あり）。コマンド・引数・結果の JSON の形は変わらない。NDF が起動する子が受け取る環境変数に Redmine の API キーが加わり、Redmine のキーが無いときの案内の文が変わる |
 | データ | 変わらない。計画の記録（`start.json`）の形も、残す変数も変わらない |
-| 既存の振る舞い | Redmine を使うリポジトリで、ラッパーの会話・レーン・作業を任せた AI がキーを受け取る。ほかの秘密の届き方と、起動し直すかの決め方は変わらない |
+| 既存の振る舞い | Redmine を使うリポジトリで、ラッパーの会話・レーン・作業を任せた AI がキーを受け取る。レーンには、レーンを動かす仕組み（tmux）がすでに起動していても、起動を依頼したシェルの環境変数（Redmine 以外の秘密と、表に行の無い変数を含む）が届くようになり、依頼したシェルに無い値は届かなくなる。ラッパーの会話と作業を任せた AI へのほかの秘密の届き方と、起動し直すかの決め方は変わらない |
 
 ## ドメインイベント
 
@@ -145,15 +148,37 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay plugins/ndf/tests/progress/test_plan_keep.py -q -n 4`（子の環境を作る処理・ラッパーの起動・起動し直しの処理に、受け入れ条件 1〜6・8〜13 のテストを置く） |
-| 手動確認（マージ前） | レビューする人が、受け入れ条件 7 の一覧の各行の理由が 2 つのどちらかに当たるかを読んで判定する |
-| 手動確認 | リリースの後に、利用者が Redmine の 2 つの変数を入れたシェルから並列開発計画を始め、レーンの会話で `printenv REDMINE_API_KEY \| wc -c` が 0 でないことを見る（値そのものは表示しない） |
+| テスト | 下の表のテストを、`uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay plugins/ndf/tests/progress/test_plan_keep.py plugins/ndf/tests/adapters/test_redmine.py plugins/ndf/tests/adapters/test_redact_output.py plugins/ndf/tests/domains/tickets plugins/ndf/tests/domains/release/test_acceptance_ensure.py plugins/ndf/tests/core/test_issue_body.py plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py plugins/ndf/tests/checks/test_spec_docs.py -q -n 4` で実行する |
+| 手動確認（マージ前） | レビューする人が、受け入れ条件 7 の一覧の各行の理由が 2 つのどちらかに当たるかを読んで判定する。実装する人が、設計書の「マージ前の試用」を tmux 3.2 と最新の tmux で行い、条件 2・14・15 を作り物の値で確かめる |
+| 手動確認（リリースの後） | 下の「リリース後の確認の計画」のとおり |
+
+受け入れ条件ごとのテスト:
+
+| 受け入れ条件 | テストのファイル（`plugins/ndf/tests/` の下） |
+| --- | --- |
+| 1 | `domains/relay/test_relay_redmine_key.py`、`adapters/test_redmine.py` |
+| 2 | `domains/relay/test_relay_hub.py`、`domains/relay/test_env_handoff.py`（新しく作る） |
+| 3 | `domains/relay/test_relay_redmine_key.py`（作業を任せた AI の子の環境） |
+| 4・10・11 | `progress/test_plan_keep.py` |
+| 5・6 | `domains/relay/test_relay_redmine_key.py`、`domains/relay/test_relay_hub.py` |
+| 7 | `checks/test_spec_docs.py`（生成した一覧の網羅と理由の有無、コミットした文書との一致を自動で確かめる）。理由の妥当性は、マージ前にレビューする人が読んで判定する |
+| 8・9 | `domains/relay/test_relay_redmine_key.py`、`domains/relay/test_relay_metered_fallback.py`、`domains/relay/test_account_registry.py` |
+| 12 | `adapters/test_redact_output.py` |
+| 13 | `domains/tickets/`、`domains/release/test_acceptance_ensure.py`、`core/test_issue_body.py`、`domains/crossreview/test_crossreview_report_redmine.py`、`domains/crossreview/test_crossreview_leftover_issues.py` |
+| 14 | `domains/relay/test_env_handoff.py` |
+| 15 | `domains/relay/test_relay_hub.py` |
 
 ## リリース後の確認の計画
 
-| 条件 | 経路を動かすバージョン | 確かめる時点 |
-| --- | --- | --- |
-| 2. 並列開発計画のレーンの会話に Redmine の 2 つの変数が届く | 配ったバージョン | このリリースの後 |
+配ったバージョンで、条件ごとに次のとおり確かめる。結果は、確かめた日付・バージョン・手段とともに、この Issue（ https://github.com/devbasex/ai-plugins/issues/5591 ）の本文の「リリース後の確認」に書く。確かめていない条件は、済んだと記録しない。
+
+| 条件 | 確かめ方 | 経路を動かすバージョン | 確かめる時点 |
+| --- | --- | --- | --- |
+| 1・2・14・15 | 利用者が Redmine の 2 つの変数を入れたシェルから並列開発計画を始める。起動元のシェルとレーンの会話で、次のコマンドの出力（2 つの変数が空でないかと、値のハッシュの先頭 12 文字）が一致することを見る。値そのものは表示しない: `for v in REDMINE_API_KEY REDMINE_URL; do if [ -n "${!v}" ]; then printf '%s ' "$v"; printf '%s' "${!v}" \| sha256sum \| cut -c1-12; else echo "$v 空か無い"; fi; done`。続けて、キーを持たないシェルから別のレーンを起動し、そのレーンで「空か無い」と出ることを見る | 配ったバージョン | このリリースの後 |
+| 3 | Redmine を使うリポジトリで cross-review を動かし、相手役が Redmine のチケットを読めるかを見る。相手役の CLI が環境をシェルのコマンドへ渡すかは CLI の設定で決まる（設計書の「未確認のまま残ること」） | 配ったバージョン | このリリースの後、Redmine を使うリポジトリで初めて cross-review を動かした時 |
+| 4・10 | 見守りプロセスが計画を起動し直した時に、起動し直した耐久ワークフローが Redmine の工程を進められるかを見る | 配ったバージョン | このリリースの後、初めて起動し直しが起きた時 |
+| 5・6・8・9・11・12・13 | リリースの前の自動テストで確かめる。配ったバージョンで経路が変わらないことを、上の条件 1・2 の確認の中で、レーンの会話が普段どおり始まることで合わせて見る | 配ったバージョン | このリリースの後 |
+| 7 | 配ったプラグインの `docs/contracts/env.md` に一覧があることを見る | 配ったバージョン | このリリースの後 |
 
 ## 境界
 
