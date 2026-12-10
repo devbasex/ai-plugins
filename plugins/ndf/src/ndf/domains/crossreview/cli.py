@@ -735,8 +735,8 @@ def _picked_pull(args: argparse.Namespace) -> tuple[Optional[int], Optional[Hub]
         hub = HUB(args.repo, None, wt)
     except load_github().GitHubError as exc:
         # 未処理の例外で終わらせず、設計で約束した precondition の結果にそろえる
-        summary = f"{args.repo} の PR を探す GitHub の認証を取得できない"
-        return _stop("precondition", str(exc).strip() or summary, summary=summary), None
+        unpicked = sprint_pr.unauthenticated(args.repo, exc)
+        return _stop("precondition", unpicked.detail, summary=unpicked.summary), None
     got = hub.pick(args.branch or _branch_of(wt), args.pr_base) if hub.pick is not None else None
     if not isinstance(got, int):
         unpicked = got or sprint_pr.Unpicked(f"{hub.repo} の PR を選ぶ口が無い", "PR を選ぶ口が無い")

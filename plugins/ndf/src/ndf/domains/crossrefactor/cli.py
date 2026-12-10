@@ -140,8 +140,8 @@ def _picked_pr(a: argparse.Namespace, ports: drive.Ports) -> drive.Ports | dict[
         hub = ports.github(work)
     except github.GitHubError as exc:
         # `main` は GitHubError を transient にする。PR を選べない失敗はここで precondition にそろえる
-        summary = f"{work.remote_repo()} の PR を探す GitHub の認証を取得できない"
-        return result.stopped(TOOL, "precondition", str(exc).strip() or summary, summary=summary)
+        unpicked = sprint_pr.unauthenticated(work.remote_repo(), exc)
+        return result.stopped(TOOL, "precondition", unpicked.detail, summary=unpicked.summary)
     got = sprint_pr.pick(hub, a.branch, a.pr_base)
     if isinstance(got, sprint_pr.Unpicked):
         return result.stopped(TOOL, "precondition", got.detail, summary=got.summary)

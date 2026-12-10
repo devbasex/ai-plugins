@@ -18,6 +18,12 @@ class Unpicked(NamedTuple):
     detail: str
 
 
+def unauthenticated(repo: str, exc: Exception) -> Unpicked:
+    """`repo` の PR を探す GitHub の認証を取得できない理由。`exc` の説明が空なら要約を説明に使う。"""
+    summary = f"{repo} の PR を探す GitHub の認証を取得できない"
+    return Unpicked(summary, str(exc).strip() or summary)
+
+
 def pick(hub: github.GitHub, branch: str, pr_base: str) -> int | Unpicked:
     """`hub` のリポジトリで、head が `branch`・マージ先が `pr_base` の開いた PR（フォークを除く）の番号を返す。"""
     where = f"{hub.repo} の {branch} から {pr_base} への"
