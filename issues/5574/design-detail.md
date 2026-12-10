@@ -17,8 +17,10 @@
 | 要求元 | ハブへレーンの起動の要求を書くプロセス（`ndf relay spawn`・`restart` など） |
 | 起動の値のファイル | レーンを起動するときに、要求元が接続先（`REDMINE_URL`）をレーンへ渡す、本人だけが読める一時ファイル。レーンが 1 回だけ取り出して消す |
 | 中継のアカウントを継いだ起動 | ラッパーが選んだ Claude のアカウント（環境変数 `NDF_CLAUDE_ACCOUNT`）を受け継いで、子の `claude` を起動すること（コードでは `_inherited`） |
-| 従量アカウントの起動・キーの起動 | 利用上限の無い従量の接続（Bedrock か Anthropic API）での起動と、登録済みの API キーでの起動。どちらも `account_choice` が `--settings` の JSON に従量の設定を重ねる |
+| 従量アカウントの起動・キーの起動 | 利用上限の無い従量の接続（Bedrock か Anthropic API）での起動と、登録済みの Claude（Anthropic）の API キーでの起動。ここでの API キーは Claude の接続に使うもので、Redmine の API キーとは別である。どちらも `account_choice` が `--settings` の JSON に従量の設定を重ねる |
 | 相手役・修正担当 | cross-review などで、レビューや修正を任せるために NDF が非対話で起動する AI（Codex など） |
+| Factory | NDF を Web から使うサービス。人の操作なしに NDF の工程を進める実行（人のいない実行）を起動する。その実行ジョブは環境変数 `NDF_FACTORY_RUN` を持つ。キーの準備を任されることがある |
+| マーカー（`NDF_AI_CHILD`） | NDF が起動した AI のプロセスであることを示す環境変数。このマーカーのあるプロセスはキーを使わない（設計書の決定 4） |
 
 ## モジュールマップ
 
@@ -50,7 +52,7 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 | `plugins/ndf/src/ndf/values.py` | 変更 | 接続先の形を確かめ、そろえ、表示用の形にする | 標準ライブラリ | モジュール | `endpoint_problem`（新設）・`endpoint_key`（`core/tracker.py` から移す・変更）・`endpoint_shown`（新設） |
 | `plugins/ndf/src/ndf/core/tracker.py` | 変更 | 設定と `REDMINE_URL` を確かめ、参照を読む | `values` | モジュール | `_https`（変更）・`parse_ref`（変更）・`endpoint_key`（削除。`values` へ移す）・`_url_origin`（削除） |
 | `plugins/ndf/src/ndf/adapters/redmine_key.py` | 新設 | 本人だけが読めるファイルを開いた実体で確かめて読み書きする | `values` | モジュール | `home_dir`・`_open_home`・`open_private`・`has_acl`・`read_key`・`append_key_log`・`set_key`・`remove_key`・`key_status`・`checkout_ident`・`checkout_match`・`own_record`・`plan_store_key`・`plan_lock`・`read_plan_records`・`write_plan_record`・`drop_plan_record`・`plan_records`・`write_launch_values`・`peek_launch_values`・`bind_launch_name`・`take_launch_values`・`drop_launch_values`・`sweep_launch_values`・`hub_store_key`・`record_result`・`read_result` |
-| `plugins/ndf/src/ndf/adapters/redmine.py` | 変更 | キーを持つかを答え、REST API を呼ぶ | `redmine_key`・`values`・`http`・`run_log` | モジュール・`Client` | `held_key`（変更）・`key_refusal`（新設）・`key_endpoint`（新設）・`no_key_reason`（変更）・`keyed_start_hint`（削除）・`Client.__init__`（変更）・`Client._call`（変更） |
+| `plugins/ndf/src/ndf/adapters/redmine.py` | 変更 | キーを持つかを答え、REST API を呼ぶ | `redmine_key`・`values`・`http`・`run_log` | モジュール・`Client` | `take_key`（変更）・`held_key`（変更）・`key_refusal`（新設）・`key_endpoint`（新設）・`no_key_reason`（変更）・`keyed_start_hint`（削除）・`Client.__init__`（変更）・`Client._call`（変更） |
 | `plugins/ndf/src/ndf/adapters/agents.py` | 変更 | AI の起動の引数にマーカーの届け方を足す | `contracts.facts` | モジュール | `marker_args`（新設） |
 | `plugins/ndf/src/ndf/adapters/claude.py` | 変更 | Claude Code の `--settings` にマーカーを入れ、起動の直前に子へ渡す設定の値を確かめる | `agents` | モジュール | `marker_settings`・`marker_held`（新設）・`call_claude`・`_launch_once`（変更） |
 | `plugins/ndf/src/ndf/domains/tickets/context.py` | 変更 | 管理先を確かめて文脈を作る | `tracker`・`redmine_key` | モジュール | `context_of`（変更）・`user_config_dirs`（変更） |
@@ -62,7 +64,15 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 | `plugins/ndf/src/ndf/domains/relay/hub.py` | 変更 | 新しい種別の要求を照合して起動し、起動の値のファイルを片付ける | `redmine_key`・`registry` | モジュール | `handle`（変更）・`spawn`（変更）・`restart`（変更）・`spawn_env`（変更）・`_launch`（変更）・`_launch_matches`（新設）・`launch_base_kind`（新設）・`_carries_cap`（変更）・`submit`（変更）・`drain`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | 要求元で接続先を決め、`ndf relay run` で取り出す | `redmine_key`・`tracker`・`progress.plan` | モジュール | `_hub`（変更）・`_launch_endpoint`（新設）・`_run`（変更）・`_adopt_launch_values`（新設）・`_parser`（変更）・`OWN_OPTIONS`（変更） |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | 計画の接続先を決め、耐久ワークフローの入口で読み直し、計画の終わりで消す | `redmine_key`・`tracker`・`places` | モジュール | `_fix_plan_endpoint`（新設）・`_plan_endpoint`（新設）・`_drop_finished_endpoint`（新設）・`_dispatch`（変更）・`_cmd_run`（変更）・`_ensure_keeper`（変更） |
-| `plugins/ndf/src/ndf/progress/plan/keep.py` | 変更 | 接続先の記録が無くて止まった耐久ワークフローを起動し直さない | — | モジュール | `run` の結果の分類（変更） |
+| `plugins/ndf/src/ndf/progress/plan/keep.py` | 変更 | 接続先の記録が無くて止まった耐久ワークフローを起動し直さない | — | モジュール | `run` の結果の分類（変更）・`ensure`（変更） |
+| `plugins/ndf/src/ndf/progress/plan/endpoint.py` | 新設 | 計画の接続先の記録と計画の状態を同じロックの下で読み、記録が有効かを決める | `redmine_key` | モジュール | `plan_endpoint`（新設） |
+| `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | 計画の状態に `endpoint_token` を書く | — | モジュール | `set_endpoint_token`（新設） |
+| `plugins/ndf/src/ndf/progress/plan/run.py` | 変更 | `Where` に主 worktree のルートとチェックアウトの識別を持たせる | — | `Where` | 項目 `main_dir`・`checkout`（新設） |
+| `plugins/ndf/src/ndf/progress/command.py` | 変更 | 状態の保存先を求める途中で得たメインディレクトリを返す | — | モジュール | `prepare_checkout_store`（変更） |
+| `plugins/ndf/src/ndf/progress/lane/launch.py` | 変更 | 計画のレーンを起動する引数に計画 ID（`--plan-id`）を足す | — | モジュール | `ndf relay spawn --plan` の引数を組む所（変更） |
+| `plugins/ndf/src/ndf/domains/relay/account_choice.py` | 変更 | 従量の設定を重ねるときに、元の JSON の `env` を残してマーカーを書く | — | モジュール | `--settings` の JSON に従量の設定を重ねる所（変更） |
+| `plugins/ndf/src/ndf/domains/settings/delegate_run_cli.py` | 変更 | 委譲で Codex を起動する引数にマーカーの届け方を足す | `agents` | モジュール | Codex を起動する所（変更） |
+| `plugins/ndf/contracts/limits/redmine.plan-record-retention.json`・`redmine.plan-record-sweep.json`・`relay.launch-result-retention.json` | 新設 | 記録の保持期間と片付けの間隔の上限の設定 | — | 上限の設定 | `seconds` |
 | `plugins/ndf/contracts/domains/env.json` | 変更 | `REDMINE_URL` を tmux の引数に載せない | — | 表 `env` | `REDMINE_URL` の行の `tmux_arg: false` と説明 |
 | 表 `runtimes`（`plugins/ndf/contracts/domains/runtimes.json`） | 変更 | ランタイムごとのマーカーの届け方 | — | 表 `runtimes` | 列 `child_marker_args` |
 | `plugins/ndf/docs/contracts/env.md` | 変更 | 環境変数の表の文書を作り直す | — | — | — |
@@ -377,7 +387,7 @@ macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた
   - 事後条件: 1 プロセスで 2 回目以降は、ファイルを開かずに覚えた結果を返す
   - 副作用: キーのファイルを読む（最初の 1 回だけ）。`run_log.add_secret` に値を加える
 
-`take_key` は、`NDF_AI_CHILD` があっても今のとおり起動の直後に環境から取り出し、伏せる値に加える（設計書の「キーを持つかの判定」）。あわせて、その時点の `REDMINE_URL` が `endpoint_problem` を通れば、そろえた形をキーと組にして `_held` に覚える。通らないか無ければ、組にする接続先を `None` にする。
+`take_key`（`adapters/redmine.py` の既存の関数）は、`ndf` のプロセスの起動の直後に呼ばれ、環境変数 `REDMINE_API_KEY` のキーを環境から取り出す。これまでどおり、`NDF_AI_CHILD` があっても取り出し、伏せる値に加える（設計書の「キーを持つかの判定」）。この設計では、`take_key` に次の処理を足す。その時点の `REDMINE_URL` が `endpoint_problem` を通れば、そろえた形をキーと組にして `_held` に覚える。通らないか無ければ、組にする接続先を `None` にする。
 
 環境変数のキーも、起動の直後の接続先と組にする。設計のレビューの前の版の案では、環境変数のキーを利用者が送り先を決めて入れた値とみなし、接続先と組にしなかった。ところが、前景の `ndf lanes run` は `_cmd_run` で `REDMINE_URL` を計画の記録の値へ置き換える。`issues.redmine.url` を設定していないリポジトリでは、`client_of` の食い違いの確かめも働かない。そのままでは、別の Redmine 用のキーを入れたシェルから打つと、そのキーが計画の接続先へ送られる。そこで、環境変数のキーは次のときだけ使う。
 
@@ -459,6 +469,8 @@ macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた
 満たす決定: 決定 3・9、受け入れ条件 8・12
 
 分け方の理由: 決定 3 のとおり、`context_of` が自分で管理先を確かめる。決定 9 のとおり、利用者の設定とみなす場所を OS の利用者の情報から求める。
+
+この節で変える検査: `project_defines`（`_config_hits`）は、リポジトリとその上のディレクトリの `.claude`・`.codex` の設定が、Redmine への接続を変える環境変数を定めていないかを調べる。定めていれば、`client_of` がキーを送らずに止まる（受け入れ条件 8）。利用者自身の設定（ホームの `.claude`・`.codex` など）は、この検査から外す。外す候補を返すのが `user_config_dirs` で、リポジトリの中を指す候補は外さない。
 
 ### 関数の仕様
 
@@ -601,7 +613,7 @@ macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた
 
 後者と、下の `claude.py` は、設計書の「設計の結果」の触るファイルに足した。agy と kiro は、シェルのコマンドの環境を絞る設定があるかを確かめていない。そのため、本体の環境に入れるだけにし、両方の項目を空にする。設計書の「未確認のまま残ること」の Codex の行と同じく、実装のときに確かめる。
 
-Claude Code は、本体の環境に入れたマーカーを、設定の `env` が上書きしうる。Claude Code はリポジトリの `.claude/settings.json`・`.claude/settings.local.json` の `env` を、子の環境より後から重ねる（今の `account_effective.effective_env` も同じ順で重ねる）。リポジトリの設定が `NDF_AI_CHILD` を空にすれば、AI の打つ `ndf` は利用者のキーで Redmine へ接続する。そこで、Claude Code では、`call_claude` の先頭で起動の引数の `--settings` にマーカーを合成し、起動の直前に子へ渡す引数でそれを確かめる。`claude.py` と `account_choice.py` を変える（設計書の「設計の結果」の触るファイルに足す）。
+Claude Code は、本体の環境に入れたマーカーを、設定の `env` が上書きしうる。Claude Code はリポジトリの `.claude/settings.json`・`.claude/settings.local.json` の `env` を、子の環境より後から重ねる（今の `account_effective.effective_env` も同じ順で重ねる）。リポジトリの設定が `NDF_AI_CHILD` を空にすれば、AI の打つ `ndf` は利用者のキーで Redmine へ接続する。そこで、Claude Code では、`call_claude` の先頭で起動の引数の `--settings` にマーカーを合成し、起動の直前に子へ渡す引数でそれを確かめる。`claude.py` と `account_choice.py` を変える（どちらも設計書の「設計の結果」の触るファイルに足した）。
 
 1. 合成は `call_claude` の先頭で、中継のアカウントを継いだ起動か（`_inherited`）で分かれる前に 1 回だけ行う。中継のアカウントを継がない起動は `plan_claude.begin` を通らず、`base` の引数のまま `_prefaced` へ進むので、分かれた後に置くと、その起動にマーカーが入らない。今の NDF の中で `--settings` を付けるのは `plugin_args`（JSON の文字列）だけで、呼び出し元がファイルを渡す経路は無い。`marker_settings` は、`--settings` を次のように扱う
 
@@ -612,7 +624,10 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
    | 1 つで、値がファイルのパス | 合成できない理由を返す。ファイルの中身を新しいファイルへ写すことも、引数へ移すこともしない |
    | 2 つ以上、または JSON のオブジェクトでない | 合成できない理由を返す |
 
-2. 中継のアカウントを継いだ起動では、合成した引数が `plan_claude.begin`・`retry` へ渡る。従量アカウントの起動とキーの起動では、今の `account_choice` が `--settings` の JSON に従量の設定を重ねる。重ねた JSON をファイル（`Built.settings_file`）に書くのは、元の `--settings` がファイルのとき（`_key_write` の `from_file`）だけで、元が JSON の文字列なら、重ねた JSON を引数のまま子へ渡す。手順 1 で `--settings` のファイルを断るので、この設計の起動は常に JSON の文字列の経路を通り、一時ファイルは作られない。重ね方は、元の JSON の `env` を残したまま自分の値を足す形に決め、`NDF_AI_CHILD` は `"1"` で書く。こうすると、子が受け取る引数（`Built.argv`）の `--settings` の JSON にマーカーが入り、今の `reverify`（`verify`）がその引数をそのまま確かめ直す。この設計は、設定のファイルを新しく作らない
+2. 中継のアカウントを継いだ起動では、合成した引数が `plan_claude.begin`・`retry` へ渡る。従量アカウントの起動とキーの起動では、次のとおりにする
+   - これまで: `account_choice` が `--settings` の JSON に従量の設定を重ねる。重ねた JSON をファイル（`Built.settings_file`）に書くのは、元の `--settings` がファイルのとき（`_key_write` の `from_file`）だけで、元が JSON の文字列なら、重ねた JSON を引数のまま子へ渡す
+   - この設計で変える所: `account_choice.py` の重ね方を、元の JSON の `env` を残したまま従量の設定を足す形に決め、`NDF_AI_CHILD` を `"1"` で書く
+   - 結果: 手順 1 で `--settings` のファイルを断るので、この設計の起動は常に JSON の文字列の経路を通り、一時ファイルは作られない。子が受け取る引数（`Built.argv`）の `--settings` の JSON にマーカーが入り、今の `reverify`（`verify`）がその引数をそのまま確かめ直す。この設計は、設定のファイルを新しく作らない
 3. `claude.py` の `_launch_once` は、スロットを取って `recheck` を打った後、起動の直前に `marker_held(run.argv)` で、子へ渡す引数の `--settings` がちょうど 1 つで、その JSON（ファイルなら読んだ中身）の `env.NDF_AI_CHILD` が `"1"` かを確かめる。合成できなかったときと確かめに外れたときは、AI を起動せずに「NDF_AI_CHILD を設定で守れないので、NDF が起動する AI を起動できない」と出して止まる
 
 `--settings` の層はプロジェクトとローカルの設定より後に重なるので、リポジトリの設定では上書きできない。`plugin_args` は `Permission.FULL` の起動だけが呼ぶので、合成はそこには置かない。
