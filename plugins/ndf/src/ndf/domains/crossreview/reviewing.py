@@ -15,7 +15,7 @@ from typing import Any, NamedTuple, Optional, Protocol
 from ndf.adapters import git, run_log
 from ndf.contracts import limits, writing
 from ndf.core.converge import oscillation, participants
-from ndf.domains.crossreview import changes, criteria_decide, leftover_decide, prior_decide, round_scope, scope_decide, seats, store
+from ndf.domains.crossreview import changes, criteria_decide, leftover_decide, prior_decide, round_scope, scope_decide, seats, store, threads
 from ndf.domains.crossreview.fixer import Launcher
 from ndf.domains.crossreview.journal import FindingJournal
 from ndf.domains.records import mvv
@@ -60,6 +60,7 @@ class ReviewingRun(seats.SeatRun, Protocol):
     process: list[dict[str, str]]
     history: list[frozenset[str]]
     merge_bases: dict[str, str]
+    read_pr: Optional[threads.ReadPr]
 
     def input_path(self, round_no: int, suffix: str) -> Path: ...
 
@@ -387,10 +388,12 @@ def _full_diff(run: ReviewingRun, round_no: int, prep: Prepared) -> Path:
 
 def merged_diff(run: ReviewingRun, base: str, head: str) -> changes.MergedDiff:
     """`base` から `head` までの、マージ先のマージで入った変更を差し引いた差分（#4850 の決定 8）。マージ先は `--base` がコミットなら
-    PR のマージ先の先頭（`target_commit`）。マージ先が比較元と同じなら、求め済みの merge-base を使う（PR 3944 の r3-5）。"""
+    PR のマージ先の先頭（`target_commit`）。マージ先が比較元と同じなら、求め済みの merge-base を使う（PR 3944 の r3-5）。
+    読んだ PR が開いていることは、fast-forward で取り込んだ直後を差し引くために渡す（#4721 の決定 2）。"""
     target = run.cfg.target_commit or run.cfg.base_commit
     known = run.merge_bases.get(head) if target == run.cfg.base_commit else None
-    return changes.merged_since(run.g, base, head, target, known)
+    opened = run.read_pr is not None and run.read_pr.opened
+    return changes.merged_since(run.g, base, head, target, known, opened)
 
 
 def write_diff(run: ReviewingRun, round_no: int, suffix: str, base: str, head: str) -> Path:

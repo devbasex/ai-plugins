@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from ndf.adapters import git, git_merge
-from ndf.domains.crossreview import changes, leftover_decide, reviewed_pr, threads
+from ndf.domains.crossreview import changes, leftover_decide, reviewed_pr, reviewing, threads
 
 from ._repos import BRANCH, Repos, commit, sh
 from .test_crossreview_run import PR, Fake, Recording, _push_to_pr, _run, _state
@@ -350,3 +351,24 @@ def test_issue_4850_17_a_git_without_merge_tree_stops(repos: Repos) -> None:
     g = git.Git.offline(repos.other)
     with pytest.raises(git.GitError, match="2.38"):
         git_merge.merged_tree(g, "HEAD", "nosuch")
+
+
+def test_a_fast_forward_of_the_target_is_left_out_only_while_the_pr_is_open(repos: Repos) -> None:
+    """起点の後にコミットを足さずマージ先を fast-forward で取り込んだ直後は、PR が開いていれば差分が空になる。開いていると
+    確かめていなければ、マージ先へ入った後の読み直しと見分けられないので `<起点>..<HEAD>` のまま（#4721 の決定 2）。"""
+    g = git.Git.offline(repos.other)
+    start = sh(repos.other, "rev-parse", "HEAD").strip()
+    head = commit(repos.other, "mine.txt", "main の変更\n", "main")
+    assert "mine.txt" in changes.merged_since(g, start, head, head).text
+    opened = changes.merged_since(g, start, head, head, opened=True)
+    assert opened.text == "" and opened.tree is not None
+
+
+@pytest.mark.parametrize(("read", "expect"), [(True, True), (False, False), (None, False)])
+def test_the_round_diff_tells_whether_the_pr_read_is_open(monkeypatch: pytest.MonkeyPatch, read: object, expect: bool) -> None:
+    seen: list[bool] = []
+    monkeypatch.setattr(changes, "merged_since", lambda _g, _base, _head, _target, _known, opened: seen.append(opened))
+    pr = None if read is None else threads.ReadPr("o/r#9", "feat/x", "h0", "o/r", bool(read))
+    run = SimpleNamespace(g=None, cfg=SimpleNamespace(target_commit=None, base_commit="b"), merge_bases={}, read_pr=pr)
+    reviewing.merged_diff(run, "s", "h")
+    assert seen == [expect]

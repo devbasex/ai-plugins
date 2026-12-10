@@ -441,6 +441,17 @@ def test_the_port_reports_the_pull_request_read_with_the_threads() -> None:
     assert port.read_pr() == threads.ReadPr("o/r#9", "feat/x", "h0", "fork/r")
 
 
+@pytest.mark.parametrize(("state", "opened"), [("OPEN", True), ("MERGED", False), ("CLOSED", False), (None, False)])
+def test_the_port_reports_whether_the_pull_request_read_with_the_threads_is_open(state: object, opened: bool) -> None:
+    page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
+    pull = {"baseRefName": "main", "headRefName": "feat/x", "headRefOid": "h0", "reviewThreads": page}
+    if state is not None:
+        pull["state"] = state
+    port = threads.GitHubPort(SimpleNamespace(repo="o/r", repository=lambda query, variables: {"pullRequest": pull}), None, 9, RuntimeError)
+    port.open_threads()
+    assert port.read_pr().opened is opened
+
+
 def test_the_pull_request_stays_identified_when_a_later_thread_page_fails() -> None:
     """一覧の続きを読めなくても、最初の応答で分かった PR は返し、一覧の失敗は注意にする。"""
     page = {"pageInfo": {"hasNextPage": True, "endCursor": "c1"}, "nodes": []}
