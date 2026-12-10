@@ -26,9 +26,10 @@ CI_KEY = "ci"
 CI_UNREAD = "CI の結果を読めない（待たずに進み、次のラウンドで読み直す）: {error}"
 # (b) の停止でラウンドテストの設定を読めないときの注意（#5108）
 STOPPED_UNREAD = "止まる時点のラウンドテストの設定を読めないので、開き直したときに回し直す: {reason}"
-# PR が `test.suites` を変えているときの注意。設定を読んだ事実だけを伝え、実行したかは言わない（実行の有無と件数はテストの記録が
-# 伝える。フォーク・関連するテストの無い PR・テストの前の停止では 1 件も実行しない。Value 13）
-SUITES_DIFFER = f"PR が `{round_tests.PROJECT_FILE}` の `test.suites` を変えているが、ラウンドテストはマージ先の設定を使う（PR の設定はマージの後から使う）"
+# PR の HEAD とマージ先で `test.suites` の値が違うときの注意。確かめた事実（値の差と、ラウンドテストが使う設定）だけを伝える。
+# どちらの側が変えたかは値の比較では分からない（マージ先だけで変えても出る）ので書かない。実行したかも言わない（実行の有無と
+# 件数はテストの記録が伝える。Value 13）
+SUITES_DIFFER = f"PR の HEAD とマージ先で `{round_tests.PROJECT_FILE}` の `test.suites` が違う。ラウンドテストはマージ先の設定を使う"
 
 
 def read_ci(run: Any, round_no: int, head: str) -> Optional[dict[str, Any]]:
@@ -153,7 +154,7 @@ def resume_tests(run: Any, launch: Launcher, record: dict[str, Any]) -> Optional
 
 
 def test_settings(run: Any) -> str:
-    """ラウンドテストの設定をマージ先のコミットから 1 回だけ読み、設定のハッシュを返す。PR が `test.suites` を変えていれば、読んだ
+    """ラウンドテストの設定をマージ先のコミットから 1 回だけ読み、設定のハッシュを返す。PR の HEAD とマージ先で `test.suites` が違えば、読んだ
     ときに 1 回だけ注意（`SUITES_DIFFER`）に載せる。"""
     if run.test_digest is None:
         approved = round_tests.approved_tests(run.g, run.cfg.base_commit)
