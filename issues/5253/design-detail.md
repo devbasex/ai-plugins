@@ -44,6 +44,7 @@ plugins/ndf/src/ndf/
 | `plugins/ndf/src/ndf/domains/relay/accounts.py` | 変更 | 指定の錠を公開し、`use`・`clear` がその錠の中で書く。指定の登録簿を読む | 変更なし | モジュール `accounts` | `pin_lock`・`pin_entry`・`held_entries`（新設）、`use`・`clear`・`pinned`・`held`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/account_metered.py` | 変更 | API キーの結び付きを付け替え、`add_api_key` で途中の記録を有料の確認の前に見て、確定でキーの名前・結び付き先・途中の記録を見直す | `rename_records` を足す | モジュール `account_metered` | `retarget_keys`（新設）、`add_api_key`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/account_login.py` | 変更 | `add` で改名の途中の名前を拒み、改名の Keychain のコピー・削除と `remove` の識別子の引き方を持つ | `rename_records` を足す | モジュール `account_login` | `read_item_marked`・`put_item_copy`・`drop_item_marked`（新設）、`_admit`・`_own_mark`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/account_files.py` | 変更 | 保留の書き戻しの結果に、消すはずの保留を消せなかったことを載せる | 変更なし | モジュール `account_files`、`Applied` | `Applied`（`left` を足す）・`_apply`（`unlink` の失敗で `left=True`） |
 | `plugins/ndf/src/ndf/adapters/keychain.py` | 変更 | 主キーの項目の識別子と値を 1 回の起動で読む | 変更なし | モジュール `keychain`、`Marked` | `read_marked`・`_run_both`・`_mark_of`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/cli_account.py` | 変更 | `rename` の引数を受けて結果 JSON にし、`remove` で改名の途中の名前を拒む | `account_rename`・`rename_records` を足す | モジュール `cli_account` | `_acc_rename`（新設）、`_acc_remove`・`_account_registry`・`parser`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | モジュールの説明（docstring）のサブコマンドの一覧に `rename` を足す | 変更なし | モジュール `cli` | 関数の変更なし |
@@ -268,7 +269,7 @@ plugins/ndf/src/ndf/
 | `_judge` | 使用中 | 旧い名前で子が動いている | `account_registry.any_live_lease`（使用の届けを消さない） | `RenameError("refused")` | `refused`。「子を終えてから同じ `rename` を実行し直す」 | 何も書いていない。再実行のときは、前回の改名の記録をそのまま残す |
 | `_judge` | 削除の途中 | `.removing/<旧>/` が残る | `account_registry.removing` | `RenameError("refused")` | `refused`。`remove <旧>` を先に終える案内 | 何も書いていない |
 | `_begin` | 新しい名前が API キーの名前と重なる | 確かめの後に `add-api-key` が結び付けた | API キーの登録簿の排他の中の `account_registry.key_names` | `RenameError("refused")` | `refused` | 記録を書く前に止まる |
-| `rename`（手順 7） | 保留を当てられない | 保留か資格情報を確かめられない・認証ファイルへ書けない・保留が旧版で当ててよいか分からない | `account_dir.settle_pending` の返り値によらず、呼んだ後も `.ndf-oauth-pending.json` が残る | `RenameError("refused")` | `refused`。案内は、保留が残った理由で分ける（下の「保留が残ったときの案内」の表） | `FRESH` は記録を書いていない。`RESUME` は記録を残し、再実行で同じ確かめからやり直す |
+| `rename`（手順 7） | 保留を当てられない | 保留か資格情報を確かめられない・認証ファイルへ書けない・保留が旧版で当ててよいか分からない | `account_dir.settle_pending` の返り値によらず、呼んだ後も `.ndf-oauth-pending.json` が残る | `RenameError("refused")` | `refused`。案内は、保留が残った理由で分ける（下の「保留が残ったときの案内」の表）。結果・ログ・例外には理由の符号と保留のファイルのパスだけを載せる | `FRESH` は記録を書いていない。`RESUME` は、`kept` と片付けの失敗のときだけ記録を残し、ほかの理由では取り下げてから止まる |
 | `_copy` | Keychain の読み書きの失敗 | ロック・時間切れ・拒否 | `keychain.Marked.kind`・`Result.kind` | `RenameError("unknown")` | `unknown`。同じ `rename` の再実行の案内 | 記録を残す。再実行がコピー処理から進む |
 | `_move` | rename が失敗する | 移し先ができた・権限 | `OSError` | 送出する | `unknown`。再実行の案内 | `moving` は真、`moved` に `config_dir` は無いまま。旧い名前が一致して残るので、再実行で `_judge` が `RESUME` と判定する |
 | `_move` | rename の後、`moved` へ `config_dir` を書けない | 権限・容量 | `OSError` | 送出する | 同上 | `moving` は真。`rename_records.moved_dir` が新しい名前の指紋の一致から移動済みと判定するので、再実行は `AFTER_MOVE` へ進み、起動の側も読み替える。その後に旧い中継で新しい名前を外されても、`moving` が真なので `GONE_AFTER` になり、旧い側の残りも片付く |
@@ -284,31 +285,32 @@ plugins/ndf/src/ndf/
 
 #### 保留が残ったときの案内
 
-手順 7 で保留が残ったときは、利用者が次の操作を選べるよう、`settle_pending` の返り値と保留のファイルのパスを案内に表示し、返り値ごとに次の操作を示す。改名を拒むかどうかは、返り値ではなく、呼んだ後に保留のファイルが残っているかで決める。返り値が `none` でも、旧版の保留（当ててよいか分からない保留）はファイルが残るためである。
+手順 7 で保留が残ったときは、残った理由の符号と保留のファイルのパスを示し、理由ごとに既存の仕組みで進める操作を案内する。改名を拒むかどうかは、返り値ではなく、呼んだ後に保留のファイルが残っているかで決める。返り値が `written` や `none` でも、ファイルが残ることがあるためである。
 
-案内には `ndf relay account list` の実行も Claude Code の起動も載せない。一覧の取得は改名と同じ `settle_pending` を呼ぶだけで、改名を実行し直すのと結果が変わらない。通常の `claude` の起動は、ラッパーが選んだアカウントで起動するので、旧い名前のアカウントの保留を当てるとは限らない。手順 7 は書き込みのゲートを渡さないので、ゲートの結果（`held_pending`）は返らない。
+**理由の符号の取り出し方。** 結果・ログ・例外に載せるのは、次の手順で取り出した文字列の符号と、保留のファイルのパスだけである。`settle_pending` の返り値をそのまま載せない。`Settled.applied` の `auth` と `pending` は資格情報と保留のトークンを含み、`Settled.local` も表示に要らないためである。
 
-`ndf relay account add <旧>` でのログインし直しも案内しない。理由は次の 2 つである。
+- `settle_pending` が文字列を返したときは、その文字列（`kept`・`stuck`・`not_account_local`）を符号にする。手順 7 は書き込みのゲートを渡さないので、`held_pending` は返らない
+- `Settled` を返したときは、`applied.result`（`written`・`none`・`untrusted`・`unwritable`）と、次に足す `applied.left` だけを読む
 
-- 既存の `account_relogin.relogin_admission` が登録し直しを許すのは、保留が `stuck` のときか、ログインが切れているときだけである。`untrusted`・`unwritable` で今のログインが有効なら `LIVE` で拒む
-- `RESUME`（改名の記録が残っている再実行）では、`account_login._admit` が改名の途中の名前への `add` を拒む
+**片付けの失敗を見分けるために、`account_files.Applied` に `left: bool = False` を足す。** 既存の `account_files._apply` は、当て終えた保留（`written`）と不要と判定した保留（`none`）を消すとき、`unlink` の失敗を握りつぶす。そのため、これまでの返り値では、消せずに残った保留と、旧版で当ててよいか分からないために残した保留（`_pending_action` の `hold`。消さない）を区別できなかった。この設計では、`_apply` が `unlink` の `OSError` を受けたときに `left=True` を返す。`hold` は `unlink` の前に返るので、`left` は偽のままである。`account_files.py` は今 993 行で、検査の規則 `lines` の上限（1,000 行）に収まるよう、足すのは 4 行以内にする。
 
-そのため、待っても解消しない保留には、`add` の代わりに、下の「保留の退避」の手順を案内する。この手順は `FRESH` でも `RESUME` でも同じに使える。`RESUME` では記録が残っているので、退避した後の再実行は、記録の続きから進む。
+**記録が残る再実行（`RESUME`）では、待てば解消する場合だけ記録を残す。** `kept` と片付けの失敗のときは記録を残す。ほかの理由のときは、`_withdraw(after_move=False)` で取り下げてから `refused` にする。取り下げは、コピー元の確かめで止まったときと同じ扱いである（「コピー元の確かめ」の表）。取り下げるのは、案内する `ndf relay account add <旧>` を、記録が残る間は `account_login._admit` が改名の途中の名前として拒むためである。取り下げた後は、記録の無い最初の改名（`FRESH`）と同じ案内を出す。
 
-| 返り値（`settle_pending` と `apply_pending_read` の結果） | 既存のコードで返る場合 | 案内の文（「<理由>」には返り値、「<パス>」には保留のファイルのパスを入れる） |
+案内には `ndf relay account list` の実行も Claude Code の起動も載せない。一覧の取得は改名と同じ `settle_pending` を呼ぶだけで、改名を実行し直すのと結果が変わらない。通常の `claude` の起動は、ラッパーが選んだアカウントで起動するので、旧い名前のアカウントの保留を当てるとは限らない。利用者に保留のファイルを手で移させる手順も案内しない。資格情報を含むファイルを NDF の外で扱わせることになるためである。
+
+| 理由の符号 | 既存のコードで返る場合 | 案内の文（「<パス>」には保留のファイルのパスを入れる） |
 | --- | --- | --- |
 | `kept` | 排他を取れない、保留を一時的に読めない、macOS で Keychain がロックされている・応答しない、確かめた後に認証ファイルが置き換わった、排他のファイルを作れない、認証ファイルへの書き込みに失敗した（権限・容量）。返り値ではこれらを区別できない | 「ログイン情報の更新を、今は認証ファイルへ反映できませんでした（理由: kept。保留のファイル: <パス>）。原因は、ほかの処理が更新している途中か、書き込みの失敗です。しばらく待ってから、同じ引数で `ndf relay account rename <旧> <新>` を実行し直してください。同じ結果が続くときは、macOS なら Keychain のロックが解除されているか、設定ディレクトリに空き容量と書き込みの権限があるかを確かめてから、実行し直してください」 |
-| `untrusted`（macOS だけ） | 設定ディレクトリか保留のファイルの所有者が本人でない・グループと他人に権限がある・読む権限が無い、保留の中身を文字列に変換できない、保留の中身が NDF の書いたものと確かめられない（`seal` が合わない） | 「ログイン情報の更新を確かめられないため、反映していません（理由: untrusted。保留のファイル: <パス>）。設定ディレクトリと保留のファイルの所有者が本人でないか、グループと他人に権限があれば、本人だけが読み書きできるように直してから、同じ引数で `ndf relay account rename <旧> <新>` を実行し直してください。所有者と権限が正しいのに同じ結果になるときは、保留の中身を確かめられません。下の手順で保留を退避してから、実行し直してください」と、保留の退避の手順 |
-| `not_account_local` | 設定ディレクトリかその中のファイル（認証ファイル・保留など）が、symlink・ハードリンクで、共有の設定や別のアカウントと実体を共有している。Linux で、確かめた時点にあった認証ファイルを開けない | 「旧い名前のアカウントの設定ディレクトリが、このアカウントだけの実体と確かめられません（理由: not_account_local）。何も変えていません。`ndf relay account list` で旧い名前の状態を確かめ、設定ディレクトリと中のファイルを、ほかと共有しないこのアカウントだけの実体に戻してから、同じ引数で `ndf relay account rename <旧> <新>` を実行し直してください」。既存の `add` の案内（`account_login._not_local_text`）と同じ扱いで、保留の退避は案内しない |
-| `stuck` | 保留が壊れている・形が違う（Linux で文字列に変換できない場合を含む）、資格情報のトークンの組を読めない、Linux で確かめた実体のまま認証ファイルを開けない、macOS で Keychain の項目が無い・壊れている。待っても変わらない | 「ログイン情報の更新か、今のログイン情報を確かめられないため、反映できません（理由: stuck。保留のファイル: <パス>）。実行し直しても同じ結果になります。下の手順で保留を退避してから、実行し直してください。改名の後、`ndf relay account list` で新しい名前に再登録が必要と出たときは、`ndf relay account add <新>` でログインし直してください」と、保留の退避の手順 |
-| `unwritable`（macOS だけ） | 保留を当てると、Keychain へ書き込む 1 行が `security` の上限を超える。行の長さは `mcpOAuth` などほかの欄でも変わり、確かめるたびに測り直す | 「今の内容では、ログイン情報の更新が Keychain に書き込める長さを超えるため、反映できません（理由: unwritable。保留のファイル: <パス>）。ログイン情報のほかの欄が変わらない間は、同じ操作を実行しても反映できません。下の手順で保留を退避してから、実行し直してください。退避すると、保留にだけある新しいトークンは使われなくなります。改名の後、`ndf relay account list` で新しい名前に再登録が必要と出たときは、`ndf relay account add <新>` でログインし直してください」と、保留の退避の手順 |
-| `none`（保留のファイルが残る） | 旧版の保留で、当ててよいかを判断できない（`account_files._pending_action` の `hold`。当てずに消さずに残す） | 「以前の版の NDF が残したログイン情報の更新があり、当ててよいかを判断できないため、反映していません（保留のファイル: <パス>）。実行し直しても同じ結果になります。下の手順で保留を退避してから、実行し直してください」と、保留の退避の手順 |
+| `written` か `none` で、`left` が真 | 保留を当て終えたか、不要と判定したが、保留のファイルを消せなかった | 「ログイン情報の更新は処理しましたが、保留のファイルを消せませんでした（保留のファイル: <パス>）。設定ディレクトリに書き込みの権限があるかを確かめてから、同じ引数で `ndf relay account rename <旧> <新>` を実行し直してください。実行し直すと、この保留は不要と判定され、消されます」 |
+| `untrusted`（macOS だけ） | 設定ディレクトリか保留のファイルの所有者が本人でない・グループと他人に権限がある・アクセス制御リストで読み取りが拒否されている、保留の中身を文字列に変換できない、保留の中身が NDF の書いたものと確かめられない（`seal` が合わない） | 「ログイン情報の更新を確かめられないため、反映していません（理由: untrusted。保留のファイル: <パス>）。設定ディレクトリと保留のファイルの所有者とアクセス権を確認してください。本人が設定ディレクトリの中を参照でき、保留のファイルを本人だけが読める状態に直してから、同じ引数で `ndf relay account rename <旧> <新>` を実行し直してください。アクセス制御リストで読み取りが拒否されていないかも確認してください。直しても同じ結果になるときは、保留の中身を確かめられません。この場合の扱いは、下の `unwritable` と同じです」と、`unwritable` の行の案内 |
+| `not_account_local` | 設定ディレクトリかその中のファイル（認証ファイル・設定ファイル・保留など）が、シンボリックリンクかハードリンクで、共有の設定や別のアカウントと実体を共有している（`account_dir.check_local`）。認証ファイルを読めない場合は、ここではなく `stuck` か `kept` になる（`account_files._unread_verdict`） | 「旧い名前のアカウントの設定ディレクトリ（<設定ディレクトリのパス>）が、このアカウントだけの実体と確かめられません（理由: not_account_local。保留のファイル: <パス>）。改名はしていません。設定ディレクトリと中のファイルがシンボリックリンクやハードリンクでほかと共有されていないかを確かめ、このアカウントだけの実体に戻してから、同じ引数で `ndf relay account rename <旧> <新>` を実行し直してください」 |
+| `stuck` | 保留が壊れている・形が違う（Linux で文字列に変換できない場合を含む）、資格情報のトークンの組を読めない、Linux で確かめた実体のまま認証ファイルを開けない、macOS で Keychain の項目が無い・壊れている。待っても変わらない | 「ログイン情報の更新か、今のログイン情報を確かめられないため、改名できません（理由: stuck。保留のファイル: <パス>）。`ndf relay account add <旧>` で旧い名前のアカウントにログインし直してから、同じ引数で `ndf relay account rename <旧> <新>` を実行してください」 |
+| `unwritable`（macOS だけ） | 保留を当てると、Keychain へ書き込む 1 行が `security` の上限を超える。行の長さは `mcpOAuth` などほかの欄でも変わり、確かめるたびに測り直す | 「今の内容では、ログイン情報の更新が Keychain に書き込める長さを超えるため、反映できません（理由: unwritable。保留のファイル: <パス>）。ログイン情報のほかの欄が変わらない間は、同じ操作を実行しても反映できません。保存されたログイン情報が変わると（Claude Code が旧い名前のアカウントでトークンを更新したときなど）、この保留は不要と判定されて消え、改名できるようになります。`ndf relay account list` で旧い名前のアカウントに再登録が必要と出たときは、`ndf relay account add <旧>` でログインし直してから、同じ引数で `ndf relay account rename <旧> <新>` を実行してください」 |
+| `none` で、`left` が偽 | 旧版の保留で、当ててよいかを判断できない（`_pending_action` の `hold`。当てずに消さずに残す） | 「以前の版の NDF が残したログイン情報の更新があり、当ててよいかを判断できないため、反映していません（保留のファイル: <パス>）」と、`unwritable` の行の案内の 3 文目以降 |
 
-**保留の退避**は、保留のファイルを消さずに、アカウントの設定ディレクトリの `backups/` へ移す手順である。退避した保留は NDF が使わなくなるが、中身は残るので、後から確かめられる。既存の `add` の登録し直しも、残った保留を同じ `backups/` へ移す（`plugins/ndf/skills/development-workflow/references/relay-accounts.md` の「保留ファイルを確かめられない間は」の段落）。案内の文には、次の 3 つの手順を、実際のパスを入れて載せる。
+`stuck` の案内の `add <旧>` は、既存の判定（`account_relogin.relogin_admission`）が通す。この判定は、保留が `stuck` のときと、ログインが切れているときに登録し直しを許す。macOS で Keychain の項目が無いときも `stuck` になるので、ログインし直すと項目が作り直され、手順 8 のコピー元の確かめも通る。登録し直しは、残った保留を消さずにアカウントの `backups/` へ移す（既存の動き。`plugins/ndf/skills/development-workflow/references/relay-accounts.md` の「保留ファイルを確かめられない間は」の段落）。更新の排他が残っているときは、この判定が `BUSY` か `LEFTOVER` で拒み、既存の `add` の案内を出す。
 
-1. 旧い名前のアカウントで動いている Claude Code と、NDF の処理（レーン・ラッパー・`ndf relay account list` などの使用率の取得）をすべて止める。動いている処理が、退避の途中に新しい保留を書くのを防ぐためである
-2. `mkdir -m 700 -p <設定ディレクトリ>/backups` を実行し、`mv <保留のファイル> <設定ディレクトリ>/backups/ndf-oauth-pending-<日時>.json` で移す。名前に日時を付けるのは、前に退避したファイルを上書きしないためである
-3. 同じ引数で `ndf relay account rename <旧> <新>` を実行し直す
+`unwritable`・旧版の保留・直しても残る `untrusted` は、今のログインが有効な間は `add <旧>` でもログインし直せない（判定が `LIVE` で拒む）。保留が不要と判定されるのは、保存されたログイン情報のトークンの組が、保留を書いたときの組から変わったときである（`_pending_action` の 1 番目の条件）。ただし、macOS で中身を文字列に変換できない `untrusted` の保留は、組を比べる前に止まるので、ログイン情報が変わっても消えない。この場合は、ログインが切れた後の `add <旧>` だけが進む道になる。
 
 `_move` で、`os.rename` の前に記録の `moving` を真にして書く。rename と記録の書き込みは 1 回の操作にできないので、どちらの順でも間で止まりうる。先に印を書いておけば、rename の後に止まっても、再実行と起動の側は `moved_dir` で同じく移動済みと判定できる。
 
@@ -324,7 +326,7 @@ plugins/ndf/src/ndf/
 4. `rename_records.check_dirs`
 5. `rename_records.active` と `involving`
 6. `_judge`（コピー元の Keychain 項目を読まずに、ディレクトリ・記録・新しい名前の項目の識別子で `Step` の種類を決める）
-7. `FRESH`・`RESUME` で、旧い名前の設定ディレクトリに保留（`.ndf-oauth-pending.json`）があれば、`account_dir.settle_pending(store, <旧い名前のディレクトリ>, <旧い名前での世代>, <共有の設定ファイル>, <資格情報の保存先の対象>)` を 1 回呼ぶ（設計書の決定 3）。呼んだ後も保留が残れば `RenameError("refused")` で止まる。`FRESH` では記録を書かない
+7. `FRESH`・`RESUME` で、旧い名前の設定ディレクトリに保留（`.ndf-oauth-pending.json`）があれば、`account_dir.settle_pending(store, <旧い名前のディレクトリ>, <旧い名前での世代>, <共有の設定ファイル>, <資格情報の保存先の対象>)` を 1 回呼ぶ（設計書の決定 3）。呼んだ後も保留が残れば `RenameError("refused")` で止まる。`FRESH` では記録を書かない。`RESUME` では、`kept` と片付けの失敗のときだけ記録を残し、ほかの理由では `_withdraw(after_move=False)` で取り下げてから止まる（「保留が残ったときの案内」）
 8. `FRESH`・`RESUME` で、`_source` がコピー元の Keychain 項目の識別子と値を読む（macOS だけ）。保留を当てた後に読むので、保留から旧い項目へ当てた最新のトークンが `Step.source` に入る。`FRESH` でも `RESUME` でも期待する識別子と照合し、確かめられなければ `FRESH` は記録を書かずに `refused`、`RESUME` は `WITHDRAW` に替える（「コピー元の確かめ」の表）
 9. `Step` ごとの処理
 10. 完了にした後、前の改名の完了の記録 `done(store, old)` があり、その指紋が今回の記録と同じなら、`drop(place="done")` で消す（`_locks` の中。`old_mark` は `_begin` が引き継ぎ済み）
