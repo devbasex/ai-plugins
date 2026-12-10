@@ -34,7 +34,7 @@ plugins/ndf/src/ndf/
 - **改名の記録の置き場と読み取りは、`account_registry.py` ではなく新設の `rename_records.py` に置く。** `account_registry.py` は 1,000 行あり、NDF の検査の規則 `lines`（1,000 行を超えるファイルを落とす）の上限ちょうどである。1 行でも足すと落ちる。もう 1 つの理由は依存の向きである。改名の記録は、`add`（`account_login`）・`add-api-key`（`account_metered`）・`remove`（`cli_account`）・起動の側が読む。これらと `account_rename` の両方から import できる末端のモジュールに置けば、`account_rename` を読む向きの依存が生まれない
 - **使用率・指定・外したアカウントの記録の移し方は、`accounts.py` ではなく新設の `rename_links.py` に置く。** `accounts.py` は 966 行で、移し方と読み替え（約 80 行の見込み）を足すと 1,000 行を超える。`rename_links.py` が使うのは、`accounts.py` の公開の関数と新設の `pin_lock` だけである。公開の関数は `fetch_path`・`held_path`・`pin_path`・`held`・`pinned` で、記録の形は `accounts.py` が持ち続ける。決定 6 の「名前の持ち方が変わったときに直す場所が 1 つ」は、記録の形を `accounts.py` に残すことで保つ
 - **`remove` の拒否は `account_registry.remove_account` ではなく `cli_account._acc_remove` に置き、取得の排他の中で確かめる。** 行数の上限のためである。取得の排他の中で確かめても、締め出す範囲は登録の排他の中と変わらない。改名は、記録を書く・消す間、旧い名前と新しい名前の両方の取得の排他を持ち続ける（決定 1）。`_acc_remove` も、外す名前の取得の排他を持ってから `remove_account` を呼ぶ。そのため、改名と `remove` は同じ名前の取得の排他で順に並ぶ
-- **起動の読み替えは、設計書の `chosen` と `held` に加えて、起動先の選択が実際に指定と外した記録を読む箇所に置く。** コードを読むと、ラッパーが起動先を並べるときに読むのは `accounts.pinned` であり、`accounts.chosen` ではなかった。読む箇所は `wrapper._explicit` と `wrapper_launch` の取得の判断である。外したアカウントも、`launch_inputs.Reader._held_until` と `account_choice.usable` が `accounts.held` を読む。そこで、これらの読み手を `rename_links` の読み替えの関数へ替える。`accounts.chosen`・`accounts.held` 自身は `rename_records` を読まない（`accounts` から新しいモジュールを import しないため）
+- **起動の読み替えは、`accounts.chosen`・`accounts.held` の中には置かない。指定と外した記録を読む箇所が、`rename_links` の読み替えの関数を呼ぶ。** コードを読むと、ラッパーが起動先を並べるときに読むのは `accounts.pinned` であり、`accounts.chosen` ではなかった。読む箇所は `wrapper._explicit` と `wrapper_launch` の取得の判断である。外したアカウントも、`launch_inputs.Reader._held_until` と `account_choice.usable` が `accounts.held` を読む。そこで、これらの読み手を `rename_links` の読み替えの関数へ替える。`accounts.chosen`・`accounts.held` 自身は `rename_records` を読まない（`accounts` から新しいモジュールを import しないため）
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -107,7 +107,7 @@ plugins/ndf/src/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `check_dirs` | 置き場がシンボリックリンクかディレクトリでない | 利用者か別の処理が置いた | `os.lstat` の種類 | `RenameRecordError` を送出する | 手順が `refused` で止める | 何も書いていない。置き場を直してから打ち直せる |
-| `active`・`done` | 記録が読めない・JSON の object でない・値の形が違う | 壊れたファイル | 読み取りと形の検査 | `RenameRecordError` を送出する | 改名・`add`・`add-api-key`・`remove` は `refused`。起動の読み替えは読み替えずに続ける（「起動の読み替え」） | 壊れた記録の場所を案内に載せる。利用者が消せば打ち直せる |
+| `active`・`done` | 記録が読めない・JSON の object でない・値の形が違う | 壊れたファイル | 読み取りと形の検査 | `RenameRecordError` を送出する | 改名・`add`・`add-api-key`・`remove` は `refused`。起動の側は、記録を無いものとして扱い、名前を読み替えずに起動を続ける（「起動の側の読み替え」） | 壊れた記録の場所を案内に載せる。利用者が消せば打ち直せる |
 | `active`・`done` | 記録がシンボリックリンクか通常のファイルでない | 同上 | `os.open` の `O_NOFOLLOW` と `fstat` | `RenameRecordError` を送出する | 同上 | 同上 |
 | `write_active`・`finish`・`drop` | 書けない・移せない | 権限・容量 | `OSError` | 呼び出し元へ送出する | 手順が `unknown` と打ち直しの案内で止める | 記録が残っていれば、打ち直しが続きから進む |
 
@@ -183,7 +183,7 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `rename` | 名前の形が違う | 入力の誤り | `account_registry.check_name`（同じ名前の判定より前） | `AccountError` を送出する | `invalid`、終了コード 1 | 何も書いていない |
 | `_locks` | 排他を待ちきれない | ほかの登録・削除・使用率の取得 | `fetch_lock` の偽・`AccountLockTimeout` | 送出する | `store_in_use` | 何も書いていない。打ち直せる |
-| `_judge` | 使用中 | 旧い名前で子が動いている | `account_registry.any_live_lease`（使用の届けを消さない） | `RenameError("refused")` | `refused`。「子を終えてから同じ `rename` を打ち直す」 | 何も書いていない（再実行では記録だけが残る） |
+| `_judge` | 使用中 | 旧い名前で子が動いている | `account_registry.any_live_lease`（使用の届けを消さない） | `RenameError("refused")` | `refused`。「子を終えてから同じ `rename` を打ち直す」 | 何も書いていない。再実行のときは、前回の改名の記録をそのまま残す |
 | `_judge` | 削除の途中 | `.removing/<旧>/` が残る | `account_registry.removing` | `RenameError("refused")` | `refused`。`remove <旧>` を先に終える案内 | 何も書いていない |
 | `_begin` | 新しい名前が API キーの名前と重なる | 確かめの後に `add-api-key` が結び付けた | API キーの登録簿の排他の中の `account_registry.key_names` | `RenameError("refused")` | `refused` | 記録を書く前に止まる |
 | `_copy` | Keychain の読み書きの失敗 | ロック・時間切れ・拒否 | `keychain.Marked.kind`・`Result.kind` | `RenameError("unknown")` | `unknown`。同じ `rename` の打ち直しの案内 | 記録を残す。打ち直しがコピー処理から進む |
@@ -194,7 +194,7 @@ plugins/ndf/src/ndf/
 | `_retarget` | 錠を取れない | `use`・`clear`・外したアカウントの書き込みが長く続く | `TimeoutError` | 送出する | `unknown`。打ち直しの案内 | 記録を残す |
 | `_clean` | 新しい Keychain 項目を確かめる読み取りが失敗 | ロック・時間切れ | `read_item_marked` の `failed` | `RenameError("unknown")` | `unknown`。打ち直しの案内 | 旧い項目を消さない。記録を残す |
 | `_clean` | 新しい項目を確かめられない（無い・識別子が違う）、`old_mark` が無い、識別子の外れた旧い項目が残る | 決定 4 の表 | 同上 | 消さずに警告を足して続ける | `ok` と警告 | 記録は完了にする |
-| `_withdraw` | 片付けの途中で失敗 | 削除・`security` の失敗 | `OSError`・`Result.kind` | 送出する | `unknown`。打ち直しの案内 | 記録を残す。打ち直しで同じ行から続きを片付ける |
+| `_withdraw` | 片付けの途中で失敗 | 削除・`security` の失敗 | `OSError`・`Result.kind` | 送出する | `unknown`。打ち直しの案内 | 記録を残す。打ち直すと、再実行の判定で同じ扱い（取り下げか「もう無い」）になり、残りを片付ける |
 
 `_move` で、`os.rename` の後、`account.json` を書く前に記録の `moved` へ `config_dir` を書く順にした。逆の順だと、`name` を書いた後で記録を書けずに失敗したとき、記録の `moved` からは移動の前に見える。そのため、打ち直しの `_judge` が「旧が無い・新が一致」の `AFTER_MOVE` に進めず、記録の `moved` を根拠にできなくなる。
 
@@ -221,8 +221,8 @@ plugins/ndf/src/ndf/
 | `_judge` | 終えていない記録・旧が一致・新が空き・コピー元の項目を確かめられない | `WITHDRAW`（取り下げて `refused`。案内は `add` でログインし直す） |
 | `_judge` | 終えていない記録・旧が一致・新が空きでないか、新しい名前の主キーの項目が `new_mark` を持たない | `WITHDRAW`（取り下げて `refused`。案内は別の名前で改名し直す） |
 | `_judge` | 終えていない記録・旧が無いか不一致・新が一致 | `AFTER_MOVE`（`name` とステータスラインの残りを済ませてから付け替え処理へ） |
-| `_judge` | 終えていない記録・旧も新も無いか不一致・`moved` に `config_dir` が無い | `GONE`（`_withdraw(after_move=False)` の後 `refused`） |
-| `_judge` | 終えていない記録・旧も新も無いか不一致・`moved` に `config_dir` が有る | `GONE`（`_withdraw(after_move=True)` の後 `refused`） |
+| `_judge` | 終えていない記録・旧も新も無いか不一致・`moved` に `config_dir` が無い | `GONE_BEFORE`（`_withdraw(after_move=False)` の後 `refused`） |
+| `_judge` | 終えていない記録・旧も新も無いか不一致・`moved` に `config_dir` が有る | `GONE_AFTER`（`_withdraw(after_move=True)` の後 `refused`） |
 
 コピー元の Keychain 項目の確かめは macOS だけで行い（`account_files.keeps_in_keychain()` が真のとき）、Linux では「確かめられる」として扱う。`_judge` は `RESUME` を返すときに、確かめで読んだ旧い項目の値を `Step` に持たせる。`_copy` はその値を使い、読み直さない（決定 4 の「この 1 回で読んだ値を、コピーにも…使い、移動までに読み直さない」）。
 
