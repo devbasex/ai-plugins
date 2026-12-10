@@ -326,6 +326,15 @@ def wraps_in_result() -> dict:
 
 
 @durable.workflow
+def wraps_in_key() -> dict:
+    try:
+        busy_once()
+    except Exception as exc:  # noqa: BLE001 上限を超えた例外を結果の辞書のキーと集合の要素へ入れる
+        return {exc: "キー", "set": {exc}}
+    return {}
+
+
+@durable.workflow
 def wraps_in_exception() -> None:
     try:
         busy_once()
@@ -338,8 +347,10 @@ def wraps_in_exception() -> None:
     [
         (wraps_in_result, lambda status: status.output["failed"][0]),
         (wraps_in_exception, lambda status: status.error.inner),
+        (wraps_in_key, lambda status: next(k for k in status.output if k != "set")),
+        (wraps_in_key, lambda status: next(iter(status.output["set"]))),
     ],
-    ids=["in-result", "in-exception"],
+    ids=["in-result", "in-exception", "in-dict-key", "in-set"],
 )
 def test_nested_exceeded_retry_history_keeps_only_type_and_kind(counted, flow, nested):
     body = "利用者の回答の本文 user@example.com"

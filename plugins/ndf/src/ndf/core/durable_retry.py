@@ -6,8 +6,11 @@ DBOS を呼ぶのは `ndf.core.durable` だけである。
 
 from __future__ import annotations
 
+import base64
 import copy
+import io
 import logging
+import pickle
 from collections.abc import Callable, Mapping
 from typing import Any
 from dataclasses import dataclass
@@ -67,6 +70,25 @@ def strip_retry_history(value: Any) -> Any:
         for e in value.errors  # type: ignore[attr-defined]
     ]
     return stripped
+
+
+class _StrippingPickler(pickle.Pickler):
+    """pickle が書くすべてのオブジェクト（辞書のキー・集合の要素・任意の属性の中も）で、上限超えの例外の試行の履歴を落とす。"""
+
+    def reducer_override(self, obj: Any) -> Any:
+        if isinstance(obj, BaseException) and _is_exceeded(obj) and not all(isinstance(e, RetriedError) for e in obj.errors):  # type: ignore[attr-defined]
+            return strip_retry_history(obj).__reduce_ex__(pickle.HIGHEST_PROTOCOL)
+        return NotImplemented
+
+
+def encode(data: Any) -> str:
+    """DBOS の既定の serializer と同じ形（pickle の base64）で書く。上限超えの例外は、どこに入っていても試行の履歴を落とす。
+
+    入れ物の型ごとにたどると、たどらない入れ物（辞書のキー・集合など）で履歴が残るため、pickle の書き出しの 1 か所で落とす。
+    """
+    buffer = io.BytesIO()
+    _StrippingPickler(buffer).dump(data)
+    return base64.b64encode(buffer.getvalue()).decode("utf-8")
 
 
 def error_summary(error: BaseException | None) -> tuple[str, str | None, bool]:
