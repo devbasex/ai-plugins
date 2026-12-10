@@ -6,8 +6,12 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from typing import Any, NamedTuple, Optional
 
 from ndf import identity
+
+# 最終ゲートの確かめ先を手元のテストにする引数（#4566）
+LOCAL_TEST_FLAG = "--local-test"
 
 # 前のバージョン（#4716 より前）の既定の `{{review}}` の台本。ブランチの PR の番号を `gh pr view` で読んで `--pr` に足していた。
 # マージ済みの PR も返すため置き換えた。前のバージョンが `values.json` に保存した起動を見分ける目印にだけ使い、起動しない
@@ -99,6 +103,47 @@ if [ "${#files[@]}" -eq 0 ]; then
 fi
 exec "$@" --pr "$n" --scope "${files[@]}"
 """
+
+
+class LegacyLaunch(NamedTuple):
+    """前のバージョンの既定のレビューの起動から引き継ぐ、ブランチと区分の名前（無ければ None）。"""
+
+    branch: str
+    pool: Optional[str]
+
+
+def _is_argv(value: Any) -> bool:
+    """値が文字列の並びか。"""
+    return isinstance(value, list) and all(isinstance(x, str) for x in value)
+
+
+def legacy_review(template_name: str, value: Any, pool_flag: str) -> Optional[LegacyLaunch]:
+    """値が、テンプレート `template_name` の前のバージョンの既定のレビューの起動（`LEGACY_REVIEW_WITH_PR`）なら、そのブランチと区分。
+
+    後ろは空か `<pool_flag> <区分の名前>` だけを認める。実装と design-pr-review は、前のバージョンでもこの台本を使っていない。
+    """
+    if template_name in ("impl", "design-pr-review") or not _is_argv(value) or len(value) < 11:
+        return None
+    # `sh -c <台本> <ブランチ>` の後に `review_command` の 7 語（起点は 9 語目）
+    head, rest = value[:11], value[11:]
+    if head != ["sh", "-c", LEGACY_REVIEW_WITH_PR, head[3], *review_command(template_name, head[8])]:
+        return None
+    if rest and (len(rest) != 2 or rest[0] != pool_flag):
+        return None
+    return LegacyLaunch(head[3], rest[1] if rest else None)
+
+
+def legacy_refactor(value: Any) -> Optional[str]:
+    """値が、前のバージョンの既定のリファクタリングの起動（`LEGACY_REFACTOR_WITH_PR`）なら、そのブランチ。
+
+    後ろは最終ゲートの確かめ先の引数（`--required` か `--local-test`）で始まる。
+    """
+    if not _is_argv(value) or len(value) < 13:
+        return None
+    branch, base = value[3], value[4]
+    entry = identity.FIXED_WORDS["entrypoint"]
+    head = ["bash", "-c", LEGACY_REFACTOR_WITH_PR, branch, base, entry, "refactor", "run", "--branch", branch, "--base", base]
+    return branch if value[:12] == head and value[12] in ("--required", LOCAL_TEST_FLAG) else None
 
 
 def in_state_dir(path: str, state_dir: str) -> str:

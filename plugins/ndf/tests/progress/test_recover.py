@@ -727,6 +727,15 @@ def test_is_default_review_matches_only_the_default_launch():
     assert not recover.is_default_review("design-pr-review", None)
 
 
+def test_is_default_review_also_matches_the_launch_of_the_previous_version():
+    # #4716: 版上げの前に保存した起動も既定の起動とみなす（再実行が今の形に組み直す）
+    command_of = launch_scripts.review_command("cross-review", "develop")
+    legacy = ["sh", "-c", launch_scripts.LEGACY_REVIEW_WITH_PR, "sprint/s1", *command_of]
+    assert recover.is_default_review("cross-review", legacy)
+    assert recover.is_default_review("cross-review", [*legacy, "--round-pool", "code-review.g0.r0"])
+    assert not recover.is_default_review("cross-review", [*legacy, "--base", "x"])
+
+
 def test_an_edit_while_recording_applying_is_kept(main, tmp_path):
     _write(main, {"version": 1, "focus": [], "limits": {"extension_rounds": 2}})
 
