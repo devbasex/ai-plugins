@@ -17,7 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from ndf.domains.crossrefactor import cli, drive, final_gate, store
+from ndf.adapters import git, training
+from ndf.core.converge import participants
+from ndf.domains.crossrefactor import allocation, cli, drive, final_gate, store
 
 from ._drive_world import (
     BRANCH,
@@ -279,3 +281,111 @@ def test_same_candidates_on_a_stopped_run_continue_from_the_recorded_items(world
     got = drive.drive(world.config(candidates=FIRST), ports(again, FakeHub("clean"), ci=fake_ci(Watched(None))))
     assert got.kind == "ok", got.detail
     assert "propose" not in [phase for _, phase, _, _ in again.seen]
+
+
+# --- 最終ゲートで止まった実行の再開（#5335） ---
+
+
+def _rejected_push(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """PR のブランチへの push だけを拒まれた結果に差し替える。返した差し替えを `undo` すると原因が直る。"""
+    patch = pytest.MonkeyPatch()
+    held = git.Git.attempt
+
+    def rejected(self: git.Git, *args: str) -> git.Completed:
+        if args and args[0] == "push":
+            return git.Completed(1, "", "rejected")
+        return held(self, *args)
+
+    patch.setattr(git.Git, "attempt", rejected)
+    return patch
+
+
+def _stop_at_final_gate(world: World, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """項目を採った後、最終ゲートが `kind` で止まった実行を作る。止まる原因は戻るときに直っている。"""
+    hub = FakeHub("dirty") if kind == "base_conflict" else FakeHub("clean")
+    patch = _rejected_push(monkeypatch) if kind == "push_rejected" else None
+    ci = fake_ci(Watched("ci_failed" if kind == "ci_failed" else None))
+    try:
+        got = drive.drive(world.config(), ports(FakeAgents(_acts()), hub, ci=ci))
+    finally:
+        if patch is not None:
+            patch.undo()
+    assert got.kind == kind, got.detail
+    assert [i["status"] for i in _state(world)["items"]] == ["adopted"]
+
+
+def _runs_only_the_final_gate(world: World) -> None:
+    """実行し直すと、提案と実装の担当を起動せずに最終ゲートを回し直して完了する。"""
+    again, ci = FakeAgents(_acts()), fake_ci(Watched(None))
+    got = drive.drive(world.config(), ports(again, FakeHub("clean"), ci=ci))
+    assert got.kind == "ok", got.detail
+    assert again.seen == []
+    assert len(ci.waited) == 1
+    assert _state(world)["final"]["status"] == "passed"
+
+
+@pytest.mark.parametrize("kind", ["base_conflict", "push_rejected", "ci_failed"])
+def test_a_stopped_final_gate_records_the_reason_and_runs_again_on_resume(world, monkeypatch, kind) -> None:
+    _stop_at_final_gate(world, monkeypatch, kind)
+    assert _state(world)["final"]["status"] == kind
+    _runs_only_the_final_gate(world)
+
+
+def _rewrite_state(world: World, **over) -> None:
+    path = store.path_of(world.root())
+    store.save(path, {**store.load(path), **over})
+
+
+def test_an_empty_final_record_left_by_an_earlier_version_runs_the_final_gate_again(world, monkeypatch) -> None:
+    _stop_at_final_gate(world, monkeypatch, "ci_failed")
+    _rewrite_state(world, final={})
+    _runs_only_the_final_gate(world)
+
+
+def _refuse_launch(monkeypatch: pytest.MonkeyPatch, *runtimes: str) -> None:
+    monkeypatch.setattr(training, "ensure", lambda runtime, env=None, now=None, read=None: "起動できない" if runtime in runtimes else None)
+
+
+def test_a_resume_at_the_final_gate_does_not_need_the_proposers(world, monkeypatch) -> None:
+    _stop_at_final_gate(world, monkeypatch, "base_conflict")
+    _refuse_launch(monkeypatch, "codex", "kiro", "agy")
+    _runs_only_the_final_gate(world)
+
+
+def test_a_passed_final_record_is_not_run_again_even_without_the_fixer(world, monkeypatch) -> None:
+    # 最終ゲートを通った記録を保存した後、完了の記録の前に止まる
+    def interrupted(*args) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(allocation, "record_run", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            drive.drive(world.config(), ports(FakeAgents(_acts()), FakeHub("clean"), ci=fake_ci(Watched(None))))
+    assert _state(world)["final"]["status"] == "passed" and "done" not in _state(world)
+    _refuse_launch(monkeypatch, participants.FIXER)
+    again, ci = FakeAgents(_acts()), fake_ci(Watched(None))
+    got = drive.drive(world.config(), ports(again, FakeHub("clean"), ci=ci))
+    assert got.kind == "ok", got.detail
+    assert again.seen == [] and ci.waited == []
+
+
+def test_a_resume_that_needs_a_fix_without_the_fixer_stops_before_touching_the_work_tree(world, monkeypatch) -> None:
+    _stop_at_final_gate(world, monkeypatch, "ci_failed")
+    _refuse_launch(monkeypatch, participants.FIXER)
+    edited = world.root() / "work" / "docs" / "a.md"
+    ci = fake_ci(Watched("test_failed", ("pytest",)))
+    wait = ci.wait
+
+    def edits_while_waiting(hub, sha, cfg):
+        edited.write_text("# 手で直している\n", encoding="utf-8")
+        return wait(hub, sha, cfg)
+
+    ci.wait = edits_while_waiting  # type: ignore[method-assign]
+    ci.failed_tests = lambda *a: pytest.fail("落ちたテストを取得した")  # type: ignore[method-assign]
+    again = FakeAgents(_acts())
+    got = drive.drive(world.config(), ports(again, FakeHub("clean"), ci=ci))
+    assert got.kind == "precondition" and "起動できない" in got.detail
+    final = _state(world)["final"]
+    assert (final["status"], final["rounds"], final["head"]) == ("precondition", 0, ci.waited[0])
+    assert again.seen == []
+    assert edited.read_text(encoding="utf-8") == "# 手で直している\n"

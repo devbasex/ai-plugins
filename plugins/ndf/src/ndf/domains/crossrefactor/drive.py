@@ -26,7 +26,8 @@
 - `--local-test`（手元の経路。#4566）は、テストの定義のファイルを対象範囲から外し、最終ゲートを `local_gate` で回す。
   対象範囲が空なら担当を起動せずに最終ゲートへ進む。再開のたびに保護するファイルを判定し直す（`_resume_protection`）
 
-止まった実行は状態ファイルを残し、同じ引数で打ち直すと終わった工程を流し直さずに続ける。
+止まった実行は状態ファイルを残し、同じ引数で打ち直すと終わった工程を流し直さずに続ける。最終ゲートで止まった実行は、
+最終ゲートから回し直す（#5335）。
 """
 
 from __future__ import annotations
@@ -181,6 +182,8 @@ class _Run:
     mvv: str = ""
     # 起動の始めに取得した PR の先頭のコミット
     pr_head: str = ""
+    # 最終ゲートの記録がある状態から始めた（担当すべての確かめを飛ばし、修正担当だけを必要になった時点で確かめる。#5335）
+    resumed_final: bool = False
 
     @property
     def work(self) -> git.Git:
@@ -687,13 +690,15 @@ def _items(run: _Run) -> None:
 
 def _final(run: _Run) -> None:
     """最終ゲートを回して記録する（済んでいれば何もしない）。手元の経路は `local_gate` で回す（#4566）。"""
-    if "final" in run.state and run.state["final"]["status"] == "passed":
+    # 通った記録だけを済んだとみなす。止まった記録と、前のバージョンが残した `status` の無い記録は回し直す（#5335）
+    final = run.state_get("final", None)
+    if isinstance(final, Mapping) and final.get("status") == "passed":
         return
     if run.cfg.local_test:
         _final_local(run)
         return
     cfg = run.cfg
-    gate = final_gate.GateConfig(cfg.pr, cfg.branch, cfg.required, cfg.tests, cfg.scope, cfg.max_fix)
+    gate = final_gate.GateConfig(cfg.pr, cfg.branch, cfg.required, cfg.tests, cfg.scope, cfg.max_fix, _fixer_check(run))
     fix = _final_fixer(run, cfg.scope)
     hub = run.ports.github(run.work)
     _record_final(run, lambda: final_gate.run_gate(run.work, hub, gate, fix, run.ports.sleep, run.ports.ci))
@@ -708,6 +713,11 @@ def _final_fixer(run: _Run, scope: Sequence[str], *, local: bool = False) -> Cal
         return _launch(run, launch.Request("final-fix", participants.FIXER, prompt, f"r{round_no}")) is not None
 
     return fix
+
+
+def _fixer_check(run: _Run) -> final_gate.FixerCheck:
+    """最終ゲートが修正を必要としたときに修正担当を確かめる関数を返す。始めに `_ready` で確かめた実行では確かめ直さない。"""
+    return lambda: participants.unready_text((participants.FIXER,) if run.resumed_final else ())
 
 
 def _record_final(run: _Run, gate: Callable[[], dict[str, Any]]) -> None:
@@ -728,7 +738,7 @@ def _final_local(run: _Run) -> None:
     work_project = found[1] if found is not None and isinstance(found[1], dict) else {}
     gate = local_gate.LocalGateConfig(
         cfg.pr, cfg.branch, scope, cfg.max_fix, cfg.repo, run.ws.root,
-        local_gate.total_seconds(work_project, _net(run).limit_minutes), local_gate.suite_seconds(work_project),
+        local_gate.total_seconds(work_project, _net(run).limit_minutes), local_gate.suite_seconds(work_project), _fixer_check(run),
     )  # fmt: skip
     fix = _final_fixer(run, scope, local=True)
     _record_final(run, lambda: local_gate.run_local_gate(run.work, gate, run.state, run.save, fix, run.ports.tests))
@@ -905,9 +915,9 @@ def _with_pushed(cfg: RunConfig, finish: Finish, head: str) -> Finish:
 
 def _ready(run: _Run) -> None:
     """提案と計画を流す前に、担当すべてを起動できるかを確かめる。できない担当があれば `precondition` で止める（#3907）。"""
-    blocked = participants.unready(run.ws.runtimes)
-    if blocked:
-        raise DriveStopped("precondition", "担当を起動できない: " + " / ".join(blocked))
+    blocked = participants.unready_text(run.ws.runtimes)
+    if blocked is not None:
+        raise DriveStopped("precondition", blocked)
 
 
 def drive(cfg: RunConfig, ports: Optional[Ports] = None) -> Finish:
@@ -929,6 +939,7 @@ def drive(cfg: RunConfig, ports: Optional[Ports] = None) -> Finish:
 
 def _steps(run: _Run) -> None:
     """提案から最終ゲートまで。手元の経路は保護の判定を先に行い、対象範囲が空なら担当を起動せずに最終ゲートへ進む。"""
+    run.resumed_final = "final" in run.state
     if run.cfg.local_test:
         if "done" in run.state:
             # 送った SHA を確かめ直す（完了の記録を再利用できなかった。提案と実装は通らない）
@@ -944,8 +955,9 @@ def _steps(run: _Run) -> None:
             run.save()
             _final(run)
             return
-    _ready(run)
-    run.mvv = _read_mvv(run)
+    if not run.resumed_final:
+        _ready(run)
+        run.mvv = _read_mvv(run)
     _init(run)
     _plan(run)
     _items(run)

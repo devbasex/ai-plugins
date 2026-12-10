@@ -187,3 +187,27 @@ def test_the_ci_route_records_the_names_of_the_passed_checks_and_not_a_test_pass
     final = next(i for i in got.items if i["kind"] == "final")
     assert (final["means"], final["checks"]) == ("required_checks", ["pytest"])
     assert "必須のチェック pytest が通った" in got.detail
+
+
+def test_a_run_stopped_by_a_conflict_runs_only_the_final_gate_again(world, tmp_path) -> None:
+    # #5335: 最終ゲートが衝突で止まった後、衝突を解いて打ち直すと、担当を起動せずに最終ゲートから続ける
+    acts = base_acts()
+    implement = acts["implement"]
+
+    def while_others_push(spec, submit):
+        commit_in(world.main, {"src/geo.py": "def area(w, h):\n    return h * w\n"}, "他者の変更")
+        sh(world.main, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+        return implement(spec, submit)
+
+    acts["implement"] = while_others_push
+    got = drive.drive(_local(world, tmp_path), _ports(FakeAgents(acts), SuiteRuns()))
+    assert got.kind == "base_conflict", got.detail
+    assert store.load(store.path_of(world.root()))["final"]["status"] == "base_conflict"
+    # 衝突を解く: 他者の変更を打ち消して push する
+    sh(world.main, "revert", "--no-edit", "HEAD")
+    sh(world.main, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+    again, tests = FakeAgents(base_acts()), SuiteRuns()
+    got = drive.drive(_local(world, tmp_path), _ports(again, tests))
+    assert got.kind == "ok", got.detail
+    assert again.seen == []
+    assert tests.seen == ["sh check.sh"]
