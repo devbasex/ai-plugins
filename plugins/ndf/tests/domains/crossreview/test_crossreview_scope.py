@@ -525,7 +525,18 @@ def test_scope_uses_the_same_reviewers_as_run(repos: Repos, tmp_path: Path, caps
     state.mkdir()
     sha = sh(wt, "merge-base", "origin/main", "HEAD").strip()
     mvv = {scope_decide.MVV_BRANCH: "main"}
-    rounds = [{"round": 1, "head": sha, "base": sha, "reviewers": ["codex"], "verdict": "changes_required", scope_decide.MVV: mvv}]
+    # `--base origin/main` の `run` が書く記録（マージ先から差し引いた変更は無い。記録の無い前のバージョンの記録は起点にしない）
+    rounds = [
+        {
+            "round": 1,
+            "head": sha,
+            "base": sha,
+            "reviewers": ["codex"],
+            "verdict": "changes_required",
+            scope_decide.MVV: mvv,
+            scope_decide.LEFT_OUT: "",
+        }
+    ]
     store.write_object(state / store.STATE_NAME.format(pr=8), {store.ORIGIN_KEY: 8, "rounds": rounds})
     base = ["review-scope", str(wt), "--state-dir", str(state), "--pr", "8", "--base", "origin/main", "--purpose", "check"]
     assert run_cli(capsys, *base, "--reviewer", "codex")[1]["items"][0]["scope"] == scope_decide.SINCE
