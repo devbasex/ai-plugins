@@ -1,7 +1,7 @@
 """回答の要求の取り下げと、試行ごとの SSOT（#5151）。
 
-取り下げとラッパーの確定は、どちらも要求を消す前に試行の SSOT（`answer-attempts/<試行の ID>.json`）へ書く。SSOT は次の試行や
-ラッパーの再起動の後も残るので、同じ取り下げをもう一度実行すれば同じ結果を返す。SSOT の無い試行は、ラッパーが要求を取って
+取り下げとラッパーの確定は、どちらも要求を消す前に試行の SSOT（`answer-attempts/<試行の ID>.json`）へ書く。SSOT は
+ラッパーの再起動の後も残るので、同じ取り下げをもう一度実行すれば同じ結果を返す。取り下げの記録は次の試行の要求で消す。SSOT の無い試行は、ラッパーが要求を取って
 いないので入力されない。
 """
 
@@ -109,6 +109,20 @@ def test_the_wrapper_start_drops_a_withdrawn_request_and_keeps_the_records(tmp_p
     _asked(d, "Q", "a2")
     signals.forget_withdrawn(d)
     assert (d / signals.ANSWER_FILE).exists()  # 取り下げていない要求は残す
+
+
+def test_the_next_request_clears_the_withdrawal_records_of_earlier_attempts(tmp_path):
+    d = tmp_path / "w"
+    d.mkdir()
+    _question(d, "Q")
+    _asked(d, "Q", "a1")
+    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"
+    _asked(d, "Q", "a0")
+    _taken(d, "Q", "a0")  # 取り下げでない記録は残す
+    _asked(d, "Q", "a2")  # 次の試行の要求で、前の試行の取り下げは役目を終える
+    assert signals.attempt_state(d, "Q", "a1") is None and signals.attempt_state(d, "Q", "a0") == "taken"
+    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # 消した後も同じ結果
+    assert signals.read_answer_signal(d)["attempt"] == "a2"
 
 
 def test_the_wrapper_start_keeps_a_request_whose_record_is_unreadable(tmp_path):
