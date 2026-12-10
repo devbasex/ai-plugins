@@ -41,7 +41,7 @@ plugins/ndf/
 
 ## インストール
 
-**入れる前に、[NDF を運用するのに要るツール](docs/prerequisites.md) をマシンに用意します。**
+**入れる前に、[NDF を運用するのに必要なツール](docs/prerequisites.md) をマシンに用意します。**
 
 **取得元は既定ブランチ（`main`）です。** 正式版は `main` から切った版上げの Pull Request のマージで出ます。開発版のチャネル（`#develop`）は 10.27.75 の後でやめました。入れていた利用者が `main` へ戻す手順は
 [docs/versioning-and-distribution.md の「開発版から正式版へ戻す」](../../docs/versioning-and-distribution.md#開発版から正式版へ戻す)にあります。
@@ -80,7 +80,7 @@ agy と Kiro CLI へは配りません。最後に配ったのは v10.27.4 で�
 ## Playwright テストについて
 
 v7.0.0 で Playwright による E2E テストの 4 Skill を **`playwright-kit` プラグイン**へ分離しました。
-Skill 名は変わらないため `/playwright-` まで打てば候補に出ますが、別途インストールが要ります。
+Skill 名は変わらないため `/playwright-` まで打てば候補に出ますが、別途インストールが必要です。
 移行の経緯は [README.md](../../README.md) の「NDF v7.0.0 の主な変更（非互換）」にあります。
 
 ```bash
@@ -147,7 +147,7 @@ guard の一覧と順序は `contracts/hooks/guards.json`、閾値は `contracts
 （例 `NDF_HOOK_OFF=sleep,read-repeat`）。
 
 Codex の hook は Codex 側で明示的に有効化するまで実行されません。`~/.codex/config.toml` の `[hooks.state]` に対象 hook の
-`enabled = true` が要ります。`/hooks` で対象 hook を確認し、利用するプロジェクトで有効化してください。
+`enabled = true` が必要です。`/hooks` で対象 hook を確認し、利用するプロジェクトで有効化してください。
 
 ### worktree 運用
 
@@ -178,7 +178,7 @@ NDF の記録のうち機械だけが読むものは、メインディレクト�
 目印を除きます）。
 
 - 追跡しないフォルダは、NDF が用意するときに `*` だけの `.gitignore` を中に置いて無視させます。根の `.gitignore` と
-  `info/exclude` への登録は要りません
+  `info/exclude` への登録は不要です
 - **`.ndf/` の下の追跡しないディレクトリ（`.ndf/var/`・`.ndf/notes/` など）は、`git clean -fdx` で消えます。**
   消えるのは NDF の進行中のスプリントの記録だけではありません。`.ndf/var/worktree-trash/` に退避した利用者のファイル
   （`.env` や未追跡のメモ。Git に無いので戻せません）と、`.ndf/var/testenv-env/` に置いた資格情報も消えます。
