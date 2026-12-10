@@ -195,8 +195,7 @@ def test_select_keeps_the_carried_tests_with_an_empty_change(work):
 
 @pytest.mark.parametrize(
     "support",
-    [
-        ["tests/core/_durable_run.py"],  # テストの置く場所にあり、pytest が集めない名前
+    [  # pytest が集めない名前（`_durable_run.py`）は前の記録を通すテストで確かめる
         ["tests/conftest.py"],
         ["tests/conftest.py", "other/tests/conftest.py"],  # 同じ名前のファイルが別の場所にもある
     ],
