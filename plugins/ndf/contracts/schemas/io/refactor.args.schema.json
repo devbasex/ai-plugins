@@ -92,6 +92,9 @@
         "--pr": {
           "type": "integer"
         },
+        "--pr-base": {
+          "type": "string"
+        },
         "--branch": {
           "type": "string"
         },
@@ -154,7 +157,6 @@
       },
       "required": [
         "subcommand",
-        "--pr",
         "--branch",
         "--base",
         "--scope"
