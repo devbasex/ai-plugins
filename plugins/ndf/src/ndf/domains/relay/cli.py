@@ -62,6 +62,7 @@ from ndf.domains.relay import (
     seats,
     session_env,
     signals,
+    signals_denial,
     stop_signal,
     switch_decide,
     wrapper,
@@ -239,7 +240,7 @@ def _denials_reset(args: argparse.Namespace) -> int:
     directory = registry.wrapper_dir(identity.load().state_dir, args.name)
     if not identity.lock_held(directory / registry.LOCK_FILE):
         return result.emit(result.result(TOOL, result.OK, f"ラッパー {args.name} が動いていないので、戻す記録は無い"))
-    if not signals.reset_denials(directory, float(limits.value("hook.ask-forward", "seconds")), total_only=True):
+    if not signals_denial.reset_denials(directory, float(limits.value("hook.ask-forward", "seconds")), total_only=True):
         return result.emit(result.stopped(TOOL, "transient", f"ラッパー {args.name} の質問のファイルの排他を取れなかった。打ち直す"))
     return result.emit(result.result(TOOL, result.OK, f"ラッパー {args.name} の区分の無い質問の拒否の通算を 0 に戻した"))
 

@@ -152,7 +152,7 @@ def test_an_old_request_and_its_result_stay_when_the_request_is_not_replaced_aft
     assert signals.withdraw_answer(d, "Q", "a0", 0.1) == "settled"
     signals.forget_withdrawn(d)  # 次の起動も、取り下げたか分からない要求と記録を残す
     assert signals.read_answer_signal(d)["attempt"] == "a1" and signals.answer_withdrawn(d, "Q", "a1") is None
-    assert sorted(x.name for x in d.iterdir() if x.name.startswith(".")) == []  # 控えのファイルを作らない
+    assert sorted(x.name for x in d.iterdir() if x.name.startswith(".")) == []  # バックアップのファイルを作らない
 
 
 def test_a_new_request_over_an_unreadable_record_is_entered_and_the_old_one_is_not(tmp_path):
@@ -183,7 +183,7 @@ def test_a_previous_result_that_cannot_be_dropped(tmp_path, monkeypatch, previou
 
     monkeypatch.setattr(signals, "drop", fail)
     assert signals.write_answer(d, "Q", "回答", 0.1, "a1") == written
-    if written == "written":  # 試行の ID が違う前の結果は残っても読み分けられるので、要求を確定する
+    if written == "written":  # 試行の ID が違う前の結果は残ってもパースできるので、要求を確定する
         assert signals.read_answer_signal(d)["attempt"] == "a1"
     else:  # 旧いラッパーの今回の結果と見分けられないので、要求を書かない
         assert signals.read_answer_signal(d) is None

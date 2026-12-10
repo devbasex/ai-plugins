@@ -35,7 +35,6 @@ import os
 import re
 import tempfile
 import time
-from collections import Counter
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
@@ -57,8 +56,6 @@ ANSWER_WITHDRAWN_FILE = "answer-withdrawn.json"
 # ラッパーが回答の要求について対応する項目（`wrapper.json` の `answer_features`。無い状態のファイルは対応しない旧いラッパー。#5151）
 ANSWER_FEATURES = ("attempt", "require_cache", "withdraw")
 # レーンで拒否した質問の起動ごとの記録の名前の頭と、上限を越えた拒否のファイル。区分の無い質問の理由のキーの頭（#4304）
-DENIALS_PREFIX = "denials-"
-DENIED_FILE = "denied.json"
 NO_SOURCE = "no_source:"
 BUSY_PREFIX = "busy-"
 BUSY_SOURCES = ("session", "start", "stop")
@@ -384,7 +381,7 @@ def question_source(tool_input: Any) -> Optional[str]:
     return source if isinstance(source, str) else None
 
 
-def _question_fields(payload: Mapping[str, Any]) -> tuple[Any, Any, Optional[str]]:
+def question_fields(payload: Mapping[str, Any]) -> tuple[Any, Any, Optional[str]]:
     """AskUserQuestion の入力から質問の ID・本文・区分を取り出す（`write_question` と `write_denied` が共有する）。"""
     tool_input = payload.get("tool_input")
     questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
@@ -407,7 +404,7 @@ def write_question(
     渡さない更新前のラッパーは `launch.json` を書かないので、そのラッパーの下で更新後の hook が動いても質問を出せる。
     今のラッパーは起動の前に `launch.json` を書く（起動に失敗しても None を書く）ので、その下では書かずに偽になる。
     """
-    tool_use_id, questions, source = _question_fields(payload)
+    tool_use_id, questions, source = question_fields(payload)
     data = {
         "session_id": session_id,
         "tool_use_id": tool_use_id,
@@ -513,7 +510,7 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
 
     取り下げの記録が壊れて読めなければ、要求を置き換える前に、記録を読める形で作り直す。作り直した記録には、元の要求の組を
     「取り下げたか分からない組」（`unknown`）として残す。ファイルの置き換えはどちらも 1 回の rename なので、どこで止まっても
-    元の要求は入力されずに残るか、新しい要求に置き換わって記録が読める状態になる（控えのファイルを作らず、後から戻す処理も要らない）。
+    元の要求は入力されずに残るか、新しい要求に置き換わって記録が読める状態になる（バックアップのファイルを作らず、後から戻す処理も必要ない）。
     """
     with held(directory / STOP_LOCK, wait) as got:
         if not got:
@@ -535,7 +532,7 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, atte
             before = None
         if _withdrawal_record(directory) is None:
             old = read_answer_signal(directory)
-            unknown = [_pair(old)] if old is not None and isinstance(old.get("attempt"), str) else []
+            unknown = [_request_pair(old)] if old is not None and isinstance(old.get("attempt"), str) else []
             replace_json(directory / ANSWER_WITHDRAWN_FILE, {"withdrawn": [], "unknown": unknown})
         request = {"tool_use_id": tool_use_id, "line": line, "attempt": attempt, "require_cache": require_cache, "at": now_iso()}
         replace_json(directory / ANSWER_FILE, request)
@@ -581,18 +578,18 @@ def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float
         return "taken"
 
 
-def _pair(request: Mapping[str, Any]) -> dict[str, str]:
+def _request_pair(request: Mapping[str, Any]) -> dict[str, str]:
     """要求の質問と試行の ID の組。"""
     return {"tool_use_id": request["tool_use_id"], "attempt": request["attempt"]}
 
 
-def _pairs(value: Any) -> Optional[list[dict[str, str]]]:
+def _request_pairs(value: Any) -> Optional[list[dict[str, str]]]:
     """質問と試行の ID の組の一覧。形が違えば None。"""
     if not isinstance(value, list) or not all(
         isinstance(p, dict) and isinstance(p.get("tool_use_id"), str) and isinstance(p.get("attempt"), str) for p in value
     ):
         return None
-    return [_pair(p) for p in value]
+    return [_request_pair(p) for p in value]
 
 
 def _withdrawal_record(directory: Path) -> Optional[tuple[list[dict[str, str]], list[dict[str, str]]]]:
@@ -607,7 +604,7 @@ def _withdrawal_record(directory: Path) -> Optional[tuple[list[dict[str, str]], 
         return None
     if data is None:
         return [], []
-    drawn, unknown = _pairs(data.get("withdrawn")), _pairs(data.get("unknown", []))
+    drawn, unknown = _request_pairs(data.get("withdrawn")), _request_pairs(data["unknown"]) if "unknown" in data else []
     return None if drawn is None or unknown is None else (drawn, unknown)
 
 
@@ -647,15 +644,15 @@ def forget_withdrawn(directory: Path) -> None:
     drop(directory, ANSWER_WITHDRAWN_FILE)
 
 
-def _strings(path: Path, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:
+def strings(path: Path, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:
     """`keys` がどれも文字列の JSON の中身。無い・読めない・形が違えば None。"""
-    data = _read_or_empty(path)
+    data = read_or_empty(path)
     return data if all(isinstance(data.get(key), str) for key in keys) else None
 
 
 def read_answer_signal(directory: Path) -> Optional[dict[str, Any]]:
     """`answer.json`（`tool_use_id`・`line`・`at`）。無い・読めない・形が違えば None。"""
-    return _strings(directory / ANSWER_FILE, ("tool_use_id", "line"))
+    return strings(directory / ANSWER_FILE, ("tool_use_id", "line"))
 
 
 def write_answer_result(directory: Path, tool_use_id: str, result: str, detail: str = "", attempt: Optional[str] = None) -> bool:
@@ -673,93 +670,17 @@ def write_answer_result(directory: Path, tool_use_id: str, result: str, detail: 
 
 def read_answer_result(directory: Path) -> Optional[dict[str, Any]]:
     """回答の結果。無い・読めない・形が違えば None。"""
-    got = _strings(directory / ANSWER_RESULT_FILE, ("tool_use_id", "result"))
+    got = strings(directory / ANSWER_RESULT_FILE, ("tool_use_id", "result"))
     return got if got is not None and got["result"] in ANSWER_RESULTS else None
 
 
-def _denials_path(directory: Path, launch: Optional[str]) -> Optional[Path]:
-    """起動ごとの拒否の記録のファイル。起動の ID が無いか形が違えば None（環境変数の値をファイルの名前に使わない）。"""
-    return directory / f"{DENIALS_PREFIX}{launch}.json" if launch is not None and LAUNCH_ID_RE.fullmatch(launch) else None
-
-
-def _read_or_empty(path: Path) -> dict[str, Any]:
+def read_or_empty(path: Path) -> dict[str, Any]:
     """シグナルファイルの中身。無い・読めない・壊れていれば空。"""
     try:
         got = _read(path)
     except (SignalError, OSError, UnicodeDecodeError):  # 壊れた記録は空から数え直す
         got = None
     return {} if got is None else got
-
-
-def _denial_counts(data: Mapping[str, Any]) -> tuple[dict[str, int], int]:
-    """拒否の記録の（理由のキーごとの回数, 通算）。形が違えば空と 0（数え直す）。"""
-    reasons, total = data.get("reasons"), data.get("total")
-    counts = {k: v for k, v in reasons.items() if isinstance(v, int)} if isinstance(reasons, dict) else {}
-    return counts, total if isinstance(total, int) else 0
-
-
-def bump_denial(directory: Path, launch: Optional[str], session_id: str, key: str, wait: float) -> Optional[tuple[int, int]]:
-    """起動ごとの拒否の記録の、理由のキー `key` の回数を 1 つ進め、（その理由の回数, 区分の無い質問の通算）を返す（#4304）。
-
-    通算は区分の無い質問（キーが `NO_SOURCE` で始まる）でだけ進む。質問のファイルと同じ排他（`STOP_LOCK`）を `wait` 秒まで
-    待って取る。取れない・起動の ID が無いか形が違えば数えずに None。書けない `OSError` は呼び出し元へ送出する。
-    """
-    path = _denials_path(directory, launch)
-    if path is None:
-        return None
-    with held(directory / STOP_LOCK, wait) as got:
-        if not got:
-            return None
-        reasons, total = _denial_counts(_read_or_empty(path))
-        counts = Counter(reasons)
-        counts[key] += 1
-        total += 1 if key.startswith(NO_SOURCE) else 0
-        replace_json(path, {"session_id": session_id, "reasons": dict(counts), "total": total, "at": now_iso()})
-        return counts[key], total
-
-
-def reset_denials(directory: Path, wait: float, total_only: bool = False) -> bool:
-    """拒否の記録を 0 に戻す。`total_only` は区分の無い質問の通算だけを戻す（`ndf relay denials-reset`。#4304）。
-
-    起動を問わず保存先の記録をすべて戻す（前の起動の記録は読まれない）。排他を `wait` 秒までに取れなければ偽。
-    書けない `OSError` は呼び出し元へ送出する。
-    """
-    with held(directory / STOP_LOCK, wait) as got:
-        if not got:
-            return False
-        for path in directory.glob(f"{DENIALS_PREFIX}*.json"):
-            if not total_only:
-                path.unlink(missing_ok=True)
-                continue
-            data = _read_or_empty(path)
-            replace_json(path, {**data, "reasons": _denial_counts(data)[0], "total": 0, "at": now_iso()})
-        return True
-
-
-def write_denied(directory: Path, launch: Optional[str], session_id: str, payload: Mapping[str, Any], reason: str, wait: float) -> bool:
-    """拒否が上限を越えた質問と理由を `denied.json` に書く（ラッパーが読んで子を止める。#4304）。
-
-    質問のファイルと同じ排他を `wait` 秒まで待って取る。取れなければ偽。書けない `OSError` は呼び出し元へ送出する。
-    """
-    tool_use_id, questions, source = _question_fields(payload)
-    data = {
-        "launch": launch,
-        "session_id": session_id,
-        "tool_use_id": tool_use_id,
-        "questions": questions,
-        "source": source,
-        "reason": reason,
-        "at": now_iso(),
-    }
-    with held(directory / STOP_LOCK, wait) as got:
-        if got:
-            replace_json(directory / DENIED_FILE, data)
-        return got
-
-
-def read_denied(directory: Path) -> Optional[dict[str, Any]]:
-    """`denied.json`（拒否が上限を越えた質問と理由）。無い・読めない・`reason` が文字列でなければ None（#4304）。"""
-    return _strings(directory / DENIED_FILE, ("reason",))
 
 
 def drop(directory: Path, name: str) -> None:
