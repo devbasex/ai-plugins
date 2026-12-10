@@ -302,12 +302,22 @@ def fetch_repo(g: git.Git, remote: str) -> Optional[str]:
         return None
 
 
-def check_base_source(cfg: RunConfig, reader_for: Optional[Callable[[int], threads.Reader]], g: git.Git, remote: str, branch: str) -> None:
+def check_base_source(
+    cfg: RunConfig,
+    reader_for: Optional[Callable[[int], threads.Reader]],
+    g: git.Git,
+    remote: str,
+    branch: str,
+    role: str = "比較元",
+) -> None:
     """PR の今のマージ先 `branch` を取得するリモートが、PR のベースリポジトリと一致すると確かめる。確かめられなければ、担当を
-    起動する前に止める（`--follow-base` の起動。#3702）。
+    起動する前に止める（`--follow-base` の起動（#3702）と、`--base` がコミットの起動（#5108））。`role` はそのブランチを何に
+    使うか（停止理由に書く）。
 
     マージ先の名前は GitHub の PR から読むが、ブランチは作業場所のリモートから取得する。`--repo` やフォークで両者が別の
-    リポジトリだと、同名の別のブランチとの差分をレビューした結果を、承認へ渡す比較元として書いてしまう。
+    リポジトリだと、同名の別のブランチとの差分をレビューした結果を、承認へ渡す比較元として書いてしまう。`--base` がコミット
+    の起動では、そのブランチの先頭から MVV とラウンドテストの設定（実行するコマンドと子へ渡す環境変数の名前）を読むので、
+    別のリポジトリにだけ書ける人が、承認されていない設定でレビューの実行者の認証情報を子へ渡せてしまう。
     """
     pr = store.state_pr(cfg.state_dir, cfg.pr).current_pr
     try:
@@ -322,7 +332,7 @@ def check_base_source(cfg: RunConfig, reader_for: Optional[Callable[[int], threa
         raise DriveStopped(
             "precondition",
             f"リモート {remote} の取得元（{fetched or '不明'}）が PR #{pr} のベースリポジトリ {target or '（不明）'} と"
-            f"一致すると確かめられないので、マージ先 {branch} を比較元にできない",
+            f"一致すると確かめられないので、マージ先 {branch} を{role}にできない",
         )
 
 
@@ -398,7 +408,14 @@ def synced_base(
         check_base_source(cfg, reader_for, g, remote, branch)
         synced = sync(branch)
         return Based(synced, branch, synced.base, remote)
-    synced, base = worktree.fetch_base(g, cfg.base, remote, sync, lambda: _merge_target(cfg, reader_for, open_window))
+
+    def target() -> str:
+        # `--base` がコミットの起動も、取得するリモートが PR のベースリポジトリと一致すると確かめてから取得する（#5108）
+        branch = _merge_target(cfg, reader_for, open_window)
+        check_base_source(cfg, reader_for, g, remote, branch, "MVV とラウンドテストの設定を読む先")
+        return branch
+
+    synced, base = worktree.fetch_base(g, cfg.base, remote, sync, target)
     return Based(synced, base.branch, base.commit if base.commit is not None else synced.base, remote)
 
 

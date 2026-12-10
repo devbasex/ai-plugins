@@ -126,14 +126,17 @@ def test_issue_3702_unreadable_target_stops_before_any_launch(wt: Path, tmp_path
     assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], STOPPED_OUTPUTS)
 
 
+@pytest.mark.parametrize("by_commit", [False, True], ids=["follow-base", "base-commit"])
 @pytest.mark.parametrize("fetched", ["fork/repo", None], ids=["other-repo", "unknown"])
 def test_issue_3702_target_fetched_from_another_repo_stops_before_any_launch(
-    wt: Path, tmp_path: Path, capsys, monkeypatch, fetched
+    wt: Path, tmp_path: Path, capsys, monkeypatch, fetched, by_commit
 ) -> None:
-    """取得するリモートが PR のベースリポジトリと違うか確かめられなければ、担当を起動する前に precondition で止まる。"""
+    """取得するリモートが PR のベースリポジトリと違うか確かめられなければ、担当を起動する前に precondition で止まる。
+    `--base` がコミットの起動も、マージ先の先頭から MVV とラウンドテストの設定を読むので同じに止まる（#5108）。"""
     monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: fetched)
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
-    code, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
+    args = ("--base", sh(wt, "rev-parse", "HEAD").strip()) if by_commit else ("--follow-base",)
+    code, got = _run(capsys, monkeypatch, fake, wt, *args)
     assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], STOPPED_OUTPUTS)
 
 

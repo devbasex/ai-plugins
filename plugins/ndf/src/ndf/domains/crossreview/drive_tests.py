@@ -26,16 +26,17 @@ CI_KEY = "ci"
 CI_UNREAD = "CI の結果を読めない（待たずに進み、次のラウンドで読み直す）: {error}"
 # (b) の停止でラウンドテストの設定を読めないときの注意（#5108）
 STOPPED_UNREAD = "止まる時点のラウンドテストの設定を読めないので、開き直したときに回し直す: {reason}"
-# 設定を最初に読んだ時点の作業場所の HEAD と、マージ先のコミットで `test.suites` の値が違うとき・比べられないときの注意。
+# 設定を最初に読んだ時点の作業場所の HEAD と、設定を読んだコミットで `test.suites` の値が違うとき・比べられないときの注意。
+# 設定を読んだコミットは `--base` がブランチならそのブランチの先頭で、PR のマージ先とは限らないので、マージ先とは書かない。
 # 確かめた事実（実際に読んだ参照先とその時点・値の差か比べられなかったこと・ラウンドテストが使う設定）だけを伝える。設定は
 # 起動の中で 1 回だけ読むので、後で修正担当が HEAD を進めても注意は読み直さない。作業場所の HEAD は未送信のコミットがあれば
 # GitHub の PR の先頭と違うので、PR とは書かない。どちらの側が変えたかも、実行したかも言わない（実行の有無と件数はテストの
 # 記録が伝える。Value 13）
 _USES = "ラウンドテストはコミット {base} の設定を使う"
 _READ_HEAD = "設定を最初に読んだ時点の作業場所の HEAD"
-SUITES_DIFFER = f"{_READ_HEAD}とマージ先のコミット {{base}} で `{round_tests.PROJECT_FILE}` の `test.suites` が違う。{_USES}"
+SUITES_DIFFER = f"{_READ_HEAD}と設定を読んだコミット {{base}} で `{round_tests.PROJECT_FILE}` の `test.suites` が違う。{_USES}"
 SUITES_UNCOMPARED = (
-    f"{_READ_HEAD}の `{round_tests.PROJECT_FILE}` が JSON でなく、`test.suites` がマージ先のコミット {{base}} と同じかを"
+    f"{_READ_HEAD}の `{round_tests.PROJECT_FILE}` が JSON でなく、`test.suites` が設定を読んだコミット {{base}} と同じかを"
     f"確かめられない。{_USES}"
 )
 
