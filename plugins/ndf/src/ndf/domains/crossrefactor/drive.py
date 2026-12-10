@@ -2,6 +2,8 @@
 
 - 完了の記録が残っていて PR の head と結果を変える引数が同じなら、前回の結果を返す。案内には drive が持つ手段だけを
   書く（`finished_decide`。drive は打ち直しの引数を持たないので、状態ファイルを消す手順を案内する。#2057）
+- 記録と今回で `--base` の表記（`<ブランチ>` と `<リモート>/<ブランチ>`）だけが違い、そのブランチを今回取得できたなら、同じ引数とみなす。
+  範囲などほかの引数は文字列のまま比べる（#4634。`_compare_args`・`_fetch_if_spelling`・`_accepted_args`）
 - 作業場所は `workspace` が用意し、再開では作り直さずに登録を確かめる（#3106）
 - 承認済みのプロジェクト MVV があれば、提案と計画の担当の指示文に、本文と NDF の共通原則のスナップショットのパスを載せる。
   ベースブランチの MVV を読めなければ、担当を起動せずに止める（#4076）
@@ -32,6 +34,7 @@
 
 from __future__ import annotations
 
+import enum
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -82,8 +85,8 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _reused(cfg: RunConfig, state: Mapping[str, Any], path: Path, head: str) -> Optional[Finish]:
-    """完了の記録から前回の結果を返すか決める（#2057）。打ち直すなら None。
+def _reused(cfg: RunConfig, state: Mapping[str, Any], path: Path, head: str, args: Sequence[str]) -> Optional[Finish]:
+    """完了の記録から前回の結果を返すか決める（#2057）。打ち直すなら None。記録の引数は `args`（`_accepted_args`）と比べる。
 
     手元の経路でテストを打って完了した実行は、今の PR の先頭の設定の識別値と今の `PATH` が記録と同じときだけ再利用する（#4566）。
     """
@@ -92,7 +95,7 @@ def _reused(cfg: RunConfig, state: Mapping[str, Any], path: Path, head: str) -> 
     done = state["done"]
     recorded = (done["head"] if "head" in done else None, done["args"] if "args" in done else None)
     hint = f"状態ファイル {path} を消してから同じコマンドを打ち直す"
-    got = finished_decide.finished(recorded, (head, cfg.args()), reopen_flag=None, discard_hint=hint)
+    got = finished_decide.finished(recorded, (head, list(args)), reopen_flag=None, discard_hint=hint)
     if not got.keep or (cfg.local_test and done.get("tests") == "passed" and not _same_tests(cfg, done, head)):
         return None
     return Finish.from_json(done["result"], got.notes)
@@ -105,10 +108,10 @@ def _same_tests(cfg: RunConfig, done: Mapping[str, Any], head: str) -> bool:
     return done.get("digest") == digest and done.get("path_digest") == local_gate.path_digest()
 
 
-def _reverify(cfg: RunConfig, state: Mapping[str, Any], head: str) -> bool:
-    """手元の経路で、テストを打って完了した記録の先頭と引数が今と同じか（状態を捨てずに送った SHA を確かめ直す）。"""
+def _reverify(cfg: RunConfig, state: Mapping[str, Any], head: str, args: Sequence[str]) -> bool:
+    """手元の経路で、テストを打って完了した記録の先頭と引数（`args`）が今と同じか（状態を捨てずに送った SHA を確かめ直す）。"""
     done = state["done"]
-    return cfg.local_test and done.get("tests") == "passed" and done.get("head") == head and done.get("args") == cfg.args()
+    return cfg.local_test and done.get("tests") == "passed" and done.get("head") == head and done.get("args") == list(args)
 
 
 def _init(run: _Run) -> None:
@@ -696,14 +699,14 @@ def _publish(run: _Run, finish: Finish) -> Finish:
     return Finish(finish.kind, finish.detail, finish.items, metrics, finish.notes)
 
 
-def _resume_mismatch(cfg: RunConfig, state: Mapping[str, Any], path: Path) -> Optional[Finish]:
-    """未完了の状態を続ける前に、記録の対象ブランチと結果を変える引数を今と比べる。違えば止まる（続けない）。
+def _resume_mismatch(cfg: RunConfig, state: Mapping[str, Any], path: Path, args: Sequence[str]) -> Optional[Finish]:
+    """未完了の状態を続ける前に、記録の対象ブランチと結果を変える引数を今（`args`。`_accepted_args`）と比べる。違えば止まる。
 
     違う引数で続けると、前回の範囲で選んだ項目と予算をそのまま処理し、今回の範囲の外まで公開してしまう。
     """
     if "args" not in state:
         return None
-    if state["branch"] == cfg.branch and list(state["args"]) == cfg.args():
+    if state["branch"] == cfg.branch and list(state["args"]) == list(args):
         return None
     detail = f"未完了の状態の対象ブランチか結果を変える引数が今回と違う。前と同じ引数で打ち直すか、状態ファイル {path} を消してから打ち直す"
     return Finish("invalid", detail)
@@ -743,6 +746,63 @@ def _fetch_both(cfg: RunConfig, ports: Ports, repo: git.Git) -> _Fetched:
     )
 
 
+class ArgsMatch(enum.Enum):
+    """記録の引数と今回の引数を、取得の前に比べた結果（#4634）。"""
+
+    SAME = "same"
+    BASE_SPELLING = "base_spelling"  # 違うのは `--base` の表記だけで、どちらも同じ名前のブランチをまず取得する
+    DIFFERENT = "different"
+
+
+def _compare_args(recorded: Sequence[str], current: Sequence[str], remote: str) -> ArgsMatch:
+    """記録の引数と今回の引数を比べる（先頭が `--base`）。取得しない。
+
+    `BASE_SPELLING` は、先頭より後ろがすべて同じで、先頭の 2 つの値が違い、どちらも完全な SHA でなく、`worktree.base_branch` を
+    当てると同じ空でない名前になるときだけ（この変更の前の既定の起動の `<ブランチ>` と、後の `<リモート>/<ブランチ>` の組）。
+    """
+    recorded, current = list(recorded), list(current)
+    if recorded == current:
+        return ArgsMatch.SAME
+    if not recorded or len(recorded) != len(current) or recorded[1:] != current[1:]:
+        return ArgsMatch.DIFFERENT
+    before, now = recorded[0], current[0]
+    if git.FULL_SHA.match(before) or git.FULL_SHA.match(now):
+        return ArgsMatch.DIFFERENT
+    name = worktree.base_branch(before, remote)
+    return ArgsMatch.BASE_SPELLING if name and name == worktree.base_branch(now, remote) else ArgsMatch.DIFFERENT
+
+
+def _fetch_if_spelling(cfg: RunConfig, repo: git.Git, recorded: Optional[Sequence[str]], remote: str) -> Optional[_Fetched]:
+    """比べた結果が `BASE_SPELLING` のときだけ、PR のブランチと `--base` のブランチを 1 回で取得して返す。
+
+    取得しなかったときと、取得に失敗して取得先にブランチが無いと確かめたときは None。ブランチがあるのに取得できなかったときと、
+    有無を照会できなかったときは取得の `GitError` を上げる（通信の失敗を引数の違いと取り違えない）。タグやコミットとして解決し直さず、
+    GitHub にも照会しない。
+    """
+    if recorded is None or _compare_args(recorded, cfg.args(), remote) is not ArgsMatch.BASE_SPELLING:
+        return None
+    branch = worktree.base_branch(cfg.base, remote)
+    try:
+        head, tip = worktree.fetch_tips(repo, cfg.branch, remote, branch)
+    except git.GitError as exc:
+        try:
+            present = repo.remote_head(remote, branch) is not None
+        except git.GitError:
+            raise exc from None
+        if present:
+            raise
+        return None
+    return _Fetched(head=head, base_branch=branch, base_tip=tip, diff_base=tip)
+
+
+def _accepted_args(cfg: RunConfig, recorded: Optional[Sequence[str]], fetched: Optional[_Fetched], remote: str) -> list[str]:
+    """記録と比べる今回の引数の並び。`--base` の表記だけが違い、そのブランチを取得できたなら記録の並び、ほかは `cfg.args()`。"""
+    current = cfg.args()
+    if recorded is not None and fetched is not None and _compare_args(recorded, current, remote) is ArgsMatch.BASE_SPELLING:
+        return list(recorded)
+    return current
+
+
 def _read_mvv(run: _Run) -> str:
     """提案と計画の指示文に足す MVV の文。MVV を読めなければ、MVV を渡さない提案にならないよう担当の起動前に止める（#4076）。"""
     try:
@@ -761,21 +821,35 @@ def _open(cfg: RunConfig, ports: Ports, repo: git.Git, root: Path) -> tuple[Opti
     state = store.load(path)
     for kept in local_gate.sweep_verify_trees(repo, state, lambda: store.save(path, state)):
         print(f"ℹ 検証用の作業場所を残した: {kept}", file=sys.stderr)
+    remote = repo.remote()
+    # `--base` の表記だけが違うときに限り、ブランチの取得を比べる前へ移す（#4634）。1 回の `_open` で多くとも 1 回
+    fetched: Optional[_Fetched] = None
+    checked = False
     if "done" in state:
-        head = worktree.fetch_head(repo, cfg.branch)
-        reused = _reused(cfg, state, path, head)
+        recorded = state["done"].get("args")
+        fetched, checked = _fetch_if_spelling(cfg, repo, recorded, remote), True
+        head = fetched.head if fetched is not None else worktree.fetch_head(repo, cfg.branch)
+        accepted = _accepted_args(cfg, recorded, fetched, remote)
+        reused = _reused(cfg, state, path, head, accepted)
         if reused is not None:
             return None, _with_pushed(cfg, reused, str(state["done"]["head"]))
-        if not _reverify(cfg, state, head):
+        if not _reverify(cfg, state, head, accepted):
             state = {k: state[k] for k in KEEP_ON_RESET if k in state}
-    mismatch = _resume_mismatch(cfg, state, path)
+    unfinished = state.get("args") if state.get("branch") == cfg.branch else None
+    if not checked:
+        fetched = _fetch_if_spelling(cfg, repo, unfinished, remote)
+    mismatch = _resume_mismatch(cfg, state, path, _accepted_args(cfg, unfinished, fetched, remote))
     if mismatch is not None:
         return None, mismatch
+    if "args" in state:
+        # 受け入れて続ける状態の記録を今の表記へそろえ、完了の記録（`_done`）の引数と食い違わせない（#4634）
+        state.update(base=cfg.base, args=cfg.args())
     runtimes = (*participants.assign(cfg.participants), participants.FIXER)
-    try:
-        fetched = _fetch_both(cfg, ports, repo)
-    except DriveStopped as exc:
-        return None, Finish(exc.kind, exc.detail)
+    if fetched is None:
+        try:
+            fetched = _fetch_both(cfg, ports, repo)
+        except DriveStopped as exc:
+            return None, Finish(exc.kind, exc.detail)
     ws = workspace.prepare(repo, cfg.pr, fetched.head, runtimes)
     return _Run(cfg, ports, ws, state, path, fetched.base_branch, fetched.base_tip, fetched.diff_base, pr_head=fetched.head), None
 
