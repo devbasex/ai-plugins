@@ -162,13 +162,17 @@ plugins/ndf/src/ndf/
 
 **4a. 改名した登録が新しい名前にあれば、付け替えの残りを手で終える。** 記録を移した後は、同じ `rename` を打ち直しても「旧い名前が未登録」で止まり、続きから進めない。移動の後に止まった改名では、次の記録が旧い名前のまま残りうる。どれも、改名した登録が新しい名前にあると手順 3 で特定できたときだけ行う。特定できなければ行わず、記録の保全までで止める。
 
-| 残りうるもの | 確かめ方 | 終え方 |
-| --- | --- | --- |
-| `account.json` の `name` | `<登録簿>/<新>/account.json` の `name` | 旧い名前なら新しい名前へ書き換える（権限 0600 を保つ）。名前は表示用の項目で、無くても起動は動く |
-| ステータスラインの記録 | `<登録簿>/<新>/.ndf-statusline-auth.json` | 消す（次の更新で新しいパスの値で取り直される） |
-| `use` の指定 | 指定したプロジェクトで `ndf relay account show` | 旧い名前なら `ndf relay account use <新>` を打つ（外した間も解ける） |
-| API キーの結び付き | `ndf relay account list` のキーの行の結び付き先 | 旧い名前のままでも、API キーへの切り替えは動く。直すにはキーを `add-api-key` で登録し直す（キーの値が要る）。値が手元に無ければ外さずに残す |
-| 旧い名前の使用率の記録 | `<登録簿>/.usage-fetch/<旧>/` | 旧い名前を別の登録が使っていなければ、記録の `generation` のファイルを消してよい。分からなければ残す（残しても起動は誤らない） |
+この手順では、ファイルを消さず、API キーを登録し直さない。直すのは、記録の写しから読み取れた値で、改名した登録のものと照合できた項目だけである。照合に使う値（`state_dir`・`store`・`generation`・`new_generation`・`keys`・`new_mark`）を読み取れない項目は、直さずに残す。残したときに起きることは、表の「直さずに残したとき」の列のとおりで、どれも起動を止めない。
+
+| 残りうるもの | 確かめ方と照合 | 終え方 | 直さずに残したとき |
+| --- | --- | --- | --- |
+| `account.json` の `name` | `<登録簿>/<新>/account.json` の `name` | 旧い名前なら新しい名前へ書き換える（権限 0600 を保つ） | 一覧の表示が旧い名前になる。名前は表示用の項目で、起動は動く |
+| ステータスラインの記録 | `<登録簿>/<新>/.ndf-statusline-auth.json` | 何もしない。更新時刻から 60 秒を過ぎると、ステータスラインが新しいパスの値で取り直す | — |
+| `use` の指定 | 記録の `state_dir` の `relay/accounts/pinned.json` を開き、`account` と `store` を読む（`ndf relay account show` は環境変数 `NDF_CLAUDE_ACCOUNT` を先に返すので、保存済みの指定の確かめには使わない） | `account` が旧い名前で、`store` が今の登録簿か無いときだけ、そのプロジェクトで `ndf relay account use <新>` を打つ。`store` が別の登録簿の指定は変えない | その場所の指定が効かない。決定 5 の別の場所に残った指定と同じ扱い |
+| 一時的に外したアカウントの記録 | 記録の `state_dir` の `relay/accounts/held.json` の、旧い名前の下の `generation` の項目（`until` は終わりの時刻） | 項目があり、旧い名前に今の登録が無いか、今の登録の世代が `generation` と違うときだけ、その項目を新しい名前の下の `new_generation` の項目へ移す。新しい名前の下に同じ世代の項目があれば、`until` の遅い方を残す（付け替え処理と同じ規則）。移す間は、どの名前でも `ndf relay account` の操作と子の起動を動かさない | 外していた間が新しい名前に効かず、認証に失敗するアカウントが起動先に選ばれうる。選ばれた後は、既存の認証の失敗の扱いで外し直される（設計書の旧い版のラッパーと同じ） |
+| API キーの結び付き | API キーの登録簿（`<登録簿>/api-keys.json`）の行のうち、記録の `keys` にあるキーの名前で、行の `generation` が記録と同じもの | その行の `account` だけを新しい名前へ書き換える（`key`・`generation`・`added_at`・`monthly_usd` は変えない。権限 0600 を保つ）。`add-api-key` で登録し直さない（キーの確認が有料の API を 1 回呼び、`--monthly` を省くと月額の設定が消え、行の世代も作り直されるため）。書き換えた後に新しい名前へ結び付く行が 2 本になるなら書き換えない | 一覧の結び付き先が旧い名前になる。API キーへの切り替えは結び付きを読まないので動く |
+| 世代を持たない登録の Keychain の識別子 | 記録の写しの `new_mark` | 控えておく（新しい名前の項目の識別子で、手順 5 の完了の記録の `new_mark` と同じ役目）。後で新しい名前を `remove` すると、NDF は項目を識別できずに残す（既存の `Purged.left` の警告）。次の改名では旧い項目が `old_mark` 無しになり、消さずに警告される。どちらの後も、手順 4 と同じく、新しい名前のサービス名と控えた `new_mark` で選んで消す | 新しい名前の項目の持ち主を確かめられず、`remove` の後も残る |
+| 旧い名前の使用率の記録 | `<登録簿>/.usage-fetch/<旧>/` | 何もしない（消さない） | 旧い名前を同じ世代で使い直したときだけ、その使用率が参考に使われる。起動先の選択は取り直しで正される |
 
 改名した登録が旧い名前にあれば（移動の前に止まった）、旧い名前の登録はそのまま使える。手順 4 で写しを片付けた後、同じ `rename <旧> <新>` を打ち直せば、初めからやり直せる。
 
@@ -225,7 +229,8 @@ plugins/ndf/src/ndf/
 | `_locks` | `account_rename.py` | 新設 | `_locks(store: Path, old: str, new: str) -> ContextManager[None]` | 取得の排他を 2 つ、次に登録の排他を 2 つ、どちらも名前の辞書順で取る |
 | `_occupied` | `account_rename.py` | 新設 | `_occupied(store: Path, new: str) -> Optional[str]` | I1 の定義で新しい名前が空いていなければ、その理由の文を返す |
 | `_judge` | `account_rename.py` | 新設 | `_judge(store: Path, old: str, new: str, rec: Optional[RenameRecord], environ: Mapping[str, str]) -> Step` | 再実行の判定の表で、次に何をするかを決める。コピー元（旧い名前）の Keychain 項目は読まない（新しい名前の主キーの項目の識別子は、`WITHDRAW` の判定のために読む） |
-| `_source` | `account_rename.py` | 新設 | `_source(store: Path, old: str, step: Step, rec: Optional[RenameRecord], environ: Mapping[str, str]) -> Step` | 保留を当てた後に、コピー元の Keychain 項目の識別子と値を 1 回の起動で読み、`Step.source` に入れる。`RESUME` で確かめられなければ `WITHDRAW` を返す |
+| `_source` | `account_rename.py` | 新設 | `_source(store: Path, old: str, step: Step, rec: Optional[RenameRecord], environ: Mapping[str, str]) -> Step` | 保留を当てた後に、コピー元の Keychain 項目の識別子と値を 1 回の起動で読み、`Step.source` に入れる。照合する識別子（期待する `old_mark`）は、`RESUME` では記録の `old_mark`、`FRESH` では `_begin` と同じ関数 `_old_mark` で求めた値である。結果は下の「コピー元の確かめ」の表のとおり |
+| `_old_mark` | `account_rename.py` | 新設 | `_old_mark(store: Path, old: str, account: Mapping[str, Any]) -> Optional[str]` | 設計書の決定 4 の表の `old_mark` を求める。世代が識別子の形ならその値。世代を持たない登録は、`done(store, old)` の指紋が今の登録と同じならその `new_mark`。どちらでもなければ None。`_source`（`FRESH`）と `_begin` の両方がこの関数を使う |
 | `_begin` | `account_rename.py` | 新設 | `_begin(store: Path, state_dir: Path, old: str, new: str) -> RenameRecord` | 通常の改名で、記録の値を決めて `.renaming/active/` へ書く |
 | `_copy` | `account_rename.py` | 新設 | `_copy(store: Path, rec: RenameRecord, environ: Mapping[str, str]) -> RenameRecord` | コピー処理（使用率の記録・Keychain） |
 | `_move` | `account_rename.py` | 新設 | `_move(store: Path, rec: RenameRecord) -> RenameRecord` | 移動処理（記録の `moving` を真にして書く・設定ディレクトリの rename・`moved` へ `config_dir` を足す・`account.json` の `name`・ステータスラインの記録） |
@@ -283,7 +288,7 @@ plugins/ndf/src/ndf/
 5. `rename_records.active` と `involving`
 6. `_judge`（コピー元の Keychain 項目を読まずに、ディレクトリ・記録・新しい名前の項目の識別子で `Step` の種類を決める）
 7. `FRESH`・`RESUME` で、旧い名前の設定ディレクトリに保留（`.ndf-oauth-pending.json`）があれば、`account_dir.settle_pending(store, <旧い名前のディレクトリ>, <旧い名前での世代>, <共有の設定ファイル>, <資格情報の保存先の対象>)` を 1 回呼ぶ（設計書の決定 3）。呼んだ後も保留が残れば `RenameError("refused")` で止まる。`FRESH` では記録を書かない
-8. `FRESH`・`RESUME` で、`_source` がコピー元の Keychain 項目の識別子と値を読む（macOS だけ）。保留を当てた後に読むので、保留から旧い項目へ当てた最新のトークンが `Step.source` に入る。`RESUME` でコピー元を確かめられなければ `WITHDRAW` に替える
+8. `FRESH`・`RESUME` で、`_source` がコピー元の Keychain 項目の識別子と値を読む（macOS だけ）。保留を当てた後に読むので、保留から旧い項目へ当てた最新のトークンが `Step.source` に入る。`FRESH` でも `RESUME` でも期待する識別子と照合し、確かめられなければ `FRESH` は記録を書かずに `refused`、`RESUME` は `WITHDRAW` に替える（「コピー元の確かめ」の表）
 9. `Step` ごとの処理
 10. 完了にした後、前の改名の完了の記録 `done(store, old)` があり、その指紋が今回の記録と同じなら、`drop(place="done")` で消す（`_locks` の中。`old_mark` は `_begin` が引き継ぎ済み）
 
@@ -295,13 +300,24 @@ plugins/ndf/src/ndf/
 | `_judge` | 終えていない記録があり、引数が今回と違う | `RenameError("refused")`。案内は `busy_text`（I3） |
 | `_judge` | 終えていない記録・記録の `store` が今の登録簿と違う | `RenameError("refused")`。始めた登録簿で打ち直す案内 |
 | `_judge` | 終えていない記録・旧が一致・新が空き | `RESUME`（使用中を確かめ直し、手順 7 の保留の解消と手順 8 のコピー元の確かめの後、コピー処理から） |
-| `_source` | `RESUME` で、保留を当てた後に読んだコピー元の項目を確かめられない | `WITHDRAW`（取り下げて `refused`。案内は `add` でログインし直す） |
 | `_judge` | 終えていない記録・旧が一致・新が空きでないか、新しい名前の主キーの項目が `new_mark` を持たない | `WITHDRAW`（取り下げて `refused`。案内は別の名前で改名し直す） |
 | `_judge` | 終えていない記録・`rename_records.moved_dir` が真・`new_matches` が真（旧が無いか不一致） | `AFTER_MOVE`（`moved` に `config_dir` が無ければ足し、`name` とステータスラインの残りを済ませてから付け替え処理へ） |
 | `_judge` | 終えていない記録・旧も新も無いか不一致・`moving` が偽（`AFTER_MOVE` の行より先に判定する。`moved_dir` が真でも、新しい名前の登録が消えていればここか次の行へ来る） | `GONE_BEFORE`（`_withdraw(after_move=False)` の後 `refused`） |
 | `_judge` | 終えていない記録・旧も新も無いか不一致・`moving` が真 | `GONE_AFTER`（`_withdraw(after_move=True)` の後 `refused`） |
 
 コピー元の Keychain 項目の確かめは macOS だけで行い（`account_files.keeps_in_keychain()` が真のとき）、Linux では「確かめられる」として扱う。確かめは `_judge` ではなく、保留を当てた後の `_source` が行う。保留の書き戻しは旧い Keychain 項目の値を書き換えるので、先に読むと、当てる前の古い値を写すことになるためである。`_source` は読んだ旧い項目の値を `Step` に持たせ、`_copy` はその値を使い、読み直さない（決定 4 の「この 1 回で読んだ値を、コピーにも…使い、移動までに読み直さない」）。保留の書き戻しは、この読み取りより前に終わり、移動まで改名が排他を持つので、間に値が変わることは無い。
+
+コピー元の確かめ（`_source`、macOS だけ）は、保留を当てた後に旧い名前の主キーの項目を `read_item_marked` で 1 回読み、次のように分ける。`FRESH` では記録をまだ書いていないので、止まっても何も残らない。
+
+| 期待する識別子 | 読み取りの結果 | `FRESH` | `RESUME` |
+| --- | --- | --- | --- |
+| 有る | 識別子が同じ | 値を `Step.source` に入れて進む | 同じ |
+| 有る | 識別子が違う・項目が無い | `RenameError("refused")`。「旧い名前の Keychain の項目を改名のコピー元と確かめられない。`ndf relay account add <旧>` でログインし直してから改名する」 | `WITHDRAW`（取り下げて同じ案内） |
+| 無い（世代を持たない登録の最初の改名） | 項目が有る（識別子の有無を問わない） | 値を `Step.source` に入れて進む（Claude が読む項目そのもの。設計書の決定 4 の右の列） | 同じ |
+| 無い | 項目が無い | `RenameError("refused")`。「旧い名前の資格情報が Keychain に無い。`ndf relay account add <旧>` でログインし直す」 | `WITHDRAW`（同じ案内） |
+| どちらでも | 読み取りの失敗（ロック・時間切れ・拒否） | `RenameError("unknown")`。打ち直しの案内 | `RenameError("unknown")`。記録を残す |
+
+`FRESH` でも期待する識別子を求めて照合するのは、前に改名した世代を持たない登録を再び改名するとき、旧い名前の主キーに別の資格情報が置かれていれば写さないためである。期待する識別子は `_old_mark` が完了の記録 `done(store, old)` の指紋を照合して求め、`_begin` は同じ値を記録の `old_mark` に書く。
 
 `_copy` の Keychain の分岐は、設計書の決定 4 の表のとおりである。宛先の主キーの項目を `read_item_marked` で読み、次のように分ける。
 
@@ -358,6 +374,7 @@ plugins/ndf/src/ndf/
 | `_move` | `account_registry.write`・`account_registry.secure` | `grep -n "def write\|def secure"` | 使う。移した後に `secure(store, new)` で 0700・0600 を確かめる |
 | `_fix_statusline` | `account_registry.write` | 同上 | 使う |
 | `_withdraw` | `rename_links.drop_fetch`・`account_login.drop_item_marked` | この詳細設計 | 使う |
+| `_old_mark` | `account_login._own_mark` | `grep -n "def _own_mark" account_login.py` | 使わない。`account_login` の非公開の関数で、`account_rename` から呼ぶと非公開の関数への依存ができる。引く条件（完了の記録の `new` が対象の名前で、指紋が今の登録と同じ）は同じなので、`rename_records.done` を直に読む |
 | `_begin` | `account_registry.legacy_generation`・`account_files.new_mark` | `grep -n "def legacy_generation\|def new_mark"` | 使う |
 
 ### 単体テストの観点
@@ -367,9 +384,9 @@ plugins/ndf/src/ndf/
 | `rename` | 世代を持つ登録と持たない登録で、一覧・`account.json`・使用率の記録・指定・外したアカウント・API キーが新しい名前になる（受け入れ条件 1〜8） | 同じ名前で空の `moved`。形の違う同じ名前（`../x` を 2 つ）は `invalid`。終えた後の打ち直しで 1 回目と同じ `moved` | 名前の形の誤り・排他の時間切れで何も変えない |
 | `_locks` | `rename a b` と `rename b a` を 2 本のスレッドで同時に打ってもデッドロックしない | 片方の名前の排他だけが取られている | 待ちきれなければ `store_in_use` |
 | `_occupied` | 空きなら None | `names` に載らない空のディレクトリ・シンボリックリンク・`.removing/<新>/`・`.pending-<新>`・同じ名前の API キーのどれも空きでない | — |
-| `_source` | 保留を当てた後の旧い項目の値が `Step.source` に入る（保留から旧い項目へ当てた最新のトークンが新しい名前へ写る） | Linux では読まずに「確かめられる」 | 識別子が `old_mark` と違えば `RESUME` が `WITHDRAW` になる |
+| `_source` | 保留を当てた後の旧い項目の値が `Step.source` に入る（保留から旧い項目へ当てた最新のトークンが新しい名前へ写る）。`FRESH` でも期待する識別子と照合する | 世代を持たない登録で、前の改名の完了の記録の指紋が一致すれば、その `new_mark` を期待する識別子にし、旧い名前の主キーに識別子の違う項目があれば写さずに `refused`（記録を書かない）。完了の記録の指紋が違えば期待する識別子は無く、主キーの項目を写す。Linux では読まずに「確かめられる」 | `FRESH`・`RESUME` の各々で、識別子が違う・項目が無い・読み取りの失敗が、上の表の結果になる |
 | `_judge` | 再実行の判定の表の各行が表の `Step` を返す。`moved` に `config_dir` があり新旧のディレクトリがどちらも無ければ `GONE_AFTER` | 完了の記録があり、旧い名前を使い直した登録がある | 使用中・削除の途中・別の改名の途中・別の登録簿の記録で `refused`。使用の届けを消さない |
-| `_begin` | 記録の値が設計書の表のとおり（世代を持たない登録の `new_generation` は新しい名前の旧世代値、`new_mark` は乱数） | 前の改名の完了の記録の指紋が一致すれば `old_mark` を引き継ぐ | API キーの名前と重なれば記録を書かない |
+| `_begin` | `old_mark` に `_old_mark` と同じ値を書く。記録の値が設計書の表のとおり（世代を持たない登録の `new_generation` は新しい名前の旧世代値、`new_mark` は乱数） | 前の改名の完了の記録の指紋が一致すれば `old_mark` を引き継ぐ | API キーの名前と重なれば記録を書かない |
 | `rename`（保留の解消） | 世代を持たない登録で、保留だけに更新済みのトークンがあると、改名の前に認証ファイルへ当たり、改名の後の起動で捨てられない | 保留が無ければ `settle_pending` を呼ばない | 当てられない保留が残れば記録を書かずに `refused` |
 | `_copy` | 使用率の記録と Keychain 項目を新しい側へコピーする。旧い側は消さない | 前回のコピーが古ければ書き直す。同じなら何もしない | 書き直しが `duplicate` なら `refused`。読み取りの失敗で `unknown` |
 | `_move` | ディレクトリが移り、`name` だけが変わる。0700・0600 | `moved` に `config_dir` があれば rename を打たない | rename の失敗で `moved` が変わらない。rename の直後に記録の書き込みだけを失敗させると、打ち直しは `AFTER_MOVE` へ進み、起動の側も読み替える。さらに旧い中継で新しい名前を外してから打ち直すと `GONE_AFTER` になり、旧い側の使用率の記録と `old_mark` の項目が片付く |
