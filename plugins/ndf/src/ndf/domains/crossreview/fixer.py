@@ -183,9 +183,13 @@ def _fix_record(
     return {"commit": found.get("commit"), "reported": len(reported), "fixed": fixed, **kept}
 
 
-def take_fix(run: FixRun, path: Path, round_no: int, mvv: Optional[str] = None) -> dict[str, Any]:
-    """修正の結果をジャーナルへ読み込む。結果ファイルは呼び手が状態ファイルへ書いてから `consume` で移す。"""
-    return _fix_record(run.journal, run.ref, path, run.cfg.handed, round_no, mvv)
+def take_fix(
+    run: FixRun, path: Path, round_no: int, mvv: Optional[str] = None, handed: Optional[Sequence[fin.Handed]] = None
+) -> dict[str, Any]:
+    """修正の結果をジャーナルへ読み込む。結果ファイルは呼び手が状態ファイルへ書いてから `consume` で移す。`handed` はその修正担当へ
+    渡した足すべき内容（None なら今回の `--findings`）。前の起動が残した結果は、そのラウンドの `handed_given` を渡す（再起動で
+    `--findings` の同じ位置の本文を書き換えても、前の本文への決定を新しい本文に記録しない。PR 5584 の r3-1）。"""
+    return _fix_record(run.journal, run.ref, path, run.cfg.handed if handed is None else handed, round_no, mvv)
 
 
 def consume(path: Path, round_no: int, label: str = "round") -> None:

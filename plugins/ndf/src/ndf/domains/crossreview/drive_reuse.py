@@ -26,7 +26,7 @@ RETURNED = "head・条件が変わらず新しい材料も無いので、区分 
 class Exhausted(NamedTuple):
     """前回の結果を返す、上限で止まった区分。`detail` は止まりの文、`rows` はその区分の記録、`plan` は今の上限で当て直した計画。
     `head` は止まったときの head（今の HEAD と同じ。MVV の確かめ直しの対象）、`carried` は止まったラウンドでまだ決めていなかった
-    足すべき内容のうち今回の `--findings` に無い分（要約に保存し、引数から省いても結果の判定で扱う）。"""
+    足すべき内容のすべて（要約に保存し、`--findings` の有無と中身によらず結果の判定で扱う。重なりは判定が id と本文の組で除く）。"""
 
     detail: str
     pool: str
@@ -84,9 +84,8 @@ def exhausted(run: Any, pool: str, pending: Optional[Mapping[str, Any]], basis_o
         return None
     if not same:
         return None
-    ids = {h.id for h in run.cfg.handed}
-    carried = tuple(h for h in rd.handed_given(last) if h.id not in ids)
-    return Exhausted(rd.exhausted_detail(plan, stopped, run.cfg.settings.limits_ignored), stopped, rows, plan, head, carried)
+    detail = rd.exhausted_detail(plan, stopped, run.cfg.settings.limits_ignored)
+    return Exhausted(detail, stopped, rows, plan, head, rd.handed_given(last))
 
 
 def restore_stop(run: Any, spent: Exhausted) -> Exhausted:

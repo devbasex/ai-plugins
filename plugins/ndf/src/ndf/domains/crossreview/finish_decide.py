@@ -288,8 +288,8 @@ def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Ver
     early = _early(review)
     if early is not None:
         return early
-    ids = {h.id for h in handed}
-    decisions, gaps = _handed((*handed, *(h for h in review.carried if h.id not in ids)), review.findings)
+    given = set(handed)  # 引き継いだ足すべき内容は、id と本文の組が同じものだけを重なりとして除く
+    decisions, gaps = _handed((*handed, *(h for h in review.carried if h not in given)), review.findings)
     gaps = _finding_gaps(review.findings, mvv_checked=review.mvv_checked, unsent_citations=review.unsent_citations) + gaps
     counts = _counts(review.findings)
     if review.stop is not None and review.stop[0] == "incomplete":  # 予備延長枠を使い切った（ラウンドを足さずに人へ戻す。#4850 の決定 4）

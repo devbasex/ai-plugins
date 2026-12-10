@@ -309,13 +309,13 @@ def test_only_findings_not_given_to_the_stopped_round_run_again(repos: Repos, wt
     rows = _state(st)["rounds"]
     assert rows[-1]["verdict"] == fin.MAX_ROUNDS
     assert rows[-1][rd.HANDED_GIVEN] == [{"id": "rebuild-1", "text": "見出しを直す"}]
-    fake, got = _reopen(capsys, monkeypatch, st, wt, *given)
-    _returned(fake, got, st, rows)
-    fake, got = _reopen(capsys, monkeypatch, st, wt)
-    _returned(fake, got, st, rows)
-    assert got["status"] != "ok" and fin.GAP_UNHANDLED in [g["kind"] for g in got["gaps"]]
-    _, again = run_cli(capsys, "finish", "--summary", str(st / drive.SUMMARY_NAME))
-    assert again["status"] != "ok" and fin.GAP_UNHANDLED in [g["kind"] for g in again["gaps"]]
+    # 同じ足すべき内容を渡し直した開き直しも、渡し直さなかった開き直しも、保存した要約の判定し直しに欠けが残る（r3-4）
+    for extra in (given, ()):
+        fake, got = _reopen(capsys, monkeypatch, st, wt, *extra)
+        _returned(fake, got, st, rows)
+        assert got["status"] != "ok" and fin.GAP_UNHANDLED in [g["kind"] for g in got["gaps"]]
+        _, again = run_cli(capsys, "finish", "--summary", str(st / drive.SUMMARY_NAME))
+        assert again["status"] != "ok" and fin.GAP_UNHANDLED in [g["kind"] for g in again["gaps"]]
     # 前の本文を直したとした記録にしてから、同じ位置（rebuild-1）に別の本文を渡す（修正担当が決めなかったので行はまだ無い）
     ref = store.state_pr(st, PR)
     data = store.read_object(ref.path)
@@ -516,6 +516,33 @@ GIVEN = {rd.HANDED_GIVEN: [{"id": "rebuild-1", "text": "見出しを直す"}]}
 )
 def test_handed_known(last: dict, undecided: list, known: bool) -> None:
     assert rd.handed_known(last, undecided) is known
+
+
+def test_carried_findings_are_matched_by_id_and_text() -> None:
+    """PR 5584 の r3-3: 止まったときに決めていなかった B と同じ id の、決めた別の本文 A を渡し直しても、引き継いだ B は欠けに残る。
+    同じ組の重なりは 1 件にする。"""
+    a, b = fin.Handed("rebuild-1", "見出しを直す"), fin.Handed("rebuild-1", "表を直す")
+    done = fin.Finding("rebuild-1", a.text, fin.FIXED, "直した")
+    review = fin.Review(fin.MAX_ROUNDS, 2, (done,), carried=(b, a))
+    got = fin.finish(review, (a,))
+    assert [g["name"] for g in got.gaps if g["kind"] == fin.GAP_UNHANDLED] == ["rebuild-1"]
+    assert len(got.decisions) == 1
+
+
+def test_a_left_fix_result_is_taken_with_the_findings_given_to_that_fixer(monkeypatch) -> None:
+    """PR 5584 の r3-1: 前の起動が残した修正の結果は、そのラウンドで修正担当へ渡した足すべき内容（`handed_given`）と組にして読み込む。
+    再起動で同じ位置の本文を書き換えても、前の本文への決定を新しい本文に記録しない。記録に無ければ今回の `--findings` を使う。"""
+    taken: list[Any] = []
+    monkeypatch.setattr(drive.store, "pending_fix_result", lambda *a: Path("fix.json"))
+    monkeypatch.setattr(drive.fixer, "take_fix", lambda run, path, n, mvv=None, handed=None: taken.append(handed) or {"commit": "c1"})
+    monkeypatch.setattr(drive.fixer, "check_advanced", lambda *a: None)
+    monkeypatch.setattr(drive.fixer, "consume", lambda *a: None)
+    monkeypatch.setattr(drive, "_save", lambda run: None)
+    cfg = SimpleNamespace(state_dir=None, handed=(fin.Handed("rebuild-1", "表を直す"),))
+    for given in (GIVEN, {}):
+        last = {"round": 1, "head": "h1", "verdict": CR, rd.KIND: rd.NORMAL, rd.LAST: False, **given}
+        drive._ingest_pending(SimpleNamespace(data={"rounds": [last]}, cfg=cfg, ref=None))
+    assert taken == [(fin.Handed("rebuild-1", "見出しを直す"),), None]
 
 
 @pytest.mark.parametrize("ignored", [False, True])
