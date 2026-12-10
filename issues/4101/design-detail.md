@@ -1,6 +1,6 @@
 # #4101 の詳細設計: 環境変数の検査 `spec-env`・契約の行・名前の定数の外し方
 
-[設計文書](./issue-4101-design.md)の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。書き方と、別ファイルにする条件は `design` の `references/detailed-design.md` にある。
+[設計文書](design.md)の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。書き方と、別ファイルにする条件は `design` の `references/detailed-design.md` にある。
 
 ## 地図
 

@@ -4,9 +4,9 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4685-requirements.md](./issue-4685-requirements.md)（受け入れ条件 1〜10）
-- 設計書: [issue-4685-design.md](./issue-4685-design.md)。詳細設計書: [issue-4685-design-detail.md](./issue-4685-design-detail.md)
-- 単位: [issue-4685-plan.units.json](./issue-4685-plan.units.json)
+- 要求仕様: [issue-4685-requirements.md](requirements.md)（受け入れ条件 1〜10）
+- 設計書: [issue-4685-design.md](design.md)。詳細設計書: [issue-4685-design-detail.md](design-detail.md)
+- 単位: [issue-4685-plan.units.json](plan.units.json)
 - モード: `standard`（公開インタフェース（`ndf lanes row` のサブコマンドの返り）が変わり、新設する関数が 2 つ以上あるため、設計書・詳細設計書・実装計画のどれも省けない）
 
 ## 修正対象

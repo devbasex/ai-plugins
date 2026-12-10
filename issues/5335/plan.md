@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5335-requirements.md](./issue-5335-requirements.md)
-- 設計書: [issue-5335-design.md](./issue-5335-design.md)（詳細設計は設計書の「どこを変えるか」に畳んである）
+- 要求仕様: [issue-5335-requirements.md](requirements.md)
+- 設計書: [issue-5335-design.md](design.md)（詳細設計は設計書の「どこを変えるか」に畳んである）
 - モード: `standard`（スプリントの課題が 3 つ（#4634・#4716・#5335）あり、実装計画を省く条件「課題 1」に当たらない）
 
 ## 修正対象

@@ -1,6 +1,6 @@
 # #4879 の詳細設計（続き）: 直す担当 `ci-fix`・`fix` の入力と手順
 
-この文書は [issue-4879-design-detail.md](issue-4879-design-detail.md) の続きで、行数の上限のために分けた。語の意味・地図・依存の向きは、そちらの文書にある。`s/` は `plugins/ndf/src/ndf/`、`c/` は `plugins/ndf/contracts/` を表す。
+この文書は [issue-4879-design-detail.md](design-detail.md) の続きで、行数の上限のために分けた。語の意味・地図・依存の向きは、そちらの文書にある。`s/` は `plugins/ndf/src/ndf/`、`c/` は `plugins/ndf/contracts/` を表す。
 
 `ci-fix` と `fix` は、NDF の既存の worker の種類である。worker は、プランのステップが作業を 1 つ渡して起動する AI の担当で、`ndf worker run` が起動する。`ci-fix` は CI で落ちたチェックを、`fix` は手元のテストの落ちを直して、作業場所でコミットする。どちらも、設計・実装・マージのプランがこれまでも使っている。
 

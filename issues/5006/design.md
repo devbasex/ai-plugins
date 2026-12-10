@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5006-requirements.md](./issue-5006-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5006-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 変えるのは、計画の耐久ワークフローの読み直しと判断、`ndf lanes status` の 3 か所である。太枠が変える箇所、点線が足す箇所である。今は、読み直しも `ndf lanes status` も GitHub を読まない。この設計では、GitHub を読むのは読み直しだけにする。`ndf lanes status` は GitHub を読まず、計画のステートマシンに開いている知らせを読んで、ベースブランチとの関係を出すようにする。
 
@@ -23,11 +23,11 @@ graph TD
 
 | 点 | 今の構造 | 根拠 |
 | --- | --- | --- |
-| 読み直しの材料 | 計画とレーンのステートマシン（DB）と、ラッパーの一覧・スプリントの待ち（サブコマンド）。GitHub は読まない | [plugins/ndf/src/ndf/progress/plan/run.py](../plugins/ndf/src/ndf/progress/plan/run.py) の `observe`・`snapshot_of` |
-| 知らせの種類 | 起動できなかった（`launch_failed`）・止まった（`lane_stalled`）・止められなかった（`halt_failed`）・レーンへ回答を返送できない（`delivery_failed`）・一覧の作り直しが済んでいない（`relist_pending`）の 5 つ。要求仕様書の受け入れ条件 10 が退行しないことを求めるのは、はじめの 3 つである | [plugins/ndf/src/ndf/progress/plan/run_acts.py](../plugins/ndf/src/ndf/progress/plan/run_acts.py) の定数、`run.py` の `NOTICE_FIELDS` |
+| 読み直しの材料 | 計画とレーンのステートマシン（DB）と、ラッパーの一覧・スプリントの待ち（サブコマンド）。GitHub は読まない | [plugins/ndf/src/ndf/progress/plan/run.py](../../plugins/ndf/src/ndf/progress/plan/run.py) の `observe`・`snapshot_of` |
+| 知らせの種類 | 起動できなかった（`launch_failed`）・止まった（`lane_stalled`）・止められなかった（`halt_failed`）・レーンへ回答を返送できない（`delivery_failed`）・一覧の作り直しが済んでいない（`relist_pending`）の 5 つ。要求仕様書の受け入れ条件 10 が退行しないことを求めるのは、はじめの 3 つである | [plugins/ndf/src/ndf/progress/plan/run_acts.py](../../plugins/ndf/src/ndf/progress/plan/run_acts.py) の定数、`run.py` の `NOTICE_FIELDS` |
 | 知らせの開閉の型 | 止まりの知らせは、知らせのキーごとに 1 回だけ開き（`noticed`）、判定を読めた読み直しでそのキーが消えたら閉じる（`Withdraw`） | `run_decide.py` の `_notice_stalls`・`_withdrawable` |
-| レーンの Pull Request の番号 | スプリントのステートマシンの文脈の `pr`（工程「Pull Request」が出力に書く） | [plugins/ndf/src/ndf/progress/run_view.py](../plugins/ndf/src/ndf/progress/run_view.py) の `last_pr` |
-| GitHub の読み取り | GraphQL のエイリアスで複数の Pull Request を 1 回のクエリにまとめて読む部品がある | [plugins/ndf/src/ndf/adapters/github.py](../plugins/ndf/src/ndf/adapters/github.py) の `GitHub.aliased`・`GitHub.pulls` |
+| レーンの Pull Request の番号 | スプリントのステートマシンの文脈の `pr`（工程「Pull Request」が出力に書く） | [plugins/ndf/src/ndf/progress/run_view.py](../../plugins/ndf/src/ndf/progress/run_view.py) の `last_pr` |
+| GitHub の読み取り | GraphQL のエイリアスで複数の Pull Request を 1 回のクエリにまとめて読む部品がある | [plugins/ndf/src/ndf/adapters/github.py](../../plugins/ndf/src/ndf/adapters/github.py) の `GitHub.aliased`・`GitHub.pulls` |
 
 受け入れ条件 10 の前提として、要求仕様書が設計の工程で打つよう求めた既存のテストを確かめた。2026-12-01 に `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress -q -n 4 -k "stall or launch"` で 318 件が通った。
 
@@ -116,7 +116,7 @@ graph TD
 | 互換性 | 足すだけで、今の読み手（オーガナイザー・スクリプト）は読み方を変えなくてよい |
 | 置く場所と検査 | `plugins/ndf/contracts/schemas/io/lanes.result.schema.json` の `items` の要素に `base` を足し、`ndf check --write-spec` で `plugins/ndf/docs/contracts/commands.md` を作り直す。CI の規約の検査が生成の食い違いを落とす |
 
-オーガナイザーが読む手順（[parallel.md](../plugins/ndf/skills/development-workflow/references/parallel.md) の `ndf lanes wait` の知らせの表）に `base_behind` の行を足す。その行には、レーンの conductor へベースブランチのマージを促すことと、マージの後に耐久ワークフローが閉じることを書く。
+オーガナイザーが読む手順（[parallel.md](../../plugins/ndf/skills/development-workflow/references/parallel.md) の `ndf lanes wait` の知らせの表）に `base_behind` の行を足す。その行には、レーンの conductor へベースブランチのマージを促すことと、マージの後に耐久ワークフローが閉じることを書く。
 
 ## 処理の流れ
 
@@ -255,7 +255,7 @@ GitHub の読み取りは、テストダブル（番号の並びを受けて決�
 | 10 | 既存の `pytest plugins/ndf/tests/progress -k "stall or launch"` の 318 件がそのまま通る | 既存の知らせの開閉を変えると落ちる |
 | 非機能 | 同じリポジトリの 3 本のレーンで GitHub のテストダブルの呼び出しが 1 回で、番号が 3 つ渡る。計画と別のリポジトリのレーンを 1 本足すと呼び出しが 2 回になり、そのレーンの衝突も知らせる。アダプタはクエリのエイリアスを番号ごとに組み、1 回の GraphQL を送る | レーンごとに呼ぶか、別のリポジトリのレーンを計画のリポジトリで読むと落ちる |
 
-詳細設計は [issue-5006-design-detail.md](./issue-5006-design-detail.md) にある（新設する関数 13・シグネチャを変える関数 0）。
+詳細設計は [issue-5006-design-detail.md](design-detail.md) にある（新設する関数 13・シグネチャを変える関数 0）。
 
 ## 設計の結果
 

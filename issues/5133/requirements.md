@@ -32,8 +32,8 @@
 
 SSOT（その事実の唯一の保存先）:
 
-- hook の判定の決まり: [docs/specifications/ndf-production-merge-approval.md](../docs/specifications/ndf-production-merge-approval.md) と [docs/specifications/ndf-rebuild.md](../docs/specifications/ndf-rebuild.md) の決定 91
-- guard の一覧: [plugins/ndf/contracts/hooks/guards.json](../plugins/ndf/contracts/hooks/guards.json) の `merge-production`
+- hook の判定の決まり: [docs/specifications/ndf-production-merge-approval.md](../../docs/specifications/ndf-production-merge-approval.md) と [docs/specifications/ndf-rebuild.md](../../docs/specifications/ndf-rebuild.md) の決定 91
+- guard の一覧: [plugins/ndf/contracts/hooks/guards.json](../../plugins/ndf/contracts/hooks/guards.json) の `merge-production`
 
 ### エンジニア向けの補足
 

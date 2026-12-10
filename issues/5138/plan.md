@@ -3,8 +3,8 @@
 受け入れ条件のハッシュ値: #5138=3f45d2393677
 
 ## 関連リンク
-- 要求仕様: [issue-5138-requirements.md](./issue-5138-requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5138 ）。受け入れ条件は番号で指す
-- 設計書: [issue-5138-design.md](./issue-5138-design.md)、詳細設計書: [issue-5138-design-detail.md](./issue-5138-design-detail.md)
+- 要求仕様: [issue-5138-requirements.md](requirements.md)（元の課題は https://github.com/devbasex/ai-plugins/issues/5138 ）。受け入れ条件は番号で指す
+- 設計書: [issue-5138-design.md](design.md)、詳細設計書: [issue-5138-design-detail.md](design-detail.md)
 - モード: `standard`（主の部分は機能追加。触るファイルが 4 を超え、新設する関数があるため、設計書・詳細設計書・実装計画のどれも省かない）
 
 ## 修正対象

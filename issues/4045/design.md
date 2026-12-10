@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-4045-requirements.md](./issue-4045-requirements.md)、正は #4045 の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。前提にするコードは、#4014 の実装をマージしたスプリントブランチ `sprint/p12-lcrfast-r1`（head `68d887913`）の形である。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4045-requirements.md](requirements.md)、正は #4045 の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。前提にするコードは、#4014 の実装をマージしたスプリントブランチ `sprint/p12-lcrfast-r1`（head `68d887913`）の形である。
 
 ```mermaid
 graph TD
@@ -255,7 +255,7 @@ graph TD
 
 ## どこを変えるか
 
-新設する関数が 3 つ（`criteria_of`・`kept_applies`・`kept_without_impact`）・シグネチャを変える関数が 2 つ（`effective_severity`・`journal._raised`）あるため、詳細設計は [issue-4045-design-detail.md](./issue-4045-design-detail.md) に分けた。
+新設する関数が 3 つ（`criteria_of`・`kept_applies`・`kept_without_impact`）・シグネチャを変える関数が 2 つ（`effective_severity`・`journal._raised`）あるため、詳細設計は [issue-4045-design-detail.md](design-detail.md) に分けた。
 
 ## 設計の結果
 

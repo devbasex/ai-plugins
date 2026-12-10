@@ -1,6 +1,6 @@
 # #4106 の詳細設計: 省いた回答を消費の直前に判定の対象と照合する
 
-設計文書 [issue-4106-design.md](./issue-4106-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。別ファイルにしたのは、新設する関数と型が 6 つ（`mvv_targets`・`mvv_vouch`・`git_base_tip`・`rewait`・`Unread`・`shared_remote`）あり、シグネチャを変える関数が 2 つ（`gate_outcome`・`github_observe`）あるためである。パスは `plugins/ndf/` からの相対で書く。#3959 の実装の後の形を前提にする。#4105 の実装はどちらが先でもよく、先後で変わるところは各節に書く（設計文書の決定 7）。
+設計文書 [issue-4106-design.md](design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。別ファイルにしたのは、新設する関数と型が 6 つ（`mvv_targets`・`mvv_vouch`・`git_base_tip`・`rewait`・`Unread`・`shared_remote`）あり、シグネチャを変える関数が 2 つ（`gate_outcome`・`github_observe`）あるためである。パスは `plugins/ndf/` からの相対で書く。#3959 の実装の後の形を前提にする。#4105 の実装はどちらが先でもよく、先後で変わるところは各節に書く（設計文書の決定 7）。
 
 ## 地図
 

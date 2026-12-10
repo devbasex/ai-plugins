@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・閉じた理由は要求仕様書（[issue-5239-requirements.md](./issue-5239-requirements.md)。要求の正）にある。この文書は「どう扱うか」と「なぜその扱いか」だけを書く。
+何が起きたか・閉じた理由は要求仕様書（[issue-5239-requirements.md](requirements.md)。要求の正）にある。この文書は「どう扱うか」と「なぜその扱いか」だけを書く。
 
 この Issue はスプリントの Issue の並び（スプリントのステートマシンの文脈の `issues`。`ndf progress show <ステートマシンの ID>` で読める）に入っているが、Issue そのものは閉じている（NOT_PLANNED）。スプリントの Issue の並びから Issue を外せるのは、設計承認ゲートの回答だけである（`development-workflow` の `approval-request.md` の `--drop`。処理は `plugins/ndf/src/ndf/progress/gate/answering.py` の `_dropped`）。図の太枠が、この Issue が通る位置である。
 

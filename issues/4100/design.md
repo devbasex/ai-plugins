@@ -6,7 +6,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-4100-requirements.md](./issue-4100-requirements.md)、正は #4100 の本文）にある。直す対象は #4044 の設計文書 [issue-4044-design.md](./issue-4044-design.md) と詳細設計 [issue-4044-design-detail.md](./issue-4044-design-detail.md) で、コードはまだ無い。パスは `plugins/ndf/` からの相対で書く。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4100-requirements.md](requirements.md)、正は #4100 の本文）にある。直す対象は #4044 の設計文書 [issue-4044-design.md](./issue-4044-design.md) と詳細設計 [issue-4044-design-detail.md](./issue-4044-design-detail.md) で、コードはまだ無い。パスは `plugins/ndf/` からの相対で書く。
 
 ```mermaid
 flowchart LR

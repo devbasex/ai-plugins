@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5037-requirements.md](./issue-5037-requirements.md)（元の Issue https://github.com/devbasex/ai-plugins/issues/5037 ）。受け入れ条件は `5037:<番号>` で指す
-- 設計書: [issue-5037-design.md](./issue-5037-design.md)。詳細設計書は [issue-5037-design-detail.md](./issue-5037-design-detail.md)。関数の仕様・異常系・単体テストの観点は詳細設計書にある
+- 要求仕様: [issue-5037-requirements.md](requirements.md)（元の Issue https://github.com/devbasex/ai-plugins/issues/5037 ）。受け入れ条件は `5037:<番号>` で指す
+- 設計書: [issue-5037-design.md](design.md)。詳細設計書は [issue-5037-design-detail.md](design-detail.md)。関数の仕様・異常系・単体テストの観点は詳細設計書にある
 - モード: `standard`（NDF を使うすべてのプロジェクトの承認の範囲と、`.ndf/` の設定のコントラクトを変えるため）
 
 ## 修正対象

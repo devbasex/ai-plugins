@@ -2,8 +2,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4580-requirements.md](./issue-4580-requirements.md)（正は https://github.com/devbasex/ai-plugins/issues/4580 の本文）。受け入れ条件は番号で指す
-- 設計書: [issue-4580-design.md](./issue-4580-design.md)、詳細設計書: [issue-4580-design-detail.md](./issue-4580-design-detail.md)
+- 要求仕様: [issue-4580-requirements.md](requirements.md)（正は https://github.com/devbasex/ai-plugins/issues/4580 の本文）。受け入れ条件は番号で指す
+- 設計書: [issue-4580-design.md](design.md)、詳細設計書: [issue-4580-design-detail.md](design-detail.md)
 - モード: `standard`（機能追加で、公開インタフェース（`release-steps`・`records close-check`・`progress new` の引数と結果）と設定のスキーマを変えるため）
 
 ## 出す順序

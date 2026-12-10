@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-4105-requirements.md](./issue-4105-requirements.md)、正は #4105 の本文）にある。この設計は #3959 の設計（[issue-3959-4055-design.md](../docs/specifications/ndf-mvv-gate-every-pace.md)・[issue-3959-4055-design-detail.md](../docs/specifications/ndf-mvv-gate-every-pace.md)）の実装の後の形を前提にし、#3959 の「レビューの保留」（`validation_rows`・`review_rows`・`review_holds`・検査 7）をそのまま使う。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4105-requirements.md](requirements.md)、正は #4105 の本文）にある。この設計は #3959 の設計（[issue-3959-4055-design.md](../../docs/specifications/ndf-mvv-gate-every-pace.md)・[issue-3959-4055-design-detail.md](../../docs/specifications/ndf-mvv-gate-every-pace.md)）の実装の後の形を前提にし、#3959 の「レビューの保留」（`validation_rows`・`review_rows`・`review_holds`・検査 7）をそのまま使う。
 
 ```mermaid
 graph LR
@@ -285,7 +285,7 @@ sequenceDiagram
 
 ## 用語
 
-設計文書の本文で使う新しい語を、実装の PR で用語集へ足す（この設計 PR は `issues/issue-4105-*` だけを触る）。MVV・レッドライン・進め方（`normal`・`auto`・`fast`）などの既存の語は用語集（[docs/glossary.md](../docs/glossary.md)）にあり、決定の根拠の Value の本文は `.ndf/mvv.md`（MVV 版 11）にある。
+設計文書の本文で使う新しい語を、実装の PR で用語集へ足す（この設計 PR は `issues/issue-4105-*` だけを触る）。MVV・レッドライン・進め方（`normal`・`auto`・`fast`）などの既存の語は用語集（[docs/glossary.md](../../docs/glossary.md)）にあり、決定の根拠の Value の本文は `.ndf/mvv.md`（MVV 版 11）にある。
 
 | 語 | 意味 | 反映 |
 | --- | --- | --- |
@@ -330,7 +330,7 @@ sequenceDiagram
 
 ## どこを変えるか
 
-詳細設計は別ファイル [issue-4105-design-detail.md](./issue-4105-design-detail.md) にした。新設する関数が 2 つ以上あり、既存の関数のシグネチャを変えるためである。
+詳細設計は別ファイル [issue-4105-design-detail.md](design-detail.md) にした。新設する関数が 2 つ以上あり、既存の関数のシグネチャを変えるためである。
 
 ## 設計の結果
 

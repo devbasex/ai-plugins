@@ -18,17 +18,17 @@
 
 ## 今の姿
 
-確定仕様では、工程「リファクタリング」はスプリントブランチで変えたファイルだけを改善の対象にする工程と定めている。確定仕様は、対象範囲を「`--scope` で渡す、この実行で直してよいファイル」と定め（[cross-refactoring-local-test-gate.md の「用語」](../docs/specifications/cross-refactoring-local-test-gate.md)）、用語集は状態ファイルを「完了の記録が無ければ、同じコマンドを実行し直す」ものと定めている（[docs/glossary.md](../docs/glossary.md) の「状態ファイル」）。
+確定仕様では、工程「リファクタリング」はスプリントブランチで変えたファイルだけを改善の対象にする工程と定めている。確定仕様は、対象範囲を「`--scope` で渡す、この実行で直してよいファイル」と定め（[cross-refactoring-local-test-gate.md の「用語」](../../docs/specifications/cross-refactoring-local-test-gate.md)）、用語集は状態ファイルを「完了の記録が無ければ、同じコマンドを実行し直す」ものと定めている（[docs/glossary.md](../../docs/glossary.md) の「状態ファイル」）。
 
 これまでの動きは次のとおりだった（main の 07325531d、NDF 11.3.3 で確かめた）。
 
 | 動き | これまでの振る舞い | 根拠 |
 | --- | --- | --- |
-| 範囲の作り方 | 設定 `workflow.launch.refactor` が無いときの既定の起動は、ステップを打つ時点で `git diff --name-only "<起点>...HEAD"` を読み、そのファイルを `--scope` に渡していた | [launch_scripts.py の `REFACTOR_WITH_PR`](../plugins/ndf/src/ndf/core/route/launch_scripts.py) |
-| 起点の決め方 | 作業場所でベースブランチの名前（`main`）が読めれば手元のブランチを使い、読めないときだけ `<リモート名>/main` を使っていた。手元の `main` は、メインディレクトリと worktree が共有するブランチで、取得（`git fetch`）では進まない | [command.py の `base_ref`](../plugins/ndf/src/ndf/progress/command.py) |
-| 再開の判定 | 状態ファイルに残した「結果を変える引数」（`--base` の値と `--scope` のファイルの並びを含む）と今回の引数が 1 つでも違えば、続けずに `invalid` で止めていた | [drive.py の `RunConfig.args` と `_resume_mismatch`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) |
+| 範囲の作り方 | 設定 `workflow.launch.refactor` が無いときの既定の起動は、ステップを打つ時点で `git diff --name-only "<起点>...HEAD"` を読み、そのファイルを `--scope` に渡していた | [launch_scripts.py の `REFACTOR_WITH_PR`](../../plugins/ndf/src/ndf/core/route/launch_scripts.py) |
+| 起点の決め方 | 作業場所でベースブランチの名前（`main`）が読めれば手元のブランチを使い、読めないときだけ `<リモート名>/main` を使っていた。手元の `main` は、メインディレクトリと worktree が共有するブランチで、取得（`git fetch`）では進まない | [command.py の `base_ref`](../../plugins/ndf/src/ndf/progress/command.py) |
+| 再開の判定 | 状態ファイルに残した「結果を変える引数」（`--base` の値と `--scope` のファイルの並びを含む）と今回の引数が 1 つでも違えば、続けずに `invalid` で止めていた | [drive.py の `RunConfig.args` と `_resume_mismatch`](../../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) |
 
-ほかの工程は、すでにリモート追跡ブランチを起点にしている。工程「実装」のレビューは `<リモート名>/<ベースブランチ>` を起点にし（[route/\_\_init\_\_.py](../plugins/ndf/src/ndf/core/route/__init__.py)、#3879 の決定 2）、工程「ドキュメント再構成」はリモート追跡ブランチを先に使う（[ndf-document-rebuild-default-launch.md の「起点の決め方」](../docs/specifications/ndf-document-rebuild-default-launch.md)）。
+ほかの工程は、すでにリモート追跡ブランチを起点にしている。工程「実装」のレビューは `<リモート名>/<ベースブランチ>` を起点にし（[route/\_\_init\_\_.py](../../plugins/ndf/src/ndf/core/route/__init__.py)、#3879 の決定 2）、工程「ドキュメント再構成」はリモート追跡ブランチを先に使う（[ndf-document-rebuild-default-launch.md の「起点の決め方」](../../docs/specifications/ndf-document-rebuild-default-launch.md)）。
 
 **根本原因:** 次の 2 つが重なっていた。
 
@@ -39,7 +39,7 @@
 
 - PR #4612: スプリントで変えたファイルは数十本だったが、範囲は 572 本になった（`docs/metrics/` などを含む）
 - PR #4848: 範囲に別のスプリント（#4911）のファイル 8 本が入った
-- どちらも、再開は次の文で断られた（[drive.py の `_resume_mismatch`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) が出す文）
+- どちらも、再開は次の文で断られた（[drive.py の `_resume_mismatch`](../../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) が出す文）
 
 ```text
 未完了の状態の対象ブランチか結果を変える引数が今回と違う。前と同じ引数で打ち直すか、状態ファイル <パス> を消してから打ち直す
@@ -92,7 +92,7 @@
 ## 前提
 
 - 前提 1: スプリントブランチへベースブランチをマージするときは、先に取得してからマージする。そのため、工程を流す時点のリモート追跡ブランチ（`<リモート名>/<ベースブランチ>`）は、マージしたコミットを含む
-- 前提 2: スプリントブランチ自身の変更でファイルの並びが変わったとき（スプリントでファイルを足したとき、変更を戻してファイルが外れたときなど）の再開は、これまでと同じく断ってよい。前回の範囲で選んだ改善案と予算をそのまま処理すると、今回の範囲に合わない処理になり、ファイルが外れたときは今回の対象外のファイルまで変更してスプリントの PR に送ってしまうため（[drive.py の `_resume_mismatch`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) の説明）
+- 前提 2: スプリントブランチ自身の変更でファイルの並びが変わったとき（スプリントでファイルを足したとき、変更を戻してファイルが外れたときなど）の再開は、これまでと同じく断ってよい。前回の範囲で選んだ改善案と予算をそのまま処理すると、今回の範囲に合わない処理になり、ファイルが外れたときは今回の対象外のファイルまで変更してスプリントの PR に送ってしまうため（[drive.py の `_resume_mismatch`](../../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) の説明）
 
 ## 受け入れ条件
 
@@ -101,7 +101,7 @@
       結果: `--scope` に渡るファイルは、スプリントブランチで足したか変えたファイルだけで、`origin/main` の側にだけ入ったファイルを含まない
 - [ ] 2. メインディレクトリの `main` が `origin/main` と同じ位置のとき、`--scope` に渡るファイルの並びは、この変更の前と同じになる（退行しない）
 - [ ] 3. リモートの無いリポジトリでは、これまでと同じく手元のベースブランチを起点に範囲を作り、工程が流れる（退行しない）
-      前提の確認（11.3.3 の時点）: これまでの [command.py の `base_ref`](../plugins/ndf/src/ndf/progress/command.py) は、手元のブランチが読めれば手元を使っていた。リモートの無い場合の振る舞いは、`pytest plugins/ndf/tests/progress/test_invoke_refactor.py -k remote` が通ることで確かめた
+      前提の確認（11.3.3 の時点）: これまでの [command.py の `base_ref`](../../plugins/ndf/src/ndf/progress/command.py) は、手元のブランチが読めれば手元を使っていた。リモートの無い場合の振る舞いは、`pytest plugins/ndf/tests/progress/test_invoke_refactor.py -k remote` が通ることで確かめた
 - [ ] 4. 前提: 工程が実装の途中で止まり、状態ファイルに未完了の記録が残っている
       操作: スプリントブランチを変えずにメインディレクトリの `main` を進め、同じ工程を流し直す
       結果: `invalid` で断られず、止まった項目から続く

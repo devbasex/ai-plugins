@@ -4,15 +4,15 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4634-requirements.md](./issue-4634-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4634-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 この文書で使う 3 つの語は次のとおりである。
 
-- 決定の根拠に挙げる「Value <番号>」は、このリポジトリの判断基準を定めた文書（プロジェクト MVV、[.ndf/mvv.md](../.ndf/mvv.md) のバージョン 11）の Value の番号である
-- モードは、変更の目的物で決まる工程の並びである（[workflow-modes.md](../plugins/ndf/skills/development-workflow/references/workflow-modes.md) ）。工程「リファクタリング」を通るモードは次の 2 つである
+- 決定の根拠に挙げる「Value <番号>」は、このリポジトリの判断基準を定めた文書（プロジェクト MVV、[.ndf/mvv.md](../../.ndf/mvv.md) のバージョン 11）の Value の番号である
+- モードは、変更の目的物で決まる工程の並びである（[workflow-modes.md](../../plugins/ndf/skills/development-workflow/references/workflow-modes.md) ）。工程「リファクタリング」を通るモードは次の 2 つである
   - `standard`: 本番の振る舞いを変える通常の変更
   - `legacy-refactor`: テストの少ない既存コードの構造の変更
-- conductor は、スプリントを受け持ち、工程を順に流す AI である（[用語集](../docs/glossary/ndf-workflow.md)）
+- conductor は、スプリントを受け持ち、工程を順に流す AI である（[用語集](../../docs/glossary/ndf-workflow.md)）
 
 範囲と再開の判定は、次の順につながっていた。この設計で主に変えるのは、起点を求める関数と、再開の判定の `--base` の比べ方の 2 か所である（起点を受け取る起動の組み立ても合わせて変える。「影響と危険」）。
 
@@ -27,10 +27,10 @@ graph LR
 
 | 場所 | これまでの振る舞い |
 | --- | --- |
-| 起点を求める関数（[command.py の `base_ref`](../plugins/ndf/src/ndf/progress/command.py)） | 作業場所で `main` が読めれば手元の `main` を返し、読めないときだけ `<リモート名>/main` を返していた |
-| 起動の台本（[launch_scripts.py の `REFACTOR_WITH_PR`](../plugins/ndf/src/ndf/core/route/launch_scripts.py)） | ステップを打つ時点に `git diff --name-only "<起点>...HEAD"` を読み、そのファイルを `--scope` に渡していた |
-| 再開の判定（[drive.py の `RunConfig.args` と `_resume_mismatch`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py)） | `--base` の値と `--scope` のファイルの並びを含む「結果を変える引数」が前回と 1 つでも違えば `invalid` で止めていた。`--base` は文字列のまま比べていた |
-| `--base` の読み方（[worktree.py の `fetch_base`](../plugins/ndf/src/ndf/core/converge/worktree.py)） | 完全な SHA でない値は、先頭の `<リモート名>/` を外したブランチ名として取得していた。ブランチとして取得できなければ、元の値をタグやコミットの指定として解決し直していた。リモートにそのブランチがある場合、`--base main` と `--base origin/main` は、実行の中では同じベースブランチを取得して同じ結果になっていた |
+| 起点を求める関数（[command.py の `base_ref`](../../plugins/ndf/src/ndf/progress/command.py)） | 作業場所で `main` が読めれば手元の `main` を返し、読めないときだけ `<リモート名>/main` を返していた |
+| 起動の台本（[launch_scripts.py の `REFACTOR_WITH_PR`](../../plugins/ndf/src/ndf/core/route/launch_scripts.py)） | ステップを打つ時点に `git diff --name-only "<起点>...HEAD"` を読み、そのファイルを `--scope` に渡していた |
+| 再開の判定（[drive.py の `RunConfig.args` と `_resume_mismatch`](../../plugins/ndf/src/ndf/domains/crossrefactor/drive.py)） | `--base` の値と `--scope` のファイルの並びを含む「結果を変える引数」が前回と 1 つでも違えば `invalid` で止めていた。`--base` は文字列のまま比べていた |
+| `--base` の読み方（[worktree.py の `fetch_base`](../../plugins/ndf/src/ndf/core/converge/worktree.py)） | 完全な SHA でない値は、先頭の `<リモート名>/` を外したブランチ名として取得していた。ブランチとして取得できなければ、元の値をタグやコミットの指定として解決し直していた。リモートにそのブランチがある場合、`--base main` と `--base origin/main` は、実行の中では同じベースブランチを取得して同じ結果になっていた |
 
 3 ドットの差分（`A...B`）は、`A` と `B` の分岐点から `B` までの差分である。スプリントブランチが新しい `origin/main` をマージしていても、手元の `main` が古ければ、分岐点は古い手元の `main` になる。そのため、`origin/main` の側で入ったファイルが範囲に入る。使い捨てのリポジトリで確かめた結果は次のとおりである（外部の調査の STD1）。
 
@@ -50,8 +50,8 @@ s
 
 ほかの工程は、すでにリモート追跡ブランチを起点にしている。
 
-- 工程「実装」のレビュー: [route/\_\_init\_\_.py](../plugins/ndf/src/ndf/core/route/__init__.py)
-- 工程「ドキュメント再構成」: [ndf-document-rebuild-default-launch.md](../docs/specifications/ndf-document-rebuild-default-launch.md)
+- 工程「実装」のレビュー: [route/\_\_init\_\_.py](../../plugins/ndf/src/ndf/core/route/__init__.py)
+- 工程「ドキュメント再構成」: [ndf-document-rebuild-default-launch.md](../../docs/specifications/ndf-document-rebuild-default-launch.md)
 
 ## 文脈と制約
 
@@ -104,7 +104,7 @@ graph LR
 
 - 質問: 要求仕様の「未決」のとおり、工程の条件 `code_in_diff` の起点も同じ規則にそろえるか
 - 選んだ案: そろえる。条件と既定の起動はどちらも `command.base_ref` から起点を得ているので、この関数の 1 か所を変えれば両方がそろう。条件の側に別の分岐は置かない
-- 理由: 条件が手元の古い `main` で判定すると、ほかのスプリントのコードを「差分にコードがある」と数える。その結果、リファクタリングの工程を流すべきでないスプリントで流しうる。同じ関数を使うのは、条件と起動が同じ範囲を見るための既存の取り決めで（[command.py の `base_refs_once`](../plugins/ndf/src/ndf/progress/command.py) の説明。工程の始まりで求めた起点を、条件の判定と起動の組み立ての両方へ引き継ぐ）、片方だけを変えるとこの取り決めが崩れる
+- 理由: 条件が手元の古い `main` で判定すると、ほかのスプリントのコードを「差分にコードがある」と数える。その結果、リファクタリングの工程を流すべきでないスプリントで流しうる。同じ関数を使うのは、条件と起動が同じ範囲を見るための既存の取り決めで（[command.py の `base_refs_once`](../../plugins/ndf/src/ndf/progress/command.py) の説明。工程の始まりで求めた起点を、条件の判定と起動の組み立ての両方へ引き継ぐ）、片方だけを変えるとこの取り決めが崩れる
 - 採らなかった案: 既定の起動だけをリモート追跡ブランチにし、条件は手元のまま残す（条件と起動が別の範囲を見ることになる。条件が「コードがある」と判定したのに、範囲が空で止まる組み合わせが生まれる）
 - 代償: 工程の条件 `code_in_diff` の判定が、手元の `main` が古いリポジトリで変わる。ほかのスプリントのコードだけが差分にあったスプリントでは、工程「リファクタリング」を飛ばすようになる
 - 根拠: Value 3「同じ手順は毎回同じ結果になる」・Value 11「重複と冗長が無い」（MVV バージョン 11）
@@ -118,7 +118,7 @@ graph LR
 
   `fetch_base` は、ブランチとして取得できない値を、タグやコミットの指定として解決し直す。そのため、表記の条件だけで同じとみなすと、タグ `v1` と、`origin/v1` という名前のタグ（リモート追跡ブランチではない）が、別のコミットを指す場合に食い違う。比べた結果だけが同じになり、実行で使う差分の起点は違ってしまう。作業場所にリモート追跡参照があるかで判断しても足りない。リモートでブランチを改名したり消したりした後も、追跡参照は手元に残るからである。そこでブランチの条件は、今回実際に取得できたかで判断する。取得できず、取得先にブランチが無いと確認できたときは、文字列のまま比べる。通信の失敗などでブランチの有無を確認できないときは、引数の違いとして扱わずに `precondition` で止め、状態ファイルを残す。一時的な通信の失敗で、範囲もブランチも同じ実行の状態ファイルを消すよう案内しないためである。この確かめの取得は、`fetch_base` のようにタグやコミットとして解決し直さず、GitHub にも照会しない。ブランチとして取得できるかだけが分かればよいためである。
 
-  取得の順序は、引数を比べるだけでは続けるか止めるかを決められないときだけ変える。[drive.py の `_open`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) は、これまでと同じく、取得の前に記録の引数と今回の引数を比べる。比べた結果ごとの扱いは次のとおりである
+  取得の順序は、引数を比べるだけでは続けるか止めるかを決められないときだけ変える。[drive.py の `_open`](../../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) は、これまでと同じく、取得の前に記録の引数と今回の引数を比べる。比べた結果ごとの扱いは次のとおりである
 
   | 比べた結果 | 扱い | 取得の回数 |
   | --- | --- | --- |
@@ -155,8 +155,8 @@ graph LR
 - **壊れうる箇所**: 起点を求める関数の既存のテストは、手元にベースブランチがあると手元のブランチを返すことを確かめている。この設計で期待値が変わるので、テストを決定 1 に合わせて書き直す
 - **この変更の前に止まった実行**: 決定 3 のとおり、範囲が同じ実行は続く。手元の `main` が古いまま止まって範囲が広く記録された実行だけが、変更の後の最初の再開で `invalid` になる
 - **同じファイルを触る別の変更**: この設計が主に変えるのは、起点を求める関数（`command.py`）と、再開の判定の引数の比べ方（`drive.py`）である。あわせて、起点を受け取る 2 か所も変える。既定の起動の組み立て（`refactor_values.py` の `_default_launch`）と起動の並び（`launch_scripts.py` の `refactor_launch`）で、差分に渡す参照と `--base` の表記を分けて受けるためである。`--base` の値からブランチ名を求める規則も、`worktree.py` の `fetch_base` から関数へ切り出す（詳細設計書のモジュールマップ）。同じスプリントのほかの 2 つの設計との関係は次のとおりである
-  - #4716 の設計（[issue-4716-design.md](./issue-4716-design.md)）: 起動の台本（`launch_scripts.py`）と既定の起動の組み立て（`refactor_values.py`）を変える。この設計も `refactor_launch` と `_default_launch` を変えるので、関数が重なる。この設計が変えるのは起点の渡し方で、#4716 の設計が変えるのは PR の選び方である。テストの `test_invoke_refactor.py` も両方の設計が足すので重なる
-  - #5335 の設計（[issue-5335-design.md](./issue-5335-design.md)）: `drive.py` の最終ゲートの関数（`_final`）を変える。この設計が変えるのは同じファイルの再開の判定（`_resume_mismatch`・`_reused`・`_reverify`）で、関数は重ならない。テストの `test_drive.py` は両方の設計が足すので重なる
+  - #4716 の設計（[issue-4716-design.md](../4716/design.md)）: 起動の台本（`launch_scripts.py`）と既定の起動の組み立て（`refactor_values.py`）を変える。この設計も `refactor_launch` と `_default_launch` を変えるので、関数が重なる。この設計が変えるのは起点の渡し方で、#4716 の設計が変えるのは PR の選び方である。テストの `test_invoke_refactor.py` も両方の設計が足すので重なる
+  - #5335 の設計（[issue-5335-design.md](../5335/design.md)）: `drive.py` の最終ゲートの関数（`_final`）を変える。この設計が変えるのは同じファイルの再開の判定（`_resume_mismatch`・`_reused`・`_reverify`）で、関数は重ならない。テストの `test_drive.py` は両方の設計が足すので重なる
 
 ### 代表のリポジトリでの振る舞い
 
@@ -187,7 +187,7 @@ graph LR
 | 6 | スプリントにファイルを足した後に流し直すと、`invalid` で止まり、状態ファイルのパスを示す | 再開の判定から範囲を外すように壊すと落ちる |
 | 7 | 起点からの差分を読めないときは、`ndf refactor run` を打たずに `precondition` で止まる | 起動の台本が `git diff` の失敗を空の差分と同じに扱うように壊すと落ちる |
 
-詳細設計は [issue-4634-design-detail.md](./issue-4634-design-detail.md) にある（新設する関数が 4 つ、シグネチャを変える関数が 5 つ）。
+詳細設計は [issue-4634-design-detail.md](design-detail.md) にある（新設する関数が 4 つ、シグネチャを変える関数が 5 つ）。
 
 ## 設計の結果
 

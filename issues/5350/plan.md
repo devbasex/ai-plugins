@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5350-requirements.md](./issue-5350-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5350 ）。受け入れ条件は `5350:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5350-design.md](./issue-5350-design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 0・シグネチャを変える関数 0。新設は定数 1 つ）
+- 要求仕様: [issue-5350-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5350 ）。受け入れ条件は `5350:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5350-design.md](design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 0・シグネチャを変える関数 0。新設は定数 1 つ）
 - モード: `standard`（レーンの `/goal` の終わりの条件・hook・手順書を変え、スプリントの課題が 4 件あるため）
 
 ## 修正対象

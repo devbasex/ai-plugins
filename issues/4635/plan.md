@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4635-requirements.md](./issue-4635-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4635 ）。受け入れ条件は `4635:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-4635-design.md](./issue-4635-design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 1・シグネチャを変える関数 0）
+- 要求仕様: [issue-4635-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4635 ）。受け入れ条件は `4635:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-4635-design.md](design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 1・シグネチャを変える関数 0）
 - モード: `standard`（計画の監視の止まりの判定を変え、スプリントの課題が 3 件あるため）
 
 ## 修正対象
