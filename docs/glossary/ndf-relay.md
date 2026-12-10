@@ -107,3 +107,5 @@
 | シェルの設定のディレクトリ | — | 対話シェルが起動のたびに直下の *.sh を読み、作り直しても残るディレクトリ。環境変数 DEVBASE_SHELLRC_DIR が指す。NDF はその下へランチャーを入れ、PATH を足す ndf.sh を置く | — | — | `docs/specifications/ndf-cli-launcher-and-self-install.md` |
 | 古いエントリポイント | — | NDF 11.2 までの relay.py・relay.root・relay.version・ndf-relay と、それを呼ぶ 10.x の claude 関数のシェルの設定。ndf self install・uninstall が片付ける | — | — | `docs/specifications/ndf-cli-launcher-and-self-install.md` |
 | 打った時点の使用率 | — | コマンドを打った時刻以後に使用率の API から取れた値。自分の取得でも、ほかのプロセスが同じ時間に取った結果でもよい。一覧と最初のセグメントの選択はこれだけを使う | — | — | `docs/specifications/ndf-relay-fresh-usage.md` |
+| 改名 | — | 登録済みアカウントの名前を、ログインし直さずに別の名前へ変えること（ndf relay account rename <旧> <新>）。設定ディレクトリと、名前に結び付く記録をまとめて移す | — | — | — |
+| 改名の途中の記録 | — | 改名が途中で失敗したときに、同じ引数の rename で続きから終えるため、アカウントの保存先の .renaming/<新しい名前>.json に置く記録（旧い名前・新しい名前・登録の世代）。改名が終わると消す | — | — | — |

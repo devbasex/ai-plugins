@@ -9366,6 +9366,20 @@
       "code": "screen_mock",
       "source": "",
       "pending_source": "issues/5459/design.md"
+    },
+    {
+      "term": "改名",
+      "context": "ndf-relay",
+      "meaning": "登録済みアカウントの名前を、ログインし直さずに別の名前へ変えること（ndf relay account rename <旧> <新>）。設定ディレクトリと、名前に結び付く記録をまとめて移す",
+      "source": "",
+      "pending_source": "issues/5253/design.md"
+    },
+    {
+      "term": "改名の途中の記録",
+      "context": "ndf-relay",
+      "meaning": "改名が途中で失敗したときに、同じ引数の rename で続きから終えるため、アカウントの保存先の .renaming/<新しい名前>.json に置く記録（旧い名前・新しい名前・登録の世代）。改名が終わると消す",
+      "source": "",
+      "pending_source": "issues/5253/design.md"
     }
   ]
 }
