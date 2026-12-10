@@ -50,7 +50,7 @@ _UNITS_HEAD = (
 _PARALLEL_HEAD = (
     review_units_decide.ORDER_COLUMN,
     "この実行順の単位",
-    "並列に流れる単位（依存が無く、触るファイルが重ならない）",
+    "並列に進められる単位",
     "直列に残す依存と理由",
 )
 _NONE = review_units_decide.NO_CRITERIA
