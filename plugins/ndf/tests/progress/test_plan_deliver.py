@@ -329,4 +329,4 @@ def test_record_and_close_on_a_stopped_plan_write_nothing(opened):
 )
 def test_5550_received_reads_resumed_for_a_row_and_delivered_without_one(row, delivered, resumed, expected):
     """受け取りの記録は、作業があれば `resumed`、無ければ渡した記録 `delivered` で見る（`close_delivered` と `run.deliver` が共用）。"""
-    assert deliver.received(deliver.Delivery("request-1", "a", row, delivered, resumed, False)) is expected
+    assert deliver.acknowledged(deliver.Delivery("request-1", "a", row, delivered, resumed, False)) is expected

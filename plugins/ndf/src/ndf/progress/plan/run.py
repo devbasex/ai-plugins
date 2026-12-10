@@ -769,7 +769,7 @@ def deliver(spec: dict[str, Any], request: str, lane_name: str, row: str, close:
         target = next((d for d in delivery.pending(view, rows) if d.request == request), None) if found is not None else None
         if found is None or target is None:
             return {"ok": False, "stale": True, "detail": f"リクエスト {request} は返送の対象でなくなった"}
-        if delivery.received(target):
+        if delivery.acknowledged(target):
             # レーンが既に受け取った（送った後の記録だけが残らなかった流し直しを含む）。送り直さずに読み直しへ回す（I6）
             return {"ok": True, "stale": True}
         work = next((r for r in rows[lane_name] if r.key == row), None) if row else None
@@ -890,7 +890,7 @@ _REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
 def _perform(spec: dict[str, Any], act: run_decide.Act) -> Done:
     if isinstance(act, Deliver):
         got = deliver(spec, act.request, act.lane, act.row, act.close)
-        # 送った後の記録が混雑で書けなかったときだけ書き直す（記録に `unrecorded` の無い前の版の実行からは呼ばない）
+        # 送った後の記録が混雑で書けなかったときだけ書き直す（記録に `unrecorded` の無い前のバージョンの実行からは呼ばない）
         if got.get("unrecorded"):
             record_delivery(spec, act.request, str(got["via"]))
         return Done(act, got)

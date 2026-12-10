@@ -51,7 +51,7 @@ def _received(row: Optional[lane.LaneRow]) -> bool:
     return row is not None and 0 < row.answered_seq <= row.resumed_seq
 
 
-def received(found: Delivery) -> bool:
+def acknowledged(found: Delivery) -> bool:
     """返送待ちのリクエストが、レーンの受け取りの記録を持つか（作業があれば `resumed`、無ければ渡した記録 `delivered`）。"""
     return found.resumed if found.row else found.delivered
 
@@ -197,7 +197,7 @@ def close_delivered(conn: Any, plan_id: str, request: str) -> bool | None:
         return None
     view, rows = got
     found = next((d for d in pending(view, rows) if d.request == request), None)
-    if found is None or not received(found):
+    if found is None or not acknowledged(found):
         return False
     table.close_request(conn, plan_id, request, f"レーン {found.lane} が回答を受け取った", model.WORKFLOW_ACTOR)
     return True
