@@ -818,7 +818,7 @@ def _fix_required(
 
 
 def _basis_of(run: _Run) -> Callable[[str], scope_decide.Basis]:
-    """head から再利用の条件を作る関数（席の埋め合わせは設定のまま。`_reusable` と `_exhausted` で共有）。"""
+    """head から再利用の条件を作る関数（席のフォールバックは設定のまま。`_reusable` と `_exhausted` で共有）。"""
     return lambda head: _basis(run, head, run.cfg.may_fill)
 
 
