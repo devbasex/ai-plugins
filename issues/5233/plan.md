@@ -128,6 +128,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/src/ndf/checks/ratchet.json`
   - `plugins/ndf/tests/checks/test_copy_dup.py`
 - **変更内容:** 詳細設計書の「規則 `copy-dup-body`」のとおり。`min_body_nodes` は初期値 20 で数え直して決める。`ratchet.json` に `copy-dup-body` の最初の行を、寄せた後に測った件数で足す（新しい規則の最初の行で、基準を上げる経路ではない）
+- **完了の条件に足すこと:** `copy-dup-body` を足した後の `ndf check` 全体の時間を、詳細設計書の「`copy-dup-body` の費用と、正規化する関数の絞り込み」と同じ方法（5 回の中央値）で測り、PR の本文に足す前と後の値を書く。追加が見積もりの約 0.6〜0.8 秒を超えたら、`_shape` の走査を見直してから完了にする
 - **満たす受け入れ条件:** 5233:7・5233:8・5233:12。5233:12 は、`copy-dup` の数え方の最後の変更（`kept` の集計）を入れたこのタスクで初めて記録する
 - **進め方:** 失敗するテスト → 実装 → 整理。失敗するテストは次のとおり
   - 名前・局所名・docstring・型注釈だけが違う組で同じ文字列
@@ -139,7 +140,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - 辞書順で先頭に来る新しいファイルへコピーを足すと、変更したファイルの関数を文に含む指摘が結果に残る。変更したファイルと関係しない既存の組の指摘は残らない
   - 入口のテストは `--only` を渡さず、`run._repo_root`・`run._changed_paths`・`run.lint.scan` を差し替え、子のプロセスを起動しない。`--write-spec` で基準を下げるテストは `run._git_stdout` の `rev-parse HEAD` も、`--ratchet-base` を渡すテストは `run._ratchet_base` も差し替える（詳細設計書の `check_body` の単体テストの観点）
   - 件数が基準より少ないと失敗し、`--write-spec` で基準を下げた後に通る
-  - `copy_dup.min_body_nodes` が無い・不正、`copy_dup.kept` の項目が不正・当たる関数が無い・項目の関数の本体が一致しない・同じパスと名前の組が 2 つ以上の項目にあると、入口が `config_broken` を返す。`kept` の同じ項目に載せた関数どうしの重複は、`copy-dup` と `copy-dup-body` の件数に入らない。項目の関数は比べる対象から外さず、まとめて 1 本と数え、（ファイル, 行）が最も前の関数を代表として、項目に載っていない関数との比較に残す（詳細設計書の「共通にせず残す関数」の数え方）。そのため、登録した組と同じ本体の関数を、別のファイルへ別の名前でコピーすると、`copy-dup-body` は 1 件と数える。新しいファイルが組より前でも後ろでも 1 件になることを、両方の並びで確かめる。本体のノードの数が `min_body_nodes` 未満の同名の関数の組も、`kept` に載せると `config_broken` にならず、`copy-dup` の件数に入らない。`a.py` と `b.py` の `load` を 1 項目に登録しても、同じ 2 ファイルに足した未登録の `save` の重複は `copy-dup` の件数に入る。項目の関数の一方の本体を変えると、`--only copy-dup` を渡した入口も `config_broken` を返す（`check_body` を当てない経路でも `verified_kept` が確かめる）。`verified_kept` の結果は規則の間で共有しない（詳細設計書の「`kept` の確かめを規則の間で共有しない理由」）
+  - `copy_dup.min_body_nodes` が無い・不正、`copy_dup.kept` の項目が不正・当たる関数が無い・項目の関数の本体が一致しない・同じパスと名前の組が 2 つ以上の項目にあると、入口が `config_broken` を返す。`kept` の同じ項目に載せた関数どうしの重複は、`copy-dup` と `copy-dup-body` の件数に入らない。項目の関数は比べる対象から外さず、まとめて 1 本と数え、（ファイル, 行）が最も前の関数を代表として、項目に載っていない関数との比較に残す（詳細設計書の「共通にせず残す関数」の数え方）。そのため、登録した組と同じ本体の関数を、別のファイルへ別の名前でコピーすると、`copy-dup-body` は 1 件と数える。新しいファイルが組より前でも後ろでも 1 件になることを、両方の並びで確かめる。本体のノードの数が `min_body_nodes` 未満の同名の関数の組も、`kept` に載せると `config_broken` にならず、`copy-dup` の件数に入らない。`a.py` と `b.py` の `load` を 1 項目に登録しても、同じ 2 ファイルに足した未登録の `save` の重複は `copy-dup` の件数に入る。項目の関数の一方の本体を変えると、`--only copy-dup` を渡した入口も `config_broken` を返す（`check_body` を当てない経路でも `verified_kept` が確かめる）。`verified_kept` の結果は規則の間で共有しないが、`copy-dup-body` の中では `verified_kept` の文字列を `same_bodies` に渡し、同じ関数を規則の中で 2 回正規化しない。`same_bodies` は `_shape` で同じ形の相手がいる関数だけを正規化する（差し替えて呼ばれた関数を数える。詳細設計書の「`copy-dup-body` の費用と、正規化する関数の絞り込み」）
   - 正規化の区別（詳細設計書の `normalized_body` と `_key` の単体テストの観点）: スコープの違う引数の参照、`class` の本体で後から束縛する名前と条件の中でだけ束縛する名前、`import` の参照先と局所名、`type_params=[]` を足した写しで同じ文字列
 
 ### Task 7: `child-deps` が表のすべての子について `needs` の輪を見つける
