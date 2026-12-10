@@ -41,6 +41,8 @@ plugins/ndf/
 
 ## インストール
 
+**入れる前に、[NDF を運用するのに要るツール](docs/prerequisites.md) をマシンに用意します。**
+
 **取得元は既定ブランチ（`main`）です。** 正式版は `main` から切った版上げの Pull Request のマージで出ます。開発版のチャネル（`#develop`）は 10.27.75 の後でやめました。入れていた利用者が `main` へ戻す手順は
 [docs/versioning-and-distribution.md の「開発版から正式版へ戻す」](../../docs/versioning-and-distribution.md#開発版から正式版へ戻す)にあります。
 
