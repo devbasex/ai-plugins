@@ -67,7 +67,7 @@ while IFS= read -r -d '' f; do
 done < <(git diff --name-only -z --diff-filter=d "$ref...HEAD" --; printf '\\0%s\\0' "$?")
 if [ "$rc" != 0 ]; then
   exec "$1" contracts emit --tool refactor --status stopped \\
-    --summary "起点 $ref からの差分を作業場所で読めない（取得し直してから打ち直す）" --cause precondition "git diff が失敗"
+    --summary "起点 $ref からの差分を作業場所で読めない（取得し直してから実行し直す）" --cause precondition "git diff が失敗"
 fi
 if [ "${#files[@]}" -eq 0 ]; then
   exec "$1" contracts emit --tool refactor --status stopped \\
