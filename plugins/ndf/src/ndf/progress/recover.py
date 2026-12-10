@@ -320,14 +320,24 @@ _ARG0, _BASE = "\0arg0", "\0base"
 def is_default_review(template: str, review: Any) -> bool:
     """差し込み `review` が、テンプレート `template` の既定の起動（設定で差し替えていない `ndf cross-review run`）か。
 
-    工程から組んだ既定の起動は、後ろに区分の引数 `--round-pool <区分の名前>` が付く（`plan_runs.pool_values`）。"""
+    工程から組んだ既定の起動は、後ろに区分の引数 `--round-pool <区分の名前> --gate-rejections <回数>` が付く
+    （`plan_runs.pool_values`）。`--gate-rejections` の無い並びも受けるのは、#5108 の前に保存した起動の値を再実行が読むためである。"""
     shape = launch_scripts.review_launch(template, _ARG0, _BASE)
     if not isinstance(review, list) or not all(isinstance(x, str) for x in review):
         return False
     head, rest = review[: len(shape)], review[len(shape) :]
-    if len(head) != len(shape) or not (rest == [] or (len(rest) == 2 and rest[0] == plan_runs.POOL_FLAG)):
+    if len(head) != len(shape) or not _pool_tail(rest):
         return False
     return all(got == want or want in (_ARG0, _BASE) for got, want in zip(head, shape))
+
+
+def _pool_tail(rest: list[str]) -> bool:
+    """既定の起動の後ろが、空・`--round-pool <名前>`・`--round-pool <名前> --gate-rejections <0 以上の整数>` のどれかか。"""
+    if not rest:
+        return True
+    if len(rest) not in (2, 4) or rest[0] != plan_runs.POOL_FLAG:
+        return False
+    return len(rest) == 2 or (rest[2] == plan_runs.REJECTIONS_FLAG and rest[3].isdigit())
 
 
 def launched_by_default(work_dir: Path, template: str) -> bool:

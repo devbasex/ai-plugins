@@ -50,6 +50,13 @@ BLOCKED = "ndf.blocked"
 SDK_DEFAULT_SLEEP = 60.0
 
 
+class Expired(Exception):
+    """読み込みの期限を過ぎたので、要求を送らなかったか、読み込みを待つのをやめた（#4754）。GitHub の失敗（`GitHubError`）にしない。"""
+
+    def __init__(self, detail: str = "GitHub の読み込みの期限を過ぎた") -> None:
+        super().__init__(detail)
+
+
 class Failure(NamedTuple):
     """`github.GitHubError` へ写す失敗（`GitHubError.of(failure)` で作る）。"""
 
@@ -346,6 +353,22 @@ def once_client(api: Client, before_send: Callable[[], None]) -> Client:
     return type(api)(api.auth, config=config)
 
 
+def deadline_client(api: Client, remaining: Callable[[], float]) -> Client:
+    """`api` と同じ設定で、残りの秒 `remaining` が 0 以下なら何も送らずに `Expired` を出すクライアント（#4754）。
+
+    確かめは送る直前（throttler の順番を取った後）なので、初回の送信にも githubkit の再送にも働く。再送の前の待ちが
+    残りの秒を超える失敗は、サーバーの誤り（5xx）も再送しない。二次レート制限は再送せず、呼び手が再試行する。
+    """
+
+    def check() -> None:
+        if remaining() <= 0:
+            raise Expired
+
+    retry = RetryWithin(remaining, write_gate.gate_of(api.config.throttler), every=True)
+    config = dataclasses.replace(api.config, throttler=_ThenCall(api.config.throttler, check), auto_retry=retry)
+    return type(api)(api.auth, config=config)
+
+
 class RetryWithin:
     """githubkit の再試行の判断（既定の判断に、上限の待ちの残りを足す）。
 
@@ -353,13 +376,15 @@ class RetryWithin:
     数十分戻らない。githubkit が実際に眠る秒（`sdk_sleep`。`Retry-After: 0` なら 60 秒）が `remaining`（呼んだ時点で
     待ちに使える残りの秒）を越える上限（一次も二次も）は再試行せず、
     `GitHubError` の `retry_after` で呼び手へ返す。残りは呼び手が自分の予算の数え方で返す（`Watch.remaining` は
-    ランナーの割り当ての待ちを予算に数えない）。サーバーの誤り（5xx）の再試行は既定のまま。
+    ランナーの割り当ての待ちを予算に数えない）。サーバーの誤り（5xx）の再試行は既定のまま。`every` が真なら 5xx の再試行も
+    同じ条件にし、残りが無ければ再試行しない。二次レート制限は再試行せず、呼び手（`threads.patient`）に任せる（`deadline_client`）。
     二次レート制限なら、打ち直すかに依らず `gate.block` で待ちの終わりをマシン全体へ知らせる（決定 7）。
     """
 
-    def __init__(self, remaining: Callable[[], float], gate: Optional[WriteGate] = None) -> None:
+    def __init__(self, remaining: Callable[[], float], gate: Optional[WriteGate] = None, every: bool = False) -> None:
         self.remaining = remaining
         self.gate = gate
+        self.every = every
 
     def __call__(self, exc: GitHubException, retry_count: int) -> RetryOption:
         if self.gate is not None and isinstance(exc, RequestFailed):
@@ -367,8 +392,14 @@ class RetryWithin:
             if limit is not None:
                 share(self.gate, exc.response.raw_response, limit.seconds if limit.hinted else backoff(retry_count))
         option = RETRY_DEFAULT(exc, retry_count)
-        if option.do_retry and isinstance(exc, RateLimitExceeded):
-            if sdk_sleep(option.retry_after.total_seconds() if option.retry_after else 0.0) > self.remaining():
+        if self.every and isinstance(exc, SecondaryRateLimitExceeded):
+            # 二次レート制限の再試行は呼び手（`threads.patient`）だけが持つ。ここでも再試行すると、呼び直すたびに githubkit の再試行の回数が戻り
+            # 要求が増える。一次の上限は `patient` が扱わないので、解除までの待ちが残りに収まれば下の判断で再試行する
+            return RetryOption(False)
+        if option.do_retry and (self.every or isinstance(exc, RateLimitExceeded)):
+            wait = sdk_sleep(option.retry_after.total_seconds() if option.retry_after else 0.0)
+            left = self.remaining()
+            if wait > left or (self.every and left <= 0):
                 return RetryOption(False)
         return option
 

@@ -1,4 +1,4 @@
-"""承認の回答を経た欠けの失敗理由（`progress/run.py` の `_step_gap_detail` と `_finish_stage`。#4513）。
+"""承認の回答を経た欠けの失敗理由（`progress/run_failed.py` の `step_gap_detail` と `progress/run.py` の `_finish_stage`。#4513）。
 
 ステップの出力の規約に合わない失敗と、工程の出力の規約に合わない失敗の理由の文を、作り直しの前の振る舞いのまま固定する。
 """
@@ -10,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from ndf.contracts import result
-from ndf.progress import definition, folding, run, stages
+from ndf.progress import definition, folding, run, run_failed, stages
 
 WAITED = "ステップ release が承認ゲートで止まった: 作業 release の worker が判断を求めた: バージョンを返せない"
 DELIVERY = {"target": "t", "kind": "auto", "trigger": "cd", "channel": "production", "versioned": True}
@@ -33,7 +33,7 @@ def _errs(step, report):
     return definition.validate_io(step.output_ref, report)
 
 
-# --- _step_gap_detail ---------------------------------------------------------------------------
+# --- step_gap_detail ----------------------------------------------------------------------------
 
 
 def test_a_step_answered_without_a_required_output_names_it_with_the_waited_summary():
@@ -41,20 +41,20 @@ def test_a_step_answered_without_a_required_output_names_it_with_the_waited_summ
     rep = _report({"delivery": DELIVERY}, WAITED)
     errs = _errs(step, rep)
     assert errs
-    assert run._step_gap_detail(step, rep, errs) == definition.answered_gap_detail(["product_version"], WAITED)
+    assert run_failed.step_gap_detail(step, rep, errs) == definition.answered_gap_detail(["product_version"], WAITED)
 
 
 def test_a_step_not_answered_keeps_the_plain_contract_message():
     step = _release_step()
     rep = _report({"delivery": DELIVERY})
     errs = _errs(step, rep)
-    assert run._step_gap_detail(step, rep, errs) == f"ステップ release の出力が規約に合わない: {'; '.join(errs)}"
+    assert run_failed.step_gap_detail(step, rep, errs) == f"ステップ release の出力が規約に合わない: {'; '.join(errs)}"
 
 
 def test_an_empty_waited_summary_still_counts_as_answered():
     step = _release_step()
     rep = _report({}, "")
-    got = run._step_gap_detail(step, rep, _errs(step, rep))
+    got = run_failed.step_gap_detail(step, rep, _errs(step, rep))
     assert got == definition.answered_gap_detail(["product_version"], "")
     assert "（要約なし）" in got
 
@@ -62,26 +62,26 @@ def test_an_empty_waited_summary_still_counts_as_answered():
 def test_a_waited_that_is_not_a_string_is_not_answered():
     step = _release_step()
     rep = {**_report({}), "metrics": {"waited": 3}}
-    assert run._step_gap_detail(step, rep, ["x"]) == "ステップ release の出力が規約に合わない: x"
+    assert run_failed.step_gap_detail(step, rep, ["x"]) == "ステップ release の出力が規約に合わない: x"
 
 
 def test_outputs_that_are_not_an_object_count_every_required_output_as_missing():
     step = _release_step()
     rep = {**_report(None, WAITED), "outputs": ["product_version"]}
-    assert run._step_gap_detail(step, rep, ["x"]) == definition.answered_gap_detail(["product_version"], WAITED)
+    assert run_failed.step_gap_detail(step, rep, ["x"]) == definition.answered_gap_detail(["product_version"], WAITED)
 
 
 def test_an_answered_step_with_every_required_output_keeps_the_plain_message():
     # 欠けた名前が無ければ、承認の回答を経ていても規約の誤りの文のまま
     step = _release_step()
     rep = _report({"product_version": "1.2.3"}, WAITED)
-    assert run._step_gap_detail(step, rep, ["a", "b"]) == "ステップ release の出力が規約に合わない: a; b"
+    assert run_failed.step_gap_detail(step, rep, ["a", "b"]) == "ステップ release の出力が規約に合わない: a; b"
 
 
 def test_an_answered_step_without_an_output_contract_keeps_the_plain_message():
     step = dataclasses.replace(_release_step(), output_ref=None)
     rep = _report({}, WAITED)
-    assert run._step_gap_detail(step, rep, ["a"]) == "ステップ release の出力が規約に合わない: a"
+    assert run_failed.step_gap_detail(step, rep, ["a"]) == "ステップ release の出力が規約に合わない: a"
 
 
 def test_step_draft_fails_with_the_answered_gap_detail():

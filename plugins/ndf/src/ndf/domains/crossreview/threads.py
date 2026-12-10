@@ -26,10 +26,12 @@ PR のコメントを読む口（`Reader`）も同じ実装（`GitHubPort`）が
 from __future__ import annotations
 
 import re
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from typing import Any, NamedTuple, Optional, Protocol, TypeVar
 
+from ndf.adapters.github_limits import Expired
 from ndf.adapters.github_pulls import target_of
 from ndf.contracts import limits
 from ndf.domains.crossreview import criteria_decide, journal, leftover_decide, prior_decide, report_decide, store, throttle_decide
@@ -99,14 +101,62 @@ class ReadPr(NamedTuple):
     head_repo: str
 
 
+class Window(NamedTuple):
+    """読み直しの 1 回の読み込みの条件（#4754）。`until` は `clock` の値で表す期限で、過ぎた後は要求を送らない。`keep` は
+    最初のページで読んだ PR を見て、その回の一覧を使うかを決める（偽なら最初のページのスレッドも後続のページも読まずに、空の一覧を返す）。"""
+
+    until: float
+    clock: Callable[[], float]
+    keep: Callable[[Optional[ReadPr]], bool]
+
+
+class HeadMoved(Exception):
+    """1 回の読み込みの途中のページで head が変わり、一覧が 2 つの時点の混ざったものになった。`first` は最初のページ、
+    `last` は変わったページで読んだ PR。"""
+
+    def __init__(self, first: ReadPr, last: ReadPr) -> None:
+        super().__init__(f"PR の head が読み込みの途中で {first.head[:9]} から {last.head[:9]} に変わった")
+        self.first, self.last = first, last
+
+
+def bounded(until: float, clock: Callable[[], float], call: Callable[[], T]) -> T:
+    """`call` の結果を期限 `until` まで待つ。過ぎていれば呼ばず、期限までに終わらなければ待つのをやめて `Expired`。
+    終わっても、その時点で期限を過ぎていれば結果を使わずに `Expired`。
+
+    待つのをやめた `call` は daemon のスレッドに残る。中の送信は期限を確かめる口（`GitHub.within`）を通るので、新しい要求を
+    送らずに終わる。
+    """
+    if until - clock() <= 0:
+        raise Expired
+    done: list[tuple[bool, Any]] = []
+
+    def run() -> None:
+        try:
+            done.append((True, call()))
+        except BaseException as exc:  # noqa: BLE001 ネットワーク: 読み込みの失敗の型は呼び手が決めるので、呼び手のスレッドへそのまま渡して投げ直す
+            done.append((False, exc))
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.start()
+    # 起動の後の残りで待つ（起動の前に測った秒で待つと、起動に掛かった分だけ期限を越える）
+    worker.join(max(until - clock(), 0.0))
+    if not done or clock() >= until:
+        raise Expired
+    ok, value = done[0]
+    if not ok:
+        raise value
+    return value
+
+
 class Reader(Protocol):
     """PR のコメントを読む口（テストは偽物）。失敗は例外。`comments` は PR コメント（引き継ぎの確かめに要る記録のコメントを
     含む）、`reviews` はインラインのレビューコメントとレビュー本文（相手役へ渡す参考資料にだけ使う）。`base` は PR の
     マージ先のブランチの名前、`repo` はその PR のベースリポジトリ（`<所有者>/<リポジトリ>`）、`fetched` は対象のリポジトリを
     作業場所のリモートの URL から決めたときのその値（それ以外は None）、`read_pr` は `open_threads` が読んだ PR（読めていなければ
-    None。要求を足さない）。"""
+    None。要求を足さない）、`prefetched` は `base` が先に読んだ一覧を次の `open_threads` が要求を送らずに返すか。`base`・`open_threads` の `window` は読み込みの期限と打ち切りの条件で、読んだ PR の確認が必要な
+    起動だけが渡す。"""
 
-    def base(self) -> str: ...
+    def base(self, window: Optional[Window] = None) -> str: ...
 
     def repo(self) -> str: ...
 
@@ -114,11 +164,13 @@ class Reader(Protocol):
 
     def read_pr(self) -> Optional[ReadPr]: ...
 
+    def prefetched(self) -> bool: ...
+
     def comments(self) -> list[prior_decide.Remark]: ...
 
     def reviews(self) -> list[prior_decide.Remark]: ...
 
-    def open_threads(self) -> list[prior_decide.Thread]: ...
+    def open_threads(self, window: Optional[Window] = None) -> list[prior_decide.Thread]: ...
 
     def author_access(self) -> tuple[bool, Optional[str]]: ...
 
@@ -427,11 +479,14 @@ def patient(
     errors: type[Exception],
     sleep: Callable[[float], None] = time.sleep,
     block: Optional[Callable[[float], None]] = None,
+    until: Optional[float] = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> T:
     """`call` を打つ。GitHub の二次レート制限（`errors` の失敗の `secondary` が真）なら待って打ち直す。
 
     待つ前に、待ちの秒を `block`（`WriteGate.block`）へ知らせ、ほかのプロセスの書き込みも止める（#4016 の決定 7）。
     `errors` の失敗は `github.GitHubError` の属性（`secondary`・`hinted`・`retry_after`）を持つ。
+    待ちの後の時刻が期限 `until`（`clock` の値）を超えるなら、待たずに `Expired`。
     """
     attempt = 1
     while True:
@@ -444,6 +499,8 @@ def patient(
                 raise
             if block is not None:
                 block(wait)
+            if until is not None and clock() + wait > until:
+                raise Expired from exc
             sleep(wait)
             attempt += 1
 
@@ -476,6 +533,8 @@ class GitHubPort:
         self._read: tuple[str, str, str] = ("", "", "")
         # `base` が先に読んだスレッド（次の `open_threads` が 1 回だけ使う）
         self._ahead: Optional[list[prior_decide.Thread]] = None
+        # 期限の内でだけ送る口と、その期限（`_within_of`）
+        self._within: Optional[tuple[float, Any]] = None
 
     def _write(self, call: Callable[[], T]) -> T:
         return patient(call, self.errors, self.sleep, self.block)
@@ -531,10 +590,14 @@ class GitHubPort:
             self._pr_head = str(self.hub.rest("GET", f"/repos/{self.hub.repo}/pulls/{self.pr}")["head"]["sha"])
         return self._pr_head
 
-    def base(self) -> str:
-        """PR のマージ先のブランチの名前。スレッドの一覧と同じ応答から読み、次の `open_threads` は取り直さない。"""
+    def base(self, window: Optional[Window] = None) -> str:
+        """PR のマージ先のブランチの名前。スレッドの一覧と同じ応答から読み、次の `open_threads` は取り直さない。
+        読み込みの途中で head が変わったら、マージ先の名前だけを使い、混ざった一覧と読んだ PR は捨てる（#4754）。"""
         if self._base is None:
-            self._ahead = self.open_threads()
+            try:
+                self._ahead = self._listed(window, steady=True)
+            except HeadMoved:
+                self._threads, self._read = None, ("", "", "")
         if not self._base:
             raise self.errors(f"PR #{self.pr} のマージ先のブランチを読めない（応答に無い）")
         return self._base
@@ -556,6 +619,10 @@ class GitHubPort:
         user = raw.get("user")
         login = user.get("login") if isinstance(user, dict) else None
         return head is None or head != base, self.hub.permission(login) if isinstance(login, str) and login else None
+
+    def prefetched(self) -> bool:
+        """`base` が先に読んだ一覧を持ち、次の `open_threads` が要求を送らずに返すか。"""
+        return self._ahead is not None
 
     def read_pr(self) -> Optional[ReadPr]:
         """スレッドの一覧と同じ応答から読んだ PR（読んでいないか、応答に head が無ければ None。要求を足さない）。"""
@@ -632,20 +699,28 @@ class GitHubPort:
                 return
         raise self.errors(f"{path} の一覧が {cap} ページを超える（上限 {LIST_PAGES}）")
 
-    def open_threads(self) -> list[prior_decide.Thread]:
+    def open_threads(self, window: Optional[Window] = None) -> list[prior_decide.Thread]:
         """PR のレビューのスレッド（最初のコメントの id と本文、resolve 済みか、付いた場所、書き手を信頼できるか、自分の返信）。
-        書き手の権限は cross-review の書式（`MARKER`）で始まるスレッドだけ確かめる（ほかは使わないので要求を増やさない）。"""
+        書き手の権限は cross-review の書式（`MARKER`）で始まるスレッドだけ確かめる（ほかは使わないので要求を増やさない）。
+        `window` があれば、期限の内でだけ読み、`window.keep` が偽なら空の一覧で終え、途中で head が変われば `HeadMoved`。"""
         if self._ahead is not None:
             ahead, self._ahead = self._ahead, None
             return ahead
+        return self._listed(window, steady=window is not None)
+
+    def _listed(self, window: Optional[Window], steady: bool) -> list[prior_decide.Thread]:
+        """スレッドの一覧を GitHub から読む。`steady` なら、ページの間で head が変わると `HeadMoved`。読んだ PR は読み始めに消し、
+        この回に読めたページの値だけを持つ（後続のページで失敗しても最初のページの head は返し、前の回の head は返さない）。"""
+        self._read = ("", "", "")
+        hub = self.hub if window is None else self._within_of(window)
         out = []
         # 読んだ一覧を resolve でも使う（起動の始めに読んだスレッドを書く側で取り直さない。PR 3944 の r6-8）
         self._threads = {}
-        for node, first in self._thread_nodes():
+        for node, first in self._thread_nodes(window, steady):
             self._threads[int(first["databaseId"])] = (str(node["id"]), bool(node["isResolved"]))
             body = _text(first.get("body"))
-            trusted = _marked(body) and self._trusted(first.get("author"))
-            replies = self._own_replies(node, first) if trusted else ()
+            trusted = _marked(body) and self._trusted(first.get("author"), hub)
+            replies = self._own_replies(node, first, hub) if trusted else ()
             out.append(
                 prior_decide.Thread(
                     int(first["databaseId"]), body, bool(node["isResolved"]), node.get("path"), node.get("line"), trusted, replies
@@ -653,7 +728,13 @@ class GitHubPort:
             )
         return out
 
-    def _own_replies(self, node: Mapping[str, Any], first: Mapping[str, Any]) -> tuple[str, ...]:
+    def _within_of(self, window: Window) -> Any:
+        """`window` の期限の内でだけ送る口。同じ期限の読み込みは同じ口を使う（1 回の読み直しで 1 つ）。"""
+        if self._within is None or self._within[0] != window.until:
+            self._within = window.until, self.hub.within(lambda: window.until - window.clock())
+        return self._within[1]
+
+    def _own_replies(self, node: Mapping[str, Any], first: Mapping[str, Any], hub: Any) -> tuple[str, ...]:
         """スレッドの最後の返信のうち、今の認証の login が書いたものの本文（最初のコメントは除く）。"""
         replies = node.get("replies")
         rows = replies.get("nodes") if isinstance(replies, Mapping) else None
@@ -662,14 +743,14 @@ class GitHubPort:
         return tuple(
             _text(r.get("body"))
             for r in rows
-            if isinstance(r, Mapping) and r.get("databaseId") != first.get("databaseId") and self._trusted(r.get("author"))
+            if isinstance(r, Mapping) and r.get("databaseId") != first.get("databaseId") and self._trusted(r.get("author"), hub)
         )
 
-    def _trusted(self, author: Any) -> bool:
+    def _trusted(self, author: Any, hub: Any = None) -> bool:
         """書き手が今の実行の認証の login と同じか（cross-review 自身が書いたもの）。PR にコメントできるほかの人が同じ書式で
         書いた本文を、修正担当へ渡さない（PR 3944 の r1-3）。"""
         login = _text(author.get("login")) if isinstance(author, Mapping) else ""
-        return bool(login) and login == self.hub.viewer().login
+        return bool(login) and login == (self.hub if hub is None else hub).viewer().login
 
     def _thread_of(self, comment_id: int) -> tuple[str, bool]:
         if self._threads is None or comment_id not in self._threads:
@@ -682,16 +763,41 @@ class GitHubPort:
     def _read_threads(self) -> dict[int, tuple[str, bool]]:
         return {int(first["databaseId"]): (str(node["id"]), bool(node["isResolved"])) for node, first in self._thread_nodes()}
 
-    def _thread_nodes(self) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
-        """スレッドと最初のコメントの組（最初のコメントの無いスレッドは飛ばす）。"""
+    def _page(self, after: Optional[str], window: Optional[Window]) -> dict[str, Any]:
+        """スレッドの一覧の 1 ページ。`window` があれば、期限の内の口で送り、残りの秒を要求の時間の上限にする。二次レート
+        制限の待ちは期限の内でだけする。"""
+        variables = {"pr": self.pr, "after": after}
+        if window is None:
+            return self.hub.repository(THREADS_QUERY, variables)
+        hub = self._within_of(window)
+
+        def send() -> dict[str, Any]:
+            left = window.until - window.clock()
+            if left <= 0:
+                raise Expired
+            return hub.repository(THREADS_QUERY, variables, timeout=left)
+
+        return patient(send, self.errors, self.sleep, self.block, window.until, window.clock)
+
+    def _thread_nodes(self, window: Optional[Window] = None, steady: bool = False) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
+        """スレッドと最初のコメントの組（最初のコメントの無いスレッドは飛ばす）。マージ先は最初のページの値を持つ。
+        `window.keep` が最初のページの PR を断れば、そのページのスレッドも返さず（本文の確かめの要求を送らない）、後続のページを
+        読まない。`steady` なら、途中で head が変われば `HeadMoved`。"""
         after: Optional[str] = None
+        opened: Optional[tuple[str, str, str]] = None
         while True:
-            repo = self.hub.repository(THREADS_QUERY, {"pr": self.pr, "after": after})
-            pull = repo["pullRequest"]
-            self._base, head = target_of(pull)
+            pull = self._page(after, window)["pullRequest"]
+            base, head = target_of(pull)
             fork = pull.get("headRepository")
             head_repo = _text(fork.get("nameWithOwner")) if isinstance(fork, Mapping) else ""
             self._read = _text(pull.get("headRefName")), head, head_repo
+            if opened is None:
+                self._base, opened = base, self._read
+            elif steady and self._read[:2] != opened[:2]:
+                ident = f"{self.hub.repo}#{self.pr}"
+                raise HeadMoved(ReadPr(ident, *opened), ReadPr(ident, *self._read))
+            if after is None and window is not None and not window.keep(self.read_pr()):
+                return
             page = pull["reviewThreads"]
             for node in page["nodes"]:
                 first = node["comments"]["nodes"]

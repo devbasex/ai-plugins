@@ -227,6 +227,11 @@ class GitHub:
         """同じ接続で、書き込みの順番を取った後・送る直前に `before_send` を呼び、失敗を送り直さない GitHub（`github_limits.once_client`）。"""
         return dataclasses.replace(self, api=github_limits.once_client(self.api, before_send), gate=self.gate)
 
+    def within(self, remaining: Callable[[], float]) -> GitHub:
+        """残りの秒 `remaining` がある間だけ送る GitHub（`github_limits.deadline_client`）。過ぎた後の呼び出しは `github_limits.Expired`。
+        token の利用者（`viewer`）の読んだ値は、元の読み書きと共有する。"""
+        return GitHub(self.repo, github_limits.deadline_client(self.api, remaining), _viewer=self._viewer, gate=self.gate)
+
     def graphql(self, query: str, variables: dict[str, Any], every_error: bool = False) -> dict[str, Any]:
         """GraphQL の 1 回の要求の `data`。読めない番号（`NOT_FOUND`）だけの誤りなら、読めた分を返す（`every_error` なら `NOT_FOUND` も送出し `paths` に載せる）。
         HTTP 200 の誤りが二次レート制限なら `secondary` の `GitHubError` にする（`block` は応答のフックか `_translating`。A6）。
@@ -259,10 +264,14 @@ class GitHub:
         owner, name = self.repo.split("/", 1)
         return {"owner": owner, "name": name}
 
-    def repository(self, query: str, variables: Optional[dict[str, Any]] = None, every_error: bool = False) -> dict[str, Any]:
-        """`repository(owner, name)` の下を読むクエリの `repository` の値。null（読めない・無い）なら `GitHubError`（3394-6）。"""
+    def repository(
+        self, query: str, variables: Optional[dict[str, Any]] = None, every_error: bool = False, timeout: Optional[float] = None
+    ) -> dict[str, Any]:
+        """`repository(owner, name)` の下を読むクエリの `repository` の値。null（読めない・無い）なら `GitHubError`（3394-6）。
+        `timeout` はこの照会の時間の上限の秒（None は既定）。"""
         merged = {**self._owner_name(), **(variables if variables is not None else {})}
-        return self._repository_of(self.graphql(query, merged, every_error=True) if every_error else self.graphql(query, merged))
+        hub = self._limited_to(timeout)
+        return self._repository_of(hub.graphql(query, merged, every_error=True) if every_error else hub.graphql(query, merged))
 
     def _repository_of(self, data: Any) -> dict[str, Any]:
         repo = data["repository"] if isinstance(data, dict) and "repository" in data else None
