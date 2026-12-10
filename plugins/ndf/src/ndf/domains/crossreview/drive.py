@@ -816,9 +816,14 @@ def _fix_required(
     return None
 
 
+def _basis_of(run: _Run) -> Callable[[str], scope_decide.Basis]:
+    """head から再利用の条件を作る関数（席の埋め合わせは設定のまま。`_reusable` と `_exhausted` で共有）。"""
+    return lambda head: _basis(run, head, run.cfg.may_fill)
+
+
 def _reusable(run: _Run) -> tuple[bool, bool]:
     """前回の収束か責了の結果をそのまま返せるかと、読み直すか（`drive_reuse.reviewed_result`）。"""
-    return drive_reuse.reviewed_result(run, lambda head: _basis(run, head, run.cfg.may_fill))
+    return drive_reuse.reviewed_result(run, _basis_of(run))
 
 
 def drive(
@@ -906,7 +911,7 @@ def _reviewed(run: _Run) -> Optional[Outcome]:
 
 def _exhausted(run: _Run) -> Optional[Outcome]:
     """上限で止まった区分の結果を返せるなら、相手役を起動せずに返す（`drive_reuse.exhausted`。#5108 の受け入れ条件 1・2）。"""
-    spent = drive_reuse.exhausted(run, _run_pool(run), _pending_record(run), lambda head: _basis(run, head, run.cfg.may_fill))
+    spent = drive_reuse.exhausted(run, _run_pool(run), _pending_record(run), _basis_of(run))
     if spent is None:
         return None
     return _summary(run, fin.MAX_ROUNDS, spent.rows, reused=True, spent=drive_reuse.restore_stop(run, spent))
