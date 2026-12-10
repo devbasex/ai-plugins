@@ -881,12 +881,8 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
     if carry.restate(run):
         _save(run)
     run.plan = _plan(run)
-    if run.plan.start is rd.Start.REUSE:
-        # 変わっていない PR を回し直さない（相手役の起動の分の費用をかけない。#3941）
-        every, previous = store.list_of(run.data, store.ROUNDS), str(store.last_round(run.data)["verdict"])
-        run.process.append({"run": f"round {len(every)}", "result": f"head が変わっていないので前回の結果（{previous}）を返した"})
-        seats.reused_warnings(run)
-        return _summary(run, previous, every, reused=True)
+    if (reviewed := _reviewed(run)) is not None:
+        return reviewed
     if (spent := _exhausted(run)) is not None:
         return spent
     run.remarks = prior.comments
@@ -896,6 +892,16 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
     if experiment.start_run(run.data):
         _save(run)  # 実行の ID は、席の起動で止まっても打ち直しで同じ値にする
     return _rounds_from(run, launch)
+
+
+def _reviewed(run: _Run) -> Optional[Outcome]:
+    """head が変わっていなければ、前回の収束か責了の結果を返す（相手役の起動の分の費用をかけない。#3941）。"""
+    if run.plan.start is not rd.Start.REUSE:
+        return None
+    every, previous = store.list_of(run.data, store.ROUNDS), str(store.last_round(run.data)["verdict"])
+    run.process.append({"run": f"round {len(every)}", "result": f"head が変わっていないので前回の結果（{previous}）を返した"})
+    seats.reused_warnings(run)
+    return _summary(run, previous, every, reused=True)
 
 
 def _exhausted(run: _Run) -> Optional[Outcome]:
