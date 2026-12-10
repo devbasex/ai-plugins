@@ -24,7 +24,7 @@ import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional, Protocol
+from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf import identity
 from ndf.adapters import git, github
@@ -156,16 +156,24 @@ def _base_test(g: git.Git, base: str, with_head: bool = False) -> tuple[Mapping[
     return _test_section(blobs[0], f"マージ先 {base}", strict=True), head
 
 
-def approved_suites(g: git.Git, base: str) -> tuple[Any, bool]:
-    """マージ先のコミット `base` の `test.suites` と、PR の HEAD の `test.suites` がそれと違うか（違えば呼び出し元が `warnings` に載せる）。"""
+class Approved(NamedTuple):
+    """マージ先から採ったラウンドテストの設定（`test.suites`・`test.env_allow`）と、PR の HEAD の `test.suites` がそれと違うか。"""
+
+    suites: Any
+    env_allow: tuple[str, ...]
+    differs: bool
+
+
+def approved_tests(g: git.Git, base: str) -> Approved:
+    """マージ先のコミット `base` と PR の HEAD の設定を 1 回の Git の起動で読み、採る設定を返す（#5108 の決定 1 の (3)）。
+
+    `env_allow` は子へ渡す変数の名前（文字列でない要素と空の文字列は除く。設定に無ければ空）。`differs` が真なら呼び出し元が
+    `warnings` に載せる。マージ先の設定を読めないか JSON でなければ `DriveStopped("precondition")`。
+    """
     approved, head = _base_test(g, base, with_head=True)
-    return approved.get("suites"), approved.get("suites") != head.get("suites")
-
-
-def approved_env_allow(g: git.Git, base: str) -> tuple[str, ...]:
-    """マージ先のコミット `base` の `test.env_allow`（子へ渡す変数の名前。文字列でない要素は除く。設定に無ければ空）。"""
-    raw = _base_test(g, base)[0].get("env_allow")
-    return tuple(n for n in raw if isinstance(n, str) and n) if isinstance(raw, list) else ()
+    raw = approved.get("env_allow")
+    env_allow = tuple(n for n in raw if isinstance(n, str) and n) if isinstance(raw, list) else ()
+    return Approved(approved.get("suites"), env_allow, approved.get("suites") != head.get("suites"))
 
 
 def settings_hash(suites: Any, env_allow: Sequence[str] = ()) -> str:

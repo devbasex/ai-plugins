@@ -15,6 +15,7 @@ from ndf.domains.crossreview import drive_mvv, fixer, fixgate_decide, round_ci, 
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.fixer import Launcher
+from ndf.domains.crossreview.settings import DriveStopped
 
 CHANGES_REQUIRED = fixgate_decide.CHANGES_REQUIRED
 # ラウンドの記録のテストの修正の並びのキー（#4850 の決定 6）
@@ -23,6 +24,8 @@ TEST_FIXES = rd.TEST_FIXES
 CI_KEY = "ci"
 # CI の結果を読めないときの注意（待たずに進む。#4850 の決定 7）
 CI_UNREAD = "CI の結果を読めない（待たずに進み、次のラウンドで読み直す）: {error}"
+# (b) の停止でラウンドテストの設定を読めないときの注意（#5108）
+STOPPED_UNREAD = "止まる時点のラウンドテストの設定を読めないので、開き直したときに回し直す: {reason}"
 SUITES_DIFFER = f"PR が `{round_tests.PROJECT_FILE}` の `test.suites` を変えているが、関連するテストはマージ先の設定で実行した（PR の設定はマージの後から使う）"
 
 
@@ -150,12 +153,22 @@ def resume_tests(run: Any, launch: Launcher, record: dict[str, Any]) -> Optional
 def test_settings(run: Any) -> str:
     """ラウンドテストの設定をマージ先のコミットから 1 回だけ読み、設定のハッシュを返す。PR が `test.suites` を変えていれば注意に載せる。"""
     if run.test_digest is None:
-        run.suites, differs = round_tests.approved_suites(run.g, run.cfg.base_commit)
-        run.env_allow = round_tests.approved_env_allow(run.g, run.cfg.base_commit)
+        approved = round_tests.approved_tests(run.g, run.cfg.base_commit)
+        run.suites, run.env_allow = approved.suites, approved.env_allow
         run.test_digest = round_tests.settings_hash(run.suites, run.env_allow)
-        if differs:
+        if approved.differs:
             run.warnings.append(SUITES_DIFFER)
     return run.test_digest
+
+
+def stopped_settings(run: Any) -> Optional[str]:
+    """上限で止まる（#5108 の決定 1 の (b)）ときに記録へ書くラウンドテストの設定のハッシュ。読み込み済みなら Git を起動しない。
+    読めなければ注意に載せて None を返す（相手役の結果を記録に入れた後なので止めない。開き直しは比べられない欠けとして回し直す）。"""
+    try:
+        return test_settings(run)
+    except DriveStopped as exc:
+        run.warnings.append(STOPPED_UNREAD.format(reason=exc))
+        return None
 
 
 def _round_test_records(run: Any) -> list[dict[str, Any]]:
