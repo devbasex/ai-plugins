@@ -68,6 +68,7 @@ from ndf.domains.crossreview import (
     drive_heavy,
     drive_mvv,
     drive_origins,
+    drive_ranges,
     drive_reuse,
     drive_tests,
     experiment,
@@ -110,8 +111,7 @@ NO_STATE_WITH_RECORD = (
 )
 # 設計文書の行数の上限
 DOC_LINES = "cross-review.design-doc-lines"
-# マージ先のマージと衝突して、帰属を判定できないファイルと指摘の注意（#4850 の決定 8）
-UNKNOWN_FILES = "マージ先のマージが衝突した {n} 件のファイルは、塊の帰属を判定できない"
+# 帰属を判定できない指摘の注意（#4850 の決定 8）
 UNKNOWN_PARKED = "帰属を判定できない指摘 {n} 件は直さずに残した（人が確かめる）"
 # ラウンドの記録のテストの修正の並びと CI の読み取りのキー（#4850 の決定 6・7）
 TEST_FIXES, CI_KEY = drive_tests.TEST_FIXES, drive_tests.CI_KEY
@@ -400,64 +400,6 @@ def _oversized_docs(run: _Run, docs: dict[str, str]) -> None:
             run.warnings.append(f"設計文書 {path} が {n} 行ある（{limit} 行を超える）。読み手とレビューが追えるよう分けることを考える")
 
 
-class _Ranges(NamedTuple):
-    """ラウンドの差分の起点。`prev` は起点の head（無ければ全差分）、`since` は実装の PR の起点（設計の PR は None）、`lines` は
-    線引きの起点の head（線引きをしないラウンドは None）、`listed` はこのラウンドで読んだ差分の一覧。"""
-
-    prev: Optional[str]
-    since: Optional[round_scope.Since] = None
-    lines: Optional[str] = None
-    listed: Optional[changes.Listings] = None
-
-
-def _round_ranges(run: _Run, current: changes.Range) -> _Ranges:
-    """目的ごとの差分の起点。設計の PR は収束の使い回しと同じ条件、実装の PR は相手役・読んだ PR・比較先のブランチ・履歴だけで決める（#3780・#3702）。"""
-    basis = _basis(run, current.head)
-    if run.cfg.every_section:
-        return _Ranges(round_scope.previous_head(run.g, run.data, basis, current.head))
-    since = round_scope.read_since(run.g, run.data, basis, current)
-    if since is not None and not since.comparable:
-        run.warnings.append(round_scope.UNCOMPARABLE)
-        return _Ranges(None)
-    listed: changes.Listings = {} if since is None else since.listed
-    lines = _line_start(run, since, current, listed)
-    return _Ranges(None if since is None else since.previous.head, since, lines, listed)
-
-
-def _line_start(run: _Run, since: Optional[round_scope.Since], current: changes.Range, listed: changes.Listings) -> Optional[str]:
-    """線引きの起点の head。前に全員が結果を返したラウンドが無いか、比較基点の変化で PR の変更にファイルが足されたか、足されたかを
-    調べられなければ None（線引きをしない。全差分を読むラウンドでも起点があれば線引きする。#3780）。"""
-    # 差分の起点と同じ head なら、祖先の確かめを繰り返さない
-    origin = round_scope.line_origin(run.g, run.data, current.head, None if since is None else since.previous.head)
-    if origin is None:
-        return None
-    if origin.base != current.base:
-        # 差分の起点と同じラウンドなら、`read_since` が探した結果を使う
-        same = since is not None and since.previous == origin
-        added = since.added if same else changes.new_in_pr(run.g, origin, current, listed)
-        if added is None or added:
-            return None
-    return origin.head
-
-
-def _round_diffs(
-    run: _Run, round_no: int, scope: scope_decide.Scope, ranges: _Ranges, current: changes.Range
-) -> tuple[Path, Path, changes.MergedDiff]:
-    """相手役へ渡すラウンドの差分と、前の head からの差分のファイル（前の head が無ければ、後ろはラウンドの差分）、ラウンドの差分の
-    帰属。どの差分もマージ先のマージで入った変更を差し引く（#4850 の決定 8）。"""
-    since = ranges.since if scope.base is not None else None
-    merged = reviewing.merged_diff(run, since.previous.head if since is not None else scope.base or current.base, current.head)
-    if since is not None:
-        merged = changes.with_new_in_pr(run.g, merged, current, since.added, since.listed)
-    if merged.unknown:
-        run.warnings.append(f"round {round_no}: " + UNKNOWN_FILES.format(n=len(merged.unknown)))
-    diff = reviewing.write_since_diff(run, round_no, merged)
-    if ranges.prev is None or scope.base is not None:
-        return diff, diff, merged
-    # 全差分を渡すラウンドでも、前の head からの差分はここで 1 回だけ作り、相手役の全員に渡す（相手役ごとに作らせない。#4285）
-    return diff, reviewing.write_diff(run, round_no, "-since.diff", ranges.prev, current.head), merged
-
-
 def _prepare_round(run: _Run, round_no: int) -> reviewing.Prepared:
     """範囲を決めて差分のファイルを書き、PR 全体で足した根拠の記述を確かめる。head が PR に届いていなければ（前の起動の修正担当が
     コミットだけを残して終わった）、結果を指摘にせず手元の状態ファイルだけに残す。"""
@@ -472,9 +414,9 @@ def _prepare_round(run: _Run, round_no: int) -> reviewing.Prepared:
     merge_base = _merge_base(run, head)
     current = changes.Range(merge_base, head)
     reviewed = round_scope.reviewed(run.g, run.data, _basis(run, head), cfg.every_section)
-    ranges = _round_ranges(run, current)
+    ranges = drive_ranges.round_ranges(run, _basis(run, current.head), current)
     scope = scope_decide.review_scope(cfg.every_section, round_no, ranges.prev, sections, reviewed)
-    diff, since, merged = _round_diffs(run, round_no, scope, ranges, current)
+    diff, since, merged = drive_ranges.round_diffs(run, round_no, scope, ranges, current)
     previous = None if ranges.prev is None else criteria_decide.Previous(ranges.prev, since)
     full_diff = diff if scope.kind == scope_decide.FULL and scope.base is None else None
     if full_diff is None and _reads_full_diff(run, merge_base, head):
@@ -913,7 +855,7 @@ def _previous_result(run: _Run) -> Optional[Outcome]:
 def _plan(run: _Run) -> rd.RoundPlan:
     """PR を通したラウンドの計画。変更要求の回数は `--gate-rejections` と状態の記録の大きいほうを状態へ書く（#4850 の決定 4）。名前の
     ある区分では、ここでは書かずに新しいラウンドと一緒に書く（`_count_rejections`。#5108 の決定 2）。"""
-    counts = rd.counts(run.cfg, run.data)
+    counts = rd.round_counts(run.cfg, run.data)
     try:
         reusable, reread = _reusable(run)
         plan = rd.plan(store.list_of(run.data, store.ROUNDS), _pending_record(run), counts, reusable, _run_pool(run), reread)

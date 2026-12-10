@@ -12,7 +12,7 @@
 
 Issue・コメント・PR の本文を書く操作は、公開範囲を読むエントリポイント（`ndf.adapters.publish.Publisher`）を通す（#3391）。
 テストは githubkit のクライアントへ `httpx.MockTransport` を渡して、ネットワークへ出ずに確かめる。
-`X as X` で読み込む名前（失敗の型・github_merge と github_pulls の名前）は、呼び手が github から読む再公開の名前である。
+`X as X` で読み込む名前（失敗の型・github_merge と github_pulls と github_trust の名前）は、呼び手が github から読む再公開の名前である。
 """
 
 from __future__ import annotations
@@ -53,6 +53,10 @@ from ndf.adapters.github_rules import (
     method_facts_of,
     rule_facts_of,
 )
+from ndf.adapters.github_trust import OWNER_ASSOCIATION, PERMISSION_CHECKED_ASSOCIATIONS
+from ndf.adapters.github_trust import WRITE_PERMISSIONS as WRITE_PERMISSIONS
+from ndf.adapters.github_trust import PermissionUnknown as PermissionUnknown
+from ndf.adapters.github_trust import unreadable as unreadable
 from ndf.contracts import limits
 
 T = TypeVar("T")
@@ -65,31 +69,6 @@ PULLS_PER_HEAD = 5
 TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN")
 # GitHub App の bot の login の末尾（`<アプリの slug>[bot]`。commit status の書き手からアプリを引く。#3506）
 BOT_SUFFIX = "[bot]"
-
-
-# 信用の区分（#3364）。OWNER はリポジトリのオーナーでそのまま信用する。MEMBER・COLLABORATOR は所属を表すだけで
-# write を保証しない（read・triage もある）ため、対象リポジトリでの権限を読んで write 以上のときだけ信用する。
-# ほかの値（CONTRIBUTOR・FIRST_TIME_CONTRIBUTOR・FIRST_TIMER・MANNEQUIN・NONE と知らない値）の本文は信用しない入力
-OWNER_ASSOCIATION = "OWNER"
-PERMISSION_CHECKED_ASSOCIATIONS = frozenset({"MEMBER", "COLLABORATOR"})
-# 権限の読み取り（REST の collaborators/{login}/permission の `permission`）で write 以上を表す値。maintain は write に写る
-WRITE_PERMISSIONS = frozenset({"admin", "write"})
-# 照会できない状態（#4580）。上限でない 403 と 404 は、権限や利用者が無いのか見えないだけかを区別できない
-UNREADABLE_STATUSES = (403, 404)
-
-
-def unreadable(exc: GitHubError) -> bool:
-    """照会できない失敗（上限でない `UNREADABLE_STATUSES`）か。上限と他の失敗は偽で、呼び手はそのまま投げる。"""
-    return exc.quota is None and exc.status in UNREADABLE_STATUSES
-
-
-class PermissionUnknown(GitHubError):
-    """書き手の権限を照会できない（レート制限によるものでない `UNREADABLE_STATUSES`。#4580）。`login` は照会できなかった書き手。"""
-
-    def __init__(self, login: str, status: int = 0) -> None:
-        shown = status or "・".join(str(s) for s in UNREADABLE_STATUSES)
-        super().__init__(f"{login} の対象のリポジトリでの権限を照会できない（{shown}）。権限が無いとは扱わずに止める", status)
-        self.login = login
 
 
 def token() -> str:
