@@ -205,6 +205,7 @@ class _Run:
     suites: Any = None
     env_allow: Sequence[str] = ()
     test_digest: Optional[str] = None
+    suites_differ: bool = False  # PR が `test.suites` を変えていて、その注意をまだ載せていないか（#5108）
     local_ok: bool = False
     # ラウンドテストを実行できずに止まったときの停止理由と詳細（#4850 の決定 6）
     stop: Optional[tuple[str, str]] = None

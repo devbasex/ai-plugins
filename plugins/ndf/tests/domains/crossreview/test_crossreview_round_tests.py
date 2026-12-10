@@ -129,25 +129,23 @@ def _project(suites: Any, env_allow: Any = None) -> str:
     return json.dumps({"test": test})
 
 
-class _CountingGit(git.Git):
-    """`g.blobs` の呼び出しを数える `git.Git`（ラウンドテストの設定の読み込みが Git を 1 回だけ起動することを縛る。#5108 の決定 1 の (3)）。"""
+class _BlobsGit:
+    """`g.blobs` だけを持つ差し替え。マージ先（`<base>:<file>`）と PR の HEAD（`HEAD:<file>`）の設定のバイト列を返し、呼び出しを
+    数える（ラウンドテストの設定の読み込みが Git を 1 回だけ起動することを、Git を起動せずに縛る。#5108 の決定 1 の (3)）。"""
 
-    def __init__(self, work: Path) -> None:
-        super().__init__(work)
+    def __init__(self, base: str = "", head: str = "") -> None:
+        self.texts = {"base": base, "HEAD": head}
         self.blob_calls = 0
 
-    def blobs(self, *names: str):
+    def blobs(self, *names: str) -> list[Any]:
         self.blob_calls += 1
-        return super().blobs(*names)
+        return [self.texts.get(n.split(":", 1)[0], "").encode() or None for n in names]
 
 
-def test_approved_tests_reads_the_base_commit_once_and_tells_a_changed_head(work):
-    base = _commit(work, {".ndf/project.json": _project(SUITES, ["JAVA_HOME"])}, "設定")
+def test_approved_tests_reads_the_base_commit_once_and_tells_a_changed_head():
     changed = [{**SUITES[0], "scope_command": "rm -rf / {paths}"}]
-    _commit(work, {".ndf/project.json": _project(changed, ["GH_TOKEN"])}, "PR が設定を変える")
-    _write(work, {".ndf/project.json": _project([])})  # 作業場所の設定は読まない
-    g = _CountingGit(work)
-    assert round_tests.approved_tests(g, base) == round_tests.Approved(SUITES, ("JAVA_HOME",), True)
+    g = _BlobsGit(_project(SUITES, ["JAVA_HOME"]), _project(changed, ["GH_TOKEN"]))
+    assert round_tests.approved_tests(g, "base") == round_tests.Approved(SUITES, ("JAVA_HOME",), True)  # type: ignore[arg-type]
     assert g.blob_calls == 1
 
 
@@ -173,15 +171,17 @@ def test_approved_tests_stops_on_a_broken_base_setting(work):
     assert caught.value.kind == "precondition"
 
 
-def _settings_run(g: git.Git, base: str, digest: Any = None) -> SimpleNamespace:
+def _settings_run(g: Any, base: str, digest: Any = None) -> SimpleNamespace:
     """`drive_tests.test_settings` と `stopped_settings` が読み書きする `drive._Run` の欄だけを持つ差し替え。"""
-    return SimpleNamespace(g=g, cfg=SimpleNamespace(base_commit=base), test_digest=digest, suites=None, env_allow=(), warnings=[])
+    return SimpleNamespace(
+        g=g, cfg=SimpleNamespace(base_commit=base), test_digest=digest, suites=None, env_allow=(), suites_differ=False, warnings=[]
+    )
 
 
-def test_test_settings_reads_git_once_and_keeps_the_digest(work):
-    base = _commit(work, {".ndf/project.json": _project(SUITES, ["JAVA_HOME"])}, "設定")
-    g = _CountingGit(work)
-    run = _settings_run(g, base)
+def test_test_settings_reads_git_once_and_keeps_the_digest():
+    text = _project(SUITES, ["JAVA_HOME"])
+    g = _BlobsGit(text, text)
+    run = _settings_run(g, "base")
     digest = drive_tests.test_settings(run)
     assert digest == round_tests.settings_hash(SUITES, ("JAVA_HOME",))
     assert (run.suites, run.env_allow, run.warnings) == (SUITES, ("JAVA_HOME",), [])
@@ -189,20 +189,31 @@ def test_test_settings_reads_git_once_and_keeps_the_digest(work):
     assert g.blob_calls == 1
 
 
-def test_stopped_settings_returns_the_read_digest_without_git(work):
-    g = _CountingGit(work)
-    run = _settings_run(g, _head(work), digest="read-before")
+def test_stopped_settings_returns_the_read_digest_without_git():
+    g = _BlobsGit()
+    run = _settings_run(g, "base", digest="read-before")
     assert drive_tests.stopped_settings(run) == "read-before"
     assert g.blob_calls == 0
 
 
-def test_stopped_settings_reads_git_once_when_not_read_yet(work):
-    base = _commit(work, {".ndf/project.json": _project(SUITES)}, "設定")
-    g = _CountingGit(work)
-    run = _settings_run(g, base)
+def test_stopped_settings_reads_git_once_when_not_read_yet():
+    g = _BlobsGit(_project(SUITES), _project(SUITES))
+    run = _settings_run(g, "base")
     assert drive_tests.stopped_settings(run) == round_tests.settings_hash(SUITES)
     assert g.blob_calls == 1
     assert run.warnings == []
+
+
+def test_stopped_settings_does_not_tell_that_the_tests_ran_when_the_pr_changes_the_suites():
+    # テストに進まずに止まるので、マージ先の設定で実行したとは伝えない。後でテストに進めば 1 回だけ伝える（Value 13）
+    g = _BlobsGit(_project(SUITES), _project([]))
+    run = _settings_run(g, "base")
+    assert drive_tests.stopped_settings(run) == round_tests.settings_hash(SUITES)
+    assert run.warnings == []
+    drive_tests.test_settings(run)
+    drive_tests.test_settings(run)
+    assert run.warnings == [drive_tests.SUITES_DIFFER]
+    assert g.blob_calls == 1
 
 
 def test_stopped_settings_warns_and_returns_none_when_the_settings_are_unreadable(work):
