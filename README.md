@@ -73,7 +73,7 @@ NDF は、要求・設計・テスト・レビュー・リリースという開�
 
 まず **ndf** を Install します。使っている AI ツールの手順を 1 つ選んでください。
 
-**先に、次のツールをマシンに用意します。** git・gh・claude（Claude Code）・uv・jq・sed・curl が無いと、NDF はほとんど動きません。並列開発計画には tmux、cross-review には codex か kiro-cli が要ります。Web アプリケーションならクラウドの CLI（aws か gcloud）、課題管理が Redmine なら redmine-cli も要ります。ツールごとに、何に使うか・最低の版・入れ方を [NDF を運用するのに必要なツール](./plugins/ndf/docs/prerequisites.md) にまとめました。
+**先に、次のツールをマシンに用意します。** git・gh・claude（Claude Code）・uv・jq・sed・curl が無いと、NDF はほとんど動きません。並列開発計画には tmux、cross-review には codex か kiro-cli が必要です。Web アプリケーションならクラウドの CLI（aws か gcloud）、Issue の管理が Redmine なら redmine-cli も必要です。ツールごとに、何に使うか・最低のバージョン・入れ方を [NDF を運用するのに必要なツール](./plugins/ndf/docs/prerequisites.md) にまとめました。
 
 ### Claude Code
 

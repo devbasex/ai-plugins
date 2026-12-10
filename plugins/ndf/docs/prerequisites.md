@@ -36,7 +36,7 @@ NDF を初めて入れるときに、マシンに用意しておくツールの�
 
 NDF は、プロジェクトの CI・デプロイ・Issue 管理の操作を、そのプロジェクトが使うツールに任せる。次は代表的なものである。
 
-| ツール | 要る場合 |
+| ツール | 必要な場合 |
 | --- | --- |
 | aws（AWS CLI）か gcloud（Google Cloud CLI） | Web アプリケーションなどで、デプロイ先や検証の環境がクラウドにあるとき。多くの Web サービスはどちらかが必要 |
 | redmine（[redmine-cli](https://github.com/aarondpn/redmine-cli)） | Issue の管理が Redmine のとき（`.ndf/project.json` の `issues.primary` が `redmine`）。NDF はチケットの読み書きをこの CLI に任せる方向で直している（#5574）。資格情報は `redmine auth login` か、環境変数 `REDMINE_SERVER`・`REDMINE_API_KEY` で渡す |
