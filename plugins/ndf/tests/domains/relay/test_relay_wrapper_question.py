@@ -808,7 +808,9 @@ def test_a_request_withdrawn_after_it_was_read_does_not_stop_the_child(patrol):
     drawn = []
     p.look(between=lambda: drawn.append(signals.withdraw_answer(p.w.dir, "Q", "a1", 0.1)))
     assert drawn == ["withdrawn"]
-    assert len(p.spawn.calls) == 1 and p.sec.child.alive and signals.read_answer_result(p.w.dir) is None
+    assert len(p.spawn.calls) == 1 and p.sec.child.alive
+    got = signals.read_answer_result(p.w.dir)  # 取り下げた側が書いた結果だけが残り、ラッパーは結果を書かない
+    assert (got["result"], got["attempt"]) == ("withdrawn", "a1")
 
 
 def test_withdraw_answer_tells_withdrawn_settled_taken_and_busy(tmp_path, hold_lock):
