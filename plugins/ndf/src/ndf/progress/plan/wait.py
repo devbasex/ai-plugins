@@ -15,7 +15,7 @@ from typing import Any
 import sqlalchemy as sa
 
 from ndf.contracts import limits
-from ndf.progress import lane, model
+from ndf.progress import lane, model, store_defer
 from ndf.progress import plan as table
 from ndf.progress.plan import wait_decide
 from ndf.progress.plan.wait_decide import Seen
@@ -34,19 +34,22 @@ def read_seen(conn: sa.Connection, plan_id: str, after: int, now: datetime) -> S
 
 
 def wait(
-    read: Callable[[], Seen],
+    read: Callable[[float], Seen],
     known: list[str],
     seconds: float,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     keeper_known: bool = False,
 ) -> Seen:
-    """知らせが出るか上限の秒を過ぎるまで読み直す。読むたびに見守りプロセスの状態を通し、居ないことを知らせていなければ返る。"""
+    """知らせが出るか上限の秒を過ぎるまで読み直す。読むたびに見守りプロセスの状態を通し、居ないことを知らせていなければ返る。
+
+    `read` は読みの期限を受け取る。上限の秒の中で受けた混雑（`StoreBusy`）は `store_defer.absorbed` が読み直し、見守りの状態は読めた回だけ通す。
+    期限に達した後の混雑は `StoreBusy` のまま外へ出す（#5550）。"""
     interval = limits.value(POLL, "interval")
     deadline = clock() + seconds
     flag = keeper_known
     while True:
-        seen = read()
+        seen = store_defer.absorbed(read, deadline=deadline, clock=clock, sleep=sleep, interval=interval)
         warn, after = wait_decide.keeper_step(seen.keeper, flag)
         seen = replace(seen, keeper_warn=warn, keeper_known=after)
         if wait_decide.done(seen, known, flag) or clock() >= deadline:

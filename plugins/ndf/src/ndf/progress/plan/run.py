@@ -360,7 +360,12 @@ def _recording(
     return read
 
 
-@durable.step
+# 計画の耐久ステップの付け方: DB の混雑（`StoreBusy`）だけをステップの中でリトライする（#5550 の決定 3）。外の操作の後に
+# DB へ書くリリースの 2 つ（`run_assemble.assemble_release`・`settle_release`）には付けない
+_busy_step = durable.retrying_step(store.StoreBusy.kind)
+
+
+@_busy_step
 def observe(spec: dict[str, Any], spent: Sequence[str] = (), settled: Sequence[str] = ()) -> dict[str, Any]:
     """計画とレーンのステートマシンを読む耐久ステップ。生死の材料は、ステートマシンの接続を閉じてから読む。`spent` は `Observe.spent`、
     `settled` は `Observe.settled`。
@@ -515,7 +520,7 @@ def first_input(conn: Any, plan_id: str, act: Launch) -> str:
     return launch.start_prompt(view.name, act.lane, view.lanes[act.lane].machine_id, row)
 
 
-@durable.step
+@_busy_step
 def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, Any]) -> dict[str, Any]:
     """レーンの conductor を起動する耐久ステップ。済んだ起動は回復のときに打ち直さない。`how` は `Launch` の
     cancel・resume・seq・halt・goal。`halt` なら起動せずに、最後の行が終わったレーンのラッパーを止める（#3173）。"""
@@ -663,7 +668,7 @@ def write_report(conn: Any, plan_id: str, notice: Report) -> str | None:
     return table.open_request(conn, plan_id, body, NOTICE_REASONS[notice.kind].format(notice.lane), REPORT_ACTOR)
 
 
-@durable.step
+@_busy_step
 def report(spec: dict[str, Any], notice: dict[str, Any]) -> str | None:
     """レーンの知らせ（`Report` の項目の辞書）を計画のステートマシンのリクエストとして書く耐久ステップ（`write_report`）。"""
     got = Report(**{**notice, "facts": tuple(tuple(f) for f in notice["facts"])})
@@ -681,7 +686,7 @@ def withdraw_report(conn: Any, plan_id: str, request: str, lane_name: str) -> bo
     return True
 
 
-@durable.step
+@_busy_step
 def withdraw(spec: dict[str, Any], request: str, lane_name: str) -> bool | None:
     """止まりの知らせを閉じる耐久ステップ（`withdraw_report`）。"""
     with _conn(spec) as conn:
@@ -704,21 +709,21 @@ def write_release(conn: Any, plan_id: str, act: Release) -> bool | None:
     return True
 
 
-@durable.step
+@_busy_step
 def release_touches(spec: dict[str, Any], lane_name: str, row: str, sprint_id: str, restore: bool) -> bool | None:
     """触る場所を外すか比較へ戻す耐久ステップ（`write_release`）。"""
     with _conn(spec) as conn:
         return write_release(conn, spec["plan_id"], Release(lane_name, row, sprint_id, restore))
 
 
-@durable.step
+@_busy_step
 def order_overlap(spec: dict[str, Any], request: str) -> dict[str, Any] | None:
     """重なりの知らせに既定の順序を付ける耐久ステップ（`run_order.write_order`）。"""
     with _conn(spec) as conn:
         return run_order.write_order(conn, spec["plan_id"], request)
 
 
-@durable.step
+@_busy_step
 def lift_order(spec: dict[str, Any]) -> dict[str, Any] | None:
     """既定の順序が足した `after` を外す耐久ステップ（`run_order.write_lift`）。"""
     with _conn(spec) as conn:
@@ -744,7 +749,7 @@ def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str, work: 
     return _continue_seated(own, wrapper, lambda: machine.indexed_place(spec), False, go)
 
 
-@durable.step
+@_busy_step
 def deliver(spec: dict[str, Any], request: str, lane_name: str, row: str, close: bool) -> dict[str, Any]:
     """回答か結果を記録したリクエストを返送する耐久ステップ（#4304）。`close` が真なら、受け取った記録を確かめて閉じる
     （`{"closed": 真偽}`）。
@@ -761,8 +766,12 @@ def deliver(spec: dict[str, Any], request: str, lane_name: str, row: str, close:
     with _conn(spec) as conn:
         view, rows = lane.read_view(conn, plan_id)
         found = delivery.watched_open(view, request)
-        if found is None:
+        target = next((d for d in delivery.pending(view, rows) if d.request == request), None) if found is not None else None
+        if found is None or target is None:
             return {"ok": False, "stale": True, "detail": f"リクエスト {request} は返送の対象でなくなった"}
+        if delivery.acknowledged(target):
+            # レーンが既に受け取った（送った後の記録だけが残らなかった流し直しを含む）。送り直さずに読み直しへ回す（I6）
+            return {"ok": True, "stale": True}
         work = next((r for r in rows[lane_name] if r.key == row), None) if row else None
         loop = launch.loop_of(lane_name, work) if work is not None else None
         line = delivery.answer_line(spec["plan"], found, work, loop)
@@ -784,13 +793,25 @@ def deliver(spec: dict[str, Any], request: str, lane_name: str, row: str, close:
 
 
 def _delivered(spec: dict[str, Any], request: str, via: str, got: dict[str, Any]) -> dict[str, Any]:
-    """渡せた返送の記録（`answer_delivered`）を書き、結果を返す。"""
+    """渡せた返送の記録（`answer_delivered`）を書き、結果を返す。書き込みが混雑（`StoreBusy`）なら、送り直さないよう例外で
+    終わらずに `unrecorded` を返し、記録は `record_delivery` が書く（#5550 の I6）。"""
+    done = {"ok": True, "via": via, "detail": str(got["detail"])}
+    try:
+        with _conn(spec) as conn:
+            written = delivery.record_delivered(conn, spec["plan_id"], request, via)
+    except store.StoreBusy:
+        return {**done, "stale": False, "unrecorded": True}
+    return {**done, "stale": written is None}
+
+
+@_busy_step
+def record_delivery(spec: dict[str, Any], request: str, via: str) -> bool | None:
+    """`deliver` が書けなかった返送の記録（`answer_delivered`）を、送り直さずに書く耐久ステップ（`delivery.record_delivered`）。"""
     with _conn(spec) as conn:
-        written = delivery.record_delivered(conn, spec["plan_id"], request, via)
-    return {"ok": True, "via": via, "detail": str(got["detail"]), "stale": written is None}
+        return delivery.record_delivered(conn, spec["plan_id"], request, via)
 
 
-@durable.step
+@_busy_step
 def complete(spec: dict[str, Any], skipped: Sequence[Sequence[int]] = ()) -> bool:
     """計画を完了にする耐久ステップ（書けたら真）。`skipped` は割り当てを断られた（課題, 失敗の世代）（`Complete.skipped`）。"""
     with _conn(spec) as conn:
@@ -831,7 +852,7 @@ def write_assign(conn: Any, plan_id: str, act: Assign, observed: bool) -> dict[s
     return {"ok": True, "lane": name}
 
 
-@durable.step
+@_busy_step
 def assign_idle(spec: dict[str, Any], issue: int, listed_seq: int, item_seq: int, skipped: Sequence[Sequence[int]]) -> dict[str, Any]:
     """一覧の課題を新しいレーンとして足す耐久ステップ（`write_assign`）。`skipped` は引数で運ぶので、再開しても同じ値を読む。"""
     act = Assign(issue, listed_seq, item_seq, tuple((int(i), int(s)) for i, s in skipped))
@@ -842,12 +863,14 @@ def assign_idle(spec: dict[str, Any], issue: int, listed_seq: int, item_seq: int
         return {"ok": False, "detail": str(exc)}
 
 
-@durable.step
+@_busy_step
 def observe_touches(spec: dict[str, Any]) -> dict[str, Any]:
     """レーンの触る場所の観測を 1 周打つ耐久ステップ（`touches.observe_cycle`）。かかった秒数 `elapsed` を足して返す。"""
     started = time.monotonic()
     try:
         out = touches.observe_cycle(spec, touches.memory_of(spec["plan_id"]))
+    except store.StoreBusy:
+        raise  # DB の混雑はステップのリトライで観測をやり直す（#5550 の決定 3）
     except Exception as exc:  # noqa: BLE001 外部コマンド: 観測の失敗でレーンの起動と生死の判定を止めない
         print(f"ndf lanes: 触る場所の観測を打ち切った: {type(exc).__name__}: {exc}", file=sys.stderr)
         out = {"completable": False}
@@ -857,7 +880,6 @@ def observe_touches(spec: dict[str, Any]) -> dict[str, Any]:
 # リクエストと触る場所を扱う手（手の型 → 耐久ステップを打つ関数）
 _REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
     Withdraw: lambda spec, act: withdraw(spec, act.request, act.lane),
-    Deliver: lambda spec, act: deliver(spec, act.request, act.lane, act.row, act.close),
     Release: lambda spec, act: release_touches(spec, act.lane, act.row, act.sprint_id, act.restore),
     Order: lambda spec, act: order_overlap(spec, act.request),
     Lift: lambda spec, act: lift_order(spec),
@@ -868,6 +890,12 @@ _REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
 
 
 def _perform(spec: dict[str, Any], act: run_decide.Act) -> Done:
+    if isinstance(act, Deliver):
+        got = deliver(spec, act.request, act.lane, act.row, act.close)
+        # 送った後の記録が混雑で書けなかったときだけ書き直す（記録に `unrecorded` の無い前のバージョンの実行からは呼ばない）
+        if got.get("unrecorded"):
+            record_delivery(spec, act.request, str(got["via"]))
+        return Done(act, got)
     if type(act) in _REQUEST_STEPS:
         return Done(act, _REQUEST_STEPS[type(act)](spec, act))
     if isinstance(act, Observe):
