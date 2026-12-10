@@ -66,6 +66,9 @@ ORIGIN_KINDS = (ORIGIN_FIX, ORIGIN_CHANGE, ORIGIN_EARLIER, ORIGIN_UNKNOWN)
 # ラウンドテストの記録の `status`（`round_tests` が決める）と、収束の妨げにならない状態（#4850 の決定 6・不変条件 I3）
 TEST_PASSED, TEST_FAILURE, TEST_NONE, TEST_UNRUNNABLE, TEST_NOT_RUN = "passed", "failed", "none", "unrunnable", "not_run"
 TESTS_SETTLED = (TEST_PASSED, TEST_NONE, TEST_UNRUNNABLE)
+# ラウンドテストの前に上限で止まったラウンド（修正の前の判定で止めた。#5108 の (b)）の記録の、止まる時点のラウンドテストの設定の
+# ハッシュのキー。ラウンドテストの記録（`TESTS` の `settings`）の代わりに、開き直しでレビューの条件を比べるのに使う
+STOPPED_TEST_SETTINGS = "stopped_test_settings"
 # 欠けの種類
 GAP_UNRESOLVED = review_gaps.GAP_UNRESOLVED
 GAP_UNHANDLED = review_gaps.GAP_UNHANDLED

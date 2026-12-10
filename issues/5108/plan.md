@@ -15,7 +15,7 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py` | `Unjudgeable`・`stopped_rows`・`spent`・`stopped_head`・`handed_known`・`exhausted_detail` と定数 `STOPPED_TEST_SETTINGS`・`HANDED_GIVEN`・`EXHAUSTED_REUSED` を足す |
+| `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py` | `Unjudgeable`・`stopped_rows`・`spent_plan`・`stopped_head`・`handed_known`・`exhausted_detail` と定数 `STOPPED_TEST_SETTINGS`・`HANDED_GIVEN`・`EXHAUSTED_REUSED` を足す |
 | `plugins/ndf/src/ndf/domains/crossreview/scope_decide.py` | `same_conditions` を足し、`reusable_record` の比較をそれに任せる |
 | `plugins/ndf/src/ndf/domains/crossreview/round_tests.py` | `Approved`・`approved_tests` を足し、`approved_suites`・`approved_env_allow` を消す |
 | `plugins/ndf/src/ndf/domains/crossreview/drive_tests.py` | `test_settings` の Git の起動を 1 回にし、`stopped_settings` を足す |
