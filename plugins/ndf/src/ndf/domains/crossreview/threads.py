@@ -727,9 +727,7 @@ class GitHubPort:
             trusted = _marked(body) and self._trusted(first.get("author"), hub)
             replies = self._own_replies(node, first, hub) if trusted else ()
             out.append(
-                prior_decide.Thread(
-                    int(first["databaseId"]), body, bool(node["isResolved"]), node.get("path"), node.get("line"), trusted, replies
-                )
+                prior_decide.Thread(key, body, entry[1], node.get("path"), node.get("line"), trusted, replies)
             )
         return out
 
