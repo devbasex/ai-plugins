@@ -198,30 +198,38 @@ def counted(launched):
 
 @pytest.fixture
 def fork_now(counted, monkeypatch):
-    """`durable.fork` が DBOS の内部キューへ入れた実行を、キューの見回り（既定 1 秒）を待たずにこのスレッドで取り出して流す。
+    """`durable.fork` が DBOS の内部キューへ入れた実行を、このスレッドだけが取り出して流す。
 
-    記録の写しと流し直しは本物の DBOS と SQLite のまま。取り出した実行の結果を待ってから返すので、`fork` の結果待ちは
-    1 回目の読みで終わる。見回りが先に取り出したときは取り出す実行が無く、`fork` の結果待ちへ任せる。
+    DBOS のキューの見回り（裏のスレッド）の取り出しは何も返さないようにし、見回りの間隔（既定 1 秒）も結果待ちのポーリングも
+    待たない。記録の写しと流し直しは本物の DBOS と SQLite のまま。取り出した実行の結果を待ってから返すので、`fork` の
+    結果待ちは 1 回目の読みで終わる。
     """
     import sys
+    import threading
     import uuid
 
     # DBOS を読むのは殻だけなので、殻が読んだ DBOS のモジュールから引く
     execute_dequeued_workflow = sys.modules["dbos._core"].execute_dequeued_workflow
     params = durable._dbos_runtime.GlobalParams
-    real = durable.DBOS.fork_workflow
+    dbos = durable._dbos_runtime._get_dbos_instance()
+    queue = dbos._registry.get_internal_queue()
+    real_fork = durable.DBOS.fork_workflow
+    real_claim = dbos._sys_db.start_queued_workflows
+    here = threading.get_ident()
+
+    def claim_only_here(*args, **kwargs):
+        return real_claim(*args, **kwargs) if threading.get_ident() == here else ([], None)
 
     def fork_and_run(workflow_id, start_step, **kwargs):
-        handle = real(workflow_id, start_step, **kwargs)
-        dbos = durable._dbos_runtime._get_dbos_instance()
-        queue = dbos._registry.get_internal_queue()
-        # キューの見回りと同じく、取り出しごとに印（owner_xid）を作り、取り出しと実行に同じ印を渡す
+        handle = real_fork(workflow_id, start_step, **kwargs)
+        # キューの見回りと同じく、取り出しごとに owner_xid を作り、取り出しと実行に同じ値を渡す
         owner_xid = str(uuid.uuid4())
         claimed, _ = dbos._sys_db.start_queued_workflows(queue, params.executor_id, params.app_version, None, owner_xid=owner_xid)
-        for claimed_id in claimed:
-            execute_dequeued_workflow(dbos, dbos._sys_db.get_workflow_status(claimed_id), owner_xid).get_result()
+        assert claimed == [handle.get_workflow_id()]
+        execute_dequeued_workflow(dbos, dbos._sys_db.get_workflow_status(claimed[0]), owner_xid).get_result()
         return handle
 
+    monkeypatch.setattr(dbos._sys_db, "start_queued_workflows", claim_only_here)
     monkeypatch.setattr(durable.DBOS, "fork_workflow", staticmethod(fork_and_run))
     return counted
 
@@ -298,6 +306,58 @@ def test_exceeded_retry_history_keeps_only_type_and_kind(counted):
         assert body not in repr(recorded.errors) and "回目" not in repr(recorded.errors)
     found = durable.failure("wf-history")
     assert found is not None and (found.error_type, found.kind, found.retried) == ("StoreBusy", "store_busy", True)
+
+
+class Wrapped(Exception):
+    """上限を超えた例外を属性に持って投げ直す例外。"""
+
+    def __init__(self, inner: object) -> None:
+        super().__init__("包んで投げ直した")
+        self.inner = inner
+
+
+@durable.workflow
+def wraps_in_result() -> dict:
+    try:
+        busy_once()
+    except Exception as exc:  # noqa: BLE001 上限を超えた例外を結果の辞書へ入れる
+        return {"failed": [exc]}
+    return {}
+
+
+@durable.workflow
+def wraps_in_exception() -> None:
+    try:
+        busy_once()
+    except Exception as exc:  # noqa: BLE001 上限を超えた例外を別の例外の属性へ入れて投げ直す
+        raise Wrapped(exc) from None
+
+
+@pytest.mark.parametrize(
+    ("flow", "nested"),
+    [
+        (wraps_in_result, lambda status: status.output["failed"][0]),
+        (wraps_in_exception, lambda status: status.error.inner),
+    ],
+    ids=["in-result", "in-exception"],
+)
+def test_nested_exceeded_retry_history_keeps_only_type_and_kind(counted, flow, nested):
+    body = "利用者の回答の本文 user@example.com"
+    attempts = int(durable._retry_values("store_busy")["attempts"])
+    fail_until["busy_once"] = attempts
+    raising["busy_once"] = lambda: _busy(f"書き込みが待った {body}")
+    wid = f"wf-nested-{flow.__name__}"
+    try:
+        durable.start(flow, wid)
+    except Wrapped:
+        pass
+
+    recorded = nested(durable.DBOS.get_workflow_status(wid))
+    assert type(recorded).__name__ == "DBOSMaxStepRetriesExceeded"
+    assert [(type(e), e.type_name, e.kind) for e in recorded.errors] == [
+        (durable.retry_parts.RetriedError, "StoreBusy", "store_busy")
+    ] * attempts
+    assert body not in repr(recorded.errors)
 
 
 class DBOSMaxStepRetriesExceeded(Exception):
