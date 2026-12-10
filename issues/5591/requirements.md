@@ -123,7 +123,7 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 
 | 大項目 | 条件 |
 | --- | --- |
-| セキュリティ | 秘密の値を、ログ・結果の JSON・計画の記録・コミットに書かない（受け入れ条件 11・12）。同じ利用者の権限で動くプロセス（作業を任せた AI を含む）からは守らない（前提 1） |
+| セキュリティ | ~~秘密の値を、ログ・結果の JSON・計画の記録・コミットに書かない（受け入れ条件 11・12）。~~ → 設計の案では、次の文へ狭める（2026-12-10、設計のレビューで、名前でも値の形でも秘密と分からない値を NDF が見分けられず、この変更でレーンにも届くと分かったため。受け入れるかは「未決」で利用者が決める）: 名前が秘密の形の変数・環境変数の表で秘密と宣言した変数の 8 文字以上の値と、値の形で分かる秘密を、ログ・結果の JSON・計画の記録・コミットに書かない（受け入れ条件 11・12）。同じ利用者の権限で動くプロセス（作業を任せた AI を含む）からは守らない（前提 1）。PR によって変わりうるコマンド（テスト・静的解析・リリースの手順など）には、許可した変数だけを渡す |
 | 運用・保守性 | 新しい秘密を足すとき、子へ渡すためにコードと環境変数の表を変えなくてよい（受け入れ条件 5・6） |
 
 ## 影響
@@ -148,8 +148,8 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | 下の表のテストを、`uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay plugins/ndf/tests/progress/test_plan_keep.py plugins/ndf/tests/adapters/test_redmine.py plugins/ndf/tests/adapters/test_redact_output.py plugins/ndf/tests/domains/tickets plugins/ndf/tests/domains/release/test_acceptance_ensure.py plugins/ndf/tests/core/test_issue_body.py plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py plugins/ndf/tests/checks/test_spec_docs.py -q -n 4` で実行する |
-| 手動確認（マージ前） | レビューする人が、受け入れ条件 7 の一覧の各行の理由が 2 つのどちらかに当たるかを読んで判定する。実装する人が、設計書の「マージ前の試用」を tmux 3.2 と最新の tmux で行い、条件 2・14・15 を作り物の値で確かめる |
+| テスト | 下の表のテストを、`uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay plugins/ndf/tests/progress/test_plan_keep.py plugins/ndf/tests/adapters/test_redmine.py plugins/ndf/tests/adapters/test_redact_output.py plugins/ndf/tests/domains/tickets plugins/ndf/tests/domains/release/test_acceptance_ensure.py plugins/ndf/tests/domains/release/test_release_steps_cli.py plugins/ndf/tests/core/test_issue_body.py plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py plugins/ndf/tests/checks/test_spec_docs.py -q -n 4` で実行する |
+| 手動確認（マージ前） | レビューする人が、受け入れ条件 7 の一覧の各行の理由が 2 つのどちらかに当たるかを読んで判定する。実装する人が、設計書の「マージ前の試用」を tmux 3.2 と最新の tmux で行い、条件 2・14・15 と、tmux のデバッグログに秘密が出ないことを、作り物の値で確かめる |
 | 手動確認（リリースの後） | 下の「リリース後の確認の計画」のとおり |
 
 受け入れ条件ごとのテスト:
@@ -157,7 +157,7 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 | 受け入れ条件 | テストのファイル（`plugins/ndf/tests/` の下） |
 | --- | --- |
 | 1 | `domains/relay/test_relay_redmine_key.py`、`adapters/test_redmine.py` |
-| 2 | `domains/relay/test_relay_hub.py`、`domains/relay/test_env_handoff.py`（新しく作る） |
+| 2 | `domains/relay/test_relay_hub.py`、`domains/relay/test_env_handoff.py`（新しく作る）、`domains/relay/test_relay_tmux.py`（新しく作る。起動・存在の確認・停止・入力の送信のすべての tmux の操作） |
 | 3 | `domains/relay/test_relay_redmine_key.py`（作業を任せた AI の子の環境） |
 | 4・10・11 | `progress/test_plan_keep.py` |
 | 5・6 | `domains/relay/test_relay_redmine_key.py`、`domains/relay/test_relay_hub.py` |
@@ -166,7 +166,8 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 | 12 | `adapters/test_redact_output.py` |
 | 13 | `domains/tickets/`、`domains/release/test_acceptance_ensure.py`、`core/test_issue_body.py`、`domains/crossreview/test_crossreview_report_redmine.py`、`domains/crossreview/test_crossreview_leftover_issues.py` |
 | 14 | `domains/relay/test_env_handoff.py` |
-| 15 | `domains/relay/test_relay_hub.py` |
+| 15 | `domains/relay/test_relay_hub.py`（別のプロセスの再起動と、同じレーンへの停止の順も確かめる） |
+| 非機能（PR のコマンドへ渡す環境） | `domains/release/test_release_steps_cli.py`（リリースの設定の手順に許可リストの外の変数が渡らない） |
 
 ## リリース後の確認の計画
 
@@ -193,6 +194,7 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 | --- | --- | --- |
 | 子へ渡さない変数の一覧の中身（受け入れ条件 7）。この仕様書は、今の列 `child` の `drop`・`account-drop`・`account-only-drop` の変数と、起動し直しの止め方を残す案を置いた（起票者の推定 S5・S6） | 設計者が案を書き、利用者が設計承認ゲートで確かめる | 設計承認ゲート |
 | 一覧を置く文書（確定仕様か、環境変数の表の説明か） | 設計者 | 設計承認ゲート |
+| 名前でも値の形でも秘密と分からない値を、ログで伏せない残りを受け入れるか。これまでレーンに届かなかったそうした値が、この変更でレーンに届くようになり、レーンの中のコマンドが出力するとログに残りうる（非機能の条件の変更。設計書の決定 6） | 利用者 | 設計承認ゲート |
 
 ## 起票者の推定
 
