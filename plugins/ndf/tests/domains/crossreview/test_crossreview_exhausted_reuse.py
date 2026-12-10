@@ -554,26 +554,34 @@ def test_fixer_handed_lists_the_record_and_the_findings() -> None:
     assert rd.fixer_handed({}, (new,)) == (new,)
 
 
-# 結果の行の text、記録した本文、`--findings` の本文から、記録される行（決められなければ無い）
+NEW = (fin.Handed("rebuild-1", "表を直す"),)
+# 結果の行の text・記録した本文・`--findings` から、記録される行（None はどの行も書き換えずに止まる）
 MERGED = [
-    (None, GIVEN, []),  # 同じ id に本文が 2 つあり、text が無いので決められない（r6-2）
-    ("表を直す", GIVEN, [("rebuild-1", "表を直す", fin.FIXED)]),  # ホストが直した新しい本文（r6-1）
-    ("見出しを直す", GIVEN, [("rebuild-1", "見出しを直す", fin.FIXED)]),  # 中断した run が直した前の本文（r4-1）
-    (None, {}, [("rebuild-1", "表を直す", fin.FIXED)]),
-    (None, {rd.HANDED_GIVEN: []}, [("rebuild-1", "表を直す", fin.FIXED)]),  # 空の記録でもホストの決定を記録する（r5-1）
+    (None, GIVEN, NEW, None),  # 同じ id に本文が 2 つあり、text が無いので決められない（r6-2・r7-1）
+    ("表を直す", GIVEN, (), None),  # text の本文を渡していない（候補が 1 つでも当てない。r7-2）
+    ("表を直す", GIVEN, NEW, [("rebuild-1", "表を直す", fin.FIXED)]),  # ホストが直した新しい本文（r6-1）
+    ("見出しを直す", GIVEN, NEW, [("rebuild-1", "見出しを直す", fin.FIXED)]),  # 中断した run が直した前の本文（r4-1）
+    (None, GIVEN, (), [("rebuild-1", "見出しを直す", fin.FIXED)]),  # 候補が 1 つで text が無い
+    (None, {rd.HANDED_GIVEN: []}, NEW, [("rebuild-1", "表を直す", fin.FIXED)]),  # 空の記録でもホストの決定を記録する（r5-1）
 ]
 
 
-@pytest.mark.parametrize(("told", "given", "rows"), MERGED)
-def test_merge_fix_records_only_a_decision_whose_text_is_known(tmp_path: Path, told: Any, given: dict, rows: list) -> None:
-    """PR 5584 の r4-1・r5-1・r6-1・r6-2: `merge-fix` は、中断した `run` の修正担当へ渡した本文（`handed_given`）と `--findings` の
-    本文のどちらへの決定かを、id と本文の組で確かめられたときだけ記録する。"""
+@pytest.mark.parametrize(("told", "given", "handed", "rows"), MERGED)
+def test_merge_fix_records_only_a_decision_whose_text_is_known(tmp_path: Path, told: Any, given: dict, handed: tuple, rows: Any) -> None:
+    """PR 5584 の r4-1・r5-1・r6-1・r6-2・r7-1・r7-2: `merge-fix` は、中断した `run` の修正担当へ渡した本文（`handed_given`）と
+    `--findings` の本文のどちらへの決定かを id と本文の組で確かめる。決められなければ、どの行も書き換えずに止まり、結果ファイルを
+    残す（text を直してマージし直せる）。"""
     ref = store.state_pr(tmp_path, PR)
     store.write_object(ref.path, {"pr": PR, "target_repo": "o/r", "rounds": [{"round": 1, "verdict": CR, **given}], "findings": []})
     path = store.fix_result_path(tmp_path, ref)
     item = {"id": "rebuild-1", "outcome": fin.FIXED, **({"text": told} if told else {})}
     path.write_text(json.dumps({"pr": PR, "commit": "c1", "findings": [item]}, ensure_ascii=False), encoding="utf-8")
-    fixer.merge_fix(tmp_path, PR, path, (fin.Handed("rebuild-1", "表を直す"),))
+    if rows is None:
+        with pytest.raises(store.FixResultMismatch, match="rebuild-1"):
+            fixer.merge_fix(tmp_path, PR, path, handed)
+        assert path.is_file() and "fix" not in _state(tmp_path)["rounds"][0]
+        return
+    fixer.merge_fix(tmp_path, PR, path, handed)
     assert [(f["id"], f["text"], f["outcome"]) for f in _state(tmp_path)["findings"]] == rows
 
 

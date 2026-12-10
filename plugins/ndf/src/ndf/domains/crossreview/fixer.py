@@ -96,13 +96,18 @@ def _fix_prompt(
         lines = [f"{where}次を 1 件ずつ直すか、理由を添えて見送る。直したらコミットする（push しない）。"]
     lines += [f"- {f['id']}: {f['text']}" + _where(f) + criteria_decide.fixer_impact(f) for f in open_]
     lines += [f"- {h.id}: 足すべき内容 {h.text}" for h in handed]
+    if handed:
+        # 結果の行の本文で、同じ id の前の本文と今の本文のどちらへの決定かを決める（PR 5584 の r7-1）
+        lines.append("足すべき内容への結果には、直した場合も見送った場合も、上の「足すべき内容」の後ろの本文をそのまま text に書く。")
     # 責了のラウンドは、コミットの無い修正でも `self_review` が要る（無ければ責了にならない）ので、形にもキーを載せる
     review_key = f', "{SELF_REVIEW}": "<読んで確かめたこと>"' if extra.self_review else ""
     shape = (
         '{"pr": '
         + str(run.ref.origin_pr)
         + ', "commit": "<最後のコミット>", "findings": [{"id": "<上の id>", "outcome": "fixed|deferred", "reason": "<見送った理由>", '
-        + '"defer": "<deferred のときだけ needs_user|filed|not_applicable>"}]'
+        + '"defer": "<deferred のときだけ needs_user|filed|not_applicable>"'
+        + (', "text": "<足すべき内容のときだけ、その本文>"' if handed else "")
+        + "}]"
         + review_key
         + "}"
     )

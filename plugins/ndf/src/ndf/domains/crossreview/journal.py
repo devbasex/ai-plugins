@@ -86,6 +86,31 @@ def _journal_row(fid: str, round_no: int, text: str, by: Any, key: Optional[str]
     }
 
 
+def _handed_text(known: Sequence[str], told: Any) -> Optional[str]:
+    """足すべき内容への決定 1 行が当たる本文（`known` はその id の本文の候補、`told` は結果の行の `text`）。`text` があれば候補の数に
+    よらず同じ本文だけ、無ければ候補が 1 つのときだけその本文。決められなければ None（PR 5584 の r6-2・r7-2）。"""
+    if isinstance(told, str):
+        return told if told in known else None
+    return known[0] if len(known) == 1 else None
+
+
+def _check_handed(items: Sequence[Any], texts: Mapping[str, Sequence[str]]) -> None:
+    """足すべき内容への決定のうち、どの本文への決定か決められないものがあれば `store.FixResultMismatch`（何も書き換える前に呼ぶ）。"""
+    unsure = [
+        str(item.get("id"))
+        for item in items
+        if isinstance(item, dict)
+        and item.get("outcome") in fin.DECIDED
+        and str(item.get("id")) in texts
+        and _handed_text(texts[str(item.get("id"))], item.get("text")) is None
+    ]
+    if unsure:
+        raise store.FixResultMismatch(
+            f"足すべき内容 {'・'.join(unsure)} への決定が、どの本文への決定か決められない。結果の行の text に、渡した足すべき内容の"
+            "本文をそのまま書き、修正に使った一覧を --findings に渡してマージし直す"
+        )
+
+
 def with_occurrences(data: dict[str, Any]) -> bool:
     """状態ファイルの指摘のうち発生の値の無いもの（前のバージョンが書いた指摘）へ新しい値を書く。書いたら真。"""
     wrote = False
@@ -757,11 +782,12 @@ class FindingJournal:
         NDF が機械で確かめて作った指摘（閉じるのは機械の確かめだけ）への結果は、終わり方を変えず、修正担当の理由だけを残す。返す件にも入れない。返した件のうち直した指摘は、修正のコミットを
         送り直した後に直したへ戻るためである（#4109）。
 
-        足すべき内容への決定は、id と本文の組を確かめられたものだけを記録する。同じ id に本文が 2 つ以上あれば、結果の行の `text` と
-        同じ本文の組だけに当てる（確かめられない決定は記録せず返す件にも入れない。PR 5584 の r6-1・r6-2）。"""
+        足すべき内容への決定は、id と本文の組を確かめられたものだけを記録する（`_handed_text`）。確かめられない決定が 1 件でもあれば、
+        どの行も書き換えずに `store.FixResultMismatch` で止める（結果ファイルを直してマージし直せる。PR 5584 の r6-1・r6-2・r7-1・r7-2）。"""
         texts: dict[str, list[str]] = {}
         for h in dict.fromkeys(handed):
             texts.setdefault(h.id, []).append(h.text)
+        _check_handed(items, texts)
         taken = []
         for item in items:
             if not isinstance(item, dict) or item.get("outcome") not in fin.DECIDED:
@@ -772,9 +798,7 @@ class FindingJournal:
             if row is not None and row.get("by") == BY_NDF:
                 row[FIXER_REASON] = reason
                 continue
-            unsure, row = self._handed_row(fid, item.get("text"), texts, round_no)
-            if unsure:
-                continue
+            row = self._handed_row(fid, item.get("text"), texts, round_no)
             taken.append(item)
             if row is None:
                 continue
@@ -791,20 +815,14 @@ class FindingJournal:
                 row[REVIEW_FIXED_AT] = jsonl.now_exact()
         return taken
 
-    def _handed_row(self, fid: str, told: Any, texts: Mapping[str, list[str]], round_no: int) -> tuple[bool, Optional[dict[str, Any]]]:
-        """修正の結果の 1 行（id `fid`・行の `text` が `told`）の決定を当てる行と、決められずに記録しないか。`texts` は足すべき内容の
-        id ごとの本文の候補。候補が 1 つならその本文（その組だけを渡している）、2 つ以上なら `told` と同じ候補の行に当て、本文の違う
-        足すべき内容の行は作り直す（PR 5584 の r6-1・r6-2）。"""
+    def _handed_row(self, fid: str, told: Any, texts: Mapping[str, list[str]], round_no: int) -> Optional[dict[str, Any]]:
+        """修正の結果の 1 行（id `fid`・行の `text` が `told`）の決定を当てる行。足すべき内容は `_handed_text` で決めた本文の行に当て、
+        本文の違う足すべき内容の行は作り直す。`_check_handed` を通った結果だけを渡す。"""
         row = self.rows.get(fid)
-        if fid not in texts:
-            return False, row
-        known = texts[fid]
-        text = known[0] if len(known) == 1 else told if isinstance(told, str) and told in known else None
-        if text is None:
-            return True, None
-        if row is None or (row.get("by") == BY_HANDED and row.get("text") != text):
+        text = _handed_text(texts[fid], told) if fid in texts else None
+        if text is not None and (row is None or (row.get("by") == BY_HANDED and row.get("text") != text)):
             row = self.rows[fid] = _journal_row(fid, round_no, text, BY_HANDED)
-        return False, row
+        return row
 
     def reopen(self, fids: Sequence[str]) -> None:
         """直したとした指摘を未解決へ戻す（修正が PR に届かなかった）。"""
