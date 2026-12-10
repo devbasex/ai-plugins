@@ -2,7 +2,7 @@
 
 元の設計書は [design.md](./design.md) である。この文書は、設計書の構成要素をファイルと関数の粒度へ下ろす。決定の中身は設計書の「決定の記録」を番号で指し、ここで新たに決めたことにだけ理由を書く。
 
-この文書で使う NDF の呼び名は次のとおりである。
+この文書で使う NDF の呼び名は次のとおりである。「この設計で新設」と付けたもの以外は今ある仕組みの呼び名である。今ある仕組みの意味をこの設計で変えるものは、変えた後の意味を「この設計の後は」と書き分ける。
 
 | 呼び名 | 意味 |
 | --- | --- |
@@ -15,12 +15,12 @@
 | 登録簿 | ハブだけが書く、名前つきのラッパー（レーン）の名前・作業の場所・最初の引数・tmux のセッションの表（`registry.json`） |
 | 席 | 登録簿に、レーンの名前ごとに記録した起動の枠。続きの起動は、同じ席なら同時に動かす数の判定を通さない。席の照合は、要求の席と登録簿の席が同じかを比べること |
 | 要求元 | ハブへレーンの起動の要求を書くプロセス（`ndf relay spawn`・`restart` など） |
-| 起動の値のファイル | レーンを起動するときに、要求元が接続先（`REDMINE_URL`）をレーンへ渡す、本人だけが読める一時ファイル。レーンが 1 回だけ取り出して消す |
+| 起動の値のファイル | この設計で新設。レーンを起動するときに、要求元が接続先（`REDMINE_URL`）をレーンへ渡す、本人だけが読める一時ファイル。レーンが 1 回だけ取り出して消す |
 | 中継のアカウントを継いだ起動 | ラッパーが選んだ Claude のアカウント（環境変数 `NDF_CLAUDE_ACCOUNT`）を受け継いで、子の `claude` を起動すること（コードでは `_inherited`） |
 | 従量アカウントの起動・キーの起動 | 利用上限の無い従量の接続（Bedrock か Anthropic API）での起動と、登録済みの Claude（Anthropic）の API キーでの起動。ここでの API キーは Claude の接続に使うもので、Redmine の API キーとは別である。どちらも `account_choice` が `--settings` の JSON に従量の設定を重ねる |
 | 相手役・修正担当 | cross-review などで、レビューや修正を任せるために NDF が非対話で起動する AI（Codex など） |
 | Factory | NDF を Web から使うサービス。人の操作なしに NDF の工程を進める実行（人のいない実行）を起動する。その実行ジョブは環境変数 `NDF_FACTORY_RUN` を持つ。キーの準備を任されることがある |
-| マーカー（`NDF_AI_CHILD`） | NDF が起動した AI のプロセスであることを示す環境変数。このマーカーのあるプロセスはキーを使わない（設計書の決定 4） |
+| マーカー（`NDF_AI_CHILD`） | NDF が起動した AI のプロセスであることを示す、今ある環境変数。この設計の後は、このマーカーのあるプロセスはキーの出所によらずキーを使わない（設計書の決定 4。今は、マーカーによらず、子のプロセスにキーが届かないことで接続しない） |
 
 ## モジュールマップ
 
@@ -309,7 +309,7 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 
 Linux で `ENOTSUP` を「ACL 無し」と扱うのは、詳細設計で決めた。拡張属性を持たないファイルシステム（一部の tmpfs・overlay）は POSIX ACL も持てないため、ACL が付いていることは無い。`ENOTSUP` 以外の `OSError` は「確かめられない」とする。
 
-NFSv4 では、ACL は POSIX ACL の属性ではなく `system.nfs4_acl` の属性で見える（[Linux の NFS クライアント実装](https://github.com/torvalds/linux/blob/master/fs/nfs/nfs4proc.c)）。NFSv4 の ACL はモードのビットと別に読み取りを許せるので、POSIX ACL の属性だけを見ると、ほかの利用者が読めるファイルを見逃す。そこで、Linux では POSIX ACL 以外の ACL の属性（下の `FOREIGN_ACL_XATTRS`）があれば、中身を解釈せずに「確かめられない」とし、キーも接続先の値も使わない。NFSv4 の ACL はモードのビットだけのファイルにも付くので、NFSv4 のホームの利用者は、この変更ではキーのファイルを使えない。代わりに環境変数のキーで今までどおり使える（設計書の「未確認のまま残ること」）。
+NFSv4 では、ACL は POSIX ACL の属性ではなく `system.nfs4_acl` の属性で見える（[Linux の NFS クライアント実装](https://github.com/torvalds/linux/blob/master/fs/nfs/nfs4proc.c)）。NFSv4 の ACL はモードのビットと別に読み取りを許せるので、POSIX ACL の属性だけを見ると、ほかの利用者が読めるファイルを見逃す。そこで、Linux では POSIX ACL 以外の ACL の属性（下の `FOREIGN_ACL_XATTRS`）があれば、中身を解釈せずに「確かめられない」とし、キーも接続先の値も使わない。NFSv4 の ACL はモードのビットだけのファイルにも付くので、NFSv4 のホームの利用者は、この変更ではキーのファイルを使えない。代わりに、今までと同じく、キーを環境変数に入れたシェルから `command claude` で始めた会話で工程を進められる。環境変数のキーは、起動の直後の `REDMINE_URL` と同じ接続先へだけ送り、子のプロセスへ渡さない（「キーを持つかを答える処理」）。そのため、NFSv4 のホームの利用者では、ラッパーの会話・レーン・耐久ワークフローは、この変更の後も工程を進められない（設計書の「未確認のまま残ること」）。
 
 ### 分岐の条件と結果
 
@@ -589,7 +589,7 @@ macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた
 | --- | --- | --- | --- | --- |
 | `marker_args` | `plugins/ndf/src/ndf/adapters/agents.py` | 新設 | `(runtime: str) -> MarkerDelivery` | 表 `runtimes` の列 `child_marker_args` を読み、起動の引数に足す配列（`args`）と、Claude Code の `--settings` の `env` に足す値（`settings_env`）を返す。列の無い行と、形の違う値は `ValueError` で止める |
 | `marker_settings` | `plugins/ndf/src/ndf/adapters/claude.py` | 新設 | `(argv: Sequence[str], settings_env: Mapping[str, str]) -> MarkedArgv` | 起動の引数の `--settings`（JSON の文字列）に `settings_env` を合成した引数を返す。ファイルは書かない。合成できなければ理由を返す |
-| `marker_held` | `plugins/ndf/src/ndf/adapters/claude.py` | 新設 | `(argv: Sequence[str]) -> Optional[str]` | 起動の直前に、引数の `--settings` がちょうど 1 つで、その JSON（ファイルなら読んだ中身）の `env.NDF_AI_CHILD` が `"1"` かを確かめる。外れれば理由を返す。引数は書き換えない |
+| `marker_held` | `plugins/ndf/src/ndf/adapters/claude.py` | 新設 | `(argv: Sequence[str]) -> Optional[str]` | 起動の直前に、引数の `--settings` がちょうど 1 つで、その値が JSON の文字列で、`env.NDF_AI_CHILD` が `"1"` かを確かめる。値がファイルのパスなら、読まずに外れとして理由を返す（下の手順 1 がファイルを断るので、合成を通った引数には現れない）。外れれば理由を返す。引数は書き換えない |
 
 列 `child_marker_args` の値は、どの行も次の 2 つの項目を持つオブジェクトにする。規約の検査で、どの行も両方の項目を持ち、型が合うことを確かめる。
 
@@ -613,7 +613,7 @@ macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた
 
 後者と、下の `claude.py` は、設計書の「設計の結果」の触るファイルに足した。agy と kiro は、シェルのコマンドの環境を絞る設定があるかを確かめていない。そのため、本体の環境に入れるだけにし、両方の項目を空にする。設計書の「未確認のまま残ること」の Codex の行と同じく、実装のときに確かめる。
 
-Claude Code は、本体の環境に入れたマーカーを、設定の `env` が上書きしうる。Claude Code はリポジトリの `.claude/settings.json`・`.claude/settings.local.json` の `env` を、子の環境より後から重ねる（今の `account_effective.effective_env` も同じ順で重ねる）。リポジトリの設定が `NDF_AI_CHILD` を空にすれば、AI の打つ `ndf` は利用者のキーで Redmine へ接続する。そこで、Claude Code では、`call_claude` の先頭で起動の引数の `--settings` にマーカーを合成し、起動の直前に子へ渡す引数でそれを確かめる。`claude.py` と `account_choice.py` を変える（どちらも設計書の「設計の結果」の触るファイルに足した）。
+ここでの本体の環境は、NDF が AI の CLI のプロセス（`claude` など）を起動するときに渡す環境変数を指す。Claude Code では、本体の環境に入れたマーカーを、設定の `env` が上書きしうる。Claude Code はリポジトリの `.claude/settings.json`・`.claude/settings.local.json` の `env` を、本体の環境より後から重ねる（今の `account_effective.effective_env` も同じ順で重ねる）。今は、AI の打つ `ndf` にキーが届かないので、マーカーが消えても接続しない。この設計でキーのファイルを読めるようにした後は、リポジトリの設定が `NDF_AI_CHILD` を空にすれば、AI の打つ `ndf` が利用者のキーで Redmine へ接続しうる。今起きている問題ではなく、この設計で生じる危険で、次の手順で防ぐ。そこで、Claude Code では、`call_claude` の先頭で起動の引数の `--settings` にマーカーを合成し、起動の直前に子へ渡す引数でそれを確かめる。`claude.py` と `account_choice.py` を変える（どちらも設計書の「設計の結果」の触るファイルに足した）。
 
 1. 合成は `call_claude` の先頭で、中継のアカウントを継いだ起動か（`_inherited`）で分かれる前に 1 回だけ行う。中継のアカウントを継がない起動は `plan_claude.begin` を通らず、`base` の引数のまま `_prefaced` へ進むので、分かれた後に置くと、その起動にマーカーが入らない。今の NDF の中で `--settings` を付けるのは `plugin_args`（JSON の文字列）だけで、呼び出し元がファイルを渡す経路は無い。`marker_settings` は、`--settings` を次のように扱う
 
@@ -628,7 +628,7 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
    - これまで: `account_choice` が `--settings` の JSON に従量の設定を重ねる。重ねた JSON をファイル（`Built.settings_file`）に書くのは、元の `--settings` がファイルのとき（`_key_write` の `from_file`）だけで、元が JSON の文字列なら、重ねた JSON を引数のまま子へ渡す
    - この設計で変える所: `account_choice.py` の重ね方を、元の JSON の `env` を残したまま従量の設定を足す形に決め、`NDF_AI_CHILD` を `"1"` で書く
    - 結果: 手順 1 で `--settings` のファイルを断るので、この設計の起動は常に JSON の文字列の経路を通り、一時ファイルは作られない。子が受け取る引数（`Built.argv`）の `--settings` の JSON にマーカーが入り、今の `reverify`（`verify`）がその引数をそのまま確かめ直す。この設計は、設定のファイルを新しく作らない
-3. `claude.py` の `_launch_once` は、スロットを取って `recheck` を打った後、起動の直前に `marker_held(run.argv)` で、子へ渡す引数の `--settings` がちょうど 1 つで、その JSON（ファイルなら読んだ中身）の `env.NDF_AI_CHILD` が `"1"` かを確かめる。合成できなかったときと確かめに外れたときは、AI を起動せずに「NDF_AI_CHILD を設定で守れないので、NDF が起動する AI を起動できない」と出して止まる
+3. `claude.py` の `_launch_once` は、スロットを取って `recheck` を打った後、起動の直前に `marker_held(run.argv)` で、子へ渡す引数の `--settings` がちょうど 1 つで、その値が JSON の文字列で、`env.NDF_AI_CHILD` が `"1"` かを確かめる（ファイルのパスは読まずに外れとする）。合成できなかったときと確かめに外れたときは、AI を起動せずに「NDF_AI_CHILD を設定で守れないので、NDF が起動する AI を起動できない」と出して止まる
 
 `--settings` の層はプロジェクトとローカルの設定より後に重なるので、リポジトリの設定では上書きできない。`plugin_args` は `Permission.FULL` の起動だけが呼ぶので、合成はそこには置かない。
 
@@ -849,7 +849,7 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 | 見守りプロセスが止まっている間に終わった計画 | 後で打たれた `ndf lanes` のコマンドの `_ensure_keeper` の `_drop_finished_endpoint` | 計画が完了か中止の状態で、計画のレーンの行がすべて終わりの状態（`lane.DONE_STATES`）にあり、見守りプロセスが動いていない |
 | コミットの前に終わった開始（取り残し）と、消したチェックアウトの記録 | `ndf lanes start` の `_sweep_plan_records` | 「計画の接続先の記録」の「記録の回収」の表 |
 
-計画の記録を片付けるコマンドは、設計書の「設計の結果」で「計画の片付け」とだけ書かれている。今のコードでは場所を確かめられなかった（`grep -rn "record_dir(" plugins/ndf/src/ndf` で、`.ndf/parallel/<計画>/` を消す処理は見つからない）。そのため、片付けのコマンドには頼らず、上の表の 4 つの経路で消す。
+計画ごとの記録のディレクトリ（`.ndf/parallel/<計画>/`。計画の接続先の記録とは別）を片付けるコマンドは、設計書の「設計の結果」で「計画の片付け」とだけ書かれている。今のコードでは場所を確かめられなかった（`grep -rn "record_dir(" plugins/ndf/src/ndf` で、`.ndf/parallel/<計画>/` を消す処理は見つからない）。そのため、片付けのコマンドには頼らず、上の表の 4 つの経路で消す。
 
 ### 異常系の処理
 
@@ -860,7 +860,7 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 | `_fix_plan_endpoint` | 別のチェックアウトが接続先を記録している | 共有の DB の計画に `endpoint_token` があり、今のチェックアウトに有効な記録が無く、`--replace-endpoint` が無い | 関数の中 | 止める | 上の「計画の状態の DB を共有するとき」の案内。`stopped` | 記録も計画の状態も変えない。そのチェックアウトで再開するか、`--replace-endpoint` を付けて打ち直せる |
 | `_fix_plan_endpoint` | `KeyFileError` | 保存先の階層か記録が確かめに外れる | `open_private`・`read_plan_records` | 止める。記録を消しも上書きもしない | 下の「読めない記録の直し方」の原因ごとの案内 | 計画の状態を変える前に止まる |
 | `_fix_plan_endpoint` | 区間の中の例外 | 計画の状態の変更かコミットの失敗 | 区間の `except` | 上の「例外で終わったとき」のとおり、読み直した `endpoint_token` で記録を残すか消すかを決め、例外をそのまま返す | 元の例外の文 | 前からの有効な記録は書き直していないので残る |
-| `_cmd_run` | 記録が無い | この変更より前に始めた計画、片付けた計画、開始がコミットの前に終わった計画（記録の `token` が計画の `endpoint_token` と違う） | 関数の先頭 | 耐久ワークフローを起動せずに止まる。環境変数のキーがあっても同じ | 「この計画は接続先を記録していない。接続先を、下の「接続先の渡し方」のとおり環境変数 `REDMINE_URL` に設定してから `ndf lanes start --resume <計画>` を打つ」。`stopped`（`cause.kind` は `work_stopped`、`metrics.outcome` は `endpoint_unrecorded`） | `--resume` が記録を書き、その後処理が見守りプロセスを起動する。利用者が `run` を打ち直す必要は無い |
+| `_cmd_run` | 記録が無い | この変更より前に始めた計画、片付けた計画、開始がコミットの前に終わった計画（記録の `token` が計画の `endpoint_token` と違う） | 関数の先頭 | 耐久ワークフローを起動せずに止まる。環境変数のキーがあっても同じ | 「この計画は接続先を記録していない。接続先を、下の「接続先の渡し方」のとおり環境変数 `REDMINE_URL` に設定してから `ndf lanes start --resume <計画>` を打つ」。`stopped`（`cause.kind` は `work_stopped`、`metrics.outcome` は `endpoint_unrecorded`） | `--resume` が記録を書いた後、同じ `ndf lanes start` の `_detach_keep` が見守りプロセスを起動する。利用者が `run` を打ち直す必要は無い |
 | `_cmd_run` | 記録が読めない | 記録の権限・ACL・JSON の破損 | 関数の先頭 | 同上 | `--resume` は案内しない。下の「読めない記録の直し方」の原因ごとの案内。`stopped`（同上） | 直した後に `ndf lanes run` か、次の `ndf lanes` のコマンドで見守りプロセスが起動する |
 | `_ensure_keeper`・`_cmd_wait` | 同上 | 同上 | `_keeper_allowed` | 見守りプロセスを起動しない | 同じ案内を `warnings` に足す | 同上 |
 
@@ -893,7 +893,7 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| `ndf lanes start` と、見守りプロセスの起動し直し・別の `ndf lanes` コマンドの `_ensure_keeper`・`ndf lanes wait`・前景の `ndf lanes run` | 記録 | `_cmd_run` と `_keeper_allowed` も `plan_endpoint` で `plan_lock` を取ってから読む。`start` が書いている途中の記録は読まない | `start` が先なら記録の値で起動する。`_cmd_run` が先で記録が無ければ、耐久ワークフローを起動せずに止まり、見守りプロセスも終わる。後から `start --resume` が記録を書き、その後処理が見守りプロセスを起動するので、利用者は再開を打ち直さない |
+| `ndf lanes start` と、見守りプロセスの起動し直し・別の `ndf lanes` コマンドの `_ensure_keeper`・`ndf lanes wait`・前景の `ndf lanes run` | 記録 | `_cmd_run` と `_keeper_allowed` も `plan_endpoint` で `plan_lock` を取ってから読む。`start` が書いている途中の記録は読まない | `start` が先なら記録の値で起動する。`_cmd_run` が先で記録が無ければ、耐久ワークフローを起動せずに止まり、見守りプロセスも終わる。後から `start --resume` が記録を書いた後、同じ `ndf lanes start` の `_detach_keep` が見守りプロセスを起動するので、利用者は再開を打ち直さない |
 | 耐久ワークフローの終わりと、別の `_ensure_keeper` | 記録 | どちらも `_drop_finished_endpoint` で `plan_lock` を取る | 先に消した側の後は、もう一方が記録の無いことを確かめて何もしない |
 | `_sweep_plan_records` と、別の計画の開始・耐久ワークフロー | 記録 | 片付けは `plan_lock(wait=False)` で取れたファイルだけを扱う | 取れなかったファイルは次の片付けで扱う。開始は、開始する計画と関係の無いロックを待たない |
 | `_sweep_plan_records` と、同じ計画の開始 | 記録 | 片付けは開始する計画の保存キーのファイルを扱わない。ほかのプロセスの開始とは、`plan_lock` の区間の中で記録が有効でないことを確かめ直す | 開始が先にコミットすれば `endpoint_token` が一致するので消さない |
@@ -1017,7 +1017,7 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 
 照合に失敗した要求の扱い: ハブの要求の保存先は信頼しないので、照合に失敗した要求は副作用なしで断る。識別子の形と持ち主だけでは、その要求がファイルを消してよいとは言えないためである。起動の値のファイルを消すのは、次の 3 つに限る。(1) 要求元が、自分が書いた識別子で消す（未処理と確定したときと、断られた回答を受け取ったとき）。(2) ハブが、照合を通した後の起動の失敗で消す。(3) ハブの排他の下の片付け（`sweep_launch_values`）が、参照されずロックも無いファイルを消す。
 
-世代の照合: `ndf relay restart` は、起動先が Redmine でなく起動の値のファイルを作らないときも、`RESTART_LAUNCH` で頼み、要求元が起動先の判定に使った登録の世代を `expect_gen` に載せる。ハブは、対象を止める直前に登録簿の項目の `launch_gen` と比べ、違えば対象を止めずに断る。待っている間に同じ名前のレーンが別のもの（たとえば Redmine のレーン）に置き換わっても、新しいレーンを止めない。旧版のハブは `RESTART_LAUNCH` を断るので、要求元は対応するハブへ書き直す。
+世代の照合: `ndf relay restart` は、起動先が Redmine でなく起動の値のファイルを作らないときも、`RESTART_LAUNCH` で頼み、要求元が起動先の判定に使った登録の世代を `expect_gen` に載せる。ハブは、対象を止める直前に登録簿の項目の `launch_gen` と比べ、違えば対象を止めずに断る。待っている間に同じ名前のレーンが別のもの（たとえば Redmine のレーン）に置き換わっても、新しいレーンを止めない。旧版のハブは `RESTART_LAUNCH` を「知らないリクエスト」と断る。`RESTART_LAUNCH` は `RESENT_KINDS` に入るので、断られた要求元は、種別を `restart` へ戻さずに、同じ中身（種別 `RESTART_LAUNCH`・`expect_gen`・起動の値のファイルの識別子）を新しい要求 ID で書き直し、対応するハブ（自分の `drain` を含む）が処理するまで待つ（今の `submit` の再送と同じ）。旧版のハブは断るだけで対象を止めないので、世代の照合は、書き直した要求を処理する対応するハブが行う。起動の値のファイルは、待っている間は消さずに残し、対応するハブが識別子で受け取る（設計書の決定 5 の、起動の値のファイルを消す場合の表）。書き直した要求を待つ間に時間切れになったときの扱いは、上の「ハブの引き受け」の表のとおりである。
 
 処理の途中で終わった要求: 前のハブが残した `.claimed` は、処理を始める前に終わった場合にも、後継を起動した後で結果を書く前に終わった場合にも、結果を書いた後で `.claimed` を消す前に終わった場合にも残る。一律に失敗と答えると、起動済みの置き換えを失敗と報告し、利用者の打ち直しで後継が止められる。そこで、まず `read_result` で同じ要求 ID の確定した結果の記録を読む。記録があれば、前のハブが確定した結果をそのまま使い、登録簿とラッパーの今の状態では判定し直さない。確定した後に後継が終わっていても、今回の要求の結果は変わらない。このときは結果を書き直さず、`hub-log.jsonl` にも足さず、残っている回答と片付けだけを続ける。記録が無い要求だけを、次の表で登録簿と照合する。
 
