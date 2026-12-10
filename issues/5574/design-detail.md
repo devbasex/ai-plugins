@@ -1147,7 +1147,7 @@ macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた
 | --- | --- | --- | --- | --- |
 | `ticket` | `plugins/ndf/src/ndf/domains/tickets/read.py` | 変更 | `(ctx: TicketsContext, number: int) -> Ticket`（変えない） | キーを持たないとき、`NDF_AI_CHILD` があればコピーを読み、無ければ `RedmineError(Kind.no_key, no_key_reason())` で止まる |
 | `read_copy` | 同上 | 変更 | シグネチャは変えない | コピーが無いときの文から「`command claude`」の案内を消し、「呼び出し元に読ませる」とだけ書く |
-| `client_of` | 同上 | 変更 | シグネチャは変えない | 食い違いの理由に `endpoint_shown` の形だけを入れる。`key_endpoint()` が `None` でなく、送り先の `endpoint_key(ctx.cfg.endpoint)` と違えば、`Client` を作らずに止まる。一致すれば `Client(endpoint, held_key(), transport)` でキーを渡す |
+| `client_of` | 同上 | 変更 | シグネチャは変えない | キーを渡す前に、次の順で確かめる。(1) `REDMINE_URL` と設定の `url` の照合（今のまま。食い違いの理由には `endpoint_shown` の形だけを入れる）。(2) `key_endpoint()` が `None` でなく、送り先の `endpoint_key(ctx.cfg.endpoint)` と違えば、`Client` を作らずに止まる。(3) 設計書の「送る前に接続を変える変数を検査する設定ファイル」の規則で、今の `project_defines` が変数を見つければ、`Client` を作らずに `endpoint_from_project` で止まる。3 つをすべて通った後に限り、`Client(endpoint, held_key(), transport)` でキーを渡す。接続先が一致しても、(3) を飛ばして `Client` を作らない |
 | 停止の文 | `plugins/ndf/src/ndf/domains/records/close_release.py`・`plugins/ndf/src/ndf/domains/records/issues_entry.py`・`plugins/ndf/src/ndf/domains/release/acceptance_record.py` | 変更 | シグネチャは変えない | 「環境変数を入れた会話で打つ」の文を `no_key_reason()` に置き換える |
 | `progress/tickets_stage.py` の停止の文 | — | 変えない | — | 既に `no_key_reason()` を使うので、文が新しくなるだけ |
 
@@ -1159,13 +1159,14 @@ macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた
 | `ticket` | コピーが無い（マーカーあり） | 呼び出し元がコピーを置いていない | `read_copy` | 止める（`CopyUnavailable`） | 「チケット <番号> のコピーが無い。呼び出し元に読ませる」 | 呼び出し元が読んだ後に続けられる |
 | `client_of` | `endpoint_mismatch` | `REDMINE_URL` と設定の `url` が違う | 関数の中 | 止める | 両方の表示用の形。`stopped` | 直して打ち直せる |
 | `client_of` | `endpoint_mismatch` | キーのファイルのキーを選んだ接続先と、送り先が違う | 関数の中 | 止める。キーを送らない | 両方の表示用の形と「キーを選んだ接続先と送り先が違う」。`stopped` | 同じ `REDMINE_URL` で打ち直せる |
+| `client_of` | `endpoint_from_project` | 検査するリポジトリの設定が、接続を変える変数を定義している（キーを選んだ接続先と送り先が一致していても） | `project_defines` | 止める。`Client` を作らず、キーを送らない | 設定ファイルの場所と変数の名前（今の文のまま）。`stopped` | 変数を利用者の設定へ移せば打ち直せる |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `ticket` | キーのファイルのキーで読み、コピーを置き換える | マーカーありでコピーを読む | マーカー無しでキーが無ければ、コピーがあっても止まる |
-| `client_of` | 確かめを通れば `Client` にキーを渡す | 環境変数のキーも、組にした接続先が送り先と同じときだけ渡す | 食い違いの理由に URL のベースパスが無い。プロセスの環境の `REDMINE_URL` で選んだファイルのキーを、別の接続先の `env` で作った文脈へ渡すと、`Client` を作らずに止まる |
+| `client_of` | 確かめを通れば `Client` にキーを渡す | 環境変数のキーも、組にした接続先が送り先と同じときだけ渡す | 食い違いの理由に URL のベースパスが無い。プロセスの環境の `REDMINE_URL` で選んだファイルのキーを、別の接続先の `env` で作った文脈へ渡すと、`Client` を作らずに止まる。キーのファイルから得たキーで、キーを選んだ接続先と送り先が一致していても、検査するリポジトリの `.claude/settings.json` の `env` に `HTTPS_PROXY` があれば `endpoint_from_project` で止まり、差し替えた通信の部品（`transport`）への要求が 0 件である |
 | 停止の文（3 か所） | — | — | 文に「`command claude`」が無く `ndf tickets key set` がある |
 
 ## 課題管理ツールごとの事情
