@@ -683,6 +683,13 @@
           },
           "description": "起動の許可が数えた、実行中の行を持つレーンの名前（ラッパーの生死を問わない。ハブも数える）"
         },
+        "--standby": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "起動の許可が数えた待機レーンの名前（--held の部分集合。ハブは本数から引く）"
+        },
         "--replace": {
           "type": "boolean",
           "description": "同じ名前のラッパーを、上限を判定してから止めて置き換える"
