@@ -15,7 +15,7 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/progress/store.py` | `read`・`read_or_defer` を新設し、`_read_version` に `READ_ONLY` を付ける |
-| `plugins/ndf/src/ndf/progress/plan/cli.py` | `_cmd_status`・`_cmd_wait`・`_ensure_keeper` の読みを `read` へ移し、`_cmd_wait` の後は `_ensure_keeper` を打たない。`_read_failed_runs` を新設し、`_cmd_create`・`_detach_keep`・`_cmd_keep` を変え、`_STOPPED`・`STOPPABLE` に `run_failed.RunStopped` を足す |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | `_cmd_status`・`_cmd_wait`・`_ensure_keeper` の読みを `read` へ移し、`_cmd_wait` の後は `_ensure_keeper` を打たない。`_read_start` を新設し、`_cmd_create`・`_detach_keep`・`_cmd_keep` を変え、`_STOPPED`・`STOPPABLE` に `run_failed.RunStopped` を足す |
 | `plugins/ndf/src/ndf/progress/plan/cli_parser.py` | `start` に `--rerun`、`keep` に `--succeed` を足す |
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | `start_plan`・`start_from`・`resume_plan` が、失敗した実行の ID を載せた `plan_resumed` を書く。`Resumed`・`resumed_for` を新設 |
 | `plugins/ndf/contracts/workflow/progress.json` | イベント `plan_resumed` を足す |
@@ -23,7 +23,7 @@
 | `plugins/ndf/src/ndf/progress/run.py`・`run_view.py` | `wait`・`peek_phase` の読みを `read` へ移し、`wait` が混雑を吸収する |
 | `plugins/ndf/src/ndf/core/durable.py` | `retrying_step`・`retrying_names`・`failure`・`fork`・`_apply`・`_retry_values`・`_quiet_dbos_log`・型 `Failure` を新設し、`_Deferred.bind` と `_decorate` が `_apply` を通り、`launch` が DBOS のログのフィルターを付ける |
 | `plugins/ndf/src/ndf/progress/plan/deliver.py` | `received` を新設し、`close_delivered` が使う |
-| `plugins/ndf/src/ndf/progress/plan/run.py` | 12 個の耐久ステップをリトライを付ける装飾にし、`deliver`・`_delivered`・`advance` を変え、`record_delivery` を新設する |
+| `plugins/ndf/src/ndf/progress/plan/run.py`・`run_assemble.py` | 14 個の耐久ステップ（`run.py` の 12 個と `run_assemble.py` の打ち切りの 2 個）をリトライを付ける装飾にし、`deliver`・`_delivered`・`advance` を変え、`record_delivery` を新設する |
 | `plugins/ndf/src/ndf/progress/plan/run_failed.py`（新設） | `judge`・`needs_pending`・`unreceived`・`failure_of`・例外 `RunStopped` |
 | `plugins/ndf/src/ndf/progress/plan/keep.py`・`keep_decide.py` | 子の止まりの種類を読み、知らせに原因と続けるコマンドを載せ、書き込みが混雑したら同じ見守りプロセスで試し直す。`--succeed` を扱い、`hold_lock_until`・`cause_of`・`notice_of` を新設 |
 | `plugins/ndf/contracts/causes/workflow_failed.json`（新設） | 止まりの種類 `workflow_failed` |
@@ -33,7 +33,7 @@
 | `plugins/ndf/tests/progress/test_store_sqlite.py`・`test_plan_wait.py`・`test_wait_units.py`・`tests/core/test_durable.py`・`tests/progress/test_plan_run_failed.py`（新設）・`test_plan_keep.py` | 設計書の「テスト設計」と詳細設計書の「単体テストの観点」の行 |
 | `plugins/ndf/tests/conftest.py` | テストのモジュールを import する前に、リトライの値を読む関数を間隔 0 秒・回数 3 回へ差し替える（詳細設計書の耐久の層） |
 
-設計書の「設計の結果」には `plugins/ndf/src/ndf/progress/plan/run_assemble.py` もあるが、詳細設計書のモジュールマップには無い。リリースの 4 ステップはリトライを付けない（設計書の決定 3）ので、このファイルは変えない。リリースのステップが `StoreBusy` で終わった記録を `workflow_failed` にするテストは、Task 6 と Task 7 のテストのファイルに置く。
+`plugins/ndf/src/ndf/progress/plan/run_assemble.py` は、打ち切りの 2 ステップ（`give_up_assembly`・`give_up_settlement`）の装飾だけを変える。GitHub を変える 2 ステップ（`assemble_release`・`settle_release`）はリトライを付けない（設計書の決定 3）。この 2 ステップが `StoreBusy` で終わった記録を `workflow_failed` にするテストは、Task 6 と Task 7 のテストのファイルに置く。
 
 コピー元の表に無いファイルを、次の理由で足す。
 
@@ -74,23 +74,23 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 ### Task 3: 耐久の層に、止まりの種類を指定したリトライ・失敗の読み・fork を足す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/core/durable.py`・`plugins/ndf/contracts/limits/cause.store-busy.json`・`plugins/ndf/tests/core/test_durable.py`・`plugins/ndf/tests/conftest.py`
-- **変更内容:** 詳細設計書の「耐久の層」の `retrying_step`・`retrying_names`・`Failure`・`failure`（末尾の 1 行だけを読む）・`fork`・`_apply`・`_retry_values`・`_quiet_dbos_log` と、`_Deferred.bind`・`_decorate`・`launch` の変更を書く。リトライの値の表の `read_by` に `ndf.core.durable` を足す。conftest でリトライの値を 0 秒へ差し替える
+- **変更内容:** 詳細設計書の「耐久の層」の `retrying_step`・`retrying_names`・`step_names`・`Failure`・`failure`（末尾の 1 行だけを読む。記録が無ければ 1 回で終える）・`fork`・`_apply`・`_retry_values`・`_quiet_dbos_log` と、`_Deferred.bind`・`_decorate`・`launch` の変更（`enable_otlp: False` を含む）を書く。リトライの値の表の `read_by` に `ndf.core.durable` を足す。conftest でリトライの値を 0 秒へ差し替える
 - **満たす受け入れ条件:** 5550:6・5550:9
 - **進め方:** 失敗するテスト（1 回目に `kind` が `store_busy` の例外・2 回目に通るステップで実行が `SUCCESS` になる。本物の DBOS で `ERROR` になった実行から `failure` が例外の種類と失敗したステップの番号を読み、その番号からの fork で失敗したステップが流れ直し、前のステップが流れず、元の記録が `ERROR` のまま残る。DBOS のリトライの警告の出力に例外の本文が出ない）→ 通す最小の実装 → 整理。リトライの値は conftest の差し替えで間隔 0 秒にし、DBOS を先にロードした場合も含めて本物の時間を待たない
 
-### Task 4: 計画の耐久ステップ 12 個に `StoreBusy` のリトライを付け、回答の返送を送り直さない形に分ける
+### Task 4: 計画の耐久ステップ 14 個に `StoreBusy` のリトライを付け、回答の返送を送り直さない形に分ける
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/deliver.py`（`received`・`close_delivered`）・`plugins/ndf/src/ndf/progress/plan/run.py`（設計書の決定 3 の表で「付ける」とした 12 個のステップ、`deliver`・`_delivered`・`record_delivery`・`_perform`）・`plugins/ndf/tests/progress/test_plan_run_deliver.py`・`test_plan_deliver.py`
-- **変更内容:** 12 個のステップの装飾を `durable.retrying_step("store_busy")` にする。`deliver` は送る前に、同じ読みの `pending(view, rows)` から対象の `Delivery` を引いて `received` を確かめ（対象が無ければ送らずに `stale`）、送った後の書き込みの `StoreBusy` を `unrecorded` として返す。`_perform` は `unrecorded` のときだけ `record_delivery` を呼ぶ（詳細設計書の `deliver` の節。`_perform` はモジュールマップに無いが、この呼び分けの置き場所として詳細設計書が名指ししている）。リリースの 4 ステップ（`run_assemble.py`）は変えない
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/deliver.py`（`received`・`close_delivered`）・`plugins/ndf/src/ndf/progress/plan/run.py`（設計書の決定 3 の表で「付ける」とした 12 個のステップ、`deliver`・`_delivered`・`record_delivery`・`_perform`）・`plugins/ndf/src/ndf/progress/plan/run_assemble.py`（`give_up_assembly`・`give_up_settlement`）・`plugins/ndf/tests/progress/test_plan_run_deliver.py`・`test_plan_deliver.py`
+- **変更内容:** 14 個のステップの装飾を `durable.retrying_step("store_busy")` にする。`deliver` は送る前に、同じ読みの `pending(view, rows)` から対象の `Delivery` を引いて `received` を確かめ（対象が無ければ送らずに `stale`）、送った後の書き込みの `StoreBusy` を `unrecorded` として返す。`_perform` は `unrecorded` のときだけ `record_delivery` を呼ぶ（詳細設計書の `deliver` の節。`_perform` はモジュールマップに無いが、この呼び分けの置き場所として詳細設計書が名指ししている）。GitHub を変えるリリースの 2 ステップ（`assemble_release`・`settle_release`）の装飾は変えない
 - **満たす受け入れ条件:** 5550:6
 - **進め方:** 再現のテスト（`launch_lane` の起動の前の読みに 1 回 `StoreBusy` を起こすと、今は実行が `ERROR` で終わる）→ 通す最小の実装 → 整理。続けて、`deliver` の送った後の書き込みに `StoreBusy` を起こしても送る関数が 1 回だけ呼ばれ、`record_delivery` が記録を書くこと（不変条件 I6）を縛る
 
 ### Task 5: `start` が、失敗した実行の ID を載せた再開の合図 `plan_resumed` を書き、`--rerun` を受ける
 
-- **対象ファイル:** `plugins/ndf/contracts/workflow/progress.json`・`plugins/ndf/src/ndf/progress/plan/__init__.py`（`start_plan`・`start_from`・`resume_plan`・`Resumed`・`resumed_for`）・`plugins/ndf/src/ndf/progress/plan/cli.py`（`_cmd_create`・`_read_failed_runs`）・`plugins/ndf/src/ndf/progress/plan/cli_parser.py`（`parser` の `start --rerun`）・`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`（生成）・`plugins/ndf/docs/contracts/commands.md`（生成）・`plugins/ndf/tests/progress/test_plan_start_recovery.py`
-- **変更内容:** 詳細設計書の「`start` と再開の合図」のとおりに書く。`start_plan` の戻り値は変えない
+- **対象ファイル:** `plugins/ndf/contracts/workflow/progress.json`・`plugins/ndf/src/ndf/progress/plan/__init__.py`（`start_plan`・`start_from`・`resume_plan`・`Resumed`・`resumed_for`）・`plugins/ndf/src/ndf/progress/plan/cli.py`（`_cmd_create`・`_read_start`・`_BEFORE`）・`plugins/ndf/src/ndf/progress/plan/cli_parser.py`（`parser` の `start --rerun`）・`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`（生成）・`plugins/ndf/docs/contracts/commands.md`（生成）・`plugins/ndf/tests/progress/test_plan_start_recovery.py`
+- **変更内容:** 詳細設計書の「`start` と再開の合図」のとおりに書く。計画ファイルの読み取りを `_cmd_create` から前処理 `_read_start` へ移し、`--resume` と計画ファイルのどちらでも対象の計画の名前を既存の関数で決める。`start_plan` の戻り値は変えない
 - **満たす受け入れ条件:** 5550:8
-- **進め方:** 失敗するテスト（動いている計画で `start_plan` を打っても、`ERROR` の実行の ID を `failed` に載せた `plan_resumed` が書かれる。`failed` に無い `--rerun` の ID は断る。`resumed_for` はほかの実行の ID だけを持つ `plan_resumed` で偽を返す）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（動いている計画で `start_plan` を打っても、`ERROR` の実行の ID を `failed` に載せた `plan_resumed` が書かれる。`failed` に無い `--rerun` の ID は断る。`--resume <計画>` と、既存の計画の計画ファイルのどちらで打っても、同じ ID が `failed` に載る。`resumed_for` はほかの実行の ID だけを持つ `plan_resumed` で偽を返す）→ 通す最小の実装 → 整理
 
 ### Task 6: 失敗の記録を、流し直すか人へ戻すかに判定し、結果の要約を組む
 
@@ -108,17 +108,17 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 
 ### Task 8: 見守りプロセスが子の止まりの種類を読み、知らせ `run_down` に原因と続けるコマンドを載せる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/keep_decide.py`（`Seen`・`_exited`・`cause_of`・`notice_of`）・`plugins/ndf/src/ndf/progress/plan/keep.py`（`_read_outcome`・`_hand_give_up`）・`plugins/ndf/skills/development-workflow/references/parallel.md`・`plugins/ndf/tests/progress/test_plan_keep.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/keep_decide.py`（`Seen`・`_exited`・`cause_of`・`notice_of`・`Known`）・`plugins/ndf/src/ndf/progress/plan/keep.py`（`_read_outcome`・`_hand_give_up`）・`plugins/ndf/src/ndf/progress/plan/run.py`（`attempt_of`）・`plugins/ndf/skills/development-workflow/references/parallel.md`・`plugins/ndf/tests/progress/test_plan_keep.py`
 - **変更内容:** 詳細設計書の「見守りプロセス」のうち、止まりの種類を読み、`workflow_failed` で 1 回目に諦め、子の `summary` を使わずに知らせの理由を組み、知らせに `cause` と失敗の要約・`command`・`requests` を載せる部分を書く。手順書の `run_down` の行に、原因ごとの対応（`--rerun` を付ける前の確かめを含む）を書く
 - **満たす受け入れ条件:** 5550:10・5550:11
-- **進め方:** 再現のテスト（偽の子が `workflow_failed` を返しても、今は 5 回起動し直し、知らせに原因が無い）→ 通す最小の実装 → 整理。旧形式の子の `summary` に作り物の資格情報を入れても知らせに出ないことも縛る。手順書は文言のテストを書かない（`AGENTS.md` の「DON'T」）
+- **進め方:** 再現のテスト（偽の子が `workflow_failed` を返しても、今は 5 回起動し直し、知らせに原因が無い）→ 通す最小の実装 → 整理。旧形式の子の `summary` と、`failure` の識別子の欄（`step`・`error.type`・`workflow`・`requests`）に作り物の資格情報（英数字と `_` だけのものを含む）を入れても、知らせに出ないことも縛る。手順書は文言のテストを書かない（`AGENTS.md` の「DON'T」）
 
-### Task 9: 起動し直しをやめた見守りプロセスの後を、`start` が毎回起動する `--succeed` の見守りプロセスで継ぎ、知らせの書き込みの混雑を試し直す
+### Task 9: 起動し直しをやめた見守りプロセスの後を、`start` が必要なときだけ起動する `--succeed` の見守りプロセスで継ぎ、知らせの書き込みの混雑を試し直す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/keep.py`（`_open_run_down`・`_hand_give_up`・`hold_lock_until`・`detach`・`run`・`_Keeper`・`Ports`）・`plugins/ndf/src/ndf/progress/plan/cli.py`（`_detach_keep`・`_cmd_keep`）・`plugins/ndf/src/ndf/progress/plan/cli_parser.py`・`plugins/ndf/contracts/limits/plan.keep-succeed.json`（新設）・`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`（生成）・`plugins/ndf/docs/contracts/commands.md`（生成）・`plugins/ndf/tests/progress/test_plan_keep.py`
-- **変更内容:** 設計書の決定 7 の順序（知らせを開く前に `lock_plan` の中で失敗した実行の ID を載せた `plan_resumed` を読む、`start` が毎回 `--succeed` で 1 回だけ起動する、後継が排他を決まった秒まで待つ、知らせの書き込みが混雑したら同じ見守りプロセスで試し直す）を書く
+- **対象ファイル:** `plugins/ndf/src/ndf/progress/plan/keep.py`（`_open_run_down`・`_hand_give_up`・`hold_lock_until`・`holder`・`since_of`・`detach`・`run`・`_Keeper`・`Ports`）・`plugins/ndf/src/ndf/progress/plan/cli.py`（`_cmd_create`・`_detach_keep`・`_cmd_keep`）・`plugins/ndf/src/ndf/progress/plan/cli_parser.py`・`plugins/ndf/contracts/limits/plan.keep-succeed.json`（新設）・`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`（生成）・`plugins/ndf/docs/contracts/commands.md`（生成）・`plugins/ndf/tests/progress/test_plan_keep.py`
+- **変更内容:** 設計書の決定 7 の順序（知らせを開く前に `lock_plan` の中で失敗した実行の ID を載せた `plan_resumed` を読む、`start` は `keep.lock` の pid が知らせの `keeper_pid` と同じときか見守りプロセスがいないときだけ `--succeed` で 1 回起動する、後継が排他を決まった秒まで待つ、知らせの書き込みが混雑したら同じ見守りプロセスで試し直し、諦めの目印より後の `plan_resumed` があれば見守りを続ける）を書く
 - **満たす受け入れ条件:** 5550:8
-- **進め方:** 設計書のテスト設計の「決定 7（順序）」の 3 つの時点と、起動が失敗した後の打ち直し、知らせの書き込みの混雑のそれぞれで、失敗するテスト → 通す最小の実装 → 整理。排他・起動・子は関数を差し替え、本物の時間を待たない
+- **進め方:** 設計書のテスト設計の「決定 7（順序）」の 3 つの時点と、起動が失敗した後の打ち直し、正常に動いている計画への `start`、知らせの書き込みの混雑の最中の `start` のそれぞれで、失敗するテスト → 通す最小の実装 → 整理。排他・起動・子は関数を差し替え、本物の時間を待たない
 
 ## レビューの単位
 
@@ -129,12 +129,12 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 | 読み取り | Task 1 | 5550:1・5550:2・5550:3・5550:12 | 260 | 1 | 無し | 1 |  |
 | 待ちの吸収 | Task 2 | 5550:4・5550:5 | 160 | 2 | 読み取り（吸収は store.read の読みの上に積み、同じ関数 progress/run.py::wait・plan/cli.py::_cmd_wait・plan/cli.py::_ensure_keeper と同じテストのファイルを触る） | 4 |  |
 | 耐久の層 | Task 3 | 5550:6・5550:9 | 380 | 1 | 無し | 2 |  |
-| ステップのリトライ | Task 4 | 5550:6 | 300 | 2 | 耐久の層（12 個のステップが durable.retrying_step で装飾される） | 5 |  |
+| ステップのリトライ | Task 4 | 5550:6 | 300 | 2 | 耐久の層（14 個のステップが durable.retrying_step で装飾される） | 5 |  |
 | 再開の合図 | Task 5 | 5550:8 | 120 | 1 | 無し | 3 |  |
 | 失敗の判定 | Task 6 | 5550:7・5550:8・5550:11 | 270 | 3 | 耐久の層（judge が durable.Failure と durable.retrying_names を読む）、ステップのリトライ（unreceived が deliver.received を使い、judge がリトライを付けたステップの登録を前提にする）、再開の合図（judge が plan.Resumed を受け取る） | 6 |  |
 | 失敗からの続き | Task 7 | 5550:7・5550:8・5550:9 | 230 | 4 | 失敗の判定（advance が judge・failure_of・RunStopped を呼び、同じテストのファイル test_plan_run_failed.py を触る）、読み取り（同じ関数 plan/run.py::advance の冒頭の読みを触る）、再開の合図（advance が resumed_for で start の合図 plan_resumed を読む） | 7 |  |
 | 知らせの原因 | Task 8 | 5550:10・5550:11 | 240 | 4 | 失敗の判定（知らせが止まりの種類 workflow_failed と metrics.failure の形を読む） | 8 |  |
-| 見守りの引き継ぎ | Task 9 | 5550:8 | 320 | 5 | 知らせの原因（同じ関数 keep.py::_hand_give_up と同じテストのファイル test_plan_keep.py を触る）、再開の合図（_open_run_down が resumed_for を使い、同じ関数 cli_parser.py::parser に引数を足す）、失敗からの続き（規約のページ commands.md を同じく作り直し、後を継いだ見守りプロセスの子が advance の fork で続く） | 9 |  |
+| 見守りの引き継ぎ | Task 9 | 5550:8 | 320 | 5 | 知らせの原因（同じ関数 keep.py::_hand_give_up と同じテストのファイル test_plan_keep.py を触る）、再開の合図（_open_run_down が resumed_for を使い、同じ関数 cli_parser.py::parser と cli.py::_cmd_create を触る）、失敗からの続き（規約のページ commands.md を同じく作り直し、後を継いだ見守りプロセスの子が advance の fork で続く） | 9 |  |
 
 ## 並列と直列
 
@@ -143,10 +143,10 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 | 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、同じ関数とテストのファイルを触らない。同じファイルの別の関数は触ってよい） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
 | 1 | 読み取り、耐久の層、再開の合図 | 読み取り: 耐久の層、ステップのリトライ、再開の合図、失敗の判定、知らせの原因<br>耐久の層: 読み取り、待ちの吸収、再開の合図<br>再開の合図: 読み取り、待ちの吸収、耐久の層、ステップのリトライ、知らせの原因 | 無し |
-| 2 | 待ちの吸収、ステップのリトライ | 待ちの吸収: 耐久の層、ステップのリトライ、再開の合図、失敗の判定、失敗からの続き、知らせの原因、見守りの引き継ぎ<br>ステップのリトライ: 読み取り、待ちの吸収、再開の合図 | 読み取り → 待ちの吸収: 吸収は store.read の読みの上に積み、同じ関数 progress/run.py::wait・plan/cli.py::_cmd_wait・plan/cli.py::_ensure_keeper と同じテストのファイルを触る<br>耐久の層 → ステップのリトライ: 12 個のステップが durable.retrying_step で装飾される |
+| 2 | 待ちの吸収、ステップのリトライ | 待ちの吸収: 耐久の層、ステップのリトライ、再開の合図、失敗の判定、失敗からの続き、知らせの原因、見守りの引き継ぎ<br>ステップのリトライ: 読み取り、待ちの吸収、再開の合図 | 読み取り → 待ちの吸収: 吸収は store.read の読みの上に積み、同じ関数 progress/run.py::wait・plan/cli.py::_cmd_wait・plan/cli.py::_ensure_keeper と同じテストのファイルを触る<br>耐久の層 → ステップのリトライ: 14 個のステップが durable.retrying_step で装飾される |
 | 3 | 失敗の判定 | 失敗の判定: 読み取り、待ちの吸収 | 耐久の層 → 失敗の判定: judge が durable.Failure と durable.retrying_names を読む<br>ステップのリトライ → 失敗の判定: unreceived が deliver.received を使い、judge がリトライを付けたステップの登録を前提にする<br>再開の合図 → 失敗の判定: judge が plan.Resumed を受け取る |
 | 4 | 失敗からの続き、知らせの原因 | 失敗からの続き: 待ちの吸収、知らせの原因<br>知らせの原因: 読み取り、待ちの吸収、再開の合図、失敗からの続き | 失敗の判定 → 失敗からの続き: advance が judge・failure_of・RunStopped を呼び、同じテストのファイル test_plan_run_failed.py を触る<br>読み取り → 失敗からの続き: 同じ関数 plan/run.py::advance の冒頭の読みを触る<br>再開の合図 → 失敗からの続き: advance が resumed_for で start の合図 plan_resumed を読む<br>失敗の判定 → 知らせの原因: 知らせが止まりの種類 workflow_failed と metrics.failure の形を読む |
-| 5 | 見守りの引き継ぎ | 見守りの引き継ぎ: 待ちの吸収 | 知らせの原因 → 見守りの引き継ぎ: 同じ関数 keep.py::_hand_give_up と同じテストのファイル test_plan_keep.py を触る<br>再開の合図 → 見守りの引き継ぎ: _open_run_down が resumed_for を使い、同じ関数 cli_parser.py::parser に引数を足す<br>失敗からの続き → 見守りの引き継ぎ: 規約のページ commands.md を同じく作り直し、後を継いだ見守りプロセスの子が advance の fork で続く |
+| 5 | 見守りの引き継ぎ | 見守りの引き継ぎ: 待ちの吸収 | 知らせの原因 → 見守りの引き継ぎ: 同じ関数 keep.py::_hand_give_up と同じテストのファイル test_plan_keep.py を触る<br>再開の合図 → 見守りの引き継ぎ: _open_run_down が resumed_for を使い、同じ関数 cli_parser.py::parser と cli.py::_cmd_create を触る<br>失敗からの続き → 見守りの引き継ぎ: 規約のページ commands.md を同じく作り直し、後を継いだ見守りプロセスの子が advance の fork で続く |
 
 ## リファクタリングの時機
 
