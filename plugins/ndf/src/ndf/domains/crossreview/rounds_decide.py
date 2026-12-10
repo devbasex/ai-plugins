@@ -176,7 +176,8 @@ def plan(
 ) -> RoundPlan:
     """起動の扱いと、`pool` の区分で数えた数。`pending` は判定待ちのラウンドの記録、`reusable` は前回の結果を返す条件を満たすか。
     前回の結果を返す判定だけは PR 全体の最後のラウンドで決める。`reread` は、前のバージョンの記録に差し引いた範囲が無いことだけが
-    前回の結果を返せない理由か（PR 5577 の r8-4）。区分の最後のラウンドが PR 全体の最後で `RERUN` になるときだけ計画に残す。
+    前回の結果を返せない理由か（PR 5577 の r8-4）。前回の結果を返す判定と同じく PR 全体の最後のラウンドで決め、起動の区分の記録に
+    よらず `RERUN` にして、その区分の通常枠で読み直す（r9-1・r9-2）。
     判定待ちの記録が `kind` を持たなければ `ValueError`。"""
     if pending is not None and KIND not in pending:
         raise ValueError("判定待ちのラウンドの記録がラウンドの種類（kind）を持たない")
@@ -197,12 +198,15 @@ def plan(
     if not rejected and reusable and whole_last.get("verdict") in _REUSABLE:
         # 前回の結果を返せるかは区分に関わらず PR 全体の最後のラウンドだけで決める（枠切れの区分の古い判定に左右されない）
         return base._replace(start=Start.REUSE)
+    if not rejected and reread and whole_last.get("verdict") in _REUSABLE:
+        # 前のバージョンで返せた結果を、区分の止まり方（延長枠切れ・途中の停止）によらず起動の区分の通常枠で読み直す（r9-1・r9-2）
+        return base._replace(start=Start.RERUN, reread=True)
     if not mine:
         return base  # 区分に記録が無ければ、変更要求が増えていても通常ラウンドから始める
     last = mine[-1]
     start = _start(last)
     if start is not Start.RESUME:
-        return base._replace(start=start, reread=reread and start is Start.RERUN and last is whole_last)
+        return base._replace(start=start)
     extended = last.get(EXTENDED)
     stopped = kind_of(last)
     return base._replace(start=start, stopped_kind=stopped, stopped_extended=extended if stopped == EXTENSION else None)
@@ -283,8 +287,8 @@ def _extension_left(plan_: RoundPlan, done: Sequence[Mapping[str, Any]]) -> int:
 
 def reserve_short(plan_: RoundPlan, done: Sequence[Mapping[str, Any]]) -> bool:
     """区分の最後のラウンド自身にレビュー待ちの critical の修正があり、それを読む延長ラウンドが残らないか。`done` は区分の記録。
-    前の修正を読む延長ラウンドで修正が無くテストだけが止まった記録は偽（テストの再開で収束できる）。判定待ちのラウンドの再開は対象外。"""
-    if plan_.start is Start.PENDING or not done:
+    前の修正を読む延長ラウンドで修正が無くテストだけが止まった記録は偽（テストの再開で収束できる）。判定待ちのラウンドの再開と、PR 全体の収束を読み直す前のバージョンの記録の掛け直し（`reread`。全差分を読むので区分の修正も読む。r9-1）は対象外。"""
+    if plan_.start is Start.PENDING or plan_.reread or not done:
         return False
     return fixed_critical(done[-1]) and _extension_left(plan_, done) <= 0
 
