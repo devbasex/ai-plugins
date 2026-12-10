@@ -133,6 +133,13 @@ class StoreBusy(durable.StoreStopped):
     kind = "store_busy"
 
 
+class StoreDeadline(StoreBusy):
+    """締め切りを渡した操作が、締め切りに届いた（操作の前に残りが無い・PostgreSQL の待ちの上限と取り消し・終わらない操作）。
+
+    ロックの取り合いとは限らず、呼び出し元の予算を使い切ったことを表す。予算を持つ呼び出し元（触る場所の観測）は、
+    リトライへ渡さずに打ち切る（#5550）。ほかの呼び出し元には `StoreBusy` と同じに見える。"""
+
+
 class StoreUnreachable(durable.StoreStopped):
     """DB へ繋げない・使えない（接続・認証の失敗・途中の切断、ファイルを開けない・ディスクの誤り）。DB は壊れていない。"""
 
@@ -288,7 +295,7 @@ def _translated(store: Store, bounded: bool = False) -> Iterator[None]:
     except sa.exc.OperationalError as exc:
         text = str(exc.orig)
         if bounded and _timed_out(exc.orig):
-            raise StoreBusy(f"ステートマシンの DB の操作が締め切りに届いた: {type(exc.orig).__name__}") from exc
+            raise StoreDeadline(f"ステートマシンの DB の操作が締め切りに届いた: {type(exc.orig).__name__}") from exc
         if any(m in text for m in BUSY_MARKERS):
             raise StoreBusy(f"ステートマシンの DB の書き込みが {limits.seconds(BUSY_TIMEOUT):g} 秒を超えて待った: {text}") from exc
         # 接続の失敗・認証の失敗・途中の切断。接続 URL のパスワードを結果 JSON・ログへ出さない
@@ -564,7 +571,7 @@ def _within_deadline(store: Store, work: Callable[[], T], deadline: float) -> T:
         with store.until.at_most(deadline):
             return translated()
     except store_deadline.Expired as exc:
-        raise StoreBusy(f"ステートマシンの DB の操作が締め切りに届いた: {exc}") from exc
+        raise StoreDeadline(f"ステートマシンの DB の操作が締め切りに届いた: {exc}") from exc
 
 
 def run_within(store: Store, body: Callable[[sa.Connection], T], deadline: float) -> T:
