@@ -225,6 +225,7 @@
       {"at": "ndf.adapters.agents.stall_seconds", "expr": "f\"monitor.stall.{agent}\"", "template": "monitor.stall.{}", "vocabulary": "domains/runtimes.json#/rows/*/id", "reason": "担当の CLI ごとの無進捗の許容を、担当の名前から引く"},
       {"at": "ndf.contracts.causes._policy_errors", "expr": "row.retry", "template": "{}", "vocabulary": "causes#/*/retry", "reason": "停止理由の表の行が指す再試行の方針を引く"},
       {"at": "ndf.contracts.causes.policy_of", "expr": "row(kind).retry", "template": "{}", "vocabulary": "causes#/*/retry", "reason": "停止理由の表の行が指す再試行の方針を引く"},
+      {"at": "ndf.core.durable._retry_values", "expr": "causes.row(kind).retry", "template": "{}", "vocabulary": "causes#/store_busy/retry", "reason": "耐久ステップのリトライの値を、リトライする止まりの種類の再試行の方針から引く。retrying_step を付ける種類は store_busy だけ（#5550 の決定 3）"},
       {"at": "ndf.domains.crossrefactor.launch.phase_limit", "expr": "f\"monitor.phase.{phase}\"", "template": "monitor.phase.{}", "vocabulary": "domains/loop-phases.json#/rows/*/id", "reason": "工程の監視の上限を、工程の名前から引く"},
       {"at": "ndf.domains.hooks.budget._budget_policy", "expr": "f\"hook.budget.{spec['budget']}\"", "template": "hook.budget.{}", "vocabulary": "hooks/runtimes.json#/runtimes/*/events/*/budget", "reason": "事象の予算を、ランタイムのコントラクト表の予算のキーから引く"},
       {"at": "ndf.domains.hooks.budget.rewake_budget", "expr": "f\"hook.budget.{spec['async_rewake']['budget']}\"", "template": "hook.budget.{}", "vocabulary": "hooks/runtimes.json#/runtimes/claude/events/Stop/async_rewake/budget", "reason": "バックグラウンドの登録の予算を、ランタイムのコントラクト表の async_rewake の予算のキーから引く"},
