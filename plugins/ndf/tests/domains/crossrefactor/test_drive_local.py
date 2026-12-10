@@ -102,7 +102,7 @@ def test_a_changed_path_restarts_reverify_without_agents(world, tmp_path, monkey
 
 
 def test_a_run_continued_from_before_the_version_bump_reverifies_after_a_changed_path(world, tmp_path, monkeypatch) -> None:
-    # 版上げの前の `--base main` で止まった実行を `--base origin/main` で続けて完了し、PATH が変わった後に打ち直す（#4634）
+    # 版上げの前の `--base main` で止まった実行を `--base origin/main` で続けて完了し、PATH が変わった後に実行し直す（#4634）
     stopped = drive.drive(_local(world, tmp_path, base="main", max_fix=0), _ports(FakeAgents(base_acts()), SuiteRuns(1)))
     assert stopped.kind == "test_failed"
     done = drive.drive(_local(world, tmp_path, max_fix=0), _ports(FakeAgents(base_acts()), SuiteRuns()))
