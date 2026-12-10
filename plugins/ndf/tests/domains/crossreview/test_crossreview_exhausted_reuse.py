@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 from ndf.adapters import agents
-from ndf.domains.crossreview import drive, drive_mvv, drive_reuse, drive_tests, scope_decide, store
+from ndf.domains.crossreview import drive, drive_mvv, drive_reuse, drive_tests, journal, scope_decide, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.settings import DriveStopped
@@ -316,10 +316,13 @@ def test_only_findings_not_given_to_the_stopped_round_run_again(repos: Repos, wt
     assert got["status"] != "ok" and fin.GAP_UNHANDLED in [g["kind"] for g in got["gaps"]]
     _, again = run_cli(capsys, "finish", "--summary", str(st / drive.SUMMARY_NAME))
     assert again["status"] != "ok" and fin.GAP_UNHANDLED in [g["kind"] for g in again["gaps"]]
-    # 前の本文を直したとした記録にしてから、同じ位置（rebuild-1）に別の本文を渡す
+    # 前の本文を直したとした記録にしてから、同じ位置（rebuild-1）に別の本文を渡す（修正担当が決めなかったので行はまだ無い）
     ref = store.state_pr(st, PR)
     data = store.read_object(ref.path)
-    next(f for f in data["findings"] if f["id"] == "rebuild-1")["outcome"] = fin.FIXED
+    assert all(f["id"] != "rebuild-1" for f in data["findings"])
+    data["findings"].append(
+        journal._journal_row("rebuild-1", 2, "見出しを直す", journal.BY_HANDED) | {"outcome": fin.FIXED, "reason": "直した"}
+    )
     store.write_object(ref.path, data)
     fake, _ = _reopen(capsys, monkeypatch, st, wt, *_findings(tmp_path, "表を直す"))
     _ran_from_round_one(st, fake, len(rows))
