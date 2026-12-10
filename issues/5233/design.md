@@ -51,7 +51,7 @@ graph TD
   - 規則 child-deps は、子の表とコードの import を突き合わせる。子が読んでよい範囲の外の子のモジュールを読むと違反にする（IG1）。閉じていない子の順番とレーンの重なりも違反にする（IG2）。IG1・IG2 は、作り直しの仕様書（`docs/specifications/ndf-rebuild.md`）の不変条件の番号である
   - 規則 layer は、下の層が上の層を読む import を違反にする。層は下から `ndf.contracts`・`ndf.adapters`・`ndf.core`・`ndf.progress`・`ndf.domains` である
 - 共有の関数を持つモジュールは、パッケージを持つすべての子の `needs` の閉包に入る子に置く。置く場所は、X0 の既存のモジュール `ndf.identity` と同じ `ndf/` 直下で、上の 5 つの層の外である
-- 決定の記録の「根拠」にある Value <番号> は、このリポジトリの MVV（使命・目指す姿・大事にする価値の宣言。版 11）の Value の番号である。見出しの文を引いて添える
+- 決定の記録の「根拠」にある Value <番号> は、このリポジトリの MVV（使命・目指す姿・大事にする価値の宣言。版 12）の Value の番号である。見出しの文を引いて添える
 - ラチェットの基準を上げる経路は無い。新しく数える件数は、基準の行を持たない新しい規則に置く
 - 要求仕様の「含まない」（読み取り以外の `O_NOFOLLOW`・ほかのコピーの削減・#5223・#4183）は扱わない
 
@@ -173,7 +173,9 @@ copy-dup の関数の指摘を受けた側（worker・cross-review の修正担�
 ```mermaid
 graph TD
     A[copy-dup が<br/>同名の関数を指摘] --> B{同名の関数の<br/>本体を比べて同じか}
-    B -->|違う| D[名前を変えて分ける]
+    B -->|違う| P{外から呼ばれている<br/>名前か}
+    P -->|いいえ| D[名前を変えて分ける]
+    P -->|はい| WK
     B -->|同じ| H{呼び出し契約と副作用を比べる<br/>デコレータ・型注釈・既定値・<br/>モジュールの名前の束縛}
     A2[copy-dup-body が<br/>本体の同じ組を指摘] --> H
     H -->|同じ| C[関数ごと共通の関数へまとめる]
@@ -200,19 +202,24 @@ graph TD
 
 違いがあれば、関数そのものは別々に残し、本体の処理だけを共通の関数へ移して各関数から呼ぶ。束縛の違いは、違う値や関数を引数で渡して保つ。引数で保てない（たとえば、モジュールの状態を書き換える処理で、渡し方を変えると振る舞いが変わる）ときは、共通にせず、今の関数を残す。その場合は、関数の名前を変えずに残し、`rules.json` の `copy_dup.kept` に、残す関数の組（それぞれのパスと名前）と残す理由を載せる。載せた組の中の重複は `copy-dup` と `copy-dup-body` のどちらの件数にも数えないので、残すと決めた新しいコピーでも通常の CI が通る。関数を 1 本ずつ比べる対象から外すのではなく、比べた後で組の中の重複だけを外す。そのため、載せた関数を後から別のファイルへコピーすると、その重複は数える。理由は PR のレビューが読んで確かめる。基準の内に既にある組か、この変更で足した組かで扱いを変えない（形と確かめは詳細設計書の「共通にせず残す関数」）。
 
-本体の処理を共通の関数へ移した後も、外から呼ばれている名前を変えられないことがある。たとえば、ほかのモジュールや利用者のコードが `a.py` の `load` と `b.py` の `load` をそれぞれの名前で呼んでいるときは、両方の `load` を、共通の関数を呼ぶだけの薄い関数（ラッパー）として残す。このとき、次の 2 つの問題が起きる。
+外から呼ばれている名前は、本体が違っても同じでも、変えられないことがある。たとえば、ほかのモジュールや利用者のコードが `a.py` の `load` と `b.py` の `load` をそれぞれの名前で呼んでいるときは、どちらかを改名すると、その名前で呼んでいるコードが動かなくなる。そのため、直す側は、本体が違う同名の関数を名前で分ける前にも、その名前が外から呼ばれているか（ほかのモジュールの import、公開の API、利用者のコードの呼び出し）を確かめる。呼ばれていれば名前を変えない。次の 2 つの場合が当たる。
 
-- 規則 `copy-dup` は名前だけを見るので、同じ名前のラッパーが 2 つのファイルに残る限り、指摘が消えない
-- ラッパーは共通の関数へ渡す引数が違うので本体が一致せず、本体の一致を求める `kept` の項目では登録できない
+- 本体が違う同名の関数が、それぞれ外から呼ばれている
+- 本体の処理を共通の関数へ移した後も、外から呼ばれる名前のために、共通の関数を呼ぶだけの薄い関数（ラッパー）を同じ名前で残す
+
+どちらの場合も、次の 2 つの問題が起きる。
+
+- 規則 `copy-dup` は名前だけを見るので、同じ名前の関数が 2 つのファイルに残る限り、指摘が消えない
+- 本体が一致しないので、本体の一致を求める `kept` の項目では登録できない
 
 そこで、`copy_dup.kept` の項目に、本体の扱いを決める欄 `body` を設ける。
 
 | `body` の値 | 使う場面 | 数えない規則 | `verified_kept` が確かめること |
 | --- | --- | --- | --- |
 | `same`（既定） | 本体が同じだが、呼び出し契約か副作用の違いを保てず、共通にしない | `copy-dup` と `copy-dup-body` | 項目の関数がそれぞれ 1 つだけあることと、本体が一致すること |
-| `differs` | 本体の処理は共通の関数へ移したが、外から呼ばれる名前のためにラッパーを残す | `copy-dup` だけ | 項目の関数がそれぞれ 1 つだけあることと、すべて同じ名前であること。本体は比べない |
+| `differs` | 外から呼ばれる名前のために、本体の違う同名の関数（ラッパーを含む）を残す | `copy-dup` だけ | 項目の関数がそれぞれ 1 つだけあることと、すべて同じ名前であること。加えて、正規化した本体が互いに違うこと。本体が同じになった組があれば、登録は効かず `config_broken` で止める |
 
-`differs` の項目は本体の変化を検査が見張らないので、ラッパーとして残す理由と、各ラッパーが共通の関数を呼ぶことを、項目を足す PR のレビューが読んで判断する。修正担当は、`differs` の項目を足したときは、そのことと理由を結果の理由に書き、PR のレビューの判断に委ねる。worker は `kept` を自分で足さず、`gate` で返す（決定 7）。手順は README の「コピーで生まれた重複の規則」にだけ書く。
+`differs` の項目の本体が同じになったら止めるのは、登録した後にラッパーへ処理を戻す変更を見逃さないためである。同じ名前の組は `copy-dup-body` の数える対象に入らない（名前が 2 種類以上ある組だけを数える。決定 3）。そのため、`differs` の登録が本体を見ないと、両方のラッパーに同じ処理が戻っても、どちらの規則にも現れない。本体が同じになった時点で登録を止めれば、直す側は `same` で登録し直すか、共通にするかを選び直すことになる。同じにはならない程度に処理の一部だけを戻した変更は、`copy-dup-body` でも見つからない（決定 4 の代償と同じ）。そこは、`differs` の項目の関数を変える PR のレビューが、ラッパーのままかを読んで確かめる。外から呼ばれる名前を残す理由と、ラッパーなら各関数が共通の関数を呼ぶことも、項目を足す PR のレビューが読んで判断する。修正担当は、`differs` の項目を足したときは、そのことと理由を結果の理由に書き、PR のレビューの判断に委ねる。worker は `kept` を自分で足さず、`gate` で返す（決定 7）。手順は README の「コピーで生まれた重複の規則」にだけ書く。
 
 ## 決定の記録
 
@@ -228,7 +235,7 @@ graph TD
 - 代償: `children.json` の X0 の行が変わる。この設計が「子の表の変更」を書き、承認の後に実装の PR が直す今の手順をこの 1 回は通る。この表は直近 90 日に 178 回変わっている（うちマージのコミットは 53 回）。数えたのは 2026-12-10 で、このブランチの基点 81c61cda0 で `git log --oneline --since=90.days -- plugins/ndf/src/ndf/checks/children.json` の行数を取った。そのため、同じファイルを触る別の変更との衝突は、1 行の追加に留めて解く。なお、要求仕様書の 166 回は、同じコマンドを同じ日の `origin/main` の 1e80c9399 で数えた値である（数え直して一致を確かめた）。数えたコミットの時点だけが違い、その間に表を変えるコミットが 12 回入った。Issue の 147 回は、起票した 2026-12-05 に数えた値である
 - 作り方: 自前で作る・標準に倣う
 - 比べた候補: STD1 / STD2 / LIB1 / LIB2 / PRD3
-- 根拠: Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」・Value 9「責務の分かれた設計で作られる」（MVV バージョン 11）。STD1
+- 根拠: Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」・Value 9「責務の分かれた設計で作られる」（MVV バージョン 12）。STD1
 
 ### 決定 2: 呼び出し元ごとの失敗の返し方を保つため、開く関数 `open_regular` と、読んで返す関数 `read_regular` の 2 つにする
 
@@ -248,7 +255,7 @@ graph TD
 - 代償: 関数が 2 つになるので、詳細設計を別ファイルに書く。`read_regular` は読み取りの途中の I/O の失敗も「読めない」にまとめる。そのため、これまで例外を送出していた呼び出し元は `open_regular` に残し、挙動を変えない（割り当ての規則は「テスト設計」の後の契約の表にある）
 - 作り方: 自前で作る
 - 比べた候補: LIB1 / LIB2 / PRD3
-- 根拠: Value 9「1 つのモジュール・クラス・関数が 1 つの責務を持ち」・Value 11「重複と冗長が無い」（MVV バージョン 11）。LIB1
+- 根拠: Value 9「1 つのモジュール・クラス・関数が 1 つの責務を持ち」・Value 11「重複と冗長が無い」（MVV バージョン 12）。LIB1
 
 ### 決定 3: 改名で隠した重複を数えるため、本体を比べる規則 `copy-dup-body` を `copy-dup` と別に足す
 
@@ -271,7 +278,7 @@ graph TD
 - 代償: 規則が 1 つ増え、基準の行も 1 つ増える。基準の最初の値は、実装で測った件数を `ratchet.json` に足す（新しい規則の最初の行であり、基準を上げる経路ではない）。`copy-dup` の基準は、寄せて減った分だけ `ndf check --write-spec` で下げる
 - 作り方: 自前で作る・標準に倣う
 - 比べた候補: LIB3 / LIB4 / LIB5 / PRD1 / PRD2 / STD3
-- 根拠: Value 11「重複と冗長が無い」・Value 3「同じ手順は毎回同じ結果になる」・Value 10「使い続けても、読みやすく直しやすい」（MVV バージョン 11）。LIB3・PRD1
+- 根拠: Value 11「重複と冗長が無い」・Value 3「同じ手順は毎回同じ結果になる」・Value 10「使い続けても、読みやすく直しやすい」（MVV バージョン 12）。LIB3・PRD1
 
 ### 決定 4: 名前の付け替えだけを同じと見なすため、本体の比較は構文木のうち関数の名前・docstring・型注釈・局所の名前を除いて行う
 
@@ -299,7 +306,7 @@ graph TD
 - 代償: 同じ処理を少しだけ書き換えたコピー（呼ぶ先を変えた・ノードを 1 つ足した）は拾えない。拾えるのは、機械的に名前を付け替えたコピーである。`min_body_nodes` の値は、実装で数え直して決める
 - 作り方: 自前で作る
 - 比べた候補: LIB3 / LIB4 / PRD1 / STD3
-- 根拠: Value 11「重複と冗長が無い」・Value 3「同じ手順は毎回同じ結果になる」（MVV バージョン 11）。STD3
+- 根拠: Value 11「重複と冗長が無い」・Value 3「同じ手順は毎回同じ結果になる」（MVV バージョン 12）。STD3
 
 ### 決定 5: 所有者の検査と一体の読み取りを守るため、`contracts/worker_paths.py` は寄せずに残す
 
@@ -308,7 +315,7 @@ graph TD
 - 理由: `read_bytes` は、開いた記述子の種類を `EntryUnsafe` の種類名（`symlink`・`fifo`・ディレクトリなど）で返す。呼び出し元の指定があれば、所有者・グループの書き込み・拡張 ACL を同じ記述子で確かめる。`open_regular` の失敗は `errno` だけで種類名を持たないので、寄せると既存の失敗の種類（`EntryUnsafe` と `EntryUnreadable`）が変わる。作業ディレクトリ配下の読み書きの契約として持つ検査と切り離せない
 - 採らなかった案: `open_regular` を使い、種類名を `fstat` で付け直す（開いた後の確認が二重になり、`EntryUnsafe` の種類名の付け方が 2 か所に分かれる）
 - 代償: `O_NOFOLLOW | O_NONBLOCK` の開き方のコピーが 1 か所残る。コピーは D1 の中の 1 関数（`_open_file`）で、種類名の返し方を変えるときに同時に見直す
-- 根拠: Value 9「責務の分かれた設計で作られる」・Value 7「直す場所が現象の場所と違うときは、共通の層へ寄せてから設計される」（MVV バージョン 11）
+- 根拠: Value 9「責務の分かれた設計で作られる」・Value 7「直す場所が現象の場所と違うときは、共通の層へ寄せてから設計される」（MVV バージョン 12）
 
 ### 決定 6: 設計が実装を止めないため、子の表の `needs` の追加だけを、実装の PR の中で行ってよい
 
@@ -325,29 +332,29 @@ graph TD
 - 採らなかった案: 足す数に上限を置く（上限の根拠が示せない。条件 (2) が逸脱を止める）
 - 採らなかった案: `packages` の追加も許す（追加で別の子のモジュールのオーナーが変わり、読める範囲が静かに変わる。この設計では X0 への追加を設計の承認で行う）
 - 代償: 承認を待たずに依存が増えうる。歯止めは child-deps の検査と、レビューの突き合わせである
-- 根拠: Value 5「速く届く」・Value 7「不具合が根本原因から直される」（MVV バージョン 11）
+- 根拠: Value 5「速く届く」・Value 7「不具合が根本原因から直される」（MVV バージョン 12）
 
 ### 決定 7: 指摘を受けた側が改名で通さないよう、直し方の決まりを README の 1 か所に置き、修正担当にはそれを読む指示を、worker にはどのプロジェクトにも当てはまる指示だけを渡す
 
 - 質問: copy-dup の関数の指摘を受けた worker と cross-review の修正担当に、どこで直し方を渡すか
 - 選んだ案: 決まりの本文は `checks/README.md` の「コピーで生まれた重複の規則」の 1 か所だけに書く。決まりの中身は次のとおりである（手順の図は「処理の流れ」）
-  - 同名の関数は本体を比べる。同じなら、呼び出し契約と副作用を比べたうえで、共有できる処理を共通の関数にまとめる。違うときだけ名前を変えて分ける
+  - 同名の関数は本体を比べる。同じなら、呼び出し契約と副作用を比べたうえで、共有できる処理を共通の関数にまとめる。違うときだけ名前を変えて分ける。ただし、外から呼ばれている名前は変えない
   - `copy-dup-body` の指摘も同じ手順で直す
   - 呼び出し契約か副作用の違いを保てず共通にしないときは、関数を残し、`rules.json` の `copy_dup.kept` に関数と理由を載せる
-  - 外から呼ばれる名前のためにラッパーを残すときは、`body` を `differs` にした項目で載せる
+  - 外から呼ばれる名前のために、本体の違う同名の関数（共通の関数を呼ぶラッパーを含む）を残すときは、`body` を `differs` にした項目で載せる
   - 共通にするために子の表の `needs` を足すのは、実装の PR の中でよい（条件は子の表の規則）
   - この手順は関数の指摘だけに当て、文字列の指摘（`同じ文字列 …`）には当てない
 
   決まりを届ける方法は、担当ごとに分ける。
-  1. **worker**: `agents/worker.md` の守る規則に、どのプロジェクトにも当てはまる指示だけを足す。worker には README を読ませない。足す文は次のとおり。「`ndf check` の `copy-dup` の関数の指摘（`同じ名前の関数 …` で始まる指摘）と `copy-dup-body` の指摘を、中身が同じ関数の名前を変えることで通さない。中身の違う同名の関数を名前で分けるのはよい。中身が同じ関数を共通の関数にまとめられないとき（呼び出し契約か副作用の違いを保てない、外から呼ばれる名前を残す必要がある、など）は、その指摘を直さずに、理由と直していない指摘を報告に書き、作業の結果ファイルを `gate`（判断が要る）で返す。ほかの作業は続ける。`copy-dup` の文字列の指摘（`同じ文字列 …` で始まる指摘）は、今までどおり直す」
+  1. **worker**: worker が受け取る規則の 2 か所に、どのプロジェクトにも当てはまる同じ指示だけを足す。1 か所は、supervisor が起動する worker の定義 `agents/worker.md` の守る規則である。もう 1 か所は、`ndf worker run` が worker に渡す規則文（`core/worker.py` の `WORK_RULES`。`system_prompt` が組む）である。通常の実装プランは、`ndf answer work` が `contracts/worker/prompt.md` から起動指示を組み、`ndf worker run` で worker を起動するので、`agents/worker.md` だけでは届かない。今も、この 2 か所は worker の守る規則を別々に持っている。worker には README を読ませない。足す文は次のとおり。「`ndf check` の `copy-dup` の関数の指摘（`同じ名前の関数 …` で始まる指摘）と `copy-dup-body` の指摘を、中身が同じ関数の名前を変えることで通さない。中身の違う同名の関数を名前で分けるのはよい。ただし、その名前が外から呼ばれている（ほかのモジュールが import している、公開の API である、利用者のコードが呼ぶ）ときは名前を変えず、下と同じく `gate` で返す。中身が同じ関数を共通の関数にまとめられないとき（呼び出し契約か副作用の違いを保てない、外から呼ばれる名前を残す必要がある、など）は、その指摘を直さずに、理由と直していない指摘を報告に書き、作業の結果ファイルを `gate`（判断が要る）で返す。ほかの作業は続ける。`copy-dup` の文字列の指摘（`同じ文字列 …` で始まる指摘）は、今までどおり直す」
      - worker に README を届ける経路は、この設計から外した。設計の承認で、利用者がこの変更要求（案 A）を出したためである。外した経路は、前の版の設計の `records mvv current --readme`、起動指示の MVV の欄の README の行、`worker.md` の読む指示である。外した理由は、設計のレビューで保留にした次の 3 つの前提で、どれも文書の手直しでは閉じない。この 3 つは別の Issue（ https://github.com/devbasex/ai-plugins/issues/5600 ）で設計し直す
        - (a) プランから起動する worker（`ndf answer work` → `progress/gate/entry.py` の `work_prompt` → `contracts/worker/prompt.md`）の起動指示には、MVV の欄がそもそも無い
        - (b) スプリントブランチ宛ての実装では、MVV を読むブランチ（スプリントブランチ）と、README を読むことを認めるブランチ（`main`）が違う
-       - (c) `.ndf/review.json` と `.ndf/worktree.json` は Git で追跡されている。そのため、メインディレクトリのファイルは、そこにチェックアウトしたブランチの内容になる
-     - worker.md の文は、README のパスも見出しも持たず、ai-plugins の値を固定しない。そのため、別の README を宣言した利用者の worker も、この文に従って矛盾しない（Value 4「ai-plugins の流儀を、使う側のプロジェクトに持ち込まない」）。worker が `gate` で返した指摘は、呼び出し元が判断する。その変更の PR を cross-review で直す修正担当は、README の決まりで直す
+       - (c) `.ndf/review.json` と `.ndf/worktree.json` は Git で追跡されている。そのため、メインディレクトリのファイルは、そこにチェックアウトしたブランチの内容になる。修正担当の側では、この設計で、宣言の値を取得元を確かめたコミットから読むことで解く（下の 2 の条件 2）。worker の側は #5600 で扱う
+     - worker.md の文は、README のパスも見出しも持たず、ai-plugins の値を固定しない。そのため、別の README を宣言した利用者の worker も、この文に従って矛盾しない（Value 4「ai-plugins の流儀を、使う側のプロジェクトに持ち込まない」）。supervisor から起動した worker が `gate` で返した指摘は、呼び出し元が判断する。その変更の PR を cross-review で直す修正担当は、README の決まりで直す。プランから起動した worker が `gate` で返した後の扱い（まだ PR が無く、今の `retry` は呼び出し元の判断を次の worker へ渡す手段を持たない）は、設計承認で利用者が決める
   2. **修正担当**: `contracts/data/review-criteria.json` に、README を読む指示の項目の文を足す。`criteria_decide.py` がその項目の文を返し、`fixer.py` は、次の 2 つの条件に合うときだけ指示へ足す。要求仕様書を変える PR にだけ扱いを足す今の項目（`fixer_requirements_copy`）と同じ形にする
      1. プロジェクトが `.ndf/review.json` の `copy_dup` で、読ませる README、その節の見出し、対象のパス（`code`）を宣言している。`copy_dup` は、この設計で `.ndf/review.json` に新設するキーである（今の `.ndf/review.json` とその形の定義 `review.schema.json` には無い）。宣言の無いプロジェクトには読む指示を足さない。ai-plugins は `plugins/ndf/src/ndf/checks/README.md`・`## コピーで生まれた重複の規則`・`plugins/ndf/src/ndf/` を宣言する
-     2. その宣言を、PR の作成者もリンク先を書き換えられる人も変えられない場所から読んだ。読むのは、レビューする PR の作業ツリー（worktree）ではなく、clone した元のディレクトリ（メインディレクトリ）の `.ndf/review.json` である。メインディレクトリを起点に、`.ndf` をリンクをたどらずに記述子で開き、その記述子から `review.json` をリンクをたどらずに読む。`.ndf` の実体がレビューする作業ツリーの中にあれば採用しない。`read_settings` は、この 1 回の読み取りの結果から、重点・上限・会話の保存の設定と `copy_dup` の宣言をまとめて組み立てる（詳細設計書の「宣言を読む場所と、採用しない条件」）
+     2. その宣言を、マージ先を更新する権限の無い人が変えられない場所から読んだ。`.ndf/review.json` は Git で追跡されているので、メインディレクトリのファイルは、実行者がそこにチェックアウトしたブランチの内容になる。メインディレクトリで別の作業ブランチをチェックアウトしていると、その作業ブランチの作成者が宣言を決められる。そこで、修正担当に渡す宣言の値（`code`・`readme`・`section`）は、README と同じく、取得元と通信を確かめたマージ先のコミット（MVV のスナップショットのコミット）の中の `.ndf/review.json` から読む。メインディレクトリの宣言は、取得の直前に取得元と通信を確かめるかを決めるきっかけにだけ使い、値は使わない。メインディレクトリの宣言が無ければ確かめず、項目も足さない。きっかけを作業ブランチが消すと README が届かなくなるだけで、作業ブランチが読ませる節を変えることはできない（詳細設計書の「宣言を読む場所と、採用しない条件」）
 
      PR の差分が対象のパスの下を含むかは、項目を足す条件にしない。前の版の設計は差分で決めていたが、修正担当は、元の差分に無い対象のパスの下のファイルを、直しの中で初めて変えることがある。たとえば、元の PR が対象の外の `docs/tools/x.py` だけを変え、その関数と同じ名前の関数が `plugins/ndf/src/ndf/y.py` にあるとき、修正担当は共通の関数を対象のパスの下に置くことがある。差分で決めると、この直しに README が届かない。そこで、項目は宣言したプロジェクトの修正担当に毎回足し、README を読む条件は項目の文で決める。修正担当は、copy-dup の関数の指摘か `copy-dup-body` の指摘を直すために、対象のパスの下のファイルを 1 つでも変えるときに、変える前に README の節を読む。指摘の位置、元の差分、指摘を知った経路（レビューの指摘・CI の失敗・自分で打った `ndf check`）は問わない。費用の比較は詳細設計書の「修正担当への項目を足す条件」にある
 
@@ -374,13 +381,13 @@ graph TD
 - 採らなかった案: worker にも README を届ける（前の版の設計。上の (a)〜(c) の前提を解く必要があり、範囲と Git の起動の回数が増える。利用者の変更要求で外し、#5600 で扱う）
 - 採らなかった案: `copy-dup` の指摘の文（`ndf check` の出力）へ足す（指摘の文を照合する既存のテストが多く、直すテストが増える。指摘を受けた側が必ず読む手順を置く場所を優先した。`copy-dup-body` の指摘の文は新しく作るので、共通にするとよい旨を含める）
 - 採らなかった案: 専用の Skill を新設する（既存の手順に 1 項目を足せば足りる。Skill の数を増やさない）
-- 代償: 修正担当は、対象のパスの下を変えて copy-dup の関数の指摘を直す起動の中で、README の節を最初の 1 回だけ読む。2 件目以降の指摘は、読んだ内容で直す。1 回は、`git show` と `awk` を 1 回ずつ起動する 1 回のコマンド（2 プロセス）で、文脈に入るのは 1 節（2026-12-10 の README で 3,512 バイト。全体は 34,107 バイト）である。宣言したプロジェクトでは、修正担当への指示に項目の文が毎回入り、起動の始めに取得元と通信を確かめる Git の起動が増える（回数は詳細設計書の「修正担当への項目を足す条件」と「取得元と通信の確かめ方」）。README の決まりを変える PR では、修正担当は変える前の決まり（マージ先の README）で直す。worker は README を読まないので、共通にできない指摘は `gate` で返り、呼び出し元の判断を待つ。`.ndf/review.json` のキーが 1 つ増える（中身は 3 つの値）
-- 根拠: Value 3「同じ手順は毎回同じ結果になる」・Value 11「重複と冗長が無い」・Value 4「ai-plugins の流儀を、使う側のプロジェクトに持ち込まない」（MVV バージョン 11）
+- 代償: 修正担当は、対象のパスの下を変えて copy-dup の関数の指摘を直す起動の中で、README の節を最初の 1 回だけ読む。2 件目以降の指摘は、読んだ内容で直す。1 回は、`git show` と `awk` を 1 回ずつ起動する 1 回のコマンド（2 プロセス）で、文脈に入るのは 1 節（2026-12-10 の README で 3,512 バイト。全体は 34,107 バイト）である。宣言したプロジェクトでは、修正担当への指示に項目の文が毎回入り、起動の始めに取得元と通信を確かめ、確かめたコミットから宣言と README を確かめる Git の起動が増える。これは修正担当が対象のパスを変えない回でも起きる（回数は詳細設計書の「README を手順として採用する条件」の 2 の表）。README の決まりを変える PR では、修正担当は変える前の決まり（マージ先の README）で直す。worker は README を読まないので、共通にできない指摘は `gate` で返り、呼び出し元の判断を待つ。`.ndf/review.json` のキーが 1 つ増える（中身は 3 つの値）
+- 根拠: Value 3「同じ手順は毎回同じ結果になる」・Value 11「重複と冗長が無い」・Value 4「ai-plugins の流儀を、使う側のプロジェクトに持ち込まない」（MVV バージョン 12）
 
 ## 影響と危険
 
 - **働く範囲**: `plugins/ndf/` の NDF のコードと、そのコードに対する検査・手順である。NDF を使う利用先のリポジトリでは、コードの内部だけが変わり、利用者が打つコマンド・設定・保存するファイルは変わらない
-- **プロジェクトごとに違うもの**: 修正担当に読ませる README とその節の見出し、項目を足す差分のパス（`.ndf/review.json` の `copy_dup`。この設計で新設するキー）。宣言の無いプロジェクトには項目を足さない
+- **プロジェクトごとに違うもの**: 修正担当に読ませる README とその節の見出しと、修正担当が変えるとその節を読む対象のパス（`code`）。どれも `.ndf/review.json` の `copy_dup`（この設計で新設するキー）で宣言する。宣言の無いプロジェクトには項目を足さない
 - **この設計で新設する検査の値**: `rules.json` の `copy_dup` に足す `min_body_nodes`（本体を比べる関数の最小の大きさ）と `kept`（共通にせず残す関数の組）、`ratchet.json` に足す `copy-dup-body` の基準の行は、どれもこの設計で新設する値で、今は無い。どれも NDF 自身の検査（このリポジトリで `ndf check` が `plugins/ndf/` に当てる）の値で、利用先の設定ではない
 - **当たるモード**: `standard`。NDF の開発の工程（`development-workflow`）が変更の種類ごとに決める進め方の 1 つで、要求・設計・詳細設計・テスト駆動の実装をすべて通る。この変更は複数のモジュールにまたがるので `standard` に当たる
 - **壊れうる箇所 1（失敗の返し方）**: 17 ファイルは、読めなかったときの返し方が違う。寄せると返し方が変わりうるので、呼び出し元ごとに既存のテストで固定する。失敗の返し方を持つ関数だけを替え、呼び出し元の外には出さない
@@ -392,15 +399,15 @@ graph TD
   - 設計承認ゲート: 承認資料に 2 つを載せ、人の承認を得る。1 つは変える読み取りの経路（上に挙げた呼び出し元と、それぞれが読むキー・認証情報のファイル）である。もう 1 つは呼び出し元に残す検査（所有者・モード・リンク数・実体の一致）である
   - リリース承認ゲート: 実装の PR の承認資料に、同じ経路の差分と、残した検査を守る既存のテストが通ったことを載せ、人の承認を得る
   - 取得元の URL の扱い: この設計では、README の取得元を確かめるために、リモートの取得の URL を読む経路が増える（`Git.remote_source`。cross-review の修正担当への項目）。URL には、`https://<トークン>@github.com/…` のように認証情報が入ることがある。そのため、URL を読んだ場で、リポジトリの名前と判定の結果だけを持つ値（`RemoteSource`）に変え、生の URL とユーザー情報を、結果 JSON・注意・偽の理由の文・実行の状態（`_Run`・`Based`・状態ファイル）のどれにも残さない。通信の検証（`transport_verified`）の判定は、詳細設計書の「取得元と通信の確かめ方」の「通信の検証」の行の契約に従い、承認資料もその契約を参照する。HTTPS では、取得の URL からユーザー情報だけを除いた値（`match_url`）を `git config --type=bool --get-urlmatch http.sslVerify` に渡し、取得に当たる設定だけを Git 自身に照合させる。別のホスト向けの `sslVerify=false` は当たらないので、拒む理由にしない。ユーザー名付きの URL のキーはこの照会に当たらないので、`git config --type=bool --get-regexp '^http\..*@.*\.sslverify$'` で別に探し、値だけを見る。照会に渡すのは `match_url` だけで、ユーザー情報を含む生の URL は Git にも渡さない。`match_url` と、`--get-regexp` の出力のキー（URL やユーザー名が入り得る）は、判定にだけ使い、結果 JSON・注意・偽の理由の文・ログ・実行の状態（`_Run`・`Based`・状態ファイル）のどれにも残さない。設計承認ゲートの承認資料に、この経路と「生の URL を残さない」決まりを載せる。リリース承認ゲートの承認資料に、その差分と、ユーザー情報付きの URL で値に URL が残らないことを確かめるテストが通ったことを載せる
-- **人の承認（共通原則 C7「利用者の設定（`.ndf/`）を書き換える」）**: 実装の PR は、ai-plugins の `.ndf/review.json` に `copy_dup` の宣言を足す。この宣言は、修正担当にどの README を手順として読ませるかを決める。C1 と同じく、新しい承認の工程は足さず、実装の PR の中でコミットし、既存の承認ゲートで人が見る。自動の承認では通さない
+- **人の承認（共通原則 C7「利用者の設定（`.ndf/`）を書き換える」）**: 実装の PR は、ai-plugins の `.ndf/review.json` に `copy_dup` の宣言を足す。この宣言は、修正担当にどの README を手順として読ませるかを決める。宣言の値は、マージ先にマージされたコミットの `.ndf/review.json` から読むので、宣言が効くのは、この PR がマージ先へマージされた後である。C1 と同じく、新しい承認の工程は足さず、実装の PR の中でコミットし、既存の承認ゲートで人が見る。自動の承認では通さない
   - 設計承認ゲート: 承認資料に、足すキーと値（`{"code": "plugins/ndf/src/ndf/", "readme": "plugins/ndf/src/ndf/checks/README.md", "section": "## コピーで生まれた重複の規則"}`）と、その値で修正担当に渡る指示（copy-dup の関数の指摘を直すために `code` の下のファイルを変えるときに、宣言した節を読む）を載せる。worker には宣言の値を渡さない
   - リリース承認ゲート: 承認資料に、`.ndf/review.json` の差分を載せる
-- **人の承認（共通原則 C2「認証・認可を変える」）**: この設計では、PR のマージ先のブランチを更新できる人が、そのブランチの README を変えることで、修正担当の直し方の手順を変えられるようになる。これまで、この README を AI の手順として採用する経路は無かった。誰が AI への指示を変えられるかが変わるので、C2 に当たる。C1・C7 と同じく、新しい承認の工程は足さず、既存の承認ゲートで人が見る。自動の承認では通さない
+- **人の承認（共通原則 C2「認証・認可を変える」）**: この設計では、PR のマージ先のブランチを更新できる人が、そのブランチの README と `.ndf/review.json` の `copy_dup` の宣言を変えることで、修正担当の直し方の手順と、手順を読ませる節を変えられるようになる。これまで、この README を AI の手順として採用する経路は無かった。誰が AI への指示を変えられるかが変わるので、C2 に当たる。C1・C7 と同じく、新しい承認の工程は足さず、既存の承認ゲートで人が見る。自動の承認では通さない
   - 設計承認ゲート: 承認資料に、手順を変えられるようになる人と、README を手順として採用する条件を載せる。worker は README を読まないので、この変更で worker の手順を変えられる人は増えない
-    - 修正担当: 手順を変えられるのは、PR のベースリポジトリのマージ先へ変更を入れられる人である（ブランチ保護やマージキューの規則を通った変更を含む）。採用の条件は、取得元が PR のベースリポジトリで、読むブランチが PR のマージ先で、読むコミットが取得元と通信を確かめた取得そのものの結果であること。そのリモートの URL が HTTPS か SSH で GitHub を指し、その通信で証明書かホスト鍵の検証が有効だと、取得の直前に確かめられること
+    - 修正担当: 手順（README の節）と、どの README のどの節を読ませるか（`copy_dup` の宣言の値）を変えられるのは、PR のベースリポジトリのマージ先へ変更を入れられる人である（ブランチ保護やマージキューの規則を通った変更を含む）。メインディレクトリにチェックアウトした作業ブランチの作成者は、宣言の値を変えられない。メインディレクトリの宣言は確かめを始めるきっかけにだけ使うので、作業ブランチが消せるのは README を届けることだけである。採用の条件は、取得元が PR のベースリポジトリで、読むブランチが PR のマージ先で、読むコミットが取得元と通信を確かめた取得そのものの結果であること。そのリモートの URL が HTTPS か SSH で GitHub を指し、その通信で証明書かホスト鍵の検証が有効だと、取得の直前に確かめられること
     - 読み方: Git の置換参照（`refs/replace`）を無効にして読むので、作業場所に置換を作れる人は手順を変えられない。取得元の URL が `http://` か `git://` のとき、または証明書やホスト鍵の検証を確かめられないときは、README を手順として使わない
-  - リリース承認ゲート: 承認資料に、`review-criteria.json` の読む指示、取得の直前に取得元と通信を確かめる変更（`synced_base`）、項目を組む前の確かめ（`readme_source_ok`）、`agents/worker.md` の指示の差分を載せる
-- **書きかけの文書**: `issues/5233/requirements.md` はこの設計と同じ差分に載る。設計のレビューで、受け入れ条件 7 に判定の対象・規則名・落ちる条件を書き足し、さらに同じ差分で別の重複を減らした場合の結果を書き足した。受け入れ条件 9 に、共通にしないときの扱いを書き足した。設計の承認で利用者が出した変更要求（案 A）により、受け入れ条件 9 を「修正担当は README を読む。worker の定義には、どのプロジェクトにも当てはまる指示だけを置く」に変え、worker へ README を届ける経路を別の Issue（ https://github.com/devbasex/ai-plugins/issues/5600 ）へ移した。設計の読み合わせで、受け入れ条件 9・12 がどの規則（`copy-dup`・`copy-dup-body`）を指すかを明記した（意味は変えない）。「何が起きたか」の改名の段落を、過去の事例と分かる文に直した。変えた条件は、元の条件を取り消し線で残した。ドメインイベントの E3・E6 を、受け入れ条件 7・12 に合わせ、変更後のリポジトリ全体で規則ごとに件数を数えることと、基準を下回るときの扱いを書いた（受け入れ条件の文は変えない）。ほかの内容は変えない
+  - リリース承認ゲート: 承認資料に、`review-criteria.json` の読む指示、取得の直前に取得元と通信を確かめる変更（`synced_base`）、項目を組む前の確かめ（`readme_source_ok`）、`agents/worker.md` と `core/worker.py` の `WORK_RULES` の指示の差分を載せる
+- **書きかけの文書**: `issues/5233/requirements.md` はこの設計と同じ差分に載る。設計のレビューで、受け入れ条件 7 に判定の対象・規則名・落ちる条件を書き足し、さらに同じ差分で別の重複を減らした場合の結果を書き足した。受け入れ条件 9 に、共通にしないときの扱いを書き足した。設計の承認で利用者が出した変更要求（案 A）により、受け入れ条件 9 を「修正担当は README を読む。worker の定義には、どのプロジェクトにも当てはまる指示だけを置く」に変え、worker へ README を届ける経路を別の Issue（ https://github.com/devbasex/ai-plugins/issues/5600 ）へ移した。設計の読み合わせで、受け入れ条件 9・12 がどの規則（`copy-dup`・`copy-dup-body`）を指すかを明記した（意味は変えない）。「何が起きたか」の改名の段落を、過去の事例と分かる文に直した。2 回目の読み合わせで、受け入れ条件 8 に、改名で同名の指摘が消え、基準を下げると通ることを書き足した。受け入れ条件 9 を、修正担当が README を読むのは宣言した範囲のファイルを変えるときだけで、取得元を確かめられなければ理由を残して続けること、`same` と `differs` の登録がどちらの規則に効くか、worker の指示を置く 2 か所と外から呼ばれる名前の扱いを分けて書く文に変えた。検証手段の手作業の確かめ、「なぜ困るか」のラチェットの文、利用者への影響と互換の段落と影響の表を、変わる点ごとに書き分けた。変えた条件は、元の条件を取り消し線で残した。ドメインイベントの E3・E6 を、受け入れ条件 7・12 に合わせ、変更後のリポジトリ全体で規則ごとに件数を数えることと、基準を下回るときの扱いを書いた（受け入れ条件の文は変えない）。ほかの内容は変えない
 
 ### 代表のリポジトリでの振る舞い
 
@@ -416,7 +423,7 @@ graph TD
 | --- | --- | --- |
 | `copy-dup-body` のラチェットの基準（最初の行） | `plugins/ndf/src/ndf/checks/ratchet.json` | #5233 |
 | `copy-dup` のラチェットの基準（寄せて減った分だけ下げる） | `plugins/ndf/src/ndf/checks/ratchet.json` | #5233 |
-| 修正担当に読ませる README とその節の見出し、項目を足す差分のパス | `.ndf/review.json` の `copy_dup` | #5233 |
+| 修正担当に読ませる README とその節の見出しと、修正担当が変えるとその節を読む対象のパス（`code`） | `.ndf/review.json` の `copy_dup` | #5233 |
 
 ## テスト設計
 
@@ -434,7 +441,7 @@ graph TD
 | 7 | ノードが `min_body_nodes` 以上で、本体が同じで名前だけが違う 2 つの最上位の関数を別のファイルに置くと、`copy-dup-body` が 1 件出る。局所変数名・docstring・型注釈だけが違う組も同じ。名前の分かれた既存の組へ別の名前のコピーを足すと 1 件増える。同名の 3 本のうち 1 本を改名すると 2 件増える。CLI の検証（子のプロセスを起動せず、`ndf check` の入口の関数を同じプロセスで呼ぶ）では、基準の行を持つ `ratchet.json` の下で、このコピーを足した差分を検査すると、`copy-dup-body` の指摘が出て、ラチェットが基準を超えたとして失敗を返す。同じ差分で既存の組を 1 本共通にして `copy-dup-body` を 1 件減らすと、件数は基準と同じになり、`copy-dup-body` では落ちない（ラチェットは規則ごとに、リポジトリ全体の件数で比べる。受け入れ条件 7 の変更後の文） | 名前を比べる実装に戻すと出ず、落ちる。局所の名前を比べに含めると、局所名を変えた組が出ず落ちる。1 組 1 件で数えると、既存の組への追加と 3 本の改名で件数が増えず落ちる |
 | 7（区別） | 引数の名前を付け替えただけの組（`def f(a, b): return a - b` と `def g(x, y): return x - y` の形）は同じ本体として数える。引数を逆の順で使う組（`def f(a, b): return a - b` と `def g(a, b): return b - a` の形）は数えない。テストでは、どちらの組も本体のノードが `min_body_nodes` 以上になるよう、同じ前後の処理を足して書く | 参照の出現順だけで名前を置き換えると、逆の順で使う組が同じになり落ちる |
 | 8 | 本体が違う同名の関数の組は `copy-dup-body` に出ない（`copy-dup` が名前で数える）。片方を別の名前に変えた後も、`copy-dup-body` の件数は増えない（本体が違うので組にならない）。あわせて、条件 8 の原文（改名した差分が既存の `copy-dup` で落ちない）を、`ndf check` の入口を同じプロセスで呼んで確かめる。(1) 改名の前: 本体が違う同名の関数の組を置き、基準の行を今の件数にした `ratchet.json` の下で、`copy-dup` の関数の指摘が 1 件あり、入口が通る。(2) 改名した後: 同じ木で片方を別の名前に変えると、`copy-dup` の件数が 1 件減り、基準を下げる前は今のラチェットのとおり失敗する。(3) `--write-spec` で基準を下げた後: `copy-dup` と `copy-dup-body` の両方が基準と一致し、入口が通る。どれも子のプロセスを起動しない | 本体の一致を見ずに名前の違いだけで数えると、本体が違う組が出て落ちる。Task 6 で変える名前の集計（`kept` を当てる処理）が、改名した関数や `kept` に無い関数を誤って数えると、(3) で `copy-dup` が基準と合わず落ちる |
-| 9 | 修正担当への指示を組む関数の出力に、PR が書き換えられない場所の `.ndf/review.json` に `copy_dup` の宣言があり、読むコミットの取得元とブランチが PR のベースリポジトリのマージ先で、そのコミットが取得元と通信を取得の直前に確かめた取得の結果だと確かめられたときだけ、表の新しい項目が入る。差分が宣言したパスの外のファイルだけでも、宣言があれば入る（修正担当が直しの中で対象のパスの下を変えることがあるため）。項目の読む先は、その MVV のスナップショットのコミットの README で、作業ツリーの README のパスも、`--base` に渡したコミットも入らない。宣言が無いとき（差分に `plugins/ndf/src/ndf/` の下のファイルがあり、作業ツリーに同じパスの README がある、同じ構成の別のリポジトリを含む）、`.ndf/review.json` がシンボリックリンクか実体がレビューする作業ツリーの中にあるとき、MVV のスナップショットのコミットが確かめた取得の結果のコミットと違うときは入らない。cross-review の側は README を開かない（項目の文面は照合しない）。worker の定義（`worker.md`）の指示は文書の変更なので、レビューが読んで確かめる | 項目を表から外す・指示へ足さないと、NDF 自身の PR で指示に入らず落ちる。宣言の条件を外すと、同じ構成の別のリポジトリで指示に入って落ちる。差分の条件を残すと、差分が対象の外だけの PR で指示に入らず落ちる。設定の置き場の確かめを外すと、作業ツリーの中の宣言で指示に入って落ちる。読む先を作業ツリーにすると、指示に作業ツリーのパスが入って落ちる。読む先を差分の比較元にすると、`--base` にコミットを渡した場合に指示にそのコミットが入って落ちる。取得元の確かめを外すと、取得元がフォークの起動やマージ先と違うブランチの起動で指示に入って落ちる。確かめた取得とコミットの照合を外すと、確かめた後に別のコミットを MVV として読んだ起動で指示に入って落ちる |
+| 9 | 修正担当への指示を組む関数の出力に、PR が書き換えられない場所の `.ndf/review.json` に `copy_dup` の宣言があり、読むコミットの取得元とブランチが PR のベースリポジトリのマージ先で、そのコミットが取得元と通信を取得の直前に確かめた取得の結果だと確かめられたときだけ、表の新しい項目が入る。差分が宣言したパスの外のファイルだけでも、宣言があれば入る（修正担当が直しの中で対象のパスの下を変えることがあるため）。項目の読む先は、その MVV のスナップショットのコミットの README で、項目の値（README のパス・見出し・対象のパス）は、同じコミットの `.ndf/review.json` の宣言から取る。メインディレクトリの宣言の値を別の値にしておいても入らない。作業ツリーの README のパスも、`--base` に渡したコミットも入らない。確かめたコミットに有効な宣言が無いときも入らず、注意が 1 行残ってレビューは続く。宣言が無いとき（差分に `plugins/ndf/src/ndf/` の下のファイルがあり、作業ツリーに同じパスの README がある、同じ構成の別のリポジトリを含む）、`.ndf/review.json` がシンボリックリンクか実体がレビューする作業ツリーの中にあるとき、MVV のスナップショットのコミットが確かめた取得の結果のコミットと違うときは入らない。cross-review の側は README を開かない（項目の文面は照合しない）。worker への指示（`worker.md` と `core/worker.py` の `WORK_RULES`）は文の変更なので、レビューが読んで確かめる | 項目を表から外す・指示へ足さないと、NDF 自身の PR で指示に入らず落ちる。宣言の条件を外すと、同じ構成の別のリポジトリで指示に入って落ちる。差分の条件を残すと、差分が対象の外だけの PR で指示に入らず落ちる。設定の置き場の確かめを外すと、作業ツリーの中の宣言で指示に入って落ちる。読む先を作業ツリーにすると、指示に作業ツリーのパスが入って落ちる。読む先を差分の比較元にすると、`--base` にコミットを渡した場合に指示にそのコミットが入って落ちる。取得元の確かめを外すと、取得元がフォークの起動やマージ先と違うブランチの起動で指示に入って落ちる。確かめた取得とコミットの照合を外すと、確かめた後に別のコミットを MVV として読んだ起動で指示に入って落ちる。項目の値をメインディレクトリの宣言から取ると、メインディレクトリの宣言を別の値にした起動で、その値が指示に入って落ちる |
 | 10・11 | レビューが README の「子の表の規則」を読んで確かめる。子の表の既存の規則（child-deps のテスト）が通る | 子を足す・消す・`closed`・`order`・`lane` を実装の中で許す書き方にすると、レビューで見つかる |
 | 10（輪） | 子の表の `needs` に輪を足すと、輪に入る子がどのモジュールも持たず表の書き手でもなくても、`child-deps` が輪を見つけて検査を止める（`config_broken`） | import を持つ子だけの閉包を計算する今の形に戻すと、その輪が見逃されて落ちる |
 | 12 | `ndf check` 全体（ラチェット）が、`copy-dup`・`copy-dup-body` の両方で、件数が基準と一致して通る。今のラチェット（`ratchet._verdict`）は、件数が基準より少ないときも、基準を下げてコミットするよう求めて失敗する。そのため、寄せて件数を減らした後は、`ndf check --write-spec` で基準を下げてから通す。入口のテストでは、基準を下げる前の減少が失敗し、下げた後に通ることを確かめる | 寄せずに基準だけを下げる・`copy-dup-body` の基準を実測より小さくすると落ちる。寄せて減らしたのに基準を下げないと落ちる |
@@ -453,7 +460,7 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5233 | 実装する | — | `plugins/ndf/src/ndf/safe_read.py`、`plugins/ndf/tests/test_safe_read.py`、`plugins/ndf/src/ndf/adapters/launch_candidates.py`、`plugins/ndf/src/ndf/core/places.py`、`plugins/ndf/src/ndf/core/route/lint_secret.py`、`plugins/ndf/src/ndf/domains/entry/legacy.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/issues_ask.py`、`plugins/ndf/src/ndf/domains/records/issues_files.py`、`plugins/ndf/src/ndf/domains/records/issues_migrate_park.py`、`plugins/ndf/src/ndf/domains/records/issues_quarantine.py`、`plugins/ndf/src/ndf/domains/records/issues_replace.py`、`plugins/ndf/src/ndf/domains/relay/account_dir.py`、`plugins/ndf/src/ndf/domains/relay/account_files.py`、`plugins/ndf/src/ndf/domains/relay/account_relogin.py`、`plugins/ndf/src/ndf/domains/relay/account_sync.py`、`plugins/ndf/src/ndf/domains/relay/key_helper.py`、`plugins/ndf/src/ndf/domains/release/record_share.py`、`plugins/ndf/src/ndf/progress/recover.py`、`plugins/ndf/src/ndf/checks/copy_dup.py`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/src/ndf/checks/model.py`、`plugins/ndf/src/ndf/checks/rules.json`、`plugins/ndf/src/ndf/checks/ratchet.json`、`plugins/ndf/src/ndf/checks/children.json`、`plugins/ndf/src/ndf/checks/child_deps.py`、`plugins/ndf/tests/checks/test_child_deps.py`、`plugins/ndf/src/ndf/checks/README.md`、`plugins/ndf/tests/checks/test_copy_dup.py`、`plugins/ndf/agents/worker.md`、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`.ndf/review.json`、`plugins/ndf/src/ndf/adapters/git.py`、`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/settings.py`、`plugins/ndf/src/ndf/domains/crossreview/threads.py`、`plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py`、`plugins/ndf/tests/domains/release/test_release_record_unversioned.py` |
+| #5233 | 実装する | — | `plugins/ndf/src/ndf/safe_read.py`、`plugins/ndf/tests/test_safe_read.py`、`plugins/ndf/src/ndf/adapters/launch_candidates.py`、`plugins/ndf/src/ndf/core/places.py`、`plugins/ndf/src/ndf/core/route/lint_secret.py`、`plugins/ndf/src/ndf/domains/entry/legacy.py`、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/records/issues_ask.py`、`plugins/ndf/src/ndf/domains/records/issues_files.py`、`plugins/ndf/src/ndf/domains/records/issues_migrate_park.py`、`plugins/ndf/src/ndf/domains/records/issues_quarantine.py`、`plugins/ndf/src/ndf/domains/records/issues_replace.py`、`plugins/ndf/src/ndf/domains/relay/account_dir.py`、`plugins/ndf/src/ndf/domains/relay/account_files.py`、`plugins/ndf/src/ndf/domains/relay/account_relogin.py`、`plugins/ndf/src/ndf/domains/relay/account_sync.py`、`plugins/ndf/src/ndf/domains/relay/key_helper.py`、`plugins/ndf/src/ndf/domains/release/record_share.py`、`plugins/ndf/src/ndf/progress/recover.py`、`plugins/ndf/src/ndf/checks/copy_dup.py`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/src/ndf/checks/model.py`、`plugins/ndf/src/ndf/checks/rules.json`、`plugins/ndf/src/ndf/checks/ratchet.json`、`plugins/ndf/src/ndf/checks/children.json`、`plugins/ndf/src/ndf/checks/child_deps.py`、`plugins/ndf/tests/checks/test_child_deps.py`、`plugins/ndf/src/ndf/checks/README.md`、`plugins/ndf/tests/checks/test_copy_dup.py`、`plugins/ndf/agents/worker.md`、`plugins/ndf/src/ndf/core/worker.py`、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`.ndf/review.json`、`plugins/ndf/src/ndf/adapters/git.py`、`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/settings.py`、`plugins/ndf/src/ndf/domains/crossreview/threads.py`、`plugins/ndf/src/ndf/domains/crossreview/reviewed_pr.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py`、`plugins/ndf/tests/domains/release/test_release_record_unversioned.py` |
 
 ## 未確認のまま残ること
 
