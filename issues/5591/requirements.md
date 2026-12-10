@@ -148,7 +148,7 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | 下の表のテストを、`uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay plugins/ndf/tests/progress/test_plan_keep.py plugins/ndf/tests/adapters/test_redmine.py plugins/ndf/tests/adapters/test_redact_output.py plugins/ndf/tests/domains/tickets plugins/ndf/tests/domains/release/test_acceptance_ensure.py plugins/ndf/tests/domains/release/test_release_steps_cli.py plugins/ndf/tests/core/test_issue_body.py plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py plugins/ndf/tests/checks/test_spec_docs.py -q -n 4` で実行する |
+| テスト | 下の表のテストを、`uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay plugins/ndf/tests/progress/test_plan_keep.py plugins/ndf/tests/adapters/test_redmine.py plugins/ndf/tests/adapters/test_redact_output.py plugins/ndf/tests/domains/tickets plugins/ndf/tests/domains/release/test_acceptance_ensure.py plugins/ndf/tests/domains/release/test_release_steps_cli.py plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py plugins/ndf/tests/route/test_lint.py plugins/ndf/tests/core/test_issue_body.py plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py plugins/ndf/tests/checks/test_spec_docs.py -q -n 4` で実行する |
 | 手動確認（マージ前） | レビューする人が、受け入れ条件 7 の一覧の各行の理由が 2 つのどちらかに当たるかを読んで判定する。実装する人が、設計書の「マージ前の試用」を tmux 3.2 と最新の tmux で行い、条件 2・14・15 と、tmux のデバッグログに秘密が出ないことを、作り物の値で確かめる |
 | 手動確認（リリースの後） | 下の「リリース後の確認の計画」のとおり |
 
@@ -167,7 +167,7 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 | 13 | `domains/tickets/`、`domains/release/test_acceptance_ensure.py`、`core/test_issue_body.py`、`domains/crossreview/test_crossreview_report_redmine.py`、`domains/crossreview/test_crossreview_leftover_issues.py` |
 | 14 | `domains/relay/test_env_handoff.py` |
 | 15 | `domains/relay/test_relay_hub.py`（別のプロセスの再起動と、同じレーンへの停止の順も確かめる） |
-| 非機能（PR のコマンドへ渡す環境） | `domains/release/test_release_steps_cli.py`（リリースの設定の手順に許可リストの外の変数が渡らない） |
+| 非機能（PR のコマンドへ渡す環境） | `domains/release/test_release_steps_cli.py`（リリースの設定の手順に許可リストの外の変数が渡らない）、`domains/crossreview/test_crossreview_round_tests.py`・`route/test_lint.py`（リリースの手順だけに許した変数が、cross-review のテストと push の前の静的解析に渡らない） |
 
 ## リリース後の確認の計画
 
