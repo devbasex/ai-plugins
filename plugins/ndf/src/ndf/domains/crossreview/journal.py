@@ -105,17 +105,18 @@ def _unlisted_handed(row: Optional[Mapping[str, Any]], told: Any) -> bool:
 def _check_handed(items: Sequence[Any], texts: Mapping[str, Sequence[str]], rows: Mapping[str, Mapping[str, Any]]) -> None:
     """足すべき内容への決定のうち、どの本文への決定か決められないものがあれば `store.FixResultMismatch`（何も書き換える前に呼ぶ）。
     渡した一覧（`texts`）に id が無くても、足すべき内容への決定と見分けられる行（`_unlisted_handed`）は止める。"""
-    unsure = [
-        fid
-        for item in items
-        if isinstance(item, dict)
-        and item.get("outcome") in fin.DECIDED
-        and (
-            _handed_text(texts[fid], item.get("text")) is None
-            if (fid := str(item.get("id"))) in texts
-            else _unlisted_handed(rows.get(fid), item.get("text"))
-        )
-    ]
+    unsure = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("outcome") not in fin.DECIDED:
+            continue
+        fid = str(item.get("id"))
+        told = item.get("text")
+        if fid in texts:
+            undecidable = _handed_text(texts[fid], told) is None
+        else:
+            undecidable = _unlisted_handed(rows.get(fid), told)
+        if undecidable:
+            unsure.append(fid)
     if unsure:
         raise store.FixResultMismatch(
             f"足すべき内容 {'・'.join(unsure)} への決定が、どの本文への決定か決められない。結果の行の text に、渡した足すべき内容の"
