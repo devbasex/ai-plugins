@@ -60,9 +60,22 @@ class AnswerSteps:
         return None
 
     def _answer_failed(self, tool_use_id: str, detail: str, attempt: Optional[str] = None) -> None:
-        """`answer.json` を消して `failed` を書く。"""
+        """子を止める排他の中で、同じ試行の要求が残っていればそれを消して `failed` を書く。
+
+        排他を取れなければ何もせず、要求を残して次の見回りで読み直す。要求が別の試行へ替わったか取り下げられていれば、
+        新しい要求を消さず、取り下げた側が知っている結果も書かない。
+        """
+        with signals.held(self.dir / signals.STOP_LOCK, 0) as got:
+            if got:
+                self._settle_locked(tool_use_id, "failed", detail, attempt)
+
+    def _settle_locked(self, tool_use_id: str, result: str, detail: str, attempt: Optional[str]) -> None:
+        """排他の中で呼ぶ。`answer.json` が同じ質問・同じ試行の要求なら消して結果を書く。別の要求なら何も変えない。"""
+        now = signals.read_answer_signal(self.dir)
+        if now is None or now["tool_use_id"] != tool_use_id or now.get("attempt") != attempt:
+            return
         signals.drop(self.dir, signals.ANSWER_FILE)
-        self._answer_result(tool_use_id, "failed", detail, attempt)
+        self._answer_result(tool_use_id, result, detail, attempt)
 
     def _answer_result(self, tool_use_id: str, result: str, detail: str, attempt: Optional[str] = None) -> None:
         """回答の結果を要求と同じ試行の ID で `answer-result.json` と `log.jsonl` に書く。"""
@@ -84,20 +97,12 @@ class AnswerSteps:
         if stopped == "held":  # answer.json を残し、次の見回りでもう一度止める
             sec.ended_at = None
             return None
-        if stopped == "mismatch":
-            sec.ended_at = None
-            self._answer_failed(tool_use_id, CLOSED, attempt)
-            return None
-        if stopped == "withdrawn":  # 読んだ後に取り下げられた要求は入れない（結果は取り下げた側が知っている）
+        # 閉じた質問（mismatch）・取り下げ（withdrawn）・失効（expired）は子を止めない。要求の削除と結果の記録は排他の中で済んでいる
+        if stopped in ("mismatch", "withdrawn", "expired"):
             sec.ended_at = None
             return None
-        if stopped == "expired":  # 子を止めず質問を閉じない。要求を消して、起動の手が続きの起動を打てるようにする
-            sec.ended_at = None
-            signals.drop(self.dir, signals.ANSWER_FILE)
-            self._answer_result(tool_use_id, "cache-expired", EXPIRED, attempt)
-            return None
-        if stopped == "alive":
-            self._answer_failed(tool_use_id, NOT_STOPPED, attempt)
+        if stopped == "alive":  # 要求は子を止める前に排他の中で消した。消した後に書かれた次の試行の要求は消さない
+            self._answer_result(tool_use_id, "failed", NOT_STOPPED, attempt)
             return self._child_alive(sec)
         choice = Choice(launch_target.named(sec.account), fixed=True)  # 同じ会話を別の認証で続けない
         ended = self._relaunch(step, sec, choice, "cut", handover_asked=sec.handover_asked)
@@ -114,21 +119,25 @@ class AnswerSteps:
         返りは `stopped`・`held`（排他を取れない・外せない）・`mismatch`（質問が閉じたか替わった）・`alive`（子が終わらない）・
         `withdrawn`（読んだ後に要求が取り下げられた）・`expired`（要求が `require_cache` で、会話のキャッシュが失効したか確かめられない。子は止めない）。
         質問のファイルが在っても止める（`_stop_if_clear` は質問が在ると止めないので使わない）。子を止めると決めたら、同じ排他の中で
-        `answer.json` を消してから止める（排他を放した後に来た取り下げは、消した要求を対象にしない）。
+        `answer.json` を消してから止める（排他を放した後に来た取り下げは、消した要求を対象にしない）。`mismatch` と `expired` も、
+        同じ排他の中で試行の ID が一致する要求だけを消し、結果を書く（排他を放した後に書かれた次の試行の要求を消さない）。
         """
+        asked = sec.answer
+        attempt = asked.get("attempt") if asked is not None else None
         with signals.held(self.dir / signals.STOP_LOCK, 0) as got:
             if not got:
                 return "held"
+            if asked is not None and not self._request_kept(asked):
+                return "withdrawn"
             try:
                 question = signals.read_question(self.dir)
             except signals.SignalError:  # 読めない質問は ID を確かめられないので、閉じたとして扱う
                 question = None
             if question is None or signals.question_id(question) != tool_use_id or self._stale(sec, question) is not None:
+                self._settle_locked(tool_use_id, "failed", CLOSED, attempt)
                 return "mismatch"
-            asked = sec.answer
-            if asked is not None and not self._request_kept(asked):
-                return "withdrawn"
             if asked is not None and asked.get("require_cache") is True and not self._cache_alive(sec):
+                self._settle_locked(tool_use_id, "cache-expired", EXPIRED, attempt)
                 return "expired"
             if not self._clear_launch():
                 return "held"

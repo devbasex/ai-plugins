@@ -366,6 +366,18 @@
         "subcommand",
         "name",
         "--tool-use-id"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "--line"
+          ]
+        },
+        {
+          "required": [
+            "--withdraw"
+          ]
+        }
       ]
     },
     {

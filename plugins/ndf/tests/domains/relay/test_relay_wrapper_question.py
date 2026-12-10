@@ -825,9 +825,12 @@ def test_withdraw_answer_tells_withdrawn_settled_taken_and_busy(tmp_path, hold_l
     finally:
         os.close(fd)
     assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn" and not (d / signals.ANSWER_FILE).exists()
-    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "taken"  # ラッパーが要求を取った後
-    assert signals.write_answer_result(d, "Q", "failed", "x", "a1")
-    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "settled"
+    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # もう一度実行しても取り下げた結果を返す
+    assert signals.write_answer(d, "Q", "回答", 0.1, "a2") == "written"
+    (d / signals.ANSWER_FILE).unlink()  # ラッパーが要求を取った後
+    assert signals.withdraw_answer(d, "Q", "a2", 0.1) == "taken"
+    assert signals.write_answer_result(d, "Q", "failed", "x", "a2")
+    assert signals.withdraw_answer(d, "Q", "a2", 0.1) == "settled"
 
 
 def test_the_wrapper_state_names_the_answer_features(patrol):
@@ -927,7 +930,7 @@ def test_a_result_of_another_attempt_is_not_read_as_this_result(asked_wrapper, m
     assert out["cause"]["kind"] == "pending" and len(out["cause"]["instance"]) == 32
 
 
-def test_withdraw_removes_a_pending_request_and_then_reports_taken(asked_wrapper, monkeypatch, capsys, last_result):
+def test_withdraw_removes_a_pending_request_and_reports_withdrawn_again(asked_wrapper, monkeypatch, capsys, last_result):
     _no_wait(monkeypatch)
     assert cli.main(ASK) != 0
     attempt = last_result(capsys.readouterr().out)["cause"]["instance"]
@@ -936,5 +939,59 @@ def test_withdraw_removes_a_pending_request_and_then_reports_taken(asked_wrapper
     assert cli.main(drawn) == 0
     assert last_result(capsys.readouterr().out)["metrics"] == {"withdraw": "withdrawn"}
     assert not (asked_wrapper / signals.ANSWER_FILE).exists()
-    assert cli.main(drawn) == 0
-    assert last_result(capsys.readouterr().out)["metrics"] == {"withdraw": "taken"}
+    assert cli.main(drawn) == 0  # もう一度実行しても同じ結果を返す
+    assert last_result(capsys.readouterr().out)["metrics"] == {"withdraw": "withdrawn"}
+
+
+def test_cache_expired_does_not_drop_a_request_of_the_next_attempt(patrol):
+    # 失効の結果の記録と要求の削除は排他の中で済むので、排他を放した後に書かれた次の試行の要求は残る
+    p = patrol()
+    _record_reply(p, NOW - 3600, w1h=300)
+    _ask(p, "a1")
+    real = p.w._stop_for_answer
+
+    def then_next(sec, tool_use_id):
+        got = real(sec, tool_use_id)
+        assert signals.write_answer(p.w.dir, "Q", "回答", 0.1, "a2") == "written"
+        return got
+
+    p.w._stop_for_answer = then_next
+    assert p.look().kind == "answer"
+    assert signals.read_answer_signal(p.w.dir)["attempt"] == "a2"
+
+
+def test_a_closed_question_drops_only_the_request_of_the_same_attempt(patrol):
+    p = patrol()
+    _ask(p, "a1", require_cache=False)
+    p.sec.answer = signals.read_answer_signal(p.w.dir)
+    assert signals.write_answer(p.w.dir, "Q", "回答", 0.1, "a2") == "written"
+    assert p.w._stop_for_answer(p.sec, "Q") == "withdrawn"  # 読んだ試行の要求は別の試行へ替わった
+    assert signals.read_answer_signal(p.w.dir)["attempt"] == "a2"
+    p.w._answer_failed("Q", "閉じた", "a1")
+    assert signals.read_answer_signal(p.w.dir)["attempt"] == "a2" and signals.read_answer_result(p.w.dir) is None
+
+
+def test_an_answer_that_could_not_take_the_lock_is_transient_without_an_attempt(asked_wrapper, monkeypatch, capsys, last_result):
+    monkeypatch.setattr(cli.signals, "write_answer", lambda *args: "busy")
+    assert cli.main(ASK) != 0
+    out = last_result(capsys.readouterr().out)
+    assert out["cause"]["kind"] == "transient" and not out["cause"].get("instance")
+
+
+@pytest.mark.parametrize("features, kind", [(None, "ok"), (list(signals.ANSWER_FEATURES), "pending")], ids=["old", "new"])
+def test_a_result_without_an_attempt_is_read_only_from_an_old_wrapper(asked_wrapper, monkeypatch, capsys, last_result, features, kind):
+    # 試行の ID に対応しない旧いラッパー（answer_features が無い）は、結果に試行の ID を書かない
+    if features is not None:
+        _wrapper_state(asked_wrapper, answer_features=features)
+    _no_wait(monkeypatch)
+    real = signals.write_answer
+
+    def write_then_bare(*args):
+        got = real(*args)
+        assert signals.write_answer_result(asked_wrapper, "Q", "entered", "", None)
+        return got
+
+    monkeypatch.setattr(cli.signals, "write_answer", write_then_bare)
+    cli.main(ASK)
+    out = last_result(capsys.readouterr().out)
+    assert (out["status"] if kind == "ok" else out["cause"]["kind"]) == kind

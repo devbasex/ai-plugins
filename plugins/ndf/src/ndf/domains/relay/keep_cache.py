@@ -163,14 +163,24 @@ class CacheLeft(NamedTuple):
 
 
 def _earlier_ttl(tail: str, last_id: Optional[str]) -> Optional[str]:
-    """最後の応答より前を圧縮の境まで遡り、寿命別の書き込みが正の直近の応答の寿命。無ければ None。"""
+    """最後の応答より前を圧縮の境まで遡り、寿命別の書き込みが正の直近の応答の寿命。無ければ None。
+
+    1 つの応答（同じ `message.id`）は物理行を何度も書き直すので、応答ごとに最新の物理行だけを見る。末尾から遡り、
+    ID を見た応答のそれより古い行は読み飛ばす（古い行に残った書き込みで寿命を決めない）。
+    """
     rows = [transcript.json_line(line) for line in tail.splitlines() if line.strip()]
     last = max((i for i, rec in enumerate(rows) if transcript.is_reply_line(rec)), default=-1)
+    seen = {last_id} if last_id is not None else set()
     for rec in reversed(rows[:last]):
         if transcript.is_boundary(rec):
             return None
-        if not transcript.is_reply_line(rec) or (last_id is not None and transcript.message_id(rec) == last_id):
+        if not transcript.is_reply_line(rec):
             continue
+        mid = transcript.message_id(rec)
+        if mid is not None and mid in seen:
+            continue
+        if mid is not None:
+            seen.add(mid)
         writes = _split_writes(_usage_row(rec))
         if writes is not None and ttl_of(writes) is not None:
             return ttl_of(writes)

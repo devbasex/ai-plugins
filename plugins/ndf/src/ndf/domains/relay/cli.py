@@ -162,7 +162,8 @@ def _answer(args: argparse.Namespace) -> int:
         return result.emit(result.result(TOOL, result.OK, f"質問 {tid} への回答は入力済み"))
     if not identity.lock_held(directory / registry.LOCK_FILE):
         return result.emit(result.stopped(TOOL, "no_question", f"ラッパー {args.name} が動いていない"))
-    if args.require_cache and "require_cache" not in _answer_features(directory):
+    features = _answer_features(directory)
+    if args.require_cache and "require_cache" not in features:
         return result.emit(
             result.stopped(TOOL, "unsupported", f"ラッパー {args.name} は --require-cache に対応していない（要求を書いていない）")
         )
@@ -171,7 +172,11 @@ def _answer(args: argparse.Namespace) -> int:
     written = signals.write_answer(directory, tid, args.line, max(0.0, deadline - time.monotonic()), attempt, args.require_cache)
     if written == "no_question":
         return result.emit(result.stopped(TOOL, "no_question", f"ラッパー {args.name} で質問 {tid} が開いていない"))
-    got = _wait_result(directory, tid, attempt, deadline) if written == "written" else None
+    if written == "busy":  # 要求を書いていないので、待つ試行も取り下げる試行も無い
+        return result.emit(
+            result.stopped(TOOL, "transient", f"ラッパー {args.name} の質問のファイルの排他を取れず、回答を書いていない。もう一度実行する")
+        )
+    got = _wait_result(directory, tid, attempt, deadline, legacy="attempt" not in features)
     return result.emit(_answer_outcome(tid, attempt, got))
 
 
@@ -183,6 +188,8 @@ def _answer_outcome(tool_use_id: str, attempt: str, got: Optional[Mapping[str, A
         return result.result(TOOL, result.OK, f"質問 {tool_use_id} への回答の 1 行を会話へ入力した")
     if got["result"] == "cache-expired":
         return result.stopped(TOOL, "cache_expired", f"質問 {tool_use_id} の会話のキャッシュが失効したか確かめられない。子は止めていない")
+    if got["result"] == "withdrawn":
+        return result.stopped(TOOL, "not_entered", f"質問 {tool_use_id} への回答の要求は取り下げられた（試行 {attempt}）")
     detail = got["detail"] if got.get("detail") else "入力の結果が失敗"
     return result.stopped(TOOL, "not_entered", f"質問 {tool_use_id} への回答を入力できなかった: {detail}")
 
@@ -224,12 +231,21 @@ def _already_entered(directory: Path, tool_use_id: str) -> bool:
     return got is not None and got["tool_use_id"] == tool_use_id and got["result"] == "entered"
 
 
-def _wait_result(directory: Path, tool_use_id: str, attempt: str, deadline: float) -> Optional[dict[str, Any]]:
-    """同じ ID・同じ試行の回答の結果を `deadline`（`time.monotonic`）まで待つ。ほかの試行の結果は読まない。来なければ None。"""
+def _wait_result(directory: Path, tool_use_id: str, attempt: str, deadline: float, legacy: bool = False) -> Optional[dict[str, Any]]:
+    """同じ ID・同じ試行の回答の結果を `deadline`（`time.monotonic`）まで待つ。ほかの試行の結果は読まない。来なければ None。
+
+    `legacy` は、ラッパーが試行の ID に対応しない古いバージョン（`wrapper.json` の `answer_features` に `attempt` が無い）であること。
+    旧いラッパーは結果に試行の ID を書かないので、同じ質問の ID で試行の ID の無い結果を自分の試行の結果として読む
+    （前の試行の `entered` 以外の結果は `write_answer` が消し、`entered` は書く前に `_already_entered` が返すので、残った前の結果を読まない）。
+    """
     tick = limits.value("relay.tick", "interval")
     while True:
         got = signals.read_answer_result(directory)
-        if got is not None and got["tool_use_id"] == tool_use_id and got.get("attempt") == attempt:
+        if (
+            got is not None
+            and got["tool_use_id"] == tool_use_id
+            and (got.get("attempt") == attempt or (legacy and got.get("attempt") is None))
+        ):
             return got
         left = deadline - time.monotonic()
         if left <= 0:
@@ -621,8 +637,9 @@ def _parser() -> argparse.ArgumentParser:
     p["answer"].add_argument("name", help="回答を渡す名前つきのラッパー")
     p["answer"].add_argument("--tool-use-id", required=True, help="開いている質問の ID（AskUserQuestion の tool_use_id）")
     mode = p["answer"].add_mutually_exclusive_group(required=True)
-    mode.add_argument("--line", help="会話へ入力する回答の 1 行（- で始まる行は断る）")
-    mode.add_argument("--withdraw", metavar="ATTEMPT", help="結果が未確定（pending）の回答の要求を、その試行の ID で取り下げる")
+    line = mode.add_argument("--line", help="会話へ入力する回答の 1 行（- で始まる行は断る）")
+    withdraw = mode.add_argument("--withdraw", metavar="ATTEMPT", help="結果が未確定（pending）の回答の要求を、その試行の ID で取り下げる")
+    line.ndf_one_of = withdraw.ndf_one_of = ("--line", "--withdraw")  # 引数のスキーマと引数の表にも、どちらか一方が必須と載せる
     p["answer"].add_argument(
         "--require-cache", action="store_true", help="会話のキャッシュが生きていると確かめられたときだけ渡す（失効か不明なら子を止めない）"
     )

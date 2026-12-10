@@ -771,3 +771,14 @@ def test_reusable_uses_the_adopted_line_of_a_call_with_split_rows():
     # 同じ message.id の物理行が複数あるときは最も新しい行を採る
     rows = tail(said("x"), call("m1", text("a"), usage=use(w1h=300), at=T0), call("m1", text("a"), usage=use(read=5), at=T0))
     assert _alive(rows, T0 + 1) == keep_cache.CacheLeft(False, "no-write")
+
+
+def test_reusable_looking_back_uses_only_the_latest_line_of_each_earlier_call():
+    # 遡った応答 m1 の古い物理行に 1 時間の書き込みがあっても、最新の物理行に書き込みが無ければ寿命に使わない
+    rows = tail(
+        call("m1", text("a"), usage=use(w1h=300), at=T0),
+        call("m1", text("a"), usage=use(read=5), at=T0),
+        said("y", at=T0 + 10),
+        call("m2", text("b"), usage=use(read=300), at=T0 + 20),
+    )
+    assert _alive(rows, T0 + 21) == keep_cache.CacheLeft(False, "no-write")
