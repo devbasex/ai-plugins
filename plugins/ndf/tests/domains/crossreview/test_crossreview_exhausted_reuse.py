@@ -100,7 +100,14 @@ def _ran_from_round_one(st: Path, fake: Fake, before: int, pool: str = POOL_B) -
     assert (added["round"], added.get(rd.POOL), added[rd.KIND], added.get(rd.EXTENDED)) == (before + 1, pool, rd.NORMAL, None)
 
 
-CHANGES = ["head", "base", "reviewers", "mvv", "extension_rounds", "max_rounds", "test_settings"]
+# 停止の経路ごとに結果が変わりうるのは、計画を今の上限で当て直す延長枠と `--max-rounds` だけである（設計書のテスト設計）。
+# ほかの条件は経路 (a) の 1 回で実際の開き直しを確かめ、比べ方は下の `same_conditions`・`stopped_head` の単体テストで縛る。
+# 経路と条件を直積にすると、リポジトリの準備で Git を起動する数がケースの数だけ増えるため。
+CASES = [
+    *(("extension_rounds", p) for p in ("a", "b", "c")),
+    *(("max_rounds", p) for p in ("a", "b")),
+    *((c, "a") for c in ("head", "base", "reviewers", "mvv", "test_settings")),
+]
 
 
 def _change(change: str, repos: Repos, wt: Path, st: Path) -> tuple[tuple[str, ...], tuple[str, ...]]:
@@ -129,8 +136,7 @@ def _change(change: str, repos: Repos, wt: Path, st: Path) -> tuple[tuple[str, .
     return ("--max-rounds", "1"), REVIEWERS
 
 
-@pytest.mark.parametrize("path", ["a", "b", "c"])
-@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize(("change", "path"), CASES)
 def test_a_changed_condition_after_a_limit_stop_runs_the_new_pool_from_round_one(
     repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, path: str, change: str
 ) -> None:
