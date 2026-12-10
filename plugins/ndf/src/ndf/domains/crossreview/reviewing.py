@@ -420,12 +420,17 @@ def _target_key(run: ReviewingRun, head: str) -> str:
     return head if target == run.cfg.base_commit else f"{target}...{head}"
 
 
+def _target_tip(run: ReviewingRun) -> str:
+    """マージ先の先頭（`target_commit`。無ければ比較元の `base_commit`）。"""
+    return run.cfg.target_commit or run.cfg.base_commit
+
+
 def target_base(run: ReviewingRun, head: str) -> str:
     """`head` と差分の比較に使うマージ先の先頭の merge-base。`head` ごとに 1 回だけ求め、ラウンドの差分（`merged_diff`）と
     `left_out` が使う（PR 5577 の r3-1）。"""
     key = _target_key(run, head)
     if key not in run.merge_bases:
-        run.merge_bases[key] = run.g.merge_base(run.cfg.target_commit or run.cfg.base_commit, head)
+        run.merge_bases[key] = run.g.merge_base(_target_tip(run), head)
     return run.merge_bases[key]
 
 
