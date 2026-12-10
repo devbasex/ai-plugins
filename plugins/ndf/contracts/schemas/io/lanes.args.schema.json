@@ -863,7 +863,7 @@
           "items": {
             "type": "string"
           },
-          "description": "再開のとき、失敗した実行の ID は付けなくても再開の記録 plan_resumed の failed に載る。外部への操作（受け取りを確かめられない配信、GitHub を変えるリリース）が完了していないことを確かめ、流し直してよいと判断した失敗した実行にだけ、ID ごとに --rerun を付けて rerun にも記録する。失敗した実行の ID だけを受ける"
+          "description": "start は、実行履歴から確認できた失敗した実行の ID を、--rerun の指定に関係なく再開の記録 plan_resumed の failed に記録する。実行履歴を読めない場合は、start は成功するが failed は空になり、--rerun を指定した場合はコマンドが拒否される。外部への操作（受け取りを確かめられない配信、GitHub を変えるリリース）が完了していないことを確かめ、流し直してよいと判断した失敗した実行にだけ、ID ごとに --rerun を指定して rerun にも記録する。failed に無い ID は拒否される"
         }
       },
       "required": [
