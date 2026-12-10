@@ -958,7 +958,7 @@ def test_5151_recounted_runs_go_inside_the_lock_with_a_fresh_count_and_no_cap_ch
     monkeypatch.setattr(locks, "admit_lock", _lock(events.append))
     monkeypatch.setattr(machine, "index_plan", lambda where: events.append("index"))
     named_cap.write(identity.load().state_dir, 1)
-    # 打ち直す w-a を除いても w-c が稼働中で上限 1 ちょうど。上限を判定すれば machine-lanes で待つ入力
+    # 予約を再実行する w-a を除いても w-c が稼働中で上限 1 ちょうど。上限を判定すれば machine-lanes で待つ入力
     own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True), ("w-c", True)), standby=_standing("w-b"))
     _all_listed(monkeypatch)
     assert machine.count([own], {}, "w-a").total == 1
