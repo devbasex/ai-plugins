@@ -11,9 +11,9 @@ import pytest
 import strategy_fixture
 
 from ndf import contracts, identity
-from ndf.adapters.git import Completed, Git, GitError
+from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes
-from ndf.core import durable
+from ndf.core import durable, places
 from ndf.contracts import internal
 from ndf.progress import command, definition, invoke, model, requirements_stage, settings_roots, store
 from ndf.progress.gate import finishing
@@ -31,9 +31,9 @@ def _new(capsys, last_result, *extra: str) -> tuple[int, dict]:
 
 
 def _requirements_output(repo: Path, out_file: Path, number: int = 3369) -> Path:
-    """要求仕様書をリポジトリの issues/ に置き、そのパスを持つ要求と受け入れ条件の工程の出力を書く（#4735）。"""
-    path = f"issues/issue-{number}-requirements.md"
-    (repo / "issues").mkdir(exist_ok=True)
+    """要求仕様書をリポジトリの issues/<番号>/ に置き、そのパスを持つ要求と受け入れ条件の工程の出力を書く（#4735）。"""
+    path = f"issues/{number}/requirements.md"
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
     (repo / path).write_text(f"# 要求仕様書\n\n元の Issue: https://github.com/o/r/issues/{number}\n", encoding="utf-8")
     out_file.write_text(json.dumps({"steps": [], "summary": "要求を書いた", "outputs": {"requirements_docs": [path]}}))
     return out_file
@@ -212,7 +212,7 @@ def _declare(repo: Path, raw: str) -> Path:
 
 
 def test_declared_is_empty_without_the_project_file(repo):
-    assert command._declared(repo) == {}
+    assert settings_roots.declared_stages(repo, command.PROJECT_FILE) == {}
 
 
 @pytest.mark.parametrize(
@@ -229,26 +229,26 @@ def test_declared_is_empty_without_the_project_file(repo):
 )
 def test_declared_is_empty_when_the_workflow_stages_are_not_an_object(repo, raw):
     _declare(repo, raw)
-    assert command._declared(repo) == {}
+    assert settings_roots.declared_stages(repo, command.PROJECT_FILE) == {}
 
 
 def test_declared_returns_the_stages_as_written(repo):
     stages = {"リファクタリング": {"enabled": False, "reason": "止めている"}, "振り返り": {"enabled": True}}
     _declare(repo, json.dumps({"workflow": {"stages": stages, "other": 1}, "test": {}}))
-    assert command._declared(repo) == stages
+    assert settings_roots.declared_stages(repo, command.PROJECT_FILE) == stages
 
 
 def test_declared_reads_the_file_at_the_top_of_the_checkout_from_a_subdirectory(repo):
     _declare(repo, json.dumps({"workflow": {"stages": {"実装": {"enabled": False, "reason": "外す"}}}}))
     sub = repo / "a" / "b"
     sub.mkdir(parents=True)
-    assert command._declared(sub) == {"実装": {"enabled": False, "reason": "外す"}}
+    assert settings_roots.declared_stages(sub, command.PROJECT_FILE) == {"実装": {"enabled": False, "reason": "外す"}}
 
 
 def test_declared_raises_a_contract_error_naming_the_file_when_it_is_not_json(repo):
     path = _declare(repo, "{壊れている")
     with pytest.raises(contracts.ContractError) as caught:
-        command._declared(repo)
+        settings_roots.declared_stages(repo, command.PROJECT_FILE)
     assert str(caught.value).startswith(f"{path} を読めない: ")
 
 
@@ -318,11 +318,6 @@ def test_new_drops_the_credentials_of_the_origin_url_from_the_machine_id(repo, c
     assert "secret" not in json.dumps(table, ensure_ascii=False, default=str)
 
 
-@pytest.mark.parametrize("url", ["git@example.invalid:o/r.git", "https://example.invalid/o/r.git", "/srv/o/r"])
-def test_without_userinfo_keeps_urls_without_credentials(url):
-    assert command._without_userinfo(url) == url
-
-
 def test_unreachable_database_stops_as_store_unreachable_without_the_password(repo, capsys, monkeypatch, last_result):
     monkeypatch.setenv("NDF_PROGRESS_DB", "postgresql+psycopg://u:hunter2@127.0.0.1:1/none")
     code, out = _new(capsys, last_result)
@@ -367,6 +362,7 @@ def test_new_stores_the_context_the_enablement_and_the_parent(repo, capsys, last
         "pace": "fast",
         "mvv_ref": None,
         "run": run_mark,
+        "checkout_id": places.read_checkout_id(repo),  # チェックアウトの識別（#5300 の決定 5）
     }
     assert doc["version"] == internal.version() and doc["definition_version"] == "1.0.0"
     assert doc["mode"] == "standard" and [s["name"] for s in doc["stages"]] == [r["stage"] for r in out["items"]]
@@ -583,32 +579,6 @@ def _sprint_branch_repo(repo: Path) -> None:
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "base")
     _git(repo, "checkout", "-q", "-b", "sprint/s1")
-
-
-def test_base_ref_is_the_local_branch_or_the_remote_tracking_one(repo):
-    # #3908 の決定 7: 差分の起点の規則（工程の条件 code_in_diff と同じ）を切り出したもの。
-    # 手元に読めるブランチはその名前、読めなければ作業場所のリモート名を付けた参照
-    _sprint_branch_repo(repo)
-    assert command.base_ref(Git(repo), "develop") == "develop"
-    assert command.base_ref(Git(repo), "release") == "origin/release"
-    (repo / ".ndf" / "worktree.json").write_text(json.dumps({"version": 1, "remote": "upstream"}), encoding="utf-8")
-    assert command.base_ref(Git(repo), "release") == "upstream/release"
-
-
-def test_base_ref_is_resolved_once_while_a_stage_starts(tmp_path):
-    # #3908 の r2-5: 工程の始まりの中では、条件の判定と既定の起動の組み立てが同じ起点を 1 回だけ求める。範囲の外では毎回求める
-    calls: list[list[str]] = []
-
-    def runner(args: list[str], cwd: Path | None) -> Completed:
-        calls.append(args)
-        return Completed(0, "0" * 40 + "\n", "")
-
-    git = Git(tmp_path, runner)
-    with command.base_refs_once():
-        assert command.base_ref(git, "develop") == "develop"
-        assert command.base_ref(Git(tmp_path / ".", runner), "develop") == "develop"
-    assert len(calls) == 1
-    assert command.base_ref(git, "develop") == "develop" and len(calls) == 2
 
 
 def test_settings_root_resolves_each_workdir_once_inside_roots_once(tmp_path, monkeypatch):

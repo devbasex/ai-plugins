@@ -69,6 +69,31 @@ def safe_relative(rel: str) -> bool:
     return bool(rel) and not rel.startswith(("/", "~")) and ".." not in parts and rel not in (".",)
 
 
+OUTSIDE = "outside"
+SYMLINK = "symlink"
+REAL_OUTSIDE = "real_outside"
+MISSING = "file_missing"
+
+
+def check_file_under(base: Path, rel: str) -> tuple[str, Optional[str]]:
+    """`base` 配下の定義ファイル `rel` を検査し、`(実体の絶対パス, 問題)` を返す。問題が無ければ `None`。
+
+    問題は見る順に `OUTSIDE`（字面が外）・`SYMLINK`・`REAL_OUTSIDE`（実体が外）・`MISSING`（ファイルが無い）。
+    実体のパスは `OUTSIDE`・`SYMLINK` のときは空文字列。
+    """
+    if not safe_relative(rel):
+        return "", OUTSIDE
+    full = base / rel
+    if full.is_symlink():
+        return "", SYMLINK
+    real = os.path.realpath(full)
+    if not real.startswith(os.path.realpath(base) + os.sep):
+        return real, REAL_OUTSIDE
+    if not full.is_file():
+        return real, MISSING
+    return real, None
+
+
 def read_steps(decl: Optional[ndf_settings.NdfSettings]) -> dict[str, list[str]]:
     """`deps` セクションの手順。設定・セクションが無ければ空。形が違えば `DepsError`。"""
     if decl is None or SECTION not in decl.raw:

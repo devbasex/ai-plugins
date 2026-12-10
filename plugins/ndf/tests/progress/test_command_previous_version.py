@@ -21,6 +21,7 @@ def test_a_sprint_recorded_by_the_previous_version_reads_the_same_after_the_move
     with monkeypatch.context() as previous:
         previous.setattr(command, "store_root_of", lambda _cwd: old)
         previous.setattr(places, "read_pair", lambda _cwd: None)
+        previous.setattr(places, "checkout_id", lambda _cwd: "0" * 32)  # 前のバージョンはチェックアウトの識別を作らない（#5300）
         _, made = _run(capsys, last_result, "new", "s1", "--mode", "standard", "--issues", "3369")
         tid = made["metrics"]["machine_id"]
         with store.open_store(store.default_url(old), old) as st, store.transaction(st) as conn:

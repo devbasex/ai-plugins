@@ -16,7 +16,7 @@ import sqlalchemy as sa
 
 from ndf.core import durable
 from ndf.progress import command, lane, model, plan, store, store_deadline
-from ndf.progress.plan import run_decide, run_order, touches
+from ndf.progress.plan import run_decide, run_order, touches, touches_peers
 from ndf.progress.plan import touches_decide as decide
 from plan_decls import REPO
 from plan_decls import decl as _decl
@@ -412,7 +412,7 @@ def github(monkeypatch):
         return touches._design_payload(target.key[1], number, fake.designs[target.key[0]], [], "読めない")
 
     monkeypatch.setattr(touches, "_design_from_merge", read_design)
-    monkeypatch.setattr(touches.launch, "wrappers", lambda *a, **k: {})
+    monkeypatch.setattr(touches_peers.launch, "wrappers", lambda *a, **k: {})
     monkeypatch.setattr(touches.machine, "indexed", lambda: [])
     return fake
 
@@ -668,6 +668,65 @@ def test_an_after_added_and_removed_between_comparisons_is_seen():
     a, b = lane.RowRef("p", "a", "r1"), lane.RowRef("p", "b", "r1")
     assert lane.ordered_since(view, rows, a, b, 3) and not lane.ordered_since(view, rows, a, b, 7)
     assert not lane.ordered_since(view, rows, a, lane.RowRef("q", "b", "r1"), 3)
+
+
+@pytest.mark.parametrize("batch", ["x", None])
+def test_a_batched_change_is_replayed_as_one_whatever_its_order(batch):
+    # #5299 の受け入れ条件 2: b が a を待つ設定を外し c を b の後へ置く一括の変更は、JSON の中の順番で結果を変えない
+    def since(*batched):
+        log = (
+            lane.ScopeChange(1, "b", after=("a",)),
+            *(lane.ScopeChange(5 + i, n, after=after, batch=batch) for i, (n, after) in enumerate(batched)),
+        )
+        view = _lane_view("a", "b", "c", scope_log=log)
+        rows = {n: [_row("pending")] for n in ("a", "b", "c")}
+        return lane.ordered_since(view, rows, lane.RowRef("p", "a", "r1"), lane.RowRef("p", "c", "r1"), 3)
+
+    drop, put = ("b", ()), ("c", ("b",))
+    assert since(drop, put) is False
+    # batch の無い変更は今と同じく 1 件ごとに調べ、途中の a → b → c を拾う
+    assert since(put, drop) is (batch is None)
+
+
+def _ordered_a_c(*log, seq=3):
+    view = _lane_view("a", "b", "c", scope_log=(lane.ScopeChange(1, "b", after=("a",)), *log))
+    rows = {n: [_row("pending")] for n in ("a", "b", "c")}
+    return lane.ordered_since(view, rows, lane.RowRef("p", "a", "r1"), lane.RowRef("p", "c", "r1"), seq)
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        lane.ScopeChange(6, "b", row="r1", after=("a",)),  # 行の変更
+        lane.ScopeChange(6, "b", files=("x.py",)),  # after を変えていない
+        lane.ScopeChange(6, "z", after=("a",)),  # 計画に無いレーン
+    ],
+)
+def test_a_change_that_is_not_replayed_does_not_split_a_batch(between):
+    # 再生しない事象は、同じ batch の 2 件の間にあっても一括を切らない
+    assert _ordered_a_c(lane.ScopeChange(5, "c", after=("b",), batch="x"), between, lane.ScopeChange(7, "b", after=(), batch="x")) is False
+
+
+def test_a_batch_split_by_another_batch_is_checked_at_the_split():
+    # 同じ batch でも連続していなければ、間で鎖を調べる（途中の a → b → c を拾う）
+    log = (
+        lane.ScopeChange(5, "c", after=("b",), batch="x"),
+        lane.ScopeChange(6, "a", after=(), batch="y"),
+        lane.ScopeChange(7, "b", after=(), batch="x"),
+    )
+    assert _ordered_a_c(*log) is True
+
+
+def test_a_batch_at_the_end_of_the_log_is_checked():
+    assert _ordered_a_c(lane.ScopeChange(5, "c", after=("b",), batch="x"), lane.ScopeChange(6, "a", after=(), batch="x")) is True
+
+
+def test_the_state_at_the_start_is_not_checked_and_a_batch_across_the_start_replays_only_the_rest():
+    # 事象 5 までで a → b → c の鎖があっても、起点の状態は調べない。残りの 6 だけを当てて鎖が切れる
+    log = (lane.ScopeChange(5, "c", after=("b",), batch="x"), lane.ScopeChange(6, "b", after=(), batch="x"))
+    assert _ordered_a_c(*log, seq=5) is False
+    # 後の変更が無ければ、起点で鎖があっても偽
+    assert _ordered_a_c(lane.ScopeChange(2, "c", after=("b",))) is False
 
 
 def test_a_marked_row_waits_for_its_design_record_its_comparison_and_an_open_notice():

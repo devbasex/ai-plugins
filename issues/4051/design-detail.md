@@ -6,7 +6,7 @@
 
 ## 地図
 
-> **この詳細設計は、[#4092 の詳細設計](../4092/design-detail.md) が一部を置き換えている。食い違う所は #4092 が正である。** 置き換わるのは、この地図、「索引を消す条件」の `unindex_idle`、「耐久ワークフローの終わり」の `_indexed_until_done`・`advance`、単体テストの観点の一部である。#4092 は `store.py` の `open_reader`、`machine.py` の `read_plan_at`、`run_decide.py` の変更を足す。
+> **この詳細設計は、[#4092 の詳細設計](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-4092-design-detail.md) が一部を置き換えている。食い違う所は #4092 が正である。** 置き換わるのは、この地図、「索引を消す条件」の `unindex_idle`、「耐久ワークフローの終わり」の `_indexed_until_done`・`advance`、単体テストの観点の一部である。#4092 は `store.py` の `open_reader`、`machine.py` の `read_plan_at`、`run_decide.py` の変更を足す。
 >
 > 別の worktree から回復した計画の索引が古い所在を指したまま残る不具合（#4097 https://github.com/devbasex/ai-plugins/issues/4097 ）の解き方は、この文書にも #4092 の詳細設計にもまだ無い。#4097 は要求仕様の「今の状態」で #4051 の実装の範囲なので、実装の前に設計を足す。
 
@@ -32,7 +32,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 
 ## 索引を消す条件（`machine.py`）
 
-> **`unindex_idle` は [#4092 の詳細設計](../4092/design-detail.md) の「開いて読む」で置き換わった。** 下の `unindex_idle(where: PlanPlace)`、`read_lanes` で読むこと、計画の ID の比較、異常系の「読んだ計画の ID が索引と違う」の行は、置き換え前の形である。置き換えた後は `unindex_idle(plan_id, url, root, settled)` である。`is_indexed` は変わらない。
+> **`unindex_idle` は [#4092 の詳細設計](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-4092-design-detail.md) の「開いて読む」で置き換わった。** 下の `unindex_idle(where: PlanPlace)`、`read_lanes` で読むこと、計画の ID の比較、異常系の「読んだ計画の ID が索引と違う」の行は、置き換え前の形である。置き換えた後は `unindex_idle(plan_id, url, root, settled)` である。`is_indexed` は変わらない。
 
 満たす決定: 決定 1・決定 3・決定 5、受け入れ条件 1・4・5
 
@@ -70,7 +70,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 
 ## 耐久ワークフローの終わり（`run.py`）
 
-> **`_indexed_until_done` と `advance` の呼び方は [#4092 の詳細設計](../4092/design-detail.md) の「耐久ワークフローの終わり」で置き換わった。** 下の「終わり方を問わず読んで消す」形と、`PlanPlace` を作って渡す記述、`cwd` をそろえる段落は、置き換え前の形である。置き換えた後は、例外で終わったときや `pending` が残るときは索引を残す。`cwd` をそろえる段落は、回復した実行の所在を扱えない（地図の注の #4097）。完了済みの早期 return でロックを待って取る点は変わらない。
+> **`_indexed_until_done` と `advance` の呼び方は [#4092 の詳細設計](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-4092-design-detail.md) の「耐久ワークフローの終わり」で置き換わった。** 下の「終わり方を問わず読んで消す」形と、`PlanPlace` を作って渡す記述、`cwd` をそろえる段落は、置き換え前の形である。置き換えた後は、例外で終わったときや `pending` が残るときは索引を残す。`cwd` をそろえる段落は、回復した実行の所在を扱えない（地図の注の #4097）。完了済みの早期 return でロックを待って取る点は変わらない。
 
 満たす決定: 決定 1・決定 2、受け入れ条件 1・4
 
@@ -108,7 +108,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 
 ## 確定仕様（`docs/specifications/ndf-parallel-machine-plan-limit.md`）
 
-> **索引を消す条件には [#4092 の詳細設計](../4092/design-detail.md) の分も書く。** 下の表の「決定 1」の条件に加えて、例外で終わったときと `pending` が残るときに残すことを書く。読み方は `read_plan_at` による読み取りだけの形である。
+> **索引を消す条件には [#4092 の詳細設計](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-4092-design-detail.md) の分も書く。** 下の表の「決定 1」の条件に加えて、例外で終わったときと `pending` が残るときに残すことを書く。読み方は `read_plan_at` による読み取りだけの形である。
 
 満たす決定: 決定 4、受け入れ条件 2・3
 
@@ -124,7 +124,7 @@ docs/specifications/ndf-parallel-machine-plan-limit.md   稼働中の数の数�
 
 ## 単体テストの観点
 
-> **[#4092 の詳細設計](../4092/design-detail.md) の「単体テストの観点」を合わせて読む。** 実装するときは、下の表を次のように読み替える。`unindex_idle` の事後条件とシグネチャは #4092 の詳細設計で置き換わっており、食い違う所は #4092 が正である。「読んだ計画の ID が索引の `plan_id` と違う」の観点は実装しない（置き換え後の `unindex_idle` は `plan_id` を指定して計画を読むので、ID の比較が無くなる）。`advance` が例外で終わった後は、数えるレーンの有無を読まずに索引を残す（`unindex_idle` は呼ぶが、計画を読まない）。このため「本体が例外で落ち、`unindex_idle` も `OSError` を出すとき」の観点は残し、`unindex_idle` を偽物に差し替えて `OSError` を出させ、本体の例外が優先されることを確かめる。#4092 の詳細設計の表の観点も加えて実装する。
+> **[#4092 の詳細設計](https://github.com/devbasex/ai-plugins/blob/af8a90fe984fe27f64ab9f6c7b35cd2e2dfee9dc/issues/issue-4092-design-detail.md) の「単体テストの観点」を合わせて読む。** 実装するときは、下の表を次のように読み替える。`unindex_idle` の事後条件とシグネチャは #4092 の詳細設計で置き換わっており、食い違う所は #4092 が正である。「読んだ計画の ID が索引の `plan_id` と違う」の観点は実装しない（置き換え後の `unindex_idle` は `plan_id` を指定して計画を読むので、ID の比較が無くなる）。`advance` が例外で終わった後は、数えるレーンの有無を読まずに索引を残す（`unindex_idle` は呼ぶが、計画を読まない）。このため「本体が例外で落ち、`unindex_idle` も `OSError` を出すとき」の観点は残し、`unindex_idle` を偽物に差し替えて `OSError` を出させ、本体の例外が優先されることを確かめる。#4092 の詳細設計の表の観点も加えて実装する。
 
 | 観点 | 置き場 |
 | --- | --- |

@@ -298,7 +298,9 @@ def close_verdict(issue: int, view: Mapping[str, Any], conditions: Mapping[str, 
 
 
 class ClosedEntry(NamedTuple):
-    """`records close-release` が閉じた 1 件。`target` は閉じたときの確認対象のハッシュ値、`closed_at` は close の応答の時刻。"""
+    """`records close-release` が閉じた 1 件。`target` は閉じたときの確認対象のハッシュ値、`closed_at` は close の応答の時刻。
+
+    チケットでは、完了を送る前に `closed_at` を空にして書き、読み直した時刻で埋める（空は、送信が届いたかをまだ確かめていない 1 件）。"""
 
     issue: int
     target: str

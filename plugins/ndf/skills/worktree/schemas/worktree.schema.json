@@ -264,6 +264,45 @@
             }
           }
         },
+        "shared_store": {
+          "type": "object",
+          "description": "共用のストア。DB とキャッシュを全部の worktree で 1 つの compose プロジェクトだけ動かし、worktree ごとのデータの接頭辞（NDF_STORE_PREFIX と prefix_env の環境変数）で分ける。無ければ worktree ごとに今のまま起動する。個人設定（worktree.local.json）からは重ねない",
+          "additionalProperties": true,
+          "required": ["project", "compose_files", "services", "prefix_env", "drop_command"],
+          "properties": {
+            "project": {
+              "type": "string",
+              "description": "共用のストアの compose プロジェクトの名前。<リポジトリ>-wt- で始めない（worktree の環境名と区別する）",
+              "pattern": "^[a-z0-9][a-z0-9_-]*$"
+            },
+            "compose_files": {
+              "type": "array",
+              "description": "共用のストアの定義。メインディレクトリからの相対パスで、外・symlink を指さない",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "services": {
+              "type": "array",
+              "description": "動いていなければテストを止めるサービス。shared_network の上ではこの名前がホスト名になる",
+              "items": {
+                "type": "string"
+              },
+              "minItems": 1
+            },
+            "prefix_env": {
+              "type": "string",
+              "description": "テストのコマンドへデータの接頭辞を渡す環境変数の名前",
+              "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+            },
+            "drop_command": {
+              "type": "string",
+              "description": "1 つの接頭辞の DB とキャッシュのキーを消すコマンド。メインディレクトリで sh -c で打ち、NDF_STORE_PREFIX / NDF_STORE_PROJECT / prefix_env の環境変数が渡る。消す対象が無くても 0 で終わるように書く",
+              "minLength": 1
+            }
+          }
+        },
         "expose": {
           "type": "object",
           "description": "外部公開。既定は無効で、明示的に有効化したときだけ行う",

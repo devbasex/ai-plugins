@@ -66,6 +66,21 @@ worktree・チーム・公開・[code-metrics.schema.json](../../contracts/schem
 
 例: `{"version": 1, "tools": {"python": "ruff-complexipy", "go": null}}`
 
+## `.ndf/design.json`（design-settings）
+
+worktree・チーム・内部（予告なく変えてよい）・[design-settings.schema.json](../../contracts/schemas/ndf-settings/design-settings.schema.json)。読む工程: `ndf records design mock`（設計承認ゲートの前に画面モックを確かめるとき（screen_mock））
+
+設計の工程が使う設定。代表のリポジトリ（設計者が読む）と、画面モックの検査（screen_mock。無ければ検査は無効）を持つ。形が違えば画面モックのコマンドは precondition で止まる
+
+| キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
+| --- | --- | --- | --- | --- | --- |
+| `$schema` | string | — | — | 任意 | エディタが読むスキーマの場所 |
+| `representative_repos` | object | — | — | 任意 | NDF が扱えることを保つリポジトリの種類と、設計の振る舞いを代表のリポジトリで確かめる変更のパス。設計者が読み、NDF のコードは読まない |
+| `screen_mock` | object | — | — | 任意 | 画面モックの検査。あれば検査は有効で、画面のパターンに当たるファイルに触る設計は、画面モックが足りなければ設計承認ゲートの前で止まる。無ければ検査は無効 |
+| `version` | integer | — | `1` | 任意 | 設定の形のバージョン |
+
+例: `{"version": 1, "screen_mock": {"paths": ["src/pages/**/*", "src/**/*.vue"]}}`
+
 ## `.ndf/estimate.json`（estimate）
 
 worktree・チーム・公開・[estimate.schema.json](../../contracts/schemas/ndf-settings/estimate.schema.json)。読む工程: `ndf issues`（棚卸しの見積もりのとき）・`ndf refactor`（リファクタリングの予算を決めるとき）
@@ -209,7 +224,7 @@ worktree・チーム・公開・[pace.schema.json](../../contracts/schemas/ndf-s
 
 ## `.ndf/project.json`（project）
 
-worktree（抑制コメントのキーはメインディレクトリ）・チーム・公開・[project.schema.json](../../contracts/schemas/ndf-settings/project.schema.json)。読む工程: `ndf records preflight`（工程の前の確かめで、知らないキーを数える）・`ndf release-steps`（本番のマージで branch_strategy（マージの主体・方式・迂回）をメインディレクトリから読む）・`ndf refactor`（リファクタリングで test.suites の収集のコマンドを読む）・`ndf progress`（ステートマシンを作るときに workflow.stages の工程の有効・無効を読む）・`ndf records close-check`（課題を閉じてよいかを決めるときに workflow.close の条件の要否を読む）・`ndf cross-review run`（残した指摘を起票するかを決めるときに issues.primary をメインディレクトリから読む（ndf cross-review report も同じ。#3780））
+worktree（抑制コメントのキーはメインディレクトリ）・チーム・公開・[project.schema.json](../../contracts/schemas/ndf-settings/project.schema.json)。読む工程: `ndf records preflight`（工程の前の確かめで、知らないキーを数える）・`ndf release-steps`（本番のマージで branch_strategy（マージの主体・方式・迂回）をメインディレクトリから読む）・`ndf refactor`（リファクタリングで test.suites の収集のコマンドを読む）・`ndf progress`（ステートマシンを作るときに workflow.stages の工程の有効・無効を読む）・`ndf records close-check`（課題を閉じてよいかを決めるときに workflow.close の条件の要否を読む）・`ndf cross-review run`（残した指摘を起票するかを決めるときに issues.primary をメインディレクトリから読む（ndf cross-review report も同じ。#3780））・`ndf lanes`（並列開発計画の検査と順序付けで、workflow.merge_files（重なってもマージで解くファイルの一覧）を計画のリポジトリの主の作業ディレクトリの設定ファイルから読む（#5298））
 
 テスト・CI・リリースの経路・課題の保存先の設定。人と解析（M7）が書く。無ければ既定で動く
 
@@ -226,7 +241,7 @@ worktree（抑制コメントのキーはメインディレクトリ）・チー
 | `test` | Test か Unknown か null | — | — | 任意 | テストの戦略（suites）。テストのコマンドの SSOT |
 | `toolchain` | Toolchain | — | — | 任意 | このリポジトリの CI が何で回すか。検査（ndf check の規則 toolchain）が読む。キーごとに独立して効き、無いキーは突き合わせない。NDF 自身が動く条件は配るコントラクト（contracts/data/toolchain.json）が持つ |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
-| `workflow` | object | — | — | 任意 | 工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close） |
+| `workflow` | object | — | — | 任意 | 工程の有効・無効の設定（stages）と、プランのテンプレートの起動（launch）と、レビューの単位の行数の目安と上限（review_units）と、課題を閉じる条件の要否（close）と、重なってもマージで解くファイルの一覧（merge_files） |
 
 例: `{"version": 1, "test": {"suites": [{"name": "pytest", "runner": "pytest", "command": "uv run pytest -q"}]}}`
 

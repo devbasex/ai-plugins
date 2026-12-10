@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "issues": [5231],
+  "tasks": [
+    {"id": "T1", "title": "GitHub の判定を最終の判定として残すことを縛る退行テスト", "files": ["plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py"], "lines": 50, "criteria": ["5231:14", "5231:15", "5231:16"], "after": []},
+    {"id": "T2", "title": "設定を持たない一時の置き場で merge-tree を打つ", "files": ["plugins/ndf/src/ndf/adapters/git_merge.py", "plugins/ndf/tests/adapters/test_git_merged_tree.py"], "lines": 180, "criteria": ["5231:8"], "after": []},
+    {"id": "T3", "title": "確かめの記録を置き、欄ごとに更新する", "files": ["plugins/ndf/src/ndf/ci_base_record.py", "plugins/ndf/contracts/domains/locations.json", "plugins/ndf/contracts/limits/base-check.record-lock.json", "plugins/ndf/src/ndf/progress/units_wait.py::_branch_key", "plugins/ndf/src/ndf/progress/units_wait.py::resume_request", "plugins/ndf/src/ndf/progress/units_wait.py::_own_record", "plugins/ndf/src/ndf/progress/units_wait.py::Requests.take", "plugins/ndf/src/ndf/domains/worktree/merged.py::_delete_branch", "plugins/ndf/tests/adapters/test_ci_base_record.py"], "lines": 300, "criteria": [], "after": []},
+    {"id": "T4", "title": "ユニットのプランの 1 回の確かめ", "files": ["plugins/ndf/src/ndf/ci_base_check.py::add_base_check", "plugins/ndf/src/ndf/ci_base_check.py::run_check", "plugins/ndf/src/ndf/ci_base_check.py::_worktree_state", "plugins/ndf/src/ndf/ci_base_check.py::_still_as_checked", "plugins/ndf/src/ndf/ci_base_check.py::_checked", "plugins/ndf/src/ndf/ci_base_check.py::_merge_clean", "plugins/ndf/src/ndf/ci_base_check.py::_merge_in_worktree", "plugins/ndf/src/ndf/ci_cli.py::_parser", "plugins/ndf/contracts/causes/base_merged.json", "plugins/ndf/tests/adapters/test_ci_base_check.py"], "lines": 400, "criteria": ["5231:2", "5231:3", "5231:4", "5231:7", "5231:10"], "after": ["T2", "T3"]},
+    {"id": "T5", "title": "独自のマージドライバが関わるときは作業場所でマージする", "files": ["plugins/ndf/src/ndf/ci_base_check.py::_driver_involved", "plugins/ndf/src/ndf/ci_base_check.py::run_check", "plugins/ndf/src/ndf/ci_base_check.py::_merge_in_worktree", "plugins/ndf/tests/adapters/test_ci_base_check.py"], "lines": 300, "criteria": ["5231:2", "5231:3"], "after": ["T4"]},
+    {"id": "T6", "title": "触る範囲の外のファイルを拾い、記録と知らせに出す", "files": ["plugins/ndf/src/ndf/core/plan/queue_decide.py::within", "plugins/ndf/src/ndf/ci_base_check.py::add_base_check", "plugins/ndf/src/ndf/ci_base_check.py::_outside_of", "plugins/ndf/src/ndf/ci_base_check.py::run_check", "plugins/ndf/tests/core/plan/test_queue.py", "plugins/ndf/tests/adapters/test_ci_base_check.py"], "lines": 120, "criteria": ["5231:12"], "after": ["T5"]},
+    {"id": "T7", "title": "ndf ci merge の直後に、開いているユニットの PR を一巡して確かめる", "files": ["plugins/ndf/src/ndf/ci_base_check.py::sweep_after_merge", "plugins/ndf/src/ndf/ci_base_check.py::attach_sweep", "plugins/ndf/src/ndf/ci_base_check.py::_fetch_units", "plugins/ndf/src/ndf/ci_base_check.py::_unit_rows", "plugins/ndf/src/ndf/adapters/github.py::GitHub.open_head_rows", "plugins/ndf/src/ndf/adapters/github.py::GitHub.open_heads", "plugins/ndf/src/ndf/ci_cli.py::_merged", "plugins/ndf/tests/adapters/test_ci_cli_merge_base_check.py"], "lines": 380, "criteria": ["5231:1", "5231:7", "5231:9", "5231:11"], "after": ["T4"]},
+    {"id": "T8", "title": "ユニットのプランに確かめのステップを置き、conflict-check が HEAD を照らす", "files": ["plugins/ndf/contracts/templates/impl.json", "plugins/ndf/contracts/templates/parts/steps.json", "plugins/ndf/contracts/worker/kinds.json", "plugins/ndf/src/ndf/ci_base_check.py::sync_base", "plugins/ndf/src/ndf/ci_base_check.py::run_base_sync", "plugins/ndf/src/ndf/ci_base_check.py::conflict_verdict", "plugins/ndf/src/ndf/ci_base_check.py::run_conflict_check", "plugins/ndf/src/ndf/ci_base_check.py::add_base_check", "plugins/ndf/tests/route/test_templates.py", "plugins/ndf/tests/route/test_conflict_check.py"], "lines": 300, "criteria": ["5231:3", "5231:4", "5231:5", "5231:6", "5231:16"], "after": ["T4", "T5", "T6"]},
+    {"id": "T9", "title": "CI の待ちが、PR の HEAD が追いつくまで衝突を判定しない", "files": ["plugins/ndf/src/ndf/adapters/ci.py::NoChecks", "plugins/ndf/src/ndf/ci_cli.py::HeadReader.behind", "plugins/ndf/src/ndf/ci_cli.py::_watch", "plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py"], "lines": 120, "criteria": ["5231:14", "5231:15"], "after": ["T1"]},
+    {"id": "T10", "title": "外のファイルを変えたユニットの反映まで、重なる未開始のユニットを待たせる", "files": ["plugins/ndf/src/ndf/progress/units_flow.py::Order", "plugins/ndf/src/ndf/progress/units_flow.py::outside_reader", "plugins/ndf/src/ndf/progress/units_flow.py::_Flow.fill", "plugins/ndf/src/ndf/progress/units_invoke.py", "plugins/ndf/src/ndf/progress/units_wait.py::unit_rows", "plugins/ndf/tests/progress/test_units_flow_outside.py"], "lines": 250, "criteria": ["5231:12", "5231:13"], "after": ["T3", "T6"]}
+  ],
+  "units": [
+    {"name": "merge-tree", "tasks": ["T1", "T2"], "after": []},
+    {"name": "記録", "tasks": ["T3"], "after": []},
+    {"name": "確かめの本体", "tasks": ["T4"], "after": [
+      {"unit": "merge-tree", "reason": "確かめが一時の置き場の merge-tree（merge_check）を呼ぶ"},
+      {"unit": "記録", "reason": "確かめが記録（put_check・read_record）を読み書きする"}
+    ]},
+    {"name": "ドライバ", "tasks": ["T5"], "after": [
+      {"unit": "確かめの本体", "reason": "ドライバの判定が run_check の分岐と _merge_in_worktree を変える"}
+    ]},
+    {"name": "一巡", "tasks": ["T7"], "after": [
+      {"unit": "確かめの本体", "reason": "一巡が確かめ（_checked）と同じ ci_base_check.py のモジュールを使う"}
+    ]},
+    {"name": "外のファイル", "tasks": ["T6", "T10"], "after": [
+      {"unit": "ドライバ", "reason": "外の欄の書き込みを、ドライバの分岐を足した run_check に足す"},
+      {"unit": "記録", "reason": "遅らせる処理が記録の外の欄（outside_files）を読む"}
+    ]},
+    {"name": "プランのステップ", "tasks": ["T8"], "after": [
+      {"unit": "確かめの本体", "reason": "ステップ base-check がコマンド ndf ci base-check を打つ"},
+      {"unit": "ドライバ", "reason": "独自のドライバを持つリポジトリで、ドライバの結果を捨てたマージのコミットを既定のプランから作らないよう、判定がそろってから載せる"},
+      {"unit": "外のファイル", "reason": "テンプレートが渡す --touches を、Task 6 が ndf ci base-check に足す"}
+    ]},
+    {"name": "CI の待ち", "tasks": ["T9"], "after": [
+      {"unit": "merge-tree", "reason": "同じテストのファイル test_ci_cli_watch_stall.py を触り、退行テストの後に追いつきのテストを足す"}
+    ]}
+  ]
+}

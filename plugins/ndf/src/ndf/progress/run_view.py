@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.contracts import result
+from ndf.core.actors import TURN_END
 from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION, Recorded, recorded_of
 from ndf.progress import invoke, model, requirements_stage, stages, store
 from ndf.progress.records import failure_summary
@@ -616,9 +617,7 @@ def phase_report(tool: str, metrics: Mapping[str, Any], got: PhaseChoice, machin
         return drift_report(tool, metrics, got.review, got.drift, machine_id)
     assert got.held is not None
     waiting = "・".join(f"{p}: {', '.join(w)}" for p, w in got.held["waiting"].items())
-    summary = (
-        f"工程 {'・'.join(got.held['stage'])} の手前でフェーズの待ちに入った（{waiting}）。応答を終える（耐久ワークフローが起動し直す）"
-    )
+    summary = f"工程 {'・'.join(got.held['stage'])} の手前でフェーズの待ちに入った（{waiting}）。{TURN_END}"
     return result.result(tool, result.OK, summary, metrics={**metrics, "held": dict(got.held)})
 
 

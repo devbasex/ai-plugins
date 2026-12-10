@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from ndf.progress import command, gate, lane, model, plan, run, run_view, store
-from ndf.progress.lane import rules
+from ndf.progress.lane import waits
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
@@ -43,7 +43,7 @@ def env(repo):
         launch=lambda st_, tid, cwd: None,
         invoker=lambda r, cwd, work_dir, answer: lanes.ok_result(r, values),
         prepare=lambda r, work_dir, cwd: None,  # 作業が偽物なのでプランの差し込みも組まない
-        records=lambda cwd: lanes._NoRecords(),
+        records=lambda cwd: lambda _kind: lanes._NoRecords(),
         sleep=lambda _s: None,
     )
 
@@ -214,7 +214,7 @@ def test_two_rows_of_one_repository_at_the_release_gate_wait_for_nothing_and_one
 @pytest.fixture
 def release_occupied(monkeypatch):
     """リリースを、ほかのレーンの行が占める間は待つ判定に差し替える（待ちの経路を通すための偽の規則）。"""
-    monkeypatch.setitem(rules.EXCLUSION_WAITS, "organizer_batch", lambda v, ls, name, row, ph, paths: lane.occupants(v, ls, name, ph))
+    monkeypatch.setitem(waits.EXCLUSION_WAITS, "organizer_batch", lambda v, ls, name, row, ph, paths: lane.occupants(v, ls, name, ph))
 
 
 def test_a_row_that_waits_at_a_phase_returns_the_hold_from_next_work_and_wait_and_writes_it_once(st, repo, env, capsys, release_occupied):

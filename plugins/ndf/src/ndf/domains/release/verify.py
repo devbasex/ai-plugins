@@ -97,7 +97,7 @@ def _landed(repo_git: git_mod.Git, paths: list[str], remote_ref: str) -> list[st
     """変更のあるパスのうち、作業場所の中身が origin のベースブランチと同じもの（ハッシュで 1 回に比べる）。"""
     if not paths:
         return []
-    local = repo_git.run("hash-object", "--", *paths).split()
+    local = repo_git.hash_files(*paths)
     remote = repo_git.run("rev-parse", *[f"{remote_ref}:{p}" for p in paths]).split()
     return [p for p, a, b in zip(paths, local, remote) if a == b]
 

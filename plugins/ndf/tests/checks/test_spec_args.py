@@ -79,6 +79,10 @@ def test_append_with_many_values_is_an_array_of_arrays():
     assert (staged.type, staged.items, staged.repeated) == ("array", "string", True)
     assert (flat.type, flat.items, flat.repeated) == ("array", "string", False)
     assert parser.parse_args(["--then", "a", "b", "--then", "c"]).then == [["a", "b"], ["c"]]
+    # action="extend" は繰り返しても値を 1 つの配列へつなぐ（#5055）
+    joined = spec_args.arg_of(parser.add_argument("--args", action="extend", nargs="*", default=[]))
+    assert (joined.type, joined.items, joined.repeated) == ("array", "string", False)
+    assert parser.parse_args(["--args=-x", "--args", "a", "b"]).args == ["-x", "a", "b"]
 
 
 def test_from_manual_builds_the_tree_from_rows():

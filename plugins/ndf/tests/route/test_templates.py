@@ -9,13 +9,14 @@ import subprocess
 
 import pytest
 
+from ndf.adapters.git import Git
 from ndf.contracts.exit_codes import OK
 from ndf.core import route
 from ndf.core.route import launch_scripts
 from ndf.core.plan import assemble_decide, model
-from ndf.progress import definition, units_invoke
+from ndf.progress import command, definition, units_invoke
 
-from ._flow import fake_bin, plan_of, run_step, step_of, stopped, values, walk
+from ._flow import fake_bin, git, plan_of, run_step, step_of, stopped, values, walk
 
 
 def test_all_templates_render_into_valid_plans():
@@ -229,26 +230,27 @@ def test_impl_acceptance_defaults_to_the_issue():
     assert step["run"] == ["ndf", "loop", "acceptance", "check", "--issue", "12", "--run", given["run"], "--mode", given["mode"]]
 
 
-def test_refactor_launch_wraps_the_refactor_run_with_the_branch_and_the_base():
-    # #3908 の決定 7: 設定が無いときの {{refactor}}。PR の番号と触るファイルは打つ時点に読むので、包みの位置引数に
-    # ブランチ（$0）と起点（$1）を渡し、$2 以降を ndf refactor run の argv にする
-    got = launch_scripts.refactor_launch("sprint/s1", "origin/develop", ["--required", "test", "lint"])
-    assert got[:5] == ["bash", "-c", launch_scripts.REFACTOR_WITH_PR, "sprint/s1", "origin/develop"]
-    assert got[5:] == ["ndf", "refactor", "run", "--branch", "sprint/s1", "--base", "origin/develop", "--required", "test", "lint"]
+def test_refactor_launch_wraps_the_refactor_run_with_the_diff_start_and_the_pr_base():
+    # #3908 の決定 7・#4716: 設定が無いときの {{refactor}}。触るファイルは打つ時点に読むので、包みの位置引数に起点（$0）
+    # だけを渡し、$1 以降を ndf refactor run の argv にする。PR は ndf refactor run が --pr-base で選ぶ（台本の中で引かない）
+    got = launch_scripts.refactor_launch(
+        "sprint/s1", "refs/remotes/origin/develop", "origin/develop", "develop", ["--required", "test", "lint"]
+    )
+    assert got[:4] == ["bash", "-c", launch_scripts.REFACTOR_WITH_SCOPE, "refs/remotes/origin/develop"]
+    assert got[4:] == [
+        "ndf", "refactor", "run", "--branch", "sprint/s1", "--base", "origin/develop", "--pr-base", "develop", "--required", "test", "lint",
+    ]  # fmt: skip
+    assert "--pr" not in got
+    assert "gh " not in launch_scripts.REFACTOR_WITH_SCOPE and "shift" not in launch_scripts.REFACTOR_WITH_SCOPE
 
 
-def _run_refactor_wrap(tmp_path, gh_body: str) -> list[str]:
-    """偽の gh と偽のエントリポイントで `{{refactor}}` の包みを打ち、エントリポイントが受けた引数を返す。"""
-
-    def script(name: str, body: str):
-        path = tmp_path / "bin" / name
-        path.parent.mkdir(exist_ok=True)
-        path.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
-        path.chmod(0o755)
-        return path
-
-    script("gh", gh_body)
-    entry = script("entry", 'printf "%s\\n" "$@" > "$ARGS_FILE"')
+def _run_refactor_wrap(tmp_path, *, changed: bool) -> list[str]:
+    """偽のエントリポイントで `{{refactor}}` の包みを打ち、エントリポイントが受けた引数を返す。`changed` が偽なら差分を空にする。"""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    entry = bindir / "entry"
+    entry.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGS_FILE"\n', encoding="utf-8")
+    entry.chmod(0o755)
     repo = tmp_path / "repo"
     repo.mkdir()
 
@@ -257,28 +259,34 @@ def _run_refactor_wrap(tmp_path, gh_body: str) -> list[str]:
 
     git("init", "-q")
     git("commit", "-q", "--allow-empty", "-m", "base")
-    git("branch", "start")
-    (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
-    git("add", "a.py")
-    git("commit", "-q", "-m", "add")
-    argv = launch_scripts.refactor_launch("sprint/s1", "start", ["--required", "test"])
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    if changed:
+        (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+        git("add", "a.py")
+        git("commit", "-q", "-m", "add")
+        # 同じ名前のタグは別のコミット（HEAD）を指す。短い名前を git diff に渡すとタグが選ばれて差分が空になる（#4634）
+        git("tag", "origin/main")
+    start = command.base_ref(Git(repo), "main")
+    argv = launch_scripts.refactor_launch("sprint/s1", start.ref, start.arg, "main", ["--required", "test"])
     argv[argv.index("ndf")] = str(entry)
     args = tmp_path / "args"
-    env = {**os.environ, "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}", "ARGS_FILE": str(args)}
+    env = {**os.environ, "ARGS_FILE": str(args)}
     subprocess.run(argv, cwd=repo, env=env, check=True, capture_output=True)
     return args.read_text(encoding="utf-8").splitlines()
 
 
-def test_refactor_wrap_passes_only_the_number_when_gh_writes_to_stderr(tmp_path):
-    # gh は AI_AGENT・CLAUDECODE があると成功しても標準エラーに hint を出す。番号に混ぜない
-    got = _run_refactor_wrap(tmp_path, "echo 'hint: use gh event listen' >&2\necho 42")
-    assert got[got.index("--pr") + 1 :] == ["42", "--scope", "./a.py"]
+def test_refactor_wrap_runs_the_refactor_with_the_files_of_the_diff(tmp_path):
+    got = _run_refactor_wrap(tmp_path, changed=True)
+    assert got[:3] == ["refactor", "run", "--branch"]
+    assert got[got.index("--base") + 1] == "origin/main"
+    assert got[got.index("--pr-base") + 1 :] == ["main", "--required", "test", "--scope", "./a.py"]
 
 
-def test_refactor_wrap_keeps_the_gh_message_in_the_stopped_result_without_a_pr(tmp_path):
-    got = _run_refactor_wrap(tmp_path, "echo 'no pull requests found' >&2\nexit 1")
+def test_refactor_wrap_stops_without_the_refactor_when_the_diff_is_empty(tmp_path):
+    # ndf の実行ファイル（$1）を起点（$0）と取り違えずに、停止の結果を出す
+    got = _run_refactor_wrap(tmp_path, changed=False)
     assert got[:6] == ["contracts", "emit", "--tool", "refactor", "--status", "stopped"]
-    assert got[-1] == "gh: no pull requests found"
+    assert got[-1] == "差分が空"
 
 
 def test_impl_acceptance_of_several_issues_repeats_the_issue_flag():
@@ -452,8 +460,15 @@ def test_impl_conflict_check_and_ci_stop_without_a_pr_number(tmp_path, step_id, 
     assert not seen.exists()
 
 
+@pytest.mark.parametrize("name", ["cross-review", "check", "design", "document-review"])
+def test_the_default_review_passes_the_branch_and_the_pr_base_without_a_script(name):
+    # #4716: ブランチの PR を台本の gh で引かず、ndf cross-review run が --pr-base で開いた PR を選ぶ
+    got = launch_scripts.review_launch(name, "sprint/s1", "origin/develop", "develop")
+    assert got == [*launch_scripts.review_command(name, "origin/develop"), "--branch", "sprint/s1", "--pr-base", "develop"]
+
+
 def test_impl_default_review_reads_the_saved_pr_number(tmp_path):
-    got = launch_scripts.review_launch("impl", "u1", "origin/develop")
+    got = launch_scripts.review_launch("impl", "u1", "origin/develop", "develop")
     assert "u1" not in got and "{state_dir}/pr-number" in got
     state = _state(tmp_path, "12")
     argv = assemble_decide.fill([*got[:4], "echo", "run"], {"state_dir": str(state)})
@@ -654,3 +669,58 @@ def test_review_command_picks_the_purpose_of_the_template(name, purpose):
     assert argv[argv.index("--purpose") + 1] == purpose
     # 状態の保存先はレビューがリポジトリと PR の番号から決める（#4850 の決定 1・11）
     assert "--state-dir" not in argv
+
+
+# --- Redmine のチケットを指す参照（#5418 の受け入れ条件 21） ---
+
+
+def _pr_repo(tmp_path, subject: str):
+    """`origin/main` の上に件名 `subject` のコミットを 1 つ持つリポジトリ。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "u1")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    git(repo, "commit", "-q", "--allow-empty", "-m", subject)
+    return repo
+
+
+def _pr_step(ref_prefix: str):
+    return step_of(plan_of("pull_request", branch="u1", base="main", remote="origin", refs=["123"], ref_prefix=ref_prefix), "pr")
+
+
+def test_pr_of_redmine_writes_the_ticket_ref(tmp_path):
+    repo = _pr_repo(tmp_path, "直す （redmine#123）")
+    got = run_step(_pr_step("redmine"), repo, _recording_gh(tmp_path, f"echo {_PR_URL}"))
+    assert got["status"] == "ok"
+    args = (tmp_path / "gh-args").read_text(encoding="utf-8")
+    assert "Refs redmine#123" in args and "Refs #123" not in args
+
+
+def test_pr_of_github_keeps_the_bare_ref(tmp_path):
+    repo = _pr_repo(tmp_path, "直す （#123）")
+    assert run_step(_pr_step(""), repo, _recording_gh(tmp_path, f"echo {_PR_URL}"))["status"] == "ok"
+    assert "Refs #123" in (tmp_path / "gh-args").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("subject", ["直す （#123）", "直す #123 の件", "Fixes #123"])
+def test_pr_of_redmine_does_not_create_a_pr_from_a_bare_ref(tmp_path, subject):
+    repo = _pr_repo(tmp_path, subject)
+    got = run_step(_pr_step("redmine"), repo, _recording_gh(tmp_path, f"echo {_PR_URL}"))
+    assert (got["status"], got["kind"]) == ("stopped", "invalid")
+    assert not (tmp_path / "gh-args").exists()
+
+
+def test_pr_of_redmine_does_not_stop_on_another_number(tmp_path):
+    repo = _pr_repo(tmp_path, "直す （redmine#123） #1234 も見た")
+    assert run_step(_pr_step("redmine"), repo, _recording_gh(tmp_path, f"echo {_PR_URL}"))["status"] == "ok"
+
+
+def test_pr_probe_of_redmine_reads_the_ticket_ref(tmp_path):
+    step = _pr_step("redmine")
+    listed = [{"number": 12, "body": "b\nRefs redmine#123\n", "isCrossRepository": False}]
+    done = _probe_of(step, tmp_path, _listing_gh(tmp_path, listed), _state(tmp_path))
+    assert done.returncode == 0 and json.loads(done.stdout)["outputs"] == {"pr": 12}
+    bare = [{"number": 12, "body": "b\nRefs #123\n", "isCrossRepository": False}]
+    done = _probe_of(step, tmp_path / "b", _listing_gh(tmp_path / "b", bare), _state(tmp_path))
+    assert json.loads(done.stdout)["gaps"][0]["name"] == "Refs redmine#123"

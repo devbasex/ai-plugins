@@ -65,6 +65,8 @@ class LocalGateConfig:
     total_seconds: float
     # suite 1 つの上限（`test.local_total_minutes` があれば None で、累計の残りだけを掛ける）
     suite_seconds: Optional[float]
+    # 直しが必要になった時点で呼ぶ
+    ready: final_gate.FixerCheck = lambda: None
 
 
 @dataclass(frozen=True)
@@ -577,6 +579,8 @@ def run_local_gate(
             tip = again
             continue
         own = _compare(gate, tip, head, found, failed, round_no)
+        # `fixing` を残す前に確かめる（起動していない直しの範囲の検査を、再開で走らせない）
+        final_gate.require_fixer(cfg.ready, _record("precondition", round_no, head))
         labels = [f.label for f in own]
         # 担当の起動から範囲の検査の終わりまでに中断しても、再開で検査できるよう直す前の SHA を残す
         state["fixing"] = {"before": head, "tip": tip, "labels": labels}

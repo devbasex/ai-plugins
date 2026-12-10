@@ -5,11 +5,13 @@
 
 ```text
 対象の Issue: #7 #9
-確認の表: #7 issues/issue-7-requirements.md
-確認の表: #9 issues/issue-9-requirements.md
+確認の表: #7 issues/7/requirements.md
+確認の表: #9 issues/9/requirements.md
 実行: 5d1c9e0a44b7
 モード: standard
 ```
+
+Redmine のチケットを管理するリポジトリでは、番号を `redmine#<番号>` で書いて読む（引数 `prefix`。#5418 の受け入れ条件 21）。
 """
 
 from __future__ import annotations
@@ -24,8 +26,14 @@ HEADING = "## 通した工程"
 TRAILER_WORDS = ("対象の Issue", "確認の表", "実行", "モード")
 ISSUES, TABLE, RUN, MODE = TRAILER_WORDS
 _LINE = re.compile(rf"^({'|'.join(map(re.escape, TRAILER_WORDS))}): ?(.*)$")
-_NUMBER = re.compile(r"^#([1-9][0-9]*)$")
-_TABLE = re.compile(r"^#([1-9][0-9]*) (\S+)$")
+
+
+def _number(prefix: str) -> re.Pattern[str]:
+    return re.compile(rf"^{re.escape(prefix)}#([1-9][0-9]*)$")
+
+
+def _table(prefix: str) -> re.Pattern[str]:
+    return re.compile(rf"^{re.escape(prefix)}#([1-9][0-9]*) (\S+)$")
 
 
 class Trailer(NamedTuple):
@@ -37,10 +45,12 @@ class Trailer(NamedTuple):
     mode: str
 
 
-def run_lines(issues: Sequence[int], tables: Sequence[tuple[int, str]], run: str, mode: str) -> str:
-    """「通した工程」の工程の行の前に置く、対象の Issue・確認の表・実行・モードの行（改行でつなぐ。末尾に改行を付けない）。"""
-    lines = [f"{ISSUES}: {' '.join(f'#{n}' for n in issues)}"]
-    lines += [f"{TABLE}: #{issue} {path}" for issue, path in tables]
+def run_lines(issues: Sequence[int], tables: Sequence[tuple[int, str]], run: str, mode: str, prefix: str = "") -> str:
+    """「通した工程」の工程の行の前に置く、対象の Issue・確認の表・実行・モードの行（改行でつなぐ。末尾に改行を付けない）。
+
+    番号は `{prefix}#<番号>` で書く（`redmine` なら `redmine#7`）。"""
+    lines = [f"{ISSUES}: {' '.join(f'{prefix}#{n}' for n in issues)}"]
+    lines += [f"{TABLE}: {prefix}#{issue} {path}" for issue, path in tables]
     lines += [f"{RUN}: {run}", f"{MODE}: {mode}"]
     return "\n".join(lines)
 
@@ -55,8 +65,10 @@ def _section_lines(body: str) -> list[str]:
     return rest[:end]
 
 
-def parse_trailer(body: str) -> Optional[Trailer]:
-    """PR の本文の「通した工程」から実行の行を読む。対象の Issue・実行・モードの行が無いか、値の形が違えば None。"""
+def parse_trailer(body: str, prefix: str = "") -> Optional[Trailer]:
+    """PR の本文の「通した工程」から実行の行を読む。対象の Issue・実行・モードの行が無いか、値の形が違えば None。
+
+    番号は `run_lines` に渡したのと同じ `prefix` の形（`{prefix}#<番号>`）だけを読む。"""
     found: dict[str, list[str]] = {word: [] for word in TRAILER_WORDS}
     for line in _section_lines(body):
         m = _LINE.match(line)
@@ -64,8 +76,9 @@ def parse_trailer(body: str) -> Optional[Trailer]:
             found[m.group(1)].append(m.group(2).strip())
     if any(len(found[word]) != 1 for word in (ISSUES, RUN, MODE)):
         return None
-    numbers = [_NUMBER.match(x) for x in found[ISSUES][0].split()]
-    tables = [_TABLE.match(x) for x in found[TABLE]]
+    number, table = _number(prefix), _table(prefix)
+    numbers = [number.match(x) for x in found[ISSUES][0].split()]
+    tables = [table.match(x) for x in found[TABLE]]
     if not numbers or not all(numbers) or not all(tables) or not found[RUN][0]:
         return None
     return Trailer(

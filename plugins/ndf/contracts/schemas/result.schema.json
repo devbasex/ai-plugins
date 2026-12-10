@@ -88,10 +88,12 @@
         "mvv_gate": {"type": "object", "required": ["gate", "skip", "why"], "description": "承認ゲートの直前の MVV 判定の結果（形は workflow/context.schema.json の mvv_gate）"},
         "plan_omitted": {"type": "array", "uniqueItems": true, "items": {"type": "integer", "minimum": 1}, "description": "工程「計画」が実装計画を省いた課題の番号（無ければ空の配列。形は workflow/context.schema.json の plan_omitted）"},
         "gathered": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "すべての単位の PR をスプリントブランチへマージした時点のスプリントブランチのコミット（形は workflow/context.schema.json の gathered）"},
+        "retro_url": {"$ref": "../workflow/context.schema.json#/$defs/retro_url", "description": "振り返りの全文を投稿した PR のコメントの URL（形は workflow/context.schema.json の retro_url）"},
         "requirements_docs": {"type": "array", "items": {"$ref": "../workflow/context.schema.json#/$defs/requirements_path"}, "description": "要求と受け入れ条件の工程が書いた要求仕様書のパス。工程の出力を照らすコマンドがファイルを読み、パスと内容の SHA-256 の組（workflow/context.schema.json の requirements_docs）にしてから文脈へ書く"},
         "reviewed": {"type": ["object", "null"], "additionalProperties": false, "required": ["repo", "pr", "head", "base"], "properties": {"repo": {"type": "string", "minLength": 1}, "pr": {"type": "integer", "minimum": 1}, "head": {"type": "string", "pattern": "^[0-9a-f]{40}$"}, "base": {"type": "string", "minLength": 1}}, "description": "cross-review run --follow-base: 相手役の全員が読んだ HEAD と、その比較元と PR。1 つでも決まらなければ null（#3702）"},
         "signed_off": {"type": ["object", "null"], "additionalProperties": false, "required": ["commit", "tests"], "properties": {"commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"}, "tests": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["suite", "command", "passed"], "properties": {"suite": {"type": "string"}, "command": {"type": "string"}, "passed": {"type": "boolean"}}}}}, "description": "cross-review run: 責了で終えたとき、責了としたコミット（レビュー済みとして扱う）と、そのコミットで実行した関連するテストのコマンドと成否。run は責了でない結果に null を置き、前の回の値を残さない（#4850）"},
         "tests": {"type": ["object", "null"], "additionalProperties": false, "required": ["status", "head", "runs", "unrunnable"], "properties": {"status": {"type": "string", "enum": ["passed", "failed", "none", "unrunnable", "not_run"]}, "head": {"type": "string", "pattern": "^[0-9a-f]{40}$"}, "runs": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["suite", "command", "passed"], "properties": {"suite": {"type": "string"}, "command": {"type": "string"}, "passed": {"type": "boolean"}}}}, "unrunnable": {"type": "array", "items": {"type": "string"}}}, "description": "cross-review run: 最後のラウンドの関連するテストの記録（状態・テストしたコミット・コマンドと成否・手元で実行しなかったファイル。run は記録の無い結果に null を置く。#4850）"},
+        "screen_mock": {"$ref": "../workflow/context.schema.json#/$defs/screen_mock", "description": "ndf records design mock の結果: 設計 PR の本文へ載せた画面モック（承認資料の「画面モック」の欄の材料）"},
         "design_units": {"type": "object", "additionalProperties": false, "required": ["head", "branch", "issues", "handling", "omitted", "limits", "criteria", "units"], "properties": {"head": {"type": "string", "pattern": "^[0-9a-f]{40}$"}, "branch": {"type": "string", "minLength": 1}, "issues": {"type": "array", "items": {"type": "integer", "minimum": 1}}, "handling": {"type": "object"}, "omitted": {"type": "array", "items": {"type": "integer", "minimum": 1}}, "limits": {"type": "object"}, "criteria": {"type": "object"}, "units": {"type": "array", "items": {"type": "object"}}}, "description": "plan units check --design-gate: レビューした HEAD で確かめた単位。承認の記録の材料（#3702）"},
         "gaps": {
           "description": "ステップが残した欠け（レビューの incomplete）。後のステップが ok でも、プランの結果は incomplete のまま、この欠けを持つ。後のステップの空の配列が前の欠けを消す",
@@ -159,8 +161,17 @@
         "dequeue_cause": {"type": "string", "enum": ["transient", "permission", "other"], "description": "release-steps answer（却下）: dequeue が failed のときの失敗の種類（transient は通信の失敗・5xx・上限・一時的な GraphQL の誤り、permission は 401・403・権限の不足。#4795）"},
         "queue_check": {"type": "string", "enum": ["self", "checked"], "description": "ndf ci merge: merge queue の項目を承認と設定に照らした経路（self は NDF だけで照らす経路、checked はキューの検査が照らす経路。#5099）"},
         "entry_unbound": {"type": "boolean", "description": "ndf ci merge: マージされた項目に承認の結び付けの記録が無い（結び付けのコメントを書けず外す前にマージが先に成立した、または投入の要求が届かず別の経路でマージされた。初回と打ち直しで同じ値。このとき config_drift と approval_revoked は unknown。#5099）"},
-        "config_drift": {"type": "string", "enum": ["drift", "unknown"], "description": "ndf ci merge（NDF だけで照らす経路）: マージ後の突き合わせの結果。drift はマージ直前のマージ先の設定のバージョンが承認時と違った、unknown は直前の設定を特定できず突き合わせできなかった。同じときは載せない（#5099）"},
-        "approval_revoked": {"enum": [true, "unknown"], "description": "ndf ci merge（NDF だけで照らす経路）: マージ後の突き合わせの結果。true はマージより前に承認が取り消されていた、unknown は取り消しがマージより前かを確かめられなかった。取り消しが無い・マージより後のときは載せない（#5099）"},
+        "config_drift": {"type": "string", "enum": ["drift", "unknown", "pending"], "description": "ndf ci merge（NDF だけで照らす merge queue の経路と、承認に結び付いた通常のマージ）: マージ後の突き合わせの結果。drift はマージ直前のマージ先の設定のバージョンが承認時と違った、unknown は直前の設定を特定できず突き合わせできなかった。同じときは載せない（#5099）。pending は通常のマージだけで、PR に保存された記録を確かめられず未確定（#4990）"},
+        "approval_revoked": {"enum": [true, "unknown", "pending"], "description": "ndf ci merge（NDF だけで照らす merge queue の経路と、承認に結び付いた通常のマージ）: マージ後の突き合わせの結果。true はマージより前に承認が取り消されていた、unknown は取り消しがマージより前かを確かめられなかった。取り消しが無い・マージより後のときは載せない（#5099）。pending は通常のマージだけで、未確定（#4990）"},
+        "base_drift": {"type": "string", "enum": ["drift", "unknown", "pending"], "description": "ndf ci merge（承認に結び付いた通常のマージ）: drift はマージされた先が承認したマージ先と違う、unknown は確かめられない、pending は未確定。同じときは載せない（#4990）"},
+        "stale_base": {"enum": [true, "unknown", "pending"], "description": "ndf ci merge（承認に結び付いた strict の通常のマージ）: true はマージ直前のマージ先の最新を head が含んでいなかった、unknown は確かめられない、pending は未確定。含んでいたときは載せない（#4990）"},
+        "provisional": {"type": "object", "additionalProperties": false, "properties": {"base_drift": {"type": "string", "enum": ["drift", "unknown"]}, "config_drift": {"type": "string", "enum": ["drift", "unknown"]}, "approval_revoked": {"enum": [true, "unknown"]}, "stale_base": {"enum": [true, "unknown"]}}, "description": "ndf ci merge（通常のマージ）: 監査のキーが pending のときの、この実行の未確定の判定。確定した値として扱わない（#4990）"},
+        "later_confirmed": {"type": "object", "additionalProperties": false, "properties": {"base_drift": {"type": "string", "enum": ["drift", "unknown"]}, "config_drift": {"type": "string", "enum": ["drift", "unknown"]}, "approval_revoked": {"enum": [true, "unknown"]}, "stale_base": {"enum": [true, "unknown"]}}, "description": "ndf ci merge（通常のマージ）: 返した最初の記録の値が unknown か違い無しで、後から保存された記録が違いを確かめた項目（#4990）"},
+        "pending_cause": {"type": "string", "enum": ["write_failed", "save_unconfirmed", "unverified"], "description": "ndf ci merge（通常のマージ）: 監査のキーが pending になった原因。特定できなければ載せない（#4990）"},
+        "record_edited": {"const": true, "description": "ndf ci merge（通常のマージ）: 実行アカウントが書いた突き合わせの記録に、編集されたものがある（#4990）"},
+        "later_unconfirmed": {"const": true, "description": "ndf ci merge（通常のマージ）: 返した値より後の突き合わせの記録の一部を、編集されていないと確かめられなかった（#4990）"},
+        "check_unsaved": {"const": true, "description": "ndf ci merge（通常のマージ）: この実行の突き合わせの記録の追記を GitHub が拒んだ（#4990）"},
+        "check_save_unconfirmed": {"const": true, "description": "ndf ci merge（通常のマージ）: この実行の突き合わせの記録の追記が保存されたかを確かめられない（#4990）"},
         "stale": {"type": "string", "enum": ["user", "mvv"], "description": "release-steps merge・approval-check・approval-state: 承認と数えなかった古い判定の種類（user は利用者の回答が指す提示、mvv は MVV 判定の SSOT が固定した値が今と違う。#4795）"},
         "done_comment": {"type": "integer", "minimum": 1, "description": "release-steps merge --approval: 書いた後処理の完了の記録のコメントの ID（#4795）"},
         "dispatch": {"type": "string", "enum": ["dispatched", "running", "done", "queued", "cancelled"], "description": "release-steps dispatch-merge: 起動したか・同じ承認の実行が動いているか・後処理まで済んだか・PR がキューにあるか・実行が取り消されたか（#4795）"},
@@ -241,6 +252,22 @@
             }
           },
           "description": "release-steps records: テストを始めてよい届け先と課題の組（行が無い組と保留の組。--bodies か --issues のときだけ。届け先を持たない記録では environment が null。#4580）"
+        },
+        "overwritten": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["issue", "journal_id", "user_id", "created_on"],
+            "properties": {
+              "issue": {"type": "integer", "minimum": 1},
+              "journal_id": {"type": "integer"},
+              "user_id": {"type": ["integer", "null"]},
+              "created_on": {"type": ["string", "null"]}
+            }
+          },
+          "description": "Redmine のチケットの本文を書く間に、ほかの人が変えた本文を上書きした履歴（番号・利用者・時刻）。NDF は戻さないので、必要なら Redmine の履歴から戻す（#5418）"
         }
       }
     },

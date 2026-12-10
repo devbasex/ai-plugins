@@ -23,6 +23,7 @@ from typing import Callable, Iterable, Optional, Protocol
 
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import Pull
+from ndf.core import tracker
 from ndf.core.branch_strategy import Strategy
 from ndf.domains.worktree import cleanup_decide, merged_decide, ndf_settings, removal, repo
 from ndf.domains.worktree.cleanup_decide import KEEP_SPRINT, REMOVE, Facts, PullState
@@ -113,13 +114,14 @@ def _remove(g: Git, item: repo.Worktree, merge: str = "") -> Outcome:
     return Outcome(item.path, item.branch, REMOVE, removed=True, branch_deleted=True, note=evacuated)
 
 
-def _sprint_keep(g: Git, item: repo.Worktree, strategy: Callable[[], Strategy], remote: str) -> Optional[str]:
+def _sprint_keep(g: Git, main_dir: Path, item: repo.Worktree, strategy: Callable[[], Strategy], remote: str) -> Optional[str]:
     """`merged` が残したスプリントブランチを、本番ブランチに含まれる前に消さない（残す理由。消してよければ `None`）。"""
     branch = str(item.branch)
-    if not branch.startswith(merged_decide.SPRINT_PREFIX):  # スプリントでなければ設定も本番ブランチも読まない
+    if not tracker.is_work_branch(branch, main_dir):  # 作業の全体のブランチでなければ設定も本番ブランチも読まない
         return None
     got = strategy()
-    return merged_decide.sprint_keep(branch, got, repo.contained_in_production(g, branch, got.production, remote), remote)
+    contained = repo.contained_in_production(g, branch, got.production, remote)
+    return merged_decide.sprint_keep(branch, got, contained, remote, main_dir)
 
 
 def cleanup(main_dir: Path, cwd: Path, hub: PullReader, dry_run: bool = False, git: Optional[Git] = None) -> list[Outcome]:
@@ -131,7 +133,7 @@ def cleanup(main_dir: Path, cwd: Path, hub: PullReader, dry_run: bool = False, g
     out: list[Outcome] = []
     for item, facts in survey(main_dir, cwd, hub, g):
         verdict = cleanup_decide.decide(facts)
-        keep = _sprint_keep(g, item, strategy, remote) if verdict == REMOVE else None
+        keep = _sprint_keep(g, main_dir, item, strategy, remote) if verdict == REMOVE else None
         if keep is not None:
             out.append(Outcome(item.path, item.branch, KEEP_SPRINT, note=keep))
         elif verdict == REMOVE and not dry_run:

@@ -229,6 +229,13 @@ def exists(config_dir: str, environ: Mapping[str, str], seconds: float, mark: Op
     return _without_value(got)
 
 
+def keychain_info(path: Path, seconds: float) -> Result:
+    """`security show-keychain-info <path>` を打ち、終了コードを種類にした結果（値は持たない）。ロックされていれば `locked`。
+
+    パスを省いて打つと既定の Keychain を見たとは読めない（`Keychain "<NULL>"` で 0 を返す）ので、パスは必ず渡す（#5331 の決定 3）。"""
+    return _without_value(_run(["show-keychain-info", str(path)], None, seconds))
+
+
 def default_keychain_path(seconds: float, retry_after: float) -> Optional[Path]:
     """既定の Keychain のファイルのパス。引けた値はプロセスの間持つ。引けなければ None を返し、失敗から
     `retry_after` 秒を過ぎるまでは `security` を打たずに None を返す。"""

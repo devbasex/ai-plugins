@@ -313,22 +313,25 @@ def restart_of(work_dir: Path) -> run_failed.Restart:
         return run_failed.Restart(False)
 
 
-# 既定のレビューの起動の並び（`launch_scripts.review_launch`）のうち、組む時点で決まる 2 つの値の目印
-_ARG0, _BASE = "\0arg0", "\0base"
+# 既定のレビューの起動の並び（`launch_scripts.review_launch`）のうち、組む時点で決まる 3 つの値の目印
+_ARG0, _BASE, _PR_BASE = "\0arg0", "\0base", "\0pr_base"
 
 
 def is_default_review(template: str, review: Any) -> bool:
-    """差し込み `review` が、テンプレート `template` の既定の起動（設定で差し替えていない `ndf cross-review run`）か。
+    """差し込み `review` が、テンプレート `template` の既定の起動（`ndf cross-review run`）の形か。今の形と、前のバージョンの形
+    （`launch_scripts.legacy_review`。再実行が今の形に組み直す。#4716）の両方を認める。
 
     工程から組んだ既定の起動は、後ろに区分の引数 `--round-pool <区分の名前> --gate-rejections <回数>` が付く
     （`plan_runs.pool_values`）。`--gate-rejections` の無い並びも受けるのは、#5108 の前に保存した起動の値を再実行が読むためである。"""
-    shape = launch_scripts.review_launch(template, _ARG0, _BASE)
-    if not isinstance(review, list) or not all(isinstance(x, str) for x in review):
+    if launch_scripts.legacy_review(template, review, plan_runs.POOL_FLAG) is not None:
+        return True
+    shape = launch_scripts.review_launch(template, _ARG0, _BASE, _PR_BASE)
+    if not launch_scripts.is_argv(review):
         return False
     head, rest = review[: len(shape)], review[len(shape) :]
     if len(head) != len(shape) or not _pool_tail(rest):
         return False
-    return all(got == want or want in (_ARG0, _BASE) for got, want in zip(head, shape))
+    return all(got == want or want in (_ARG0, _BASE, _PR_BASE) for got, want in zip(head, shape))
 
 
 def _pool_tail(rest: list[str]) -> bool:
@@ -341,13 +344,18 @@ def _pool_tail(rest: list[str]) -> bool:
 
 
 def launched_by_default(work_dir: Path, template: str) -> bool:
-    """止まったプランが既定のレビューの起動を使ったか。打ち直しは保存先の `values.json` の差し込みをそのまま使うので
-    （`invoke._prepared`）、工程の作業場所の設定を組み込んだその値で決める。値が無いか読めなければ偽。"""
+    """止まったプランが既定のレビューの起動を使ったか。再実行は保存先の `values.json` の差し込みを使うので
+    （`invoke._prepared`）、その値で決める。差し込みの作業場所の設定に `workflow.launch.review` があれば、形が同じでも
+    利用者が書いた起動なので偽。値か設定を読めなければ偽。"""
     try:
         held = read_values(work_dir)
-    except (OSError, worker_paths.EntryError):  # noqa: NDF401 ファイル: 起動の値を読めなければ既定とは確かめられないので、A を載せない
+        if held is None or held["plan"] != template or not is_default_review(template, held["values"].get("review")):
+            return False
+        worktree = held["values"].get("worktree")
+        # 作業場所を持たない値は、読む設定が無い
+        return not (isinstance(worktree, str) and invoke.launch_configured(Path(worktree), "review"))
+    except (OSError, worker_paths.EntryError, route.RouteError):  # noqa: NDF401 ファイル: 既定とは確かめられないので、A を載せない
         return False
-    return held is not None and held["plan"] == template and is_default_review(template, held["values"].get("review"))
 
 
 def _plan_step(s: stages.StageDef, step: Any) -> Optional[stages.StepDef]:

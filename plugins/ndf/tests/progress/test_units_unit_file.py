@@ -20,7 +20,7 @@ def _context(tmp_path: Path, unit: Unit, source: str) -> units_invoke.Context:
 
 
 def _unit(supplemented: bool = False) -> Unit:
-    return Unit("読み手", 3, "issues/issue-3-plan.md", (1,), (), supplemented)
+    return Unit("読み手", 3, "issues/3/plan.md", (1,), (), supplemented)
 
 
 def _by_unit_run(ctx, unit, tmp_path, monkeypatch) -> tuple[StageRun, dict, Path]:

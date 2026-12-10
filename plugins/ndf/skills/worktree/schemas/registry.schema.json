@@ -33,6 +33,11 @@
             "description": "役割名からポート番号への対応",
             "additionalProperties": { "type": "integer" }
           },
+          "store_prefix": {
+            "type": "string",
+            "description": "共用のストアで worktree のデータ（DB とキー）を分ける接頭辞。wt と環境名の SHA-1 の先頭 12 桁。共用のストアを設定したときだけ書き、消すときはこの値を使う",
+            "pattern": "^wt[0-9a-f]{12}$"
+          },
           "golden_tag": {
             "type": "string",
             "description": "載っている基準の識別子。公開の可否の検証に使う"

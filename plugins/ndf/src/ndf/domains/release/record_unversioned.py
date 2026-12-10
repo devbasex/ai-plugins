@@ -31,6 +31,7 @@ from ndf.contracts import limits
 from ndf.core import branch_strategy
 from ndf.domains.release import (
     acceptance_record,
+    acceptance_record_decide,
     delivery_confirm,
     names_decide,
     record,
@@ -58,9 +59,10 @@ class Unversioned(NamedTuple):
 
 
 class Hands(NamedTuple):
-    """手元の git と、届け先の結果を読む手段（時計・待機・子のプロセスの起動・HTTP の送り先。テストが差し替える）。"""
+    """手元の git・Issue の読み先と、届け先の結果を読む手段（時計・待機・子のプロセスの起動・HTTP の送り先。テストが差し替える）。"""
 
     repo_git: Git
+    source: acceptance_record.IssueSource
     now: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     run: Callable[..., Any] = delivery_confirm.subprocess.run
@@ -81,6 +83,8 @@ class Outcome(NamedTuple):
     complete: bool
     missing: tuple[str, ...]
     written: list[Written]
+    # 対応の記録を後回しにしたユニット（後回しにしていなければ None。#5418）
+    deferred: Optional[acceptance_record_decide.Deferred] = None
 
 
 class CommentLeft(GitHubError):
@@ -554,7 +558,7 @@ def write_unversioned(hub: GitHub, hands: Hands, number: int, production: str, r
     rest = [e for e in args.environments if e not in kept]
     if rest:
         record.require_trusted_writer(hub)
-    acceptance = _holder_acceptance(hub, shape, args.version) if rest else None
+    acceptance, put_off = _holder_acceptance(hub, shape, args.version, hands.source) if rest else (None, False)
     with _command_tree(hands, hub, production, prefix, rest) as workdir:
         run = _Run(hub, hands.reach(hub, production, workdir), shape, prefix, args, present, acceptance)
         with _pool(len(rest)) as pool:
@@ -577,16 +581,25 @@ def write_unversioned(hub: GitHub, hands: Hands, number: int, production: str, r
         complete,
         missing,
         [w for _e, _g, wrote in results for w in wrote.written] + [Written(n, KEPT) for e in kept for n in shape.included],
+        _deferred(shape, args.version) if put_off and recorded else None,
     )
 
 
-def _holder_acceptance(hub: GitHub, shape: _Shape, version: str) -> Optional[dict[str, Any]]:
-    """記録の PR の記録に入れる対応の記録。記録の PR に同じ値の有効な対応の記録があれば None。含めた PR が未マージなら
-    `AcceptanceError`（どの PR にも書かない）。"""
+def _deferred(shape: _Shape, version: str) -> acceptance_record_decide.Deferred:
+    return acceptance_record_decide.Deferred(shape.holder, version, None, shape.commit, shape.pull.number, shape.included)
+
+
+def _holder_acceptance(
+    hub: GitHub, shape: _Shape, version: str, source: acceptance_record.IssueSource
+) -> tuple[Optional[dict[str, Any]], bool]:
+    """記録の PR の記録に入れる対応の記録と、後回しにしたか（`source.defer`。#5418）。記録の PR に同じ値の有効な対応の記録があれば
+    `(None, False)`。含めた PR が未マージなら `AcceptanceError`（どの PR にも書かない）。"""
     if acceptance_record.held_map(hub, shape.holder, version, None) is not None:
-        return None
+        return None, False
+    if source.defer:
+        return None, True
     rec = record_decide.Record(version, shape.pull.number, shape.included)
-    return acceptance_record.build_map(hub, rec, shape.pull, shape.commit).as_json()
+    return acceptance_record.build_map(hub, rec, shape.pull, shape.commit, source).as_json(), False
 
 
 def _share_age(release: Mapping[str, Any]) -> float:

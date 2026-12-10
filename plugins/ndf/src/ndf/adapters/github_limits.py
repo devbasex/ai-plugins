@@ -106,6 +106,14 @@ class GitHubError(Exception):
         return self.unreached or self.status >= 500 or self.retry_after is not None or self.status == 429
 
     @property
+    def stop_kind(self) -> str:
+        """停止理由の種類。打ち直せば通りうる失敗（`passing`。不達・5xx・上限）は transient、ほかは precondition。
+
+        状態が 0 でも届いて断られた失敗（GraphQL の誤り・repository が null・認証が無い）は precondition。分け方はここ 1 か所に置く。
+        """
+        return "transient" if self.passing else "precondition"
+
+    @property
     def recoverable(self) -> bool:
         """打ち直せば通りうる失敗（`passing`）か、上限に当たった失敗（`quota` がある。待ちの秒が無い 403 も）か。"""
         return self.passing or self.quota is not None
