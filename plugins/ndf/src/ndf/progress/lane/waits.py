@@ -43,6 +43,7 @@ from ndf.progress.lane.types import (
     LaneRow,
     PlanView,
     Standby,
+    MARK_LEFT,
     StandbyMark,
     Wait,
 )
@@ -286,7 +287,7 @@ def _approval_waits(view: PlanView, lane: str) -> list[tuple[Wait, bool]]:
     return found
 
 
-def _received(view: PlanView, row: LaneRow, mark: StandbyMark, wait: Wait) -> bool:
+def _wait_received(view: PlanView, row: LaneRow, mark: StandbyMark, wait: Wait) -> bool:
     """予約 `mark` が覆った待ち `wait` をレーンが受け取ったか。承認は回答の渡しの記録か、予約の手のキーと承認のキーを持つ `row_resumed`、
     フェーズの待ちは予約の手のキーを持つ `row_resumed`。"""
     answered = {key for act, keys in row.resumed_acts if act == mark.act for key in keys}
@@ -313,8 +314,8 @@ def standby_of(view: PlanView, lanes: Lanes, lane: str) -> Standby:
     found = [phase] if isinstance(phase, tuple) else []
     found += _approval_waits(view, lane)
     marks = view.standby_marks
-    covered = [(w, done) for w, done in found if (m := marks.get((lane, w.reason, w.key))) is not None and m.kind == "left"]
+    covered = [(w, done) for w, done in found if (m := marks.get((lane, w.reason, w.key))) is not None and m.kind == MARK_LEFT]
     open_ = [(w, done) for w, done in found if (w, done) not in covered]
-    unreceived = [m for w, _ in covered if not _received(view, row, (m := marks[(lane, w.reason, w.key)]), w)]
+    unreceived = [m for w, _ in covered if not _wait_received(view, row, (m := marks[(lane, w.reason, w.key)]), w)]
     reserved = min(unreceived, key=lambda m: m.seq, default=None)
     return Standby(tuple(w for w, _ in open_), tuple(w for w, done in open_ if done), reserved)

@@ -53,6 +53,7 @@ from ndf.progress.lane.types import (
     Request,
     RowTouches,
     ScopeChange,
+    MARK_LEFT,
     StandbyMark,
     Wait,
 )
@@ -279,7 +280,7 @@ def _fold_dispatched(view: PlanView, ev: model.Event) -> PlanView:
     return replace(view, assemblies=got)
 
 
-def _covered(covers: Any) -> tuple[Wait, ...]:
+def _wait_covers(covers: Any) -> tuple[Wait, ...]:
     """`covers` の待ち。配列の項目のうち、理由が `phase`・`approval` で、キーが文字列のものだけを順に返す（形の違う項目は飛ばす）。"""
     if not isinstance(covers, list):
         return ()
@@ -298,18 +299,22 @@ def _child_of(child: Any) -> Optional[tuple[int, Optional[int]]]:
     return child["pid"], grand if isinstance(grand, int) else None
 
 
+def _mark_text(body: dict, key: str) -> str:
+    """`body` の文字列の値。無い・文字列でないときは空の文字列。"""
+    value = body.get(key)
+    return value if isinstance(value, str) else ""
+
+
 def _fold_standby(view: PlanView, ev: model.Event) -> PlanView:
     """`standby_left`・`standby_returned`（#5151）。載せた待ちのキーごとに、最後の記録を置き換える。同じキーに続く `standby_left` は 1 つになる。"""
     d = ev.draft
-    body = d.payload or {}
-    lane = str(body.get("lane", d.row_key))
-    covers = _covered(body.get("covers"))
-    if d.kind == "standby_left":
-        kind = "left"
-    else:
-        cause = body.get("cause")
-        kind = f"returned-{cause}" if cause in ("partial", "spent") else "returned"
-    mark = StandbyMark(kind, str(body.get("act", "")), str(body.get("row", "")), ev.seq, ev.at, covers, _child_of(body.get("child")))
+    body = d.payload if isinstance(d.payload, dict) else {}
+    lane = str(body["lane"]) if "lane" in body else d.row_key
+    covers = _wait_covers(body.get("covers"))
+    kind = d.kind.removeprefix("standby_")
+    if kind != MARK_LEFT and body.get("cause") in ("partial", "spent"):
+        kind = f"{kind}-{body['cause']}"
+    mark = StandbyMark(kind, _mark_text(body, "act"), _mark_text(body, "row"), ev.seq, ev.at, covers, _child_of(body.get("child")))
     marks = {**view.standby_marks, **{(lane, w.reason, w.key): mark for w in covers}}
     return replace(view, standby_marks=marks)
 
@@ -409,7 +414,7 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
 
 def _apply_resumed(row: LaneRow, ev: model.Event) -> LaneRow:
     """`row_resumed`: 再開の番号。`act` があれば（手のキー, 受け取った承認のキー）も足す（#5151。中身の無い今の `row_resumed` は番号だけ）。"""
-    payload = ev.draft.payload or {}
+    payload = ev.draft.payload if isinstance(ev.draft.payload, dict) else {}
     row = replace(row, resumed_seq=ev.seq)
     if not isinstance(payload.get("act"), str):
         return row

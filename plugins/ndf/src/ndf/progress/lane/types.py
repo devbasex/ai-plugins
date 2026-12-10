@@ -202,6 +202,9 @@ class Wait:
     key: str
 
 
+MARK_LEFT = "left"
+
+
 @dataclass(frozen=True)
 class StandbyMark:
     """計画の事象 `standby_left`（`kind` は `left`）か `standby_returned`（`returned`。事由があれば `returned-partial`・`returned-spent`）1 件（#5151）。
