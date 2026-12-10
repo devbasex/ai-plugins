@@ -26,14 +26,16 @@ CI_KEY = "ci"
 CI_UNREAD = "CI の結果を読めない（待たずに進み、次のラウンドで読み直す）: {error}"
 # (b) の停止でラウンドテストの設定を読めないときの注意（#5108）
 STOPPED_UNREAD = "止まる時点のラウンドテストの設定を読めないので、開き直したときに回し直す: {reason}"
-# 作業場所の HEAD とマージ先のコミットで `test.suites` の値が違うとき・比べられないときの注意。確かめた事実（実際に読んだ
-# 参照先・値の差か比べられなかったこと・ラウンドテストが使う設定）だけを伝える。作業場所の HEAD は未送信のコミットがあれば
-# GitHub の PR の先頭と、マージ先のコミットは `--base` に SHA を渡せばマージ先の先頭と違うので、PR・マージ先とは書かない。
-# どちらの側が変えたかも、実行したかも言わない（実行の有無と件数はテストの記録が伝える。Value 13）
+# 設定を最初に読んだ時点の作業場所の HEAD と、マージ先のコミットで `test.suites` の値が違うとき・比べられないときの注意。
+# 確かめた事実（実際に読んだ参照先とその時点・値の差か比べられなかったこと・ラウンドテストが使う設定）だけを伝える。設定は
+# 起動の中で 1 回だけ読むので、後で修正担当が HEAD を進めても注意は読み直さない。作業場所の HEAD は未送信のコミットがあれば
+# GitHub の PR の先頭と違うので、PR とは書かない。どちらの側が変えたかも、実行したかも言わない（実行の有無と件数はテストの
+# 記録が伝える。Value 13）
 _USES = "ラウンドテストはコミット {base} の設定を使う"
-SUITES_DIFFER = f"作業場所の HEAD とマージ先のコミット {{base}} で `{round_tests.PROJECT_FILE}` の `test.suites` が違う。{_USES}"
+_READ_HEAD = "設定を最初に読んだ時点の作業場所の HEAD"
+SUITES_DIFFER = f"{_READ_HEAD}とマージ先のコミット {{base}} で `{round_tests.PROJECT_FILE}` の `test.suites` が違う。{_USES}"
 SUITES_UNCOMPARED = (
-    f"作業場所の HEAD の `{round_tests.PROJECT_FILE}` が JSON でなく、`test.suites` がマージ先のコミット {{base}} と同じかを"
+    f"{_READ_HEAD}の `{round_tests.PROJECT_FILE}` が JSON でなく、`test.suites` がマージ先のコミット {{base}} と同じかを"
     f"確かめられない。{_USES}"
 )
 
@@ -159,12 +161,20 @@ def resume_tests(run: Any, launch: Launcher, record: dict[str, Any]) -> Optional
     return after_tests(run, round_no, record, str(record[fin.TESTS].get("from") or record.get(scope_decide.BASE)), launch)
 
 
+def settings_commit(cfg: Any) -> str:
+    """ラウンドテストの設定（実行するコマンドと子へ渡す環境変数の名前）を読むコミット。起動の始めに取得したマージ先の先頭
+    （`cfg.target_commit`）で、差分の起点（`cfg.base_commit`）とは分ける。`--base` に完全な SHA を渡すと差分の起点は PR の
+    ブランチの途中のコミットのことがあり、そこから読むと PR の作成者が `env_allow` を広げてレビューの実行者の認証情報を
+    子へ渡せる。マージ先の先頭を取得しない呼び手（`target_commit` が無い）だけ差分の起点から読む。"""
+    return str(cfg.target_commit or cfg.base_commit)
+
+
 def test_settings(run: Any) -> str:
-    """ラウンドテストの設定をマージ先のコミット（`cfg.base_commit`）から 1 回だけ読み、設定のハッシュを返す。作業場所の `HEAD`
-    とそのコミットで `test.suites` が違えば `SUITES_DIFFER`、`HEAD` の設定が JSON でなく比べられなければ `SUITES_UNCOMPARED`
-    を、読んだときに 1 回だけ注意に載せる。"""
+    """ラウンドテストの設定をマージ先の先頭（`settings_commit`）から 1 回の Git の起動で 1 回だけ読み、設定のハッシュを返す。
+    その時点の作業場所の `HEAD` とそのコミットで `test.suites` が違えば `SUITES_DIFFER`、`HEAD` の設定が JSON でなく比べられ
+    なければ `SUITES_UNCOMPARED` を、読んだときに 1 回だけ注意に載せる（後で HEAD が進んでも読み直さない）。"""
     if run.test_digest is None:
-        base = run.cfg.base_commit
+        base = settings_commit(run.cfg)
         approved = round_tests.approved_tests(run.g, base)
         run.suites, run.env_allow = approved.suites, approved.env_allow
         run.test_digest = round_tests.settings_hash(run.suites, run.env_allow)

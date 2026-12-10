@@ -176,9 +176,22 @@ def test_approved_tests_stops_on_a_broken_base_setting(work):
     assert caught.value.kind == "precondition"
 
 
-def _settings_run(g: Any, base: str, digest: Any = None) -> SimpleNamespace:
-    """`drive_tests.test_settings` と `stopped_settings` が読み書きする `drive._Run` の欄だけを持つ差し替え。"""
-    return SimpleNamespace(g=g, cfg=SimpleNamespace(base_commit=base), test_digest=digest, suites=None, env_allow=(), warnings=[])
+def _settings_run(g: Any, base: str, digest: Any = None, start: str = "start") -> SimpleNamespace:
+    """`drive_tests.test_settings` と `stopped_settings` が読み書きする `drive._Run` の欄だけを持つ差し替え。`base` はマージ先の
+    先頭（`target_commit`）、`start` は差分の起点（`base_commit`）。"""
+    cfg = SimpleNamespace(base_commit=start, target_commit=base)
+    return SimpleNamespace(g=g, cfg=cfg, test_digest=digest, suites=None, env_allow=(), warnings=[])
+
+
+def test_test_settings_reads_the_merge_target_tip_not_the_diff_start():
+    # `--base` に PR のブランチの途中の SHA を渡すと差分の起点はそのコミットになる。設定はマージ先の先頭から読み、PR が
+    # 広げた env_allow を採らない
+    g = _BlobsGit(head=_project(SUITES))
+    g.texts.update(tip=_project(SUITES, ["JAVA_HOME"]), start=_project(SUITES, ["GH_TOKEN"]))
+    run = _settings_run(g, "tip", start="start")
+    assert drive_tests.test_settings(run) == round_tests.settings_hash(SUITES, ("JAVA_HOME",))
+    assert run.env_allow == ("JAVA_HOME",)
+    assert g.blob_calls == 1
 
 
 def test_test_settings_reads_git_once_and_keeps_the_digest():

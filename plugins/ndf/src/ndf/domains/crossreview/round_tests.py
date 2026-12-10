@@ -134,7 +134,7 @@ def may_run_locally(cross_repo: bool, permission: Optional[str]) -> bool:
 
 
 def _test_section(raw: Optional[bytes], where: str, strict: bool) -> Optional[Mapping[str, Any]]:
-    """`test` の節。ファイルが無ければ空。JSON でなければ、`strict` なら `DriveStopped`、そうでなければ None（比べられない）。"""
+    """`test` のセクション。ファイルが無ければ空。JSON でなければ、`strict` なら `DriveStopped`、そうでなければ None（比べられない）。"""
     if raw is None:
         return {}
     try:
@@ -148,7 +148,7 @@ def _test_section(raw: Optional[bytes], where: str, strict: bool) -> Optional[Ma
 
 
 def _base_test(g: git.Git, base: str) -> tuple[Mapping[str, Any], Optional[Mapping[str, Any]]]:
-    """マージ先のコミット `base` と作業場所の `HEAD` の `test` の節を 1 回の Git の起動で読む。`HEAD` の側は JSON でなければ None。"""
+    """マージ先のコミット `base` と作業場所の `HEAD` の `test` のセクションを 1 回の Git の起動で読む。`HEAD` の側は JSON でなければ None。"""
     try:
         blobs = g.blobs(f"{base}:{PROJECT_FILE}", f"HEAD:{PROJECT_FILE}")
     except git.GitError as exc:
