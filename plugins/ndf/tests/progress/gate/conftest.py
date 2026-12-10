@@ -40,7 +40,7 @@ def env(repo):
         launch=lambda st_, tid, cwd: None,
         invoker=lambda r, cwd, work_dir, answer: lanes.ok_result(r, values),
         prepare=lambda r, work_dir, cwd: None,  # 作業が偽物なのでプランの差し込みも組まない
-        records=lambda cwd: lanes._NoRecords(),
+        records=lambda cwd: lambda _kind: lanes._NoRecords(),
         sleep=lambda _s: None,
     )
 

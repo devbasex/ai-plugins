@@ -139,7 +139,7 @@ def test_the_progress_sync_runs_after_the_answer_lock_is_released(repo, st, env,
     def records(_cwd):
         with store.approval_lock(st, tid):  # 排他が持たれていれば Refused
             synced.append(manual._state(st, tid, DESIGN))
-        return manual.lanes._NoRecords()
+        return lambda _kind: manual.lanes._NoRecords()
 
     env.env = replace(env.env, records=records)
 

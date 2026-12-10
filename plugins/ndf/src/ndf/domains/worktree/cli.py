@@ -1,6 +1,7 @@
 """`ndf worktree` のサブコマンド。
 
     ndf worktree create <ブランチ> [--from <起点>] [--state-dir <dir>]   # 作業場所を用意する（結果の outputs に worktree と branch）
+    ndf worktree create --ticket <番号> --summary <要約> [...]          # Redmine の作業の全体のブランチ <branch_prefix><番号>-<要約> を用意する
     ndf worktree list                               # 保存先 .worktrees/ の下の worktree の一覧
     ndf worktree cleanup [--dry-run]                # マージ済みのブランチの worktree を片付ける
     ndf worktree session                            # メインディレクトリの逸脱を伝え、設定で有効ならブランチを追従する
@@ -70,7 +71,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--cwd", type=Path, default=None, help="対象のリポジトリの中の位置（既定はカレントディレクトリ）")
     sub = p.add_subparsers(dest="command", required=True)
     c = sub.add_parser("create", help=COMMANDS["create"])
-    c.add_argument("branch")
+    c.add_argument("branch", nargs="?", default=None)
+    c.add_argument(
+        "--ticket", type=int, default=None, help="Redmine のチケット番号（--summary と組で、作業の全体のブランチの名前を組み立てる）"
+    )
+    c.add_argument("--summary", default=None, help="作業の全体のブランチの名前の要約（英小文字・数字を - でつなぐ。--ticket と組で渡す）")
     c.add_argument("--from", dest="start", default=None, help="worktree を切る起点（既定はブランチ戦略の設定のスプリントの起点）")
     c.add_argument("--state-dir", type=Path, default=None,
                    help="スプリントの状態の保存先。渡すとブランチ戦略の設定の全体をスナップショットとして書く（スプリントの開始）")  # fmt: skip
@@ -112,7 +117,8 @@ def _parser() -> argparse.ArgumentParser:
 
 def _create(args: argparse.Namespace, where: repo.Location) -> dict[str, Any]:
     try:
-        got = create.create(where.main_dir, args.branch, args.start, state_dir=args.state_dir, require_fetch=args.require_fetch)
+        branch = create.resolve_branch(where.main_dir, args.branch, args.ticket, args.summary)
+        got = create.create(where.main_dir, branch, args.start, state_dir=args.state_dir, require_fetch=args.require_fetch)
     except create.CreateError as exc:
         return result.stopped(TOOL, exc.kind, str(exc))
     outputs = {"worktree": str(got.path), "branch": got.branch}

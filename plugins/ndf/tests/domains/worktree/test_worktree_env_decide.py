@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import subprocess
+from pathlib import Path
 
 import pytest
 import strategy_fixture
@@ -23,9 +25,19 @@ from ndf.domains.worktree import localenv_decide, merged_decide, session_decide,
         ("sprint/s1", "plugin", None, False),
     ],
 )
-def test_sprint_keep(branch: str, kind: str, contained: bool | None, kept: bool) -> None:
+def test_sprint_keep(tmp_path: Path, branch: str, kind: str, contained: bool | None, kept: bool) -> None:
     strategy = Strategy(strategy_fixture.section(kind))
-    assert (merged_decide.sprint_keep(branch, strategy, contained, "origin") is not None) == kept
+    assert (merged_decide.sprint_keep(branch, strategy, contained, "origin", tmp_path) is not None) == kept
+
+
+@pytest.mark.parametrize(("primary", "kept"), [("redmine", True), ("github", False)])
+def test_sprint_keep_protects_the_work_branch_of_redmine(tmp_path: Path, primary: str, kept: bool) -> None:
+    """`redmine` の `<branch_prefix><番号>-` のブランチも `sprint/` と同じく本番に含まれるまで残す（#5418 の受け入れ条件 20）。"""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    redmine = {"project": "ndf", "statuses": {"done": 5, "rejected": 6, "reopen": 2}, "branch_prefix": "feature/"}
+    strategy_fixture.write(tmp_path, "mobile", {"issues": {"primary": primary, "redmine": redmine}})
+    strategy = Strategy(strategy_fixture.section("mobile"))
+    assert (merged_decide.sprint_keep("feature/123-x", strategy, False, "origin", tmp_path) is not None) == kept
 
 
 def test_long_lived_keep() -> None:

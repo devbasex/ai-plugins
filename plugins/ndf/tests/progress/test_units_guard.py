@@ -53,7 +53,7 @@ def unit_file(tmp_path) -> Path:
 
 def _guard(repo, st, *, issues=(ISSUE,), base=SPRINT, branch=UNIT, unit_file=None, review_file=...) -> list[str]:
     read = unit_file if review_file is ... else review_file
-    return units_guard.guard(st, command.repo_id(repo), issues, base, branch, units_guard.Instructions(unit_file, read))
+    return units_guard.guard(st, repo, issues, base, branch, units_guard.Instructions(unit_file, read))
 
 
 def _launch(st, tid: str, unit_file, record=RECORD, approval=None) -> None:
@@ -198,6 +198,19 @@ def test_an_unregistered_sprint_branch_is_stopped_even_when_an_issue_meets_anoth
     found = _guard(repo, st)
 
     assert found and SPRINT in found[0]
+
+
+def test_an_unregistered_work_branch_of_redmine_is_stopped_like_a_sprint_branch(repo, st, make):
+    """`redmine` の `<branch_prefix><番号>-` のブランチも、`sprint/` と同じく未登録なら止める（#5418 の受け入れ条件 20）。"""
+    (repo / ".ndf").mkdir(exist_ok=True)
+    redmine = {"project": "ndf", "statuses": {"done": 5, "rejected": 6, "reopen": 2}, "branch_prefix": "feature/"}
+    (repo / ".ndf" / "project.json").write_text(json.dumps({"issues": {"primary": "redmine", "redmine": redmine}}), encoding="utf-8")
+    make(approval=False, issues=(1,), branch="sprint/other")
+
+    found = _guard(repo, st, base="feature/123-x", branch="feature/123-x-u3-0123abcd")
+
+    assert found and "feature/123-x" in found[0]
+    assert _guard(repo, st, base="feature/foo", branch="feature/foo-u3") == []
 
 
 def test_a_finished_sprint_and_another_repository_are_not_read(repo, st, make):

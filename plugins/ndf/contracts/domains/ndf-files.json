@@ -63,6 +63,7 @@
     {"id": "design-mock", "location": "issues", "path": "<n>/mock/<名前>", "kind": "document", "tracked": true, "writer": "設計の工程", "ends": "archived"},
     {"id": "approval", "location": "issues", "path": "approval-<id>.md", "kind": "document", "tracked": false, "writer": "承認ゲート（P2）", "ends": "cleanup"},
     {"id": "archived-docs", "location": "issues-old", "path": "<name>.md", "kind": "document", "tracked": true, "writer": "クリーンアップの工程", "ends": "kept"},
+    {"id": "tickets-root", "location": "state-root", "path": "tickets/", "kind": "record", "tracked": false, "writer": "チケットの読み書き（#5418。<所有者>/<リポジトリ>/ の下に、書き込みの記録 writes.jsonl・下書き drafts/・チケットのコピー copies/<接続先>/・受け入れ条件の確認の記録 acceptance/<接続先>/ を置く。所有者だけが読める）", "ends": "kept"},
     {"id": "launch-approvals", "location": "state-root", "path": "launch-approvals.jsonl", "kind": "record", "tracked": false, "writer": "起動の承認と取り消し（#1959。追記だけ・所有者だけが読める）", "ends": "kept"},
     {"id": "launch-questions", "location": "state-root", "path": "launch-questions.jsonl", "kind": "record", "tracked": false, "writer": "起動の承認のリクエスト（ndf launch-config show --question approve。#1959。追記だけ・所有者だけが読める）", "ends": "kept"},
     {"id": "launch-answers", "location": "state-root", "path": "launch-answers.jsonl", "kind": "record", "tracked": false, "writer": "承認の質問への回答（hook launch-answer。#1959。追記だけ・所有者だけが読める）", "ends": "kept"},

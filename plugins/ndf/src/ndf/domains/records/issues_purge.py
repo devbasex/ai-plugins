@@ -62,6 +62,8 @@ class _Run:
     answers: dict[str, list[Answer]] = dataclasses.field(default_factory=dict)
     # 退避の記録のディレクトリに見つけた、NDF が作ったと分からない名前（一覧ごと残して知らせる）
     unknown: dict[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
+    # チケットの開閉を読めずに行を残した一覧のスプリント（管理先が Redmine のとき）
+    unread_tickets: list[str] = dataclasses.field(default_factory=list)
 
     def note(self, listed: Listed, row: QuarantineRow) -> None:
         self.items[(listed.list_id, row.index)] = issues_quarantine.item(listed, row)
@@ -567,7 +569,11 @@ def _apply(run: _Run, listed: Listed, rows: Sequence[QuarantineRow], verdicts: M
     for row in plan.held:
         _keep(run, listed, row, issues_decide.HELD, str(found[row.index].reason))
     for row in plan.unknown:
-        _keep(run, listed, row, issues_decide.VERIFIED, str(found[row.index].reason), tried=True)
+        verdict = found[row.index]
+        _keep(run, listed, row, issues_decide.VERIFIED, str(verdict.reason), tried=True)
+        if verdict.detail is not None:
+            run.items[(listed.list_id, row.index)]["detail"] = verdict.detail
+            run.unread_tickets.append(listed.machine_id)
     for row in plan.delete:
         _delete_row(run, listed, row)
 
@@ -609,7 +615,7 @@ def _process(run: _Run, lists: Sequence[tuple[Listed, str]], hub: Callable[[str]
         for listed, _ in live
         for r in wanted[listed.list_id]
     ]
-    verdicts = issues_conditions.check(hub, targets)
+    verdicts = issues_conditions.check(hub, targets, issues_conditions.states_of(run.main))
     busy = [(listed, repo) for listed, repo in live if wanted[listed.list_id]]
     if not busy:
         return live
@@ -693,6 +699,17 @@ def _retry(main_dir: Path, machine_id: Optional[str], retries_of: Optional[str] 
     return result.command(TOOL, "--cwd", str(main_dir), "issues", "cleanup", "--purge", *target, *more)
 
 
+def _unread_warnings(run: _Run, machine_id: Optional[str]) -> dict[str, Any]:
+    """チケットの開閉を読めずに残した行があれば、続けるコマンドの警告を結果に足す項目で返す。
+
+    確かめられなかった行（`tried`）は `--due` では進まないので、スプリントと `--with-retries` を指定する。"""
+    if not run.unread_tickets:
+        return {}
+    sprint = machine_id or run.unread_tickets[0]
+    command = text_view.command_line(_retry(run.main, sprint, sprint))
+    return {"warnings": [f"チケットの開閉を読めずに残した文書がある。キーを入れた会話で次のコマンドを打つと続きから行う: {command}"]}
+
+
 def _run_purge(run: _Run, hub: Callable[[str], GitHub], machine_id: Optional[str], include_retries: bool) -> dict[str, Any]:
     if machine_id is not None and not _ended_sprint(run, machine_id)[0]:
         raise issues_ask.AskError("precondition", f"スプリント {machine_id} は完了でも中止でもない。何も消していない")
@@ -709,12 +726,13 @@ def _run_purge(run: _Run, hub: Callable[[str], GitHub], machine_id: Optional[str
         _report(run, [])  # 一覧の片付けで見つけた、分からない名前を知らせる
     items = _left_items(run, lists)
     stop = _purge_stop(run)
+    unread = _unread_warnings(run, machine_id)
     if stop is None:
-        return result.result(TOOL, result.OK, f"完全な削除: 一覧 {len(lists)} 件、残した行を含めて {len(items)} 行", items=items)
+        return result.result(TOOL, result.OK, f"完全な削除: 一覧 {len(lists)} 件、残した行を含めて {len(items)} 行", items=items, **unread)
     kind, detail, failed_machine = stop
     extra = {} if kind == "precondition" else {"next": _retry(run.main, failed_machine, run.retries_of)}
     # 止まった一覧のスプリント。完了・中止の後の削除（`issues_entry.purge_ended`）が、前に終わったスプリントの行で止まったときにそこを指す
-    return result.stopped(TOOL, kind, detail, items=items, metrics={"machine_id": failed_machine}, **extra)
+    return result.stopped(TOOL, kind, detail, items=items, metrics={"machine_id": failed_machine}, **extra, **unread)
 
 
 def report_stop(main_dir: Path, kind: str, detail: str, machine_id: Optional[str], retries_of: Optional[str] = None) -> None:

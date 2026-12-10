@@ -422,38 +422,50 @@ def require_trusted_writer(hub: GitHub) -> None:
         )
 
 
-def holder_record(hub: GitHub, rec: record_decide.Record, release: Optional[Pull], commit: str) -> Optional[record_decide.Record]:
-    """記録の PR（`rec.included` の最も小さい番号）へ書くリリース記録。既に同じ値と単位の記録があれば None（書かない）。
+def holder_record(
+    hub: GitHub, rec: record_decide.Record, release: Optional[Pull], commit: str, source: acceptance_record.IssueSource
+) -> tuple[Optional[record_decide.Record], bool]:
+    """記録の PR（`rec.included` の最も小さい番号）へ書くリリース記録と、対応の記録を後回しにしたか。既に同じ値とユニットの記録が
+    あれば `(None, False)`（書かない）。
 
     記録の PR に同じ値と単位の有効な対応の記録が無ければ、対応の記録（`acceptance_record.build_map`）を入れる（#4735）。
-    含めた PR が未マージなら `AcceptanceError`。"""
+    `source.defer` なら作らずに後回しにする（#5418）。含めた PR が未マージなら `AcceptanceError`。"""
     comments = acceptance_record.trusted_comments(hub, rec.included[0])
     if record_decide.has_version([c.body for c, trusted in comments if trusted], rec.version, rec.unit):
-        return None
+        return None, False
     if acceptance_record_decide.valid_map(comments, rec.version, rec.unit) is not None:
-        return rec
-    return rec._replace(acceptance=acceptance_record.build_map(hub, rec, release, commit).as_json())
+        return rec, False
+    if source.defer:
+        return rec, True
+    return rec._replace(acceptance=acceptance_record.build_map(hub, rec, release, commit, source).as_json()), False
 
 
 def write(
     hub: GitHub,
     number: int,
     production: str,
+    source: acceptance_record.IssueSource,
     formats: names_decide.NameFormats = names_decide.NameFormats(None),
     production_sha: Optional[str] = None,
-) -> tuple[record_decide.Record, list[Written]]:
+) -> tuple[record_decide.Record, list[Written], list[acceptance_record_decide.Deferred]]:
     """リリースの PR `number` に含めた PR の各々へ、まだ無ければリリース記録を書く。書く token が信用されなければ `RecordError`。
     `production_sha` は本番へ入れたコミット（`strict` の squash で閉じた PR を読むため。`released`）。
 
     単位ごとに、記録の PR へ対応の記録入りの記録を最初に書き、残りの PR へは記録だけを書く。記録の PR へ書く記録は、どの PR へも
-    書く前にすべての単位の分を作る（含めた PR が未マージなら何も書かずに `AcceptanceError`。#4735）。"""
+    書く前にすべてのユニットの分を作る（含めた PR が未マージなら何も書かずに `AcceptanceError`。#4735）。3 つ目の値は、`source.defer` で
+    対応の記録を後回しにしたユニット（#5418）。"""
     landed, made, by_unit = released(hub, number, production, formats, production_sha)
     require_trusted_writer(hub)
     units = [rec for rec in by_unit or (made,) if rec.included]  # 単位ごとの行があれば、PR へはその単位のバージョンの記録を書く
-    holders = [holder_record(hub, rec, landed, landed.merge_sha) for rec in units]
+    holders = [holder_record(hub, rec, landed, landed.merge_sha, source) for rec in units]
+    deferred = [
+        acceptance_record_decide.Deferred(rec.included[0], rec.version, rec.unit, landed.merge_sha, landed.number, rec.included)
+        for rec, (_first, put_off) in zip(units, holders)
+        if put_off
+    ]
     publisher = Publisher(hub)
     out = []
-    for rec, first in zip(units, holders):
+    for rec, (first, _put_off) in zip(units, holders):
         out.append(Written(rec.included[0], KEPT if first is None else WRITTEN))
         if first is not None:
             publisher.comment(rec.included[0], record_decide.render_record(first))
@@ -464,7 +476,7 @@ def write(
                 continue
             publisher.comment(n, body)
             out.append(Written(n, WRITTEN))
-    return made, out
+    return made, out, deferred
 
 
 def read(hub: GitHub, number: int) -> Records:
