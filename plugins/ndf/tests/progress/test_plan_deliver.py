@@ -320,3 +320,160 @@ def test_record_and_close_on_a_stopped_plan_write_nothing(opened):
         assert deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN) is None
         assert deliver.close_delivered(conn, pid, key) is None
         assert len(_events(conn, pid, "answer_delivered")) == before
+
+
+# --- 再開の受領（#5151 の決定 4）: row resumed の --act・--answered と、受領でだけ閉じる ---------------------------
+
+
+def test_row_resumed_takes_one_act_and_repeated_answered_and_records_them(opened):
+    from ndf.progress.plan import cli
+
+    args = cli.parser().parse_args(["row", "resumed", "s1", "--act", "K", "--answered", "A", "--answered", "B"])
+    assert (args.act, args.answered) == ("K", ["A", "B"])
+    plain = cli.parser().parse_args(["row", "resumed", "s1"])
+    assert (plain.act, plain.answered) == (None, [])
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        sid = _running(conn, pid)
+        lane.record_resumed(conn, sid, "conductor")
+        lane.record_resumed(conn, sid, "conductor", "K", ["A", "B"])
+        first, second = _lane_events(conn, pid, "row_resumed")
+        row = _row(conn, pid)
+    assert first.payload in (None, {}) and second.payload == {"act": "K", "answered": ["A", "B"]}
+    assert row.resumed_acts == (("K", ("A", "B")),)
+
+
+def test_row_resumed_refuses_values_lined_up_after_one_answered():
+    from ndf.progress.plan import cli
+
+    with pytest.raises(SystemExit):
+        cli.parser().parse_args(["row", "resumed", "s1", "--act", "K", "--answered", "A", "B"])
+
+
+def test_resume_commands_pass_act_and_one_answered_for_each_request():
+    mark, _ = launch.resume_commands("s1", act="K", answered=("A", "B"))
+    assert mark["argv"][1:] == ["lanes", "row", "resumed", "s1", "--act", "K", "--answered", "A", "--answered", "B"]
+    plain, _ = launch.resume_commands("s1")
+    assert plain["argv"][1:] == ["lanes", "row", "resumed", "s1"]
+
+
+def _lane_events(conn, pid, kind):
+    view, _ = lane.read_view(conn, pid)
+    machine = view.lanes["a"].machine_id
+    return [e.draft for e in store.read_events(conn, machine) if e.draft.kind == kind]
+
+
+def _two_answered(conn, pid):
+    sid = _running(conn, pid)
+    first, second = _question(conn, pid), _question(conn, pid)
+    _answer(conn, pid, first, "A 案", "一つ目")
+    _answer(conn, pid, second, "B 案", "二つ目")
+    return sid, first, second
+
+
+def _reserve(conn, pid, act, keys, kind="standby_left", **extra):
+    row = _row(conn, pid)
+    body = {"lane": "a", "row": row.key, "act": act, "covers": [{"reason": "approval", "key": k} for k in keys], **extra}
+    plan._append(conn, pid, [model.EventDraft(kind, model.WORKFLOW_ACTOR, "a", payload=body)])
+
+
+def test_leave_line_lists_every_answer_then_resumes_once_with_act_and_each_answered(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        sid, first, second = _two_answered(conn, pid)
+        view, rows = lane.read_view(conn, pid)
+    requests = [view.requests[first], view.requests[second]]
+    line = deliver.leave_line("p", requests, rows["a"][0], None, "K", False)
+    assert "\n" not in line
+    resumed = f"ndf lanes row resumed {sid} --act K --answered {first} --answered {second}"
+    assert line.index("A 案") < line.index("B 案") < line.index(resumed) < line.index(f"ndf progress next {sid}")
+    assert line.count("ndf lanes row resumed") == 1 and line.count("ndf progress next") == 1
+
+
+def test_leave_line_of_one_answer_is_the_answer_line_with_the_act(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        request, row, sid = _answered(conn, pid)
+    line = deliver.leave_line("p", [request], row, None, "K", False)
+    assert line == deliver.answer_line("p", request, row, None, act="K")
+    assert f"ndf lanes row resumed {sid} --act K --answered {request.key}" in line
+
+
+def test_close_delivered_closes_only_the_requests_named_by_the_resumed_of_the_reservation(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        sid, first, second = _two_answered(conn, pid)
+        _reserve(conn, pid, "K", [first, second])
+        lane.record_resumed(conn, sid, "conductor", "OLD", [first, second])
+        earlier = (deliver.close_delivered(conn, pid, first), deliver.close_delivered(conn, pid, second))
+        lane.record_resumed(conn, sid, "conductor", "K", [first])
+        later = (deliver.close_delivered(conn, pid, first), deliver.close_delivered(conn, pid, second))
+        view, _ = lane.read_plan(conn, pid)
+    assert earlier == (False, False)
+    assert later == (True, False)
+    assert view.requests[first].closed is not None and view.requests[second].closed is None
+
+
+def test_close_delivered_keeps_a_request_given_back_after_a_partial_receipt_open(opened):
+    pid = _planned(opened)
+    with store.transaction(opened) as conn:
+        sid, first, second = _two_answered(conn, pid)
+        _reserve(conn, pid, "K", [first, second])
+        lane.record_resumed(conn, sid, "conductor", "K", [first])
+        _reserve(conn, pid, "K", [second], kind="standby_returned", cause="partial")
+        closed = deliver.close_delivered(conn, pid, second)
+        _reserve(conn, pid, "K2", [second])
+        before = deliver.close_delivered(conn, pid, second)
+        lane.record_resumed(conn, sid, "conductor", "K2", [second])
+        after = deliver.close_delivered(conn, pid, second)
+    assert (closed, before, after) == (False, False, True)
+
+
+# --- to_wrapper の結果の分け方と withdraw（#5151 の決定 2・8）------------------------------------------------
+
+
+def _stopped(kind, **extra):
+    return json.dumps({"status": "stopped", "summary": "s", "cause": {"kind": kind}, **extra})
+
+
+def test_to_wrapper_with_require_cache_passes_the_flag():
+    run = _Runner(stdout=_result("ok"))
+    assert deliver.to_wrapper(REPO, "p", "a", "t-1", "l", run, require_cache=True)["ok"] is True
+    ((argv, _),) = run.calls
+    assert argv[-1] == "--require-cache"
+    plain = _Runner(stdout=_result("ok"))
+    deliver.to_wrapper(REPO, "p", "a", "t-1", "l", plain)
+    assert "--require-cache" not in plain.calls[0][0]
+
+
+@pytest.mark.parametrize("kind", ["cache_expired", "unsupported", "no_question", "not_entered"])
+def test_to_wrapper_returns_an_answer_that_will_never_enter_as_settled(kind):
+    got = deliver.to_wrapper(REPO, "p", "a", "t-1", "l", _Runner(stdout=_stopped(kind)), require_cache=True)
+    assert got["ok"] is False and got["settled"] is True and got["cause"] == kind and "pending" not in got
+
+
+def test_to_wrapper_returns_a_result_past_its_wait_as_pending_with_the_attempt():
+    got = deliver.to_wrapper(REPO, "p", "a", "t-1", "l", _Runner(stdout=_stopped("pending", attempt="at1")), require_cache=True)
+    assert got["ok"] is False and got["pending"] is True and got["attempt"] == "at1" and "settled" not in got
+
+
+@pytest.mark.parametrize("outcome", ["withdrawn", "taken", "settled", "busy"])
+def test_withdraw_passes_the_attempt_to_the_wrapper_and_reads_the_outcome(outcome):
+    run = _Runner(stdout=json.dumps({"status": "ok", "summary": "s", "withdraw": outcome}))
+    assert deliver.withdraw(REPO, "p", "a", "t-1", "at1", run) == outcome
+    ((argv, _),) = run.calls
+    assert argv[1:] == ["relay", "answer", launch.wrapper_name(REPO, "p", "a"), "--tool-use-id", "t-1", "--withdraw", "at1"]
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        _Runner(raises=subprocess.TimeoutExpired(["ndf"], 1)),
+        _Runner(raises=OSError("打てない")),
+        _Runner(stdout="JSON でない行"),
+        _Runner(stdout=json.dumps({"status": "ok", "summary": "s", "withdraw": "知らない値"})),
+    ],
+)
+def test_withdraw_reads_an_unreadable_result_as_busy(run):
+    # 取り下げたか分からないときは、入らないとみなさない（次の周で照合し直す）
+    assert deliver.withdraw(REPO, "p", "a", "t-1", "at1", run) == "busy"

@@ -50,6 +50,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
 
@@ -248,12 +249,16 @@ def _taking_over(sprint_id: str, loop: Optional[str], takeover: bool) -> list[di
     return [takeover_command(sprint_id, loop)] if takeover and loop is not None else []
 
 
-def resume_commands(sprint_id: str, loop: Optional[str] = None, takeover: bool = False) -> list[dict[str, Any]]:
+def resume_commands(
+    sprint_id: str, loop: Optional[str] = None, takeover: bool = False, act: Optional[str] = None, answered: Sequence[str] = ()
+) -> list[dict[str, Any]]:
     """回答が載った行で、回答の後の next のマーカーを書いてから続けるコマンドの並び（`loop` は開発ループの行のループの名前）。
 
     `takeover` なら、開発ループの行は引き継ぎを `row resumed` より前に置く。先に `row resumed` を打つと回答の後の起動の
-    候補から外れ、続くキーの取得に失敗すると同じ回答では起動し直せない（#4575）。"""
-    mark = result.command("lanes", "row", "resumed", sprint_id)
+    候補から外れ、続くキーの取得に失敗すると同じ回答では起動し直せない（#4575）。`act` があれば、`row resumed` に
+    `--act <act>` と承認ごとの `--answered <キー>` を 1 組ずつ足す（#5151 の決定 4 の「レーンの受領」）。"""
+    receipt = ["--act", act, *(x for key in answered for x in ("--answered", key))] if act is not None else []
+    mark = result.command("lanes", "row", "resumed", sprint_id, *receipt)
     return [*_taking_over(sprint_id, loop, takeover), mark, _going_on(sprint_id, loop)]
 
 

@@ -513,7 +513,7 @@ def _row_end(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
 
 
 def _row_resumed(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
-    seq = lane.record_resumed(conn, a.sprint_id, "conductor")
+    seq = lane.record_resumed(conn, a.sprint_id, "conductor", a.act, a.answered)
     return _ok(f"スプリント {a.sprint_id} の回答の後の next を記録した", seq=seq)
 
 
@@ -531,7 +531,7 @@ ROW_COMMANDS: dict[RowAction, RowCommand] = {
     RowAction.CARRY: RowCommand(_row_carry, True, (cli_parser.arg_row, cli_parser.arg_issues, cli_parser.arg_reason)),
     RowAction.START: RowCommand(_row_start, True, (cli_parser.arg_row, cli_parser.arg_sprint)),
     RowAction.END: RowCommand(_row_end, False, (cli_parser.arg_sprint_id, cli_parser.arg_outcome)),
-    RowAction.RESUMED: RowCommand(_row_resumed, False, (cli_parser.arg_sprint_id,)),
+    RowAction.RESUMED: RowCommand(_row_resumed, False, (cli_parser.arg_sprint_id, cli_parser.arg_resumed_by)),
 }
 
 
