@@ -87,7 +87,8 @@ def _default_launch(values: Mapping[str, route.Value], project: Mapping[str, Any
         base = branch_strategy.of_project(project).pr_target("sprint")
     except branch_strategy.StrategyError as exc:
         raise route.RouteError(f"base を決められない: {exc.reason}") from None
-    return launch_scripts.refactor_launch(branch, command.base_ref(Git(Path(worktree)), base), gate)
+    start = command.base_ref(Git(Path(worktree)), base)
+    return launch_scripts.refactor_launch(branch, start.ref, start.arg, gate)
 
 
 def fill(
