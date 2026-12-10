@@ -140,19 +140,20 @@ def _failed_runs(root: Path, plan: str) -> list[str]:
         return []
 
 
-def _read_for_start(a: argparse.Namespace, cwd: Path) -> None:
+def _read_for_start(a: argparse.Namespace, _cwd: Path) -> None:
     """`start` の前処理。対象の計画の名前を決め、計画ファイルなら読んだ入力を `a.start_inputs` に置き、
     耐久ワークフローの記録から状態が `ERROR` の実行の ID を `a.failed_runs` に置く。
 
     名前は `--resume` の引数か、計画ファイルの `plan_doc_of` の名前で、どちらで打っても同じ計画の同じ ID を読む。
     計画ファイルと記録は DB のトランザクションの外で読む（`_read_merge_files` と同じ扱い）。
+    記録の場所は、`_dispatch` が用意した保存先（`a.store_root`）から求める（保存先を用意し直さない）。
     """
     if a.resume is not None:
         name = a.resume
     else:
         a.start_inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
         name = plan_doc_of(a.start_inputs)[0]["name"]
-    a.failed_runs = _failed_runs(command.store_root_of(cwd), name)
+    a.failed_runs = _failed_runs(a.store_root, name)
 
 
 def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
@@ -715,6 +716,7 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
     where = _where(cwd, getattr(a, "known_repo", None))
     before = _BEFORE.get(a.action)
     if before is not None:
+        a.store_root = where.root  # 前処理は、用意した保存先をそのまま使う
         before(a, cwd)
     with store.open_store(where.url, where.root) as st:
         with store.transaction(st) as conn:
