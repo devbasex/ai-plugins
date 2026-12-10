@@ -133,6 +133,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - 本体の違う同名の組と、その改名で 0 件
   - `ndf check` の入口を同じプロセスで呼び、基準を超えると失敗
   - 辞書順で先頭に来る新しいファイルへコピーを足すと、変更したファイルの関数を文に含む指摘が結果に残る
+  - 入口のテストは、`run._repo_root` と `run._changed_paths` を差し替え、Git の子のプロセスを起動しない（詳細設計書の `check_body` の単体テストの観点）
   - `copy_dup.min_body_nodes` が無い・不正だと、入口が `config_broken` を返す
 
 ### Task 7: `child-deps` が表のすべての子について `needs` の輪を見つける
