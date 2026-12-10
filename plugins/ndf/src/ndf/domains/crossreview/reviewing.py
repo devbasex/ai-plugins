@@ -401,9 +401,25 @@ def merged_diff(run: ReviewingRun, base: str, head: str) -> changes.MergedDiff:
     PR のマージ先の先頭（`target_commit`）。マージ先が比較元と同じなら、求め済みの merge-base を使う（PR 3944 の r3-5）。
     読んだ PR が開いていることは、fast-forward でマージした直後を差し引くために渡す（#4721 の決定 2）。"""
     target = run.cfg.target_commit or run.cfg.base_commit
-    known = run.merge_bases.get(head) if target == run.cfg.base_commit else None
     opened = run.read_pr is not None and run.read_pr.opened
-    return changes.merged_since(run.g, base, head, target, known, opened)
+    return changes.merged_since(run.g, base, head, target, run.merge_bases.get(_target_key(run, head)), opened)
+
+
+def _target_key(run: ReviewingRun, head: str) -> str:
+    """`merge_bases` で、`head` と差分の比較に使うマージ先の先頭の merge-base を引くキー。マージ先が比較元と同じなら、比較元との
+    merge-base（`drive._merge_base` が `head` のキーで書く）と同じ値なので共有する。"""
+    target = run.cfg.target_commit or run.cfg.base_commit
+    return head if target == run.cfg.base_commit else f"{target}...{head}"
+
+
+def opened_matters(run: ReviewingRun, head: str) -> bool:
+    """読んだ PR の開閉で `head` の差分の範囲が変わるか（PR 5577 の r2-3・r2-5）。`head` がマージ先の先頭の祖先（fast-forward で
+    マージした直後か、PR がマージ先へ入った後）のときだけ、`git_merge.merged_start` は開閉で差し引くかを変える。マージ先と分かれた
+    履歴は、開閉によらず同じ範囲を読む。merge-base は `head` ごとに 1 回だけ求め、ラウンドの差分（`merged_diff`）も使う。"""
+    key = _target_key(run, head)
+    if key not in run.merge_bases:
+        run.merge_bases[key] = run.g.merge_base(run.cfg.target_commit or run.cfg.base_commit, head)
+    return run.merge_bases[key] == head
 
 
 def write_diff(run: ReviewingRun, round_no: int, suffix: str, base: str, head: str) -> Path:

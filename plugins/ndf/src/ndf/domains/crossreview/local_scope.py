@@ -11,6 +11,14 @@ from ndf.domains.crossreview import changes, round_scope, scope_decide, store
 from ndf.domains.records import mvv
 
 
+# HEAD が比較元の祖先のときの注意。`run` は読んだ PR の開閉で差し引くかを変え、開閉が前のラウンドと違えば前のラウンドを起点にせず
+# 全差分を読む。`review-scope` は GitHub を読まないので開閉を確かめられない（PR 5577 の r2-2）
+OPEN_UNKNOWN = (
+    "HEAD が比較元のブランチの祖先なので、PR の開閉で読む範囲が変わる。手元の記録だけでは開閉を確かめられないので、"
+    "PR の開閉が前のラウンドと違えば、run はこの範囲でなく全差分を読む"
+)
+
+
 class _Policy(Protocol):
     @property
     def main(self) -> Path: ...
@@ -124,7 +132,8 @@ def decide(
         # 全差分に決まっているので、範囲を変えない MVV を読まない
         return scope_decide.Scope(scope_decide.FULL, None, ()), [unread]
     if not every_section():
-        return _implementation(g, data, resolved.seats.names, changes.Range(merge_base, "HEAD"), based.branch)
+        scope, notes = _implementation(g, data, resolved.seats.names, changes.Range(merge_base, "HEAD"), based.branch)
+        return scope, notes + _open_unknown(g, scope, merge_base)
     now, unsure = _local_mvv(wt, based.mvv_ref)
     unit = scope_decide.unit_id(resolved.unit)
     number = scope_decide.current_number(data)
@@ -134,4 +143,11 @@ def decide(
     prev, reviewed = round_scope.latest_start(g, data, basis, "HEAD"), round_scope.reviewed(g, data, basis, True)
     found = scope_decide.review_scope(True, len(rounds) + 1, prev, sections, reviewed)
     got = round_scope.descended(g, found, "HEAD")
-    return got, unsure if rounds else []
+    return got, (unsure if rounds else []) + _open_unknown(g, got, merge_base)
+
+
+def _open_unknown(g: git.Git, scope: scope_decide.Scope, merge_base: str) -> list[str]:
+    """前のラウンドからの範囲で、HEAD が比較元の祖先（`merge_base` が HEAD）なら `OPEN_UNKNOWN`。全差分なら確かめない。"""
+    if scope.kind != scope_decide.SINCE or merge_base != g.rev_parse("HEAD"):
+        return []
+    return [OPEN_UNKNOWN]

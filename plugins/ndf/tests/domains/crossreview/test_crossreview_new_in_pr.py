@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from ndf.adapters import git
-from ndf.domains.crossreview import changes, round_scope, scope_decide
+from ndf.domains.crossreview import changes, local_scope, round_scope, scope_decide
 from ndf.domains.crossreview import finish_decide as fin
 
 from ._repos import commit, sh
@@ -344,3 +345,13 @@ def test_a_diff_without_new_files_or_commits_starts_no_git(monkeypatch: pytest.M
     merged = changes.merged_since(git.Git(), "h", "h", "b")
     assert changes.with_new_in_pr(git.Git(), merged, changes.Range("b", "h"), (), {}).text == ""
     assert changes.handed_files(git.Git(), merged) == ()
+
+
+@pytest.mark.parametrize(
+    ("kind", "merge_base", "expect"), [(scope_decide.SINCE, "h", True), (scope_decide.SINCE, "m", False), (scope_decide.FULL, "h", False)]
+)
+def test_review_scope_tells_that_run_may_read_the_full_diff_when_the_open_state_matters(kind: str, merge_base: str, expect: bool) -> None:
+    """PR 5577 の r2-2: HEAD が比較元の祖先なら、開閉を確かめられない `review-scope` は、run が全差分を読みうることを示す。"""
+    g = SimpleNamespace(rev_parse=lambda ref: "h")
+    notes = local_scope._open_unknown(g, scope_decide.Scope(kind, "p", ()), merge_base)
+    assert (notes == [local_scope.OPEN_UNKNOWN]) is expect

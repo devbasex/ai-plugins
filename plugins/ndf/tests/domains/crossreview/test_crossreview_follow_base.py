@@ -372,3 +372,13 @@ def test_the_round_diff_tells_whether_the_pr_read_is_open(monkeypatch: pytest.Mo
     run = SimpleNamespace(g=None, cfg=SimpleNamespace(target_commit=None, base_commit="b"), merge_bases={}, read_pr=pr)
     reviewing.merged_diff(run, "s", "h")
     assert seen == [expect]
+
+
+@pytest.mark.parametrize(("merge_base", "expect"), [("h", True), ("m", False)])
+def test_the_open_state_matters_only_when_head_is_an_ancestor_of_the_target(merge_base: str, expect: bool) -> None:
+    """PR 5577 の r2-3・r2-5: マージ先と分かれた履歴は開閉によらず同じ範囲を読むので、開閉を照らさない。merge-base は 1 回だけ求める。"""
+    asked: list[tuple[str, str]] = []
+    g = SimpleNamespace(merge_base=lambda a, b: asked.append((a, b)) or merge_base)
+    run = SimpleNamespace(g=g, cfg=SimpleNamespace(target_commit="t", base_commit="b"), merge_bases={})
+    assert reviewing.opened_matters(run, "h") is expect and reviewing.opened_matters(run, "h") is expect
+    assert asked == [("t", "h")]

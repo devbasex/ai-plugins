@@ -67,7 +67,12 @@ plugins/ndf/tests/
   - 事後条件: `target` が `start` と同じか `start` の祖先なら、また `target` が `head` と同じで `opened` が偽なら、`MergedStart(None, ())`。それ以外なら `MergedStart(<start と target をマージした tree>, <衝突したファイル>)`。`target` が `head` と同じで `opened` が真のとき（fast-forward の直後）は、`start` が `target` の祖先なので、マージした tree は `head` の tree と同じになり、差分は空になる。このときは祖先の確かめも `merge-tree` も打たず、`<head>^{tree}` を返す（`merge-tree --write-tree` を持たない Git でも止まらない。PR 5577 の r1-6）
   - 副作用: Git の起動。`merge-base`・`merge-base --is-ancestor`・`merge-tree --write-tree` を、それぞれ 0 か 1 回打つ。作業場所と index は変えない
 
-`opened` は、PR がマージ先へ入った後の読み直しと、fast-forward の直後とを分けるための印である（設計書の決定 2）。Git の履歴だけでは 2 つを見分けられないので、呼び手が PR の状態から渡す。開閉で読む範囲が変わるので、cross-review はラウンドの記録に読んだ PR が開いていたか（`scope_decide.OPENED`）を残し、収束の再利用（`_matches`）と次の差分の起点（`origin_record`）で今の開閉と照らす。記録の無いラウンドは、差し引かなかった（閉じていた）とみなす（PR 5577 の r1-2）。
+`opened` は、PR がマージ先へ入った後の読み直しと、fast-forward の直後とを分けるための印である（設計書の決定 2）。Git の履歴だけでは 2 つを見分けられないので、呼び手が PR の状態から渡す。開閉で読む範囲が変わるのは、HEAD がマージ先の先頭の祖先になる履歴（fast-forward でマージした直後と、PR がマージ先へ入った後）だけである。マージ先と分かれた履歴は、開閉によらず同じファイルと行を読む。そこで cross-review は、HEAD がマージ先の先頭の祖先のときだけ、次のように開閉を照らす（PR 5577 の r1-2・r2-3・r2-5）。
+
+- ラウンドの記録に、読んだ PR が開いていたか（`scope_decide.OPENED`）を書く。分かれた履歴のラウンドには書かない
+- 収束の再利用（`_matches`）と次の差分の起点（`origin_record`）で、記録の値と今の開閉を照らす。記録の無いラウンドは、差し引かなかった（閉じていた）とみなす。この印を足す前の版は、fast-forward の直後も差し引いていなかったためである
+- 分かれた履歴では照らさない。この印を足す前の版が書いた記録も、これまでどおり再利用できる
+- `review-scope` は GitHub を読まないので、開閉を確かめられない。前のラウンドからの範囲を返すときに HEAD が比較元の祖先なら、開閉が前のラウンドと違えば `run` は全差分を読む、という注意を結果に添える（`local_scope.OPEN_UNKNOWN`。PR 5577 の r2-2）
 
 - cross-review: `reviewing.merged_diff` が、読んだ PR（`run.read_pr`）の `opened` を渡す。`opened` は、スレッドと head を読む今の GraphQL の照会に足した `state` が `OPEN` のときに真である。要求の回数は増えない。読んだ PR が無い起動は偽を渡し、今と同じく `start..head` の差分になる
 - 工程の判定: `code_in_unreviewed_diff` が、`_merge_tip` の返す「開いた PR があったか」を渡す
@@ -129,7 +134,18 @@ plugins/ndf/tests/
     | リモートを持たないリポジトリ | 同上（設定のマージ先） | 手元のブランチ |
 
   - 副作用: Git の起動と GitHub の読み込み
-    - Git: `fetch` を 0 か 1 回（リモートを持たないリポジトリは `rev-parse` を 1 回）
+    - Git: リモートを持つリポジトリはマージ先の取得（`git_remote.fetch_ref`）を 1 回、持たないリポジトリは `rev-parse` を 1 回。取得の Git の起動とリモートへの問い合わせは、Git のバージョンで次のとおり変わる
+
+      | Git | 打つコマンド | Git の起動 | リモートへの問い合わせ |
+      | --- | --- | --- | --- |
+      | 2.41 以降 | `fetch --porcelain --refmap=` を 1 回（取得先の無い refspec。出力から SHA を読む） | 1 回 | 1 回 |
+      | 2.41 未満 | `fetch --porcelain` が使い方の誤り（終了コード 129）で返った後、`ls-remote` で SHA を読み、その SHA を `fetch` する | 3 回 | 2 回 |
+
+      2.41 未満では、これまでの `fetch` と `rev-parse` の 2 回に比べて、Git の起動とリモートへの問い合わせが各 1 回増える。それでも `fetch_ref` を使うのは、追跡参照を書き換えずに取得した SHA を読める手段が、ほかに無いためである。採らなかった案は次の 2 つである
+      - これまでの `fetch_branch_or_raise` で追跡参照へ取得する（起動は 2 回で済むが、追跡参照と、利用者の `remote.<名前>.fetch` の対応先を書き換える。PR 5577 の r1-1）
+      - 取得先の無い `fetch` の後に `FETCH_HEAD` のファイルを読む（同じ作業場所で並んで動く取得に上書きされる。#3317）
+
+      2.41 未満の経路は `fetch_ref` が既に持つもので、cross-review の取得と同じである。Git を 2.41 以降へ上げれば 1 回になる
     - GitHub: `_pr_target` を 0 か 1 回
 - `_pr_target`
   - 事後条件: 同じリポジトリの開いた PR の候補を、一覧の最後まで読んでから、マージ先の集合を求める。フォークの PR は集合に入れない（`open_pulls_of_head` の `forks` を既定の偽のまま渡す。理由は設計書の決定 3 の手順 2）。集合が空なら None、1 つならその名前を返す。2 つ以上なら `FactUnknown` を送る
@@ -177,7 +193,7 @@ plugins/ndf/tests/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `_merge_tip` | `command.base_ref`、`command._sprint_range`、`command._remote_unreviewed_range`、`reviewed_pr._merge_target` | `command.py` と `reviewed_pr.py` を読んだ | `base_ref` は手元のブランチを先に読むので使えない（決定 3 で採らなかった案）。設定のマージ先の読み方は `_sprint_range` と同じ `strategy(cwd).pr_target("sprint")` を使う。取得の書き方は `_remote_unreviewed_range` の `fetch_branch_or_raise` と `refs/remotes/<リモート>/<名前>` を使う。`reviewed_pr._merge_target` は cross-review の層にあり、依存の向きの表の決まりで `command.py` から読み込めない |
+| `_merge_tip` | `command.base_ref`、`command._sprint_range`、`command._remote_unreviewed_range`、`reviewed_pr._merge_target` | `command.py` と `reviewed_pr.py` を読んだ | `base_ref` は手元のブランチを先に読むので使えない（決定 3 で採らなかった案）。設定のマージ先の読み方は `_sprint_range` と同じ `strategy(cwd).pr_target("sprint")` を使う。取得は `git_remote.fetch_ref` が返した SHA を使う（`_remote_unreviewed_range` の `fetch_branch_or_raise` は追跡参照を書き換えるので使わない。PR 5577 の r1-1）。リモートを持たないリポジトリだけ、手元のブランチを読む。`reviewed_pr._merge_target` は cross-review の層にあり、依存の向きの表の決まりで `command.py` から読み込めない |
 | `_pr_target` | `GitHub.open_pulls_of_head`、`command.open_unit_prs` | `grep -n 'def open_pulls_of_head' plugins/ndf/src/ndf/adapters/github.py` | `open_pulls_of_head` を使う（`Pull.base_ref` がマージ先を持つ）。リポジトリの決め方は `open_unit_prs` と同じ `github.GitHub(git.remote_repo(remote), github.client())` |
 | `range_names` | `command.range_diff_kinds`、`command._diff_names` | `command.py` を読んだ | `range_diff_kinds` の前半を切り出し、`range_diff_kinds` はこれを呼んで `diff_kinds` に渡す形にする |
 | `_code_since` | `command.range_diff_kinds`、`command.diff_kinds`、`changes.merged_since` の衝突の扱い | 同上 | 起点が集めた時点のときは `range_diff_kinds` を使う。衝突したファイルの扱いは `merged_since` と同じ規則（自動マージとの差分から外し、集めた時点からの差分で扱う）を、パスの集合で書く |

@@ -36,8 +36,9 @@ UNIT = "unit"
 PR = "pr"
 # ラウンドの記録のキー（そのラウンドを回したときの状態の今の PR 番号。巻き直し `state-file --current` の前後を見分ける。#3780）
 PR_NUMBER = "pr_number"
-# ラウンドの記録のキー（そのラウンドの起動が読んだ PR が開いていたか。fast-forward でマージした直後は、開いていればマージ先の
-# 変更を差し引くので、開閉で読む範囲が変わる。記録の無いラウンドは差し引かなかった（偽）とみなす。#4721 の決定 2・PR 5577 の r1-2）
+# ラウンドの記録のキー（そのラウンドの起動が読んだ PR が開いていたか。HEAD がマージ先の先頭の祖先のラウンドだけに書く。fast-forward
+# でマージした直後は、開いていればマージ先の変更を差し引くので、開閉で読む範囲が変わる。分かれた履歴は開閉によらず同じ範囲を読むので
+# 書かない。記録の無いラウンドは差し引かなかった（偽）とみなす。#4721 の決定 2・PR 5577 の r1-2・r2-3・r2-5）
 OPENED = "pr_opened"
 # ラウンドの記録のキー（そのラウンドのレビューに使った MVV。#4076）と、その中身のキー。`MVV_ID` は MVV を見分ける値
 # （`mvv_decide.identity_of`）、`MVV_BRANCH` は MVV を読んだブランチ（`--base` がコミットのときに、`review-scope` が
@@ -244,7 +245,7 @@ class Basis(NamedTuple):
     #4369）で、`pr_optional` が真なら識別子の記録の無いラウンドも合う（読んだ PR の確認を求めない起動）。`number` は状態の
     今の PR 番号（`current_number`）、`rewound` はその番号が巻き直し後のものか（`is_rewound`。#3780）。
     `base_branch` は今回の比較元のブランチ（`run` と `review-scope` はいつも渡す。#3702・PR 4638 の r1-1）。`opened` は今回
-    読んだ PR が開いていたか（None は確かめない。PR 5577 の r1-2）。"""
+    読んだ PR が開いていたか（None は確かめない。開閉で範囲の変わらない履歴と、開閉を読まない `review-scope`。PR 5577 の r1-2）。"""
 
     base: Optional[str] = None
     reviewers: Optional[Collection[str]] = None
