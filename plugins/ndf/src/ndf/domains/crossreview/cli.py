@@ -782,7 +782,8 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
     if args.follow_base:
         reviewed = reviewed_pr.output(got.reviewed_head, got.reviewed_base, got.reviewed_pr)
         _ALWAYS_OUTPUTS.set({**_ALWAYS_OUTPUTS.get({}), "reviewed": reviewed})
-    verdict = fin.finish(got.review, cfg.handed, record_failed=got.mvv_record_failed, stop_on_hold=args.stop_on_hold)
+    handed = cfg.handed if got.handed is None else got.handed
+    verdict = fin.finish(got.review, handed, record_failed=got.mvv_record_failed, stop_on_hold=args.stop_on_hold)
     refused = _write_reviewed(args, got)
     if refused is not None:
         return refused

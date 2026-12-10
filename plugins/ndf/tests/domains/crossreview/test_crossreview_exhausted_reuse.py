@@ -14,12 +14,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from ndf.adapters import agents
-from ndf.domains.crossreview import drive_mvv, drive_tests, scope_decide, store
+from ndf.domains.crossreview import drive_mvv, drive_reuse, drive_tests, scope_decide, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.settings import DriveStopped
@@ -245,7 +246,7 @@ def test_failed_round_tests_and_a_record_without_handed_given_do_not_force_a_rer
     repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch
 ) -> None:
     """受け入れ条件 5・不変条件 I2: 止まったラウンドで実行したテストが失敗していても、`handed_given` を持たない記録でも、条件が同じなら
-    前回の結果を返し、比べられない注意は載せない。MVV の根拠は返す前に確かめ直す。"""
+    前回の結果を返し、比べられない注意は載せない。MVV の根拠は返す前に、止まったときの head（今の HEAD）で確かめ直す。"""
     st = tmp_path / "st"
     _stop("a", repos, wt, st, capsys, monkeypatch)
     ref = store.state_pr(st, PR)
@@ -253,17 +254,17 @@ def test_failed_round_tests_and_a_record_without_handed_given_do_not_force_a_rer
     data["rounds"][-1].pop(rd.HANDED_GIVEN)
     data["rounds"][-1][fin.TESTS]["status"] = fin.TEST_FAILURE
     store.write_object(ref.path, data)
-    checked: list[str] = []
+    checked: list[tuple[str, Any]] = []
     real = drive_mvv._check_final_head
 
-    def check(run: Any, final: str, rounds: int) -> Any:
-        checked.append(final)
-        return real(run, final, rounds)
+    def check(run: Any, final: str, rounds: int, local: Any = None) -> Any:
+        checked.append((final, local))
+        return real(run, final, rounds, local)
 
     monkeypatch.setattr(drive_mvv, "_check_final_head", check)
     fake, got = _reopen(capsys, monkeypatch, st, wt)
     _returned(fake, got, st, data["rounds"])
-    assert checked == [fin.MAX_ROUNDS]
+    assert checked == [(fin.MAX_ROUNDS, sh(wt, "rev-parse", "HEAD").strip())]
     assert not any("比べられない" in str(w) for w in got["warnings"])
 
 
@@ -297,7 +298,8 @@ def _findings(tmp_path: Path, *items: str) -> tuple[str, str]:
 
 def test_only_findings_not_given_to_the_stopped_round_run_again(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """受け入れ条件 1 の例外: 止まったラウンドで渡した足すべき内容をそのまま渡し直せば前回の結果を返し、同じ位置の本文を差し替えると
-    回し直して、新しい本文を修正担当へ渡す。"""
+    回し直して、新しい本文を修正担当へ渡す。渡し直さずに開き直しても、止まったラウンドで決めていなかった足すべき内容は、結果の
+    判定で扱わなかった欠けとして残る（PR 5584 の r1-1）。"""
     st = tmp_path / "st"
     _declare(repos.main, {"extension_rounds": 1})
     given = _findings(tmp_path, "見出しを直す")
@@ -307,6 +309,9 @@ def test_only_findings_not_given_to_the_stopped_round_run_again(repos: Repos, wt
     assert rows[-1][rd.HANDED_GIVEN] == [{"id": "rebuild-1", "text": "見出しを直す"}]
     fake, got = _reopen(capsys, monkeypatch, st, wt, *given)
     _returned(fake, got, st, rows)
+    fake, got = _reopen(capsys, monkeypatch, st, wt)
+    _returned(fake, got, st, rows)
+    assert got["status"] != "ok" and fin.GAP_UNHANDLED in [g["kind"] for g in got["gaps"]]
     fake, _ = _reopen(capsys, monkeypatch, st, wt, *_findings(tmp_path, "表を直す"))
     _ran_from_round_one(st, fake, len(rows))
     assert any("表を直す" in spec.argv[-1] for spec in fake.launches if spec.agent == "claude")
@@ -538,3 +543,16 @@ def test_same_conditions_checks_the_mvv_evidence_only_when_asked() -> None:
     assert scope_decide.same_conditions(record, BASIS, "d0") is True
     assert scope_decide.same_conditions(record, BASIS, "d0", checked=True) is False
     assert scope_decide.same_conditions({**record, fin.MVV_CHECKED: True}, BASIS, "d0", checked=True) is True
+
+
+def test_new_findings_are_compared_before_reading_the_head() -> None:
+    """PR 5584 の r1-3: 止まったラウンドに渡していない足すべき内容があれば、HEAD を読まずに回し直す（Git を起動しない）。"""
+
+    def unread(*_: Any) -> Any:
+        raise AssertionError("HEAD を読んだ")
+
+    cfg = SimpleNamespace(max_rounds=1, extension_rounds=1, gate_rejections=0, handed=(fin.Handed("rebuild-2", "表を直す"),))
+    journal = SimpleNamespace(pending=lambda handed: ([], list(handed)))
+    run = SimpleNamespace(data={"rounds": [dict(r) for r in ROWS_A]}, cfg=cfg, journal=journal, g=SimpleNamespace(rev_parse=unread))
+    run.warnings = []
+    assert drive_reuse.exhausted(run, POOL_B, None, unread) is None and run.warnings == []

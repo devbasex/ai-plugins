@@ -24,12 +24,16 @@ RETURNED = "head・条件が変わらず新しい材料も無いので、区分 
 
 
 class Exhausted(NamedTuple):
-    """前回の結果を返す、上限で止まった区分。`detail` は止まりの文、`rows` はその区分の記録、`plan` は今の上限で当て直した計画。"""
+    """前回の結果を返す、上限で止まった区分。`detail` は止まりの文、`rows` はその区分の記録、`plan` は今の上限で当て直した計画。
+    `head` は止まったときの head（今の HEAD と同じ。MVV の確かめ直しの対象）、`handed` は結果の判定へ渡す足すべき内容（今回の
+    `--findings` に、止まったラウンドでまだ決めていなかった分を足す。今回の引数から省いても未対応を引き継ぐ）。"""
 
     detail: str
     pool: str
     rows: list[Mapping[str, Any]]
     plan: rd.RoundPlan
+    head: str
+    handed: tuple[fin.Handed, ...]
 
 
 def reviewed_result(run: Any, basis_of: BasisOf) -> bool:
@@ -65,10 +69,11 @@ def exhausted(run: Any, pool: str, pending: Optional[Mapping[str, Any]], basis_o
         plan = rd.spent_plan(rows, rd.Counts(run.cfg.max_rounds, run.cfg.extension_rounds, run.cfg.gate_rejections, recorded), stopped)
         if plan is None:
             return None
-        head = run.g.rev_parse("HEAD")
-        if rd.stopped_head(last) != head or run.cfg.gate_rejections > recorded:
+        # 変更要求の増加と新しい足すべき内容は HEAD によらず回し直すので、HEAD を読む前に比べる（Git を起動しない）
+        if run.cfg.gate_rejections > recorded or not rd.handed_known(last, run.journal.pending(run.cfg.handed)[1]):
             return None
-        if not rd.handed_known(last, run.journal.pending(run.cfg.handed)[1]):
+        head = run.g.rev_parse("HEAD")
+        if rd.stopped_head(last) != head:
             return None
         same = scope_decide.same_conditions(last, basis_of(head), drive_tests.test_settings(run))
         if same is None:
@@ -79,7 +84,9 @@ def exhausted(run: Any, pool: str, pending: Optional[Mapping[str, Any]], basis_o
         return None
     if not same:
         return None
-    return Exhausted(rd.exhausted_detail(plan, stopped, run.cfg.settings.limits_ignored), stopped, rows, plan)
+    ids = {h.id for h in run.cfg.handed}
+    handed = run.cfg.handed + tuple(h for h in rd.handed_given(last) if h.id not in ids)
+    return Exhausted(rd.exhausted_detail(plan, stopped, run.cfg.settings.limits_ignored), stopped, rows, plan, head, handed)
 
 
 def restore_stop(run: Any, spent: Exhausted) -> None:

@@ -134,7 +134,7 @@ class Outcome(NamedTuple):
     の、書けなかった行（`key`・`outcome`）と固定の注意（`finish_decide.finish` の `record_failed`。#3959）。`reviewed_pr` は
     `reviewed_head` を head に持つと確かめた、実際に読んだ PR（`<所有者>/<リポジトリ>#<番号>`。確かめられなければ None。#4369）。
     `reviewed_base` は `reviewed_head` を読んだラウンドの比較元のブランチ（`reviewed_head` が None なら None。`--follow-base` の
-    起動の結果の `outputs.reviewed` に載せる。#3702）。"""
+    起動の結果の `outputs.reviewed` に載せる。#3702）。`handed` は結果の判定へ渡す足すべき内容（None なら `--findings` の分。#5108）。"""
 
     review: fin.Review
     summary_path: Path
@@ -146,6 +146,7 @@ class Outcome(NamedTuple):
     mvv_record_failed: Optional[dict[str, Any]] = None
     reviewed_pr: Optional[str] = None
     reviewed_base: Optional[str] = None
+    handed: Optional[tuple[fin.Handed, ...]] = None
 
 
 @dataclass
@@ -364,14 +365,14 @@ def _ingest_citations(run: _Run, errors: Optional[list[dict[str, Any]]], round_n
     return wrote
 
 
-def _summary(run: _Run, final: str, ran: Sequence[Mapping[str, Any]], reused: bool = False, recheck: bool = False) -> Outcome:
+def _summary(run: _Run, final: str, ran: Sequence[Mapping[str, Any]], reused: bool = False, local: Optional[str] = None) -> Outcome:
     """要約を書いて結果を返す。`ran` は今回の起動で再開・実行したラウンドの記録で、その数を終えたラウンドの数にする（前回の結果を
     返すときは状態ファイルのラウンドのすべて）。レビュー済みの HEAD は `ran` から選ぶ。再開したラウンドの後ろに別の区分のラウンドが
     あっても、その記録を今回のものとしない（#5120）。
     前回の収束と責了は、根拠の記述を確かめ終えた head のものだけを返すので、確かめ直さない（`scope_decide.read_by_all_head`）。上限で
-    止まった結果はそうとは限らないので、`recheck` で確かめ直す（#5108）。"""
+    止まった結果はそうとは限らないので、止まったときの head `local` で確かめ直す（#5108）。"""
     rounds = len(ran)
-    check = drive_mvv._FinalCheck(True) if reused and not recheck else drive_mvv._check_final_head(run, final, rounds)
+    check = drive_mvv._FinalCheck(True) if reused and local is None else drive_mvv._check_final_head(run, final, rounds, local)
     if not reused:  # 前回の結果を返すだけの打ち直しは、別の費用を負う先に指標を書かない
         experiment.record(run.data, list(run.journal.rows.values()), run.seats, final)
     path = run.cfg.state_dir / SUMMARY_NAME
@@ -903,7 +904,7 @@ def _exhausted(run: _Run) -> Optional[Outcome]:
     if spent is None:
         return None
     drive_reuse.restore_stop(run, spent)
-    return _summary(run, fin.MAX_ROUNDS, spent.rows, reused=True, recheck=True)
+    return _summary(run, fin.MAX_ROUNDS, spent.rows, reused=True, local=spent.head)._replace(handed=spent.handed)
 
 
 def _plan(run: _Run) -> rd.RoundPlan:

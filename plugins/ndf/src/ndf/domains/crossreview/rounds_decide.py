@@ -419,9 +419,15 @@ def stopped_head(last: Mapping[str, Any]) -> str:
 def handed_known(last: Mapping[str, Any], undecided: Sequence[fin.Handed]) -> bool:
     """まだ決めていない足すべき内容 `undecided` が、止まったラウンドの `handed_given` に id と本文の組ですべて含まれるか（#5108 の
     決定 1 の (5)）。`handed_given` の無い記録は空の並びとみなす（決定 3 の表）。"""
+    pairs = set(handed_given(last))
+    return all(item in pairs for item in undecided)
+
+
+def handed_given(last: Mapping[str, Any]) -> tuple[fin.Handed, ...]:
+    """止まったラウンドの `handed_given`（そのラウンドでまだ決めていなかった足すべき内容）。無い・読めない行は除く。"""
     given = last.get(HANDED_GIVEN)
-    pairs = {(row.get("id"), row.get("text")) for row in given if isinstance(row, Mapping)} if isinstance(given, list) else set()
-    return all((item.id, item.text) in pairs for item in undecided)
+    rows = given if isinstance(given, list) else ()
+    return tuple(fin.Handed(str(row.get("id")), str(row.get("text"))) for row in rows if isinstance(row, Mapping))
 
 
 def exhausted_detail(plan_: RoundPlan, pool: str, ignored: bool) -> str:
