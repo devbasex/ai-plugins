@@ -140,7 +140,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
 - **対象ファイル:**
   - `plugins/ndf/src/ndf/checks/child_deps.py`
   - `plugins/ndf/tests/checks/test_child_deps.py`
-- **変更内容:** 詳細設計書の「子の表と `child-deps`」のとおり、`_every_closure` を足し、`check` の頭で呼ぶ
+- **変更内容:** 詳細設計書の「子の表と `child-deps`」のとおり、`_every_closure` を足し、`check` の頭で 1 回だけ呼ぶ。返した閉包の表を `import_findings` と `plan_findings` へ渡し、既存の検査が `closure` を呼び直さないようにする
 - **満たす受け入れ条件:** 5233:10
 - **進め方:** 失敗するテスト（モジュールを持たず表の書き手でもない子どうしの `needs` に輪を足すと `CheckError`）→ 実装 → 整理
 

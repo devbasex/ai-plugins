@@ -57,7 +57,7 @@ plugins/ndf/
 | `src/ndf/checks/model.py` | 変更 | 指摘に組のほかのファイルを持たせ、新しい設定値を確かめる | 無し | モジュール | `Finding`・`load_rules`（変更） |
 | `src/ndf/checks/rules.json` | 変更 | 比べる本体の最小のノードの数を持つ | 無し | 設定 | `copy_dup.min_body_nodes`（新設） |
 | `src/ndf/checks/ratchet.json` | 変更 | `copy-dup-body` の基準の最初の行と、下げた `copy-dup` の基準を持つ | 無し | 設定 | `rules.copy-dup-body`（新設）・`rules.copy-dup`（変更） |
-| `src/ndf/checks/child_deps.py` | 変更 | 表のすべての子について `needs` の輪を見つける | `ndf.checks.model` | モジュール | `check`（変更）・`_every_closure`（新設） |
+| `src/ndf/checks/child_deps.py` | 変更 | 表のすべての子について `needs` の輪を見つけ、その閉包を既存の検査でも使う | `ndf.checks.model` | モジュール | `check`・`import_findings`・`_reach`・`plan_findings`・`_table_findings`（変更）・`_every_closure`（新設） |
 | `src/ndf/checks/children.json` | 変更 | X0 に `ndf.safe_read` を足し、`summary` に実装の PR で足せる変更を書く | 無し | 設定 | X0 の `packages`・`summary`（変更） |
 | `src/ndf/checks/README.md` | 変更 | copy-dup の指摘の直し方と、子の表の変更の条件の正本 | 無し | 文書 | 「コピーで生まれた重複の規則」・「子の表の規則」（変更） |
 | `contracts/data/review-criteria.json` | 変更 | 修正担当に README を読ませる項目を持つ | 無し | 設定 | `document.copy_dup`（新設） |
@@ -339,14 +339,16 @@ plugins/ndf/
 
 満たす決定: 決定 1・6、受け入れ条件 1・10・11
 
-分け方の理由: 子の表の変更は設計書の「子の表の変更」の 1 行だけで、X0 の `packages` に `ndf.safe_read` を足す。決定 6 の条件 2 のために、`child-deps` が表のすべての子について輪を見つけるようにする。輪の判定は、今の `closure` が閉包をたどる途中で見つける処理をそのまま使い、新しい関数 `_every_closure` が表のすべての子について `closure` を呼ぶだけにする。輪を見つける処理を 2 か所に書かないためである。
+分け方の理由: 子の表の変更は設計書の「子の表の変更」の 1 行だけで、X0 の `packages` に `ndf.safe_read` を足す。決定 6 の条件 2 のために、`child-deps` が表のすべての子について輪を見つけるようにする。輪の判定は、今の `closure` が閉包をたどる途中で見つける処理をそのまま使い、新しい関数 `_every_closure` が表のすべての子について `closure` を 1 回ずつ呼び、子ごとの閉包の表を返す。輪を見つける処理を 2 か所に書かないためである。これまで、`import_findings`（`_reach` を通して）と `_table_findings` は、それぞれ必要な子の閉包を `closure` で計算している。この設計では、`check` が `_every_closure` の表を 1 回だけ作り、`import_findings` と `plan_findings`（`_table_findings`）へ渡す。全行の輪の検査と既存の検査が同じ走査の結果を使い、同じ閉包を 2 回計算しない。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_every_closure` | `src/ndf/checks/child_deps.py` | 新設 | `_every_closure(children: Children) -> None` | 表のすべての子について `closure` を呼び、輪があれば `CheckError` を送出する |
-| `check` | `src/ndf/checks/child_deps.py` | 変更 | 変えない | 指摘を集める前に `_every_closure` を呼ぶ |
+| `_every_closure` | `src/ndf/checks/child_deps.py` | 新設 | `_every_closure(children: Children) -> dict[str, frozenset[str]]` | 表のすべての子について `closure` を 1 回ずつ呼び、子の記号 → 閉包の表を返す。輪があれば `CheckError` を送出する |
+| `check` | `src/ndf/checks/child_deps.py` | 変更 | 変えない | 指摘を集める前に `_every_closure` を 1 回呼び、その表を `import_findings` と `plan_findings` へ渡す |
+| `import_findings`・`_reach` | `src/ndf/checks/child_deps.py` | 変更 | 引数に閉包の表 `closures: Mapping[str, frozenset[str]]` を足す | `closure` を呼ばず、表から閉包を引く |
+| `plan_findings`・`_table_findings` | `src/ndf/checks/child_deps.py` | 変更 | 引数に閉包の表 `closures: Mapping[str, frozenset[str]]` を足す | `closure` を呼ばず、表から閉包を引く |
 
 ### 異常系の処理
 
