@@ -485,25 +485,54 @@ def test_5550_a_busy_diff_write_is_retried_from_the_listed_pulls_without_listing
     assert _view(running)[0].touches[("a", "r1")].pulls == {("o/r", 5)} and running.memory.listed == {}
 
 
-def test_5550_a_cycle_past_its_deadline_is_cut_and_a_started_db_operation_that_waits_past_it_is_retried(running, github, monkeypatch):
-    """DB の操作を始める前に周の締め切りに届いたら、リトライへ渡さずに周だけを打ち切る。始めた操作のロックの待ちが
-    締め切りまで続いた `StoreBusy` は、締め切りの後でもリトライへ渡す。"""
+class _Canceled(Exception):
+    """PostgreSQL の待ちの上限による取り消し（SQLSTATE 57014）の代わり。"""
 
-    def before_compare(ctx):
-        ctx.deadline = touches.time.monotonic() - 1
-        touches.compare_overlaps(ctx)
+    sqlstate = "57014"
 
-    monkeypatch.setattr(touches, "_one_round", before_compare)
+
+def _before_compare(ctx):
+    ctx.deadline = touches.time.monotonic() - 1
+    touches.compare_overlaps(ctx)
+
+
+def _failing_operation(error):
+    def one_round(ctx):
+        def body(conn):
+            raise error
+
+        touches._on_own_db(ctx, body)
+
+    return one_round
+
+
+@pytest.mark.parametrize(
+    "one_round",
+    [
+        _before_compare,
+        _failing_operation(store_deadline.Expired("DB の操作が締め切りまでに終わらない")),
+        _failing_operation(sa.exc.OperationalError("SELECT 1", {}, _Canceled("canceling statement due to statement timeout"))),
+    ],
+    ids=["before-the-operation", "the-operation-did-not-finish", "postgresql-canceled-it"],
+)
+def test_5550_a_cycle_that_reaches_its_deadline_without_a_lock_conflict_is_cut(running, github, monkeypatch, one_round):
+    """周の締め切り（観測の予算）に届いただけなら、ロックの取り合いが無いので、リトライへ渡さずに周だけを打ち切る。
+    操作を始める前に届いた場合も、保存層が始めた操作を締め切りで打ち切った場合も同じ。"""
+    monkeypatch.setattr(touches, "_one_round", one_round)
     assert _observe(running) == {"found": 0, "noticed": 0, "completable": False}
 
-    def locked(conn, ctx):
-        ctx.deadline = touches.time.monotonic() - 1
-        raise store.StoreBusy("ステートマシンの DB の書き込みが待った: database is locked")
 
-    monkeypatch.setattr(touches, "_one_round", lambda ctx: touches._on_own_db(ctx, lambda conn: locked(conn, ctx)))
+def test_5550_a_lock_conflict_that_waits_past_the_deadline_is_retried(running, github, monkeypatch):
+    """SQLite のロックの取り合い（`database is locked`）は、待ちが周の締め切りを越えてもリトライへ渡す。"""
+
+    def locked(ctx):
+        ctx.deadline = touches.time.monotonic() - 1
+        raise sa.exc.OperationalError("BEGIN IMMEDIATE", {}, Exception("database is locked"))
+
+    monkeypatch.setattr(touches, "_one_round", lambda ctx: touches._on_own_db(ctx, lambda conn: locked(ctx)))
     with pytest.raises(store.StoreBusy) as raised:
         _observe(running)
-    assert not isinstance(raised.value, touches.CycleSpent)
+    assert not isinstance(raised.value, store.StoreDeadline)
 
 
 def test_design_overlap_makes_both_rows_wait_and_an_unreadable_design_keeps_the_setting(running, github):
