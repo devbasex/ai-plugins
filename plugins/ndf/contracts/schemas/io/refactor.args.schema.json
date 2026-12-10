@@ -160,6 +160,18 @@
         "--branch",
         "--base",
         "--scope"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "--pr"
+          ]
+        },
+        {
+          "required": [
+            "--pr-base"
+          ]
+        }
       ]
     },
     {

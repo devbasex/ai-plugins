@@ -142,7 +142,7 @@ def _picked_pr(a: argparse.Namespace, ports: drive.Ports) -> drive.Ports | dict[
         # `main` は GitHubError を transient にする。PR を選べない失敗はここで precondition にそろえる
         summary = f"{work.remote_repo()} の PR を探す GitHub の認証を取得できない"
         return result.stopped(TOOL, "precondition", str(exc).strip() or summary, summary=summary)
-    got = sprint_pr.pick_open_pr(hub, a.branch, a.pr_base)
+    got = sprint_pr.pick(hub, a.branch, a.pr_base)
     if isinstance(got, sprint_pr.Unpicked):
         return result.stopped(TOOL, "precondition", got.detail, summary=got.summary)
     a.pr = got
@@ -264,9 +264,11 @@ def _parser() -> argparse.ArgumentParser:
 
 def _drive_parsers(sub: Any) -> tuple[argparse.ArgumentParser, ...]:
     r = sub.add_parser("run", help="1 回の実行を提案から最終ゲートまで進める")
+    # PR の番号か、PR を選ぶマージ先のどちらか一方だけを受ける。引数のスキーマでもどちらか一方だけを通す（`checks.spec_args`）
+    either = ("--pr", "--pr-base")
     target = r.add_mutually_exclusive_group(required=True)
-    target.add_argument("--pr", type=int)
-    target.add_argument("--pr-base")
+    for action in (target.add_argument("--pr", type=int), target.add_argument("--pr-base")):
+        action.ndf_one_of = either
     r.add_argument("--branch", required=True)
     r.add_argument("--base", required=True)
     r.add_argument("--scope", nargs="+", required=True)
