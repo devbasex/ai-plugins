@@ -18,7 +18,7 @@ class Unpicked(NamedTuple):
     detail: str
 
 
-def pick_open_pr(hub: github.GitHub, branch: str, pr_base: str) -> int | Unpicked:
+def pick(hub: github.GitHub, branch: str, pr_base: str) -> int | Unpicked:
     """`hub` のリポジトリで、head が `branch`・マージ先が `pr_base` の開いた PR（フォークを除く）の番号を返す。"""
     where = f"{hub.repo} の {branch} から {pr_base} への"
     try:
