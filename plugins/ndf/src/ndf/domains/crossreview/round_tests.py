@@ -201,11 +201,11 @@ def select(work: Path, g: git.Git, start: str, head: str, carried: Sequence[str]
         raise DriveStopped("precondition", f"関連するテストを選べない（{start}..{head}）: {exc}") from None
     picked = related.picked_in(work, changed, tracked)
     known = set(tracked)
-    kept = tuple(sorted({f for f in carried if f in known and related.is_collected(f)}))
-    files = sorted({f for f in picked.files if f in known} | set(kept))
+    kept = {f for f in carried if f in known and related.is_collected(f)}
+    files = sorted({f for f in picked.files if f in known} | kept)
     runs, rest = scoped.scoped_runs(suites, files)
     unrunnable = tuple(f for f in rest if related.is_test_file(f))
-    return Selection(tuple(runs), tuple(files), unrunnable, len(picked.unmapped), kept, picked.unreadable)
+    return Selection(tuple(runs), tuple(files), unrunnable, len(picked.unmapped), tuple(sorted(kept)), picked.unreadable)
 
 
 # --- 実行する --------------------------------------------------------------------------------
