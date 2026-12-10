@@ -231,7 +231,7 @@ NDF の状態の保存先 `.local/state/ndf` は、NDF のほかの処理がこ�
 
 | 項目 | 規則 |
 | --- | --- |
-| 検査するディレクトリ | (1) メインディレクトリ・登録済みの worktree・今の worktree のそれぞれから下のすべてのディレクトリ。シンボリックリンクのディレクトリ、`tickets/read.py` の `SCAN_SKIP_DIRS` にある名前（`.git` と、`node_modules`・`.venv`・`__pycache__` などの依存とキャッシュの保存先）のディレクトリ、`.claude`・`.codex` の中はたどらない。たどらない名前は `SCAN_SKIP_DIRS` だけで決め、この設計で名前を足さない（`dist`・`build` などはたどる）。(2) 作業ディレクトリと、その上のすべてのディレクトリ |
+| 検査するディレクトリ | (1) メインディレクトリ・登録済みの worktree・今の worktree のそれぞれから下のすべてのディレクトリ。子のディレクトリへ降りるときは、シンボリックリンクのディレクトリと、名前が `tickets/read.py` の `SCAN_SKIP_DIRS`（`.git` と、`node_modules`・`.venv`・`__pycache__` などの依存とキャッシュの保存先）・`.claude`・`.codex` のどれかに当たるディレクトリを除く（今の `_walk_dirs` のまま）。この設計では `SCAN_SKIP_DIRS` に名前を足さない（`dist`・`build` などには降りる）。(2) 作業ディレクトリと、その上のすべてのディレクトリ |
 | 検査するファイル | 検査するディレクトリにある `.claude/settings.json`・`.claude/settings.local.json`（`env` の項目）と `.codex/config.toml`（`shell_environment_policy.set` の項目）。`.claude`・`.codex` とファイルがリンクなら解決先を読む。読めないファイルと形の合わないファイルは飛ばす |
 | 止まる変数 | `REDMINE_URL`・`HTTPS_PROXY`・`HTTP_PROXY`・`ALL_PROXY`・`SSL_CERT_FILE`・`SSL_CERT_DIR`。大文字と小文字を区別しない。1 つでも定めていれば、キーを送らずに `endpoint_from_project` で止まり、ファイルの場所と変数の名前を出す |
 | 検査から外す設定 | `.claude`・`.codex` のリンクを解決した実体が、利用者の設定の場所と同じディレクトリなら、その中の設定は検査しない。利用者の設定の場所は、ホームの `.claude`・`.codex`、`CLAUDE_CONFIG_DIR`（無ければホームの `.claude`）、`CODEX_HOME` を、それぞれリンクを解決して求める。利用者の設定を検査から外すのは、利用者が自分の設定（`~/.claude` など）をリポジトリの中に置いていても、その設定のプロキシや証明書の指定で止まらないためである。ホームは `HOME` から求め、`HOME` が未設定か空なら `Path.home()` の値を使う（今の `user_config_dirs` のまま）。環境変数を絞って起動した実行でも、利用者の設定を同じく検査から外すためである |
