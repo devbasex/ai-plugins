@@ -419,9 +419,25 @@ def stopped_head(last: Mapping[str, Any]) -> str:
 def handed_known(last: Mapping[str, Any], undecided: Sequence[fin.Handed]) -> bool:
     """まだ決めていない足すべき内容 `undecided` が、止まったラウンドの `handed_given` に id と本文の組ですべて含まれるか（#5108 の
     決定 1 の (5)）。`handed_given` の無い記録は空の並びとみなす（決定 3 の表）。"""
+    pairs = set(handed_given(last))
+    return all(item in pairs for item in undecided)
+
+
+def fixer_handed(last: Mapping[str, Any], handed: Sequence[fin.Handed]) -> Sequence[fin.Handed]:
+    """修正の結果と組にする足すべき内容の候補。ラウンド `last` の `handed_given`（中断した `run` の修正担当へ渡した本文）と、今の
+    `--findings` の `handed`（駆動の外でホストが直した本文）の両方を、id と本文の組の重なりを除いて並べる。前の起動が残した修正の
+    結果を読み込む `run` の再開と `merge-fix` が使う（PR 5584 の r3-1・r4-1・r5-1・r6-1）。同じ id に本文が 2 つあれば、どちらへの
+    決定かは結果の行の `text` で決める（`FindingJournal.apply_fix`。決められない決定は記録しない）。"""
+    given = handed_given(last) if HANDED_GIVEN in last else ()
+    seen = set(given)
+    return (*given, *(h for h in handed if h not in seen))
+
+
+def handed_given(last: Mapping[str, Any]) -> tuple[fin.Handed, ...]:
+    """止まったラウンドの `handed_given`（そのラウンドでまだ決めていなかった足すべき内容）。無い・読めない行は除く。"""
     given = last.get(HANDED_GIVEN)
-    pairs = {(row.get("id"), row.get("text")) for row in given if isinstance(row, Mapping)} if isinstance(given, list) else set()
-    return all((item.id, item.text) in pairs for item in undecided)
+    rows = given if isinstance(given, list) else ()
+    return tuple(fin.Handed(str(row.get("id")), str(row.get("text"))) for row in rows if isinstance(row, Mapping))
 
 
 def exhausted_detail(plan_: RoundPlan, pool: str, ignored: bool) -> str:

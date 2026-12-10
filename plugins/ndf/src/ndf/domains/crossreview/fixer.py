@@ -96,13 +96,18 @@ def _fix_prompt(
         lines = [f"{where}次を 1 件ずつ直すか、理由を添えて見送る。直したらコミットする（push しない）。"]
     lines += [f"- {f['id']}: {f['text']}" + _where(f) + criteria_decide.fixer_impact(f) for f in open_]
     lines += [f"- {h.id}: 足すべき内容 {h.text}" for h in handed]
+    if handed:
+        # 結果の行の本文で、同じ id の前の本文と今の本文のどちらへの決定かを決める（PR 5584 の r7-1）
+        lines.append("足すべき内容への結果には、直した場合も見送った場合も、上の「足すべき内容」の後ろの本文をそのまま text に書く。")
     # 責了のラウンドは、コミットの無い修正でも `self_review` が要る（無ければ責了にならない）ので、形にもキーを載せる
     review_key = f', "{SELF_REVIEW}": "<読んで確かめたこと>"' if extra.self_review else ""
     shape = (
         '{"pr": '
         + str(run.ref.origin_pr)
         + ', "commit": "<最後のコミット>", "findings": [{"id": "<上の id>", "outcome": "fixed|deferred", "reason": "<見送った理由>", '
-        + '"defer": "<deferred のときだけ needs_user|filed|not_applicable>"}]'
+        + '"defer": "<deferred のときだけ needs_user|filed|not_applicable>"'
+        + (', "text": "<足すべき内容のときだけ、その本文>"' if handed else "")
+        + "}]"
         + review_key
         + "}"
     )
@@ -183,9 +188,12 @@ def _fix_record(
     return {"commit": found.get("commit"), "reported": len(reported), "fixed": fixed, **kept}
 
 
-def take_fix(run: FixRun, path: Path, round_no: int, mvv: Optional[str] = None) -> dict[str, Any]:
-    """修正の結果をジャーナルへ読み込む。結果ファイルは呼び手が状態ファイルへ書いてから `consume` で移す。"""
-    return _fix_record(run.journal, run.ref, path, run.cfg.handed, round_no, mvv)
+def take_fix(
+    run: FixRun, path: Path, round_no: int, mvv: Optional[str] = None, handed: Optional[Sequence[fin.Handed]] = None
+) -> dict[str, Any]:
+    """修正の結果をジャーナルへ読み込む。結果ファイルは呼び手が状態ファイルへ書いてから `consume` で移す。`handed` はその修正担当へ
+    渡した足すべき内容（None なら今回の `--findings`。前の起動が残した結果は `rd.fixer_handed` で選ぶ）。"""
+    return _fix_record(run.journal, run.ref, path, run.cfg.handed if handed is None else handed, round_no, mvv)
 
 
 def consume(path: Path, round_no: int, label: str = "round") -> None:
@@ -197,7 +205,8 @@ def consume(path: Path, round_no: int, label: str = "round") -> None:
 def merge_fix(state_dir: Path, pr: int, path: Path, handed: Sequence[fin.Handed] = ()) -> int:
     """駆動の外で残った修正の結果ファイルを、最後のラウンドへ `run` と同じ形でマージする（`merge-fix`。#2770）。
     ジャーナルへ反映して状態ファイルへ書いてから結果ファイルを移し、マージしたラウンドの番号を返す。`handed` は `run` へ
-    渡した足すべき内容（`--findings`）で、その id の決定もジャーナルの行にする。
+    渡した足すべき内容（`--findings`）で、その id の決定もジャーナルの行にする。ラウンドに修正担当へ渡した記録（`handed_given`）が
+    あれば、`handed` でなくその記録と組にする（`run` の再開と同じ。PR 5584 の r4-1）。
     番号が合わなければ `store.FixResultMismatch`（何も書かない）。"""
     ref = store.state_pr(state_dir, pr)
     data = store.read_state(ref)
@@ -206,7 +215,7 @@ def merge_fix(state_dir: Path, pr: int, path: Path, handed: Sequence[fin.Handed]
         rounds.append({"round": 1})
     round_no = rounds[-1].get("round") or len(rounds)
     journal = FindingJournal(store.list_of(data, store.FINDINGS))
-    rounds[-1]["fix"] = _fix_record(journal, ref, path, handed, round_no)
+    rounds[-1]["fix"] = _fix_record(journal, ref, path, rd.fixer_handed(rounds[-1], handed), round_no)
     data[store.FINDINGS] = list(journal.rows.values())
     store.write_object(ref.path, data)
     consume(path, round_no)

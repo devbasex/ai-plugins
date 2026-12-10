@@ -86,6 +86,43 @@ def _journal_row(fid: str, round_no: int, text: str, by: Any, key: Optional[str]
     }
 
 
+def _handed_text(known: Sequence[str], told: Any) -> Optional[str]:
+    """足すべき内容への決定 1 行が当たる本文（`known` はその id の本文の候補、`told` は結果の行の `text`）。`text` があれば候補の数に
+    よらず同じ本文だけ、無ければ候補が 1 つのときだけその本文。決められなければ None（PR 5584 の r6-2・r7-2）。"""
+    if isinstance(told, str):
+        return told if told in known else None
+    return known[0] if len(known) == 1 else None
+
+
+def _unlisted_handed(row: Optional[Mapping[str, Any]], told: Any) -> bool:
+    """渡した一覧に id の無い結果の行（行の `text` が `told`、その id のジャーナルの行が `row`）が、照らす本文の無い足すべき内容への
+    決定か。`text` を書いた新しい id と、前に記録した足すべき内容の行と本文の合わない結果が当たる（PR 5584 の r8-3）。"""
+    if row is None:
+        return isinstance(told, str)
+    return row.get("by") == BY_HANDED and told != row.get("text")
+
+
+def _check_handed(items: Sequence[Any], texts: Mapping[str, Sequence[str]], rows: Mapping[str, Mapping[str, Any]]) -> None:
+    """足すべき内容への決定のうち、どの本文への決定か決められないものがあれば `store.FixResultMismatch`（何も書き換える前に呼ぶ）。
+    渡した一覧（`texts`）に id が無くても、足すべき内容への決定と見分けられる行（`_unlisted_handed`）は止める。"""
+    unsure = [
+        fid
+        for item in items
+        if isinstance(item, dict)
+        and item.get("outcome") in fin.DECIDED
+        and (
+            _handed_text(texts[fid], item.get("text")) is None
+            if (fid := str(item.get("id"))) in texts
+            else _unlisted_handed(rows.get(fid), item.get("text"))
+        )
+    ]
+    if unsure:
+        raise store.FixResultMismatch(
+            f"足すべき内容 {'・'.join(unsure)} への決定が、どの本文への決定か決められない。結果の行の text に、渡した足すべき内容の"
+            "本文をそのまま書き、修正に使った一覧を --findings に渡してマージし直す"
+        )
+
+
 def with_occurrences(data: dict[str, Any]) -> bool:
     """状態ファイルの指摘のうち発生の値の無いもの（前のバージョンが書いた指摘）へ新しい値を書く。書いたら真。"""
     wrote = False
@@ -741,7 +778,10 @@ class FindingJournal:
 
     def pending(self, handed: Sequence[fin.Handed]) -> tuple[list[dict[str, Any]], list[fin.Handed]]:
         """修正担当へ渡す未解決の指摘と、まだ決めていない足すべき内容。"""
-        undecided = [h for h in handed if h.id not in self.rows or self.rows[h.id].get("outcome") not in fin.DECIDED]
+        # 同じ id でも本文が違えば、前の本文への決定は当てない（同じ位置の足すべき内容の差し替え。PR 5584 の r2-2）
+        undecided = [
+            h for h in handed if (row := self.rows.get(h.id)) is None or row.get("outcome") not in fin.DECIDED or row.get("text") != h.text
+        ]
         return self.handable(), undecided
 
     def apply_fix(
@@ -752,8 +792,15 @@ class FindingJournal:
         値だけを残す（無い・知らない値の見送りは区分の無い見送りとして記録され、承認ゲートの保留になる。#3959）。
 
         NDF が機械で確かめて作った指摘（閉じるのは機械の確かめだけ）への結果は、終わり方を変えず、修正担当の理由だけを残す。返す件にも入れない。返した件のうち直した指摘は、修正のコミットを
-        送り直した後に直したへ戻るためである（#4109）。"""
-        texts = {h.id: h.text for h in handed}
+        送り直した後に直したへ戻るためである（#4109）。
+
+        足すべき内容への決定は、id と本文の組を確かめられたものだけを記録する（`_handed_text`）。確かめられない決定が 1 件でもあれば、
+        どの行も書き換えずに `store.FixResultMismatch` で止める（結果ファイルを直してマージし直せる。PR 5584 の r6-1・r6-2・r7-1・r7-2）。
+        `handed` に id の無い結果でも、足すべき内容への決定と見分けられれば止める（`_unlisted_handed`。r8-3）。"""
+        texts: dict[str, list[str]] = {}
+        for h in dict.fromkeys(handed):
+            texts.setdefault(h.id, []).append(h.text)
+        _check_handed(items, texts, self.rows)
         taken = []
         for item in items:
             if not isinstance(item, dict) or item.get("outcome") not in fin.DECIDED:
@@ -764,9 +811,8 @@ class FindingJournal:
             if row is not None and row.get("by") == BY_NDF:
                 row[FIXER_REASON] = reason
                 continue
+            row = self._handed_row(fid, item.get("text"), texts, round_no)
             taken.append(item)
-            if row is None and fid in texts:
-                row = self.rows[fid] = _journal_row(fid, round_no, texts[fid], BY_HANDED)
             if row is None:
                 continue
             row |= {"outcome": item["outcome"], "reason": reason}
@@ -781,6 +827,15 @@ class FindingJournal:
             if item["outcome"] == fin.FIXED:
                 row[REVIEW_FIXED_AT] = jsonl.now_exact()
         return taken
+
+    def _handed_row(self, fid: str, told: Any, texts: Mapping[str, list[str]], round_no: int) -> Optional[dict[str, Any]]:
+        """修正の結果の 1 行（id `fid`・行の `text` が `told`）の決定を当てる行。足すべき内容は `_handed_text` で決めた本文の行に当て、
+        本文の違う足すべき内容の行は作り直す。`_check_handed` を通った結果だけを渡す。"""
+        row = self.rows.get(fid)
+        text = _handed_text(texts[fid], told) if fid in texts else None
+        if text is not None and (row is None or (row.get("by") == BY_HANDED and row.get("text") != text)):
+            row = self.rows[fid] = _journal_row(fid, round_no, text, BY_HANDED)
+        return row
 
     def reopen(self, fids: Sequence[str]) -> None:
         """直したとした指摘を未解決へ戻す（修正が PR に届かなかった）。"""
