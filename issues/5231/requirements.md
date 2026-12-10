@@ -114,7 +114,8 @@
 - [ ] 14. CI を待つ前の最終の判定は、GitHub の衝突の状態（REST の `mergeable`）で行う。手元の確かめが「衝突なし」でも、GitHub が衝突と判定すれば `base_conflict` で `base-sync` へ進む（退行しない）
       前提の確認（今のコードがすでに満たしている証拠。件数は条件ではない）: 2026-12-10 に、`origin/main` の 1e80c9399 と同じテストとコードで `pytest plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py` を打ち、`test_a_conflicting_pr_without_checks_stops_at_once_with_base_conflict` を含む 29 件が通った。実装の後もこのテストが通り続けることを条件とする
 - [ ] 15. GitHub の `mergeable` が `UNKNOWN`（計算中。REST の null）の間は、その値で衝突の有無を決めない（退行しない）
-      前提の確認: 同じ実行で `test_github_pull.py` の `test_from_graphql_maps_mergeable_to_the_rest_values`（`UNKNOWN` → None）が通る。`adapters/ci.py` の待ちは None の間 PR を読み直す
+      前提の確認: （未確認: `UNKNOWN` を None に変えるテスト `plugins/ndf/tests/adapters/test_github_pull.py` の `test_from_graphql_maps_mergeable_to_the_rest_values` が通ることを、実際に打って確かめた記録が無い）。`adapters/ci.py` の待ちが None の間 PR を読み直すことは、コードを読んで確かめた。実装の後に、このテストが通ることを条件とする
+      補足（2026-12-10 に追記。条件の中身は変えていない）: これまでこの行は「14 と同じ実行で通る」と書いていた。しかし 14 で記録した実行は `test_ci_cli_watch_stall.py` だけを指定しており、別のファイルの `test_github_pull.py` は収集されない。そのため、確かめた記録の無いものとして書き直した
 - [ ] 16. `mergeStateStatus` が `BLOCKED` か `BEHIND` で、`mergeable` が `MERGEABLE` の PR を、衝突と扱わない（退行しない）
       前提の確認: コードを読んで確かめた。`conflict-check` は `DIRTY` だけを、`ndf ci watch` は `mergeable` だけを見る。この組を縛るテストは今は無い
       補足（2026-12-10 に追記。条件の中身は変えていない）: `MERGEABLE` は GitHub の GraphQL の値で、REST の `mergeable` の true と同じ意味である。ほかの条件と設計書は REST の値で書いている
