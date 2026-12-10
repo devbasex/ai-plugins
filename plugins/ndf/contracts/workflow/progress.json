@@ -94,6 +94,7 @@
     {"level": "plan", "kind": "idle_listed", "actors": ["organizer"], "scope": "table"},
     {"level": "plan", "kind": "idle_adjusted", "actors": ["organizer"], "scope": "table"},
     {"level": "plan", "kind": "plan_started", "actors": ["organizer"], "scope": "table", "state": "running"},
+    {"level": "plan", "kind": "plan_resumed", "actors": ["organizer"], "scope": "table"},
     {"level": "plan", "kind": "plan_paused", "actors": ["organizer"], "scope": "table", "state": "paused"},
     {"level": "plan", "kind": "plan_completed", "actors": ["durable"], "scope": "table", "state": "completed"},
     {"level": "plan", "kind": "plan_cancelled", "actors": ["organizer"], "scope": "table", "state": "cancelled"},

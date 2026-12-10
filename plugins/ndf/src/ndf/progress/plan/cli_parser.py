@@ -9,6 +9,7 @@ ndf lanes start <計画のファイル> [<スプリント実行計画のファ�
                                                  計画を始めて耐久ワークフローを切り離して起動する。実行中か区切りで止めた計画なら、
                                                  実行中の作業へ再開の指示を書く（実行中の計画では、耐久ワークフローが動いていないときだけ起動する）
 ndf lanes start --resume <計画>                   ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する（再開の指示は上と同じ）
+ndf lanes start ... [--rerun <実行 ID>]...        外部への操作が完了していないと確かめ、流し直してよいと判断した失敗した実行の ID を plan_resumed の rerun に記録する（ID ごとに付ける）
 ndf lanes run <計画> [--instructed]              計画を進める耐久ワークフローを前で流す。実行のキーのロックを取った後に実行中の作業へ
                                                  再開の指示を書く（start が切り離して打つ --instructed は書かない）
 ndf lanes wait <計画> [--after <番号>]           計画の知らせ（リクエスト・終わり・止まり）を、渡した番号より後からすべて待って返す
@@ -206,6 +207,17 @@ def _start_args(begin: argparse.ArgumentParser) -> None:
         help="ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画のファイルと一緒には渡さない",
     )
     resume.ndf_one_of = either
+    begin.add_argument(
+        "--rerun",
+        action="append",
+        default=[],
+        metavar="実行 ID",
+        help="保存済みの計画の開始または再開が受理されると、start は実行履歴で確認できた失敗の ID を、"
+        "--rerun の指定に関係なく再開の記録 plan_resumed の failed に記録する（計画を新しく作るときは記録しない）。"
+        "実行履歴を読めない場合は failed を空にする。この場合、--rerun を指定すると拒否される。"
+        "外部への操作（受け取りを確かめられない配信、GitHub を変えるリリース）が完了していないことを確かめ、"
+        "流し直してよいと判断した失敗した実行にだけ、ID ごとに --rerun を指定して rerun にも記録する。failed に無い ID は拒否される",
+    )
 
 
 def _answer_parsers(sub: Any) -> None:

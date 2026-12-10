@@ -98,8 +98,8 @@ def test_start_on_a_running_plan_instructs_every_running_row_and_starts_the_keep
     assert out["metrics"]["state"] == "running" and out["metrics"]["keep_pid"] == 4242
     assert detached[1:] == [("p6", no_git)]
     view, rows, after = _no_git_view(tmp_path)
-    # 計画の記録を作り直さず、計画の事象も足さない。実行中の作業すべてに指示を書き、未着手の作業には書かない
-    assert view.machine_id == before.machine_id and after == events
+    # 計画の記録を作り直さず、足す計画の事象は再開の記録だけ。実行中の作業すべてに指示を書き、未着手の作業には書かない
+    assert view.machine_id == before.machine_id and after == events + 1  # 計画の事象は再開の記録 `plan_resumed` の 1 件だけ
     assert _recovered(rows) == [("a", "r1"), ("b", "r1"), ("c", "r1")]
     assert rows["a"][1].recovery_seq == 0
 
@@ -147,12 +147,12 @@ def test_start_plan_takes_the_plan_lock_before_it_reads_the_state(opened, monkey
     assert order[:2] == ["lock", "read"]
 
 
-def test_start_plan_returns_the_prior_state_and_writes_no_event_for_a_running_plan(opened, refused):
+def test_start_plan_returns_the_prior_state_and_writes_only_the_resumed_event_for_a_running_plan(opened, refused):
     pid = _two(opened)
     with store.transaction(opened) as conn:
         events = len(store.read_events(conn, pid))
         assert plan.start_plan(conn, pid) == "running"
-        assert len(store.read_events(conn, pid)) == events
+        assert len(store.read_events(conn, pid)) == events + 1  # 再開の記録 `plan_resumed` だけが増える
         plan.pause_plan(conn, pid, "区切る")
         assert plan.start_plan(conn, pid) == "paused"
     view, _ = _view(opened, pid)
@@ -257,3 +257,110 @@ def test_request_close_refuses_a_run_down_that_gave_up_and_closes_a_format_diffe
         plan.close_request(conn, pid, told, "読んだ")
     view = _view(opened, pid)[0]
     assert view.requests[told].closed and not view.requests[gave_up].closed
+
+
+# --- 再開の記録 `plan_resumed`（#5550 の受け入れ条件 8） ---------------------------------------
+
+
+@pytest.fixture
+def lite(root):
+    """SQLite のステートマシンの DB。DB 製品に依らない確かめに使う（PostgreSQL の DB を作る子のプロセスを起動しない）。"""
+    with store.open_store(store.default_url(root), root) as st:
+        yield st
+
+
+def _resumed_events(st, pid):
+    with store.transaction(st) as conn:
+        return [e.draft.payload for e in store.read_events(conn, pid) if e.draft.kind == "plan_resumed"]
+
+
+def test_start_plan_on_a_running_plan_writes_the_failed_run_ids_in_plan_resumed(lite):
+    pid = _two(lite)
+    with store.transaction(lite) as conn:
+        plan.start_plan(conn, pid)
+        assert plan.start_plan(conn, pid, failed=("wf-1", "wf-2"), rerun=("wf-2",)) == "running"
+    assert _resumed_events(lite, pid) == [{"failed": [], "rerun": []}, {"failed": ["wf-1", "wf-2"], "rerun": ["wf-2"]}]
+
+
+def test_start_plan_refuses_a_rerun_id_that_is_not_failed_and_writes_nothing(lite, refused):
+    pid = _two(lite)
+    with store.transaction(lite) as conn:
+        events = len(store.read_events(conn, pid))
+    reason = refused(lite, lambda conn: plan.start_plan(conn, pid, failed=("wf-1",), rerun=("wf-9",)))
+    assert "wf-9" in reason
+    with store.transaction(lite) as conn:
+        assert len(store.read_events(conn, pid)) == events
+
+
+def _events_with(*bodies):
+    return [model.Event(i, None, model.EventDraft("plan_resumed", "organizer", payload=b)) for i, b in enumerate(bodies, 1)]
+
+
+def test_resumed_for_reads_only_the_given_run_id():
+    events = _events_with({"failed": ["wf-1", "wf-2"], "rerun": ["wf-2"]})
+    assert plan.resumed_for(events, "wf-1") == plan.Resumed(failed=True, rerun=False)
+    assert plan.resumed_for(events, "wf-2") == plan.Resumed(failed=True, rerun=True)
+
+
+def test_resumed_for_is_false_for_other_runs_and_for_a_body_without_items():
+    assert plan.resumed_for(_events_with({"failed": ["wf-1"], "rerun": ["wf-1"]}), "wf-9") == plan.Resumed(False, False)
+    assert plan.resumed_for(_events_with({}, None), "wf-1") == plan.Resumed(False, False)
+    assert plan.resumed_for([], "wf-1") == plan.Resumed(False, False)
+
+
+def _errored(monkeypatch, tmp_path, *records):
+    """`durable.workflows` が返す記録を差し替える。`records` は (workflow_id, status)。読んだキーを返す入れ物を返す。
+    記録のファイルは中身の無いものを置く（無ければ読まずに空を返すため）。"""
+    asked = []
+    record = store.sqlite_path(durable.run_url(tmp_path / "store", plan_run.run_key("p6")))
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.touch()
+
+    def workflows(url, run_key=None):
+        asked.append(run_key)
+        return [durable.RunRecord("n", wid, status, None) for wid, status in records]
+
+    monkeypatch.setattr(durable, "workflows", workflows)
+    return asked
+
+
+def _last_resumed(tmp_path):
+    with _no_git_conn(tmp_path) as conn:
+        return [e.draft.payload for e in store.read_events(conn, plan.plan_id(NO_GIT_REPO, "p6")) if e.draft.kind == "plan_resumed"][-1]
+
+
+def test_start_by_name_and_by_plan_file_put_the_same_failed_ids_in_plan_resumed(no_git, capsys, tmp_path, monkeypatch):
+    path = _three_running(capsys, tmp_path)
+    asked = _errored(monkeypatch, tmp_path, ("wf-1", "ERROR"), ("wf-2", "SUCCESS"), ("wf-3", "ERROR"))
+    assert _cli(capsys, "start", "--resume", "p6")[0] == 0
+    by_name = _last_resumed(tmp_path)
+    assert _cli(capsys, "start", path)[0] == 0
+    assert _last_resumed(tmp_path) == by_name == {"failed": ["wf-1", "wf-3"], "rerun": []}
+    assert asked == [plan_run.run_key("p6")] * 2
+
+
+def test_start_rerun_puts_the_given_ids_in_plan_resumed_and_refuses_one_that_did_not_fail(no_git, capsys, tmp_path, monkeypatch):
+    path = _three_running(capsys, tmp_path)
+    _errored(monkeypatch, tmp_path, ("wf-1", "ERROR"), ("wf-2", "SUCCESS"))
+    assert _cli(capsys, "start", "--resume", "p6", "--rerun", "wf-1")[0] == 0
+    assert _last_resumed(tmp_path) == {"failed": ["wf-1"], "rerun": ["wf-1"]}
+    code, out = _cli(capsys, "start", path, "--rerun", "wf-2")
+    assert code == causes.exit_code("refused") and "wf-2" in out["summary"]
+    assert _last_resumed(tmp_path) == {"failed": ["wf-1"], "rerun": ["wf-1"]}
+
+
+def test_start_reads_the_plan_file_once_and_carries_no_failed_ids_when_the_record_is_unreadable(no_git, capsys, tmp_path, monkeypatch):
+    path = _three_running(capsys, tmp_path)
+
+    def broken(url, run_key=None):
+        raise OSError("記録を読めない")
+
+    _errored(monkeypatch, tmp_path)
+    monkeypatch.setattr(durable, "workflows", broken)
+    reads = []
+    real = plan_cli.read_inputs
+    monkeypatch.setattr(plan_cli, "read_inputs", lambda paths: reads.append(paths) or real(paths))
+    assert _cli(capsys, "start", path)[0] == 0
+    assert len(reads) == 1 and _last_resumed(tmp_path) == {"failed": [], "rerun": []}
+    # 記録を読めなければ失敗した実行は空なので、--rerun は断る
+    assert _cli(capsys, "start", path, "--rerun", "wf-1")[0] == causes.exit_code("refused")
