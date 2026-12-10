@@ -233,7 +233,7 @@ class Store:
     stack: ExitStack = field(default_factory=ExitStack)
     # 保存先の閲覧範囲を開いた OS の利用者だけに限れたか（`restrict`）。偽なら判定の自由記述を伏せて書く（#3959）
     private: bool = False
-    # SQLite の接続へ当てる締め切り（`open_existing` の `deadline` と `run_within`）
+    # SQLite の接続へ当てる締め切り（`open_existing` の `deadline`・`run_within`・`read_within`。`open_store` も同じものを渡す）
     until: store_deadline.Until = field(default_factory=store_deadline.Until)
 
     def close(self) -> None:
@@ -412,7 +412,9 @@ def open_store(url: str, root: Path, now: Optional[datetime] = None) -> Store:
             return store
         private = restrict(root, path)
         stack.enter_context(db_lock(path, exclusive=False))
-        store = Store(url, root, _sqlite_engine(path), path, stack=stack, private=private)
+        # エンジンと `Store` に同じ `Until` を渡し、`read_within` などの締め切りの残りを接続の `busy_timeout` に届ける
+        until = store_deadline.Until()
+        store = Store(url, root, _sqlite_engine(path, until), path, stack=stack, private=private, until=until)
         if durable.is_fresh(root / CHECKED_MARK, now):
             ensure_schema(store, now)
         else:

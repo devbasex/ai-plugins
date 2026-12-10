@@ -1,7 +1,10 @@
-"""別の接続が書き込みの排他（`BEGIN IMMEDIATE`）を持ったままでも、読むだけのコマンドは `store_busy` にならず結果を返す（#5550 の条件 1〜3）。"""
+"""別の接続が書き込みの排他（`BEGIN IMMEDIATE`）を持ったままでも、読むだけのコマンドは `store_busy` にならず結果を返す（#5550 の条件 1〜3）。
+
+競合は本物の接続で作り、対象の接続のロック待ちは 0 にする（`no_lock_wait`）。`BEGIN IMMEDIATE` に戻る回帰は待たずに落ちる。"""
 
 from __future__ import annotations
 
+import functools
 import sqlite3
 import sys
 
@@ -14,7 +17,11 @@ from result_json import last_result
 
 from ndf.core import durable
 from ndf.progress import command, run, store
+from ndf.progress.lane import launch, liveness
 from ndf.progress.plan import keep
+from ndf.progress.plan import run as plan_run
+
+pytestmark = pytest.mark.usefixtures("no_lock_wait")
 
 
 @pytest.fixture
@@ -39,8 +46,12 @@ def _init(capsys, tmp_path) -> str:
     return out["metrics"]["plan"]
 
 
-def test_lanes_status_reads_while_another_connection_holds_the_write_lock(repo, capsys, tmp_path, writer):
+def test_lanes_status_reads_while_another_connection_holds_the_write_lock(repo, capsys, tmp_path, writer, monkeypatch):
     name = _init(capsys, tmp_path)
+    # 生死の材料（ラッパーの一覧）は `ndf relay ls` を打たず、同じプロセスの中で空の一覧を返す（DB の読みだけを確かめる）
+    monkeypatch.setattr(
+        plan_run, "probes", lambda r, n: liveness.Probes(functools.partial(launch.wrapper_name, r, n), lambda: {}, lambda _sid: None)
+    )
     writer()
     code, out = _cli(capsys, "status", name)
     assert code == 0 and out["status"] == "ok", out

@@ -405,6 +405,15 @@ def test_read_keeps_a_connection_failure_as_store_unreachable_for_postgresql(roo
             store.read(st, lambda c: None)
 
 
+def test_read_on_open_store_sets_the_remaining_deadline_as_busy_timeout(root, monkeypatch):
+    """`open_store` で開いた `Store` も、`read` に渡した締め切りの残りを接続の `busy_timeout` にする（既定の 30 秒を待たない）。"""
+    url = _ready(root)
+    with store.open_store(url, root, T0) as st:
+        monkeypatch.setattr(store.store_deadline, "time", SimpleNamespace(monotonic=lambda: 100.0))
+        got = store.read(st, lambda c: c.exec_driver_sql("PRAGMA busy_timeout").scalar(), deadline=107.5)
+    assert got == 7_500
+
+
 def test_read_only_connection_waits_until_the_deadline(root, monkeypatch):
     """読み取り専用の接続は busy の待ちに締め切りまでの残りを渡し、締め切りが無ければ `busy_timeout` を渡す。
 
