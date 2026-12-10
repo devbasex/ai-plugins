@@ -26,10 +26,16 @@ CI_KEY = "ci"
 CI_UNREAD = "CI の結果を読めない（待たずに進み、次のラウンドで読み直す）: {error}"
 # (b) の停止でラウンドテストの設定を読めないときの注意（#5108）
 STOPPED_UNREAD = "止まる時点のラウンドテストの設定を読めないので、開き直したときに回し直す: {reason}"
-# PR の HEAD とマージ先で `test.suites` の値が違うときの注意。確かめた事実（値の差と、ラウンドテストが使う設定）だけを伝える。
-# どちらの側が変えたかは値の比較では分からない（マージ先だけで変えても出る）ので書かない。実行したかも言わない（実行の有無と
-# 件数はテストの記録が伝える。Value 13）
-SUITES_DIFFER = f"PR の HEAD とマージ先で `{round_tests.PROJECT_FILE}` の `test.suites` が違う。ラウンドテストはマージ先の設定を使う"
+# 作業場所の HEAD とマージ先のコミットで `test.suites` の値が違うとき・比べられないときの注意。確かめた事実（実際に読んだ
+# 参照先・値の差か比べられなかったこと・ラウンドテストが使う設定）だけを伝える。作業場所の HEAD は未送信のコミットがあれば
+# GitHub の PR の先頭と、マージ先のコミットは `--base` に SHA を渡せばマージ先の先頭と違うので、PR・マージ先とは書かない。
+# どちらの側が変えたかも、実行したかも言わない（実行の有無と件数はテストの記録が伝える。Value 13）
+_USES = "ラウンドテストはコミット {base} の設定を使う"
+SUITES_DIFFER = f"作業場所の HEAD とマージ先のコミット {{base}} で `{round_tests.PROJECT_FILE}` の `test.suites` が違う。{_USES}"
+SUITES_UNCOMPARED = (
+    f"作業場所の HEAD の `{round_tests.PROJECT_FILE}` が JSON でなく、`test.suites` がマージ先のコミット {{base}} と同じかを"
+    f"確かめられない。{_USES}"
+)
 
 
 def read_ci(run: Any, round_no: int, head: str) -> Optional[dict[str, Any]]:
@@ -154,14 +160,16 @@ def resume_tests(run: Any, launch: Launcher, record: dict[str, Any]) -> Optional
 
 
 def test_settings(run: Any) -> str:
-    """ラウンドテストの設定をマージ先のコミットから 1 回だけ読み、設定のハッシュを返す。PR の HEAD とマージ先で `test.suites` が違えば、読んだ
-    ときに 1 回だけ注意（`SUITES_DIFFER`）に載せる。"""
+    """ラウンドテストの設定をマージ先のコミット（`cfg.base_commit`）から 1 回だけ読み、設定のハッシュを返す。作業場所の `HEAD`
+    とそのコミットで `test.suites` が違えば `SUITES_DIFFER`、`HEAD` の設定が JSON でなく比べられなければ `SUITES_UNCOMPARED`
+    を、読んだときに 1 回だけ注意に載せる。"""
     if run.test_digest is None:
-        approved = round_tests.approved_tests(run.g, run.cfg.base_commit)
+        base = run.cfg.base_commit
+        approved = round_tests.approved_tests(run.g, base)
         run.suites, run.env_allow = approved.suites, approved.env_allow
         run.test_digest = round_tests.settings_hash(run.suites, run.env_allow)
-        if approved.differs:
-            run.warnings.append(SUITES_DIFFER)
+        if approved.differs is not False:
+            run.warnings.append((SUITES_UNCOMPARED if approved.differs is None else SUITES_DIFFER).format(base=base))
     return run.test_digest
 
 

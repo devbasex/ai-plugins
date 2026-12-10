@@ -149,6 +149,11 @@ def test_approved_tests_reads_the_base_commit_once_and_tells_a_changed_head():
     assert g.blob_calls == 1
 
 
+def test_approved_tests_cannot_compare_a_broken_head_setting():
+    g = _BlobsGit(_project(SUITES), "{")
+    assert round_tests.approved_tests(g, "base") == round_tests.Approved(SUITES, (), None)  # type: ignore[arg-type]
+
+
 def test_approved_tests_without_a_change_in_the_pr(work):
     base = _commit(work, {".ndf/project.json": _project(SUITES)}, "設定")
     _commit(work, {"lib/foo.py": "def f():\n    return 3\n"}, "実装")
@@ -208,8 +213,14 @@ def test_a_changed_suites_is_told_once_when_the_settings_are_read():
     run = _settings_run(g, "base")
     assert drive_tests.stopped_settings(run) == round_tests.settings_hash(SUITES)
     drive_tests.test_settings(run)
-    assert run.warnings == [drive_tests.SUITES_DIFFER]
+    assert run.warnings == [drive_tests.SUITES_DIFFER.format(base="base")]
     assert g.blob_calls == 1
+
+
+def test_a_broken_head_setting_is_told_as_not_compared():
+    run = _settings_run(_BlobsGit(_project(SUITES), "{"), "base")
+    assert drive_tests.test_settings(run) == round_tests.settings_hash(SUITES)
+    assert run.warnings == [drive_tests.SUITES_UNCOMPARED.format(base="base")]
 
 
 def test_stopped_settings_warns_and_returns_none_when_the_settings_are_unreadable(work):
