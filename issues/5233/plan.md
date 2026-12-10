@@ -46,7 +46,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/tests/adapters/test_launch_requests.py`
   - `plugins/ndf/tests/domains/entry/test_legacy.py`
 - **変更内容:** 詳細設計書の「17 ファイルの呼び出し元」の単体テストの観点のうち、今のコードで既に成り立つ振る舞いを先に縛る
-  - `_read_fixed` は、固定のパスにディレクトリがあると `_Outside`
+  - `_read_fixed` は、固定のパスが記録した実体と違う別の通常のファイルに置き換わると `_Outside`。ディレクトリは使わない（今のコードでは `os.fdopen` が先に `IsADirectoryError` を送出するので、ディレクトリで `_Outside` になるのは Task 5 の意図した変更である）
   - `_existing_refusal` は、置き換え先がディレクトリだとリンクの場合と違う値
   - `file_sha` は、設定ファイルが無いと `view_sha({})` と同じ値。壊れた JSON・UTF-8 でない中身・桁の多すぎる整数で `None`
   - `_read_opened_regular` は、読む前後で状態が違えば `EAGAIN` の `OSError`
@@ -108,8 +108,9 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/src/ndf/domains/relay/account_sync.py`（`_open_side`・`_plain`）
   - `plugins/ndf/src/ndf/domains/relay/key_helper.py`（`_read`・`file_sha`・`read_pin`）
   - `plugins/ndf/tests/domains/relay/test_relay_key_helper.py`
+  - `plugins/ndf/tests/domains/relay/test_account_dir.py`
   - `plugins/ndf/src/ndf/checks/ratchet.json`
-- **変更内容:** 5 ファイルとも `open_regular` を使う。`login_org` は、同じ記述子でリンク数が 1 であることを確かめてから読む（ハードリンクの認証の設定を読む前に拒否する今の順序を保つ。`read_regular` は読み終えてから状態を返すので使わない）。`_read_fixed` は `EINVAL` を `ELOOP` と同じく `_Outside` にする。`file_sha` は `os.path.realpath` で解決したパスを渡し、失敗の返し方は設計書の `file_sha` の表のまま。FIFO で `file_sha` が待たずに `None` を返すテストを足す（今のコードでは止まるので、寄せた後にだけ書ける）。件数が減れば基準を下げる。秘密と認証の設定を読む経路なので、所有者・モード・リンク数・実体の一致の確認は呼び出し元に残す（設計書の「壊れうる箇所 5」）
+- **変更内容:** 5 ファイルとも `open_regular` を使う。`login_org` は、同じ記述子でリンク数が 1 であることを確かめてから読む（ハードリンクの認証の設定を読む前に拒否する今の順序を保つ。`read_regular` は読み終えてから状態を返すので使わない）。`_read_fixed` は `EINVAL` を `ELOOP` と同じく `_Outside` にする（意図した変更。これまで固定のパスにディレクトリがあると `IsADirectoryError` が呼び出し元へ抜けていた）。固定のパスにディレクトリを置くと `_Outside` になるテストを足す。`file_sha` は `os.path.realpath` で解決したパスを渡し、失敗の返し方は設計書の `file_sha` の表のまま。FIFO で `file_sha` が待たずに `None` を返すテストを足す（今のコードでは止まるので、寄せた後にだけ書ける）。件数が減れば基準を下げる。秘密と認証の設定を読む経路なので、所有者・モード・リンク数・実体の一致の確認は呼び出し元に残す（設計書の「壊れうる箇所 5」）
 - **満たす受け入れ条件:** 5233:2・5233:6・5233:12
 - **進め方:** FIFO の失敗するテスト（今は止まるので、テストの側で書き込む側の端を先に開いておく）→ 替える → 整理
 
