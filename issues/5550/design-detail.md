@@ -49,7 +49,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/core/durable.py` | 変更 | 止まりの種類を指定したリトライ・失敗の読み・fork と、DBOS のログの例外の本文を落とすフィルターを持つ | DBOS・`contracts.causes` | モジュール | `retrying_step`・`retrying_names`・`step_names`・`failure`・`fork`・`_apply`・`_retry_values`・`_quiet_dbos_log`（新設）、`Failure`（型・新設）、`_Deferred.bind`・`_decorate`・`launch`（変更） |
 | `plugins/ndf/src/ndf/progress/plan/deliver.py` | 変更 | 受け取りの記録の有無を 1 か所で判定する | `lane` | モジュール | `received`（新設）、`close_delivered`（`received` を使う。振る舞いは同じ） |
 | `plugins/ndf/src/ndf/progress/plan/run_assemble.py` | 変更 | 打ち切りの 2 ステップ（`give_up_assembly`・`give_up_settlement`）の装飾を `retrying_step` にする | `durable` | モジュール | `give_up_assembly`・`give_up_settlement`（装飾だけ） |
-| `plugins/ndf/src/ndf/progress/plan/run.py` | 変更 | 耐久ステップのリトライと、`deliver` の分割と、`advance` の失敗の扱い | `durable`・`store`・`run_failed`・`deliver` | モジュール | `deliver`・`_delivered`・`advance`（変更）、`record_delivery`・`attempt_of`（新設。`attempt_of` は `workflow_id` の逆で、計画の実行の ID なら番号を返す）、12 個のステップの装飾（名前だけ。残る 2 つは `run_assemble.py`） |
+| `plugins/ndf/src/ndf/progress/plan/run.py` | 変更 | 耐久ステップのリトライと、`deliver` の分割と、`advance` の失敗の扱い | `durable`・`store`・`run_failed`・`deliver` | モジュール | `deliver`・`_delivered`・`_perform`・`advance`（変更）、`record_delivery`・`attempt_of`（新設。`attempt_of` は `workflow_id` の逆で、計画の実行の ID なら番号を返す）、12 個のステップの装飾（名前だけ。残る 2 つは `run_assemble.py`） |
 | `plugins/ndf/src/ndf/progress/plan/run_failed.py` | 新設 | 失敗の記録を、fork するか・人へ戻すかに判定し、結果の要約を組む | `durable`・`store`・`lane`・`causes`・`plan`（`Resumed`） | モジュール | `judge`・`needs_pending`・`needs_rerun`・`failure_of`・`RunStopped`（型）・`unreceived`（新設） |
 | `plugins/ndf/src/ndf/progress/plan/keep.py` | 変更 | 子の止まりの種類と失敗の要約を読み、知らせを書き（混雑したら試し直し）、`--succeed` を扱う | `keep_decide`・`plan` | モジュール | `_read_outcome`・`_open_run_down`・`_hand_give_up`・`detach`・`run`・`_Keeper`（変更）、`_run_down_told`（変更）、`hold_lock_until`・`holder`・`succession`・`waiting_successor`・`mark_successor`・`clear_successor`（新設） |
 | `plugins/ndf/src/ndf/progress/plan/keep_decide.py` | 変更 | 止まりの種類で、すぐ諦めるかを決め、知らせの理由と項目を組む | `causes` | モジュール | `Seen`・`_exited`（変更）、`cause_of`・`notice_of`・`Known`（新設） |
@@ -310,7 +310,7 @@ DBOS 3.1.0 と 3.4.0 は、同じリトライのたびに、今の DBOS の span
   - 事後条件: 実行 `k` が `ERROR` のとき、記録を書き換えない（I1）。実行 `k+1` が既にあれば fork せず、その実行を待つ（I2）
   - 副作用: DBOS の記録へ新しい実行を作る（`durable.start`・`durable.fork`）。`ndf lanes run` の結果へ失敗の要約を載せる
 
-`deliver` の結果の形は、これまでの `{"ok", "via", "detail", "stale"}` に `unrecorded`（送ったが記録できなかったときだけ真）を足す。11.3.x の記録にはこの項目が無いので、計画の判断（`run_decide`）は無い値を偽として読む。`_perform` は `deliver` の結果が `unrecorded` なら、同じ呼び出しの中で続けて `record_delivery` を呼ぶ。
+`deliver` の結果の形は、これまでの `{"ok", "via", "detail", "stale"}` に `unrecorded`（送ったが記録できなかったときだけ真）を足す。`record_delivery` を呼ぶのは `plan/run.py` の `_perform`（ステップを呼び分ける関数）だけである。`_perform` は、`deliver` の結果の `unrecorded` が真なら、同じ呼び出しの中で続けて `record_delivery` を呼ぶ（`_perform` を変える）。計画の判断（`run_decide`）は変えない。11.3.x の記録にはこの項目が無く、無い値は偽として読むので、11.3.x の記録からは `record_delivery` が呼ばれない。
 
 `judge` を `run_failed.py` に置き、`advance` がその結果で動く理由は、`deliver` の判定が計画の状態を読むからである。DB を読むのは `advance`（`unreceived` の材料を読む）にし、結論を出すのは `judge` にする。こうすると、`judge` は表のテストだけで縛れる。
 
@@ -347,7 +347,7 @@ DBOS 3.1.0 と 3.4.0 は、同じリトライのたびに、今の DBOS の span
 
 `judge` の行は上から順に見る。`metrics.failure.rerun` は、`STOP` の理由が `resumed.rerun` を求める行（受け取りを確かめられない `deliver`、GitHub を変えるリリースの 2 つ）のとき真にする。`failure_of` は同じ条件を `judge` と同じ材料（`failure` と `unreceived`）から求め、条件を書き写さないように `run_failed` の 1 つの関数（`needs_rerun(failure, unreceived) -> bool`）を `judge` と共用する。`resumed` は `plan.resumed_for(events, failure.workflow_id)` で求める（`events` は冒頭の読みの `lane.read_plan` が返したもの。読み直さない）。
 
-再開の合図は、時刻ではなく失敗した実行の ID で結び付ける。これまでの案は、NDF がアプリの時計（`datetime.now(UTC)`）で書く `plan_resumed` の時刻と、DBOS が DB の時計からミリ秒単位で書く `updated_at` を比べていた。PostgreSQL では DB のサーバーの時計が `start` のコンテナの時計と別で、SQLite でもミリ秒未満の丸めで前後が入れ替わりうる。そこで、`start` は `plan_resumed` を書く前に、計画の耐久ワークフローの記録から状態が `ERROR` の実行の ID を読み（`durable.workflows` を `ERROR` で絞る。DBOS を起動しない既存の読み）、`plan_resumed` の中身 `failed` に載せる。`start` の後に `ERROR` になった実行の ID は `failed` に入らないので、前の `start` が後の失敗を流し直す合図にはならない。`start` の読みの直後に `ERROR` になった実行も `failed` に入らず、人へ戻す側（`STOP`）に倒れる。
+再開の合図は、時刻ではなく失敗した実行の ID で結び付ける。NDF がアプリの時計（`datetime.now(UTC)`）で書く `plan_resumed` の時刻と、DBOS が DB の時計からミリ秒単位で書く `updated_at` を比べる案も考えたが、採らない（今のコードにこの比較は無い）。PostgreSQL では DB のサーバーの時計が `start` のコンテナの時計と別で、SQLite でもミリ秒未満の丸めで前後が入れ替わりうる。そこで、`start` は `plan_resumed` を書く前に、計画の耐久ワークフローの記録から状態が `ERROR` の実行の ID を読み（`durable.workflows` を `ERROR` で絞る。DBOS を起動しない既存の読み）、`plan_resumed` の中身 `failed` に載せる。`start` の後に `ERROR` になった実行の ID は `failed` に入らないので、前の `start` が後の失敗を流し直す合図にはならない。`start` の読みの直後に `ERROR` になった実行も `failed` に入らず、人へ戻す側（`STOP`）に倒れる。
 
 外の操作を持つステップ（`deliver` で受け取りを確かめられないもの、GitHub を変えるリリースの 2 つ）は、汎用の `start` だけでは流し直さない。オーガナイザーが知らせ `run_down` の案内に沿って外の状態を確かめ、流し直してよいと判断した実行の ID を `ndf lanes start --resume <計画> --rerun <実行 ID>` で渡したときだけ流し直す。`start` は `--rerun` の ID を、同じ `plan_resumed` の中身 `rerun` に載せる。`rerun` の ID は `failed` に含まれていなければならず、含まれなければ `start` は断る（`Refused`。失敗していない実行を流し直す指示は誤りである）。
 
@@ -414,7 +414,7 @@ DBOS 3.1.0 と 3.4.0 は、同じリトライのたびに、今の DBOS の span
 
 見守りプロセスの後継（`--succeed`）は、引き継ぎが要るときだけ起動する。引き継ぎが要るかは、`keep.lock` を持つ見守りプロセスの pid（`hold_lock` が `keep.lock` に書く値）と、計画の最新の「起動し直しをやめた知らせ」（`gave_up` が真の `run_down`。閉じたものを含む）に載せた、知らせを書いた見守りプロセスの pid（この設計で足す `keeper_pid`）を比べて決める。同じなら、今 `keep.lock` を持っているのは知らせを書いて終わる途中の見守りプロセスなので、後継を起動する。違えば（知らせの後に後継が排他を取った、または知らせが無い）、正常に動いている見守りプロセスなので、これまでどおり起動を省く。見守りプロセスが動いていなければ、これまでどおり起動する。
 
-この比較は、DB の知らせとファイルの排他という、どちらも `start` の失敗で消えない状態だけから求める。そのため、知らせを閉じた後に `save_start` か起動が失敗しても、打ち直した `start` は同じ比較で引き継ぎが要ると分かる。前の見守りプロセスが終わった後に打ち直したときは、動いていないので起動する。これまでの案は、知らせを閉じたか（`closed_down`）だけで決めていたので、打ち直した `start` では知らせがもう閉じていて引き継ぎが要ると分からなかった。毎回 `--succeed` で起動する案も比べたが、正常に動いている計画への `start` 1 回ごとに `ndf lanes keep` の起動が 1 回増え、後継が 30 秒排他を試し続けるので採らない（Value 2）。`execv` による移行（`_hand_migrate`）は pid を変えないので、移行の後も比較は同じ結果になる。
+この比較は、DB の知らせとファイルの排他という、どちらも `start` の失敗で消えない状態だけから求める。そのため、知らせを閉じた後に `save_start` か起動が失敗しても、打ち直した `start` は同じ比較で引き継ぎが要ると分かる。前の見守りプロセスが終わった後に打ち直したときは、動いていないので起動する。知らせを閉じたかだけで決める案も考えたが、採らない（今のコードにこの判定は無い）。その案では、打ち直した `start` から見ると知らせがもう閉じているので、引き継ぎが要ると分からない。毎回 `--succeed` で起動する案も比べたが、正常に動いている計画への `start` 1 回ごとに `ndf lanes keep` の起動が 1 回増え、後継が 30 秒排他を試し続けるので採らない（Value 2）。`execv` による移行（`_hand_migrate`）は pid を変えないので、移行の後も比較は同じ結果になる。
 
 `start` を続けて打っても後継を重ねて起動しないように、排他を待っている後継をファイル `keep.succeed` に残し、`start` の起動の判断をすべて 1 つの排他の中で行う。前の見守りプロセスが排他を持つ間は、何回 `start` を打っても `keep.lock` の pid が知らせの `keeper_pid` と同じなので、pid の比較だけでは毎回後継を起動してしまう。前の見守りプロセスが `keep.lock` を放した直後から後継が取るまでの間は、見守りプロセスが動いていないと判定されるので、後継の確かめが無いと通常の起動をしてしまう。どちらの場合も、`keep.lock` の排他で防げるのは同時に見守ることだけで、重なった起動はそれぞれ CLI として起動される（Value 2）。そこで、この設計では次のようにする。
 
