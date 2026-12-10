@@ -4,11 +4,13 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import contextmanager
 
 import pytest
 
 from ndf.core import durable, loop
+from ndf.progress.store import StoreBusy, StoreUnreachable
 
 from ._counting_loader import _load_counting
 
@@ -127,3 +129,296 @@ def test_session_does_not_start_dbos_when_before_fails(tmp_path, ordered):
             ordered.append("body")
     durable.release_store(root)
     assert ordered == ["lock", "unlock"]
+
+
+# --- 止まりの種類を指定したリトライ・失敗の読み・fork（#5550 の決定 3・4） ----------------------------------
+
+
+def _busy(text: str = "書き込みが 30 秒を超えて待った") -> StoreBusy:
+    return StoreBusy(text)
+
+
+calls: dict[str, int] = {}
+# 何回目まで失敗させるか（ステップの名前 → 回数）。テストごとに空から始める
+fail_until: dict[str, int] = {}
+# 投げる例外を作る関数（ステップの名前 → 関数）
+raising: dict[str, Callable[[], BaseException]] = {}
+
+
+# リトライするステップの中で見た、今の DBOS の span（OpenTelemetry）
+spans: list[object] = []
+
+
+def _count(name: str) -> None:
+    calls[name] = calls.get(name, 0) + 1
+    ctx = durable._dbos_runtime.get_local_dbos_context()
+    spans.append(None if ctx is None else ctx.get_current_dbos_span())
+    if calls[name] <= fail_until.get(name, 0):
+        raise raising.get(name, _busy)()
+
+
+@durable.step
+def plain_before() -> str:
+    _count("plain_before")
+    return "before"
+
+
+@durable.retrying_step("store_busy")
+def busy_once() -> str:
+    _count("busy_once")
+    return "busy_once"
+
+
+@durable.workflow
+def busy_flow() -> list[str]:
+    return [plain_before(), busy_once()]
+
+
+@durable.workflow
+def fails_after_steps() -> str:
+    plain_before()
+    raise ValueError("ステップの外の例外")
+
+
+@durable.workflow
+def fails_without_steps() -> str:
+    raise ValueError("ステップの前の例外")
+
+
+@pytest.fixture
+def counted(launched):
+    calls.clear()
+    fail_until.clear()
+    raising.clear()
+    yield launched
+    calls.clear()
+    fail_until.clear()
+    raising.clear()
+
+
+def test_retrying_step_retries_its_kind_and_the_run_succeeds(counted):
+    fail_until["busy_once"] = 1
+    assert durable.start(busy_flow, "wf-busy-once") == ["before", "busy_once"]
+    assert durable.status("wf-busy-once") == "SUCCESS"
+    assert calls == {"plain_before": 1, "busy_once": 2}
+    assert durable.failure("wf-busy-once") is None
+
+
+@pytest.mark.parametrize(
+    "make", [lambda: StoreUnreachable("つながらない"), lambda: ValueError("種類を持たない")], ids=["other-kind", "no-kind"]
+)
+def test_retrying_step_does_not_retry_other_exceptions(counted, make):
+    fail_until["busy_once"] = 1
+    raising["busy_once"] = make
+    with pytest.raises(type(make())):
+        durable.start(busy_flow, "wf-other")
+    assert calls["busy_once"] == 1
+    assert durable.status("wf-other") == "ERROR"
+    found = durable.failure("wf-other")
+    assert found is not None and found.retried is False and found.step == "busy_once"
+    assert found.error_type == type(make()).__name__
+    assert found.kind == getattr(make(), "kind", None)
+
+
+def test_failure_reads_the_exceeded_step_and_fork_reruns_only_it(counted):
+    attempts = int(durable._retry_values("store_busy")["attempts"])
+    fail_until["busy_once"] = attempts
+    with pytest.raises(Exception):
+        durable.start(busy_flow, "wf-exceeded")
+    assert calls == {"plain_before": 1, "busy_once": attempts}
+    assert durable.status("wf-exceeded") == "ERROR"
+
+    found = durable.failure("wf-exceeded")
+    assert found == durable.Failure(
+        workflow_id="wf-exceeded", function_id=found.function_id, step="busy_once", error_type="StoreBusy", kind="store_busy", retried=True
+    )
+    assert found.function_id is not None and found.function_id > 1
+
+    # 混雑が解けた後、失敗したステップから流し直す。前のステップは流れず（I3）、元の記録は ERROR のまま（I1）
+    assert durable.fork("wf-exceeded", found.function_id, "wf-exceeded-2") == ["before", "busy_once"]
+    assert calls == {"plain_before": 1, "busy_once": attempts + 1}
+    assert durable.status("wf-exceeded") == "ERROR"
+    assert durable.status("wf-exceeded-2") == "SUCCESS"
+
+
+def test_fork_from_the_first_step_reruns_everything(counted):
+    fail_until["busy_once"] = 99
+    with pytest.raises(Exception):
+        durable.start(busy_flow, "wf-all")
+    fail_until.clear()
+    calls.clear()
+    assert durable.fork("wf-all", 1, "wf-all-2") == ["before", "busy_once"]
+    assert calls == {"plain_before": 1, "busy_once": 1}
+
+
+class DBOSMaxStepRetriesExceeded(Exception):
+    """DBOS が上限を超えたときに記録する例外と同じ名前と `errors` を持つ作り物（テストは DBOS を import しない）。"""
+
+    def __init__(self, errors: list[Exception]) -> None:
+        super().__init__("exceeded")
+        self.errors = errors
+
+
+def test_error_summary_reads_the_kind_only_when_all_retried_errors_agree():
+    mixed = DBOSMaxStepRetriesExceeded([_busy(), StoreUnreachable("x")])
+    assert durable.retry_parts.error_summary(mixed) == ("StoreUnreachable", None, True)
+    same = DBOSMaxStepRetriesExceeded([_busy(), _busy()])
+    assert durable.retry_parts.error_summary(same) == ("StoreBusy", "store_busy", True)
+    assert durable.retry_parts.error_summary(None) == ("unknown", None, False)
+
+
+def test_failure_outside_a_step_points_after_the_last_step(counted):
+    with pytest.raises(ValueError):
+        durable.start(fails_after_steps, "wf-outside")
+    found = durable.failure("wf-outside")
+    assert found is not None
+    assert (found.function_id, found.step, found.error_type, found.kind, found.retried) == (2, "", "ValueError", None, False)
+
+
+def test_failure_without_steps_reads_once_and_has_no_start(counted, monkeypatch):
+    with pytest.raises(ValueError):
+        durable.start(fails_without_steps, "wf-nosteps")
+    seen: list[dict] = []
+    original = durable.DBOS.list_workflow_steps
+
+    def counting(workflow_id, **kwargs):
+        seen.append(kwargs)
+        return original(workflow_id, **kwargs)
+
+    monkeypatch.setattr(durable.DBOS, "list_workflow_steps", counting)
+    found = durable.failure("wf-nosteps")
+    assert found is not None and found.function_id is None and found.step == ""
+    assert found.error_type == "ValueError"
+    assert len(seen) == 1
+
+
+def test_failure_is_none_for_runs_that_did_not_fail(counted):
+    durable.start(busy_flow, "wf-ok")
+    assert durable.failure("wf-ok") is None
+    assert durable.failure("wf-missing") is None
+
+
+@pytest.mark.parametrize("rows", [1, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 100])
+def test_last_offset_finds_the_last_row(rows):
+    asked: list[int] = []
+
+    def has(offset: int) -> bool:
+        asked.append(offset)
+        return offset < rows
+
+    assert durable.retry_parts.last_offset(has) == rows - 1
+    assert len(asked) <= 2 * rows.bit_length() + 2
+
+
+def test_retrying_names_lists_only_retrying_steps():
+    assert "busy_once" in durable.retrying_names("store_busy")
+    assert "plain_before" not in durable.retrying_names("store_busy")
+    assert {"busy_once", "plain_before"} <= durable.step_names()
+
+
+def test_retry_values_come_from_the_store_busy_limits():
+    real = durable._retry_values.__wrapped__  # conftest が間隔を 0 秒へ差し替えた元
+    assert real("store_busy") == {"attempts": 3, "interval": 30, "factor": 2}
+    assert durable._retry_values("store_busy") == {"attempts": 3, "interval": 0, "factor": 2}
+
+
+def test_apply_passes_the_retry_values_to_dbos(monkeypatch):
+    durable._load()
+    seen: dict = {}
+
+    def fake_step(**kwargs):
+        seen.update(kwargs)
+        return lambda fn: fn
+
+    monkeypatch.setattr(durable.DBOS, "step", fake_step)
+    monkeypatch.setattr(durable, "_retry_values", lambda kind: {"attempts": 5, "interval": 7, "factor": 3})
+
+    def late() -> None: ...
+
+    durable.retrying_step("store_busy")(late)
+    assert {k: seen[k] for k in ("retries_allowed", "max_attempts", "interval_seconds", "backoff_rate")} == {
+        "retries_allowed": True,
+        "max_attempts": 5,
+        "interval_seconds": 7,
+        "backoff_rate": 3,
+    }
+    assert seen["should_retry"](_busy()) is True
+    assert seen["should_retry"](StoreUnreachable("x")) is False
+    assert seen["should_retry"](ValueError("x")) is False
+    assert late.__qualname__ in durable.retrying_names("store_busy")
+
+
+late_steps: list[Callable[[], str]] = []
+
+
+@durable.workflow
+def late_flow() -> str:
+    return late_steps[0]()
+
+
+def test_step_decorated_after_dbos_loaded_retries_the_same(counted):
+    assert durable._loaded
+
+    def late_busy() -> str:
+        _count("late_busy")
+        return "late"
+
+    late_steps[:] = [durable.retrying_step("store_busy")(late_busy)]
+    fail_until["late_busy"] = 1
+    assert durable.start(late_flow, "wf-late") == "late"
+    assert calls["late_busy"] == 2
+
+
+def test_retry_warning_drops_the_exception_text_and_otlp_is_off(counted, monkeypatch):
+    import io
+    import logging
+    import sqlite3
+
+    secret = "password=hunter2-secret"
+    bound = "INSERT INTO answers VALUES ('回答の本文')"
+
+    def busy_with_cause() -> BaseException:
+        try:
+            raise sqlite3.OperationalError(f"database is locked [{bound}] {secret}")
+        except sqlite3.OperationalError as cause:
+            try:
+                raise _busy(f"書き込みが待った {secret}") from cause
+            except StoreBusy as exc:
+                return exc
+
+    out = io.StringIO()
+    handlers = logging.getLogger("dbos").handlers
+    assert handlers
+    for handler in handlers:
+        monkeypatch.setattr(handler, "stream", out, raising=False)
+
+    spans.clear()
+    fail_until["busy_once"] = 1
+    raising["busy_once"] = busy_with_cause
+    assert durable.start(busy_flow, "wf-quiet") == ["before", "busy_once"]
+
+    text = out.getvalue()
+    assert "Step being automatically retried" in text
+    assert "StoreBusy" in text and "OperationalError" in text
+    assert secret not in text and bound not in text and "Traceback" not in text
+
+    assert durable._dbos_runtime.dbos_tracer.disable_otlp is True
+    assert spans and all(span is None for span in spans)
+
+
+def test_launch_disables_otlp(tmp_path, monkeypatch):
+    seen: dict = {}
+
+    class FakeDBOS:
+        def __init__(self, config):
+            seen.update(config)
+
+        @staticmethod
+        def launch():
+            pass
+
+    durable._load()
+    monkeypatch.setattr(durable, "DBOS", FakeDBOS)
+    monkeypatch.setattr(durable, "_quiet_dbos_log", lambda: None)
+    durable.launch(durable.run_url(tmp_path, "otlp"), "otlp")
+    assert seen["enable_otlp"] is False

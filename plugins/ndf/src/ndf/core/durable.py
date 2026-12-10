@@ -51,6 +51,7 @@ import logging
 import os
 import sqlite3
 import time
+from collections import defaultdict
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -60,10 +61,12 @@ from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, TypeVar
 
 from ndf.adapters import run_log
-from ndf.contracts import limits
+from ndf.contracts import causes, limits
 from ndf.core import durable_locks as locks
+from ndf.core import durable_retry as retry_parts
 from ndf.core import legacy_store, places
 from ndf.core import durable_sweep as sweeping
+from ndf.core.durable_retry import Failure as Failure
 from ndf.core.durable_runs import (
     RUNS_TABLE as RUNS_TABLE,
     RunRow as RunRow,
@@ -249,17 +252,18 @@ def _serializer_class(base: type) -> type:
 
 
 class _Deferred:
-    """DBOS を読む前に付けた `workflow`・`step`。`_load` が DBOS のデコレータを当て、呼ぶとそれへ渡す。"""
+    """DBOS を読む前に付けた `workflow`・`step`（`retry` はリトライする止まりの種類）。`_load` が DBOS のデコレータを当て、呼ぶとそれへ渡す。"""
 
-    def __init__(self, fn: Callable[..., Any], kind: str) -> None:
+    def __init__(self, fn: Callable[..., Any], kind: str, retry: str | None = None) -> None:
         functools.update_wrapper(self, fn)
         self.fn = fn
         self.kind = kind
+        self.retry = retry
         self.real: Callable[..., Any] | None = None
 
     def bind(self) -> None:
         if self.real is None:
-            self.real = getattr(DBOS, self.kind)()(self.fn)
+            self.real = _apply(self.fn, self.kind, self.retry)
 
     def __call__(self, *args: Any, **kwargs: Any) -> Any:
         _load()
@@ -268,6 +272,11 @@ class _Deferred:
 
 
 _deferred: list[_Deferred] = []
+# リトライの値として再試行の方針から読む項目（回数・最初の間隔・倍率。頭打ちの秒は DBOS が持たないので読まない）
+RETRY_KEYS = ("attempts", "interval", "factor")
+# 耐久ステップの名前（装飾した時点で登録する）と、リトライする止まりの種類ごとのステップの名前
+_steps: set[str] = set()
+_retrying: defaultdict[str, set[str]] = defaultdict(set)
 # `_load` が結ぶ名前。モジュールの属性として読まれたときも `__getattr__` が `_load` を呼んでから返す
 _LAZY_NAMES = frozenset({"DBOS", "DBOSClient", "SetEnqueueOptions", "SetWorkflowID", "_dbos_runtime", "DBOS_SCHEMA"})
 _loaded = False
@@ -313,10 +322,34 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def _decorate(fn: Callable[..., R], kind: str) -> Callable[..., R]:
-    if _loaded:
+def _retry_values(kind: str) -> dict[str, float]:
+    """止まりの種類 `kind` の再試行の方針（停止理由の表の `retry`）から `RETRY_KEYS` を読む。無ければ `ContractError`。"""
+    name = causes.row(kind).retry
+    if not name:
+        raise limits.LimitsError(f"止まりの種類 {kind} は再試行の方針を持たない")
+    return {key: limits.value(name, key) for key in RETRY_KEYS}
+
+
+def _apply(fn: Callable[..., R], kind: str, retry: str | None) -> Callable[..., R]:
+    """DBOS のデコレータを当てる唯一の関数。`retry` があれば、その種類の例外だけをリトライする（値は当てる時点で読む）。"""
+    if retry is None:
         return getattr(DBOS, kind)()(fn)  # type: ignore[no-any-return]
-    item = _Deferred(fn, kind)
+    values = _retry_values(retry)
+    return DBOS.step(  # type: ignore[no-any-return]
+        retries_allowed=True,
+        max_attempts=int(values["attempts"]),
+        interval_seconds=values["interval"],
+        backoff_rate=values["factor"],
+        should_retry=lambda exc: getattr(exc, "kind", None) == retry,
+    )(fn)
+
+
+def _decorate(fn: Callable[..., R], kind: str, retry: str | None = None) -> Callable[..., R]:
+    if kind == "step":
+        _steps.add(fn.__qualname__)
+    if _loaded:
+        return _apply(fn, kind, retry)
+    item = _Deferred(fn, kind, retry)
     _deferred.append(item)
     return item
 
@@ -335,6 +368,30 @@ def workflow(fn: Callable[..., R]) -> Callable[..., R]:
 def step(fn: Callable[..., R]) -> Callable[..., R]:
     """関数を耐久ステップにする。済んだ呼び出しは回復のときに流し直さず、記録した結果を返す。"""
     return _decorate(fn, "step")
+
+
+def retrying_step(kind: str) -> Callable[[Callable[..., R]], Callable[..., R]]:
+    """止まりの種類 `kind`（例外の属性 `kind`）の例外だけをリトライする耐久ステップにするデコレータを返す。
+
+    回数・間隔・倍率は `kind` の再試行の方針から読む。ほかの例外（属性 `kind` を持たないものを含む）は 1 回で投げ、
+    上限を超えれば DBOS が `DBOSMaxStepRetriesExceeded` を記録する。DBOS をロードする前に付けても後に付けても同じリトライが付く。
+    """
+
+    def decorate(fn: Callable[..., R]) -> Callable[..., R]:
+        _retrying[kind].add(fn.__qualname__)
+        return _decorate(fn, "step", kind)
+
+    return decorate
+
+
+def retrying_names(kind: str) -> frozenset[str]:
+    """`retrying_step(kind)` を付けたステップの名前（DBOS の `function_name`、関数の `__qualname__`）。"""
+    return frozenset(_retrying[kind])
+
+
+def step_names() -> frozenset[str]:
+    """`step` か `retrying_step` を付けたステップの名前。"""
+    return frozenset(_steps)
 
 
 def start(fn: Callable[..., R], workflow_id: str, *args: Any) -> R:
@@ -362,6 +419,28 @@ def enqueue(target: Any, fn: Callable[..., Any], workflow_id: str, *args: Any, d
     real = _target(fn)
     with SetWorkflowID(workflow_id), SetEnqueueOptions(delay_seconds=delay_seconds):
         target.enqueue(real, *args)
+
+
+def failure(workflow_id: str) -> Failure | None:
+    """`ERROR` の実行から、失敗したステップと例外の要約を読む（それ以外は None）。記録は昇順にしか読めないので末尾の 1 行を探す。"""
+    _load()
+    found = DBOS.get_workflow_status(workflow_id)
+    if found is None or found.status != "ERROR":
+        return None
+
+    def rows(offset: int, load_output: bool = False) -> list[Any]:
+        return DBOS.list_workflow_steps(workflow_id, load_output=load_output, limit=1, offset=offset)
+
+    last = rows(retry_parts.last_offset(lambda offset: bool(rows(offset))), load_output=True)[0] if rows(0) else None
+    return retry_parts.summarize_failure(workflow_id, last, found.error)
+
+
+def fork(workflow_id: str, start_step: int, new_id: str) -> Any:
+    """実行 `workflow_id` を `start_step` から ID `new_id` の新しい実行へ流し直して結果を返す（前のステップは写され、元の記録は変わらない）。"""
+    _load()
+    with SetWorkflowID(new_id):
+        handle = DBOS.fork_workflow(workflow_id, start_step)
+    return handle.get_result()
 
 
 def result(workflow_id: str) -> Any:
@@ -824,6 +903,8 @@ def launch(database_url: str, run_key: str, revision: int = 0) -> None:
         "log_level": LOG_LEVEL,
         "serializer": _serializer(),
         "notification_listener_polling_interval_sec": limits.value(POLL, "interval"),
+        # span を作らない。DBOS はリトライのたびに例外の本文を span のイベントへ載せる。送り先を足すなら本文を落とす処理も足す
+        "enable_otlp": False,
     }
     if path is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -834,7 +915,15 @@ def launch(database_url: str, run_key: str, revision: int = 0) -> None:
         # DBOS の接続には idle_session_timeout を付けない。LISTEN の接続は待つ間ずっと idle で、切られると通知を落とす
         config["db_engine_kwargs"] = {"connect_args": {"application_name": name, **locks.PG_KEEPALIVE}}
     DBOS(config=config)
+    _quiet_dbos_log()
     DBOS.launch()
+
+
+def _quiet_dbos_log() -> None:
+    """DBOS のロガー `dbos` のハンドラー（`dbos.*` から伝わる記録にも効く）へ、例外の本文とトレースを落とすフィルターを 1 回だけ付ける。"""
+    for handler in logging.getLogger("dbos").handlers:
+        if not any(isinstance(f, retry_parts.QuietExceptions) for f in handler.filters):
+            handler.addFilter(retry_parts.QuietExceptions())
 
 
 def shutdown() -> None:
