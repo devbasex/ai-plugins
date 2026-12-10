@@ -20,7 +20,7 @@
 | `src/ndf/safe_read.py`（新設）・`tests/test_safe_read.py`（新設） | `open_regular`・`read_regular`・`_open_checked`（詳細設計書の「共有モジュール `ndf.safe_read`」） |
 | `src/ndf/checks/children.json` | X0 の `packages` に `ndf.safe_read` を足す（設計書の「子の表の変更」）。`summary` に実装の PR の中で足せる変更の要点を足す |
 | 17 ファイルの呼び出し元（`adapters/launch_candidates.py`・`core/places.py`・`core/route/lint_secret.py`・`progress/recover.py`・`domains/entry/legacy.py`・`domains/release/record_share.py`・`domains/records/` の 6 ファイル・`domains/relay/` の 5 ファイル） | 自分の `os.open` と種類の確認を `safe_read` の呼び出しに替える。失敗の返し方は詳細設計書の「17 ファイルの呼び出し元」の異常系の表のとおり今のまま |
-| `src/ndf/checks/copy_dup.py`・`run.py`・`model.py`・`rules.json`・`ratchet.json`・`tests/checks/test_copy_dup.py` | 規則 `copy-dup-body`（`BODY_RULE`・`normalized_body`・`_Renamer`・`same_bodies`・`check_body`）、`RATCHETED` への登録、組のほかのファイルが変更されたときも指摘を残す `ratcheted`・`Finding.related`、`copy_dup.min_body_nodes` とその確かめ（`load_rules`）、基準の行 |
+| `src/ndf/checks/copy_dup.py`・`run.py`・`model.py`・`rules.json`・`ratchet.json`・`tests/checks/test_copy_dup.py` | 規則 `copy-dup-body`（`BODY_RULE`・`normalized_body`・`_Renamer`・`same_bodies`・`check_body`）、`RATCHETED` への登録、元の関数のファイルが変更されたときも指摘を残す `ratcheted`・`Finding.related`、`copy_dup.min_body_nodes` とその確かめ（`load_rules`）、基準の行 |
 | `src/ndf/checks/child_deps.py`・`tests/checks/test_child_deps.py` | `_every_closure` で表のすべての子の `needs` の輪を見つける |
 | `src/ndf/checks/README.md` | 「子の表の規則」に実装の PR の中で足せる変更と条件、「コピーで生まれた重複の規則」に直し方の決まり |
 | `agents/worker.md`・`contracts/data/review-criteria.json`・`src/ndf/domains/crossreview/{criteria_decide,drive,fixer}.py`・`tests/domains/crossreview/test_crossreview_criteria.py` | worker と修正担当に README の決まりを読ませる指示 |
