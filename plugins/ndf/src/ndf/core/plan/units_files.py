@@ -50,11 +50,9 @@ _UNITS_HEAD = (
 _PARALLEL_HEAD = (
     review_units_decide.ORDER_COLUMN,
     "この実行順の単位",
-    "並列に進められる単位",
+    "並列に流れる単位（依存が無く、触るファイルが重ならない）",
     "直列に残す依存と理由",
 )
-# 旧版の render が「並列と直列」の表に書いた 3 列目の見出し。旧版で検査を通った実装計画を、版上げの後も同じ内容のまま通す
-_LEGACY_PARALLEL_HEADS = ("並列に流れる単位（依存が無く、触るファイルが重ならない）",)
 _NONE = review_units_decide.NO_CRITERIA
 _JOIN = "、"
 
@@ -431,26 +429,9 @@ def _report(
         gap = _task_gap(plan, "" if text is None else text, unit_file)
         if gap is not None:
             gaps.append(gap)
-        if text is not None and _stale(text, judgement.views, unit_file.path):
+        if text is not None and render_tables(text, judgement.views, unit_file.path) != _newlines(text):
             stale.append(plan)
     return Report(judgement, (), tuple(gaps), tuple(stale), tuple(files), {}, dict(criteria))
-
-
-def _stale(plan: str, views: Sequence[ud.View], file: str) -> bool:
-    """表を書き直すと実装計画が変わるか。「並列と直列」の生成表の見出しの行だけは、旧版の列の見出しを今の見出しとみなす。
-
-    見出しの行の位置は書き直しで得たものを使い、全文を解析し直さない。表の行数が違えば位置がずれるが、そのときは
-    見出しの行のほかも違うので、結果は変わらない。本文やコードブロックに引いた旧版の見出しは読み替えない。
-    """
-    old = _newlines(plan)
-    new, head = _render(old, views, file)
-    if new == old or head is None:
-        return new != old
-    lines = old.split("\n")
-    if head < len(lines):
-        for legacy in _LEGACY_PARALLEL_HEADS:
-            lines[head] = lines[head].replace(f"| {legacy} |", f"| {_PARALLEL_HEAD[2]} |")
-    return new != "\n".join(lines)
 
 
 def paired_plan(units_path: str) -> str:
@@ -646,19 +627,14 @@ def differs(a: ud.UnitFile, b: ud.UnitFile) -> bool:
 def render_tables(plan: str, views: Sequence[ud.View], file: Optional[str] = None) -> str:
     """実装計画の「レビューの単位」と「並列と直列」の表を書き直した全文（改行は LF）。
 
-    `views` は全ファイルのユニットで、`file` のユニットだけを行にする（省けばすべて）。別のファイルのユニットは依存と並列の相手として
+    `views` は全ファイルの単位で、`file` の単位だけを行にする（省けばすべて）。別のファイルの単位は依存と並列の相手として
     名前に課題の番号を添える。置き換えるのは、列の見出しが生成する表のものを持つ表（下位の見出しより手前）だけで、前後の文と
     ほかの表は残す。その表が無ければ、セクションのほかの表と下位の見出しより手前（どちらも無ければ終わり）に足し、セクションが
     無ければ「タスク分解」の後（「並列と直列」は「レビューの単位」の後）に足す。
     """
-    return _render(_newlines(plan), views, file)[0]
-
-
-def _render(plan: str, views: Sequence[ud.View], file: Optional[str]) -> tuple[str, Optional[int]]:
-    """`render_tables` の全文と、置き換えた「並列と直列」の表の見出しの行の番号（足したときは None）。"""
     mine = [v for v in views if file is None or v.file == file]
-    text, _ = _put_table(
-        plan,
+    text = _put_table(
+        _newlines(plan),
         review_units_decide.UNITS_HEADING,
         review_units_decide.REQUIRED_COLUMNS,
         _markdown_table(_UNITS_HEAD, _unit_cells(mine, views)),
@@ -756,7 +732,7 @@ def _closures(views: Sequence[ud.View]) -> dict[tuple[str, str], set[tuple[str, 
 
 
 def _parallel_rows(mine: Sequence[ud.View], views: Sequence[ud.View]) -> list[list[str]]:
-    """実行順ごとの 1 行。並列に進められるユニットは、どちらからも依存で届かず、触る範囲（`queue_decide.shared_hits`）が重ならないユニットである。
+    """実行順ごとの 1 行。並列に流れる単位は、どちらからも依存で届かず、触る範囲（`queue_decide.shared_hits`）が重ならない単位である。
 
     計画を省いた課題の単位（`units_decide.single`。パスが空）は触るファイルが分からず直列に流すので、並列の相手にしない。
     """
@@ -775,20 +751,17 @@ def _parallel_rows(mine: Sequence[ud.View], views: Sequence[ud.View]) -> list[li
     return rows
 
 
-def _put_table(text: str, title: str, columns: Sequence[str], table: list[str], after: str) -> tuple[str, Optional[int]]:
-    """`title` のセクションの、列の見出しに `columns` を持つ表を `table` にする。無ければ足す。
-
-    置き換えたときは表の先頭の行の番号も返し、足したときは None を返す。
-    """
+def _put_table(text: str, title: str, columns: Sequence[str], table: list[str], after: str) -> str:
+    """`title` のセクションの、列の見出しに `columns` を持つ表を `table` にする。無ければ足す。"""
     lines = text.split("\n")
     slot = review_units_decide.table_slot(text, title, columns)
     if slot is None:
         previous = review_units_decide.table_slot(text, after, ())
-        return _add_block(lines, len(lines) if previous is None else previous.end, [f"## {title}", "", *table]), None
+        return _add_block(lines, len(lines) if previous is None else previous.end, [f"## {title}", "", *table])
     if slot.table is None:
-        return _add_block(lines, slot.at, table), None
+        return _add_block(lines, slot.at, table)
     lines[slot.table.start : slot.table.stop] = table
-    return "\n".join(lines), slot.table.start
+    return "\n".join(lines)
 
 
 def _add_block(lines: list[str], at: int, block: list[str]) -> str:

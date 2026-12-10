@@ -143,9 +143,9 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 
 ## 並列と直列
 
-直接・間接の依存がなく、変更範囲が重ならない単位は並列に進める。同じファイルでも、変更する関数が異なれば並列に進められる。変更範囲が重なるかは、`plan.units.json` の `files` の値どうしを [ndf-touch-symbols-and-unit-conflict.md](../../docs/specifications/ndf-touch-symbols-and-unit-conflict.md) の I5 で比べて決める。`::` の無い値はファイル全体を指すので、同じファイルの別の関数の指定とも重なる。クラスの指定（`a.py::C`）と、そのメソッドの指定（`a.py::C.m`）も重なる。例えば「読み取り」と「再開の合図」は、どちらも `plan/cli.py` を触るが、前者は `_cmd_status`・`_cmd_wait`・`_ensure_keeper`、後者は `_cmd_create`・`_read_start`・`_BEFORE` を指定しており、重ならないので並列に流す。統合のときは同じファイルの別の箇所の取り込みになる。変更範囲が重なる単位どうしは、直列にする。例えば「読み取り」と「待ちの吸収」は、同じ関数 `progress/run.py::wait`・`plan/cli.py::_cmd_wait` とテストのファイル `test_plan_wait.py`・`test_wait_units.py`（ファイル全体の指定）を触るので、「読み取り」の後に「待ちの吸収」を流す。
+直接・間接の依存がなく、変更範囲が重ならない単位は並列に進める。同じファイルでも、変更する関数が異なれば並列に進められる。変更範囲が重なるかは、`plan.units.json` の `files` の値どうしを [ndf-touch-symbols-and-unit-conflict.md](../../docs/specifications/ndf-touch-symbols-and-unit-conflict.md) の I5 で比べて決める。`::` の無い値はファイル全体を指すので、同じファイルの別の関数の指定とも重なる。クラスの指定（`a.py::C`）と、そのメソッドの指定（`a.py::C.m`）も重なる。例えば「読み取り」と「再開の合図」は、どちらも `plan/cli.py` を触るが、前者は `_cmd_status`・`_cmd_wait`・`_ensure_keeper`、後者は `_cmd_create`・`_read_start`・`_BEFORE` を指定しており、重ならないので並列に流す。統合のときは同じファイルの別の箇所の取り込みになる。変更範囲が重なる単位どうしは、直列にする。例えば「読み取り」と「待ちの吸収」は、同じ関数 `progress/run.py::wait`・`plan/cli.py::_cmd_wait` とテストのファイル `test_plan_wait.py`・`test_wait_units.py`（ファイル全体の指定）を触るので、「読み取り」の後に「待ちの吸収」を流す。下の表は `ndf plan units render` が作る。列見出しの「触るファイルが重ならない」は生成の言い方が古いまま残ったもので、表の中身はこの段落の基準（関数の粒度の重なり）で並んでいる。見出しの直しは [#5575](https://github.com/devbasex/ai-plugins/issues/5575) で行う。
 
-| 実行順 | この実行順の単位 | 並列に進められる単位 | 直列に残す依存と理由 |
+| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
 | 1 | 読み取り、耐久の層、再開の合図 | 読み取り: 耐久の層、ステップのリトライ、再開の合図、失敗の判定、知らせの原因<br>耐久の層: 読み取り、待ちの吸収、再開の合図<br>再開の合図: 読み取り、待ちの吸収、耐久の層、ステップのリトライ | 無し |
 | 2 | 待ちの吸収、ステップのリトライ | 待ちの吸収: 耐久の層、ステップのリトライ、再開の合図、失敗の判定、失敗からの続き、知らせの原因、見守りの引き継ぎ<br>ステップのリトライ: 読み取り、待ちの吸収、再開の合図 | 読み取り → 待ちの吸収: 吸収は store.read の読みの上に積み、同じ関数 progress/run.py::wait・plan/cli.py::_cmd_wait・plan/cli.py::_ensure_keeper と同じテストのファイルを触る<br>耐久の層 → ステップのリトライ: 14 個のステップが durable.retrying_step で装飾される |
