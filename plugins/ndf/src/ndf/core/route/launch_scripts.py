@@ -112,7 +112,7 @@ class LegacyLaunch(NamedTuple):
     pool: Optional[str]
 
 
-def _is_argv(value: Any) -> bool:
+def is_argv(value: Any) -> bool:
     """値が文字列の並びか。"""
     return isinstance(value, list) and all(isinstance(x, str) for x in value)
 
@@ -122,7 +122,7 @@ def legacy_review(template_name: str, value: Any, pool_flag: str) -> Optional[Le
 
     後ろは空か `<pool_flag> <区分の名前>` だけを認める。実装と design-pr-review は、前のバージョンでもこの台本を使っていない。
     """
-    if template_name in ("impl", "design-pr-review") or not _is_argv(value) or len(value) < 11:
+    if template_name in ("impl", "design-pr-review") or not is_argv(value) or len(value) < 11:
         return None
     # `sh -c <台本> <ブランチ>` の後に `review_command` の 7 語（起点は 9 語目）
     head, rest = value[:11], value[11:]
@@ -138,7 +138,7 @@ def legacy_refactor(value: Any) -> Optional[str]:
 
     後ろは最終ゲートの確かめ先の引数（`--required` か `--local-test`）で始まる。
     """
-    if not _is_argv(value) or len(value) < 13:
+    if not is_argv(value) or len(value) < 13:
         return None
     branch, base = value[3], value[4]
     entry = identity.FIXED_WORDS["entrypoint"]

@@ -325,7 +325,7 @@ def is_default_review(template: str, review: Any) -> bool:
     if launch_scripts.legacy_review(template, review, plan_runs.POOL_FLAG) is not None:
         return True
     shape = launch_scripts.review_launch(template, _ARG0, _BASE, _PR_BASE)
-    if not isinstance(review, list) or not all(isinstance(x, str) for x in review):
+    if not launch_scripts.is_argv(review):
         return False
     head, rest = review[: len(shape)], review[len(shape) :]
     if len(head) != len(shape) or not (rest == [] or (len(rest) == 2 and rest[0] == plan_runs.POOL_FLAG)):
