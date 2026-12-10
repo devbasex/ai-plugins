@@ -559,7 +559,7 @@ contracts/
 | `_cache_alive` | `src/ndf/domains/relay/wrapper_answer.py` | 新設 | `(self, sec: Section) -> bool` | 子の会話の記録の末尾を `relay.transcript-tail` の大きさで読み、`reusable` に今の時刻と `cache.wake` の余白を渡す |
 | `_stop_for_answer` | `src/ndf/domains/relay/wrapper_answer.py` | 変更 | 変えない | 質問の ID と会話の照合の後、要求が `require_cache` なら子を止める前に `_cache_alive` を呼び、偽なら `expired` を返す。子を止めると決めたら、同じ `STOP_LOCK` の中で試行の正本に `taken` を書き、`answer.json` を消してから子を止める（正本を書けなければ要求を残して子を止めない）（これまでは排他の外の `_on_answer` で消していた）。排他を放した後に取り下げが来ても、消した要求は取り下げの対象にならない |
 | `_write_state` | `src/ndf/domains/relay/wrapper.py` | 変更 | 変えない | `wrapper.json` に `answer_features: ["attempt", "require_cache", "withdraw"]` を書く。この項目の無い状態のファイルは、対応しない旧いラッパーとして読む。今の子のプロセスの ID を `child_pid`（子がいなければ null）として書き、書き直しを省く判定の鍵にも含める。回答を入力すると、ラッパーは同じ区間（`section`）のまま子を起動し直すので、区間の番号では起動し直したことが分からないためである。`child_pid` の無い旧いラッパーでは、ラッパーの `pid` が予約のときと同じなら、子は予約より前からいたものと読む。旧いラッパーは `--require-cache` の返送を `unsupported` で断るので、予約の後に回答を入力して子を起動し直すことが無く、続きの起動は新しいラッパーへ置き換わって `pid` が変わるためである |
-| `withdraw_answer` | `src/ndf/domains/relay/signals.py` | 新設 | `(directory, tool_use_id, attempt, wait) -> Literal["withdrawn", "taken", "settled", "busy"]` | 排他（`STOP_LOCK`）を取得できなければ `busy` を返す。同じ質問と試行の要求が残っていれば、試行の正本に取り下げを記録してから要求を削除し、`withdrawn` を返す。記録に失敗した場合は要求を残し、`busy` を返す。要求が残っていなければ、正本の状態で決める。結果（`entered`・`failed`・`cache-expired`）なら `settled`、`taken` なら `taken`（結果を待つ）、`withdrawn` なら `withdrawn` を返す。正本も無い試行は、ラッパーが取る前に次の回答の要求で置き換わった試行なので、入力されることはなく `withdrawn` を返す。正本が読めず要求も残っていなければ、確定したかが分からないので `taken` を返す |
+| `withdraw_answer` | `src/ndf/domains/relay/signals.py` | 新設 | `(directory, tool_use_id, attempt, wait) -> Literal["withdrawn", "taken", "settled", "busy"]` | 排他（`STOP_LOCK`）を取得できなければ `busy` を返す。同じ質問と試行の要求が残っていれば、取り下げの目印 `answer-withdrawals/<attempt>` を置き、試行の正本に取り下げを記録してから要求を削除し、`withdrawn` を返す。目印か記録に失敗した場合は要求を残し、`busy` を返す。目印を記録より先に置くのは、目印の無い取り下げの記録が次の回答の片付けから漏れないようにするためである。要求が残っていなければ、正本の状態で決める。結果（`entered`・`failed`・`cache-expired`）なら `settled`、`taken` なら `taken`（結果を待つ）、`withdrawn` なら `withdrawn` を返す。正本も無い試行は、ラッパーが取る前に次の回答の要求で置き換わった試行なので、入力されることはなく `withdrawn` を返す。正本が読めず要求も残っていなければ、確定したかが分からないので `taken` を返す |
 | `write_attempt`・`attempt_state`・`attempt_result` | `src/ndf/domains/relay/signals.py` | 新設 | `write_attempt(directory, tool_use_id, attempt, state, detail="") -> None`・`attempt_state(directory, tool_use_id, attempt) -> Optional[str]`・`attempt_result(directory, tool_use_id, attempt) -> Optional[dict]` | 試行ごとの正本 `answer-attempts/<attempt>.json` を読み書きする。正本は質問の ID と試行の状態（`withdrawn`・`taken`・`entered`・`failed`・`cache-expired`）を持ち、状態が変わるたびに同じファイルを上書きする。取り下げとラッパーは、どちらも `answer.json` を消す前に正本を書く。正本はラッパーの再起動の後も消さない。再起動の後に同じ取り下げを再実行しても、`settled` が `taken` に変わらず、`withdrawn` も `taken` に変わらないようにするためである（`_reconcile` はラッパーが終わった後に取り下げを再実行する）。取り下げの記録（`withdrawn`）だけは、次の試行の要求を書くとき（`write_answer`）に消す。呼び出し元は次の試行へ移っており、前の試行の取り下げはもう実行されない。消した試行は正本も要求も無いので、取り下げを再実行しても `withdrawn` を返す。時刻で切る保持期間は持たず、ほかの記録はラッパーの保存先ごと片付ける。試行の状態を試行ごとのファイルに持つ理由は、取り下げが 1 つのファイルを読むだけで判定できるためである。履歴を 1 つのファイルに追記する案は、確定の判定のたびに履歴全体を読む必要があり、結果のファイルと履歴の 2 か所に同じ確定を持つことになるので採らない。この形では、ラッパーが要求を取るときに正本へ `taken` を 1 回書く。これは回答 1 件につき 1 回の書き込みで、利用者が回答するときにしか起きない。`taken` を書かない案は、正本の無い試行が「置き換わって入力されない」のか「ラッパーが処理中」なのかを区別できず、取り下げが誤った結果を返すので採らない |
 | `_on_answer` | `src/ndf/domains/relay/wrapper_answer.py` | 変更 | 変えない | `expired` なら子を止めず質問を閉じず、要求を消して結果 `cache-expired` を書く |
 | `_answer_result`・`_answer_failed` | `src/ndf/domains/relay/wrapper_answer.py` | 変更 | 引数に `attempt: Optional[str]` を足す | 結果に要求と同じ `attempt` を書く |
@@ -575,6 +575,22 @@ contracts/
   - 副作用: 無し
 - `_cache_alive`
   - 副作用: 会話の記録のファイルの読み取り
+
+#### 取り下げの目印を置く理由（実測）
+
+この設計では、取り下げた試行の一覧を、試行の正本とは別に目印のファイル（`answer-withdrawals/<attempt>`）として持つ。次の回答の要求を書くとき（`write_answer`）に取り下げの記録を片付けるので、目印が無ければ、正本をすべて読んで `withdrawn` を探すことになる。確定した試行（`taken` と結果）の正本はラッパーの保存先がある間は消さないので、読む件数はその保存先で回答した回数とともに増える。目印は正本から導ける値の写しなので、回答 1 回と取り下げ 1 回の所要時間を、目印あり（今の実装）と目印なし（正本をすべて読む片付け）で測って比べた。
+
+測り方: 2026-12-10、開発用の環境（8 コア、ext4）で、確定した試行の正本を 0〜5000 件置いた保存先へ、回答の要求を書く処理（`write_answer`）と取り下げ（`withdraw_answer`）を 300 回ずつ繰り返し、1 回あたりの中央値を取った。2 つの形は、片付けの関数と目印を置く関数だけを差し替え、ほかは同じ経路を通した。
+
+| 確定した試行の件数 | 目印あり: 回答 + 取り下げ | 目印なし: 回答 + 取り下げ | 目印あり: 取り下げの無い回答 | 目印なし: 取り下げの無い回答 |
+| --- | --- | --- | --- | --- |
+| 0 | 213 µs | 182 µs | 424 µs | 531 µs |
+| 10 | 220 µs | 312 µs | 483 µs | 618 µs |
+| 100 | 220 µs | 1,333 µs | 586 µs | 1,218 µs |
+| 1,000 | 227 µs | 11,630 µs | 486 µs | 11,797 µs |
+| 5,000 | 378 µs | 65,190 µs | 529 µs | 65,466 µs |
+
+目印ありの所要時間は、確定した試行の件数によらずほぼ一定だった。目印を置く負担は取り下げ 1 回あたり約 20 µs（件数 0 で 104 µs と 84 µs の差）で、確定した試行が 10 件の時点で、目印なしの片付けで読む時間のほうが大きくなった。目印なしでは、取り下げの無い回答でも正本をすべて読むので、件数に比例して遅くなる。そこで目印を置く形を採る。どちらの形の差も、`ndf relay answer` の 1 回のプロセスの起動（同じ環境で `ndf.domains.relay.cli` を読み込むまでに 1.1〜1.5 秒）よりは小さい。それでも目印を採るのは、回答の回数が増えても所要時間が増えない形にするためである。
 
 ### 異常系の処理
 
@@ -594,6 +610,7 @@ contracts/
 | 余白 | 設定値 | `contracts/limits/cache.wake.json` の `seconds`（今の値を読む） | 今の値のまま |
 | 末尾の読み幅 | 設定値 | `contracts/limits/relay.transcript-tail.json` の `count`（今の値を読む） | 今の値のまま |
 | `attempt` | 内部の値 | `answer.json`・`answer-result.json` | `uuid4().hex` |
+| 取り下げの目印 | 内部の値（試行の正本から導ける索引） | `answer-withdrawals/<attempt>`（中身は空） | 取り下げのたびに 1 つ置き、次の回答の要求を書くときに消す |
 
 ### 並行と排他
 
