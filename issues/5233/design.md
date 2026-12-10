@@ -24,7 +24,7 @@ graph TD
   | `needs` の閉包に追補 `A+` の閉包を足す（規則 child-deps が許す範囲） | X0 と D1 | X0・X1 |
 
   2 行目で D1 が加わる理由は次のとおりである。D1 を `needs` の閉包に持たない子は X0・X1・T1・AD2 の 4 つで、どれも自分の追補（X0+・X1+・T1+・AD2+）の閉包を通して D1 を読める。この設計は、追補に頼らず `needs` の閉包だけで読める X0 を置き場の条件にする（決定 1）
-- **検査**: `copy-dup` は、2 つ以上のファイルの最上位に同じ名前の関数があると数え、本体は比べない（`plugins/ndf/src/ndf/checks/copy_dup.py`）。名前を変えれば件数から消える。件数は、基準より増やす変更を落とす仕組み（ラチェット。基準は `ratchet.json` の 640 件）で縛る。基準を上げる経路は無い
+- **検査**: `copy-dup` は、2 つ以上のファイルの最上位に同じ名前の関数があると数え、本体は比べない（`plugins/ndf/src/ndf/checks/copy_dup.py`）。名前を変えれば件数から消える。件数は、基準と一致しない変更を落とす仕組み（ラチェット。基準は `ratchet.json` の 640 件）で縛る。増やす変更は落ち、減らす変更は `ndf check --write-spec` で基準を下げてから通す。基準を上げる経路は無い
 - **決まり**: 子の表の変更は、`needs` を 1 つ足すだけでも、設計書の「子の表の変更」と設計の承認を経る。決まりの出所は `plugins/ndf/src/ndf/checks/README.md` の「子の表の規則」である。copy-dup の指摘を受けた側が読む手順は、`plugins/ndf/skills`・`plugins/ndf/agents` に無い（`copy-dup` を検索して 0 件。2026-12-10）
 
 ### `O_NOFOLLOW` を使う 31 ファイルの分類
@@ -80,6 +80,8 @@ graph TD
 | 17 ファイルの呼び出し元 | 自分の `os.open` と種類の確認を `safe_read` の呼び出しに替える。見つからない・リンク・通常でない場合の返し方は、呼び出し元ごとに今のまま |
 | `contracts/worker_paths.py` | 変えない。所有者・ACL・種類名つきの `EntryUnsafe` を返す読み取りを、その検査と一体で持つ（決定 5） |
 | `checks/copy_dup.py` の `copy-dup-body`（新しい規則） | 最上位の関数の本体を正規化して比べ、2 つ以上のファイルにあり名前が 2 種類以上ある組について、組の関数の数から 1 を引いた数を件数にする（決定 3） |
+| `checks/child_deps.py`（規則 child-deps） | 子の表のすべての子について `needs` の閉包を計算し、`needs` の輪（循環）があれば `config_broken` で検査を止める（決定 6 の条件 2） |
+| `checks/model.py` | 指摘に元の関数のファイル（`related`）を持たせ、`rules.json` の新しい設定値を確かめる |
 | `checks/run.py`・`rules.json`・`ratchet.json` | 新しい規則を `RATCHETED` へ登録し、閾値と、共通にせず残す関数の組の一覧（`kept`）を `rules.json` の `copy_dup` に、基準の最初の行を `ratchet.json` に置く |
 | `agents/worker.md`・`contracts/data/review-criteria.json`・`criteria_decide.py`・`settings.py`・`threads.py`・`reviewed_pr.py`・`drive.py`・`fixer.py` | copy-dup の指摘を受けた worker と cross-review の修正担当に、README の直し方の決まりを読む指示を渡す。修正担当への指示は、`.ndf/review.json` の `copy_dup` で宣言したプロジェクトにだけ足す（決定 7） |
 | `checks/README.md`・`checks/children.json` の `summary` | 実装の PR の中で行える子の表の変更と、その条件（決定 6）を書く。copy-dup の指摘をどう直すかの決まりも、README にだけ書く（決定 7） |
@@ -305,11 +307,12 @@ graph TD
   1. `agents/worker.md` の守る規則に、次の文を足す。「NDF 自身のコード（`plugins/ndf/`）に対する `ndf check` の `copy-dup`・`copy-dup-body` の指摘を直す前に、作業ツリーの `plugins/ndf/src/ndf/checks/README.md` の『コピーで生まれた重複の規則』を読み、その手順で直す」。対象を NDF 自身の検査の指摘に限るので、利用先のプロジェクトで同じ名前の別の検査の指摘を受けても、この決まりは当てない
   2. 修正担当への指示。`contracts/data/review-criteria.json` に、上と同じ読む指示の項目の文を足す。`criteria_decide.py` がその項目の文を返し、`fixer.py` は次の 3 つの条件に合うときだけ指示へ足す。要求仕様書を変える PR にだけ扱いを足す今の項目（`fixer_requirements_copy`。差分のファイルで決める）と同じ形にする
      1. プロジェクトが `.ndf/review.json` の `copy_dup` で、読ませる README とその節の見出し、項目を足す差分のパスを宣言している（ai-plugins は `plugins/ndf/src/ndf/checks/README.md`・`## コピーで生まれた重複の規則`・`plugins/ndf/src/ndf/` を宣言する）
-     2. その宣言を、PR が書き換えられない場所（リンクを通さないメインディレクトリの設定）から読んだ
+     2. その宣言を、PR が書き換えられない場所から読んだ。読むのは、レビューする PR の作業ツリー（worktree）ではなく、clone した元のディレクトリの `.ndf/review.json` である。そのファイルがシンボリックリンクでなく、実体が作業ツリーの外にあることを確かめる
      3. PR の差分が、宣言したパスの下のファイルを含む
 
      読む README の版は次のとおりにする。
-     - 修正担当が手順として読むのは、MVV（このリポジトリの使命・目指す姿・大事にする価値の宣言）を読むのと同じコミット（PR のマージ先の先頭。`--base` がブランチならその先頭）の README である
+     - 前提: MVV は、このリポジトリの使命・目指す姿・大事にする価値の宣言である。cross-review は今も、PR が書き換えられないよう、起動の始めに PR のマージ先のブランチの先頭から MVV を読んでいる（`ndf cross-review run` の `--base` にブランチを渡した場合はその先頭）。ただし、そのコミットが本当に PR のベースリポジトリのマージ先かは、MVV の読み取りでは確かめていない
+     - 修正担当が手順として読むのは、MVV を読むのと同じコミット（PR のマージ先の先頭。`--base` がブランチならその先頭）の README である
      - 作業ツリーの README は使わない。PR の作成者が書き換えられるので、従わせると、PR の作成者が実行者の承認を経ずに修正担当の手順を差し替えられる
      - 差分の比較元のコミットも使わない。`--base` にコミットを渡すと、そのコミットは PR のブランチの途中にあることがあるためである（MVV の読み元を比較元と分けているのと同じ理由）
      - MVV の確かめは README の承認を保証しない。そのため、README を手順として渡すのは、読むコミットが PR のベースリポジトリにある PR のマージ先のブランチの先頭だと確かめられたときだけにする。確かめるのは、取得元のリモートと PR のベースリポジトリの一致と、読むブランチと PR のマージ先の一致の 2 つである。確かめる時点は修正担当への指示に項目を組むときで、項目を組まない起動では確かめない。確かめられなければ項目を足さず、注意に残す

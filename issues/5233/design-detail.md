@@ -4,7 +4,7 @@
 
 ## モジュールマップ
 
-`*` は新設するファイルである。パスは `plugins/ndf/` からの相対で書く。NDF のコードは「子」と呼ぶまとまりに分かれ、子ごとの行を子の表（`checks/children.json`）が持つ。行には、子が持つパッケージ（`packages`）と、先に必要な子（`needs`）がある。X0 は、子のうち、パッケージを持つすべての子から import してよい子である（設計書の決定 1）。
+`*` は新設するファイルである。パスは `plugins/ndf/` からの相対で書く。NDF のコードは「子」と呼ぶまとまりに分かれている。子の一覧は子の表（`checks/children.json`）に 1 子 1 行で書かれ、各行には、その子が持つパッケージ（`packages`）と、依存してよい子（`needs`）が載っている。X0 は今もある子で、パッケージを持つほかのすべての子から import してよい。この設計では、X0 に `ndf.safe_read` を足す（設計書の決定 1）。
 
 ```text
 .ndf/review.json                            # ai-plugins の宣言。copy_dup を足す
@@ -31,9 +31,9 @@ plugins/ndf/
     └── domains/crossreview/test_crossreview_criteria.py
 ```
 
-依存の向き: 17 ファイルの呼び出し元（`adapters`・`core`・`domains`・`progress`）から `ndf.safe_read` への一方向である。`ndf.safe_read` は `os`・`stat`・`errno` だけを import し、NDF のモジュールを import しないので、循環依存はできない。検査（`ndf.checks`）の側の変更は `copy_dup` → `model` の今の向きのままで、`run` が `copy_dup` の新しい規則を登録する。cross-review の側は `drive` → `criteria_decide` → `review-criteria.json` と、`fixer` → `criteria_decide`、`settings` → `criteria_decide` の今の向きのままで、新しい向きは増えない（cross-review の側は README を開かない）。
+依存の向き: この設計で寄せた後の向きは、17 ファイルの呼び出し元（`adapters`・`core`・`domains`・`progress`）から `ndf.safe_read` への一方向になる。`ndf.safe_read` は `os`・`stat`・`errno` だけを import し、NDF のモジュールを import しないので、循環依存はできない。検査（`ndf.checks`）の側の変更は `copy_dup` → `model` の今の向きのままで、`run` が `copy_dup` の新しい規則を登録する。cross-review の側は `drive` → `criteria_decide` → `review-criteria.json` と、`fixer` → `criteria_decide`、`settings` → `criteria_decide` の今の向きのままで、新しい向きは増えない（cross-review の側は README を開かない）。
 
-分け方の理由: 置き場は決定 1、関数を 2 つに分けることは決定 2 による。`copy-dup-body` は、`copy-dup` と同じファイル `checks/copy_dup.py` に置く。`copy-dup` と同じく最上位の関数を集め、同じ `Finding` の形で返すためである。規則ごとにファイルを分けると、最上位の関数の集め方が 2 か所に分かれる。修正担当への指示の条件は、要求仕様書の扱いの項目（`requirements_copy`）と同じく `drive` が差分から決める。ただし、項目を足すのは、プロジェクトが `.ndf/review.json` の `copy_dup` で読み取り先を宣言したときだけである（決定 7）。
+分け方の理由: 置き場は決定 1、関数を 2 つに分けることは決定 2 による。`copy-dup-body` は、`copy-dup` と同じファイル `checks/copy_dup.py` に置く。`copy-dup` と同じく最上位の関数を集め、同じ `Finding` の形で返すためである。規則ごとにファイルを分けると、最上位の関数の集め方が 2 か所に分かれる。修正担当は、cross-review がレビューの指摘を直させるために起動する AI である。修正担当への指示には、条件に合うときだけ足す項目がある。今ある項目 `requirements_copy` は、PR の差分に要求仕様書があるときだけ要求仕様書の扱いを指示に足す項目で、足すかどうかを `drive` が差分から決めている。この設計で足す README を読む項目も、同じ形で `drive` が決める。ただし、項目を足すのは、プロジェクトが `.ndf/review.json` の `copy_dup` で読み取り先を宣言したときだけである（決定 7）。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -182,7 +182,7 @@ plugins/ndf/
 
 ### 異常系の処理
 
-「通常でない」の列は、`safe_read` が `EINVAL` で知らせる場合である。これまでは、FIFO を渡すと、開く時点で書き込む側を待って戻らない呼び出し元が 6 ファイルあった（`lint_secret`・`key_helper`・`account_dir`・`places`・`issues_ask`・`recover`）。この変更の後は、どの呼び出し元も待たずに下の扱いになる（設計書の「壊れうる箇所 2」）。どれも利用者に見える出力と終了コードは変えず、後始末は記述子を閉じることだけである。
+「通常でない」の列は、`safe_read` が `EINVAL` で知らせる場合である。これまでは、FIFO を渡すと、開く時点で書き込む側を待って戻らない呼び出し元が 6 ファイルあった（`lint_secret`・`key_helper`・`account_dir`・`places`・`issues_ask`・`recover`）。この変更の後は、どの呼び出し元も待たずに下の扱いになる（設計書の「壊れうる箇所 2」）。下の `_read_fixed` の意図した変更を除き、どれも利用者に見える出力と終了コードは変えない。後始末は記述子を閉じることだけである。
 
 | 関数 | 無い | リンク・開けない | 通常でない（`EINVAL`） | 読む途中の失敗 |
 | --- | --- | --- | --- | --- |
@@ -217,7 +217,7 @@ plugins/ndf/
 
 ### 単体テストの観点
 
-受け入れ条件 6 のとおり、17 ファイルの既存のテストを変えずに通す。足すのは、上の「設計書の決定に無い扱い」で今の返し方を保つ箇所と、設計書のテスト設計が挙げる箇所だけである。
+受け入れ条件 6 のとおり、17 ファイルの既存のテストを変えずに通す。足すのは、上の「設計書の決定に無い扱い」の 3 か所（今の返し方を保つ `_existing_refusal`・`_leaf_state` と、意図して振る舞いを変える `_read_fixed`）と、設計書のテスト設計が挙げる箇所だけである。
 
 | 関数 | 正常 | 異常 |
 | --- | --- | --- |
@@ -491,7 +491,7 @@ plugins/ndf/
 
 満たす決定: 決定 6・7、受け入れ条件 9・10・11
 
-分け方の理由: 決まりの本文は `checks/README.md` にだけ書く（決定 7）。`children.json` の `summary` には、実装の PR の中で行ってよい子の表の変更（決定 6 の条件を満たす `needs` の追加）の要点だけを足す。`agents/worker.md` に足す読む指示の文は、設計書の決定 7 の 1 にある。修正担当への項目は、要求仕様書の扱いの項目（`requirements_copy`）と同じ形にする。項目の文は `review-criteria.json` に置き、`criteria_decide` がそれを返す。項目を足すかどうかは、プロジェクトの宣言（`.ndf/review.json` の `copy_dup`）と差分で決める。宣言の検証と条件の判定は、入出力を持たない関数（`copy_dup_of`・`copy_dup_applies`）に分ける。cross-review の側は README を開かない。修正担当が、必要になったときに、MVV（リポジトリの使命・目指す姿・大事にする価値の宣言。cross-review は起動の始めに、PR のマージ先のブランチの先頭から読む）を読むのと同じコミットから README の対象の節だけを Git で読む（下の「読ませる README の版と、読む時点」）。
+分け方の理由: 決まりの本文は `checks/README.md` にだけ書く（決定 7）。`children.json` の `summary` には、実装の PR の中で行ってよい子の表の変更（決定 6 の条件を満たす `needs` の追加）の要点だけを足す。worker（1 つの作業を受けて実行するエージェント）と修正担当は別のエージェントで、読む指示の置き方が違う。worker には、定義 `agents/worker.md` の守る規則に読む指示を常に置く。当てるのは NDF 自身のコード（`plugins/ndf/`）に対する `ndf check` の `copy-dup`・`copy-dup-body` の指摘を直すときで、宣言や差分による条件は無い（文は設計書の決定 7 の 1）。修正担当への項目は、要求仕様書の扱いの項目（`requirements_copy`）と同じ形にする。項目の文は `review-criteria.json` に置き、`criteria_decide` がそれを返す。項目を足すかどうかは、プロジェクトの宣言（`.ndf/review.json` の `copy_dup`）と差分で決める。宣言の検証と条件の判定は、入出力を持たない関数（`copy_dup_of`・`copy_dup_applies`）に分ける。cross-review の側は README を開かない。MVV は、リポジトリの使命・目指す姿・大事にする価値を書いた宣言である。cross-review は今も、起動の始めに PR のマージ先のブランチの先頭から MVV を読んでいる。この設計では、修正担当が、指摘を直すときに、MVV と同じコミットから README の対象の節だけを Git で読む（下の「読ませる README の版と、読む時点」）。
 
 決定 7 が倣う `requirements_copy` の条件は、`drive._prepare_round` が決めている。同じ形にするには `drive.py` を変える必要があるので、`drive.py` を触るファイルに入れる。設計書の「設計の結果」の触るファイルにも入っている。
 
@@ -519,7 +519,7 @@ plugins/ndf/
 修正担当が手順として読むのは、MVV を読むのと同じコミットの README だけにする。作業ツリーの README も、差分の比較元のコミット（`RunConfig.base_commit`）の README も、PR の作成者が書き換えられることがあるためである。
 
 - 作業ツリーの README は、レビューしている PR の作成者が書き換えられる。従わせると、PR の作成者が、実行者の承認を経ずに修正担当の手順を差し替えられる
-- 差分の比較元は、承認を経てマージされた内容とは限らない。`reviewed_pr.synced_base` は、`--base` にコミットを渡されると、そのコミットを比較元にする。スプリントブランチへ単位の PR を集めた後のレビューでは、集めた時点のコミットを渡すので、そのコミットは PR のブランチの途中にあることがある
+- 差分の比較元は、承認を経てマージされた内容とは限らない。`reviewed_pr.synced_base` は、`--base` にコミットを渡されると、そのコミットを比較元にする。複数の小さな PR を 1 本の作業ブランチへマージしてから、そのブランチ全体の PR をレビューする運用では、`--base` に、小さな PR をまとめた時点のコミットを渡す。そのコミットはレビューする PR のブランチの途中にあり、PR の作成者が書き換えられる
 - MVV の読み元は、この危険を避けるために比較元と分けてある。`worktree.fetch_base` は、`--base` がコミットなら、そのコミットでなく PR のマージ先のブランチを取得し、その先頭から MVV を読む（`drive._snapshot`）。README も同じ信頼境界に置く
 
 読むコミットは、起動の始めに `drive._start` が読んだ MVV のスナップショットのコミット（`_Run.snapshot.commit`）である。起動の引数ごとに、次のコミットになる。
@@ -534,7 +534,7 @@ plugins/ndf/
 
 #### README を手順として採用する条件
 
-MVV と同じコミットであることだけでは、README を手順として渡す根拠にならない。`mvv.of_base` が確かめるのは MVV の本文と承認の記録で、同じコミットの README が承認されたことは確かめないためである。また、これまでの `reviewed_pr.synced_base` が取得元のリモートと PR のベースリポジトリの一致を確かめるのは、`--follow-base` の起動だけだった。通常の `--base` では、渡したブランチの先頭を使っていた。コミットを渡したときも、作業場所のリモートから、マージ先と同じ名前のブランチを取得していた。フォークを指すリモートや、マージ先と違うブランチを渡した起動では、PR の作成者が書き込めるブランチの README を読むことになる。
+MVV と同じコミットであることだけでは、README を手順として渡す根拠にならない。`mvv.of_base` が確かめるのは MVV の本文と承認の記録で、同じコミットの README が承認されたことは確かめないためである。また、これまでの `reviewed_pr.synced_base` が取得元のリモートと PR のベースリポジトリの一致を確かめるのは、`--follow-base` の起動だけだった。通常の `--base` では、渡したブランチの先頭を使っていた。コミットを渡したときも、作業場所のリモートから、マージ先と同じ名前のブランチを取得していた。そのため、今の作りのままでは、フォークを指すリモートや、マージ先と違うブランチを渡した起動で、PR の作成者が書き込めるブランチの README を読むことになる。
 
 そこで、README を手順として渡すのは、読むコミットが「PR のベースリポジトリにある、PR のマージ先のブランチの先頭」だと確かめられたときだけにする。このブランチを更新できるのは、ベースリポジトリへの書き込み権限を持つ人と、リポジトリのマージの規則（ブランチ保護やマージキュー）を通った変更だけである。手順の README を変える権限は、このブランチを更新する権限と同じとみなす。それより狭く絞るかどうかはリポジトリのブランチ保護の設定で決まることで、NDF は独自の権限の確かめを足さない。
 
@@ -543,9 +543,16 @@ MVV と同じコミットであることだけでは、README を手順として
 | 確かめること | 使う値（既に読んでいるもの） | 確かめ方 |
 | --- | --- | --- |
 | 読むブランチ（`_Run.mvv_branch`）が PR のマージ先と同じ名前 | `carry.read_prior` が引き継ぎのためにスレッドの一覧を読むときの、最初の応答にあるマージ先。`threads.ReadPr` に `base` を足し、`read_pr()` が同じ応答から返す | 名前を比べる。最初の応答を読めなかった（`prior.pr` が `None`）ときは偽 |
-| 取得元のリモートが PR のベースリポジトリと同じ | `--follow-base` の起動では、同期の前の `check_base_source` が確かめた取得元。`reviewed_pr.Based` に `source` として、同期に使ったリモート（`Based.remote`）と一緒に残す。ほかの起動では `Reader.fetched()`（作業場所のリモートの URL から対象を決めた起動の値） | PR を読む口の `Reader.repo()` と比べる。`Based.source` も `Reader.fetched()` も無い起動（`--repo` で対象を渡した通常の `--base` の起動）に限り、`fetch_repo` で `git remote get-url` を 1 回打つ |
+| 取得元のリモートが PR のベースリポジトリと同じ | `--follow-base` の起動では、同期の前の `check_base_source` が確かめた取得元。`reviewed_pr.Based` に `source` として、同期に使ったリモート（`Based.remote`）と一緒に残す。ほかの起動では `Reader.fetched()`（作業場所のリモートの URL から対象を決めた起動の値） | PR の情報を GitHub から読むオブジェクト（`Reader`）の `repo()` と比べる。`Based.source` も `Reader.fetched()` も無い起動（`--repo` で対象を渡した通常の `--base` の起動）に限り、`fetch_repo` で `git remote get-url` を 1 回打つ |
 
-確かめる場所は、`fixer._fix_prompt` が README を読む項目を組む直前にする。前回の結果を返して終わる起動（`Start.REUSE`）、予備延長枠が足りず担当を起動せずに終わる起動、差分が宣言したパスの外だけの起動、修正担当を起動しないラウンドでは、項目を組まないので確かめず、Git も起動しない。最初に確かめた結果（`_Run.readme_checked` と `_Run.readme_commit`）は、同じ起動の後のラウンドで使い回し、取得元を調べ直さない。
+確かめる場所は、`fixer._fix_prompt` が README を読む項目を組む直前にする。次の 4 つの場合は項目を組まないので、確かめず、Git も起動しない。
+
+- 同じ PR の前回のレビュー結果をそのまま返して終わる起動（`Start.REUSE`）
+- ラウンドの上限を延ばすための予備の回数（予備延長枠）が足りず、担当を起動せずに終わる起動
+- 差分が宣言したパスの外だけの起動
+- 修正担当を起動しないラウンド
+
+最初に確かめた結果（`_Run.readme_checked` と `_Run.readme_commit`）は、同じ起動の後のラウンドで使い回し、取得元を調べ直さない。
 
 確かめに使う値は、どれも起動の始めに既に読んだものを `_Run` に残しておく。`_drive_rounds` は、`carry.read_prior` の直後に、返った `prior.pr` を `_Run.prior_pr` に、`Reader.fetched()` の値を `_Run.fetched_repo` に入れる。PR のベースリポジトリは、今の `_Run.target_repo`（`Reader.repo()`）を使う。この時点では確かめをせず、Git も GitHub も呼ばない。
 
@@ -553,7 +560,7 @@ MVV と同じコミットであることだけでは、README を手順として
 
 `--follow-base` の起動で取得元を 2 回調べないのは、同期の前の確かめと、README の確かめが、同じリモートの同じ取得元を見るためである。`--repo` で対象を渡した起動では `Reader.fetched()` が無いので、`check_base_source` と README の確かめがそれぞれ `fetch_repo` を呼ぶと、`git remote get-url` が 1 回から 2 回に増える。`Based.source` を使えば、README の確かめは Git を起動しない。
 
-どちらかが偽のとき、PR を読む口が無いとき、確かめの途中で例外が起きたときは、README を手順として渡さない（`_Run.readme_commit` を `None` にし、項目を足さない）。レビューは止めない。項目が無くても修正担当は動けるためである。渡さなかったことと理由は、注意（`run.warnings`）に 1 行残す。両方が真なら、`_Run.readme_commit` に `_Run.snapshot.commit` を入れる。どちらの場合も、起動の残りのラウンドでは確かめ直さない。
+どちらかが偽のとき、`Reader` が無いとき（GitHub から PR を読めない起動）、確かめの途中で例外が起きたときは、README を手順として渡さない（`_Run.readme_commit` を `None` にし、項目を足さない）。レビューは止めない。項目が無くても修正担当は動けるためである。渡さなかったことと理由は、注意（`run.warnings`）に 1 行残す。両方が真なら、`_Run.readme_commit` に `_Run.snapshot.commit` を入れる。どちらの場合も、起動の残りのラウンドでは確かめ直さない。
 
 修正担当は、`ndf check` の `copy-dup` か `copy-dup-body` の指摘を直すときにだけ、README の対象の節を読む。指摘を知る経路（レビューの指摘・CI の失敗・自分で打った `ndf check`）は問わない。修正担当は自分の直しで新しいコピーを作り、自分で打った `ndf check` で初めて指摘を見ることがあるので、項目は条件に合う修正担当の起動に毎回足す。項目の文は「指摘を見たら読む」という条件つきにし、指摘の無い起動では README を読まない。
 
@@ -646,7 +653,7 @@ Setext 見出し（下線で書く見出し）は判定しない。下線の `--
 | --- | --- | --- | --- | --- | --- | --- |
 | `copy_dup_of` | 宣言の形が違う | `.ndf/review.json` の `copy_dup` の書き間違い | `read_settings` | `ReviewDeclInvalid` を送出する（今の `fixer_sessions` の形の誤りと同じ） | cross-review が設定の誤りで止まる | 宣言を直して再実行する |
 | `read_settings` | 宣言を受けない場所にある | `.ndf` か `review.json` がリンク、または実体が作業ツリーの中 | `read_settings` | `copy_dup` を読まず `None`。検証もしない。注意を残す | 結果の注意に 1 行 | 設定をメインディレクトリの通常のファイルにして再実行する |
-| `readme_source_ok` | 取得元かマージ先を確かめられない | フォークを指すリモート・マージ先と違う `--base` のブランチ・PR を読む口が無い・スレッドの一覧の最初の応答を読めない | `fixer._readme_commit` | README を手順として渡さない（`readme_commit` が `None`）。レビューは止めない | 結果の注意に 1 行（どちらを確かめられなかったか） | 取得元を PR のベースリポジトリにし、`--base` にマージ先を渡して起動し直す |
+| `readme_source_ok` | 取得元かマージ先を確かめられない | フォークを指すリモート・マージ先と違う `--base` のブランチ・`Reader` が無い（GitHub から PR を読めない）・スレッドの一覧の最初の応答を読めない | `fixer._readme_commit` | README を手順として渡さない（`readme_commit` が `None`）。レビューは止めない | 結果の注意に 1 行（どちらを確かめられなかったか） | 取得元を PR のベースリポジトリにし、`--base` にマージ先を渡して起動し直す |
 | `_fix_prompt` | README を読ませるコミットが無い | `_readme_commit` が `None`（上の確かめが偽・MVV のスナップショットが無い） | `_fix_prompt` | 項目を足さない | 無し（確かめが偽の理由は上の行の注意） | 無し |
 | 修正担当の `git show` | README が読むコミットに無い、または宣言した見出しが README に無い（出力が空） | 宣言のパスの誤り・README がまだマージされていない | 修正担当 | 修正担当は読めなかったことを結果の理由に書き、指摘の直し方は自分で判断する | 修正担当の結果の理由 | 宣言を直すか README をマージした後、cross-review を起動し直す。読むコミットは起動の始めに決めるので、同じ起動の次のラウンドでは読めない |
 | `fixer_copy_dup` | 表に項目が無い | `review-criteria.json` の書き間違い | 表の読み取り | 止める（今の `requirements_copy` と同じく `KeyError`） | cross-review が起動の誤りで止まる | 表を直して再実行する |
