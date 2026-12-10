@@ -424,10 +424,14 @@ def handed_known(last: Mapping[str, Any], undecided: Sequence[fin.Handed]) -> bo
 
 
 def fixer_handed(last: Mapping[str, Any], handed: Sequence[fin.Handed]) -> Sequence[fin.Handed]:
-    """ラウンド `last` で修正担当へ渡した足すべき内容。記録の `handed_given` を優先し、記録に無ければ今の `--findings` の `handed`。
-    前の起動が残した修正の結果を読み込む `run` の再開と `merge-fix` が使う（再起動の間に同じ位置の本文を書き換えても、前の本文への
-    決定を新しい本文に記録しない。PR 5584 の r3-1・r4-1）。"""
-    return handed_given(last) if HANDED_GIVEN in last else handed
+    """修正の結果と組にする足すべき内容。ラウンド `last` の `handed_given` にある id はその本文を使い、無い id は今の `--findings` の
+    `handed` から足す。前の起動が残した修正の結果を読み込む `run` の再開と `merge-fix` が使う（PR 5584 の r3-1・r4-1・r5-1）。
+    中断した `run` の結果と、駆動の外でホストが作った結果は同じファイルで見分けられないので、どちらでも取りこぼさない形にする。
+    同じ位置の本文を書き換えても前の本文への決定を新しい本文に記録せず（新しい本文は次の `run` で修正担当へ渡る）、記録に無い
+    足すべき内容への決定もジャーナルの行にする。"""
+    given = handed_given(last) if HANDED_GIVEN in last else ()
+    ids = {h.id for h in given}
+    return (*given, *(h for h in handed if h.id not in ids))
 
 
 def handed_given(last: Mapping[str, Any]) -> tuple[fin.Handed, ...]:

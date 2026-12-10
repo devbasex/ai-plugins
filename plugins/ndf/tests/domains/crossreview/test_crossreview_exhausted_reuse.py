@@ -545,10 +545,19 @@ def test_a_left_fix_result_is_taken_with_the_findings_given_to_that_fixer(monkey
     assert taken == [(fin.Handed("rebuild-1", "見出しを直す"),), cfg.handed]
 
 
-@pytest.mark.parametrize(("given", "text"), [(GIVEN, "見出しを直す"), ({}, "表を直す")])
+def test_fixer_handed_adds_findings_not_in_the_record() -> None:
+    """PR 5584 の r5-1: 記録の `handed_given` にある id はその本文を使い、無い id（空の記録を含む）は `--findings` から足す。"""
+    old, new, extra = fin.Handed("rebuild-1", "見出しを直す"), fin.Handed("rebuild-1", "表を直す"), fin.Handed("rebuild-2", "図を足す")
+    assert rd.fixer_handed(GIVEN, (new, extra)) == (old, extra)
+    assert rd.fixer_handed({rd.HANDED_GIVEN: []}, (new, extra)) == (new, extra)
+    assert rd.fixer_handed({}, (new,)) == (new,)
+
+
+@pytest.mark.parametrize(("given", "text"), [(GIVEN, "見出しを直す"), ({}, "表を直す"), ({rd.HANDED_GIVEN: []}, "表を直す")])
 def test_merge_fix_takes_the_result_with_the_findings_given_to_that_fixer(tmp_path: Path, given: dict, text: str) -> None:
     """PR 5584 の r4-1: `merge-fix` も `run` の再開と同じく、ラウンドの `handed_given` を優先して結果と組にする（記録に無ければ
-    `--findings`）。中断中に同じ位置の本文を書き換えても、前の本文への決定を新しい本文に記録しない。"""
+    `--findings`）。中断中に同じ位置の本文を書き換えても、前の本文への決定を新しい本文に記録しない。記録が空でも、駆動の外で
+    ホストが直した `--findings` の決定はジャーナルの行にする（r5-1）。"""
     ref = store.state_pr(tmp_path, PR)
     store.write_object(ref.path, {"pr": PR, "target_repo": "o/r", "rounds": [{"round": 1, "verdict": CR, **given}], "findings": []})
     path = store.fix_result_path(tmp_path, ref)
