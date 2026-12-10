@@ -102,21 +102,21 @@
 - **対象ファイル:** `plugins/ndf/src/ndf/adapters/redmine_key.py`、`plugins/ndf/tests/adapters/test_redmine_key.py`
 - **変更内容:** 詳細設計書の「レーンの起動の値」のうち、ファイルの部品（`write_launch_values`・`peek_launch_values`・`bind_launch_name`・`take_launch_values`・`drop_launch_values`・`sweep_launch_values`・`hub_store_key`・`LaunchValues`・`LaunchHandle`・`LAUNCH_IDENT`）
 - **満たす受け入れ条件:** 6
-- **進め方:** 失敗するテスト（`os.rename` が先に移されたと答えると取り出しを断る、公開の前に `LOCK_SH` を取る、要求元か取り出す側が `LOCK_SH` を持つ間は片付けない、取り出しの途中で残った `.taken` を片付ける、別のハブの保存キーのディレクトリに触れない、形の外れた識別子でファイルに触れない、1 件の `OSError` で片付けが止まらない）→ 通す最小の実装 → 整理。競合は、実際のロックの待ちと子プロセスを使わず、`fcntl.flock`・`os.rename`・`os.unlink` を差し替えて、同じプロセスの中で順序と競合に負けたときの分岐を確かめる。あわせて、書き手が公開の前に終わった `.tmp`・`.bind.tmp` を片付け、書き込み中（`LOCK_SH` がある）の一時ファイルを残す、のテストを足す
+- **進め方:** 失敗するテスト（`os.rename` が先に移されたと答えると取り出しを断る、公開の前に `LOCK_SH` を取る、要求元か取り出す側が `LOCK_SH` を持つ間は片付けない、取り出しの途中で残った `.taken` を片付ける、別のハブの保存キーのディレクトリに触れない、形の外れた識別子でファイルに触れない、1 件の `OSError` で片付けが止まらない）→ 通す最小の実装 → 整理。競合は、実際のロックの待ちと子プロセスを使わず、`fcntl.flock`・`os.rename`・`os.unlink` を差し替えて、同じプロセスの中で順序と競合に負けたときの分岐を確かめる。あわせて、書き手が公開の前に終わった `.tmp`・`.bind.tmp` を片付け、書き込み中（`LOCK_SH` がある）の一時ファイルを残す、一時ファイルを作ってからロックを取るまでの間に割り込んだ片付けがディレクトリの錠を取れずに消さない、識別子の中のハブの保存キーが渡された保存キーと違えばファイルに触れずに断る、のテストを足す
 
 ### Task 11: ハブが起動の値のファイルを照合し、`ndf relay run` が取り出す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/tests/domains/relay/test_relay_redmine_key.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`
 - **変更内容:** 詳細設計書の「レーンの起動の値」のうち、使う側（`hub.py` の `handle`・`spawn`・`restart`・`_launch`・`_launch_matches`・`launch_base_kind`・`_carries_cap`・`submit`・`drain`、`relay/cli.py` の `_run`・`_adopt_launch_values`・`run` のパーサーと `OWN_OPTIONS`）と、新しい 3 つの要求の種別。`drain` は処理の前に要求を `.claimed` へ移して引き受け、最後に `sweep_launch_values` を呼ぶ。`ndf relay ls` も、ハブの排他を待たずに取れたときに `sweep_launch_values` を呼ぶ
 - **満たす受け入れ条件:** 2、6
-- **進め方:** 失敗するテスト（グローバル環境に別の `REDMINE_URL` を持つ tmux のサーバーでもファイルの値で置き換わる、ファイルが無ければ起動の失敗で、理由が期限を待たずに要求元へ返る、対象や世代の食い違いで断る、旧版のハブが断ると書き直す、ハブの `_launch` が組み立てる引数の並びをそのまま `ndf relay` の入口に通すと `--launch-values` が `_run` に届く、名前を省いた `spawn` がハブの割り当てた名前で起動する、計画外の起動で別の計画名の残る tmux のサーバーでも照合が通る、`spawn --replace` の新しい種別が置き換えとして扱われ上限が載る、ハブが引き受けた後の時間切れで要求元が起動の値のファイルを消さない）→ 通す最小の実装 → 整理。あわせて、照合に失敗した要求でハブが起動の値のファイルを消さず要求元が消す、Redmine でない起動先の `restart` も世代が変わっていれば対象を止めない、前のハブが残した `.claimed` を登録簿の `launch_request` で確かめて成功・失敗・結果不明を答える、取り出しの失敗で `wrapper.json` に `state: stopped` と理由が書かれ `_confirm` が期限を待たずに返す、のテストを足す
+- **進め方:** 失敗するテスト（グローバル環境に別の `REDMINE_URL` を持つ tmux のサーバーでもファイルの値で置き換わる、ファイルが無ければ起動の失敗で、理由が期限を待たずに要求元へ返る、対象や世代の食い違いで断る、旧版のハブが断ると書き直す、ハブの `_launch` が組み立てる引数の並びをそのまま `ndf relay` の入口に通すと `--launch-values` が `_run` に届く、名前を省いた `spawn` がハブの割り当てた名前で起動する、計画外の起動で別の計画名の残る tmux のサーバーでも照合が通る、`spawn --replace` の新しい種別が置き換えとして扱われ上限が載る、ハブが引き受けた後の時間切れで要求元が起動の値のファイルを消さない）→ 通す最小の実装 → 整理。あわせて、照合に失敗した要求でハブが起動の値のファイルを消さず要求元が消す、Redmine でない起動先の `restart` も世代が変わっていれば対象を止めない、前のハブが残した `.claimed` を登録簿の `launch_request` で確かめて成功・失敗・結果不明を答え、`start_seen` が未確定なら `.claimed` を残して失敗と答えない、要求元が時間切れで `.claimed` を消さず `.gone` を作り、ハブが回答を書かずに `hub-log.jsonl` に結果を残す、取り出しの失敗で `wrapper.json` に `state: stopped` と理由が書かれ `_confirm` が期限を待たずに返す、のテストを足す
 
 ### Task 12: 要求元が接続先を決めてレーンへ渡し、tmux の引数と環境から外す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/progress/lane/launch.py`（`--plan-store-key`）、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/tests/domains/relay/test_relay_redmine_key.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py`
-- **変更内容:** 詳細設計書の「レーンの起動の値」のうち、要求元（`relay/cli.py` の `_hub`・`_launch_endpoint`）と `hub.py` の `spawn_env`（`REDMINE_URL` を外し、`NDF_RELAY_PLAN` を必ず入れる）。環境変数の表の `REDMINE_URL` の行に `tmux_arg: false` を足し、`REDMINE_API_KEY` の行の説明を改め、`env.md` を作り直す
+- **変更内容:** 詳細設計書の「レーンの起動の値」のうち、要求元（`relay/cli.py` の `_hub`・`_launch_endpoint`、`spawn` のパーサーと `OWN_OPTIONS["spawn"]` の `--plan-store-key`）と `hub.py` の `spawn_env`（`REDMINE_URL` を外し、`NDF_RELAY_PLAN` を必ず入れる）。環境変数の表の `REDMINE_URL` の行に `tmux_arg: false` を足し、`REDMINE_API_KEY` の行の説明を改め、`env.md` を作り直す
 - **満たす受け入れ条件:** 2、3、6
-- **進め方:** 失敗するテスト（計画のレーンは記録の値、`spawn --cwd` は起動先で Redmine と判定する、処理する側の環境の値を使わない、`new-session` の引数と tmux へ渡す環境に `REDMINE_URL` が無い、GitHub Issues のレーンでは `REDMINE_URL` が消える）→ 通す最小の実装 → 整理。あわせて、耐久ワークフローが `--plan-store-key` を渡す計画のレーンでは、要求元がリポジトリの識別を求め直さない（差し替えた `command.repo_id` が呼ばれない）、のテストを足す
+- **進め方:** 失敗するテスト（計画のレーンは記録の値、`spawn --cwd` は起動先で Redmine と判定する、処理する側の環境の値を使わない、`new-session` の引数と tmux へ渡す環境に `REDMINE_URL` が無い、GitHub Issues のレーンでは `REDMINE_URL` が消える）→ 通す最小の実装 → 整理。あわせて、耐久ワークフローが `--plan-store-key` を渡す計画のレーンでは、要求元がリポジトリの識別を求め直さない（差し替えた `command.repo_id` が呼ばれない）、`progress/lane/launch.py` が組み立てる引数の並びをそのまま `relay.main` に通すと `--plan-store-key` が Claude Code の引数に回らない、設定に `url` の無いリポジトリでも別の計画やチェックアウトの保存キーで止まる、手で打つ `spawn --plan` でメインディレクトリを求め直さない（差し替えた `places.main_dir` が呼ばれない）、計画の記録が読めないときに `--resume` を案内しない、のテストを足す
 
 ### Task 13: 課題管理ツールごとの事情の文書を書き直す
 
