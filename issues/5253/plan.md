@@ -14,14 +14,14 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `plugins/ndf/src/ndf/domains/relay/rename_records.py`（新設） | `RenameRecord`・`RenameRecordError` と、`fingerprint`・`check_dirs`・`active`・`involving`・`done`・`write_active`・`finish`・`drop`・`moved_dir`・`busy_text`、定数 `RENAMING_DIR`・`ACTIVE`・`DONE`・`MOVED_KINDS` |
-| `plugins/ndf/src/ndf/domains/relay/rename_links.py`（新設） | `copy_fetch`・`drop_fetch`・`move_held`・`retarget_pin`・`name_through`・`pinned_through`・`chosen_through`・`held_through` |
+| `plugins/ndf/src/ndf/domains/relay/rename_records.py`（新設） | `RenameRecord`・`RenameRecordError` と、`fingerprint`・`check_dirs`・`active`・`involving`・`done`・`write_active`・`finish`・`drop`・`moved_dir`・`new_matches`・`busy_text`、定数 `RENAMING_DIR`・`ACTIVE`・`DONE`・`MOVED_KINDS` |
+| `plugins/ndf/src/ndf/domains/relay/rename_links.py`（新設） | `copy_fetch`・`drop_fetch`・`move_held`・`retarget_pin`・`name_through`・`pinned_through`・`chosen_through`・`held_through`・`unhold_through` |
 | `plugins/ndf/src/ndf/domains/relay/account_rename.py`（新設） | `rename`・`Renamed`・`RenameError`・`Step` と、`_locks`・`_occupied`・`_judge`・`_begin`・`_copy`・`_move`・`_fix_statusline`・`_retarget`・`_clean`・`_withdraw` |
-| `plugins/ndf/src/ndf/domains/relay/accounts.py` | `pin_lock`・`pin_entry` を新設し、`use`（`store` を書く）・`clear`（錠の中で消す）・`pinned`（`pin_entry` を呼ぶ）を変える |
+| `plugins/ndf/src/ndf/domains/relay/accounts.py` | `pin_lock`・`pin_entry`・`held_entries` を新設し、`use`（`store` を書く）・`clear`（錠の中で消す）・`pinned`（`pin_entry` を呼ぶ）・`held`（`held_entries` を呼ぶ）を変える |
 | `plugins/ndf/src/ndf/domains/relay/account_metered.py` | `retarget_keys` を新設し、`add_api_key` の確定で結び付き先と終えていない改名を確かめ直す |
 | `plugins/ndf/src/ndf/domains/relay/account_login.py` | `read_item_marked`・`put_item_copy`・`drop_item_marked` を新設し、`_admit`（終えていない改名の名前を拒む）・`_own_mark`（完了の記録の `new_mark` を引く）を変える |
 | `plugins/ndf/src/ndf/adapters/keychain.py` | `Marked`・`read_marked`・`_run_both`・`_mark_of` を新設する |
-| `plugins/ndf/src/ndf/domains/relay/cli_account.py` | `_acc_rename` を新設し、`_acc_remove`・`_account_registry`・`parser`・`ACCOUNT_REGISTRY`・`run`（`use` に登録簿のパスを渡す）を変える |
+| `plugins/ndf/src/ndf/domains/relay/cli_account.py` | `_acc_rename` を新設し、`_acc_remove`・`_account_registry`・`parser`・`ACCOUNT_REGISTRY`・`run`（`use` に登録簿のパスを渡し、外した間を解くときに `unhold_through` も呼ぶ）を変える |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | モジュールの説明のサブコマンドの一覧に `rename` を足す |
 | `plugins/ndf/src/ndf/domains/relay/wrapper.py` | `Wrapper._explicit` が `rename_links.pinned_through` を読む |
 | `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py` | 取得の判断で指定を読む 1 か所が `rename_links.pinned_through` を読む |
@@ -64,7 +64,7 @@
 ### Task 4: 使用率の記録・外したアカウント・`use` の指定を移す関数と、指定の錠
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/accounts.py`、`plugins/ndf/src/ndf/domains/relay/rename_links.py`（新設）、`plugins/ndf/src/ndf/domains/relay/cli_account.py::run`、`plugins/ndf/tests/domains/relay/test_rename_links.py`（新設）
-- **変更内容:** `accounts.pin_lock`・`accounts.pin_entry` を足し、`use`・`clear` を錠の中で書くように変える。`pinned` は `pin_entry` を呼ぶ形にする。`use` は `store` を書く。`rename_links` に `copy_fetch`・`drop_fetch`・`move_held`・`retarget_pin` を足す。`cli_account.run` は `use` へ登録簿のパスを渡す（詳細設計書の `use` の説明。モジュールマップの表には無いが、`use` の呼び手がここだけのため足す）
+- **変更内容:** `accounts.pin_lock`・`accounts.pin_entry` を足し、`use`・`clear` を錠の中で書くように変える。`pinned` は `pin_entry` を、`held` は `held_entries` を呼ぶ形にする。`use` は `store` を書く。`rename_links` に `copy_fetch`・`drop_fetch`・`move_held`・`retarget_pin` を足す。`cli_account.run` は `use` へ登録簿のパスを渡す（詳細設計書の `use` の説明。モジュールマップの表には無いが、`use` の呼び手がここだけのため足す）
 - **満たす受け入れ条件:** 無し（条件 4・5 の土台）
 - **進め方:** 単体テストの観点の表（同じ中身のコピー・世代を持たない登録のファイル名・別の世代の項目を動かさない・決定 5 の表の 4 行・並行した `use` の書き込みが失われない）を先に書き、実装で通す
 
@@ -78,7 +78,7 @@
 ### Task 6: 通常の改名を 1 回で終える（`ndf relay account rename`）
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/account_rename.py`（新設）、`plugins/ndf/src/ndf/domains/relay/cli_account.py::_acc_rename`・`::_account_registry`・`::parser`・`::ACCOUNT_REGISTRY`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/contracts/schemas/io/relay.args.schema.json`、`plugins/ndf/contracts/schemas/io/relay.result.schema.json`、`plugins/ndf/docs/contracts/commands.md`（生成）、`plugins/ndf/tests/domains/relay/test_account_rename.py`（新設）、`plugins/ndf/tests/domains/relay/test_cli_account.py`
-- **変更内容:** `rename`・`Renamed`・`RenameError`・`Step`・`_locks`・`_begin`・`_copy`（使用率の記録）・`_move`・`_fix_statusline`・`_retarget`・`_clean`（使用率の記録と空の使用の届け）と、`_judge` の `FRESH` の行を作る。CLI に `rename` を足し、`ndf check --write-spec` で `commands.md` を作り直す。Keychain の分岐は Task 9 で足す（このタスクでは Linux の経路だけを通す）
+- **変更内容:** 改名の前の保留の解消（`account_dir.settle_pending` の呼び出し。詳細設計書の `rename` の手順 7）、`rename`・`Renamed`・`RenameError`・`Step`・`_locks`・`_begin`・`_copy`（使用率の記録）・`_move`・`_fix_statusline`・`_retarget`・`_clean`（使用率の記録と空の使用の届け）と、`_judge` の `FRESH` の行を作る。CLI に `rename` を足し、`ndf check --write-spec` で `commands.md` を作り直す。Keychain の分岐は Task 9 で足す（このタスクでは Linux の経路だけを通す）
 - **満たす受け入れ条件:** 1・2・3・4・5・6・7・8・13
 - **進め方:** 世代を持つ登録と持たない登録の両方で、条件 1〜8 の状態になる改名のテストと、同じ名前・形の違う同じ名前のテストを先に書いて落とし、実装で通す
 
@@ -113,7 +113,7 @@
 ### Task 11: 移動の後に止まった改名を、起動の側が新しい名前へ読み替える
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/rename_links.py::pinned_through`・`::chosen_through`・`::held_through`、`plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._explicit`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py::_set_values`、`plugins/ndf/src/ndf/domains/relay/launch_inputs.py::Reader._held_until`、`plugins/ndf/src/ndf/domains/relay/account_choice.py::usable`、`plugins/ndf/tests/domains/relay/test_rename_launch.py`（新設）
-- **変更内容:** 詳細設計書の「起動の側の読み替え」のとおり、4 つの読み替えの関数（`name_through`・`pinned_through`・`chosen_through`・`held_through`）と `Reader.renames` を足し、5 つの読み手が呼ぶ関数を替える。`.renaming/active/` は 1 回の判断で 1 回だけ一覧する
+- **変更内容:** 詳細設計書の「起動の側の読み替え」のとおり、4 つの読み替えの関数（`name_through`・`pinned_through`・`chosen_through`・`held_through`）と外した間の解除（`unhold_through`。`cli_account.run` の `use` の枝から呼ぶ）と `Reader.renames` を足し、5 つの読み手が呼ぶ関数を替える。`.renaming/active/` は 1 回の判断で 1 回だけ一覧する
 - **満たす受け入れ条件:** 無し（設計書の「移動処理の後に失敗したとき」の「この版のラッパー」の列を縛る）
 - **進め方:** 旧い名前の指定が新しい名前へ読み替わり知らせが 1 回出ること・旧い名前に登録が有れば読み替えないこと・壊れた記録で起動が止まらないことのテストを先に書き、実装で通す
 
