@@ -841,6 +841,9 @@ def _open(cfg: RunConfig, ports: Ports, repo: git.Git, root: Path) -> tuple[Opti
     mismatch = _resume_mismatch(cfg, state, path, _accepted_args(cfg, unfinished, fetched, remote))
     if mismatch is not None:
         return None, mismatch
+    if "args" in state:
+        # 受け入れて続ける状態の記録を今の表記へそろえ、完了の記録（`_done`）の引数と食い違わせない（#4634）
+        state.update(base=cfg.base, args=cfg.args())
     runtimes = (*participants.assign(cfg.participants), participants.FIXER)
     if fetched is None:
         try:
