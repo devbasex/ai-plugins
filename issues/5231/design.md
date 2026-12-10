@@ -142,7 +142,7 @@ graph LR
 | マージ先の確かめ（新設 `ci_base_check.py`、サブコマンド `ndf ci base-check`） | 取得し直す → 確かめる → 記録を書く。2 つの入口を持つ（決定 2・4・5・6）。マージの後の一巡では、ユニットの PR を探して全部を確かめる。ユニットのプランの 1 回では、確かめ・マージのコミット・衝突の作業場所への展開・触る範囲の外の拾い出しを行う |
 | 開いた PR の一覧（`adapters/github.py`） | マージ先を指定して、同じリポジトリから出ている開いた PR を読む（一巡の対象を探す。フォークの PR は除く） |
 | `ndf ci merge`（`ci_cli.py`） | マージが成功した後に、マージ先の確かめの一巡を同じプロセスで呼び、結果を `items` と `warnings` に足す。一巡の失敗でマージの結果を変えない |
-| ユニットのプラン（`contracts/templates/impl.json`・`parts/steps.json`） | 部品 `base-check` を足し、レビューの前・各 push の前・各 CI の待ちの前に置く。マージのコミットを作ったら、その場所の push の経路へ戻る（決定 4）。`conflict-check` は PR の HEAD が手元の HEAD と同じときだけ `DIRTY` を衝突と読む（決定 9）。判断はシェルでなく `ndf ci conflict-check` が持ち、テストは同じプロセスで呼ぶ。部品 `base-sync` は、`git pull` の前に終わっていないマージを見たら理由を添えて終了コード 2（`precondition`）で止まる（決定 5） |
+| ユニットのプラン（`contracts/templates/impl.json`・`parts/steps.json`） | 部品 `base-check` を足し、レビューの前・各 push の前・各 CI の待ちの前に置く。マージのコミットを作ったら、その場所の push の経路へ戻る（決定 4）。`conflict-check` は PR の HEAD が手元の HEAD と同じときだけ `DIRTY` を衝突と読む（決定 9）。判断はシェルでなく `ndf ci conflict-check` が持ち、テストは同じプロセスで呼ぶ。部品 `base-sync` は `ndf ci base-sync` に変え、取り込みの前に終わっていないマージを見たら理由を添えて原因 `precondition` で止まり、無視対象のファイルを上書きしない（決定 5） |
 | CI の待ち（`adapters/ci.py`） | `--head` なしの待ちで、チェックの読み手が作業場所の HEAD に追いつくまで、`mergeable` を判定に使わない（決定 9） |
 | `fix-base` の worker の指示（`contracts/worker/kinds.json`） | 確かめのステップの結果 JSON に固定した衝突したファイルを、照合した SHA の組が今のマージに合うときだけ読んでから解く。作業場所に衝突のマーカーが無いファイルも、その一覧に載っていれば中身を確かめる（決定 5） |
 | 保存先の表（`contracts/domains/locations.json`） | 確かめの記録の保存先の行を足す（決定 7） |
