@@ -115,8 +115,10 @@ Read = Callable[[list[str], Optional[threads.Window]], carry.Prior]
 class _Reading:
     """読んだ PR の確認が必要な起動の、読み直しの間の値と 1 回ずつの読み込み。"""
 
-    def __init__(self, run: Run, read: Read, clock: Callable[[], float], bounded: Callable[..., Any]):
+    def __init__(self, run: Run, read: Read, clock: Callable[[], float], bounded: Callable[..., Any], prefetched: bool = False):
         self.run, self.read, self.clock, self.bounded = run, read, clock, bounded
+        # 同期の前に読んだ一覧を、最初の回が要求を送らずに受け取るか
+        self.prefetched = prefetched
         self.attempts = int(limits.value(CATCH_UP, "attempts"))
         self.interval, self.budget = limits.value(CATCH_UP, "interval"), limits.value(CATCH_UP, "budget")
         self.until = run.catch_up_until if run.catch_up_until is not None else deadline(clock)
@@ -151,25 +153,22 @@ class _Reading:
             return _Try(carry.Prior(), None, False)
 
     def _once(self) -> _Try:
-        """1 回読む。読んだ PR は読み込みの口がこの回に読めたページの値だけを返す（後続のページで失敗しても最初のページの
-        head は注意とともに返り、前の回の head は返らない）。"""
+        """1 回読む。2 回目からの回で一覧を最後まで読めなかったら（注意がある）、その回の PR を使わない。一覧の欠けた回で
+        レビューを始めると、スレッドに残った前の実行の未解決の指摘を引き継げない。1 回目は最初の応答の PR を使う（#3780）。"""
         try:
             prior = self._read()
         except threads.HeadMoved as moved:
             return self._moved(moved)
+        if self.tried > 1 and self.warnings:
+            return _Try(prior._replace(pr=None), None, False)
         return _Try(prior, None, seen(self.run, prior.pr) is None and prior.pr is not None and self._behind(prior.pr))
 
     def _read(self) -> carry.Prior:
-        """読み込みを期限の内で待つ。同期の前に期限の内で読み終えた起動の最初の回は、同期の間に期限を過ぎても待たずに読む
-        （読み込みの口は期限を過ぎた後に要求を送らない `threads.Window` の契約なので、同期の前に読んだ一覧だけが返り、その head を
-        照らせる）。"""
-
-        def call() -> carry.Prior:
+        """読み込みを期限の内で待つ。同期の前に読んだ一覧を持つ最初の回は、GitHub へ要求を送らないので、時刻によらず
+        `bounded` を通さずに受け取り、ほかの回と同じ head の判定へ渡す（期限の前後で結果を変えない）。"""
+        if self.tried == 1 and self.prefetched:
             return self.read(self.warnings, self.window)
-
-        if self.tried == 1 and self.run.catch_up_until is not None and self.clock() >= self.until:
-            return call()
-        return self.bounded(self.until, self.clock, call)
+        return self.bounded(self.until, self.clock, lambda: self.read(self.warnings, self.window))
 
     def _moved(self, moved: threads.HeadMoved) -> _Try:
         """読み込みの途中で head が変わった回。読み直せる回で、変わった先が一致するか祖先なら読み直す。"""
@@ -196,15 +195,17 @@ def catch_up(
     sleep: Callable[[float], None],
     clock: Callable[[], float],
     bounded: Callable[..., Any] = threads.bounded,
+    prefetched: bool = False,
 ) -> carry.Prior:
     """スレッドと PR を読み、head が手元の先頭の祖先の間は間隔を空けて読み直して、最後に読んだ結果を返す。
 
     読んだ PR の確認が不要な起動は 1 回だけ読む。注意は最後の回の分だけを残す。期限を過ぎた回は PR を返さない。
-    読み込みの途中で head が変わり、読み直せなければ `threads.HeadMoved`。
+    読み込みの途中で head が変わり、読み直せなければ `threads.HeadMoved`。`prefetched` は、最初の `read` が同期の前に読んだ一覧を
+    要求を送らずに返すか（`threads.Reader.prefetched`）。
     """
     if not must_check(run.cfg, run.data):
         return read(run.warnings, None)
-    reading = _Reading(run, read, clock, bounded)
+    reading = _Reading(run, read, clock, bounded, prefetched)
     retrying = tenacity.Retrying(
         retry=tenacity.retry_if_result(lambda got: got.again),
         stop=tenacity.stop_any(tenacity.stop_after_attempt(reading.attempts + 1), lambda state: not reading.in_time()),
@@ -224,14 +225,18 @@ def catch_up(
 
 def unread_stop(run: Run, reason: str) -> DriveStopped:
     """読んだ PR を確かめられずに、相手役を起動せずに止める。読めなかった原因は注意にある。結果へ載る文なので秘密を伏せる。"""
-    detail = [f"レビューを始める前に止めた。読んだ PR を確かめられない: {reason}。直したら同じコマンドを打ち直す", *run.warnings]
+    detail = [f"レビューを始める前に止めた。読んだ PR を確かめられない: {reason}。直したら同じコマンドを実行する", *run.warnings]
     return DriveStopped("precondition", "\n".join(str(line) for line in run_log.redact(detail)))
 
 
 def read_checked(run: Run, prs: Optional[threads.Reader], timer: Timer) -> carry.Prior:
     """起動の始めのスレッドと PR の読み込み（`catch_up`）。途中で head が変わって読み直せなければ、止める。"""
+
+    def read(warnings: list[str], window: Optional[threads.Window]) -> carry.Prior:
+        return carry.read_threads(prs, warnings, window)
+
     try:
-        return catch_up(run, lambda warnings, window: carry.read_threads(prs, warnings, window), timer.sleep, timer.clock)
+        return catch_up(run, read, timer.sleep, timer.clock, prefetched=prs is not None and prs.prefetched())
     except threads.HeadMoved as moved:
         raise unread_stop(run, moved_stop_reason(run, moved)) from moved
 

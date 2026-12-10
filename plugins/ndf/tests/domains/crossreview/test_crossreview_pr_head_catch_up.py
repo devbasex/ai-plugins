@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 import time
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Optional
@@ -14,6 +15,8 @@ from typing import Any, Optional
 import httpx
 import pytest
 from githubkit import GitHub as Client
+from githubkit.exception import RateLimitExceeded, SecondaryRateLimitExceeded
+from githubkit.response import Response
 
 from ndf.adapters import git, github, github_limits
 from ndf.contracts import limits
@@ -286,8 +289,8 @@ def test_a_read_past_the_deadline_returns_no_pull_request(monkeypatch: pytest.Mo
     assert run.warnings == [reviewed_pr.EXPIRED.format(budget=120)]
 
 
-def test_a_later_read_that_confirms_the_head_with_a_warning_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
-    """2 回目からの回でも、その回に読めた head が一致すれば、後続のページを読めなかった注意とともに使う。"""
+def test_a_later_read_that_fails_returns_no_pull_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2 回目からの回で一覧を最後まで読めなければ、一致する head でも PR を返さない（欠けた一覧で引き継ぎを落とさない）。"""
     clock = Clock()
     _, run, _ = _catch_up(monkeypatch, clock, OLD)
     read_count: list[int] = []
@@ -299,7 +302,7 @@ def test_a_later_read_that_confirms_the_head_with_a_warning_is_used(monkeypatch:
         return carry.Prior(pr=_pr(TIP if len(read_count) > 1 else OLD))
 
     got = reviewed_pr.catch_up(run, read, clock.sleep, clock, lambda until, c, call: call())
-    assert (got.pr, len(read_count), run.warnings) == (_pr(TIP), 2, ["読めない"])
+    assert (got.pr, len(read_count), run.warnings) == (None, 2, ["読めない"])
 
 
 def test_the_same_stale_head_is_checked_against_git_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -312,16 +315,17 @@ def test_the_same_stale_head_is_checked_against_git_once(monkeypatch: pytest.Mon
     assert (len(reads), checked) == (7, [OLD])
 
 
-def test_a_list_read_before_the_sync_is_used_after_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
-    """同期の前に期限の内で読み終えた一致する head は、同期の間に期限を過ぎても使う（期限の後に待ちも読み直しもしない）。"""
+@pytest.mark.parametrize("left", [-1, 0.001, 60], ids=["past", "just-before", "ahead"])
+def test_a_list_read_before_the_sync_is_used_whatever_the_time(monkeypatch: pytest.MonkeyPatch, left: float) -> None:
+    """同期の前に読んだ一致する一覧は、時刻によらず `bounded` を通さずに受け取り、待ちも読み直しもしない。"""
     clock = Clock()
     _, run, _ = _catch_up(monkeypatch, clock, TIP)
-    run.catch_up_until = clock.now - 1
+    run.catch_up_until = clock.now + left
 
     def read(warnings: list[str], window: Any) -> carry.Prior:
         return carry.Prior(pr=_pr(TIP))
 
-    got = reviewed_pr.catch_up(run, read, clock.sleep, clock, lambda *a: pytest.fail("期限の後に待った"))
+    got = reviewed_pr.catch_up(run, read, clock.sleep, clock, lambda *a: pytest.fail("bounded を通した"), prefetched=True)
     assert (got.pr, run.warnings, clock.waits) == (_pr(TIP), [], [])
 
 
@@ -452,6 +456,15 @@ def test_no_request_is_sent_after_the_deadline() -> None:
     assert (hub.requests, warnings) == ([], [])
 
 
+def test_the_list_read_before_the_sync_is_reported_until_it_is_taken() -> None:
+    port = _port(Pages(TIP))
+    assert not port.prefetched()
+    port.base(_window())
+    assert port.prefetched()
+    port.open_threads(_window())
+    assert not port.prefetched()
+
+
 @pytest.mark.parametrize(("heads", "requests"), [((TIP, TIP), 2), ((OLD, TIP), 4)])
 def test_the_list_read_before_the_sync_is_kept_only_when_the_head_stayed(heads: tuple[str, str], requests: int) -> None:
     """決定 5: 同期の前の読み込みでページの間に head が変わると、マージ先の名前だけを使い、一覧も PR も残さない。"""
@@ -523,7 +536,7 @@ def test_the_viewer_is_read_once_for_both(first: str) -> None:
 
 
 def test_a_secondary_rate_limit_is_not_resent_by_the_client() -> None:
-    """二次レート制限の打ち直しは `threads.patient` だけが持つ（githubkit は送り直さない）。"""
+    """二次レート制限の再試行は `threads.patient` だけが持つ（githubkit は送り直さない）。"""
     sent: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -534,6 +547,15 @@ def test_a_secondary_rate_limit_is_not_resent_by_the_client() -> None:
     with pytest.raises(github.GitHubError):
         hub.within(lambda: 60.0).repository("query{x}")
     assert len(sent) == 1
+
+
+@pytest.mark.parametrize(("kind", "resent"), [(SecondaryRateLimitExceeded, False), (RateLimitExceeded, True)], ids=["secondary", "primary"])
+def test_only_a_primary_rate_limit_is_resent_within_the_time_left(kind: type, resent: bool) -> None:
+    """期限の内でだけ送る口は、二次レート制限を `threads.patient` に任せ、一次は解除までの待ちが残りに収まれば再送する。"""
+    request = httpx.Request("POST", "https://api.github.com/graphql")
+    response = Response(httpx.Response(403, json={"message": "limit"}, headers={"retry-after": "1"}, request=request), object)
+    decide = github_limits.RetryWithin(lambda: 60.0, every=True)
+    assert decide(kind(response, timedelta(seconds=1)), 0).do_retry is resent
 
 
 def test_a_server_error_is_not_resent_when_the_wait_does_not_fit() -> None:

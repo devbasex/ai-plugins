@@ -109,6 +109,9 @@ class FakePort:
     def read_pr(self):
         return None
 
+    def prefetched(self):
+        return False
+
     def author_access(self):
         """フォークでない PR と、その作者の権限（`access` を差し替えると、ラウンドテストを手元で実行しない PR になる。#4850）。"""
         return self.access

@@ -153,7 +153,7 @@ class Reader(Protocol):
     含む）、`reviews` はインラインのレビューコメントとレビュー本文（相手役へ渡す参考資料にだけ使う）。`base` は PR の
     マージ先のブランチの名前、`repo` はその PR のベースリポジトリ（`<所有者>/<リポジトリ>`）、`fetched` は対象のリポジトリを
     作業場所のリモートの URL から決めたときのその値（それ以外は None）、`read_pr` は `open_threads` が読んだ PR（読めていなければ
-    None。要求を足さない）。`base`・`open_threads` の `window` は読み込みの期限と打ち切りの条件で、読んだ PR の確認が必要な
+    None。要求を足さない）、`prefetched` は `base` が先に読んだ一覧を次の `open_threads` が要求を送らずに返すか。`base`・`open_threads` の `window` は読み込みの期限と打ち切りの条件で、読んだ PR の確認が必要な
     起動だけが渡す。"""
 
     def base(self, window: Optional[Window] = None) -> str: ...
@@ -163,6 +163,8 @@ class Reader(Protocol):
     def fetched(self) -> Optional[str]: ...
 
     def read_pr(self) -> Optional[ReadPr]: ...
+
+    def prefetched(self) -> bool: ...
 
     def comments(self) -> list[prior_decide.Remark]: ...
 
@@ -617,6 +619,10 @@ class GitHubPort:
         user = raw.get("user")
         login = user.get("login") if isinstance(user, dict) else None
         return head is None or head != base, self.hub.permission(login) if isinstance(login, str) and login else None
+
+    def prefetched(self) -> bool:
+        """`base` が先に読んだ一覧を持ち、次の `open_threads` が要求を送らずに返すか。"""
+        return self._ahead is not None
 
     def read_pr(self) -> Optional[ReadPr]:
         """スレッドの一覧と同じ応答から読んだ PR（読んでいないか、応答に head が無ければ None。要求を足さない）。"""
