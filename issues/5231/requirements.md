@@ -27,7 +27,7 @@
 | 時点 | これまでの確かめ | 根拠 |
 | --- | --- | --- |
 | ユニットを始めるとき（回ごと） | 手元でスプリントブランチの HEAD をマージする。衝突すればマージを取り消し、衝突を解く手順（`unit-base-sync`）を流してからユニットを始め直す | [`units_invoke.py`](../../plugins/ndf/src/ndf/progress/units_invoke.py) の `include_sprint`・[`unit-base-sync.json`](../../plugins/ndf/contracts/templates/unit-base-sync.json) |
-| 最初の push の前 | ステップ `base-merge`（部品 `base-sync`。`git pull --no-rebase`）でマージ先をマージする。衝突すれば修正担当（`fix-base`）が解く | `impl.json`・[`parts/steps.json`](../../plugins/ndf/contracts/templates/parts/steps.json) |
+| 最初の push の前 | ステップ `base-merge` が `git pull --no-rebase` でマージ先をマージする。このマージの処理は、ほかのプランとも共有する部品 `base-sync` にまとめてある（以下で「`base-sync` へ進む」と書くのは、この部品を使うステップへ進むことである）。衝突すれば修正担当（`fix-base`）が解く | `impl.json`・[`parts/steps.json`](../../plugins/ndf/contracts/templates/parts/steps.json) |
 | PR を作った直後 | GitHub の `mergeStateStatus` が `DIRTY` なら `base-sync` へ進む（1 回だけ） | `impl.json` のステップ `conflict-check` |
 | CI の待ち（レビューの前と後） | `ndf ci watch` が、待ちの始めに読んだ PR の衝突の状態（REST の `mergeable`）が false なら、待たずに `base_conflict` を返し、プランは `base-sync` へ進む（#5230 で直した） | [`adapters/ci.py`](../../plugins/ndf/src/ndf/adapters/ci.py) の待ちの判定 |
 | ユニットの PR のマージ | `ndf ci merge` が衝突か遅れで断ると、ユニットを始め直す | `units_invoke.py` の `merge_unit` |
@@ -112,7 +112,7 @@
 - [ ] 12. ユニットの PR の差分に、そのユニットの触る範囲（`touches`）の外のファイルがあれば、そのファイルの一覧が conductor の読める記録に残り、知らせが出る。そのユニットのプランは止めない（触る範囲は予測で制限ではない）
 - [ ] 13. 12 の外のファイルが、同じスプリントでまだ始まっていないユニットの触る範囲と重なれば、そのユニットは、外のファイルを変えたユニットの PR のマージの後に始まる。すでに始まっているユニットは止めず、1〜3 で衝突を扱う
 - [ ] 14. CI を待つ前の最終の判定は、GitHub の衝突の状態（REST の `mergeable`）で行う。手元の確かめが「衝突なし」でも、GitHub が衝突と判定すれば `base_conflict` で `base-sync` へ進む（退行しない）
-      前提の確認: `pytest plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py` → `test_a_conflicting_pr_without_checks_stops_at_once_with_base_conflict` を含む 29 件が通る（2026-12-10、`origin/main` の 1e80c9399 と同じテストとコード）
+      前提の確認（今のコードがすでに満たしている証拠。件数は条件ではない）: 2026-12-10 に、`origin/main` の 1e80c9399 と同じテストとコードで `pytest plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py` を打ち、`test_a_conflicting_pr_without_checks_stops_at_once_with_base_conflict` を含む 29 件が通った。実装の後もこのテストが通り続けることを条件とする
 - [ ] 15. GitHub の `mergeable` が `UNKNOWN`（計算中。REST の null）の間は、その値で衝突の有無を決めない（退行しない）
       前提の確認: 同じ実行で `test_github_pull.py` の `test_from_graphql_maps_mergeable_to_the_rest_values`（`UNKNOWN` → None）が通る。`adapters/ci.py` の待ちは None の間 PR を読み直す
 - [ ] 16. `mergeStateStatus` が `BLOCKED` か `BEHIND` で、`mergeable` が `MERGEABLE` の PR を、衝突と扱わない（退行しない）
@@ -142,6 +142,8 @@ Issue の本文の `単位`・`単位の PR` は、用語集の「ユニット�
 | マージ先 | PR をマージする先のブランチ。ユニットの PR ではスプリントブランチ |
 | 衝突の状態 | Pull Request をマージできるかを GitHub が計算した値（`mergeable`） |
 | 延長ラウンド | cross-review の通常ラウンドの後に 1 つずつ足すラウンド |
+| conductor | スプリント全体を進める AI の役割。ユニットのプランを起動し、結果の記録を読んで次を決める。スプリントブランチへほかの PR をマージすることもある |
+| worker | プランの 1 つのステップを実行する AI。修正担当（ステップ `fix-base` が起動し、衝突を解く担当）も worker の 1 つである |
 
 ## ドメインイベント
 
@@ -183,7 +185,7 @@ Issue の本文の `単位`・`単位の PR` は、用語集の「ユニット�
 | 区分 | 内容 |
 | --- | --- |
 | 常に行う | 確かめる直前のリモートからの取得。確かめの結果を記録に残すこと |
-| 確認してから行う | 今のコマンドの引数と結果の項目を変えること（設計承認ゲートで見る） |
+| 確認してから行う | 今のコマンドの引数と結果の項目を変えること。原則は変えずに足すだけにし（「今の利用者への影響と互換」）、変える必要が出たときだけ、設計を承認する時点（設計承認ゲート）で利用者の確認を取る |
 | 行わない | push 済みの履歴の書き換え（rebase・force push）。作業中の worktree の未コミットの変更に触れること。触る範囲の外の変更を理由にユニットを止めること |
 
 ## 未決
