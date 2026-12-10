@@ -10,6 +10,7 @@ import os
 import subprocess
 from pathlib import Path
 
+import git_sandbox
 import pytest
 import strategy_fixture
 from sprint_fixture import sprint_repo as _sprint_repo
@@ -200,8 +201,7 @@ ORIGIN_DEVELOP = "refs/remotes/origin/develop"
 
 
 def _git(repo: Path, *args: str) -> str:
-    env = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
-    return subprocess.run(["git", "-C", str(repo), *env, *args], check=True, capture_output=True, text=True).stdout.strip()
+    return git_sandbox.sh(repo, *args, identity=True, strip=True)
 
 
 def _commit(repo: Path, name: str) -> None:

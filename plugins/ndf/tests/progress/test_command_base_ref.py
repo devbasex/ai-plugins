@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 
+import git_sandbox
 import strategy_fixture
 
 from ndf.adapters.git import Completed, Git, GitError
@@ -13,8 +13,7 @@ from ndf.progress import command
 
 
 def _git(repo: Path, *args: str) -> None:
-    env = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
-    subprocess.run(["git", "-C", str(repo), *env, *args], check=True, capture_output=True)
+    git_sandbox.sh(repo, *args, identity=True, strip=True)
 
 
 def _sprint_branch_repo(repo: Path) -> None:
