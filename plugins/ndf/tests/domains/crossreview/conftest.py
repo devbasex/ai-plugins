@@ -193,8 +193,13 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> FakeHub:
     """PR へ書く口を偽物にする（run の終わりの記録は GitHub へ書く。#3939）。"""
     from ndf.domains.crossreview import cli
 
+    from ndf.domains.crossreview import reviewed_pr
+
     fake = FakeHub()
     monkeypatch.setattr(cli, "HUB", fake.make)
+    # テストのリモートはローカルのパスなので、取得元を PR のベースリポジトリと同じと読ませる（`--follow-base` と `--base` が
+    # コミットの起動は、マージ先を取得するリモートを確かめる。#3702・#5108）。違う取得元を見るテストは上書きする
+    monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: fake.port.repo_name)
     _seed_target(monkeypatch, fake)
     return fake
 
