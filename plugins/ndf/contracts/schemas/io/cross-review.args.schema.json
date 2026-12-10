@@ -275,6 +275,10 @@
         "--pr": {
           "type": "integer"
         },
+        "--pr-base": {
+          "type": "string",
+          "description": "--pr の代わりに渡す。head が --branch（省くと作業場所のブランチ）でこのマージ先へ出した、対象のリポジトリの開いた PR を選ぶ。選べなければ相手役を起動せずに precondition で停止する"
+        },
         "--state-dir": {
           "type": "string",
           "description": "状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める"
@@ -336,8 +340,19 @@
       },
       "required": [
         "subcommand",
-        "--pr",
         "--base"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "--pr"
+          ]
+        },
+        {
+          "required": [
+            "--pr-base"
+          ]
+        }
       ]
     },
     {
