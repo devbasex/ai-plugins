@@ -279,47 +279,76 @@ def _busy():
     return store.StoreBusy("ステートマシンの DB の書き込みが 30 秒を超えて待った: database is locked")
 
 
-def test_read_or_defer_returns_the_value_and_none_as_it_is():
+def _absorbed(call, clock, slept=None, deadline=10):
+    return store_defer.absorbed(call, deadline=deadline, clock=clock, sleep=_ticking(clock, [] if slept is None else slept), interval=2)
+
+
+def test_absorbed_returns_the_value_and_none_as_it_is():
     clock = _Clock()
-    assert store_defer.read_or_defer(lambda _d: 7, 10, clock) == 7
-    assert store_defer.read_or_defer(lambda _d: None, 10, clock) is None
+    assert _absorbed(lambda _d: 7, clock) == 7
+    assert _absorbed(lambda _d: None, clock) is None
 
 
-def test_read_or_defer_defers_a_busy_read_before_the_deadline():
+def test_absorbed_reads_again_after_a_busy_read_before_the_deadline():
+    reads = iter([_busy(), 7])
+    slept: list[float] = []
+
     def call(_d):
-        raise _busy()
+        got = next(reads)
+        if isinstance(got, Exception):
+            raise got
+        return got
 
-    assert store_defer.read_or_defer(call, 10, _Clock(5)) is store_defer.DEFERRED
+    assert _absorbed(call, _Clock(5), slept) == 7 and slept == [2]
 
 
-def test_read_or_defer_raises_a_busy_read_received_after_the_deadline_even_if_it_started_before():
+def test_absorbed_raises_a_busy_read_received_after_the_deadline_even_if_it_started_before():
     clock = _Clock(9)
+    calls: list[float] = []
 
-    def call(_d):
+    def call(d):
+        calls.append(d)
         clock.now = 11  # 期限の直前に始めた読みが、期限の後に混雑を返す
         raise _busy()
 
     with pytest.raises(store.StoreBusy):
-        store_defer.read_or_defer(call, 10, clock)
+        _absorbed(call, clock)
+    assert len(calls) == 1
 
 
-def test_read_or_defer_passes_a_read_deadline_capped_at_the_wait_deadline_plus_the_busy_timeout(monkeypatch):
+def test_absorbed_does_not_start_a_new_read_once_the_sleep_reaches_the_deadline():
+    """期限の直前に受けた混雑の後、眠って期限に達したら新しい読みを始めず、最後に受けた StoreBusy を返す。"""
+    clock = _Clock(9.5)
+    last = _busy()
+    calls: list[float] = []
+    slept: list[float] = []
+
+    def call(d):
+        calls.append(d)
+        raise last
+
+    with pytest.raises(store.StoreBusy) as got:
+        _absorbed(call, clock, slept)
+    assert got.value is last and len(calls) == 1 and slept == [0.5]
+
+
+def test_absorbed_passes_a_read_deadline_capped_at_the_wait_deadline_plus_the_busy_timeout(monkeypatch):
     """読みの期限は、差し替えた時計でなく store.read が比べる time.monotonic() の時刻で渡す。"""
     busy = limits.seconds(store.BUSY_TIMEOUT)
     monkeypatch.setattr(store_defer.time, "monotonic", lambda: 1000.0)
     got: list[float] = []
-    store_defer.read_or_defer(got.append, 10, _Clock(0))
-    store_defer.read_or_defer(got.append, 10, _Clock(25))
+    _absorbed(got.append, _Clock(0))
+    _absorbed(got.append, _Clock(25))
     assert got == [1000 + busy, 1000 - 15 + busy]
 
 
-def test_read_or_defer_lets_other_errors_through_before_and_after_the_deadline():
+def test_absorbed_lets_other_errors_through_before_and_after_the_deadline():
     def call(_d):
         raise ValueError("壊れた")
 
     for now in (0, 20):
         with pytest.raises(ValueError):
-            store_defer.read_or_defer(call, 10, _Clock(now))
+            _absorbed(call, _Clock(now))
 
 
 def test_wait_reads_again_after_a_busy_read_and_returns_the_notice():
@@ -339,20 +368,20 @@ def test_wait_reads_again_after_a_busy_read_and_returns_the_notice():
     assert slept == [limits.value(wait.POLL, "interval")]
 
 
-def test_wait_sleeps_no_longer_than_the_rest_of_the_wait_after_a_busy_read():
+def test_wait_sleeps_no_longer_than_the_rest_of_the_wait_and_ends_with_store_busy_at_the_deadline():
+    """期限の直前に受けた混雑の後は残りの秒だけ眠り、期限に達したら読み直さずに StoreBusy で返す。"""
     clock = _Clock()
-    reads = iter([_busy(), _seen(last=1)])
+    calls: list[float] = []
     slept: list[float] = []
 
-    def read(_d):
-        got = next(reads)
-        if isinstance(got, Exception):
-            clock.now = 99.5
-            raise got
-        return got
+    def read(d):
+        calls.append(d)
+        clock.now = 99.5
+        raise _busy()
 
-    wait.wait(read, [], 100, sleep=_ticking(clock, slept), clock=clock)
-    assert slept == [0.5]
+    with pytest.raises(store.StoreBusy):
+        wait.wait(read, [], 100, sleep=_ticking(clock, slept), clock=clock)
+    assert slept == [0.5] and len(calls) == 1
 
 
 def test_wait_ends_with_store_busy_when_the_busy_read_comes_after_the_deadline():

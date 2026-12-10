@@ -43,15 +43,13 @@ def wait(
 ) -> Seen:
     """知らせが出るか上限の秒を過ぎるまで読み直す。読むたびに見守りプロセスの状態を通し、居ないことを知らせていなければ返る。
 
-    `read` は読みの期限を受け取る。上限の秒の中で受けた混雑（`StoreBusy`）は、見守りの状態を通さずに次の読み直しへ回す（#5550）。"""
+    `read` は読みの期限を受け取る。上限の秒の中で受けた混雑（`StoreBusy`）は `store_defer.absorbed` が読み直し、見守りの状態は読めた回だけ通す。
+    期限に達した後の混雑は `StoreBusy` のまま外へ出す（#5550）。"""
     interval = limits.value(POLL, "interval")
     deadline = clock() + seconds
     flag = keeper_known
     while True:
-        seen = store_defer.read_or_defer(read, deadline, clock)
-        if isinstance(seen, store_defer.Deferred):
-            sleep(min(interval, max(0.0, deadline - clock())))
-            continue
+        seen = store_defer.absorbed(read, deadline=deadline, clock=clock, sleep=sleep, interval=interval)
         warn, after = wait_decide.keeper_step(seen.keeper, flag)
         seen = replace(seen, keeper_warn=warn, keeper_known=after)
         if wait_decide.done(seen, known, flag) or clock() >= deadline:
