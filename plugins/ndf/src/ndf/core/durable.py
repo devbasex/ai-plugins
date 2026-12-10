@@ -240,7 +240,8 @@ def _serializer_class(base: type) -> type:
 
         def serialize(self, data: Any) -> str:
             # 上限超えの例外の試行の履歴は、pickle の書き出しの中で、入れ子の場所によらず落とす（`durable_retry.encode`）
-            return retry_parts.encode(_redact(data, run_log.secret_values()))
+            secrets = run_log.secret_values()
+            return retry_parts.encode(_redact(data, secrets), lambda text: run_log.redact(text, secrets))
 
         def deserialize(self, serialized_data: str) -> Any:
             """読んだ値の中の旧位置のパスを新しい位置にする（前のバージョンの途中の実行を回復するため）。"""

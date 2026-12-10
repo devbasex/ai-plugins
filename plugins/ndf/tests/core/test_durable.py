@@ -345,12 +345,12 @@ def wraps_in_exception() -> None:
 @pytest.mark.parametrize(
     ("flow", "nested"),
     [
-        (wraps_in_result, lambda status: status.output["failed"][0]),
-        (wraps_in_exception, lambda status: status.error.inner),
-        (wraps_in_key, lambda status: next(k for k in status.output if k != "set")),
-        (wraps_in_key, lambda status: next(iter(status.output["set"]))),
+        (wraps_in_result, lambda status: [status.output["failed"][0]]),
+        (wraps_in_exception, lambda status: [status.error.inner]),
+        # 1 回の実行の結果で、辞書のキーと集合の要素の両方を確かめる
+        (wraps_in_key, lambda status: [next(k for k in status.output if k != "set"), next(iter(status.output["set"]))]),
     ],
-    ids=["in-result", "in-exception", "in-dict-key", "in-set"],
+    ids=["in-result", "in-exception", "in-dict-key-and-set"],
 )
 def test_nested_exceeded_retry_history_keeps_only_type_and_kind(counted, flow, nested):
     body = "利用者の回答の本文 user@example.com"
@@ -363,12 +363,12 @@ def test_nested_exceeded_retry_history_keeps_only_type_and_kind(counted, flow, n
     except Wrapped:
         pass
 
-    recorded = nested(durable.DBOS.get_workflow_status(wid))
-    assert type(recorded).__name__ == "DBOSMaxStepRetriesExceeded"
-    assert [(type(e), e.type_name, e.kind) for e in recorded.errors] == [
-        (durable.retry_parts.RetriedError, "StoreBusy", "store_busy")
-    ] * attempts
-    assert body not in repr(recorded.errors)
+    for recorded in nested(durable.DBOS.get_workflow_status(wid)):
+        assert type(recorded).__name__ == "DBOSMaxStepRetriesExceeded"
+        assert [(type(e), e.type_name, e.kind) for e in recorded.errors] == [
+            (durable.retry_parts.RetriedError, "StoreBusy", "store_busy")
+        ] * attempts
+        assert body not in repr(recorded.errors)
 
 
 class DBOSMaxStepRetriesExceeded(Exception):
@@ -377,6 +377,18 @@ class DBOSMaxStepRetriesExceeded(Exception):
     def __init__(self, errors: list[Exception]) -> None:
         super().__init__("exceeded")
         self.errors = errors
+
+
+def test_serializer_masks_the_kept_type_name_and_kind(monkeypatch):
+    secret = "type-name-secret-0123"
+    monkeypatch.setenv("NDF_TEST_DYNAMIC_TOKEN", secret)
+    dynamic = type(f"Err_{secret}", (Exception,), {"kind": f"kind-{secret}"})
+    serializer = durable._serializer()
+    recorded = serializer.deserialize(serializer.serialize({"failed": DBOSMaxStepRetriesExceeded([dynamic("本文")])}))
+    (kept,) = recorded["failed"].errors
+    assert isinstance(kept, durable.retry_parts.RetriedError)
+    assert secret not in kept.type_name and secret not in str(kept.kind)
+    assert kept.type_name.startswith("Err_") and str(kept.kind).startswith("kind-")
 
 
 def test_error_summary_reads_the_kind_only_when_all_retried_errors_agree():
