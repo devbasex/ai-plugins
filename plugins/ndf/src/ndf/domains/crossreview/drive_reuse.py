@@ -67,13 +67,12 @@ def exhausted(run: Any, pool: str, pending: Optional[Mapping[str, Any]], basis_o
         if rows is None:
             return None
         last, stopped = rows[-1], str(rows[-1][rd.POOL])
-        recorded = run.data.get(rd.GATE_REJECTIONS)
-        recorded = recorded if type(recorded) is int else 0
-        plan = rd.spent_plan(rows, rd.Counts(run.cfg.max_rounds, run.cfg.extension_rounds, run.cfg.gate_rejections, recorded), stopped)
+        counts = rd.counts(run.cfg, run.data)
+        plan = rd.spent_plan(rows, counts, stopped)
         if plan is None:
             return None
         # 変更要求の増加と新しい足すべき内容は HEAD によらず回し直すので、HEAD を読む前に比べる（Git を起動しない）
-        if run.cfg.gate_rejections > recorded or not rd.handed_known(last, run.journal.pending(run.cfg.handed)[1]):
+        if counts.rejections > counts.recorded_rejections or not rd.handed_known(last, run.journal.pending(run.cfg.handed)[1]):
             return None
         head = run.g.rev_parse("HEAD")
         if rd.stopped_head(last) != head:

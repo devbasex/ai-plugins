@@ -909,14 +909,13 @@ def _exhausted(run: _Run) -> Optional[Outcome]:
 def _plan(run: _Run) -> rd.RoundPlan:
     """PR を通したラウンドの計画。変更要求の回数は `--gate-rejections` と状態の記録の大きいほうを状態へ書く（#4850 の決定 4）。名前の
     ある区分では、ここでは書かずに新しいラウンドと一緒に書く（`_count_rejections`。#5108 の決定 2）。"""
-    recorded = run.data.get(rd.GATE_REJECTIONS)
-    counts = rd.Counts(run.cfg.max_rounds, run.cfg.extension_rounds, run.cfg.gate_rejections, recorded if type(recorded) is int else 0)
+    counts = rd.counts(run.cfg, run.data)
     try:
         reusable, reread = _reusable(run)
         plan = rd.plan(store.list_of(run.data, store.ROUNDS), _pending_record(run), counts, reusable, _run_pool(run), reread)
     except ValueError as exc:
         raise DriveStopped("precondition", str(exc)) from exc
-    if plan.rejections and plan.rejections != recorded:
+    if plan.rejections and plan.rejections != run.data.get(rd.GATE_REJECTIONS):
         run.data[rd.GATE_REJECTIONS] = plan.rejections
         _save(run)
     if _run_pool(run) and counts.rejections > counts.recorded_rejections:
