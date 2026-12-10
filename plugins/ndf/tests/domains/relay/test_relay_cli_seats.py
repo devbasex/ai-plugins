@@ -226,10 +226,20 @@ def test_4044_spawn_and_restart_through_the_hub_count_the_stopped_lane(tmp_path,
 
 
 def test_5151_seats_read_collects_the_standby_names_and_skips_other_shapes(tmp_path):
-    """項目の standby が文字列の名前だけを待機レーンに集める。形が違う項目は待機と読まない（多い側に倒れる）。"""
+    """項目の standby がコントラクトの理由（phase・approval）の名前だけを待機レーンに集める。形が違う項目と未知の理由は待機と読まない（多い側に倒れる）。"""
     out = _seats_out(["w-a", "w-b", "w-c"], standby={"w-b": "approval", "w-c": "phase"})
     assert seats.read(5, [], runner=lambda *a, **k: _Done(out)) == seats.Seats(("w-a", "w-b", "w-c"), "", 0, (), ("w-b", "w-c"))
-    odd = json.dumps({"status": "ok", "items": [{"name": "w-a", "standby": 1}, {"name": "w-b", "standby": ""}, {"name": "w-c"}]})
+    odd = json.dumps(
+        {
+            "status": "ok",
+            "items": [
+                {"name": "w-a", "standby": 1},
+                {"name": "w-b", "standby": ""},
+                {"name": "w-c"},
+                {"name": "w-d", "standby": "unknown"},
+            ],
+        }
+    )
     assert seats.read(5, [], runner=lambda *a, **k: _Done(odd)).standby == ()
 
 
@@ -318,10 +328,13 @@ def test_5151_i4_a_plain_launch_that_cannot_take_the_lock_within_hub_wait_sends_
     monkeypatch.setenv("NDF_RELAY_HUB_WAIT", "0.001")
     calls = _fake_seats(monkeypatch, seats.Seats(("w-a",), "", 0))
     sent = _fake_submit(monkeypatch)
+    # 偽の時計: 期限を決める 1 回目は 0、2 回目からは期限を越えた値を返す。最初の取得の失敗だけで AdmitBusy になり、実時間を待たない
+    ticks = iter([0.0])
+    real_admit = locks.admit_lock
+    monkeypatch.setattr(locks, "admit_lock", lambda path, seconds: real_admit(path, seconds, clock=lambda: next(ticks, 1.0)))
     plan = locks.open_lock_file(_admit_path())
     try:
         assert locks.try_flock(plan, fcntl.LOCK_EX)
-        monkeypatch.setattr(locks.time, "sleep", lambda s: None)  # 1 ミリ秒の上限の間、実時間の間隔を空けずに取り直す
         code = cli.main(argv)
     finally:
         plan.close()

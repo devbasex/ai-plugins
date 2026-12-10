@@ -79,18 +79,19 @@ def test_end_row_writes_one_lane_row_ended_to_the_plan(opened):
 def _with_standby(monkeypatch):
     """`machine.lanes_of` が `waits.standby_of` で待機レーンを載せる形（除外を有効にするタスクの形）に差し替える。"""
     real = machine.lanes_of
+    calls = []
 
     def lanes_of(view, rows):
+        calls.append(view.name)
         got = real(view, rows)
-        found = {n: waits.standby_of(view, rows, n).waits for n in view.lanes}
-        standby = tuple(
-            (launch.view_wrapper(view, n), "approval" if any(w.reason == "approval" for w in ws) else "phase")
-            for n, ws in found.items()
-            if ws
-        )
-        return machine.PlanLanes(got.key, got.lanes, got.readable, standby)
+        found = {launch.view_wrapper(view, n): waits.standby_of(view, rows, n).waits for n in view.lanes}
+        found = {w: ws for w, ws in found.items() if ws}
+        standby = tuple((w, "approval" if any(x.reason == "approval" for x in ws) else "phase") for w, ws in found.items())
+        held = tuple((w, tuple((x.reason, x.key) for x in ws)) for w, ws in found.items())
+        return machine.PlanLanes(got.key, got.lanes, got.readable, standby, held)
 
     monkeypatch.setattr(machine, "lanes_of", lanes_of)
+    return calls
 
 
 def _held_three(st, end_a=False):
@@ -114,10 +115,12 @@ def _probed(st, pid):
 
 
 def test_5151_status_shows_the_standby_reason_and_leaves_the_standby_lane_out_of_the_machine_lanes(opened, monkeypatch):
-    """待機レーン b の行に待機の理由とキーが載り、マシンの数（lanes）は待機レーンを除き、standby・total が載る。"""
-    _with_standby(monkeypatch)
+    """待機レーン b の行に待機の理由とキーが載り、マシンの数（lanes）は待機レーンを除き、standby・total が載る。
+    自分の計画の待機の判定（`lanes_of`）は 1 回だけで、集計と行の表示が同じ結果を使う。"""
+    calls = _with_standby(monkeypatch)
     pid = _held_three(opened)
     out = _probed(opened, pid)
+    assert len(calls) == 1
     lanes = {i["lane"]: i for i in out["items"]}
     with store.transaction(opened) as conn:
         view, rows = lane.read_view(conn, pid)

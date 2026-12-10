@@ -81,12 +81,14 @@ UNREADABLE = _UNREADABLE
 class PlanLanes:
     """1 つの計画のレーン。`key` は計画の所在（ステートマシンの ID か、読めなければ `<作業ディレクトリ>:<計画>`）、
     `lanes` は（ラッパーの名前, 実行中の行を持つか）、`readable` はステートマシンを読めたか、`standby` は待機レーンの
-    （ラッパーの名前, 理由。承認の待ちを持てば `approval`、ほかは `phase`）。"""
+    （ラッパーの名前, 理由。承認の待ちを持てば `approval`、ほかは `phase`）。`waits` は待機レーンの（ラッパーの名前,
+    覆われていない待ちの（理由, キー）の並び）で、`standby` と同じ 1 回の待機の判定から作る。`ndf lanes status` は判定し直さずこれを表示する（#5151）。"""
 
     key: str
     lanes: tuple[tuple[str, bool], ...] = ()
     readable: bool = True
     standby: tuple[tuple[str, str], ...] = ()
+    waits: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = ()
 
 
 @dataclass(frozen=True)

@@ -33,6 +33,10 @@ REFUSAL = "max-named"
 # リレーハブが、登録簿に行が無いか席が空の続きの起動（`--seated`）を断った結果の items の項目の値。頼む側は起動の許可を通して
 # `--seated` を外して打ち直す（#4575 の決定 6）
 NO_SEAT = "no-seat"
+# 待機レーンの待機の理由（フェーズの待ち・承認の回答待ち。#5151）。`ndf lanes seats` の項目の `standby` が取る値で、計画の待機の判定
+# （`ndf.progress.lane.types` の `PHASE_WAIT`・`APPROVAL_WAIT`）と中継の読み手（`ndf.domains.relay.seats`）がここを参照する
+STANDBY_PHASE, STANDBY_APPROVAL = "phase", "approval"
+STANDBY_REASONS = (STANDBY_PHASE, STANDBY_APPROVAL)
 _DIGITS = re.compile(r"^[1-9][0-9]*$")
 
 

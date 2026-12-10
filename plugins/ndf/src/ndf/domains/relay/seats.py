@@ -17,6 +17,7 @@ import subprocess
 from typing import Any, NamedTuple, Optional
 
 from ndf.child_command import ndf_command
+from ndf.contracts import named_cap
 from ndf.domains.relay import subcommand
 
 
@@ -26,7 +27,8 @@ class Seats(NamedTuple):
     `legacy` は数えていないバージョン 1 の索引の計画の数。読めないか形が違えば None（`names` が None のときも None）。
     `unreadable` は読めなかった計画（`metrics.unreadable`。バージョン 1 の索引の計画を含む）。形が違えば None で、読めない計画が
     あるかも分からない（PR 5137 の r5-1）。
-    `standby` は待機レーンの名前（項目の `standby` が理由の文字列の名前。#5151）。形が違う項目は待機と読まない（多い側に倒れる）。
+    `standby` は待機レーンの名前（項目の `standby` がコントラクトの理由 `named_cap.STANDBY_REASONS` のどれかの名前。#5151）。形が違う項目と
+    未知の理由の項目は待機と読まない（稼働中に数え、多い側に倒れる）。
     """
 
     names: Optional[tuple[str, ...]]
@@ -45,7 +47,7 @@ def read(timeout: float, listed: list[dict[str, Any]], runner: Any = subprocess.
     if not isinstance(items, list):
         return Seats(None, "サブコマンド lanes seats の items が配列でない", None)
     named = [i for i in items if isinstance(i, dict) and isinstance(i.get("name"), str) and i["name"]]
-    standby = tuple(i["name"] for i in named if isinstance(i.get("standby"), str) and i["standby"])
+    standby = tuple(i["name"] for i in named if i.get("standby") in named_cap.STANDBY_REASONS)
     count, unreadable = _read_metrics(got.result.get("metrics"))
     return Seats(tuple(i["name"] for i in named), "", count, unreadable, standby)
 

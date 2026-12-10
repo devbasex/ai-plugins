@@ -302,20 +302,22 @@
             "description": "実行中の行を持つレーンのラッパーの名前（seats）"
           },
           "standby": {
-            "type": [
-              "string",
-              "null",
-              "array"
-            ],
-            "items": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["reason", "key"],
-              "properties": {
-                "reason": {"type": "string", "enum": ["phase", "approval"]},
-                "key": {"type": "string"}
+            "anyOf": [
+              {"type": "string", "enum": ["phase", "approval"]},
+              {"type": "null"},
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["reason", "key"],
+                  "properties": {
+                    "reason": {"type": "string", "enum": ["phase", "approval"]},
+                    "key": {"type": "string"}
+                  }
+                }
               }
-            },
+            ],
             "description": "待機レーンの待機（#5151）。seats では待機の理由（phase・approval）か null。status では待機レーンだけが持ち、覆われていない待ちの並び（reason は phase か approval、key は row_held の番号かリクエストのキー）"
           },
           "state": {

@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from ndf import cli as top
 from ndf.contracts import limits, named_cap, result
 from ndf.progress import lane, model
-from ndf.progress.lane import launch, liveness, machine, waits
+from ndf.progress.lane import launch, liveness, machine
 
 # 結果 JSON の tool の名前（サブコマンドのモジュール `cli` の名前から引く）。`ndf.cli` を `cli` の名で束ねると、
 # 副モジュール `ndf.progress.plan.cli` を読む前の `from ndf.progress.plan import cli` が `ndf.cli` を返す
@@ -85,7 +85,11 @@ def _row_item(row: lane.LaneRow, now: datetime, held: Optional[dict[str, Any]] =
 
 
 def machine_waits(
-    view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], listed: Any, free: bool
+    view: lane.PlanView,
+    rows: dict[str, list[lane.LaneRow]],
+    listed: Any,
+    free: bool,
+    own: Optional[machine.PlanLanes] = None,
 ) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     """起動できる行を持つのに起動を待つレーン（レーン → 待ちの理由と数）と、マシンの集計（#2999・#3989 の決定 5）。
 
@@ -95,10 +99,11 @@ def machine_waits(
 
     集計の `lanes` は待機レーンを除いた稼働中の数、`standby` は待機レーンの数、`total` は残りうる数（`machine.count` の `Count` を
     そのまま載せ、数え直さない）。起動できるレーンは行を始めるので、残りうる数の上限（`machine-total`）も当てる。倍率を読めなければ
-    上限と同じく待ちを載せず `error` に文を載せる（#5151）。
+    上限と同じく待ちを載せず `error` に文を載せる（#5151）。`own` は呼び手が `machine.lanes_of` で読んだ自分の計画のレーンで、
+    行の表示と同じ待機の判定を使うために渡す（無ければここで読む）。
     """
     wakeable = lane.wakeable_lanes(view, rows)
-    own = machine.lanes_of(view, rows)
+    own = own if own is not None else machine.lanes_of(view, rows)
     table = listed if listed is not None else {}
     # ほかの計画を読むのは、起動できるレーンがあり、一覧を読めたときだけ（読まなければ集計は自分の計画と一覧で数える）
     others = bool(wakeable) and listed is not None
@@ -135,23 +140,24 @@ def _kept_after(spec: lane.LaneSpec) -> dict[str, Any]:
     return {"kept_after": kept} if kept else {}
 
 
-def _standby_items(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]]) -> dict[str, list[dict[str, str]]]:
-    """待機レーン（レーン → 覆われていない待ちの理由とキー。#5151）。待機レーンかは数える側と同じ `machine.lanes_of` の判定に従い、
-    待ちの中身は唯一の判定 `waits.standby_of` から読む。"""
-    seated = {name for name, _ in machine.lanes_of(view, rows).standby}
+def _standby_items(view: lane.PlanView, own: machine.PlanLanes) -> dict[str, list[dict[str, str]]]:
+    """待機レーン（レーン → 覆われていない待ちの理由とキー。#5151）。数える側と同じ `machine.lanes_of` の 1 回の判定の結果
+    （`PlanLanes.waits`）から作り、待機を判定し直さない。"""
+    found = dict(own.waits)
     return {
-        name: [{"reason": w.reason, "key": w.key} for w in waits.standby_of(view, rows, name).waits]
+        name: [{"reason": reason, "key": key} for reason, key in found[wrapper]]
         for name in view.lanes
-        if launch.view_wrapper(view, name) in seated
+        if (wrapper := launch.view_wrapper(view, name)) in found
     }
 
 
-def _lane_items(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], now: datetime) -> list[dict[str, Any]]:
+def _lane_items(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], now: datetime, own: machine.PlanLanes) -> list[dict[str, Any]]:
     """レーンごとの表示の基本の項目（生死とマシンの上限の待ちは呼び手が足す）。
 
     `goal` はスプリント実行計画を指すレーンだけに載せる。従来形式の計画で空の欄を毎回返さないため。`standby` は待機レーンだけに載せる。
+    `own` は `machine.lanes_of` で読んだ自分の計画のレーン（集計と同じ判定）。
     """
-    standby = _standby_items(view, rows)
+    standby = _standby_items(view, own)
     return [
         {
             "lane": name,
@@ -233,8 +239,11 @@ def status_of(
 ) -> dict[str, Any]:
     """読んだ計画とレーンのステートマシンから状態を作る（`status` の本体。生死とマシンの上限は `probes` で観測する）。"""
     verdicts = liveness.judge_lanes(rows, probes) if probes is not None else {}
-    waits, machine_sum = machine_waits(view, rows, probes.wrappers(), machine.lock_free()) if probes is not None else ({}, None)
-    items = _lane_items(view, rows, now)
+    # 自分の計画の待機の判定は 1 回だけ行い、集計と行の表示の両方がこの結果を使う
+    own = machine.lanes_of(view, rows)
+    found = machine_waits(view, rows, probes.wrappers(), machine.lock_free(), own) if probes is not None else ({}, None)
+    waits, machine_sum = found
+    items = _lane_items(view, rows, now, own)
     for item in items:
         name = item["lane"]
         if name in verdicts:
