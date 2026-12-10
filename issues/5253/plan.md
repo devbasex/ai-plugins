@@ -16,8 +16,8 @@
 | --- | --- |
 | `plugins/ndf/src/ndf/domains/relay/rename_records.py`（新設） | `RenameRecord`・`RenameRecordError` と、`fingerprint`・`check_dirs`・`active`・`involving`・`done`・`write_active`・`finish`・`drop`・`moved_dir`・`new_matches`・`busy_text`、定数 `RENAMING_DIR`・`ACTIVE`・`DONE`・`MOVED_KINDS` |
 | `plugins/ndf/src/ndf/domains/relay/rename_links.py`（新設） | `copy_fetch`・`drop_fetch`・`move_held`・`retarget_pin`・`name_through`・`pinned_through`・`chosen_through`・`held_through`・`unhold_through` |
-| `plugins/ndf/src/ndf/domains/relay/account_rename.py`（新設） | `rename`・`Renamed`・`RenameError`・`Step` と、`_locks`・`_occupied`・`_judge`・`_begin`・`_copy`・`_move`・`_fix_statusline`・`_retarget`・`_clean`・`_withdraw` |
-| `plugins/ndf/src/ndf/domains/relay/accounts.py` | `pin_lock`・`pin_entry`・`held_entries` を新設し、`use`（`store` を書く）・`clear`（錠の中で消す）・`pinned`（`pin_entry` を呼ぶ）・`held`（`held_entries` を呼ぶ）を変える |
+| `plugins/ndf/src/ndf/domains/relay/account_rename.py`（新設） | `rename`・`Renamed`・`RenameError`・`Step` と、`_locks`・`_occupied`・`_judge`・`_source`・`_begin`・`_copy`・`_move`・`_fix_statusline`・`_retarget`・`_clean`・`_withdraw` |
+| `plugins/ndf/src/ndf/domains/relay/accounts.py` | `pin_lock`・`pin_entry`・`held_entries` を新設し、`unhold`（`also` の項目も同じ錠の中で消す）・`use`（`store` を書く）・`clear`（錠の中で消す）・`pinned`（`pin_entry` を呼ぶ）・`held`（`held_entries` を呼ぶ）を変える |
 | `plugins/ndf/src/ndf/domains/relay/account_metered.py` | `retarget_keys` を新設し、`add_api_key` の確定で結び付き先と終えていない改名を確かめ直す |
 | `plugins/ndf/src/ndf/domains/relay/account_login.py` | `read_item_marked`・`put_item_copy`・`drop_item_marked` を新設し、`_admit`（終えていない改名の名前を拒む）・`_own_mark`（完了の記録の `new_mark` を引く）を変える |
 | `plugins/ndf/src/ndf/adapters/keychain.py` | `Marked`・`read_marked`・`_run_both`・`_mark_of` を新設する |
@@ -99,7 +99,7 @@
 ### Task 9: macOS の Keychain の項目を新しい名前へ写し、持ち主を確かめた旧い項目だけを消す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/account_rename.py`、`plugins/ndf/src/ndf/domains/relay/account_login.py::_own_mark`、`plugins/ndf/tests/domains/relay/test_account_rename.py`
-- **変更内容:** `_copy`・`_clean`・`_withdraw`・`_judge` に、決定 4 の表の Keychain の分岐（コピー元の確かめ・前回のコピーの書き直し・`old_mark` での削除・確かめられない項目を残す警告）を足す。`_own_mark` は、世代を持たない登録で完了の記録の `new_mark` を返す
+- **変更内容:** `_source`（保留を当てた後にコピー元の項目を読む）を足し、`_copy`・`_clean`・`_withdraw`・`_judge` に、決定 4 の表の Keychain の分岐（コピー元の確かめ・前回のコピーの書き直し・`old_mark` での削除・確かめられない項目を残す警告）を足す。`_own_mark` は、世代を持たない登録で完了の記録の `new_mark` を返す
 - **満たす受け入れ条件:** 17
 - **進め方:** Task 3 の関数を偽にして、設計書のテスト設計の条件 17 の行（呼び出しの順・`create`・識別子・残す場合の警告）を先に書き、実装で通す
 
@@ -113,7 +113,7 @@
 ### Task 11: 移動の後に止まった改名を、起動の側が新しい名前へ読み替える
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/rename_links.py::pinned_through`・`::chosen_through`・`::held_through`、`plugins/ndf/src/ndf/domains/relay/wrapper.py::Wrapper._explicit`、`plugins/ndf/src/ndf/domains/relay/wrapper_launch.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py::_set_values`、`plugins/ndf/src/ndf/domains/relay/launch_inputs.py::Reader._held_until`、`plugins/ndf/src/ndf/domains/relay/account_choice.py::usable`、`plugins/ndf/tests/domains/relay/test_rename_launch.py`（新設）
-- **変更内容:** 詳細設計書の「起動の側の読み替え」のとおり、4 つの読み替えの関数（`name_through`・`pinned_through`・`chosen_through`・`held_through`）と外した間の解除（`unhold_through`。`cli_account.run` の `use` の枝から呼ぶ）と `Reader.renames` を足し、5 つの読み手が呼ぶ関数を替える。`.renaming/active/` は 1 回の判断で 1 回だけ一覧する
+- **変更内容:** 詳細設計書の「起動の側の読み替え」のとおり、4 つの読み替えの関数（`name_through`・`pinned_through`・`chosen_through`・`held_through`）と外した間の解除（`unhold_through`。`cli_account.run` の `use` の枝が `accounts.unhold` の代わりに呼ぶ）と `Reader.renames` を足し、5 つの読み手が呼ぶ関数を替える。`.renaming/active/` は 1 回の判断で 1 回だけ一覧する
 - **満たす受け入れ条件:** 無し（設計書の「移動処理の後に失敗したとき」の「この版のラッパー」の列を縛る）
 - **進め方:** 旧い名前の指定が新しい名前へ読み替わり知らせが 1 回出ること・旧い名前に登録が有れば読み替えないこと・壊れた記録で起動が止まらないことのテストを先に書き、実装で通す
 
