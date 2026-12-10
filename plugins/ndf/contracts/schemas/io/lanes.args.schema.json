@@ -863,7 +863,7 @@
           "items": {
             "type": "string"
           },
-          "description": "失敗した耐久ワークフローの実行を、記録の続きから流し直す指定（繰り返せる）。失敗した実行の ID だけを受ける"
+          "description": "失敗した実行の ID を再開の記録（plan_resumed）に追加する。複数指定する場合は ID ごとに --rerun を付ける。失敗した実行の ID だけを受ける"
         }
       },
       "required": [
