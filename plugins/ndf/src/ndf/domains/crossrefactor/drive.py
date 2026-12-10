@@ -816,6 +816,26 @@ def _read_mvv(run: _Run) -> str:
 KEEP_ON_RESET = (*sorted(workspace.LOG_ONLY_KEYS), "verify_trees")
 
 
+def _open_done(
+    cfg: RunConfig, repo: git.Git, state: dict[str, Any], path: Path, remote: str
+) -> tuple[dict[str, Any], Optional[_Fetched], Optional[Finish]]:
+    """完了の記録があるときの処理。返すのは (続ける状態, 取得したブランチ, 前回の結果)。
+
+    `--base` の表記だけが違うならブランチを取得し、記録と比べる引数をそろえる。前回の結果を再利用できればその結果
+    （`--pushed-out` を書いた結果を重ねたもの）を返す。確かめ直せない記録なら、片付けの記録（`KEEP_ON_RESET`）だけを残して状態を空にする。
+    """
+    recorded = state["done"].get("args")
+    fetched = _fetch_if_spelling(cfg, repo, recorded, remote)
+    head = fetched.head if fetched is not None else worktree.fetch_head(repo, cfg.branch)
+    accepted = _accepted_args(cfg, recorded, fetched, remote)
+    reused = _reused(cfg, state, path, head, accepted)
+    if reused is not None:
+        return state, fetched, _with_pushed(cfg, reused, str(state["done"]["head"]))
+    if not _reverify(cfg, state, head, accepted):
+        state = {k: state[k] for k in KEEP_ON_RESET if k in state}
+    return state, fetched, None
+
+
 def _open(cfg: RunConfig, ports: Ports, repo: git.Git, root: Path) -> tuple[Optional[_Run], Optional[Finish]]:
     path = store.path_of(root)
     state = store.load(path)
@@ -826,15 +846,10 @@ def _open(cfg: RunConfig, ports: Ports, repo: git.Git, root: Path) -> tuple[Opti
     fetched: Optional[_Fetched] = None
     checked = False
     if "done" in state:
-        recorded = state["done"].get("args")
-        fetched, checked = _fetch_if_spelling(cfg, repo, recorded, remote), True
-        head = fetched.head if fetched is not None else worktree.fetch_head(repo, cfg.branch)
-        accepted = _accepted_args(cfg, recorded, fetched, remote)
-        reused = _reused(cfg, state, path, head, accepted)
+        state, fetched, reused = _open_done(cfg, repo, state, path, remote)
         if reused is not None:
-            return None, _with_pushed(cfg, reused, str(state["done"]["head"]))
-        if not _reverify(cfg, state, head, accepted):
-            state = {k: state[k] for k in KEEP_ON_RESET if k in state}
+            return None, reused
+        checked = True
     unfinished = state.get("args") if state.get("branch") == cfg.branch else None
     if not checked:
         fetched = _fetch_if_spelling(cfg, repo, unfinished, remote)
