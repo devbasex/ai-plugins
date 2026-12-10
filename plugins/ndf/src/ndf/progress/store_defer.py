@@ -32,8 +32,9 @@ def absorbed(
         try:
             return call(_read_deadline(deadline, clock))
         except store.StoreBusy:
-            if clock() >= deadline:
+            rest = deadline - clock()  # 時計は 1 回だけ読む。判定と眠る秒の間に期限をまたぐと負の秒を渡すため
+            if rest <= 0:
                 raise
-            sleep(min(interval, deadline - clock()))
+            sleep(min(interval, rest))
             if clock() >= deadline:
                 raise

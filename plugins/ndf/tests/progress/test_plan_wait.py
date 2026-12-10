@@ -332,6 +332,23 @@ def test_absorbed_does_not_start_a_new_read_once_the_sleep_reaches_the_deadline(
     assert got.value is last and len(calls) == 1 and slept == [0.5]
 
 
+def test_absorbed_never_sleeps_a_negative_time_when_the_deadline_passes_between_clock_reads():
+    """混雑を受けた後に時計を読むたびに期限へ近づいても、眠る秒は負にならず、期限なら StoreBusy で返す。"""
+    reads = iter([0, 9.9, 10.1])  # 読みの期限の計算・期限の判定・眠る秒の計算（旧実装）の順に読む
+
+    def clock():
+        return next(reads, 10.1)
+
+    def call(_d):
+        raise _busy()
+
+    def sleep(seconds):
+        assert seconds >= 0, seconds
+
+    with pytest.raises(store.StoreBusy):
+        store_defer.absorbed(call, deadline=10, clock=clock, sleep=sleep, interval=2)
+
+
 def test_absorbed_passes_a_read_deadline_capped_at_the_wait_deadline_plus_the_busy_timeout(monkeypatch):
     """読みの期限は、差し替えた時計でなく store.read が比べる time.monotonic() の時刻で渡す。"""
     busy = limits.seconds(store.BUSY_TIMEOUT)
