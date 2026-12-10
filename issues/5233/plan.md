@@ -23,7 +23,7 @@
 | `src/ndf/checks/copy_dup.py`・`run.py`・`model.py`・`rules.json`・`ratchet.json`・`tests/checks/test_copy_dup.py` | 規則 `copy-dup-body`（`BODY_RULE`・`normalized_body`・`_Renamer`・`same_bodies`・`check_body`）、`RATCHETED` への登録、元の関数のファイルが変更されたときも指摘を残す `ratcheted`・`Finding.related`、`copy_dup.min_body_nodes`・`copy_dup.kept` とその確かめ（`load_rules`）、版によらない比較の文字列（`_key`）、基準の行 |
 | `src/ndf/checks/child_deps.py`・`tests/checks/test_child_deps.py` | `_every_closure` で表のすべての子の `needs` の輪を見つける |
 | `src/ndf/checks/README.md` | 「子の表の規則」に実装の PR の中で足せる変更と条件、「コピーで生まれた重複の規則」に直し方の決まり |
-| `agents/worker.md`・`contracts/data/review-criteria.json`・`contracts/schemas/ndf-settings/review.schema.json`・`docs/contracts/ndf-settings.md`・`.ndf/review.json`（リポジトリの根）・`src/ndf/domains/crossreview/{criteria_decide,settings,drive,fixer}.py`・`tests/domains/crossreview/test_crossreview_criteria.py` | worker と修正担当に README の決まりを読ませる指示。修正担当への指示は `.ndf/review.json` の `copy_dup` で宣言したプロジェクトにだけ足す |
+| `agents/worker.md`・`contracts/data/review-criteria.json`・`contracts/schemas/ndf-settings/review.schema.json`・`docs/contracts/ndf-settings.md`・`.ndf/review.json`（リポジトリの根）・`src/ndf/contracts/copy_dup_decl.py`（新設）・`src/ndf/adapters/git.py`・`src/ndf/domains/crossreview/{criteria_decide,settings,threads,reviewed_pr,repo,cli,drive,fixer}.py`・`src/ndf/domains/records/cli.py`・`skills/development-workflow/references/project-mvv.md`・`tests/domains/crossreview/test_crossreview_criteria.py`・`tests/domains/records/test_mvv_current.py` | worker と修正担当に README の決まりを読ませる指示。どちらへの指示も `.ndf/review.json` の `copy_dup` で宣言したプロジェクトにだけ足し、README を読む取得元と通信を確かめる |
 | `tests/domains/release/test_release_record_unversioned.py` | 共有の記録が UTF-8 として解けないときに `None` を返すことを縛る（Task 1） |
 
 転記元の表に無いファイルは、Task 1 の退行テストのファイルだけである。理由は Task 1 に書いた。
@@ -55,8 +55,8 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `domains/entry/place.py` の追記は、読んだ時と追記の直前で状態が違えば追記しない（既存のテストが無いときだけ足す）
   - `record_share._read_regular` は、UTF-8 として解けない共有の記録で `None`（`read_regular` はバイト列を返すので、解く処理と `ValueError` の捕捉は呼び出し元に残る）
 
-  どのファイルも転記元の表に無い。寄せた後に失敗の返し方が変わらないこと（受け入れ条件 6）を、今の振る舞いのうちに縛るために足す。FIFO のテストは今のコードでは止まるので、ここでは足さず Task 5 で足す
-- **満たす受け入れ条件:** 5233:6
+  どのファイルも転記元の表に無い。寄せた後に失敗の返し方が変わらないこと（受け入れ条件 6）を、今の振る舞いのうちに縛るために足す。FIFO のテストは今のコードでは落ちる（`O_NONBLOCK` を付けずに開く）ので、ここでは足さず、失敗するテストとして Task 5 で足す
+- **満たす受け入れ条件:** 無し。完了の条件は、足した退行テストと既存のテストが今のコードで通ることである。受け入れ条件 6 は、すべての呼び出し元を寄せた後の Task 5 で確かめて記録する。`ndf loop acceptance check` は、同じ実行の中で条件のハッシュが合う既存の記録を使い回す。ここで条件 6 を記録すると、寄せる前のテストの結果が、寄せた後の確かめとして扱われるためである
 - **進め方:** 今のコードで通るテストを書く（退行テストなので最初から通る）。状態は `os.fstat` の差し替えで変え、実時間の待ちと子のプロセスは使わない
 
 ### Task 2: 共有モジュール `ndf.safe_read` を X0 に置く
@@ -85,7 +85,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/src/ndf/domains/release/record_share.py`（`_read_regular`）
   - `plugins/ndf/src/ndf/checks/ratchet.json`
 - **変更内容:** 詳細設計書の「17 ファイルの呼び出し元」の関数の仕様のとおりに替える。`legacy`・`record_share` は `read_regular`、残りは `open_regular` を使う。`record_share` は UTF-8 として解く処理と `ValueError` の捕捉を自分の側に残す。`launch_candidates` は読む前後の状態の照合を残し、`follow_links=not strict` を渡す唯一の呼び出し元にする。`lint_secret` は読んだ後の `S_ISREG` の確認を外し、所有者とモードの確認だけを残す。寄せて `copy-dup` の件数が減ったら、`ndf check --write-spec` で `ratchet.json` の基準を下げる（転記元の表の `ratchet.json` の行）
-- **満たす受け入れ条件:** 5233:6・5233:12（5233:2 は呼び出し元の寄せが relay まで済んだ Task 5 で満たす）
+- **満たす受け入れ条件:** 無し。完了の条件は、Task 1 の退行テストと、寄せた呼び出し元の既存のテストが通ることである。5233:2・5233:6・5233:12 は、呼び出し元の寄せが relay まで済んだ Task 5 で確かめて記録する（理由は Task 1 と同じ。途中の記録が、すべてを寄せた後の確かめとして使い回されるため）
 - **進め方:** 呼び出し元ごとに、Task 1 と既存のテストを通したまま替える（振る舞いを変えないので新しい失敗するテストは置かない）→ 整理
 
 ### Task 4: records の呼び出し元を寄せる
@@ -99,7 +99,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/src/ndf/domains/records/issues_replace.py`（`_leaf_state`）
   - `plugins/ndf/src/ndf/checks/ratchet.json`
 - **変更内容:** 6 ファイルとも `open_regular` を使う（読む途中の `OSError` を送出する、または理由の文を返すため）。`_existing_refusal` は `EINVAL` を「通常ファイルでない」の文へ分ける。`_leaf_state` の送出の型は `OSError` のまま。件数が減れば Task 3 と同じく基準を下げる
-- **満たす受け入れ条件:** 5233:6・5233:12（5233:2 は Task 5 で満たす）
+- **満たす受け入れ条件:** 無し。完了の条件は Task 3 と同じく、Task 1 の退行テストと既存のテストが通ることである（5233:2・5233:6・5233:12 は Task 5 で記録する）
 - **進め方:** Task 3 と同じ
 
 ### Task 5: relay の呼び出し元を寄せる
@@ -113,9 +113,9 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/tests/domains/relay/test_relay_key_helper.py`
   - `plugins/ndf/tests/domains/relay/test_account_dir.py`
   - `plugins/ndf/src/ndf/checks/ratchet.json`
-- **変更内容:** 5 ファイルとも `open_regular` を使う。`login_org` は、同じ記述子でリンク数が 1 であることを確かめてから読む（ハードリンクの認証の設定を読む前に拒否する今の順序を保つ。`read_regular` は読み終えてから状態を返すので使わない）。`_read_fixed` は `EINVAL` を `ELOOP` と同じく `_Outside` にする（意図した変更。これまで固定のパスにディレクトリがあると `IsADirectoryError` が呼び出し元へ抜けていた）。固定のパスにディレクトリを置くと `_Outside` になるテストを足す。`file_sha` は `os.path.realpath` で解決したパスを渡し、失敗の返し方は設計書の `file_sha` の表のまま。FIFO で `file_sha` が待たずに `None` を返すテストを足す（今のコードでは止まるので、寄せた後にだけ書ける）。件数が減れば基準を下げる。秘密と認証の設定を読む経路なので、所有者・モード・リンク数・実体の一致の確認は呼び出し元に残す（設計書の「壊れうる箇所 5」）
-- **満たす受け入れ条件:** 5233:2・5233:6・5233:12
-- **進め方:** FIFO の失敗するテスト（今は止まるので、テストの側で書き込む側の端を先に開いておく）→ 替える → 整理
+- **変更内容:** 5 ファイルとも `open_regular` を使う。`login_org` は、同じ記述子でリンク数が 1 であることを確かめてから読む（ハードリンクの認証の設定を読む前に拒否する今の順序を保つ。`read_regular` は読み終えてから状態を返すので使わない）。`_read_fixed` は `EINVAL` を `ELOOP` と同じく `_Outside` にする（意図した変更。これまで固定のパスにディレクトリがあると `IsADirectoryError` が呼び出し元へ抜けていた）。固定のパスにディレクトリを置くと `_Outside` になるテストを足す。`file_sha` は `os.path.realpath` で解決したパスを渡し、失敗の返し方は設計書の `file_sha` の表のまま。FIFO で `file_sha` が待たずに `None` を返すテストを足す。このテストは、`os.open` を同じプロセスの中で差し替え、FIFO のパスを開くときに渡されたフラグを記録する。`O_NONBLOCK` が無ければ、本物の `os.open` を呼ばずに `OSError` を送出して待たずに戻し、テストは記録したフラグに `O_NONBLOCK` が無いことで失敗する。`None` が返ることだけを確かめるテストは、移行前の実装でも通る。書き込む側の端を先に開いておくと、移行前の `file_sha` も開く時点で止まらず、FIFO への `pread` の `ESPIPE` を捕まえて `None` を返すためである。件数が減れば基準を下げる。秘密と認証の設定を読む経路なので、所有者・モード・リンク数・実体の一致の確認は呼び出し元に残す（設計書の「壊れうる箇所 5」）
+- **満たす受け入れ条件:** 5233:2・5233:6・5233:12。17 ファイルの寄せがすべて済むのはこのタスクなので、3 つの条件の確かめの記録はここで初めて作る
+- **進め方:** FIFO の失敗するテスト（`os.open` に渡されたフラグに `O_NONBLOCK` が無いと待たずに落ちる。移行前の実装で落ちることを確かめる）→ 替える → 整理
 
 ### Task 6: 本体の一致でコピーを数える規則 `copy-dup-body` を足す
 
@@ -180,20 +180,20 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py`
   - `plugins/ndf/src/ndf/domains/records/cli.py`（`records mvv current` の結果に、認めたブランチ・取得元・通信を確かめたときだけ `readme` を足す）
   - `plugins/ndf/src/ndf/contracts/copy_dup_decl.py`（`CopyDupDecl` と `copy_dup_of` を `crossreview` と `records` で共有する。`branch` は省略できる）
-  - `plugins/ndf/skills/development-workflow/references/project-mvv.md`（MVV の欄の 1 行に、`readme` があるときだけ `README <ID>（<所有者>/<リポジトリ> の <マージ先>）` を足す）
+  - `plugins/ndf/skills/development-workflow/references/project-mvv.md`（MVV の欄の 1 行に、`readme` があるときだけ `README <ID>（<所有者>/<リポジトリ> の <マージ先>、<path> の「<section>」、対象 <code>）` を、`readme_withheld` があるときだけ `README 未確認（<理由>）` を足す）
   - `plugins/ndf/tests/domains/records/test_mvv_current.py`
-- **変更内容:** 設計書の決定 7 と詳細設計書の「直し方の決まりと、worker・修正担当への読む指示」のとおり。決まりの本文（共通にしない関数を `copy_dup.kept` に載せる手順を含む）は README の 1 か所だけに置き、`worker.md` と `review-criteria.json` には読む指示だけを置く。worker が読むコミットは、呼び出し元が今も起動指示に写す MVV の欄から受け取る。そのため、`ndf records mvv current` の結果に、`--base` が `.ndf/review.json` の `copy_dup.branch` と一致し、取得元が `.ndf/worktree.json` の `remote` で、その URL が `https://`・SSH で GitHub を指すと確かめたときだけ、README 用のコミット ID・リポジトリ・マージ先（`readme`）を足し、`project-mvv.md` の MVV の欄の 1 行にも載せる。worker と修正担当の読み取りは `git --no-replace-objects show` にし、読めないときの worker の扱い（指摘を直さず `gate` で返す）を `worker.md` に書く。`agent-layers.md` の「supervisor → worker」は MVV の欄をそのまま写す契約なので変えない。ai-plugins の `.ndf/review.json` に `copy_dup` の宣言を足す。この書き換えは共通原則 C7 に当たるので、実装の PR の承認資料に差分を載せ、リリース承認ゲートで人が見る（自動の承認では通さない。設計書の「人の承認」）
+- **変更内容:** 設計書の決定 7 と詳細設計書の「直し方の決まりと、worker・修正担当への読む指示」のとおり。決まりの本文（共通にしない関数を `copy_dup.kept` に載せる手順を含む）は README の 1 か所だけに置き、`worker.md` と `review-criteria.json` には読む指示だけを置く。worker が読むコミットは、呼び出し元が今も起動指示に写す MVV の欄から受け取る。そのため、`ndf records mvv current` の結果に、`--base` が `.ndf/review.json` の `copy_dup.branch` と一致し、取得元が `.ndf/worktree.json` の `remote` で、その URL が `https://`・SSH で GitHub を指すと確かめたときだけ、README 用のコミット ID・リポジトリ・マージ先と、検証した宣言の README のパス・節の見出し・対象のパス（`readme`）を足し、`project-mvv.md` の MVV の欄の 1 行にも載せる。宣言が当たるのに取得元か通信を確かめられないときは、`readme_withheld` を足し、MVV の欄を「README 未確認」にする。`worker.md` には README のパスも見出しも書かず、MVV の欄の README の行から読む指示だけを置く。配布する定義に ai-plugins の値を固定すると、別の README を宣言した利用者の worker が宣言に従えないためである。worker と修正担当の読み取りは `git --no-replace-objects show` にする。worker の扱いは、MVV の欄が「README 未確認」か読めないときは指摘を直さず `gate` で返し、README の行も「README 未確認」も無いときは README を読まずに今までどおり直す。これを `worker.md` に書く。`agent-layers.md` の「supervisor → worker」は MVV の欄をそのまま写す契約なので変えない。ai-plugins の `.ndf/review.json` に `copy_dup` の宣言を足す。この書き換えは共通原則 C7 に当たるので、実装の PR の承認資料に差分を載せ、リリース承認ゲートで人が見る（自動の承認では通さない。設計書の「人の承認」）
 - **満たす受け入れ条件:** 5233:9
-- **進め方:** 失敗するテスト（`.ndf/review.json` の `copy_dup` の宣言があり、差分が宣言したパスの下を含むときだけ `copy_dup_applies` が真。宣言が無ければ、同じディレクトリ構成のリポジトリでも偽。`.ndf/review.json` がシンボリックリンクか、実体がレビューする作業ツリーの中にあるときは、宣言を読まず検証もしない。`_prepare_round` は README を開かない。取得元がフォークのときと、`--base` がマージ先と違うブランチのときは、`readme_source_ok` が偽で項目が入らない。`readme_source_ok` は GitHub を呼ばず、`--follow-base` で確かめた取得元があれば `git remote get-url` も打たない。`_fix_prompt` の項目には取得元を確かめた MVV のスナップショットのコミットと、宣言の README のパスと見出しが入り、作業ツリーの README のパスも、`--base` に渡したコミットも入らない。項目の文面は照合しない。`ndf records mvv current` の結果の `readme.commit` が、取得したマージ先の先頭のコミット ID と一致する。`--base` が `copy_dup.branch` と違うときは `readme` が無く、注意も無く、`git remote get-url` も打たない。`copy_dup` の形が違うときは `readme` が無く、注意が 1 行残り、MVV の結果は宣言が無いときと同じ。取得元の URL の形が安全でない（`http://`・`git://`）か、通信の検証を確かめられないときは `readme` が無く、注意が 1 行残り、その文に URL が入らない。`source_of_url` はユーザー情報付きの HTTPS を受け付け、返り値に URL もユーザー情報も残さない。`readme_source_ok` は通常の起動・`--follow-base`・未照会の 3 つで、安全な取得元だけを採用し、拒否した取得元を照会し直さない）→ 実装 → 整理
+- **進め方:** 失敗するテスト（`.ndf/review.json` の `copy_dup` の宣言があり、差分が宣言したパスの下を含むときだけ `copy_dup_applies` が真。宣言が無ければ、同じディレクトリ構成のリポジトリでも偽。`.ndf/review.json` がシンボリックリンクか、実体がレビューする作業ツリーの中にあるときは、宣言を読まず検証もしない。`_prepare_round` は README を開かない。取得元がフォークのときと、`--base` がマージ先と違うブランチのときは、`readme_source_ok` が偽で項目が入らない。`readme_source_ok` は GitHub を呼ばず、`--follow-base` で確かめた取得元があれば `git remote get-url` も打たない。`_fix_prompt` の項目には取得元を確かめた MVV のスナップショットのコミットと、宣言の README のパスと見出しが入り、作業ツリーの README のパスも、`--base` に渡したコミットも入らない。項目の文面は照合しない。`ndf records mvv current` の結果の `readme.commit` が、取得したマージ先の先頭のコミット ID と一致し、`readme` の `path`・`section`・`code` が宣言の値と同じ（ai-plugins と違う値を宣言しても、その値が入る）。`--base` が `copy_dup.branch` と違うときは `readme` が無く、注意も無く、`git remote get-url` も打たない。`copy_dup` の形が違うときは `readme` が無く、注意が 1 行残り、MVV の結果は宣言が無いときと同じ。取得元の URL の形が安全でない（`http://`・`git://`）か、通信の検証を確かめられないときは `readme` が無く、`readme_withheld` と注意が 1 行残り、どちらの文にも URL が入らない。`source_of_url` はユーザー情報付きの HTTPS を受け付け、返り値に URL もユーザー情報も残さない。`transport_verified` は、`.git` 付きの URL のキー（`http.https://github.com/o/r.git.sslVerify`）やユーザー情報付きの URL のキーに `false` を置いた設定でも偽を返し、理由の文にキーも URL も入らない。`readme_source_ok` は通常の起動・`--follow-base`・未照会の 3 つで、安全な取得元だけを採用し、拒否した取得元を照会し直さない）→ 実装 → 整理
 
 ## レビューの単位
 
-分け方の理由: 見込みの合計は約 1,600 行で、上限の 1,000 行を超えるので、タスクの依存の向き（共有の部品 → 呼び出し元 → 検査 → 決まり）で 5 つに分け、依存の無い輪の検出を 1 つの単位として独立させた（合わせて 6 つ）。退行テスト（Task 1）は小さく、共有モジュールと同じく呼び出し元より前に要るので、最初の単位にまとめた。呼び出し元の 3 つのタスクは、合わせると 520 行になるので 2 つの単位に分けた。relay を別の単位にしたのは、秘密と認証の設定を読む経路が集まり、リリース承認ゲートで人が見る差分（設計書の「人の承認」）を 1 つの PR に絞るためである。呼び出し元の 2 つの単位と「本体の比較」は、どれも `ratchet.json` の基準の行を書き換えるので直列にした。「本体の比較」は 410 行で目安の 400 行を少し超えるが分けない。正規化と組の集計と規則の登録は、片方だけでは `ndf check` の件数として確かめられないためである。「子の表の輪の検出」（Task 7）は、ほかの単位に依存せず、触るファイル（`child_deps.py`・`test_child_deps.py`）もほかの単位と重ならないので、最初の実行順で「共有の読み取り」と並べて進める。呼び出し元の移行と本体の比較の完了を待たせない。「決まりと読む指示」は README を触る Task 8・9 を束ね、Task 8 の条件 2 が頼る輪の検出の単位の後に置く。
+分け方の理由: 見込みの合計は約 1,600 行で、上限の 1,000 行を超えるので、タスクの依存の向き（共有の部品 → 呼び出し元 → 検査 → 決まり）で 5 つに分け、依存の無い輪の検出を 1 つの単位として独立させた（合わせて 6 つ）。退行テスト（Task 1）は小さく、共有モジュールと同じく呼び出し元より前に要るので、最初の単位にまとめた。呼び出し元の 3 つのタスクは、合わせると 520 行になるので 2 つの単位に分けた。受け入れ条件 2・6・12 は、17 ファイルの寄せがすべて済む「呼び出し元（relay）」の単位でだけ確かめて記録する。前の単位で記録すると、途中の状態のテストの結果が、寄せ終えた後の確かめとして使い回されるためである（Task 1 の「満たす受け入れ条件」）。前の 2 つの単位は、退行テストと既存のテストが通ることを完了の条件にする。relay を別の単位にしたのは、秘密と認証の設定を読む経路が集まり、リリース承認ゲートで人が見る差分（設計書の「人の承認」）を 1 つの PR に絞るためである。呼び出し元の 2 つの単位と「本体の比較」は、どれも `ratchet.json` の基準の行を書き換えるので直列にした。「本体の比較」は 410 行で目安の 400 行を少し超えるが分けない。正規化と組の集計と規則の登録は、片方だけでは `ndf check` の件数として確かめられないためである。「子の表の輪の検出」（Task 7）は、ほかの単位に依存せず、触るファイル（`child_deps.py`・`test_child_deps.py`）もほかの単位と重ならないので、最初の実行順で「共有の読み取り」と並べて進める。呼び出し元の移行と本体の比較の完了を待たせない。「決まりと読む指示」は README を触る Task 8・9 を束ね、Task 8 の条件 2 が頼る輪の検出の単位の後に置く。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 共有の読み取り | Task 1・2 | 5233:1・5233:3・5233:4・5233:5・5233:6 | 400 | 1 | 無し | 1 |  |
-| 呼び出し元（adapters・core・progress・entry・release・records） | Task 3・4 | 5233:6・5233:12 | 310 | 2 | 共有の読み取り（呼び出し元が ndf.safe_read の open_regular・read_regular を呼び、退行テストを置いたテストのファイルを触る） | 3 |  |
+| 共有の読み取り | Task 1・2 | 5233:1・5233:3・5233:4・5233:5 | 400 | 1 | 無し | 1 |  |
+| 呼び出し元（adapters・core・progress・entry・release・records） | Task 3・4 | 無し | 310 | 2 | 共有の読み取り（呼び出し元が ndf.safe_read の open_regular・read_regular を呼び、退行テストを置いたテストのファイルを触る） | 3 |  |
 | 呼び出し元（relay） | Task 5 | 5233:2・5233:6・5233:12 | 210 | 3 | 共有の読み取り（呼び出し元が ndf.safe_read を呼び、退行テストを置いた test_relay_key_helper.py に FIFO のテストを足す）、呼び出し元（adapters・core・progress・entry・release・records）（どちらも寄せて減った copy-dup の件数へ ratchet.json の基準を下げるので、同じ行を順に書き換える） | 4 |  |
 | 本体の比較 | Task 6 | 5233:7・5233:8・5233:12 | 410 | 4 | 呼び出し元（relay）（copy-dup-body の最初の基準は、読み取りのコピーを寄せた後に測った件数にする（設計書の「壊れうる箇所 3」）。ratchet.json も同じファイルを触る） | 5 |  |
 | 子の表の輪の検出 | Task 7 | 無し | 80 | 1 | 無し | 2 |  |
@@ -230,4 +230,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
 - [ ] 受け入れ条件（5233:1〜5233:12）をすべて満たし、条件ごとに確かめ方と結果が対応している
 - [ ] `uv run --frozen --project . --all-extras pytest plugins/ndf/tests -q -n 4`、`ndf check`、`bash scripts/check-lint.sh` が通る
 - [ ] 手動確認（マージ前）: 自分で読み取りの処理を持つのが `safe_read.py` と `contracts/worker_paths.py` だけである（受け入れ条件 2）。見るのは `git grep -l O_NOFOLLOW -- 'plugins/ndf/src/ndf/*.py'` のうち `S_ISREG` を持つファイルである。README と `worker.md`・`review-criteria.json` に受け入れ条件 9〜11 の決まりと読む指示がある
-- [ ] リリース承認ゲートの承認資料に、秘密と認証の設定を読む経路の差分と、残した検査を守る既存のテストが通ったことを載せる（設計書の「人の承認」）
+- [ ] リリース承認ゲートの承認資料に、秘密と認証の設定を読む経路の差分と、残した検査を守る既存のテストが通ったことを載せる（設計書の「人の承認」の C1）
+- [ ] 同じ承認資料に、Task 9 で足すリモートの URL を読む経路（`Git.remote_source`・`source_of_url`・`transport_verified`、`records mvv current`、修正担当への項目）の差分を載せる。あわせて、ユーザー情報付きの URL を渡しても、URL とユーザー情報が結果・注意・偽の理由の文・実行の状態（`_Run`・`Based`・状態ファイル）に残らないことを確かめるテストが通った結果を載せる（設計書の「人の承認」の C1 の「取得元の URL の扱い」）。承認する人が、利用者のリモートの認証情報が記録に残らないことを確かめられるようにするためである
+- [ ] 同じ承認資料に、README の変更の権限が AI への指示の変更の権限になること（共通原則 C2「認証・認可を変える」）を確かめる材料を載せる（設計書の「人の承認」の C2）。載せるのは次の 3 つである。(1) 誰が指示を変えられるか（修正担当は PR のベースリポジトリのマージ先、worker は `.ndf/worktree.json` の `remote` が指すリポジトリの `copy_dup.branch` へ変更を入れられる人）。(2) どの取得元を採用するか（取得元と URL の形と通信の検証の条件、`http://`・`git://` や検証を確かめられないときは採用しないこと）。(3) worker と修正担当がどの指示を受け取るか（`agents/worker.md`・`review-criteria.json` の読む指示、`readme_source_ok`、`records mvv current` と `project-mvv.md` の差分）。設定の追加だけを見ても、マージ先のブランチを更新できる人に AI への指示を変える権限が加わることは読み取れないためである
+- [ ] 同じ承認資料に、`.ndf/review.json` の `copy_dup` の宣言の差分を載せる（設計書の「人の承認」の C7）
