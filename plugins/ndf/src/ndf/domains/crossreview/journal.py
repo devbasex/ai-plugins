@@ -801,11 +801,10 @@ class FindingJournal:
         texts: dict[str, list[str]] = {}
         for h in dict.fromkeys(handed):
             texts.setdefault(h.id, []).append(h.text)
-        _check_handed(items, texts, self.rows)
+        decided = [item for item in items if isinstance(item, dict) and item.get("outcome") in fin.DECIDED]
+        _check_handed(decided, texts, self.rows)
         taken = []
-        for item in items:
-            if not isinstance(item, dict) or item.get("outcome") not in fin.DECIDED:
-                continue
+        for item in decided:
             fid = str(item.get("id"))
             reason = _text(item.get("reason"))
             row = self.rows.get(fid)
