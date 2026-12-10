@@ -65,7 +65,7 @@ def _append(st, tid, *drafts):
 
 # 止まったプランが保存先に残した、既定のレビューの起動（`values.json` の差し込み `review`）
 # 工程から組むときは、実際の組み立て（`plan_runs.pool_values`）が区分の引数 `--round-pool <区分の名前>` を後ろに足す
-BARE_REVIEW = launch_scripts.review_launch("design-pr-review", str(DESIGN_PR), "main")
+BARE_REVIEW = launch_scripts.review_launch("design-pr-review", str(DESIGN_PR), "main", "main")
 _RUN = plan_runs.StageRun(invoke.PLAN, "design-pr-review", {}, (), "none", "design-pr-review", stage_id="document-review")
 DEFAULT_REVIEW = plan_runs.pool_values(_RUN, {"review": BARE_REVIEW}, by_default=True)["review"]
 
@@ -721,10 +721,19 @@ def test_is_default_review_matches_only_the_default_launch():
     assert DEFAULT_REVIEW[-2] == "--round-pool" and recover.is_default_review("design-pr-review", DEFAULT_REVIEW)
     assert recover.is_default_review("design-pr-review", BARE_REVIEW)
     assert not recover.is_default_review("design-pr-review", [*BARE_REVIEW, "--round-pool"])
-    assert recover.is_default_review("design-pr-review", launch_scripts.review_launch("design-pr-review", "5", "develop"))
+    assert recover.is_default_review("design-pr-review", launch_scripts.review_launch("design-pr-review", "5", "develop", "develop"))
     assert not recover.is_default_review("design-pr-review", [*DEFAULT_REVIEW, "--base", "x"])
     assert not recover.is_default_review("design-pr-review", ["my-review", "--pr", "5"])
     assert not recover.is_default_review("design-pr-review", None)
+
+
+def test_is_default_review_also_matches_the_launch_of_the_previous_version():
+    # #4716: 版上げの前に保存した起動も既定の起動とみなす（再実行が今の形に組み直す）
+    command_of = launch_scripts.review_command("cross-review", "develop")
+    legacy = ["sh", "-c", launch_scripts.LEGACY_REVIEW_WITH_PR, "sprint/s1", *command_of]
+    assert recover.is_default_review("cross-review", legacy)
+    assert recover.is_default_review("cross-review", [*legacy, "--round-pool", "code-review.g0.r0"])
+    assert not recover.is_default_review("cross-review", [*legacy, "--base", "x"])
 
 
 def test_an_edit_while_recording_applying_is_kept(main, tmp_path):
