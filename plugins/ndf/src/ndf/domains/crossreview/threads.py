@@ -50,6 +50,8 @@ OCCURRENCE_LINE = "<!-- ndf-occurrence: {value} -->"
 _OCCURRENCE = re.compile(r"<!-- ndf-occurrence: (\S+) -->")
 # 最初のコメントに閉じた理由を足すときの見出し（`finding_of` が閉じた理由の有無を読む目印）
 CLOSED_HEAD = "**この実行で閉じた**"
+# 読んだ PR がまだ無いことを表す値（head ブランチ・その先頭・head のリポジトリ・開いているか）
+UNREAD_PR: tuple[str, str, str, bool] = ("", "", "", False)
 _FINDING_ID = re.compile(r"\*\*cross-review の指摘 (\S+)\*\*")
 
 
@@ -713,13 +715,14 @@ class GitHubPort:
     def _listed(self, window: Optional[Window], steady: bool) -> list[prior_decide.Thread]:
         """スレッドの一覧を GitHub から読む。`steady` なら、ページの間で head が変わると `HeadMoved`。読んだ PR は読み始めに消し、
         この回に読めたページの値だけを持つ（後続のページで失敗しても最初のページの head は返し、前の回の head は返さない）。"""
-        self._read = ("", "", "", False)
+        self._read = UNREAD_PR
         hub = self.hub if window is None else self._within_of(window)
         out = []
         # 読んだ一覧を resolve でも使う（起動の始めに読んだスレッドを書く側で取り直さない。PR 3944 の r6-8）
         self._threads = {}
         for node, first in self._thread_nodes(window, steady):
-            self._threads[int(first["databaseId"])] = (str(node["id"]), bool(node["isResolved"]))
+            key, entry = _thread_entry(node, first)
+            self._threads[key] = entry
             body = _text(first.get("body"))
             trusted = _marked(body) and self._trusted(first.get("author"), hub)
             replies = self._own_replies(node, first, hub) if trusted else ()
@@ -808,6 +811,11 @@ class GitHubPort:
             if not page["pageInfo"]["hasNextPage"]:
                 return
             after = page["pageInfo"]["endCursor"]
+
+
+def _thread_entry(node: Mapping[str, Any], first: Mapping[str, Any]) -> tuple[int, tuple[str, bool]]:
+    """最初のコメントの databaseId と、スレッドの (node id, resolve 済みか) の組。"""
+    return int(first["databaseId"]), (str(node["id"]), bool(node["isResolved"]))
 
 
 def _text(value: Any) -> str:
