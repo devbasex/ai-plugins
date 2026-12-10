@@ -862,10 +862,11 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
         raise DriveStopped("precondition", store.target_unknown(cfg.state_dir))
     prior = reviewed_pr.read_checked(run, prs, timer)
     run.read_pr = reviewed_pr.seen(run, prior.pr)
-    run.local_ok = drive_tests.local_ok(prs, run.warnings)
     reason = reviewed_pr.why_unread(run, prior.pr)
     if reason is not None:
         raise reviewed_pr.unread_stop(run, reason)
+    # 止まる起動では PR と作者の権限を照会しない（読み直しの期限に達した起動に要求を足さない）
+    run.local_ok = drive_tests.local_ok(prs, run.warnings)
     prior = prior._replace(comments=carry.read_comments(prs, run.warnings))
     _note_lost_progress(run, prior)
     if store.repo_of(run.data) is None and run.read_pr is not None:

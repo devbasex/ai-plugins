@@ -357,7 +357,7 @@ def deadline_client(api: Client, remaining: Callable[[], float]) -> Client:
     """`api` と同じ設定で、残りの秒 `remaining` が 0 以下なら何も送らずに `Expired` を出すクライアント（#4754）。
 
     確かめは送る直前（throttler の順番を取った後）なので、初回の送信にも githubkit の再送にも働く。再送の前の待ちが
-    残りの秒を超える失敗は、サーバーの誤り（5xx）も再送しない。
+    残りの秒を超える失敗は、サーバーの誤り（5xx）も再送しない。上限（rate limit）は再送せず、呼び手が打ち直す。
     """
 
     def check() -> None:
@@ -377,7 +377,8 @@ class RetryWithin:
     待ちに使える残りの秒）を越える上限（一次も二次も）は再試行せず、
     `GitHubError` の `retry_after` で呼び手へ返す。残りは呼び手が自分の予算の数え方で返す（`Watch.remaining` は
     ランナーの割り当ての待ちを予算に数えない）。サーバーの誤り（5xx）の再試行は既定のまま。`every` が真なら 5xx の再試行も
-    同じ条件にし、残りが無ければ再試行しない（`deadline_client`）。
+    同じ条件にし、残りが無ければ再試行しない。上限（rate limit）は再試行せず、呼び手の打ち直し（`threads.patient`）に任せる
+    （`deadline_client`）。
     二次レート制限なら、打ち直すかに依らず `gate.block` で待ちの終わりをマシン全体へ知らせる（決定 7）。
     """
 
@@ -392,6 +393,9 @@ class RetryWithin:
             if limit is not None:
                 share(self.gate, exc.response.raw_response, limit.seconds if limit.hinted else backoff(retry_count))
         option = RETRY_DEFAULT(exc, retry_count)
+        if self.every and isinstance(exc, RateLimitExceeded):
+            # 上限の打ち直しは呼び手（`threads.patient`）だけが持つ。ここでも打ち直すと、呼び直すたびに githubkit の枠が戻り要求が増える
+            return RetryOption(False)
         if option.do_retry and (self.every or isinstance(exc, RateLimitExceeded)):
             wait = sdk_sleep(option.retry_after.total_seconds() if option.retry_after else 0.0)
             left = self.remaining()

@@ -103,7 +103,7 @@ class ReadPr(NamedTuple):
 
 class Window(NamedTuple):
     """読み直しの 1 回の読み込みの条件（#4754）。`until` は `clock` の値で表す期限で、過ぎた後は要求を送らない。`keep` は
-    最初のページで読んだ PR を見て、後続のページを読むかを決める（偽なら読まずに、それまでのスレッドを返す）。"""
+    最初のページで読んだ PR を見て、その回の一覧を使うかを決める（偽なら最初のページのスレッドも後続のページも読まずに、空の一覧を返す）。"""
 
     until: float
     clock: Callable[[], float]
@@ -121,12 +121,12 @@ class HeadMoved(Exception):
 
 def bounded(until: float, clock: Callable[[], float], call: Callable[[], T]) -> T:
     """`call` の結果を期限 `until` まで待つ。過ぎていれば呼ばず、期限までに終わらなければ待つのをやめて `Expired`。
+    終わっても、その時点で期限を過ぎていれば結果を使わずに `Expired`。
 
     待つのをやめた `call` は daemon のスレッドに残る。中の送信は期限を確かめる口（`GitHub.within`）を通るので、新しい要求を
     送らずに終わる。
     """
-    left = until - clock()
-    if left <= 0:
+    if until - clock() <= 0:
         raise Expired
     done: list[tuple[bool, Any]] = []
 
@@ -138,8 +138,9 @@ def bounded(until: float, clock: Callable[[], float], call: Callable[[], T]) -> 
 
     worker = threading.Thread(target=run, daemon=True)
     worker.start()
-    worker.join(left)
-    if not done:
+    # 起動の後の残りで待つ（起動の前に測った秒で待つと、起動に掛かった分だけ期限を越える）
+    worker.join(max(until - clock(), 0.0))
+    if not done or clock() >= until:
         raise Expired
     ok, value = done[0]
     if not ok:
@@ -695,14 +696,16 @@ class GitHubPort:
     def open_threads(self, window: Optional[Window] = None) -> list[prior_decide.Thread]:
         """PR のレビューのスレッド（最初のコメントの id と本文、resolve 済みか、付いた場所、書き手を信頼できるか、自分の返信）。
         書き手の権限は cross-review の書式（`MARKER`）で始まるスレッドだけ確かめる（ほかは使わないので要求を増やさない）。
-        `window` があれば、期限の内でだけ読み、`window.keep` が偽なら後続のページを読まず、途中で head が変われば `HeadMoved`。"""
+        `window` があれば、期限の内でだけ読み、`window.keep` が偽なら空の一覧で終え、途中で head が変われば `HeadMoved`。"""
         if self._ahead is not None:
             ahead, self._ahead = self._ahead, None
             return ahead
         return self._listed(window, steady=window is not None)
 
     def _listed(self, window: Optional[Window], steady: bool) -> list[prior_decide.Thread]:
-        """スレッドの一覧を GitHub から読む。`steady` なら、ページの間で head が変わると `HeadMoved`。"""
+        """スレッドの一覧を GitHub から読む。`steady` なら、ページの間で head が変わると `HeadMoved`。読んだ PR は読み始めに消し、
+        この回に読めたページの値だけを持つ（後続のページで失敗しても最初のページの head は返し、前の回の head は返さない）。"""
+        self._read = ("", "", "")
         hub = self.hub if window is None else self._within_of(window)
         out = []
         # 読んだ一覧を resolve でも使う（起動の始めに読んだスレッドを書く側で取り直さない。PR 3944 の r6-8）
@@ -772,7 +775,8 @@ class GitHubPort:
 
     def _thread_nodes(self, window: Optional[Window] = None, steady: bool = False) -> Iterator[tuple[dict[str, Any], dict[str, Any]]]:
         """スレッドと最初のコメントの組（最初のコメントの無いスレッドは飛ばす）。マージ先は最初のページの値を持つ。
-        `window.keep` が最初のページの PR を断れば、後続のページを読まない。`steady` なら、途中で head が変われば `HeadMoved`。"""
+        `window.keep` が最初のページの PR を断れば、そのページのスレッドも返さず（本文の確かめの要求を送らない）、後続のページを
+        読まない。`steady` なら、途中で head が変われば `HeadMoved`。"""
         after: Optional[str] = None
         opened: Optional[tuple[str, str, str]] = None
         while True:
@@ -786,12 +790,14 @@ class GitHubPort:
             elif steady and self._read[:2] != opened[:2]:
                 ident = f"{self.hub.repo}#{self.pr}"
                 raise HeadMoved(ReadPr(ident, *opened), ReadPr(ident, *self._read))
+            if after is None and window is not None and not window.keep(self.read_pr()):
+                return
             page = pull["reviewThreads"]
             for node in page["nodes"]:
                 first = node["comments"]["nodes"]
                 if first:
                     yield node, first[0]
-            if not page["pageInfo"]["hasNextPage"] or (after is None and window is not None and not window.keep(self.read_pr())):
+            if not page["pageInfo"]["hasNextPage"]:
                 return
             after = page["pageInfo"]["endCursor"]
 

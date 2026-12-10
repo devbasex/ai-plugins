@@ -81,10 +81,12 @@ def deadline(clock: Callable[[], float]) -> float:
 
 def behind(run: Run, pr: Optional[threads.ReadPr], until: Optional[float] = None) -> bool:
     """読んだ PR の head がレビューするブランチの手元の先頭の祖先（GitHub がまだ反映していない）か。手元に無いコミットのように
-    確かめられなければ偽。`until`（`time.monotonic()` の値）があれば、git はそれまでに打ち切る。"""
+    確かめられなければ偽。部分クローンでも手元に無いオブジェクトをリモートから取得しない（`git.Git.offline`。取得を待たず、
+    取得したコミットを祖先として読み直さない）。`until`（`time.monotonic()` の値）があれば、git はそれまでに打ち切る。"""
     if pr is None or pr.branch != run.cfg.branch or pr.head in (run.synced_head, run.sent):
         return False
-    g = run.g if until is None else dataclasses.replace(run.g, deadline=until)
+    g = git.Git.offline(run.g.cwd)
+    g = g if until is None else dataclasses.replace(g, deadline=until)
     try:
         return any(g.is_ancestor(pr.head, tip) for tip in dict.fromkeys((run.synced_head, run.sent)))
     except git.GitError:  # noqa: NDF401 外部コマンド: 祖先と確かめられない head は読み直さず、呼び手が今の理由で止める
@@ -120,6 +122,8 @@ class _Reading:
         self.until = run.catch_up_until if run.catch_up_until is not None else deadline(clock)
         self.window = threads.Window(self.until, clock, lambda pr: seen(run, pr) is not None)
         self.tried = 0
+        # 読み直しの間に確かめた (head ブランチ, head) ごとの祖先の判定（比較先の手元の先頭は読み直しの間に変わらない）
+        self.ancestry: dict[tuple[str, str], bool] = {}
         # 最後の回の注意（回ごとに空にする）
         self.warnings: list[str] = []
 
@@ -147,14 +151,25 @@ class _Reading:
             return _Try(carry.Prior(), None, False)
 
     def _once(self) -> _Try:
+        """1 回読む。読んだ PR は読み込みの口がこの回に読めたページの値だけを返す（後続のページで失敗しても最初のページの
+        head は注意とともに返り、前の回の head は返らない）。"""
         try:
-            prior = self.bounded(self.until, self.clock, lambda: self.read(self.warnings, self.window))
+            prior = self._read()
         except threads.HeadMoved as moved:
             return self._moved(moved)
-        if self.tried > 1 and self.warnings:
-            # 2 回目からの読めなかった回は、前の回に読んだ head が残るので使わない
-            return _Try(prior._replace(pr=None), None, False)
         return _Try(prior, None, seen(self.run, prior.pr) is None and prior.pr is not None and self._behind(prior.pr))
+
+    def _read(self) -> carry.Prior:
+        """読み込みを期限の内で待つ。同期の前に期限の内で読み終えた起動の最初の回は、同期の間に期限を過ぎても待たずに読む
+        （読み込みの口は期限を過ぎた後に要求を送らない `threads.Window` の契約なので、同期の前に読んだ一覧だけが返り、その head を
+        照らせる）。"""
+
+        def call() -> carry.Prior:
+            return self.read(self.warnings, self.window)
+
+        if self.tried == 1 and self.run.catch_up_until is not None and self.clock() >= self.until:
+            return call()
+        return self.bounded(self.until, self.clock, call)
 
     def _moved(self, moved: threads.HeadMoved) -> _Try:
         """読み込みの途中で head が変わった回。読み直せる回で、変わった先が一致するか祖先なら読み直す。"""
@@ -165,10 +180,14 @@ class _Reading:
         return _Try(None, moved, seen(self.run, moved.last) is not None or self._behind(moved.last))
 
     def _behind(self, pr: threads.ReadPr) -> bool:
-        found = bool(self.bounded(self.until, self.clock, lambda: behind(self.run, pr, self.until)))
-        if self.clock() >= self.until:  # 確かめの間に期限に達したら、結果によらず期限切れ
-            raise threads.Expired
-        return found
+        """`behind` の判定。同じ head ブランチと head の組は、読み直しの間に 1 回だけ git で確かめる。"""
+        key = (pr.branch, pr.head)
+        if key not in self.ancestry:
+            found = bool(self.bounded(self.until, self.clock, lambda: behind(self.run, pr, self.until)))
+            if self.clock() >= self.until:  # 確かめの間に期限に達したら、結果によらず期限切れ
+                raise threads.Expired
+            self.ancestry[key] = found
+        return self.ancestry[key]
 
 
 def catch_up(

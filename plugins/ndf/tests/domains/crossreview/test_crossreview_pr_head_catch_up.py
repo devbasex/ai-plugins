@@ -17,7 +17,7 @@ from githubkit import GitHub as Client
 
 from ndf.adapters import git, github, github_limits
 from ndf.contracts import limits
-from ndf.domains.crossreview import carry, drive, reviewed_pr, store, threads
+from ndf.domains.crossreview import carry, drive, report_decide, reviewed_pr, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 
 from ._repos import BRANCH, sh
@@ -110,6 +110,7 @@ def test_a_head_that_stays_stale_stops_at_the_limit(wt: Path, tmp_path: Path, ca
     """受け入れ条件 2: 祖先の head のままなら、7 回読んで 6 回待ち、今と同じ理由の文と上限まで待った注意で止まる。"""
     old = _old(wt)
     hub.port = port = Scripted(clock, old)
+    monkeypatch.setattr(port, "author_access", lambda: pytest.fail("止まる起動で作者の権限を読んだ"))
     fake, got, _ = _checked_run(capsys, monkeypatch, wt, tmp_path)
     assert (got["cause"]["kind"], fake.calls) == ("precondition", [])
     assert (port.listed, clock.waits) == (7, [10] * 6)
@@ -285,20 +286,43 @@ def test_a_read_past_the_deadline_returns_no_pull_request(monkeypatch: pytest.Mo
     assert run.warnings == [reviewed_pr.EXPIRED.format(budget=120)]
 
 
-def test_a_later_read_that_fails_does_not_keep_the_previous_head(monkeypatch: pytest.MonkeyPatch) -> None:
-    """2 回目からの読めなかった回は PR を返さない（前の回に読んだ head で読み直しを続けない）。"""
+def test_a_later_read_that_confirms_the_head_with_a_warning_is_used(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2 回目からの回でも、その回に読めた head が一致すれば、後続のページを読めなかった注意とともに使う。"""
     clock = Clock()
-    go, run, _ = _catch_up(monkeypatch, clock, OLD)
+    _, run, _ = _catch_up(monkeypatch, clock, OLD)
     read_count: list[int] = []
 
     def read(warnings: list[str], window: Any) -> carry.Prior:
         read_count.append(1)
         if len(read_count) > 1:
             warnings.append("読めない")
-        return carry.Prior(pr=_pr(OLD))
+        return carry.Prior(pr=_pr(TIP if len(read_count) > 1 else OLD))
 
     got = reviewed_pr.catch_up(run, read, clock.sleep, clock, lambda until, c, call: call())
-    assert (got.pr, len(read_count), run.warnings) == (None, 2, ["読めない"])
+    assert (got.pr, len(read_count), run.warnings) == (_pr(TIP), 2, ["読めない"])
+
+
+def test_the_same_stale_head_is_checked_against_git_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """上限まで同じ古い head が返っても、祖先の判定は 1 回だけ打つ。"""
+    clock = Clock()
+    go, _, reads = _catch_up(monkeypatch, clock, OLD)
+    checked: list[str] = []
+    monkeypatch.setattr(reviewed_pr, "behind", lambda run, pr, until=None: checked.append(pr.head) or pr.head == OLD)
+    go()
+    assert (len(reads), checked) == (7, [OLD])
+
+
+def test_a_list_read_before_the_sync_is_used_after_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """同期の前に期限の内で読み終えた一致する head は、同期の間に期限を過ぎても使う（期限の後に待ちも読み直しもしない）。"""
+    clock = Clock()
+    _, run, _ = _catch_up(monkeypatch, clock, TIP)
+    run.catch_up_until = clock.now - 1
+
+    def read(warnings: list[str], window: Any) -> carry.Prior:
+        return carry.Prior(pr=_pr(TIP))
+
+    got = reviewed_pr.catch_up(run, read, clock.sleep, clock, lambda *a: pytest.fail("期限の後に待った"))
+    assert (got.pr, run.warnings, clock.waits) == (_pr(TIP), [], [])
 
 
 @pytest.mark.parametrize(
@@ -309,6 +333,21 @@ def test_behind_is_only_an_ancestor_of_the_same_branch(wt: Path, head: str, bran
     sha = {"old": _old(wt), "tip": _tip(wt), "missing": "0" * 40}[head]
     run = SimpleNamespace(cfg=SimpleNamespace(branch=BRANCH), g=git.Git(wt), synced_head=_tip(wt), sent=_tip(wt))
     assert reviewed_pr.behind(run, threads.ReadPr("o/r#9", branch, sha, "o/r"), time.monotonic() + 60) is want
+
+
+def test_behind_does_not_fetch_a_missing_head(wt: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """部分クローンでも、手元に無い head をリモートから取得しない（`git.Git.offline` の環境で確かめる）。"""
+    used: list[Any] = []
+    real = git._start
+
+    def spy(args: Any, cwd: Any, **kw: Any) -> Any:
+        used.append(kw.get("env"))
+        return real(args, cwd, **kw)
+
+    monkeypatch.setattr(git, "_start", spy)
+    run = SimpleNamespace(cfg=SimpleNamespace(branch=BRANCH), g=git.Git(wt), synced_head=_tip(wt), sent=_tip(wt))
+    assert reviewed_pr.behind(run, threads.ReadPr("o/r#9", BRANCH, "0" * 40, "o/r"), time.monotonic() + 60) is False
+    assert used and all(env == git.NO_LAZY_FETCH for env in used)
 
 
 # --- スレッドの一覧の期限と打ち切り（`threads`） -------------------------------------------------
@@ -347,6 +386,51 @@ def test_a_stale_first_page_ends_the_read() -> None:
     hub = Pages(OLD, OLD)
     _port(hub).open_threads(_window(keep=False))
     assert hub.requests == [(None, 100)]
+
+
+def test_a_stale_first_page_does_not_check_its_threads() -> None:
+    """決定 3: 古い head の回は、最初のページのスレッドの書き手も確かめない（`viewer` の要求を送らない）。"""
+
+    class Marked(Pages):
+        def repository(self, query: str, variables: dict, timeout: Optional[float] = None) -> dict:
+            got = super().repository(query, variables, timeout)
+            first = {"databaseId": 1, "body": report_decide.MARKER, "author": {"login": "me"}}
+            node = {"id": "T", "isResolved": False, "path": None, "line": None, "comments": {"nodes": [first]}}
+            got["pullRequest"]["reviewThreads"]["nodes"] = [node]
+            return got
+
+        def viewer(self) -> Any:
+            pytest.fail("捨てるページの書き手を確かめた")
+
+    assert _port(Marked(OLD)).open_threads(_window(keep=False)) == []
+
+
+class Failing(Pages):
+    """`fails` 番目（0 から）のページで読めない偽の GitHub。"""
+
+    def __init__(self, *heads: str, fails: int):
+        super().__init__(*heads)
+        self.fails = fails
+
+    def repository(self, query: str, variables: dict, timeout: Optional[float] = None) -> dict:
+        if int(variables["after"] or 0) == self.fails:
+            raise ValueError("読めない")
+        return super().repository(query, variables, timeout)
+
+
+def test_a_head_on_the_first_page_is_kept_when_a_later_page_fails() -> None:
+    warnings: list[str] = []
+    prior = carry.read_threads(_port(Failing(TIP, TIP, fails=1)), warnings, _window())
+    assert prior.pr is not None and prior.pr.head == TIP and len(warnings) == 1
+
+
+def test_a_read_that_fails_on_the_first_page_does_not_keep_the_previous_head() -> None:
+    hub = Failing(OLD, fails=99)
+    port = _port(hub)
+    port.open_threads(_window())
+    hub.fails = 0
+    warnings: list[str] = []
+    assert carry.read_threads(port, warnings, _window()).pr is None and len(warnings) == 1
 
 
 def test_without_a_window_every_page_is_read_even_if_the_head_moves() -> None:
@@ -399,6 +483,17 @@ def test_bounded_does_not_call_after_the_deadline() -> None:
         threads.bounded(0, lambda: 0.0, lambda: pytest.fail("呼んだ"))
 
 
+def test_bounded_drops_a_result_that_came_after_the_deadline() -> None:
+    now = [0.0]
+
+    def call() -> str:
+        now[0] = 121.0
+        return "一致"
+
+    with pytest.raises(threads.Expired):
+        threads.bounded(120, lambda: now[0], call)
+
+
 # --- 期限の内でだけ送る GitHub の口（`GitHub.within`） ------------------------------------------
 
 
@@ -425,6 +520,20 @@ def test_the_viewer_is_read_once_for_both(first: str) -> None:
     limited = original.within(lambda: 60.0)
     pair = (original, limited) if first == "original" else (limited, original)
     assert [h.viewer().login for h in pair] == ["me", "me"] and len(sent) == 1
+
+
+def test_a_secondary_rate_limit_is_not_resent_by_the_client() -> None:
+    """二次レート制限の打ち直しは `threads.patient` だけが持つ（githubkit は送り直さない）。"""
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(429, headers={"retry-after": "1"}, json={"message": "secondary rate limit"})
+
+    hub = github.GitHub("o/r", Client("t", transport=httpx.MockTransport(handler), http_cache=False))
+    with pytest.raises(github.GitHubError):
+        hub.within(lambda: 60.0).repository("query{x}")
+    assert len(sent) == 1
 
 
 def test_a_server_error_is_not_resent_when_the_wait_does_not_fit() -> None:
