@@ -352,13 +352,20 @@
         "--line": {
           "type": "string",
           "description": "会話へ入力する回答の 1 行（- で始まる行は断る）"
+        },
+        "--withdraw": {
+          "type": "string",
+          "description": "結果が未確定（pending）の回答の要求を、その試行の ID で取り下げる"
+        },
+        "--require-cache": {
+          "type": "boolean",
+          "description": "会話のキャッシュが生きていると確かめられたときだけ渡す（失効か不明なら子を止めない）"
         }
       },
       "required": [
         "subcommand",
         "name",
-        "--tool-use-id",
-        "--line"
+        "--tool-use-id"
       ]
     },
     {

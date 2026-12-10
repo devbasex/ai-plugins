@@ -695,13 +695,13 @@ def test_cli_cache_report_refuses_a_bad_since(capsys):
     assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["status"] == "stopped"
 
 
-# ---------------------------------------------------------------- reusable（返送の直前の寿命の判定。#5151 の決定 2）
+# ---------------------------------------------------------------- reusable_cache（返送の直前の寿命の判定。#5151 の決定 2）
 
 MARGIN = 600.0
 
 
 def _alive(rows, now, margin=MARGIN):
-    return keep_cache.reusable(rows, now, margin)
+    return keep_cache.reusable_cache(rows, now, margin)
 
 
 def test_reusable_one_hour_write_lives_until_3600_minus_margin():

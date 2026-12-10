@@ -12,7 +12,7 @@
 | `keep-<会話の ID>.json` | 起床の hook（Stop のバックグラウンド）と UserPromptSubmit の guard（`turn`） | 会話ごとのキャッシュの起床の状態（世代・待ち・起床のフラグ）。子を止める排他の中で書く（#4068） |
 | `cache-log.jsonl` | 同上 | 起床の記録（待ちの始まりと終わり・起床・その結果・やめた理由）。`ndf relay cache report` が集計する（#4068） |
 | `answer.json` | `ndf relay answer` | 開いている質問の ID と回答の 1 行。ラッパーが子を止め、同じ会話をその 1 行で続ける（#4304） |
-| `answer-result.json` | 中継のラッパー | 回答の結果（`entered`・`failed`）。`ndf relay answer` が読んで成否を返す（#4304） |
+| `answer-result.json` | 中継のラッパー | 回答の結果（`entered`・`failed`・`cache-expired`）。`ndf relay answer` が読んで成否を返す（#4304） |
 | `denials-<起動の ID>.json` | PreToolUse の hook（`ask-forward`） | レーンで拒否した質問の、理由ごとの回数と区分の無い質問の通算。通した質問と `ndf relay denials-reset` が戻す（#4304） |
 | `denied.json` | 同上 | 拒否が上限を越えた質問と理由。ラッパーが読んで子を止める（#4304） |
 
@@ -50,7 +50,9 @@ ACTIVITY_FILE = "activity.json"
 # 開いている質問への回答の 1 行（`ndf relay answer` が書き、ラッパーが読む）と、その結果（ラッパーが書く。#4304）
 ANSWER_FILE = "answer.json"
 ANSWER_RESULT_FILE = "answer-result.json"
-ANSWER_RESULTS = ("entered", "failed")
+ANSWER_RESULTS = ("entered", "failed", "cache-expired")
+# ラッパーが回答の要求について対応する項目（`wrapper.json` の `answer_features`。無い状態のファイルは対応しない旧いラッパー。#5151）
+ANSWER_FEATURES = ("attempt", "require_cache", "withdraw")
 # レーンで拒否した質問の起動ごとの記録の名前の頭と、上限を越えた拒否のファイル。区分の無い質問の理由のキーの頭（#4304）
 DENIALS_PREFIX = "denials-"
 DENIED_FILE = "denied.json"
@@ -493,12 +495,13 @@ def dashed_line(line: str) -> bool:
     return line.startswith("-")
 
 
-def write_answer(directory: Path, tool_use_id: str, line: str, wait: float) -> str:
+def write_answer(directory: Path, tool_use_id: str, line: str, wait: float, attempt: str, require_cache: bool = False) -> str:
     """同じ ID の質問が開いていれば `answer.json` を書き、`written` を返す。開いていなければ何も書かずに `no_question`。
 
-    質問のファイルと同じ排他の中で、開いている質問の ID を確かめてから書く。前の試行の `failed` の結果は同じ排他の中で消す
-    （前の失敗を今の試行の結果として読まない）。排他を `wait` 秒までに取れなければ `busy`。`written` は渡せたことを表さない
-    （渡せたかはラッパーが `answer-result.json` に書く。#4304）。
+    質問のファイルと同じ排他の中で、開いている質問の ID を確かめてから書く。要求には試行の ID（`attempt`）と、会話のキャッシュが
+    生きているときだけ渡すか（`require_cache`）を載せる。前の試行の `entered` 以外の結果（`failed`・`cache-expired`）は同じ排他の中で
+    消す（前の結果を今の試行の結果として読まない）。排他を `wait` 秒までに取れなければ `busy`。`written` は渡せたことを表さない
+    （渡せたかはラッパーが `answer-result.json` に書く。#4304・#5151）。
     """
     with held(directory / STOP_LOCK, wait) as got:
         if not got:
@@ -510,10 +513,30 @@ def write_answer(directory: Path, tool_use_id: str, line: str, wait: float) -> s
         if question is None or question_id(question) != tool_use_id:
             return "no_question"
         before = read_answer_result(directory)
-        if before is not None and before["result"] == "failed":
+        if before is not None and before["result"] != "entered":
             drop(directory, ANSWER_RESULT_FILE)
-        replace_json(directory / ANSWER_FILE, {"tool_use_id": tool_use_id, "line": line, "at": now_iso()})
+        request = {"tool_use_id": tool_use_id, "line": line, "attempt": attempt, "require_cache": require_cache, "at": now_iso()}
+        replace_json(directory / ANSWER_FILE, request)
         return "written"
+
+
+def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float) -> str:
+    """同じ試行の要求を取り下げる。排他（ラッパーが子を止める排他と同じ）の中で決める。
+
+    要求が残っていれば消して `withdrawn`（ラッパーはこの試行を入れない）。無く同じ試行の結果があれば `settled`、どちらも無ければ
+    ラッパーが要求を取った後なので `taken`（結果を待つ）。排他を `wait` 秒までに取れなければ `busy`。
+    """
+    with held(directory / STOP_LOCK, wait) as got:
+        if not got:
+            return "busy"
+        asked = read_answer_signal(directory)
+        if asked is not None and asked["tool_use_id"] == tool_use_id and asked.get("attempt") == attempt:
+            drop(directory, ANSWER_FILE)
+            return "withdrawn"
+        done = read_answer_result(directory)
+        if done is not None and done["tool_use_id"] == tool_use_id and done.get("attempt") == attempt:
+            return "settled"
+        return "taken"
 
 
 def _strings(path: Path, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:
@@ -527,9 +550,12 @@ def read_answer_signal(directory: Path) -> Optional[dict[str, Any]]:
     return _strings(directory / ANSWER_FILE, ("tool_use_id", "line"))
 
 
-def write_answer_result(directory: Path, tool_use_id: str, result: str, detail: str = "") -> bool:
-    """回答の結果 `answer-result.json`（`result` は `entered`・`failed`）を書く。書けなければ偽。"""
-    data = {"tool_use_id": tool_use_id, "result": result, "detail": detail, "at": now_iso()}
+def write_answer_result(directory: Path, tool_use_id: str, result: str, detail: str = "", attempt: Optional[str] = None) -> bool:
+    """回答の結果 `answer-result.json`（`result` は `entered`・`failed`・`cache-expired`）を書く。書けなければ偽。
+
+    `attempt` は要求の試行の ID。`ndf relay answer` は自分の試行の結果だけを読む。
+    """
+    data = {"tool_use_id": tool_use_id, "result": result, "detail": detail, "attempt": attempt, "at": now_iso()}
     try:
         replace_json(directory / ANSWER_RESULT_FILE, data)
     except OSError:  # noqa: NDF401 ファイル: 書けなければ ndf relay answer が結果の無い時間切れで断る

@@ -1,0 +1,7 @@
+{
+  "meaning": "ラッパーが回答の要求の指定（require_cache）に対応していない（旧いラッパー）。要求は書いていない。起動の手が続きの起動へ進む",
+  "std_type": "validation",
+  "exit": "precondition",
+  "route": "step",
+  "retry": null
+}

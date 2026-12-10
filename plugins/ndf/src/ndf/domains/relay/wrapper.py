@@ -215,6 +215,7 @@ class Section:
     # この見回りで読んだ、開いている質問と同じ ID の回答（`answer.json`）と、回答の 1 行で続けた子の結果を待つ回答の ID（#4304）
     answer: Optional[dict[str, Any]] = None
     answering: Optional[str] = None
+    answering_attempt: Optional[str] = None  # その回答の試行の ID（結果に同じ ID を書く。#5151）
     # この見回りで読んだ、拒否が上限を越えた今の子の質問（`denied.json`。#4304 の I4）
     refused: Optional[dict[str, Any]] = None
 
@@ -893,6 +894,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
                 "state": state,
                 "reason": reason,
                 "stall": stall,
+                "answer_features": list(signals.ANSWER_FEATURES),  # 回答の要求の項目への対応（`ndf relay answer --require-cache` が書く前に読む。#5151）
                 "section": sec.number if sec else None,
                 "session_id": sec.session_id if sec else None,
                 "account": sec.account if sec else None,

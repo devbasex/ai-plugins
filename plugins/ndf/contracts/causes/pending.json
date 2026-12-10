@@ -1,0 +1,7 @@
+{
+  "meaning": "回答の結果が上限までに書かれず、入ったかが未確定。試行の ID で要求を取り下げてから決める（ラッパーが書いた失敗の not_entered とは別）",
+  "std_type": "timeout",
+  "exit": "failed",
+  "route": "step",
+  "retry": null
+}

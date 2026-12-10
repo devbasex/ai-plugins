@@ -12,7 +12,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Callable, Mapping, Optional
 
-from ndf.domains.relay import launch_target, signals, switch_decide
+from ndf.adapters import transcript
+from ndf.contracts import limits
+from ndf.domains.relay import keep_cache, launch_target, signals, switch_decide
 from ndf.domains.relay.launch_target import Choice
 from ndf.domains.relay.wrapper_launch import Ended
 
@@ -24,6 +26,7 @@ ENDED_EARLY = "続けた子が会話を始める前に終わった"
 NOT_TYPED = "続けた子を、回答の 1 行を入力する前に止めることになった"
 DASHED = "回答の 1 行が - で始まり、claude がオプションとして読む"
 ENTERED = "回答の 1 行で会話を続けた"
+EXPIRED = "会話のキャッシュが失効したか、生きていると確かめられない"
 
 
 class AnswerSteps:
@@ -37,6 +40,9 @@ class AnswerSteps:
     _clear_launch: Callable[[], bool]
     _child_alive: Callable[[Section], Ended]
     _relaunch: Callable[..., Optional[Ended]]
+    _transcript: Callable[[Section], Path]
+    wall: Any
+    s: Any
 
     def _answer_line(self, sec: Section, qid: Optional[str]) -> Optional[str]:
         """開いている質問（ID `qid`。開いていなければ None）と同じ ID の回答の 1 行。違う ID の回答は消して `failed` を書く。"""
@@ -45,52 +51,70 @@ class AnswerSteps:
         if got is None:
             return None
         if signals.dashed_line(got["line"]):  # `ndf relay answer` を通らずに書かれた行も起動の引数に載せない
-            self._answer_failed(got["tool_use_id"], DASHED)
+            self._answer_failed(got["tool_use_id"], DASHED, got.get("attempt"))
             return None
         if qid is not None and got["tool_use_id"] == qid:
             sec.answer = got
             return got["line"]
-        self._answer_failed(got["tool_use_id"], CLOSED)
+        self._answer_failed(got["tool_use_id"], CLOSED, got.get("attempt"))
         return None
 
-    def _answer_failed(self, tool_use_id: str, detail: str) -> None:
+    def _answer_failed(self, tool_use_id: str, detail: str, attempt: Optional[str] = None) -> None:
         """`answer.json` を消して `failed` を書く。"""
         signals.drop(self.dir, signals.ANSWER_FILE)
-        self._answer_result(tool_use_id, "failed", detail)
+        self._answer_result(tool_use_id, "failed", detail, attempt)
 
-    def _answer_result(self, tool_use_id: str, result: str, detail: str) -> None:
-        """回答の結果を `answer-result.json` と `log.jsonl` に書く。"""
-        signals.write_answer_result(self.dir, tool_use_id, result, detail)
-        self._log({"kind": "answer_result", "tool_use_id": tool_use_id, "result": result, "reason": detail})
+    def _answer_result(self, tool_use_id: str, result: str, detail: str, attempt: Optional[str] = None) -> None:
+        """回答の結果を要求と同じ試行の ID で `answer-result.json` と `log.jsonl` に書く。"""
+        signals.write_answer_result(self.dir, tool_use_id, result, detail, attempt)
+        self._log({"kind": "answer_result", "tool_use_id": tool_use_id, "result": result, "reason": detail, "attempt": attempt})
+
+    def _cache_alive(self, sec: Section) -> bool:
+        """子の会話のキャッシュが、今の時刻まで生きていると会話の記録から言えるか。記録の場所が無ければ偽。"""
+        path = self._transcript(sec)
+        if sec.session_id is None:
+            return False
+        tail = transcript.read_tail(str(path), self.s.transcript_bytes)
+        return keep_cache.reusable_cache(tail, self.wall.now(), float(limits.value("cache.wake", "seconds"))).alive
 
     def _on_answer(self, step: switch_decide.Step, sec: Section) -> Optional[Ended]:
         """子を止め、同じ会話を回答の 1 行（`step.prompt`）で続ける。続けた子に、結果を待つ回答の ID を残す。"""
-        tool_use_id = sec.answer["tool_use_id"]
+        tool_use_id, attempt = sec.answer["tool_use_id"], sec.answer.get("attempt")
         stopped = self._stop_for_answer(sec, tool_use_id)
         if stopped == "held":  # answer.json を残し、次の見回りでもう一度止める
             sec.ended_at = None
             return None
         if stopped == "mismatch":
             sec.ended_at = None
-            self._answer_failed(tool_use_id, CLOSED)
+            self._answer_failed(tool_use_id, CLOSED, attempt)
+            return None
+        if stopped == "withdrawn":  # 読んだ後に取り下げられた要求は入れない（結果は取り下げた側が知っている）
+            sec.ended_at = None
+            return None
+        if stopped == "expired":  # 子を止めず質問を閉じない。要求を消して、起動の手が続きの起動を打てるようにする
+            sec.ended_at = None
+            signals.drop(self.dir, signals.ANSWER_FILE)
+            self._answer_result(tool_use_id, "cache-expired", EXPIRED, attempt)
             return None
         if stopped == "alive":
-            self._answer_failed(tool_use_id, NOT_STOPPED)
+            self._answer_failed(tool_use_id, NOT_STOPPED, attempt)
             return self._child_alive(sec)
-        signals.drop(self.dir, signals.ANSWER_FILE)
         choice = Choice(launch_target.named(sec.account), fixed=True)  # 同じ会話を別の認証で続けない
         ended = self._relaunch(step, sec, choice, "cut", handover_asked=sec.handover_asked)
         if ended is not None:
-            self._answer_result(tool_use_id, "failed", ended.reason)
+            self._answer_result(tool_use_id, "failed", ended.reason, attempt)
             return ended
         self._current().answering = tool_use_id
+        self._current().answering_attempt = attempt
         return None
 
     def _stop_for_answer(self, sec: Section, tool_use_id: str) -> str:
         """質問の hook と同じ排他の中で、開いている質問の ID が `tool_use_id` と同じことを確かめ、起動の記録と質問を外してから子を止める。
 
-        返りは `stopped`・`held`（排他を取れない・外せない）・`mismatch`（質問が閉じたか替わった）・`alive`（子が終わらない）。
-        質問のファイルが在っても止める（`_stop_if_clear` は質問が在ると止めないので使わない）。
+        返りは `stopped`・`held`（排他を取れない・外せない）・`mismatch`（質問が閉じたか替わった）・`alive`（子が終わらない）・
+        `withdrawn`（読んだ後に要求が取り下げられた）・`expired`（要求が `require_cache` で、会話のキャッシュが失効したか確かめられない。子は止めない）。
+        質問のファイルが在っても止める（`_stop_if_clear` は質問が在ると止めないので使わない）。子を止めると決めたら、同じ排他の中で
+        `answer.json` を消してから止める（排他を放した後に来た取り下げは、消した要求を対象にしない）。
         """
         with signals.held(self.dir / signals.STOP_LOCK, 0) as got:
             if not got:
@@ -101,9 +125,20 @@ class AnswerSteps:
                 question = None
             if question is None or signals.question_id(question) != tool_use_id or self._stale(sec, question) is not None:
                 return "mismatch"
+            asked = sec.answer
+            if asked is not None and not self._request_kept(asked):
+                return "withdrawn"
+            if asked is not None and asked.get("require_cache") is True and not self._cache_alive(sec):
+                return "expired"
             if not self._clear_launch():
                 return "held"
+            signals.drop(self.dir, signals.ANSWER_FILE)
             return "stopped" if self._stop_child(sec) else "alive"
+
+    def _request_kept(self, asked: Mapping[str, Any]) -> bool:
+        """読んだ要求（`asked`）と同じ試行の要求が、`answer.json` に今も残っているか（排他の中で呼ぶ）。"""
+        now = signals.read_answer_signal(self.dir)
+        return now is not None and now["tool_use_id"] == asked["tool_use_id"] and now.get("attempt") == asked.get("attempt")
 
     def _note_answer(self, sec: Section, alive: bool) -> None:
         """回答の 1 行で続けた子が 1 行を受けたら `entered` を、受ける前に止まるか終われば `failed` を書く。
@@ -114,15 +149,15 @@ class AnswerSteps:
         止める必要が立った子（`sec.must_end`）は保留した 1 行を送らずに捨てるので `failed` にする。
         見回りのたびに、子の終わりを扱う前に呼ぶ（`alive` はその見回りで読んだ子の生き死に）。
         """
-        tool_use_id = sec.answering
+        tool_use_id, attempt = sec.answering, sec.answering_attempt
         if tool_use_id is None:
             return
         if sec.must_end:
             sec.answering = None
-            self._answer_result(tool_use_id, "failed", NOT_TYPED)
+            self._answer_result(tool_use_id, "failed", NOT_TYPED, attempt)
         elif sec.held is None and signals.read_busy(self.dir, sec.launch, sec.session_id) is not None:
             sec.answering = None
-            self._answer_result(tool_use_id, "entered", ENTERED)
+            self._answer_result(tool_use_id, "entered", ENTERED, attempt)
         elif not alive:
             sec.answering = None
-            self._answer_result(tool_use_id, "failed", ENDED_EARLY)
+            self._answer_result(tool_use_id, "failed", ENDED_EARLY, attempt)

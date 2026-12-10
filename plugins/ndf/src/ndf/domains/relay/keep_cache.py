@@ -6,7 +6,7 @@
 - `wake_reply` は起床の後の応答（起床の呼び出し）を、`wake_opening` は応答を始めた入力を読む
 - `ratios`・`wake_at`・`wake_cost`・`rewrite_cost`・`n_max`・`wake_step`・`cache_hit` は起床の時点・回数の上限・次の手・当たりを決める
 - `is_wake_input` は起床の文の入力の行の形だけを知る。形はまだ測っていないので、実装の PR では常に None を返す
-- `reusable` は返送の直前に、会話の記録だけからキャッシュが生きているかを判定する（#5151 の決定 2。状態の `ttl` は読まない）
+- `reusable_cache` は返送の直前に、会話の記録だけからキャッシュが生きているかを判定する（#5151 の決定 2。状態の `ttl` は読まない）
 """
 
 from __future__ import annotations
@@ -156,7 +156,7 @@ def _turn_of(entry: Mapping[str, Any], ref: tuple[str, float], tokens: Optional[
 
 
 class CacheLeft(NamedTuple):
-    """`reusable` の結果。`reason` は `1h`・`5m`・`no-write`・`no-cache`・`unreadable` のどれか。"""
+    """`reusable_cache` の結果。`reason` は `1h`・`5m`・`no-write`・`no-cache`・`unreadable` のどれか。"""
 
     alive: bool
     reason: str
@@ -177,7 +177,7 @@ def _earlier_ttl(tail: str, last_id: Optional[str]) -> Optional[str]:
     return None
 
 
-def reusable(tail: str, now: float, margin: float) -> CacheLeft:
+def reusable_cache(tail: str, now: float, margin: float) -> CacheLeft:
     """返送の直前に、最後の応答の時刻を起点にキャッシュが生きているかを判定する。
 
     1 時間の書き込みが正なら `起点 + 3600 − margin` の手前まで生きている。5 分は余白を引くと残らないので失効とみなす。
