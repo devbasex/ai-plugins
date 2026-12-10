@@ -137,7 +137,9 @@ def test_issue_3702_target_fetched_from_another_repo_stops_before_any_launch(
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     args = ("--base", sh(wt, "rev-parse", "HEAD").strip()) if by_commit else ("--follow-base",)
     code, got = _run(capsys, monkeypatch, fake, wt, *args)
-    assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], STOPPED_OUTPUTS)
+    # `outputs.reviewed` は `--follow-base` の起動だけが返す
+    outputs = {k: v for k, v in STOPPED_OUTPUTS.items() if k != "reviewed"} if by_commit else STOPPED_OUTPUTS
+    assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], outputs)
 
 
 def test_issue_3702_stop_before_the_run_starts_also_returns_null_reviewed(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
