@@ -85,7 +85,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/src/ndf/domains/release/record_share.py`（`_read_regular`）
   - `plugins/ndf/src/ndf/checks/ratchet.json`
 - **変更内容:** 詳細設計書の「17 ファイルの呼び出し元」の関数の仕様のとおりに替える。`legacy`・`record_share` は `read_regular`、残りは `open_regular` を使う。`record_share` は UTF-8 として解く処理と `ValueError` の捕捉を自分の側に残す。`launch_candidates` は読む前後の状態の照合を残し、`follow_links=not strict` を渡す唯一の呼び出し元にする。`lint_secret` は読んだ後の `S_ISREG` の確認を外し、所有者とモードの確認だけを残す。寄せて `copy-dup` の件数が減ったら、`ndf check --write-spec` で `ratchet.json` の基準を下げる（転記元の表の `ratchet.json` の行）
-- **満たす受け入れ条件:** 5233:2・5233:6・5233:12
+- **満たす受け入れ条件:** 5233:6・5233:12（5233:2 は呼び出し元の寄せが relay まで済んだ Task 5 で満たす）
 - **進め方:** 呼び出し元ごとに、Task 1 と既存のテストを通したまま替える（振る舞いを変えないので新しい失敗するテストは置かない）→ 整理
 
 ### Task 4: records の呼び出し元を寄せる
@@ -99,7 +99,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/src/ndf/domains/records/issues_replace.py`（`_leaf_state`）
   - `plugins/ndf/src/ndf/checks/ratchet.json`
 - **変更内容:** 6 ファイルとも `open_regular` を使う（読む途中の `OSError` を送出する、または理由の文を返すため）。`_existing_refusal` は `EINVAL` を「通常ファイルでない」の文へ分ける。`_leaf_state` の送出の型は `OSError` のまま。件数が減れば Task 3 と同じく基準を下げる
-- **満たす受け入れ条件:** 5233:2・5233:6・5233:12
+- **満たす受け入れ条件:** 5233:6・5233:12（5233:2 は Task 5 で満たす）
 - **進め方:** Task 3 と同じ
 
 ### Task 5: relay の呼び出し元を寄せる
@@ -147,7 +147,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/src/ndf/checks/child_deps.py`
   - `plugins/ndf/tests/checks/test_child_deps.py`
 - **変更内容:** 詳細設計書の「子の表と `child-deps`」のとおり、`_every_closure` を足し、`check` の頭で 1 回だけ呼ぶ。返した閉包の表を `import_findings` と `plan_findings` へ渡し、既存の検査が `closure` を呼び直さないようにする
-- **満たす受け入れ条件:** 5233:10
+- **満たす受け入れ条件:** 無し（5233:10 の決まりが頼る検査を用意する。5233:10 は Task 8 で満たす）
 - **進め方:** 失敗するテスト（モジュールを持たず表の書き手でもない子どうしの `needs` に輪を足すと `CheckError`）→ 実装 → 整理
 
 ### Task 8: 実装の PR の中で足せる子の表の変更を決まりに書く
@@ -193,10 +193,10 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 共有の読み取り | Task 1・2 | 5233:1・5233:3・5233:4・5233:5・5233:6 | 400 | 1 | 無し | 1 |  |
-| 呼び出し元（adapters・core・progress・entry・release・records） | Task 3・4 | 5233:2・5233:6・5233:12 | 310 | 2 | 共有の読み取り（呼び出し元が ndf.safe_read の open_regular・read_regular を呼び、退行テストを置いたテストのファイルを触る） | 3 |  |
+| 呼び出し元（adapters・core・progress・entry・release・records） | Task 3・4 | 5233:6・5233:12 | 310 | 2 | 共有の読み取り（呼び出し元が ndf.safe_read の open_regular・read_regular を呼び、退行テストを置いたテストのファイルを触る） | 3 |  |
 | 呼び出し元（relay） | Task 5 | 5233:2・5233:6・5233:12 | 210 | 3 | 共有の読み取り（呼び出し元が ndf.safe_read を呼び、退行テストを置いた test_relay_key_helper.py に FIFO のテストを足す）、呼び出し元（adapters・core・progress・entry・release・records）（どちらも寄せて減った copy-dup の件数へ ratchet.json の基準を下げるので、同じ行を順に書き換える） | 4 |  |
 | 本体の比較 | Task 6 | 5233:7・5233:8・5233:12 | 410 | 4 | 呼び出し元（relay）（copy-dup-body の最初の基準は、読み取りのコピーを寄せた後に測った件数にする（設計書の「壊れうる箇所 3」）。ratchet.json も同じファイルを触る） | 5 |  |
-| 子の表の輪の検出 | Task 7 | 5233:10 | 80 | 1 | 無し | 2 |  |
+| 子の表の輪の検出 | Task 7 | 無し | 80 | 1 | 無し | 2 |  |
 | 決まりと読む指示 | Task 8・9 | 5233:9・5233:10・5233:11 | 205 | 5 | 本体の比較（README の直し方の決まりと worker・修正担当への読む指示が、規則 copy-dup-body の名前と指摘を前提にする）、共有の読み取り（同じ children.json を触る（X0 の packages の後に summary を足す））、子の表の輪の検出（README に書く決まりの条件 2 が、表のすべての子の輪を見る検査を前提にする） | 6 |  |
 
 ## 並列と直列
