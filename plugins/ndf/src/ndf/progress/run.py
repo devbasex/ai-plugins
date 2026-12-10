@@ -515,6 +515,7 @@ def _prepare(d: Drive, v: View, s: stages.StageDef, prog: StepProgress, inputs: 
         sprint=units_guard.sprint_plan(v, s, d.st.root),
         generation=prog.generation,
         resets=prog.resets[step.id] if step.id in prog.resets else 0,
+        rejections=prog.rejections,
     )
     if invoke.template(run.name) is None:
         return None  # テンプレートの無いプランは、流すときの _call_plan が precondition で止める
@@ -843,7 +844,15 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     approved = approved_seen(answers, d.st.root)
     run = invoke.stage_run(s, step, inputs)
     resets = prog.resets[step.id] if step.id in prog.resets else 0
-    run = replace(run, notes=prog.notes, retries=prog.retries, approved=approved, generation=prog.generation, resets=resets)
+    run = replace(
+        run,
+        notes=prog.notes,
+        retries=prog.retries,
+        approved=approved,
+        generation=prog.generation,
+        resets=resets,
+        rejections=prog.rejections,
+    )
     run = judging_run(s, step, prog, run)
     run = replace(run, sprint=units_guard.sprint_plan(v, s, d.st.root))
     if run.kind == invoke.SCRIPT:
