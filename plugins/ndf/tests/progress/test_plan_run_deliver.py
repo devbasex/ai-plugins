@@ -12,7 +12,7 @@ import pytest
 
 from ndf.progress import lane, plan, store
 from ndf.progress.lane import launch
-from ndf.progress.plan import run, run_decide
+from ndf.progress.plan import leave_probe, run, run_decide, run_leave
 from ndf.progress.plan.run_decide import Deliver, Done, Launch, Observe, Policy, Report, RunState, Sleep
 from plan_decls import REPO
 from plan_decls import decl as _decl
@@ -344,12 +344,15 @@ def leaving(opened, progress_url, root, tmp_path, monkeypatch):
     monkeypatch.setattr(run.delivery, "withdraw_attempt", withdraw)
     monkeypatch.setattr(launch, "replace", replace)
     monkeypatch.setattr(launch, "installed_entry", lambda cwd: tmp_path / "bin" / "ndf")
-    monkeypatch.setattr(run.leave_probe, "alive", lambda wrapper: probe["alive"])
-    monkeypatch.setattr(run.leave_probe, "child", lambda wrapper: probe["child"])
-    monkeypatch.setattr(run.leave_probe, "answer_request", lambda wrapper: probe["request"])
-    monkeypatch.setattr(run.leave_probe, "attempt_result", lambda wrapper, tuid, attempt: probe["attempt"])
-    monkeypatch.setattr(run.leave_probe, "entered", lambda wrapper, tuid: tuid in probe["entered"])
-    monkeypatch.setattr(run.leave_probe, "hub_pending", lambda wrapper: probe["hub"])
+    fake = leave_probe.Probe(
+        lambda wrapper: probe["alive"],
+        lambda wrapper: probe["child"],
+        lambda wrapper: probe["request"],
+        lambda wrapper, tuid, attempt: probe["attempt"],
+        lambda wrapper, tuid: tuid in probe["entered"],
+        lambda wrapper: probe["hub"],
+    )
+    monkeypatch.setattr(leave_probe, "_installed", [fake])
     pid = _create(opened, _doc(_decl("a", [[1]])))
     with store.transaction(opened) as conn:
         sid = _start(conn, pid, "a", "r1")
@@ -441,7 +444,7 @@ def _reserved(opened, leaving, keys=None, **extra):
     """予約だけを書いた状態（`_reserve` の直後に途切れた計画）の `Leave`（`reserved` が立つ）。"""
     act = leaving.leave(keys, **extra)
     with store.transaction(opened) as conn:
-        assert run._reserve(conn, leaving.pid, act, "w") is True
+        assert run_leave._reserve(conn, leaving.pid, act, "w") is True
     return leaving.leave(keys, reserved=act.key, **extra)
 
 
@@ -460,7 +463,7 @@ def test_5151_a_launch_that_succeeded_but_was_never_received_is_retried_and_coun
     act = _reserved(opened, leaving, left=2)
     first = leaving.step(act)
     assert len(leaving.seen["replace"]) == 1
-    # 子が受領せずに終わった（受領の記録も生きた子も無い）: 失敗に 1 回数えて、残りの 1 回で打ち直す
+    # 子が受領せずに終わった（受領の記録も生きた子も無い）: 失敗に 1 回数えて、残りの 1 回で再実行する
     got = leaving.step(act)
     assert got["unreceived"] > 0 and got["unreceived"] == first["tried"] and got["launched"] is True and len(leaving.seen["replace"]) == 2
 
@@ -513,7 +516,7 @@ def test_5151_a_child_that_was_already_there_at_the_reservation_is_not_in_flight
     leaving.probe.update(alive=True, child=(10, 11))
     with store.transaction(opened) as conn:
         act = leaving.leave()
-        assert run._reserve(conn, leaving.pid, act, "w") is True
+        assert run_leave._reserve(conn, leaving.pid, act, "w") is True
     act = leaving.leave(reserved=act.key)
     got = leaving.step(act)
     assert got["launched"] is True and len(leaving.seen["replace"]) == 1

@@ -136,7 +136,7 @@
       }
     },
     "standby_tried": {
-      "description": "予約の手が、後の照合で結果を確かめる試行を打った記録（#5151）。launching は続きの起動をリレーハブへ頼む直前、pending は返送の結果が待ち時間の内に確定せず取り下げられなかった（attempt はその試行の ID）",
+      "description": "予約の手が、後の確認で結果を確かめる試行を打った記録（#5151）。launching は続きの起動をリレーハブへ頼む直前、pending は返送の結果が待ち時間の内に確定せず取り下げられなかった（attempt はその試行の ID）",
       "type": "object",
       "additionalProperties": false,
       "required": ["lane", "row", "act", "outcome"],

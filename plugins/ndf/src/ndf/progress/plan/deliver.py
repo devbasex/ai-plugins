@@ -158,6 +158,7 @@ def answer_seconds() -> float:
 
 # `ndf relay answer --withdraw` の結果。`busy` はラッパーの排他を取れないか結果を読めない（取り下げたか分からない）
 Withdrawal = Literal["withdrawn", "taken", "settled", "busy"]
+WITHDRAWN: Withdrawal = "withdrawn"
 
 
 def _relay_answer(wrapper: str, tool_use_id: str, extra: Sequence[str], run: Optional[Any]) -> tuple[Optional[dict[str, Any]], str]:

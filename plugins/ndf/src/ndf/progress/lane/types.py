@@ -298,7 +298,7 @@ class PlanView:
     input_seqs: dict[str, int] = field(default_factory=dict)
     # （レーン, 待ちの理由, 待ちのキー）→ そのキーの最後の `standby_left`・`standby_returned`（#5151）
     standby_marks: dict[tuple[str, str, str], StandbyMark] = field(default_factory=dict)
-    # （レーン, 予約の手のキー）→ 最後の `standby_tried`（事象の番号, `outcome`, `attempt`）。照合が「予約の後に打った試行」を事象の番号で見分ける（#5151）
+    # （レーン, 予約の手のキー）→ 最後の `standby_tried`（事象の番号, `outcome`, `attempt`）。引き継いだ予約の確認が「予約の後に打った試行」を事象の番号で見分ける（#5151）
     standby_tries: dict[tuple[str, str], tuple[int, str, Optional[str]]] = field(default_factory=dict)
 
     def open_requests(self) -> list[Request]:

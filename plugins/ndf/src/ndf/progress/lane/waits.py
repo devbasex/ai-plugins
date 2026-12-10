@@ -308,24 +308,19 @@ def covering(view: PlanView, lane: str, wait: Wait) -> Optional[StandbyMark]:
 def acted(row: LaneRow, mark: StandbyMark, key: Optional[str] = None) -> bool:
     """行 `row` が予約 `mark` の手のキーを持つ `row_resumed` を記録したか。`key` を渡せば、`answered` にそのキーを含むものに限る。
 
-    予約に覆われた待ちの受領の唯一の判定で、`_wait_received` とリクエストを閉じる判定（`deliver`）が使う。行が予約の行でなければ偽。"""
+    予約に覆われた待ちの受領の唯一の判定で、`wait_received` とリクエストを閉じる判定（`deliver`）が使う。行が予約の行でなければ偽。"""
     if row.key != mark.row:
         return False
     return any(act == mark.act and (key is None or key in keys) for act, keys in row.resumed_acts)
 
 
-def _wait_received(view: PlanView, row: LaneRow, mark: StandbyMark, wait: Wait) -> bool:
+def wait_received(view: PlanView, row: LaneRow, mark: StandbyMark, wait: Wait) -> bool:
     """予約 `mark` が覆った待ち `wait` をレーンが受け取ったか。承認は回答の渡しの記録か、予約の手のキーと承認のキーを持つ `row_resumed`、
     フェーズの待ちは予約の手のキーを持つ `row_resumed`。"""
     if wait.reason == PHASE_WAIT:
         return acted(row, mark)
     request = view.requests.get(wait.key)
     return acted(row, mark, wait.key) or (request is not None and request.delivered is not None)
-
-
-def received(view: PlanView, row: LaneRow, mark: StandbyMark, wait: Wait) -> bool:
-    """予約 `mark` が覆った待ち `wait` をレーンが受け取ったか（待機を出る手の照合と記録が使う公開の口。判定は `_wait_received`）。"""
-    return _wait_received(view, row, mark, wait)
 
 
 def standby_of(view: PlanView, lanes: Lanes, lane: str) -> Standby:
@@ -348,7 +343,7 @@ def standby_of(view: PlanView, lanes: Lanes, lane: str) -> Standby:
     unreceived = [
         m
         for (name, reason, key), m in view.standby_marks.items()
-        if name == lane and m.kind == MARK_LEFT and m.row == row.key and not _wait_received(view, row, m, Wait(reason, key))
+        if name == lane and m.kind == MARK_LEFT and m.row == row.key and not wait_received(view, row, m, Wait(reason, key))
     ]
     reserved = min(unreceived, key=lambda m: m.seq, default=None)
     return Standby(tuple(w for w, _ in open_), tuple(w for w, done in open_ if done), reserved)

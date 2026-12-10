@@ -70,7 +70,7 @@ from ndf.progress.plan import (
 )
 from ndf.progress.command import FactUnknown
 from ndf.progress.lane import launch, machine
-from ndf.progress.plan import external, idle, keep, report, run, run_decide, wait
+from ndf.progress.plan import external, idle, keep, leave_probe, report, run, run_decide, run_state, wait
 from ndf.progress.plan import cli_parser
 from ndf.progress.plan.cli_parser import RowAction, RowCommand
 from ndf.progress.plan.merge_sync import MergeSource, read_merge_files
@@ -720,7 +720,7 @@ def _cmd_run(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     os.environ[identity.env_name("lanes-run")] = a.plan
     before = None if a.instructed else functools.partial(_instruct, where, a.plan)
     final = run.advance(where, a.plan, run.policy(), before)
-    summary = f"計画 {a.plan} の耐久ワークフローが終わった（{final['outcome']}・起動した {len(final['launched'])}・起動できなかった {len(final['failed'])}）"
+    summary = f"計画 {a.plan} の耐久ワークフローが終わった（{final['outcome']}・起動した {len(final[run_state.LAUNCHED])}・起動できなかった {len(final['failed'])}）"
     return result.result(TOOL, result.OK, summary, metrics=final, warnings=final["errors"])
 
 
@@ -806,7 +806,10 @@ STOPPABLE = (
 )
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], *, relay_probe: Optional[leave_probe.Probe] = None) -> int:
+    """`relay_probe` は待機を出る手が読むリレーの記録の読み口（上の層にあるので `ndf.cli.PARTS` が渡す）。"""
+    if relay_probe is not None:
+        leave_probe.install(relay_probe)
     try:
         a = parser().parse_args(argv)
     except SystemExit as exc:
