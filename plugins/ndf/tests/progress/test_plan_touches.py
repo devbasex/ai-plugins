@@ -485,15 +485,25 @@ def test_5550_a_busy_diff_write_is_retried_from_the_listed_pulls_without_listing
     assert _view(running)[0].touches[("a", "r1")].pulls == {("o/r", 5)} and running.memory.listed == {}
 
 
-def test_5550_a_cycle_past_its_deadline_is_cut_without_raising_store_busy(running, github, monkeypatch):
-    """観測の予算を使い切った `StoreBusy`（比較の前の締め切り）は、リトライへ渡さずに周だけを打ち切る。"""
+def test_5550_a_cycle_past_its_deadline_is_cut_and_a_started_db_operation_that_waits_past_it_is_retried(running, github, monkeypatch):
+    """DB の操作を始める前に周の締め切りに届いたら、リトライへ渡さずに周だけを打ち切る。始めた操作のロックの待ちが
+    締め切りまで続いた `StoreBusy` は、締め切りの後でもリトライへ渡す。"""
 
-    def one_round(ctx):
+    def before_compare(ctx):
         ctx.deadline = touches.time.monotonic() - 1
         touches.compare_overlaps(ctx)
 
-    monkeypatch.setattr(touches, "_one_round", one_round)
+    monkeypatch.setattr(touches, "_one_round", before_compare)
     assert _observe(running) == {"found": 0, "noticed": 0, "completable": False}
+
+    def locked(conn, ctx):
+        ctx.deadline = touches.time.monotonic() - 1
+        raise store.StoreBusy("ステートマシンの DB の書き込みが待った: database is locked")
+
+    monkeypatch.setattr(touches, "_one_round", lambda ctx: touches._on_own_db(ctx, lambda conn: locked(conn, ctx)))
+    with pytest.raises(store.StoreBusy) as raised:
+        _observe(running)
+    assert not isinstance(raised.value, touches.CycleSpent)
 
 
 def test_design_overlap_makes_both_rows_wait_and_an_unreadable_design_keeps_the_setting(running, github):

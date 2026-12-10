@@ -51,6 +51,11 @@ class FetchError(Exception):
     """GitHub を読めない（`gh` の非 0 終了・時間切れ・形に合わない出力）。次の周で読み直す。"""
 
 
+class CycleSpent(store.StoreBusy):
+    """自分の計画の DB の操作を始める前に、周の締め切りに届いた（観測の予算切れ）。DB の混雑ではないので、
+    `observe_cycle` は耐久ステップのリトライへ渡さずに周を打ち切る（#5550）。`StoreBusy` の扱い（記憶へ残す値）は混雑と同じ。"""
+
+
 @dataclass
 class Memory:
     """観測の周をまたいで持つ値。プロセスを起動し直すと消え、最初の周が作り直す。"""
@@ -113,8 +118,15 @@ class Cycle:
         return self.spec["plan_id"]
 
 
+def _spent(ctx: Cycle, what: str) -> None:
+    """周の締め切りに届いていれば、DB の操作を始めずに `CycleSpent` を投げる。"""
+    if time.monotonic() >= ctx.deadline:
+        raise CycleSpent(f"{what}を始める前に周の締め切りに届いた")
+
+
 def _on_own_db(ctx: Cycle, body: Any) -> Any:
     """自分の計画の DB で `body(conn)` を締め切りの中で打つ。"""
+    _spent(ctx, "自分の計画の DB の読み書き")
     with store.open_existing(ctx.spec["url"], Path(ctx.spec["root"]), deadline=ctx.deadline) as st:
         return store.run_within(st, body, ctx.deadline)
 
@@ -139,6 +151,7 @@ def record_touches(st: store.Store, pid: str, drafts: list[model.EventDraft], de
 def _record(ctx: Cycle, drafts: list[model.EventDraft]) -> None:
     if not drafts:
         return
+    _spent(ctx, "観測の記録")
     with store.open_existing(ctx.spec["url"], Path(ctx.spec["root"]), deadline=ctx.deadline) as st:
         record_touches(st, ctx.pid, drafts, ctx.deadline)
     ctx.found += sum(1 for d in drafts if d.kind == lane.TOUCHES_FOUND)
@@ -807,8 +820,7 @@ def compare_overlaps(ctx: Cycle, others: Optional[_Peers] = None) -> _Peers:
     fresh = others is None
     peers = _read_peers(ctx, lambda side, cwd: _named_side(ctx, side, cwd)) if others is None else others
     try:
-        if time.monotonic() >= ctx.deadline:
-            raise store.StoreBusy("比較を始める前に周の締め切りに届いた")
+        _spent(ctx, "比較")
         _on_own_db(ctx, lambda conn: _compare_body(ctx, conn, peers, fresh))
     except store.StoreBusy:
         ctx.completable = False
@@ -877,13 +889,15 @@ def observe_cycle(spec: Mapping[str, Any], memory: Memory) -> dict[str, Any]:
         ctx = _cycle(spec, memory)
         if ctx.view.state in run_decide.WATCHED_STATES:
             _one_round(ctx)
-    except store.StoreBusy as exc:
-        # 周の締め切りの前の混雑は、耐久ステップ `run.observe_touches` のリトライへ渡す（#5550 の決定 3）。締め切りに
-        # 届いた後は観測の予算を使い切っただけなので、これまでどおり周を打ち切って次の周へ回す
-        if ctx is None or time.monotonic() < ctx.deadline:
-            raise
-        _tell(f"この周を打ち切る: 周の締め切りに届いた: {exc}")
-        ctx.completable = False
+    except CycleSpent as exc:
+        # DB の操作を始める前に観測の予算を使い切っただけなので、これまでどおり周を打ち切って次の周へ回す
+        _tell(f"この周を打ち切る: {exc}")
+        if ctx is not None:
+            ctx.completable = False
+    except store.StoreBusy:
+        # 始めた DB の操作の混雑（ロックの待ちが周の締め切りまで続いた場合を含む）は、耐久ステップ
+        # `run.observe_touches` のリトライへ渡す（#5550 の決定 3）
+        raise
     except (store.Conflict, model.Refused, machine.UNREADABLE) as exc:
         _tell(f"この周を打ち切る: {type(exc).__name__}: {exc}")
         if ctx is not None:
