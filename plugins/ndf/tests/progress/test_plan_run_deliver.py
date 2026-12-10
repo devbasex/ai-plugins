@@ -352,7 +352,7 @@ def leaving(opened, progress_url, root, tmp_path, monkeypatch):
         lambda wrapper, tuid, attempt: probe["attempt"],
         lambda wrapper, tuid: tuid in probe["entered"],
         lambda wrapper: probe["hub"],
-        lambda wrapper, tuid, attempt: False,
+        lambda wrapper, state: False,
     )
     monkeypatch.setattr(leave_probe, "_installed", [fake])
     pid = _create(opened, _doc(_decl("a", [[1]])))

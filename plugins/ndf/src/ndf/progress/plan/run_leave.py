@@ -288,7 +288,7 @@ def _in_flight(view: lane.PlanView, act: Leave, mark: Any, wrapper: str) -> bool
     if now is None:
         return False
     asked = {str(view.requests[k].body.get("tool_use_id")) for k in act.requests if k in view.requests}
-    if now.taking is not None and now.taking[0] in asked and probe.taken(wrapper, *now.taking):
+    if now.taking is not None and now.taking[0] in asked and probe.taken(wrapper, now):
         return True
     return now.child != mark.child
 

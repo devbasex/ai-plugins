@@ -300,19 +300,21 @@ def test_the_wrapper_state_reads_only_the_state_and_the_attempt_is_checked_apart
     # 状態（`wrapper.json`）の読み取りは試行の記録を読まない。処理中かは `taking` が指す試行の記録で別に確かめる
     from ndf.domains.relay import leave_probe, registry
 
-    monkeypatch.setattr(leave_probe, "wrapper_directory", lambda wrapper: tmp_path)
+    resolved = []
+    monkeypatch.setattr(leave_probe, "wrapper_directory", lambda wrapper: (resolved.append(wrapper), tmp_path)[1])
     taking = {"tool_use_id": "Q", "attempt": "a1"}
     registry.write_state(tmp_path, {"pid": 7, registry.CHILD_PID: 8, registry.TAKING: taking})
     read = []
     real = signals.attempt_state
     monkeypatch.setattr(signals, "attempt_state", lambda *a: (read.append(a[2]), real(*a))[1])
     got = leave_probe.wrapper_state("w")
-    assert got == (7, 8, ("Q", "a1")) and got.child == (7, 8) and read == []
-    assert not leave_probe.attempt_taken("w", "Q", "a1")  # 記録がまだ無い（`taken` を書く前）
+    assert got[:3] == (7, 8, ("Q", "a1")) and got.child == (7, 8) and read == []
+    assert not leave_probe.attempt_taken("w", got)  # 記録がまだ無い（`taken` を書く前）
     signals.write_attempt(tmp_path, "Q", "a1", "taken")
-    assert leave_probe.attempt_taken("w", "Q", "a1")
+    assert leave_probe.attempt_taken("w", got)
     signals.write_attempt(tmp_path, "Q", "a1", "entered")
-    assert not leave_probe.attempt_taken("w", "Q", "a1")
+    assert not leave_probe.attempt_taken("w", got)
+    assert resolved == ["w"]  # 保存先は状態を読んだときの 1 回だけ求める
     # 次の実行は `taking` の無い状態を書き直すので、前の実行が取ったまま終わった試行は状態に残らない
     registry.write_state(tmp_path, {"pid": 7, registry.CHILD_PID: None, registry.TAKING: None})
     assert leave_probe.wrapper_state("w").taking is None

@@ -16,11 +16,13 @@ class WrapperState(NamedTuple):
     - `pid`・`child_pid`: ラッパーと今の子のプロセス。`child_pid` を書かない状態では None
     - `taking`: ラッパーがこの実行で最後に要求を取った回答の（質問の ID, 試行の ID）。無ければ None。結果を書いた後も次に要求を
       取るまで残るので、処理中かは `Probe.taken` で試行の記録を読んで確かめる（状態を読むだけでは試行の記録を読まない）
+    - `where`: 読み口が状態を読んだ保存先（`Probe.taken` が保存先を求め直さずに使う。読み口のほかは使わない）
     """
 
     pid: int
     child_pid: Optional[int]
     taking: Optional[tuple[str, str]] = None
+    where: Any = None
 
     @property
     def child(self) -> tuple[int, Optional[int]]:
@@ -38,7 +40,8 @@ class Probe:
     - `attempt_result`: 試行の回答の結果（`entered`・`failed`・`cache-expired`）。引数は（ラッパー, `tool_use_id`, 試行）。結果がまだ無ければ None
     - `entered`: 質問 `tool_use_id` の回答が入力済みか（質問ごとの最新の結果が `entered`）
     - `hub_pending`: ハブに、そのラッパーの未処理の要求（起動・置き換えなど）があるか
-    - `taken`: 試行の記録が `taken`（ラッパーが要求を取り、結果をまだ書いていない）か。引数は（ラッパー, `tool_use_id`, 試行）
+    - `taken`: 状態（`WrapperState`）の `taking` が指す試行の記録が `taken`（ラッパーが要求を取り、結果をまだ書いていない）か。
+      引数は（ラッパー, 読んだ状態）。状態を読んだときの保存先を使い、保存先を求め直さない
     """
 
     alive: Callable[[str], bool]
@@ -47,7 +50,7 @@ class Probe:
     attempt_result: Callable[[str, str, str], Optional[str]]
     entered: Callable[[str, str], bool]
     hub_pending: Callable[[str], bool]
-    taken: Callable[[str, str, str], bool]
+    taken: Callable[[str, WrapperState], bool]
 
 
 _installed: list[Probe] = []

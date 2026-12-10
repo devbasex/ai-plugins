@@ -30,14 +30,15 @@ def wrapper_state(wrapper: str) -> Optional[port.WrapperState]:
 
     `taking` は、状態の `taking`（ラッパーがこの実行で最後に要求を取った回答の質問と試行の ID）。処理中かは `attempt_taken` で
     確かめる。ラッパーは起動のたびに状態を書き直すので、前の実行が取ったまま終わった試行は状態に残らない（#5151）。"""
+    directory = wrapper_directory(wrapper)
     try:
-        state = registry.read_state(wrapper_directory(wrapper))
+        state = registry.read_state(directory)
     except registry.RegistryError:  # noqa: NDF401 ファイル: 壊れた状態はラッパーが無いのと同じに読む
         return None
     if state is None or not isinstance(state.get("pid"), int):
         return None
     grand = state.get(registry.CHILD_PID)
-    return port.WrapperState(state["pid"], grand if isinstance(grand, int) else None, _taking(state.get(registry.TAKING)))
+    return port.WrapperState(state["pid"], grand if isinstance(grand, int) else None, _taking(state.get(registry.TAKING)), directory)
 
 
 def _taking(taking: Any) -> Optional[tuple[str, str]]:
@@ -50,9 +51,13 @@ def _taking(taking: Any) -> Optional[tuple[str, str]]:
     return tool_use_id, attempt
 
 
-def attempt_taken(wrapper: str, tool_use_id: str, attempt: str) -> bool:
-    """試行 `attempt` の記録が `taken`（ラッパーが要求を取り、結果をまだ書いていない）か。結果を書いた・読めない・無ければ偽。"""
-    return signals.attempt_state(wrapper_directory(wrapper), tool_use_id, attempt) == "taken"
+def attempt_taken(wrapper: str, state: port.WrapperState) -> bool:
+    """状態の `taking` が指す試行の記録が `taken`（ラッパーが要求を取り、結果をまだ書いていない）か。結果を書いた・読めない・
+    無ければ偽。保存先は状態を読んだときのもの（`state.where`）を使い、プラグインの定義を読み直さない。"""
+    if state.taking is None:
+        return False
+    directory = state.where if isinstance(state.where, Path) else wrapper_directory(wrapper)
+    return signals.attempt_state(directory, *state.taking) == "taken"
 
 
 def pending_answer_request(wrapper: str) -> Optional[dict[str, Any]]:
