@@ -528,3 +528,16 @@ def test_issue_5120_5_drive_plan_takes_the_reserve_from_the_run_config(monkeypat
     cfg = SimpleNamespace(max_rounds=3, extension_rounds=extension, gate_rejections=rejections, round_pool="")
     got = drive._plan(SimpleNamespace(cfg=cfg, data={}, pool=None))
     assert (got.normal, got.reserve) == (3, extension + rejections)
+
+
+def test_drive_plan_does_not_add_rejections_of_a_named_launch_to_a_pending_default_round(monkeypatch) -> None:
+    """区分の名前を付けた起動が既定の区分の判定待ちのラウンドを再開しても、渡された変更要求の回数は延長枠に足さない（PR 5568 の指摘 r1-1）。"""
+    from ndf.domains.crossreview import drive
+
+    monkeypatch.setattr(drive, "_save", lambda run: None)
+    cfg = SimpleNamespace(max_rounds=3, extension_rounds=1, gate_rejections=2, round_pool="design-g1")
+    data = {drive.store.PENDING_REVIEW: {"record": {rd.KIND: rd.NORMAL}}, rd.GATE_REJECTIONS: 1}
+    run = SimpleNamespace(cfg=cfg, data=data, pool=None)
+    got = drive._plan(run)
+    assert run.pool == "" and got.start is rd.Start.PENDING
+    assert (got.reserve, data[rd.GATE_REJECTIONS]) == (1 + 1, 1)

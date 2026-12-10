@@ -891,7 +891,9 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
 def _plan(run: _Run) -> rd.RoundPlan:
     """PR を通したラウンドの計画。変更要求の回数は `--gate-rejections` と状態の記録の大きいほうを状態へ書く（#4850 の決定 4）。"""
     recorded = run.data.get(rd.GATE_REJECTIONS)
-    counts = rd.Counts(run.cfg.max_rounds, run.cfg.extension_rounds, run.cfg.gate_rejections, recorded if type(recorded) is int else 0)
+    # 区分の名前を付けた起動（工程から組んだ起動）の回数は、判定待ちの記録が既定の区分でも延長枠に足さない（r1-1）
+    given = 0 if run.cfg.round_pool else run.cfg.gate_rejections
+    counts = rd.Counts(run.cfg.max_rounds, run.cfg.extension_rounds, given, recorded if type(recorded) is int else 0)
     try:
         plan = rd.plan(store.list_of(run.data, store.ROUNDS), _pending_record(run), counts, _reusable(run), _run_pool(run))
     except ValueError as exc:
