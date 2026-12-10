@@ -412,14 +412,15 @@ def _target_key(run: ReviewingRun, head: str) -> str:
     return head if target == run.cfg.base_commit else f"{target}...{head}"
 
 
-def opened_matters(run: ReviewingRun, head: str) -> bool:
-    """読んだ PR の開閉で `head` の差分の範囲が変わるか（PR 5577 の r2-3・r2-5）。`head` がマージ先の先頭の祖先（fast-forward で
-    マージした直後か、PR がマージ先へ入った後）のときだけ、`git_merge.merged_start` は開閉で差し引くかを変える。マージ先と分かれた
-    履歴は、開閉によらず同じ範囲を読む。merge-base は `head` ごとに 1 回だけ求め、ラウンドの差分（`merged_diff`）も使う。"""
+def target_base(run: ReviewingRun, head: str) -> str:
+    """`head` と差分の比較に使うマージ先の先頭の merge-base（マージ先から差し引く範囲を決める値。PR 5577 の r3-1）。`head` ごとに
+    1 回だけ求め、ラウンドの差分（`merged_diff`）も使う。これが `head` なら（fast-forward でマージした直後か、PR がマージ先へ入った
+    後）、`git_merge.merged_start` は読んだ PR の開閉で差し引くかを変える。マージ先と分かれた履歴は、開閉によらず同じ範囲を読む
+    （PR 5577 の r2-3・r2-5）。"""
     key = _target_key(run, head)
     if key not in run.merge_bases:
         run.merge_bases[key] = run.g.merge_base(run.cfg.target_commit or run.cfg.base_commit, head)
-    return run.merge_bases[key] == head
+    return run.merge_bases[key]
 
 
 def write_diff(run: ReviewingRun, round_no: int, suffix: str, base: str, head: str) -> Path:

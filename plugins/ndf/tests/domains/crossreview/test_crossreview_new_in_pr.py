@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Optional
 
 import pytest
 
@@ -47,16 +48,31 @@ def test_origin_record_is_none_when_something_was_never_read(rounds: list) -> No
     assert scope_decide.origin_record({"rounds": rounds}, NOW) is None
 
 
+OPENED, TARGET = scope_decide.OPENED, scope_decide.TARGET_BASE
+
+
 @pytest.mark.parametrize(
-    ("recorded", "now", "same"),
-    [({}, False, True), ({}, True, False), ({scope_decide.OPENED: True}, False, False), ({scope_decide.OPENED: True}, True, True)],
+    ("recorded", "opened", "target", "origin", "reuse"),
+    [
+        ({}, False, None, True, True),
+        ({}, True, None, True, False),
+        ({OPENED: True}, False, None, False, False),
+        ({OPENED: True}, True, None, True, True),
+        # 分かれた履歴で差し引いて読んだ後に PR をマージし、閉じた PR を同じ head で読み直す（r3-1）
+        ({TARGET: "b0"}, False, "h1", False, False),
+        ({TARGET: "b0"}, None, "b0", True, True),
+        # head が進んでマージ先との merge-base が変わっても、差し引いた変更は戻らないので起点には使う
+        ({TARGET: "b0"}, None, "b9", True, False),
+    ],
 )
-def test_the_round_is_used_only_when_the_pull_request_was_open_or_closed_as_now(recorded: dict, now: bool, same: bool) -> None:
-    """PR 5577 の r1-2: fast-forward の直後は PR の開閉で読む範囲が変わるので、開閉が違うラウンドを起点にも収束の再利用にも使わない。"""
+def test_the_round_is_used_only_while_the_same_changes_of_the_target_are_left_out(
+    recorded: dict, opened: Optional[bool], target: Optional[str], origin: bool, reuse: bool
+) -> None:
+    """PR 5577 の r1-2・r3-1: マージ先から差し引く範囲が前のラウンドと違えば収束を再利用せず、差し引いた変更が差分に戻るなら起点にも使わない。"""
     row = _record(pr="o/r#1", **recorded)
-    basis = NOW._replace(opened=now)
-    assert (scope_decide.origin_record({"rounds": [row]}, basis) == row) is same
-    assert (scope_decide.same_review({**row, "base": "b2", "focus": ["今の重点"], "unit": "u2", "mvv": {"id": APPROVED}}, basis)) is same
+    basis = NOW._replace(opened=opened, target_base=target)
+    assert (scope_decide.origin_record({"rounds": [row]}, basis) == row) is origin
+    assert scope_decide.same_review({**row, "base": "b2", "focus": ["今の重点"], "unit": "u2", "mvv": {"id": APPROVED}}, basis) is reuse
 
 
 def _head(cwd: Path) -> str:
@@ -348,10 +364,32 @@ def test_a_diff_without_new_files_or_commits_starts_no_git(monkeypatch: pytest.M
 
 
 @pytest.mark.parametrize(
-    ("kind", "merge_base", "expect"), [(scope_decide.SINCE, "h", True), (scope_decide.SINCE, "m", False), (scope_decide.FULL, "h", False)]
+    ("kind", "recorded", "target", "ancestor", "expect"),
+    [
+        # 集めた時点を --base に固定し、マージ先と分かれた PR を読んだ後に、HEAD がマージ先へ入った（r3-2）
+        (scope_decide.SINCE, {TARGET: "b0"}, "refs/remotes/origin/main", True, [local_scope.OPEN_UNKNOWN]),
+        (scope_decide.SINCE, {TARGET: "b0"}, "refs/remotes/origin/main", False, []),
+        (scope_decide.SINCE, {TARGET: "p", OPENED: True}, "refs/remotes/origin/main", True, [local_scope.OPEN_UNKNOWN]),
+        (scope_decide.SINCE, {TARGET: "b0"}, None, None, [local_scope.TARGET_UNKNOWN]),
+        (scope_decide.SINCE, {TARGET: "b0"}, "refs/remotes/origin/main", git.GitError("無い"), [local_scope.TARGET_UNKNOWN]),
+        # 前のラウンドが差し引いていない・記録の無い前のバージョン・全差分は Git を起動しない
+        (scope_decide.SINCE, {TARGET: "p"}, "refs/remotes/origin/main", None, []),
+        (scope_decide.SINCE, {}, "refs/remotes/origin/main", None, []),
+        (scope_decide.FULL, {TARGET: "b0"}, "refs/remotes/origin/main", None, []),
+    ],
 )
-def test_review_scope_tells_that_run_may_read_the_full_diff_when_the_open_state_matters(kind: str, merge_base: str, expect: bool) -> None:
-    """PR 5577 の r2-2: HEAD が比較元の祖先なら、開閉を確かめられない `review-scope` は、run が全差分を読みうることを示す。"""
-    g = SimpleNamespace(rev_parse=lambda ref: "h")
-    notes = local_scope._open_unknown(g, scope_decide.Scope(kind, "p", ()), merge_base)
-    assert (notes == [local_scope.OPEN_UNKNOWN]) is expect
+def test_review_scope_tells_that_run_may_read_the_full_diff_when_the_left_out_changes_may_return(
+    kind: str, recorded: dict, target: Optional[str], ancestor: object, expect: list
+) -> None:
+    """PR 5577 の r3-2・r3-3: run が差し引きに使う PR のマージ先で、前のラウンドが差し引いた変更が差分に戻りうるかを確かめる。"""
+
+    def is_ancestor(a: str, b: str) -> bool:
+        assert ancestor is not None, "Git を起動した"
+        if isinstance(ancestor, Exception):
+            raise ancestor
+        return bool(ancestor)
+
+    data = {"rounds": [{"round": 1, "head": "p", **recorded}]}
+    scope = scope_decide.Scope(kind, "p" if kind == scope_decide.SINCE else None, ())
+    got = local_scope._with_target(SimpleNamespace(is_ancestor=is_ancestor), data, scope, [], target)
+    assert got == (scope, expect)

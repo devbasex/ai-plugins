@@ -11,11 +11,15 @@ from ndf.domains.crossreview import changes, round_scope, scope_decide, store
 from ndf.domains.records import mvv
 
 
-# HEAD が比較元の祖先のときの注意。`run` は読んだ PR の開閉で差し引くかを変え、開閉が前のラウンドと違えば前のラウンドを起点にせず
-# 全差分を読む。`review-scope` は GitHub を読まないので開閉を確かめられない（PR 5577 の r2-2）
+# 前のラウンドからの範囲を返すときの注意（PR 5577 の r3-2）。`run` は、差分の比較に使う PR のマージ先との merge-base で、
+# マージ先から差し引く範囲を決める。差し引く範囲が前のラウンドと違えば、前のラウンドを起点にせず全差分を読む
+TARGET_UNKNOWN = (
+    "PR のマージ先の取得済みの参照を手元で読めないので、マージ先から差し引く範囲が前のラウンドと同じかを確かめられない。"
+    "違えば、run はこの範囲でなく全差分を読む"
+)
 OPEN_UNKNOWN = (
-    "HEAD が比較元のブランチの祖先なので、PR の開閉で読む範囲が変わる。手元の記録だけでは開閉を確かめられないので、"
-    "PR の開閉が前のラウンドと違えば、run はこの範囲でなく全差分を読む"
+    "HEAD が PR のマージ先の祖先なので、PR の開閉で読む範囲が変わる。手元の記録だけでは開閉を確かめられないので、"
+    "PR が閉じていて前のラウンドがマージ先の変更を差し引いていれば、run はこの範囲でなく全差分を読む"
 )
 
 
@@ -124,7 +128,8 @@ def decide(
     rounds = store.list_of(data, store.ROUNDS)
     g = git.Git.offline(wt)
     # `cli._resolve` が求めたメインディレクトリから読む（`g.remote()` は `git worktree list` を打ち直す）
-    based = _local_base(g, git.remote_of(resolved.policy.main), base, scope_decide.mvv_branch(data))
+    remote = git.remote_of(resolved.policy.main)
+    based = _local_base(g, remote, base, scope_decide.mvv_branch(data))
     # ラウンドの記録の比較基点は merge-base の SHA（PR 3944 の r2-1）。`--base` の誤りは、セクションを読む前にここで止まる
     merge_base = g.merge_base(based.commit, "HEAD")
     sections, unread = _local_sections(g, based.commit, wt)
@@ -133,7 +138,7 @@ def decide(
         return scope_decide.Scope(scope_decide.FULL, None, ()), [unread]
     if not every_section():
         scope, notes = _implementation(g, data, resolved.seats.names, changes.Range(merge_base, "HEAD"), based.branch)
-        return scope, notes + _open_unknown(g, scope, merge_base)
+        return _with_target(g, data, scope, notes, f"refs/remotes/{remote}/{based.branch}" if based.branch else None)
     now, unsure = _local_mvv(wt, based.mvv_ref)
     unit = scope_decide.unit_id(resolved.unit)
     number = scope_decide.current_number(data)
@@ -143,11 +148,33 @@ def decide(
     prev, reviewed = round_scope.latest_start(g, data, basis, "HEAD"), round_scope.reviewed(g, data, basis, True)
     found = scope_decide.review_scope(True, len(rounds) + 1, prev, sections, reviewed)
     got = round_scope.descended(g, found, "HEAD")
-    return got, (unsure if rounds else []) + _open_unknown(g, got, merge_base)
+    return _with_target(g, data, got, unsure if rounds else [], f"refs/remotes/{remote}/{based.branch}" if based.branch else None)
 
 
-def _open_unknown(g: git.Git, scope: scope_decide.Scope, merge_base: str) -> list[str]:
-    """前のラウンドからの範囲で、HEAD が比較元の祖先（`merge_base` が HEAD）なら `OPEN_UNKNOWN`。全差分なら確かめない。"""
-    if scope.kind != scope_decide.SINCE or merge_base != g.rev_parse("HEAD"):
-        return []
-    return [OPEN_UNKNOWN]
+def _with_target(
+    g: git.Git, data: Mapping[str, Any], scope: scope_decide.Scope, notes: list[str], target: Optional[str]
+) -> tuple[scope_decide.Scope, list[str]]:
+    """前のラウンドからの範囲に、`run` が全差分を読みうるときの注意を添える（PR 5577 の r3-2）。
+
+    `run` は、HEAD が PR のマージ先の祖先で PR が閉じていると、マージ先の変更を差し引かない。このとき、前のラウンドが差し引いていれば
+    （`scope_decide.subtracted`）、差し引いた変更が差分に戻るので、前のラウンドを起点にせず全差分を読む。`review-scope` は開閉を
+    読まないので、前のラウンドが差し引いていて、HEAD が取得済みのマージ先の参照 `target` の祖先なら `OPEN_UNKNOWN` を添える。
+    参照を読めなければ `TARGET_UNKNOWN` を添える。Git の起動は、前のラウンドが差し引いていたときの祖先の確かめ 1 回だけである。
+    """
+    record = _origin_of(data, scope)
+    if record is None or not scope_decide.subtracted(record):
+        return scope, notes
+    try:
+        if target is not None and not g.is_ancestor("HEAD", target):
+            return scope, notes
+    except git.GitError:
+        target = None
+    return scope, [*notes, OPEN_UNKNOWN if target is not None else TARGET_UNKNOWN]
+
+
+def _origin_of(data: Mapping[str, Any], scope: scope_decide.Scope) -> Optional[Mapping[str, Any]]:
+    """前のラウンドからの範囲の起点（`scope.base`）を head に持つ、最後のラウンドの記録。全差分なら None。"""
+    if scope.kind != scope_decide.SINCE:
+        return None
+    rounds = [r for r in store.list_of(data, store.ROUNDS) if isinstance(r, Mapping) and r.get("head") == scope.base]
+    return rounds[-1] if rounds else None
