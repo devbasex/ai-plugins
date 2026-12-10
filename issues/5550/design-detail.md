@@ -460,8 +460,8 @@ DBOS 3.1.0 と 3.4.0 は、同じリトライのたびに、今の DBOS の span
 | --- | --- | --- | --- | --- | --- | --- |
 | `start_plan` | 計画が `pending`・`paused`・`running` でない | 完了・取り消し済み | これまでの検査 | 呼び出し元へ返す（`Refused`） | これまでと同じ | これまでと同じ |
 | `start_plan` | `--rerun` の ID が `failed` に無い | 失敗していない実行・別の計画の実行を指した | 書く前の検査 | 呼び出し元へ返す（`Refused`） | `refused`。何も書かない | ID を直して打ち直す |
-| `_read_start` | 記録を読めない | 記録のファイルが無い・壊れている | `durable.workflows` | 既定値で続ける（`failed` を空にする） |
-| `_read_start` | 計画ファイルを読めない・形が違う | 利用者の指定の誤り | `read_inputs`・`plan_doc_of` | 呼び出し元へ返す（これまで `_cmd_create` の中で返していた失敗と同じ形） | これまでと同じ | 直して打ち直す | 出力なし | `--rerun` を付けていれば上の行で断る。付けていなければ、合図の無い `plan_resumed` が書かれ、`advance` は人へ戻す側に倒れる |
+| `_read_start` | 記録を読めない | 記録のファイルが無い・壊れている | `durable.workflows` | 既定値で続ける（`failed` を空にする） | 出力なし | `--rerun` を付けていれば、`start_plan` の「`--rerun` の ID が `failed` に無い」の行で断る。付けていなければ、合図の無い `plan_resumed` が書かれ、`advance` は人へ戻す側に倒れる |
+| `_read_start` | 計画ファイルを読めない・形が違う | 利用者の指定の誤り | `read_inputs`・`plan_doc_of` | 呼び出し元へ返す（これまで `_cmd_create` の中で返していた失敗と同じ形）。`start_plan` を呼ばないので、`plan_resumed` を書かない | これまでと同じ | 直して打ち直す |
 | `_detach_keep` | 見守りプロセスを起動できない | 保存先を書けない・起動に失敗 | `OSError` | 止める（`KeepStartError`。これまでと同じ） | `precondition` | 計画は始まっているので `start` を打ち直す。`plan_resumed` が 1 件増える。前の見守りプロセスが終わる途中なら、`keep.lock` の pid が知らせの `keeper_pid` と同じで、起動に失敗した回は `keep.succeed` を書いていないので、打ち直しでも `--succeed` で起動し、後継が継ぐ |
 | `succession`・`mark_successor` | `keep.succeed.lock` を開けない・`keep.succeed` を書けない | 保存先を書けない | `OSError` | 呼び出し元へ返す（`_detach_keep` が `KeepStartError` にする） | `precondition` | 排他を取れなければ後継は起動していないので、直して `start` を打ち直す。起動の後に書けなかったときは、後継は待ちの上限で `already` で終わるか排他を取るので、打ち直しで重なっても見守るのは 1 本だけ |
 

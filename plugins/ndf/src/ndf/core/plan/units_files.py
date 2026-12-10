@@ -53,6 +53,8 @@ _PARALLEL_HEAD = (
     "並列に進められる単位",
     "直列に残す依存と理由",
 )
+# 旧版の render が書いた「並列と直列」の列の見出し。旧版で検査を通った実装計画を、版上げの後も同じ内容のまま通す
+_LEGACY_PARALLEL_HEADS = ("並列に流れる単位（依存が無く、触るファイルが重ならない）",)
 _NONE = review_units_decide.NO_CRITERIA
 _JOIN = "、"
 
@@ -429,9 +431,16 @@ def _report(
         gap = _task_gap(plan, "" if text is None else text, unit_file)
         if gap is not None:
             gaps.append(gap)
-        if text is not None and render_tables(text, judgement.views, unit_file.path) != _newlines(text):
+        if text is not None and render_tables(text, judgement.views, unit_file.path) != _current_heads(_newlines(text)):
             stale.append(plan)
     return Report(judgement, (), tuple(gaps), tuple(stale), tuple(files), {}, dict(criteria))
+
+
+def _current_heads(text: str) -> str:
+    """旧版の「並列と直列」の列の見出しを今の見出しに読み替えた全文。表の比較だけに使い、`render` は今の見出しで書き直す。"""
+    for legacy in _LEGACY_PARALLEL_HEADS:
+        text = text.replace(f"| {legacy} |", f"| {_PARALLEL_HEAD[2]} |")
+    return text
 
 
 def paired_plan(units_path: str) -> str:

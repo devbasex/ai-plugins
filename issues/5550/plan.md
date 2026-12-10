@@ -143,7 +143,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 
 ## 並列と直列
 
-直接・間接の依存がなく、変更範囲が重ならない単位は並列に進める。同じファイルでも、変更する関数が異なれば並列に進められる。変更範囲が重なるかは、同じ関数かテストのファイルを触るかで決める。例えば「読み取り」と「再開の合図」は、どちらも `plan/cli.py` を触るが、前者は `_cmd_status`・`_cmd_wait`・`_ensure_keeper`、後者は `_cmd_create`・`_read_failed_runs` を触るので並列に流す。統合のときは同じファイルの別の箇所の取り込みになる。同じ関数かテストのファイルを触る単位どうしは、直列にする。例えば「読み取り」と「待ちの吸収」は、同じ関数 `progress/run.py::wait`・`plan/cli.py::_cmd_wait` とテストのファイル `test_plan_wait.py`・`test_wait_units.py` を触るので、「読み取り」の後に「待ちの吸収」を流す。`plan.units.json` の `files` も、同じ基準で関数の粒度（`<ファイル>::<関数>`）に書いてある。
+直接・間接の依存がなく、変更範囲が重ならない単位は並列に進める。同じファイルでも、変更する関数が異なれば並列に進められる。変更範囲が重なるかは、`plan.units.json` の `files` の値どうしを [ndf-touch-symbols-and-unit-conflict.md](../../docs/specifications/ndf-touch-symbols-and-unit-conflict.md) の I5 で比べて決める。`::` の無い値はファイル全体を指すので、同じファイルの別の関数の指定とも重なる。クラスの指定（`a.py::C`）と、そのメソッドの指定（`a.py::C.m`）も重なる。例えば「読み取り」と「再開の合図」は、どちらも `plan/cli.py` を触るが、前者は `_cmd_status`・`_cmd_wait`・`_ensure_keeper`、後者は `_cmd_create`・`_read_start`・`_BEFORE` を指定しており、重ならないので並列に流す。統合のときは同じファイルの別の箇所の取り込みになる。変更範囲が重なる単位どうしは、直列にする。例えば「読み取り」と「待ちの吸収」は、同じ関数 `progress/run.py::wait`・`plan/cli.py::_cmd_wait` とテストのファイル `test_plan_wait.py`・`test_wait_units.py`（ファイル全体の指定）を触るので、「読み取り」の後に「待ちの吸収」を流す。
 
 | 実行順 | この実行順の単位 | 並列に進められる単位 | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
