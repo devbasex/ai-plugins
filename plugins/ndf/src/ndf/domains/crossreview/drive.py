@@ -623,7 +623,7 @@ def _verdict(run: _Run, open_: Sequence[dict[str, Any]], handed: Sequence[fin.Ha
 def _round_record(run: _Run, slot: rd.Slot, prep: reviewing.Prepared) -> dict[str, Any]:
     """状態ファイルに残すラウンドの記録（ラウンドの種類と最後のラウンドかを含む）。判定と修正の結果は、決まってから呼び手が足す。"""
     pool = _run_pool(run)
-    record = {
+    return {
         "round": slot.round,
         **slot.record(),
         **({rd.POOL: pool} if pool else {}),
@@ -635,17 +635,13 @@ def _round_record(run: _Run, slot: rd.Slot, prep: reviewing.Prepared) -> dict[st
         scope_decide.MVV: {scope_decide.MVV_ID: run.mvv, scope_decide.MVV_BRANCH: run.mvv_branch},
         fin.MVV_CHECKED: drive_mvv._mvv_checked(run, prep.head),
         "scope": prep.scope.kind,
-    }
-    if run.cfg.unit:
-        record[scope_decide.UNIT] = scope_decide.unit_id(run.cfg.unit)
-    if run.read_pr is not None:
-        record[scope_decide.PR] = run.read_pr.ident
-    record[scope_decide.LEFT_OUT] = reviewing.left_out(run, prep.base, prep.head)
-    if run.filled:
+        **({scope_decide.UNIT: scope_decide.unit_id(run.cfg.unit)} if run.cfg.unit else {}),
+        **({scope_decide.PR: run.read_pr.ident} if run.read_pr is not None else {}),
+        scope_decide.LEFT_OUT: reviewing.left_out(run, prep.base, prep.head),
         # 埋めた後のすべてのラウンドに書く（#3955）
-        record[scope_decide.FILLED] = [f.record() for f in run.filled]
-    record[rd.HANDED_GIVEN] = [{"id": h.id, "text": h.text} for h in run.journal.pending(run.cfg.handed)[1]]
-    return record
+        **({scope_decide.FILLED: [f.record() for f in run.filled]} if run.filled else {}),
+        rd.HANDED_GIVEN: [{"id": h.id, "text": h.text} for h in run.journal.pending(run.cfg.handed)[1]],
+    }
 
 
 def _count_rejections(run: _Run, data: dict[str, Any]) -> None:
