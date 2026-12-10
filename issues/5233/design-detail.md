@@ -142,7 +142,8 @@ plugins/ndf/
 
 分け方の理由: 設計書の「呼び出し元ごとの割り当て」の規則に照らして割り当てた。`read_regular` を使うのは、今の関数が、無い・リンク・通常でない・開けない・読む途中の失敗を、すべて同じ「読めない」にまとめている呼び出し元だけである。次のどれかに当たる呼び出し元は `open_regular` を使う。失敗の種類を 1 つでも区別する。例外を送出する。理由の文を返す。設計書で割り当てが決まっていなかった 6 ファイルは、次の理由で決めた。あわせて、決定 2 の表にある `account_sync` の `_plain` の扱いも書く。
 
-- `legacy`・`account_relogin`・`record_share` は、読む途中の失敗も含めてすべて同じ値（`None` か空の文字列）にまとめているので、`read_regular` を使う
+- `legacy`・`record_share` は、読む途中の失敗も含めてすべて同じ値（`None`）にまとめているので、`read_regular` を使う
+- `account_relogin` の `login_org` は、すべての失敗を空の文字列にまとめるが、`open_regular` を使う。これまで `login_org` は、ハードリンク（リンク数が 1 でないファイル）を、中身を読む前に拒否している。`read_regular` は中身を読み終えてから状態を返すので、呼び出し元がリンク数を確かめる時点では、拒否するはずの認証の設定がすでにプロセスに読み込まれている。`open_regular` で開き、同じ記述子でリンク数が 1 であることを確かめてから読む
 - `issues_files`・`issues_migrate_park`・`issues_quarantine` は、開けないときは `None` を返すが、読む途中の `OSError` はそのまま送出している。`read_regular` にすると、この送出が `None` に変わるので、`open_regular` を使う
 - `account_sync` の `_plain` は、すべての失敗を `None` にまとめるが、`open_regular` を使う。中身の解き方を、同じファイルの `_load`（記述子を受けて JSON を解く）と共有したままにするためである。`_open_side` は記述子を保持するので、設計書の決定 2 のとおり `open_regular` を使う
 
@@ -164,7 +165,7 @@ plugins/ndf/
 | `_leaf_state` | `src/ndf/domains/records/issues_replace.py` | 変更 | 変えない | `open_regular(name, dir_fd=parent)` で開き、状態と中身を返す |
 | `_read_fixed` | `src/ndf/domains/relay/account_dir.py` | 変更 | 変えない | `open_regular` で開き、実体の一致を確かめて JSON を読む |
 | `_open_fixed` | `src/ndf/domains/relay/account_files.py` | 変更 | 変えない | `open_regular(name, dir_fd=d)` で開き、リンク数と実体の一致を確かめる |
-| `login_org` | `src/ndf/domains/relay/account_relogin.py` | 変更 | 変えない | `read_regular` で読み、リンク数を確かめて組織の ID を取り出す |
+| `login_org` | `src/ndf/domains/relay/account_relogin.py` | 変更 | 変えない | `open_regular` で開き、同じ記述子でリンク数が 1 であることを確かめてから読み、組織の ID を取り出す。リンク数が 1 でなければ読まずに空の文字列を返す |
 | `_open_side`・`_plain` | `src/ndf/domains/relay/account_sync.py` | 変更 | 変えない | `open_regular` で開く。`_open_side` は実体を確かめて権限を絞り、`_plain` は `_load` に渡す |
 | `_read`・`file_sha`・`read_pin` | `src/ndf/domains/relay/key_helper.py` | 変更 | 変えない | `open_regular` で開く。`file_sha` は今のまま `os.path.realpath` で解決したパスを渡す |
 | `_read_regular` | `src/ndf/domains/release/record_share.py` | 変更 | 変えない | `read_regular` で読み、UTF-8 として解く |

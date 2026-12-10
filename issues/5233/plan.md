@@ -109,7 +109,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'
   - `plugins/ndf/src/ndf/domains/relay/key_helper.py`（`_read`・`file_sha`・`read_pin`）
   - `plugins/ndf/tests/domains/relay/test_relay_key_helper.py`
   - `plugins/ndf/src/ndf/checks/ratchet.json`
-- **変更内容:** `login_org` は `read_regular`、残りは `open_regular` を使う。`_read_fixed` は `EINVAL` を `ELOOP` と同じく `_Outside` にする。`file_sha` は `os.path.realpath` で解決したパスを渡し、失敗の返し方は設計書の `file_sha` の表のまま。FIFO で `file_sha` が待たずに `None` を返すテストを足す（今のコードでは止まるので、寄せた後にだけ書ける）。件数が減れば基準を下げる。秘密と認証の設定を読む経路なので、所有者・モード・リンク数・実体の一致の確認は呼び出し元に残す（設計書の「壊れうる箇所 5」）
+- **変更内容:** 5 ファイルとも `open_regular` を使う。`login_org` は、同じ記述子でリンク数が 1 であることを確かめてから読む（ハードリンクの認証の設定を読む前に拒否する今の順序を保つ。`read_regular` は読み終えてから状態を返すので使わない）。`_read_fixed` は `EINVAL` を `ELOOP` と同じく `_Outside` にする。`file_sha` は `os.path.realpath` で解決したパスを渡し、失敗の返し方は設計書の `file_sha` の表のまま。FIFO で `file_sha` が待たずに `None` を返すテストを足す（今のコードでは止まるので、寄せた後にだけ書ける）。件数が減れば基準を下げる。秘密と認証の設定を読む経路なので、所有者・モード・リンク数・実体の一致の確認は呼び出し元に残す（設計書の「壊れうる箇所 5」）
 - **満たす受け入れ条件:** 5233:2・5233:6・5233:12
 - **進め方:** FIFO の失敗するテスト（今は止まるので、テストの側で書き込む側の端を先に開いておく）→ 替える → 整理
 
