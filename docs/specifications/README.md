@@ -100,6 +100,7 @@
 | [ndf-usage-ledger-by-runtime.md](ndf-usage-ledger-by-runtime.md) | NDF が起動した呼び出し（サブエージェント・claude -p・codex・kiro・agy・Jev）をランタイムごとの使用量の帳簿に 1 行ずつ残し、帳簿ごとに集計する（usage_ledger・usage-report.py）。帳簿の置き場と行の形・記録を書く場所・Claude の帳簿の全体の求め方 |
 | [runtime-smoke-cli-versions.md](runtime-smoke-cli-versions.md) | スモークが入れる 4 ランタイムの CLI の版を一覧のファイルに固定し、最新の版は毎日別の workflow で試して落ちたら課題に残す（#1982） |
 | [ndf-relay-account-config-dir.md](ndf-relay-account-config-dir.md) | 中継の登録済みアカウントの子をアカウントの設定ディレクトリで起動する仕組み（子の環境の account-set・account-drop・共有の項目への symlink・`.claude.json` の 3 者の同期と書き戻し・起動の前の確かめと再登録が要る印・認証の上書きの判定・使用の届けと関所）の常に成り立つ条件・決定と理由（#3604） |
+| [ndf-relay-macos-parity.md](ndf-relay-macos-parity.md) | 中継のラッパーの周りの機能を macOS でも Linux と同じに動かす仕組み（プロセスの情報を `procinfo.py` で読み、claude を名前か実行ファイルのパスで見分けること・macOS の掃除の候補ごとの判定と保存先の ACL の確かめ・資格情報を Keychain の項目に `security` で読み書きすること・登録の確定の記録と打ち直し・起動の前の確かめのスタンプと 60 秒の読み直し・保留の置き場の確かめと `seal`）の常に成り立つ条件・決定と理由・テスト観点（#5138） |
 | [cross-review-review-scope.md](cross-review-review-scope.md) | cross-review: 担当へレビュー範囲（base・head・ファイル数）を渡し、読んだファイル数が範囲の半分に満たない承認では収束しない（#1702） |
 | [cross-review-body-findings.md](cross-review-body-findings.md) | cross-review: 総評だけの指摘を修正の雛形へ入れ、決着を状態ファイルに残し、決着するまで収束せず残数と件数に数える（#1980） |
 | [ndf-estimate.md](ndf-estimate.md) | AI エージェントが実施する前提の工数の見積もり（estimate）。記録の行の形・部品の入出力の契約・rank と supervise の実績の記録の変わる約束・決定の理由・研究の一次資料の確認。定義と手順は `estimate` の `references/rules.md` と SKILL.md が正 |
