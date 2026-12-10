@@ -740,3 +740,89 @@ def test_cap_reads_the_machine_setting_before_the_env_of_the_relay_hub(monkeypat
     named_cap.write(identity.load().state_dir, None)
     with pytest.raises(named_cap.NamedCapError):
         machine.cap({"NDF_RELAY_MAX_NAMED": "0"})
+
+
+# --- 待機レーンを数えない変更（#5151）の前から変わらない数え方 -----------------------------------------------
+
+
+def _start_row(conn, pid, lane_name, label):
+    view, rows = lane.read_view(conn, pid)
+    sid = store.create_machine(conn, ("sprint", REPO, label), view.lanes[lane_name].machine_id, None, [])
+    lane.start_row(conn, pid, lane_name, rows[lane_name][0].key, sid)
+    return sid
+
+
+def _counted(opened, pid, listed=None):
+    """計画の記録から `lanes_of` が作ったレーンを、`count` が数えた結果（起動するレーンは無い）。"""
+    with store.transaction(opened) as conn:
+        view, rows = lane.read_view(conn, pid)
+    return machine.count([machine.lanes_of(view, rows)], listed or {}, "")
+
+
+def _loop_lane(name):
+    return {**decl(name, []), "rows": [{"kind": "loop", "loop": name}]}
+
+
+@pytest.mark.parametrize("source", [None, "ndf-ask:cost", "ndf-ask:irreversible"])
+def test_5151_a_lane_waiting_for_a_question_that_is_not_an_approval_gate_is_counted(opened, source):
+    """区分の無い質問と `ndf-ask:` の質問を待つレーンは、承認ゲートではないので今と同じく 1 本と数える（受け入れ条件 8）。"""
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, doc(decl("a", [[1]])), True)
+        _start_row(conn, pid, "a", "a-r1")
+        body = {"lane": "a", "kind": plan.QUESTION_KIND, "tool_use_id": "t1", "questions": [], "source": source}
+        plan.open_request(conn, pid, body, "質問", "workflow")
+    assert _counted(opened, pid).total == 1
+
+
+def test_5151_a_lane_whose_running_row_waits_for_ci_is_counted(opened):
+    """CI や背景の作業を待つ行は実行中のままなので、今と同じく 1 本と数える。待つ前の行の数え方も同じ（受け入れ条件 8）。"""
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, doc(decl("a", [[1]]), decl("b", [[2]], touches=("src/b",))), True)
+        _start_row(conn, pid, "a", "a-r1")
+    got = _counted(opened, pid)
+    assert got.total == 1 and len(got.lanes) == 1
+
+
+@pytest.mark.parametrize("kind", ["question", "release"])
+def test_5151_a_loop_lane_waiting_for_a_question_or_the_release_is_counted(opened, kind):
+    """開発ループの行の質問待ちとリリース待ちは、今と同じく 1 本と数える（受け入れ条件 12）。"""
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, doc(_loop_lane("a")), True)
+        _start_row(conn, pid, "a", "a-r1")
+        body = {"lane": "a", "kind": plan.QUESTION_KIND, "source": "ndf-gate:1"} if kind == "question" else {"lane": "a", "kind": plan.RELEASE_KIND}
+        plan.open_request(conn, pid, body, "待つ", "workflow")
+    assert _counted(opened, pid).total == 1
+
+
+def test_5151_a_temporary_lane_and_a_wrapper_outside_the_plan_are_counted_as_before():
+    """まとめたリリースなどを流す一時レーンと、計画の外のラッパーは、計画のレーンでなく動いているラッパーとして 1 本ずつ数える（受け入れ条件 12）。"""
+    listed = {
+        "tmp-release": {"name": "tmp-release", "running": True, "role": "release"},
+        "outside": {"name": "outside", "running": True, "role": launch.ROLE, "plan": "other", "cwd": "/elsewhere"},
+        "stopped": {"name": "stopped", "running": False, "role": "release"},
+    }
+    got = machine.count([OWN], listed, "")
+    assert got.total == 2 and got.lanes == ("outside", "tmp-release")
+
+
+def test_5151_a_cancel_is_not_held_by_the_cap(fake_launch_lane):
+    """計画の中止の起動は、上限に達していても待たずに席つきで打つ（受け入れ条件 10）。"""
+    fake = fake_launch_lane()
+    fake.seen["table"].update({f"x-{i}": _row() for i in range(3)})
+    ok = {"ok": True, "detail": "起動した"}
+    assert fake.launch_with({"cancel": "s1"}, ok, cap=1) == ok
+    (seat,) = fake.seen["replace"]
+    assert seat.seated is True
+
+
+def test_5151_lowering_the_cap_below_the_running_count_stops_no_running_lane(monkeypatch):
+    """上限を稼働中の数より下げても、新しい起動を待たせるだけで、動いているレーンもラッパーも止めない（受け入れ条件 10）。"""
+    _all_listed(monkeypatch)
+    listed = {f"o-{i}": _row() for i in range(3)}
+    own = machine.PlanLanes("plan:own", (("w-a", False), ("w-b", True)))
+    stopped = []
+    monkeypatch.setattr(launch, "stop", lambda *a, **k: stopped.append(a))
+    named_cap.write(identity.load().state_dir, 1)
+    got = machine.admitted(own, "w-a", lambda: listed, lambda held: {"ok": True, "detail": ""}, _place())
+    assert got["waiting"]["machine_lanes"] == 4 and got["waiting"]["cap"] == 1
+    assert stopped == [] and set(listed) == {"o-0", "o-1", "o-2"}
