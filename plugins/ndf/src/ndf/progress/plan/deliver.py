@@ -182,7 +182,7 @@ def _relay_answer(wrapper: str, tool_use_id: str, extra: Sequence[str], run: Opt
 
 def _item_value(out: Mapping[str, Any], key: str) -> Any:
     """結果の `items` の要素のうち、最初に `key` を持つ要素のその値（無ければ None）。`ndf relay answer` は、試行の ID（`attempt`）と
-    取り下げの結果（`withdraw`）を `items` の要素の欄で返す（#5151。`items` の要素は欄を閉じないので、結果の契約を変えずに運べる）。"""
+    取り下げの結果（`withdraw`）を `items` の要素の欄で返す（#5151。`items` の要素は欄を閉じないので、結果のコントラクトを変えずに運べる）。"""
     items = out.get("items")
     found = (i[key] for i in items if isinstance(i, dict) and key in i) if isinstance(items, list) else iter(())
     return next(found, None)
