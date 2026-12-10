@@ -552,7 +552,8 @@ macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `marker_args` | `plugins/ndf/src/ndf/adapters/agents.py` | 新設 | `(runtime: str) -> MarkerDelivery` | 表 `runtimes` の列 `child_marker_args` を読み、起動の引数に足す配列（`args`）と、Claude Code の `--settings` の `env` に足す値（`settings_env`）を返す。列の無い行と、形の違う値は `ValueError` で止める |
-| `marker_settings` | `plugins/ndf/src/ndf/adapters/claude.py` | 新設 | `(argv: Sequence[str], settings_env: Mapping[str, str]) -> MarkedArgv` | 起動の引数の `--settings` に `settings_env` を合成した引数を返す。合成できなければ理由を返す |
+| `marker_settings` | `plugins/ndf/src/ndf/domains/relay/account_choice.py` | 新設 | `(argv: Sequence[str], settings_env: Mapping[str, str], at: tuple[Path, int]) -> MarkedArgv` | 起動の引数の `--settings` に `settings_env` を合成した引数を返す。ファイルに書くときは、確かめた保存先 `at`（実パスと開いた記述子）に書く。合成できなければ理由を返す |
+| `marker_held` | `plugins/ndf/src/ndf/adapters/claude.py` | 新設 | `(argv: Sequence[str]) -> Optional[str]` | 起動の直前に、引数の `--settings` がちょうど 1 つで、その JSON（ファイルなら読んだ中身）の `env.NDF_AI_CHILD` が `"1"` かを確かめる。外れれば理由を返す。引数は書き換えない |
 
 列 `child_marker_args` の値は、どの行も次の 2 つの項目を持つオブジェクトにする。規約の検査で、どの行も両方の項目を持ち、型が合うことを確かめる。
 
@@ -567,7 +568,7 @@ macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた
 | Codex | `["-c", "shell_environment_policy.set.NDF_AI_CHILD=\"1\""]` | `{}` |
 | agy・kiro | `[]` | `{}` |
 
-`MarkerDelivery` は `args: tuple[str, ...]` と `settings_env: Mapping[str, str]` を持つ `NamedTuple` である。`MarkedArgv` は `argv: tuple[str, ...]`・`temp: Optional[Path]`（合成した一時ファイル）・`problem: Optional[str]`（合成できない理由）を持つ。
+`MarkerDelivery` は `args: tuple[str, ...]` と `settings_env: Mapping[str, str]` を持つ `NamedTuple` である。`MarkedArgv` は `argv: tuple[str, ...]`・`temp: Optional[Path]`（合成した一時ファイル）・`owned: Optional[made_files.Owned]`（一時ファイルを開いたままの記述子）・`problem: Optional[str]`（合成できない理由）を持つ。
 
 `marker_args(runtime).args` は、`ai_child_env()` を子の環境に足して Codex を起動する所の起動の引数に足す。今のコードで当たるのは次の 2 か所である。
 
@@ -576,21 +577,22 @@ macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた
 
 後者と、下の `claude.py` は、設計書の「設計の結果」の触るファイルに足した。agy と kiro は、シェルのコマンドの環境を絞る設定があるかを確かめていない。そのため、本体の環境に入れるだけにし、両方の項目を空にする。設計書の「未確認のまま残ること」の Codex の行と同じく、実装のときに確かめる。
 
-Claude Code は、本体の環境に入れたマーカーを、設定の `env` が上書きしうる。Claude Code はリポジトリの `.claude/settings.json`・`.claude/settings.local.json` の `env` を、子の環境より後から重ねる（今の `account_effective.effective_env` も同じ順で重ねる）。リポジトリの設定が `NDF_AI_CHILD` を空にすれば、AI の打つ `ndf` は利用者のキーで Redmine へ接続する。そこで、Claude Code にも次の 2 つを足し、`claude.py` を変える（設計書の「設計の結果」の触るファイルに足す）。
+Claude Code は、本体の環境に入れたマーカーを、設定の `env` が上書きしうる。Claude Code はリポジトリの `.claude/settings.json`・`.claude/settings.local.json` の `env` を、子の環境より後から重ねる（今の `account_effective.effective_env` も同じ順で重ねる）。リポジトリの設定が `NDF_AI_CHILD` を空にすれば、AI の打つ `ndf` は利用者のキーで Redmine へ接続する。そこで、Claude Code では、起動の引数の `--settings` にマーカーを合成し、起動の直前にそれを確かめる。合成は、子へ渡す引数を確定する所で行い、起動の直前の確かめ直し（`AccountRun.recheck`）と後始末（`AccountRun.end`）が、子が実際に読む設定のファイルを調べて消すようにする。`account_choice.py`・`plan_claude.py`・`claude.py` を変える（設計書の「設計の結果」の触るファイルに足す）。
 
-1. 起動の引数の `--settings` に `settings_env` を合成する。合成するのは `claude.py` の `_launch_once` で、子の最終の環境に `ai_child_env()` を足す所の直後である。ここは権限（`Permission`）によらず、アカウントの選択（`account_choice.build`）が引数を確定した後に、すべての起動が通る。`plugin_args` は `Permission.FULL` の起動だけが呼ぶので、そこには置かない。`marker_settings` は、確定した引数の `--settings` を次のように扱う
+1. 合成は、`plan_claude.begin`・`retry` が `AccountRun` を作る前に、`account_choice` の中で行う。どの起動もここを通り、ここで確定した引数が `AccountRun.argv` になる。従量アカウントの起動では、`account_choice` が `--settings` を合成して一時ファイル（`Built.settings_file`）に書く所で、同じ JSON の `env` にマーカーも入れる。マーカーを入れたファイルが `Built.argv`・`Built.settings_file`・`Built.owned` になるので、今の `reverify`（`made_files.in_place` と `verify`）は、子が読むファイルをそのまま確かめ直す。ほかの起動（登録済みのアカウント・従量でない既定の起動）でも、`AccountRun` を作る前に `marker_settings` を通し、返った `MarkedArgv` の引数と `owned` を `AccountRun.argv`・`recheck`・`end` に渡す。`recheck` は `made_files.in_place` で一時ファイルが作った実体のままかを確かめ、`end` は `made_files.drop_made` で消す。`claude.py` の `_launch_once` では引数を書き換えない。`plugin_args` は `Permission.FULL` の起動だけが呼ぶので、そこには置かない。`marker_settings` は、確定した引数の `--settings` を次のように扱う
 
    | 確定した引数の `--settings` | 扱い |
    | --- | --- |
    | 無い | `--settings '{"env": {"NDF_AI_CHILD": "1"}}'` を足す |
    | 1 つで、値が JSON の文字列（`plugin_args` が付けた `enabledPlugins` など） | その JSON の `env` に合成する |
-   | 1 つで、値がファイルのパス（従量アカウントの選択で `account_choice.build` が合成した一時ファイル `Built.settings_file` か、呼び出し元のファイル） | ファイルを読み、`env` に合成した JSON を同じディレクトリの `0600` の一時ファイルへ書き、引数をそのパスに置き換える。一時ファイルは `run.end` で消す |
+   | 1 つで、値がファイルのパス（呼び出し元のファイル） | ファイルを読み、`env` に合成した JSON を、確かめた保存先 `at` に `made_files.write_new` で書き、引数をそのパスに置き換える。元のファイルは変えない |
+   | 1 つで、従量アカウントの選択が合成する設定 | 上のとおり、`account_choice` が書く一時ファイルの JSON に最初からマーカーを入れる |
    | 2 つ以上、またはファイルを読めない・JSON のオブジェクトでない | 合成できない理由を返す |
 
-   `--settings` の層はプロジェクトとローカルの設定より後に重なるので、リポジトリの設定では上書きできない
-2. 合成した後に、引数に `--settings` がちょうど 1 つで、その JSON（ファイルなら読んだ中身）の `env.NDF_AI_CHILD` が `"1"` かを確かめる。合成できなかったときと確かめに外れたときは、AI を起動せずに「NDF_AI_CHILD を設定で守れないので、NDF が起動する AI を起動できない」と出して止まる
+   一時ファイルは、呼び出し元が選んだ設定のファイルの親には書かない。親を別の利用者が書き換えられると、ファイルのモードが `0600` でも、確かめた後に名前を差し替えられるためである。書く先 `at` は、今の `key_target` と同じく `_settings_dir(state_dir)` を記述子で開き、`procinfo.shuts_out_others` で別の利用者が書き込めないことと、`_same_dir` で実パスが開いたディレクトリを指すことを確かめた場所である。`--settings` の層はプロジェクトとローカルの設定より後に重なるので、リポジトリの設定では上書きできない
+2. `claude.py` の `_launch_once` は、スロットを取って `recheck` を打った後、起動の直前に `marker_held(run.argv)` で、引数の `--settings` がちょうど 1 つで、その JSON（ファイルなら読んだ中身）の `env.NDF_AI_CHILD` が `"1"` かを確かめる。合成できなかったときと確かめに外れたときは、AI を起動せずに「NDF_AI_CHILD を設定で守れないので、NDF が起動する AI を起動できない」と出して止まる
 
-`--settings` より後に重なるのは、管理の設定（マシンの管理者が置く）と、組織のサーバーから配る設定だけである。どちらもリポジトリを変更できる人には変えられないので、要求の「含まない」（同じ利用者や管理者の権限での操作）として扱い、確かめない。`account_effective.effective_env` で適用後の値を確かめる案は採らない。`effective_env` は `domains/relay` にあり、`adapters/claude.py` から読むと依存の向き（`domains` → `adapters`）に反するためである。保証できない場合に起動しないのは、マーカーの無い AI が利用者のキーで接続すると、受け入れ条件 11 に反するためである。
+`--settings` より後に重なるのは、管理の設定（マシンの管理者が置く）と、組織のサーバーから配る設定だけである。どちらもリポジトリを変更できる人には変えられないので、要求の「含まない」（同じ利用者や管理者の権限での操作）として扱い、確かめない。`account_effective.effective_env` で適用後の値を確かめる案は採らない。`effective_env` は `domains/relay` にあり、起動の直前の確かめを置く `adapters/claude.py` から読むと依存の向き（`domains` → `adapters`）に反するためである。保証できない場合に起動しないのは、マーカーの無い AI が利用者のキーで接続すると、受け入れ条件 11 に反するためである。
 
 ### 異常系の処理
 
@@ -598,13 +600,15 @@ Claude Code は、本体の環境に入れたマーカーを、設定の `env` �
 | --- | --- | --- | --- | --- | --- | --- |
 | `marker_args` | 列が無い | ランタイムを足したときの入れ忘れ | 関数の中と、表の規約の検査 | 止める（起動しない） | 「<ランタイム> にマーカーの届け方が無い」。`stopped` | 表を直す |
 | `claude.py` の起動 | `--settings` にマーカーを合成できない | `--settings` が 2 つ以上ある、ファイルを読めない、JSON のオブジェクトでない | `marker_settings` と起動の直前の確かめ | 止める（起動しない） | 「NDF_AI_CHILD を設定で守れない」と理由。`stopped` | 呼び出し元か設定のファイルを直す |
+| `marker_settings` | 確かめた保存先に書けない | 保存先を別の利用者が書き込める、実パスが開いたディレクトリを指さない、書き込みの失敗 | `procinfo.shuts_out_others`・`_same_dir`・`made_files.write_new` | 止める（起動しない）。元の設定のファイルは変えない | 「NDF_AI_CHILD を設定で守れない」と理由。`stopped` | 書いた一時ファイルを消す。保存先を直して打ち直せる |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `marker_args` | Codex の `args` に `shell_environment_policy.set.NDF_AI_CHILD` があり、`settings_env` が空。Claude Code の `settings_env` にマーカーがあり、`args` が空 | — | 列の無い行と、`args` が配列でない行で止まる。表のどの行も両方の項目を持つ |
-| `marker_settings` | 権限が `FULL` の起動で、`--settings` の JSON が 1 つで `enabledPlugins` と `env.NDF_AI_CHILD` の両方を持つ | 権限が `FULL` でない起動で `--settings` が無いとき、マーカーだけの `--settings` が付く。従量アカウントの選択で `--settings` がファイルに置き換わった起動でも、合成した一時ファイルの `env` にマーカーがあり、起動の後に一時ファイルが消える | `--settings` が 2 つ、読めないファイル、配列の JSON で、起動せずに止まる |
+| `marker_settings` | 権限が `FULL` の起動で、`--settings` の JSON が 1 つで `enabledPlugins` と `env.NDF_AI_CHILD` の両方を持つ | 権限が `FULL` でない起動で `--settings` が無いとき、マーカーだけの `--settings` が付く。従量アカウントの選択で `--settings` がファイルに置き換わった起動でも、`Built.settings_file` の `env` にマーカーがあり、`AccountRun.argv` がそのファイルを指し、起動の後に消える。呼び出し元のファイルを渡すと、一時ファイルは確かめた保存先にでき、元のファイルの親には何もできない | `--settings` が 2 つ、読めないファイル、配列の JSON で、起動せずに止まる。保存先を別の利用者が書き込めると、起動せずに止まる |
+| `AccountRun.recheck` | 従量アカウントの起動で、`recheck` が調べるファイルと `AccountRun.argv` の `--settings` が同じパスで、同じ実体を指す | `recheck` の前に一時ファイルの名前を別のファイルへ差し替えると、`made_files.in_place` が外れて起動しない | — |
 | `claude.py` の起動 | リポジトリの `.claude/settings.json` の `env` が `NDF_AI_CHILD` を空にしても、起動の引数の `--settings` の層が後に重なる（`account_effective.effective_env` をテストの中で使い、適用後の値が `"1"` になることを確かめる） | — | 呼び出し元が別の `--settings` を渡すと、起動せずに止まる |
 
 ## 計画の接続先の記録

@@ -78,10 +78,10 @@
 
 ### Task 7: NDF が起動した AI の打つコマンドまでマーカーを届ける
 
-- **対象ファイル:** `plugins/ndf/src/ndf/adapters/agents.py`、`plugins/ndf/src/ndf/adapters/claude.py`、`plugins/ndf/contracts/domains/runtimes.json`、`plugins/ndf/src/ndf/domains/settings/delegate_run_cli.py`、`plugins/ndf/tests/adapters/test_agents_run.py`、`plugins/ndf/tests/adapters/test_claude.py`、`plugins/ndf/tests/domains/settings/test_delegate_run_cli.py`
-- **変更内容:** 詳細設計書の「AI の起動」。`marker_args` と表 `runtimes` の列 `child_marker_args` を足し、`claude.py` が `--settings` の JSON へマーカーを入れる。`claude.py` と `delegate_run_cli.py` は設計書の「設計の結果」に無いが、詳細設計書の「AI の起動」が足すと決めているので足す
+- **対象ファイル:** `plugins/ndf/src/ndf/adapters/agents.py`、`plugins/ndf/src/ndf/adapters/claude.py`、`plugins/ndf/src/ndf/domains/relay/account_choice.py`、`plugins/ndf/src/ndf/domains/relay/plan_claude.py`、`plugins/ndf/contracts/domains/runtimes.json`、`plugins/ndf/src/ndf/domains/settings/delegate_run_cli.py`、`plugins/ndf/tests/adapters/test_agents_run.py`、`plugins/ndf/tests/adapters/test_claude.py`、`plugins/ndf/tests/domains/relay/test_relay_plan_claude.py`、`plugins/ndf/tests/domains/settings/test_delegate_run_cli.py`
+- **変更内容:** 詳細設計書の「AI の起動」。`marker_args` と表 `runtimes` の列 `child_marker_args` を足し、`account_choice.py` の `marker_settings` が子へ渡す引数を確定する所で `--settings` の JSON へマーカーを入れ、`claude.py` の `marker_held` が起動の直前に確かめる。`claude.py`・`account_choice.py`・`plan_claude.py`・`delegate_run_cli.py` は設計書の「設計の結果」に無いが、詳細設計書の「AI の起動」が足すと決めているので足す
 - **満たす受け入れ条件:** 11
-- **進め方:** 失敗するテスト（Codex の起動の引数に `shell_environment_policy.set.NDF_AI_CHILD` がある、列の無い行で止まる、Claude Code の `--settings` の JSON がマーカーを持ちリポジトリの設定の `env` で上書きされない、別の `--settings` を渡されると起動しない）→ 通す最小の実装 → 整理。設計書の「未確認のまま残ること」にある Codex のコマンドの環境は、このタスクで NDF が使う版の Codex で確かめ、結果を単位の PR に書く。あわせて、マーカーの合成を `claude.py` の `_launch_once`（権限によらずすべての起動が通る所）に置き、権限が `FULL` でない起動と、従量アカウントの選択で `--settings` がファイルに置き換わった起動でもマーカーが残る、のテストを足す
+- **進め方:** 失敗するテスト（Codex の起動の引数に `shell_environment_policy.set.NDF_AI_CHILD` がある、列の無い行で止まる、Claude Code の `--settings` の JSON がマーカーを持ちリポジトリの設定の `env` で上書きされない、別の `--settings` を渡されると起動しない）→ 通す最小の実装 → 整理。設計書の「未確認のまま残ること」にある Codex のコマンドの環境は、このタスクで NDF が使う版の Codex で確かめ、結果を単位の PR に書く。あわせて、マーカーの合成を `plan_claude.begin`・`retry` が `AccountRun` を作る前（権限によらずすべての起動が通る所）に置き、権限が `FULL` でない起動と、従量アカウントの選択で `--settings` がファイルに置き換わった起動でもマーカーが残る、`AccountRun.recheck` が子へ渡すのと同じ設定のファイルを確かめ直す、呼び出し元の設定のファイルの親に一時ファイルを作らない、のテストを足す
 
 ### Task 8: 計画の接続先の記録を読み書きする
 
