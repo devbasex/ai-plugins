@@ -70,7 +70,7 @@ def _origin(
     g: git.Git, state: Mapping[str, Any], basis: scope_decide.Basis, head: str, confirmed: Optional[str] = None
 ) -> Optional[tuple[Mapping[str, Any], changes.Range]]:
     """`read_origin` の起点のラウンドの記録と範囲。前のラウンドが差し引いた変更が戻るかを Git で確かめる必要があれば（
-    `scope_decide.restored` が組を返す）、祖先の確かめを 1 回打ち、戻るなら起点にしない（PR 5577 の r4-1）。"""
+    `scope_decide.restored` が組を返す）、祖先の確かめを打ち、戻るなら起点にしない（PR 5577 の r4-1）。"""
     record = scope_decide.origin_record(state, basis)
     if record is None:
         return None
@@ -80,7 +80,8 @@ def _origin(
     if prev != confirmed and not _reachable_from(g, prev, head):
         return None
     back = scope_decide.restored(record, basis)
-    if isinstance(back, tuple) and not _reachable_from(g, *back):
+    # 前の head が今の head の祖先なのは確かめ済みなので、同じ組（開いた PR が続けて fast-forward した）は問い直さない（PR 5577 の r5-7）
+    if isinstance(back, tuple) and back != (prev, head) and not _reachable_from(g, *back):
         return None
     return record, changes.Range(base, prev)
 

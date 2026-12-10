@@ -34,10 +34,11 @@ def _with_merge_base(data, sha: str):
 
 
 def _on_main(r: dict, seats: list[str], base: object) -> dict:
-    """ラウンドの記録に、既定の相手役と比較基点と、MVV を読んだ（比較元の）ブランチ `main` を足す（記録の値を優先する）。
+    """ラウンドの記録に、既定の相手役と比較基点と、MVV を読んだ（比較元の）ブランチ `main` と、`--base origin/main` の `run` が書く
+    差し引いた変更の終わり（無し）を足す（記録の値を優先する）。
     比較基点の無い記録には比較基点を足さない。"""
     mvv = {scope_decide.MVV_BRANCH: "main", **(r.get(scope_decide.MVV) or {})}
-    return {"reviewers": seats, **r, **({"base": base} if base is not None else {}), scope_decide.MVV: mvv}
+    return {"reviewers": seats, scope_decide.LEFT_OUT: "", **r, **({"base": base} if base is not None else {}), scope_decide.MVV: mvv}
 
 
 def test_issue_3780_1_a_round_before_the_pr_was_remade_is_not_an_origin() -> None:

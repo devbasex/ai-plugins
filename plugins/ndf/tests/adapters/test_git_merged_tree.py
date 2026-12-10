@@ -109,6 +109,18 @@ def test_merged_start_keeps_the_start_when_the_target_is_head_and_the_pr_is_not_
     assert git_merge.merged_start(git_mod.Git(repo), start, head, head) == git_merge.MergedStart(None, ())
 
 
+def test_left_out_end_is_the_one_rule_for_the_diff_and_the_round_records(tmp_path: Path) -> None:
+    """PR 5577 の r5-2・r5-4: 差し引く変更の終わりは、差分の生成とラウンドの記録が同じ規則で決める。マージ先との merge-base が
+    起点の祖先なら差し引かない。"""
+    repo, base, start = _sprint(tmp_path)
+    head = _commit(repo, "t.txt", "t\n", "after")
+    g = git_mod.Git(repo)
+    assert git_merge.left_out_end(g, start, head, base, True) is None
+    assert git_merge.left_out_end(g, start, head, start, True) is None
+    assert (git_merge.left_out_end(g, start, head, head, True), git_merge.left_out_end(g, start, head, head, False)) == (head, None)
+    assert git_merge.merged_start(g, start, head, "0" * 40, end="") == git_merge.MergedStart(None, ())
+
+
 def test_merged_start_right_after_a_fast_forward_with_an_open_pr_is_the_tree_of_head(tmp_path: Path, monkeypatch) -> None:
     """自動マージの結果は `head` のツリーと決まるので、`merge-tree` を打たない（PR 5577 の r1-6）。"""
     repo, _, start = _sprint(tmp_path)

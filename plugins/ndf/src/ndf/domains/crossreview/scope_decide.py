@@ -36,14 +36,11 @@ UNIT = "unit"
 PR = "pr"
 # ラウンドの記録のキー（そのラウンドを回したときの状態の今の PR 番号。巻き直し `state-file --current` の前後を見分ける。#3780）
 PR_NUMBER = "pr_number"
-# ラウンドの記録のキー（そのラウンドの起動が読んだ PR が開いていたか。HEAD がマージ先の先頭の祖先のラウンドだけに書く。fast-forward
-# でマージした直後は、開いていればマージ先の変更を差し引くので、開閉で読む範囲が変わる。分かれた履歴は開閉によらず同じ範囲を読むので
-# 書かない。記録の無いラウンドは差し引かなかった（偽）とみなす。#4721 の決定 2・PR 5577 の r1-2・r2-3・r2-5）
-OPENED = "pr_opened"
-# ラウンドの記録のキー（そのラウンドの head と、差分の比較に使ったマージ先の先頭の merge-base。マージ先から差し引く範囲を決める。
-# `--base` を集めた時点に固定すると、PR をマージした後も比較基点 `BASE` は変わらないが、これが変わり、差し引いた変更が差分に戻る。
-# 記録の無いラウンド（これを足す前のバージョンが書いた）は照らさない。PR 5577 の r3-1）
-TARGET_BASE = "target_base"
+# ラウンドの記録のキー（そのラウンドの全差分が差し引いた、マージ先の変更の終わりのコミット。`git_merge.left_out_end` の値で、
+# 差し引かなければ空文字列）。`--base` を集めた時点に固定すると、PR をマージした後も比較基点 `BASE` は変わらないが、差し引く範囲は
+# 変わり、差し引いた変更が差分に戻る。記録の無いラウンド（これを足す前のバージョンが書いた）は、差し引いた範囲を決められない
+# （PR 5577 の r3-1・r5-1・r5-4）
+LEFT_OUT = "left_out"
 # ラウンドの記録のキー（そのラウンドのレビューに使った MVV。#4076）と、その中身のキー。`MVV_ID` は MVV を見分ける値
 # （`mvv_decide.identity_of`）、`MVV_BRANCH` は MVV を読んだブランチ（`--base` がコミットのときに、`review-scope` が
 # GitHub へ問い合わせずに同じブランチの MVV を読むのに使う）。MVV を読んだブランチはそのラウンドの比較元のブランチと同じ値なので、
@@ -248,9 +245,8 @@ class Basis(NamedTuple):
     単位の指示を見分ける値（`unit_id`。#4369）。`pr` は今回確認できた PR の識別子（確認できなければ None。
     #4369）で、`pr_optional` が真なら識別子の記録の無いラウンドも合う（読んだ PR の確認を求めない起動）。`number` は状態の
     今の PR 番号（`current_number`）、`rewound` はその番号が巻き直し後のものか（`is_rewound`。#3780）。
-    `base_branch` は今回の比較元のブランチ（`run` と `review-scope` はいつも渡す。#3702・PR 4638 の r1-1）。`opened` は今回
-    読んだ PR が開いていたか（None は確かめない。開閉で範囲の変わらない履歴と、開閉を読まない `review-scope`。PR 5577 の r1-2）。
-    `target_base` は今回の head とマージ先の先頭の merge-base（None は確かめない。PR 5577 の r3-1）。"""
+    `base_branch` は今回の比較元のブランチ（`run` と `review-scope` はいつも渡す。#3702・PR 4638 の r1-1）。`left_out` は今回の
+    全差分が差し引くマージ先の変更の終わり（`LEFT_OUT` と同じ形。None は確かめない。PR 5577 の r5-4）。"""
 
     base: Optional[str] = None
     reviewers: Optional[Collection[str]] = None
@@ -263,8 +259,7 @@ class Basis(NamedTuple):
     pr_optional: bool = False
     rewound: bool = False
     base_branch: Optional[str] = None
-    opened: Optional[bool] = None
-    target_base: Optional[str] = None
+    left_out: Optional[str] = None
 
 
 def current_number(state: Mapping[str, Any]) -> Optional[int]:
@@ -301,73 +296,37 @@ def _same_pr(record: Mapping[str, Any], basis: Basis) -> bool:
     return str(record[PR]).casefold() == basis.pr.casefold() if PR in record else basis.pr_optional
 
 
-# 差し引いた範囲を記録から決められない（`TARGET_BASE` を書く前のバージョンの記録。PR 5577 の r4-2）
-UNSURE = "?"
-
-
-def _end_of(record: Mapping[str, Any], target_now: Optional[str]) -> Optional[str]:
-    """ラウンドがマージ先から差し引いた変更の終わりのコミット（比較基点からこのコミットまでにマージ先で入った変更を差し引いた）。
-    差し引かなかったら None、記録から決められなければ `UNSURE`（PR 5577 の r4-1〜r4-3）。
-
-    `git_merge.merged_start` と同じ決め方をする。merge-base（`TARGET_BASE`）が比較基点なら差し引かない。head なら、開いていたときだけ
-    head まで差し引く。ほかは merge-base まで差し引く。`TARGET_BASE` の無い記録は、今の merge-base `target_now` がその比較基点と同じ
-    ときだけ、差し引かなかったと決める（マージ先が先へ進むだけなら、当時の merge-base は今の merge-base の祖先である）。"""
-    if TARGET_BASE not in record:
-        return None if target_now is not None and target_now == record.get(BASE) else UNSURE
-    target = record[TARGET_BASE]
-    if target == record.get(BASE):
-        return None
-    if target == record.get("head"):
-        return target if record.get(OPENED) is True else None
-    return target
-
-
-def _end_now(basis: Basis) -> Optional[str]:
-    """今回マージ先から差し引く変更の終わりのコミット（差し引かなければ None。`basis.target_base` があるときだけ呼ぶ）。`opened` は
-    merge-base が head のときだけ書くので、偽なら差し引かず、真なら head（＝merge-base）まで差し引く。"""
-    if basis.target_base == basis.base or basis.opened is False:
-        return None
-    return basis.target_base
-
-
-def _same_subtraction(record: Mapping[str, Any], basis: Basis) -> bool:
-    """ラウンドを読んだときと今回とで、マージ先から実際に差し引いた範囲が同じか（PR 5577 の r1-2・r3-1・r4-3）。比較基点は
-    `_matches` が照らすので、差し引いた変更の終わりを比べる。merge-base の SHA が変わっても、どちらも差し引かなければ同じである
-    （マージ先を取り込まずに収束した PR を、マージした後に読み直す。r4-4）。記録から決められなければ違うとみなす（r4-2）。"""
-    if basis.target_base is None:
-        return True
-    end = _end_of(record, basis.target_base)
-    return end != UNSURE and end == _end_now(basis)
+def same_subtraction(record: Mapping[str, Any], basis: Basis) -> bool:
+    """ラウンドを読んだときと今回とで、マージ先から実際に差し引いた範囲が同じか（PR 5577 の r1-2・r3-1・r4-3・r5-2）。比較基点は
+    `_matches` が照らすので、差し引いた変更の終わり（`LEFT_OUT`）を比べる。範囲の記録の無いラウンドは、差し引いた範囲を決められない
+    ので違うとみなす（r4-2・r5-1）。"""
+    return basis.left_out is None or (LEFT_OUT in record and record[LEFT_OUT] == basis.left_out)
 
 
 def restored(record: Mapping[str, Any], basis: Basis) -> bool | tuple[str, str]:
     """前のラウンドの head を差分の起点にすると、そのラウンドが差し引いたマージ先の変更が今回の全差分に戻り、誰も読まないか
-    （PR 5577 の r3-1・r4-1・r4-2）。真なら起点にしない。`(前, 今)` なら、前が今の祖先でなければ戻る（呼び手が Git で確かめる）。
+    （PR 5577 の r3-1・r4-1・r5-1）。真なら起点にしない。`(前, 今)` なら、前が今の祖先でなければ戻る（呼び手が Git で確かめる）。
 
-    head が進むと merge-base も変わるので、一致では照らさない。前のラウンドが差し引いた変更の終わり（`_end_of`）が、今回の全差分が
-    除く範囲の終わりの祖先なら戻らない。今回の終わりは、差し引かない（merge-base が head で PR が閉じている）なら比較基点、ほかは
-    merge-base である。マージ先をリベースして merge-base が前へ戻ると、前に差し引いた変更が戻る。`basis.target_base` の無い起動
-    （確かめない）は戻らないとみなす。
-
-    `TARGET_BASE` の無い記録は、差し引いたとしても当時の merge-base まで（マージ先が先へ進むだけなら、今の merge-base の祖先）
-    なので、今回も merge-base まで差し引くなら戻らない。今回が差し引かない（PR が閉じて merge-base が head）ときだけ、差し引か
-    なかったと決められなければ戻るとみなす（PR 5577 の r4-2）。"""
-    if basis.target_base is None:
+    head が進むと差し引く範囲も変わるので、一致では照らさない。前のラウンドが差し引いた変更の終わりが、今回の全差分が除く範囲の
+    終わり（今回が差し引くならその終わり、差し引かないなら比較基点）の祖先なら戻らない。マージ先をリベースして merge-base が前へ
+    戻ると、前に差し引いた変更が戻る。範囲の記録の無いラウンドは、差し引いた範囲を決められないので戻るとみなす。`basis.left_out`
+    の無い起動（確かめない）は戻らないとみなす。"""
+    if basis.left_out is None:
         return False
-    if TARGET_BASE not in record and basis.opened is not False:
+    if LEFT_OUT not in record:
+        return True
+    end = record[LEFT_OUT]
+    if not end:
         return False
-    end = _end_of(record, basis.target_base)
-    if end is None:
-        return False
-    later = basis.base if basis.opened is False else basis.target_base
-    if end == UNSURE or later is None:
+    later = basis.left_out or basis.base
+    if not isinstance(end, str) or later is None:
         return True
     return False if end == later else (end, later)
 
 
-def subtracted(record: Mapping[str, Any], target_now: Optional[str] = None) -> bool:
-    """ラウンドがマージ先の変更を差し引いて読んだとみなすか（決められない記録も含む）。`target_now` は今の merge-base（`_end_of`）。"""
-    return _end_of(record, target_now) is not None
+def subtracted(record: Mapping[str, Any]) -> bool:
+    """ラウンドがマージ先の変更を差し引いて読んだとみなすか（範囲の記録の無いラウンドも含む）。"""
+    return record.get(LEFT_OUT) != ""
 
 
 def _matches(record: Mapping[str, Any], basis: Basis, checked: bool = True) -> bool:
@@ -385,7 +344,7 @@ def _matches(record: Mapping[str, Any], basis: Basis, checked: bool = True) -> b
     # 単位の指示の無いラウンドはキーを持たず、指示の無い起動（`unit_id` は空）と合う
     if basis.unit is not None and (record[UNIT] if UNIT in record else "") != basis.unit:
         return False
-    if not _same_pr(record, basis) or not _same_subtraction(record, basis):
+    if not _same_pr(record, basis) or not same_subtraction(record, basis):
         return False
     if basis.base_branch is not None and _mvv_record(record).get(MVV_BRANCH) != basis.base_branch:
         return False

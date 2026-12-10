@@ -367,11 +367,12 @@ def test_a_fast_forward_of_the_target_is_left_out_only_while_the_pr_is_open(repo
 @pytest.mark.parametrize(("read", "expect"), [(True, True), (False, False), (None, False)])
 def test_the_round_diff_tells_whether_the_pr_read_is_open(monkeypatch: pytest.MonkeyPatch, read: object, expect: bool) -> None:
     seen: list[bool] = []
-    monkeypatch.setattr(changes, "merged_since", lambda _g, _base, _head, _target, _known, opened: seen.append(opened))
+    monkeypatch.setattr(changes, "merged_since", lambda _g, _base, _head, _target, _known, opened, end: seen.append((opened, end)))
     pr = None if read is None else threads.ReadPr("o/r#9", "feat/x", "h0", "o/r", bool(read))
-    run = SimpleNamespace(g=None, cfg=SimpleNamespace(target_commit=None, base_commit="b"), merge_bases={}, read_pr=pr)
+    # HEAD がマージ先の祖先（fast-forward の直後）。差し引く変更の終わりは、ラウンドの記録と同じ値を渡す（PR 5577 の r5-4）
+    run = SimpleNamespace(g=None, cfg=SimpleNamespace(target_commit=None, base_commit="b"), merge_bases={"h": "h"}, read_pr=pr)
     reviewing.merged_diff(run, "s", "h")
-    assert seen == [expect]
+    assert seen == [(expect, "h" if expect else "")] and run.merge_bases["left-out:s..h"] == seen[0][1]
 
 
 @pytest.mark.parametrize("merge_base", ["h", "m"])

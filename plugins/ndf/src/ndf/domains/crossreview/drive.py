@@ -522,8 +522,7 @@ def _basis(run: _Run, head: str, stand_in: bool = False) -> scope_decide.Basis:
         pr_optional=not run.cfg.check_pr,
         rewound=rewound,
         base_branch=run.mvv_branch,
-        opened=(run.read_pr is not None and run.read_pr.opened) if reviewing.target_base(run, head) == head else None,
-        target_base=reviewing.target_base(run, head),
+        left_out=reviewing.left_out(run, base, head),
     )
 
 
@@ -636,9 +635,7 @@ def _round_record(run: _Run, slot: rd.Slot, prep: reviewing.Prepared) -> dict[st
         record[scope_decide.UNIT] = scope_decide.unit_id(run.cfg.unit)
     if run.read_pr is not None:
         record[scope_decide.PR] = run.read_pr.ident
-    record[scope_decide.TARGET_BASE] = reviewing.target_base(run, prep.head)
-    if record[scope_decide.TARGET_BASE] == prep.head:
-        record[scope_decide.OPENED] = run.read_pr is not None and run.read_pr.opened
+    record[scope_decide.LEFT_OUT] = reviewing.left_out(run, prep.base, prep.head)
     if run.filled:
         # 埋めた後のすべてのラウンドに書く（#3955）
         record[scope_decide.FILLED] = [f.record() for f in run.filled]

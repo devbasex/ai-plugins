@@ -609,13 +609,15 @@ def _hunk_rows(hunk: Hunk) -> range:
     return range(hunk.head, hunk.head + sum(x.head is not None for x in hunk.lines))
 
 
-def merged_since(g: git.Git, start: str, head: str, base: str, target: Optional[str] = None, opened: bool = False) -> MergedDiff:
+def merged_since(
+    g: git.Git, start: str, head: str, base: str, target: Optional[str] = None, opened: bool = False, end: Optional[str] = None
+) -> MergedDiff:
     """起点 `start` から `head` までの差分から、起点より後にマージ先 `base` のマージで入った変更を行の単位で差し引く。比較の起点は
-    `git_merge.merged_start` が決める（引数はそのまま渡す）。衝突したファイルは `start..head` の差分にし、その塊を帰属を判定できないと記録する。"""
+    `git_merge.merged_start` が決める（引数はそのまま渡す。`end` は求め済みの差し引く変更の終わり）。衝突したファイルは `start..head` の差分にし、その塊を帰属を判定できないと記録する。"""
     # 同じ SHA どうしの差分は空なので Git を起動しない
     if start == head:
         return MergedDiff(start, head)
-    tree, conflicted = git_merge.merged_start(g, start, head, base, target, opened)
+    tree, conflicted = git_merge.merged_start(g, start, head, base, target, opened, end)
     if tree is None:
         return MergedDiff(start, head, review_diff(g, start, head))
     excluded = [f":(top,exclude,literal){path}" for path in conflicted]
