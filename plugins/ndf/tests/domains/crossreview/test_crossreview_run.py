@@ -160,7 +160,7 @@ def seat_of(spec: agents.Launch) -> str:
 
 
 # 修正担当の結果に載る指摘の id と、その指摘を作ったもの・上限 4 の最後でない通常ラウンドの記録の種類（#4850 の決定 2）
-MADE_BY, NORMAL = (("n1", "ndf"), ("r1-1", "codex")), {"kind": "normal", "last": False}
+MADE_BY, NORMAL = (("n1", "ndf"), ("r1-1", "codex")), {"kind": "normal", "last": False, "handed_given": []}
 
 
 def _run(capsys, monkeypatch, fake: Fake, wt: Path, *extra: str) -> tuple[int, dict]:

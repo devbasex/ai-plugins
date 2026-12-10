@@ -68,12 +68,13 @@ class _FinalCheck(NamedTuple):
     unsent: int = 0
 
 
-def _check_final_head(run: MvvRun, final: str, rounds: int) -> _FinalCheck:
+def _check_final_head(run: MvvRun, final: str, rounds: int, local: Optional[str] = None) -> _FinalCheck:
     """終わり方を決める前に根拠の記述を確かめる。最後の修正で増えた・直った誤りを、判定の前に状態ファイルへ残す（変わらなければ
-    書かない）。指摘にするのは PR に届いたコミットの誤りだけで、手元だけに残ったコミットの誤りは別に確かめて件数だけを判定に使う。"""
+    書かない）。指摘にするのは PR に届いたコミットの誤りだけで、手元だけに残ったコミットの誤りは別に確かめて件数だけを判定に使う。
+    `local` は手元の最後のコミット（None なら記録から選ぶ。上限で止まった結果を返すときは止まったときの head を渡す。#5108）。"""
     if criteria_decide.approved(run.snapshot) is None:
         return _FinalCheck(True)
-    local = _final_head(run, final, rounds)
+    local = local or _final_head(run, final, rounds)
     checked, wrote = _check_sent(run, rounds)
     held = run.data.pop(fin.UNSENT_CITATIONS, None)
     unsent = _check_unsent(run, local) if local != run.sent else 0

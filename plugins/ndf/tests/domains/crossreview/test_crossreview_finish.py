@@ -122,7 +122,8 @@ def test_secrets_in_findings_do_not_reach_the_result(tmp_path: Path, capsys: pyt
     token = "ghp_" + "a" * 20
     left = {"id": "F1", "text": f"止まる {token}", "outcome": fin.UNRESOLVED, "severity": "major"}
     wrong = {"id": "r1-n1", "text": "secret.md の「owner/private」", "outcome": fin.UNRESOLVED, "severity": "major", "by_ndf": True}
-    done = {"id": "R1", "text": "足す", "outcome": fin.SKIPPED, "reason": f"別で扱う {token}"}
+    # 足すべき内容を扱った行の本文は、渡した足すべき内容の本文と同じになる（本文が違えば別の内容とみなす。PR 5584 の r2-2）
+    done = {"id": "R1", "text": f"足す {token}", "outcome": fin.SKIPPED, "reason": f"別で扱う {token}"}
     rebuild = _rebuild(tmp_path, [{"id": "R1", "text": f"足す {token}"}])
     for findings in ([left, done], [left, wrong, done]):
         path = _summary(tmp_path, fin.MAX_ROUNDS, 2, findings)

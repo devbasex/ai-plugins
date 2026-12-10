@@ -43,11 +43,9 @@
 
 状態ファイルへ rounds・reviewed_sections・ジャーナル（findings）をラウンドごとに書き、終わったら、最後のコミットの根拠の記述を
 確かめてから `summary.json`（`finish_decide` が読む形）を書き、MVV に反するとした指摘を MVV の記録に残す（#4076）。始めに worktree の管理情報を確かめ（#3109）、origin の先頭へ合わせ（#2440）、
-前の起動が残した修正の結果ファイルを読み込む（#2770）。別の保存先で始めた起動は、前の実行が PR に開いたまま残した
-自分の指摘のスレッドと、最新の記録のコメントに残ったスレッドの無い未解決の指摘を引き継ぐ（`carry`。#3941）。最後のラウンドが収束か責了で、そのラウンドテストが同じ head・設定で通っていて、その head（責了は責了としたコミット）と比較基点（`--base` と HEAD の
-merge-base の SHA）と MVV とレビューの単位の指示が今と同じで、今回の相手役が全員そのラウンドを読んでいれば、相手役を起動せずに前回の結果を返す（#3941）。修正の結果は状態ファイルへ書いてから結果ファイルを
-ラウンドの名前へ移し、送る（push が例外で止まっても、次の起動が記録から再開できる）。前の起動が送れなかった修正の
-コミットが残っていれば、始めに送ってから進む。
+前の起動が残した修正の結果ファイルを読み込む（#2770）。別の保存先で始めた起動は、前の実行が PR に開いたまま残した自分の指摘のスレッドと、最新の記録のコメントに残ったスレッドの無い未解決の指摘を引き継ぐ（`carry`。#3941）。収束か責了で終わった
+結果と、上限で止まった区分の結果は、HEAD とレビューの条件が変わらなければ相手役を起動せずに返す（条件は `drive_reuse`。#3941・#5108）。
+修正の結果は状態ファイルへ書いてから結果ファイルをラウンドの名前へ移して送り、送れなかったコミットは次の起動が始めに送る。
 """
 
 from __future__ import annotations
@@ -70,6 +68,7 @@ from ndf.domains.crossreview import (
     drive_heavy,
     drive_mvv,
     drive_origins,
+    drive_reuse,
     drive_tests,
     experiment,
     fixer,
@@ -215,6 +214,8 @@ class _Run:
     ci_seen: dict[str, dict[str, Any]] = field(default_factory=dict)
     # PR を通したラウンドの計画（`_drive_rounds` が前回の結果を返すかを決める前に作る。#4850 の決定 2・4）
     plan: Optional[rd.RoundPlan] = None
+    # 名前のある区分の、新しいラウンドと同じ保存で状態へ書く変更要求の回数（増えていなければ None。#5108 の決定 2）
+    rejections: Optional[int] = None
 
     @property
     def mvv_items(self) -> tuple[str, ...]:
@@ -260,7 +261,7 @@ def _ingest_pending(run: _Run) -> None:
         raise DriveStopped("work_stopped", str(gate.reason))
     if gate.kind == fixgate_decide.INGEST and pending is not None:
         try:
-            last["fix"] = fixer.take_fix(run, pending, len(rounds))
+            last["fix"] = fixer.take_fix(run, pending, len(rounds), handed=rd.fixer_handed(last, run.cfg.handed))
         except store.FixResultMismatch as exc:
             raise DriveStopped("invalid", f"前の起動が残した修正の結果を読み込めない: {exc}") from exc
         fixer.check_advanced(run, last)
@@ -360,13 +361,16 @@ def _ingest_citations(run: _Run, errors: Optional[list[dict[str, Any]]], round_n
     return wrote
 
 
-def _summary(run: _Run, final: str, ran: Sequence[Mapping[str, Any]], reused: bool = False) -> Outcome:
+def _summary(
+    run: _Run, final: str, ran: Sequence[Mapping[str, Any]], reused: bool = False, spent: Optional[drive_reuse.Exhausted] = None
+) -> Outcome:
     """要約を書いて結果を返す。`ran` は今回の起動で再開・実行したラウンドの記録で、その数を終えたラウンドの数にする（前回の結果を
     返すときは状態ファイルのラウンドのすべて）。レビュー済みの HEAD は `ran` から選ぶ。再開したラウンドの後ろに別の区分のラウンドが
     あっても、その記録を今回のものとしない（#5120）。
-    前回の結果は、根拠の記述を確かめ終えた head のものだけを返すので、確かめ直さない（`scope_decide.read_by_all_head`）。"""
-    rounds = len(ran)
-    check = drive_mvv._FinalCheck(True) if reused else drive_mvv._check_final_head(run, final, rounds)
+    前回の収束と責了は、根拠の記述を確かめ終えた head のものだけを返すので、確かめ直さない（`scope_decide.read_by_all_head`）。上限で
+    止まった結果 `spent` はそうとは限らないので、止まったときの head で確かめ直し、引き継いだ足すべき内容を要約に残す（#5108）。"""
+    rounds, (local, carried) = len(ran), (spent.head, spent.carried) if spent is not None else (None, ())
+    check = drive_mvv._FinalCheck(True) if reused and local is None else drive_mvv._check_final_head(run, final, rounds, local)
     if not reused:  # 前回の結果を返すだけの打ち直しは、別の費用を負う先に指標を書かない
         experiment.record(run.data, list(run.journal.rows.values()), run.seats, final)
     path = run.cfg.state_dir / SUMMARY_NAME
@@ -375,7 +379,7 @@ def _summary(run: _Run, final: str, ran: Sequence[Mapping[str, Any]], reused: bo
     review = fin.Review(
         final, rounds, run.journal.findings(), check.checked, check.unsent, run.stop or drive_tests.unsigned_stop(final, last)
     )
-    review = review._replace(tests=tests if isinstance(tests, dict) else None, signed_off=signed, extension=run.extension)
+    review = review._replace(tests=tests if isinstance(tests, dict) else None, signed_off=signed, extension=run.extension, carried=carried)
     store.write_object(path, fin.summary_of(review, run.ref.origin_pr))
     results, failed = drive_mvv._mvv_results(run)
     read = reviewed_pr.read_by_all_this_run(ran)
@@ -639,7 +643,14 @@ def _round_record(run: _Run, slot: rd.Slot, prep: reviewing.Prepared) -> dict[st
     if run.filled:
         # 埋めた後のすべてのラウンドに書く（#3955）
         record[scope_decide.FILLED] = [f.record() for f in run.filled]
+    record[rd.HANDED_GIVEN] = [{"id": h.id, "text": h.text} for h in run.journal.pending(run.cfg.handed)[1]]
     return record
+
+
+def _count_rejections(run: _Run, data: dict[str, Any]) -> None:
+    """新しいラウンドを残す状態 `data` に変更要求の回数も書く（回数だけ先に保存すると、中断後の再実行が増加を見落とす。#5108）。"""
+    if run.rejections is not None:
+        data[rd.GATE_REJECTIONS] = run.rejections
 
 
 def _round_results(run: _Run, round_no: int, prep: reviewing.Prepared, launch: Launcher) -> reviewing.Reviewed:
@@ -670,6 +681,7 @@ def _keeping(run: _Run, slot: rd.Slot, prep: reviewing.Prepared, got: reviewing.
     def judging(spec: agents.Launch) -> agents.AgentStatus:
         data = store.read_state(run.ref)
         data[store.PENDING_REVIEW] = reviewing.pending(run, _round_record(run, slot, prep), prep, got)
+        _count_rejections(run, data)
         store.write_object(run.ref.path, data)
         return launch(spec)
 
@@ -707,6 +719,7 @@ def _round(run: _Run, slot: rd.Slot, launch: Launcher) -> Optional[str]:
     if checked.record:  # 中断した起動の出力も保存先に残るので、このラウンドの起動の保存できた出力を名指す（回答の有無は表さない）
         record[verify_decide.ROUND_KEY] = checked.record
     rounds.append(record)
+    _count_rejections(run, run.data)
     drive_origins.record_origins(run, record, prep)
     run.data.pop(store.PENDING_REVIEW, None)
     if unread:
@@ -746,6 +759,8 @@ def _judged(run: _Run, slot: rd.Slot, record: dict[str, Any], prep: reviewing.Pr
         # 直しても、その修正を相手役が読む回が残らない。critical は未解決のまま欠けに残して人へ戻す（#4850 の決定 4）
         record["verdict"] = fin.MAX_ROUNDS
         run.warnings.append(CRITICAL_LEFT.format(n=slot.round))
+        if (digest := drive_tests.stopped_settings(run)) is not None:  # テストの前に止まるので、開き直しで比べる設定を残す（#5108）
+            record[rd.STOPPED_TEST_SETTINGS] = digest
         return fin.MAX_ROUNDS
     record["verdict"] = CHANGES_REQUIRED if pre is rd.PreFix.FIX else fin.CONVERGED
     if pre is rd.PreFix.FIX:
@@ -802,25 +817,8 @@ def _fix_required(
 
 
 def _reusable(run: _Run) -> tuple[bool, bool]:
-    """前回の結果をそのまま返せるか（最後のラウンドが収束か責了で、その head（責了は責了としたコミット）が今の HEAD、比較基点が
-    今の `--base` と HEAD の merge-base の SHA と同じで、今回の相手役が全員そのラウンドを読んでいて、未解決の指摘も決めていない足すべき内容も無い）。
-    比較基点が違えば PR の全差分が変わっている（PR 3944 の r2-1）。読んでいない相手役がいれば全差分から読ませる（r2-2）。
-    そのラウンドと今の重点が違えば、足した重点でまだ読んでいないので回し直す（r4-3）。単位の指示の中身が違えば、今の範囲で
-    まだ読んでいないので回し直す（#4369）。PR を巻き直した後（#3780）と、そのラウンドが読んだ PR が違うとき（#4369。識別子の記録が無い
-    ラウンドは、読んだ PR の確認を求める起動だけが違うとみなす）は回し直す。MVV が違えば、今の MVV に反しないかをまだ
-    確かめていないので回し直す（#4076）。2 つ目の値は `scope_decide.rereads_earlier_version`（計画の `reread`。PR 5577 の r8-4）。"""
-    last = store.last_round(run.data)
-    if last.get("verdict") not in fin.REVIEWED:
-        return False, False
-    head = run.g.rev_parse("HEAD")
-    # 前回埋めた席を欠けた相手役の代わりにも数える（名指しが 1 者なら数えない。#3955）。テストの記録も同じ head・設定で要る（#4850）
-    basis, digest = _basis(run, head, run.cfg.may_fill), drive_tests.test_settings(run)
-    reusable = scope_decide.reusable_record(last, basis, head, digest)
-    if not reusable and not scope_decide.rereads_earlier_version(last, basis, head, digest):
-        return False, False
-    open_, handed = run.journal.pending(run.cfg.handed)
-    settled = not open_ and not handed
-    return settled and reusable, settled and not reusable
+    """前回の収束か責了の結果をそのまま返せるかと、読み直すか（`drive_reuse.reviewed_result`）。"""
+    return drive_reuse.reviewed_result(run, lambda head: _basis(run, head, run.cfg.may_fill))
 
 
 def drive(
@@ -889,6 +887,8 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
         run.process.append({"run": f"round {len(every)}", "result": f"head が変わっていないので前回の結果（{previous}）を返した"})
         seats.reused_warnings(run)
         return _summary(run, previous, every, reused=True)
+    if (spent := _exhausted(run)) is not None:
+        return spent
     run.remarks = prior.comments
     run.unread_reviews = lambda: carry.read_reviews(prs, run.warnings)
     run.warnings += [seats.filled_warning(f, "起動の前") for f in cfg.prefilled]
@@ -898,8 +898,17 @@ def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.Reader
     return _rounds_from(run, launch)
 
 
+def _exhausted(run: _Run) -> Optional[Outcome]:
+    """上限で止まった区分の結果を返せるなら、相手役を起動せずに返す（`drive_reuse.exhausted`。#5108 の受け入れ条件 1・2）。"""
+    spent = drive_reuse.exhausted(run, _run_pool(run), _pending_record(run), lambda head: _basis(run, head, run.cfg.may_fill))
+    if spent is None:
+        return None
+    return _summary(run, fin.MAX_ROUNDS, spent.rows, reused=True, spent=drive_reuse.restore_stop(run, spent))
+
+
 def _plan(run: _Run) -> rd.RoundPlan:
-    """PR を通したラウンドの計画。変更要求の回数は `--gate-rejections` と状態の記録の大きいほうを状態へ書く（#4850 の決定 4）。"""
+    """PR を通したラウンドの計画。変更要求の回数は `--gate-rejections` と状態の記録の大きいほうを状態へ書く（#4850 の決定 4）。名前の
+    ある区分では、ここでは書かずに新しいラウンドと一緒に書く（`_count_rejections`。#5108 の決定 2）。"""
     recorded = run.data.get(rd.GATE_REJECTIONS)
     counts = rd.Counts(run.cfg.max_rounds, run.cfg.extension_rounds, run.cfg.gate_rejections, recorded if type(recorded) is int else 0)
     try:
@@ -910,6 +919,8 @@ def _plan(run: _Run) -> rd.RoundPlan:
     if plan.rejections and plan.rejections != recorded:
         run.data[rd.GATE_REJECTIONS] = plan.rejections
         _save(run)
+    if _run_pool(run) and counts.rejections > counts.recorded_rejections:
+        run.rejections = counts.rejections
     return plan
 
 
@@ -981,19 +992,9 @@ def _pooled(run: _Run) -> list[Mapping[str, Any]]:
     return rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run))
 
 
-def _unread_fix(last: Mapping[str, Any]) -> bool:
-    """区分の最後のラウンドに、相手役がまだ読んでいない修正が残るか。責了（`signed_off`）で終えたラウンドの修正は、直した側の責任で
-    レビュー済みと同じに扱うので数えない。"""
-    return last.get("verdict") != fin.SIGNED_OFF and rd.unreviewed_fix(last)
-
-
 def _no_reserve(run: _Run, plan: rd.RoundPlan, first: int, resumed: Sequence[Mapping[str, Any]]) -> Outcome:
     """延長ラウンドが残らないので何も起動せずに `incomplete` で止め、続けるのに要る値と最後の修正が読まれたかを要約へ残す（#5120）。
-    読まれていない修正は重要度を問わずに判定する（major の修正を送った後に誤りで止まった区分も載せる）。critical の修正を読み直す
-    要否は、テストの再開の前の判定（`rd.reserve_short`）が別に決める。"""
-    detail = rd.no_reserve_detail(plan, _run_pool(run), run.cfg.settings.limits_ignored)
-    run.stop = ("incomplete", detail)
-    pooled = _pooled(run)
-    run.extension = fin.extension_record(rd.required_extension(plan), bool(pooled) and _unread_fix(pooled[-1]))
+    critical の修正を読み直す要否は、テストの再開の前の判定（`rd.reserve_short`）が別に決める。"""
+    detail = drive_reuse.reserve_stop(run, plan, _run_pool(run), _pooled(run))
     run.note(first, "plan", "延長ラウンドが残らない", detail)
     return _summary(run, fin.MAX_ROUNDS, _this_run(run, first, resumed))
