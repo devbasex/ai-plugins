@@ -74,7 +74,7 @@
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/tickets/cli.py`、`plugins/ndf/tests/domains/tickets/test_cli.py`
 - **変更内容:** 詳細設計書の「キーの登録のコマンド」。`main` の先頭で `key` を振り分け、`key_main`・`_read_key_input` を足す
 - **満たす受け入れ条件:** 4、5
-- **進め方:** 失敗するテスト（リポジトリの外で `NDF_FACTORY_RUN` があっても `set` が通り、その後に読み書きできる、マーカーのあるプロセスで `set`・`remove` を断る、`--url` を受け付けない）→ 通す最小の実装 → 整理。あわせて、`NDF_FACTORY_RUN` のあるプロセスで `set --replace` と `remove` を断り記録に `refused` が残る、`status` が接続先ごとに最後の操作を出す、のテストを足す
+- **進め方:** 失敗するテスト（リポジトリの外で `NDF_FACTORY_RUN` があっても `set` が通り、その後に読み書きできる、マーカーのあるプロセスで `set`・`remove` を断る、`--url` を受け付けない）→ 通す最小の実装 → 整理。あわせて、`NDF_FACTORY_RUN` のあるプロセスで `set --replace` と `remove` を断り記録に `refused` が残る、`status` が接続先ごとに最後の操作を出す、のテストを足す。操作の記録は、入れ替えの直後の中断と確定の行の書き込みの失敗の後に、次の `status` と `set` が成否と実行者を出すこと、表示用の形が重なる 2 つの接続先を `endpoint_id` で見分けること、のテストを足す
 
 ### Task 7: NDF が起動した AI の打つコマンドまでマーカーを届ける
 

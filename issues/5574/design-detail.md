@@ -130,7 +130,7 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 | `set_key` | 同上 | 新設 | `(endpoint: str, key: str, replace: bool, actor: KeyActor) -> KeyOp` | ロックの下で、接続先のキーを置くか置き換え、ファイル全体を入れ替える。既存のキーの置き換えは戻せない操作で、設計書の「人へ残す判断」に載せる |
 | `remove_key` | 同上 | 新設 | `(endpoint: str, actor: KeyActor) -> bool` | ロックの下で、接続先の項目だけを消す。項目が無ければファイルを変えずに偽を返す。削除は戻せない操作で、設計書の「人へ残す判断」に載せる |
 | `key_status` | 同上 | 新設 | `() -> KeyStatus` | 接続先ごとの状態と、形の違う項目名の件数を返す。キーの値を返さない。項目の状態は `_parse_entries` の結果をそのまま使う |
-| `append_key_log` | 同上 | 新設 | `(op: str, endpoint: str, actor: KeyActor) -> None` | 操作の記録に 1 行を足す。キーの値とベースパスを書かない |
+| `append_key_log` | 同上 | 新設 | `(row: KeyLogRow) -> None` | 操作の記録に 1 行を足して `fsync` する。行の項目と、予告と確定の順序は「キーの登録のコマンド」の「操作の記録」のとおり。キーの値とベースパスを書かない |
 | `_parse_entries` | 同上 | 新設 | `(raw: bytes) -> Entries` | UTF-8 の JSON を、重複した項目名を検出しながら読み、項目を「使える」「値が使えない（原因つき）」「項目名が違う」に分ける |
 | `_rewrite_keys` | 同上 | 新設 | `(change: Callable[[dict[str, str]], Optional[dict[str, str]]]) -> bool` | ロックを取ってから読み、`change` の結果を一時ファイル経由で入れ替える。`change` が `None` を返せば書かない |
 
@@ -203,6 +203,7 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 | `Entries` | 型（`NamedTuple`） | 同上 | `keys: dict[str, str]`、`bad_values: dict[str, Cause]`（項目名から原因 `empty` か `unreadable`）、`bad_names: int` |
 | `KeyActor` | 型（`NamedTuple`） | 同上 | `actor: str`（`user`・`factory`）、`route: str`（`terminal`・`stdin`・`factory_job`） |
 | `KeyOp` | 型（`StrEnum`） | 同上 | `placed`・`unchanged`・`replaced` |
+| `KeyLogRow` | 型（`NamedTuple`） | 同上 | 「キーの登録のコマンド」の「操作の記録」の表の項目。`before`・`after` は予告の行だけが持ち、ほかの行では `None` |
 | `KeyStatus` | 型（`NamedTuple`） | 同上 | `rows: tuple[StatusRow, ...]`、`bad_names: int`、`refusal: Optional[Refusal]` |
 
 ### 並行と排他
@@ -234,7 +235,7 @@ plugins/ndf/contracts/domains/{env,runtimes}.json
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `read_key` | 2 つの接続先を持つファイルから今の接続先のキーを返す | 末尾の `/` や大文字のホストの違う `REDMINE_URL` でも同じ項目を読む | 無い・権限が広い（`.config` が `0775`）・リンク・ACL・壊れた JSON・オブジェクトでない・重複・空・型違いの各場合に `Cause` と理由が合い、理由にキーの値が無い。空文字は「空」、数の値は「読めない」になる。壊れた JSON と重複の理由に `set` の案内が無く、直し方の手順がある |
-| `set_key` | 新しい接続先を足し、ほかの項目を残す。作ったディレクトリが `0700`、ファイルが `0600`。操作の記録に `placed` の 1 行が足され、キーとベースパスが無い | 同じ接続先へ同じ値を打つと書かずに成功する（`unchanged`）。違う値は `replace` が偽なら止まり、真なら置き換わる。指定した接続先の値だけが空か型違いのファイルで、その項目が置き換わり、ほかの項目が前と同じ値で残る | ほかの項目の形が違う・重複・壊れた JSON・一時ファイルの ACL で書かずに止まり、ファイルが前と同じ中身で、一時ファイルが残らない |
+| `set_key` | 新しい接続先を足し、ほかの項目を残す。作ったディレクトリが `0700`、ファイルが `0600`。操作の記録に `placed` の予告と確定の 2 行が足され、キーとベースパスが無い | 同じ接続先へ同じ値を打つと書かずに成功する（`unchanged`）。違う値は `replace` が偽なら止まり、真なら置き換わる。指定した接続先の値だけが空か型違いのファイルで、その項目が置き換わり、ほかの項目が前と同じ値で残る | ほかの項目の形が違う・重複・壊れた JSON・一時ファイルの ACL で書かずに止まり、ファイルが前と同じ中身で、一時ファイルが残らない |
 | `remove_key` | 指定の項目だけが消える | 項目が無ければファイルを変えずに偽。指定した接続先の値だけが型違いなら、その項目だけが消える | 書かずに止まる場合は `set_key` と同じ |
 | `key_status` | 接続先ごとに表示用の形で並ぶ | 形の違う項目名は件数だけ。空文字の項目は「空」、型違いの項目は「形が違う」で出る | 権限の外れを一覧に出す。出力に元の不正な値が無い |
 | `_rewrite_keys` | ロックを取った後に読む | A がロックを持つ間に始めた B は、A の入れ替えの後の中身を読む | `os.replace` の失敗で一時ファイルが消える |
@@ -492,7 +493,28 @@ macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた
   - 副作用: `set_key`・`remove_key` を通してキーのファイルを書く
 - 引数は argparse で読まない。`argv` がちょうど `["set"]`・`["set", "--replace"]`・`["remove"]`・`["status"]` のどれか（と `-h`・`--help`）でなければ、入力値を引用しない決まった文「`ndf tickets key` は `set`（置き換えは `set --replace`）・`remove`・`status` だけを受け、ほかの引数を受け付けない。キーは標準入力、接続先は `REDMINE_URL` で渡す」を標準エラーへ出し、終了コード 2 を返す。argparse の誤りは、不明なオプションと値を標準エラーに引用するので、利用者が誤って `--key <値>` を打つと、キーが標準エラーの収集先に残るためである
 - 置き換えと削除の確かめ: `set_key` は、同じ接続先に同じ値があれば書かずに成功し、違う値があれば `replace` が偽のときは書かずに止まる（原因「登録済み」）。`--replace` と `remove` は、登録済みのキーを消す操作なので、利用者本人の操作に限る。`NDF_FACTORY_RUN` のあるプロセス（Factory の実行ジョブ）では、キーの準備を任されていても断る。準備を任せることは、登録済みのキーを消す承認を含まないためである
-- 操作の記録: `set`・`set --replace`・`remove` は、`redmine.lock` を持ったまま、ファイルを入れ替えた後に `append_key_log` で 1 行を足す。記録はホームの `.local/state/ndf/redmine/key-log.jsonl`（「接続先を残すファイルの確かめ」の規則で守る `0600`）で、項目は `at`（UTC の日時）・`op`（`placed`・`unchanged`・`replaced`・`removed`・`refused`）・`endpoint`（表示用の形）・`actor`（`NDF_FACTORY_RUN` があれば `factory`、無ければ `user`）・`route`（`factory_job`・`terminal`・`stdin`）である。キーの値とベースパスは書かない。`status` は接続先ごとに最後の行の `op`・`actor`・`at` を出す。記録を書けなければ、ファイルの入れ替えの前に止まる
+- 操作の記録: キーの変更と操作の記録は、どこで中断しても、後から変更の成否と実行者を突き合わせられる順序で書く。記録は 1 回の操作を「予告」と「確定」の 2 行で残し、予告の行には入れ替える前と後のファイルの SHA-256 を書く。こうすると、入れ替えの直後に中断しても、確定の行を書けなくても、今のファイルの SHA-256 と比べて成否が分かる。`set`・`set --replace`・`remove` は、`redmine.lock` を持ったまま次の順に進む
+  1. 入れ替える前の `redmine.json` の中身の SHA-256（`before`）と、入れ替えた後の中身の SHA-256（`after`）を求める
+  2. 記録の最後の予告の行に、同じ `op_id` の確定の行が無ければ、今の `redmine.json` の SHA-256 をその行の `after`・`before` と比べ、確定の行を足す。`after` と同じなら `applied`、`before` と同じなら `not_applied`、どちらとも違えば `unknown` である
+  3. 今回の操作の予告の行（`state: intent`）を足し、`fsync` する。書けなければ、ファイルを入れ替えずに止まる
+  4. `os.replace` でファイルを入れ替える
+  5. 同じ `op_id` の確定の行（`state: applied`）を足す。書けなくても入れ替えは戻さない。「操作の記録を確定できなかった。次の `set`・`remove` が確定する」と警告し、終了コードは成功のままにする
+
+  ファイルを変えない `unchanged`・`refused` は、予告を書かずに確定の行（`state: done`）を 1 行だけ書く。記録はホームの `.local/state/ndf/redmine/key-log.jsonl`（「接続先を残すファイルの確かめ」の規則で守る `0600`）である。項目は次のとおりで、キーの値とベースパスは書かない
+
+  | 項目 | 値 |
+  | --- | --- |
+  | `at` | UTC の日時 |
+  | `op_id` | 操作ごとの `uuid4().hex`。予告と確定の行を対応づける |
+  | `state` | `intent`・`applied`・`not_applied`・`unknown`・`done` |
+  | `op` | `placed`・`unchanged`・`replaced`・`removed`・`refused` |
+  | `endpoint` | 表示用の形（`endpoint_shown`）。表示だけに使う |
+  | `endpoint_id` | そろえた接続先の全体（`endpoint_key` の結果）の SHA-256 の 16 進 64 文字。接続先の照合に使う |
+  | `actor` | `NDF_FACTORY_RUN` があれば `factory`、無ければ `user` |
+  | `route` | `factory_job`・`terminal`・`stdin` |
+  | `before`・`after` | 予告の行だけ。入れ替える前と後の `redmine.json` の中身全体の SHA-256 |
+
+  表示用の形の識別子は 8 文字なので、同じホストとポートの 2 つの接続先で重なりうる。そのため、照合には表示用の形を使わず、`endpoint_id` を使う。`before`・`after` は推測できない API キーを含むファイル全体の SHA-256 で、キーの値を復元できない。記録はキーのファイルと同じ `0600` で守る。`status` は、キーのファイルの接続先ごとに `endpoint_id` を求め、同じ `endpoint_id` の最後の操作の `op`・`actor`・`at` と確定の状態を出す。確定の行の無い予告の行は、上の手順 2 と同じ比較で求めた状態を表示する。`status` はロックを取らないので、確定の行は書かない
 - `_read_key_input` は、端末のとき、`warnings.catch_warnings()` の下で `getpass.GetPassWarning` を例外に変えてから `getpass.getpass` を呼ぶ。Python の `getpass` は、端末の表示を止められないと `GetPassWarning` を出し、表示したまま入力を読み続ける。警告を例外に変えると、読み始める前に止まる。止まったときは「端末の表示を止められないので、キーを読まずに止まった。キーはパイプかファイルのリダイレクトで標準入力から渡す」と出す。文にキーは含まれない（まだ読んでいない）
 
 ### 異常系の処理
@@ -515,6 +537,7 @@ macOS で拒否の項目だけの ACL を許すのは、詳細設計で決めた
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `key_main` | リポジトリの外の作業ディレクトリで、`NDF_FACTORY_RUN` があっても未登録の接続先への `set` が通り、同じ値の `set` の打ち直しも通る | `status` は `NDF_AI_CHILD` があっても通る。`status` は `REDMINE_URL` が無くても、形に合わない値があっても通る。`remove` で項目が無ければ「無い」 | `NDF_AI_CHILD` で `set`・`remove` を断る。`NDF_FACTORY_RUN` で `set --replace`・`remove` を断り、記録に `refused` と `factory` が残る。`--url <値>`・`--key <架空のキー>` で終了コード 2 になり、標準エラーに渡した値が無い。出力にキーの値が無い |
+| 操作の記録 | `set --replace` の後に、同じ `op_id` の予告と確定（`applied`）の 2 行があり、予告の行の `after` が今のファイルの SHA-256 と同じ | 差し替えた `os.replace` の直後に例外を出して中断すると、次の `status` がその操作を `applied` と実行者つきで出し、次の `set` が確定の行を足す。確定の行の書き込みを失敗させても、警告が出てファイルは入れ替わったままで、次の `set` が `applied` を足す。差し替えた `endpoint_shown` で表示用の形を重ねた 2 つの接続先でも、`status` がそれぞれの最後の操作を出す | 予告の行の書き込みを失敗させると、`redmine.json` が前の中身のまま止まる。記録にキーの値とベースパスが無い |
 | `_read_key_input` | 端末でない標準入力から 1 行を読む | — | 差し替えた `getpass` が `GetPassWarning` を出すと、標準入力を読まずに止まる |
 | `main` | `key` 以外は今のとおり `open_context()` を通る | — | `key` で `open_context()` を呼ばない（差し替えて確かめる） |
 
