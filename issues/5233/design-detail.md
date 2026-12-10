@@ -65,7 +65,7 @@ plugins/ndf/
 | `src/ndf/checks/README.md` | 変更 | copy-dup の指摘の直し方と、子の表の変更の条件の正本 | 無し | 文書 | 「コピーで生まれた重複の規則」・「子の表の規則」（変更） |
 | `contracts/data/review-criteria.json` | 変更 | 修正担当に README を読ませる項目の文を持つ | 無し | 設定 | `document.copy_dup`（新設） |
 | `contracts/schemas/ndf-settings/review.schema.json`・`docs/contracts/ndf-settings.md` | 変更 | `.ndf/review.json` の新しいキー `copy_dup` の形と意味を決める | 無し | 設定・文書 | `copy_dup`（新設） |
-| `.ndf/review.json`（リポジトリの根） | 変更 | ai-plugins が、修正担当に読ませる README と、項目を足す差分のパスを宣言する（共通原則 C7 に当たる設定の変更） | 無し | 設定 | `copy_dup`（新設） |
+| `.ndf/review.json`（リポジトリの根） | 変更 | ai-plugins が、修正担当に読ませる README とその節の見出し、項目を足す差分のパスを宣言する（共通原則 C7 に当たる設定の変更） | 無し | 設定 | `copy_dup`（新設） |
 | `src/ndf/domains/crossreview/settings.py` | 変更 | 宣言の `copy_dup` を、PR が書き換えられない場所の設定からだけ読み、`ReviewSettings` に持たせる | `criteria_decide` | モジュール | `ReviewSettings.copy_dup`（新設）・`read_settings`（変更） |
 | `src/ndf/domains/crossreview/criteria_decide.py` | 変更 | 項目の文、宣言の検証、項目を足す条件を返す | `review-criteria.json` | モジュール | `CopyDupDecl`・`copy_dup_of`・`copy_dup_applies`・`fixer_copy_dup`（新設） |
 | `src/ndf/domains/crossreview/drive.py` | 変更 | 差分と宣言から、修正担当に README を読む項目を足すかを決める（README は開かない） | `criteria_decide` | モジュール | `_Run.copy_dup`（新設）・`_prepare_round`（変更） |
@@ -461,13 +461,13 @@ plugins/ndf/
 
 満たす決定: 決定 6・7、受け入れ条件 9・10・11
 
-分け方の理由: 決まりの本文は `checks/README.md` にだけ書く（決定 7）。`children.json` の `summary` には、実装の PR の中で行ってよい子の表の変更（決定 6 の条件を満たす `needs` の追加）の要点だけを足す。`agents/worker.md` に足す読む指示の文は、設計書の決定 7 の 1 にある。修正担当への項目は、要求仕様書の扱いの項目（`requirements_copy`）と同じ形にする。項目の文は `review-criteria.json` に置き、`criteria_decide` がそれを返す。項目を足すかどうかは、プロジェクトの宣言（`.ndf/review.json` の `copy_dup`）と差分で決める。宣言の検証と条件の判定は、入出力を持たない関数（`copy_dup_of`・`copy_dup_applies`）に分ける。cross-review の側は README を開かない。修正担当が、必要になったときに Git の基点のコミットから README を読む（下の「読ませる README の版と、読む時点」）。
+分け方の理由: 決まりの本文は `checks/README.md` にだけ書く（決定 7）。`children.json` の `summary` には、実装の PR の中で行ってよい子の表の変更（決定 6 の条件を満たす `needs` の追加）の要点だけを足す。`agents/worker.md` に足す読む指示の文は、設計書の決定 7 の 1 にある。修正担当への項目は、要求仕様書の扱いの項目（`requirements_copy`）と同じ形にする。項目の文は `review-criteria.json` に置き、`criteria_decide` がそれを返す。項目を足すかどうかは、プロジェクトの宣言（`.ndf/review.json` の `copy_dup`）と差分で決める。宣言の検証と条件の判定は、入出力を持たない関数（`copy_dup_of`・`copy_dup_applies`）に分ける。cross-review の側は README を開かない。修正担当が、必要になったときに、MVV を読むのと同じコミットから README の対象の節だけを Git で読む（下の「読ませる README の版と、読む時点」）。
 
 決定 7 が倣う `requirements_copy` の条件は、`drive._prepare_round` が決めている。同じ形にするには `drive.py` を変える必要があるので、`drive.py` を触るファイルに入れる。設計書の「設計の結果」の触るファイルにも入っている。
 
 ### 項目を足す条件をプロジェクトの宣言で決める理由
 
-差分のパスと README の有無だけで決めると、同じディレクトリ構成を持つ利用先のリポジトリでも、修正担当に NDF 自身の直し方を渡す（Value 4「ai-plugins の流儀を、使う側のプロジェクトに持ち込まない」）。そのため、項目を足すのは、プロジェクトが `.ndf/review.json` の `copy_dup` で、読ませる README と、項目を足す差分のパスを宣言したときだけにする。ai-plugins は自分の `.ndf/review.json` にこの宣言を書く。宣言の無いプロジェクトでは、差分や作業ツリーの構成によらず項目を足さない。
+差分のパスと README の有無だけで決めると、同じディレクトリ構成を持つ利用先のリポジトリでも、修正担当に NDF 自身の直し方を渡す（Value 4「ai-plugins の流儀を、使う側のプロジェクトに持ち込まない」）。そのため、項目を足すのは、プロジェクトが `.ndf/review.json` の `copy_dup` で、読ませる README とその節の見出し、項目を足す差分のパスを宣言したときだけにする。ai-plugins は自分の `.ndf/review.json` にこの宣言を書く。宣言の無いプロジェクトでは、差分や作業ツリーの構成によらず項目を足さない。
 
 | 案 | 同じ構成の利用先で項目が足されるか | 採否 |
 | --- | --- | --- |
@@ -486,38 +486,64 @@ plugins/ndf/
 
 ### 読ませる README の版と、読む時点
 
-修正担当には、作業ツリーの README を手順として読ませない。作業ツリーの README は、レビューしている PR の作成者が書き換えられるためである。作業ツリーの README に従わせると、PR の作成者が、実行者の承認を経ずに修正担当の手順を差し替えられる。そのため、修正担当が手順として読むのは、PR の基点のコミット（`RunConfig.base_commit`。起動の始めに `base` が指していたコミットで、承認を経てマージされた内容）の README だけにする。PR が README を変えていれば、その変更はレビューの対象の差分として扱い、手順としては使わない。
+修正担当が手順として読むのは、MVV を読むのと同じコミットの README だけにする。作業ツリーの README も、差分の比較元のコミット（`RunConfig.base_commit`）の README も、PR の作成者が書き換えられることがあるためである。
 
-修正担当は、`ndf check` の `copy-dup` か `copy-dup-body` の指摘を直すときにだけ、`git show <基点のコミット>:<README のパス>` で README を読む。指摘を知る経路（レビューの指摘・CI の失敗・自分で打った `ndf check`）は問わない。修正担当は自分の直しで新しいコピーを作り、自分で打った `ndf check` で初めて指摘を見ることがあるので、項目は条件に合う修正担当の起動に毎回足す。項目の文は「指摘を見たら読む」という条件つきにし、指摘の無い起動では README を読まない。費用が増える箇所なので、次の案と比べた（Value 2「費用が増える仕組みを足すときは、その理由と代わりの案が示される」）。
+- 作業ツリーの README は、レビューしている PR の作成者が書き換えられる。従わせると、PR の作成者が、実行者の承認を経ずに修正担当の手順を差し替えられる
+- 差分の比較元は、承認を経てマージされた内容とは限らない。`reviewed_pr.synced_base` は、`--base` にコミットを渡されると、そのコミットを比較元にする。スプリントブランチへ単位の PR を集めた後のレビューでは、集めた時点のコミットを渡すので、そのコミットは PR のブランチの途中にあることがある
+- MVV の読み元は、この危険を避けるために比較元と分けてある。`worktree.fetch_base` は、`--base` がコミットなら、そのコミットでなく PR のマージ先のブランチを取得し、その先頭から MVV を読む（`drive._snapshot`）。README も同じ信頼境界に置く
 
-| 案 | 手順の出所 | cross-review の側の読み書き | 修正担当の読み取り | 採否 |
-| --- | --- | --- | --- | --- |
-| 修正担当が、指摘を直すときにだけ基点のコミットの README を `git show` で読む（この設計） | 承認済みの基点のコミット | 無し | 指摘を直すときだけ、Git の起動 1 回 | 採る |
-| cross-review が、修正担当の起動の前に基点のコミットの README を写しへ書く | 承認済みの基点のコミット | 起動ごとに Git の起動 1 回と書き込み 1 回 | 写しを読む 1 回 | 採らない。指摘の無い起動でも読み書きが増える |
-| cross-review が、作業ツリーの README を記述子で読んで写す（これまでの案） | PR が書き換えられる作業ツリー | 起動ごとに読み取りと書き込み各 1 回 | 写しを読む 1 回 | 採らない。手順の出所を PR の作成者が決められる |
+読むコミットは、起動の始めに `drive._start` が読んだ MVV のスナップショットのコミット（`_Run.snapshot.commit`）である。起動の引数ごとに、次のコミットになる。
 
-`git show` は Git のオブジェクトを読み、作業ツリーのファイルを開かない。そのため、作業ツリーの README や途中のディレクトリをシンボリックリンクやハードリンクに置き換えても、作業ツリーの外のファイルの中身は読まれない。基点のコミットで README がシンボリックリンクとして記録されていても、`git show` が出すのはリンク先のパスの文字列で、リンク先の中身ではない。
+| 起動の引数 | README を読むコミット | 差分の比較元（`base_commit`） |
+| --- | --- | --- |
+| `--base` がブランチ | そのブランチの先頭 | 同じコミット |
+| `--base` がコミット | PR のマージ先のブランチの先頭（`fetch_base` が同じ取得で得たもの） | 渡されたコミット |
+| `--follow-base` | 取得元のリモートが PR のベースリポジトリと一致すると `check_base_source` で確かめた、PR のマージ先の先頭 | 同じコミット |
+
+このコミットは起動の始めに 1 回決め、ラウンドの間は変えない。起動の途中で別のセッションがマージ先を取得し直しても、読む手順は変わらない。PR が README を変えていれば、その変更はレビューの対象の差分として扱い、手順としては使わない。
+
+修正担当は、`ndf check` の `copy-dup` か `copy-dup-body` の指摘を直すときにだけ、README の対象の節を読む。指摘を知る経路（レビューの指摘・CI の失敗・自分で打った `ndf check`）は問わない。修正担当は自分の直しで新しいコピーを作り、自分で打った `ndf check` で初めて指摘を見ることがあるので、項目は条件に合う修正担当の起動に毎回足す。項目の文は「指摘を見たら読む」という条件つきにし、指摘の無い起動では README を読まない。
+
+読むのは README の全体でなく、宣言した見出しから、同じか上の階層の次の見出しの手前までである。修正担当は、項目に書いた次のコマンドを 1 回打つ。`git show` の出力を `awk` で絞り、絞った分だけを修正担当の文脈に入れる。
+
+```bash
+git show '<コミット>:<README のパス>' | awk -v h='<見出しの行>' 'BEGIN { n = index(h, " ") - 1 } $0 == h { p = 1; print; next } p && match($0, /^#+ /) && RLENGTH - 1 <= n { exit } p'
+```
+
+下の階層の見出し（「コピーで生まれた重複の規則」の中の「ラチェット」）は、基準を下げる手順を含むので、節に含める。
+
+費用が増える箇所なので、次の案と比べた（Value 2「費用が増える仕組みを足すときは、その理由と代わりの案が示される」）。出力の量は、2026-12-10 にこのブランチの HEAD（56b336fa4）の `plugins/ndf/src/ndf/checks/README.md` で測った。README の全体は 34,107 バイト、「## コピーで生まれた重複の規則」から次の `## ` の見出しの手前までは 3,512 バイトである（下の階層の見出し「### ラチェット」の手前で切ると 831 バイト）。実装でこの節に直し方の決まりを足すと、節の量は増える。
+
+| 案 | 手順の出所 | cross-review の側の読み書き | 修正担当の読み取り（起動するプロセス） | 修正担当の文脈に入る量 | 採否 |
+| --- | --- | --- | --- | --- | --- |
+| 指摘を直すときだけ、`git show` の出力を `awk` で対象の節に絞って読む（この設計） | MVV と同じコミット | 無し | 指摘を直すときだけ、1 回のコマンドで Git と `awk` を 1 回ずつ | 対象の節（いまは 3,512 バイト） | 採る |
+| 指摘を直すときだけ、`git show` で README の全体を読む | MVV と同じコミット | 無し | 指摘を直すときだけ、Git を 1 回 | README の全体（いまは 34,107 バイト） | 採らない。起動するプロセスは `awk` の 1 つ少ないが、読むたびに文脈が 30,595 バイト増える |
+| cross-review が、修正担当の起動の前に対象の節を切り出して指示へ入れる | MVV と同じコミット | ラウンドごとに Git を 1 回 | 無し | 対象の節を、指摘の無い起動でも毎回 | 採らない。指摘の無い起動でも Git の起動と指示の量が増える |
+| cross-review が、修正担当の起動の前に README を写しへ書く | MVV と同じコミット | 起動ごとに Git の起動 1 回と書き込み 1 回 | 写しを読む 1 回 | README の全体 | 採らない。指摘の無い起動でも読み書きが増え、読む量も減らない |
+| cross-review が、作業ツリーの README を記述子で読んで写す（前の版の設計の案） | PR が書き換えられる作業ツリー | 起動ごとに読み取りと書き込み各 1 回 | 写しを読む 1 回 | README の全体 | 採らない。手順の出所を PR の作成者が決められる |
+
+`git show` は Git のオブジェクトを読み、作業ツリーのファイルを開かない。そのため、作業ツリーの README や途中のディレクトリをシンボリックリンクやハードリンクに置き換えても、作業ツリーの外のファイルの中身は読まれない。読むコミットで README がシンボリックリンクとして記録されていても、`git show` が出すのはリンク先のパスの文字列で、リンク先の中身ではない。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `CopyDupDecl` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `class CopyDupDecl(NamedTuple): code: str; readme: str` | 宣言の 2 つの値。`code` は項目を足す差分のパスの接頭辞、`readme` はリポジトリの根から README への相対のパス |
+| `CopyDupDecl` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `class CopyDupDecl(NamedTuple): code: str; readme: str; section: str` | 宣言の 3 つの値。`code` は項目を足す差分のパスの接頭辞、`readme` はリポジトリの根から README への相対のパス、`section` は読ませる節の見出しの行（`#` の並びと空白を含む） |
 | `copy_dup_of` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `copy_dup_of(raw: Mapping[str, Any], where: str) -> Optional[CopyDupDecl]` | `.ndf/review.json` の中身から宣言を取り出す。キーが無ければ `None`。形が違えば `ReviewDeclInvalid` |
 | `copy_dup_applies` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `copy_dup_applies(decl: Optional[CopyDupDecl], files: Iterable[str]) -> bool` | 宣言があり、差分のファイルに `decl.code` で始まるものがあるときだけ真を返す |
-| `fixer_copy_dup` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `fixer_copy_dup(commit: str, readme: str) -> str` | 修正担当への指示に足す項目の文を表から組み、`git show <commit>:<readme>` の形で読む先を入れて返す |
+| `fixer_copy_dup` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `fixer_copy_dup(commit: str, decl: CopyDupDecl) -> str` | 修正担当への指示に足す項目の文を表から組み、上の「読ませる README の版と、読む時点」のコマンドに、読むコミット・README のパス・見出しの行を入れて返す |
 | `ReviewSettings.copy_dup` | `src/ndf/domains/crossreview/settings.py` | 新設 | `copy_dup: Optional[criteria_decide.CopyDupDecl] = None` | 宣言の値。宣言が無いか、上の「当たる場合」で読まなかったときは `None` |
 | `read_settings` | `src/ndf/domains/crossreview/settings.py` | 変更 | 変えない | 設定ファイルがリンクを通さず、実体が作業ツリーの外にあるときだけ `copy_dup_of` を呼ぶ。当たらなければ呼ばずに `None` を入れる |
 | `_Run.copy_dup` | `src/ndf/domains/crossreview/drive.py` | 新設 | `copy_dup: bool = False` | このラウンドの修正担当に、README を読む項目を足すか |
-| `_prepare_round` | `src/ndf/domains/crossreview/drive.py` | 変更 | 変えない | `requirements_copy` の隣で、`cfg.base_commit` があり `copy_dup_applies(cfg.settings.copy_dup, changed.files)` が真なら `copy_dup` を真にする。ファイルは読まない |
+| `_prepare_round` | `src/ndf/domains/crossreview/drive.py` | 変更 | 変えない | `requirements_copy` の隣で、`run.snapshot` があり `copy_dup_applies(cfg.settings.copy_dup, changed.files)` が真なら `copy_dup` を真にする。ファイルは読まない |
 | `FixRun.copy_dup` | `src/ndf/domains/crossreview/fixer.py` | 新設 | `copy_dup: bool` | `_Run` の値を修正担当の側から読む |
-| `_fix_prompt` | `src/ndf/domains/crossreview/fixer.py` | 変更 | 変えない | `copy_dup` が真なら、`requirements_copy` の項目の隣に `fixer_copy_dup(cfg.base_commit, cfg.settings.copy_dup.readme)` の文を足す |
+| `_fix_prompt` | `src/ndf/domains/crossreview/fixer.py` | 変更 | 変えない | `copy_dup` が真なら、`requirements_copy` の項目の隣に `fixer_copy_dup(run.snapshot.commit, cfg.settings.copy_dup)` の文を足す。読むコミットは MVV のスナップショットのコミットで、差分の比較元の `cfg.base_commit` は使わない |
 
 - `copy_dup_of`
-  - 形: `"copy_dup": {"code": "<差分のパスの接頭辞>", "readme": "<README の相対のパス>"}`。ai-plugins の値は `{"code": "plugins/ndf/src/ndf/", "readme": "plugins/ndf/src/ndf/checks/README.md"}`
-  - 検証: どちらも空でない文字列で、`/` で始まらず、`..` の要素を含まず、`:` を含まない（`git show` の `<コミット>:<パス>` を崩さないため）。違えば `ReviewDeclInvalid`（今の `fixer_sessions_of` と同じく、どちらの側にも黙って倒さない）
+  - 形: `"copy_dup": {"code": "<差分のパスの接頭辞>", "readme": "<README の相対のパス>", "section": "<読ませる節の見出しの行>"}`。ai-plugins の値は `{"code": "plugins/ndf/src/ndf/", "readme": "plugins/ndf/src/ndf/checks/README.md", "section": "## コピーで生まれた重複の規則"}`
+  - 検証: 3 つとも空でない文字列で、`'` と改行などの制御文字を含まない（コマンドの単一引用符を崩さないため）。`code`・`readme` は `/` で始まらず、`..` の要素を含まず、`:` を含まない（`git show` の `<コミット>:<パス>` を崩さないため）。`section` は 1 個から 6 個の `#` と半角空白で始まり、その後に文字がある。違えば `ReviewDeclInvalid`（今の `fixer_sessions_of` と同じく、どちらの側にも黙って倒さない）
 - `fixer_copy_dup` の文（`document.copy_dup.fixer`）
-  - 中身: `ndf check` の `copy-dup` か `copy-dup-body` の指摘を直すとき（レビューの指摘・CI の失敗・自分で打った `ndf check` のどれで知った場合も）は、直す前に `git show <commit>:<readme>` で「コピーで生まれた重複の規則」を読み、その手順で直す。作業ツリーの同じファイルは PR の変更案で、手順としては使わない。指摘が無ければ読まない
+  - 中身: `ndf check` の `copy-dup` か `copy-dup-body` の指摘を直すとき（レビューの指摘・CI の失敗・自分で打った `ndf check` のどれで知った場合も）は、直す前に、上の「読ませる README の版と、読む時点」のコマンドで、MVV と同じコミットの README から宣言した節だけを読み、その手順で直す。作業ツリーの同じファイルは PR の変更案で、手順としては使わない。指摘が無ければ読まない
 - `_prepare_round`
   - 副作用: 無し（README を読まない）
 
@@ -527,19 +553,19 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `copy_dup_of` | 宣言の形が違う | `.ndf/review.json` の `copy_dup` の書き間違い | `read_settings` | `ReviewDeclInvalid` を送出する（今の `fixer_sessions` の形の誤りと同じ） | cross-review が設定の誤りで止まる | 宣言を直して再実行する |
 | `read_settings` | 宣言を受けない場所にある | `.ndf` か `review.json` がリンク、または実体が作業ツリーの中 | `read_settings` | `copy_dup` を読まず `None`。検証もしない。注意を残す | 結果の注意に 1 行 | 設定をメインディレクトリの通常のファイルにして再実行する |
-| `_prepare_round` | 基点のコミットが無い | `cfg.base_commit` が `None` | `_prepare_round` | 項目を足さない | 無し | 無し |
-| 修正担当の `git show` | README が基点のコミットに無い | 宣言のパスの誤り・README がまだマージされていない | 修正担当 | 修正担当は読めなかったことを結果の理由に書き、指摘の直し方は自分で判断する | 修正担当の結果の理由 | 宣言を直すか、README をマージした後のラウンドで読める |
+| `_prepare_round` | MVV のスナップショットが無い | `run.snapshot` が `None`（`_start` を通らずに組んだ `_Run`） | `_prepare_round` | 項目を足さない | 無し | 無し |
+| 修正担当の `git show` | README が読むコミットに無い、または宣言した見出しが README に無い（出力が空） | 宣言のパスの誤り・README がまだマージされていない | 修正担当 | 修正担当は読めなかったことを結果の理由に書き、指摘の直し方は自分で判断する | 修正担当の結果の理由 | 宣言を直すか、README をマージした後のラウンドで読める |
 | `fixer_copy_dup` | 表に項目が無い | `review-criteria.json` の書き間違い | 表の読み取り | 止める（今の `requirements_copy` と同じく `KeyError`） | cross-review が起動の誤りで止まる | 表を直して再実行する |
 
 ### 内部のデータと定数
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `document.copy_dup.fixer` | 設定値 | `contracts/data/review-criteria.json` | 上の「`fixer_copy_dup` の文」。読む先を入れる場所 `{commit}`・`{readme}` を持つ（決定 7 の 1 の文と同じ中身） |
-| `copy_dup` | 宣言 | `.ndf/review.json`（ai-plugins） | `{"code": "plugins/ndf/src/ndf/", "readme": "plugins/ndf/src/ndf/checks/README.md"}` |
-| `copy_dup` の形 | スキーマ | `contracts/schemas/ndf-settings/review.schema.json` | 省略できる object。`code`・`readme` は必須の空でない文字列 |
+| `document.copy_dup.fixer` | 設定値 | `contracts/data/review-criteria.json` | 上の「`fixer_copy_dup` の文」。読む先を入れる場所 `{commit}`・`{readme}`・`{section}` を持つ（決定 7 の 1 の文と同じ中身） |
+| `copy_dup` | 宣言 | `.ndf/review.json`（ai-plugins） | `{"code": "plugins/ndf/src/ndf/", "readme": "plugins/ndf/src/ndf/checks/README.md", "section": "## コピーで生まれた重複の規則"}` |
+| `copy_dup` の形 | スキーマ | `contracts/schemas/ndf-settings/review.schema.json` | 省略できる object。`code`・`readme`・`section` は必須の空でない文字列 |
 
-README のパスと差分のパスは、NDF の製品の表（`review-criteria.json`）に置かず、プロジェクトの宣言に置く。どのリポジトリの README を読ませるかはリポジトリごとの決まりで、製品の表に置くと、同じ構成の利用先にも当たるためである。`review-criteria.json` の `summary` に項目の説明を、`docs/contracts/ndf-settings.md` に宣言のキーの説明を足す。
+README のパス・見出し・差分のパスは、NDF の製品の表（`review-criteria.json`）に置かず、プロジェクトの宣言に置く。どのリポジトリの README のどの節を読ませるかはリポジトリごとの決まりで、製品の表に置くと、同じ構成の利用先にも当たるためである。`review-criteria.json` の `summary` に項目の説明を、`docs/contracts/ndf-settings.md` に宣言のキーの説明を足す。
 
 `.ndf/review.json` の書き換えは、共通原則の C7（利用者の設定 `.ndf/` を書き換える）に当たる。実装の PR の中でコミットし、設計承認ゲートとリリース承認ゲートで人が見る（設計書の「影響と危険」の「人の承認」）。
 
@@ -558,8 +584,8 @@ README のパスと差分のパスは、NDF の製品の表（`review-criteria.j
 
 | 関数 | 正常 | 異常 |
 | --- | --- | --- |
-| `copy_dup_of` | 宣言があれば値を返し、無ければ `None` | `code`・`readme` が無い・空・文字列でない・`/` で始まる・`..` を含む・`:` を含むと `ReviewDeclInvalid` |
+| `copy_dup_of` | 宣言があれば値を返し、無ければ `None` | `code`・`readme`・`section` が無い・空・文字列でない・`'` か改行を含むと `ReviewDeclInvalid`。`code`・`readme` が `/` で始まる・`..` を含む・`:` を含むときと、`section` が `#` と半角空白で始まらないときも同じ |
 | `read_settings` | メインディレクトリの通常のファイルの宣言を `copy_dup` に入れる | `review.json` か `.ndf` がシンボリックリンク、または実体がレビューする作業ツリーの中にあるときは、`copy_dup` を形の誤った値にしておいても例外を送出せず `None`。注意が 1 行残る |
 | `copy_dup_applies` | 宣言があり、差分に `code` で始まるファイルを含めば真 | 宣言が無ければ、差分に `plugins/ndf/src/ndf/` の下のファイルがあり作業ツリーに同じパスの README があっても偽（同じ構成の別のリポジトリ）。宣言があっても、差分が `code` の外のファイルだけなら偽 |
-| `_prepare_round` | 条件に合えば `copy_dup` が真になる | `base_commit` が `None` なら偽。README を開かない（`os.open` と `open` を差し替えて、README のパスで呼ばれないことを確かめる） |
-| `_fix_prompt` | `copy_dup` が真なら、指示に `fixer_copy_dup()` の文が入り、その文に基点のコミットと宣言の README のパスがある。作業ツリーの README のパス（`cfg.worktree` の下の絶対パス）は入らない | 偽なら入らない |
+| `_prepare_round` | 条件に合えば `copy_dup` が真になる | `run.snapshot` が `None` なら偽。README を開かない（`os.open` と `open` を差し替えて、README のパスで呼ばれないことを確かめる） |
+| `_fix_prompt` | `copy_dup` が真なら、指示に `fixer_copy_dup()` の文が入り、その文に MVV のスナップショットのコミットと、宣言の README のパスと見出しがある。`--base` にコミットを渡した起動（`cfg.base_commit` と `run.snapshot.commit` が違う）でも、`cfg.base_commit` は入らない。作業ツリーの README のパス（`cfg.worktree` の下の絶対パス）は入らない | 偽なら入らない |
