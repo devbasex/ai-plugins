@@ -2,17 +2,44 @@
 
 from __future__ import annotations
 
+import functools
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
+import pytest
+from plan_cli_calls import run_cli as _cli
+from plan_cli_calls import write_plan_file as _plan_file
+
+from ndf.contracts import limits
 from ndf.progress import lane, plan, store
-from ndf.progress.plan import wait, wait_decide
+from ndf.progress.plan import keep, wait, wait_decide
 from ndf.progress.plan.wait_decide import Seen
 from plan_decls import REPO, decl, doc
 
 
 def _doc():
     return doc(decl("a", [[1]]))
+
+
+class _Clock:
+    """差し替える時計。`now` を進めると、以後の読みはその値を返す。"""
+
+    def __init__(self, now: float = 0.0):
+        self.now = now
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _ticking(clock: _Clock, slept: list) -> Callable[[float], None]:
+    """眠った秒だけ時計を進める `sleep`（本物の時間は待たない）。"""
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock.now += seconds
+
+    return sleep
 
 
 def _seen(notices=(), state="running", stalls=(), last=0):
@@ -56,14 +83,14 @@ def test_next_wait_carries_the_last_number_and_the_known_stalls():
 def test_wait_reads_again_until_something_happens():
     reads = iter([_seen(), _seen(), _seen(notices=[{"seq": 3}], last=3)])
     slept = []
-    clock = iter(range(100))
-    seen = wait.wait(lambda: next(reads), [], 50, sleep=slept.append, clock=lambda: next(clock))
+    clock = _Clock()
+    seen = wait.wait(lambda _d: next(reads), [], 50, sleep=_ticking(clock, slept), clock=clock)
     assert seen.last_seq == 3 and len(slept) == 2
 
 
 def test_wait_returns_at_the_deadline_with_the_same_number():
-    clock = iter([0, 0, 1, 2, 3])
-    seen = wait.wait(lambda: _seen(last=5), [], 2, sleep=lambda s: None, clock=lambda: next(clock))
+    clock = _Clock()
+    seen = wait.wait(lambda _d: _seen(last=5), [], 2, sleep=_ticking(clock, []), clock=clock)
     out = wait.report("p6", seen, [])
     assert out["items"] == [] and out["next"]["argv"][-2:] == ["--after", "5"]
 
@@ -185,17 +212,17 @@ def test_wait_returns_the_end_of_a_row_whoever_ends_it(opened):
 
 def _run_wait(states, keeper_known=False):
     """見回りの結果の並びを与えて `wait` を回す。並びを読み切った読みが、上限の秒に達する読み。"""
-    reads = iter(states)
+    reads = iter(enumerate(states, 1))
     slept = []
-    ticks = iter([0] * len(states) + [10**6])
-    seen = wait.wait(
-        lambda: replace(_seen(last=1), keeper=next(reads)),
-        [],
-        100,
-        sleep=slept.append,
-        clock=lambda: next(ticks),
-        keeper_known=keeper_known,
-    )
+    clock = _Clock()
+
+    def read(_d):
+        n, state = next(reads)
+        if n == len(states):
+            clock.now = 10**6
+        return replace(_seen(last=1), keeper=state)
+
+    seen = wait.wait(read, [], 100, sleep=slept.append, clock=clock, keeper_known=keeper_known)
     return seen, len(slept)
 
 
@@ -228,9 +255,9 @@ def test_wait_returns_when_the_keeper_goes_down_while_waiting_but_not_while_it_i
 
 def test_wait_with_the_flag_does_not_return_on_a_down_keeper_and_keeps_the_flag():
     reads = iter(["down", "down", "down"])
-    clock = iter([0, 0, 1, 2])
+    clock = _Clock()
     seen = wait.wait(
-        lambda: replace(_seen(last=1), keeper=next(reads)), [], 2, sleep=lambda s: None, clock=lambda: next(clock), keeper_known=True
+        lambda _d: replace(_seen(last=1), keeper=next(reads)), [], 2, sleep=_ticking(clock, []), clock=clock, keeper_known=True
     )
     assert (seen.keeper_warn, seen.keeper_known) == (False, True)
     out = wait.report("p6", seen, [], seen.keeper_known)
@@ -243,3 +270,115 @@ def test_the_flag_stops_working_once_the_keeper_was_seen_up_and_down_again_retur
     seen, _ = _run_wait(["up"], keeper_known=True)
     out = wait.report("p6", seen, [], seen.keeper_known)
     assert "--keeper-down-known" not in out["next"]["argv"] and out["warnings"] == []
+
+
+# --- 待ちの上限の秒の中の混雑の吸収（#5550 の条件 4） -------------------------------------------------
+
+
+def _busy():
+    return store.StoreBusy("ステートマシンの DB の書き込みが 30 秒を超えて待った: database is locked")
+
+
+def test_read_or_defer_returns_the_value_and_none_as_it_is():
+    clock = _Clock()
+    assert store.read_or_defer(lambda _d: 7, 10, clock) == 7
+    assert store.read_or_defer(lambda _d: None, 10, clock) is None
+
+
+def test_read_or_defer_defers_a_busy_read_before_the_deadline():
+    def call(_d):
+        raise _busy()
+
+    assert store.read_or_defer(call, 10, _Clock(5)) is store.DEFERRED
+
+
+def test_read_or_defer_raises_a_busy_read_received_after_the_deadline_even_if_it_started_before():
+    clock = _Clock(9)
+
+    def call(_d):
+        clock.now = 11  # 期限の直前に始めた読みが、期限の後に混雑を返す
+        raise _busy()
+
+    with pytest.raises(store.StoreBusy):
+        store.read_or_defer(call, 10, clock)
+
+
+def test_read_or_defer_passes_a_read_deadline_capped_at_the_wait_deadline_plus_the_busy_timeout():
+    busy = limits.seconds(store.BUSY_TIMEOUT)
+    got: list[float] = []
+    store.read_or_defer(got.append, 10, _Clock(0))
+    store.read_or_defer(got.append, 10, _Clock(25))
+    assert got == [busy, 10 + busy]
+
+
+def test_read_or_defer_lets_other_errors_through_before_and_after_the_deadline():
+    def call(_d):
+        raise ValueError("壊れた")
+
+    for now in (0, 20):
+        with pytest.raises(ValueError):
+            store.read_or_defer(call, 10, _Clock(now))
+
+
+def test_wait_reads_again_after_a_busy_read_and_returns_the_notice():
+    """1 回目の読みが混雑し、2 回目で知らせが出る。混雑の回は見守りの状態を通さず、眠る秒は期限までの残りを越えない。"""
+    clock = _Clock()
+    reads = iter([_busy(), replace(_seen(notices=[{"seq": 3}], last=3), keeper="down")])
+    slept: list[float] = []
+
+    def read(_d):
+        got = next(reads)
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    seen = wait.wait(read, [], 100, sleep=slept.append, clock=clock, keeper_known=True)
+    assert seen.last_seq == 3 and seen.keeper_known is True
+    assert slept == [limits.value(wait.POLL, "interval")]
+
+
+def test_wait_sleeps_no_longer_than_the_rest_of_the_wait_after_a_busy_read():
+    clock = _Clock()
+    reads = iter([_busy(), _seen(last=1)])
+    slept: list[float] = []
+
+    def read(_d):
+        got = next(reads)
+        if isinstance(got, Exception):
+            clock.now = 99.5
+            raise got
+        return got
+
+    wait.wait(read, [], 100, sleep=_ticking(clock, slept), clock=clock)
+    assert slept == [0.5]
+
+
+def test_wait_ends_with_store_busy_when_the_busy_read_comes_after_the_deadline():
+    clock = _Clock()
+
+    def read(_d):
+        clock.now = 101
+        raise _busy()
+
+    with pytest.raises(store.StoreBusy):
+        wait.wait(read, [], 100, sleep=lambda _s: None, clock=clock)
+
+
+def test_lanes_wait_goes_on_after_one_busy_read(repo, capsys, tmp_path, monkeypatch):
+    """`ndf lanes wait` の読み直しが 1 回混雑しても終了コード 75 で終わらず、次の読みで結果を返す。"""
+    code, out = _cli(capsys, "init", _plan_file(tmp_path / "plan.json", doc(decl("a", [[1]]), rules=["develop へ出す"])))
+    assert code == 0, out
+    monkeypatch.setattr(keep, "ensure", lambda *_a, **_k: ("down", None))
+    monkeypatch.setattr(wait, "wait", functools.partial(wait.wait, sleep=lambda _s: None))
+    real = store.read
+    busy = iter([True])
+
+    def flaky(st, body, deadline=None):
+        if "_cmd_wait" in body.__qualname__ and next(busy, False):
+            raise _busy()
+        return real(st, body, deadline)
+
+    monkeypatch.setattr(store, "read", flaky)
+    code, out = _cli(capsys, "wait", out["metrics"]["plan"])
+    assert code == 0 and out["status"] == "ok", out
+    assert next(busy, None) is None
