@@ -10,10 +10,8 @@ Claude Code が中断として閉じ、1 行を次の入力として受ける（
 from __future__ import annotations
 
 import os
-import stat
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, Optional
+from typing import Any, Callable, Mapping, Optional
 
 from ndf.adapters import transcript
 from ndf.contracts import limits
@@ -93,16 +91,8 @@ class AnswerSteps:
     def _answer_result(self, tool_use_id: str, result: str, detail: str, attempt: Optional[str] = None) -> bool:
         """回答の結果を要求と同じ試行の ID で試行の SSOT・`answer-result.json`・`log.jsonl` に書く。SSOT を書けなければ偽。"""
         wrote = signals.write_answer_result(self.dir, tool_use_id, result, detail, attempt)
-        if wrote and attempt is not None:
-            self._drop_taken(attempt)
         self._log({"kind": "answer_result", "tool_use_id": tool_use_id, "result": result, "reason": detail, "attempt": attempt})
         return wrote
-
-    def _drop_taken(self, attempt: str) -> None:
-        """結果を書いた試行の、取って結果をまだ書いていない目印（`answer-taken/<試行の ID>`）を消す（#5151）。消せなければ残す
-        （待機を出る手は目印の指す試行の SSOT の状態で決めるので、残った目印は処理中と読まれない。次の起動の始めに消す）。"""
-        if signals.valid_attempt(attempt):
-            drop_mark(self.dir, attempt)
 
     def _cache_alive(self, sec: Section) -> bool:
         """子の会話のキャッシュが、今の時刻まで生きていると会話の記録から言えるか。記録の場所が無ければ偽。"""
@@ -176,15 +166,11 @@ class AnswerSteps:
         if attempt is None:
             return True
         try:
-            # 待機を出る手が、試行の SSOT をすべて読まずに処理中の試行を見つける目印（中身は空。#5151）
-            created = place_mark(self.dir, attempt)
-        except OSError:  # noqa: NDF401 ファイル: 目印を置けなければ（保存先がリンク・同名の別の項目など）要求を残し、次の見回りで取り直す
-            return False
-        try:
-            signals.write_attempt(self.dir, tool_use_id, attempt, "taken")
+            # 待機を出る手が、試行の SSOT をすべて読まずにこの質問の試行だけを読む索引（追記だけで消さない。#5151）
+            signals.note_taken(self.dir, tool_use_id, attempt)
+            # このプロセスが取ったと残す（前の実行が取ったまま終わった試行を、今の実行の処理中と読ませない）
+            signals.write_attempt(self.dir, tool_use_id, attempt, "taken", pid=os.getpid())
         except OSError:  # noqa: NDF401 ファイル: 書けなければ要求を残し、次の見回りで取り直す
-            if created:  # 今置いた目印だけを外す（SSOT の無い目印は、起動の始めの片付けが NDF のものと確かめられず残る）
-                drop_mark(self.dir, attempt)
             return False
         return True
 
@@ -207,12 +193,10 @@ class AnswerSteps:
 
     def _forget_withdrawn(self) -> None:
         """起動の始めに、前の実行が残した取り下げ済みの要求を子を止める排他の中で消す。排他を取れなければ残す（次の起動で片付ける）。
-        前の実行が要求を取ったまま結果を書かずに終わった試行の目印（`answer-taken/`）も消す。今の実行はその試行を処理しないので、
-        待機を出る手に処理中と読ませ続けない（#5151）。"""
+        前の実行が要求を取ったまま結果を書かずに終わった試行は、SSOT の `pid` が今の実行と違うので、待機を出る手は処理中と読まない（#5151）。"""
         with signals.held(self.dir / signals.STOP_LOCK, float(limits.value("hook.ask-forward", "seconds"))) as got:
             if got:
                 signals.forget_withdrawn(self.dir)
-                clear_taken(self.dir)
 
     def _note_answer(self, sec: Section, alive: bool) -> None:
         """回答の 1 行で続けた子が 1 行を受けたら `entered` を、受ける前に止まるか終われば `failed` を書く。
@@ -235,83 +219,3 @@ class AnswerSteps:
         elif not alive:
             sec.answering = None
             self._answer_result(tool_use_id, "failed", ENDED_EARLY, attempt)
-
-
-# 目印の保存先を開くフラグ。最後の要素がリンクなら開かず、以後の列挙・作成・削除はこの開いたディレクトリに対して行う
-# （確かめてから操作するまでに保存先をリンクへ差し替えられても、リンク先を操作しない。#5151）
-_MARKS_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_MARK_FLAGS = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC
-
-
-@contextmanager
-def _opened_marks(directory: Path) -> Iterator[Optional[int]]:
-    """処理中の試行の目印の保存先（`<ラッパーの保存先>/answer-taken`）を、リンクをたどらずに開いた記述子。無い・リンク・
-    ディレクトリでなければ None（別の場所のファイルを操作しない）。"""
-    try:
-        fd = os.open(directory / signals.ANSWER_TAKEN_DIR, _MARKS_DIR_FLAGS)
-    except OSError:  # noqa: NDF401 ファイル: 無い・読めない・リンクの保存先には目印が無いとして扱う
-        yield None
-        return
-    try:
-        yield fd
-    finally:
-        os.close(fd)
-
-
-def _is_mark(marks: int, name: str) -> bool:
-    """開いた保存先の項目 `name` が、NDF の置く形の目印（リンクでない空の通常ファイル）か。読めなければ偽（触らない側に倒す）。"""
-    try:
-        found = os.stat(name, dir_fd=marks, follow_symlinks=False)
-    except OSError:  # noqa: NDF401 ファイル: 読めない項目は目印と確かめられない
-        return False
-    return stat.S_ISREG(found.st_mode) and found.st_size == 0
-
-
-def place_mark(directory: Path, attempt: str) -> bool:
-    """試行 `attempt` の目印を、リンクをたどらずに新しく作る。作れば真、NDF の形の目印が既にあれば偽（中身も時刻も変えない）。
-    保存先がリンク・ディレクトリでない、同名の項目が目印の形でない（リンクなど）ときは `OSError` を送出する。"""
-    (directory / signals.ANSWER_TAKEN_DIR).mkdir(exist_ok=True)
-    with _opened_marks(directory) as marks:
-        if marks is None:
-            raise OSError(f"目印の保存先がラッパーの保存先の中のディレクトリでない: {directory / signals.ANSWER_TAKEN_DIR}")
-        try:
-            os.close(os.open(attempt, _MARK_FLAGS, 0o600, dir_fd=marks))
-        except FileExistsError:
-            if _is_mark(marks, attempt):
-                return False
-            raise
-        return True
-
-
-def drop_mark(directory: Path, attempt: str) -> None:
-    """試行 `attempt` の目印を、開いた保存先に対して消す。目印の形でない項目・リンクの保存先は触らない。消せなければ残す
-    （目印の指す試行の SSOT の状態で決めるので、残っても処理中と読まれない。次の起動の始めに消す）。"""
-    with _opened_marks(directory) as marks:
-        if marks is not None and _is_mark(marks, attempt):
-            _unlink_mark(marks, attempt)
-
-
-def clear_taken(directory: Path) -> None:
-    """ラッパーの保存先の、前の実行が残した処理中の試行の目印を消す（起動の始めに、子を止める排他の中で呼ぶ）。
-
-    消すのは、NDF が置いたと確かめられた項目だけである。名前が試行の ID の形で、リンクでない空の通常ファイルで、同じ ID の試行の
-    SSOT が NDF の書いた形で残っているもの（NDF は SSOT へ `taken` を書く直前に目印を置き、SSOT を書けなければ置いた目印を外す）。
-    保存先がリンクなら何も消さず、列挙と削除は開いた保存先に対して行う。"""
-    with _opened_marks(directory) as marks:
-        if marks is None:
-            return
-        try:
-            names = sorted(os.listdir(marks))
-        except OSError:  # noqa: NDF401 ファイル: 列挙できなければ残す（次の起動で片付ける）
-            return
-        for name in names:
-            if signals.valid_attempt(name) and _is_mark(marks, name) and signals.attempt_recorded(directory, name):
-                _unlink_mark(marks, name)
-
-
-def _unlink_mark(marks: int, name: str) -> None:
-    """開いた保存先から目印 `name` を消す。消せなければ残す（残っても処理中と読まれない。次の起動の始めに消す）。"""
-    try:
-        os.unlink(name, dir_fd=marks)
-    except OSError:  # noqa: NDF401 ファイル: 消せない目印は次の起動の始めに消す
-        return

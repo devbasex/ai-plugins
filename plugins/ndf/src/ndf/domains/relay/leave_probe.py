@@ -55,15 +55,13 @@ def answer_entered(wrapper: str, tool_use_id: str) -> bool:
 
 
 def answer_taken(wrapper: str, tool_use_id: str) -> bool:
-    """質問 `tool_use_id` の試行のうち、ラッパーが要求を取って（試行の記録が `taken`）結果をまだ書いていないものがあるか。
+    """質問 `tool_use_id` の試行のうち、今のラッパーのプロセスが要求を取って（試行の記録が `taken`）結果をまだ書いていないものがあるか。
 
-    ラッパーは試行の目印 `answer-taken/<試行の ID>` を置き、試行の記録へ `taken` を書いてから `answer.json` を消し、同じプロセスのまま
-    子を起動し直す。結果（`entered` など）で試行の記録を上書きしたら目印を消す（`wrapper_answer._taken`・`_answer_result`）。
-    目印が指す試行の記録だけを読み、確定済みの試行の記録は読まない（根拠の実測は issues/5151/design-detail.md）。"""
-    directory = wrapper_directory(wrapper)
-    marks = directory / signals.ANSWER_TAKEN_DIR
-    names = [p.name for p in sorted(marks.iterdir())] if marks.is_dir() else []
-    return any(signals.attempt_state(directory, tool_use_id, a) == "taken" for a in names if signals.valid_attempt(a))
+    ラッパーは質問ごとの索引へ試行の ID を追記し、試行の記録へ自分の `pid` 付きで `taken` を書いてから `answer.json` を消し、同じ
+    プロセスのまま子を起動し直す（`wrapper_answer._taken`）。索引が指す、この質問の試行の記録だけを読み、記録の `pid` が状態
+    （`wrapper.json`）の `pid` と同じものだけを数える。前の実行が取ったまま終わった試行は数えない（根拠の実測は issues/5151/design-detail.md）。"""
+    state = wrapper_child(wrapper)
+    return signals.taken_by(wrapper_directory(wrapper), tool_use_id, state[0] if state is not None else None)
 
 
 def _request_target(path: Path) -> Optional[str]:

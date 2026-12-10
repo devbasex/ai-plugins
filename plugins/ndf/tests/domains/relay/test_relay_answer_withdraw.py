@@ -293,64 +293,43 @@ def test_a_result_is_not_published_when_its_record_cannot_be_written(tmp_path, m
     assert signals.read_answer_result(d) is None  # SSOT に無い確定を公開しない
 
 
-# --- 処理中の試行の目印の片付け（#5151 の r4-1）---------------------------------------------------------------
+# --- 処理中の試行の索引（#5151 の r6）---------------------------------------------------------------
 
 
-def test_clearing_the_taken_marks_does_not_follow_a_link_to_another_directory(tmp_path):
-    # 目印の保存先が別のディレクトリへのリンクなら、リンク先の利用者のファイルを消さず、目印も置かない
-    import pytest
-
-    from ndf.domains.relay import wrapper_answer
-
-    wrapper, elsewhere = tmp_path / "wrapper", tmp_path / "elsewhere"
-    wrapper.mkdir()
-    elsewhere.mkdir()
-    attempt = "a" * 32
-    signals.write_attempt(wrapper, "Q", attempt, "entered")
-    kept = elsewhere / attempt
-    kept.touch()
-    (wrapper / signals.ANSWER_TAKEN_DIR).symlink_to(elsewhere, target_is_directory=True)
-    wrapper_answer.clear_taken(wrapper)
-    wrapper_answer.drop_mark(wrapper, attempt)
-    with pytest.raises(OSError):
-        wrapper_answer.place_mark(wrapper, "b" * 32)
-    assert kept.exists() and not (elsewhere / ("b" * 32)).exists()
+def test_only_the_attempts_the_running_wrapper_took_are_in_flight(tmp_path):
+    # 索引が指す、この質問の試行の記録だけを読み、今のラッパーのプロセスが取った `taken` だけを処理中と数える
+    signals.note_taken(tmp_path, "Q", "a1")
+    signals.write_attempt(tmp_path, "Q", "a1", "taken", pid=1)  # 前の実行が取ったまま終わった試行
+    signals.note_taken(tmp_path, "Q", "a2")  # 索引へ追記した後、記録を書く前に終わった試行
+    assert signals.taken_attempts(tmp_path, "Q") == ["a1", "a2"]
+    assert not signals.taken_by(tmp_path, "Q", 2)
+    signals.note_taken(tmp_path, "Q", "a3")
+    signals.write_attempt(tmp_path, "Q", "a3", "taken", pid=2)
+    assert signals.taken_by(tmp_path, "Q", 2) and not signals.taken_by(tmp_path, "R", 2)
+    signals.write_attempt(tmp_path, "Q", "a3", "entered")
+    assert not signals.taken_by(tmp_path, "Q", 2)
 
 
-def test_clearing_the_taken_marks_removes_only_the_marks_ndf_placed(tmp_path):
-    # 消すのは、試行の記録が残っている試行の、空の通常ファイルの目印だけ。名前が試行の ID の形でも、記録の無いものは利用者のファイル
-    from ndf.domains.relay import wrapper_answer
-
-    marks = tmp_path / signals.ANSWER_TAKEN_DIR
-    marks.mkdir()
-    placed, written, folder = "a" * 32, "c" * 32, "b" * 32
-    for attempt in (placed, written, folder):
-        signals.write_attempt(tmp_path, "Q", attempt, "entered")
-    (marks / placed).touch()
-    (marks / "notes").touch()  # 試行の ID の形だが記録が無い
-    (marks / written).write_text("利用者のファイル")  # 空でない
-    (marks / folder).mkdir()
-    (marks / "not an attempt.txt").write_text("x")
-    wrapper_answer.clear_taken(tmp_path)
-    assert sorted(p.name for p in marks.iterdir()) == sorted([folder, written, "notes", "not an attempt.txt"])
-
-
-def test_a_mark_that_is_a_link_is_not_followed(tmp_path):
-    # 同名の目印がリンクなら、リンク先の時刻も中身も変えずに要求を取らない
+def test_the_taken_index_is_not_written_through_a_link(tmp_path):
+    # 索引の保存先か索引そのものがリンクなら、リンク先へ書かず、要求も取らない
     import os
 
     import pytest
 
-    from ndf.domains.relay import wrapper_answer
-
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    linked = tmp_path / "linked"
+    linked.mkdir()
+    (linked / signals.ANSWER_TAKEN_INDEX_DIR).symlink_to(elsewhere, target_is_directory=True)
+    with pytest.raises(OSError):
+        signals.note_taken(linked, "Q", "a1")
+    assert os.listdir(elsewhere) == []
     target = tmp_path / "利用者のファイル"
     target.write_text("x")
-    os.utime(target, (1, 1))
-    marks = tmp_path / "wrapper" / signals.ANSWER_TAKEN_DIR
-    marks.mkdir(parents=True)
-    (marks / ("a" * 32)).symlink_to(target)
+    signals.note_taken(tmp_path, "Q", "a1")
+    index = next((tmp_path / signals.ANSWER_TAKEN_INDEX_DIR).iterdir())
+    index.unlink()
+    index.symlink_to(target)
     with pytest.raises(OSError):
-        wrapper_answer.place_mark(tmp_path / "wrapper", "a" * 32)
-    assert target.stat().st_mtime == 1 and target.read_text() == "x"
-    assert wrapper_answer.place_mark(tmp_path / "wrapper", "b" * 32) is True
-    assert wrapper_answer.place_mark(tmp_path / "wrapper", "b" * 32) is False
+        signals.note_taken(tmp_path, "Q", "a2")
+    assert target.read_text() == "x"
