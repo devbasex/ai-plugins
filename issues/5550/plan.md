@@ -43,7 +43,7 @@
 | `plugins/ndf/contracts/schemas/io/lanes.result.schema.json` | Task 7 | `ndf lanes run` の結果に `metrics.failure` が加わる。このスキーマの `metrics` は閉じていて（`additionalProperties: false`）、項目を足さないと結果が通らない |
 | `plugins/ndf/docs/contracts/exit-codes.md`・`commands.md`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json` | Task 6・7・9 | 止まりの種類・結果の項目・引数を足すと、`ndf check --write-spec` が作り直す |
 
-見込みの行数は追加と削除の和である。工程が書く `issues/5550/` と、`ndf check --write-spec` が作る `plugins/ndf/docs/contracts/*.md`・`lanes.args.schema.json` は数えない。数えるコマンドは次のとおりである。
+見込みの行数は追加と削除の和である。数えないのは、工程が書く `issues/5550/` と、`ndf check --write-spec` が作るファイルである。後者は `plugins/ndf/docs/contracts/*.md`・`lanes.args.schema.json` である。数えるコマンドは次のとおりである。
 
 ```bash
 git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' ':(exclude)plugins/ndf/docs/contracts' ':(exclude)plugins/ndf/contracts/schemas/io/lanes.args.schema.json'
@@ -59,7 +59,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 ### Task 1: 読むだけのコマンドと DB を開く処理が書き込みの排他を取らずに読む
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/store.py`（`read`・`_read_version`）・`plugins/ndf/src/ndf/progress/plan/cli.py`（`_cmd_status`・`_cmd_wait`・`_ensure_keeper`）・`plugins/ndf/src/ndf/progress/run.py`（`wait`）・`plugins/ndf/src/ndf/progress/run_view.py`（`peek_phase`）・`plugins/ndf/src/ndf/progress/plan/run.py`（`advance` の冒頭の読み）・`plugins/ndf/tests/progress/test_store_sqlite.py`・`test_plan_wait.py`・`test_wait_units.py`
-- **変更内容:** 詳細設計書の「読み取りの入口と、待ちの中の混雑」のうち、`read` と `_read_version` を書き、5 つの経路の `store.transaction(st)` を `store.read(st, ...)` に置き換える
+- **変更内容:** 詳細設計書の「読み取りのエントリポイントと、待ちの中の混雑」のうち、`read` と `_read_version` を書き、5 つの経路の `store.transaction(st)` を `store.read(st, ...)` に置き換える
 - **満たす受け入れ条件:** 5550:1・5550:2・5550:3・5550:12
 - **進め方:** 再現のテスト（別の接続が `BEGIN IMMEDIATE` を持ったまま、`ndf lanes wait`・`ndf lanes status`・`ndf progress wait --timeout 0` が結果を返す。今は `store_busy` で落ちる）→ 通す最小の実装 → 整理。PostgreSQL の `Store` で `read` が `transaction` を通り、接続の時間切れが `store_unreachable` のままであることも縛る（設計書のテスト設計の「決定 1（PostgreSQL）」）
 
@@ -121,7 +121,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 
 ## レビューの単位
 
-分け方の理由: 合わせた見込みは約 2,180 行で、上限の 1,000 行を超える。そこで、2 つの根本原因の流れを別の単位にし、それぞれを詳細設計書の依存の向き（共有の部品 → 使う側）で分けた。どの単位も単独でテストが通り、マージした後も既存の振る舞いを壊さない。例えば「耐久の層」は使う側が無くても関数を足すだけで、「再開の合図」はイベントが増えるだけで読み手がまだ無い。「失敗の判定」と「失敗からの続き」は合わせると 490 行で目安の 400 行を超えるので、純粋な関数（DB と DBOS を読まず表でテストできる）と、読み書きと順序を持つ `advance` に分けた。見守りプロセスも、知らせの中身（受け入れ条件 10・11）と、`start` との順序（決定 7）がそれぞれ単独でレビューできるので分けた。
+分け方の理由: 合わせた見込みは約 2,180 行で、上限の 1,000 行を超える。そこで、2 つの根本原因の流れを別の単位にし、それぞれを詳細設計書の依存の向き（共有の部品 → 使う側）で分けた。どの単位も単独でテストが通り、マージした後も既存の振る舞いを壊さない。例えば「耐久の層」は使う側が無くても関数を足すだけで、「再開の合図」はイベントが増えるだけで読み手がまだ無い。「失敗の判定」と「失敗からの続き」は合わせると 490 行で、目安の 400 行を超える。そこで、純粋な関数（DB と DBOS を読まず表でテストできる）と、読み書きと順序を持つ `advance` に分けた。見守りプロセスも、知らせの中身（受け入れ条件 10・11）と、`start` との順序（決定 7）がそれぞれ単独でレビューできるので分けた。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -164,8 +164,8 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 
 ## 切り戻し手順
 
-- 単位ごとに revert で戻せる。ステートマシンの DB の表の形と保存先は変えないので、データの移行は無い。足したイベント `plan_resumed` を戻した版が読めるかは確かめていない（未確認: 種類の表に無いイベントを読んだときの振る舞い）
-- 「失敗からの続き」を戻すときは注意が要る。戻した版の `advance`（11.3.12 の `plan/run.py` の `advance`）は、番号 `k` の実行が `ERROR` なら記録した例外を返し直す。そのため、fork で続いていた計画（`k` が `ERROR`、`k+1` が fork した実行）は、戻した版では `k` で止まる。戻す前に動いている計画が終わるのを待つか、止まった計画はこれまでの手作業（要求仕様書の「何が起きたか」の 2）で戻す
+- 単位ごとに revert で戻せる。ステートマシンの DB の表の形と保存先は変えないので、データの移行は無い。足したイベント `plan_resumed` を戻したバージョンが読めるかは確かめていない（未確認: 種類の表に無いイベントを読んだときの振る舞い）
+- 「失敗からの続き」を戻すときは注意が要る。戻したバージョンの `advance`（11.3.12 の `plan/run.py` の `advance`）は、番号 `k` の実行が `ERROR` なら記録した例外を返し直す。そのため、fork で続いていた計画（`k` が `ERROR`、`k+1` が fork した実行）は、戻したバージョンでは `k` で止まる。戻す前に動いている計画が終わるのを待つか、止まった計画はこれまでの手作業（要求仕様書の「何が起きたか」の 2）で戻す
 
 ## 完了の定義
 
