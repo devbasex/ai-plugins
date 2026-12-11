@@ -1,6 +1,6 @@
 # 並列開発計画: レーンの順序を意味の依存だけで決め、字面の衝突をマージの直前に見つけて解く（#5629）
 
-これまで、並列開発計画はレーンの触る場所（`touches`）の重なりで知らせを開き、順序を足し、計画の書き込みを断っていたので、p9 では知らせが約 250 件開き、22 本のレーンが順番待ちになった（[要求仕様](./requirements.md)）。この設計では、触る場所を計画から取り除き、レーンの順序を理由付きの `after` だけで決める。あわせて、字面の衝突をレーンのマージのプランの頭と、まとめたリリースの組み立ての前の 2 か所で `git merge-tree` で見つけ、件数や生成物のファイルは設定のコマンドで作り直して解くようにする。採らなかった案は「決定の記録」に、比べた標準・製品・ライブラリは末尾の「外部の調査」にある。
+これまで並列開発計画は触る場所（`touches`）の重なりで知らせ・順序・書き込みの拒否を出していたため、p9 では知らせが約 250 件開き、22 本のレーンが順番待ちになった（[要求仕様](./requirements.md)）。この設計では、触る場所を計画から取り除き、レーンの順序を理由付きの `after` だけで決める。あわせて、字面の衝突をマージの直前の 2 か所で `git merge-tree` で見つけ、件数や生成物のファイルは設定のコマンドで作り直して解くようにする。採らなかった案は「決定の記録」に、比べた標準・製品・ライブラリは末尾の「外部の調査」にある。
 
 ## 今の姿
 
@@ -39,20 +39,33 @@ graph TD
 
 設計に要る今の構造は次のとおりである。
 
-- 触る場所は 4 つの所で使われてきた。計画の検査 I13（[`lane/rules.py`](../../plugins/ndf/src/ndf/progress/lane/rules.py) の `_touch_errors`）、重なりの知らせと既定の順序（[`plan/touches.py`](../../plugins/ndf/src/ndf/progress/plan/touches.py)・[`plan/run_order.py`](../../plugins/ndf/src/ndf/progress/plan/run_order.py)）、実装の手前の待ち（[`lane/waits.py`](../../plugins/ndf/src/ndf/progress/lane/waits.py) の `touches_wait`）、待ちが解けた行の `drift`（[`lane/__init__.py`](../../plugins/ndf/src/ndf/progress/lane/__init__.py) が `row_scope` で絞る）である。外のオーガナイザーのレーン（[`gate/lane_notice.py`](../../plugins/ndf/src/ndf/progress/gate/lane_notice.py)）も、ファイルで重なりの知らせを書いていた
-- 割り当て（空いた時間にやることの一覧からレーンを足す手。[`plan/run.py`](../../plugins/ndf/src/ndf/progress/plan/run.py) の `write_assign`）は、同じリポジトリの終わっていないレーンをすべて `after` に書いていた。p9 で 31 本の完了を待ったレーン lwatch は、この形で足したレーンである
+**触る場所は、次の 4 つの所で使われてきた。** 外のオーガナイザーのレーン（[`gate/lane_notice.py`](../../plugins/ndf/src/ndf/progress/gate/lane_notice.py)）も、ファイルで重なりの知らせを書いていた。
+
+| 使う所 | コード |
+| --- | --- |
+| 計画の検査 I13 | [`lane/rules.py`](../../plugins/ndf/src/ndf/progress/lane/rules.py) の `_touch_errors` |
+| 重なりの知らせと既定の順序 | [`plan/touches.py`](../../plugins/ndf/src/ndf/progress/plan/touches.py)・[`plan/run_order.py`](../../plugins/ndf/src/ndf/progress/plan/run_order.py) |
+| 実装の手前の待ち | [`lane/waits.py`](../../plugins/ndf/src/ndf/progress/lane/waits.py) の `touches_wait` |
+| 待ちが解けた行の `drift` | [`lane/__init__.py`](../../plugins/ndf/src/ndf/progress/lane/__init__.py) が `row_scope` で絞る |
+
+**`after` を書く手と形は、次のとおりである。**
+
+- 割り当ては、空いた時間にやることの一覧からレーンを足す手である（[`plan/run.py`](../../plugins/ndf/src/ndf/progress/plan/run.py) の `write_assign`）。割り当ては、同じリポジトリの終わっていないレーンをすべて `after` に書いていた。p9 で 31 本の完了を待ったレーン lwatch は、この形で足したレーンである
 - `after` は文字列の配列で、理由を書く欄が無かった（[parallel-plan.schema.json](../../plugins/ndf/contracts/workflow/parallel-plan.schema.json)）
-- `workflow.merge_files`（[#5298 の設計](../5298/design.md)）は gitignore の書式のパターンの並びで、読むのは I13・既定の順序・外す判断の 3 つだけだった。ファイルを作り直すコマンドは持っていなかった
-- レーンのスプリントは、工程「Pull Request」のマージのプラン（[`templates/merge.json`](../../plugins/ndf/contracts/templates/merge.json)）で `conflict-check`（GitHub の衝突の状態が `DIRTY` か）→ CI → `merge` と進む。`merge` は本番の承認を取るリポジトリでリリースのリクエストを書いて待つ
-- まとめたリリースの組み立ては、CD の workflow が `release-steps assemble --prs` で PR を 1 本ずつ `git merge --no-ff` する（[`domains/release/units.py`](../../plugins/ndf/src/ndf/domains/release/units.py)）。衝突すれば組み立てが失敗し、`release_stuck` がオーガナイザーへ開く。p9 の `ratchet.json` の衝突は、まだマージされていない 2 本の PR どうしの衝突で、ここで見つかった
-- 手元の Git の設定に左右されない `git merge-tree` の呼び出しと、`ndf ci base-check`・`ndf ci base-sync` は、#5231（ユニットの PR の衝突を merge-tree で見つける設計、 https://github.com/devbasex/ai-plugins/issues/5231 ）が設計した。設計は main に入り、実装はまだ無い
+- `workflow.merge_files`（[#5298 の設計](../5298/design.md)）は gitignore の書式のパターンの並びである。読むのは I13・既定の順序・外す判断の 3 つだけだった。ファイルを作り直すコマンドは持っていなかった
+
+**レーンの PR が main に入るまでの流れは、次のとおりである。**
+
+- レーンのスプリントは、工程「Pull Request」のマージのプラン（[`templates/merge.json`](../../plugins/ndf/contracts/templates/merge.json)）で進む。順は `conflict-check`（GitHub の衝突の状態が `DIRTY` か）→ CI → `merge` である。`merge` は、本番の承認を取るリポジトリでリリースのリクエストを書いて待つ
+- まとめたリリースの組み立てでは、CD の workflow が `release-steps assemble --prs` で PR を 1 本ずつ `git merge --no-ff` する（[`domains/release/units.py`](../../plugins/ndf/src/ndf/domains/release/units.py)）。衝突すれば組み立てが失敗し、`release_stuck` がオーガナイザーへ開く。p9 の `ratchet.json` の衝突は、まだマージされていない 2 本の PR どうしの衝突で、ここで見つかった
+- 手元の Git の設定に左右されない `git merge-tree` の呼び出しと、`ndf ci base-check`・`ndf ci base-sync` は、#5231 が設計した。#5231 は、ユニットの PR の衝突を merge-tree で見つける設計である（ https://github.com/devbasex/ai-plugins/issues/5231 ）。設計は main に入り、実装はまだ無い
 
 ## 文脈と制約
 
-- 衝突の検出は、#5231 が設計した merge-tree の呼び出し（`adapters/git_merge.py` の `merge_check`）と `ndf ci base-check`・`ndf ci base-sync` を使う。別の検出の仕組みを作らない（要求の前提 1）
+- 衝突の検出は、#5231 が設計した merge-tree の呼び出し（`adapters/git_merge.py` の `merge_check`）を使う。あわせて `ndf ci base-check`・`ndf ci base-sync` を使い、別の検出の仕組みを作らない（要求の前提 1）
 - 作り直しで解けない衝突は、今の解き方（`base-sync` → 修正担当の `fix-base`）で解く（要求の前提 3）
-- Issue の重なりの検査（I19）・`after` の輪の検査（I21）・ベースブランチの遅れの知らせ・確定仕様化のフェーズの登録したパスの排他・ユニットの触る場所は変えない（要求の「含まない」）
-- まとめたリリースの組み立ては、入れた PR のファイルをデータとしてだけ扱い、承認の前に実行しない（[`trusted_steps.py`](../../plugins/ndf/src/ndf/domains/release/trusted_steps.py)）
+- 次のものは変えない（要求の「含まない」）。Issue の重なりの検査（I19）・`after` の輪の検査（I21）・ベースブランチの遅れの知らせ・確定仕様化のフェーズの登録したパスの排他・ユニットの触る場所である
+- まとめたリリースの組み立ては、入れた PR のファイルをデータとしてだけ扱う。承認の前には実行しない（[`trusted_steps.py`](../../plugins/ndf/src/ndf/domains/release/trusted_steps.py)）
 - 承認ゲートの数と置く場所は変えない
 - 普及のフェーズの前なので、計画のファイルの旧い形を読む互換は持たない。動いている計画の記録（ジャーナル）は書き換えない
 
@@ -214,7 +227,7 @@ sequenceDiagram
 ### 決定 1: 予測で待たせないため、触る場所を計画の形と耐久ワークフローから取り除く
 
 - 質問: 触る場所（`touches`・`touches_from_design`）を計画から消すか、衝突を解くときの参考情報として残すか（要求の未決 1）
-- 選んだ案: 計画・スプリント実行計画の形、`ndf lanes set --touches`、触る場所の観測、I13、重なりの知らせ、既定の順序と外す判断、比較から外す手、計画の記録への `merge_files` の書き込み、外のオーガナイザーの重なりの知らせを、すべて取り除く。確定仕様化のフェーズの登録したパスの排他が使うパスの照合（`touch_hit`）は残す
+- 選んだ案: 触る場所に関わる次のものを、すべて取り除く。計画・スプリント実行計画の形、`ndf lanes set --touches`、触る場所の観測、I13、重なりの知らせ、既定の順序と外す判断、比較から外す手、計画の記録への `merge_files` の書き込み、外のオーガナイザーの重なりの知らせである。確定仕様化のフェーズの登録したパスの排他が使うパスの照合（`touch_hit`）は残す
 - 理由: p9 では知らせ約 250 件がすべて「読んで閉じる」だけで、防げた衝突は 0 件だった。参考情報として残しても読む処理が無い。衝突を解く修正担当は、予測ではなく実際に衝突したファイルを読む
 - 採らなかった案: 触る場所を参考情報として計画に残す（読む処理も人も無く、書く手間と記録だけが残る）
 - 採らなかった案: I13 だけを残し、知らせと既定の順序を除く（ディレクトリ単位の触る場所では、ほとんどの組が重なると判定され、計画の書き込みが断られ続ける）
@@ -267,7 +280,7 @@ sequenceDiagram
 
 - 質問: どのファイルをどのコマンドで作り直すかを、どこに持ち、だれが打つか（要求の前提 2）
 - 選んだ案: `workflow.merge_files` の要素を `{"paths", "run"}` の規則にする。`ndf ci base-sync` の `git merge` が衝突したら、衝突したファイルがすべてどれかの規則の `paths` に当たるかを見る。当たれば、そのファイルにマージ先（main）の側の中身を置き、当たった規則の `run` を設定の順に 1 回ずつ打つ。コマンドがすべて 0 で終わり衝突が残らなければ、追跡済みのファイルの変更を含めてマージのコミットを作る。1 つでも当たらなければ、規則を打たずに修正担当へ渡す
-- 理由: 作り直すファイルとコマンドはプロジェクトごとに違う（このリポジトリでは `ratchet.json` と `commands.md` を `ndf check --write-spec`、用語集の文書を `ndf records glossary render` で作る）。マージ先の側の中身を置いてから打てば、衝突のマーカーを読めないコマンドでも動く。`base-sync` はユニットとスプリントの両方が使う部品なので、1 か所で両方に効く
+- 理由: 作り直すファイルとコマンドはプロジェクトごとに違う。このリポジトリでは、`ratchet.json` と `commands.md` を `ndf check --write-spec` で、用語集の文書を `ndf records glossary render` で作る。マージ先の側の中身を置いてから打てば、衝突のマーカーを読めないコマンドでも動く。`base-sync` はユニットとスプリントの両方が使う部品なので、1 か所で両方に効く
 - 採らなかった案: Git のマージドライバ（`.gitattributes`）で解く（クローンごとに `git config` の登録が要り、登録の無いクローンでは黙って働かない。用語集の取り込みの決定 2 と同じ理由。 [ndf-glossary-merge.md](../../docs/specifications/ndf-glossary-merge.md) ）
 - 採らなかった案: 作り直しのコマンドを NDF に組み込む（ファイルとコマンドがプロジェクトごとに違い、ほかのリポジトリで使えない）
 - 採らなかった案: パターンだけの一覧を残し、作り直しを修正担当に任せる（読む処理が無くなった値を持ち続け、作り直しのたびに修正担当を起動する）
