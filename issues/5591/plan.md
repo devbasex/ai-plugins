@@ -63,7 +63,7 @@
 - **対象ファイル:** `plugins/ndf/src/ndf/__main__.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/adapters/run_log.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/records/issues_entry.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/tickets/read.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py`、`plugins/ndf/skills/development-workflow/references/issue-trackers.md` と、設計書の「設計の結果」にある停止理由とチケットのテスト（`test_redmine.py`・`test_redact_output.py`・`test_relay_redmine_key.py`・`core/test_issue_body.py`・`backlog/conftest.py`・cross-review の 2 つ・`test_acceptance_ensure.py`・`tickets/` の 3 つ・`test_plan_keep.py`・`test_run_tickets.py`・`support/tickets_world.py`）
 - **変更内容:** `__main__.py` の `take_key` の呼び出し、`redmine.take_key`・`keyed_start_hint`、`run_log.add_secret`、`child_env` の Redmine のキーを外す行を消す。`held_key` は環境から読む。4 か所の停止理由から、ラッパーの会話向けの案内を外す。手順書は、キーを入れたシェルから始めればどの会話でもチケットを読み書きでき、書き込んでよいのは共通原則 C8 を満たすときだけだと書き直す。見守りプロセスの起動し直しは、起動の直後にキーが消えなくなることで条件 4 を満たすので、`keep.py` は変えずにテストだけを足す
 - **満たす受け入れ条件:** 5591:1、5591:3、5591:4、5591:5、5591:12、5591:13
-- **進め方:** 条件 1・3・4・5・13 のテストを先に書いて落ちることを確かめ、取り除く処理を外して通す。確かめることは 2 つに分ける。1 つは、通常の入口（`ndf.__main__` の起動処理）を通った後も、`os.environ` に `REDMINE_API_KEY` と `REDMINE_URL` が残ることである。これは条件 1・3 の前提で、条件 5 の証拠には数えない。もう 1 つは条件 5 で、環境変数の表に行の無い試験用の変数 `NDF_TEST_UNLISTED_TOKEN` が、子へ渡す環境に親と同じ値で入ることを確かめる。条件 5 の経路ごとの担当は、ラッパーの会話と作業を任せた AI がこの Task の `test_relay_redmine_key.py`、レーンが Task 8 の `test_relay_hub.py`（渡した環境の比較）である。Task 1 のテストが通り続けることを確かめる
+- **進め方:** テストは 2 種類に分ける。1 つ目は、変更の前に落ちる Redmine のテストである。条件 1・3・4・13 と、通常の入口（`ndf.__main__` の起動処理）を通った後も `os.environ` に `REDMINE_API_KEY` と `REDMINE_URL` が残ること（条件 1・3 の前提）を先に書き、落ちることを確かめてから、取り除く処理を外して通す。2 つ目は条件 5 の回帰のテストで、環境変数の表に行の無い試験用の変数 `NDF_TEST_UNLISTED_TOKEN` が、子へ渡す環境に親と同じ値で入ることを確かめる。今の `child_env` が取り除くのは Redmine のキーだけなので、このテストは変更の前から通り、変更の後も通り続けることを確かめる。Redmine の変数が残ることは、条件 5 の証拠には数えない。条件 5 の経路ごとの担当は、ラッパーの会話と作業を任せた AI がこの Task の `test_relay_redmine_key.py`、レーンが Task 8 の `test_relay_hub.py`（渡した環境の比較）である。Task 1 のテストが通り続けることを確かめる
 
 ### Task 3: 子へ渡さない変数の規則を、定数と 1 つの関数にまとめる
 
@@ -109,9 +109,9 @@
   - `_launch` は、tmux を打つ前に起動中のマーカーを登録簿に書き、期限 D を決めて tmux を打ち、環境を渡し、起動を確かめる。成功した行に `tmux_socket` を書く
   - `stop` の tmux の内外の判定（Task 7 の `ctx.tmux.has`）を `lane_server` に替える。登録簿に所属先が無いレーンは、ロックを実際に持つプロセスを `procinfo.lock_holder` で特定し（`wrapper.json` の PID・argv の照合・`lock_held`。Linux ではさらに `/proc/locks` と一致を確かめ、macOS では `/proc/locks` を使わずに前の 3 つで決める。規則は詳細設計書の `lane_server` の判定表と `procinfo.lock_holder` のテストの行）、そのプロセスとペインの対応を確かめる。確かめられなければシグナルもセッションの停止も行わない
   - 失敗の片付けは、排他の中でマーカーを片付け中に書き換えてから排他を放し、排他の外で、印を確かめて止める。結果は、止めた・対象が無い・確かめられないを分けて完了の記録 `settled/<ID>.<claim>.json` に書き、次の `drain` が完了の手順でマーカーと記録を消す。止めた・対象が無いの分け方は、通常の片付けと回復で同じ関数（`tmux.classify_listing`・`classify_kill`）を使う
-  - 確かめられなかったときは、ソケット・起動の印・一時の名前を、行の片付け未確認の記録（`orphans`）に移す。後の `drain` が 1 件ずつ印で再試行し（`_retry_orphan`）、止めたか対象が無いと確かめたら記録を消す。`ndf relay ls` に記録を出し、`ndf relay stop <名前>` は記録のセッションを名前ではなく印で止める
+  - 確かめられなかったときは、ソケット・tmux の実行ファイル・起動の印・一時の名前を、行の片付け未確認の記録（`orphans`）に移す。後の `drain` が 1 件ずつ印で再試行し（`_retry_orphan`）、止めたか対象が無いと確かめたら記録を消す。`ndf relay ls` に記録を出し、`ndf relay stop <名前>` は記録のセッションを名前ではなく印で止める
   - 依頼元が中断した起動は、排他の中で回復の担当を確定するだけにし、tmux の一覧の取得と `_confirm` と同じ起動の判定（`_start_verdict`）は排他の外で行う
-  - 起動に使った tmux の実行ファイル（解決済みの絶対パス）を行の `tmux_exe` に書き、一覧の各行の `attach` はその実行ファイルで組む。手順書の接続の案内をそれを打つ形にする
+  - 起動に使う tmux の実行ファイル（解決済みの絶対パス）を起動中のマーカーと成功した行の `tmux_exe` に書き、回復・片付け・既にあるレーンの停止はその実行ファイルで打つ。新しいセッションは依頼したプロセスで解決した実行ファイルで作り、解決できなければ動いているレーンを止めない。一覧の各行の `attach` は行の実行ファイルで組む。手順書の接続の案内をそれを打つ形にする
 - **満たす受け入れ条件:** 5591:2、5591:5、5591:6、5591:14
 - **進め方:** 偽の `runner`・偽の tmux・偽の時計で、次を先にテストに書く
   - どの操作にも `-S <絶対パス>` と `-f /dev/null` があり、`-L` と `-e` と秘密の値が無いこと

@@ -244,7 +244,7 @@ plugins/ndf/
 | `resolve_exe` | 同上 | 新設 | `resolve_exe(environ: Mapping[str, str], cwd: Path) -> Optional[str]` | tmux の実行ファイルを、下の「実行ファイルの解決」のとおりに絶対パスにする。`Tmux.__init__` と、`tmux_exe` の無い行の `listing` がこの関数だけを使う |
 | `attach_command` | 同上 | 新設 | `attach_command(exe: str, socket: Path, name: str) -> str` | 決定 2 の「端末からの接続」の形のコマンドの文字列。`exe` は解決済みの絶対パスで、呼び出し元（`listing`）が登録簿の行の `tmux_exe` から渡す。`env -i` で作った最小の環境で固定の `/bin/sh -c 'exec "$0" "$@"'` を呼び、`exe`・`-S`・ソケット・`attach`・`-t`・`=<名前>` をその後ろの引数として `shlex.quote` で引用して並べる。`exe` を `env` の直後に置かないのは、`=` を含むパスを `env` が環境変数の代入として扱うからである |
 | `Tmux.__init__` | 同上 | 変更 | `__init__(self, environ: Mapping[str, str], timeout: float, runner: Any = subprocess.run, socket: Optional[Path] = None)` | `socket` を省けば `socket_path(environ, SOCKET)` にする。実行ファイルは `resolve_exe(environ, Path.cwd())` で決め、`self.exe: Optional[str]` に持つ。None のときは、`_run` が子プロセスを起動せず、実行ファイルを解決できなかった理由（`NDF_RELAY_TMUX` の値か `tmux`）を入れた `Done(False, …)` を返す。None を起動の引数の先頭に置くと、`subprocess.run` が `OSError` ではなく `TypeError` を送出するためである。最小の環境をここで 1 度だけ作って持つ |
-| `Tmux.on` | 同上 | 新設 | `on(self, socket: Path) -> Tmux` | 同じ設定で、指定したサーバーを相手にする `Tmux` |
+| `Tmux.on` | 同上 | 新設 | `on(self, socket: Path, exe: Optional[str] = None) -> Tmux` | 同じ設定で、指定したサーバーを相手にする `Tmux`。`exe` を渡せばその実行ファイルで打ち、省けば自分の `exe` を使う。既にあるレーンへの操作では、`lane_server` が登録簿の行かマーカーの `tmux_exe` を渡す |
 | `Tmux._run` | 同上 | 変更 | `_run(self, args: Sequence[str], timeout: Optional[float] = None) -> Done` | `[exe, "-S", socket, "-f", "/dev/null", *args]` を最小の環境で打つ。タイムアウトは `timeout` と `self.timeout` の短いほう |
 | `Tmux.start` | 同上 | 変更 | `start(self, temp: str, mark: str, name: str, cwd: Path, command: Sequence[str], timeout: float) -> Started` | 決定 2 の手順 3 のコマンド列を 1 回で打ち、作ったセッションの ID を読む |
 | `Tmux.has` | 同上 | 変更 | `has(self, name: str, timeout: Optional[float] = None) -> bool` | 名前の完全一致でセッションがあるか |
@@ -253,11 +253,12 @@ plugins/ndf/
 | `Tmux.discard` | 同上 | 新設 | `discard(self, started: Started, mark: str, deadline: float, clock: Callable[[], float]) -> Discarded` | 決定 2 の「片付ける対象と順」の 3 つの場合に分けて、この起動のセッションだけを止める。各 tmux の呼び出しのタイムアウトは、`deadline` までの残りの時間と `self.timeout` の短いほうにする。結果は、止めた（`stopped`）・止める対象が無いと確かめた（`absent`）・打ち切られて確かめられない（`unconfirmed`）の 3 つに分ける |
 | `new_session_args` | 同上 | 削除 | — | `-e` を使わなくなるため消す |
 
-- 実行ファイルの解決（`resolve_exe`）: 起動（`Tmux.__init__`）と接続のコマンド（`attach_command`）は同じこの関数で実行ファイルを決める。呼んだプロセスの作業ディレクトリ `cwd` と `environ` の `PATH` を基準に、次の順で絶対パスを決める。一覧のコマンドは別のディレクトリでも打たれるので、相対の値は載せない。絶対化は `os.path.join(cwd, <パス>)` で行い、`os.path.abspath`・`os.path.normpath` で `..` を文字列の上で畳まない。シンボリックリンクの直後の `..` を、OS がリンクをたどった後に解決するのと同じ結果にするためである
+- 実行ファイルの解決（`resolve_exe`）: 起動時に `Tmux.__init__` が実行ファイルを解決する。登録簿に実行ファイル（`tmux_exe`）が無い行に限り、`listing` が一覧の取得時に同じ関数で解決する。`attach_command` は解決済みのパスを受け取るだけで、解決し直さない。呼んだプロセスの作業ディレクトリ `cwd` と `environ` の `PATH` を基準に、次の順で絶対パスを決める。一覧のコマンドは別のディレクトリでも打たれるので、相対の値は載せない。絶対化は `os.path.join(cwd, <パス>)` で行い、`os.path.abspath`・`os.path.normpath` で `..` を文字列の上で畳まない。シンボリックリンクの直後の `..` を、OS がリンクをたどった後に解決するのと同じ結果にするためである
   - 値に `/` を含む（`/usr/local/bin/tmux`・`./bin/tmux` など）: 絶対パスはそのまま、相対パスは `cwd` に繋ぐ。そのパスが実行できるファイル（`os.access(<パス>, os.X_OK)` かつ通常のファイル）でなければ解決できない
   - 値が名前だけ: `shutil.which(<値>, path=environ の PATH)` で探す。`PATH` に相対のディレクトリがあると `which` は相対パスを返すので、その結果も `cwd` に繋ぐ。見つからなければ解決できない
   - 解決できないとき: None を返す。`Tmux._run` は子プロセスを起動せずに失敗を返す。`listing` は、`tmux_exe` の無い行でだけ解決し、None ならその行の `attach` を `null` にする。値のままコマンドに載せると、別のディレクトリで打ったときに接続に失敗するか、別の実行ファイルが起動するからである
-- 起動時の実行ファイルの記録: `_launch` は、`tmux_socket` を書くのと同じ行に、起動に使った `Tmux.exe`（解決済みの絶対パス）を `tmux_exe` として書く。`listing` はこの値を `attach_command` に渡す。一覧を取る場所や `PATH` で実行ファイルを選び直すと、同じレーンへの接続のコマンドが起動時と別の tmux を指しうるためである
+- 起動時の実行ファイルの記録: `_launch` は、tmux を打つ前に書く起動中のマーカーに、起動に使う `Tmux.exe`（解決済みの絶対パス）を `tmux_exe` として入れる。成功したら、`tmux_socket` と `tmux_exe` を書いた行の保存とマーカーの削除を 1 回で行う。回復（`_recover_launch`）・片付け（`_run_cleanup`）・片付け未確認の再試行（`_retry_orphan`）は、マーカーか記録の `tmux_exe` の実行ファイルで tmux を打ち、回復の結果 `started` では同じ値を行の `tmux_exe` に保存する。`listing` は行の値を `attach_command` に渡す。
+- 既にあるレーンと新しいセッションの区別: 既にあるレーンへの操作（停止・再起動の前の存在の確かめと停止）は、`lane_server` が返す `Tmux`（行の `tmux_socket` と `tmux_exe`。`Tmux.on(<ソケット>, <tmux_exe>)`）で打つ。行に `tmux_exe` が無い旧版の行では、依頼したプロセスの `Tmux.exe` を使う。新しいセッションの作成は、依頼したプロセスで解決した `Tmux.exe` で打つ。`spawn` の置き換えと `restart` は、動いているレーンを止める前に、依頼したプロセスの `Tmux.exe` が None でないことを確かめ、None なら止めずに `precondition`（「tmux の実行ファイルを解決できない: <値>」）を返す。一覧を取る場所や `PATH` で実行ファイルを選び直すと、同じレーンへの接続のコマンドが起動時と別の tmux を指しうるためである
 
 `Done` には `out: str = ""`（標準出力）と `timed_out: bool = False` を足す。`Discarded` は `NamedTuple(state: Literal["stopped", "absent", "unconfirmed"], detail: str)` とする。`Started` は `NamedTuple(ok: bool, session_id: Optional[str], unknown: bool, detail: str)` とする。`unknown` は、クライアントがタイムアウトして結果が分からないときに真になる。定数 `SOCKET` は `"ndf-lanes-v2"` に替え、`LEGACY_SOCKET = "ndf-lanes"` を足す。
 
@@ -322,7 +323,7 @@ plugins/ndf/
 | `socket_dir` | `create` が真で、`tmux-<uid>` が無いときに `0700` で作る。既にある正しいディレクトリはそのまま使う | `create` が偽で無ければ `FileNotFoundError` | シンボリックリンク・ファイル・所有者の違い・ほかの利用者の権限・スティッキーでない誰でも書ける祖先・所有者の違うソケットのファイルで `TmuxDirError` |
 | `minimal_env` | 表の `secret: true` の行を足しても足さなくても、結果が変わらない（受け入れ条件 6） | 無し | 無し |
 | `resolve_exe` | 絶対パスの値はそのまま。`./bin/tmux` は `cwd` に繋いだパス。名前だけの値は `PATH` で見つけたパス | `cwd` の下のシンボリックリンク `link`（別のディレクトリの `sub` を指す）を使った `link/../tmux` は、文字列の上で畳まず、OS がたどった先（`sub` の親の `tmux`）と同じファイルを指す。`PATH` の相対のディレクトリで見つけた `tmux` は `cwd` に繋いだパス | `PATH` で見つからない名前と、実行できるファイルの無いパスは None |
-| `attach_command` | 決定 2 の形の文字列で、`-S` に所属先のパスがある。`env -i` の直後のコマンドは `/bin/sh` で、`exe` はその後ろの引数にある | 名前に空白を含むとき、引用される。`/tmp/a=b/tmux` のように `=` を含む `exe` も、`env` の代入として扱われずに実行される | 無し |
+| `attach_command` | 決定 2 の形の文字列で、`-S` に所属先のパスがある。`env -i` の直後のコマンドは `/bin/sh` で、`exe` はその後ろの引数にある | 名前に空白を含むとき、引用される。`/tmp/a=b/tmux` のように `=` を含む `exe` は、`shlex.split` で分けた結果で固定の `/bin/sh -c 'exec "$0" "$@"'` より後ろに 1 つの引数として並ぶ（文字列の検査だけで、コマンドは起動しない）。シェルで実際に動くことは、設計のときに GNU env で確かめた（2026-12-11）。実物の確認は試用 A の手順 5 で行う | 無し |
 | `Tmux._run` | `self.exe` が解決済みのとき、`[exe, "-S", …]` で打つ | 無し | `self.exe` が None のとき、`runner` を呼ばずに `Done(False, …)` を返し、理由に解決できなかった値がある |
 
 ## リレーハブ（`domains/relay/hub.py`）
@@ -344,9 +345,9 @@ plugins/ndf/
 | `_start_verdict` | 同上 | 新設 | `_start_verdict(name: str, seen: registry.StartSeen, has_session: bool) -> Outcome` | 起動の成否の判定。`_confirm` と `_recover_launch` が同じ関数を使う。ラッパーが判定と停止要求の処理を通った（`seen.up`）ときだけ成功にし、錠を持つだけの状態や、起動を断って書いた `stopped` は失敗にする |
 | `_retry_orphan` | 同上 | 新設 | `_retry_orphan(ctx: Context, base: Path, job: Leftover) -> None` | 排他の外で、片付け未確認の記録のソケットと起動の印で `Tmux.discard` を `work_deadline` まで打ち、結果（`cleaned`・`unconfirmed`）を完了の記録に書く。反映は `_run_cleanup` と同じ手順で、`cleaned` なら記録を消し、`unconfirmed` なら記録を残して担当を外す |
 | `_run_cleanup` | 同上 | 新設 | `_run_cleanup(ctx: Context, base: Path, job: Leftover) -> None` | 排他の外で、マーカーの `work_deadline`（担当を確定した時刻 + `Tmux.timeout`）を期限として、受け渡しのソケットのファイルを消し、その期限を渡した `Tmux.discard` でこの起動のセッションを止め、結果を完了の記録に書く |
-| `spawn` | 同上 | 変更 | 変えない | 置き換えでは、tmux のソケットのディレクトリ（`tmux.socket_dir(..., create=True)`）と受け渡しのソケットを用意してから、動いているレーンを止める。成功した行に `tmux_socket` と `tmux_exe` を書く |
-| `restart` | 同上 | 変更 | 変えない | `spawn` と同じく 2 つを用意してから動いているレーンを止める。所属先のサーバーを `lane_server` で引く |
-| `_launch` | 同上 | 変更 | `_launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str, str], listener: env_handoff.Listener) -> Outcome` | 期限 D・一時の名前・起動の印を決め、tmux を打つ前に、登録簿のレーンの行へ起動中のマーカーを書いて保存する。続けて tmux を打ち、環境を渡し、起動を確かめる。成功したら、`tmux_socket` を書いた行とマーカーの削除を 1 回で保存する。失敗したら、接続とソケットを閉じ、片付ける対象（`Leftover`）を結果に添える |
+| `spawn` | 同上 | 変更 | 変えない | 置き換えでは、依頼したプロセスの `Tmux.exe` が解決できていることを確かめ、tmux のソケットのディレクトリ（`tmux.socket_dir(..., create=True)`）と受け渡しのソケットを用意してから、動いているレーンを止める。成功した行の保存は `_launch` が行う |
+| `restart` | 同上 | 変更 | 変えない | `spawn` と同じく、実行ファイルの解決を確かめ、2 つを用意してから動いているレーンを止める。所属先のサーバーを `lane_server` で引き、止めるのはその `Tmux`（登録簿の `tmux_exe`）で打つ |
+| `_launch` | 同上 | 変更 | `_launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str, str], listener: env_handoff.Listener) -> Outcome` | 期限 D・一時の名前・起動の印を決め、tmux を打つ前に、登録簿のレーンの行へ起動中のマーカーを書いて保存する。続けて tmux を打ち、環境を渡し、起動を確かめる。マーカーには起動に使う `tmux_exe` も入れる。成功したら、`tmux_socket` と `tmux_exe` を書いた行とマーカーの削除を 1 回で保存する。失敗したら、接続とソケットを閉じ、片付ける対象（`Leftover`）を結果に添える |
 | `_confirm` | 同上 | 変更 | `_confirm(ctx: Context, name: str, deadline: float) -> Outcome` | 待つ上限を、期限 D までの残りの時間にする。成否の判定は `_start_verdict` に移す |
 | `stop` | 同上 | 変更 | 変えない | 受付箱の順で処理が来た時点で、所属先を `lane_server` で引く。所属先のサーバーか tmux の外と確かめた後に、停止シグナルのファイルを置き、tmux の中ならセッションを止める。所属先が決まらなければ、停止シグナルのファイルも置かずに `precondition` を返す。行に片付け未確認の記録があれば、下の「片付け未確認の記録」の箇条のとおり 1 件を `Outcome.leftover` に添え、同じ `drain` が排他の外で印で止める |
 | `lane_server` | 同上 | 新設 | `lane_server(ctx: Context, name: str, entry: Optional[Mapping[str, Any]]) -> Union[Tmux, Outside, Outcome, None]` | 決定 2 の「レーンの所属先」の規則で、レーンのあるサーバーを返す。ラッパーが tmux の外で動いていると確かめられれば `Outside`、動いていないと分かれば None |
@@ -355,7 +356,7 @@ plugins/ndf/
 
 `Context` には `clock: Callable[[], float] = time.time`（期限 D を UNIX 時刻で決める時計。テストで差し替える）を足す。`Outcome` には `leftover: Optional[Leftover] = None` を足し、結果のファイルへ書くときは外す。`Leftover` は `NamedTuple(name: str, request: str, socket: str, handoff: str, started: tmux.Started, mark: str, outcome: Outcome)` とする。`socket` は tmux のソケットのパス、`handoff` は受け渡しのソケットのパスである。`Outside` は、ラッパーが tmux の外で動いていることを表す値（フィールドを持たない）である。
 
-登録簿のレーンの行のマーカー（`pending`）は、起動中・回復中・片付け中の 3 つの段階（`phase` が `launch`・`recover`・`cleanup`）を持つ。どれも、リクエストしたプロセスの PID と起動時刻（`requester`）・担当のプロセスの PID と起動時刻（`owner`）・担当を割り当てるたびに作り直す無作為の識別子（`claim`。16 進数 16 桁）・リクエストの ID・一時の名前・起動の印・期限 D・2 つのソケットのパスを持つ。回復中と片付け中は、担当が排他の外の作業を終えるべき時刻（`work_deadline`。担当を確定した時刻 + `Tmux.timeout`）も持ち、片付け中ではセッションの ID か結果が分からないことも持つ。起動中のマーカーを tmux を打つ前に書くのは、`GO` を送った後で登録を確定する前にリクエストしたプロセスが終わっても、次に排他を取ったプロセスが今回のセッションを印で見つけ、起動を確定するか片付けを続けられるようにするためである。
+登録簿のレーンの行のマーカー（`pending`）は、起動中・回復中・片付け中の 3 つの段階（`phase` が `launch`・`recover`・`cleanup`）を持つ。どれも、リクエストしたプロセスの PID と起動時刻（`requester`）・担当のプロセスの PID と起動時刻（`owner`）・担当を割り当てるたびに作り直す無作為の識別子（`claim`。16 進数 16 桁）・リクエストの ID・一時の名前・起動の印・期限 D・2 つのソケットのパス・起動に使う tmux の実行ファイル（`tmux_exe`）を持つ。回復中と片付け中は、担当が排他の外の作業を終えるべき時刻（`work_deadline`。担当を確定した時刻 + `Tmux.timeout`）も持ち、片付け中ではセッションの ID か結果が分からないことも持つ。起動中のマーカーを tmux を打つ前に書くのは、`GO` を送った後で登録を確定する前にリクエストしたプロセスが終わっても、次に排他を取ったプロセスが今回のセッションを印で見つけ、起動を確定するか片付けを続けられるようにするためである。
 
 排他の外の作業（回復と片付け）の結果は、プロセスのメモリではなく、完了の記録 `relay/hub/settled/<リクエストの ID>.<claim>.json` に書く。記録の本文の必須の項目は、リクエストの ID・書いた担当の `claim`・`result`・終わった時刻の 4 つで、環境の値は書かない。`claim` は、担当を割り当てるたびに（`launch` から `recover`・`cleanup` への書き換え、期限切れの引き継ぎ、片付け未確認の記録の再試行のどれでも）新しい値に作り直す。期限を過ぎてから再開した旧担当の記録は、`claim` で今の担当の記録と区別できる。完了の記録と `claim` の決まりはこの段落と下の 3 つの箇条だけで定め、ほかの箇所はここを参照する。
 
@@ -367,9 +368,9 @@ plugins/ndf/
 
 | `result` | 意味 | 反映（完了の手順の 1） |
 | --- | --- | --- |
-| `started` | 回復で、印を持つセッションがレーンの名前で、`_start_verdict` が成功した | `tmux_socket` を書いたレーンの行を保存する。`hub-log.jsonl` に書く |
+| `started` | 回復で、印を持つセッションがレーンの名前で、`_start_verdict` が成功した | マーカーの `tmux_socket` と `tmux_exe` を書いたレーンの行を保存する。`hub-log.jsonl` に書く |
 | `cleaned` | 印を持つセッションを止めた。または、一覧を正常に取得できて印を持つセッションが無かった。または、`kill_marked` が「対象が無い」で終わり、停止の前に消えたと確かめた | リクエストしたプロセスが生きていれば結果のファイルを書く。終わっていれば診断を `hub-log.jsonl` に書く |
-| `unconfirmed` | 上の「確認した不在と確認の失敗の分け方」で `unconfirmed` になった | `cleaned` と同じ書き先に「<名前> の起動のセッションが残っているかを確かめられなかった。NDF が後で自動で片付ける」を書く。マーカーの内容（起動時のソケットの絶対パス・起動の印・一時の名前・分かればセッションの ID・リクエストの ID・レーンの名前）を片付け未確認の記録に移す。同じ行の `tmux_socket` は書き換えない |
+| `unconfirmed` | 上の「確認した不在と確認の失敗の分け方」で `unconfirmed` になった | `cleaned` と同じ書き先に「<名前> の起動のセッションが残っているかを確かめられなかった。NDF が後で自動で片付ける」を書く。マーカーの内容（起動時のソケットの絶対パス・起動に使った tmux の実行ファイル `tmux_exe`・起動の印・一時の名前・分かればセッションの ID・リクエストの ID・レーンの名前）を片付け未確認の記録に移す。同じ行の `tmux_socket` は書き換えない |
 
 片付け未確認の記録（登録簿のレーンの行の `orphans`。リクエストの ID をキーにした辞書で、マーカーとは別に持つ。記録だけが残るレーンは、マーカーだけの行と同じく、記録だけの行になる）は、確かめられなかったセッションを、名前ではなくソケットと起動の印で追い続けるための記録である。名前の付け替えに失敗したセッションは一時の名前のまま残りうるので、レーンの名前では見つからず、名前で止めると同じ名前の別のセッションを止めうる。
 
@@ -398,7 +399,7 @@ plugins/ndf/
   - 事後条件: 排他を持つ時間は、リクエスト 1 件ごとに決定 2 の「排他を持つ時間」の (a)〜(c) の和を超えない。片付けは排他の外で行う
   - 副作用: 受付箱・結果・登録簿・`settled/` のファイルの読み書き、tmux（`spawn`・`restart`・`stop` を通して）
 - `_launch`
-  - 事後条件: tmux を打つ前に、起動中のマーカーを登録簿に保存している。返るときには、成功ならマーカーが消えて `tmux_socket` を持つ行が保存され、失敗ならマーカーが残っている（`drain` が片付け中へ書き換え、`owner` を自分に、`claim` を新しい値に、`work_deadline` を今 + `Tmux.timeout` にする）
+  - 事後条件: tmux を打つ前に、起動中のマーカーを登録簿に保存している。マーカーには起動に使った `tmux_exe` がある。返るときには、成功ならマーカーが消えて `tmux_socket` と `tmux_exe` を持つ行が保存され、失敗ならマーカーが残っている（`drain` が片付け中へ書き換え、`owner` を自分に、`claim` を新しい値に、`work_deadline` を今 + `Tmux.timeout` にする）
 - `_run_cleanup`（排他の外）
   - 事後条件: tmux の呼び出しの合計の待ちは、`work_deadline` まで、つまり `Tmux.timeout` 1 回分を超えない
   - 手順: 受け渡しのソケットのファイルを下の「受け渡しのソケットの片付け」で消す → `Tmux.discard` を `work_deadline` まで打つ → `Discarded.state` が `stopped`・`absent` なら `cleaned`、`unconfirmed` なら `unconfirmed` の完了の記録を書く（分け方は tmux の節の「確認した不在と確認の失敗の分け方」） → 排他を待たずに取れれば完了の手順を行う
@@ -447,7 +448,7 @@ plugins/ndf/
 
 | 登録簿の行 | `tmux_socket` | 確かめる tmux の呼び出しとプロセスの情報 | 結果 |
 | --- | --- | --- | --- |
-| ある | ある | 無し（`socket_dir(<パス>, uid, create=False)` だけ） | 確かめを通ればそのパスの `Tmux`。`TmuxDirError` なら `precondition`、ディレクトリが無ければ None（動いていない） |
+| ある | ある | 無し（`socket_dir(<パス>, uid, create=False)` だけ） | 確かめを通ればそのパスの `Tmux`（行に `tmux_exe` があればその実行ファイル。`Tmux.on(<パス>, <tmux_exe>)`）。`TmuxDirError` なら `precondition`、ディレクトリが無ければ None（動いていない） |
 | ある | 無い（旧バージョンの行） | `ndf-lanes` のパスにソケットがあれば `list-panes -s -t '=<名前>' -F '#{pane_pid}'` を 1 回。続けて、レーンのロックを実際に持つプロセスを `procinfo.lock_holder` で特定し、その祖先を読む | ロックを持つ旧ラッパーの祖先に、そのサーバーのそのセッションのペインのプロセスがあると確かめられたときだけ、そのサーバー。ロックを持つプロセスを特定できなければ `precondition`。ソケット・セッション・旧ラッパーのどれかが確かめられなければ `precondition`（同じ名前のセッションがあるだけでは、そのサーバーを所属先にしない） |
 | 無い・ラッパーのロックがある | — | `ndf-lanes-v2` と `ndf-lanes` の両方で `list-panes -s -t '=<名前>' -F '#{pane_pid}'`（最大 2 回）。続けて、レーンのロックを実際に持つプロセスを `procinfo.lock_holder` で特定し、その祖先を読む | ロックを持つプロセスの祖先に、片方のサーバーのそのセッションのペインのプロセスがあれば、そのサーバー。同じ名前のセッションが両方にあっても、ロックを持つプロセスがいる側に決まる。祖先に tmux のプロセスが無ければ `Outside`（tmux の外の正規のラッパー）。それ以外（ロックを持つプロセスを特定できない・祖先の tmux がどちらの候補でもない・読めない）は `precondition` |
 | 無い・ロックも無い | — | `ndf-lanes-v2` と `ndf-lanes` の両方で `has-session`（最大 2 回） | 片方だけにあればそのサーバー。両方にあれば `precondition`。どちらにも無ければ None（動いていない） |
@@ -488,7 +489,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `drain` | リクエストの ID・成否・`summary`・原因の種類（今と同じ） | `relay/hub/hub-log.jsonl` | 環境の名前と値 |
 | `_run_cleanup`・`_recover_launch`・`_retry_orphan` | 完了の記録（項目は「完了の記録」の段落のとおり） | `relay/hub/settled/<リクエストの ID>.<claim>.json` | 環境の値 |
-| `_launch`・`drain` | 登録簿の `pending`（段階、プロセスの PID と起動時刻、リクエストの ID、セッションの ID か一時の名前、起動の印、期限 D、2 つのソケットのパス） | `relay/hub/registry.json` | 環境の値 |
+| `_launch`・`drain` | 登録簿の `pending`（段階、プロセスの PID と起動時刻、リクエストの ID、セッションの ID か一時の名前、起動の印、期限 D、2 つのソケットのパス、tmux の実行ファイル） | `relay/hub/registry.json` | 環境の値 |
 | `drain`・`_settle_cleanups` | リクエスト元が終わったリクエストの診断（リクエストの ID・種類・レーンの名前・`summary`）と、引き継いで確定した起動 | `relay/hub/hub-log.jsonl` | 環境の値 |
 | `listing` | `attach` のコマンドの文字列（`$PATH` などは展開しない） | `ndf relay ls` の結果の JSON | 環境の値 |
 
@@ -508,18 +509,18 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `drain`・`_triage` | 2 つのプロセスのリクエストがあるとき、自分のリクエストだけを処理し、もう一方を残す（受け入れ条件 15） | 残した再起動と同じレーンへの後の停止も残し、再起動の後に処理する。停止を残している間は、停止シグナルのファイルが無い | 終わったプロセスのリクエストを断り、結果のファイルを作らない。名前を決めない起動は後のリクエストを残す理由にしない |
-| `_launch` | 渡した環境に `REDMINE_API_KEY` と `REDMINE_URL` が同じ値で入る（受け入れ条件 2）。tmux を打つ前に起動中のマーカーが登録簿に保存されている | 期限 D を過ぎて読んだ応答には許可を送らない | どこで失敗しても、接続を閉じる → ソケットを消す → この起動のセッションを止める、の順になる。名前でセッションを止めない（受け入れ条件 14） |
+| `_launch` | 渡した環境に `REDMINE_API_KEY` と `REDMINE_URL` が同じ値で入る（受け入れ条件 2）。tmux を打つ前に、`tmux_exe` を持つ起動中のマーカーが登録簿に保存されている。成功すると行に `tmux_socket` と `tmux_exe` があり、マーカーが無い | 期限 D を過ぎて読んだ応答には許可を送らない | どこで失敗しても、接続を閉じる → ソケットを消す → この起動のセッションを止める、の順になる。名前でセッションを止めない（受け入れ条件 14） |
 | `_settle_cleanups`・`_recover_launch`（起動の中断） | `GO` を送った後に依頼元が終わった起動を、期限 D の後に、印を持つセッションと `_start_verdict` の成功から `started` として確定する。排他の中では tmux を打たず、一覧の取得の間に別のレーンの依頼が進む | 期限 D の前は何もしない。完了の記録のリクエストの ID がマーカーと違えば反映しない | 印を持つセッションが無いとき・錠だけで `up` が無いとき・ラッパーが起動を断って `stopped` を書いたときは成功にしない。結果のファイルを作らず、`hub-log.jsonl` に書く |
 | `_recover_launch`（結果の分け方） | 一覧が正常で印を持つセッションが無い・`no server running`・`kill_marked` が `can't find session` なら `cleaned` | `kill_marked` の前に残りの時間が尽きたら打たずに `unconfirmed` | 一覧の取得が打ち切られた・終了コードが 0 でない（出力が空でも）・`kill_marked` がほかのエラーで失敗したときは `unconfirmed`（`cleaned` にしない） |
 | 完了の記録の `claim` | 今の担当の `claim` の記録だけを反映する | 旧担当が `work_deadline` の後に再開して `unconfirmed` を書いても、新担当の作業中にマーカーは消えない。公開の直前にマーカーの `claim` が変わっていれば、旧担当は記録を書かない | 違う `claim` の記録は反映せずに消す |
-| `unconfirmed` の反映と再試行 | 回復でも通常の片付けでも、マーカーがソケット・印・一時の名前を持つ片付け未確認の記録に移り、`ndf relay ls` の `orphans` に出る。後の `drain` が印で止め、`stopped`・`absent` で記録が消える | `drain` ごとに再試行は 1 件だけ。名前の付け替えに失敗した一時の名前のセッションも、印で止まる | レーンの行の `tmux_socket` を書き換えない。`ndf relay stop <名前>` は、同じ名前の別のセッションを止めない |
+| `unconfirmed` の反映と再試行 | 回復でも通常の片付けでも、マーカーがソケット・tmux の実行ファイル・印・一時の名前を持つ片付け未確認の記録に移り、`ndf relay ls` の `orphans` に出る。後の `drain` が印で止め、`stopped`・`absent` で記録が消える | `drain` ごとに再試行は 1 件だけ。名前の付け替えに失敗した一時の名前のセッションも、印で止まる | レーンの行の `tmux_socket` を書き換えない。`ndf relay stop <名前>` は、同じ名前の別のセッションを止めない |
 | `classify_listing`・`classify_kill`（両経路で共通） | 通常の片付けでも回復でも、終了コード 0 の空の一覧と `no server running` は `absent` | `kill_marked` の `can't find session` は `absent` | 通常の片付けで、出力が空で終了コードが 0 でない一覧は `unconfirmed` で、対象なしと扱わない |
 | `_start_verdict` | `up` のときだけ成功 | 錠を持つが `up` も `stopped` も無いときは失敗 | `stopped` があれば、その理由で失敗 |
 | `_settle_cleanups`（段階の表） | 段階の表の各行のとおりに扱い、`_triage` はどの段階のマーカーでも同じレーンのリクエストを残す | 担当が生きていても `work_deadline` を過ぎれば引き継ぐ。担当が別のリクエストを待って生き続け、`started` の記録を書いた後に排他を取れなかった場合も、次の `drain` が記録を反映する | `work_deadline` の前で担当が生きていれば引き継がない |
 | `_settle_cleanups`（完了の手順） | `launch`・`recover`・`cleanup` のどの段階でも、完了の記録があれば、反映 → マーカーの削除 → 記録の削除の順に進み、ファイルが残らない。記録は、担当が生きている場合も終わった場合も、引き継ぎより先に処理する | 手順 2 の後で中断した残りの記録を、次の `drain` が消す | 依頼元が終わっていれば結果のファイルを作らず、診断を `hub-log.jsonl` に書く |
 | `_run_cleanup` | `Tmux.discard` に `work_deadline` が渡る。`stopped`・`absent` は `cleaned`、`unconfirmed` は `unconfirmed` の記録になる | 一覧の取得で期限をほぼ使い切ったとき、停止の呼び出しのタイムアウトは残りの時間になり、合計が `Tmux.timeout` 1 回分を超えない | 無し |
 | 受け渡しのソケットの片付け | 依頼元が終わった起動の回復と片付けで、マーカーのパスのソケットのファイルが消える。成功の回復でも消える | 既に無ければ何もしない | ソケットでないファイル・所有者の違うファイル・規則に当たらないディレクトリの下のファイルは消さない |
-| `spawn`・`restart` | 置き換えと再起動で、ソケットを作ってから動いているレーンを止める。成功した行に `tmux_socket` がある | 無し | 待ち受けを作れなければ、動いているレーンを止めずに `precondition` |
+| `spawn`・`restart` | 置き換えと再起動で、ソケットを作ってから動いているレーンを止める。成功した行に `tmux_socket` と、依頼したプロセスで解決した `tmux_exe` がある。再起動で止める tmux の呼び出しは、行の古い `tmux_exe` を使う | 無し | 待ち受けを作れない・依頼したプロセスで tmux の実行ファイルを解決できなければ、動いているレーンを止めずに `precondition` |
 | `drain`（排他） | 失敗したら、排他の中でマーカーを書いてから排他を放し、排他の外で片付け、次の `drain` でマーカーを消す | 排他を持つ時間が (a)〜(c) の和を超えない | 片付けの間に別のレーンのリクエストが進む。マーカーを書いたプロセスが終われば、次のプロセスが引き継ぐ |
 | `lane_server`・`stop` | 所属先の分かる行は、所属先を決めるのに tmux を打たず（上の判定表の 1 行目）、存在の確かめの `has-session` を 1 回だけ打つ。停止シグナルのファイルは、`stop` の処理が来て所属先を確かめた後に置く。tmux の外のラッパー（`Outside`）では、停止シグナルのファイルだけを置く | ロックの無い未登録のレーンがどちらにも無ければ None。旧バージョンの行で、同じ名前のセッションがあっても旧ラッパーがそのペインの中に無ければ `precondition` | 上の判定表の `precondition` の行で、何も止めず、停止シグナルのファイルも置かない |
 | `lane_server`（ロックを持つプロセス） | 偽の `/proc/locks` でロックを持つプロセスがペインの中にあれば、そのサーバー。同じ名前のセッションが両方にあっても、その側だけを止める | 同じ起動引数のラッパーが 2 つあり、ロックを取れなかった方だけが別のサーバーのペインにいるとき、ロックを持つ側に決まる | ロックを持つプロセスを特定できないときは `precondition` で、停止シグナルのファイルも置かない |
