@@ -17,7 +17,7 @@ from typing import Any, Optional
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
-from ndf import contracts
+from ndf import contracts, identity
 from ndf.contracts import internal
 
 TABLE = "workflow/progress.json"
@@ -338,6 +338,66 @@ def mvv_stored_view(held: Any) -> Any:
         if "basis" in verdict:
             out["verdict"]["basis"] = mvv_basis_shared(verdict["basis"])
     return out
+
+
+# --- 当たらない判定（`exempted`）の残す形（#5037。突き合わせは `gate.checks.judge_exemptions`） ---------------------
+
+# 当たらない判定の番号の形（共通原則の C1〜C4。C5 以降と P は受けない）
+EXEMPT_ITEM = re.compile(r"C[1-4]")
+# 番号 → 組が合う操作（`item` と `operation` の組の唯一の定義）
+EXEMPT_OPERATIONS = {"C1": ("secret_use",), "C2": ("authz_change",), "C3": ("data_change", "data_move"), "C4": ("delete",)}
+# 対象との一致の確かめ方と、戻し方の値
+EXEMPT_MATCHED_BY = ("config_file", "host", "resource_name")
+EXEMPT_RESTORE = ("rerun", "regenerate", "refetch", "reissue")
+# 残す形の 6 つの欄（この順）
+EXEMPT_FIELDS = tuple("item environment target operation matched_by restore".split())
+# 定義へのリンクの形（読んだコミットの定義のファイル。保存先の起点は表 locations の設定の行から引く）
+_EXEMPT_DEFINITION = "https://github.com/{repo}/blob/{commit}/{root}/environments.json"
+
+
+@dataclass(frozen=True)
+class ExemptGroup:
+    """1 つのコミットの定義で受理した、残す形の行。"""
+
+    commit: str
+    rows: tuple[dict[str, Any], ...]
+
+
+@dataclass(frozen=True)
+class ExemptView:
+    """当たらない判定の一覧。行はそれぞれ、受理したときの定義を読んだコミットのまとまりに入る。"""
+
+    groups: tuple[ExemptGroup, ...] = ()
+
+    @classmethod
+    def of(cls, rows: Iterable[tuple[str, Mapping[str, Any]]]) -> "ExemptView":
+        """コミットと行の組を、最初に出た順にコミットごとへまとめる。"""
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for commit, row in rows:
+            grouped.setdefault(commit, []).append(dict(row))
+        return cls(tuple(ExemptGroup(commit, tuple(held)) for commit, held in grouped.items()))
+
+
+def exempt_text(row: Mapping[str, Any]) -> str:
+    """残す形の 1 件を文にする。合わないものは、番号（C1〜C4 の形のときだけ）と「定義に合わない」だけを書く。"""
+    if row.get("matched") is not True:
+        item = row.get("item")
+        head = f"当たらない判定（{item}）" if isinstance(item, str) and EXEMPT_ITEM.fullmatch(item) else "当たらない判定"
+        return f"{head}: 定義に合わない"
+    item, environment, target, operation, matched_by, restore = (row[k] for k in EXEMPT_FIELDS)
+    return f"当たらない判定: {item}・環境 {environment}・対象 {target}・`{operation}`・`{matched_by}`・`{restore}`"
+
+
+def exempt_lines(view: ExemptView, repo: str) -> list[str]:
+    """見出し「当たらない判定」の下に、コミットごとの定義へのリンクとその文を並べる。一覧が空なら空のリスト。"""
+    if not view.groups:
+        return []
+    lines = ["### 当たらない判定"]
+    for group in view.groups:
+        link = _EXEMPT_DEFINITION.format(repo=repo, commit=group.commit, root=identity.FIXED_WORDS["ndf_settings_dir"])
+        lines += ["", f"定義を読んだコミット: {link}", ""]
+        lines += [f"- {exempt_text(row)}" for row in group.rows]
+    return lines
 
 
 def branch_prefix(kind: str) -> str:

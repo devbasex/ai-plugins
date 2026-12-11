@@ -180,6 +180,59 @@ def refusals(f: MvvFacts, gate: str = "design") -> list[str]:
     return [why for check in CHECKS_BY_GATE[gate] if (why := check(f)) is not None]
 
 
+@dataclass(frozen=True)
+class ExemptEnv:
+    """突き合わせに使う環境 1 つ。`targets` は対象の記述の数、`active` は有効か（終わっていない）。"""
+
+    name: str
+    targets: int
+    active: bool
+
+
+@dataclass(frozen=True)
+class ExemptBasis:
+    """突き合わせに使う定義の値。`commit` は定義を読んだコミット。`environments` は定義の並びのまま（番号は並びの位置）。"""
+
+    commit: str
+    environments: tuple[ExemptEnv, ...]
+
+
+def _exempt_number(row: dict[str, Any], basis: ExemptBasis) -> Optional[int]:
+    """`row` が受け付ける条件を満たすときの環境の番号。1 つでも満たさなければ None。"""
+    item, name, target, operation, matched_by, restore = (row.get(k) for k in model.EXEMPT_FIELDS)
+    if not (isinstance(item, str) and model.EXEMPT_ITEM.fullmatch(item)):
+        return None
+    if operation not in model.EXEMPT_OPERATIONS[item] or matched_by not in model.EXEMPT_MATCHED_BY or restore not in model.EXEMPT_RESTORE:
+        return None
+    if not (isinstance(name, str) and isinstance(target, int) and not isinstance(target, bool)):
+        return None
+    for number, env in enumerate(basis.environments):
+        if env.active and env.name == name:
+            return number if 0 <= target < env.targets else None
+    return None
+
+
+def judge_exemptions(raw: object, basis: Optional[ExemptBasis]) -> list[dict[str, Any]]:
+    """当たらない判定 `raw` を定義と突き合わせ、残す形の要素を要素ごとに 1 件並べる（元の値は書き換えない）。
+
+    合う要素は 6 つの値（環境は定義の中の番号）と `matched: true`。合わない要素は、番号（C1〜C4 の形のときだけ）と
+    `matched: false` だけで、ほかの値は捨てる。配列でない `raw` は合わない要素 1 件、空の配列は 0 件。定義が無い
+    （`basis` が None）ときはすべて合わない。
+    """
+    if not isinstance(raw, list):
+        return [{"item": "", "matched": False}]
+    out: list[dict[str, Any]] = []
+    for row in raw:
+        held = row if isinstance(row, dict) else {}
+        item = held.get(model.EXEMPT_FIELDS[0])
+        number = _exempt_number(held, basis) if basis is not None and set(held) == set(model.EXEMPT_FIELDS) else None
+        if number is None:
+            out.append({"item": item if isinstance(item, str) and model.EXEMPT_ITEM.fullmatch(item) else "", "matched": False})
+        else:
+            out.append({**{k: held[k] for k in model.EXEMPT_FIELDS}, model.EXEMPT_FIELDS[1]: number, "matched": True})
+    return out
+
+
 def well_formed(verdict: Any) -> bool:
     """判定の応答がコントラクトの形か（verdict・reasons・boundary がそろい、reasons と boundary が空でない文字列の配列）。
 
