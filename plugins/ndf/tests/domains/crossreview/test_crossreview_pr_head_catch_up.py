@@ -466,6 +466,25 @@ def test_a_head_that_moves_between_pages_is_reported() -> None:
     assert (moved.value.first.head, moved.value.last.head) == (OLD, TIP)
 
 
+def test_threads_on_several_pages_with_the_same_head_are_all_read() -> None:
+    """スレッドのあるページが続き head が動かなければ、マージ先を読む（`base`）ときも head が動いたと誤らず、
+    すべてのページのスレッドを読む。"""
+
+    class Threaded(Pages):
+        def repository(self, query: str, variables: dict, timeout: Optional[float] = None) -> dict:
+            got = super().repository(query, variables, timeout)
+            at = int(variables["after"] or 0)
+            first = {"databaseId": at + 1, "body": "指摘", "author": {"login": "someone"}}
+            node = {"id": f"T{at}", "isResolved": False, "path": None, "line": None, "comments": {"nodes": [first]}}
+            got["pullRequest"]["reviewThreads"]["nodes"] = [node]
+            return got
+
+    port = _port(Threaded(TIP, TIP))
+    assert port.base(_window()) == "main"
+    read = port.read_pr()
+    assert read is not None and read.head == TIP and len(port.open_threads(_window())) == 2
+
+
 def test_no_request_is_sent_after_the_deadline() -> None:
     hub, warnings = Pages(TIP), []
     with pytest.raises(threads.Expired):

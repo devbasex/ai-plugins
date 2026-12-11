@@ -792,9 +792,9 @@ class GitHubPort:
                 return
             page = pull["reviewThreads"]
             for node in page["nodes"]:
-                first = node["comments"]["nodes"]
-                if first:
-                    yield node, first[0]
+                comments = node["comments"]["nodes"]
+                if comments:
+                    yield node, comments[0]
             if not page["pageInfo"]["hasNextPage"]:
                 return
             after = page["pageInfo"]["endCursor"]
