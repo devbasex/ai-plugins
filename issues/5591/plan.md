@@ -169,13 +169,13 @@ Redmine のキーを取り除く処理を外す変更（Task 2）は、レーン
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 環境の受け渡し | Task 4・5 | 5591:2・5591:5・5591:14 | 550 | 1 | 無し | 1 |  |
-| tmux の部品 | Task 6 | 5591:2・5591:6 | 200 | 1 | 無し | 2 |  |
-| 依頼の振り分け | Task 7 | 5591:15 | 340 | 1 | 無し | 3 |  |
-| レーンの起動の切り替え | Task 8 | 5591:2・5591:5・5591:6・5591:14 | 950 | 2 | 環境の受け渡し（_launch が env_handoff.open_listener・deliver・pane_command を呼び、ペインのコマンドが bin/env_receive.py から始まる）、tmux の部品（Tmux._run と hub が tmux.socket_path・socket_dir・minimal_env・attach_command を呼ぶ）、依頼の振り分け（ソケットで依頼元の環境を送る前に、依頼したプロセスだけが自分の依頼を処理するようにしておく。逆順だと、別のシェルの drain が依頼を拾い、そのシェルの環境をペインへ送る。同じ関数 hub.py::drain と同じテストのファイル test_relay_hub.py も触る） | 4 |  |
-| Redmine のキー | Task 1・2 | 5591:1・5591:3・5591:4・5591:5・5591:8・5591:9・5591:12・5591:13 | 420 | 3 | レーンの起動の切り替え（キーを環境に残す前に、tmux のどの操作でもクライアントへ最小の環境だけを渡しておく。逆順だと、旧実装の Tmux._run が has-session・kill-session などに親の環境を渡し、Redmine の API キーが tmux サーバーのデバッグログに出る） | 5 |  |
-| 止める規則 | Task 3 | 5591:6・5591:10・5591:11 | 160 | 4 | Redmine のキー（同じ関数 session_env.py::child_env と同じテストのファイル test_plan_keep.py・test_relay_redmine_key.py を触り、Redmine のキーを外す行を消した後の child_env を定数へ書き換える） | 6 |  |
-| 一覧の生成 | Task 9 | 5591:7 | 300 | 5 | 止める規則（withheld_rows が session_env の PARTIAL_DROPS・SHARED_MARKS・RELAY_PIN と keep.restart_drop_rule を読む）、レーンの起動の切り替え（環境変数の表から列 tmux_arg を消すには、それを読む tmux.new_session_args を先に消しておく必要がある） | 7 |  |
+| 環境の受け渡し | Task 4・5 | 無し | 550 | 1 | 無し | 1 |  |
+| tmux の部品 | Task 6 | 無し | 200 | 2 | 環境の受け渡し（socket_dir が祖先の確かめに env_handoff の safe_dir を使う） | 3 |  |
+| 依頼の振り分け | Task 7 | 無し | 340 | 1 | 無し | 2 |  |
+| レーンの起動の切り替え | Task 8 | 5591:2・5591:5・5591:6・5591:14・5591:15 | 950 | 3 | 環境の受け渡し（_launch が env_handoff.open_listener・deliver・pane_command を呼び、ペインのコマンドが bin/env_receive.py から始まる）、tmux の部品（Tmux._run と hub が tmux.socket_path・socket_dir・minimal_env・attach_command を呼ぶ）、依頼の振り分け（ソケットで依頼元の環境を送る前に、依頼したプロセスだけが自分の依頼を処理するようにしておく。逆順だと、別のシェルの drain が依頼を拾い、そのシェルの環境をペインへ送る。同じ関数 hub.py::drain と同じテストのファイル test_relay_hub.py も触る） | 4 |  |
+| Redmine のキー | Task 1・2 | 5591:1・5591:3・5591:4・5591:5・5591:8・5591:9・5591:12・5591:13 | 420 | 4 | レーンの起動の切り替え（キーを環境に残す前に、tmux のどの操作でもクライアントへ最小の環境だけを渡しておく。逆順だと、旧実装の Tmux._run が has-session・kill-session などに親の環境を渡し、Redmine の API キーが tmux サーバーのデバッグログに出る） | 5 |  |
+| 止める規則 | Task 3 | 5591:6・5591:10・5591:11 | 160 | 5 | Redmine のキー（同じ関数 session_env.py::child_env と同じテストのファイル test_plan_keep.py・test_relay_redmine_key.py を触り、Redmine のキーを外す行を消した後の child_env を定数へ書き換える） | 6 |  |
+| 一覧の生成 | Task 9 | 5591:7 | 300 | 6 | 止める規則（withheld_rows が session_env の PARTIAL_DROPS・SHARED_MARKS・RELAY_PIN と keep.restart_drop_rule を読む）、レーンの起動の切り替え（環境変数の表から列 tmux_arg を消すには、それを読む tmux.new_session_args を先に消しておく必要がある） | 7 |  |
 
 ## 並列と直列
 
@@ -183,11 +183,12 @@ Redmine のキーを取り除く処理を外す変更（Task 2）は、レーン
 
 | 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
-| 1 | 環境の受け渡し、tmux の部品、依頼の振り分け | 環境の受け渡し: tmux の部品、依頼の振り分け<br>tmux の部品: 環境の受け渡し、依頼の振り分け<br>依頼の振り分け: 環境の受け渡し、tmux の部品 | 無し |
-| 2 | レーンの起動の切り替え | レーンの起動の切り替え: 無し | 環境の受け渡し → レーンの起動の切り替え: _launch が env_handoff.open_listener・deliver・pane_command を呼び、ペインのコマンドが bin/env_receive.py から始まる<br>tmux の部品 → レーンの起動の切り替え: Tmux._run と hub が tmux.socket_path・socket_dir・minimal_env・attach_command を呼ぶ<br>依頼の振り分け → レーンの起動の切り替え: ソケットで依頼元の環境を送る前に、依頼したプロセスだけが自分の依頼を処理するようにしておく。逆順だと、別のシェルの drain が依頼を拾い、そのシェルの環境をペインへ送る。同じ関数 hub.py::drain と同じテストのファイル test_relay_hub.py も触る |
-| 3 | Redmine のキー | Redmine のキー: 無し | レーンの起動の切り替え → Redmine のキー: キーを環境に残す前に、tmux のどの操作でもクライアントへ最小の環境だけを渡しておく。逆順だと、旧実装の Tmux._run が has-session・kill-session などに親の環境を渡し、Redmine の API キーが tmux サーバーのデバッグログに出る |
-| 4 | 止める規則 | 止める規則: 無し | Redmine のキー → 止める規則: 同じ関数 session_env.py::child_env と同じテストのファイル test_plan_keep.py・test_relay_redmine_key.py を触り、Redmine のキーを外す行を消した後の child_env を定数へ書き換える |
-| 5 | 一覧の生成 | 一覧の生成: 無し | 止める規則 → 一覧の生成: withheld_rows が session_env の PARTIAL_DROPS・SHARED_MARKS・RELAY_PIN と keep.restart_drop_rule を読む<br>レーンの起動の切り替え → 一覧の生成: 環境変数の表から列 tmux_arg を消すには、それを読む tmux.new_session_args を先に消しておく必要がある |
+| 1 | 環境の受け渡し、依頼の振り分け | 環境の受け渡し: 依頼の振り分け<br>依頼の振り分け: 環境の受け渡し、tmux の部品 | 無し |
+| 2 | tmux の部品 | tmux の部品: 依頼の振り分け | 環境の受け渡し → tmux の部品: socket_dir が祖先の確かめに env_handoff の safe_dir を使う |
+| 3 | レーンの起動の切り替え | レーンの起動の切り替え: 無し | 環境の受け渡し → レーンの起動の切り替え: _launch が env_handoff.open_listener・deliver・pane_command を呼び、ペインのコマンドが bin/env_receive.py から始まる<br>tmux の部品 → レーンの起動の切り替え: Tmux._run と hub が tmux.socket_path・socket_dir・minimal_env・attach_command を呼ぶ<br>依頼の振り分け → レーンの起動の切り替え: ソケットで依頼元の環境を送る前に、依頼したプロセスだけが自分の依頼を処理するようにしておく。逆順だと、別のシェルの drain が依頼を拾い、そのシェルの環境をペインへ送る。同じ関数 hub.py::drain と同じテストのファイル test_relay_hub.py も触る |
+| 4 | Redmine のキー | Redmine のキー: 無し | レーンの起動の切り替え → Redmine のキー: キーを環境に残す前に、tmux のどの操作でもクライアントへ最小の環境だけを渡しておく。逆順だと、旧実装の Tmux._run が has-session・kill-session などに親の環境を渡し、Redmine の API キーが tmux サーバーのデバッグログに出る |
+| 5 | 止める規則 | 止める規則: 無し | Redmine のキー → 止める規則: 同じ関数 session_env.py::child_env と同じテストのファイル test_plan_keep.py・test_relay_redmine_key.py を触り、Redmine のキーを外す行を消した後の child_env を定数へ書き換える |
+| 6 | 一覧の生成 | 一覧の生成: 無し | 止める規則 → 一覧の生成: withheld_rows が session_env の PARTIAL_DROPS・SHARED_MARKS・RELAY_PIN と keep.restart_drop_rule を読む<br>レーンの起動の切り替え → 一覧の生成: 環境変数の表から列 tmux_arg を消すには、それを読む tmux.new_session_args を先に消しておく必要がある |
 
 ## リファクタリングの時機
 
