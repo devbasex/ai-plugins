@@ -99,11 +99,11 @@ class RunStopped(Exception):
     """
 
     def __init__(self, kind: str, failure: dict[str, Any]) -> None:
-        if kind not in (WORKFLOW_FAILED, StoreBusy.kind):
-            raise ValueError(f"RunStopped の種類は {WORKFLOW_FAILED} か {StoreBusy.kind}: {kind!r}")
+        if kind not in (keep_decide.WORKFLOW_FAILED, StoreBusy.kind):
+            raise ValueError(f"RunStopped の種類は {keep_decide.WORKFLOW_FAILED} か {StoreBusy.kind}: {kind!r}")
         meaning = causes.row(kind).meaning
         summary = meaning
-        if kind == WORKFLOW_FAILED:
+        if kind == keep_decide.WORKFLOW_FAILED:
             summary = f"{meaning}（ステップ {failure['step']}・{failure['error']['type']}）"
         super().__init__(summary)
         self.kind = kind
