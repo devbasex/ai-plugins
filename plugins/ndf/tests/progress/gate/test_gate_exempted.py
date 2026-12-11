@@ -22,7 +22,15 @@ GOOD = {
     "matched_by": "host",
     "restore": "regenerate",
 }
-MATCHED = {"item": "C4", "environment": 0, "target": 1, "operation": "delete", "matched_by": "host", "restore": "regenerate", "matched": True}
+MATCHED = {
+    "item": "C4",
+    "environment": 0,
+    "target": 1,
+    "operation": "delete",
+    "matched_by": "host",
+    "restore": "regenerate",
+    "matched": True,
+}
 
 
 def test_a_row_meeting_every_condition_becomes_a_numbered_row() -> None:
