@@ -55,8 +55,14 @@ def test_a_row_registering_the_same_path_waits_until_the_first_leaves_the_spec(o
     _enter(opened, a, "spec", paths=["docs/a.md"])
     got = _enter(opened, b, "spec", "確定仕様化", ["docs/a.md"])
     assert got == lane.HoldResult(held=lane.HoldItem("確定仕様化", "spec", ("a/r1",), ("docs/a.md",)))
-    _hold(opened, b, [got.held])
+    held = _hold(opened, b, [got.held]).record
     _enter(opened, a, "verify")
+    # 登録を変えずに競合相手がフェーズを出て待ちが解けても、予約が無ければ登録を持たない next は入らず、元の待ちを返す（#5151）
+    before = _row_b(opened, pid)
+    unreserved = _enter(opened, b, "spec", "確定仕様化")
+    assert not unreserved.enter and unreserved.record is not None and unreserved.record["seq"] == held["seq"]
+    after = _row_b(opened, pid)
+    assert after.holding and after.entered_seq == before.entered_seq and lane.phase_of(after) is None
     reserve_phase(opened, pid, "b")
     # 待ちから起動し直した next（登録を持たない）は、保存済みの登録で入る
     assert _enter(opened, b, "spec", "確定仕様化") == lane.HoldResult(enter=True)
@@ -83,7 +89,7 @@ def test_a_cleared_wait_without_a_reservation_stays_held_and_writes_nothing(open
     # 同じ登録でもう一度入ろうとしても書き直さない
     again = _enter(opened, b, "spec", "確定仕様化", ["docs/b.md"])
     assert again.record is not None and again.record["seq"] == got.record["seq"]
-    # 競合相手がフェーズを出て待ちが解けても、予約が無ければ登録を持たない next は入らない
+    # 登録し直した後に競合相手がフェーズを出ても、予約が無ければ登録を持たない next は入らない
     _enter(opened, a, "verify")
     last = _enter(opened, b, "spec", "確定仕様化")
     assert not last.enter and last.record is not None and last.record["seq"] == got.record["seq"]
