@@ -265,17 +265,15 @@ def _received_keys(
     out, record = [], []
     for reason, key in act.covers:
         request = view.requests.get(key) if reason == APPROVAL_WAIT else None
-        if waits.wait_received(view, row, mark, Wait(reason, key)):
-            out.append((reason, key))
-        elif (
+        received = waits.wait_received(view, row, mark, Wait(reason, key)) or (
             act.route == "deliver"
             and request is not None
-            and request.body.get("tool_use_id")
+            and bool(request.body.get("tool_use_id"))
             and leave_probe.installed().entered(wrapper, str(request.body["tool_use_id"]))
-        ):
-            out.append((reason, key))
-        else:
+        )
+        if not received:
             continue
+        out.append((reason, key))
         if request is not None and request.delivered_seq < mark.seq:
             record.append(key)
     _record_received(spec, record)
