@@ -86,7 +86,7 @@ plugins/ndf/
 | `src/ndf/progress/gate/release.py` | 変更 | リリースの回答の冪等のキーを計画のリクエストのキーにする | `plan` | `release` | `take_reply`（変更） |
 | `src/ndf/progress/gate/answering.py` | 変更 | 変更要求でリクエストを閉じる経路を保つ | `plan.release_shared` | `answering` | `_reject_release`（変更） |
 | `src/ndf/domains/relay/observe.py` | 変更 | 会話のキャッシュを使い回せるかを一覧に載せる | `keep_cache` | `observe` | `conductor_activity`・`_turn`（変更） |
-| `src/ndf/domains/relay/hub.py` | 変更 | 止める直前に対象を照合する | `observe`・`contracts.named_cap` | `hub` | `_guard`（新設）、`handle`・`spawn`・`stop`・`_replace_ready`（変更） |
+| `src/ndf/domains/relay/hub.py` | 変更 | 止める直前に対象を照合する | `observe`・`contracts.named_cap` | `hub` | `_guard`・`is_replace`（新設）、`handle`・`spawn`・`stop`・`_replace_ready`・`_carries_cap`（変更） |
 | `src/ndf/domains/relay/cli.py` | 変更 | `--pid`・`--idle` を受けて要求に載せる | `hub` | `cli` | `_hub`・`_parser`・`_spawn_flags_error`（変更） |
 
 確定仕様・手順書・用語集（受け入れ条件 7）は、設計書の「設計の結果」の `docs/` と `skills/` のファイルを、実装の PR で実装に合わせて書き直す。手順書の「まとめたリリース」からは `ndf lanes answered` の手順を外す（決定 6）。
@@ -123,7 +123,7 @@ plugins/ndf/
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `ParkMark(row, covers, progress, child, seq, at)` | 型 | `lane/types.py` | `child` は `(pid, child_pid)` |
-| `ResumeRetry(row, origin, round, attempt, previous_end, seq)` | 型 | `lane/types.py` | `previous_end` は None か文字列 |
+| `ResumeRetry(row, origin, round, attempt, previous_end, instruction, seq)` | 型 | `lane/types.py` | `previous_end` は None か文字列。`instruction` は None か整数 |
 | `UnkeyedAnswer(seq, at, word)` | 型 | `lane/types.py` | — |
 | `PlanView.parks`・`PlanView.resumes` | 欄 | `lane/types.py` | 空の dict（`retries` は触る場所の取得の回数が使っているので別の名前にする） |
 | `Request.closed_release_at` | 欄 | `lane/types.py` | None |
@@ -138,7 +138,7 @@ plugins/ndf/
 | --- | --- |
 | 事象の表 | `standby_parked`・`resume_retried` を足す（`level: plan`・`actors: ["workflow"]`・`scope: row`・同じ名前の `payload`）。`release_recorded` の `actors` に `organizer` を足す |
 | `payloads.standby_parked` | 必須 `lane`・`row`・`covers`・`progress`・`child`（`standby_cover`・`standby_child` を使う。`child` は null を許さない） |
-| `payloads.resume_retried` | 必須 `lane`・`row`・`origin`・`round`・`attempt`・`previous_end` |
+| `payloads.resume_retried` | 必須 `lane`・`row`・`origin`・`round`・`attempt`・`previous_end`・`instruction`（区切りを進めた再開の指示の番号。ほかは null） |
 | `payloads.standby_left` | 任意の `handover`（`{"key": 文字列, "seq": 整数}` の配列）を足す |
 | `payloads.standby_returned` | `cause` の値に `replaced`・`busy` を足す |
 
@@ -175,9 +175,17 @@ plugins/ndf/
 | `park_of` | `lane/waits.py` | 新設 | `(view: PlanView, row: LaneRow, lane: str) -> Optional[ParkMark]` | 最後の記録の `row` が `row.key` で、`progress` が `row.progress` と同じなら返す（有効の条件 1・2） |
 | `standby_of` | `lane/waits.py` | 変更 | `(view, lanes, lane, running_pid: Optional[int] = None) -> Standby` | 有効な記録の待ちと旧いリリースの待ちを足して待機を判定し、`Standby.parked` に有効な記録を返す |
 | `legacy_releases` | `lane/waits.py` | 新設 | `(view: PlanView, row: LaneRow, lane: str) -> list[tuple[Wait, Optional[int]]]` | 旧いリリースの待ちと、受け渡しの回答の番号（無ければ None） |
-| `handover_of` | `lane/waits.py` | 新設 | `(row: LaneRow, request: Request) -> Optional[int]` | `row.unkeyed` のうち、`at >= closed_release_at` で語が結果の語と同じものの最も小さい番号 |
+| `handover_of` | `lane/waits.py` | 新設 | `(row: LaneRow, requests: Sequence[Request]) -> dict[str, int]` | そのスプリントの、結果を持って閉じたリクエストすべてと `row.unkeyed` を一対一に対応付け、リクエストのキーから受け渡しの回答の番号を引く表を返す（対応の無いキーは載せない） |
 | `plain_question_open` | `lane/waits.py` | 新設 | `(view: PlanView, lane: str) -> bool` | 承認ゲートでない開いた質問があるか（止める条件 4） |
 | `recovery_of` | `lane/waits.py` | 新設 | `(view: PlanView, row: LaneRow, lane: str) -> Optional[Recovery]` | 起点が今の行にあり回復を終える記録が無ければ、起点・区切り・回数・終わり方を返す |
+
+`handover_of` の対応付けは次の規則による。同じ回答を 2 件の結果の受領の証拠に使わないためである。
+
+1. キーの無い回答を番号の小さい順に 1 件ずつ見る
+2. 各回答は、まだ回答を割り当てていないリクエストのうち、結果の語が回答の語と同じで、`closed_release_at <= 回答の at` のものから、閉じた時刻が最も新しい 1 件に割り当てる（同じ時刻ならキーの順で後のもの）。候補が無い回答はどのリクエストにも割り当てない
+3. 1 件のリクエストに割り当てる回答は 1 件まで、1 件の回答を割り当てるリクエストも 1 件までとする
+
+旧いバージョンでは、オーガナイザーは `ndf lanes release` の直後に `ndf lanes answered` を打っていた。そのため、回答はその時点で最後に閉じたリクエストのものとみなす。たとえば、同じスプリントで `rejected` が 2 件閉じた後に回答が 1 件だけある場合、その回答は後のリクエストに割り当て、先のリクエストは受け渡しの回答が無い（未受領として渡す）側に残る。
 
 `Recovery` は `NamedTuple(origin: StandbyMark, round: int, attempts: int, ends: tuple[Optional[str], ...])` である。起点は、同じレーン・同じ行の最後の記録より後の `standby_left` のうち、`row.act_seqs` に同じ `act` があるものである。回復を終えたかは、その `act` の再開の番号より `row.entered_seq` か `row.held_seq` が大きいかで決める。
 
@@ -197,8 +205,13 @@ plugins/ndf/
 | `standby_of` | 有効な記録があり、`running_pid` が None か記録の `child` の pid と同じ | 記録の承認の待ちのうち、リクエストが閉じたものを「解けた」待ちとして足す。`parked` に記録を返す |
 | `standby_of` | 有効な記録があり、`running_pid` が記録の pid と違う | 記録を無いものとして判定する（手で起動し直したラッパー） |
 | `standby_of` | 旧いリリースの待ちがある | 記録の有無によらず「解けた」待ちとして足す |
-| `legacy_releases` | 閉じる事象の本体の結果が `released` か `rejected`、中身の `sprint_state` が行の `sprint_id`、受け渡しの回答が無いか、その後に `row_resumed` が無い | 対象に含める |
-| `legacy_releases` | `returned`、`closed_release_at` が None、`sprint_state` が一致しない、受け渡しの回答の後に `row_resumed` がある（`row.resumed_seq > 番号`） | 含めない |
+| `legacy_releases` | 閉じる事象の本体の結果が `released` か `rejected`、中身の `sprint_state` が行の `sprint_id`、受け渡しの回答が無いか、その回答を受領していない | 対象に含める |
+| `legacy_releases` | `returned`、`closed_release_at` が None、`sprint_state` が一致しない、受け渡しの回答を受領している | 含めない |
+
+受け渡しの回答（番号 n）を受領したとは、次のどちらかが成り立つことをいう。`row.resumed_seq` は、`--act` 付きで別の予約のキーだけを受け取った再開でも進むので使わない。
+
+- 行全体の再開がその回答の後にある（`row.resumed_whole_seq > n`）。旧いバージョンの conductor が受け取った場合である
+- `--act` 付きの再開の `answered` に `@<n>` がある（`row.unreceived` から `@<n>` が外れている）。この設計の後に待機を出る手で受け取った場合である
 
 記録の承認の待ちが開いたままのときは、今の `_approval_waits` が回答か結果の有無で解けたかを決める。閉じたリクエストは、回答・結果・取り下げのどれで閉じても「解けた」になる（設計書の「止めた待ちが解けたと読む条件」）。
 
@@ -218,8 +231,8 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `park_of` | 記録の直後は返す | `row_resumed`・`row_entered`・`row_held` のどれか 1 件で None になる | 別の行の記録は None |
 | `standby_of` | 閉じたリクエスト（回答・結果・取り下げ）を持つ止めたレーンは待機で、解けている | 未回答の別の待ちがあれば `released` と `waits` が一致しない | pid の違うラッパーがあれば記録の待ちを足さない。記録の無いレーンの結果は今と同じ |
-| `legacy_releases` | 記録が無い・キーの無い回答だけの 2 つは対象 | 受け渡しの回答と同じ時刻の回答は候補 | `returned`・受領済み・別のスプリントは対象外。受け渡しの回答が無く別の再開だけがある行は対象 |
-| `handover_of` | 閉じた後で語が同じ最初の 1 件 | 同じ時刻 | 語が違う回答と閉じる前の回答は選ばない |
+| `legacy_releases` | 記録が無い・キーの無い回答だけの 2 つは対象 | 受け渡しの回答と同じ時刻の回答は候補 | `returned`・受領済み・別のスプリントは対象外。受け渡しの回答が無く別の再開だけがある行は対象。受け渡しの回答の後に、`--act` 付きで別の予約のキーだけを受け取った再開があっても対象 |
+| `handover_of` | 閉じた後で語が同じ回答を、その時点で最後に閉じたリクエストに割り当てる | 同じ時刻 | 語が違う回答と閉じる前の回答は選ばない。`rejected` が 2 件閉じた後の回答 1 件は後のリクエストだけに割り当て、先のリクエストには割り当てない |
 | `plain_question_open` | 区分の無い開いた質問で真 | 閉じた質問は偽 | 承認ゲートの質問は偽 |
 | `recovery_of` | 受領の直後は回数 0 | 回復の起動の `row_resumed` で起点が変わらない | `row_entered`・`row_held` の後は None。次の行では None |
 
@@ -240,7 +253,7 @@ plugins/ndf/
 | `admitted` | `lane/machine.py` | 変更 | 変えない | 残りうる数の上限を通した起動（`starts`）で、同じ排他の中でその計画の空きの要求を 1 減らす |
 | `admit_lock` | `lane/machine.py` | 新設 | `() -> ContextManager[None]` | マシンの起動の排他（今の `_admit_lock` を公開の名前にする） |
 | `shortage` | `lane/machine.py` | 新設 | `(got: Count, rooms: Mapping[str, int], total_limit: int) -> int` | 不足の元 = `got.alive + sum(rooms.values()) − total_limit` |
-| `expected_stops` | `lane/machine.py` | 新設 | `(plans, listed: Mapping) -> frozenset[str]` | 止める見込みのあるレーンのラッパーの名前（有効な記録・動いている・静か・打ち切っていない） |
+| `expected_stops` | `lane/machine.py` | 新設 | `(plans, listed: Mapping) -> tuple[str, ...]` | 止める見込みのあるレーンのラッパーの名前を、マシン全体で同じ順（記録の時刻 `at` の古い順、同じならラッパーの名前の順）に並べて返す。対象は、有効な記録があり、`Parked.stoppable` が真で、動いていて、静かで、打ち切っていないレーンである |
 | `write_room` | `lane/machine.py` | 新設 | `(plan_id: str, waiting: int, at: float) -> None` | 空きの要求のファイルを書き、`waiting` が 0 以下なら消す |
 | `read_rooms` | `lane/machine.py` | 新設 | `(now: float, max_age: float) -> dict[str, int]` | 新しいファイルだけを、ファイル名ごとの `waiting` として読む |
 | `consume_room` | `lane/machine.py` | 新設 | `(plan_id: str) -> None` | その計画の `waiting` を 1 減らし、0 なら消す |
@@ -278,7 +291,7 @@ plugins/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `Parked(wrapper, pid, alone, halted)` | 型。`alone` は記録の待ちを除くと待ちが無いこと、`halted` はその記録の止める手を打ち切ったこと（計画に、`halt` の欄がその手のキーである `halt_failed` がある） | `lane/machine.py` | — |
+| `Parked(wrapper, pid, alone, halted, stoppable, at)` | 型。`alone` は記録の待ちを除くと待ちが無いこと、`halted` はその記録の止める手を打ち切ったこと（計画に、`halt` の欄がその手のキーである `halt_failed` がある）。`stoppable` は止める条件 2〜4 が今もそろうこと（予約も受領待ちの予約も無く、解けていない待ちが残り、承認ゲートでない開いた質問が無い。`lanes_of` が `standby_of` と `plain_question_open` で求める）。`at` は記録の時刻 | `lane/machine.py` | — |
 | `PlanLanes.parked`・`PlanLanes.abandoned` | 欄 | `lane/machine.py` | `()` |
 | `Count.stopped` | 欄 | `lane/machine.py` | `()` |
 | `ROOM_PATH` | 定数 | `lane/machine.py` | `Path("parallel") / "room"` |
@@ -312,7 +325,7 @@ plugins/ndf/
 | `admitted` | 通った起動で `waiting` が 1 減る | 1 から減るとファイルが消える | 上限で待った起動と `starts` が偽の起動は減らさない |
 | `admit_lock` | 取れる | — | 取れなければ `AdmitBusy` |
 | `shortage` | 12 本・要求 1・上限 12 で 1 | 要求が空なら 0 以下 | — |
-| `expected_stops` | 静かな停止中のレーンだけ | 動いていないレーンは含めない | 応答中・背景の作業あり・打ち切ったレーンは含めない |
+| `expected_stops` | 静かな停止中のレーンだけを、記録の古い順に返す | 動いていないレーンは含めない。記録の時刻が同じなら名前の順 | 応答中・背景の作業あり・打ち切ったレーンは含めない。停止が `busy` で見送られた間にすべての待ちが解けたレーン、予約のあるレーン、承認ゲートでない質問が開いたレーンも含めない |
 | `write_room` | 書いて読める | 0 は削除 | 保存先が書けない |
 | `read_rooms` | 2 計画の分を返す | 年齢がちょうど上限 | 壊れた JSON は飛ばす |
 | `consume_room` | 2 → 1 | ファイルが無ければ何もしない | — |
@@ -345,7 +358,7 @@ plugins/ndf/
 | `park_lane` | 起動の排他を取れない | ほかの起動が排他を持つ | `AdmitBusy` | 失敗に数えず待つ | 無し | 次の読み直し |
 | `park_lane` | リレーハブが `replaced`・`busy` で断る | 手で起動し直した・作業を始めた | `launch.stop` の結果の `refused` | `waiting` を返し、失敗に数えない（I6） | 無し | 記録は残る。次の読み直しが状態を読み直す |
 | `park_lane` | 停止の失敗・時間切れ | tmux が終わらない | `launch.stop` の `ok` が偽 | 呼び出し元へ返す。`Policy.attempts` 回で `halt_failed` | 知らせ「レーン <名前> のラッパーを止められない」 | 打ち切った後は打たない。人が手で止めてリクエストを閉じる |
-| `park_lane` | 記録の後・停止の前で落ちる | プロセスの中断 | 耐久ステップの再実行 | 記録があるので書かずに止める。リレーハブが pid を照合する | 無し | 再実行できる |
+| `park_lane` | 記録の後・停止の前で落ちる | プロセスの中断 | 耐久ステップの再実行 | 記録があるので書かない。記録が有効かと条件 1〜4 を読み直してから止める。リレーハブが pid と静かさを照合する | 無し | 再実行できる |
 
 ### 分岐の条件と結果
 
@@ -356,8 +369,9 @@ plugins/ndf/
 | `targets` | 承認の待ちがあり `reusable` が真で、`rooms` が空 | 含めない |
 | `targets` | 承認の待ちがあり `reusable` が偽か null、またはフェーズの待ちだけ | `room` が偽の項目 |
 | `park_lane` | `marked` が偽 | 計画の排他の中で条件 1〜4 を読み直し、そろえば記録を書く。そろわなければ `{"ok": False, "waiting": {"reason": "stale"}}` |
+| `park_lane` | `marked` が真（記録の直後に続けて止めるときも、耐久ステップの再実行で止め直すときも） | 停止を頼む前に、計画の排他の中で、記録が有効か（`park_of` が、`order` と同じ `progress` の記録を返すか）と条件 1〜4 を読み直す。どちらかが崩れていれば止めずに `stale` を返す。記録の後に回答や新しい質問が書かれたり、行が進んだりした場合を、ここで見つける。リレーハブの照合（pid と静かさ）は計画の変化を見ないので、この読み直しの代わりにならない |
 | `park_lane` | `room` が真で `marked` が偽 | 上の行の読み直しに加えて、`admit_lock` の中で `shortage − len(expected_stops) >= 1` のときだけ記録を書く（排他は `admit_lock` → 計画の排他の順に取る） |
-| `park_lane` | `room` が真で `marked` が真 | `admit_lock` の中で `shortage − len(expected_stops − {自分}) >= 1` のときだけ止める（決定 4 の手順 4） |
+| `park_lane` | `room` が真で `marked` が真 | 上の行の読み直しに加えて、`admit_lock` の中で `expected_stops` の並びの先頭から `shortage` 本以内に自分があるときだけ止める（決定 4 の手順 4）。並びはマシン全体で同じなので、不足が候補の数より少ないとき、止めるレーンと見送るレーンがどの計画から見ても同じになる |
 
 ### 並行と排他
 
@@ -384,7 +398,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `targets` | フェーズの待ちだけで静かなレーンと、失効・不明の承認の待ちのレーンを返す | 要求があるときだけ使い回せるレーンを、`moved` の古い順で足す | 条件を 1 つずつ崩すと含めない（承認ゲートでない質問・応答中・`background` が 1 と null・リクエストの登録前） |
-| `park_lane` | 記録を書いてから停止を打つ | 記録済みなら書かずに停止だけを打つ | `busy`・`replaced` は失敗に数えない。足りない本数が 0 なら書かない。2 計画で合わせて 1 本 |
+| `park_lane` | 記録を書いてから停止を打つ | 記録済みなら書かずに停止だけを打つ。不足が 2 本から 1 本に減ったとき、記録済みの候補 2 本のうち並びの先頭の 1 本だけが止まる | `busy`・`replaced` は失敗に数えない。足りない本数が 0 なら書かない。2 計画で合わせて 1 本。記録の後に回答・新しい質問・行の進みが書かれていれば、初回も再実行も止めない |
 
 ## 空きを待つ起動の本数（`plan/run_room`）
 
@@ -510,9 +524,16 @@ plugins/ndf/
 | `_launches` | `plan/run_decide.py` | 変更 | 変えない | スナップショットの `parks` を `Launch(halt=True, park=...)` にして止める手の列に足す |
 | `_candidates` | `plan/run_decide.py` | 変更 | `-> list[Launch | Leave | Recover]` | 並びを 止める手 → 待機を出る手 → 回復の手 → ほか にする |
 | `_recoveries` | `plan/recovery_decide.py` | 変更 | `-> list[Launch | Recover]` | 打ち切ったレーンへの再開の指示は、区切りを 1 つ進めた `Recover` にする。有効な記録のレーンには手を作らない |
-| `_after_launch` | `plan/run_decide.py` | 変更 | 引数の型に `Recover` を足す | `Recover` は成功も失敗も `launched`・`attempts` に入れず、`history` に残す（回数は計画の事象が数える） |
+| `_after_launch` | `plan/run_decide.py` | 変更 | 引数の型に `Recover` を足す | `Recover` は成功も失敗も `launched`・`attempts` に入れず、`history` に残す（回数は計画の事象が数える）。`Recover.instruction` があり、結果が `waiting` でなければ（`resume_retried` を書いた後なら）、成功でも失敗でもその再開の指示を `handled` に入れる |
 | `_notice_stalls` | `plan/run_decide.py` | 変更 | 変えない | スナップショットの `abandoned` を、根拠を載せた `lane_stalled` の知らせにする |
 | `_withdrawable` | `plan/run_decide.py` | 変更 | 変えない | `abandoned` に残るレーンの知らせは閉じない |
+
+打ち切ったレーンへの 1 回の再開の指示は、区切りを 1 つだけ進める。そのために、区切りを進める `Recover` と指示の消費を次のように結び付ける。
+
+- `_recoveries` は、打ち切ったレーンへの再開の指示から `Recover` を作るとき、`instruction` に指示の番号（レーンの記録の `row_recovery_requested` の `seq`。`row.recovery_seq`）を載せる
+- `resume_lane` は、その番号を `resume_retried` の中身の `instruction` に書く。回数の上限内の回復（区切りを進めない `Recover`）は null を書く
+- `_recoveries` は、中身の `instruction` が同じ番号の `resume_retried` が計画にあれば、その指示を処理済みとみなして `Recover` を作らない。耐久ステップをやり直した場合や、耐久ワークフローを起動し直して `handled` が空になった場合も、計画の事象から同じ判定になる
+- 耐久ステップが `resume_retried` を書いた後・起動の前に落ちて再実行されても、`order["round"]` は指示から作った区切りのままなので、同じ区切りの試行が 1 回増えるだけで、次の区切りは作らない
 
 `Recover` の成功を `launched` に入れないのは、起動の確認（`ndf relay spawn`）がラッパーの立ち上がりまで待つためである。次の読み直しで動いていなければ落ちたと読めるので、起動の期限（`Policy.up`）を待つ必要が無い。
 
@@ -544,7 +565,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `Launch.park` | 欄（`run_park.targets` の項目の辞書。`halt` が真の手だけが持つ） | `plan/run_acts.py` | None |
 | `Leave.parked`・`Leave.stopped`・`Leave.pid`・`Leave.handover` | 欄（有効な記録がある・ラッパーが動いていないと読めた・記録の pid・受け渡しの回答の番号） | `plan/run_acts.py` | 偽・偽・None・`()` |
-| `Recover(lane, row, sprint, origin, round, previous_end)` | 手の型 | `plan/run_acts.py` | — |
+| `Recover(lane, row, sprint, origin, round, previous_end, instruction)` | 手の型。`instruction` は区切りを進めるもとになった再開の指示の番号 | `plan/run_acts.py` | `instruction` は None |
 | `Snapshot.parks`・`Snapshot.recovers`・`Snapshot.abandoned` | 欄 | `plan/run_snapshot.py` | 空のリスト |
 
 ### 既存の部品の再利用
@@ -568,8 +589,8 @@ plugins/ndf/
 | `_indexed_until_done` | 終わりで空きの要求が消える | 例外で終わっても消える | — |
 | `_launches` | 止めたレーンに `/goal` の入れ直しを作らない | 中止は作る | — |
 | `_candidates` | 解けた待ちは止める手より起動し直し | — | — |
-| `_recoveries` | 打ち切りへの指示は区切り + 1 | 止めたレーンへの指示は手にならない | — |
-| `_after_launch` | `busy` は回数に入らない | `Recover` の失敗は `failed` に入らない | — |
+| `_recoveries` | 打ち切りへの指示は区切り + 1 | 止めたレーンへの指示は手にならない | 同じ指示の番号を持つ `resume_retried` があれば、`handled` が空でも手にならない |
+| `_after_launch` | `busy` は回数に入らない | `Recover` の失敗は `failed` に入らない | 指示から作った `Recover` は成功でも失敗でも指示を `handled` に入れ、`waiting` なら入れない |
 | `_notice_stalls` | 打ち切りを 1 回だけ知らせる | 区切りが進めばまた知らせる | — |
 | `_withdrawable` | 打ち切りが続く間は閉じない | 再開の指示の後は閉じる | — |
 
@@ -666,7 +687,7 @@ plugins/ndf/
 | `_cmd_release` | `plan/cli.py` | 変更 | 変えない | 書いた件数が 0 なら「記録してある」と返す |
 | `_cmd_answered` | `plan/cli.py` | 変更 | 変えない | そのスプリント（中身の `sprint_state`）のリリースのリクエストが 1 件でもあれば、何も書かずに断る |
 | `take_reply` | `gate/release.py` | 変更 | 変えない | 計画のレーンでは、回答の冪等のキーを `lanes:<計画のリクエストのキー>` にする（外のオーガナイザーのファイルは今のキー） |
-| `_reject_release` | `gate/answering.py` | 変更 | 変えない | `record_release` の代わりに `close_rejected` を呼ぶ |
+| `_reject_release` | `gate/answering.py` | 変更 | 変えない | リクエストが結果を持たない（会話で直接変更を要求した）ときだけ、`record_release` の代わりに `close_rejected` を呼ぶ。結果を記録済み（`take_reply` が記録済みの `rejected` を回答として適用したとき）なら、何も書かず、閉じずに None を返す |
 
 - `record_release`
   - 事前条件: `keys` は重ならない
@@ -678,6 +699,14 @@ plugins/ndf/
   - 副作用: 断るときは無し。通すときは今と同じ `row_answered`
 
 `close_rejected` を分けるのは、閉じる事象の本体に結果を書かないためである。本体に書くと旧いリリースの待ち（決定 6）と同じ形になり、結果を自分で書いた conductor へもう一度渡してしまう。
+
+今の `answering._commit_answer` は、会話で直接変更を要求した回答と、`take_reply` が記録済みの `rejected` を承認ゲートへ適用する回答の両方で `_reject_release` を通る。2 つの経路は次のように分ける。
+
+| 経路 | リクエストの状態 | `_reject_release` がすること | 理由 |
+| --- | --- | --- | --- |
+| 会話で直接変更を要求した | 開いていて結果が無い | `close_rejected` で結果を書いて閉じる | 結果を記録する経路がほかに無く、conductor が自分で回答を書いたので、受領を待つ必要が無い |
+| `take_reply` が記録済みの結果を適用した | 結果があり、開いている | 何もしない | 結果は `ndf lanes release` か耐久ワークフローが書き済みで、二重に書かない。リクエストは決定 6 のとおりレーンの受領の後に閉じる |
+| どちらでも | 閉じている | 何もしない（今の `held.closed` の確かめ） | — |
 
 旧いバージョンが会話の変更要求で閉じたリクエストは、本体に結果を持つので旧いリリースの待ちの対象になる。そのスプリントが更新の時点で実行中なら、`rejected` を載せた続きの起動が 1 回起き、受領の後は起きない。
 
@@ -699,12 +728,14 @@ plugins/ndf/
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `record_release` | 開いていて結果が無い | 書く |
-| `record_release` | 結果があり、結果の語・バージョン・リリース記録の PR・理由が入力と同じ（開閉を問わない） | 書かない |
+| `record_release` | 結果があり、結果の語・バージョン・リリース記録の PR・理由・保存先の種類（`store`）・本番の届け先（`delivery`）が入力と同じ（開閉を問わない） | 書かない |
 | `record_release` | 結果があり、どれかが違う | 全体を断る |
 | `record_release` | 結果が無く閉じている・キーが無い | 全体を断る（今の `_check_request`） |
 | `conflicts` | 本体に結果を持って閉じた（`closed_release_at` がある） | 理由は閉じる事象の理由（`Request.closed`）と比べる |
 | `conflicts` | `release_recorded` の結果に `reason` がある | その値と比べる |
 | `conflicts` | `release_recorded` の `released`・`rejected` に `reason` が無い（耐久ワークフローの記録） | 理由を比べない |
+| `conflicts` | 入力の `store`・`delivery`（CLI が実行したリポジトリの設定から解決した値）と、記録済みの結果の同じ欄 | 記録済みの結果がその欄を持てば比べ、違えば食い違いとして返す。届け先の設定を変えてから同じ版と PR で打ち直すと断られ、レーンに残る届け先と CLI の成功が食い違わない |
+| `conflicts` | 記録済みの結果がその欄を持たない（`store`・`delivery` を書かなかった旧いバージョンの記録と、値が None で書かなかった記録） | その欄は比べず、書き足しもしない。記録した時点の値が分からないので、今の設定と比べると、同じ打ち直しを断ってしまう |
 
 ### 既存の部品の再利用
 
@@ -722,12 +753,12 @@ plugins/ndf/
 | `close_rejected` | 結果があり閉じていて、`closed_release_at` が無い | — | — |
 | `return_requests` | 今と同じ事象 | — | — |
 | `_record` | 今と同じ事象 | — | — |
-| `conflicts` | 同じ入力は空 | 耐久ワークフローの記録は理由が違っても空 | 理由だけの違い・旧いバージョンの理由の違いを返す |
+| `conflicts` | 同じ入力は空 | 耐久ワークフローの記録は理由が違っても空。`store`・`delivery` を持たない記録はその欄が違っても空 | 理由だけの違い・旧いバージョンの理由の違い・届け先（`delivery`）だけの違い・保存先の種類（`store`）だけの違いを返す |
 | `record_release` | 理由が結果の本体に残る | 結果のある分と無い分が混じれば、無い分だけ書く | 1 件の食い違いでどれにも書かない。受領の後の打ち直しは成功 |
 | `_cmd_release` | 書いた件数を返す | 0 件 | — |
 | `_cmd_answered` | リリースの無いスプリントは書く | 閉じたリクエストだけでも断る。次のリリースのリクエストが開いていても断る | — |
 | `take_reply` | キーが `lanes:<キー>` | 外のオーガナイザーは今のキー | 同じ結果を 2 回書かない |
-| `_reject_release` | 閉じて、続きの起動の対象にならない | 2 回目は何もしない | — |
+| `_reject_release` | 直接の変更要求は閉じて、続きの起動の対象にならない | 2 回目は何もしない | 記録済みの `rejected` を `take_reply` が適用した回答では、結果を追記せず、リクエストは開いたまま |
 
 ## 生死の判定と表示（`liveness`・`status_view`・`idle`）
 
@@ -816,6 +847,8 @@ plugins/ndf/
 | `stop` | `relay/hub.py` | 変更 | `(ctx, name, req: Mapping = {}) -> Outcome` | 止める前に `_guard` を通す |
 | `spawn` | `relay/hub.py` | 変更 | 変えない | `replace-checked` を置き換えとして扱う |
 | `_replace_ready` | `relay/hub.py` | 変更 | 引数に要求を足す | 対象が動いていれば `_guard` を通してから止める |
+| `_carries_cap` | `relay/hub.py` | 変更 | 変えない | 席を指定しない（`seated` が偽の）置き換えなら、`replace` と同じく `replace-checked` にも依頼側の上限を載せる |
+| `is_replace` | `relay/hub.py` | 新設 | `(kind: object) -> bool` | 種別が `replace` か `replace-checked` か。`handle`・`spawn`・`_carries_cap` が `REPLACE` と直接比べている 3 か所をこの関数に寄せ、照合付きの置き換えだけが置き換えの扱いから漏れないようにする |
 | `_hub` | `relay/cli.py` | 変更 | 変えない | `--pid` か `--idle` があれば照合つきの種別で頼む |
 | `_parser` | `relay/cli.py` | 変更 | 変えない | `stop` と `spawn` に `--pid <整数>`・`--idle` を足し、`OWN_OPTIONS`・`OWN_FLAGS` にも載せる |
 | `_spawn_flags_error` | `relay/cli.py` | 変更 | 変えない | `spawn` の `--pid`・`--idle` は `--replace` を要する |
@@ -866,6 +899,8 @@ plugins/ndf/
 | `stop` | 照合の後に止める | 指定が無ければ今と同じ | 断ったら tmux を止めない |
 | `spawn` | 置き換えの起動が通る | — | 断ったら起動しない |
 | `_replace_ready` | 照合してから止める | 対象が動いていなければ照合しない | — |
+| `_carries_cap` | 席を指定しない `replace-checked` は依頼側の上限を載せる | 席を指定した `replace-checked` は載せない（`replace` と同じ） | 依頼側の上限とハブ側のマシンの設定が違うとき、マシンの設定があればそれを使い、無ければ依頼側の上限で起動を判定する（`replace` と同じ結果） |
+| `is_replace` | 2 つの種別で真 | `spawn` は偽 | 知らない種別は偽 |
 | `_hub` | 指定があれば照合つきの種別 | 指定が無ければ今の種別 | — |
 | `_parser` | 引数を読む | claude の引数との区切りが崩れない | — |
 | `_spawn_flags_error` | — | — | `--replace` の無い `--idle` を断る |
