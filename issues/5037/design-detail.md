@@ -117,7 +117,7 @@ plugins/ndf/
 | --- | --- |
 | `ndf-common-principles.md` | 設計書の「共通原則に足す文」をそのまま入れる。`scope_section` は見出し `### C1〜C4 の当たる範囲` の文字で探す |
 | `environments.schema.json` | 設計書の「データ構造」の表のとおり。`additionalProperties: false`。`targets` は `minItems: 1`、`private` は `minItems: 0`。`targets` の `description` に「秘密の値は書かない」、`private` の `description` に「接続先・アカウント・資源の実際の値を並べる」を入れる |
-| `ndf-files.json` | 定義の行 `{"id": "environments", "location": "ndf", "path": "environments.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["version", "unreleased"]}` を足す。解析は書かない。`definition_unapproved` の `next` が書くプランの行 `{"id": "definition-merge", "location": "ndf-tmp", "path": "definition-merge-<pr>/", "kind": "record", "tracked": false, "writer": "ndf route run", "ends": "cleanup"}` も足す |
+| `ndf-files.json` | 定義の行 `{"id": "environments", "location": "ndf", "path": "environments.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["version", "unreleased"]}` を足す。NDF の解析（リポジトリを調べて `.ndf/` の設定の値を書く機能）は、このファイルを書かない（`writer` は人だけ）。`definition_unapproved` の `next` が書くプランの行 `{"id": "definition-merge", "location": "ndf-tmp", "path": "definition-merge-<pr>/", "kind": "record", "tracked": false, "writer": "ndf route run", "ends": "cleanup"}` も足す |
 | `entrypoints.json`・`records.args.schema.json` | `records environments current` と `records environments check --file` を足す |
 | `records.result.schema.json` | `outputs.environments`（`state`・`base`・`commit`・`names`・`block`）を足す |
 | `mvv-verdict.schema.json` | `exempted` を `required` に足す。要素は 6 つの欄だけを持つ object（`additionalProperties: false`）。`item`・`environment`・`operation`・`matched_by`・`restore` は空でない文字列、`target` は 0 以上の整数 |
@@ -401,7 +401,10 @@ plugins/ndf/
   - 事後条件: `touches` は、本番ブランチ宛てでは `changes` と同じ。ほかのマージ先では、PR がマージ先の定義を変えるか、起点の指定の書き換えで読まれる定義の内容が変わるなら真。`changes` が真なら `touches` も真
   - 事後条件: `ident` は設計書の「承認の証跡」の 3 つの順で求める。マージ先が既定ブランチなら試しのマージのコミットの設定の本文から、ほかは `start` から起点を決める。起点がマージ先と違えば、起点の先頭の定義の oid を組に入れる
   - 判定に要る値が 1 つでも読めなければ `changes` と `touches` が真で、`reasons` に「読めない」を置く
-  - 副作用: アダプターに関数を足さない。分岐点は `hub.rest` の compare（`per_page=1`、`merge_base_commit.sha`）1 回と `hub.aliased` の `object(expression:)` 1 回。起点のブランチの先頭と定義は、起点が既定と違うときだけ `branch_env_selection` を `hub.aliased` で 1 回読み、2 と 3 と識別子が同じ応答を使う。本番宛ての起点との分岐点は、起点の先頭の定義が head と違うときだけ 2 回
+  - 副作用: アダプターに関数を足さない。GitHub への照会は次のとおり
+    - 分岐点: `hub.rest` の compare（`per_page=1`、`merge_base_commit.sha`）1 回と、`hub.aliased` の `object(expression:)` 1 回
+    - 起点のブランチの先頭と定義: 起点が既定ブランチと違うときだけ、`branch_env_selection` を `hub.aliased` で 1 回読む。上の規則 2・規則 3 と識別子（`ident`）の決定は、この 1 回の応答を共有する
+    - 本番ブランチ宛ての PR の、起点と head の分岐点: 起点の先頭の定義が head と違うときだけ読む。照会は 2 回（compare 1 回と `object(expression:)` 1 回）
 
 ### 異常系の処理
 
@@ -696,7 +699,7 @@ plugins/ndf/
   - 事後条件: `definition_merge` の `changes` が偽なら `(None, None)`。真なら証跡を数え、無ければ止まる。キューへ入れる（`queued` が真）なら、`_sync` が読んだ規則（`rules`）の経路と方式を `definition_queue_problem` へ渡し、理由があれば止まる。規則を読めなければ止まる
   - 規則は `_sync` が `rule_facts` で今も読んでいる値を使い、照会を足さない。経路を決める規則の一覧は、定義を変える戻す PR のときだけ `hub.branch_rules` で 1 回読む
 - `_production_definition_refusal`
-  - 理由: Task 19 の `_sync` は本番のマージの後に働く。本番の PR を送る経路では、`approval.via: review` の設定だと `Lander` は GitHub のレビューで承認を確かめる。レビューは定義の識別子と結び付かず、通常のコードの承認と定義の承認を区別できない（設計書の「承認の証跡」のレビューを数えない理由）
+  - 理由: 戻す PR を確かめる `Lander._sync`（実装計画の Task 19 で確かめを足す）は、本番のマージの後に働く。それより前の、本番の PR を送る経路では、今の `Lander` は `approval.via: review` の設定のとき GitHub のレビューで承認を確かめる。レビューは定義の識別子と結び付かず、通常のコードの承認と定義の承認を区別できない（設計書の「承認の証跡」のレビューを数えない理由）
   - 事後条件: `read_definition_merge` で本番の PR の `changes` と今の識別子を読む。`changes` が偽なら None で、今の確かめ（レビューか証跡）だけで送る。真なら、利用者の定義の承認の証跡で識別子が同じ行が無ければ、レビューがあっても送らない
   - 副作用: 本番の PR 1 件につき `read_pair` の照会が 1 回増える。定義の値が違うときだけ分岐点の読み取りが増える（`definition_merge`）
 - `queue_check` は、定義を変える項目を次の順に照らす。どこかで失敗すれば、後の照合に進まない
@@ -827,9 +830,9 @@ plugins/ndf/
 
 - `_ingest` と `launch.run` の約束
   - 理由: 今の `launch.run` は、提案・計画の担当の標準出力をログのファイルへ保存し、`_collect_stdout` は取り出した回答もそのまま回収のファイルへ書く。後段で `exempted` を検証して捨てても、担当が `exempted` に写した独自の形の認証情報は、先に保存したログと回収のファイルに残る。Value 12「秘密をログ・結果・記録・コミットに書き出さない」に反する
-  - 事後条件: 元の回答は `launch.run` の中の一時的な値として扱う。回収のファイル・標準出力のログ・状態ファイルに残るのは、検証済みの `exempted`（`judge_exemptions` の形。合わない要素は番号と `matched: false` だけ）と、伏せた自由記述だけである。費用の読み取り（`cost`）が使う行は伏せる対象の値を含まないので、書き直した後も読める
+  - 事後条件: 元の回答は `launch.run` の中の一時的な値として扱う。回収のファイル・標準出力のログ・状態ファイルに残るのは、検証済みの `exempted`（`judge_exemptions` の形。合わない要素は番号と `matched: false` だけ）と、伏せた自由記述だけである（今の定義を読めないときの例外は 2 つ下の箇条）。費用の読み取り（`cost`）が使う行は伏せる対象の値を含まないので、書き直した後も読める
   - 受け取った時点で伏せるので、再開の前に利用者が環境を定義から消しても、前の回の値は状態に残っていない。出力のときに過去の定義を読み直す必要が無く、照会は増えない
-  - 今の定義を読めない（`unreadable`）ときは伏せる値が分からない。その回答から作った項目と見送りに `unmasked: true` を置き、すべての出力でその自由記述を出さない。担当への指示には、元の文を使う必要があるので状態の値をそのまま渡す（状態ファイルは手元にだけある）
+  - 今の定義を読めない（`unreadable`）ときは伏せる値（定義の `private`）が分からず、自由記述は定義の値で伏せられないまま状態ファイルに残る。その回答から作った項目と見送りに `unmasked: true` を置き、PR のコメントや結果 JSON などのすべての出力でその自由記述を出さない。担当は元の題と理由を読まないと作業できないので、担当への指示には状態の値をそのまま渡す（状態ファイルは手元にだけあり、PR へは書かない）
 - 関数の解決（`resolve_symbol`）と提案との結び付け
   - 理由: これまで計画の指示に並ぶ提案には `exempted` が無く、`_planned` は計画の担当が返した項目を使う。計画の担当が `exempted` を省くと判定が消える。番号（`from`）だけで結ぶと、別の関数の提案の有効な番号を返したときに本来の判定が落ちる
   - 対象の検査（`_name_matches`）をそのまま使わない理由: `_name_matches` は範囲の検査のための緩い一致で、クラス名 `Worker` とメソッド `Worker.run` も一致とし、短い `run` は同じファイルの `Worker.run` と `Other.run` の両方に一致する。判定の付け先を決めるには、どの関数か 1 つに決まる必要がある
