@@ -112,7 +112,7 @@
       ],
       "lines": 460,
       "criteria": ["5271:21", "5271:22", "5271:24"],
-      "after": ["T4"]
+      "after": ["T4", "T6"]
     },
     {
       "id": "T6",
@@ -122,6 +122,7 @@
         "plugins/ndf/src/ndf/domains/crossreview/fixer.py::_record_fixes",
         "plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py",
         "plugins/ndf/src/ndf/domains/crossreview/finish_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/drive.py::_prepare_round",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_round",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_judged",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_fix_lines",
@@ -189,7 +190,8 @@
       {"unit": "判定役", "reason": "review-criteria.json の指示の文を判定役の単位の後に書き換える"}
     ]},
     {"name": "上限", "tasks": ["T5"], "after": [
-      {"unit": "指示", "reason": "review.schema.json と settings.py の読み取りを指示の単位が先に変える"}
+      {"unit": "指示", "reason": "review.schema.json と settings.py の読み取りを指示の単位が先に変える"},
+      {"unit": "減らない停止", "reason": "減らない停止の単位が drive.py の _prepare_round を round_diffs の since_merged を Prepared へ渡す形に変え、その後に first_changed を使う処理を足す"}
     ]},
     {"name": "減らない停止", "tasks": ["T6"], "after": [
       {"unit": "判定役", "reason": "判定役の確認の後に残った新規・再発の指摘を、判定役の単位が作る Checked の fresh・returned から受け取って数える"}

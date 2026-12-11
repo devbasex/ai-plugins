@@ -475,6 +475,7 @@ domains/crossreview/
 | `write_merged` | `reviewing.py` | 新設 | `write_merged(run, round_no: int, suffix: str, base: str, head: str) -> tuple[Path, changes.MergedDiff]` | `merged_diff` の本文をラウンドのファイルへ書き、パスと `MergedDiff` を返す。今の `write_diff` はこれを呼んでパスだけを返す形に変え、戻り値（`Path`）は変えない。全差分を用意する今の呼び手（`reviewing._full_diff`・`drive._prepare_round`）は `write_diff` のまま変えない |
 | `round_diffs` | `drive_ranges.py` | 変更 | 戻り値に `since_merged: Optional[changes.MergedDiff]` を足す。`-since.diff` は `write_merged` で書く | 前の head からの差分のファイルに書いた本文の `MergedDiff`（差分を前の head から作ったラウンドでは `merged` と同じもの、全差分を渡すラウンドでは `-since.diff` に書いたもの、前の head が無ければ `None`） |
 | `Prepared` | `reviewing.py` | 変更 | 欄 `since_merged: Optional[changes.MergedDiff] = None` を足す | `round_diffs` の `since_merged` を `_fix_lines` へ渡す |
+| `_prepare_round` | `drive.py` | 変更 | シグネチャは同じ | `round_diffs` の戻り値を 4 つで受け取り、`since_merged` を `Prepared` へ渡す。同じ関数を単位「上限」も変える（`first_changed` の使い方）ので、実装計画では「上限」をこの単位の後に置く |
 | `added_rows` | `changes.py` | 新設 | `added_rows(text: str) -> dict[str, frozenset[int]]` | 行の差分の本文の、足した行と書き換えた行の head の側の番号（`_added_rows(_parsed_hunks(text))` を公開する） |
 | `_round` | `drive.py` | 変更 | シグネチャは同じ | ジャーナルへ入れて判定役の確認を当てた後、記録に `BY_FIX` を書く |
 | `_judged` | `drive.py` | 変更 | シグネチャは同じ | 振動の判定の後、修正の前の判定の前に、`stalled` が値を返し `protect_left` が偽なら、記録の `verdict` と `STALLED_KEY` を書いて `fin.STALLED` を返す |

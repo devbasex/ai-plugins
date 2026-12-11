@@ -73,7 +73,7 @@
 
 ### Task 6: 直しが生んだ止める指摘が減らないとき、終わり方 `stalled` で止める
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/fixer.py`（`send_fix`・`_record_fixes`）、`rounds_decide.py`、`finish_decide.py`、`drive.py`（`_round`・`_judged`・`_fix_lines`）、`drive_ranges.py`（`round_diffs`）、`reviewing.py`（`Prepared`・`write_merged`・`write_diff`。`write_diff` の戻り値は変えない）、`changes.py`（`added_rows`）、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`・`test_crossreview_finish.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/fixer.py`（`send_fix`・`_record_fixes`）、`rounds_decide.py`、`finish_decide.py`、`drive.py`（`_prepare_round`・`_round`・`_judged`・`_fix_lines`）、`drive_ranges.py`（`round_diffs`）、`reviewing.py`（`Prepared`・`write_merged`・`write_diff`。`write_diff` の戻り値は変えない）、`changes.py`（`added_rows`）、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`・`test_crossreview_finish.py`
 - **変更内容:** 詳細設計書の「直しが生んだ止める指摘と減らない停止」の関数
 - **満たす受け入れ条件:** 23
 - **進め方:** テスト設計の 23 の行の並び（3→3→4 で止まる、3→2→2・0→0→1・0→1→1・1→1→1 で止まらない、保護の種類があれば止めない、行で数えない条件）を落ちるテストで書く → 通す → 整理
@@ -109,7 +109,7 @@
 | 取り込み | Task 2 | 5271:1・5271:6・5271:8・5271:25・5271:26 | 720 | 2 | 重さの表（相手役の指摘の重さを severity_decide の表で決める） | 2 |  |
 | 判定役 | Task 3 | 5271:7 | 420 | 3 | 取り込み（行に保存した対象の種類と軸の値で表を引き直し、journal.py と review-criteria.json を同じく書き換える） | 3 |  |
 | 指示 | Task 4 | 5271:11・5271:12・5271:13・5271:17・5271:18 | 380 | 4 | 判定役（review-criteria.json の指示の文を判定役の単位の後に書き換える） | 5 |  |
-| 上限 | Task 5 | 5271:21・5271:22・5271:24 | 460 | 5 | 指示（review.schema.json と settings.py の読み取りを指示の単位が先に変える） | 8 |  |
+| 上限 | Task 5 | 5271:21・5271:22・5271:24 | 460 | 5 | 指示（review.schema.json と settings.py の読み取りを指示の単位が先に変える）、減らない停止（減らない停止の単位が drive.py の _prepare_round を round_diffs の since_merged を Prepared へ渡す形に変え、その後に first_changed を使う処理を足す） | 8 |  |
 | 減らない停止 | Task 6 | 5271:23 | 420 | 4 | 判定役（判定役の確認の後に残った新規・再発の指摘を、判定役の単位が作る Checked の fresh・returned から受け取って数える） | 6 |  |
 | 起票の候補 | Task 7 | 5271:20 | 300 | 3 | 取り込み（行の rule・tracks・topic を起票の候補と論点の判定に使う） | 4 |  |
 | 論点の Issue | Task 8 | 5271:19 | 620 | 4 | 起票の候補（topic_target・topic_issue_parts・append_body を使い、leftover.py の candidates を同じく触る） | 7 |  |
@@ -122,15 +122,15 @@
 | 1 | 重さの表 | 重さの表: 無し | 無し |
 | 2 | 取り込み | 取り込み: 無し | 重さの表 → 取り込み: 相手役の指摘の重さを severity_decide の表で決める |
 | 3 | 判定役、起票の候補 | 判定役: 起票の候補、論点の Issue<br>起票の候補: 判定役、指示、上限、減らない停止 | 取り込み → 判定役: 行に保存した対象の種類と軸の値で表を引き直し、journal.py と review-criteria.json を同じく書き換える<br>取り込み → 起票の候補: 行の rule・tracks・topic を起票の候補と論点の判定に使う |
-| 4 | 指示、減らない停止、論点の Issue | 指示: 減らない停止、起票の候補、論点の Issue<br>減らない停止: 指示、上限、起票の候補、論点の Issue<br>論点の Issue: 判定役、指示、上限、減らない停止 | 判定役 → 指示: review-criteria.json の指示の文を判定役の単位の後に書き換える<br>判定役 → 減らない停止: 判定役の確認の後に残った新規・再発の指摘を、判定役の単位が作る Checked の fresh・returned から受け取って数える<br>起票の候補 → 論点の Issue: topic_target・topic_issue_parts・append_body を使い、leftover.py の candidates を同じく触る |
-| 5 | 上限 | 上限: 減らない停止、起票の候補、論点の Issue | 指示 → 上限: review.schema.json と settings.py の読み取りを指示の単位が先に変える |
+| 4 | 指示、減らない停止、論点の Issue | 指示: 減らない停止、起票の候補、論点の Issue<br>減らない停止: 指示、起票の候補、論点の Issue<br>論点の Issue: 判定役、指示、上限、減らない停止 | 判定役 → 指示: review-criteria.json の指示の文を判定役の単位の後に書き換える<br>判定役 → 減らない停止: 判定役の確認の後に残った新規・再発の指摘を、判定役の単位が作る Checked の fresh・returned から受け取って数える<br>起票の候補 → 論点の Issue: topic_target・topic_issue_parts・append_body を使い、leftover.py の candidates を同じく触る |
+| 5 | 上限 | 上限: 起票の候補、論点の Issue | 指示 → 上限: review.schema.json と settings.py の読み取りを指示の単位が先に変える<br>減らない停止 → 上限: 減らない停止の単位が drive.py の _prepare_round を round_diffs の since_merged を Prepared へ渡す形に変え、その後に first_changed を使う処理を足す |
 | 6 | 手順書と用語集 | 手順書と用語集: 無し | 上限 → 手順書と用語集: 上限の決め方を手順書に書く<br>減らない停止 → 手順書と用語集: 終わり方 stalled を手順書に書く<br>論点の Issue → 手順書と用語集: 論点の Issue への寄せ方を手順書に書く |
 
 ## リファクタリングの時機
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（準備のリファクタリング） | しない | 触るファイルのうち大きいものは `adapters/git.py` 1,000 行・`crossreview/cli.py` 994 行・`drive.py` 945 行・`changes.py` 921 行・`leftover.py` 897 行・`journal.py` 868 行。同じファイルを触るタスクが最も多いのは `drive.py` の 9 タスク中 5（Task 2〜6）だが、どのタスクも別の関数を変え、1 つの関数に積み重ねない。`tests/domains/crossreview/` に 57 ファイル・1,131 のテストがあり、振る舞いの変化を拾える |
+| 実装の前（準備のリファクタリング） | しない | 触るファイルのうち大きいものは `adapters/git.py` 1,000 行・`crossreview/cli.py` 994 行・`drive.py` 945 行・`changes.py` 921 行・`leftover.py` 897 行・`journal.py` 868 行。同じファイルを触るタスクが最も多いのは `drive.py` の 9 タスク中 5（Task 2〜6）である。同じ関数を 2 つのタスクが変えるのは 2 か所で、どちらも依存で順序を付けて積み重ねる。`_enter_raised` は Task 2 が `ctx` を渡す形にし、その後に Task 3 が判定役の呼び方を変える。`_prepare_round` は Task 6 が戻り値の受け取りと `Prepared` の組み立てを変え、その後に Task 5 が `first_changed` を使う処理を足す。`tests/domains/crossreview/` に 57 ファイル・1,131 のテストがあり、振る舞いの変化を拾える |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `crossreview/drive.py`（単位「取り込み」「判定役」「指示」「上限」「減らない停止」が触る）、`settings.py`・`cli.py`（「取り込み」「指示」「上限」）、`review-criteria.json` の指示の文（「取り込み」「判定役」「指示」）、`criteria_decide.threat_scope_of`・`threat_lines` と #5304 の同名の関数 | 複数の単位が同じファイルの別の関数を足すので、単位をまたいで重複や置き場の偏りが出やすい。脅威の範囲の関数は、#5304 と後に入る側が 1 か所へ寄せる（設計書の「影響と危険」） |
 
