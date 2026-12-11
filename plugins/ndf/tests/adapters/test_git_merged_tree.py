@@ -119,13 +119,13 @@ def test_merge_check_returns_a_tree_the_original_repository_can_read(tmp_path: P
     assert git_sandbox.sh(pair.repo, "status", "--porcelain") == before
 
 
-def test_merge_check_reports_the_conflicting_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    got = _check(_conflicting(_repo(tmp_path, monkeypatch)))
-    assert got.conflicted and got.files == ("f.txt",)
-
-
-def test_merge_check_ignores_the_settings_of_the_working_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_merge_check_reports_the_conflicting_files_regardless_of_the_settings_of_the_working_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 同じコミットの組で、作業場所に設定を足す前と後を比べる
     pair = _conflicting(_repo(tmp_path, monkeypatch))
+    got = _check(pair)
+    assert got.conflicted and got.files == ("f.txt",)
     for key, value in LOCAL_SETTINGS:
         git_sandbox.sh(pair.repo, "config", key, value)
     # 同じ作業場所の設定を読む merge-tree は別の結果を返す（設定が効く組であることの確かめ）
