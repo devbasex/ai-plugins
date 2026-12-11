@@ -150,7 +150,8 @@ def _run_with(capsys, monkeypatch, fake: Fake, wt: Path, base: str = "origin/mai
 
 def test_converged_review_runs_again_when_the_merge_base_moves(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """PR 3944 の r1-10・r2-1: 比較基点は `--base` の名前でなく merge-base の SHA で比べる。同じ名前でも参照先が動いて
-    merge-base が変われば、同じ head でも前回の収束を返さず回し直す。実装の PR の範囲は前の head からの差分である（#3780）。"""
+    merge-base が変われば、同じ head でも前回の収束を返さず回し直す。前のラウンドは比較元がマージ先そのもので、マージ先から何も
+    差し引いていないので、比較元が head まで進んでも差分に戻る変更は無く、前の head を起点にする（PR 5577 の r4-3）。"""
     state_dir = tmp_path / "st"
     sh(wt, "push", "-q", "origin", "origin/main:refs/heads/stack")
     _run_with(capsys, monkeypatch, Fake(state_dir, {"codex": [[]], "kiro": [[]]}), wt, "stack")
