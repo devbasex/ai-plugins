@@ -334,7 +334,7 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 
 - `_one`
   - 事前条件: `act` は `plan_errors` を通っている
-  - 事後条件: `applied` のときは記録に `applied` と書いた差分までの要約値がある。付与だけを書いて確かめていないときは `partial`
+  - 事後条件: `applied` のときは、記録の状態が `applied` で、書いた差分の要約値も記録にある。付与だけを書いて確かめていないときは `partial`
   - 副作用: GitHub か Redmine への書き込み、`journal.json` の更新
 - `confirm_milestones`
   - 副作用: 履歴の読み取り（GitHub は 100 件ごとに 1 回、Redmine はチケットごとに 1 回）、`journal.json` の更新

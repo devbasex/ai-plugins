@@ -34,7 +34,7 @@ graph LR
 | 閉じ方 | 当たる実行 | 使うコマンド |
 | --- | --- | --- |
 | コマンドで閉じる | 下の 2 つに当たらない実行 | `ndf records close-release` が、リリース記録の PR から記録を読み、閉じる判定とクローズまでを行う |
-| 機械が読むリリース記録を書けない設定 | `.ndf/project.json` のブランチ戦略が `approval.target: production_pr` で、バージョンの保存先（`release.version_store.kind`）が `none` でない。この設定では `ndf release-steps record` が止まり、リリース記録は本番の PR に人が読む形のコメント（`## リリース記録`）で残る | `close-release` は対応の記録を読めずに閉じない。閉じる担当が本番の PR のコメントを読んで条件を確かめ、手で閉じる |
+| 機械が読むリリース記録を書けない設定 | `.ndf/project.json` のブランチ戦略が `approval.target: production_pr` で、バージョンの保存先（`release.version_store.kind`）が `none` でない。この設定では `ndf release-steps record` が止まり、リリース記録は本番の PR に人が読む形のコメント（`## リリース記録`）で残る | `close-release` は対応の記録（リリースの値と単位ごとに、テストする Issue を決めた記録）を読めずに閉じない。閉じる担当が本番の PR のコメントを読んで条件を確かめ、手で閉じる |
 | まとめの PR で入った実行 | 並列開発計画の複数のレーン（同時に進める複数のスプリント）を、1 本のまとめの PR で本番へ入れた実行。文脈に `release_bundle` があり `release_pr` が無い | まとめの PR はリリース記録を持たないので `close-release` は使えない。閉じる担当がまとめの PR のマージを確かめて閉じる |
 
 - 棚卸しの無人の実行では、承認が必要な反映を行わず「人の判断待ち」に載せる（今の手順書の `backlog-refinement` の手順 10〜19）。無人の実行とは、人が会話にいない、プランのステップから流す実行である
