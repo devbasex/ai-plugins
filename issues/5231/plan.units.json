@@ -18,7 +18,7 @@
     {"name": "記録", "tasks": ["T3"], "after": []},
     {"name": "確かめの本体", "tasks": ["T4"], "after": [
       {"unit": "merge-tree", "reason": "確かめが一時の置き場の merge-tree（merge_check）を呼ぶ"},
-      {"unit": "記録", "reason": "確かめが記録（put_check・read_record）を読み書きする"}
+      {"unit": "記録", "reason": "確かめが記録（put_check・read_base_record）を読み書きする"}
     ]},
     {"name": "ドライバ", "tasks": ["T5"], "after": [
       {"unit": "確かめの本体", "reason": "ドライバの判定が run_check の分岐と _merge_in_worktree を変える"}

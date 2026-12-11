@@ -9,12 +9,12 @@
 | 外（`outside`） | ユニットが触る範囲の外で変えたファイル | `put_outside` |
 | 失敗（`failure`） | SHA の組を得る前の失敗（比べていない組を確かめの欄に書かない） | `put_failure` |
 
-書く側はフォルダのロックを取り、一時ファイルから置き換える。読む側はロックを取らず、フォルダも作らない。
+書く側と消す側はフォルダのロックを取る。書く側は一時ファイルから置き換え、消す側は保存先をリンクをたどらずに開いて、中身が
+そのブランチの記録である名前だけを消す。読む側はロックを取らず、フォルダも作らず、Git も起動しない。
 """
 
 from __future__ import annotations
 
-import contextlib
 import enum
 import hashlib
 import json
@@ -24,14 +24,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from filelock import FileLock
+from filelock import FileLock, Timeout
 from pydantic import TypeAdapter
 
 from ndf.adapters.git import Git, GitError
-from ndf.contracts import limits
+from ndf.contracts import limits, worker_paths
 from ndf.core import places
 
-# 書く側のロックを待つ上限（上限の設定の名前）
+# 書く側と消す側のロックを待つ上限（上限の設定の名前）
 LOCK_LIMIT = "base-check.record-lock"
 # ユニットのブランチ名 `<スプリントブランチ>-u<Issue の番号>-<ダイジェスト>` の、スプリントブランチの後ろの区切り
 UNIT_INFIX = "-u"
@@ -94,8 +94,12 @@ def branch_key(branch: str) -> str:
 
 
 def _records_dir(cwd: Path, repo: str) -> Path:
+    """記録のフォルダ。メインディレクトリは `.git` の配置から求め、Git を起動しない（一巡の下調べで毎回読むため）。
+
+    行 `base-check` は起点がメインディレクトリで環境変数の差し替えを持たないので、`places.prepare` と同じパスになる。
+    """
     # GitHub の所有者の名前は `_` を含められないので、`__` で区切れば所有者と名前の組が重ならない
-    return places.resolve("base-check", cwd) / repo.replace("/", "__")
+    return places.layout_main_dir(cwd) / places.relpath("base-check") / repo.replace("/", "__")
 
 
 def base_record_path(cwd: Path, repo: str, branch: str) -> Path:
@@ -120,8 +124,8 @@ def record_branches(cwd: Path, repo: str, prefix: str) -> tuple[str, ...]:
 def read_base_record(path: Path) -> Record:
     """記録を読む。無い・読めない・形が違うときは `EMPTY`（記録は使い捨ての写しで、次の確かめが書き直す）。"""
     try:
-        return _READER.validate_json(path.read_bytes())
-    except (OSError, ValueError):
+        return _parsed(path.read_bytes())
+    except OSError:
         return EMPTY
 
 
@@ -189,9 +193,27 @@ def put_failure(path: Path, branch: str, field: FailField) -> None:
 
 
 def remove_record(cwd: Path, repo: str, branch: str) -> None:
-    """記録を消す。無ければ何もしない。消せなくても上げない（ブランチのクリーンアップを止めない）。"""
-    with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 残った記録は使い捨てで、読む側の判断を壊さない
-        base_record_path(cwd, repo, branch).unlink(missing_ok=True)
+    """ブランチ `branch` の記録を消す。無ければ何もしない。消せなくても上げない（ブランチのクリーンアップを止めない）。
+
+    書く側と同じロックの中で消すので、読んだ直後の書き込みが消した記録を置き換えで戻すことは無い。保存先は根から 1 要素ずつ
+    リンクをたどらずに開き（`worker_paths.open_workdir`）、リンクでない通常のファイルで、中身の `branch` が `branch` と同じ記録だけを
+    名前で消す。リンクを経た保存先・形の違うファイル・ほかのブランチの記録は残す（NDF の記録でないファイルを消さない）。
+    """
+    path = base_record_path(cwd, repo, branch)
+    try:
+        with worker_paths.open_workdir(path.parent) as wd, _file_lock(Path(wd.path) / path.name):
+            data = worker_paths.read_bytes(wd, path.name)
+            if data is not None and _parsed(data).branch == branch:
+                worker_paths.remove_file(wd, path.name)
+    except (OSError, worker_paths.EntryError, Timeout):  # noqa: NDF401 ファイル: 残った記録は使い捨てで、読む側の判断を壊さない
+        return
+
+
+def _parsed(data: bytes) -> Record:
+    try:
+        return _READER.validate_json(data)
+    except ValueError:
+        return EMPTY
 
 
 def outside_files(path: Path) -> tuple[str, ...]:

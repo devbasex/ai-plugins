@@ -10,6 +10,7 @@ import pytest
 
 from ndf import ci_base_record as record
 from ndf.adapters.git import Git
+from ndf.core import places
 from ndf.domains.worktree import merged
 
 BRANCH = "sprint/x-u1-aaaaaaaa"
@@ -92,6 +93,18 @@ def test_writable_path_creates_the_ignored_folder(repo: Path) -> None:
     assert git_sandbox.sh(repo, "status", "--porcelain") == ""
 
 
+def test_record_branches_does_not_start_git(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    record.put_outside(record.writable_path(repo, "o/r", BRANCH), BRANCH, OUTSIDE)
+    places.forget()
+
+    def no_git(cwd: Path) -> Path:
+        raise AssertionError("git を起動しない")
+
+    monkeypatch.setattr(places, "main_dir", no_git)
+    monkeypatch.setattr(places, "common_dir", no_git)
+    assert record.record_branches(repo, "o/r", "sprint/x-u") == (BRANCH,)
+
+
 def test_record_branches_returns_only_the_branches_with_the_prefix(repo: Path) -> None:
     for branch in (BRANCH, "sprint/x-u2-bbbbbbbb", "sprint/y-u1-cccccccc", "sprint/x"):
         record.put_outside(record.writable_path(repo, "o/r", branch), branch, OUTSIDE)
@@ -159,7 +172,7 @@ def test_a_lock_timeout_raises_and_leaves_the_file(path: Path, monkeypatch: pyte
 
     class Busy:
         def __enter__(self) -> None:
-            raise filelock.Timeout(str(path))
+            raise filelock.Timeout("held")
 
         def __exit__(self, *exc: object) -> None:
             return None
@@ -211,11 +224,57 @@ def test_remove_record_deletes_only_the_branch_record(repo: Path) -> None:
 
 
 def test_remove_record_ignores_a_file_it_cannot_delete(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def denied(self: Path, missing_ok: bool = False) -> None:
-        raise PermissionError(str(self))
+    target = record.writable_path(repo, "o/r", BRANCH)
+    record.put_outside(target, BRANCH, OUTSIDE)
 
-    monkeypatch.setattr(Path, "unlink", denied)
+    def denied(*args: object, **kwargs: object) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(record.os, "unlink", denied)
     record.remove_record(repo, "o/r", BRANCH)
+    assert target.exists()
+
+
+def test_remove_record_does_not_follow_a_linked_folder(repo: Path, tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    name = f"{record.branch_key(BRANCH)}.json"
+    (elsewhere / name).write_text('{"branch": "%s", "check": null, "outside": null, "failure": null}' % BRANCH, encoding="utf-8")
+    folder = record.writable_path(repo, "o/r", BRANCH).parent
+    folder.rmdir()
+    folder.symlink_to(elsewhere)
+    record.remove_record(repo, "o/r", BRANCH)
+    assert (elsewhere / name).exists()
+
+
+def test_remove_record_keeps_a_file_that_is_not_the_branch_record(repo: Path) -> None:
+    target = record.writable_path(repo, "o/r", BRANCH)
+    target.write_text("利用者のファイル", encoding="utf-8")
+    record.remove_record(repo, "o/r", BRANCH)
+    assert target.read_text(encoding="utf-8") == "利用者のファイル"
+    record.put_outside(target, "sprint/x-u9-other", OUTSIDE)
+    record.remove_record(repo, "o/r", BRANCH)
+    assert target.exists()
+
+
+def test_remove_record_takes_the_writers_lock(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = record.writable_path(repo, "o/r", BRANCH)
+    record.put_outside(target, BRANCH, OUTSIDE)
+    seen: list[Path] = []
+
+    class Held:
+        def __init__(self, path: Path) -> None:
+            seen.append(path)
+
+        def __enter__(self) -> None:
+            raise filelock.Timeout("held")
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(record, "_file_lock", Held)
+    record.remove_record(repo, "o/r", BRANCH)
+    assert target.exists() and seen == [target]
 
 
 def test_row_fields_of_an_empty_record_is_empty() -> None:
@@ -248,26 +307,27 @@ def test_deleting_a_merged_branch_removes_its_record(repo: Path, monkeypatch: py
     git_sandbox.sh(repo, "branch", BRANCH)
     target = record.writable_path(repo, "o/r", BRANCH)
     record.put_outside(target, BRANCH, OUTSIDE)
-    monkeypatch.setattr(Git, "remote_repo", lambda self, remote=None: "o/r")
+    monkeypatch.setattr(Git, "remote_repo", lambda self, remote=None: pytest.fail("PR のリポジトリ名を使い、git を起動しない"))
     rec = merged.Record()
-    merged._delete_branch(Git(repo), BRANCH, rec)
+    merged._delete_branch(Git(repo), BRANCH, rec, "o/r")
     assert [i["result"] for i in rec.items] == ["deleted"] and not target.exists()
 
 
-def test_a_kept_branch_keeps_its_record(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_kept_branch_keeps_its_record(repo: Path) -> None:
     git_sandbox.sh(repo, "switch", "-q", "-c", BRANCH)
     _commit(repo, "not merged")
     git_sandbox.sh(repo, "switch", "-q", "main")
     target = record.writable_path(repo, "o/r", BRANCH)
     record.put_outside(target, BRANCH, OUTSIDE)
-    monkeypatch.setattr(Git, "remote_repo", lambda self, remote=None: "o/r")
     rec = merged.Record()
-    merged._delete_branch(Git(repo), BRANCH, rec)
+    merged._delete_branch(Git(repo), BRANCH, rec, "o/r")
     assert [i["result"] for i in rec.items] == ["kept"] and target.exists()
 
 
-def test_a_branch_is_deleted_without_a_github_remote(repo: Path) -> None:
+def test_a_branch_without_a_repo_name_keeps_the_records(repo: Path) -> None:
     git_sandbox.sh(repo, "branch", BRANCH)
+    target = record.writable_path(repo, "o/r", BRANCH)
+    record.put_outside(target, BRANCH, OUTSIDE)
     rec = merged.Record()
     merged._delete_branch(Git(repo), BRANCH, rec)
-    assert [i["result"] for i in rec.items] == ["deleted"]
+    assert [i["result"] for i in rec.items] == ["deleted"] and target.exists()
