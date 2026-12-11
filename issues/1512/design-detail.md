@@ -39,9 +39,20 @@ plugins/ndf/
 └── tests/                                下の「単体テストの観点」
 ```
 
-依存の向き: `settings/cli` → `settings/prepare`・`settings/apply` → `settings/prepare_decide`・`backlog/capacity_decide`・`core/settings_overlay`（純粋な処理）の一方向である。`apply` は `prepare` の計画の保存と保護の確かめを使い、`prepare` は `apply` を読まない。`project`・`backlog`・`worktree` のドメインは `settings` を読まない。hook `launch-answer` は hook の import の表に収めるため、`adapters/launch_records` だけを読む。`checks/*` は契約の表とスキーマだけを読む。循環は無い。
+### 依存の向きと分け方の理由
+
+依存は次の一方向である。
+
+```text
+settings/cli → settings/prepare・settings/apply
+             → settings/prepare_decide・backlog/capacity_decide・core/settings_overlay（純粋な処理）
+```
+
+`apply` は `prepare` の計画の保存と保護の確かめを使い、`prepare` は `apply` を読まない。`project`・`backlog`・`worktree` のドメインは `settings` を読まない。hook `launch-answer` は hook の import の表に収めるため、`adapters/launch_records` だけを読む。`checks/*` は契約の表とスキーマだけを読む。循環は無い。
 
 分け方の理由: 判定（どの項目を問うか・終了コード・保護の状態の区分）は純粋な `*_decide.py` に置き、git・ファイル・GitHub に触る処理と分ける。既存の `domains/*/..._decide.py` と同じ分け方で、判定を git なしで網羅的に試せる。計画の保存と保護の確かめは `prepare` と `apply` の両方が使う。そこで、計画を作る側の `prepare.py` に置き、`apply.py` から呼ぶ。別のモジュールを立てると、両方からしか呼ばれない小さなファイルが増えるためである。
+
+### ファイルごとの役割と関数
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -156,10 +167,12 @@ plugins/ndf/
 
 - `prepare`
   - 事前条件: `plan_id` と `answers` は両方あるか両方無い（引数の検査は `cli.py`）
-  - 事後条件: 設定ファイルと `.gitignore` は 1 バイトも変わらない。終了コードが 10 か、解析の記録だけを書き直す項目があって 0 なら、有効な計画がちょうど 1 つあり、質問を出す回は `launch-questions.jsonl` に計画の ID を持つリクエストの行がある
+  - 事後条件: 設定ファイルと `.gitignore` は 1 バイトも変わらない。終了コードが 10 のときと、解析の記録だけを書き直す項目があって 0 のときは、有効な計画がちょうど 1 つある。質問を出す回は、`launch-questions.jsonl` に計画の ID を持つリクエストの行がある
   - 副作用: git の起動（判定と保護の確かめ）、`project measure` と同じ測定、容量の案のときに GitHub の GraphQL を 1 回、計画のファイルとリクエストの行の書き込み
 - `probe_protection`
-  - 副作用: 作業場所ごとに `git ls-files --cached -z -- <パス>` と `git check-ignore --stdin -z -v -n` を 1 回ずつ打つ（設計書の「処理の回数」）
+  - 副作用: 作業場所ごとに次の 2 つを 1 回ずつ打つ（設計書の「処理の回数」）
+    - `git ls-files --cached -z -- <パス>`
+    - `git check-ignore --stdin -z -v -n`
 
 `prepare_exit` は、承認の質問を出せない基盤（下の `answer_session` が `None`）でも 10 を返す。結果の `items` に、項目ごとの書き込み先・中身か差分・根拠を載せ、`routes` に回答の経路を載せない。設計書の「回答の無い基盤」の行のとおり、手順 0 はこれを利用者へ示す。
 
@@ -315,7 +328,12 @@ plugins/ndf/
 
 満たす決定: 決定 3・9・11、受け入れ条件 7・8・10、不変条件 I1・I2・I6・I7
 
-分け方の理由: 設計書の「計画の適用の約束」の 1〜6 を `apply` の本体に順に並べ、書き込み 1 件（`_write_item`）、再開の照合（`_reconcile`）、承認の確かめ（`_approved`）、記録の追記（`_log`）を関数に分ける。書き込みの規則と記録の規則を別々に試せるようにするためである。
+分け方の理由: 設計書の「計画の適用の約束」の 1〜6 を `apply` の本体に順に並べる。次の 4 つは関数に分ける。書き込みの規則と記録の規則を別々に試せるようにするためである。
+
+- 書き込み 1 件（`_write_item`）
+- 再開の照合（`_reconcile`）
+- 承認の確かめ（`_approved`）
+- 記録の追記（`_log`）
 
 ### 関数の仕様
 
@@ -338,7 +356,7 @@ plugins/ndf/
   - 事後条件: 書いた項目は、どれも人の回答で選ばれたか承認の要らない項目で、ロックの中で前提が合った。適用の記録に、開始の行・項目ごとの「書く」と「書いた」の行・終わりの行がある。未処理と回答待ちの項目が無ければ計画は無い
   - 副作用: 適用の記録の追記、`.ndf/.gitignore`・`worktree.json`・`project.json`・解析の記録・`backlog.json` の書き込み、git の起動（保護の確かめ）
 
-`project` の項目は、計画に保存した測定と回答から、ロックの中で `write.plan` を作り直し、`plan_digest` が項目の指紋と合い、`check.inputs` の指紋が `inputs_sha` と合うときだけ `commit` で書く。今の `ndf project write` の書き出しを通すので、記録のディレクトリの確かめも同じになる。`--digest` は同じ `plan_digest` を使う。
+`project` の項目は、計画に保存した測定と回答から、ロックの中で `write.plan` を作り直す。`commit` で書くのは、次の 2 つが合うときだけである。`plan_digest` が項目の指紋と合うことと、`check.inputs` の指紋が `inputs_sha` と合うことである。今の `ndf project write` の書き出しを通すので、記録のディレクトリの確かめも同じになる。`--digest` は同じ `plan_digest` を使う。
 
 ### 異常系の処理
 
@@ -353,7 +371,7 @@ plugins/ndf/
 | `_write_item` | 既にあるファイルを作る項目 | 承認の後に作られた | `create-file` の読み直し | `expired`（I1） | 1 | 同上 |
 | `apply` | 保護されていない・確かめを終えられない | 質問を待つ間に個人設定が置かれた・git が失敗 | 最後の `probe_protection` | 結果を返す | 3（どの終わり方より優先） | 直し方を示す |
 
-**回答の記録が無いときは承認待ち（status `gate`、10）で返す。** 共通の終了コードの表（`contracts/facts/exit-codes.json`）で 4 は `base_conflict`（ベースブランチと衝突）で、停止理由の表にも承認待ちへ写る行は無い。`prepare` が承認を問うときの 10 と同じ status `gate` で返せば、表に行を足さずに意味も合う（承認がまだ得られていない）。
+**回答の記録が無いときは承認待ち（status `gate`、10）で返す。** `prepare` が承認を問うときの 10 と同じ status `gate` で返せば、表に行を足さずに意味も合う（承認がまだ得られていない）。4 は使わない。共通の終了コードの表（`contracts/facts/exit-codes.json`）で 4 は `base_conflict`（ベースブランチと衝突）で、停止理由の表にも承認待ちへ写る行は無い。
 
 ### 並行と排他
 
@@ -431,7 +449,7 @@ plugins/ndf/
 | `_settings_answer` | 記録に書けない | 所有者だけの形でない・書けない | `OSError` | 書かない（hook は止めない） | `advise` で同じ文 | 同上 |
 | `chosen_labels` | 選択肢に無い値 | 自由入力の補足 | ラベルの照合 | `None` を返し、記録しない | 無し（今の起動の承認と同じ） | 無し |
 
-ロックを待ち切れないときに書かないのは、設計書が回答の追記をロックの中で行うと決めているためである（「1 つの計画への回答は、最初に記録された 1 件だけが有効」）。今の起動の承認の回答は、錠を取らずに追記する。この違いは、設定の回答だけが同じ計画への 2 件目を断る必要を持つことから来る。
+ロックを待ち切れないときに書かないのは、設計書が回答の追記をロックの中で行うと決めているためである（「1 つの計画への回答は、最初に記録された 1 件だけが有効」）。今の起動の承認の回答は、ロックを取らずに追記する。この違いは、設定の回答だけが同じ計画への 2 件目を断る必要を持つことから来る。
 
 ### 分岐の条件と結果
 
@@ -529,4 +547,4 @@ plugins/ndf/
 | `skills/document-systems/SKILL.md` | `document.json` を直接読む記述を `ndf settings show` に替える |
 | `skills/worktree/SKILL.md` | 利用者が自分で起動したときの `ndf worktree init` は今のまま行を足すこと |
 | `skills/backlog-refinement/SKILL.md` | 順位付けの前に `prepare --drafts` を打ち、容量の差を質問し、`apply` で書く |
-| `skills/retrospective/SKILL.md` | 生成した `ndf-settings.md` で見直す時点が「振り返り」の設定を探し、契機に当たる出来事を確かめる |
+| `skills/retrospective/SKILL.md` | 生成した `ndf-settings.md` から、見直す時点が「振り返り」の設定を探す。その設定ごとに、契機に当たる出来事があったかを確かめる |
