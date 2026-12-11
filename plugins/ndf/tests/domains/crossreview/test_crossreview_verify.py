@@ -546,6 +546,35 @@ def test_issue_4363_kept_review_needs_the_same_request_but_not_the_citation_chec
     assert reviewing.kept(run, 1, now, basis) is None
 
 
+def test_pr_5690_kept_review_relaunches_only_the_seats_with_findings_of_an_old_answer_format() -> None:
+    """回答の形式を持たない（前のバージョンの）判定待ちの記録は、指摘を出した席の指摘を使わずにその席を起動し直し、指摘の無い席の
+    結果と、結果の無い席はそのまま扱う。旧い形式の指摘を表へ通すと軸の欠けで軽い指摘になるため（PR 5690 の r1-1）。"""
+    record = {
+        "round": 1,
+        "head": "h" * 40,
+        scope_decide.BASE: "b" * 40,
+        scope_decide.REVIEWERS: ["codex", "kiro", "agy"],
+        scope_decide.FOCUS: [],
+        "scope": scope_decide.FULL,
+    }
+    scope = scope_decide.Scope(scope_decide.FULL, None, ())
+    prep = reviewing.Prepared(scope, [], set(), "h" * 40, Path("round1.diff"), (), "b" * 40, None)
+    then = SimpleNamespace(cfg=SimpleNamespace(handed=()), history=[])
+    old = {"text": "設定を上書きする", "severity": "critical", "by": "codex"}
+    got = reviewing.Reviewed([old], {"agy": None}, False, resolved={"codex": frozenset({"r1-1"}), "kiro": frozenset({"r1-2"})})
+    held = {k: v for k, v in reviewing.pending(then, record, prep, got).items() if k != "format"}
+    seated = ["codex", "kiro", "agy"]
+    run = SimpleNamespace(cfg=then.cfg, data={store.PENDING_REVIEW: held}, seats=seated, filled=[], warnings=[], process=[], history=[])
+    basis = scope_decide.Basis("b" * 40, tuple(seated), (), None, unit="")
+    kept = reviewing.kept(run, 1, prep, basis)
+    assert kept is not None and kept.raised == [] and list(kept.unread) == ["codex", "agy"]
+    assert dict(kept.resolved) == {"kiro": frozenset({"r1-2"})}
+    # 今の形式の記録は、指摘をそのまま使う
+    run.data[store.PENDING_REVIEW] = reviewing.pending(then, record, prep, got)
+    kept = reviewing.kept(run, 1, prep, basis)
+    assert kept is not None and kept.raised == [old] and list(kept.unread) == ["agy"]
+
+
 def test_issue_4363_ask_does_not_launch_when_the_mvv_cannot_be_copied(tmp_path: Path) -> None:
     snap = _approved(tmp_path)._replace(path=tmp_path / "無い.md")
     seen: list = []
