@@ -61,12 +61,16 @@ class MergeCheck(NamedTuple):
 
 
 def scratch_env(home: Path, repo: Path, objects: Path) -> dict[str, str]:
-    """一時の bare リポジトリの git に渡す環境の全部。親の環境は `PATH` のほか引き継がない（`GIT_CONFIG_COUNT` などの設定を外す）。"""
+    """一時の bare リポジトリの git に渡す環境の全部。親の環境は `PATH` のほか引き継がない（`GIT_CONFIG_COUNT` などの設定を外す）。
+
+    `GIT_CONFIG_NOSYSTEM` はシステムの属性ファイルを止めないので、`GIT_ATTR_NOSYSTEM` も立てる（`merge=union` などで判定が変わる）。
+    """
     return {
         "PATH": os.environ.get("PATH", os.defpath),
         "HOME": str(home),
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_ATTR_NOSYSTEM": "1",
         "GIT_DIR": str(repo),
         OBJECT_DIRECTORY: str(objects),
     }
@@ -86,7 +90,8 @@ def scratch_repo(objects: Path, id_length: int = 40) -> Iterator[Scratch]:
     with tmp as name:
         root = Path(name)
         scratch = Scratch(root, scratch_env(root, root / "repo.git", objects))
-        scratch.run("init", "--bare", "--quiet", f"--object-format={'sha256' if id_length == 64 else 'sha1'}")
+        # `--template=` で既定のテンプレートをコピーしない（`info/attributes` が入るとユニットの `.gitattributes` より優先される）
+        scratch.run("init", "--bare", "--quiet", "--template=", f"--object-format={'sha256' if id_length == 64 else 'sha1'}")
         yield scratch
 
 

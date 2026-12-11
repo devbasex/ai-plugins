@@ -197,6 +197,7 @@ def test_scratch_env_does_not_inherit_the_parent_environment(tmp_path: Path, mon
         "HOME": str(home),
         "GIT_CONFIG_GLOBAL": "/dev/null",
         "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_ATTR_NOSYSTEM": "1",
         "GIT_DIR": str(repo),
         "GIT_OBJECT_DIRECTORY": str(objects),
     }
@@ -212,6 +213,7 @@ def test_scratch_repo_makes_a_bare_repository_and_removes_it(
         assert out.split() == [b"true", object_format.encode()]
         root = scratch.root
         assert root.is_dir()
+        assert not (root / "repo.git" / "info").exists()  # テンプレート（`info/attributes` など）をコピーしない
     assert not root.exists()
 
 
