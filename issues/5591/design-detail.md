@@ -47,7 +47,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/bin/env_receive.py` | 新設 | ペインで最初に動き、ソケットから受け取った環境で `bin/ndf` を exec する | 標準ライブラリ | モジュール | `main`・`parse_args`・`receive`・`pane_env`・`safe_dir`・`write_frame`・`read_frame`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/env_handoff.py` | 新設 | ソケットを置くディレクトリを決め、待ち受けを作り、環境を 1 回だけ渡す | `bin/env_receive.py`（ファイル） | `Listener`・モジュール | `handoff_dir`・`open_listener`・`Listener.close`・`deliver`・`receiver_path`・`pane_command`（新設） |
-| `plugins/ndf/src/ndf/domains/relay/tmux.py` | 変更 | 所属先のソケットの絶対パスと最小の環境で tmux を打つ | `ndf.testing.slots`・`ndf.contracts.facts`・`env_handoff`（`safe_dir` だけ） | `Tmux`・`Started`・モジュール | `socket_path`・`socket_dir`・`minimal_env`・`attach_command`・`Tmux.on`・`Tmux.kill_marked`・`Tmux.discard`・`classify_listing`・`classify_kill`（新設）、`Tmux.__init__`・`Tmux._run`・`Tmux.start`・`Tmux.has`（変更）、`new_session_args`（削除） |
+| `plugins/ndf/src/ndf/domains/relay/tmux.py` | 変更 | 所属先のソケットの絶対パスと最小の環境で tmux を打つ | `ndf.testing.slots`・`ndf.contracts.facts`・`env_handoff`（`safe_dir` だけ） | `Tmux`・`Started`・モジュール | `socket_path`・`socket_dir`・`minimal_env`・`resolve_exe`・`attach_command`・`Tmux.on`・`Tmux.kill_marked`・`Tmux.discard`・`classify_listing`・`classify_kill`（新設）、`Tmux.__init__`・`Tmux._run`・`Tmux.start`・`Tmux.has`（変更）、`new_session_args`（削除） |
 | `plugins/ndf/src/ndf/domains/relay/hub.py` | 変更 | リクエストしたプロセスのリクエストだけを処理し、ソケットで環境を渡してレーンを起動する | `env_handoff`・`tmux`・`registry`・`session_env`・`account_registry` | `Context`・`Outcome`・モジュール | `lane_server`・`_owner_of`・`_triage`・`_settle_cleanups`・`_run_cleanup`・`_recover_launch`・`_retry_orphan`・`_start_verdict`（新設）、`submit`・`drain`・`spawn`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/procinfo.py` | 変更 | レーンのロックを実際に持つプロセスを特定する | `registry`（`wrapper.json` を読む）・`identity` | モジュール | `lock_holder`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/registry.py` | 変更 | 登録簿の行の所属先と、起動中・片付け中のマーカーのキーを持つ | — | モジュール | `mark_cleanup`・`clear_cleanup`・`cleanups`・`add_orphan`・`drop_orphan`・`orphans`（新設） |
@@ -241,8 +241,9 @@ plugins/ndf/
 | `socket_path` | `domains/relay/tmux.py` | 新設 | `socket_path(environ: Mapping[str, str], label: str) -> Path` | `$TMUX_TMPDIR`（無ければ `/tmp`）を `os.path.realpath` で解決した下の `tmux-<uid>/<label>` の絶対パス。ファイルシステムには触れない |
 | `socket_dir` | 同上 | 新設 | `socket_dir(socket: Path, uid: int, create: bool) -> Path` | ソケットを置くディレクトリ（`tmux-<uid>`）を確かめる。`create` が真なら無いときに権限 `0700` で作る。`env_handoff.safe_dir(<ディレクトリ>, uid, use="tmux")` で、祖先も含めて確かめる。ソケットのファイルがあれば、ソケットの種類で所有者が `uid` であることも確かめる（下の事後条件） |
 | `minimal_env` | 同上 | 新設 | `minimal_env(environ: Mapping[str, str]) -> dict[str, str]` | 環境変数の表で列 `test_command` が真の変数だけの環境 |
-| `attach_command` | 同上 | 新設 | `attach_command(environ: Mapping[str, str], socket: Path, name: str) -> Optional[str]` | 決定 2 の「端末からの接続」の形のコマンドの文字列。tmux の実行ファイルは `Tmux.__init__` と同じ規則で `environ` から選ぶ（`NDF_RELAY_TMUX`、無ければ `tmux`）。実行ファイルの解決は下の「実行ファイルの解決」のとおりで、解決できなければ None を返す。解決した絶対パスを `shlex.quote` で引用し、`env -i` で作った最小の環境で呼ぶ |
-| `Tmux.__init__` | 同上 | 変更 | `__init__(self, environ: Mapping[str, str], timeout: float, runner: Any = subprocess.run, socket: Optional[Path] = None)` | `socket` を省けば `socket_path(environ, SOCKET)` にする。最小の環境をここで 1 度だけ作って持つ |
+| `resolve_exe` | 同上 | 新設 | `resolve_exe(environ: Mapping[str, str], cwd: Path) -> Optional[str]` | tmux の実行ファイルを、下の「実行ファイルの解決」のとおりに絶対パスにする。`Tmux.__init__` と `attach_command` の両方がこの関数だけを使う |
+| `attach_command` | 同上 | 新設 | `attach_command(environ: Mapping[str, str], socket: Path, name: str) -> Optional[str]` | 決定 2 の「端末からの接続」の形のコマンドの文字列。tmux の実行ファイルは `resolve_exe(environ, Path.cwd())` で決め、None なら None を返す。解決した絶対パスを `shlex.quote` で引用し、`env -i` で作った最小の環境で呼ぶ |
+| `Tmux.__init__` | 同上 | 変更 | `__init__(self, environ: Mapping[str, str], timeout: float, runner: Any = subprocess.run, socket: Optional[Path] = None)` | `socket` を省けば `socket_path(environ, SOCKET)` にする。実行ファイルは `resolve_exe(environ, Path.cwd())` で決め、None なら値のまま持つ（`_run` が `OSError` を返す今の扱いのまま）。最小の環境をここで 1 度だけ作って持つ |
 | `Tmux.on` | 同上 | 新設 | `on(self, socket: Path) -> Tmux` | 同じ設定で、指定したサーバーを相手にする `Tmux` |
 | `Tmux._run` | 同上 | 変更 | `_run(self, args: Sequence[str], timeout: Optional[float] = None) -> Done` | `[exe, "-S", socket, "-f", "/dev/null", *args]` を最小の環境で打つ。タイムアウトは `timeout` と `self.timeout` の短いほう |
 | `Tmux.start` | 同上 | 変更 | `start(self, temp: str, mark: str, name: str, cwd: Path, command: Sequence[str], timeout: float) -> Started` | 決定 2 の手順 3 のコマンド列を 1 回で打ち、作ったセッションの ID を読む |
@@ -252,10 +253,10 @@ plugins/ndf/
 | `Tmux.discard` | 同上 | 新設 | `discard(self, started: Started, mark: str, deadline: float, clock: Callable[[], float]) -> Discarded` | 決定 2 の「片付ける対象と順」の 3 つの場合に分けて、この起動のセッションだけを止める。各 tmux の呼び出しのタイムアウトは、`deadline` までの残りの時間と `self.timeout` の短いほうにする。結果は、止めた（`stopped`）・止める対象が無いと確かめた（`absent`）・打ち切られて確かめられない（`unconfirmed`）の 3 つに分ける |
 | `new_session_args` | 同上 | 削除 | — | `-e` を使わなくなるため消す |
 
-- `attach_command` の実行ファイルの解決: 一覧を作るプロセス（`ndf relay ls`）の作業ディレクトリと `PATH` を基準に、次の順で絶対パスを決める。一覧のコマンドは別のディレクトリでも打たれるので、相対の値は載せない
-  - 値に `/` を含む（`/usr/local/bin/tmux`・`./bin/tmux` など）: `os.path.abspath(<値>)` で作業ディレクトリを基準に絶対化する。そのパスが実行できるファイルでなければ解決できない
-  - 値が名前だけ: `shutil.which(<値>, path=environ の PATH)` で探し、見つかったパスを `os.path.abspath` で絶対化する。`PATH` に相対のディレクトリがあると `which` が相対パスを返すためである。見つからなければ解決できない
-  - 解決できないとき: None を返し、`listing` はその行の `attach` を `null` にする。値のままコマンドに載せると、別のディレクトリで打ったときに接続に失敗するか、別の実行ファイルが起動するからである
+- 実行ファイルの解決（`resolve_exe`）: 起動（`Tmux.__init__`）と接続のコマンド（`attach_command`）は同じこの関数で実行ファイルを決める。呼んだプロセスの作業ディレクトリ `cwd` と `environ` の `PATH` を基準に、次の順で絶対パスを決める。一覧のコマンドは別のディレクトリでも打たれるので、相対の値は載せない。絶対化は `os.path.join(cwd, <パス>)` で行い、`os.path.abspath`・`os.path.normpath` で `..` を文字列の上で畳まない。シンボリックリンクの直後の `..` を、OS がリンクをたどった後に解決するのと同じ結果にするためである
+  - 値に `/` を含む（`/usr/local/bin/tmux`・`./bin/tmux` など）: 絶対パスはそのまま、相対パスは `cwd` に繋ぐ。そのパスが実行できるファイル（`os.access(<パス>, os.X_OK)` かつ通常のファイル）でなければ解決できない
+  - 値が名前だけ: `shutil.which(<値>, path=environ の PATH)` で探す。`PATH` に相対のディレクトリがあると `which` は相対パスを返すので、その結果も `cwd` に繋ぐ。見つからなければ解決できない
+  - 解決できないとき: None を返す。`attach_command` は None を返し、`listing` はその行の `attach` を `null` にする。値のままコマンドに載せると、別のディレクトリで打ったときに接続に失敗するか、別の実行ファイルが起動するからである
 
 `Done` には `out: str = ""`（標準出力）と `timed_out: bool = False` を足す。`Discarded` は `NamedTuple(state: Literal["stopped", "absent", "unconfirmed"], detail: str)` とする。`Started` は `NamedTuple(ok: bool, session_id: Optional[str], unknown: bool, detail: str)` とする。`unknown` は、クライアントがタイムアウトして結果が分からないときに真になる。定数 `SOCKET` は `"ndf-lanes-v2"` に替え、`LEGACY_SOCKET = "ndf-lanes"` を足す。
 
@@ -318,7 +319,8 @@ plugins/ndf/
 | `Tmux.kill_marked` | 引数が `if-shell -F -t <ID> '#{==:#{@ndf_start},<印>}' 'kill-session -t <ID>'` の 1 回の呼び出しになる | 無し | 無し |
 | `socket_dir` | `create` が真で、`tmux-<uid>` が無いときに `0700` で作る。既にある正しいディレクトリはそのまま使う | `create` が偽で無ければ `FileNotFoundError` | シンボリックリンク・ファイル・所有者の違い・ほかの利用者の権限・スティッキーでない誰でも書ける祖先・所有者の違うソケットのファイルで `TmuxDirError` |
 | `minimal_env` | 表の `secret: true` の行を足しても足さなくても、結果が変わらない（受け入れ条件 6） | 無し | 無し |
-| `attach_command` | 決定 2 の形の文字列で、`-S` に所属先のパスがある。`NDF_RELAY_TMUX` に絶対パスがあれば、`env -i` の後ろの実行ファイルがそのパスになる | 名前に空白を含むとき、引用される。`NDF_RELAY_TMUX` が無ければ、`PATH` で解決した `tmux` の絶対パスになる。`NDF_RELAY_TMUX=./bin/tmux` と、`PATH` の相対のディレクトリで見つけた `tmux` は、作業ディレクトリを基準にした絶対パスになる | `PATH` で見つからない名前と、実行できるファイルの無いパスは None |
+| `resolve_exe` | 絶対パスの値はそのまま。`./bin/tmux` は `cwd` に繋いだパス。名前だけの値は `PATH` で見つけたパス。`Tmux.__init__` と `attach_command` が同じ環境と `cwd` で同じパスを使う | `cwd` の下のシンボリックリンク `link`（別のディレクトリの `sub` を指す）を使った `link/../tmux` は、文字列の上で畳まず、OS がたどった先（`sub` の親の `tmux`）と同じファイルを指す。`PATH` の相対のディレクトリで見つけた `tmux` は `cwd` に繋いだパス | `PATH` で見つからない名前と、実行できるファイルの無いパスは None |
+| `attach_command` | 決定 2 の形の文字列で、`-S` に所属先のパスがある。`NDF_RELAY_TMUX` に絶対パスがあれば、`env -i` の後ろの実行ファイルがそのパスになる | 名前に空白を含むとき、引用される。`NDF_RELAY_TMUX` が無ければ、`PATH` で解決した `tmux` の絶対パスになる。実行ファイルは `resolve_exe` の結果を引用したもの | `resolve_exe` が None なら None |
 
 ## リレーハブ（`domains/relay/hub.py`）
 
