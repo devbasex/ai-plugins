@@ -30,13 +30,10 @@
 | `plugins/ndf/src/ndf/checks/spec_render.py` | `withheld_rows` を新設し、`page_env` に「子へ渡さない変数」のセクションを足す |
 | `plugins/ndf/contracts/domains/env.json` | 列 `tmux_arg` を消し、列 `child` の説明に止めてよい 2 つの理由を書く |
 | `plugins/ndf/docs/contracts/env.md` | `ndf check --write-spec` で作り直す |
-| `plugins/ndf/src/ndf/domains/release/ndf_settings.py` | `EnvAllow`・`release_env_allow` を新設し、`step_env`・`run_step`（どちらもシグネチャを変える）を変える |
-| `plugins/ndf/src/ndf/domains/release/trusted_steps.py`・`domains/release/assemble.py` | 許可リストを `steps_allow` で決め、`writes` が空の手順へだけ渡す。`run_checks` を新設し、`writes` が空の手順を、生成の手順の後、載せる内容（`trunk` のコミット・`--prs` のパッチ）を確定させてから流す（`_build`・`_pulled_steps`） |
-| `plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`・`skills/release/schemas/release.schema.json`・`contracts/domains/ndf-files.json` | リリースの設定にキー `env_allow` を足す |
-| `plugins/ndf/docs/contracts/ndf-settings.md` | `ndf check --write-spec` で作り直す |
+| `plugins/ndf/src/ndf/domains/release/ndf_settings.py` | `step_env` を列 `test_command` が真の変数だけに絞り（`testing.slots.allowed_env` を使う）、`run_step` の失敗の文を伏せて移行の案内を添える。どちらもシグネチャは変えない |
 | `plugins/ndf/skills/development-workflow/references/issue-trackers.md` | キーを持つ会話の始め方と、書き込みの規則（共通原則 C8）を書き直す |
 | `plugins/ndf/skills/development-workflow/references/relay.md`・`relay-background.md` | 接続と承認待ちの案内を `ndf relay ls` の `attach` を打つ形にする |
-| `plugins/ndf/skills/release/references/release-steps.md` | リリースの手順に資格情報が要るときは本番のブランチの `env_allow` に足すこと、資格情報が渡るのは `writes` が空の手順だけであることを書く |
+| `plugins/ndf/skills/release/references/release-steps.md` | 「資格情報を使う処理」の節を足す。リリースの手順には資格情報が環境変数で渡らないこと、公開やトークンを使う確かめはマージ後の CI に置くこと、手順は `HOME` のファイルの資格情報を読めることを書く |
 
 ## タスク分解
 
@@ -57,7 +54,7 @@
 
 一覧の生成（Task 9）は最後に置く。生成は Task 3 の定数と関数を読み、環境変数の表から列 `tmux_arg` を消すには、それを読む `new_session_args` を Task 8 で消しておく必要があるためである。
 
-リリースの許可リスト（Task 10）は、Redmine のキーを取り除く処理を外す Task 2 より先にマージする。Task 2 の後は Redmine のキーが環境に残るので、除外の規則のままの `step_env` では、そのキーとほかの資格情報が、PR のブランチの設定から読むこともあるリリースの手順に渡るためである（設計書の決定 3）。
+リリースの許可リスト（Task 10。リリースの手順へ渡す環境を絞る）は、Redmine のキーを取り除く処理を外す Task 2 より先にマージする。Task 2 の後は Redmine のキーが環境に残るので、除外の規則のままの `step_env` では、そのキーとほかの資格情報が、PR のブランチの設定から読むこともあるリリースの手順に渡るためである（設計書の決定 3）。
 
 ### Task 1: 今の「止める変数」と「伏せる値」を退行テストで縛る
 
@@ -137,16 +134,29 @@
 - **満たす受け入れ条件:** 5591:7
 - **進め方:** 6 つの起動の形で、関数を通して消えた変数の集合と一覧の行の変数の集合が等しく、どの行にも理由があることを先にテストに書く。止め方の値を足して生成を直さないと `CheckError` になることも書く
 
-### Task 10: リリースの手順へ渡す環境を、本番ブランチの許可リストで絞る
+### Task 10: リリースの手順へ渡す環境を、テストのコマンドに要る変数だけに絞る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/release/ndf_settings.py`（`EnvAllow`・`release_env_allow`・`step_env`・`run_step`）、`plugins/ndf/src/ndf/domains/release/trusted_steps.py`（`Trusted`・`run_steps`・`run_checks`・`_pulled_steps`）、`plugins/ndf/src/ndf/domains/release/assemble.py`（`_build`・`_write` と `Trusted` を作る所）、`plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`、`plugins/ndf/skills/release/schemas/release.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/tests/domains/release/test_release_steps_cli.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py`、`plugins/ndf/tests/route/test_lint.py`
-- **変更内容:** リリースの設定にキー `env_allow` を足し、リリースの手順には列 `test_command` が真の変数と、本番ブランチの固定した SHA の `env_allow` に完全一致する変数だけを渡す（GitHub の既定ブランチの設定は読まない）。GitHub の認証の値と `GIT_CONFIG_*` は載っていても渡さない。許可リストは、組み立てが本番のコミットからすでに読んでいる設定から取り出し（git を読み直さない）、各手順へ渡す。資格情報は、手順のコマンドと実行するコードが本番のコミットに固定された `--prs` と `trunk` にだけ渡し、`units`・`base` には渡さない（失敗したら移行の案を案内する）。資格情報は `writes` が空の手順にだけ渡し、その手順は生成の手順の後、載せる内容（`trunk` のコミット・`--prs` のパッチ）を確定させてから流す（NDF は値を読まない。価値 12）。`--prs` の手順は、スプリントの PR を取り込んでいない本番の SHA の作業場所で流す。組み立ての中で公開しないことと、公開はマージ後の CI で行うことを手順書に書く。失敗の文は、標準エラーを伏せてから切り詰める。生成する `ndf-settings.md` を作り直し、手順書に足し方と、`test.env_allow` へ足さないことを書く
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/release/ndf_settings.py`（`step_env`・`run_step`）、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/tests/domains/release/test_release_steps_cli.py`
+- **変更内容:** リリースの組み立てで流す設定の手順に、資格情報を環境変数で渡さないようにする。渡す環境は、どの組み立て方式でも同じで、次の表のとおりである。
+
+  | 組み立て方式 | 方式の意味 | 手順に渡す環境変数 |
+  | --- | --- | --- |
+  | `trunk` | PR を入れずに、本番ブランチの SHA から版上げの PR を組む | 環境変数の表で列 `test_command` が真の変数だけ（`HOME`・`PATH`・`LANG` など） |
+  | `--prs` | `trunk` のプロジェクトで、承認済みのスプリントの PR を入れて組む | 同上 |
+  | `units`（`release_branch`） | リリースブランチの内容から組む | 同上 |
+  | `base`（`merge_base_branch`） | マージ先のブランチの内容から組む | 同上 |
+
+  - `step_env` は、`testing.slots.allowed_env` で列 `test_command` が真の変数だけを残し、GitHub の認証の値と `GIT_CONFIG_*` も除く。シグネチャは変えない
+  - 手順を流す順番（設定に書いた順）と、`writes` の外を変えた手順で止める動きは変えない。`trusted_steps.py`・`assemble.py`・リリースの設定のスキーマも変えない
+  - `run_step` は、手順が失敗したら標準エラーを伏せてから切り詰め、`StepFailed` の文に固定の案内を添える。案内の相手は `ndf release-steps assemble` を打った利用者か AI で、案内の文は「リリースの手順には資格情報を環境変数で渡さない。公開やトークンを使う処理は、版上げの PR のマージ後に動く CI のワークフローへ移す」である
+  - `release-steps.md` に「資格情報を使う処理」の節を足し、公開やトークンを使う確かめをマージ後の CI に置くこと、`test.env_allow` に足しても手順には渡らないこと、手順は `HOME` のファイルの資格情報を読めることを書く
+  - 絞るのは環境変数だけで、ホームディレクトリの資格情報のファイルは制限しない。NDF はファイルの秘密に関与しないと、プロジェクト MVV の Value 12 が定めているためである
 - **満たす受け入れ条件:** 無し（要求仕様の非機能の条件「セキュリティ」を満たす）
-- **進め方:** `REDMINE_API_KEY`・表に無い資格情報・`test.env_allow` だけの変数がリリースの手順に渡らないこと、`*` の名前と GitHub の認証の値が許可リストに載っても渡らないこと、`trunk` と `--prs` で git の起動が増えないこと、`units`・`base` の手順に本番の `env_allow` の変数が渡らないこと、`writes` を宣言した手順に許可リストの変数が渡らないこと、`writes` が空の手順が生成の手順の後に流れ、その手順が書いたファイル（無視設定に当たるものを含む）がコミットにもパッチにも入らないこと、失敗の文に許可した値が残らないこと、リリース専用の `env_allow` の変数がラウンドテストと push の前の静的解析に渡らないことを先にテストに書く
+- **進め方:** どの組み立て方式でも、`REDMINE_API_KEY`・`NPM_TOKEN`・表に無い資格情報・`test.env_allow` だけの変数・GitHub の認証の値・`GIT_CONFIG_*` がリリースの手順に渡らないこと、列 `test_command` が真の変数（`LC_*` を含む）は渡ること、失敗の文に伏せる値が残らず移行の案内が付くことを先にテストに書く。手順の順番と `writes` の外の変化で止まる動きは、今のテストのまま通ることを確かめる
 
 ## レビューの単位
 
-分け方の理由: 合わせた見込みは約 3,600 行で、上限の 1,000 行を超える。そこで、設計書の決定ごとの 4 つの流れを別の単位にし、レーンの流れは詳細設計書の依存の向き（共有の部品 → 使う側）で 4 つに分けた。どの単位も単独でテストが通り、マージした後も動く。マージの順は、資格情報が途中の版で広く渡らない順にした（リリースの許可リスト → Redmine のキー、依頼の振り分け → レーンの起動の切り替え）。
+分け方の理由: 合わせた見込みは約 3,100 行で、上限の 1,000 行を超える。そこで、設計書の決定ごとの 4 つの流れを別の単位にし、レーンの流れは詳細設計書の依存の向き（共有の部品 → 使う側）で 4 つに分けた。どの単位も単独でテストが通り、マージした後も動く。マージの順は、資格情報が途中の版で広く渡らない順にした（リリースの許可リスト → Redmine のキー、依頼の振り分け → レーンの起動の切り替え）。
 
 目安の 400 行を超える単位と、2 つのタスクをまとめた単位の理由は次のとおりである。
 
@@ -154,13 +164,13 @@
 - 「環境の受け渡し」（約 550 行）: 受け取りと送り手が受け渡しの形を共有し、同じテストのファイルで組にして確かめる（詳細設計書の「単体テストの観点」）ので、1 つの単位にした。新しいファイルを足すだけで、使う側はまだ無い
 - 「Redmine のキー」（約 420 行）: 退行テスト（Task 1）と取り除く処理を外す変更（Task 2）を同じ単位にし、レビューする人が縛ったテストと外した行を並べて読めるようにした
 
-行数は `git diff --shortstat <ベース>...HEAD -- . ':(exclude)uv.lock'` で数え、生成する `docs/contracts/env.md`・`docs/contracts/ndf-settings.md` も数える。
+行数は `git diff --shortstat <ベース>...HEAD -- . ':(exclude)uv.lock'` で数え、生成する `docs/contracts/env.md` も数える。
 
 <!-- ndf plan units render が書き直す -->
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| リリースの許可リスト | Task 10 | 無し | 380 | 1 | 無し | 1 |  |
+| リリースの許可リスト | Task 10 | 無し | 150 | 1 | 無し | 1 |  |
 | Redmine のキー | Task 1・2 | 5591:1・5591:3・5591:4・5591:5・5591:8・5591:9・5591:12・5591:13 | 420 | 2 | リリースの許可リスト（take_key と child_env の取り除きを外すと、除外の規則のままの step_env では Redmine のキーとほかの資格情報が、PR のブランチの設定から読むこともあるリリースの手順へ渡る（決定 3）。許可リストを先に入れる） | 5 |  |
 | 止める規則 | Task 3 | 5591:6・5591:10・5591:11 | 160 | 3 | Redmine のキー（同じ関数 session_env.py::child_env と同じテストのファイル test_plan_keep.py・test_relay_redmine_key.py を触り、Redmine のキーを外す行を消した後の child_env を定数へ書き換える） | 7 |  |
 | 環境の受け渡し | Task 4・5 | 5591:2・5591:5・5591:14 | 550 | 1 | 無し | 2 |  |
@@ -186,7 +196,7 @@
 | --- | --- | --- |
 | 実装の前（準備のリファクタリング） | しない | 一番大きい `hub.py` は 638 行で、触るタスクは 10 のうち 2 つ（Task 7・8）、覆うテストは `test_relay_hub.py` の 56 件である。次に大きい `spec_render.py`（702 行）は 1 タスクだけが触る。#436 のように 1 つのファイルにタスクが集まる形ではない |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
-| スプリントの終わり（cross-refactoring） | (1) 許可リストを読む処理（`ndf_settings.release_env_allow` と `core/route/lint.py` の `default_branch_env_allow`）、(2) 環境を許可リストで絞る処理（`tmux.minimal_env`・`ndf_settings.step_env` と `testing.slots.allowed_env`）、(3) Task 7・8 が続けて触る `hub.py` の `drain` | (1) は設計で `lint.py` を変えないために、別の読み方のまま 2 つ残る。(2) は同じ列 `test_command` で絞る処理が 3 か所になる。(3) は 2 つの単位が同じ関数 `drain` を順に書き換えるので、単位をまたいで見ないと重複が分からない |
+| スプリントの終わり（cross-refactoring） | (1) 環境を許可リストで絞る処理（`tmux.minimal_env` と `testing.slots.allowed_env`。`ndf_settings.step_env` は `allowed_env` を呼ぶ）、(2) Task 7・8 が続けて触る `hub.py` の `drain` | (1) は同じ列 `test_command` で絞る処理が 2 か所になる。(2) は 2 つの単位が同じ関数 `drain` を順に書き換えるので、単位をまたいで見ないと重複が分からない |
 
 ## リスクと対処
 
