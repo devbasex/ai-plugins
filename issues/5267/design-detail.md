@@ -231,13 +231,13 @@ plugins/ndf/src/ndf/
 | `report_pull` | 同上 | 新設 | `(hub: GitHub, imported: ImportRecord) -> Optional[str]` | PR を 1 回読み、開いていれば番号・M・承認した HEAD・今の宛先・今の HEAD を人へ戻す理由にする |
 | `notify_sprint_pull` | 同上 | 新設 | `(st: store.Store, v: View, hub: GitHub, imported: ImportRecord) -> None` | 知らせの準備を書き、印付きのコメントを探すか書き、コメントの ID を記録する |
 | `advance` | `src/ndf/progress/run.py` | 変更 | 変えない | `run_lock` を取った後、`_drive` の前に `import_pending` を呼ぶ |
-| `_start_once` | 同上 | 変更 | 変えない | 工程「デプロイ」の開始は `approval_lock` を取り、取り込み待ちと判定できなかった候補が無いことを確かめてから書く |
+| `_start_once` | 同上 | 変更 | 変えない | 工程「デプロイ」の開始は `approval_lock` を取り、取り込み待ちの候補（判定できなかった候補を含む）が無いことを確かめてから書く |
 | `sprint_pull_issues` | `src/ndf/domains/release/acceptance_record.py` | 新設 | `(hub: GitHub, number: int, body: str, repo: str, prefix: str = "") -> tuple[int, ...]` | 本文の `Refs` と、信用する作成者が書いた `<!-- ndf-added-refs: … -->` のコメントの `Refs` を合わせる |
 | `closing_issues` | `src/ndf/domains/records/cleanup_stage.py` | 変更 | 変えない | 本文から Issue を拾う所で `sprint_pull_issues` を呼ぶ |
 
 - `import_pending`
   - 事前条件: 呼び手（`advance`）が `run_lock` を持ち、作業のプロセスが動いていない
-  - 事後条件: 取り込み待ちの各候補に、取り込み・失効・何も書かない（判定できなかった）のどれかが決まっている。取り込みの記録の `outputs.issues` は、取り込みの前の並びに足した Issue を足したもの
+  - 事後条件: 取り込み待ちの各候補に、取り込み・失効・何も書かない（判定できなかった）のどれかが決まっている。取り込みの記録の `outputs.issues` は、取り込みの前の Issue の並びに、追加の設計 PR が足した Issue を加えたもの
   - 副作用: `approval_lock` の取得、PR の読み取り、git の取得・コミットの作成・push、ステートマシンへの追記
 - `after_import`
   - 副作用: 作業場所の fast-forward、PR の読み取り、スプリントの PR へのコメント
@@ -251,7 +251,7 @@ plugins/ndf/src/ndf/
 | `blocker` | 取り込めない | PR が閉じた・宛先が変わった・HEAD が進んだ・期限切れ・元の承認の記録し直し・同じ Issue の取り込み済み | 判定 | 失効を書き、次の候補へ | 結果の `items` に PR と当たらなかった条件 | 失効は取り消さない。問い直しは `add-design` から |
 | `merge_commit` | 衝突 | スプリントブランチとの衝突 | `merge-tree` の終了コード | 失効を書く | 同上 | 同上 |
 | `import_pending` | PR を読めない | 通信の失敗・API の上限 | `GitHubError` | 何も書かず次の候補へ | `items` に「判定できなかった」。工程「デプロイ」だけを起動せず `infra_wait` | 次の `next` が読み直す |
-| `push_merge` | fast-forward でない | T の後のほかの書き込み | push の終了コード | 準備の取り消しを書き、手順 1 から 1 回だけやり直す。2 回目も断られたら取り込み待ちのまま | `items` に「push を断られた」 | 次の `next` がやり直す |
+| `push_merge` | fast-forward でない | T の後のほかの書き込み | push の終了コード | 準備の取り消しを書き、設計書の「取り込みの手順」の手順 1 から 1 回だけやり直す。2 回目も断られたら取り込み待ちのまま | `items` に「push を断られた」 | 次の `next` がやり直す |
 | `resume_prepared` | push の後に元の承認が変わった・期限切れ | 再開までの間の記録し直し | M が祖先で、`blocker` の承認と期限の条件が当たる | Issue を足さず、取り込まずに入ったマージを書く | `stopped`（`unrecorded_merge`）。M と、戻すか承認し直すかの判断を人へ戻す | 人が判断する |
 | `sync_worktree` | 違うブランチにいる・手元だけのコミットがある | 作業場所の状態 | ブランチの照合（`units_invoke._checked_branch` と同じ規則） | 進めない | 工程「実装」の起動の前に今の照合の理由で止まる | 作業場所を直して `next` を打ち直す |
 | `notify_sprint_pull` | コメントを書けない | 通信の失敗 | `GitHubError` | 準備を残して続ける | `warnings` に載せる。工程「デプロイ」だけを待たせる | 次の `next` が同じ印のコメントを探してから書く |
