@@ -25,7 +25,7 @@ from ndf import place_paths
 from ndf.core import actors
 from ndf.domains.hooks import outbox, tables
 from ndf.domains.records import reading_decide as rd
-from ndf.domains.relay import signals
+from ndf.domains.relay import signals, signals_denial
 from ndf.domains.hooks.verdict import Verdict, deny, passing
 
 # 区分の接頭辞は guard の表の `params` が持つ（回答の記録 `ndf.progress.plan` も同じ表から読む）
@@ -151,9 +151,9 @@ def _count_denial(ctx, key: str, reason: str, wait: float) -> None:
         return
     launch = signals.relay_launch(ctx.env)
     try:
-        got = signals.bump_denial(relay, launch, ctx.session_id, key, wait)
+        got = signals_denial.bump_denial(relay, launch, ctx.session_id, key, wait)
         if got is not None and (got[0] > _denial_limit("denials") or got[1] > _denial_limit("denials_total")):
-            signals.write_denied(relay, launch, ctx.session_id, ctx.payload, reason, wait)
+            signals_denial.write_denied(relay, launch, ctx.session_id, ctx.payload, reason, wait)
     except OSError:  # noqa: NDF401 ファイル: 記録できなくても拒否は出す。上限では止まらず、静かな時間による止まりの判定に任せる
         return
 
@@ -161,7 +161,7 @@ def _count_denial(ctx, key: str, reason: str, wait: float) -> None:
 def _reset_denials(relay, wait: float) -> None:
     """通した質問で拒否の回数を 0 に戻す。戻せなければそのまま（次に通した質問が戻す）。"""
     try:
-        signals.reset_denials(relay, wait)
+        signals_denial.reset_denials(relay, wait)
     except OSError:  # noqa: NDF401 ファイル: 戻せなくても質問は通す
         return
 

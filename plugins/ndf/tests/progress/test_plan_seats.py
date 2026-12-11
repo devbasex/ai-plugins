@@ -29,10 +29,9 @@ def seated(monkeypatch):
     """`machine_seats` を差し替え、渡された登録簿の一覧を `seen` に残す。標準入力は `feed` で決める。"""
     seen = []
 
-    def feed(names=(), unreadable=(), legacy=0, stdin="[]"):
-        monkeypatch.setattr(
-            machine, "machine_seats", lambda listed, until=None: seen.append(listed) or machine.Seated(names, unreadable, legacy)
-        )
+    def feed(names=(), unreadable=(), legacy=0, stdin="[]", standby=()):
+        got = machine.Seated(names, unreadable, legacy, standby)
+        monkeypatch.setattr(machine, "machine_seats", lambda listed, until=None: seen.append(listed) or got)
         monkeypatch.setattr("sys.stdin", stdin if isinstance(stdin, _Stdin) else _Stdin(stdin))
         return seen
 
@@ -42,7 +41,7 @@ def seated(monkeypatch):
 def test_4044_seats_returns_the_sorted_names_and_the_counts(seated):
     seen = seated(("w-b", "w-a"), ("/x:p",), 1, json.dumps([{"name": "c", "role": "conductor"}, {"x": 1}]))
     out = plan_cli._cmd_seats()
-    assert out["status"] == "ok" and out["items"] == [{"name": "w-a"}, {"name": "w-b"}]
+    assert out["status"] == "ok" and out["items"] == [{"name": "w-a", "standby": None}, {"name": "w-b", "standby": None}]
     assert out["metrics"] == {"unreadable": ["/x:p"], "legacy": 1} and list(seen[0]) == ["c"]
 
 
@@ -70,4 +69,24 @@ def test_4044_seats_runs_outside_git_and_the_result_matches_the_schema(seated, m
     monkeypatch.chdir(tmp_path)
     seated(("w",))
     code, out = _cli(capsys, "seats")
-    assert code == 0 and out["status"] == "ok" and out["items"] == [{"name": "w"}] and out["metrics"]["legacy"] == 0
+    assert code == 0 and out["status"] == "ok" and out["items"] == [{"name": "w", "standby": None}] and out["metrics"]["legacy"] == 0
+
+
+def test_5151_seats_puts_the_standby_reason_on_each_item(seated):
+    """待機レーンの項目には待機の理由（phase・approval）を、待機でないレーンには null を載せる（#5151 の Task 7）。"""
+    seated(("w-c", "w-b", "w-a"), standby=(("w-b", "approval"), ("w-c", "phase")))
+    out = plan_cli._cmd_seats()
+    assert out["items"] == [{"name": "w-a", "standby": None}, {"name": "w-b", "standby": "approval"}, {"name": "w-c", "standby": "phase"}]
+
+
+def test_5151_machine_seats_names_the_standby_lanes_of_readable_plans_with_their_reasons(monkeypatch):
+    """`machine_seats` は読めた計画の待機レーンを（名前, 理由）で返す。読めない計画のレーンは待機と読まない。"""
+    places = [machine.PlanPlace(f"plan:{n}", f"/c{n}", "q1", "/r", {"url": "sqlite:////r/state.db", "exact": True}) for n in "ab"]
+    monkeypatch.setattr(machine, "indexed", lambda: places)
+    planned = {
+        "plan:a": machine.PlanLanes("plan:a", (("w-a", True), ("w-b", True)), waits=(("w-b", (("approval", "w-b"),)),)),
+        "plan:b": machine.PlanLanes("plan:b", (("w-x", True),), readable=False, waits=(("w-x", (("phase", "w-x"),)),)),
+    }
+    monkeypatch.setattr(machine, "read_indexed", lambda place, environ, until: planned[place.plan_id])
+    got = machine.machine_seats({})
+    assert got.names == ("w-a", "w-b") and got.standby == (("w-b", "approval"),) and got.unreadable == ("plan:b",)

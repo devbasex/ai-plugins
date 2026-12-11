@@ -333,6 +333,9 @@ def _spawn_admitted(
     name = asked if asked is not None else _next_name(names | set(entries))
     registry.wrapper_dir(ctx.state_dir, name)  # 名前の形を tmux を起動する前に確かめる（違えば RegistryError）
     target = name in names or ctx.tmux.has(name)
+    if replacing and target and req.get("if_absent") is True:
+        # 消えたラッパーの起動し直しは、頼んだ後に利用者が手で戻した conductor を止めない（処理する時の稼働で決める。#5151）
+        return Outcome(True, f"{name} は既に動いているので、置き換えずに残す")
     refused = _refused(mix, "precondition")
     if refused is not None:
         return refused
@@ -354,7 +357,7 @@ def _spawn_admitted(
         refused = _seated_ok(entries, name, str(req.get("seat")), req)
     else:
         # 本数はどの起動の種類でも要求の held との和集合で数える（#4044 の決定 1）。通常の起動は対象が無いので held から除かない
-        refused = _over_cap(ctx, running, name if replacing else None, held)
+        refused = _over_cap(ctx, running, name if replacing else None, held, _standby(req))
     return (name, target) if refused is None else refused
 
 
@@ -372,13 +375,27 @@ def _held(req: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(h for h in raw if isinstance(h, str) and h) if isinstance(raw, list) else ()
 
 
-def _over_cap(ctx: Context, running: list[hub_decide.Running], target: Optional[str], held: tuple[str, ...] = ()) -> Optional[Outcome]:
-    """本数の上限の判定。`target` があれば置き換える対象を除いて数える。`held` の名前も 1 本ずつ数える（動いているラッパーと
-    同じ名前は 1 回）。断るなら `items` に上限の断りの項目を載せた結果。"""
+def _standby(req: Mapping[str, Any]) -> tuple[str, ...]:
+    """要求の `standby`（起動の許可が数えた待機レーンの名前）のうち、`held` にある名前だけ。無い・形が違えば空（#5151 の I7）。"""
+    raw = req.get("standby")
+    held = set(_held(req))
+    return tuple(s for s in raw if isinstance(s, str) and s in held) if isinstance(raw, list) else ()
+
+
+def _over_cap(
+    ctx: Context,
+    running: list[hub_decide.Running],
+    target: Optional[str],
+    held: tuple[str, ...] = (),
+    standby: tuple[str, ...] = (),
+) -> Optional[Outcome]:
+    """本数の上限の判定。本数は `｜(動いているラッパー ∪ held) − standby − 対象｜`（同じ名前は 1 回）。待機レーン（`standby`）は
+    ラッパーが動いていても数えない（#5151 の I6）。断るなら `items` に上限の断りの項目を載せた結果。"""
     limit = _max_named(ctx)
-    own = {r.name for r in running if r.version is not None}
-    counted = len(own | (set(held) - {target}))
-    own_target = target is not None and any(r.name == target and r.version is not None for r in running)
+    own = {r.name for r in running if r.version is not None} - set(standby)
+    counted = len(own | (set(held) - {target} - set(standby)))
+    # 差し引くのは集計に含めた対象だけにする（対象が standby にもあれば、2 回引いて上限を超えて起動しない）
+    own_target = target is not None and target in own
     lanes = hub_decide.Lanes(counted, limit, own_target)
     got = hub_decide.replace(lanes) if target is not None else hub_decide.spawn(lanes)
     return None if got.ok else _cap_refusal(got.reason, hub_decide.others_running(lanes), limit)
@@ -444,7 +461,7 @@ def _workdir(ctx: Context, entry: Mapping[str, Any]) -> Path:
 
 
 def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
-    """止める前に上限とバージョンを判定し、通ったときだけ止めてから起動する。本数は要求の `held` も数える（対象は除く）。"""
+    """止める前に上限とバージョンを判定し、通ったときだけ止めてから起動する。本数は要求の `held` も数え、`standby` は引く（対象は除く）。"""
     name = str(req["name"])
     entries = registry.read_registry(hub_dir(ctx.state_dir))
     entry = entries.get(name)
@@ -458,7 +475,7 @@ def restart(ctx: Context, req: Mapping[str, Any]) -> Outcome:
     target = any(r.name == name for r in running)
     # 上限の集計（`_over_cap`）はバージョンの記録のあるラッパーだけを数え、差し引くのも集計に含めた対象のときだけにする。止める対象
     # かどうか（`target`）とは分ける（バージョンが未記録の対象を 2 回引いて上限を超えて起動しない）
-    refused = _over_cap(ctx, running, name, _held(req))
+    refused = _over_cap(ctx, running, name, _held(req), _standby(req))
     if refused is not None:
         return refused
     env = _checked_env(ctx, name, entry)

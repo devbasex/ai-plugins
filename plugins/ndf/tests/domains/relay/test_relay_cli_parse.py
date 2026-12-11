@@ -27,6 +27,7 @@ RECORD_NEEDS = "--verdict 再起動 には --reason を、--event には --reaso
         (["spawn", "--replace", "--name", "l1"], REPLACE_NEEDS),
         (["spawn", "--replace", "--seat", "", "--name", "l1"], REPLACE_NEEDS),
         (["spawn", "--held", "w-b", "--name", "l1"], HELD_NEEDS),
+        (["spawn", "--if-absent", "--name", "l1"], "--if-absent は --replace を要する"),
     ],
 )
 def test_spawn_refuses_each_bad_combination_with_its_reason(argv, message, capsys):

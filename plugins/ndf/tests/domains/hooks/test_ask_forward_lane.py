@@ -17,7 +17,7 @@ from ndf.domains.hooks import tables
 from ndf.domains.hooks.guards import ask
 from ndf.domains.records import reading
 from ndf.domains.records import reading_decide as rd
-from ndf.domains.relay import signals
+from ndf.domains.relay import signals, signals_denial
 
 from ._hooks import LAUNCH, call_entry, deny_reason, make_repo, records, sample
 
@@ -84,7 +84,7 @@ def _ask(cwd: Path, source: Optional[str] = None, questions: Any = QUESTIONS) ->
 
 
 def _denied(relay: Path) -> Optional[dict[str, Any]]:
-    path = relay / signals.DENIED_FILE
+    path = relay / signals_denial.DENIED_FILE
     return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
 
 
@@ -269,17 +269,17 @@ def test_resetting_the_total_lets_separate_questions_go_on(repo, plan_lane):
     # 別々の質問が 1 回ずつ拒否され、間に通算を戻せば上限に達しない（ndf relay denials-reset と同じ呼び出し）
     for n in range(_limit("denials_total") * 2):
         assert deny_reason(_ask(repo, None, _questions(f"質問 {n}"))) is not None
-        assert signals.reset_denials(plan_lane, 0.1, total_only=True)
+        assert signals_denial.reset_denials(plan_lane, 0.1, total_only=True)
     assert _denied(plan_lane) is None
 
 
 def test_reset_total_only_keeps_the_counts_of_each_reason(plan_lane):
-    assert signals.bump_denial(plan_lane, LAUNCH, "s1", "no_record", 0.1) == (1, 0)
-    assert signals.bump_denial(plan_lane, LAUNCH, "s1", "no_source:x", 0.1) == (1, 1)
-    assert signals.reset_denials(plan_lane, 0.1, total_only=True)
-    assert signals.bump_denial(plan_lane, LAUNCH, "s1", "no_source:x", 0.1) == (2, 1)
-    assert signals.reset_denials(plan_lane, 0.1)
-    assert signals.bump_denial(plan_lane, LAUNCH, "s1", "no_record", 0.1) == (1, 0)
+    assert signals_denial.bump_denial(plan_lane, LAUNCH, "s1", "no_record", 0.1) == (1, 0)
+    assert signals_denial.bump_denial(plan_lane, LAUNCH, "s1", "no_source:x", 0.1) == (1, 1)
+    assert signals_denial.reset_denials(plan_lane, 0.1, total_only=True)
+    assert signals_denial.bump_denial(plan_lane, LAUNCH, "s1", "no_source:x", 0.1) == (2, 1)
+    assert signals_denial.reset_denials(plan_lane, 0.1)
+    assert signals_denial.bump_denial(plan_lane, LAUNCH, "s1", "no_record", 0.1) == (1, 0)
 
 
 def test_a_lane_question_is_denied_even_when_the_denials_cannot_be_counted(repo, tmp_path, monkeypatch):
@@ -295,6 +295,6 @@ def test_a_lane_question_is_denied_when_the_denials_cannot_be_written(repo, plan
     def broken(*args, **kwargs):
         raise OSError("書けない")
 
-    monkeypatch.setattr(signals, "bump_denial", broken)
+    monkeypatch.setattr(signals_denial, "bump_denial", broken)
     assert deny_reason(_ask(repo)) is not None
     assert not signals.question_present(plan_lane)

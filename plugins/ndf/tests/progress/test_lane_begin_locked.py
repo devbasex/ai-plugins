@@ -9,6 +9,7 @@ from ndf.progress import definition, lane, plan, store
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
+from plan_rows import reserve_phase
 
 _BASE = lane.BaseRef("origin", "main", "origin/main")
 
@@ -113,15 +114,36 @@ def test_a_cleared_wait_without_the_fetched_sha_retries(opened):
     pid, a, b = _waiting_pair(opened)
     _hold(opened, b, [_begin(opened, b, lane._Fetched(_BASE, "sha1")).held])
     _end(opened, a)
+    reserve_phase(opened, pid, "b")
     before = _kinds(opened, pid)
     assert _begin(opened, b, lane._Fetched()) is None
     assert _kinds(opened, pid) == before
+
+
+def test_a_cleared_wait_without_a_reservation_stays_held_and_writes_nothing(opened):
+    # 待機を出る手の予約が無い行は、待ちが解けても入らず、書いてある待ちを返す（消えた待機レーンを起動し直した後に解けた場合。#5151）
+    pid, a, b = _waiting_pair(opened)
+    _hold(opened, b, [_begin(opened, b, lane._Fetched(_BASE, "sha1")).held])
+    _end(opened, a)
+    before = _kinds(opened, pid)
+    got = _begin(opened, b, lane._Fetched(_BASE, "sha2", []))
+    assert got is not None and got.record is not None and got.record["seq"] == _row(opened, pid).held_seq
+
+    # 予約を待つ行の next は、Git（取得・参照・差分）を打たずに書いてある待ちを返す
+    def no_git():
+        raise AssertionError("Git を読んだ")
+
+    with store.transaction(opened) as conn:
+        got = lane.begin_implementation(conn, b, "実装", lane.GitReader(no_git, no_git))
+    assert got is not None and got.record is not None and got.record["seq"] == _row(opened, pid).held_seq
+    assert _kinds(opened, pid) == before and not _row(opened, pid).implementing
 
 
 def test_a_cleared_wait_with_no_touched_change_enters_with_an_empty_drift(opened):
     pid, a, b = _waiting_pair(opened)
     _hold(opened, b, [_begin(opened, b, lane._Fetched(_BASE, "sha1")).held])
     _end(opened, a)
+    reserve_phase(opened, pid, "b")
     got = _begin(opened, b, lane._Fetched(_BASE, "sha2", ["docs/y.md"]))
     assert got == lane.HoldResult(enter=True, drift=[])
     row = _row(opened, pid)
@@ -132,6 +154,7 @@ def test_a_cleared_wait_with_a_touched_change_waits_for_the_review(opened):
     pid, a, b = _waiting_pair(opened)
     _hold(opened, b, [_begin(opened, b, lane._Fetched(_BASE, "sha1")).held])
     _end(opened, a)
+    reserve_phase(opened, pid, "b")
     got = _begin(opened, b, lane._Fetched(_BASE, "sha2", ["src/a/x.py", "docs/y.md"]))
     assert got == lane.HoldResult(review=True, drift=["src/a/x.py"])
     row = _row(opened, pid)
@@ -145,6 +168,7 @@ def test_a_cleared_wait_with_an_unreadable_diff_waits_for_the_review_with_null(o
     pid, a, b = _waiting_pair(opened)
     _hold(opened, b, [_begin(opened, b, lane._Fetched(_BASE, "sha1")).held])
     _end(opened, a)
+    reserve_phase(opened, pid, "b")
     assert _begin(opened, b, lane._Fetched(_BASE, "sha2", None)) == lane.HoldResult(review=True, drift=None)
     assert _row(opened, pid).awaiting_review
 
@@ -153,6 +177,7 @@ def test_the_entered_record_carries_the_phase_stage_and_the_first_base(opened):
     pid, a, b = _waiting_pair(opened)
     _hold(opened, b, [_begin(opened, b, lane._Fetched(_BASE, "sha1")).held])
     _end(opened, a)
+    reserve_phase(opened, pid, "b")
     _begin(opened, b, lane._Fetched(_BASE, "sha2", ["src/a/x.py"]), stage="実装")
     with store.transaction(opened) as conn:
         view, _ = lane.read_plan(conn, pid)
