@@ -102,6 +102,8 @@ _SCHEMA_VALUE_KEYS = (
     "timeout",
     "inject_chars",
     "gib",
+    "min_gib",
+    "max_gib",
     "lock",
     "gate",
     "first",

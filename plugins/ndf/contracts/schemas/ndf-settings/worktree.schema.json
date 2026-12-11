@@ -74,6 +74,10 @@
         }
       }
     },
+    "disk": {
+      "$ref": "#/$defs/disk",
+      "description": "ディスクの空きの下限（free_floor_gib）。空きが下限を下回る間は、新しい worktree の作成とレーンの起動を止める。無ければ既定（ファイルシステムの大きさの 10% を 5 GiB 以上・20 GiB 以下に収めた値）を使う。値の形が違えば既定に置き換えずに止める"
+    },
     "localenv": {
       "type": "object",
       "additionalProperties": true,
@@ -296,6 +300,19 @@
         }
       },
       "description": "テスト環境（ポートの採番・ゴールデンのタグ・リセット）の設定。個人設定の値を重ねる"
+    }
+  },
+  "$defs": {
+    "disk": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "free_floor_gib": {
+          "type": "number",
+          "minimum": 0,
+          "description": "空きの下限の GiB。0 は空きを確かめない"
+        }
+      }
     }
   },
   "x-ndf-location": "main",

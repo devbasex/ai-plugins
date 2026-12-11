@@ -49,6 +49,9 @@ class Policy(NamedTuple):
     inject_chars: Optional[int] = None
     # 重い起動のスロットの重み
     gib: Optional[float] = None
+    # 空きの下限の最小・最大の GiB（`worktree.disk-floor`。#5008）
+    min_gib: Optional[float] = None
+    max_gib: Optional[float] = None
     # API キーの helper（`relay.key-helper`）だけが持つ値
     lock: Optional[float] = None
     gate: Optional[float] = None
