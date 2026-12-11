@@ -105,7 +105,7 @@ graph TB
 | 工程に初めて入った時刻より後 | `closed`。worker が閉じたか、実行の途中で人や別の実行が閉じたかによらない |
 | 工程に初めて入った時刻と同じか、それより前 | `already_closed` |
 
-工程に初めて入った時刻は、worker への指示（作業の定義が渡す値）にも載せます。打ち直しでも同じ時刻を使うので、前の試行で閉じた Issue も、途中で人が閉じた Issue も `closed` に分けられ、worker と検査の分類が食い違いません。`retro-check` は、規則と違う分類の行を見つけると止まります。今回の実行の間に閉じた Issue は、閉じた者によらず、閉じてよかったかを確かめる対象になります（「確かめること」の表）。
+工程に初めて入った時刻は、`first_entered`（「`ndf records retro-check`」の読む元の表）で読み、worker への指示（作業の定義が渡す値）にも同じ値を載せます。打ち直しでも同じ時刻を使うので、前の試行で閉じた Issue も、途中で人が閉じた Issue も `closed` に分けられ、worker と検査の分類が食い違いません。`retro-check` は、規則と違う分類の行を見つけると止まります。今回の実行の間に閉じた Issue は、閉じた者によらず、閉じてよかったかを確かめる対象になります（「確かめること」の表）。
 
 #### 根拠の記録の確かめ
 
@@ -115,9 +115,19 @@ graph TB
 | --- | --- |
 | 同じリポジトリのコメントの URL（`#issuecomment-<ID>`）で、コメントが読める | 止まる。理由は「根拠の記録が無い」（削除された・別のリポジトリ・コメントでない） |
 | コメントが、その Issue・記録の PR・まとめの PR のどれかに付いている | 止まる。理由は「根拠の記録がこの実行のものでない」 |
-| コメントの投稿時刻が、スプリントのステートマシンを作った時刻より後である | 同上 |
-| コメントがその Issue 自身に付いているか、本文がその Issue の番号（`#<番号>`）を含む | 止まる。理由は「根拠の記録がこの Issue のものでない」 |
+| コメントがこの実行のものである（下の「実行への結び付け」） | 同上 |
+| コメントがこの Issue のものである（下の「Issue への結び付け」） | 止まる。理由は「根拠の記録がこの Issue のものでない」 |
 | `not_closed` の `condition` が、`progress-tracking` の「閉じる条件」にある番号である | 止まる。理由は「条件の番号が無い」 |
+
+実行への結び付けは、記録の PR が別のリリースにも共有されうるので、投稿の時刻ではなく記録の中身で確かめます。
+
+| 根拠の種類 | 実行への結び付け | Issue への結び付け |
+| --- | --- | --- |
+| リリース後テストの記録（印 `VERIFICATION_MARK` を持つ。`domains/release/record_decide.py`） | 記録の `version`（と単位が 2 つ以上なら `unit`）が、この実行のリリースの値（文脈の `product_version`）と同じ | 記録の `issues` に、その Issue の番号が整数として含まれる |
+| 人が読む形のリリース記録（`## リリース記録`。機械が読むリリース記録を書けない設定） | 本文の「対象のバージョン: <値>」が、この実行のリリースの値と同じ | 本文に、その Issue への完全な参照がある（`#<番号>` の直前が英数字でなく、直後が数字でない。`#123` を `#12` の参照と読まない） |
+| その Issue 自身へのコメント（リリースの値を持たない実行） | 投稿の時刻が、この実行で工程「デプロイ」（飛ばした実行では工程「リリース後テスト」）に初めて入った時刻より後 | コメントがその Issue に付いていることで足りる |
+
+どれにも当たらない根拠（リリースの値が合わない・Issue の参照が無い・種類が分からない）は、この実行のこの Issue の記録と確かめられないので通しません。
 
 これらは、根拠がこの実行のこの Issue の記録であることまでを機械で確かめます。記録の中身が条件を満たすかの判断は、コマンドで閉じない実行では機械で判定し直せないので、結果の `items` に「中身は判定し直していない」と根拠の URL を並べ、人が後から確かめられるようにします。コメントを読めない（通信の失敗・API の上限）ときは、根拠の誤りとは分けて `infra_wait` で止まり、打ち直すと読み直します。
 
@@ -137,7 +147,7 @@ ndf records retro-check --result <結果のファイル> [--machine <ステー�
 | スプリントの Issue | ステートマシンの文脈の `issues` |
 | 記録の PR | 文脈の `release_pr`、無ければ `pr`（`ndf progress finish --record-pr` の既定と同じ）。振り返りのコメントを置く PR と、閉じる判定の記録を読む PR は、どちらもこれにする。`pr`（スプリントの PR）と `release_pr`（本番へ出す PR）が違う実行では、`release_pr` を使う |
 | まとめの PR | 文脈の `release_bundle` |
-| 工程「振り返り」に初めて入った時刻 | ステートマシンの事象（今の `tickets_stage.entered` と同じ読み方）。打ち直しでも、その実行で最初に入った時刻を使う |
+| 工程「振り返り」に初めて入った時刻 | ステートマシンの事象のうち、工程「振り返り」の行の最初の開始の事象（`STARTED`）。持っていれば事象の `entered`、無ければ事象の時刻を使う。今の `tickets_stage.entered` は最後の開始の事象を読むので、打ち直すと後の時刻に変わる。そのため、最初の開始の事象を読む関数（`first_entered`）を `progress/tickets_stage.py` に足し、worker への指示に載せる値と `retro-check` の両方がこの関数の値を使う |
 | 閉じ方を決める設定 | `.ndf/project.json` の `approval.target` と `release.version_store.kind`（今の設定の読み取りを使う） |
 
 閉じ方（「文脈と制約」の表）は、上から順に当てはめて決めます。
@@ -162,6 +172,7 @@ ndf records retro-check --result <結果のファイル> [--machine <ステー�
 | スプリントの各 Issue の本文に `振り返り: <retro_url>` の行がある | 止まる。行の無い番号を載せる | 2 |
 | `closing` にスプリントの全 Issue の行がある | 止まる。行の無い番号を載せる | 3・4 |
 | `not_closed` の行に `reason`・`condition`・`evidence` がある | 止まる。欠けた番号を載せる | 4 |
+| `not_closed`・`failed` の Issue が GitHub で OPEN である。CLOSED なら、閉じた時期の規則に従って `closed` か `already_closed` と書くべき行として扱う | 止まる。閉じているのに閉じていないと書いた番号と、閉じた時刻を載せる | 3 |
 | コマンドで閉じる実行では、`not_closed` の Issue を既存のクローズの判定（`close_decide` の `close_verdict`。`ndf records close-check` と同じ判定）にかけ、閉じてよいと判定されない | 止まる。「条件を満たすのに閉じていない」番号を載せる | 3 |
 | `closed`・`already_closed` の Issue が GitHub で CLOSED である | 止まる。開いたままの番号を載せる | 3・6 |
 | `closed` と `already_closed` の分類が、「閉じた時期の分け方」の規則と同じである | 止まる。規則と違う番号と、閉じた時刻・工程に初めて入った時刻を載せる | 3 |
@@ -215,11 +226,21 @@ ndf records retro-check --result <結果のファイル> [--machine <ステー�
 | 計画と同じマイルストーンが付いている | 書かずに `unchanged` |
 | 別のマイルストーンが付いている | 書かずにその Issue を失敗にし、理由に「マイルストーンの移動は `reschedule` で書く」と載せる |
 
-GitHub と Redmine の Issue の更新には「読んだ時から変わっていなければ書く」という条件付きの指定が無いので、直前に読んでから書くまでの間に人が付けたマイルストーンを、書き込みの側では防げません。そこで、付与した Issue だけについて、書いた後にマイルストーンの変更の履歴（GitHub はタイムラインの `MilestonedEvent`、Redmine は対象バージョンの変更の履歴）を読みます。直前の読み取りより後に、ほかの者が付けたマイルストーンを NDF が置き換えていたら、その人の値へ書き戻し、その Issue を「人の判断待ち」に載せます。付与が移動にすり替わったまま終わることはありません。
+GitHub と Redmine の Issue の更新には「読んだ時から変わっていなければ書く」という条件付きの指定が無いので、直前に読んでから書くまでの間に人が付けたマイルストーンを、書き込みの側では防げません。そこで、付与した Issue だけについて、書いた後にマイルストーンの変更の履歴（GitHub はタイムラインの `MilestonedEvent`、Redmine は対象バージョンの変更の履歴）を読み、次のとおり扱います。NDF は自動で書き戻しません。書き戻しも条件付きにできず、付与の後に人がもう一度変えた最新の値を、古い値で消しうるためです。
+
+| 履歴を読んだ結果 | 扱い | 記録 |
+| --- | --- | --- |
+| 直前の読み取りから NDF の付与までの間に、ほかの者のマイルストーンの変更が無い | 付与を済んだものとする | `applied` |
+| その間に、ほかの者がマイルストーンを付けていた（NDF の付与が移動になった） | 書き戻さず、その Issue を「人の判断待ち」に載せる。人へ戻す理由に、ほかの者が付けた値・NDF が付けた値・今の値を載せる | `applied` にしない（反映の対象から外す） |
+| 履歴を読めない（通信の失敗・API の上限）、または読む前に止まった | 付与は済んだか分からないものとし、工程は `incomplete` で止まる | `partial`（付与を書いたが確かめていない）。打ち直すと履歴の読み取りから続ける |
+
+付与を済んだものとして記録するのは、1 行目だけです。
 
 #### 無人の実行で反映しない変更
 
 `--unattended` では、既存の Issue の題と本文の書き換えを反映せず、「人の判断待ち」に載せます。題と本文は利用者が書いたデータで、書き換えは共通原則の「利用者のデータを変える」（C3）に当たります。無人の実行には、変更の対象と中身を人が承認したことを確かめる手段が無いためです（計画の承認の印は信頼しない。決定 3）。同じ Issue のほかの変更（状態・ラベル・マイルストーンの付与）は、題と本文を外して反映を続けます。外した題と本文は計画に残るので、人のいる会話で承認してから反映できます。
+
+記録のキーと、反映済みかの照合には、元の `changes` ではなく、その実行で反映の対象にした項目だけ（「反映の対象の `changes`」。元の `changes` から題と本文を外したもの）を使います。この絞り込みは 1 つの関数にまとめ、書き込み・記録のキー・前の実行で反映済みの Issue の読み直し・Redmine のキーが無いときの照合のすべてが同じ関数を通します。元の `changes` で照合すると、ラベルだけを反映した Issue が、反映していない本文との差で打ち直しのたびに止まるためです。
 
 #### 記録の契約
 
@@ -227,7 +248,7 @@ GitHub と Redmine の Issue の更新には「読んだ時から変わってい
 
 | 項目 | `actions` の変更 | `reschedule` の移動 |
 | --- | --- | --- |
-| キー | 今の `journal_key`（リポジトリ・番号・`changes` の要約値・計画の項目の `updated_at` と `digest`） | リポジトリ・番号・`reschedule` の項目の移す先（`milestone`）と、計画と組の順位の表（`rank`）から `rank_decide.origin` が返す移す元の要約値。`updated_at` と `digest` は持たない（`reschedule` の項目はこれらを持たないため） |
+| キー | 今の `journal_key`（リポジトリ・番号・反映の対象の `changes` の要約値・計画の項目の `updated_at` と `digest`） | リポジトリ・番号・`reschedule` の項目の移す先（`milestone`）と、計画と組の順位の表（`rank`）から `rank_decide.origin` が返す移す元の要約値。`updated_at` と `digest` は持たない（`reschedule` の項目はこれらを持たないため） |
 | キーを作る値の読み元 | 反映の計画のファイルだけ | 反映の計画のファイルと、そこに入っている順位の表だけ（反映のときに読んだ Issue の値は使わない） |
 | 完了の記録 | 書き込みの API が成功を返したら `applied`。書く前から同じなら `unchanged` | 同じ |
 | 途中まで書けた記録 | 本文を書いた後にラベルの書き込みが失敗した場合などは、今と同じく `partial` と、書けた分までの要約値を残す。打ち直しは、今の Issue がこの要約値と同じなら自分の書き込みとして扱い、残りを書く | 移動は 1 回の書き込みなので無い |
@@ -243,11 +264,12 @@ GitHub と Redmine の Issue の更新には「読んだ時から変わってい
 
 | 確かめるもの | GitHub | Redmine |
 | --- | --- | --- |
-| 今回書いた変更 | 更新の API の応答（更新後の Issue を返す）で、書いた項目を確かめる。読み直しは 0 回 | 更新の API は中身を返さないので、成功の応答で `applied` とする。読み直しは 0 回 |
+| 今回書いた変更（題・本文・状態・ラベル） | 更新の API の応答（更新後の Issue を返す）で、書いた項目を確かめる。読み直しは 0 回 | 更新の API は中身を返さないので、成功の応答で `applied` とする。読み直しは 0 回 |
+| マイルストーンの付与 | 付与 1 件ごとに更新の API を 1 回（今の `set_milestone` と同じ）。今の `issues_gh.set_milestone` は応答を捨てるので、更新後の Issue を返すように変え、その応答で付けた値を確かめる。読み直しは 0 回 | 付与 1 件ごとに更新の API を 1 回。成功の応答で書けたとする |
 | 前の実行で記録に反映済みとある Issue（受け入れ条件 7 の「今の Issue で確かめる」） | `gh api graphql` で 100 件ごとに 1 回まとめて読む | チケットの一覧の API に番号の並び（`issue_id`）を渡し、100 件ごとに 1 回まとめて読む |
 | 付与したマイルストーンの書き換わり | 付与した Issue のタイムラインを `gh api graphql` で 100 件ごとに 1 回まとめて読む | 付与したチケットごとに 1 回（変更の履歴はチケットごとにしか読めない） |
 
-書き込みの前の読み取り（今の `_one` が 1 件ごとに行う `issues.issue`）は変えません。増えるのは、前の実行で記録に反映済みとある Issue の読み直しと、マイルストーンを付与した Issue の履歴の読み取りだけです。Redmine の履歴の読み取りだけは付与した数に比例しますが、付与を確かめずに終えると人の値を上書きしたまま気づけないので、この増え方を受け入れます。
+書き込みの前の読み取り（今の `_one` が 1 件ごとに行う `issues.issue`）と、変更 1 件ごとの更新の API は変えません。書き戻しは行わないので、更新の API は増えません。増えるのは、前の実行で記録に反映済みとある Issue の読み直しと、マイルストーンを付与した Issue の履歴の読み取りだけです。Redmine の履歴の読み取りだけは付与した数に比例しますが、付与を確かめずに終えると人の値を上書きしたまま気づけないので、この増え方を受け入れます。
 
 #### 計画の作り直し
 
@@ -315,12 +337,14 @@ worker は、計画のファイルがあれば作り直しません。ただし�
 | 計画のファイルが無い、または計画の項目（反映する変更・人の判断待ち・人へ返す）が 0 件で `no_change_reason` が無い | `stopped`（`invalid`）。上の表と同じ検証を先に当てる |
 | 計画の項目が 0 件で `no_change_reason` がある | `ok` |
 | 反映する変更が 0 件で、人の判断待ちか人へ返すだけがある | `ok`。番号を結果に載せる |
-| 反映する変更が、すべて記録（`journal.json`）に反映済みとある（「記録の契約」のキーで判定する） | `ok`。記録を書いた実行（キーを持つ会話）の時刻を要約に載せる。人の判断待ちは結果に載せる |
+| 反映する変更が、すべて記録（`journal.json`）に反映済みとある（「記録の契約」のキーで判定する） | `ok`。ただし、今の状態を確かめた結果とは区別し、結果の `metrics.verified` を `at_key_run` にする（GitHub と、キーを持つ実行は `current`）。要約には「今の Redmine の状態はキーが無いので確かめていない。最後に確かめたのは <時刻> のキーを持つ実行」と載せる。人の判断待ちは結果に載せる |
 | 記録に無い反映する変更が残る | `stopped`（`needs_key`）。残った番号と、キーを持つ会話で打つ `ndf issues apply --plan <同じ計画のファイル> --unattended` を `next` に載せる |
 
 案内のコマンドは `--unattended` を付けたまま打たせます。無人の worker が書いた計画を引き継ぐので、キーを持つ会話でも、計画の `approved: true`・扱い「承認済み」・起票・付け直しは反映せず、「人の判断待ち」に残します。キーがあれば実行できる変更（上の表で「反映する」もの）だけが反映され、記録に反映済みと残ります。人の判断待ちの変更は、利用者がその会話で棚卸しの手順どおりに承認してから、別の計画として `--unattended` なしで反映します。
 
-その後に工程を打ち直すと、worker は計画のファイルがあるので作り直さず、反映のステップが記録を読んで `ok` で終わります。キーを持つ会話の反映で書けなかった変更は記録に残らないので、打ち直しでも同じ番号で止まります。
+キーを持つ実行は、反映した変更に加えて、前の実行で記録に反映済みとある Issue も今の状態で確かめ、確かめた範囲（番号の並び）と時刻を記録（`journal.json` の `verified`）に残します。
+
+その後に工程を打ち直すと、worker は計画のファイルがあるので作り直さず、反映のステップが記録を読んで `ok`（`verified: at_key_run`）で終わります。キーが無いので、キーを持つ実行の後に人が Redmine で値を変えても、この時点では気づけません。そのため、結果は今の状態を確かめた `ok` と区別して残し、受け入れ条件 7 の「今の Issue で確かめる」は、Redmine ではキーを持つ実行の時点の確かめになることを結果に明記します。キーを持つ会話の反映で書けなかった変更は記録に残らないので、打ち直しでも同じ番号で止まります。
 
 ## 決定の記録
 
@@ -356,7 +380,7 @@ worker は、計画のファイルがあれば作り直しません。ただし�
 ### 決定 4: マイルストーンの付与も確かめられるように、反映の計画にマイルストーンの割り当てを足す
 
 - 質問: マイルストーンの無い Issue への付与を、どう反映するか
-- 選んだ案: 反映の計画の変更（`changes`）に `milestone` を足し、`ndf issues apply` が書く。使えるのはマイルストーンの無い Issue への付与だけで、移動は今の `reschedule` に残す。マイルストーンの題が無いか、Issue がすでに別のマイルストーンを持てば、その Issue の失敗にする。同じマイルストーンが付いていれば `unchanged` にする。書いた後に履歴を読み、直前の読み取りの後に人が付けた値を置き換えていたら書き戻して「人の判断待ち」に載せる。書き込みの前の照合・差分・書いた後の状態・再開用の記録にも含める
+- 選んだ案: 反映の計画の変更（`changes`）に `milestone` を足し、`ndf issues apply` が書く。使えるのはマイルストーンの無い Issue への付与だけで、移動は今の `reschedule` に残す。マイルストーンの題が無いか、Issue がすでに別のマイルストーンを持てば、その Issue の失敗にする。同じマイルストーンが付いていれば `unchanged` にする。書いた後に履歴を読み、直前の読み取りの後に人が付けた値を置き換えていたら、書き戻さずに「人の判断待ち」に載せる。履歴を確かめるまでは付与を済んだものとしない。書き込みの前の照合・差分・書いた後の状態・再開用の記録にも含める
 - 理由: 今の反映が書ける項目は 2 か所に分かれる。`actions` の `changes` は、題・本文・状態（`open`・`closed` とその理由）・ラベルの追加と削除を書ける（`actions_decide.py` の `CHANGE_KEYS`。マイルストーンは無い）。`reschedule` はマイルストーンを書けるが、対象は順位の算出（`ndf issues rank`）が挙げた候補に限られる。前倒しは Issue を直近のマイルストーンへ移し、後ろ倒しは直近から次のマイルストーンへ移す。順位の候補に入らない、マイルストーンの無い Issue への付与は、どちらでも書けない。付与が反映の外にあると、受け入れ条件 7・8 を確かめられない
 - 採らなかった案: worker が `gh` で直接付ける（失敗が工程の結果に出ない）
 - 採らなかった案: `reschedule` の対象を順位の候補の外へ広げる（`reschedule` は順位の表と組で検査されるので、表に無い Issue を足すと検査の決まりも変えることになる）
@@ -404,7 +428,7 @@ worker は、計画のファイルがあれば作り直しません。ただし�
 | 1 | `retro_url` が決まった場所の、今回の実行の印を持つコメントを指すときだけ、確かめが通る | 別の PR や Issue のコメント、前の実行の振り返りの URL を通すと落ちる |
 | 2 | 辿る行の無い Issue があると、その番号を持って止まる | 本文を読まずに通すと落ちる |
 | 3 | `closed` と書かれた Issue が開いたままなら、その番号を持って止まる。コマンドで閉じる実行で、閉じてよいと判定される Issue を `not_closed` としていたら止まり、閉じてよいと判定されない Issue を `closed` としていても止まる。閉じた時刻が工程に入った後の Issue を `already_closed` としていたら止まる | worker の申告だけで通すか、`closed` と `not_closed` を閉じる判定にかけ直さないか、閉じた時刻を見ないと落ちる |
-| 閉じた時期と根拠 | 実行の途中で人が閉じた Issue を worker が `closed` と書けば通る。工程に入った時刻と同じ時刻に閉じた Issue は `already_closed` に分ける。`evidence` が別の Issue・別の実行・読めないコメントを指せば止まり、通信の失敗は `infra_wait` で止まる | worker と検査で分類の規則が違うか、URL が書かれているだけで通すと落ちる |
+| 閉じた時期と根拠 | 振り返りを打ち直しても、最初の試行で閉じた Issue は `closed` のまま分けられる。`not_closed` と書いた CLOSED の Issue は止まる。別のバージョンのリリース後テストの記録や、`#123` だけを含むコメントを `#12` の根拠にすると止まる。実行の途中で人が閉じた Issue を worker が `closed` と書けば通る。工程に入った時刻と同じ時刻に閉じた Issue は `already_closed` に分ける。`evidence` が別の Issue・別の実行・読めないコメントを指せば止まり、通信の失敗は `infra_wait` で止まる | worker と検査で分類の規則が違うか、URL が書かれているだけで通すと落ちる |
 | 閉じ方の判定 | 文脈の `release_bundle`・`release_pr` と設定の `approval.target`・`release.version_store.kind` から閉じ方が決まり、`release_pr` があればその PR を記録の PR にする。プランの工程にも `NDF_MACHINE_ID` が渡る。決められなければ `invalid` で止まる | 閉じ方を一方に倒すか、`pr` を記録の PR にすると落ちる |
 | 4 | 閉じなかった Issue の番号・理由・条件・根拠が、工程の結果に載る | 条件か根拠の無い `not_closed` を通すか、結果から落とすと落ちる |
 | 5 | 結果のファイルが無い・`retro_url` が無いと、GitHub で管理するスプリントでも止まる | `retro_url` を任意として終了にすると落ちる |
@@ -414,7 +438,9 @@ worker は、計画のファイルがあれば作り直しません。ただし�
 | 9 | 変更 0 件は、理由があれば終了し、無ければ止まる | 理由の無い空の計画を通すと落ちる |
 | 10 | Redmine のスプリントでは、今の投稿の確かめが働き、`retro-check` が `outputs` に写した `retro_url` を `retro_gap` が読む | 今のテスト `test_a_retrospective_without_a_comment_of_the_pr_is_a_bad_report` が落ちるか、`outputs` に写さないと落ちる |
 | 決定 3 | `--unattended` では、`approved: true` の「やらない」・扱い「承認済み」の移動・起票・付け直し・題と本文の書き換えを反映せず、番号を「人の判断待ち」に載せて終了する。同じ Issue のラベルなどのほかの変更は反映する。人の判断待ちだけの計画も `ok` で終わる | 計画の承認の印で反映するか、承認待ちを失敗にするか、承認待ちだけの計画を `invalid` にすると落ちる |
-| 決定 4 | 別のマイルストーンを持つ Issue への `changes.milestone` は、`--unattended` の有無によらず書かずに失敗にし、同じマイルストーンなら `unchanged` にする。読み取りの後に人が付けたマイルストーンを置き換えたと履歴で分かれば、書き戻して「人の判断待ち」に載せる | `actions` の変更でマイルストーンを移せるか、人の値を置き換えたまま `ok` にすると落ちる |
+| 決定 4 | 別のマイルストーンを持つ Issue への `changes.milestone` は、`--unattended` の有無によらず書かずに失敗にし、同じマイルストーンなら `unchanged` にする。読み取りの後に人が付けたマイルストーンを置き換えたと履歴で分かれば、書き戻さずに「人の判断待ち」に載せる。履歴を読めなければ `partial` で止まる | `actions` の変更でマイルストーンを移せるか、人の値を置き換えたまま `ok` にするか、自動で書き戻すか、履歴を確かめずに `applied` にすると落ちる |
+| 反映の対象の絞り込み | 題と本文を外してラベルだけを反映した Issue は、打ち直しでも、反映していない本文との差で止まらない | 元の `changes` でキーを作るか照合すると落ちる |
+| Redmine の確かめた範囲 | キーが無い実行の `ok` は `verified: at_key_run` で、キーを持つ実行の `current` と区別される | 記録だけで `current` と返すと落ちる |
 | 記録の契約 | `reschedule` の移動も記録に書かれ、キーは計画のファイルと順位の表だけから作られる。人のいる会話で反映した前倒しを、無人の Redmine の確かめが同じ関数で作ったキーで反映済みと読む。本文を書いた後にラベルの書き込みが失敗した `partial` の打ち直しは、本文を自分の書き込みと読み、ラベルだけを書く | `reschedule` が記録を書かないか、キーを作る側と照合する側で読み元が違うか、`partial` を残さないと落ちる |
 | 書いた後の確かめ | 今回書いた変更は GitHub の更新の応答で確かめ、読み直さない。前の実行で反映済みの Issue はまとめて読む | 1 件ごとに読み直すと落ちる（呼び出しの回数で確かめる） |
 | Redmine の棚卸し | 理由の無い空の計画はキーの有無によらず `invalid` で止まる。キーの有無は `held_key` だけで決める。キーが読めなければ、記録に反映済みの計画は `ok`、記録に無い変更が残れば `needs_key` で止まり、`next` に同じ計画のファイルの `--unattended` 付きの反映が載る。キーを持つ会話でその反映を打っても、承認の印・起票・付け直しは反映しない | Redmine を読みに行くか、残りを `ok` にするか、案内から `--unattended` を外すと落ちる |
@@ -424,7 +450,7 @@ worker は、計画のファイルがあれば作り直しません。ただし�
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5281 | 実装する | — | `plugins/ndf/contracts/templates/retrospective.json`、`plugins/ndf/contracts/templates/backlog-refinement.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/src/ndf/domains/records/retro_check.py`（新設）、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/domains/backlog/actions_decide.py`、`plugins/ndf/src/ndf/domains/backlog/actions.py`、`plugins/ndf/src/ndf/domains/backlog/issues_gh.py`、`plugins/ndf/src/ndf/domains/backlog/issues_redmine.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/tests/domains/records/test_retro_check.py`（新設）、`plugins/ndf/tests/domains/backlog/test_apply_actions.py`、`plugins/ndf/tests/domains/backlog/test_issues_cli.py` |
+| #5281 | 実装する | — | `plugins/ndf/contracts/templates/retrospective.json`、`plugins/ndf/contracts/templates/backlog-refinement.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/src/ndf/domains/records/retro_check.py`（新設）、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/domains/backlog/actions_decide.py`、`plugins/ndf/src/ndf/domains/backlog/actions.py`、`plugins/ndf/src/ndf/domains/backlog/issues_gh.py`、`plugins/ndf/src/ndf/domains/backlog/issues_redmine.py`、`plugins/ndf/src/ndf/progress/tickets_stage.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/tests/domains/records/test_retro_check.py`（新設）、`plugins/ndf/tests/domains/backlog/test_apply_actions.py`、`plugins/ndf/tests/domains/backlog/test_issues_cli.py` |
 
 ## 外部の調査
 
