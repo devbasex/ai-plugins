@@ -16,6 +16,7 @@
 | 当たらない判定 | C1〜C4 の当たる範囲の外だと AI が決めること。欄の名前は `exempted` |
 | 残す形 | 当たらない判定を記録・コメント・承認資料に載せるときの形。環境の名前を定義の中の番号に置き換えた 6 つの値と、定義を読んだコミット（設計書の「当たらない判定の開示」） |
 | 定義を変えるマージ | 設計書の「定義を変えるマージ」の表の 3 種類に当たるマージ |
+| 工程の外の PR | head のブランチ名が工程の名前の決まりに合わず、NDF の今の見分けで工程の PR とされない PR（設計書の「今の姿」） |
 | 定義の識別子 | マージの後に効く定義を表す、ブランチの名前と `.ndf/environments.json` の blob の oid の組（設計書の「承認の証跡」） |
 | 試しのマージのコミット | GitHub が PR ごとに作るマージの試しのコミット（GraphQL の `potentialMergeCommit`） |
 
@@ -392,7 +393,7 @@ plugins/ndf/
     2. マージ先が既定ブランチのとき、`pr_touches` で PR が起点の名前を変えるかを決め、変えるなら変更の前後の起点の定義の oid を比べる。両方に定義が無ければ同じとみなす
     3. マージ先が本番ブランチで起点と違うとき、次のどちらか
        - 定義の内容: `pr_touches(base_env, head_env, 分岐点の oid)` と、`pr_touches(起点の先頭の oid, head_env, 起点と head の分岐点の oid)` がどちらも真
-       - 起点の名前: PR がマージ先の起点の名前を変え、head の起点が今の起点と違い、2 つのブランチの定義の oid が違う
+       - 起点の名前: PR がマージ先の起点の名前を変え、head の起点が今の起点と違い、その 2 つのブランチ（今の起点と head の起点）の定義の oid が違う
   - 事後条件: `touches` は、本番ブランチ宛てでは `changes` と同じ。ほかのマージ先では、PR がマージ先の定義を変えるか、起点の指定の書き換えで読まれる定義の内容が変わるなら真。`changes` が真なら `touches` も真
   - 事後条件: `ident` は設計書の「承認の証跡」の 3 つの順で求める。マージ先が既定ブランチなら試しのマージのコミットの設定の本文から、ほかは `start` から起点を決める。起点がマージ先と違えば、起点の先頭の定義の oid を組に入れる
   - 判定に要る値が 1 つでも読めなければ `changes` と `touches` が真で、`reasons` に「読めない」を置く
@@ -472,7 +473,7 @@ plugins/ndf/
   1. `read_pair_of` → 2. `definition_merge` → 3. `verdict_of`・`judge_outside` → 4. `_approval_of` → 5. `method_check` → 6. `definition_queue_refusal` → 7. `_send_merge` → 8. `_after_merge`
 - `definition_queue_refusal`
   - 事後条件: `definition.changes` が偽なら None。真のときは、`plan.queue` ならその経路（`plan.route`）を使う。そうでなければ、マージ先の規則を `hub.branch_rules` で 1 回読んで `merge_method.queue_route` を求める。キューが無いマージ先と、経路が `CHECKED` のマージ先では None
-  - 理由: キューへ入るかは本番宛ての `_queue_plan` だけが規則を読んでおり、ほかのマージ先は `GitHub.merge` の中で REST のマージがキューへの追加へ切り替わる。定義を変える PR に限って規則を読むので、ふだんの PR の照会は増えない
+  - 理由: 今は、キューへ入るかを規則で決めるのは本番宛ての `_queue_plan` だけである。ほかのマージ先では、`GitHub.merge` の中で REST のマージがキューへの追加へ切り替わる。定義を変える PR に限って規則を読むので、ふだんの PR の照会は増えない
 - `_after_merge`
   - 事後条件: `definition.start_moves` が偽なら None。真なら新しい起点の先頭の定義の oid を読み、承認の証跡の識別子と違えば `stopped`（`definition_unapproved`）。マージは済んでいるので、結果の項目にマージのコミットを残す
 
@@ -654,7 +655,7 @@ plugins/ndf/
 
 満たす決定: 決定 16、受け入れ条件 7・8、I6
 
-分け方の理由: キューの検査は、結び付きの無い項目を承認の要らない項目として通してきた（`_unbound`）。定義を変える項目はこの扱いより前に分け、ほかの照合に進まずに決める（設計書の「承認の証跡」の表の「マージキューに入れた後」）。戻す PR の確かめは、表の 1 行目と同じ `definition_merge` で行う。
+分け方の理由: キューの検査は、結び付きの無い項目を承認の要らない項目として通してきた（`_unbound`）。定義を変える項目はこの扱いより前に分け、ほかの照合に進まずに決める（設計書の「承認の証跡」の表の「マージキューに入れた後」）。戻す PR の確かめは、設計書の「定義を変えるマージ」の表の 1 行目と同じ `definition_merge` で行う。
 
 ### 関数の仕様
 
@@ -794,7 +795,7 @@ plugins/ndf/
 | `development-workflow/references/production-merge.md` | 定義を変えるマージの確かめ（工程の外の PR を含む）、`definition_unapproved` の終え方と `next`、キューの検査、直接の `gh pr merge` を手元に定義があれば hook が止めることを足す |
 | `development-workflow/references/stage-completeness.md` | guard `merge-production` の行に、手元に定義があるリポジトリの直接の `gh pr merge` を止めることを足す |
 | `decision-request/SKILL.md`・`design/SKILL.md`・`design/references/decisions.md`・`requirements-design/SKILL.md` | 人へ残す判断の例に、未公開環境の中で閉じる操作は当たらないことを足す |
-| `fix/SKILL.md`・`cross-review/SKILL.md`・`cross-review/docs/01-state-and-review.md`・`cross-refactoring/SKILL.md` | 基準 5 の説明に当たる範囲と `exempted`、定義に合わないときの `needs_user`（cross-refactoring は見送り）を足す |
+| `fix/SKILL.md`・`cross-review/SKILL.md`・`cross-review/docs/01-state-and-review.md`・`cross-refactoring/SKILL.md` | MVV と突き合わせるレビューの基準 5 の説明に当たる範囲と `exempted`、定義に合わないときの `needs_user`（cross-refactoring は見送り）を足す |
 | `backlog-refinement/references/research.md` | C1・C3 の注意に、当たる範囲を指す一文を足す |
 | `docs/contracts/commands.md`・`ndf-settings.md`・`files.md` | 参照コマンド、`ndf ci recheck`、定義のファイルの形と書き手、保存先の行を足す |
 
