@@ -41,7 +41,7 @@ from ndf.progress.lane import launch
 from ndf.progress.plan import keep_decide
 from ndf.progress.plan import run as plan_run
 from ndf.progress.plan import run_failed
-from ndf.values import URL_USERINFO
+from ndf.values import URL_USERINFO, is_int
 
 # 計画の記録の保存先（`plan_run.record_dir`）の中の、起動し直しに使う値のファイルと、見守りプロセスの排他のファイル
 START_FILE = "start.json"
@@ -344,9 +344,9 @@ def clear_successor(record: Path, mine: Collection[int]) -> None:
 
 def last_keeper_pid(view: Any) -> Optional[int]:
     """最新の起動し直しをやめた知らせ（閉じたものを含む）に、見守りプロセスが載せた自分の pid。無ければ None。"""
-    downs = [r for r in view.requests.values() if r.body.get("kind") == keep_decide.RUN_DOWN and r.body.get("gave_up")]
+    downs = [r for r in view.requests.values() if table.gave_up_down(r)]
     got = downs[-1].body.get("keeper_pid") if downs else None
-    return got if isinstance(got, int) and not isinstance(got, bool) else None
+    return got if is_int(got) else None
 
 
 def detach(plan: str, cwd: Path, env: Mapping[str, str], succeed: bool = False) -> int:
