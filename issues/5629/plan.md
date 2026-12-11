@@ -176,7 +176,7 @@
 ### Task 21: 組み立ての前の確かめの Git の口を足す
 
 - **対象ファイル:** `plan/release_ports.py`（`_Real`・`_Prober`）、`plan/release_shared.py`（`Ports`）、`tests/progress/test_plan_release_ports.py`
-- **変更内容:** 詳細設計書の「組み立ての前の確かめ」の Git の口。#5231 の `merge_check` は変えずに使う。Git が 2.41 より古いとき（`AttrSourceUnsupported`）は、merge-tree を打ち直さず、作業ツリーの `git merge` だけで判定する（設計書の「古い Git での確かめ方」）。#5231 の `merge_check` が入った後に始める
+- **変更内容:** 詳細設計書の「組み立ての前の確かめ」の Git の口。#5231 の `merge_check` は変えずに使う。Git が 2.41 より古いとき（`AttrSourceUnsupported`）は、merge-tree を打ち直さず、作業ツリーの `git merge` だけで判定する（設計書の「古い Git での確かめ方」）。あわせて、詳細設計書の「一時の置き場での Git の起動」の 3 点を守る。試算のオブジェクトは alternates を持つ一時のディレクトリにだけ書く。`commit-tree` には固定した作成者とコミッターを渡す。古い Git の作業ツリーでは `GIT_DIR` を外して起動する。口は照会で固定した PR の番号と SHA を受け、取得した先端とのずれを `moved` で返す。一時の置き場は最初の `try_merge` まで作らない。#5231 の `merge_check` が入った後に始める
 - **満たす受け入れ条件:** 無し（受け入れ条件 8 の準備）
 - **進め方:** 口の 3 つの操作を、Git の起動の手（`Scratch.run` など）を差し替えたテストで先に書く。確かめるのは、渡した引数（`merge_check` の第 1 引数が土台であること、古い Git では作業ツリーの `git merge` を打ち merge-tree を打ち直さないこと）、戻り値、エラーの分岐（`AttrSourceUnsupported`・ほかの `GitError`）である。一時のリポジトリは作らず、Git の子プロセスを起動しない（設計書の「確かめ方」と詳細設計書の起動の手を差し替える方針） → 実装
 
@@ -197,7 +197,7 @@
 ### Task 24: 組み立ての前に世代の PR を積める・出し直し・先送りに分け、本番が動いた世代を組み直す
 
 - **対象ファイル:** `plan/release_assemble.py`（`Precheck`・`Verdict`・`precheck`・`_judge_request`・`_reused`・`_restack`・`_start`・`_rebuild_ended`・`_assembling_seen`・`next_assembly`・`_blocker`・`_write_started`・`_dispatch`）、`tests/progress/test_plan_release_precheck.py`（新設）・`test_plan_release_assemble.py`・`test_plan_run_release.py`
-- **変更内容:** 詳細設計書の「組み立ての前の確かめ」（決定 5、I5）
+- **変更内容:** 詳細設計書の「組み立ての前の確かめ」（決定 5、I5）。取得した PR の先端が照会で固定した SHA とずれた世代は、何も記録せず次の観測で照会し直す
 - **満たす受け入れ条件:** 8
 - **進め方:** 設計書のテスト設計の「受け入れ条件 8・I5」と「I5・」で始まる行を、口を差し替えた失敗するテストで書く → `precheck` → 起動と組み直し → 整理
 
