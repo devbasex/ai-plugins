@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import Optional
 
 from ndf.adapters.git import END_OF_OPTIONS, Git, GitError, github_target, mask_urls
+from ndf.adapters.git_parse import NO_REDIRECTS
 
 
 def push_url(g: Git, repo: str, url: Optional[str] = None) -> tuple[Optional[str], list[str]]:
@@ -32,10 +33,30 @@ def push_url(g: Git, repo: str, url: Optional[str] = None) -> tuple[Optional[str
         return None, [f"push の URL（{target.repo}）が認証情報を含む。{fix}"]
     if target.repo.casefold() != repo.casefold():
         return None, [f"push の URL のリポジトリが違う（承認 {repo}、今 {target.repo}）"]
-    if g.rewrites_again(url):
+    if rewrites_again(g, url):
         detail = "insteadOf・pushInsteadOf の設定か、URL と同じ名前のリモートがある"
         return None, [f"push の URL（{target.repo}）を git がもう一度読み替える（{detail}）"]
     return url, []
+
+
+# git が URL の先頭を置き換える設定のキー（git はキーのセクション名と変数名を小文字で出す）
+_REWRITE_KEYS = r"^url\..*\.(insteadof|pushinsteadof)$"
+
+
+def rewrites_again(g: Git, url: str) -> bool:
+    """`url` を `git fetch`・`git push` の引数に渡すと、git が別の値に読み替えうるか（`push_url` の確かめ。`Git` から移した）。
+
+    `insteadOf`・`pushInsteadOf` の置き換え元が URL の先頭に一致するか、URL と同じ名前のリモートがあれば真。
+    """
+    args = ("config", "--null", "--get-regexp", _REWRITE_KEYS)
+    done = g.attempt(*args)
+    if done.returncode not in (0, 1):  # 1 は一致する設定が無い
+        raise GitError(mask_urls(f"git {' '.join(args)} が失敗（終了コード {done.returncode}）: {done.stderr.strip()}"))
+    for entry in done.stdout.split("\0"):
+        _, has_value, prefix = entry.partition("\n")
+        if has_value and url.startswith(prefix):
+            return True
+    return url in g.run("remote").splitlines()
 
 
 # `git fetch --porcelain` を知らない Git（2.41 未満）が未知のオプションで返す終了コード（parse-options の使い方の誤り）
@@ -53,13 +74,19 @@ def fetched_shas(porcelain: str) -> list[str]:
     return [parts[2] for parts in (line.split(" ") for line in porcelain.splitlines()) if len(parts) == 4 and parts[3] == "FETCH_HEAD"]
 
 
-def fetch_ref(g: Git, remote: str, ref: str) -> str:
+def fetch_ref(g: Git, remote: str, ref: str, *, probe: bool = False) -> str:
     """リモート `remote` の参照 `ref`（`refs/...` の完全な名前）を取得し、取得した SHA を返す。
 
     取得先を持たない refspec を `--porcelain` で 1 回取得し（`Git.fetch_reported`）、出力の `FETCH_HEAD` の行から SHA を読む。
     `--porcelain` を知らない Git（2.41 未満）では、`ls-remote` で `ref` と名前が同じ行の SHA を読み、その SHA を取得する（PR 5177 の r7-2・
     PR 5319 の r4-5）。取得できない・SHA を読めない・`ref` が無ければ `GitError`、代わりの経路の取得をリモートが受けなければ
-    Git の要件を書いた `FetchUnsupported`。"""
+    Git の要件を書いた `FetchUnsupported`。
+
+    `probe` なら照合のための取得にする（#5233 の F5）。Git の版によらず `ls-remote` の出力の SHA を、作業場所の参照・`FETCH_HEAD`・
+    設定を変えない取得（`Git.fetch_commits` の `probe`）で取得する。`FETCH_HEAD` を書かない取得では `--porcelain` の出力が空に
+    なるので使わない。照会・取得のどの失敗も `GitError`（`--porcelain` を前提にした `FetchUnsupported` は送出しない）。"""
+    if probe:
+        return _fetch_by_sha(g, remote, ref, probe=True)
     done = g.fetch_reported(remote, ref)
     if done.returncode == USAGE_ERROR and "porcelain" in done.stderr:
         return _fetch_by_sha(g, remote, ref)
@@ -71,15 +98,17 @@ def fetch_ref(g: Git, remote: str, ref: str) -> str:
     return fetched[0]
 
 
-def _fetch_by_sha(g: Git, remote: str, ref: str) -> str:
-    """`fetch --porcelain` の無い Git での `fetch_ref`。`ls-remote` は末尾の一致で当たるので、名前が `ref` と同じ行だけを読む。"""
-    listed = g.attempt("ls-remote", END_OF_OPTIONS, remote, ref)
+def _fetch_by_sha(g: Git, remote: str, ref: str, probe: bool = False) -> str:
+    """`fetch --porcelain` の無い Git と `probe` での `fetch_ref`。`ls-remote` は末尾の一致で当たるので、名前が `ref` と同じ行だけを読む。"""
+    listed = g.attempt(*(NO_REDIRECTS if probe else ()), "ls-remote", END_OF_OPTIONS, remote, ref)
     if listed.returncode != 0:
         raise GitError(f"{remote} の {ref} を照会できない: {mask_urls(listed.stderr.strip())}")
     sha = next((s for s, _, name in (line.partition("\t") for line in listed.stdout.splitlines()) if name == ref), None)
     if sha is None:
         raise GitError(f"{remote} に {ref} が無い")
-    got = g.fetch_commits(remote, [sha])
+    got = g.fetch_commits(remote, [sha], probe=probe)
+    if got.returncode != 0 and probe:
+        raise GitError(f"{remote} から {ref} の {sha[:12]} を取得できない: {mask_urls(got.stderr.strip())}")
     if got.returncode != 0:
         raise FetchUnsupported(
             f"この Git は fetch --porcelain を持たず（{PORCELAIN_GIT} 未満）、{remote} から {ref} の {sha[:12]} を SHA で取得する"

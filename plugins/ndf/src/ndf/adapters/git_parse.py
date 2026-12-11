@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import NamedTuple, Optional
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from ndf.values import URL_USERINFO
 
@@ -203,6 +203,61 @@ def github_target(url: str) -> Optional[GitHubTarget]:
     if owner in (".", "..") or name in ("", ".", ".."):
         return None
     return GitHubTarget(f"{owner}/{name}", m.groupdict().get("secret") is not None)
+
+
+# 取得元の確かめ（`source_of_url`）が受ける GitHub の SSH の接続先（ホストと URL のポート。None は URL にポートが無い）
+_SSH_ENDPOINTS = frozenset({(GITHUB_HOST, None), (GITHUB_HOST, 22), (f"ssh.{GITHUB_HOST}", 443)})
+# スキームの無い SSH の URL（`<ユーザー>@<ホスト>:<パス>`）
+_SCP_USER = re.compile(r"^(?P<user>[^@/:]+)@(?P<host>[^/:]+):")
+# HTTPS の転送（リダイレクト）に従わない git の設定。確かめた URL と別のリポジトリから取得しない（#5233）
+NO_REDIRECTS = ("-c", "http.followRedirects=false")
+# 照合のための取得（`fetch_ref` の `probe`・`ensure_blob`）の git の設定。転送に従わず、設定済みの bundle を取得しない（#5233）
+PROBE_CONFIG = (*NO_REDIRECTS, "-c", "fetch.bundleURI=")
+# 照合のための取得の引数。`FETCH_HEAD`・追跡参照を書かず、自動メンテナンス・コミットグラフ・サブモジュールの取得を起こさない
+PROBE_FETCH = ("--no-write-fetch-head", "--no-auto-maintenance", "--no-write-commit-graph", "--recurse-submodules=no", "--refmap=")
+
+
+class RemoteSource(NamedTuple):
+    """リモートの取得元の形（`source_of_url`）。取得の URL も認証情報も持たない。
+
+    `repo` は `<所有者>/<リポジトリ>`（`repo_of_url` と同じ値）、`secure` は相手を検証できる GitHub の HTTPS か SSH の形か、`kind` は
+    `https`・`ssh`・`other`。`match_url` は HTTPS だけで、取得の URL からユーザー情報を除いた値（通信の設定の照会にだけ使い、
+    結果・注意・状態に書かない）。`host`・`port` は SSH だけで、URL のホスト（小文字）と、URL にあるときだけのポート。"""
+
+    repo: Optional[str]
+    secure: bool
+    kind: str
+    match_url: Optional[str] = None
+    host: Optional[str] = None
+    port: Optional[int] = None
+
+
+def source_of_url(url: str) -> RemoteSource:
+    """取得の URL の形を判定する（#5233 の「取得元と通信の確かめ方」）。HTTPS は `github.com` のポート 443（省略可）、SSH は
+    ユーザーが `git` で GitHub の SSH の接続先のものだけを `secure` にする。クエリ・フラグメントのある URL、`http`・`git`・`file`
+    などのスキームと、ほかのホストは `secure` が偽。"""
+    url = url.strip()
+    other = RemoteSource(repo_of_url(url), False, "other")
+    if other.repo is None or "?" in url or "#" in url:
+        return other
+    if "://" not in url:
+        m = _SCP_USER.match(url)
+        # 接続先のポートは SSH の設定で決まるので、`ssh -G` の確かめ（`transport_verified`）に任せる
+        if m is None or m["user"] != "git" or m["host"].lower() not in _SSH_HOSTS:
+            return other
+        return RemoteSource(other.repo, True, "ssh", host=m["host"].lower())
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:  # noqa: NDF401 利用者の入力: ポートの壊れた URL は相手を確かめられない
+        return other
+    scheme = url.partition("://")[0]
+    if scheme == "https" and parts.hostname == GITHUB_HOST and port in (None, 443):
+        plain = urlunsplit(("https", parts.netloc.rpartition("@")[2], parts.path, "", ""))
+        return RemoteSource(other.repo, True, "https", match_url=plain)
+    if scheme == "ssh" and parts.username == "git" and parts.password is None and (parts.hostname, port) in _SSH_ENDPOINTS:
+        return RemoteSource(other.repo, True, "ssh", host=parts.hostname, port=port)
+    return other
 
 
 class WorktreeEntry(NamedTuple):
