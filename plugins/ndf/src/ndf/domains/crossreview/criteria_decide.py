@@ -125,8 +125,18 @@ def heaviest_light() -> str:
     return _edge(False, max)
 
 
+def nonblank_text(value: object) -> Optional[str]:
+    """空でない文字列ならそのまま、ほかは None（理由・セクションの無い指摘）。"""
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def plain_path(path: str) -> str:
+    """git の一覧と同じ形のパス（前後の空白と先頭の `./` を除く）。"""
+    return path.strip().removeprefix("./")
+
+
 def _has_impact(impact: object) -> bool:
-    """起きることの 1 文を持つか（空白を除いて空でない文字列。`raised_decide.nonblank_text` と同じ規則）。"""
+    """起きることの 1 文を持つか（空白を除いて空でない文字列。`nonblank_text` と同じ規則）。"""
     return isinstance(impact, str) and bool(impact.strip())
 
 

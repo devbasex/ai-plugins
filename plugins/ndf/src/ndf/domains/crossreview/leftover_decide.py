@@ -79,15 +79,10 @@ def finding_kinds(row: Mapping[str, Any]) -> frozenset[str]:
     return frozenset(found)
 
 
-def plain_path(path: str) -> str:
-    """git の一覧と同じ形のパス（前後の空白と先頭の `./` を除く）。"""
-    return path.strip().removeprefix("./")
-
-
 def _path(row: Mapping[str, Any]) -> str | None:
     """指摘の `path`（`plain_path` の形）。無ければ None。"""
     path = row.get("path")
-    return plain_path(path) if isinstance(path, str) else None
+    return criteria_decide.plain_path(path) if isinstance(path, str) else None
 
 
 def location(finding: Mapping[str, Any]) -> tuple[Optional[str], Optional[int]]:

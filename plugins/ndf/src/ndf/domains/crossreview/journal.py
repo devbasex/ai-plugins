@@ -15,6 +15,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.core.converge import oscillation
 from ndf.domains.crossreview import criteria_decide, leftover_decide, prior_decide, store, verify_decide
+from ndf.domains.crossreview.criteria_decide import nonblank_text as _text
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.raised_decide import (
     add_protect as _protect,
@@ -26,7 +27,6 @@ from ndf.domains.crossreview.raised_decide import (
     place_of as _place,
     raised_of as _raised,
     restore_lowered as _restore_lowered,
-    nonblank_text as _text,
     unlower as _unlower,
 )
 from ndf.domains.crossreview.report_decide import BY_NDF, JUDGED, MARKS, MVV, PINNED, UNPINNED

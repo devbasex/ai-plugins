@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/contracts/data/review-severity.json",
+  "name": "quoted-main",
+  "kind": "not-a-violation",
+  "reason": "レビュー指摘の重さの軸「どこで起きるか」の値（main=主な流れ・rare・never）で、ブランチ名ではない",
+  "count": 1
+}

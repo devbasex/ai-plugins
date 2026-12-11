@@ -51,7 +51,7 @@ domains/crossreview/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `contracts/data/review-severity.json` | 新設 | 重さの表 | — | — | — |
-| `domains/crossreview/severity_decide.py` | 新設 | 表を読んで形を確かめ、1 件の重さを決める | `contracts`・`criteria_decide` | `severity_decide` | `Rule`・`Table`・`Context`・`Axes`・`Decided`・`TableInvalid`・`load_table`・`target_of`・`axes_of`・`decide`・`topic_of`・`rule_of`（すべて新設） |
+| `domains/crossreview/severity_decide.py` | 新設 | 表を読んで形を確かめ、1 件の重さを決める | `contracts`・`criteria_decide` | `severity_decide` | `Rule`・`Table`・`Context`・`Axes`・`Decided`・`TableInvalid`・`load_severity_table`・`finding_target_of`・`axes_of`・`decide`・`topic_of`・`rule_of`（すべて新設） |
 | `domains/crossreview/raised_decide.py` | 変更 | 相手役の 1 件から行の欄を作る | `severity_decide`・`criteria_decide` | `raised_decide` | `raised_of`・`other_content`・`askable`・`unlower`・`inherit_protect`（変更）・`restore_lowered`・`nonblank_text`（削除。`nonblank_text` は `criteria_decide` へ移す） |
 | `domains/crossreview/journal.py` | 変更 | 重さを表の結果で書き、MVV の固定をやめ、判定役の回答で表を引き直す | `severity_decide`・`verify_decide` | `FindingJournal` | `enter`・`apply_checks`・`_raised_again`・`_classify_by_mvv`（変更）・`_classify`・`_keep_heavier`・`_raise_severity`・`_mvv_warnings`（変更）・`_unpin`（削除）・`_axis_warnings`・`_enter_one`（新設） |
 | `domains/crossreview/verify_decide.py` | 変更 | 渡す指摘を選び、回答を読み、軸の値へ当て直す | `severity_decide` | `verify_decide` | `Verdict`・`select`・`_verdict`・`_invalid`・`_repeated`・`unlowering`（変更）・`reaxed`（新設）・`lowers`・`_never_lowered`（削除） |
@@ -80,7 +80,7 @@ domains/crossreview/
 
 満たす決定: 決定 1・2・3・7・12、受け入れ条件 1〜6・9〜11・14〜16・26、不変条件 I1・I2
 
-分け方の理由: 表の形の検査（`load_table`）、対象の種類の決定（`target_of`）、軸の値の取り出し（`axes_of`）、行を当てる処理（`decide`）を別の関数にする。判定役の回答を当てるときは、行に保存した対象の種類と、当て直した軸の値で `decide` だけを呼ぶ。対象の種類を取り直すと、同じ指摘でもパスの設定が変わった再開で行の種類が変わるためである（詳細設計で決めた）。
+分け方の理由: 表の形の検査（`load_severity_table`）、対象の種類の決定（`finding_target_of`）、軸の値の取り出し（`axes_of`）、行を当てる処理（`decide`）を別の関数にする。判定役の回答を当てるときは、行に保存した対象の種類と、当て直した軸の値で `decide` だけを呼ぶ。対象の種類を取り直すと、同じ指摘でもパスの設定が変わった再開で行の種類が変わるためである（詳細設計で決めた）。表を読む関数と対象の種類を決める関数は、`load_table`・`target_of` と呼ばない。本体の違う同じ名前の関数が `contracts` と `adapters/github_pulls` にあり、`ndf check` の `copy-dup` が同じ名前の組を数えるためである。
 
 ### 関数の仕様
 
@@ -92,20 +92,20 @@ domains/crossreview/
 | `Axes` | `severity_decide.py` | 新設 | `class Axes(NamedTuple): target: str; effect: Optional[str]; where: Optional[str]; defenses: Optional[int]; protect: tuple[str, ...] = (); attacker: str = ""; route: str = ""; repro: str = ""; design_fault: str = ""; filled: tuple[str, ...] = ()` | 表を引く値。知らない値と欠けは `None`。`filled` は、最も重い側の値で補った軸の名前 |
 | `Decided` | `severity_decide.py` | 新設 | `class Decided(NamedTuple): severity: str; rule: str; warn: bool; closed: bool` | 決めた重さと当たった行 |
 | `TableInvalid` | `severity_decide.py` | 新設 | `class TableInvalid(Exception)` | 表を読めない・形が違う。`ValueError` を継がない（`cli._or_stop` が `invalid` へ変えないため） |
-| `load_table` | `severity_decide.py` | 新設 | `load_table() -> Table` | 配布物の表を読み、形を確かめて返す |
-| `target_of` | `severity_decide.py` | 新設 | `target_of(ctx: Context, path: Optional[str]) -> str` | 指摘のパスから対象の種類を決める |
+| `load_severity_table` | `severity_decide.py` | 新設 | `load_severity_table() -> Table` | 配布物の表を読み、形を確かめて返す |
+| `finding_target_of` | `severity_decide.py` | 新設 | `finding_target_of(ctx: Context, path: Optional[str]) -> str` | 指摘のパスから対象の種類を決める |
 | `axes_of` | `severity_decide.py` | 新設 | `axes_of(ctx: Context, item: Mapping[str, Any]) -> Axes` | 相手役の 1 件から表を引く値を取り出す |
 | `decide` | `severity_decide.py` | 新設 | `decide(table: Table, axes: Axes) -> Decided` | 表の行を上から当て、最初に当たった行で重さを決める |
 | `topic_of` | `severity_decide.py` | 新設 | `topic_of(table: Table, value: object) -> str` | 論点の値。一覧に無い・欠けは `other` |
 
-- `load_table`
+- `load_severity_table`
   - 事前条件: 無し。`contracts.load_json` で配布物（実行中のパッケージの `contracts/`）から読む。レビューする作業場所のファイルは読まない（決定 12 の読み元）。
   - 事後条件: 次をすべて満たす表だけを返す。行の並びが空でない。行の名前が重ならない。最後の行の `when` が空（どの指摘もどこかの行に当たる）。`when` のキーが下の「分岐の条件と結果」の 9 種類のどれか。`severity` が `severities.json` の名前か `block`。表の `blocking`（止める行の重さ。`severities.json` の `blocking` とは別の値）が、`effect` の `loss`・`wrong` の両方に止める重さの名前を持つ。`required` が `loss` と `*`（ほか）を持つ。`topics` が `other` を含み、値が小文字の英字と `_` だけ（ロックファイルの名前に使う）。
   - 副作用: 配布物のファイルの読み取り。`contracts.cached_reader` で 1 プロセスに 1 回。
-- `target_of`
+- `finding_target_of`
   - 事後条件: パスを `criteria_decide.plain_path` の形にする。`ctx.procedure_paths`、表の `targets["procedure"]`、表の `targets["design"]` の順に gitwildmatch の形で照らし、最初に当たった種類を返す。どれにも当たらない `.md` は `design`、ほかは `code`。パスが無ければ、`ctx.design_pr` なら `design`、ほかは `code`（決定 3）。
 - `axes_of`
-  - 事後条件: `effect`・`where` は表の集合にある文字列だけを残し、ほかは `None`。`defenses` は `bool` でない 0 以上の `int` だけを残す。`protect` は `criteria_decide.protect_of` の値。`attacker`・`route`・`repro` は前後の空白を除いた文字列。`design_fault` は表の `design_faults` にある値だけ。`target` は `target_of(ctx, item.get("path"))`。`protect` が空でなく、`attacker` と `route` の両方が空でないときだけ、`None` の軸を最も重い側の値（`effect` は `loss`、`where` は `main`、`defenses` は 0）で補い、補った軸の名前を `filled` に入れる（設計書の表の行 1 の例外。受け入れ条件 6）。
+  - 事後条件: `effect`・`where` は表の集合にある文字列だけを残し、ほかは `None`。`defenses` は `bool` でない 0 以上の `int` だけを残す。`protect` は `criteria_decide.protect_of` の値。`attacker`・`route`・`repro` は前後の空白を除いた文字列。`design_fault` は表の `design_faults` にある値だけ。`target` は `finding_target_of(ctx, item.get("path"))`。`protect` が空でなく、`attacker` と `route` の両方が空でないときだけ、`None` の軸を最も重い側の値（`effect` は `loss`、`where` は `main`、`defenses` は 0）で補い、補った軸の名前を `filled` に入れる（設計書の表の行 1 の例外。受け入れ条件 6）。
 - `decide`
   - 事後条件: 当たった行の `severity` が `block` なら `table.blocking[axes.effect]`、ほかは行の値。`warn` は行の値か、`axes.filled` が空でないとき真。`closed` は行の値。純粋な関数で、同じ `Axes` には同じ結果を返す（I2。MVV の欄は `Axes` に無い）。
 
@@ -118,8 +118,8 @@ domains/crossreview/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `load_table` | 表が無い・JSON として読めない・同じキーが 2 つある | 配布物の壊れ | `contracts.load_json` | `TableInvalid` を送る | `cli._run_config` が `precondition` で止める。相手役を起動しない（決定 12） | 何も書かない。配布物を直して再実行 |
-| `load_table` | 形が違う（上の事後条件のどれかに反する） | 表の書き誤り | `load_table` | 同上 | 同上 | 同上 |
+| `load_severity_table` | 表が無い・JSON として読めない・同じキーが 2 つある | 配布物の壊れ | `contracts.load_json` | `TableInvalid` を送る | `cli._run_config` が `precondition` で止める。相手役を起動しない（決定 12） | 何も書かない。配布物を直して再実行 |
+| `load_severity_table` | 形が違う（上の事後条件のどれかに反する） | 表の書き誤り | `load_severity_table` | 同上 | 同上 | 同上 |
 | `axes_of` | 軸の値が欠けた・知らない値 | 相手役の書き誤り | `axes_of` | 例外にせず `None` にする。`decide` が行 1 で minor・`warn` にする。ただし `attacker`・`route` を書いた保護の種類の指摘は、欠けた軸だけを最も重い側の値で補い、行 2 以降で決めて `warn` にする。判定役へ渡すのは、ほかの指摘と同じく止める重さになったときだけ（防御が必要数に達していれば行 5 の minor で渡さない） | 結果の `warnings` に指摘の番号（ジャーナル） | — |
 | `topic_of` | 論点が一覧に無い | 相手役の書き誤り | `topic_of` | `other` にする。注意は出さない（重さに影響しない） | 無し | — |
 
@@ -153,7 +153,7 @@ domains/crossreview/
 | `decide` | 10 `evidence: false` | minor |
 | `decide` | 11 `{}` | 止める |
 
-- 繰り返しの終わる条件: 最後の行の `when` が空なので、必ずどこかで当たって終わる（`load_table` が確かめる）。
+- 繰り返しの終わる条件: 最後の行の `when` が空なので、必ずどこかで当たって終わる（`load_severity_table` が確かめる）。
 - 計算量の注意: 行は 11 行で、1 件あたり行の数に比例する。
 
 ### 内部のデータと定数
@@ -174,8 +174,8 @@ domains/crossreview/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `load_table` | `criteria_decide._table`（`contracts.cached_reader`・`contracts.load_json`） | `grep -n "_table\|cached_reader" domains/crossreview/criteria_decide.py` | 使う。読み方と 1 回だけ読む仕組みを同じにする。形の確かめは表ごとに違うので自前で書く |
-| `target_of` | `pathspec.PathSpec`・`domains/release/record_decide.py` の `:(glob)` の照合 | `grep -rn "pathspec\|fnmatch" --include=*.py src` | `pathspec` を使う。`record_decide` の照合は git の pathspec の形で、利用者が書く `procedure_paths` の形（gitignore と同じ `**`）と違う |
+| `load_severity_table` | `criteria_decide._table`（`contracts.cached_reader`・`contracts.load_json`） | `grep -n "_table\|cached_reader" domains/crossreview/criteria_decide.py` | 使う。読み方と 1 回だけ読む仕組みを同じにする。形の確かめは表ごとに違うので自前で書く |
+| `finding_target_of` | `pathspec.PathSpec`・`domains/release/record_decide.py` の `:(glob)` の照合 | `grep -rn "pathspec\|fnmatch" --include=*.py src` | `pathspec` を使う。`record_decide` の照合は git の pathspec の形で、利用者が書く `procedure_paths` の形（gitignore と同じ `**`）と違う |
 | `axes_of` | `raised_decide.nonblank_text`・`leftover_decide.plain_path`・`criteria_decide.protect_of` | 同じファイルの関数の一覧と、各ファイルの import（`raised_decide`・`leftover_decide` は `severity_decide` を呼ぶ側になる） | 使う。`nonblank_text`・`plain_path` は、そのまま参照すると循環 import になるので `criteria_decide` へ移してから使う（モジュールマップの「依存の向き」） |
 | `decide` | 規則のエンジン（設計書の LIB1・LIB2） | 設計書の「外部の調査」 | 使わない（決定 1） |
 | `topic_of` | 無し | — | 1 行なので新設 |
@@ -184,8 +184,8 @@ domains/crossreview/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `load_table` | 配布物の表が通る | 最後の行の `when` が空でなければ断る。`topics` に `other` が無ければ断る | 知らない `when` のキー・知らない重さ・重なる行の名前・読めない JSON が `TableInvalid`。作業場所に置いた同名のファイルを読まない（決定 12 の読み元） |
-| `target_of` | `issues/9/design.md` が `design`、`plugins/ndf/skills/x/SKILL.md` が `procedure`、`src/a.py` が `code` | 根の `AGENTS.md` が `procedure`。`procedure_paths` の形が既定の形より先に当たる。パスの無い指摘が `design_pr` で分かれる | — |
+| `load_severity_table` | 配布物の表が通る | 最後の行の `when` が空でなければ断る。`topics` に `other` が無ければ断る | 知らない `when` のキー・知らない重さ・重なる行の名前・読めない JSON が `TableInvalid`。作業場所に置いた同名のファイルを読まない（決定 12 の読み元） |
+| `finding_target_of` | `issues/9/design.md` が `design`、`plugins/ndf/skills/x/SKILL.md` が `procedure`、`src/a.py` が `code` | 根の `AGENTS.md` が `procedure`。`procedure_paths` の形が既定の形より先に当たる。パスの無い指摘が `design_pr` で分かれる | — |
 | `axes_of` | 3 つの値が取り出せる | `defenses` の `true`・`-1`・`1.0` が `None`。`attacker`・`route` を書いた保護の種類の指摘は、欠けた `where` が `main`、`defenses` が 0 になり `filled` に名前が入る。`route` が空なら補わない | 知らない `effect` が `None` |
 | `decide` | 設計書の「処理の流れ」の条件が重なる例の 8 行が、表の結果どおり | 防御 1 の `loss` の保護の種類が止める、2 で止めない。`rare` の保護の種類が止める | `effect` の欠けが minor・`warn`。設計書の補い方の表の 4 行が、その行になり `warn` が真 |
 | `topic_of` | 一覧の値はそのまま | 空白だけは `other` | 一覧に無い値が `other` |
@@ -379,7 +379,7 @@ domains/crossreview/
 | `sized_max_rounds` | `settings.py` | 新設 | `sized_max_rounds(stats: Sequence[git.Numstat], every_section: bool) -> int` | PR の大きさから上限を計算する |
 | `RunConfig` | `settings.py` | 変更 | 欄 `sized_rounds: bool = False`・`severity: Optional[severity_decide.Context] = None` を足す | 上限を大きさから決める起動か、重さを決める材料 |
 | `_normal_rounds` | `cli.py` | 変更 | `_normal_rounds(given: ReviewSettings, every_section: bool) -> Optional[int]` | 設定に書いた上限。無ければ `None` |
-| `_run_config` | `cli.py` | 変更 | シグネチャは同じ | 上限を引数・設定の順で決め、どちらも無ければ `sized_rounds` を真にし `max_rounds` を仮の値にする。`severity_decide.load_table()` を呼んで `severity` を詰める |
+| `_run_config` | `cli.py` | 変更 | シグネチャは同じ | 上限を引数・設定の順で決め、どちらも無ければ `sized_rounds` を真にし `max_rounds` を仮の値にする。`severity_decide.load_severity_table()` を呼んで `severity` を詰める |
 | `_or_stop` | `cli.py` | 変更 | シグネチャは同じ | `severity_decide.TableInvalid` を `precondition` で止める |
 | `Numstat` | `adapters/git.py` | 新設 | `class Numstat(NamedTuple): path: str; added: int; deleted: int` | 1 ファイルの行数（バイナリは 0） |
 | `parse_numstat_z` | `adapters/git.py` | 新設 | `parse_numstat_z(raw: str) -> list[Numstat]` | `--numstat -z` の出力を読む |

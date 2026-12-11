@@ -659,7 +659,7 @@ def attribution(merged: MergedDiff, path: Optional[str], line: Optional[int]) ->
     ほかは PR の変更にする（行の無い指摘と、どちらも変えていない行は、今の扱いのまま修正担当へ渡す）。"""
     if path is None or line is None:
         return leftover_decide.FROM_PR
-    path = leftover_decide.plain_path(path)
+    path = criteria_decide.plain_path(path)
     if path in merged.unknown and any(line in rows for rows in merged.unknown[path]):
         return leftover_decide.FROM_UNKNOWN
     from_base = path in merged.base_rows and line in merged.base_rows[path]
