@@ -3,5 +3,5 @@
   "name": "quoted-main",
   "kind": "not-a-violation",
   "reason": "置き場の根の種類の名前（main はメインディレクトリ）。ブランチ名でない",
-  "count": 14
+  "count": 15
 }
