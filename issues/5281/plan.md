@@ -38,14 +38,14 @@
 ### Task 1: 振り返りの結果が無ければ止まる確かめのコマンドを置く
 
 - **対象ファイル:** `src/ndf/domains/records/retro_check.py`（新設）、`src/ndf/domains/records/cli.py`、`src/ndf/progress/run.py`、`src/ndf/progress/tickets_stage.py`、`tests/domains/records/test_retro_check.py`（新設）
-- **変更内容:** `retro_check`・`add_retro_check`・`load_settings`・`closing_mode`・`read_result` を置く。型 `Settings`・`Retro` と定数 `RESULT_FILE`・`CONTEXT_FILE` も置く。`records/cli.py` の `_parser` に `retro-check` を登録する。`run._run_step` がプランの工程にも `NDF_MACHINE_ID` と `NDF_STEP_WORK_DIR`（定数 `WORK_DIR_ENV`）を渡す。`tickets_stage.first_entered` を新設する。管理先が Redmine の実行は GitHub を読まずに `ok` を返し、`outputs.retro_url` に結果のファイルの値をコピーする
+- **変更内容:** `retro_check`・`add_retro_check`・`load_settings`・`closing_mode`・`read_result` を置く。`closing_mode` は引数 `deploy_skipped`（`load_settings` がステートマシンの工程「デプロイ」の行が飛ばした状態かを読んで渡す）を受け、真なら設定によらず閉じ方の値 `skipped_deploy` を返す。閉じ方の値は `command`・`manual_record`・`bundle`・`skipped_deploy` の 4 つである。型 `Settings`・`Retro` と定数 `RESULT_FILE`・`CONTEXT_FILE` も置く。`records/cli.py` の `_parser` に `retro-check` を登録する。`run._run_step` がプランの工程にも `NDF_MACHINE_ID` と `NDF_STEP_WORK_DIR`（定数 `WORK_DIR_ENV`）を渡す。`tickets_stage.first_entered` を新設する。管理先が Redmine の実行は GitHub を読まずに `ok` を返し、`outputs.retro_url` に結果のファイルの値をコピーする
 - **満たす受け入れ条件:** 5281:5
-- **進め方:** 再現のテスト → 通す最小の実装 → `first_entered`・`closing_mode`・`load_settings` の境界値と異常のテストを足す → 整理。再現のテストでは、結果のファイルが無い実行と `retro_url` が無い実行が `stopped`（`incomplete`）になる。今はコマンドが無く、工程は worker の `ok` で終了になる
+- **進め方:** 再現のテスト → 通す最小の実装 → `first_entered`・`closing_mode`（工程「デプロイ」を飛ばした実行は設定が `production_pr` でも `skipped_deploy` になることを含む）・`load_settings` の境界値と異常のテストを足す → 整理。再現のテストでは、結果のファイルが無い実行と `retro_url` が無い実行が `stopped`（`incomplete`）になる。今はコマンドが無く、工程は worker の `ok` で終了になる
 
 ### Task 2: 結果の行と GitHub の状態を突き合わせる
 
 - **対象ファイル:** `src/ndf/domains/records/retro_check.py`、`tests/domains/records/test_retro_check.py`
-- **変更内容:** `read_states`・`classify`・`row_findings`・`issue_referenced`・`retro_finding`・`evidence_finding`・`verdict_findings` を足す。振り返りのコメントは書き手が `hub.viewer()` と同じかで、根拠の記録は `hub.trusts_strict` で確かめる。`verdict_findings` は、`read_with_map` を 1 回呼んだ結果と、読み済みの振り返りのコメントの投稿時刻から `retro_after` を決める。これらは `retro_check` から呼ぶ。型 `IssueState`・`Comment`・`Finding` と定数 `RESULTS`・`RETRO_MARK` も足す。閉じてよいかは `close_decide.close_verdict` と `record_read.read_with_map` を呼び、同じ規則を持たない
+- **変更内容:** `read_states`・`classify`・`row_findings`・`issue_referenced`・`retro_finding`・`evidence_finding`・`verdict_findings`・`skipped_findings` を足す。`skipped_findings` は、閉じ方が `skipped_deploy` の実行で、`closed`・`not_closed` の Issue を `close-check` と同じ `close_decide.verdict` にかけ直す。入力は、記録の PR から読んだ、`state_machine` がこの実行の ID のリリース後テストの記録（無ければ記録なしで判定する）で、`close_verdict` は使わない。振り返りのコメントは書き手が `hub.viewer()` と同じかで、根拠の記録は `hub.trusts_strict` で確かめる。`verdict_findings` は、`read_with_map` を 1 回呼んだ結果と、読み済みの振り返りのコメントの投稿時刻から `retro_after` を決める。これらは `retro_check` から呼ぶ。型 `IssueState`・`Comment`・`Finding` と定数 `RESULTS`・`RETRO_MARK` も足す。閉じてよいかは `close_decide.close_verdict` と `record_read.read_with_map` を呼び、同じ規則を持たない
 - **満たす受け入れ条件:** 5281:1、5281:2、5281:3、5281:4、5281:6
 - **進め方:** 設計書の「テスト設計」の 1〜4・6 と「閉じた時期と根拠」「閉じ方の判定」の行を失敗するテストにする → 通す最小の実装 → 整理。GitHub の読み取りは偽の `GitHub` で、呼び出しの回数も確かめる
 
