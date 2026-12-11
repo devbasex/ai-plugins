@@ -779,7 +779,8 @@ def test_5550_the_keeper_logs_that_it_ended_rereading_when_the_plan_db_stays_bus
     # 元の知らせの理由が、打ち切りの記録を見たら再開すると書く
     assert keep_decide.REVERIFY_ENDED in fake.downs[0]["reason"]
     log = (tmp_path / "rec" / keep.plan_run.RUN_LOG).read_text(encoding="utf-8")
-    assert keep_decide.REVERIFY_ENDED in log
+    # 打ち切りの行は知らせのキーを持ち、前の停止の打ち切りの行と見分けられる
+    assert any("r1" in ln and keep_decide.REVERIFY_ENDED in ln for ln in log.splitlines())
 
 
 def test_5550_the_keeper_restarts_a_store_busy_child_and_tells_the_congestion(kit):
@@ -849,6 +850,8 @@ def test_5550_the_keeper_opens_and_closes_only_open_run_down_notices(root, tmp_p
     for drafts in (
         [model.EventDraft("request_closed", keep.ACTOR, asked, reason="閉じる")],
         [model.EventDraft("request_opened", keep.ACTOR, "x", reason="開く", payload={"lane": "a", "body": {"kind": table.QUESTION_KIND}})],
+        # 既にあるキーへ停止の知らせを開いて、質問を上書きすることもできない
+        [model.EventDraft("request_opened", keep.ACTOR, asked, reason="開く", payload={"lane": "a", "body": body})],
     ):
         with pytest.raises(model.Refused), store.open_store(url, root) as st, store.transaction(st) as conn:
             store.append_latest(conn, pid, drafts)

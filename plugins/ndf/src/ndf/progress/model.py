@@ -493,14 +493,18 @@ def check_request_kind(level: str, events: Iterable[Event], draft: EventDraft) -
     if allowed is None:
         return
     names = ", ".join(sorted(allowed))
+    same = [ev.draft for ev in events if ev.draft.row_key == draft.row_key]
     if rule.from_ == (NEW,):
+        # リクエストの事象は行の状態を持たず `from: new` の確かめを通るので、同じキーの事象があれば既にあるとして断る
         kind = _body_kind(draft.payload)
-        if kind not in allowed:
-            raise Refused(f"{draft.actor} が開けるリクエストは {names} だけで、{kind} は開けない")
+        if same or kind not in allowed:
+            raise Refused(f"{draft.actor} が開けるのは新しいキーの {names} のリクエストだけで、{draft.row_key}（{kind}）は開けない")
         return
     # 同じキーの事象の先頭がリクエストを開いた事象で、下書きと同じ種類（閉じる事象）があれば既に閉じている
-    same = [ev.draft for ev in events if ev.draft.row_key == draft.row_key]
-    if not same or any(d.kind == draft.kind for d in same) or _body_kind(same[0].payload) not in allowed:
+    opening = {r.kind for r in rules().values() if r.level == level and r.from_ == (NEW,) and r.request_kinds}
+    first = same[0] if same else None
+    opened = first is not None and first.kind in opening and _body_kind(first.payload) in allowed
+    if not opened or any(d.kind == draft.kind for d in same):
         raise Refused(f"{draft.actor} が閉じられるのは開いている {names} のリクエストだけで、{draft.row_key} は閉じられない")
 
 

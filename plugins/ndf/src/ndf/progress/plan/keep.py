@@ -319,8 +319,9 @@ def _replace_run_down(where: plan_run.Where, plan: str, key: str, body: dict[str
 
 def _run_down_open(where: plan_run.Where, plan: str, key: str) -> bool:
     """知らせ `key` がまだ開いているか（`start` が閉じていれば偽）。"""
-    with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
-        view, _ = lane.read_plan(conn, table.plan_id(where.repo, plan))
+    # 読むだけなので、書き込みの排他を取らない `store.read` で読む
+    with store.open_store(where.url, where.root) as st:
+        view, _ = store.read(st, lambda conn: lane.read_plan(conn, table.plan_id(where.repo, plan)))
     return key in {r.key for r in view.open_requests()}
 
 
@@ -517,7 +518,8 @@ class _Keeper:
         if retrying(self._reverify_once, key, seen):
             return
         why = "読めなかった" if self.reread is None else "読めたが、計画の DB が混み合い知らせを開き直せなかった"
-        _runlog(self.record, f"実行記録を {pol.attempts} 回まで読み直したが{why}ので、{keep_decide.REVERIFY_ENDED}")
+        # 行に知らせのキーを載せ、前の打ち切りの行と見分けられるようにする
+        _runlog(self.record, f"知らせ {key} の実行記録を {pol.attempts} 回まで読み直したが{why}ので、{keep_decide.REVERIFY_ENDED}")
 
     def _reverify_once(self, key: str, seen: keep_decide.Seen) -> bool:
         """読み直しの 1 回。やめてよければ（知らせ直した・知らせが閉じていた）真、次の回へ続けるなら偽。
