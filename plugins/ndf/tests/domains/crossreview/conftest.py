@@ -99,6 +99,12 @@ class FakePort:
             raise RuntimeError("PR を読めない")
         return self.base_ref
 
+    def current_base(self):
+        """修正担当を起動するラウンドごとに読む PR の今のマージ先（#5233）。`base` と同じ値を返す。"""
+        if self.base_ref is None:
+            raise RuntimeError("PR を読めない")
+        return self.base_ref
+
     def repo(self):
         return self.repo_name
 

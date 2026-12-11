@@ -23,6 +23,7 @@ from ndf import identity
 from ndf.values import DQUOTE_ESCAPABLE
 from ndf.contracts import facts
 from ndf.domains.relay import account_registry, registry
+from ndf.safe_read import read_regular
 
 TABLE = "entry-legacy"
 # 表の `shipped` の中のパスの部分を、各版の生成処理が書いた引用の形だけで受ける。引用の外に続く語（`;true` など）は受けない。
@@ -269,20 +270,11 @@ NOFOLLOW = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC",
 def _read_nofollow(path: Path | str, dir_fd: int | None = None) -> _Read | None:
     """リンクをたどらずに開き、通常のファイルのときだけ読む。リンク・特殊なファイル・読めないファイルは None（開いた先を読まない）。
     `dir_fd` を渡すと、`path` はそのディレクトリの中の名前。"""
-    try:
-        fd = os.open(path, NOFOLLOW | getattr(os, "O_NONBLOCK", 0), dir_fd=dir_fd)
-    except OSError:  # noqa: NDF401 ファイル: 開けない（リンクを含む）ものは読まずに残す側へ倒す
+    got = read_regular(path, dir_fd=dir_fd)
+    if got is None:
         return None
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode):
-            return None
-        with os.fdopen(os.dup(fd), "rb") as handle:
-            return _Read(handle.read(), _inode_state(st))
-    except OSError:  # noqa: NDF401 ファイル: 読めないファイルは消さずに残す側へ倒す
-        return None
-    finally:
-        os.close(fd)
+    data, st = got
+    return _Read(data, _inode_state(st))
 
 
 class Entrypoints(NamedTuple):

@@ -195,6 +195,17 @@ class _Run:
     documents: bool = False  # PR の全差分に Markdown のファイルがあるか（文書の基準を指示に入れる。#4285）
     distinction: bool = False  # 設計書か要求仕様のコピーを変えるか（偽なら書き分けの小見出しを外す。#4543）
     requirements_copy: bool = False  # 要求仕様のコピーを変えるか（修正担当への指示に扱いを足す。#4543）
+    # 修正担当に copy-dup の直し方の README を読ませるかの確かめ（`fixer._readme_commit`。#5233）: PR の今のマージ先を読む口、
+    # きっかけを読んだか・きっかけで読んだ設定、最後に確かめたマージ先の名前・読ませるコミットとその設定
+    pr_reader: Optional[threads.Reader] = None
+    readme_checked: bool = False
+    readme_declared: Optional[criteria_decide.CopyDupDecl] = None
+    readme_branch: Optional[str] = None
+    readme_commit: Optional[str] = None
+    readme_decl: Optional[criteria_decide.CopyDupDecl] = None
+    # 今の起動で修正担当に渡す README の手順と、最後に起動した会話が受け取った手順（会話を続けるかの判断。PR 5622 の r1-1）
+    readme_offer: Optional[tuple[str, criteria_decide.CopyDupDecl]] = None
+    readme_handed: Optional[tuple[str, criteria_decide.CopyDupDecl]] = None
     # 今の席・この実行で座っている埋めた席・この実行の資料のディレクトリ（#3955）
     seats: list[str] = field(default_factory=list)
     filled: list[Filled] = field(default_factory=list)
@@ -804,7 +815,7 @@ def _note_lost_progress(run: _Run, prior: carry.Prior) -> None:
 def _drive_rounds(run: _Run, launch: Launcher, reader_for: Optional[carry.ReaderFor], timer: reviewed_pr.Timer) -> Outcome:
     cfg = run.cfg
     prs = carry.reader(cfg, reader_for, run.warnings)
-    run.target_repo = prs.repo() if prs is not None else None
+    run.pr_reader, run.target_repo = prs, prs.repo() if prs is not None else None
     # 保存済みのラウンドがどのリポジトリの PR のものか確かめられないので、後で読んだ PR へ結び直さない（#3780）
     if store.repo_of(run.data) is None and store.list_of(run.data, store.ROUNDS):
         raise DriveStopped("precondition", store.target_unknown(cfg.state_dir))
