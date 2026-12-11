@@ -622,8 +622,7 @@ def merged_pulls_of(
     try:
         found = github_pulls.merged_pulls(hub, lacking, base)
     except github.GitHubError as exc:
-        kind = "transient" if exc.passing else "precondition"
-        raise UnitsStopped(kind, f"{where}: {exc}", retry_after=exc.retry_after) from exc
+        raise UnitsStopped(exc.stop_kind, f"{where}: {exc}", retry_after=exc.retry_after) from exc
     if any(branch not in found for branch in lacking):
         raise UnitsStopped("precondition", where)
     return [pull if pull.merge_sha else found[branch] for branch, pull in landed]

@@ -17,8 +17,8 @@ from ndf.progress import invoke
 
 from ._flow import plan_of, stopped, walk
 
-CI = ["bash", "-c", "x", "b", "base", "ndf", "refactor", "run", "--required", "test"]
-LOCAL = ["bash", "-c", "x", "b", "base", "ndf", "refactor", "run", "--local-test"]
+CI = ["bash", "-c", "x", "base", "ndf", "refactor", "run", "--pr-base", "develop", "--required", "test"]
+LOCAL = ["bash", "-c", "x", "base", "ndf", "refactor", "run", "--pr-base", "develop", "--local-test"]
 
 
 def _ids(plan: dict) -> list[str]:

@@ -101,6 +101,19 @@ def test_a_changed_path_restarts_reverify_without_agents(world, tmp_path, monkey
     assert tests.seen == ["sh check.sh"]
 
 
+def test_a_run_continued_from_before_the_version_bump_reverifies_after_a_changed_path(world, tmp_path, monkeypatch) -> None:
+    # 版上げの前の `--base main` で止まった実行を `--base origin/main` で続けて完了し、PATH が変わった後に実行し直す（#4634）
+    stopped = drive.drive(_local(world, tmp_path, base="main", max_fix=0), _ports(FakeAgents(base_acts()), SuiteRuns(1)))
+    assert stopped.kind == "test_failed"
+    done = drive.drive(_local(world, tmp_path, max_fix=0), _ports(FakeAgents(base_acts()), SuiteRuns()))
+    assert done.kind == "ok", done.detail
+    monkeypatch.setenv("PATH", os.environ["PATH"] + ":/nowhere")
+    tests = SuiteRuns()
+    got = drive.drive(_local(world, tmp_path, max_fix=0), _ports(FakeAgents({}), tests))
+    assert got.kind == "ok", got.detail
+    assert tests.seen == ["sh check.sh"]
+
+
 def test_a_held_lock_stops_without_changes(world, tmp_path) -> None:
     root = world.root()
     held = workspace.hold_pr(root.parent, 7)
@@ -187,3 +200,27 @@ def test_the_ci_route_records_the_names_of_the_passed_checks_and_not_a_test_pass
     final = next(i for i in got.items if i["kind"] == "final")
     assert (final["means"], final["checks"]) == ("required_checks", ["pytest"])
     assert "必須のチェック pytest が通った" in got.detail
+
+
+def test_a_run_stopped_by_a_conflict_runs_only_the_final_gate_again(world, tmp_path) -> None:
+    # #5335: 最終ゲートが衝突で止まった後、衝突を解いて実行し直すと、担当を起動せずに最終ゲートから続ける
+    acts = base_acts()
+    implement = acts["implement"]
+
+    def while_others_push(spec, submit):
+        commit_in(world.main, {"src/geo.py": "def area(w, h):\n    return h * w\n"}, "他者の変更")
+        sh(world.main, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+        return implement(spec, submit)
+
+    acts["implement"] = while_others_push
+    got = drive.drive(_local(world, tmp_path), _ports(FakeAgents(acts), SuiteRuns()))
+    assert got.kind == "base_conflict", got.detail
+    assert store.load(store.path_of(world.root()))["final"]["status"] == "base_conflict"
+    # 衝突を解く: 他者の変更を打ち消して push する
+    sh(world.main, "revert", "--no-edit", "HEAD")
+    sh(world.main, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+    again, tests = FakeAgents(base_acts()), SuiteRuns()
+    got = drive.drive(_local(world, tmp_path), _ports(again, tests))
+    assert got.kind == "ok", got.detail
+    assert again.seen == []
+    assert tests.seen == ["sh check.sh"]
