@@ -20,7 +20,7 @@ import uuid
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import ci_plan, ci_presented, ci_queue, ci_queue_check, ci_setup, ci_setup_apply, cli
+from ndf import ci_base_check, ci_plan, ci_presented, ci_queue, ci_queue_check, ci_setup, ci_setup_apply, cli
 from ndf.adapters import git
 from ndf.adapters import github as github_mod
 from ndf.adapters import github_merge
@@ -114,6 +114,7 @@ def _parser() -> argparse.ArgumentParser:
     w2.add_argument("--presented", required=True, help="承認待ちのステップが書いた承認の対象のファイル")
     w2.set_defaults(run=_answer)
     ci_queue_check.add_queue_check(sub, _hub)
+    ci_base_check.add_base_check(sub, _hub)
     ci_setup.add_queue_setup(sub, _hub, ci_setup_apply.apply)
     return p
 

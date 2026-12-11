@@ -1,0 +1,349 @@
+"""マージ先の確かめ（`ndf ci base-check`）: ユニットのプランの 1 回の確かめ（#5231 の決定 3〜6）。
+
+ユニットの作業場所で、マージ先を取得し直して（確かめる直前の SHA）、設定を持たない一時の保存先で merge-tree を打ち、
+衝突の有無を記録する（`ci_base_record`）。衝突が無ければ、確かめたツリーでマージのコミットを作って作業場所を進める。
+衝突があれば、作業場所へマージを始めて衝突を展開し、修正担当へ渡す。未コミットの変更は書き換えない。
+
+結果の原因で次のステップを選ぶ（プランの `on_cause`）。マージのコミットを作ったか、HEAD が push されていなければ `base_merged`
+（push の経路へ戻る）、衝突なら `base_conflict`、前提が無ければ `precondition`。確かめられなかったことは「衝突なし」にせず、
+理由を記録に残して `ok` で進む（決定 6）。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import time
+from argparse import Namespace
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, NamedTuple, Optional
+
+from filelock import Timeout
+
+from ndf import ci_base_record as record
+from ndf import cli
+from ndf.adapters import git as git_mod
+from ndf.adapters import git_merge, git_remote
+from ndf.adapters.git import MERGE_HEAD, Git, GitError
+from ndf.ci_base_record import CLEAN, CONFLICT, UNKNOWN, UP_TO_DATE, CheckField, FailField, Pair
+from ndf.contracts import result
+from ndf.core import places
+from ndf.core.plan import files
+
+TOOL = cli.tool_of("ndf.ci_cli")
+
+MERGING, DIRTY, CLEAN_TREE = "merging", "dirty", "clean"
+# Git が `--attr-source` を知らない（2.41 より前）ときの記録の理由。`run_check` はこの理由で、作業場所のマージでマージ先を反映する行へ進む
+OLD_GIT = "Git が古く（2.41 より前）、設定を外した確かめができない"
+STARTED, CONFLICTED, REFUSED = "started", "clash", "refused"
+
+
+class Target(NamedTuple):
+    """確かめの記録の書き先。`create` が偽なら、記録が無いときに書かない（一巡の呼び方。ユニットのプランの確かめは真）。"""
+
+    path: Path
+    branch: str
+    create: bool = True
+
+
+class Checked(NamedTuple):
+    """`_checked` の結果。`tree` は、この呼び出しで merge-tree を打ち、衝突が無かったときだけ値を持つ（記録には書かない）。"""
+
+    field: CheckField
+    tree: Optional[str]
+    warnings: tuple[str, ...] = ()
+
+
+def add_base_check(sub: Any, hub_of: Callable[[Namespace], Any]) -> None:
+    """サブコマンド `base-check` の引数（`ndf ci` の引数の表に足す）。`hub_of` は `ci_queue_check.add_queue_check` と同じ形で受ける
+    （この確かめは GitHub を読まないので使わない）。"""
+    b = sub.add_parser("base-check", help="ユニットのブランチへマージ先をマージできるかを確かめ、衝突が無ければマージする（#5231）")
+    b.add_argument("--repo", help="<所有者>/<リポジトリ>（ユニットの PR のリポジトリ）。省けば作業場所のリモート")
+    b.add_argument("--branch", required=True, help="ユニットのブランチ。作業場所の今のブランチと同じであること")
+    b.add_argument("--base", required=True, help="マージ先のブランチ（スプリントブランチ）")
+    b.add_argument("--remote", default=None, help="取得するリモート。省けば作業場所の設定のリモート")
+    b.add_argument("--out", help="結果 JSON を書くファイル（標準出力にも同じ結果を出す）")
+    b.add_argument(
+        "--require-pushed",
+        action="store_true",
+        help="結果が ok でも、手元の HEAD が push 済みと分からなければリモートの HEADを確かめ、push していなければ base_merged を返す",
+    )
+    b.set_defaults(run=run_check)
+
+
+# --- 作業場所の状態 -------------------------------------------------------------------------------------------------
+
+
+def _worktree_state(g: Git) -> str:
+    """`MERGING`（`MERGE_HEAD` あり）・`DIRTY`（追跡するファイルに未コミットの変更あり）・`CLEAN_TREE`。"""
+    if g.commit_or_none(MERGE_HEAD) is not None:
+        return MERGING
+    return DIRTY if g.run("status", "--porcelain", "--untracked-files=no").strip() else CLEAN_TREE
+
+
+def _still_as_checked(g: Git, branch: str, head_sha: str) -> bool:
+    """作業場所を書き換える直前に、ブランチ・HEAD・状態が確かめたときのままか。読めなければ偽。"""
+    try:
+        return g.head_name() == branch and g.rev_parse("HEAD") == head_sha and _worktree_state(g) == CLEAN_TREE
+    except GitError:  # noqa: NDF401 外部コマンド: 読めなければ書き換えない（呼び手が UNKNOWN で ok にする）
+        return False
+
+
+def _driver_involved(g: Git, base_sha: str, unit: str) -> bool:
+    """両側が変えたファイルに、作業場所の独自のドライバが使われるか。この関数は「関わらない」だけを返す（判定は後のタスクで足す）。"""
+    return False
+
+
+# --- 確かめと書き換え -----------------------------------------------------------------------------------------------
+
+
+def _put_check(g: Git, target: Target, field: CheckField) -> tuple[str, ...]:
+    """確かめの欄を書く。書けなければ理由を返す（確かめの結果は変えない）。"""
+    try:
+        record.put_check(target.path, target.branch, field, g, target.create)
+    except (Timeout, OSError) as exc:
+        return (f"確かめの記録を書けない: {exc}",)
+    return ()
+
+
+def _checked(g: Git, scratch: Callable[[], git_merge.Scratch], target: Target, pair: Pair, need_tree: bool) -> Checked:
+    """記録の結果を再利用するか確かめ直すかを決める唯一の関数。確かめたら記録の確かめの欄へ書く。
+
+    組が同じで `CONFLICT` は再利用する。`CLEAN` は、マージに使うツリーが必要でないときだけ再利用する。`UNKNOWN` は再利用しない。
+    """
+    held = record.read_base_record(target.path).check
+    if held is not None and held.pair == pair and (held.result == CONFLICT or (held.result == CLEAN and not need_tree)):
+        return Checked(held, None)
+    tree: Optional[str] = None
+    try:
+        got = git_merge.merge_check(scratch(), pair.unit, pair.base)
+    except git_merge.AttrSourceUnsupported:
+        field = CheckField(time.time(), pair, UNKNOWN, (), OLD_GIT)
+    except GitError as exc:
+        field = CheckField(time.time(), pair, UNKNOWN, (), f"merge-tree を打てない: {exc}")
+    else:
+        field = CheckField(time.time(), pair, CONFLICT if got.conflicted else CLEAN, got.files, "")
+        tree = None if got.conflicted else got.tree
+    return Checked(field, tree, _put_check(g, target, field))
+
+
+def _merge_clean(g: Git, tree: str, head_sha: str, base_sha: str, base: str) -> bool:
+    """確かめたツリーでマージのコミット（親は確かめた HEAD とマージ先）を作り、作業場所を `--ff-only` で進める。進んだら真。
+
+    親を確かめた HEAD に固定するので、HEAD が動いていれば進めない。無視対象のファイルは `--no-overwrite-ignore` で守る。
+    """
+    try:
+        made = g.run("commit-tree", tree, "-p", head_sha, "-p", base_sha, "-m", f"Merge branch '{base}' into unit").strip()
+    except GitError:  # noqa: NDF401 外部コマンド: 作れなければ書き換えない
+        return False
+    return g.merge_ff(made, "--no-overwrite-ignore").returncode == 0
+
+
+def _merge_in_worktree(g: Git, base_sha: str) -> tuple[str, tuple[str, ...]]:
+    """作業場所へ `git merge --no-commit --no-ff --no-overwrite-ignore` を打つ。
+
+    返す値は、`STARTED`（衝突なし。`MERGE_HEAD` が残る）・`CONFLICTED`・`REFUSED`（マージが始まらない。作業場所は変わらない）と、
+    衝突したファイル。
+    """
+    done = g.attempt("merge", "--no-commit", "--no-ff", "--no-overwrite-ignore", "--", base_sha)
+    if g.commit_or_none(MERGE_HEAD) is None:
+        return REFUSED, ()
+    unmerged = _conflicted_paths(g)
+    return (CONFLICTED if done.returncode != 0 or unmerged else STARTED), unmerged
+
+
+def _conflicted_paths(g: Git) -> tuple[str, ...]:
+    """衝突して統合できていないファイル。`ls-files --unmerged -z` の `<モード> <SHA> <ステージ>\t<パス>` を、パスの重複を除いて返す。"""
+    entries = g.run("ls-files", "--unmerged", "-z").split("\0")
+    return tuple(dict.fromkeys(entry.partition("\t")[2] for entry in entries if entry))
+
+
+# --- ユニットのプランの 1 回 ----------------------------------------------------------------------------------------
+
+
+class _Run:
+    """`run_check` の 1 回の状態。記録へ書くときの理由と警告を集める。"""
+
+    def __init__(self, g: Git, args: Namespace, path: Path) -> None:
+        self.g, self.args, self.path, self.warnings = g, args, path, []
+        self.branch, self.base = args.branch, args.base
+        self.remote = args.remote or g.remote()
+        self.metrics: dict[str, Any] = {"merged": False, "result": None, "pair": None, "files": [], "record": str(path)}
+
+    def failure(self, reason: str) -> None:
+        """組を得る前の失敗を、失敗の欄へ書く（確かめの欄は書かない）。"""
+        self.warnings.append(reason)
+        try:
+            record.put_failure(self.path, self.branch, FailField(time.time(), reason))
+        except (Timeout, OSError) as exc:
+            self.warnings.append(f"失敗の記録を書けない: {exc}")
+
+    def ok(self, summary: str) -> dict[str, Any]:
+        return result.result(TOOL, result.OK, summary, metrics=self.metrics, warnings=self.warnings)
+
+    def stopped(self, kind: str, detail: str) -> dict[str, Any]:
+        return result.stopped(TOOL, kind, detail, metrics=self.metrics, warnings=self.warnings)
+
+
+def _record_path(g: Git, repo: str, branch: str) -> Path:
+    """記録のパス。保存先のフォルダを用意できなければ（読み取り専用など）、フォルダを作らないパスを返し、書くときの失敗を警告にする。"""
+    try:
+        return record.writable_path(g.workdir(), repo, branch)
+    except OSError:  # 記録を書けなくても確かめは続ける（書く側が OSError を警告にする）
+        return record.base_record_path(g.workdir(), repo, branch)
+
+
+def run_check(args: Namespace) -> dict:
+    """ユニットのプランの 1 回の確かめ。結果 JSON を返す（`--out` があれば同じものをファイルへ書く）。"""
+    g = git_mod.Git()
+    out = _check(g, args)
+    if args.out:
+        try:
+            files.write_json(Path(args.out), out)
+        except OSError as exc:
+            return result.stopped(TOOL, "precondition", f"結果を {args.out} に書けなかった: {exc.strerror or exc}")
+    return out
+
+
+def _check(g: Git, args: Namespace) -> dict:
+    here = g.head_name()
+    if here != args.branch:
+        return result.stopped(TOOL, "precondition", f"作業場所のブランチ {here} が --branch {args.branch} と違う")
+    try:
+        path = _record_path(g, args.repo or g.remote_repo(), args.branch)
+    except places.PlaceError as exc:
+        return result.stopped(TOOL, "precondition", f"確かめの記録の保存先を決められない: {exc}")
+    run = _Run(g, args, path)
+    state = _worktree_state(g)
+    if state == MERGING:
+        reason = "作業場所に終わっていないマージがある。`git commit` で終えるか `git merge --abort` で取り消してから再開する"
+        run.failure(reason)
+        return run.stopped("precondition", reason)
+    try:
+        pair = Pair(git_remote.fetch_ref(g, run.remote, f"refs/heads/{run.base}"), g.rev_parse("HEAD"))
+    except GitError as exc:
+        run.failure(f"マージ先 {run.base} の取得に失敗した: {exc}")
+        return _pushed(run, run.ok("マージ先を確かめられなかった"))
+    run.metrics["pair"] = {"base": pair.base, "unit": pair.unit}
+    try:
+        out = _judge_pair(run, state, pair)
+    except GitError as exc:
+        run.failure(f"マージ先との衝突を確かめられなかった: {exc}")
+        out = run.ok("マージ先を確かめられなかった")
+    return _pushed(run, out)
+
+
+def _judge_pair(run: _Run, state: str, pair: Pair) -> dict:
+    """分岐の表（作業場所の状態・マージ先が入っているか・確かめの結果）から、することと結果を決める。"""
+    g = run.g
+    if g.is_ancestor(pair.base, pair.unit):
+        _stamp(run, CheckField(time.time(), pair, UP_TO_DATE, (), ""))
+        return _left_as_is(run, UP_TO_DATE, "マージ先はマージ済み")
+    with contextlib.ExitStack() as stack:
+        objects = places.common_dir(g.workdir()) / "objects"
+
+        def scratch() -> git_merge.Scratch:
+            return stack.enter_context(git_merge.scratch_repo(objects, len(pair.unit)))
+
+        checked = _checked(g, scratch, Target(run.path, run.branch), pair, state == CLEAN_TREE)
+    run.warnings.extend(checked.warnings)
+    field = checked.field
+    run.metrics["result"], run.metrics["files"] = field.result, list(field.files)
+    if field.result == UNKNOWN:
+        run.warnings.append(f"マージ先との衝突を確かめられなかった: {field.reason}")
+    if state != CLEAN_TREE:
+        return _left_as_is(run, field.result, "未コミットの変更があるので、作業場所を書き換えなかった")
+    if field.result == CLEAN and checked.tree is not None:
+        if _driver_involved(g, pair.base, pair.unit):
+            return _worktree_merge(run, pair, field)
+        return _clean_merge(run, pair, checked.tree)
+    if field.result == CONFLICT or field.reason == OLD_GIT:
+        return _worktree_merge(run, pair, field)
+    return _left_as_is(run, field.result, "作業場所を書き換えなかった")
+
+
+def _stamp(run: _Run, field: CheckField) -> None:
+    run.metrics["result"] = field.result
+    run.warnings.extend(_put_check(run.g, Target(run.path, run.branch), field))
+
+
+def _left_as_is(run: _Run, kind: str, summary: str) -> dict:
+    """作業場所を書き換えずに返す（`ok`）。"""
+    return run.ok(f"{summary}（結果: {kind}）")
+
+
+def _leave_unknown(run: _Run, pair: Pair, reason: str) -> dict:
+    """確かめた後にマージできなかったとき、記録の結果を `UNKNOWN` に直して `ok` で進む。"""
+    _stamp(run, CheckField(time.time(), pair, UNKNOWN, (), reason))
+    run.warnings.append(reason)
+    return _left_as_is(run, UNKNOWN, "作業場所を書き換えずに進む")
+
+
+def _clean_merge(run: _Run, pair: Pair, tree: str) -> dict:
+    if not _still_as_checked(run.g, run.branch, pair.unit):
+        return _leave_unknown(run, pair, "確かめの後に作業場所が変わったので、書き換えなかった")
+    if not _merge_clean(run.g, tree, pair.unit, pair.base, run.base):
+        return _leave_unknown(run, pair, "確かめたツリーのマージのコミットで作業場所を進められなかった")
+    run.metrics["merged"] = True
+    return run.stopped("base_merged", f"{run.base} をマージのコミットでマージした。push の経路へ戻る")
+
+
+def _worktree_merge(run: _Run, pair: Pair, field: CheckField) -> dict:
+    """作業場所の設定でマージを始める行（確かめの結果が衝突・ドライバが関わる・Git が古い）。"""
+    if not _still_as_checked(run.g, run.branch, pair.unit):
+        return _leave_unknown(run, pair, "確かめの後に作業場所が変わったので、書き換えなかった")
+    state, found = _merge_in_worktree(run.g, pair.base)
+    if state == REFUSED:
+        return _leave_unknown(run, pair, "無視対象か追跡していないファイルを上書きするので、マージを始められなかった")
+    run.metrics["files"] = list(dict.fromkeys((*field.files, *found)))
+    if state == CONFLICTED or field.result == CONFLICT:
+        return run.stopped("base_conflict", f"{run.base} との衝突を作業場所へ展開した: {', '.join(run.metrics['files'])}")
+    done = run.g.attempt("commit", "-m", f"Merge branch '{run.base}' into unit")
+    if done.returncode != 0:
+        return run.stopped("base_conflict", f"マージのコミットを作れなかった: {done.stderr.strip()}")
+    run.metrics["merged"] = True
+    return run.stopped("base_merged", f"{run.base} を作業場所のマージでマージした。push の経路へ戻る")
+
+
+# --- push 済みの確かめ ----------------------------------------------------------------------------------------------
+
+
+def _pushed(run: _Run, out: dict) -> dict:
+    """`--require-pushed` のとき、結果が `ok` なら、手元の HEAD が push 済みかを確かめる。ほかの結果はそのまま返す。"""
+    if not run.args.require_pushed or out["status"] != result.OK:
+        return out
+    try:
+        pushed = _is_pushed(run.g, run.remote, run.branch)
+    except GitError as exc:
+        return run.stopped("precondition", f"{run.remote} の {run.branch} が push 済みかを確かめられない: {exc}")
+    if pushed:
+        return out
+    return run.stopped("base_merged", f"手元の HEAD が {run.remote} の {run.branch} へ push されていない。push の経路へ戻る")
+
+
+def _is_pushed(g: Git, remote: str, branch: str) -> bool:
+    """手元の HEAD が push 済みか。追跡参照→リモートの HEAD→取得し直した HEAD の順に確かめ、決められなければ `GitError`。
+
+    追跡参照は、push のステップが `ls-remote` で済んだと判定したときには進まず、作られもしない。追跡参照が無いか、HEAD を
+    含まないときは、リモートの HEAD で決める。
+    """
+    if _head_in(g, f"refs/remotes/{remote}/{branch}"):
+        return True
+    tip = g.remote_head(remote, branch)
+    if tip is None:
+        return False
+    if tip == g.rev_parse("HEAD"):
+        return True
+    known = _head_in(g, tip)
+    if known is not None:
+        return known
+    # リモートの HEAD の SHA が手元に無い。取得し直した SHA で祖先判定をやり直す（偽と読まない）
+    return g.is_ancestor("HEAD", git_remote.fetch_ref(g, remote, f"refs/heads/{branch}"))
+
+
+def _head_in(g: Git, ref: str) -> Optional[bool]:
+    """`ref` が手元の HEAD を含むか。読めなければ None（追跡参照が無い・SHA が手元に無い。偽とは読まない）。"""
+    try:
+        return g.is_ancestor("HEAD", ref)
+    except GitError:  # noqa: NDF401 外部コマンド: 読めないことは None で呼び手へ返し、呼び手が別の確かめへ進む
+        return None

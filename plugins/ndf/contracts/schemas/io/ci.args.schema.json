@@ -68,6 +68,45 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "base-check",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--repo": {
+          "type": "string",
+          "description": "<所有者>/<リポジトリ>（ユニットの PR のリポジトリ）。省けば作業場所のリモート"
+        },
+        "--branch": {
+          "type": "string",
+          "description": "ユニットのブランチ。作業場所の今のブランチと同じであること"
+        },
+        "--base": {
+          "type": "string",
+          "description": "マージ先のブランチ（スプリントブランチ）"
+        },
+        "--remote": {
+          "type": "string",
+          "description": "取得するリモート。省けば作業場所の設定のリモート"
+        },
+        "--out": {
+          "type": "string",
+          "description": "結果 JSON を書くファイル（標準出力にも同じ結果を出す）"
+        },
+        "--require-pushed": {
+          "type": "boolean",
+          "description": "結果が ok でも、手元の HEAD が push 済みと分からなければリモートの HEADを確かめ、push していなければ base_merged を返す"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--branch",
+        "--base"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "merge",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

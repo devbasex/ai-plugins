@@ -1,0 +1,7 @@
+{
+  "meaning": "確かめのステップがマージのコミットを作ったか、手元の HEAD が push されていない。push の経路へ戻る。ルートはプランの on_cause が書く",
+  "std_type": "validation",
+  "exit": "precondition",
+  "route": "step",
+  "retry": null
+}
