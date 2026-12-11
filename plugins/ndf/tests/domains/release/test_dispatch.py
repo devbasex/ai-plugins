@@ -16,7 +16,7 @@ import pytest
 from ndf.adapters.github import Authored, GitHubError, Viewer
 from ndf.core import release_approval
 from ndf.core.release_config import PullState
-from ndf.domains.release import approval_decide, dispatch, land, route_decide, trail
+from ndf.domains.release import approval_decide, dispatch, land, land_checks, route_decide, trail
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import dispatch_decide as dd
 from ndf.domains.release.approval_decide import RunFacts
@@ -594,7 +594,7 @@ def test_a_pull_closed_by_a_squash_fast_forward_with_the_done_record_ends_withou
     hub = _hub()
     _bind(monkeypatch, hub)
     squashed, tree = "d" * 40, {"sha": "e" * 40}
-    message = f"Land #7\n\n{land.trailers(7, HEAD, 'c' * 40)}\n"
+    message = f"Land #7\n\n{land_checks.trailers(7, HEAD, 'c' * 40)}\n"
     hub.pulls[7] = pull()._replace(state="closed")
     hub.commits_of["main"] = [{"sha": squashed, "commit": {"message": message}}]
     hub.responses[("GET", f"/repos/o/r/git/commits/{squashed}")] = {"message": message, "tree": tree}

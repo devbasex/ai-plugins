@@ -33,7 +33,7 @@ from ndf.adapters.publish import Publisher
 from ndf.contracts import result
 from ndf.core import branch_strategy, merge_approval, merge_method, release_config
 from ndf.core.production_merge import Verdict
-from ndf.domains.release import land, merge_rejudge, route_decide
+from ndf.domains.release import land_checks, merge_rejudge, route_decide
 
 
 class Rejudging(Protocol):
@@ -540,7 +540,7 @@ def strict_fast_forward(
         stop = rejudge(again.base, again.versions)
         if stop is not None:
             return stop
-    return merge_method.fast_forward(hub, plan.branch, tip, pull, plan.commit, land.fast_forward_message(pull, tip))
+    return merge_method.fast_forward(hub, plan.branch, tip, pull, plan.commit, land_checks.fast_forward_message(pull, tip))
 
 
 def queue_merge(args: argparse.Namespace, hub: GitHub, got: Any, rejudge: merge_rejudge.Rejudge, expect_head: str, route: str) -> dict:
