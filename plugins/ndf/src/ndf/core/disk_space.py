@@ -71,7 +71,7 @@ def worktree_setting(cwd: Path, keys: Sequence[str], schema_def: str) -> Optiona
         raise FloorInvalid(f"設定 {path} を読めない: {exc}") from None
     for i, key in enumerate(keys):
         if not isinstance(node, dict):
-            raise FloorInvalid(f"設定 {path} の {'.'.join(keys[:i])} が object でない")
+            raise FloorInvalid(f"設定 {path} の {'.'.join(keys[:i])} は JSON の object でない")
         if key not in node:
             return None
         node = node[key]
@@ -138,7 +138,7 @@ def check(dirs: Sequence[Optional[Path]], cwd: Path) -> Checked:
     return Checked(tuple(readings), tuple(unreadable))
 
 
-def store_dir(cwd: Path, environ: Optional[Mapping[str, str]] = None) -> Optional[Path]:
+def db_dir(cwd: Path, environ: Optional[Mapping[str, str]] = None) -> Optional[Path]:
     """ステートマシンの DB のファイルを置くディレクトリ。ローカルの SQLite でなければ None。
 
     規則は `progress.store.default_url` と同じ（`NDF_PROGRESS_DB` が無ければ状態の保存先）。
@@ -151,12 +151,12 @@ def store_dir(cwd: Path, environ: Optional[Mapping[str, str]] = None) -> Optiona
     return None if found is None else found.parent
 
 
-def summary(low: Sequence[Reading], what: str) -> str:
+def low_summary(low: Sequence[Reading], what: str) -> str:
     """止めた理由の文。下回ったファイルシステムごとに 1 文で、空きと下限を GiB の小数 1 桁で示す。"""
     return "。".join(f"{r.path} の空き {r.free_gib:.1f} GiB が下限 {r.floor_gib:.1f} GiB を下回ったので、{what}" for r in low)
 
 
-def items(checked: Checked) -> list[dict[str, Any]]:
+def disk_items(checked: Checked) -> list[dict[str, Any]]:
     """結果の `items` の `kind: disk` の並び。"""
     return [
         {

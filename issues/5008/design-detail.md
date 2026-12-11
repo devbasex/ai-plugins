@@ -46,7 +46,7 @@ plugins/ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `src/ndf/core/disk_space.py` | 新設 | 渡されたディレクトリのファイルシステムごとに空きと下限を求める | `places`・`contracts`・`contracts.limits`・`durable_locks` | モジュール `disk_space`、`Reading`・`Checked`・`FloorInvalid` | `worktree_setting`・`configured_floor`・`floor_gib`・`check`・`store_dir`・`summary`・`items`（新設） |
+| `src/ndf/core/disk_space.py` | 新設 | 渡されたディレクトリのファイルシステムごとに空きと下限を求める | `places`・`contracts`・`contracts.limits`・`durable_locks` | モジュール `disk_space`、`Reading`・`Checked`・`FloorInvalid` | `worktree_setting`・`configured_floor`・`floor_gib`・`check`・`db_dir`・`low_summary`・`disk_items`（新設） |
 | `src/ndf/core/uv_share.py` | 新設 | worktree と同じファイルシステムの uv のキャッシュで `uv sync --frozen` を打つ | `disk_space`・`places`・`contracts.limits` | モジュール `uv_share`、`Shared` | `share`・`sync_args`・`choose_cache`（新設） |
 | `src/ndf/checks/children.json` | 変更 | PL1 の `packages` に 2 つのモジュールを足す | — | — | — |
 | `src/ndf/contracts/limits.py` | 変更 | 方針の値 `min_gib`・`max_gib` を読めるようにする | — | `Policy` | `Policy` の項目（変更） |
@@ -88,8 +88,8 @@ plugins/ndf/
 | `configured_floor` | `core/disk_space.py` | 新設 | `(cwd: Path) -> Optional[float]` | 設定 `disk.free_floor_gib` の値（無ければ None） |
 | `floor_gib` | `core/disk_space.py` | 新設 | `(total_bytes: int, configured: Optional[float]) -> float` | 設定があればその値、無ければ大きさの割合を最小・最大に収めた値 |
 | `check` | `core/disk_space.py` | 新設 | `(dirs: Sequence[Optional[Path]], cwd: Path) -> Checked` | ディレクトリをファイルシステムごとにまとめ、空きと下限を読む |
-| `store_dir` | `core/disk_space.py` | 新設 | `(cwd: Path, environ: Optional[Mapping[str, str]] = None) -> Optional[Path]` | ステートマシンの DB のファイルを置くディレクトリ（ローカルの SQLite でなければ None） |
-| `summary` | `core/disk_space.py` | 新設 | `(low: Sequence[Reading], what: str) -> str` | 止めた理由の文（空きと下限を GiB の小数 1 桁で示す） |
+| `db_dir` | `core/disk_space.py` | 新設 | `(cwd: Path, environ: Optional[Mapping[str, str]] = None) -> Optional[Path]` | ステートマシンの DB のファイルを置くディレクトリ（ローカルの SQLite でなければ None） |
+| `low_summary` | `core/disk_space.py` | 新設 | `(low: Sequence[Reading], what: str) -> str` | 止めた理由の文（空きと下限を GiB の小数 1 桁で示す） |
 | `items` | `core/disk_space.py` | 新設 | `(checked: Checked) -> list[dict[str, Any]]` | 結果の `items` の `kind: disk` の並び |
 
 - `worktree_setting`
@@ -101,10 +101,10 @@ plugins/ndf/
 - `floor_gib`
   - 事後条件: `configured` が None でなければその値。None なら `max(min_gib, min(total_bytes × ratio ÷ 2^30, max_gib))`。3 つの値は上限の設定 `worktree.disk-floor` の `ratio`・`min_gib`・`max_gib` から読む
 - `check`
-  - 事前条件: `dirs` の None は読み飛ばす（DB が PostgreSQL のとき、`store_dir` が None を返す）
+  - 事前条件: `dirs` の None は読み飛ばす（DB が PostgreSQL のとき、`db_dir` が None を返す）
   - 事後条件: `configured_floor` が 0 なら、何も読まずに空の `Checked` を返す。ほかは、在る最も近い親へ置き換えたディレクトリを `os.stat(...).st_dev` でまとめ、ファイルシステムごとに `shutil.disk_usage` を 1 回だけ呼ぶ。`Reading.path` は、そのファイルシステムで最初に渡されたディレクトリである。読めなかったディレクトリは `unreadable` に理由と並べる
   - 副作用: `os.stat`・`shutil.disk_usage`（読むだけ）
-- `store_dir`
+- `db_dir`
   - 事後条件: 環境変数 `NDF_PROGRESS_DB` が無ければ `places.resolve(places.STATE, cwd)`。あれば `durable_locks.sqlite_path(値)` の親で、SQLite でなければ None。規則は `progress.store.default_url` と同じである。ただし PL1 からは `progress.store`（P1a。順番 4）を import できないので、C1（`durable_locks`）の `sqlite_path` で解く
 
 ### 異常系の処理
@@ -116,7 +116,7 @@ plugins/ndf/
 | `floor_gib` | 上限の設定 `worktree.disk-floor` が無い・値が無い | 配る規約の誤り | `limits.value` の `LimitsError` | 呼び出し元へそのまま返す | `unknown` で止まる | 規約を直す。CI の検査（`spec-decl` と上限の表の検査）で先に落ちる |
 | `check` | ディレクトリも、在る親も stat できない | 権限が無い・マウントが外れた | `OSError` | 既定値で続ける（`unreadable` に載せる。決定 8） | 呼び出し元が警告にする | 次の確かめで読み直す |
 | `check` | `shutil.disk_usage` が失敗する | 権限が無い | `OSError` | 同上 | 同上 | 同上 |
-| `store_dir` | `NDF_PROGRESS_DB` が SQLite でない | Factory の PostgreSQL | `sqlite_path` が None | None を返し、DB の保存先を確かめない | 無し | — |
+| `db_dir` | `NDF_PROGRESS_DB` が SQLite でない | Factory の PostgreSQL | `sqlite_path` が None | None を返し、DB の保存先を確かめない | 無し | — |
 
 ### 処理の手順
 
@@ -144,7 +144,7 @@ plugins/ndf/
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `summary` | 「/work の空き 4.2 GiB が下限 5.0 GiB を下回ったので、<what>」（下回ったファイルシステムごとに 1 文） | 結果 JSON の `summary` と `disk_low` の `detail` | 無し |
+| `low_summary` | 「/work の空き 4.2 GiB が下限 5.0 GiB を下回ったので、<what>」（下回ったファイルシステムごとに 1 文） | 結果 JSON の `summary` と `disk_low` の `detail` | 無し |
 | `items` | `{"kind": "disk", "name": <ディレクトリ>, "free_gib": <小数 1 桁>, "floor_gib": <小数 1 桁>, "result": "low" | "ok"}` | 結果 JSON の `items` | 無し |
 
 ### 既存の部品の再利用
@@ -154,14 +154,14 @@ plugins/ndf/
 | `Reading`・`Checked` | テストのスロットのメモリの読み取りの型（`ndf.testing`） | `git grep -n "free_gib\|floor_gib" -- plugins/ndf/src` → 0 件 | 無いので新設する（テストの子 T1 は閉じた子（作り直しを終えた子）で、PL1 から読めない） |
 | `FloorInvalid` | `limits.LimitsError`・`contracts.ContractError` | `src/ndf/contracts/limits.py`・`__init__.py` を読んだ | 使えない。配る規約の誤りの例外で、利用者の設定の誤り（`invalid`）と見分けられない |
 | `configured_floor` | `worktree_setting` | この表の下の行 | 使う |
-| `summary`・`items` | `machine.waiting` の文の作り方 | `progress/lane/machine.py` を読んだ | 使えない。レーンの本数の文で、P3 の部品を PL1 から読めない |
+| `low_summary`・`disk_items` | `machine.waiting` の文の作り方 | `progress/lane/machine.py` を読んだ | 使えない。レーンの本数の文で、P3 の部品を PL1 から読めない |
 | `check` | `shutil.disk_usage`・`psutil.disk_usage` | 設計書の LIB2・LIB3 | `shutil.disk_usage` を使う |
 | `check` | 空きを読む既存の処理 | `git grep -n -i -E 'disk_usage\|statvfs\|shutil\.disk' -- plugins/ndf/src` → 0 件 | 無いので新設する |
 | `floor_gib` | テストのスロットの下限（`testing/limits.py` の `default_limits`） | 設計書の PRD2、`plugins/ndf/src/ndf/testing/limits.py` を読んだ | 使えない。メモリの値で、テストの子 T1 は閉じた子 |
 | `worktree_setting` | `domains/worktree/ndf_settings.load` | `children.json` の M8 の順番 6 | 使えない。PL1 から M8 を読めない |
 | `worktree_setting` | `contracts.schema_errors`（`#/$defs/<名前>` の形） | `src/ndf/contracts/__init__.py` の `_shipped_validator` を読んだ | 使う |
-| `store_dir` | `progress.store.default_url`・`sqlite_path` | `children.json` の P1a の順番 4 | 使えない。代わりに `durable_locks.sqlite_path` を使う |
-| `store_dir` | `progress.command.store_root_of` | 同上 | 使えない。同じ `places.resolve(places.STATE, ...)` を呼ぶ |
+| `db_dir` | `progress.store.default_url`・`sqlite_path` | `children.json` の P1a の順番 4 | 使えない。代わりに `durable_locks.sqlite_path` を使う |
+| `db_dir` | `progress.command.store_root_of` | 同上 | 使えない。同じ `places.resolve(places.STATE, ...)` を呼ぶ |
 
 ### 単体テストの観点
 
@@ -172,8 +172,8 @@ plugins/ndf/
 | `floor_gib` | 設定が無く 290 GB → 20 GiB、設定 8 → 8 | 大きさ 50 GiB（10% が 5 GiB ちょうど）・200 GiB（20 GiB ちょうど）・10 GiB（最小へ上げる）・1 TB（最大へ下げる） | 上限の設定に `max_gib` が無い → `LimitsError` |
 | `configured_floor` | 0・正の数を返す、ファイルもキーも無ければ None | 0 | 文字列・負の数・JSON の誤り → `FloorInvalid` |
 | `check` | 2 つのディレクトリが別のファイルシステム → 2 件 | 同じファイルシステム → 1 件・空きと下限が等しい → `low` にしない・設定 0 → 何も読まない | 無いディレクトリ → 在る親を読む・stat できない → `unreadable` |
-| `store_dir` | 環境変数が無い → 状態の保存先、SQLite の URL → その親 | — | PostgreSQL の URL → None |
-| `summary` | 下限の値が `floor_gib` と同じ数で GiB の小数 1 桁 | — | — |
+| `db_dir` | 環境変数が無い → 状態の保存先、SQLite の URL → その親 | — | PostgreSQL の URL → None |
+| `low_summary` | 下限の値が `floor_gib` と同じ数で GiB の小数 1 桁 | — | — |
 | `check`（性能） | 3 つのディレクトリの確認を 100 回打ち、1 回あたり 0.1 秒以内 | — | — |
 
 ## 依存物の共有
@@ -271,7 +271,7 @@ plugins/ndf/
 | `_create` | `domains/worktree/cli.py` | 変更 | シグネチャは変えない | 止めた結果に `exc.items` を、成功の結果に `disks` と `shared` を載せる |
 
 - `_check_disk`
-  - 事後条件: 確かめるのは `target.parent`（`.worktrees/` の下）と `disk_space.store_dir(main_dir)` の 2 つである。下回ったものが無ければ `items`（`result: ok`）と、読めなかったディレクトリの警告を返す
+  - 事後条件: 確かめるのは `target.parent`（`.worktrees/` の下）と `disk_space.db_dir(main_dir)` の 2 つである。下回ったものが無ければ `disk_items`（`result: ok`）と、読めなかったディレクトリの警告を返す
   - 副作用: 読むだけ
 - `create`
   - 事後条件: 下回れば `git worktree add` も、取得（`git fetch`）も、設定のスナップショットの書き込み（`ndf_settings.write_start_snapshot`）も打たない。成功なら `Created.shared` に `Shared.item()` があり、`Shared.warning()` があれば `warnings` に足してある
@@ -290,8 +290,8 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `_check_disk` | `disk_space.check`・`store_dir`・`summary`・`items` | この文書の「空きの確認」 | 使う |
-| `_check_disk` | `progress.command.store_root_of`・`store.default_url` | `domains/worktree/cli.py` の `_redos_of` を読んだ（M8 から読める） | 使わない。3 つの領域で同じ規則にするため `disk_space.store_dir` にまとめる |
+| `_check_disk` | `disk_space.check`・`db_dir`・`low_summary`・`disk_items` | この文書の「空きの確認」 | 使う |
+| `_check_disk` | `progress.command.store_root_of`・`store.default_url` | `domains/worktree/cli.py` の `_redos_of` を読んだ（M8 から読める） | 使わない。3 つの領域で同じ規則にするため `disk_space.db_dir` にまとめる |
 
 ### 単体テストの観点
 
@@ -319,7 +319,7 @@ plugins/ndf/
 
 - `prepare`
   - 事前条件: 呼び手は PR のロック（`hold_pr`）を持っている
-  - 事後条件: `work` が無かったときは、`disk_space.check([root_of(...).parent, disk_space.store_dir(...)], ...)` に下回るものが無い。作った `work` には `uv_share.share` を 1 回打ってある。`read/<ランタイム>` には打っていない
+  - 事後条件: `work` が無かったときは、`disk_space.check([root_of(...).parent, disk_space.db_dir(...)], ...)` に下回るものが無い。作った `work` には `uv_share.share` を 1 回打ってある。`read/<ランタイム>` には打っていない
   - 副作用: 既存に加えて `uv sync` の子のプロセス。共有の警告は標準エラーへ 1 行（`⚠ 依存物を共有しなかった: …`）
 - `merged_roots`
   - 事後条件: 今の保存先の `rf<数字>/` と、前のバージョンの保存先のうちこのリポジトリのものを、PR 番号ごとに並べる。今の保存先は `_dir_of(repo)` の直下である。前のバージョンの保存先は、`NDF_WORKTREE_BASE` が無ければ `_previous_dir(common)` の直下、あれば `_legacy_roots` である。名前が `rf<数字>` でないディレクトリとシンボリックリンクは入れない
@@ -512,7 +512,7 @@ plugins/ndf/
 | `launch_lane` | `progress/plan/run.py` | 変更 | シグネチャは変えない | `not act.continues` の枝で、`machine.admitted` の前に `_disk_wait` を通す |
 
 - `_disk_wait`
-  - 事後条件: 確かめるのは `places.resolve("worktrees", cwd)` と `disk_space.store_dir(cwd)` である。下回れば `disk_waiting(low, summary(low, "レーン <名前> の起動を待つ"))`、設定の形が違えば `{"ok": False, "final": True, "detail": …}`、ほかは None
+  - 事後条件: 確かめるのは `places.resolve("worktrees", cwd)` と `disk_space.db_dir(cwd)` である。下回れば `disk_waiting(low, low_summary(low, "レーン <名前> の起動を待つ"))`、設定の形が違えば `{"ok": False, "final": True, "detail": …}`、ほかは None
   - 副作用: 読めないディレクトリがあれば `run.log` に 1 行
 - `launch_lane`
   - 事後条件: 止める手（`halt`）と続きの起動（`act.continues`。中止・回答の後・`/goal` の入れ直し・再開の指示）と `_retry_without_seat` は、空きを確かめずに今と同じに打つ（I4）
@@ -540,7 +540,7 @@ plugins/ndf/
 | `DISK` | `RULE`・`LOCK`・`OBSERVE`（待ちの理由の定数） | `progress/lane/machine.py` を読んだ | 同じ並びに足す |
 | `disk_waiting` | `machine.waiting` | `progress/lane/machine.py` を読んだ。本体がレーンの本数の項目を持ち、理由ごとの文の辞書を引く | 使えない。形を合わせて別に作る（`ok`・`waiting.reason`・`detail` の 3 つは同じ） |
 | `_append_run_log` | `_log_recovery` の書き込み | `progress/plan/run.py` を読んだ | 切り出して両方から使う |
-| `_disk_wait` | `disk_space.check`・`store_dir`・`summary` | この文書の「空きの確認」 | 使う |
+| `_disk_wait` | `disk_space.check`・`db_dir`・`low_summary` | この文書の「空きの確認」 | 使う |
 
 ### 単体テストの観点
 

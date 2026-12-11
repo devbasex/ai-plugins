@@ -219,31 +219,31 @@ def test_check_performance(settings, tmp_path):
     assert (time.perf_counter() - start) / 100 < 0.1
 
 
-# --- store_dir ---
+# --- db_dir ---
 
 
-def test_store_dir_default(monkeypatch, tmp_path):
+def test_db_dir_default(monkeypatch, tmp_path):
     monkeypatch.setattr(disk_space.places, "resolve", lambda name, cwd, env=None: tmp_path / name)
-    assert disk_space.store_dir(tmp_path, {}) == tmp_path / disk_space.places.STATE
+    assert disk_space.db_dir(tmp_path, {}) == tmp_path / disk_space.places.STATE
 
 
-def test_store_dir_sqlite_url(tmp_path):
-    assert disk_space.store_dir(tmp_path, {"NDF_PROGRESS_DB": "sqlite:////var/db/progress.sqlite"}) == Path("/var/db")
+def test_db_dir_sqlite_url(tmp_path):
+    assert disk_space.db_dir(tmp_path, {"NDF_PROGRESS_DB": "sqlite:////var/db/progress.sqlite"}) == Path("/var/db")
 
 
-def test_store_dir_postgres_is_none(tmp_path):
-    assert disk_space.store_dir(tmp_path, {"NDF_PROGRESS_DB": "postgresql://u@h/db"}) is None
+def test_db_dir_postgres_is_none(tmp_path):
+    assert disk_space.db_dir(tmp_path, {"NDF_PROGRESS_DB": "postgresql://u@h/db"}) is None
 
 
-# --- summary / items ---
+# --- low_summary / disk_items ---
 
 
 def test_summary_and_items():
     low = disk_space.Reading(Path("/work"), 4.23, 5.0)
     ok = disk_space.Reading(Path("/state"), 50.0, 20.0)
-    text = disk_space.summary([low], "worktree を作らなかった")
+    text = disk_space.low_summary([low], "worktree を作らなかった")
     assert "/work" in text and "4.2 GiB" in text and "5.0 GiB" in text and "worktree を作らなかった" in text
-    assert disk_space.items(disk_space.Checked((low, ok), ())) == [
+    assert disk_space.disk_items(disk_space.Checked((low, ok), ())) == [
         {"kind": "disk", "name": "/work", "free_gib": 4.2, "floor_gib": 5.0, "result": "low"},
         {"kind": "disk", "name": "/state", "free_gib": 50.0, "floor_gib": 20.0, "result": "ok"},
     ]

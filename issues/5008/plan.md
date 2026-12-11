@@ -50,7 +50,7 @@
 ### Task 2: 空きの確認の部品と下限の設定を置く
 
 - **対象ファイル:** `src/ndf/core/disk_space.py`、`tests/core/test_disk_space.py`、`src/ndf/contracts/limits.py`、`contracts/schemas/limits.schema.json`、`contracts/limits/worktree.disk-floor.json`、`contracts/schemas/ndf-settings/worktree.schema.json`、`contracts/domains/ndf-files.json`、`src/ndf/checks/children.json`、`docs/contracts/ndf-settings.md`、`docs/glossary/glossary.json`（根）、`docs/glossary.md`（根）
-- **変更内容:** 詳細設計書の「空きの確認」の `Reading`・`Checked`・`FloorInvalid`・`worktree_setting`・`configured_floor`・`floor_gib`・`check`・`store_dir`・`summary`・`items` を作る。設定の `disk` と上限の設定 `worktree.disk-floor` を置き、PL1 に `ndf.core.disk_space` を足す。用語集に「空きの下限」を足す
+- **変更内容:** 詳細設計書の「空きの確認」の `Reading`・`Checked`・`FloorInvalid`・`worktree_setting`・`configured_floor`・`floor_gib`・`check`・`db_dir`・`low_summary`・`disk_items` を作る。設定の `disk` と上限の設定 `worktree.disk-floor` を置き、PL1 に `ndf.core.disk_space` を足す。用語集に「空きの下限」を足す
 - **満たす受け入れ条件:** 5008:16、5008:17
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。性能の観点（3 つのディレクトリの確認が 1 回 0.1 秒以内）もこのテストで縛る
 
