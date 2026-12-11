@@ -47,7 +47,7 @@ plugins/ndf/tests/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py` | 変更 | 上限で止まった区分を見つけ、今の上限でも次のラウンドが無いかと、止まったときの head・足すべき内容を決める | `finish_decide` | モジュール `rounds_decide` | `Unjudgeable`（新設）、`stopped_rows`（新設）、`spent`（新設）、`stopped_head`（新設）、`handed_known`（新設）、`exhausted_detail`（新設）、定数 `STOPPED_TEST_SETTINGS`・`HANDED_GIVEN`・`EXHAUSTED_REUSED`（新設） |
+| `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py` | 変更 | 上限で止まった区分を見つけ、今の上限でも次のラウンドが無いかと、止まったときの head・足すべき内容を決める | `finish_decide` | モジュール `rounds_decide` | `Unjudgeable`（新設）、`stopped_rows`（新設）、`spent_plan`（新設）、`stopped_head`（新設）、`handed_known`（新設）、`exhausted_detail`（新設）、定数 `STOPPED_TEST_SETTINGS`・`HANDED_GIVEN`・`EXHAUSTED_REUSED`（新設） |
 | `plugins/ndf/src/ndf/domains/crossreview/scope_decide.py` | 変更 | レビューの条件とラウンドテストの設定のハッシュが記録と同じかを返す | `store`、`finish_decide` | モジュール `scope_decide` | `same_conditions`（新設）、`reusable_record`（比較を `same_conditions` に任せるだけ） |
 | `plugins/ndf/src/ndf/domains/crossreview/round_tests.py` | 変更 | マージ先と HEAD の `.ndf/project.json` を 1 回で読み、採る設定を返す | `adapters.git` | モジュール `round_tests` | `Approved`（新設）、`approved_tests`（新設）、`approved_suites`・`approved_env_allow`（削除） |
 | `plugins/ndf/src/ndf/domains/crossreview/drive_tests.py` | 変更 | 設定のハッシュを 1 回だけ読み、(b) の停止で書く値を返す | `round_tests` | モジュール `drive_tests` | `test_settings`（変更）、`stopped_settings`（新設） |
@@ -71,7 +71,7 @@ plugins/ndf/tests/
 | 関数 | 確かめる条件 |
 | --- | --- |
 | `stopped_rows` | 判定の対象に当たるか |
-| `spent` | 決定 1 の (1) と (1') |
+| `spent_plan` | 決定 1 の (1) と (1') |
 | `stopped_head` | 決定 1 の (2) で比べる、止まったときの head |
 | `handed_known` | 決定 1 の (5) |
 
@@ -83,7 +83,7 @@ Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数�
 | --- | --- | --- | --- | --- |
 | `Unjudgeable` | `plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py` | 新設 | `class Unjudgeable(Exception)`（引数は注意の文） | 決定 3 の表の「比べられない欠け」を呼び手へ送る |
 | `stopped_rows` | 同上 | 新設 | `stopped_rows(rounds: Sequence[Mapping[str, Any]], pending: Optional[Mapping[str, Any]], pool: str) -> Optional[list[Mapping[str, Any]]]` | 決定 1 の判定の対象に当たるとき、止まった区分の記録を返す（当たらなければ None） |
-| `spent` | 同上 | 新設 | `spent(rows: Sequence[Mapping[str, Any]], counts: Counts, pool: str) -> Optional[RoundPlan]` | 止まった区分の記録に今の上限で計画を当て直し、次のラウンドが無ければ（決定 1 の (1)）その計画を返す。(1')（今の `--max-rounds` が使った通常ラウンドの数以下）は、通常枠を使い切って止まる経路にだけ求める |
+| `spent_plan` | 同上 | 新設 | `spent_plan(rows: Sequence[Mapping[str, Any]], counts: Counts, pool: str) -> Optional[RoundPlan]` | 止まった区分の記録に今の上限で計画を当て直し、次のラウンドが無ければ（決定 1 の (1)）その計画を返す。(1')（今の `--max-rounds` が使った通常ラウンドの数以下）は、通常枠を使い切って止まる経路にだけ求める |
 | `stopped_head` | 同上 | 新設 | `stopped_head(last: Mapping[str, Any]) -> str` | 決定 3 の表のとおり、止まったときの head を返す |
 | `handed_known` | 同上 | 新設 | `handed_known(last: Mapping[str, Any], undecided: Sequence[fin.Handed]) -> bool` | まだ決めていない足すべき内容が、止まったラウンドの `handed_given` に id と本文の組ですべて含まれるかを返す（決定 1 の (5)） |
 | `exhausted_detail` | 同上 | 新設 | `exhausted_detail(plan_: RoundPlan, pool: str, ignored: bool) -> str` | 前回の止まった結果を返したことと回し直す手段の文に、止まった区分の `no_reserve_detail` を続けた文を返す（受け入れ条件 2） |
@@ -95,7 +95,7 @@ Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数�
     - `rounds` が空でない
     - 最後の記録が `pool` キーを持ち、その値が `pool` と違う
     - 最後の記録の判定が `changes_required` か `max_rounds`
-- `spent`
+- `spent_plan`
   - 事後条件: `plan(rows, None, counts, False, pool)` で計画を作り、次の 2 つの場合に分ける
     - `reserve_short` が真: (c) の延長枠不足の停止である。この停止は通常枠が残っていても起き、`--max-rounds` を上げても解けない（`drive._rounds_from` は `reserve_short` を通常枠より先に見て止まる）。そこで (1') を求めずに計画を返す。延長枠を上げた起動は `reserve_short` が偽になり、下の場合へ進む
     - `reserve_short` が偽: `next_slot(plan, rows, len(rows) + 1, first_extend(plan, rows[-1]))` が None で、かつ `counts.max_rounds <= plan.normal_used` のときだけ計画を返す。(b) の記録は `next_slot` が延長枠だけを見るので、通常枠の引き上げを (1') で拾う
@@ -104,7 +104,7 @@ Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数�
 - `handed_known`
   - 事後条件: `handed_given` が無い記録は空の並びとみなす（決定 3 の表）。`undecided` が空なら真
 
-`spent` が `reserve_short` を先に見るのは、`next_slot` が「critical を直したのに延長ラウンドが残らない」記録で `ValueError` を送るためである。この記録は (c) の停止そのもので、`reserve_short` が真になるので、先に見れば `next_slot` の誤りに当たらない。
+`spent_plan` が `reserve_short` を先に見るのは、`next_slot` が「critical を直したのに延長ラウンドが残らない」記録で `ValueError` を送るためである。この記録は (c) の停止そのもので、`reserve_short` が真になるので、先に見れば `next_slot` の誤りに当たらない。
 
 ### 異常系の処理
 
@@ -112,7 +112,7 @@ Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数�
 | --- | --- | --- | --- | --- | --- | --- |
 | `stopped_rows` | 最後の記録の `pool` が文字列でない | 壊れた記録 | 値の型 | `Unjudgeable("最後のラウンドの区分を読めない")` | 呼び手が注意に載せて回し直す | 状態を書かない。回し直した後は記録が書き直される |
 | `stopped_rows` | 最後の記録に `pool` キーが無い | 区分の名前の無い起動の記録 | キーの有無 | None（対象にしない。注意も載せない） | 無し（これまでどおり始まる） | 同上 |
-| `spent` | 止まった区分に `kind` の無い記録がある | 11.0.54 までの記録・壊れた記録 | キーの有無 | `Unjudgeable("止まった区分のラウンドの種類を読めない")` | 同上 | 同上 |
+| `spent_plan` | 止まった区分に `kind` の無い記録がある | 11.0.54 までの記録・壊れた記録 | キーの有無 | `Unjudgeable("止まった区分のラウンドの種類を読めない")` | 同上 | 同上 |
 | `stopped_head` | `head` が無い・後ろから見て最初のコミットが進んだ修正に `pushed` が無い | 壊れた記録・送る前に止まった修正 | 値の型とキーの有無 | `Unjudgeable("止まったときの head を決められない")`（それより前の修正の `pushed` へは戻らない） | 同上 | 同上 |
 
 `kind` の無い記録を `kind_of` のように通常ラウンドとして数えないのは、決定 3 の表が欠けとして回し直すと決めているためである。
@@ -133,7 +133,7 @@ Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数�
 | --- | --- | --- | --- |
 | `Unjudgeable` | `settings.DriveStopped`、`ValueError`（`plan`・`next_slot` が送る） | `grep -n 'class .*Exception\|raise ValueError' plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py plugins/ndf/src/ndf/domains/crossreview/settings.py` | 使えない。`DriveStopped` は起動を止める例外で、回し直す扱いと混ざる。`ValueError` は計画の誤り（実装の誤り）にも使われていて、記録の欠けと見分けられない |
 | `stopped_rows` | `in_pool`、`pool_of` | `rounds_decide.py` を読んだ | `in_pool` を使う。`pool_of` はキーの無い記録と文字列でない値を `""` にまとめるので、決定 3 の 2 つの扱いを分けられず使えない |
-| `spent` | `plan`、`first_extend`、`next_slot`、`reserve_short` | 同上 | すべて使う。止まる経路（「今の姿」の (a)〜(c)）と同じ計算にするため、新しい計算を書かない |
+| `spent_plan` | `plan`、`first_extend`、`next_slot`、`reserve_short` | 同上 | すべて使う。止まる経路（「今の姿」の (a)〜(c)）と同じ計算にするため、新しい計算を書かない |
 | `stopped_head` | `unreviewed_fix`、`_sha_keys` | 同上 | 使えない。どちらも「読まれていない修正があるか」を返し、どのコミットかを返さない。修正の並べ方（`fix` の後に `test_fixes`）だけそろえる |
 | `handed_known` | `FindingJournal.pending` | `grep -n 'def pending' plugins/ndf/src/ndf/domains/crossreview/journal.py` | 呼び手が `pending` の 2 つ目を渡す。比べる部分は新しく書く |
 | `exhausted_detail` | `no_reserve_detail` | `rounds_decide.py` を読んだ | 使う。前に `EXHAUSTED_REUSED` を置くだけにする |
@@ -143,7 +143,7 @@ Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `stopped_rows` | 別の名前の区分の `max_rounds`・`changes_required` で記録を返す | 同じ区分・`errored`・判定待ちの記録あり・今の区分が空で None | `pool` が文字列でないと `Unjudgeable`。`pool` キーが無いと None |
-| `spent` | (a)・(b)・(c) の記録で計画を返す。通常枠を残したまま延長枠を下げて (c) で止まった記録（最後のラウンドに読まれていない critical の修正がある）でも、同じ上限なら計画を返す | 通常ラウンドの途中の記録で None。延長枠を上げると None。`--max-rounds` を上げると (b) でも None。通常枠を残した (c) は `--max-rounds` を上げても計画を返す | `kind` の無い記録で `Unjudgeable` |
+| `spent_plan` | (a)・(b)・(c) の記録で計画を返す。通常枠を残したまま延長枠を下げて (c) で止まった記録（最後のラウンドに読まれていない critical の修正がある）でも、同じ上限なら計画を返す | 通常ラウンドの途中の記録で None。延長枠を上げると None。`--max-rounds` を上げると (b) でも None。通常枠を残した (c) は `--max-rounds` を上げても計画を返す | `kind` の無い記録で `Unjudgeable` |
 | `stopped_head` | 送った修正の `pushed` | 全件を見送った修正（`advanced` が偽で `pushed` 無し）ならラウンドの `head` | `test_fixes` がコミットを進めたのに `pushed` が無いと、前の `fix` の `pushed` へ戻らずに `Unjudgeable` |
 | `handed_known` | 同じ id と本文で真 | `handed_given` が無い・まだ決めていない内容が無いと真 | 同じ id で本文が違うと偽 |
 
@@ -239,7 +239,7 @@ Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_exhausted` | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 新設 | `_exhausted(run: _Run, recorded: int) -> Optional[tuple[str, list[Mapping[str, Any]], rd.RoundPlan]]` | 決定 1 の (0)〜(5) がすべてそろえば、止まりの文・止まった区分の記録・`spent` が返した計画を返す。`recorded` は `_plan` が書き換える前の `gate_rejections` |
+| `_exhausted` | `plugins/ndf/src/ndf/domains/crossreview/drive.py` | 新設 | `_exhausted(run: _Run, recorded: int) -> Optional[tuple[str, list[Mapping[str, Any]], rd.RoundPlan]]` | 決定 1 の (0)〜(5) がすべてそろえば、止まりの文・止まった区分の記録・`spent_plan` が返した計画を返す。`recorded` は `_plan` が書き換える前の `gate_rejections` |
 | `_reserve_stop` | 同上 | 新設 | `_reserve_stop(run: _Run, plan: rd.RoundPlan, pool: str, rows: Sequence[Mapping[str, Any]]) -> str` | 延長枠不足の停止の状態を `run` に入れ、止まりの文を返す。`run.stop` を `("incomplete", <no_reserve_detail の文>)` に、`run.extension` を `fin.extension_record(rd.required_extension(plan), _unread_fix(rows[-1]))` にする。`_no_reserve` と、(c) の停止を返し直す経路の両方が呼ぶ |
 | `_no_reserve` | 同上 | 変更 | `_no_reserve(run, plan, first, resumed) -> Outcome`（変えない） | 振る舞いは変えない。停止の状態を入れる部分を `_reserve_stop(run, plan, _run_pool(run), _pooled(run))` に任せる |
 | `_keeping` | 同上 | 変更 | `_keeping(run, slot, prep, got, launch) -> Launcher`（変えない） | 判定待ちの記録を書く保存で、`run.data` の `gate_rejections` も写して書く（r6-7 の直し。下の `_plan` の項） |
@@ -252,12 +252,12 @@ Git の起動が必要な決定 1 の (3) は、`scope_decide` の節の関数�
 - `_exhausted`
   - 事後条件: 次の順に確かめ、外れたところで None を返す
     1. `stopped_rows`（判定の対象か）
-    2. `spent`（決定 1 の (1)・(1')）
+    2. `spent_plan`（決定 1 の (1)・(1')）
     3. `stopped_head` と今の HEAD の比較（決定 1 の (2)）
     4. `run.cfg.gate_rejections <= recorded`（決定 1 の (4)）
     5. `handed_known(rows[-1], run.journal.pending(run.cfg.handed)[1])`
     6. `same_conditions(rows[-1], _basis(run, head, run.cfg.may_fill), drive_tests.test_settings(run))`（決定 1 の (3)）。`test_settings` が `DriveStopped` を送ったら、比べられない欠けとして扱う（下の異常系の表）
-  - 事後条件: すべて当たれば `(exhausted_detail(plan, <止まった区分>, run.cfg.settings.limits_ignored), rows, plan)` を返す（`plan` は `spent` が返した計画）
+  - 事後条件: すべて当たれば `(exhausted_detail(plan, <止まった区分>, run.cfg.settings.limits_ignored), rows, plan)` を返す（`plan` は `spent_plan` が返した計画）
   - 事後条件: `Unjudgeable` を受けたか、`same_conditions` が None なら、注意に載せて None を返す
   - 副作用: Git の起動（`rev-parse HEAD` を 1 回。手順 6 まで進めば設定の読み込みを 0 か 1 回）
 - `_drive_rounds`
