@@ -151,7 +151,7 @@
 | `ndf lanes idle set` | `plan`（string・必須・位置）<br>`--pin`（integer・任意）: 課題の番号<br>`--exclude`（integer・任意）: 課題の番号<br>`--clear`（integer・任意）: 課題の番号<br>`--reason`（string・必須） |
 | `ndf lanes idle show` | `plan`（string・必須・位置） |
 | `ndf lanes init` | `plan_file`（string・必須・位置）: 並列開発計画か、単独のスプリント実行計画のファイル<br>`sprint_plan_files`（array of string・任意・位置）: 先頭に並列開発計画を渡すときは、レーンが参照するスプリント実行計画のファイルをすべて続けて渡す。先頭にスプリント実行計画を渡すときは、追加のファイルを渡さない |
-| `ndf lanes keep` | `plan`（string・必須・位置）<br>`--lock-fd`（integer・任意）: 移行で引き継いだ排他のディスクリプタ（置き換わるときだけ付く） |
+| `ndf lanes keep` | `plan`（string・必須・位置）<br>`--lock-fd`（integer・任意）: 移行で引き継いだ排他のディスクリプタ（置き換わるときだけ付く）<br>`--succeed`（boolean・任意）: 前の見守りプロセスの後を継ぐ（排他が空くのを決まった秒まで待つ。start が必要なときだけ付ける） |
 | `ndf lanes lane add` | `plan`（string・必須・位置）<br>`lane_file`（string・必須・位置）<br>`sprint_plan_file`（string・任意・位置）: 足すレーンが参照するスプリント実行計画のファイル<br>`--replace`（string・任意）: 作業から作った未着手の行を中止し、足すレーンへ移す（足すレーンは作業 1 つのスプリント実行計画を参照する）<br>`--request`（string・任意） |
 | `ndf lanes move` | `plan`（string・必須・位置）<br>`from_lane`（string・必須・位置）<br>`row`（string・必須・位置）<br>`to_lane`（string・必須・位置）<br>`--reason`（string・必須） |
 | `ndf lanes question` | `plan`（string・必須・位置）<br>`--wrapper`（string・必須）: 質問を出したレーンのラッパーの名前（NDF_RELAY_NAME）<br>`--question`（string・必須）: hook が書いた質問のファイル（question.json） |

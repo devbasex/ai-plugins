@@ -154,6 +154,7 @@ def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[s
     if a.prior in RECOVERED_STATES:
         lane.request_recovery(conn, pid, "organizer")
     view, _ = lane.read_plan(conn, pid)
+    a.down_keeper = keep.last_keeper_pid(view)
     summary = f"計画 {view.name} のステートマシンを作った（{model.label(view.state)}・レーン {len(view.lanes)}）"
     return _ok(summary, plan_id=pid, plan=view.name, state=view.state)
 
@@ -637,6 +638,25 @@ def _where(cwd: Path, repo: str | None = None) -> run.Where:
         return run.Where(root=root, url=url, repo=command.repo_id(cwd), cwd=cwd)
 
 
+def _launch_keeper(down_keeper: Optional[int], plan: str, record: Path, cwd: Path) -> Optional[int]:
+    """見守りプロセスを起動して pid を返す。起動しなければ None。`keep.succession` の中で呼ぶ。
+
+    待っている後継が居れば起動しない。見守りプロセスが居なければ通常の起動をする。居て、排他を持つ pid が最新の知らせの
+    `keeper_pid`（知らせを書いて終わる途中）と同じなら、後継（`--succeed`）を起動して記録する。それ以外は正常に動いているので省く。
+    """
+    if keep.waiting_successor(record) is not None:
+        return None
+    env = dict(os.environ)
+    if not keep.alive(record):
+        return keep.detach(plan, cwd, env)
+    owner = keep.holder(record)
+    if owner is None or owner != down_keeper:
+        return None
+    pid = keep.detach(plan, cwd, env, succeed=True)
+    keep.mark_successor(record, pid)
+    return pid
+
+
 class KeepStartError(Exception):
     """見守りプロセスの起動の値を書けない・起動できない（`start` が `precondition` で止まる）。"""
 
@@ -651,7 +671,9 @@ def _detach_keep(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -
     record = run.record_dir(where.cwd, plan)
     try:
         keep.save_start(record, where.cwd, os.environ)
-        out["metrics"]["keep_pid"] = None if keep.alive(record) else keep.detach(plan, where.cwd, dict(os.environ))
+        # 起動の判断は 1 つの排他の中で行う（同時に打った `start` が後継を重ねて起動しない。#5550 の決定 7）
+        with keep.succession(record):
+            out["metrics"]["keep_pid"] = _launch_keeper(getattr(a, "down_keeper", None), plan, record, where.cwd)
     except OSError as exc:
         raise KeepStartError(f"見守りプロセスを起動できない（計画 {plan} は始まっている。直して start を打ち直す）: {exc}") from exc
 
@@ -761,7 +783,7 @@ def _cmd_keep(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     """
     # 耐久ワークフローの目印（#4050 の決定 23）。起動する子が受け継ぐ
     os.environ[identity.env_name("lanes-run")] = a.plan
-    final = keep.run(where, a.plan, lock_fd=a.lock_fd)
+    final = keep.run(where, a.plan, lock_fd=a.lock_fd, succeed=a.succeed)
     outcome = final["outcome"]
     if outcome == keep.GAVE_UP:
         return result.stopped(TOOL, "work_stopped", f"計画 {a.plan} の耐久ワークフローの起動し直しをやめた: {final['reason']}")

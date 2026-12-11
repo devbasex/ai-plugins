@@ -254,6 +254,10 @@
         "--lock-fd": {
           "type": "integer",
           "description": "移行で引き継いだ排他のディスクリプタ（置き換わるときだけ付く）"
+        },
+        "--succeed": {
+          "type": "boolean",
+          "description": "前の見守りプロセスの後を継ぐ（排他が空くのを決まった秒まで待つ。start が必要なときだけ付ける）"
         }
       },
       "required": [

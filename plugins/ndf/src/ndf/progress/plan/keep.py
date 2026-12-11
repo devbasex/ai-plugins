@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import json
 import os
@@ -20,12 +21,14 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, Any, Optional
 
+import psutil
 import tenacity
+from filelock import FileLock
 
 from ndf import identity
 from ndf.contracts import causes, facts, limits
@@ -42,6 +45,12 @@ from ndf.values import URL_USERINFO
 # 計画の記録の保存先（`plan_run.record_dir`）の中の、起動し直しに使う値のファイルと、見守りプロセスの排他のファイル
 START_FILE = "start.json"
 KEEP_LOCK = "keep.lock"
+# 後を継ぐ見守りプロセス（`--succeed`）の記録と、`start` の起動の判断を直列にする排他のファイル（#5550 の決定 7）
+SUCCEED_FILE = "keep.succeed"
+SUCCEED_LOCK = "keep.succeed.lock"
+SUCCEED_LIMITS = "plan.keep-succeed"
+# 計画の DB の書き込みが混み合ったときの試し直しの間隔（`cause.store-busy`）
+BUSY_LIMITS = "cause.store-busy"
 # 見守りプロセスが計画のステートマシンへ書くときの書き手（`contracts/workflow/progress.json` の `actors`）
 ACTOR = "keeper"
 # `run` の結果の `outcome` のうち、見守りプロセスが付ける語
@@ -218,13 +227,96 @@ def alive(record: Path) -> bool:
         return not durable_locks.try_flock(handle, fcntl.LOCK_EX)
 
 
-def detach(plan: str, cwd: Path, env: Mapping[str, str]) -> int:
-    """`ndf lanes keep <計画>` を切り離して起動し、pid を返す。出力は計画の記録の保存先の `run.log` へ足していく。"""
+def hold_lock_until(record: Path, seconds: float, interval: float, ports: "Ports", fd: Optional[int] = None) -> Optional[IO[str]]:
+    """`hold_lock` が取れるまで `interval` 秒おきに `seconds` 秒まで試す（上限ちょうどで最後に 1 回試す）。取れなければ None。"""
+    deadline = ports.clock() + seconds
+    # 上限の時刻ちょうどで最後に 1 回試して止める。待ちは `ports.sleep`、時刻は `ports.clock`
+    retrying = tenacity.Retrying(
+        retry=tenacity.retry_if_result(lambda got: got is None),
+        stop=lambda _: ports.clock() >= deadline,
+        wait=lambda _: interval,
+        sleep=ports.sleep,
+        retry_error_callback=lambda _: None,
+    )
+    return retrying(hold_lock, record, fd)
+
+
+def holder(record: Path) -> Optional[int]:
+    """`keep.lock` に書かれた、排他を持つ見守りプロセスの pid。ファイルが無い・読めない・数でなければ None。"""
+    try:
+        return int((record / KEEP_LOCK).read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):  # noqa: NDF401 ファイル: 無い・読めない・数でないときは排他の主を知らない
+        return None
+
+
+@contextlib.contextmanager
+def succession(record: Path) -> Iterator[None]:
+    """`start` の起動の判断と `keep.succeed` の読み書きを直列にする排他（`keep.succeed.lock`、待つ形）。
+
+    ファイルは置き換えも削除もしない（inode が変わると、古い inode で待つ側と新しいファイルを開く側が別々に取れる）。
+    """
+    record.mkdir(parents=True, exist_ok=True)
+    with FileLock(record / SUCCEED_LOCK):
+        yield
+
+
+def _pid_alive(pid: int) -> bool:
+    return psutil.pid_exists(pid)
+
+
+def _successor(record: Path) -> Optional[int]:
+    try:
+        got = json.loads((record / SUCCEED_FILE).read_text(encoding="utf-8")).get("pid")
+    except (OSError, ValueError, AttributeError):  # noqa: NDF401 ファイル: 無い・壊れた記録は後継が居ないとして扱う
+        return None
+    return got if isinstance(got, int) and not isinstance(got, bool) else None
+
+
+def waiting_successor(record: Path, running: Optional[Callable[[int], bool]] = None) -> Optional[int]:
+    """排他を待っている後継の pid。`succession` の中で呼ぶ。後継が排他を取った後・記録が無い／壊れているときは None。
+
+    記録の pid のプロセスが動いていなければ、記録を消して None を返す（異常終了で消せなかった記録の片付け）。
+    """
+    pid = _successor(record)
+    if pid is None:
+        return None
+    if not (running or _pid_alive)(pid):
+        (record / SUCCEED_FILE).unlink(missing_ok=True)
+        return None
+    return None if holder(record) == pid else pid
+
+
+def mark_successor(record: Path, pid: int) -> None:
+    """後継の pid を `keep.succeed` へ書く（`succession` の中で。一時ファイルを置き換える形）。"""
+    record.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=record, prefix=f"{SUCCEED_FILE}.")
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        json.dump({"pid": pid}, out)
+    os.replace(tmp, record / SUCCEED_FILE)
+
+
+def clear_successor(record: Path, pid: int) -> None:
+    """`keep.succeed` の pid が `pid` と同じときだけ消す（`succession` の中で）。"""
+    if _successor(record) == pid:
+        (record / SUCCEED_FILE).unlink(missing_ok=True)
+
+
+def last_keeper_pid(view: Any) -> Optional[int]:
+    """最新の起動し直しをやめた知らせ（閉じたものを含む）に、見守りプロセスが載せた自分の pid。無ければ None。"""
+    downs = [r for r in view.requests.values() if r.body.get("kind") == keep_decide.RUN_DOWN and r.body.get("gave_up")]
+    got = downs[-1].body.get("keeper_pid") if downs else None
+    return got if isinstance(got, int) and not isinstance(got, bool) else None
+
+
+def detach(plan: str, cwd: Path, env: Mapping[str, str], succeed: bool = False) -> int:
+    """`ndf lanes keep <計画>` を切り離して起動し、pid を返す。出力は計画の記録の保存先の `run.log` へ足していく。
+
+    `succeed` が真なら `--succeed`（前の見守りプロセスが排他を放すのを待って継ぐ）を付ける。"""
     where = plan_run.record_dir(cwd, plan)
     where.mkdir(parents=True, exist_ok=True)
     with (where / plan_run.RUN_LOG).open("ab") as log:
         proc = subprocess.Popen(
-            [str(launch.entry()), "lanes", "keep", plan],
+            [str(launch.entry()), "lanes", "keep", plan, *(["--succeed"] if succeed else [])],
             stdin=subprocess.DEVNULL,
             stdout=log,
             stderr=subprocess.STDOUT,
@@ -287,19 +379,45 @@ def _popen_run(argv: Sequence[str], cwd: Path, log: IO[bytes]) -> Child:
     )
 
 
-def _open_checked(conn: Any, pid: str, plan: str, body: dict[str, Any], reason: str) -> str:
-    view, _ = lane.read_plan(conn, pid)
+def _open_checked(conn: Any, pid: str, plan: str, body: dict[str, Any], reason: str, view: Optional[lane.PlanView] = None) -> str:
+    if view is None:
+        view, _ = lane.read_plan(conn, pid)
     body, note = keep_decide.checked_requests(plan, body, {k: r.lane for k, r in view.requests.items()})
     return table.open_request(conn, pid, body, f"{reason}。{note}" if note else reason, ACTOR, view=view)
 
 
-def _open_run_down(where: plan_run.Where, plan: str, body: dict[str, Any], reason: str) -> str:
-    """知らせを開き、リクエストのキーを返す。`body` の `requests` は、計画に保存したリクエストとそのレーンの組と突き合わせる
-    （`keep_decide.checked_requests`）。突き合わせと採番には、同じトランザクションで読んだ 1 つの計画を使う。
+@dataclass(frozen=True)
+class StartCheck:
+    """知らせを開く前に、`start` が先に確定したかを確かめる材料。`workflow` があればその実行の ID（`rerun` が真なら `--rerun` の ID）、
+    無ければ目印 `since`（最後に反映した `start` の位置。計画の事象の番号）。どちらも無ければ確かめない。"""
+
+    workflow: Optional[str] = None
+    rerun: bool = False
+    since: Optional[int] = None
+
+
+def _started_first(events: Sequence[Any], check: StartCheck) -> bool:
+    """見守りプロセスの知らせより先に、`start` が確定していたか（失敗した実行の ID か、目印の番号で確かめる。時刻は比べない）。"""
+    if check.workflow is not None:
+        got = table.resumed_for(events, check.workflow)
+        return got.rerun if check.rerun else got.failed
+    return check.since is not None and any(e.draft.kind == "plan_resumed" and e.seq > check.since for e in events)
+
+
+def _open_run_down(where: plan_run.Where, plan: str, body: dict[str, Any], reason: str, check: Optional[StartCheck] = None) -> str | int:
+    """計画の排他（`lock_plan`）の中で、`start` が先に確定したかを確かめ、確定していなければ知らせを開く（#5550 の決定 7）。
+
+    開いたときはリクエストのキーを返す。`start` が先だったとき（`check` を渡したときだけ）は何も書かず、同じトランザクションで読んだ
+    計画の事象の最後の番号（次の目印）を返す。確かめの中身は `StartCheck`。`body` の `requests` は、計画に保存した
+    リクエストとそのレーンの組と突き合わせる（`keep_decide.checked_requests`）。突き合わせと採番には、同じトランザクションで読んだ 1 つの計画を使う。
     """
     pid = table.plan_id(where.repo, plan)
     with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
-        return _open_checked(conn, pid, plan, body, reason)
+        lane.lock_plan(conn, pid)
+        view, events = lane.read_plan(conn, pid)
+        if check is not None and _started_first(events, check):
+            return max(e.seq for e in events)
+        return _open_checked(conn, pid, plan, body, reason, view)
 
 
 def _replace_run_down(where: plan_run.Where, plan: str, key: str, body: dict[str, Any], reason: str) -> bool:
@@ -325,11 +443,13 @@ def _run_down_open(where: plan_run.Where, plan: str, key: str) -> bool:
     return key in {r.key for r in view.open_requests()}
 
 
-def _run_down_told(where: plan_run.Where, plan: str) -> bool:
-    """形の番号の違いの知らせ（`gave_up` が偽の `run_down`）を、開いたものも閉じたものも含めて既に書いたか。"""
+def _run_down_told(where: plan_run.Where, plan: str) -> tuple[bool, int]:
+    """形の番号の違いの知らせ（`gave_up` が偽の `run_down`）を、開いたものも閉じたものも含めて既に書いたかと、同じ読みで得た
+    計画の事象の最後の番号（見守りプロセスの最初の目印。事象が無ければ 0）。"""
     with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
-        view, _ = lane.read_plan(conn, table.plan_id(where.repo, plan))
-    return any(r.body.get("kind") == keep_decide.RUN_DOWN and not r.body.get("gave_up") for r in view.requests.values())
+        view, events = lane.read_plan(conn, table.plan_id(where.repo, plan))
+    told = any(r.body.get("kind") == keep_decide.RUN_DOWN and not r.body.get("gave_up") for r in view.requests.values())
+    return told, max((e.seq for e in events), default=0)
 
 
 def _exec_keep(entry: str, argv: list[str]) -> None:
@@ -344,13 +464,13 @@ class Ports:
     own_entry: Callable[[], Path] = launch.entry
     spawn: Callable[[Sequence[str], Path, IO[bytes]], Child] = _popen_run
     probe: Callable[[Path, str, Path], Optional[str]] = probe
-    open_run_down: Callable[[plan_run.Where, str, dict[str, Any], str], str] = _open_run_down
+    open_run_down: Callable[..., str | int] = _open_run_down
     replace_run_down: Callable[[plan_run.Where, str, str, dict[str, Any], str], bool] = _replace_run_down
     run_down_open: Callable[[plan_run.Where, str, str], bool] = _run_down_open
     failed_among: Callable[[plan_run.Where, str, Sequence[str]], Optional[list[str]]] = lambda where, plan, ids: run_failed.failed_among(
         where.root, plan_run.durable_key(plan), ids
     )
-    run_down_told: Callable[[plan_run.Where, str], bool] = _run_down_told
+    run_down_told: Callable[[plan_run.Where, str], tuple[bool, int]] = _run_down_told
     replace: Callable[[str, list[str]], None] = _exec_keep
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], float] = time.monotonic
@@ -412,15 +532,23 @@ def _stop_child(child: Child, seconds: float) -> None:
         child.wait()
 
 
-def run(where: plan_run.Where, plan: str, ports: Ports = PORTS, lock_fd: Optional[int] = None) -> dict[str, Any]:
+def run(where: plan_run.Where, plan: str, ports: Ports = PORTS, lock_fd: Optional[int] = None, succeed: bool = False) -> dict[str, Any]:
     """排他を取り、計画が終わるまで `keep_decide.decide` の手を行う。結果は `outcome` を持つ辞書。
 
     終わるのは、子が計画の終わりの語で終わった（`outcome` はその語）・起動し直しをやめた（`gave_up`）・排他を取れなかった
     （`already`。何もしない）ときである。移行（`migrate`）では、子を止めて排他を引き継げるようにし、導入済みのバージョンの
     `ndf lanes keep` へ自分を置き換える（戻らない。差し替えた口が戻ったときは `migrated`）。
+
+    `succeed` が真なら前の見守りプロセスの後継で、排他を待たずに終わらず、`plan.keep-succeed` の秒まで空くのを待つ。取れても
+    取れなくても、子を起動する前（か終わる前）に、`start` が書いた自分の後継の記録（`keep.succeed`）を消す。
     """
     record = plan_run.record_dir(where.cwd, plan)
-    lock = hold_lock(record, lock_fd)
+    if succeed:
+        lock = hold_lock_until(record, limits.seconds(SUCCEED_LIMITS), limits.value(SUCCEED_LIMITS, "interval"), ports, lock_fd)
+        with succession(record):
+            clear_successor(record, os.getpid())
+    else:
+        lock = hold_lock(record, lock_fd)
     if lock is None:
         return {"outcome": ALREADY}
     with lock:
@@ -431,13 +559,27 @@ def run(where: plan_run.Where, plan: str, ports: Ports = PORTS, lock_fd: Optiona
     return ended
 
 
+@dataclass(frozen=True)
+class _Notice:
+    """書き込みを待つ起動し直しをやめた知らせ。混雑の試し直しは、組んだ知らせをそのまま書く。"""
+
+    body: dict[str, Any]
+    reason: str
+    workflow: Optional[str]
+    rerun: bool
+    seen: keep_decide.Seen
+    # 実行記録を読めずに知らせた（開いた後に読み直して知らせ直す。`reverify`）
+    unreadable: bool
+
+
 class _Keeper:
     """見守りプロセスの 1 回の実行（排他を持っている間）。子と判断の状態を持ち、判断の手を 1 つずつ行う。"""
 
     def __init__(self, where: plan_run.Where, plan: str, record: Path, lock: IO[str], ports: Ports) -> None:
         self.where, self.plan, self.record, self.lock, self.ports = where, plan, record, lock, ports
         self.pol = policy()
-        self.state = keep_decide.State(own=str(launch.OWN_VERSION), told_format=ports.run_down_told(where, plan))
+        told, self.since = ports.run_down_told(where, plan)
+        self.state = keep_decide.State(own=str(launch.OWN_VERSION), told_format=told)
         self.log = record / plan_run.RUN_LOG
         self.child: Optional[Child] = None
         self.started, self.offset = 0.0, 0
@@ -447,6 +589,10 @@ class _Keeper:
         self.unverified: Optional[tuple[str, keep_decide.Seen]] = None
         # 読み直しで読めた、実行記録で失敗したこの計画の実行の ID（読めるまで None）
         self.reread: Optional[list[str]] = None
+        # 最後に反映した `start` の位置（計画の事象の番号。この番号より後の `plan_resumed` は、まだ反映していない `start`）
+        # 計画の DB の混雑で書けなかった知らせ（次の見回りで、子を起動せずに書き込みだけを試し直す）と、試し直した回数
+        self.pending_notice: Optional[_Notice] = None
+        self.busy_retries = 0
 
     def loop(self) -> dict[str, Any]:
         """終わりの手が結果を置くまで、観測 → 判断 → 手を繰り返す。"""
@@ -460,6 +606,9 @@ class _Keeper:
             "migrate": self._hand_migrate,
         }
         while self.ended is None:
+            if self.pending_notice is not None:
+                self._retry_notice()
+                continue
             seen = self._observe_child()
             step, self.state = keep_decide.decide(self.pol, self.state, seen)
             hands[step.kind](step, seen)
@@ -493,7 +642,16 @@ class _Keeper:
         return (keep_decide.OTHER if cause == keep_decide.WORKFLOW_FAILED and not items else cause), reason, items
 
     def _body(self, cause: str, reason: str, items: dict[str, Any]) -> dict[str, Any]:
-        return {"kind": keep_decide.RUN_DOWN, "gave_up": True, "reason": reason, "log": str(self.log), "cause": cause, **items}
+        # `keeper_pid` は、`start` が後継の要否を決めるのに使う（排他を持つ pid との一致）
+        return {
+            "kind": keep_decide.RUN_DOWN,
+            "gave_up": True,
+            "reason": reason,
+            "log": str(self.log),
+            "cause": cause,
+            "keeper_pid": os.getpid(),
+            **items,
+        }
 
     def reverify(self) -> None:
         """実行記録を読めずに知らせた後、上限（`Policy.attempts` 回、間隔は倍々で `max_seconds` まで）まで読み直して知らせ直す。
@@ -573,12 +731,43 @@ class _Keeper:
             else f"同じ失敗が {self.pol.attempts} 回続いたので"
         )
         _runlog(self.record, f"{why}起動し直しをやめる（{reason}）")
-        key = self.ports.open_run_down(
-            self.where, self.plan, self._body(cause, reason, items), f"耐久ワークフローの起動し直しをやめた: {reason}"
+        workflow = items.get("workflow") if cause == keep_decide.WORKFLOW_FAILED else None
+        rerun = seen.failure is not None and seen.failure.get("rerun") is True
+        self.pending_notice = _Notice(
+            self._body(cause, reason, items), f"耐久ワークフローの起動し直しをやめた: {reason}", workflow, rerun, seen, runs is None
         )
-        if runs is None:
-            self.unverified = (key, seen)
-        self.ended = {"outcome": GAVE_UP, "reason": reason}
+        self._write_notice()
+
+    def _write_notice(self) -> None:
+        """知らせを開く書き込みを 1 回打つ。開いたら終わる。`start` が先に確定していたら、開かずに見守りを続ける。
+        計画の DB が混み合っていれば、知らせを残して次の見回りに任せる（見守りプロセスは終わらない）。"""
+        notice = self.pending_notice
+        assert notice is not None
+        try:
+            got = self.ports.open_run_down(
+                self.where, self.plan, notice.body, notice.reason, StartCheck(notice.workflow, notice.rerun, self.since)
+            )
+        except store.StoreBusy:
+            _runlog(self.record, "計画の DB が混み合い、知らせを開けなかった。子を起動せずに書き込みだけを試し直す")
+            return
+        self.pending_notice = None
+        if isinstance(got, int):
+            # 先に `start` が確定していた。採用した `plan_resumed` を次に抑えに使わないよう、その番号を目印にして続ける
+            self.since, self.child = got, None
+            self.state = replace(self.state, failures=0, last_error=None)
+            self.busy_retries = 0
+            _runlog(self.record, "知らせを開く前に start が確定していたので、知らせを開かずに耐久ワークフローを起動し直す")
+            return
+        if notice.unreadable:
+            self.unverified = (got, notice.seen)
+        self.ended = {"outcome": GAVE_UP, "reason": notice.body["reason"]}
+
+    def _retry_notice(self) -> None:
+        """混雑で書けなかった知らせの書き込みだけを、`cause.store-busy` の間隔（倍々で頭打ち）の後に試し直す。回数の上限は持たない。"""
+        interval = limits.value(BUSY_LIMITS, "interval") * limits.value(BUSY_LIMITS, "factor") ** self.busy_retries
+        self.busy_retries += 1
+        self.ports.sleep(min(interval, limits.value(BUSY_LIMITS, "max_interval")))
+        self._write_notice()
 
     def _hand_finish(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
         self.ended = {"outcome": seen.outcome}

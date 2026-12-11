@@ -1,0 +1,8 @@
+{
+  "summary": "後を継ぐ見守りプロセス（ndf lanes keep --succeed。#5550 の決定 7）が、前の見守りプロセスの排他（keep.lock）が空くのを待つ上限の秒（seconds）と試す間隔（interval）。前の見守りプロセスは知らせをコミットした後に終わるだけなので、排他はすぐ空く。間隔は短く繰り返して重なりを取り損ねないための値で、見回りの間隔より短い",
+  "seconds": 30,
+  "interval": 1,
+  "read_by": [
+    "ndf.progress.plan.keep"
+  ]
+}
