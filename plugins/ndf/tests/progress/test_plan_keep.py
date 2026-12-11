@@ -365,6 +365,13 @@ def test_ensure_counts_a_successor_waiting_for_the_lock_as_a_running_keeper(tmp_
     assert got == ("up", None) and calls == []
 
 
+def test_ensure_does_not_wait_for_a_start_holding_the_succession_lock(tmp_path, monkeypatch):
+    # `start` が起動の判断の排他を持っている間は、待たずに起動を見送り、次の確認に回す
+    with keep.succession(tmp_path / "rec"):
+        got, calls = _ensure(tmp_path, monkeypatch, _view(), saved={"CLAUDE_CONFIG_DIR": "/c"})
+    assert got == ("up", None) and calls == []
+
+
 @pytest.mark.parametrize(
     "view, saved",
     [

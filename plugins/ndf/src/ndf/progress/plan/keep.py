@@ -29,6 +29,7 @@ from typing import IO, Any, Optional
 import psutil
 import tenacity
 from filelock import FileLock
+from filelock import Timeout as FileLockTimeout
 
 from ndf import identity
 from ndf.contracts import causes, facts, limits
@@ -268,6 +269,22 @@ def succession(record: Path) -> Iterator[None]:
         yield
 
 
+@contextlib.contextmanager
+def try_succession(record: Path) -> Iterator[bool]:
+    """`succession` と同じ排他を待たずに取る。取れれば真を、ほかの誰か（`start` の起動・後継の引き継ぎ）が持っていれば偽を返す。"""
+    record.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(record / SUCCEED_LOCK, timeout=0)
+    try:
+        lock.acquire()
+    except FileLockTimeout:
+        yield False
+        return
+    try:
+        yield True
+    finally:
+        lock.release()
+
+
 def _pid_alive(pid: int) -> bool:
     return psutil.pid_exists(pid)
 
@@ -278,7 +295,7 @@ def lineage() -> set[int]:
     me = psutil.Process()
     try:
         return {me.pid, *(p.pid for p in me.parents())}
-    except psutil.Error:  # noqa: NDF401 プロセス: 祖先を読めないときは自分の pid だけで照らす
+    except psutil.Error:  # 祖先を読めないときは自分の pid だけで照らす
         return {me.pid}
 
 
@@ -367,9 +384,10 @@ def ensure(where: plan_run.Where, plan: str, view: lane.PlanView, environ: Mappi
     record = plan_run.record_dir(where.cwd, plan)
     if alive(record):
         return "up", None
-    # 前の見守りプロセスが排他を放してから後継が取るまでの間は、待っている後継を見守りプロセスとして数える（`start` と同じ排他で判断する）
-    with succession(record):
-        if alive(record) or waiting_successor(record) is not None:
+    # 前の見守りプロセスが排他を放してから後継が取るまでの間は、待っている後継を見守りプロセスとして数える（`start` と同じ排他で判断する）。
+    # 排他は待たない（`lanes wait` の期限を越えて止まらない）。ほかの誰かが持っていれば、起動か引き継ぎの最中なので起動を見送り、次の確認に回す
+    with try_succession(record) as got:
+        if not got or alive(record) or waiting_successor(record) is not None:
             return "up", None
         saved = read_start(record)
         if saved is None or not keep_decide.restartable(saved["counted"], gave_up_open(view)):
