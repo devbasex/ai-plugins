@@ -47,7 +47,7 @@ NDF は、利用者が直接起動しない会話や処理を、利用者に代�
 | ラッパーの会話・作業を任せた AI・起動し直した耐久ワークフロー | Redmine の API キーが届かない | 親の環境にあれば、同じ値で届く |
 | 並列開発計画のレーン | リレーハブが空文字で上書きするので届かない | リレーハブは上書きしない。届くかは、レーンを動かす tmux のサーバーの環境で決まり、NDF は保証しない |
 | キーが無いときの案内 | 「`ndf relay run` が起動した会話にはキーを渡さない」と案内する | この案内を出さない |
-| 並列開発計画のレーンの Redmine の接続先（`REDMINE_URL`） | レーンを起動した依頼元の値が入る。キーは空文字で上書きされるので、キーと組み合わさらない | キーと同じく tmux のサーバーの環境から受け取る。キーと接続先が別々の環境から来て、キーが別の Redmine へ送られることは無い |
+| 並列開発計画のレーンで受け継いだ Redmine の接続先とキー | 接続先（`REDMINE_URL`）は依頼元の値が入る。キーは空文字で上書きされるので、使われない | 受け継いだ接続先とキーの組が、レーンの起動を依頼した環境の組と一致するときだけ使う。一致しなければ、キーが無いときと同じく Redmine へ接続せずに止まる。キーが別の Redmine へ送られることも、別の Redmine の同じ番号のチケットを読み書きすることも無い |
 | プロジェクトが決めるテスト・静的解析・リリースの設定の手順 | `ndf` の起動の直後にキーを取り除くので、キーが渡らない | これまでどおりキーを渡さない。テストの設定の許可（`test.env_allow`）が `*` や `REDMINE_*` でも渡さない |
 | 子へ渡さない、ほかの変数 | 環境変数の表の列 `child` などが決める | 変えない |
 
@@ -72,7 +72,7 @@ NDF は、利用者が直接起動しない会話や処理を、利用者に代�
 含む:
 - Redmine の API キーを取り除く 3 か所（`ndf` の起動の直後の `take_key`・`session_env.child_env`・`hub.spawn_env`）を外すこと
 - キーが無いときの案内のうち、「`ndf relay run` が起動した会話にはキーを渡さない」の部分と、手順書の同じ回避の説明を外すこと
-- 3 か所を外すことで新しく開く次の 2 つの漏れ口を閉じること。レーンで、キーと接続先が別々の環境から組み合わさること（受け入れ条件 6）。プロジェクトが決めるテスト・静的解析・リリースの設定の手順へキーが渡り、失敗の出力から書き出されること（受け入れ条件 7）
+- 3 か所を外すことで新しく開く次の 2 つの漏れ口を閉じること。レーンで、依頼元と違うキーと接続先の組を使うこと（受け入れ条件 6）。プロジェクトが決めるテスト・静的解析・リリースの設定の手順へキーが渡り、失敗の出力から書き出されること（受け入れ条件 7）
 
 含まない:
 - レーンで Redmine を使うこと。[#5574](https://github.com/devbasex/ai-plugins/issues/5574) で redmine-cli の設定ファイル（`~/.redmine-cli.yaml`）に任せる
@@ -96,10 +96,15 @@ NDF は、利用者が直接起動しない会話や処理を、利用者に代�
 - [ ] 3. `REDMINE_API_KEY` を持つ環境で `ndf` が作業を任せた AI（環境変数 `NDF_AI_CHILD` が `1` の子）を起動すると、その子の環境に同じ値の `REDMINE_API_KEY` がある
 - [ ] 4. 見守りプロセスの環境に `REDMINE_API_KEY` があるとき、見守りプロセスが起動し直した耐久ワークフローの環境に、同じ値の `REDMINE_API_KEY` がある
 - [ ] 5. ラッパーが起動した会話で Redmine のキーが無いとき、NDF が止まって出す説明に「`ndf relay run` が起動した会話にはキーを渡さない」の案内が出ない
-- [ ] 6. レーンのラッパーは、`REDMINE_URL` を、`REDMINE_API_KEY` と同じ tmux のサーバーの環境から受け取る。依頼した `ndf` のプロセスの `REDMINE_URL` を、tmux のセッションを作る引数で渡さない
-- [ ] 7. `ndf` のプロセスの環境に `REDMINE_API_KEY` があっても、プロジェクトが決めるテスト・静的解析のコマンドと、リリースの設定の手順（`.ndf/release.json` の `steps`。`ndf release-steps assemble` が承認を求めるリリース PR を組み立てるときに実行する）の環境には入らない。テストの設定の許可（`test.env_allow`）が `*` や `REDMINE_*` でも入らない
+- [ ] 6. レーンの中で NDF が Redmine へ接続するのは、レーンが受け継いだ `REDMINE_URL` と `REDMINE_API_KEY` の組が、レーンの起動を依頼した `ndf` のプロセスの組と一致するときだけである。一致しないとき（キーだけ違う・接続先だけ違う・両方違う）と、依頼元にどちらかが無かったときは、接続せずに止まり、受け継いだ組が依頼元と違うことを理由に出す。組が tmux のサーバーのグローバル環境・tmux の設定 `update-environment` で取り込んだ値・セッションを作る引数のどこから来ても同じである
+- [ ] 7. `ndf` のプロセスの環境に `REDMINE_API_KEY` があっても、プロジェクトが決めるテスト・静的解析のコマンド（cross-review のテスト、cross-refactoring のテストの一覧の収集と検証、`ndf route test` のテストを含む）と、リリースの設定の手順（`.ndf/release.json` の `steps`。`ndf release-steps assemble` が承認を求めるリリース PR を組み立てるときに実行する）の環境には入らない。テストの設定の許可（`test.env_allow`）が `*` や `REDMINE_*` でも入らない
 
 条件 6・7 は、2026-12-11 の設計レビュー（[#5627](https://github.com/devbasex/ai-plugins/pull/5627)）の指摘を受けて足した。3 か所を外すだけでは、レーンでキーが別の Redmine へ送られることと、テストやリリースの手順の失敗の出力にキーが書き出されることが新しく起きるためである。条件 1〜5 の文は変えていない。
+
+同じ日の 2 回目のレビュー（[#5627](https://github.com/devbasex/ai-plugins/pull/5627)）の指摘を受けて、条件 6・7 の文を次のとおり変えた。
+
+- 条件 6: ~~レーンのラッパーは、`REDMINE_URL` を、`REDMINE_API_KEY` と同じ tmux のサーバーの環境から受け取る。依頼した `ndf` のプロセスの `REDMINE_URL` を、tmux のセッションを作る引数で渡さない~~ → 上の文へ変更（2026-12-11）。tmux は利用者の設定 `update-environment` に挙げた変数を今回の依頼元から取り込むので、引数で渡さないだけでは接続先だけが入れ替わる。さらに、同じ環境から来た組でも、別の Redmine のために起動した tmux のサーバーのものかもしれない。そのため、経路ではなく、使う時に組を依頼元と比べる条件にした
+- 条件 7: 対象に、cross-refactoring のテストの一覧の収集と検証、`ndf route test` のテストを足した（2026-12-11）。これらはテストの設定の許可を通らず、親の環境をそのまま渡していたため
 
 ## 非機能の条件
 
@@ -121,7 +126,7 @@ NDF は、利用者が直接起動しない会話や処理を、利用者に代�
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/adapters/test_redmine.py plugins/ndf/tests/adapters/test_redact_output.py plugins/ndf/tests/domains/relay/test_relay_redmine_key.py plugins/ndf/tests/progress/test_plan_keep.py plugins/ndf/tests/progress/test_run_tickets.py plugins/ndf/tests/domains/tickets plugins/ndf/tests/domains/records plugins/ndf/tests/domains/release/test_acceptance_ensure.py plugins/ndf/tests/core/test_issue_body.py plugins/ndf/tests/domains/backlog plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py plugins/ndf/tests/domains/relay/test_relay_hub.py plugins/ndf/tests/testing/test_slots.py plugins/ndf/tests/domains/release/test_release_files.py -q -n 4` |
+| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/adapters/test_redmine.py plugins/ndf/tests/adapters/test_redact_output.py plugins/ndf/tests/domains/relay/test_relay_redmine_key.py plugins/ndf/tests/progress/test_plan_keep.py plugins/ndf/tests/progress/test_run_tickets.py plugins/ndf/tests/domains/tickets plugins/ndf/tests/domains/records plugins/ndf/tests/domains/release/test_acceptance_ensure.py plugins/ndf/tests/core/test_issue_body.py plugins/ndf/tests/domains/backlog plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py plugins/ndf/tests/domains/relay/test_relay_hub.py plugins/ndf/tests/testing/test_slots.py plugins/ndf/tests/testing/test_command.py plugins/ndf/tests/domains/release/test_release_files.py -q -n 4` |
 | 手動確認 | 下の「リリース後の確認の計画」のとおり |
 
 受け入れ条件ごとのテスト:
@@ -131,8 +136,8 @@ NDF は、利用者が直接起動しない会話や処理を、利用者に代�
 | 1・2・3 | `domains/relay/test_relay_redmine_key.py` |
 | 4 | `progress/test_plan_keep.py` |
 | 5 | `domains/tickets/`、`domains/records/`、`domains/release/test_acceptance_ensure.py`、`progress/test_run_tickets.py` |
-| 6 | `domains/relay/test_relay_hub.py` |
-| 7 | `testing/test_slots.py`、`domains/release/test_release_files.py` |
+| 6 | `domains/relay/test_relay_hub.py`、`adapters/test_redmine.py` |
+| 7 | `testing/test_slots.py`、`testing/test_command.py`、`domains/release/test_release_files.py` |
 
 ## リリース後の確認の計画
 
