@@ -71,6 +71,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "uv_sync_args": {
+          "$ref": "#/$defs/uv_sync_args",
+          "description": "worktree を作った直後に打つ uv sync --frozen へ足す引数（例: --all-extras）。uv.lock があるときだけ使う。無ければ何も足さない"
         }
       }
     },
@@ -313,6 +317,13 @@
           "description": "空きの下限の GiB。0 は空きを確かめない"
         }
       }
+    },
+    "uv_sync_args": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "uv sync --frozen へ足す引数の並び"
     }
   },
   "x-ndf-location": "main",

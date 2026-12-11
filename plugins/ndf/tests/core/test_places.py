@@ -386,7 +386,7 @@ def test_every_untracked_location_in_the_repository_has_a_class():
 def test_ignored_by_points_to_an_untracked_parent_that_ignores_itself():
     rows = _rows()
     children = [r for r in rows.values() if "ignored_by" in r]
-    assert {r["id"] for r in children} == {"ndf-state", "ndf-locks", "worktree-trash", "release-record", "cross-work"}
+    assert {r["id"] for r in children} == {"ndf-state", "ndf-locks", "worktree-trash", "release-record", "cross-work", "uv-cache"}
     for row in children:
         parent = rows[row["ignored_by"]]
         assert "ignored_by" not in parent and not parent["tracked"], row["id"]

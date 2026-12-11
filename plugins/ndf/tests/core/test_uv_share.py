@@ -1,0 +1,309 @@
+"""依存物の共有（`ndf.core.uv_share`）の単体テスト（#5008 の受け入れ条件 1〜4）。
+
+`run`（子のプロセス）と装置番号（`disk_space.device`）を差し替え、打つコマンドと環境変数を確かめる。
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from ndf.core import disk_space, places, uv_share
+
+
+def _done(code=0, out="", err=""):
+    return subprocess.CompletedProcess([], code, out, err)
+
+
+class FakeRun:
+    """`run` の差し替え。`uv cache dir` には `cache`、`uv sync` には `sync` の結果を返し、呼び出しを覚える。"""
+
+    def __init__(self, cache=None, sync=None):
+        self.cache, self.sync, self.calls = cache, sync or _done(), []
+
+    def __call__(self, cmd, **kwargs):
+        self.calls.append(SimpleNamespace(cmd=list(cmd), **kwargs))
+        if list(cmd)[:3] == ["uv", "cache", "dir"]:
+            if isinstance(self.cache, Exception):
+                raise self.cache
+            return self.cache
+        if isinstance(self.sync, Exception):
+            raise self.sync
+        return self.sync
+
+    def syncs(self):
+        return [c for c in self.calls if c.cmd[:2] == ["uv", "sync"]]
+
+
+@pytest.fixture
+def env(tmp_path, monkeypatch):
+    """worktree（`uv.lock` あり）・uv のキャッシュ・NDF の保存先を一時ディレクトリへ置き、装置番号を表で差し替える。"""
+    wt = tmp_path / "wt"
+    wt.mkdir()
+    (wt / "uv.lock").write_text("", encoding="utf-8")
+    default_cache = tmp_path / "home" / ".cache" / "uv"
+    ndf_cache = tmp_path / "main" / ".ndf" / "var" / "uv-cache"
+    fake = SimpleNamespace(wt=wt, default_cache=default_cache, ndf_cache=ndf_cache, devices={}, args=None, prepared=[], uv=True)
+    # 既定は全部が同じファイルシステム
+    fake.devices = {wt: 1, default_cache: 1, ndf_cache: 1}
+
+    def device(path):
+        path = Path(path)
+        current = path
+        while current not in fake.devices:
+            if current.parent == current:
+                raise FileNotFoundError(2, "No such file", str(path))
+            current = current.parent
+        return current, fake.devices[current]
+
+    def prepare(name, cwd, environ=None):
+        assert name == "uv-cache"
+        if isinstance(fake.prepared, Exception):
+            raise fake.prepared
+        return ndf_cache
+
+    monkeypatch.setattr(uv_share.disk_space, "device", device)
+    monkeypatch.setattr(uv_share.places, "resolve", lambda name, cwd, environ=None: ndf_cache)
+    monkeypatch.setattr(uv_share.places, "prepare", prepare)
+    monkeypatch.setattr(uv_share.shutil, "which", lambda name: "/usr/bin/uv" if fake.uv else None)
+    monkeypatch.setattr(uv_share, "sync_args", lambda cwd: fake.args if fake.args is not None else ())
+    monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
+    return fake
+
+
+def _cache(env, path=None):
+    return _done(out=f"{path or env.default_cache}\n")
+
+
+# --- share: 正常 ---
+
+
+def test_share_runs_uv_sync_frozen_in_worktree_root(env):
+    run = FakeRun(cache=_cache(env))
+    got = uv_share.share(env.wt, run)
+    assert got.result == uv_share.PREPARED
+    (sync,) = run.syncs()
+    assert sync.cmd == ["uv", "sync", "--frozen"]
+    assert sync.cwd == env.wt
+    assert got.warning() is None
+
+
+def test_share_appends_configured_args_after_frozen_in_order(env):
+    env.args = ("--all-extras", "--group", "lint")
+    run = FakeRun(cache=_cache(env))
+    uv_share.share(env.wt, run)
+    assert run.syncs()[0].cmd == ["uv", "sync", "--frozen", "--all-extras", "--group", "lint"]
+
+
+def test_share_drops_uv_project_environment_and_keeps_default_cache(env, monkeypatch):
+    monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "/elsewhere/venv")
+    monkeypatch.delenv("UV_CACHE_DIR", raising=False)
+    run = FakeRun(cache=_cache(env))
+    uv_share.share(env.wt, run)
+    sync_env = run.syncs()[0].env
+    assert "UV_PROJECT_ENVIRONMENT" not in sync_env
+    assert "UV_CACHE_DIR" not in sync_env
+
+
+def test_share_passes_ndf_cache_when_default_cache_is_on_another_filesystem(env):
+    env.devices[env.default_cache] = 2
+    run = FakeRun(cache=_cache(env))
+    got = uv_share.share(env.wt, run)
+    assert got.result == uv_share.PREPARED
+    assert run.syncs()[0].env["UV_CACHE_DIR"] == str(env.ndf_cache)
+    assert got.cache == env.ndf_cache
+
+
+def test_share_timeout_comes_from_the_limits(env):
+    run = FakeRun(cache=_cache(env))
+    uv_share.share(env.wt, run)
+    assert run.syncs()[0].timeout == uv_share.limits.value(uv_share.POLICY, "seconds")
+
+
+# --- share: 打たない・失敗 ---
+
+
+def test_share_skips_without_uv_lock_and_does_not_warn(env):
+    (env.wt / "uv.lock").unlink()
+    run = FakeRun(cache=_cache(env))
+    got = uv_share.share(env.wt, run)
+    assert got.result == uv_share.SKIPPED
+    assert got.warning() is None
+    assert run.calls == []
+
+
+def test_share_skips_when_uv_is_missing_and_warns(env):
+    env.uv = False
+    run = FakeRun(cache=_cache(env))
+    got = uv_share.share(env.wt, run)
+    assert got.result == uv_share.SKIPPED
+    assert got.warning()
+    assert run.calls == []
+
+
+def test_share_skips_when_venv_already_exists_and_keeps_it(env):
+    (env.wt / ".venv").mkdir()
+    (env.wt / ".venv" / "keep").write_text("x", encoding="utf-8")
+    run = FakeRun(cache=_cache(env))
+    got = uv_share.share(env.wt, run)
+    assert got.result == uv_share.SKIPPED
+    assert (env.wt / ".venv" / "keep").exists()
+    assert run.syncs() == []
+
+
+def test_share_skips_when_both_caches_are_on_another_filesystem(env):
+    env.devices[env.default_cache] = 2
+    env.devices[env.ndf_cache] = 3
+    run = FakeRun(cache=_cache(env))
+    got = uv_share.share(env.wt, run)
+    assert got.result == uv_share.SKIPPED
+    assert got.warning()
+    assert run.syncs() == []
+
+
+def test_share_skips_when_ndf_cache_cannot_be_prepared(env):
+    env.devices[env.default_cache] = 2
+    env.prepared = places.PlaceError("precondition", "作れない")
+    got = uv_share.share(env.wt, FakeRun(cache=_cache(env)))
+    assert got.result == uv_share.SKIPPED
+    assert "作れない" in got.warning()
+
+
+def test_share_fails_without_running_uv_when_setting_is_invalid(env, monkeypatch):
+    def broken(cwd):
+        raise disk_space.FloorInvalid("設定の deps.uv_sync_args が規則に合わない")
+
+    monkeypatch.setattr(uv_share, "sync_args", broken)
+    run = FakeRun(cache=_cache(env))
+    got = uv_share.share(env.wt, run)
+    assert got.result == uv_share.FAILED
+    assert "deps.uv_sync_args" in got.warning()
+    assert run.syncs() == []
+
+
+def test_share_fails_removes_partial_venv_and_shows_stderr_tail(env):
+    class Partial(FakeRun):
+        def __call__(self, cmd, **kwargs):
+            if list(cmd)[:2] == ["uv", "sync"]:
+                (env.wt / ".venv").mkdir()
+            return super().__call__(cmd, **kwargs)
+
+    err = "\n".join(f"line {i}" for i in range(50))
+    run = Partial(cache=_cache(env), sync=_done(code=2, err=err))
+    got = uv_share.share(env.wt, run)
+    assert got.result == uv_share.FAILED
+    assert not (env.wt / ".venv").exists()
+    warning = got.warning()
+    assert "line 49" in warning
+    assert "line 30" in warning
+    assert "line 29" not in warning
+
+
+def test_share_fails_on_timeout_and_removes_partial_venv(env):
+    class Partial(FakeRun):
+        def __call__(self, cmd, **kwargs):
+            if list(cmd)[:2] == ["uv", "sync"]:
+                (env.wt / ".venv").mkdir()
+            return super().__call__(cmd, **kwargs)
+
+    run = Partial(cache=_cache(env), sync=subprocess.TimeoutExpired(["uv"], 600))
+    got = uv_share.share(env.wt, run)
+    assert got.result == uv_share.FAILED
+    assert not (env.wt / ".venv").exists()
+    assert got.warning()
+
+
+def test_share_fails_when_uv_cannot_start(env):
+    run = FakeRun(cache=_cache(env), sync=FileNotFoundError(2, "No such file", "uv"))
+    assert uv_share.share(env.wt, run).result == uv_share.FAILED
+
+
+# --- choose_cache ---
+
+
+def test_choose_cache_default_on_same_filesystem_passes_nothing(env):
+    assert uv_share.choose_cache(env.wt, FakeRun(cache=_cache(env))) == (env.default_cache, False, "")
+
+
+def test_choose_cache_uses_nearest_existing_parent_of_default_cache(env):
+    del env.devices[env.default_cache]
+    env.devices[env.default_cache.parent.parent.parent] = 1
+    deep = env.default_cache / "wheels"
+    assert uv_share.choose_cache(env.wt, FakeRun(cache=_cache(env, deep))) == (deep, False, "")
+
+
+def test_choose_cache_other_default_and_same_ndf_cache_passes_env(env):
+    env.devices[env.default_cache] = 2
+    assert uv_share.choose_cache(env.wt, FakeRun(cache=_cache(env))) == (env.ndf_cache, True, "")
+
+
+def test_choose_cache_tries_ndf_cache_when_uv_cache_dir_fails(env):
+    assert uv_share.choose_cache(env.wt, FakeRun(cache=_done(code=2))) == (env.ndf_cache, True, "")
+
+
+def test_choose_cache_tries_ndf_cache_when_uv_cache_dir_cannot_start(env):
+    run = FakeRun(cache=FileNotFoundError(2, "No such file", "uv"))
+    assert uv_share.choose_cache(env.wt, run) == (env.ndf_cache, True, "")
+
+
+def test_choose_cache_gives_reason_when_both_are_on_another_filesystem(env):
+    env.devices[env.default_cache] = 2
+    env.devices[env.ndf_cache] = 3
+    cache, pass_env, reason = uv_share.choose_cache(env.wt, FakeRun(cache=_cache(env)))
+    assert (cache, pass_env) == (None, False)
+    assert reason
+
+
+def test_choose_cache_gives_reason_when_ndf_cache_cannot_be_prepared(env):
+    env.devices[env.default_cache] = 2
+    env.prepared = places.PlaceError("precondition", "作れない")
+    cache, pass_env, reason = uv_share.choose_cache(env.wt, FakeRun(cache=_cache(env)))
+    assert (cache, pass_env) == (None, False)
+    assert "作れない" in reason
+
+
+# --- Shared ---
+
+
+def test_shared_item_has_kind_name_result_and_detail(env):
+    shared = uv_share.Shared(uv_share.PREPARED, "キャッシュ x", env.default_cache, worktree=env.wt)
+    assert shared.item() == {"kind": "uv_share", "name": str(env.wt), "result": "prepared", "detail": "キャッシュ x"}
+
+
+# --- sync_args（本物の設定ファイルを読む） ---
+
+
+@pytest.fixture
+def real_args(monkeypatch, tmp_path):
+    path = tmp_path / ".ndf" / "worktree.json"
+    monkeypatch.setattr(uv_share.disk_space.places, "settings_path", lambda row, cwd: path)
+
+    def write(body):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(body), encoding="utf-8")
+
+    return write
+
+
+def test_sync_args_returns_tuple_of_strings(real_args, tmp_path):
+    real_args({"version": 1, "deps": {"uv_sync_args": ["--all-extras", "--group", "lint"]}})
+    assert uv_share.sync_args(tmp_path) == ("--all-extras", "--group", "lint")
+
+
+def test_sync_args_empty_list_and_missing_setting_give_empty_tuple(real_args, tmp_path):
+    assert uv_share.sync_args(tmp_path) == ()
+    real_args({"version": 1, "deps": {"uv_sync_args": []}})
+    assert uv_share.sync_args(tmp_path) == ()
+    real_args({"version": 1})
+    assert uv_share.sync_args(tmp_path) == ()
+
+
+@pytest.mark.parametrize("value", ["--all-extras", [1], ["--a", None], {"a": 1}])
+def test_sync_args_rejects_non_string_lists(real_args, tmp_path, value):
+    real_args({"version": 1, "deps": {"uv_sync_args": value}})
+    with pytest.raises(disk_space.FloorInvalid):
+        uv_share.sync_args(tmp_path)
