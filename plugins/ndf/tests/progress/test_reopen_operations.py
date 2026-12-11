@@ -15,7 +15,7 @@ from progress_records import Records, load_sibling
 from result_json import last_result
 
 from ndf.adapters.github import Authored, GitHubError
-from ndf.core import merge_approval
+from ndf.core import merge_approval, merge_revocations
 from ndf.progress import command, gate, invoke, model, records, reopening, run, store
 from ndf.progress.gate import asking, finishing
 
@@ -326,7 +326,7 @@ def test_an_mvv_approval_is_matched_by_its_comment(note, left):
     hub.comments_of[7] = [Authored(hub.login, "OWNER", body, f"url-{n}", author_id=hub.account_id) for n in (1, 2)]
 
     revocation = merge_approval.Revocation(target, frozenset({f"url-{note}"}), "reopen:x")
-    merge_approval.write_revocations(hub, [revocation], hub.viewer())
+    merge_revocations.write_revocations(hub, [revocation], hub.viewer())
 
     judged = merge_approval.merge_judgment(merge_approval.merge_rows(hub, 7, hub.viewer()), target)
     assert (judged.url if judged is not None else None) == left
@@ -341,7 +341,7 @@ def test_revoking_an_old_head_leaves_a_pr_queued_with_an_approved_head():
     for record, target in (("old", old), ("now", now)):
         merge_approval.write_merge_row(hub, merge_approval.MergeRow("approved", "user", target, True, record), hub.viewer())
 
-    merge_approval.write_revocations(hub, [merge_approval.Revocation(old, frozenset({"old"}), "reopen:x")], hub.viewer())
+    merge_revocations.write_revocations(hub, [merge_approval.Revocation(old, frozenset({"old"}), "reopen:x")], hub.viewer())
 
     assert hub.dequeued == []
 
@@ -354,7 +354,7 @@ def test_revocations_read_the_comments_of_a_pr_once():
     hub.calls.clear()
 
     revocations = [merge_approval.Revocation(t, frozenset({str(n)}), f"reopen:{n}") for n, t in enumerate(targets)]
-    merge_approval.write_revocations(hub, revocations, hub.viewer())
+    merge_revocations.write_revocations(hub, revocations, hub.viewer())
 
     assert hub.calls == ["comments", "post_comment", "post_comment"]
     assert hub.dequeued == [7]
@@ -427,7 +427,7 @@ def test_an_approval_that_no_account_can_merge_with_does_not_refuse(repo, st, en
     else:
         trail = merge_approval.merge_rows(env.hub, target.number, env.hub.viewer())[0]
         revocation = merge_approval.Revocation(target, frozenset({trail.record_id}), "reopen:x")
-        merge_approval.write_revocations(env.hub, [revocation], env.hub.viewer())
+        merge_revocations.write_revocations(env.hub, [revocation], env.hub.viewer())
     env.hub.account_id = 2
 
     out = _retry(capsys, tid, DESIGN, "--later", "keep")
@@ -447,9 +447,9 @@ def test_approvals_written_by_two_accounts_are_revoked_one_account_at_a_time():
 
     hub.account_id = 1
     with pytest.raises(merge_approval.TrailError, match="承認を書いたアカウント"):
-        merge_approval.write_revocations(hub, [revocation], hub.viewer())
+        merge_revocations.write_revocations(hub, [revocation], hub.viewer())
     hub.account_id = 2
-    merge_approval.write_revocations(hub, [revocation], hub.viewer())
+    merge_revocations.write_revocations(hub, [revocation], hub.viewer())
 
     for account in (1, 2):
         hub.account_id = account
@@ -467,10 +467,10 @@ def test_the_same_record_id_written_by_two_accounts_is_still_held_by_the_other()
 
     hub.account_id = 1
     with pytest.raises(merge_approval.TrailError, match="承認を書いたアカウント"):
-        merge_approval.write_revocations(hub, [revocation], hub.viewer())
+        merge_revocations.write_revocations(hub, [revocation], hub.viewer())
     assert hub.dequeued == [7]
     hub.account_id = 2
-    merge_approval.write_revocations(hub, [revocation], hub.viewer())
+    merge_revocations.write_revocations(hub, [revocation], hub.viewer())
     assert merge_approval.merge_judgment(merge_approval.merge_rows(hub, 7, hub.viewer()), target) is None
 
 
@@ -484,7 +484,7 @@ def test_another_account_holding_a_revoked_approval_leaves_the_queue_even_with_a
     revocation = merge_approval.Revocation(target, frozenset({"gone"}), "reopen:x")
 
     with pytest.raises(merge_approval.TrailError, match="承認を書いたアカウント"):
-        merge_approval.write_revocations(hub, [revocation], hub.viewer())
+        merge_revocations.write_revocations(hub, [revocation], hub.viewer())
 
     assert hub.dequeued == [7]
 
@@ -498,8 +498,8 @@ def test_a_revoked_approval_stays_revoked_without_the_later_rejection(gone):
         merge_approval.write_merge_row(hub, merge_approval.MergeRow(answer, "user", target, True, record), hub.viewer())
     revocation = merge_approval.Revocation(target, frozenset({"yes"}), "reopen:x")
 
-    merge_approval.write_revocations(hub, [revocation], hub.viewer())
-    merge_approval.write_revocations(hub, [revocation], hub.viewer())
+    merge_revocations.write_revocations(hub, [revocation], hub.viewer())
+    merge_revocations.write_revocations(hub, [revocation], hub.viewer())
 
     comments = hub.comments_of[7]
     assert len(comments) == 3
@@ -516,7 +516,7 @@ def test_a_revocation_of_another_repository_touches_nothing():
     revocation = merge_approval.Revocation(target, frozenset({"r0"}), "reopen:x")
 
     with pytest.raises(merge_approval.TrailError, match="o/other"):
-        merge_approval.write_revocations(hub, [revocation], hub.viewer())
+        merge_revocations.write_revocations(hub, [revocation], hub.viewer())
 
     assert hub.calls == [] and hub.dequeued == []
 

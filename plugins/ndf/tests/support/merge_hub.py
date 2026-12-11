@@ -334,7 +334,7 @@ class MergeHub:
     ) -> github_merge.Dequeued:
         """`GitHub.dequeue` の結果の表（マージ済み・キューに無い・項目の入れ替わり・失敗・外した）を真似る。
 
-        `keep` を渡す呼び方（承認の取り消し `merge_approval.write_revocations`）は、キューの状態を問わずに外したと数え、
+        `keep` を渡す呼び方（承認の取り消し `merge_revocations.write_revocations`）は、キューの状態を問わずに外したと数え、
         今のマージ先と HEAD で `keep` が真なら外さない（`superseded`）。"""
         if keep is not None:
             held = self.pulls_of.get(number)
