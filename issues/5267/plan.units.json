@@ -54,6 +54,8 @@
       "files": [
         "plugins/ndf/src/ndf/progress/gate/answering.py::_matching_question",
         "plugins/ndf/src/ndf/progress/gate/answering.py::_check_answer",
+        "plugins/ndf/src/ndf/progress/gate/answering.py::_check_added",
+        "plugins/ndf/src/ndf/progress/gate/answering.py::_drafts",
         "plugins/ndf/tests/progress/test_add_design.py"
       ],
       "lines": 150,
@@ -82,8 +84,10 @@
       "title": "取り込みの後処理と、足した Issue のスプリントの PR への知らせ",
       "files": [
         "plugins/ndf/src/ndf/progress/add_import.py",
-        "plugins/ndf/src/ndf/domains/release/acceptance_record.py::sprint_pull_issues",
         "plugins/ndf/src/ndf/domains/records/cleanup_stage.py::closing_issues",
+        "plugins/ndf/src/ndf/domains/records/cleanup_stage.py::record_cleanup_stage",
+        "plugins/ndf/src/ndf/domains/records/cli.py::_cleanup_stage",
+        "plugins/ndf/skills/merged/SKILL.md",
         "plugins/ndf/tests/progress/test_add_design.py"
       ],
       "lines": 350,

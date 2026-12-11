@@ -21,11 +21,12 @@ plugins/ndf/src/ndf/
 │       └── answering.py       # 追加の設計の質問への回答の照合
 ├── core/plan/review_units_decide.py   # Unit に承認した HEAD を持たせる
 └── domains/
-    ├── release/acceptance_record.py   # スプリントの PR の本文と印付きのコメントから Issue を集める
-    └── records/cleanup_stage.py       # 上の関数を通す
+    └── records/
+        ├── cleanup_stage.py           # 閉じる Issue に、取り込みの記録の Issue を足す
+        └── cli.py                     # cleanup-stage に --machine を足す
 ```
 
-依存の向き: `run.py` → `add_import.py` → `design_record.py`・`store.py`。`add_design.py` → `design_record.py`・`gate/entry.py`・`store.py`。`gate/answering.py` → `design_record.py`。`units_guard.py` → `design_record.py`・`plan_runs.py`。`units_invoke.py` → `plan_runs.py`・`units_read.py`・`review_units_decide.py`。`domains/records/cleanup_stage.py` → `domains/release/acceptance_record.py`。`design_record.py` は `add_import.py`・`add_design.py` を import しないので、循環はありません。
+依存の向き: `run.py` → `add_import.py` → `design_record.py`・`store.py`。`add_design.py` → `design_record.py`・`gate/entry.py`・`store.py`。`gate/answering.py` → `design_record.py`。`units_guard.py` → `design_record.py`・`plan_runs.py`。`units_invoke.py` → `plan_runs.py`・`units_read.py`・`review_units_decide.py`。`domains/records/cli.py` → `progress/design_record.py`・`domains/records/cleanup_stage.py`（`cli.py` は今も `progress` の `store`・`command` を import している）。`design_record.py` は `add_import.py`・`add_design.py` を import しないので、循環はありません。
 
 分け方の理由: 取り込みは `run.py`（983 行）に置くと行数の上限（1,000 行）を超えます。そのため、設計書のとおり `add_import.py` に置き、`run.py` は呼び出しと排他だけを持ちます。承認の記録を読む関数（元の承認・追加・世代・取り込み待ち）は `design_record.py` だけに置き、`add_design`・回答・取り込み・工程「実装」が同じ読み方を使います（決定 2）。`units_invoke.py`（996 行）には呼び出しの差し替えだけを置き、判定は `units_read.py` に置きます。`units_invoke.py` の行数を増やさないため、今の `approved_texts` と `_task_texts` を `units_read.py` へ移し、空いた行に呼び出しを足します。
 
@@ -34,10 +35,10 @@ plugins/ndf/src/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `src/ndf/progress/add_design.py` | 新設 | PR とユニットのファイルを確かめ、追加の設計の質問を作る | `design_record`・`gate/entry`・`store`・`units_files` | モジュール | `cmd_add_design`・`added_dirs`・`refusal`・`added_target`（新設） |
-| `src/ndf/progress/add_import.py` | 新設 | 取り込み待ちを調べ、取り込み・失効・再開・後処理を行う | `design_record`・`store`・`adapters/git`・`adapters/github` | モジュール | `import_pending`・`resume_prepared`・`blocker`・`merge_commit`・`push_merge`・`after_import`・`sync_worktree`・`report_pull`・`notify_sprint_pull`（新設） |
+| `src/ndf/progress/add_import.py` | 新設 | 取り込み待ちを調べ、取り込み・失効・再開・後処理を行う | `design_record`・`store`・`adapters/git`・`adapters/github` | モジュール | `import_pending`・`resume_prepared`・`blocker`・`merge_changes`・`notice_body`・`merge_commit`・`push_merge`・`after_import`・`sync_worktree`・`report_pull`・`notify_sprint_pull`（新設） |
 | `src/ndf/progress/command.py` | 変更 | `add-design` を登録する | `add_design` | モジュール | パーサーの組み立て（登録の行だけ） |
 | `src/ndf/progress/run.py` | 変更 | `next` から取り込みを呼び、デプロイの開始を `approval_lock` の中で書き、工程「実装」の完了で照合する | `add_import`・`units_guard` | モジュール | `advance`・`_start_once`・`_finish_stage`（変更） |
-| `src/ndf/progress/design_record.py` | 変更 | 元の承認の記録と有効な追加・承認の世代・取り込み待ちを読む | `run_view`・`store` | モジュール | `added_records`・`pending_additions`・`prepared_imports`・`approval_generation`・`approved_records`・`deadline_reason`（新設）、`mismatches`（変更） |
+| `src/ndf/progress/design_record.py` | 変更 | 元の承認の記録と有効な追加・承認の世代・取り込み待ちを読む | `run_view`・`store` | モジュール | `added_records`・`pending_additions`・`prepared_imports`・`approval_generation`・`approved_records`・`imported_issues`・`deadline_reason`（新設）、`mismatches`（変更） |
 | `src/ndf/progress/plan_runs.py` | 変更 | 工程の呼び出しに追加と世代を持たせる | 無し | `SprintPlan` | フィールドを足す |
 | `src/ndf/progress/units_guard.py` | 変更 | `SprintPlan` の追加と世代を埋め、完了の照合を返す | `design_record`・`plan_runs` | モジュール | `sprint_plan`（変更）、`completion_gaps`（新設） |
 | `src/ndf/progress/units_invoke.py` | 変更 | 承認の世代が違えば一覧を作り直し、ユニットごとの HEAD から本文を読む | `units_read`・`plan_runs` | モジュール | `run_stage`・`_units_from_files`・`_held_lineup`・`_announced`（変更）、`approved_texts`・`_task_texts`（`units_read.py` へ移す） |
@@ -45,8 +46,9 @@ plugins/ndf/src/ndf/
 | `src/ndf/progress/gate/entry.py` | 変更 | 承認ゲートの待ちでなくても、質問と承認資料と回答の `routes` を作る | 今の部品 | モジュール | `present_question`（新設）、`present`（変更） |
 | `src/ndf/progress/gate/answering.py` | 変更 | 追加の設計の質問への回答を、元と同じ照合と追加の条件で記録する | `design_record` | モジュール | `_matching_question`・`_check_answer`（変更） |
 | `src/ndf/core/plan/review_units_decide.py` | 変更 | ユニットに、承認した HEAD を持たせる | 無し | `Unit` | フィールドを足す |
-| `src/ndf/domains/release/acceptance_record.py` | 変更 | スプリントの PR の本文と、信用する作成者の印付きのコメントから Issue を集める | `adapters/github` | モジュール | `sprint_pull_issues`（新設） |
-| `src/ndf/domains/records/cleanup_stage.py` | 変更 | スプリントの PR から Issue を集めるときに上の関数を通す | `acceptance_record` | モジュール | `closing_issues`（変更） |
+| `src/ndf/domains/records/cleanup_stage.py` | 変更 | PR が閉じる Issue に、呼び手が渡した取り込みの記録の Issue を足す | 無し | モジュール | `closing_issues`・`record_cleanup_stage`（変更） |
+| `src/ndf/domains/records/cli.py` | 変更 | `ndf records cleanup-stage` が `--machine` を受け、取り込みの記録の Issue を渡す | `design_record`・`cleanup_stage` | モジュール | `_cleanup_stage`（変更）、パーサーの組み立て |
+| `skills/merged/SKILL.md` | 変更 | `ndf records cleanup-stage` にスプリントのステートマシンの ID を `--machine` で渡す | 無し | 無し | 無し |
 | `docs/contracts/commands.md` | 変更 | `ndf progress add-design` の引数と結果を載せる | 無し | 無し | 無し |
 | `skills/development-workflow/references/approval-answer.md`・`skills/progress-tracking/SKILL.md` | 変更 | 途中で足す設計 PR は `add-design` で問い、承認後は `next` を打つと定める | 無し | 無し | 無し |
 | `tests/progress/test_add_design.py` | 新設 | 質問の作成・回答・取り込み・失効・再開を縛る | `add_design`・`add_import` | 無し | 無し |
@@ -58,14 +60,15 @@ plugins/ndf/src/ndf/
 
 満たす決定: 決定 1、決定 3、決定 5、受け入れ条件 1・4、不変条件 I2
 
-分け方の理由: PR のファイルの一覧から足す Issue を決める処理（`added_dirs`）と、受け付けるかの判定（`refusal`）は、純粋な関数にします。どちらも、GitHub と git を読む部分（`cmd_add_design`）から分けます。断る条件が多く、入力の組で単体テストするためです。質問と承認資料は、今の設計承認ゲートの部品を `gate/entry.py` の `present_question` に分けて呼びます。これで、資料の書き方を 2 か所に持ちません（決定 1 の「同じ回答の経路に載せる」）。
+分け方の理由: PR の変更の一覧から足す Issue を決め、許さない変更を見つける処理（`added_dirs`）と、受け付けるかの判定（`refusal`）は、純粋な関数にします。どちらも、GitHub と git を読む部分（`cmd_add_design`）から分けます。断る条件が多く、入力の組で単体テストするためです。質問と承認資料は、今の設計承認ゲートの部品を `gate/entry.py` の `present_question` に分けて呼びます。これで、資料の書き方を 2 か所に持ちません（決定 1 の「同じ回答の経路に載せる」）。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `cmd_add_design` | `src/ndf/progress/add_design.py` | 新設 | `(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]` | PR を 1 回読み、確かめを通れば質問を作り、結果 JSON を返す |
-| `added_dirs` | 同上 | 新設 | `(paths: Sequence[str], sprint: Collection[int]) -> AddedDirs` | PR が足す `issues/<番号の並び>/` を読み、足す番号とディレクトリ、断る理由を返す |
+| `cmd_add_design` | `src/ndf/progress/add_design.py` | 新設 | `(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]` | PR を 1 回読み、変更の一覧を git で求め、確かめを通れば質問を作り、結果 JSON を返す |
+| `added_dirs` | 同上 | 新設 | `(changes: Sequence[Change], sprint: Collection[int]) -> AddedDirs` | 変更の全件に下の「変更の規則」を当て、足す番号とディレクトリ、断る理由と規則に外れたパスを返す |
+| `changed_files` | 同上 | 新設 | `(g: Git, base: str, head: str) -> list[Change]` | `git diff --name-status -z --no-renames <base> <head>` を 1 回起動し、変更の種類とパスを返す |
 | `refusal` | 同上 | 新設 | `(v: View, pull: PullFacts, dirs: AddedDirs) -> Optional[str]` | 設計書の `refused` の条件を上から順に当て、最初に当たった理由を返す |
 | `added_target` | 同上 | 新設 | `(v: View, pull: PullFacts, dirs: AddedDirs, tree: units_files.Tree) -> dict[str, Any]` | 元の記録と同じ形（PR・HEAD・対象の Issue・ユニット）の承認の対象を組む |
 | `present_question` | `src/ndf/progress/gate/entry.py` | 新設 | `(st: store.Store, v: View, q: Question, observe: Observe, how: Presenting) -> dict[str, Any]` | 質問から承認資料と回答の `routes` を作る（今の `present` の中の部品を切り出す） |
@@ -73,15 +76,33 @@ plugins/ndf/src/ndf/
 
 - `cmd_add_design`
   - 事前条件: ステートマシンが設計承認ゲートを持つ（`design_record.required`）
-  - 事後条件: `waiting` のときは、質問の ID `ndf-gate:1:add:<PR>` の質問と承認資料が保存されている。承認の記録・マージ・取り込みは無い
-  - 副作用: GitHub の読み取り（PR とファイルの一覧）、git の取得（PR の HEAD）、承認資料のファイルの書き込み
+  - 事後条件: `waiting` のときは、質問の ID `ndf-gate:1:add:<PR>` の質問と承認資料が保存されている。質問は、質問を作った時点の元の承認の回答の事象の番号（`base_seq`。`design_record.approval_seq_of` の値）を持つ。承認の記録・マージ・取り込みは無い
+  - 副作用: GitHub の読み取り（PR 1 回）、git の取得（PR の HEAD とスプリントブランチの先頭）、git の差分の読み取り（1 回）、承認資料のファイルの書き込み
+
+変更の一覧は、GitHub のファイルの一覧（上限があり、件数でページが増える）ではなく、git で求めます。比べる 2 点は、スプリントブランチの今の先頭と PR の HEAD の merge-base と、PR の HEAD です。取り込みが入れる変更と同じものを見るためです。
+
+#### 変更の規則
+
+追加の設計の承認で入れてよいのは、新しい Issue の設計文書の追加だけです（決定 3）。取り込みは PR の HEAD の全体をマージするので、この規則は PR のすべての変更に当てます。1 件でも外れる変更があれば、外れたパスを理由に載せて断ります。
+
+| 変更 | 扱い |
+| --- | --- |
+| 種類が追加（`A`）で、パスが `issues/<番号の並び>/` の直下の `requirements.md`・`design.md`・`design-detail.md`・`plan.md`・`plan.units.json` のどれか。番号の並びのどの番号もスプリントに無い | 許す。番号とディレクトリを足す対象に入れる |
+| 上の 5 つ以外のファイルの追加（新しい Issue のディレクトリの中でも、その下のディレクトリでも） | 断る（設計文書でない） |
+| `issues/` の外の変更（実装のコード・ワークフロー・設定・手順書など） | 断る（実装はユニットのレビューを通して入れる） |
+| 種類が変更（`M`）・削除（`D`）・種類の変更（`T`）の変更。パスによらない | 断る（既にあるファイルを変える） |
+| 番号の並びに、スプリントにある番号を含むディレクトリへの追加 | 断る（今の Issue のユニットを変える） |
+| 同じ番号が 2 つ以上のディレクトリにある | 断る |
+| 許す変更が 1 件も無い | 断る（新しい Issue のユニットのファイルが無い） |
+
+`--no-renames` を付けるので、名前の変更は削除と追加の 2 件として現れ、削除の行で断られます。取り込みも、作ったマージのコミット（M）とスプリントブランチの先頭（T）の差分に同じ規則を当てます（「取り込み」の `blocker`）。質問の後にスプリントブランチが進み、merge-base が変わっても、実際に入る変更で確かめるためです。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `refusal` | 断る | 設計承認ゲートが無い・完了か中止・元の承認が無い・期限切れ・宛先かリポジトリが違う | 判定 | 止める | `stopped`（`refused`）、終了コード 1。理由を載せる | 何も書かない。打ち直せる |
-| `added_dirs` | 断る | 新しい Issue のユニットのファイルが無い・同じ番号が 2 つ以上のディレクトリ・今の Issue の番号を含むディレクトリ・今の Issue のユニットのファイルを変える | 判定 | 止める | `stopped`（`refused`） | 同上 |
+| `added_dirs` | 断る | 「変更の規則」で断る変更がある | 判定 | 止める | `stopped`（`refused`）。規則に外れたパスと種類を載せる | 同上 |
 | `added_target` | ユニットのファイルが確かめを通らない | 大きさの上限・受け入れ条件の割り当て | `units_files.check_collected` | 止める | `stopped`（`invalid`）。ファイルのパスと規則 | 同上 |
 | `cmd_add_design` | 同じ PR の今の HEAD の承認がある | 打ち直し | `design_record.pending_additions` と取り込み済みの記録 | 書かずに返す | `ok`。次のコマンドに `ndf progress next` | 無し |
 | `cmd_add_design` | PR を読めない | 通信の失敗・API の上限 | `GitHubError` | 止める | `stopped`（`infra_wait`） | 何も書かない。打ち直せる |
@@ -90,17 +111,17 @@ plugins/ndf/src/ndf/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `added_dirs` | ディレクトリ名が `issues/<n>/` か `issues/<n>-<m>...` で、どの番号もスプリントに無い | 足す番号に入れる |
-| `added_dirs` | どれかの番号がスプリントにある | 断る（決定 3） |
-| `added_dirs` | 同じ番号が 2 つ以上のディレクトリにある | 断る |
-| `added_dirs` | 足すディレクトリが無い | 断る（新しい Issue のユニットのファイルが無い） |
+| `added_dirs` | すべての変更が「変更の規則」の 1 行目に当たる | 足す番号に入れる |
+| `added_dirs` | 1 件でもほかの行に当たる | 断る（決定 3）。当たった変更をすべて理由に載せる |
 | `refusal` | 工程「デプロイ」を始めた・スプリントの PR がベースブランチへマージされた | 断る。理由は設計書の「スプリントの成果は出荷の手続きに入った…」 |
 
 ### 内部のデータと定数
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `AddedDirs` | 型（`numbers`・`dirs`・`reason`） | `add_design.py` | 無し |
+| `AddedDirs` | 型（`numbers`・`dirs`・`reason`・`outside`） | `add_design.py`（`add_import.py` も import する） | 無し |
+| `Change` | 型（`status`・`path`） | 同上 | 無し |
+| `DESIGN_FILES` | 定数（新しい Issue のディレクトリに許すファイル名） | 同上 | `("requirements.md", "design.md", "design-detail.md", "plan.md", "plan.units.json")` |
 | `PullFacts` | 型（`repo`・`number`・`state`・`base`・`head`・`files`・`merged`） | `add_design.py`（`add_import.py` も import する） | 無し |
 | `ADDED_KIND` | 定数（回答の事象の `payload.kind`） | `design_record.py` | `"added_design"` |
 | `added_gate_id` | 関数（質問の ID） | `design_record.py` | `ndf-gate:1:add:<PR>` |
@@ -120,7 +141,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `added_dirs` | `issues/5250/` と `issues/5250-5256/` の形を読む | `issues/52500/` を `5250` と読まない | 今の Issue を含む・同じ番号が 2 つ・ユニットのファイルが無い |
+| `added_dirs` | `issues/5250/` と `issues/5250-5256/` の形を読む | `issues/52500/` を `5250` と読まない | 今の Issue を含む・同じ番号が 2 つ・ユニットのファイルが無い・新しい設計文書と一緒に実装のコードかワークフローを足すか変える・既存の設計文書を変える・名前の変更で断る |
 | `refusal` | 実装の前・実行中・終了で受け付ける | デプロイの開始の直前 | デプロイの後・スプリントの PR のマージの後・宛先違い |
 | `cmd_add_design` | 作業のプロセスが動いていても `waiting` と `routes` を返し、承認を書かない | 同じ HEAD の承認があれば `ok` | 確かめを通らないユニットのファイルで `invalid` |
 
@@ -128,18 +149,39 @@ plugins/ndf/src/ndf/
 
 満たす決定: 決定 1、決定 5、不変条件 I2
 
-分け方の理由: 追加の設計の回答は、今の `_check_answer` の照合（対象・承認資料・提示の識別子）をそのまま通し、その後に追加の条件だけを足します。照合を 2 本に分けると、元の設計と追加の設計で照合がずれるためです。受け付けの期限は `approval_lock` の中で `design_record.deadline_reason` を呼んで確かめ、`next` の取り込みと同じ関数を使います。
+追加の設計の質問への回答は、提示した対象と資料の照合だけを今の経路と共有し、回答が起こす状態の変化は元の設計承認ゲートと分けます。
+
+分け方の理由: 照合（承認資料の sha256・提示の識別子・HEAD とマージ先。今の `_check_presented`）を 2 本に分けると、元の設計と追加の設計で照合がずれます。一方、今の回答の経路は、回答から工程の状態を変えます。`_answer_effects` は終了した工程への却下から開き直しを作ります。`_drafts` は工程の出力・Issue の除外・`design_pr` の確定の事象も作ります。追加の質問の工程は終了した工程「ドキュメントレビュー」なので、`payload.kind` を変えるだけでは、追加の設計の却下が元の設計レビューを開き直します。そこで、`_check_answer` と `_drafts` の先頭で質問の ID が `added_gate_id` の形かを見て、追加の質問だけの分岐へ進めます。受け付けの期限は `approval_lock` の中で `design_record.deadline_reason` を呼んで確かめ、`next` の取り込みと同じ関数を使います。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `_matching_question` | `src/ndf/progress/gate/answering.py` | 変更 | 変えない | 質問の ID が `added_gate_id` の形なら、`add_design` が保存した質問を読む |
-| `_check_answer` | 同上 | 変更 | 変えない | 追加の設計の質問なら、回答した者が `human` であること・MVV 判定の省略と `organizer` の中継でないこと・期限の内であることを確かめる |
+| `_check_answer` | 同上 | 変更 | 変えない | 追加の設計の質問なら `_check_added` へ進め、元の設計承認ゲートの判定（`_answer_effects`・`_purpose`・`_plan_reopen`・`design.answer_extra`）を通さない |
+| `_check_added` | 同上 | 新設 | `(v: View, q: Question, a: Answer, ports: _Ports, root: Path) -> _Checked` | 下の「追加の質問の回答で許すもの」を確かめ、照合を通った回答を返す。`effects` は空（開き直し・失敗・遅れの扱いが無い）、`planned` は None |
+| `_drafts` | 同上 | 変更 | 変えない | 追加の質問なら、回答の事象 1 つ（`run.answered_event`）だけを返す |
 
 - `_check_answer`
   - 事前条件: `approval_lock` を持っている
-  - 事後条件: 追加の設計の承認の事象は、`payload.kind` が `ADDED_KIND` で、PR・HEAD・対象の Issue・ユニットを持つ
+  - 事後条件: 追加の設計の回答の事象は、`payload.kind` が `ADDED_KIND` で、値（承認か却下）・`base_seq`・PR・HEAD・対象の Issue・ユニットを持つ。ほかの事象は書かない
+
+#### 追加の質問の回答で許すもの
+
+| 項目 | 承認（`approved`） | 却下（`rejected`） |
+| --- | --- | --- |
+| 選べる値 | 質問の選択肢は承認と却下の 2 つだけ。ほかの値は断る | 同左 |
+| `--by` | `human` だけ。MVV 判定での省略と `organizer` の中継は断る | 同左 |
+| `--reason` | 任意 | 必須 |
+| `--key`・`--head`・`--material-sha256`・`--presentation` | 今と同じく受け、提示した対象と資料に照らす（`_check_presented`） | 同左 |
+| `--drop`・`--outputs` | 断る（追加の質問はスプリントの Issue も工程の出力も変えない） | 同左 |
+| 元の承認の番号 | 今の `approval_seq_of(v)` が質問の `base_seq` と同じこと。違えば断る（理由「元の設計が承認し直された。`add-design` で問い直す」） | 照らさない |
+| 受け付けの期限 | `deadline_reason` が None であること | 照らさない |
+| 書く事象 | 回答の事象 1 つ。`payload` に `kind: ADDED_KIND`・`base_seq`・追加の記録 | 回答の事象 1 つ。`payload` に `kind: ADDED_KIND`・`base_seq` |
+| 書かない事象 | 開き直し（`reopening`）・工程の失敗（`_failed`）・工程の出力（`_outputs`）・Issue の除外（`_dropped`）・`design_pr` の確定（`_confirmed_pr`）・外した課題の移し先（`_carry`）・リリースのリクエストの却下（`_reject_release`） | 同左 |
+| 後の扱い | 取り込み待ちになる | 同じ質問の ID への最新の回答が却下なので、取り込み待ちにならない。工程は開き直さない |
+
+元の設計承認ゲートの照合のうち、工程の設計 PR を対象にする確かめ（`check_stage_pr` と `design.outdated`）は、追加の質問には当てません。追加の質問の対象は工程の設計 PR ではなく、`add-design` が確かめた PR だからです。代わりに、`_check_added` は `add_design.refusal` を同じ PR の今の状態に当て直します。
 
 ### 異常系の処理
 
@@ -147,26 +189,40 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `_check_answer` | 回答した者が `human` でない | AI の経路からの回答 | 回答の `by` | 何も書かずに断る | `model.Refused`。終了コード 1 | 無し |
 | `_check_answer` | 期限を過ぎた | 工程「デプロイ」が始まった | `deadline_reason` | 何も書かずに断る | 理由「スプリントの成果は出荷の手続きに入った…」 | 無し |
+| `_check_added` | 元の承認の番号が違う | 質問の後に元の設計が承認し直された | `approval_seq_of(v)` と `q.base_seq` | 何も書かずに断る | 理由「元の設計が承認し直された。`add-design` で問い直す」 | `add-design` を打ち直す |
+| `_check_added` | 許さない引数 | `--drop`・`--outputs`・選択肢に無い値・理由の無い却下 | 引数 | 何も書かずに断る | `model.Refused`。終了コード 1 | 引数を直して打ち直せる |
 | `_check_answer` | 示した対象・資料と違う | 承認の後に HEAD が進んだ・資料が変わった | 今の照合 | 何も書かずに断る（今と同じ） | 今と同じ | `add-design` を打ち直して問い直す |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_check_answer` | `--by human` の承認が、`ADDED_KIND` の回答として記録され、`approved_of` が元の承認を返し続ける | デプロイの開始と同時の回答（先に記録された方が勝つ） | `--by` が `human` でない・HEAD や資料が違う・期限切れで何も書かない |
+| `_check_answer` | `--by human` の承認が、`ADDED_KIND` の回答として `base_seq` 付きで記録され、`approved_of` が元の承認を返し続ける | デプロイの開始と同時の回答（先に記録された方が勝つ） | `--by` が `human` でない・HEAD や資料が違う・期限切れ・元の設計が承認し直された後で何も書かない |
+| `_drafts`（追加の質問） | 承認でも却下でも、書く事象は回答の 1 つだけ | 工程「ドキュメントレビュー」が終了した後の却下でも開き直さない | `--drop` か `--outputs` 付きの回答を断る |
 
 ## 承認の記録の読み手
 
 満たす決定: 決定 2、決定 4、不変条件 I1・I3・I5
 
-分け方の理由: 「有効な追加」は、元の承認の記録より後に書かれ、取り込みの事象を持つ追加の回答です。この判定は取り込み・工程「実装」・`add-design` の 3 か所が使うので、`added_records` 1 つに置きます。比較（`mismatches`）は、Issue の並びの照合だけを元の記録と有効な追加の和で行い、ファイルの比較は記録ごとに今の関数を呼びます。そのため `mismatches` に有効な追加の Issue を渡す引数を足します（シグネチャの変更）。
+追加の承認は、質問を作った時点の元の承認の回答の事象の番号（`base_seq`）を、質問・回答・取り込みの準備・取り込みの記録のすべてに持ち、読み手はこの番号を今の元の承認の番号と比べます。
+
+| 時点 | `base_seq` の扱い |
+| --- | --- |
+| 質問（`add-design`） | `approval_seq_of(v)` を質問に保存する |
+| 回答（`ndf answer`） | 今の `approval_seq_of(v)` と質問の `base_seq` が違えば断る。同じなら回答の事象の `payload` に写す |
+| 取り込みの準備 | 回答の `base_seq` を準備の事象に写す |
+| 取り込み（`blocker`） | 今の `approval_seq_of(v)` と `Added.base_seq` が違えば失効にする |
+| 再開（`resume_prepared`） | 今の `approval_seq_of(v)` と `Prepared.base_seq` が違えば、取り込まずに入ったマージを書く |
+| 有効な追加（`added_records`） | `base_seq` が今の `approval_seq_of(v)` と同じ取り込みだけを有効にする |
+
+分け方の理由: 「有効な追加」は、今の元の承認と同じ `base_seq` を持ち、取り込みの事象を持つ追加の回答です。回答の事象の番号の大小では比べません。元の設計が承認し直された後に、古い元の承認を前提にした質問へ回答されると、回答の番号は新しい元の承認より大きくなり、大小では古い前提の追加を見分けられないためです。この判定は取り込み・工程「実装」・`add-design` の 3 か所が使うので、`added_records` 1 つに置きます。比較（`mismatches`）は、Issue の並びの照合だけを元の記録と有効な追加の和で行い、ファイルの比較は記録ごとに今の関数を呼びます。そのため `mismatches` に有効な追加の Issue を渡す引数を足します（シグネチャの変更）。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `added_records` | `src/ndf/progress/design_record.py` | 新設 | `(v: View) -> list[Added]` | 元の承認の記録より後の、取り込み済みの追加の承認の記録を事象の順に返す |
-| `pending_additions` | 同上 | 新設 | `(v: View) -> list[Added]` | 承認を記録し、取り込みも失効も無い追加を事象の順に返す |
+| `added_records` | `src/ndf/progress/design_record.py` | 新設 | `(v: View) -> list[Added]` | `base_seq` が今の元の承認の番号と同じで、取り込み済みの追加の承認の記録を事象の順に返す |
+| `pending_additions` | 同上 | 新設 | `(v: View) -> list[Added]` | 同じ質問の ID への最新の回答が承認で、取り込みも失効も無い追加を事象の順に返す。`base_seq` は照らさない（照らすのは `blocker` で、違えば失効を書く） |
 | `prepared_imports` | 同上 | 新設 | `(v: View) -> list[Prepared]` | 取り込みの準備があり、取り込みも取り消しも無いものを返す |
 | `approval_generation` | 同上 | 新設 | `(v: View) -> Optional[str]` | 元の承認と有効な追加の「回答の事象の番号・PR・HEAD」を事象の順に並べた JSON の sha256 の先頭 16 文字 |
 | `approved_records` | 同上 | 新設 | `(v: View) -> list[Mapping[str, Any]]` | 元の承認の記録と有効な追加の記録を並べて返す |
@@ -187,9 +243,10 @@ plugins/ndf/src/ndf/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `added_records` | 追加の回答の番号が、元の承認の回答の番号より大きく、取り込みの事象がその番号を指す | 有効 |
-| `added_records` | 元の承認が後で記録し直された | 有効でない（その前の追加は外れる） |
-| `pending_additions` | 承認の回答があり、取り込みも失効も無い | 取り込み待ち |
+| `added_records` | 追加の回答の `base_seq` が今の `approval_seq_of(v)` と同じで、取り込みの事象がその回答の番号を指す | 有効 |
+| `added_records` | 元の承認が後で記録し直された（`base_seq` が今の番号と違う） | 有効でない（回答の番号の大小によらず外れる） |
+| `pending_additions` | 同じ質問の ID への最新の回答が承認で、取り込みも失効も無い | 取り込み待ち |
+| `pending_additions` | 同じ質問の ID への最新の回答が却下 | 取り込み待ちにしない |
 
 - 計算量の注意: どれも事象の並びを 1 回なめるだけで、GitHub を読まない
 
@@ -197,8 +254,8 @@ plugins/ndf/src/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `Added` | 型（`answer_seq`・`pr`・`head`・`issues`・`record`） | `design_record.py` | 無し |
-| `Prepared` | 型（`seq`・`answer_seq`・`branch`・`tip`・`merge`） | 同上 | 無し |
+| `Added` | 型（`answer_seq`・`base_seq`・`pr`・`head`・`issues`・`record`） | `design_record.py` | 無し |
+| `Prepared` | 型（`seq`・`answer_seq`・`base_seq`・`branch`・`tip`・`merge`） | 同上 | 無し |
 | `ADDED_PAYLOAD` | 定数（`outputs_recorded` の `payload` のキー） | 同上 | `"added_design"` |
 | `ADDED_EVENTS` | 定数（`payload.added_design.event` の値） | 同上 | `("prepared", "cancelled", "imported", "expired", "notice_prepared", "notice_posted", "finished", "unrecorded_merge")` |
 | `GENERATION_LEN` | 定数 | 同上 | `16` |
@@ -207,7 +264,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `added_records` | 取り込み済みの追加を返す | 元の承認を記録し直すと、前の追加が外れる | 失効した追加は返さない |
+| `added_records` | 取り込み済みの追加を返す | 元の承認を記録し直すと、前の追加が外れる。元の承認の記録し直しより後に、古い `base_seq` の質問へ回答した追加も外れる | 失効した追加は返さない |
 | `approval_generation` | 追加が無ければ元の承認だけで決まり、打ち直しで変わらない | 同じ PR と HEAD でも、承認し直せば変わる | 元の承認が無ければ None |
 | `mismatches` | 取り込みの後も開始前の比較が通る | 追加の無いスプリントは今と同じ結果 | 記録に無い Issue・取り込み後の編集で違いを返す |
 
@@ -215,7 +272,9 @@ plugins/ndf/src/ndf/
 
 満たす決定: 決定 1、決定 2、決定 5、不変条件 I1・I2、受け入れ条件 4
 
-分け方の理由: 取り込める条件の判定（`blocker`）は、PR の今の状態・記録・ステートマシンだけを受ける純粋な関数にします。git の操作（`merge_commit`・`push_merge`）と GitHub の操作（`report_pull`・`notify_sprint_pull`）は、1 つずつ関数にします。後処理は 3 つを別の関数にして、済んでいないものだけを呼べるようにします（設計書「後処理」）。中断からの再開は `resume_prepared` が先に扱い、`import_pending` はその後に取り込み待ちを順に調べます。スプリントの PR から Issue を集める読み方は、読み手が 2 つ（`acceptance_record`・`cleanup_stage`）あります。そのため、`acceptance_record.sprint_pull_issues` 1 つに置きます。
+分け方の理由: 取り込める条件の判定（`blocker`）は、PR の今の状態・記録・ステートマシンだけを受ける純粋な関数にします。git の操作（`merge_commit`・`push_merge`）と GitHub の操作（`report_pull`・`notify_sprint_pull`）は、1 つずつ関数にします。後処理は 3 つを別の関数にして、済んでいないものだけを呼べるようにします（設計書「後処理」）。中断からの再開は `resume_prepared` が先に扱い、`import_pending` はその後に取り込み待ちを順に調べます。
+
+クリーンアップで閉じる Issue に足す追加の Issue は、PR のコメントからではなく、ステートマシンの取り込みの記録から読みます。コメントは書き込みの権限を持つ人なら誰でも書けるので、印の付いたコメントを読むと、取り込んでいない Issue の本文を NDF が書き換えうるためです。知らせのコメントは人が読むためのもので、NDF の読み手はそれを Issue の出所にしません。スプリントの PR を読む今の読み手のうち、受け入れの記録（`acceptance_record`）は、スプリントの PR では「通した工程」の行の Issue（ステートマシンの Issue の並びから書く）を読みます。そのため、この読み手は変えません。
 
 ### 関数の仕様
 
@@ -223,17 +282,21 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- | --- |
 | `import_pending` | `src/ndf/progress/add_import.py` | 新設 | `(st: store.Store, machine_id: str, cwd: Path, hub: Callable[[], GitHub]) -> Imported` | 2 つの排他の中で、再開・取り込み待ちの調査・後処理を行い、結果を返す |
 | `resume_prepared` | 同上 | 新設 | `(v: View, g: Git, prepared: Prepared) -> list[model.EventDraft]` | 準備の M がスプリントブランチにあるかで、取り消し・取り込みの記録・取り込まずに入ったマージを書く事象を決める |
-| `blocker` | 同上 | 新設 | `(v: View, added: Added, pull: PullFacts) -> Optional[str]` | 取り込める承認の表の条件を上から当て、失効の理由を返す（衝突は `merge_commit` が見る） |
+| `blocker` | 同上 | 新設 | `(v: View, added: Added, pull: PullFacts) -> Optional[str]` | 取り込める承認の表の条件を上から当て、失効の理由を返す。元の承認は `added.base_seq` と今の `approval_seq_of(v)` で比べる（衝突は `merge_commit` が、入る変更は `merge_changes` が見る） |
+| `merge_changes` | 同上 | 新設 | `(g: Git, tip: str, merge: str, sprint: Collection[int]) -> Optional[str]` | T と M の差分を `add_design.changed_files` で読み、`add_design.added_dirs` の規則に外れる変更があれば失効の理由を返す |
 | `merge_commit` | 同上 | 新設 | `(g: Git, tip: str, head: str, message: str) -> Optional[str]` | `git merge-tree --write-tree` と `git commit-tree` で作業場所を使わずにマージのコミットを作る。衝突なら None |
 | `push_merge` | 同上 | 新設 | `(g: Git, remote: str, branch: str, merge: str) -> bool` | `<M>:refs/heads/<ブランチ>` を強制なしで push し、fast-forward でないと断られたら偽を返す |
 | `after_import` | 同上 | 新設 | `(st: store.Store, v: View, imported: ImportRecord, hub: GitHub, cwd: Path) -> list[str]` | 後処理のうち済んでいないものを行い、すべて済めば後処理の完了を書く。人へ戻す理由を返す |
 | `sync_worktree` | 同上 | 新設 | `(g: Git, registered: str, tip: str, merge: str) -> Optional[str]` | 作業場所のブランチを照合し、HEAD が T なら M まで fast-forward する。進めない理由を返す |
 | `report_pull` | 同上 | 新設 | `(hub: GitHub, imported: ImportRecord) -> Optional[str]` | PR を 1 回読み、開いていれば番号・M・承認した HEAD・今の宛先・今の HEAD を人へ戻す理由にする |
-| `notify_sprint_pull` | 同上 | 新設 | `(st: store.Store, v: View, hub: GitHub, imported: ImportRecord) -> None` | 知らせの準備を書き、印付きのコメントを探すか書き、コメントの ID を記録する |
+| `notify_sprint_pull` | 同上 | 新設 | `(st: store.Store, v: View, hub: GitHub, imported: ImportRecord, cfg: Optional[tracker.RedmineConfig]) -> None` | 知らせの準備を書き、印付きのコメントを探すか書き、コメントの ID を記録する。`Refs` の行は `issue_values.requirements_refs([], imported.issues, repo, cfg)` で作る |
+| `notice_body` | 同上 | 新設 | `(imported: ImportRecord, repo: str, cfg: Optional[tracker.RedmineConfig]) -> str` | 印 `<!-- ndf-added-refs: <取り込みの事象の番号> -->` と、上の `Refs` の行からなるコメントの本文 |
 | `advance` | `src/ndf/progress/run.py` | 変更 | 変えない | `run_lock` を取った後、`_drive` の前に `import_pending` を呼ぶ |
 | `_start_once` | 同上 | 変更 | 変えない | 工程「デプロイ」の開始は `approval_lock` を取り、取り込み待ちの候補（判定できなかった候補を含む）が無いことを確かめてから書く |
-| `sprint_pull_issues` | `src/ndf/domains/release/acceptance_record.py` | 新設 | `(hub: GitHub, number: int, body: str, repo: str, prefix: str = "") -> tuple[int, ...]` | 本文の `Refs` と、信用する作成者が書いた `<!-- ndf-added-refs: … -->` のコメントの `Refs` を合わせる |
-| `closing_issues` | `src/ndf/domains/records/cleanup_stage.py` | 変更 | 変えない | 本文から Issue を拾う所で `sprint_pull_issues` を呼ぶ |
+| `imported_issues` | `src/ndf/progress/design_record.py` | 新設 | `(v: View) -> tuple[int, ...]` | 有効な追加（`added_records`）の取り込みの記録にある Issue を、事象の順に重複なく返す |
+| `closing_issues` | `src/ndf/domains/records/cleanup_stage.py` | 変更 | `(hub, prs, prefix: str = "", added: Mapping[int, Sequence[int]] = {}) -> dict[int, list[int]]` | 今の読み方で PR ごとの Issue を求めた後に、`added` にある PR へその Issue を足す（重ねない） |
+| `record_cleanup_stage` | 同上 | 変更 | 引数 `added: Mapping[int, Sequence[int]] = {}` を足す | `added` を `closing_issues` へ渡す |
+| `_cleanup_stage` | `src/ndf/domains/records/cli.py` | 変更 | 変えない | `--machine` があれば、そのステートマシンの文脈の `pr` をキー、`imported_issues` を値にした `added` を作って渡す。無ければ空 |
 
 - `import_pending`
   - 事前条件: 呼び手（`advance`）が `run_lock` を持ち、作業のプロセスが動いていない
@@ -241,8 +304,11 @@ plugins/ndf/src/ndf/
   - 副作用: `approval_lock` の取得、PR の読み取り、git の取得・コミットの作成・push、ステートマシンへの追記
 - `after_import`
   - 副作用: 作業場所の fast-forward、PR の読み取り、スプリントの PR へのコメント
-- `sprint_pull_issues`
-  - 副作用: PR のコメントの読み取り（100 件ごとに 1 回）。同じ PR を読み済みなら `trusted_comments` の結果を使う
+- `closing_issues`
+  - 事後条件: GitHub の経路は、今と同じく GitHub が解決した `closingIssuesReferences` を使い、本文の文字列からは番号を拾わない。Redmine の経路は、今と同じく本文の `Refs redmine#<番号>` を拾う。どちらの経路でも、`added` の Issue はこの後に足す
+  - 副作用: 今と同じ（PR の読み取り 1 回）。コメントは読まない
+- `notify_sprint_pull`
+  - 副作用: 知らせの準備があり ID が無いときだけ、PR のコメントの読み取り（100 件ごとに 1 回）
 
 ### 異常系の処理
 
@@ -269,7 +335,8 @@ plugins/ndf/src/ndf/
 | `after_import` | 作業場所の HEAD が M を含む | 同期は済んでいる |
 | `after_import` | 後処理の完了に報告がある | 報告は済んでいる |
 | `after_import` | 記録に知らせのコメントの ID がある、またはスプリントの PR がまだ無い | 知らせは済んでいる（PR を開く前に足した Issue は、PR のテンプレートが本文の `Refs` に載せる） |
-| `notify_sprint_pull` | 知らせの準備があり ID が無い | コメントを 100 件ごとに読み、同じ印があればその ID を記録、無ければ書く |
+| `notify_sprint_pull` | 知らせの準備があり ID が無い | コメントを 100 件ごとに読む。書き手が信用する投稿者（`hub.trusts`）で、本文が `notice_body` の結果と同じコメントがあれば、その ID を記録する。無ければ書く |
+| `notify_sprint_pull` | 同じ印のコメントがあるが、本文が `notice_body` の結果と違うか、書き手を信用しない | 既投稿とみなさず、正しい本文のコメントを書く |
 
 - 繰り返しの終わる条件: 取り込み待ちは事象の順に 1 回ずつ調べ、先頭の失効で止めない
 - 計算量の注意: 取り込み待ちが無いスプリントでは PR を読まず、GitHub の呼び出しは増えない
@@ -303,7 +370,9 @@ plugins/ndf/src/ndf/
 | `sync_worktree` | `units_invoke._checked_branch`・`_catch_up` | `grep -n "def _checked_branch\|def _catch_up"` | 照合の規則は使う（`_checked_branch` を呼ぶ）。fast-forward は `_catch_up` を使う |
 | `blocker` | `design_record.moved_reason` | `grep -n "def moved_reason"` | 使う（PR・HEAD・宛先の比較） |
 | `notify_sprint_pull` | `acceptance_record.trusted_comments` | `grep -n "def trusted_comments"` | 使う（同じ印のコメントを探す） |
-| `sprint_pull_issues` | `acceptance_record.referenced_issues` | `grep -n "def referenced_issues"` | 使う（本文とコメントの両方を同じ関数で読む） |
+| `notice_body` | `issue_values.requirements_refs` | `grep -n "def requirements_refs" progress/issue_values.py` | 使う。要求仕様書の並びを空で渡すと `Refs` の行だけを返し、管理先が Redmine なら `Refs redmine#<番号>` で書く。スプリントの PR のテンプレートと同じ書き方になる |
+| `merge_changes` | `add_design.changed_files`・`added_dirs` | 同じ詳細設計の「追加の設計を扱うサブコマンド」 | 使う（質問の時点と同じ規則） |
+| `_cleanup_stage` の `--machine` | `records/cli.py` の判定の入力（`stage_inputs.stage_inputs_of`）の `--machine` | `grep -n "args.machine" domains/records/cli.py` | 形を合わせる（同じ CLI の `--machine` と同じ受け方） |
 | `import_pending` | `gate/rechecking.py` の開き直しの事象 | `grep -n "def _restart_stage\|reset_drafts"` | 使う（終了した工程「実装」以降を開き直す事象を作る） |
 
 ### 単体テストの観点
@@ -311,13 +380,14 @@ plugins/ndf/src/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `import_pending` | 承認の後の `next` が取り込んでから工程を起動する | 取り込み待ちが無いと PR を読まない | 読めない候補は失効にせず残し、デプロイだけを起動しない |
-| `blocker` | 条件がそろえば None | 同じ Issue を足す 2 つの承認は先の 1 つだけ通る | 閉じた PR・進んだ HEAD・宛先の変更・期限切れ・元の承認の記録し直し |
+| `blocker` | 条件がそろえば None | 同じ Issue を足す 2 つの承認は先の 1 つだけ通る | 閉じた PR・進んだ HEAD・宛先の変更・期限切れ・元の承認の記録し直し（`base_seq` の違い） |
+| `merge_changes` | 新しい Issue の設計文書の追加だけなら None | 質問の後にスプリントブランチが進んでも、T と M の差分で確かめる | 実装のコードかワークフローの変更を含めば失効 |
 | `merge_commit`・`push_merge` | 承認した HEAD をコミットの ID で取得してマージを作る | PR のブランチを消した後もコミットの ID で取得できる | 衝突で None。fast-forward でない push は 1 回だけやり直す |
 | `resume_prepared` | push の直後に止まると、PR がマージ済みでも取り込みを記録する | 準備の後・push の前の停止は取り消す | 元の承認の記録し直しの後は `unrecorded_merge` |
 | `sync_worktree` | HEAD が T なら M まで進める | HEAD が M を含めば何もしない | 同じ T を指す別のブランチでは進めない |
 | `report_pull` | マージ済みなら報告しない | 宛先が同じでも開いていれば報告する | NDF は PR を閉じない |
-| `notify_sprint_pull` | 印付きのコメントを 1 つ書き、本文を書き換えない | ID の記録の前に止まると、同じ印を見つけて 2 つ目を書かない | 書けなければ次の `next` で続ける |
-| `sprint_pull_issues` | 本文とコメントの両方から Issue を拾う | 信用しない作成者のコメントは読まない | `#123` を `#12` と読まない |
+| `notify_sprint_pull` | 印付きのコメントを 1 つ書き、本文を書き換えない。GitHub では `Refs #<番号>`、Redmine では `Refs redmine#<番号>` の行を書く | ID の記録の前に止まると、同じ本文のコメントを見つけて 2 つ目を書かない | 書けなければ次の `next` で続ける。同じ印で別の Issue を載せたコメントを既投稿とみなさない |
+| `closing_issues` | GitHub の経路で `closingIssuesReferences` の Issue に `added` の Issue を足す。Redmine の経路で本文の `Refs redmine#` の Issue に足す | `added` が空なら今と同じ結果 | 印付きのコメントに書かれた、取り込みの記録に無い Issue を拾わない |
 
 ## 工程の呼び出しに持たせる値
 
@@ -335,13 +405,14 @@ plugins/ndf/src/ndf/
 | `_finish_stage` | `src/ndf/progress/run.py` | 変更 | 変えない | 工程「実装」では `completion_gaps` が空のときだけ終了を書き、空でなければ失敗を書く |
 
 - `completion_gaps`
-  - 事前条件: `work_dir` にユニットの一覧（`units.json`）がある。無ければ「これまでの経路」として空を返す
+  - 経路の判定: `units.json` の有無ではなく、`prepare` が経路を選ぶのに使う事実から決める。設計承認ゲートを持つスプリント（`design_record.required` が真。`SprintPlan.required`）では、`prepare` は必ずユニットの経路を選び、従来の経路（`prepare` が None を返し、`run_stage` が None を返す）を選ばない。そのため、このスプリントで元の承認の記録と有効な追加（`approved_records`）のどれかがユニットを持つのに `units.json` が無ければ、I4・I5 の失敗として「承認したユニットの一覧が作られていない」を返す。設計承認ゲートを持たないスプリントには承認したユニットが無く、I4・I5 の照合の対象が無いので空を返す
   - 事後条件: 終了の事象は、照合の時点の `v.rev` で書く（間に取り込みが入れば書き込みが断られ、次の手で読み直す）
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
+| `completion_gaps` | 一覧が無い | 承認の記録がユニットを持つのに、`units.json` が作られていない（I4・I5） | 承認の記録と `units.json` の有無 | 完了にせず止める | 工程の失敗。理由「承認したユニットの一覧が作られていない」 | 打ち直しで一覧を作る |
 | `completion_gaps` | 世代が違う | 一覧を作った後に取り込んだ（I5） | 世代の比較 | 完了にせず止める | 工程の失敗。理由「承認の世代が変わった。`ndf progress next` で打ち直す」 | 打ち直しで一覧を作り直す |
 | `completion_gaps` | 一覧に無いユニットがある | 一覧の作り直しの漏れ（I4） | `units_read.unlisted_units` | 完了にせず止める | 理由にユニットのファイルのパス | 無し |
 | `completion_gaps` | 未マージのユニットがある | 流していない | マージ済みの一覧 | 今の仕組みで流すか止まる | 今と同じ | 打ち直せる |
@@ -351,13 +422,13 @@ plugins/ndf/src/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `sprint_plan` | 追加の無いスプリントで `added` が空、世代が元の承認だけで決まる | 元の承認が無ければ None | 無し |
-| `completion_gaps` | 世代が同じで、全ユニットがマージ済みなら空 | `units.json` が無ければ空 | 一覧の後に取り込みを書くと世代の違いを返す・一覧に無いユニットのパスを返す |
+| `completion_gaps` | 世代が同じで、全ユニットがマージ済みなら空 | 設計承認ゲートを持たないスプリントでは、`units.json` が無くても空 | 承認の記録がユニットを持つのに `units.json` が無いと失敗を返す・一覧の後に取り込みを書くと世代の違いを返す・一覧に無いユニットのパスを返す |
 
 ## ユニットを流す処理
 
 満たす決定: 決定 2、決定 4、受け入れ条件 1〜3・6、不変条件 I3・I4
 
-分け方の理由: 一覧は、元の承認の記録と有効な追加の記録ごとに `_units_from_files` の今の読み方で組み、記録ごとの HEAD を `Unit.source` に持たせます。担当タスクの本文は `Unit.source` ごとにまとめて読み、HEAD の数だけ git を起動します（ユニットの数ではなく記録の数に比例する）。世代の無い既存の一覧を使い続けてよいかの判定（決定 4 の (1)・(2)）は、`units_read.reusable_without_generation` 1 つに置きます。`units_invoke.py` の行数を増やさないため、`approved_texts` と `_task_texts` を `units_read.py` へ移します。
+分け方の理由: 一覧は、元の承認の記録と有効な追加の記録ごとに `_units_from_files` の今の読み方で組み、記録ごとの HEAD を `Unit.source` に持たせます。担当タスクの本文は `Unit.source` ごとにまとめて読みます。git の起動は、まだ本文を読んでいない HEAD 1 つにつき 2 回（`Tree.listing()` の `ls-tree` と、`read_all()` の blob の読み取り）で、ユニットの数ではなく記録の数に比例します。開始前の確かめが読んだ本文（`Lineup.bodies`）があるユニットは読み直しません。世代の無い既存の一覧を使い続けてよいかの判定（決定 4 の (1)・(2)）は、`units_read.reusable_without_generation` 1 つに置きます。`units_invoke.py` の行数を増やさないため、`approved_texts` と `_task_texts` を `units_read.py` へ移します。
 
 ### 関数の仕様
 
@@ -368,13 +439,20 @@ plugins/ndf/src/ndf/
 | `reusable_without_generation` | 同上 | 新設 | `(held: Mapping[str, Any], rebuilt: Sequence[Unit], original_head: str) -> bool` | 世代の無い一覧の `source` が元の承認の HEAD と同じで、組み直した一覧とユニットの定義のすべてが同じときだけ真 |
 | `unlisted_units` | 同上 | 新設 | `(approved: Sequence[str], units: Sequence[Unit]) -> list[str]` | 承認の記録に載ったユニットのファイルのうち、一覧のどのユニットも指さないもののパスを返す |
 | `approved_texts` | 同上 | 移設 | `(root: Path, source: str, units: Sequence[Unit]) -> dict[str, list[str]]` | 今の関数を移す（中身は変えない） |
-| `task_texts_or_stop` | 同上 | 移設 | `(root: Path, units: Sequence[Unit]) -> dict[str, list[str]]` | 今の `_task_texts` を移し、`Unit.source` ごとにまとめて読む |
+| `task_texts_or_stop` | 同上 | 移設 | `(root: Path, units: Sequence[Unit], fallback: str, known: Mapping[str, Sequence[str]] = {}) -> dict[str, list[str]]` | 今の `_task_texts` を移す。`known` に本文があるユニットは読まない。残りを読み元（`Unit.source`、空なら `fallback`）ごとにまとめ、読み元 1 つにつき `approved_texts` を 1 回呼ぶ |
 | `_units_from_files` | `src/ndf/progress/units_invoke.py` | 変更 | 変えない | 承認が要れば `sprint.added` の記録ごとにも並びを組み、ユニットに記録の HEAD を持たせる |
 | `run_stage` | 同上 | 変更 | 変えない | 保存した一覧の世代が `sprint.generation` と違えば `prepare` で作り直す。世代が無ければ `reusable_without_generation` で決める |
 | `_announced` | 同上 | 変更 | 変えない | `units.json` に `generation` を書く |
 | `_held_lineup` | 同上 | 変更 | 変えない | `generation` を読む |
 
-`task_texts_or_stop` のシグネチャを `source` なしに変えるのは、読み元がユニットごとに違うためです。`Unit.source` が空のユニット（追加の無いスプリントで、承認の要らない経路）は、`Lineup.source` を使います。
+`task_texts_or_stop` の読み元を `source` 1 つから「ユニットごとの `Unit.source` と、空のときの `fallback`」に変えるのは、読み元がユニットごとに違うためです。呼び手は `fallback` に `Lineup.source` を、`known` に `Lineup.bodies` を渡します。`Unit.source` が空のユニット（追加の無いスプリントで、`source` を書く前に保存した一覧のユニット）は、`Lineup.source` から読みます。
+
+| 呼び出しの場面 | git の起動 |
+| --- | --- |
+| 追加の無いスプリントで、開始前の確かめが本文を読んだ直後（`Lineup.bodies` がある） | 0 回（今と同じ） |
+| 保存した一覧を読み直した打ち直し（`Lineup.bodies` が無い）で、読み元が 1 つ | 2 回（今と同じ） |
+| 元の承認と追加 1 つで読み元が 2 つ、どちらも未読 | 4 回 |
+| 読み元が 2 つで、元の承認の本文は `Lineup.bodies` にある | 2 回 |
 
 ### 異常系の処理
 
@@ -400,7 +478,7 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- |
 | `run_stage` | 取り込みの後の打ち直しで、一覧に足したユニットが入り、マージ済みの元のユニットを飛ばす | 追加の無いスプリントで、一覧と流す順が今と同じ | 世代を照合しないと落ちる |
 | `reusable_without_generation` | `source` と定義のすべてが同じなら真 | 名前・ファイル・順が同じで担当 Task か依存だけが違えば偽 | `source` が違えば偽 |
-| `task_texts_or_stop` | 承認の後に実装計画を変えても、渡る本文は承認した HEAD のもの | `source` が 2 つのとき git の起動は 2 回 | 読めなければ `invalid` |
+| `task_texts_or_stop` | 承認の後に実装計画を変えても、渡る本文は承認した HEAD のもの。`source` が空のユニットは `fallback` から読む | 読み元が 2 つで未読なら git の起動は 4 回、片方が `known` にあれば 2 回（git を呼ぶ部品を差し替えて回数を数える） | 読めなければ `invalid` |
 | `unlisted_units` | 一覧がすべてを指せば空 | 補ったユニット（`supplemented`）を数えない | 足したユニットが一覧に無ければパスを返す |
 
 ## 手順書

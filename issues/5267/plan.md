@@ -14,7 +14,7 @@
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `src/ndf/progress/add_design.py`（新設） | `cmd_add_design`・`added_dirs`・`refusal`・`added_target` と型 `AddedDirs`・`PullFacts` |
+| `src/ndf/progress/add_design.py`（新設） | `cmd_add_design`・`changed_files`・`added_dirs`・`refusal`・`added_target` と型 `AddedDirs`・`Change`・`PullFacts`、定数 `DESIGN_FILES` |
 | `src/ndf/progress/add_import.py`（新設） | `import_pending`・`resume_prepared`・`blocker`・`merge_commit`・`push_merge`・`after_import`・`sync_worktree`・`report_pull`・`notify_sprint_pull` |
 | `src/ndf/progress/command.py` | `add-design` を登録する |
 | `src/ndf/progress/run.py` | `advance` が取り込みを呼び、`_start_once` が工程「デプロイ」の開始を `approval_lock` の中で書き、`_finish_stage` が工程「実装」の完了で照合する |
@@ -26,8 +26,9 @@
 | `src/ndf/progress/gate/entry.py` | `present_question` を切り出し、`present` がそれを呼ぶ |
 | `src/ndf/progress/gate/answering.py` | `_matching_question`・`_check_answer` が追加の設計の質問を扱う |
 | `src/ndf/core/plan/review_units_decide.py` | `Unit` に `source` を足す |
-| `src/ndf/domains/release/acceptance_record.py` | `sprint_pull_issues` を新設する |
-| `src/ndf/domains/records/cleanup_stage.py` | `closing_issues` が `sprint_pull_issues` を通す |
+| `src/ndf/domains/records/cleanup_stage.py` | `closing_issues`・`record_cleanup_stage` が、渡された取り込みの記録の Issue を足す |
+| `src/ndf/domains/records/cli.py` | `cleanup-stage` が `--machine` を受け、取り込みの記録の Issue を渡す |
+| `skills/merged/SKILL.md` | `ndf records cleanup-stage` に `--machine` を渡す |
 | `docs/contracts/commands.md` | `ndf progress add-design` の引数と結果を載せる |
 | `skills/development-workflow/references/approval-answer.md`・`skills/progress-tracking/SKILL.md` | 途中で足す設計 PR は `add-design` で問い、承認後は `next` を打つと定める |
 | `tests/progress/test_add_design.py`（新設） | 質問の作成・回答・取り込み・失効・再開を縛る |
@@ -40,9 +41,9 @@
 ### Task 1: 追加の無いスプリントの一覧と流す順を退行テストで縛り、本文の読み元を移す
 
 - **対象ファイル:** `tests/progress/test_units_run.py`、`tests/progress/test_units_invoke.py`、`src/ndf/core/plan/review_units_decide.py`、`src/ndf/progress/units_read.py`、`src/ndf/progress/units_invoke.py`
-- **変更内容:** 追加の記録が無いスプリントで、一覧・流す順・マージ済みのユニットを飛ばす振る舞いが変わらないことを縛るテストを足す。`Unit` に `source` を足し、`unit_json`・`unit_from` が書いて読む（無ければ空）。`approved_texts` と `_task_texts` を `units_read.py` へ移す。`_task_texts` は `task_texts_or_stop` として、`Unit.source` ごとにまとめて読む（`source` が空なら `Lineup.source`）
+- **変更内容:** 追加の記録が無いスプリントで、一覧・流す順・マージ済みのユニットを飛ばす振る舞いが変わらないことを縛るテストを足す。`Unit` に `source` を足し、`unit_json`・`unit_from` が書いて読む（無ければ空）。`approved_texts` と `_task_texts` を `units_read.py` へ移す。`_task_texts` は `task_texts_or_stop` として、`known`（`Lineup.bodies`）に無いユニットだけを、`Unit.source` ごとにまとめて読む（`source` が空なら `fallback` に渡した `Lineup.source`）
 - **満たす受け入れ条件:** 5267:3、5267:6
-- **進め方:** 退行テストを先に書き、今のコードで通ることを確かめる → 移設とフィールドの追加 → 退行テストと今のテストが通ることを確かめる。続けて `task_texts_or_stop` の境界値（`source` が 2 つで git の起動が 2 回）のテストを足す → 整理
+- **進め方:** 退行テストを先に書き、今のコードで通ることを確かめる → 移設とフィールドの追加 → 退行テストと今のテストが通ることを確かめる。続けて `task_texts_or_stop` の境界値（未読の読み元が 2 つで git の起動が 4 回、片方が `known` にあれば 2 回）のテストを足す → 整理
 
 ### Task 2: 承認の記録から、有効な追加・取り込み待ち・承認の世代を読む
 
@@ -54,28 +55,28 @@
 ### Task 3: 追加の設計を問うサブコマンド `ndf progress add-design` を置く
 
 - **対象ファイル:** `src/ndf/progress/add_design.py`（新設）、`src/ndf/progress/command.py`、`src/ndf/progress/gate/entry.py`、`tests/progress/test_add_design.py`
-- **変更内容:** `cmd_add_design`・`added_dirs`・`refusal`・`added_target` と型 `AddedDirs`・`PullFacts` を置き、`command.py` に登録する。`gate/entry.py` の `present` から質問・承認資料・`routes` を作る部品を `present_question` に切り出す
+- **変更内容:** `cmd_add_design`・`changed_files`・`added_dirs`・`refusal`・`added_target` と型 `AddedDirs`・`Change`・`PullFacts` を置き、質問に元の承認の番号（`base_seq`）を保存し、`command.py` に登録する。`gate/entry.py` の `present` から質問・承認資料・`routes` を作る部品を `present_question` に切り出す
 - **満たす受け入れ条件:** 無し（決定 1・決定 3・不変条件 I2。条件は取り込みの後に満たす）
 - **進め方:** 詳細設計書の `added_dirs`・`refusal`・`cmd_add_design` の単体テストの観点を失敗するテストにする → 通す最小の実装 → `present` の今のテストが通ることを確かめる → 整理
 
 ### Task 4: 追加の設計の質問への回答を照合して記録する
 
 - **対象ファイル:** `src/ndf/progress/gate/answering.py`、`tests/progress/test_add_design.py`
-- **変更内容:** `_matching_question` が `added_gate_id` の形の質問を読む。`_check_answer` は、回答した者が `human` であること・MVV 判定の省略と `organizer` の中継でないこと・期限の内であることを確かめる。そのうえで `_check_answer` が `payload.kind` を `ADDED_KIND` にして記録する
+- **変更内容:** `_matching_question` が `added_gate_id` の形の質問を読む。`_check_answer` は追加の質問を `_check_added` へ進め、元の設計承認ゲートの判定を通さない。`_check_added` は、回答した者が `human` であること・MVV 判定の省略と `organizer` の中継でないこと・許す引数・期限の内であること・元の承認の番号が質問の `base_seq` と同じことを確かめる。`_drafts` は追加の質問では、`payload.kind` を `ADDED_KIND` にした回答の事象 1 つだけを返す（承認でも却下でも開き直さない）
 - **満たす受け入れ条件:** 無し（決定 1・決定 5・不変条件 I2）
 - **進め方:** 詳細設計書の `_check_answer` の単体テストの観点を失敗するテストにする → 通す最小の実装 → 整理
 
 ### Task 5: `ndf progress next` が承認した追加を取り込む
 
 - **対象ファイル:** `src/ndf/progress/add_import.py`（新設）、`src/ndf/progress/run.py`、`tests/progress/test_add_design.py`
-- **変更内容:** `import_pending`・`resume_prepared`・`blocker`・`merge_commit`・`push_merge` を置く。`run.advance` が `run_lock` の後、`_drive` の前に `import_pending` を呼び、`run._start_once` が工程「デプロイ」の開始を `approval_lock` の中で書く
+- **変更内容:** `import_pending`・`resume_prepared`・`blocker`・`merge_changes`・`merge_commit`・`push_merge` を置く。`blocker` と `resume_prepared` は元の承認を `base_seq` で比べる。`run.advance` が `run_lock` の後、`_drive` の前に `import_pending` を呼び、`run._start_once` が工程「デプロイ」の開始を `approval_lock` の中で書く
 - **満たす受け入れ条件:** 無し（決定 1・決定 5・不変条件 I1・I2。条件 5267:1 は Task 7 で満たす）
 - **進め方:** 設計書の「テスト設計」の決定 1・再開・デプロイとの境・マージの照合・元の承認の固定・同じ Issue・失効の行を失敗するテストにする → 通す最小の実装 → 整理。git は一時ディレクトリのリポジトリで動かし、GitHub は偽の `GitHub` にする
 
 ### Task 6: 取り込みの後処理と、足した Issue のスプリントの PR への知らせ
 
-- **対象ファイル:** `src/ndf/progress/add_import.py`、`src/ndf/domains/release/acceptance_record.py`、`src/ndf/domains/records/cleanup_stage.py`、`tests/progress/test_add_design.py`
-- **変更内容:** `after_import`・`sync_worktree`・`report_pull`・`notify_sprint_pull` を置き、`import_pending` から呼ぶ。`acceptance_record.sprint_pull_issues` を新設し、`cleanup_stage.closing_issues` がそれを通す
+- **対象ファイル:** `src/ndf/progress/add_import.py`、`src/ndf/domains/records/cleanup_stage.py`、`src/ndf/domains/records/cli.py`、`skills/merged/SKILL.md`、`tests/progress/test_add_design.py`
+- **変更内容:** `after_import`・`sync_worktree`・`report_pull`・`notify_sprint_pull` を置き、`import_pending` から呼ぶ。`notice_body` は `issue_values.requirements_refs` で管理先に合った `Refs` の行を作る。`cleanup_stage.closing_issues` は取り込みの記録の Issue を足し、`ndf records cleanup-stage` は `--machine` でそれを読む。`merged` の手順書は `--machine` を渡す
 - **満たす受け入れ条件:** 5267:4
 - **進め方:** 設計書の「テスト設計」の 4・取り込んだ後も開いている PR・作業場所のブランチ・再開の後処理の行を失敗するテストにする → 通す最小の実装 → 整理
 
