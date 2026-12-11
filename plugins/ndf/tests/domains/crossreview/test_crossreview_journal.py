@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from ._axes import CTX, axes
+
 import pytest
 
-from ndf.domains.crossreview import criteria_decide, drive, journal as journal_mod, prior_decide
+from ndf.domains.crossreview import drive, journal as journal_mod, prior_decide
 from ndf.domains.records.mvv_decide import REVIEW_FIXED_AT
 from ndf.domains.crossreview import finish_decide as fin
 
@@ -24,8 +26,9 @@ def _row(fid: str, text: str, round_no: int, outcome: str = fin.UNRESOLVED, reas
     }
 
 
-def _told(text: str = "A", **other) -> dict:
-    return {"text": text, "severity": "major", "impact": IMPACT, "by": "codex", **other}
+def _told(text: str = "A", severity: str | None = "major", **other) -> dict:
+    """相手役の指摘。`severity` は重さそのものでなく、表を引くとその重さになる軸の値を書く。"""
+    return {"text": text, **axes(severity), "impact": IMPACT, "by": "codex", **other}
 
 
 def _plain(rows) -> list[dict]:
@@ -46,14 +49,14 @@ def _plain(rows) -> list[dict]:
 def test_enter_numbers_new_findings_per_round_and_ignores_duplicates_and_blanks() -> None:
     journal = drive.FindingJournal()
     raised = [
-        {"text": " 一つ目 ", "by": "codex", "section": "a.md#セクション", "impact": IMPACT},
+        {"text": " 一つ目 ", **axes("major"), "by": "codex", "section": "a.md#セクション", "impact": IMPACT},
         {"text": "一つ目", "by": "kiro"},
         {"text": "  ", "by": "kiro"},
         {"text": 3, "by": "kiro"},
-        {"text": "二つ目", "by": "kiro", "section": " ", "impact": IMPACT},
+        {"text": "二つ目", **axes("major"), "by": "kiro", "section": " ", "impact": IMPACT},
     ]
-    assert journal.enter(1, raised) == frozenset({"一つ目", "二つ目"})
-    raised_rows = {"severity": "major", "raised_severity": None, "impact": IMPACT}
+    assert journal.enter(1, raised, ctx=CTX) == frozenset({"一つ目", "二つ目"})
+    raised_rows = {**DECIDED_MAJOR, "impact": IMPACT}
     assert all(len(r[journal_mod.OCCURRENCE]) == 12 for r in journal.rows.values())
     assert _plain(journal.rows.values()) == [
         {**_row("r1-1", "一つ目", 1, section="a.md#セクション"), **raised_rows},
@@ -63,7 +66,9 @@ def test_enter_numbers_new_findings_per_round_and_ignores_duplicates_and_blanks(
 
 def test_enter_skips_deferred_findings_and_reopens_fixed_ones() -> None:
     journal = drive.FindingJournal([_row("r1-1", "直した", 1, fin.FIXED), _row("r1-2", "見送った", 1, fin.SKIPPED, "別で直す")])
-    assert journal.enter(2, [{"text": "直した", "by": "kiro"}, {"text": "見送った", "by": "kiro"}]) == frozenset({"直した", "見送った"})
+    assert journal.enter(2, [{"text": "直した", "by": "kiro"}, {"text": "見送った", "by": "kiro"}], ctx=CTX) == frozenset(
+        {"直した", "見送った"}
+    )
     assert _plain(journal.rows.values()) == [_row("r1-1", "直した", 2), _row("r1-2", "見送った", 1, fin.SKIPPED, "別で直す")]
     # 再発した指摘は新しい発生の値を持ち、見送り済みの行は書き換えない（#4016）
     assert journal_mod.OCCURRENCE in journal.rows["r1-1"] and journal_mod.OCCURRENCE not in journal.rows["r1-2"]
@@ -126,9 +131,10 @@ def test_enter_keeps_the_heaviest_severity_within_one_round() -> None:
     keys = journal.enter(
         1,
         [
-            {"text": "A が止まる", "severity": "minor", "by": "codex"},
-            {"text": "A が止まる", "severity": "major", "impact": IMPACT, "by": "kiro"},
+            {"text": "A が止まる", **axes("minor"), "by": "codex"},
+            {"text": "A が止まる", **axes("major"), "impact": IMPACT, "by": "kiro"},
         ],
+        ctx=CTX,
     )
     [row] = journal.rows.values()
     assert row["severity"] == "major" and len(keys) == 1
@@ -136,85 +142,93 @@ def test_enter_keeps_the_heaviest_severity_within_one_round() -> None:
     assert [f["id"] for f in open_] == ["r1-1"]
 
 
-def test_issue_4014_raised_keeps_the_original_severity_and_the_impact() -> None:
-    """#4014: ジャーナルへ入れる 1 件は位置・下げた後の重要度・元の重要度・1 文（あるときだけ、前後の空白を除く）を持つ。"""
-    assert journal_mod._raised({"text": "a", "severity": "major", "impact": f" {IMPACT} ", "path": "x.py", "line": 3}) == {
-        "path": "x.py",
-        "line": 3,
-        "severity": "major",
-        "raised_severity": "major",
-        "impact": IMPACT,
-    }
-    # severity のキーを持たない指摘も例外にしない
-    assert journal_mod._raised({"text": "a", "impact": IMPACT}) == {"severity": "major", "raised_severity": None, "impact": IMPACT}
-    assert journal_mod._raised({"text": "a"}) == {"severity": "minor", "raised_severity": None}
-    # 知らない重要度・文字列でない 1 文
-    assert journal_mod._raised({"text": "a", "severity": "重い", "impact": 3}) == {"severity": "minor", "raised_severity": None}
+# 重さを決めた軸と表の行（`_told` の既定の major の指摘が行に残す値）
+DECIDED_MAJOR = {
+    "effect": "wrong",
+    "where": "main",
+    "defenses": 0,
+    "target": "code",
+    "rule": "open",
+    "decided_severity": "major",
+    "severity": "major",
+    "topic": "other",
+    "repro": "落ちるテスト",
+    "design_fault": "contradicts",
+}
 
 
-def test_issue_4014_enter_downgrades_heavy_findings_without_impact() -> None:
-    """#4014: 1 文の無い major と critical は minor の行になり、収束の妨げのキーに入らず、修正担当へ渡らない。"""
+def test_issue_5271_raised_of_decides_the_severity_from_the_axes_and_keeps_them_in_the_row() -> None:
+    """#5271（受け入れ条件 25）: 行は位置・3 つの軸・対象の種類・表の行・表で決めた重さ・1 文（前後の空白を除く）を持つ。"""
+    got = journal_mod._raised({"text": "a", **axes("major"), "impact": f" {IMPACT} ", "path": "x.py", "line": 3}, CTX)
+    assert got == {"path": "x.py", "line": 3, **DECIDED_MAJOR, "impact": IMPACT}
+
+
+def test_issue_5271_the_severity_the_reviewer_writes_is_not_read() -> None:
+    """#5271（受け入れ条件 1）: 相手役が `severity` だけを返した指摘は、軸の欠けで minor・注意になる。重い値でも軽い値でも同じ。"""
+    for told in ({"text": "a", "severity": "critical", "impact": IMPACT}, {"text": "a", "severity": "重い", "impact": 3}, {"text": "a"}):
+        got = journal_mod._raised(told, CTX)
+        assert (got["severity"], got["decided_severity"], got["rule"]) == ("minor", "minor", "invalid_axes")
+        assert not {"effect", "where", "defenses"} & set(got)
+    # 軸が決める重さは、相手役の `severity` の値によらない
+    assert journal_mod._raised({"text": "a", "severity": "nit", **axes("critical")}, CTX)["severity"] == "critical"
+
+
+def test_issue_5271_enter_puts_a_finding_without_axes_in_a_minor_row_and_warns() -> None:
+    """#5271（受け入れ条件 6）: 軸の無い指摘は minor の行になり、収束の妨げのキーに入らず、修正担当へ渡らず、注意に番号が載る。"""
     journal = drive.FindingJournal()
     keys = journal.enter(
-        1, [{"text": "A", "severity": "major", "by": "codex"}, {"text": "B", "severity": "critical", "impact": " ", "by": "kiro"}]
+        1, [{"text": "A", "severity": "critical", "impact": IMPACT, "by": "codex"}, {"text": "B", **axes("minor"), "by": "kiro"}], ctx=CTX
     )
     assert keys == frozenset()
-    assert [(r["severity"], r["raised_severity"], "impact" in r) for r in journal.rows.values()] == [
-        ("minor", "major", False),
-        ("minor", "critical", False),
-    ]
-    assert all(criteria_decide.downgraded(r) for r in journal.rows.values())
+    assert [(r["severity"], r["rule"]) for r in journal.rows.values()] == [("minor", "invalid_axes"), ("minor", "not_main")]
     assert journal.pending(()) == ([], [])
+    assert len(journal.warnings) == 1 and "r1-1" in journal.warnings[0] and "r1-2" not in journal.warnings[0]
 
 
-def test_issue_4014_reraised_within_a_round_keeps_major_and_the_impact_in_either_order() -> None:
-    """#4014: 同じラウンドで 1 文の無い major と 1 文つきの major が返ると、どちらの順でも major で 1 文を持ち、妨げに数える。"""
-    bare = {"text": "A が止まる", "severity": "major", "by": "codex"}
-    told = {"text": "A が止まる", "severity": "major", "impact": IMPACT, "by": "kiro"}
-    for raised in ([bare, told], [told, bare]):
-        journal = drive.FindingJournal()
-        keys = journal.enter(1, raised)
-        [row] = journal.rows.values()
-        assert (row["severity"], row["impact"], row["raised_severity"]) == ("major", IMPACT, "major")
-        assert len(keys) == 1 and not criteria_decide.downgraded(row)
+def test_issue_5271_enter_requires_the_context() -> None:
+    """呼び忘れた `ctx` を黙って通すと、重さの無い行ができる。"""
+    with pytest.raises(ValueError):
+        drive.FindingJournal().enter(1, [_told()])
 
 
-def test_issue_4014_unrated_and_major_without_impact_keep_the_raised_major_in_either_order() -> None:
-    """#4014（PR 4023 の r1-4）: 1 文の無い重要度なしと major が同じラウンドで返ると、どちらの順でも minor へ下げ、
-    元の重要度は明示された major を残す。"""
-    unrated = {"text": "A が止まる", "by": "codex"}
-    major = {"text": "A が止まる", "severity": "major", "by": "kiro"}
-    for raised in ([unrated, major], [major, unrated]):
-        journal = drive.FindingJournal()
-        assert journal.enter(1, raised) == frozenset()
-        [row] = journal.rows.values()
-        assert (row["severity"], row["raised_severity"]) == ("minor", "major")
-
-
-def test_issue_4014_downgraded_row_reraised_with_impact_goes_back_to_major() -> None:
-    """#4014: 下げた行が次のラウンドで 1 文つきで出し直されると major に戻り、下げた行ではなくなる。"""
+def test_issue_5271_the_impact_does_not_change_the_severity() -> None:
+    """#5271: 1 文の有無は重さに使わない（今までは 1 文の無い major を minor へ下げていた）。"""
     journal = drive.FindingJournal()
-    journal.enter(1, [{"text": "A", "severity": "major", "by": "codex"}])
-    assert journal.enter(2, [{"text": "A", "severity": "critical", "impact": IMPACT, "by": "kiro"}]) != frozenset()
+    keys = journal.enter(1, [_told("A", impact=None), {"text": "B", **axes("critical"), "impact": " ", "by": "kiro"}], ctx=CTX)
+    assert [(r["severity"], "impact" in r) for r in journal.rows.values()] == [("major", False), ("critical", False)]
+    assert keys == frozenset({"a", "b"}) and len(journal.pending(())[0]) == 2
+
+
+def test_issue_5271_reraised_within_a_round_keeps_the_heavier_report_with_its_axes_in_either_order() -> None:
+    """#5271: 同じラウンドで同じ指摘が軽い・重いの順でも重い・軽いの順でも、重さと軸の値と表の行は重い報告のものになる。"""
+    light = {"text": "A が止まる", **axes("minor"), "by": "codex"}
+    heavy = {"text": "A が止まる", **axes("major"), "impact": IMPACT, "by": "kiro"}
+    rows = []
+    for raised in ([light, heavy], [heavy, light]):
+        journal = drive.FindingJournal()
+        assert len(journal.enter(1, raised, ctx=CTX)) == 1
+        [row] = journal.rows.values()
+        assert {k: row[k] for k in DECIDED_MAJOR} == DECIDED_MAJOR
+        rows.append({k: row[k] for k in ("severity", "decided_severity", "rule", "effect", "where", "defenses", "target")})
+    assert rows[0] == rows[1]
+
+
+def test_issue_5271_a_lighter_report_in_a_later_round_does_not_change_the_row() -> None:
+    journal = drive.FindingJournal()
+    journal.enter(1, [_told("A")], ctx=CTX)
+    journal.enter(2, [{"text": "A", **axes("minor"), "by": "kiro"}], ctx=CTX)
     [row] = journal.rows.values()
-    assert (row["severity"], row["impact"], row["raised_severity"]) == ("critical", IMPACT, "critical")
-    assert not criteria_decide.downgraded(row)
+    assert {k: row[k] for k in DECIDED_MAJOR} == DECIDED_MAJOR
 
 
-def test_issue_4014_fixed_finding_coming_back_without_impact_stays_major_with_the_old_impact() -> None:
-    """#4014 の決定 4: 1 文つきの major で入って直した指摘が 1 文の無い major で戻ると、未解決・major のまま前の 1 文を持つ。"""
+def test_issue_5271_fixed_finding_coming_back_keeps_its_impact_and_the_heavier_severity() -> None:
+    """1 文つきの major で入って直した指摘が 1 文の無い報告で戻ると、未解決・major のまま前の 1 文を持つ。"""
     journal = drive.FindingJournal()
-    journal.enter(1, [{"text": "A", "severity": "major", "impact": IMPACT, "path": "x.py", "line": 3, "by": "codex"}])
+    journal.enter(1, [{"text": "A", **axes("major"), "impact": IMPACT, "path": "x.py", "line": 3, "by": "codex"}], ctx=CTX)
     journal.rows["r1-1"]["outcome"] = fin.FIXED
-    journal.enter(2, [{"text": "A", "severity": "major", "path": "x.py", "line": 9, "by": "kiro"}])
+    journal.enter(2, [{"text": "A", **axes("major"), "path": "x.py", "line": 9, "by": "kiro"}], ctx=CTX)
     row = journal.rows["r1-1"]
-    assert (row["outcome"], row["severity"], row["impact"], row["raised_severity"], row["line"]) == (
-        fin.UNRESOLVED,
-        "major",
-        IMPACT,
-        "major",
-        9,
-    )
+    assert (row["outcome"], row["severity"], row["impact"], row["line"]) == (fin.UNRESOLVED, "major", IMPACT, 9)
     open_, _ = journal.pending(())
     assert [f["id"] for f in open_] == ["r1-1"]
 
@@ -222,9 +236,9 @@ def test_issue_4014_fixed_finding_coming_back_without_impact_stays_major_with_th
 def test_issue_4363_fixed_finding_coming_back_takes_the_impact_of_this_time() -> None:
     """直した指摘が戻ると、本文は行のまま、1 文と位置は今回のものになり、内容が行と同じなら判定役へ渡る。"""
     journal = drive.FindingJournal()
-    journal.enter(1, [_told(path="x.py", line=3)])
+    journal.enter(1, [_told(path="x.py", line=3)], ctx=CTX)
     journal.rows["r1-1"]["outcome"] = fin.FIXED
-    journal.enter(2, [_told(impact="別の経路で保存が止まる", path="y.py", line=5, by="kiro")])
+    journal.enter(2, [_told(impact="別の経路で保存が止まる", path="y.py", line=5, by="kiro")], ctx=CTX)
     row = journal.rows["r1-1"]
     assert (row["text"], row["impact"], row["path"], row["line"]) == ("A", "別の経路で保存が止まる", "y.py", 5)
     assert journal.fresh == ["r1-1"]
@@ -233,23 +247,22 @@ def test_issue_4363_fixed_finding_coming_back_takes_the_impact_of_this_time() ->
 def test_issue_4363_finding_coming_back_without_impact_stays_major_and_is_not_asked() -> None:
     """今回の 1 文が無いまま戻った指摘は重さを保ち、前の経路の 1 文で下げられないように判定役へ渡さない。"""
     journal = drive.FindingJournal()
-    journal.enter(1, [{"text": "A", "severity": "major", "impact": IMPACT, "path": "x.py", "line": 3, "by": "codex"}])
+    journal.enter(1, [{"text": "A", **axes("major"), "impact": IMPACT, "path": "x.py", "line": 3, "by": "codex"}], ctx=CTX)
     journal.rows["r1-1"]["outcome"] = fin.FIXED
-    journal.enter(2, [{"text": "A", "severity": "major", "path": "y.py", "line": 5, "by": "kiro"}])
+    journal.enter(2, [{"text": "A", **axes("major"), "path": "y.py", "line": 5, "by": "kiro"}], ctx=CTX)
     assert journal.rows["r1-1"]["severity"] == "major" and journal.fresh == []
 
 
-def test_issue_4014_carried_rows_are_not_rated_again() -> None:
-    """#4014: 引き継いだ行は付け直さず、raised_severity を持たない。重要度の無い行は今のまま収束の妨げになり、
-    相手役から出し直されても raised_severity を足さない。"""
+def test_issue_5271_carried_rows_are_not_decided_again() -> None:
+    """引き継いだ行は表を引かず、軸と `decided_severity` を持たない。重要度の無い行は今のまま収束の妨げになり、
+    相手役から出し直されても重さと軸の値を足さない。"""
     journal = drive.FindingJournal()
     journal.carry([prior_decide.Carried("t1", None, "A", None, None, None, None)])
     row = journal.rows["t1"]
-    assert "severity" not in row and "raised_severity" not in row and "impact" not in row
+    assert not {"severity", "decided_severity", "rule", "effect", "impact"} & set(row)
     assert [f["id"] for f in journal.pending(())[0]] == ["t1"]
-    journal.enter(1, [{"text": "A", "severity": "major", "by": "codex"}])
-    assert "raised_severity" not in row and "severity" not in row
-    assert not criteria_decide.downgraded(row)
+    journal.enter(1, [{"text": "A", **axes("major"), "by": "codex"}], ctx=CTX)
+    assert not {"decided_severity", "severity"} & set(row) or row["decided_severity"] == "major"
 
 
 def test_issue_4363_enter_keeps_the_protect_kinds_of_the_reviewer() -> None:
@@ -263,6 +276,7 @@ def test_issue_4363_enter_keeps_the_protect_kinds_of_the_reviewer() -> None:
             {"text": "C", "protect": "secret", "by": "codex"},
             {"text": "D", "by": "codex"},
         ],
+        ctx=CTX,
     )
     assert [r.get("protect") for r in journal.rows.values()] == [["secret", "user_data"], None, None, None]
     assert ["protect" in r for r in journal.rows.values()] == [True, False, False, False]
@@ -276,49 +290,58 @@ def test_issue_4363_reraised_finding_adds_protect_kinds_and_never_drops_them(rou
     one = {"text": "A", "protect": ["user_data"], "by": "codex"}
     two = {"text": "A", "protect": ["authz"], "by": "kiro"}
     if first == second:
-        journal.enter(first, [one, two])
+        journal.enter(first, [one, two], ctx=CTX)
     else:
-        journal.enter(first, [one])
-        journal.enter(second, [two])
+        journal.enter(first, [one], ctx=CTX)
+        journal.enter(second, [two], ctx=CTX)
     [row] = journal.rows.values()
     assert row["protect"] == ["authz", "user_data"]
-    journal.enter(3, [{"text": "A", "by": "kiro"}])
+    journal.enter(3, [{"text": "A", "by": "kiro"}], ctx=CTX)
     assert row["protect"] == ["authz", "user_data"]
 
 
 def test_issue_4363_fixed_finding_coming_back_keeps_protect() -> None:
     """#4363: 直した指摘が `protect` を書かずに戻っても、行の保護の種類は残る。"""
     journal = drive.FindingJournal()
-    journal.enter(1, [{"text": "A", "severity": "major", "impact": IMPACT, "protect": ["secret"], "by": "codex"}])
+    journal.enter(1, [{"text": "A", **axes("major"), "impact": IMPACT, "protect": ["secret"], "by": "codex"}], ctx=CTX)
     journal.rows["r1-1"]["outcome"] = fin.FIXED
-    journal.enter(2, [{"text": "A", "severity": "major", "impact": IMPACT, "by": "kiro"}])
+    journal.enter(2, [{"text": "A", **axes("major"), "impact": IMPACT, "by": "kiro"}], ctx=CTX)
     row = journal.rows["r1-1"]
     assert (row["outcome"], row["protect"]) == (fin.UNRESOLVED, ["secret"])
 
 
-@pytest.mark.parametrize("protect", [[], ["secret"]])
-def test_issue_4363_protect_does_not_change_how_a_finding_is_rated(protect: list[str]) -> None:
-    """#4363: 今の下げ方の退行を防ぐ。`protect` の有無によらず、1 文のある major は重いままで修正担当へ渡り、1 文の無い major は
-    minor になる。"""
+@pytest.mark.parametrize(
+    ("protect", "route", "rule", "severity", "closed"),
+    [
+        ([], {}, "open", "major", False),
+        (["secret"], {"attacker": "利用者の操作", "route": "入力から保存まで"}, "protect_open", "major", False),
+        (["secret"], {}, "protect_unrouted", "nit", True),
+    ],
+    ids=["plain", "routed", "unrouted"],
+)
+def test_issue_5271_protect_is_decided_by_the_table_with_its_route(
+    protect: list[str], route: dict, rule: str, severity: str, closed: bool
+) -> None:
+    """#5271: 保護の種類の指摘は、被害の原因と道筋があれば止める行（防御が無いとき）、無ければ nit で閉じる行に当たる。"""
     journal = drive.FindingJournal()
-    told = {"text": "A", "severity": "major", "impact": IMPACT, "protect": protect, "by": "codex"}
-    keys = journal.enter(1, [told, {"text": "B", "severity": "major", "protect": protect, "by": "codex"}])
-    assert [r["severity"] for r in journal.rows.values()] == ["major", "minor"]
-    assert keys == frozenset({"a"})
-    assert [r["text"] for r in journal.handable()] == ["A"]
+    keys = journal.enter(1, [_told("A", impact=IMPACT, protect=protect, **route)], ctx=CTX)
+    [row] = journal.rows.values()
+    assert (row["rule"], row["severity"], row.get("closed", False)) == (rule, severity, closed)
+    assert keys == (frozenset({"a"}) if severity == "major" else frozenset())
+    assert [r["text"] for r in journal.handable()] == (["A"] if severity == "major" else [])
 
 
 def test_occurrence_is_new_for_each_raise_and_written_for_older_rows() -> None:
     """#4016: 指摘を初めて記録するとき（`enter`・`carry`・`apply_fix`）と再発で発生の値を書き、前のバージョンの行には
     `with_occurrences` が書く。同じ指摘の出し直し（直していない）は値を変えない。"""
     journal = drive.FindingJournal()
-    journal.enter(1, [{"text": "A", "by": "codex"}, {"text": "B", "by": "codex"}])
+    journal.enter(1, [{"text": "A", "by": "codex"}, {"text": "B", "by": "codex"}], ctx=CTX)
     first = journal.rows["r1-1"][journal_mod.OCCURRENCE]
     assert first != journal.rows["r1-2"][journal_mod.OCCURRENCE]
-    journal.enter(2, [{"text": "A", "by": "kiro"}])
+    journal.enter(2, [{"text": "A", "by": "kiro"}], ctx=CTX)
     assert journal.rows["r1-1"][journal_mod.OCCURRENCE] == first
     journal.rows["r1-1"]["outcome"] = fin.FIXED
-    journal.enter(3, [{"text": "A", "by": "kiro"}])
+    journal.enter(3, [{"text": "A", "by": "kiro"}], ctx=CTX)
     assert journal.rows["r1-1"][journal_mod.OCCURRENCE] != first
     journal.carry([prior_decide.Carried("t9", 9, "C", "codex", "major", "a.py", 1)])
     assert len(journal.rows["t9"][journal_mod.OCCURRENCE]) == 12
@@ -337,12 +360,12 @@ V11, V12, ABSENT = "approved:11:aaa:ccc", "approved:12:bbb:ccc", "absent:::"
 def _named(text: str, mvv: object = None, severity: str | None = "major", **more: object) -> dict:
     """相手役の指摘。`mvv` があれば、反する MVV の項目として書く。"""
     named = {} if mvv is None else {"mvv": mvv}
-    return {"text": text, "severity": severity, "impact": IMPACT, "by": "codex", **named, **more}
+    return {"text": text, **axes(severity), "impact": IMPACT, "by": "codex", **named, **more}
 
 
 def _entered(*raised: dict, mvv: str = V11) -> journal_mod.FindingJournal:
     journal = journal_mod.FindingJournal()
-    journal.enter(1, raised, ITEMS, mvv)
+    journal.enter(1, raised, ITEMS, mvv, ctx=CTX)
     return journal
 
 
@@ -351,25 +374,24 @@ def _decide(journal: journal_mod.FindingJournal, outcome: str, mvv: str | None =
     journal.apply_fix([{"id": "r1-1", "outcome": outcome, "reason": "反しない"}], (), round_no, mvv=mvv)
 
 
-def test_mvv_finding_is_held_at_a_blocking_severity_with_the_one_before() -> None:
-    """MVV の項目に反する指摘は、軽い重さでも修正担当へ渡す重さに固定し、固定する前の重さと判定した MVV の識別子を残す。"""
+def test_issue_5271_the_mvv_item_is_recorded_and_does_not_change_the_severity() -> None:
+    """#5271（受け入れ条件 8）: MVV の項目に反する指摘も、重さは軸だけで決まる。項目と判定した MVV の識別子は記録に残る。
+    項目の区分だけが違う 2 件は同じ重さになる（不変条件 I2）。"""
     journal = journal_mod.FindingJournal()
-    assert len(journal.enter(1, [_named("A", "Value 5", "minor")], ITEMS, V11)) == 1
-    [row] = journal.handable()
-    assert (row["mvv"], row["mvv_pinned"], row["judged_mvv"]) == ("Value 5", True, V11)
-    assert (row["severity"], row["unpinned_severity"]) == ("major", "minor")
-    assert journal.warnings == []
+    assert journal.enter(1, [_named("A", "Value 5", "minor"), _named("B", None, "minor")], ITEMS, V11, ctx=CTX) == frozenset()
+    a, b = journal.rows.values()
+    assert (a["mvv"], a["judged_mvv"]) == ("Value 5", V11) and "mvv" not in b
+    assert {k: a[k] for k in ("severity", "decided_severity", "rule")} == {k: b[k] for k in ("severity", "decided_severity", "rule")}
+    assert a["severity"] == "minor" and journal.handable() == [] and journal.warnings == []
+    assert "mvv_pinned" not in a and "unpinned_severity" not in a
 
 
 @pytest.mark.parametrize("severity", ["major", "critical"])
-def test_mvv_finding_without_impact_is_not_lowered_but_warned(severity: str) -> None:
-    """1 文の無い重い指摘でも、MVV に反するなら重いまま修正担当へ渡り、下げた行に数えない（#4363 の受け入れ条件 5）。"""
+def test_issue_5271_a_blocking_mvv_finding_without_impact_is_not_warned_about(severity: str) -> None:
+    """1 文は重さに使わないので、1 文の無い MVV の指摘も重いまま修正担当へ渡り、1 文についての注意は出ない。"""
     journal = _entered(_named("A", "Value 5", severity, impact=" "))
     [row] = journal.handable()
-    assert (row["severity"], row["unpinned_severity"]) == (severity, "minor")
-    assert not criteria_decide.downgraded(row)
-    [warning] = journal.warnings
-    assert "r1-1" in warning and "起きること" in warning
+    assert row["severity"] == severity and journal.warnings == []
 
 
 @pytest.mark.parametrize("value", ["P9", "Value", 5, ["Value 5"]])
@@ -381,7 +403,7 @@ def test_unknown_mvv_item_is_an_ordinary_finding_with_a_warning(value: object) -
     [warning] = journal.warnings
     assert "r1-1" in warning and "r1-2" not in warning
     # 注意は次のラウンドへ持ち越さない。MVV が承認されていなければ、項目が書かれていても注意しない
-    journal.enter(2, [_named("A", value, "minor")], (), ABSENT)
+    journal.enter(2, [_named("A", value, "minor")], (), ABSENT, ctx=CTX)
     assert journal.warnings == []
 
 
@@ -414,7 +436,7 @@ def test_only_findings_deferred_under_the_same_mvv_stay_deferred(skipped_at: str
     journal = _entered(_named("A"))
     _decide(journal, fin.SKIPPED, skipped_at)
     assert journal.skipped_texts(now) == (["A"] if listed else [])
-    keys = journal.enter(2, [_named("A", path="b.py", line=3)], ITEMS, now)
+    keys = journal.enter(2, [_named("A", path="b.py", line=3)], ITEMS, now, ctx=CTX)
     [row] = journal.rows.values()
     assert len(keys) == 1 and row["outcome"] == (fin.SKIPPED if listed else fin.UNRESOLVED)
     assert journal.revived == ([] if listed else ["r1-1"])
@@ -433,27 +455,27 @@ def test_deferring_records_the_mvv_and_fixing_forgets_it() -> None:
 def test_issue_4090_6_item_of_an_earlier_mvv_is_judged_again() -> None:
     """前の MVV で `P1` に当たった指摘が、今の MVV で Value の項目に反すると出し直されたら、今の項目で判定し直して修正担当へ渡す。"""
     journal = _entered(_named("A", "P1"))
-    assert len(journal.enter(2, [_named("A", "Value 5", "minor")], ITEMS, V12)) == 1
+    assert len(journal.enter(2, [_named("A", "Value 5")], ITEMS, V12, ctx=CTX)) == 1
     [row] = journal.handable()
-    assert (row["mvv"], row["mvv_pinned"], row["severity"], row["judged_mvv"]) == ("Value 5", True, "major", V12)
+    assert (row["mvv"], row["severity"], row["judged_mvv"]) == ("Value 5", "major", V12)
     assert row["mvv_history"] == [{"judged_mvv": V11, "mvv": "P1", "outcome": fin.UNRESOLVED}]
     # 同じ MVV で出し直されても履歴は増えない
-    journal.enter(3, [_named("A", "Value 5")], ITEMS, V12)
+    journal.enter(3, [_named("A", "Value 5")], ITEMS, V12, ctx=CTX)
     assert len(row["mvv_history"]) == 1
     # 次に MVV が変わったときは、前の履歴に足す
     journal.restate("approved:13:ddd:ccc")
     assert [h["mvv"] for h in row["mvv_history"]] == ["P1", "Value 5"]
 
 
-@pytest.mark.parametrize(("before", "after"), [("minor", "minor"), ("major", "major")])
-def test_issue_4090_6_held_severity_of_an_earlier_mvv_is_not_kept(before: str, after: str) -> None:
-    """前の MVV で固定した重さは、今の MVV で項目なしに出し直されたら固定する前へ戻る（固定する前から重ければ重いまま）。"""
-    journal = _entered(_named("A", "Value 5", before))
+@pytest.mark.parametrize("severity", ["minor", "major"])
+def test_issue_4090_6_judgement_of_an_earlier_mvv_is_dropped_and_the_severity_stays(severity: str) -> None:
+    """前の MVV の判定は、今の MVV で項目なしに出し直されたら外れて履歴に残る。重さは MVV によらず軸の値のまま（#5271）。"""
+    journal = _entered(_named("A", "Value 5", severity))
     _decide(journal, fin.FIXED)
-    keys = journal.enter(2, [_named("A", severity="minor")], ITEMS, V12)
+    keys = journal.enter(2, [_named("A", severity=severity)], ITEMS, V12, ctx=CTX)
     [row] = journal.rows.values()
-    assert (row["severity"], row["outcome"], len(keys)) == (after, fin.UNRESOLVED, int(after == "major"))
-    assert not {"mvv", "mvv_pinned", "judged_mvv", "unpinned_severity"} & set(row)
+    assert (row["severity"], row["outcome"], len(keys)) == (severity, fin.UNRESOLVED, int(severity == "major"))
+    assert not {"mvv", "judged_mvv"} & set(row)
     assert row["mvv_history"] == [{"judged_mvv": V11, "mvv": "Value 5", "outcome": fin.FIXED}]
 
 
@@ -508,7 +530,7 @@ def test_result_for_a_finding_made_by_ndf_is_not_taken_as_its_outcome() -> None:
 
 def test_finding_on_an_approval_required_operation_is_handed_to_the_fixer_and_closed_by_its_result() -> None:
     """必ず人の承認が要る操作（`P1`）に当たる指摘も、ほかの指摘と同じく修正担当へ渡り、未解決の間は収束を止め、結果で閉じる。"""
-    journal = _entered(_named("A", "P1", "minor"), _named("B"))
+    journal = _entered(_named("A", "P1"), _named("B"))
     assert [r["text"] for r in journal.handable()] == ["A", "B"]
     items = [{"id": "r1-1", "outcome": fin.FIXED}, {"id": "r1-2", "outcome": fin.FIXED}]
     assert journal.apply_fix(items, (), 1, mvv=V11) == items
@@ -518,7 +540,7 @@ def test_finding_on_an_approval_required_operation_is_handed_to_the_fixer_and_cl
 def test_reviewer_finding_with_the_same_text_does_not_classify_a_finding_made_by_ndf() -> None:
     row = _row("n1", "根拠の行の誤り", 1, by="ndf")
     journal = journal_mod.FindingJournal([row])
-    journal.enter(2, [_named("根拠の行の誤り", "P1")], ITEMS, V11)
+    journal.enter(2, [_named("根拠の行の誤り", "P1")], ITEMS, V11, ctx=CTX)
     assert "mvv" not in journal.rows["n1"] and [r["id"] for r in journal.handable()] == ["n1"]
 
 
@@ -549,7 +571,7 @@ def test_citation_errors_become_findings_for_the_fixer() -> None:
     assert not {"mvv", "mvv_pinned"} & set(first)
     assert [f["id"] for f in journal.handable()] == ["r2-1", "r2-n1", "r2-n2"]
     assert [f.by_ndf for f in journal.findings()] == [False, True, True]
-    assert journal.enter(2, [{"text": "次の指摘", "by": "kiro"}]) is not None and "r2-2" in journal.rows
+    assert journal.enter(2, [{"text": "次の指摘", "by": "kiro"}], ctx=CTX) is not None and "r2-2" in journal.rows
 
 
 def test_the_same_citation_errors_change_nothing() -> None:
@@ -675,7 +697,19 @@ def test_mark_origins_writes_the_origin_on_the_named_rows() -> None:
 def test_arrived_lists_new_and_returned_findings_and_a_returned_one_drops_its_old_origin() -> None:
     journal = drive.FindingJournal([_row("r1-1", "直した", 1, fin.FIXED), _row("r1-2", "残る", 1)])
     journal.rows["r1-1"]["origin"] = "earlier"
-    journal.enter(3, [_told("直した"), _told("残る"), _told("新しい")])
+    journal.enter(3, [_told("直した"), _told("残る"), _told("新しい")], ctx=CTX)
     # 戻った指摘は今のラウンドの行になるので、新しい指摘の番号はその次になる
     assert journal.arrived == frozenset({"r1-1", "r3-2"})
     assert "origin" not in journal.rows["r1-1"]
+
+
+def test_issue_5271_a_routed_protect_finding_with_a_missing_axis_is_filled_with_the_heaviest_value_and_warned() -> None:
+    """#5271（受け入れ条件 6）: 被害の原因と道筋を書いた保護の種類の指摘は、欠けた軸だけを最も重い側の値で補って重さを決め、補った軸の名前と
+    注意（指摘の番号）が残る。書かれた軸の値はそのまま使う。"""
+    journal = drive.FindingJournal()
+    told = {"text": "A", "effect": "wrong", "protect": ["secret"], "attacker": "利用者の操作", "route": "入力から保存まで", "by": "codex"}
+    assert journal.enter(1, [told], ctx=CTX) == frozenset({"a"})
+    [row] = journal.rows.values()
+    assert (row["effect"], row["where"], row["defenses"], row["filled"]) == ("wrong", "main", 0, ["where", "defenses"])
+    assert (row["rule"], row["severity"]) == ("protect_open", "major")
+    assert len(journal.warnings) == 1 and "r1-1" in journal.warnings[0]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ._axes import axes
+
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Optional
@@ -41,7 +43,7 @@ def test_blame_lines_is_empty_for_a_line_it_cannot_read(repos: Repos, path: str,
 
 def _at(text: str, path: str, line: Optional[int] = None) -> dict:
     place = {"path": path} | ({} if line is None else {"line": line})
-    return {"text": text, "severity": "minor", "impact": IMPACT, **place}
+    return {"text": text, **axes("minor"), "impact": IMPACT, **place}
 
 
 def _origins(state: dict) -> dict[str, str]:

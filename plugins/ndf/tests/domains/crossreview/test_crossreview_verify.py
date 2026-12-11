@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ._axes import axes
+
 import json
 import re
 from dataclasses import replace
@@ -568,7 +570,7 @@ def test_issue_4363_judge_monitor_warning_names_the_kind_but_not_the_stderr_line
 
 # --- 駆動への組み込み（ndf cross-review run） -------------------------------------------
 
-HEAVY = {"text": "保存が止まる", "severity": "major", "impact": IMPACT}
+HEAVY = {"text": "保存が止まる", **axes("major"), "impact": IMPACT}
 
 
 def _broken(row: dict) -> dict:
@@ -583,7 +585,7 @@ def test_issue_4363_3_run_converges_without_the_fixer_when_the_major_does_not_ho
     assert "claude" not in fake.calls and len(fake.judged) == 1
     state = _state(fake.state_dir)
     [row] = state["findings"]
-    assert (row["severity"], row["raised_severity"], row["check"]["lowered"]) == ("minor", "major", True)
+    assert (row["severity"], row["decided_severity"], row["check"]["lowered"]) == ("minor", "major", True)
     assert state["rounds"][-1]["verdict"] == fin.CONVERGED
     # ラウンドの記録は、このラウンドで起動した判定役の出力を名指す
     assert list(fake.state_dir.glob(f"{state['rounds'][-1]['judge_output']}.*"))
@@ -609,7 +611,12 @@ def test_issue_4363_run_keeps_the_major_and_warns_when_the_judge_fails(wt: Path,
     assert [w for w in got["warnings"] if w.startswith("round 1: ") and "判定役" in w]
 
 
-@pytest.mark.parametrize("found", [{**HEAVY, "protect": ["secret"]}, {**HEAVY, "severity": "minor"}], ids=["protected-only", "light-only"])
+ROUTED = {"attacker": "利用者の操作", "route": "入力から保存まで"}
+
+
+@pytest.mark.parametrize(
+    "found", [{**HEAVY, "protect": ["secret"], **ROUTED}, {**HEAVY, **axes("minor")}], ids=["protected-only", "light-only"]
+)
 def test_issue_4363_run_does_not_launch_the_judge_without_a_finding_to_ask(
     wt: Path, tmp_path: Path, capsys, monkeypatch, found: dict
 ) -> None:
@@ -637,14 +644,16 @@ def test_issue_4363_run_gives_the_judge_the_diffs_read_by_the_seats_of_the_asked
 
 
 def test_issue_4363_lowered_finding_is_not_counted_as_a_return(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """確認で下げた指摘は、そのラウンドの振動の判定のキーに数えない（後で保護の種類が付いて戻っても、往復と見ない）。"""
+    """確認で下げた指摘は、そのラウンドの振動の判定のキーに数えない（後で保護の種類が付いて戻っても、往復と見ない。#5271 の決定 5 で、
+    保護の種類が付いても下げた指摘は止める重さへ戻らないので、最後のラウンドは収束する）。"""
     other, third = {**HEAVY, "text": "読み込みが止まる"}, {**HEAVY, "text": "削除が止まる"}
-    fake = Fake(tmp_path / "st", {"codex": [[HEAVY, other], [third], [{**HEAVY, "protect": ["user_data"]}]], "kiro": [[], [], []]})
+    fake = Fake(
+        tmp_path / "st", {"codex": [[HEAVY, other], [third], [{**HEAVY, "protect": ["user_data"], **ROUTED}]], "kiro": [[], [], []]}
+    )
     fake.verdict = lambda row: _broken(row) if row["text"] == HEAVY["text"] else holding(row)
     _run(capsys, monkeypatch, fake, wt, "--max-rounds", "3")
     rounds = _state(fake.state_dir)["rounds"]
-    # 最後のラウンドの修正は責了で終わる（#4850 の決定 3）
-    assert [r["verdict"] for r in rounds] == ["changes_required"] * 2 + [fin.SIGNED_OFF]
+    assert [r["verdict"] for r in rounds] == ["changes_required"] * 2 + [fin.CONVERGED]
 
 
 def test_issue_4363_run_resumes_from_the_judge_without_launching_the_reviewers_again(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

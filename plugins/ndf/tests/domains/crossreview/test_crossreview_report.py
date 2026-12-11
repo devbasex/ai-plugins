@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ._axes import CTX, axes
+
 import contextlib
 import json
 import types
@@ -193,12 +195,12 @@ def test_run_posts_the_record_with_the_fix_and_returns_its_url(wt: Path, tmp_pat
     assert {"kind": "comment", "number": PR, "url": f"https://github.com/{slug}/pull/{PR}#issuecomment-1"} in got["items"]
 
 
-def test_issue_4014_downgraded_finding_is_a_light_row_without_a_thread(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
-    """#4014: 1 文の無い major は記録のコメントの表に minor と「軽い（直さずに残した）」で出て、スレッドを作らない。"""
-    fake = Fake(tmp_path / "st", {"codex": [[{"text": "A が止まる", "severity": "major", "path": "doc.md", "line": 2}]], "kiro": [[]]})
+def test_issue_5271_a_light_finding_is_a_light_row_without_a_thread(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
+    """#5271: 稀な場合の指摘は記録のコメントの表に minor と表の行の名前と「軽い（直さずに残した）」で出て、スレッドを作らない。"""
+    fake = Fake(tmp_path / "st", {"codex": [[{"text": "A が止まる", **axes("minor"), "path": "doc.md", "line": 2}]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt)
     assert (code, got["status"]) == (0, "ok")
-    assert f"| r1-1 | codex | minor | doc.md:2 | A が止まる | {report_decide.LIGHT_LABEL} | — |" in hub.comments[-1][2]
+    assert f"| r1-1 | codex | minor（行 not_main） | doc.md:2 | A が止まる | {report_decide.LIGHT_LABEL} | — |" in hub.comments[-1][2]
     assert hub.port.opened == []
 
 
@@ -558,9 +560,9 @@ def test_revived_finding_moves_to_its_new_place_and_replies_with_the_later_fix()
     from ndf.domains.crossreview import drive
 
     journal = drive.FindingJournal()
-    journal.enter(1, [{"text": "A が止まる", "severity": "major", "path": "a.py", "line": 10, "by": "codex"}])
+    journal.enter(1, [{"text": "A が止まる", **axes("major"), "path": "a.py", "line": 10, "by": "codex"}], ctx=CTX)
     journal.rows["r1-1"]["outcome"] = fin.FIXED
-    journal.enter(3, [{"text": "A が止まる", "severity": "major", "path": "a.py", "line": 42, "by": "codex"}])
+    journal.enter(3, [{"text": "A が止まる", **axes("major"), "path": "a.py", "line": 42, "by": "codex"}], ctx=CTX)
     row = journal.rows["r1-1"]
     assert (row["outcome"], row["round"], row["line"]) == (fin.UNRESOLVED, 3, 42) and journal.revived == ["r1-1"]
     row["outcome"] = fin.FIXED
@@ -577,9 +579,9 @@ def test_revived_finding_drops_the_old_section_when_the_new_one_has_none() -> No
     from ndf.domains.crossreview import drive
 
     journal = drive.FindingJournal()
-    journal.enter(1, [{"text": "A が止まる", "severity": "major", "path": "a.py", "line": 10, "section": "a.py#A", "by": "codex"}])
+    journal.enter(1, [{"text": "A が止まる", **axes("major"), "path": "a.py", "line": 10, "section": "a.py#A", "by": "codex"}], ctx=CTX)
     journal.rows["r1-1"]["outcome"] = fin.FIXED
-    journal.enter(3, [{"text": "A が止まる", "severity": "major", "by": "codex"}])
+    journal.enter(3, [{"text": "A が止まる", **axes("major"), "by": "codex"}], ctx=CTX)
     row = journal.rows["r1-1"]
     assert row.get("section") is None and "path" not in row and "line" not in row
     assert threads.location(row) == (None, None)
@@ -691,12 +693,12 @@ def test_issue_4363_a_lowered_finding_shows_the_raised_severity_and_only_the_fix
     """下げた指摘は、元の重要度と定型の理由を表に出す。判定役が書いた文（作り物の非公開の値）は出さず、状態の記録に残す。"""
     private = "sample-corp-internal-endpoint"
     rows = journal.FindingJournal()
-    rows.enter(1, [{"text": "保存が止まる", "severity": "major", "impact": "入力が消える", "by": "codex"}])
+    rows.enter(1, [{"text": "保存が止まる", **axes("major"), "impact": "入力が消える", "by": "codex"}], ctx=CTX)
     answer = {"id": "r1-1", "holds": False, "condition": private, "path": private, "result": private, "reason": private, "tracks": []}
     rows.apply_checks(["r1-1"], verify_decide.read([answer], ["r1-1"]).verdicts)
     assert rows.rows["r1-1"]["check"]["reason"] == private
     body = report_decide.comment(1, {"findings": list(rows.rows.values())}, None)
-    assert "| minor（確認の前は major） |" in body
+    assert "| minor（確認の前は major）（行 open） |" in body
     assert "| 判定役の確認で成り立たないと分かった |" in body
     assert private not in body
 

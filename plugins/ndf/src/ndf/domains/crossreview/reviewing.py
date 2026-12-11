@@ -38,8 +38,11 @@ FULL_DIFF_SUFFIX = "-full.diff"
 REMARKS_SUFFIX = ".remarks.txt"
 # 相手役のレビューの最後の行に出させる findings の JSON の形（`%s` には、承認済みの MVV があるときだけキー `mvv` を入れる）
 FINDINGS_SHAPE = (
-    '最後の行に 1 行の JSON {"findings": [{"text": "<指摘>", "severity": "<重要度>", '
-    '"impact": "<critical・major のとき、利用者の経路で何が起きるか 1 文 か 空>", "protect": [<当たる保護の種類>], '
+    '最後の行に 1 行の JSON {"findings": [{"text": "<指摘>", "effect": "<loss・wrong・wording>", '
+    '"where": "<main・rare・never>", "defenses": <同じ経路に効く既にある防御の数>, '
+    '"impact": "<利用者の経路で何が起きるか 1 文 か 空>", "protect": [<当たる保護の種類>], '
+    '"attacker": "<被害の原因 か 空>", "route": "<被害に至る道筋 か 空>", "repro": "<再現の手順 か 空>", '
+    '"design_fault": "<contradicts・misleads か 空>", "tracks": [<当たる指摘の種類>], "topic": "<論点>", '
     '"path": "<ファイルのパス か 空>", "line": <行の番号 か null>, "section": "<パス#見出し か 空>"%s}]} だけを出す。'
     "指摘が無ければ空の配列。"
 )
@@ -143,7 +146,8 @@ def review_prompt(run: ReviewingRun, round_no: int, prep: Prepared, remarks: Opt
     ]
     if scope.unreviewed:
         lines.append("次のセクションはまだ詳細レビューを通っていない。1 セクションずつ読む: " + "・".join(scope.unreviewed))
-    lines += criteria_decide.reviewer_block(run.cfg.settings.focus, run.snapshot)
+    topics = run.cfg.severity.table.topics if run.cfg.severity is not None else ()
+    lines += criteria_decide.reviewer_block(run.cfg.settings.focus, run.snapshot, topics)
     lines += criteria_decide.unit_block(criteria_decide.REVIEWER, run.cfg.unit)
     block = criteria_decide.document_block(criteria_decide.REVIEWER, run.documents, prep.previous)
     lines += block if run.distinction else map(writing.without_distinction, block)

@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from ._axes import CTX, axes
+
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -260,7 +262,7 @@ def test_a_resumed_fixer_keeps_the_first_values_and_charge(tmp_path: Path, monke
 
 
 def _major(text: str, by: str, severity: str = "major") -> dict:
-    return {"text": text, "by": by, "severity": severity, "impact": "利用者の経路で処理が止まる", "section": ""}
+    return {"text": text, "by": by, **axes(severity), "impact": "利用者の経路で処理が止まる", "section": ""}
 
 
 def _data() -> dict:
@@ -268,7 +270,7 @@ def _data() -> dict:
 
 
 def _entered(data: dict, journal: FindingJournal, round_no: int, *items: dict, complete: bool = True) -> None:
-    journal.enter(round_no, list(items))
+    journal.enter(round_no, list(items), ctx=CTX)
     experiment.keep_first(data, round_no, journal.entered_serious, complete)
 
 
@@ -341,12 +343,16 @@ def test_a_new_charged_unit_counts_the_severity_of_its_own_round(monkeypatch, ou
 
 
 @pytest.mark.parametrize("order", [("Value 1", "P1"), ("P1", "Value 1")])
-def test_reports_of_one_round_naming_mvv_items_are_serious_in_any_order(order: tuple[str, str]) -> None:
-    """MVV の項目（必ず人の承認が要る操作 `P1` を含む）を挙げた指摘は重さを固定するので、軽い報告だけでも報告の順によらず重大に数える。"""
-    reports = [_major("同じ指摘", by, "minor") | {"mvv": item} for by, item in zip(("codex", "kiro"), order)]
+@pytest.mark.parametrize(("severity", "serious"), [("minor", []), ("major", ["r1-1"])])
+def test_reports_of_one_round_naming_mvv_items_are_counted_by_the_axes_in_any_order(
+    order: tuple[str, str], severity: str, serious: list
+) -> None:
+    """MVV の項目（必ず人の承認が要る操作 `P1` を含む）を挙げた指摘も、重さは軸の値で決まるので、軽い報告だけなら重大に数えず、
+    重い報告なら報告の順によらず重大に数える（#5271 で重さの固定をやめた）。"""
+    reports = [_major("同じ指摘", by, severity) | {"mvv": item} for by, item in zip(("codex", "kiro"), order)]
     journal = FindingJournal()
-    journal.enter(1, reports, ("Value 1", "P1"), "v")
-    assert journal.entered_serious == ["r1-1"]
+    journal.enter(1, reports, ("Value 1", "P1"), "v", ctx=CTX)
+    assert journal.entered_serious == serious
 
 
 def test_the_round_limit_holds_the_seat_shares_while_a_serious_finding_is_undecided(outcomes) -> None:
@@ -411,9 +417,9 @@ def test_an_undecided_first_round_finding_leaves_the_count_unknown() -> None:
 
 def test_the_journal_keeps_every_seat_that_raised_a_finding() -> None:
     journal = FindingJournal()
-    journal.enter(1, [{"text": "同じ指摘", "by": "codex"}, {"text": "同じ指摘", "by": "kiro"}])
+    journal.enter(1, [{"text": "同じ指摘", "by": "codex"}, {"text": "同じ指摘", "by": "kiro"}], ctx=CTX)
     assert journal.rows["r1-1"]["raisers"] == ["codex", "kiro"]
-    journal.enter(2, [{"text": "同じ指摘", "by": "codex"}, {"text": "別の指摘", "by": "kiro"}])
+    journal.enter(2, [{"text": "同じ指摘", "by": "codex"}, {"text": "別の指摘", "by": "kiro"}], ctx=CTX)
     assert journal.rows["r1-1"]["raisers"] == ["codex", "kiro"] and len(journal.rows) == 2
 
 

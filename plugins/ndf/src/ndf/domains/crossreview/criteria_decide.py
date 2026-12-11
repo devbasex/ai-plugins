@@ -2,10 +2,9 @@
 
 - 基準の文は `contracts/data/review-criteria.json`、重要度の尺度と収束の妨げになるか（`blocking`）は
   `contracts/domains/severities.json` が持つ。相手役と修正担当への指示はここで組む
-- 相手役は基準に当たる指摘だけを重要度つきで書き、critical・major には起きることの 1 文（`impact`）を添える。ジャーナルへ入れるときは
-  1 文の無い critical・major を minor へ下げ、重要度の無い・知らない値の指摘は 1 文があれば major、無ければ minor にする
-  （#4014。`effective_severity`）。分からない重要度（None）を
-  収束の妨げになる側に倒すのは、ジャーナルへ入れる処理を通らない行（引き継いだ行・前のバージョンの行）を読むときである
+- 相手役は基準に当たる指摘だけを、重さでなく 3 つの軸（`effect`・`where`・`defenses`）と対象に応じた証拠で書く。重さは
+  `severity_decide` が表から決める（#5271）。起きることの 1 文（`impact`）は重さに使わず、修正担当への指示に載せる。分からない
+  重要度（None）を収束の妨げになる側に倒すのは、引き継いだ行・前のバージョンの行を読むときである
 - 重点（基準 3）は `.ndf/review.json` の `version: 1` の `focus` だけを読む。`version: 2`・`3` のプロファイルは
   読まず、形が違えば `ReviewDeclInvalid`（黙って無視しない）
 - 同じ `version: 1` の `limits` は、ラウンドの数（`design_rounds`・`code_rounds`・`extension_rounds`。#5120）と、費用と時間の上限
@@ -39,8 +38,8 @@ REVIEWER, FIXER = "reviewer", "fixer"
 # 指摘の行の欄のうち、このモジュールと判定役の判断も読むもの。指摘に一度でも示された保護の種類と、判定役の確認の結果、
 # その中の「確認で下げた」を表す欄（#4363。書くのは `journal`）
 PROTECT, CHECK, LOWERED = "protect", "check", "lowered"
-# 指摘の行の欄のうち、相手役が挙げた元の重要度（#4014）
-RAISED_SEVERITY = "raised_severity"
+# 指摘の行の欄のうち、表で決めた重さ（判定役の確認で下げる前の重さ。#5271）
+DECIDED = "decided_severity"
 # 修正担当の会話を保存するかのキー（#4013）
 FIXER_SESSIONS = "fixer_sessions"
 # 修正担当に読ませる copy-dup の直し方の README の設定のキーと、その中のキー（#5233）
@@ -135,47 +134,15 @@ def plain_path(path: str) -> str:
     return path.strip().removeprefix("./")
 
 
-def _has_impact(impact: object) -> bool:
-    """起きることの 1 文を持つか（空白を除いて空でない文字列。`nonblank_text` と同じ規則）。"""
-    return isinstance(impact, str) and bool(impact.strip())
-
-
-def effective_severity(severity: Optional[str], impact: object) -> str:
-    """ジャーナルの行に書く重要度（#4014）。`severity` は `severity_of` を通した値。1 文の無い収束の妨げになる重さと
-    重要度の無い指摘は、妨げにならない重さのうち最も重いもの（minor）へ下げ、1 文のある重要度の無い指摘は妨げになる
-    重さのうち最も軽いもの（major）にする。妨げにならない重さは 1 文の有無によらずそのまま。"""
-    if severity is not None and not blocking(severity):
-        return severity
-    if not _has_impact(impact):
-        return heaviest_light()
-    return severity if severity is not None else _lightest_blocking()
-
-
 def is_lowered(row: Mapping[str, Any]) -> bool:
     """判定役の確認で下げた指摘か（#4363）。"""
     check = row.get(CHECK)
     return isinstance(check, Mapping) and bool(check.get(LOWERED))
 
 
-def downgraded(row: Mapping[str, Any]) -> bool:
-    """ジャーナルへ入れるときに minor へ下げた行か（#4014）。`raised_severity` の無い行（引き継いだ行・前のバージョンの行）と、
-    判定役の確認で下げた行（#4363）は偽。"""
-    if "raised_severity" not in row or is_lowered(row):
-        return False
-    return blocking(severity_of(row["raised_severity"])) and row.get("severity") == heaviest_light()
-
-
 def heavier(known: Optional[str], raised: Optional[str]) -> Optional[str]:
     """同じ指摘が出し直されたときに残す重要度（重い方。同じ重さなら前の値）。"""
     return raised if _rank(raised) > _rank(known) else known
-
-
-def heavier_raised(known: Optional[str], raised: Optional[str]) -> Optional[str]:
-    """同じ指摘が出し直されたときに残す元の重要度（`raised_severity`）。収束の判定の `heavier` と違い、尺度にある値を
-    無い値（None）より優先し、両方あれば重い方（同じ重さなら前の値）を残す。ジャーナルへ入れる順によらず同じ値になる（#4014）。"""
-    if known is None or raised is None:
-        return raised if known is None else known
-    return heavier(known, raised)
 
 
 def protect_kinds() -> tuple[str, ...]:
@@ -203,6 +170,13 @@ def protect_of(value: object) -> tuple[str, ...]:
     if not isinstance(value, (list, tuple)):
         return ()
     return tuple(kind for kind in protect_kinds() if kind in value)
+
+
+def tracks_of(value: object) -> tuple[str, ...]:
+    """値が並びなら、保護の種類以外の指摘の種類（`kinds.other`）だけを表の順で重ねずに返す。並びでなければ空（#5271）。"""
+    if not isinstance(value, (list, tuple)):
+        return ()
+    return tuple(kind for kind in _table()["kinds"]["other"] if kind in value)
 
 
 def focus_of(raw: Any, where: str) -> tuple[str, ...]:
@@ -352,15 +326,14 @@ def criteria_lines(focus: Sequence[str], mvv: Optional[Snapshot] = None) -> list
     return [f"{n}. {items[n]}" for n in sorted(items, key=int)]
 
 
-def reviewer_block(focus: Sequence[str], mvv: Optional[Snapshot] = None) -> list[str]:
-    """相手役への「指摘の基準」のセクション。"""
+def axes_text(topics: Sequence[str]) -> str:
+    """相手役に重さでなく 3 つの軸と証拠を書かせる文（#5271。`topics` は論点の一覧）。"""
+    return str(_table()["axes"]).format(topics="・".join(topics))
+
+
+def reviewer_block(focus: Sequence[str], mvv: Optional[Snapshot] = None, topics: Sequence[str] = ()) -> list[str]:
+    """相手役への「指摘の基準」のセクション。`topics` は論点の一覧（重さの表の `topics`）。"""
     t = _table()
-    names = "・".join(facts.ids(SEVERITIES))
-    impact = t["impact"]["reviewer"].format(
-        blocking="・".join(facts.ids(SEVERITIES, blocking=True)),
-        light_first=heaviest_light(),
-        light="・".join(facts.ids(SEVERITIES, blocking=False)),
-    )
     return [
         "## 指摘の基準",
         "次のどれかに当たるものだけを指摘として書く。見つけたものはこのラウンドですべて書き、次のラウンドへ残さない。",
@@ -368,15 +341,16 @@ def reviewer_block(focus: Sequence[str], mvv: Optional[Snapshot] = None) -> list
         f"書かないもの: {'・'.join(t['not_written'])}",
         f"対応のアクションの無いもの（{'・'.join(t['no_action'])}）は指摘にしない。",
         t["protect"]["reviewer"].format(kinds="・".join(protect_kinds())),
-        f"重要度 severity は {names} から選ぶ。{impact}",
+        axes_text(topics),
+        str(t["impact"]["reviewer"]),
         *_mvv_lines("reviewer", mvv),
     ]
 
 
 def fixer_impact(row: Mapping[str, Any]) -> str:
     """修正担当へ渡す指摘の行の末尾に添える起きることの 1 文（行が `impact` を持たなければ空。#4014）。"""
-    impact = row.get("impact")
-    return f"— {_table()['impact']['fixer_label']}: {impact.strip()}" if _has_impact(impact) else ""
+    impact = nonblank_text(row.get("impact"))
+    return f"— {_table()['impact']['fixer_label']}: {impact.strip()}" if impact is not None else ""
 
 
 def citation_text(error: Mapping[str, Any], version: int) -> str:
