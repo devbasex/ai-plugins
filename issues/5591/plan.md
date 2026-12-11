@@ -19,7 +19,7 @@
 | `plugins/ndf/src/ndf/domains/relay/tmux.py` | `socket_path`・`socket_dir`・`minimal_env`・`resolve_exe`・`attach_command`・`Tmux.on`・`Tmux.kill_marked`・`Tmux.stop_marked`・`Tmux.discard`・`socket_state`・`classify_listing`・`classify_kill`・`classify_stop` を新設し、`Tmux.__init__`・`Tmux._run`・`Tmux.start`・`Tmux.has` を変え、`new_session_args` を消す。定数 `SOCKET` を `ndf-lanes-v2` に替え、`LEGACY_SOCKET` を足す |
 | `plugins/ndf/src/ndf/domains/relay/hub.py` | `lane_server`・`_owner_of`・`_triage`・`_settle_cleanups`・`_run_cleanup`・`_retry_orphan`・`_recover_launch`・`_start_verdict`・`ensure_sweeper`・`sweep` を新設し、`submit`・`drain`・`spawn`・`_spawn_admitted`・`restart`・`_over_cap`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing` と `Context` を変える。受付箱を `requests-v3` に替える |
 | `plugins/ndf/src/ndf/domains/relay/registry.py` | `mark_cleanup`・`clear_cleanup`・`cleanups`・`lane_row`・`add_orphan`・`drop_orphan`・`orphans` を新設 |
-| `plugins/ndf/src/ndf/domains/relay/stop_signal.py`・`wrapper.py` | 停止シグナルのファイルに起動の印か、ロックを持つプロセスの識別を書き、ラッパーは自分の印・自分の識別と同じか空のシグナルだけで止まる |
+| `plugins/ndf/src/ndf/domains/relay/stop_signal.py`・`wrapper.py` | NDF の停止を、起動の印かロックを持つプロセスの識別を名前に入れた宛先付きの通知として、利用者の `touch` する `stop` と別のファイルに置く。ラッパーは `stop` と自分宛ての通知で止まる |
 | `plugins/ndf/src/ndf/progress/lane/launch.py` | `replace` が起動の排他の記述子を子へ渡し、`--admit-fd` を付ける |
 | `plugins/ndf/src/ndf/domains/relay/procinfo.py` | `lock_holder`・`process_state` を新設 |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | `_stop_one` は停止シグナルのファイルを置かずに停止をリクエストするだけにする。`hub_context` に引数を 1 つ足す。`_under_admit_lock` は起動の排他を放す関数を `Context` へ渡す。副命令 `ndf relay sweep --lock-fd <番号>` を登録する |
@@ -144,7 +144,7 @@ Redmine のキーを取り除く処理を外す変更（Task 2）は、レーン
   - 通常の起動の成功で、`new-session` の出力の PID と偽の `Procs.start` の起動時刻が行の `tmux_server` に保存されること。その後にソケットが消えても、偽の `Procs.state` が `ended` なら `restart` が進むこと
   - 新しい起動と置き換えのそれぞれで、依頼元が `GO` の後に終わったときの回復の `started` が、通常の成功と同じ `cwd`・`args`・`role`・`plan`・`seat`・`version` の行を保存し、行にあった `orphans` が残ること
   - マーカーか片付け未確認の記録しか無い行が、`listing` で `registered: false` になり、`restart` は「登録簿に無い」で断り、`lane_server` は登録簿の行が無いときの判定に進むこと（`registry.lane_row`）
-  - `tmux_socket` のある行への停止で、`stop_marked` が `stopped` を返した後にだけ、行の `tmux_mark` を中身にした停止シグナルのファイルが置かれること。同じ名前で別の印を持つラッパーは、ラッパー本体（`wrapper.py`）でも claude を起動する直前（`wrapper_launch.py`）でも、そのシグナルで止まらないこと。`absent`・`foreign`・`unconfirmed` ではシグナルのファイルが置かれないこと
+  - `tmux_socket` のある行への停止で、`stop_marked` が `stopped` を返した後にだけ、行の `tmux_mark` を宛先にした通知（`stop.mark-<印>`）が置かれ、`stop` は置かれないこと。同じ名前で別の印を持つラッパーは、ラッパー本体（`wrapper.py`）でも claude を起動する直前（`wrapper_launch.py`）でも、その通知で止まらないこと。ラッパーの起動の後に宛先の違う通知が届き、その後に利用者が `stop` を `touch` したとき、ラッパーが止まること（`touch` が既にあるファイルの中身を変えなくても、手動の停止が届く）。`absent`・`foreign`・`unconfirmed` ではシグナルのファイルが置かれないこと
   - 旧版の登録行で、レーンのロックが取られていないときは、`restart` が旧サーバーに tmux を打たずに後継を新サーバーで起動し、`stop` が何も止めずに「動いていない」と返すこと
   - `attach` のコマンドが、`tmux_socket` のある行では、サーバーの PID と起動の印を `if-shell -F` の条件に含めてセッションの ID で接続する形になり、`tmux_server`・`tmux_session`・`tmux_mark` のどれかが null の行は `attach` が None になること
   - 通常の起動で `Started.server` が分かると、`GO` を送る前にマーカーの `server` に保存されること
@@ -154,7 +154,7 @@ Redmine のキーを取り除く処理を外す変更（Task 2）は、レーン
   - 回復の `started` の完了の記録に `session_id` があり、片付けのプロセスと `drain` のどちらが反映しても行に同じ `tmux_session` が残ること
   - 回復の旧担当の停止の予告が、引き継いで片付け中に書き換えた保存の後に消え、その間で中断しても次の `drain` が消すこと。`recover` のままの間は残ること
   - 旧バージョンの行と登録簿に無くロックがあるレーンの所属先を調べる呼び出しが読み取りだけで（`set-option` を含まず）、候補の両方のサーバーの、利用者が作った同じ名前のセッションの設定を変えないこと。停止が `Tmux.stop_pinned` で打たれ、`if-shell -F` の条件にサーバーの PID・セッションの ID・名前・ペインのプロセスの PID が入って、どれか 1 つが違う偽のサーバーでは `kill-session` が実行されず、確かめた後に同じ名前で作り直したセッションと、名乗りの PID が違うサーバーのセッションを止めずに `precondition` を返すこと
-  - `Pinned` と `Outside` への停止シグナルのファイルの中身が `holder:<PID>:<起動時刻>` になり、`Pinned` では `stop_pinned` が `stopped` を返した後にだけ置かれること。照合の失敗（`ndf-name-mismatch`）と停止の未確認ではファイルが置かれず、どちらの場合も、同じ名前で別に起動した後継のラッパー（PID か起動時刻が違う）が、ラッパー本体でも claude を起動する直前でも止まらないこと
+  - `Pinned` と `Outside` への停止が `stop.holder-<PID>-<起動時刻>` の通知になり、宛先の `wrapper.json` の `version` がこの版より前か読めないときだけ中身の空の `stop` も置かれ、`Pinned` では `stop_pinned` が `stopped` を返した後にだけ置かれること。照合の失敗（`ndf-name-mismatch`）と停止の未確認ではファイルが置かれず、どちらの場合も、同じ名前で別に起動した後継のラッパー（PID か起動時刻が違う）が、ラッパー本体でも claude を起動する直前でも止まらないこと
   - `work_deadline` を過ぎた回復中のマーカーを、旧担当が生きているか生死が `unknown` のときは片付け中として引き継ぎ、新しい担当が `started` を書かないこと
   - 生の大きさが `ENV_BYTES_MAX` を超える環境の置き換えと再起動が、動いているレーンを止める前に `precondition` で断られること
   - `attach` が None の行の `attach_reason` が、所属先が分からない・実行ファイルを解決できない・ソケットの安全を確かめられないで `unknown_server`・`no_exe`・`unsafe_socket` に分かれること
