@@ -249,7 +249,8 @@ def test_remove_record_restores_a_file_swapped_in_after_the_check(repo: Path, mo
     monkeypatch.setattr(record.worker_paths, "entry_state", swapped)
     record.remove_record(repo, "o/r", BRANCH)
     assert target.read_text(encoding="utf-8") == "利用者が差し替えたファイル"
-    assert sorted(p.name for p in target.parent.iterdir()) == [target.name]
+    # 取り出しに使った名前は残らない（`.lock` は書く側と消す側のロックのファイル）
+    assert sorted(p.name for p in target.parent.iterdir()) == [".lock", target.name]
 
 
 def test_remove_record_keeps_the_users_files_beside_the_records(repo: Path, tmp_path: Path) -> None:
