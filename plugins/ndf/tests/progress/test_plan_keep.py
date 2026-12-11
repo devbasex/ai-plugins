@@ -432,9 +432,16 @@ class _Kit:
         self.reads = []
         # 開き直した知らせ（閉じたキー・本文・理由）。`still_open` が偽なら `start` が閉じた後として開き直さない
         self.replaced_downs, self.still_open = [], True
+        # 知らせ直しの書き込みのうち、計画の DB の混雑（`StoreBusy`）で断る回数と、実行記録を照会した回数
+        self.busy_writes, self.queries = 0, 0
+        # この回数だけ照会した後に `start` が知らせを閉じる（None なら閉じない）
+        self.close_after_queries = None
         self.clock_now = 0.0
 
     def _failed_among(self, where, plan, ids):
+        self.queries += 1
+        if self.queries == self.close_after_queries:
+            self.still_open = False
         failed = self.reads.pop(0) if self.reads else self.failed
         return None if failed is None else [i for i in ids if i in failed]
 
@@ -444,6 +451,9 @@ class _Kit:
         return f"r{len(self.downs)}"
 
     def _replace(self, where, plan, key, body, reason):
+        if self.busy_writes:
+            self.busy_writes -= 1
+            raise keep.store.StoreBusy("混雑")
         if self.still_open:
             self.replaced_downs.append((key, body, reason))
         return self.still_open
@@ -467,6 +477,7 @@ class _Kit:
             probe=probe,
             open_run_down=self._open,
             replace_run_down=self._replace,
+            run_down_open=lambda where, plan, key: self.still_open,
             run_down_told=lambda where, plan: self.told,
             failed_among=self._failed_among,
             replace=lambda entry, argv: self.replaced.append((entry, argv, os.get_inheritable(int(argv[-1])))),
@@ -742,9 +753,33 @@ def test_5550_the_keeper_rereads_an_unreadable_record_and_reopens_the_notice_wit
 def test_5550_the_keeper_stops_rereading_when_start_closed_the_notice(kit):
     where, make = kit
     fake = make([_Child([1], _stopped("workflow_failed", _failure(workflow=keep.plan_run.workflow_id(PLAN))))])
-    fake.reads, fake.still_open = [None, [keep.plan_run.workflow_id(PLAN)]], False
+    # 読み直しの 1 回目の照会の後に `start` が知らせを閉じ、記録はまだ読めない。次の照会の前に閉じたことに気づいてやめる
+    fake.reads, fake.close_after_queries = [None, None, [keep.plan_run.workflow_id(PLAN)]], 2
     keep.run(where, PLAN, fake.ports())
-    assert fake.replaced_downs == [] and fake.sleeps == [5]
+    # 照会は `give_up` の 1 回と読み直しの 1 回だけ
+    assert fake.replaced_downs == [] and fake.sleeps == [5, 10] and fake.queries == 2
+
+
+def test_5550_the_keeper_retries_only_the_notice_write_when_the_plan_db_is_busy(kit):
+    where, make = kit
+    fake = make([_Child([1], _stopped("workflow_failed", _failure(workflow=keep.plan_run.workflow_id(PLAN))))])
+    fake.reads, fake.busy_writes = [None, [keep.plan_run.workflow_id(PLAN)]], 2
+    keep.run(where, PLAN, fake.ports())
+    # 記録を読めた結果を保ち、混雑で書けなかった知らせ直しだけをやり直す（記録の照会は増えない）
+    ((key, down, _),) = fake.replaced_downs
+    assert key == "r1" and down["cause"] == "workflow_failed" and fake.queries == 2 and fake.sleeps == [5, 10, 20]
+
+
+def test_5550_the_keeper_logs_that_it_ended_rereading_when_the_plan_db_stays_busy(kit, tmp_path):
+    where, make = kit
+    fake = make([_Child([1], _stopped("workflow_failed", _failure(workflow=keep.plan_run.workflow_id(PLAN))))])
+    fake.reads, fake.busy_writes = [None, [keep.plan_run.workflow_id(PLAN)]], 99
+    keep.run(where, PLAN, fake.ports())
+    assert fake.replaced_downs == [] and fake.queries == 2
+    # 元の知らせの理由が、打ち切りの記録を見たら再開すると書く
+    assert keep_decide.REVERIFY_ENDED in fake.downs[0]["reason"]
+    log = (tmp_path / "rec" / keep.plan_run.RUN_LOG).read_text(encoding="utf-8")
+    assert keep_decide.REVERIFY_ENDED in log
 
 
 def test_5550_the_keeper_restarts_a_store_busy_child_and_tells_the_congestion(kit):

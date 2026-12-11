@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, Optional
 
+import tenacity
+
 from ndf import identity
 from ndf.contracts import causes, facts, limits
 from ndf.contracts.provider_flag import declared_pairs, metered_checked, provider_on
@@ -315,6 +317,13 @@ def _replace_run_down(where: plan_run.Where, plan: str, key: str, body: dict[str
     return True
 
 
+def _run_down_open(where: plan_run.Where, plan: str, key: str) -> bool:
+    """知らせ `key` がまだ開いているか（`start` が閉じていれば偽）。"""
+    with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
+        view, _ = lane.read_plan(conn, table.plan_id(where.repo, plan))
+    return key in {r.key for r in view.open_requests()}
+
+
 def _run_down_told(where: plan_run.Where, plan: str) -> bool:
     """形の番号の違いの知らせ（`gave_up` が偽の `run_down`）を、開いたものも閉じたものも含めて既に書いたか。"""
     with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
@@ -336,6 +345,7 @@ class Ports:
     probe: Callable[[Path, str, Path], Optional[str]] = probe
     open_run_down: Callable[[plan_run.Where, str, dict[str, Any], str], str] = _open_run_down
     replace_run_down: Callable[[plan_run.Where, str, str, dict[str, Any], str], bool] = _replace_run_down
+    run_down_open: Callable[[plan_run.Where, str, str], bool] = _run_down_open
     failed_among: Callable[[plan_run.Where, str, Sequence[str]], Optional[list[str]]] = lambda where, plan, ids: run_failed.failed_among(
         where.root, plan_run.durable_key(plan), ids
     )
@@ -434,6 +444,8 @@ class _Keeper:
         self.code: Optional[int] = None
         # 実行記録を読めずに開いた知らせのキーと、そのときの観測（読み直して知らせ直す。`reverify`）
         self.unverified: Optional[tuple[str, keep_decide.Seen]] = None
+        # 読み直しで読めた、実行記録で失敗したこの計画の実行の ID（読めるまで None）
+        self.reread: Optional[list[str]] = None
 
     def loop(self) -> dict[str, Any]:
         """終わりの手が結果を置くまで、観測 → 判断 → 手を繰り返す。"""
@@ -483,25 +495,59 @@ class _Keeper:
         return {"kind": keep_decide.RUN_DOWN, "gave_up": True, "reason": reason, "log": str(self.log), "cause": cause, **items}
 
     def reverify(self) -> None:
-        """実行記録を読めずに知らせた後、記録を上限（`Policy.attempts` 回、間隔は倍々で `max_seconds` まで）まで読み直す。
+        """実行記録を読めずに知らせた後、上限（`Policy.attempts` 回、間隔は倍々で `max_seconds` まで）まで読み直して知らせ直す。
 
-        読めたら、確かめた原因と続けるコマンドで知らせを開き直す。その前に `start` が知らせを閉じていれば（再開した）やめる。
+        各回の初めに、`start` が知らせを閉じていれば（再開した）実行記録を照会せずにやめる。記録を読めた後は、読めた結果を
+        保ったまま、計画の DB の混雑（`StoreBusy`）で書けなかった知らせ直しだけを残りの回でやり直す。上限に達したら、打ち切ったことを
+        `run.log` に残す（元の知らせの理由が、そのときの再開の仕方を書いている）。
         """
         if self.unverified is None:
             return
         key, seen = self.unverified
-        for n in range(self.pol.attempts):
-            self.ports.sleep(min(self.pol.seconds * 2**n, self.pol.max_seconds))
-            runs = self._failed_runs(seen)
-            if runs is None:
-                continue
-            cause, reason, items = self._notice(seen, runs, read=False)
+        pol = self.pol
+        retrying = tenacity.Retrying(
+            retry=tenacity.retry_if_result(lambda ended: not ended),
+            stop=tenacity.stop_after_attempt(pol.attempts),
+            # 1 回目の前の眠りは下で打つので、n 回目の後は 2**n 倍を眠る
+            wait=lambda rs: min(pol.seconds * 2**rs.attempt_number, pol.max_seconds),
+            sleep=self.ports.sleep,
+            retry_error_callback=lambda _: False,
+        )
+        self.ports.sleep(min(pol.seconds, pol.max_seconds))
+        if retrying(self._reverify_once, key, seen):
+            return
+        why = "読めなかった" if self.reread is None else "読めたが、計画の DB が混み合い知らせを開き直せなかった"
+        _runlog(self.record, f"実行記録を {pol.attempts} 回まで読み直したが{why}ので、{keep_decide.REVERIFY_ENDED}")
+
+    def _reverify_once(self, key: str, seen: keep_decide.Seen) -> bool:
+        """読み直しの 1 回。やめてよければ（知らせ直した・知らせが閉じていた）真、次の回へ続けるなら偽。
+
+        読めた実行記録は `reread` に保ち、次の回は照会し直さずに知らせ直しだけを打つ。"""
+        if self.reread is None:
+            if not self._still_open(key):
+                _runlog(self.record, "知らせが閉じていたので読み直しをやめる")
+                return True
+            self.reread = self._failed_runs(seen)
+            if self.reread is None:
+                return False
+        cause, reason, items = self._notice(seen, self.reread, read=False)
+        try:
             done = self.ports.replace_run_down(
                 self.where, self.plan, key, self._body(cause, reason, items), f"耐久ワークフローの起動し直しをやめた: {reason}"
             )
-            _runlog(self.record, f"実行記録を読み直せた（{reason}）" if done else "知らせが閉じていたので読み直しをやめる")
-            return
-        _runlog(self.record, f"実行記録を {self.pol.attempts} 回読み直しても読めなかった")
+        except store.StoreBusy:
+            _runlog(self.record, "計画の DB が混み合い、知らせを開き直せなかった。読めた実行記録のまま、次の回に書き直す")
+            return False
+        _runlog(self.record, f"実行記録を読み直せた（{reason}）" if done else "知らせが閉じていたので読み直しをやめる")
+        return True
+
+    def _still_open(self, key: str) -> bool:
+        """知らせ `key` がまだ開いているか。計画の DB が混み合って読めなければ、開いているものとして読み直しを続ける。"""
+        try:
+            return self.ports.run_down_open(self.where, self.plan, key)
+        except store.StoreBusy:
+            _runlog(self.record, "計画の DB が混み合い、知らせが開いているかを読めなかったので、開いているものとして読み直す")
+            return True
 
     def _hand_wait(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
         self.child = None
