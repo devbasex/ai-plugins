@@ -144,21 +144,21 @@ def test_mask_private_with_no_values_returns_the_texts_as_they_are() -> None:
     assert functools.partial(ed.mask_private, values=["x"])(["x"]) == [ed.MASKED]
 
 
-def test_target_unchanged_is_true_for_the_same_number_name_and_targets_while_active() -> None:
+def test_unchanged_is_true_for_the_same_number_name_and_targets_while_active() -> None:
     before = ed.definition_of(raw(env("a", targets=("x",))))
     after = ed.definition_of(raw(env("a", targets=("x", "y"))))
-    assert ed.target_unchanged(before, after, 0, 0)
+    assert ed.unchanged(before, after, 0, 0)
 
 
-def test_target_unchanged_is_false_when_the_numbering_shifts() -> None:
+def test_unchanged_is_false_when_the_numbering_shifts() -> None:
     before = ed.definition_of(raw(env("a"), env("b")))
     after = ed.definition_of(raw(env("b"), env("a")))
-    assert not ed.target_unchanged(before, after, 0, 0)
+    assert not ed.unchanged(before, after, 0, 0)
 
 
-def test_target_unchanged_is_false_when_ended_shrunk_or_unreadable() -> None:
+def test_unchanged_is_false_when_ended_shrunk_or_unreadable() -> None:
     before = ed.definition_of(raw(env("a", targets=("x", "y"))))
-    assert not ed.target_unchanged(before, ed.definition_of(raw(env("a", targets=("x", "y"), ended=ENDED))), 0, 0)
-    assert not ed.target_unchanged(before, ed.definition_of(raw(env("a", targets=("x",)))), 0, 1)
-    assert not ed.target_unchanged(before, ed.definition_of(b"{"), 0, 0)
-    assert not ed.target_unchanged(before, ed.definition_of(raw(env("a"))), 5, 0)
+    assert not ed.unchanged(before, ed.definition_of(raw(env("a", targets=("x", "y"), ended=ENDED))), 0, 0)
+    assert not ed.unchanged(before, ed.definition_of(raw(env("a", targets=("x",)))), 0, 1)
+    assert not ed.unchanged(before, ed.definition_of(b"{"), 0, 0)
+    assert not ed.unchanged(before, ed.definition_of(raw(env("a"))), 5, 0)
