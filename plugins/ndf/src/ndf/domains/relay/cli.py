@@ -729,12 +729,9 @@ def _spawn_flags_error(args: argparse.Namespace) -> str | None:
         return "--seat は --replace を、--seated は --replace・--seat・--name をすべて要する"
     if args.replace and not args.seat:
         return "--replace は --seat を要する"
-    if args.held and not args.replace:
-        return "--held は --replace を要する"
-    if args.standby and not args.replace:
-        return "--standby は --replace を要する"
-    if args.if_absent and not args.replace:
-        return "--if-absent は --replace を要する"
+    for option, value in (("--held", args.held), ("--standby", args.standby), ("--if-absent", args.if_absent)):
+        if value and not args.replace:
+            return f"{option} は --replace を要する"
     return None
 
 
