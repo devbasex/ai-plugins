@@ -306,7 +306,7 @@ AWS の鍵は、`start` と呼び出し元のどちらも AWS を使う提供元
 | `ndf lanes answer <計画> <リクエスト> --result … --reason … --by human\|organizer` | 承認ゲートの回答か承認の証跡を書けた後に、`request_answered` とレーンの回答を記録する。承認ゲートの値（`--gate` と見た値）は利用者に示したものを渡し、コマンドは足りない値を埋めない。`release_ready` の値はリクエストの中身から読み、`ndf release-steps answer --by user` と同じ証跡を書く。リクエストごとに排他する |
 | `ndf lanes decided <スプリントの ID> --questions … --choice … --reason …` | 決めた区分の無い質問を `lane_decided` に記録し、拒否の通算を戻す |
 | `ndf lanes keep <計画>` | 見守りプロセス。`start` が切り離して起動する |
-| `ndf relay answer <ラッパー> --tool-use-id <ID> --line <1 行>` | 開いている質問へ回答の 1 行を渡す。失敗は `no_question`・`not_entered`。レーンの環境からと、`-` で始まる行は断る |
+| `ndf relay answer <ラッパー> --tool-use-id <ID> --line <1 行> [--require-cache]` | 開いている質問へ回答の 1 行を渡す。失敗は `no_question`・`not_entered`・`pending`（結果が未確定）。`--require-cache` を付けると、会話のキャッシュが失効か不明なら子を止めずに `cache_expired` を返す。未確定の要求は `--withdraw <試行の ID>` で取り下げる（待機レーンへの返送で使う。[ndf-parallel-standby-leave.md](ndf-parallel-standby-leave.md)）。レーンの環境からと、`-` で始まる行は断る |
 | `ndf relay denials-reset <ラッパー>` | 区分の無い質問の拒否の通算を戻す |
 
 ### 外のオーガナイザーとのファイル
