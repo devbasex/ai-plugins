@@ -141,12 +141,14 @@ def test_issue_4363_lowered_finding_stays_lowered_when_raised_again() -> None:
 def test_issue_4363_lowered_finding_raised_with_other_content_is_unlowered_and_not_asked(other: dict, order: int) -> None:
     """下げた指摘は、行の番号だけが違う同じ内容の出し直しでは下げたまま、内容の違う重い出し直しでは元の重要度へ戻し、
     本文と位置は行のまま、判定役へ渡し直さない。"""
-    journal, row = _lowered(severity="critical", path="a.py", line=1)
-    journal.enter(2, [_told(severity="critical", path="a.py", line=9)], ctx=CTX)
+    # 道筋は行が持つときだけ比べるので、行にも持たせる（PR 5690 の r1-2）
+    route = {"route": "入力から保存まで"}
+    journal, row = _lowered(severity="critical", path="a.py", line=1, **route)
+    journal.enter(2, [_told(severity="critical", path="a.py", line=9, **route)], ctx=CTX)
     assert (row["severity"], row["check"]["lowered"]) == ("minor", True)
     # 本文の違いは、指摘のキー（本文の先頭）より後ろに置く
     row.update(text="A" * 500, key=journal_mod.oscillation.finding_key("A" * 500))
-    same = _told("A" * 500, path="a.py", line=1)
+    same = _told("A" * 500, path="a.py", line=1, **route)
     changed = {**same, **other}
     if "text" in other:
         changed["text"] = "A" * 500 + other["text"]
@@ -160,7 +162,8 @@ def test_issue_4363_lowered_finding_raised_with_other_content_is_unlowered_and_n
 def test_issue_4363_finding_with_a_different_report_is_not_asked(other: dict, order: int) -> None:
     """同じ指摘にまとまる重い報告の内容が違えば、判定役へ渡さず重いままにする。"""
     journal = drive.FindingJournal()
-    journal.enter(1, [_told(path="a.py", line=1), _told(**{"path": "a.py", "line": 1, **other})][::order], ctx=CTX)
+    base = {"path": "a.py", "line": 1, "route": "入力から保存まで"}
+    journal.enter(1, [_told(**base), _told(**{**base, **other})][::order], ctx=CTX)
     row = journal.rows["r1-1"]
     assert (row["severity"], journal.fresh) == ("major", [])
 
