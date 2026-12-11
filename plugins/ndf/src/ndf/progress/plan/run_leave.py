@@ -16,20 +16,15 @@ from ndf.progress.lane import launch, machine, waits
 from ndf.progress.lane.types import APPROVAL_WAIT, Wait
 from ndf.progress.plan import deliver as delivery
 from ndf.progress.plan import leave_probe, release_shared, run_decide, run_seat, run_state
-from ndf.progress.plan.run_decide import Leave
+from ndf.progress.plan.run_decide import PARTIAL, VANISHED, Leave
 
 _conn = release_shared.plan_conn
 REPORT_ACTOR = model.WORKFLOW_ACTOR
 
 
-def _tupled(value: Any) -> Any:
-    """JSON を通ってリストになった組（入れ子も）を組へ戻す。"""
-    return tuple(_tupled(v) for v in value) if isinstance(value, list) else value
-
-
 def _leave_of(doc: Mapping[str, Any]) -> Leave:
     """耐久の記録に残した `Leave` の項目の辞書（JSON を通ると組がリストになる）から `Leave` を作る。"""
-    return Leave(**{k: _tupled(v) for k, v in doc.items()})
+    return Leave(**{k: run_decide.tupled(v) for k, v in doc.items()})
 
 
 def _write_tried(conn: Any, plan_id: str, act: Leave, outcome: str, attempt: str | None = None) -> int:
@@ -49,12 +44,12 @@ def _running_row(rows: Mapping[str, list[lane.LaneRow]], act: Leave) -> lane.Lan
 
 
 def _reserve(conn: Any, plan_id: str, act: Leave, wrapper: str) -> bool:
-    """空きを予約する（`standby_left`）。計画の排他の中で読み直し、計画が動いていて、`act.row` がレーンの実行中の行で、レーンの
+    """空きを予約する（`standby_left`）。計画の排他の中で読み直し、計画が動いているか区切りで止めた状態（`WATCHED_STATES`）で、`act.row` がレーンの実行中の行で、レーンの
     覆われていない待ちのすべてが解け、その待ちの組が `act.covers` と一致するときだけ書いて真。写しを読んだ後に開いた未回答の承認や
     解けていない待ちがあれば、予約せずに偽（判断が読み直す）。`child` には、同じ排他の中で読んだラッパーの状態の `pid` と `child_pid` を載せる。"""
     lane.lock_plan(conn, plan_id)
     view, rows = lane.read_view(conn, plan_id)
-    if view.state != run_decide.RUNNING or _running_row(rows, act) is None:
+    if view.state not in run_decide.WATCHED_STATES or _running_row(rows, act) is None:
         return False
     got = waits.standby_of(view, rows, act.lane)
     wanted = {Wait(reason, key) for reason, key in act.covers}
@@ -69,14 +64,14 @@ def _reserve(conn: Any, plan_id: str, act: Leave, wrapper: str) -> bool:
 
 
 def _still_reserved(conn: Any, plan_id: str, act: Leave) -> tuple[lane.PlanView, dict[str, list[lane.LaneRow]]] | None:
-    """返送か続きの起動の直前に、計画の排他の中で予約がまだ有効かを確かめる。計画が動いていて、`act.row` がレーンの実行中の行で、
+    """返送か続きの起動の直前に、計画の排他の中で予約がまだ有効かを確かめる。計画が動いているか区切りで止めた状態で、`act.row` がレーンの実行中の行で、
     予約に受領していない待ちが残っていれば、読み直した計画と順番表。ほかは None（中止・取り下げ・受領の後に打たない）。
 
     予約の後に、覆われていない待ち（新しく開いた承認など）がレーンに増えていれば、予約は `_reserve` が断る形になっている。古い回答
     だけを載せて会話を置き換えないよう、同じ排他の中で予約を戻し（`standby_returned`、事由 `new_wait`）、None を返して判断に任せる。"""
     lane.lock_plan(conn, plan_id)
     view, rows = lane.read_view(conn, plan_id)
-    if view.state != run_decide.RUNNING or _running_row(rows, act) is None or not _unreceived(view, rows, act):
+    if view.state not in run_decide.WATCHED_STATES or _running_row(rows, act) is None or not _unreceived(view, rows, act):
         return None
     if waits.standby_of(view, rows, act.lane).waits:
         _return_reservation(conn, plan_id, act, OPENED)
@@ -92,28 +87,26 @@ def _stale_reservation() -> dict[str, Any]:
     return {"ok": False, "sent": False, "stale": True, "detail": "計画が動いていないか、予約がもう有効でないので打たない"}
 
 
-def _unreceived(view: lane.PlanView, rows: Mapping[str, list[lane.LaneRow]], act: Leave) -> list[tuple[str, str]]:
-    """予約 `act` が覆い、まだ受領の記録が無い（予約のままの）待ちの（理由, キー）。"""
+def _unreceived(view: lane.PlanView, rows: Mapping[str, list[lane.LaneRow]], act: Leave, resumed: bool = False) -> list[tuple[str, str]]:
+    """予約 `act` が覆い、まだ受領の記録が無い（予約のままの）待ちの（理由, キー）。`resumed` なら、受領を予約の `act` を持つ
+    `row_resumed` だけで判定する（画面へ渡しただけのキーも含める）。"""
     row = next((r for r in rows[act.lane] if r.key == act.row), None)
+    received = waits.wait_resumed if resumed else lambda r, m, w: waits.wait_received(view, r, m, w)
     out = []
     for reason, key in act.covers:
         mark = view.standby_marks.get((act.lane, reason, key))
-        if (
-            mark is not None
-            and mark.kind == "left"
-            and mark.act == act.key
-            and (row is None or not waits.wait_received(view, row, mark, Wait(reason, key)))
-        ):
+        if mark is not None and mark.kind == "left" and mark.act == act.key and (row is None or not received(row, mark, Wait(reason, key))):
             out.append((reason, key))
     return out
 
 
 def _return_reservation(conn: Any, plan_id: str, act: Leave, cause: str) -> bool:
     """予約のうち受領の記録が無い待ちだけを戻す（`standby_returned`）。計画が止まっているか、どれも戻すものが無ければ書かずに偽。
-    `cause` は一部受領なら `partial`、試行が尽きたか `final` の失敗なら `spent`、予約の後に覆われていない待ちが開いたなら `new_wait`。"""
+    `cause` は一部受領なら `partial`、試行が尽きたか `final` の失敗なら `spent`、予約の後に覆われていない待ちが開いたなら `new_wait`、
+    画面へ渡した後に `row_resumed` の無いままラッパーが消えたなら `vanished`（渡しただけのキーも戻す）。"""
     lane.lock_plan(conn, plan_id)
     view, rows = lane.read_view(conn, plan_id)
-    back = _unreceived(view, rows, act) if view.state in run_decide.WATCHED_STATES else []
+    back = _unreceived(view, rows, act, cause == VANISHED) if view.state in run_decide.WATCHED_STATES else []
     if not back:
         return False
     body = {"lane": act.lane, "row": act.row, "act": act.key, "covers": _covers_doc(back), "cause": cause}
@@ -166,13 +159,19 @@ def _launch_leave(spec: dict[str, Any], act: Leave, counted: tuple[tuple[str, ..
     """続きの起動を 1 回打つ。`counted` は呼んだマシンの起動の排他（`recounted`）の中で数えた（`held`, `standby`）。
 
     計画の排他の中で予約がまだ有効かを確かめ、同じ排他の中で `standby_tried`（`launching`）を書いてから起動を頼む（番号は結果の `tried`）。
-    続きの起動の成功は受領の証拠にしない。席が無ければ、数えた値のまま許可を呼び直さずにもう一度実行する。結果の `sent` は起動を打ったか。"""
+    続きの起動の成功は受領の証拠にしない。席が無ければ、数えた値のまま許可を呼び直さずにもう一度実行する。結果の `sent` は起動を打ったか。
+    レーンが計画と別のリポジトリを定義していれば、打たずに `final` の失敗を返す（`launch.check_repo`）。"""
     plan_id = spec["plan_id"]
     with _conn(spec) as conn:
         got = _still_reserved(conn, plan_id, act)
         if got is None:
             return _stale_reservation()
         view, rows = got
+        try:
+            # 行を始める起動（`run.first_input`）と同じく、レーンのリポジトリを確かめる。別のリポジトリのレーンを計画のチェックアウトで起動しない
+            launch.check_repo(view, act.lane)
+        except launch.Unsupported as exc:
+            return {"ok": False, "sent": False, "final": True, "detail": str(exc)}
         first = _launch_input(view, rows, act)
         seat = run_seat.seat_of(view, act.lane, act.row)
         tried = _write_tried(conn, plan_id, act, "launching")
@@ -180,7 +179,9 @@ def _launch_leave(spec: dict[str, Any], act: Leave, counted: tuple[tuple[str, ..
     chosen = launch.installed_entry(Path(spec["cwd"]))
 
     def go(held: tuple[str, ...] = (), standby: tuple[str, ...] = (), *, seated: bool = False) -> dict[str, Any]:
-        seat_args = launch.Seat(seat, seated, held, chosen, standby)
+        # 消えたラッパーの回復（`act.vanished`）は、ハブが処理する時に対象が動いていれば置き換えない。置き換えなかった起動は受領の証拠に
+        # せず、残した予約を次の読み直しで引き継いで受領と処理中を確かめ直す（`_check_inherited`。#5151 の r8-2）
+        seat_args = launch.Seat(seat, seated, held, chosen, standby, absent=act.vanished)
         return launch.replace(spec["repo"], spec["plan"], act.lane, Path(spec["cwd"]), first, seat_args)
 
     started = go(*counted, seated=True)
@@ -212,7 +213,8 @@ def _mark_of(view: lane.PlanView, act: Leave) -> Any:
 def _check_inherited(spec: dict[str, Any], act: Leave) -> tuple[str, int | None]:
     """引き継いだ予約を、受領の記録・ラッパーとハブの処理中の要求・予約の後の `standby_tried` に突き合わせて確かめる（#5151）。
 
-    返す語は `done`（すべて受領）・`partial`（一部だけ受領）・`in-flight`（処理中）・`fresh`（予約の後に打った試行が無い）・
+    返す語は `done`（すべて受領）・`vanished`（すべて受領したが、画面へ渡しただけで `row_resumed` の無いキーが残り、ラッパーが
+    消えた）・`partial`（一部だけ受領）・`in-flight`（処理中）・`fresh`（予約の後に打った試行が無い）・
     `continue`（前の試行の返送が入らないと確定したので続きの起動だけ）・`retry`（受領が無いまま終わった試行。2 つ目の値がその
     `standby_tried` の番号）・`stale`（予約が無くなった）。受領したキーには `answer_delivered`（経路 `reconcile`）を補う。
     続きの起動が成功しただけのキーは受領に数えない。予約の後かは計画の事象の番号で決める。"""
@@ -224,11 +226,11 @@ def _check_inherited(spec: dict[str, Any], act: Leave) -> tuple[str, int | None]
         return "stale", None
     got = _received_keys(spec, view, row, act, mark, wrapper)
     if len(got) == len(act.covers):
-        return "done", None
+        return (VANISHED if _unresumed_gone(row, act, mark, wrapper) else "done"), None
     if _in_flight(view, act, mark, wrapper):
         return IN_FLIGHT, None
     if got:
-        return "partial", None
+        return PARTIAL, None
     tried = view.standby_tries.get((act.lane, act.key))
     if tried is None or tried[0] < mark.seq:
         return "fresh", None
@@ -238,25 +240,35 @@ def _check_inherited(spec: dict[str, Any], act: Leave) -> tuple[str, int | None]
     return _settled_try(spec, view, act, wrapper, attempt)
 
 
+def _unresumed_gone(row: lane.LaneRow, act: Leave, mark: Any, wrapper: str) -> bool:
+    """予約の `act` を持つ `row_resumed` の無いキーが残り、ラッパーが動いておらず、ハブにも要求が無いか。"""
+    if all(waits.wait_resumed(row, mark, Wait(reason, key)) for reason, key in act.covers):
+        return False
+    probe = leave_probe.installed()
+    return not probe.alive(wrapper) and not probe.hub_pending(wrapper)
+
+
 def _received_keys(
     spec: dict[str, Any], view: lane.PlanView, row: lane.LaneRow, act: Leave, mark: Any, wrapper: str
 ) -> list[tuple[str, str]]:
-    """予約が覆った待ちのうち受領したもの。承認は、予約の `act` を持つ `row_resumed` のほか、回答の結果が `entered` でも受領とする。
-    受領した承認のうち渡した記録の無いキーには、`answer_delivered`（経路 `reconcile`）を補う（一部受領でも全件受領でも書いてから返す）。"""
+    """予約が覆った待ちのうち受領したもの。承認は、予約の `act` を持つ `row_resumed` と予約より後の渡した記録のほか、返送を試す手
+    （`route` が `deliver`）では回答の結果が `entered` でも受領とする（続きの起動の手は、前の返送の結果を今の予約の受領に数えない）。
+    受領した承認のうち予約より後の渡した記録の無いキーには、`answer_delivered`（経路 `reconcile`）を補う（一部受領でも全件受領でも書いてから返す）。"""
     out, record = [], []
     for reason, key in act.covers:
         request = view.requests.get(key) if reason == APPROVAL_WAIT else None
         if waits.wait_received(view, row, mark, Wait(reason, key)):
             out.append((reason, key))
         elif (
-            request is not None
+            act.route == "deliver"
+            and request is not None
             and request.body.get("tool_use_id")
             and leave_probe.installed().entered(wrapper, str(request.body["tool_use_id"]))
         ):
             out.append((reason, key))
         else:
             continue
-        if request is not None and request.delivered is None:
+        if request is not None and request.delivered_seq < mark.seq:
             record.append(key)
     _record_received(spec, record)
     return out
@@ -382,13 +394,18 @@ def _inherited_verdict(spec: dict[str, Any], act: Leave) -> tuple[dict[str, Any]
     left, extra = act.left, {}
     if verdict in ("done", "stale"):
         return {"ok": True, "sent": False, "stale": verdict == "stale", "detail": "予約はすべて受領済みか、もう無い"}, left, extra, False
+    if verdict == VANISHED:
+        with _conn(spec) as conn:
+            _return_reservation(conn, plan_id, act, VANISHED)
+        detail = "画面へ渡した後に再開の記録が無いままラッパーが消えたので、予約を戻した（続きの起動で回復する）"
+        return {"ok": True, "sent": False, VANISHED: True, "detail": detail}, left, extra, False
     if verdict == IN_FLIGHT:
         return {"ok": False, "sent": False, "waiting": {"reason": IN_FLIGHT}, "detail": "返送か起動した子の結果を待つ"}, left, extra, False
-    if verdict == "partial":
+    if verdict == PARTIAL:
         with _conn(spec) as conn:
-            _return_reservation(conn, plan_id, act, "partial")
+            _return_reservation(conn, plan_id, act, PARTIAL)
         return (
-            {"ok": True, "sent": False, "partial": True, "detail": "一部だけ受領したので、受領していない待ちを戻した"},
+            {"ok": True, "sent": False, PARTIAL: True, "detail": "一部だけ受領したので、受領していない待ちを戻した"},
             left,
             extra,
             False,

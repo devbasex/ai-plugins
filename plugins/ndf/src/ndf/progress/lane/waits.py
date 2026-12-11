@@ -314,13 +314,22 @@ def acted(row: LaneRow, mark: StandbyMark, key: Optional[str] = None) -> bool:
     return any(act == mark.act and (key is None or key in keys) for act, keys in row.resumed_acts)
 
 
+def wait_resumed(row: LaneRow, mark: StandbyMark, wait: Wait) -> bool:
+    """予約 `mark` が覆った待ち `wait` について、予約の手のキーを持つ `row_resumed`（承認はそのキーを `answered` に含むもの）があるか。"""
+    return acted(row, mark, None if wait.reason == PHASE_WAIT else wait.key)
+
+
 def wait_received(view: PlanView, row: LaneRow, mark: StandbyMark, wait: Wait) -> bool:
-    """予約 `mark` が覆った待ち `wait` をレーンが受け取ったか。承認は回答の渡しの記録か、予約の手のキーと承認のキーを持つ `row_resumed`、
+    """予約 `mark` が覆った待ち `wait` をレーンが受け取ったか。承認は、予約の手のキーと承認のキーを持つ `row_resumed` か、予約より後の
+    回答の渡しの記録（`answer_delivered`）。予約より前の渡しの記録は、前の予約や返送のもので、今の予約の受領に数えない（#5151 の r2-4）。
     フェーズの待ちは予約の手のキーを持つ `row_resumed`。"""
-    if wait.reason == PHASE_WAIT:
-        return acted(row, mark)
-    request = view.requests.get(wait.key)
-    return acted(row, mark, wait.key) or (request is not None and request.delivered is not None)
+    return wait_resumed(row, mark, wait) or _delivered_after(view, mark, wait)
+
+
+def _delivered_after(view: PlanView, mark: StandbyMark, wait: Wait) -> bool:
+    """承認の待ち `wait` に、予約 `mark` より後の回答の渡しの記録（`answer_delivered`）があるか。フェーズの待ちは偽。"""
+    request = view.requests.get(wait.key) if wait.reason != PHASE_WAIT else None
+    return request is not None and request.delivered_seq > mark.seq
 
 
 def standby_of(view: PlanView, lanes: Lanes, lane: str) -> Standby:
@@ -330,6 +339,7 @@ def standby_of(view: PlanView, lanes: Lanes, lane: str) -> Standby:
     空で返し、呼び手は 1 本と数える（多い側に倒す）。覆われたとは、そのキーの最後の記録が `standby_left` であること。
     未完了の予約 `reserved` は、実行中の行の最後の記録が `standby_left` のキーのうち受領の記録が無いものの `standby_left`（無ければ None）で、
     今の待ちの一覧とは独立に `standby_marks` から引く（`row_entered` で待ちが消えても、受領の前なら予約を返す）。
+    `unresumed` は、受領したが予約の手のキーを持つ `row_resumed` が無いキー（画面へ返送した承認）を持つ `standby_left` で、`reserved` とは別に返す。
     """
     row = next((r for r in lanes[lane] if r.state == RUNNING), None) if lane in lanes else None
     if row is None or row.input.get("kind") != "sprint":
@@ -340,10 +350,20 @@ def standby_of(view: PlanView, lanes: Lanes, lane: str) -> Standby:
     found = [phase] if isinstance(phase, tuple) else []
     found += _approval_waits(view, lane)
     open_ = [(w, done) for w, done in found if covering(view, lane, w) is None]
-    unreceived = [
-        m
+    left = [
+        (m, Wait(reason, key))
         for (name, reason, key), m in view.standby_marks.items()
-        if name == lane and m.kind == MARK_LEFT and m.row == row.key and not wait_received(view, row, m, Wait(reason, key))
+        if name == lane and m.kind == MARK_LEFT and m.row == row.key
     ]
+    # 再開の有無をキーごとに 1 回だけ求め、渡しの記録と合わせて受領していない予約と、受領したが再開の無い予約に分ける（#5151 の r8-3）。
+    # 同じ予約が覆うキーは同じ事象なので、受領していないキーを 1 つでも持つ予約は、事象の番号で `unresumed` から外す
+    unreceived: list[StandbyMark] = []
+    unresumed: list[StandbyMark] = []
+    for m, w in left:
+        if wait_resumed(row, m, w):
+            continue
+        (unresumed if _delivered_after(view, m, w) else unreceived).append(m)
+    pending = {m.seq for m in unreceived}
     reserved = min(unreceived, key=lambda m: m.seq, default=None)
-    return Standby(tuple(w for w, _ in open_), tuple(w for w, done in open_ if done), reserved)
+    waiting = min((m for m in unresumed if m.seq not in pending), key=lambda m: m.seq, default=None)
+    return Standby(tuple(w for w, _ in open_), tuple(w for w, done in open_ if done), reserved, waiting)

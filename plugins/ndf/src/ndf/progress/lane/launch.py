@@ -177,6 +177,14 @@ class Unsupported(Exception):
     """起動する入力を組めない行（開発ループの行など）。打ち直しても起動できない。"""
 
 
+def check_repo(view: PlanView, lane: str) -> None:
+    """レーンが計画と別のリポジトリを定義していれば `Unsupported`（保存先を解決する経路がまだ無い）。行を始める起動・続きの起動・
+    待機を出る起動が同じこの関数で確かめる（#5151）。"""
+    declared = view.lane_repo(lane)
+    if declared != view.repo:
+        raise Unsupported(f"レーン {lane} はリポジトリ {declared} を定義しているが、保存先を解決できない（計画は {view.repo}）")
+
+
 def sprint_name(plan: str, lane: str, row: str) -> str:
     """行のスプリント名。読める部分（`<計画>-<レーン>-<行>`）に計画・レーン・行の要約を付け、区切りが曖昧な組でも重ならない。"""
     return f"{plan}-{lane}-{row}-{_digest(plan, lane, row)}"
@@ -309,13 +317,15 @@ class Seat(NamedTuple):
 
     `entry` は打つ `bin/ndf` で、None なら打つたびに選ぶ（`installed_entry`）。同じ起動の中の席なしの打ち直しが、最初の起動と
     同じ導入先を使い、選び直さないために渡す（#4575 の決定 6）。`standby` は `held` のうち待機レーンの名前で、ハブは本数から引く
-    （`--standby`。#5151）。"""
+    （`--standby`。#5151）。`absent` なら、ハブが処理する時に対象のラッパーが動いていれば止めも起動もしない（`--if-absent`。消えた
+    ラッパーの起動し直しが、手で戻した conductor を止めないため。#5151）。"""
 
     seat: str
     seated: bool = False
     held: tuple[str, ...] = ()
     entry: Optional[Path] = None
     standby: tuple[str, ...] = ()
+    absent: bool = False
 
 
 def spawn(repo: str, plan: str, lane: str, cwd: Path, first: str, run: Optional[Any] = None) -> dict[str, Any]:
@@ -333,6 +343,7 @@ def replace(repo: str, plan: str, lane: str, cwd: Path, first: str, seat: Seat) 
     own = ["--replace", "--seat", seat.seat, *(["--seated"] if seat.seated else [])]
     own += [word for name in seat.held for word in ("--held", name)]
     own += [word for name in seat.standby for word in ("--standby", name)]
+    own += ["--if-absent"] if seat.absent else []
     return _spawn(cwd, seat.entry, _spawn_args(repo, plan, lane, cwd, first, own), None)
 
 

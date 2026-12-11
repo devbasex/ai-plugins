@@ -264,8 +264,8 @@ def close_delivered(conn: Any, plan_id: str, request: str) -> bool | None:
     """レーンが受け取った記録（`_received`）を確かめ、リクエストを閉じる（`request_closed`。書き込み元は耐久ワークフロー）。
 
     予約に覆われたリクエストは、予約の行に、予約の `act` を持ち `answered` にそのキーを含む `row_resumed` があるときだけ閉じる
-    （#5151 の決定 4）。作業のキーには予約の行が入るので、渡した記録だけでは閉じない。その `row_resumed` が受領の証拠なので、渡した記録
-    （`answer_delivered`）が無ければ経路 `reconcile` で補ってから閉じる（続きの起動で受領したとき、待機を出る手は起動の成功では書かない）。
+    （#5151 の決定 4）。作業のキーには予約の行が入るので、渡した記録だけでは閉じない。その `row_resumed` が受領の証拠なので、予約より後の
+    渡した記録（`answer_delivered`）が無ければ経路 `reconcile` で補ってから閉じる（続きの起動で受領したとき、待機を出る手は起動の成功では書かない）。
 
     予約に覆われず、レーンの作業も特定できなかった回答だけは、渡した記録で閉じる。受け取った記録が無ければ書かずに偽。計画が動いていない・
     リクエストが閉じていれば書かずに None。
@@ -277,8 +277,8 @@ def close_delivered(conn: Any, plan_id: str, request: str) -> bool | None:
     found = next((d for d in pending(view, rows) if d.request == request), None)
     if found is None or not (found.resumed if found.row else found.delivered):
         return False
-    covered = lane.waits.covering(view, found.lane, Wait(APPROVAL_WAIT, request)) is not None
-    if covered and view.requests[request].delivered is None:
+    mark = lane.waits.covering(view, found.lane, Wait(APPROVAL_WAIT, request))
+    if mark is not None and view.requests[request].delivered_seq < mark.seq:
         table._append(conn, plan_id, [model.EventDraft("answer_delivered", model.WORKFLOW_ACTOR, request, payload={"via": VIA_RECONCILE})])
     table.close_request(conn, plan_id, request, f"レーン {found.lane} が回答を受け取った", model.WORKFLOW_ACTOR)
     return True

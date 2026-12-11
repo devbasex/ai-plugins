@@ -71,7 +71,7 @@ from ndf.core import durable, loop, places
 from ndf.progress import command, lane, model, store
 from ndf.progress import plan as table
 from ndf.progress.lane import launch, lift, liveness, machine, rules, waits
-from ndf.progress.lane.types import APPROVAL_WAIT, PHASE_WAIT, Standby
+from ndf.progress.lane.types import APPROVAL_WAIT, PHASE_WAIT, Standby, Wait
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
 from ndf.progress.plan import idle, release_assemble, release_shared, run_assemble, run_decide, run_order, run_seat, touches
@@ -103,7 +103,7 @@ RUN_PREFIX = "lanes-"
 WORKFLOW_SUFFIX = "-lanes"
 # 並列の進行の番号。この耐久ワークフローの手の並びを変えるバージョンで上げる。耐久ワークフローの ID とアプリのバージョンに入り、
 # 番号が違うバージョンは前の実行を回復せず、計画とレーンのステートマシンから読み直して始める（#4304）。形の番号には含めない
-LANES_REVISION = 2
+LANES_REVISION = 3
 # 読み直しの待ちを早めに起動する話題（送り手はまだ無く、期限で起きる）
 TOPIC_WAKE = "wake"
 POLL_ENV = "NDF_PARALLEL_POLL"
@@ -338,31 +338,54 @@ def snapshot_of(
     overlaps = [r.key for r in view.open_requests() if r.body.get("kind") == rules.TOUCHES_OVERLAP]
     snap = run_decide.with_progress(snap, deliveries, overlaps)
     snap = run_decide.with_lifts(snap, view.state == lane.RUNNING and bool(lift.lift_candidates(view, rows)))
-    standby, waiting = _leave_targets(view, rows, found)
-    snap = run_decide.with_standby(snap, standby, waiting)
+    standby, waiting, lost = _leave_targets(view, rows, found)
+    snap = run_decide.with_standby(snap, standby, waiting, _covered_requests(view), lost)
     return run_decide.with_halts(snap, _halts(view, rows, found))
 
 
 def _leave_targets(
     view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], found: liveness.Probes | None
-) -> tuple[list[dict[str, Any]], list[str]]:
-    """待機を出る手の対象（`Snapshot.standby`）と、待ちが残る待機レーンのスプリント（`Snapshot.waiting`）（#5151）。
+) -> tuple[list[dict[str, Any]], list[str], list[tuple[str, str, str]]]:
+    """待機を出る手の対象（`Snapshot.standby`）と、待ちが残る待機レーンのスプリント（`Snapshot.waiting`）と、そのうちラッパーが
+    消えたレーンの（レーン, 行, スプリントの ID）（`Snapshot.lost`）（#5151）。
 
     レーンごとに `waits.standby_of` を 1 回呼ぶ。未完了の予約を持つレーンは待ちの一致を見ずに予約から復元し、予約が無く待ちのすべてが
-    解けたレーンは待ちから作る。待ちが残り予約が無いレーンは `waiting` に載せる。"""
+    解けたレーンは待ちから作る。待ちが残り予約が無いレーンは `waiting` に載せ、ラッパーの一覧を読めてそのラッパーが動いていなければ
+    `lost` にも載せる。画面へ返送した後に予約の `act` を持つ `row_resumed` が無いまま（`Standby.unresumed`）ラッパーが消えたレーンは、
+    その予約を引き継ぐ手にし、耐久ステップが予約を戻す（`standby_returned`、事由 `vanished`。#5151 の r2-4・r2-5）。"""
     items: list[dict[str, Any]] = []
     waiting: list[str] = []
+    lost: list[tuple[str, str, str]] = []
     table = found.wrappers() if found is not None else None
     for name in view.lanes:
         row = next((r for r in rows[name] if r.state == lane.RUNNING and r.sprint_id), None)
         got = waits.standby_of(view, rows, name)
+        if row is not None and got.reserved is None and got.unresumed is not None and _vanished(view, name, table, found):
+            got = dataclasses.replace(got, reserved=got.unresumed)
         if row is None or (not got.waits and got.reserved is None):
             continue
         if got.reserved is None and set(got.released) != set(got.waits):
             waiting.append(str(row.sprint_id))
+            if _vanished(view, name, table, found):
+                lost.append((name, row.key, str(row.sprint_id)))
             continue
         items.append(_standby_item(view, name, row, got, table, found))
-    return items, waiting
+    return items, waiting, lost
+
+
+def _vanished(view: lane.PlanView, name: str, table: Mapping[str, Mapping[str, Any]] | None, found: liveness.Probes | None) -> bool:
+    """ラッパーの一覧を読めて、レーンのラッパーが動いていないか（読めなければ偽）。"""
+    wrapper = found.wrapper_name(name) if found is not None else launch.view_wrapper(view, name)
+    return table is not None and not liveness.wrapper_running(table.get(wrapper))
+
+
+def _covered_requests(view: lane.PlanView) -> list[str]:
+    """待機を出る手の予約に覆われた開いた承認のリクエストのキー（`waits.covering`。#5151）。"""
+    return [
+        r.key
+        for r in view.open_requests()
+        if r.lane in view.lanes and waits.covering(view, str(r.lane), Wait(APPROVAL_WAIT, r.key)) is not None
+    ]
 
 
 def _standby_item(
@@ -379,12 +402,12 @@ def _standby_item(
     requests = [k for k in view.requests if k in approvals]
     marks = [view.standby_marks.get((name, w.reason, w.key)) for w in covers]
     seqs = [row.held_seq if w.reason == PHASE_WAIT else row.answered_seq for w in covers]
-    seqs += [m.seq for m in marks if m is not None and m.kind == "returned-partial"]
+    seqs += [m.seq for m in marks if m is not None and m.kind in ("returned-partial", "returned-vanished")]
     spent = [(w.key, m.act) for w, m in zip(covers, marks) if m is not None and m.kind == "returned-spent"]
     single = len(requests) == 1 and len(covers) == 1
     tool_use = view.requests[requests[0]].body.get("tool_use_id") if single else None
-    deliver = bool(tool_use) and view.requests[requests[0]].delivered != delivery.VIA_SCREEN
-    wrapper = found.wrapper_name(name) if found is not None else launch.view_wrapper(view, name)
+    # 渡した記録のある回答は、開いた質問がもう無いので続きの起動で渡す（ラッパーが消えて戻した予約の回復も同じ。#5151 の r2-4）
+    deliver = bool(tool_use) and view.requests[requests[0]].delivered is None
     return dict(
         lane=name,
         row=row.key,
@@ -394,7 +417,7 @@ def _standby_item(
         requests=requests,
         reserved=got.reserved.act if got.reserved is not None else None,
         spent=[list(x) for x in spent],
-        vanished=table is not None and not liveness.wrapper_running(table.get(wrapper)),
+        vanished=_vanished(view, name, table, found),
         route="deliver" if deliver else "launch",
     )
 
@@ -558,9 +581,7 @@ def first_input(conn: Any, plan_id: str, act: Launch) -> str:
     """起動するレーンへ渡す最初の入力。計画のリポジトリと別のリポジトリのレーンや、起動する入力を組めない
     行なら `launch.Unsupported`。"""
     view, _ = lane.read_plan(conn, plan_id)
-    declared = view.lane_repo(act.lane)
-    if declared != view.repo:
-        raise launch.Unsupported(f"レーン {act.lane} はリポジトリ {declared} を定義しているが、保存先を解決できない（計画は {view.repo}）")
+    launch.check_repo(view, act.lane)
     rows = lane.fold_lane(store.read_events(conn, view.lanes[act.lane].machine_id))
     row = next(r for r in rows if r.key == act.row)
     # 開発ループの行のループの名前（レーン名）。続け方と中止の仕方がスプリントの行と違う（#3558）
@@ -599,16 +620,18 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
     ) -> dict[str, Any]:
         # 前の行を終えた conductor のラッパーも同じ名前で残るので、置き換えて起動する。止めるのはハブが上限を判定した後（#3989 の決定 7）。
         # `held` は起動の許可が数えた、実行中の行を持つレーン（ラッパーの生死を問わない。ハブが動いているラッパーとの和集合を数える。決定 3）。
-        # `standby` はそのうち待機レーンで、ハブが本数から引く（#5151）
-        seat_args = launch.Seat(seat, seated, held, chosen, standby)
+        # `standby` はそのうち待機レーンで、ハブが本数から引く（#5151）。消えたラッパーの起動し直し（`recovery`・`lost`）は、ハブが処理する
+        # 時に対象が動いていれば止めも起動もしない（`absent`。打つ直前の確かめの後に利用者が手で戻した conductor を止めない。#5151）
+        seat_args = launch.Seat(seat, seated, held, chosen, standby, absent=act.recovery or act.lost)
         got = launch.replace(spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), first, seat_args)
         if act.recovery and got.get("ok"):
             work = launch.loop_of(lane_name, ran) if ran is not None else None
             _log_recovery(spec, lane_name, wrapper, row, f"開発ループ {work}" if work else str(act.sprint), _recovery_reason(act))
         return got
 
-    if act.recovery:
-        # 再開の指示による起動し直しは、打つ直前に一覧を読み直し、動いている conductor を置き換えない（#4575 の決定 5）
+    if act.recovery or act.lost:
+        # 再開の指示による起動し直しと消えた待機レーンの `/goal` の入れ直しは、打つ直前に一覧を読み直し、動いている conductor を置き換えない
+        # （#4575 の決定 5・#5151）
         skipped = run_seat.relaunch_check(launch.wrappers(), wrapper)
         if skipped is not None:
             return skipped

@@ -332,6 +332,9 @@ def _spawn_admitted(
     name = asked if asked is not None else _next_name(names | set(entries))
     registry.wrapper_dir(ctx.state_dir, name)  # 名前の形を tmux を起動する前に確かめる（違えば RegistryError）
     target = name in names or ctx.tmux.has(name)
+    if replacing and target and req.get("if_absent") is True:
+        # 消えたラッパーの起動し直しは、頼んだ後に利用者が手で戻した conductor を止めない（処理する時の稼働で決める。#5151）
+        return Outcome(True, f"{name} は既に動いているので、置き換えずに残す")
     refused = _refused(mix, "precondition")
     if refused is not None:
         return refused

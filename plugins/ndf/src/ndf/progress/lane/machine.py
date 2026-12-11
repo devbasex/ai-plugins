@@ -49,8 +49,8 @@ from ndf.contracts import named_cap
 from ndf.core import durable, places
 from ndf.core import durable_locks as locks
 from ndf.progress import command, model, store
-from ndf.progress.lane import PlanSide, PlanView, launch, liveness, read_view
-from ndf.progress.lane.types import LaneRow, RUNNING
+from ndf.progress.lane import PlanSide, PlanView, launch, liveness, read_view, waits
+from ndf.progress.lane.types import APPROVAL_WAIT, PHASE_WAIT, LaneRow, RUNNING
 
 # マシンの上限の設定（`ndf.contracts.named_cap` と同じ値）と、起動の排他を待つ上限の設定（排他は `ndf.core.durable_locks`）
 CAP_POLICY = named_cap.POLICY
@@ -61,6 +61,8 @@ INDEX_VERSION = 2
 T = TypeVar("T")
 # 待たせた理由: 上限に当たった・起動の排他を取れなかった・ラッパーの一覧を読めなかった
 RULE, LOCK, OBSERVE, TOTAL = launch.MACHINE_LANES, "lock", "observe", "machine-total"
+# 稼働上限で待たせた理由（排他の待ち `LOCK` は含まない）
+CAP_WAITS = (RULE, OBSERVE, TOTAL)
 # 残りうる数の上限の倍率の設定（項目 `factor`）
 STANDBY_POLICY = "parallel-machine.standby"
 # 計画のステートマシンを読めないときに飛ばす例外
@@ -210,9 +212,16 @@ def cap(environ: Optional[Mapping[str, str]] = None, state_dir: Optional[Path] =
 
 
 def lanes_of(view: PlanView, rows: Mapping[str, list[LaneRow]]) -> PlanLanes:
-    """読んだ計画のレーン（ラッパーの名前・実行中の行を持つか）。待機レーン（`PlanLanes.standby`）は空のまま返す（除外の有効化は後のタスク）。"""
-    lanes = tuple((launch.view_wrapper(view, name), any(r.state == RUNNING for r in rows[name])) for name in view.lanes)
-    return PlanLanes(view.machine_id, lanes)
+    """読んだ計画のレーン（ラッパーの名前・実行中の行を持つか）と待機レーン。待機の判定は `waits.standby_of` の 1 回で、
+    覆われていない待ちを持つレーンを `PlanLanes.standby`（ラッパーの名前, 理由）と `waits` に載せる（#5151）。理由は承認の待ちを持てば
+    `approval`、ほかは `phase`。予約で待ちがすべて覆われたレーンは待機に載らず、稼働中と数える。"""
+    names = {name: launch.view_wrapper(view, name) for name in view.lanes}
+    lanes = tuple((names[name], any(r.state == RUNNING for r in rows[name])) for name in view.lanes)
+    found = {names[name]: waits.standby_of(view, rows, name).waits for name in view.lanes}
+    found = {wrapper: ws for wrapper, ws in found.items() if ws}
+    standby = tuple((w, APPROVAL_WAIT if any(x.reason == APPROVAL_WAIT for x in ws) else PHASE_WAIT) for w, ws in found.items())
+    held = tuple((w, tuple((x.reason, x.key) for x in ws)) for w, ws in found.items())
+    return PlanLanes(view.machine_id, lanes, True, standby, held)
 
 
 def discover(listed: Mapping[str, Mapping[str, Any]]) -> list[tuple[Path, str]]:

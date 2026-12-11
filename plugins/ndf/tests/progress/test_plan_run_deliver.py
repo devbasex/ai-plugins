@@ -674,3 +674,154 @@ def test_5151_a_new_launch_only_leave_counts_the_machine_once(leaving, monkeypat
     monkeypatch.setattr(run_leave.machine, "recounted", lambda *a, **k: recounted.append(1) or {"ok": False})
     got = leaving.step(leaving.leave())
     assert got["launched"] is True and leaving.seen["admitted"] == 1 and len(listed) == 1 and recounted == []
+
+
+# --- 待機レーンの返送を待機を出る手へ回す（#5151 の Task 14。受け入れ条件 3・9） ---------------------------------
+
+
+def _standby_snap(deliveries, standby=(), waiting=(), running=(("b", "r1", "sb"),)):
+    snap = run_decide.snapshot("running", False, [], [list(r) for r in running])
+    snap = run_decide.with_halts(run_decide.with_stalls(snap, []), [])
+    snap = run_decide.with_progress(snap, deliveries, [])
+    item = {"lane": "b", "row": "r1", "sid": "sb", "seq": 4, "covers": [["approval", "q1"]], "requests": ["q1"], "reserved": None}
+    standby_items = [{**item, "spent": [], "vanished": False, "route": "launch"}] if standby else []
+    return run_decide.with_standby(snap, standby_items, list(waiting))
+
+
+def test_5151_a_standby_lane_gets_a_leave_and_no_delivery_while_the_close_of_an_answered_request_stays():
+    """待機レーンの回答は返送せず待機を出る手が引き取る。レーンが受け取った（`resumed`）リクエストを閉じる手は今のまま作る。"""
+    sending = [["q1", "b", "r1", False, False, False]]
+    act, _, _ = _step(RunState(), Done(Observe(), _standby_snap(sending, standby=True)))
+    assert isinstance(act, run_decide.Leave) and not isinstance(act, Deliver)
+    closing = [["q1", "b", "r1", True, True, False]]
+    act, _, _ = _step(RunState(), Done(Observe(), _standby_snap(closing, standby=True)))
+    assert act == Deliver("q1", "b", "r1", close=True)
+
+
+def test_5151_a_standby_lane_with_a_wait_left_is_not_delivered_to_either():
+    """待ちが残る待機レーン（`waiting`）への返送は作らない。待機のままで、待ちが解けるまで何も打たない。"""
+    sending = [["q1", "b", "r1", False, False, False]]
+    act, _, _ = _step(RunState(), Done(Observe(), _standby_snap(sending, waiting=["sb"])))
+    assert act == Sleep(30.0)
+    act, _, _ = _step(RunState(), Done(Observe(), _standby_snap(sending)))
+    assert act == Deliver("q1", "b", "r1")
+
+
+def test_5151_the_lane_waiting_for_a_phase_goes_out_of_the_count_and_comes_back_as_a_leave_when_the_wait_resolves(opened):
+    """受け入れ条件 3: a が実装を進め、b が a を待つ待機レーンなら、数えるレーンは a だけで、待ちが解ければ判断が b の待機を出る手を出す。"""
+    from ndf.progress.lane import machine
+    from plan_rows import run_sprint
+
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(
+            conn, REPO, _doc(_decl("a", [[1]]), _decl("b", [[2]], after=("a",)), _decl("c", [[3]], touches=("src/c",))), True
+        )
+    a = run_sprint(opened, pid, "a", "r1", "sa", outcome=None)
+    b = run_sprint(opened, pid, "b", "r1", "sb", outcome=None)
+    with store.transaction(opened) as conn:
+        lane.hold_phases(conn, b, [lane.HoldItem("実装", "implement", ("a",))])
+        view, rows = lane.read_view(conn, pid)
+    own = machine.lanes_of(view, rows)
+    assert [name for name, _ in own.standby] == [launch.view_wrapper(view, "b")]
+    assert machine.count([own], {}, "").total == 1
+    snap = run.snapshot_of(view, rows)
+    assert run_decide.Snapshot.of(snap).waiting == [b] and run_decide.Snapshot.of(snap).standby == []
+    with store.transaction(opened) as conn:
+        lane.end_row(conn, a, "completed", "workflow")
+        view, rows = lane.read_view(conn, pid)
+    snap = run_decide.Snapshot.of(run.snapshot_of(view, rows))
+    assert snap.waiting == [] and [(i["lane"], i["sid"]) for i in snap.standby] == [("b", b)]
+    act, _, _ = _step(RunState(), Done(Observe(), run.snapshot_of(view, rows)))
+    assert isinstance(act, run_decide.Leave) and (act.lane, act.sprint) == ("b", b)
+
+
+# --- 画面へ返送した後に row_resumed の無いまま消えたラッパー（#5151 の r2-4・r2-5） ----------------------------------------
+
+
+def _vanished_targets(opened, pid):
+    """ラッパーの一覧を読めて、どのラッパーも動いていない写しの待機を出る手の対象。"""
+    found = SimpleNamespace(wrappers=lambda: {}, wrapper_name=lambda name: f"w-{name}")
+    with store.transaction(opened) as conn:
+        view, rows = lane.read_view(conn, pid)
+    return run._leave_targets(view, rows, found)[0]
+
+
+def _leave_of(item, **extra):
+    """写しの 1 件から判断と同じ形の `Leave` を作る（`run_decide._leave_acts` と同じ組み立て）。"""
+    import dataclasses
+
+    fields = {f.name: run_decide.tupled(item[f.name]) for f in dataclasses.fields(run_decide.Leave) if f.name in item}
+    return run_decide.Leave(sprint=item["sid"], **{**fields, **extra})
+
+
+def _screen_answered_then_vanished(opened, leaving):
+    """画面へ返送して `answer_delivered` を書いた後、`row_resumed` の無いままラッパーが消えた予約を戻す。戻した後の写しの 1 件を返す。"""
+    act = leaving.leave(route="deliver")
+    assert leaving.step(act)["received"] == [leaving.first]
+    (held,) = _vanished_targets(opened, leaving.pid)
+    assert held["reserved"] == act.key and held["route"] == "launch"
+    got = leaving.step(_leave_of(held))
+    assert got["ok"] is True and got["sent"] is False and leaving.seen["replace"] == []
+    (back,) = _events(opened, leaving.pid, "standby_returned")
+    assert back["cause"] == "vanished" and back["act"] == act.key and back["covers"] == [{"reason": "approval", "key": leaving.first}]
+    (item,) = _snapshot(opened, leaving.pid)["standby"]
+    assert item["reserved"] is None and item["route"] == "launch" and _leave_of(item).key != act.key
+    return item
+
+
+def test_5151_a_screen_answer_whose_wrapper_vanished_before_resumed_is_returned_and_recovered_by_a_launch(opened, leaving):
+    _screen_answered_then_vanished(opened, leaving)
+    # ラッパーの一覧を読めて動いていない写しから作る（判断が組み立てる `Leave` と同じ `vanished`）
+    (item,) = _vanished_targets(opened, leaving.pid)
+    assert item["reserved"] is None and item["vanished"] is True
+    again = _leave_of(item)
+    got = leaving.step(again)
+    assert got["launched"] is True and len(leaving.seen["replace"]) == 1 and leaving.seen["admitted"] == 2
+    # 消えたラッパーの回復は、ハブが処理する時に利用者が手で戻した conductor を置き換えない（#5151 の r8-2）
+    assert leaving.seen["replace"][0].absent is True
+    assert [e["act"] for e in _events(opened, leaving.pid, "standby_left")][-1] == again.key
+    with store.transaction(opened) as conn:
+        lane.record_resumed(conn, leaving.sid, "conductor", again.key, [leaving.first])
+        assert run.delivery.close_delivered(conn, leaving.pid, leaving.first) is True
+    assert _vanished_targets(opened, leaving.pid) == []
+
+
+def test_5151_a_recovery_whose_attempts_run_out_returns_the_seat_and_reports(opened, leaving):
+    _screen_answered_then_vanished(opened, leaving)
+    policy = Policy(poll=30.0, attempts=1)
+    nxt = run_decide.decide(policy, RunState(), Done(Observe(), _snapshot(opened, leaving.pid)))
+    assert isinstance(nxt.act, run_decide.Leave) and nxt.act.left == 1 and nxt.act.route == "launch"
+    leaving.seen["replace_results"] = [{"ok": False, "detail": "ハブの断り"}]
+    got = leaving.step(nxt.act)
+    assert got["ok"] is False and got["sent"] is True
+    spent = _events(opened, leaving.pid, "standby_returned")[-1]
+    assert spent["cause"] == "spent" and spent["act"] == nxt.act.key
+    with store.transaction(opened) as conn:
+        view, rows = lane.read_view(conn, leaving.pid)
+    assert lane.waits.standby_of(view, rows, "a").waits == (lane.Wait("approval", leaving.first),)
+    after = run_decide.decide(policy, nxt.state, Done(nxt.act, got))
+    assert [(u.kind, u.key) for u in after.state.unreported] == [("launch_failed", nxt.act.key)]
+
+
+def test_5151_an_answer_delivered_before_the_reservation_is_not_a_receipt(opened, leaving):
+    with store.transaction(opened) as conn:
+        run.delivery.record_delivered(conn, leaving.pid, leaving.first, run.delivery.VIA_SCREEN)
+    act = _reserved(opened, leaving)
+    with store.transaction(opened) as conn:
+        view, rows = lane.read_view(conn, leaving.pid)
+    assert lane.waits.standby_of(view, rows, "a").reserved.act == act.key
+    got = leaving.step(act)
+    assert got["launched"] is True and len(leaving.seen["replace"]) == 1 and leaving.seen["replace"][0].absent is False
+
+
+def test_5151_a_resumed_with_the_act_of_the_reservation_is_a_receipt_and_no_leave_is_made(opened, leaving):
+    act = leaving.leave(route="deliver")
+    leaving.step(act)
+    with store.transaction(opened) as conn:
+        lane.record_resumed(conn, leaving.sid, "conductor", act.key, [leaving.first])
+        view, rows = lane.read_view(conn, leaving.pid)
+    assert lane.waits.standby_of(view, rows, "a").reserved is None
+    assert _vanished_targets(opened, leaving.pid) == []
+    got = leaving.step(leaving.leave(route="deliver", reserved=act.key))
+    assert got["ok"] is True and got["sent"] is False and len(leaving.seen["answer"]) == 1 and leaving.seen["replace"] == []
+    assert _events(opened, leaving.pid, "standby_returned") == []

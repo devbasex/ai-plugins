@@ -49,7 +49,7 @@ contracts/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `src/ndf/core/durable_locks.py` | 変更 | マシンの起動の排他の場所と取り方を持つ | 無し（標準ライブラリ） | モジュール | 新設: `admit_lock_path`・`admit_lock`・`AdmitBusy` |
-| `src/ndf/progress/lane/types.py` | 変更 | 畳み込みの型に待機の記録と受領の記録を足す | `ndf.core` | `PlanView`・`LaneRow`・`StandbyMark`・`Wait`・`Standby` | 新設: `StandbyMark`・`Wait`・`Standby`。変更: `PlanView.standby_marks`・`PlanView.standby_tries`・`LaneRow.resumed_acts` |
+| `src/ndf/progress/lane/types.py` | 変更 | 畳み込みの型に待機の記録と受領の記録を足す | `ndf.core` | `PlanView`・`LaneRow`・`StandbyMark`・`Wait`・`Standby` | 新設: `StandbyMark`・`Wait`・`Standby`。変更: `PlanView.standby_marks`・`PlanView.standby_tries`・`LaneRow.resumed_acts`・`Request.delivered_seq`（最後の `answer_delivered` の番号） |
 | `src/ndf/progress/lane/fold.py` | 変更 | 計画とレーンの事象を畳む | `types.py` | モジュール | 新設: `_fold_standby`・`_fold_tried`。変更: `_row_from`（`row_resumed` の中身） |
 | `src/ndf/progress/lane/waits.py` | 変更 | 待機の唯一の判定 | `types.py` | モジュール | 新設: `standby_of`・`covering`・`acted`・`_approval_waits`・`_phase_wait` |
 | `src/ndf/progress/lane/machine.py` | 変更 | マシン全体の稼働中の数と残りうる数を数え、許可する | `waits.py`・`launch.py`・`ndf.core.durable_locks` | `PlanLanes`・`Count` | 新設: `standby_seats`・`total_cap`・`recounted`。変更: `lanes_of`・`count`・`over_cap`・`waiting`・`held_seats`・`machine_seats`・`admitted`。削除: `admit_lock`・`LockBusy`・`LOCK_PATH`（`durable_locks` へ移す） |
@@ -93,7 +93,7 @@ contracts/
 
 - `standby_of`
   - 事前条件: `view` と `lanes` は同じ読み取りの写しである
-  - 事後条件: スプリントの行が実行中でないレーン、開発ループの行のレーンは空の `Standby` になる。`Standby.waits` は `view.standby_marks` で最後の記録が `standby_left` のキーを除いた待ちで、`Standby.released` はそのうち解けた待ち。`Standby.reserved` は未完了の予約で、`waits`・`released` とは独立に決める。最後の記録が `standby_left` のキーのうち、受領の記録（`answer_delivered` か、その予約の `act` を持ち `answered` にキーを含む `row_resumed`。フェーズの待ちは同じ `act` の `row_resumed`）が無いキーがあれば、そのキーの `standby_left` の `StandbyMark` をそのまま返す（`act` と、予約したときの `covers` の全体を持つ）。無ければ None。予約で待ちがすべて覆われたレーンは `waits` が空でも、`reserved` があれば予約の続きの対象になる
+  - 事後条件: スプリントの行が実行中でないレーン、開発ループの行のレーンは空の `Standby` になる。`Standby.waits` は `view.standby_marks` で最後の記録が `standby_left` のキーを除いた待ちで、`Standby.released` はそのうち解けた待ち。`Standby.reserved` は未完了の予約で、`waits`・`released` とは独立に決める。最後の記録が `standby_left` のキーのうち、受領の記録（予約より後の `answer_delivered`（`Request.delivered_seq` が `standby_left` の番号より大きい）か、その予約の `act` を持ち `answered` にキーを含む `row_resumed`。フェーズの待ちは同じ `act` の `row_resumed`）が無いキーがあれば、そのキーの `standby_left` の `StandbyMark` をそのまま返す（`act` と、予約したときの `covers` の全体を持つ）。無ければ None。予約で待ちがすべて覆われたレーンは `waits` が空でも、`reserved` があれば予約の続きの対象になる。`Standby.unresumed` は、どのキーも受領したが、予約の `act` を持つ `row_resumed` の無いキー（画面へ渡しただけの承認）を持つ `standby_left` で、写しはラッパーが消えたときだけこれを引き継ぐ手にする
   - 副作用: 無し
 
 未完了の予約は、`view.standby_marks` を走査し、レーンが同じで、実行中の行の `standby_left` が最後の記録になっているキーから求める。走査するのは計画全体の `standby_marks` で、ほかのレーンのキーと終わった行のキーも含む。そのため、1 周で調べるキーの件数は、判定するレーン（スプリントの行が実行中で、フェーズの待ちを解釈できるレーン）の数と、計画全体の予約のキーの数の積になる。終わった行の予約の記録は計画を閉じるまで減らないので、性能を確かめるときは、終わった行の予約が多い計画も対象に含める。（レーン, 行）ごとの索引を別に持たないのは、下の表の 613 事象の計画の実測で、索引を作る費用が走査で省ける費用を上回ったためである（2026-12-10。計画の読み込み 1 回ごとに、畳み込み `fold_plan` を 1 回と、レーンごとの `standby_of` を呼ぶ想定で測った）。
@@ -326,7 +326,7 @@ contracts/
 | `leave_standby` | `src/ndf/progress/plan/run.py` | 新設 | `@durable.step (spec: dict[str, Any], leave: dict[str, Any]) -> dict[str, Any]` | 待機を出る手を打つ耐久ステップ。`reserved` が無ければ `admitted(starts=False)` に掛け、`go(held, standby)` の中で `_reserve` → `_send_leave` を打つ。`reserved` があれば、先に排他の外で `_reconcile` し、結果で次のように分ける。(a) `fresh`（予約の後に打った試行の記録が無い）か、`retry` の試行の番号が `counted` と同じ（既に数えた）なら、残りは `left` 回のままで打つ。(b) `retry` の試行の番号が `counted` と違えば、その試行を失敗として 1 回使い、残りを `left - 1` 回とする。残りが 0 なら打たずに `_return_reservation`（`cause` は `spent`）を書き、`{"ok": False, "sent": False, "unreceived": <番号>, "detail": ...}` を返す。(c) `continue`（前の試行の返送が、待ち時間の後に入らないと確定した）なら、その試行の続きとして続きの起動だけを打つ。新しい試行に数えず、残りは `left` 回のままとする。(a)〜(c) で打つときは、枠を取り直さず `machine.recounted` に掛け、その `go(held, standby)` の中で `_send_leave`（(c) は `launch_only=True`）を打つ。(b) では結果に `unreceived` も載せる。`recounted` が排他を取れずに待ち（`lock`）を返したときも、(b) の `unreceived` を待ちの結果に載せる。判断が `RunState.unreceived` に記録するので、次の周で同じ試行を照合しても `counted` と同じになり、2 回は数えない。`_send_leave` を呼ばずに返す結果（許可の待ち・`stale`・`in-flight`・`done`・`partial`・(b) の残り 0）は、すべて `sent: False` を載せる |
 | `_reserve` | `src/ndf/progress/plan/run.py` | 新設 | `(conn: Any, plan_id: str, act: Leave) -> bool` | 計画を読み直し、すべての待ちが解けたままで、覆うキーがまだ覆われていなければ `standby_left` を書く。`standby_left` の `child` には、同じ排他の中で読んだラッパーの状態の `pid` と `child_pid` を載せる。書けたら真 |
 | `_send_leave` | `src/ndf/progress/plan/run.py` | 新設 | `(spec, act: Leave, counted: tuple[tuple[str, ...], tuple[str, ...]], launch_only: bool = False) -> dict[str, Any]` | 下の「分岐の条件と結果」のとおり、`act.route` に従って返送か続きの起動を 1 回打つ（条件を読み直して経路を選び直さない）。`launch_only` なら返送を飛ばして続きの起動だけを打つ。`counted` は呼んだ排他（`admitted` か `recounted`）の中で数えた `held`・`standby` で、呼び手から受け取る（自分では数えない）。回答の受領の記録 `answer_delivered` を書くのは、返送の結果が `entered` のときだけである。続きの起動の成功は受領の証拠にしない。続きの起動をリレーハブへ頼む前に `standby_tried`（`outcome` は `launching`）を書き、その事象の番号を結果の `tried` に載せる。書けなければ起動を頼まずに失敗を返す。起動が成功した後に記録するのではないので、頼んだ後に耐久ステップが途切れても、照合はその試行を見落とさない。返送が `pending` で取り下げられなかったら、`standby_tried`（`outcome` は `pending`、`attempt` はその試行の ID）を書いてから `in-flight` を返す。結果には、返送か起動を打ったか（`sent`）、起動が成功したか（`launched`）、受領したキー（`received`）、起動の前に書いた記録の番号（`tried`）を分けて載せる。`sent` は、返送か起動を打てば成否によらず真で、新しい予約からの呼び出しでも引き継いだ予約からの呼び出しでも同じに付ける |
-| `_reconcile` | `src/ndf/progress/plan/run.py` | 新設 | `(spec, act: Leave) -> tuple[Literal["done", "in-flight", "fresh", "continue", "retry", "partial"], Optional[int]]` | 2 つ目の値は、`retry` のときの受領されずに終わった試行の `standby_tried` の番号（ほかは None）。引き継いだ予約を、受領の記録・ラッパーとハブの処理中の要求・予約の後の `standby_tried` と照合し、受領したキーに `answer_delivered`（経路は照合）を補う。続きの起動が成功しただけのキーは受領に数えない。予約の後かどうかは、計画の事象の番号（予約の `act` の最後の `standby_left` の番号より大きいか）で決め、時刻は比べない |
+| `_reconcile` | `src/ndf/progress/plan/run.py` | 新設 | `(spec, act: Leave) -> tuple[Literal["done", "vanished", "in-flight", "fresh", "continue", "retry", "partial"], Optional[int]]` | 2 つ目の値は、`retry` のときの受領されずに終わった試行の `standby_tried` の番号（ほかは None）。引き継いだ予約を、受領の記録・ラッパーとハブの処理中の要求・予約の後の `standby_tried` と照合し、受領したキーに `answer_delivered`（経路は照合）を補う。続きの起動が成功しただけのキーは受領に数えない。予約の後かどうかは、計画の事象の番号（予約の `act` の最後の `standby_left` の番号より大きいか）で決め、時刻は比べない |
 | `_return_reservation` | `src/ndf/progress/plan/run.py` | 新設 | `(conn: Any, plan_id: str, act: Leave) -> bool` | 覆ったキーのうち受領の記録が無いキーだけを `covers` に載せた `standby_returned` を書く（`act` は予約と同じ）。`cause` は、試行が尽きたか `final` で戻すなら `spent`、照合の `partial` で戻すなら `partial` にする。受領したキーは予約のまま残す。どのキーも受領していれば書かない |
 | `launch_lane`・`_relaunch` | `src/ndf/progress/plan/run.py` | 変更 | 変えない | 内側の `go` を `go(held: tuple[str, ...] = (), standby: tuple[str, ...] = (), *, seated: bool = False, chosen: Optional[Path] = None)` にする。`admitted` と `_retry_without_seat` は位置引数で `held`・`standby` を渡し、席を使う呼び出しは `seated=True` をキーワードで渡す。`launch.Seat(seat, seated, held, chosen, standby)` に渡す。行を始める起動（`act.continues` が偽）だけが `admitted(..., starts=True)` で呼ぶ |
 | `_retry_without_seat` | `src/ndf/progress/plan/run.py` | 変更 | `(own, wrapper, where, recovery, go: Callable[[tuple[str, ...], tuple[str, ...]], dict[str, Any]], counted: Optional[tuple[tuple[str, ...], tuple[str, ...]]] = None) -> dict[str, Any]` | 内側の `again` を `again(held, standby)` にし、`go(held, standby)` へ渡す。`counted` があれば `admitted` を呼び直さず、外側の `held`・`standby` で `go` を打つ（決定 4 の「席の無い打ち直し」）。`counted` が無ければ今のとおり `admitted(..., starts=False)` を通す |
@@ -363,21 +363,22 @@ contracts/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `snapshot_of` | 覆いが承認 1 件・リクエストに `tool_use_id` がある・前に画面へ渡していない（返送の写しの「渡した記録」が無い） | `route` を `deliver` にする |
+| `snapshot_of` | 覆いが承認 1 件・リクエストに `tool_use_id` がある・渡した記録（`answer_delivered`。経路を問わない）が無い | `route` を `deliver` にする |
 | `snapshot_of` | 上の行に当たらない | `route` を `launch` にする |
 | `_send_leave` | `route` が `deliver` | `ndf relay answer --require-cache` を打つ。`entered` なら受領として `answer_delivered` を書く。確定して入らない結果なら続きの起動へ。`pending` なら取り下げてから決める（異常系の表） |
 | `_send_leave` | `route` が `launch` で、覆いに承認を含む（承認 1 件で `tool_use_id` が無いか前に画面へ渡した、承認 2 件以上、承認とフェーズの待ちの両方） | 返送を打たず、`deliver.leave_line` の入力で続きの起動を 1 回 |
 | `_send_leave` | 覆いがフェーズの待ちだけ | 今の待ちの解けた後の起動と同じ入力に、`row resumed --act <予約の act>` を付けて続きの起動を 1 回（`--answered` は付けない） |
-| `_reconcile` | 承認のキーに `answer_delivered` がある | そのキーは受領 |
+| `_reconcile` | 承認のキーに予約より後の `answer_delivered` がある | そのキーは受領（予約より前の記録は数えない） |
 | `_reconcile` | 予約の `act` を持つ `row_resumed` がある | その `answered` の承認のキーと、覆ったフェーズの待ちのキーは受領 |
-| `_reconcile` | 回答の結果が、そのリクエストの `tool_use_id` で `entered` | そのキーは受領（`write_answer` が前の試行の `entered` 以外の結果を消すので、試行の ID を計画に残さなくても今の予約の結果と読める） |
+| `_reconcile` | `route` が `deliver` で、回答の結果が、そのリクエストの `tool_use_id` で `entered` | そのキーは受領（`write_answer` が前の試行の `entered` 以外の結果を消すので、試行の ID を計画に残さなくても今の予約の結果と読める） |
 | `_reconcile` | 続きの起動の成功（`launch` の結果）だけがある | 受領に数えない。予約の後に起動した子が生きていれば `in-flight`、いなければ下の行で決める |
 | `_reconcile` | 受領が 0 件で処理中でなく、予約の後の `standby_tried` が無い | `fresh`（失敗に数えずに、同じ予約で、`recounted` の中で `_send_leave`） |
 | `_reconcile` | 受領が 0 件で処理中でなく、予約の後の最後の `standby_tried` が `pending` で、その `attempt` の結果が `entered` 以外で確定 | `continue`（数えずに、`recounted` の中で `_send_leave(launch_only=True)`） |
 | `_reconcile` | 受領が 0 件で処理中でなく、予約の後の最後の `standby_tried` が `pending` で、その `attempt` の結果が無く、ラッパーが終わっている | 残った要求を取り下げてから `continue`（取り下げが `busy` なら `in-flight`。異常系の表） |
 | `_reconcile` | 受領が 0 件で処理中でなく、予約の後の最後の `standby_tried` が `launching` | `retry` とその `standby_tried` の番号（失敗に 1 回数えてから、同じ予約で、`recounted` の中で `_send_leave`） |
 | `_reconcile` | 受領が一部で処理中でない | `partial`（受領していないキーを戻す） |
-| `_reconcile` | すべて受領 | `done`（打たずに成功を返す） |
+| `_reconcile` | すべて受領し、予約の `act` を持つ `row_resumed` の無いキーが残り、ラッパーが動いておらずハブにも要求が無い | `vanished`（`row_resumed` の無いキーを事由 `vanished` の `standby_returned` で戻し、打たずに返す。次の周で許可と予約を通す続きの起動の手が回復する） |
+| `_reconcile` | すべて受領（上の行に当たらない） | `done`（打たずに成功を返す） |
 
 - 繰り返しの終わる条件: 試行の上限と知らせの種類は `_leave_limit` が `route` で決める（`deliver` は `deliver_attempts` と `delivery_failed`、`launch` は `parallel-run.launch` の `attempts` と `launch_failed`）。1 回の試行は、返送とその後の続きの起動までを合わせて 1 回と数える。失敗に数えるのは、打った試行の失敗と、続きの起動を頼む前に `launching` を記録した試行のうち受領されずに終わったもの（照合の `retry`）の 2 つである。同じ試行は `standby_tried` の番号で 1 回だけ数える。上限に達した試行で予約を放し、知らせる。`retry` を数えるので、受領の前に毎回終わるレーンでも、同じ予約での起動の繰り返しは上限の回数で止まる（Value 2 の「繰り返しの上限に当たれば、手を広げずにやめる」）
 - 計算量の注意: `standby_of` は周ごとにレーンごとに 1 回呼ぶ。1 回の呼び出しで走査する範囲と、1 周の計算量は「`lane/waits.py` の `standby_of`」に書いた。照合はレーン 1 本のラッパーの置き場とハブの要求の置き場を読むだけで、計画の数に依らない
@@ -731,7 +732,7 @@ contracts/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | 事象 `standby_left` | `contracts/workflow/progress.json` | 新設 | `{"lane", "row", "act", "covers": [{"reason", "key"}], "child": {"pid", "child_pid"} \| null}` | 空きの予約。`child` は、予約を書いた時点のラッパーの状態（`wrapper.json`）の `pid`（ラッパーのプロセス）と `child_pid`（その時点の子のプロセス）で、ラッパーが無ければ null。待機レーンの子は承認を待つ間も止めずに残る（決定 2）ので、照合はこの組と今の組を比べ、同じなら予約より前から生きている子と読む |
-| 事象 `standby_returned` | `contracts/workflow/progress.json` | 新設 | `standby_left` の項目に `"cause": "partial" \| "spent"` を足す | 予約を放す。`cause` は戻した理由で、一部受領なら `partial`、試行が尽きたか `final` の失敗なら `spent` |
+| 事象 `standby_returned` | `contracts/workflow/progress.json` | 新設 | `standby_left` の項目に `"cause": "partial" \| "spent" \| "new_wait" \| "vanished"` を足す | 予約を放す。`cause` は戻した理由で、一部受領なら `partial`、試行が尽きたか `final` の失敗なら `spent`、予約の後に覆われていない待ちが開いたなら `new_wait`、画面へ渡した後に予約の `act` を持つ `row_resumed` の無いままラッパーが消えたなら `vanished`（渡しただけのキーも戻す。畳み込みは `returned-vanished` とし、次の手のキーの `seq` にその番号を含める） |
 | 事象 `standby_tried` | `contracts/workflow/progress.json` | 新設 | `{"lane", "row", "act", "outcome": "launching" \| "pending", "attempt"?}` | 予約の手が、後の照合で結果を確かめる試行を打った記録。`launching` は、続きの起動をリレーハブへ頼む直前に書く（起動の成否を待たない）。`pending` は返送の結果が待ち時間の内に確定せず取り下げられなかった（`attempt` はその試行の ID）。記録の番号で試行を見分ける。時刻はラッパーの単調時計と比べられないので使わない |
 | `parallel-machine.standby` | `contracts/limits/parallel-machine.standby.json` | 新設 | `{"summary", "factor": 2, "read_by": ["ndf.progress.lane.machine"]}` | 残りうる claude の数の枠の倍率。項目は既存の `factor`（スキーマが 1 以上の数を検証する）を使い、`Policy` と上限の設定のスキーマに項目を足さない |
 

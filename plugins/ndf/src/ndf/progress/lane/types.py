@@ -175,7 +175,8 @@ class Request:
     """レーンの側からオーガナイザーへのリクエスト（`request_opened`）。閉じたら `closed` に理由を持つ。
 
     `answer` は回答の記録（`request_answered`。`result`・`reason`・`by`・`row`・`sprint_id`）、`delivered` は回答を渡した記録の
-    `via`（`answer_delivered`）、`level` は閉じるときに指定した上げる桁、`dispatched` はマージの起動の記録（`release_dispatched`）。
+    `via`（`answer_delivered`）、`delivered_seq` はその事象の番号（予約より後に渡したかを比べる。#5151）、`level` は閉じるときに
+    指定した上げる桁、`dispatched` はマージの起動の記録（`release_dispatched`）。
     `closed_rule` は既定の順序が閉じたときの結果の語（閉じるイベントの `rule`。#5298）で、それ以外の閉じ方は None。
     """
 
@@ -189,6 +190,7 @@ class Request:
     release: Optional[dict[str, Any]] = None
     answer: Optional[dict[str, Any]] = None
     delivered: Optional[str] = None
+    delivered_seq: int = 0
     level: Optional[str] = None
     dispatched: Optional[dict[str, Any]] = None
     closed_rule: Optional[str] = None
@@ -220,7 +222,7 @@ MARK_LEFT = "left"
 
 @dataclass(frozen=True)
 class StandbyMark:
-    """計画の事象 `standby_left`（`kind` は `left`）か `standby_returned`（`returned`。事由があれば `returned-partial`・`returned-spent`）1 件（#5151）。
+    """計画の事象 `standby_left`（`kind` は `left`）か `standby_returned`（`returned`。事由があれば `returned-partial`・`returned-spent`・`returned-vanished`）1 件（#5151）。
 
     `act` は待機を出る手のキー、`row` は行のキー、`seq` は事象の番号、`covers` は事象が載せた待ち全体。`child` は `standby_left` が残した
     （ラッパーの pid, 子の child_pid）で、予約より前から生きている子と見分けるために使う。
@@ -237,11 +239,13 @@ class StandbyMark:
 
 @dataclass(frozen=True)
 class Standby:
-    """`waits.standby_of` の返り。`waits` は覆われていない待ち、`released` はそのうち解けた待ち、`reserved` は未完了の予約（待ちとは独立）。"""
+    """`waits.standby_of` の返り。`waits` は覆われていない待ち、`released` はそのうち解けた待ち、`reserved` は未完了の予約（待ちとは独立）。
+    `unresumed` は、承認を予約の後に渡した（受領した）が予約の `act` を持つ `row_resumed` がまだ無い予約（ラッパーが消えたら戻す。#5151）。"""
 
     waits: tuple[Wait, ...] = ()
     released: tuple[Wait, ...] = ()
     reserved: Optional[StandbyMark] = None
+    unresumed: Optional[StandbyMark] = None
 
 
 @dataclass(frozen=True)
