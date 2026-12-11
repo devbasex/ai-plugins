@@ -402,6 +402,11 @@ def pin_dir(local: Fixed) -> Union[int, str]:
     return d
 
 
+def same_entity(st: os.stat_result, want: Optional[tuple[int, int]]) -> bool:
+    """リンク数 1 で `want`（記録した `(st_dev, st_ino)`）と同じ実体か。種類は確かめない（呼び手が確かめる）。"""
+    return st.st_nlink == 1 and (st.st_dev, st.st_ino) == want
+
+
 def _open_fixed(
     d: int, name: str, want: Optional[tuple[int, int]], denied: Optional[str] = None
 ) -> Union[tuple[int, os.stat_result], str, None]:
@@ -416,7 +421,7 @@ def _open_fixed(
         return denied
     except OSError:  # noqa: NDF401 ファイル: 無い・symlink・通常でない・開けないファイルは確かめた実体でない（呼び手が理由にする）
         return None
-    if st.st_nlink != 1 or (st.st_dev, st.st_ino) != want:
+    if not same_entity(st, want):
         os.close(fd)
         return None
     return fd, st
@@ -834,7 +839,7 @@ def _cred_in_place(d: int, local: Fixed) -> bool:
         return want is None
     except OSError:  # noqa: NDF401 ファイル: 調べられない認証ファイルは変わったとみなす（今は当てない）
         return False
-    return want is not None and stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and (st.st_dev, st.st_ino) == want
+    return want is not None and stat.S_ISREG(st.st_mode) and same_entity(st, want)
 
 
 def _unread_verdict(d: int, local: Fixed, why: str) -> str:
