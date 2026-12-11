@@ -44,9 +44,12 @@ STORE_BUSY, WORKFLOW_FAILED, OTHER = "store_busy", "workflow_failed", "other"
 OTHER_MEANING = "見守りプロセスの子が異常に終わった"
 # 例外が止まりの種類を持たないときの `error.summary`（`run_failed.failure_of` が載せ、知らせはこの文か止まりの種類の表の文だけを載せる）
 NO_SUMMARY = "例外の本文は記録 `log` にある"
-# `--rerun` を付けたコマンドの前に確かめること・返送待ちを読めなかったときに確かめること
+# `--rerun` を付けたコマンドの前に確かめること・返送の対象を特定できなかったときにすること
 CHECK_OUTSIDE = "外の操作（レーンへの返送・リリースの GitHub の操作）が済んでいないことを確かめてから打つ"
-CHECK_REQUESTS = "ndf lanes status {plan} で返送待ちのリクエストを確かめる"
+CHECK_REQUESTS = (
+    "どのリクエストが返送の対象かを記録から特定できなかった。--rerun を付けて打たず、レーンの会話の記録と画面で確かめられた範囲を"
+    "添えて利用者へ戻す"
+)
 # 子が記録された失敗で止まったが、実行記録を読めず、記録された失敗かを確かめられなかったときに足す文
 # 実行記録の読み直しを打ち切ったときに `run.log` へ残す語
 REVERIFY_ENDED = "読み直しを打ち切った"
