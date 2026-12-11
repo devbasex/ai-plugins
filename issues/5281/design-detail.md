@@ -506,7 +506,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | --- | --- | --- |
 | `skills/progress-tracking/SKILL.md` | 「閉じるのは worker ではない」 | 工程のプランでは、GitHub Issues で管理するリポジトリの振り返りの worker が「スプリントを閉じる」を行い、`retro-check` が確かめる。Redmine で管理するリポジトリでは、今と同じく工程の外で閉じる（worker は閉じない） |
 | `skills/retrospective/SKILL.md` | 投稿だけを求める | 工程のプランでは `retro-context.json` を読み、投稿・辿る行・クローズの後に `retro-result.json` を書く |
-| `skills/backlog-refinement/SKILL.md` | 無人の経路では提案だけ | 無人の経路では反映の計画を書き、反映は `ndf issues apply --unattended` が行う。計画の作り直しの規則を載せる。人のいる会話で、人の判断待ちの変更を今の承認の扱いどおりに利用者に示し、承認を得てから元の計画を `--unattended` なしの `apply` で反映する手順を載せる |
+| `skills/backlog-refinement/SKILL.md` | 無人の経路では提案だけ | 無人の経路では反映の計画を書き、反映は `ndf issues apply --unattended` が行う。計画の作り直しの規則を載せる。人のいる会話で、人の判断待ちの番号を `candidates --add` に渡して今の状態から区分を決め直し、各操作の Issue・変更の前と後・理由（付与の競合は 3 つの値も）を示して確かめ、確かめた操作だけの新しい計画を `--unattended` なしの `apply` で反映する手順を載せる。元の計画は使い回さない |
 | `docs/contracts/commands.md` | 無し | `ndf records retro-check [--result <ファイル>] [--machine <ID>] [--context]` と `ndf issues apply [--plan <ファイル>] --unattended` の引数と結果 |
 
 ### 単体テストの観点

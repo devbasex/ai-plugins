@@ -80,7 +80,7 @@
 ### Task 7: 棚卸しのプランに反映のステップをつなぐ
 
 - **対象ファイル:** `contracts/templates/backlog-refinement.json`、`contracts/worker/kinds.json`、`docs/contracts/commands.md`、`skills/backlog-refinement/SKILL.md`、`tests/domains/backlog/test_issues_cli.py`
-- **変更内容:** テンプレートのステップを `work` → `apply` にする。`kinds.json` の `backlog-refinement` の `work` を `修正` に、`summary` を詳細設計書のとおり変える。コマンドのコントラクトに `ndf issues apply [--plan <ファイル>] --unattended` を載せ、手順書に無人の経路の反映と計画の作り直しの規則、人の判断待ちの変更を承認の後に元の計画で反映する手順を書く
+- **変更内容:** テンプレートのステップを `work` → `apply` にする。`kinds.json` の `backlog-refinement` の `work` を `修正` に、`summary` を詳細設計書のとおり変える。コマンドのコントラクトに `ndf issues apply [--plan <ファイル>] --unattended` を載せ、手順書に無人の経路の反映と計画の作り直しの規則、人の判断待ちの Issue を今の状態から決め直して新しい計画で反映する手順を書く
 - **満たす受け入れ条件:** 5281:7、5281:9
 - **進め方:** 組んだプランが `work`・`apply` の順に並ぶテストを先に書く → テンプレートと定義を変える → 整理
 
