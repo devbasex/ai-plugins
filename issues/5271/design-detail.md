@@ -51,7 +51,7 @@ domains/crossreview/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `contracts/data/review-severity.json` | 新設 | 重さの表 | — | — | — |
-| `domains/crossreview/severity_decide.py` | 新設 | 表を読んで形を確かめ、1 件の重さを決める | `contracts`・`criteria_decide` | `severity_decide` | `Rule`・`Table`・`Context`・`Axes`・`Decided`・`TableInvalid`・`load_table`・`target_of`・`axes_of`・`decide`・`topic_of`（すべて新設） |
+| `domains/crossreview/severity_decide.py` | 新設 | 表を読んで形を確かめ、1 件の重さを決める | `contracts`・`criteria_decide` | `severity_decide` | `Rule`・`Table`・`Context`・`Axes`・`Decided`・`TableInvalid`・`load_table`・`target_of`・`axes_of`・`decide`・`topic_of`・`rule_of`（すべて新設） |
 | `domains/crossreview/raised_decide.py` | 変更 | 相手役の 1 件から行の欄を作る | `severity_decide`・`criteria_decide` | `raised_decide` | `raised_of`・`other_content`・`askable`・`unlower`・`inherit_protect`（変更）・`restore_lowered`・`nonblank_text`（削除。`nonblank_text` は `criteria_decide` へ移す） |
 | `domains/crossreview/journal.py` | 変更 | 重さを表の結果で書き、MVV の固定をやめ、判定役の回答で表を引き直す | `severity_decide`・`verify_decide` | `FindingJournal` | `enter`・`apply_checks`・`_raised_again`・`_classify_by_mvv`（変更）・`_classify`・`_keep_heavier`・`_raise_severity`・`_mvv_warnings`（変更）・`_unpin`（削除）・`_axis_warnings`（新設） |
 | `domains/crossreview/verify_decide.py` | 変更 | 渡す指摘を選び、回答を読み、軸の値へ当て直す | `severity_decide` | `verify_decide` | `Verdict`・`select`・`_verdict`・`_invalid`・`_repeated`・`unlowering`（変更）・`reaxed`（新設）・`lowers`・`_never_lowered`（削除） |
@@ -71,7 +71,7 @@ domains/crossreview/
 | `domains/crossreview/leftover_decide.py` | 変更 | 起票の候補の種類と、論点の Issue の照合・本文 | `criteria_decide`・`severity_decide` | `leftover_decide` | `Listed`・`finding_kinds`・`files_issue`・`_entry`・`record_body`（変更）・`topic_mark`・`topic_target`・`matches_topic_creation`・`topic_issue_parts`・`append_body`（新設）・`plain_path`（削除。`criteria_decide` へ移す） |
 | `domains/crossreview/leftover.py` | 変更 | 起票のポートに追記と注記の読み取りを足し、論点ごとに寄せる | `leftover_decide`・`filelock` | `leftover`・`GitHubIssues`・`RedmineFiling`・`_Filing` | `Port`・`ISSUE_FIELDS`・`_listed_of`・`_listed_node`・`_ticket_of`・`candidates`・`file_issues`・`_Filing.known`・`_Filing.sort`（変更）・`Port.append`・`Port.notes`・`topic_locks`・`_Filing.place`（新設）・`Port.search`（引数 `open_only` を足す） |
 | `domains/crossreview/cli_report.py` | 変更 | 起票へロックの置き場を渡す | `leftover` | `cli_report` | `_file_leftovers` |
-| `domains/crossreview/report_decide.py` | 変更 | 記録のコメントの表に表の行を出し、MVV の固定の印を消す | — | `report_decide` | `_finding_rows`・`MARKS`・`FINAL_LABEL`（変更）・`PINNED`・`UNPINNED`（削除） |
+| `domains/crossreview/report_decide.py` | 変更 | 記録のコメントの表に表の行を出し、MVV の固定の印を消す | `severity_decide` | `report_decide` | `_finding_rows`・`MARKS`・`FINAL_LABEL`（変更）・`PINNED`・`UNPINNED`（削除） |
 | `domains/crossreview/prior_decide.py` | 変更 | 引き継ぐ印から MVV の固定の欄を外す | `report_decide` | `prior_decide` | 引き継ぐ印を組む関数（173〜175 行目の 2 欄を消す） |
 | `contracts/limits.py` | 変更 | `Policy` に `step`・`threshold`・`above` を足す | — | `limits` | `Policy` |
 | 契約・設定・手順書・用語集 | 変更 | 値と文の本文を 1 か所に置く | — | — | 末尾の「契約・設定・手順書」の節 |
@@ -213,7 +213,7 @@ domains/crossreview/
 | `_unpin` | `journal.py` | 削除 | — | 固定が無くなる |
 | `_mvv_warnings` | `journal.py` | 変更 | `_mvv_warnings(round_no, unknown) -> list[str]` | 1 文の無い MVV の指摘の注意を消す（決定 4） |
 | `_axis_warnings` | `journal.py` | 新設 | `_axis_warnings(round_no: int, ids: Sequence[str]) -> list[str]` | 行 1 に当たった指摘と、欠けた軸を最も重い側の値で補った指摘（`Decided.warn` が真）の番号の注意（受け入れ条件 6） |
-| `_finding_rows` | `report_decide.py` | 変更 | シグネチャは同じ | 重要度の列に表の行の名前（`journal.rule_of` で読む）を添え、下げた指摘は「確認の前は `decided_severity`」を出す（決定 2 の代償） |
+| `_finding_rows` | `report_decide.py` | 変更 | シグネチャは同じ | 重要度の列に表の行の名前（`severity_decide.rule_of` で読む）を添え、下げた指摘は「確認の前は `decided_severity`」を出す（決定 2 の代償） |
 | `MARKS`・`PINNED`・`UNPINNED` | `report_decide.py` | 変更・削除 | `MARKS = (MVV, JUDGED)` | 固定の印を引き継がない |
 | 引き継ぐ印を組む関数 | `prior_decide.py` | 変更 | シグネチャは同じ | `PINNED`・`UNPINNED` の 2 欄を読まない |
 
@@ -260,7 +260,7 @@ domains/crossreview/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Verdict` | `verify_decide.py` | 変更 | `class Verdict(NamedTuple): id: str; main_flow: Optional[bool] = None; no_defense: Optional[bool] = None; defense_at: tuple[str, ...] = (); route_holds: Optional[bool] = None; causes: Optional[bool] = None; reason: str = ""; tracks: tuple[str, ...] = (); attacker: str = ""; route: str = ""; route_effect: Optional[str] = None; unknown: bool = False; invalid: bool = False` | 指摘 1 件への回答。`holds`・`condition`・`path`・`result` は消す |
+| `Verdict` | `verify_decide.py` | 変更 | `class Verdict(NamedTuple): id: str; main_flow: Optional[bool] = None; no_defense: Optional[bool] = None; defense_at: tuple[str, ...] = (); route_holds: Optional[bool] = None; causes: Optional[bool] = None; reason: str = ""; tracks: tuple[str, ...] = (); attacker: str = ""; route: str = ""; found: Optional[Mapping[str, Any]] = None; unknown: bool = False; invalid: bool = False` | 指摘 1 件への回答。`holds`・`condition`・`path`・`result` は消す |
 | `select` | `verify_decide.py` | 変更 | `select(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]`（`use_tracks` を外す） | NDF の指摘を除いた止める指摘を返す。手順書の行 7 の指摘も渡す |
 | `_SHOWN` | `verify_decide.py` | 変更 | 定数 | 一覧に `effect`・`where`・`defenses`・`target`・`rule`・`protect`・`attacker`・`route` を載せ、`severity` を外す。`attacker`・`route` は、`route_holds` で確かめる道筋として行に保存した値をそのまま載せる |
 | `read` | `verify_decide.py` | 変更 | `read(found, ids, procedure: Collection[str] = frozenset(), protect: Collection[str] = frozenset()) -> Answers` | `procedure` は手順書の行 7（`rule` が `procedure`）に当たった指摘の番号、`protect` は保護の種類の指摘（行の `protect` が空でない）の番号。`confirm_heavy` が渡した行から作る |
@@ -272,17 +272,17 @@ domains/crossreview/
 | `_vet_negative_answers` | `verify.py` | 変更 | シグネチャは同じ | 判定役が資料のほかのファイルの読み取りを拒否されたときは、否定の回答（設計書の「回答の欄を問う条件と採る条件」の表の 4 つの欄のどれかが `False`）を採らない。欄の一覧は `unlowering` と同じ定数から得る |
 | `confirm_heavy` | `drive_heavy.py` | 変更 | `confirm_heavy(run, round_no, diff, launch, ctx: severity_decide.Context, filled=None) -> Checked`（`use_tracks` を外し `ctx` を足す） | 新しく出たか戻った止める指摘を判定役へ渡し、回答を `apply_checks` へ当てる |
 | `FindingJournal.apply_checks` | `journal.py` | 変更 | `apply_checks(asked, verdicts, ctx: severity_decide.Context) -> Checked` | 有効な回答で表を引き直して行の重さにし、`check` に回答・`tracks`・`rule`・`lowered` を残す |
-| `rule_of` | `journal.py` | 新設 | `rule_of(row: Mapping[str, Any]) -> str` | 今の表の行の名前を返す。`check.rule` があればそれを、無ければ行の `rule` を返す。`report_decide._finding_rows` と `leftover_decide.files_issue` はこれを通して読む |
+| `rule_of` | `severity_decide.py` | 新設 | `rule_of(row: Mapping[str, Any]) -> str` | 今の表の行の名前を返す。`check.rule` があればそれを、無ければ行の `rule` を返す。`journal`・`report_decide._finding_rows`・`leftover_decide.files_issue` はこれを通して読む。`journal` は `leftover_decide`・`report_decide` を import しているので、`journal` に置くと依存の輪ができる |
 | `Checked` | `journal.py` | 変更 | 欄 `fresh: frozenset[str] = frozenset()`・`returned: frozenset[str] = frozenset()` を足す | このラウンドで新しく出た指摘と戻った指摘のうち、判定役の確認の後も止める重さのまま残った行の id。`apply_checks` が `self.fresh`・`self.returned` から作る |
 | `_enter_raised` | `drive.py` | 変更 | シグネチャは同じ | `confirm_heavy` の `Checked`（`fresh`・`returned` を含む）を返す。`_round` は、直しが生んだ止める指摘を、この 2 つの欄だけから数える |
 
 - `_verdict`
   - 事前条件: 設計書の「回答の欄を問う条件と採る条件」の表に従う。`procedure` が偽（指摘が行 7 に当たっていない）なら `causes` の欄を、`protect` が偽（保護の種類の指摘でない）なら `route_holds` の欄を、検証の前に捨てて無かったものとして扱う。どちらも問う指摘が限られるので、ほかの指摘に適用外の欄が混ざっても、同じ回答の `main_flow`・`no_defense`・`defense_at` は捨てない。
-  - 事後条件: 次のどれかに当たる回答は不正（`None`）。`main_flow`・`no_defense`・`route_holds`・`causes` のどれかが真偽値でも `null` でもない。どれかが `False` なのに `reason` が空。`no_defense` が `False` なのに `defense_at` が空か、`<パス>:<行>` の形の文字列の配列でない（パスは空でなく、行は 1 以上の整数）。`tracks` が配列でない（`False` の回答があるとき。今と同じ）。`attacker`・`route` は文字列でなければ空として読む。`route_effect` は `wrong`・`loss` のどちらでもなければ `None` として読む。
+  - 事後条件: 次のどれかに当たる回答は不正（`None`）。`main_flow`・`no_defense`・`route_holds`・`causes` のどれかが真偽値でも `null` でもない。どれかが `False` なのに `reason` が空。`no_defense` が `False` なのに `defense_at` が空か、`<パス>:<行>` の形の文字列の配列でない（パスは空でなく、行は 1 以上の整数）。`tracks` が配列でない（`False` の回答があるとき。今と同じ）。`attacker`・`route` は文字列でなければ空として読む。`found` は `procedure` が真の指摘への回答でだけ読む。オブジェクトで、`text` が空でない文字列のときだけ採り、ほかは `None` として読む（相手役の指摘の受信時の検査と同じ）。`found` の形の誤りでは、同じ回答のほかの欄を捨てない。
 - `reaxed`
-  - 事後条件: `main_flow` が `False` なら `where` を `rare`、`route_holds` が `False` なら `where` を `never`（`main_flow` より優先する）、`no_defense` が `False` なら `defenses` を `defense_at` の異なる位置の数にする。位置は、パスを `criteria_decide.plain_path` で正規化し、行を整数にした組で比べる。`./a.py:10` と `a.py:10` のように同じ位置を別の書き方で挙げた回答は 1 つと数える。次の 3 つがそろえば、その種類を `protect` に、2 つを `attacker`・`route` にする。行の `protect` が空である。回答の `tracks` に `protect` の種類がある。`attacker` と `route` が両方空でない。ほかの値は行の保存した値のまま（`target` も行の値）。ただし、行 7 の指摘で `causes` が `False` のときに保護の種類を足す場合は、元の指摘の `effect`・`where`・`defenses` を使わない。`effect` は `route_effect`（`None` なら `loss`）、`where` は `main_flow` が `False` なら `rare` でほかは `main`、`defenses` は `no_defense` が `False` なら `defense_at` の異なる位置の数でほかは 0 にする（設計書の `route_effect` の欄）。
+  - 事後条件: `main_flow` が `False` なら `where` を `rare`、`route_holds` が `False` なら `where` を `never`（`main_flow` より優先する）、`no_defense` が `False` なら `defenses` を `defense_at` の異なる位置の数にする。位置は、パスを `criteria_decide.plain_path` で正規化し、行を整数にした組で比べる。`./a.py:10` と `a.py:10` のように同じ位置を別の書き方で挙げた回答は 1 つと数える。次の 3 つがそろえば、その種類を `protect` に、2 つを `attacker`・`route` にする。行の `protect` が空である。回答の `tracks` に `protect` の種類がある。`attacker` と `route` が両方空でない。ほかの値は行の保存した値のまま（`target` も行の値）。`found` は読まない。
 - `apply_checks`
-  - 事後条件: 有効な回答（`invalid` でない）の指摘について、まず `reaxed` が保護の種類を足すか（行の `protect` が空で、回答の `tracks` に保護の種類があり、`attacker` と `route` が両方空でない）を判定し、`reaxed` の値で `decide` を引き直す。行 7（`rule` が `procedure`）に当たった指摘で `causes` が `False` なら、保護の種類を足さないときだけ、引き直さず minor にし、`check.rule` を `procedure_unfounded` にする。保護の種類を足すときは `causes` によらず保護の種類の行で引き直した結果を使う（設計書の「判定役の回答」の期待値の表の手順書の 3 行目）。行 7 以外の指摘の `causes` は、`_verdict` が検証の前に捨てている。引き直しが行 2（`protect_unrouted`）に当たったら、`protect` を空にした値で引き直した結果を使う。行 2 に当たるのは、前の実行から `inherit_protect` で保護の種類だけを引き継ぎ、保存済みの `attacker`・`route` が空の行である。引き直しは行の `closed` を変えない。`closed` を決めるのは、相手役の指摘を入れるときの `raised_of` だけである。引き直した結果が止めない重さなら `lowered` を真にし、行の `severity` をその重さにする（`decided_severity` は変えない）。引き直しで当たった表の行の名前は `check.rule` だけに置き、行の `rule` は書き換えない（設計書の「状態ファイルの指摘の行」。同じ事実を 2 か所に持たない）。`reaxed` が保護の種類を足したときだけ、行の `protect`・`attacker`・`route` を書き換え、止める重さのままでも行の `severity` を引き直した重さにする（major から critical へ上がることもある）。`decided_severity` は変えない。回答の `tracks` は `check.tracks` に残す（起票の判定に使う）。4 つの真偽の欄がすべて `null` の回答は重さを変えない。ただし、`reaxed` が保護の種類を足したときは表を引き直す（設計書の「判定役の回答」の期待値の表の最後の行）。
+  - 事後条件: 有効な回答（`invalid` でない）の指摘について、`reaxed` の値で `decide` を引き直す。行 7（`rule` が `procedure`）に当たった指摘で `causes` が `False` なら、引き直さず minor にし、`check.rule` を `procedure_unfounded` にする。回答に `found` があれば、`causes` の値（読み取りの拒否で `None` にされた場合を含む）によらず、`raised_of` で `<元の id>.found` の新しい行を作って入れる。元の行の欄は `found` で変えない。新しい行は同じラウンドで判定役へ問い直さず（判定役の起動は 1 ラウンドに 1 回）、表の重さのまま修正担当へ渡る。直しが生んだ指摘ではないので `Checked.fresh` には入れない（設計書の「判定役の回答」の `found` の欄と、期待値の表の手順書の 3 行目）。行 7 以外の指摘の `causes` は、`_verdict` が検証の前に捨てている。引き直しが行 2（`protect_unrouted`）に当たったら、`protect` を空にした値で引き直した結果を使う。行 2 に当たるのは、前の実行から `inherit_protect` で保護の種類だけを引き継ぎ、保存済みの `attacker`・`route` が空の行である。引き直しは行の `closed` を変えない。`closed` を決めるのは、相手役の指摘を入れるときの `raised_of` だけである。引き直した結果が止めない重さなら `lowered` を真にし、行の `severity` をその重さにする（`decided_severity` は変えない）。引き直しで当たった表の行の名前は `check.rule` だけに置き、行の `rule` は書き換えない（設計書の「状態ファイルの指摘の行」。同じ事実を 2 か所に持たない）。`reaxed` が保護の種類を足したときだけ、行の `protect`・`attacker`・`route` を書き換え、止める重さのままでも行の `severity` を引き直した重さにする（major から critical へ上がることもある）。`decided_severity` は変えない。回答の `tracks` は `check.tracks` に残す（起票の判定に使う）。4 つの真偽の欄がすべて `null` の回答は重さを変えない。ただし、`reaxed` が保護の種類を足したときは表を引き直す（設計書の「判定役の回答」の期待値の表の最後の行）。
 
 詳細設計で決めたこと:
 
@@ -308,10 +308,10 @@ domains/crossreview/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `apply_checks` | 設計書の「判定役の回答」の期待値の表の 12 行が、その結果になる（設計書のテスト設計の 7 の (a)〜(g)）。`causes: false` と保護の種類の追加が同じ回答にある手順書の指摘は minor にならず行 6 で止まる。保護の種類を足した行は、重さが同じでも `check.rule` が行 6 の名前になり、行の `rule` は変わらない。`causes: false` で保護の種類を足した `wrong`・防御 1 の手順書の指摘は、`route_effect: "loss"` で行 6 に当たり、`severity` が major から critical に上がる | 4 つの真偽の欄がすべて `null` で、保護の種類を足さない回答で重さが変わらない。`inherit_protect` で保護の種類だけを引き継いだ `attacker`・`route` の空の行は、引き直しで閉じず、保護の種類を除いた重さになり起票の候補に入る | `attacker`・`route` の片方が空の判定役の保護の種類で、行 2 に当たらない |
-| `_verdict` | `no_defense: false` と防御 1 件の回答が通る。保護の種類でない指摘への `route_holds: false` は捨てられ、ほかの欄は通る。`reason` の無い `route_holds: false` は不正。行 7 以外の指摘への、`reason` の無い `causes: false` を含む回答も、`no_defense`・`defense_at` が有効なら通り、`causes` は `None` になる | `defense_at` が空の配列・文字列・空の文字列を含む配列・`<パス>:<行>` の形でない要素を含む配列なら不正 | `main_flow` が文字列なら不正 |
+| `apply_checks` | 設計書の「判定役の回答」の期待値の表の 12 行が、その結果になる（設計書のテスト設計の 7 の (a)〜(g)）。`causes: false` と `found` が同じ回答にある手順書の指摘は minor になり、`<元の id>.found` の新しい行が `found` の値だけで表を引く（`loss`・`main`・防御 0 なら行 6 で critical、防御 2 なら行 5 で minor）。読み取りの拒否で `causes` が `None` でも新しい行は作られる。保護の種類を足した行は、重さが同じでも `check.rule` が行 6 の名前になり、行の `rule` は変わらない | 4 つの真偽の欄がすべて `null` で、保護の種類を足さない回答で重さが変わらない。`inherit_protect` で保護の種類だけを引き継いだ `attacker`・`route` の空の行は、引き直しで閉じず、保護の種類を除いた重さになり起票の候補に入る | `attacker`・`route` の片方が空の判定役の保護の種類で、行 2 に当たらない |
+| `_verdict` | `no_defense: false` と防御 1 件の回答が通る。行 7 の指摘への `found` が通り、行 7 以外の指摘への `found` は捨てられる。`text` の無い `found` は `None` になり、同じ回答のほかの欄は通る。保護の種類でない指摘への `route_holds: false` は捨てられ、ほかの欄は通る。`reason` の無い `route_holds: false` は不正。行 7 以外の指摘への、`reason` の無い `causes: false` を含む回答も、`no_defense`・`defense_at` が有効なら通り、`causes` は `None` になる | `defense_at` が空の配列・文字列・空の文字列を含む配列・`<パス>:<行>` の形でない要素を含む配列なら不正 | `main_flow` が文字列なら不正 |
 | `rule_of` | `check.rule` がある行はそれを、無い行は行の `rule` を返す | `check` はあるが `rule` が無い行は行の `rule` | — |
-| `reaxed` | 異なる 2 つの位置で `defenses` が 2。`causes: false` で保護の種類を足す手順書の指摘は、元の `effect`・`defenses` を使わず `route_effect` と `defense_at` から決まる（`route_effect` が `None` なら `loss`、`no_defense` が `None` なら 0）。保護の種類の指摘への `route_holds: false` で `where` が `never` | 同じ位置を 2 回、`./a.py:10` と `a.py:10` で挙げた回答は 1。`main_flow: false` と `route_holds: false` の両方で `never` | — |
+| `reaxed` | 異なる 2 つの位置で `defenses` が 2。`found` は当て直しに使わない。保護の種類の指摘への `route_holds: false` で `where` が `never` | 同じ位置を 2 回、`./a.py:10` と `a.py:10` で挙げた回答は 1。`main_flow: false` と `route_holds: false` の両方で `never` | — |
 | `select` | NDF の指摘を除いた止める指摘をすべて返す | 手順書の行 7 の指摘が入る | — |
 | `confirm_heavy` | 判定役の起動が 1 ラウンドに 1 回 | 止める指摘が無ければ起動しない | — |
 
@@ -332,7 +332,7 @@ domains/crossreview/
 | `effective_severity`・`_has_impact`・`downgraded`・`heavier_raised`・`RAISED_SEVERITY` | `criteria_decide.py` | 削除 | — | 重さを相手役の値と 1 文から決める規則が無くなる |
 | `FINDINGS_SHAPE` | `reviewing.py` | 変更 | 定数 | 返す形から `severity` を外し、`effect`・`where`・`defenses`・`attacker`・`route`・`repro`・`design_fault`・`tracks`・`topic` を足す |
 | `review_prompt` | `reviewing.py` | 変更 | シグネチャは同じ | 2 ラウンド目以降（`round_no > 1`）だけ `recheck_text()` を先頭の 2 行の直後に置く。`axes_text` と脅威の範囲の行を足す |
-| `_fix_prompt` | `fixer.py` | 変更 | シグネチャは同じ | 脅威の範囲の行（`threat_lines`）を足す。軸を補った（行の `filled` が空でない）指摘には、補った軸の名前と判定役の理由を「確かめられていない事実」として載せる。被害の有無を確かめられず直す根拠が無ければ、区分 `needs_user` で見送り、その事実と根拠を理由に書くよう求める（設計書の行 1 の例外の段落。Value 1）。`causes: false` の手順書の指摘に判定役が保護の種類を足した行では、元の `text`・`impact` の代わりに、判定役の `attacker`・`route`・`reason` を直す対象として載せ、元の引用は成り立たなかったと添える |
+| `_fix_prompt` | `fixer.py` | 変更 | シグネチャは同じ | 脅威の範囲の行（`threat_lines`）を足す。軸を補った（行の `filled` が空でない）指摘には、補った軸の名前と判定役の理由を「確かめられていない事実」として載せる。被害の有無を確かめられず直す根拠が無ければ、区分 `needs_user` で見送り、その事実と根拠を理由に書くよう求める（設計書の行 1 の例外の段落。Value 1）。判定役の `found` から作った行は、ほかの行と同じく自分の `text`・`impact` を載せる（特別な扱いは無い） |
 
 - `procedure_paths_of`
   - 事後条件: キーが無ければ空。空でない文字列の並びなら、前後の空白を除いた値の並び。ほかの形（文字列 1 つ・空の文字列を含む・並びでない）は `ReviewDeclInvalid`（決定 3）。
@@ -359,7 +359,7 @@ domains/crossreview/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `review_prompt` | 返す形に 3 つの軸があり `severity` が無い（受け入れ条件 1）。`threat_scope` があれば「脅威の範囲」の見出しが入る（受け入れ条件 12） | 1 ラウンド目に確かめの文が無く、2 ラウンド目にある（受け入れ条件 17） | — |
-| `_fix_prompt` | `threat_scope` があれば「脅威の範囲」の見出しが入る。止めない重さの指摘が載らない（受け入れ条件 18・I3）。軸を補った指摘に、補った軸と判定役の理由が「確かめられていない事実」として載る（受け入れ条件 6）。`causes: false` で保護の種類を足した行には、判定役の `attacker`・`route`・`reason` が直す対象として載り、元の `text` は載らない | `threat_scope` が空なら見出しが出ない | — |
+| `_fix_prompt` | `threat_scope` があれば「脅威の範囲」の見出しが入る。止めない重さの指摘が載らない（受け入れ条件 18・I3）。軸を補った指摘に、補った軸と判定役の理由が「確かめられていない事実」として載る（受け入れ条件 6）。`found` から作った行には、`found` の `text`・`impact` が載る | `threat_scope` が空なら見出しが出ない | — |
 | `procedure_paths_of` | 並びが返る | キーが無ければ空 | 文字列 1 つ・空の文字列が `ReviewDeclInvalid` |
 
 ## 設定・表の読み込み・上限（`settings.py`・`cli.py`・`git.py`・`changes.py`・`drive.py`・上限のファイル）
@@ -533,7 +533,7 @@ domains/crossreview/
 | --- | --- | --- | --- | --- |
 | `Listed` | `leftover_decide.py` | 変更 | 欄 `open: bool = False` を末尾に足す | 開いている Issue か。読めないときは偽（寄せ先にしない） |
 | `finding_kinds` | `leftover_decide.py` | 変更 | シグネチャは同じ | 行の `protect`・行の `tracks`・判定役の `check.tracks` の和 |
-| `files_issue` | `leftover_decide.py` | 変更 | シグネチャは同じ | 起票の種類を持ち、表現だけ（`journal.rule_of` が `wording`）でも閉じた指摘（`closed`）でもないか。重さの条件は `candidates` が持つ |
+| `files_issue` | `leftover_decide.py` | 変更 | シグネチャは同じ | 起票の種類を持ち、表現だけ（`severity_decide.rule_of` が `wording`）でも閉じた指摘（`closed`）でもないか。重さの条件は `candidates` が持つ |
 | `topic_mark` | `leftover_decide.py` | 新設 | `topic_mark(topic: str) -> str` | `<!-- ndf:cross-review-topic <論点> -->` |
 | `topic_target` | `leftover_decide.py` | 新設 | `topic_target(listed: Sequence[Listed], topic: str, owners: Collection[int], belongs: Callable[[Listed], bool]) -> Optional[Listed]` | 4 つの条件を満たす Issue のうち番号が最も小さいもの |
 | `matches_topic_creation` | `leftover_decide.py` | 新設 | `matches_topic_creation(listed: Listed, ident: str, origin_pr: int) -> bool` | 論点の Issue の本文が、この指摘を作成に使ったものか |
