@@ -8,13 +8,14 @@ from __future__ import annotations
 
 import bisect
 import functools
-import html.entities
 import json
 import re
-import string
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from enum import Enum, StrEnum, auto
 from typing import Any, NamedTuple, Optional
+
+from markdown_it import MarkdownIt
+from markdown_it.rules_inline import StateInline, entity, escape
 
 from ndf import contracts
 from ndf.progress import model
@@ -35,10 +36,6 @@ MASKED = "［定義の値］"
 ALL_APPLY = "C1〜C4 はすべて当たる。当たらない判定は返さない。"
 # 定義と突き合わせない経路（MVV 判定・MVV のスナップショット）で、当たる範囲の代わりに渡す理由
 NOT_MATCHED = "このバージョンの NDF は未公開環境の定義と突き合わせない"
-# Markdown の本文で `\\` を前に置くとそのまま表示される記号（CommonMark の ASCII の記号）
-_ESCAPABLE = re.escape(string.punctuation)
-# 表示が元の文字と変わる Markdown の表記: バッククォートの並び・記号のエスケープ・文字参照
-_MARKUP = re.compile(r"`+|\\[" + _ESCAPABLE + r"]|&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);")
 SCHEMA = "schemas/ndf-settings/environments.schema.json"
 _HEADING = re.compile(r"(#+)\s+(.*)")
 
@@ -208,8 +205,9 @@ def mask_private(texts: Sequence[str], values: Sequence[str]) -> list[str]:
     """文の中の `values` の値を、前後が英数字・`-`・`_` でない位置だけ「［定義の値］」へ置き換える。
 
     比較は Markdown を表示した文字列の上で行い、一致した範囲を元の Markdown の上で伏せる。記号のエスケープ
-    （`sample\\_role`）と文字参照（`&#95;`・`&#X5F;`・`&lowbar;`）は表示される文字に解いてから比べ、インラインコードの
-    中は文字どおりに比べる（`\\` もそのまま表示されるため）。英字の大小は、解いた文字にも同じく区別しない。
+    （`sample\\_role`）と文字参照（`&#95;`・`&#X5F;`・`&lowbar;`）は表示される文字に解いてから比べ、コードブロックと
+    インラインコードの中は文字どおりに比べる（`\\` もそのまま表示されるため）。どこが段落・コードかと、どの表記が
+    エスケープ・文字参照かは markdown-it-py（CommonMark）の解析で決める。英字の大小は、解いた文字にも同じく区別しない。
     ホスト名は大小を区別せず、値がホスト名かアカウント名かは定義から分からないため、多く伏せる側に倒す。
     """
     pattern = _value_pattern(tuple(sorted({v for v in values if v})))
@@ -237,9 +235,11 @@ class _Piece(NamedTuple):
 
 
 def _mask_markdown(text: str, pattern: re.Pattern[str]) -> str:
-    if _MARKUP.search(text) is None:
+    # 表示が元の文字と変わる表記（記号のエスケープ・文字参照）は `\\` か `&` で始まる。無ければ元の文字列のまま比べる
+    spans = _decoded_spans(text) if "\\" in text or "&" in text else []
+    if not spans:
         return pattern.sub(MASKED, text)
-    shown, pieces = _displayed(text)
+    shown, pieces = _displayed(text, spans)
     starts = [p.shown for p in pieces]
     out, done = [], 0
     for m in pattern.finditer(shown):
@@ -258,11 +258,11 @@ def _raw_at(pieces: list[_Piece], starts: list[int], index: int, end: bool) -> i
     return p.raw_end if end else p.raw
 
 
-def _displayed(text: str) -> tuple[str, list[_Piece]]:
-    """Markdown を表示した文字列と、そのセグメントごとの元の位置。インラインコードの中は解かずに文字どおり写す。"""
+def _displayed(text: str, spans: Sequence[tuple[int, int, str]]) -> tuple[str, list[_Piece]]:
+    """`spans`（元の範囲と表示する文字）を解いた文字列と、そのセグメントごとの元の位置。ほかは文字どおり写す。"""
     shown: list[str] = []
     pieces: list[_Piece] = []
-    width = 0
+    width = at = 0
 
     def put(chars: str, raw: int, raw_end: int, literal: bool) -> None:
         nonlocal width
@@ -271,31 +271,60 @@ def _displayed(text: str) -> tuple[str, list[_Piece]]:
             shown.append(chars)
             width += len(chars)
 
-    at = 0
-    while (m := _MARKUP.search(text, at)) is not None:
-        put(text[at : m.start()], at, m.start(), True)
-        token, at = m.group(), m.end()
-        if token.startswith("`"):
-            close = re.compile(rf"(?<!`){token}(?!`)").search(text, at)
-            stop = close.end() if close is not None else at
-            put(text[m.start() : stop], m.start(), stop, True)
-            at = stop
-        elif token.startswith("\\"):
-            put(token[1], m.start(), at, False)
-        else:
-            char = _reference(m.group(1))
-            put(char if char is not None else token, m.start(), at, char is None)
+    for start, stop, chars in spans:
+        put(text[at:start], at, start, True)
+        put(chars, start, stop, False)
+        at = stop
     put(text[at:], at, len(text), True)
     return "".join(shown), pieces
 
 
-def _reference(name: str) -> Optional[str]:
-    """文字参照の中身（`#95`・`#x5F`・`lowbar`）が表す文字。表せなければ None（元の表記のまま比べる）。"""
-    if name.startswith("#"):
-        digits = name[1:]
-        code = int(digits[1:], 16) if digits[:1] in ("x", "X") else int(digits)
-        return chr(code) if 0 < code <= 0x10FFFF and not 0xD800 <= code <= 0xDFFF else None
-    return html.entities.html5.get(name + ";")
+def _noting(rule: Callable[[StateInline, bool], bool]) -> Callable[[StateInline, bool], bool]:
+    """インラインの規則が表示する文字を変えた範囲（元の文字列の上）を `env["spans"]` に残す規則。"""
+
+    def run(state: StateInline, silent: bool) -> bool:
+        start, count = state.pos, len(state.tokens)
+        matched = rule(state, silent)
+        # 画像の代替テキストは別の文字列として解析されるので、位置を残さない
+        if matched and not silent and state.src == state.env["src"] and len(state.tokens) > count:
+            token = state.tokens[-1]
+            if token.type == "text_special" and token.content != token.markup:
+                state.env["spans"].append((start, state.pos, token.content))
+        return matched
+
+    return run
+
+
+# 段落などのブロックの範囲は CommonMark（引数なしの設定）に表を足した解析で決め、記号のエスケープと文字参照は同じ解析の規則で読む。
+# コードブロックとインラインコードの中は、この規則が読まないので文字どおりに残る
+_MARKDOWN = MarkdownIt().enable("table").disable(["inline", "text_join"])
+_MARKDOWN.inline.ruler.at("escape", _noting(escape))
+_MARKDOWN.inline.ruler.at("entity", _noting(entity))
+# markdown-it と同じ行の区切り（ブロックの行の番号を元の文字列の位置へ戻す）
+_NEWLINE = re.compile(r"\r\n|\r|\n")
+
+
+def _decoded_spans(text: str) -> list[tuple[int, int, str]]:
+    """表示する文字が元と変わる範囲（記号のエスケープ・文字参照）の (開始, 終了, 表示する文字)。前から並べる。
+
+    インラインの解析は段落・見出し・表の行・HTML のブロックごとに元の行のまま行い、ブロックをまたいでコード表記を対にしない。
+    """
+    breaks = list(_NEWLINE.finditer(text))
+    starts = [0] + [m.end() for m in breaks]
+    ends = [m.start() for m in breaks] + [len(text)]
+    found: list[tuple[int, int, str]] = []
+    done: set[tuple[int, int]] = set()
+    for token in _MARKDOWN.parse(text):
+        if token.type not in ("inline", "html_block") or token.map is None or tuple(token.map) in done:
+            continue
+        first, last = token.map
+        done.add((first, last))
+        segment = text[starts[first] : ends[last - 1]]
+        if "\\" in segment or "&" in segment:
+            env: dict[str, Any] = {"src": segment, "spans": []}
+            _MARKDOWN.inline.parse(segment, _MARKDOWN, env, [])
+            found += [(starts[first] + a, starts[first] + b, chars) for a, b, chars in env["spans"]]
+    return sorted(found)
 
 
 def target_unchanged(before: Definition, after: Definition, environment: int, target: int) -> bool:

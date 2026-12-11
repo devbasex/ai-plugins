@@ -213,6 +213,21 @@ def test_mask_private_does_not_decode_a_reference_in_inline_code() -> None:
     assert ed.mask_private(["`sample&#95;role` と sample&#95;role"], ["sample_role"]) == [f"`sample&#95;role` と {ed.MASKED}"]
 
 
+def test_mask_private_reads_a_backslash_in_a_code_block_as_it_is() -> None:
+    out = ed.mask_private(["~~~\nDOMAIN\\_staging\n~~~\n\n    C:\\_staging\n"], ["DOMAIN\\_staging", "_staging"])
+    assert out == [f"~~~\n{ed.MASKED}\n~~~\n\n    C:\\{ed.MASKED}\n"]
+
+
+def test_mask_private_does_not_pair_backticks_across_paragraphs() -> None:
+    out = ed.mask_private(["段落の末尾 `\n\nsample&#95;role と `code`"], ["sample_role"])
+    assert out == [f"段落の末尾 `\n\n{ed.MASKED} と `code`"]
+
+
+@pytest.mark.parametrize("digits", ["00000065", "1" * 5000], ids=["eight-digits", "too-long"])
+def test_mask_private_keeps_a_numeric_reference_that_markdown_does_not_read(digits: str) -> None:
+    assert ed.mask_private([f"&#{digits};sample_role"], ["sample_role"]) == [f"&#{digits};{ed.MASKED}"]
+
+
 def test_mask_private_replaces_the_longer_value_first() -> None:
     assert ed.mask_private(["a.b.c と a.b"], ["a.b", "a.b.c"]) == [f"{ed.MASKED} と {ed.MASKED}"]
 
