@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-4084-requirements.md](./issue-4084-requirements.md)、正は #4084 の本文）にある。直す対象は #4045 の設計文書 [issue-4045-design.md](./issue-4045-design.md) と詳細設計 [issue-4045-design-detail.md](./issue-4045-design-detail.md) で、従う要求は [issue-4045-requirements.md](./issue-4045-requirements.md)（前提 2・受け入れ条件 3・7）である。前提にするコードは #4045 と同じく `sprint/p12-lcrfast-r1`（head `68d887913`）の形である。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4084-requirements.md](requirements.md)、正は #4084 の本文）にある。直す対象は #4045 の設計文書 [issue-4045-design.md](../4045/design.md) と詳細設計 [issue-4045-design-detail.md](../4045/design-detail.md) で、従う要求は [issue-4045-requirements.md](../4045/requirements.md)（前提 2・受け入れ条件 3・7）である。前提にするコードは #4045 と同じく `sprint/p12-lcrfast-r1`（head `68d887913`）の形である。
 
 ```mermaid
 graph TD
@@ -189,7 +189,7 @@ graph TD
 
 ## どこを変えるか
 
-詳細設計は [issue-4084-design-detail.md](./issue-4084-design-detail.md) にある（新設する関数 1（`criteria_decide.kept_needed`）と、シグネチャを変える関数 4（`journal.FindingJournal.apply_fix`・`drive._fix_prompt`・`drive._fix_record`・`drive._take_fix`）のため別ファイル。#4045 の詳細設計に対する変更として書く）。レビューの単位と実装計画は #4045 の実装に含める。
+詳細設計は [issue-4084-design-detail.md](design-detail.md) にある（新設する関数 1（`criteria_decide.kept_needed`）と、シグネチャを変える関数 4（`journal.FindingJournal.apply_fix`・`drive._fix_prompt`・`drive._fix_record`・`drive._take_fix`）のため別ファイル。#4045 の詳細設計に対する変更として書く）。レビューの単位と実装計画は #4045 の実装に含める。
 
 ## #4045 の文書のどこを置き換えるか
 
@@ -205,10 +205,10 @@ graph TD
 | 設計文書 | テスト設計の受け入れ条件 3・7 の行 | 3: 形が違う値に単一値を含まない。7: `kept_round` の付き方を縛る | 3: 整数 `2`・文字列 `"2"` の単一値で `impact` の無い `major` が `minor` になることを足す。7: この文書の「テスト設計」の受け入れ条件 7 の行で置き換える |
 | 設計文書 | 未確認のまま残ること | 件数を `kept_round` と `outcome` で数える | `kept_handed` で数える |
 | 設計文書 | 設計の結果の触るファイル | 9 ファイル | `plugins/ndf/src/ndf/domains/crossreview/drive.py` と `plugins/ndf/tests/domains/crossreview/test_crossreview_store.py`（`merge_fix` のテスト）が 9 ファイルに無ければ足す |
-| 詳細設計 | 地図の `journal.py` の行・関数の表 | `_raised`・`enter`・`_raised_again` | `apply_fix`（変更。名前付きだけの引数 `kept_sent`・`sent_round` を足す）を足し、`criteria_decide.py` の行に `kept_needed`（新設）を足す。`drive.py` の行（`_round`・`_fix`・`_fix_record`・`_take_fix`・`_ingest_pending`・`merge_fix`）を足す（[issue-4084-design-detail.md](./issue-4084-design-detail.md) の地図のとおり） |
+| 詳細設計 | 地図の `journal.py` の行・関数の表 | `_raised`・`enter`・`_raised_again` | `apply_fix`（変更。名前付きだけの引数 `kept_sent`・`sent_round` を足す）を足し、`criteria_decide.py` の行に `kept_needed`（新設）を足す。`drive.py` の行（`_round`・`_fix`・`_fix_record`・`_take_fix`・`_ingest_pending`・`merge_fix`）を足す（[issue-4084-design-detail.md](design-detail.md) の地図のとおり） |
 | 詳細設計 | `criteria_of` の処理の手順の 2 行目 | 真偽値でない整数か文字列の 1 つを要素 1 つの配列と同じに読む | 消す。3 行目を「値が配列でない（整数・文字列・`null`・真偽値・浮動小数・オブジェクト）か、無い」→ 空の並びへ |
 | 詳細設計 | `criteria_of` の単体テストの観点 | 正常に `"2"` → `("2",)` | 正常から外し、異常に `2`・`"2"` → 空を足す |
-| 詳細設計 | ジャーナルの行の基準の並び（journal）の関数の表 | `_raised`・`_raised_again` が `kept_round` を置く | 同じ表に `unkept_severity` の置き方と `apply_fix` の `kept_handed` を足し、ラウンドの記録の `kept_sent` を書く・渡す `drive` の関数の行と、MVV の再判定での置き直しを足す（[issue-4084-design-detail.md](./issue-4084-design-detail.md) のとおり） |
+| 詳細設計 | ジャーナルの行の基準の並び（journal）の関数の表 | `_raised`・`_raised_again` が `kept_round` を置く | 同じ表に `unkept_severity` の置き方と `apply_fix` の `kept_handed` を足し、ラウンドの記録の `kept_sent` を書く・渡す `drive` の関数の行と、MVV の再判定での置き直しを足す（[issue-4084-design-detail.md](design-detail.md) のとおり） |
 | 詳細設計 | ラウンド全体（`test_crossreview_run.py`）の観点 | 例外で渡り `kept_round` が残る | この文書の「テスト設計」の #4045 の受け入れ条件 3・7 の行を足す |
 
 ## 設計の結果

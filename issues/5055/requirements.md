@@ -19,7 +19,7 @@
 
 ## 今の姿
 
-行の引数（`args`）は、レーンの行を始めるときに `ndf progress new` の後ろへそのまま並べる値である。例えば、スプリント実行計画から作る行では `["--mode", "<モード>"]` を持つ（[sprint-plan.md](../plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md) の作業の作り方）。並列開発計画の JSON では文字列の配列で書け（`plugins/ndf/contracts/workflow/parallel-plan.schema.json` の `args`）、`ndf lanes row add` の `--args` も「文字列の配列・任意」と約束している（[commands.md](../plugins/ndf/docs/contracts/commands.md) の `ndf lanes row add` の行）。行を始めるときの組み立ては `plugins/ndf/src/ndf/progress/lane/launch.py` の `start_commands` にある。
+行の引数（`args`）は、レーンの行を始めるときに `ndf progress new` の後ろへそのまま並べる値である。例えば、スプリント実行計画から作る行では `["--mode", "<モード>"]` を持つ（[sprint-plan.md](../../plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md) の作業の作り方）。並列開発計画の JSON では文字列の配列で書け（`plugins/ndf/contracts/workflow/parallel-plan.schema.json` の `args`）、`ndf lanes row add` の `--args` も「文字列の配列・任意」と約束している（[commands.md](../../plugins/ndf/docs/contracts/commands.md) の `ndf lanes row add` の行）。行を始めるときの組み立ては `plugins/ndf/src/ndf/progress/lane/launch.py` の `start_commands` にある。
 
 **根本原因**: `ndf lanes row add` は `--args` を「後ろに続く値をいくつでも受ける」形（argparse の `nargs="*"`）で受けている。この形は、ハイフンで始まる値を次のオプションの始まりとみなして受け取らない。そのため、計画の JSON では書ける `--mode`・`--disable`・`--carry` のような値を、コマンドからは渡せない。
 
@@ -75,7 +75,7 @@ NDF 11.0.63（Claude Code、Linux）で発生。NDF 11.3.3（Claude Code、Linux
 
 - [ ] 1. `ndf lanes row add` に、ハイフンで始まる値を 2 つ以上含む引数（例: `--disable 要求と受け入れ条件=r1で済んだ --carry sprint:…`）を渡すと、`ok` を返し、行の引数にその値が渡した順のまま、欠けずに記録される
 - [ ] 2. 条件 1 で足した行を始める起動の指示（`ndf lanes run` が行を始めるときに conductor へ渡す最初の入力。その中のコマンドの並びは `launch.py` の `start_commands` が組む）で、`ndf progress new` の後ろに条件 1 の値が同じ順で並ぶ
-- [ ] 3. 行の引数の受け取り方は `ndf lanes row add --help` と [commands.md](../plugins/ndf/docs/contracts/commands.md) の `ndf lanes row add` の行に書かれている
+- [ ] 3. 行の引数の受け取り方は `ndf lanes row add --help` と [commands.md](../../plugins/ndf/docs/contracts/commands.md) の `ndf lanes row add` の行に書かれている
 - [ ] 4. ハイフンで始まらない値だけの `--args`（例: `--args a b`）と、`--args` を省いた `row add` は、今と同じ行の引数（`["a", "b"]`・`[]`）を記録する（退行しない）
       前提の確認: 2026-12-07 に argparse の同じ定義で `--args a b` → `['a', 'b']`、省略 → `[]` を確かめた
 - [ ] 5. 行の引数に `--mode` が無ければ、今と同じく起動の指示に既定のモードが足される（退行しない）

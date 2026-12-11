@@ -1,9 +1,9 @@
 # #4103 の詳細設計: 起動の券・起動の印・一覧の起動の途中・期限を越えた続きの手
 
-設計文書 [issue-4103-design.md](./issue-4103-design.md) の構成要素と「状態と事象の表」（R1〜R13・T2・T5'・T6・T7）を、ファイルと関数の粒度へ下ろした文書である。関数はどれも表の 1 行を実装し、表に無い遷移を書かない。パスは `plugins/ndf/` からの相対で書く。番号は次を指す。R1〜R13 は起動の券と起動の印の遷移、T1〜T8 は数え方の状態の遷移（T2 は一時停止中にする、T4 は再開を始める、T5' は起動の成功、T6 は起動の失敗、T7 は中断の後の確かめ）、U1〜U11 はこの課題の設計書の不変条件、S1〜S7 は #4982 の設計書の不変条件である。「手」は、耐久ワークフローが実行する 1 回分の操作のデータ（`Launch`・`Settle` など）である。`core/launch_ticket` の型 `Launch` は起動の印の中身で、操作の `Launch` とは別の型である。この文書は次の 2 つの実装の上に乗る。
+設計文書 [issue-4103-design.md](design.md) の構成要素と「状態と事象の表」（R1〜R13・T2・T5'・T6・T7）を、ファイルと関数の粒度へ下ろした文書である。関数はどれも表の 1 行を実装し、表に無い遷移を書かない。パスは `plugins/ndf/` からの相対で書く。番号は次を指す。R1〜R13 は起動の券と起動の印の遷移、T1〜T8 は数え方の状態の遷移（T2 は一時停止中にする、T4 は再開を始める、T5' は起動の成功、T6 は起動の失敗、T7 は中断の後の確かめ）、U1〜U11 はこの課題の設計書の不変条件、S1〜S7 は #4982 の設計書の不変条件である。「手」は、耐久ワークフローが実行する 1 回分の操作のデータ（`Launch`・`Settle` など）である。`core/launch_ticket` の型 `Launch` は起動の印の中身で、操作の `Launch` とは別の型である。この文書は次の 2 つの実装の上に乗る。
 
 - #4044 の実装: 頼む側の `seats.read`・要求の `held`・ハブの和集合の数え方
-- #4982 の実装（#4091 の設計を引き継ぐ。[issue-4982-design-detail.md](./issue-4982-design-detail.md)）: `Seat`・`move_seat`・`vacate_lane`・`settle_seat`・`_confirm_seat`・`launch_lane`・`_reseat`・`Vacate`・`Settle`
+- #4982 の実装（#4091 の設計を引き継ぐ。[issue-4982-design-detail.md](../4982/design-detail.md)）: `Seat`・`move_seat`・`vacate_lane`・`settle_seat`・`_confirm_seat`・`launch_lane`・`_reseat`・`Vacate`・`Settle`
 
 ## 地図
 

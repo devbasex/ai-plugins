@@ -16,7 +16,7 @@
 
 ## 今の姿
 
-耐久ワークフローの記録は、チェックアウトの保存先（保存先の表 `plugins/ndf/contracts/domains/locations.json` の `ndf-state`。 `<メインディレクトリ>/.ndf/var/state` ）に置く。保存先の先頭には形の番号のファイル（ `format.json` ）がある。読み書きの形が変わって番号が古くなった保存先は、名前を変えて退避し、新しい保存先を作る。この決まりは確定仕様の決定 85 と不変条件 I10（ [ndf-rebuild.md](../docs/specifications/ndf-rebuild.md) ）にある。
+耐久ワークフローの記録は、チェックアウトの保存先（保存先の表 `plugins/ndf/contracts/domains/locations.json` の `ndf-state`。 `<メインディレクトリ>/.ndf/var/state` ）に置く。保存先の先頭には形の番号のファイル（ `format.json` ）がある。読み書きの形が変わって番号が古くなった保存先は、名前を変えて退避し、新しい保存先を作る。この決まりは確定仕様の決定 85 と不変条件 I10（ [ndf-rebuild.md](../../docs/specifications/ndf-rebuild.md) ）にある。
 
 `plugins/ndf/src/ndf/core/durable.py` では、次の順に処理する。
 

@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4605-requirements.md](./issue-4605-requirements.md)。課題は https://github.com/devbasex/ai-plugins/issues/4605 である。受け入れ条件は `4605:<番号>` で指す。番号は要求仕様書の受け入れ条件（取り消し線の無いもの）の番号である
-- 設計書: [issue-4605-design.md](./issue-4605-design.md)、詳細設計書: [issue-4605-design-detail.md](./issue-4605-design-detail.md)
+- 要求仕様: [issue-4605-requirements.md](requirements.md)。課題は https://github.com/devbasex/ai-plugins/issues/4605 である。受け入れ条件は `4605:<番号>` で指す。番号は要求仕様書の受け入れ条件（取り消し線の無いもの）の番号である
+- 設計書: [issue-4605-design.md](design.md)、詳細設計書: [issue-4605-design-detail.md](design-detail.md)
 - モード: `standard`（CI の待ちの結果が変わり、スプリントの課題が 6 件あるため）
 
 ## 修正対象

@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4990-requirements.md](./issue-4990-requirements.md)（受け入れ条件 1〜11）
-- 設計書: [issue-4990-design.md](./issue-4990-design.md)、詳細設計書: [issue-4990-design-detail.md](./issue-4990-design-detail.md)
+- 要求仕様: [issue-4990-requirements.md](requirements.md)（受け入れ条件 1〜11）
+- 設計書: [issue-4990-design.md](design.md)、詳細設計書: [issue-4990-design-detail.md](design-detail.md)
 - モード: `standard`（公開インタフェースの `ndf ci merge` の振る舞いを変える不具合の直しで、設計書と詳細設計書を書いた）
 
 ## 修正対象

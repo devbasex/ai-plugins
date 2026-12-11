@@ -4,14 +4,14 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5298-requirements.md](./issue-5298-requirements.md)
-- 設計書: [issue-5298-design.md](./issue-5298-design.md)、詳細設計書: [issue-5298-design-detail.md](./issue-5298-design-detail.md)
-- 同じスプリントの課題: [issue-5299-plan.md](./issue-5299-plan.md)（同じファイルを先に触る）
+- 要求仕様: [issue-5298-requirements.md](requirements.md)
+- 設計書: [issue-5298-design.md](design.md)、詳細設計書: [issue-5298-design-detail.md](design-detail.md)
+- 同じスプリントの課題: [issue-5299-plan.md](../5299/plan.md)（同じファイルを先に触る）
 - モード: `standard`（リポジトリの設定に一覧のキーを足し、同じスプリントに課題が 2 つある）
 
 ## 修正対象
 
-`plugins/ndf/src/ndf/progress/` の下で変えるファイルと、ファイルごとの新設・変更する関数は、詳細設計書の「モジュールマップ」（[issue-5298-design-detail.md](./issue-5298-design-detail.md#モジュールマップ)）を正とし、ここには写さない。変更先は、#5299 の Task 1 が引数の定義を `plan/cli_parser.py` へ移した後の構成を基準にしている。ここに挙げるのは、モジュールマップに無いものだけである。プレリファクタリングで新設する 4 つのファイルは Task 1・Task 2 だけの都合なので、詳細設計書には載せない。足す理由は Task 1・Task 2 に書く。
+`plugins/ndf/src/ndf/progress/` の下で変えるファイルと、ファイルごとの新設・変更する関数は、詳細設計書の「モジュールマップ」（[issue-5298-design-detail.md](design-detail.md#モジュールマップ)）を正とし、ここには写さない。変更先は、#5299 の Task 1 が引数の定義を `plan/cli_parser.py` へ移した後の構成を基準にしている。ここに挙げるのは、モジュールマップに無いものだけである。プレリファクタリングで新設する 4 つのファイルは Task 1・Task 2 だけの都合なので、詳細設計書には載せない。足す理由は Task 1・Task 2 に書く。
 
 | ファイル | 変える中身 |
 | --- | --- |

@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5119-requirements.md](./issue-5119-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5119 ）。受け入れ条件は `5119:<番号>` で指し、番号は要求仕様書の受け入れ条件の番号と同じである
-- 設計書: [issue-5119-design.md](./issue-5119-design.md)。詳細設計書は [issue-5119-design-detail.md](./issue-5119-design-detail.md)。関数の仕様・異常系・単体テストの観点は詳細設計書にある
+- 要求仕様: [issue-5119-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/5119 ）。受け入れ条件は `5119:<番号>` で指し、番号は要求仕様書の受け入れ条件の番号と同じである
+- 設計書: [issue-5119-design.md](design.md)。詳細設計書は [issue-5119-design-detail.md](design-detail.md)。関数の仕様・異常系・単体テストの観点は詳細設計書にある
 - モード: `standard`（CD の workflow の入力と計画の記録の形を変え、公開インタフェースに触れるため）
 
 ## 修正対象

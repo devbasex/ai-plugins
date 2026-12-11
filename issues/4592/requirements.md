@@ -10,6 +10,6 @@ Issue の題: 「読み手役が incomplete で止まると ndf progress wait �
 
 この不具合が今も起きるかは、まだ確認できていない。確認では、確認の記録が無い条件を用意して、2 つの結果を調べる。1 つは実装の手順（プラン）の停止結果、もう 1 つは進行状況を待つコマンド `ndf progress wait` の結果である。両方が決められた形式で返り、確認の記録が無い条件が 1 件ずつ載っていれば、確認は完了である。エラーが出なくなるだけでは完了としない。テストの手順は、下にリンクした要求仕様書の受け入れ条件 6 にある。
 
-この Issue の要求と受け入れ条件は、根本原因が同じ #4336・#4592 を束ねたまとめ Issue（ https://github.com/devbasex/ai-plugins/issues/5393 ）の要求仕様書 [issues/issue-5393-requirements.md](issue-5393-requirements.md) に書いた。
+この Issue の要求と受け入れ条件は、根本原因が同じ #4336・#4592 を束ねたまとめ Issue（ https://github.com/devbasex/ai-plugins/issues/5393 ）の要求仕様書 [issues/issue-5393-requirements.md](../5393/requirements.md) に書いた。
 
 このファイルは、検査を通すためだけに置いている。要求と受け入れ条件を書く工程の出力を調べる検査は、Issue ごとのパス（`issue-<番号>-requirements.md`）にファイルがあることを求め、まとめ Issue の要求仕様書のパスだけでは通らないためである（ https://github.com/devbasex/ai-plugins/issues/5140 ）。

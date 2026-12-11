@@ -14,7 +14,7 @@
 
 ## 今の姿
 
-テストの決まり（ [tdd-cycle の SKILL.md](../plugins/ndf/skills/tdd-cycle/SKILL.md) の Small テストの行と、 [test-quality.md](../plugins/ndf/skills/tdd-cycle/references/test-quality.md) の例 5・9）は、テストの大半を、1 つのプロセス・1 つのスレッドで動き、sleep とブロックする呼び出しを持たない Small テストにすると決めている。
+テストの決まり（ [tdd-cycle の SKILL.md](../../plugins/ndf/skills/tdd-cycle/SKILL.md) の Small テストの行と、 [test-quality.md](../../plugins/ndf/skills/tdd-cycle/references/test-quality.md) の例 5・9）は、テストの大半を、1 つのプロセス・1 つのスレッドで動き、sleep とブロックする呼び出しを持たない Small テストにすると決めている。
 
 中継のラッパーは、使用率の取得を別のスレッドで行う（ `plugins/ndf/src/ndf/domains/relay/wrapper_fetch.py` の `Fetcher` が `threading.Thread` を起動する）。テストファイル `plugins/ndf/tests/domains/relay/test_relay_wrapper_guard.py` の補助関数 `_refetched` は、このスレッドを本物のまま動かす。テストは、本物の claude の代わりに偽のプロセス（偽の子）をラッパーに渡す。偽の子は、取り直しの記録が書かれたことを `threading.Event` で知る。その後、ラッパーが状態を定期的に確かめる処理（見回り）が 20 回進むと、偽の子は終了する。
 
@@ -129,7 +129,7 @@ PR 5235 の作業の報告による（2026-12-05）。
 
 | 項目 | 参照先 / 決めたこと |
 | --- | --- |
-| テスト戦略 | [tdd-cycle の test-quality.md](../plugins/ndf/skills/tdd-cycle/references/test-quality.md) の例 5・9（本物の待ちと子のプロセスを使わない） |
+| テスト戦略 | [tdd-cycle の test-quality.md](../../plugins/ndf/skills/tdd-cycle/references/test-quality.md) の例 5・9（本物の待ちと子のプロセスを使わない） |
 
 ## 起票者の推定
 

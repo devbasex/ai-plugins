@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5339-requirements.md](./issue-5339-requirements.md)（受け入れ条件 1〜14）
-- 設計書: [issue-5339-design.md](./issue-5339-design.md)、詳細設計書: [issue-5339-design-detail.md](./issue-5339-design-detail.md)
+- 要求仕様: [issue-5339-requirements.md](requirements.md)（受け入れ条件 1〜14）
+- 設計書: [issue-5339-design.md](design.md)、詳細設計書: [issue-5339-design-detail.md](design-detail.md)
 - モード: `standard`（中継のラッパー・hook・レーンの起動という既定で動く仕組みを変える機能追加で、公開の振る舞いが変わるため）
 
 ## 修正対象

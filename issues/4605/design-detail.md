@@ -1,8 +1,8 @@
 # プランの CI の待ち: 待っているコミットからテストのチェックの名前を決める処理の詳細設計（#4605）
 
-元の設計書: [issue-4605-design.md](./issue-4605-design.md)
+元の設計書: [issue-4605-design.md](design.md)
 
-この詳細設計は、#5041 の詳細設計を前提に書く。前提にするのは、その `HeadReader` と `--required-key` の経路である（[issue-5041-design-detail.md](./issue-5041-design-detail.md)）。
+この詳細設計は、#5041 の詳細設計を前提に書く。前提にするのは、その `HeadReader` と `--required-key` の経路である（[issue-5041-design-detail.md](../5041/design-detail.md)）。
 
 ## モジュールマップ
 

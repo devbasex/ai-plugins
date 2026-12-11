@@ -14,11 +14,11 @@ Issue の報告とコメントには、2026-11-30 から 2026-12-07 までの 12
 
 ## 今の姿
 
-工程「要求と受け入れ条件」は、要求仕様書のパスの一覧を出力に持つ。工程の出力を確かめるコマンドがパスごとに内容の SHA-256 を添えて記録し、次の工程「作業場所の用意」がその記録を読んで要求仕様書を worktree へ移す。この約束は工程の定義（[requirements.json](../plugins/ndf/contracts/workflow/stages/requirements.json) の `outputs`）と、確定仕様の「要求の工程の出力と移送」（[ndf-requirements-doc-as-source.md](../docs/specifications/ndf-requirements-doc-as-source.md) ）にある。作業の担当への起動指示も、結果ファイルの outputs にパスを並べるよう求めている。
+工程「要求と受け入れ条件」は、要求仕様書のパスの一覧を出力に持つ。工程の出力を確かめるコマンドがパスごとに内容の SHA-256 を添えて記録し、次の工程「作業場所の用意」がその記録を読んで要求仕様書を worktree へ移す。この約束は工程の定義（[requirements.json](../../plugins/ndf/contracts/workflow/stages/requirements.json) の `outputs`）と、確定仕様の「要求の工程の出力と移送」（[ndf-requirements-doc-as-source.md](../../docs/specifications/ndf-requirements-doc-as-source.md) ）にある。作業の担当への起動指示も、結果ファイルの outputs にパスを並べるよう求めている。
 
-**根本原因は、作業の結果ファイルから工程へ渡す値を決める表に、要求仕様書のパスの一覧が載っていないことである。** 作業の実行（`ndf worker run`）は、作業種別ごとの定義（[kinds.json](../plugins/ndf/contracts/worker/kinds.json) の `outputs`）に挙げた名前の値だけを確かめて、工程へ渡す。挙げていない値は、結果ファイルにあっても渡さない（[worker_outcome.py](../plugins/ndf/src/ndf/core/worker_outcome.py) の `require_outputs` と `outcome_of`）。作業種別 `requirements` の `outputs` は空の並びなので、結果ファイルにパスの一覧があっても工程の出力から落ちる。作業の担当が判断を求め、回答で承認されたときも、渡すのは表に挙げた値だけなので同じく落ちる。
+**根本原因は、作業の結果ファイルから工程へ渡す値を決める表に、要求仕様書のパスの一覧が載っていないことである。** 作業の実行（`ndf worker run`）は、作業種別ごとの定義（[kinds.json](../../plugins/ndf/contracts/worker/kinds.json) の `outputs`）に挙げた名前の値だけを確かめて、工程へ渡す。挙げていない値は、結果ファイルにあっても渡さない（[worker_outcome.py](../../plugins/ndf/src/ndf/core/worker_outcome.py) の `require_outputs` と `outcome_of`）。作業種別 `requirements` の `outputs` は空の並びなので、結果ファイルにパスの一覧があっても工程の出力から落ちる。作業の担当が判断を求め、回答で承認されたときも、渡すのは表に挙げた値だけなので同じく落ちる。
 
-同じ表から、起動指示の「結果ファイルに必ず入れる outputs」の行も作られる（[entry.py](../plugins/ndf/src/ndf/progress/gate/entry.py) の `_outputs_of`）。そのため起動指示の中では、パスを outputs に並べよという指示と「結果ファイルに必ず入れる outputs: 無し」の行が食い違っている。この要求仕様書を書いた作業（NDF 11.3.5、2026-12-07）の起動指示にも、この 2 つが並んでいた。表に無いので、作業の担当がパスを書き忘れても、作業の欠けとして扱われない。2026-11-30 の 1 回目の記録は、結果ファイルにパスが無かった例である。
+同じ表から、起動指示の「結果ファイルに必ず入れる outputs」の行も作られる（[entry.py](../../plugins/ndf/src/ndf/progress/gate/entry.py) の `_outputs_of`）。そのため起動指示の中では、パスを outputs に並べよという指示と「結果ファイルに必ず入れる outputs: 無し」の行が食い違っている。この要求仕様書を書いた作業（NDF 11.3.5、2026-12-07）の起動指示にも、この 2 つが並んでいた。表に無いので、作業の担当がパスを書き忘れても、作業の欠けとして扱われない。2026-11-30 の 1 回目の記録は、結果ファイルにパスが無かった例である。
 
 ## 事象
 

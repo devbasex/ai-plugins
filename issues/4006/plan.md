@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4006-requirements.md](./issue-4006-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4006 ）。受け入れ条件は `4006:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-4006-design.md](./issue-4006-design.md)、詳細設計書: [issue-4006-design-detail.md](./issue-4006-design-detail.md)
+- 要求仕様: [issue-4006-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4006 ）。受け入れ条件は `4006:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-4006-design.md](design.md)、詳細設計書: [issue-4006-design-detail.md](design-detail.md)
 - モード: `standard`（スプリントの課題が 4 件あり、`bin/ndf` の起動の手順と依存の環境の保存先を変え、モジュールを新設するため）
 
 ## 修正対象

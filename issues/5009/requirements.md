@@ -16,7 +16,7 @@
 
 ## 今の姿
 
-`ndf progress show <ID>` は、今もスプリントの工程ごとの状態を一覧（`items`）にして返す。これまで、一覧の各項目には工程の名前・状態・時刻・理由（`reason`）・出力のキーなどが載り、失敗の原因は載っていなかった。今の返りのキーは、コマンドの規約 [plugins/ndf/docs/contracts/commands.md](../plugins/ndf/docs/contracts/commands.md) の `ndf progress show` の行が決めている（`items` の要素に `cause` は無い）。
+`ndf progress show <ID>` は、今もスプリントの工程ごとの状態を一覧（`items`）にして返す。これまで、一覧の各項目には工程の名前・状態・時刻・理由（`reason`）・出力のキーなどが載り、失敗の原因は載っていなかった。今の返りのキーは、コマンドの規約 [plugins/ndf/docs/contracts/commands.md](../../plugins/ndf/docs/contracts/commands.md) の `ndf progress show` の行が決めている（`items` の要素に `cause` は無い）。
 
 これまで、工程が失敗したときの記録と表示は、次のとおりだった。
 
@@ -26,9 +26,9 @@
 
 ### エンジニア向けの補足
 
-- 失敗の事象は [plugins/ndf/src/ndf/progress/run.py](../plugins/ndf/src/ndf/progress/run.py) の 749 行目で `payload={"cause": cause, "step": step}` として書かれ、`reason` は持たない
-- 一覧の 1 行は [plugins/ndf/src/ndf/progress/command.py](../plugins/ndf/src/ndf/progress/command.py) の `_row` が作り、`reason` だけを写して `payload` は写さない。`model.RowState` は `payload` を持っている
-- 理由が必須の事象の一覧（[plugins/ndf/contracts/workflow/progress.json](../plugins/ndf/contracts/workflow/progress.json) の `reason_required`）に `failed` は無い
+- 失敗の事象は [plugins/ndf/src/ndf/progress/run.py](../../plugins/ndf/src/ndf/progress/run.py) の 749 行目で `payload={"cause": cause, "step": step}` として書かれ、`reason` は持たない
+- 一覧の 1 行は [plugins/ndf/src/ndf/progress/command.py](../../plugins/ndf/src/ndf/progress/command.py) の `_row` が作り、`reason` だけを写して `payload` は写さない。`model.RowState` は `payload` を持っている
+- 理由が必須の事象の一覧（[plugins/ndf/contracts/workflow/progress.json](../../plugins/ndf/contracts/workflow/progress.json) の `reason_required`）に `failed` は無い
 
 ## 何を足すか・変えるか
 

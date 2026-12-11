@@ -1,6 +1,6 @@
 # 耐久ワークフローの保存先の用意: NDF の保存先と見分けられないディレクトリを退避せずに止める詳細設計（#5160）
 
-元の設計書は [issue-5160-design.md](./issue-5160-design.md) にある。この文書は、設計書の決定 1〜4 をファイルと関数の粒度へ下ろす。別ファイルにしたのは、関数を 2 つ以上新設し、既存の関数（`_write_format` など）のシグネチャを変えるためである。
+元の設計書は [issue-5160-design.md](design.md) にある。この文書は、設計書の決定 1〜4 をファイルと関数の粒度へ下ろす。別ファイルにしたのは、関数を 2 つ以上新設し、既存の関数（`_write_format` など）のシグネチャを変えるためである。
 
 来歴の記録（`ndf-origin.json`）は、この変更で新しく置くファイルである。`format.json` を持たない保存先を、NDF が作ったものだと後から見分けるために、NDF が保存先の直下に置く。NDF が保存先の表の位置に保存先を用意したとき（`placed`）と、前のバージョンの保存先を移したとき（`migrated`）に書く。
 
@@ -297,7 +297,7 @@ grep -rn "durable.session(\|prepare_store(" plugins/ndf/src
 | 形の番号が 0 で、`format.json` が無く（`os.lstat` が `FileNotFoundError`）、`identity.read_origin` が `placed` を返し、`dbos/` が無い | 退避せずに、最初に通した `_open_seen` の記述子で `_write_format` で書く（設計書の決定 1 の表の `placed` の扱い） |
 | ほかの古い保存先（`migrated` の記録を持つもの、`placed` でも `dbos/` を持つものを含む） | `_retire_store` へ渡す |
 
-1 行目の確かめは、実装の段階で置き場所を変える。`_open_seen` を入れる前の段階（実装計画 [issue-5160-plan.md](./issue-5160-plan.md) の Task 3「保存先の表の位置の用意が来歴の記録を書く」まで）は、`_align_store` と `_hold_if_current` が `_format_is_ndf` を直接呼ぶ。`_judge_store` がまだ無く、既存の `format.json` を置き換えず退避もしないためである。`_open_seen` を入れる段階（同じ実装計画の Task 6「書く直前と退避の後にも確かめ、10 系の保存先を引き継ぐ」）では、書く直前と名前を変える直前の確かめを `_open_seen` の `_judge_store` へ集め、`_align_store` と `_hold_if_current` から `_format_is_ndf` の直接の呼び出しを外す。`_open_seen` は書く前と退避の前に必ず通るので、1 行目と同じ `format.json` を止める。
+1 行目の確かめは、実装の段階で置き場所を変える。`_open_seen` を入れる前の段階（実装計画 [issue-5160-plan.md](plan.md) の Task 3「保存先の表の位置の用意が来歴の記録を書く」まで）は、`_align_store` と `_hold_if_current` が `_format_is_ndf` を直接呼ぶ。`_judge_store` がまだ無く、既存の `format.json` を置き換えず退避もしないためである。`_open_seen` を入れる段階（同じ実装計画の Task 6「書く直前と退避の後にも確かめ、10 系の保存先を引き継ぐ」）では、書く直前と名前を変える直前の確かめを `_open_seen` の `_judge_store` へ集め、`_align_store` と `_hold_if_current` から `_format_is_ndf` の直接の呼び出しを外す。`_open_seen` は書く前と退避の前に必ず通るので、1 行目と同じ `format.json` を止める。
 
 `format.json` を読んで解析する回数は、今の形の保存先を開く通常の経路（`prepare_store` が 1 回目の `_hold_if_current` で返る経路）の全体で 2 回にする。これまでの 2 回（`_hold_if_current` の `_read_format` と `_record_dbos`）と同じである。内訳は、ロックを取る前の最初の確かめ（`_seen_store` の `_judge_store`）の 1 回と、共有のロックの下の確かめ（`_open_seen` の `_judge_store`）の 1 回である。`_hold_if_current` は `_read_format` を呼ばず、`_record_dbos` も読み直さず、どちらも `_open_seen` が返す `Judged` を使う。ロックの下の 1 回を省けないのは、最初の確かめの後に中身が変わることがあるためである（設計書の決定 3）。作成と退避の経路（`_align_store`・`_retire_store`）は、排他の下の `_open_seen` の 1 回ずつが加わる。
 

@@ -22,9 +22,9 @@
 
 | 経路 | これまでの振る舞い | 根拠 |
 | --- | --- | --- |
-| 計画の検査（I13） | 前後の順序が無い 2 本のレーンの触る場所が、ファイルが 1 つでも重なれば、計画の書き換えを断る。ファイルの種類は区別しない | [rules.py の `_touch_errors`](../plugins/ndf/src/ndf/progress/lane/rules.py) |
-| 既定の順序 | 設計で確定した触るファイルどうしの重なりの知らせ（`touches_overlap`、`source: design`）には、耐久ワークフローが後にする側へ `after` を足して閉じる。実際に変えたファイルだけの重なり（`source: diff`）には `after` を足さない | [ndf-parallel-unattended-progress.md の「重なりの既定の順序」](../docs/specifications/ndf-parallel-unattended-progress.md)、[run_order.py](../plugins/ndf/src/ndf/progress/plan/run_order.py) |
-| オーガナイザーの手 | オーガナイザーが `ndf lanes set --after` で順序を書く。理由（`--reason`）は記録に残るが、重なりが減っても待ちは自動では見直されない | [plan/__init__.py の `change_lane`](../plugins/ndf/src/ndf/progress/plan/__init__.py) |
+| 計画の検査（I13） | 前後の順序が無い 2 本のレーンの触る場所が、ファイルが 1 つでも重なれば、計画の書き換えを断る。ファイルの種類は区別しない | [rules.py の `_touch_errors`](../../plugins/ndf/src/ndf/progress/lane/rules.py) |
+| 既定の順序 | 設計で確定した触るファイルどうしの重なりの知らせ（`touches_overlap`、`source: design`）には、耐久ワークフローが後にする側へ `after` を足して閉じる。実際に変えたファイルだけの重なり（`source: diff`）には `after` を足さない | [ndf-parallel-unattended-progress.md の「重なりの既定の順序」](../../docs/specifications/ndf-parallel-unattended-progress.md)、[run_order.py](../../plugins/ndf/src/ndf/progress/plan/run_order.py) |
+| オーガナイザーの手 | オーガナイザーが `ndf lanes set --after` で順序を書く。理由（`--reason`）は記録に残るが、重なりが減っても待ちは自動では見直されない | [plan/__init__.py の `change_lane`](../../plugins/ndf/src/ndf/progress/plan/__init__.py) |
 
 p9 の記録（`.ndf/var/state/progress.sqlite` の計画 `p9` の事象。2026-12-06 に読んだ）から、次のことが分かった。
 

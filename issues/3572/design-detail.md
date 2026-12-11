@@ -1,9 +1,9 @@
 # #3572 の詳細設計: ブランチ戦略ごとにリリースの振る舞いを選び、承認した head だけを本番へ入れ、同時の承認は merge queue で確かめる
 
-設計文書 [issue-3572-design.md](issue-3572-design.md) の「構成要素」を、ファイルと関数の粒度へ下ろした文書である。
+設計文書 [issue-3572-design.md](design.md) の「構成要素」を、ファイルと関数の粒度へ下ろした文書である。
 語（承認した head・head の一致の確認・承認の経路・差し戻し・fix の worker・マージの方式・キューへの投入・バージョンの置き場・
 バージョン上げの PR・本番の PR・検証環境・検証用ブランチ）は設計文書の「用語」の表の意味で使う。不変条件（I1〜I18）と決定（決定 1〜26）の
-番号は設計文書と [決定の記録](issue-3572-design-decisions.md) の番号である。
+番号は設計文書と [決定の記録](design-decisions.md) の番号である。
 
 **起点のコード。** 実装の PR https://github.com/devbasex/ai-plugins/pull/3587 の先端 d7d5fe0b1（`origin/sprint/lrel-lock`）である。
 決定 24 のとおり、この PR を閉じずに直す。「変更」「削除」は d7d5fe0b1 の時点のコードに対する差分を、「develop から戻す」は

@@ -4,7 +4,7 @@ MVV 判定で承認ゲートを省いた回答（`service:mvv`）は head だけ
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-4106-requirements.md](./issue-4106-requirements.md)、正は #4106 の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4106-requirements.md](requirements.md)、正は #4106 の本文）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 ```mermaid
 flowchart TD
@@ -282,7 +282,7 @@ sequenceDiagram
 | 6 | `show`・`wait`・`resync` は省いた回答があっても照合関数を呼ばない（PR の読み取りと `git ls-remote` が増えない） | 回答を消費しない操作でも照合する |
 | 6・I4 | 人の回答で、head の違い → エントリポイントの `recheck` が待ちへ戻す。文書だけの差 → 出し直さずに進む（#3020）。人の回答の消費で照合関数を呼ばない | 人の回答にも照合関数を当てる・`recheck` の人の回答の照合が変わる |
 
-詳細設計は [issue-4106-design-detail.md](./issue-4106-design-detail.md) にある（新設する関数と型 6・シグネチャを変える関数 2）。
+詳細設計は [issue-4106-design-detail.md](design-detail.md) にある（新設する関数と型 6・シグネチャを変える関数 2）。
 
 ## 設計の結果
 

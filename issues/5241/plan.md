@@ -4,11 +4,11 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-5241-requirements.md](./issue-5241-requirements.md)
+- 要求仕様: [issue-5241-requirements.md](requirements.md)
   - 課題: https://github.com/devbasex/ai-plugins/issues/5241
   - 受け入れ条件は `5241:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5241-design.md](./issue-5241-design.md)
-- 詳細設計書: [issue-5241-design-detail.md](./issue-5241-design-detail.md)
+- 設計書: [issue-5241-design.md](design.md)
+- 詳細設計書: [issue-5241-design-detail.md](design-detail.md)
 - モード: `standard`（スプリントの課題が 4 件あり、取得の部品 `Fetcher` のシグネチャを変えるため）
 
 ## 修正対象

@@ -4,10 +4,10 @@
 
 ## 関連リンク
 - 課題: #5250
-- 要求仕様書: [issue-5250-requirements.md](./issue-5250-requirements.md)（受け入れ条件 1〜11）
-- 設計書: [issue-5250-design.md](./issue-5250-design.md)（詳細設計を畳んである）
+- 要求仕様書: [issue-5250-requirements.md](requirements.md)（受け入れ条件 1〜11）
+- 設計書: [issue-5250-design.md](design.md)（詳細設計を畳んである）
 - 親の設計: [issue-5214-design.md](./issue-5214-design.md) の決定 6
-- 単位: [issue-5250-plan.units.json](./issue-5250-plan.units.json) の単位「打ち直しの案内」（タスク T1）。#5214 の単位「古い経路の撤去」「案内と検査」（[issue-5214-plan.units.json](./issue-5214-plan.units.json)）の後に流す
+- 単位: [issue-5250-plan.units.json](plan.units.json) の単位「打ち直しの案内」（タスク T1）。#5214 の単位「古い経路の撤去」「案内と検査」（[issue-5214-plan.units.json](./issue-5214-plan.units.json)）の後に流す
 
 ## タスク分解
 

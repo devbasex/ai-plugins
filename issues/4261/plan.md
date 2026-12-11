@@ -4,8 +4,8 @@
 
 ## 関連リンク
 
-- 要求仕様: [issue-4261-requirements.md](./issue-4261-requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4261 ）。受け入れ条件は `4261:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-4261-design.md](./issue-4261-design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 1・シグネチャを変える関数 0）。回答の後に新しい会話を起動する経路は、起動の理由ごとの入力（`first_input`。経路 1）と、回答の返送からの起動し直し（`deliver` → `_relaunch`。まとめたリリースの結果もここを通る。経路 2）の 2 つで、両方を直す
+- 要求仕様: [issue-4261-requirements.md](requirements.md)（課題 https://github.com/devbasex/ai-plugins/issues/4261 ）。受け入れ条件は `4261:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-4261-design.md](design.md)。詳細設計は設計書の「どこを変えるか」に畳んである（新設する関数 1・シグネチャを変える関数 0）。回答の後に新しい会話を起動する経路は、起動の理由ごとの入力（`first_input`。経路 1）と、回答の返送からの起動し直し（`deliver` → `_relaunch`。まとめたリリースの結果もここを通る。経路 2）の 2 つで、両方を直す
 - モード: `standard`（レーンの起動の入力を変え、スプリントの課題が 4 件あるため）
 
 ## 修正対象

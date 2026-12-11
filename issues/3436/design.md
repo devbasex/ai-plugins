@@ -23,7 +23,7 @@
 | PRD2（pytest-benchmark は保存した基準との差で失敗させる） | 外部の一次情報 | 同じマシンでの基準との相対を合否にする形が、広く使われるライブラリにあること |
 | STD1（GitHub-hosted runner はラベルごとに CPU 数とメモリが決まり、public と private で値が違う） | 外部の一次情報 | 測る場所は「CI のランナー」と書くだけでは決まらず、ラベルと公開範囲まで書く必要があること |
 
-要求と受け入れ条件は #3436 の本文にある（コピーは [issue-3436-requirements.md](issue-3436-requirements.md) ）。この文書は「どう作るか」だけを扱う。
+要求と受け入れ条件は #3436 の本文にある（コピーは [issue-3436-requirements.md](requirements.md) ）。この文書は「どう作るか」だけを扱う。
 
 ## ドメインモデル
 

@@ -10,7 +10,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4594-requirements.md](./issue-4594-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4594-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 ユニットのマージは、次の 2 つがそろったときだけ行う（`plugins/ndf/src/ndf/progress/units_flow.py` の `resume_of` が `merge` を返す条件）。
 
@@ -312,7 +312,7 @@ graph TD
 
 新設する関数が 2 つ以上あり、`Pull`・`MergeOutcome` の項目を変えるので、詳細設計は別ファイルに置く。
 
-詳細設計: [issue-4594-design-detail.md](./issue-4594-design-detail.md)
+詳細設計: [issue-4594-design-detail.md](design-detail.md)
 
 ## 設計の結果
 

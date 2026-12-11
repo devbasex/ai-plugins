@@ -131,7 +131,7 @@ NDF 11.0.15（`main` のコミット `3d5279f9f`）。Claude Code・Codex のど
 
 ## 移した設計（設計 PR https://github.com/devbasex/ai-plugins/pull/4093 のコミット `dc137953b16fca9c5e42bd115075960fd7d01748` から）
 
-> この節は #3959 から分けたときの記録で、採った設計ではない。採った設計は [issue-4106-design.md](./issue-4106-design.md) にある（照合の場所は決定 1、宛先のキーの名前は `base` でなく `base_ref`（決定 3））。
+> この節は #3959 から分けたときの記録で、採った設計ではない。採った設計は [issue-4106-design.md](design.md) にある（照合の場所は決定 1、宛先のキーの名前は `base` でなく `base_ref`（決定 3））。
 
 #3959 の設計文書と詳細設計から外し、ここへ移した。設計の起点として使う。`MVV_SKIP_GATES` と `mvv_skip` の区分の条件（リリース承認ゲートを省かない）は #3959 に残る。
 

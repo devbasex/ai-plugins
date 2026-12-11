@@ -4,9 +4,9 @@
 
 ## 今の姿
 
-要求仕様書は [issue-4006-requirements.md](./issue-4006-requirements.md) にある（要求の正）。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+要求仕様書は [issue-4006-requirements.md](requirements.md) にある（要求の正）。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
-NDF の依存の環境は 2 つの経路で用意する（確定仕様 [ndf-rebuild.md](../docs/specifications/ndf-rebuild.md) の決定 89 の表）。変える位置は図の太字の、NDF のコマンドの経路の環境の名前である。
+NDF の依存の環境は 2 つの経路で用意する（確定仕様 [ndf-rebuild.md](../../docs/specifications/ndf-rebuild.md) の決定 89 の表）。変える位置は図の太字の、NDF のコマンドの経路の環境の名前である。
 
 ```mermaid
 graph TD
@@ -388,7 +388,7 @@ graph TD
 - 同じ `uv.lock` を持つ 2 つの根を用意し、片方の根の上のディレクトリに別のバージョンを書いた `.python-version` を置く。もう片方の根からは `UV_PYTHON` に別のバージョンを、さらに `UV_PYTHON_ARCH` に別のアーキテクチャを指定して起動する（手元に無ければ指定だけを変える）。2 つの根から `ndf` を交互に起動する。`venv/cli-<hash>/pyvenv.cfg` の Python のバージョンと環境のディレクトリの inode 番号が変わらず、環境が作り直されないことを確かめる（決定 5）
 - 変更の前と後の `bin/ndf` の 1 回の所要を、決定 2 の手順で比べ、差が 10 ms 以内であることを PR に書く
 
-詳細設計は [issue-4006-design-detail.md](./issue-4006-design-detail.md) にある。
+詳細設計は [issue-4006-design-detail.md](design-detail.md) にある。
 
 ## 設計の結果
 
