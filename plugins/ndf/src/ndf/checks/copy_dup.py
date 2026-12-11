@@ -107,7 +107,15 @@ def _compared_children(node: ast.AST) -> list[ast.AST]:
         return [node.args, *_without_docstring(node), *getattr(node, "type_params", ())]
     if isinstance(node, ast.arg):
         return []
-    return list(ast.iter_child_nodes(node))
+    # `ast.iter_child_nodes` と同じ子。最上位の関数の大半をたどるので、ジェネレータの重なりを避けてフィールドを直接読む
+    children: list[ast.AST] = []
+    for name in node._fields:
+        value = getattr(node, name, None)
+        if isinstance(value, ast.AST):
+            children.append(value)
+        elif isinstance(value, list):
+            children += [item for item in value if isinstance(item, ast.AST)]
+    return children
 
 
 def _compared(node: Function) -> Iterator[str]:
