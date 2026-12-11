@@ -300,8 +300,7 @@ def clone_root(root: Path) -> Optional[Path]:
 
 def machine_repo(st: store.Store, machine_id: str) -> Optional[str]:
     """ステートマシンの記録の `repo`（作成の時のリモートの URL）。"""
-    with store.transaction(st) as conn:
-        meta = store.read_machine(conn, machine_id)
+    meta = store.read(st, lambda conn: store.read_machine(conn, machine_id))
     return str(meta["repo"]) if meta is not None and meta["repo"] else None
 
 

@@ -133,6 +133,13 @@ class StoreBusy(durable.StoreStopped):
     kind = "store_busy"
 
 
+class StoreDeadline(StoreBusy):
+    """締め切りを渡した操作が、締め切りに届いた（操作の前に残りが無い・PostgreSQL の待ちの上限と取り消し・終わらない操作）。
+
+    ロックの取り合いとは限らず、呼び出し元の予算を使い切ったことを表す。予算を持つ呼び出し元（触る場所の観測）は、
+    リトライへ渡さずに打ち切る（#5550）。ほかの呼び出し元には `StoreBusy` と同じに見える。"""
+
+
 class StoreUnreachable(durable.StoreStopped):
     """DB へ繋げない・使えない（接続・認証の失敗・途中の切断、ファイルを開けない・ディスクの誤り）。DB は壊れていない。"""
 
@@ -233,7 +240,7 @@ class Store:
     stack: ExitStack = field(default_factory=ExitStack)
     # 保存先の閲覧範囲を開いた OS の利用者だけに限れたか（`restrict`）。偽なら判定の自由記述を伏せて書く（#3959）
     private: bool = False
-    # SQLite の接続へ当てる締め切り（`open_existing` の `deadline` と `run_within`）
+    # SQLite の接続へ当てる締め切り（`open_existing` の `deadline`・`run_within`・`read_within`。`open_store` も同じものを渡す）
     until: store_deadline.Until = field(default_factory=store_deadline.Until)
 
     def close(self) -> None:
@@ -288,7 +295,7 @@ def _translated(store: Store, bounded: bool = False) -> Iterator[None]:
     except sa.exc.OperationalError as exc:
         text = str(exc.orig)
         if bounded and _timed_out(exc.orig):
-            raise StoreBusy(f"ステートマシンの DB の操作が締め切りに届いた: {type(exc.orig).__name__}") from exc
+            raise StoreDeadline(f"ステートマシンの DB の操作が締め切りに届いた: {type(exc.orig).__name__}") from exc
         if any(m in text for m in BUSY_MARKERS):
             raise StoreBusy(f"ステートマシンの DB の書き込みが {limits.seconds(BUSY_TIMEOUT):g} 秒を超えて待った: {text}") from exc
         # 接続の失敗・認証の失敗・途中の切断。接続 URL のパスワードを結果 JSON・ログへ出さない
@@ -303,7 +310,8 @@ def _translated(store: Store, bounded: bool = False) -> Iterator[None]:
 
 
 def _read_version(engine: sa.Engine) -> Optional[int]:
-    with engine.connect() as conn:
+    # 読むだけの接続は `BEGIN IMMEDIATE` を打たない。別の接続が書き込みの排他を持っていても、表のバージョンを読める
+    with engine.connect().execution_options(**{READ_ONLY: True}) as conn:
         if not sa.inspect(conn).has_table(VERSIONS.name):
             return None
         return conn.execute(sa.select(VERSIONS.c.value).where(VERSIONS.c.key == SCHEMA_VERSION_KEY)).scalar()
@@ -411,7 +419,9 @@ def open_store(url: str, root: Path, now: Optional[datetime] = None) -> Store:
             return store
         private = restrict(root, path)
         stack.enter_context(db_lock(path, exclusive=False))
-        store = Store(url, root, _sqlite_engine(path), path, stack=stack, private=private)
+        # エンジンと `Store` に同じ `Until` を渡し、`read_within` などの締め切りの残りを接続の `busy_timeout` に届ける
+        until = store_deadline.Until()
+        store = Store(url, root, _sqlite_engine(path, until), path, stack=stack, private=private, until=until)
         if durable.is_fresh(root / CHECKED_MARK, now):
             ensure_schema(store, now)
         else:
@@ -561,7 +571,7 @@ def _within_deadline(store: Store, work: Callable[[], T], deadline: float) -> T:
         with store.until.at_most(deadline):
             return translated()
     except store_deadline.Expired as exc:
-        raise StoreBusy(f"ステートマシンの DB の操作が締め切りに届いた: {exc}") from exc
+        raise StoreDeadline(f"ステートマシンの DB の操作が締め切りに届いた: {exc}") from exc
 
 
 def run_within(store: Store, body: Callable[[sa.Connection], T], deadline: float) -> T:
@@ -592,6 +602,18 @@ def read_within(store: Store, body: Callable[[sa.Connection], T], deadline: floa
             return body(conn)
 
     return _within_deadline(store, work, deadline)
+
+
+def read(store: Store, body: Callable[[sa.Connection], T], deadline: Optional[float] = None) -> T:
+    """読むだけの処理 `body(conn)` を打つ。SQLite は書き込みの排他を取らずに読み、PostgreSQL は `transaction` で読む。
+
+    `body` は読むだけの関数に限る（`READ_ONLY` は `BEGIN` の種類を選ぶだけで、書き込みを拒まない）。
+    SQLite の `deadline` を省けば、今から `progress.busy-timeout` までを期限にする。PostgreSQL は `deadline` を使わない
+    （接続の時間切れは `StoreUnreachable` のまま）。"""
+    if store.path is None:
+        with transaction(store) as conn:
+            return body(conn)
+    return read_within(store, body, time.monotonic() + limits.seconds(BUSY_TIMEOUT) if deadline is None else deadline)
 
 
 def budget(url: str, peer_wait: float) -> float:
@@ -798,6 +820,7 @@ def _write_draft(ctx: _Append, draft: model.EventDraft) -> int:
     """1 件を確かめて次の番号で書き、`events` へ足して番号を返す。"""
     level, events = ctx.level, ctx.events
     model.check_event(level, model.rows_for(level, events, draft), model.table_state(level, events), draft)
+    model.check_request_kind(level, events, draft)
     written_draft = model.recorded(level, draft)
     seq = (events[-1].seq if events else 0) + 1
     _insert(ctx.conn, ctx.machine_id, seq, written_draft, ctx.at)
