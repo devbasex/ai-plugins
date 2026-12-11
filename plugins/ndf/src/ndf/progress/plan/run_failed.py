@@ -62,7 +62,7 @@ def judge(failure: Failure, resumed: table.Resumed, unreceived: Sequence[tuple[s
     `resumed` は、この実行についての `start` の再開の指示（`plan.resumed_for`）。
     """
     if failure.kind == StoreBusy.kind and failure.step in durable.retrying_names(StoreBusy.kind):
-        if not _is_deliver(failure) or failure.retried or unreceived == []:
+        if not needs_pending(failure) or unreceived == []:
             return FORK
     if needs_rerun(failure, unreceived):
         return FORK if resumed.rerun else STOP
