@@ -73,6 +73,8 @@ NDF は、要求・設計・テスト・レビュー・リリースという開�
 
 まず **ndf** を Install します。使っている AI ツールの手順を 1 つ選んでください。
 
+**先に、次のツールをマシンに用意します。** git・gh・claude（Claude Code）・uv・jq・sed・curl が無いと、NDF はほとんど動きません。並列開発計画には tmux、cross-review には codex か kiro-cli が必要です。Web アプリケーションならクラウドの CLI（aws か gcloud）、Issue の管理が Redmine なら redmine-cli も必要です。ツールごとに、何に使うか・最低のバージョン・入れ方を [NDF を運用するのに必要なツール](./plugins/ndf/docs/prerequisites.md) にまとめました。
+
 ### Claude Code
 
 ```bash
@@ -94,7 +96,7 @@ codex plugin add ndf@ai-plugins
 Agent Wrapper（エージェントラッパー: 中継）は、claude を外から起動し直す小さなプログラムです。Claude Code だけで使い、Codex では必要ありません。
 
 - **必要な場面:** 会話の文脈が長くなったときに新しい会話へ切り替える（下の「最後まで任せる」）、並行開発で作業ごとに tmux の中で claude を起動する（下の「並行開発」）。どちらも使わなければ Install しなくてかまいません
-- **前提:** uv と tmux が必要です
+- **前提:** uv と tmux が必要です（[NDF を運用するのに必要なツール](./plugins/ndf/docs/prerequisites.md)）
 
 **初回の Install**
 
@@ -167,7 +169,7 @@ Issue #123 の要求の整理・設計・実装・レビュー・リリースま
 
 | プラグイン名 | バージョン | できること | 詳細 |
 | --- | --- | --- | --- |
-| **ndf** | 11.4.0 | 開発の工程の Skill、専門のサブエージェントと実行主体（supervisor・worker）、hook、コマンド `ndf` | [README](./plugins/ndf/README.md) |
+| **ndf** | 11.4.1 | 開発の工程の Skill、専門のサブエージェントと実行主体（supervisor・worker）、hook、コマンド `ndf` | [README](./plugins/ndf/README.md) |
 | **playwright-kit** | 4.1.0 | Playwright による E2E テストの計画・スクリプトの作成・証跡のレポート | [README](./plugins/playwright-kit/README.md) |
 
 ndf に入るもの:
@@ -199,7 +201,7 @@ ndf に入るもの:
 
 ### NDF の Skill の一覧
 
-**NDFプラグイン v11.4.0** に入る Skill の数は、AI ツールごとに違います。
+**NDFプラグイン v11.4.1** に入る Skill の数は、AI ツールごとに違います。
 Claude Code向け core 50個、Codex向け core 46個です（配る先は [manifests/skills.json](./plugins/ndf/manifests/skills.json) が決めます）。
 元Skills（50個）の内訳は次のとおりです。
   - Pull Request とレビュー (7): pr, pr-tests, fix, pr-review, cherry-pick-pr, deploy, merged

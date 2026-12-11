@@ -19,7 +19,8 @@
 実行が決まった名前として持ち、上書きを断るためである。止まったプランを打ち直すときは、前の回の結果の打ち直し（`next` の `--from`）と
 同じく止まったステップから新しい回を始め、差し込み `progress_attempt` に打ち直しの数を載せて回のキーを変える。同じ引数で
 打ち直すと、プランは前の回のバックアップの結果を返すだけだからである。実装のプランが PR の番号の記録を持たずに、番号を読む
-ステップへ PR のステップを通らずに進む所で止まっていれば、PR のステップから始める（`plan_start`）。skill と script は入力の作業場所で打つ。
+ステップへ PR のステップを通らずに進む所で止まっていれば、PR のステップから始める（`plan_start`）。保存した差し込みが前の
+バージョンの既定の起動なら、再実行のときに今の既定の起動に組み直す（`_relaunched`）。skill と script は入力の作業場所で打つ。
 
 工程の入力に無い差し込みは、値の性質ごとの出所（`FILL_SOURCES`）から埋める（#3092）。課題の題と本文は課題から写し、
 テストのコマンド・必須のチェック・レビューと組み直しとリファクタリングの起動は `.ndf/project.json` の設定から読み（レビューは設定が
@@ -31,15 +32,16 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
-from ndf.adapters import claude, git, github
+from ndf.adapters import claude, git, github  # noqa: F401  github は呼び手が invoke の名前で受ける
 from ndf.adapters.git import GitError
 from ndf.child_command import PACKAGE, child_encoding, ndf_command
-from ndf.contracts import causes, facts, internal, result, worker_paths
+from ndf.contracts import causes, facts, result, worker_paths
 from ndf.contracts.worker_kinds import (
     PRODUCT_VERSION,
     VALUES_FILE,
@@ -69,7 +71,7 @@ from ndf.progress import (
     tickets_port,
     units_invoke,
 )
-from ndf.progress.command import PROJECT_FILE, FactUnknown, unreviewed_range
+from ndf.progress.command import PROJECT_FILE, FactUnknown, unreviewed_range  # noqa: F401  FactUnknown は呼び手が invoke の名前で受ける
 from ndf.progress.settings_roots import ndf_settings
 from ndf.progress.input_errors import (  # 呼び手は invoke の名前で受ける
     ApprovalRecordMissing,  # noqa: F401
@@ -79,6 +81,7 @@ from ndf.progress.input_errors import (  # 呼び手は invoke の名前で受�
     StageInputMissing,  # noqa: F401
     TemplateValuesMissing,  # noqa: F401
 )
+from ndf.progress.plan_failures import PLAN_FAILURES, plan_failure
 from ndf.progress.plan_runs import StageResult, StageRun, bad_report, finished, value_errors  # noqa: F401  呼び手は invoke の名前で受ける
 from ndf.testing import weight
 
@@ -448,7 +451,8 @@ def _fill_review(
 ) -> dict[str, route.Value]:
     """範囲がつなぎ目（`unreviewed_diff`）のステップの `{{review}}` の起点を、`unreviewed_range` で確かめた `gathered` にする。
 
-    既定の起動（`by_default`。`route.launch_values` が組んだもの）なら `review_launch` を `base=gathered` で組み直し、設定
+    既定の起動（`by_default`。`route.launch_values` が組んだもの）なら `review_launch` を `base=gathered` で組み直し（選ぶ PR の
+    マージ先は `route.review_pr_base` のまま）、設定
     （`workflow.launch.review`）の起動なら並びを書き換えずに後ろへ `--base <gathered>` を足す。`gathered` が入力に無ければ
     今のまま（空）。判定できなければ `FactUnknown`（工程の条件と同じ理由で止まる）。
     """
@@ -456,8 +460,9 @@ def _fill_review(
     if run.range != stages.UNREVIEWED_DIFF or GATHERED not in run.inputs or not isinstance(review, list):
         return {}
     _, _, gathered = unreviewed_range(run.inputs, cwd)
-    if by_default and isinstance(branch, str):
-        return {"review": launch_scripts.review_launch(t.name, branch, gathered)}
+    pr_base = route.review_pr_base(values) if by_default else None
+    if isinstance(branch, str) and pr_base is not None:
+        return {"review": launch_scripts.review_launch(t.name, branch, gathered, pr_base)}
     return {"review": [*review, "--base", gathered]}
 
 
@@ -467,6 +472,63 @@ def _fill_refactor(
     """工程「リファクタリング」の `{{refactor}}`（既定の起動と候補。`refactor_values.fill`）。"""
     issues = run.inputs["issues"] if "issues" in run.inputs else []
     return refactor_values.fill(t, values, issues, state_dir, project=project)
+
+
+def launch_configured(location: Path, key: str) -> bool:
+    """作業場所の設定に、差し込み `key`（`review`・`refactor`）を差し替える起動（`workflow.launch.<key>`）があるか。
+
+    設定を読めなければ `route.RouteError`。
+    """
+    return _project_value(key, _project(location)) is not None
+
+
+def _relaunched(run: StageRun, t: route.Template, held: Mapping[str, Any], work_dir: Path, cwd: Path) -> dict[str, route.Value]:
+    """保存した差し込み。前のバージョンの既定の起動は、今の既定の起動に組み直して `values.json` を書き直す（#4716 の決定 5）。
+
+    前のバージョンの台本はマージ済みの PR も選ぶためである。設定に差し替える起動（`launch_configured`）があれば、同じ形でも
+    利用者が書いた起動なので触らない。ブランチと区分は引き継ぎ、差分の起点とマージ先は今の規則で決め直す。
+    """
+    values: dict[str, route.Value] = dict(held["values"])
+    review = launch_scripts.legacy_review(t.name, values.get("review"), plan_runs.POOL_FLAG)
+    refactor = launch_scripts.legacy_refactor(values.get("refactor"))
+    location = work_location(run, cwd)
+    rebuilt: dict[str, route.Value] = {}
+    if review is not None and not launch_configured(location, "review"):
+        rebuilt["review"] = _rebuilt_review(t, values, review, run, cwd)
+    if refactor is not None and not launch_configured(location, "refactor"):
+        rebuilt["refactor"] = _rebuilt_refactor(t, {**values, "branch": refactor}, run, work_dir, location)
+    if not rebuilt:
+        return values
+    values = {**values, **rebuilt}
+    write_values(work_dir, run.name, values, held["inputs"], (held["local_tests"], held["lint"]), released_of(held))
+    print(
+        f"ℹ 前のバージョンが組んだ既定の起動（{'・'.join(rebuilt)}）を今の既定の起動に組み直した。"
+        "PR を選び直すので、前の実行と別の PR になれば、前の PR の作業の記録は引き継がない",
+        file=sys.stderr,
+    )
+    return values
+
+
+def _rebuilt_review(
+    t: route.Template, values: Mapping[str, route.Value], legacy: launch_scripts.LegacyLaunch, run: StageRun, cwd: Path
+) -> route.Value:
+    """初回と同じ関数（`route.launch_values`・`_fill_review`）で組み直した `review`。区分の引数は後ろに付け直す。"""
+    kept = {**{k: v for k, v in values.items() if k != "review"}, "branch": legacy.branch}
+    launched = route.launch_values(t, kept)
+    if "review" not in launched:
+        raise TemplateValuesMissing(t.name, {"review": FROM_PROJECT})
+    out = {**kept, "review": launched["review"]}
+    review = {**out, **_fill_review(t, out, run, cwd, by_default=True)}["review"]
+    return [*review, plan_runs.POOL_FLAG, legacy.pool] if legacy.pool is not None else review
+
+
+def _rebuilt_refactor(t: route.Template, values: Mapping[str, route.Value], run: StageRun, state_dir: Path, location: Path) -> route.Value:
+    """初回と同じ関数（`refactor_values.fill`）で組み直した `refactor`（候補のファイルも書き直す）。"""
+    kept = {k: v for k, v in values.items() if k != "refactor"}
+    filled = _fill_refactor(t, kept, run, state_dir, project=_project(location))
+    if "refactor" not in filled:
+        raise TemplateValuesMissing(t.name, {"refactor": FROM_PROJECT})
+    return filled["refactor"]
 
 
 def _fill_from_issue(
@@ -597,10 +659,12 @@ def _prepared(run: StageRun, work_dir: Path, cwd: Path) -> PreparedPlan:
     """同じ保存先に同じプランの `values.json` があればその値、無い（か別のプランのもの）なら `prepare_plan` で組んだ値。
 
     テンプレートはどちらも `_template_of` のもの（名前で引き直すと、上書きで外したステップが打ち直しで戻る）。
+    使い回す値の前のバージョンの既定の起動は、`_relaunched` が組み直す。
     """
     t, held = _template_of(run), places.relocated(read_values(work_dir), places.read_pair(cwd))
     if t is not None and held is not None and held["plan"] == run.name:
-        return PreparedPlan(t, held["values"], held["local_tests"], held["lint"], released_of(held))
+        values = _relaunched(run, t, held, work_dir, cwd)
+        return PreparedPlan(t, values, held["local_tests"], held["lint"], released_of(held))
     prepared = prepare_plan(run, work_dir, cwd)
     assert prepared is not None  # 単位に分けない呼び出し（`invoke` が `plain` にしたもの）だけがここへ来る
     return prepared
@@ -785,72 +849,6 @@ def _from_process(run: StageRun, done: subprocess.CompletedProcess[str]) -> Stag
     if report is None:
         return bad_report(run, f"終了コード {done.returncode}")
     return finished(run, report)
-
-
-def _github_kind(exc: github.GitHubError) -> str:
-    """GitHub の失敗の停止理由。打ち直せば通りうるもの（不達・5xx・上限）は transient、ほかは precondition。
-
-    分け方は課題の参照の読み手（`ndf.core.refs` の `_unreadable`）と同じ。状態が 0 でも届いて断られた失敗（GraphQL の誤り・
-    認証が無い）は precondition。
-    """
-    return "transient" if exc.passing else "precondition"
-
-
-# プランを組むときに上がりうる例外（`plan_failure` が停止理由へ分ける型。`_call_plan` と `progress.run._start` が捕まえる）
-PLAN_FAILURES = (
-    route.RouteError,
-    GitError,
-    FactUnknown,
-    github.GitHubError,
-    OSError,
-    worker_paths.EntryError,
-    internal.InternalError,
-    plan_runs.UnitsStopped,
-    *tickets_port.FAILURES,
-)
-
-
-# 例外の型 → (停止理由の種類, 理由の文の形)。上から見て最初に当たった行を採る（派生の `RouteUnsupported` を `RouteError` より先に置く。`ApprovalRecordMissing` も `RouteError` の派生）
-_PLAN_STOPS: tuple[tuple[type[Exception], str, str], ...] = (
-    (ApprovalRecordMissing, plan_runner.APPROVAL_STALE, "プラン {name} を組めない: {exc}"),
-    (route.RouteUnsupported, "precondition", "プランのテンプレート {name} を組まない: {exc}"),
-    (route.RouteError, "invalid", "プランのテンプレート {name} を埋められない: {exc}"),
-    (GitError, "precondition", "プランのテンプレート {name} の省いた値を決められない: {exc}"),
-    (FactUnknown, "precondition", "プランのテンプレート {name} のレビューの起点を決められない: {exc}"),
-    (OSError, "precondition", "プラン {name} の保存先へ書けない: {exc}"),
-    (
-        worker_paths.EntryError,
-        "precondition",
-        "プラン {name} の保存先のファイル（" + VALUES_FILE + " など）を安全に読み書きできない: {exc}",
-    ),
-)
-
-
-def plan_failure(name: str, exc: Exception) -> Optional[dict[str, Any]]:
-    """プラン `name` を組めなかった例外の `stopped` の結果 JSON。分類に無い例外は None（呼び手が上げ直す）。
-
-    差し込みと作業の入力の欠け（`TemplateValuesMissing`・`KindInputsMissing`）は値を足して打ち直せば通るので precondition に
-    し、名前と出所を `items` に並べる（決定 4）。ほかの分類は工程から呼ぶ経路（`_call_plan`）と起動の前の確かめ
-    （`progress.run._start`）で同じである。
-    """
-    if isinstance(exc, plan_runs.UnitsStopped):
-        # 工程のステートマシンは `cause` だけを残すので、理由は `detail` の文に持たせる（#4369）
-        detail = f"プラン {name} を単位ごとに流せない: {exc.detail}"
-        return result.stopped(PLAN, exc.kind, detail, retry_after=exc.retry_after, items=exc.items)
-    if isinstance(exc, (TemplateValuesMissing, KindInputsMissing)):
-        detail = f"プラン {name} の差し込み {', '.join(exc.missing)} を決められない"
-        return result.stopped(PLAN, "precondition", detail, items=exc.items)
-    if isinstance(exc, github.GitHubError):
-        detail = f"プランのテンプレート {name} の差し込みを GitHub から読めない: {exc}"
-        return result.stopped(PLAN, _github_kind(exc), detail, retry_after=exc.retry_after)
-    if isinstance(exc, tickets_port.FAILURES):
-        return result.stopped(PLAN, tickets_port.stop_kind(exc), f"プラン {name} の対象のチケットを読めないか、その設定が足りない: {exc}")
-    found = next(((kind, form) for types, kind, form in _PLAN_STOPS if isinstance(exc, types)), None)
-    if found is not None:
-        return result.stopped(PLAN, found[0], found[1].format(name=name, exc=exc))
-    if isinstance(exc, internal.InternalError):
-        return result.stopped(PLAN, exc.kind, f"プラン {name} の前の回の結果を読めない: {exc}")
-    return None
 
 
 def _checked_dir(work_dir: Path) -> Path:

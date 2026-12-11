@@ -6,10 +6,13 @@
 3. 必須のチェックを待つ。テストが落ちたら最後の修正担当を起動し、直しのコミットがリファクタリング計画の対象範囲の
    外を変えていればマージせずに戻し、落ちたテストと範囲外のファイルを記録して `refused` で止める（#3038）
 4. 検査（テスト以外）の落ち・待ちの上限は、そのまま停止理由にする
+
+修正が必要だと判定した直後に修正担当を起動できるかを確かめ、できなければ何も変えずに `precondition` で止める（#5335）。
 """
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -24,16 +27,24 @@ CI_WAIT_POLICY = "test-run.ci-wait"
 CHECK_WAIT_POLICY = "test-triage.check-wait"
 # GitHub が衝突をまだ計算しているときに読み直す回数
 RECHECK_READS = 3
+# 周ごとに CI を待つ前に標準エラーへ出す 1 行（#4716）
+_WAITING = "最終ゲート: PR #{pr} の HEAD {sha} の CI を待つ（{round} 周目）"
 
 
 class GateStopped(Exception):
-    """最終ゲートが止まった。`kind` は停止理由の種類、`record` は最終ゲートの記録。"""
+    """最終ゲートが止まった。`kind` は停止理由の種類、`record` は最終ゲートの記録（`status` は常に `kind`）。"""
 
     def __init__(self, kind: str, detail: str, record: Optional[dict[str, Any]] = None) -> None:
         super().__init__(detail)
         self.kind = kind
         self.detail = detail
-        self.record = record if record is not None else {}
+        # 記録を渡さない停止でも、再開が読む `status` を欠かさない（#5335）
+        self.record: dict[str, Any] = dict(record) if record is not None else {}
+        self.record["status"] = kind
+
+
+# 最後の修正担当を起動できるかを確かめる（起動できなければ理由の文を返す）
+FixerCheck = Callable[[], Optional[str]]
 
 
 @dataclass(frozen=True)
@@ -44,10 +55,19 @@ class GateConfig:
     tests: tuple[str, ...]
     target_scope: tuple[str, ...]
     max_fix: int
+    # 直しが必要になった時点で呼ぶ
+    ready: FixerCheck = lambda: None
 
 
 # 最後の修正担当を起動する（落ちたテストを渡し、結果を出したかを返す）
 FixLauncher = Callable[[Sequence[str], int], bool]
+
+
+def require_fixer(check: FixerCheck, record: dict[str, Any]) -> None:
+    """修正担当を起動できなければ `precondition` で止める。直しの準備（作業場所の変更）より前に呼ぶ。"""
+    blocked = check()
+    if blocked is not None:
+        raise GateStopped("precondition", blocked, record)
 
 
 def send(g: git.Git, branch: str) -> str:
@@ -170,6 +190,8 @@ def run_gate(
     port = ci_port if ci_port is not None else CiPort()
     for round_no in range(cfg.max_fix + 1):  # noqa: NDF201 上限: 最終ゲートの周は cfg.max_fix + 1 回まで
         sha = send(g, cfg.branch)
+        # 待ちの途中でステップの上限に打ち切られても、何を待っていたかがログに残るように、待つ前に出す（#4716）
+        print(_WAITING.format(pr=cfg.pr, sha=sha, round=round_no + 1), file=sys.stderr, flush=True)
         ensure_mergeable(hub, cfg.pr, sleep)
         watched = port.wait(hub, sha, cfg)
         kind = watched.cause(cfg.tests)
@@ -178,6 +200,7 @@ def run_gate(
             return {**_record("passed", round_no, sha), "means": MEANS, "checks": list(cfg.required)}
         if kind != "test_failed" or round_no == cfg.max_fix:
             raise GateStopped(kind, f"最終ゲートの CI が通らない（{watched.reading.verdict}）", _record(kind, round_no, sha))
+        require_fixer(cfg.ready, _record("precondition", round_no, sha))
         source = ci.FailedTestSource.from_work(g.workdir())
         nodes = port.failed_tests(hub, watched, source)
         failed = nodes if nodes else _names(watched.reading.failed_tests)
