@@ -43,10 +43,27 @@ PROTECT, CHECK, LOWERED = "protect", "check", "lowered"
 RAISED_SEVERITY = "raised_severity"
 # 修正担当の会話を保存するかのキー（#4013）
 FIXER_SESSIONS = "fixer_sessions"
+# 修正担当に読ませる copy-dup の直し方の README の設定のキーと、その中のキー（#5233）
+COPY_DUP, COPY_DUP_KEYS = "copy_dup", ("code", "readme", "section")
+# 設定の値に置けない文字（指示のコマンドの単一引用符を崩す `'` と、改行などの制御文字）
+_UNQUOTABLE = re.compile(r"['\x00-\x1f\x7f]")
+# 読ませるセクションの見出しの行（1〜6 個の `#` と半角空白の後に文字がある ATX 見出し）
+_HEADING = re.compile(r"#{1,6} \s*\S")
+# 項目の文の、読む先を入れる場所
+_COPY_DUP_SLOT = re.compile(r"\{(commit|readme|section|code)\}")
 
 
 class ReviewDeclInvalid(ValueError):
     """`.ndf/review.json` の形が違うか、cross-review が読まないバージョンである。"""
+
+
+class CopyDupDecl(NamedTuple):
+    """`.ndf/review.json` の `copy_dup`（#5233）。`code` は対象のディレクトリ（`/` で終わり、リポジトリの根からの相対のパスが
+    `code` で始まるファイルが対象）、`readme` はリポジトリの根から README への相対のパス、`section` は読ませるセクションの見出しの行。"""
+
+    code: str
+    readme: str
+    section: str
 
 
 # 設定の `limits` のラウンドの数のキー（設計 PR の通常ラウンド・実装 PR の通常ラウンド・予備延長枠の基本の大きさ。#5120）
@@ -201,6 +218,32 @@ def fixer_sessions_of(raw: Mapping[str, Any], where: str) -> bool:
     if not isinstance(value, bool):
         raise ReviewDeclInvalid(f"{where} の {FIXER_SESSIONS} が {value!r}。true か false を書く")
     return value
+
+
+def copy_dup_of(raw: Mapping[str, Any], where: str) -> Optional[CopyDupDecl]:
+    """`.ndf/review.json` の中身から copy-dup の直し方の README の設定（#5233）。キーが無ければ None。形が違えば
+    `ReviewDeclInvalid`（どちらの側にも黙って倒さない。例外の文に書かれた値は載せない）。"""
+    if COPY_DUP not in raw:
+        return None
+    value = raw[COPY_DUP]
+    wrong = ReviewDeclInvalid(
+        f'{where} の {COPY_DUP} の形が違う（{{"code": "<対象のディレクトリ。/ で終わる>", "readme": "<README のパス>", '
+        '"section": "<## で始まる見出しの行>"} を書く。パスはリポジトリの根からの正規化した相対のパスで、\' と改行を含めない）'
+    )
+    if not isinstance(value, Mapping) or set(value) != set(COPY_DUP_KEYS):
+        raise wrong
+    texts = [value[key] for key in COPY_DUP_KEYS]
+    if not all(isinstance(t, str) and t and not _UNQUOTABLE.search(t) for t in texts):
+        raise wrong
+    code, readme, section = texts
+    if not code.endswith("/") or not _git_relative(code[:-1]) or not _git_relative(readme) or not _HEADING.match(section):
+        raise wrong
+    return CopyDupDecl(code, readme, section)
+
+
+def _git_relative(path: str) -> bool:
+    """`git show <コミット>:<パス>` と前方一致に使える、正規化した相対のパスか（`/` で始まらず、`:` と空・`.`・`..` の要素が無い）。"""
+    return not path.startswith("/") and ":" not in path and all(part not in ("", ".", "..") for part in path.split("/"))
 
 
 def _positive_finite(got: object) -> bool:
@@ -382,6 +425,12 @@ def fixer_failure_lines(tests: Sequence[tuple[str, str]], ci: Sequence[str] = ()
 def fixer_requirements_copy() -> str:
     """要求仕様のコピーを変える PR で、修正担当への指示に足すコピーへの指摘の扱い（#4543 の決定 7）。"""
     return str(_table()["document"]["requirements_copy"])
+
+
+def fixer_copy_dup(commit: str, decl: CopyDupDecl) -> str:
+    """設定したプロジェクトで修正担当への指示に足す、copy-dup の関数の指摘を直すときに `commit` の README のセクションを読ませる項目（#5233）。"""
+    values = {"commit": commit, **decl._asdict()}
+    return _COPY_DUP_SLOT.sub(lambda m: values[m.group(1)], str(_table()["document"][COPY_DUP]["fixer"]))
 
 
 def fixer_block(focus: Sequence[str], mvv: Optional[Snapshot] = None) -> list[str]:

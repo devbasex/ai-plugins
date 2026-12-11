@@ -78,7 +78,11 @@ PARTIAL_RULES: dict[str, Rule] = {budget.JOBS_RULE: budget.check_jobs}
 SPEC_RULES: dict[str, Rule] = {spec_docs.REVIEW_ITEMS: spec_docs.check_review_items}
 # ラチェットを当てる規則（件数が基準と同じなら違反にしない）: 規則の名前 → 規則。ほかの規則は 0 件を保つ。`--only` に名前が
 # 無ければ当てない（基準を読まず、下げない）
-RATCHETED: dict[str, Rule] = {copy_dup.RULE: copy_dup.check, words.MIGRATING_RULE: words.migrating}
+RATCHETED: dict[str, Rule] = {
+    copy_dup.RULE: copy_dup.check,
+    copy_dup.BODY_RULE: copy_dup.check_bodies,
+    words.MIGRATING_RULE: words.migrating,
+}
 # 件数が基準を超えた規則の理由に添える、箇所の見方
 LISTING = "変更したファイルと Git に追加していないファイルにある指摘を出す（全件は --only {rule} で出る）"
 
@@ -208,7 +212,7 @@ def ratcheted(
     """ラチェットを当てる規則ごとの指摘 `found` を基準と比べた結果。`written` があれば、減った件数へ基準を下げ、パスを足す。
 
     件数が基準と同じ規則の指摘は外す。増えた規則は理由と件数に加え、`base_ref`（無ければ `HEAD`）から変えたファイルと Git に
-    追加していないファイルにある指摘を残す。`listed` なら指摘をすべて残す。
+    追加していないファイルにある指摘（指摘ファイルか `related` が当たるもの）を残す。`listed` なら指摘をすべて残す。
     """
     path = contained(scope.plugin_root, ratchet.RATCHET_REL)
     counts = {rule: len(hits) for rule, hits in found.items()}
@@ -220,7 +224,7 @@ def ratcheted(
     why = ratchet.verdicts(counts, limits, _ratchet_base(scope, path, base_ref))
     over = {rule: f"{why[rule]}。{LISTING.format(rule=rule)}" for rule in why if counts[rule] > limits[rule].max}
     changed = _changed_paths(scope, base_ref) if over and not listed else frozenset()
-    kept = [f for rule in over for f in found[rule] if listed or f.path in changed]
+    kept = [f for rule in over for f in found[rule] if listed or not changed.isdisjoint((f.path, *f.related))]
     return kept + [Finding(rule, scope.rel(path), 1, text) for rule, text in {**why, **over}.items()]
 
 
