@@ -58,6 +58,16 @@ def test_5550_a_busy_notice_write_is_retried_by_the_same_keeper_without_starting
     assert len(fake.open_args) == 3 and len({a for a in fake.open_args}) == 1
 
 
+def test_5550_a_long_busy_spell_keeps_retrying_at_the_cap_without_overflowing(kit):
+    where, make = kit
+    fake = make([_failing()])
+    # 倍率 2 の累乗が浮動小数の上限を超える回数（1024 回目以降）まで混雑が続いても、頭打ちの間隔で試し直し続ける
+    fake.open_script = ["busy"] * 1100
+    got = keep.run(where, PLAN, fake.ports())
+    assert got["outcome"] == "gave_up" and len(fake.downs) == 1
+    assert fake.sleeps[:3] == [30, 60, 120] and set(fake.sleeps[2:]) == {120} and len(fake.sleeps) == 1100
+
+
 def test_5550_a_start_during_the_busy_retry_keeps_the_keeper_and_starts_the_next_child(kit):
     where, make = kit
     fake = make([_failing(), _Child([0], _done("completed"))])
@@ -198,24 +208,33 @@ def test_5550_holder_reads_the_pid_of_the_keep_lock(tmp_path):
     assert keep.holder(tmp_path) == 4321
 
 
-def test_5550_the_successor_record_is_marked_cleared_by_its_own_pid_only_and_dropped_when_the_process_is_gone(tmp_path):
+def test_5550_the_successor_record_is_marked_cleared_by_its_own_lineage_only_and_dropped_when_the_process_is_gone(tmp_path):
     assert keep.waiting_successor(tmp_path, lambda pid: True) is None
     keep.mark_successor(tmp_path, 501)
     assert keep.waiting_successor(tmp_path, lambda pid: True) == 501
-    keep.clear_successor(tmp_path, 502)
+    keep.clear_successor(tmp_path, {502})
     assert (tmp_path / keep.SUCCEED_FILE).exists()
     # 動いていない後継の記録は消して None
     assert keep.waiting_successor(tmp_path, lambda pid: False) is None
     assert not (tmp_path / keep.SUCCEED_FILE).exists()
+    # ランチャーの pid（501）は、後継の自分（502）の祖先として照らして消す
     keep.mark_successor(tmp_path, 501)
-    keep.clear_successor(tmp_path, 501)
+    keep.clear_successor(tmp_path, {502, 501})
     assert not (tmp_path / keep.SUCCEED_FILE).exists()
 
 
-def test_5550_a_successor_that_already_holds_the_lock_is_not_a_waiting_one(tmp_path):
-    keep.mark_successor(tmp_path, 501)
-    (tmp_path / keep.KEEP_LOCK).write_text("501")
-    assert keep.waiting_successor(tmp_path, lambda pid: True) is None
+def test_5550_the_lineage_holds_the_own_pid_and_the_parent_that_launched_it():
+    assert {os.getpid(), os.getppid()} <= keep.lineage()
+
+
+def test_5550_a_failed_successor_write_leaves_no_temporary_file(tmp_path, monkeypatch):
+    def broken(src, dst):
+        raise OSError("書けない")
+
+    monkeypatch.setattr(keep.os, "replace", broken)
+    with pytest.raises(OSError):
+        keep.mark_successor(tmp_path, 501)
+    assert list(tmp_path.iterdir()) == []
 
 
 @pytest.mark.parametrize("body", ["", "x", "[1]", '{"pid": "a"}', "{}"])
@@ -260,7 +279,8 @@ def test_5550_detach_adds_succeed_only_when_asked(tmp_path, monkeypatch):
 def test_5550_a_succeeding_keeper_waits_for_the_lock_and_clears_its_record_before_starting_a_child(kit, tmp_path, monkeypatch):
     where, make = kit
     record = tmp_path / "rec"
-    keep.mark_successor(record, os.getpid())
+    # `start` が書くのはランチャーの pid で、後継の自分の pid とは違う（ここでは親の pid をランチャーに見立てる）
+    keep.mark_successor(record, os.getppid())
     fake = make([_Child([0], _done("completed"))])
     seen = []
     real_spawn = fake.ports().spawn
@@ -278,17 +298,39 @@ def test_5550_a_succeeding_keeper_waits_for_the_lock_and_clears_its_record_befor
     assert waits == [1, 1] and seen == [False]
 
 
+def test_5550_a_succeeding_keeper_clears_its_record_inside_the_same_succession_that_takes_the_lock(kit, tmp_path, monkeypatch):
+    where, make = kit
+    record = tmp_path / "rec"
+    keep.mark_successor(record, os.getppid())
+    inside = []
+    real_hold = keep.hold_lock
+
+    def hold(rec, fd=None):
+        import fcntl
+
+        # 排他を取る瞬間に `succession` を持っている（`start` と `ensure` は記録と排他を食い違って読まない）
+        with (rec / keep.SUCCEED_LOCK).open("a+") as other, pytest.raises(BlockingIOError):
+            fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        inside.append(True)
+        return real_hold(rec, fd)
+
+    monkeypatch.setattr(keep, "hold_lock", hold)
+    fake = make([_Child([0], _done("completed"))])
+    assert keep.run(where, PLAN, fake.ports(), succeed=True)["outcome"] == "completed"
+    assert inside == [True] and not (record / keep.SUCCEED_FILE).exists()
+
+
 def test_5550_a_succeeding_keeper_that_cannot_take_the_lock_clears_only_its_record_and_ends_as_already(kit, tmp_path, monkeypatch):
     where, make = kit
     record = tmp_path / "rec"
     held = keep.hold_lock(record)
-    keep.mark_successor(record, os.getpid())
+    keep.mark_successor(record, os.getppid())
     ports, _ = _clocked()
     fake = make([])
     ports = keep.Ports(**{**fake.ports().__dict__, "sleep": ports.sleep, "clock": ports.clock})
     assert keep.run(where, PLAN, ports, succeed=True) == {"outcome": "already"}
     assert not (record / keep.SUCCEED_FILE).exists()
-    keep.mark_successor(record, os.getpid() + 1)
+    keep.mark_successor(record, max(keep.lineage()) + 1)
     assert keep.run(where, PLAN, ports, succeed=True) == {"outcome": "already"}
     assert (record / keep.SUCCEED_FILE).exists()
     held.close()
@@ -373,15 +415,17 @@ def test_5550_start_after_the_successor_took_the_lock_does_not_launch_and_leaves
     held = keep.hold_lock(start.record)
     start.start(down_keeper=os.getpid())
     held.close()
-    # 後継が排他を取り、自分の記録を消す（pid を自分のものとして書く）
+    # 後継が排他を取り、自分の記録を消す。排他に書く pid（9100。Python）は、記録したランチャーの pid（9000）と違う
     successor = keep.hold_lock(start.record)
     successor.seek(0)
     successor.truncate(0)
-    successor.write("9000")
+    successor.write("9100")
     successor.flush()
-    keep.clear_successor(start.record, 9000)
+    keep.clear_successor(start.record, {9100, 9000})
     assert start.start(down_keeper=os.getpid()) is None and start.launched == [(9000, True)]
     assert not (start.record / keep.SUCCEED_FILE).exists()
+    # 引き継いだ見守りプロセス（9100）が次の知らせを書いて終わる途中の `start` は、次の後継を起動する
+    assert start.start(down_keeper=9100) == 9001 and start.launched == [(9000, True), (9001, True)]
     successor.close()
 
 

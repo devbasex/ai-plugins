@@ -21,7 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import IO, Any, Optional
@@ -227,8 +227,16 @@ def alive(record: Path) -> bool:
         return not durable_locks.try_flock(handle, fcntl.LOCK_EX)
 
 
-def hold_lock_until(record: Path, seconds: float, interval: float, ports: "Ports", fd: Optional[int] = None) -> Optional[IO[str]]:
-    """`hold_lock` が取れるまで `interval` 秒おきに `seconds` 秒まで試す（上限ちょうどで最後に 1 回試す）。取れなければ None。"""
+def hold_lock_until(
+    record: Path,
+    seconds: float,
+    interval: float,
+    ports: "Ports",
+    fd: Optional[int] = None,
+    take: Optional[Callable[[Path, Optional[int]], Optional[IO[str]]]] = None,
+) -> Optional[IO[str]]:
+    """`take`（既定は `hold_lock`）が取れるまで `interval` 秒おきに `seconds` 秒まで試す（上限ちょうどで最後に 1 回試す）。
+    取れなければ None。"""
     deadline = ports.clock() + seconds
     # 上限の時刻ちょうどで最後に 1 回試して止める。待ちは `ports.sleep`、時刻は `ports.clock`
     retrying = tenacity.Retrying(
@@ -238,7 +246,7 @@ def hold_lock_until(record: Path, seconds: float, interval: float, ports: "Ports
         sleep=ports.sleep,
         retry_error_callback=lambda _: None,
     )
-    return retrying(hold_lock, record, fd)
+    return retrying(take or hold_lock, record, fd)
 
 
 def holder(record: Path) -> Optional[int]:
@@ -264,6 +272,16 @@ def _pid_alive(pid: int) -> bool:
     return psutil.pid_exists(pid)
 
 
+def lineage() -> set[int]:
+    """自分と祖先のプロセスの pid。`start` が `keep.succeed` に書くのは切り離して起動したランチャーの pid である。`bin/ndf` は
+    `uv run` を exec し、`uv run` は Python を子として起動するので、後継の Python の pid とは違い、祖先の側に入る。"""
+    me = psutil.Process()
+    try:
+        return {me.pid, *(p.pid for p in me.parents())}
+    except psutil.Error:  # noqa: NDF401 プロセス: 祖先を読めないときは自分の pid だけで照らす
+        return {me.pid}
+
+
 def _successor(record: Path) -> Optional[int]:
     try:
         got = json.loads((record / SUCCEED_FILE).read_text(encoding="utf-8")).get("pid")
@@ -273,8 +291,9 @@ def _successor(record: Path) -> Optional[int]:
 
 
 def waiting_successor(record: Path, running: Optional[Callable[[int], bool]] = None) -> Optional[int]:
-    """排他を待っている後継の pid。`succession` の中で呼ぶ。後継が排他を取った後・記録が無い／壊れているときは None。
+    """排他を待っている後継（のランチャー）の pid。`succession` の中で呼ぶ。記録が無い／壊れているときは None。
 
+    後継は排他を取るのと記録を消すのを同じ `succession` の中で行う（`run`）ので、記録があれば、まだ排他を取っていない。
     記録の pid のプロセスが動いていなければ、記録を消して None を返す（異常終了で消せなかった記録の片付け）。
     """
     pid = _successor(record)
@@ -283,21 +302,26 @@ def waiting_successor(record: Path, running: Optional[Callable[[int], bool]] = N
     if not (running or _pid_alive)(pid):
         (record / SUCCEED_FILE).unlink(missing_ok=True)
         return None
-    return None if holder(record) == pid else pid
+    return pid
 
 
 def mark_successor(record: Path, pid: int) -> None:
-    """後継の pid を `keep.succeed` へ書く（`succession` の中で。一時ファイルを置き換える形）。"""
+    """後継のランチャーの pid を `keep.succeed` へ書く（`succession` の中で。一時ファイルを置き換える形）。
+    書けなければ一時ファイルを消してから例外を上げる。"""
     record.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=record, prefix=f"{SUCCEED_FILE}.")
-    with os.fdopen(fd, "w", encoding="utf-8") as out:
-        json.dump({"pid": pid}, out)
-    os.replace(tmp, record / SUCCEED_FILE)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            json.dump({"pid": pid}, out)
+        os.replace(tmp, record / SUCCEED_FILE)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
-def clear_successor(record: Path, pid: int) -> None:
-    """`keep.succeed` の pid が `pid` と同じときだけ消す（`succession` の中で）。"""
-    if _successor(record) == pid:
+def clear_successor(record: Path, mine: Collection[int]) -> None:
+    """`keep.succeed` の pid が `mine`（後継の自分と祖先の pid。`lineage`）に入るときだけ消す（`succession` の中で）。"""
+    if _successor(record) in mine:
         (record / SUCCEED_FILE).unlink(missing_ok=True)
 
 
@@ -343,10 +367,14 @@ def ensure(where: plan_run.Where, plan: str, view: lane.PlanView, environ: Mappi
     record = plan_run.record_dir(where.cwd, plan)
     if alive(record):
         return "up", None
-    saved = read_start(record)
-    if saved is None or not keep_decide.restartable(saved["counted"], gave_up_open(view)):
-        return "down", keep_decide.KEEPER_DOWN.format(plan=plan)
-    detach(plan, Path(saved["cwd"]), restart_env(environ, saved))
+    # 前の見守りプロセスが排他を放してから後継が取るまでの間は、待っている後継を見守りプロセスとして数える（`start` と同じ排他で判断する）
+    with succession(record):
+        if alive(record) or waiting_successor(record) is not None:
+            return "up", None
+        saved = read_start(record)
+        if saved is None or not keep_decide.restartable(saved["counted"], gave_up_open(view)):
+            return "down", keep_decide.KEEPER_DOWN.format(plan=plan)
+        detach(plan, Path(saved["cwd"]), restart_env(environ, saved))
     return "restarted", None
 
 
@@ -539,14 +567,25 @@ def run(where: plan_run.Where, plan: str, ports: Ports = PORTS, lock_fd: Optiona
     （`already`。何もしない）ときである。移行（`migrate`）では、子を止めて排他を引き継げるようにし、導入済みのバージョンの
     `ndf lanes keep` へ自分を置き換える（戻らない。差し替えた口が戻ったときは `migrated`）。
 
-    `succeed` が真なら前の見守りプロセスの後継で、排他を待たずに終わらず、`plan.keep-succeed` の秒まで空くのを待つ。取れても
-    取れなくても、子を起動する前（か終わる前）に、`start` が書いた自分の後継の記録（`keep.succeed`）を消す。
+    `succeed` が真なら前の見守りプロセスの後継で、排他を待たずに終わらず、`plan.keep-succeed` の秒まで空くのを待つ。`start` が書いた
+    自分の後継の記録（`keep.succeed`。ランチャーの pid なので自分と祖先の pid で照らす）は、排他を取るのと同じ `succession` の中で
+    消す（`start` と `ensure` が、排他を取った後継を待っている後継と数えない）。取れなければ終わる前に消す。
     """
     record = plan_run.record_dir(where.cwd, plan)
     if succeed:
-        lock = hold_lock_until(record, limits.seconds(SUCCEED_LIMITS), limits.value(SUCCEED_LIMITS, "interval"), ports, lock_fd)
-        with succession(record):
-            clear_successor(record, os.getpid())
+        mine = lineage()
+
+        def take(rec: Path, fd: Optional[int]) -> Optional[IO[str]]:
+            with succession(rec):
+                got = hold_lock(rec, fd)
+                if got is not None:
+                    clear_successor(rec, mine)
+                return got
+
+        lock = hold_lock_until(record, limits.seconds(SUCCEED_LIMITS), limits.value(SUCCEED_LIMITS, "interval"), ports, lock_fd, take)
+        if lock is None:
+            with succession(record):
+                clear_successor(record, mine)
     else:
         lock = hold_lock(record, lock_fd)
     if lock is None:
@@ -590,9 +629,10 @@ class _Keeper:
         # 読み直しで読めた、実行記録で失敗したこの計画の実行の ID（読めるまで None）
         self.reread: Optional[list[str]] = None
         # 最後に反映した `start` の位置（計画の事象の番号。この番号より後の `plan_resumed` は、まだ反映していない `start`）
-        # 計画の DB の混雑で書けなかった知らせ（次の見回りで、子を起動せずに書き込みだけを試し直す）と、試し直した回数
+        # 計画の DB の混雑で書けなかった知らせ（次の見回りで、子を起動せずに書き込みだけを試し直す）と、前回の試し直しの間隔
+        # （頭打ちで切った値を保つ。回数から倍率の累乗を求めると、回数の上限が無いので桁があふれる）
         self.pending_notice: Optional[_Notice] = None
-        self.busy_retries = 0
+        self.busy_interval: Optional[float] = None
 
     def loop(self) -> dict[str, Any]:
         """終わりの手が結果を置くまで、観測 → 判断 → 手を繰り返す。"""
@@ -755,7 +795,7 @@ class _Keeper:
             # 先に `start` が確定していた。採用した `plan_resumed` を次に抑えに使わないよう、その番号を目印にして続ける
             self.since, self.child = got, None
             self.state = replace(self.state, failures=0, last_error=None)
-            self.busy_retries = 0
+            self.busy_interval = None
             _runlog(self.record, "知らせを開く前に start が確定していたので、知らせを開かずに耐久ワークフローを起動し直す")
             return
         if notice.unreadable:
@@ -764,9 +804,9 @@ class _Keeper:
 
     def _retry_notice(self) -> None:
         """混雑で書けなかった知らせの書き込みだけを、`cause.store-busy` の間隔（倍々で頭打ち）の後に試し直す。回数の上限は持たない。"""
-        interval = limits.value(BUSY_LIMITS, "interval") * limits.value(BUSY_LIMITS, "factor") ** self.busy_retries
-        self.busy_retries += 1
-        self.ports.sleep(min(interval, limits.value(BUSY_LIMITS, "max_interval")))
+        first, factor, cap = (limits.value(BUSY_LIMITS, k) for k in ("interval", "factor", "max_interval"))
+        self.busy_interval = min(first if self.busy_interval is None else self.busy_interval * factor, cap)
+        self.ports.sleep(self.busy_interval)
         self._write_notice()
 
     def _hand_finish(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:

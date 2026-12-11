@@ -333,9 +333,12 @@ def _view(state="running", *requests):
     return SimpleNamespace(state=state, open_requests=lambda: list(requests))
 
 
-def _ensure(tmp_path, monkeypatch, view, saved=None, alive=False):
+def _ensure(tmp_path, monkeypatch, view, saved=None, alive=False, waiting=None):
     calls = []
     monkeypatch.setattr(keep, "alive", lambda record: alive)
+    monkeypatch.setattr(keep, "_pid_alive", lambda pid: True)
+    if waiting is not None:
+        keep.mark_successor(tmp_path / "rec", waiting)
     monkeypatch.setattr(keep, "detach", lambda plan, cwd, env: calls.append((plan, cwd, dict(env))) or 1)
     where = SimpleNamespace(cwd=tmp_path)
     monkeypatch.setattr(keep.plan_run, "record_dir", lambda cwd, plan: tmp_path / "rec")
@@ -354,6 +357,12 @@ def test_ensure_restarts_a_missing_keeper_in_the_saved_work_dir(tmp_path, monkey
 def test_ensure_does_nothing_when_the_keeper_is_alive_or_the_plan_is_not_running(tmp_path, monkeypatch):
     assert _ensure(tmp_path, monkeypatch, _view(), alive=True) == (("up", None), [])
     assert _ensure(tmp_path, monkeypatch, _view("paused")) == (("idle", None), [])
+
+
+def test_ensure_counts_a_successor_waiting_for_the_lock_as_a_running_keeper(tmp_path, monkeypatch):
+    # 前の見守りプロセスが排他を放してから後継が取るまでの間は、起動し直さない
+    got, calls = _ensure(tmp_path, monkeypatch, _view(), saved={"CLAUDE_CONFIG_DIR": "/c"}, waiting=9000)
+    assert got == ("up", None) and calls == []
 
 
 @pytest.mark.parametrize(
