@@ -70,6 +70,7 @@ NDF は、利用者が直接起動しない会話や処理を、利用者に代�
 含む:
 - Redmine の API キーを取り除く 3 か所（`ndf` の起動の直後の `take_key`・`session_env.child_env`・`hub.spawn_env`）を外すこと
 - キーが無いときの案内のうち、「`ndf relay run` が起動した会話にはキーを渡さない」の部分と、手順書の同じ回避の説明を外すこと
+- リリースの設定の手順が失敗したときに結果へ出す標準エラーの末尾で、キーの値を伏せること（キーを取り除かなくなると、この経路でキーが結果へ出るため。設計書の決定 3）
 
 含まない:
 - レーンで Redmine を使うこと。[#5574](https://github.com/devbasex/ai-plugins/issues/5574) で redmine-cli の設定ファイル（`~/.redmine-cli.yaml`）に任せる
@@ -79,7 +80,9 @@ NDF は、利用者が直接起動しない会話や処理を、利用者に代�
 - テスト・静的解析・リリースの設定の手順・配布結果の確認のコマンドへ渡す環境からキーを外すこと、許可リストで絞ること（[#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う）
 - レーンが受け継いだ Redmine の接続先とキーを、レーンの起動を依頼したプロセスのものと照らすこと
 
-**レビューの扱い。** 上の「含まない」と、利用者が 2026-12-11 に外した前の版の範囲（環境の切り分け・ソケットでの受け渡し・起動の排他・停止の通知・止める変数の一覧の生成）への指摘は、範囲外（利用者の判断で要求から外した）として見送り、受け入れ条件・設計・計画へ足さない。キーが子・テスト・リリースの手順へ届く危険（C1）は、設計書の「人へ残す判断」に載せ、設計承認ゲートで人が判断する。直すのは、この版の範囲の中で再現の手順を示せる誤りだけである。
+**レビューの扱い。** 利用者が 2026-12-11 に外した機能（上の「含まない」と、前の版の環境の切り分け・ソケットでの受け渡し・起動の排他・停止の通知・止める変数の一覧の生成）を足すよう求める指摘は、範囲外として見送る。これらは受け入れ条件・設計・計画へ足さない。
+
+一方、この変更でキーが新しく届く経路が開き、秘密や利用者のデータを守れなくなる問題は、範囲外を理由に見送らない。再現の手順がまだ無いことも、見送る理由にしない。こうした問題は、この変更の中で直すか、設計書の「人へ残す判断」に経路・理由・影響を書いて、設計承認ゲートで人が判断する。
 
 ## 前提
 
@@ -92,7 +95,8 @@ NDF は、利用者が直接起動しない会話や処理を、利用者に代�
 - [ ] 1. 前提: シェルに `REDMINE_API_KEY` と `REDMINE_URL` がある
       操作: そのシェルから `ndf relay run` でラッパーの会話を始める
       結果: 会話の claude のプロセスの環境に、2 つの変数がシェルと同じ値である
-- [ ] 2. リレーハブ（レーンの起動の依頼を受け、tmux のセッションの中にレーンのラッパーを起動するプロセス）がラッパーへ渡す環境（`hub.spawn_env` が作る）で、`REDMINE_API_KEY` を空文字にしない。起動を依頼した `ndf` のプロセスの環境にキーがあれば同じ値で入り、無ければ入れない（空文字で入れると、tmux のサーバーのグローバル環境にあるキーを打ち消す）
+- [ ] 2. リレーハブ（レーンの起動の依頼を受け、tmux のセッションの中にレーンのラッパーを起動するプロセス）がラッパーへ渡す環境（`hub.spawn_env` が作る）で、`REDMINE_API_KEY` を空文字にしない。依頼のキューを処理した `ndf` のプロセス（`hub.drain` を実行したプロセス）の環境にキーがあれば同じ値で入り、無ければ入れない（空文字で入れると、tmux のサーバーのグローバル環境にあるキーを打ち消す）
+      （2026-12-11 変更: 前は「起動を依頼した `ndf` のプロセスの環境」としていた。リレーハブは、依頼を出したプロセスではなく、キューを処理したプロセスの環境から作る。利用者は同じ日に環境の切り分けを要求から外したので、環境の出所を、依頼を処理したプロセスにそろえた）
 - [ ] 3. `REDMINE_API_KEY` を持つ環境で `ndf` が作業を任せた AI（環境変数 `NDF_AI_CHILD` が `1` の子）を起動すると、その子の環境に同じ値の `REDMINE_API_KEY` がある
 - [ ] 4. 見守りプロセスの環境に `REDMINE_API_KEY` があるとき、見守りプロセスが起動し直した耐久ワークフローの環境に、同じ値の `REDMINE_API_KEY` がある
 - [ ] 5. ラッパーが起動した会話で Redmine のキーが無いとき、NDF が止まって出す説明に「`ndf relay run` が起動した会話にはキーを渡さない」の案内が出ない
@@ -111,13 +115,13 @@ NDF は、利用者が直接起動しない会話や処理を、利用者に代�
 | 公開インタフェース | 変わる（互換あり）。コマンド・引数・結果の JSON は変わらない。NDF が起動する子が受け取る環境変数に Redmine の API キーが加わり、キーが無いときの停止の理由の文から、ラッパーの会話向けの案内が消える |
 | データ | 変わらない |
 | 既存の振る舞い | Redmine を使うリポジトリで、ラッパーの会話・作業を任せた AI・起動し直した耐久ワークフローがキーを受け取る。レーンは、tmux のサーバーの環境にキーがあれば受け取る |
-| 既存の振る舞い（テストとリリースの手順） | `ndf` の起動の直後にキーを取り除かなくなるので、プロジェクトのテストの設定（`test.env_allow`）でキーの名前を許可していれば、テストと静的解析のコマンドにもキーが渡る。リリースの設定の手順にも、`NPM_TOKEN` などほかの資格情報と同じくキーが渡る。資格情報すべての危険は [#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う |
+| 既存の振る舞い（テストとリリースの手順） | `ndf` の起動の直後にキーを取り除かなくなるので、NDF がリポジトリのコマンドを打つ所にもキーが渡る。`ndf route test` と cross-refactoring のテストの収集・検証、リリースの設定の手順には、許可の設定によらず常に渡る。cross-review のテストには、テストの設定（`test.env_allow`）でキーの名前を許可したときだけ渡り、配布結果の確認のコマンドには、その設定（`result.env`）に名前を書いたときだけ渡る。経路ごとの条件と、失敗の出力からキーが漏れないようにする扱いは、設計書の「影響と危険」にある。資格情報すべての受け渡しを絞ることは [#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う |
 
 ## 検証手段
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/adapters/test_redmine.py plugins/ndf/tests/adapters/test_redact_output.py plugins/ndf/tests/domains/relay/test_relay_redmine_key.py plugins/ndf/tests/progress/test_plan_keep.py plugins/ndf/tests/progress/test_run_tickets.py plugins/ndf/tests/domains/tickets plugins/ndf/tests/domains/records plugins/ndf/tests/domains/release/test_acceptance_ensure.py plugins/ndf/tests/core/test_issue_body.py plugins/ndf/tests/domains/backlog plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py -q -n 4` |
+| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/adapters/test_redmine.py plugins/ndf/tests/adapters/test_redact_output.py plugins/ndf/tests/domains/relay/test_relay_redmine_key.py plugins/ndf/tests/progress/test_plan_keep.py plugins/ndf/tests/progress/test_run_tickets.py plugins/ndf/tests/domains/tickets plugins/ndf/tests/domains/records plugins/ndf/tests/domains/release/test_acceptance_ensure.py plugins/ndf/tests/domains/release/test_release_files.py plugins/ndf/tests/core/test_issue_body.py plugins/ndf/tests/domains/backlog plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py -q -n 4` |
 | 手動確認 | 下の「リリース後の確認の計画」のとおり |
 
 受け入れ条件ごとのテスト:
@@ -130,12 +134,24 @@ NDF は、利用者が直接起動しない会話や処理を、利用者に代�
 
 ## リリース後の確認の計画
 
-配ったバージョンで確かめ、結果を、確かめた日付・バージョン・手段とともに、この Issue（ https://github.com/devbasex/ai-plugins/issues/5591 ）の本文の「リリース後の確認」に書く。確かめていない条件は、済んだと記録しない。値そのものは表示しない。比べるときは、変数ごとに「未設定」「空文字」「値のハッシュの先頭 12 文字」のどれかを出す次のコマンドを使う: `for v in REDMINE_API_KEY REDMINE_URL; do if [ -z "${!v+x}" ]; then echo "$v 未設定"; elif [ -z "${!v}" ]; then echo "$v 空文字"; else printf '%s ' "$v"; printf '%s' "${!v}" | sha256sum | cut -c1-12; fi; done`
+配ったバージョンで確かめ、結果を、確かめた日付・バージョン・手段とともに、この Issue（ https://github.com/devbasex/ai-plugins/issues/5591 ）の本文の「リリース後の確認」に書く。確かめていない条件は、済んだと記録しない。値そのものは表示しない。
+
+比べるときは、利用中のシェルから Bash で比較のコマンドを実行する。コマンドは、変数ごとに「未設定」「空文字」「値のハッシュの先頭 12 文字」のどれかを出す。Bash の構文を使うので、zsh・fish などのシェルでも `bash -c` ごと貼り付ける。
+
+```sh
+bash -c 'for v in REDMINE_API_KEY REDMINE_URL; do if [ -z "${!v+x}" ]; then echo "$v 未設定"; elif [ -z "${!v}" ]; then echo "$v 空文字"; else printf "%s " "$v"; printf "%s" "${!v}" | sha256sum | cut -c1-12; fi; done'
+```
+
+あるプロセスの環境を比べるときは、そのプロセスの番号 `<pid>` を指定して次のコマンドを打つ。シェルを経由せずに、そのプロセス自身の環境を読む。
+
+```sh
+bash -c 'for v in REDMINE_API_KEY REDMINE_URL; do x=$(tr "\0" "\n" < /proc/<pid>/environ | grep "^$v=" | head -n1); if [ -z "$x" ]; then echo "$v 未設定"; elif [ "$x" = "$v=" ]; then echo "$v 空文字"; else printf "%s " "$v"; printf "%s" "${x#*=}" | sha256sum | cut -c1-12; fi; done'
+```
 
 | 条件 | 経路を動かすバージョン | 確かめる時点 |
 | --- | --- | --- |
-| 1. 利用者が Redmine の 2 つの変数を入れたシェルから `ndf relay run` で会話を始め、シェルと会話の中で上のコマンドの出力が一致する | 配ったバージョン | このリリースの後 |
-| 3. Redmine を使うリポジトリで cross-review を動かし、相手役が Redmine のチケットを読める。相手役の CLI が環境をシェルのコマンドへ渡すかは CLI の設定で決まる（設計書の「未確認のまま残ること」） | 配ったバージョン | このリリースの後、Redmine を使うリポジトリで初めて cross-review を動かした時 |
+| 1. 利用者が Redmine の 2 つの変数を入れたシェルから `ndf relay run` で会話を始め、シェルと会話の中で上の 1 つ目のコマンドの出力が一致する | 配ったバージョン | このリリースの後 |
+| 3. 利用者が Redmine の 2 つの変数を入れたシェルから、Redmine を使うリポジトリで cross-review を動かす。相手役の CLI（codex・kiro）のプロセスの番号を `pgrep -af codex` などで調べ、上の 2 つ目のコマンドの出力が、シェルでの 1 つ目のコマンドの出力と一致する。チケットを読めるかでは確かめない（キーが無くても手元のコピーを読めてしまうため）。相手役の CLI がシェルのコマンドへ環境を渡すかは CLI の設定で決まるので、条件 3 とは別の確認結果として記録する（設計書の「未確認のまま残ること」） | 配ったバージョン | このリリースの後、Redmine を使うリポジトリで初めて cross-review を動かした時 |
 | 4. Redmine の接続先とキーを持つ見守りプロセスが中断した計画を起動し直した時に、起動し直した耐久ワークフローで Redmine の工程が進む | 配ったバージョン | このリリースの後、初めて起動し直しが起きた時 |
 | 2・5. リリースの前の自動テストで確かめる。配ったバージョンでは、条件 1 の確認の中で会話が普段どおり始まることを合わせて見る | 配ったバージョン | このリリースの後 |
 

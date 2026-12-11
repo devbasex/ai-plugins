@@ -11,8 +11,8 @@
 | ラッパーの会話 | 利用者が `ndf relay run`（`claude` の alias）で始めた claude の会話。ラッパーが会話を起動し、区切りで起動し直す |
 | 作業を任せた AI | `ndf` が工程の中で起動する claude・codex などの子のプロセス（環境変数 `NDF_AI_CHILD` が `1`） |
 | 見守りプロセスと耐久ワークフロー | 耐久ワークフローは、並列開発計画のレーンの起動と監視を中断しても続きから再開できる処理（`ndf lanes run`）。見守りプロセス（`ndf lanes keep`）は、それを子として起動し、止まったら起動し直す |
-| リレーハブ | 並列開発計画のレーンの起動の依頼を受け、tmux のセッションの中にレーンのラッパーを起動するプロセス。ラッパーへ渡す環境は、依頼した `ndf` のプロセスの環境から `hub.spawn_env` が作る |
-| リリースの設定の手順 | リポジトリに固有のリリースの手順（`.ndf/release.json` の `steps`）。リリースの承認の後に、CD の workflow が `ndf release-steps` で打つコマンドの並び |
+| リレーハブ | 並列開発計画のレーンの起動の依頼を受け、tmux のセッションの中にレーンのラッパーを起動するプロセス。ラッパーへ渡す環境は、依頼のキューを処理した `ndf` のプロセス（`hub.drain` を実行したプロセス）の環境 `ctx.environ` から `hub.spawn_env` が作る。依頼を出したプロセスの環境ではない |
+| リリースの設定の手順 | リポジトリ固有のリリース手順（`.ndf/release.json` の `steps`）。`ndf release-steps assemble` が、承認対象のリリース PR を作る前に実行する（`trusted_steps.run_steps` → `ndf_settings.run_step`）。そのため、リリースの承認より前にキーを受け取る |
 
 利用者のシェルにある Redmine の API キーは、次の図の ✕ の所で落ちる。
 
@@ -63,7 +63,7 @@ graph TD
 | 子 | 環境を作る処理 | この変更の後 |
 | --- | --- | --- |
 | ラッパーが起動する claude の会話 | `session_env.child_env` | 親の環境のキーが同じ値で入る（受け入れ条件 1） |
-| レーンのラッパー | `hub.spawn_env` → tmux のクライアントの環境 | キーを空文字で上書きしない（受け入れ条件 2）。tmux のサーバーを新しく起動するときは依頼元の値がグローバル環境に入り、動いているサーバーでは今のグローバル環境のまま |
+| レーンのラッパー | `hub.drain` → `hub.spawn_env` → tmux のクライアントの環境 | キーを空文字で上書きしない（受け入れ条件 2）。tmux のサーバーを新しく起動するときは、キューを処理したプロセスの値がグローバル環境に入る。動いているサーバーでは今のグローバル環境のまま |
 | 作業を任せた AI | `run_log.child_process_env`（親の環境に `NDF_AI_CHILD=1` を足す） | `ndf` のプロセスの環境にキーが残るので入る（受け入れ条件 3） |
 | 見守りプロセスが起動し直す耐久ワークフロー | `progress/plan/keep.py` の `restart_env` | `restart_env` は表の列 `child`・`keeper` を持つ行だけを外し、Redmine の行は持たないので、見守りプロセスの環境のキーが入る（受け入れ条件 4） |
 
@@ -82,6 +82,13 @@ graph TD
 - **理由**: キーを渡すようにすると、「ラッパーが起動した会話にはキーを渡さない」は事実と食い違う
 - **採らなかった案**: `keyed_start_hint` を残して空文字を返す。呼び手の無意味な連結が残る
 
+### 決定 3: リリースの設定の手順が失敗したときの出力で、キーの値を伏せる
+
+- **決めたこと**: `ndf_settings.run_step` は、失敗した手順の標準エラーの末尾を `StepFailed` に入れる前に、`run_log.redact_output` で伏せる。伏せる値は `secret_values` が環境から読むので、環境にある 8 文字以上の `REDMINE_API_KEY` が対象になる
+- **理由**: この変更の前は、`take_key` が起動の直後にキーを環境から外していたので、手順の子にキーは渡らなかった。この変更の後は、`step_env` が外すのは GitHub の認証の値と `GIT_CONFIG_*` だけなので、手順にキーが渡る。手順がキーを表示して失敗すると、標準エラーの末尾が `StepFailed` に入り、`release-steps` の CLI が `result.emit` でそのまま出す。`result.emit` は値を伏せないので、端末や CI のログにキーが出る。この経路は `run_log` の伏せる処理を通らない。MVV の Value 12（秘密をログ・結果・記録・コミットに書き出さない）を守るため、この変更で開く経路はこの変更の中で塞ぐ
+- **採らなかった案**: `step_env` でキーを外す。手順へ渡す環境を絞ることは [#5610](https://github.com/devbasex/ai-plugins/issues/5610) で、資格情報すべてについて扱う。この設計は書き出しだけを塞ぐ
+- **採らなかった案**: `result.emit` で全結果を伏せる。すべての CLI の出力に効き、この変更の範囲を超える
+
 ## 影響と危険
 
 - **働く範囲**: NDF のプラグインを使うすべてのリポジトリ。Redmine を使わないリポジトリでは、キーが無いので動きは変わらない
@@ -91,11 +98,27 @@ graph TD
 | 壊れうる箇所 | 扱い |
 | --- | --- |
 | 作業を任せた AI の環境にキーが入り、AI がチケットへ直接書ける | GitHub Issues で `gh` を使える今の状態と同じ扱いにする。書き込んでよいのは既存の書き込みの規則（共通原則 C8）を満たすときだけである。接続先をリポジトリの設定ファイルで変えられないようにする今の検査（`tickets/read.py` の `client_of`）は残す |
-| `ndf` の起動の直後にキーを取り除かなくなるので、テストの設定（`test.env_allow`）でキーの名前を許可していればテストと静的解析にキーが渡り、リリースの設定の手順にも渡る | テストへ渡す変数は、プロジェクトが許可した名前だけである今の規則のまま（`testing/slots.py` の `allowed_env`）。リリースの手順は `NPM_TOKEN` などほかの資格情報と同じ扱いにし、危険は [#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う |
+| `ndf` の起動の直後にキーを取り除かなくなるので、NDF が打つリポジトリ側のコマンドにキーが渡る。経路と条件は、この表の下の「キーが届くリポジトリ側のコマンド」にある | 受け渡しを絞ることはしない。資格情報すべての受け渡しは [#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う。渡る範囲は「人へ残す判断」の C1 に載せ、設計承認ゲートで人が判断する |
+| リリースの設定の手順がキーを表示して失敗すると、標準エラーの末尾が `StepFailed` から `release-steps` の結果へそのまま出る | 決定 3 で、`StepFailed` に入れる前に伏せる |
+| テストが落ちたときの出力の末尾（`round_tests._output_tail`）が、cross-review の修正担当の AI の入力へ入る。テストがキーを表示すると、その値も入る | 修正担当の AI は同じ利用者の権限で動き、この変更の後は自分の環境にもキーを持つ（要求仕様書の前提 1）。そのため新たに守る相手ではない。cross-review のテストにキーが渡るのは `test.env_allow` で許可したときだけである。経路は「人へ残す判断」の C1 に載せる |
 | 実行ログで、8 文字以上のキーが伏せられなくなる | 伏せる値は `secret_values` が環境から読むので、キーが環境に残れば今と同じく伏せる。`test_redact_output.py` が縛る |
 | 開発者のシェルに実物の `REDMINE_API_KEY` があると、テストがそのキーを読む | テストの共通の準備（`plugins/ndf/tests/conftest.py`）でこの変数を外す |
-| レーンにキーが届かない（tmux のサーバーがキーの無い環境で起動済み） | 保証しない（範囲外）。サーバーを起動し直せば、依頼元の環境で起動する |
+| レーンにキーが届かない（tmux のサーバーがキーの無い環境で起動済み） | 保証しない（範囲外）。サーバーを起動し直せば、キューを処理したプロセスの環境で起動する |
+| 既に動いている tmux のサーバー（ソケット `ndf-lanes`。リポジトリをまたいで共有する）が以前のキーを持ったまま、別の Redmine 向けのレーンを起動すると、以前のキーと今回の `REDMINE_URL` が組み合わさる。`new_session_args` は、秘密でない `REDMINE_URL` を `-e` で今回の値にするが、秘密の `REDMINE_API_KEY` は渡さないため、キーだけがサーバーの古い値のまま残る。`issues.redmine.url` は任意の設定で、設定していても今回の URL と一致すれば `client_of` の検査を通る。そのため、以前の Redmine のキーが今回の Redmine へ送られる。同じ番号の別のチケットを読み書きすることもある | この設計では照らし合わせない（要求仕様書の「含まない」の最後の項目）。この変更の前は、リレーハブがキーを空文字にしていたので、この組は起きなかった。この変更で新しく開く経路なので、残る危険として「人へ残す判断」の C1 に載せ、設計承認ゲートで人が判断する。避けるには、別の Redmine 向けのレーンを起動する前に tmux のサーバーを止める（`tmux -L ndf-lanes kill-server`）。承認者が受け入れない場合の対処の案は、レーンへ渡すキーと URL を、キューを処理したプロセスの環境の組として `-e` で渡すことである |
+| 作業を任せた AI がキーを受け取るので、`ndf loop acceptance record` の書き込み先が変わる。この変更の前は、キーの無い子は確認の記録を手元に保留した（`save_pending`）。この変更の後は、キーを持つ子が `flush_pending` と `issue_body.rewrite` で、過去に保留した分とともに Redmine のチケットの本文へ書く | 既存の分岐をそのまま使い、コードは変えない。利用者のデータ（チケットの本文）を子が書き換えるようになるので、「人へ残す判断」の C3 に載せ、設計承認ゲートで人が判断する |
 | [#5574](https://github.com/devbasex/ai-plugins/issues/5574) が同じ Redmine のアダプターを消す予定である | 先に入れた方に後の方が合わせる。この設計の変更は削るものが中心で、競合は小さい |
+
+### キーが届くリポジトリ側のコマンド
+
+この変更の後、親の環境にキーがあれば、次のコマンドにキーが渡る。「常に渡る」経路は親の環境をそのまま渡すので、テストの設定の許可とは関係がない。
+
+| 経路 | 環境を作る所 | キーが渡る条件 | 失敗の出力の行き先 |
+| --- | --- | --- | --- |
+| `ndf route test`（`test-slot` が打つテストのコマンド） | `testing/command.py` の `_run_child`（`{**os.environ, ...}`） | 常に渡る | 子の出力は呼び手の端末へそのまま出る |
+| cross-refactoring のテストの一覧の収集と検証 | `slots.run_command` に `env` を渡さない（`domains/crossrefactor/collect.py`・`verify.py`）ので `os.environ` | 常に渡る | 収集と検証の結果 |
+| cross-review が選んで打つテスト | `domains/crossreview/round_tests.py` が `slots.allowed_env` で作る | `test.env_allow` でキーの名前を許可したときだけ | 出力の末尾が修正担当の AI の入力へ入る |
+| リリースの設定の手順 | `ndf_settings.step_env`（GitHub の認証の値と `GIT_CONFIG_*` だけを外す） | 常に渡る。リリースの承認より前に、`ndf release-steps assemble` が実行する | 標準エラーの末尾が `StepFailed` から結果へ出る。決定 3 で伏せる |
+| 配布結果の確認のコマンド | `domains/release/delivery_confirm.py` | 設定の `result.env` にキーの名前を書いたときだけ | 確認の結果 |
 
 ### 代表のリポジトリでの振る舞い
 
@@ -116,15 +139,16 @@ graph TD
 | 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
 | 1 | 通常の入口（`ndf.__main__` の起動処理）を通った後も `os.environ` に `REDMINE_API_KEY` と `REDMINE_URL` が残り、`child_env` の返りに同じ値で入る | 起動の直後か `child_env` でキーを外すと落ちる |
-| 2 | `spawn_env` の返りに、親の環境のキーが同じ値で入り、親に無ければ `REDMINE_API_KEY` の項目が無い | キーを空文字で入れると落ちる |
+| 2 | `drain` を実行したプロセスの環境（`ctx.environ`）にキーがあるとき、`drain` が偽の起動処理へ渡した環境に同じ値で入る。キーが無ければ `REDMINE_API_KEY` の項目が無い | キーを空文字で入れると落ちる。`drain` が `ctx.environ` 以外の環境を `spawn_env` へ渡すと落ちる |
 | 3 | 通常の入口を通った後に `run_log.child_process_env` で作った環境に、同じ値のキーがある | 起動の直後にキーを外すと落ちる |
 | 4 | 見守りプロセスの環境にキーがあるとき、`restart_env` の返りに同じ値で入る | `restart_env` か起動の直後でキーを外すと落ちる |
 | 5 | `NDF_RELAY_DIR` がある環境でキーが無いとき、停止理由を組む箇所の文に「`command claude`」も「`ndf relay run` が起動した会話」も無い | 案内を残すと落ちる |
 | 前提 2（退行） | 環境にある 8 文字以上の `REDMINE_API_KEY` の値が、実行ログで伏せられる | `secret_values` が表の `secret` を読まなくなると落ちる |
+| 決定 3 | 環境にダミーの `REDMINE_API_KEY` を置き、そのキーを標準エラーに出して失敗する手順を `run_step` に渡すと、`StepFailed` の文にダミーの値が無く、伏せた印がある | `run_step` が標準エラーの末尾を伏せずに入れると落ちる |
 
 ## どこを変えるか
 
-詳細設計はこのセクションに畳む。新設する関数 0・シグネチャを変える関数 0 のため（消す関数は `take_key`・`keyed_start_hint`・`add_secret` の 3 つ）。
+詳細設計はこのセクションに畳む。新設する関数 0・シグネチャを変える関数 0 のため（消す関数は `take_key`・`keyed_start_hint`・`add_secret` の 3 つ。`run_step` は中身だけを変える）。
 
 | ファイル | 変える中身 | 決定 |
 | --- | --- | --- |
@@ -134,20 +158,23 @@ graph TD
 | `plugins/ndf/src/ndf/domains/relay/session_env.py` | `child_env` の `out.pop(redmine.KEY_ENV, None)` の行と、ほかに使う所の無い `from ndf.adapters import redmine` を消す | 1 |
 | `plugins/ndf/src/ndf/domains/relay/hub.py` | `spawn_env` の `env[redmine.KEY_ENV] = ""` の行と、ほかに使う所の無い `from ndf.adapters import redmine` を消す | 1 |
 | `plugins/ndf/src/ndf/domains/release/acceptance_record.py`・`domains/records/issues_entry.py`・`domains/records/close_release.py`・`domains/tickets/read.py` | 停止理由の文から `redmine.keyed_start_hint()` の連結を外す。`read.py` の `read_copy` は「キーを持つ会話で `ndf tickets show <番号>` を打つ」だけにする | 2 |
+| `plugins/ndf/src/ndf/domains/release/ndf_settings.py` | `run_step` が `StepFailed` に入れる標準エラーの末尾を `run_log.redact_output` で伏せる | 3 |
 | `plugins/ndf/skills/development-workflow/references/issue-trackers.md` | セクション 1 の「工程を進められる会話」の行、「ラッパーを通さずに会話を始める」の段落と `command claude` の例、「次のプロセスは API キーを持たない」の表を、決定 2 の説明に書き直す | 2 |
-| テスト | `plugins/ndf/tests/conftest.py` で `REDMINE_API_KEY` を外す。`redmine._held` を差し替えるテストは `monkeypatch.setenv`・`delenv` に、`run_log._extra_secrets` を差し替えるテストはその行を消す形に直す。`take_key` のテストと「`command claude` が出る」を確かめるテストは、受け入れ条件 1〜5 のテストへ置き換える | 1・2 |
+| テスト | `plugins/ndf/tests/conftest.py` で `REDMINE_API_KEY` を外す。`redmine._held` を差し替えるテストは `monkeypatch.setenv`・`delenv` に、`run_log._extra_secrets` を差し替えるテストはその行を消す形に直す。`take_key` のテストと「`command claude` が出る」を確かめるテストは、受け入れ条件 1〜5 のテストへ置き換える。決定 3 のテストを `plugins/ndf/tests/domains/release/test_release_files.py` に足す | 1・2・3 |
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5591 | 実装する | — | `plugins/ndf/src/ndf/__main__.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/adapters/run_log.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/records/issues_entry.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/tickets/read.py`、`plugins/ndf/skills/development-workflow/references/issue-trackers.md`、`plugins/ndf/tests/conftest.py`、`plugins/ndf/tests/adapters/test_redmine.py`、`plugins/ndf/tests/adapters/test_redact_output.py`、`plugins/ndf/tests/domains/relay/test_relay_redmine_key.py`、`plugins/ndf/tests/progress/test_plan_keep.py`、`plugins/ndf/tests/progress/test_run_tickets.py`、`plugins/ndf/tests/core/test_issue_body.py`、`plugins/ndf/tests/domains/backlog/conftest.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py`、`plugins/ndf/tests/domains/records/test_issues_ticket_states.py`、`plugins/ndf/tests/domains/records/test_close_release_tickets.py`、`plugins/ndf/tests/domains/release/test_acceptance_ensure.py`、`plugins/ndf/tests/domains/tickets/test_read.py`、`plugins/ndf/tests/domains/tickets/test_cli.py`、`plugins/ndf/tests/domains/tickets/test_write.py`、`plugins/ndf/tests/support/tickets_world.py` |
+| #5591 | 実装する | — | `plugins/ndf/src/ndf/__main__.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/adapters/run_log.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/records/issues_entry.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/tickets/read.py`、`plugins/ndf/src/ndf/domains/release/ndf_settings.py`、`plugins/ndf/skills/development-workflow/references/issue-trackers.md`、`plugins/ndf/tests/conftest.py`、`plugins/ndf/tests/adapters/test_redmine.py`、`plugins/ndf/tests/adapters/test_redact_output.py`、`plugins/ndf/tests/domains/relay/test_relay_redmine_key.py`、`plugins/ndf/tests/progress/test_plan_keep.py`、`plugins/ndf/tests/progress/test_run_tickets.py`、`plugins/ndf/tests/core/test_issue_body.py`、`plugins/ndf/tests/domains/backlog/conftest.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py`、`plugins/ndf/tests/domains/records/test_issues_ticket_states.py`、`plugins/ndf/tests/domains/records/test_close_release_tickets.py`、`plugins/ndf/tests/domains/release/test_acceptance_ensure.py`、`plugins/ndf/tests/domains/release/test_release_files.py`、`plugins/ndf/tests/domains/tickets/test_read.py`、`plugins/ndf/tests/domains/tickets/test_cli.py`、`plugins/ndf/tests/domains/tickets/test_write.py`、`plugins/ndf/tests/support/tickets_world.py` |
 
 ## 人へ残す判断
 
 | 判断 | 当たるレッドライン | なぜ当たるか |
 | --- | --- | --- |
-| Redmine のキーを取り除く 3 か所を外し、作業を任せた AI を含む子へキーを渡す（決定 1） | C1（秘密に触れる） | Redmine の API キーが、作業を任せた AI・テストの設定で許可した名前のコマンド・リリースの設定の手順に届くようになる |
+| Redmine のキーを取り除く 3 か所を外し、作業を任せた AI を含む子へキーを渡す（決定 1） | C1（秘密に触れる） | Redmine の API キーが、作業を任せた AI に届くようになる。リポジトリ側のコマンドにも届く。`ndf route test`（`test-slot`）、cross-refactoring のテストの収集と検証、リリースの設定の手順（承認より前に実行する）には、許可の設定によらず常に届く。cross-review のテストには `test.env_allow` で、配布結果の確認には `result.env` で名前を書いたときだけ届く（「影響と危険」の「キーが届くリポジトリ側のコマンド」）。失敗の出力のうち、リリースの手順の分は決定 3 で伏せる。テストの出力は、キーを持つ修正担当の AI の入力と呼び手の端末へ、伏せずに入る |
+| 既に動いているレーンの tmux のサーバーが持つ以前のキーと、今回の `REDMINE_URL` を組み合わせたまま送る（照らし合わせない） | C1（秘密に触れる） | `new_session_args` が `REDMINE_URL` だけを `-e` で今回の値にするので、以前の Redmine のキーが今回の Redmine へ送られうる。`issues.redmine.url` が未設定か、今回の URL と一致すれば `client_of` は止めない。この変更の前はキーを空文字にしていたので起きなかった。避ける操作は、別の Redmine 向けのレーンの前にサーバーを止めることである（「影響と危険」） |
+| キーを受け取った作業を任せた AI が、受け入れ条件の確認の記録を Redmine のチケットの本文へ書く | C3（利用者のデータを変える） | この変更の前は、キーの無い子の記録は手元に保留した（`save_pending`）。この変更の後は、子が `flush_pending` と `issue_body.rewrite` で、過去に保留した分とともにチケットの本文を書き換える。子が送るのは、保留した確認の記録を当てた本文の全体である。書く間に人が本文を編集していれば、その編集を上書きすることがある（`acceptance_port.note_overwrites` が結果に載せる） |
 | キーを持った AI が Redmine へ書き込んでよい範囲を、キーの有無ではなく既存の書き込みの規則で決める | C8（GitHub Issues と `issues.primary` を除く課題管理への書き込み） | `issues.primary` に設定していない Redmine のチケットへの書き込みを、人の承認に残す必要がある |
 
 ## 未確認のまま残ること
@@ -155,7 +182,7 @@ graph TD
 | 項目 | 内容 |
 | --- | --- |
 | 実際のラッパーの会話にキーが届くこと | 要求仕様書の「リリース後の確認の計画」の条件 1 の手順で、値を出さずに比べる。リリースの後に確かめ、結果を #5591 の本文の「リリース後の確認」に書く |
-| 相手役の CLI（codex・kiro）が、受け取った環境をシェルのコマンドへ渡すか | 各 CLI の設定で決まる。NDF が渡すのは CLI のプロセスの環境までである。リリースの後に、Redmine を使うリポジトリで cross-review を動かして確かめ、結果を #5591 の本文の「リリース後の確認」に書く |
+| 相手役の CLI（codex・kiro）が、受け取った環境をシェルのコマンドへ渡すか | 各 CLI の設定で決まる。NDF が渡すのは CLI のプロセスの環境までである。受け入れ条件 3 は CLI のプロセスの環境で値の一致だけを確かめ、シェルのコマンドへの継承は別の確認結果として、#5591 の本文の「リリース後の確認」に書く（要求仕様書の「リリース後の確認の計画」） |
 
 ## 外部の調査
 
