@@ -11,19 +11,20 @@
 
 書く側と消す側はフォルダのロックを取る。書く側は一時ファイルから置き換える。記録を新しく作るのは `create` を真で呼ぶ書き手
 （ユニットのプランの確かめのステップ）だけで、一巡は既にある記録だけを更新する（クリーンアップが消した記録を作り直さない）。
-マージ済みのユニットの記録は、クリーンアップ（`domains/worktree/merged`）がブランチを消すときに `remove_record` で消す。消えた記録は
+マージ済みのユニットの記録は、クリーンアップ（`domains/worktree/merged`）がブランチを消した後に `remove_record` で消す。消えた記録は
 一巡の下調べ（`record_branches`）に数えられない。
 読む側はロックを取らず、フォルダも作らない。
 """
 
 from __future__ import annotations
 
+import contextlib
 import enum
 import hashlib
 import json
 import os
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -204,32 +205,47 @@ def put_failure(path: Path, branch: str, field: FailField, create: bool = True) 
     return _update(path, lambda rec: rec._replace(branch=branch, failure=field), create)
 
 
-def remove_record(cwd: Path, repo: str, branch: str) -> None:
+def remove_record(cwd: Path, repo: str, branch: str, gone: Callable[[], bool]) -> None:
     """ブランチ `branch` の記録を消す。無ければ何もしない。消せなくても上げない（ブランチのクリーンアップを止めない）。
 
-    消し方は `progress/units_wait._remove_records` と同じで、書く側と同じロックの中で次の順に行う。
+    消し方は `progress/units_wait._remove_records` と同じで、次の順に行う。
 
-    1. 保存先を信頼できる祖先のリンクだけを解いて 1 回だけ開き（`worker_paths.open_resolved`）、保存先とその祖先の名前を
-       ほかの利用者が差し替えられないことを確かめる（`worker_paths.check_unshared`）。確かめられなければ消さない
-    2. `branch` から作った名前（`<ブランチのキー>.json`）を、リンクをたどらずに開いた記述子から読み、呼んだ利用者が持ち、ほかが
-       書き込めない通常のファイルで、中身が `branch` の記録であることを確かめる。外れれば消さない（リンク・利用者のファイル・
-       別のブランチの記録）
-    3. 開いた保存先の記述子から名前で消す（`worker_paths.remove_file`。名前がリンクならリンクの名前だけを消す）
+    1. 保存先の親を信頼できる祖先のリンクだけを解いて 1 回だけ開き（`worker_paths.open_resolved`）、保存先そのものは
+       リンクをたどらずに開く。保存先がリンクなら消さない（利用者がリンクの先に置いた記録のコピーと、そこの `.lock` に触れない）
+    2. 保存先とその祖先の名前を、ほかの利用者が差し替えられないことを確かめる（`worker_paths.check_unshared`）。確かめられ
+       なければ消さず、ロックのファイルも作らない
+    3. 書く側と同じロックを取る。`branch` から作った名前（`<ブランチのキー>.json`）を、リンクをたどらずに開いた記述子から
+       読み、呼んだ利用者が持ち、ほかが書き込めない通常のファイルで、中身が `branch` の記録であることを確かめる。外れれば
+       消さない（リンク・利用者のファイル・別のブランチの記録）
+    4. `gone()` が真（ブランチが今も無い）のときだけ、開いた保存先の記述子から名前で消す（`worker_paths.remove_file`）。
+       クリーンアップはブランチを消した後、主 worktree の排他を外してからこの関数を呼ぶので、その間に同じ名前のブランチが
+       作り直され、新しい記録が書かれていても消さない（記録の書き手はブランチがあるときだけ書く）
 
-    受け入れる隙: 2 と 3 の間に同じ OS 利用者の別のプロセスが名前を差し替えると、確かめていないファイルを消す。POSIX には
+    受け入れる隙: 3 と 4 の間に同じ OS 利用者の別のプロセスが名前を差し替えると、確かめていないファイルを消す。POSIX には
     確かめた inode だけを名前から消す操作が無い。この隙は権限の境界をまたがない（同じ利用者のプロセスは、記録も利用者の
     ファイルも元から直接消せる）ので受け入れる。NDF の脅威のモデルは、うっかりと権限の無い人である（#5657 の案 A）。
     """
     try:
         path = base_record_path(cwd, repo, branch)
-        with worker_paths.open_resolved(path.parent) as wd, _file_lock(Path(wd.path) / path.name):
+        with worker_paths.open_resolved(path.parent.parent) as top, _open_folder(top, path.parent.name) as wd:
             worker_paths.check_unshared(wd)
-            data = worker_paths.read_bytes(wd, path.name, owned=True)
-            if data is None or _parsed(data).branch != branch:
-                return
-            worker_paths.remove_file(wd, path.name)
-    except (OSError, worker_paths.EntryError, Timeout, places.PlaceError):  # noqa: NDF401 ファイル: 消せない記録は残し、クリーンアップは続ける
+            with _file_lock(Path(wd.path) / path.name):
+                data = worker_paths.read_bytes(wd, path.name, owned=True)
+                if data is None or _parsed(data).branch != branch or not gone():
+                    return
+                worker_paths.remove_file(wd, path.name)
+    except (OSError, worker_paths.EntryError, Timeout, places.PlaceError, GitError):  # noqa: NDF401 ファイル: 消せない記録は残し、クリーンアップは続ける
         return
+
+
+@contextlib.contextmanager
+def _open_folder(top: worker_paths.WorkDir, name: str) -> Iterator[worker_paths.WorkDir]:
+    """`top` の直下のフォルダ `name` を、リンクをたどらずに開く。リンクかフォルダでなければ `OSError`（`ELOOP`・`ENOTDIR`）。"""
+    fd = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=top.fd)
+    try:
+        yield worker_paths.WorkDir(Path(top.path) / name, fd)
+    finally:
+        os.close(fd)
 
 
 def _parsed(data: bytes) -> Record:

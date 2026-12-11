@@ -16,6 +16,9 @@ PR 1 件ごとに、メインディレクトリの排他（`mainlock`）を取�
    （`--force` は戻せない削除で人の承認が要るため、この経路では使わない。C4）
 4. ローカルブランチを `git branch -d` で消す（`-D` は使わない。git がマージ済みと認めなければ残して理由を返す）
 
+ブランチが消えたか既に無ければ、排他を外してから、そのブランチのマージ先の確かめの記録（`ci_base_record`）を消す。フォークの
+PR のブランチは、マージ先のリポジトリのユニットを指さないので記録を消さない。
+
 片付けの前に、メインディレクトリがベースブランチにいれば、`git fetch` で `refs/remotes/<リモート名>/<ベースブランチ>` を
 更新してから `git merge --ff-only <リモート名>/<ベースブランチ>` でマージする（`git branch -d` は HEAD に含まれたブランチだけを消す）。
 読み手役に読ませた承認資料のコピー（表 ndf-files の reading-materials）は、渡した PR に限らず、閉じた PR のものを消す。渡していない PR の状態は、渡した PR を読むクエリが
@@ -111,34 +114,32 @@ def _evacuated_note(got: Optional[trash.Evacuated]) -> str:
     return why
 
 
-def _delete_branch(main: Git, branch: str, rec: Record, repo_name: str = "") -> None:
-    """ブランチを `git branch -d` で消す。消せたか既に無ければ、`repo_name`（PR を読んだリポジトリ `<所有者>/<名前>`）の記録も消す。
-
-    既に無いときも消すのは、前のクリーンアップがブランチを消した後に記録を消せなかった（ロックを待ち切れなかったなど）分を、
-    クリーンアップをもう一度実行したときに回収するためである。`repo_name` が空（作り直し用のブランチ。ユニットのブランチでないので記録は無い）なら
-    記録を見ない。
-    """
+def _delete_branch(main: Git, branch: str, rec: Record) -> bool:
+    """ブランチを `git branch -d` で消す。消せたか既に無ければ真（呼び手が記録を消してよい）。"""
     if not main.has_ref(f"refs/heads/{branch}"):
         rec.add("branch", branch, outcomes.ABSENT)
-        _remove_record(main, repo_name, branch)
-        return
+        return True
     sha = main.rev_parse(f"refs/heads/{branch}")
     refused = repo.delete_merged_branch(main, branch)
     if refused is None:
         rec.add("branch", branch, outcomes.DELETED, sha=sha, restore=f"git branch {branch} {sha}")
-        _remove_record(main, repo_name, branch)
-        return
+        return True
     why = f"git がマージ済みと認めない（{repo.MANUAL_FORCE}）: {refused}"
     rec.add("branch", branch, outcomes.KEPT, why, sha=sha)
+    return False
 
 
 def _remove_record(main: Git, repo_name: str, branch: str) -> None:
-    """ユニットのブランチのマージ先の確かめの記録を消す。PR を読んだリポジトリの名前で引き、記録を書く側と同じ識別子にする。"""
-    if repo_name:
-        ci_base_record.remove_record(main.workdir(), repo_name, branch)
+    """ユニットのブランチのマージ先の確かめの記録を消す。PR を読んだリポジトリの名前で引き、記録を書く側と同じ識別子にする。
+
+    主 worktree の排他の外で呼ぶ（記録の書き手を待つ間、ほかのレーンのマージ・クリーンアップを待たせない）。その間に同じ名前の
+    ブランチが作り直されていれば消さない（`remove_record` が記録のロックの中でブランチの有無を確かめ直す）。
+    """
+    ci_base_record.remove_record(main.workdir(), repo_name, branch, lambda: not main.has_ref(f"refs/heads/{branch}"))
 
 
-def _clean_branch(main: Git, main_dir: Path, branch: str, rec: Record, merge: str = "", repo_name: str = "") -> None:
+def _clean_branch(main: Git, main_dir: Path, branch: str, rec: Record, merge: str = "") -> bool:
+    """ブランチの worktree を外してブランチを消す。ブランチが消えたか既に無ければ真。"""
     free = True
     for item in main.worktrees():
         if item.branch != branch:
@@ -148,8 +149,7 @@ def _clean_branch(main: Git, main_dir: Path, branch: str, rec: Record, merge: st
             free = False
             continue
         free = _remove_worktree(main, item, rec, merge) and free
-    if free:
-        _delete_branch(main, branch, rec, repo_name)
+    return free and _delete_branch(main, branch, rec)
 
 
 def remove_one(main: Git, branch: str, path: Path, rec: Record, delete_from: Git) -> None:
@@ -243,11 +243,25 @@ def _keep_reason(main: Git, main_dir: Path, branch: str, strategy: Strategy, rem
     return keep
 
 
-def _one(main: Git, main_dir: Path, pull: Pull, keep: Optional[str], rec: Record, repo_name: str) -> None:
+def _one(main: Git, main_dir: Path, pull: Pull, keep: Optional[str], rec: Record) -> bool:
+    """PR のブランチを片付ける。ブランチが消えたか既に無ければ真。"""
     if keep is not None:
         rec.add("branch", pull.head_ref, outcomes.KEPT, keep)
-        return
-    _clean_branch(main, main_dir, pull.head_ref, rec, pull.merge_sha, repo_name)
+        return False
+    return _clean_branch(main, main_dir, pull.head_ref, rec, pull.merge_sha)
+
+
+def _clean_pull(main: Git, main_dir: Path, pull: Pull, strategy: Strategy, remote: str, rec: Record, repo_name: str) -> None:
+    """マージ済みの PR 1 件を片付ける。ブランチは主 worktree の排他の中で消し、記録は排他を外してから消す。
+
+    ブランチが既に無いときも記録を消すのは、前のクリーンアップがブランチを消した後に記録を消せなかった（ロックを待ち切れ
+    なかったなど）分を、クリーンアップをもう一度実行したときに回収するためである。フォークの PR のブランチ名は、マージ先の
+    リポジトリのユニットを指さないので、記録を消さない（同じ名前のユニットの記録を残す）。
+    """
+    with mainlock.held(main):
+        gone = _one(main, main_dir, pull, _keep_reason(main, main_dir, pull.head_ref, strategy, remote), rec)
+    if gone and not pull.cross_repository:
+        _remove_record(main, repo_name, pull.head_ref)
 
 
 def sync_main(main: Git, base: str, remote: str, rec: Record) -> None:
@@ -323,8 +337,7 @@ def after_merge(main_dir: Path, numbers: list[int], hub: PullsReader, snapshot: 
         if pull is None or not pull.merged:
             rec.add("pr", str(n), outcomes.KEPT, "PR が見つからない" if pull is None else "PR がマージされていない")
             continue
-        with mainlock.held(main):
-            _one(main, main_dir, pull, _keep_reason(main, main_dir, pull.head_ref, strategy, remote), rec, hub.repo)
+        _clean_pull(main, main_dir, pull, strategy, remote, rec, hub.repo)
     main.run("worktree", "prune")
     # worktree の消えた割り当てのテスト環境を回収する（排他の外で行う。並列のレーンのクリーンアップを待たせない）
     t = testenv.target(main_dir)

@@ -21,7 +21,7 @@
 | `plugins/ndf/src/ndf/adapters/ci.py` | `NoChecks.behind` の欄を足し、`NoChecks.__call__` は追いついていない間 `mergeable` を読まない |
 | `plugins/ndf/src/ndf/ci_cli.py` | `_parser` に `ndf ci base-check` を登録し、`_merged` が一巡を呼び、`HeadReader.behind` を新設して `_watch` で `NoChecks` へ渡す。増やす行は 8 行以内 |
 | `plugins/ndf/src/ndf/core/plan/queue_decide.py` | `within` を新設する |
-| `plugins/ndf/src/ndf/domains/worktree/merged.py` | `_delete_branch` がユニットのブランチの記録も消す。`after_merge` が PR を読んだ `hub.repo` を渡す |
+| `plugins/ndf/src/ndf/domains/worktree/merged.py` | `_clean_pull` が、ユニットのブランチを主 worktree の排他の中で消し、排他を外してから記録も消す（フォークの PR は除く）。`after_merge` が PR を読んだ `hub.repo` を渡す |
 | `plugins/ndf/src/ndf/progress/units_flow.py` | `Order` が外のファイルを変えたユニットの反映まで、重なる未開始のユニットを待たせる（`Order.__init__`・`Order.next`・`Order.waiting`・`Order._delayer`）。`outside_reader` を新設し、`_Flow.fill` が止まりの確定した単位を渡す |
 | `plugins/ndf/src/ndf/progress/units_invoke.py` | `Order` へ読み手を渡し、`unit_branch` が `UNIT_INFIX` を使う。増やす行は 2 行以内 |
 | `plugins/ndf/src/ndf/progress/units_wait.py` | `_branch_key` を `ci_base_record.branch_key` へ移して 3 か所の呼び元（`resume_request`・`_own_record`・`Requests.take`）を差し替え、`unit_rows` が行に確かめの記録を足す |
