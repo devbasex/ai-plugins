@@ -37,7 +37,7 @@ plugins/ndf/
 │       ├── worktree/ndf_settings.py      併合を core へ移す
 │       └── worktree/create.py・cli.py・guard_decide.py・session_decide.py  create --no-ignore-line とその案内
 ├── docs/contracts/ndf-settings.md・commands.md・files.md   ndf check --write-spec が生成する
-├── skills/                               手順書 9 本
+├── skills/                               手順書 10 本
 └── tests/                                下の「単体テストの観点」
 ```
 
@@ -583,6 +583,16 @@ settings/cli → settings/prepare・settings/apply
 | `DIRTY`（メインディレクトリに未コミットの変更があるときの案内） | `domains/worktree/session_decide.py` | 変更 | 同上 |
 | `skills/issue-plan-strategy/SKILL.md`・`skills/development-workflow/references/issue-trackers.md` | 手順書 | 変更 | 開発工程の例の `ndf worktree create` に `--no-ignore-line` を付ける |
 
+**開発工程から Skill `worktree` を参照する経路でも、`init` を打たせない。** Skill `worktree` は、これまで起動するたびに手順 0 で `ndf worktree init` を打っていた。`init` は `worktree.json` が既にあっても `.ndf/.gitignore` に行を足す。開発工程の手順書（`issue-plan-strategy` の Step 5、`pr` の「今のブランチがベースブランチのとき」）は `/ndf:worktree` を案内しているので、AI が案内に従うと、利用者が断った行を承認なしに書き込む（C7 に当たる）。そこで、この設計では手順書を次のように変える。
+
+| 手順書 | 変える中身 |
+| --- | --- |
+| `skills/worktree/SKILL.md` | 手順 0（`ndf worktree init`）は、利用者が明示して Skill を起動したときだけ実行すると書く。ほかの Skill の案内から来たときは手順 0 を飛ばし、作成して移る手順（2-3）へ進む。2-3 に、開発工程から作るときの `ndf worktree create <ブランチ> --no-ignore-line` を書く |
+| `skills/issue-plan-strategy/SKILL.md` | Step 5 の `/ndf:worktree` の案内を、Skill `worktree` の 2-3（初期化をしない作り方）の参照に替え、例の `ndf worktree create` に `--no-ignore-line` を付ける |
+| `skills/pr/SKILL.md` | ベースブランチにいるときの `/ndf:worktree` の案内を、同じく 2-3 の参照に替える |
+
+`worktree.json` が無いときは、開発工程は worktree を使わずに進む（設計書の「処理の流れ」の後の箇条）。そのため、開発工程から `init` を打つ経路は残らない。
+
 行を足さないで作った worktree に個人設定が無視されずに置かれても、手順 0 と `apply` の保護の確かめ（順 1a）が止める。行が無いことは、次の手順 0 で断った行の案内として示される。
 
 単体テストの観点:
@@ -605,7 +615,7 @@ settings/cli → settings/prepare・settings/apply
 | `skills/development-workflow/references/project-analysis.md` | 解析の書き出しを `prepare --plan --answers` と `apply` に替え、`ndf project write` を手で打つのは回答を記録できない基盤だけにする |
 | `skills/development-workflow/references/document-destinations.md` | 提出先を `ndf settings show --file document` で読む。`document.local.json` の形と、重ねられるキー |
 | `skills/document-systems/SKILL.md` | `document.json` を直接読む記述を `ndf settings show` に替える |
-| `skills/worktree/SKILL.md` | 利用者が自分で起動したときの `ndf worktree init` と `create` は今のまま行を足すこと。`--no-ignore-line` は NDF の開発工程が使うこと |
-| `skills/issue-plan-strategy/SKILL.md`・`skills/development-workflow/references/issue-trackers.md` | 開発工程の例の `ndf worktree create` に `--no-ignore-line` を付ける（上の「開発工程から作る worktree と無視の行」） |
+| `skills/worktree/SKILL.md` | 手順 0 の `ndf worktree init` は、利用者が明示して起動したときだけ実行し、今のまま行を足すこと。ほかの Skill の案内から来たときは手順 0 を飛ばし、2-3 で `create --no-ignore-line` を使うこと（上の「開発工程から作る worktree と無視の行」） |
+| `skills/issue-plan-strategy/SKILL.md`・`skills/pr/SKILL.md`・`skills/development-workflow/references/issue-trackers.md` | `/ndf:worktree` の案内を Skill `worktree` の 2-3 の参照に替え、開発工程の例の `ndf worktree create` に `--no-ignore-line` を付ける（上の「開発工程から作る worktree と無視の行」） |
 | `skills/backlog-refinement/SKILL.md` | 順位付けの前に `prepare --drafts` を打ち、容量の差を質問し、`apply` で書く |
 | `skills/retrospective/SKILL.md` | 生成した `ndf-settings.md` から、見直す時点が「振り返り」の設定を探す。その設定ごとに、契機に当たる出来事があったかを確かめる |

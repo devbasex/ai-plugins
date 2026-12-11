@@ -6,7 +6,7 @@
 
 - 要求仕様: [requirements.md](./requirements.md)（Issue https://github.com/devbasex/ai-plugins/issues/1512 ）。受け入れ条件は `1512:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
 - 設計書: [design.md](./design.md)。詳細設計書: [design-detail.md](./design-detail.md)
-- モード: `standard`（機能追加で、手順 0 の出力と保存先の表の列が変わり公開インタフェースに触れ、触るファイルが 53 あるため）
+- モード: `standard`（機能追加で、手順 0 の出力と保存先の表の列が変わり公開インタフェースに触れ、触るファイルが 54 あるため）
 
 ## 修正対象
 
@@ -43,7 +43,7 @@
 | `src/ndf/domains/worktree/guard_decide.py`・`session_decide.py` | 開発中の AI への案内の `ndf worktree create` に `--no-ignore-line` を付ける |
 | `src/ndf/progress/units_invoke.py`・`redo.py` | 開発工程が打つ `ndf worktree create` に `--no-ignore-line` を付ける |
 | `docs/contracts/ndf-settings.md`・`commands.md`・`files.md` | `ndf check --write-spec` で作り直す |
-| `skills/` の手順書 9 本 | 詳細設計書の「手順書」の表のとおり |
+| `skills/` の手順書 10 本 | 詳細設計書の「手順書」の表のとおり |
 
 ## タスク分解
 
@@ -126,7 +126,7 @@
 
 ### Task 10: 手順 0・提出先・棚卸し・振り返りの手順書を新しいコマンドへ替え、用語集を直す
 
-- **対象ファイル:** `plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/project-analysis.md`、`plugins/ndf/skills/development-workflow/references/document-destinations.md`、`plugins/ndf/skills/document-systems/SKILL.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/issue-plan-strategy/SKILL.md`、`plugins/ndf/skills/development-workflow/references/issue-trackers.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-project-settings.md`、`docs/glossary/ndf-worktree.md`
+- **対象ファイル:** `plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/project-analysis.md`、`plugins/ndf/skills/development-workflow/references/document-destinations.md`、`plugins/ndf/skills/document-systems/SKILL.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/issue-plan-strategy/SKILL.md`、`plugins/ndf/skills/pr/SKILL.md`、`plugins/ndf/skills/development-workflow/references/issue-trackers.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-project-settings.md`、`docs/glossary/ndf-worktree.md`
 - **変更内容:** 詳細設計書の「手順書」の表のとおり。`document.json` の手順書の例が新しいスキーマに通ることを確かめる
 - **満たす受け入れ条件:** 1512:1、1512:3、1512:7、1512:8、1512:9
 - **進め方:** 手順書は文言のテストを書かない（設計書の「テスト設計」の末尾）。書き換えた例をスキーマで検査し、手順 0 の流れを設定の無い作業場所で 1 回通す

@@ -231,6 +231,7 @@
         "plugins/ndf/skills/document-systems/SKILL.md",
         "plugins/ndf/skills/worktree/SKILL.md",
         "plugins/ndf/skills/issue-plan-strategy/SKILL.md",
+        "plugins/ndf/skills/pr/SKILL.md",
         "plugins/ndf/skills/development-workflow/references/issue-trackers.md",
         "plugins/ndf/skills/backlog-refinement/SKILL.md",
         "plugins/ndf/skills/retrospective/SKILL.md",
