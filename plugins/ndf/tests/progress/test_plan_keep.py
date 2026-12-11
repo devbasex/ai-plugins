@@ -426,14 +426,12 @@ class _Kit:
         self.entry = installed or tmp_path / "own" / "bin" / "ndf"
         self.probes = list(probes)
         self.told = False
-        # 実行記録で状態が `ERROR` の実行の ID（`Ports.failed_among` が絞って返す）。要素が None の回は記録を読めない
+        # 実行記録で状態が `ERROR` の実行の ID（`Ports.failed_among` が絞って返す）。None なら記録を読めない
         self.failed = [keep.plan_run.workflow_id("p6")]
-        self.reads = []
         self.clock_now = 0.0
 
     def _failed_among(self, where, plan, ids):
-        got = self.reads.pop(0) if self.reads else self.failed
-        return None if got is None else [i for i in ids if i in got]
+        return None if self.failed is None else [i for i in ids if i in self.failed]
 
     def ports(self):
         def spawn(argv, cwd, log):
@@ -696,15 +694,6 @@ def test_5550_the_keeper_tells_other_when_the_workflow_is_not_a_failed_run_of_th
     assert down["cause"] == "other" and "workflow" not in down and "command" not in down
 
 
-def test_5550_the_keeper_reads_the_record_again_when_it_cannot_read_it_once(kit):
-    where, make = kit
-    fake = make([_Child([1], _stopped("workflow_failed", _failure(workflow=keep.plan_run.workflow_id(PLAN))))])
-    fake.reads = [None]
-    keep.run(where, PLAN, fake.ports())
-    (down,) = fake.downs
-    assert down["cause"] == "workflow_failed" and fake.sleeps == [5]
-
-
 def test_5550_an_unreadable_record_tells_other_without_the_child_values_and_says_how_to_resume(kit):
     where, make = kit
     failure = _failure(workflow=keep.plan_run.workflow_id(PLAN))
@@ -713,7 +702,8 @@ def test_5550_an_unreadable_record_tells_other_without_the_child_values_and_says
     keep.run(where, PLAN, fake.ports())
     (down,) = fake.downs
     assert down["cause"] == "other" and "workflow" not in down and "command" not in down
-    assert keep_decide.UNVERIFIED.format(plan=PLAN) in down["reason"] and fake.sleeps == [5, 10, 20, 30]
+    # 読み直さずにすぐ知らせる
+    assert keep_decide.UNVERIFIED.format(plan=PLAN) in down["reason"] and fake.sleeps == []
     assert failure["workflow"] not in json.dumps([down, fake.reasons], ensure_ascii=False)
 
 
@@ -763,3 +753,24 @@ def test_5550_the_notice_keeps_requests_only_when_they_match_the_stored_pairs(ro
     assert matched.body["requests"] == [{"request": key, "lane": "a"}]
     assert unmatched.body["requests"] is None and f"ndf lanes status {plan_name}" in unmatched.body["reason"]
     assert FAKE_SECRETS[2] not in json.dumps(unmatched.body, ensure_ascii=False)
+
+
+def test_5550_an_unreadable_record_logs_no_child_value_given_to_the_query(tmp_path, monkeypatch, caplog):
+    # DB の例外の本文はバインド値（突き合わせる前の子の値）を含みうるので、ログには例外のクラスの名前だけを残す
+    from ndf.core import durable
+    from ndf.progress import store
+    from ndf.progress.plan import run_failed
+
+    key = keep.plan_run.durable_key(PLAN)
+    record = store.sqlite_path(durable.run_url(tmp_path, key))
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.touch()
+
+    def broken(url, run_key=None, ids=None):
+        raise RuntimeError(f"(sqlite3.OperationalError) [parameters: {ids!r}]")
+
+    monkeypatch.setattr(durable, "workflows", broken)
+    with caplog.at_level("WARNING"):
+        assert run_failed.failed_among(tmp_path, key, [FAKE_SECRETS[0]]) is None
+    assert caplog.records and FAKE_SECRETS[0] not in caplog.text
+    assert all(r.exc_info is None and r.error_type == "RuntimeError" for r in caplog.records)

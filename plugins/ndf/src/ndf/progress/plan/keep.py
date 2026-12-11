@@ -438,18 +438,12 @@ class _Keeper:
         self.ports.sleep(self.ports.poll())
 
     def _failed_runs(self, seen: keep_decide.Seen) -> Optional[list[str]]:
-        """子の返した実行の ID のうち、実行記録で状態が `ERROR` のもの。読めなければ起動し直しの間隔で読み直し、
-        `Policy.attempts` 回読めなければ None（記録された失敗かを確かめられない）。"""
+        """子の返した実行の ID のうち、実行記録で状態が `ERROR` のもの。読めなければ None（記録された失敗かを確かめられない）。
+
+        読み直さずにすぐ知らせる。知らせの理由に、確かめられなかったことと再開の仕方（`keep_decide.UNVERIFIED`）が載り、
+        再開して同じ失敗が返れば、記録を読めたときに続けるコマンドを載せて知らせ直す。"""
         given = seen.failure.get("workflow") if seen.failure is not None else None
-        if not isinstance(given, str):
-            return []
-        for tried in range(self.pol.attempts):
-            if tried:
-                self.ports.sleep(min(self.pol.seconds * 2 ** (tried - 1), self.pol.max_seconds))
-            found = self.ports.failed_among(self.where, self.plan, [given])
-            if found is not None:
-                return found
-        return None
+        return self.ports.failed_among(self.where, self.plan, [given]) if isinstance(given, str) else []
 
     def _notice(self, seen: keep_decide.Seen) -> tuple[str, str, dict[str, Any]]:
         """子の止まりから、知らせの原因・理由の文・項目を組む。"""

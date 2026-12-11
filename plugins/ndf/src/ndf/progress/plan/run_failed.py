@@ -118,8 +118,11 @@ def _record_url(root: Path, key: str) -> Optional[str]:
     return None if path is not None and not path.is_file() else url
 
 
-def _warn_record_unread(key: str) -> None:
-    logging.getLogger(__name__).warning("計画の耐久ワークフローの記録を読めなかった", extra={"key": key}, exc_info=True)
+def _warn_record_unread(key: str, exc: Exception, detail: bool = True) -> None:
+    """記録を読めなかったことをログに残す。`detail` が偽なら、例外の本文とトレースバックを出さず例外のクラスの名前だけを残す
+    （SQL のバインド値に子の返した値を渡したとき。DB の例外の本文はバインド値を含みうる）。"""
+    extra = {"key": key, "error_type": type(exc).__name__}
+    logging.getLogger(__name__).warning("計画の耐久ワークフローの記録を読めなかった", extra=extra, exc_info=exc if detail else None)
 
 
 def failed_runs(root: Path, key: str) -> list[str]:
@@ -132,8 +135,8 @@ def failed_runs(root: Path, key: str) -> list[str]:
         return []
     try:
         return [w.workflow_id for w in durable.workflows(url, key) if w.status == "ERROR"]
-    except Exception:  # noqa: BLE001 ファイル: 記録を読めない原因は問わない。失敗した実行は無いものとして続ける（理由はログに残す）
-        _warn_record_unread(key)
+    except Exception as exc:  # noqa: BLE001 ファイル: 記録を読めない原因は問わない。失敗した実行は無いものとして続ける（理由はログに残す）
+        _warn_record_unread(key, exc)
         return []
 
 
@@ -141,12 +144,13 @@ def failed_among(root: Path, key: str, ids: Sequence[str]) -> Optional[list[str]
     """キー `key` の記録で、`ids` のうち状態が `ERROR` の実行の ID。記録を読めなければ None（失敗した実行が無い空と分ける）。
 
     見守りプロセスが、子の返した実行の ID を記録と突き合わせるのに使う。ID とキーで絞って読み、状態が `ERROR` のものを残す。
+    `ids` は突き合わせる前の子の値なので、読めなかったときのログには例外の本文を出さない。読み直しはしない（呼び手がすぐ知らせる）。
     """
     url = _record_url(root, key)
     if url is None or not ids:
         return []
     try:
         return [w.workflow_id for w in durable.workflows(url, key, ids=list(ids)) if w.status == "ERROR"]
-    except Exception:  # noqa: BLE001 ファイル: 記録を読めない原因は問わない。呼び手が読み直すか、確かめられないと知らせる（理由はログに残す）
-        _warn_record_unread(key)
+    except Exception as exc:  # noqa: BLE001 ファイル: 記録を読めない原因は問わない。呼び手が確かめられないと知らせる（例外のクラスをログに残す）
+        _warn_record_unread(key, exc, detail=False)
         return None
