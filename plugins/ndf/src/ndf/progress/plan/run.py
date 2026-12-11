@@ -694,7 +694,9 @@ def _disk_wait(spec: dict[str, Any], lane_name: str) -> dict[str, Any] | None:
     except disk_space.FloorInvalid as exc:
         return {"ok": False, "final": True, "detail": str(exc)}
     except places.PlaceError as exc:
-        _append_run_log(spec, f"ndf lanes: ディスクの空きを確かめる保存先を求められない（{exc}）。確かめずにレーン {lane_name} を起動する\n")
+        _append_run_log(
+            spec, f"ndf lanes: ディスクの空きを確かめる保存先を求められない（{exc}）。確かめずにレーン {lane_name} を起動する\n"
+        )
         return None
     for path, why in checked.unreadable:
         line = f"ndf lanes: ディスクの空きを読めない（{path}: {why}）。確かめずにレーン {lane_name} を起動する\n"

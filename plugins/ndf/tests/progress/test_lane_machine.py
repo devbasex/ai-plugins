@@ -550,5 +550,8 @@ def test_cap_reads_the_machine_setting_before_the_env_of_the_relay_hub(monkeypat
 def test_5008_disk_waiting_carries_the_gib_values_the_detail_states():
     low = [disk_space.Reading(Path("/work"), 3.04, 10.0)]
     got = machine.disk_waiting(low, disk_space.low_summary(low, "待つ"))
-    assert got["ok"] is False and got["waiting"] == {"reason": machine.DISK, "disks": [{"name": "/work", "free_gib": 3.0, "floor_gib": 10.0}]}
+    assert got["ok"] is False and got["waiting"] == {
+        "reason": machine.DISK,
+        "disks": [{"name": "/work", "free_gib": 3.0, "floor_gib": 10.0}],
+    }
     assert "3.0 GiB" in got["detail"] and "10.0 GiB" in got["detail"]
