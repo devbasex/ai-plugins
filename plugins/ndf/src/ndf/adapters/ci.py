@@ -807,6 +807,8 @@ class NoChecks:
       （GitHub は衝突した PR の CI を始めない）
     - PR を読み直すのは、GitHub が衝突の有無を計算中（`mergeable` が null）の間と、一覧が空のまま上限 `limit` を過ぎたときだけ
       （push の直後に一覧が空なだけの PR に、API の呼び出しを足さない）
+    - `behind`（チェックを読む側が push した HEAD にまだ追いついていないか）が真の間は、`mergeable` が前の HEAD の値なので、
+      衝突の判定にも読み直しにも使わない（読み直すのは読む側である。#5231）
     - 上限を過ぎたら、読み直した PR が衝突していれば `base_conflict`、していなければ `no_checks` にする
 
     止める種類と最後に読んだ PR は `kind` と `pull` に残る。`left` は上限までの残りの秒で、`Watch.cap` に渡して上限を過ぎて
@@ -831,18 +833,26 @@ class NoChecks:
     target: Optional[Pull] = None
     # 上限を初めて使うとき（一覧が空だと分かったとき）に読む関数。あれば `limit` の代わりに使う（設定を読む呼び出しを後回しにする）
     limit_of: Optional[Callable[[], float]] = None
+    behind: Callable[[], bool] = lambda: False
 
     def __post_init__(self) -> None:
         self.target = self.target if self.target is not None else self.pull
 
-    def __call__(self, reading: Reading) -> bool:
+    def _follow(self) -> None:
+        """チェックを読む側が持つ PR の HEAD が対象と違えば、対象をその PR にして数え直す。"""
         assert self.target is not None
         followed = self.follow() if self.follow is not None else None
         if followed is not None and followed.head_sha != self.target.head_sha:
             self.target = self.pull = followed
             self.since = None
+
+    def __call__(self, reading: Reading) -> bool:
+        self._follow()
+        assert self.target is not None
         if reading.listed or reading.verdict != Verdict.PENDING or reading.running or reading.queued:
             self.since = None
+            return False
+        if self.behind():
             return False
         if not self.pull.merged and self.pull.mergeable is False:
             # 読んである PR で衝突が決まっていれば、上限の設定を読まずに止める
