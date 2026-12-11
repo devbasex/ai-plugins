@@ -17,7 +17,7 @@ from typing import Literal, Optional, Union
 from ndf.domains.records.issues_files import content_sha256
 from ndf.domains.records.issues_files import open_parent as _open_parent
 from ndf.domains.records.issues_migrate_record import ASIDE_INFIX, Aside, MigrateError, load_asides, save_asides
-from ndf.safe_read import open_regular
+from ndf.safe_read import open_regular_stat
 
 
 @dataclasses.dataclass(frozen=True)
@@ -61,11 +61,11 @@ def replace_verified(root: Path, rel: str, expected_sha256: Optional[str], body:
 def _leaf_state(parent: int, name: str) -> Optional[tuple[os.stat_result, bytes]]:
     """親の記述子の中の `name` の（状態, 中身）。無ければ None。リンク・通常のファイルでなければ `OSError`。"""
     try:
-        leaf = open_regular(name, dir_fd=parent)
+        leaf, st = open_regular_stat(name, dir_fd=parent)
     except FileNotFoundError:  # noqa: NDF401 ファイル: 無い名前は無いものとして呼び手が扱う
         return None
     with os.fdopen(leaf, "rb") as f:
-        return os.fstat(f.fileno()), f.read()
+        return st, f.read()
 
 
 def _write_over(target: _Replacing, seen: Optional[tuple[os.stat_result, bytes]], body: bytes) -> bool:

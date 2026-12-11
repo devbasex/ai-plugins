@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Optional
 
 from ndf.core.route import lint_pending
-from ndf.safe_read import open_regular
+from ndf.safe_read import open_regular_stat
 
 # 合格の記録の識別子（HMAC）のキーのファイルと、キーのバイト数
 HMAC_KEY_FILE = ".ndf-lint-key"
@@ -32,11 +32,10 @@ def _read_secret(path: Path) -> Optional[bytes]:
     """HMAC のキーのファイルの中身。リンクでない通常のファイルで、この回の利用者が持ち、グループとほかの利用者の権限が無く、
     `HMAC_KEY_BYTES` バイトのときだけ返す。ほかは None。"""
     try:
-        fd = open_regular(path)
+        fd, st = open_regular_stat(path)
     except OSError:  # noqa: NDF401 ファイル: 開けないキーは使わない（合格の記録を使わず suite を打つ）
         return None
     with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
         data = f.read(HMAC_KEY_BYTES + 1)
     private = st.st_uid == os.geteuid() and st.st_mode & 0o077 == 0
     return data if private and len(data) == HMAC_KEY_BYTES else None
