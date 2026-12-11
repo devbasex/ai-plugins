@@ -161,14 +161,17 @@ def _origin(row: Mapping[str, Any], cwd: Path, env: Mapping[str, str]) -> Path:
     raise PlaceError("precondition", f"保存先 {row['id']} は環境変数 {row['env']} の値が要る")
 
 
-def resolve(name: str, cwd: Path, env: Optional[Mapping[str, str]] = None) -> Path:
-    """表 `locations` の行 `name` の絶対パス。フォルダは作らない。"""
+def resolve(name: str, cwd: Path, env: Optional[Mapping[str, str]] = None, *, migrate: bool = True) -> Path:
+    """表 `locations` の行 `name` の絶対パス。フォルダは作らない。
+
+    `migrate` が偽なら前のバージョンの記録を移さない（空きを確かめるだけの読み手。移し替えは書き込む側が実行する）。
+    """
     row = _row("locations", name)
     env = os.environ if env is None else env
     override = _override(row, env)
     if override is not None:
         return override
-    if name == VAR or ("ignored_by" in row and row["ignored_by"] == VAR):
+    if migrate and (name == VAR or ("ignored_by" in row and row["ignored_by"] == VAR)):
         _ensure_migrated(cwd)
     return _origin(row, cwd, env) / relpath(name)
 

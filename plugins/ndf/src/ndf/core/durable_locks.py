@@ -137,6 +137,31 @@ def sqlite_path(database_url: str) -> Path | None:
     return Path(database_url[len(SQLITE_PREFIX) :]) if database_url.startswith(SQLITE_PREFIX) else None
 
 
+class UrlRefused(ValueError):
+    """ステートマシンの DB の URL を受けない（読めない・クエリがある・ファイルのパスが無い）。本文に秘密を含めない。"""
+
+
+def sqlite_file(database_url: str) -> Path | None:
+    """SQLite の URL なら `os.path.realpath` で解いた実ファイルのパス、ほかの DB の URL なら None。
+
+    URL は SQLAlchemy の解析で読む（`sqlite+pysqlite:///` も SQLite）。接続と空きの確認が同じ実ファイルを指すよう、
+    URL の解釈はここだけに置く。クエリ・メモリの DB・ファイルの無い URL は `UrlRefused` で断る。
+    """
+    try:
+        parsed = sa.engine.make_url(database_url)
+    except sa.exc.ArgumentError as exc:
+        # 本文は URL を含みうるので出さない
+        raise UrlRefused("ステートマシンの DB の URL を読めない") from exc
+    if parsed.get_backend_name() != "sqlite":
+        return None
+    shown = parsed.render_as_string(hide_password=True)
+    if parsed.query:
+        raise UrlRefused(f"ステートマシンの DB の SQLite の URL にクエリは書けない（ファイルのパスだけを書く）: {shown}")
+    if not parsed.database or parsed.database == ":memory:":
+        raise UrlRefused(f"ステートマシンの DB の SQLite の URL にファイルのパスが無い: {shown}")
+    return Path(os.path.realpath(parsed.database))
+
+
 def is_sqlite(database_url: str) -> bool:
     return sqlite_path(database_url) is not None
 

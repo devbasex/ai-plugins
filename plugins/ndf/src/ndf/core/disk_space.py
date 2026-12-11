@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import shutil
 from collections.abc import Mapping, Sequence
@@ -61,6 +62,7 @@ def worktree_setting(cwd: Path, keys: Sequence[str], schema_def: str) -> Optiona
     """`.ndf/worktree.json` の入れ子のキー `keys` の値。ファイルかキーが無ければ None。
 
     途中のキー `schema_def` の値を、スキーマの `$defs/<schema_def>` で確かめる。合わなければ `FloorInvalid`。
+    文には破ったスキーマの場所と規則だけを載せ、入力の値と知らないキーは載せない（誤って貼った秘密を出さない）。
     """
     path = places.settings_path("worktree", cwd)
     if not path.is_file():
@@ -76,16 +78,26 @@ def worktree_setting(cwd: Path, keys: Sequence[str], schema_def: str) -> Optiona
             return None
         node = node[key]
         if key == schema_def:
-            errors = contracts.schema_errors(node, SETTING_DEFS[schema_def])
+            errors = contracts.broken_rules(node, SETTING_DEFS[schema_def])
             if errors:
-                raise FloorInvalid(f"設定 {path} の {'.'.join(keys[: i + 1])} の値が正しくない: {'; '.join(errors)}")
+                where = ".".join(keys[: i + 1])
+                raise FloorInvalid(f"設定 {path} の {where} の値が {SETTING_DEFS[schema_def]} の規則に合わない: {'; '.join(errors)}")
     return node
 
 
 def configured_floor(cwd: Path) -> Optional[float]:
-    """設定 `disk.free_floor_gib` の値（GiB）。無ければ None。0 は「確かめない」。"""
+    """設定 `disk.free_floor_gib` の値（GiB）。無ければ None。0 は「確かめない」。
+
+    JSON の読み手は `NaN`・`Infinity` を数として通し、スキーマの `minimum` でも弾けないので、有限でなければ `FloorInvalid`。
+    """
     value = worktree_setting(cwd, ("disk", "free_floor_gib"), "disk")
-    return None if value is None else float(value)
+    if value is None:
+        return None
+    floor = float(value)
+    if not math.isfinite(floor):
+        path = places.settings_path("worktree", cwd)
+        raise FloorInvalid(f"設定 {path} の disk.free_floor_gib は 0 以上の有限の数で書く（NaN・Infinity は受けない）")
+    return floor
 
 
 def floor_gib(total_bytes: int, configured: Optional[float]) -> float:
@@ -141,13 +153,18 @@ def check(dirs: Sequence[Optional[Path]], cwd: Path) -> Checked:
 def db_dir(cwd: Path, environ: Optional[Mapping[str, str]] = None) -> Optional[Path]:
     """ステートマシンの DB のファイルを置くディレクトリ。ローカルの SQLite でなければ None。
 
-    規則は `progress.store.default_url` と同じ（`NDF_PROGRESS_DB` が無ければ状態の保存先）。
+    規則は `progress.store.default_url` と同じ（`NDF_PROGRESS_DB` が無ければ状態の保存先）。URL は接続と同じ
+    `durable_locks.sqlite_file` で解き、実ファイルの親を返す。接続が断る URL も None（DB に書く前に接続が止める）。
+    保存先を求めるだけなので、前のバージョンの記録の移し替えは実行しない（移し替えは DB を開く側が実行する）。
     """
     env = os.environ if environ is None else environ
     given = env.get("NDF_PROGRESS_DB")
     if not given:
-        return places.resolve(places.STATE, cwd, env)
-    found = durable_locks.sqlite_path(given)
+        return places.resolve(places.STATE, cwd, env, migrate=False)
+    try:
+        found = durable_locks.sqlite_file(given)
+    except durable_locks.UrlRefused:  # noqa: NDF401 利用者の入力: 接続が同じ URL を DB に書く前に断るので、空きを確かめる先が無い
+        return None
     return None if found is None else found.parent
 
 

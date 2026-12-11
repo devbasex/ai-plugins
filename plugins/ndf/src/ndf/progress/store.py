@@ -179,23 +179,14 @@ def retrying_transaction(st: Store, write: Callable[[Any], list[int]]) -> list[i
 def sqlite_path(url: str) -> Optional[Path]:
     """SQLite の URL なら `os.path.realpath` で解いた実ファイルのパス、PostgreSQL の URL なら None。
 
-    URL は SQLAlchemy の解析で読み、接続・検査・ロック・戻しが同じ実ファイルを指すようにする。接続は実ファイルの
+    解釈は `durable_locks.sqlite_file`（空きの確認と共通）。接続・検査・ロック・戻しが同じ実ファイルを指す。接続は実ファイルの
     パスだけで開くため、SQLite の URL のクエリ（`?timeout=30` など）・メモリの DB・ファイルの無い URL は、何かを開く前に
     `UnsupportedUrl` で断る。
     """
     try:
-        parsed = sa.engine.make_url(url)
-    except sa.exc.ArgumentError as exc:
-        # 本文は URL を含みうるので出さない
-        raise UnsupportedUrl("ステートマシンの DB の URL を読めない") from exc
-    if parsed.get_backend_name() != "sqlite":
-        return None
-    shown = parsed.render_as_string(hide_password=True)
-    if parsed.query:
-        raise UnsupportedUrl(f"ステートマシンの DB の SQLite の URL にクエリは書けない（ファイルのパスだけを書く）: {shown}")
-    if not parsed.database or parsed.database == ":memory:":
-        raise UnsupportedUrl(f"ステートマシンの DB の SQLite の URL にファイルのパスが無い: {shown}")
-    return Path(os.path.realpath(parsed.database))
+        return durable_locks.sqlite_file(url)
+    except durable_locks.UrlRefused as exc:
+        raise UnsupportedUrl(str(exc)) from exc
 
 
 def default_url(root: Path) -> str:

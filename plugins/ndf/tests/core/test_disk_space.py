@@ -125,6 +125,22 @@ def test_configured_floor_invalid_raises_without_default(settings, tmp_path, bod
     assert "worktree.json" in str(info.value)
 
 
+@pytest.mark.parametrize("token", ["NaN", "Infinity", "-Infinity"])
+def test_configured_floor_rejects_non_finite(settings, tmp_path, token):
+    settings('{"version": 1, "disk": {"free_floor_gib": %s}}' % token)
+    with pytest.raises(disk_space.FloorInvalid):
+        disk_space.configured_floor(tmp_path)
+
+
+@pytest.mark.parametrize("disk", ['"ghp_SECRETVALUE"', '{"free_floor_gib": "ghp_SECRETVALUE"}', '{"ghp_SECRETVALUE": 1}'])
+def test_floor_invalid_hides_input(settings, tmp_path, disk):
+    """誤って貼った値・知らないキーを誤りの文に載せない。"""
+    settings('{"version": 1, "disk": %s}' % disk)
+    with pytest.raises(disk_space.FloorInvalid) as info:
+        disk_space.configured_floor(tmp_path)
+    assert "SECRETVALUE" not in str(info.value)
+
+
 def test_worktree_setting_validates_named_def(settings, tmp_path):
     settings({"version": 1, "disk": {"free_floor_gib": 3}})
     assert disk_space.worktree_setting(tmp_path, ("disk",), "disk") == {"free_floor_gib": 3}
@@ -223,12 +239,35 @@ def test_check_performance(settings, tmp_path):
 
 
 def test_db_dir_default(monkeypatch, tmp_path):
-    monkeypatch.setattr(disk_space.places, "resolve", lambda name, cwd, env=None: tmp_path / name)
+    seen = []
+
+    def resolve(name, cwd, env=None, *, migrate=True):
+        seen.append(migrate)
+        return tmp_path / name
+
+    monkeypatch.setattr(disk_space.places, "resolve", resolve)
     assert disk_space.db_dir(tmp_path, {}) == tmp_path / disk_space.places.STATE
+    assert seen == [False]  # 保存先を求めるだけで、前のバージョンの記録を移さない
 
 
-def test_db_dir_sqlite_url(tmp_path):
-    assert disk_space.db_dir(tmp_path, {"NDF_PROGRESS_DB": "sqlite:////var/db/progress.sqlite"}) == Path("/var/db")
+@pytest.mark.parametrize("scheme", ["sqlite", "sqlite+pysqlite"])
+def test_db_dir_sqlite_url(tmp_path, scheme):
+    assert disk_space.db_dir(tmp_path, {"NDF_PROGRESS_DB": f"{scheme}:////var/db/progress.sqlite"}) == Path("/var/db")
+
+
+def test_db_dir_follows_symlinked_db_file(tmp_path):
+    """接続と同じく DB の実ファイルの親を確かめる。"""
+    real = tmp_path / "other" / "progress.sqlite"
+    real.parent.mkdir()
+    real.touch()
+    (tmp_path / "link").mkdir()
+    (tmp_path / "link" / "progress.sqlite").symlink_to(real)
+    got = disk_space.db_dir(tmp_path, {"NDF_PROGRESS_DB": f"sqlite:///{tmp_path}/link/progress.sqlite"})
+    assert got == real.parent.resolve()
+
+
+def test_db_dir_refused_url_is_none(tmp_path):
+    assert disk_space.db_dir(tmp_path, {"NDF_PROGRESS_DB": "sqlite:///:memory:"}) is None
 
 
 def test_db_dir_postgres_is_none(tmp_path):

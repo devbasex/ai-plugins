@@ -47,6 +47,9 @@ plugins/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `src/ndf/core/disk_space.py` | 新設 | 渡されたディレクトリのファイルシステムごとに空きと下限を求める | `places`・`contracts`・`contracts.limits`・`durable_locks` | モジュール `disk_space`、`Reading`・`Checked`・`FloorInvalid` | `worktree_setting`・`configured_floor`・`floor_gib`・`check`・`db_dir`・`low_summary`・`disk_items`（新設） |
+| `src/ndf/core/places.py` | 変更 | 保存先を求めるだけの読み手が、前のバージョンの記録の移し替えを実行せずにパスを得られるようにする | — | — | `resolve` にキーワード引数 `migrate`（既定は真） |
+| `src/ndf/core/durable_locks.py` | 変更 | SQLite の URL を SQLAlchemy で解き、DB の実ファイルのパスを求める処理を、接続と空きの確認で共通にする | — | `UrlRefused` | `sqlite_file`（`progress/store.py` の `sqlite_path` から移す） |
+| `src/ndf/progress/store.py` | 変更 | `sqlite_path` が `durable_locks.sqlite_file` を呼び、断る URL を `UnsupportedUrl` に写す（振る舞いは変えない） | `durable_locks` | — | — |
 | `src/ndf/core/uv_share.py` | 新設 | worktree と同じファイルシステムの uv のキャッシュで `uv sync --frozen` を打つ | `disk_space`・`places`・`contracts.limits` | モジュール `uv_share`、`Shared` | `share`・`sync_args`・`choose_cache`（新設） |
 | `src/ndf/checks/children.json` | 変更 | PL1 の `packages` に 2 つのモジュールを足す | — | — | — |
 | `src/ndf/contracts/limits.py` | 変更 | 方針の値 `min_gib`・`max_gib` を読めるようにする | — | `Policy` | `Policy` の項目（変更） |
@@ -90,14 +93,14 @@ plugins/ndf/
 | `check` | `core/disk_space.py` | 新設 | `(dirs: Sequence[Optional[Path]], cwd: Path) -> Checked` | ディレクトリをファイルシステムごとにまとめ、空きと下限を読む |
 | `db_dir` | `core/disk_space.py` | 新設 | `(cwd: Path, environ: Optional[Mapping[str, str]] = None) -> Optional[Path]` | ステートマシンの DB のファイルを置くディレクトリ（ローカルの SQLite でなければ None） |
 | `low_summary` | `core/disk_space.py` | 新設 | `(low: Sequence[Reading], what: str) -> str` | 止めた理由の文（空きと下限を GiB の小数 1 桁で示す） |
-| `items` | `core/disk_space.py` | 新設 | `(checked: Checked) -> list[dict[str, Any]]` | 結果の `items` の `kind: disk` の並び |
+| `disk_items` | `core/disk_space.py` | 新設 | `(checked: Checked) -> list[dict[str, Any]]` | 結果 JSON の `items` キーに載せる `kind: disk` の並び |
 
 - `worktree_setting`
   - 事前条件: `schema_def` は `worktree.schema.json` の `$defs` にある名前である
-  - 事後条件: ファイルかキーが無ければ None を返す。値があれば、`contracts.schema_errors(value, "schemas/ndf-settings/worktree.schema.json#/$defs/<schema_def>")` が空の値だけを返す
+  - 事後条件: ファイルかキーが無ければ None を返す。値があれば、`contracts.broken_rules(value, "schemas/ndf-settings/worktree.schema.json#/$defs/<schema_def>")` が空の値だけを返す。合わないときの `FloorInvalid` の文には、設定ファイルのパス・キー・破ったスキーマの場所と規則だけを載せ、入力の値と知らないキーは載せない（誤って貼った認証情報を結果に出さない）
   - 副作用: ファイル `places.settings_path("worktree", cwd)`（メインディレクトリの `.ndf/worktree.json`）を読む
 - `configured_floor`
-  - 事後条件: `worktree_setting(cwd, ("disk", "free_floor_gib"), "disk")` の値を float で返す。0 は「確かめない」の意味でそのまま返す
+  - 事後条件: `worktree_setting(cwd, ("disk", "free_floor_gib"), "disk")` の値を float で返す。0 は「確かめない」の意味でそのまま返す。有限でない値（`NaN`・`Infinity`）は `FloorInvalid` にする。`contracts.read_json` はこれらを数として読み、スキーマの `minimum` でも弾けないため
 - `floor_gib`
   - 事後条件: `configured` が None でなければその値。None なら `max(min_gib, min(total_bytes × ratio ÷ 2^30, max_gib))`。3 つの値は上限の設定 `worktree.disk-floor` の `ratio`・`min_gib`・`max_gib` から読む
 - `check`
@@ -105,14 +108,14 @@ plugins/ndf/
   - 事後条件: `configured_floor` が 0 なら、何も読まずに空の `Checked` を返す。ほかは、在る最も近い親へ置き換えたディレクトリを `os.stat(...).st_dev` でまとめ、ファイルシステムごとに `shutil.disk_usage` を 1 回だけ呼ぶ。`Reading.path` は、そのファイルシステムで最初に渡されたディレクトリである。読めなかったディレクトリは `unreadable` に理由と並べる
   - 副作用: `os.stat`・`shutil.disk_usage`（読むだけ）
 - `db_dir`
-  - 事後条件: 環境変数 `NDF_PROGRESS_DB` が無ければ `places.resolve(places.STATE, cwd)`。あれば `durable_locks.sqlite_path(値)` の親で、SQLite でなければ None。規則は `progress.store.default_url` と同じである。ただし PL1 からは `progress.store`（P1a。順番 4）を import できないので、C1（`durable_locks`）の `sqlite_path` で解く
+  - 事後条件: 環境変数 `NDF_PROGRESS_DB` が無ければ `places.resolve(places.STATE, cwd, migrate=False)`。保存先を求めるだけなので、前のバージョンの記録の移し替えは実行しない（移し替えは DB を開く側が実行する）。あれば `durable_locks.sqlite_file(値)`（DB の実ファイルのパス）の親で、SQLite でなければ None、接続が断る URL も None。規則は `progress.store.default_url` と同じである。PL1 からは `progress.store`（P1a。順番 4）を import できないので、SQLAlchemy で URL を解いて実ファイルを求める処理を C1（`durable_locks.sqlite_file`）へ移し、`progress.store.sqlite_path` もそれを呼ぶ。`sqlite+pysqlite:///` やシンボリックリンクの DB ファイルでも、接続と空きの確認が同じファイルを指す
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `worktree_setting` | `.ndf/worktree.json` を読めない・JSON でない | 壊れたファイル | `contracts.read_json` の例外 | `FloorInvalid` で呼び出し元へ返す | 呼び出し元が `invalid` で止める（終了コードは停止理由の表の `invalid`） | 設定を直して打ち直せる |
-| `worktree_setting` | 値がスキーマに合わない（数でない・負・文字列の並びでない） | 設定の誤り | `contracts.schema_errors` が空でない | `FloorInvalid` で返す。既定の値に置き換えない（I6） | 同上。文に設定のパスとキーと誤りを載せる | 同上 |
+| `worktree_setting` | 値がスキーマに合わない（数でない・負・文字列の並びでない） | 設定の誤り | `contracts.broken_rules` が空でない | `FloorInvalid` で返す。既定の値に置き換えない（I6） | 同上。文に設定のパスとキーと破った規則を載せ、入力の値は載せない | 同上 |
 | `floor_gib` | 上限の設定 `worktree.disk-floor` が無い・値が無い | 配る規約の誤り | `limits.value` の `LimitsError` | 呼び出し元へそのまま返す | `unknown` で止まる | 規約を直す。CI の検査（`spec-decl` と上限の表の検査）で先に落ちる |
 | `check` | ディレクトリも、在る親も stat できない | 権限が無い・マウントが外れた | `OSError` | 既定値で続ける（`unreadable` に載せる。決定 8） | 呼び出し元が警告にする | 次の確かめで読み直す |
 | `check` | `shutil.disk_usage` が失敗する | 権限が無い | `OSError` | 同上 | 同上 | 同上 |
@@ -145,7 +148,7 @@ plugins/ndf/
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
 | `low_summary` | 「/work の空き 4.2 GiB が下限 5.0 GiB を下回ったので、<what>」（下回ったファイルシステムごとに 1 文） | 結果 JSON の `summary` と `disk_low` の `detail` | 無し |
-| `items` | `{"kind": "disk", "name": <ディレクトリ>, "free_gib": <小数 1 桁>, "floor_gib": <小数 1 桁>, "result": "low" | "ok"}` | 結果 JSON の `items` | 無し |
+| `disk_items` | `{"kind": "disk", "name": <ディレクトリ>, "free_gib": <小数 1 桁>, "floor_gib": <小数 1 桁>, "result": "low" | "ok"}` | 結果 JSON の `items` | 無し |
 
 ### 既存の部品の再利用
 
@@ -159,8 +162,8 @@ plugins/ndf/
 | `check` | 空きを読む既存の処理 | `git grep -n -i -E 'disk_usage\|statvfs\|shutil\.disk' -- plugins/ndf/src` → 0 件 | 無いので新設する |
 | `floor_gib` | テストのスロットの下限（`testing/limits.py` の `default_limits`） | 設計書の PRD2、`plugins/ndf/src/ndf/testing/limits.py` を読んだ | 使えない。メモリの値で、テストの子 T1 は閉じた子 |
 | `worktree_setting` | `domains/worktree/ndf_settings.load` | `children.json` の M8 の順番 6 | 使えない。PL1 から M8 を読めない |
-| `worktree_setting` | `contracts.schema_errors`（`#/$defs/<名前>` の形） | `src/ndf/contracts/__init__.py` の `_shipped_validator` を読んだ | 使う |
-| `db_dir` | `progress.store.default_url`・`sqlite_path` | `children.json` の P1a の順番 4 | 使えない。代わりに `durable_locks.sqlite_path` を使う |
+| `worktree_setting` | `contracts.broken_rules`（`#/$defs/<名前>` の形。値を含まない） | `src/ndf/contracts/__init__.py` の `_shipped_validator` を読んだ | 使う。`schema_errors` は入力の値を文に含むので使わない |
+| `db_dir` | `progress.store.default_url`・`sqlite_path` | `children.json` の P1a の順番 4 | 直接は使えない。`sqlite_path` の URL の解釈を `durable_locks.sqlite_file` へ移し、両方から使う |
 | `db_dir` | `progress.command.store_root_of` | 同上 | 使えない。同じ `places.resolve(places.STATE, ...)` を呼ぶ |
 
 ### 単体テストの観点
@@ -170,9 +173,9 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `floor_gib` | 設定が無く 290 GB → 20 GiB、設定 8 → 8 | 大きさ 50 GiB（10% が 5 GiB ちょうど）・200 GiB（20 GiB ちょうど）・10 GiB（最小へ上げる）・1 TB（最大へ下げる） | 上限の設定に `max_gib` が無い → `LimitsError` |
-| `configured_floor` | 0・正の数を返す、ファイルもキーも無ければ None | 0 | 文字列・負の数・JSON の誤り → `FloorInvalid` |
+| `configured_floor` | 0・正の数を返す、ファイルもキーも無ければ None | 0 | 文字列・負の数・`NaN`・`Infinity`・JSON の誤り → `FloorInvalid`（文に入力の値を含まない） |
 | `check` | 2 つのディレクトリが別のファイルシステム → 2 件 | 同じファイルシステム → 1 件・空きと下限が等しい → `low` にしない・設定 0 → 何も読まない | 無いディレクトリ → 在る親を読む・stat できない → `unreadable` |
-| `db_dir` | 環境変数が無い → 状態の保存先、SQLite の URL → その親 | — | PostgreSQL の URL → None |
+| `db_dir` | 環境変数が無い → 状態の保存先（移し替えを実行しない）、SQLite の URL（`sqlite+pysqlite:///` を含む）→ 実ファイルの親 | DB ファイルがシンボリックリンク → リンク先の親 | PostgreSQL の URL・接続が断る URL → None |
 | `low_summary` | 下限の値が `floor_gib` と同じ数で GiB の小数 1 桁 | — | — |
 | `check`（性能） | 3 つのディレクトリの確認を 100 回打ち、1 回あたり 0.1 秒以内 | — | — |
 
