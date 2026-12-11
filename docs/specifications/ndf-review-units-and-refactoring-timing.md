@@ -192,7 +192,8 @@ graph LR
 - **工程の条件とレビューは同じ範囲を見る。** 範囲は `gathered..<HEAD>` で、条件（`code_in_unreviewed_diff`）と
   レビューの起点は同じ関数 `unreviewed_range` で確かめる。`gathered` がコミットとして読めない・worktree のブランチが
   文脈の `branch` と違う・`gathered` が HEAD の祖先でない（集めた後に rebase や force push で書き換えた）ときは、
-  判定できないとして止まり、ベースブランチの起点へ倒さない
+  判定できないとして止まり、ベースブランチの起点へ倒さない。集めた後にマージ先から取り込んだだけの変更は、
+  条件と相手役へ渡す差分の両方から同じ規則で除く（[cross-review-merged-target-left-out.md](cross-review-merged-target-left-out.md)）
 - **`gathered` は確かめてから書く。** `ndf progress gathered` は、detached HEAD・worktree のブランチが `--branch` と
   違う・マージ先がスプリントブランチの開いた PR が残る・リモートが GitHub でない・`<リモート>/<ブランチ>` を取得
   できない（未 push）・worktree の HEAD が `<リモート>/<ブランチ>` を含まない、のどれかなら書かずに `precondition` で
