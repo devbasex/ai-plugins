@@ -330,7 +330,7 @@ def test_a_write_without_create_does_not_bring_back_a_removed_record(main: Path)
 
 
 class FakeMain:
-    """後片付けが読む `Git` の部分（子プロセスを起動しない）。`branches` は手元にあるブランチ。"""
+    """クリーンアップが読む `Git` の部分（子プロセスを起動しない）。`branches` は手元にあるブランチ。"""
 
     def __init__(self, root: Path, branches: set[str]) -> None:
         self.root, self.branches = root, branches

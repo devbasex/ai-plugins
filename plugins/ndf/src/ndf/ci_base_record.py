@@ -10,8 +10,8 @@
 | 失敗（`failure`） | SHA の組を得る前の失敗（比べていない組を確かめの欄に書かない） | `put_failure` |
 
 書く側と消す側はフォルダのロックを取る。書く側は一時ファイルから置き換える。記録を新しく作るのは `create` を真で呼ぶ書き手
-（ユニットのプランの確かめのステップ）だけで、一巡は既にある記録だけを更新する（後片付けが消した記録を作り直さない）。
-マージ済みのユニットの記録は、後片付け（`domains/worktree/merged`）がブランチを消すときに `remove_record` で消す。消えた記録は
+（ユニットのプランの確かめのステップ）だけで、一巡は既にある記録だけを更新する（クリーンアップが消した記録を作り直さない）。
+マージ済みのユニットの記録は、クリーンアップ（`domains/worktree/merged`）がブランチを消すときに `remove_record` で消す。消えた記録は
 一巡の下調べ（`record_branches`）に数えられない。
 読む側はロックを取らず、フォルダも作らない。
 """
@@ -149,7 +149,7 @@ def _plain(value: Any) -> Any:
 def _update(path: Path, change: Callable[[Record], Optional[Record]], create: bool) -> bool:
     """ロックの中で記録を読み、`change` が返した記録に置き換える。None なら書かず偽。
 
-    `create` が偽なら、記録が無いときに書かず偽（後片付けが消した記録を、消す前に読んだ一巡が作り直さない）。
+    `create` が偽なら、記録が無いときに書かず偽（クリーンアップが消した記録を、消す前に読んだ一巡が作り直さない）。
     ロックを待ち切れなければ `filelock.Timeout`、書けなければ `OSError`。
     """
     with _file_lock(path):
@@ -205,7 +205,7 @@ def put_failure(path: Path, branch: str, field: FailField, create: bool = True) 
 
 
 def remove_record(cwd: Path, repo: str, branch: str) -> None:
-    """ブランチ `branch` の記録を消す。無ければ何もしない。消せなくても上げない（ブランチの後片付けを止めない）。
+    """ブランチ `branch` の記録を消す。無ければ何もしない。消せなくても上げない（ブランチのクリーンアップを止めない）。
 
     消し方は `progress/units_wait._remove_records` と同じで、書く側と同じロックの中で次の順に行う。
 
@@ -228,7 +228,7 @@ def remove_record(cwd: Path, repo: str, branch: str) -> None:
             if data is None or _parsed(data).branch != branch:
                 return
             worker_paths.remove_file(wd, path.name)
-    except (OSError, worker_paths.EntryError, Timeout, places.PlaceError):  # noqa: NDF401 ファイル: 消せない記録は残し、後片付けは続ける
+    except (OSError, worker_paths.EntryError, Timeout, places.PlaceError):  # noqa: NDF401 ファイル: 消せない記録は残し、クリーンアップは続ける
         return
 
 
