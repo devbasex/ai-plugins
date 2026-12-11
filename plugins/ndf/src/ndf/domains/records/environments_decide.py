@@ -211,7 +211,9 @@ def masker(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]:
     改行にならない書式（強調・取り消し線・コードの記号と、文字を飾る HTML のタグ）と、表示されない HTML の
     コメントが挟まってもよいとする。タグとコメントの形は markdown-it-py の `html_re` の式で読む。
     挟まった書式は伏せた後も残し、開く書式を「［定義の値］」の前、閉じる書式とコメントを後ろに置く。残すタグは
-    名前と属性の名前を変えず、属性の値とコメントの中を同じ規則で伏せる。
+    名前と属性の名前を変えず、属性の値とコメントの中を同じ規則で伏せる。名前が伏せる値に当たる属性は属性ごと除く。
+    動かした書式が同じ記号で隣と接するときは、空白を 1 つ挟んで区切りがつながらないようにする（`_joined`）。
+    書式の並びは後戻りせずに読むので、伏せる時間は文の長さに比例する（`_gap`）。
     前後の区切りは、どれか 1 つの読み方（文字どおり・Markdown・URL）で区切りになれば区切りとみなす。
     リンク先・画像・表・HTML・コードの中を区別しないので、コードの中の `sample&#95;role` のように表示では値に
     ならない書き方も伏せる。英字の大小は区別しない。値がホスト名かアカウント名かは定義から分からず、どこに
@@ -223,13 +225,13 @@ def masker(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]:
     # 一致の始まりになれる文字（値の先頭の文字と、書き換えの始まりの `\`・`&`・`%`）で先に絞り、後読みを打つ位置を減らす
     heads = "".join(sorted({c for v in found for c in (v[0], v[0].lower(), v[0].upper())} | set("\\&%")))
     # 値の文字の間はグループで取る。値そのものの `~` などと、間に挟まった書式を式が区別する
-    body = "|".join(_GAP.join(map(_spelled, v)) for v in found)
+    body = "|".join(_spelled(v[0]) + "".join(_gap(c) + _spelled(c) for c in v[1:]) for v in found)
     pattern = re.compile(f"(?=[{re.escape(heads)}]){_LEFT}(?:{body}){_RIGHT}", re.IGNORECASE)
 
     def one(text: str) -> str:
         probe = _closable(text)
         marks = _Marks(text)
-        out: list[str] = []
+        pieces: list[str] = []
         done = 0
         for m in pattern.finditer(probe):
             opens: list[str] = []
@@ -237,17 +239,26 @@ def masker(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]:
             for a, b in m.regs[1:]:
                 for mark in _MARK.finditer(probe, a, b) if a < b else ():
                     (opens if marks.opening(mark) else closes).append(kept(text[mark.start() : mark.end()]))
-            out += [text[done : m.start()], *opens, MASKED, *closes]
+            pieces += [text[done : m.start()], "".join(opens), MASKED, "".join(closes)]
             done = m.end()
-        return "".join(out) + text[done:]
+        return _joined([*pieces, text[done:]])
 
     def kept(mark: str) -> str:
-        # コメントは中を伏せる。タグは名前と属性の名前を残し、属性の値だけを伏せる
+        # コメントは中を伏せる。タグは名前と属性の名前を残し、属性の値だけを伏せる。名前が伏せる値に当たる属性は、
+        # 名前を書き換えるとタグが壊れるので、属性ごと除く。タグの名前が当たれば、タグごと除く
         if mark.startswith("<!"):
             return one(mark)
         if mark.startswith("<"):
-            return _ATTR_VALUE.sub(lambda v: v[1] + one(v[2]), mark)
+            name = _TAG_NAME.match(mark)
+            if name is None or one(name[1]) != name[1]:
+                return ""
+            return name[0] + _ATTRIBUTE.sub(attribute, mark[name.end() :])
         return mark
+
+    def attribute(a: re.Match[str]) -> str:
+        if one(a[2]) != a[2]:
+            return ""
+        return a[0] if a[4] is None else a[1] + a[2] + a[3] + one(a[4])
 
     def mask(texts: Sequence[str]) -> list[str]:
         return [one(t) for t in texts]
@@ -260,11 +271,29 @@ def mask_private(texts: Sequence[str], values: Sequence[str]) -> list[str]:
     return masker(values)(texts)
 
 
+def _joined(pieces: Sequence[str]) -> str:
+    """伏せた文の部品（元の文・開く書式・「［定義の値］」・閉じる書式の繰り返し）をつなぐ。
+
+    部品の境目の両側が同じ書式の記号（`*`・`~`・`` ` ``）なら、間に空白を 1 つ置く。伏せた後は、元は値の文字で
+    隔てられていた書式がほかの部品と隣り合う。同じ記号が並ぶと 1 つの区切りにつながり（`` `［定義の値］` `` の後ろの
+    `` `x` `` が `` ``x` `` になる）、伏せる範囲の外のコードや強調の表示が変わる。元の文どうしは「［定義の値］」で
+    隔てられるので、空白を置くのは書式が動いた境目だけである。
+    """
+    out: list[str] = []
+    for piece in (p for p in pieces if p):
+        if out and out[-1][-1] == piece[0] and piece[0] in "*~`":
+            out.append(" ")
+        out.append(piece)
+    return "".join(out)
+
+
 def _closable(text: str) -> str:
     """閉じられない HTML のコメントの開きとタグの `<` を、同じ長さの別の文字に替えた写し（位置は元と同じ）。
 
     markdown-it-py の `html_inline` と同じく、閉じ記号（`-->`・`>`）の最後の位置を 1 回だけ求め、それより後ろの開きは
     コメントやタグとして読ませない。読ませると、開きのたびに式が末尾まで読み、開きの数の 2 乗に比例して時間がかかる。
+    替えた文字（`<` は `_HIDDEN_LT`、コメントの `!` は `_HIDDEN_BANG`）は、値の文字としては元の文字と同じに読む
+    （`_spelled`）。書式を探す分岐だけから外し、`qa<blue` のように値そのものに含まれる `<` や `!` は伏せる。
     """
     if "<" not in text:
         return text
@@ -273,9 +302,9 @@ def _closable(text: str) -> str:
     chars = list(text)
     for at in (i for i, c in enumerate(text) if c == "<"):
         if text.startswith("<!--", at) and not text.startswith(("<!-->", "<!--->"), at) and comment_end < at + 4:
-            chars[at + 1] = "\0"
+            chars[at + 1] = _HIDDEN_BANG
         elif tag_end < at:
-            chars[at] = "\0"
+            chars[at] = _HIDDEN_LT
     return "".join(chars)
 
 
@@ -338,6 +367,9 @@ def _spelled(char: str) -> str:
     結果は 1 文字ごとに使い回す（文字の種類の数で上限が決まり、値そのものは持たない）。
     """
     forms = [re.escape(char)]
+    if char in _HIDDEN:
+        # `_closable` が書式の候補から外した `<`・`!` も、値の文字としては同じに読む
+        forms.append(re.escape(_HIDDEN[char]))
     if char in string.punctuation:
         forms.append(re.escape("\\" + char))
     for case in {c for c in (char, char.lower(), char.upper()) if len(c) == 1}:
@@ -355,11 +387,30 @@ def _spelled(char: str) -> str:
 _TAGS = "a|abbr|b|cite|code|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strike|strong|sub|sup|tt|u|var"
 # 記号は 1 文字ずつ、タグとコメントは markdown-it-py の `html_re` の式で読み、同じ文字列を 2 通りに分けて読まない
 _TAG = rf"(?=</?(?:{_TAGS})\b)(?:{html_re.open_tag}|{html_re.close_tag})"
-_MARK_ONE = rf"[*~`]|{html_re.comment}|{_TAG}"
 _MARK = re.compile(rf"\*+|~+|`+|{html_re.comment}|{_TAG}", re.IGNORECASE)
-_GAP = rf"((?:{_MARK_ONE})*)"
-# 残すタグの属性の値（`=` の後ろ）
-_ATTR_VALUE = re.compile(rf"(=\s*)({html_re.attr_value})")
+# `_closable` が書式の候補から外した文字の代わりの文字（制御文字で、報告の文にはまず現れない）
+_HIDDEN_LT, _HIDDEN_BANG = "\0", "\1"
+_HIDDEN = {"<": _HIDDEN_LT, "!": _HIDDEN_BANG}
+# 残すタグの名前と、名前の後ろの属性 1 つ（空白・名前・`=`・値）
+_TAG_NAME = re.compile(r"</?([A-Za-z][A-Za-z0-9-]*)")
+_ATTRIBUTE = re.compile(rf"(\s+)({html_re.attr_name})(?:(\s*=\s*)({html_re.attr_value}))?")
+
+
+@functools.cache
+def _gap(char: str) -> str:
+    """値の文字 `char` の前に挟まってよい書式の並びを、グループ 1 つで取る式。
+
+    並びは後戻りせずに読み切る（`*+`）。値と書式の境目を何通りも試すと、値に `~` などがあるとき、同じ記号の並びを
+    開始位置ごとに読み直して時間が並びの長さの 2 乗に比例する。読み切っても値の文字を取り込まないように、`char` と
+    同じ記号（`*`・`~`・`` ` ``）と、`char` が `<` ならタグとコメントを、この並びから外す。値の `~` は、記号の並びの
+    最初の `~` で読み、残りは次の文字の前の並びが書式として取る。
+    """
+    items = [f"[{re.escape(''.join(m for m in '*~`' if m != char))}]"]
+    if char != "<":
+        items += [html_re.comment, _TAG]
+    return rf"((?:{'|'.join(items)})*+)"
+
+
 # 挟まった記号の開閉を決めるためだけに使う。規則の既定（CommonMark）で足りる
 _INLINE = MarkdownIt()
 # 値の前後の区切り。どれか 1 つの読み方で区切りになれば区切りとみなす（多く伏せる側）。

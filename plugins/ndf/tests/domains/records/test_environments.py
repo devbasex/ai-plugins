@@ -269,14 +269,34 @@ def test_mask_private_reads_empty_comments_and_quoted_brackets_like_markdown_it(
     assert out == [f'{ed.MASKED}<!----> と {ed.MASKED}<!--> と <b title="a>b">{ed.MASKED}</b>']
 
 
-def test_mask_private_keeps_the_names_of_a_kept_tag_and_masks_only_attribute_values() -> None:
-    out = ed.mask_private(['dev<mark title="title">.example</mark>.test'], ["dev.example.test", "title"])
-    assert out == [f'<mark title="{ed.MASKED}">{ed.MASKED}</mark>']
+def test_mask_private_masks_attribute_values_and_drops_an_attribute_named_like_a_value() -> None:
+    # 名前が値に当たる属性（`title`）は属性ごと除き、ほかの属性は名前を残して値だけを伏せる
+    out = ed.mask_private(['dev<mark title="title" class="title">.example</mark>.test'], ["dev.example.test", "title"])
+    assert out == [f'<mark class="{ed.MASKED}">{ed.MASKED}</mark>']
 
 
 def test_mask_private_keeps_inline_code_around_the_mask() -> None:
+    # 動かした閉じのバッククォートが後ろの `x` の開きとつながらないよう、空白で隔てる
     out = ed.mask_private(["item`part`42 と item`part`42`x`"], ["itempart42"])
-    assert out == [f"`{ed.MASKED}` と `{ed.MASKED}``x`"]
+    assert out == [f"`{ed.MASKED}` と `{ed.MASKED}` `x`"]
+
+
+def test_mask_private_hides_a_value_with_brackets_that_cannot_close() -> None:
+    out = ed.mask_private(["接続先 qa<blue と `qa<blue` と a<!--x"], ["qa<blue", "a<!--x"])
+    assert out == [f"接続先 {ed.MASKED} と `{ed.MASKED}` と {ed.MASKED}"]
+
+
+def test_mask_private_drops_an_attribute_of_a_kept_tag_whose_name_is_a_value() -> None:
+    out = ed.mask_private(['dev<b dev.example.test title="dev.example.test" id=x>.example</b>.test'], ["dev.example.test"])
+    assert out == [f'<b title="{ed.MASKED}" id=x>{ed.MASKED}</b>']
+
+
+@pytest.mark.parametrize("tail", ["team", "x"], ids=["masked", "not_masked"])
+def test_mask_private_reads_a_run_of_the_same_mark_as_the_value_once(tail: str) -> None:
+    # 値の `~` と同じ記号が長く続いても、並びを開始位置ごとに読み直さない（回数の確認で、時間は測らない）
+    text = ("dev.example.test/" + "~" * 20000 + tail + " ") * 3
+    expected = (f"{'~' * 19999}{ed.MASKED} " * 3) if tail == "team" else text
+    assert ed.mask_private([text], ["dev.example.test/~team"]) == [expected]
 
 
 @pytest.mark.parametrize("opener", ["dev<!-- ", 'dev<b title="'], ids=["comment", "tag"])
