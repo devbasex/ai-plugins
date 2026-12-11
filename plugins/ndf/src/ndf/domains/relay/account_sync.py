@@ -26,6 +26,7 @@ from typing import Any, Iterator, Optional, Protocol, Union
 from ndf.contracts import limits
 from ndf.domains.relay import account_files as af
 from ndf.domains.relay import account_registry as reg
+from ndf.safe_read import StatError, open_regular, open_regular_stat
 
 SHARED_KEYS = ("projects", "mcpServers")
 ONBOARDING_KEYS = ("hasCompletedOnboarding", "lastOnboardingVersion")
@@ -108,10 +109,6 @@ def _claude_lock(path: Path) -> Iterator[None]:
             os.rmdir(lock)
 
 
-def _same(st: os.stat_result, want: Optional[tuple[int, int]]) -> bool:
-    return stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and (st.st_dev, st.st_ino) == want
-
-
 def _recheck(path: Path, want: Optional[tuple[int, int]]) -> bool:
     """錠を取った後の確かめ直し。`want` が None なら、まだ無いこと。"""
     try:
@@ -120,7 +117,7 @@ def _recheck(path: Path, want: Optional[tuple[int, int]]) -> bool:
         return want is None
     except OSError:  # noqa: NDF401 ファイル: 調べられない実体は確かめに外れる
         return False
-    return _same(st, want)
+    return stat.S_ISREG(st.st_mode) and af.same_entity(st, want)
 
 
 def _load(fd: int) -> Any:
@@ -152,9 +149,11 @@ def _open_side(path: Path, want: Optional[tuple[int, int]]) -> Optional[int]:
     """固定したパスの設定ファイルを開き、実体を確かめてから権限を所有者の読み書きだけへ絞った記述子（無ければ None）。
 
     中身を読む前に絞る（壊れていて同期できない回でも、認証のヘッダーを他のユーザーが読める権限のまま残さない）。
-    実体が違えば `_Lost`、絞れなければ `OSError`。"""
+    実体が違えば `_Lost`、開いた記述子の状態を取れない・絞れなければ `OSError`。"""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd, st = open_regular_stat(path)
+    except StatError:  # 実体の違いでなく一時的な失敗なので `write_failed` にする（次の同期へ繰り越す）
+        raise
     except FileNotFoundError:
         if want is None:
             return None
@@ -162,8 +161,7 @@ def _open_side(path: Path, want: Optional[tuple[int, int]]) -> Optional[int]:
     except OSError:
         raise _Lost from None
     try:
-        st = os.fstat(fd)
-        if not _same(st, want):
+        if not af.same_entity(st, want):
             raise _Lost
         if stat.S_IMODE(st.st_mode) & ~0o600:
             os.fchmod(fd, stat.S_IMODE(st.st_mode) & 0o600)
@@ -184,7 +182,7 @@ def _parse(fd: Optional[int]) -> Optional[dict[str, Any]]:
 def _plain(path: Path) -> Optional[dict[str, Any]]:
     """バックアップと途中の記録（アカウント固有のファイル）。無い・読めなければ None。"""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = open_regular(path)
     except OSError:  # noqa: NDF401 ファイル: 無い・読めない記録は無いものとする
         return None
     data = _load(fd)

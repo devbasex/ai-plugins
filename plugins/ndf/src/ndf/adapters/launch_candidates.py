@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+from ndf.safe_read import open_regular
+
 # 候補のディレクトリの中身: 候補（反映先の写し）と、反映先・反映元のバージョン・作った時の候補のバージョンの記録
 CANDIDATE_NAME = "candidate.json"
 SOURCE_NAME = "source.json"
@@ -115,13 +117,11 @@ def _read_opened_regular(path: Path, strict: bool = True) -> Read:
     nofollow = os.O_NOFOLLOW if strict else 0
     folder = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | nofollow | os.O_CLOEXEC)
     try:
-        fd = os.open(path.name, os.O_RDONLY | nofollow | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=folder)
+        fd = open_regular(path.name, dir_fd=folder, follow_links=not strict)
     finally:
         os.close(folder)
     with os.fdopen(fd, "rb") as f:
         before = os.fstat(f.fileno())
-        if not stat.S_ISREG(before.st_mode):
-            raise OSError(errno.EINVAL, "普通のファイルでない", str(path))
         data = f.read()
         after = os.fstat(f.fileno())
     if _ident(before) != _ident(after):

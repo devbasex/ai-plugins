@@ -14,7 +14,7 @@ import git_sandbox
 import pytest
 
 from ndf import identity
-from ndf.adapters import git
+from ndf.adapters import git, git_remote
 
 FULL = "2bb66a6c14a618cbac108b61737ad49cfb1ac48b"
 
@@ -975,14 +975,14 @@ def test_push_urls_keeps_a_trailing_cr_so_the_url_is_refused(tmp_path: Path) -> 
 )
 def test_rewrites_again_tells_urls_that_git_would_replace(tmp_path: Path, key: str, value: str, expected: bool) -> None:
     g = _repo_with_config(tmp_path, (key, value))
-    assert g.rewrites_again("git@github.com:o/r.git") is expected
+    assert git_remote.rewrites_again(g, "git@github.com:o/r.git") is expected
 
 
 def test_rewrites_again_is_false_without_any_rule_or_remote(tmp_path: Path) -> None:
-    assert _repo_with_config(tmp_path).rewrites_again("git@github.com:o/r.git") is False
+    assert git_remote.rewrites_again(_repo_with_config(tmp_path), "git@github.com:o/r.git") is False
 
 
 def test_rewrites_again_does_not_read_a_git_failure_as_no_rules() -> None:
     """設定を読めないとき（終了コード 1 以外の失敗）は、書き換えが無いと読まない。"""
     with pytest.raises(git.GitError, match="終了コード 128"):
-        git.Git(runner=_fake(128, stderr="bad config")).rewrites_again("git@github.com:o/r.git")
+        git_remote.rewrites_again(git.Git(runner=_fake(128, stderr="bad config")), "git@github.com:o/r.git")

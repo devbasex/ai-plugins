@@ -6,6 +6,11 @@
       "measured": "2026-12-10",
       "commit": "7828c199ddc41fe0e1a05c2d0296b8820d86376a"
     },
+    "copy-dup-body": {
+      "max": 29,
+      "measured": "2026-12-11",
+      "commit": "0b110ab35baa27b482270ad6a36c911a2a321318"
+    },
     "banned-word-migrating": {
       "max": 6959,
       "measured": "2026-12-11",

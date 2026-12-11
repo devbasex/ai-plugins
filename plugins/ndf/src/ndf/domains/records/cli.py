@@ -32,10 +32,10 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import errno
 import json
 import os
 import secrets
-import stat
 import sys
 from collections.abc import Mapping, Sequence
 from datetime import date
@@ -74,6 +74,7 @@ from ndf.progress.invoke import INPUT_ENV
 from ndf.domains.records import glossary_decide as gd
 from ndf.domains.records import spec_decide as sd
 from ndf.domains.records.mvv_decide import State
+from ndf.safe_read import open_regular
 
 TOOL = cli.tool_of(__name__)
 # リリース後テストの記録のスキーマ（contracts/schemas/release-verification.schema.json）
@@ -697,18 +698,16 @@ def _write_result(dest: Path, root: Path, inputs: list[str], text: str) -> str |
 def _existing_refusal(dfd: int, dest: Path, root: Path, inputs: list[str]) -> str | None:
     """固定したディレクトリ `dfd` の `dest.name` が、置き換えてよいもの（無いか、前の検査の結果）か。開いた記述子で確かめる。"""
     try:
-        fd = os.open(dest.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+        fd = open_regular(dest.name, dir_fd=dfd)
     except FileNotFoundError:  # noqa: NDF401 ファイル: 無ければ置き換えてよい
         return None
-    except OSError:
+    except OSError as exc:
+        if exc.errno == errno.EINVAL:
+            return f"--result の {dest} は通常ファイルでないので書かない"
         # ELOOP（シンボリックリンク）と、開けないもの
         return f"--result の {dest} はシンボリックリンクか開けないファイルなので書かない"
-    # fdopen はディレクトリの記述子で IsADirectoryError を出すので、種別は開く前に確かめる
-    st = os.fstat(fd)
-    if not stat.S_ISREG(st.st_mode):
-        os.close(fd)
-        return f"--result の {dest} は通常ファイルでないので書かない"
     with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
         same = _same_input(root, inputs, st)
         if same is not None:
             return f"--result に検査する文書 {same} を指定した（検査結果で本文を上書きしない）"
