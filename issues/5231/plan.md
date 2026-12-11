@@ -15,13 +15,13 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/adapters/git_merge.py` | 設定を持たない一時の置き場での merge-tree。`Scratch`・`MergeCheck`・`AttrSourceUnsupported`・`scratch_env`・`scratch_repo`・`Scratch.run`・`merge_check`・`_read_merge_tree` を新設し、`merged_tree` は出力の読み取りを `_read_merge_tree` と共有する |
-| `plugins/ndf/src/ndf/ci_base_record.py`（新設） | 確かめの記録。`branch_key`（`units_wait._branch_key` を移す）・`record_path`・`writable_path`・`record_branches`・`read_record`・`put_check`・`put_outside`・`put_failure`・`is_older`・`remove_record`・`outside_files`・`row_fields`・`_update`・`_file_lock` と、型 `Pair`・`CheckField`・`OutsideField`・`FailField`・`Record`、定数 `CLEAN`・`CONFLICT`・`UNKNOWN`・`UP_TO_DATE`・`UNIT_INFIX` |
+| `plugins/ndf/src/ndf/ci_base_record.py`（新設） | 確かめの記録。`branch_key`（`units_wait._branch_key` を移す）・`base_record_path`・`writable_path`・`record_branches`・`read_base_record`・`put_check`・`put_outside`・`put_failure`・`is_older`・`remove_record`・`outside_files`・`row_fields`・`_update`・`_file_lock` と、型 `Pair`・`CheckField`・`OutsideField`・`FailField`・`Record`、定数 `CLEAN`・`CONFLICT`・`UNKNOWN`・`UP_TO_DATE`・`UNIT_INFIX` |
 | `plugins/ndf/src/ndf/ci_base_check.py`（新設） | マージ先の確かめ。ユニットのプランの 1 回（`add_base_check`・`run_check`・`_worktree_state`・`_still_as_checked`・`_checked`・`_driver_involved`・`_merge_clean`・`_merge_in_worktree`・`_outside_of`）と、マージの直後の一巡（`sweep_after_merge`・`attach_sweep`・`_fetch_units`・`_unit_rows`）、プランのステップの判断（`sync_base`・`run_base_sync`・`conflict_verdict`・`run_conflict_check`） |
 | `plugins/ndf/src/ndf/adapters/github.py` | `GitHub.open_head_rows` を新設し、`GitHub.open_heads` をそこから導く（返す値は同じ） |
 | `plugins/ndf/src/ndf/adapters/ci.py` | `NoChecks.behind` の欄を足し、`NoChecks.__call__` は追いついていない間 `mergeable` を読まない |
 | `plugins/ndf/src/ndf/ci_cli.py` | `_parser` に `ndf ci base-check` を登録し、`_merged` が一巡を呼び、`HeadReader.behind` を新設して `_watch` で `NoChecks` へ渡す。増やす行は 8 行以内 |
 | `plugins/ndf/src/ndf/core/plan/queue_decide.py` | `within` を新設する |
-| `plugins/ndf/src/ndf/domains/worktree/merged.py` | `_delete_branch` がユニットのブランチの記録も消す（1 行） |
+| `plugins/ndf/src/ndf/domains/worktree/merged.py` | `_clean_pull` が、ユニットのブランチを主 worktree の排他の中で消し、排他を外してから記録も消す（フォークの PR は除く）。`after_merge` が PR を読んだ `hub.repo` を渡す |
 | `plugins/ndf/src/ndf/progress/units_flow.py` | `Order` が外のファイルを変えたユニットの反映まで、重なる未開始のユニットを待たせる（`Order.__init__`・`Order.next`・`Order.waiting`・`Order._delayer`）。`outside_reader` を新設し、`_Flow.fill` が止まりの確定した単位を渡す |
 | `plugins/ndf/src/ndf/progress/units_invoke.py` | `Order` へ読み手を渡し、`unit_branch` が `UNIT_INFIX` を使う。増やす行は 2 行以内 |
 | `plugins/ndf/src/ndf/progress/units_wait.py` | `_branch_key` を `ci_base_record.branch_key` へ移して 3 か所の呼び元（`resume_request`・`_own_record`・`Requests.take`）を差し替え、`unit_rows` が行に確かめの記録を足す |
@@ -127,7 +127,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | merge-tree | Task 1・2 | 5231:8・5231:14・5231:15・5231:16 | 230 | 1 | 無し | 1 |  |
 | 記録 | Task 3 | 無し | 300 | 1 | 無し | 2 |  |
-| 確かめの本体 | Task 4 | 5231:2・5231:3・5231:4・5231:7・5231:10 | 400 | 2 | merge-tree（確かめが一時の置き場の merge-tree（merge_check）を呼ぶ）、記録（確かめが記録（put_check・read_record）を読み書きする） | 3 |  |
+| 確かめの本体 | Task 4 | 5231:2・5231:3・5231:4・5231:7・5231:10 | 400 | 2 | merge-tree（確かめが一時の置き場の merge-tree（merge_check）を呼ぶ）、記録（確かめが記録（put_check・read_base_record）を読み書きする） | 3 |  |
 | ドライバ | Task 5 | 5231:2・5231:3 | 300 | 3 | 確かめの本体（ドライバの判定が run_check の分岐と _merge_in_worktree を変える） | 5 |  |
 | 一巡 | Task 7 | 5231:1・5231:7・5231:9・5231:11 | 380 | 3 | 確かめの本体（一巡が確かめ（_checked）と同じ ci_base_check.py のモジュールを使う） | 6 |  |
 | 外のファイル | Task 6・10 | 5231:12・5231:13 | 370 | 4 | ドライバ（外の欄の書き込みを、ドライバの分岐を足した run_check に足す）、記録（遅らせる処理が記録の外の欄（outside_files）を読む） | 7 |  |
@@ -139,7 +139,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 | 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
 | 1 | merge-tree、記録 | merge-tree: 記録<br>記録: merge-tree、CI の待ち | 無し |
-| 2 | 確かめの本体、CI の待ち | 確かめの本体: CI の待ち<br>CI の待ち: 記録、確かめの本体、ドライバ、一巡、外のファイル、プランのステップ | merge-tree → 確かめの本体: 確かめが一時の置き場の merge-tree（merge_check）を呼ぶ<br>記録 → 確かめの本体: 確かめが記録（put_check・read_record）を読み書きする<br>merge-tree → CI の待ち: 同じテストのファイル test_ci_cli_watch_stall.py を触り、退行テストの後に追いつきのテストを足す |
+| 2 | 確かめの本体、CI の待ち | 確かめの本体: CI の待ち<br>CI の待ち: 記録、確かめの本体、ドライバ、一巡、外のファイル、プランのステップ | merge-tree → 確かめの本体: 確かめが一時の置き場の merge-tree（merge_check）を呼ぶ<br>記録 → 確かめの本体: 確かめが記録（put_check・read_base_record）を読み書きする<br>merge-tree → CI の待ち: 同じテストのファイル test_ci_cli_watch_stall.py を触り、退行テストの後に追いつきのテストを足す |
 | 3 | ドライバ、一巡 | ドライバ: 一巡、CI の待ち<br>一巡: ドライバ、外のファイル、プランのステップ、CI の待ち | 確かめの本体 → ドライバ: ドライバの判定が run_check の分岐と _merge_in_worktree を変える<br>確かめの本体 → 一巡: 一巡が確かめ（_checked）と同じ ci_base_check.py のモジュールを使う |
 | 4 | 外のファイル | 外のファイル: 一巡、CI の待ち | ドライバ → 外のファイル: 外の欄の書き込みを、ドライバの分岐を足した run_check に足す<br>記録 → 外のファイル: 遅らせる処理が記録の外の欄（outside_files）を読む |
 | 5 | プランのステップ | プランのステップ: 一巡、CI の待ち | 確かめの本体 → プランのステップ: ステップ base-check がコマンド ndf ci base-check を打つ<br>ドライバ → プランのステップ: 独自のドライバを持つリポジトリで、ドライバの結果を捨てたマージのコミットを既定のプランから作らないよう、判定がそろってから載せる<br>外のファイル → プランのステップ: テンプレートが渡す --touches を、Task 6 が ndf ci base-check に足す |

@@ -26,6 +26,7 @@
     {"id": "ndf-locks", "root": "main", "path": ".ndf/var/locks", "tracked": false, "class": "machine", "ignored_by": "ndf-var"},
     {"id": "worktree-trash", "root": "main", "path": ".ndf/var/worktree-trash", "tracked": false, "class": "machine", "ignored_by": "ndf-var", "private": true},
     {"id": "release-record", "root": "main", "path": ".ndf/var/release-record", "tracked": false, "class": "machine", "ignored_by": "ndf-var"},
+    {"id": "base-check", "root": "main", "path": ".ndf/var/base-check", "tracked": false, "class": "machine", "ignored_by": "ndf-var"},
     {"id": "cross-work", "root": "main", "path": ".ndf/var/work", "tracked": false, "env": "NDF_WORKTREE_BASE", "class": "machine", "ignored_by": "ndf-var"},
     {"id": "cross-refactoring", "root": "repo", "path": ".cross_refactoring", "tracked": false, "class": "scratch"},
     {"id": "testenv-evidence", "root": "repo", "path": ".ndf-evidence", "tracked": false, "class": "scratch"},

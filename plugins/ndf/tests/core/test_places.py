@@ -366,6 +366,7 @@ def test_new_rows_are_found_where_the_design_puts_them():
         "ndf-locks": ("main", ".ndf/var/locks"),
         "worktree-trash": ("main", ".ndf/var/worktree-trash"),
         "release-record": ("main", ".ndf/var/release-record"),
+        "base-check": ("main", ".ndf/var/base-check"),
         "cross-work": ("main", ".ndf/var/work"),
         "cross-refactoring": ("repo", ".cross_refactoring"),
         "testenv-evidence": ("repo", ".ndf-evidence"),
@@ -386,7 +387,7 @@ def test_every_untracked_location_in_the_repository_has_a_class():
 def test_ignored_by_points_to_an_untracked_parent_that_ignores_itself():
     rows = _rows()
     children = [r for r in rows.values() if "ignored_by" in r]
-    assert {r["id"] for r in children} == {"ndf-state", "ndf-locks", "worktree-trash", "release-record", "cross-work"}
+    assert {r["id"] for r in children} == {"ndf-state", "ndf-locks", "worktree-trash", "release-record", "cross-work", "base-check"}
     for row in children:
         parent = rows[row["ignored_by"]]
         assert "ignored_by" not in parent and not parent["tracked"], row["id"]
