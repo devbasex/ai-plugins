@@ -9,10 +9,8 @@ import os
 import stat
 from pathlib import Path
 
-import git_sandbox
 import pytest
 
-from ndf.contracts import facts
 from ndf.core import places
 from ndf.domains.records import issues_ask
 from ndf.domains.records.issues_destination import AskError
@@ -23,17 +21,19 @@ SECRET_ROW = "issues-refusal-key"
 
 @pytest.fixture
 def main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    git_sandbox.isolate_git(tmp_path, monkeypatch)
-    for row in facts.rows("locations"):
-        if "env" in row:
-            monkeypatch.delenv(row["env"], raising=False)
-    places.forget()
-    path = tmp_path / "r"
+    """ファイルの配置先をテスト用のディレクトリへ差し替える。読み取りとキーの作成は実ファイルで確かめる（Git は起動しない）。"""
+    path = (tmp_path / "r").resolve()
     path.mkdir()
-    git_sandbox.sh(path, "init", "-q", "-b", "main")
-    git_sandbox.sh(path, "commit", "-q", "--allow-empty", "-m", "init")
-    yield path.resolve()
-    places.forget()
+
+    def placed(row: str, cwd: Path, env: object = None) -> Path:
+        assert cwd == path
+        found = path / places.file_relpath(row)
+        found.parent.mkdir(parents=True, exist_ok=True)
+        return found
+
+    monkeypatch.setattr(places, "file_path", placed)
+    monkeypatch.setattr(places, "prepare_file", placed)
+    return path
 
 
 def _id_file(main: Path) -> Path:
