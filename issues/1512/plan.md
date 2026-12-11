@@ -113,7 +113,7 @@
 ### Task 8: 手順 0 の計画と承認の質問を `ndf settings prepare` で作る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/settings/prepare.py`、`plugins/ndf/src/ndf/domains/settings/cli.py::_parser`、`plugins/ndf/src/ndf/domains/settings/cli.py::main`、`plugins/ndf/contracts/schemas/io/settings.args.schema.json`、`plugins/ndf/contracts/schemas/io/settings.result.schema.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/tests/domains/settings/test_settings_prepare.py`
-- **変更内容:** `prepare` と、計画の保存・読み込み・ロック・保護の確かめの関数を足す。設定ファイルと `.gitignore` は 1 バイトも書かない
+- **変更内容:** `prepare` と、計画の保存・読み込み・ロック・保護の確かめの関数を足す。保護だけを確かめる `--protection-only` も足す（手順 0 を通らない `pr` と、開発工程の作業場所の用意が使う）。設定ファイルと `.gitignore` は 1 バイトも書かない
 - **満たす受け入れ条件:** 1512:1、1512:3、1512:7、1512:8
 - **進め方:** 設定の無いリポジトリで 10 を返し何も書かないテストと、設定がそろうと 0 を返すテストを先に書く → 実装 → 設計書の「テスト設計」の `prepare` の行を順に足す
 

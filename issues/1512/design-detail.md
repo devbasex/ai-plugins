@@ -156,7 +156,7 @@ settings/cli → settings/prepare・settings/apply
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `prepare` | `domains/settings/prepare.py` | 新設 | `(root: Path, drafts: bool, plan_id: str \| None, answers: Path \| None, reask_ignore: bool, env: Mapping[str, str]) -> tuple[dict[str, Any], int]` | 設計書の「`prepare` の終了コードの決め方」の順に判定し、結果 JSON と終了コードを返す |
+| `prepare` | `domains/settings/prepare.py` | 新設 | `(root: Path, drafts: bool, plan_id: str \| None, answers: Path \| None, reask_ignore: bool, env: Mapping[str, str], protection_only: bool = False) -> tuple[dict[str, Any], int]` | 設計書の「`prepare` の終了コードの決め方」の順に判定し、結果 JSON と終了コードを返す。`protection_only` が真なら `probe_protection` だけを行い、`metrics.protection` と、`ok`・`not_repository` で 0、それ以外で 3 を返す（計画・質問・測定・GitHub の呼び出しは無い。下の「開発工程から作る worktree と無視の行」） |
 | `probe_protection` | `domains/settings/prepare.py` | 新設 | `(main: Path, caller: Path, rels: Sequence[str]) -> Probe` | メインディレクトリと呼び出し元の worktree で、個人設定のパスごとに索引・無視・ファイルの有無・行を足せるかを調べる |
 | `plan_lock` | `domains/settings/prepare.py` | 新設 | `(main: Path) -> FileLock` | `ndf project write` と同じロック（`strategy_write.lock_at`、待ちの上限 `branch-strategy.write-lock`）を返す |
 | `repo_label` | `domains/settings/prepare.py` | 新設 | `(main: Path) -> str` | 記録に書くリポジトリの識別子（設計書の「計画の適用の約束」の表の 1 行目）を返す。計画の置き場と列挙には使わない |
@@ -276,7 +276,7 @@ settings/cli → settings/prepare・settings/apply
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `prepare` | 設定の無いリポジトリ（`project.json` が無く、ブランチ戦略も未設定）で 10、作る 2 つと提案のすべて、ファイルを書かない。`branch_strategy` の無い `project.json` でも 2 にならない。設定がそろって無視の行もあれば 0 で、`metrics` の判定が今の 2 コマンドと同じ | 解析だけが古く差分が無いと `analysis-record` の項目だけで 0。2 回目（`--plan --answers`）は同じ ID で、取得を呼ばない。同じ remote を持つ別の clone の計画を、再開の候補にも置き換えの対象にもしない。回答待ちの項目だけの古い計画に合う回答の記録があると、置き換えずに `resume_plan` で返す | git の外は `not_repository` で 0。壊れた設定は 2。無効な `--plan` は 2。ロックの待ち切れは 1 |
+| `prepare` | 設定の無いリポジトリ（`project.json` が無く、ブランチ戦略も未設定）で 10、作る 2 つと提案のすべて、ファイルを書かない。`branch_strategy` の無い `project.json` でも 2 にならない。設定がそろって無視の行もあれば 0 で、`metrics` の判定が今の 2 コマンドと同じ | 解析だけが古く差分が無いと `analysis-record` の項目だけで 0。2 回目（`--plan --answers`）は同じ ID で、取得を呼ばない。同じ remote を持つ別の clone の計画を、再開の候補にも置き換えの対象にもしない。回答待ちの項目だけの古い計画に合う回答の記録があると、置き換えずに `resume_plan` で返す | git の外は `not_repository` で 0。`protection_only` で保護されていなければ 3、計画のファイルも質問も作らない。壊れた設定は 2。無効な `--plan` は 2。ロックの待ち切れは 1 |
 | `probe_protection` | 2 つの作業場所でパスごとの 4 つの事実を返す | 作業ツリーから消して索引だけに残るパスを `indexed` の材料として返す | `git` が 128 で終わると `unknown` の材料を返す |
 | `classify` | 決定 9 の表の各行 | 索引にあり、かつ無視の行もあるパスは `indexed`。メインディレクトリで無視され、かつ呼び出し元の worktree に無視されずに置かれているパスは `stray_in_worktree`（`ignored` にしない） | — |
 | `overall` | `ok`・`unprotected`（fixable の真と偽） | ファイルの無い `addable` だけなら `ok` | — |
@@ -569,7 +569,7 @@ settings/cli → settings/prepare・settings/apply
 
 満たす決定: 決定 9、受け入れ条件 7・8・11
 
-この設計では、開発工程が worktree を作るときに `.ndf/.gitignore` へ行を足さないようにする。利用者が手順 0 で `.ndf/.gitignore` への追加を断っても、`worktree.json` が既にあれば、開発工程はこの設計でも worktree を使い続けるためである（worktree を使うかどうかは、これまでどおり `worktree.json` の有無で決まる）。
+この設計では、開発工程が worktree を作るときに `.ndf/.gitignore` へ行を足さないようにする。開発工程は、利用者が手順 0 で `worktree.json` や `.ndf/.gitignore` への追加を断っても、worktree を作って進むためである（設計書の「処理の流れ」の後の箇条）。
 
 これまでの `worktree create` は、`worktree.json` があると `setup.ignore_local` を呼び、`.ndf/.gitignore` に行を足していた。手順書が `ndf worktree init` を避けるだけでは、開発工程から呼んだ `create` が、利用者の断った行を承認の範囲の外で足してしまう。そこで、この設計では `create` に行を足さない引数 `--no-ignore-line` を設け、NDF の開発工程の呼び出しと、開発中の AI へ出す案内はすべてそれを付ける。引数を付けない `create`（利用者が Skill `worktree` から自分で起動したとき）は、これまでどおり行を足す（受け入れ条件 11）。
 
@@ -577,11 +577,11 @@ settings/cli → settings/prepare・settings/apply
 | --- | --- | --- | --- |
 | `create` | `domains/worktree/create.py` | 変更 | 引数 `add_ignore: bool = True` を足す。偽のときは `setup.ignore_local` を呼ばない。ほかの動き（設定の読み込み・起点・fetch）は変えない |
 | `_parser`・`_create` | `domains/worktree/cli.py` | 変更 | `_parser` で `create` の `--no-ignore-line` を受け付ける。`_create` は、指定されたときに `add_ignore=False`、省いたときに `add_ignore=True` を `create` に渡す |
-| `_created`（単位の作業場所を作る） | `progress/units_invoke.py` | 変更 | `ndf worktree create` の引数に `--no-ignore-line` を足す |
+| `_created`（単位の作業場所を作る） | `progress/units_invoke.py` | 変更 | `ndf worktree create` の引数に `--no-ignore-line` を足す。`worktree.json` が無いときも、これまでどおり worktree を作る（`create` は設定が無ければ `.ndf/` に書かない） |
 | `ensure_workspace`（設計を開き直す作業場所を用意する） | `progress/redo.py` | 変更 | `_worktree_words(main, "create", ...)` の引数に `--no-ignore-line` を足す |
 | `CONTEXT`（メインディレクトリを編集した AI への案内） | `domains/worktree/guard_decide.py` | 変更 | 案内の `ndf worktree create <ブランチ名>` に `--no-ignore-line` を付ける。開発中の AI はこの案内に従って worktree を作るため |
 | `DIRTY`（メインディレクトリに未コミットの変更があるときの案内） | `domains/worktree/session_decide.py` | 変更 | 同上 |
-| `skills/worktree/SKILL.md`・`skills/issue-plan-strategy/SKILL.md`・`skills/pr/SKILL.md`・`skills/development-workflow/references/issue-trackers.md` | 手順書 | 変更 | この節の後半の表（Skill `worktree` に設ける「開発工程から作業場所を用意する」節）のとおり |
+| `skills/worktree/SKILL.md`・`skills/issue-plan-strategy/SKILL.md`・`skills/pr/SKILL.md`・`skills/development-workflow/references/issue-trackers.md` | 手順書 | 変更 | この節の後半の表（Skill `worktree` に設ける「開発工程から作業場所を用意する」節）と、その後の段落のとおり |
 
 **開発工程から Skill `worktree` を参照する経路でも、`init` を打たせない。** Skill `worktree` は、これまで起動するたびに手順 0 で `ndf worktree init` を打っていた。`init` は `worktree.json` が既にあっても `.ndf/.gitignore` に行を足す。開発工程の手順書（`issue-plan-strategy` の Step 5、`pr` の「今のブランチがベースブランチのとき」）は `/ndf:worktree` を案内しているので、AI が案内に従うと、利用者が断った行を承認なしに書き込む（C7 に当たる）。
 
@@ -589,13 +589,17 @@ settings/cli → settings/prepare・settings/apply
 
 | 順 | 条件 | すること |
 | --- | --- | --- |
-| 1 | メインディレクトリの `.ndf/worktree.json` が無い | worktree を作らない。`git switch -c <ブランチ>` でベースブランチから作業ブランチへ移り（既にあれば `git switch <ブランチ>`）、呼び出し元の手順へ戻る。未コミットの変更は、そのまま作業ブランチに載る |
-| 2 | `worktree.json` がある | `ndf worktree create <ブランチ> --no-ignore-line` で作り、`ndf worktree deps` の後に移る。スプリントの中で課題の worktree を作るときは、`--from <作業の全体のブランチ>` を残したうえで `--no-ignore-line` も必ず付ける |
-| 3 | 2 の後、メインディレクトリに未コミットの変更が残っている | 同じ Skill の手順 3（メインディレクトリに残った変更を移す）へ進み、移すファイルを示して人の承認を受ける。移送の結果（承認されたファイルが worktree にあるか、移さないと決まったか）を `git status --short` で確かめてから、呼び出し元の手順へ戻る |
+| 1 | 常に（最初に） | `ndf settings prepare --protection-only` で個人設定の保護を確かめる。`metrics.protection` が `ok` か `not_repository` でなければ、理由と直し方を示して止まり、呼び出し元の手順へ戻らない |
+| 2 | 常に | `ndf worktree create <ブランチ> --no-ignore-line` で作り、`ndf worktree deps` の後に移る。`worktree.json` の有無で分けない。起点は `create` の既定（ブランチ戦略の設定のスプリントの起点）で、今の HEAD は使わない。ブランチ戦略が未設定なら `create` が理由を出して止まり、既定ブランチへは落ちない。スプリントの中で課題の worktree を作るときは、`--from <作業の全体のブランチ>` を残したうえで `--no-ignore-line` も必ず付ける。作業の全体のブランチを作るときは、課題管理ツールごとの事情（`issue-trackers.md` の「10 作業の全体のブランチ」）の「作る」の行のコマンドを打つ。この設計で、その行の 2 つのコマンドに `--no-ignore-line` を付ける（GitHub Issues は `ndf worktree create sprint/<名前> --no-ignore-line`、Redmine は `ndf worktree create --ticket <番号> --summary <要約> --no-ignore-line`）。Redmine の `--ticket` と `--summary` は、`create` が設定の `branch_prefix` からブランチ名を組み立てるのに使うので省かない |
+| 3 | 2 の後、メインディレクトリに未コミットの変更が残っている | 同じ Skill の手順 3（メインディレクトリに残った変更を移す）で、移すファイルを示して人の承認を受けてから移す。呼び出し元へ戻る前に、承認の結果（承認されたパスの一覧）と、移送の結果（パスごとの `git apply` の成否と、未追跡のファイルの複製で衝突したパス）を別々に確かめる。承認したパスのうち 1 つでも移せなかったら、失敗したパスを示して止まり、PR のコミットなど呼び出し元の手順へ戻らない |
 
-1 で worktree を作らないのは、`worktree.json` が無いリポジトリでは開発工程が worktree を使わないためである（設計書の「処理の流れ」の後の箇条）。`create` の `--no-ignore-line` は無視の行の追加を抑えるだけで、設定の有無による分岐にはならないので、1 の分岐をこの節に書く。3 で戻る前に結果を確かめるのは、ベースブランチで変更を作ってから PR を頼んだ利用者の変更が、移動先の worktree に載らないまま PR の手順へ進むのを防ぐためである。
+1 で保護を確かめるのは、この節が単独で起動した `pr` からも参照されるためである。個人設定の保護を確かめる手順 0 は `development-workflow` にしか無い。そのため、`pr` だけを頼んだ利用者のメインディレクトリに無視されていない `.ndf/document.local.json` があると、手順 3 の移送の候補に入り、`pr` の `git add -A` でコミットされる。保護が `ok` なら、個人設定は無視されているので、`git status --short` にも `git add -A` にも現れない。`--protection-only` は `prepare` の `probe_protection` だけを行い、計画も質問も作らず、測定も GitHub の呼び出しもしない（git の起動は保護の確かめ 1 回分の 2 回）。終了コードは `ok`・`not_repository` で 0、それ以外で 3 である。
 
-この節の条件とコマンドは、ここの表だけに書く。下の「手順書」の表は、対象のファイルとこの節への参照だけを持つ。
+2 で `worktree.json` の有無を分けないのは、設計書の「処理の流れ」の後の箇条のとおり、開発工程が設定の有無によらず worktree を使うためである。単位の実行（`unit_worktree` が `_created` で作る作業場所）も、同じく設定の有無によらず `create --no-ignore-line` で作る。3 で承認と移送を別々に確かめるのは、手順 3 が未追跡のファイルの複製で衝突を避けて上書きしないためである。移送先にパスが見えても、承認した中身が届いているとは限らない。確かめずに戻ると、元の変更を含まない PR が作られる。
+
+`pr` は、この節を参照するベースブランチからの経路のほかに、手順 2（コミット）の `git add -A` の前にも `ndf settings prepare --protection-only` を打ち、`ok` か `not_repository` でなければコミットせずに止まる。worktree の中で `pr` を頼まれたときは、この節を通らないためである。
+
+この節の条件とコマンドは、ここの表と直後の 3 段落だけに書く。下の「手順書」の表は、対象のファイルとこの節への参照だけを持つ。
 
 行を足さないで作った worktree に個人設定が無視されずに置かれても、手順 0 と `apply` の保護の確かめ（順 1a）が止める。行が無いことは、次の手順 0 で断った行の案内として示される。
 
@@ -603,7 +607,7 @@ settings/cli → settings/prepare・settings/apply
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `create` | `add_ignore=False` で `.ndf/.gitignore` が 1 バイトも変わらない | 引数を省くと今のまま行を足す（今のテストがそのまま通る） | — |
+| `create` | `add_ignore=False` で `.ndf/.gitignore` が 1 バイトも変わらない。`worktree.json` が無くても worktree を作り、`.ndf/` に何も作らない | 引数を省くと今のまま行を足す（今のテストがそのまま通る） | — |
 | `_create`（CLI） | `--no-ignore-line` を付けると `create` が `add_ignore=False` で呼ばれる | 省くと `add_ignore=True` で呼ばれる（`create` を差し替えて渡した値を確かめる） | — |
 | `_created`・`ensure_workspace` | 組み立てたコマンドに `--no-ignore-line` が入る（`Ports` を差し替えて確かめ、子のプロセスを起動しない） | — | — |
 
@@ -615,11 +619,12 @@ settings/cli → settings/prepare・settings/apply
 
 | ファイル | 変える中身 |
 | --- | --- |
-| `skills/development-workflow/SKILL.md` | 手順 0 を `ndf settings prepare` → 質問 → `ndf settings apply` に替え、設計書の「手順 0 が手順 1 へ進む条件」と「途中で止まった計画の再開」の表に従う。`worktree.json` が無いときは後の手順で `ndf worktree init` を呼ばない |
+| `skills/development-workflow/SKILL.md` | 手順 0 を `ndf settings prepare` → 質問 → `ndf settings apply` に替え、設計書の「手順 0 が手順 1 へ進む条件」と「途中で止まった計画の再開」の表に従う。後の手順で `ndf worktree init` を呼ばない |
 | `skills/development-workflow/references/project-analysis.md` | 解析の書き出しを `prepare --plan --answers` と `apply` に替え、`ndf project write` を手で打つのは回答を記録できない基盤だけにする |
 | `skills/development-workflow/references/document-destinations.md` | 提出先を `ndf settings show --file document` で読む。`document.local.json` の形と、重ねられるキー |
 | `skills/document-systems/SKILL.md` | `document.json` を直接読む記述を `ndf settings show` に替える |
 | `skills/worktree/SKILL.md` | 上の「開発工程から作る worktree と無視の行」のとおり、手順 0 の実行の条件と、開発工程から作業場所を用意する節を書く |
-| `skills/issue-plan-strategy/SKILL.md`・`skills/pr/SKILL.md`・`skills/development-workflow/references/issue-trackers.md` | worktree の案内を、Skill `worktree` の「開発工程から作業場所を用意する」節への参照に替える（上の「開発工程から作る worktree と無視の行」） |
+| `skills/issue-plan-strategy/SKILL.md`・`skills/pr/SKILL.md` | worktree の案内を、Skill `worktree` の「開発工程から作業場所を用意する」節への参照に替える。`pr` はコミットの前の保護の確かめも足す（上の「開発工程から作る worktree と無視の行」） |
+| `skills/development-workflow/references/issue-trackers.md` | 「10 作業の全体のブランチ」の「作る」の行のコマンドを残し、`--no-ignore-line` を付ける（上の「開発工程から作る worktree と無視の行」） |
 | `skills/backlog-refinement/SKILL.md` | 順位付けの前に `prepare --drafts` を打ち、容量の差を質問し、`apply` で書く |
 | `skills/retrospective/SKILL.md` | 生成した `ndf-settings.md` から、見直す時点が「振り返り」の設定を探す。その設定ごとに、契機に当たる出来事があったかを確かめる |
