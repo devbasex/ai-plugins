@@ -147,3 +147,47 @@ def test_5151_a_lane_whose_wrapper_vanished_is_relaunched_by_the_goal_while_a_wa
     standing = dataclasses.replace(run_decide.Snapshot.of(_leave_snap([_item()])), works=[lost]).as_dict()
     act, _ = _step(RunState(), Done(Observe(), standing))
     assert isinstance(act, run_decide.Leave)
+
+
+def test_5151_a_paused_plan_still_lets_a_running_standby_lane_leave():
+    """区切りで止めた計画でも、実行中の待機レーンは待機を出る手で行を終えられる（実行中の行は終わりまで流す）。"""
+    act, _ = _step(RunState(), Done(Observe(), _leave_snap([_item()], state="paused")))
+    assert act == _leave_of(_item(), left=POLICY.attempts)
+
+
+def test_5151_a_request_covered_by_a_reservation_is_not_resent_by_the_usual_delivery():
+    """予約で覆った承認は、画面へ渡した後も予約の `row_resumed` が揃うまで普段の返送（`Deliver`）へ戻さない。"""
+    policy = Policy(poll=30.0, attempts=2, deliver_grace=0.0)
+    base = run_decide.with_progress(_leave_snap(), [("q1", "b", "r1", True, False, False)])
+    covered = run_decide.with_standby(base, [], [], covered=["q1"])
+    assert run_decide.decide(policy, RunState(), Done(Observe(), covered)).act == Sleep(30.0)
+    assert run_decide.decide(policy, RunState(), Done(Observe(), base)).act == run_decide.Deliver("q1", "b", "r1")
+
+
+def test_5151_a_waiting_lane_whose_wrapper_vanished_gets_the_goal_without_a_resume_instruction():
+    """消えた待機レーン: 再開の指示が無くても、待ちが残るままラッパーが消えたレーン（写しの `lost`）は `/goal` を入れ直す。"""
+    snap = run_decide.with_standby(_leave_snap(), [], ["sb"], lost=[("b", "r1", "sb")])
+    act, _ = _step(RunState(), Done(Observe(), snap))
+    assert act == Launch("b", "r1", goal="sb")
+
+
+def test_5151_a_carried_work_makes_no_leave():
+    """再開の指示で分類を持ち越した作業（工程の処理がまだ動いている）には、待機を出る手を作らない。"""
+    carried = {"lane": "b", "row": "r1", "sid": "sb", "seq": 3, "awaiting": False, "answered_seq": 0, "kind": "carry"}
+    snap = dataclasses.replace(run_decide.Snapshot.of(_leave_snap([_item()])), works=[carried]).as_dict()
+    act, _ = _step(RunState(), Done(Observe(), snap))
+    assert not isinstance(act, run_decide.Leave)
+
+
+def test_5151_a_failure_before_sending_is_counted_and_reported_when_spent():
+    """打つ前の失敗（索引を書けない）も 1 回数え、尽きたら知らせる。待ち・古い写しとは区別する。"""
+    snap = _leave_snap([_item()])
+    act, state = _step(RunState(), Done(Observe(), snap))
+    broken = {"ok": False, "detail": "マシンの計画の索引を書けない: 書き込めない"}
+    act, state = _step(state, Done(act, broken))
+    key = run_decide._next_key("sb", 7)
+    assert state.count(key) == 1 and state.failed == ()
+    act, state = _step(state, Done(act, None))
+    act, state = _step(state, Done(Observe(), snap))
+    act, state = _step(state, Done(act, broken))
+    assert state.failed == (key,) and [(u.kind, u.key) for u in state.unreported] == [("launch_failed", key)]

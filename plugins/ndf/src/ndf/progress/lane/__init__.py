@@ -82,6 +82,7 @@ from ndf.progress.lane.types import (
     HoldResult as HoldResult,
     PAUSED as PAUSED,
     PENDING as PENDING,
+    PHASE_WAIT as PHASE_WAIT,
     PLAN_ROW as PLAN_ROW,
     RUNNING as RUNNING,
     WAITING_AFTER as WAITING_AFTER,
@@ -100,6 +101,7 @@ from ndf.progress.lane.types import (
     TOUCHES_COMPARED as TOUCHES_COMPARED,
     TOUCHES_OVERLAP as TOUCHES_OVERLAP,
     TOUCHES_RETRY as TOUCHES_RETRY,
+    Wait as Wait,
     row_mode as row_mode,
 )
 
@@ -671,7 +673,10 @@ def hold_phases(conn: sa.Connection, sprint_id: str, items: list[HoldItem]) -> H
         waiting[item.phase] = now
     phases = tuple(i.phase for i in items)
     paths = next((i.paths for i in items if i.paths is not None), None)
-    if row.holding and row.held is not None and row.held_phase == phases and row.held_paths == paths:
+    # 待機を出る手の予約が覆った待ち（そのキーの最後の記録が `standby_left`）は再利用しない。起動の後に同じ待ちへ戻った行が、
+    # 前の予約に覆われたまま稼働中と数えられ、空いたスロットを使えなくなるため（#5151）
+    covered = waits.covering(view, name, Wait(PHASE_WAIT, str(row.held_seq))) is not None
+    if row.holding and row.held is not None and row.held_phase == phases and row.held_paths == paths and not covered:
         return HoldResult(record={**row.held, "seq": row.held_seq})
     payload: dict[str, Any] = {"phase": list(phases), "waiting": waiting, "stage": [i.stage for i in items]}
     if paths is not None:

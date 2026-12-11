@@ -44,11 +44,13 @@ def _deliveries(state: RunState, snap: Snapshot, policy: Policy) -> list[Deliver
     closing: list[Deliver] = []
     sending: list[Deliver] = []
     standing = _standing_lanes(snap)
+    # 予約に覆われたリクエストは、画面へ渡した後も予約の手のキーを持つ `row_resumed` が揃うまで待機を出る手だけが扱う（#5151）
+    covered = {str(k) for k in snap.covered}
     for request, lane, row, delivered, resumed, failed_open in snap.deliveries:
         if resumed or (not row and delivered):
             closing.append(Deliver(request, lane, row, close=True))
             continue
-        if lane in standing:
+        if lane in standing or request in covered:
             continue
         fails, waits = state.delivery(request)
         if failed_open or fails >= policy.deliver_attempts:

@@ -362,13 +362,14 @@ def _leave_limit(act: Leave, policy: Policy) -> tuple[int, str]:
 
 
 def _leave_acts(state: RunState, policy: Policy) -> list[Leave]:
-    """写しの待機を出る手の対象から、待機を出る手を計画の並びの順に作る（#5151）。動いている計画だけで作る。
+    """写しの待機を出る手の対象から、待機を出る手を計画の並びの順に作る（#5151）。動いている計画と区切りで止めた計画（`WATCHED_STATES`）で
+    作る。区切りで止めた計画でも実行中の行は終わりまで流すので、待ちの解けた待機レーンを出さないと `paused` で終われない。
 
     打った手（`launched`・`tried`）と失敗が尽きた手（`failed`）は作らない。ただし未完了の予約（`reserved` を持つ項目）は、受領の確認を
     続けるので打った手（`launched`）でも作り、その周に試した手（`tried`）だけ除く。`spent` の手のキーのどれかが `failed` にある項目も作らない。
     `left` は上限からそのキーの失敗の回数を引いた値で、0 以下の手は作らない。"""
     snap = _snap(state)
-    if snap.state != RUNNING:
+    if snap.state not in WATCHED_STATES:
         return []
     counted = dict(state.unreceived)
     found: list[Leave] = []
@@ -388,7 +389,8 @@ def _launches(snap: Snapshot) -> list[Launch]:
     待ちが解けた行を起動し直す手・実行中のスプリントを中止させる手（それぞれ計画の並びの順）。
 
     待ちが解けた行の起動し直しは、回答の後の next と同じ続きの起動（行を始めた席のまま。上限の判定を通さない）で、
-    キーは待ちの事象の番号を含む。同じスプリントに回答の後の next があれば作らない（1 行に続きの手は 1 つ。#4050 の I10）。"""
+    キーは待ちの事象の番号を含む。同じスプリントに回答の後の next があれば作らない（1 行に続きの手は 1 つ。#4050 の I10）。
+    待ちが残るままラッパーが消えた待機レーン（写しの `lost`）は、`/goal` の入れ直しの手にする（回数の上限は `_relaunchable`）。"""
     starts = [Launch(lane, row) for lane, row in snap.wakeable]
     standing = _leaving(snap)
     resumes = [Launch(lane, row, resume=sid, seq=seq) for lane, row, sid, seq in snap.answered if sid not in standing]
@@ -396,6 +398,9 @@ def _launches(snap: Snapshot) -> list[Launch]:
     resumes += [Launch(lane, row, resume=sid, seq=seq) for lane, row, sid, seq in snap.released if sid not in answered | standing]
     halts = [Launch(lane, row, halt=True) for lane, row in snap.halts]
     goals = [Launch(lane, row, goal=sid) for lane, row, sid in snap.relaunch]
+    # 待ちが残るままラッパーが消えた待機レーンは、再開の指示が無くても待機を保つ回復として `/goal` を入れ直す（#5151）
+    relaunching = {g.sprint for g in goals}
+    goals += [Launch(lane, row, goal=sid) for lane, row, sid in snap.lost if sid not in relaunching]
     return halts + starts + resumes + goals + [Launch(lane, row, cancel=sid) for lane, row, sid in snap.running]
 
 
@@ -422,7 +427,10 @@ def _candidates(state: RunState, policy: Policy) -> list[Launch | Leave]:
     if state.standby_waited:
         kept = [a for a in kept if a.halt or a.continues]
     halts = [a for a in kept if a.halt]
-    return [*halts, *_leave_acts(state, policy), *(a for a in kept if not a.halt)]
+    # 分類を持ち越した作業（工程の処理がまだ動いている・確かめられない）は、ほかの続きの起動と同じに待機を出る手も作らない
+    carried = {w["sid"] for w in _open_works(state) if w["kind"] == liveness.CARRY}
+    leaves = [a for a in _leave_acts(state, policy) if a.sprint not in carried]
+    return [*halts, *leaves, *(a for a in kept if not a.halt)]
 
 
 def _finish(state: RunState, outcome: str) -> loop.Next[Act, RunState]:
@@ -723,7 +731,7 @@ def _after_leave(state: RunState, act: Leave, value: dict[str, Any], policy: Pol
 
     (1) 前の試行が受領されずに終わった（`unreceived`）なら、その試行の番号が前に数えた番号と違うときだけ失敗を 1 回数える。
     (2) 待ち（`waiting`）か写しが古かった（`stale`）なら失敗に数えない。稼働上限の待ちだけ、この周の行を始める手と割り当てを止める。
-    (3) 打っていない（`sent` が偽）なら終える。(4) 打ったなら、成功は `launched`・`started` に足し、失敗は 1 回数える。"""
+    (3) 打っていない（`sent` が偽）なら、打つ前の失敗（`ok` が偽）だけ 1 回数えて終える。(4) 打ったなら、成功は `launched`・`started` に足し、失敗は 1 回数える。"""
     state = replace(state, tried=(*state.tried, act.key))
     number = value.get("unreceived")
     if number is not None and dict(state.unreceived).get(act.key) != number:
@@ -732,8 +740,9 @@ def _after_leave(state: RunState, act: Leave, value: dict[str, Any], policy: Pol
     if value.get("waiting") or value.get("stale"):
         return _after_observe(replace(state, standby_waited=state.standby_waited or _wait_for_cap(value)), policy)
     if not value.get("sent"):
-        if value.get("ok") is False and value.get("final"):
-            state = _fail(state, act, str(value.get("detail")), policy, True)
+        # 打つ前の失敗（索引を書けない・上限の設定が壊れている など）も 1 回数える。(1) で既に尽きた手は数え直さない
+        if value.get("ok") is False and act.key not in state.failed:
+            state = _fail(state, act, str(value.get("detail")), policy, bool(value.get("final")))
         return _after_observe(state, policy)
     ok = bool(value.get("ok"))
     history = LaunchTry(act.lane, act.row, act.key, ok, str(value.get("detail")))

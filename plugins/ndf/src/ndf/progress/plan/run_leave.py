@@ -44,12 +44,12 @@ def _running_row(rows: Mapping[str, list[lane.LaneRow]], act: Leave) -> lane.Lan
 
 
 def _reserve(conn: Any, plan_id: str, act: Leave, wrapper: str) -> bool:
-    """空きを予約する（`standby_left`）。計画の排他の中で読み直し、計画が動いていて、`act.row` がレーンの実行中の行で、レーンの
+    """空きを予約する（`standby_left`）。計画の排他の中で読み直し、計画が動いているか区切りで止めた状態（`WATCHED_STATES`）で、`act.row` がレーンの実行中の行で、レーンの
     覆われていない待ちのすべてが解け、その待ちの組が `act.covers` と一致するときだけ書いて真。写しを読んだ後に開いた未回答の承認や
     解けていない待ちがあれば、予約せずに偽（判断が読み直す）。`child` には、同じ排他の中で読んだラッパーの状態の `pid` と `child_pid` を載せる。"""
     lane.lock_plan(conn, plan_id)
     view, rows = lane.read_view(conn, plan_id)
-    if view.state != run_decide.RUNNING or _running_row(rows, act) is None:
+    if view.state not in run_decide.WATCHED_STATES or _running_row(rows, act) is None:
         return False
     got = waits.standby_of(view, rows, act.lane)
     wanted = {Wait(reason, key) for reason, key in act.covers}
@@ -64,14 +64,14 @@ def _reserve(conn: Any, plan_id: str, act: Leave, wrapper: str) -> bool:
 
 
 def _still_reserved(conn: Any, plan_id: str, act: Leave) -> tuple[lane.PlanView, dict[str, list[lane.LaneRow]]] | None:
-    """返送か続きの起動の直前に、計画の排他の中で予約がまだ有効かを確かめる。計画が動いていて、`act.row` がレーンの実行中の行で、
+    """返送か続きの起動の直前に、計画の排他の中で予約がまだ有効かを確かめる。計画が動いているか区切りで止めた状態で、`act.row` がレーンの実行中の行で、
     予約に受領していない待ちが残っていれば、読み直した計画と順番表。ほかは None（中止・取り下げ・受領の後に打たない）。
 
     予約の後に、覆われていない待ち（新しく開いた承認など）がレーンに増えていれば、予約は `_reserve` が断る形になっている。古い回答
     だけを載せて会話を置き換えないよう、同じ排他の中で予約を戻し（`standby_returned`、事由 `new_wait`）、None を返して判断に任せる。"""
     lane.lock_plan(conn, plan_id)
     view, rows = lane.read_view(conn, plan_id)
-    if view.state != run_decide.RUNNING or _running_row(rows, act) is None or not _unreceived(view, rows, act):
+    if view.state not in run_decide.WATCHED_STATES or _running_row(rows, act) is None or not _unreceived(view, rows, act):
         return None
     if waits.standby_of(view, rows, act.lane).waits:
         _return_reservation(conn, plan_id, act, OPENED)
@@ -161,13 +161,19 @@ def _launch_leave(spec: dict[str, Any], act: Leave, counted: tuple[tuple[str, ..
     """続きの起動を 1 回打つ。`counted` は呼んだマシンの起動の排他（`recounted`）の中で数えた（`held`, `standby`）。
 
     計画の排他の中で予約がまだ有効かを確かめ、同じ排他の中で `standby_tried`（`launching`）を書いてから起動を頼む（番号は結果の `tried`）。
-    続きの起動の成功は受領の証拠にしない。席が無ければ、数えた値のまま許可を呼び直さずにもう一度実行する。結果の `sent` は起動を打ったか。"""
+    続きの起動の成功は受領の証拠にしない。席が無ければ、数えた値のまま許可を呼び直さずにもう一度実行する。結果の `sent` は起動を打ったか。
+    レーンが計画と別のリポジトリを定義していれば、打たずに `final` の失敗を返す（`launch.check_repo`）。"""
     plan_id = spec["plan_id"]
     with _conn(spec) as conn:
         got = _still_reserved(conn, plan_id, act)
         if got is None:
             return _stale_reservation()
         view, rows = got
+        try:
+            # 行を始める起動（`run.first_input`）と同じく、レーンのリポジトリを確かめる。別のリポジトリのレーンを計画のチェックアウトで起動しない
+            launch.check_repo(view, act.lane)
+        except launch.Unsupported as exc:
+            return {"ok": False, "sent": False, "final": True, "detail": str(exc)}
         first = _launch_input(view, rows, act)
         seat = run_seat.seat_of(view, act.lane, act.row)
         tried = _write_tried(conn, plan_id, act, "launching")
