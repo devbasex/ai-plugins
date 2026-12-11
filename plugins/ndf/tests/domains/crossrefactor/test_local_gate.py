@@ -10,7 +10,7 @@ import os
 import stat
 import subprocess
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Optional
 
@@ -531,3 +531,80 @@ def test_taking_in_the_remote_head_is_not_blocked_by_a_progress_file_it_still_tr
     got = _run(w, FakeExec())
     assert (got["tests"], got["head"]) == ("passed", w.remote_tip())
     assert sh(w.origin, "ls-tree", "-r", "--name-only", w.remote_tip(), "--", LEFTOVER) == ""
+
+
+# --- 最終ゲートの停止の記録と、再開で修正担当を起動できないとき（#5335） ---
+
+
+def _conflicting(w: World) -> None:
+    """作業コミットと PR のブランチの先頭が、同じ行を別の内容に変える。"""
+    commit(w.work, {"src/a.py": "x = 3\n"})
+    commit(w.main, {"src/a.py": "x = 9\n"})
+    sh(w.main, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+
+
+def _dirtying(command: str, tree: Path) -> int:
+    (tree / "src/a.py").write_text("changed\n", encoding="utf-8")
+    return 0
+
+
+@pytest.mark.parametrize("kind", ["base_conflict", "precondition", "fix_limit", "test_failed"])
+def test_every_stop_records_its_reason_as_the_status(tmp_path, monkeypatch, kind):
+    w = make_world(tmp_path, monkeypatch)
+    if kind == "base_conflict":
+        _conflicting(w)
+        fake, cfg = FakeExec(), {}
+    else:
+        commit(w.work, {"src/a.py": "x = 2\n"})
+        fake, cfg = {
+            "precondition": (FakeExec(_dirtying), {}),
+            "fix_limit": (FakeExec(step=400.0), {"total": 500.0, "suite": None}),
+            "test_failed": (FakeExec(bad_src), {"max_fix": 0}),
+        }[kind]
+    with pytest.raises(final_gate.GateStopped) as got:
+        _run(w, fake, **cfg)
+    assert (got.value.kind, got.value.record["status"]) == (kind, kind)
+
+
+def test_a_resolved_conflict_runs_the_gate_again_and_passes(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    _conflicting(w)
+    with pytest.raises(final_gate.GateStopped):
+        _run(w, FakeExec())
+    # 衝突を解く: PR のブランチの先頭の上に、作業の変更を載せ直す
+    sh(w.work, "reset", "-q", "--hard", w.remote_tip())
+    sha = commit(w.work, {"src/a.py": "x = 3\n"})
+    got = _run(w, FakeExec())
+    assert (got["status"], got["head"]) == ("passed", sha)
+
+
+def _run_without_fixer(w: World, fake: FakeExec, ready: Callable[[], Optional[str]], **cfg: Any) -> final_gate.GateStopped:
+    w.root.mkdir(parents=True, exist_ok=True)
+    with pytest.raises(final_gate.GateStopped) as got:
+        local_gate.run_local_gate(
+            git.Git(w.work), replace(w.cfg(**cfg), ready=ready), w.state, w.save, lambda failed, n: pytest.fail("直しを起動した"), fake.ex()
+        )
+    return got.value
+
+
+def test_a_needed_fix_without_the_fixer_is_a_precondition_before_fixing(tmp_path, monkeypatch):
+    w = make_world(tmp_path, monkeypatch)
+    sha = commit(w.work, {"src/a.py": "x = 2\n"})
+    stopped = _run_without_fixer(w, FakeExec(bad_src), lambda: "修正担当を起動できない")
+    assert stopped.kind == "precondition" and "修正担当を起動できない" in stopped.detail
+    record = stopped.record
+    assert (record["status"], record["rounds"], record["head"]) == ("precondition", 0, sha)
+    assert record["means"] == means.Kind.LOCAL_TEST.value
+    assert "fixing" not in w.state
+
+
+@pytest.mark.parametrize(
+    ("rule", "max_fix"),
+    [(lambda c, t: 1 if c == "sh other.sh" else 0, 2), (bad_src, 0)],
+    ids=["基準側でも落ちる", "修正回数の上限"],
+)
+def test_a_failure_that_needs_no_fix_does_not_check_the_fixer(tmp_path, monkeypatch, rule, max_fix):
+    w = make_world(tmp_path, monkeypatch)
+    commit(w.work, {"src/a.py": "x = 2\n"})
+    stopped = _run_without_fixer(w, FakeExec(rule), lambda: pytest.fail("修正担当を確かめた"), max_fix=max_fix)
+    assert stopped.kind == "test_failed"

@@ -52,7 +52,17 @@ _OUTPUT_RULE = (
 
 def _run_parser(add: Callable[..., argparse.ArgumentParser], tool: str) -> None:
     r = add("run")
-    r.add_argument("--pr", type=int, required=True)
+    # PR の番号か、PR を選ぶマージ先のどちらか一方だけを受ける。引数のスキーマでもどちらか一方だけを通す（`checks.spec_args`。#4716）
+    either = ("--pr", "--pr-base")
+    target = r.add_mutually_exclusive_group(required=True)
+    number = target.add_argument("--pr", type=int)
+    picked = target.add_argument(
+        "--pr-base",
+        help="--pr の代わりに渡す。head が --branch（省くと作業場所のブランチ）でこのマージ先へ出した、対象のリポジトリの開いた PR を"
+        "選ぶ。選べなければ相手役を起動せずに precondition で停止する",
+    )
+    for action in (number, picked):
+        action.ndf_one_of = either
     r.add_argument("--state-dir", help=_STATE_DIR_HELP)
     r.add_argument("--base", required=True)
     r.add_argument("--worktree")

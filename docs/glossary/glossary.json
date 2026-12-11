@@ -9014,6 +9014,13 @@
       "source": "docs/specifications/ndf-parallel-unattended-progress.md"
     },
     {
+      "term": "一時的な失敗",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画の耐久ワークフローで、時間が経てば解ける失敗。ステートマシンの DB の混雑による StoreBusy（database is locked で待ちの上限を超えたもの）のうち、繰り返しても外の操作（レーンの起動・回答の送信・git や GitHub の操作）を繰り返さない耐久ステップで起きたものだけを指し、コードの例外は含めない。そのステップの中で自動でリトライし、上限を超えて記録されたら失敗したステップから自動で流し直す。回答の返送やリリースのステップで、外の操作が済んだかを記録から確かめられない失敗は一時的な失敗に数えず、自動では続けない。見守りプロセスの知らせに従ってオーガナイザーが確かめてから続ける（#5550）",
+      "source": "",
+      "pending_source": "issues/5550/design.md"
+    },
+    {
       "term": "回答の返送",
       "context": "ndf-parallel",
       "meaning": "オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること",
@@ -9366,6 +9373,20 @@
       "code": "screen_mock",
       "source": "",
       "pending_source": "issues/5459/design.md"
+    },
+    {
+      "term": "改名",
+      "context": "ndf-relay",
+      "meaning": "登録済みアカウントの名前を、ログインし直さずに別の名前へ変えること（ndf relay account rename <旧> <新>）。設定ディレクトリと、名前に結び付く記録をまとめて移す",
+      "source": "",
+      "pending_source": "issues/5253/design.md"
+    },
+    {
+      "term": "改名の途中の記録",
+      "context": "ndf-relay",
+      "meaning": "改名が途中で失敗したときに、同じ引数の rename で続きから終えるための記録（旧い名前・新しい名前・登録の世代・登録の指紋・Keychain の識別子など）。改名の途中はアカウントの保存先の .renaming/active/<新しい名前>.json に置き、改名を終えたら .renaming/done/<新しい名前>.json へ移す。完了後の記録は、終えた後の再実行に同じ結果を返すために残す",
+      "source": "",
+      "pending_source": "issues/5253/design.md"
     }
   ]
 }

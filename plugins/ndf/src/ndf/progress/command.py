@@ -138,8 +138,15 @@ def _context_git_head(context: Mapping[str, Any], cwd: Path) -> tuple[Git, str]:
     return Git(Path(context.get("worktree") or cwd)), str(context.get("branch") or "HEAD")
 
 
-# 工程の始まり（`base_refs_once` の中）で求めた起点: (作業場所, ベースブランチ) → 参照。範囲の外では None で、覚えない
-_BASE_REFS: contextvars.ContextVar[Optional[dict[tuple[Optional[Path], str], str]]] = contextvars.ContextVar("base_refs", default=None)
+class BaseRef(NamedTuple):
+    """差分の起点。`ref` は git の差分に渡す完全な名前、`arg` は `ndf refactor run` の `--base` に渡す短い表記。"""
+
+    ref: str
+    arg: str
+
+
+# 工程の始まり（`base_refs_once` の中）で求めた起点: (作業場所, ベースブランチ) → 起点。範囲の外では None で、覚えない
+_BASE_REFS: contextvars.ContextVar[Optional[dict[tuple[Optional[Path], str], BaseRef]]] = contextvars.ContextVar("base_refs", default=None)
 
 
 @contextlib.contextmanager
@@ -157,9 +164,10 @@ def base_refs_once() -> Iterator[None]:
         _BASE_REFS.reset(token)
 
 
-def base_ref(git: Git, base: str) -> str:
-    """差分の起点の参照: 作業場所で `base` が読めればそのブランチ名、読めなければ `<リモート名>/<base>`（#3908）。
+def base_ref(git: Git, base: str) -> BaseRef:
+    """差分の起点: 作業場所で追跡ブランチ `<リモート名>/<base>` を読めればそれ、読めなければ手元の `base`（#4634）。
 
+    手元のブランチは取得しても進まず古いと分岐点が戻るので追跡ブランチを先に使い、差分には（同名のタグより先に選ばれるよう）完全な名前を渡す。
     工程の条件 `code_in_diff`（`_sprint_range`）とリファクタリングの既定の起動（`refactor_values`）が同じ起点を使い、
     `base_refs_once` の中では先に求めた起点を引き継ぐ（git を打ち直さない）。
     """
@@ -168,23 +176,23 @@ def base_ref(git: Git, base: str) -> str:
     if held is not None and key in held:
         return held[key]
     try:
-        git.rev_parse(base)
-        ref = base
-    except GitError:
-        # 手元に無いベースブランチは、取得し直したリモートの参照で見る
-        ref = f"{git.remote()}/{base}"
+        short = f"{git.remote()}/{base}"
+        found = BaseRef(f"refs/remotes/{short}", short)
+        git.rev_parse(found.ref)
+    except GitError:  # リモート名を読めないか追跡ブランチが無ければ、手元のブランチを使う
+        found = BaseRef(f"refs/heads/{base}", base)
     if held is not None:
-        held[key] = ref
-    return ref
+        held[key] = found
+    return found
 
 
 def _sprint_range(context: Mapping[str, Any], cwd: Path) -> tuple[Git, str]:
-    """スプリントブランチとベースブランチ（ブランチ戦略の設定のスプリントの PR のマージ先。手元に無ければ `<リモート名>/`）の分岐点からの範囲。"""
+    """スプリントブランチとベースブランチ（ブランチ戦略の設定のスプリントの PR のマージ先。起点は `base_ref`）の分岐点からの範囲。"""
     base = strategy(cwd).pr_target("sprint")
     if base.startswith("-"):
         raise FactUnknown(f"差分を求められない: ベースブランチ {base} が - で始まる")
     git, head = _context_git_head(context, cwd)
-    ref = base_ref(git, base)
+    ref = base_ref(git, base).ref
     return git, f"{git.merge_base(ref, head)}...{head}"
 
 
