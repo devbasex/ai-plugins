@@ -19,7 +19,7 @@
 工程「実装」は、実装計画が決めた単位ごとに、作業場所の用意・実装・PR・レビュー・マージを流す。決まりは確定仕様 [ndf-implement-stage-review-units.md](../../docs/specifications/ndf-implement-stage-review-units.md) にある。2026-12-11 に main のコミット af0618e9cc（ndf 11.4.4）で、次のことを確かめた。
 
 - **単位の一覧は、スプリントを作ったときの Issue の単位のファイルだけから作る。** スプリントを作るとき（`ndf progress new --issues`）に渡した Issue の番号が工程の入力 `issues` になり、工程「実装」の開始前の確かめ（`src/ndf/progress/units_invoke.py` の `prepare`）は、この番号に当たる `issues/` の下の実装計画と単位のファイルだけを読む
-- **工程をやり直しても、単位の一覧を作り直さない。** 作った一覧は工程の保存先の `units.json` に保存する。やり直しでは `units.json` があれば開始前の確かめを通らず、保存した一覧をそのまま使う（確定仕様の「開始前の確かめ」の末尾）。作り直すのは、単位が持つ受け入れ条件の一覧が変わったときだけである（`units_criteria.stale_digests`）
+- **工程をやり直しても、単位の一覧を作り直さない。** 作った一覧は工程の保存先の `units.json` に保存する。やり直しでは `units.json` があれば開始前の確かめを行わず、保存した一覧をそのまま使う（確定仕様の「開始前の確かめ」の末尾）。作り直すのは、単位が持つ受け入れ条件の一覧が変わったときだけである（`units_criteria.stale_digests`）
 - **スプリントの Issue の並びは、作った後に変えられない。** `ndf progress` に Issue を足すサブコマンドは無い（`ndf progress --help` の一覧は new・show・disable・enable・retry・finish・check・question・request-status・cancel・restore・docs-only・gathered・next・wait・resync・resume・reread・move-requirements・recover・units）
 - **設計の不足を見つけたら設計をやり直して単位を足す流れは、まだ決まっていない。** [#4350 cross-review: 修正担当に PR の範囲・設計文書などの入力を渡し、直してよい範囲・設計の不足の流れを決める](https://github.com/devbasex/ai-plugins/issues/4350) で決めている途中である
 
