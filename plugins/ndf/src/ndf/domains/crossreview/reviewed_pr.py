@@ -327,8 +327,16 @@ def check_base_source(
         target, known = (reader.repo(), reader.fetched()) if reader is not None else ("", None)
     except Exception as exc:
         raise DriveStopped("precondition", f"PR #{pr} のベースリポジトリを読めないので、比較元を決められない: {exc}") from exc
-    # 対象を作業場所の同じリモートの URL から決めていれば、その値が取得元である（`git remote get-url` を打ち直さない）
+    # 対象か保存先の配置を作業場所の同じリモートの URL から決めていれば、その値が取得元である（`git remote get-url` を
+    # 打ち直さない。#5582 の 4）。どちらも `--repo` か `--state-dir` で決めた起動だけ、ここで Git を 1 回起動する。
+    # 理由: 取得元を確かめずに取得したブランチから設定を読むと、取得元だけに書ける人がレビューの実行者の認証情報を子へ
+    # 渡せる（#5108）。増えるのは手元の Git の 1 回で、ネットワーク・API・token は使わない。
+    # 代案と採らない理由: (1) 準備の段階で対象の決め方によらず取得元を読む — 取得元の確かめが要らない起動（レビュー以外の
+    # サブコマンド）でも読むことになる。(2) `.git/config` を自分で読む — `url.<base>.insteadOf` やインクルードを解かず、
+    # 取得の実際の先と食い違う。(3) 確かめを省く — 上の理由で採れない。
     # ベースリポジトリが分からなければ一致しないので、取得元を読まない
+    if known is None:
+        known = cfg.fetched_repo
     fetched = known if known is not None or not target else fetch_repo(g, remote)
     if not target or fetched is None or fetched.lower() != target.lower():
         raise DriveStopped(

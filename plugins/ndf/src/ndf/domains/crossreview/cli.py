@@ -659,7 +659,10 @@ def _ready(args: argparse.Namespace, stack: contextlib.ExitStack) -> tuple[RunCo
     session = stack.enter_context(_open_session(layout, args.pr, "run", legacy))
     _sweep(layout, cfg.worktree)
     ref = session.opened.ref
-    cfg = replace(checked, state_dir=ref.path.parent, pr=ref.origin_pr)
+    # `--state-dir` も `--repo` も無ければ、保存先の配置は作業場所のリモートの URL から決めている。その値を取得元の確かめへ
+    # 渡し、状態ファイルの対象を使う再開でも URL を読み直さない（#5582 の 4）
+    fetched = layout.slug if not args.state_dir and not args.repo and layout.slug else None
+    cfg = replace(checked, state_dir=ref.path.parent, pr=ref.origin_pr, fetched_repo=fetched)
     return cfg, store.repo_of(session.opened.data), session
 
 

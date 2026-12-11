@@ -53,8 +53,8 @@ class FakeReader:
         return self._fetched
 
 
-def _cfg(tmp_path: Path, base: str, follow_base: bool) -> Any:
-    return SimpleNamespace(state_dir=tmp_path, pr=PR, branch="feature", base=base, follow_base=follow_base)
+def _cfg(tmp_path: Path, base: str, follow_base: bool, fetched_repo: Optional[str] = None) -> Any:
+    return SimpleNamespace(state_dir=tmp_path, pr=PR, branch="feature", base=base, follow_base=follow_base, fetched_repo=fetched_repo)
 
 
 @pytest.fixture
@@ -147,6 +147,17 @@ def test_source_given_by_the_reader_is_not_read_again(tmp_path: Path, calls: lis
     monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: pytest.fail("取得元を読み直した"))
     got = reviewed_pr.synced_base(_cfg(tmp_path, "main", True), FakeGit(calls), _reader_for(calls, fetched=REPO.upper()))
     assert got.branch == "sprint/y"
+
+
+@pytest.mark.parametrize(("base", "follow_base"), [("release", False), ("main", True)], ids=["base-branch", "follow-base"])
+def test_source_read_while_preparing_is_not_read_again(
+    tmp_path: Path, calls: list[Any], monkeypatch: pytest.MonkeyPatch, base: str, follow_base: bool
+) -> None:
+    """準備の段階で作業場所のリモートの URL から読んだ取得元（`fetched_repo`）があれば、`--repo` や状態ファイルで対象を決めた
+    読む口でも、取得元を読み直さない（#5582 の 4）。"""
+    monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: pytest.fail("取得元を読み直した"))
+    got = reviewed_pr.synced_base(_cfg(tmp_path, base, follow_base, REPO.upper()), FakeGit(calls), _reader_for(calls))
+    assert [c for c in calls if c[0] == "sync"] == [("sync", "feature", "origin", got.branch)]
 
 
 @pytest.mark.parametrize(
