@@ -21,7 +21,7 @@ from ndf.adapters.github_merge import Dequeued
 from ndf.adapters.github_rules import RuleFacts
 from ndf.core.branch_strategy import Strategy
 from ndf.core import release_approval
-from ndf.domains.release import approval_decide, land, land_outcome, land_version, route_decide, trail
+from ndf.domains.release import approval_decide, land, land_checks, land_outcome, land_version, route_decide, trail
 
 import merge_hub
 
@@ -110,36 +110,39 @@ def facts(**kw: Any) -> RuleFacts:
 
 def test_ruleset_mismatch() -> None:
     plugin = strategy("plugin")
-    assert land.ruleset_mismatch(plugin, facts(queue=True)) == []
-    assert land.ruleset_mismatch(plugin, facts(queue=True, approvals=1))[0]["key"] == "approval.via"
-    assert land.ruleset_mismatch(plugin, facts(queue=False))[0]["key"] == "merge.method"
-    assert land.ruleset_mismatch(plugin, facts(present=False))[0]["key"] == "merge.method"
-    assert land.ruleset_mismatch(plugin, facts(queue=True, queue_merge_method="MERGE")) == []
-    assert land.ruleset_mismatch(plugin, facts(queue=True, queue_merge_method="SQUASH"))[0]["key"] == "merge.commit"
-    assert land.ruleset_mismatch(strategy("docs"), facts(present=False)) == []
-    assert land.ruleset_mismatch(strategy("docs"), facts())[0]["ruleset"] == "最新のマージを求めない"
+    assert land_checks.ruleset_mismatch(plugin, facts(queue=True)) == []
+    assert land_checks.ruleset_mismatch(plugin, facts(queue=True, approvals=1))[0]["key"] == "approval.via"
+    assert land_checks.ruleset_mismatch(plugin, facts(queue=False))[0]["key"] == "merge.method"
+    assert land_checks.ruleset_mismatch(plugin, facts(present=False))[0]["key"] == "merge.method"
+    assert land_checks.ruleset_mismatch(plugin, facts(queue=True, queue_merge_method="MERGE")) == []
+    assert land_checks.ruleset_mismatch(plugin, facts(queue=True, queue_merge_method="SQUASH"))[0]["key"] == "merge.commit"
+    assert land_checks.ruleset_mismatch(strategy("docs"), facts(present=False)) == []
+    assert land_checks.ruleset_mismatch(strategy("docs"), facts())[0]["ruleset"] == "最新のマージを求めない"
     admin = strategy("web-develop", admin=True)
-    assert land.ruleset_mismatch(admin, facts(approvals=1, bypass="pull_requests_only")) == []
-    assert land.ruleset_mismatch(admin, facts(approvals=1, bypass="exempt"))[0]["key"] == "merge.admin"
+    assert land_checks.ruleset_mismatch(admin, facts(approvals=1, bypass="pull_requests_only")) == []
+    assert land_checks.ruleset_mismatch(admin, facts(approvals=1, bypass="exempt"))[0]["key"] == "merge.admin"
 
 
 def test_check_production_pr() -> None:
     plugin, docs, dev = strategy("plugin"), strategy("docs"), strategy("web-develop")
     prod = {"tip": TIP, "version": "1.0.0"}
-    assert land.check_production_pr(plugin, {"bump": True, "cut_version": "1.0.0", "number": 1}, prod, []) is None
-    assert land.check_production_pr(plugin, {"bump": True, "cut_version": "0.9.0", "number": 1}, prod, [])
-    assert land.check_production_pr(plugin, {"bump": True, "cut_version": "1.0.0", "number": 1}, prod, [{"number": 2, "bump": True}])
-    assert land.check_production_pr(plugin, {"bump": False}, prod, []) is None
+    assert land_checks.check_production_pr(plugin, {"bump": True, "cut_version": "1.0.0", "number": 1}, prod, []) is None
+    assert land_checks.check_production_pr(plugin, {"bump": True, "cut_version": "0.9.0", "number": 1}, prod, [])
+    assert land_checks.check_production_pr(plugin, {"bump": True, "cut_version": "1.0.0", "number": 1}, prod, [{"number": 2, "bump": True}])
+    assert land_checks.check_production_pr(plugin, {"bump": False}, prod, []) is None
     # 版数を比べられない PR（bump が None）は版上げとして確かめる
-    assert land.check_production_pr(plugin, {"bump": None, "cut_version": None, "number": 1}, prod, [])
+    assert land_checks.check_production_pr(plugin, {"bump": None, "cut_version": None, "number": 1}, prod, [])
     # 切った時点か本番の版数を読めなければ、両方 None でも衝突を確かめずに通さない
-    unread = land.check_production_pr(plugin, {"bump": None, "cut_version": None, "number": 1}, {"tip": TIP, "version": None}, [])
+    unread = land_checks.check_production_pr(plugin, {"bump": None, "cut_version": None, "number": 1}, {"tip": TIP, "version": None}, [])
     assert unread is not None and "版数を読めない" in unread
     # merge-queue は HEAD を含まなくても、版数が衝突しなければ通る（含むことを求めない）
-    assert land.check_production_pr(plugin, {"bump": True, "cut_version": "1.0.0", "number": 1, "contains_tip": False}, prod, []) is None
-    assert land.check_production_pr(docs, {"contains_tip": False}, prod, [])
-    assert land.check_production_pr(docs, {"contains_tip": True}, prod, []) is None
-    assert land.check_production_pr(dev, {}, prod, []) is None
+    assert (
+        land_checks.check_production_pr(plugin, {"bump": True, "cut_version": "1.0.0", "number": 1, "contains_tip": False}, prod, [])
+        is None
+    )
+    assert land_checks.check_production_pr(docs, {"contains_tip": False}, prod, [])
+    assert land_checks.check_production_pr(docs, {"contains_tip": True}, prod, []) is None
+    assert land_checks.check_production_pr(dev, {}, prod, []) is None
 
 
 # --- 承認済みのコミットだけを入れる（#3661。テスト設計の 17・19） -----------------------------------------------
@@ -222,12 +225,12 @@ def test_release_pr_stops_when_the_production_version_moved() -> None:
 def test_bump_of_treats_no_version_anywhere_as_not_a_bump() -> None:
     """任意の保存先（plugin）で切った時点・head・本番のどれにも版数が無い PR は版上げでない。片側だけ読めなければ None。
     明示の保存先（json）で版数がどこにも無いのは設定の誤りで None（衝突を確かめずに通さない）。"""
-    assert land.bump_of("1.0.0", "1.0.1", "1.0.0", optional=True) is True
-    assert land.bump_of("1.0.0", "1.0.0", "1.0.0", optional=True) is False
-    assert land.bump_of(None, None, None, optional=True) is False
-    assert land.bump_of(None, None, None, optional=False) is None
-    assert land.bump_of(None, "1.0.1", None, optional=True) is None
-    assert land.bump_of(None, None, "1.0.0", optional=True) is None
+    assert land_checks.bump_of("1.0.0", "1.0.1", "1.0.0", optional=True) is True
+    assert land_checks.bump_of("1.0.0", "1.0.0", "1.0.0", optional=True) is False
+    assert land_checks.bump_of(None, None, None, optional=True) is False
+    assert land_checks.bump_of(None, None, None, optional=False) is None
+    assert land_checks.bump_of(None, "1.0.1", None, optional=True) is None
+    assert land_checks.bump_of(None, None, "1.0.0", optional=True) is None
 
 
 def test_pr_passes_when_no_ref_has_a_version() -> None:
@@ -308,7 +311,7 @@ def test_strict_without_ruleset_fast_forwards_only_a_head_that_contains_the_tip(
     done = _lander(hub, strategy("docs")).land(7)
     assert done.merged and done.production_sha == "d" * 40 and hub.merged == []
     made = next(p for m, path, p in hub.requests if (m, path) == ("POST", "/repos/o/r/git/commits"))
-    assert made["parents"] == [TIP, H1] and f"{land.TRAILER_HEAD}: {H1}" in made["message"]
+    assert made["parents"] == [TIP, H1] and f"{land_checks.TRAILER_HEAD}: {H1}" in made["message"]
     # 参照は、確かめた本番の HEAD から動いていないときだけ進める（`beforeOid`。#4795）
     ref = next(p for m, branch, p in hub.requests if (m, branch) == ("UPDATE_REF", "main"))
     assert ref == {"before": TIP, "after": "d" * 40}
@@ -326,7 +329,7 @@ def test_a_pull_closed_by_a_squash_fast_forward_resumes_the_sync_to_the_base() -
     """`strict` の squash の早送りは PR をマージ済みにせず閉じる。本番に正規の squash があれば、ベースブランチへ戻す。"""
     squashed, tree = "d" * 40, {"sha": "e" * 40}
     hub = FakeHub(pulls={7: pull(head=H1)._replace(state="closed"), 9: pull(number=9, head=TIP, base="develop", ref="main")})
-    message = f"Land #7\n\n{land.trailers(7, H1, TIP)}\n"
+    message = f"Land #7\n\n{land_checks.trailers(7, H1, TIP)}\n"
     hub.commits_of["main"] = [{"sha": squashed, "commit": {"message": message}}]
     hub.responses[("GET", f"/repos/o/r/git/commits/{squashed}")] = {"message": message, "tree": tree}
     hub.responses[("GET", f"/repos/o/r/git/commits/{H1}")] = {"message": "Release", "tree": tree}
@@ -387,9 +390,9 @@ def test_approved_release_pr_outside_the_queue_holds_other_prs() -> None:
     hub.versions[H2] = "1.0.2"
     hub.open_at = [(7, H1), (8, "8" * 40), (9, H2)]
     lander = _lander(hub, strategy("plugin"))
-    rows = lander._queue_rows(8, land.ProductionSnapshot(TIP, "1.0.0", lander._version_rows(TIP)))
+    rows = lander._queue_rows(8, land_checks.ProductionSnapshot(TIP, "1.0.0", lander._version_rows(TIP)))
     assert rows == [{"number": 7, "bump": True, "approved_release": True}]
-    why = land.check_production_pr(strategy("plugin"), {"number": 8, "bump": False}, {"tip": TIP, "version": "1.0.0"}, rows)
+    why = land_checks.check_production_pr(strategy("plugin"), {"number": 8, "bump": False}, {"tip": TIP, "version": "1.0.0"}, rows)
     assert why is not None and "#7" in why
 
 
@@ -555,7 +558,7 @@ def _row(key: str, declared: Any, ruleset: str) -> dict[str, Any]:
 )
 def test_ruleset_mismatch_current_behavior(kind: str, merge: dict, approval: dict, kw: dict, expected: list) -> None:
     """現状固定（I-005）。根拠は仕様ではなく今の出力で、行の中身と並びの両方を固定する。"""
-    assert land.ruleset_mismatch(_decl(kind, merge, approval), facts(**kw)) == expected
+    assert land_checks.ruleset_mismatch(_decl(kind, merge, approval), facts(**kw)) == expected
 
 
 def _held_hub(open_at: list[tuple[int, str]]) -> StrategyHub:
@@ -591,7 +594,7 @@ def test_cd_merge_stops_with_no_checks_when_no_check_is_registered(monkeypatch) 
         now[0] += seconds
 
     hub = FakeHub(pulls={7: pull(head=H1)})
-    monkeypatch.setattr(land.Lander, "required", lambda self, branch: land.Required(["pytest"], {}))
+    monkeypatch.setattr(land.Lander, "required", lambda self, branch: land_checks.Required(["pytest"], {}))
     monkeypatch.setattr(land.Lander, "_runs", lambda self, sha, apps, bots: [])
     limits = {"main": 30.0, "develop": 90.0}
     lander = land.Lander(hub, strategy("plugin"), 3600.0, clock=lambda: now[0], sleep=sleep, no_checks=limits.__getitem__)
@@ -614,7 +617,7 @@ def test_cd_merge_returns_a_refusal_when_the_pr_moves_while_no_check_is_register
         hub.pulls[7] = pull(head=H2, base="develop")._replace(mergeable=False)
 
     hub = FakeHub(pulls={7: pull(head=H1, base="develop")})
-    monkeypatch.setattr(land.Lander, "required", lambda self, branch: land.Required(["pytest"], {}))
+    monkeypatch.setattr(land.Lander, "required", lambda self, branch: land_checks.Required(["pytest"], {}))
     monkeypatch.setattr(land.Lander, "_runs", lambda self, sha, apps, bots: [])
     lander = land.Lander(hub, strategy("plugin"), 3600.0, clock=lambda: now[0], sleep=sleep, no_checks=lambda base: 30.0)
     done = lander._blocker(pull(head=H1, base="develop"), 3600.0, sync=True)
@@ -664,7 +667,7 @@ def test_a_pull_merged_into_another_branch_is_not_reported_as_merged_onto_the_ch
 def test_a_sync_pr_whose_base_moved_is_not_sent(monkeypatch) -> None:
     """戻す PR を送る直前に、マージ先が設定した戻し先のままかを照らす（HEAD が同じでも、動いたマージ先へは送らない）。"""
     hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")})
-    monkeypatch.setattr(land.Lander, "required", lambda self, branch: land.Required([], {}))
+    monkeypatch.setattr(land.Lander, "required", lambda self, branch: land_checks.Required([], {}))
     monkeypatch.setattr(land.Lander, "_runs", lambda self, sha, apps, bots: [])
     lander = land.Lander(hub, strategy("plugin"), 60.0)
     done = lander._merge(pull(number=9, head=H2, base="feature", ref="main"), 60.0, "merge", land.How(sync=True))
