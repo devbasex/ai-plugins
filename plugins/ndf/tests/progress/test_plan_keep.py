@@ -830,6 +830,34 @@ def test_5550_the_notice_keeps_requests_only_when_they_match_the_stored_pairs(ro
     assert FAKE_SECRETS[2] not in json.dumps(unmatched.body, ensure_ascii=False)
 
 
+def test_5550_the_keeper_opens_and_closes_only_open_run_down_notices(root, tmp_path):
+    from ndf.progress import model, store
+    from ndf.progress import plan as table
+    from plan_decls import REPO
+    from plan_decls import decl as _decl
+    from plan_decls import doc as _doc
+
+    url = store.default_url(root)
+    with store.open_store(url, root) as st, store.transaction(st) as conn:
+        pid = table.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
+        asked = table.open_request(conn, pid, {"lane": "a", "kind": table.QUESTION_KIND}, "質問", "workflow")
+    where = keep.plan_run.Where(root, url, REPO, tmp_path)
+    plan_name = _doc(_decl("a", [[1]]))["name"]
+    body = {"kind": keep_decide.RUN_DOWN, "gave_up": True, "cause": "other"}
+    down = keep._open_run_down(where, plan_name, body, "理由")
+    # 見守りプロセスは、オーガナイザーやワークフローが閉じる質問を閉じられず、停止の知らせ以外も開けない
+    for drafts in (
+        [model.EventDraft("request_closed", keep.ACTOR, asked, reason="閉じる")],
+        [model.EventDraft("request_opened", keep.ACTOR, "x", reason="開く", payload={"lane": "a", "body": {"kind": table.QUESTION_KIND}})],
+    ):
+        with pytest.raises(model.Refused), store.open_store(url, root) as st, store.transaction(st) as conn:
+            store.append_latest(conn, pid, drafts)
+    assert keep._replace_run_down(where, plan_name, down, body, "理由")
+    # 閉じた停止の知らせは、もう閉じられない
+    with pytest.raises(model.Refused), store.open_store(url, root) as st, store.transaction(st) as conn:
+        store.append_latest(conn, pid, [model.EventDraft("request_closed", keep.ACTOR, down, reason="閉じる")])
+
+
 def test_5550_an_unreadable_record_logs_no_child_value_given_to_the_query(tmp_path, monkeypatch, caplog):
     # DB の例外の本文はバインド値（突き合わせる前の子の値）を含みうるので、ログには例外のクラスの名前だけを残す
     from ndf.core import durable

@@ -820,6 +820,7 @@ def _write_draft(ctx: _Append, draft: model.EventDraft) -> int:
     """1 件を確かめて次の番号で書き、`events` へ足して番号を返す。"""
     level, events = ctx.level, ctx.events
     model.check_event(level, model.rows_for(level, events, draft), model.table_state(level, events), draft)
+    model.check_request_kind(level, events, draft)
     written_draft = model.recorded(level, draft)
     seq = (events[-1].seq if events else 0) + 1
     _insert(ctx.conn, ctx.machine_id, seq, written_draft, ctx.at)

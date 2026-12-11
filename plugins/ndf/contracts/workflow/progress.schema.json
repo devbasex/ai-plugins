@@ -38,6 +38,11 @@
           "state": {
             "description": "事象の後の状態。配列なら、下書きがそのどれかを持つ。無ければ状態を変えない",
             "oneOf": [{"type": "string"}, {"$ref": "#/$defs/names"}]
+          },
+          "request_kinds": {
+            "type": "object",
+            "description": "書き手 → その書き手が開ける・閉じられるリクエストの種類（body の kind）。閉じる事象では、対象が開いていることも確かめる。無い書き手は種類を限らない",
+            "additionalProperties": {"$ref": "#/$defs/names"}
           }
         }
       }
