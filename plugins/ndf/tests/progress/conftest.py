@@ -272,7 +272,7 @@ def fake_launch_lane(monkeypatch, tmp_path):
         monkeypatch.setattr(launch, "installed_entry", chosen)
         monkeypatch.setattr(launch, "replace", replace)
         monkeypatch.setattr(launch, "wrappers", wrappers)
-        spec = {"repo": "o/r", "plan": "p6", "cwd": str(tmp_path), "plan_id": "plan:own"}
+        spec = {"repo": "o/r", "plan": "p6", "cwd": str(tmp_path), "plan_id": "plan:own", "url": f"sqlite:///{tmp_path}/db/progress.sqlite"}
 
         def launch_with(how, *results, cap):
             named_cap.write(identity.load().state_dir, cap)
@@ -282,3 +282,14 @@ def fake_launch_lane(monkeypatch, tmp_path):
         return SimpleNamespace(launch_with=launch_with, seen=seen, entry=entry)
 
     return arrange
+
+
+@pytest.fixture
+def lane_launch(fake_launch_lane):
+    """`launch_lane` の読み取りを偽にし、`installed_entry` と `replace` の呼び出しを数える。`replace` は `answers` を順に返す。"""
+    fake = fake_launch_lane(record=lambda seat: (seat, seat.entry))
+
+    def launch_with(cap, *results, how=None):
+        return fake.launch_with({"resume": "s1", "seq": 3} if how is None else how, *results, cap=cap)
+
+    return launch_with, fake.seen, fake.entry

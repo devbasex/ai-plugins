@@ -74,7 +74,7 @@ from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine, rules
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
-from ndf.progress.plan import idle, release_assemble, run_assemble, run_decide, run_order, touches
+from ndf.progress.plan import idle, release_assemble, run_assemble, run_decide, run_disk, run_order, touches
 from ndf.progress.plan.run_decide import (
     Assemble,
     Assign,
@@ -612,6 +612,9 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
             return skipped
     where = machine.PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"])
     if not act.continues:
+        waited = run_disk.wait(spec, lane_name, lambda line: _append_run_log(spec, line))
+        if waited is not None:
+            return waited
         return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where)
     # 動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）は、行を始めた起動の席を使い、上限で待たせない
     chosen = launch.installed_entry(Path(spec["cwd"]))
@@ -668,13 +671,18 @@ def _log_recovery(spec: dict[str, Any], lane_name: str, name: str, row: str, wor
     """起動し直したレーンを、計画の記録の保存先の `run.log` へ 1 行残す（#4575 の非機能の運用・保守性）。書けなければ標準エラーに
     警告して続ける（起動は済んでいる）。"""
     line = f"ndf lanes: レーン {lane_name} を起動し直した（ラッパー {name}・作業 {row}・続ける作業 {work}・理由 {reason}）\n"
+    _append_run_log(spec, line)
+
+
+def _append_run_log(spec: dict[str, Any], line: str) -> None:
+    """計画の記録の保存先の `run.log` へ 1 行足す。書けなければ標準エラーに警告して続ける。"""
     try:
         where = record_dir(Path(spec["cwd"]), spec["plan"])
         where.mkdir(parents=True, exist_ok=True)
         with (where / RUN_LOG).open("a", encoding="utf-8") as log:
             log.write(line)
     except (OSError, places.PlaceError) as exc:
-        print(f"ndf lanes: 起動し直しを {RUN_LOG} に残せない: {exc}", file=sys.stderr)
+        print(f"ndf lanes: {RUN_LOG} に残せない: {exc}", file=sys.stderr)
 
 
 def write_report(conn: Any, plan_id: str, notice: Report) -> str | None:

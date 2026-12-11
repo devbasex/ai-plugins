@@ -181,8 +181,16 @@ def db_dir(cwd: Path, environ: Optional[Mapping[str, str]] = None) -> Optional[P
     if not given:
         db = places.resolve(places.STATE, cwd, env, migrate=False) / durable_locks.PROGRESS_DB
         return Path(os.path.realpath(db)).parent
+    return url_dir(given)
+
+
+def url_dir(url: str) -> Optional[Path]:
+    """DB の URL `url` が指す SQLite の実ファイルの親。SQLite でない URL と接続が断る URL は None。
+
+    URL を選ぶのは呼び出し元（今の環境から求める `db_dir`、計画に記録済みの URL を使うレーンの起動）である。
+    """
     try:
-        found = durable_locks.sqlite_file(given)
+        found = durable_locks.sqlite_file(url)
     except durable_locks.UrlRefused:  # noqa: NDF401 利用者の入力: 接続が同じ URL を DB に書く前に断るので、空きを確かめる先が無い
         return None
     return None if found is None else found.parent

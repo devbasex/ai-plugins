@@ -38,7 +38,7 @@ from ndf import contracts, identity
 from ndf.adapters.git import GitError
 from ndf.contracts import limits
 from ndf.contracts import named_cap
-from ndf.core import durable, places
+from ndf.core import disk_space, durable, places
 from ndf.core import durable_locks as locks
 from ndf.progress import command, model, store
 from ndf.progress.lane import PlanSide, PlanView, launch, liveness, read_view
@@ -55,6 +55,8 @@ INDEX_PATH = Path("parallel") / "plans"
 INDEX_VERSION = 1
 # 待たせた理由: 上限に当たった・起動の排他を取れなかった・ラッパーの一覧を読めなかった
 RULE, LOCK, OBSERVE = launch.MACHINE_LANES, "lock", "observe"
+# 空きが下限を下回って待たせる理由（#5008）
+DISK = "disk"
 # 計画のステートマシンを読めないときに飛ばす例外
 _UNREADABLE = (
     model.Refused,
@@ -130,6 +132,12 @@ def waiting(reason: str, got: Optional[Count], cap: Optional[int]) -> dict[str, 
         OBSERVE: f"ラッパーの一覧を読めず、自分の計画の稼働中のレーン {total} 本にこのレーンを足すと上限 {cap} を超えるので起動を待つ",
     }[reason]
     return {"ok": False, "waiting": body, "detail": detail}
+
+
+def disk_waiting(low: Sequence[disk_space.Reading], detail: str) -> dict[str, Any]:
+    """空きが下限を下回って待たせた起動の結果（`waiting` と同じく、耐久ワークフローは失敗に数えない）。"""
+    disks = [{"name": str(r.path), "free_gib": round(r.free_gib, 1), "floor_gib": round(r.floor_gib, 1)} for r in low]
+    return {"ok": False, "waiting": {"reason": DISK, "disks": disks}, "detail": detail}
 
 
 def over_cap(got: Count, limit: int, observed: bool) -> Optional[dict[str, Any]]:
