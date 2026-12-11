@@ -140,17 +140,18 @@ def _fix_prompt(
     return "\n".join(lines)
 
 
+_UNREADY_REASONS: dict[str, str] = {
+    "irregular": "通常のファイルでない",
+    "treeless": "ツリーを省く部分クローンで、ディレクトリの情報（ツリー）が手元に無い",
+    "unfetched": "本文を取得できない",
+    git_remote.UNVERIFIED: "手元に無く、取得元と通信を確かめられないので取得しない",
+    "absent": "コミットに無い",
+}
+
+
 def _unready(state: str) -> str:
     """設定か README の本文をそろえられない理由（`git_remote.ensure_blob` の結果ごと）。"""
-    if state == "irregular":
-        return "通常のファイルでない"
-    if state == "treeless":
-        return "ツリーを省く部分クローンで、ディレクトリの情報（ツリー）が手元に無い"
-    if state == "unfetched":
-        return "本文を取得できない"
-    if state == git_remote.UNVERIFIED:
-        return "手元に無く、取得元と通信を確かめられないので取得しない"
-    return "取得しても本文が無い" if state != "absent" else "コミットに無い"
+    return _UNREADY_REASONS.get(state, "取得しても本文が無い")
 
 
 def _commit_decl(
