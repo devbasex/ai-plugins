@@ -161,7 +161,7 @@ def count(plans: Sequence[PlanLanes], listed: Mapping[str, Mapping[str, Any]], s
     レーンのラッパー（数えない。空なら今動いている分のすべて）。読めた計画の待機レーンは、実行中の行も動いているラッパーも稼働中の
     数から引き、`standby` に載せる（ラッパーが消えていても載る。読めない計画のレーンは待機と読まない。`skip` は待機にも数えない）。"""
     standby = set(standby_seats(plans, skip))
-    live = {name for p in plans if p.readable for name, running_row in p.lanes if running_row}
+    live = set(held_seats(plans, skip))
     running = {name for name, row in listed.items() if liveness.wrapper_running(row)}
     seen = (live | running) - {skip} - standby
     unreadable = tuple(sorted({p.key for p in plans if not p.readable}))
