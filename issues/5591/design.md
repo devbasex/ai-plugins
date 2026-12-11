@@ -79,7 +79,7 @@ NDF の tmux のサーバー（ソケット `ndf-lanes`）は起動の設定フ�
 | 子 | 環境を作る処理 | この変更の後 |
 | --- | --- | --- |
 | ラッパーが起動する claude の会話 | `session_env.child_env` | 親の環境のキーが同じ値で入る（受け入れ条件 1） |
-| レーンのラッパー | `hub.spawn_env` → tmux のクライアントの環境。`new_session_args` の `-e` | キーを空文字で上書きしない（受け入れ条件 2）。tmux のサーバーを新しく起動するときは依頼元の値がグローバル環境に入り、動いているサーバーでは今のグローバル環境のまま。依頼元のキーと URL の組の指紋を `NDF_REDMINE_PAIR` で渡し、レーンは受け継いだ組の指紋がこれと一致するときだけキーを使う（受け入れ条件 6） |
+| レーンのラッパー | `hub.spawn_env` → tmux のクライアントの環境。`new_session_args` の `-e` | 保留（「保留中の判断: レーンへのキーの扱い」）。以下は案 B を選んだときの姿。キーを空文字で上書きしない（受け入れ条件 2）。tmux のサーバーを新しく起動するときは依頼元の値がグローバル環境に入り、動いているサーバーでは今のグローバル環境のまま。依頼元のキーと URL の組の指紋を `NDF_REDMINE_PAIR` で渡し、レーンは受け継いだ組の指紋がこれと一致するときだけキーを使う（受け入れ条件 6） |
 | 作業を任せた AI | `run_log.child_process_env`（親の環境に `NDF_AI_CHILD=1` を足す） | `ndf` のプロセスの環境にキーが残るので入る（受け入れ条件 3） |
 | 見守りプロセスが起動し直す耐久ワークフロー | `progress/plan/keep.py` の `restart_env` | `restart_env` は表の列 `child`・`keeper` を持つ行だけを外し、Redmine の行は持たないので、見守りプロセスの環境のキーが入る（受け入れ条件 4） |
 | プロジェクトが決めるコマンド（テスト・静的解析・cross-refactoring のテスト・`ndf route test`・リリースの設定の手順） | `slots.run_command`・`command._run_child`・`ndf_settings.step_env` | これまでどおりキーを入れない。`test.env_allow` が `*` や `REDMINE_*` でも渡さない（受け入れ条件 7） |
@@ -88,7 +88,7 @@ NDF の tmux のサーバー（ソケット `ndf-lanes`）は起動の設定フ�
 
 ### 決定 1: キーを特別に扱わないため、取り除く 3 か所を消し、使う時に環境から読む
 
-- **決めたこと**: `__main__.py` の `take_key` の呼び出し、`child_env` と `spawn_env` のキーの行を消す。`held_key()` は `os.environ` の `REDMINE_API_KEY`（空文字は無いとみなす）を返す。呼び手の無くなる `take_key`・`_held`・`run_log.add_secret`・`_extra_secrets` も消す
+- **決めたこと**: `__main__.py` の `take_key` の呼び出しと、`child_env` のキーの行を消す。`spawn_env` のキーの行をどうするかは保留する（決定 3 の「未決」）。`held_key()` は `os.environ` の `REDMINE_API_KEY`（空文字は無いとみなす）を返す。呼び手の無くなる `take_key`・`_held`・`run_log.add_secret`・`_extra_secrets` も消す
 - **理由**: 取り除く処理があるかぎり、キーはどの子にも届かない。環境に残せば、伏せる処理（`secret_values`）は表の `secret: true` で今と同じく値を伏せるので、`add_secret` は要らない
 - **採らなかった案**: `take_key` を残し、子を起動する所ごとにキーを戻す。キーを特別に扱う箇所が増え、利用者の決定 1・2（要求仕様書の「何が起きたか」）に反する
 - **採らなかった案**: tmux のサーバーの環境に左右されずにレーンへ環境を届ける（Unix ソケットでペインへ渡す・リレーハブの依頼を依頼元だけが処理する）。前の版の設計で検討したが、環境の切り分けを NDF に求めることになり、2026-12-11 に利用者が要求から外した
@@ -101,7 +101,7 @@ NDF の tmux のサーバー（ソケット `ndf-lanes`）は起動の設定フ�
 
 ### 決定 3: キーを別の Redmine へ送らないため、レーンでは依頼元と同じキーと URL の組のときだけ接続する
 
-> **未決（人の判断待ち）**: 2026-12-11 の 3 回目の設計レビュー（[#5627](https://github.com/devbasex/ai-plugins/pull/5627)）で、この決定 3 には次の問題があると分かった。どちらの案で進めるかを「人へ残す判断」で決めるまで、決定 3 は実装しない。
+> **未決（人の判断待ち）**: レーンへのキーの扱いは、設計承認ゲートで案 A か案 B（下の「保留中の判断: レーンへのキーの扱い」）を選ぶまで決めない。保留する範囲は、決定 3 の全体と、決定 1 のうち `hub.spawn_env` のキーの行を消すこと、受け入れ条件 2・6 である。`spawn_env` の行を先に消すと、照合が無いままレーンがキーを受け継ぐので、決定 1 のほかの部分と切り離して保留する。2026-12-11 の 3 回目の設計レビュー（[#5627](https://github.com/devbasex/ai-plugins/pull/5627)）で、決定 3 には次の問題があると分かった。
 > - プロジェクト MVV の Value 12「NDF は秘密の保存・検査・除去をしない」に反する。キーから指紋を作って比べることは、秘密の検査に当たる
 > - 指紋を `-e` に載せるので、キーから作った値がプロセスの一覧（`ps`）に出る
 > - 照合しても、まだ穴が残る。指紋を作るのは、依頼をキューから処理したプロセスの環境であり、起動を依頼したプロセスの環境とは限らない（`hub.drain` はほかの依頼も処理する）。耐久ワークフローを起動し直すと指紋が落ちうる。組が一致しなくても、キーはラッパーと作業を任せた AI の環境に入る。保存済みのチケットのコピー（`read_copy`）は照合の前に表示される。tmux のデバッグのログに、クライアントとペインの環境が平文で残る
@@ -129,6 +129,17 @@ NDF の tmux のサーバー（ソケット `ndf-lanes`）は起動の設定フ�
 - **採らなかった案**: 結果へ載せる前に、出力から秘密の値を伏せる。値を加工して出力する（base64 にするなど）と伏せられず、短い値は誤って別の文字列を伏せる。渡さないほうが、漏れ口を確実に閉じる
 - **採らなかった案**: `test.env_allow` に `REDMINE_API_KEY` と名前どおりに書いたときだけ渡す。テストで Redmine を使う求めが無く、失敗の出力が修正担当の AI へ渡る経路の扱いを、別に決める必要が生じる
 - **採らなかった案**: Redmine のキー以外の資格情報も、ここで一緒に絞る。この変更が新しく開く経路ではないので、[#5610](https://github.com/devbasex/ai-plugins/issues/5610) に残す
+
+### 保留中の判断: レーンへのキーの扱い
+
+レーンのラッパーは、全レーンで共有する tmux のサーバー（ソケット `ndf-lanes`）の中で動く。そのため、NDF がキーを検査せずに、レーンが受け継いだキーを今回の依頼のものと確かめる方法は無い。設計承認ゲートで、次の 2 案のどちらかを選ぶ。推奨は案 A である。
+
+| | 案 A: レーンにはキーを渡さない（推奨） | 案 B: キーを渡し、使う時に照合する |
+| --- | --- | --- |
+| すること | NDF が tmux へ渡す環境から、キーを必ず外す。レーンで Redmine を使うことは [#5574](https://github.com/devbasex/ai-plugins/issues/5574) の redmine-cli の設定ファイル（`~/.redmine-cli.yaml`）に任せる | 決定 3 の照合を残し、上の「未決」に挙げた穴を塞ぐ |
+| 成り立つ条件 | 次の 2 つを両方満たす。(1) NDF が打つすべての tmux のコマンド（`Tmux.start`・`has`・`kill`・`send`。`Tmux._run` が共通の入口）に、`REDMINE_API_KEY` を外した環境を渡す。これで、キーは tmux のクライアントにもサーバーにも入らず、tmux のデバッグのログにも残らない。(2) `new-session` に `-e REDMINE_API_KEY=`（空の値。秘密ではない）を載せる。`-e` はセッションの環境の最後に重なるので、既存のサーバーのグローバル環境にキーが残っていても（前の版の NDF や利用者が起動したサーバーなど）、新しいペインには空文字が入る | 依頼元と同じキーをレーンで使える経路と、tmux のクライアントとペインのログにキーが残らない条件の両方を示す必要がある。今の決定 3 は、ペインが tmux から受け継いだ生のキーを照合するだけで、キーがどこからペインへ届くか、その経路でログへの記録をどう防ぐかを示していない。両方を満たす経路が決まるまで、案 B は採れない |
+| 受け入れ条件 | 条件 2 と 6 を、要求仕様書の「判断待ちの受け入れ条件」の案 A の 2 つに差し替える | 条件 2 と 6 を残し、上の経路の条件を足す |
+| MVV と利用者の判断との関係 | 2026-12-11 の利用者の判断「3 か所を外す」のうち、リレーハブの 1 か所を取り消す。キーを外すのは tmux へ渡す時だけで、値を読んで比べることはしない | Value 12「NDF は秘密の保存・検査・除去をしない」に反する。キーから作った指紋が、プロセスの一覧（`ps`）に出る |
 
 ## 影響と危険
 
@@ -166,11 +177,11 @@ NDF の tmux のサーバー（ソケット `ndf-lanes`）は起動の設定フ�
 | 受け入れ条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
 | 1 | 通常の入口（`ndf.__main__` の起動処理）を通った後も `os.environ` に `REDMINE_API_KEY` と `REDMINE_URL` が残り、`child_env` の返りに同じ値で入る | 起動の直後か `child_env` でキーを外すと落ちる |
-| 2 | `spawn_env` の返りに、親の環境のキーが同じ値で入り、親に無ければ `REDMINE_API_KEY` の項目が無い | キーを空文字で入れると落ちる |
+| 2（保留） | `spawn_env` の返りに、親の環境のキーが同じ値で入り、親に無ければ `REDMINE_API_KEY` の項目が無い | キーを空文字で入れると落ちる |
 | 3 | 通常の入口を通った後に `run_log.child_process_env` で作った環境に、同じ値のキーがある | 起動の直後にキーを外すと落ちる |
 | 4 | 見守りプロセスの環境にキーがあるとき、`restart_env` の返りに同じ値で入る | `restart_env` か起動の直後でキーを外すと落ちる |
 | 5 | `NDF_RELAY_DIR` がある環境でキーが無いとき、停止理由を組む箇所の文に「`command claude`」も「`ndf relay run` が起動した会話」も無い | 案内を残すと落ちる |
-| 6 | (a) `spawn_env` の返りの `NDF_REDMINE_PAIR` が、依頼元の組の `pair_digest` と等しく、依頼元にどちらかが無ければ空文字である。(b) `new_session_args` の返りに `NDF_REDMINE_PAIR=` が載る。(c) `NDF_REDMINE_PAIR` がある環境で、キーだけ違う・URL だけ違う（`update-environment` で URL だけ今回の値になった場合）・両方違う（別の Redmine のサーバーの組）・指紋が空文字、の 4 つでは `held_key()` が `None` を返し、`client_of` が接続せずに止まって理由に組が違うことを出す。組が一致すればキーを返す。(d) `NDF_REDMINE_PAIR` が無い環境では、今までどおりキーを返す | `held_key()` の比べを消すか、`spawn_env` で指紋を入れないと落ちる |
+| 6（保留。案 B のとき） | (a) `spawn_env` の返りの `NDF_REDMINE_PAIR` が、依頼元の組の `pair_digest` と等しく、依頼元にどちらかが無ければ空文字である。(b) `new_session_args` の返りに `NDF_REDMINE_PAIR=` が載る。(c) `NDF_REDMINE_PAIR` がある環境で、キーだけ違う・URL だけ違う（`update-environment` で URL だけ今回の値になった場合）・両方違う（別の Redmine のサーバーの組）・指紋が空文字、の 4 つでは `held_key()` が `None` を返し、`client_of` が接続せずに止まって理由に組が違うことを出す。組が一致すればキーを返す。(d) `NDF_REDMINE_PAIR` が無い環境では、今までどおりキーを返す | `held_key()` の比べを消すか、`spawn_env` で指紋を入れないと落ちる |
 | 7 | 作り物の短いキー（`rk1`）を `os.environ` に置き、起動の関数を差し替えて、子へ最終的に渡す `env` にキーが無いことを見る。(a) `slots.run_command` を `env` 無しで呼ぶ（cross-refactoring の経路）と、`allow=("*",)` の `allowed_env` の返りを渡して呼ぶ（cross-review と静的解析の経路）の 2 つで、偽の `subprocess.Popen` が受けた `env`。(b) `command._run_child`（`ndf route test` の経路）で、偽の `subprocess.Popen` が受けた `env`。(c) 偽の `subprocess.run` で `run_step` を呼んだときに受けた `env` | `project_env` を通さない起動の経路を作るか、`step_env` でキーを外す行を消すと落ちる |
 | 前提 2（退行・Redmine） | 環境にある 8 文字以上の `REDMINE_API_KEY` の作り物の値を書いた行が、実行ログの出力に残らない | 3 か所を外した後に、キーが伏せる値から漏れると落ちる。`REDMINE_API_KEY` は名前の正規表現（`run_log.SECRET_NAME` の `API_KEY`）にも当たるので、このテストでは表を読むことは確かめられない |
 | 前提 2（退行・表の参照） | 表で `secret: true` だが名前が `SECRET_NAME` に当たらない変数（`AWS_ACCESS_KEY_ID`）の 8 文字以上の作り物の値が、実行ログの出力に残らない | `secret_values` が表の `secret` を読まなくなると落ちる |
@@ -185,7 +196,7 @@ NDF の tmux のサーバー（ソケット `ndf-lanes`）は起動の設定フ�
 | `plugins/ndf/src/ndf/adapters/redmine.py` | `take_key`・`_held`・`keyed_start_hint` を消す。`held_key()` は、前は `_held` を返したが、後は `os.environ.get(KEY_ENV)` を返し、空文字なら `None` を返す。`no_key_reason()` は、前は `keyed_start_hint()` を末尾に足したが、後は「API キーが無い（環境変数 `REDMINE_API_KEY` を入れた会話で打つ）」だけを返す。モジュールの説明の `take_key` の行を直す | 1・2 |
 | `plugins/ndf/src/ndf/adapters/run_log.py` | `add_secret` と `_extra_secrets` を消し、`secret_values` は環境から読んだ値だけを返す（伏せる値は変わらない） | 1 |
 | `plugins/ndf/src/ndf/domains/relay/session_env.py` | `child_env` の `out.pop(redmine.KEY_ENV, None)` の行と、ほかに使う所の無い `from ndf.adapters import redmine` を消す | 1 |
-| `plugins/ndf/src/ndf/domains/relay/hub.py` | `spawn_env` の `env[redmine.KEY_ENV] = ""` の行と、ほかに使う所の無い `from ndf.adapters import redmine` を消す | 1 |
+| `plugins/ndf/src/ndf/domains/relay/hub.py` | 保留（決定 3 の「未決」）。案 B なら `spawn_env` の `env[redmine.KEY_ENV] = ""` の行と、ほかに使う所の無い `from ndf.adapters import redmine` を消す。案 A なら下の「保留中の判断」のとおりに変える | 1・3 |
 | `plugins/ndf/src/ndf/domains/release/acceptance_record.py`・`domains/records/issues_entry.py`・`domains/records/close_release.py`・`domains/tickets/read.py` | 停止理由の文から `redmine.keyed_start_hint()` の連結を外す。`read.py` の `read_copy` は「キーを持つ会話で `ndf tickets show <番号>` を打つ」だけにする | 2 |
 | `plugins/ndf/contracts/domains/env.json` | `NDF_REDMINE_PAIR` の行（`set_by: ndf`・`secret: false`）を足す | 3 |
 | `plugins/ndf/src/ndf/adapters/redmine.py`（決定 3 の分） | `pair_digest` を足す。`held_key()` は `NDF_REDMINE_PAIR` があって今の組の指紋と違えば `None` を返す。`no_key_reason()` はその場合に組が違うことと起動し直す手順を返す | 3 |
@@ -207,7 +218,7 @@ NDF の tmux のサーバー（ソケット `ndf-lanes`）は起動の設定フ�
 | 判断 | 当たるレッドライン | なぜ当たるか |
 | --- | --- | --- |
 | Redmine のキーを取り除く 3 か所を外し、作業を任せた AI を含む子へキーを渡す（決定 1）。プロジェクトが決めるコマンドには渡さない（決定 4） | C1（秘密に触れる） | Redmine の API キーが、作業を任せた AI に届くようになる。テストと検査のコマンドとリリースの設定の手順には、これまでどおり届かない |
-| レーンへの Redmine のキーの扱いを、次の 2 案から選ぶ。推奨は案 A。案 A: これまでどおりリレーハブ（`hub.spawn_env`）はキーを空文字で上書きし、レーンでは環境変数のキーを使わない。レーンで Redmine を使うことは [#5574](https://github.com/devbasex/ai-plugins/issues/5574) の redmine-cli の設定ファイルに任せる。外す所は 3 か所から 2 か所になり、受け入れ条件 2 と 6 を変える。案 B: 決定 3 の照合を残し、上の「未決」に挙げた穴を 1 つずつ塞ぐ。依頼にキーと URL の組の指紋を結び付けて渡す、指紋が欠けたら止める、組が違えばレーンの子からキーを外す、コピーの表示より先に止める、tmux へ生のキーを渡す経路を閉じる、の 5 つが要る | C1（秘密に触れる）。案 B は MVV の Value 12（秘密の検査をしない）にも反する | tmux のサーバー（ソケット `ndf-lanes`）は 1 つを全レーンで共有する。そのため、レーンが受け継いだキーが、今回の依頼のものか、別の Redmine のために起動した時のものかを、NDF がキーを検査せずに見分ける方法が無い。案 A は 2026-12-11 の利用者の判断「3 か所を外す」を一部取り消す。案 B は、キーから作った指紋がプロセスの一覧（`ps`）に出て、レーンを起動・照合するたびに NDF がキーを読む。どちらも人が決める必要がある |
+| レーンへの Redmine のキーの扱いを、案 A（レーンにはキーを渡さない。推奨）と案 B（キーを渡し、使う時に照合する）から選ぶ。内容と成り立つ条件は「保留中の判断: レーンへのキーの扱い」にある | C1（秘密に触れる）。案 B は MVV の Value 12（秘密の検査をしない）にも反する | 共有する tmux のサーバーでは、レーンが受け継いだキーが今回の依頼のものかを、NDF がキーを検査せずに見分けられない。案 A は 2026-12-11 の利用者の判断「3 か所を外す」を一部取り消す。案 B は、キーから作った指紋がプロセスの一覧（`ps`）に出て、レーンを起動・照合するたびに NDF がキーを読む。どちらも人が決める必要がある |
 | キーを持った AI が Redmine へ書き込んでよい範囲を、キーの有無ではなく既存の書き込みの規則で決める | C8（GitHub Issues と `issues.primary` を除く課題管理への書き込み） | `issues.primary` に設定していない Redmine のチケットへの書き込みを、人の承認に残す必要がある |
 
 ## 未確認のまま残ること
