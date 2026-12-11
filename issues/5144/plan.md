@@ -69,7 +69,7 @@
   - `plugins/ndf/src/ndf/ci_setup.py`（`PerRepo`・`Retire`・`_per_repo`・`b_unmet`・`_survey_a`・`_survey_b`・`_retire_scope`・`_c_candidates`・`_c_change`・`_c_key`・`_survey_c`・`survey_setup`・`_C_IMPACT`・`_survey_result`・`_wanted`）
   - `plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`
 - **変更内容:** B の調べが読んだブランチの規則の一覧を `PerRepo` に残して C の探索へ渡す。読めなかった組は None で残し、C の探索は読み直さずに判定できない候補として扱う。既存のコピーがあるリポジトリの既定ブランチの規則の一覧から候補を拾い、適用範囲が廃止の範囲（既存のコピーのあるリポジトリの既定ブランチ）に収まるルールセットだけを C にする。収まらない・読めない・判定できない候補は B5 の `pending` にする。C を組織が先・所有者の名前の昇順・ID の昇順に並べ、変更を A、C、B の順に返す。条件 2・3 がそろって B の調べを省くときも C を探す。条件 2・3 の確かめも `_Reads` を通して読む
-- **中間のマージで C を選ばせない:** この単位のマージの後、Task 6 がマージされるまでは、書き先の確かめ（`ensure_writer`）と提示先の選び方（`_presentable`）がまだ無い。この間に C を提示できると、対象外のリポジトリの PR や Issue に、別のリポジトリのルールセットの対象と変更の内容を書きうる。そのため、この単位では C を出力の `outputs.changes` に載せるだけにする。`_survey_result` は `next` の選択で C を飛ばし、`_wanted` は C の識別子を渡されると、コメントを書く前に `precondition`「C の提示はまだ扱えない」で止める。Task 6 がこの 2 か所を書き先の確かめに置き換える
+- **中間のマージで C を選ばせない:** この単位のマージの後、Task 7 がマージされるまでは、公開 CLI で C を扱えない。書き先の確かめ（`ensure_writer`）と提示先の選び方（`_presentable`）は Task 6 まで無く、C の適用は Task 7 まで無い。この間に C を提示できると、対象外のリポジトリの PR や Issue に、別のリポジトリのルールセットの対象と変更の内容を書きうる。そのため、この単位では C を出力の `outputs.changes` に載せるだけにする。`_survey_result` は `next` の選択で C を飛ばし、`_wanted` は C の識別子を渡されると、コメントを書く前に `precondition`「C の提示はまだ扱えない」で止める。Task 6 はこの 2 か所を変えない。2 か所とも、C の適用がそろう Task 7 で外す
 - **満たす受け入れ条件:** 1、2、3、9、10、14
 - **進め方:** 外せる項目を持つルールセットが 1 つ・2 つのときに C が載るテストと、範囲の外・`~ALL`・保守ブランチ・読めない既定ブランチで C を出さないテストを先に落とし、探索を足して通す。呼び出しの回数のテスト（設計書の「テスト設計」の費用の行）もここで縛る。B の調べで既定ブランチの規則の取得に失敗した組を読み直さないテストと、条件 2・3 と C が同じ固定先を読むときに定義の取得とアプリの ID の問い合わせがそれぞれ 1 回になるテストも置く。中間のマージを確かめるため、C だけがある読み取りで `next` が C の提示でないこと、`--permit --present --change <C の識別子>` がコメントを送らずに `precondition` で止まることをテストする
 
@@ -86,7 +86,7 @@
 ### Task 6: C の提示・回答を、提示の URL と識別子だけで通し、書き先を確かめる
 
 - **対象ファイル:**
-  - `plugins/ndf/src/ndf/ci_setup.py`（`c_recompute`・`c_wanted`・`_c_argv`・`writer_reached`・`ensure_writer`・`_presentable`・`_reread_for`・`Survey`・`Target`・`resolve_target`・`_survey_a`・`survey_setup`・`_survey_result`・`_wanted`・`present`・`queue_setup`・`_apply_command`）
+  - `plugins/ndf/src/ndf/ci_setup.py`（`c_recompute`・`c_wanted`・`_c_argv`・`writer_reached`・`ensure_writer`・`_presentable`・`_reread_for`・`Survey`・`Target`・`resolve_target`・`_survey_a`・`survey_setup`・`_survey_result`・`present`・`queue_setup`・`_apply_command`）
   - `plugins/ndf/src/ndf/ci_setup_apply.py`（`apply`）
   - `plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`
   - `plugins/ndf/tests/adapters/test_ci_cli_queue_setup_apply.py`
@@ -101,19 +101,19 @@
   - 提示: Task 4 と同じく、`_wanted` は C の識別子を渡されると、コメントを書く前に `precondition`「C の提示はまだ扱えない」で止める。そのため C の許可も記録されない
   - 適用: `apply` は記録が C なら、許可を確かめる前に `precondition`「C の適用はまだ扱えない」で止め、`PUT` を送らない
 - **満たす受け入れ条件:** 3、4、5
-- **進め方:** 関数単位のテストを先に落としてから実装する。`present` と回答の経路を関数として呼び、書き先が当たれば提示と許可を書き、当たらなければコメントを送らず `precondition` で止まることを確かめる。`c_wanted`・`c_recompute`・`_reread_for` が作る引数、`_survey_result` の `wanted` の分岐も関数として縛る。中間のマージを確かめるため、公開 CLI で次の 3 つをテストする。C だけがある読み取りの `next` が C を指さない。`--permit --present --change <C の識別子>` がコメントを送らずに止まる。記録が C の `--apply` が `PUT` を送らずに止まる
+- **進め方:** 関数単位のテストを先に落としてから実装する。`present` と回答の経路を関数として呼び、書き先が当たれば提示と許可を書き、当たらなければコメントを送らず `precondition` で止まることを確かめる。`c_wanted`・`c_recompute`・`_reread_for` が作る引数、`_survey_result` の `wanted` の分岐も関数として縛る。中間のマージを確かめるため、公開 CLI のテストは、この単位で足す「記録が C の `--apply` が `PUT` を送らずに止まる」の 1 つだけを新しく書く。C だけがある読み取りの `next` が C を指さないことと、`--permit --present --change <C の識別子>` がコメントを送らずに止まることは、Task 4 が置いた 2 つのテストがそのまま確かめるので、同じテストを足さずに Task 4 のテストが通ることを確かめる（Value 11 の「同じことを確かめるテストが重ならず」）
 
 ### Task 7: 許可した C を適用し、提示した項目だけを外して確かめる
 
 - **対象ファイル:**
   - `plugins/ndf/src/ndf/ci_setup_apply.py`（`Run`・`apply`・`_write`・`_record_applied`・`_result_writable`・`_already_applied`・`_applied_name`・`_keep_applied`・`_local_applied`）
-  - `plugins/ndf/src/ndf/ci_setup.py`（`_survey_result`・`survey_setup`・`_wanted`・`queue_setup`。Task 6 の「中間のマージで C を案内しない」を外す）
+  - `plugins/ndf/src/ndf/ci_setup.py`（`_survey_result`・`survey_setup`・`_wanted`・`queue_setup`。Task 4 の「中間のマージで C を選ばせない」と Task 6 の「中間のマージで C を案内しない」を外す）
   - `plugins/ndf/src/ndf/adapters/github_rules.py`（`with_rules`）
   - `plugins/ndf/contracts/schemas/result.schema.json`
   - `plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`
   - `plugins/ndf/tests/adapters/test_ci_cli_queue_setup_apply.py`
   - `plugins/ndf/tests/adapters/test_github_rules.py`
-- **変更内容:** Task 6 が置いた、公開 CLI で C を扱わない 3 か所の扱いを外し、C の案内・提示・回答・適用をこの単位でまとめて有効にする。読み取りの `next` を `_presentable` と `_reread_for` で選ぶ。読み取りの `--change` を `_survey_result` の `wanted` に渡し、その分岐を有効にする。`_wanted` は C の識別子を受け付け、書き先の確かめを通して提示する。C の回答の結果に適用の `next` を付ける。記録が C の適用を通す。適用で記録が C なら、`resolve_target`・`survey_setup` を通らない。記録から対象と種類を取り出して `Run` を作り、先に `_already_applied` で適用済みかを確かめ、確かめられないときだけ `c_wanted` で C を得る（詳細設計書の `apply` の順）。`with_rules` は項目が空になった必須のチェックの規則を規則ごと外す。意図の前に `ensure_writer` を呼び、書き込みの後の読み直しの停止理由を「提示した変更のほかにも変更前と違う」にする。結果のコメントの前に書き先を確かめ直し、外れていれば手元に `<識別子>-applied.json` を記録して `ok` を返す。打ち直しでは手元の記録を意図と照合して同じ結果を返す。契約の `outputs.applied.record` の説明を直す
+- **変更内容:** Task 4 と Task 6 が置いた、公開 CLI で C を扱わない 3 か所の扱い（読み取りの `next` で C を飛ばす・`_wanted` で C の提示を止める・記録が C の適用を止める）を外し、C の案内・提示・回答・適用をこの単位でまとめて有効にする。読み取りの `next` を `_presentable` と `_reread_for` で選ぶ。読み取りの `--change` を `survey_setup` と `_survey_result` の両方に `wanted` として渡す。指定があれば、`survey_setup` は提示先を探さず（`_reread_for` を呼ばない）、`_survey_result` は指定した変更だけを `next` の候補にする。`_wanted` は C の識別子を受け付け、書き先の確かめを通して提示する。C の回答の結果に適用の `next` を付ける。記録が C の適用を通す。適用で記録が C なら、`resolve_target`・`survey_setup` を通らない。記録から対象と種類を取り出して `Run` を作り、先に `_already_applied` で適用済みかを確かめ、確かめられないときだけ `c_wanted` で C を得る（詳細設計書の `apply` の順）。`with_rules` は項目が空になった必須のチェックの規則を規則ごと外す。意図の前に `ensure_writer` を呼び、書き込みの後の読み直しの停止理由を「提示した変更のほかにも変更前と違う」にする。結果のコメントの前に書き先を確かめ直し、外れていれば手元に `<識別子>-applied.json` を記録して `ok` を返す。打ち直しでは手元の記録を意図と照合して同じ結果を返す。契約の `outputs.applied.record` の説明を直す
 - **満たす受け入れ条件:** 3、6、7、8
 - **進め方:** C の許可で A・B を、A・B の許可で C を適用しようとすると `PUT` を送らないテストと、`PUT` の本体が提示した項目を除いただけになるテストを先に落とし、適用の経路を足して通す。`PUT` が成功した後に CLI の同じ `--apply` を打ち直すと、`c_wanted` で止まらず 1 回目と同じ結果を返すテストも先に置く。案内を有効にしたことを確かめるため、読み取りの `next` → 提示 → 回答 → 適用を引数を足さずに打ち通すテストを置く。組織のルールセットが C の当たるリポジトリの既定ブランチに当たらないときに、返った `next` を打って提示まで通るテストも置く。このテストは、提示先のブランチにリポジトリのルールセットが 2 つ当たる場合と、提示先で A も作れる場合（`next` が A でなく C の提示になる）を含む
 
