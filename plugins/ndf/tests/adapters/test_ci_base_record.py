@@ -238,19 +238,62 @@ def test_remove_record_ignores_a_file_it_cannot_delete(repo: Path, monkeypatch: 
 def test_remove_record_restores_a_file_swapped_in_after_the_check(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     target = record.writable_path(repo, "o/r", BRANCH)
     record.put_outside(target, BRANCH, OUTSIDE)
-    checked = record.worker_paths.entry_state
+    real_rename = record.os.rename
 
-    def swapped(wd: record.worker_paths.WorkDir, name: str) -> object:
-        st = checked(wd, name)
-        if name == target.name:
-            target.write_text("利用者が差し替えたファイル", encoding="utf-8")
-        return st
+    def swapped_then_renamed(src: str, dst: str, **kwargs: object) -> None:
+        # 確かめた後、取り出す直前に、同じ利用者が同じ名前へ別のファイル（中身は記録と同じ）を置き換える
+        fresh = target.parent / "fresh"
+        fresh.write_bytes(target.read_bytes())
+        fresh.chmod(0o600)
+        record.os.replace(fresh, target)
+        real_rename(src, dst, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(record.worker_paths, "entry_state", swapped)
+    monkeypatch.setattr(record.os, "rename", swapped_then_renamed)
+    swapped = target.read_bytes()
     record.remove_record(repo, "o/r", BRANCH)
-    assert target.read_text(encoding="utf-8") == "利用者が差し替えたファイル"
+    assert target.read_bytes() == swapped
     # 取り出しに使った名前は残らない（`.lock` は書く側と消す側のロックのファイル）
     assert sorted(p.name for p in target.parent.iterdir()) == [".lock", target.name]
+
+
+def test_remove_record_does_not_rename_a_file_it_cannot_confirm(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = record.writable_path(repo, "o/r", BRANCH)
+    record.put_outside(target, BRANCH, OUTSIDE)
+    target.chmod(0o666)  # ほかの利用者が書き込めるファイルは、NDF の記録と確かめられない
+    monkeypatch.setattr(record.os, "rename", lambda *a, **k: pytest.fail("確かめられないファイルの名前を変えない"))
+    record.remove_record(repo, "o/r", BRANCH)
+    target.write_text("利用者のファイル", encoding="utf-8")
+    target.chmod(0o600)
+    record.remove_record(repo, "o/r", BRANCH)
+    assert target.read_text(encoding="utf-8") == "利用者のファイル"
+
+
+def test_remove_record_skips_a_folder_others_can_write(repo: Path) -> None:
+    target = record.writable_path(repo, "o/r", BRANCH)
+    record.put_outside(target, BRANCH, OUTSIDE)
+    target.parent.chmod(0o777)
+    try:
+        record.remove_record(repo, "o/r", BRANCH)
+    finally:
+        target.parent.chmod(0o755)
+    assert target.exists()
+
+
+def test_remove_record_finishes_a_removal_left_by_an_interrupted_call(repo: Path) -> None:
+    target = record.writable_path(repo, "o/r", BRANCH)
+    record.put_outside(target, BRANCH, OUTSIDE)
+    left = target.parent / f".{target.name}.{'0' * 32}.removing"
+    target.rename(left)
+    record.remove_record(repo, "o/r", BRANCH)  # ブランチの記録の名前は空でも、残った取り出し中の記録を消す
+    assert sorted(p.name for p in target.parent.iterdir()) == [".lock"]
+
+
+def test_remove_record_puts_back_a_taken_file_that_is_not_a_record(repo: Path) -> None:
+    target = record.writable_path(repo, "o/r", BRANCH)
+    left = target.parent / f".{target.name}.{'0' * 32}.removing"
+    left.write_text("利用者のファイル", encoding="utf-8")
+    record.remove_record(repo, "o/r", BRANCH)
+    assert target.read_text(encoding="utf-8") == "利用者のファイル" and not left.exists()
 
 
 def test_remove_record_keeps_the_users_files_beside_the_records(repo: Path, tmp_path: Path) -> None:
