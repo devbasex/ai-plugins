@@ -477,22 +477,40 @@ Landlock の権限: Landlock は、規則で扱うと宣言した権限だけを
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Verdict` | `progress/plan/release_assemble.py` | 新設 | `NamedTuple(base: str, stacked: tuple[str, ...], pr: str, clean: bool, files: tuple[str, ...], old_git: bool)` | 1 つの PR の判定と使い回しのキー |
-| `Precheck` | `progress/plan/release_assemble.py` | 新設 | `NamedTuple(base_sha: str, bundle: Bundle, deferred: tuple[str, ...], verdicts: tuple[Verdict, ...], old_git: bool, moved: tuple[int, ...])` | 確かめの結果。`bundle.prs`・`kept` には積めるリクエストだけを残す。`bundle.returned` には `base_conflict` の出し直しを足す。`moved` は、取得した先端が照会で固定した SHA と違った PR の番号で、空でなければほかの欄は空のまま返す |
+| `Precheck` | `progress/plan/release_assemble.py` | 新設 | `NamedTuple(base_sha: str, bundle: Bundle, deferred: tuple[str, ...], verdicts: tuple[Verdict, ...], old_git: bool, moved: tuple[int, ...])` | 確かめの結果。`bundle.prs`・`kept` には積めるリクエストだけを残す。`bundle.returned` には `base_conflict` の出し直しを足す。`moved` は、取得した先端が照会で固定した SHA と違った PR の番号（取得の結果を読めなければ固定したすべての PR の番号）で、空でなければほかの欄は空のまま返す |
 | `precheck` | `progress/plan/release_assemble.py` | 新設 | `(bundle: Bundle, requests: Mapping[str, lane.Request], prober: Prober, memo: Sequence[Verdict]) -> Precheck` | `bundle.prs` の固定（`<番号>@<SHA>`。`release_shared.pin_of` の書式）から PR の番号と SHA の対応を作って口を開き、先端のずれた PR があれば何も判定せずに `moved` を返す。無ければ本番の先頭を固定し、`bundle.kept` のリクエストを順に `_judge_request` で判定して、積める・出し直し・先送りに分ける |
 | `_judge_request` | `progress/plan/release_assemble.py` | 新設 | `(base: str, stacked: tuple[str, ...], top: str, pins: Sequence[str], prober: Prober, memo: Sequence[Verdict]) -> tuple[str, Optional[str], list[Verdict]]` | 1 件のリクエストの PR を仮の土台へ順に積み、`("kept", 新しい土台, …)`・`("returned", None, …)`・`("deferred", None, …)` を返す。衝突した PR は固定した本番の SHA の上で判定し直して出し直しか先送りかを決める |
 | `_reused` | `progress/plan/release_assemble.py` | 新設 | `(memo: Sequence[Verdict], base: str, stacked: tuple[str, ...], pr: str) -> Optional[Verdict]` | 3 つ組が同じ判定があれば返す |
 | `_restack` | `progress/plan/release_assemble.py` | 新設 | `(base: str, stacked: tuple[str, ...], prober: Prober) -> Optional[str]` | 使い回しで済ませた PR を、固定した本番の SHA から積んだ順に `try_merge` で積み直し、一時のマージコミットを返す。積み直しで衝突すれば None |
-| `_start` | `progress/plan/release_assemble.py` | 変更 | 引数は変えない | `_bundle` の後、`_blocker` の前に `precheck` を挟み、`Precheck.bundle` で続ける。開始の記録に `base_sha`・`precheck`・`deferred` を書く。`Precheck.moved` が空でなければ、開始の記録も出し直しも書かず、CD を起動せずに観測を終える（次の観測が照会し直す。`release_stuck` は開かない） |
-| `_rebuild_ended` | `progress/plan/release_assemble.py` | 変更 | 引数は変えない | 組み直しでも `precheck` を通し、前の開始の記録の `precheck` を `memo` に渡す。`Precheck.moved` の扱いは `_start` と同じ |
+| `_start` | `progress/plan/release_assemble.py` | 変更 | 引数は変えない | `_bundle` の結果の `bundle.kept` が空なら、`precheck` を呼ばない（本番ブランチの取得も打たない）。今と同じく出し直しだけを書き、外を読まずに観測を終える。空でなければ、`_blocker` の前に `precheck` を挟み、`Precheck.bundle` で続ける。開始の記録に `base_sha`・`precheck`・`deferred` を書く。`Precheck.moved` が空でなければ、開始の記録も出し直しも書かず、CD を起動せずに観測を終える（次の観測が照会し直す。`release_stuck` は開かない） |
+| `_rebuild_ended` | `progress/plan/release_assemble.py` | 変更 | 引数は変えない | 組み直しでも、`bundle.kept` が空でなければ `precheck` を通し、前の開始の記録の `precheck` を `memo` に渡す。`bundle.kept` が空のときと `Precheck.moved` の扱いは `_start` と同じ |
 | `_assembling_seen` | `progress/plan/release_assemble.py` | 変更 | 引数は変えない | 照会し直しで `moved` が偽で、開始の記録に `base_sha` があるときだけ、`ports.branch_head(<本番ブランチ>)` を 1 回読み、違えば `base_moved: True` を返す |
 | `next_assembly` | `progress/plan/release_assemble.py` | 変更 | 引数は変えない | 実行が終わり版上げの PR が無いとき、`moved` か `base_moved` なら `restart`、ほかは `stuck` |
 | `_blocker` | `progress/plan/release_assemble.py` | 変更 | 引数は変えない | 足りない入力の確かめに `base_sha` を足す |
 | `_dispatch` | `progress/plan/release_assemble.py` | 変更 | 引数は変えない | 起動の入力に `base_sha`（開始の記録の値）を足す |
 | `Prober` | `progress/plan/release_shared.py` の `Ports` の欄 `prober` | 新設（欄） | `Callable[[Mapping[int, str]], ContextManager[ProbeOps]]` | 照会で固定した PR の番号と SHA を受け、本番ブランチと PR の HEAD を 1 回で取得した確かめの口を開く |
-| `_Prober.fix_base` | `progress/plan/release_ports.py` | 新設 | `(self) -> str` | 取得した本番ブランチの先頭の SHA を返す |
-| `_Prober.moved` | `progress/plan/release_ports.py` | 新設 | `(self) -> tuple[int, ...]` | 取得した `refs/pull/<番号>/head` の SHA が、渡された固定の SHA と違う PR の番号を返す。取得の出力から読み、Git を起動しない |
-| `_Prober.try_merge` | `progress/plan/release_ports.py` | 新設 | `(self, onto: str, pr: str) -> MergeTry` | `merge_check(scratch, onto, pr)` で `onto` に `pr` をマージしてみる。第 1 引数を `onto` にするので、`--attr-source` は `onto`（積み上げ済みの土台）になる。CD は積み上げ済みの土台を取り出した作業ツリーでマージするので、同じ土台の `.gitattributes` を使う。`AttrSourceUnsupported` なら、以後の PR は merge-tree を打たず、作業ツリーの `git merge --no-commit --no-ff` だけで判定する（衝突の有無によらない）。衝突が無ければ `git commit-tree <ツリー> -p <onto> -p <pr>` の一時のコミットを `MergeTry.commit` に入れる。一時の置き場は、最初の `try_merge` で初めて作る |
-| `_Real.prober` | `progress/plan/release_ports.py` | 新設 | `(self, pins: Mapping[int, str]) -> Iterator[_Prober]`（`contextmanager`） | 計画のリポジトリのクローンで本番ブランチと `refs/pull/<番号>/head` を `git fetch` 1 回で取り、取得した SHA を `pins` と照らして `_Prober` を渡す。#5231 の `scratch_repo` は最初の `try_merge` で開き、抜けたら一時の置き場ごと消す |
+| `_Prober.fix_base` | `progress/plan/release_ports.py` | 新設 | `(self) -> str` | 取得した本番ブランチの先頭の SHA を返す。値は `moved` と同じく、取得の直後に読んだ `FETCH_HEAD` の行から取る |
+| `_Prober.moved` | `progress/plan/release_ports.py` | 新設 | `(self) -> tuple[int, ...]` | 取得した `refs/pull/<番号>/head` の SHA が、渡された固定の SHA と違う PR の番号を返す。取得の結果を読めないときは、固定したすべての PR の番号を返す。SHA は、取得の直後に `_Real.prober` が読んだ `FETCH_HEAD` の行から取り、Git を起動しない（下の「取得した SHA の読み方」） |
+| `_Prober.try_merge` | `progress/plan/release_ports.py` | 新設 | `(self, onto: str, pr: str) -> MergeTry` | `onto` に `pr` をマージしてみる。merge-tree を使うのは、Git が 2.43.0 以上のときだけである（下の「merge-tree を使う Git の版」）。そのときは `merge_check(scratch, onto, pr)` を呼ぶ。第 1 引数を `onto` にするので、`--attr-source` は `onto`（積み上げ済みの土台）になる。CD は積み上げ済みの土台を取り出した作業ツリーでマージするので、同じ土台の `.gitattributes` を使う。2.43.0 より古いか版を読めないときは、最初の PR から、merge-tree を打たずに作業ツリーの `git merge --no-commit --no-ff` だけで判定する（衝突の有無によらない）。`AttrSourceUnsupported` を受けたときも、その PR から後ろを同じく作業ツリーで判定する。衝突が無ければ `git commit-tree <ツリー> -p <onto> -p <pr>` の一時のコミットを `MergeTry.commit` に入れる。一時の置き場は、最初の `try_merge` で初めて作る |
+| `_Real.prober` | `progress/plan/release_ports.py` | 新設 | `(self, pins: Mapping[int, str]) -> Iterator[_Prober]`（`contextmanager`） | 計画のリポジトリのクローンで、本番ブランチと `refs/pull/<番号>/head` を `git fetch` 1 回で取る。取得が終わったら、クローンの Git ディレクトリの `FETCH_HEAD` をすぐに 1 回読み、取得した SHA を `pins` と照らして `_Prober` を渡す。#5231 の `scratch_repo` は最初の `try_merge` で開き、抜けたら一時の置き場ごと消す |
+
+取得した SHA の読み方: `_Prober.moved` と `fix_base` は、PR ごとと本番ブランチの完全な SHA を、Git をもう一度起動せずに得る必要がある。対応する Git 2.38〜2.40 には、取得の結果を機械向けに出す `git fetch --porcelain` が無い（Git 2.41 で入った。[Git 2.41 のリリースノート](https://raw.githubusercontent.com/git/git/v2.41.0/Documentation/RelNotes/2.41.0.txt)）。通常の出力は短い SHA しか出さず、新しく取った参照では SHA を出さない（[Git 2.40 の fetch の仕様](https://git-scm.com/docs/git-fetch/2.40.0.html) の「OUTPUT」）。そこで、どの版でも書かれる `FETCH_HEAD` から読む。
+
+| 決めること | 決め方 | 理由 |
+| --- | --- | --- |
+| 取得の打ち方 | `git fetch --no-tags --write-fetch-head <取得先> refs/heads/<本番> refs/pull/<番号>/head …`。取る参照を 1 つずつ引数に並べる | `FETCH_HEAD` には、引数に並べた参照ごとに 1 行が書かれる。各行は、完全な SHA、取得した参照（`branch '<本番>'`・`'refs/pull/<番号>/head'`）、取得先の URL を持つ（Git 2.38 から同じ形）。`--write-fetch-head` は Git 2.29 からある |
+| 読む時点 | 取得が終わった直後に 1 回だけ読み、行を `_Prober` に持たせる。後から読み直さない | 同じクローンでは、別の取得がいつでも `FETCH_HEAD` を書き直す |
+| 並行する取得と混同しない条件 | 次のどれかに当たれば「読めない」とし、`moved` は固定したすべての PR の番号を返す。(1) 本番ブランチか、渡された PR のどれかの行が無い。(2) 同じ参照の行が 2 つ以上ある。(3) 行の取得先の URL が、自分が打った取得先と違う。(4) 行の形（完全な SHA で始まり、タブで区切る）が読めない | 別の取得が書き直した `FETCH_HEAD` では、自分の参照の行が欠けるか、取得先が変わる。読めないときは、ずれと同じく何も記録せず、次の観測で照会し直せば足りる（失敗にしない） |
+| 同じ参照・同じ取得先の行を別の取得が書いていた場合 | そのまま使う | 行の SHA は、その取得の時点の先端で、オブジェクトは同じクローンに取得済みである。PR は照会で固定した SHA と照らすので、違えば `moved` になる。本番ブランチの先端が少し古くても、CD が本番の先頭と比べて組まずに `base_moved` を返し、組み直す（I5） |
+
+merge-tree を使う Git の版: `--attr-source` を付けた merge-tree を正しく打てるのは、Git 2.43.0 以上である。2.38〜2.40 は `--attr-source` を知らず、終了コード 129 で終わる。2.41・2.42 は `--attr-source` を受け付けるが、merge-tree が異常終了（segfault）することがある。この不具合は 2.43.0 で直った（[Git 2.43 のリリースノート](https://raw.githubusercontent.com/git/git/v2.43.0/Documentation/RelNotes/2.43.0.txt) の「"git merge-tree" used to segfault when the "--attr-source" option is used」）。2.41.1〜2.41.3 と 2.42.1〜2.42.4 のリリースノートにも、この修正は載っていない。そのため、`_Prober.try_merge` は次のように決める。
+
+| Git の版 | 判定の方法 |
+| --- | --- |
+| 2.43.0 以上 | merge-tree（`merge_check`） |
+| 2.43.0 より古い（2.41・2.42 を含む）、または版を読めない | 最初の PR から作業ツリーの `git merge`。`MergeTry.old_git` を真にする |
+
+版は、最初の `try_merge` で `git --version` を 1 回打って読む。プロセスの中では、実行ファイルの実パス・更新時刻・大きさの組ごとに記録して使い回す。すべての判定を使い回す世代では `try_merge` を呼ばないので、版も読まない。
 
 `MergeTry` は `NamedTuple(clean: bool, files: tuple[str, ...], commit: Optional[str], old_git: bool)` である。`Prober` を `Ports` の欄に足すのは、今の口の差し替えの形（`Ports` を丸ごとテストの値にする）に合わせるためである（詳細設計で決めた）。
 
@@ -516,20 +534,21 @@ Landlock の権限: Landlock は、規則で扱うと宣言した権限だけを
 
 - `precheck`
   - 事後条件: 返す `bundle.prs` の PR は、固定した `base_sha` と、それより前に積めると判定した PR の上で衝突しない。1 件のリクエストの PR は、全部が `prs` にあるか、1 本も無い。出し直しと先送りが同じリクエストに当たれば出し直し
-  - 副作用: `prober` を通じて Git を起動する（すべての判定が `_reused` で当たれば、取得と `fix_base` のほかは起動しない）
-  - 事前条件: `bundle.prs` のどの PR も、取得した先端が固定した SHA と同じである。違えば判定せずに `moved` を返す
+  - 副作用: `prober` を通じて Git を起動する（すべての判定が `_reused` で当たれば、取得のほかは起動しない）
+  - 事前条件: 呼び手は `bundle.kept` が空でないときだけ呼ぶ。`bundle.prs` のどの PR も、取得した先端が固定した SHA と同じである。違うか取得の結果を読めなければ、判定せずに `moved` を返す
 - `_Real.prober`
-  - 副作用: クローンへの `git fetch` 1 回。最初の `try_merge` のときだけ、一時の置き場の作成（`git init` 1 回）と、抜けるときの削除。古い Git のときだけ作業ツリーの作成と削除
+  - 副作用: クローンへの `git fetch` 1 回と、`FETCH_HEAD` の読み取り 1 回。最初の `try_merge` のときだけ、一時の置き場の作成（`git init` 1 回）と、抜けるときの削除。プロセスで初めての `try_merge` のときだけ `git --version` 1 回。2.43.0 より古い Git のときだけ作業ツリーの作成と削除
   - 事後条件: 抜けた後、試算で書いたオブジェクトは残らず、クローンのオブジェクトの置き場は変わらない（取得のオブジェクトを除く）
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_Real.prober` | 取得した PR の先端が固定した SHA と違う | 照会と取得の間に PR が更新された | `_Prober.moved` | 失敗にしない。`precheck` が何も判定せず `moved` を返し、`_start`・`_rebuild_ended` は何も書かずに観測を終える | 無し（次の観測で照会し直す） | 一時の置き場は作っていない。再実行できる |
+| `_Real.prober` | 取得した PR の先端が固定した SHA と違う・取得の結果を読めない | 照会と取得の間に PR が更新された・同じクローンの別の取得が `FETCH_HEAD` を書き直した | `_Prober.moved` | 失敗にしない。`precheck` が何も判定せず `moved` を返し、`_start`・`_rebuild_ended` は何も書かずに観測を終える | 無し（次の観測で照会し直す） | 一時の置き場は作っていない。再実行できる |
 | `_Prober.try_merge` | `commit-tree` の失敗 | 作成者の変数の欠け（固定値を渡すので起きない想定）・容量 | 終了コード | `PortError` | `release_stuck` に理由 | 一時の置き場を消す |
 | `_Real.prober` | 取得の失敗 | 通信・PR の参照が無い | `GitError` | `PortError` にして上げる。`_start`・`_rebuild_ended` が `release_stuck` を開き、起動しない（I5） | `ndf lanes status` の `release_stuck` に理由 | 一時の置き場を消す。次の観測で再実行できる |
-| `_Prober.try_merge` | `AttrSourceUnsupported` | Git が 2.41 より古い | `merge_check` | 失敗にせず、その PR から後ろは作業ツリーの `git merge` だけで判定する。`MergeTry.old_git` を真にする | `ndf lanes status` のリクエストに古い Git の警告 | 無し |
+| `_Prober.try_merge` | Git が 2.43.0 より古い・版を読めない | 2.38〜2.40 は `--attr-source` が無い。2.41・2.42 は `--attr-source` 付きの merge-tree が異常終了することがある | `git --version` の読み取り | 失敗にせず、最初の PR から作業ツリーの `git merge` だけで判定する。`MergeTry.old_git` を真にする | `ndf lanes status` のリクエストに古い Git の警告 | 無し |
+| `_Prober.try_merge` | `AttrSourceUnsupported` | 版を読み違えた（2.43.0 以上と読めたのに `--attr-source` を知らない） | `merge_check` | 失敗にせず、その PR から後ろは作業ツリーの `git merge` だけで判定する。`MergeTry.old_git` を真にする | 同上 | 無し |
 | `_Prober.try_merge` | ほかの `GitError` | 衝突でない merge-tree の失敗 | `merge_check` | `PortError` で上げる。世代を `release_stuck` にする | 同上 | 一時の置き場を消す。再実行できる |
 | `_Prober.try_merge` | 作業ツリーの `git merge` の失敗（衝突でない） | 容量・権限 | 終了コード | `PortError` | 同上 | 作業ツリーは `finally` で消す |
 | `_assembling_seen` | 本番の先頭を読めない | GitHub の失敗 | `ports.branch_head` の `PortError` | 今の観測の失敗と同じく、その観測を失敗にして次の観測で読み直す | 無し | 再実行できる |
@@ -548,7 +567,7 @@ Landlock の権限: Landlock は、規則で扱うと宣言した権限だけを
 | `next_assembly` | 同上・本番の先頭が同じか、`base_sha` が無い | `stuck` |
 
 - 繰り返しの終わる条件: 世代のリクエストを並びの順に 1 回ずつ、リクエストの中の PR を 1 回ずつ判定して終わる
-- 計算量の注意: Git の起動は、世代あたり取得 1 回と、判定し直す PR があるときだけ `git init` 1 回である。PR 1 本あたり merge-tree 1 回と commit-tree 1 回を足す。衝突した PR だけ、本番の SHA の上の merge-tree が 1 回増える（設計書の決定 5 の「処理の回数」）
+- 計算量の注意: Git の起動は、残すリクエストのある世代あたり取得 1 回と、判定し直す PR があるときだけ `git init` 1 回である。残すリクエストが無い観測では取得も打たない。Git の版を読む `git --version` は、プロセスの中で最初の `try_merge` のときだけ 1 回打つ。PR 1 本あたり merge-tree 1 回と commit-tree 1 回を足す。衝突した PR だけ、本番の SHA の上の merge-tree が 1 回増える（設計書の決定 5 の「処理の回数」）
 
 ### 内部のデータと定数
 
@@ -571,6 +590,8 @@ Landlock の権限: Landlock は、規則で扱うと宣言した権限だけを
 | --- | --- | --- | --- |
 | `_Prober.try_merge` | `adapters/git_merge.merge_check`・`merged_tree` | 読んだ | `merge_check` を #5231 の形のまま使う（決定 7。引数は足さない）。`AttrSourceUnsupported` を受けたら merge-tree を打ち直さず、作業ツリーの `git merge` に切り替える。`merged_tree` は `--attr-source` の口が無いので使わない |
 | `_Real.prober` | `domains/release/pull_pins.fetch_pull`・`gather.fetch` | `grep -rn "def fetch" src/ndf` | 使えない（`progress` から `domains` を読まない層の向き）。`refs/pull/<番号>/head` の取得の形だけ合わせる |
+| `_Real.prober` の SHA の読み取り | `adapters/git.py` の `--porcelain` 付きの取得 | `grep -rn porcelain src/ndf/adapters` | 使えない（Git 2.41 から。2.41 より前は `git_remote.fetch_ref` が `ls-remote` を足して 3 回打つ）。`FETCH_HEAD` を読む |
+| Git の版の読み取り | `adapters/cli_floor.version` | 読んだ | 使えない（下限の表 `cli-floors.json` に行の無い名前は読まない。git の行を足すと、`--help` の見本の照らし合わせの対象になる）。記録のキー（実パス・更新時刻・大きさ）の考え方だけ合わせる |
 | `precheck` | `bundle_of` | 読んだ | 前に呼び、その `kept` と `pins` を入力にする。照会を増やさない |
 | `_assembling_seen` の本番の先頭 | `Ports.branch_head` | 読んだ | 使う（設計書の案 A の 1 回） |
 
@@ -580,9 +601,11 @@ Landlock の権限: Landlock は、規則で扱うと宣言した権限だけを
 | --- | --- | --- | --- |
 | `precheck` | 衝突の無い世代はすべて積める。2 本目以降は一時のマージコミットを土台にする | 本番の先頭とだけ衝突するリクエストは出し直し、先に積んだ PR とだけ衝突するリクエストは先送り | 2 本の PR のリクエストで 1 本だけ衝突すると、もう 1 本も渡らない。外したリクエストの PR は後ろの土台に積まれない |
 | `_reused` | 世代のすべての PR で 3 つ組が同じなら、`try_merge` を呼ばない | `b` が出し直しになると、`c` は `a` だけの上で判定し直す。`a`・`b` が当たり `c` が当たらなければ、`a`・`b` を積み直してから `c` を判定する | 本番の SHA と PR の SHA だけが同じ判定は使わない。積み直しで衝突すれば、その PR から判定し直す |
-| `_Prober.try_merge` | 衝突なしでツリーとコミットを返す。merge-tree の引数の `--attr-source` が `onto` | 129 を返す起動の手で、その PR から後ろが作業ツリーのマージに切り替わる | 古い Git で、作業ツリーの `git merge` が `merge=union` で衝突なしなら積める。`-merge`・`binary` で衝突すれば積まない（merge-tree が衝突なしでも）。ほかの `GitError` は `PortError` |
+| `_Prober.try_merge` | 衝突なしでツリーとコミットを返す。merge-tree の引数の `--attr-source` が `onto` | 版が 2.43.0 なら merge-tree を打つ。2.42.4・2.41.0・2.40.1 と、読めない版では、最初の PR から merge-tree を打たず作業ツリーのマージになる。`git --version` は 2 回目の `try_merge` と、同じプロセスの次の世代では打たない。2.43.0 と読めても 129 を返す起動の手で、その PR から後ろが作業ツリーのマージに切り替わる | 古い Git で、作業ツリーの `git merge` が `merge=union` で衝突なしなら積める。`-merge`・`binary` で衝突すれば積まない（merge-tree が衝突なしでも）。ほかの `GitError` は `PortError` |
 | `precheck` の属性 | PR が `.gitattributes` に `merge=union` を足しても、土台の属性で衝突と判定する | 土台の `.gitattributes` の `merge=union` は、PR の変更が消していても効く（CD と同じ） | — |
 | `precheck` のずれ | 固定した SHA と取得した先端が同じなら判定する | — | 1 本でも違えば `try_merge` を呼ばず、`moved` にその PR を入れ、判定・出し直し・先送りを返さない |
+| `_start`・`_rebuild_ended` の残りなし | — | 照会ですべてのリクエストが出し直しになる（`bundle.kept` が空）と、出し直しだけを書き、`prober` を開かない（確かめの口を差し替えて、呼ばれないことを確かめる） | — |
+| `_Prober.moved`・`fix_base` の SHA | `FETCH_HEAD` の文字列を渡し、本番ブランチと各 PR の完全な SHA を読む。取得の起動の引数に、本番ブランチと全 PR の参照が 1 つずつ並ぶ | 固定した SHA が取得した SHA と同じ PR は返さない | `FETCH_HEAD` に PR の行が 1 つ無い・同じ参照の行が 2 つある・取得先の URL が違う・SHA が短いと、固定したすべての PR の番号を返す。読むのは取得の直後の 1 回だけで、`moved` を呼んでも Git を起動しない |
 | `_Real.prober` | 試算のオブジェクトが一時のディレクトリにだけ書かれる（`scratch_repo` に渡す置き場と alternates の中身を、起動の手を差し替えて確かめる） | すべて使い回す世代では `git init` を打たない | `commit-tree` の環境に固定した作成者とコミッターの 6 つの変数がある。古い Git の作業ツリーでの `git merge`・`git diff`・`git write-tree` の環境に `GIT_DIR` が無く、作業ディレクトリが足した作業ツリー |
 | `next_assembly` | 設計書のテスト設計「I5・本番の固定」の (1)〜(4) | `base_sha` の無い旧い開始の記録 | 1 で決まるときは `branch_head` を呼ばない |
 | `_blocker` | 入力に `base_sha` があれば起動する | — | 無ければ起動せず、手順を示す |
