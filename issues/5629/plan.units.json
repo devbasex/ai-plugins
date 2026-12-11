@@ -1,0 +1,820 @@
+{
+  "version": 1,
+  "issues": [
+    5629
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "ほかの計画の DB を読む上限を parallel-run.peers へ移す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/store.py::PEERS",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::machine_seats",
+        "plugins/ndf/src/ndf/progress/lane/machine.py::_indexed_source",
+        "plugins/ndf/contracts/limits/parallel-run.peers.json",
+        "plugins/ndf/tests/progress/test_lane_machine_read_indexed.py"
+      ],
+      "lines": 100,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "after の理由を記録から畳み込み、自動で足した after を待ちから除く",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/types.py::LaneSpec",
+        "plugins/ndf/src/ndf/progress/lane/fold.py::_default_after",
+        "plugins/ndf/src/ndf/progress/lane/fold.py::_assigned_after",
+        "plugins/ndf/src/ndf/progress/lane/fold.py::_moved_after",
+        "plugins/ndf/src/ndf/progress/lane/fold.py::_changed_spec",
+        "plugins/ndf/src/ndf/progress/lane/waits.py::waited_after",
+        "plugins/ndf/src/ndf/progress/lane/waits.py::implementation_wait",
+        "plugins/ndf/tests/progress/test_lane_fold_dispatch.py",
+        "plugins/ndf/tests/progress/test_lane_order.py"
+      ],
+      "lines": 380,
+      "criteria": [
+        "5629:6"
+      ],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "after を理由付きで書き、ndf lanes status に理由を出す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/rules.py::after_reason_errors",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::split_after",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::lane_payload",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::_resolved_after",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::change_lanes",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::_lane_changed_drafts",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::_replace_afters",
+        "plugins/ndf/src/ndf/progress/plan/cli_parser.py::after_arg",
+        "plugins/ndf/src/ndf/progress/plan/cli_parser.py::_set_parser",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_set",
+        "plugins/ndf/src/ndf/progress/plan/status_view.py::after_items",
+        "plugins/ndf/src/ndf/progress/plan/status_view.py::_lane_items",
+        "plugins/ndf/contracts/workflow/parallel-plan.schema.json",
+        "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/lanes.result.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/progress/test_plan_after_reason.py",
+        "plugins/ndf/tests/progress/test_plan_set.py",
+        "plugins/ndf/tests/progress/test_plan_lane_add.py",
+        "plugins/ndf/tests/progress/test_plan.py",
+        "plugins/ndf/tests/support/plan_decls.py",
+        "plugins/ndf/tests/support/sprint_fixture.py"
+      ],
+      "lines": 620,
+      "criteria": [
+        "5629:5"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "旧い形の計画を新しい形へ移す ndf lanes migrate を足し、旧い形を断る文に出す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/cli.py::migrate_docs",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_migrate",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_write_outputs",
+        "plugins/ndf/src/ndf/progress/plan/cli_parser.py::_migrate_parser",
+        "plugins/ndf/src/ndf/progress/plan/files.py::_checked",
+        "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/lanes.result.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/progress/test_plan_migrate.py"
+      ],
+      "lines": 430,
+      "criteria": [],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "耐久ワークフローから触る場所の観測の手を外し、旧い重なりの知らせを閉じる",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run.py::observe_touches",
+        "plugins/ndf/src/ndf/progress/plan/run.py::_touches_due",
+        "plugins/ndf/src/ndf/progress/plan/run.py::_after_touches",
+        "plugins/ndf/src/ndf/progress/plan/run.py::_touch_moves",
+        "plugins/ndf/src/ndf/progress/plan/run.py::retire_overlaps",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::Touches",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::Retire",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_overlaps_to_retire",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_after_retire",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::decide",
+        "plugins/ndf/src/ndf/progress/plan/run_state.py::RunState",
+        "plugins/ndf/src/ndf/progress/plan/run_snapshot.py::with_progress",
+        "plugins/ndf/src/ndf/progress/plan/run_acts.py",
+        "plugins/ndf/tests/progress/test_plan_touches.py",
+        "plugins/ndf/tests/progress/test_plan_progress_events.py",
+        "plugins/ndf/tests/progress/test_run_hold.py"
+      ],
+      "lines": 650,
+      "criteria": [
+        "5629:1",
+        "5629:11"
+      ],
+      "after": []
+    },
+    {
+      "id": "T6",
+      "title": "耐久ワークフローから順序・外す・比較から外すの手を外し、割り当てで after を書かない",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run.py::order_overlap",
+        "plugins/ndf/src/ndf/progress/plan/run.py::lift_order",
+        "plugins/ndf/src/ndf/progress/plan/run.py::write_release",
+        "plugins/ndf/src/ndf/progress/plan/run.py::write_assign",
+        "plugins/ndf/src/ndf/progress/plan/run.py::_after_release",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::Order",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::Lift",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::Release",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_orders",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_after_order",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_lifts",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::_after_lift",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::with_lifts",
+        "plugins/ndf/src/ndf/progress/plan/run_decide.py::decide",
+        "plugins/ndf/src/ndf/progress/plan/run_merged.py",
+        "plugins/ndf/tests/progress/test_plan_run_order.py",
+        "plugins/ndf/tests/progress/test_plan_assign.py",
+        "plugins/ndf/tests/progress/test_plan_run_release.py"
+      ],
+      "lines": 600,
+      "criteria": [
+        "5629:4"
+      ],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "外のオーガナイザーのレーンから touches と重なりの知らせを除く",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/external.py::lane_values",
+        "plugins/ndf/src/ndf/progress/plan/external.py::lane_overlaps",
+        "plugins/ndf/src/ndf/progress/gate/lane_notice.py::_put_lane_and_notices",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md",
+        "plugins/ndf/tests/progress/test_plan_external.py"
+      ],
+      "lines": 170,
+      "criteria": [
+        "5629:1"
+      ],
+      "after": []
+    },
+    {
+      "id": "T8",
+      "title": "実装の待ちを after だけで決め、待ちが解けた行の drift を設計の結果で絞る",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/waits.py::touches_wait",
+        "plugins/ndf/src/ndf/progress/lane/waits.py::_notice_waits",
+        "plugins/ndf/src/ndf/progress/lane/waits.py::_has_released_end",
+        "plugins/ndf/src/ndf/progress/lane/waits.py::implementation_wait",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::drift_of",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::_begin_locked",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::touched_changes",
+        "plugins/ndf/tests/progress/test_lane_scope.py",
+        "plugins/ndf/tests/progress/test_lane.py",
+        "plugins/ndf/tests/progress/gate/test_gate_design_record.py"
+      ],
+      "lines": 420,
+      "criteria": [
+        "5629:2",
+        "5629:6"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T9",
+      "title": "計画の検査から触る場所の重なり（I13）を外し、I19・I21 を残す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/rules.py::_touch_errors",
+        "plugins/ndf/src/ndf/progress/lane/rules.py::plan_errors",
+        "plugins/ndf/tests/progress/test_lane_order.py",
+        "plugins/ndf/tests/progress/test_lane.py"
+      ],
+      "lines": 260,
+      "criteria": [
+        "5629:3",
+        "5629:10"
+      ],
+      "after": [
+        "T2",
+        "T8"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "計画の書き込みのコマンドから --touches と merge_files の同期を外す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/__init__.py",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_set",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_read_merge_files",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_warn_merge_files",
+        "plugins/ndf/src/ndf/progress/plan/cli_parser.py::_set_parser",
+        "plugins/ndf/tests/progress/test_plan_change_prelude.py",
+        "plugins/ndf/tests/progress/test_plan_set.py"
+      ],
+      "lines": 300,
+      "criteria": [
+        "5629:3"
+      ],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T11",
+      "title": "使われなくなった観測のテストを消す",
+      "files": [
+        "plugins/ndf/tests/progress/test_plan_touches.py",
+        "plugins/ndf/tests/progress/test_plan_touches_retry.py",
+        "plugins/ndf/tests/progress/test_plan_touches_scan.py"
+      ],
+      "lines": 880,
+      "criteria": [],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T12",
+      "title": "観測のモジュールと観測の上限を消す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/touches.py",
+        "plugins/ndf/contracts/limits/parallel-run.touches.json",
+        "plugins/ndf/src/ndf/progress/store.py::TOUCHES"
+      ],
+      "lines": 900,
+      "criteria": [],
+      "after": [
+        "T1",
+        "T5",
+        "T11"
+      ]
+    },
+    {
+      "id": "T13",
+      "title": "順序と外す判断のモジュールとテストを消す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/run_order.py",
+        "plugins/ndf/src/ndf/progress/lane/lift.py",
+        "plugins/ndf/tests/progress/test_plan_run_order.py",
+        "plugins/ndf/tests/progress/test_lane_lift_same_repo.py"
+      ],
+      "lines": 830,
+      "criteria": [],
+      "after": [
+        "T6"
+      ]
+    },
+    {
+      "id": "T14",
+      "title": "重なりの判定・ほかの計画の読み取り・merge_files の同期のモジュールを消す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/touches_decide.py",
+        "plugins/ndf/src/ndf/progress/plan/touches_peers.py",
+        "plugins/ndf/src/ndf/progress/plan/merge_sync.py",
+        "plugins/ndf/tests/progress/test_merge_files.py",
+        "plugins/ndf/tests/progress/conftest.py",
+        "plugins/ndf/src/ndf/contracts/limits.py",
+        "plugins/ndf/contracts/schemas/limits.schema.json"
+      ],
+      "lines": 820,
+      "criteria": [],
+      "after": [
+        "T10",
+        "T12",
+        "T13"
+      ]
+    },
+    {
+      "id": "T15",
+      "title": "計画の規則・型・畳み込みから触る場所の関数と欄を除く",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/rules.py",
+        "plugins/ndf/src/ndf/progress/lane/types.py",
+        "plugins/ndf/src/ndf/progress/lane/fold.py",
+        "plugins/ndf/src/ndf/progress/lane/merge_files.py",
+        "plugins/ndf/contracts/workflow/progress.json",
+        "plugins/ndf/src/ndf/progress/plan/status_view.py::_kept_after",
+        "plugins/ndf/src/ndf/progress/plan/status_view.py::_lane_items",
+        "plugins/ndf/tests/progress/test_lane_order.py",
+        "plugins/ndf/tests/progress/test_lane_fold_dispatch.py",
+        "plugins/ndf/tests/progress/test_plan_held_status.py"
+      ],
+      "lines": 700,
+      "criteria": [],
+      "after": [
+        "T3",
+        "T8",
+        "T9",
+        "T13",
+        "T14"
+      ]
+    },
+    {
+      "id": "T16",
+      "title": "計画の形から touches を除き、旧い形を断る",
+      "files": [
+        "plugins/ndf/contracts/workflow/parallel-plan.schema.json",
+        "plugins/ndf/contracts/workflow/sprint-plan.schema.json",
+        "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
+        "plugins/ndf/contracts/schemas/io/lanes.result.schema.json",
+        "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/tests/support/plan_decls.py",
+        "plugins/ndf/tests/support/sprint_fixture.py",
+        "plugins/ndf/tests/progress/test_plan.py"
+      ],
+      "lines": 400,
+      "criteria": [
+        "5629:3"
+      ],
+      "after": [
+        "T4",
+        "T15"
+      ]
+    },
+    {
+      "id": "T17",
+      "title": "手順書を、after を意味の依存の組だけに理由とともに書く案内へ直す",
+      "files": [
+        "plugins/ndf/skills/development-workflow/references/parallel.md",
+        "plugins/ndf/skills/development-workflow/references/parallel-checks.md",
+        "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
+        "plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md",
+        "plugins/ndf/skills/progress-tracking/SKILL.md"
+      ],
+      "lines": 350,
+      "criteria": [
+        "5629:7"
+      ],
+      "after": [
+        "T16"
+      ]
+    },
+    {
+      "id": "T18",
+      "title": "workflow.merge_files を作り直しの規則の形にし、文字列の要素を消す移行を足す",
+      "files": [
+        "plugins/ndf/src/ndf/core/merge_files.py",
+        "plugins/ndf/contracts/schemas/ndf-settings/project.schema.json",
+        "plugins/ndf/contracts/schemas/project-workflow.schema.json",
+        "plugins/ndf/skills/development-workflow/schemas/project.schema.json",
+        ".ndf/project.json",
+        "plugins/ndf/src/ndf/domains/settings/renames.py",
+        "plugins/ndf/src/ndf/domains/settings/cli.py",
+        "plugins/ndf/docs/contracts/ndf-settings.md",
+        "plugins/ndf/tests/progress/test_merge_files.py",
+        "plugins/ndf/tests/progress/merge_files_this_repo.json",
+        "plugins/ndf/tests/domains/settings/test_settings_migrate_merge_files.py"
+      ],
+      "lines": 550,
+      "criteria": [],
+      "after": [
+        "T14",
+        "T15"
+      ]
+    },
+    {
+      "id": "T19",
+      "title": "base-sync が衝突したファイルを作り直しの規則で解く",
+      "files": [
+        "plugins/ndf/src/ndf/ci_merge_files.py",
+        "plugins/ndf/src/ndf/ci_base_check.py::sync_base",
+        "plugins/ndf/tests/adapters/test_ci_merge_files.py"
+      ],
+      "lines": 650,
+      "criteria": [
+        "5629:9"
+      ],
+      "after": [
+        "T18"
+      ]
+    },
+    {
+      "id": "T20",
+      "title": "マージのプランの頭に base-check を置き、ci にマージ先を渡す",
+      "files": [
+        "plugins/ndf/contracts/templates/merge.json",
+        "plugins/ndf/contracts/templates/parts/steps.json",
+        "plugins/ndf/tests/progress/test_sprint_templates.py"
+      ],
+      "lines": 200,
+      "criteria": [
+        "5629:8"
+      ],
+      "after": []
+    },
+    {
+      "id": "T21",
+      "title": "merge-tree の古い Git の打ち直しと、組み立ての前の確かめの Git の口を足す",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/git_merge.py::merge_check",
+        "plugins/ndf/src/ndf/progress/plan/release_ports.py::_Real",
+        "plugins/ndf/src/ndf/progress/plan/release_ports.py::_Prober",
+        "plugins/ndf/src/ndf/progress/plan/release_shared.py::Ports",
+        "plugins/ndf/tests/adapters/test_git_merged_tree.py"
+      ],
+      "lines": 380,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T22",
+      "title": "CD の組み立てが渡された本番の SHA の上だけで組む",
+      "files": [
+        "plugins/ndf/src/ndf/domains/release/assemble.py::Target",
+        "plugins/ndf/src/ndf/domains/release/cli_args.py::base_sha_arg",
+        "plugins/ndf/src/ndf/domains/release/pull_pins.py::pin_pulls",
+        "plugins/ndf/src/ndf/domains/release/pull_pins.py::_production_and_landed",
+        "plugins/ndf/src/ndf/domains/release/pull_pins.py::BaseMoved",
+        "plugins/ndf/contracts/causes/base_moved.json",
+        "plugins/ndf/docs/contracts/exit-codes.md",
+        "plugins/ndf/skills/release/assets/workflows/ndf-release.yml",
+        ".github/workflows/ndf-release-reusable.yml",
+        "plugins/ndf/skills/release/references/release-workflow.md",
+        "plugins/ndf/tests/domains/release/test_release_assemble_pulls.py"
+      ],
+      "lines": 320,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T23",
+      "title": "出し直し base_conflict を受けたレーンが、マージのプランを base-sync から 1 回だけ流し直す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/gate/release.py::_reflow",
+        "plugins/ndf/src/ndf/progress/gate/release.py::launch_reflows",
+        "plugins/ndf/src/ndf/progress/gate/release.py::_reissue",
+        "plugins/ndf/src/ndf/progress/store.py::put_reflow",
+        "plugins/ndf/src/ndf/progress/store.py::pending_reflows",
+        "plugins/ndf/src/ndf/progress/store.py::mark_reflowed",
+        "plugins/ndf/contracts/templates/merge.json",
+        "plugins/ndf/contracts/templates/parts/steps.json",
+        "plugins/ndf/tests/progress/gate/test_gate_release.py",
+        "plugins/ndf/tests/progress/test_sprint_templates.py"
+      ],
+      "lines": 420,
+      "criteria": [],
+      "after": [
+        "T20"
+      ]
+    },
+    {
+      "id": "T24",
+      "title": "組み立ての前に世代の PR を積める・出し直し・先送りに分け、本番が動いた世代を組み直す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::Precheck",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::Verdict",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::precheck",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_judge_request",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_reused",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_start",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_rebuild_ended",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_assembling_seen",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::next_assembly",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_blocker",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_write_started",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_dispatch",
+        "plugins/ndf/tests/progress/test_plan_release_precheck.py",
+        "plugins/ndf/tests/progress/test_plan_release_assemble.py",
+        "plugins/ndf/tests/progress/test_plan_run_release.py"
+      ],
+      "lines": 700,
+      "criteria": [
+        "5629:8"
+      ],
+      "after": [
+        "T6",
+        "T21",
+        "T22",
+        "T23"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "上限の移し替え",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "after の理由の記録と待ち",
+      "tasks": [
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "after の理由の書き込みと表示",
+      "tasks": [
+        "T3"
+      ],
+      "after": [
+        {
+          "unit": "after の理由の記録と待ち",
+          "reason": "書き込みが LaneSpec.after_reasons を使い、ndf lanes status が waited_after で自動で足した after を除く"
+        }
+      ]
+    },
+    {
+      "name": "移行のコマンド",
+      "tasks": [
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "after の理由の書き込みと表示",
+          "reason": "旧い after を新しい {ref, reason} の形へ移し、同じスキーマ lanes.args・lanes.result と規約のページ commands.md を触る"
+        }
+      ]
+    },
+    {
+      "name": "観測の手を外す",
+      "tasks": [
+        "T5"
+      ],
+      "after": []
+    },
+    {
+      "name": "順序の手を外す",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "観測の手を外す",
+          "reason": "同じ関数 run_decide.py::decide の手の並びを触る"
+        }
+      ]
+    },
+    {
+      "name": "外のレーン",
+      "tasks": [
+        "T7"
+      ],
+      "after": []
+    },
+    {
+      "name": "待ちと drift",
+      "tasks": [
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "after の理由の記録と待ち",
+          "reason": "同じ関数 waits.py::implementation_wait を触り、waited_after の上で触る場所の待ちを外す"
+        }
+      ]
+    },
+    {
+      "name": "I13 を外す",
+      "tasks": [
+        "T9"
+      ],
+      "after": [
+        {
+          "unit": "after の理由の記録と待ち",
+          "reason": "同じテストのファイル test_lane_order.py を触る"
+        },
+        {
+          "unit": "待ちと drift",
+          "reason": "同じテストのファイル test_lane.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "書き込みの同期を外す",
+      "tasks": [
+        "T10"
+      ],
+      "after": [
+        {
+          "unit": "after の理由の書き込みと表示",
+          "reason": "同じファイル plan/__init__.py と同じ関数 cli.py::_cmd_set・cli_parser.py::_set_parser、テストのファイル test_plan_set.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "観測のテストを消す",
+      "tasks": [
+        "T11"
+      ],
+      "after": [
+        {
+          "unit": "観測の手を外す",
+          "reason": "耐久ワークフローが観測を呼ばなくなり、残ったテストが使われないモジュールだけを確かめている"
+        }
+      ]
+    },
+    {
+      "name": "観測のモジュールを消す",
+      "tasks": [
+        "T12"
+      ],
+      "after": [
+        {
+          "unit": "観測のテストを消す",
+          "reason": "消すモジュールを読むテストを先に消す"
+        },
+        {
+          "unit": "観測の手を外す",
+          "reason": "run.py が touches.py を呼ばなくなってから消す"
+        },
+        {
+          "unit": "上限の移し替え",
+          "reason": "machine.py と store.py が parallel-run.peers を読むようになってから、観測の上限のファイルを消す"
+        }
+      ]
+    },
+    {
+      "name": "順序のモジュールを消す",
+      "tasks": [
+        "T13"
+      ],
+      "after": [
+        {
+          "unit": "順序の手を外す",
+          "reason": "run.py が run_order.py を呼ばなくなってから消す"
+        }
+      ]
+    },
+    {
+      "name": "判定と同期のモジュールを消す",
+      "tasks": [
+        "T14"
+      ],
+      "after": [
+        {
+          "unit": "観測のモジュールを消す",
+          "reason": "touches.py が touches_decide.py・touches_peers.py・merge_sync.py を読む"
+        },
+        {
+          "unit": "順序のモジュールを消す",
+          "reason": "test_plan_run_order.py が touches_peers.py・merge_sync.py を読む"
+        },
+        {
+          "unit": "書き込みの同期を外す",
+          "reason": "plan/__init__.py と cli.py が merge_sync.py を読まなくなってから消す"
+        }
+      ]
+    },
+    {
+      "name": "重なりの関数と欄を除く",
+      "tasks": [
+        "T15"
+      ],
+      "after": [
+        {
+          "unit": "判定と同期のモジュールを消す",
+          "reason": "merge_sync.py が fold.apply_merge_files と型の merge_files の欄を読む"
+        },
+        {
+          "unit": "順序のモジュールを消す",
+          "reason": "lift.py と run_order.py が rules.py の重なりの関数と型の欄を読む"
+        },
+        {
+          "unit": "待ちと drift",
+          "reason": "waits.py と lane/__init__.py が row_scope と触る場所の欄を読まなくなってから除く"
+        },
+        {
+          "unit": "I13 を外す",
+          "reason": "rules.py の _touch_errors が触る場所の欄を読まなくなってから除く"
+        },
+        {
+          "unit": "after の理由の書き込みと表示",
+          "reason": "同じ関数 status_view.py::_lane_items を触る"
+        },
+        {
+          "unit": "after の理由の記録と待ち",
+          "reason": "同じクラス types.py::LaneSpec と同じテストのファイルを触る"
+        }
+      ]
+    },
+    {
+      "name": "計画の形",
+      "tasks": [
+        "T16"
+      ],
+      "after": [
+        {
+          "unit": "重なりの関数と欄を除く",
+          "reason": "コードが touches を読まなくなってから、スキーマで touches を断る"
+        },
+        {
+          "unit": "移行のコマンド",
+          "reason": "旧い形を断る文が ndf lanes migrate を案内し、同じスキーマと commands.md を触る"
+        }
+      ]
+    },
+    {
+      "name": "手順書",
+      "tasks": [
+        "T17"
+      ],
+      "after": [
+        {
+          "unit": "計画の形",
+          "reason": "手順書の例が touches の無い、理由付きの after の形を書く"
+        }
+      ]
+    },
+    {
+      "name": "作り直しの規則の形",
+      "tasks": [
+        "T18"
+      ],
+      "after": [
+        {
+          "unit": "判定と同期のモジュールを消す",
+          "reason": "旧い文字列の merge_files を読む merge_sync.py を消し、同じテストのファイル test_merge_files.py を触る"
+        },
+        {
+          "unit": "重なりの関数と欄を除く",
+          "reason": "旧い形を読む lane/merge_files.py を消してから、設定の形を変える"
+        }
+      ]
+    },
+    {
+      "name": "base-sync の作り直し",
+      "tasks": [
+        "T19"
+      ],
+      "after": [
+        {
+          "unit": "作り直しの規則の形",
+          "reason": "ci_merge_files.py が core/merge_files.py の規則の読み取りと当てはめを使う"
+        }
+      ]
+    },
+    {
+      "name": "マージのプランの頭",
+      "tasks": [
+        "T20"
+      ],
+      "after": []
+    },
+    {
+      "name": "確かめの口",
+      "tasks": [
+        "T21"
+      ],
+      "after": []
+    },
+    {
+      "name": "CD の組み立て",
+      "tasks": [
+        "T22"
+      ],
+      "after": []
+    },
+    {
+      "name": "出し直しの受け口",
+      "tasks": [
+        "T23"
+      ],
+      "after": [
+        {
+          "unit": "マージのプランの頭",
+          "reason": "流し直すマージのプランが base-sync から始まり、同じテンプレート merge.json・steps.json とテスト test_sprint_templates.py を触る"
+        }
+      ]
+    },
+    {
+      "name": "組み立ての前の確かめ",
+      "tasks": [
+        "T24"
+      ],
+      "after": [
+        {
+          "unit": "確かめの口",
+          "reason": "precheck が Ports.prober の口と merge_check の打ち直しを使う"
+        },
+        {
+          "unit": "CD の組み立て",
+          "reason": "固定した本番の SHA を CD へ --base-sha で渡す"
+        },
+        {
+          "unit": "出し直しの受け口",
+          "reason": "出し直し base_conflict を受け取る側が先に要る"
+        },
+        {
+          "unit": "順序の手を外す",
+          "reason": "同じテストのファイル test_plan_run_release.py を触る"
+        }
+      ]
+    }
+  ]
+}
