@@ -9,16 +9,12 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import fd_probe
 import pytest
 
 from ndf.core.route import lint_secret
 
 KEY = b"k" * lint_secret.HMAC_KEY_BYTES
-
-
-def _open_fds() -> set[str]:
-    """この処理が今開いている記述子の番号。"""
-    return set(os.listdir("/proc/self/fd"))
 
 
 def _key(tmp_path: Path, data: bytes = KEY, mode: int = 0o600) -> Path:
@@ -98,8 +94,6 @@ def test_stamp_secret_creates_a_private_key_and_reads_it_back(tmp_path: Path) ->
 
 
 @pytest.mark.parametrize("mode,data", [(0o600, KEY), (0o644, KEY), (0o600, b"short")])
-def test_no_descriptor_is_left_open(tmp_path: Path, mode: int, data: bytes) -> None:
+def test_no_descriptor_is_left_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: int, data: bytes) -> None:
     path = _key(tmp_path, data=data, mode=mode)
-    before = _open_fds()
-    lint_secret._read_secret(path)
-    assert _open_fds() == before
+    assert fd_probe.left_open(monkeypatch, lambda: lint_secret._read_secret(path)) == []

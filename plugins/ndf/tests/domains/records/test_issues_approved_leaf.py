@@ -12,6 +12,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+import fd_probe
 import pytest
 
 from ndf.contracts import worker_paths
@@ -24,11 +25,6 @@ read_digest: Callable[[worker_paths.WorkDir, str], Optional[tuple[str, Any]]] = 
 
 BODY = b"# approved\n\nbody\x00bytes\n"
 SHA = hashlib.sha256(BODY).hexdigest()
-
-
-def _open_fds() -> set[str]:
-    """この処理が今開いている記述子の番号。"""
-    return set(os.listdir("/proc/self/fd"))
 
 
 @pytest.fixture
@@ -90,10 +86,10 @@ def test_approved_leaf_reads_relative_to_the_directory_fd(wd: worker_paths.WorkD
 
 @pytest.mark.parametrize("name", ["doc.md", "missing.md", "link.md", "pipe", "sub"])
 @pytest.mark.parametrize("expected", [SHA, "0" * 64, None])
-def test_approved_leaf_closes_its_descriptor(wd: worker_paths.WorkDir, name: str, expected: Optional[str]) -> None:
-    before = _open_fds()
-    issues_migrate_park.approved_leaf(wd, name, expected)
-    assert _open_fds() == before
+def test_approved_leaf_closes_its_descriptor(
+    wd: worker_paths.WorkDir, monkeypatch: pytest.MonkeyPatch, name: str, expected: Optional[str]
+) -> None:
+    assert fd_probe.left_open(monkeypatch, lambda: issues_migrate_park.approved_leaf(wd, name, expected)) == []
 
 
 # --- read_digest ---------------------------------------------------------------------------------------------
@@ -134,10 +130,8 @@ def test_read_digest_is_none_for_non_regular_or_missing(wd: worker_paths.WorkDir
 
 
 @pytest.mark.parametrize("name", ["doc.md", "missing.md", "link.md", "pipe", "sub"])
-def test_read_digest_closes_its_descriptor(wd: worker_paths.WorkDir, name: str) -> None:
-    before = _open_fds()
-    read_digest(wd, name)
-    assert _open_fds() == before
+def test_read_digest_closes_its_descriptor(wd: worker_paths.WorkDir, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    assert fd_probe.left_open(monkeypatch, lambda: read_digest(wd, name)) == []
 
 
 def test_approved_leaf_agrees_with_read_digest(wd: worker_paths.WorkDir) -> None:

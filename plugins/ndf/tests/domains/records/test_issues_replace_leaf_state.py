@@ -11,15 +11,11 @@ import stat
 from collections.abc import Iterator
 from pathlib import Path
 
+import fd_probe
 import pytest
 
 from ndf.domains.records import issues_replace
 from ndf.domains.records.issues_files import content_sha256
-
-
-def _open_fds() -> set[str]:
-    """この処理が今開いている記述子の番号。"""
-    return set(os.listdir("/proc/self/fd"))
 
 
 @pytest.fixture
@@ -84,13 +80,11 @@ def test_the_state_of_a_hard_linked_file_counts_both_names(tmp_path: Path, paren
 
 
 @pytest.mark.parametrize("name", ["a.md", "missing.md", "link.md", "dir.md"])
-def test_no_descriptor_is_left_open(tmp_path: Path, parent: int, name: str) -> None:
+def test_no_descriptor_is_left_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parent: int, name: str) -> None:
     (tmp_path / "a.md").write_bytes(b"x")
     (tmp_path / "link.md").symlink_to(tmp_path / "a.md")
     (tmp_path / "dir.md").mkdir()
-    before = _open_fds()
-    issues_replace._checked_leaf(parent, name)
-    assert _open_fds() == before
+    assert fd_probe.left_open(monkeypatch, lambda: issues_replace._checked_leaf(parent, name)) == []
 
 
 def test_replace_verified_keeps_the_mode_read_from_the_leaf_state(tmp_path: Path) -> None:
