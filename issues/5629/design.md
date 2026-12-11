@@ -86,10 +86,10 @@ graph TD
   BS --> BC
   BC -->|衝突なし| RQ[リリースのリクエスト]
   RQ --> PC["組み立ての前の確かめ<br/>固定した本番の先頭に PR を順に merge-tree"]
-  PC -->|重なった PR・固定した本番の SHA| CD[CD の組み立て]
+  PC -->|積める PR・固定した本番の SHA| CD[CD の組み立て]
   PC -->|本番の先頭と衝突| RT["出し直し（base_conflict）"]
   RT --> BS
-  PC -->|重なった PR とだけ衝突| NX[次の世代へ先送り]
+  PC -->|先に積んだ PR とだけ衝突| NX[次の世代へ先送り]
 ```
 
 マージ先はレーンの PR の実際のマージ先、本番ブランチは設定の本番ブランチで、どちらもブランチ戦略から決める（このリポジトリではどちらも `main`）。
@@ -99,7 +99,7 @@ graph TD
 - 計画は触る場所を持たない。計画の検査・耐久ワークフロー・実装の手前の待ちは、ファイル名の重なりを見ない。`after` が無いレーンどうしは、同時に実装へ進む
 - `after` の 1 件は、待つ相手（`ref`）と理由（`reason`）の組になる。理由は新しく書くときに必須で、`ndf lanes status` に出る。耐久ワークフローは `after` を足さず、外さない
 - レーンのマージのプランは、最初に `ndf ci base-check` でスプリントブランチとマージ先の字面の衝突を確かめる。衝突したファイルがすべて「マージで作り直すファイル」なら、`base-sync` が設定のコマンドで作り直して解き、人にもオーガナイザーにも問わない。ほかの衝突は修正担当（`fix-base`）が解く
-- まとめたリリースの組み立ての前に、耐久ワークフローが本番ブランチの先頭を 1 つの SHA に固定し、その上へ世代の PR をリクエストの順に merge-tree で重ねる。重なったと判定した PR だけを土台に積み、固定した SHA と一緒に CD へ渡すので、組み立てが衝突で止まらない。本番の先頭と衝突した PR はレーンへ出し直し、レーンが `base-sync` で解く。重なった PR とだけ衝突した PR は、次の世代（次のまとめたリリース）へ先送りする
+- まとめたリリースの組み立ての前に、耐久ワークフローが本番ブランチの先頭を 1 つの SHA に固定し、その上へ世代の PR をリクエストの順に merge-tree でマージしてみる。衝突せずにマージできると判定した PR（以下「積める PR」）だけを土台に積み、固定した SHA と一緒に CD へ渡すので、組み立てが衝突で止まらない。本番の先頭と衝突した PR はレーンへ出し直し、レーンが `base-sync` で解く。本番の先頭とは衝突せず、先に積んだ PR とだけ衝突した PR は、次の世代（次のまとめたリリース）へ先送りする
 
 ## ドメインモデル
 
@@ -119,7 +119,7 @@ graph TD
 | 集約 | オーナー（書き換えてよいもの） | 根 | エンティティ | 値オブジェクト |
 | --- | --- | --- | --- | --- |
 | 計画 | オーガナイザーのコマンド（`lanes init`・`set`・`lane add`）、レーンの conductor（`row add`）、耐久ワークフロー（リクエストの開閉・割り当て） | 計画 | レーン・リクエスト | `after`（待つ相手と理由） |
-| まとめたリリースの世代 | 耐久ワークフローの組み立ての手（`Assemble`） | 世代 | リリースのリクエスト | 固定した PR の HEAD・確かめの結果（重なった・出し直し・先送り） |
+| まとめたリリースの世代 | 耐久ワークフローの組み立ての手（`Assemble`） | 世代 | リリースのリクエスト | 固定した PR の HEAD・確かめの結果（積める・出し直し・先送り） |
 | スプリントのブランチ | マージのプランのステップ（`base-check`・`base-sync`・`fix-base`・`push`） | ブランチ名 | 作業場所 | HEAD・マージ先の HEAD |
 
 ### 不変条件
@@ -132,8 +132,8 @@ graph TD
 | I2 | 計画 | スプリントの行が実装のフェーズの手前で待つ先は、満たしていない `after`（レーンの `after` と後ろの行の `after`）だけである | 待ちの判定（`implementation_wait`）は `after` だけを返す |
 | I3 | 計画 | 新しく書く `after` の 1 件ごとに、空白だけでない理由がある | 理由の無い `after` を含む書き込みを断る。断る理由に、どの `after` に理由が無いかを出す |
 | I4 | 計画 | 耐久ワークフローは `after` を足さず、外さない。割り当てで足すレーンも `after` を持たない | 耐久ワークフローの手に `after` を書く手を置かない |
-| I5 | まとめたリリースの世代 | CD の組み立てへ渡す PR は、固定した本番ブランチの SHA と、同じ世代で先に重なったと判定した PR の上へ、字面の衝突なく重なると組み立ての前に確かめたものだけである。判定はリクエスト単位で、1 件のリクエストの PR は全部が重なるときだけ渡す。CD は渡された本番の SHA の上で組み、本番ブランチの先頭がその SHA から動いていれば組まない | 世代の取得か merge-tree が失敗したら（照会の失敗と同じく）`release_stuck` で知らせ、組み立てを起動しない。CD が本番の先頭の移動で組まなかったら、次の観測で新しい先頭の上で確かめ直す |
-| I6 | スプリントのブランチ | 作り直しの規則でマージを終えてコミットするのは、衝突したファイルがすべて規則に当たり、規則のコマンドがすべて終了コード 0 で終わり、衝突が 1 つも残らず、コマンドが変えたファイルが衝突したファイルの中に収まるときだけである。作り直しは一時の作業場所で試し、レーンの作業場所は成功するまで変えない | 当たらなければ、一時の作業場所を消し、レーンの作業場所の衝突（未解決の index と作業ツリー）を `base-sync` が作ったままの状態で修正担当（`fix-base`）へ渡す |
+| I5 | まとめたリリースの世代 | CD の組み立てへ渡す PR は、固定した本番ブランチの SHA と、同じ世代で先に積めると判定した PR の上へ、字面の衝突なくマージできると組み立ての前に確かめたもの（積める PR）だけである（Git が 2.41 より古く確かめられないときは除く）。判定はリクエスト単位で、1 件のリクエストの PR は全部が積めるときだけ渡す。CD は渡された本番の SHA の上で組み、本番ブランチの先頭がその SHA から動いていれば組まない | 世代の取得か merge-tree が失敗したら（照会の失敗と同じく）`release_stuck` で知らせ、組み立てを起動しない。Git が 2.41 より古く確かめられないときは、確かめを飛ばしてこれまでどおり全 PR を渡し、そのことを警告に出す。CD が本番の先頭の移動で組まなかったら、次の観測で新しい先頭の上で確かめ直す |
+| I6 | スプリントのブランチ | 作り直しの規則でマージを終えてコミットするのは、衝突したファイルに保護するパス（`.ndf/` の下と運用の指示書）が無く、衝突したファイルがすべて規則に当たり、規則のコマンドがすべて終了コード 0 で終わり、衝突が 1 つも残らず、コマンドが変えたファイルが衝突したファイルの中に収まり、その中に保護するパスが無いときだけである。規則のコマンドとその子孫は、承認済みの NDF のコードと NDF の仮想環境の依存だけを読み込む。作り直しは一時の作業場所で試し、レーンの作業場所は成功するまで変えない | 当たらなければ、一時の作業場所を消し、レーンの作業場所の衝突（未解決の index と作業ツリー）を `base-sync` が作ったままの状態で修正担当（`fix-base`）へ渡す |
 | I7 | 計画 | 旧い記録で開いたままの重なりの知らせは、計画の完了を待たせない | 耐久ワークフローが理由を書いて閉じる |
 
 ### ドメインイベント
@@ -154,11 +154,12 @@ graph TD
 | 要素 | 責務 |
 | --- | --- |
 | 計画の形（`parallel-plan.schema.json`・`sprint-plan.schema.json`） | `touches`・`touches_from_design` を除き、`after` の要素を `{"ref", "reason"}` にする（決定 1・2） |
-| 計画の規則（`lane/rules.py`・`lane/waits.py`・`lane/types.py`・`lane/fold.py`） | I13・重なりの組・既定の順序・触る場所の待ちを除く。畳み込みは廃止した種類の事象を読み飛ばし、旧い既定の順序が足した `after` を待ちから除く（決定 1・8） |
+| 計画の規則（`lane/rules.py`・`lane/waits.py`・`lane/types.py`・`lane/fold.py`） | I13・重なりの組・既定の順序・触る場所の待ちを除く。畳み込みは廃止した種類の事象を読み飛ばし、旧い既定の順序と旧い割り当てが足した `after` を待ちから除く（決定 1・8） |
 | 計画のコマンド（`plan/__init__.py`・`plan/cli.py`・`plan/cli_parser.py`・`plan/status_view.py`） | `--touches` を除き、`--after <先>=<理由>` を受ける。`ndf lanes status` の `after` に理由を載せる（決定 2） |
 | 耐久ワークフロー（`plan/run*.py`） | 観測（`Touches`）・順序（`Order`）・外す（`Lift`）・比較から外す（`Release`）の手を除き、割り当てで `after` を書かない。旧い重なりの知らせを閉じる（決定 1・3・8） |
-| 組み立ての前の確かめ（`plan/release_assemble.py`・`plan/release_ports.py`） | 本番の先頭を固定し、世代の PR をリクエスト単位で merge-tree で重ね、重なった・出し直し・先送りに分ける。同じ本番の SHA と PR の SHA の組の結果は世代の記録に残し、観測し直しても打ち直さない（決定 5） |
+| 組み立ての前の確かめ（`plan/release_assemble.py`・`plan/release_ports.py`） | 本番の先頭を固定し、世代の PR をリクエスト単位で merge-tree でマージしてみて、積める・出し直し・先送りに分ける。同じ本番の SHA と PR の SHA の組の結果は世代の記録に残し、観測し直しても打ち直さない（決定 5） |
 | CD の組み立て（`domains/release/assemble.py`・`domains/release/cli_args.py`・`domains/release/pull_pins.py`） | 渡された本番の SHA（`--base-sha`）の上で組み、本番ブランチの先頭がその SHA と違えば組まずに原因 `base_moved` を返す（決定 5） |
+| CD の workflow（`skills/release/assets/workflows/ndf-release.yml`・`.github/workflows/ndf-release-reusable.yml`・`skills/release/references/release-workflow.md`） | 入力 `base_sha` を受けて `--base-sha` へ渡す。導入済みの写しを更新する手順を書く（決定 5） |
 | レーンの出し直しの受け口（`gate/release.py`・`templates/parts/steps.json`） | 出し直しの理由が `base_conflict` なら、元のリクエストを閉じ、元のリクエストの ID をキーにした流し直しの記録（起動待ち・起動済み）を書き、ID ごとに 1 回だけマージのプランを `base-sync` から流し直す。提示とリクエストは、そのプランの `merge` が push と CI の後の HEAD で作り直す（決定 5） |
 | マージのプラン（`templates/merge.json`） | 最初に `base-check` を置き、結果の原因で分ける（決定 5） |
 | 作り直しの規則（`core/merge_files.py`・`ci_merge_files.py`。どちらも新設） | マージ先の SHA の設定から規則を読み、一時の作業場所で、衝突したファイルがすべて当たれば、マージ先の側の中身を置いてからコマンドを打つ。成功すればマージのコミットを作ってレーンの作業場所をそこへ進める（決定 6） |
@@ -180,9 +181,10 @@ graph TD
 | `ndf lanes lane add`・`row add` | 渡すレーンの JSON の `after` は計画と同じ形 | 同上 |
 | `ndf lanes status` | レーンの `touches` と `kept_after`（既定の順序が足した `after` のうち、外さずに残した組と理由）を除く。`after` の要素を `{"ref", "reason"}` にする。旧い記録の理由の無い `after` は `reason: null` で出す | 読む側（オーガナイザー）が `after` を文字列として読んでいれば直す |
 | リクエストの種類 `touches_overlap` | 新しく開かない | 旧い記録の開いたものと、版上げの前から動く旧い版のプロセスが開いたものは、耐久ワークフローが閉じる |
-| `.ndf/project.json` の `workflow.merge_files` | 要素を `{"paths": ["<gitignore の書式>", ...], "run": [["ndf", "<サブコマンド>", ...], ...]}` にする。`run` はコマンドの並びで、各コマンドの先頭の語は `ndf` に限る。`paths` に `.ndf/` の下と、運用の指示書（`AGENTS.md`・`CLAUDE.md`）は書けない | 文字列の要素は断り、断る文に `ndf settings migrate` を出す（決定 9）。このリポジトリの設定は同じ変更で書き換える |
+| `.ndf/project.json` の `workflow.merge_files` | 要素を `{"paths": ["<gitignore の書式>", ...], "run": [["ndf", "<サブコマンド>", ...], ...]}` にする。`run` はコマンドの並びで、各コマンドの先頭の語は `ndf` に限る。`paths` に `.ndf/` の下と、運用の指示書（`AGENTS.md`・`CLAUDE.md`）を直に指す値は書けない。広いパターンがそれらに当たっても、衝突したパスにそれらがあれば規則を打たない（決定 6） | 文字列の要素は断り、断る文に `ndf settings migrate` を出す（決定 9）。このリポジトリの設定は同じ変更で書き換える |
 | 結果 JSON の原因 `base_conflict`（出し直し） | まとめたリリースの出し直し（`returned`）に理由の種類 `base_conflict` と衝突したファイルを足す | 理由の種類の無い出し直しは、今と同じく提示（承認資料）を今の HEAD で作り直してリクエストを開き直す。`base_conflict` のときは提示を作り直さず、マージのプランの `merge` に任せる |
 | `release-steps assemble` | `--base-sha <本番の SHA>` を受ける。本番ブランチの先頭がその SHA と違えば組まず、原因 `base_moved` を返す | 耐久ワークフローは常に渡す。`base_moved` は `release_stuck` にせず、次の観測で確かめ直す |
+| CD の workflow の入力（配布するテンプレート `ndf-release.yml` と、再利用する workflow `ndf-release-reusable.yml`） | `workflow_dispatch` の入力 `base_sha` を足し、`step=assemble` のときに `release-steps assemble --base-sha` へ渡す | 入力 `base_sha` が無い写しを置いた利用者では、組み立ての起動の前の確かめ（今の入力 `dispatch`・`prs` の確かめと同じ所）が起動を止め、写しの更新の手順を示す。切り替えの順は決定 5 の「CD の入力の切り替え」 |
 
 ## 処理の流れ
 
@@ -207,10 +209,10 @@ graph TD
   BC -->|base_merged| PU[push]
   BC -->|base_conflict| BS["base-sync<br/>git merge マージ先"]
   BS -->|衝突なし| PU
-  BS -->|衝突あり| RG{"衝突したファイルが<br/>すべて規則に当たり<br/>両側に中身があるか"}
+  BS -->|衝突あり| RG{"衝突したファイルに<br/>保護するパスが無く<br/>すべて規則に当たり<br/>両側に中身があるか"}
   RG -->|当たる| RUN["一時の作業場所で<br/>マージ先の側の中身を置き<br/>規則のコマンドを打つ"]
   RUN -->|すべて 0・衝突なし・<br/>変えたのは衝突したファイルだけ| CM["マージのコミット<br/>レーンの作業場所を進める"] --> PU
-  RUN -->|失敗・衝突が残る・<br/>範囲の外を変えた| FB["fix-base<br/>修正担当<br/>（レーンの作業場所の衝突のまま）"]
+  RUN -->|失敗・衝突が残る・<br/>範囲の外か保護するパスを変えた| FB["fix-base<br/>修正担当<br/>（レーンの作業場所の衝突のまま）"]
   RG -->|当たらない| FB
   FB --> PU
   PU --> BC
@@ -220,9 +222,11 @@ graph TD
 
 ### 組み立ての前の確かめ
 
-確かめは 2 段に分かれる。1 段目で、世代全体の取得と、リクエストごとの判定を行う。世代全体で取得か merge-tree が失敗したら、`release_stuck` を記録して終える。2 段目は、1 段目が成功したときだけ動き、重なったリクエストが残っていれば CD を起動する。
+確かめは 2 段に分かれる。1 段目で、世代全体の取得と、リクエストごとの判定を行う。世代全体で取得か merge-tree が失敗したら、`release_stuck` を記録して終える。2 段目は、1 段目が成功したときだけ動き、積めるリクエストが残っていれば CD を起動する。
 
-土台は、固定した本番の SHA から始め、重なったと判定したリクエストの PR だけを積む。出し直しと先送りにしたリクエストの PR は積まないので、後ろのリクエストの判定は外したリクエストに左右されない。merge-tree の `--write-tree` が返すのはツリーなので、積むたびに `git commit-tree <ツリー> -p <土台> -p <PR の HEAD>` で一時のマージコミットを作り、それを次の土台にする。一時のコミットは参照を作らずに捨てる。
+Git が 2.41 より古く、`merge_check` が「確かめられない」を返すとき（#5231 の決定 6。設定を外した確かめに要る `--attr-source` が 2.41 で入った）は、失敗として扱わない。この設計では、1 段目の判定を飛ばし、これまでどおり世代のリクエストの PR をすべて、固定した本番の SHA と一緒に CD へ渡す。衝突があれば、これまでと同じく CD の組み立てが失敗し、`release_stuck` がオーガナイザーへ開く。確かめを飛ばしたことは世代の記録に残し、`ndf lanes status` のリクエストの警告に出す。これで、#5231 が想定する Git 2.38〜2.40 の環境でも、衝突の無い PR のまとめたリリースは今と同じに始められ、衝突したときの安全性も今より下がらない。取得の失敗と、衝突でない merge-tree の失敗は、Git の版によらず `release_stuck` のままにする。
+
+土台は、固定した本番の SHA から始め、積めると判定したリクエストの PR だけを積む。出し直しと先送りにしたリクエストの PR は積まないので、後ろのリクエストの判定は外したリクエストに左右されない。merge-tree の `--write-tree` が返すのはツリーなので、積むたびに `git commit-tree <ツリー> -p <土台> -p <PR の HEAD>` で一時のマージコミットを作り、それを次の土台にする。一時のコミットは参照を作らずに捨てる。
 
 ```mermaid
 sequenceDiagram
@@ -242,7 +246,7 @@ sequenceDiagram
         W->>G: 衝突なしなら commit-tree で仮の土台を進める
       end
       alt リクエストの PR がすべて衝突なし
-        W->>W: 重なった。仮の土台を土台にする
+        W->>W: 積める。仮の土台を土台にする
       else どれかの PR が衝突した
         W->>G: 衝突した PR を、固定した本番の SHA × 同じ PR の SHA で merge-tree
         alt 本番の SHA とも衝突する
@@ -255,9 +259,9 @@ sequenceDiagram
     end
     alt merge-tree が失敗した（衝突でない失敗）
       W->>W: release_stuck を記録して終える
-    else 判定がすべて終わり、重なったリクエストがある
-      W->>C: 重なった PR を prs で、固定した本番の SHA を --base-sha で起動
-    else 重なったリクエストが無い
+    else 判定がすべて終わり、積めるリクエストがある
+      W->>C: 積める PR を prs で、固定した本番の SHA を --base-sha で起動
+    else 積めるリクエストが無い
       W->>W: 起動しない
     end
   end
@@ -317,9 +321,14 @@ sequenceDiagram
 ### 決定 5: レーンの PR を止めずにマージできるよう、衝突をマージのプランの頭と組み立ての前の 2 か所で確かめる
 
 - 質問: マージの直前の検出を、レーンの PR と main の間にどう当てるか（要求の未決 2）
-- 選んだ案: 2 か所で確かめる。1 つ目は、レーンのマージのプランの最初のステップに `ndf ci base-check`（スプリントブランチ × マージ先）を置き、原因 `base_conflict` なら `base-sync` へ、原因 `base_merged` なら `push` へ進める。`base-check` を読み取りだけの検査として呼ぶと、衝突の無いマージ先の取り込みを push しないまま GitHub の古い HEAD で CI とリリースへ進むので、#5231 の `base_merged` の経路をそのまま `push` へつなぐ。2 つ目は、耐久ワークフローがまとめたリリースの組み立てを起動する前に、本番の先頭を SHA に固定し、その上へ世代の PR をリクエスト単位で merge-tree で重ねる。固定した SHA は CD へ渡し、CD はその上で組む。本番の先頭と衝突する PR を持つリクエストは `returned`（理由の種類 `base_conflict`）でレーンへ出し直し、レーンはマージのプランを `base-sync` から流し直す。重なったリクエストの PR とだけ衝突する PR を持つリクエストは、結果を書かずに次の世代へ残す
+- 選んだ案: 2 か所で確かめる。1 つ目は、レーンのマージのプランの最初のステップに `ndf ci base-check`（スプリントブランチ × マージ先）を置き、原因 `base_conflict` なら `base-sync` へ、原因 `base_merged` なら `push` へ進める。`base-check` を読み取りだけの検査として呼ぶと、衝突の無いマージ先の取り込みを push しないまま GitHub の古い HEAD で CI とリリースへ進むので、#5231 の `base_merged` の経路をそのまま `push` へつなぐ。2 つ目は、耐久ワークフローがまとめたリリースの組み立てを起動する前に、本番の先頭を SHA に固定し、その上へ世代の PR をリクエスト単位で merge-tree でマージしてみる。固定した SHA は CD へ渡し、CD はその上で組む。本番の先頭と衝突する PR を持つリクエストは `returned`（理由の種類 `base_conflict`）でレーンへ出し直し、レーンはマージのプランを `base-sync` から流し直す。本番の先頭とは衝突せず、先に積んだリクエストの PR とだけ衝突する PR を持つリクエストは、結果を書かずに次の世代へ残す
 - リクエスト単位で分ける: 1 件のリリースのリクエストは複数の PR を持ちうる。今の照会（`bundle_of`）は、組めない PR が 1 本でもあればリクエスト全体を出し直しにする。組み立ての前の確かめも同じく、1 本でも衝突すればリクエスト全体を出し直しか先送りにし、そのリクエストの PR は 1 本も組まない。一部の PR だけを組むと、残りの PR が未リリースのままリクエストが完了とみなされるためである。出し直しと先送りが同じリクエストで両方当たるときは、出し直しにする（レーンが解かないと次の世代でも組めないため）
 - 本番の SHA を固定して渡す: 今の CD は本番ブランチの先頭を自分で取り直す（`pull_pins.py`）。確かめと起動の間に別のマージが本番へ入ると、確かめた組と CD が組む組が変わり、衝突なしと判定した PR で組み立てが失敗する。CD は渡された SHA と本番の先頭が違えば組まずに `base_moved` を返し、耐久ワークフローは新しい先頭で確かめ直す
+- CD の入力の切り替え: 固定した SHA は、CD の workflow の新しい入力 `base_sha` で渡す。これまでの利用者の写し（[`ndf-release.yml`](../../plugins/ndf/skills/release/assets/workflows/ndf-release.yml) から作ったもの）は `step`・`prs`・`dispatch` などを受け、`base_sha` を受けない。GitHub は、定義に無い入力を付けた起動の要求を断る。そこで次のようにする
+  1. 配布するテンプレートと再利用する workflow（[`ndf-release-reusable.yml`](../../.github/workflows/ndf-release-reusable.yml)）に入力 `base_sha` を足し、再利用する workflow は `step=assemble` で入力が空でないときに `--base-sha` を渡す（入力 `prs` と同じ扱い）。どちらも、この変更を含む NDF の版のタグで配る
+  2. 起動の前の入力の確かめ: 耐久ワークフローは、組み立ての起動の前に、本番ブランチの CD の workflow の定義を Contents API で 1 回読み、入力 `dispatch`・`prs` があるかを確かめている（[`plan/release_assemble.py`](../../plugins/ndf/src/ndf/progress/plan/release_assemble.py) の `_blocker`）。この確かめに `base_sha` を足す。無ければ、承認を求める前に起動を止め、足りない入力を `release_stuck` で示す。読む回数は増えない
+  3. 導入済みの写しを更新する手順: release Skill の [`release-workflow.md`](../../plugins/ndf/skills/release/references/release-workflow.md) に、今の「入力 prs が無い写し」「入力 dispatch が無い写し」と同じ形で「入力 base_sha が無い写し」の手順を足す。手順は、写しの `NDF_TAG`（2 か所）をこの版のタグにし、入力 `base_sha` と再利用する workflow への受け渡しの 2 か所を足して、本番ブランチへ入れる
+  4. 切り替えの順: 利用者は、NDF をこの版へ上げた後、まとめたリリースを始める前に、3 の手順で写しを更新する。更新の前に始めたまとめたリリースは、2 の確かめで止まり、手順の案内を受ける。写しを先に更新しても、`NDF_TAG` が指すタグの再利用する workflow が `base_sha` を受けるので、古い版の NDF が `base_sha` を付けずに起動しても組み立ては今までどおり動く
 - 理由: レーンの PR は CD の組み立てで本番ブランチに入るので、組み立ての直前が本当の「マージの直前」である。まだ本番ブランチに入っていない PR どうしの衝突（p9 の `ratchet.json`）は、レーンの側の確かめでは見えない。先送りした PR は、先の PR が本番ブランチに入った後の世代で本番の先頭との衝突として見つかり、レーンが解く
 - 採らなかった案: #5231 のマージの直後の一巡を main へ広げる（レーンの PR は `ndf ci merge` でなく CD で main に入るので、一巡が起きない）
 - 採らなかった案: CD の組み立ての中で衝突を直す（入れた PR のファイルを承認の前に実行しない約束に反する。CD には修正担当がいない）
@@ -329,7 +338,8 @@ sequenceDiagram
 
   | 場所 | 通常の経路（衝突なし） | 衝突したとき |
   | --- | --- | --- |
-  | マージのプラン（1 回あたり） | `ndf ci base-check` の起動が 1 回増え、`conflict-check` の起動が 1 回減る（確かめられたときは打たない）。差し引き 0 回 | `base-sync`・`push`・`base-check` の起動がそれぞれ 1 回増える。作り直しでは一時の作業場所の作成と削除と、規則のコマンドが加わる |
+  | マージのプラン・マージ先を取り込み済み（1 回あたり） | `ndf ci base-check` の起動が 1 回増え、`conflict-check` の起動が 1 回減る（確かめられたときは打たない）。NDF の起動は差し引き 0 回。`base-check` の中で Git の起動が 5〜8 回（取得 1 回は 1 秒前後。merge-tree を打つときは一時の置き場の作成を足して 7〜8 回。#5231 の設計の「処理の回数」の値）増える。`conflict-check` が打っていた GitHub の照会 1 回は減る | `base-sync`・`push`・`base-check` の起動がそれぞれ 1 回増える。作り直しでは一時の作業場所の作成と削除と、規則のコマンドが加わる |
+  | マージのプラン・衝突なしでマージ先を今回取り込む（1 回あたり） | `base-check` が 2 回（取り込みの前と、push の後）、`push` が 1 回起動し、`conflict-check` の 1 回が減る。差し引きで `base-check` と `push` が 1 回ずつ増える。Git の起動は、`base-check` 2 回分（各 5〜8 回）と、マージのコミットの作成と push の分が増える。これまでのプランはマージ先を取り込まずに CI へ進んでいたので、この増分は取り込みの代償である | 同上 |
   | 組み立ての前（世代 1 回あたり） | 取得の `git fetch` が 1 回（本番ブランチと全 PR の HEAD をまとめて取る）。PR 1 本あたり `git merge-tree` が 1 回と `git commit-tree` が 1 回。GitHub の照会は今の `bundle_of` の 1 回の結果（PR の SHA）を使い、増やさない | 衝突した PR 1 本あたり、固定した本番の SHA との `git merge-tree` が 1 回増える |
   | 観測し直し | 同じ本番の SHA と PR の SHA の組は、世代の記録に残した判定を使い、Git を起動しない | 本番の先頭が動いたときだけ、その世代の取得と merge-tree を打ち直す |
 - 作り方: ライブラリやサービスを使う
@@ -341,13 +351,25 @@ sequenceDiagram
 - 質問: どのファイルをどのコマンドで作り直すかを、どこに持ち、だれが打つか（要求の前提 2）
 - 選んだ案: `workflow.merge_files` の要素を `{"paths", "run"}` の規則にする。`ndf ci base-sync` の `git merge` が衝突したら、次の手順で解く
   1. 規則は、マージ先の SHA に入っている `.ndf/project.json`（`git show <マージ先の SHA>:.ndf/project.json`）から読む。スプリントブランチの側の設定は読まない
-  2. 衝突したファイルがすべてどれかの規則の `paths` に当たり、どのファイルも両側（スプリントブランチとマージ先）に中身がある内容の衝突かを見る。片側で消したファイルの衝突（modify/delete）が 1 つでもあれば、消した意図を機械で判定できないので、規則を打たずに修正担当へ渡す
+  2. 衝突したパスに、保護するパス（下の「書き込みの範囲」）が 1 つでもあれば、規則を打たずに修正担当へ渡す。無ければ、衝突したファイルがすべてどれかの規則の `paths` に当たり、どのファイルも両側（スプリントブランチとマージ先）に中身がある内容の衝突かを見る。片側で消したファイルの衝突（modify/delete）が 1 つでもあれば、消した意図を機械で判定できないので、規則を打たずに修正担当へ渡す
   3. 当たれば、一時の作業場所で同じマージを行い、そのファイルにマージ先の側の中身を置き、当たった規則の `run` を設定の順に 1 回ずつ打つ
-  4. コマンドがすべて 0 で終わり、衝突が残らず、コマンドが変えた追跡済みのファイルと新しく作ったファイルが衝突したファイルの中に収まれば、マージのコミットを作り、レーンの作業場所をそこへ進める。範囲の外のファイルを変えていれば、コミットせず修正担当へ渡す
+  4. コマンドがすべて 0 で終わり、衝突が残らず、コマンドが変えた追跡済みのファイルと新しく作ったファイルが衝突したファイルの中に収まり、その中に保護するパスが無ければ、マージのコミットを作り、レーンの作業場所をそこへ進める。範囲の外のファイルか保護するパスを変えていれば、コミットせず修正担当へ渡す
   5. 1 つでも当たらなければ、規則を打たずに修正担当へ渡す
 - 実行の信頼元: `base-sync` はリリースの承認の前に動くので、スプリントブランチに書き込める人が、承認を経ずに NDF の実行者の権限でコマンドを打てる経路を作らない。規則は承認を経てマージ先に入った設定からだけ読み、作業ブランチが足した規則は使わない。`run` の各コマンドは先頭の語を `ndf` に限り、作り直しの規則を呼んでいる NDF 自身で打つ。作業ブランチの `scripts/` などのファイルを実行する経路は持たない。作業場所のファイルは、`ndf` のコマンドが読むデータとしてだけ扱う
-- モジュールの読み込み元: 同じ Python の実行ファイルで `-m ndf` を打つだけでは、作業ディレクトリと `PYTHONPATH` がモジュールの探索先に入り、候補の作業場所に置いた `ndf/` のパッケージが読み込まれうる。そこで、`sys.executable -I -m ndf <サブコマンド> ...` で起動する。`-I`（隔離モード）は、作業ディレクトリ・スクリプトのディレクトリ・`PYTHONPATH`・利用者の site-packages を探索先から外すので、`ndf` は導入済みの NDF の場所からだけ読み込まれる。起動するプロセスの作業ディレクトリは一時の作業場所にし、対象のリポジトリはデータのパスとして渡す。起動の引数に `-I` があることは、テストで確かめる（テスト設計の「I6・範囲と信頼元」）
-- 書き込みの範囲: `paths` に `.ndf/` の下と運用の指示書（`AGENTS.md`・`CLAUDE.md`）を書けないので、作り直しがそれらを書き換えて自動でコミットすることは無い。それらを含む衝突は修正担当が解き、PR の差分として今の承認ゲートで人が見る
+- 作り直し専用の実行経路: 規則のコマンドは、最初に起動する Python だけでなく、そのコマンドが起動する子と孫の Python まで、承認済みの NDF のコードと NDF の仮想環境の依存だけを読み込むようにする。たとえば `ndf check --write-spec` は、[`checks/lint.py`](../../plugins/ndf/src/ndf/checks/lint.py) から `sys.executable -m ruff` を隔離なしで起動するので、最初の Python だけを隔離しても、一時の作業場所に置いた `ruff/` のパッケージが読み込まれうる。そこで、規則の `run` の 1 コマンド（`["ndf", <サブコマンド>, ...]`）を、次の起動の形と環境で打つ
+  - 起動の形: `[sys.executable, "-m", "ndf", <サブコマンド>, ...]`。`sys.executable` は作り直しを呼んでいる NDF の Python（標準ランチャーが用意した NDF の仮想環境の Python）である。作業ディレクトリは一時の作業場所にし、対象のリポジトリはデータのパスとして渡す
+  - 信頼する読み込み元: 作り直しを呼んでいる NDF のパッケージの場所（`ndf.__file__` の 2 つ上のディレクトリの絶対パス）である。標準ランチャー（[`bin/ndf`](../../plugins/ndf/bin/ndf)）は `PYTHONPATH` に `<プラグインの根>/src` を足して NDF を読み込み、[`pyproject.toml`](../../plugins/ndf/pyproject.toml) は `package = false` なので仮想環境に `ndf` は入っていない。そのため、読み込み元は仮想環境からでなく、この絶対パスで指定する。このパスがレーンの作業場所か一時の作業場所の中にあれば、規則を打たずに修正担当へ渡す
+  - 環境: 呼び出し元の、名前が `PYTHON` で始まる変数を引き継がず、次の表の 3 つだけを置く。環境は子と孫へ引き継がれるので、規則のコマンドが起動する Python にも同じ制限が効く。あわせて `PATH` から、相対パスの要素と、レーンの作業場所か一時の作業場所の中を指す要素を除く
+
+    | 変数 | 値 | 効き目 |
+    | --- | --- | --- |
+    | `PYTHONSAFEPATH` | `1` | `-m` で起動したときの作業ディレクトリと、スクリプトで起動したときのスクリプトのディレクトリを、探索先に足さない（Python 3.11 以降。NDF は 3.11 以上を求める） |
+    | `PYTHONPATH` | 信頼する読み込み元の絶対パスだけ | `ndf` をそこからだけ読み込む。呼び出し元の値は足さない |
+    | `PYTHONNOUSERSITE` | `1` | 利用者の site-packages を探索先に入れない |
+
+  - `-I`（隔離モード）を使わない理由: `-I` は `PYTHONPATH` も探索先から外すので、標準ランチャーで導入した環境では `ndf` を読み込めない。また、`-I` は付けた Python にしか効かず、子が起動する Python には効かない。環境変数で決めれば、最初の Python と子と孫の Python に同じ制限が効く
+  - 確かめ方: テストでは起動の手を差し替え、起動の引数と環境（表の 3 つの変数と `PATH`）を確かめる（子のプロセスは起動しない。テスト設計の「I6・実行経路」）。あわせて実装の PR で 1 回、標準ランチャーが用意した環境で、一時の作業場所に `ndf/__init__.py` と `ruff/__init__.py`（読み込まれたら印のファイルを書くもの）を置いて `ndf check --write-spec` の規則を流し、どちらも読み込まれないことを手で確かめ、結果を PR の本文に書く
+- 書き込みの範囲: 保護するパスは、`.ndf/` の下と、どの階層にある運用の指示書（`AGENTS.md`・`CLAUDE.md`）でもある。保護は 3 か所で確かめる。設定の検査は、保護するパスを直に指す `paths` を断る。ただし `*` や `**/*.md` のような gitignore の書式の広いパターンは保護するパスにも当たりうるので、設定の検査だけでは足りない。そこで、規則を打つ前に実際に衝突したパスを照合し（上の手順 2）、コマンドの後にも変えたファイルを照合する（上の手順 4）。どちらかで保護するパスが 1 つでもあれば、作り直しをせず修正担当へ渡す。修正担当が解いた変更は、PR の差分として今の承認ゲートで人が見る
 - 理由: 作り直すファイルとコマンドはプロジェクトごとに違う。このリポジトリで作り直すファイルとコマンドは、「このリポジトリだけの事情」の表が正本で、`ratchet.json`・`commands.md`・`ndf-settings.md` を `ndf check --write-spec` で、用語集の文書を `ndf records glossary render` で作る。マージ先の側の中身を置いてから打てば、衝突のマーカーを読めないコマンドでも動く。`base-sync` はユニットとスプリントの両方が使う部品なので、1 か所で両方に効く
 - 採らなかった案: Git のマージドライバ（`.gitattributes`）で解く（クローンごとに `git config` の登録が要り、登録の無いクローンでは黙って働かない。用語集の取り込みの決定 2 と同じ理由。 [ndf-glossary-merge.md](../../docs/specifications/ndf-glossary-merge.md) ）
 - 採らなかった案: 作り直しのコマンドを NDF に組み込む（ファイルとコマンドがプロジェクトごとに違い、ほかのリポジトリで使えない）
@@ -372,8 +394,9 @@ sequenceDiagram
 - 質問: 計画の DB に既に書かれた触る場所の事象（`touches_found` など）と、開いたままの重なりの知らせをどう扱うか
 - 選んだ案: 記録は書き換えない。畳み込みは、廃止した種類の事象（`touches_found`・`touches_retry`・`touches_compared`・`merge_files_set`）を読み飛ばす。レーンの行の `touches` の値も読まない。開いたままの重なりの知らせは、耐久ワークフローが「重なりの知らせを廃止した（#5629）」の理由で閉じる
 - 自動で足した `after` と人が書いた `after` の境界: 旧い版の既定の順序は、`after` の全体を書いた `lane_changed` に `rule: "default_order"` と足した参照（`ref`）を添えて記録していた（[`plan/run_order.py`](../../plugins/ndf/src/ndf/progress/plan/run_order.py) の `write_order`）。今の畳み込みは、この記録から「既定の順序が足した組」（`default_after`）を求めている。オーガナイザーが `rule` の無い `lane_changed` で `after` を書き直すと組を手放し、その時点の `after` はすべて人が書いたものとして扱う。この設計では、畳み込みはこの組を引き続き求め、待ちの判定と `ndf lanes status` に使う `after` から、組に残った参照を除く。人が書いた参照は理由が無くても残す（`reason: null`）
+- 旧い割り当てが書いた `after`: 旧い版の割り当て（[`plan/run.py`](../../plugins/ndf/src/ndf/progress/plan/run.py) の `write_assign`）は、同じリポジトリの終わっていないレーンをすべて `after` に入れて、レーンを `lane_added` で足していた。この記録は `rule` を持たないが、書き手が耐久ワークフロー（`model.WORKFLOW_ACTOR`）で、割り当てた課題 `idle` を持つ（[`plan/__init__.py`](../../plugins/ndf/src/ndf/progress/plan/__init__.py) の `assign_lane`）。この設計では、畳み込みは、書き手が耐久ワークフローで `idle` を持つ `lane_added` の `after` の参照をすべて、既定の順序と同じ「自動で足した組」に入れる。その後の扱いは既定の順序の組と同じで、オーガナイザーが `rule` の無い `lane_changed` で `after` を書き直せば組を手放し、その時点の `after` を人が書いたものとして残す。付け替えでは上の規則で組を引き継ぐ。これで、版上げをまたいだ割り当てのレーンは、意味の依存の無い先のレーンを待たずに実装へ進み、後から人が明示した依存は待ちに残る
 - 付け替え（`lane add --replace`）の扱い: 付け替えは、行を別のレーンへ移し、ほかのレーンの `after` を移した先の行へ書き直す。記録は `moved_from`（移した元の行）を持つ `lane_changed` である（[`plan/__init__.py`](../../plugins/ndf/src/ndf/progress/plan/__init__.py) の `_replace_afters`・`_add_drafts`）。今の畳み込み（`fold._default_after`）は、この記録で組を手放さないが、`after` に残った参照の組だけを持つ。そのため、自動で足した参照が移した先の行へ書き直されると、書き直した後の参照は組から落ち、人が書いたものとして待ちに残る。この設計では、畳み込みは `moved_from` を持つ `lane_changed` で、書き直す前と後の `after` を比べ、組に入っていた参照から書き直された参照（移した元の行を指していた参照の書き直し先と、移した元のレーン全体を指す参照に足した移した先の行）を組として引き継ぐ。付け替えで足したレーンの `after` のうち、移した元のレーンの組の参照を写したものも、足したレーンの組として持つ
-- 版上げをまたぐ書き手の交代: 版上げの前から動くレーンのプロセスは、旧い版のまま同じ計画の DB を読み書きする。記録の `after` は文字列の並びのまま書き、理由は別のキー `after_reasons` に書くので、旧い版のプロセスは新しい版の書いた記録を読める。旧い版の耐久ワークフローが重なりの知らせを開いても、新しい版の耐久ワークフローが次の読み直しで閉じる（I7）。旧い版のプロセスが既定の順序で足した `after` も、上の境界の規則で待ちから除かれる
+- 版上げをまたぐ書き手の交代: 版上げの前から動くレーンのプロセスは、旧い版のまま同じ計画の DB を読み書きする。記録の `after` は文字列の並びのまま書き、理由は別のキー `after_reasons` に書くので、旧い版のプロセスは新しい版の書いた記録を読める。旧い版の耐久ワークフローが重なりの知らせを開いても、新しい版の耐久ワークフローが次の読み直しで閉じる（I7）。旧い版のプロセスが既定の順序か割り当てで足した `after` も、上の境界の規則で待ちから除かれる
 - 理由: 記録はジャーナルで、書き換えると再開と調べ直しの元が変わる。開いた知らせを残すと、計画は回答の無いリクエストを待ち続け、完了しない。自動で足した `after` を待ちに残すと、触る場所の予測だけを理由に待ち続ける
 - 採らなかった案: 移行のコマンドで記録から廃止した事象を消す（ジャーナルを書き換え、動いている計画の再開に影響する）
 - 採らなかった案: 記録の `after` を `{"ref", "reason"}` の並びで書く（旧い版のプロセスが読めず、版上げの前から動くレーンが同じ計画を続けられない）
@@ -386,7 +409,7 @@ sequenceDiagram
 - 選んだ案: 2 つの移行のコマンドで移す。どちらも、機械で変えられる項目は変え、人が決める項目は変えずに一覧で出力する。計画のファイルは元のファイルを残して別のファイルへ書き、設定は今の `ndf settings migrate` の承認の手順で書く
   | コマンド | 対象と変える項目 | 書き込み先 | 出力して人が決める項目 |
   | --- | --- | --- | --- |
-  | `ndf lanes migrate <並列開発計画> [<スプリント実行計画> ...] --out <出力先のディレクトリ>` | 引数の並びは `ndf lanes init` と同じで、並列開発計画が `sprint_plan` で指すスプリント実行計画のファイルを続けて渡す。ファイルの種類は中身の形で見分ける（`lanes` を持てば並列開発計画、`works` を持てばスプリント実行計画）。並列開発計画では、レーンの `touches`・`touches_from_design` を消し、レーンの文字列の `after` を `{"ref": "<元の文字列>", "reason": ""}` にする。スプリント実行計画では、作業の `touches` だけを消し、作業の `after`（同じ計画の作業の名前の文字列）は変えない | `--out` のディレクトリへ、元と同じファイル名で書く。元のファイルは書き換えない。`--out` が元のファイルのディレクトリと同じなら断る | 理由が空の `after` の一覧（ファイル・レーン・参照）。利用者は、出力したファイルで理由を書くか、意味の依存でなければその `after` を消し、そのファイルを `lanes init` へ渡す。理由が空のまま渡すと、`lanes init` が I3 で断る |
+  | `ndf lanes migrate <並列開発計画> [<スプリント実行計画> ...] --out <出力先のディレクトリ>` | 引数の並びは `ndf lanes init` と同じで、並列開発計画が `sprint_plan` で指すスプリント実行計画のファイルを続けて渡す。ファイルの種類は中身の形で見分ける（`lanes` を持てば並列開発計画、`works` を持てばスプリント実行計画）。並列開発計画では、レーンの `touches`・`touches_from_design` を消し、レーンの文字列の `after` を `{"ref": "<元の文字列>", "reason": ""}` にする。スプリント実行計画では、作業の `touches` だけを消し、作業の `after`（同じ計画の作業の名前の文字列）は変えない | `--out` のディレクトリへ、元と同じファイル名で書く。元のファイルは書き換えない。書き込みの前に次を確かめ、1 つでも当たれば何も書かずに断る。`--out` がどれかの元のファイルのディレクトリと同じ。入力に同じファイル名が 2 つ以上ある（別のディレクトリの同名のスプリント実行計画など。断る文に重なったファイル名と元のパスを出す）。`--out` に同じ名前のファイルが既にある。並列開発計画の `sprint_plan` は、ファイルのパスでなくスプリント実行計画の名前（中の `name`）で指し、`lanes init` へ続けて渡したファイルから名前で探す（[`plan/__init__.py`](../../plugins/ndf/src/ndf/progress/plan/__init__.py) の `lane_seeds`）。移行は `name` を変えないので、参照は書き換えない。代わりに、`lanes init` へ渡す出力のファイルのパスを、並列開発計画・スプリント実行計画の順に出力する | 理由が空の `after` の一覧（ファイル・レーン・参照）。利用者は、出力したファイルで理由を書くか、意味の依存でなければその `after` を消し、そのファイルを `lanes init` へ渡す。理由が空のまま渡すと、`lanes init` が I3 で断る |
   | `ndf settings migrate`（今のコマンドに足す） | 文字列の `workflow.merge_files` の要素を消す（重なりから外すだけの値で、新しい形では読む処理が無い） | 今の `ndf settings migrate` と同じく、`--apply` の無い実行は消す値を含む差分（JSON Patch の `test` と `remove`）とハッシュを示すだけで書かない。`--apply <ハッシュ>` の実行は差分を作り直し、ハッシュが一致したときだけ書く | 消したパターンの一覧。作り直すコマンドがあるファイルなら、人が `{"paths", "run"}` の規則として書き足す |
 - 設定の承認: `.ndf/project.json` の書き換えは、利用者の設定の書き換えなので人の承認が要る（共通原則 C7）。今の `ndf settings migrate` は、差分を示す実行と承認したハッシュで書く実行を分けている（[`domains/settings/cli.py`](../../plugins/ndf/src/ndf/domains/settings/cli.py)）。`workflow.merge_files` の削除も、この改名表の手順へ項目の削除として足し、別の書き込みの経路を作らない
 - 計画のファイルを別のファイルへ書く理由: 移行の直後の計画は、理由が空の `after` を持つので、そのままでは `lanes init` に通らない。元のファイルを上書きすると、利用者は移行の前の計画と、消した `touches` を比べられなくなる。計画のファイルは利用者が手で直してから使うので、承認のハッシュは使わず、元を残すことで戻せるようにする
@@ -410,8 +433,9 @@ sequenceDiagram
 | 旧い形の計画のファイルと設定 | `lanes init` と設定の読み込みが断る | 断る文に移行のコマンドを出す（決定 9）。手順書（`parallel-plan.md`・`sprint-plan.md`）の例を同じ変更で直す |
 | 同じファイルを大きく変える 2 本のレーン | 同時に流れ、後のレーンが衝突を解く | マージの直前の確かめが見つけ、作り直しか修正担当が解く（決定 1 の代償） |
 | 先送りした PR | 1 世代遅れてリリースされる | 決定 5 の代償。`ndf lanes status` のリクエストに残るので、オーガナイザーが見える |
-| 作り直しのコマンドが別のファイルも書き換える | マージのコミットに意図しない変更が入る | 衝突したファイルの外を変えたらコミットせず、修正担当へ渡す（決定 6）。`.ndf/` と運用の指示書は規則に書けない |
-| スプリントブランチの変更が作り直しのコマンドを差し替える | 承認の前に、承認を経ていないコマンドが NDF の実行者の権限で動く | 規則はマージ先の設定から読み、コマンドは NDF 自身に限る（決定 6） |
+| 作り直しのコマンドが別のファイルも書き換える | マージのコミットに意図しない変更が入る | 衝突したファイルの外を変えたらコミットせず、修正担当へ渡す（決定 6） |
+| 広いパターンの規則が `.ndf/` か運用の指示書の衝突に当たる | 人の承認を経ずに、設定や指示書が作り直されてコミットされる | 規則を打つ前に衝突したパスを、コミットの前に変えたファイルを照合し、保護するパスが 1 つでもあれば修正担当へ渡す（決定 6） |
+| スプリントブランチの変更が作り直しのコマンドを差し替える | 承認の前に、承認を経ていないコマンドが NDF の実行者の権限で動く | 規則はマージ先の設定から読み、コマンドは NDF 自身に限る。規則のコマンドと子孫の Python は、作り直し専用の環境で、信頼する読み込み元と NDF の仮想環境からだけ読み込む（決定 6） |
 | マージ先で消したファイルの衝突 | 作り直しで消したファイルが復活する | 両側に中身がある衝突だけを作り直し、消した側があれば修正担当へ渡す（決定 6） |
 | 確かめと CD の起動の間に本番へ別のマージが入る | 確かめた組と CD の組が変わる | 固定した本番の SHA を CD へ渡し、動いていれば組まずに確かめ直す（決定 5） |
 | #5231 の実装 | 同じ `ci_base_check.py`・`merge.json`・`steps.json` を触る | 決定 7 のとおり #5231 の後に実装する |
@@ -457,29 +481,34 @@ sequenceDiagram
 | 受け入れ条件 7 | レビューする人が `parallel-plan.md` を読んで確かめる（手動。要求の検証手段のとおり） | — |
 | 受け入れ条件 8 | スプリントブランチとマージ先が字面の衝突をする作業場所で、マージのプランが `base-check` の後に `base-sync` へ進み、止まらない。マージ先が `main` 以外の設定でも、PR のマージ先と取り込むブランチが同じになる | `base-check` を置かない・衝突を `ok` と読む・マージ先を `main` に固定する |
 | 受け入れ条件 8・`base_merged` | `base-check` がマージのコミットを作ったら、プランが `push` へ進み、push した HEAD で `base-check` をやり直してから CI へ進む | `base_merged` を `ok` と読んで push せずに CI へ進む |
-| 受け入れ条件 8・I5 | 固定した本番の SHA とだけ衝突する PR を持つリクエストは出し直し（`base_conflict`）になり、重なった PR とだけ衝突する PR を持つリクエストは次の世代へ残り、残りのリクエストの PR だけで組み立てを起動する。2 本目以降を積むときは一時のマージコミットを土台にする | 確かめをせずに全 PR を渡す・先送りを出し直しと取り違える・ツリーの ID を次の土台に使う |
+| 受け入れ条件 8・I5 | 固定した本番の SHA とだけ衝突する PR を持つリクエストは出し直し（`base_conflict`）になり、先に積んだ PR とだけ衝突する PR を持つリクエストは次の世代へ残り、残りのリクエストの PR だけで組み立てを起動する。2 本目以降を積むときは一時のマージコミットを土台にする | 確かめをせずに全 PR を渡す・先送りを出し直しと取り違える・ツリーの ID を次の土台に使う |
 | I5・リクエスト単位 | 2 本の PR を持つリクエストの 1 本だけが衝突すると、もう 1 本も組み立てに渡さず、リクエスト全体が出し直しか先送りになる。外したリクエストの PR は、後ろのリクエストの土台に積まれない | 一部の PR だけを渡す・外した PR を土台に積む |
 | I5・世代の失敗 | 取得か merge-tree が失敗した世代では `release_stuck` を記録し、CD を起動しない | 失敗した世代でも CD を起動する |
+| I5・古い Git | `merge_check` が「確かめられない」（Git が 2.41 より古い。起動の手を差し替えて返す）とき、世代のリクエストの PR をすべて固定した本番の SHA と一緒に CD へ渡し、確かめを飛ばした警告を記録する | 古い Git の世代を `release_stuck` にする・警告を残さない |
 | I5・本番の固定 | CD へ固定した本番の SHA が渡り、本番の先頭が動いていれば CD は `base_moved` で組まず、次の観測で新しい先頭で確かめ直す。同じ SHA の組の判定は観測し直しても打ち直さない | CD が本番の先頭を取り直して組む・同じ組を毎回打ち直す |
+| I5・CD の入力 | CD の workflow の定義に入力 `base_sha` が無いと、組み立てを起動せず、足りない入力と「入力 base_sha が無い写し」の手順を示す。入力があれば `base_sha` を付けて起動する | 入力の無い写しへ `base_sha` を付けて起動する・入力の確かめから `base_sha` を落とす |
 | 出し直しの受け口 | `returned(base_conflict)` を受けると元のリクエストが閉じ、同じ元のリクエストの ID を 2 回読んでもマージのプランは 1 回だけ `base-sync` から流れる。「起動待ち」の記録を書いた後、起動の前に止めて読み直すと、プランが起動される。起動した後、「起動済み」にする前に止めて読み直しても、2 本目は起動されない。新しいリクエストは push の後の HEAD で開く | 出し直しのたびにプランを重ねて起動する・記録があるだけで起動を飛ばす・古い HEAD で提示を作り直す |
 | 受け入れ条件 9・I6 | 衝突したファイルがすべて規則に当たるとき、規則のコマンドが打たれ、修正担当を起動せずにマージのコミットができる | 規則に当たらないファイルが混じっても規則で解く・コマンドの失敗でもコミットする |
 | I6・失敗のときの状態 | 規則のコマンドが失敗すると、レーンの作業場所に `base-sync` の作った未解決の index と作業ツリー（衝突のマーカー）が残ったまま `fix-base` へ進む | 片側の中身で上書きした作業場所を渡す |
-| I6・範囲と信頼元 | コマンドが衝突したファイルの外を変えるとコミットしない。スプリントブランチだけが足した規則は使われない。先頭が `ndf` でない `run` と、`.ndf/` の下か運用の指示書を指す `paths` は設定の検査で断られる。マージ先で消したファイルの衝突は作り直さず `fix-base` へ進む。規則のコマンドを起動する引数は `sys.executable -I -m ndf` で始まる（子のプロセスは起動せず、起動の手を差し替えて引数を確かめる） | 範囲の外の変更をコミットする・作業ブランチの設定を読む・消したファイルを作り直す・`-I` を外して作業場所の `ndf/` を読み込める起動にする |
+| I6・範囲と信頼元 | コマンドが衝突したファイルの外を変えるとコミットしない。スプリントブランチだけが足した規則は使われない。先頭が `ndf` でない `run` と、`.ndf/` の下か運用の指示書を直に指す `paths` は設定の検査で断られる。マージ先で消したファイルの衝突は作り直さず `fix-base` へ進む | 範囲の外の変更をコミットする・作業ブランチの設定を読む・消したファイルを作り直す |
+| I6・保護するパス | `paths` が `*` の規則があっても、衝突したパスに `.ndf/project.json` か下の階層の `AGENTS.md` があれば、規則のコマンドを打たずに `fix-base` へ進む。衝突したファイルが規則に当たっていても、コマンドが保護するパスを変えればコミットしない | 設定の検査だけで保護する・衝突したパスを照合しない |
+| I6・実行経路 | 規則のコマンドを起動する引数が `sys.executable -m ndf` で始まり、環境の `PYTHONSAFEPATH` が `1`、`PYTHONPATH` が信頼する読み込み元の絶対パスだけ、`PYTHONNOUSERSITE` が `1` で、`PATH` に相対パスと作業場所の中の要素が無い。信頼する読み込み元が作業場所の中にあれば規則を打たない（子のプロセスは起動せず、起動の手を差し替えて引数と環境を確かめる）。標準ランチャーの環境で、作業場所に置いた `ndf/` と `ruff/` が読み込まれないことは、実装の PR で 1 回手で確かめる | `-I` を付けて標準ランチャーの環境で `ndf` を読めなくする・`PYTHONSAFEPATH` を外して孫の `-m ruff` が作業場所の `ruff/` を読める起動にする・呼び出し元の `PYTHONPATH` を引き継ぐ |
 | 受け入れ条件 10 | I19 と I21 に当たる計画が、今と同じ理由で断られる | I13 と一緒に I19・I21 の検査を外す |
 | 受け入れ条件 11 | ベースブランチの遅れの知らせの判定が、今と同じ入力で同じ結果になる | 観測の手と一緒に遅れの判定を外す |
 | I7 | 旧い記録で開いた `touches_overlap` が、次の読み直しで理由付きで閉じ、計画が完了できる | 閉じる処理を置かない |
 | 決定 8 | 廃止した種類の事象を含む旧い計画の記録を畳み込んでも失敗しない | 畳み込みが知らない種類で止まる |
 | 決定 8・旧い `after` の境界 | 旧いイベントの列（オーガナイザーが書いた `after` の後に、`rule: "default_order"` の `lane_changed` が参照を足す）を再生すると、待ちと `ndf lanes status` の `after` にはオーガナイザーの参照だけが残る。その後オーガナイザーが `rule` の無い `lane_changed` で書き直した参照は残る | 自動で足した参照で待つ・人が書いた参照まで除く |
+| 決定 8・旧い割り当て | 旧いイベントの列（耐久ワークフローが `idle` 付きの `lane_added` で、終わっていないレーン `a`・`b` を `after` に入れてレーン `w` を足す）を再生すると、`w` の待ちと `ndf lanes status` の `after` に `a`・`b` が出ない。その後オーガナイザーが `rule` の無い `lane_changed` で `w` の `after` を `a` に書き直すと、`a` は待ちに残る | 割り当ての参照で待つ・人が後から書いた参照まで除く・オーガナイザーが足したレーンの `after` を除く |
 | 決定 8・付け替え | 旧いイベントの列（`rule: "default_order"` が行 `x/r2` を足した後に、`lane add --replace` が `x/r2` を `y/r1` へ移す `moved_from` 付きの `lane_changed`）を再生すると、書き直した後の `y/r1` も待ちと `ndf lanes status` の `after` に出ない。付け替えで足したレーン `y` が移した元のレーンから写した自動の参照も出ない | 付け替えの後の参照を人が書いたものとして待つ |
 | 決定 8・版の交代 | 新しい版が書いた `lane_changed`（`after` と `after_reasons`）を、旧い版の畳み込みの形（`after` を文字列の並びとして読む）で読める | 記録の `after` をオブジェクトの並びで書く |
-| 決定 9・計画 | `ndf lanes migrate` に並列開発計画とスプリント実行計画を渡すと、並列開発計画のレーンの `touches` を消して文字列の `after` を理由の空の要素にし、スプリント実行計画の作業の `touches` だけを消して作業の `after` の文字列を残す。書いた先は `--out` で、元のファイルは変わらない。理由の空の `after` の一覧が出る | 移行のコマンドが理由を埋める・項目を黙って落とす・スプリント実行計画の作業の `after` を変える・元のファイルを上書きする |
+| 決定 9・計画 | `ndf lanes migrate` に並列開発計画とスプリント実行計画を渡すと、並列開発計画のレーンの `touches` を消して文字列の `after` を理由の空の要素にし、スプリント実行計画の作業の `touches` だけを消して作業の `after` の文字列を残す。書いた先は `--out` で、元のファイルは変わらない。理由の空の `after` の一覧と、`lanes init` へ渡す出力のパスが出る。別のディレクトリにある同名の 2 つのファイルを渡すか、`--out` に同名のファイルが既にあると、何も書かずに断られる | 移行のコマンドが理由を埋める・項目を黙って落とす・スプリント実行計画の作業の `after` を変える・元のファイルを上書きする・同名の出力を上書きする |
 | 決定 9・設定 | `ndf settings migrate` を `--apply` 無しで打つと、文字列の `workflow.merge_files` の削除を含む差分とハッシュが出て、設定は変わらない。そのハッシュで `--apply` すると消える。示した後に設定が変わってから同じハッシュで `--apply` すると断られる | 示すだけの実行で書く・承認した後に変わった差分を書く |
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5629 | 実装する | — | `plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/waits.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/lift.py`（削除）、`plugins/ndf/src/ndf/progress/lane/merge_files.py`（移す）、`plugins/ndf/src/ndf/core/merge_files.py`（新設）、`plugins/ndf/src/ndf/ci_merge_files.py`（新設）、`plugins/ndf/src/ndf/ci_base_check.py`（#5231 で新設したものを変える）、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/cli_parser.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/run_acts.py`、`plugins/ndf/src/ndf/progress/plan/run_snapshot.py`、`plugins/ndf/src/ndf/progress/plan/run_state.py`、`plugins/ndf/src/ndf/progress/plan/run_order.py`（削除）、`plugins/ndf/src/ndf/progress/plan/run_merged.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/src/ndf/progress/plan/external.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`（削除）、`plugins/ndf/src/ndf/progress/plan/touches_decide.py`（削除）、`plugins/ndf/src/ndf/progress/plan/touches_peers.py`（削除）、`plugins/ndf/src/ndf/progress/plan/merge_sync.py`（削除）、`plugins/ndf/src/ndf/progress/plan/release_assemble.py`、`plugins/ndf/src/ndf/progress/plan/release_ports.py`、`plugins/ndf/src/ndf/progress/gate/lane_notice.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/domains/release/cli_args.py`、`plugins/ndf/src/ndf/domains/release/pull_pins.py`、`plugins/ndf/src/ndf/domains/settings/renames.py`、`plugins/ndf/src/ndf/domains/settings/cli.py`、`plugins/ndf/contracts/causes/base_moved.json`（新設）、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/contracts/limits.py`、`plugins/ndf/contracts/workflow/parallel-plan.schema.json`、`plugins/ndf/contracts/workflow/sprint-plan.schema.json`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/schemas/io/lanes.result.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/contracts/limits/parallel-run.touches.json`（削除）、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/contracts/schemas/project-workflow.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/templates/merge.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md`、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`.ndf/project.json`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_order.py`、`plugins/ndf/tests/progress/test_lane_scope.py`、`plugins/ndf/tests/progress/test_lane_lift_same_repo.py`（削除）、`plugins/ndf/tests/progress/test_lane_fold_dispatch.py`、`plugins/ndf/tests/progress/test_lane_machine_read_indexed.py`、`plugins/ndf/tests/progress/test_merge_files.py`、`plugins/ndf/tests/progress/merge_files_this_repo.json`、`plugins/ndf/tests/progress/test_plan_touches.py`（削除）、`plugins/ndf/tests/progress/test_plan_touches_retry.py`（削除）、`plugins/ndf/tests/progress/test_plan_touches_scan.py`（削除）、`plugins/ndf/tests/progress/test_plan_run_order.py`（削除）、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_assign.py`、`plugins/ndf/tests/progress/test_plan_set.py`、`plugins/ndf/tests/progress/test_plan_lane_add.py`、`plugins/ndf/tests/progress/test_plan_change_prelude.py`、`plugins/ndf/tests/progress/test_plan_external.py`、`plugins/ndf/tests/progress/test_plan_held_status.py`、`plugins/ndf/tests/progress/test_plan_progress_events.py`、`plugins/ndf/tests/progress/test_plan_release_assemble.py`、`plugins/ndf/tests/progress/test_plan_run_release.py`、`plugins/ndf/tests/progress/test_run_hold.py`、`plugins/ndf/tests/progress/gate/test_gate_design_record.py`、`plugins/ndf/tests/support/plan_decls.py`、`plugins/ndf/tests/support/sprint_fixture.py`、`plugins/ndf/tests/adapters/test_ci_merge_files.py`（新設）、`plugins/ndf/tests/progress/test_plan_release_precheck.py`（新設）、`plugins/ndf/tests/progress/test_plan_after_reason.py`（新設）、`plugins/ndf/tests/progress/test_plan_migrate.py`（新設）、`plugins/ndf/tests/domains/release/test_release_assemble_pulls.py`、`plugins/ndf/tests/domains/settings/test_settings_migrate_merge_files.py`（新設） |
+| #5629 | 実装する | — | `plugins/ndf/src/ndf/progress/lane/rules.py`、`plugins/ndf/src/ndf/progress/lane/waits.py`、`plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/__init__.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/lift.py`（削除）、`plugins/ndf/src/ndf/progress/lane/merge_files.py`（移す）、`plugins/ndf/src/ndf/core/merge_files.py`（新設）、`plugins/ndf/src/ndf/ci_merge_files.py`（新設）、`plugins/ndf/src/ndf/ci_base_check.py`（#5231 で新設したものを変える）、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/progress/plan/cli_parser.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/run_acts.py`、`plugins/ndf/src/ndf/progress/plan/run_snapshot.py`、`plugins/ndf/src/ndf/progress/plan/run_state.py`、`plugins/ndf/src/ndf/progress/plan/run_order.py`（削除）、`plugins/ndf/src/ndf/progress/plan/run_merged.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/src/ndf/progress/plan/external.py`、`plugins/ndf/src/ndf/progress/plan/touches.py`（削除）、`plugins/ndf/src/ndf/progress/plan/touches_decide.py`（削除）、`plugins/ndf/src/ndf/progress/plan/touches_peers.py`（削除）、`plugins/ndf/src/ndf/progress/plan/merge_sync.py`（削除）、`plugins/ndf/src/ndf/progress/plan/release_assemble.py`、`plugins/ndf/src/ndf/progress/plan/release_ports.py`、`plugins/ndf/src/ndf/progress/gate/lane_notice.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/domains/release/cli_args.py`、`plugins/ndf/src/ndf/domains/release/pull_pins.py`、`plugins/ndf/skills/release/assets/workflows/ndf-release.yml`、`.github/workflows/ndf-release-reusable.yml`、`plugins/ndf/skills/release/references/release-workflow.md`、`plugins/ndf/src/ndf/domains/settings/renames.py`、`plugins/ndf/src/ndf/domains/settings/cli.py`、`plugins/ndf/contracts/causes/base_moved.json`（新設）、`plugins/ndf/src/ndf/progress/gate/release.py`、`plugins/ndf/src/ndf/progress/store.py`、`plugins/ndf/src/ndf/contracts/limits.py`、`plugins/ndf/contracts/workflow/parallel-plan.schema.json`、`plugins/ndf/contracts/workflow/sprint-plan.schema.json`、`plugins/ndf/contracts/workflow/progress.json`、`plugins/ndf/contracts/schemas/io/lanes.result.schema.json`、`plugins/ndf/contracts/schemas/io/lanes.args.schema.json`、`plugins/ndf/contracts/schemas/limits.schema.json`、`plugins/ndf/contracts/limits/parallel-run.touches.json`（削除）、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/contracts/schemas/project-workflow.schema.json`、`plugins/ndf/skills/development-workflow/schemas/project.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/templates/merge.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`plugins/ndf/skills/development-workflow/references/parallel-cross-repo.md`、`plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`.ndf/project.json`、`plugins/ndf/tests/progress/test_lane.py`、`plugins/ndf/tests/progress/test_lane_order.py`、`plugins/ndf/tests/progress/test_lane_scope.py`、`plugins/ndf/tests/progress/test_lane_lift_same_repo.py`（削除）、`plugins/ndf/tests/progress/test_lane_fold_dispatch.py`、`plugins/ndf/tests/progress/test_lane_machine_read_indexed.py`、`plugins/ndf/tests/progress/test_merge_files.py`、`plugins/ndf/tests/progress/merge_files_this_repo.json`、`plugins/ndf/tests/progress/test_plan_touches.py`（削除）、`plugins/ndf/tests/progress/test_plan_touches_retry.py`（削除）、`plugins/ndf/tests/progress/test_plan_touches_scan.py`（削除）、`plugins/ndf/tests/progress/test_plan_run_order.py`（削除）、`plugins/ndf/tests/progress/test_plan.py`、`plugins/ndf/tests/progress/test_plan_assign.py`、`plugins/ndf/tests/progress/test_plan_set.py`、`plugins/ndf/tests/progress/test_plan_lane_add.py`、`plugins/ndf/tests/progress/test_plan_change_prelude.py`、`plugins/ndf/tests/progress/test_plan_external.py`、`plugins/ndf/tests/progress/test_plan_held_status.py`、`plugins/ndf/tests/progress/test_plan_progress_events.py`、`plugins/ndf/tests/progress/test_plan_release_assemble.py`、`plugins/ndf/tests/progress/test_plan_run_release.py`、`plugins/ndf/tests/progress/test_run_hold.py`、`plugins/ndf/tests/progress/gate/test_gate_design_record.py`、`plugins/ndf/tests/support/plan_decls.py`、`plugins/ndf/tests/support/sprint_fixture.py`、`plugins/ndf/tests/adapters/test_ci_merge_files.py`（新設）、`plugins/ndf/tests/progress/test_plan_release_precheck.py`（新設）、`plugins/ndf/tests/progress/test_plan_after_reason.py`（新設）、`plugins/ndf/tests/progress/test_plan_migrate.py`（新設）、`plugins/ndf/tests/domains/release/test_release_assemble_pulls.py`、`plugins/ndf/tests/domains/settings/test_settings_migrate_merge_files.py`（新設） |
 
 ## 未確認のまま残ること
 
@@ -509,7 +538,7 @@ sequenceDiagram
 | # | 製品 | どう解いているか | 設計への反映 | 出典 |
 | --- | --- | --- | --- | --- |
 | PRD1 | GitHub merge queue | マージ要件を満たさなくなった PR や、キューのチェックが落ちた PR をキューから外す | 衝突した PR だけを外して残りを進める形を採る（決定 5） | https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/incorporating-changes-from-a-pull-request/merging-a-pull-request-with-a-merge-queue （2026-12-11） |
-| PRD2 | GitLab merge trains | 先の変更と合わせられない変更や衝突のある変更を列から外し、残りの変更で続ける | 重なった PR と衝突する PR を外して、残りで組み立てる形を採る（決定 5） | https://docs.gitlab.com/ci/pipelines/merge_trains/ （2026-12-11） |
+| PRD2 | GitLab merge trains | 先の変更と合わせられない変更や衝突のある変更を列から外し、残りの変更で続ける | 先に積んだ PR と衝突する PR を外して、残りで組み立てる形を採る（決定 5） | https://docs.gitlab.com/ci/pipelines/merge_trains/ （2026-12-11） |
 | PRD3 | Zuul の Cross-Project Dependencies | 変更の間の依存を、コミットか PR の本文の `Depends-On:` で人が明示する。一方向の依存の DAG として扱う | 順序はファイルから推さず、人が明示した依存だけで決める形に倣う（決定 2） | https://zuul-ci.org/docs/zuul/latest/gating.html （2026-12-11） |
 
 ### ライブラリとサービス
