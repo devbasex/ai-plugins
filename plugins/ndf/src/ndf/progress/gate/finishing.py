@@ -19,7 +19,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result
 from ndf.contracts.worker_kinds import PRODUCT_VERSION, Recorded
-from ndf.core import merge_approval
+from ndf.core import merge_approval, merge_revocations
 from ndf.progress import (
     approval_decide,
     carry,
@@ -91,7 +91,7 @@ def revoker(get_hub: Callable[[], GitHub], not_done: str) -> reopening.Revoke:
             return
         try:
             hub = get_hub()
-            merge_approval.write_revocations(hub, revocations, hub.viewer())
+            merge_revocations.write_revocations(hub, revocations, hub.viewer())
         except (merge_approval.TrailError, GitHubError, GitError) as exc:
             numbers = "・".join(f"#{n}" for n in sorted({r.target.number for r in revocations}))
             raise model.Refused(f"PR {numbers} の承認の取り消しとマージキューからの取り外しを終えられないので、{not_done}: {exc}") from None
