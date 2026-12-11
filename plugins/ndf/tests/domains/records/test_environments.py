@@ -151,7 +151,7 @@ def test_scope_withheld_replaces_the_scope_section_and_drops_the_references_to_i
     text = ed.scope_withheld(PRINCIPLES.replace("\n", newline), "定義を渡していない")
     assert f"### {ed.SCOPE_HEADING}\n\n定義を渡していない。{ed.ALL_APPLY}" in text
     assert "未公開環境の中だけに残る" not in text
-    assert ed.SCOPE_MARK not in text and ed.SCOPE_INTRO not in text
+    assert text.count("当たる範囲") == 1 and "C5〜C8 は環境を区別しない" not in text
     assert "## 改訂" in text and "| C7 |" in text
 
 
@@ -187,6 +187,16 @@ def test_mask_private_ignores_the_letter_case_of_a_host() -> None:
 def test_mask_private_hides_a_markdown_escaped_quote_as_well_as_a_plain_one() -> None:
     out = ed.mask_private(["`sample_role` と sample\\_role と sample\\_role\\_x"], ["sample_role"])
     assert out == [f"`{ed.MASKED}` と {ed.MASKED} と sample\\_role\\_x"]
+
+
+def test_mask_private_treats_a_backslash_before_a_letter_as_a_separator() -> None:
+    out = ed.mask_private(["DOMAIN\\sample_role と sample_role\\folder"], ["sample_role"])
+    assert out == [f"DOMAIN\\{ed.MASKED} と {ed.MASKED}\\folder"]
+
+
+@pytest.mark.parametrize("quoted", ["sample&#95;role", "sample&#x5F;role", "sample&lowbar;role"], ids=["decimal", "hex", "named"])
+def test_mask_private_hides_a_character_reference_that_shows_the_same_value(quoted: str) -> None:
+    assert ed.mask_private([f"{quoted} と {quoted}x"], ["sample_role"]) == [f"{ed.MASKED} と {quoted}x"]
 
 
 def test_mask_private_replaces_the_longer_value_first() -> None:

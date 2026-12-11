@@ -6,6 +6,7 @@ C1〜C4 はすべて当たる側に倒す（I1）。
 
 from __future__ import annotations
 
+import html.entities
 import json
 import re
 import string
@@ -32,10 +33,16 @@ MASKED = "［定義の値］"
 ALL_APPLY = "C1〜C4 はすべて当たる。当たらない判定は返さない。"
 # 定義と突き合わせない経路（MVV 判定・MVV のスナップショット）で、当たる範囲の代わりに渡す理由
 NOT_MATCHED = "このバージョンの NDF は未公開環境の定義と突き合わせない"
-# 定義と突き合わせないときに外す、当たる範囲への参照（表の C1〜C4 の行の末尾と、表の前の文）
-SCOPE_MARK = "（当たる範囲は表の下）"
-SCOPE_INTRO = "C1〜C4 の当たる範囲を限る手段は、下の未公開環境の定義だけである。C5〜C8 は環境を区別しない。"
 _MARKDOWN_ESCAPABLE = frozenset(string.punctuation)
+# 1 文字を表す HTML の名前付き文字参照（`&lowbar;` など）。Markdown を表示すると元の文字になる
+_NAMED_REFERENCES: dict[str, tuple[str, ...]] = {}
+for _name, _char in sorted(html.entities.html5.items()):
+    if _name.endswith(";") and len(_char) == 1:
+        _NAMED_REFERENCES.setdefault(_char, ())
+        _NAMED_REFERENCES[_char] += (_name,)
+# 値の前後の区切り。英数字・`_`・`-` と、Markdown でエスケープした `\_`・`\-` は語の続きとみなす
+_NOT_AFTER_WORD = r"(?<![A-Za-z0-9_-])"
+_NOT_BEFORE_WORD = r"(?![A-Za-z0-9_-]|\\[_-])"
 SCHEMA = "schemas/ndf-settings/environments.schema.json"
 _HEADING = re.compile(r"(#+)\s+(.*)")
 
@@ -164,10 +171,10 @@ def scope_withheld(principles: str, why: str) -> str:
     """共通原則の本文の `### C1〜C4 の当たる範囲` の本文を、定義を渡さない理由 `why` と「すべて当たる」の 2 文に差し替える。
 
     定義と突き合わせない経路に使う。当たる範囲の条件だけを渡すと、判定役や担当が PR の説明などを根拠に承認を省けるため。
-    表の行と表の前の文にある当たる範囲への参照も外す（使い道の無い入力を判定のたびに送らない）。
+    当たる範囲の案内はすべてこの見出しの下にあるので、見出しだけで差し替え、本文の文言には依らない。
     改行は LF にそろえてから差し替える。差し替えられなければ `ValueError`（条件を残したまま返さない）。
     """
-    text = principles.replace("\r\n", "\n").replace(SCOPE_MARK, "").replace(SCOPE_INTRO, "")
+    text = principles.replace("\r\n", "\n")
     section = scope_section(text)
     head = section.splitlines()[0]
     replaced = text.replace(section, f"{head}\n\n{why}。{ALL_APPLY}", 1)
@@ -205,20 +212,32 @@ def mask_private(texts: Sequence[str], values: Sequence[str]) -> list[str]:
     """文の中の `values` の値を、前後が英数字・`-`・`_` でない位置だけ「［定義の値］」へ置き換える。
 
     英字の大小は区別しない。ホスト名は大小を区別せず、値がホスト名かアカウント名かは定義から分からないため、
-    伏せる側（多く伏せる側）に倒す。Markdown で記号の前に `\\` を置いた表記（`sample\\_role`）も、表示すると同じ値に
-    なるので伏せる。
+    伏せる側（多く伏せる側）に倒す。Markdown を表示すると同じ値になる表記（記号の前の `\\`、`&#95;`・`&lowbar;` などの
+    文字参照）も、元の Markdown の上で伏せる。`DOMAIN\\sample_role` のように英数字の前に置いた `\\` は区切りとみなす。
     """
     ordered = sorted({v for v in values if v}, key=lambda v: (-len(v), v))
     if not ordered:
         return list(texts)
-    body = "|".join(_escaped_form(v) for v in ordered)
-    pattern = re.compile(r"(?<![A-Za-z0-9_-])(?<![A-Za-z0-9_-]\\)(?:" + body + r")(?!\\?[A-Za-z0-9_-])", re.IGNORECASE)
+    pattern = re.compile("|".join(_value_pattern(v) for v in ordered), re.IGNORECASE)
     return [pattern.sub(MASKED, t) for t in texts]
 
 
-def _escaped_form(value: str) -> str:
-    """`value` と、記号の前に Markdown のエスケープ（`\\`）を置いた表記の両方に一致する正規表現。"""
-    return "".join((r"\\?" + re.escape(c)) if c in _MARKDOWN_ESCAPABLE else re.escape(c) for c in value)
+def _value_pattern(value: str) -> str:
+    """`value` の Markdown 上の表記に、前後の区切りを付けた正規表現。"""
+    # 先頭が記号の値は、エスケープの `\\` を除いて一致したときも、`\\` の前の文字で語の続きかを見る
+    lead = r"(?<![A-Za-z0-9_-]\\)" if value[0] in _MARKDOWN_ESCAPABLE else ""
+    return f"{_NOT_AFTER_WORD}{lead}(?:{''.join(_char_forms(c) for c in value)}){_NOT_BEFORE_WORD}"
+
+
+def _char_forms(c: str) -> str:
+    """1 文字 `c` を、Markdown の表示で `c` になる表記（そのまま・エスケープ・数値と名前付きの文字参照）に一致させる正規表現。"""
+    plain = (r"\\?" if c in _MARKDOWN_ESCAPABLE else "") + re.escape(c)
+    refs = [
+        rf"&\#0*{ord(c)};",
+        rf"&\#x0*{ord(c):x};",
+        *(re.escape("&" + n) for n in (_NAMED_REFERENCES[c] if c in _NAMED_REFERENCES else ())),
+    ]
+    return "(?:" + "|".join([plain, *refs]) + ")"
 
 
 def target_unchanged(before: Definition, after: Definition, environment: int, target: int) -> bool:
