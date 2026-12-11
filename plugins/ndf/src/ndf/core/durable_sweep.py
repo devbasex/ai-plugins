@@ -226,7 +226,7 @@ def _retire_finished(root: Path, records: Records, now: datetime, out: SweepResu
     for body in sorted(_dbos_dir(root).glob(f"*{DB_SUFFIX}")):
         if is_held(root, body.stem):
             continue
-        with locks.file_run_lock(_dbos_dir(root) / f"{body.stem}{LOCK_SUFFIX}", wait=False) as held:
+        with locks.file_run_lock(body.with_suffix(LOCK_SUFFIX), wait=False) as held:
             if held is None:
                 out.busy += 1
                 continue
@@ -254,13 +254,13 @@ def _drop_orphans(root: Path) -> None:
     for mark in dbos_dir.glob(f"*{HOLD_SUFFIX}"):
         if mark.with_suffix(DB_SUFFIX).exists():
             continue
-        with locks.file_run_lock(dbos_dir / f"{mark.stem}{LOCK_SUFFIX}", wait=False) as held:
+        with locks.file_run_lock(mark.with_suffix(LOCK_SUFFIX), wait=False) as held:
             if held is not None and not mark.with_suffix(DB_SUFFIX).exists():
                 mark.unlink(missing_ok=True)
     for lock in dbos_dir.glob(f"*{LOCK_SUFFIX}"):
         if lock.with_suffix(DB_SUFFIX).exists():
             continue
-        with locks.file_run_lock(_dbos_dir(root) / f"{lock.stem}{LOCK_SUFFIX}", wait=False) as held:
+        with locks.file_run_lock(lock, wait=False) as held:
             if held is not None:
                 lock.unlink(missing_ok=True)
 
