@@ -63,6 +63,8 @@ MAINT_LOCK = "maint.lock"
 RUN_LOCK_SPACE = 0x4E444652
 # SQLite の URL の接頭辞（この後ろがファイルの絶対パス）
 SQLITE_PREFIX = "sqlite:///"
+# ステートマシンの DB の既定のファイル名（状態の保存先の直下。接続と空きの確認が共有する）
+PROGRESS_DB = "progress.sqlite"
 # ロックを待つ上限の方針（contracts/limits/）と、待つ間に試す間隔の秒。上限に当たるとオーナーを添えて `StoreInUse`（B11）
 LOCK_WAIT = "durable.lock-wait"
 LOCK_POLL_SECONDS = 0.05
@@ -135,6 +137,31 @@ class StoreConfigBroken(StoreStopped):
 def sqlite_path(database_url: str) -> Path | None:
     """SQLite の URL ならファイルのパス、そうでなければ None。"""
     return Path(database_url[len(SQLITE_PREFIX) :]) if database_url.startswith(SQLITE_PREFIX) else None
+
+
+class UrlRefused(ValueError):
+    """ステートマシンの DB の URL を受けない（読めない・クエリがある・ファイルのパスが無い）。本文に秘密を含めない。"""
+
+
+def sqlite_file(database_url: str) -> Path | None:
+    """SQLite の URL なら `os.path.realpath` で解いた実ファイルのパス、ほかの DB の URL なら None。
+
+    URL は SQLAlchemy の解析で読む（`sqlite+pysqlite:///` も SQLite）。接続と空きの確認が同じ実ファイルを指すよう、
+    URL の解釈はここだけに置く。クエリ・メモリの DB・ファイルの無い URL は `UrlRefused` で断る。
+    断る文には URL を載せず、解析の例外も連ねない（クエリやパスワードに貼った秘密を診断の出力へ出さない）。
+    """
+    try:
+        parsed = sa.engine.make_url(database_url)
+    except (sa.exc.ArgumentError, ValueError):
+        # ValueError はポート欄が数でないとき（本文に入力の断片が入る）
+        raise UrlRefused("ステートマシンの DB の URL（環境変数 NDF_PROGRESS_DB）を読めない") from None
+    if parsed.get_backend_name() != "sqlite":
+        return None
+    if parsed.query:
+        raise UrlRefused("ステートマシンの DB の SQLite の URL（環境変数 NDF_PROGRESS_DB）にクエリは書けない（ファイルのパスだけを書く）")
+    if not parsed.database or parsed.database == ":memory:":
+        raise UrlRefused("ステートマシンの DB の SQLite の URL（環境変数 NDF_PROGRESS_DB）にファイルのパスが無い")
+    return Path(os.path.realpath(parsed.database))
 
 
 def is_sqlite(database_url: str) -> bool:

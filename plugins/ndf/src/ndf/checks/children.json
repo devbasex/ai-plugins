@@ -64,7 +64,7 @@
     "LC1": {"issue": 1959, "packages": ["ndf.adapters.launch_approval", "ndf.adapters.launch_candidates", "ndf.adapters.launch_records", "ndf.adapters.launch_settings", "ndf.domains.settings.launch_config_cli"], "needs": ["X0", "D1", "AD1", "PL1"], "order": 4, "lane": "lmodel", "closed": false},
     "MC1": {"issue": 2944, "packages": ["ndf.adapters.experiment_rows", "ndf.adapters.model_choice", "ndf.adapters.model_chooser", "ndf.domains.settings.delegate_run_cli"], "needs": ["X0", "D1", "AD1", "LC1", "PL1"], "order": 5, "lane": "lmodel", "closed": false},
     "LS1": {"issue": 4244, "packages": ["ndf.core.legacy_store"], "needs": ["X0", "C1"], "order": 2, "lane": "l3500", "closed": false},
-    "PL1": {"issue": 4243, "packages": ["ndf.core.places", "ndf.domains.places", "ndf.place_paths"], "needs": ["X0", "D1", "AD1", "LS1"], "order": 3, "lane": "l3500", "closed": false}
+    "PL1": {"issue": 4243, "packages": ["ndf.core.places", "ndf.core.disk_space", "ndf.domains.places", "ndf.place_paths"], "needs": ["X0", "D1", "AD1", "LS1"], "order": 3, "lane": "l3500", "closed": false}
   },
   "tables": {
     "contracts/causes/": ["D1", "D1+"],
