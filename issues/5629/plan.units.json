@@ -397,11 +397,14 @@
       "title": "base-sync が衝突したファイルを作り直しの規則で解く",
       "files": [
         "plugins/ndf/src/ndf/ci_merge_files.py",
-        "plugins/ndf/src/ndf/adapters/confine.py",
+        "plugins/ndf/src/ndf/ci_regenerate.py",
         "plugins/ndf/src/ndf/core/merge_files.py::conflict_marker_paths",
+        "plugins/ndf/src/ndf/core/merge_files.py::index_changes",
         "plugins/ndf/src/ndf/ci_base_check.py::sync_base",
+        "plugins/ndf/pyproject.toml",
+        "plugins/ndf/uv.lock",
         "plugins/ndf/tests/adapters/test_ci_merge_files.py",
-        "plugins/ndf/tests/adapters/test_confine.py"
+        "plugins/ndf/tests/adapters/test_ci_regenerate.py"
       ],
       "lines": 650,
       "criteria": [
@@ -427,13 +430,12 @@
     },
     {
       "id": "T21",
-      "title": "merge-tree の古い Git の打ち直しと、組み立ての前の確かめの Git の口を足す",
+      "title": "組み立ての前の確かめの Git の口を足す",
       "files": [
-        "plugins/ndf/src/ndf/adapters/git_merge.py::merge_check",
         "plugins/ndf/src/ndf/progress/plan/release_ports.py::_Real",
         "plugins/ndf/src/ndf/progress/plan/release_ports.py::_Prober",
         "plugins/ndf/src/ndf/progress/plan/release_shared.py::Ports",
-        "plugins/ndf/tests/adapters/test_git_merged_tree.py"
+        "plugins/ndf/tests/progress/test_plan_release_ports.py"
       ],
       "lines": 380,
       "criteria": [],
@@ -466,6 +468,7 @@
       "files": [
         "plugins/ndf/src/ndf/progress/gate/release.py::_reflow",
         "plugins/ndf/src/ndf/progress/gate/release.py::launch_reflows",
+        "plugins/ndf/src/ndf/progress/gate/release.py::ReflowPorts",
         "plugins/ndf/src/ndf/progress/gate/release.py::_reissue",
         "plugins/ndf/src/ndf/progress/store.py::put_reflow",
         "plugins/ndf/src/ndf/progress/store.py::pending_reflows",
@@ -814,7 +817,7 @@
       "after": [
         {
           "unit": "確かめの口",
-          "reason": "precheck が Ports.prober の口と merge_check の打ち直しを使う"
+          "reason": "precheck が Ports.prober の口（merge_check と、古い Git での作業ツリーの git merge）を使う"
         },
         {
           "unit": "CD の組み立て",

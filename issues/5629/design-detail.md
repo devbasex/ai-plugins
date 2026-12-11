@@ -33,10 +33,9 @@ plugins/ndf/
 │   ├── causes/base_moved.json *                  CD が組まなかった原因
 │   └── templates/merge.json・parts/steps.json    base-check を頭に置く・ci に --base・merge に reflow
 └── src/ndf/
-    ├── adapters/git_merge.py                     merge_check に --attr-source を外す指定
-    ├── adapters/confine.py *                     作り直しのコマンドの書き込みを作業場所の中に限る
     ├── core/merge_files.py *                     作り直しの規則の読み取りと当てはめ（純粋）
-    ├── ci_merge_files.py *                       一時の作業場所で規則のコマンドを打つ
+    ├── ci_merge_files.py *                       一時の作業場所で作り直し、マージのコミットを作る
+    ├── ci_regenerate.py *                        作り直し専用の入口（Landlock を張り、登録した生成処理を呼ぶ）
     ├── ci_base_check.py                          sync_base が衝突で作り直しを呼ぶ
     ├── contracts/limits.py                       触る場所の観測だけの欄を除く
     ├── domains/release/{assemble,cli,cli_args,pull_pins}.py   --base-sha と base_moved
@@ -74,11 +73,10 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/progress/lane/machine.py` | 変更 | 上限の名前を `parallel-run.peers` へ替える | `store` | モジュール | `machine_seats`・`_indexed_source`（読む上限の名前だけ） |
 | `plugins/ndf/src/ndf/progress/lane/lift.py` | 削除 | — | — | — | — |
 | `plugins/ndf/src/ndf/progress/lane/merge_files.py` | 削除（`core/merge_files.py` へ移す） | — | — | — | — |
-| `plugins/ndf/src/ndf/core/merge_files.py` | 新設 | 作り直しの規則を読み、衝突したパスへ当てはめる | `pathspec` | `Rule`・`Rules`・モジュール | `parse_rules`・`rule_errors`・`protected`・`match_conflicts`・`conflict_marker_paths` |
-| `plugins/ndf/src/ndf/ci_merge_files.py` | 新設 | 一時の作業場所で規則のコマンドを打ち、マージのコミットを作る | `core/merge_files`・`git`・`git_merge` | `Resolved`・モジュール | `resolve_conflicts`・`rules_at`・`rerun_env`・`trusted_root`・`unsafe_targets`・`_run_rules`・`_changed_paths` |
-| `plugins/ndf/src/ndf/adapters/confine.py` | 新設 | 書き込みを許す実体パスの外への書き込みを Landlock で禁じてから、コマンドを起動する | — | モジュール | `main` |
+| `plugins/ndf/src/ndf/core/merge_files.py` | 新設 | 作り直しの規則を読み、衝突したパスへ当てはめる | `pathspec` | `Rule`・`Rules`・モジュール | `parse_rules`・`rule_errors`・`protected`・`match_conflicts`・`conflict_marker_paths`・`index_changes` |
+| `plugins/ndf/src/ndf/ci_merge_files.py` | 新設 | 一時の作業場所で作り直しの入口を起動し、マージのコミットを作る | `core/merge_files`・`git`・`git_merge` | `Resolved`・モジュール | `resolve_conflicts`・`rules_at`・`rerun_env`・`trusted_root`・`unsafe_targets`・`_regenerate`・`_changed_paths`・`_index` |
+| `plugins/ndf/src/ndf/ci_regenerate.py` | 新設 | 作り直し専用の入口。Landlock で書き込みを限ってから、登録した生成処理を関数として呼ぶ | `landlock`・`checks/spec_docs`・`domains/records/glossary` | モジュール | `REGENERATORS`・`main`・`restrict` |
 | `plugins/ndf/src/ndf/ci_base_check.py` | 変更（#5231 で新設） | `git merge` が衝突したら作り直しを呼び、解けなければ `base_conflict` を返す | `ci_merge_files` | モジュール | `sync_base`（変更） |
-| `plugins/ndf/src/ndf/adapters/git_merge.py` | 変更（#5231 で新設） | `--attr-source` を付けずに打つ指定を足す | — | モジュール | `merge_check`（変更） |
 | `plugins/ndf/src/ndf/progress/plan/__init__.py` | 変更 | `after` を参照と理由に分けて記録へ書く | `lane` | モジュール | `split_after`（新設）・`lane_payload`・`_resolved_after`・`change_lanes`・`_lane_changed_drafts`・`_replace_afters`（変更）。削除: 触る場所と `merge_files` の同期の引数 |
 | `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes migrate` を足し、`set` の `--touches` を除く | `__init__` | モジュール | `migrate_docs`（新設）・`_cmd_migrate`（新設）・`_write_outputs`（新設）・`_cmd_set`（変更）。削除: `_read_merge_files`・`_warn_merge_files` |
 | `plugins/ndf/src/ndf/progress/plan/cli_parser.py` | 変更 | `--after <先>=<理由>` を読み、`migrate` を登録する | — | モジュール | `after_arg`（新設）・`_migrate_parser`（新設）・`_set_parser`（変更） |
@@ -90,7 +88,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/progress/plan/release_ports.py` | 変更 | 組み立ての前の確かめの Git の操作と、本番の先頭の読み取りをインターフェースにする | `adapters/git_merge`・`git` | `_Real`・`_Prober`（新設） | `_Real.prober`（新設）・`_Prober.fix_base`・`_Prober.try_merge`・`_Prober.close`（新設） |
 | `plugins/ndf/src/ndf/progress/plan/release_shared.py` | 変更 | インターフェースの型 `Ports` に、組み立ての前の確かめのインターフェースを足す | — | `Ports` | `Ports.prober`（欄を新設） |
 | `plugins/ndf/src/ndf/progress/plan/files.py` | 変更 | 旧い形の計画を断る文に移行のコマンドを出す | — | モジュール | `_checked`（変更）。`plan_kind`・`_json_of` は移行のコマンドが読むだけ |
-| `plugins/ndf/src/ndf/progress/gate/release.py` | 変更 | `base_conflict` の出し直しで、流し直しを記録してから元のリクエストを閉じ、ID ごとに 1 本だけ動かす | `store`・`lane` | モジュール | `_reflow`（新設）・`launch_reflows`（新設）・`_reissue`（変更） |
+| `plugins/ndf/src/ndf/progress/gate/release.py` | 変更 | `base_conflict` の出し直しで、流し直しを記録してから元のリクエストを閉じ、ID ごとに 1 本だけ動かす | `store`・`lane` | モジュール | `_reflow`（新設）・`launch_reflows`（新設）・`ReflowPorts`（新設）・`_reissue`（変更） |
 | `plugins/ndf/src/ndf/progress/store.py` | 変更 | 流し直しの記録を書き読みし、上限の名前を替える | — | モジュール | `put_reflow`・`pending_reflows`・`mark_reflowed`・`accept_reflow`・`reflow_accepted`（新設）・`PEERS`（`TOUCHES` を改名）・`_pg_engine`（読む上限の名前を `PEERS` にする） |
 | `plugins/ndf/src/ndf/domains/release/assemble.py` | 変更 | `Target` に `base_sha` を持たせる | — | `Target` | `Target.base_sha`（欄を新設） |
 | `plugins/ndf/src/ndf/domains/release/cli_args.py` | 変更 | `--base-sha` を受ける | — | モジュール | `base_sha_arg`（新設） |
@@ -338,55 +336,74 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Rule` | `core/merge_files.py` | 新設 | `NamedTuple(paths: tuple[str, ...], run: tuple[tuple[str, ...], ...], spec: pathspec.GitIgnoreSpec)` | 規則 1 つ |
-| `parse_rules` | `core/merge_files.py` | 新設 | `(raw: Sequence[Any]) -> tuple[Rule, ...]` | `workflow.merge_files` の値から規則を作る。`rule_errors` が誤りを返せば `ValueError` |
-| `rule_errors` | `core/merge_files.py` | 新設 | `(raw: Sequence[Any]) -> list[str]` | 文字列の要素（`ndf settings migrate` を案内）・先頭が `ndf` でない `run`・保護するパスを直に指す `paths`・作れないパターンを、要素の位置ごとに返す |
+| `Rule` | `core/merge_files.py` | 新設 | `NamedTuple(paths: tuple[str, ...], run: tuple[str, ...], spec: pathspec.GitIgnoreSpec)` | 規則 1 つ。`run` は生成処理の名前の並び |
+| `parse_rules` | `core/merge_files.py` | 新設 | `(raw: Sequence[Any], known: Collection[str]) -> tuple[Rule, ...]` | `workflow.merge_files` の値から規則を作る。`rule_errors` が誤りを返せば `ValueError` |
+| `rule_errors` | `core/merge_files.py` | 新設 | `(raw: Sequence[Any], known: Collection[str]) -> list[str]` | 文字列の要素（`ndf settings migrate` を案内）・`known`（登録した生成処理の名前）に無い名前を持つ `run`・保護するパスを直に指す `paths`・作れないパターンを、要素の位置ごとに返す |
 | `protected` | `core/merge_files.py` | 新設 | `(path: str) -> bool` | パスが `.ndf/` の下か、どの階層かの `AGENTS.md`・`CLAUDE.md` か |
 | `match_conflicts` | `core/merge_files.py` | 新設 | `(rules: Sequence[Rule], conflicts: Sequence[Conflict]) -> Optional[tuple[Rule, ...]]` | 衝突したパスに保護するパスが無く、どれも両側に中身がある内容の衝突で、どれかの規則に当たるときだけ、当たった規則を設定の順に重複なく返す。ほかは None |
-| `resolve_conflicts` | `ci_merge_files.py` | 新設 | `(g: Git, base_sha: str, conflicts: Sequence[Conflict]) -> Resolved` | マージ先の SHA の設定から規則を読み、当たれば一時の作業場所で作り直してマージのコミットを作り、レーンの作業場所をそこへ進める。当たらないか失敗すれば、レーンの作業場所を変えずに理由を返す |
-| `rules_at` | `ci_merge_files.py` | 新設 | `(g: Git, sha: str) -> tuple[Rule, ...]` | `git show <sha>:.ndf/project.json` の `workflow.merge_files` を `parse_rules` で読む。ファイルかキーが無ければ空 |
+| `conflict_marker_paths` | `core/merge_files.py` | 新設 | `(blobs: Mapping[str, bytes], sizes: Mapping[str, int]) -> tuple[str, ...]` | パスごとのマーカーの長さ n（`sizes` に無ければ 7）で、中身のどれかの行が `<` を n 個・`>` を n 個・`\|` を n 個並べた後に空白か行末が続く形で始まるパスを返す。`=` を n 個並べた行は Markdown の見出しの下線と区別できないので見ない |
+| `index_changes` | `core/merge_files.py` | 新設 | `(before: Mapping[str, IndexEntry], after: Mapping[str, IndexEntry], conflicts: Collection[str]) -> tuple[tuple[str, ...], tuple[str, ...]]` | 衝突したパスの外で、生成処理の前と後の index の項目が違うパスと、衝突したパスのうち後の index に通常のファイルの blob（ステージ 0、モード `100644` か `100755`）が無いパスを返す |
+| `resolve_conflicts` | `ci_merge_files.py` | 新設 | `(g: Git, base_sha: str, conflicts: Sequence[Conflict]) -> Resolved` | マージ先の SHA の設定から規則を読み、当たれば一時の作業場所で作り直してマージのコミットを作り、レーンの作業場所をそこへ進める。当たらないか失敗すれば、理由を返す（レーンの作業場所は衝突の状態のまま） |
+| `rules_at` | `ci_merge_files.py` | 新設 | `(g: Git, sha: str) -> tuple[Rule, ...]` | `git show <sha>:.ndf/project.json` の `workflow.merge_files` を `parse_rules(…, ci_regenerate.REGENERATORS)` で読む。ファイルかキーが無ければ空 |
 | `trusted_root` | `ci_merge_files.py` | 新設 | `() -> Path` | `ndf.__file__` の 2 つ上のディレクトリの絶対パス（信頼する読み込み元） |
-| `rerun_env` | `ci_merge_files.py` | 新設 | `(parent: Mapping[str, str], root: Path, unsafe: Sequence[Path]) -> dict[str, str]` | `PYTHON` で始まる変数を除き、`PYTHONSAFEPATH=1`・`PYTHONPATH=<root>`・`PYTHONNOUSERSITE=1` を置き、`PATH` から相対パスと `unsafe` の中を指す要素を除いた環境を返す |
-| `_run_rules` | `ci_merge_files.py` | 新設 | `(where: Path, allowed: Sequence[Path], rules: Sequence[Rule], env: Mapping[str, str], launch: Launch) -> Optional[str]` | 規則の `run` を設定の順に 1 回ずつ打つ。起動の形は `[sys.executable, "-m", "ndf.adapters.confine", "--allow", <実体パス>, ..., "--", sys.executable, "-m", "ndf", ...]` である。0 以外で終わったら、その理由を返す |
-| `confine` | `adapters/confine.py` | 新設 | `python -m ndf.adapters.confine --allow <dir> ... -- <コマンド>`。本体は `main(argv: Sequence[str]) -> NoReturn` | Linux の Landlock で、`--allow` の実体パスの下を除くファイルへの書き込み・作成・削除・改名を自分と子孫のプロセスに禁じてから、コマンドへ `os.execv` する。Landlock を張れなければ、コマンドを起動せずに終了コード 3 で終える |
+| `rerun_env` | `ci_merge_files.py` | 新設 | `(parent: Mapping[str, str], root: Path, unsafe: Sequence[Path], tmp: Path) -> dict[str, str]` | `PYTHON` で始まる変数を除き、`PYTHONSAFEPATH=1`・`PYTHONPATH=<root>`・`PYTHONNOUSERSITE=1`・`TMPDIR=<tmp>` を置き、`PATH` から相対パスと `unsafe` の中を指す要素を除いた環境を返す |
+| `_regenerate` | `ci_merge_files.py` | 新設 | `(where: Path, allowed: Sequence[Path], names: Sequence[str], env: Mapping[str, str], launch: Launch) -> Optional[str]` | 入口の子を 1 回だけ起動する。引数は `[sys.executable, "-m", "ndf.ci_regenerate", "--root", <where>, "--allow", <実体パス>, ..., "--", <名前>, ...]`。`close_fds=True`・標準入力は `/dev/null`・標準出力と標準エラーはパイプで起動する。0 以外で終われば、終了コードと標準エラーの末尾を理由として返す |
+| `REGENERATORS` | `ci_regenerate.py` | 新設（定数） | `Mapping[str, Callable[[Path], None]]` | 登録した生成処理。`write-spec`（`checks/spec_docs.py` の生成を `write_spec=True` で呼ぶ）と `glossary-render`（`domains/records/glossary.render(root, check=False)`）の 2 つ |
+| `main` | `ci_regenerate.py` | 新設 | `(argv: Sequence[str]) -> int`（`python -m ndf.ci_regenerate` の入口） | 最初に `restrict` を呼ぶ。失敗すれば生成処理を呼ばず 3 を返す。成功すれば、名前の順に `REGENERATORS[名前](root)` を呼び、例外が出ればその名前と例外を標準エラーに書いて 1 を返す |
+| `restrict` | `ci_regenerate.py` | 新設 | `(allowed: Sequence[Path], ll: LandlockApi) -> Optional[str]` | Landlock の ABI が 3 以上かを確かめ、下の「Landlock の権限」の規則で自分に張る。張れなければ理由を返す。`ll` は `landlock`（LIB3）を包む口で、テストで差し替える |
 | `unsafe_targets` | `ci_merge_files.py` | 新設 | `(where: Path, paths: Sequence[str]) -> tuple[str, ...]` | 衝突したパスのうち、それ自身か途中のディレクトリがシンボリックリンクのもの、または実体パスが一時の作業場所の外になるものを返す |
-| `_changed_paths` | `ci_merge_files.py` | 新設 | `(g: Git) -> tuple[str, ...]` | 一時の作業場所で、作業ツリーが index と違うファイル（`git diff --name-only -z`）と追跡していない新しいファイル（`git ls-files --others --exclude-standard -z`）を返す。`git add` の前に打つので、マージ先から取り込んだ変更（index に入っている）は含まない |
-| `conflict_marker_paths` | `core/merge_files.py` | 新設 | `(blobs: Mapping[str, bytes]) -> tuple[str, ...]` | 中身のどれかの行が `<<<<<<< `・`>>>>>>> `・`\|\|\|\|\|\|\| ` で始まるパスを返す。`=======` は Markdown の見出しの下線と区別できないので見ない |
+| `_changed_paths` | `ci_merge_files.py` | 新設 | `(g: Git) -> tuple[str, ...]` | 一時の作業場所で、作業ツリーが index と違うファイル（`git diff --name-only -z`）と追跡していない新しいファイル（`git ls-files --others --exclude-standard -z`）を返す |
+| `_index` | `ci_merge_files.py` | 新設 | `(g: Git) -> dict[str, IndexEntry]` | `git ls-files -s -z` を 1 回打ち、パスとステージごとのモードと blob を返す |
 | `Resolved` | `ci_merge_files.py` | 新設 | `NamedTuple(commit: Optional[str], reason: Optional[str])` | 作ったマージのコミット（解けなければ None）と、解けなかった理由 |
 | `sync_base` | `ci_base_check.py` | 変更 | 引数は変えない | `git merge` が衝突したら、未解決のパスを `Conflict` にして `resolve_conflicts` を呼ぶ。コミットができれば `ok`、できなければ原因 `base_conflict` と `reason` を返す |
 
-`Conflict` は `(path: str, both: bool)` の組で、`both` は両側（スプリントブランチとマージ先）に中身がある内容の衝突かを表す。`git ls-files -u` のステージ番号（2 と 3 の両方があるか）から `ci_merge_files.py` が作る。`Launch` は `subprocess.run` と同じ引数を取る起動の手で、テストで差し替える（詳細設計で決めた。設計書の「確かめ方」のとおり、テストで子のプロセスを起動しないため）。
+`Conflict` は `(path: str, both: bool)` の組で、`both` は両側（スプリントブランチとマージ先）に中身がある内容の衝突かを表す。`git ls-files -u` のステージ番号（2 と 3 の両方があるか）から `ci_merge_files.py` が作る。`IndexEntry` は `(mode: str, blob: str, stage: int)` の組である。`Launch` は `subprocess.run` と同じ引数を取る起動の手で、テストで差し替える（詳細設計で決めた。設計書の「確かめ方」のとおり、テストで子のプロセスを起動しないため）。
 
 - `resolve_conflicts`
   - 事前条件: レーンの作業場所は `base-sync` の `git merge` が衝突で止まった状態（`MERGE_HEAD` がある）
   - 事後条件: `commit` があれば、レーンの作業場所の HEAD は `commit` で、`MERGE_HEAD` も未解決の index も無い。`commit` が無ければ、レーンの作業場所は未解決の index と衝突のマーカーを持つ作業ツリーのままで、修正担当が衝突を解ける（I6）。反映に失敗したときの戻し方は下の「レーンの作業場所への反映」にある
-  - 副作用: `git worktree add --detach` で一時の作業場所を作って消す。規則のコマンドを、書き込みを遮断した環境で起動する。コミットを作れたときだけ、レーンの作業場所で `git merge --abort` と `git merge --ff-only --no-overwrite-ignore <commit>` を打つ
-- `_run_rules`
+  - 副作用: `git worktree add --detach` で一時の作業場所を作って消す。入口の子を 1 回起動する。コミットを作れたときだけ、レーンの作業場所で `git merge --abort` と `git merge --ff-only --no-overwrite-ignore <commit>` を打つ
+- `_regenerate`
   - 事前条件: `trusted_root()` がレーンの作業場所と一時の作業場所の中に無い（呼ぶ前に `resolve_conflicts` が確かめる）。`unsafe_targets` が空（同じく呼ぶ前に確かめる）
-  - 副作用: 規則のコマンドを、作業ディレクトリを一時の作業場所にして、`confine` を通して起動する
+  - 副作用: 入口の子を、作業ディレクトリを一時の作業場所にして起動する
+- `main`
+  - 事前条件: `restrict` より前に、書き込みのできるファイルを開かない。子に渡るファイル記述子は、起動の `close_fds=True` で標準入出力の 3 つだけである。標準入力は読み取りだけの `/dev/null`、標準出力と標準エラーは親へのパイプなので、Landlock の前に開いた書き込みのできる利用者のファイルは子に無い
 
-一時の作業場所での手順は、次の順に打つ。index の解消（`git add`）より前に、コマンドが変えたファイルを確かめる。index を解消した後に、コミットする中身（index の blob）で衝突のマーカーを確かめる。この順にすると、マージ先から取り込んだ変更を「コマンドが変えたファイル」に数えず、作業ツリーに置いただけで index に `U` が残ることもない。
+一時の作業場所での手順は、次の順に打つ。生成処理の前に index を記録し、生成処理の後に作業ツリーと index の両方で変わったものを確かめる。index を解消した後に、コミットする中身（index の blob）で衝突のマーカーを確かめる。この順にすると、マージ先から取り込んだ変更を「生成処理が変えたファイル」に数えず、生成処理が index に直に登録した変更も見逃さない。
 
 1. `git merge --no-commit --no-ff --no-overwrite-ignore <マージ先の SHA>` で、レーンの作業場所と同じ衝突を作る
 2. 衝突したパスごとに `git checkout --theirs -- <パス>` でマージ先の側の中身を作業ツリーに置く。index は未解決（`U`）のまま残る
-3. `unsafe_targets` が空でなければ、規則を打たずに理由を返す
-4. `_run_rules` で規則のコマンドを打つ
-5. `_changed_paths` の結果が衝突したパスに収まり、`protected` に当たるものが無いかを確かめる
-6. `git add -- <衝突したパス>` で index を解消する。続けて `git diff --name-only --diff-filter=U` が空であることを確かめる（規則に当たらない衝突が残っていないことの確かめ）
-7. 衝突したパスの index の中身を `git cat-file --batch` 1 回で読み、`conflict_marker_paths` が空であることを確かめる
-8. `git write-tree` と `git commit-tree <ツリー> -p HEAD -p <マージ先の SHA>` でマージのコミットを作る。`git commit` を使わないのは、レーンのリポジトリのフックを起動しないためである
+3. `unsafe_targets` が空でなければ、作り直さずに理由を返す
+4. `_index` で生成処理の前の index を記録する
+5. `_regenerate` で、当たった規則の生成処理を入口の子 1 回で呼ぶ
+6. `_changed_paths` の結果が衝突したパスに収まり、`protected` に当たるものが無いかを確かめる（作業ツリーの側の確かめ）
+7. `git add -- <衝突したパス>` で index を解消し、`_index` をもう一度打つ。`index_changes` で次の 3 つを確かめ、1 つでも当たれば `base_conflict` を返す。(1) ステージ 0 でない項目が残っている（規則に当たらない衝突が残った）。(2) 衝突したパスに通常のファイルの blob が無い（生成処理が消した・リンクやサブモジュールに替えた）。(3) 衝突したパスの外の項目が 4 の記録と違う（生成処理が `.ndf/project.json` などの変更を index に登録した）
+8. `git check-attr -z conflict-marker-size -- <衝突したパス>` を 1 回打ってパスごとのマーカーの長さを読み、衝突したパスの index の中身を `git cat-file --batch` 1 回で読む。`conflict_marker_paths` が空であることを確かめる
+9. `git write-tree` と `git commit-tree <ツリー> -p HEAD -p <マージ先の SHA>` でマージのコミットを作る。`git commit` を使わないのは、レーンのリポジトリのフックを起動しないためである
 
-書き込みの遮断（`confine`）: 規則のコマンドが書く先は、作業場所の設定や中身（スプリントブランチから取り込んだシンボリックリンク・`.ndf/project.json` の出力先など）で変わりうる。たとえば `ndf records glossary render` は `(root / p).write_text(...)` で書き、出力先のシンボリックリンクをたどる。コマンドの後に作業場所の中の差分を見るだけでは、作業場所の外への書き込みを見つけられない。そこで、書き込みを許す実体パスを実行の前に決め、カーネルの仕組みで外への書き込みを止める。
+書き込みの遮断: 生成処理が書く先は、作業場所の設定や中身（スプリントブランチから取り込んだシンボリックリンク・`.ndf/project.json` の出力先など）で変わりうる。たとえば `ndf records glossary render` は `(root / p).write_text(...)` で書き、出力先のシンボリックリンクをたどる。生成処理の後に作業場所の中を見るだけでは、作業場所の外への書き込みを見つけられない。そこで、入口の子は、生成処理を呼ぶ前に、書き込みを許す実体パスの外への書き込みを Landlock で自分と子孫に禁じる。
 
-| 許す実体パス | 理由 |
-| --- | --- |
-| 一時の作業場所（`os.path.realpath` で解いたパス） | 規則のコマンドが作り直すファイルを書く |
-| 一時の作業場所の Git のディレクトリ（`git rev-parse --absolute-git-dir` の実体パス） | コマンドの中の `git status` などが index を書き直す |
-| この実行だけのために作った一時のディレクトリ（`TMPDIR` に置く） | `ruff` などが一時のファイルを書く |
+| 許す実体パス | Landlock の規則 | 理由 |
+| --- | --- | --- |
+| 一時の作業場所（`os.path.realpath` で解いたパス） | 下の書き込みの権限をすべて許す（ディレクトリの規則） | 生成処理が作り直すファイルを書く |
+| 一時の作業場所の Git のディレクトリ（`git rev-parse --absolute-git-dir` の実体パス） | 同上 | 生成処理の中の `git status` などが index を書き直す |
+| この実行だけのために作った一時のディレクトリ（`TMPDIR` に渡す） | 同上 | `ruff` などが一時のファイルを書く |
+| `/dev/null` | `WRITE_FILE` と `TRUNCATE` だけを許す（ファイルの規則） | `subprocess.DEVNULL` や `> /dev/null` で書く子（`ruff`・`git` など）が失敗しないため。`/dev/null` は書き込みを扱う文字デバイスで、許さなければ開けない |
 
-- Landlock は、張ったプロセスとその子孫に効き、シンボリックリンクをたどった先の実体で判定する。そのため、孫の `ruff` にも、リンクを通した書き込みにも効く
-- Landlock を張れない環境（Linux 以外・Landlock の無い古いカーネル）では、コマンドを起動せず、理由「書き込みを遮断できない環境なので作り直さない」で修正担当へ渡す。遮断の無いまま打つ経路は持たない
-- 一時の作業場所の中に置いた `ndf.adapters.confine` を読まないよう、`confine` も `rerun_env` の環境で起動する
+Landlock の権限: Landlock は、規則で扱うと宣言した権限だけを制限し、宣言しない権限は制限しない。そこで、次の書き込みの権限をすべて扱うと宣言し、上の表の場所でだけ許す。読み取りと実行の権限は扱わない（生成処理は NDF の外のファイルも読むため）。根拠は [Linux カーネルの Landlock の文書](https://docs.kernel.org/userspace-api/landlock.html#filesystem-flags) である。
+
+| 権限 | 入った ABI | 必須か |
+| --- | --- | --- |
+| `WRITE_FILE`・`REMOVE_DIR`・`REMOVE_FILE`・`MAKE_CHAR`・`MAKE_DIR`・`MAKE_REG`・`MAKE_SOCK`・`MAKE_FIFO`・`MAKE_BLOCK`・`MAKE_SYM` | 1 | 必須 |
+| `REFER`（別のディレクトリへの改名とリンク） | 2 | 必須 |
+| `TRUNCATE`（既存のファイルの切り詰め） | 3 | 必須。無ければ、許す場所の外の利用者のファイルを `truncate` で空にできる |
+| `IOCTL_DEV`（デバイスへの ioctl） | 5 | ABI が 5 以上なら扱う。無くてもファイルの中身は変えられないので、必須にしない |
+
+- 最低の ABI は 3 である。ABI が 3 より古いか、Landlock が無い（Linux 以外・無効にしたカーネル）・ライブラリを読み込めないときは、`restrict` が理由を返し、`main` は生成処理を呼ばずに終了コード 3 で終える。`_regenerate` はこれを理由「書き込みを遮断できない環境なので作り直さない」にし、修正担当へ渡す。遮断の無いまま生成処理を呼ぶ経路は持たない
+- Landlock は張ったプロセスとその子孫に効き、シンボリックリンクをたどった先の実体で判定する。そのため、孫の `ruff` にも、リンクを通した書き込みにも効く
+- Landlock は、張る前に開いたファイル記述子を制限しない。そのため、`main` は `restrict` を最初に呼び、子に渡るファイル記述子を標準入出力の 3 つに限る（上の `main` の事前条件）
+- 外部のサービスへの書き込みは Landlock では止めない（LIB3 はネットワークの制限を扱わない）。止めるのは登録の表で、外部のサービスへ書く処理を `REGENERATORS` に入れない（設計書の「作り直し専用の入口」）
+- 一時の作業場所の中に置いた `ndf/` を読まないよう、入口の子も `rerun_env` の環境で起動する
 
 レーンの作業場所への反映: 一時の作業場所で作ったコミットを、次の順でレーンの作業場所へ反映する。反映が失敗しても、修正担当が元の衝突の状態から始められるようにする。
 
@@ -396,21 +413,23 @@ plugins/ndf/
 4. 3 が失敗したら、1 の HEAD のまま `git merge --no-commit --no-ff --no-overwrite-ignore <マージ先の SHA>` を打ち直す。同じ HEAD と同じマージ先の SHA なので、元と同じ未解決の index と衝突のマーカーができる。理由「作り直したコミットをレーンへ反映できない（<Git の理由>）」で `base_conflict` を返し、修正担当へ渡す
 5. 4 の打ち直しも始まらなければ（無視対象のファイルの上書きなど）、#5231 の `sync_base` の同じ場合と同じく、原因 `precondition` と、移すべきパスを示す理由を返す
 
+処理の回数: 作り直し 1 回あたり、Python の起動は入口の子の 1 回である（規則の数によらない）。Git の起動は、手順 4・7 の `git ls-files -s` が 2 回、手順 8 の `git check-attr` が 1 回、これまでの手順に加わる。比べた案は設計書の決定 6 の「起動の回数」の表にある。
+
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `rules_at` | 設定を読めない | マージ先の設定が壊れている・規則の形が違う | `parse_rules` の `ValueError` | 呼び出し元へ返す。`resolve_conflicts` は規則を打たず理由「マージ先の merge_files を読めない」 | `base-sync` が原因 `base_conflict`（終了コード 4）、`fix-base` へ | 一時の作業場所を作る前なので後始末は無い。再実行できる |
-| `match_conflicts` | 当たらない | 保護するパス・片側の削除・規則の外のファイル | `match_conflicts` が None | 規則を打たない | 同上。理由に当たらなかったパスを書く | 同上 |
-| `resolve_conflicts` | 信頼する読み込み元が作業場所の中 | 作業場所から NDF を起動した | `trusted_root` と作業場所のパスの照合 | 規則を打たない | 同上。理由「NDF の読み込み元が作業場所の中にある」 | 同上 |
-| `_run_rules` | コマンドが 0 以外で終わる・起動できない | 件数の基準を上げられない・`ndf` の誤り | 終了コード・`OSError` | 残りのコマンドを打たずに止める | 同上。理由にコマンドと終了コード | 一時の作業場所を消す。レーンの作業場所は変わらない |
-| `resolve_conflicts` | 作り直した後も衝突が残る | 規則に当たらない衝突が残った・コマンドがマーカーを残した | `git add` の後の `git diff --name-only --diff-filter=U`、index の中身への `conflict_marker_paths` | コミットしない | 同上。理由にマーカーの残ったパス | 同上 |
-| `resolve_conflicts` | コマンドが範囲の外か保護するパスを変えた | 作り直しのコマンドが別のファイルも書く | `git add` の前の `_changed_paths` の結果と衝突したパスの照合、`protected` | コミットしない | 同上。理由に範囲の外のパス | 同上 |
-| `resolve_conflicts` | 衝突したパスがシンボリックリンクを通る・実体が作業場所の外 | スプリントブランチがリンクを足した | `unsafe_targets` | 規則を打たない | 同上。理由にそのパス | 同上 |
-| `confine` | 書き込みを遮断できない | Linux 以外・Landlock の無いカーネル | Landlock の作成の失敗 | コマンドを起動せず終了コード 3 | 同上。理由「書き込みを遮断できない環境なので作り直さない」 | 同上 |
-| `_run_rules` | コマンドが作業場所の外へ書こうとした | 出力先がリンクや設定で外を指す | Landlock が書き込みを断り、コマンドが 0 以外で終わる | 残りのコマンドを打たずに止める | 同上。理由にコマンドと終了コード | 外のファイルは変わらない。一時の作業場所を消す |
+| `rules_at` | 設定を読めない | マージ先の設定が壊れている・規則の形が違う・登録に無い生成処理の名前 | `parse_rules` の `ValueError` | 呼び出し元へ返す。`resolve_conflicts` は作り直さず理由「マージ先の merge_files を読めない」 | `base-sync` が原因 `base_conflict`（終了コード 4）、`fix-base` へ | 一時の作業場所を作る前なので後始末は無い。再実行できる |
+| `match_conflicts` | 当たらない | 保護するパス・片側の削除・規則の外のファイル | `match_conflicts` が None | 作り直さない | 同上。理由に当たらなかったパスを書く | 同上 |
+| `resolve_conflicts` | 信頼する読み込み元が作業場所の中 | 作業場所から NDF を起動した | `trusted_root` と作業場所のパスの照合 | 作り直さない | 同上。理由「NDF の読み込み元が作業場所の中にある」 | 同上 |
+| `resolve_conflicts` | 衝突したパスがシンボリックリンクを通る・実体が作業場所の外 | スプリントブランチがリンクを足した | `unsafe_targets` | 作り直さない | 同上。理由にそのパス | 同上 |
+| `_regenerate` | 書き込みを遮断できない | Landlock の ABI が 3 より古い・Linux 以外・ライブラリを読めない | 入口の子の終了コード 3 | 作り直さない | 同上。理由「書き込みを遮断できない環境なので作り直さない」 | 一時の作業場所を消す。レーンの作業場所は変わらない |
+| `_regenerate` | 生成処理が失敗した・入口を起動できない | 件数の基準を上げられない・生成処理の誤り・作業場所の外へ書こうとして Landlock に断られた | 終了コード 1・`OSError` | 残りの生成処理を呼ばずに止める（入口の中で止まる） | 同上。理由に生成処理の名前と標準エラーの末尾 | 外のファイルは変わらない。一時の作業場所を消す |
+| `resolve_conflicts` | 生成処理が範囲の外か保護するパスを変えた | 生成処理が別のファイルも書く・index に登録する | 手順 6 の `_changed_paths`、手順 7 の `index_changes` の (3)、`protected` | コミットしない | 同上。理由に範囲の外のパス | 同上 |
+| `resolve_conflicts` | 衝突したパスの中身が無い | 生成処理が対象を消した・リンクに替えた | 手順 7 の `index_changes` の (2) | コミットしない | 同上。理由にそのパス | 同上 |
+| `resolve_conflicts` | 作り直した後も衝突が残る | 規則に当たらない衝突が残った・生成処理がマーカーを残した | 手順 7 の `index_changes` の (1)、手順 8 の `conflict_marker_paths` | コミットしない | 同上。理由にマーカーの残ったパス | 同上 |
 | `resolve_conflicts` | レーンの作業場所へ反映できない | 無視対象のファイルの上書き（`--no-overwrite-ignore`）・HEAD が動いた | `git merge --ff-only` の終了コード、HEAD の照合 | 元の衝突の状態を打ち直して戻す（「レーンの作業場所への反映」の 4） | 同上。理由に Git の理由 | 修正担当が元の衝突から解ける。打ち直しも始まらなければ原因 `precondition` |
-| `resolve_conflicts` | 一時の作業場所を作れない・Git の失敗 | 容量・権限 | `GitError` | 規則を打たずに理由を返す | 同上 | 一時の作業場所は `finally` で消す |
+| `resolve_conflicts` | 一時の作業場所を作れない・Git の失敗 | 容量・権限 | `GitError` | 作り直さずに理由を返す | 同上 | 一時の作業場所は `finally` で消す |
 
 ### 並行と排他
 
@@ -426,49 +445,26 @@ plugins/ndf/
 | `rules_at` | `domains/release/assemble._project_section` | `grep -rn "project.json" src/ndf/domains/release` | 使えない（`ci_*` から `domains` を import しない層の向き）。`git show` の 1 回を自分で打つ |
 | `resolve_conflicts` | `progress/redo.py`・`units_invoke.py` の `git merge`/`merge --abort` | `grep -rn '"merge", "--abort"' src/ndf` | 手順だけ合わせる。どちらも一時の作業場所を作らないので関数は使えない |
 | `rerun_env` | `adapters/git_merge.scratch_env` | 読んだ（#5231 の詳細設計） | 使えない（Git の設定を外す環境で、Python の探索先を扱わない） |
-| `_run_rules` | `checks/lint.py` の `sys.executable -m ruff` の起動 | 読んだ | 起動の形だけ合わせる |
-| `confine` | NDF の中の書き込みの遮断 | `grep -rn "landlock\|sandbox" src/ndf` | 無い。Landlock を扱う Python のライブラリを実装の単位で比べ、使えるものが無ければ `ctypes` で 3 つのシステムコール（`landlock_create_ruleset`・`landlock_add_rule`・`landlock_restrict_self`）を呼ぶ（「未確認のまま残ること」） |
+| `REGENERATORS` | `checks/spec_docs.check`・`domains/records/glossary.render` | 読んだ | 呼ぶ。`ndf check --write-spec` と `ndf records glossary render` と同じ生成を、サブコマンドの引数の読み取りを通さずに呼ぶ。`ci_regenerate.py` は `domains` を読むので、`ci_merge_files.py` からは名前の一覧だけを読む |
+| `restrict` | NDF の中の書き込みの遮断 | `grep -rn "landlock\|sandbox" src/ndf` | 無い。`landlock`（設計書の LIB3）を `pyproject.toml` に版を固定して足し、その上に薄い口（`LandlockApi`）を置く |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `rule_errors` | `{paths, run}` の要素は誤り無し | 空の並び | 文字列の要素・先頭が `ndf` でない `run`・`.ndf/` か `AGENTS.md` を直に指す `paths` |
+| `rule_errors` | `{paths, run}` の要素は誤り無し | 空の並び | 文字列の要素・登録に無い名前の `run`・`.ndf/` か `AGENTS.md` を直に指す `paths` |
 | `protected` | `.ndf/project.json`・`a/b/AGENTS.md` が真 | `docs/AGENTS.md.bak` は偽 | — |
 | `match_conflicts` | 全パスが規則に当たれば規則を返す | `*` の規則でも `.ndf/project.json` が衝突にあれば None | 片側の削除・規則の外のパスで None |
-| `rerun_env` | 3 つの変数と絞った `PATH` | 親が `PYTHONPATH`・`PYTHONHOME` を持っても入らない | `PATH` の相対パスと作業場所の中の要素が除かれる |
-| `resolve_conflicts` | 衝突したファイルがすべて規則に当たり、マージのコミットができる（起動の手を差し替える）。Git の打つ順が「一時の作業場所での手順」の 1〜8 と同じ | コマンドが衝突したファイルだけを変える。マージ先から取り込んだ衝突の無い変更は範囲の外に数えない | コマンドの失敗・範囲の外の変更・保護するパスの変更・index の中身に残ったマーカーでコミットせず、レーンの作業場所に衝突のマーカーが残る。スプリントブランチだけが足した規則は使われない。衝突したパスがシンボリックリンクを通れば規則を打たない |
+| `conflict_marker_paths` | `<<<<<<< ` で始まる行を持つパスを返す | `conflict-marker-size` が 10 のパスで、`<` を 10 個並べた行を返し、7 個の行は返さない。`=======` だけの行（見出しの下線）は返さない | — |
+| `index_changes` | 衝突したパスだけが変わり、どれも通常のファイルなら空 | 衝突したパスのモードが `100755` でも通常のファイルとして数える | 衝突したパスの外の `.ndf/project.json` の blob が変わると返す。衝突したパスの項目が無い・`120000`（リンク）なら返す |
+| `rerun_env` | 4 つの変数と絞った `PATH` | 親が `PYTHONPATH`・`PYTHONHOME` を持っても入らない | `PATH` の相対パスと作業場所の中の要素が除かれる |
+| `resolve_conflicts` | 衝突したファイルがすべて規則に当たり、マージのコミットができる（起動の手を差し替える）。Git の打つ順が「一時の作業場所での手順」の 1〜9 と同じ | 生成処理が衝突したファイルだけを変える。マージ先から取り込んだ衝突の無い変更は範囲の外に数えない | 生成処理の失敗・範囲の外の変更・index に登録した範囲の外の変更・対象の削除・保護するパスの変更・index の中身に残ったマーカーでコミットせず、レーンの作業場所に衝突のマーカーが残る。スプリントブランチだけが足した規則は使われない。衝突したパスがシンボリックリンクを通れば作り直さない |
 | `resolve_conflicts` の反映 | `merge --ff-only` に `--no-overwrite-ignore` が付く | HEAD が 1 つ目の親と違えば `merge --abort` を打たない | `merge --abort` の後に `merge --ff-only` が失敗すると、同じマージ先の SHA で `merge --no-commit --no-ff --no-overwrite-ignore` を打ち直し、`base_conflict` を返す。打ち直しも失敗すれば `precondition` |
-| `conflict_marker_paths` | `<<<<<<< ` で始まる行を持つパスを返す | `=======` だけの行（見出しの下線）は返さない | — |
 | `unsafe_targets` | 通常のファイルは返さない | — | パス自身か途中のディレクトリがリンクなら返す |
-| `_run_rules` | 起動の引数が `confine` の `--allow` に 3 つの実体パスを持つ | — | — |
-| `confine` | Landlock の呼び出しを差し替え、許すパスの規則を足してから `execv` する | — | Landlock の作成が失敗すると `execv` を呼ばず終了コード 3 |
+| `_regenerate` | 規則が 2 つ当たっても入口の子の起動は 1 回で、引数の `--allow` に 3 つの実体パスと `/dev/null` を持つ。`close_fds=True` と標準入力の `/dev/null` で起動する | — | 終了コード 3 なら理由「書き込みを遮断できない環境なので作り直さない」 |
+| `restrict` | Landlock の口を差し替え、ABI 3 で上の書き込みの権限をすべて扱い、3 つのディレクトリと `/dev/null` の規則を足して張る | ABI 5 なら `IOCTL_DEV` も扱う。`/dev/null` へ書く子（`subprocess.DEVNULL` で起動する `ruff` など）が使う規則が `/dev/null` にある | ABI 2 以下・作成の失敗・ライブラリの読み込みの失敗で理由を返し、張らない |
+| `main` | `restrict` が成功すると名前の順に生成処理を呼ぶ | — | `restrict` が失敗すると生成処理を 1 つも呼ばず 3 を返す。生成処理の例外で残りを呼ばず 1 を返す |
 | `sync_base` | 規則で解けると `ok` | 衝突が無ければ `resolve_conflicts` を呼ばない | 解けなければ原因 `base_conflict` |
-
-## merge-tree の呼び出し
-
-満たす決定: 決定 5、不変条件 I5
-
-分け方の理由: 古い Git の打ち直しは組み立ての前の確かめだけが使うので、`merge_check` に既定が今と同じ引数を 1 つ足し、ほかの呼び元を変えない。
-
-### 関数の仕様
-
-| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
-| --- | --- | --- | --- | --- |
-| `merge_check` | `adapters/git_merge.py` | 変更 | `(scratch: Scratch, unit: str, base: str, attr_source: bool = True) -> MergeCheck` | `attr_source` が偽なら `--attr-source` を付けずに merge-tree を打つ。偽のときは終了コード 129 を `AttrSourceUnsupported` にしない（`GitError` にする） |
-
-### 異常系の処理
-
-| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
-| --- | --- | --- | --- | --- | --- | --- |
-| `merge_check` | 終了コード 129（`attr_source=True`） | Git が 2.41 より古い | 今と同じ | `AttrSourceUnsupported`（今と同じ） | 呼び元が決める | 再実行できる |
-| `merge_check` | 0・1 以外（`attr_source=False`） | 想定しない失敗 | `Scratch.run` | `GitError` | 呼び元が決める | 再実行できる |
-
-### 単体テストの観点
-
-| 関数 | 正常 | 境界値 | 異常 |
-| --- | --- | --- | --- |
-| `merge_check` | `attr_source=False` の引数に `--attr-source` が無い | 既定の呼び出しは今と同じ引数 | `attr_source=False` で 129 は `GitError` |
 
 ## 組み立ての前の確かめ
 
@@ -558,7 +554,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `_Prober.try_merge` | `adapters/git_merge.merge_check`・`merged_tree` | 読んだ | `merge_check` を使う（決定 7）。`merged_tree` は `--attr-source` の口が無いので使わない |
+| `_Prober.try_merge` | `adapters/git_merge.merge_check`・`merged_tree` | 読んだ | `merge_check` を #5231 の形のまま使う（決定 7。引数は足さない）。`AttrSourceUnsupported` を受けたら merge-tree を打ち直さず、作業ツリーの `git merge` に切り替える。`merged_tree` は `--attr-source` の口が無いので使わない |
 | `_Real.prober` | `domains/release/pull_pins.fetch_pull`・`gather.fetch` | `grep -rn "def fetch" src/ndf` | 使えない（`progress` から `domains` を読まない層の向き）。`refs/pull/<番号>/head` の取得の形だけ合わせる |
 | `precheck` | `bundle_of` | 読んだ | 前に呼び、その `kept` と `pins` を入力にする。照会を増やさない |
 | `_assembling_seen` の本番の先頭 | `Ports.branch_head` | 読んだ | 使う（設計書の案 A の 1 回） |
@@ -619,30 +615,44 @@ plugins/ndf/
 
 満たす決定: 決定 5、不変条件 I5
 
-分け方の理由: 「記録を書いて閉じる」と「記録を起動する」を 2 つの関数に分ける。記録を書いた後、起動の前に止まっても、次の読み直しが `launch_reflows` だけを打てば続くためである（設計書の「組み立ての前の確かめ」の手順 1〜3）。流し直しの記録はスプリントの記録（`store.py`）に置き、計画の DB には置かない。起動するのはレーンの側で、計画の DB の排他を取らずに済むためである（詳細設計で決めた）。
+分け方の理由: 「記録を書いて閉じる」と「記録から起動・再開する」を 2 つの関数に分ける。記録を書いた後のどこで止まっても、次の読み直しが `launch_reflows` を打てば続くためである（設計書の「組み立ての前の確かめ」の手順 1〜3）。流し直しの記録はスプリントの記録（`store.py`）に置き、計画の DB には置かない。起動するのはレーンの側で、計画の DB の排他を取らずに済むためである（詳細設計で決めた）。
 
-置き場が 2 つ（計画の DB の元のリクエストと、スプリントの記録の流し直しの記録）に分かれるので、1 回のコミットでは両方を確定できない。そこで、書く順を「流し直しの記録が先、元のリクエストを閉じるのが後」に固定する。この順なら、途中で止まって残りうる状態は「記録があり、元のリクエストが開いている」だけになる。次の読み直しは、開いたリクエストを見て閉じ直し、記録は同じ ID があるので書かない。「元のリクエストが閉じていて記録が無い」状態は、この順では生じない。
+この節で守る約束は 3 つある。
 
-同じ ID のプランを 2 本動かさないため、起動の受理を起動された子の側で 1 回の挿入にする。2 つの観測がどちらも `launch(ID)` を呼んでも、子が起動の記録を書く前に再起動して起動し直しても、受理の記録を挿入できた子だけが進み、ほかの子は何もせずに終わる。起動する側は、受理の記録があるか（`started(ID)`）だけで「起動済み」を決める。
+| 約束 | 決め方 |
+| --- | --- |
+| 元のリクエストを閉じてから流す | 置き場が 2 つ（計画の DB の元のリクエストと、スプリントの記録の流し直しの記録）に分かれるので、1 回のコミットでは両方を確定できない。そこで、書く順を「流し直しの記録が先、元のリクエストを閉じるのが後」に固定する。途中で止まって残りうる状態は「記録があり、元のリクエストが開いている」だけになり、次の読み直しが閉じ直す。`launch_reflows` は、元のリクエストが閉じたと確かめてからでないと起動しない。そのため、別の観測が閉じる前の記録を読んでも、元のリクエストが開いたままのレーンで `base-sync` は始まらない |
+| 同じ ID で動くプランは 1 本 | 起動の受理を、起動された子の側で 1 回の挿入にする（ID を主キーにし、実行の ID を持つ）。2 つの観測がどちらも起動しても、受理の記録を挿入できた子だけが進み、ほかの子は何もせずに終わる |
+| 受理した実行は止まった所から続く（Value 3） | 記録は、受理した実行が終わるまで「未完了」のまま残す。次の観測は、受理した実行が終わっていなければ、その実行の ID で再開を頼む。再開はプランの実行の排他を取るので、動いている実行があれば何もしない。受理の直後、最初のステップの前に止まった実行も、再開で `base-sync` から始まる |
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `_reissue` | `progress/gate/release.py` | 変更 | 引数は変えない | 出し直しの理由の種類が `base_conflict` なら `_reflow` へ渡し、提示を作り直さない。ほかは今のまま |
-| `_reflow` | `progress/gate/release.py` | 新設 | `(st: store.Store, q: Question) -> Optional[dict[str, Any]]` | 先に、元のリクエストの ID をキーにした流し直しの記録を「起動待ち」でスプリントの記録へ書く（同じ ID があれば書かない）。その後、計画の排他の中で、元のリクエストがまだ開いていれば理由を添えて閉じる。続けて `launch_reflows` を呼ぶ |
-| `launch_reflows` | `progress/gate/release.py` | 新設 | `(st: store.Store, launch: Callable[[str], Optional[str]], started: Callable[[str], bool]) -> list[str]` | 「起動待ち」の記録ごとに、`started(ID)` が真なら起動せず「起動済み」にする。偽なら `launch(ID)` でマージのプランを `base-sync` から起動する。起動済みにした ID を返す |
-| `put_reflow` | `progress/store.py` | 新設 | `(conn: sa.Connection, request_id: str, sprint_id: str) -> bool` | 「起動待ち」の記録を書く。同じ ID があれば書かず偽 |
-| `pending_reflows` | `progress/store.py` | 新設 | `(conn: sa.Connection) -> list[str]` | 「起動待ち」の ID の並び |
-| `mark_reflowed` | `progress/store.py` | 新設 | `(conn: sa.Connection, request_id: str) -> None` | 記録を「起動済み」にする |
+| `_reflow` | `progress/gate/release.py` | 新設 | `(st: store.Store, q: Question, ports: ReflowPorts) -> Optional[dict[str, Any]]` | 先に、元のリクエストの ID をキーにした流し直しの記録を「未完了」でスプリントの記録へ書く（同じ ID があれば書かない）。その後、計画の排他の中で、元のリクエストがまだ開いていれば理由を添えて閉じる。続けて `launch_reflows` を呼ぶ |
+| `launch_reflows` | `progress/gate/release.py` | 新設 | `(st: store.Store, ports: ReflowPorts) -> list[str]` | 「未完了」の記録ごとに、下の「起動と再開の判定」の表で起動・再開・完了を決める。完了にした ID を返す |
+| `ReflowPorts` | `progress/gate/release.py` | 新設 | `NamedTuple(closed: Callable[[str], bool], launch: Callable[[str], Optional[str]], resume: Callable[[str], bool], finished: Callable[[str], bool])` | 元のリクエストが閉じたか（計画の DB を読む）・起動・実行の ID での再開・実行が終わったかの口。テストで差し替える |
+| `put_reflow` | `progress/store.py` | 新設 | `(conn: sa.Connection, request_id: str, sprint_id: str) -> bool` | 「未完了」の記録を書く。同じ ID があれば書かず偽 |
+| `pending_reflows` | `progress/store.py` | 新設 | `(conn: sa.Connection) -> list[str]` | 「未完了」の ID の並び |
+| `mark_reflowed` | `progress/store.py` | 新設 | `(conn: sa.Connection, request_id: str) -> None` | 記録を「完了」にする |
 | `accept_reflow` | `progress/store.py` | 新設 | `(conn: sa.Connection, request_id: str, run_id: str) -> bool` | 起動された子が、最初のステップの前に、ID を主キーにした受理の記録を 1 回の挿入で書く。同じ ID が既にあれば挿入せず偽 |
-| `reflow_accepted` | `progress/store.py` | 新設 | `(conn: sa.Connection, request_id: str) -> bool` | 受理の記録があるか。`started` の実装 |
+| `reflow_accepted` | `progress/store.py` | 新設 | `(conn: sa.Connection, request_id: str) -> Optional[str]` | 受理した実行の ID。無ければ None |
 
-`launch` は、マージのプランを `--from base-sync` と、部品 `merge` の引数 `reflow=<ID>` を付けて切り離して起動する。起動されたプランは、最初のステップを打つ前に `accept_reflow(ID, <実行の ID>)` を呼び、偽なら何もせずに終わる。`started` は `reflow_accepted` である。`launch` と `started` は口として渡し、テストで差し替える。
+`launch` は、マージのプランを `--from base-sync` と、部品 `merge` の引数 `reflow=<ID>` を付けて切り離して起動する。起動されたプランは、最初のステップを打つ前に `accept_reflow(ID, <実行の ID>)` を呼び、偽なら何もせずに終わる。`resume` は、受理した実行の ID でプランを切り離して再開する。再開されたプランは、その実行の排他を取れなければ（動いている実行がある）何もせずに終わり、取れれば止まったステップから続ける。`finished` は、その実行が終端（最後のステップを終えたか、失敗で終えた）に達したかを返す。
+
+起動と再開の判定（`launch_reflows`、「未完了」の記録 1 件ごと）:
+
+| 元のリクエスト | 受理の記録 | 実行 | すること |
+| --- | --- | --- | --- |
+| 開いている | — | — | 何もしない（閉じるのは `_reflow` の側） |
+| 閉じている | 無い | — | `launch(ID)` |
+| 閉じている | ある | 終わった | `mark_reflowed(ID)` |
+| 閉じている | ある | 終わっていない | `resume(<実行の ID>)`。動いていれば再開側が何もせずに終わる |
 
 - `launch_reflows`
-  - 事後条件: どの ID についても、ステップを打つプランは 1 本以下である（受理の挿入が 1 回しか成功しないため）
-  - 副作用: プランを起動する。記録を書く
+  - 事後条件: どの ID についても、ステップを打つプランは 1 本以下である（受理の挿入が 1 回しか成功せず、再開は実行の排他を取るため）。元のリクエストが開いている ID では起動も再開もしない
+  - 副作用: プランを起動か再開する。記録を書く
 - `accept_reflow`
   - 事後条件: 同じ ID で真を返すのは 1 回だけである。挿入と同じトランザクションで確定する
 
@@ -650,10 +660,12 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `launch_reflows` | プランを起動できない | プロセスの起動の失敗 | `launch` が None | 記録を「起動待ち」のまま残す | 次の読み直しで起動し直す。結果の `warnings` に理由 | 再実行できる |
-| `launch_reflows` | 起動した後、「起動済み」にする前に止まる | 再起動 | 次の読み直しの `started(ID)` が真 | 起動せず「起動済み」にする | 無し | 再実行できる |
-| `launch_reflows` | 起動した子が受理を書く前に止まる・再起動した | 再起動 | 次の読み直しの `started(ID)` が偽 | もう一度 `launch(ID)` を呼ぶ。前の子が後から受理を書こうとしても、挿入は 1 回しか成功しないので、ステップを打つのは 1 本だけ | 無し | 再実行できる |
-| `launch_reflows` | 2 つの観測が同じ「起動待ち」を読んだ | 観測の重なり | 子の `accept_reflow` が偽 | 遅れた子は何もせずに終わる | 無し | 冪等 |
+| `launch_reflows` | プランを起動できない | プロセスの起動の失敗 | `launch` が None | 記録を「未完了」のまま残す | 次の読み直しで起動し直す。結果の `warnings` に理由 | 再実行できる |
+| `launch_reflows` | 起動した子が受理を書く前に止まる | 再起動 | 次の読み直しで受理の記録が無い | もう一度 `launch(ID)` を呼ぶ。前の子が後から受理を書こうとしても、挿入は 1 回しか成功しないので、ステップを打つのは 1 本だけ | 無し | 再実行できる |
+| `launch_reflows` | 子が受理を書いた後、最初のステップの前に止まる | 再起動 | 次の読み直しで受理の記録があり、実行が終わっていない | `resume(<実行の ID>)` で `base-sync` から始める | 無し | 再実行できる |
+| `launch_reflows` | 実行の途中で止まる | 再起動 | 同上 | `resume(<実行の ID>)` で止まったステップから続ける | 無し | 再実行できる |
+| `launch_reflows` | 2 つの観測が同じ「未完了」を読んだ | 観測の重なり | 子の `accept_reflow` が偽・再開の排他を取れない | 遅れた子は何もせずに終わる | 無し | 冪等 |
+| `launch_reflows` | 元のリクエストを閉じる前に、別の観測が記録を読んだ | 観測の重なり | `closed(ID)` が偽 | 起動しない。閉じた後の読み直しで起動する | 無し | 冪等 |
 | `_reflow` | 記録を書いた後、元のリクエストを閉じる前に止まる | 再起動 | 次の読み直しで、元のリクエストが開いている | 記録は書かず（同じ ID がある）、元のリクエストを閉じて `launch_reflows` を呼ぶ | 無し | 冪等 |
 | `_reflow` | 元のリクエストが既に閉じている | 2 回目の観測 | 計画の排他の中の読み直し | 閉じずに `launch_reflows` だけを呼ぶ | 無し | 冪等 |
 
@@ -661,17 +673,18 @@ plugins/ndf/
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 同じレーンの 2 つの観測 | 元のリクエスト・流し直しの記録 | 記録はスプリントの記録の 1 トランザクションで、同じ ID を 1 件にする。閉じるのは記録の後に、計画の排他（`lane.lock_plan`）の中で行う | 「起動待ち」は次の読み直しで起動し直し、「起動済み」は起動しない |
+| 同じレーンの 2 つの観測 | 元のリクエスト・流し直しの記録 | 記録はスプリントの記録の 1 トランザクションで、同じ ID を 1 件にする。閉じるのは記録の後に、計画の排他（`lane.lock_plan`）の中で行う。起動は閉じたことを確かめてから行う | 「未完了」は次の読み直しで起動か再開し、「完了」は何もしない |
 | 同じ ID で起動された 2 本のプラン | レーンの作業場所 | 子の側の受理の記録（ID を主キーにした挿入）。挿入できた 1 本だけがステップを打つ | 受理できなかった子は何も変えずに終わる |
+| 同じ実行の 2 回の再開 | レーンの作業場所 | プランの実行の排他 | 排他を取れなかった再開は何もせずに終わる |
 
 ### 単体テストの観点
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_reflow` | `returned(base_conflict)` で記録が「起動待ち」になり、その後に元のリクエストが閉じる | 同じ ID を 2 回読んでも記録は 1 件。記録の後、閉じる前に止めて読み直すと、元のリクエストが閉じて起動される | 理由の種類の無い出し直しは今どおり提示を作り直す |
-| `launch_reflows` | 起動して、受理の記録があれば「起動済み」になる | 起動の後に止めて読み直しても、受理の記録があれば 2 本目を起動しない | 起動の前に止めて読み直すと起動される。`launch` の失敗で「起動待ち」が残る |
+| `_reflow` | `returned(base_conflict)` で記録が「未完了」になり、その後に元のリクエストが閉じる | 同じ ID を 2 回読んでも記録は 1 件。記録の後、閉じる前に止めて読み直すと、元のリクエストが閉じて起動される | 理由の種類の無い出し直しは今どおり提示を作り直す |
+| `launch_reflows` | 閉じた元のリクエストの記録で、受理の記録が無ければ起動する。受理した実行が終わっていれば「完了」にする | 受理の後、最初のステップの前に止めて読み直すと、同じ実行の ID で再開され、`base-sync` から始まる。受理した実行が動いている間に読み直しても、2 本目は起動しない | 元のリクエストを閉じる前に別の観測が読むと、起動しない（閉じた後の読み直しで起動する）。`launch` の失敗で「未完了」が残る |
 | `accept_reflow` | 1 回目は真 | 同じ ID の 2 回目は偽で、記録は 1 件 | — |
-| マージのプランの受理 | 受理できたプランだけが `base-sync` を打つ（起動の手を差し替える） | — | 受理できないプランはステップを打たずに終わる |
+| マージのプランの受理と再開 | 受理できたプランだけが `base-sync` を打つ（起動の手を差し替える） | 再開されたプランは止まったステップから続ける | 受理できないプラン・排他を取れない再開はステップを打たずに終わる |
 
 ## 移行のコマンド
 
@@ -761,5 +774,5 @@ plugins/ndf/
 | 項目 | 内容 |
 | --- | --- |
 | `base-check` の「確かめられない」の分け方 | #5231 の実装で `base-check` の結果の形が決まった後に、テンプレートの `on_cause` で分けるか `ok` の次に `conflict-check` を置くかを、プランの展開のテストで決める（「マージのプラン」） |
-| 書き込みの遮断の実装 | `confine` が Landlock を Python のライブラリで張るか、`ctypes` で張るかは、Task 19 でライブラリの候補を比べて決める。許す実体パスの 3 つと、張れないときに作り直さない約束は変えない |
-| 流し直しの起動のインターフェース | `launch_reflows` に渡す `launch` を、マージのプランのどの起動の経路（`core/plan/runner` の `--from`）で実装するか、子が `accept_reflow` を呼ぶ場所をその経路のどこに置くかは、実装の単位で今の起動の経路を読んで決める。約束（受理の挿入に成功した 1 本だけがステップを打つ・受理の記録で起動済みを決める）は変えない |
+| `landlock`（LIB3）の口 | `restrict` が ABI の版を読む関数と、ファイル（`/dev/null`）への規則を足す関数の名前は、Task 19 で `landlock` の版を固定するときに確かめる。ライブラリに無ければ、その部分だけ `landlock_create_ruleset` の版の問い合わせと `landlock_add_rule` を `ctypes` で呼ぶ（LIB6）。最低の ABI 3・扱う権限・許す実体パス・張れないときに作り直さない約束は変えない |
+| 流し直しの起動と再開のインターフェース | `ReflowPorts` の `launch`・`resume`・`finished` を、マージのプランのどの起動の経路（`core/plan/runner` の `--from` と、実行の ID での再開）で実装するか、子が `accept_reflow` を呼ぶ場所と実行の排他をその経路のどこに置くかは、Task 23 で今の起動の経路を読んで決める。約束（元のリクエストを閉じてから流す・受理の挿入に成功した 1 本だけがステップを打つ・受理した実行は終わるまで再開する）は変えない |
