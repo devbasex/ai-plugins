@@ -597,7 +597,7 @@ worker には、どのプロジェクトにも当てはまる指示だけを、�
 
 2 か所に同じ趣旨の文を置くのは、今の `WORK_RULES` と `agents/worker.md` が、ほかの規則（前景で待つことなど）も同じく 2 か所に持つ作りに合わせるためである。1 か所にまとめる作り直しは、この設計の範囲の外である。`contracts/worker/prompt.md` は作業ごとの入力を渡す雛形で、規則を置く場所ではないので変えない。
 
-worker.md には README のパス・見出し・対象のパスを書かず、worker に README を読ませる経路も置かない。前の版の設計にあった、`records mvv current --readme` で README のコミットを決め、起動指示の MVV の欄に README の行を載せ、worker.md から読ませる経路は、設計の承認での利用者の変更要求（案 A）により、この設計から外した。前提から決め直す必要のある 3 点（プランから起動する worker の起動指示に MVV の欄が無い・スプリントブランチ宛ての実装で読むブランチが違う・宣言のファイルが Git で追跡されている）は、worker への経路について、別の Issue（ https://github.com/devbasex/ai-plugins/issues/5600 ）で扱う。3 点目のうち修正担当の側は、この設計で、取得元を確かめたコミットから宣言を読むことで解く（下の「確かめたコミットの宣言」）。そのため、この設計は `records/cli.py`・`project-mvv.md`・`docs/contracts/commands.md`・`conductor-entrypoints.md`・`agent-layers.md` を変えない。
+worker.md には README のパス・見出し・対象のパスを書かず、worker に README を読ませる経路も置かない。前の版の設計にあった、`records mvv current --readme` で README のコミットを決め、起動指示の MVV の欄に README の行を載せ、worker.md から読ませる経路は、設計の承認での利用者の変更要求（案 A）により、この設計から外した。前提から決め直す必要のある 3 点（プランから起動する worker の起動指示に MVV の欄が無い・スプリントブランチ宛ての実装で読むブランチが違う・宣言のファイルが Git で追跡されている）は、worker への経路について、別の Issue（ https://github.com/devbasex/ai-plugins/issues/5600 ）で扱う。3 点目のうち修正担当の側は、この設計で、取得元を確かめたコミットから宣言を読むことで解く（下の「確かめたコミットの宣言」）。そのため、この設計は、この経路のための変更（`records/cli.py` の `records mvv current` に `--readme` を足すことと、`project-mvv.md`・`docs/contracts/commands.md`・`conductor-entrypoints.md`・`agent-layers.md` の変更）を行わない。`records/cli.py` の `_existing_refusal` を `ndf.safe_read` へ寄せる変更（Task 4）は、この経路と別なので行う。
 
 worker の指示は、関数の指摘だけに当てる。指摘の種類は、指摘の文の書き出しで見分ける（設計書の「処理の流れ」）。
 
@@ -879,7 +879,7 @@ Setext 見出し（下線で書く見出し）は判定しない。下線の `--
 | `readme_source_ok`（F5）・`git_remote.fetch_ref` | Git が 2.41 より古く、代わりの経路も断られた | `git fetch --porcelain` が無く（終了コード 129）、`ls-remote` で読んだコミットを SHA で取得することもリモートが受けない（`FetchUnsupported`） | `fixer._readme_commit` | README を手順として渡さない。レビューは止めない | 結果の注意に 1 行（Git を 2.41 以降へ更新すれば取得できること） | Git を 2.41 以降へ更新して起動し直す。リモートや `--base` を変えても解消しない。GitHub は SHA を指定した取得を受けるので、GitHub の HTTPS か SSH の取得元では、2.38〜2.40 の Git でも代わりの経路で取得できる |
 | `_commit_decl` | 宣言を読めない | `.ndf/review.json` がシンボリックリンクなど通常のファイルでない（`irregular`。本文が手元にあってもなくても同じ）・本文をそろえられない（部分クローンで取得しても無い）・JSON の object として読めない | `fixer._readme_commit` | README を手順として渡さない（`readme_commit` が `None`）。レビューは止めない | 結果の注意に 1 行（どの理由で読めなかったか） | ファイルを直してマージ先へマージした後、cross-review を起動し直す |
 | `_fix_prompt` | README を読ませるコミットが無い | `_readme_commit` が `None`（上の確かめが偽・`_commit_decl` が宣言を返さない・`ensure_blob` が `present` でない・MVV のスナップショットが無い・きっかけで宣言が無い） | `_fix_prompt` | 項目を足さない | 無し（確かめが偽の理由は上の行の注意） | 無し |
-| 修正担当の `git show` | README が読むコミットに無い、または宣言した見出しが README に無い（出力が空） | 宣言のパスの誤り・README がまだマージされていない | 修正担当 | 修正担当は読めなかったことを結果の理由に書き、指摘の直し方は自分で判断する | 修正担当の結果の理由 | 宣言を直すか README をマージした後、cross-review を起動し直す。読むコミットは起動の始めに決めるので、同じ起動の次のラウンドでは読めない |
+| 修正担当の `git show` | README が読むコミットに無い、または宣言した見出しが README に無い（出力が空） | 宣言のパスの誤り・README がまだマージされていない | 修正担当 | 修正担当は読めなかったことを結果の理由に書き、指摘の直し方は自分で判断する | 修正担当の結果の理由 | 宣言を直すか README をマージした後、cross-review を起動し直す。読むコミットは修正担当を最初に起動するときに決め、PR のマージ先が付け替えられない限り同じ起動の後のラウンドでも変えないので、同じ起動の次のラウンドでは読めない |
 | `fixer_copy_dup` | 表に項目が無い | `review-criteria.json` の書き間違い | 表の読み取り | 止める（今の `requirements_copy` と同じく `KeyError`） | cross-review が起動の誤りで止まる | 表を直して再実行する |
 
 ### 内部のデータと定数
