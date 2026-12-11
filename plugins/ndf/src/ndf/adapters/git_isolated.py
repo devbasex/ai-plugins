@@ -10,6 +10,8 @@ from typing import TypeVar
 
 # `ndf.adapters.git.Git`（そのモジュールがこのモジュールを読むので、型を読まずに受けて同じ型で返す）
 G = TypeVar("G")
+# git がオブジェクトを読み書きする保存先を指す環境変数
+OBJECT_DIRECTORY = "GIT_OBJECT_DIRECTORY"
 
 
 def isolated_env(root: Path, objects: Path, id_length: int, base: Mapping[str, str]) -> dict[str, str]:
@@ -33,7 +35,7 @@ def isolated_env(root: Path, objects: Path, id_length: int, base: Mapping[str, s
         "GIT_COMMON_DIR": str(root),
         "GIT_WORK_TREE": str(root / "tree"),
         "GIT_INDEX_FILE": str(root / "index"),
-        "GIT_OBJECT_DIRECTORY": str(root / "objects"),
+        OBJECT_DIRECTORY: str(root / "objects"),
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_COUNT": "0",
