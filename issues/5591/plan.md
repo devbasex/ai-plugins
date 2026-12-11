@@ -17,7 +17,7 @@
 | `plugins/ndf/bin/env_receive.py` | 新設。`main`・`parse_args`・`receive`・`pane_env` |
 | `plugins/ndf/src/ndf/domains/relay/env_handoff.py` | 新設。`handoff_dir`・`open_listener`・`Listener.close`・`deliver`・`receiver_path`・`pane_command` |
 | `plugins/ndf/src/ndf/domains/relay/tmux.py` | `socket_path`・`socket_dir`・`minimal_env`・`attach_command`・`Tmux.on`・`Tmux.kill_marked`・`Tmux.discard` を新設し、`Tmux.__init__`・`Tmux._run`・`Tmux.start`・`Tmux.has` を変え、`new_session_args` を消す。定数 `SOCKET` を `ndf-lanes-v2` に替え、`LEGACY_SOCKET` を足す |
-| `plugins/ndf/src/ndf/domains/relay/hub.py` | `lane_server`・`_owner_of`・`_triage`・`_settle_cleanups`・`_run_cleanup` を新設し、`submit`・`drain`・`spawn`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing` を変える。受付箱を `requests-v3` に替える |
+| `plugins/ndf/src/ndf/domains/relay/hub.py` | `lane_server`・`_owner_of`・`_triage`・`_settle_cleanups`・`_run_cleanup`・`_recover_launch`・`_start_verdict` を新設し、`submit`・`drain`・`spawn`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing` を変える。受付箱を `requests-v3` に替える |
 | `plugins/ndf/src/ndf/domains/relay/registry.py` | `mark_cleanup`・`clear_cleanup`・`cleanups` を新設 |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | `_stop_one` は停止シグナルのファイルを置かずに停止をリクエストするだけにする。`hub_context` に引数を 1 つ足す |
 | `plugins/ndf/src/ndf/domains/relay/session_env.py` | `child_env` から Redmine のキーを外す行を消す。定数 `PARTIAL_DROPS`・`SHARED_MARKS`・`RELAY_PIN` を新設し、`child_env`・`metered_env`・`tool_env`・`with_launched_ndf` がそれを読む |
@@ -30,7 +30,7 @@
 | `plugins/ndf/contracts/domains/env.json` | 列 `tmux_arg` を消し、列 `child` の説明に止めてよい 2 つの理由を書く |
 | `plugins/ndf/docs/contracts/env.md` | `ndf check --write-spec` で作り直す |
 | `plugins/ndf/src/ndf/domains/release/ndf_settings.py` | `EnvAllow`・`release_env_allow` を新設し、`step_env`・`run_step`（どちらもシグネチャを変える）を変える |
-| `plugins/ndf/src/ndf/domains/release/trusted_steps.py`・`domains/release/assemble.py` | 手順を流すコミットを固定する所で許可リストを 1 回読み、`Trusted`・`run_steps`・`_write` で各手順へ渡す |
+| `plugins/ndf/src/ndf/domains/release/trusted_steps.py`・`domains/release/assemble.py` | 固定済みの本番の SHA から許可リストを 1 回読み（`steps_allow`）、`Trusted`・`run_steps`・`_write` で各手順へ渡す |
 | `plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`・`skills/release/schemas/release.schema.json`・`contracts/domains/ndf-files.json` | リリースの設定にキー `env_allow` を足す |
 | `plugins/ndf/docs/contracts/ndf-settings.md` | `ndf check --write-spec` で作り直す |
 | `plugins/ndf/skills/development-workflow/references/issue-trackers.md` | キーを持つ会話の始め方と、書き込みの規則（共通原則 C8）を書き直す |
@@ -98,24 +98,25 @@
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/tmux.py`（`socket_path`・`socket_dir`・`minimal_env`・`attach_command`）、`plugins/ndf/tests/domains/relay/test_relay_tmux.py`
 - **変更内容:** 詳細設計書の「tmux の呼び出し」のうち、`Tmux` のクラスの外の 4 つの関数を足す。使う側は Task 8 で足すので、この時点の振る舞いは変わらない
 - **満たす受け入れ条件:** 5591:2、5591:6
-- **進め方:** `tmux-<uid>` が無いときに `0700` で作ること、シンボリックリンク・所有者の違い・ほかの利用者の権限で断ること、`minimal_env` が表の `secret: true` の行によらないこと、`attach_command` の形を先にテストで書く
+- **進め方:** `tmux-<uid>` が無いときに `0700` で作ること、シンボリックリンク・所有者の違い・ほかの利用者の権限・別の利用者が差し替えられる `TMUX_TMPDIR` の祖先で断ること、`minimal_env` が表の `secret: true` の行によらないこと、`attach_command` の形を先にテストで書く
 
 ### Task 7: 起動と再起動は依頼したプロセスだけが処理する
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/hub.py`（`submit`・`drain`・`_owner_of`・`_triage`・`REQUESTS_DIR`）、`plugins/ndf/tests/domains/relay/test_relay_hub.py`
-- **変更内容:** 受付箱を `requests-v3` に替え、リクエストに依頼したプロセスの識別を載せる。`_triage` が処理・残す・断るを決める。リクエスト元が終わったリクエストは、結果のファイルを作らずに `hub-log.jsonl` に書く。今の起動の経路（`-e`）のままで働く。マーカーの集合は Task 8 で渡すので、この時点では空にする
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/hub.py`（`submit`・`drain`・`_owner_of`・`_triage`・`stop`・`REQUESTS_DIR`）、`plugins/ndf/src/ndf/domains/relay/cli.py`（`_stop_one`）、`plugins/ndf/tests/domains/relay/test_relay_hub.py`
+- **変更内容:** 受付箱を `requests-v3` に替え、リクエストに依頼したプロセスの識別を載せる。`_triage` が処理・残す・断るを決める。リクエスト元が終わったリクエストは、結果のファイルを作らずに `hub-log.jsonl` に書く。今の起動の経路（`-e`）のままで働く。マーカーの集合は Task 8 で渡すので、この時点では空にする。停止の受付も同じタスクで変える。`cli._stop_one` は停止シグナルのファイルを置かずに `hub.submit` で依頼するだけにし、`hub.stop` が受付箱の順で処理が来た時に、今の `ctx.tmux.has` で tmux の中か外かを判定してからシグナルを置く。残した停止のシグナルが先に置かれないようにするためで、判定は Task 8 で `lane_server` に替える
 - **満たす受け入れ条件:** 5591:15
-- **進め方:** 2 つのプロセスのリクエストがあるとき自分のものだけを処理すること、残した再起動と同じレーンへの停止も残すこと、終わったプロセスのリクエストを断ることを先にテストで書く
+- **進め方:** 2 つのプロセスのリクエストがあるとき自分のものだけを処理すること、残した再起動と同じレーンへの停止も残すこと、終わったプロセスのリクエストを断ることを先にテストで書く。停止は公開の CLI（`ndf relay stop` の入口の関数をプロセスの中で呼ぶ）から依頼し、再起動を残している間は停止シグナルのファイルが無く、再起動の後に順番が来てから置かれることを確かめる
 
 ### Task 8: レーンの起動をソケットでの受け渡しへ切り替え、失敗の片付けを排他の外で行う
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/tmux.py`（`Tmux` のクラスと `new_session_args`・`SOCKET`）、`plugins/ndf/src/ndf/domains/relay/hub.py`（`spawn`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing`・`lane_server`・`drain`・`_settle_cleanups`・`_run_cleanup` と `Context`・`Outcome`）、`plugins/ndf/src/ndf/domains/relay/registry.py`（`mark_cleanup`・`clear_cleanup`・`cleanups`）、`plugins/ndf/src/ndf/domains/relay/cli.py`（`_stop_one`・`hub_context`）、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-background.md`、`plugins/ndf/tests/domains/relay/test_relay_tmux.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/tmux.py`（`Tmux` のクラスと `new_session_args`・`SOCKET`）、`plugins/ndf/src/ndf/domains/relay/hub.py`（`spawn`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing`・`lane_server`・`drain`・`_settle_cleanups`・`_run_cleanup`・`_recover_launch`・`_start_verdict` と `Context`・`Outcome`）、`plugins/ndf/src/ndf/domains/relay/registry.py`（`mark_cleanup`・`clear_cleanup`・`cleanups`）、`plugins/ndf/src/ndf/domains/relay/cli.py`（`hub_context`）、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-background.md`、`plugins/ndf/tests/domains/relay/test_relay_tmux.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`
 - **変更内容:**
   - tmux のどの操作も、所属先のソケットの絶対パスと最小の環境で打つ。起動は、一時の名前での作成・印付け・名前の付け替え・ステータス行の設定を 1 回のコマンド列で打つ。`new_session_args` と `-e` を消す
   - `spawn_env` の空文字を入れる行を消す。再起動と置き換えでは、tmux のソケットのディレクトリと受け渡しのソケットを用意してから、動いているレーンを止める
   - `_launch` は、tmux を打つ前に起動中のマーカーを登録簿に書き、期限 D を決めて tmux を打ち、環境を渡し、起動を確かめる。成功した行に `tmux_socket` を書く
-  - `stop` は、受付箱の順で処理が来た時点で `lane_server` で所属先を引き、確かめた後に停止シグナルのファイルを置く。`cli._stop_one` は停止シグナルのファイルを置かない
+  - `stop` の tmux の内外の判定（Task 7 の `ctx.tmux.has`）を `lane_server` に替える。登録簿に所属先が無いレーンは、ロックを持つラッパーとペインの対応を確かめ、確かめられなければシグナルもセッションの停止も行わない
   - 失敗の片付けは、排他の中でマーカーを片付け中に書き換えてから排他を放し、排他の外で、印を確かめて止める。次の `drain` が完了の手順で、マーカーと `cleaned/<ID>.json` を消す
+  - 依頼元が中断した起動は、排他の中で回復の担当を確定するだけにし、tmux の一覧の取得と `_confirm` と同じ起動の判定（`_start_verdict`）は排他の外で行う
   - 一覧の各行に `attach` を足し、手順書の接続の案内をそれを打つ形にする
 - **満たす受け入れ条件:** 5591:2、5591:5、5591:6、5591:14
 - **進め方:** 偽の `runner`・偽の tmux・偽の時計で、次を先にテストに書く
@@ -135,17 +136,17 @@
 ### Task 10: リリースの手順へ渡す環境を、既定ブランチの許可リストで絞る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/release/ndf_settings.py`（`EnvAllow`・`release_env_allow`・`step_env`・`run_step`）、`plugins/ndf/src/ndf/domains/release/trusted_steps.py`（`Trusted`・`run_steps`）、`plugins/ndf/src/ndf/domains/release/assemble.py`（`_write` と `Trusted` を作る所）、`plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`、`plugins/ndf/skills/release/schemas/release.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/tests/domains/release/test_release_steps_cli.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py`、`plugins/ndf/tests/route/test_lint.py`
-- **変更内容:** リリースの設定にキー `env_allow` を足し、リリースの手順には列 `test_command` が真の変数と既定ブランチの `env_allow` に完全一致する変数だけを渡す。GitHub の認証の値と `GIT_CONFIG_*` は載っていても渡さない。許可リストは、リリースの実行が手順を流すコミットを固定する所で 1 回だけ読み、各手順へ渡す。失敗の文は、標準エラーを伏せてから切り詰める。生成する `ndf-settings.md` を作り直し、手順書に足し方と、`test.env_allow` へ足さないことを書く
+- **変更内容:** リリースの設定にキー `env_allow` を足し、リリースの手順には列 `test_command` が真の変数と既定ブランチの `env_allow` に完全一致する変数だけを渡す。GitHub の認証の値と `GIT_CONFIG_*` は載っていても渡さない。許可リストは、組み立ての起点として固定済みの本番の SHA から 1 回だけ読み、各手順へ渡す。資格情報は、手順のコマンドと実行するコードが本番のコミットに固定された経路（`--prs`・`trunk`）にだけ渡し、`units`・`base` には渡さない。失敗の文は、標準エラーを伏せてから切り詰める。生成する `ndf-settings.md` を作り直し、手順書に足し方と、`test.env_allow` へ足さないことを書く
 - **満たす受け入れ条件:** 無し（要求仕様の非機能の条件「セキュリティ」を満たす）
-- **進め方:** `REDMINE_API_KEY`・表に無い資格情報・`test.env_allow` だけの変数がリリースの手順に渡らないこと、`*` の名前と GitHub の認証の値が許可リストに載っても渡らないこと、手順が 3 つでも `git show` が 1 回であること、失敗の文に許可した値が残らないこと、リリース専用の `env_allow` の変数がラウンドテストと push の前の静的解析に渡らないことを先にテストに書く
+- **進め方:** `REDMINE_API_KEY`・表に無い資格情報・`test.env_allow` だけの変数がリリースの手順に渡らないこと、`*` の名前と GitHub の認証の値が許可リストに載っても渡らないこと、手順が 3 つでも `git show` が 1 回であること、`units`・`base` で本番の `env_allow` の変数が渡らないこと、失敗の文に許可した値が残らないこと、リリース専用の `env_allow` の変数がラウンドテストと push の前の静的解析に渡らないことを先にテストに書く
 
 ## レビューの単位
 
-分け方の理由: 合わせた見込みは約 3,500 行で、上限の 1,000 行を超える。そこで、設計書の決定ごとの 4 つの流れを別の単位にし、レーンの流れは詳細設計書の依存の向き（共有の部品 → 使う側）で 4 つに分けた。どの単位も単独でテストが通り、マージした後も動く。マージの順は、資格情報が途中の版で広く渡らない順にした（リリースの許可リスト → Redmine のキー、依頼の振り分け → レーンの起動の切り替え）。
+分け方の理由: 合わせた見込みは約 3,600 行で、上限の 1,000 行を超える。そこで、設計書の決定ごとの 4 つの流れを別の単位にし、レーンの流れは詳細設計書の依存の向き（共有の部品 → 使う側）で 4 つに分けた。どの単位も単独でテストが通り、マージした後も動く。マージの順は、資格情報が途中の版で広く渡らない順にした（リリースの許可リスト → Redmine のキー、依頼の振り分け → レーンの起動の切り替え）。
 
 目安の 400 行を超える単位と、2 つのタスクをまとめた単位の理由は次のとおりである。
 
-- 「レーンの起動の切り替え」（約 900 行）: 目安の 400 行を超える。tmux の `start` のシグネチャを変えると今のリレーハブが動かなくなるので、`Tmux` のクラスの変更とリレーハブの切り替えを分けられない。失敗の片付けを排他の外で行う処理も、切り替えが足す片付けを排他の中で行う版を作らないために同じ単位にした
+- 「レーンの起動の切り替え」（約 950 行）: 目安の 400 行を超える。tmux の `start` のシグネチャを変えると今のリレーハブが動かなくなるので、`Tmux` のクラスの変更とリレーハブの切り替えを分けられない。失敗の片付けを排他の外で行う処理も、切り替えが足す片付けを排他の中で行う版を作らないために同じ単位にした
 - 「環境の受け渡し」（約 550 行）: 受け取りと送り手が受け渡しの形を共有し、同じテストのファイルで組にして確かめる（詳細設計書の「単体テストの観点」）ので、1 つの単位にした。新しいファイルを足すだけで、使う側はまだ無い
 - 「Redmine のキー」（約 420 行）: 退行テスト（Task 1）と取り除く処理を外す変更（Task 2）を同じ単位にし、レビューする人が縛ったテストと外した行を並べて読めるようにした
 
@@ -160,8 +161,8 @@
 | 止める規則 | Task 3 | 5591:6・5591:10・5591:11 | 160 | 3 | Redmine のキー（同じ関数 session_env.py::child_env と同じテストのファイル test_plan_keep.py・test_relay_redmine_key.py を触り、Redmine のキーを外す行を消した後の child_env を定数へ書き換える） | 7 |  |
 | 環境の受け渡し | Task 4・5 | 5591:2・5591:5・5591:14 | 550 | 1 | 無し | 2 |  |
 | tmux の部品 | Task 6 | 5591:2・5591:6 | 200 | 1 | 無し | 3 |  |
-| 依頼の振り分け | Task 7 | 5591:15 | 300 | 1 | 無し | 4 |  |
-| レーンの起動の切り替え | Task 8 | 5591:2・5591:5・5591:6・5591:14 | 900 | 2 | 環境の受け渡し（_launch が env_handoff.open_listener・deliver・pane_command を呼び、ペインのコマンドが bin/env_receive.py から始まる）、tmux の部品（Tmux._run と hub が tmux.socket_path・socket_dir・minimal_env・attach_command を呼ぶ）、依頼の振り分け（ソケットで依頼元の環境を送る前に、依頼したプロセスだけが自分の依頼を処理するようにしておく。逆順だと、別のシェルの drain が依頼を拾い、そのシェルの環境をペインへ送る。同じ関数 hub.py::drain と同じテストのファイル test_relay_hub.py も触る） | 6 |  |
+| 依頼の振り分け | Task 7 | 5591:15 | 340 | 1 | 無し | 4 |  |
+| レーンの起動の切り替え | Task 8 | 5591:2・5591:5・5591:6・5591:14 | 950 | 2 | 環境の受け渡し（_launch が env_handoff.open_listener・deliver・pane_command を呼び、ペインのコマンドが bin/env_receive.py から始まる）、tmux の部品（Tmux._run と hub が tmux.socket_path・socket_dir・minimal_env・attach_command を呼ぶ）、依頼の振り分け（ソケットで依頼元の環境を送る前に、依頼したプロセスだけが自分の依頼を処理するようにしておく。逆順だと、別のシェルの drain が依頼を拾い、そのシェルの環境をペインへ送る。同じ関数 hub.py::drain と同じテストのファイル test_relay_hub.py も触る） | 6 |  |
 | 一覧の生成 | Task 9 | 5591:7 | 300 | 4 | 止める規則（withheld_rows が session_env の PARTIAL_DROPS・SHARED_MARKS・RELAY_PIN と keep.restart_drop_rule を読む）、レーンの起動の切り替え（環境変数の表から列 tmux_arg を消すには、それを読む tmux.new_session_args を先に消しておく必要がある） | 8 |  |
 
 ## 並列と直列
