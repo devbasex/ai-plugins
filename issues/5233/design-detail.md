@@ -669,7 +669,7 @@ README を読むかどうかは、項目の文で決める。修正担当は、c
 
 `_commit_decl` は、指定したコミットの `.ndf/review.json` から宣言を読む。きっかけ（スナップショットのコミット）と、値（確かめた取得のコミット）の両方で、同じ関数を使う。本文が手元にあるかどうかで、ファイルの種類の判定と戻り値が変わらないよう、どちらの場合も次の順に読む。
 
-1. `ensure_blob(g, remote, commit, ".ndf/review.json")` で、ツリーの項目の種類と、本文が手元にあるかを確かめる（Git 2 回。部分クローンで本文が手元に無ければ、本文だけを取得して確かめ直す Git 2 回を足す）。項目が無ければ `absent`、シンボリックリンクなど通常のファイルでなければ `irregular`、本文の取得のコマンドが失敗すれば `unfetched`、取得しても本文が無ければ `missing` で終える
+1. `ensure_blob(g, remote, commit, ".ndf/review.json")` で、ツリーの項目の種類と、本文が手元にあるかを確かめる（Git 2 回。部分クローンで本文が手元に無ければ、本文だけを取得して確かめ直す Git 2 回を足す）。項目が無ければ `absent`、シンボリックリンクなど通常のファイルでなければ `irregular`、パスの上のツリーが手元に無ければ（ツリーを省く部分クローン）`treeless`、本文の取得のコマンドが失敗すれば `unfetched`、取得しても本文が無ければ `missing` で終える
 2. `present` のときだけ、`g.pinned().blobs(f"{commit}:.ndf/review.json")` で本文を 1 回読む（Git 1 回。遅延取得なし・置換参照なし）
 3. JSON として解析し、`copy_dup_of` で宣言を取り出す
 
@@ -682,7 +682,7 @@ README を読むかどうかは、項目の文で決める。修正担当は、c
 | 結果 | 当たる場合 | 扱い |
 | --- | --- | --- |
 | 宣言が無い | ファイルが無い（`absent`）、`copy_dup` のキーが無い | 項目を足さず、注意も残さない。宣言の無いプロジェクトと同じに動く。きっかけで宣言が無く、PR の今のマージ先がスナップショットを読んだブランチと同じなら、`readme_source_ok` は呼ばない |
-| 宣言を読めない | 通常のファイルでない（`irregular`）、取得しても本文が無い（`missing`）、JSON として読めない、JSON の object でない、形が違う（`ReviewDeclInvalid`） | 項目を足さず、注意を 1 行残す。レビューは止めない。マージ先の宣言は実行者がその場で直せず、項目が無くても修正担当は動けるためである |
+| 宣言を読めない | 通常のファイルでない（`irregular`）、ツリーが手元に無い（`treeless`）、取得しても本文が無い（`missing`）、JSON として読めない、JSON の object でない、形が違う（`ReviewDeclInvalid`） | 項目を足さず、注意を 1 行残す。レビューは止めない。マージ先の宣言は実行者がその場で直せず、項目が無くても修正担当は動けるためである |
 | 宣言を今は読めない | 本文の取得のコマンドが失敗した（`unfetched`）。通信の一時的な失敗のことがある | 項目を足さず、注意を 1 行残す。結果を残さず、次に修正担当を起動するラウンドで読み直す。レビューは止めない。利用者が起動し直す必要は無い |
 | 宣言がある | 有効な `copy_dup` を読めた | きっかけなら `readme_source_ok` へ進む。値なら README の本文をそろえる |
 
@@ -747,13 +747,13 @@ F5 の取得は、利用者の作業場所の状態を変えず、指定した�
 
 ##### F5 と本文の取得の確かめ
 
-F5 の照会と取得、`ensure_blob` の確かめと、本文とツリーの取得は、設計で決めた引数の形のまま、対応する下限の Git 2.38.0（ソースから作った）と、手元の Git 2.53.0 で実行して確かめた。どの確かめも、手元に無いことを `GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=`（通信を許さない）で確かめてから取得し、取得の後に読めることを確かめた。取得の前後で比べたのは、`.git/config` の中身、`for-each-ref` の結果、`FETCH_HEAD` の中身、`.git/objects/info/` のコミットグラフのファイルの有無である。
+F5 の照会と取得、`ensure_blob` の確かめと本文の取得は、設計で決めた引数の形のまま、対応する下限の Git 2.38.0（ソースから作った）と、手元の Git 2.53.0 で実行して確かめた。`ensure_blob` の (1) の今の形（`<コミット>^{tree}` とパスで絞った `rev-list`）は、3 回目に 2.43.0 を加えて確かめた（下の「ツリーが欠けたときは採用しない」）。1 回目と 2 回目は、前の版の (1)・(2)（`ls-tree` と、`--filter=tree:1` の `rev-list`）で打った記録で、本文の取得と F5 の結果は今の設計と同じ形である。どの確かめも、手元に無いことを `GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL=`（通信を許さない）で確かめてから取得し、取得の後に読めることを確かめた。取得の前後で比べたのは、`.git/config` の中身、`for-each-ref` の結果、`FETCH_HEAD` の中身、`.git/objects/info/` のコミットグラフのファイルの有無である。
 
 **本文が欠ける部分クローン（`--filter=blob:none`）での `ensure_blob`**（2026-12-11 の 1 回目）
 
 1. 取得元のリポジトリを作る。`.ndf/review.json`、根の `README.md`、根の `link.md`（`README.md` へのシンボリックリンク）、50 個のファイルを持つ `sub/deep/` を置く。`uploadpack.allowFilter` と `uploadpack.allowAnySHA1InWant` を有効にする
 2. `file://` の URL から `--filter=blob:none --no-checkout` で部分クローンを作る。`fetch.recurseSubmodules=true` を設定する
-3. `README.md` と `.ndf/review.json` のそれぞれについて、`ensure_blob` の (1)〜(3) と同じコマンドを打つ
+3. `README.md` と `.ndf/review.json` のそれぞれについて、前の版の `ensure_blob` の (1)〜(3) と同じコマンドを打つ
 
 | 確かめたこと | 結果 |
 | --- | --- |
@@ -777,16 +777,12 @@ F5 の照会と取得、`ensure_blob` の確かめと、本文とツリーの取
 
 **ツリーが欠ける部分クローン（`--filter=tree:0`）**（2026-12-11 の 2 回目）
 
-1. 同じ取得元から `--filter=tree:0 --no-checkout` で部分クローンを作る。`remote.origin.partialclonefilter` は `tree:0` になる。部分クローンの取得元でないリモート `other` を、同じ URL で足す
+1. 同じ取得元から `--filter=tree:0 --no-checkout` で部分クローンを作る。`remote.origin.partialclonefilter` は `tree:0` になる
 2. クローンの後に、取得元のマージ先で `a/b/c/R.md` を変えるコミットを足し、F5 の照会と取得を打つ
-3. `ensure_blob` の (1) と、ツリーを 1 段ずつ取得する手順（前の版の設計。今の手順は下の「ツリーが欠けたときの取得」）を打つ
 
 | 確かめたこと | 結果 |
 | --- | --- |
-| F5 の取得の後のツリー | コミットは取得できたが、根のツリーは手元に無かった。登録されたフィルターが `tree:0` で、コミットだけが届くためである。通信を許さない `ls-tree --full-tree <コミット> -- a/b/c/R.md` は失敗し、`rev-parse <コミット>^{tree}` も失敗した。`cat-file commit <コミット>` の `tree` の行からは、根のツリーの ID を読めた |
-| 部分クローンの取得元 `origin` から、ツリーの ID だけを取得する | 終了コード 0 で、求めたツリーだけが届き、その下のツリーは届かなかった |
-| 部分クローンの取得元でない `other` から、`-c remote.other.promisor=true -c remote.other.partialCloneFilter=tree:0` を付けて取得する | 求めたツリーだけが届いた。`.git/config` は変わらず、`remote.other` の設定は `url` と `fetch` のままだった |
-| 1 段ずつツリーを取得して `a/b/c/` までたどる | `a/b/c/` のツリーを `--filter=tree:1` で列挙すると、`R.md` が `?<ID>` で出た。その blob を取得すると本文を読め、`ls-tree --full-tree <コミット> -- a/b/c/R.md` も通るようになった。`.git/config`・参照・`FETCH_HEAD` は変わらなかった |
+| F5 の取得の後のツリー | コミットは取得できたが、根のツリーは手元に無かった。登録されたフィルターが `tree:0` で、コミットだけが届くためである。通信を許さない `ls-tree --full-tree <コミット> -- a/b/c/R.md` は失敗し、`rev-parse <コミット>^{tree}` も失敗した。Git 2.38.0 では、この `ls-tree` が、接続できずに失敗する遅延取得の `git fetch` の子プロセスを 1 回起こした。2.53.0 では起こさなかった。この結果から、今の設計は欠けたツリーを読むコマンドを打たず、`treeless` で採用を見送る（下の「ツリーが欠けたときは採用しない」） |
 
 2.38.0 は `fetch.bundleURI` を読まないので、`-c fetch.bundleURI=` は効果が無く、害も無い。bundle の取得を止めることは、Git 自身の実装（上の `-c fetch.bundleURI=` の項目のリンク）で確かめた。取得元は `file://` で、GitHub の HTTPS と SSH では打っていない。GitHub が SHA を指定した取得と、blob とツリーの ID だけの取得を受けることは、既存の `fetch_ref` の代わりの経路と、部分クローンの遅延取得が使っている前提と同じである。
 
@@ -843,7 +839,7 @@ graph TD
     V --> P[項目を足す]
 ```
 
-確かめの Git と GitHub の要求は、修正担当を起動するラウンドにだけ増える。修正担当を起動しない起動と、起動する起動に分けて、次の案と比べて決めた（Value 2）。回数は、全体を取得したクローンで、F5 の取得のコミットがスナップショットのコミットと同じ場合である。Git の版では変わらない。取得のコミットが違えば、値の読み取りで Git が 3 回増える。部分クローンで本文が手元に無いファイルごとに、Git が 2 回増える。ツリーを省く部分クローンで、パスのツリーが手元に無いときは、さらに Git が 3 回増え、Git 2.38.0 では失敗する遅延取得の子プロセスが 1 回増える（下の「ツリーが欠けたときの取得」）。
+確かめの Git と GitHub の要求は、修正担当を起動するラウンドにだけ増える。修正担当を起動しない起動と、起動する起動に分けて、次の案と比べて決めた（Value 2）。回数は、全体を取得したクローンで、F5 の取得のコミットがスナップショットのコミットと同じ場合である。Git の版では変わらない。取得のコミットが違えば、値の読み取りで Git が 3 回増える。部分クローンで本文が手元に無いファイルごとに、Git が 2 回増える。ツリーを省く部分クローンで、パスのツリーが手元に無いときは、そのファイルの確かめは Git 1 回で終わり、README を採用しない（下の「ツリーが欠けたときは採用しない」）。
 
 | 案 | 修正担当を起動しない起動 | 宣言の無いプロジェクトで、修正担当を起動する起動 | 宣言したプロジェクトで、修正担当を最初に起動するラウンド（HTTPS） | 宣言したプロジェクトで、2 回目以降に修正担当を起動するラウンド | 無関係なマージがあったとき | 採否 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -878,7 +874,7 @@ set -o pipefail; GIT_NO_LAZY_FETCH=1 GIT_ALLOW_PROTOCOL= git --no-replace-object
 
 コマンドは、次のことを守るように組む。
 
-- **部分クローンの遅延取得を止める。** 部分クローンで README の本文（blob）が手元に無いと、`git show` は既定でリモートから取得する。この取得は、確かめた取得元とは別の設定（promisor のリモート）で、指摘を直す担当の起動ごとに起きる。そこで、既存の `adapters/git.py` の `NO_LAZY_FETCH`（`GIT_NO_LAZY_FETCH=1` と `GIT_ALLOW_PROTOCOL=`）と同じ環境変数を付け、取得させない。本文を手元にそろえるのは、README を採用すると決めた側（修正担当への項目を組む `fixer._readme_commit`）の仕事にする。採用を決めた後に、`ensure_blob` で、読むコミットのツリーに通常のファイルの README があるかと、その本文が手元にあるかを、本文を読まない 2 回の Git（`ls-tree` と、README を含むディレクトリのツリーを引数にし、`--filter=tree:1` でその直下の項目だけを列挙する `rev-list --missing=print`）で確かめる。ツリーに README が無いか、シンボリックリンクなど通常のファイルでなければ、取得せずに採用を見送る。ツリーにあって本文だけが手元に無いときに限り、確かめたリモートから本文を 1 回取得し、もう一度確かめる（取得と再確認で Git 2 回）。ツリーを省く部分クローンで、パスの途中のツリーが手元に無いときは、そのコミットのツリーを確かめたリモートからまとめて取得してから確かめる（下の「ツリーが欠けたときの取得」）。この取得は、Git の設定・`FETCH_HEAD`・追跡参照を変えず、自動メンテナンスも起動しない（下の「関数の仕様」の `ensure_blob`）。取得しても本文が無ければ README を採用しない（項目を足さない）。取得のコマンドが失敗したときは、通信の一時的な失敗のことがあるので、次に修正担当を起動するラウンドでやり直す。宣言の `.ndf/review.json` の本文は、これより前に `_commit_decl` が同じ方法でそろえる（上の「確かめたコミットの宣言」）。取得し直す通信は、マージ先を取得したときの通信と別だが、読む blob の ID は、確かめた取得で得たコミットのツリーから決まる。Git のオブジェクトは中身のハッシュ値で名前が決まるので、どこから取得しても、その ID の中身は確かめたコミットの README と同じである
+- **部分クローンの遅延取得を止める。** 部分クローンで README の本文（blob）が手元に無いと、`git show` は既定でリモートから取得する。この取得は、確かめた取得元とは別の設定（promisor のリモート）で、指摘を直す担当の起動ごとに起きる。そこで、既存の `adapters/git.py` の `NO_LAZY_FETCH`（`GIT_NO_LAZY_FETCH=1` と `GIT_ALLOW_PROTOCOL=`）と同じ環境変数を付け、取得させない。本文を手元にそろえるのは、README を採用すると決めた側（修正担当への項目を組む `fixer._readme_commit`）の仕事にする。採用を決めた後に、`ensure_blob` で、読むコミットのツリーに通常のファイルの README があるかと、その本文が手元にあるかを、本文を読まない 2 回の Git（根のツリーを引数にし、README のパスで絞った `rev-list --missing=print` と、種類とモードを読む `ls-tree`）で確かめる。ツリーに README が無いか、シンボリックリンクなど通常のファイルでなければ、取得せずに採用を見送る。ツリーにあって本文だけが手元に無いときに限り、確かめたリモートから本文を 1 回取得し、もう一度確かめる（取得と再確認で Git 2 回）。ツリーを省く部分クローンで、パスの途中のツリーが手元に無いときは、ツリーを取得せずに採用を見送り、注意を残す（下の「ツリーが欠けたときは採用しない」）。この取得は、Git の設定・`FETCH_HEAD`・追跡参照を変えず、自動メンテナンスも起動しない（下の「関数の仕様」の `ensure_blob`）。取得しても本文が無ければ README を採用しない（項目を足さない）。取得のコマンドが失敗したときは、通信の一時的な失敗のことがあるので、次に修正担当を起動するラウンドでやり直す。宣言の `.ndf/review.json` の本文は、これより前に `_commit_decl` が同じ方法でそろえる（上の「確かめたコミットの宣言」）。取得し直す通信は、マージ先を取得したときの通信と別だが、読む blob の ID は、確かめた取得で得たコミットのツリーから決まる。Git のオブジェクトは中身のハッシュ値で名前が決まるので、どこから取得しても、その ID の中身は確かめたコミットの README と同じである
 - **Git の置換参照を無効にする。** `git show` は、完全なコミット ID を渡しても、作業場所の `refs/replace` にある置換を既定で当てる。置換を作れる者が、マージ先を更新する権限なしに別の README を読ませられないよう、`--no-replace-objects` を付ける
 - **節の後ろも入力を最後まで読む。** 終わりの見出しで `awk` を `exit` させると、残りを書いている `git show` が SIGPIPE で終わり、`pipefail` の下では節を取り出せたのに失敗の終了コードになる。そのため、終わりの見出しの後は印（`d`）を立てて出力だけを止め、入力は最後まで読む。README の全体は 34,107 バイトで、読み切る手間は小さい
 - **読み取りの失敗を見分ける。** `set -o pipefail` で `git show` の失敗をコマンドの終了コードに残す。終了コードが 0 でないか、出力が空（宣言した見出しが無い）なら、読めなかったとして扱う
@@ -935,7 +931,7 @@ Setext 見出し（下線で書く見出し）は判定しない。下線の `--
 | `copy_dup_of` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `copy_dup_of(raw: Mapping[str, Any], where: str) -> Optional[CopyDupDecl]` | `.ndf/review.json` の解析した中身から宣言を取り出す。キーが無ければ `None`。形が違えば `ReviewDeclInvalid`（今の `fixer_sessions_of` と同じ場所・同じ例外） |
 | `fixer_copy_dup` | `src/ndf/domains/crossreview/criteria_decide.py` | 新設 | `fixer_copy_dup(commit: str, decl: CopyDupDecl) -> str` | 修正担当への指示に足す項目の文を表から組み、上の「読ませる README の版と、読む時点」のコマンドに、読むコミット・README のパス・見出しの行と、対象のパスを入れて返す |
 | `fetch_ref`・`Git.fetch_commits` | `src/ndf/adapters/git_remote.py`・`src/ndf/adapters/git.py` | 変更 | `fetch_ref(g, remote, ref, *, probe: bool = False) -> str`・`fetch_commits(self, remote, shas, *, probe: bool = False)` | `probe` が真なら、`--porcelain` の取得（`fetch_reported`）を打たず、Git の版によらず今の代わりの経路（`_fetch_by_sha`。`ls-remote` で `ref` と名前が同じ行のコミットを読み、そのコミットを SHA で取得する）を使う。`ls-remote` に `-c http.followRedirects=false` を付け、SHA を指定した取得（`fetch_commits`）に、上の「README を手順として採用する条件」の 7 つ（`--no-write-fetch-head`・`--no-auto-maintenance`・`--no-write-commit-graph`・`-c http.followRedirects=false`・`--refmap=` と取得先の無い refspec・`--recurse-submodules=no`・`-c fetch.bundleURI=`）を付ける。`--porcelain` を使わないのは、`--no-write-fetch-head` を付けると Git 2.53.0 の `--porcelain` が何も出力しないためである（上の「F5 と本文の取得の確かめ」）。`probe` が真のときは、照会の失敗・`ref` が無い・取得の失敗のどれも `GitError` で送出し、`FetchUnsupported` は送出しない。`FetchUnsupported` は `--porcelain` を断られたことを前提に Git の更新を案内する例外で、`probe` の経路は `--porcelain` を使わないためである。`probe` が偽なら今のまま。今の呼び手は `probe` を渡さないので変わらない。`fetch_reported` は変えない |
-| `ensure_blob` | `src/ndf/adapters/git.py` | 新設 | `ensure_blob(g: Git, remote: str, commit: str, path: str) -> Literal["present", "absent", "irregular", "missing", "unfetched"]` | コミットのツリーの 1 つのファイルについて、種類と、本文が手元にあるかを確かめ、手元に無ければその本文だけを取得する。確かめ（(1)・(2)）は `g.pinned()`（遅延取得なし・置換参照なし）で打ち、本文（blob の中身や大きさ）を読まない。(1) 既存の `Git.tree_entries(commit, path)`（`git ls-tree -z --full-tree`。大きさの `-l` は付けない）で項目を 1 回読む。パスの途中のツリーが手元に無いと、この読み取りは `GitError` で失敗する。ツリーを省く部分クローン（`--filter=tree:0` など）で、同期の後に進んだマージ先のコミットを F5 で取得した場合が当たる。登録されたフィルターのためにコミットだけが届き、ツリーは届かないためである。そのときだけ、表の後の「ツリーが欠けたときの取得」のとおり、根のツリーから下のツリーをまとめて取得し、(1) を 1 回だけ読み直す。項目が無ければ `absent`、種類が `blob` でないか、モードが通常のファイル（`100644`・`100755`）でなければ `irregular` を返し、取得しない。シンボリックリンク（モード `120000`）も種類は `blob` だが、`git show` が出すのはリンク先のパスの文字列で、宣言した節や JSON を取り出せないためである。(2) そのファイルを含むディレクトリのツリー（`<commit>:<ディレクトリ>`。根のファイルなら `<commit>^{tree}`）を引数にして、`git rev-list --objects --missing=print --filter=tree:1 <ツリー>` を 1 回打つ。手元に無い blob は `?<ID>` の行で出る。(1) の blob の ID の `?` の行が無ければ `present`。`--filter=tree:1` で、列挙をそのディレクトリの直下の項目に限る。フィルターが無いと、根の README を宣言したプロジェクトでは、リポジトリ全体のツリーと blob を列挙するためである。直下の項目だけなら、列挙の量は、そのディレクトリの直下のファイルとディレクトリの数で決まり、下の階層の大きさによらない。対象の blob だけを調べる方法（blob の ID を直接引数に渡す）は使えない。手元に無い blob の ID を直接引数に渡すと、Git 2.38.0 と 2.43.0 はリビジョンを解決するときに `bad object` で拒むためである（[Git 2.38.0 の実装](https://github.com/git/git/blob/v2.38.0/revision.c#L349-L364)・[Git 2.43.0 の実装](https://github.com/git/git/blob/v2.43.0/revision.c#L357-L372)）。`--missing=print` を付けた `rev-list` は、木をたどる途中の手元に無いオブジェクトを取得せずに出すので、`GIT_NO_LAZY_FETCH` を読まない版（2.38〜2.44）でも遅延取得の子のプロセスを起こさない。(3) `?<ID>` が出たときだけ、渡されたリモート `remote` から、その blob の ID だけを `git -c fetch.negotiationAlgorithm=noop -c http.followRedirects=false -c fetch.bundleURI= fetch -q --no-tags --no-write-fetch-head --no-auto-maintenance --no-write-commit-graph --recurse-submodules=no --refmap= -- <remote> <ID>` で 1 回取得し、(2) で確かめ直す（取得と再確認で Git 2 回）。取得のコマンドの終了コードが 0 でなければ、確かめ直さずに `unfetched` を返す。通信の一時的な失敗のことがあり、呼び手が次のラウンドでやり直せるよう、取得しても本文が無い `missing` と分けるためである。README では F1〜F5 で確かめたリモートを、きっかけの `.ndf/review.json` では確かめる前の同期のリモートを渡す。どちらも読む blob の ID はコミットのツリーから決まるので、中身は取得元によらない。`--filter` は付けない。部分クローンで、取得先がまだ部分クローンの取得元（promisor のリモート）として登録されていないと、`--filter` を付けた取得は、取得の成否が分かる前に、そのリモートを promisor として登録し、フィルターを Git の設定に書き込むためである（[Git の取得処理](https://github.com/git/git/blob/v2.53.0/builtin/fetch.c#L2064-L2095)・[設定への登録処理](https://github.com/git/git/blob/v2.53.0/list-objects-filter-options.c#L310-L344)）。blob の ID を直接求める取得では、フィルターが無くても、その blob だけが届く。取得先が既に promisor なら、Git は登録済みのフィルターを使い、設定を書き換えない。そのため、この取得は Git の設定を書き換えない。取得は通信を許す必要があるので、`g.pinned()` でなく、既存の取得と同じ端末の入力を求めない `g` で打つ。refspec に取得先を書かず `--refmap=` を付けるので追跡参照を変えず、`--no-write-fetch-head` で `FETCH_HEAD` も書かない。利用者や同じ Git ディレクトリを使う別の作業が読む直前の取得結果を、README の取得で置き換えないためである。`--no-auto-maintenance` で取得の後の自動メンテナンスを、`--no-write-commit-graph` でコミットグラフの生成を、`--recurse-submodules=no` でサブモジュールの取得を、`-c fetch.bundleURI=` で bundle の取得を起こさない（理由は F5 の取得と同じ）。既存の `Git.fetch` は `FETCH_HEAD` を書くので使わない。(1)〜(3) の引数の形は、2026-12-11 に Git 2.38.0 と 2.53.0 で、本文の無い部分クローンに打って確かめた（上の「F5 と本文の取得の確かめ」）。手元にそろえば `present`、取得のコマンドは成功したのに本文かツリーがそろわなければ `missing` を返す。(1)〜(3) の Git の読み取りが `GitError` で失敗したとき（ツリーを取得し直しても読めない、コミットが手元に無いなど）も、例外を送出せず `missing` を返す。`unfetched` を返すのは、本文かツリーの取得のコマンドの終了コードが 0 でないときだけである。戻り値で `absent` と、`irregular`・`missing` を分けるのは、`.ndf/review.json` が無いこと（宣言の無いプロジェクト。注意を残さない）と、あるのに読めないこと（注意を残す）を、`_commit_decl` が分けるためである |
+| `ensure_blob` | `src/ndf/adapters/git.py` | 新設 | `ensure_blob(g: Git, remote: str, commit: str, path: str) -> Literal["present", "absent", "irregular", "treeless", "missing", "unfetched"]` | コミットのツリーの 1 つのファイルについて、種類と、本文が手元にあるかを確かめ、手元に無ければその本文だけを取得する。確かめ（(1)・(2)）は `g.pinned()`（遅延取得なし・置換参照なし・通信を許さない）で打ち、本文（blob の中身や大きさ）を読まない。(1) `git rev-list --objects --missing=print <commit>^{tree} -- <path>` を 1 回打ち、根のツリー・パスの途中のディレクトリのツリー・対象の項目が手元にあるかを確かめる。根のツリーを引数にしてパスで絞るので、列挙はパスの上のツリーと対象の項目だけで、リポジトリの大きさによらない。コミットを引数にしないのは、パスで絞るとコミットの履歴の単純化が効き、そのコミットがパスを変えていなければ何も出ないためである。`--missing=print` の `rev-list` は、手元に無いオブジェクトを取得せずに `?<ID>` の行で出す。そのため、`GIT_NO_LAZY_FETCH` を読まない版（2.38〜2.44）でも、遅延取得の子のプロセスを起こさない。終了コードが 0 でないとき（根のツリーが手元に無いと、どの版も `bad revision` で 128 を返す）と、根とパスの途中のディレクトリのどれかが「ID とパス」の行で出ず、`?<ID>` の行があるときは、ツリーが欠けているので `treeless` を返し、取得しない（表の後の「ツリーが欠けたときは採用しない」）。途中のディレクトリが出ず、`?<ID>` の行も無ければ、パスはコミットに無いので `absent` を返す。(2) ツリーがそろっているときだけ、既存の `Git.tree_entries(commit, path)`（`git ls-tree -z --full-tree`。大きさの `-l` は付けない）で項目の種類とモードを 1 回読む。パスの上のツリーは (1) で手元にあると分かっているので、この読み取りは手元に無いオブジェクトを読まず、遅延取得を起こさない。項目が無ければ `absent`、種類が `blob` でないか、モードが通常のファイル（`100644`・`100755`）でなければ `irregular` を返し、取得しない。シンボリックリンク（モード `120000`）も種類は `blob` だが、`git show` が出すのはリンク先のパスの文字列で、宣言した節や JSON を取り出せないためである。(1) の出力に対象のパスの行があれば `present`。ツリーがそろっていて `?<ID>` の行があれば、それは対象の blob で、本文が手元に無い。対象の blob の ID を直接 `rev-list` に渡す方法は使わない。手元に無い blob の ID を直接渡すと、Git 2.38.0 と 2.43.0 はリビジョンを解決するときに `bad object` で拒むためである（[Git 2.38.0 の実装](https://github.com/git/git/blob/v2.38.0/revision.c#L349-L364)・[Git 2.43.0 の実装](https://github.com/git/git/blob/v2.43.0/revision.c#L357-L372)）。(3) 本文が手元に無いときだけ、渡されたリモート `remote` から、その blob の ID だけを `git -c fetch.negotiationAlgorithm=noop -c http.followRedirects=false -c fetch.bundleURI= fetch -q --no-tags --no-write-fetch-head --no-auto-maintenance --no-write-commit-graph --recurse-submodules=no --refmap= -- <remote> <ID>` で 1 回取得し、(1) で確かめ直す（取得と再確認で Git 2 回）。取得のコマンドの終了コードが 0 でなければ、確かめ直さずに `unfetched` を返す。通信の一時的な失敗のことがあり、呼び手が次のラウンドでやり直せるよう、取得しても本文が無い `missing` と分けるためである。README では F1〜F5 で確かめたリモートを、きっかけの `.ndf/review.json` では確かめる前の同期のリモートを渡す。どちらも読む blob の ID はコミットのツリーから決まるので、中身は取得元によらない。`--filter` は付けない。部分クローンで、取得先がまだ部分クローンの取得元（promisor のリモート）として登録されていないと、`--filter` を付けた取得は、取得の成否が分かる前に、そのリモートを promisor として登録し、フィルターを Git の設定に書き込むためである（[Git の取得処理](https://github.com/git/git/blob/v2.53.0/builtin/fetch.c#L2064-L2095)・[設定への登録処理](https://github.com/git/git/blob/v2.53.0/list-objects-filter-options.c#L310-L344)）。blob の ID を直接求める取得では、フィルターが無くても、その blob だけが届く。取得先が既に promisor なら、Git は登録済みのフィルターを使い、設定を書き換えない。そのため、この取得は Git の設定を書き換えない。取得は通信を許す必要があるので、`g.pinned()` でなく、既存の取得と同じ端末の入力を求めない `g` で打つ。refspec に取得先を書かず `--refmap=` を付けるので追跡参照を変えず、`--no-write-fetch-head` で `FETCH_HEAD` も書かない。利用者や同じ Git ディレクトリを使う別の作業が読む直前の取得結果を、README の取得で置き換えないためである。`--no-auto-maintenance` で取得の後の自動メンテナンスを、`--no-write-commit-graph` でコミットグラフの生成を、`--recurse-submodules=no` でサブモジュールの取得を、`-c fetch.bundleURI=` で bundle の取得を起こさない（理由は F5 の取得と同じ）。既存の `Git.fetch` は `FETCH_HEAD` を書くので使わない。(1)〜(3) の引数の形は、2026-12-11 に Git 2.38.0・2.43.0・2.53.0 で、本文の無い部分クローンとツリーの無い部分クローンに打って確かめた（上の「F5 と本文の取得の確かめ」）。手元にそろえば `present`、取得のコマンドは成功したのに本文がそろわなければ `missing` を返す。(2) の読み取りが `GitError` で失敗したときも、例外を送出せず `missing` を返す。`unfetched` を返すのは、本文の取得のコマンドの終了コードが 0 でないときだけである。戻り値で `absent` と、`irregular`・`treeless`・`missing` を分けるのは、`.ndf/review.json` が無いこと（宣言の無いプロジェクト。注意を残さない）と、あるかもしれないのに読めないこと（注意を残す）を、`_commit_decl` が分けるためである。`treeless` を `missing` と分けるのは、注意の文で、ツリーを省く部分クローンが原因だと利用者に示すためである |
 | `Reader.current_base` | `src/ndf/domains/crossreview/threads.py` | 新設 | `current_base(self) -> str` | PR の今のマージ先のブランチの名前を、`GET /repos/<リポジトリ>/pulls/<番号>` の `base.ref` から読む（REST の要求 1 回）。値を残さず、呼ぶたびに読む。レビューの途中の付け替えを反映するためである。読めないか値が無ければ、今の `Reader` と同じ例外（`self.errors`） |
 | `RemoteSource`・`source_of_url` | `src/ndf/adapters/git.py` | 新設 | `class RemoteSource(NamedTuple): repo: Optional[str]; secure: bool; kind: str; match_url: Optional[str] = None; host: Optional[str] = None; port: Optional[int] = None`・`source_of_url(url: str) -> RemoteSource` | 上の「取得元と通信の確かめ方」の URL の形の段。取得の URL もユーザー情報も持たない |
 | `Git.remote_source` | `src/ndf/adapters/git.py` | 新設 | `remote_source(self, remote: Optional[str] = None) -> RemoteSource` | `git remote get-url` を 1 回打ち、`source_of_url` に通して返す。読めなければ `GitError` |
@@ -950,35 +946,36 @@ Setext 見出し（下線で書く見出し）は判定しない。下線の `--
 | `_fix_prompt` | `src/ndf/domains/crossreview/fixer.py` | 変更 | 変えない | 修正担当を起動するときに `_readme_commit(run)` を呼び、値があれば `requirements_copy` の項目の隣に `fixer_copy_dup(<その値>, run.readme_decl)` の文を足す。項目の値は確かめたコミットの宣言から取り、メインディレクトリの `.ndf/review.json` は読まない。読むコミットは、確かめたリモートから取得した PR の今のマージ先の先頭で、差分の比較元の `cfg.base_commit` は使わない。`FixRun` に `_Run` の確かめの値（`readme_checked`・`readme_declared`・`readme_branch`・`readme_commit`・`readme_decl`・`pr_reader`）を読み書きする項目を足す |
 
 
-#### ツリーが欠けたときの取得
+#### ツリーが欠けたときは採用しない
 
-ツリーを省く部分クローンでは、`ensure_blob` は、欠けたツリーを確かめたリモートからまとめて取得してから、ファイルの項目を読み直す。F5 の取得では、登録されたフィルター（`tree:0` など）のためにコミットだけが届き、ツリーが届かないためである。手順は次のとおりで、(1) の `ls-tree --full-tree` が `GitError` で失敗したときだけ打つ。
+ツリーを省く部分クローン（`--filter=tree:0` など）では、同期の後に進んだマージ先のコミットを F5 で取得すると、コミットだけが届き、ツリーは届かない。部分クローンの取得元に登録されたフィルターが、F5 の取得にも効くためである。このとき `ensure_blob` は (1) で `treeless` を返し、ツリーを取得しない。呼び手は README を手順として渡さず、注意を 1 行残す。マージ先が変わらない限り、次のラウンドでもやり直さない。F5 を打ち直しても、同じフィルターでツリーは届かないためである。ツリーを省かない部分クローン（`--filter=blob:none`）と、全体を取得したクローンでは、F5 の取得でツリーが届くので、`treeless` にならない。
 
-1. `g.pinned()` で `git cat-file commit <commit>` を 1 回打ち、`tree` の行から根のツリーの ID を読む。根のツリーが手元に無いと `rev-parse <commit>^{tree}` は失敗するが、コミットの本文の `tree` の行は読めるためである。コミット自体を読めなければ `missing` を返す
-2. 根のツリーの ID だけを、本文の取得と同じ指定に `-c remote.<remote>.promisor=true -c remote.<remote>.partialCloneFilter=blob:none` を足して、`remote` から 1 回取得する。根のツリーから届くツリーがすべて届き、blob は届かない。終了コードが 0 でなければ `unfetched` を返す
-3. (1) の `ls-tree --full-tree` を 1 回だけ打ち直し、(1) の判定へ戻る。まだ読めなければ `missing` を返す
+欠けたツリーの扱いを、次の案と比べて決めた（Value 2）。回数は、ツリーが欠けたときだけの回数である。n はパスの段の数（ai-plugins の README は根を含めて 6）である。
 
-`-c` で部分クローンの取得元の印とフィルターを渡すのは、blob を除いたツリーだけを届けさせるためである。フィルターが無いと、部分クローンの取得元でないリモートは、求めたツリーから届く blob まですべて送る。`-c` は、その 1 回のコマンドの間だけ効き、Git の設定に書き込まない。部分クローンの取得元に別のフィルター（`tree:0` など）が登録されていても、そのコマンドの間だけ `blob:none` に置き換わる。根のツリーを求めるのは、手元にあるコミットとの差分の交渉に頼らず、`fetch.negotiationAlgorithm=noop` で、そのコミットのツリーを漏れなく届けさせるためである。ツリーを省く部分クローンでは、手元のコミットのツリーも欠けているので、交渉で「持っている」と伝えたコミットのツリーは届かないことがある。
-
-増える Git の起動と転送の量を、ツリーを 1 段ずつ取得する案（前の版の設計）と比べた（Value 2）。回数は、パスの段の数を n（ai-plugins の README は根を含めて 6）とした、ツリーが欠けたときだけの回数である。ツリーを省かない部分クローンと、全体を取得したクローンでは、どちらの案も増えない。
-
-| 案 | Git の起動（ツリーが欠けたとき） | Git 2.38.0 の遅延取得の子プロセス | 転送の量 | 採否 |
+| 案 | 正しく読めるか | Git の起動と、遅延取得の子プロセス | 転送の量 | 採否 |
 | --- | --- | --- | --- | --- |
-| 根のツリーから下のツリーを 1 回でまとめて取得する（この設計） | 4 回（失敗する (1)・`cat-file`・取得・(1) の打ち直し）。取得は 1 往復 | 失敗する (1) で 1 回 | そのコミットのツリーすべて。ai-plugins の 2026-12-11 の HEAD（e651a1491）では、根を除いて 452 個、合わせて 223,008 バイト（圧縮して 118,074 バイト） | 採る |
-| パスのツリーを 1 段ずつ取得する（前の版の設計） | 最大 2 + 3n 回（失敗する (1)・`cat-file` と、段ごとに読み取り・取得・読み直し）。ai-plugins の README では最大 20 回で、取得は最大 6 往復 | 最初の (1) で 1 回と、欠けたツリーを読む `ls-tree` ごとに 1〜2 回 | パスのツリーだけ（n 個） | 採らない。起動と往復の回数が段の数に比例して増え、転送の差（約 118 KB）より費用が大きい |
+| 採用しない（この設計） | ツリーを省く部分クローンでは、マージ先が進んだ後は README の手順が届かない。届かないことは注意に出る | (1) の 1 回だけ。子プロセスは無い | 無し | 採る。下の 3 つの理由 |
+| 根のツリーの ID を `fetch.negotiationAlgorithm=noop` と `-c remote.<remote>.partialCloneFilter=blob:none` で取得する（前の版の設計） | 根のツリーが手元にあって途中のツリーが欠けると、取得が転送を飛ばし、欠けたツリーが届かない。`git fetch` は、求めた ID が既に手元の部分クローンの取得元の pack にあると、交渉の前に転送を省くためである（[Git 2.53.0 の取得処理](https://github.com/git/git/blob/v2.53.0/builtin/fetch.c#L1174-L1236)・[つながりの確かめ](https://github.com/git/git/blob/v2.53.0/connected.c#L56-L87)）。`--refetch` を足せば漏れは無くなる | 最初の `ls-tree --full-tree` が欠けたツリーを読み、Git 2.38〜2.44 では遅延取得の子プロセスを起こす。その子は `-c` を受け継がない | マージ先が進むたびに、そのコミットのツリーすべて。ai-plugins の 2026-12-11 の HEAD（e651a1491）で、根を除いて 452 個、圧縮して 118,074 バイト。リポジトリの大きさに比例して増える | 採らない |
+| 上の取得に、ツリーの数か転送の量の上限を設ける | 上限の内なら届き、超えれば採用しない | 上と同じ | 上限まで | 採らない。上限の値を決める根拠が無く、超えたときの扱いはこの設計と同じになる |
+| パスのツリーを 1 段ずつ取得する（前の前の版の設計） | 届く | 最大 2 + 3n 回（ai-plugins の README で最大 20 回、取得は最大 6 往復）。欠けたツリーを読む `ls-tree` ごとに、Git 2.38〜2.44 では遅延取得の子プロセスを起こす | パスのツリーだけ（n 個） | 採らない |
 
-Git 2.38.0 は `GIT_NO_LAZY_FETCH` を読まないので、欠けたツリーを `ls-tree` で読むと、通信を試す前に、部分クローンの取得元ごとに `git -c fetch.negotiationAlgorithm=noop fetch <取得元> --no-tags --no-write-fetch-head --recurse-submodules=no …` の子プロセスを起動する（[Git 2.38.0 の欠落オブジェクトの処理](https://github.com/git/git/blob/v2.38.0/object-file.c#L1504-L1515)・[遅延取得の子プロセス](https://github.com/git/git/blob/v2.38.0/promisor-remote.c#L12-L42)）。`g.pinned()` は `GIT_ALLOW_PROTOCOL=` で通信を許さないので、この子プロセスは接続せずに失敗する。Git 2.53.0 では子プロセスを起動しない。表の子プロセスの回数は、この失敗する `git fetch` の数である。
+採用しない理由は 3 つある。
 
-2026-12-11 に、Git 2.38.0（ソースから作った）と 2.53.0 で、`tree:0` の部分クローンに、根を含めて 6 段の `a/b/c/d/e/R.md` を持つコミットを F5 の形で取得し、次を確かめた。取得元は `file://` である。
+- 欠けたツリーを `ls-tree` などで読むと、`GIT_NO_LAZY_FETCH` を読まない Git 2.38〜2.44 は、通信を試す前に遅延取得の子プロセス（`git fetch`）を起こす（[Git 2.38.0 の欠落オブジェクトの処理](https://github.com/git/git/blob/v2.38.0/object-file.c#L1504-L1515)・[Git 2.43.0 の遅延取得の子プロセス](https://github.com/git/git/blob/v2.43.0/promisor-remote.c#L15-L32)）。`g.pinned()` の `GIT_ALLOW_PROTOCOL=` で接続は断られるが、その前に、Git 2.43.0 の子プロセスは、渡された `--filter=blob:none` を部分クローンの取得元の設定へ書き込む（[Git 2.43.0 の取得処理](https://github.com/git/git/blob/v2.43.0/builtin/fetch.c#L2185-L2189)・[設定への登録処理](https://github.com/git/git/blob/v2.43.0/list-objects-filter-options.c#L317-L351)）。さらに、その子プロセスは呼び手の `-c fetch.bundleURI=` を受け継がないので、設定済みの手元の bundle を読み、`refs/bundles/*` を更新しうる（[同じ取得処理](https://github.com/git/git/blob/v2.43.0/builtin/fetch.c#L2246-L2250)・[bundle の取得](https://github.com/git/git/blob/v2.43.0/bundle-uri.c#L326-L381)）。どちらも利用者の Git の設定と参照の変更（共通原則 C3・C6）である。この設計は、(1) の `rev-list --missing=print` でツリーがそろっていることを確かめるまで、手元に無いオブジェクトを読むコマンドを打たないので、子プロセスが起きない
+- ツリーをまとめて取得する案は、正しく取得するには `--refetch` が必要で、マージ先が進むたびにそのコミットのツリーすべてを転送する。量はリポジトリの大きさに比例し、README の 1 ファイルのための確かめとして重い（Value 2）
+- ツリーを省く部分クローンは、ツリーを必要なときに取得する前提の使い方で、作業ツリーを持つレビューの場では少ない。手順が届かなくても、修正担当は動け、届かないことは注意に出る
 
-| 確かめたこと | Git 2.38.0 | Git 2.53.0 |
+2026-12-11 に、Git 2.38.0（ソースから作った）・2.43.0・2.53.0 で、(1) の形を打って確かめた。取得元は `file://` で、`a/b/c/R.md`・根の `README.md`・`README.md` へのシンボリックリンク `link.md`・`.ndf/review.json` を持つ。どの版でも同じ結果で、`GIT_TRACE` に子のプロセスの起動は無く、`.git/config` は変わらなかった。
+
+| 部分クローンと状態 | `rev-list --objects --missing=print <コミット>^{tree} -- <パス>` の結果 | 判定 |
 | --- | --- | --- |
-| 通信を許さない `ls-tree --full-tree <コミット> -- a/b/c/d/e/R.md` | 終了コード 128。失敗する `git fetch` の子プロセスが 1 回 | 終了コード 128。子プロセスは無い |
-| 通信を許さない `ls-tree <欠けたツリー>` | 終了コード 128。失敗する `git fetch` の子プロセスが 2 回 | 終了コード 128。子プロセスは無い |
-| この設計の取得（根のツリーと `blob:none` の `-c`） | 終了コード 0。届いたオブジェクトは 107 個で、取得元のツリーの数（根を含めて 107）と同じ。blob は届かず、手元に無い blob は 52 個のまま。その後の `ls-tree --full-tree` は子プロセスなしで通った | 同じ。取得の前後で `.git/config`・参照は変わらず、`remote.origin.partialclonefilter` は `tree:0` のまま、`FETCH_HEAD` も作られなかった |
-| 1 段ずつ取得する案 | 段ごとの読み取り・取得・読み直しで、6 段で Git の起動 18 回 | 同じく 18 回 |
-
-この設計の取得で `.git/config` が変わらないことは、2.53.0 で比べた。2.38.0 では、同じ `-c` の渡し方（`remote.other.promisor` と `partialCloneFilter`）で `.git/config` が変わらないことを、上の「F5 と本文の取得の確かめ」で確かめている。
+| `blob:none`。`a/b/c/R.md` の本文が手元に無い | 根・`a`・`a/b`・`a/b/c` の「ID とパス」の行と、`?<ID>` の 1 行。終了コード 0 | 本文を取得する |
+| `blob:none`。`README.md` の本文を取得した後 | 根と `README.md` の「ID とパス」の行 | `present` |
+| `blob:none`。`nope/zz.md`（無いディレクトリ） | 根の行だけ | `absent` |
+| `blob:none`。`a/b/nope.md`（あるディレクトリの無いファイル） | 根・`a`・`a/b` の行だけ | `absent` |
+| `tree:0`。同期の後に進んだコミットを取得した後 | `fatal: bad revision '<コミット>^{tree}'`。終了コード 128 | `treeless` |
+| `tree:0`。根のツリーだけを取得した後の `a/b/c/R.md` | 根の行と、`a` のツリーの `?<ID>` の 1 行 | `treeless` |
+| `tree:0`。根のツリーだけを取得した後の `nope/zz.md` | 根の行だけ | `absent` |
 
 - `copy_dup_of`
   - 形: `"copy_dup": {"code": "<対象のディレクトリ。/ で終わる>", "readme": "<README の相対のパス>", "section": "<読ませる節の見出しの行>"}`。ai-plugins の値は `{"code": "plugins/ndf/src/ndf/", "readme": "plugins/ndf/src/ndf/checks/README.md", "section": "## コピーで生まれた重複の規則"}`。前の版の設計にあった `branch`（README を worker の手順として読むことを認めるブランチ）は、worker への経路を外したので置かない
@@ -998,6 +995,7 @@ Git 2.38.0 は `GIT_NO_LAZY_FETCH` を読まないので、欠けたツリーを
 | `readme_source_ok`（F5）・`git_remote.fetch_ref` | マージ先の照会か取得が失敗した | 通信の失敗・認証の失敗・リモートにマージ先のブランチが無い・HTTPS で転送された（GitHub でリポジトリを移したときなど。転送に従わないので失敗する）・リモートが SHA を指定した取得を受けない（`ls-remote` か `git fetch` の終了コードが 0 でなく、`GitError`） | `fixer._readme_commit` | そのラウンドでは README を手順として渡さない。起動の始めの同期は既に済んでいるので、レビューは止めない。この照会と取得は追跡参照も `FETCH_HEAD` も変えないので、古い参照が残ることも、利用者の取得結果を上書きすることも無い。一時的な失敗のこともあるので結果を残さず、次に修正担当を起動するラウンドでやり直す | 結果の注意に 1 行（マージ先を取得できない） | 通信の失敗なら利用者の操作は要らない（次のラウンドでやり直す）。認証や転送が原因なら、リモートの URL を PR のベースリポジトリの今の URL に直して起動し直す。GitHub は SHA を指定した取得を受けるので、GitHub の HTTPS か SSH の取得元では、SHA の取得を断られることは無い |
 | `_commit_decl`・`ensure_blob` | 宣言か README の本文の取得のコマンドが失敗した | 部分クローンで本文が手元に無く、取得の `git fetch` の終了コードが 0 でない（`unfetched`。通信の一時的な失敗など） | `fixer._readme_commit` | そのラウンドでは README を手順として渡さない。レビューは止めない。結果を残さず、次に修正担当を起動するラウンドでやり直す（きっかけの宣言ならきっかけの読み取りから、確かめたコミットの宣言か README なら F2 から） | 結果の注意に 1 行（本文を取得できない） | 通信の失敗なら利用者の操作は要らない（次のラウンドでやり直す） |
 | `_commit_decl` | 宣言を読めない | `.ndf/review.json` がシンボリックリンクなど通常のファイルでない（`irregular`。本文が手元にあってもなくても同じ）・取得は成功したのに本文が無い（`missing`）・JSON の object として読めない | `fixer._readme_commit` | README を手順として渡さない（`readme_commit` が `None`）。レビューは止めない | 結果の注意に 1 行（どの理由で読めなかったか） | ファイルを直してマージ先へマージした後、cross-review を起動し直す |
+| `_commit_decl`・`ensure_blob` | ツリーが手元に無いので、宣言か README を読めない | ツリーを省く部分クローン（`--filter=tree:0` など）で、同期の後に進んだマージ先を取得し、パスの上のツリーが手元に無い（`treeless`） | `fixer._readme_commit` | README を手順として渡さない。ツリーは取得しない。レビューは止めない。F5 を打ち直してもツリーは届かないので、マージ先が変わらない限りやり直さない | 結果の注意に 1 行（ツリーを省く部分クローンでは README を読めない） | ツリーを省かない部分クローン（`--filter=blob:none`）か、全体を取得したクローンで起動し直す |
 | `_fix_prompt` | README を読ませるコミットが無い | `_readme_commit` が `None`（上の確かめが偽・`_commit_decl` が宣言を返さない・`ensure_blob` が `present` でない・MVV のスナップショットが無い・きっかけが無い・今のマージ先のコミットに宣言が無い） | `_fix_prompt` | 項目を足さない | 無し（確かめが偽の理由は上の行の注意） | 無し |
 | 修正担当の `git show` | README が読むコミットに無い、または宣言した見出しが README に無い（出力が空） | 宣言のパスの誤り・README がまだマージされていない | 修正担当 | 修正担当は読めなかったことを結果の理由に書き、指摘の直し方は自分で判断する | 修正担当の結果の理由 | 宣言を直すか README をマージした後、cross-review を起動し直す。読むコミットは修正担当を最初に起動するときに決め、PR のマージ先が付け替えられない限り同じ起動の後のラウンドでも変えないので、同じ起動の次のラウンドでは読めない |
 | `fixer_copy_dup` | 表に項目が無い | `review-criteria.json` の書き間違い | 表の読み取り | 止める（今の `requirements_copy` と同じく `KeyError`） | cross-review が起動の誤りで止まる | 表を直して再実行する |
