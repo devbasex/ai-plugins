@@ -76,7 +76,7 @@
 ### Task 6: 取り込みの後処理と、足した Issue のスプリントの PR への知らせ
 
 - **対象ファイル:** `src/ndf/progress/add_import.py`、`src/ndf/progress/run.py`、`src/ndf/domains/records/cleanup_stage.py`、`src/ndf/domains/records/cli.py`、`skills/merged/SKILL.md`、`tests/progress/test_add_design.py`
-- **変更内容:** `after_import`・`sync_worktree`・`report_pull`・`notify_sprint_pull` を置き、`import_pending` から呼ぶ。`notice_body` は `issue_values.requirements_refs` で管理先に合った `Refs` の行を作る。`cleanup_stage.closing_issues` は取り込みの記録の Issue を足し、`ndf records cleanup-stage` は `--machine` でそれを読む。`merged` の手順書は `--machine` を渡す。`run.hand` と `run.advance` は、知らせが残ったまま完了したステートマシンにも `next` を返して知らせだけを打ち直す（`add_import.pending_notices`）
+- **変更内容:** `after_import`・`sync_worktree`・`report_pull`・`notify_sprint_pull` を置き、`import_pending` から呼ぶ。`notice_body` は `issue_values.requirements_refs` で管理先に合った `Refs` の行を作る。`cleanup_stage.closing_issues` は取り込みの記録の Issue を足し、`ndf records cleanup-stage` は `--machine` でそれを読む。`merged` の手順書は `--machine` を渡す。`notify_sprint_pull` は通信の失敗と打ち直しても書けない失敗を分け、続けて 3 回の失敗か恒久的な失敗で打ち切る（`notice_failed`）。`run._complete` は完了を書く前に残った知らせを 1 回試し、書けなければ完了と同じ書き込みで打ち切りを残す。`after_import` は 3 つの後処理がすべて済んだときだけ後処理の完了を書く
 - **満たす受け入れ条件:** 5267:4
 - **進め方:** 設計書の「テスト設計」の 4・取り込んだ後も開いている PR・作業場所のブランチ・再開の後処理の行を失敗するテストにする → 通す最小の実装 → 整理
 
