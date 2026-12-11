@@ -16,6 +16,7 @@
 | 当たらない判定 | C1〜C4 の当たる範囲の外だと AI が決めること。欄の名前は `exempted` |
 | 残す形 | 当たらない判定を記録・コメント・承認資料に載せるときの形。環境の名前を定義の中の番号に置き換えた 6 つの値と、定義を読んだコミット（設計書の「当たらない判定の開示」） |
 | 定義を変えるマージ | 設計書の「定義を変えるマージ」の表の 3 種類に当たるマージ |
+| 戻す PR | 本番の内容を開発の起点へ戻す PR（`ndf release-steps merge` がリリースの後に作ってマージする PR。設計書の「定義を変えるマージ」） |
 | 工程の外の PR | head のブランチ名が工程の名前の決まりに合わず、NDF の今の見分けで工程の PR とされない PR（設計書の「今の姿」） |
 | 定義の識別子 | マージの後に効く定義を表す、ブランチの名前と `.ndf/environments.json` の blob の oid の組（設計書の「承認の証跡」） |
 | 試しのマージのコミット | GitHub が PR ごとに作るマージの試しのコミット（GraphQL の `potentialMergeCommit`） |
@@ -459,7 +460,7 @@ plugins/ndf/
 | `_approval_of` | `ci_cli.py` | 変更 | `(args, hub, got, verdict, outside=False, definition: Optional[DefinitionMerge] = None) -> tuple[…]` | 承認が要るのは `needs_approval(verdict, outside)` か `definition.changes` のとき。`definition.changes` は `outside` で外さない |
 | `_approved_by` | `ci_cli.py` | 変更 | `(args, hub, pull, target, verdict, read=_ReadNow(), need: Need = Need(True, False), ident: Optional[DefinitionId] = None) -> tuple[Optional[str], Optional[dict]]` | `need` と `ident` を `merge_rejudge.approval` へ渡す。`need.definition` で `ident` が None なら、証跡を探さずに止まる |
 | `approval` | `merge_rejudge.py` | 変更 | `(hub, target, seen=None, need: Need = Need(True, False), ident: Optional[str] = None) -> Optional[MergeRow]` | `need` と `ident` を `merge_judgment` へ渡す |
-| `_unapproved` | `ci_cli.py` | 変更 | `(args, target, verdict, definition: Optional[DefinitionMerge] = None) -> dict` | `defer` で組まれ、本番へ反映されず定義だけが理由なら、先送りせず `stopped`（`definition_unapproved`）で止まり、`next` に `_definition_next` を置く |
+| `_unapproved` | `ci_cli.py` | 変更 | `(args, target, verdict, definition: Optional[DefinitionMerge] = None) -> dict` | プランが `production_gate` を `defer` で組まれ、本番へ反映されず定義だけが理由なら、先送りせず `stopped`（`definition_unapproved`）で止まり、`next` に `_definition_next` を置く |
 | `_definition_next` | `ci_cli.py` | 新設 | `(args: argparse.Namespace, pull: Pull) -> list[str]` | 単発の `design-merge` を組む argv（下の表） |
 | `definition_queue_refusal` | `ci_plan.py` | 新設 | `(hub: GitHub, pull: Pull, plan: Plan, definition: DefinitionMerge) -> Optional[dict]` | 定義を変える PR がキューへ入るのに、キューの検査が必須のチェックに入っていなければ、`definition_unapproved` で止める結果を返す |
 | `_after_merge` | `ci_cli.py` | 新設 | `(hub: GitHub, pull: Pull, definition: DefinitionMerge, approved: Optional[str]) -> Optional[dict]` | 起点を切り替える PR のマージの後に、新しい起点の識別子を求め直し、承認した値と違えば止まる結果を返す |
