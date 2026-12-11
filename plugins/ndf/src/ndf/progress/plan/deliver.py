@@ -246,6 +246,11 @@ def _watched_request(conn: Any, plan_id: str, request: str) -> Optional[tuple[la
     return view, rows
 
 
+def _append_delivered(conn: Any, plan_id: str, request: str, via: str) -> None:
+    """回答を渡した記録（`answer_delivered`。書き込み元は耐久ワークフロー）を経路 `via` で追記する。"""
+    table._append(conn, plan_id, [model.EventDraft("answer_delivered", model.WORKFLOW_ACTOR, request, payload={"via": via})])
+
+
 def record_delivered(conn: Any, plan_id: str, request: str, via: str) -> bool | None:
     """回答を渡した記録（`answer_delivered`）を書く。同じ経路の記録が既にあれば書かずに偽。
 
@@ -256,7 +261,7 @@ def record_delivered(conn: Any, plan_id: str, request: str, via: str) -> bool | 
         return None
     if got[0].requests[request].delivered == via:
         return False
-    table._append(conn, plan_id, [model.EventDraft("answer_delivered", model.WORKFLOW_ACTOR, request, payload={"via": via})])
+    _append_delivered(conn, plan_id, request, via)
     return True
 
 
@@ -279,6 +284,6 @@ def close_delivered(conn: Any, plan_id: str, request: str) -> bool | None:
         return False
     mark = lane.waits.covering(view, found.lane, Wait(APPROVAL_WAIT, request))
     if mark is not None and view.requests[request].delivered_seq < mark.seq:
-        table._append(conn, plan_id, [model.EventDraft("answer_delivered", model.WORKFLOW_ACTOR, request, payload={"via": VIA_RECONCILE})])
+        _append_delivered(conn, plan_id, request, VIA_RECONCILE)
     table.close_request(conn, plan_id, request, f"レーン {found.lane} が回答を受け取った", model.WORKFLOW_ACTOR)
     return True
