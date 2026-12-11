@@ -53,7 +53,6 @@ def watch_parser(sub: Any, run: Callable[..., dict]) -> None:
     w.set_defaults(run=run)
 
 
-
 def parser(runs: Runs) -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ndf ci", description="CI の結果を読み、停止理由の種類で返す")
     sub = p.add_subparsers(dest="command", required=True)
@@ -73,7 +72,6 @@ def parser(runs: Runs) -> argparse.ArgumentParser:
     ci_queue_check.add_queue_check(sub, runs.hub)
     ci_setup.add_queue_setup(sub, runs.hub, ci_setup_apply.apply)
     return p
-
 
 
 def add_merge(sub: argparse._SubParsersAction, run: Callable[..., dict]) -> None:
