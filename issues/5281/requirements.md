@@ -117,9 +117,9 @@ conductor が手で行ったこと（2026-12-06）:
 
 | 対象 | 影響 |
 | --- | --- |
-| 公開インタフェース | 変わらない（コマンドの引数と結果の形は変えない。2 つの工程が止まる場面が増えるのは、手順書が決める振る舞いに戻すためである） |
+| 公開インタフェース | 既存のコマンドの引数と結果の形は変えないので、今の呼び出しはそのまま使える。足すものがある（設計で決まった。[design.md](./design.md)）: コマンド `ndf records retro-check`、`ndf issues apply` の指定 `--unattended`。2 つの工程が止まる場面が増えるのは、手順書が決める振る舞いに戻すためである |
 | 重さ | 振り返りを通るスプリントでは毎回、振り返りの記録が投稿されず、スプリントの Issue が開いたまま残る。棚卸しは Issue を 1 件も変えない。回避の手段は、conductor が worker の報告を読んで手で投稿・クローズ・反映すること（2026-12-06 に実施） |
-| データ | 変わらない（データの形の変更と移行は無い） |
+| データ | 既存のデータの移行は無い。足す項目がある（設計で決まった）: 棚卸しの反映の計画の `actions[].changes.milestone` と `no_change_reason`、振り返りの worker が書く結果のファイル（`retro_url` と Issue ごとの閉じた結果）。振り返りのコメントには、今回の実行を見分ける印の行が入る |
 | 既存の振る舞い | 工程「振り返り」「棚卸し」の終わり方。Redmine で管理するスプリントの、振り返りの投稿の確かめとチケットへの注記は変えない |
 
 ## 用語
@@ -152,7 +152,7 @@ conductor が手で行ったこと（2026-12-06）:
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress -q -n 4` |
+| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/progress plugins/ndf/tests/domains/records plugins/ndf/tests/domains/backlog -q -n 4`（工程の進め方・振り返りの確かめ・棚卸しの反映の 3 つのテストを走らせる） |
 | 静的解析・型検査 | `uv sync --frozen --all-extras --group lint` の後に `bash scripts/check-lint.sh` |
 | 手動確認 | リリース後、GitHub Issues で管理するスプリントで工程「振り返り」「棚卸し」を `ndf progress next` で流し、記録の PR のコメント、Issue の本文の `振り返り:` の行、Issue の状態とマイルストーンを人が見る |
 
