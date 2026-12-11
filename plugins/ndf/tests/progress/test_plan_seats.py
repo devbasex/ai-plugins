@@ -84,8 +84,8 @@ def test_5151_machine_seats_names_the_standby_lanes_of_readable_plans_with_their
     places = [machine.PlanPlace(f"plan:{n}", f"/c{n}", "q1", "/r", {"url": "sqlite:////r/state.db", "exact": True}) for n in "ab"]
     monkeypatch.setattr(machine, "indexed", lambda: places)
     planned = {
-        "plan:a": machine.PlanLanes("plan:a", (("w-a", True), ("w-b", True)), standby=(("w-b", "approval"),)),
-        "plan:b": machine.PlanLanes("plan:b", (("w-x", True),), readable=False, standby=(("w-x", "phase"),)),
+        "plan:a": machine.PlanLanes("plan:a", (("w-a", True), ("w-b", True)), waits=(("w-b", (("approval", "w-b"),)),)),
+        "plan:b": machine.PlanLanes("plan:b", (("w-x", True),), readable=False, waits=(("w-x", (("phase", "w-x"),)),)),
     }
     monkeypatch.setattr(machine, "read_indexed", lambda place, environ, until: planned[place.plan_id])
     got = machine.machine_seats({})

@@ -83,14 +83,17 @@ UNREADABLE = _UNREADABLE
 class PlanLanes:
     """1 つの計画のレーン。`key` は計画の所在（ステートマシンの ID か、読めなければ `<作業ディレクトリ>:<計画>`）、
     `lanes` は（ラッパーの名前, 実行中の行を持つか）、`readable` はステートマシンを読めたか、`standby` は待機レーンの
-    （ラッパーの名前, 理由。承認の待ちを持てば `approval`、ほかは `phase`）。`waits` は待機レーンの（ラッパーの名前,
-    覆われていない待ちの（理由, キー）の並び）で、`standby` と同じ 1 回の待機の判定から作る。`ndf lanes status` は判定し直さずこれを表示する（#5151）。"""
+    （ラッパーの名前, 理由。承認の待ちを持てば `approval`、ほかは `phase`）で、`waits` から作る。`waits` は待機レーンの（ラッパーの名前,
+    覆われていない待ちの（理由, キー）の並び）で、1 回の待機の判定から作る。`ndf lanes status` は判定し直さずこれを表示する（#5151）。"""
 
     key: str
     lanes: tuple[tuple[str, bool], ...] = ()
     readable: bool = True
-    standby: tuple[tuple[str, str], ...] = ()
     waits: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = ()
+
+    @property
+    def standby(self) -> tuple[tuple[str, str], ...]:
+        return tuple((w, APPROVAL_WAIT if any(reason == APPROVAL_WAIT for reason, _ in ws) else PHASE_WAIT) for w, ws in self.waits)
 
 
 @dataclass(frozen=True)
@@ -218,10 +221,8 @@ def lanes_of(view: PlanView, rows: Mapping[str, list[LaneRow]]) -> PlanLanes:
     names = {name: launch.view_wrapper(view, name) for name in view.lanes}
     lanes = tuple((names[name], any(r.state == RUNNING for r in rows[name])) for name in view.lanes)
     found = {names[name]: waits.standby_of(view, rows, name).waits for name in view.lanes}
-    found = {wrapper: ws for wrapper, ws in found.items() if ws}
-    standby = tuple((w, APPROVAL_WAIT if any(x.reason == APPROVAL_WAIT for x in ws) else PHASE_WAIT) for w, ws in found.items())
-    held = tuple((w, tuple((x.reason, x.key) for x in ws)) for w, ws in found.items())
-    return PlanLanes(view.machine_id, lanes, True, standby, held)
+    held = tuple((w, tuple((x.reason, x.key) for x in ws)) for w, ws in found.items() if ws)
+    return PlanLanes(view.machine_id, lanes, True, held)
 
 
 def discover(listed: Mapping[str, Mapping[str, Any]]) -> list[tuple[Path, str]]:

@@ -86,9 +86,8 @@ def _with_standby(monkeypatch):
         got = real(view, rows)
         found = {launch.view_wrapper(view, n): waits.standby_of(view, rows, n).waits for n in view.lanes}
         found = {w: ws for w, ws in found.items() if ws}
-        standby = tuple((w, "approval" if any(x.reason == "approval" for x in ws) else "phase") for w, ws in found.items())
         held = tuple((w, tuple((x.reason, x.key) for x in ws)) for w, ws in found.items())
-        return machine.PlanLanes(got.key, got.lanes, got.readable, standby, held)
+        return machine.PlanLanes(got.key, got.lanes, got.readable, held)
 
     monkeypatch.setattr(machine, "lanes_of", lanes_of)
     return calls

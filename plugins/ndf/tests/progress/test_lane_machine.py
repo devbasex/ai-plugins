@@ -845,12 +845,12 @@ def test_5151_lowering_the_cap_below_the_running_count_stops_no_running_lane(mon
 
 
 def _standing(*names, reason="approval"):
-    return tuple((name, reason) for name in names)
+    return tuple((name, ((reason, name),)) for name in names)
 
 
 def _two_lane_plan(standby=("o-b",), key="plan:other"):
     """レーン 3 本のうち o-b が実行中の行を持つ。`standby` の名前は待機レーン（`PlanLanes.standby` を直接与える）。"""
-    return machine.PlanLanes(key, (("o-a", False), ("o-b", True), ("o-c", True)), standby=_standing(*standby))
+    return machine.PlanLanes(key, (("o-a", False), ("o-b", True), ("o-c", True)), waits=_standing(*standby))
 
 
 def test_5151_count_takes_the_standby_lane_and_its_running_wrapper_out_of_the_running_total():
@@ -868,7 +868,7 @@ def test_5151_count_keeps_a_standby_lane_whose_wrapper_is_gone_in_the_possible_t
 
 def test_5151_count_does_not_treat_an_unreadable_plan_lane_as_standby():
     """I2: 読めない計画のレーンは待機と読まず、動いているラッパーを 1 本ずつ数える。"""
-    broken = machine.PlanLanes("/x:q", standby=_standing("o-b"), readable=False)
+    broken = machine.PlanLanes("/x:q", waits=_standing("o-b"), readable=False)
     got = machine.count([broken], {"o-b": _row()}, "")
     assert got.total == 1 and got.standby == () and got.unreadable == ("/x:q",)
 
@@ -880,7 +880,7 @@ def test_5151_count_does_not_count_the_lane_to_launch_as_standby():
 
 
 def test_5151_standby_seats_names_the_standby_lanes_of_the_readable_plans_without_the_skipped_one():
-    plans = [_two_lane_plan(("o-b", "o-c")), machine.PlanLanes("/x:q", standby=_standing("z"), readable=False)]
+    plans = [_two_lane_plan(("o-b", "o-c")), machine.PlanLanes("/x:q", waits=_standing("z"), readable=False)]
     assert machine.standby_seats(plans, "") == ("o-b", "o-c")
     assert machine.standby_seats(plans, "o-c") == ("o-b",)
 
@@ -921,7 +921,7 @@ def test_5151_admission_hands_the_standby_lanes_to_go_and_counts_them_in_the_tot
     """受け入れ条件 1・I5・4: `go(held, standby)` に待機レーンの名前を渡す。`machine-total` を判定するのは行を始める起動（`starts`）だけ。"""
     named_cap.write(identity.load().state_dir, 2)  # 残りうる数の上限は 2 × 2 = 4
     own = machine.PlanLanes(
-        "plan:own", (("w-a", False), ("w-b", True), ("s-1", True), ("s-2", True), ("s-3", True)), standby=_standing("s-1", "s-2", "s-3")
+        "plan:own", (("w-a", False), ("w-b", True), ("s-1", True), ("s-2", True), ("s-3", True)), waits=_standing("s-1", "s-2", "s-3")
     )
     seen = []
     go = lambda held, standby: seen.append((held, standby)) or {"ok": True, "detail": "起動した"}  # noqa: E731
@@ -934,10 +934,10 @@ def test_5151_admission_hands_the_standby_lanes_to_go_and_counts_them_in_the_tot
 
 def test_5151_a_standby_wrapper_that_is_gone_still_fills_the_total(monkeypatch):
     named_cap.write(identity.load().state_dir, 1)  # 残りうる数の上限は 2
-    own = machine.PlanLanes("plan:own", (("s-1", True), ("w-a", False)), standby=_standing("s-1"))
+    own = machine.PlanLanes("plan:own", (("s-1", True), ("w-a", False)), waits=_standing("s-1"))
     _all_listed(monkeypatch)
     assert _admit(own, {}, lambda held, standby: {"ok": True, "detail": ""})["ok"]  # 稼働中 0 + 待機 1 + 1 == 2 は通る
-    two = machine.PlanLanes("plan:own", (("s-1", True), ("s-2", True), ("w-a", False)), standby=_standing("s-1", "s-2"))
+    two = machine.PlanLanes("plan:own", (("s-1", True), ("s-2", True), ("w-a", False)), waits=_standing("s-1", "s-2"))
     assert _admit(two, {}, lambda held, standby: {"ok": True, "detail": ""})["waiting"]["reason"] == machine.TOTAL
 
 
@@ -967,7 +967,7 @@ def test_5151_recounted_runs_go_inside_the_lock_with_a_fresh_count_and_no_cap_ch
     monkeypatch.setattr(machine, "index_plan", lambda where: events.append("index"))
     named_cap.write(identity.load().state_dir, 1)
     # 予約を再実行する w-a を除いても w-c が稼働中で上限 1 ちょうど。上限を判定すれば machine-lanes で待つ入力
-    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True), ("w-c", True)), standby=_standing("w-b"))
+    own = machine.PlanLanes("plan:own", (("w-a", True), ("w-b", True), ("w-c", True)), waits=_standing("w-b"))
     _all_listed(monkeypatch)
     assert machine.count([own], {}, "w-a").total == 1
     got = machine.recounted(

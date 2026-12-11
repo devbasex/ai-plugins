@@ -118,7 +118,7 @@ def standing(fake_launch_lane, monkeypatch):
         monkeypatch.setattr(
             run.machine,
             "lanes_of",
-            lambda view, rows: run.machine.PlanLanes("plan:own", lanes, standby=tuple((n, "approval") for n in names)),
+            lambda view, rows: run.machine.PlanLanes("plan:own", lanes, waits=tuple((n, (("approval", n),)) for n in names)),
         )
         got = fake.launch_with(how, *results, cap=cap)
         return got, list(fake.seen["replace"])
