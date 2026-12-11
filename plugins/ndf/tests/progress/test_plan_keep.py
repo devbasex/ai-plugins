@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from plan_keep_kit import PLAN, WORKFLOW, _Child, _done, _failure, _Kit, _stopped
+
 from ndf.progress.plan import keep, keep_decide
 from ndf.progress.plan.keep_decide import Policy, Seen, State, Step
 
@@ -331,9 +333,12 @@ def _view(state="running", *requests):
     return SimpleNamespace(state=state, open_requests=lambda: list(requests))
 
 
-def _ensure(tmp_path, monkeypatch, view, saved=None, alive=False):
+def _ensure(tmp_path, monkeypatch, view, saved=None, alive=False, waiting=None):
     calls = []
     monkeypatch.setattr(keep, "alive", lambda record: alive)
+    monkeypatch.setattr(keep, "_pid_alive", lambda pid: True)
+    if waiting is not None:
+        keep.mark_successor(tmp_path / "rec", waiting)
     monkeypatch.setattr(keep, "detach", lambda plan, cwd, env: calls.append((plan, cwd, dict(env))) or 1)
     where = SimpleNamespace(cwd=tmp_path)
     monkeypatch.setattr(keep.plan_run, "record_dir", lambda cwd, plan: tmp_path / "rec")
@@ -352,6 +357,19 @@ def test_ensure_restarts_a_missing_keeper_in_the_saved_work_dir(tmp_path, monkey
 def test_ensure_does_nothing_when_the_keeper_is_alive_or_the_plan_is_not_running(tmp_path, monkeypatch):
     assert _ensure(tmp_path, monkeypatch, _view(), alive=True) == (("up", None), [])
     assert _ensure(tmp_path, monkeypatch, _view("paused")) == (("idle", None), [])
+
+
+def test_ensure_counts_a_successor_waiting_for_the_lock_as_a_running_keeper(tmp_path, monkeypatch):
+    # 前の見守りプロセスが排他を放してから後継が取るまでの間は、起動し直さない
+    got, calls = _ensure(tmp_path, monkeypatch, _view(), saved={"CLAUDE_CONFIG_DIR": "/c"}, waiting=9000)
+    assert got == ("up", None) and calls == []
+
+
+def test_ensure_does_not_wait_for_a_start_holding_the_succession_lock(tmp_path, monkeypatch):
+    # `start` が起動の判断の排他を持っている間は、待たずに起動を見送り、居るとも居ないとも決めない（未確認）
+    with keep.succession(tmp_path / "rec"):
+        got, calls = _ensure(tmp_path, monkeypatch, _view(), saved={"CLAUDE_CONFIG_DIR": "/c"})
+    assert got == ("busy", None) and calls == []
 
 
 @pytest.mark.parametrize(
@@ -389,102 +407,6 @@ def test_probe_returns_none_when_the_subcommand_cannot_be_run_or_prints_no_json(
     assert keep.probe(Path("/x"), "p6", Path("/w"), broken) is None
     ran = SimpleNamespace(stdout="not json", returncode=0)
     assert keep.probe(Path("/x"), "p6", Path("/w"), lambda argv, **kw: ran) is None
-
-
-class _Child:
-    """終わる時を決めた子の偽。`script` の値を 1 回の `poll` ごとに順に返し、終わったら出力（結果 JSON）を書く。"""
-
-    pid = 7
-
-    def __init__(self, polls, output=""):
-        self.polls, self.output, self.stopped = list(polls), output, []
-
-    def poll(self):
-        return self.polls.pop(0) if len(self.polls) > 1 else self.polls[0]
-
-    def terminate(self):
-        self.stopped.append("term")
-
-    def kill(self):
-        self.stopped.append("kill")
-
-    def wait(self, timeout=None):
-        self.stopped.append(("wait", timeout))
-        return 0
-
-
-def _done(outcome):
-    return json.dumps({"summary": "終わり", "metrics": {"outcome": outcome}}) + "\n"
-
-
-class _Kit:
-    """`keep.Ports` の偽。起動する子を順に渡し、睡眠・知らせ・置き換えを記録する。"""
-
-    def __init__(self, tmp_path, children, installed=None, probes=()):
-        self.children, self.sleeps, self.downs, self.replaced, self.probed = list(children), [], [], [], []
-        self.reasons = []
-        self.entry = installed or tmp_path / "own" / "bin" / "ndf"
-        self.probes = list(probes)
-        self.told = False
-        # 実行記録で状態が `ERROR` の実行の ID（`Ports.failed_among` が絞って返す）。None なら記録を読めない
-        self.failed = [keep.plan_run.workflow_id("p6")]
-        # 読むたびに先頭から使う `failed` の値（空なら `failed` を使う）。読み直しで読めるようになる記録を作る
-        self.reads = []
-        # 開き直した知らせ（閉じたキー・本文・理由）。`still_open` が偽なら `start` が閉じた後として開き直さない
-        self.replaced_downs, self.still_open = [], True
-        # 知らせ直しの書き込みのうち、計画の DB の混雑（`StoreBusy`）で断る回数と、実行記録を照会した回数
-        self.busy_writes, self.queries = 0, 0
-        # この回数だけ照会した後に `start` が知らせを閉じる（None なら閉じない）
-        self.close_after_queries = None
-        self.clock_now = 0.0
-
-    def _failed_among(self, where, plan, ids):
-        self.queries += 1
-        if self.queries == self.close_after_queries:
-            self.still_open = False
-        failed = self.reads.pop(0) if self.reads else self.failed
-        return None if failed is None else [i for i in ids if i in failed]
-
-    def _open(self, where, plan, body, reason):
-        self.downs.append(body)
-        self.reasons.append(reason)
-        return f"r{len(self.downs)}"
-
-    def _replace(self, where, plan, key, body, reason):
-        if self.busy_writes:
-            self.busy_writes -= 1
-            raise keep.store.StoreBusy("混雑")
-        if self.still_open:
-            self.replaced_downs.append((key, body, reason))
-        return self.still_open
-
-    def ports(self):
-        def spawn(argv, cwd, log):
-            # 見守りプロセスの子は常に --instructed 付き（指示は start だけが書く）
-            assert argv[1:] == ["lanes", "run", "p6", "--instructed"]
-            child = self.children.pop(0)
-            log.write(child.output.encode())
-            return child
-
-        def probe(entry, plan, cwd):
-            self.probed.append(entry)
-            return self.probes.pop(0)
-
-        return keep.Ports(
-            installed=lambda cwd: self.entry,
-            own_entry=lambda: Path("/own/bin/ndf"),
-            spawn=spawn,
-            probe=probe,
-            open_run_down=self._open,
-            replace_run_down=self._replace,
-            run_down_open=lambda where, plan, key: self.still_open,
-            run_down_told=lambda where, plan: self.told,
-            failed_among=self._failed_among,
-            replace=lambda entry, argv: self.replaced.append((entry, argv, os.get_inheritable(int(argv[-1])))),
-            sleep=self.sleeps.append,
-            clock=lambda: self.clock_now,
-            poll=lambda: 60.0,
-        )
 
 
 @pytest.fixture
@@ -568,8 +490,6 @@ def test_a_format_difference_already_told_is_not_told_again(kit, tmp_path):
 
 # 作り物の資格情報。英数字と `_` だけから成るものは、文字の形の検査を通るので、既知の値への解決でしか落とせない
 FAKE_SECRETS = ("ghp_" + "Q" * 36, "https://user:" + "pw" * 6 + "@example.com/x", "Alnum_" + "Z9" * 10)
-PLAN = "p6"
-WORKFLOW = keep.plan_run.workflow_id(PLAN, 2)
 KNOWN = keep_decide.Known(steps=frozenset({"deliver", "launch_lane"}), errors=frozenset({"AttributeError"}), runs=frozenset({WORKFLOW}))
 # 計画に保存したリクエストとそのレーン
 OWNERS = {"req-1": "a", "req-2": "b"}
@@ -577,16 +497,6 @@ OWNERS = {"req-1": "a", "req-2": "b"}
 
 def _notice(cause, code, failure, known):
     return keep_decide.notice_of(PLAN, cause, code, failure, known)
-
-
-def _failure(step="launch_lane", error_type="AttributeError", workflow=WORKFLOW, rerun=False, **extra):
-    return {
-        "workflow": workflow,
-        "step": step,
-        "error": {"type": error_type, "summary": keep_decide.causes.row("store_busy").meaning},
-        "rerun": rerun,
-        **extra,
-    }
 
 
 def test_5550_a_workflow_failed_child_gives_up_at_once_without_counting():
@@ -693,11 +603,6 @@ def test_5550_requests_that_do_not_match_ask_to_read_the_pending_deliveries_agai
     got, note = keep_decide.checked_requests(PLAN, body, OWNERS)
     assert got["requests"] is None and note == keep_decide.CHECK_REQUESTS.format(plan=PLAN) and note in got["reason"]
     assert keep_decide.checked_requests(PLAN, {"requests": None}, OWNERS) == ({"requests": None}, None)
-
-
-def _stopped(kind, failure=None, summary="止まった"):
-    metrics = {"failure": failure} if failure is not None else {}
-    return json.dumps({"summary": summary, "cause": {"kind": kind}, "metrics": metrics}) + "\n"
 
 
 def test_5550_the_keeper_gives_up_on_a_workflow_failed_child_at_once_and_tells_the_cause_and_command(kit):
