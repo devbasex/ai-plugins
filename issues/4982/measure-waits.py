@@ -4,7 +4,7 @@
     python3 issues/4982/measure-waits.py \
         --transcripts /persistent/group/.claude/projects/-work-ai-plugins \
         --db /work/ai-plugins/.ndf/var/state/progress.sqlite \
-        --since 2026-11-01 --until 2026-12-12
+        --since 2026-11-01 --until 2026-12-11
 
 - transcripts: Claude Code の会話の記録（`~/.claude/ndf/accounts/*/projects` はこのディレクトリへのリンク）。レーンの conductor の会話は、
   最初の `/goal` の引数に「ndf lanes row end」を含む会話とする（行を始める起動・続きの起動の `/goal` の文がこの語を持つ）
@@ -12,6 +12,8 @@
 - 期間: 会話は最初の記録の時刻、計画の事象は `at` で絞る（UTC）
 - モデルは claude-opus-5-5 の呼び出しだけを数える（レーンの conductor の既定）
 - 費用は入力の token に換算する: 入力 1・1 時間の書き込み 2.0・5 分の書き込み 1.25・読み出し 0.05（Opus 5.5）・出力 5
+- M5 は、期間の終わり（`--until`）までに解けなかった待ちも、その時点までの長さで持つ。ある 50 分の区間で解けたかの割合の分母には、
+  区間の終わりまで観測できた未解消の待ちを入れる（解けた待ちだけを分母にすると、長い待ちが落ちて割合が高く出る）
 """
 
 from __future__ import annotations
@@ -145,7 +147,9 @@ def measure_transcripts(sessions):
 
 
 def measure_plan(db: str, since: str, until: str):
+    """待ちの種類ごとに (長さの秒, 解けたか) の一覧を返す。解けなかった待ちの長さは期間の終わりまで。"""
     c = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    end = ts(until)
     waits = collections.defaultdict(list)
     open_ = {}
     rows = c.execute(
@@ -166,7 +170,9 @@ def measure_plan(db: str, since: str, until: str):
             open_[(mid, key)] = (what, at)
         elif (mid, key) in open_:
             what, opened = open_.pop((mid, key))
-            waits[what].append((ts(at) - ts(opened)).total_seconds())
+            waits[what].append(((ts(at) - ts(opened)).total_seconds(), True))
+    for what, opened in open_.values():
+        waits[what].append(((end - ts(opened)).total_seconds(), False))
     for (mid,) in c.execute("select id from ndf_progress_machines where level='lane'"):
         ev = c.execute(
             "select kind,row_key,at from ndf_progress_events where machine_id=? and at >= ? and at < ? and kind in "
@@ -177,7 +183,9 @@ def measure_plan(db: str, since: str, until: str):
             if kind == "row_held":
                 nxt = next((e for e in ev[i + 1 :] if e[1] == row), None)
                 if nxt:
-                    waits["フェーズの待ち"].append((ts(nxt[2]) - ts(at)).total_seconds())
+                    waits["フェーズの待ち"].append(((ts(nxt[2]) - ts(at)).total_seconds(), True))
+                else:
+                    waits["フェーズの待ち"].append(((end - ts(at)).total_seconds(), False))
     return waits
 
 
@@ -213,15 +221,18 @@ def main() -> None:
     )
     waits = measure_plan(a.db, a.since, a.until)
     print("## M5 待ちの種類ごとの長さ（分、分位 10/25/50/75/90）と、次の 50 分で終わる割合")
+    print("   （長さの分位は解けた待ちだけ。割合の分母には、その区間の終わりまで観測できた未解消の待ちも入れる）")
     for what in ("承認ゲートの質問", "リリースの結果", "フェーズの待ち", "そのほかの質問"):
         v = waits.get(what, [])
-        print(f"   {what}: n={len(v)} {quant(v, scale=60)}")
+        done = [x for x, ok in v if ok]
+        print(f"   {what}: 解けた n={len(done)} 未解消 n={len(v) - len(done)} {quant(done, scale=60)}")
         for t in range(4):
-            over = [x for x in v if x > t * WINDOW]
-            ended = [x for x in over if x <= (t + 1) * WINDOW]
-            if over:
+            lo, hi = t * WINDOW, (t + 1) * WINDOW
+            ended = [x for x, ok in v if ok and lo < x <= hi]
+            base = [x for x, ok in v if (ok and x > lo) or (not ok and x >= hi)]
+            if base:
                 print(
-                    f"      {t * 50:>3}分を越えた {len(over):4d} 件のうち次の 50 分で終わる {len(ended):4d} 件 = {len(ended) / len(over):.2f}"
+                    f"      {t * 50:>3}分を越えた {len(base):4d} 件のうち次の 50 分で終わる {len(ended):4d} 件 = {len(ended) / len(base):.2f}"
                 )
 
 
