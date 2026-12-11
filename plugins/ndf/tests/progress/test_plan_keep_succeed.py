@@ -265,7 +265,12 @@ def test_5550_a_succeeding_keeper_waits_for_the_lock_and_clears_its_record_befor
     seen = []
     real_spawn = fake.ports().spawn
     ports = fake.ports()
-    ports = keep.Ports(**{**ports.__dict__, "spawn": lambda argv, cwd, log: (seen.append((record / keep.SUCCEED_FILE).exists()), real_spawn(argv, cwd, log))[1]})
+    ports = keep.Ports(
+        **{
+            **ports.__dict__,
+            "spawn": lambda argv, cwd, log: (seen.append((record / keep.SUCCEED_FILE).exists()), real_spawn(argv, cwd, log))[1],
+        }
+    )
     held = keep.hold_lock(record)
     waits = []
     ports = keep.Ports(**{**ports.__dict__, "sleep": lambda s: (waits.append(s), held.close() if len(waits) == 2 else None)[0]})
@@ -408,4 +413,6 @@ def test_5550_the_latest_run_down_keeper_pid_is_read_from_closed_notices_too():
     ask = SimpleNamespace(body={"kind": "question"})
     assert keep.last_keeper_pid(SimpleNamespace(requests={"1": old, "2": new, "3": told, "4": ask})) == 22
     assert keep.last_keeper_pid(SimpleNamespace(requests={"3": told, "4": ask})) is None
-    assert keep.last_keeper_pid(SimpleNamespace(requests={"1": SimpleNamespace(body={"kind": keep_decide.RUN_DOWN, "gave_up": True})})) is None
+    assert (
+        keep.last_keeper_pid(SimpleNamespace(requests={"1": SimpleNamespace(body={"kind": keep_decide.RUN_DOWN, "gave_up": True})})) is None
+    )

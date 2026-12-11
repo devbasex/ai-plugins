@@ -295,7 +295,9 @@ def parser(row_commands: Mapping[RowAction, RowCommand]) -> argparse.ArgumentPar
     kp.add_argument("plan")
     kp.add_argument("--lock-fd", type=int, default=None, help="移行で引き継いだ排他のディスクリプタ（置き換わるときだけ付く）")
     kp.add_argument(
-        "--succeed", action="store_true", help="前の見守りプロセスの後を継ぐ（排他が空くのを決まった秒まで待つ。start が必要なときだけ付ける）"
+        "--succeed",
+        action="store_true",
+        help="前の見守りプロセスの後を継ぐ（排他が空くのを決まった秒まで待つ。start が必要なときだけ付ける）",
     )
     wt = sub.add_parser("wait")
     wt.add_argument("plan")
