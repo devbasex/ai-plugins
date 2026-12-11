@@ -24,7 +24,7 @@ plugins/ndf/
 └── src/ndf/
     ├── contracts/named_cap.py              # リレーハブの断りの語 replaced・busy
     ├── progress/lane/
-    │   ├── __init__.py                     # 計画の書き込みの印（plan_write・fence_of）
+    │   ├── __init__.py                     # 計画の書き込みの印（plan_write・fence_of・drop_fence）
     │   ├── types.py                        # ParkMark*・ResumeRetry*・UnkeyedAnswer*
     │   ├── fold.py                         # 新しい事象の畳み込み
     │   ├── waits.py                        # 記録の有効性・待ち・旧いリリースの待ち・回復の状態
@@ -61,7 +61,7 @@ plugins/ndf/
 | `contracts/limits/cache.wake.json` | 変更 | `read_by` に `ndf.domains.relay.observe` を足す | — | — | — |
 | `contracts/limits/parallel-run.launch.json` | 変更 | `read_by` に `ndf.progress.lane.machine` を足す（回復の回数の上限） | — | — | — |
 | `src/ndf/contracts/named_cap.py` | 変更 | リレーハブと起動する側が共有する断りの語を持つ | 無し | `named_cap` | 定数 `REPLACED`・`BUSY`・`CHANGED` |
-| `src/ndf/progress/lane/__init__.py` | 変更 | 計画の書き込みの印を読み書きする | `store`・`core.durable_locks` | `lane`・`Fence` | `plan_write`・`fence_of`（新設） |
+| `src/ndf/progress/lane/__init__.py` | 変更 | 計画の書き込みの印を読み書きする | `store`・`core.durable_locks` | `lane`・`Fence` | `plan_write`・`fence_of`・`drop_fence`（新設） |
 | `src/ndf/progress/lane/types.py` | 変更 | 記録・回復の試行・キーの無い回答の型を持つ | 無し | `ParkMark`・`ResumeRetry`・`UnkeyedAnswer`・`LaneRow` | `LaneRow.progress`（新設） |
 | `src/ndf/progress/lane/fold.py` | 変更 | 事象を畳み込む | `types` | `fold` | `_fold_parked`・`_fold_resume_retried`（新設）、`_fold_closed`・`_fold_standby`・`_row_from`・`_apply_resumed`（変更） |
 | `src/ndf/progress/lane/waits.py` | 変更 | 待機・記録の有効性・回復の状態を判定する | `types`・`rules`・`liveness` | `waits`・`Recovery` | `park_of`・`legacy_releases`・`handover_of`・`plain_question_open`・`recovery_of`（新設）、`standby_of`（変更） |
@@ -256,14 +256,14 @@ plugins/ndf/
 | `admit_lock` | `lane/machine.py` | 新設 | `() -> ContextManager[None]` | マシンの起動の排他（今の `_admit_lock` を公開の名前にする） |
 | `shortage` | `lane/machine.py` | 新設 | `(got: Count, rooms: Mapping[str, int], total_limit: int) -> int` | 不足の元 = `got.alive + sum(rooms.values()) − total_limit` |
 | `expected_stops` | `lane/machine.py` | 新設 | `(plans, listed: Mapping) -> tuple[str, ...]` | 止める見込みのあるレーンのラッパーの名前を、マシン全体で同じ順（記録の時刻 `at` の古い順、同じならラッパーの名前の順）に並べて返す。対象は、有効な記録があり、`Parked.stoppable` が真で、動いていて、静かで、打ち切っていないレーンである |
-| `write_room` | `lane/machine.py` | 新設 | `(plan_id: str, waiting: int, at: float) -> None` | 空きの要求のファイルを書き、`waiting` が 0 以下なら消す |
+| `write_room` | `lane/machine.py` | 新設 | `(plan_id: str, waiting: int, at: float) -> None` | 空きの要求のファイルを書き、`waiting` が 0 以下なら消す。前の値と同じなら `at` だけを書き換える |
 | `read_rooms` | `lane/machine.py` | 新設 | `(now: float, max_age: float) -> dict[str, int]` | 新しいファイルだけを、ファイル名ごとの `waiting` として読む |
 | `consume_room` | `lane/machine.py` | 新設 | `(plan_id: str) -> None` | その計画の `waiting` を 1 減らし、0 なら消す |
 
 - `write_room`・`consume_room`
   - 事前条件: 呼び手が `admit_lock` を持つ
   - 事後条件: ファイルが無いか、`waiting` が 1 以上である
-  - 副作用: `<状態の保存先>/parallel/room/<索引の名前>.json` を一時ファイルからの改名で書くか消す。書くか消したときは、空きの要求の印（`<状態の保存先>/parallel/fence/room.json`）を共有で取ってから変え、変えた後に印を書き換える（「待機レーンを止める」の「停止と計画の書き込みの直列化」）
+  - 副作用: `<状態の保存先>/parallel/room/<索引の名前>.json` を一時ファイルからの改名で書くか消す。`waiting` が前より小さくなるときと消すときだけ、空きの要求の印（`<状態の保存先>/parallel/fence/room.json`）のロックを待たずに共有で試し、取れたら印を書き換えてからファイルを変える。取れなければその回は変えない。`waiting` が同じか増えるときは印に触れない（「待機レーンを止める」の「停止と計画の書き込みの直列化」）
 - `read_rooms`
   - 副作用: ディレクトリの一覧とファイルの読み取りだけ
 
@@ -297,7 +297,8 @@ plugins/ndf/
 | `PlanLanes.parked`・`PlanLanes.abandoned` | 欄 | `lane/machine.py` | `()` |
 | `Count.stopped` | 欄 | `lane/machine.py` | `()` |
 | `ROOM_PATH` | 定数 | `lane/machine.py` | `Path("parallel") / "room"` |
-| `FENCE_PATH` | 定数（計画の書き込みの印と空きの要求の印の置き場） | `lane/__init__.py` | `Path("parallel") / "fence"` |
+| `FENCE_DIR` | 定数（計画の書き込みの印の置き場。SQLite の DB のファイルと同じディレクトリの下） | `lane/__init__.py` | `"fence"` |
+| `ROOM_FENCE` | 定数（空きの要求の印） | `lane/machine.py` | `Path("parallel") / "fence" / "room.json"` |
 | 回復の回数の上限 | 設定値 | `contracts/limits/parallel-run.launch.json` の `attempts` | 3 |
 
 ### 並行と排他
@@ -329,7 +330,7 @@ plugins/ndf/
 | `admit_lock` | 取れる | — | 取れなければ `AdmitBusy` |
 | `shortage` | 12 本・要求 1・上限 12 で 1 | 要求が空なら 0 以下 | — |
 | `expected_stops` | 静かな停止中のレーンだけを、記録の古い順に返す | 動いていないレーンは含めない。記録の時刻が同じなら名前の順 | 応答中・背景の作業あり・打ち切ったレーンは含めない。停止が `busy` で見送られた間にすべての待ちが解けたレーン、予約のあるレーン、承認ゲートでない質問が開いたレーンも含めない |
-| `write_room` | 書いて読める | 0 は削除 | 保存先が書けない |
+| `write_room` | 書いて読める | 0 は削除。同じ本数・増える本数では空きの要求の印が変わらず、減る本数と削除では変わる | 保存先が書けない。印のロックが取れなければ書き換えない |
 | `read_rooms` | 2 計画の分を返す | 年齢がちょうど上限 | 壊れた JSON は飛ばす |
 | `consume_room` | 2 → 1 | ファイルが無ければ何もしない | — |
 
@@ -345,8 +346,9 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `targets` | `plan/run_park.py` | 新設 | `(view, rows, listing: Optional[Mapping], wrapper_of: Callable[[str], str], rooms: Mapping[str, int]) -> list[dict]` | 止める条件 1〜6 がそろうレーンを、キャッシュを使い回せないもの（計画の並びの順）、空きの要求があるときの使い回せるもの（`moved` の古い順）の順で返す |
 | `park_lane` | `plan/run_park.py` | 新設 | `(spec: dict, lane: str, row: str, order: dict) -> dict` | 記録が無ければ確かめ直して書き、リレーハブに照合させてラッパーを止める |
-| `plan_write` | `lane/__init__.py` | 新設 | `(store, plan_id: str) -> ContextManager[sa.Connection]` | 計画の書き込みの印のファイルを共有で取ってから `store.transaction` を始め、コミットの後に印を書き換えて放す |
-| `fence_of` | `lane/__init__.py` | 新設 | `(plan_id: str) -> Fence` | 計画の書き込みの印のパスと今の値を読む。ファイルが無ければ作ってから読む |
+| `plan_write` | `lane/__init__.py` | 新設 | `(store, plan_id: str, deadline: Optional[float] = None, wait: bool = True) -> ContextManager[sa.Connection]` | 印のロックを共有で取り、印を書き換えてから `store.transaction` を始め、コミットか中断の後に放す。印を書き換えられなければトランザクションを始めずに誤り。`deadline` があれば残り時間だけ待つ。`wait` が偽なら待たずに試し、取れなければ `FenceBusy`。保存先が SQLite でなければ印に触れずに `store.transaction` だけを開く |
+| `fence_of` | `lane/__init__.py` | 新設 | `(store, plan_id: str) -> Optional[Fence]` | 印のロックを占有で待たずに試し、取れたら印のパスと今の値を読んで放す。取れなければ None（書き込みの途中）。ファイルが無ければ作ってから読む |
+| `drop_fence` | `lane/__init__.py` | 新設 | `(store, plan_id: str) -> None` | 耐久ワークフローの終わりに、印のロックを占有で待たずに試し、取れたら値のファイルとロックのファイルを消す |
 
 `targets` の項目（`order`）は `{lane, row, sid, progress, covers, pid, marked, room, seen}` である。`pid` は一覧のラッパーのプロセス ID（記録済みなら記録の値）である。`room` は「承認の待ちがあり、`reusable` が真」を表す。`seen` は空きを数えるための一覧の抜き出し（名前・動いているか・pid・静かか）で、`room` の項目だけが持つ。一覧を読み直さないために手に載せる（設計書の「処理の回数」）。記録に書く `child` は、`run_leave._reserve` と同じくラッパーの状態（`leave_probe`）から読み、その pid が `order` の `pid` と違えば書かない。
 
@@ -361,6 +363,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `targets` | 一覧を読めない | `ndf relay ls` の失敗 | `listing` が None | 何も止めない | 無し | 次の読み直し |
 | `park_lane` | 起動の排他を取れない | ほかの起動が排他を持つ | `AdmitBusy` | 失敗に数えず待つ | 無し | 次の読み直し |
+| `park_lane` | 印のロックを取れない | 同じ計画の書き込みの途中 | `fence_of` が None・`FenceBusy` | `admit_lock` を持っていれば放し、`waiting` を返して失敗に数えない | 無し | 次の読み直し |
 | `park_lane` | リレーハブが `replaced`・`busy` で断る | 手で起動し直した・作業を始めた | `launch.stop` の結果の `refused` | `waiting` を返し、失敗に数えない（I6） | 無し | 記録は残る。次の読み直しが状態を読み直す |
 | `park_lane` | リレーハブが `changed` で断る | 印を読んだ後に計画か空きの要求が書かれた・書き込みの途中だった | `launch.stop` の結果の `refused` | `waiting` を返し、失敗に数えない | 無し | 次の読み直しで、印と条件を読み直して判定し直す |
 | `park_lane` | 停止の失敗 | tmux のセッションを止められない | `launch.stop` の結果の `ok` が偽 | 呼び出し元へ返す。`Policy.attempts` 回で `halt_failed` | 知らせ「レーン <名前> のラッパーを止められない」 | 打ち直しは次の読み直しで手順 1 から行い、印の読み直し・条件の読み直し・ハブの照合（pid・静かさ・印）を必ず通る。打ち切った後は打たない。人が手で止めてリクエストを閉じる |
@@ -372,20 +375,20 @@ plugins/ndf/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `targets` | 計画が `WATCHED_STATES` でない、または一覧が None | 空 |
+| `targets` | 計画が `WATCHED_STATES` でない、一覧が None、または保存先が SQLite でない | 空 |
 | `targets` | 待機でない・予約（`reserved`・`unresumed`）がある・すべて解けた・承認ゲートでない質問がある・ラッパーが動いていない・静かでない | そのレーンを含めない |
 | `targets` | 承認の待ちがあり `reusable` が真で、`rooms` が空 | 含めない |
 | `targets` | 承認の待ちがあり `reusable` が偽か null、またはフェーズの待ちだけ | `room` が偽の項目 |
 | `park_lane` | `marked` が偽 | `lane.plan_write` のトランザクションで条件 1〜4 を読み直し、そろえば記録を書いて、下の行の停止へ続ける。そろわなければ `{"ok": False, "waiting": {"reason": "stale"}}` |
 | `park_lane` | `marked` が真（記録の直後に続けて止めるときも、耐久ステップの再実行で止め直すときも） | 先に計画の印を読み、それから記録が有効か（`park_of` が、`order` と同じ `progress` の記録を返すか）と条件 1〜4 を読み直す。どちらかが崩れていれば止めずに `stale` を返す。そろえば、読んだ印を付けてリレーハブに停止を頼む（下の「停止と計画の書き込みの直列化」）。記録の後に回答や新しい質問が書かれたり、行が進んだりした場合を、ここで見つける。リレーハブの照合（pid と静かさ）は計画の変化を見ないので、この読み直しの代わりにならない |
-| `park_lane` | `room` が真で `marked` が偽 | 上の行の読み直しに加えて、`admit_lock` の中で `shortage − len(expected_stops) >= 1` のときだけ記録を書く（排他は `admit_lock` → 印の共有 → 保存先のトランザクションの順に取る）。`admit_lock` は記録を書いたら放す |
-| `park_lane` | `room` が真で `marked` が真 | 上の行の読み直しに加えて、`admit_lock` の中で `expected_stops` の並びの先頭から `shortage` 本以内に自分があるときだけ止める（決定 4 の手順 4）。並びはマシン全体で同じなので、不足が候補の数より少ないとき、止めるレーンと見送るレーンがどの計画から見ても同じになる。この判定と同じ `admit_lock` の中で空きの要求の印を読み、放してから停止を頼む。印はハブが照合する |
+| `park_lane` | `room` が真で `marked` が偽 | 上の行の読み直しに加えて、`admit_lock` の中で `shortage − len(expected_stops) >= 1` のときだけ記録を書く（排他は `admit_lock` → 印の共有 → 保存先のトランザクションの順に取る）。`admit_lock` を持つ間は印を待たない。印の共有を待たずに取れなければ、`admit_lock` を放して `waiting` を返し、次の読み直しで判定し直す。`admit_lock` は記録を書いたら放す |
+| `park_lane` | `room` が真で `marked` が真 | 上の行の読み直しに加えて、`admit_lock` の中で `expected_stops` の並びの先頭から `shortage` 本以内に自分があるときだけ止める（決定 4 の手順 4）。並びはマシン全体で同じなので、不足が候補の数より少ないとき、止めるレーンと見送るレーンがどの計画から見ても同じになる。この判定と同じ `admit_lock` の中で空きの要求の印と、数えに使った一覧の動いているラッパーの数を読み、放してから停止を頼む。どちらもハブが照合する |
 
 #### 停止と計画の書き込みの直列化
 
 止める手が条件を読み直してからハブが tmux のセッションを止めるまでの間に、止める条件を変える書き込みが入ったら、ハブは止めない。ハブの照合（pid と静かさ）は計画の書き込みを見ない。そのため照合だけでは、利用者が承認に回答した直後でも、回答の前の状態で出した停止要求がレーンを止めてしまう。
 
-この設計では、計画ごとの「書き込みの印」をハブに照合させる。印は、計画が書かれるたびに新しい値に変わるファイルである。止める手は、条件を読み直す前に印の値を読み、その値を停止要求に付ける。ハブは、tmux を打つ直前に印が同じ値のままかを確かめる。値が変わっていれば、読み直しの後に計画が書かれたので止めない。
+この設計では、計画ごとの「書き込みの印」をハブに照合させる。印は、計画を書く前に必ず新しい値に変わるファイルである。止める手は、条件を読み直す前に印の値を読み、その値を停止要求に付ける。ハブは、tmux を打つ直前に印が同じ値のままかを確かめる。値が変わっていれば、止める手が印を読んだ後に計画が書かれたか書かれようとしているので、止めない。
 
 止める手は、停止を頼んでいる間どの排他も持たない。そのため、止める手の中断や、停止要求がハブの順番を待つ時間が、計画の書き込みやほかの計画の起動を待たせることは無い。止める手が中断して停止要求だけがハブに残っても、ハブは処理するときに印を照合する。中断の後に回答などが書かれていれば止めない。何も書かれていなければ、止める条件は読み直した時のまま成り立つので、止めてよい。
 
@@ -393,22 +396,34 @@ plugins/ndf/
 
 | 項目 | 決まり |
 | --- | --- |
-| 置き場と中身 | 値のファイル `<状態の保存先>/parallel/fence/<索引の名前>.json` と、ロックのファイル `<状態の保存先>/parallel/fence/<索引の名前>.lock` の 2 つ。値のファイルの中身は、書き換えるたびに新しく作る乱数の値（`token`）1 つで、一時ファイルからの改名で書く。改名すると別のファイルになり、値のファイルに取ったロックが効かなくなるので、ロックは改名しないロックのファイルで取る |
-| 印を書き換える書き込み | 計画の排他（`lane.lock_plan`）を取る書き込みのトランザクションのすべて。止める条件を変えるかを書き込みごとに見分けないのは、一覧から漏れた書き込みが古い停止要求を通すのを防ぐためである。行の記録・回答・質問の登録・予約・`ndf lanes release` の結果の記録・`ndf lanes request close` によるリクエストの終了と、耐久ワークフローが書く同じ種類の記録を含む |
-| 印を書き換えない書き込み | touches の書き込み（`ndf lanes set`。締め切りを持ち、止める条件を変えない）だけである |
-| 書き込みの取り方 | `lane.plan_write` で開く。トランザクションを始める前に印のファイルを共有（`LOCK_SH`）で取り、コミットの後に印を書き換えてから放す。書き込み同士は待ち合わない |
-| ハブの取り方 | 占有（`LOCK_EX`）を待たずに 1 回だけ試す。取れなければ書き込みの途中なので `changed` で断る。取れたら値を比べ、違えば `changed` で断る。同じなら占有を持ったまま tmux のセッションを止め、止めた直後に放す |
-| 待たされる時間 | 書き込みは、ハブが tmux を 1 回打つ間（上限は `relay.tmux` の 10 秒）だけ待つ。保存先のトランザクションを始める前に待つので、ほかの計画の書き込みと、締め切りのある書き込みは待たない。ハブは印を待たない |
-| 前提 | 計画を書く処理（`ndf lanes`・耐久ワークフロー・ラッパーの質問の登録）は、その計画のレーンとリレーハブが動くマシンで動き、同じ状態の保存先の印を書き換える。保存先が PostgreSQL でも印はこのファイルである（未確認: Factory の PostgreSQL の運用で、別のマシンから同じ計画を書く経路が無いか） |
+| 使う保存先 | 保存先が SQLite の計画だけで使う。SQLite では、同じ計画を書く処理はすべて同じ DB のファイルを開くので、DB のファイルの隣に置いた印も必ず同じものを見る。保存先が PostgreSQL の計画では、別のマシンや別の状態の保存先から同じ計画を書く経路を確かめられていない。そのため、空きを作る停止も含めて待機レーンを自動では止めない（`targets` が空を返す） |
+| 置き場と中身 | DB のファイルと同じディレクトリの `fence/` に、値のファイル `<索引の名前>.json` とロックのファイル `<索引の名前>.lock` を置く。値のファイルの中身は、書き換えるたびに新しく作る乱数の値（`token`）1 つで、一時ファイルからの改名で書く。改名すると別のファイルになり、値のファイルに取ったロックが効かなくなるので、ロックは改名しないロックのファイルで取る |
+| 印を書き換える書き込み | 計画の排他（`lane.lock_plan`）を取る書き込みのトランザクションは、次の行の 1 つを除いてすべて書き換える。止める条件を変えるかを書き込みごとに見分けないのは、一覧から漏れた書き込みが古い停止要求を通すのを防ぐためである。行の記録・回答・質問の登録・予約・`ndf lanes release` の結果の記録・`ndf lanes request close` によるリクエストの終了と、耐久ワークフローが書く同じ種類の記録を含む。touches の比べる処理（`touches._compare_body`）がリクエストを登録・終了する書き込みも含む |
+| 印を書き換えない書き込み | `touches.record_touches` による観測の事象（触る場所）の追記だけである。止める条件を変えない |
+| 書き込みの取り方 | `lane.plan_write` で開く。印のロックを共有（`LOCK_SH`）で取り、印を新しい値に書き換えてから、保存先のトランザクションを始める。印を書き換えられなければ、トランザクションを始めずに誤りを返す。コミットか中断の後にロックを放す。書き換えをコミットの前に行うので、書き手がコミットの後に落ちても印は既に変わっている。書き込み同士は待ち合わない |
+| 締め切りのある書き込み | `touches._compare_body` は `lane.plan_write(…, deadline=ctx.deadline)` で開く。ロックの共有は締め切りまでの残り時間だけ待ち、取れなければ今の締め切り切れと同じに扱う |
+| 止める手の読み方 | 印のロックを占有（`LOCK_EX`）で待たずに 1 回だけ試し、取れたら値を読んで直ちに放す。取れなければ書き込みの途中なので、`waiting` を返して次の読み直しで判定し直す。書き込みの途中の値を読まないので、印を読んだ後に始まった書き込みは、必ず印を変えてから書く |
+| ハブの取り方 | 占有を待たずに 1 回だけ試す。取れなければ書き込みの途中なので `changed` で断る。取れたら値を比べ、違うか値のファイルが無ければ `changed` で断る。同じなら占有を持ったまま tmux のセッションを止め、止めた直後に放す |
+| 待たされる時間 | 書き込みは、ハブが tmux を 1 回打つ間（上限は `relay.tmux` の 10 秒）だけ待つ。保存先のトランザクションを始める前に待つので、ほかの計画の書き込みは待たない。止める手とハブは印を待たない |
+| 片付け | 耐久ワークフローが終わるとき（`_indexed_until_done` の終わり。`publish(spec, 0)` と同じ時点）に、印のロックを占有で待たずに試し、取れたら値のファイルとロックのファイルを消してから放す。取れなければ消さず、計画の次の耐久ワークフローの終わりで消す。消した後に残っていた停止要求は、値のファイルが無いので `changed` で断られる。消した後の書き込みは、`lane.plan_write` が新しいファイルを作る。ロックのファイルを開いた後に消されていないかは、開いたファイルと今のパスの i ノード番号を比べて確かめ、違えば開き直す |
 
-空きを作る停止（`room` が真）では、空きの要求の印（`<状態の保存先>/parallel/fence/room.json` と `room.lock`）も停止要求に付ける。空きの要求を書き換える処理（`write_room`・`consume_room`）は、計画の印と同じ取り方で、書き換えのたびにこの印を変える。止める手は不足を数えた `admit_lock` の中で印を読み、`admit_lock` を放してから停止を頼む。ハブが照合するときに印が変わっていれば、数えた後に空きの要求が増減したので止めない。次の読み直しで数え直す。`admit_lock` を持つのは数えて記録を書く間だけなので、停止要求がハブの順番を待つ間も、ほかの計画の起動の許可は待たされない。待たされるのは、ハブが印を占有で持って tmux を打つ間（上限 10 秒）に空きの要求を書き換える処理だけである。その処理は `admit_lock` の中で印を待つので、同じ間だけ `admit_lock` を待つ起動の許可も待つ。
+空きを作る停止（`room` が真）では、数えた後に不足が解消していれば止めない。不足が解消するのは、空きの要求の本数が減るか消えたときと、動いているラッパーが減ったときである。そのため停止要求に次の 2 つを付け、ハブが tmux を打つ直前に照合する。
+
+| 付けるもの | 変わる時点 | ハブの照合 |
+| --- | --- | --- |
+| 空きの要求の印（DB のファイルとは別の、マシンに 1 つのファイル `<状態の保存先>/parallel/fence/room.json` と `room.lock`） | `write_room` が `waiting` を前より小さい値にしたときと、`consume_room`・`write_room` がファイルを消したときだけ書き換える。`waiting` が同じか増える上書き（年齢の `at` を新しくするための毎回の上書きを含む）では書き換えない。増えても不足は解消しないので、止める判断を失効させないためである | 計画の印と同じ。値が違えば `changed` |
+| 数えたときの動いているラッパーの数（`--running <数>`。数えに使った一覧の数） | — | ハブが一覧（`hub.listing`。`ndf relay ls` と同じ数え方）で数え直した動いているラッパーの数が、付けた数より少なければ `changed`。ほかのレーンの通常の終了で空きができた場合を見つける |
+
+空きの要求を書き換える処理（`write_room`・`consume_room`）は `admit_lock` の中で動くので、空きの要求の印のロックを待たない。共有を待たずに取れなければ、その回は書き換えない。`consume_room` が減らせなかった本数は、今の「読めない・書けない」と同じく、次の読み直しで待つ側（`publish`）が正しい本数を書き直す。`publish` は、今の本数と同じなら `at` だけを書き換え、印は変えない。
+
+`admit_lock` を持つ間は、計画の印も空きの要求の印も待たない。どちらも待たずに 1 回だけ試し、取れなければ `admit_lock` を放して次の読み直しで判定し直す。そのため、ハブが tmux を打つ間も、`admit_lock` を待つほかの計画の起動の許可は待たされない。
 
 `park_lane` は次の順に進む。`ndf relay stop` の起動とハブへの停止の要求は、1 回の停止につき 1 回ずつである。
 
-1. `marked` が偽なら、`lane.plan_write` のトランザクションで条件 1〜4 を読み直し、そろえば記録を書く。`room` が真なら、この書き込みを `admit_lock` の中で行う（「分岐の条件と結果」の表）
-2. 計画の印を読む。`room` が真なら、`admit_lock` を取って `expected_stops` の並びで止めるかを確かめ、同じ排他の中で空きの要求の印を読んでから放す
-3. 読み取りだけのトランザクションで、記録が有効かと条件 1〜4 を読み直す。崩れていれば `stale` で終える。印を先に読むので、印を読んだ後の書き込みは、この読み直しで見つかるか、ハブの照合で見つかる
-4. `ndf relay stop <名前> --pid <pid> --idle --fence <計画の印のパス>=<値>` を 1 回起動する。`room` が真なら `--fence <空きの要求の印のパス>=<値>` も付ける。リレーハブは pid・静かさ・印を照合し、すべて合うときだけ tmux のセッションを止める。その後は今の `ndf relay stop` と同じく、ラッパーの終了（`registry.LOCK_FILE` のロックの解放）を待ってから結果を返す
+1. `marked` が偽なら、`lane.plan_write` のトランザクションで条件 1〜4 を読み直し、そろえば記録を書く。`room` が真なら、この書き込みを `admit_lock` の中で行い、印の共有は待たずに試す（「分岐の条件と結果」の表）
+2. 計画の印を、上の表の「止める手の読み方」で読む。`room` が真なら、`admit_lock` を取って `expected_stops` の並びで止めるかを確かめ、同じ排他の中で空きの要求の印と動いているラッパーの数を読んでから放す
+3. 読み取りだけのトランザクションで、記録が有効かと条件 1〜4 を読み直す。崩れていれば `stale` で終える
+4. `ndf relay stop <名前> --pid <pid> --idle --fence <計画の印のパス>=<値>` を 1 回起動する。`room` が真なら `--fence <空きの要求の印のパス>=<値> --running <数>` も付ける。リレーハブは pid・静かさ・印・ラッパーの数を照合し、すべて合うときだけ tmux のセッションを止める。その後は今の `ndf relay stop` と同じく、ラッパーの終了（`registry.LOCK_FILE` のロックの解放）を待ってから結果を返す
 5. 結果ごとに次のように扱う
    - `replaced`・`busy`・`changed`: `waiting` で終える。失敗に数えない
    - tmux のセッションを止められない・ラッパーの終了の待ちが時間切れ（`wait_timeout`）: 失敗として返す。打ち直しは次の読み直しで手順 1 から行うので、印と条件の読み直しとハブの照合を必ず通る
@@ -418,9 +433,9 @@ plugins/ndf/
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| `park_lane` と、同じ計画の書き込み（行の記録・回答・質問・予約・リリースの結果・リクエストの終了） | 記録の有効性と止める条件 1〜4 | 書き込みは印を共有で取ってコミットの後に印を変える。ハブは印を占有で取って値を比べ、同じときだけ tmux を止める | 印が変われば次の読み直しで判定し直す。止めた後の打ち直しは「動いていない」で成功する |
-| `park_lane` と、ほかの計画の書き込み・締め切りのある書き込み | 保存先 | 印は計画ごとで、止める手はどの排他も持たずに停止を頼むので、待たせない | — |
-| 2 つの計画が同じ不足を数える・空きの要求の更新 | マシンの数と空きの要求のファイル | `admit_lock` の中で数えて記録を書き、空きの要求の印を読んで放す。空きの要求の更新は印を変えるので、数えた後の更新はハブの照合で見つかる | 後の計画は先の記録を見込みとして引く |
+| `park_lane` と、同じ計画の書き込み（行の記録・回答・質問・予約・リリースの結果・リクエストの終了） | 記録の有効性と止める条件 1〜4 | 書き込みは印を共有で取り、書く前に印を変える。止める手は占有を試して印を読む。ハブは占有を試して値を比べ、同じときだけ tmux を止める | 印が変われば次の読み直しで判定し直す。止めた後の打ち直しは「動いていない」で成功する |
+| `park_lane` と、ほかの計画の書き込み | 保存先 | 印は計画ごとで、止める手はどの排他も持たずに停止を頼むので、待たせない | — |
+| 2 つの計画が同じ不足を数える・空きの要求の更新・ほかのレーンの終了 | マシンの数と空きの要求のファイル | `admit_lock` の中で数えて記録を書き、空きの要求の印とラッパーの数を読んで放す。本数が減る更新は印を変え、ラッパーが減ればハブの数え直しで分かる | 後の計画は先の記録を見込みとして引く |
 
 ### ログと記録の出力
 
@@ -434,7 +449,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `targets` | `waits.standby_of`・`waits.plain_question_open`・`liveness.quiet` | 各ファイルを読んだ | 使う |
 | `park_lane` | `launch.stop`・`run_leave._reserve`（排他の中の読み直し） | `plan/run_leave.py` を読んだ | 停止は `launch.stop` を使う。書き方は `_reserve` と同じ形 |
-| `plan_write`・`fence_of` | `lane.lock_plan`・`store.transaction`・`durable.open_lock_file`・`machine.index_plan`（一時ファイルからの改名） | `progress/lane/__init__.py`・`progress/store.py`・`core/durable_locks.py` を読んだ | `lock_plan` はトランザクションの中で取るので、トランザクションの外で待つ排他には使えない。ファイルの開き方は `open_lock_file`、書き方は `index_plan` にならう |
+| `plan_write`・`fence_of`・`drop_fence` | `lane.lock_plan`・`store.transaction`・`durable.open_lock_file`・`machine.index_plan`（一時ファイルからの改名） | `progress/lane/__init__.py`・`progress/store.py`・`core/durable_locks.py` を読んだ | `lock_plan` はトランザクションの中で取るので、トランザクションの外で待つ排他には使えない。ファイルの開き方は `open_lock_file`、書き方は `index_plan` にならう |
 
 ### 単体テストの観点
 
@@ -442,8 +457,9 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `targets` | フェーズの待ちだけで静かなレーンと、失効・不明の承認の待ちのレーンを返す | 要求があるときだけ使い回せるレーンを、`moved` の古い順で足す | 条件を 1 つずつ崩すと含めない（承認ゲートでない質問・応答中・`background` が 1 と null・リクエストの登録前） |
 | `park_lane` | 記録を書いてから停止を打つ | 記録済みなら書かずに停止だけを打つ。不足が 2 本から 1 本に減ったとき、記録済みの候補 2 本のうち並びの先頭の 1 本だけが止まる | `busy`・`replaced`・`changed` は失敗に数えない。足りない本数が 0 なら書かない。2 計画で合わせて 1 本。記録の後に回答・新しい質問・行の進みが書かれていれば、初回も再実行も止めない。印を読んだ後・停止を頼む前に回答が書かれると、`--fence` の値が古く `changed` になる。停止を頼む間はどの排他も持たない。tmux を止められなければ失敗を返し、`ndf relay stop` を打ち直さない。1 回の停止で `ndf relay stop` の起動は 1 回 |
-| `plan_write` | コミットの後に印の値が変わる | 書き込み同士は待ち合わない。例外で抜けたトランザクションでも印を変える（変えすぎは停止を見送るだけで安全） | 印を占有で持つ間、同じ計画の書き込みは放されるまで待つ。別の計画の書き込みと touches の書き込みは待たない（SQLite の保存先で、同じ保存先の別の計画） |
-| `fence_of` | 書いた値を読める | ファイルが無ければ作って値を返す | 壊れたファイルは新しい値で書き直す（停止を見送る側へ倒れる） |
+| `plan_write` | トランザクションを始める前に印の値が変わる | 書き込み同士は待ち合わない。印を変えた後にトランザクションが例外で抜けても印は変わったまま（停止を見送るだけで安全） | 印を書き換えられなければトランザクションを始めない。印を占有で持つ間、同じ計画の書き込みは放されるまで待ち、`deadline` があれば残り時間で締め切り切れになる。`wait` が偽なら待たずに `FenceBusy`。別の計画の書き込みと `record_touches` は待たない |
+| `fence_of` | 書いた値を読める | ファイルが無ければ作って値を返す。書き込みが共有を持つ間は None | 壊れたファイルは新しい値で書き直す（停止を見送る側へ倒れる） |
+| `drop_fence` | 値とロックのファイルが消え、残った停止要求はハブで `changed` になる | 消した後の書き込みは新しいファイルを作る。ロックのファイルを開いた後に消されていれば開き直す | 書き込みが共有を持つ間は消さない |
 
 ## 空きを待つ起動の本数（`plan/run_room`）
 
@@ -456,7 +472,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `waiting_starts` | `plan/run_room.py` | 新設 | `(starting: Sequence[str], plans, listed: Mapping, limit: int) -> int` | 起動したいラッパー `starting` のうち、`machine-total` だけで待つ本数（稼働中の数の空きを超えない） |
-| `publish` | `plan/run_room.py` | 新設 | `(spec: dict, waiting: int) -> None` | `admit_lock` の中でこの計画の空きの要求を書き換える |
+| `publish` | `plan/run_room.py` | 新設 | `(spec: dict, waiting: int) -> None` | `admit_lock` の中でこの計画の空きの要求を書き換える。本数が前と同じなら `write_room` は `at` だけを書き換え、空きの要求の印を変えない |
 
 `starting` は、行を始めるレーン（`wakeable`）・すべての待ちが解けた止めたレーン・回復の対象の 3 つである。`observe` の耐久ステップがスナップショットを作った後に呼ぶ。耐久ワークフローの終わり（`_indexed_until_done`）は `publish(spec, 0)` を呼ぶ。
 
@@ -482,7 +498,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `waiting_starts` | 残りうる数だけで待つ起動を数える | 稼働中の空きが 1 で待つ起動が 3 なら 1 | `machine-lanes` で待つ起動は数えない。一覧が無ければ 0 |
-| `publish` | 本数を書き、0 で消す | — | 排他を取れなければ書かずに戻る |
+| `publish` | 本数を書き、0 で消す | 同じ本数を続けて書いても空きの要求の印は変わらない | 排他を取れなければ書かずに戻る |
 
 ## 受領の直後に落ちたレーンの回復（`plan/run_recover`）
 
@@ -892,14 +908,14 @@ plugins/ndf/
 | `_guard` | `relay/hub.py` | 新設 | `(ctx: Context, name: str, req: Mapping) -> Optional[Outcome]` | 動いているラッパーが要求の `pid`・`idle` に合わなければ断る結果、合えば None |
 | `handle` | `relay/hub.py` | 変更 | 変えない | 種別 `stop-checked`・`replace-checked` を受ける |
 | `stop` | `relay/hub.py` | 変更 | `(ctx, name, req: Mapping = {}) -> Outcome` | 止める前に `_guard` を通す。要求に印（`fences`）があれば `_fenced` の中で tmux のセッションを止める。止めた後は今と同じく、ラッパーの終了を示す `registry.LOCK_FILE` のロック解放を待って結果を返す |
-| `_fenced` | `relay/hub.py` | 新設 | `(ctx, fences: Sequence[Mapping], kill: Callable[[], Outcome]) -> Outcome` | 印ごとのロックのファイル（値のファイルの拡張子を `.lock` にしたもの）をすべて占有で、待たずに 1 回だけ取る。取れないか値が違えば `changed` で断り、`kill` を呼ばない。すべて合えば占有を持ったまま `kill` を呼び、呼んだ直後に放す。印のパスが `<状態の保存先>/parallel/fence/` の下に無ければ `invalid` で断る |
+| `_fenced` | `relay/hub.py` | 新設 | `(ctx, fences: Sequence[Mapping], kill: Callable[[], Outcome]) -> Outcome` | 印ごとのロックのファイル（値のファイルの拡張子を `.lock` にしたもの）をすべて占有で、待たずに 1 回だけ取る。取れないか値が違えば `changed` で断り、`kill` を呼ばない。すべて合えば占有を持ったまま `kill` を呼び、呼んだ直後に放す。要求に動いているラッパーの数（`running`）があれば、`hub.listing` で数え直した数が少ないとき `changed` で断る。印のパスの親のディレクトリの名前が `fence` でないか、拡張子が `.json` でなければ `invalid` で断る |
 | `spawn` | `relay/hub.py` | 変更 | 変えない | `replace-checked` を置き換えとして扱う |
 | `_replace_ready` | `relay/hub.py` | 変更 | 引数に要求を足す | 対象が動いていれば `_guard` を通してから止める |
 | `_carries_cap` | `relay/hub.py` | 変更 | 変えない | 席を指定しない（`seated` が偽の）置き換えなら、`replace` と同じく `replace-checked` にも依頼側の上限を載せる |
 | `is_replace` | `relay/hub.py` | 新設 | `(kind: object) -> bool` | 種別が `replace` か `replace-checked` か。`handle`・`spawn`・`_carries_cap` が `REPLACE` と直接比べている 3 か所をこの関数に寄せ、照合付きの置き換えだけが置き換えの扱いから漏れないようにする |
-| `_hub` | `relay/cli.py` | 変更 | 変えない | `--pid` か `--idle` があれば照合つきの種別で頼み、`--fence` の印を要求の `fences` に載せる |
-| `_parser` | `relay/cli.py` | 変更 | 変えない | `stop` と `spawn` に `--pid <整数>`・`--idle` を足し、`stop` には `--fence <パス>=<値>`（繰り返せる）も足す。`OWN_OPTIONS`・`OWN_FLAGS` にも載せる |
-| `_spawn_flags_error` | `relay/cli.py` | 変更 | 変えない | `spawn` の `--pid`・`--idle` は `--replace` を要する。`stop` の `--fence` は `--pid` を要する（照合つきの種別でない要求に印を載せない） |
+| `_hub` | `relay/cli.py` | 変更 | 変えない | `--pid` か `--idle` があれば照合つきの種別で頼み、`--fence` の印を要求の `fences` に、`--running` を `running` に載せる |
+| `_parser` | `relay/cli.py` | 変更 | 変えない | `stop` と `spawn` に `--pid <整数>`・`--idle` を足し、`stop` には `--fence <パス>=<値>`（繰り返せる）と `--running <数>` も足す。`OWN_OPTIONS`・`OWN_FLAGS` にも載せる |
+| `_spawn_flags_error` | `relay/cli.py` | 変更 | 変えない | `spawn` の `--pid`・`--idle` は `--replace` を要する。`stop` の `--fence`・`--running` は `--pid` を要する（照合つきの種別でない要求に印を載せない） |
 
 照合つきの要求を別の種別にして `RESENT_KINDS` に足すのは、前のバージョンのリレーハブが `pid` と `idle` を読まずに止めてしまうのを防ぐためである。知らない種別は断られ、対応したバージョンのハブへ送り直される。
 
@@ -919,6 +935,7 @@ plugins/ndf/
 | `_guard` | 指定が無い、または全部合う | None |
 | `_fenced` | 印のどれかの占有が取れない（書き込みが共有を持つ） | 断る（`refused`、項目 `changed`）。tmux を止めない |
 | `_fenced` | 印のどれかの値が要求と違う・ファイルが無い | 断る（`refused`、項目 `changed`） |
+| `_fenced` | `running` があり、動いているラッパーが要求の数より少ない | 断る（`refused`、項目 `changed`） |
 | `_fenced` | すべて取れて値が同じ | 占有を持ったまま tmux のセッションを止め、止めた直後に放す |
 
 ### 内部のデータと定数
@@ -951,11 +968,11 @@ plugins/ndf/
 | `_guard` | 合えば None | 動いていなければ None | pid 違い・応答中・背景の作業・状態を読めない |
 | `handle` | 2 つの種別を処理する | — | 知らない種別は今の文で断る |
 | `stop` | 照合と印が合えば止め、ラッパーの終了を待って返す | 指定が無ければ今と同じ | 断ったら tmux を止めない |
-| `_fenced` | 値が同じなら `kill` を呼び、呼んだ後に占有を放す | 差し替えた tmux の停止の中から同じ計画の書き込みを始めると、書き込みは tmux の停止が返るまで待ち、その後に印を変える（停止の後の書き込みとして扱われる） | 値が違う・書き込みが共有を持っている・印のパスが保存先の外なら `kill` を呼ばない |
+| `_fenced` | 値が同じなら `kill` を呼び、呼んだ後に占有を放す | 差し替えた tmux の停止の中から同じ計画の書き込みを始めると、書き込みは tmux の停止が返るまで待ち、その後に印を変える（停止の後の書き込みとして扱われる） | 値が違う・書き込みが共有を持っている・動いているラッパーが `running` より少ない・印のパスの形が違うなら `kill` を呼ばない |
 | `spawn` | 置き換えの起動が通る | — | 断ったら起動しない |
 | `_replace_ready` | 照合してから止める | 対象が動いていなければ照合しない | — |
 | `_carries_cap` | 席を指定しない `replace-checked` は依頼側の上限を載せる | 席を指定した `replace-checked` は載せない（`replace` と同じ） | 依頼側の上限とハブ側のマシンの設定が違うとき、マシンの設定があればそれを使い、無ければ依頼側の上限で起動を判定する（`replace` と同じ結果） |
 | `is_replace` | 2 つの種別で真 | `spawn` は偽 | 知らない種別は偽 |
 | `_hub` | 指定があれば照合つきの種別 | 指定が無ければ今の種別 | — |
 | `_parser` | 引数を読む | claude の引数との区切りが崩れない | — |
-| `_spawn_flags_error` | — | — | `--replace` の無い `--idle` と、`--pid` の無い `--fence` を断る |
+| `_spawn_flags_error` | — | — | `--replace` の無い `--idle` と、`--pid` の無い `--fence`・`--running` を断る |
