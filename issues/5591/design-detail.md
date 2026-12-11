@@ -241,7 +241,7 @@ plugins/ndf/
 | `socket_path` | `domains/relay/tmux.py` | 新設 | `socket_path(environ: Mapping[str, str], label: str) -> Path` | `$TMUX_TMPDIR`（無ければ `/tmp`）を `os.path.realpath` で解決した下の `tmux-<uid>/<label>` の絶対パス。ファイルシステムには触れない |
 | `socket_dir` | 同上 | 新設 | `socket_dir(socket: Path, uid: int, create: bool) -> Path` | ソケットを置くディレクトリ（`tmux-<uid>`）を確かめる。`create` が真なら無いときに権限 `0700` で作る。`env_handoff.safe_dir(<ディレクトリ>, uid, use="tmux")` で、祖先も含めて確かめる。ソケットのファイルがあれば、ソケットの種類で所有者が `uid` であることも確かめる（下の事後条件） |
 | `minimal_env` | 同上 | 新設 | `minimal_env(environ: Mapping[str, str]) -> dict[str, str]` | 環境変数の表で列 `test_command` が真の変数だけの環境 |
-| `attach_command` | 同上 | 新設 | `attach_command(socket: Path, name: str) -> str` | 決定 2 の「端末からの接続」の形のコマンドの文字列 |
+| `attach_command` | 同上 | 新設 | `attach_command(environ: Mapping[str, str], socket: Path, name: str) -> str` | 決定 2 の「端末からの接続」の形のコマンドの文字列。tmux の実行ファイルは `Tmux.__init__` と同じ規則で `environ` から選ぶ（`NDF_RELAY_TMUX`、無ければ `tmux`）。名前だけの値は `shutil.which(<値>, path=environ の PATH)` で絶対パスにし、解決できなければ値のまま載せる。実行ファイルは `shlex.quote` で引用し、`env -i` で作った最小の環境で呼ぶ |
 | `Tmux.__init__` | 同上 | 変更 | `__init__(self, environ: Mapping[str, str], timeout: float, runner: Any = subprocess.run, socket: Optional[Path] = None)` | `socket` を省けば `socket_path(environ, SOCKET)` にする。最小の環境をここで 1 度だけ作って持つ |
 | `Tmux.on` | 同上 | 新設 | `on(self, socket: Path) -> Tmux` | 同じ設定で、指定したサーバーを相手にする `Tmux` |
 | `Tmux._run` | 同上 | 変更 | `_run(self, args: Sequence[str], timeout: Optional[float] = None) -> Done` | `[exe, "-S", socket, "-f", "/dev/null", *args]` を最小の環境で打つ。タイムアウトは `timeout` と `self.timeout` の短いほう |
@@ -313,7 +313,7 @@ plugins/ndf/
 | `Tmux.kill_marked` | 引数が `if-shell -F -t <ID> '#{==:#{@ndf_start},<印>}' 'kill-session -t <ID>'` の 1 回の呼び出しになる | 無し | 無し |
 | `socket_dir` | `create` が真で、`tmux-<uid>` が無いときに `0700` で作る。既にある正しいディレクトリはそのまま使う | `create` が偽で無ければ `FileNotFoundError` | シンボリックリンク・ファイル・所有者の違い・ほかの利用者の権限・スティッキーでない誰でも書ける祖先・所有者の違うソケットのファイルで `TmuxDirError` |
 | `minimal_env` | 表の `secret: true` の行を足しても足さなくても、結果が変わらない（受け入れ条件 6） | 無し | 無し |
-| `attach_command` | 決定 2 の形の文字列で、`-S` に所属先のパスがある | 名前に空白を含むとき、引用される | 無し |
+| `attach_command` | 決定 2 の形の文字列で、`-S` に所属先のパスがある。`NDF_RELAY_TMUX` に絶対パスがあれば、`env -i` の後ろの実行ファイルがそのパスになる | 名前に空白を含むとき、引用される。`NDF_RELAY_TMUX` が無ければ、`PATH` で解決した `tmux` になる | `PATH` で解決できない名前は、値のまま載る |
 
 ## リレーハブ（`domains/relay/hub.py`）
 
@@ -668,4 +668,4 @@ plugins/ndf/
 | ファイル | 直す中身 | 決定 |
 | --- | --- | --- |
 | `skills/development-workflow/references/issue-trackers.md` | 「ラッパーを通さずに会話を始める」と「次のプロセスは API キーを持たない」を、「キーを入れたシェルから始めれば、ラッパーの会話・レーン・作業を任せた AI でもチケットを読み書きできる」に書き直す。キーがあっても、書き込んでよいのは共通原則 C8（GitHub Issues と `issues.primary` で設定した課題管理を除く外部の課題管理への書き込みは、人の承認が要る）を満たすときだけだと書く | 1 |
-| `skills/development-workflow/references/relay.md`・`relay-background.md` | 接続と承認待ちの案内を、`ndf relay ls` の各行の `attach` を打つ形に書き直す。自分で `tmux attach` を打つと端末の環境がサーバーへ送られることを書く | 2 |
+| `skills/development-workflow/references/relay.md`・`relay-background.md` | 接続と承認待ちの案内を、`ndf relay ls` で一覧を取り、その行の `attach` にコマンドがあれば実行する形に書き直す。`attach` が `null` の行は、NDF が接続先のサーバーを特定できていない（`listing` の仕様。旧版から残ったレーンなど）。その場合は、レーンを起動したシェルで `ndf relay ls` を取り直し、コマンドが表示されたら実行する、と案内する。自分で `tmux attach` を打つと端末の環境がサーバーへ送られることも書く | 2 |
