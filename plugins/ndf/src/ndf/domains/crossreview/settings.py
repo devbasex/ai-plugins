@@ -96,6 +96,9 @@ class RunConfig:
     gate_rejections: int = 0
     # 区分の名前（`--round-pool`。ラウンドをこの区分だけで数える。空は既定の区分。#5042）
     round_pool: str = ""
+    # 保存先の配置を作業場所のリモートの URL から決めたときの対象のリポジトリ（`--repo` も `--state-dir` も無い起動だけ）。
+    # レビュー対象の口を作るときにリモートを読み直さないために持つ。取得元の確かめには使わない（取得の直前に読む。PR 5594 の r4-1）
+    remote_target: Optional[str] = None
 
 
 def settings_path(root: Path, file_id: str) -> Path:

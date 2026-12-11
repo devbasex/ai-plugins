@@ -639,19 +639,6 @@ def test_a_candidate_whose_wait_cleared_before_the_record_retries_instead_of_hol
     assert lane.ROW_HELD not in _kinds(opened, pid, "b")
 
 
-def test_a_held_row_stops_holding_when_it_enters_and_an_ended_row_is_reported(opened):
-    pid, a, b = _two_running(opened)
-    _enter(opened, a, "spec", paths=["docs/*.md"])
-    _hold(opened, b, [_enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]).held])
-    _enter(opened, a, "verify")
-    assert _enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]) == lane.HoldResult(enter=True)
-    _, rows = _rows(opened, pid)
-    assert not rows["b"][0].holding and lane.phase_of(rows["b"][0]) == "spec"
-    with store.transaction(opened) as conn:
-        lane.end_row(conn, b, "cancelled", "workflow")
-    assert _enter(opened, b, "verify") == lane.HoldResult(ended="cancelled")
-
-
 def test_a_sprint_outside_a_plan_has_no_phase_record(opened):
     with store.transaction(opened) as conn:
         sid = store.create_machine(conn, ("sprint", REPO, "alone"), None, None, [])
@@ -684,19 +671,6 @@ def test_two_rows_whose_registrations_do_not_overlap_enter_the_spec_together(ope
     assert _enter(opened, b, "spec", paths=["docs/b.md"]) == lane.HoldResult(enter=True)
     _, rows = _rows(opened, pid)
     assert rows["a"][0].spec_paths == ("docs/a.md",) and rows["b"][0].spec_paths == ("docs/b.md",)
-
-
-def test_a_row_registering_the_same_path_waits_until_the_first_leaves_the_spec(opened):
-    pid, a, b = _two_running(opened)
-    _enter(opened, a, "spec", paths=["docs/a.md"])
-    got = _enter(opened, b, "spec", "確定仕様化", ["docs/a.md"])
-    assert got == lane.HoldResult(held=lane.HoldItem("確定仕様化", "spec", ("a/r1",), ("docs/a.md",)))
-    _hold(opened, b, [got.held])
-    _enter(opened, a, "verify")
-    # 待ちから起動し直した next（登録を持たない）は、保存済みの登録で入る
-    assert _enter(opened, b, "spec", "確定仕様化") == lane.HoldResult(enter=True)
-    _, rows = _rows(opened, pid)
-    assert rows["b"][0].spec_paths == ("docs/a.md",)
 
 
 def test_a_row_registering_none_enters_without_waiting(opened):

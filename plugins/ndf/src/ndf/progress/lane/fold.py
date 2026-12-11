@@ -19,6 +19,8 @@ from ndf.progress.lane.types import (
     LANE_INPUT_KINDS,
     LANE_ROW_ENDED,
     LIFT_RULE,
+    APPROVAL_WAIT,
+    PHASE_WAIT,
     MERGE_FILES_SET,
     MOVED,
     ORDER_CHECKED,
@@ -51,6 +53,9 @@ from ndf.progress.lane.types import (
     Request,
     RowTouches,
     ScopeChange,
+    MARK_LEFT,
+    StandbyMark,
+    Wait,
 )
 
 
@@ -275,6 +280,59 @@ def _fold_dispatched(view: PlanView, ev: model.Event) -> PlanView:
     return replace(view, assemblies=got)
 
 
+def _wait_covers(covers: Any) -> tuple[Wait, ...]:
+    """`covers` の待ち。配列の項目のうち、理由が `phase`・`approval` で、キーが文字列のものだけを順に返す（形の違う項目は飛ばす）。"""
+    if not isinstance(covers, list):
+        return ()
+    return tuple(
+        Wait(c["reason"], c["key"])
+        for c in covers
+        if isinstance(c, dict) and c.get("reason") in (PHASE_WAIT, APPROVAL_WAIT) and isinstance(c.get("key"), str)
+    )
+
+
+def _child_of(child: Any) -> Optional[tuple[int, Optional[int]]]:
+    """`standby_left` の `child`（ラッパーの `pid` と子の `child_pid`）。読めなければ None。"""
+    if not isinstance(child, dict) or not isinstance(child.get("pid"), int):
+        return None
+    grand = child.get("child_pid")
+    return child["pid"], grand if isinstance(grand, int) else None
+
+
+def _mark_text(body: dict, key: str) -> str:
+    """`body` の文字列の値。無い・文字列でないときは空の文字列。"""
+    value = body.get(key)
+    return value if isinstance(value, str) else ""
+
+
+# 待機の覆いの事象（#5151）。`fold_plan` が畳み込みの間だけ持つ辞書へ直に書く（事象ごとに `standby_marks` を写さない）
+_STANDBY_KINDS = frozenset({"standby_left", "standby_returned"})
+
+
+def _fold_standby(marks: dict[tuple[str, str, str], StandbyMark], ev: model.Event) -> None:
+    """`standby_left`・`standby_returned`（#5151）。載せた待ちのキーごとに、`marks` の最後の記録を置き換える。
+    同じキーに続く `standby_left` は 1 つになる。`marks` は呼び手（`fold_plan`）が畳み込みの間だけ持つ辞書である。"""
+    d = ev.draft
+    body = d.payload if isinstance(d.payload, dict) else {}
+    lane = str(body["lane"]) if "lane" in body else d.row_key
+    covers = _wait_covers(body.get("covers"))
+    kind = d.kind.removeprefix("standby_")
+    if kind != MARK_LEFT and body.get("cause") in ("partial", "spent", "vanished"):
+        kind = f"{kind}-{body['cause']}"
+    mark = StandbyMark(kind, _mark_text(body, "act"), _mark_text(body, "row"), ev.seq, ev.at, covers, _child_of(body.get("child")))
+    for w in covers:
+        marks[(lane, w.reason, w.key)] = mark
+
+
+def _fold_tried(tries: dict[tuple[str, str], tuple[int, str, Optional[str]]], ev: model.Event) -> None:
+    """`standby_tried`（#5151）。レーンと予約の手のキーごとに、最後の記録（事象の番号・`outcome`・`attempt`）へ置き換える。"""
+    d = ev.draft
+    body = d.payload if isinstance(d.payload, dict) else {}
+    lane = str(body["lane"]) if "lane" in body else d.row_key
+    attempt = body.get("attempt")
+    tries[(lane, _mark_text(body, "act"))] = (ev.seq, _mark_text(body, "outcome"), attempt if isinstance(attempt, str) else None)
+
+
 _PLAN_FOLDS: dict[str, Callable[[PlanView, model.Event], PlanView]] = {
     "lane_added": _fold_lane,
     LANE_CHANGED: _fold_lane,
@@ -294,7 +352,7 @@ _PLAN_FOLDS: dict[str, Callable[[PlanView, model.Event], PlanView]] = {
     "release_dispatched": _fold_dispatched,
     "request_closed": lambda view, ev: _fold_closed(view, ev.draft),
     "request_answered": lambda view, ev: _with_request(view, ev.draft.row_key, answer=dict(ev.draft.payload)),
-    "answer_delivered": lambda view, ev: _with_request(view, ev.draft.row_key, delivered=ev.draft.payload["via"]),
+    "answer_delivered": lambda view, ev: _with_request(view, ev.draft.row_key, delivered=ev.draft.payload["via"], delivered_seq=ev.seq),
     "release_recorded": lambda view, ev: _with_request(view, ev.draft.row_key, release=dict(ev.draft.payload)),
 }
 """計画の事象の種類から、それを畳み込む関数への表。表に無い種類は計画を変えない。"""
@@ -312,9 +370,19 @@ def fold_plan(machine_id: str, events: list[model.Event], repo: Optional[str] = 
         raise model.Refused(f"計画のステートマシン {machine_id} に計画の行が無い")
     state = model.table_state("plan", events)
     view = _plan_base(machine_id, created[0].draft.payload, state, repo)
+    marks: dict[tuple[str, str, str], StandbyMark] = {}
+    tries: dict[tuple[str, str], tuple[int, str, Optional[str]]] = {}
     for ev in events:
-        view = _note_input(_fold_plan_event(view, ev), ev)
-    return replace(view, merge_files=build_merge_files(view.merge_files.lines), idle=fold_idle(events))
+        if ev.draft.kind in _STANDBY_KINDS:
+            _fold_standby(marks, ev)
+        elif ev.draft.kind == "standby_tried":
+            _fold_tried(tries, ev)
+        else:
+            view = _fold_plan_event(view, ev)
+        view = _note_input(view, ev)
+    return replace(
+        view, merge_files=build_merge_files(view.merge_files.lines), idle=fold_idle(events), standby_marks=marks, standby_tries=tries
+    )
 
 
 def fold_idle(events: Iterable[model.Event]) -> IdleFold:
@@ -346,9 +414,12 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     if row is None:
         return None
     if d.kind == "row_answered":
-        return replace(row, answered_seq=ev.seq, answered_at=ev.at)
+        answer = d.payload.get("answer") if isinstance(d.payload, dict) else None
+        key = answer.get("request") if isinstance(answer, dict) else None
+        unreceived = (*row.unreceived, key if isinstance(key, str) else None)
+        return replace(row, answered_seq=ev.seq, answered_at=ev.at, unreceived=unreceived)
     if d.kind == "row_resumed":
-        return replace(row, resumed_seq=ev.seq)
+        return _apply_resumed(row, ev)
     if d.kind == ROW_ENTERED:
         return _apply_entered(row, ev)
     if d.kind == ROW_HELD:
@@ -364,6 +435,19 @@ def _row_from(rows: dict[str, LaneRow], ev: model.Event) -> Optional[LaneRow]:
     return replace(
         _stamped_by_state(row, ev), state=d.state, sprint_id=sprint if sprint is not None else row.sprint_id, reason=d.reason, gated=gated
     )
+
+
+def _apply_resumed(row: LaneRow, ev: model.Event) -> LaneRow:
+    """`row_resumed`: 再開の番号。`act` があれば（手のキー, 受け取った承認のキー）を足し、受け取っていない回答から `answered` の
+    キーだけを外す。無ければ行全体の再開の番号も進め、受け取っていない回答をすべて外す（#5151）。"""
+    payload = ev.draft.payload if isinstance(ev.draft.payload, dict) else {}
+    row = replace(row, resumed_seq=ev.seq)
+    if not isinstance(payload.get("act"), str):
+        return replace(row, resumed_whole_seq=ev.seq, unreceived=())
+    answered = payload.get("answered")
+    keys = tuple(str(k) for k in answered) if isinstance(answered, list) else ()
+    left = tuple(k for k in row.unreceived if k is None or k not in keys)
+    return replace(row, resumed_acts=(*row.resumed_acts, (payload["act"], keys)), unreceived=left)
 
 
 def _apply_entered(row: LaneRow, ev: model.Event) -> LaneRow:

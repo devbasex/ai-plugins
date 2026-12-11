@@ -49,6 +49,7 @@ from ndf.domains.relay import (
     registry,
     session_env,
     signals,
+    signals_attempts,
     stop_signal,
     switch_decide,
     wrapper_fetch,
@@ -215,6 +216,7 @@ class Section:
     # この見回りで読んだ、開いている質問と同じ ID の回答（`answer.json`）と、回答の 1 行で続けた子の結果を待つ回答の ID（#4304）
     answer: Optional[dict[str, Any]] = None
     answering: Optional[str] = None
+    answering_attempt: Optional[str] = None  # その回答の試行の ID（結果に同じ ID を書く。#5151）
     # この見回りで読んだ、拒否が上限を越えた今の子の質問（`denied.json`。#4304 の I4）
     refused: Optional[dict[str, Any]] = None
 
@@ -292,7 +294,9 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
         self.spin_told = False
         self.spin_from: Optional[str] = None  # 保持に入ったときの手（`Step.spun`）。子が終わった後の打ち直しの文を選ぶ（#5250）
         self.last_reason: Optional[str] = None
-        self.last_state: Optional[tuple[str, str, int, Optional[str]]] = None
+        self.last_state: Optional[tuple[Any, ...]] = None
+        # この実行で要求を取った回答の質問と試行の ID（状態の `taking`。待機を出る手が処理中の回答を見分ける。#5151）
+        self.taking: Optional[dict[str, str]] = None
         # 更新・確認の手が確かめた起動先の根。子の PATH をそのバージョンにそろえる（#3909）
         self.launched_root: Optional[Path] = None
         # 前の `plugin_update` の行までに知っていた起動先のバージョン。外で上がったかを比べる（#3909）
@@ -322,6 +326,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
                 return Ended("refused", f"{self.s.name} のラッパーは既に動いている")
             # 前の実行が残したシグナルファイルは、混在の判定で待つ前に消す。待つ間に届いた停止は、最初の子を起動する前に処理する
             stop_signal.drop_stop(self.dir)
+            self._forget_withdrawn()  # 前の実行が取り下げたのに消せずに残った要求を片付ける。試行の SSOT は残す（#5151）
             # ほかのラッパーを確かめる前に自分のバージョンを書き、同時に起動したラッパーに旧い NDF と読ませない。判定を通るまでは
             # `starting` と書き、ハブに起動したと返させない（#4575 の決定 7）
             self._write_state(registry.STARTING, STARTING_REASON)
@@ -876,10 +881,15 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
             raise RuntimeError("セグメントがまだ始まっていない")
         return self.section
 
-    def _write_state(self, state: str, reason: str, stall: Optional[str] = None) -> None:
-        """`wrapper.json` に状態と理由を書く。`stall` は止まりの原因（質問の止まりは `ask`。#4304）。"""
+    def _write_state(self, state: str, reason: str, stall: Optional[str] = None, *, notify: bool = True) -> None:
+        """`wrapper.json` に状態と理由を書く。`stall` は止まりの原因（質問の止まりは `ask`。#4304）。
+        `notify` が偽なら、止まりの知らせを送らない（要求を取ったことだけを書き足すとき）。"""
         sec = self.section
-        key = (state, reason, sec.number if sec else 0, stall)
+        # 回答を入力すると同じセグメントのまま子を起動し直すので、子の pid も書き直しの判定に含める（#5151）
+        grand = getattr(sec.child, "pid", None) if sec else None
+        child_pid = grand if isinstance(grand, int) else None
+        taking = tuple(sorted(self.taking.items())) if self.taking else None
+        key = (state, reason, sec.number if sec else 0, stall, child_pid, taking)
         if key == self.last_state:
             return
         self.last_state = key
@@ -893,15 +903,32 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
                 "state": state,
                 "reason": reason,
                 "stall": stall,
+                "answer_features": list(
+                    signals_attempts.ANSWER_FEATURES
+                ),  # 回答の要求の項目への対応（`ndf relay answer --require-cache` が書く前に読む。#5151）
                 "section": sec.number if sec else None,
+                registry.CHILD_PID: child_pid,  # 今の子のプロセス（待機を出る手が、予約の後に起動した子かを見分ける。#5151）
+                registry.TAKING: self.taking,  # この実行で要求を取った回答（待機を出る手が、処理中の回答を見分ける。#5151）
                 "session_id": sec.session_id if sec else None,
                 "account": sec.account if sec else None,
                 # 会話の記録の場所は、子に渡した環境で組んだもの（一覧を呼ぶ側の環境に依らない。#4036）
                 "transcript": self._recorded_transcript(sec) if sec else None,
             },
         )
-        if state == "stalled" and (failed := wrapper_notice.stall(self.s.environ, self.s.version, reason)):
+        if notify and state == "stalled" and (failed := wrapper_notice.stall(self.s.environ, self.s.version, reason)):
             self._log({"kind": "organizer_notice", "ok": False, "reason": failed})
+
+    def _note_taking(self, tool_use_id: str, attempt: str) -> None:
+        """要求を取った回答の質問と試行の ID を、今の状態と理由のまま `wrapper.json` の `taking` に書く（排他の中で呼ぶ。#5151）。
+        書けなければ `taking` を戻して `OSError` を送出する（呼び出し元は要求を取らない）。"""
+        before, last = self.taking, self.last_state
+        self.taking = {"tool_use_id": tool_use_id, "attempt": attempt}
+        state, reason, stall = (last[0], last[1], last[3]) if last else ("running", "", None)
+        try:
+            self._write_state(state, reason, stall, notify=False)
+        except OSError:
+            self.taking, self.last_state = before, None
+            raise
 
     def _recorded_transcript(self, sec: Section) -> str:
         """子の会話の記録の場所（`wrapper.json` の `transcript`）。

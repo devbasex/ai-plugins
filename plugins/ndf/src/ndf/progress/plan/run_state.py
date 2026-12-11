@@ -13,6 +13,9 @@ from ndf.progress.lane.types import PAUSED, RUNNING
 from ndf.progress.plan.run_acts import Report
 from ndf.progress.plan.run_snapshot import Snapshot
 
+# 結果の項目名: 起動したレーン（耐久ワークフローの結果と、待機を出る手の結果が使う）
+LAUNCHED = "launched"
+
 
 @dataclass(frozen=True)
 class Policy:
@@ -88,6 +91,10 @@ class RunState:
     assemble_fails: int = 0
     # この観測の後に `Lift` を打ったか（#5298）
     lifted: bool = False
+    # この周に待機を出る手が稼働上限（`machine-lanes`・`machine-total`）で待ったか（#5151）。読み直しで偽に戻す。排他の待ち・確認の待ちでは立てない
+    standby_waited: bool = False
+    # 待機を出る手のキーごとに、最後に失敗に数えた試行の `standby_tried` の番号（#5151）。同じ試行を 2 回数えないために使う
+    unreceived: tuple[tuple[str, int], ...] = ()
 
     def count(self, key: str) -> int:
         return next((n for k, n in self.attempts if k == key), 0)
@@ -97,7 +104,7 @@ class RunState:
         return next(((f, w) for r, f, w in self.delivered if r == request), (0, 0))
 
     def as_result(self) -> dict[str, Any]:
-        return {"outcome": self.outcome, "launched": list(self.started), "failed": list(self.failed), "errors": list(self.errors)}
+        return {"outcome": self.outcome, LAUNCHED: list(self.started), "failed": list(self.failed), "errors": list(self.errors)}
 
 
 def _snap(state: RunState) -> Snapshot:

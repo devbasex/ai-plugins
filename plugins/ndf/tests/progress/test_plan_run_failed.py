@@ -11,8 +11,9 @@ from jsonschema import Draft202012Validator
 from ndf import contracts
 from ndf.contracts import causes, result
 from ndf.core import durable, durable_retry
-from ndf.progress import lane, plan, store
-from ndf.progress.plan import run as plan_run  # noqa: F401  耐久ステップの登録（`retrying_names`）に必要
+from ndf.progress import lane, model, plan, store
+from ndf.progress.lane import launch
+from ndf.progress.plan import run as plan_run
 from ndf.progress.plan import deliver, run_failed
 from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan.run_failed import FORK, STOP
@@ -163,7 +164,16 @@ def _answered(key, name, row=None, delivered=None):
 
 
 def _row(key, answered_seq=5, resumed_seq=0):
-    return lane.LaneRow(key, {"kind": "sprint"}, lane.RUNNING, sprint_id=f"s-{key}", answered_seq=answered_seq, resumed_seq=resumed_seq)
+    """行全体の再開（`act` の無い `row_resumed`）は、再開の番号と行全体の再開の番号を同じ値で進める（#5151）。"""
+    return lane.LaneRow(
+        key,
+        {"kind": "sprint"},
+        lane.RUNNING,
+        sprint_id=f"s-{key}",
+        answered_seq=answered_seq,
+        resumed_seq=resumed_seq,
+        resumed_whole_seq=resumed_seq,
+    )
 
 
 def test_unreceived_returns_only_the_requests_without_a_receipt_in_plan_order():
@@ -601,3 +611,66 @@ def test_run_stopped_is_stoppable_and_the_result_carries_the_failure_and_passes_
     declared = contracts.load_json(contracts.schema_path("io/lanes.result"))["properties"]["metrics"]["properties"]["failure"]
     assert set(out["metrics"]["failure"]) <= set(declared["properties"]) and set(declared["required"]) <= set(out["metrics"]["failure"])
     Draft202012Validator(declared).validate(out["metrics"]["failure"])
+
+
+# --- 耐久ステップの StoreBusy のリトライ（#5550 の受け入れ条件 6・I6）。返送の場合は test_plan_run_deliver.py ------------
+
+
+def _busy() -> store.StoreBusy:
+    return store.StoreBusy("書き込みが 30 秒を超えて待った: database is locked")
+
+
+@durable.workflow
+def _launch_flow(spec: dict) -> dict:
+    return plan_run.launch_lane(spec, "a", "r1", {})
+
+
+def test_5550_a_launch_step_retries_a_store_busy_before_launching_and_the_workflow_goes_on(dbos_session, monkeypatch):
+    """起動の前の読みが 1 回 `StoreBusy` を受けても、ステップの中でリトライし、耐久ワークフローは `ERROR` で終わらない。"""
+    opened_count = []
+
+    @contextlib.contextmanager
+    def conn(spec):
+        opened_count.append(spec["plan"])
+        if len(opened_count) == 1:
+            raise _busy()
+        raise launch.Unsupported("起動する入力を組めない")
+        yield
+
+    monkeypatch.setattr(plan_run, "_conn", conn)
+    got = durable.start(_launch_flow, "wf-5550-launch", {"repo": REPO, "plan": "p6", "plan_id": "x"})
+    assert durable.status("wf-5550-launch") == "SUCCESS"
+    assert got["final"] is True and len(opened_count) == 2
+
+
+@durable.workflow
+def _touches_flow(spec: dict) -> dict:
+    return plan_run.observe_touches(spec)
+
+
+def test_5550_a_busy_first_read_of_the_touches_cycle_is_retried_by_the_step(dbos_session, monkeypatch):
+    """観測の周の最初の DB 読みが 1 回 `StoreBusy` を受けると、周もステップも受け止めずにリトライし、周をやり直す。"""
+    reads = []
+
+    def own_db(ctx, body):
+        reads.append(ctx.pid)
+        if len(reads) == 1:
+            raise _busy()
+        raise model.Refused("計画は動いていない")
+
+    monkeypatch.setattr(plan_run.touches, "_on_own_db", own_db)
+    spec = {"url": "sqlite:///unused", "root": "unused", "plan_id": "x-5550", "plan": "p6", "repo": REPO, "cwd": "unused", "poll": 60}
+    got = durable.start(_touches_flow, "wf-5550-touches", spec)
+    assert durable.status("wf-5550-touches") == "SUCCESS"
+    assert reads == ["x-5550", "x-5550"] and got["completable"] is False
+
+
+def test_5550_the_planned_steps_retry_store_busy_and_the_release_steps_do_not():
+    """決定 3 の表で「付ける」とした 14 個のステップだけが `StoreBusy` でリトライする。"""
+    retrying = durable.retrying_names("store_busy")
+    planned = {
+        "observe", "observe_touches", "launch_lane", "report", "withdraw", "release_touches", "order_overlap", "lift_order",
+        "deliver", "record_delivery", "complete", "assign_idle", "give_up_assembly", "give_up_settlement",
+    }  # fmt: skip
+    assert planned <= retrying
+    assert not {"assemble_release", "settle_release"} & retrying

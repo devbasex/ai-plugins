@@ -33,7 +33,7 @@ class Seen:
     spec: dict[str, Any]
 
 
-def _unreceived(seen: Seen) -> list[tuple[str, str]] | None:
+def _read_unreceived(seen: Seen) -> list[tuple[str, str]] | None:
     """`deliver` の失敗の判定に使う、受け取りの記録を持たない返送待ち。計画を読めなければ None（人へ戻す側へ倒す）。"""
     try:
         with store.open_store(seen.url, seen.root) as st:
@@ -45,7 +45,7 @@ def _unreceived(seen: Seen) -> list[tuple[str, str]] | None:
 
 def _verdict_of(seen: Seen, failure: durable.Failure, resumed: table.Resumed) -> tuple[str, list[tuple[str, str]] | None]:
     """失敗の記録の判定（`FORK`・`STOP`）と、判定に使った返送待ち（`deliver` の失敗のときだけ読む）。"""
-    requests = _unreceived(seen) if run_failed.needs_pending(failure) else None
+    requests = _read_unreceived(seen) if run_failed.needs_pending(failure) else None
     return run_failed.judge(failure, resumed, requests), requests
 
 

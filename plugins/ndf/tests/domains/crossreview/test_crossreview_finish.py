@@ -122,7 +122,8 @@ def test_secrets_in_findings_do_not_reach_the_result(tmp_path: Path, capsys: pyt
     token = "ghp_" + "a" * 20
     left = {"id": "F1", "text": f"止まる {token}", "outcome": fin.UNRESOLVED, "severity": "major"}
     wrong = {"id": "r1-n1", "text": "secret.md の「owner/private」", "outcome": fin.UNRESOLVED, "severity": "major", "by_ndf": True}
-    done = {"id": "R1", "text": "足す", "outcome": fin.SKIPPED, "reason": f"別で扱う {token}"}
+    # 足すべき内容を扱った行の本文は、渡した足すべき内容の本文と同じになる（本文が違えば別の内容とみなす。PR 5584 の r2-2）
+    done = {"id": "R1", "text": f"足す {token}", "outcome": fin.SKIPPED, "reason": f"別で扱う {token}"}
     rebuild = _rebuild(tmp_path, [{"id": "R1", "text": f"足す {token}"}])
     for findings in ([left, done], [left, wrong, done]):
         path = _summary(tmp_path, fin.MAX_ROUNDS, 2, findings)
@@ -415,11 +416,14 @@ def test_an_unconfirmed_pull_request_stops_before_the_reviewers(
 ) -> None:
     """確認を求める起動は、PR を読めないか head が違えば、相手役を起動せずに理由を返す。"""
     monkeypatch.setattr(carry, "reader", lambda cfg, reader_for, warnings: None)
-    monkeypatch.setattr(carry, "read_prior", lambda prs, warnings: carry.Prior(pr=pr))
+    monkeypatch.setattr(carry, "read_threads", lambda prs, warnings, window: carry.Prior(pr=pr))
     cfg = SimpleNamespace(check_pr=True, branch="feat/x")
-    run = SimpleNamespace(cfg=cfg, data={}, synced_head="h0", sent="h0", read_pr=None, warnings=[])
+    g = SimpleNamespace()
+    run = SimpleNamespace(cfg=cfg, g=g, data={}, synced_head="h0", sent="h0", read_pr=None, warnings=[], catch_up_until=None)
+    monkeypatch.setattr(reviewed_pr, "behind", lambda run, pr, until: False)
+    timer = reviewed_pr.Timer(lambda s: pytest.fail("待った"))
     with pytest.raises(drive.DriveStopped, match=reason) as stopped:
-        drive._drive_rounds(run, lambda spec: pytest.fail("相手役を起動した"), None)
+        drive._drive_rounds(run, lambda spec: pytest.fail("相手役を起動した"), None, timer)
     assert stopped.value.kind == "precondition"
     run.cfg.check_pr = False
     assert reviewed_pr.why_unread(run, pr) is not None  # 状態に対象のリポジトリが無いので、確認が要る
@@ -438,6 +442,17 @@ def test_the_port_reports_the_pull_request_read_with_the_threads() -> None:
     assert port.read_pr() == threads.ReadPr("o/r#9", "feat/x", "h0", "fork/r")
 
 
+@pytest.mark.parametrize(("state", "opened"), [("OPEN", True), ("MERGED", False), ("CLOSED", False), (None, False)])
+def test_the_port_reports_whether_the_pull_request_read_with_the_threads_is_open(state: object, opened: bool) -> None:
+    page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": []}
+    pull = {"baseRefName": "main", "headRefName": "feat/x", "headRefOid": "h0", "reviewThreads": page}
+    if state is not None:
+        pull["state"] = state
+    port = threads.GitHubPort(SimpleNamespace(repo="o/r", repository=lambda query, variables: {"pullRequest": pull}), None, 9, RuntimeError)
+    port.open_threads()
+    assert port.read_pr().opened is opened
+
+
 def test_the_pull_request_stays_identified_when_a_later_thread_page_fails() -> None:
     """一覧の続きを読めなくても、最初の応答で分かった PR は返し、一覧の失敗は注意にする。"""
     page = {"pageInfo": {"hasNextPage": True, "endCursor": "c1"}, "nodes": []}
@@ -450,9 +465,8 @@ def test_the_pull_request_stays_identified_when_a_later_thread_page_fails() -> N
         return {"pullRequest": pull}
 
     port = threads.GitHubPort(SimpleNamespace(repo="o/r", repository=repository), None, 9, RuntimeError)
-    port.comments = lambda: []
     warnings: list[str] = []
-    prior = carry.read_prior(port, warnings)
+    prior = carry.read_threads(port, warnings)
     assert prior.pr == threads.ReadPr("o/r#9", "feat/x", "h0", "o/r") and prior.threads == []
     assert len(warnings) == 1 and "続きを読めない" in warnings[0]
 
@@ -485,6 +499,20 @@ def _converged(tests: object = None, head: str = "h1") -> dict:
 def test_issue_4850_reusable_record_needs_settled_tests_on_the_same_head_and_settings(status: str) -> None:
     basis = scope_decide.Basis()
     assert scope_decide.reusable_record(_converged({"head": "h1", "settings": "d", "status": status}), basis, "h1", "d")
+
+
+def test_an_earlier_version_record_is_reread_only_when_the_missing_left_out_is_the_only_gap() -> None:
+    """PR 5577 の r8-4: 差し引いた範囲の記録が無いことだけが前回の結果を返せない理由なら、読み直し（計画の `reread`）にする。"""
+    passed = {"head": "h1", "settings": "d", "status": "passed"}
+    basis = scope_decide.Basis(left_out="")
+    old = _converged(passed)
+    assert not scope_decide.reusable_record(old, basis, "h1", "d")
+    assert scope_decide.rereads_earlier_version(old, basis, "h1", "d")
+    # 範囲の記録がある・範囲を照らさない起動・ほかの条件も違う（head・テストの設定）なら読み直しではない
+    assert not scope_decide.rereads_earlier_version({**old, scope_decide.LEFT_OUT: "m"}, basis, "h1", "d")
+    assert not scope_decide.rereads_earlier_version(old, scope_decide.Basis(), "h1", "d")
+    assert not scope_decide.rereads_earlier_version(old, basis, "h2", "d")
+    assert not scope_decide.rereads_earlier_version(old, basis, "h1", "other")
 
 
 @pytest.mark.parametrize(

@@ -13,7 +13,20 @@ import pytest
 from ndf import cli as top
 from ndf import identity
 from ndf.contracts import causes, limits
-from ndf.domains.relay import accounts, cli, cli_account, hub, markers, pending, procinfo, registry, signals, switch_decide, wrapper
+from ndf.domains.relay import (
+    accounts,
+    cli,
+    cli_account,
+    hub,
+    markers,
+    pending,
+    procinfo,
+    registry,
+    signals,
+    signals_attempts,
+    switch_decide,
+    wrapper,
+)
 
 
 def test_relay_is_a_subcommand_of_ndf():
@@ -847,7 +860,7 @@ def test_answer_succeeds_once_the_wrapper_has_entered_the_line(answering, monkey
     def wrapper_enters(seconds):
         got = signals.read_answer_signal(answering)
         assert (got["tool_use_id"], got["line"]) == ("Q", "回答: 青")
-        assert signals.write_answer_result(answering, "Q", "entered")
+        assert signals_attempts.write_answer_result(answering, "Q", "entered", attempt=got["attempt"])
 
     monkeypatch.setattr(cli.time, "sleep", wrapper_enters)
     assert cli.main(ANSWER) == 0
@@ -855,26 +868,26 @@ def test_answer_succeeds_once_the_wrapper_has_entered_the_line(answering, monkey
 
 
 def test_answer_rerun_after_entered_succeeds_without_writing(answering, capsys, last_result):
-    assert signals.write_answer_result(answering, "Q", "entered")
+    assert signals_attempts.write_answer_result(answering, "Q", "entered")
     assert cli.main(ANSWER) == 0
     assert not (answering / signals.ANSWER_FILE).exists()
 
 
-@pytest.mark.parametrize("result", ["failed", None], ids=["failed", "timeout"])
-def test_answer_that_the_wrapper_could_not_enter_is_not_entered(answering, monkeypatch, capsys, last_result, result):
-    # failed と、上限（0 秒）までに結果の無い時間切れは not_entered で断る
+@pytest.mark.parametrize(("result", "kind"), [("failed", "not_entered"), (None, "pending")], ids=["failed", "timeout"])
+def test_answer_that_the_wrapper_could_not_enter_is_not_entered(answering, monkeypatch, capsys, last_result, result, kind):
+    # ラッパーが書いた failed は not_entered、上限（0 秒）までに結果の無い時間切れは未確定の pending で断る
     _no_wait(monkeypatch)
-    real = signals.write_answer
+    real = signals_attempts.write_answer
 
     def write_then_fail(*args):
         got = real(*args)
         if result is not None:
-            assert signals.write_answer_result(answering, "Q", result)
+            assert signals_attempts.write_answer_result(answering, "Q", result, attempt=args[4])
         return got
 
-    monkeypatch.setattr(cli.signals, "write_answer", write_then_fail)
+    monkeypatch.setattr(cli.signals_attempts, "write_answer", write_then_fail)
     assert cli.main(ANSWER) != 0
-    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "not_entered"
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == kind
 
 
 def test_answer_without_the_same_open_question_is_no_question(answering, capsys, last_result):

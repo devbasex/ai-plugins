@@ -21,6 +21,11 @@
           "type": "boolean",
           "description": "呼び手の claude がラッパーの直接の子か（notice）"
         },
+        "withdraw": {
+          "type": "string",
+          "enum": ["withdrawn", "taken", "settled"],
+          "description": "回答の要求の取り下げの結果（answer --withdraw）。withdrawn は要求を消せた・taken はラッパーが取った後・settled は既に結果がある"
+        },
         "stopped": {
           "type": "integer",
           "description": "停止のリクエストが通ったラッパーの数（stop --all）"

@@ -24,7 +24,7 @@ import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional, Protocol
+from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf import identity
 from ndf.adapters import git, github
@@ -133,39 +133,46 @@ def may_run_locally(cross_repo: bool, permission: Optional[str]) -> bool:
     return not cross_repo and permission in github.WRITE_PERMISSIONS
 
 
-def _test_section(raw: Optional[bytes], where: str, strict: bool) -> Mapping[str, Any]:
+def _test_section(raw: Optional[bytes]) -> Mapping[str, Any]:
+    """`test` のセクション。ファイルが無ければ空。JSON でなければ `ValueError`（扱いは呼ぶ側が決める）。"""
     if raw is None:
         return {}
-    try:
-        data = json.loads(raw)
-    except ValueError as exc:
-        if strict:
-            raise DriveStopped("precondition", f"{where} の {PROJECT_FILE} が JSON でない: {exc}") from None
-        return {"suites": {"unreadable": True}}  # PR の HEAD の壊れた設定は、マージ先と違う設定として数える
+    data = json.loads(raw)
     test = data.get("test") if isinstance(data, dict) else None
     return test if isinstance(test, dict) else {}
 
 
-def _base_test(g: git.Git, base: str, with_head: bool = False) -> tuple[Mapping[str, Any], Mapping[str, Any]]:
-    names = [f"{base}:{PROJECT_FILE}"] + ([f"HEAD:{PROJECT_FILE}"] if with_head else [])
+class Approved(NamedTuple):
+    """マージ先のコミットから採ったラウンドテストの設定（`test.suites`・`test.env_allow`）と、作業場所の `HEAD` の `test.suites`
+    がそれと違うか。`HEAD` の設定が JSON でなく比べられなければ `differs` は None。"""
+
+    suites: Any
+    env_allow: tuple[str, ...]
+    differs: Optional[bool]
+
+
+def approved_tests(g: git.Git, base: str) -> Approved:
+    """マージ先のコミット `base` と作業場所の `HEAD` の設定を 1 回の Git の起動で読み、採る設定を返す（#5108 の決定 1 の (3)）。
+
+    `env_allow` は子へ渡す変数の名前（文字列でない要素と空の文字列は除く。設定に無ければ空）。`differs` が真か None なら
+    呼び出し元が `warnings` に載せる。マージ先の設定を読めないか JSON でなければ `DriveStopped("precondition")`。
+    """
     try:
-        blobs = g.blobs(*names)
+        blobs = g.blobs(f"{base}:{PROJECT_FILE}", f"HEAD:{PROJECT_FILE}")
     except git.GitError as exc:
         raise DriveStopped("precondition", f"マージ先の {PROJECT_FILE} を読めない: {exc}") from None
-    head = _test_section(blobs[1], "PR の HEAD", strict=False) if with_head else {}
-    return _test_section(blobs[0], f"マージ先 {base}", strict=True), head
-
-
-def approved_suites(g: git.Git, base: str) -> tuple[Any, bool]:
-    """マージ先のコミット `base` の `test.suites` と、PR の HEAD の `test.suites` がそれと違うか（違えば呼び出し元が `warnings` に載せる）。"""
-    approved, head = _base_test(g, base, with_head=True)
-    return approved.get("suites"), approved.get("suites") != head.get("suites")
-
-
-def approved_env_allow(g: git.Git, base: str) -> tuple[str, ...]:
-    """マージ先のコミット `base` の `test.env_allow`（子へ渡す変数の名前。文字列でない要素は除く。設定に無ければ空）。"""
-    raw = _base_test(g, base)[0].get("env_allow")
-    return tuple(n for n in raw if isinstance(n, str) and n) if isinstance(raw, list) else ()
+    try:
+        approved = _test_section(blobs[0])
+    except ValueError as exc:
+        raise DriveStopped("precondition", f"マージ先 {base} の {PROJECT_FILE} が JSON でない: {exc}") from None
+    try:
+        head: Optional[Mapping[str, Any]] = _test_section(blobs[1])
+    except ValueError:
+        head = None  # HEAD の設定が JSON でなければ比べられない
+    raw = approved.get("env_allow")
+    env_allow = tuple(n for n in raw if isinstance(n, str) and n) if isinstance(raw, list) else ()
+    differs = None if head is None else approved.get("suites") != head.get("suites")
+    return Approved(approved.get("suites"), env_allow, differs)
 
 
 def settings_hash(suites: Any, env_allow: Sequence[str] = ()) -> str:
@@ -184,7 +191,8 @@ def select(work: Path, g: git.Git, start: str, head: str, carried: Sequence[str]
     """`<start>..<head>` で変わったファイルと引き継いだファイルから、テストのファイルとコマンドを決める。
 
     選んだファイルと引き継いだファイルのうち、もう追跡されていないもの（消したテスト）は外す（存在しないファイルを
-    コマンドに入れない）。git の誤りは `DriveStopped("precondition")`。
+    コマンドに入れない）。引き継いだファイルは、選ぶファイルと同じく `related.is_collected` が偽のもの（`conftest.py` などの
+    テストでない補助のファイル）も外す（#5121）。git の誤りは `DriveStopped("precondition")`。
     """
     try:
         changed = [p for p in g.run("diff", "--name-only", "--no-renames", start, head, "--").splitlines() if p]
@@ -193,11 +201,11 @@ def select(work: Path, g: git.Git, start: str, head: str, carried: Sequence[str]
         raise DriveStopped("precondition", f"関連するテストを選べない（{start}..{head}）: {exc}") from None
     picked = related.picked_in(work, changed, tracked)
     known = set(tracked)
-    kept = tuple(sorted({f for f in carried if f in known}))
-    files = sorted({f for f in picked.files if f in known} | set(kept))
+    kept = {f for f in carried if f in known and related.is_collected(f)}
+    files = sorted({f for f in picked.files if f in known} | kept)
     runs, rest = scoped.scoped_runs(suites, files)
     unrunnable = tuple(f for f in rest if related.is_test_file(f))
-    return Selection(tuple(runs), tuple(files), unrunnable, len(picked.unmapped), kept, picked.unreadable)
+    return Selection(tuple(runs), tuple(files), unrunnable, len(picked.unmapped), tuple(sorted(kept)), picked.unreadable)
 
 
 # --- 実行する --------------------------------------------------------------------------------

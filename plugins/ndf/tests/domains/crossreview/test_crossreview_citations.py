@@ -636,10 +636,10 @@ def test_state_is_not_saved_again_when_the_last_check_changes_nothing(repos: Rep
     order: list[Any] = []
     save, check = drive._save, drive_mvv._check_final_head
 
-    def checked(*args: Any) -> Any:
+    def checked(*args: Any, **kwargs: Any) -> Any:
         calls = count_git(monkeypatch)
         order.append("check")
-        got = check(*args)
+        got = check(*args, **kwargs)
         order.append(list(calls))
         return got
 

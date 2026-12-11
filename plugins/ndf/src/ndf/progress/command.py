@@ -47,16 +47,26 @@ from ndf import contracts, identity
 from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, facts, internal, result
-from ndf.core import acceptance_port, branch_strategy, durable, places
+from ndf.core import acceptance_port, durable, places
 from ndf.progress import definition, issue_args, model, requirements_stage, stages, store, tickets_port
+
+# 差分の分け方とつなぎ目の判定は `diff_facts` が持つ（行数の上限のため分けた）。呼ぶ側はこのモジュールから同じ名前で引く
+from ndf.progress.diff_facts import DIFF_WORDS, code_in_unreviewed_diff, context_git_head
+from ndf.progress.diff_facts import PROJECT_FILE as PROJECT_FILE
+from ndf.progress.diff_facts import FactUnknown as FactUnknown
+from ndf.progress.diff_facts import behavior_declared as behavior_declared
+from ndf.progress.diff_facts import docs_only as docs_only
+from ndf.progress.diff_facts import range_diff_kinds as range_diff_kinds
+from ndf.progress.diff_facts import strategy as strategy
+from ndf.progress.diff_facts import unreviewed_range as unreviewed_range
 from ndf.progress.issue_docs_port import IssueDocs
-from ndf.progress.settings_roots import declared_stages, ndf_settings, read_json, roots_once, settings_root
+from ndf.progress.settings_roots import declared_stages, ndf_settings, read_json, roots_once
+from ndf.progress.settings_roots import settings_root as settings_root
 from ndf.testing import means
 
 # 結果 JSON の tool の名前はサブコマンドの名前（パッケージの名前）と同じ
 TOOL = __package__.rpartition(".")[2]
 ACTOR = store.ACTOR
-PROJECT_FILE = identity.FIXED_WORDS["ndf_settings_dir"] + "/project.json"
 # プロジェクト MVV の設定（表 ndf-files の mvv。スプリントの文脈の mvv_ref の出所）
 MVV_FILE = identity.FIXED_WORDS["ndf_settings_dir"] + "/" + facts.value("ndf-files", "mvv", "path")
 # サブコマンド disable・enable が書く事象の種類
@@ -82,60 +92,10 @@ repo_id = places.repo_id
 # `ndf.progress.run` の `Env.facts` の既定（`facts_of`）。ステートマシンから求める語（`run.TABLE_FACTS`）はここに無い。
 
 
-class FactUnknown(Exception):
-    """工程の定義の条件（`when`）の語を、今の材料から求められない。"""
-
-    def __init__(self, word: str) -> None:
-        super().__init__(f"条件 {word} を求められない")
-        self.word = word
-
-
-DOC_FILES = ("**/*.md",)  # `.ndf/project.json` の `docs.files` を省いたときの文書のファイル
-BEHAVIOR_DOCS: tuple[str, ...] = ()  # 同じく `docs.behavior`（振る舞いを決める文書。省けば無し）
-# 差分の語（`diff_kinds` のキー）
-DIFF_WORDS = contracts.schema_enum(model.NDF_SCHEMA, "/$defs/diff_word")
-
-
-def diff_kinds(files: set[str], docs: set[str], behavior: set[str]) -> dict[str, bool]:
-    """差分の語の値。振る舞いを決める文書は文書の部分集合。文書だけは、文書が 1 件以上でコードと振る舞いの文書が 0 件。"""
-    code, behavior = files - docs, behavior & docs
-    return {
-        "code_in_diff": bool(code),
-        "docs_only_diff": bool(files) and not code and not behavior,
-        "behavior_docs_in_diff": bool(behavior),
-    }
-
-
-def _pathspecs(project: Mapping[str, Any], key: str, default: tuple[str, ...]) -> list[str]:
-    """設定のパターン（根からのパス全体に当てる glob。`!` は前が当てたものを外す）を git の pathspec にする。"""
-    value = definition.dig(project, "docs", key)
-    patterns = value if isinstance(value, list) and all(isinstance(p, str) for p in value) else default
-    return [f":(exclude,glob){p[1:]}" if p.startswith("!") else f":(glob){p}" for p in patterns]
-
-
-def behavior_declared(cwd: Path) -> bool:
-    """`.ndf/project.json` が `docs.behavior`（振る舞いを決める文書のパターンの並び）を定義しているか。"""
-    value = definition.dig(ndf_settings(cwd, PROJECT_FILE), "docs", "behavior")
-    return isinstance(value, list) and all(isinstance(p, str) for p in value)
-
-
-def strategy(cwd: Path) -> branch_strategy.Strategy:
-    """リポジトリの根のブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）。読めなければ `FactUnknown`。"""
-    try:
-        return branch_strategy.load(settings_root(cwd))
-    except branch_strategy.StrategyError as exc:
-        raise FactUnknown(f"ブランチ戦略の設定を読めない: {exc.reason}") from exc
-
-
 def separate_production(cwd: Path) -> bool:
     """本番ブランチがベースブランチと別か（工程の条件 `prod_branch`。`trunk` では同じ）。"""
     got = strategy(cwd)
     return got.production != got.base
-
-
-def _context_git_head(context: Mapping[str, Any], cwd: Path) -> tuple[Git, str]:
-    """文脈の `worktree`（無ければ `cwd`）で打つ git と、文脈の `branch`（無ければ `HEAD`）の HEAD。"""
-    return Git(Path(context.get("worktree") or cwd)), str(context.get("branch") or "HEAD")
 
 
 class BaseRef(NamedTuple):
@@ -191,34 +151,9 @@ def _sprint_range(context: Mapping[str, Any], cwd: Path) -> tuple[Git, str]:
     base = strategy(cwd).pr_target("sprint")
     if base.startswith("-"):
         raise FactUnknown(f"差分を求められない: ベースブランチ {base} が - で始まる")
-    git, head = _context_git_head(context, cwd)
+    git, head = context_git_head(context, cwd)
     ref = base_ref(git, base).ref
     return git, f"{git.merge_base(ref, head)}...{head}"
-
-
-def _diff_names(git: Git, rng: str, specs: list[str] | None) -> set[str]:
-    """範囲の差分のパス。`specs` が `None` なら全体、空の並びなら空（`git diff` を打たない。打つと全体が返る）。
-
-    改名は旧い名前と新しい名前の両方を出す（`--no-renames`。新しい名前だけだと、コードを `.md` へ改名した差分が文書だけになる）。
-    """
-    if specs is None:
-        specs = []
-    elif not specs:
-        return set()
-    return {p for p in git.run("diff", "--name-only", "--no-renames", "-z", rng, "--", *specs).split("\0") if p}
-
-
-def range_diff_kinds(git: Git, rng: str, cwd: Path) -> dict[str, bool]:
-    """範囲 `rng` の差分を、`.ndf/project.json` の `docs.files`・`docs.behavior`（省けば既定）で分ける。git が読めなければ `GitError`。"""
-    project = ndf_settings(cwd, PROJECT_FILE)
-    files = _diff_names(git, rng, None)
-    docs = _diff_names(git, rng, _pathspecs(project, "files", DOC_FILES))
-    return diff_kinds(files, docs, _diff_names(git, rng, _pathspecs(project, "behavior", BEHAVIOR_DOCS)))
-
-
-def docs_only(git: Git, rng: str, cwd: Path) -> bool:
-    """範囲の差分が文書だけか（工程の条件 `docs_only_diff` と同じ判定。#3617 の I8a）。"""
-    return range_diff_kinds(git, rng, cwd)["docs_only_diff"]
 
 
 def sprint_diff_kinds(context: Mapping[str, Any], cwd: Path) -> dict[str, bool]:
@@ -229,64 +164,6 @@ def sprint_diff_kinds(context: Mapping[str, Any], cwd: Path) -> dict[str, bool]:
             return range_diff_kinds(git, rng, cwd)
     except GitError as exc:
         raise FactUnknown(f"差分を求められない: {exc}") from exc
-
-
-def unreviewed_range(context: Mapping[str, Any], cwd: Path) -> tuple[Git, str, str]:
-    """つなぎ目（文脈の `gathered` からスプリントブランチの HEAD まで）の範囲を確かめて返す（git・範囲 `<gathered>..<HEAD>`・`gathered`）。
-
-    HEAD は文脈の `branch`（無ければ `HEAD`）で、git は文脈の `worktree`（無ければ `cwd`）で打つ。`gathered` がコミットとして
-    読めない・worktree のブランチが文脈の `branch` と違う・`gathered` が HEAD の祖先でなければ `FactUnknown`。ベースブランチへ
-    倒さない（倒すと、つなぎ目だけを読む工程が全差分を読む。#3879 構成要素 3）。
-    """
-    git, head = _context_git_head(context, cwd)
-    try:
-        gathered = git.rev_parse(str(context["gathered"]))
-        checked = git.head_name()
-        if "branch" in context and checked != head:
-            raise FactUnknown(f"worktree のブランチ {checked} が文脈のブランチ {head} と違う")
-        if not git.is_ancestor(gathered, head):
-            raise FactUnknown(f"集めた時点 {gathered} が HEAD {git.rev_parse(head)} の祖先でない")
-    except GitError as exc:
-        raise FactUnknown(f"つなぎ目を求められない: {exc}") from exc
-    return git, f"{gathered}..{head}", gathered
-
-
-def code_in_unreviewed_diff(context: Mapping[str, Any], cwd: Path) -> bool:
-    """つなぎ目にコードのファイルがあるか（工程の条件 `code_in_unreviewed_diff`）。
-
-    文脈に `gathered` が無ければ真（`gathered` を書く前に始まったスプリントは、今のとおり差分の中身を問わずにレビューする）。
-    手元の HEAD に加えて、レビューする PR の HEAD（リモートのスプリントブランチ）も見て、どちらかの `gathered` の後にコードが
-    あれば真にする。cross-review はリモートと同期してからレビューするので、別の作業場所から push されたコードを手元の
-    ブランチだけで見落として工程を飛ばさない（PR 3904 の指摘）。
-    """
-    if "gathered" not in context:
-        return True
-    git, rng, gathered = unreviewed_range(context, cwd)
-    try:
-        ranges = [rng, *_remote_unreviewed_range(git, context, gathered)]
-        return any(range_diff_kinds(git, r, cwd)["code_in_diff"] for r in ranges)
-    except GitError as exc:
-        raise FactUnknown(f"つなぎ目の差分を求められない: {exc}") from exc
-
-
-def _remote_unreviewed_range(git: Git, context: Mapping[str, Any], gathered: str) -> list[str]:
-    """レビューする PR の HEAD（`<リモート>/<スプリントブランチ>`）までのつなぎ目。取得してから範囲 `<gathered>..<HEAD>` を返す。
-
-    リモートを持たないリポジトリ（PR が無い）と detached HEAD（ブランチが決まらない）では手元の範囲だけを見るので空を返す。
-    取得できない・`gathered` が HEAD の祖先でなければ `FactUnknown`（PR の中身を確かめずに工程を飛ばさない）。
-    """
-    name = str(context.get("branch") or git.head_name())
-    if name == "HEAD" or not git.run("remote").split():
-        return []
-    far = git.remote()
-    try:
-        git.fetch_branch_or_raise(far, name)
-    except GitError as exc:
-        raise FactUnknown(f"レビューする PR の HEAD を取得できない: {exc}") from exc
-    tip = git.rev_parse(f"refs/remotes/{far}/{name}")
-    if not git.is_ancestor(gathered, tip):
-        raise FactUnknown(f"集めた時点 {gathered} が {far}/{name} の HEAD {tip} の祖先でない")
-    return [f"{gathered}..{tip}"]
 
 
 def open_unit_prs(git: Git, remote: str, branch: str) -> list[int]:

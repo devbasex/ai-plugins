@@ -334,3 +334,12 @@ def fake_launch_lane(monkeypatch, tmp_path):
         return SimpleNamespace(launch_with=launch_with, seen=seen, entry=entry)
 
     return arrange
+
+
+@pytest.fixture
+def dbos_session(tmp_path):
+    """耐久ワークフローを流す DBOS のセグメント（リトライの間隔はテストの設定で 0 秒）。"""
+    root = tmp_path / "dbos"
+    with durable.session(root, "test-5550-busy"):
+        yield
+    durable.release_store(root)

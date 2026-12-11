@@ -122,3 +122,17 @@ def test_a_shared_lock_does_not_record_the_owner(tmp_path):
     with locks.open_lock_file(path) as handle:
         assert locks.lock(handle, fcntl.LOCK_SH, True, path) is True
         assert path.read_text(encoding="utf-8") == ""
+
+
+# --- マシンの起動の排他（計画の起動の許可と中継が同じものを取る。#5151） ---------------------------------------------
+
+
+def test_admit_lock_is_exclusive_and_busy_when_taken_within_the_seconds(tmp_path):
+    path = locks.admit_lock_path(tmp_path)
+    assert path == tmp_path / "parallel" / "admit.lock"
+    with locks.admit_lock(path, 1.0):
+        with pytest.raises(locks.AdmitBusy):
+            with locks.admit_lock(path, 0.0):
+                pass
+    with locks.admit_lock(path, 0.0):
+        pass
