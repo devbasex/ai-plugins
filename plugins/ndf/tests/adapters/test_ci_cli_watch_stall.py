@@ -233,19 +233,6 @@ def test_a_conflict_of_the_pushed_head_stops_with_base_conflict(serve, monkeypat
     assert _pull_reads(paths) == 3
 
 
-@pytest.mark.parametrize("stale", [False, None], ids=["前の HEAD の衝突", "計算中"])
-def test_the_stall_neither_judges_nor_reads_the_pr_while_the_reader_is_behind(stale) -> None:
-    # 読み手が追いついていない間は、手元の PR の `mergeable` は前の HEAD の値なので、判定にも読み直しにも使わない（#5231）
-    pull = github.Pull(7, "open", False, HEAD, "feature", "develop", "", "dirty", "octocat", "OWNER", mergeable=stale)
-    behind = [True]
-    stall = ci.NoChecks(None, pull, CAP, Clock(), behind=lambda: behind[0])  # type: ignore[arg-type]
-    empty = ci.Reading([], [], [], [], [], ["pytest"], False)
-    assert not stall(empty) and stall.kind is None and stall.since is None
-    if stale is False:
-        behind[0] = False
-        assert stall(empty) and stall.kind == "base_conflict"
-
-
 def test_the_merge_wait_stops_with_no_checks_before_the_budget(monkeypatch, tmp_path) -> None:
     # `ndf ci merge --required` のマージの前の待ちも、同じ見張りで止まる
     monkeypatch.chdir(tmp_path)

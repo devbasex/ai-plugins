@@ -296,10 +296,6 @@ class HeadReader:
             self.local = None  # 追いついた後は、PR の HEAD（見張りが移した新しい HEAD を含む）のチェックを読む
         return read(self.hub.check_runs(self.pull.head_sha), self.required, self.tests)
 
-    def behind(self) -> bool:
-        """作業場所の HEAD があり、読んだ PR の HEAD がまだそれに追いついていないか。"""
-        return self.local is not None and self.pull.head_sha != self.local
-
 
 def _watch(args: argparse.Namespace) -> dict:
     if args.base is not None and args.head is None:
@@ -323,7 +319,6 @@ def _watch(args: argparse.Namespace) -> dict:
     # 一覧が空の PR は予算の終わりまで待たない。衝突は読み手がチェックを読んだ PR で判定する（#5230）
     stall = ci_plan.attach_no_checks(watch, hub, pull, args, decided=lambda r: ci_plan.known_cause(classifier, r))
     ci_plan.follow_reader(stall, reader, lambda p: _target_changed(args, p), pinned=args.head is not None)
-    stall.behind = reader.behind
     watched = watch.run()
     if stall.kind is not None and classifier.from_merge() is None:
         return ci_plan.no_checks_watch_result(stall, watched.elapsed, watched.metrics(), lambda p: _target_changed(args, p))
