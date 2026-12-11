@@ -584,7 +584,7 @@ plugins/ndf/
 | `with_stopped` | `plan/run_snapshot.py` | 新設 | `(snap: dict, parks: Sequence[dict], recovers: Sequence[dict], abandoned: Sequence[dict]) -> dict` | スナップショットに 3 つの欄を載せる（前のバージョンのスナップショットは空で読む） |
 | `Launch.key` | `plan/run_acts.py` | 変更 | 変えない | `park` があれば `park:<レーン>/<行>:<progress>` |
 | `Recover.key` | `plan/run_acts.py` | 新設 | `@property -> str` | `resume:<スプリントの ID>:<区切り>` |
-| `snapshot_of` | `plan/run.py` | 変更 | 変えない | `run_park.targets`・`run_recover.targets` の結果を載せ、回復中のレーンを `lost` と停滞の候補から除く |
+| `snapshot_of` | `plan/run.py` | 変更 | 変えない | `run_park.targets`・`run_recover.targets` の結果を載せ、回復中のレーンを `lost` と停滞の候補から除く。保存先が SQLite の計画（`run_park.targets` と同じ判定）で、覆われていない待ちがフェーズの待ちだけで、一覧でラッパーが動いていないと読めた待機レーンも `lost` から除く（`/goal` の入れ直しを作らない。決定 9）。待ちが解ければ、そのレーンは今の待機を出る手の対象になる |
 | `_judge` | `plan/run.py` | 変更 | 引数に `parked: Collection[str]` を足す | 有効な記録のレーンを `judge_lanes` に伝える |
 | `launch_lane` | `plan/run.py` | 変更 | 変えない | `halt` で `park` があれば `run_park.park_lane` を打つ |
 | `_perform` | `plan/run.py` | 変更 | 変えない | `Recover` を `run_recover.resume_lane` の耐久ステップへ渡す |
@@ -622,6 +622,7 @@ plugins/ndf/
 | --- | --- | --- |
 | `_launches` | 待ちが残る・ラッパーが動いている・止める条件がそろう | 止める手 |
 | `_launches` | 待ちが残る・ラッパーが動いていない | 手を作らない（`lost` に載せない） |
+| `_launches` | 有効な記録が無く、SQLite の計画で、フェーズの待ちだけが残り、ラッパーが動いていない | 手を作らない（`snapshot_of` が `lost` に載せない）。待ちが解けた読み直しで待機を出る手になる |
 | `_launches` | すべて解けた | 待機を出る手だけ（回答の後の起動・待ちの解けた起動・返送を作らない） |
 | `_recoveries` | 再開の指示があり、有効な記録がある | 分類が `done` なので手を作らない |
 | `_recoveries` | 再開の指示があり、回復中か打ち切り | `Recover`（打ち切りなら区切り + 1） |
@@ -650,7 +651,7 @@ plugins/ndf/
 | `with_stopped` | 3 つの欄が載る | 欄の無いスナップショットは空 | — |
 | `Launch.key` | 同じ記録では同じキー | 行が進むと別のキー | — |
 | `Recover.key` | 区切りごとに違う | — | — |
-| `snapshot_of` | 止める対象と回復の対象が載る | レーンが 1 本で、ほかに一覧を読む理由が無くても、予約の受領の前なら一覧を読み同じ予約を打つ（受け入れ条件 6） | 一覧を読めなければ止める手も回復も無い |
+| `snapshot_of` | 止める対象と回復の対象が載る | レーンが 1 本で、ほかに一覧を読む理由が無くても、予約の受領の前なら一覧を読み同じ予約を打つ（受け入れ条件 6）。SQLite の計画で `row_held` の後に落ち、フェーズの待ちだけが残るレーンは `lost` に載らず、待ちが解けた読み直しで待機を出る手が 1 回だけ作られる（`/goal` の入れ直しと止める手は作られない）。PostgreSQL の計画と、承認の待ちが残るレーンは `lost` に載る | 一覧を読めなければ止める手も回復も無い。一覧を読めなければフェーズの待ちだけのレーンも今のとおり扱う |
 | `_judge` | 有効な記録のレーンは停滞にならない | — | — |
 | `launch_lane` | `park` の手が `park_lane` を呼ぶ | `park` の無い `halt` は今と同じ | — |
 | `_perform` | `Recover` が耐久ステップを打つ | — | — |
