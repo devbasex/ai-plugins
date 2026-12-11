@@ -7,9 +7,10 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
-import stat
 from pathlib import Path, PurePosixPath
 from typing import Optional
+
+from ndf.safe_read import open_regular
 
 
 def file_bytes(root: Path, rel: str) -> Optional[bytes]:
@@ -22,14 +23,12 @@ def file_bytes(root: Path, rel: str) -> Optional[bytes]:
     except OSError:  # noqa: NDF401 利用者の入力: 無い・リンク・ディレクトリでないパスは、呼び手が invalid で断る
         return None
     try:
-        leaf = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        leaf = open_regular(parts[-1], dir_fd=parent)
     except OSError:  # noqa: NDF401 利用者の入力: 無い・リンク・ディレクトリでないパスは、呼び手が invalid で断る
         return None
     finally:
         os.close(parent)
     with os.fdopen(leaf, "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            return None
         return f.read()
 
 
