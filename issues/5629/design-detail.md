@@ -2,7 +2,7 @@
 
 元の設計書: [design.md](./design.md)（要求仕様: [requirements.md](./requirements.md)）。この文書は、設計書の構成要素をファイルと関数の粒度へ下ろす。決定と不変条件の中身は設計書の番号（決定 1〜9・I1〜I7）で指し、ここでは書き直さない。
 
-別ファイルにした理由: 新設する関数が 2 つ以上あり（`after_reason_errors`・`waited_after`・`resolve_conflicts` など）、シグネチャを変える既存の関数もある（`merge_check`・`fold._default_after`・`implementation_wait` の呼び元の `touched_changes` など）。
+別ファイルにした理由: 新設する関数が 2 つ以上ある（`after_reason_errors`・`waited_after`・`resolve_conflicts` など）。シグネチャを変える既存の関数もある（`merge_check`・`fold._default_after`・`implementation_wait` の呼び元の `touched_changes` など）。
 
 この文書では、次のことを前提に書く。
 
@@ -57,11 +57,11 @@ plugins/ndf/
 
 分け方の理由:
 
-- 作り直しの規則を、純粋な部分（`core/merge_files.py`。設定の検査・保護するパス・衝突したパスへの当てはめ）と、Git とプロセスを起動する部分（`ci_merge_files.py`）に分ける。`progress/lane/merge_files.py` は重なりの判定だけが読んでいたので、`pathspec` を読む場所を `core` へ移し、`progress` の下には残さない（決定 1・6）
-- `ci_base_check.py` は #5231 の実装で大きくなるので、作り直しの本体は持たせず、`sync_base` から `ci_merge_files.resolve_conflicts` を 1 回呼ぶだけにする（決定 6）
-- 組み立ての前の確かめは、判定（どのリクエストを積む・出し直す・先送りするか）を `release_assemble.py` に、Git の操作（取得・merge-tree・commit-tree・古い Git の作業ツリーでのマージ）を `release_ports.py` の口に置く。`release_assemble.py` はテストで口を差し替えて判定だけを確かめる今の形を保つ（決定 5）
+- 作り直しの規則を、純粋な部分（`core/merge_files.py`。設定の検査・保護するパス・衝突したパスへの当てはめ）と、Git とプロセスを起動する部分（`ci_merge_files.py`）に分ける。`progress/lane/merge_files.py` は重なりの判定だけが読んでいたので、`pathspec` を import する場所を `core` へ移し、`progress` の下には残さない（決定 1・6）
+- `ci_base_check.py` は #5231 の実装で大きくなる。そのため作り直しの本体は持たせず、`sync_base` から `ci_merge_files.resolve_conflicts` を 1 回呼ぶだけにする（決定 6）
+- 組み立ての前の確かめは、判定と Git の操作を分けて置く。判定（どのリクエストを積む・出し直す・先送りするか）は `release_assemble.py` に置く。Git の操作（取得・merge-tree・commit-tree・古い Git の作業ツリーでのマージ）は `release_ports.py` のインターフェースに置く。`release_assemble.py` はテストでインターフェースを差し替えて判定だけを確かめる今の形を保つ（決定 5）
 - 行数の上限は 1 ファイル 1,000 行である。`domains/release/assemble.py`（997 行）に足すのは `Target` の欄 1 行だけにし、`--base-sha` の照合は `pull_pins.py` に置く。`plan/run.py`（997 行）と `plan/__init__.py`（972 行）は、触る場所の手を除いて空いた行の中で足す
-- 上限のファイル `parallel-run.touches.json` は、観測のほかに、マシンの計画の索引を同時に読む件数（`count`）・ほかの計画の DB を開く待ち（`peer_wait`）・PostgreSQL の接続の締め切り（`seconds`）を持ち、`lane/machine.py` と `store.py` が読んでいる。観測を除いてもこの 3 つは残るので、`parallel-run.peers.json` へ移す（詳細設計で決めた。名前は読む側の用途に合わせた）
+- 上限のファイル `parallel-run.touches.json` は、観測のほかに次の 3 つを持つ。マシンの計画の索引を同時に読む件数（`count`）・ほかの計画の DB を開く待ち（`peer_wait`）・PostgreSQL の接続の締め切り（`seconds`）である。この 3 つは `lane/machine.py` と `store.py` が読んでいる。観測を除いてもこの 3 つは残るので、`parallel-run.peers.json` へ移す（詳細設計で決めた。名前は読む側の用途に合わせた）
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -85,8 +85,8 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/progress/gate/lane_notice.py` | 変更 | 外のレーンの欄だけを書き、重なりの知らせを書かない | `external` | モジュール | `_put_lane_and_notices`（変更） |
 | `plugins/ndf/src/ndf/progress/plan/run.py`・`run_decide.py`・`run_acts.py`・`run_snapshot.py`・`run_state.py`・`run_merged.py` | 変更 | 観測・順序・外す・比較から外すの手を除き、割り当てで `after` を書かず、旧い重なりの知らせを閉じる | `lane`・`__init__` | `Retire`（新設）・モジュール | `retire_overlaps`（新設）・`_overlaps_to_retire`（新設）・`_after_retire`（新設）・`write_assign`（変更）。削除: `observe_touches`・`release_touches`・`order_overlap`・`lift_order`・`write_release`・`_touches_due`・`_after_touches`・`_touch_moves`・`_after_release`・`_orders`・`_after_order`・`_lifts`・`_after_lift`・`with_lifts`、`Touches`・`Order`・`Lift`・`Release`、`RunState.touches_every`・`touched` |
 | `plugins/ndf/src/ndf/progress/plan/release_assemble.py` | 変更 | 起動の前に世代の PR を積める・出し直し・先送りに分け、本番が動いた世代を組み直す | `release_shared` | `Precheck`（新設）・`Verdict`（新設）・モジュール | `precheck`（新設）・`_judge_request`（新設）・`_reused`（新設）・`_start`・`_rebuild_ended`・`_assembling_seen`・`next_assembly`・`_blocker`・`_write_started`・`_dispatch`（変更） |
-| `plugins/ndf/src/ndf/progress/plan/release_ports.py` | 変更 | 組み立ての前の確かめの Git の操作と、本番の先頭の読み取りを口にする | `adapters/git_merge`・`git` | `_Real`・`_Prober`（新設） | `_Real.prober`（新設）・`_Prober.fix_base`・`_Prober.try_merge`・`_Prober.close`（新設） |
-| `plugins/ndf/src/ndf/progress/plan/release_shared.py` | 変更 | 口の型 `Ports` に、組み立ての前の確かめの口を足す | — | `Ports` | `Ports.prober`（欄を新設） |
+| `plugins/ndf/src/ndf/progress/plan/release_ports.py` | 変更 | 組み立ての前の確かめの Git の操作と、本番の先頭の読み取りをインターフェースにする | `adapters/git_merge`・`git` | `_Real`・`_Prober`（新設） | `_Real.prober`（新設）・`_Prober.fix_base`・`_Prober.try_merge`・`_Prober.close`（新設） |
+| `plugins/ndf/src/ndf/progress/plan/release_shared.py` | 変更 | インターフェースの型 `Ports` に、組み立ての前の確かめのインターフェースを足す | — | `Ports` | `Ports.prober`（欄を新設） |
 | `plugins/ndf/src/ndf/progress/plan/files.py` | 変更 | 旧い形の計画を断る文に移行のコマンドを出す | — | モジュール | `_checked`（変更）。`plan_kind`・`_json_of` は移行のコマンドが読むだけ |
 | `plugins/ndf/src/ndf/progress/gate/release.py` | 変更 | `base_conflict` の出し直しで、元のリクエストを閉じて流し直しを記録し、ID ごとに 1 回だけ起動する | `store`・`lane` | モジュール | `_reflow`（新設）・`launch_reflows`（新設）・`_reissue`（変更） |
 | `plugins/ndf/src/ndf/progress/store.py` | 変更 | 流し直しの記録を書き読みし、上限の名前を替える | — | モジュール | `put_reflow`・`pending_reflows`・`mark_reflowed`（新設）・`PEERS`（`TOUCHES` を改名） |
@@ -101,7 +101,7 @@ plugins/ndf/
 
 満たす決定: 決定 1・2・9、受け入れ条件 1・3・5、不変条件 I1・I3
 
-分け方の理由: 形の約束はスキーマが唯一の保存先なので、コードに同じ検査を写さない。理由の必須（I3）の「空白だけでない」はスキーマの `pattern` で書けるので、スキーマに置く（決定 2）。
+分け方の理由: 形の約束の正本はスキーマなので、コードに同じ検査を写さない。理由の必須（I3）の「空白だけでない」はスキーマの `pattern` で書けるので、スキーマに置く（決定 2）。
 
 ### 宣言の変更
 
@@ -111,10 +111,11 @@ plugins/ndf/
 | `contracts/workflow/sprint-plan.schema.json` | 作業の `touches` を除く。作業の `after`（文字列）は変えない |
 | `contracts/workflow/progress.json` | 事象の種類 `touches_found`・`touches_retry`・`touches_compared`・`merge_files_set`・`default_order_kept`・`default_order_checked` の行は消さずに残す。旧い記録を読むときに、種類の表に無い事象として形の検査に当たらないようにするためである。書く手はこの変更で無くなり、畳み込みの表（`fold._PLAN_FOLDS`）からも外すので、表に無い種類として読み飛ばされる（今の `_fold_plan_event` の振る舞い）。行の `summary` に「#5629 で書かなくなった」と書く |
 
-旧い形を断る文は、計画のファイルをスキーマで確かめる `progress/plan/files.py` の `_checked` が出す。誤りの位置が `after` の文字列か `touches`・`touches_from_design` のとき、文の末尾に「`ndf lanes migrate` で新しい形へ移す」を足す（`_checked` は引数を変えない）。
 | `contracts/schemas/io/lanes.args.schema.json` | `set` の `touches` を除き、`after` を `{ref, reason}` の並びにする。`migrate` の引数（`files`・`out`）を足す |
 | `contracts/schemas/io/lanes.result.schema.json` | `status` のレーンの `touches`・`kept_after` を除き、`after` を `{ref, reason: string \| null}` にする。`migrate` の結果（`outputs`・`empty_reasons`）を足す |
 | `contracts/domains/ndf-files.json` | 外のオーガナイザーのレーンの欄から `touches` を除く |
+
+旧い形を断る文は、計画のファイルをスキーマで確かめる `progress/plan/files.py` の `_checked` が出す。誤りの位置が `after` の文字列か `touches`・`touches_from_design` のときは、文の末尾に案内を足す。足すのは「`ndf lanes migrate` で新しい形へ移す」である（`_checked` は引数を変えない）。
 
 ### 単体テストの観点
 
@@ -138,11 +139,11 @@ plugins/ndf/
 | `after_reason_errors` | `progress/lane/rules.py` | 新設 | `(after: Sequence[str], reasons: Mapping[str, str]) -> list[str]` | 新しく書く `after` のうち、理由が無いか空白だけの参照ごとに「after の <参照> に理由が無い（I3）」を返す |
 | `LaneSpec.after_reasons` | `progress/lane/types.py` | 新設（欄） | `Mapping[str, str]`、既定は空 | 参照 → 理由。理由を持たない旧い記録の参照は鍵を持たない |
 | `_changed_spec` | `progress/lane/fold.py` | 変更 | `(spec: LaneSpec, body: Mapping[str, Any], actor: str) -> LaneSpec` | `after` を書いた `lane_changed` で、`after`・`after_reasons`・自動で足した組を求め直す。`touches` を読まない |
-| `_default_after` | `progress/lane/fold.py` | 変更 | `(pairs: tuple[DefaultAfter, ...], body: Mapping[str, Any], before: tuple[str, ...], after: tuple[str, ...]) -> tuple[DefaultAfter, ...]` | 今の規則（`rule` の無いオーガナイザーの書き直しで手放す・`default_order` で足す）に、付け替え（`MOVED` あり）の引き継ぎ（`_moved_after`）を足す。`LIFT_RULE` の枝は除く |
-| `_moved_after` | `progress/lane/fold.py` | 新設 | `(pairs: tuple[DefaultAfter, ...], before: tuple[str, ...], after: tuple[str, ...], moved_from: str) -> tuple[DefaultAfter, ...]` | 付け替えで書き直す前と後の `after` を比べ、組の参照から書き直された参照（移した元の行を指した参照の書き直し先と、移した元のレーンを指す参照に足した移した先の行）を組として返す |
+| `_default_after` | `progress/lane/fold.py` | 変更 | `(pairs: tuple[DefaultAfter, ...], body: Mapping[str, Any], before: tuple[str, ...], after: tuple[str, ...]) -> tuple[DefaultAfter, ...]` | 今の規則は 2 つある。`default_order` で組を足す。`rule` の無いオーガナイザーの書き直しで組を手放す。これに、付け替え（`MOVED` あり）の引き継ぎ（`_moved_after`）を足す。`LIFT_RULE` の枝は除く |
+| `_moved_after` | `progress/lane/fold.py` | 新設 | `(pairs: tuple[DefaultAfter, ...], before: tuple[str, ...], after: tuple[str, ...], moved_from: str) -> tuple[DefaultAfter, ...]` | 付け替えで書き直す前と後の `after` を比べ、組の参照から書き直された参照を組として返す。返すのは、(1) 移した元の行を指していた参照の書き直し先と、(2) 移した元のレーンを指す参照に足した、移した先の行である |
 | `_assigned_after` | `progress/lane/fold.py` | 新設 | `(body: Mapping[str, Any], actor: str) -> tuple[DefaultAfter, ...]` | 書き手が `model.WORKFLOW_ACTOR` で `idle` を持つ `lane_added` なら、`after` の参照をすべて自動で足した組にして返す。ほかは空 |
 
-`_changed_spec` に書き手（`actor`）を渡すのは、付け替えで足したレーンの `lane_added` が移した元のレーンの組を写すとき、書き手で割り当てと見分けるためである（詳細設計で決めた）。
+`_changed_spec` に書き手（`actor`）を渡すのは、割り当てと見分けるためである。付け替えで足したレーンの `lane_added` も、移した元のレーンの組をコピーする。この `lane_added` と割り当ての `lane_added` は、書き手で見分ける（詳細設計で決めた）。
 
 - `_default_after`
   - 事後条件: 返す組のどの `ref` も `after` にある（今の I38 を保つ）
@@ -304,7 +305,7 @@ plugins/ndf/
 
 満たす決定: 決定 5、受け入れ条件 8
 
-分け方の理由: 分岐はテンプレートの `on_cause` が唯一の保存先なので、コードに分岐を書かない。`base_merged` の後の `push` を別の `id` で置き、`next` を CI にする（設計書の「push の後に確かめ直さない理由」）。
+分け方の理由: 分岐の正本はテンプレートの `on_cause` なので、コードに分岐を書かない。`base_merged` の後の `push` を別の `id` で置き、`next` を CI にする（設計書の「push の後に確かめ直さない理由」）。
 
 ### 宣言の変更
 
@@ -313,7 +314,7 @@ plugins/ndf/
 | `contracts/templates/merge.json` | 先頭を `{"use": "base-check", "on_cause": {"base_merged": "push-merged", "base_conflict": "base-sync"}, "on_unknown": "conflict-check"}` にする。`ok` は次の `ci` へ進む。`ci` のステップに `"args": ["--base", "{{base}}"]` を足す。`{"use": "push", "id": "push-merged", "on_fail": "fix-push", "next": "ci"}` を足す。`conflict-check` は「確かめられない」の行き先として残す |
 | `contracts/templates/parts/steps.json` | 部品 `merge` に任意の引数 `--reflow {{reflow}}`（流し直しの元のリクエストの ID。空なら付けない）を足す。部品 `ci` は変えない（`--base` は `merge.json` だけが渡す） |
 
-`base-check` の「確かめられない」は、#5231 の結果 JSON で `ok` に理由（`unknown`）を添えた形である。テンプレートで分けられない場合は、`base-check` の結果に原因 `base_unknown` を足すのでなく、`on_unknown` の代わりに `conflict-check` を `ok` の次に置く形に倒す。どちらにするかは、#5231 の実装で `base-check` の結果の形が決まった後に、プランの展開のテストで決める（「未確認のまま残ること」）。
+`base-check` の「確かめられない」は、#5231 の結果 JSON で `ok` に理由（`unknown`）を添えた形である。テンプレートで分けられない場合は、`on_unknown` の代わりに `conflict-check` を `ok` の次に置く形にする。`base-check` の結果に原因 `base_unknown` を足す形は採らない。どちらにするかは、#5231 の実装で `base-check` の結果の形が決まった後に、プランの展開のテストで決める（「未確認のまま残ること」）。
 
 ### 単体テストの観点
 
@@ -345,7 +346,7 @@ plugins/ndf/
 | `Resolved` | `ci_merge_files.py` | 新設 | `NamedTuple(commit: Optional[str], reason: Optional[str])` | 作ったマージのコミット（解けなければ None）と、解けなかった理由 |
 | `sync_base` | `ci_base_check.py` | 変更 | 引数は変えない | `git merge` が衝突したら、未解決のパスを `Conflict` にして `resolve_conflicts` を呼ぶ。コミットができれば `ok`、できなければ原因 `base_conflict` と `reason` を返す |
 
-`Conflict` は `(path: str, both: bool)` の組で、`both` は両側（スプリントブランチとマージ先）に中身がある内容の衝突かを表す。`git ls-files -u` の段（2 と 3 の両方があるか）から `ci_merge_files.py` が作る。`Launch` は `subprocess.run` と同じ引数を取る起動の手で、テストで差し替える（詳細設計で決めた。設計書の「確かめ方」のとおり、テストで子のプロセスを起動しないため）。
+`Conflict` は `(path: str, both: bool)` の組で、`both` は両側（スプリントブランチとマージ先）に中身がある内容の衝突かを表す。`git ls-files -u` のステージ番号（2 と 3 の両方があるか）から `ci_merge_files.py` が作る。`Launch` は `subprocess.run` と同じ引数を取る起動の手で、テストで差し替える（詳細設計で決めた。設計書の「確かめ方」のとおり、テストで子のプロセスを起動しないため）。
 
 - `resolve_conflicts`
   - 事前条件: レーンの作業場所は `base-sync` の `git merge` が衝突で止まった状態（`MERGE_HEAD` がある）
@@ -378,7 +379,7 @@ plugins/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `parse_rules`・`rule_errors` | `progress/lane/merge_files.build_merge_files` | 読んだ | パターンの作り方（`pathspec.GitIgnoreSpec.from_lines` と `re.error` の扱い）を移して使う。重なりの判定の部分は消す |
-| `rules_at` | `domains/release/assemble._project_section` | `grep -rn "project.json" src/ndf/domains/release` | 使えない（`domains` を `ci_*` から読まない層の向き）。`git show` の 1 回を自分で打つ |
+| `rules_at` | `domains/release/assemble._project_section` | `grep -rn "project.json" src/ndf/domains/release` | 使えない（`ci_*` から `domains` を import しない層の向き）。`git show` の 1 回を自分で打つ |
 | `resolve_conflicts` | `progress/redo.py`・`units_invoke.py` の `git merge`/`merge --abort` | `grep -rn '"merge", "--abort"' src/ndf` | 手順だけ合わせる。どちらも一時の作業場所を作らないので関数は使えない |
 | `rerun_env` | `adapters/git_merge.scratch_env` | 読んだ（#5231 の詳細設計） | 使えない（Git の設定を外す環境で、Python の探索先を扱わない） |
 | `_run_rules` | `checks/lint.py` の `sys.executable -m ruff` の起動 | 読んだ | 起動の形だけ合わせる |
@@ -423,14 +424,14 @@ plugins/ndf/
 
 満たす決定: 決定 5、受け入れ条件 8、不変条件 I5
 
-分け方の理由: 判定の順（リクエストの順・リクエストの中の PR の順・出し直しと先送りの見分け・判定の使い回し）は `release_assemble.precheck` が持ち、Git は口 `Prober` の 3 つの操作だけにする。口を差し替えれば、設計書のテスト設計の「I5」の行をすべて Git 無しで確かめられる。判定の記録は開始の記録（`release_assembly_started`）の欄 `precheck` に置き、次の世代の判定は前の開始の記録から使い回す。新しい事象の種類を足さないためである（詳細設計で決めた）。
+分け方の理由: 判定の順は `release_assemble.precheck` が持つ。判定の順とは、リクエストの順・リクエストの中の PR の順・出し直しと先送りの見分け・判定の使い回しである。Git はインターフェース `Prober` の 3 つの操作だけにする。インターフェースを差し替えれば、設計書のテスト設計の「I5」の行をすべて Git 無しで確かめられる。判定の記録は開始の記録（`release_assembly_started`）の欄 `precheck` に置き、次の世代の判定は前の開始の記録から使い回す。新しい事象の種類を足さないためである（詳細設計で決めた）。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Verdict` | `progress/plan/release_assemble.py` | 新設 | `NamedTuple(base: str, stacked: tuple[str, ...], pr: str, clean: bool, files: tuple[str, ...], old_git: bool)` | 1 つの PR の判定と使い回しのキー |
-| `Precheck` | `progress/plan/release_assemble.py` | 新設 | `NamedTuple(base_sha: str, bundle: Bundle, deferred: tuple[str, ...], verdicts: tuple[Verdict, ...], old_git: bool)` | 確かめの結果。`bundle.prs`・`kept` は積めるリクエストだけ、`bundle.returned` に `base_conflict` の出し直しを足す |
+| `Precheck` | `progress/plan/release_assemble.py` | 新設 | `NamedTuple(base_sha: str, bundle: Bundle, deferred: tuple[str, ...], verdicts: tuple[Verdict, ...], old_git: bool)` | 確かめの結果。`bundle.prs`・`kept` には積めるリクエストだけを残す。`bundle.returned` には `base_conflict` の出し直しを足す |
 | `precheck` | `progress/plan/release_assemble.py` | 新設 | `(bundle: Bundle, requests: Mapping[str, lane.Request], prober: Prober, memo: Sequence[Verdict]) -> Precheck` | 本番の先頭を固定し、`bundle.kept` のリクエストを順に `_judge_request` で判定して、積める・出し直し・先送りに分ける |
 | `_judge_request` | `progress/plan/release_assemble.py` | 新設 | `(base: str, stacked: tuple[str, ...], top: str, pins: Sequence[str], prober: Prober, memo: Sequence[Verdict]) -> tuple[str, Optional[str], list[Verdict]]` | 1 件のリクエストの PR を仮の土台へ順に積み、`("kept", 新しい土台, …)`・`("returned", None, …)`・`("deferred", None, …)` を返す。衝突した PR は固定した本番の SHA の上で判定し直して出し直しか先送りかを決める |
 | `_reused` | `progress/plan/release_assemble.py` | 新設 | `(memo: Sequence[Verdict], base: str, stacked: tuple[str, ...], pr: str) -> Optional[Verdict]` | 3 つ組が同じ判定があれば返す |
@@ -477,7 +478,7 @@ plugins/ndf/
 | `next_assembly` | 同上・本番の先頭が同じか、`base_sha` が無い | `stuck` |
 
 - 繰り返しの終わる条件: 世代のリクエストを並びの順に 1 回ずつ、リクエストの中の PR を 1 回ずつ判定して終わる
-- 計算量の注意: Git の起動は PR 1 本あたり merge-tree 1 回と commit-tree 1 回、衝突した PR だけ本番の SHA の上の merge-tree が 1 回増える（設計書の決定 5 の「処理の回数」）
+- 計算量の注意: Git の起動は PR 1 本あたり merge-tree 1 回と commit-tree 1 回である。衝突した PR だけ、本番の SHA の上の merge-tree が 1 回増える（設計書の決定 5 の「処理の回数」）
 
 ### 内部のデータと定数
 
@@ -683,4 +684,4 @@ plugins/ndf/
 | 項目 | 内容 |
 | --- | --- |
 | `base-check` の「確かめられない」の分け方 | #5231 の実装で `base-check` の結果の形が決まった後に、テンプレートの `on_cause` で分けるか `ok` の次に `conflict-check` を置くかを、プランの展開のテストで決める（「マージのプラン」） |
-| 流し直しの起動の口 | `launch_reflows` に渡す `launch`・`started` を、マージのプランのどの起動の経路（`core/plan/runner` の `--from`）で実装するかは、実装の単位で今の起動の経路を読んで決める。`launch_reflows` の約束（ID ごとに 1 本以下・起動を確かめてから起動済み）は変えない |
+| 流し直しの起動のインターフェース | `launch_reflows` に渡す `launch`・`started` を、マージのプランのどの起動の経路（`core/plan/runner` の `--from`）で実装するかは、実装の単位で今の起動の経路を読んで決める。`launch_reflows` の約束（ID ごとに 1 本以下・起動を確かめてから起動済み）は変えない |
