@@ -242,8 +242,10 @@ def _retire_finished(root: Path, records: Records, now: datetime, out: SweepResu
 def _drop_orphans(root: Path) -> None:
     """本体の無い `.checked` と、本体が無くだれも持たない `.hold`・`.lock` を消す。
 
-    `.hold` はキーのロックを待たずに取れたときだけ消す。計画はキーのロックを持ったまま、DB 本体ができる前（DBOS の起動の前）に
-    `.hold` を置くので、起動中のキーの目印を本体が無いという理由で消さない。`.lock` は最後に見る（ロックを試した `.lock` も消す）。
+    `.hold` はキーのロックを待たずに取れたときだけ、ロックの下で本体が無いことを確かめ直してから消す。計画はキーのロックを持ったまま、
+    DB 本体ができる前（DBOS の起動の前）に `.hold` を置くので、起動中のキーの目印を本体が無いという理由で消さない。ロックの前の
+    確かめの後に、計画が本体を作って失敗を記録し、ロックを放すこともあるので、ロックの下で確かめ直す。
+    `.lock` は最後に見る（ロックを試した `.lock` も消す）。
     """
     dbos_dir = _dbos_dir(root)
     for mark in dbos_dir.glob(f"*{CHECKED_SUFFIX}"):
@@ -253,7 +255,7 @@ def _drop_orphans(root: Path) -> None:
         if mark.with_suffix(DB_SUFFIX).exists():
             continue
         with locks.file_run_lock(dbos_dir / f"{mark.stem}{LOCK_SUFFIX}", wait=False) as held:
-            if held is not None:
+            if held is not None and not mark.with_suffix(DB_SUFFIX).exists():
                 mark.unlink(missing_ok=True)
     for lock in dbos_dir.glob(f"*{LOCK_SUFFIX}"):
         if lock.with_suffix(DB_SUFFIX).exists():

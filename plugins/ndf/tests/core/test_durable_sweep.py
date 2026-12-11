@@ -156,6 +156,28 @@ def test_a_hold_put_before_the_key_file_exists_survives_the_sweep_at_launch(root
     assert later.retired == [] and f"{name}.sqlite" in _key_files(root, "fresh")
 
 
+def test_sweep_keeps_a_hold_whose_key_file_appeared_before_it_took_the_lock(root, monkeypatch):
+    """片付けが本体の不在を見た後、キーのロックを取るまでの間に、計画が本体を作って失敗を記録しロックを放した順序。
+    片付けはロックの下で本体を確かめ直し、目印を消さない。"""
+    from ndf.core import durable_sweep
+
+    name = durable.run_name("raced")
+    durable.prepare_store(root)
+    durable.hold_name(root, name)
+    body = root / "dbos" / f"{name}.sqlite"
+    real = durable_sweep.locks.file_run_lock
+
+    def appear_then_lock(path, wait):
+        # ロックを取る直前に、別のプロセスの計画が本体を作り終えてロックを放した
+        if path.stem == name and not body.exists():
+            body.write_bytes(b"")
+        return real(path, wait)
+
+    monkeypatch.setattr(durable_sweep.locks, "file_run_lock", appear_then_lock)
+    durable_sweep._drop_orphans(root)
+    assert (root / "dbos" / f"{name}.hold").exists()
+
+
 def test_a_held_failure_survives_every_sweep_and_the_next_session_resumes_from_it(root):
     """#5550: 失敗からの続きを待つ保持の目印のあるキーは、保存の日数を過ぎた片付けでも移さず、次のセッションが失敗の記録を読める。
 
