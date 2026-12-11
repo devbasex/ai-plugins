@@ -213,104 +213,90 @@ def test_outside_files_reads_only_the_outside_field(path: Path) -> None:
     assert record.outside_files(path) == ("other/file.py",)
 
 
-def test_remove_record_deletes_only_the_branch_record(repo: Path) -> None:
-    target = record.writable_path(repo, "o/r", BRANCH)
-    kept = record.writable_path(repo, "o/r", "sprint/x-u2-bbbbbbbb")
-    record.put_outside(target, BRANCH, OUTSIDE)
-    record.put_outside(kept, "sprint/x-u2-bbbbbbbb", OUTSIDE)
-    record.remove_record(repo, "o/r", BRANCH)
-    record.remove_record(repo, "o/r", BRANCH)  # 無い記録は何もしない
+@pytest.fixture
+def main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """記録の保存先の起点（Git を起動しない。メインディレクトリを求める処理を差し替える）。"""
+    root = tmp_path / "main"
+    root.mkdir()
+    monkeypatch.setattr(places, "layout_main_dir", lambda cwd: root)
+    return root
+
+
+def _stored(main: Path, branch: str = BRANCH) -> Path:
+    """`branch` の記録を、`writable_path` と同じ位置へ書く。"""
+    target = record.base_record_path(main, "o/r", branch)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    record.put_outside(target, branch, OUTSIDE)
+    return target
+
+
+def test_remove_record_deletes_only_the_branch_record(main: Path) -> None:
+    target, kept = _stored(main), _stored(main, "sprint/x-u2-bbbbbbbb")
+    record.remove_record(main, "o/r", BRANCH)
+    record.remove_record(main, "o/r", BRANCH)  # 無い記録は何もしない
     assert not target.exists() and kept.exists()
 
 
-def test_remove_record_ignores_a_file_it_cannot_delete(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    target = record.writable_path(repo, "o/r", BRANCH)
-    record.put_outside(target, BRANCH, OUTSIDE)
+def test_remove_record_ignores_a_file_it_cannot_delete(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = _stored(main)
 
     def denied(*args: object, **kwargs: object) -> None:
         raise PermissionError("denied")
 
-    monkeypatch.setattr(record.os, "rename", denied)
-    record.remove_record(repo, "o/r", BRANCH)
+    monkeypatch.setattr(record.worker_paths, "remove_file", denied)
+    record.remove_record(main, "o/r", BRANCH)
     assert target.exists()
 
 
-def test_remove_record_restores_a_file_swapped_in_after_the_check(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    target = record.writable_path(repo, "o/r", BRANCH)
-    record.put_outside(target, BRANCH, OUTSIDE)
-    real_rename = record.os.rename
+def test_remove_record_keeps_a_file_swapped_in_while_reading(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = _stored(main)
+    real_read = record.worker_paths.read_bytes
 
-    def swapped_then_renamed(src: str, dst: str, **kwargs: object) -> None:
-        # 確かめた後、取り出す直前に、同じ利用者が同じ名前へ別のファイル（中身は記録と同じ）を置き換える
+    def swapped(wd: record.worker_paths.WorkDir, name: str, **kwargs: bool) -> object:
+        data = real_read(wd, name, **kwargs)
+        # 読んだ後に、同じ利用者が同じ名前へ別のファイル（中身は記録と同じ）を置き換える
         fresh = target.parent / "fresh"
-        fresh.write_bytes(target.read_bytes())
+        fresh.write_bytes(data or b"")
         fresh.chmod(0o600)
-        record.os.replace(fresh, target)
-        real_rename(src, dst, **kwargs)  # type: ignore[arg-type]
+        fresh.replace(target)
+        return data
 
-    monkeypatch.setattr(record.os, "rename", swapped_then_renamed)
-    swapped = target.read_bytes()
-    record.remove_record(repo, "o/r", BRANCH)
-    assert target.read_bytes() == swapped
-    # 取り出しに使った名前は残らない（`.lock` は書く側と消す側のロックのファイル）
-    assert sorted(p.name for p in target.parent.iterdir()) == [".lock", target.name]
+    monkeypatch.setattr(record.worker_paths, "read_bytes", swapped)
+    record.remove_record(main, "o/r", BRANCH)
+    assert target.exists()
 
 
-def test_remove_record_does_not_rename_a_file_it_cannot_confirm(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    target = record.writable_path(repo, "o/r", BRANCH)
-    record.put_outside(target, BRANCH, OUTSIDE)
+def test_remove_record_keeps_a_file_others_can_write(main: Path) -> None:
+    target = _stored(main)
     target.chmod(0o666)  # ほかの利用者が書き込めるファイルは、NDF の記録と確かめられない
-    monkeypatch.setattr(record.os, "rename", lambda *a, **k: pytest.fail("確かめられないファイルの名前を変えない"))
-    record.remove_record(repo, "o/r", BRANCH)
-    target.write_text("利用者のファイル", encoding="utf-8")
-    target.chmod(0o600)
-    record.remove_record(repo, "o/r", BRANCH)
-    assert target.read_text(encoding="utf-8") == "利用者のファイル"
+    record.remove_record(main, "o/r", BRANCH)
+    assert target.exists()
 
 
-def test_remove_record_skips_a_folder_others_can_write(repo: Path) -> None:
-    target = record.writable_path(repo, "o/r", BRANCH)
-    record.put_outside(target, BRANCH, OUTSIDE)
+def test_remove_record_skips_a_folder_others_can_write(main: Path) -> None:
+    target = _stored(main)
     target.parent.chmod(0o777)
     try:
-        record.remove_record(repo, "o/r", BRANCH)
+        record.remove_record(main, "o/r", BRANCH)
     finally:
         target.parent.chmod(0o755)
     assert target.exists()
 
 
-def test_remove_record_finishes_a_removal_left_by_an_interrupted_call(repo: Path) -> None:
-    target = record.writable_path(repo, "o/r", BRANCH)
-    record.put_outside(target, BRANCH, OUTSIDE)
-    left = target.parent / f".{target.name}.{'0' * 32}.removing"
-    target.rename(left)
-    record.remove_record(repo, "o/r", BRANCH)  # ブランチの記録の名前は空でも、残った取り出し中の記録を消す
-    assert sorted(p.name for p in target.parent.iterdir()) == [".lock"]
-
-
-def test_remove_record_puts_back_a_taken_file_that_is_not_a_record(repo: Path) -> None:
-    target = record.writable_path(repo, "o/r", BRANCH)
-    left = target.parent / f".{target.name}.{'0' * 32}.removing"
-    left.write_text("利用者のファイル", encoding="utf-8")
-    record.remove_record(repo, "o/r", BRANCH)
-    assert target.read_text(encoding="utf-8") == "利用者のファイル" and not left.exists()
-
-
-def test_remove_record_keeps_the_users_files_beside_the_records(repo: Path, tmp_path: Path) -> None:
-    target = record.writable_path(repo, "o/r", BRANCH)
-    record.put_outside(target, BRANCH, OUTSIDE)
+def test_remove_record_keeps_the_users_files_beside_the_records(main: Path, tmp_path: Path) -> None:
+    target = _stored(main)
     saved = target.read_bytes()
     beside, elsewhere = target.parent / "diagnosis.json", tmp_path / "diagnosis.json"
     beside.write_bytes(saved)
     elsewhere.write_bytes(saved)
-    record.remove_record(repo, "o/r", BRANCH)
+    record.remove_record(main, "o/r", BRANCH)
     assert not target.exists() and beside.read_bytes() == saved and elsewhere.read_bytes() == saved
+    assert sorted(p.name for p in target.parent.iterdir()) == [".lock", "diagnosis.json"]
 
 
-def test_a_write_without_create_does_not_bring_back_a_removed_record(repo: Path) -> None:
-    target = record.writable_path(repo, "o/r", BRANCH)
-    record.put_outside(target, BRANCH, OUTSIDE)
-    record.remove_record(repo, "o/r", BRANCH)
+def test_a_write_without_create_does_not_bring_back_a_removed_record(main: Path) -> None:
+    target = _stored(main)
+    record.remove_record(main, "o/r", BRANCH)
     assert record.put_check(target, BRANCH, _check(SHA_A, SHA_B), NoGit(), create=False) is False
     assert record.put_failure(target, BRANCH, record.FailField(1.0, "x"), create=False) is False
     assert not target.exists()
@@ -319,31 +305,30 @@ def test_a_write_without_create_does_not_bring_back_a_removed_record(repo: Path)
     assert record.put_failure(target, BRANCH, record.FailField(1.0, "x"), create=False) is True
 
 
-def test_remove_record_does_not_follow_a_linked_folder(repo: Path, tmp_path: Path) -> None:
+def test_remove_record_does_not_follow_a_linked_folder(main: Path, tmp_path: Path) -> None:
     elsewhere = tmp_path / "elsewhere"
     elsewhere.mkdir()
     name = f"{record.branch_key(BRANCH)}.json"
     (elsewhere / name).write_text('{"branch": "%s", "check": null, "outside": null, "failure": null}' % BRANCH, encoding="utf-8")
-    folder = record.writable_path(repo, "o/r", BRANCH).parent
-    folder.rmdir()
+    folder = record.base_record_path(main, "o/r", BRANCH).parent
+    folder.parent.mkdir(parents=True)
     folder.symlink_to(elsewhere)
-    record.remove_record(repo, "o/r", BRANCH)
+    record.remove_record(main, "o/r", BRANCH)
     assert (elsewhere / name).exists()
 
 
-def test_remove_record_keeps_a_file_that_is_not_the_branch_record(repo: Path) -> None:
-    target = record.writable_path(repo, "o/r", BRANCH)
+def test_remove_record_keeps_a_file_that_is_not_the_branch_record(main: Path) -> None:
+    target = _stored(main)
     target.write_text("利用者のファイル", encoding="utf-8")
-    record.remove_record(repo, "o/r", BRANCH)
+    record.remove_record(main, "o/r", BRANCH)
     assert target.read_text(encoding="utf-8") == "利用者のファイル"
     record.put_outside(target, "sprint/x-u9-other", OUTSIDE)
-    record.remove_record(repo, "o/r", BRANCH)
+    record.remove_record(main, "o/r", BRANCH)
     assert target.exists()
 
 
-def test_remove_record_takes_the_writers_lock(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    target = record.writable_path(repo, "o/r", BRANCH)
-    record.put_outside(target, BRANCH, OUTSIDE)
+def test_remove_record_takes_the_writers_lock(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = _stored(main)
     seen: list[Path] = []
 
     class Held:
@@ -357,7 +342,7 @@ def test_remove_record_takes_the_writers_lock(repo: Path, monkeypatch: pytest.Mo
             return None
 
     monkeypatch.setattr(record, "_file_lock", Held)
-    record.remove_record(repo, "o/r", BRANCH)
+    record.remove_record(main, "o/r", BRANCH)
     assert target.exists() and seen == [target]
 
 

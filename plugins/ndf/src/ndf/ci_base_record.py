@@ -12,7 +12,7 @@
 書く側と消す側はフォルダのロックを取る。書く側は一時ファイルから置き換える。記録を新しく作るのは `create` を真で呼ぶ書き手
 （ユニットのプランの確かめのステップ）だけで、一巡は既にある記録だけを更新する（クリーンアップが消した記録を作り直さない）。
 消す側は保存先をリンクをたどらずに開き、ほかの利用者が名前を差し替えられないことと、そのブランチの記録であることを確かめてから
-消す（`remove_record`）。確かめられないファイルは名前も変えない。
+名前を消す（`remove_record`）。確かめられないファイルには触れない。
 読む側はロックを取らず、フォルダも作らない。
 """
 
@@ -22,10 +22,7 @@ import enum
 import hashlib
 import json
 import os
-import re
-import stat
 import tempfile
-import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -210,80 +207,32 @@ def put_failure(path: Path, branch: str, field: FailField, create: bool = True) 
 def remove_record(cwd: Path, repo: str, branch: str) -> None:
     """ブランチ `branch` の記録を消す。無ければ何もしない。消せなくても上げない（ブランチのクリーンアップを止めない）。
 
-    書く側と同じロックの中で消す（ロックの後の一巡の書き込みは、記録が無ければ作らない。`_update`）。手順は次のとおり。
+    書く側と同じロックの中で消す（ロックの後の一巡の書き込みは、記録が無ければ作らない。`_update`）。消し方は
+    `units_wait._remove_records` と同じで、名前を変えずに確かめてから消す。
 
     1. 保存先を根から 1 要素ずつリンクをたどらずに開き（`worker_paths.open_workdir`）、保存先とその祖先の名前をほかの利用者が
        差し替えられないことを確かめる（`worker_paths.check_unshared`）。確かめられなければ何もしない
-    2. 前の呼び出しが中断して残した取り出し中の名前（`_TAKEN`）を、下の 4 と同じ規則で片付ける（中断した削除を、次の呼び出しで終える）
-    3. 名前を変える前に、記録のファイルが `branch` の記録かを確かめる（`_record_inode`）。確かめられなければ名前も変えない
-    4. 推測できない名前へ `os.rename` で取り出し、取り出したファイルが 3 で確かめたファイル（同じ inode）で、今も `branch` の
-       記録なら消す。違えば（確かめた後に同じ利用者が名前を差し替えた）元の名前へ上書きせずに戻す
+    2. 記録を、リンクをたどらずに開いた記述子で確かめて読む（`worker_paths.read_bytes(owned=True)`）。リンク数が 1 の通常の
+       ファイルで、呼んだ利用者が持ち、グループ・ほかの利用者・拡張 ACL が書き込みを許さず、中身の `branch` が `branch` のもの
+       だけを記録とみなす。読む前と後で名前の inode が変わっていれば消さない
+    3. `worker_paths.remove_file` で名前を消す（その直前にもリンクでないことを確かめる）
+
+    確かめてから消すまでの間に名前を差し替えられるのは、1 で確かめたとおり呼んだ利用者と root だけである。
     """
     path = base_record_path(cwd, repo, branch)
     try:
         with worker_paths.open_workdir(path.parent) as wd, _file_lock(Path(wd.path) / path.name):
             worker_paths.check_unshared(wd)
-            for left in _removing_names(wd, path.name):
-                _drop_or_put_back(wd, left, path.name, branch, None)
-            seen = _record_inode(wd, path.name, branch)
-            if seen is None:
+            before = worker_paths.entry_state(wd, path.name)
+            if before is None:
                 return
-            taken = f".{path.name}.{uuid.uuid4().hex}.removing"
-            os.rename(path.name, taken, src_dir_fd=wd.fd, dst_dir_fd=wd.fd)
-            _drop_or_put_back(wd, taken, path.name, branch, seen)
+            data = worker_paths.read_bytes(wd, path.name, owned=True)
+            after = worker_paths.entry_state(wd, path.name)
+            same = after is not None and (before.st_dev, before.st_ino) == (after.st_dev, after.st_ino)
+            if same and data is not None and _parsed(data).branch == branch:
+                worker_paths.remove_file(wd, path.name)
     except (OSError, worker_paths.EntryError, Timeout):  # noqa: NDF401 ファイル: 残った記録は使い捨てで、読む側の判断を壊さない
         return
-
-
-# 取り出し中の名前 `.<記録の名前>.<32 桁の 16 進>.removing`
-_TAKEN = r"\.{name}\.[0-9a-f]{{32}}\.removing"
-
-
-def _removing_names(wd: worker_paths.WorkDir, name: str) -> list[str]:
-    """開いた保存先 `wd` の、記録 `name` の取り出し中の名前。`O_PATH` の記述子は一覧を読めないので `.` を開き直す。"""
-    pattern = re.compile(_TAKEN.format(name=re.escape(name)))
-    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=wd.fd)
-    try:
-        return sorted(n for n in os.listdir(fd) if pattern.fullmatch(n))
-    finally:
-        os.close(fd)
-
-
-def _record_inode(wd: worker_paths.WorkDir, name: str, branch: str) -> Optional[tuple[int, int]]:
-    """`wd` の直下の `name` が `branch` の記録なら、その `(st_dev, st_ino)`。記録と確かめられなければ None。
-
-    リンクをたどらずに開いた記述子で確かめて読む（確かめたファイルと読んだファイルを同じにする）。記録とみなすのは、リンク数が 1 の
-    通常のファイルで、呼んだ利用者が持ち、グループとほかの利用者が書き込めず、中身の `branch` が `branch` のものだけである。
-    """
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=wd.fd)
-    except OSError:  # noqa: NDF401 ファイル: 無い・リンク・開けない名前は記録と確かめられない
-        return None
-    try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.geteuid() or st.st_mode & 0o022:
-            return None
-        with os.fdopen(fd, "rb", closefd=False) as f:
-            data = f.read()
-    finally:
-        os.close(fd)
-    return (st.st_dev, st.st_ino) if _parsed(data).branch == branch else None
-
-
-def _drop_or_put_back(wd: worker_paths.WorkDir, taken: str, name: str, branch: str, seen: Optional[tuple[int, int]]) -> None:
-    """取り出した `taken` が `branch` の記録（`seen` があればその inode）なら消し、違えば `name` へ戻す。
-
-    `name` が埋まっていれば上書きしない（`os.link` が `FileExistsError` で断り、`taken` を残す。次の呼び出しがまた戻しを試す）。
-    """
-    got = _record_inode(wd, taken, branch)
-    if got is not None and (seen is None or got == seen):
-        os.unlink(taken, dir_fd=wd.fd)
-        return
-    try:
-        os.link(taken, name, src_dir_fd=wd.fd, dst_dir_fd=wd.fd, follow_symlinks=False)
-    except FileExistsError:  # noqa: NDF401 ファイル: 埋まった名前は上書きせず、取り出した名前のまま次の呼び出しへ残す
-        return
-    os.unlink(taken, dir_fd=wd.fd)
 
 
 def _parsed(data: bytes) -> Record:
