@@ -335,6 +335,8 @@ def check_base_source(
     # (1) 準備で読んだ値を使い回す — 上の食い違いが起きる。(2) 確かめた URL を `git fetch` へ直接渡す — URL に含まれ得る
     # 認証情報がプロセスの引数に出て、部分クローンのフィルターなどリモートの設定も通らない。(3) `.git/config` を自分で読む —
     # `url.<base>.insteadOf` やインクルードを解かず、取得の実際の先と食い違う。(4) 確かめを省く — 上の理由で採れない。
+    # 読んでから取得するまでの間（続く Git の起動の間）に取得元を書き換えられるのは、作業場所の Git の設定を書ける人だけで、
+    # その人はフックなどで実行者の権限をすでに得られる。脅威の範囲の外なので、この間の食い違いは防がない。
     # ベースリポジトリが分からなければ一致しないので、取得元を読まない
     fetched = fetch_repo(g, remote) if target else None
     if not target or fetched is None or fetched.lower() != target.lower():
@@ -419,14 +421,11 @@ def synced_base(
         synced = sync(branch)
         return Based(synced, branch, synced.base, remote)
 
-    checked: list[str] = []
-
     def checked_sync(branch: str) -> worktree.SyncResult:
-        # `--base` がブランチでもコミットでも、取得したブランチの先頭から MVV とラウンドテストの設定を読むので、取得の前に
-        # 取得元を確かめる（#5108）。ブランチとして取得できずコミットへ戻ったときは、取得元が同じなので確かめ直さない
-        if not checked:
-            check_base_source(cfg, reader_for, g, remote, branch, "MVV とラウンドテストの設定を読む先")
-            checked.append(branch)
+        # `--base` がブランチでもコミットでも、取得したブランチの先頭から MVV とラウンドテストの設定を読むので、取得のたびに
+        # 直前で取得元を確かめる（#5108）。ブランチとして取得できずコミットへ戻ったときも、間に PR のマージ先を GitHub から
+        # 読むので、前の確かめを使い回さない（PR 5594 の r5-1。Git の起動が 1 回増えるのは、この戻る経路だけである）
+        check_base_source(cfg, reader_for, g, remote, branch, "MVV とラウンドテストの設定を読む先")
         return sync(branch)
 
     synced, base = worktree.fetch_base(g, cfg.base, remote, checked_sync, lambda: _merge_target(cfg, reader_for, open_window))

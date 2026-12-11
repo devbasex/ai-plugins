@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 import pytest
 
+from ndf.adapters import git
 from ndf.core.converge import worktree
 from ndf.domains.crossreview import reviewed_pr, threads
 from ndf.domains.crossreview.settings import DriveStopped
@@ -188,3 +189,29 @@ def test_window_from_open_window_is_used_to_read_the_target(tmp_path: Path, call
 
     reviewed_pr.synced_base(_cfg(tmp_path, base, follow_base), FakeGit(calls), _reader_for(calls), open_window)
     assert (opened, ("base", True) in calls) == ([1], True)
+
+
+def test_short_commit_checks_the_source_again_before_fetching_the_target(
+    tmp_path: Path, calls: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """短縮した SHA はまずブランチとして取得を試み、失敗したら PR のマージ先を読んで取得し直す。間に GitHub を読むので、取得し
+    直す前にも取得元を確かめ直す（PR 5594 の r5-1）。"""
+
+    class ShortGit(FakeGit):
+        def commit_named(self, base: str) -> Optional[str]:
+            self.calls.append(("commit_named", base))
+            return SHA
+
+    def sync(g: Any, head: str, remote: Optional[str] = None, base_branch: Optional[str] = None) -> worktree.SyncResult:
+        calls.append(("sync", head, remote, base_branch))
+        if base_branch == "abc1234":
+            raise git.GitError("ブランチでない")
+        return worktree.SyncResult("h0", "h1", 0, (), remote or "", TIP)
+
+    monkeypatch.setattr(worktree, "sync_worktree", sync)
+    got = reviewed_pr.synced_base(_cfg(tmp_path, "abc1234", False), ShortGit(calls), _reader_for(calls))
+    assert (got.branch, got.commit) == ("sprint/y", SHA)
+    checks = [i for i, c in enumerate(calls) if c[0] == "remote_repo"]
+    syncs = [i for i, c in enumerate(calls) if c[0] == "sync"]
+    # 取得の 2 回それぞれの直前に、取得元を読む
+    assert len(checks) == 2 and checks[0] < syncs[0] < checks[1] < syncs[1]
