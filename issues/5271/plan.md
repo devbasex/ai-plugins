@@ -109,21 +109,21 @@
 | 取り込み | Task 2 | 5271:1・5271:6・5271:8・5271:25・5271:26 | 720 | 2 | 重さの表（相手役の指摘の重さを severity_decide の表で決める） | 2 |  |
 | 判定役 | Task 3 | 5271:7 | 420 | 3 | 取り込み（行に保存した対象の種類と軸の値で表を引き直し、journal.py と review-criteria.json を同じく書き換える） | 3 |  |
 | 指示 | Task 4 | 5271:11・5271:12・5271:13・5271:17・5271:18 | 380 | 4 | 判定役（review-criteria.json の指示の文を判定役の単位の後に書き換える） | 5 |  |
-| 上限 | Task 5 | 5271:21・5271:22・5271:24 | 460 | 5 | 指示（review.schema.json と settings.py の読み取りを指示の単位が先に変える） | 7 |  |
-| 減らない停止 | Task 6 | 5271:23 | 420 | 5 | 判定役（判定役の確認の後に残った新規・再発の指摘を、判定役の単位が作る Checked の fresh・returned から受け取って数える）、指示（reviewing.py を指示の単位が先に書き換え、その後に停止の判定を足す） | 8 |  |
+| 上限 | Task 5 | 5271:21・5271:22・5271:24 | 460 | 5 | 指示（review.schema.json と settings.py の読み取りを指示の単位が先に変える） | 8 |  |
+| 減らない停止 | Task 6 | 5271:23 | 420 | 4 | 判定役（判定役の確認の後に残った新規・再発の指摘を、判定役の単位が作る Checked の fresh・returned から受け取って数える） | 6 |  |
 | 起票の候補 | Task 7 | 5271:20 | 300 | 3 | 取り込み（行の rule・tracks・topic を起票の候補と論点の判定に使う） | 4 |  |
-| 論点の Issue | Task 8 | 5271:19 | 620 | 4 | 起票の候補（topic_target・topic_issue_parts・append_body を使い、leftover.py の candidates を同じく触る） | 6 |  |
+| 論点の Issue | Task 8 | 5271:19 | 620 | 4 | 起票の候補（topic_target・topic_issue_parts・append_body を使い、leftover.py の candidates を同じく触る） | 7 |  |
 | 手順書と用語集 | Task 9 | 無し | 300 | 6 | 上限（上限の決め方を手順書に書く）、減らない停止（終わり方 stalled を手順書に書く）、論点の Issue（論点の Issue への寄せ方を手順書に書く） | 9 |  |
 
 ## 並列と直列
 
-| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
+| 実行順 | この実行順の単位 | 並列に進められる単位（互いに依存せず、同じファイルでも変更箇所が重ならない） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
 | 1 | 重さの表 | 重さの表: 無し | 無し |
 | 2 | 取り込み | 取り込み: 無し | 重さの表 → 取り込み: 相手役の指摘の重さを severity_decide の表で決める |
 | 3 | 判定役、起票の候補 | 判定役: 起票の候補、論点の Issue<br>起票の候補: 判定役、指示、上限、減らない停止 | 取り込み → 判定役: 行に保存した対象の種類と軸の値で表を引き直し、journal.py と review-criteria.json を同じく書き換える<br>取り込み → 起票の候補: 行の rule・tracks・topic を起票の候補と論点の判定に使う |
-| 4 | 指示、論点の Issue | 指示: 起票の候補、論点の Issue<br>論点の Issue: 判定役、指示、上限、減らない停止 | 判定役 → 指示: review-criteria.json の指示の文を判定役の単位の後に書き換える<br>起票の候補 → 論点の Issue: topic_target・topic_issue_parts・append_body を使い、leftover.py の candidates を同じく触る |
-| 5 | 上限、減らない停止 | 上限: 減らない停止、起票の候補、論点の Issue<br>減らない停止: 上限、起票の候補、論点の Issue | 指示 → 上限: review.schema.json と settings.py の読み取りを指示の単位が先に変える<br>判定役 → 減らない停止: 判定役の確認の後に残った新規・再発の指摘を、判定役の単位が作る Checked の fresh・returned から受け取って数える<br>指示 → 減らない停止: reviewing.py を指示の単位が先に書き換え、その後に停止の判定を足す |
+| 4 | 指示、減らない停止、論点の Issue | 指示: 減らない停止、起票の候補、論点の Issue<br>減らない停止: 指示、上限、起票の候補、論点の Issue<br>論点の Issue: 判定役、指示、上限、減らない停止 | 判定役 → 指示: review-criteria.json の指示の文を判定役の単位の後に書き換える<br>判定役 → 減らない停止: 判定役の確認の後に残った新規・再発の指摘を、判定役の単位が作る Checked の fresh・returned から受け取って数える<br>起票の候補 → 論点の Issue: topic_target・topic_issue_parts・append_body を使い、leftover.py の candidates を同じく触る |
+| 5 | 上限 | 上限: 減らない停止、起票の候補、論点の Issue | 指示 → 上限: review.schema.json と settings.py の読み取りを指示の単位が先に変える |
 | 6 | 手順書と用語集 | 手順書と用語集: 無し | 上限 → 手順書と用語集: 上限の決め方を手順書に書く<br>減らない停止 → 手順書と用語集: 終わり方 stalled を手順書に書く<br>論点の Issue → 手順書と用語集: 論点の Issue への寄せ方を手順書に書く |
 
 ## リファクタリングの時機
