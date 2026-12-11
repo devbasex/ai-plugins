@@ -690,7 +690,7 @@ plugins/ndf/
 - GitHub の認証の値（`github.TOKEN_ENV`）と `GIT_CONFIG_*` は、`env_pass` に載っていても渡さない
 - cross-review のテストと静的解析の `test.env_allow`（`*` の前方一致を許す）は読まない
 
-手順の標準出力と標準エラーは、`subprocess.DEVNULL` へ捨てる。文字に直さないので、読めない文字コードの出力で `UnicodeDecodeError` が起きることも無い。手順が失敗したときの停止の理由は、手順の名前・失敗の種類・終了コードか制限の秒数と、固定の案内だけにする。手順の出力、コマンドの引数、例外の原文は、停止の理由にも、`StepFailed` の例外のつながり（`__cause__`・`__context__`）にも残さない。手順はホームディレクトリの資格情報のファイルを読めるので、その値が出力や引数に入っても、名前や形で伏せる規則では見分けられないためである。固定の案内は、`ndf release-steps assemble` を打った利用者か AI に向けた次の文である。「リリースの手順には資格情報を環境変数で渡さない。公開やトークンを使う処理は、版上げの PR のマージ後に動く CI のワークフローへ移す。非機密の設定は .ndf/release.json の env_pass に名前を足す。原因は、手順のコマンドを手元で打って確かめる（release-steps.md の「資格情報を使う処理」）」。NDF は失敗の原因が資格情報かどうかを見分けないので、どの失敗にも同じ案内を添える。
+手順の標準出力と標準エラーは、`subprocess.DEVNULL` へ捨てる。文字に直さないので、読めない文字コードの出力で `UnicodeDecodeError` が起きることも無い。手順が失敗したときの停止の理由は、手順の名前・失敗の種類・終了コードか制限の秒数と、固定の案内だけにする。手順の出力、コマンドの引数、例外の原文は、停止の理由にも、`StepFailed` の例外のつながり（`__cause__`・`__context__`）にも残さない。手順はホームディレクトリの資格情報のファイルを読めるので、その値が出力や引数に入っても、名前や形で伏せる規則では見分けられないためである。固定の案内は、`ndf release-steps assemble` を打った利用者か AI に向けた次の文である。「リリースの手順には資格情報を環境変数で渡さない。公開やトークンを使う処理は、版上げの PR のマージ後に動く CI のワークフローへ移す。非機密の設定は .ndf/release.json の env_pass に名前を足す。原因を手元で確かめるのは、資格情報も外部への書き込みも伴わないと確かめた手順だけにし、組み立てと同じく絞った環境（env -i で、テストのコマンドに要る変数と env_pass の変数だけを渡す）で打つ。公開や認証を伴う処理は、承認を経た CI で確かめる（release-steps.md の「資格情報を使う処理」）」。NDF は失敗の原因が資格情報かどうかを見分けないので、どの失敗にも同じ案内を添える。
 
 この設計が絞るのは環境変数だけである。手順は `HOME`（列 `test_command` が真）を受け取るので、ホームディレクトリの資格情報のファイルと Git の認証ヘルパーはこれまでどおり読める。NDF はファイルの秘密に関与しない（プロジェクト MVV の Value 12）ので制限せず、設計書の「人へ残す判断」に載せる。
 
@@ -704,12 +704,14 @@ plugins/ndf/
 | `Trusted` | `domains/release/trusted_steps.py` | 変更 | フィールド `env_pass: tuple[str, ...]` を足す | `--prs` で `run.decl` から読んだ `env_pass` を持つ |
 | `run_steps` | 同上 | 変更 | `run_steps(root: Path, decl: NdfSettings, facts: Facts, passed: Sequence[str]) -> set[str]` | 今と同じく設定の順に手順を流し、各手順の `run_step` に `passed` を渡す |
 | `_pulled_steps` | 同上 | 変更 | 変えない | `trusted.env_pass` を `run_steps` へ渡す |
-| `_span` | `domains/release/assemble.py` | 変更 | `_span(...) -> tuple[str, str, Optional[str], Optional[str]]`（4 つ目に本番の SHA） | `base` で、`base` の参照と本番ブランチの参照を 1 回の `git rev-parse` で解決し、両方の SHA を返す。ほかの方式は 4 つ目を None にする |
+| `_Span` | `domains/release/assemble.py` | 変更 | フィールド `production: Optional[str] = None` を末尾に足す（既定値があるので、3 つの値で作る今の呼び出しはそのまま） | 範囲の情報に、組み立てで `env_pass` を読む本番の SHA を持たせる。`base` だけが値を持つ |
+| `_span` | 同上 | 変更 | `_span(repo_git: Git, target: Target, kind: SpanKind) -> _Span`（これまでの 3 つの値の組から `_Span` に替える） | `base` で、`base` の参照と本番ブランチの参照を `rev_parse_all` の 1 回で解決し、`production` に本番の SHA を入れる。ほかの方式は `production` を None にする |
+| `collect` と `assemble` の `_span` の呼び出し | 同上 | 変更 | 変えない | `collect` は `shown, until, fork = _span(...)` の展開をやめ、`span = _span(...)` を受けて `span.shown`・`span.until` を使い、`_facts` へ `span` をそのまま渡す。`assemble` は `_Span(*_span(...))` を `_span(...)` に替える。承認資料を集める `collect` は `production` を使わない |
 | `steps_passed` | 同上 | 新設 | `steps_passed(kind: SpanKind, decl: NdfSettings, repo_git: Git, production: Optional[str]) -> tuple[str, ...]` | PR を入れない組み立てで、上の表の設定から `env_pass` を取り出す。`trunk` は `decl`（本番の SHA の作業場所の設定）、`units`・`base` は `production`（固定した SHA）を `load_at` で読む |
 | `_write` | 同上 | 変更 | `_write(root: Path, decl: NdfSettings, read: _Read, passed: Sequence[str]) -> list[str]` | `passed` を `run_steps` へ渡す。`_build` は、設定の手順が段階にあるときだけ `steps_passed` を呼ぶ |
-| `Git.rev_parse_all` | `adapters/git.py` | 新設 | `rev_parse_all(*refs: str) -> list[str]` | 複数の参照を 1 回の `git rev-parse` でコミットの完全な SHA へ解決する。1 つでも解決できなければ `GitError` |
+| `Git.rev_parse_all` | `adapters/git.py` | 新設 | `rev_parse_all(*refs: str) -> list[str]` | 複数の参照を 1 回の `git rev-parse --revs-only --end-of-options <参照 1>^{commit} <参照 2>^{commit} …` でコミットの完全な SHA へ解決し、渡した順に返す。終了コードが 0 で、標準出力が渡した参照と同じ数の行で、どの行も完全な SHA（`FULL_SHA`）のときだけ成功とし、それ以外は `GitError` |
 
-シグネチャを変える理由: `step_env` はこれまで除外の規則で、渡す名前を受けなかった。許可リストに替えると、`env_pass` の名前を引数で受ける必要がある。`run_step`・`run_steps`・`_write` は、`env_pass` を手順ごとに読み直さず、組み立ての起点を固定する所で 1 回だけ読んで渡すために引数を足す。`run_steps` を呼ぶのは `assemble._write` と `trusted_steps._pulled_steps` の 2 か所である（`grep -rn 'run_steps\|run_step(' plugins/ndf/src/ndf/domains/release`）。`_span` は、`base` の本番の SHA を開始時に固定するために戻り値を足す。
+シグネチャを変える理由: `step_env` はこれまで除外の規則で、渡す名前を受けなかった。許可リストに替えると、`env_pass` の名前を引数で受ける必要がある。`run_step`・`run_steps`・`_write` は、`env_pass` を手順ごとに読み直さず、組み立ての起点を固定する所で 1 回だけ読んで渡すために引数を足す。`run_steps` を呼ぶのは `assemble._write` と `trusted_steps._pulled_steps` の 2 か所である（`grep -rn 'run_steps\|run_step(' plugins/ndf/src/ndf/domains/release`）。`_span` は、`base` の本番の SHA を開始時に固定して範囲の情報と一緒に渡すために、戻り値を `_Span` に替える。
 
 - `run_step`
   - 事後条件: `StepFailed` の文は、手順の名前・失敗の種類・終了コードか秒数・固定の案内だけからなる。手順の出力、コマンドの引数（`{version}` を置き換えた後のものを含む）、例外の文字列を含まない。`StepFailed` の `__cause__` と `__context__` は None である
@@ -732,7 +734,20 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `step_env` の絞り込み | `testing.slots.allowed_env` | `grep -n 'def allowed_env' plugins/ndf/src/ndf/testing/slots.py` | 列 `test_command` が真の名前を残す部分だけ使う（`allow` は渡さない）。`allow` の `*` は前方一致なので、`env_pass` の完全一致は `step_env` で足す |
 | `env_pass` の読み込み | `ndf_settings.load_at`（コミットの設定を 1 回の起動で読む）と `ndf_settings.load`（作業場所の設定） | `grep -n 'def load_at\|def load' plugins/ndf/src/ndf/domains/release/ndf_settings.py` | 使う。`trunk` と `--prs` はすでに読んだ結果の `raw` から取り出し、git を呼び直さない |
-| `rev_parse_all` | `Git.rev_parse`（1 つの参照を解決する） | `grep -n 'def rev_parse' plugins/ndf/src/ndf/adapters/git.py` | 同じ検証（完全な SHA か）を複数の参照へ広げる。`rev_parse` は `--verify` で 1 つしか受けないので、新設する |
+| `rev_parse_all` | `Git.rev_parse`（`--verify --quiet --end-of-options` で 1 つの参照を解決する） | `grep -n 'def rev_parse' plugins/ndf/src/ndf/adapters/git.py` と、git 2.53.0 での実測（下の表） | 完全な SHA かの検証だけを共有する。`--verify` は参照を 1 つしか受けないので、引数を変えて新設する |
+
+`git rev-parse` に参照を 2 つ渡したときの振る舞いを、git 2.53.0 で確かめた結果は次のとおりである。`rev_parse_all` は表の 4 行目の形（`--revs-only --end-of-options`）を使い、出力の行数と形で失敗を見分ける。
+
+| 引数 | 終了コード | 標準出力 |
+| --- | --- | --- |
+| `--verify A^{commit} B^{commit}` | 128 | 無し（「Needed a single revision」） |
+| `--end-of-options A^{commit} B^{commit}`（`--verify` を外しただけ） | 0 | `--end-of-options` の行と SHA 2 行。SHA の列として扱えない |
+| `A^{commit} 無い参照^{commit} B^{commit}` | 128 | 解決できた分の SHA と、解決できない参照の文字列が途中まで出る |
+| `--revs-only --end-of-options A^{commit} B^{commit}` | 0 | SHA 2 行（引数の順） |
+| `--revs-only --end-of-options A^{commit} 無い参照^{commit}` | 0 | SHA 1 行だけ。解決できない参照は黙って落ちる |
+| `--revs-only --end-of-options -x^{commit} B^{commit}`（`-` で始まる参照） | 0 | 何も出ない |
+
+表の最後の 2 行のとおり、終了コードが 0 でも参照が落ちることがあるので、行数が渡した参照の数と同じであることと、各行が完全な SHA であることを必ず確かめる。
 
 ### 単体テストの観点
 
@@ -741,6 +756,8 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `step_env` | 列 `test_command` が真の変数（`HOME`・`PATH`・`LC_ALL` など）と、`passed` の `NODE_EXTRA_CA_CERTS` が渡る | `passed` が空なら、列 `test_command` が真の変数だけ | `REDMINE_API_KEY`・`NPM_TOKEN`・表に無い資格情報は `passed` に無ければ渡らない。`passed` の `NPM_*` は `NPM_TOKEN` を許さない。`GH_TOKEN`・`GIT_CONFIG_COUNT` は `passed` に載せても渡らない |
+| `rev_parse_all` | 2 つの参照が引数の順の SHA 2 行になる | 無し | 無い参照・`-` で始まる参照を混ぜると、終了コードが 0 でも行数が足りず `GitError` になる。`git` の出力に `--end-of-options` の行が混ざる形を使わない |
+| `collect`（承認資料の収集） | `trunk`・`base` で、`_span` が `_Span` を返すようになっても、今と同じ資料が集まる（今のテストのまま通る） | 無し | 無し |
 | `steps_passed`・`_span`・リリースの組み立て | 4 つの方式で、本番の固定した SHA の `env_pass` が手順に渡る（差し替えた `run_step` が受けた `passed` で確かめる）。`trunk` と `--prs` で git の起動が今と同じ数 | `units`・`base` で設定の手順が段階に無ければ、git の起動が増えない。`base` で、組み立ての途中に本番ブランチの参照を別のコミットへ動かしても、開始時の SHA の `env_pass` が渡る | `units`・`base` で、組み立ての作業場所の `env_pass` にだけ足した変数は渡らない。本番の `test.env_allow` にだけ載せた変数（`NPM_*` を含む）は渡らない |
 | `run_step`（失敗の文） | 3 つの失敗の経路で、文が手順の名前・失敗の種類・終了コードか秒数・固定の案内だけになる | 無し | `subprocess.run` を差し替え、秘密の値を含む `OSError`・`TimeoutExpired` を送出させても、`StepFailed` の文・`__cause__`・`__context__` に値が無い。`subprocess.run` に渡る `stdout`・`stderr` が `DEVNULL` で、`text` を指定しない |
 | `env_pass` | 渡した設定の `raw` の値を返し、git を呼ばない | 無し | キーが無いときは空。`*` を含む要素と名前の形に合わない要素を除く |
@@ -755,4 +772,4 @@ plugins/ndf/
 | --- | --- | --- |
 | `skills/development-workflow/references/issue-trackers.md` | 「ラッパーを通さずに会話を始める」と「次のプロセスは API キーを持たない」を、「キーを入れたシェルから始めれば、ラッパーの会話・レーン・作業を任せた AI でもチケットを読み書きできる」に書き直す。キーがあっても、書き込んでよいのは共通原則 C8（GitHub Issues と `issues.primary` で設定した課題管理を除く外部の課題管理への書き込みは、人の承認が要る）を満たすときだけだと書く | 1 |
 | `skills/development-workflow/references/relay.md`・`relay-background.md` | 接続と承認待ちの案内を、`ndf relay ls` の各行の `attach` を打つ形に書き直す。自分で `tmux attach` を打つと端末の環境がサーバーへ送られることを書く | 2 |
-| `skills/release/references/release-steps.md` | 「資格情報を使う処理」の節を足す。リリースの手順には、どの組み立て方式でも資格情報が環境変数で渡らないこと。社内 CA やプロキシなど非機密の設定は、本番ブランチの `.ndf/release.json` の `env_pass` に名前を 1 つずつ足せば渡ること（`*` は使えない。`test.env_allow` の名前は渡らない）。手順が失敗したときの停止の理由には出力が載らないので、原因は手順のコマンドを手元で打って確かめること。公開やトークンを使う確かめは、版上げの PR のマージ後に本番の SHA で動く CI のワークフローに置くこと。`env_pass` には資格情報を書かないこと（NDF は値を見て見分けない）。手順は `HOME` のファイルの資格情報を読めるので、組み立てで流す手順にファイルの資格情報を使わせないこと。手順は設定に書いた順に流れ、`writes` の外を変えた手順があればコミットとパッチの作成の前に止まること（今と同じ）を書く | 3 |
+| `skills/release/references/release-steps.md` | 「資格情報を使う処理」の節を足す。リリースの手順には、どの組み立て方式でも資格情報が環境変数で渡らないこと。社内 CA の指定や認証情報を含まないプロキシの指定（`NO_PROXY`、ユーザー名とパスワードを含まない `HTTPS_PROXY`）など非機密の設定は、本番ブランチの `.ndf/release.json` の `env_pass` に名前を 1 つずつ足せば渡ること（`*` は使えない。`test.env_allow` の名前は渡らない）。プロキシの URL のように、組み立てを動かす環境によっては値に認証情報が入る変数名は、`env_pass` に書かないこと（NDF は名前が一致すれば値をそのまま渡し、値の中身は確かめない）。手順が失敗したときの停止の理由には出力が載らない。原因を手元で確かめるのは、資格情報も外部への書き込みも伴わないと確かめた手順だけにし、`env -i` でテストのコマンドに要る変数と `env_pass` の変数だけを渡して、組み立てと同じく絞った環境で打つこと。公開や認証を伴う処理は、通常のシェルで打ち直さず、承認を経た CI で確かめること。公開やトークンを使う確かめは、版上げの PR のマージ後に本番の SHA で動く CI のワークフローに置くこと。`env_pass` には資格情報を書かないこと（NDF は値を見て見分けない）。手順は `HOME` のファイルの資格情報を読めるので、組み立てで流す手順にファイルの資格情報を使わせないこと。手順は設定に書いた順に流れ、`writes` の外を変えた手順があればコミットとパッチの作成の前に止まること（今と同じ）を書く | 3 |

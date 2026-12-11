@@ -37,7 +37,7 @@
 | `plugins/ndf/tests/domains/release/test_release_files.py`・`test_release_assemble.py`・`test_release_assemble_pulls.py` | `run_step` の直接の呼び出しと差し替え関数を新しいシグネチャ（4 つ目の引数 `passed`）に直す。差し替え関数は受けた `passed` を記録して確かめる |
 | `plugins/ndf/skills/development-workflow/references/issue-trackers.md` | キーを持つ会話の始め方と、書き込みの規則（共通原則 C8）を書き直す |
 | `plugins/ndf/skills/development-workflow/references/relay.md`・`relay-background.md` | 接続と承認待ちの案内を `ndf relay ls` の `attach` を打つ形にする |
-| `plugins/ndf/skills/release/references/release-steps.md` | 「資格情報を使う処理」の節を足す。リリースの手順には資格情報が環境変数で渡らないこと、公開やトークンを使う確かめはマージ後の CI に置くこと、非機密の設定は `env_pass` に名前を 1 つずつ足し資格情報は書かないこと、手順は `HOME` のファイルの資格情報を読めること、失敗の原因は手順のコマンドを手元で打って確かめることを書く |
+| `plugins/ndf/skills/release/references/release-steps.md` | 「資格情報を使う処理」の節を足す。リリースの手順には資格情報が環境変数で渡らないこと、公開やトークンを使う確かめはマージ後の CI に置くこと、非機密の設定は `env_pass` に名前を 1 つずつ足し、資格情報と値に認証情報が入りうる変数名は書かないこと、手順は `HOME` のファイルの資格情報を読めること、失敗の原因を手元で確かめるのは資格情報も外部への書き込みも伴わない手順だけで、組み立てと同じく絞った環境で打ち、公開や認証を伴う処理は承認を経た CI で確かめることを書く |
 
 ## タスク分解
 
@@ -141,23 +141,24 @@
 ### Task 10: リリースの手順へ渡す環境を、テストのコマンドに要る変数と、本番で宣言した非機密の設定だけに絞る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/release/ndf_settings.py`（`env_pass`・`step_env`・`run_step`）、`plugins/ndf/src/ndf/domains/release/trusted_steps.py`（`Trusted`・`run_steps`・`_pulled_steps`）、`plugins/ndf/src/ndf/domains/release/assemble.py`（`steps_passed`・`_span`・`_write`・`_build`）、`plugins/ndf/src/ndf/adapters/git.py`（`Git.rev_parse_all`）、`plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`、`plugins/ndf/skills/release/schemas/release.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/tests/domains/release/test_release_steps_cli.py`、`plugins/ndf/tests/domains/release/test_release_files.py`、`plugins/ndf/tests/domains/release/test_release_assemble.py`、`plugins/ndf/tests/domains/release/test_release_assemble_pulls.py`
-- **変更内容:** リリースの組み立てで流す設定の手順に、資格情報を環境変数で渡さないようにする。手順に要る非機密の設定（社内 CA の `NODE_EXTRA_CA_CERTS`、プロキシなど）は、`.ndf/release.json` に足すキー `env_pass` に名前を 1 つずつ書いて渡す。`*` の前方一致は使えず、テストと静的解析の `test.env_allow` は読まない。渡す環境の規則はどの組み立て方式でも同じで、`env_pass` を読む設定だけが方式ごとに違う。
+- **変更内容:** リリースの組み立てで流す設定の手順に、資格情報を環境変数で渡さないようにする。手順に要る非機密の設定（社内 CA の `NODE_EXTRA_CA_CERTS`、認証情報を含まないプロキシの指定の `NO_PROXY` など）は、`.ndf/release.json` に足すキー `env_pass` に名前を 1 つずつ書いて渡す。`*` の前方一致は使えず、テストと静的解析の `test.env_allow` は読まない。渡す環境の規則はどの組み立て方式でも同じで、`env_pass` を読む設定だけが方式ごとに違う。
 
   | 組み立て方式 | 方式の意味 | `env_pass` を読む設定 |
   | --- | --- | --- |
   | `trunk` | PR を入れずに、本番ブランチの SHA から版上げの PR を組む | 本番の SHA から作った一時の作業場所で `_write` が今も読む設定 |
   | `--prs` | `trunk` のプロジェクトで、承認済みのスプリントの PR を入れて組む | 本番の SHA を `load_at` で今も読む設定（`run.decl`） |
   | `units`（`release_branch`） | リリースブランチの内容から組む | 固定済みの本番の SHA（`pins.production`）。組み立ての作業場所は承認の前の内容なので読まない |
-  | `base`（`merge_base_branch`） | マージ先のブランチの内容から組む | 組み立ての開始時に `_span` が `base` の参照と同じ 1 回の `git rev-parse` で固定した本番の SHA。後から参照を読み直さない |
+  | `base`（`merge_base_branch`） | マージ先のブランチの内容から組む | 組み立ての開始時に `_span` が `base` の参照と同じ 1 回の `git rev-parse`（`rev_parse_all`）で固定し、範囲の情報 `_Span` の `production` に持たせた本番の SHA。後から参照を読み直さない |
 
   - `step_env` は、`testing.slots.allowed_env` で列 `test_command` が真の変数を残し、`env_pass` に名前が完全一致する変数を足し、GitHub の認証の値と `GIT_CONFIG_*` を除く
   - `env_pass` は組み立ての起点で 1 回だけ取り出し（`steps_passed`・`Trusted`）、`_write`・`run_steps`・`run_step` へ引数で渡す
+  - `_span` の戻り値を 3 つの値の組から `_Span` に替え、`_Span` に既定値つきのフィールド `production` を足す。承認資料を集める `collect` の `shown, until, fork = _span(...)` の展開と、`assemble` の `_Span(*_span(...))` も直す。`rev_parse_all` は `--revs-only --end-of-options` で参照を渡し、終了コードに加えて出力の行数と各行が完全な SHA であることを確かめる（詳細設計書の実測の表）
   - 手順を流す順番（設定に書いた順）と、`writes` の外を変えた手順で止める動きは変えない
   - `run_step` は、手順の標準出力と標準エラーを `subprocess.DEVNULL` へ捨て、文字に直さない。起動できない・時間切れ・終了コードが 0 でない、のどの失敗でも、手順の名前・失敗の種類・終了コードか秒数と固定の案内だけを `StepFailed` の文にし、`except` の外で送出して元の例外を `__cause__`・`__context__` に残さない。案内の相手は `ndf release-steps assemble` を打った利用者か AI で、文は詳細設計書の「リリースの手順へ渡す環境」にある
-  - `release-steps.md` に「資格情報を使う処理」の節を足す。公開やトークンを使う確かめはマージ後の CI に置くこと、非機密の設定は `env_pass` に名前を 1 つずつ足すこと、`env_pass` に資格情報を書かないこと、手順は `HOME` のファイルの資格情報を読めること、失敗の原因は手順のコマンドを手元で打って確かめることを書く
+  - `release-steps.md` に「資格情報を使う処理」の節を足す。公開やトークンを使う確かめはマージ後の CI に置くこと、非機密の設定は `env_pass` に名前を 1 つずつ足すこと、`env_pass` に資格情報と、値に認証情報が入りうる変数名（認証つきのプロキシの URL など）を書かないこと、手順は `HOME` のファイルの資格情報を読めること、失敗の原因を手元で確かめるのは資格情報も外部への書き込みも伴わない手順だけで、組み立てと同じく絞った環境（`env -i`）で打つこと、公開や認証を伴う処理は承認を経た CI で確かめることを書く
   - 絞るのは環境変数だけで、ホームディレクトリの資格情報のファイルは制限しない。NDF はファイルの秘密に関与しないと、プロジェクト MVV の Value 12 が定めているためである
 - **満たす受け入れ条件:** 無し（要求仕様の非機能の条件「セキュリティ」を満たす）
-- **進め方:** 次を先にテストに書く。4 つの組み立て方式で、本番の固定した SHA の `env_pass` の変数（`NODE_EXTRA_CA_CERTS` など）と列 `test_command` が真の変数だけが手順に渡ること（差し替えた `run_step` が受けた `passed` で確かめる）。`REDMINE_API_KEY`・`NPM_TOKEN`・表に無い資格情報は渡らず、本番の `test.env_allow` に `NPM_*` があっても `NPM_TOKEN` が渡らないこと。`env_pass` の `*` は何も許さないこと。GitHub の認証の値と `GIT_CONFIG_*` は `env_pass` に載せても渡らないこと。`units`・`base` で組み立ての作業場所の `env_pass` にだけ足した変数は渡らないこと。`base` で組み立ての途中に本番ブランチの参照を動かしても、開始時の SHA の `env_pass` が渡ること。`trunk` と `--prs` で git の起動が増えないこと。`subprocess.run` を差し替え、秘密の値を含む `OSError`・`TimeoutExpired` を送出させても、`StepFailed` の文・`__cause__`・`__context__` に値が無く、固定の案内が付くこと。`subprocess.run` に渡る出力の先が `DEVNULL` であること。既存の `test_release_files.py`・`test_release_assemble.py`・`test_release_assemble_pulls.py` の `run_step` の呼び出しと差し替え関数は、新しいシグネチャに直す。手順の順番と `writes` の外の変化で止まる動きは、それらのテストのまま通ることを確かめる
+- **進め方:** 次を先にテストに書く。4 つの組み立て方式で、本番の固定した SHA の `env_pass` の変数（`NODE_EXTRA_CA_CERTS` など）と列 `test_command` が真の変数だけが手順に渡ること（差し替えた `run_step` が受けた `passed` で確かめる）。本番の `env_pass` に指定していない `REDMINE_API_KEY`・`NPM_TOKEN`・表に無い資格情報は渡らないこと。本番の `test.env_allow` に `NPM_*` を指定しても `NPM_TOKEN` は渡らないこと。`env_pass` に名前を書いた変数は、名前が完全一致すれば値を確かめずに渡ること（資格情報かどうかを NDF は見分けない。書かないことは手順書で案内する）。`env_pass` の `*` は何も許さないこと。GitHub の認証の値と `GIT_CONFIG_*` は `env_pass` に載せても渡らないこと。`units`・`base` で組み立ての作業場所の `env_pass` にだけ足した変数は渡らないこと。`base` で組み立ての途中に本番ブランチの参照を動かしても、開始時の SHA の `env_pass` が渡ること。`trunk` と `--prs` で git の起動が増えないこと。`rev_parse_all` が無い参照と `-` で始まる参照を混ぜると、終了コードが 0 でも `GitError` になること。承認資料を集める `collect` が `trunk`・`base` で今と同じ資料を返すこと（既存のテストのまま通ること）。`subprocess.run` を差し替え、秘密の値を含む `OSError`・`TimeoutExpired` を送出させても、`StepFailed` の文・`__cause__`・`__context__` に値が無く、固定の案内が付くこと。`subprocess.run` に渡る出力の先が `DEVNULL` であること。既存の `test_release_files.py`・`test_release_assemble.py`・`test_release_assemble_pulls.py` の `run_step` の呼び出しと差し替え関数は、新しいシグネチャに直す。手順の順番と `writes` の外の変化で止まる動きは、それらのテストのまま通ることを確かめる
 
 ## レビューの単位
 
