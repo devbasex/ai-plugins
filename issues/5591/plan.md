@@ -31,7 +31,7 @@
 | `plugins/ndf/contracts/domains/env.json` | 列 `tmux_arg` を消し、列 `child` の説明に止めてよい 2 つの理由を書く |
 | `plugins/ndf/docs/contracts/env.md` | `ndf check --write-spec` で作り直す |
 | `plugins/ndf/src/ndf/domains/release/ndf_settings.py` | `EnvAllow`・`release_env_allow` を新設し、`step_env`・`run_step`（どちらもシグネチャを変える）を変える |
-| `plugins/ndf/src/ndf/domains/release/trusted_steps.py`・`domains/release/assemble.py` | 許可リストを `steps_allow` で決め、`Trusted`・`run_steps`・`_write`・`_pulled_steps` で `writes` が空の手順へだけ渡す。`tree_snapshot` を新設し、資格情報を受け取った手順の前後で作業場所全体のツリーの指紋を比べ、変われば手順の名前だけを示して止める |
+| `plugins/ndf/src/ndf/domains/release/trusted_steps.py`・`domains/release/assemble.py` | 許可リストを `steps_allow` で決め、`writes` が空の手順へだけ渡す。`run_checks` を新設し、`writes` が空の手順を、生成の手順の後、載せる内容（`trunk` のコミット・`--prs` のパッチ）を確定させてから流す（`_build`・`_pulled_steps`） |
 | `plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`・`skills/release/schemas/release.schema.json`・`contracts/domains/ndf-files.json` | リリースの設定にキー `env_allow` を足す |
 | `plugins/ndf/docs/contracts/ndf-settings.md` | `ndf check --write-spec` で作り直す |
 | `plugins/ndf/skills/development-workflow/references/issue-trackers.md` | キーを持つ会話の始め方と、書き込みの規則（共通原則 C8）を書き直す |
@@ -137,12 +137,12 @@
 - **満たす受け入れ条件:** 5591:7
 - **進め方:** 6 つの起動の形で、関数を通して消えた変数の集合と一覧の行の変数の集合が等しく、どの行にも理由があることを先にテストに書く。止め方の値を足して生成を直さないと `CheckError` になることも書く
 
-### Task 10: リリースの手順へ渡す環境を、既定ブランチの許可リストで絞る
+### Task 10: リリースの手順へ渡す環境を、本番ブランチの許可リストで絞る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/release/ndf_settings.py`（`EnvAllow`・`release_env_allow`・`step_env`・`run_step`）、`plugins/ndf/src/ndf/domains/release/trusted_steps.py`（`Trusted`・`run_steps`・`tree_snapshot`・`_pulled_steps`）、`plugins/ndf/src/ndf/domains/release/assemble.py`（`_write` と `Trusted` を作る所）、`plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`、`plugins/ndf/skills/release/schemas/release.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/tests/domains/release/test_release_steps_cli.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py`、`plugins/ndf/tests/route/test_lint.py`
-- **変更内容:** リリースの設定にキー `env_allow` を足し、リリースの手順には列 `test_command` が真の変数と既定ブランチの `env_allow` に完全一致する変数だけを渡す。GitHub の認証の値と `GIT_CONFIG_*` は載っていても渡さない。許可リストは、組み立てが本番のコミットからすでに読んでいる設定から取り出し（git を読み直さない）、各手順へ渡す。資格情報は、手順のコマンドと実行するコードが本番のコミットに固定された `--prs` と `trunk` にだけ渡し、`units`・`base` には渡さない（失敗したら移行の案を案内する）。資格情報は `writes` が空の手順にだけ渡し、その手順の前後で作業場所全体のツリーの指紋（`add --all` の後の `write-tree`）を比べ、変われば手順の名前だけを示して止める（NDF は値を読まない。価値 12）。失敗の文は、標準エラーを伏せてから切り詰める。生成する `ndf-settings.md` を作り直し、手順書に足し方と、`test.env_allow` へ足さないことを書く
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/release/ndf_settings.py`（`EnvAllow`・`release_env_allow`・`step_env`・`run_step`）、`plugins/ndf/src/ndf/domains/release/trusted_steps.py`（`Trusted`・`run_steps`・`run_checks`・`_pulled_steps`）、`plugins/ndf/src/ndf/domains/release/assemble.py`（`_build`・`_write` と `Trusted` を作る所）、`plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`、`plugins/ndf/skills/release/schemas/release.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/tests/domains/release/test_release_steps_cli.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py`、`plugins/ndf/tests/route/test_lint.py`
+- **変更内容:** リリースの設定にキー `env_allow` を足し、リリースの手順には列 `test_command` が真の変数と、本番ブランチの固定した SHA の `env_allow` に完全一致する変数だけを渡す（GitHub の既定ブランチの設定は読まない）。GitHub の認証の値と `GIT_CONFIG_*` は載っていても渡さない。許可リストは、組み立てが本番のコミットからすでに読んでいる設定から取り出し（git を読み直さない）、各手順へ渡す。資格情報は、手順のコマンドと実行するコードが本番のコミットに固定された `--prs` と `trunk` にだけ渡し、`units`・`base` には渡さない（失敗したら移行の案を案内する）。資格情報は `writes` が空の手順にだけ渡し、その手順は生成の手順の後、載せる内容（`trunk` のコミット・`--prs` のパッチ）を確定させてから流す（NDF は値を読まない。価値 12）。`--prs` の手順は、スプリントの PR を取り込んでいない本番の SHA の作業場所で流す。組み立ての中で公開しないことと、公開はマージ後の CI で行うことを手順書に書く。失敗の文は、標準エラーを伏せてから切り詰める。生成する `ndf-settings.md` を作り直し、手順書に足し方と、`test.env_allow` へ足さないことを書く
 - **満たす受け入れ条件:** 無し（要求仕様の非機能の条件「セキュリティ」を満たす）
-- **進め方:** `REDMINE_API_KEY`・表に無い資格情報・`test.env_allow` だけの変数がリリースの手順に渡らないこと、`*` の名前と GitHub の認証の値が許可リストに載っても渡らないこと、`trunk` と `--prs` で git の起動が資格情報を受け取る手順 1 つにつき 4 回だけ増えること、`units`・`base` の手順に本番の `env_allow` の変数が渡らないこと、`writes` を宣言した手順に許可リストの変数が渡らないこと、資格情報を受け取った手順が版のファイル・`writes` に無いファイル・追跡していないファイルのどれを変えても止まり、文にパスと値が出ないこと、失敗の文に許可した値が残らないこと、リリース専用の `env_allow` の変数がラウンドテストと push の前の静的解析に渡らないことを先にテストに書く
+- **進め方:** `REDMINE_API_KEY`・表に無い資格情報・`test.env_allow` だけの変数がリリースの手順に渡らないこと、`*` の名前と GitHub の認証の値が許可リストに載っても渡らないこと、`trunk` と `--prs` で git の起動が増えないこと、`units`・`base` の手順に本番の `env_allow` の変数が渡らないこと、`writes` を宣言した手順に許可リストの変数が渡らないこと、`writes` が空の手順が生成の手順の後に流れ、その手順が書いたファイル（無視設定に当たるものを含む）がコミットにもパッチにも入らないこと、失敗の文に許可した値が残らないこと、リリース専用の `env_allow` の変数がラウンドテストと push の前の静的解析に渡らないことを先にテストに書く
 
 ## レビューの単位
 
