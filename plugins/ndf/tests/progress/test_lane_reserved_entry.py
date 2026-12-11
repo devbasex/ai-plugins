@@ -64,24 +64,14 @@ def test_a_row_registering_the_same_path_waits_until_the_first_leaves_the_spec(o
 
 
 def test_a_cleared_wait_without_a_reservation_stays_held_and_writes_nothing(opened):
-    """消えた待機レーンを `/goal` で起動し直した後に待ちが解けても、予約が無ければ入らず、書いてある待ちを返す（#5151）。"""
+    """消えた待機レーンを `/goal` で起動し直した後に待ちが解けても、予約が無ければ入らず、書いてある待ちを返す。
+
+    予約を待つ行が競合しないパスで登録し直すと、新しい登録で待ちを書き直す。耐久ワークフローの待機の判定は、書き直した登録で
+    待ちが解けたと読み、待機を出る手を作れる（前の登録の競合相手が終わるのを待たない。#5151）。"""
     pid, a, b = _two_running(opened)
     _enter(opened, a, "spec", paths=["docs/a.md"])
     held = _hold(opened, b, [_enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]).held]).record
-    _enter(opened, a, "verify")
     before = _row_b(opened, pid)
-    got = _enter(opened, b, "spec", "確定仕様化")
-    assert not got.enter and got.record is not None and got.record["seq"] == held["seq"]
-    after = _row_b(opened, pid)
-    assert after.holding and after.entered_seq == before.entered_seq and lane.phase_of(after) is None
-
-
-def test_a_held_row_registering_other_paths_records_them_so_the_wait_reads_as_cleared(opened):
-    """予約を待つ行が競合しないパスで登録し直すと、新しい登録で待ちを書き直す。耐久ワークフローの待機の判定は、書き直した
-    登録で待ちが解けたと読み、待機を出る手を作れる（前の登録の競合相手が終わるのを待たない。#5151）。"""
-    pid, a, b = _two_running(opened)
-    _enter(opened, a, "spec", paths=["docs/a.md"])
-    held = _hold(opened, b, [_enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]).held]).record
     got = _enter(opened, b, "spec", "確定仕様化", ["docs/b.md"])
     assert not got.enter and got.record is not None and got.record["seq"] > held["seq"]
     row = _row_b(opened, pid)
@@ -93,3 +83,9 @@ def test_a_held_row_registering_other_paths_records_them_so_the_wait_reads_as_cl
     # 同じ登録でもう一度入ろうとしても書き直さない
     again = _enter(opened, b, "spec", "確定仕様化", ["docs/b.md"])
     assert again.record is not None and again.record["seq"] == got.record["seq"]
+    # 競合相手がフェーズを出て待ちが解けても、予約が無ければ登録を持たない next は入らない
+    _enter(opened, a, "verify")
+    last = _enter(opened, b, "spec", "確定仕様化")
+    assert not last.enter and last.record is not None and last.record["seq"] == got.record["seq"]
+    after = _row_b(opened, pid)
+    assert after.holding and after.entered_seq == before.entered_seq and lane.phase_of(after) is None
