@@ -114,16 +114,10 @@ SSOT を決めた後である。
 
 ### 結び付け方
 
-**既定は GitHub のサブイシュー関係である。** 多数のケースは 1 対多で、この機能がそのまま
-当てはまる。**渡すのは issue の番号ではなく、データベースの ID である。**
+**既定は sub-issue の関係で、親子を結ぶ。** 多数のケースは 1 対多で、この機能がそのまま
+当てはまる。親子を結ぶ・親の子を読む・子の親を読むコマンドは、どれも [課題管理ツールごとの事情の「7 GitHub だけの概念の対応先」](../../development-workflow/references/issue-trackers.md#7-github-だけの概念の対応先) にある。
 `<所有者>/<リポジトリ>` は記録のリポジトリ（`candidates.json` の `metrics.repo`）だけを入れる。他のリポジトリの課題は
 結び付けず、報告の「人へ戻す」に載せる。
-
-```bash
-child_id=$(gh api "repos/<所有者>/<リポジトリ>/issues/<子の番号>" --jq '.id')
-gh api --method POST "repos/<所有者>/<リポジトリ>/issues/<親の番号>/sub_issues" \
-  -F sub_issue_id="$child_id"
-```
 
 **2 つ目以降のクラスタと、サブイシューの API を持たないリポジトリでは、子 issue の本文へ
 親 issue を指す 1 行を足す。** 子 1 件が持てる親は 1 件だけであり、複数のクラスタへ属する
@@ -145,14 +139,5 @@ gh api --method POST "repos/<所有者>/<リポジトリ>/issues/<親の番号>/
 その親 issue の子の一覧で結び付けの要否を決める。子の本文の 1 行だけでは決めない。複数の
 クラスタへ属する課題では、1 行が別の親 issue を指していることがある。
 
-```bash
-gh api "repos/<所有者>/<リポジトリ>/issues/<親の番号>/sub_issues" --jq '.[].number'
-```
-
 **子 issue が既に別の親を持つかは、子の側から引く。** 親は単数で返る。値があれば 2 つ目の
 クラスタであり、本文の 1 行で指す。
-
-```bash
-gh api graphql -f query='{repository(owner:"<所有者>",name:"<リポジトリ>")
-  {issue(number:<子の番号>){parent{number}}}}'
-```

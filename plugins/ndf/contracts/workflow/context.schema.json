@@ -26,9 +26,12 @@
     "release_bundle": {"type": "string", "allOf": [{"pattern": "^[1-9][0-9]*$"}, {"not": {"pattern": "[\\r\\n]"}}], "description": "本番へ入れたまとめの PR（上げるユニットが無いまとめ。#5119）の番号（正の整数の 10 進の文字列。正規表現の $ は末尾の改行の直前にも一致するので、改行を別に断る）。まとめの PR はリリース記録を持たないので release_pr の代わりに、まとめたリリースの回答をリリース承認ゲートが書く。デプロイの工程を手で終える確かめは、これがあって release_pr が無ければリリース記録を探さない"},
     "run": {"$ref": "#/$defs/run", "description": "1 回の作業を指す 12 桁の値。ステートマシンの作成が書く。新しいステートマシンは ID の SHA-256 の先頭 12 桁、--carry は引き継ぎ元の値。値を持たない旧いステートマシンは ID から導く（ndf.progress.requirements_stage.context_run）"},
     "requirements_docs": {"type": "array", "items": {"$ref": "#/$defs/requirements_doc"}, "description": "要求と受け入れ条件の工程が書いた要求仕様書のパスと内容の SHA-256 の組。作業（worker）の結果はパスの一覧（schemas/result.schema.json）で、工程の出力を照らすところ（工程を流すプラン・ndf progress new --requirements・finish・check）が、規約で照らす前にファイルを読んでこの組にする（ndf.progress.requirements_stage.checked_output）。作業場所の用意が移す対象を照らすのに読む"},
-    "gathered": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "すべての単位の PR をスプリントブランチへマージした時点のスプリントブランチのコミット。実装が書き、コードレビューはここから後のコミット（つなぎ目）だけを読む"}
+    "gathered": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "すべての単位の PR をスプリントブランチへマージした時点のスプリントブランチのコミット。実装が書き、コードレビューはここから後のコミット（つなぎ目）だけを読む"},
+    "pr_title": {"type": "string", "pattern": "\\S", "not": {"pattern": "[\\r\\n]"}, "description": "工程が作る PR の題。ステートマシンの作成が引数 --pr-title から書く。チケットの題を GitHub に写せない管理先のとき、Issue の題の代わりに使う（#5418）"},
+    "retro_url": {"$ref": "#/$defs/retro_url", "description": "振り返りの全文を投稿した PR のコメントの URL。振り返りが書き、対象のチケットを指す注記に使う（#5418）"}
   },
   "$defs": {
+    "retro_url": {"type": "string", "allOf": [{"pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[1-9][0-9]*#issuecomment-[0-9]+$"}, {"not": {"pattern": "[\\r\\n]"}}], "description": "PR のコメントの URL の形（https://github.com/<所有者>/<リポジトリ>/pull/<番号>#issuecomment-<識別子>）。正規表現の $ は末尾の改行の直前にも一致するので、改行を別に断る"},
     "run": {"type": "string", "minLength": 12, "maxLength": 12, "pattern": "^[0-9a-f]{12}$", "description": "1 回の作業を指す 12 桁の値の形（文脈の run と ndf progress show の metrics.run が参照する）。Python の正規表現の $ は末尾の改行の直前にも一致するので、長さも 12 文字に限る"},
     "requirements_path": {"type": "string", "pattern": "^issues/[1-9][0-9]*/requirements\\.md$", "description": "要求仕様書のリポジトリの根からのパス（ndf.core.issue_docs.requirements_path）"},
     "requirements_doc": {
@@ -39,6 +42,31 @@
       "properties": {
         "path": {"$ref": "#/$defs/requirements_path"},
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "記録した時点の内容の SHA-256"}
+      }
+    },
+    "screen_mock": {
+      "type": "object",
+      "description": "ステップ design-mock が確かめた画面モックの載せ方（ndf records design mock --design-gate の outputs.screen_mock）。承認資料の「画面モック」の欄が読む。画像は head のコミットのファイルを指す",
+      "additionalProperties": false,
+      "required": ["enabled", "repo", "head", "images", "notes"],
+      "properties": {
+        "enabled": {"type": "boolean", "description": "画面モックの検査が有効か（.ndf/design.json に screen_mock があるか）"},
+        "repo": {"type": "string", "minLength": 1, "description": "設計 PR のリポジトリ（<所有者>/<リポジトリ>）"},
+        "head": {"type": "string", "minLength": 1, "description": "確かめたコミット。画像はこのコミットのファイルを指す"},
+        "images": {
+          "type": "array",
+          "description": "本文に載せた画像",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["alt", "path"],
+            "properties": {
+              "alt": {"type": "string", "description": "画像の代替テキスト"},
+              "path": {"type": "string", "minLength": 1, "description": "リポジトリの根からの PNG のパス"}
+            }
+          }
+        },
+        "notes": {"type": "array", "items": {"type": "string"}, "description": "設計書の「画面モック」のセクションの理由の行（測定の外れ・画面を変えない・撮れない）"}
       }
     },
     "distribution_id": {"type": "string", "allOf": [{"pattern": "\\S"}, {"not": {"pattern": "[\\r\\n]"}}], "description": "リリースの識別子（出したものを指す値）の唯一の定義。改行を含まない、空白だけでない 1 行。リリース後テストの記録の version もここを参照する（#4513）"},

@@ -10,6 +10,9 @@
 - `migration_pairs`・`relink`・`link_targets`・`migration_commits`: 承認した文書の同期（`progress.units_sync`）が、旧い形で承認した文書を移行と同じ変換で
   新しい配置に写し、送る前に移行のコミットを確かめるための部品
 
+管理先が Redmine のリポジトリでは、背景のプロセスがキーを持たずチケットの開閉を読めないので、どちらの削除も背景へ回さず、キーを持つ
+前景のプロセスの中で打つ。キーの無いプロセス（背景の `work`）では打たずに、続けるコマンドを結果に載せる（#5418）。
+
 下の層の `progress` は domains を読めないので、一番上のエントリポイント（`ndf.__main__`）がこのモジュールを
 `progress.command.set_issue_docs` で差し込む（`progress.issue_docs_port.IssueDocs` を満たす）。
 """
@@ -24,12 +27,12 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf.adapters import markdown
+from ndf.adapters import markdown, redmine
 from ndf.adapters.git import Git
 from ndf.adapters.github import GitHub
 from ndf.child_command import ndf_command
 from ndf.contracts import result, text_view
-from ndf.core import durable_locks, issue_docs, places
+from ndf.core import durable_locks, issue_docs, places, tracker
 from ndf.domains.records import issues_ask, issues_cmd, issues_decide, issues_quarantine, issues_refs
 from ndf.domains.records.issues_migrate import check_recorded_commits, check_renamed, check_rewrite_on
 from ndf.domains.records.issues_migrate_record import MigrateError, load_migrate_record, save_migrate_record
@@ -70,6 +73,12 @@ def _cleanup_command(main: Path, *target: str) -> dict[str, Any]:
 # --- 完了・中止の後の完全な削除 ---------------------------------------------------------------------
 
 
+def _purge_warnings(out: Mapping[str, Any]) -> list[str]:
+    """完全な削除の結果のうち、残した行と続けるコマンドの警告。"""
+    warnings = issues_quarantine.report_warnings({"items": out["items"] if "items" in out else []})
+    return [*warnings, *(out["warnings"] if "warnings" in out else ())]
+
+
 def purge_ended(st: store.Store, cwd: Path, machine_id: str) -> tuple[list[str], Optional[dict[str, Any]]]:
     """完了か中止の事象を書いた後に、そのスプリントの一覧と、ほかの終わったスプリントの一時的に確かめられなかった行の完全な削除を打つ。
 
@@ -80,7 +89,7 @@ def purge_ended(st: store.Store, cwd: Path, machine_id: str) -> tuple[list[str],
     if main is None or not issues_ask.has_lists(main):
         return [], None
     out = issues_cmd.purge(st, main, hub_of, machine_id, include_retries=True)
-    warnings = issues_quarantine.report_warnings({"items": out["items"] if "items" in out else []})
+    warnings = _purge_warnings(out)
     if out["status"] != result.STOPPED:
         return warnings, None
     metrics = out["metrics"] if isinstance(out.get("metrics"), dict) else {}
@@ -104,7 +113,11 @@ def with_purge(
     その子は完了・中止の事象を書く前に一覧を選んだかもしれないので、今回のスプリントの一覧を対象に含むとは限らない。そこで、今回のスプリントだけを対象にした削除
     （`cleanup --purge --machine <ID> --with-retries --report-file`。対象は `purge_ended` と同じ）をもう 1 つ背景で起動する。後の子は一覧の保存先のロックを自分で待って取るので、
     前の子が終わってから、完了・中止の事象を書いた後の一覧を扱う。今の呼び出しはどちらの子も待たない。結果は次の `next`・`work` の
-    `warnings` に載る。終わったスプリントの一覧の続きも、次の `next`・`work` のエントリポイントが背景で続ける（決定 5）。"""
+    `warnings` に載る。終わったスプリントの一覧の続きも、次の `next`・`work` のエントリポイントが背景で続ける（決定 5）。
+    管理先が Redmine でキーを持たないプロセスでは打たず、キーを持つ会話で打つコマンドを `warnings` と `next` に載せる。"""
+    main = _main_of(cwd)
+    if main is not None and tracker.kind_of(main) == tracker.REDMINE and not redmine.held_key():
+        return _left_for_key(out, st, main, machine_id, warnings)
     if launched:
         _launch_after_end(st, cwd, machine_id, warnings)
         return out
@@ -112,6 +125,25 @@ def with_purge(
     warnings.extend(found)
     if retry is not None:
         out["next"] = retry
+    return out
+
+
+def _left_for_key(out: dict[str, Any], st: store.Store, main: Path, machine_id: str, warnings: list[str]) -> dict[str, Any]:
+    """キーを持たないプロセスの完了・中止。削除の対象があれば、キーを持つ会話で打つコマンドを `warnings` と `next` に載せる。"""
+    if not issues_ask.has_lists(main):
+        return out
+    try:
+        if not issues_cmd.ended_targets(st, main, machine_id):
+            return out
+        why = ""
+    except (issues_ask.AskError, OSError, ValueError) as exc:
+        why = f"（片付けの一覧を読めない: {exc}）"
+    command = _cleanup_command(main, model.MACHINE_FLAG, machine_id, issues_cmd.WITH_RETRIES)
+    warnings.append(
+        f"スプリント {machine_id} の完全な削除は、チケットの開閉を読むキーが無いので打っていない{why}。"
+        f"環境変数 {redmine.KEY_ENV} を入れた会話で次のコマンドを打つ{redmine.keyed_start_hint()}: {text_view.command_line(command)}"
+    )
+    out["next"] = command
     return out
 
 
@@ -170,7 +202,7 @@ def drive_entry(st: store.Store, cwd: Path, warnings: list[str]) -> bool:
 
     一覧の選び分けは手元のファイルと工程の記録だけで行い、GitHub を読まない。起動したことともう一度実行するコマンドは `warnings` にだけ
     載せ、今のスプリントの `next` は変えない。背景の削除を起動したか、前に起動した削除がまだロックを持っていれば真（同じ呼び出しの
-    完了が、子のロックの解放を同期で待たずに、完了時の削除を背景へ回すため）。"""
+    完了が、子のロックの解放を同期で待たずに、完了時の削除を背景へ回すため）。管理先が Redmine なら背景へ回さずに `_purge_due` を呼び、偽を返す。"""
     main = _main_of(cwd)
     if main is None:
         return False
@@ -178,14 +210,30 @@ def drive_entry(st: store.Store, cwd: Path, warnings: list[str]) -> bool:
         warnings.extend(issues_quarantine.report_warnings(report))
         if _TAKEN is not None:
             _TAKEN.append(path)
-    if not issues_ask.has_lists(main):
+    tickets = tracker.kind_of(main) == tracker.REDMINE
+    if not issues_ask.has_lists(main) or (tickets and not redmine.held_key()):
         return False
     try:
         due = issues_cmd.due_lists(st, main)
     except (issues_ask.AskError, OSError, ValueError) as exc:
         warnings.append(f"片付けの一覧を読めず、完全な削除を起動しなかった。次の next か work で読み直す: {exc}")
         return False
+    if tickets and due:
+        warnings.extend(_purge_due(st, main))
+        return False
     return bool(due) and _launch_purge(main, due, warnings)
+
+
+def _purge_due(st: store.Store, main: Path) -> list[str]:
+    """続きの必要な一覧の削除を、キーを持つ今のプロセスの中で 1 回打ち、警告を返す（`--due` と同じ対象。確かめられなかった行は扱わない）。"""
+    out = issues_cmd.purge(st, main, hub_of, None)
+    warnings = _purge_warnings(out)
+    if out["status"] == result.STOPPED:
+        cause, retry = out["cause"], _cleanup_command(main, "--due")
+        warnings.append(
+            f"終わったスプリントの片付けの続きが止まった（{cause['kind']}: {cause['detail']}）。続きは次のコマンドで行う: {text_view.command_line(retry)}"
+        )
+    return warnings
 
 
 def _launch_purge(main: Path, due: Sequence[str], warnings: list[str]) -> bool:

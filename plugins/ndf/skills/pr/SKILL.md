@@ -69,7 +69,8 @@ gh pr view --json number,url,baseRefName,state                 # 既存 PR（無
 
 メッセージは日本語。引数で指定されたものがあればそれを使い、なければ差分から書く。
 **メッセージに GitHub の closing keywords（PR 本文に `Closes #123` のように書くと、マージ時にその課題を自動で閉じる機能）を
-書かない**（「closing keywords は本文だけに書く」）。課題に触れるなら `（#123）` の参照の形で書く。
+書かない**（「closing keywords は本文だけに書く」）。課題に触れるなら、チケットを指す書き方で
+`件名 （<チケットを指す書き方>）` と書く（[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の「コミットのメッセージ」の行）。
 
 ```bash
 git add -A                                       # 上位階層を含むすべての変更
@@ -78,7 +79,7 @@ git commit -m "<メッセージ>"
 ndf worker closing-check --base origin/<宛て先>   # 送るコミットに closing keywords があれば refused（1）で止まる
 ```
 
-`closing-check` が止まったら、`items` の `sha` と `words` のコミットのメッセージを書き直してから（`git commit --amend` か
+`closing-check` に足す引数は、同じ参照の「push の前の検査」の行にある。`closing-check` が止まったら、`items` の `sha` と `words` のコミットのメッセージを書き直してから（`git commit --amend` か
 `git rebase`）打ち直す。
 
 ### 3. 同意の確認と push
@@ -95,6 +96,7 @@ credential helper が応答しない環境では、`gh auth setup-git` で gh �
 
 本文は `document-style` の規則で日本語で書き、ファイル（例: `/tmp/pr-body.md`）に置く。`.github/pull_request_template.md` が
 あればその構造に従い、`## Summary`・`## 利用者向けの変化`・`## 移行の手順`・`## Test plan` を持ち、機密情報を含めない。
+チケットの内容を載せるときは [課題管理ツールごとの事情の「9 GitHub に載せる内容」](../development-workflow/references/issue-trackers.md#9-github-に載せる内容)に従う。
 更新のときはブランチの全コミット（`git log origin/<base>..HEAD`）を反映し、既存の関連リンクを保つ。
 本文の末尾には `<!-- I want to review in Japanese. -->` の 1 行を置く。
 
@@ -119,6 +121,8 @@ credential helper が応答しない環境では、`gh auth setup-git` で gh �
 この PR が前の PR の振る舞いを変えたときに、`- #<前の PR の番号>: <外す項目の 1 行目>` を 1 行に 1 つ書く。前の PR の本文は直さない。
 比べ方と当たらない場合は `release` の `references/release-steps.md` の「置き換える箇条」にある。
 
+打つ前に、[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の「Pull Request を作る・直す前の検査」の行を見て、検査があれば先に打つ。
+
 ```bash
 # 新規作成
 gh pr create --base <宛て先> --head "$(git branch --show-current)" --title "<タイトル>" --body-file /tmp/pr-body.md [--draft]
@@ -129,7 +133,7 @@ gh pr edit <番号> --body-file /tmp/pr-body.md [--title "<タイトル>"]
 - 本文に `モード: <モード>` の 1 行を書く。モードは `development-workflow` が判定した値である。スプリントの Pull Request の
   「## 通した工程」はステートマシン（`ndf progress`）が書き直すため、手で書かない
 - **要求を本文へ写さない。** 設計と実装の Pull Request の本文は、要求仕様書（`issues/<番号>/requirements.md`）へのリンクと
-  `Refs #<番号>` だけで要求を指す。工程を流すプランでは、PR を作る直前に `ndf records requirements pr-body` が push した head の
+  `Refs <チケットを指す書き方>` だけで要求を指す。工程を流すプランでは、PR を作る直前に `ndf records requirements pr-body` が push した head の
   要求仕様書から本文を置き換えるので、手で写さない。要求を直すときは要求仕様書の差分にし、本文は書き替えない
 - `gh pr edit` が GraphQL の上限で断られたら、REST で打ち直す: `gh api -X PATCH repos/<所有者>/<リポジトリ>/pulls/<番号> -F body=@/tmp/pr-body.md`
 
@@ -169,8 +173,10 @@ URL は最終行に生のまま置く（Markdown リンクにすると利用者�
 **closing keywords（`Closes` / `Fixes` / `Resolves` の後に番号を書く記法）は Pull Request の本文だけに、番号ごとに書く。** コミット
 メッセージに書くと、マージでそのコミットが指す課題だけが先に閉じ、スプリントが割れる。**本文の closing keywords は
 外さない**（`stage-completeness.md` と `progress-tracking` の「スプリントを閉じる」が本文を入力にする）。
+本文に closing keywords を書くか `Refs` で参照するかは、マージ先と課題管理ツールで決まる（[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の
+「Pull Request の本文」の行）。
 
-**マージ先が既定ブランチの Pull Request では、本文に closing keywords を書かず、`Refs #<番号>` で参照する。** GitHub は
+**マージ先が既定ブランチの Pull Request では、本文に closing keywords を書かず、`Refs <チケットを指す書き方>` で参照する。** GitHub は
 既定ブランチへのマージの時点に closing keywords の課題を閉じ、最終工程より先に閉じてしまう。課題を閉じる時点と参照の形は
 `progress-tracking` の「スプリントを閉じる」が SSOT である。
 
@@ -185,6 +191,12 @@ URL は最終行に生のまま置く（Markdown リンクにすると利用者�
 | --- | --- |
 | `## Summary` | 何を設計したかと、設計文書へのリンク。**解き方と決定を言い換えて書かない**（解き方は設計文書の `## 解き方の全体像`、決定は `## 決定の記録` を読む。`legacy-refactor` の設計文書は `## 目指す姿` を読む） |
 | `## Test plan` | 設計の段階で確かめたこと |
+| `## 画面モック` | 手で書かない。画面を変える設計では `ndf records design mock` が設計文書の「画面モック」のセクションから作り、PNG を画像で載せる |
+
+**画面を変える設計 PR では、承認を求める前に `ndf records design mock --pr <番号> --issue <番号>` を打つ**（工程のプランで
+進めるときはステップ `design-mock` が打つ）。PR の本文の `## 画面モック` のセクションだけを、PR の今の head のコミットの
+PNG を指す画像で置き換え、ほかのセクションは変えない。push で head が変わるたびに実行する。結果が `check_failed` なら
+不足を直して push し直す。画面モックの作り方は `design` の [screen-mock.md](../design/references/screen-mock.md) にある。
 
 **設計文書が 2 本以上あるときは、Summary に設計文書を、ディレクトリ名の最初の課題番号の昇順に並べる。** 根本原因が共通で
 複数の課題を 1 本にまとめた設計文書（`issues/<番号1>-<番号2>/design.md`）は、ディレクトリ名の最初の番号で並べる。同じ Pull Request を

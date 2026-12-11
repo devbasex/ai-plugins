@@ -61,7 +61,7 @@ issue のことではない。
 | 型・クラスを追加または変更する、または型を変えずに状態遷移か処理の順序を変える | [references/structure-behavior.md](references/structure-behavior.md) |
 | 永続データを持つ、またはスキーマを変える | [references/data-structure.md](references/data-structure.md) |
 | 呼び出される約束（API・イベント・コマンド）を変える | [references/interface-api.md](references/interface-api.md) |
-| 画面を追加・変更する | [references/interface-ui.md](references/interface-ui.md) |
+| 画面を追加・変更する | [references/interface-ui.md](references/interface-ui.md)。`standard` では [references/screen-mock.md](references/screen-mock.md) も読み、画面モックを作って撮る |
 | 非機能の条件が仕様にある | [references/nonfunctional.md](references/nonfunctional.md) |
 | ドメインモデルのセクションを書く（集約・不変条件・ドメインイベントを変えるとき） | [references/domain-model.md](references/domain-model.md) |
 | **読み手へ渡す文書を作る**（`documentation`） | 共通の [references/layout-common.md](references/layout-common.md) と、出力の形に当たる参照 1 つ（[slide](references/layout-slide.md) / [document](references/layout-document.md) / [spreadsheet](references/layout-spreadsheet.md) / [page](references/layout-page.md)） |
@@ -111,13 +111,14 @@ issue のことではない。
 
 1. 題（H1）と、見出しの無い要約の段落（4 文以内）
 2. 今の姿（要求仕様へのリンクと、変更の位置が分かる図）→ 文脈と制約 → 解き方の全体像
-3. ［ドメインモデル・機能一覧・構成要素・構造・データ構造・入出力のコントラクト・処理の流れ・非機能の実現方式］
+3. ［ドメインモデル・機能一覧・構成要素・構造・データ構造・入出力のコントラクト・画面モック・処理の流れ・非機能の実現方式］（画面モックは `standard` の画面を変える変更で書き、PNG を `mock/` に置く。[references/screen-mock.md](references/screen-mock.md)）
 4. 決定の記録 → 影響と危険 → ［用語］→ テスト設計 → ［どこを変えるか］→ 設計の結果 → ［人へ残す判断］→ ［未確認のまま残ること］
 5. 外部の調査（付録。手順 2 で調べた結果）
 
 承認する人が読む欄（題・要約の段落・今の姿・解き方の全体像・決定の見出し・影響と危険）の書き方は
 [design-writing.md の「承認する人が読む欄」](references/design-writing.md#承認する人が読む欄) にある。
 目的と受け入れ条件は要求仕様が持つので、設計文書には写さずにリンクで指す。
+チケットの内容を設計文書（手順 6 の詳細設計を含む）に載せるときは [課題管理ツールごとの事情の「9 GitHub に載せる内容」](../development-workflow/references/issue-trackers.md#9-github-に載せる内容)に従い、チケットは [課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の形で指す。
 設計 Pull Request を分ける `legacy-refactor` は要求仕様を通らないので、欄を design-writing.md の「`legacy-refactor` の書き方」（目的・適用範囲・目指す姿・目指す姿の根拠）で書く。
 設計 Pull Request を出さない `light`・`operation` は承認資料に載せないため、欄を書かない（モードごとの要否は
 [deliverables.md の「設計の書き先」](references/deliverables.md#設計の書き先)）。
@@ -218,7 +219,7 @@ issue のことではない。
 打つ。** 詳細設計のプランから呼ばれたときは、プランの検査のステップが打つ。
 
 **設計のプランのステップから呼ばれたときは、手前で止まるか、ここだけを書く。** 設計のプランの `design` のステップの指示に
-「詳細設計は後のステップが書く」とあれば、手順 5 で止める。`/ndf:design #<番号> 詳細設計` で呼ばれたら、手順 0〜5 を
+「詳細設計は後のステップが書く」とあれば、手順 5 で止める。`/ndf:design <チケットを指す書き方> 詳細設計` で呼ばれたら、手順 0〜5 を
 繰り返さずにこの手順だけを行う（設計文書は前のステップが書き、設計単体のレビューで直してある）。
 
 ### 7. 設計 Pull Request を出す
@@ -255,8 +256,8 @@ issue のことではない。
 | 本文 | 形は `/ndf:pr` の「設計 Pull Request の本文」に従う（決定の中身を写さない）。GitHub の closing keywords（`Closes` / `Fixes` / `Resolves` の後に課題の番号を書くと、マージ時にその課題を自動で閉じる機能）を書かない |
 
 **closing keywords を書かないのは、実装が終わっていない段階でマージするためである。** 書くと、
-マージした時点で課題が閉じ、実装の工程が残っていることが課題の一覧から見えなくなる。課題を
-指すときは番号だけを書く。
+マージした時点で課題が閉じ、実装の工程が残っていることが課題の一覧から見えなくなる。課題は
+[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の形で指す。
 
 **マージした後、実装は新しい worktree で行う。** `merged` が設計のブランチと worktree を消す
 ため、そのまま実装を続けられない。`worktree` を実装用のブランチ名で呼び直す。

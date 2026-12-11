@@ -24,7 +24,6 @@ from typing import Any, Optional
 import semver
 import sqlalchemy as sa
 
-from ndf import contracts
 from ndf.core import approval_words
 from ndf.progress import lane, model, store
 from ndf.progress.lane import launch, liveness
@@ -50,13 +49,14 @@ from ndf.progress.plan.files import (
     read_plan_file as read_plan_file,
 )
 from ndf.progress.plan import keep_decide
+from ndf.progress.plan.resumed import KIND as RESUMED_KIND, Resumed as Resumed, check_rerun, resumed_for as resumed_for
 from ndf.progress.plan.after_refs import gone_works, resolve_after as resolve_after, works_by_lane
 from ndf.progress.plan.merge_sync import MergeSource, sync_merge_files
 from ndf.progress.plan.release_answer import ReleaseAnswer as ReleaseAnswer
 from ndf.progress.plan.release_answer import release_answer_errors as release_answer_errors
 from ndf.progress.plan.release_answer import released_where as released_where
 from ndf.progress.plan.run_decide import RELEASE_READY
-from ndf.progress.lane.types import MOVED
+from ndf.progress.lane.types import MOVED, QUESTION_KIND as QUESTION_KIND, RELEASE_KIND as RELEASE_KIND, gate_source
 from ndf.progress.plan.status_view import (
     ANSWER_NEXT as ANSWER_NEXT,
     REJECTED as REJECTED,
@@ -349,10 +349,13 @@ def _locked_view(conn: sa.Connection, pid: str, merge: Optional[MergeSource]) ->
     return lane.read_view(conn, pid)
 
 
-def start_plan(conn: sa.Connection, pid: str, merge: Optional[MergeSource] = None) -> str:
+def start_plan(
+    conn: sa.Connection, pid: str, merge: Optional[MergeSource] = None, failed: Sequence[str] = (), rerun: Sequence[str] = ()
+) -> str:
     """計画を始める（オーガナイザー）。区切りで止めた計画は、同じ名前のまま止めた所から再開する。前の状態を返す。
 
-    実行中の計画は断らず、何も書かない（再開の指示は呼び手が書く。#4575 の決定 1）。排他（`lock_plan`）を状態を
+    実行中の計画でも、再開の記録 `plan_resumed`（`failed`: `start` の時点で失敗していた実行の ID、`rerun`: `--rerun` の ID）を
+    書く（再開の指示は呼び手が書く。#4575 の決定 1、#5550）。排他（`lock_plan`）を状態を
     読むより前に取り、`stop --now`（`cancel_pending`）と追記の順をそろえる。読んでから書くと、PostgreSQL で 2 つが
     計画の同じ次の事象の番号を待ち合い、片方がデッドロックで落ちる。`merge` があれば、ロックの直後に一覧を同期する
     （計画の検査はかけず、断らない。#5298）。
@@ -361,8 +364,10 @@ def start_plan(conn: sa.Connection, pid: str, merge: Optional[MergeSource] = Non
     view, _ = lane.read_plan(conn, pid)
     if view.state not in (lane.PENDING, lane.PAUSED, lane.RUNNING):
         raise model.Refused(f"計画 {view.name} は{model.label(view.state)}で、始められない", current_id=pid)
-    if view.state != lane.RUNNING:
-        _append(conn, pid, [model.EventDraft("plan_started", "organizer")])
+    check_rerun(failed, rerun)
+    drafts = [] if view.state == lane.RUNNING else [model.EventDraft("plan_started", "organizer")]
+    drafts.append(model.EventDraft(RESUMED_KIND, "organizer", payload={"failed": list(failed), "rerun": list(rerun)}))
+    _append(conn, pid, drafts)
     for r in view.open_requests():
         if gave_up_down(r):
             _append(conn, pid, [model.EventDraft("request_closed", "organizer", r.key, reason="start を打ち直した")])
@@ -370,7 +375,7 @@ def start_plan(conn: sa.Connection, pid: str, merge: Optional[MergeSource] = Non
 
 
 def gave_up_down(request: lane.Request) -> bool:
-    """起動し直しをやめた知らせ（`run_down` で `gave_up` が真）か。`start` だけが閉じる。"""
+    """起動し直しをやめた知らせ（`run_down` で `gave_up` が真）か。`start` と、知らせ直す見守りプロセス（`keep._replace_run_down`）だけが閉じる。"""
     return request.body.get("kind") == keep_decide.RUN_DOWN and bool(request.body.get("gave_up"))
 
 
@@ -391,7 +396,14 @@ def source_mismatch(saved: Optional[Mapping[str, Any]], inputs: PlanInputs) -> O
     )
 
 
-def start_from(conn: sa.Connection, repo: str, inputs: PlanInputs, merge: Optional[MergeSource] = None) -> tuple[str, Optional[str]]:
+def start_from(
+    conn: sa.Connection,
+    repo: str,
+    inputs: PlanInputs,
+    merge: Optional[MergeSource] = None,
+    failed: Sequence[str] = (),
+    rerun: Sequence[str] = (),
+) -> tuple[str, Optional[str]]:
     """渡したファイルから計画を始める。計画が無ければ作って始め、あれば要約を比べてから始めるか再開する（#4550）。
 
     計画の ID と前の状態（作ったときは None）を返す。
@@ -399,12 +411,13 @@ def start_from(conn: sa.Connection, repo: str, inputs: PlanInputs, merge: Option
     doc, sprint_plans = plan_doc_of(inputs)
     pid = plan_id(repo, doc["name"])
     if store.read_machine(conn, pid) is None:
+        check_rerun(failed, rerun)
         return check_created(conn, make_plan(conn, repo, doc, True, sprint_plans, source_of(inputs)), merge), None
     view, _ = lane.read_plan(conn, pid)
     reason = source_mismatch(view.source, inputs)
     if reason is not None:
         raise PlanInputError(reason)
-    return pid, start_plan(conn, pid, merge)
+    return pid, start_plan(conn, pid, merge, failed, rerun)
 
 
 def missing_plan(name: str) -> model.Refused:
@@ -422,13 +435,15 @@ def saved_plan(conn: sa.Connection, repo: str, name: str) -> tuple[str, lane.Pla
     return pid, view
 
 
-def resume_plan(conn: sa.Connection, repo: str, name: str, merge: Optional[MergeSource] = None) -> tuple[str, str]:
+def resume_plan(
+    conn: sa.Connection, repo: str, name: str, merge: Optional[MergeSource] = None, failed: Sequence[str] = (), rerun: Sequence[str] = ()
+) -> tuple[str, str]:
     """ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画が無ければ作らずに断る（#4550）。
 
     計画の ID と前の状態を返す。
     """
     pid, _ = saved_plan(conn, repo, name)
-    return pid, start_plan(conn, pid, merge)
+    return pid, start_plan(conn, pid, merge, failed, rerun)
 
 
 def _close_request(
@@ -734,20 +749,21 @@ def stop_plan(conn: sa.Connection, pid: str, reason: str) -> list[str]:
     return running
 
 
-def open_request(conn: sa.Connection, pid: str, body: dict[str, Any], reason: str, actor: str) -> str:
-    """計画のステートマシンへリクエストを開く（`request_opened`）。リクエストのキーを返す。"""
-    view, _ = lane.read_plan(conn, pid)
+def open_request(conn: sa.Connection, pid: str, body: dict[str, Any], reason: str, actor: str, view: Optional[lane.PlanView] = None) -> str:
+    """計画のステートマシンへリクエストを開く（`request_opened`）。リクエストのキーを返す。
+
+    `view` は呼び手が同じトランザクションで読んだ計画（無ければここで読む。読み直しを省くため）。
+    """
+    if view is None:
+        view, _ = lane.read_plan(conn, pid)
     key = f"{REQUEST_PREFIX}{len(view.requests) + 1}"
     payload = {"lane": body.get("lane"), "body": body}
     _append(conn, pid, [model.EventDraft("request_opened", actor, key, reason=reason, payload=payload)])
     return key
 
 
-# レーンの質問（AskUserQuestion）のリクエストの種類（中継のラッパーが `ndf lanes question` で書く。#3035）
-QUESTION_KIND = "lane_question"
-# レーンのリリース承認のリクエストの種類（`ndf.progress.gate` が書く。リクエストの ID の頭にも使う）。再開の指示の分類も読むので、
-# `progress.gate` から読む向きの輪を作らないようここに置く（#4575）
-RELEASE_KIND = "lane-release"
+# レーンの質問（AskUserQuestion）の `QUESTION_KIND`（中継のラッパーが `ndf lanes question` で書く。#3035）と、レーンのリリース承認の
+# `RELEASE_KIND`（`ndf.progress.gate` が書く）は、待機の判定も読むので `lane.types` が持つ（#5151。再開の指示の分類も読む。#4575）
 
 
 def lane_of_wrapper(view: lane.PlanView, wrapper: str) -> Optional[str]:
@@ -861,10 +877,7 @@ class RequestAnswer:
 
 def gate_question(request: lane.Request) -> bool:
     """承認ゲートの質問か。区分の接頭辞は guard `ask-forward` の `params`（`contracts/hooks/guards.json`）が持つ。"""
-    guards = contracts.load_json("hooks/guards.json")["guards"]
-    prefix = next(g["params"]["gate_prefix"] for g in guards if "gate_prefix" in g["params"])
-    source = request.body.get("source")
-    return isinstance(source, str) and source.startswith(prefix)
+    return gate_source(request.body)
 
 
 def answerable_request(view: lane.PlanView, key: str, answer: RequestAnswer) -> lane.Request:

@@ -9,6 +9,7 @@ from dataclasses import replace
 
 import pytest
 
+from ndf.core.actors import TURN_END
 from ndf.progress import gate, lane, model, plan, run, run_view, store
 from ndf.progress.gate import answering, asking, release
 from ndf.progress.plan import external
@@ -723,3 +724,35 @@ def test_5119_a_bundle_approval_writes_the_bundle_pr_without_the_record_pr_into_
     context = run.read(st, tid).context()
     assert context["release_bundle"] == "900" and "release_pr" not in context
     assert run_view.unrecorded_release(context)
+
+
+# --- ターンを終える文（#5350 の決定 4） ---------------------------------------------------------------
+
+
+def _presented(st, tid, flow, monkeypatch, env):
+    """リリース承認ゲートまで流し、`env` の下で `ndf progress next` と同じく提示した結果と質問を返す。"""
+    for name in ("NDF_ORGANIZER_DIR", "NDF_ORGANIZER_LANE", "NDF_VERSION"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    q = _at_release(st, tid, flow)
+    v = run.read(st, tid)
+    return gate.present(st, tid, flow.repo, run.report(v, run.decide(v)), lambda _q, **_: gate.Target(head="h1")), q
+
+
+def test_5350_a_release_gate_sent_to_the_plan_adds_the_turn_end_signal_to_the_summary_only(st, lane_sprint, flow, monkeypatch):
+    """条件 2: 計画へリクエストを出したときだけ、要約の末尾に終える文がある。質問の文（`gate_summary`）は変えない。"""
+    _pid, tid = lane_sprint()
+    out, q = _presented(st, tid, flow, monkeypatch, {})
+    assert out["metrics"]["release_request"]["kind"] == "plan" and out["status"] == "gate"
+    assert out["summary"].endswith(TURN_END) and out["summary"].startswith(asking.gate_summary(q))
+    assert TURN_END not in asking.gate_summary(gate.waiting(run.read(st, tid))) and set(out["routes"]) == set(asking.routes(q))
+
+
+@pytest.mark.parametrize("to_file", [True, False], ids=["file", "nowhere"])
+def test_5350_a_release_gate_sent_to_a_file_or_nowhere_has_no_turn_end_signal(st, new_table, flow, monkeypatch, tmp_path, to_file):
+    """条件 2 の補足: 外のオーガナイザーへファイルで出したときと、出し先が無いときは起動し直す主体が無いので足さない。"""
+    env = {"NDF_ORGANIZER_DIR": str(tmp_path / "org"), "NDF_ORGANIZER_LANE": "a", "NDF_VERSION": "11.0.0"} if to_file else {}
+    out, q = _presented(st, new_table(), flow, monkeypatch, env)
+    sent = out["metrics"].get("release_request")
+    assert (sent["kind"] == "file" if to_file else sent is None) and out["summary"] == asking.gate_summary(q)

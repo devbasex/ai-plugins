@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 
 from ndf import identity
-from ndf.domains.relay import cli, registry, signals
+from ndf.domains.relay import cli, registry, signals, signals_denial
 
 LAUNCH_ID = "c" * 32
 
@@ -17,11 +17,11 @@ def test_denials_reset_returns_the_total_to_zero(monkeypatch, hold_lock, capsys,
     d = registry.wrapper_dir(identity.load().state_dir, "lane-1")
     fd = hold_lock(d / registry.LOCK_FILE)
     try:
-        assert signals.bump_denial(d, LAUNCH_ID, "s", f"{signals.NO_SOURCE}x", 0.1) == (1, 1)
+        assert signals_denial.bump_denial(d, LAUNCH_ID, "s", f"{signals.NO_SOURCE}x", 0.1) == (1, 1)
         assert cli.main(["denials-reset", "lane-1"]) == 0
         assert last_result(capsys.readouterr().out)["status"] == "ok"
         # 通算だけが 0 に戻り、同じ文の回数は残る
-        assert signals.bump_denial(d, LAUNCH_ID, "s", f"{signals.NO_SOURCE}x", 0.1) == (2, 1)
+        assert signals_denial.bump_denial(d, LAUNCH_ID, "s", f"{signals.NO_SOURCE}x", 0.1) == (2, 1)
     finally:
         os.close(fd)
 

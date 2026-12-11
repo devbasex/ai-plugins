@@ -19,10 +19,13 @@ from ndf.adapters.git import GitError
 from ndf.adapters.github import Authored, GitHubError
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import record, record_decide, record_share, record_unversioned
+from ndf.domains.release.acceptance_record import IssueSource
 
 from ._fakes import FakeHub, pull, section, strategy
 from .test_release_delivery import FakeGit, FakeRun
 
+# 確認の表を持つ Issue は無い（読んだ番号があれば落とす）
+ISSUES = IssueSource(lambda numbers: pytest.fail(f"Issue の本文を読んだ: {numbers}"))
 PROD = 60
 COMMIT = "abc1234" + "0" * 33
 VALUE = f"main {COMMIT[:7]}"
@@ -137,7 +140,7 @@ def _args(*environments: str, targets: tuple[str, ...] = (), observed: frozenset
 
 
 def _hands(repo: Repo, run: FakeRun | None = None) -> record_unversioned.Hands:
-    return record_unversioned.Hands(repo, lambda: 0.0, lambda s: None, run or FakeRun(0))
+    return record_unversioned.Hands(repo, ISSUES, lambda: 0.0, lambda s: None, run or FakeRun(0))
 
 
 def _push_activity(hub: FakeHub) -> FakeHub:
@@ -874,3 +877,9 @@ def test_cmd_record_reports_a_comment_left(monkeypatch, tmp_path: Path) -> None:
     got = release_cli.cmd_record(_cli_args(root=str(tmp_path), pr=PROD, production="main", version=VALUE, environment=[WEB], target=[WEB]))
     assert got["cause"]["kind"] == "unknown" and got["items"] == [{"kind": "comment", "url": "https://example.invalid/11"}]
     assert result.errors(got) == []
+
+
+def test_5233_6_a_share_that_is_not_utf8_is_read_as_none(tmp_path: Path) -> None:
+    path = tmp_path / f"{PROD}.json"
+    path.write_bytes(b"\xff\xfe")
+    assert record_share._read_regular(path) is None

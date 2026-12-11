@@ -32,12 +32,12 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import errno
 import json
 import os
 import secrets
-import stat
 import sys
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date
 from pathlib import Path
 from typing import Any, Callable
@@ -63,16 +63,18 @@ from ndf.domains.records import (
     preflight,
     reading,
     requirements_cmd,
+    screen_mock,
     spec,
     usage,
 )
-from ndf.core import branch_strategy, durable, start_point
+from ndf.core import acceptance_port, branch_strategy, durable, issue_body, start_point
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import command, definition, flow, invoke, model, stage_inputs, store
 from ndf.progress.invoke import INPUT_ENV
 from ndf.domains.records import glossary_decide as gd
 from ndf.domains.records import spec_decide as sd
 from ndf.domains.records.mvv_decide import State
+from ndf.safe_read import open_regular
 
 TOOL = cli.tool_of(__name__)
 # リリース後テストの記録のスキーマ（contracts/schemas/release-verification.schema.json）
@@ -239,20 +241,29 @@ class _InputError(Exception):
         self.kind, self.summary, self.stopped = kind, summary, stopped
 
 
-def _env_inputs(gate: str, inputs: Any) -> dict[str, Any]:
+def _env_inputs(stages: Sequence[str], inputs: Any) -> dict[str, Any]:
     """`NDF_STAGE_INPUT` の値を、プランが組むのと同じ規則（工程の入力の規約 `stage-in` と工程の入力のキー）で確かめて返す。
 
-    工程の入力の規則はモードに依らないので、判定のステップを持ちうる工程の文書から `mode` を読まずに定義を作る。どれかの工程の
+    工程の入力の規則はモードに依らないので、`stages` の工程（判定のステップを持ちうる工程や、画面モックを確かめる工程）の文書から
+    `mode` を読まずに定義を作る。どれかの工程の
     規則に合えば受ける。どれにも合わないとき、規約の誤りが無くキーだけが足りない工程があれば `input_missing`、無ければ
     最初の工程の規約の誤りを `invalid` にする（`{"context": {...}}` の形もここで落ちる）。
     """
-    checked = [definition.stage_input_errors(definition.stage_io(name), inputs) for name in mvv_gate.GATE_STAGES[gate]]
+    checked = [definition.stage_input_errors(definition.stage_io(name), inputs) for name in stages]
     if any(not got.schema and not got.missing for got in checked):
         return dict(inputs)
     got = next((got for got in checked if not got.schema), checked[0])
     if got.schema:
         raise _InputError("invalid", f"工程の入力（環境変数 {INPUT_ENV}）の形が合わない: " + "; ".join(got.schema))
     raise _InputError("input_missing", f"工程の入力（環境変数 {INPUT_ENV}）にキーが足りない: " + "; ".join(got.missing))
+
+
+def _parsed_env_input(raw: str) -> Any:
+    """`NDF_STAGE_INPUT` の値を JSON として読む。読めなければ `invalid` で止める。"""
+    try:
+        return json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise _InputError("invalid", f"工程の入力（環境変数 {INPUT_ENV}）を JSON として読めない") from exc
 
 
 def _mvv_inputs(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -274,11 +285,7 @@ def _mvv_inputs(args: argparse.Namespace, root: Path) -> dict[str, Any]:
             raise _InputError("", "", exc.stopped(TOOL)) from exc
     if raw is None:
         raise _InputError("invalid", f"工程の入力（環境変数 {INPUT_ENV} の JSON object か --machine <ステートマシンの ID>）が無い")
-    try:
-        parsed = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        raise _InputError("invalid", f"工程の入力（環境変数 {INPUT_ENV}）を JSON として読めない") from exc
-    return _env_inputs(args.gate, parsed)
+    return _env_inputs(mvv_gate.GATE_STAGES[args.gate], _parsed_env_input(raw))
 
 
 # --expect-pr の番号が判定する PR と違うときの要約。どちらの PR の番号も載せない（結果は承認資料へ写されうる）
@@ -359,14 +366,17 @@ def _mvv_cite(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
 
 def _cleanup_stage(args: argparse.Namespace, root: Path) -> dict[str, Any]:
-    items = cleanup_stage.record_cleanup_stage(_hub(root), args.prs, root)
+    overwritten: cleanup_stage.Overwritten = []
+    warnings: list[str] = []
+    items = cleanup_stage.record_cleanup_stage(_hub(root), args.prs, root, overwritten, warnings)
+    extra = issue_body.overwrite_extra(overwritten, warnings)
     failed = [i for i in items if i["result"] == cleanup_stage.FAILED]
     recorded = sum(1 for i in items if i["result"] == cleanup_stage.RECORDED)
     if failed:
         detail = f"クリーンアップの工程の記録が {len(failed)} 件失敗した（クリーンアップの本体は戻さない）"
         gaps = [{"kind": "stage_record", "name": cleanup_stage.item_name(i), "reason": i["reason"]} for i in failed]
-        return result.stopped(TOOL, "incomplete", detail, items=items, gaps=gaps)
-    return result.result(TOOL, result.OK, f"クリーンアップの工程を {recorded} 件の課題に記録した", items)
+        return result.stopped(TOOL, "incomplete", detail, items=items, gaps=gaps, **extra)
+    return result.result(TOOL, result.OK, f"クリーンアップの工程を {recorded} 件の Issue に記録した", items, **extra)
 
 
 def _verification_record(path: Path) -> tuple[Any, str | None]:
@@ -688,18 +698,16 @@ def _write_result(dest: Path, root: Path, inputs: list[str], text: str) -> str |
 def _existing_refusal(dfd: int, dest: Path, root: Path, inputs: list[str]) -> str | None:
     """固定したディレクトリ `dfd` の `dest.name` が、置き換えてよいもの（無いか、前の検査の結果）か。開いた記述子で確かめる。"""
     try:
-        fd = os.open(dest.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dfd)
+        fd = open_regular(dest.name, dir_fd=dfd)
     except FileNotFoundError:  # noqa: NDF401 ファイル: 無ければ置き換えてよい
         return None
-    except OSError:
+    except OSError as exc:
+        if exc.errno == errno.EINVAL:
+            return f"--result の {dest} は通常ファイルでないので書かない"
         # ELOOP（シンボリックリンク）と、開けないもの
         return f"--result の {dest} はシンボリックリンクか開けないファイルなので書かない"
-    # fdopen はディレクトリの記述子で IsADirectoryError を出すので、種別は開く前に確かめる
-    st = os.fstat(fd)
-    if not stat.S_ISREG(st.st_mode):
-        os.close(fd)
-        return f"--result の {dest} は通常ファイルでないので書かない"
     with os.fdopen(fd, "rb") as f:
+        st = os.fstat(f.fileno())
         same = _same_input(root, inputs, st)
         if same is not None:
             return f"--result に検査する文書 {same} を指定した（検査結果で本文を上書きしない）"
@@ -744,13 +752,36 @@ def _design_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     return out
 
 
+def _design_mock(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    """`--design-gate` なら `NDF_STAGE_INPUT`（工程「ドキュメントレビュー」の入力）から、`--pr` なら PR の今の head から画面モックを確かめる。"""
+    if not args.design_gate:
+        if not args.issue:
+            return result.stopped(TOOL, "invalid", "--pr には確かめる Issue の番号 --issue を 1 つ以上渡す")
+        return screen_mock.by_pr(root, args.pr, args.issue, _hub(root))
+    raw = os.environ.get(INPUT_ENV)
+    if raw is None:
+        return result.stopped(TOOL, "invalid", f"工程の入力（環境変数 {INPUT_ENV} の JSON object）が無い")
+    try:
+        checked = _env_inputs((screen_mock.STAGE,), _parsed_env_input(raw))
+    except _InputError as exc:
+        return result.stopped(TOOL, exc.kind, exc.summary)
+    return screen_mock.by_review(checked, _repo_hub)
+
+
 def _add_design(sub: Any) -> None:
-    d = sub.add_parser("design").add_subparsers(dest="action", required=True).add_parser("check")
-    d.add_argument("files", nargs="*", metavar="ファイル", help="全行を検査するファイル（名前を問わない。--base とどちらか一方）")
-    d.add_argument("--base", default=None, help="マージ先のブランチ名。分岐点からの差分の設計成果物の、変えた行を検査する")
-    d.add_argument(start_point.REMOTE_OPTION, default=None, help=f"起点のリモート名（既定は {start_point.WORKTREE_REMOTE}）")
-    d.add_argument("--result", type=Path, default=None, help="標準出力と同じ結果を書くファイル")
-    d.set_defaults(handler=_design_check)
+    d = sub.add_parser("design").add_subparsers(dest="action", required=True)
+    c = d.add_parser("check")
+    c.add_argument("files", nargs="*", metavar="ファイル", help="全行を検査するファイル（名前を問わない。--base とどちらか一方）")
+    c.add_argument("--base", default=None, help="マージ先のブランチ名。分岐点からの差分の設計成果物の、変えた行を検査する")
+    c.add_argument(start_point.REMOTE_OPTION, default=None, help=f"起点のリモート名（既定は {start_point.WORKTREE_REMOTE}）")
+    c.add_argument("--result", type=Path, default=None, help="標準出力と同じ結果を書くファイル")
+    c.set_defaults(handler=_design_check)
+    m = d.add_parser("mock", help="画面モックの画像を設計 PR の本文へ載せ、足りないものがあれば止まる")
+    which = m.add_mutually_exclusive_group(required=True)
+    which.add_argument("--design-gate", action="store_true", help=f"工程の入力（環境変数 {INPUT_ENV}）のレビューした HEAD を読む")
+    which.add_argument("--pr", type=int, default=None, help="PR の番号。PR の今の head を読む（--issue が必要）")
+    m.add_argument("--issue", type=int, action="append", default=None, help="--pr で確かめる Issue の番号（何度でも）")
+    m.set_defaults(handler=_design_mock)
 
 
 def _add_reading(sub: Any) -> None:
@@ -831,4 +862,4 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main(argv: list[str]) -> int:
-    return result.emit(_run(_parser().parse_args(argv)))
+    return result.emit(acceptance_port.with_overwrites(_run(_parser().parse_args(argv))))

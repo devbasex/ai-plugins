@@ -11,10 +11,11 @@ from collections.abc import Sequence
 from typing import Any, Optional
 
 from ndf.adapters.github import GitHubError
-from ndf.domains.crossreview import drive_mvv, fixer, fixgate_decide, round_ci, round_tests, scope_decide, store, threads
+from ndf.domains.crossreview import drive_mvv, fixer, fixgate_decide, reviewing, round_ci, round_tests, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.fixer import Launcher
+from ndf.domains.crossreview.settings import DriveStopped
 
 CHANGES_REQUIRED = fixgate_decide.CHANGES_REQUIRED
 # ラウンドの記録のテストの修正の並びのキー（#4850 の決定 6）
@@ -23,7 +24,21 @@ TEST_FIXES = rd.TEST_FIXES
 CI_KEY = "ci"
 # CI の結果を読めないときの注意（待たずに進む。#4850 の決定 7）
 CI_UNREAD = "CI の結果を読めない（待たずに進み、次のラウンドで読み直す）: {error}"
-SUITES_DIFFER = f"PR が `{round_tests.PROJECT_FILE}` の `test.suites` を変えているが、関連するテストはマージ先の設定で実行した（PR の設定はマージの後から使う）"
+# (b) の停止でラウンドテストの設定を読めないときの注意（#5108）
+STOPPED_UNREAD = "止まる時点のラウンドテストの設定を読めないので、開き直したときに回し直す: {reason}"
+# 設定を最初に読んだ時点の作業場所の HEAD と、設定を読んだコミットで `test.suites` の値が違うとき・比べられないときの注意。
+# 設定を読んだコミットは `--base` がブランチならそのブランチの先頭で、PR のマージ先とは限らないので、マージ先とは書かない。
+# 確かめた事実（実際に読んだ参照先とその時点・値の差か比べられなかったこと・ラウンドテストが使う設定）だけを伝える。設定は
+# 起動の中で 1 回だけ読むので、後で修正担当が HEAD を進めても注意は読み直さない。作業場所の HEAD は未送信のコミットがあれば
+# GitHub の PR の先頭と違うので、PR とは書かない。どちらの側が変えたかも、実行したかも言わない（実行の有無と件数はテストの
+# 記録が伝える。Value 13）
+_USES = "ラウンドテストはコミット {base} の設定を使う"
+_READ_HEAD = "設定を最初に読んだ時点の作業場所の HEAD"
+SUITES_DIFFER = f"{_READ_HEAD}と設定を読んだコミット {{base}} で `{round_tests.PROJECT_FILE}` の `test.suites` が違う。{_USES}"
+SUITES_UNCOMPARED = (
+    f"{_READ_HEAD}の `{round_tests.PROJECT_FILE}` が JSON でなく、`test.suites` が設定を読んだコミット {{base}} と同じかを"
+    f"確かめられない。{_USES}"
+)
 
 
 def read_ci(run: Any, round_no: int, head: str) -> Optional[dict[str, Any]]:
@@ -147,15 +162,36 @@ def resume_tests(run: Any, launch: Launcher, record: dict[str, Any]) -> Optional
     return after_tests(run, round_no, record, str(record[fin.TESTS].get("from") or record.get(scope_decide.BASE)), launch)
 
 
+def settings_commit(cfg: Any) -> str:
+    """ラウンドテストの設定（実行するコマンドと子へ渡す環境変数の名前）を読むコミット。起動の始めに取得したマージ先の先頭
+    （`cfg.target_commit`）で、差分の起点（`cfg.base_commit`）とは分ける。`--base` に完全な SHA を渡すと差分の起点は PR の
+    ブランチの途中のコミットのことがあり、そこから読むと PR の作成者が `env_allow` を広げてレビューの実行者の認証情報を
+    子へ渡せる。マージ先の先頭を取得しない呼び手（`target_commit` が無い）だけ差分の起点から読む。"""
+    return str(reviewing._target_tip(cfg))
+
+
 def test_settings(run: Any) -> str:
-    """ラウンドテストの設定をマージ先のコミットから 1 回だけ読み、設定のハッシュを返す。PR が `test.suites` を変えていれば注意に載せる。"""
+    """ラウンドテストの設定をマージ先の先頭（`settings_commit`）から 1 回の Git の起動で 1 回だけ読み、設定のハッシュを返す。
+    その時点の作業場所の `HEAD` とそのコミットで `test.suites` が違えば `SUITES_DIFFER`、`HEAD` の設定が JSON でなく比べられ
+    なければ `SUITES_UNCOMPARED` を、読んだときに 1 回だけ注意に載せる（後で HEAD が進んでも読み直さない）。"""
     if run.test_digest is None:
-        run.suites, differs = round_tests.approved_suites(run.g, run.cfg.base_commit)
-        run.env_allow = round_tests.approved_env_allow(run.g, run.cfg.base_commit)
+        base = settings_commit(run.cfg)
+        approved = round_tests.approved_tests(run.g, base)
+        run.suites, run.env_allow = approved.suites, approved.env_allow
         run.test_digest = round_tests.settings_hash(run.suites, run.env_allow)
-        if differs:
-            run.warnings.append(SUITES_DIFFER)
+        if approved.differs is not False:
+            run.warnings.append((SUITES_UNCOMPARED if approved.differs is None else SUITES_DIFFER).format(base=base))
     return run.test_digest
+
+
+def stopped_settings(run: Any) -> Optional[str]:
+    """上限で止まる（#5108 の決定 1 の (b)）ときに記録へ書くラウンドテストの設定のハッシュ。読み込み済みなら Git を起動しない。
+    読めなければ注意に載せて None を返す（相手役の結果を記録に入れた後なので止めない。開き直しは比べられない欠けとして回し直す）。"""
+    try:
+        return test_settings(run)
+    except DriveStopped as exc:
+        run.warnings.append(STOPPED_UNREAD.format(reason=exc))
+        return None
 
 
 def _round_test_records(run: Any) -> list[dict[str, Any]]:

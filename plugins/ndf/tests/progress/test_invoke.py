@@ -286,7 +286,7 @@ def test_template_values_missing_from_every_source_stop_as_precondition_by_name(
     assert named.get("worker") == invoke.FROM_DEFAULT
 
 
-def _filled_plan(tmp_path, monkeypatch, name, *, generation=0, resets=0, stage_id=""):
+def _filled_plan(tmp_path, monkeypatch, name, *, generation=0, resets=0, stage_id="", rejections=0):
     """テンプレート `name` を、課題 #3092・設定 `PROJECT`・差し替えた既定（worker と gate）で埋めたプランを組む。
 
     課題の題と本文は課題から、テストのコマンド・必須のチェック・レビューと組み直しの起動は設定から、worker の起動は
@@ -302,7 +302,7 @@ def _filled_plan(tmp_path, monkeypatch, name, *, generation=0, resets=0, stage_i
     monkeypatch.setattr(route, "default_merge_method", lambda repo, base, remote=None, **_: "squash")
     work = tmp_path / "w"
     work.mkdir()
-    run = replace(_stage_run_of(name, repo, [3092]), stage_id=stage_id, generation=generation, resets=resets)
+    run = replace(_stage_run_of(name, repo, [3092]), stage_id=stage_id, generation=generation, resets=resets, rejections=rejections)
     argv = invoke.plan_argv(run, work, None, repo)
     plan = json.loads(Path(argv[argv.index("next") + 1]).read_text())
     return plan, json.dumps(plan, ensure_ascii=False), repo, work
@@ -432,17 +432,17 @@ def test_the_impl_plan_checks_the_acceptance_records_of_the_issue_after_the_work
 
 
 def test_review_without_a_ndf_settings_runs_cross_review_with_the_pr_made_before_the_step(tmp_path, monkeypatch):
-    # #3489: 設定に review が無ければ、設計のプランの review は pr のステップの後に、ブランチの PR の番号で cross-review run を打つ
+    # #3489・#4716: 設定に review が無ければ、設計のプランの review は pr のステップの後に、ブランチから base へ出した開いた PR を
+    # cross-review run が選んで打つ
     held = PROJECT["workflow"]
     monkeypatch.setitem(PROJECT, "workflow", {"launch": {"rebuild": held["launch"]["rebuild"]}})
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "design")
     ids = [s["id"] for s in plan["steps"]]
     review = next(s for s in plan["steps"] if s["id"] == "review")
     assert ids.index("pr") < ids.index("review")
-    head = review["run"][:4]
-    assert head[:2] == ["sh", "-c"] and head[3] == "sprint/s1"
-    rest = review["run"][4:]
+    rest = review["run"]
     assert rest[1:3] == ["cross-review", "run"] and "--state-dir" not in rest and rest[rest.index("--purpose") + 1] == "design"
+    assert rest[rest.index("--branch") + 1] == "sprint/s1" and rest[rest.index("--pr-base") + 1] == "develop"
     assert rest[rest.index("--base") + 1] == "develop" and "--pr" not in rest and rest[-2] == "--findings"
 
 
@@ -452,8 +452,9 @@ def test_review_without_a_ndf_settings_resolves_the_base_for_the_cross_review_te
     monkeypatch.setitem(PROJECT, "workflow", {"launch": {"rebuild": held["launch"]["rebuild"]}})
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "cross-review")
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    rest = review["run"][4:]
+    rest = review["run"]
     assert rest[rest.index("--base") + 1] == "develop" and rest[rest.index("--purpose") + 1] == "code"
+    assert rest[rest.index("--pr-base") + 1] == "develop"
 
 
 def test_impl_review_starts_from_the_remote_base_like_the_single_route(tmp_path, monkeypatch):
@@ -462,11 +463,7 @@ def test_impl_review_starts_from_the_remote_base_like_the_single_route(tmp_path,
     monkeypatch.setitem(PROJECT, "workflow", {"launch": {"rebuild": held["launch"]["rebuild"]}})
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "impl")
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    assert review["run"][5:] == launch_scripts.review_launch("impl", "sprint/s1", "origin/develop")
-
-
-# 打つ時点にブランチの PR の番号を読み、--pr に足して打つシェルの文
-REVIEW_WITH_PR = 'n=$(gh pr view "$0" --json number --jq .number) && [ -n "$n" ] || exit 1; exec "$@" --pr "$n"'
+    assert review["run"][5:] == launch_scripts.review_launch("impl", "sprint/s1", "origin/develop", "develop")
 
 
 def test_review_without_a_ndf_settings_is_the_fixed_launch_of_cross_review(tmp_path, monkeypatch):
@@ -476,8 +473,7 @@ def test_review_without_a_ndf_settings_is_the_fixed_launch_of_cross_review(tmp_p
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "cross-review")
     review = next(s for s in plan["steps"] if s["id"] == "review")
     assert review["run"] == [
-        "sh", "-c", REVIEW_WITH_PR, "sprint/s1",
-        "ndf", "cross-review", "run", "--base", "develop", "--purpose", "code",
+        "ndf", "cross-review", "run", "--base", "develop", "--purpose", "code", "--branch", "sprint/s1", "--pr-base", "develop",
     ]  # fmt: skip
 
 
@@ -488,39 +484,13 @@ def _round_pool_of(review):
 
 @pytest.mark.parametrize("name", ["cross-review", "impl"])
 def test_review_gets_the_round_pool_that_carries_the_resets_of_the_reader_back(tmp_path, monkeypatch, name):
-    # #5042 の決定 2・4: 読み手役の戻し回数が区分の名前に入ってレビューまで届き、--gate-rejections は渡さない
+    # #5042 の決定 2・4: 読み手役の戻し回数が区分の名前に入ってレビューまで届く。#5108 の決定 2: 変更要求の回数も続けて届く
     held = PROJECT["workflow"]
     monkeypatch.setitem(PROJECT, "workflow", {"launch": {"rebuild": held["launch"]["rebuild"]}})
-    plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, name, generation=1, resets=2, stage_id="stage-x")
+    plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, name, generation=1, resets=2, stage_id="stage-x", rejections=1)
     review = next(s for s in plan["steps"] if s["id"] == "review")["run"]
     assert _round_pool_of(review) == "stage-x.g1.r2"
-    assert "--gate-rejections" not in review
-
-
-@pytest.mark.parametrize(
-    ("review", "by_default", "added"),
-    [
-        (["my-review"], False, False),
-        (["ndf", "cross-review", "run", "--round-pool", "mine"], False, False),  # 設定の起動は、並びが同じ形でも触らない
-        (["ndf", "cross-review", "run"], True, True),
-    ],
-)
-def test_round_pool_is_added_only_to_the_default_launch(review, by_default, added):
-    # #5042 の決定 4: 起動の並びの形でなく、既定の起動を組んだかで決める
-    run_ = invoke.StageRun("plan", "impl", {}, (), "", "s", stage_id="document-review", generation=2, resets=1)
-    expected = {"review": [*review, "--round-pool", "document-review.g2.r1"]} if added else {}
-    assert plan_runs.pool_values(run_, {"review": review}, by_default=by_default) == expected
-
-
-def test_the_round_pool_name_changes_with_each_reentry_of_the_stage():
-    # 世代（変更要求・開き直し）と戻し回数（読み手役の戻し）の全組み合わせで名前が変わり、同じ入りなら同じ名前になる。リポジトリは作らない
-    names = {
-        plan_runs.pool_name(invoke.StageRun("plan", "impl", {}, (), "", "s", stage_id="d", generation=g, resets=r))
-        for g in (0, 1)
-        for r in (0, 1)
-    }
-    assert names == {"d.g0.r0", "d.g0.r1", "d.g1.r0", "d.g1.r1"}
-    assert plan_runs.pool_name(invoke.StageRun("plan", "impl", {}, (), "", "s")) == ""
+    assert review[-2:] == ["--gate-rejections", "1"]
 
 
 def _code_review_plan(tmp_path, monkeypatch, repo: Path, context: dict) -> dict:
@@ -540,7 +510,13 @@ def test_current_code_review_stage_without_gathered_reviews_from_the_base_branch
     plan = _code_review_plan(tmp_path, monkeypatch, repo, {"issues": [1], "worktree": str(repo), "branch": "sprint/s1", "mode": "standard"})
     review = next(s for s in plan["steps"] if s["id"] == "review")
     pool = f"{_stage('コードレビュー', 'standard').id}.g0.r0"
-    assert review["run"] == [*launch_scripts.review_launch("cross-review", "sprint/s1", "develop"), "--round-pool", pool]
+    assert review["run"] == [
+        *launch_scripts.review_launch("cross-review", "sprint/s1", "develop", "develop"),
+        "--round-pool",
+        pool,
+        "--gate-rejections",
+        "0",
+    ]
 
 
 def _gathered_repo(tmp_path: Path, project: dict | None = None) -> tuple[Path, str]:
@@ -566,12 +542,18 @@ def test_resolve_inputs_takes_an_optional_input_only_when_the_context_has_it():
 
 
 def test_code_review_with_gathered_reviews_from_the_gathered_commit(tmp_path, monkeypatch):
-    # #3879 構成要素 5: 文脈に gathered があれば、既定の起動の起点（--base）を gathered にする
+    # #3879 構成要素 5: 文脈に gathered があれば、既定の起動の起点（--base）を gathered にする。選ぶ PR のマージ先は変えない（#4716）
     repo, gathered = _gathered_repo(tmp_path)
     plan = _code_review_plan(tmp_path, monkeypatch, repo, _seam_context(repo, gathered))
     review = next(s for s in plan["steps"] if s["id"] == "review")
     pool = f"{_stage('コードレビュー', 'standard').id}.g0.r0"
-    assert review["run"] == [*launch_scripts.review_launch("cross-review", "sprint/s1", gathered), "--round-pool", pool]
+    assert review["run"] == [
+        *launch_scripts.review_launch("cross-review", "sprint/s1", gathered, "develop"),
+        "--round-pool",
+        pool,
+        "--gate-rejections",
+        "0",
+    ]
 
 
 def test_code_review_with_gathered_appends_the_base_to_the_launch_of_the_ndf_settings(tmp_path, monkeypatch):
@@ -963,14 +945,3 @@ def test_skill_failures_map_to_causes(failure, kind):
     from ndf.adapters import claude
 
     assert skills._skill_cause(claude.Failure(failure) if failure else None) == kind
-
-
-def test_unit_review_command_gets_the_round_pool_only_when_it_is_the_default():
-    # #5042: 単位の経路も、既定の起動だけに区分の名前を足し、設定（workflow.launch.review）の起動は触らない
-    from ndf.progress import units_invoke
-
-    run_ = invoke.StageRun("plan", "impl", {}, (), "", "s", stage_id="implement", generation=1, resets=0)
-    default = units_invoke._review_command({}, "origin/develop", run_)
-    assert default[-2:] == ("--round-pool", "implement.g1.r0")
-    held = {"workflow": {"launch": {"review": ["ndf", "cross-review", "run"]}}}
-    assert units_invoke._review_command(held, "origin/develop", run_) == ("ndf", "cross-review", "run")

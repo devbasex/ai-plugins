@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "ndf-settings/design-settings.schema.json",
+  "title": "設計の工程の設定（.ndf/design.json）",
+  "description": "設計の工程が使う設定。代表のリポジトリ（設計者が読む）と、画面モックの検査（screen_mock。無ければ検査は無効）を持つ。形が違えば画面モックのコマンドは precondition で止まる",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "エディタが読むスキーマの場所"
+    },
+    "version": {
+      "type": "integer",
+      "enum": [
+        1
+      ],
+      "description": "設定の形のバージョン"
+    },
+    "representative_repos": {
+      "type": "object",
+      "description": "NDF が扱えることを保つリポジトリの種類と、設計の振る舞いを代表のリポジトリで確かめる変更のパス。設計者が読み、NDF のコードは読まない",
+      "properties": {
+        "kinds": {
+          "type": "array",
+          "description": "代表のリポジトリの種類",
+          "items": {
+            "type": "string"
+          }
+        },
+        "paths": {
+          "type": "array",
+          "description": "代表のリポジトリで確かめる変更のパスのパターン",
+          "items": {
+            "type": "string"
+          }
+        },
+        "redline": {
+          "type": "string",
+          "description": "代表のリポジトリで扱えなくなる変更が当たるレッドライン"
+        }
+      }
+    },
+    "screen_mock": {
+      "type": "object",
+      "description": "画面モックの検査。あれば検査は有効で、画面のパターンに当たるファイルに触る設計は、画面モックが足りなければ設計承認ゲートの前で止まる。無ければ検査は無効",
+      "additionalProperties": false,
+      "required": [
+        "paths"
+      ],
+      "properties": {
+        "paths": {
+          "type": "array",
+          "description": "画面のファイルのパターン。一致の規則は GitHub のルールセットと同じ（**/ だけが階層をまたぐ）",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    }
+  },
+  "x-ndf-location": "worktree",
+  "x-ndf-read-by": [
+    {
+      "by": "ndf records design mock",
+      "when": "設計承認ゲートの前に画面モックを確かめるとき（screen_mock）"
+    }
+  ],
+  "examples": [
+    {
+      "version": 1,
+      "screen_mock": {
+        "paths": [
+          "src/pages/**/*",
+          "src/**/*.vue"
+        ]
+      }
+    }
+  ]
+}

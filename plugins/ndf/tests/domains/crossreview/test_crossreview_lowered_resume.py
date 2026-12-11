@@ -59,7 +59,7 @@ def _run(rounds: list[dict[str, Any]], pool: str, extension_rounds: int, journal
 
 def _stub_drive(monkeypatch) -> None:
     """前回の結果の再利用の判定・状態の保存・要約を差し替える（要約は終わり方・停止・延長枠切れの値を返す）。"""
-    monkeypatch.setattr(drive, "_reusable", lambda run: False)
+    monkeypatch.setattr(drive, "_reusable", lambda run: (False, False))
     monkeypatch.setattr(drive, "_save", lambda run: None)
     monkeypatch.setattr(drive, "_summary", lambda run, final, n, reused=False: (final, run.stop, run.extension))
 

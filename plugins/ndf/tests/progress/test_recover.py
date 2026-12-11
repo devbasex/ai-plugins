@@ -64,8 +64,8 @@ def _append(st, tid, *drafts):
 
 
 # 止まったプランが保存先に残した、既定のレビューの起動（`values.json` の差し込み `review`）
-# 工程から組むときは、実際の組み立て（`plan_runs.pool_values`）が区分の引数 `--round-pool <区分の名前>` を後ろに足す
-BARE_REVIEW = launch_scripts.review_launch("design-pr-review", str(DESIGN_PR), "main")
+# 工程から組むときは、実際の組み立て（`plan_runs.pool_values`）が区分の引数 `--round-pool <区分の名前> --gate-rejections <回数>` を後ろに足す
+BARE_REVIEW = launch_scripts.review_launch("design-pr-review", str(DESIGN_PR), "main", "main")
 _RUN = plan_runs.StageRun(invoke.PLAN, "design-pr-review", {}, (), "none", "design-pr-review", stage_id="document-review")
 DEFAULT_REVIEW = plan_runs.pool_values(_RUN, {"review": BARE_REVIEW}, by_default=True)["review"]
 
@@ -213,6 +213,22 @@ def test_wait_and_next_return_the_same_recovery(st, main, tmp_path):
     env = run.Env(facts=lambda words, ctx, cwd: {w: True for w in words}, launch=lambda *_a: None, sleep=lambda _s: None)
     nexted = run.advance(st, tid, tmp_path, env)
     assert waited["metrics"]["recovery"] == nexted["metrics"]["recovery"] == _recovery(st, tid)
+
+
+@pytest.mark.usefixtures("no_lock_wait")
+def test_cli_wait_returns_the_recovery_while_another_connection_holds_the_write_lock(st, main, capsys):
+    """`ndf progress wait --timeout 0` は、別の接続が書き込みの排他を持ったままでも、続け方を載せた結果を返す（#5550）。"""
+    tid, _ = _stopped(st, [NO_EXT])
+    want = _recovery(st, tid)
+    writer = sqlite3.connect(st.path, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    try:
+        run.main(["wait", tid, "--timeout", "0"])
+    finally:
+        writer.rollback()
+        writer.close()
+    out = last_result(capsys.readouterr().out)
+    assert out["metrics"]["recovery"] == want, out
 
 
 # --- (b) 選択肢のコマンド ------------------------------------------------------------------------
@@ -718,13 +734,35 @@ def test_the_warnings_of_the_move_are_returned(st, main, tmp_path):
 
 
 def test_is_default_review_matches_only_the_default_launch():
-    assert DEFAULT_REVIEW[-2] == "--round-pool" and recover.is_default_review("design-pr-review", DEFAULT_REVIEW)
+    assert DEFAULT_REVIEW[-4] == "--round-pool" and recover.is_default_review("design-pr-review", DEFAULT_REVIEW)
     assert recover.is_default_review("design-pr-review", BARE_REVIEW)
     assert not recover.is_default_review("design-pr-review", [*BARE_REVIEW, "--round-pool"])
-    assert recover.is_default_review("design-pr-review", launch_scripts.review_launch("design-pr-review", "5", "develop"))
+    assert recover.is_default_review("design-pr-review", launch_scripts.review_launch("design-pr-review", "5", "develop", "develop"))
     assert not recover.is_default_review("design-pr-review", [*DEFAULT_REVIEW, "--base", "x"])
     assert not recover.is_default_review("design-pr-review", ["my-review", "--pr", "5"])
     assert not recover.is_default_review("design-pr-review", None)
+
+
+def test_is_default_review_accepts_the_rejections_after_the_round_pool():
+    # #5108 の決定 2: 工程から組んだ既定の起動は --round-pool に続けて --gate-rejections <回数> を持つ。前に保存した --round-pool だけの並びも既定
+    pooled = [*BARE_REVIEW, "--round-pool", "document-review.g1.r0"]
+    assert DEFAULT_REVIEW[-2] == "--gate-rejections" and recover.is_default_review("design-pr-review", DEFAULT_REVIEW)
+    assert recover.is_default_review("design-pr-review", [*pooled, "--gate-rejections", "2"])
+    assert recover.is_default_review("design-pr-review", pooled)
+    assert not recover.is_default_review("design-pr-review", [*pooled, "--gate-rejections", "x"])
+    assert not recover.is_default_review("design-pr-review", [*pooled, "--gate-rejections", "-1"])
+    assert not recover.is_default_review("design-pr-review", [*pooled, "--gate-rejections"])
+    rejections_first = [*BARE_REVIEW, "--gate-rejections", "1", "--round-pool", "document-review.g1.r0"]
+    assert not recover.is_default_review("design-pr-review", rejections_first)
+
+
+def test_is_default_review_also_matches_the_launch_of_the_previous_version():
+    # #4716: 版上げの前に保存した起動も既定の起動とみなす（再実行が今の形に組み直す）
+    command_of = launch_scripts.review_command("cross-review", "develop")
+    legacy = ["sh", "-c", launch_scripts.LEGACY_REVIEW_WITH_PR, "sprint/s1", *command_of]
+    assert recover.is_default_review("cross-review", legacy)
+    assert recover.is_default_review("cross-review", [*legacy, "--round-pool", "code-review.g0.r0"])
+    assert not recover.is_default_review("cross-review", [*legacy, "--base", "x"])
 
 
 def test_an_edit_while_recording_applying_is_kept(main, tmp_path):

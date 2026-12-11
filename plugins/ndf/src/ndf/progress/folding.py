@@ -16,6 +16,7 @@ from ndf.contracts import causes, facts, result
 from ndf.core import merge_approval
 from ndf.progress import definition, invoke, model, stages
 from ndf.progress.run_view import (
+    ACTOR,
     ANSWERED,
     APPROVAL_POSTING,
     FAILED,
@@ -64,6 +65,8 @@ class StepProgress:
     """
 
     generation: int = 0
+    # 承認ゲートで受けた変更要求の回数。開き直しでも 0 に戻さない（#5108 の I3）。レビューの起動へ `--gate-rejections` で渡す
+    rejections: int = 0
     retries: int = 0
     done: dict[str, dict[str, Any]] = field(default_factory=dict)
     waiting: Optional[dict[str, Any]] = None
@@ -200,7 +203,7 @@ class StepProgress:
         self.held.add(gate)
 
     def _answered(self, ev: model.Event, p: dict[str, Any]) -> None:
-        """回答。承認ゲートの変更要求なら世代を上げて初めから流し直し、ほかは数え始めの後の回答だけを残す。
+        """回答。承認ゲートの変更要求なら世代と変更要求の回数を上げて初めから流し直し、ほかは数え始めの後の回答だけを残す。
 
         待っていない工程への回答（`late`）は世代を上げず、待ちへの回答にも使わない。前の読んでいない回答も読まない。
         承認でなければ、済んだ承認ゲートを無効にする（承認は `approval_decide` が事象から読む）。"""
@@ -211,6 +214,7 @@ class StepProgress:
             return
         if p["answer"] == REQUEST_CHANGES and p["kind"] == invoke.LISTEN:
             self.generation += 1
+            self.rejections += 1
             self.done, self.waiting, self.answer, self.anchor = {}, None, None, ev.seq
             self.held, self.again, self.held_finish, self.hand_judged = set(), [], None, None
             self.notes = p["notes"]
@@ -400,3 +404,22 @@ def recovery_records(events: Iterable[model.Event], stop: int) -> Recovery:
         if name is not None and name not in found and p.get("stop") == stop:
             found[name] = p
     return Recovery(**found)
+
+
+def step_event(v: View, stage: str, payload: dict[str, Any]) -> model.EventDraft:
+    """工程 `stage` のステップ記録の事象の下書き。"""
+    return model.EventDraft(STEP_EVENT, ACTOR, stage, payload=payload, rev=v.rev)
+
+
+def review_again_drafts(v: View, s: stages.StageDef, gate: Optional[str], report: Mapping[str, Any]) -> list[model.EventDraft]:
+    """`outputs.review_again` を受けて、設計のレビューから承認ゲート `gate` の前までのステップを未了に戻す事象（#4446）。
+    最初の事象が戻したことと `review_again` のコミットを持ち、工程の記録に残る（`folding.reading_args` が読む）。"""
+    again = stages.review_again_of(report)
+    if again is None:
+        return []
+    gen, why = step_progress(v, s.name).generation, f"読み手役の直しで文書を push した（{again['commit']}）ので、設計のレビューから流し直す"
+    drafts = [
+        {"step": i, "status": stages.RESET, "report": None, "generation": gen, "reason": why} for i in stages.review_again_steps(s, gate)
+    ]
+    drafts[0].update({stages.REVIEW_AGAIN: again, "gate": gate})
+    return [step_event(v, s.name, p) for p in drafts]

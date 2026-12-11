@@ -2562,7 +2562,21 @@
     {
       "term": "テスト環境",
       "context": "ndf-worktree",
-      "meaning": "1 つの worktree に対応して立ち上げる、テスト実行に必要なサービスの一式。番号で識別され、他の worktree とポート・データ保存先・ネットワークを共有しない",
+      "meaning": "1 つの worktree に対応して立ち上げる、テスト実行に必要なサービスの一式。番号で識別され、他の worktree とポートとネットワークを共有しない。データ保存先も共有しないが、共用のストアを設定したリポジトリでは DB とキャッシュを共用し、データの接頭辞で分ける",
+      "source": "plugins/ndf/skills/worktree/references/test-execution.md"
+    },
+    {
+      "term": "共用のストア",
+      "context": "ndf-worktree",
+      "meaning": "全部の worktree のテスト環境が共用する DB とキャッシュ。テスト環境とは別の compose プロジェクト 1 つで動き、設定の testenv.shared_store が定める",
+      "code": "shared_store",
+      "source": "plugins/ndf/skills/worktree/references/test-execution.md"
+    },
+    {
+      "term": "データの接頭辞",
+      "context": "ndf-worktree",
+      "meaning": "共用のストアの中で worktree のテストのデータを分ける、割り当ての環境名から決まる固定長の文字列。テストは DB の名前とキャッシュのキーの頭に付ける",
+      "code": "store_prefix",
       "source": "plugins/ndf/skills/worktree/references/test-execution.md"
     },
     {
@@ -7962,6 +7976,18 @@
       "source": "docs/specifications/cross-refactoring-local-test-gate.md"
     },
     {
+      "term": "1 件の所要時間の上限",
+      "context": "ndf-ci-test",
+      "meaning": "1 件のテストが準備を含めて終わるまでの秒の目安。テストの上限（NDF のステップがテストを打ち切る秒）とは別のもの",
+      "source": "plugins/ndf/skills/tdd-cycle/references/external-dependencies.md"
+    },
+    {
+      "term": "投入のコントラクト",
+      "context": "ndf-ci-test",
+      "meaning": "ジョブを積む側が、決めたジョブの種類・引数の形・キューへ積むことの約束。偽のキューで確かめる",
+      "source": "plugins/ndf/skills/tdd-cycle/references/external-dependencies.md"
+    },
+    {
       "term": "収集の確かめ",
       "context": "ndf-cross-refactoring",
       "meaning": "cross-refactoring が、足したテストを全体の実行が収集するかを suite の `collect_command` で確かめる工程。成功と読む終了コードは suite の設定から読み、設定が無ければ 0 だけ",
@@ -8988,6 +9014,12 @@
       "source": "docs/specifications/ndf-parallel-unattended-progress.md"
     },
     {
+      "term": "一時的な失敗",
+      "context": "ndf-parallel",
+      "meaning": "並列開発計画の耐久ワークフローで、時間が経てば解ける失敗。ステートマシンの DB の混雑による StoreBusy（database is locked で待ちの上限を超えたもの）のうち、繰り返しても外の操作（レーンの起動・回答の送信・git や GitHub の操作）を繰り返さない耐久ステップで起きたものだけを指し、コードの例外は含めない。そのステップの中で自動でリトライし、上限を超えて記録されたら失敗したステップから自動で流し直す。回答の返送やリリースのステップで、外の操作が済んだかを記録から確かめられない失敗は一時的な失敗に数えず、自動では続けない。見守りプロセスの知らせに従ってオーガナイザーが確かめてから続ける（#5550）",
+      "source": "docs/specifications/ndf-parallel-store-busy-and-failed-run-fork.md"
+    },
+    {
       "term": "回答の返送",
       "context": "ndf-parallel",
       "meaning": "オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること",
@@ -9210,15 +9242,68 @@
       "term": "Issue のディレクトリ",
       "context": "ndf-workflow",
       "meaning": "issues/ の直下にある、名前が Issue の番号か番号の並びのディレクトリ。単独の Issue の文書、または複数の Issue が共有する設計・計画などを置く",
-      "source": "",
-      "pending_source": "issues/5300/design.md"
+      "source": "docs/specifications/ndf-issues-dir-per-issue.md"
     },
     {
       "term": "閉じた Issue の文書",
       "context": "ndf-workflow",
       "meaning": "Issue のディレクトリのうち、名前のすべての番号の Issue が GitHub で閉じているものの中の文書",
+      "source": "docs/specifications/ndf-issues-dir-per-issue.md"
+    },
+    {
+      "term": "Issue の管理先",
+      "context": "ndf-workflow",
+      "meaning": "Issue かチケットを読み書きする先。.ndf/project.json の issues.primary が決める",
       "source": "",
-      "pending_source": "issues/5300/design.md"
+      "pending_source": "issues/5418/design.md"
+    },
+    {
+      "term": "本文の NDF のセクション",
+      "context": "ndf-workflow",
+      "meaning": "チケットの本文のうち、NDF が進捗記録と確認の表を書く部分。GitHub の Issue では本文の `## 進行` などのセクション、Redmine では本文の中に目印で囲んで置く `<pre>` のまとまり（初めて書くときは末尾に足す）",
+      "source": "",
+      "pending_source": "issues/5418/design.md"
+    },
+    {
+      "term": "書き込みの記録",
+      "context": "ndf-workflow",
+      "meaning": "Redmine への起票と注記ごとに、送ったかと結果を手元に残す記録。応答を受け取れなかった書き込みをやり直すときに使う",
+      "source": "",
+      "pending_source": "issues/5418/design.md"
+    },
+    {
+      "term": "チケットのコピー",
+      "context": "ndf-workflow",
+      "meaning": "前景のコマンドが Redmine から読んで手元に置いた題・本文・状態。API キーを持たないプロセスが読む",
+      "source": "",
+      "pending_source": "issues/5418/design.md"
+    },
+    {
+      "term": "前景のコマンド",
+      "context": "ndf-workflow",
+      "meaning": "利用者がキーを入れて起動した会話で AI がシェルツールで打つか、利用者が端末で打つ `ndf` のコマンド。会話の中のサブエージェントが打つものも含む。`ndf relay run` が起動した会話（最初の会話と、ラッパーのシェル関数を通して `claude` と打って始めた会話を含む）、NDF が起動した AI、レーン、人のいない実行で打つものは含まない",
+      "source": "",
+      "pending_source": "issues/5418/design.md"
+    },
+    {
+      "term": "チケット",
+      "context": "ndf-workflow",
+      "meaning": "課題管理ツールの 1 件。GitHub Issues では Issue、Redmine ではチケットを指す。手順の本文はツールによらずこの語で書く",
+      "source": "",
+      "pending_source": "issues/5418/design.md"
+    },
+    {
+      "term": "課題管理ツールごとの事情",
+      "context": "ndf-workflow",
+      "meaning": "GitHub Issues と Redmine で違う、チケットを指す書き方・コマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先などを、セクションごとに並べて持つ参照文書。手順はこの文書のセクションを指す",
+      "source": "plugins/ndf/skills/development-workflow/references/issue-trackers.md"
+    },
+    {
+      "term": "作業の全体のブランチ",
+      "context": "ndf-workflow",
+      "meaning": "1 回のスプリントの作業を集め、承認ゲートを通ってベースブランチへ入るブランチ。今は `sprint/<名前>` で、Issue ごとのブランチ（`feat/issue-<番号>-<名前>`）はここから切る。`redmine` のリポジトリでは `<branch_prefix><番号>-<要約>` も含む",
+      "source": "",
+      "pending_source": "issues/5418/design.md"
     },
     {
       "term": "信頼の境界と失敗の形",
@@ -9272,6 +9357,35 @@
       "code": "plan.child-lease",
       "source": "",
       "pending_source": "issues/4806/design.md"
+    },
+    {
+      "term": "画面モック",
+      "context": "ndf-design",
+      "meaning": "画面を変える設計の成果物。画面と状態ごとの静的な HTML と、それを画面の幅ごとに撮った PNG。Issue のディレクトリの mock/ に置き、設計書の「画面モック」のセクションが画像を指す",
+      "source": "",
+      "pending_source": "issues/5459/design.md"
+    },
+    {
+      "term": "画面モックの検査",
+      "context": "ndf-design",
+      "meaning": "画面モックの不足を設計承認ゲートの前に調べて止める検査（ndf records design mock）。.ndf/design.json の screen_mock を置いたリポジトリでだけ働く",
+      "code": "screen_mock",
+      "source": "",
+      "pending_source": "issues/5459/design.md"
+    },
+    {
+      "term": "改名",
+      "context": "ndf-relay",
+      "meaning": "登録済みアカウントの名前を、ログインし直さずに別の名前へ変えること（ndf relay account rename <旧> <新>）。設定ディレクトリと、名前に結び付く記録をまとめて移す",
+      "source": "",
+      "pending_source": "issues/5253/design.md"
+    },
+    {
+      "term": "改名の途中の記録",
+      "context": "ndf-relay",
+      "meaning": "改名が途中で失敗したときに、同じ引数の rename で続きから終えるための記録（旧い名前・新しい名前・登録の世代・登録の指紋・Keychain の識別子など）。改名の途中はアカウントの保存先の .renaming/active/<新しい名前>.json に置き、改名を終えたら .renaming/done/<新しい名前>.json へ移す。完了後の記録は、終えた後の再実行に同じ結果を返すために残す",
+      "source": "",
+      "pending_source": "issues/5253/design.md"
     }
   ]
 }

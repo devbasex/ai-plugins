@@ -7,9 +7,11 @@ from __future__ import annotations
 import errno
 import hashlib
 import os
-import stat
 from pathlib import Path, PurePosixPath
 from typing import Optional
+
+from ndf.contracts import worker_paths
+from ndf.safe_read import open_regular, open_regular_stat
 
 
 def file_bytes(root: Path, rel: str) -> Optional[bytes]:
@@ -22,14 +24,12 @@ def file_bytes(root: Path, rel: str) -> Optional[bytes]:
     except OSError:  # noqa: NDF401 利用者の入力: 無い・リンク・ディレクトリでないパスは、呼び手が invalid で断る
         return None
     try:
-        leaf = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+        leaf = open_regular(parts[-1], dir_fd=parent)
     except OSError:  # noqa: NDF401 利用者の入力: 無い・リンク・ディレクトリでないパスは、呼び手が invalid で断る
         return None
     finally:
         os.close(parent)
     with os.fdopen(leaf, "rb") as f:
-        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
-            return None
         return f.read()
 
 
@@ -60,6 +60,16 @@ def _make_dir(fd: int, name: str) -> None:
 def content_sha256(data: bytes) -> str:
     """中身の SHA-256（16 進）。人に聞く一覧・移行・片付けが中身の一致を確かめる値。"""
     return hashlib.sha256(data).hexdigest()
+
+
+def read_digest(wd: worker_paths.WorkDir, name: str) -> Optional[tuple[str, os.stat_result]]:
+    """通常のファイルの SHA-256 と、読んだ記述子の stat（`open_regular_stat` が開いた直後に取った状態）。リンクや通常のファイルでなければ None。"""
+    try:
+        fd, st = open_regular_stat(name, dir_fd=wd.fd)
+    except OSError:  # noqa: NDF401 ファイル: 無い・リンク・通常のファイルでない名前は中身を読まない
+        return None
+    with os.fdopen(fd, "rb") as f:
+        return content_sha256(f.read()), st
 
 
 NOT_EMPTY = (errno.ENOTEMPTY, errno.EEXIST)  # `rmdir` が空でないディレクトリに返す errno（OS で違う）

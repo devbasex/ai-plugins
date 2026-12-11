@@ -259,6 +259,20 @@
           "type": "object",
           "description": "順位の表の書き込みの結果（apply）"
         },
+        "not_done": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "行わなかった操作（apply。管理先が Redmine のとき、対応先の無い題の変更・ラベルの付け替え・順位の表と、名前から 1 つに決められず変えなかった対象バージョン。操作と理由を持つ）"
+        },
+        "overwritten": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          },
+          "description": "本文の訂正が上書きした、読んだ後の人の本文の変更の履歴（apply。管理先が Redmine のとき。番号・履歴の番号・利用者・時刻）"
+        },
         "next_steps": {
           "type": "array",
           "items": {

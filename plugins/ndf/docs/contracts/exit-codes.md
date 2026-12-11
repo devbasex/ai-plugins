@@ -25,9 +25,11 @@
 | 種類 | 意味 | 標準の型 | 終了コード | ルート | 再試行の方針 | 尽きたとき |
 | --- | --- | --- | --- | --- | --- | --- |
 | `account_unavailable` | 中継のラッパーが、上限か認証の失敗の後に替え先も今のアカウントも用意できず、子を起動せずに会話を送らずに止まった | configuration | 3（precondition） | human | — | — |
+| `admit_busy` | 通常の ndf relay spawn・restart が、マシンの起動の排他を relay.hub-wait の秒の間に取れず、起動の要求をリレーハブへ送らずに止まった。何も送っていないので、もう一度実行してよい | timeout | 1（failed） | human | — | — |
 | `approval_stale` | 承認の後に承認の対象（HEAD・マージ先）が変わった、または有効な承認が無い。承認ゲートを持つ工程を流し直して質問し直す | validation | 1（failed） | conductor | — | — |
 | `bad_report` | 呼んだ作業が結果 JSON を返さなかった・形が違った | validation | 2（unreadable） | conductor | — | — |
 | `base_conflict` | ベースブランチと衝突 | runtime | 4（base_conflict） | step | — | — |
+| `cache_expired` | 回答を渡す会話のキャッシュが失効したか、有効と確かめられなかった。ラッパーは元の会話を止めず、質問も開いたままにしている。呼び出し元は、確保済みの起動枠を維持し、スプリントの記録と引継ぎの文書から作業を再開する新しい会話に回答を渡す | runtime | 1（failed） | step | — | — |
 | `check_failed` | テスト以外のチェック（静的解析・文書の検査・PR の本文の検査）が落ちた | validation | 1（failed） | step | — | — |
 | `check_timeout` | 静的解析の suite が時間切れになった。直す worker へは回さず、人が見直してから打ち直す。suite ごとの上限を打ち直しでも超えた場合は、上限（test.lint_suite_seconds）か検査を見直す。ステップ全体の上限に当たって打てなかった・打ち直せなかった場合は、検査の数か所要時間を見直す | timeout | 1（failed） | human | — | — |
 | `ci_pending` | CI のチェックが終わっていない | timeout | 1（failed） | retry | cause.ci-pending | step |
@@ -52,7 +54,8 @@
 | `no_question` | 回答を渡す質問が開いていない（質問が閉じた・替わった・ラッパーが動いていない）。返送は起動し直しで渡す | validation | 3（precondition） | step | — | — |
 | `not_applicable` | 正常な否定の結果（立たない・変更なし・飛ばしてよい）。ルートはプランの on_cause が書く | validation | 3（precondition） | conductor | — | — |
 | `not_ci` | マージが CI 以外の理由（保護の規則・権限）で断られた | authorization | 1（failed） | human | — | — |
-| `not_entered` | ラッパーが回答の 1 行を会話へ入力できなかったか、上限までに入力の結果が無い。返送は起動し直しで渡す | runtime | 1（failed） | step | — | — |
+| `not_entered` | ラッパーが回答の 1 行を会話へ入力できなかったと確定した結果。呼び出し元は会話を起動し直して回答を渡す | runtime | 1（failed） | step | — | — |
+| `pending` | 待ち時間内に回答の入力の結果が得られなかった状態で、ラッパーが後から入力する可能性が残る（not_entered とは別）。呼び出し元は結果に載る試行の ID で取り下げ（--withdraw）を試み、その結果を確認してから再起動するか決める | timeout | 1（failed） | step | — | — |
 | `precondition` | 前提が無い（設定・認証・対象のファイル） | configuration | 3（precondition） | human | — | — |
 | `push_rejected` | push 前の検査（pre-push の hook）が push を断った | validation | 1（failed） | step | — | — |
 | `refused` | 不変条件で操作を断った | validation | 1（failed） | human | — | — |
@@ -67,6 +70,8 @@
 | `transient` | 一時的な失敗（5xx・接続の切断・Cloudflare の HTML の 403・529 overloaded・secondary rate limit） | communication | 75（infra_wait） | retry | cause.transient | step |
 | `unknown` | 種類を決められない（例外・結果 JSON を出さない外部のコマンド） | runtime | 1（failed） | conductor | — | — |
 | `unreviewed` | レビューを経た HEAD の後に、レビューを通っていないコミットがある。ルートはプランの on_cause が書く | validation | 3（precondition） | step | — | — |
+| `unsupported` | 動いているラッパーが古いバージョンで、指定した機能（--require-cache か --withdraw）に対応していない。回答の要求は書き込みも削除もしていない。--require-cache で返った場合、呼び出し元は、確保済みの起動枠を維持し、スプリントの記録と引継ぎの文書から作業を再開する新しい会話に回答を渡す。--withdraw で返った場合、回答が入力されたかは未確定のままである | validation | 3（precondition） | step | — | — |
 | `usage_limit` | LLM の利用上限。retry_after があればその秒を待って打ち直し、無ければ人へ戻す | communication | 1（failed） | retry | cause.usage-limit | human |
 | `wait_timeout` | 待ちの上限に達しただけで、待つ相手は動いている。conductor は結果の next の同じ待ちを打つ | timeout | 3（precondition） | conductor | — | — |
 | `work_stopped` | worker が作業を終えられずに欠けを残した | runtime | 1（failed） | step | — | — |
+| `workflow_failed` | 耐久ワークフローの記録がコードの例外で終わっている | runtime | 1（failed） | human | — | — |

@@ -18,6 +18,7 @@ from ndf.progress.lane import waits
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
+from plan_rows import reserve_phase
 from result_json import last_result
 
 ISSUE = 3092
@@ -43,7 +44,7 @@ def env(repo):
         launch=lambda st_, tid, cwd: None,
         invoker=lambda r, cwd, work_dir, answer: lanes.ok_result(r, values),
         prepare=lambda r, work_dir, cwd: None,  # 作業が偽物なのでプランの差し込みも組まない
-        records=lambda cwd: lanes._NoRecords(),
+        records=lambda cwd: lambda _kind: lanes._NoRecords(),
         sleep=lambda _s: None,
     )
 
@@ -235,6 +236,7 @@ def test_a_row_that_waits_at_a_phase_returns_the_hold_from_next_work_and_wait_an
     assert not {"デプロイ", "クリーンアップ", "棚卸し"} & set(_started(st, b))  # デプロイが待つ間に片付け・棚卸しを始めない
     with store.transaction(st) as conn:
         lane.end_row(conn, a, "cancelled", "workflow")
+    reserve_phase(st, pid, "b")
     out = lanes.turn(st, b, repo, flowing)
     assert out["status"] == "gate" and out["metrics"]["stage"] == "デプロイ"
 
@@ -405,6 +407,7 @@ def test_files_that_changed_while_waiting_are_shown_and_implementation_waits_for
     flowing = gate.lane_env(env, repo, _base)
     lanes.turn(st, b, repo, flowing)
     _end(st, a)
+    reserve_phase(st, pid, "b")
     _merge(repo, "src/a/x.py", "docs/y.md")
     asked = run.advance(st, b, repo, flowing)
     assert asked["status"] == "ok" and asked["metrics"]["drift"] == ["src/a/x.py"] and asked["next"]["ask"] == ["drift-reviewed"]
@@ -418,20 +421,22 @@ def test_files_that_changed_while_waiting_are_shown_and_implementation_waits_for
 
 
 def test_no_changed_file_shows_an_empty_list_and_changes_before_the_wait_are_not_counted(st, repo, env, capsys, remote):
-    _pid, a, b = _waiting_pair(st, capsys)
+    pid, a, b = _waiting_pair(st, capsys)
     _merge(repo, "src/a/early.py")  # 待ち始める前に入った変更
     flowing = gate.lane_env(env, repo, _base)
     lanes.turn(st, b, repo, flowing)
     _end(st, a)
+    reserve_phase(st, pid, "b")
     out = run.advance(st, b, repo, flowing)
     assert out["metrics"]["drift"] == [] and "実装" in _started(st, b)
 
 
 def test_an_unreadable_diff_is_null_and_waits_for_the_review(st, repo, env, capsys, remote, monkeypatch):
-    _pid, a, b = _waiting_pair(st, capsys)
+    pid, a, b = _waiting_pair(st, capsys)
     flowing = gate.lane_env(env, repo, _base)
     lanes.turn(st, b, repo, flowing)
     _end(st, a)
+    reserve_phase(st, pid, "b")
     monkeypatch.setattr(lane, "changed_since", lambda _git, _base, _head: None)
     asked = run.advance(st, b, repo, flowing)
     assert asked["metrics"]["drift"] is None and "読めなかった" in asked["summary"]

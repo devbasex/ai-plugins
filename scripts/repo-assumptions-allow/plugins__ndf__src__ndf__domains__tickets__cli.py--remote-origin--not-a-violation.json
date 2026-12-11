@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/src/ndf/domains/tickets/cli.py",
+  "name": "remote-origin",
+  "kind": "not-a-violation",
+  "reason": "注記の種類の名前 origin（起票の由来の注記）。リモート名でない",
+  "count": 1
+}

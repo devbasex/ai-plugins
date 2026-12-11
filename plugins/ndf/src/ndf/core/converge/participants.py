@@ -209,6 +209,12 @@ def unready(runtimes: Sequence[str]) -> list[str]:
     return list(refused_runtimes(runtimes).values())
 
 
+def unready_text(runtimes: Sequence[str]) -> Optional[str]:
+    """起動できない担当があれば、停止の理由の文を返す（すべて起動できれば None）。"""
+    reasons = unready(runtimes)
+    return "担当を起動できない: " + " / ".join(reasons) if reasons else None
+
+
 def _sandbox_args(agent: str, worktree: Path) -> launch_settings.SafetyArgs:
     """`{sandbox}` に入れる引数と、外す引数のときの起動の直前の照らし直し。止める状況は `precondition` を送る。"""
     return launch_settings.safety_args(agent, "review", worktree)

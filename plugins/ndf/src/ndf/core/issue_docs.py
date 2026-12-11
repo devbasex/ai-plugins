@@ -8,10 +8,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Container, Iterable
+from collections.abc import Container, Iterable, Mapping
 from functools import cache
 from typing import Optional
 
+from ndf.core import tracker
 from ndf.core.plan.inputs_decide import body_lines, outside_fences
 
 # パスの形（ディレクトリ・接尾辞・生成・名前の番号の判定）は C2 の `ndf.core.plan.issue_paths` が 1 か所で持ち、ここから読めるようにする
@@ -128,6 +129,21 @@ def migrated_path(path: str) -> Optional[str]:
     return doc_path(numbers, rest)
 
 
+def migrated_listing(listing: Mapping[str, Optional[tuple[str, str, str]]]) -> dict[str, Optional[tuple[str, str, str]]]:
+    """一覧の旧い形のパスを、`ndf records issues migrate` が移す先のパス（`migrated_path`）へ写す（#5449・#5484）。
+
+    移行の前に承認したスプリントでも、移した後の今のパスで承認の時点のコミットを読むためである。値（コミットの項目）は
+    元のパスのものを保つので、`read_all` は写したパスのまま旧い形の中身を読む。移す先が同じコミットに既にあれば写さない。
+    """
+    out = dict(listing)
+    for path, entry in listing.items():
+        moved = migrated_path(path)
+        if moved is not None and moved not in listing:
+            del out[path]
+            out[moved] = entry
+    return out
+
+
 def current_path(path: str) -> str:
     """記録のパスを照らすときの形。旧い形で対応するパスが決まれば新しい形、そうでなければ渡したパス。"""
     return migrated_path(path) or path
@@ -144,17 +160,36 @@ def chosen_path(new: str, legacy: str, present: Container[str]) -> tuple[Optiona
     return (legacy, None) if legacy in present else (None, None)
 
 
-def origin_issues(text: str, repo: str) -> frozenset[int]:
-    """最初の `##` より前の `元の Issue: https://github.com/<repo>/issues/<N>` の行が指す番号の集合。
+# Redmine のチケットの「元の Issue」の行（#5418）: `redmine#<N>`（設定に `url` があれば後ろに `<url>/issues/<N>`）と、
+# GitHub でない `<url>/issues/<N>` だけの行
+_TICKET_ORIGIN = re.compile(rf"元の Issue: {tracker.REDMINE}#(\d+)(?:\s+https://\S+/issues/(\d+))?\s*")
+_TICKET_URL_ORIGIN = re.compile(r"元の Issue: https://(?!github\.com/)\S+/issues/(\d+)\s*")
 
+
+def _origin_number(line: str, github: re.Pattern[str]) -> Optional[int]:
+    """「元の Issue」の 1 行が指す番号。読めない形か、`redmine#<N>` と URL の番号が食い違えば None。"""
+    m = github.fullmatch(line) or _TICKET_URL_ORIGIN.fullmatch(line)
+    if m:
+        return int(m.group(1))
+    m = _TICKET_ORIGIN.fullmatch(line)
+    if m and (m.group(2) is None or m.group(2) == m.group(1)):
+        return int(m.group(1))
+    return None
+
+
+def origin_issues(text: str, repo: str) -> frozenset[int]:
+    """最初の `##` より前の「元の Issue」の行が指す番号の集合。
+
+    読む形は `元の Issue: https://github.com/<repo>/issues/<N>` と、Redmine のチケットの `元の Issue: redmine#<N>`
+    （後ろに `<url>/issues/<N>` を足した形を含む）・`元の Issue: <url>/issues/<N>`（GitHub でない URL）である（#5418）。
     `repo` の大文字と小文字の違いは同じものとして扱う。コードブロックの中の行は読まない。
     """
-    line_of = re.compile(rf"元の Issue: https://github\.com/(?i:{re.escape(repo)})/issues/(\d+)\s*")
+    github = re.compile(rf"元の Issue: https://github\.com/(?i:{re.escape(repo)})/issues/(\d+)\s*")
     found: set[int] = set()
     for _, line in outside_fences(body_lines(text)):
         if line.startswith("##"):
             break
-        m = line_of.fullmatch(line)
-        if m:
-            found.add(int(m.group(1)))
+        number = _origin_number(line, github)
+        if number is not None:
+            found.add(number)
     return frozenset(found)

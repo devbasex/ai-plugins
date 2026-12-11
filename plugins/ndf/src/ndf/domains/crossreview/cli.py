@@ -12,7 +12,7 @@
     ndf cross-review merge-fix [--state-dir D] --pr N --file F [--findings F] # 修正の結果を状態ファイルへ読み込む（#2770）
     ndf cross-review review-scope <worktree> [--state-dir D] --pr N --purpose P --base B [--reviewer R ...]   # レビューの範囲（#3181）
     ndf cross-review finish --summary F [--findings F2]            # 終わり方から結果（#2370・#2444）
-    ndf cross-review run --pr N [--state-dir D] --base B [--worktree W] [--branch B2] [--purpose P]
+    ndf cross-review run (--pr N | --pr-base B3) [--state-dir D] --base B [--worktree W] [--branch B2] [--purpose P]
         [--reviewer R ...] [--max-rounds N] [--gate-rejections K] [--round-pool NAME] [--findings F] [--reviewed-out F3]
         [--repo R] [--stop-on-hold] [--reviewed-pr-out F4] [--follow-base]
                                                                    # 収束ループを 1 回の起動で回して終わり方から結果。指摘のスレッドと記録を PR へ書く（#3939）
@@ -44,7 +44,7 @@ from ndf import cli, identity
 from ndf.adapters import agents, git, run_log
 from ndf.contracts import result, writing
 from ndf.core import places, route
-from ndf.core.converge import participants, worktree
+from ndf.core.converge import participants, sprint_pr, worktree
 from ndf.domains.crossreview import (
     cli_args,
     cli_report,
@@ -97,7 +97,8 @@ class Hub(NamedTuple):
     一覧を書く側で使い回す。PR 3944 の r6-8）。`clean` は書き先に応じた伏せ字（値の並びを 1 回で受ける。記録のコメントの
     末尾の一覧の値を JSON にする前に通す。PR 3944 の r6-4）。`publishing` は同じ PR の公開のロック（`write_gate.pr_lock`。
     同じ PR へ並んだ公開が同じ指摘を二重に書かない。#4016 の不変条件 I4）。`leftovers` は直さずに残した指摘を起票する口を
-    作る（無ければ起票しない。#3780）。`closed` は PR が閉じているかを読む（読めなければ None。古い状態の掃除が使う）。"""
+    作る（無ければ起票しない。#3780）。`closed` は PR が閉じているかを読む（読めなければ None。古い状態の掃除が使う）。
+    `pick(head のブランチ, マージ先)` は接続先のリポジトリの開いた PR を選ぶ（無ければ選べない。#4716）。"""
 
     comment: Callable[[int, str, Optional[str]], str]
     threads: Callable[[int], threads.Port]
@@ -108,14 +109,12 @@ class Hub(NamedTuple):
     repo: str = ""  # 接続先のリポジトリ（`<所有者>/<リポジトリ>`）
     ci: Optional[Callable[[], round_ci.CiPort]] = None  # CI を読む口を作る（無ければ CI を読まない。#4850 の決定 7）
     closed: Optional[Callable[[int], Optional[bool]]] = None
+    pick: Optional[Callable[[str, str], int | sprint_pr.Unpicked]] = None
 
 
 def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -> Hub:
     """対象のリポジトリ（`repo.resolve_target_repo` の順で決める）の GitHub へ書く口。書く本文は `publish.Publisher` を通す。"""
-    target = repo.resolve_target_repo(repo_arg, state_repo, cwd)
-    slug = target.slug
-    # 作業場所のリモートの URL から決めたなら、その値が取得元（マージ先の取得元の確かめで読み直さない。#3702）
-    fetched = slug if target.source == repo.REMOTE else None
+    slug = repo.resolve_target_repo(repo_arg, state_repo, cwd).slug
     gh = load_github()
     from ndf.adapters import publish, write_gate
 
@@ -138,7 +137,6 @@ def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -
         # PR ごとに 1 つの口を使い回す（読んだスレッドの一覧を resolve で取り直さない。PR 3944 の r6-8）
         if pr not in ports:
             ports[pr] = threads.GitHubPort(hub, publisher, pr, gh.GitHubError, block=gate.block)
-            ports[pr].fetched_repo = fetched
         return ports[pr]
 
     def clean(texts: Sequence[str]) -> list[str]:
@@ -157,7 +155,11 @@ def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -
         except gh.GitHubError:  # noqa: NDF401 ネットワーク: 読めない PR の保存先は消さず、保持の日数の後に読み直す
             return None
 
-    return Hub(comment, port, port, clean, publishing, leftovers, slug, lambda: round_ci.GitHubCi(hub, cwd), closed)
+    def pick(branch: str, pr_base: str) -> int | sprint_pr.Unpicked:
+        # 口を作るのと同じ GitHub の部品で選ぶ（口の外で別の部品を作らない。#4716）
+        return sprint_pr.pick(hub, branch, pr_base)
+
+    return Hub(comment, port, port, clean, publishing, leftovers, slug, lambda: round_ci.GitHubCi(hub, cwd), closed, pick)
 
 
 # PR へ書く口を作る（テストは偽物に差し替える。#3939）
@@ -323,13 +325,16 @@ class Session(NamedTuple):
     opened: store.Opened
 
 
-def _layout(args: argparse.Namespace, main: Optional[Path] = None, cwd: Optional[Path] = None) -> store.Layout:
+def _layout(
+    args: argparse.Namespace, main: Optional[Path] = None, cwd: Optional[Path] = None, target: Optional[repo.RepoTarget] = None
+) -> store.Layout:
     """引数の `--state-dir`・`--repo`・作業場所の origin から状態の保存先の配置を決める。`--state-dir` を渡されたらその値を使う。
+    `target` は呼び手が決めた対象のリポジトリ（無ければここで `repo.resolve_target_repo` で決める）。
     対象のリポジトリが決まらなければ `repo.RepoUnresolved`、メインディレクトリを決められなければ `LayoutUnresolved`。"""
     if args.state_dir:
         return store.layout_for(Path(args.state_dir).absolute(), "", Path())
     where = cwd if cwd is not None else Path.cwd()
-    slug = repo.resolve_target_repo(args.repo, None, where).slug
+    slug = (target if target is not None else repo.resolve_target_repo(args.repo, None, where)).slug
     try:
         if main is None:
             main = places.main_dir(where)
@@ -548,7 +553,7 @@ def _unit_text() -> str:
 
 def _run_config(args: argparse.Namespace) -> RunConfig:
     # 子へ渡すパスの基準を打った場所の cwd にそろえる（相対の --state-dir と別の --worktree で基準が割れない）
-    wt = (Path(args.worktree) if args.worktree else Path.cwd()).absolute()
+    wt = _worktree_of(args)
     got = _resolve(wt, args.reviewer)
     every_section = _every_section(args.purpose)
     return RunConfig(
@@ -640,7 +645,8 @@ def _ready(args: argparse.Namespace, stack: contextlib.ExitStack) -> tuple[RunCo
     cfg = _or_stop(lambda: _run_config(args))
     if isinstance(cfg, int):
         return cfg
-    layout = _layout(args, cfg.main, cfg.worktree)
+    target = None if args.state_dir else repo.resolve_target_repo(args.repo, None, cfg.worktree)
+    layout = _layout(args, cfg.main, cfg.worktree, target)
     try:
         # 保存先の検査は状態を最初に読む前に（worktree の中の状態ファイルやリンク先を開かない。PR 3944 の r8-2）。PR の保存先・
         # 番号の対応・ロックはすべて配置の根の下にあるので、根を確かめる（#4850）
@@ -653,7 +659,10 @@ def _ready(args: argparse.Namespace, stack: contextlib.ExitStack) -> tuple[RunCo
     session = stack.enter_context(_open_session(layout, args.pr, "run", legacy))
     _sweep(layout, cfg.worktree)
     ref = session.opened.ref
-    cfg = replace(checked, state_dir=ref.path.parent, pr=ref.origin_pr)
+    # 保存先の配置を作業場所のリモートから決めていれば、その値をレビュー対象の口へ渡し、リモートを読み直さない（PR 5594 の
+    # r3-1）。取得元の確かめには使わない（取得の直前に読む。`reviewed_pr.check_base_source`）
+    remote_target = target.slug if target is not None and target.source == repo.REMOTE else None
+    cfg = replace(checked, state_dir=ref.path.parent, pr=ref.origin_pr, remote_target=remote_target)
     return cfg, store.repo_of(session.opened.data), session
 
 
@@ -695,8 +704,10 @@ def _begin_run(args: argparse.Namespace) -> Optional[int]:
             f"（.<名前>.ndf-output.json）と同じパスにしている",
         )
     try:
-        # 起動できない打ち方では何も消さないよう、出力を片付ける前に確かめる（PR 4638 の C4）
-        slug = repo.resolve_target_repo(args.repo, None, Path.cwd()).slug if args.repo is not None else None
+        # 起動できない打ち方では何も消さないよう、出力を片付ける前に確かめる（PR 4638 の C4）。`--pr-base` は `--repo` が無くても
+        # 照会するリポジトリを作業場所のリモートから決める（PR を選んだのと同じリポジトリへ書く。#4716）
+        given = args.repo is not None or args.pr_base is not None
+        slug = repo.resolve_target_repo(args.repo, None, _worktree_of(args)).slug if given else None
     except repo.RepoUnresolved as exc:
         return _stop("invalid", str(exc))
     # 出力先をすべて確かめてから、前の起動の出力を片付ける
@@ -704,8 +715,37 @@ def _begin_run(args: argparse.Namespace) -> Optional[int]:
     if stopped is not None:
         return _stop("precondition", stopped)
     if slug is not None:
+        args.repo = slug
         os.environ[GH_REPO_ENV] = slug
     return None
+
+
+def _worktree_of(args: argparse.Namespace) -> Path:
+    """`run` の作業場所（`--worktree`、無ければ打った場所）。子へ渡すパスの基準を打った場所の cwd にそろえる。"""
+    return (Path(args.worktree) if args.worktree else Path.cwd()).absolute()
+
+
+def _picked_pull(args: argparse.Namespace) -> tuple[Optional[int], Optional[Hub]]:
+    """`--pr-base` なら書き込みの口を作り、その口で開いた PR を選んで `args.pr` に入れ、口を返す（#4716）。
+
+    `--pr` なら照会せず `(None, None)` を返す。選べなければ相手役を起動せず、`precondition` の結果を出した終了コードを返す。
+    状態の保存先とロックは PR の番号で決まるので、`_ready` の前に呼ぶ。
+    """
+    if args.pr_base is None:
+        return None, None
+    wt = _worktree_of(args)
+    try:
+        hub = HUB(args.repo, None, wt)
+    except load_github().GitHubError as exc:
+        # 未処理の例外で終わらせず、設計で約束した precondition の結果にそろえる
+        unpicked = sprint_pr.unauthenticated(args.repo, exc)
+        return _stop("precondition", unpicked.detail, summary=unpicked.summary), None
+    got = hub.pick(args.branch or _branch_of(wt), args.pr_base) if hub.pick is not None else None
+    if not isinstance(got, int):
+        unpicked = got or sprint_pr.Unpicked(f"{hub.repo} の PR を選ぶ口が無い", "PR を選ぶ口が無い")
+        return _stop("precondition", unpicked.detail, summary=unpicked.summary), None
+    args.pr = got
+    return None, hub
 
 
 def _output_paths(args: argparse.Namespace) -> list[str]:
@@ -753,14 +793,17 @@ def cmd_run(args: argparse.Namespace) -> int:
     refused = _begin_run(args)
     if refused is not None:
         return refused
+    refused, picked = _picked_pull(args)
+    if refused is not None:
+        return refused
     with contextlib.ExitStack() as stack:
         ready = _ready(args, stack)
         if isinstance(ready, int):
             return ready
-        return _run_locked(args, *ready)
+        return _run_locked(args, *ready, picked)
 
 
-def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[str], session: Session) -> int:
+def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[str], session: Session, picked: Optional[Hub]) -> int:
     """状態のロックを持ったまま、収束ループを回して記録を書き、結果を出す。"""
     if args.repo and state_repo and args.repo.casefold() != state_repo.casefold():
         # 公開できないレビューに費用を使わず、別の PR の指摘とラウンドを状態へ混ぜない（#3780）
@@ -768,12 +811,14 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
             "precondition",
             f"--repo の {args.repo} と状態ファイルの対象 {state_repo} が違う。別のリポジトリのレビューは別の --state-dir を指定する",
         )
-    made: list[Hub] = []
+    # PR を選ぶのに作った口があれば引き継ぐ（`args.repo` が入っているので書き込み先は変わらない。#4716）
+    made: list[Hub] = [picked] if picked is not None else []
 
     def hub_once() -> Hub:
         # 読む口と書く口で同じクライアントを使う（`gh auth token` の起動などの認証を 1 回の run で 1 回にする）
         if not made:
-            made.append(HUB(args.repo, state_repo, cfg.worktree))
+            # 対象は `--repo`・状態ファイル・準備で読んだ作業場所のリモートの順（リモートを読み直さない。PR 5594 の r3-1）
+            made.append(HUB(args.repo, state_repo or cfg.remote_target, cfg.worktree))
         return made[0]
 
     got = _drive_or_stop(cfg, hub_once)
@@ -836,7 +881,7 @@ def _without_refiling(data: Mapping[str, Any], filer: cli_report.Filer) -> tuple
     skipped = data[leftover.SKIPPED]
     main = filer.locate()
     primary, note = leftover.primary_of(main)
-    if primary != leftover.GITHUB:
+    if primary not in leftover.FILING:
         return note == skipped, skipped
     # 設定が変わって起票できるようになった打ち直しは、確認せずに公開し直す
     return skipped not in (None, leftover.UNDECLARED) and cli_report._filing_target(data, main)[1] == skipped, skipped

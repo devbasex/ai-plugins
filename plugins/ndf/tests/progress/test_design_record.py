@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import git_sandbox
@@ -12,7 +13,7 @@ from ndf.adapters.git import Git
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan import units_files as uf
 from ndf.progress import design_record as dr
-from ndf.progress import folding, model, run_view, stages
+from ndf.progress import command, definition, folding, model, run, run_view, stages
 
 LIMITS = ud.Limits(target=400, max=1000)
 REVIEWED = {"repo": "o/r", "pr": 12, "head": "a" * 40, "base": "main"}
@@ -266,6 +267,42 @@ def test_mismatches_reports_a_record_head_that_cannot_be_fetched(work):
     assert len(found) == 1 and "f" * 40 in found[0]
 
 
+def _approved_before_migration(root) -> dict:
+    """旧い形（`issues/issue-<番号>-<名前>`）で承認し、その後に新しい形へ移した作業場所の記録（#5449）。"""
+    moves = {
+        "7/plan.units.json": "issue-7-plan.units.json",
+        "8/plan.units.json": "issue-8-plan.units.json",
+        "7-8-9/design.md": "issue-7-8-9-design.md",
+    }
+    record = _record(root)
+    for new, old in moves.items():
+        git_sandbox.sh(root, "mv", f"issues/{new}", f"issues/{old}", identity=True)
+    record["review"]["head"] = _commit(root)
+    for new, old in moves.items():
+        git_sandbox.sh(root, "mv", f"issues/{old}", f"issues/{new}", identity=True)
+    _commit(root)
+    return record
+
+
+def test_mismatches_maps_the_legacy_files_of_the_approval_to_the_migrated_paths(work):
+    record = _approved_before_migration(work)
+
+    compared = dr.mismatches(record, uf.Tree(work, "HEAD"), CONTEXT)
+
+    assert compared.differences == []
+    assert compared.targets is not None
+
+
+def test_mismatches_still_names_a_content_change_across_the_migration(work):
+    record = _approved_before_migration(work)
+    _put(work, "7/plan.units.json", _unit_doc(7, lines=11))
+    _commit(work)
+
+    found = _mismatches(work, record)
+
+    assert len(found) == 1 and found[0].startswith("issues/7/plan.units.json: ") and "中身が違う" in found[0]
+
+
 def _files(root, record) -> list[ud.UnitFile]:
     tree = uf.Tree(root, record["review"]["head"])
     return [uf.load(tree, path) for path in sorted(uf.find_paths(tree, record["targets"]["issues"]).values())]
@@ -350,3 +387,83 @@ def test_approval_record_prefers_the_record_carried_by_a_hand_finish_and_falls_b
     assert dr.approval_record(stage, flowed) == carried
     with pytest.raises(model.Refused):
         dr.approval_record(stage, folding.StepProgress(held_finish={"step": "design-gate"}))
+
+
+# --- 開始済みのスナップショットの進み方（#5459 の設計の「進行中のスプリント」） -----------------------------
+
+REVIEW_STAGE = "ドキュメントレビュー"
+
+
+def _without_mock() -> stages.Snapshot:
+    """ステップ `design-mock` を持たない工程の定義の写し（#5459 の前に始めたスプリントの写し）。"""
+    snap = definition.load_definition("standard")
+    kept = tuple(
+        replace(s, steps=tuple(st for st in s.steps if st.id != "design-mock")) if s.name == REVIEW_STAGE else s for s in snap.stages
+    )
+    return replace(snap, stages=kept)
+
+
+def test_a_started_snapshot_without_design_mock_goes_from_docs_ci_to_design_mvv(repo, st, capsys, monkeypatch):
+    # 写しで始めたステートマシンは、今の定義にステップが足されても写しのとおりに進む（今の定義のステップを足さない）
+    old = _without_mock()
+    with monkeypatch.context() as m:
+        m.setattr(definition, "load_definition", lambda mode: old)
+        code = command.main(["new", "s1", "--mode", "standard", "--issues", "5459"])
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert code == 0, out
+    tid = out["metrics"]["machine_id"]
+    ids = [step.id for step in old.stage(REVIEW_STAGE).steps]
+    finished = ids[: ids.index("docs-ci") + 1]
+
+    def drafts(v: run.View) -> list[model.EventDraft]:
+        started = model.EventDraft(run_view.STARTED, run_view.ACTOR, REVIEW_STAGE, payload={"inputs": {}}, rev=v.rev)
+        payload = {"status": run_view.FINISHED, "report": {}, "generation": 0}
+        steps = [
+            model.EventDraft(run_view.STEP_EVENT, run_view.ACTOR, REVIEW_STAGE, payload={"step": sid, **payload}, rev=v.rev)
+            for sid in finished
+        ]
+        return [started, *steps]
+
+    run.append(st, tid, drafts)
+    v = run.read(st, tid)
+    stage = v.snap.stage(REVIEW_STAGE)
+
+    assert [step.id for step in stage.steps] == ids
+    nxt = folding.step_progress(v, REVIEW_STAGE).next_step(stage)
+    assert nxt is not None and nxt.id == "design-mvv"
+
+
+def test_a_snapshot_with_design_mock_goes_from_docs_ci_to_design_mock(repo, st, capsys):
+    code = command.main(["new", "s1", "--mode", "standard", "--issues", "5459"])
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert code == 0, out
+    tid = out["metrics"]["machine_id"]
+    ids = [step.id for step in definition.load_definition("standard").stage(REVIEW_STAGE).steps]
+    assert ids.index("design-mock") == ids.index("docs-ci") + 1
+    finished = ids[: ids.index("docs-ci") + 1]
+
+    def drafts(v: run.View) -> list[model.EventDraft]:
+        started = model.EventDraft(run_view.STARTED, run_view.ACTOR, REVIEW_STAGE, payload={"inputs": {}}, rev=v.rev)
+        payload = {"status": run_view.FINISHED, "report": {}, "generation": 0}
+        steps = [
+            model.EventDraft(run_view.STEP_EVENT, run_view.ACTOR, REVIEW_STAGE, payload={"step": sid, **payload}, rev=v.rev)
+            for sid in finished
+        ]
+        return [started, *steps]
+
+    run.append(st, tid, drafts)
+    v = run.read(st, tid)
+    nxt = folding.step_progress(v, REVIEW_STAGE).next_step(v.snap.stage(REVIEW_STAGE))
+    assert nxt is not None and nxt.id == "design-mock"
+
+
+def test_design_mock_stopping_with_approval_stale_resets_from_the_first_step_to_the_gate():
+    snap = definition.load_definition("standard")
+    stage = snap.stage(REVIEW_STAGE)
+    v = run_view.View("sprint:x:y", 1, snap, {}, [])
+
+    drafts = dr.stale_step_drafts(v, stage, "design-mock", "approval_stale", "head が変わった")
+
+    steps = [d.payload["step"] for d in drafts]
+    assert steps[0] == "design-pr-review" and steps[-1] == "design-gate"
+    assert {"docs-ci", "design-mock", "design-mvv"} <= set(steps)

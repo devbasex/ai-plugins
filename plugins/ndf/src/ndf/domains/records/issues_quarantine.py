@@ -16,7 +16,6 @@ import os
 import re
 import secrets
 import shlex
-import stat
 import uuid
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import UTC, datetime
@@ -338,19 +337,6 @@ def quarantine_id(main: Path, list_id: str, row: QuarantineRow, name: Optional[s
     return FileId(st.st_dev, st.st_ino, st.st_nlink)
 
 
-def read_digest(wd: worker_paths.WorkDir, name: str) -> Optional[tuple[str, os.stat_result]]:
-    """通常のファイルの SHA-256 と、読んだ記述子の stat。リンクや通常のファイルでなければ None。"""
-    try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=wd.fd)
-    except OSError:  # noqa: NDF401 ファイル: 無い・リンクの名前は中身を読まない
-        return None
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if not stat.S_ISREG(st.st_mode):
-            return None
-        return issues_files.content_sha256(f.read()), st
-
-
 # --- 完全な削除の手元の記録と、利用者への報告 ----------------------------------------------------------------
 
 
@@ -472,7 +458,8 @@ def report_warnings(report: Mapping[str, Any]) -> list[str]:
             continue
         why = f"（{row['reason']}）" if "reason" in row else ""
         line = f"完全な削除で消さずに残した文書{why}: 元のパス {row.get('path')}、今ある場所 {row.get('target')}"
-        out.append(f"{line}。{row['restore']}" if "restore" in row else line)
+        more = [row[key] for key in ("restore", "detail") if key in row]  # `detail` は開閉を読めなかった理由と直し方
+        out.append("。".join([line, *more]))
     cause = report.get("cause")
     if report.get("status") == "stopped" and isinstance(cause, dict):
         where = f"がスプリント {report['machine_id']} で" if report.get("machine_id") else "が"

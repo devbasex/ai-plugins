@@ -21,7 +21,7 @@ from ndf.progress import design_record as dr
 
 REVIEW = "ドキュメントレビュー"
 PR = 4565
-HEAD_STEPS = ["design-pr-review", "units-check", "docs-ci", "design-mvv", "design-reading"]
+HEAD_STEPS = ["design-pr-review", "units-check", "docs-ci", "design-mock", "design-mvv", "design-reading"]
 SKIP_WHY = ["進め方 normal は承認ゲートを MVV 判定で省かない"]
 
 

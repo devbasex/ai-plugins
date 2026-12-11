@@ -29,9 +29,10 @@ from typing import Any, Optional, TypeVar
 from urllib.parse import urlsplit, urlunsplit
 
 from ndf import identity, place_paths
-from ndf.adapters import git
+from ndf.adapters import git, git_layout
 from ndf.contracts import facts
 from ndf.core import legacy_store
+from ndf.safe_read import read_prefix
 
 # 追跡しないフォルダに置く `.gitignore` の中身（中のファイルと `.gitignore` 自身を無視する）
 IGNORE_ALL = "*\n"
@@ -81,6 +82,22 @@ def main_dir(cwd: Path) -> Path:
         return git.main_worktree_of(cwd)
     except git.GitError as exc:
         raise _git_failed(cwd, exc) from None
+
+
+def layout_main_dir(cwd: Path) -> Path:
+    """`main_dir` と同じメインディレクトリを、まず `.git` の配置から git を起動せずに求める（`git_layout.main_of`）。
+
+    `cwd` から根へ向かって `.git` を持つ所を探し、その配置で求める。配置から求められないとき（git の外・管理領域を別の場所に
+    置いたリポジトリなど）だけ `main_dir` で git を起動する。管理先の判定のように、毎回のコマンドで読む所が使う（PR 5508 の指摘 r1-2）。
+    """
+    here = Path(os.path.realpath(cwd))
+    for base in (here, *here.parents):
+        if (base / ".git").exists():
+            found = git_layout.main_of(base)
+            if found is not None:
+                return Path(os.path.realpath(found))
+            break
+    return main_dir(cwd)
 
 
 def common_dir(cwd: Path) -> Path:
@@ -141,11 +158,7 @@ def read_checkout_id(cwd: Path) -> Optional[str]:
     if not os.path.lexists(path):
         return None
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-        try:
-            value = os.read(fd, 64).decode("utf-8", "replace").strip()
-        finally:
-            os.close(fd)
+        value = read_prefix(path, 64).decode("utf-8", "replace").strip()
     except OSError as exc:
         raise PlaceError("precondition", f"チェックアウトの識別を読めない: {exc}", (path,)) from None
     if not UUID_HEX.fullmatch(value):

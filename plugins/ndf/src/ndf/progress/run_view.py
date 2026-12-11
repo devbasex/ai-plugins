@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.contracts import result
+from ndf.core.actors import TURN_END
 from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION, Recorded, recorded_of
 from ndf.progress import invoke, model, requirements_stage, stages, store
 from ndf.progress.records import failure_summary
@@ -541,6 +542,9 @@ def _border_pick(got: Any, s: stages.StageDef) -> Optional[PhaseChoice]:
         return PhaseChoice(review=s, drift=got.drift)
     if got.failed is not None:
         return PhaseChoice(failed=got.failed)
+    if got.record is not None:
+        # 待ちの解けた行が予約を持たずに入ろうとした（`lane.enter_phase`）。書いてある待ちのまま止まる（#5151）
+        return PhaseChoice(held=got.record)
     return PhaseChoice(ended=got.ended) if got.ended is not None else None
 
 
@@ -582,12 +586,13 @@ def choose_phase(
     return PhaseChoice(ended=got.ended) if got.ended is not None else PhaseChoice(held=got.record)
 
 
-def peek_phase(st: store.Store, v: View, s: Optional[stages.StageDef], env: Any) -> Optional[PhaseChoice]:
-    """次に始める工程 `s` がフェーズの境なら、書かずに今の待ち（`row_held` の中身）か確認待ちを読む。無い・`env` が無ければ None。"""
+def peek_phase(st: store.Store, v: View, s: Optional[stages.StageDef], env: Any, deadline: Optional[float] = None) -> Optional[PhaseChoice]:
+    """次に始める工程 `s` がフェーズの境なら、書かずに今の待ち（`row_held` の中身）か確認待ちを読む。無い・`env` が無ければ None。
+
+    `deadline` は読みの期限（`store.read`。省けば今から `progress.busy-timeout`）。"""
     if s is None or env is None or not at_phase_border(v, s):
         return None
-    with store.transaction(st) as conn:
-        got = env.peek(conn, v.machine_id)
+    got = store.read(st, lambda conn: env.peek(conn, v.machine_id), deadline)
     if got is None:
         return None
     if got.review:
@@ -616,9 +621,7 @@ def phase_report(tool: str, metrics: Mapping[str, Any], got: PhaseChoice, machin
         return drift_report(tool, metrics, got.review, got.drift, machine_id)
     assert got.held is not None
     waiting = "・".join(f"{p}: {', '.join(w)}" for p, w in got.held["waiting"].items())
-    summary = (
-        f"工程 {'・'.join(got.held['stage'])} の手前でフェーズの待ちに入った（{waiting}）。応答を終える（耐久ワークフローが起動し直す）"
-    )
+    summary = f"工程 {'・'.join(got.held['stage'])} の手前でフェーズの待ちに入った（{waiting}）。{TURN_END}"
     return result.result(tool, result.OK, summary, metrics={**metrics, "held": dict(got.held)})
 
 

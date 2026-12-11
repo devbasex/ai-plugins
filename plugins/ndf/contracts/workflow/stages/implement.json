@@ -33,7 +33,8 @@
       "optional_inputs": [
         "branch",
         "run",
-        "plan_omitted"
+        "plan_omitted",
+        "pr_title"
       ],
       "outputs": [
         "gathered"

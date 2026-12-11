@@ -72,7 +72,6 @@ class FakePort:
         # PR のベースリポジトリ（`--follow-base` の起動は、取得するリモートがこれと一致するかを確かめる。#3702）
         self.repo_name = "octo/repo"
         # 対象を作業場所のリモートから決めたときのその値（None なら取得元を読み直す）
-        self.fetched_from: str | None = None
         self.base_reads = 0
         # PR がフォークからのものかと、作者の権限（ラウンドテストを手元で実行してよいか。#4850）
         self.access: tuple[bool, str | None] = (False, "write")
@@ -94,8 +93,14 @@ class FakePort:
         self.changed_reads += 1
         return _Everything() if self.files is None else frozenset(self.files)
 
-    def base(self):
+    def base(self, window=None):
         self.base_reads += 1
+        if self.base_ref is None:
+            raise RuntimeError("PR を読めない")
+        return self.base_ref
+
+    def current_base(self):
+        """修正担当を起動するラウンドごとに読む PR の今のマージ先（#5233）。`base` と同じ値を返す。"""
         if self.base_ref is None:
             raise RuntimeError("PR を読めない")
         return self.base_ref
@@ -103,17 +108,17 @@ class FakePort:
     def repo(self):
         return self.repo_name
 
-    def fetched(self):
-        return self.fetched_from
-
     def read_pr(self):
         return None
+
+    def prefetched(self):
+        return False
 
     def author_access(self):
         """フォークでない PR と、その作者の権限（`access` を差し替えると、ラウンドテストを手元で実行しない PR になる。#4850）。"""
         return self.access
 
-    def open_threads(self):
+    def open_threads(self, window=None):
         self.thread_reads += 1
         out = []
         for t in [*self.left, *self.made.get(self.pr, [])]:
@@ -190,8 +195,13 @@ def hub(monkeypatch: pytest.MonkeyPatch) -> FakeHub:
     """PR へ書く口を偽物にする（run の終わりの記録は GitHub へ書く。#3939）。"""
     from ndf.domains.crossreview import cli
 
+    from ndf.domains.crossreview import reviewed_pr
+
     fake = FakeHub()
     monkeypatch.setattr(cli, "HUB", fake.make)
+    # テストのリモートはローカルのパスなので、取得元を PR のベースリポジトリと同じと読ませる（`--follow-base` と `--base` が
+    # コミットの起動は、マージ先を取得するリモートを確かめる。#3702・#5108）。違う取得元を見るテストは上書きする
+    monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: fake.port.repo_name)
     _seed_target(monkeypatch, fake)
     return fake
 

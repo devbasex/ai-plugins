@@ -78,7 +78,9 @@ def test_judge_decides_one_kind(row, sprint, wrapper, listed, kind):
     assert verdict.stall == (kind in (liveness.STALLED, liveness.ENDED))
 
 
-AWAITING_ROW = LaneRow("r1", {"kind": "sprint", "issues": [1]}, "running", sprint_id="s1", answered_seq=5, resumed_seq=0)
+AWAITING_ROW = LaneRow(
+    "r1", {"kind": "sprint", "issues": [1]}, "running", sprint_id="s1", answered_seq=5, resumed_seq=0, unreceived=("q1",)
+)
 
 
 @pytest.mark.parametrize(
@@ -101,7 +103,7 @@ def test_judge_without_activity_keeps_the_eight_kinds(row, sprint, wrapper, list
 
 
 def test_a_row_awaiting_next_after_an_answer_is_resuming_not_a_stall():
-    row = LaneRow("r1", {"kind": "sprint", "issues": [1]}, "running", sprint_id="s1", answered_seq=5, resumed_seq=0)
+    row = LaneRow("r1", {"kind": "sprint", "issues": [1]}, "running", sprint_id="s1", answered_seq=5, resumed_seq=0, unreceived=("q1",))
     verdict = liveness.judge(row, liveness.SPRINT_IDLE, None, True)
     assert verdict.kind == liveness.RESUMING and not verdict.stall
 

@@ -152,6 +152,60 @@ def test_final_gate_passes_the_work_ndf_settings_to_the_failed_test_assembly(tmp
     assert fixed == [["tests/test_a.py::t"]]
 
 
+class _Stderr:
+    """書き出し（flush）が済んだ分だけを `flushed` に持つ標準エラー（打ち切られた後に残る分）。"""
+
+    def __init__(self) -> None:
+        self.buffer = ""
+        self.flushed = ""
+
+    def write(self, text: str) -> int:
+        self.buffer += text
+        return len(text)
+
+    def flush(self) -> None:
+        self.flushed += self.buffer
+        self.buffer = ""
+
+
+class _Cut(BaseException):
+    """プランのステップの上限による打ち切り。"""
+
+
+def _cut(*args: Any) -> Any:
+    raise _Cut
+
+
+@pytest.mark.parametrize("waiting_for", ["mergeable", "ci"])
+def test_the_waited_pr_and_head_remain_when_the_gate_is_cut_while_waiting(tmp_path, monkeypatch, waiting_for):
+    # #4716: 打ち切りの理由だけでは、何を待っていたかが読めない
+    monkeypatch.setattr(final_gate, "send", lambda g, branch: "b" * 40)
+    monkeypatch.setattr(final_gate, "ensure_mergeable", _cut if waiting_for == "mergeable" else lambda hub, pr, sleep: None)
+    err = _Stderr()
+    monkeypatch.setattr("sys.stderr", err)
+    cfg = final_gate.GateConfig(7, "b", ("pytest",), ("pytest",), ("tests",), 1)
+    with pytest.raises(_Cut):
+        final_gate.run_gate(_Git(tmp_path), None, cfg, lambda failed, n: True, lambda s: None, final_gate.CiPort(_cut))  # type: ignore[arg-type]
+    assert err.flushed == f"最終ゲート: PR #7 の HEAD {'b' * 40} の CI を待つ（1 周目）\n"
+
+
+def test_the_waited_head_is_written_once_for_each_round(tmp_path, monkeypatch, capsys):
+    heads = ["b" * 40, "c" * 40]
+    monkeypatch.setattr(final_gate, "send", lambda g, branch: heads.pop(0))
+    monkeypatch.setattr(final_gate, "ensure_mergeable", lambda hub, pr, sleep: None)
+    monkeypatch.setattr(workspace, "reset_results", lambda g, coding: False)
+    results = [ci.WatchResult(FAILED, 1, 0.0, 0.0), ci.WatchResult(PASSED, 1, 0.0, 0.0)]
+    port = final_gate.CiPort(lambda hub, sha, cfg: results.pop(0), lambda hub, watched, source: ["t"])
+    cfg = final_gate.GateConfig(7, "b", ("pytest",), ("pytest",), ("tests",), 1)
+    final_gate.run_gate(_Git(tmp_path), None, cfg, lambda failed, n: True, lambda s: None, port)  # type: ignore[arg-type]
+    captured = capsys.readouterr()
+    assert captured.err.splitlines() == [
+        f"最終ゲート: PR #7 の HEAD {'b' * 40} の CI を待つ（1 周目）",
+        f"最終ゲート: PR #7 の HEAD {'c' * 40} の CI を待つ（2 周目）",
+    ]
+    assert captured.out == ""
+
+
 def test_final_gate_default_reader_returns_empty_when_nothing_is_read():
     watched = ci.WatchResult(FAILED, 1, 0.0, 0.0)
     assert final_gate._failed_tests(_artifact_hub(broken_jobs=frozenset({1})), watched, ci.FailedTestSource()) == []  # type: ignore[arg-type]

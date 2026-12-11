@@ -6,6 +6,7 @@ import json
 import os
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Optional
 
@@ -70,6 +71,8 @@ class StageRun:
     generation: int = 0
     # このステップを未了へ戻した回数（読み手役が文書を直してレビューへ戻した回数）。区分の名前に入れる（`pool_values`）
     resets: int = 0
+    # 工程の承認ゲートで受けた変更要求の回数（開き直しでは変わらない）。区分の名前に続けて `--gate-rejections` で渡す（#5108 の決定 2）
+    rejections: int = 0
     # 同じ工程の承認ゲートの最新の承認の回答が見た対象（事象の `seen`。`gate.Target.as_dict` の形）。無ければ None（#4409）
     approved: Optional[dict[str, Any]] = None
     # 工程が承認ゲートを持つか（light の設計のように持たない工程のマージは、承認をデプロイへ先送りする。#4409）
@@ -89,6 +92,8 @@ class StageRun:
     start: Optional[str] = None
     # 単位ごとに流す工程だけが持つ、スプリントの保存した状態（#3702）
     sprint: Optional[SprintPlan] = None
+    # 工程に入った時刻。チケットのコピーを読み直すかの境目（#5418）
+    since: Optional[datetime] = None
 
     def plain(self) -> StageRun:
         """単位に分けない呼び出し。入力の `branch` は除く（残すと差し込みの `branch` になり、作業場所の今のブランチを使わない）。"""
@@ -96,9 +101,11 @@ class StageRun:
 
     @property
     def pool_args(self) -> tuple[str, ...]:
-        """レビューの起動へ渡す区分の引数列 `("--round-pool", <区分の名前>)`。工程から組まない実行（区分の名前が空）は空。"""
+        """レビューの起動へ渡す区分の引数列 `("--round-pool", <区分の名前>, "--gate-rejections", <変更要求の回数>)`。
+
+        回数は 0 でも渡す。工程から組まない実行（区分の名前が空）は空。"""
         name = pool_name(self)
-        return (POOL_FLAG, name) if name else ()
+        return (POOL_FLAG, name, REJECTIONS_FLAG, str(self.rejections)) if name else ()
 
     def env(self, extra: Mapping[str, str]) -> dict[str, str]:
         out = {**os.environ, **extra}
@@ -203,6 +210,8 @@ def require_reviewed(run: StageRun, got: StageResult, tool: str) -> StageResult:
 
 # レビューの起動へ区分の名前を渡す引数（`StageRun.pool_args`）
 POOL_FLAG = "--round-pool"
+# レビューの起動へ変更要求の回数を渡す引数（`StageRun.pool_args`。#5108 の決定 2）
+REJECTIONS_FLAG = "--gate-rejections"
 
 
 def pool_name(run: StageRun) -> str:
@@ -211,10 +220,11 @@ def pool_name(run: StageRun) -> str:
 
 
 def pool_values(run: StageRun, values: Mapping[str, route.Value], *, by_default: bool) -> dict[str, route.Value]:
-    """既定のレビューの起動 `{{review}}` の後ろに足す `--round-pool <区分の名前>`（`pool_name`）。
+    """既定のレビューの起動 `{{review}}` の後ろに足す `--round-pool <区分の名前> --gate-rejections <変更要求の回数>`（`pool_args`）。
 
-    工程が入り直す（変更要求・開き直し・読み手役の戻し）たびに名前が変わり、新しい区分は通常ラウンドから数える。`--gate-rejections` は
-    渡さない（世代は区分の名前が持つ）。足すのは、既定の起動（`by_default`。`route.launch_values` が組んだもの）だけである。
+    工程が入り直す（変更要求・開き直し・読み手役の戻し）たびに名前が変わり、新しい区分は通常ラウンドから数える。世代は変更要求と
+    開き直しのどちらでも上がるので、変更要求の回数を `--gate-rejections` で別に渡す（cross-review は名前のある区分では延長枠に足さず、
+    上限で止まった後に回し直すかの判定にだけ使う。#5108 の決定 2）。足すのは、既定の起動（`by_default`。`route.launch_values` が組んだもの）だけである。
     設定（`workflow.launch.review`）で差し替えた起動は、起動の並びの形から推測せず触らない（設定に `--round-pool` があれば
     それが使われる）。単位の経路の起動は `units_invoke` が既定のときに足す。
     """
