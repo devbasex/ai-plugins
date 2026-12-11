@@ -23,7 +23,7 @@ import copy
 from collections import Counter, defaultdict
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from types import MappingProxyType
-from typing import Any
+from typing import Any, NamedTuple
 
 from ndf import identity
 from ndf.checks.model import SRC_DIR, CheckError, Finding, Scope, string_constants
@@ -41,9 +41,18 @@ Places = Mapping[str, Mapping[str, int]]
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 # （ファイル, 最上位の関数）
 Located = tuple[str, Function]
-# `verified_kept` の表:（ファイル, 関数の名前）→（項目の番号, 正規化した本体, `copy-dup-body` で同じ項目を 1 本にまとめるか）。
-# `differs` の項目も本体を持ち、まとめない
-Kept = Mapping[tuple[str, str], tuple[int, str, bool]]
+
+
+class KeptEntry(NamedTuple):
+    """`verified_kept` の表の値。`differs` の項目も本体を持ち、まとめない。"""
+
+    number: int  # `kept` の項目の番号
+    body: str  # 正規化した本体
+    merge: bool  # `copy-dup-body` で同じ項目を 1 本にまとめるか
+
+
+# `verified_kept` の表:（ファイル, 関数の名前）→ `KeptEntry`
+Kept = Mapping[tuple[str, str], KeptEntry]
 NOTHING_KEPT: Kept = MappingProxyType({})
 
 
@@ -445,13 +454,13 @@ def _kept_item(trees: Mapping[str, ast.Module], files: Mapping[str, str], item: 
     return found
 
 
-def verified_kept(trees: Mapping[str, ast.Module], conf: Mapping[str, Any]) -> dict[tuple[str, str], tuple[int, str, bool]]:
+def verified_kept(trees: Mapping[str, ast.Module], conf: Mapping[str, Any]) -> dict[tuple[str, str], KeptEntry]:
     """`kept` の項目が今のコードで成り立つことを確かめ、数え方に当てる表を返す。成り立たなければ `CheckError`。
 
     `same` の項目は本体がすべて一致し、`differs` の項目は本体がすべて違う（本体の大きさによらない）。
     """
     files = {rel.partition(KEPT_ROOT)[2]: rel for rel in trees if KEPT_ROOT in rel}
-    table: dict[tuple[str, str], tuple[int, str, bool]] = {}
+    table: dict[tuple[str, str], KeptEntry] = {}
     for number, item in enumerate(conf["kept"]):
         found = _kept_item(trees, files, item)
         bodies = [normalized_body(node) for _, node in found]
@@ -460,7 +469,7 @@ def verified_kept(trees: Mapping[str, ast.Module], conf: Mapping[str, Any]) -> d
             why = "differs の項目に本体が同じ関数がある" if differs else "項目の本体が一致しない"
             listed = ", ".join(f"{rel} の {node.name}" for rel, node in found)
             raise CheckError(f"copy_dup.kept の{why}: {listed}")
-        table.update({(rel, node.name): (number, body, not differs) for (rel, node), body in zip(found, bodies)})
+        table.update({(rel, node.name): KeptEntry(number=number, body=body, merge=not differs) for (rel, node), body in zip(found, bodies)})
     return table
 
 
