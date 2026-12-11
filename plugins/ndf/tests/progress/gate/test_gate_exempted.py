@@ -34,6 +34,7 @@ MATCHED = {
 
 
 def test_a_row_meeting_every_condition_becomes_a_numbered_row() -> None:
+    # `target` の 1 は、対象が 2 件ある環境の末尾。上限ちょうどの対象もここで確かめる
     assert judge_exemptions([GOOD], BASIS) == [MATCHED]
 
 
@@ -43,10 +44,6 @@ def test_the_environment_number_is_the_position_in_the_definition() -> None:
 
 def test_an_empty_array_gives_no_rows() -> None:
     assert judge_exemptions([], BASIS) == []
-
-
-def test_the_last_target_is_accepted() -> None:
-    assert judge_exemptions([{**GOOD, "target": 1}], BASIS)[0]["matched"] is True
 
 
 @pytest.mark.parametrize(
