@@ -204,23 +204,36 @@ def test_mask_private_ignores_the_letter_case_of_a_character_reference_too() -> 
     assert out == [f"{ed.MASKED} と {ed.MASKED}"]
 
 
-def test_mask_private_reads_a_backslash_in_inline_code_as_it_is() -> None:
-    out = ed.mask_private(["C:\\_secret と `C:\\_secret`"], ["_secret"])
-    assert out == [f"C:{ed.MASKED} と `C:\\{ed.MASKED}`"]
+def test_mask_private_hides_every_spelling_inside_code_too() -> None:
+    # コードの中は表示では値にならない書き方でも伏せる（多く伏せる側に倒す）
+    out = ed.mask_private(["C:\\_secret と `C:\\_secret` と `sample&#95;role`"], ["_secret", "sample_role"])
+    assert out == [f"C:{ed.MASKED} と `C:{ed.MASKED}` と `{ed.MASKED}`"]
 
 
-def test_mask_private_does_not_decode_a_reference_in_inline_code() -> None:
-    assert ed.mask_private(["`sample&#95;role` と sample&#95;role"], ["sample_role"]) == [f"`sample&#95;role` と {ed.MASKED}"]
+def test_mask_private_hides_a_value_with_a_backslash_in_a_code_block() -> None:
+    assert ed.mask_private(["~~~\nDOMAIN\\_staging\n~~~"], ["DOMAIN\\_staging"]) == [f"~~~\n{ed.MASKED}\n~~~"]
 
 
-def test_mask_private_reads_a_backslash_in_a_code_block_as_it_is() -> None:
-    out = ed.mask_private(["~~~\nDOMAIN\\_staging\n~~~\n\n    C:\\_staging\n"], ["DOMAIN\\_staging", "_staging"])
-    assert out == [f"~~~\n{ed.MASKED}\n~~~\n\n    C:\\{ed.MASKED}\n"]
+def test_mask_private_does_not_depend_on_backticks_in_other_paragraphs_or_cells() -> None:
+    out = ed.mask_private(["段落の末尾 `\n\nsample&#95;role と `code`", "| `a | sample&#95;role | b` |"], ["sample_role"])
+    assert out == [f"段落の末尾 `\n\n{ed.MASKED} と `code`", f"| `a | {ed.MASKED} | b` |"]
 
 
-def test_mask_private_does_not_pair_backticks_across_paragraphs() -> None:
-    out = ed.mask_private(["段落の末尾 `\n\nsample&#95;role と `code`"], ["sample_role"])
-    assert out == [f"段落の末尾 `\n\n{ed.MASKED} と `code`"]
+def test_mask_private_hides_link_destinations_alt_text_and_reference_definitions() -> None:
+    text = "[x](https://dev&#46;example.test/a) ![sample&#95;role](i.png)\n\n[r]: https://dev%2Eexample.test"
+    out = ed.mask_private([text], ["dev.example.test", "sample_role"])
+    assert out == [f"[x](https://{ed.MASKED}/a) ![{ed.MASKED}](i.png)\n\n[r]: https://{ed.MASKED}"]
+
+
+def test_mask_private_hides_html_bodies_and_attributes() -> None:
+    text = '<p>DOMAIN\\_staging</p><a href="https://dev&period;example&#x2e;test">x</a>'
+    out = ed.mask_private([text], ["DOMAIN\\_staging", "dev.example.test"])
+    assert out == [f'<p>{ed.MASKED}</p><a href="https://{ed.MASKED}">x</a>']
+
+
+def test_mask_private_hides_a_value_split_by_emphasis_or_tags() -> None:
+    out = ed.mask_private(["**dev**.example.test と dev<b>.example</b>.test"], ["dev.example.test"])
+    assert out == [f"**{ed.MASKED} と {ed.MASKED}"]
 
 
 @pytest.mark.parametrize("digits", ["00000065", "1" * 5000], ids=["eight-digits", "too-long"])

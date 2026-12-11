@@ -6,16 +6,14 @@ C1〜C4 はすべて当たる側に倒す（I1）。
 
 from __future__ import annotations
 
-import bisect
 import functools
+import html.entities
 import json
 import re
-from collections.abc import Callable, Sequence
+import string
+from collections.abc import Sequence
 from enum import Enum, StrEnum, auto
 from typing import Any, NamedTuple, Optional
-
-from markdown_it import MarkdownIt
-from markdown_it.rules_inline import StateInline, entity, escape
 
 from ndf import contracts
 from ndf.progress import model
@@ -204,127 +202,53 @@ def private_values(d: Definition) -> tuple[str, ...]:
 def mask_private(texts: Sequence[str], values: Sequence[str]) -> list[str]:
     """文の中の `values` の値を、前後が英数字・`-`・`_` でない位置だけ「［定義の値］」へ置き換える。
 
-    比較は Markdown を表示した文字列の上で行い、一致した範囲を元の Markdown の上で伏せる。記号のエスケープ
-    （`sample\\_role`）と文字参照（`&#95;`・`&#X5F;`・`&lowbar;`）は表示される文字に解いてから比べ、コードブロックと
-    インラインコードの中は文字どおりに比べる（`\\` もそのまま表示されるため）。どこが段落・コードかと、どの表記が
-    エスケープ・文字参照かは markdown-it-py（CommonMark）の解析で決める。英字の大小は、解いた文字にも同じく区別しない。
-    ホスト名は大小を区別せず、値がホスト名かアカウント名かは定義から分からないため、多く伏せる側に倒す。
+    文を Markdown や HTML として解析せず、元の文字列の上で値を探す。値の 1 文字ずつに、表示や URL で同じ文字に
+    なる書き方（`\\` のエスケープ・数値と名前の文字参照・パーセントエンコード）を許し、文字の間に強調の記号と
+    HTML のタグが挟まってもよいとする。リンク先・画像・表・HTML・コードの中を区別しないので、コードの中の
+    `sample&#95;role` のように表示では値にならない書き方も伏せる。英字の大小は区別しない。
+    値がホスト名かアカウント名かは定義から分からず、どこに書かれても表示される値を漏らさないため、多く伏せる側に倒す。
     """
-    pattern = _value_pattern(tuple(sorted({v for v in values if v})))
-    if pattern is None:
+    found = sorted({v for v in values if v}, key=lambda v: (-len(v), v))
+    if not found:
         return list(texts)
-    return [_mask_markdown(t, pattern) for t in texts]
+    # 一致の始まりになれる文字（値の先頭の文字と、書き換えの始まりの `\`・`&`・`%`）で先に絞り、後読みを打つ位置を減らす
+    heads = "".join(sorted({c for v in found for c in (v[0], v[0].lower(), v[0].upper())} | set("\\&%")))
+    body = "|".join(_GAP.join(map(_spelled, v)) for v in found)
+    # 組み立てた式の文字列が同じなら、`re` の標準のキャッシュが前に作った式を返す
+    pattern = re.compile(f"(?=[{re.escape(heads)}]){_LEFT}(?:{body}){_RIGHT}", re.IGNORECASE)
+    return [pattern.sub(MASKED, t) for t in texts]
 
 
-@functools.lru_cache(maxsize=8)
-def _value_pattern(values: tuple[str, ...]) -> Optional[re.Pattern[str]]:
-    """値の並び（重なりを除き整列したもの）を探す正規表現。同じ定義を使う間は作り直さない。"""
-    if not values:
-        return None
-    body = "|".join(re.escape(v) for v in sorted(values, key=lambda v: (-len(v), v)))
-    return re.compile(r"(?<![A-Za-z0-9_-])(?:" + body + r")(?![A-Za-z0-9_-])", re.IGNORECASE)
+# 名前の文字参照（`&lowbar;` など）を、表す 1 文字から引く表。HTML の名前の一覧（標準ライブラリ）から作る
+_NAMES: dict[str, list[str]] = {}
+for _name, _char in html.entities.html5.items():
+    if _name.endswith(";") and len(_char) == 1:
+        _NAMES.setdefault(_char, []).append(_name)
 
 
-class _Piece(NamedTuple):
-    """表示した文字列の 1 つのセグメントと、元の文字列の範囲。`literal` なら 1 文字ずつ対応する。"""
+@functools.cache
+def _spelled(char: str) -> str:
+    """`char` と表示や URL で同じ文字になる書き方の正規表現（英字は大文字と小文字の両方）。
 
-    shown: int
-    raw: int
-    raw_end: int
-    literal: bool
-
-
-def _mask_markdown(text: str, pattern: re.Pattern[str]) -> str:
-    # 表示が元の文字と変わる表記（記号のエスケープ・文字参照）は `\\` か `&` で始まる。無ければ元の文字列のまま比べる
-    spans = _decoded_spans(text) if "\\" in text or "&" in text else []
-    if not spans:
-        return pattern.sub(MASKED, text)
-    shown, pieces = _displayed(text, spans)
-    starts = [p.shown for p in pieces]
-    out, done = [], 0
-    for m in pattern.finditer(shown):
-        a, b = _raw_at(pieces, starts, m.start(), False), _raw_at(pieces, starts, m.end() - 1, True)
-        out += [text[done:a], MASKED]
-        done = b
-    return "".join(out) + text[done:]
-
-
-def _raw_at(pieces: list[_Piece], starts: list[int], index: int, end: bool) -> int:
-    """表示した文字列の `index` 文字目が元の文字列で始まる位置（`end` なら終わる位置）。"""
-    p = pieces[bisect.bisect_right(starts, index) - 1]
-    if p.literal:
-        at = p.raw + index - p.shown
-        return at + 1 if end else at
-    return p.raw_end if end else p.raw
-
-
-def _displayed(text: str, spans: Sequence[tuple[int, int, str]]) -> tuple[str, list[_Piece]]:
-    """`spans`（元の範囲と表示する文字）を解いた文字列と、そのセグメントごとの元の位置。ほかは文字どおり写す。"""
-    shown: list[str] = []
-    pieces: list[_Piece] = []
-    width = at = 0
-
-    def put(chars: str, raw: int, raw_end: int, literal: bool) -> None:
-        nonlocal width
-        if chars:
-            pieces.append(_Piece(width, raw, raw_end, literal))
-            shown.append(chars)
-            width += len(chars)
-
-    for start, stop, chars in spans:
-        put(text[at:start], at, start, True)
-        put(chars, start, stop, False)
-        at = stop
-    put(text[at:], at, len(text), True)
-    return "".join(shown), pieces
-
-
-def _noting(rule: Callable[[StateInline, bool], bool]) -> Callable[[StateInline, bool], bool]:
-    """インラインの規則が表示する文字を変えた範囲（元の文字列の上）を `env["spans"]` に残す規則。"""
-
-    def run(state: StateInline, silent: bool) -> bool:
-        start, count = state.pos, len(state.tokens)
-        matched = rule(state, silent)
-        # 画像の代替テキストは別の文字列として解析されるので、位置を残さない
-        if matched and not silent and state.src == state.env["src"] and len(state.tokens) > count:
-            token = state.tokens[-1]
-            if token.type == "text_special" and token.content != token.markup:
-                state.env["spans"].append((start, state.pos, token.content))
-        return matched
-
-    return run
-
-
-# 段落などのブロックの範囲は CommonMark（引数なしの設定）に表を足した解析で決め、記号のエスケープと文字参照は同じ解析の規則で読む。
-# コードブロックとインラインコードの中は、この規則が読まないので文字どおりに残る
-_MARKDOWN = MarkdownIt().enable("table").disable(["inline", "text_join"])
-_MARKDOWN.inline.ruler.at("escape", _noting(escape))
-_MARKDOWN.inline.ruler.at("entity", _noting(entity))
-# markdown-it と同じ行の区切り（ブロックの行の番号を元の文字列の位置へ戻す）
-_NEWLINE = re.compile(r"\r\n|\r|\n")
-
-
-def _decoded_spans(text: str) -> list[tuple[int, int, str]]:
-    """表示する文字が元と変わる範囲（記号のエスケープ・文字参照）の (開始, 終了, 表示する文字)。前から並べる。
-
-    インラインの解析は段落・見出し・表の行・HTML のブロックごとに元の行のまま行い、ブロックをまたいでコード表記を対にしない。
+    結果は 1 文字ごとに使い回す（文字の種類の数で上限が決まり、値そのものは持たない）。
     """
-    breaks = list(_NEWLINE.finditer(text))
-    starts = [0] + [m.end() for m in breaks]
-    ends = [m.start() for m in breaks] + [len(text)]
-    found: list[tuple[int, int, str]] = []
-    done: set[tuple[int, int]] = set()
-    for token in _MARKDOWN.parse(text):
-        if token.type not in ("inline", "html_block") or token.map is None or tuple(token.map) in done:
-            continue
-        first, last = token.map
-        done.add((first, last))
-        segment = text[starts[first] : ends[last - 1]]
-        if "\\" in segment or "&" in segment:
-            env: dict[str, Any] = {"src": segment, "spans": []}
-            _MARKDOWN.inline.parse(segment, _MARKDOWN, env, [])
-            found += [(starts[first] + a, starts[first] + b, chars) for a, b, chars in env["spans"]]
-    return sorted(found)
+    forms = [re.escape(char)]
+    if char in string.punctuation:
+        forms.append(re.escape("\\" + char))
+    for case in {c for c in (char, char.lower(), char.upper()) if len(c) == 1}:
+        code = ord(case)
+        forms += [f"&#0*{code};", f"&#x0*{code:x};", *(re.escape(f"&{n}") for n in (_NAMES[case] if case in _NAMES else ()))]
+        if code < 0x80:
+            forms.append(f"%{code:02x}")
+    return "(?:" + "|".join(forms) + ")"
+
+
+# 値の文字の間に挟まっても、表示では前後の文字がつながる書き方（強調・取り消し線・コードの記号と HTML のタグ）
+_GAP = r"(?:[*~`]|<[^<>]*>)*"
+# 値の前後の区切り。前後が英数字・`-`・`_` か、それを書き換えた形（後ろは `_spelled` の形、前は `\_` と `\-`）なら一致させない
+_WORD = string.ascii_lowercase + string.digits + "_-"
+_LEFT = r"(?<![A-Za-z0-9_-])(?<!\\_)(?<!\\-)"
+_RIGHT = "(?!" + "|".join(_spelled(c) for c in _WORD) + ")"
 
 
 def target_unchanged(before: Definition, after: Definition, environment: int, target: int) -> bool:
