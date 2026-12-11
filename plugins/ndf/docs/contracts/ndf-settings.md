@@ -81,6 +81,20 @@ worktree・チーム・内部（予告なく変えてよい）・[design-setting
 
 例: `{"version": 1, "screen_mock": {"paths": ["src/pages/**/*", "src/**/*.vue"]}}`
 
+## `.ndf/environments.json`（environments）
+
+メインディレクトリ（既定ブランチの worktree）（抑制コメントのキーはメインディレクトリ）・チーム・内部（予告なく変えてよい）・[environments.schema.json](../../contracts/schemas/ndf-settings/environments.schema.json)。読む工程: `ndf records environments`（共通原則の C1〜C4 が当たるかを、ベースブランチの定義から決めるとき）
+
+共通原則の C1〜C4 の当たる範囲を限る、未公開環境（開発環境と公開前の本番環境）の定義。ベースブランチにあるものだけが効く
+
+| キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
+| --- | --- | --- | --- | --- | --- |
+| `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
+| `unreleased`（メインディレクトリから読む） | array of object | — | — | 必須 | 未公開環境の並び。番号は並びの位置（0 から）。名前は重ならない |
+| `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
+
+例: `{"version": 1, "unreleased": [{"name": "開発環境", "stage": "development", "targets": ["compose.dev.yml で起動する DB と API"], "private": []}]}`
+
 ## `.ndf/estimate.json`（estimate）
 
 worktree・チーム・公開・[estimate.schema.json](../../contracts/schemas/ndf-settings/estimate.schema.json)。読む工程: `ndf issues`（棚卸しの見積もりのとき）・`ndf refactor`（リファクタリングの予算を決めるとき）
