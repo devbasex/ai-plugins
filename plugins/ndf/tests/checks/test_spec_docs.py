@@ -80,6 +80,7 @@ def test_the_real_ndf_settings_is_checked_with_a_json_pointer(copy):
     found = [f for f in copy.findings() if f.rule == spec_docs.DECL]
     assert [f.path for f in found] == [".ndf/review.json"]
     assert found[0].detail.startswith("/focus:")
+    assert "一つ" not in found[0].detail
 
 
 def test_issue_4013_fixer_sessions_is_accepted_only_in_version_1(copy):
@@ -242,7 +243,7 @@ def test_key_errors_pins_every_message_and_its_order(copy):
         (spec_docs.DECL, path, 1, "設定 zz: キー a_no_desc に説明（description）が無い"),
         (spec_docs.DECL, path, 1, "設定 zz: キー b_no_type に型が無い"),
         (spec_docs.DECL, path, 1, "設定 zz: キー c_not_dict に説明（description）が無い"),
-        (spec_docs.DECL, path, 1, "設定 zz: 注釈 x-ndf-location は main か worktree"),
+        (spec_docs.DECL, path, 1, "設定 zz: 注釈 x-ndf-location は base_head か main か worktree"),
         (spec_docs.DECL, path, 1, "設定 zz: 注釈 x-ndf-read-by（読む工程）が無い"),
         (spec_docs.DECL, path, 1, "設定 zz: 例（examples）が無い"),
     ]
@@ -261,7 +262,7 @@ def test_key_errors_without_properties_and_with_a_valid_location_has_no_findings
 
 def test_key_errors_missing_location_and_empty_examples_are_findings(copy):
     found = _decl_only(copy, _decl({"examples": []}))
-    assert [d for *_, d in found] == ["設定 zz: 注釈 x-ndf-location は main か worktree", "設定 zz: 例（examples）が無い"]
+    assert [d for *_, d in found] == ["設定 zz: 注釈 x-ndf-location は base_head か main か worktree", "設定 zz: 例（examples）が無い"]
 
 
 def test_key_errors_are_not_run_for_a_ndf_settings_without_schema(copy):

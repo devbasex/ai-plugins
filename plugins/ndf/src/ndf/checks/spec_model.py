@@ -48,7 +48,7 @@ INTERNAL = "internal"
 # エントリポイントの表の順番（種類 spec は `is_spec`）
 CALLER_FIRST = "caller-first"
 # 設定のスキーマの注釈 x-ndf-location が取る値（設定を読む保存先）
-DECL_LOCATIONS = ("main", "worktree")
+DECL_LOCATIONS = ("main", "worktree", "base_head")
 # 公開する項目の集合（面・id の組）
 PublicIds = frozenset[tuple[str, str]]
 # SSOT が読めないときの指摘の前置き

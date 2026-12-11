@@ -447,7 +447,10 @@ def _require_unmoved(reviewed: Optional[Mapping[str, Any]], pull: Pull) -> None:
 
 
 def _judge_inputs(gate_name: str, number: int, project: str, body: Optional[str], rows: list[dict[str, Any]]) -> dict[str, str]:
-    """LLM への質問と判定の材料（共通原則・プロジェクト MVV・PR の本文と差分。レッドラインを先に置く）。"""
+    """LLM への質問と判定の材料（共通原則・プロジェクト MVV・PR の本文と差分。レッドラインを先に置く）。
+
+    共通原則は `mvv.principles` が C1〜C4 の当たる範囲を「すべて当たる」に差し替えた本文を返す（#5037）。
+    """
     shared = mvv.principles().decode("utf-8")
     materials = {
         "NDF の共通原則": shared,

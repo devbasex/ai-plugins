@@ -106,7 +106,8 @@ def test_current_snapshots_the_approved_body_of_the_ref_not_of_the_worktree(repo
     head = _commit(repo, decl)
     (repo / BODY_AT).write_text("作業場所で変えた本文", encoding="utf-8")
     got = mvv.current(repo, "main")
-    principles = (contracts.contracts_dir() / mvv.PRINCIPLES).read_bytes()
+    principles = mvv.principles()
+    assert "未公開環境の中だけに残る" not in principles.decode("utf-8")  # 定義と突き合わせるまでは当たる範囲の条件を写さない（#5037）
     assert (got.state, got.version, got.sha256, got.commit) == ("approved", 11, _sha(BODY), head)
     assert got.path is not None and got.path.is_absolute() and got.path.read_bytes() == BODY.encode("utf-8")
     assert got.principles_path is not None and got.principles_path.read_bytes() == principles
@@ -398,5 +399,9 @@ def test_items_of_a_body_without_value_has_no_value_items() -> None:
     assert md.items_of("# x\n\n## Mission\n\n1. 番号\n", "") == ("Mission",)
 
 
-def test_principles_are_the_bytes_of_the_contract() -> None:
-    assert mvv.principles() == (contracts.contracts_dir() / mvv.PRINCIPLES).read_bytes()
+def test_principles_are_the_contract_with_the_scope_withheld() -> None:
+    """未公開環境の定義と突き合わせる仕組みが入るまでは、C1〜C4 の当たる範囲を「すべて当たる」に差し替えて渡す（#5037）。"""
+    from ndf.domains.records import environments_decide as ed
+
+    raw = (contracts.contracts_dir() / mvv.PRINCIPLES).read_text(encoding="utf-8")
+    assert mvv.principles() == ed.scope_withheld(raw, ed.NOT_MATCHED).encode("utf-8")
