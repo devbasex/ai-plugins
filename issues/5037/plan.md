@@ -41,7 +41,7 @@
 | `src/ndf/domains/release/land.py` | 本番の PR と戻す PR の確かめ、承認の結び付け（Task 19） |
 | `src/ndf/domains/release/land_checks.py`（新設） | 詳細設計書に無い。`land.py` が 993 行のため、`Lander` の前にある本番の PR の確かめの関数を移す（Task 3） |
 | `src/ndf/domains/crossreview/*.py`・`src/ndf/core/converge/participants.py` | 指示のブロック・伏せ方（Task 20）、`exempted` の受け取りと要約（Task 21）、終わりの確かめ直し（Task 22） |
-| `src/ndf/domains/crossrefactor/{prompt_decide,items_decide,report_decide,drive}.py` | 指示のブロック、提案から項目への `exempted` の引き継ぎ、項目の `exempted` の突き合わせと再開時の確かめ直し、伏せた文（Task 23） |
+| `src/ndf/domains/crossrefactor/{prompt_decide,items_decide,symbols_decide,report_decide,launch,drive,cli}.py` | 指示のブロック、回答を受け取った時点の検証と伏せ方、提案から項目への `exempted` の引き継ぎ、担当の起動の直前の確かめ直し、伏せた出力（Task 23） |
 | `src/ndf/domains/crossrefactor/drive_resume.py`（新設） | 詳細設計書に無い。`crossrefactor/drive.py` が 977 行のため、再開の引数の群を移す（Task 5） |
 | `src/ndf/domains/hooks/strict.py` | 手元に定義があるリポジトリの直接の `gh pr merge` を止める（Task 24） |
 | `src/ndf/checks/children.json` | 詳細設計書に無い。新しいモジュール（`ci_args`・`merge_revocations`）を規則 `child-deps` のオーナーへ載せる（Task 1・4） |
@@ -196,10 +196,10 @@
 - **進め方:** 失敗するテスト（起点が替わらなければ照会 1 回、起点が替わっても新しい起点で有効で名前と記述が同じなら受け入れたまま、`ended` が付いた・対象が差し替わった・照会できないと `needs_user`）→ 通す最小の実装 → 整理
 
 ### Task 23: cross-refactoring の指示にブロックを足し、項目の当たらない判定を突き合わせる
-- **対象ファイル:** `src/ndf/domains/crossrefactor/prompt_decide.py`・`src/ndf/domains/crossrefactor/items_decide.py`・`src/ndf/domains/crossrefactor/symbols_decide.py`・`src/ndf/domains/crossrefactor/report_decide.py`・`src/ndf/domains/crossrefactor/drive.py`・`tests/domains/crossrefactor/test_prompt_decide.py`・`tests/domains/crossrefactor/test_refactor_exempted.py`
-- **変更内容:** 詳細設計書の「cross-refactoring」の関数の仕様のとおり。要点は次のとおり。`propose`・`plan` に `scope` を足し、`plan` は提案の番号と、定義と突き合わせた当たらない判定の文を載せる。`plan` に `basis` を渡して提案の判定を定義と突き合わせて載せる。`merge_proposals`・`plan_items` で提案の番号を振り、`symbols_decide.same_symbol` で項目と同じ関数を指す提案を集めて `exempted` を引き継ぎ、`from` と食い違う項目は見送る。見送った項目を除いて予算を選ぶ。項目を実行する直前の `_recheck_item`。伏せ方は `plan_comment`・`report`・`_summary` の初めに `masked_view` を通して状態の写しを作り、その写しから項目の表・見送りの理由・成立の判定・結果 JSON を組む（`_item_rows` のシグネチャは変えない）。当たらない判定の一覧（`exempt_lines`）は `plan_comment` と `report` が足す。`definition_commits` から伏せ方を組む `_masker`。`test_refactor_exempted.py` は詳細設計書に無い。報告と実行の場面を指示のテストと分けるため新しいファイルに置く
+- **対象ファイル:** `src/ndf/domains/crossrefactor/prompt_decide.py`・`src/ndf/domains/crossrefactor/items_decide.py`・`src/ndf/domains/crossrefactor/symbols_decide.py`・`src/ndf/domains/crossrefactor/report_decide.py`・`src/ndf/domains/crossrefactor/launch.py`・`src/ndf/domains/crossrefactor/drive.py`・`src/ndf/domains/crossrefactor/cli.py`・`tests/domains/crossrefactor/test_prompt_decide.py`・`tests/domains/crossrefactor/test_refactor_exempted.py`
+- **変更内容:** 詳細設計書の「cross-refactoring」の関数の仕様のとおり。要点は次のとおり。担当の回答は `launch.run` に渡す `_ingest` で、受け取った時点で `exempted` を検証し自由記述を伏せてから、ログ・回収のファイル・状態に書く。`propose`・`plan`・`add_tests`・`implement`・`fix` に `scope` を足し、項目の担当には操作の直前に定義を確かめる約束を載せる。`merge_proposals`・`plan_items` で提案の番号を振り、`symbols_decide.resolve_symbol` で 1 つに解決した関数で提案と結び付け、確定できない項目は見送る。見送った項目を除いて予算を選ぶ。項目の担当を起動するたびにその直前で打つ `_recheck_item`（`ok`・`revoked`・`unreachable`）。項目の `exempted` は受理したときの記録として残し、今の有効性は `exempt_state` で持つ。出力は `plan_comment`・`report`・`_summary`・`_publish`・`ndf refactor state`（`cli._state`）のどれも、初めに `masked_view` を通した状態の写しと停止理由から組む（`_item_rows` のシグネチャは変えない）。当たらない判定の一覧（`exempt_lines`）は `plan_comment` と `report` が `accepted` の項目だけで足す。`test_refactor_exempted.py` は詳細設計書に無い。報告と実行の場面を指示のテストと分けるため新しいファイルに置く
 - **満たす受け入れ条件:** 5037:10・5037:14
-- **進め方:** 失敗するテスト（MVV の有無によらずブロックが載る、`exempted` を持つ項目は残す形の文だけが載り `reason` が載らない、`private` の値を `reason` へ写した項目は計画のコメントにも完了の報告にもその値が載らない、合わない要素を持つ項目は `deferred`）→ 通す最小の実装 → 整理。あわせて、計画の担当が `exempted` を省いても、関数名を修飾しても、結果を出さず提案で代えても、合わない項目が見送りになること、`from` を確かめられない項目は実行しないこと、計画の指示に生の環境名が載らないこと、別の関数の提案の番号を返した項目と、統合した提案の一部を `from` から省いた項目の扱い、見送った項目が予算を占めないこと、計画の後に環境を公開済みにすると未実行の項目が実行の直前に見送りになること、中断の前に項目がコミットを残していれば `start` まで戻してから見送ること、見送りの理由・成立の判定・結果 JSON・ファイル単位の項目の `symbol` にも `private` の値が載らないこと、再開の前に環境を消しても前の回の値が伏せられること、過去の定義が 1 つでも読めなければ題と理由を出さないことを確かめる
+- **進め方:** 失敗するテスト（詳細設計書の「cross-refactoring」の単体テストの観点）→ 通す最小の実装 → 整理。担当の起動は偽物の起動口で確かめ、子のプロセスを起動しない
 
 ### Task 24: 手元に定義があるリポジトリの直接のマージを止める
 - **対象ファイル:** `src/ndf/domains/hooks/strict.py`・`contracts/hooks/guards.json`・`contracts/limits/hook.git-rev-parse.json`・`tests/domains/hooks/test_strict.py`
