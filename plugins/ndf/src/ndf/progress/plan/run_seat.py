@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from ndf.progress import lane
@@ -12,6 +12,23 @@ from ndf.progress.lane import launch, liveness, machine
 def seat_of(view: lane.PlanView, lane_name: str, row: str) -> str:
     """行を始めた起動の席（`マシン ID:行`）。続きの起動はこの席を使う（`launch_lane` と `_relaunch`）。"""
     return f"{view.lanes[lane_name].machine_id}:{row}"
+
+
+def continue_launch(
+    go: Callable[..., dict[str, Any]],
+    own: machine.PlanLanes,
+    wrapper: str,
+    where: Callable[[], machine.PlanPlace],
+    recovery: bool,
+    counted: tuple[tuple[str, ...], tuple[str, ...]] | None = None,
+) -> dict[str, Any]:
+    """動いているレーンの続きの起動（`launch_lane` の続きの分岐・`_relaunch`・`run_leave._launch_leave`）。行を始めた起動の席を使って
+    `go(held, standby, seated=True)` を打ち、登録簿に席が無ければ（`no_seat`）`retry_without_seat` で席の指定を外して打ち直す。
+    `counted` があればその（`held`, `standby`）で打ち、打ち直しも許可を呼び直さない。`where` は打ち直すときだけ読む。"""
+    got = go(*(counted or ((), ())), seated=True)
+    if not got.get("no_seat"):
+        return got
+    return retry_without_seat(own, wrapper, where(), recovery, go, counted)
 
 
 def retry_without_seat(

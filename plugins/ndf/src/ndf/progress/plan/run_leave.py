@@ -184,9 +184,7 @@ def _launch_leave(spec: dict[str, Any], act: Leave, counted: tuple[tuple[str, ..
         seat_args = launch.Seat(seat, seated, held, chosen, standby, absent=act.vanished)
         return launch.replace(spec["repo"], spec["plan"], act.lane, Path(spec["cwd"]), first, seat_args)
 
-    started = go(*counted, seated=True)
-    if started.get("no_seat"):
-        started = run_seat.retry_without_seat(machine.PlanLanes("", ()), wrapper, machine.indexed_place(spec), False, go, counted)
+    started = run_seat.continue_launch(go, machine.PlanLanes("", ()), wrapper, lambda: machine.indexed_place(spec), False, counted)
     return {**started, "sent": True, run_state.LAUNCHED: bool(started.get("ok")), "tried": tried}
 
 

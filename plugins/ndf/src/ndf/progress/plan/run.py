@@ -640,10 +640,7 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
         return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where, starts=True)
     # 動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）は、行を始めた起動の席を使い、上限で待たせない
     chosen = launch.installed_entry(Path(spec["cwd"]))
-    got = go(seated=True, chosen=chosen)
-    if not got.get("no_seat"):
-        return got
-    return run_seat.retry_without_seat(own, wrapper, where, act.recovery, lambda held, standby: go(held, standby, chosen=chosen))
+    return run_seat.continue_launch(functools.partial(go, chosen=chosen), own, wrapper, lambda: where, act.recovery)
 
 
 def _recovery_reason(act: Launch) -> str:
@@ -760,11 +757,7 @@ def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str) -> dic
             spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), first, launch.Seat(seat, seated, held, chosen, standby)
         )
 
-    got = go(seated=True)
-    if not got.get("no_seat"):
-        return got
-    where = machine.indexed_place(spec)
-    return run_seat.retry_without_seat(own, wrapper, where, False, go)
+    return run_seat.continue_launch(go, own, wrapper, lambda: machine.indexed_place(spec), False)
 
 
 @durable.step
