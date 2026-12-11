@@ -775,152 +775,27 @@ def cmd_guide_head(args: argparse.Namespace) -> dict:
     return result.result(TOOL, result.OK, kept or done, outputs={"head": head}, warnings=[kept] if kept else None)
 
 
-def _common(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--root", default=".", help="リポジトリの根")
-    p.add_argument("--repo", help="<所有者>/<リポジトリ>。省けば origin")
-
-
-def _pr(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--pr", type=int, required=True)
-
-
-def _material(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--material", help="承認資料のファイル（省けば PR の本文）")
-
-
-def _reask(p: argparse.ArgumentParser) -> None:
-    p.add_argument(
-        "--reask",
-        action="store_true",
-        help="回答済みでも新しく提示せず、最新の提示への回答を質問し直す（利用者が会話で回答を改めたとき。#4795）",
-    )
-
-
-def _answer_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--answer", choices=approval_decide.ANSWERS, help="回答（--resume が無いときは必須）")
-    p.add_argument(merge_approval.PRESENTED_FLAG, help="提示した HEAD の SHA（present の outputs.head。--resume が無いときは必須）")
-    p.add_argument(
-        "--resume",
-        type=int,
-        help="写しだけを補う元の回答のコメントの ID（answer か present の next が返す。SSOT は書かない。#4795）",
-    )
-    p.add_argument(
-        merge_approval.MATERIAL_FLAG,
-        help="回答した承認資料のファイル全体の SHA-256（--by user で必須。present の routes が固定する。#4446）",
-    )
-    p.add_argument("--presentation", type=int, help="回答する提示のコメントの ID（--by user で必須。present の routes が固定する。#4795）")
-    p.add_argument(
-        "--after", help="回答を問うた時点の有効な最新の回答のコメントの ID か none（--by user で必須。present の routes が固定する。#4795）"
-    )
-    p.add_argument("--judged-base", help="MVV 判定が読んだ資料の「マージ先:」の値（--by mvv。--judged-config と一緒に。#4795）")
-    p.add_argument("--judged-config", help="MVV 判定が読んだ資料の「設定のバージョン:」の値（--by mvv。--judged-base と一緒に。#4795）")
-    p.add_argument(
-        "--by",
-        required=True,
-        choices=merge_approval.BY_CHOICES,
-        help="回答した担い手（利用者 user / MVV 判定 mvv。迂回は user だけを数える）",
-    )
-
-
-def _materials_out(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--out", help="承認資料を書くファイル（省けば標準出力）")
-
-
-def _production(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--production", required=True)
-
-
-def _production_sha(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--production-sha", help="本番へ入れたコミット（strict の squash で閉じた PR の記録に要る）")
-
-
-def _budget(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--budget", type=float, required=True, help="必須のチェックを待つ秒")
-
-
-def _approval_id_arg(p: argparse.ArgumentParser) -> None:
-    p.add_argument(
-        "--approval", help="承認の SSOT のコメントの ID（数字だけ）。この承認でだけマージし、後処理を終えたら完了の記録を書く（#4795）"
-    )
-
-
 # `dispatch-merge` の互いに排他のフラグ（argparse の属性の名前で、`dispatch_decide` の待ちのフラグの値と同じ）
 _DISPATCH_MODES = (dd.WAIT_RUN, dd.WAIT_LISTED, dd.WAIT_QUEUE, dd.RECHECK, dd.REDISPATCH, dd.REOPEN, dd.AFTER_CANCEL)
-
-
-def _dispatch_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--approval", type=int, required=True, help="承認の SSOT のコメントの ID（present・answer の next が渡す）")
-    p.add_argument("--deadline", help="待ちの期限（ISO 8601。前の dispatch-merge の next が渡す。受けたら決め直さない）")
-    group = p.add_mutually_exclusive_group()
-    group.add_argument("--wait-run", type=int, help="この ID の実行の完了を待つ（起動の要求を送らない）")
-    group.add_argument("--wait-listed", action="store_true", help="最新の起動の要求の実行が一覧に載るまで待つ（起動の要求を送らない）")
-    group.add_argument("--wait-queue", action="store_true", help="PR がマージキューを出るまで待つ（起動の要求を送らない）")
-    group.add_argument("--recheck", action="store_true", help="今の状態を確かめ直す（起動の要求を送らない）")
-    group.add_argument(
-        "--redispatch", action="store_true", help="実行が一覧に載らなかった起動の要求を、受け付けられなかったとして起動し直す"
-    )
-    group.add_argument("--reopen", action="store_true", help="起動の上限で止まった後に、同じ承認のまま上限を 1 回だけ数え直す")
-    group.add_argument("--after-cancel", type=int, help="利用者が続けると指示した、取り消された実行の ID（その後に 1 回だけ起動する）")
-
-
-def _revision(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--revision", required=True)
-    p.add_argument("--since", help="前の push の先頭。祖先なら --revision までの first-parent のコミットを古い順にすべて公開する")
-
-
-def _unversioned(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--version", help="出したものを指す値（例 'main abc1234'。バージョンの保存先が none のリポジトリだけ）")
-    p.add_argument("--environment", action="append", default=[], help="反映を確かめた届け先（繰り返せる。--version と一緒に）")
-    p.add_argument(
-        "--target", action="append", default=[], help="今回の対象の届け先（push の時点に届け先の設定が無いときだけ。繰り返せる）"
-    )
-    p.add_argument(
-        "--observed", action="append", default=[], help="CD が未完了なら実環境の確認（設定の observe）で確かめる届け先（繰り返せる）"
-    )
-    p.add_argument("--correct-targets", action="store_true", help="値の対象の一覧を --target の集合へ訂正する（--reason が要る）")
-    p.add_argument("--reason", help="対象の一覧を訂正する理由（--correct-targets と一緒に）")
-
-
-def _verification(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--record", required=True, help="リリース後テストの記録の JSON（スキーマ release-verification）")
-    p.add_argument(
-        "--records",
-        help="直前に保存した release-steps records の出力のファイル。行の target に確認対象のハッシュ値を書く（対応の記録がある値で必須）",
-    )
-
-
-def _records_selection(p: argparse.ArgumentParser) -> None:
-    record_read.add_selection(p)
-    p.add_argument("--bodies", action="store_true", help="代表のリリース記録の含めた PR の本文と、書き手を信用するかも返す")
-    p.add_argument("--issues", type=int, nargs="+", help="テストする組（to_test）を作る課題の番号。渡すと含めた PR の本文を読まない")
-    p.add_argument(
-        "--pr-body-only", action="store_true", help="リリース記録を選ばず、--pr の PR の本文だけを返す（デプロイを飛ばした経路）"
-    )
-    p.add_argument("--merged-commit", action="store_true", help="--pr-body-only で本文を PR として読み、マージのコミットも返す")
-    p.add_argument(
-        "--landed",
-        action="store_true",
-        help="--pr を本番へマージした版上げの PR として読み、バージョン・含めた PR・そのバージョンのリリース記録を持つ PR を返す",
-    )
 
 
 # サブコマンドのハンドラー → 引数を足す関数（並びは足す順。どのサブコマンドにも先に `_common` を足す）
 ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.ArgumentParser], None], ...]] = {
     cmd_assemble: (cli_args.target_args, cli_args.prs_arg),
-    cmd_materials: (cli_args.target_args, _materials_out),
-    cmd_present: (_pr, _material, _reask),
-    cmd_answer: (_pr, _answer_args),
-    cmd_approval_check: (_pr, _production),
-    cmd_approval_state: (_pr,),
-    cmd_notes: (_pr,),
-    cmd_pull_checks: (_pr,),
-    cmd_merge: (_pr, _budget, _approval_id_arg),
-    cmd_dispatch_merge: (_pr, _dispatch_args),
-    cmd_record: (_pr, _production, _production_sha, _unversioned),
-    cmd_record_acceptance: (_pr, acceptance_record.add_record_acceptance),
-    cmd_verification_record: (_pr, _verification),
-    cmd_records: (_pr, _records_selection),
-    cmd_publish: (_revision,),
+    cmd_materials: (cli_args.target_args, cli_args.materials_out),
+    cmd_present: (cli_args.pr, cli_args.material, cli_args.reask),
+    cmd_answer: (cli_args.pr, cli_args.answer_args),
+    cmd_approval_check: (cli_args.pr, cli_args.production),
+    cmd_approval_state: (cli_args.pr,),
+    cmd_notes: (cli_args.pr,),
+    cmd_pull_checks: (cli_args.pr,),
+    cmd_merge: (cli_args.pr, cli_args.budget, cli_args.approval_id_arg),
+    cmd_dispatch_merge: (cli_args.pr, cli_args.dispatch_args),
+    cmd_record: (cli_args.pr, cli_args.production, cli_args.production_sha, cli_args.unversioned),
+    cmd_record_acceptance: (cli_args.pr, acceptance_record.add_record_acceptance),
+    cmd_verification_record: (cli_args.pr, cli_args.verification),
+    cmd_records: (cli_args.pr, cli_args.records_selection),
+    cmd_publish: (cli_args.revision,),
     cmd_notes_check: (cli_args.notes_file,),
     cmd_sync_base: (cli_args.main_dir_arg, cli_args.base_arg),
     cmd_config_snapshot: (cli_args.snapshot_out,),
@@ -938,7 +813,7 @@ def _parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
     for name, handler in HANDLERS.items():
         p = sub.add_parser(name)
-        _common(p)
+        cli_args.common(p)
         for add in ARGS[handler]:
             add(p)
     return parser
