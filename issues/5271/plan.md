@@ -23,7 +23,7 @@
 | `crossreview/fixer.py` | 修正担当への指示に脅威の範囲を入れる（Task 4）、送った修正の範囲 `fix_range` を記録する（Task 6） | Task 4・6 |
 | `contracts/schemas/ndf-settings/review.schema.json`・`.ndf/review.json`（リポジトリの根） | `procedure_paths`・`threat_scope` のキー（Task 4）、`limits` の説明（Task 5） | Task 4・5 |
 | `adapters/git.py`・`crossreview/changes.py`・`contracts/limits.py`・`contracts/schemas/limits.schema.json`・上限の 2 つのファイル | `--numstat -z` の 1 回の起動から PR の大きさを数え、上限を決める（Task 5）。`changes.added_rows` は Task 6 | Task 5・6 |
-| `crossreview/drive_ranges.py`・`reviewing.py` の `Prepared`・`write_diff` | 前の head からの差分に書いた本文の `MergedDiff` を、直しの行の取り出しへ渡す | Task 6 |
+| `crossreview/drive_ranges.py`・`reviewing.py` の `Prepared`・`write_merged`（新設。今の `write_diff` は戻り値を変えず、これを呼ぶ形にする） | 前の head からの差分に書いた本文の `MergedDiff` を、直しの行の取り出しへ渡す | Task 6 |
 | `crossreview/drive.py` | `_enter_raised`（Task 2・3。判定役の確認の後の新規・再発の指摘を返す形は Task 3）、`_wants_tracks` の削除（Task 3）、`_start` の注意（Task 4）、上限を数える位置（Task 5）、直しが生んだ止める指摘と減らない停止（Task 6） | Task 2〜6 |
 | `crossreview/rounds_decide.py`・`finish_decide.py` | 終わり方 `stalled` と、直しが生んだ止める指摘の数え方 | Task 6 |
 | `crossreview/leftover_decide.py`・`leftover.py` の `candidates` | 起票の候補の種類と、論点の Issue の本文・目印・寄せ先の選び方 | Task 7 |
@@ -73,7 +73,7 @@
 
 ### Task 6: 直しが生んだ止める指摘が減らないとき、終わり方 `stalled` で止める
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/fixer.py`（`send_fix`・`_record_fixes`）、`rounds_decide.py`、`finish_decide.py`、`drive.py`（`_round`・`_judged`・`_fix_lines`）、`drive_ranges.py`（`round_diffs`）、`reviewing.py`（`Prepared`・`write_diff`）、`changes.py`（`added_rows`）、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`・`test_crossreview_finish.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/fixer.py`（`send_fix`・`_record_fixes`）、`rounds_decide.py`、`finish_decide.py`、`drive.py`（`_round`・`_judged`・`_fix_lines`）、`drive_ranges.py`（`round_diffs`）、`reviewing.py`（`Prepared`・`write_merged`・`write_diff`。`write_diff` の戻り値は変えない）、`changes.py`（`added_rows`）、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`・`test_crossreview_finish.py`
 - **変更内容:** 詳細設計書の「直しが生んだ止める指摘と減らない停止」の関数
 - **満たす受け入れ条件:** 23
 - **進め方:** テスト設計の 23 の行の並び（3→3→4 で止まる、3→2→2・0→0→1・0→1→1・1→1→1 で止まらない、保護の種類があれば止めない、行で数えない条件）を落ちるテストで書く → 通す → 整理

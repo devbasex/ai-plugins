@@ -127,6 +127,7 @@
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_fix_lines",
         "plugins/ndf/src/ndf/domains/crossreview/drive_ranges.py::round_diffs",
         "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::Prepared",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::write_merged",
         "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::write_diff",
         "plugins/ndf/src/ndf/domains/crossreview/changes.py::added_rows",
         "plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py",
