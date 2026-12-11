@@ -400,6 +400,25 @@ def ensure(where: plan_run.Where, plan: str, view: lane.PlanView, environ: Mappi
     return "restarted", None
 
 
+def launch_keeper(down_keeper: Optional[int], plan: str, record: Path, cwd: Path) -> Optional[int]:
+    """見守りプロセスを起動して pid を返す。起動しなければ None。`succession` の中で呼ぶ。
+
+    待っている後継が居れば起動しない。見守りプロセスが居なければ通常の起動をする。居て、排他を持つ pid が最新の知らせの
+    `keeper_pid`（知らせを書いて終わる途中）と同じなら、後継（`--succeed`）を起動して記録する。それ以外は正常に動いているので省く。
+    """
+    if waiting_successor(record) is not None:
+        return None
+    env = dict(os.environ)
+    if not alive(record):
+        return detach(plan, cwd, env)
+    owner = holder(record)
+    if owner is None or owner != down_keeper:
+        return None
+    pid = detach(plan, cwd, env, succeed=True)
+    mark_successor(record, pid)
+    return pid
+
+
 def probe(entry: Path, plan: str, cwd: Path, runner: Optional[Callable[..., Any]] = None) -> Optional[str]:
     """導入済みのバージョンの `ndf lanes status <計画>` を打ち、結果の `metrics.formats` を自分の形の番号と比べる。
 

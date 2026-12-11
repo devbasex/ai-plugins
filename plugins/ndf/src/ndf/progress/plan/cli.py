@@ -638,25 +638,6 @@ def _where(cwd: Path, repo: str | None = None) -> run.Where:
         return run.Where(root=root, url=url, repo=command.repo_id(cwd), cwd=cwd)
 
 
-def _launch_keeper(down_keeper: Optional[int], plan: str, record: Path, cwd: Path) -> Optional[int]:
-    """見守りプロセスを起動して pid を返す。起動しなければ None。`keep.succession` の中で呼ぶ。
-
-    待っている後継が居れば起動しない。見守りプロセスが居なければ通常の起動をする。居て、排他を持つ pid が最新の知らせの
-    `keeper_pid`（知らせを書いて終わる途中）と同じなら、後継（`--succeed`）を起動して記録する。それ以外は正常に動いているので省く。
-    """
-    if keep.waiting_successor(record) is not None:
-        return None
-    env = dict(os.environ)
-    if not keep.alive(record):
-        return keep.detach(plan, cwd, env)
-    owner = keep.holder(record)
-    if owner is None or owner != down_keeper:
-        return None
-    pid = keep.detach(plan, cwd, env, succeed=True)
-    keep.mark_successor(record, pid)
-    return pid
-
-
 class KeepStartError(Exception):
     """見守りプロセスの起動の値を書けない・起動できない（`start` が `precondition` で止まる）。"""
 
@@ -673,7 +654,7 @@ def _detach_keep(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -
         keep.save_start(record, where.cwd, os.environ)
         # 起動の判断は 1 つの排他の中で行う（同時に打った `start` が後継を重ねて起動しない。#5550 の決定 7）
         with keep.succession(record):
-            out["metrics"]["keep_pid"] = _launch_keeper(getattr(a, "down_keeper", None), plan, record, where.cwd)
+            out["metrics"]["keep_pid"] = keep.launch_keeper(getattr(a, "down_keeper", None), plan, record, where.cwd)
     except OSError as exc:
         raise KeepStartError(f"見守りプロセスを起動できない（計画 {plan} は始まっている。直して start を打ち直す）: {exc}") from exc
 
