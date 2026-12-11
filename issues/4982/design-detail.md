@@ -252,8 +252,9 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `lanes_of` | `lane/machine.py` | 変更 | 変えない | `PlanLanes` に、記録が有効なレーン（`parked`）と打ち切ったレーン（`abandoned`）を足す。保存先が SQLite の計画では、記録が無く、覆われていない待ちがフェーズの待ちだけの待機レーン（`dormant`。決定 9）も足す。PostgreSQL の計画では `dormant` を空にする |
-| `count` | `lane/machine.py` | 変更 | `(plans, listed: Optional[Mapping], skip: str) -> Count` | 止めたレーンと、一覧で動いていないと読めた `dormant` のレーンを残りうる数から引き、打ち切ったレーンを両方の数から除く |
+| `lanes_of` | `lane/machine.py` | 変更 | 変えない | `PlanLanes` に、記録が有効なレーン（`parked`）と打ち切ったレーン（`abandoned`）を足す。保存先が SQLite の計画では、記録が無く、覆われていない待ちがフェーズの待ちだけの待機レーン（`dormant`。決定 9）も足す。PostgreSQL の計画では `dormant` を空にする。`dormant` の分類はここだけで行い、`count`・`snapshot_of`・`leave_targets`・`run_room` は `PlanLanes.dormant` を読む |
+| `stopped_seats` | `lane/machine.py` | 新設 | `(plans, listed: Optional[Mapping]) -> frozenset[str]` | 記録が有効なレーンか `dormant` のレーンのうち、一覧を読めてラッパーが動いていないもののラッパーの名前。一覧が None なら空。「claude がいないと確かめた待機レーン」の判定はこの関数だけで行い、`count`・`snapshot_of`・`leave_targets`・`run_room` が同じ結果を使う |
+| `count` | `lane/machine.py` | 変更 | `(plans, listed: Optional[Mapping], skip: str) -> Count` | `stopped_seats` のレーンを `stopped` に載せて残りうる数から引き、打ち切ったレーンを両方の数から除く |
 | `held_seats` | `lane/machine.py` | 変更 | `(plans, skip: str, listed: Optional[Mapping]) -> tuple[str, ...]` | 打ち切ってラッパーが動いていないと読めたレーンを `held` から除く |
 | `machine_seats` | `lane/machine.py` | 変更 | 変えない | 受けた一覧を `held_seats` に渡す |
 | `admitted` | `lane/machine.py` | 変更 | 変えない | 残りうる数の上限を通した起動（`starts`）で、同じ排他の中でその計画の空きの要求を 1 減らす |
@@ -481,7 +482,7 @@ plugins/ndf/
 | `waiting_starts` | `plan/run_room.py` | 新設 | `(starting: Sequence[str], plans, listed: Mapping, limit: int) -> int` | 起動したいラッパー `starting` のうち、`machine-total` だけで待つ本数（稼働中の数の空きを超えない） |
 | `publish` | `plan/run_room.py` | 新設 | `(spec: dict, waiting: int) -> None` | `admit_lock` の中でこの計画の空きの要求を書き換える。本数が前と同じなら `write_room` は `at` だけを書き換え、空きの要求の印を変えない |
 
-`starting` は、行を始めるレーン（`wakeable`）・すべての待ちが解けた止めたレーン・回復の対象の 3 つである。`observe` の耐久ステップがスナップショットを作った後に呼ぶ。耐久ワークフローの終わり（`_indexed_until_done`）は `publish(spec, 0)` を呼ぶ。
+`starting` は、行を始めるレーン（`wakeable`）・すべての待ちが解けた止めたレーン（記録が有効なレーンと `dormant` のレーンのうち `machine.stopped_seats` に載るもの。`leave_targets` の `stopped` が真の項目）・回復の対象の 3 つである。待ちが解けた `dormant` のレーンも claude を 1 本増やすので、`machine-total` だけで待てば別の計画へ空きを求める。`observe` の耐久ステップがスナップショットを作った後に呼ぶ。耐久ワークフローの終わり（`_indexed_until_done`）は `publish(spec, 0)` を呼ぶ。
 
 - `publish`
   - 事後条件: `waiting` が 0 ならファイルが無い
@@ -504,7 +505,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `waiting_starts` | 残りうる数だけで待つ起動を数える | 稼働中の空きが 1 で待つ起動が 3 なら 1 | `machine-lanes` で待つ起動は数えない。一覧が無ければ 0 |
+| `waiting_starts` | 残りうる数だけで待つ起動を数える。待ちが解けた `dormant` のレーンの起動し直しも数え、残りうる数が上限いっぱいなら `publish` が空きの要求を書き、別の計画のキャッシュが有効な待機レーンが止める見込みに選ばれる | 稼働中の空きが 1 で待つ起動が 3 なら 1 | `machine-lanes` で待つ起動は数えない。一覧が無ければ 0 |
 | `publish` | 本数を書き、0 で消す | 同じ本数を続けて書いても空きの要求の印は変わらない | 排他を取れなければ書かずに戻る |
 
 ## 受領の直後に落ちたレーンの回復（`plan/run_recover`）
@@ -586,7 +587,7 @@ plugins/ndf/
 | `with_stopped` | `plan/run_snapshot.py` | 新設 | `(snap: dict, parks: Sequence[dict], recovers: Sequence[dict], abandoned: Sequence[dict]) -> dict` | スナップショットに 3 つの欄を載せる（前のバージョンのスナップショットは空で読む） |
 | `Launch.key` | `plan/run_acts.py` | 変更 | 変えない | `park` があれば `park:<レーン>/<行>:<progress>` |
 | `Recover.key` | `plan/run_acts.py` | 新設 | `@property -> str` | `resume:<スプリントの ID>:<区切り>` |
-| `snapshot_of` | `plan/run.py` | 変更 | 変えない | `run_park.targets`・`run_recover.targets` の結果を載せ、回復中のレーンを `lost` と停滞の候補から除く。保存先が SQLite の計画（`run_park.targets` と同じ判定）で、覆われていない待ちがフェーズの待ちだけで、一覧でラッパーが動いていないと読めた待機レーンも `lost` から除く（`/goal` の入れ直しを作らない。決定 9）。待ちが解ければ、そのレーンは今の待機を出る手の対象になる |
+| `snapshot_of` | `plan/run.py` | 変更 | 変えない | `run_park.targets`・`run_recover.targets` の結果を載せ、回復中のレーンを `lost` と停滞の候補から除く。`machine.stopped_seats` に載る `dormant` のレーン（`lanes_of` が分類し、有効な記録が無い SQLite の計画のレーン）も `lost` から除く（`/goal` の入れ直しを作らない。決定 9）。条件を自分で組み直さない。待ちが解ければ、そのレーンは待機を出る手の対象になる |
 | `_judge` | `plan/run.py` | 変更 | 引数に `parked: Collection[str]` を足す | 有効な記録のレーンを `judge_lanes` に伝える |
 | `launch_lane` | `plan/run.py` | 変更 | 変えない | `halt` で `park` があれば `run_park.park_lane` を打つ |
 | `_perform` | `plan/run.py` | 変更 | 変えない | `Recover` を `run_recover.resume_lane` の耐久ステップへ渡す |
@@ -675,13 +676,13 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `leave_targets` | `plan/run_leave.py` | 変更（`run._leave_targets` から移す） | `(view, rows, found) -> tuple[list[dict], list[str], list[tuple[str, str, str]]]` | 止めたレーンは続きの起動に固定し、`lost` に載せない。止めている途中は条件 4・6 がそろうときだけ対象にし、そろわなければ `waiting` に載せる。`dormant` のレーンで一覧で動いていないと読めたものは、待ちが解けた読み直しで `stopped` を真にし、残りうる数の上限も判定させる（決定 9） |
+| `leave_targets` | `plan/run_leave.py` | 変更（`run._leave_targets` から移す） | `(view, rows, found) -> tuple[list[dict], list[str], list[tuple[str, str, str]]]` | 止めたレーンは続きの起動に固定し、`lost` に載せない。止めている途中は条件 4・6 がそろうときだけ対象にし、そろわなければ `waiting` に載せる。`stopped` は `machine.stopped_seats` に載るかで決める（記録が有効なレーンと `dormant` のレーンで同じ）。`dormant` のレーンは、待ちが解けた読み直しで `stopped` が真の項目になり、残りうる数の上限も判定させる（決定 9） |
 | `_standby_item` | `plan/run_leave.py` | 変更（移動） | 変えない | 項目に `parked`・`stopped`・`pid`・`handover` を足す |
 | `_covered_requests` | `plan/run_leave.py` | 変更（移動） | 変えない | 有効な記録が覆うリクエストも返す（返送の対象にしない） |
 | `_reserve` | `plan/run_leave.py` | 変更 | 変えない | ラッパーの pid を `standby_of` に渡し、`handover` を予約に載せる |
 | `leave_standby` | `plan/run_leave.py` | 変更 | 変えない | 起動の許可を `starts=act.stopped` で通す（I5）。`stopped` は、記録が有効なレーンか `dormant` のレーンで、一覧で動いていないと読めたときだけ真になる |
 | `_launch_input` | `plan/run_leave.py` | 変更 | 変えない | `handover` の番号を `@<番号>` として受領の引数に足す |
-| `_launch_leave` | `plan/run_leave.py` | 変更 | 変えない | 止めたレーンは入力の先頭に `/goal` の行を付け、止めている途中なら `Guard(pid, idle=True)` を付ける。`replaced`・`busy` は予約を戻す |
+| `_launch_leave` | `plan/run_leave.py` | 変更 | 変えない | 止めたレーン（記録の有無によらず、`stopped` が真の項目。`dormant` のレーンを含む）は入力の先頭に `/goal` の行を付け、止めている途中なら `Guard(pid, idle=True)` を付ける。`replaced`・`busy` は予約を戻す |
 | `_resume_line` | `plan/deliver.py` | 変更 | `(requests, row, loop, takeover, act, extra: Sequence[str] = ())` | 回答も結果も無く閉じたリクエストを「取り下げられた質問」の欄にキーだけ載せる。受領の引数は全部のキーと `extra` |
 | `leave_line` | `plan/deliver.py` | 変更 | 末尾に `extra: Sequence[str] = ()` を足す | `extra` を `_resume_line` へ渡す |
 | `recovery_line` | `plan/deliver.py` | 新設 | `(requests, row: LaneRow, loop: Optional[str], takeover: bool) -> str` | 起点の回答と、反映済みなら書き直さずに進む指示と、`ndf progress next`（開発ループは `ndf loop get`）を 1 行にする |
@@ -711,7 +712,7 @@ plugins/ndf/
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `_launch_leave` | 止めたレーンでない | 今と同じ（`--if-absent` は `vanished` のとき） |
-| `_launch_leave` | 止めた（`stopped`） | `/goal` の行を付けた続きの起動。`--if-absent` |
+| `_launch_leave` | 止めた（`stopped`。記録が有効なレーンと `dormant` のレーン） | `/goal` の行を付けた続きの起動。`--if-absent`。フェーズの待ちだけが解けた `dormant` のレーンも、新しい会話が 1 手で終わらないよう `/goal` を付ける |
 | `_launch_leave` | 止めている途中 | `/goal` の行を付け、`--pid`・`--idle` の置き換え |
 | `_launch_leave` | 結果が `replaced`・`busy` | `standby_returned`（`cause` は同じ語）を書き、`stale` を返す |
 
@@ -729,9 +730,9 @@ plugins/ndf/
 | `_standby_item` | 旧いリリースの待ちの `handover` が載る | 質問の ID を持つ回答でも、止めたレーンは返送しない | — |
 | `_covered_requests` | 記録のレーンの回答済みリクエストが含まれる | — | — |
 | `_reserve` | 閉じたリクエストを覆う予約が書ける | — | pid の違うラッパーがあれば書かない |
-| `leave_standby` | 止めたレーンは残りうる数の上限で待つ | 止めている途中は稼働中の上限だけ | 同じ回答で 2 回起動しない |
+| `leave_standby` | 止めたレーンと、一覧で動いていないと読めた `dormant` のレーンは残りうる数の上限で待つ | 止めている途中は稼働中の上限だけ。`dormant` でも一覧が None か動いていれば今のとおり | 同じ回答で 2 回起動しない |
 | `_launch_input` | `--answered @<番号>` が付く | 受け渡しの回答が無ければ付かない | — |
-| `_launch_leave` | 入力の先頭が `/goal` | 起動の失敗は回数で打ち切る | `busy` で予約が戻り、回数が減らない |
+| `_launch_leave` | 入力の先頭が `/goal`。記録の無い `dormant` のレーンでも先頭が `/goal` | 起動の失敗は回数で打ち切る | `busy` で予約が戻り、回数が減らない |
 | `_resume_line` | 取り下げの欄にキーだけが載る | 回答と取り下げが混じる | 閉じた `returned` は取り下げの欄 |
 | `leave_line` | 閉じたリクエストの回答も開いたものと同じ行 | — | — |
 | `recovery_line` | 回答と結果が載り、`--act` が無い | 開発ループは引き継ぎが先頭 | — |
