@@ -9,8 +9,12 @@
 | 記録 | 止めると決めた記録（計画の事象 `standby_parked`） |
 | 有効な記録 | 設計書の「記録が有効」の 3 条件を満たす記録 |
 | 止めている途中・止めた | 有効な記録があり、ラッパーが一覧で動いている・動いていないと読めた状態 |
-| 起点・回復 | 決定 9 の起点の予約と、受領の直後に落ちたレーンを起動し直すこと |
+| 起点 | 回復の出発点になる予約。止めたレーンを起動し直したときの予約（`standby_left`）のうち、conductor が受領したもの（決定 9） |
+| 回復 | 起点の予約を受領した直後に落ちたレーンを、受領した回答を載せ直して起動し直すこと（決定 9） |
+| 区切り（`round`） | 回復の回数を数える単位。0 から始まり、打ち切ったレーンへ人が再開を指示するたびに 1 つ進む。進んだ区切りでは、回数を 0 から数え直す（決定 9） |
 | 打ち切り | 回復の回数が尽きた状態（決定 9） |
+| 稼働中の数 | 待機レーンを除いた、実行中の行を持つレーンと動いているラッパーの数。上限と比べ、超えると起動が理由 `machine-lanes` で待つ |
+| 残りうる数 | 稼働中の数に待機レーンの数を足し、止めた待機レーンを引いた数。上限 × 2 と比べ、超えると行を始める起動などが理由 `machine-total` で待つ |
 | 旧いリリースの待ち | 旧いバージョンの `ndf lanes release` が結果を持って閉じ、レーンがまだ受け取っていないリクエスト（決定 6） |
 
 ## モジュールマップ
@@ -189,7 +193,7 @@ plugins/ndf/
 
 旧いバージョンでは、オーガナイザーは `ndf lanes release` の直後に `ndf lanes answered` を打っていた。そのため、回答はその時点で最後に閉じたリクエストのものとみなす。たとえば、同じスプリントで `rejected` が 2 件閉じた後に回答が 1 件だけある場合、その回答は後のリクエストに割り当て、先のリクエストは受け渡しの回答が無い（未受領として渡す）側に残る。
 
-`Recovery` は `NamedTuple(origin: StandbyMark, round: int, attempts: int, ends: tuple[Optional[str], ...])` である。起点は、同じレーン・同じ行の最後の記録より後の `standby_left` のうち、`row.act_seqs` に同じ `act` があるものである。回復を終えたかは、その `act` の再開の番号より `row.entered_seq` か `row.held_seq` が大きいかで決める。
+`Recovery` は `NamedTuple(origin: StandbyMark, round: int, attempts: int, ends: tuple[Optional[str], ...])` である。起点は、同じレーン・同じ行の最後の記録より後の `standby_left` のうち、その予約のキー（`act`）が `row.act_seqs`（受領した予約のキー）に載っているもの、つまり受領済みの予約である。複数あれば、最初に受領されたものを起点にする（設計書の決定 9 は起点を最初の受領に固定する）。回復を終えたかは、その `act` の再開の番号より `row.entered_seq` か `row.held_seq` が大きいかで決める。
 
 ### 異常系の処理
 
@@ -283,7 +287,8 @@ plugins/ndf/
 | --- | --- | --- |
 | `count` | 待機レーンで、有効な記録があり、一覧を読めて動いていない | `standby` と `stopped` に載せる（`alive` から引かれる） |
 | `count` | 待機レーンで、有効な記録があり、動いていて pid が記録と同じか、一覧が None | `standby` だけに載せる |
-| `count` | 記録の pid と違うラッパーが動いていて（記録を無いものとして扱う）、かつ記録の待ちを除くと待ちが無い（`Parked.alone` が真。待機でない） | `standby` から外し、稼働中に数える |
+| `count` | 記録の pid と違うラッパーが動いていて、記録の待ちを除くと待ちが無い（`Parked.alone` が真） | 記録を無いものとして扱う。待機でないので、`standby` から外し、稼働中に数える |
+| `count` | 記録の pid と違うラッパーが動いていて、記録の待ちを除いても待ちが残る（`Parked.alone` が偽） | 記録を無いものとして扱う。記録の無い待機レーンとして、`standby` だけに載せる |
 | `count` | 打ち切ったレーンで、一覧を読めて動いていない | `lanes` にも `alive` にも数えない |
 | `count` | 打ち切ったレーンで、一覧が None か動いている | 稼働中に数える |
 
@@ -350,7 +355,7 @@ plugins/ndf/
 | `fence_of` | `lane/__init__.py` | 新設 | `(store, plan_id: str) -> Optional[Fence]` | 印のロックを占有で待たずに試し、取れたら印のパスと今の値を読んで放す。取れなければ None（書き込みの途中）。ファイルが無ければ作ってから読む |
 | `drop_fence` | `lane/__init__.py` | 新設 | `(store, plan_id: str) -> None` | 耐久ワークフローの終わりに、印のロックを占有で待たずに試し、取れたら値のファイルとロックのファイルを消す |
 
-`targets` の項目（`order`）は `{lane, row, sid, progress, covers, pid, marked, room, seen}` である。`pid` は一覧のラッパーのプロセス ID（記録済みなら記録の値）である。`room` は「承認の待ちがあり、`reusable` が真」を表す。`seen` は空きを数えるための一覧の抜き出し（名前・動いているか・pid・静かか）で、`room` の項目だけが持つ。一覧を読み直さないために手に載せる（設計書の「処理の回数」）。記録に書く `child` は、`run_leave._reserve` と同じくラッパーの状態（`leave_probe`）から読み、その pid が `order` の `pid` と違えば書かない。
+`targets` の項目（`order`）は `{lane, row, sid, progress, covers, pid, marked, room, seen}` である。`pid` は一覧のラッパーのプロセス ID（記録済みなら記録の値）である。`room` は「承認の待ちがあり、`reusable` が真」を表す。`seen` は空きを数えるための一覧の抜き出し（名前・動いているか・pid・静かか）で、`room` の項目だけが持つ。一覧を読み直さないために手に載せる（設計書の「処理の回数」）。記録に書く `child` は、`run_leave._reserve` と同じくラッパーの状態（`leave_probe`）から読む。その pid が `order` の `pid` と違えば、記録を書かずに `stale` を返す（`child` は null を許さないので、欄だけを省いて書くことはしない）。
 
 - `park_lane`
   - 事前条件: `order` は同じ読み直しの `targets` の項目（止める条件 5〜7 はここで確かめ済み。I7）
@@ -491,7 +496,7 @@ plugins/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `waiting_starts` | `status_view.machine_waits`（レーンごとの待ちの理由） | `plan/status_view.py` を読んだ | 同じ `machine.count` と `machine.over_cap` を使う。`machine_waits` は表示の形で返すので呼ばない |
-| `publish` | `machine.write_room`・`machine.admit_lock` | このディレクトリの上のセクション | 使う |
+| `publish` | `machine.write_room`・`machine.admit_lock` | この文書の上のセクション | 使う |
 
 ### 単体テストの観点
 
@@ -556,7 +561,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `targets` | `waits.recovery_of`・`liveness.wrapper_running` | このディレクトリの上のセクション | 使う |
+| `targets` | `waits.recovery_of`・`liveness.wrapper_running` | この文書の上のセクション | 使う |
 | `resume_lane` | `machine.admitted`・`launch.account_ok`・`run_seat.continue_launch`・`run_seat.seat_of`・`launch.goal_prompt` | `plan/run.py`・`plan/run_seat.py`・`lane/launch.py` を読んだ | すべて使う。足すのは順序と事象の追記だけ |
 
 ### 単体テストの観点
@@ -661,7 +666,7 @@ plugins/ndf/
 
 満たす決定: 決定 4・5・6、受け入れ条件 2・3・5・8、I5・I6
 
-分け方の理由: 止めたレーンも #5151 の予約と受領をそのまま通る。違いは `Leave` の 4 つの値（止めたレーンか・動いていないか・記録の pid・受け渡しの回答）で表し、手の中の分岐にする。
+分け方の理由: 止めたレーンも、#5151 が作った待機を出る流れ（予約 `standby_left` を書いてから起動し、conductor が `ndf lanes row resumed --act` で受領を書く）をそのまま通る。違いは `Leave` の 4 つの値（止めたレーンか・動いていないか・記録の pid・受け渡しの回答）で表し、手の中の分岐にする。
 
 ### 関数の仕様
 
@@ -686,14 +691,14 @@ plugins/ndf/
 - `_launch_leave`
   - 事後条件: `replaced`・`busy` では、覆った待ちが予約されていない
 
-`recovery_line` の入力は、回答の反映の仕方を次のように持つ（決定 9）。設計承認の回答は、オーガナイザーが `ndf lanes answer` で冪等のキー `lanes:<リクエストのキー>` を使って書き済みである。リリースの結果は、`ndf progress next` が `take_reply` で同じ形のキーを使って 1 回だけ書く。どちらも conductor は `ndf progress next` を打てば反映済みかが判定されるので、入力に回答を書くコマンドを別に並べない。
+`recovery_line` の入力は、回答の反映の仕方を次のように持つ（決定 9）。設計承認の回答は、オーガナイザーが `ndf lanes answer` で冪等のキー `lanes:<リクエストのキー>` を使って書き済みである。この設計では、`take_reply` の冪等のキーも `lanes:<計画のリクエストのキー>` に変える（下の「リリースの結果の記録」の `take_reply` の行）。そのため、リリースの結果も `ndf progress next` が 1 回だけ書く。どちらも、conductor が `ndf progress next` を打てば反映済みかが判定されるので、入力に回答を書くコマンドを別に並べない。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `leave_standby` | 上限に当たる | 空きが無い | `admitted` の `waiting` | 予約を書かずに待つ | `machine-lanes`・`machine-total` | 次の読み直し |
-| `_launch_leave` | `replaced`・`busy` | 手で起動し直した・作業を始めた | 結果の `refused` | 予約を戻し、失敗に数えない | 無し | `replaced` は記録が無効になり #5151 の扱いへ戻る |
+| `_launch_leave` | `replaced`・`busy` | 手で起動し直した・作業を始めた | 結果の `refused` | 予約を戻し、失敗に数えない | 無し | `replaced` は記録が無効になり、止めていない待機レーンとして、#5151 の待機を出る流れの対象に戻る |
 | `_launch_leave` | `/goal` の前置きを読めない | 起動先の定義が読めない | `launch.Unsupported` | `final` の失敗（今の回答の後の起動と同じ） | `launch_failed` | 理由を直して知らせを閉じる |
 | `_launch_leave` | 起動が回数を使い切る | リレーハブの失敗 | `leave_standby` の末尾 | `standby_returned`（`spent`）。記録は有効のまま | `launch_failed` | 知らせを閉じれば打ち直す |
 | `recovery_line` | 起点のリクエストが計画に無い | 壊れた事象 | 同じ関数 | そのキーを飛ばす | 無し | — |
@@ -952,7 +957,7 @@ plugins/ndf/
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | 照合つきの停止と、同じ名前の起動・再起動 | tmux のセッション | リレーハブの排他（`hub.lock`）の中で要求を 1 本ずつ処理する。照合と停止は同じ要求の処理の中にある | 止まった後の打ち直しは「動いていない」で成功する |
-| 印つきの停止と、計画・空きの要求の書き込み | 書き込みの印のファイル | ハブは占有を待たずに試し、書き込みは共有で取ってコミットの後に印を変える。ハブが占有を持つのは tmux を 1 回打つ間だけ | 断った要求は何も変えないので、打ち直してよい |
+| 印つきの停止と、計画・空きの要求の書き込み | 書き込みの印のファイル | ハブは占有を待たずに試す。書き込みは共有で取り、保存先のトランザクションを始める前に印を変える。ハブが占有を持つのは tmux を 1 回打つ間だけ | 断った要求は何も変えないので、打ち直してよい |
 
 ### 既存の部品の再利用
 
