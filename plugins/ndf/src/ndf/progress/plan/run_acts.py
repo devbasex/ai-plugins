@@ -95,7 +95,9 @@ def _of_work(key: str, sid: str) -> bool:
 class Launch:
     """レーン `lane` の conductor を、行 `row` を始める入力で起動する手。`cancel` があればそのスプリントを中止する入力、
     `resume` があればそのスプリントへ回答の後の next を打つ入力（`seq` は回答の事象の番号）で起動する。`recovery` は再開の
-    指示による起動し直し（#4575）で、`goal` を持つ場合のキーは `recover:<ID>`、ほかのキーは指示の無い起動と同じ。"""
+    指示による起動し直し（#4575）で、`goal` を持つ場合のキーは `recover:<ID>`、ほかのキーは指示の無い起動と同じ。`lost` は待ちが残るまま
+    ラッパーが消えた待機レーンへの `/goal` の入れ直し（#5151）で、キーは `goal` の入れ直しと同じ。`recovery` と `lost` の起動は、打つ直前と
+    リレーハブの処理の時に対象のラッパーが動いていれば、置き換えも起動もしない（消えた後に利用者が手で戻した conductor を止めない）。"""
 
     lane: str
     row: str
@@ -105,6 +107,7 @@ class Launch:
     halt: bool = False
     goal: Optional[str] = None
     recovery: bool = False
+    lost: bool = False
 
     @property
     def key(self) -> str:

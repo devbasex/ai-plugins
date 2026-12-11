@@ -168,7 +168,30 @@ def test_5151_a_waiting_lane_whose_wrapper_vanished_gets_the_goal_without_a_resu
     """消えた待機レーン: 再開の指示が無くても、待ちが残るままラッパーが消えたレーン（写しの `lost`）は `/goal` を入れ直す。"""
     snap = run_decide.with_standby(_leave_snap(), [], ["sb"], lost=[("b", "r1", "sb")])
     act, _ = _step(RunState(), Done(Observe(), snap))
-    assert act == Launch("b", "r1", goal="sb")
+    # 打つ直前とハブの処理の時に対象が動いていれば置き換えない（`lost`）。キーは `/goal` の入れ直しと同じ
+    assert act == Launch("b", "r1", goal="sb", lost=True) and act.key == Launch("b", "r1", goal="sb").key
+
+
+def test_5151_a_vanished_standby_lane_that_spent_the_goal_relaunches_is_reported_and_kept_open_while_lost():
+    """消えた待機レーン: `/goal` の入れ直しが起動できた回数で尽きたら、止まり（`standby_lost`）として知らせる。レーンが `lost` に残る間は閉じない。"""
+    snap = run_decide.with_standby(_leave_snap(), [], ["sb"], lost=[("b", "r1", "sb")])
+    key = Launch("b", "r1", goal="sb", lost=True).key
+    tries = tuple(run_decide.LaunchTry("b", "r1", key, True, "起動した") for _ in range(POLICY.attempts))
+    act, state = _step(RunState(history=tries), Done(Observe(), snap))
+    assert isinstance(act, run_decide.Report) and act.kind == "lane_stalled" and act.key == "stall:b/r1:standby_lost"
+    assert "ラッパーが消え" in act.detail
+    opened = dataclasses.replace(run_decide.Snapshot.of(snap), stall_requests=[["req-1", "b", act.key]], judged=True).as_dict()
+    assert not any(isinstance(a, run_decide.Withdraw) for a in run_decide._withdrawable(run_decide.Snapshot.of(opened)))
+    back = dataclasses.replace(run_decide.Snapshot.of(opened), lost=[], waiting=[]).as_dict()
+    assert run_decide._withdrawable(run_decide.Snapshot.of(back)) == [run_decide.Withdraw("b", "req-1", act.key)]
+
+
+def test_5151_a_spent_leave_of_a_paused_plan_is_reported():
+    """区切りで止めた計画でも、待機を出る手の尽きた起動（`launch_failed`）は知らせる（待機レーンの行も終わりまで流すため）。"""
+    act, state = _step(RunState(), Done(Observe(), _leave_snap([_item()], state="paused")))
+    assert isinstance(act, run_decide.Leave)
+    act, state = _step(state, Done(act, {"ok": False, "sent": False, "final": True, "detail": "起動できない"}))
+    assert isinstance(act, run_decide.Report) and act.kind == "launch_failed" and act.key == state.failed[0]
 
 
 def test_5151_a_carried_work_makes_no_leave():

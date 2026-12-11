@@ -616,16 +616,18 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
     ) -> dict[str, Any]:
         # 前の行を終えた conductor のラッパーも同じ名前で残るので、置き換えて起動する。止めるのはハブが上限を判定した後（#3989 の決定 7）。
         # `held` は起動の許可が数えた、実行中の行を持つレーン（ラッパーの生死を問わない。ハブが動いているラッパーとの和集合を数える。決定 3）。
-        # `standby` はそのうち待機レーンで、ハブが本数から引く（#5151）
-        seat_args = launch.Seat(seat, seated, held, chosen, standby)
+        # `standby` はそのうち待機レーンで、ハブが本数から引く（#5151）。消えたラッパーの起動し直し（`recovery`・`lost`）は、ハブが処理する
+        # 時に対象が動いていれば止めも起動もしない（`absent`。打つ直前の確かめの後に利用者が手で戻した conductor を止めない。#5151）
+        seat_args = launch.Seat(seat, seated, held, chosen, standby, absent=act.recovery or act.lost)
         got = launch.replace(spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), first, seat_args)
         if act.recovery and got.get("ok"):
             work = launch.loop_of(lane_name, ran) if ran is not None else None
             _log_recovery(spec, lane_name, wrapper, row, f"開発ループ {work}" if work else str(act.sprint), _recovery_reason(act))
         return got
 
-    if act.recovery:
-        # 再開の指示による起動し直しは、打つ直前に一覧を読み直し、動いている conductor を置き換えない（#4575 の決定 5）
+    if act.recovery or act.lost:
+        # 再開の指示による起動し直しと消えた待機レーンの `/goal` の入れ直しは、打つ直前に一覧を読み直し、動いている conductor を置き換えない
+        # （#4575 の決定 5・#5151）
         skipped = run_seat.relaunch_check(launch.wrappers(), wrapper)
         if skipped is not None:
             return skipped

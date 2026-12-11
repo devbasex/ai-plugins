@@ -400,7 +400,7 @@ def _launches(snap: Snapshot) -> list[Launch]:
     goals = [Launch(lane, row, goal=sid) for lane, row, sid in snap.relaunch]
     # 待ちが残るままラッパーが消えた待機レーンは、再開の指示が無くても待機を保つ回復として `/goal` を入れ直す（#5151）
     relaunching = {g.sprint for g in goals}
-    goals += [Launch(lane, row, goal=sid) for lane, row, sid in snap.lost if sid not in relaunching]
+    goals += [Launch(lane, row, goal=sid, lost=True) for lane, row, sid in snap.lost if sid not in relaunching]
     return halts + starts + resumes + goals + [Launch(lane, row, cancel=sid) for lane, row, sid in snap.running]
 
 
@@ -570,7 +570,8 @@ def _withdrawable(snap: Snapshot) -> list[Withdraw]:
     """開いている止まりの知らせのうち、判定を読めた読み直しでそのキーの止まりが消えたもの（レーンが動き出した）。"""
     if not snap.judged:
         return []
-    now = {Stall(*s).key for s in snap.stalls}
+    # 消えた待機レーンの止まり（`_lost_stalls`）は、レーンが写しの `lost` に残る間は閉じない
+    now = {Stall(*s).key for s in snap.stalls} | {s.key for s in _lost_stalls(snap)}
     unknown = set(snap.unknown)
     return [Withdraw(lane, req, key) for req, lane, key in snap.stall_requests if key not in now and lane not in unknown]
 
@@ -659,12 +660,34 @@ def _notice_stalls(state: RunState, policy: Policy, continued: frozenset[tuple[s
     goals = (Launch(lane, row, goal=sid) for lane, row, sid in snap.relaunch)
     relaunching = {a.lane for a in goals if _relaunchable(state, a, policy)}
     relaunching |= {a.lane for a in _recoveries(state) if a.key not in state.failed}
-    stalls = [Stall(*s) for s in snap.stalls]
+    stalls = [Stall(*s) for s in snap.stalls] + _spent_lost(state, policy)
     fresh = [s for s in stalls if s.key not in state.noticed and s.lane not in relaunching and (s.lane, s.row) not in continued]
     if not fresh:
         return state
     queued = tuple(_stall_report(state, s) for s in fresh)
     return replace(state, unreported=(*state.unreported, *queued), noticed=(*state.noticed, *(s.key for s in fresh)))
+
+
+# 待ちが残るままラッパーが消え、`/goal` の入れ直しを使い切った待機レーンの止まりの種類（知らせのキーの末尾。#5151）
+STANDBY_LOST = "standby_lost"
+
+
+def _lost_stalls(snap: Snapshot) -> list[Stall]:
+    """待ちが残るままラッパーが消えた待機レーン（写しの `lost`）の止まり。待機中の行は生死の判定で止まりにならないので、ここで作る（#5151）。"""
+    why = "待機中にラッパーが消え、`/goal` の入れ直しを使い切っても戻らない"
+    return [Stall(lane, f"{liveness.notice_prefix(lane, row)}{STANDBY_LOST}", why, None, row) for lane, row, _ in snap.lost]
+
+
+def _spent_lost(state: RunState, policy: Policy) -> list[Stall]:
+    """消えた待機レーンのうち、`/goal` の入れ直しが起動できた回数で尽きた（`Policy.attempts` 回）レーンの止まり。起動の失敗で尽きた
+    レーンは `launch_failed` で知らせるので含めない（#5151）。"""
+    snap = _snap(state)
+    spent = {
+        (lane, row)
+        for lane, row, sid in snap.lost
+        if (act := Launch(lane, row, goal=sid, lost=True)).key not in state.failed and not _relaunchable(state, act, policy)
+    }
+    return [s for s in _lost_stalls(snap) if (s.lane, s.row) in spent]
 
 
 def _expire_launched(state: RunState, policy: Policy) -> RunState:

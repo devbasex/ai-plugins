@@ -485,6 +485,7 @@ def enter_phase(
 
     待ちの記録は、候補の全部が待つと決まったときに `hold_phases` だけが書く。既にそのフェーズを占める行は書かずに入る
     （打ち直しで増やさない）。実装のフェーズは `begin_implementation` へ委ねる（`reader` は Git が要るときだけ呼ぶ）。
+    待ちの解けた行は、待機を出る手の予約に覆われていなければ入らずに今の待ちを返す（`_unreserved_release`。#5151）。
     計画の外のスプリントなら None。
     """
     if phase == definition.implementation_phase():
@@ -503,6 +504,9 @@ def enter_phase(
     waiting = phase_wait(view, rows, name, row, phase, registered)
     if waiting:
         return HoldResult(held=HoldItem(stage, phase, tuple(waiting), registered))
+    unreserved = _unreserved_release(view, name, row)
+    if unreserved is not None:
+        return unreserved
     payload: dict[str, Any] = {"phase": phase, "stage": stage, **({"paths": list(registered)} if registered is not None else {})}
     checked_write(conn, view.machine_id, name, [model.EventDraft(ROW_ENTERED, PHASE_ACTOR, row.key, payload=payload)])
     return HoldResult(enter=True)
@@ -612,9 +616,12 @@ def _begin_locked(conn: sa.Connection, sprint_id: str, stage: str, got: _Fetched
         return None
     payload: dict[str, Any] = {"phase": phase, "stage": stage, "review": False}
     found_drift: Optional[list[str]] = None
+    if holding and got.sha is None:
+        return None
+    unreserved = _unreserved_release(view, name, row)
+    if unreserved is not None:
+        return unreserved
     if holding:
-        if got.sha is None:
-            return None
         found_drift = touched_changes(got.paths, row_scope(view, name, row))
         base_sha = row.hold_base[1] if row.hold_base is not None else None
         payload.update(drift=found_drift, base_sha=base_sha, review=found_drift is None or bool(found_drift))
@@ -645,6 +652,19 @@ def review_drift(conn: sa.Connection, sprint_id: str, reason: str) -> Optional[i
     plan_id, name, row = found
     draft = model.EventDraft(ROW_DRIFT_REVIEWED, PHASE_ACTOR, row.key, payload={"reason": reason})
     return checked_write(conn, plan_id, name, [draft])[0]
+
+
+def _unreserved_release(view: PlanView, name: str, row: LaneRow) -> Optional[HoldResult]:
+    """待ちの解けたスプリントの行が、待機を出る手の予約（`standby_left`）に覆われないまま次のフェーズへ入ろうとしたら、入らずに
+    今の待ち（`row_held` の中身）を返す。覆われていれば None（入ってよい）（#5151）。
+
+    待ちの行は待機レーンとして稼働中の数から外れる。予約を書かずに入ると、起動の許可を通らずに稼働中へ戻り、稼働上限を超える。
+    消えた待機レーンを `/goal` の入れ直しで起動した後に待ちが解けた場合もここで止め、許可と予約を通す耐久ワークフローの待機を出る手へ戻す。"""
+    if row.input.get("kind") != "sprint" or row.held_seq == 0 or row.entered_seq > row.held_seq or row.held is None:
+        return None
+    if waits.covering(view, name, Wait(PHASE_WAIT, str(row.held_seq))) is not None:
+        return None
+    return HoldResult(record={**row.held, "seq": row.held_seq})
 
 
 def _registration(row: LaneRow, phase: str, paths: Optional[list[str]]) -> Optional[tuple[str, ...]]:

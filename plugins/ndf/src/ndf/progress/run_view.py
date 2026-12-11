@@ -541,6 +541,9 @@ def _border_pick(got: Any, s: stages.StageDef) -> Optional[PhaseChoice]:
         return PhaseChoice(review=s, drift=got.drift)
     if got.failed is not None:
         return PhaseChoice(failed=got.failed)
+    if got.record is not None:
+        # 待ちの解けた行が予約を持たずに入ろうとした（`lane.enter_phase`）。書いてある待ちのまま止まる（#5151）
+        return PhaseChoice(held=got.record)
     return PhaseChoice(ended=got.ended) if got.ended is not None else None
 
 

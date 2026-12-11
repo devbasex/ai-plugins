@@ -182,3 +182,17 @@ def test_5151_relay_spawn_refuses_standby_without_replace(capsys):
         cli._parse(["spawn", "--name", "l1", "--standby", "w-b"])
     assert exc.value.code == 2
     assert capsys.readouterr().err.rstrip("\n").endswith("error: --standby は --replace を要する")
+
+
+def test_5151_a_replace_if_absent_leaves_a_running_target_and_starts_a_stopped_one(ctx):
+    """消えたラッパーの起動し直し（`if_absent`）は、ハブが処理する時に対象が動いていれば止めも起動もせずに成功で返し、
+    止まっていれば今のまま起動する（頼んだ後に手で戻した conductor を止めない。#5151）。"""
+    _two_running(ctx)
+    before = registry.read_registry(hub.hub_dir(ctx.state_dir))["lane-b"]
+    got = hub.submit(ctx, {**_replace("lane-b", seat="lane:x:b", seated=True), "args": ["--again"], "if_absent": True})
+    assert got.ok and "置き換えずに残す" in got.summary
+    assert registry.read_registry(hub.hub_dir(ctx.state_dir))["lane-b"] == before and ctx.tmux.has("lane-b")
+    assert hub.submit(ctx, {"kind": "stop", "name": "lane-b"}).ok
+    again = hub.submit(ctx, {**_replace("lane-b", seat="lane:x:b", seated=True), "args": ["--again"], "if_absent": True})
+    assert again.ok and ctx.tmux.has("lane-b")
+    assert registry.read_registry(hub.hub_dir(ctx.state_dir))["lane-b"]["args"] == ["--again"]

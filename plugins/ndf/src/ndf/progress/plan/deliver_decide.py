@@ -18,11 +18,14 @@ from ndf.progress.lane.types import PAUSED, RUNNING
 
 def _reportable(state: RunState, snap: Snapshot) -> list[Report]:
     """いま書く知らせ。動いている計画ではすべて、区切りで止めた計画では止まりと、前の起動の記録を忘れた再開の指示を持つ
-    作業の続きの起動の失敗（#4575）だけ（ほかの起動できなかった起動は再開してから）。"""
+    作業の続きの起動の失敗（#4575）と、待機レーンの作業（待機を出る手・消えた待機レーンの `/goal` の入れ直し。写しの `standby`・
+    `waiting`）の続きの起動の失敗（#5151）だけ（ほかの起動できなかった起動は再開してから）。待機レーンの行も区切りの後に流すので、
+    知らせないと理由が届かないまま `paused` で終われない。知らせを閉じれば打ち直せる（`_reopen_closed`）。"""
     if snap.state == RUNNING:
         return list(state.unreported)
     if snap.state == PAUSED:
         sids = {instruction_sprint(t) for t in state.forgotten}
+        sids |= {str(item["sid"]) for item in snap.standby} | {str(sid) for sid in snap.waiting}
         instructed = [u for u in state.unreported if u.kind == LAUNCH_FAILED and any(_of_work(u.key, s) for s in sids)]
         return [u for u in state.unreported if u.kind in (LANE_STALLED, DELIVERY_FAILED) or u in instructed]
     return []
