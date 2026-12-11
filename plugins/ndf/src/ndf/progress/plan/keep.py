@@ -317,7 +317,9 @@ class Ports:
     spawn: Callable[[Sequence[str], Path, IO[bytes]], Child] = _popen_run
     probe: Callable[[Path, str, Path], Optional[str]] = probe
     open_run_down: Callable[[plan_run.Where, str, dict[str, Any], str], None] = _open_run_down
-    failed_runs: Callable[[Path, str], list[str]] = lambda root, plan: run_failed.failed_runs(root, plan_run.durable_key(plan))
+    failed_runs: Callable[[plan_run.Where, str], list[str]] = lambda where, plan: run_failed.failed_runs(
+        where.root, plan_run.durable_key(plan)
+    )
     run_down_told: Callable[[plan_run.Where, str], bool] = _run_down_told
     replace: Callable[[str, list[str]], None] = _exec_keep
     sleep: Callable[[float], None] = time.sleep
@@ -435,7 +437,7 @@ class _Keeper:
         """子の止まりから、知らせの原因・理由の文・項目を組む。"""
         cause = keep_decide.notice_cause(seen.kind)
         # 実行の ID は子の値を信じず、実行記録で失敗したこの計画の実行と突き合わせる（記録は記録された失敗のときだけ読む）
-        runs = self.ports.failed_runs(self.where.root, self.plan) if cause == keep_decide.WORKFLOW_FAILED else []
+        runs = self.ports.failed_runs(self.where, self.plan) if cause == keep_decide.WORKFLOW_FAILED else []
         reason, items = keep_decide.notice_of(self.plan, cause, self.code, seen.failure, resolvable(runs))
         # この計画の実行に当たらない `workflow_failed` は、項目を載せずに `other` として知らせる
         return (keep_decide.OTHER if cause == keep_decide.WORKFLOW_FAILED and not items else cause), reason, items

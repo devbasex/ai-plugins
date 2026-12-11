@@ -449,7 +449,7 @@ class _Kit:
             probe=probe,
             open_run_down=lambda where, plan, body, reason: (self.downs.append(body), self.reasons.append(reason)),
             run_down_told=lambda where, plan: self.told,
-            failed_runs=lambda root, plan: self.failed,
+            failed_runs=lambda where, plan: self.failed,
             replace=lambda entry, argv: self.replaced.append((entry, argv, os.get_inheritable(int(argv[-1])))),
             sleep=self.sleeps.append,
             clock=lambda: self.clock_now,
