@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "issues": [5144],
+  "tasks": [
+    {"id": "T1", "title": "今の読み取りの出力を縛る退行テストを置き、変更の項目に removed を足す",
+     "files": ["plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py", "plugins/ndf/src/ndf/ci_setup.py::_change_out", "plugins/ndf/contracts/schemas/result.schema.json"],
+     "lines": 80, "criteria": ["5144:14"], "after": []},
+    {"id": "T2", "title": "1 回の実行の中の読み取りを使い回す部品を作る",
+     "files": ["plugins/ndf/src/ndf/adapters/github_rules.py::OrgListing", "plugins/ndf/src/ndf/adapters/github_rules.py::org_listing", "plugins/ndf/src/ndf/adapters/github_rules.py::org_ruleset_repos", "plugins/ndf/src/ndf/adapters/github_rules.py::default_branch_only", "plugins/ndf/src/ndf/adapters/github_rules.py::_listed_all", "plugins/ndf/src/ndf/adapters/github_rules.py::_by_property", "plugins/ndf/src/ndf/adapters/github_rules.py::_org_repos", "plugins/ndf/src/ndf/adapters/github_rules.py::ruleset_reach", "plugins/ndf/src/ndf/adapters/github_rules.py::_branches_of", "plugins/ndf/src/ndf/adapters/github_queue.py::rule_workflow_text", "plugins/ndf/src/ndf/ci_setup.py::_Reads", "plugins/ndf/src/ndf/ci_setup.py::_reach", "plugins/ndf/tests/adapters/test_github_rules.py", "plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py"],
+     "lines": 320, "criteria": [], "after": ["T1"]},
+    {"id": "T3", "title": "外す項目を判定する",
+     "files": ["plugins/ndf/src/ndf/ci_setup.py::JobChecks", "plugins/ndf/src/ndf/ci_setup.py::_job_checks", "plugins/ndf/src/ndf/ci_setup.py::_has_copy", "plugins/ndf/src/ndf/ci_setup.py::_c_items", "plugins/ndf/src/ndf/ci_setup.py::_pinned_flows", "plugins/ndf/src/ndf/ci_setup.py::_emits", "plugins/ndf/src/ndf/ci_setup.py::_c_verdict", "plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py"],
+     "lines": 260, "criteria": ["5144:11", "5144:12"], "after": ["T2"]},
+    {"id": "T4", "title": "--org 付きの読み取りで C を探して並べる",
+     "files": ["plugins/ndf/src/ndf/ci_setup.py::PerRepo", "plugins/ndf/src/ndf/ci_setup.py::Retire", "plugins/ndf/src/ndf/ci_setup.py::_per_repo", "plugins/ndf/src/ndf/ci_setup.py::b_unmet", "plugins/ndf/src/ndf/ci_setup.py::_survey_a", "plugins/ndf/src/ndf/ci_setup.py::_survey_b", "plugins/ndf/src/ndf/ci_setup.py::_retire_scope", "plugins/ndf/src/ndf/ci_setup.py::_c_candidates", "plugins/ndf/src/ndf/ci_setup.py::_c_change", "plugins/ndf/src/ndf/ci_setup.py::_c_key", "plugins/ndf/src/ndf/ci_setup.py::_survey_c", "plugins/ndf/src/ndf/ci_setup.py::survey_setup", "plugins/ndf/src/ndf/ci_setup.py::_C_IMPACT", "plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py"],
+     "lines": 420, "criteria": ["5144:1", "5144:2", "5144:3", "5144:9", "5144:10", "5144:14"], "after": ["T3"]},
+    {"id": "T5", "title": "B5 の直し方を C の有無で決め直す",
+     "files": ["plugins/ndf/src/ndf/ci_setup.py::_b5_fix", "plugins/ndf/src/ndf/ci_setup.py::survey_setup", "plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py"],
+     "lines": 110, "criteria": ["5144:13"], "after": ["T4"]},
+    {"id": "T6", "title": "C の提示・回答を提示の URL と識別子だけで通し、書き先を確かめる",
+     "files": ["plugins/ndf/src/ndf/ci_setup.py::c_recompute", "plugins/ndf/src/ndf/ci_setup.py::c_wanted", "plugins/ndf/src/ndf/ci_setup.py::_c_argv", "plugins/ndf/src/ndf/ci_setup.py::writer_reached", "plugins/ndf/src/ndf/ci_setup.py::ensure_writer", "plugins/ndf/src/ndf/ci_setup.py::_presentable", "plugins/ndf/src/ndf/ci_setup.py::_reread_for", "plugins/ndf/src/ndf/ci_setup.py::_survey_result", "plugins/ndf/src/ndf/ci_setup.py::present", "plugins/ndf/src/ndf/ci_setup.py::queue_setup", "plugins/ndf/src/ndf/ci_setup.py::_apply_command", "plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py"],
+     "lines": 420, "criteria": ["5144:3", "5144:4", "5144:5"], "after": ["T4"]},
+    {"id": "T7", "title": "許可した C を適用し、提示した項目だけを外して確かめる",
+     "files": ["plugins/ndf/src/ndf/ci_setup_apply.py::Run", "plugins/ndf/src/ndf/ci_setup_apply.py::apply", "plugins/ndf/src/ndf/ci_setup_apply.py::_write", "plugins/ndf/src/ndf/ci_setup_apply.py::_record_applied", "plugins/ndf/src/ndf/ci_setup_apply.py::_result_writable", "plugins/ndf/src/ndf/ci_setup_apply.py::_already_applied", "plugins/ndf/src/ndf/ci_setup_apply.py::_applied_name", "plugins/ndf/src/ndf/ci_setup_apply.py::_keep_applied", "plugins/ndf/src/ndf/ci_setup_apply.py::_local_applied", "plugins/ndf/src/ndf/adapters/github_rules.py::with_rules", "plugins/ndf/contracts/schemas/result.schema.json", "plugins/ndf/tests/adapters/test_ci_cli_queue_setup_apply.py", "plugins/ndf/tests/adapters/test_github_rules.py"],
+     "lines": 480, "criteria": ["5144:3", "5144:6", "5144:7", "5144:8"], "after": ["T6"]},
+    {"id": "T8", "title": "手順書の merge queue の検査を置くの 2 を C の手順に直す",
+     "files": ["plugins/ndf/skills/release/references/release-workflow.md"],
+     "lines": 40, "criteria": ["5144:15"], "after": ["T7"]}
+  ],
+  "units": [
+    {"name": "退行テストと読み取りの使い回し", "tasks": ["T1", "T2"], "after": []},
+    {"name": "外す項目の判定", "tasks": ["T3"], "after": [{"unit": "退行テストと読み取りの使い回し", "reason": "固定した定義の判定（_emits）が _Reads の workflow_text を通して読み、同じテストのファイルを触る"}]},
+    {"name": "C の探索と B5 の直し方", "tasks": ["T4", "T5"], "after": [{"unit": "外す項目の判定", "reason": "候補ごとの C の組み立て（_c_change）が _c_items と _c_verdict で外す項目を決める"}]},
+    {"name": "C の提示と回答", "tasks": ["T6"], "after": [{"unit": "C の探索と B5 の直し方", "reason": "読み取りの next の選択（_survey_result）が C の並びを使い、計算し直し（c_recompute）が C の組み立てと同じ判定を通す"}]},
+    {"name": "C の適用", "tasks": ["T7"], "after": [{"unit": "C の提示と回答", "reason": "適用が c_wanted で C を得て、ensure_writer と writer_reached で書き先を確かめる"}]},
+    {"name": "手順書", "tasks": ["T8"], "after": [{"unit": "C の適用", "reason": "手順書が案内する提示から適用までの経路と、結果の記録（outputs.applied.record）が C の適用でそろう"}]}
+  ]
+}
