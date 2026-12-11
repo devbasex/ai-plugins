@@ -235,6 +235,8 @@ def test_ssh_passes_the_port_only_when_the_url_has_it(monkeypatch: pytest.Monkey
         SSH_OUT.replace("port 22", "port 443"),
         SSH_OUT.replace("hostname github.com\n", ""),
         SSH_OUT + "hostkeyalias foo\n",
+        # 既存の接続を使い回す設定は、ホストキーを検証した証拠にならない（PR 5622 の r1-3）
+        SSH_OUT + "controlpath ~/.ssh/cm-%r@%h:%p\n",
     ],
 )
 def test_ssh_without_a_checked_github_endpoint_is_not_verified(monkeypatch: pytest.MonkeyPatch, out: Any) -> None:
@@ -317,6 +319,24 @@ def test_a_failed_fetch_is_unfetched_and_a_fetched_but_absent_body_is_missing(mo
     assert failed.verbs() == ["rev-list", "ls-tree", "fetch"]
     empty = _Git(monkeypatch, [first, first], _tree())
     assert git_remote.ensure_blob(empty.g, "origin", C, "d/README.md") == "missing"
+
+
+def test_a_fetch_is_not_started_for_an_unchecked_source_or_a_git_that_cannot_start(monkeypatch: pytest.MonkeyPatch) -> None:
+    first = f"{ROOT} \n{DIR} d\n?{BLOB}\n".encode()
+    unchecked = _Git(monkeypatch, [first], _tree())
+    assert git_remote.ensure_blob(unchecked.g, "origin", C, "d/README.md", may_fetch=lambda: False) == git_remote.UNVERIFIED
+    assert unchecked.verbs() == ["rev-list", "ls-tree"]
+    present = _Git(monkeypatch, [f"{ROOT} \n{DIR} d\n{BLOB} d/README.md\n".encode()], _tree())
+    asked: list[bool] = []
+    assert git_remote.ensure_blob(present.g, "origin", C, "d/README.md", may_fetch=lambda: asked.append(True) or False) == "present"
+    assert asked == []
+    broken = _Git(monkeypatch, [first], _tree())
+
+    def cannot_start(*args: Any, **kwargs: Any) -> Any:
+        raise git.GitError("git を起動できない")
+
+    monkeypatch.setattr(git.Git, "fetch_commits", cannot_start)
+    assert git_remote.ensure_blob(broken.g, "origin", C, "d/README.md") == "unfetched"
 
 
 @pytest.mark.parametrize(

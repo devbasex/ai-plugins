@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+from collections.abc import Callable
 from typing import Literal, Optional
 
 from ndf.adapters.git import END_OF_OPTIONS, REGULAR_MODES, Git, GitError, RemoteSource, github_target, mask_urls
@@ -127,7 +128,9 @@ def _fetch_by_sha(g: Git, remote: str, ref: str, probe: bool = False) -> str:
     return sha
 
 
-Blob = Literal["present", "absent", "irregular", "treeless", "missing", "unfetched"]
+Blob = Literal["present", "absent", "irregular", "treeless", "missing", "unfetched", "unchecked_source"]
+# 本文が手元に無く、取得の前の確かめ（`ensure_blob` の `may_fetch`）が偽だった（取得しない。PR 5622 の r1-2）
+UNVERIFIED: Blob = "unchecked_source"
 # HTTPS の証明書の検証を切る環境変数
 _SSL_OFF = "GIT_SSL_NO_VERIFY"
 # git が SSH の起動を差し替える環境変数（あれば何をどの引数で起動するかを確かめられない）
@@ -207,6 +210,10 @@ def _ssh_verified(g: Git, source: RemoteSource) -> tuple[bool, str]:
     files = set(conf["userknownhostsfile"].split()) if "userknownhostsfile" in conf else set()
     if conf.get("stricthostkeychecking") != "true" or files <= {"/dev/null"}:
         return False, "通信の検証を確かめられない（ホストキーの検証が無効）"
+    # `stricthostkeychecking` は新しく開く接続にだけ効く。ControlPath があると、ホストキーを検証せずに開かれた既存の接続を
+    # git の取得が使い回しうるので、検証した証拠にならない（PR 5622 の r1-3）
+    if conf.get("controlpath") not in (None, "none"):
+        return False, "通信の検証を確かめられない（既存の SSH 接続を使い回す ControlPath の設定がある）"
     return True, ""
 
 
@@ -229,13 +236,16 @@ def _listed(pinned: Git, commit: str, path: str) -> Optional[tuple[dict[str, str
     return found, missing
 
 
-def ensure_blob(g: Git, remote: str, commit: str, path: str) -> Blob:
+def ensure_blob(g: Git, remote: str, commit: str, path: str, *, may_fetch: Optional[Callable[[], bool]] = None) -> Blob:
     """`commit` のツリーの `path`（リポジトリの根からのパス）の種類と本文の有無を確かめ、本文だけが手元に無ければ `remote` から
     その blob だけを取得する（#5233 の詳細設計の `ensure_blob`）。
 
     確かめは遅延取得も置換参照も使わない `pinned` で打ち、手元に無いオブジェクトを読まない。パスの上のツリーが欠けていれば
     `treeless`（ツリーは取得しない）、パスが無ければ `absent`、通常のファイルでなければ `irregular`、取得のコマンドが失敗すれば
-    `unfetched`、取得しても本文が無ければ `missing`。取得は作業場所の参照・`FETCH_HEAD`・設定を変えない（`fetch_commits` の `probe`）。"""
+    `unfetched`、取得しても本文が無ければ `missing`。取得は作業場所の参照・`FETCH_HEAD`・設定を変えない（`fetch_commits` の `probe`）。
+
+    `may_fetch` を渡すと、取得が必要だと分かった時点で呼び、偽なら取得せずに `unchecked_source`（`UNVERIFIED`）を返す（取得元を確かめていない
+    リモートへ blob の ID を送らない。PR 5622 の r1-2）。git を起動できず取得のコマンドを打てないときも `unfetched`（例外は送出しない）。"""
     pinned = g.pinned()
     listed = _listed(pinned, commit, path)
     if listed is None:
@@ -257,7 +267,19 @@ def ensure_blob(g: Git, remote: str, commit: str, path: str) -> Blob:
         return "present"
     if blob not in missing:
         return "missing"
-    if g.fetch_commits(remote, [blob], probe=True).returncode != 0:
+    if may_fetch is not None and not may_fetch():
+        return UNVERIFIED
+    return _fetch_blob(g, remote, commit, path, blob)
+
+
+def _fetch_blob(g: Git, remote: str, commit: str, path: str, blob: str) -> Blob:
+    """手元に無い本文 `blob` だけを `remote` から取得し、もう一度確かめる（`ensure_blob` の後半）。取得のコマンドが失敗するか
+    git を起動できなければ `unfetched`、取得しても本文が無ければ `missing`。"""
+    try:
+        fetched = g.fetch_commits(remote, [blob], probe=True)
+    except GitError:  # noqa: NDF401 外部コマンド: 取得を起動できなければ、次のラウンドでやり直す
         return "unfetched"
-    again = _listed(pinned, commit, path)
+    if fetched.returncode != 0:
+        return "unfetched"
+    again = _listed(g.pinned(), commit, path)
     return "present" if again is not None and again[0].get(path) == blob else "missing"

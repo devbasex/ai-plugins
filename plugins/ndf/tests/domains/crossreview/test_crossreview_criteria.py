@@ -426,6 +426,7 @@ def test_issue_4850_a_tests_only_fixer_gets_the_failures_and_no_findings(tmp_pat
 
 # ---- #5233 の受け入れ条件 9: 修正担当に copy-dup の直し方の README を読ませる項目
 
+from ndf import contracts  # noqa: E402
 from ndf.adapters import git, git_remote  # noqa: E402
 from ndf.domains.crossreview import reviewed_pr  # noqa: E402
 
@@ -464,6 +465,39 @@ def test_copy_dup_of_refuses_a_wrong_shape(over: dict) -> None:
         criteria_decide.copy_dup_of({"copy_dup": {**RAW, **over}}, "x")
     with pytest.raises(criteria_decide.ReviewDeclInvalid):
         criteria_decide.copy_dup_of({"copy_dup": "x"}, "x")
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {},
+        {"code": "src//pkg/"},
+        {"code": "./src/"},
+        {"code": "src/../pkg/"},
+        {"code": "/src/"},
+        {"code": "a./"},
+        {"code": "src/\n"},
+        {"code": "s\trc/"},
+        {"readme": "docs/../README.md"},
+        {"readme": "a/.."},
+        {"readme": "R.md/"},
+        {"readme": "R.md\n"},
+        {"readme": ".hidden/R.md"},
+        {"section": "## x\n"},
+        {"section": "# a'b"},
+        {"section": "## 　"},
+    ],
+)
+def test_the_settings_schema_and_copy_dup_of_agree(over: dict) -> None:
+    # 設定の検証を通した値が、実行時に拒まれない（PR 5622 の r1-6）
+    decl = {**RAW, **over}
+    schema_ok = contracts.schema_errors({"version": 1, "focus": ["x"], "copy_dup": decl}, "schemas/ndf-settings/review.schema.json") == []
+    try:
+        criteria_decide.copy_dup_of({"copy_dup": decl}, "x")
+        runtime_ok = True
+    except criteria_decide.ReviewDeclInvalid:
+        runtime_ok = False
+    assert schema_ok is runtime_ok
 
 
 class _Blobs:
@@ -509,6 +543,7 @@ def _no_main_dir_reads(monkeypatch: pytest.MonkeyPatch) -> None:
         ("treeless", None, None, True, False),
         ("missing", None, None, True, False),
         ("unfetched", None, None, True, True),
+        (git_remote.UNVERIFIED, None, None, True, False),
         ("present", b"{", None, True, False),
         ("present", b"[]", None, True, False),
         ("present", json.dumps({"copy_dup": {**RAW, "branch": "main"}}).encode(), None, True, False),
@@ -516,7 +551,7 @@ def _no_main_dir_reads(monkeypatch: pytest.MonkeyPatch) -> None:
 )
 def test_commit_decl_reads_the_commit_and_never_raises(monkeypatch, state, body, want_decl, reason, retry) -> None:
     calls = []
-    monkeypatch.setattr(git_remote, "ensure_blob", lambda g, remote, commit, path: calls.append((remote, commit, path)) or state)
+    monkeypatch.setattr(git_remote, "ensure_blob", lambda g, remote, commit, path, **kw: calls.append((remote, commit, path)) or state)
     _no_main_dir_reads(monkeypatch)
     g = _Blobs(body)
     decl, why, again = fixer._commit_decl(g, "upstream", SNAP)  # type: ignore[arg-type]
@@ -558,6 +593,8 @@ def _readme_run(tmp_path: Path, reader, mvv_branch: str = "main", base_commit: s
         readme_branch=None,
         readme_commit=None,
         readme_decl=None,
+        readme_offer=None,
+        readme_handed=None,
     )
 
 
@@ -569,7 +606,7 @@ class _Checks:
         self.sources = sources or {}
         self.readme = readme
 
-        def commit_decl(g, remote, commit):
+        def commit_decl(g, remote, commit, **kw):
             self.decl_calls.append(commit)
             got = decls.get(commit)
             return (got, "", False) if got is None or isinstance(got, criteria_decide.CopyDupDecl) else got
@@ -579,9 +616,12 @@ class _Checks:
             got = self.sources.get(branch, NEXT)
             return got if isinstance(got, tuple) else (got, "", False)
 
-        def ensure(g, remote, commit, path):
+        def ensure(g, remote, commit, path, **kw):
             self.blob_calls.append((remote, commit, path))
-            return self.readme if isinstance(self.readme, str) else self.readme.pop(0)
+            got = self.readme if isinstance(self.readme, str) else self.readme.pop(0)
+            if isinstance(got, Exception):
+                raise got
+            return got
 
         monkeypatch.setattr(fixer, "_commit_decl", commit_decl)
         monkeypatch.setattr(reviewed_pr, "readme_source_ok", source_ok)
@@ -669,6 +709,33 @@ def test_unverified_sources_warn_once_and_retry_only_transient_failures(tmp_path
     # 一時的な失敗は次のラウンドでやり直し、ほかはマージ先が変わるまで同じ結果を使う
     assert (second == NEXT) is again
     assert len(checks.source_calls) == (1 if "base" in first else 2 if again else 1)
+
+
+def test_a_readme_fetch_that_cannot_start_warns_and_retries_next_round(tmp_path, monkeypatch) -> None:
+    # 本文が手元に無く取得を起動できなくても、手順の追加だけを見送ってレビューを続ける（PR 5622 の r1-4）
+    checks = _Checks(monkeypatch, {SNAP: DECL, NEXT: VERIFIED}, readme=[git.GitError("起動できない"), "present"])
+    run = _readme_run(tmp_path, _Reader("main", "main"))
+    assert fixer._readme_commit(run) is None and len(run.warnings) == 1
+    assert fixer._readme_commit(run) == NEXT and checks.source_calls == ["main", "main"]
+
+
+def test_the_trigger_fetches_only_after_the_source_is_checked(tmp_path, monkeypatch) -> None:
+    # スナップショットの設定の本文が手元に無いときだけ、取得の前に取得元と通信を確かめる（PR 5622 の r1-2）
+    checked, seen = [], []
+
+    def source_checked(g, remote, repo):
+        checked.append((remote, repo))
+        return False, "取得元が PR のベースリポジトリと違う"
+
+    def ensure(g, remote, commit, path, *, may_fetch=None):
+        seen.append(commit)
+        return git_remote.UNVERIFIED if may_fetch is not None and not may_fetch() else "present"
+
+    monkeypatch.setattr(reviewed_pr, "readme_source_checked", source_checked)
+    monkeypatch.setattr(git_remote, "ensure_blob", ensure)
+    run = _readme_run(tmp_path, _Reader("main"))
+    assert fixer._trigger_read(run, SNAP) is True and run.readme_declared is None
+    assert checked == [("upstream", "o/r")] and seen == [SNAP] and len(run.warnings) == 1
 
 
 def test_an_unfetched_trigger_is_read_again_next_round(tmp_path, monkeypatch) -> None:

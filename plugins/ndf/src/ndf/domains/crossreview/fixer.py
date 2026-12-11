@@ -32,6 +32,8 @@ FRESH_SUFFIX = FIX_SUFFIX + "-new"
 # 修正担当の会話を続けない理由のうち、駆動が決めるもの（#4013）
 MISSING = "前の会話が見つからない"
 UNSAVED = "会話を保存しない設定"
+# 前の会話に渡した copy-dup の README の手順と、今の起動で渡す手順が違う（前の手順が会話の履歴に残らないよう続けない。PR 5622 の r1-1）
+README_CHANGED = "README の手順が変わった"
 # 修正担当の結果ファイルと修正の記録の、責了のラウンドの自己レビューのキー（#4850 の決定 3）
 SELF_REVIEW = "self_review"
 # 修正の記録の、origin の先頭へ載せ直して送ったかのキー（載せ直したラウンドは責了にしない。#4850）
@@ -84,6 +86,8 @@ class FixRun(Protocol):
     readme_branch: Optional[str]
     readme_commit: Optional[str]
     readme_decl: Optional[criteria_decide.CopyDupDecl]
+    readme_offer: Optional[tuple[str, criteria_decide.CopyDupDecl]]
+    readme_handed: Optional[tuple[str, criteria_decide.CopyDupDecl]]
 
     def round_stem(self, round_no: int, suffix: str) -> Path: ...
 
@@ -122,8 +126,9 @@ def _fix_prompt(
     if run.requirements_copy:
         lines.append(criteria_decide.fixer_requirements_copy())
     readme = _readme_commit(run)
-    if readme is not None and run.readme_decl is not None:
-        lines.append(criteria_decide.fixer_copy_dup(readme, run.readme_decl))
+    run.readme_offer = (readme, run.readme_decl) if readme is not None and run.readme_decl is not None else None
+    if run.readme_offer is not None:
+        lines.append(criteria_decide.fixer_copy_dup(*run.readme_offer))
     block = criteria_decide.document_block(criteria_decide.FIXER, run.documents)
     lines += block if run.distinction else map(writing.without_distinction, block)
     # テストは run が選んで実行する（修正担当は hook の無い起動なので、指示で伝える。#4030・#4850 の決定 5）
@@ -143,18 +148,23 @@ def _unready(state: str) -> str:
         return "ツリーを省く部分クローンで、ディレクトリの情報（ツリー）が手元に無い"
     if state == "unfetched":
         return "本文を取得できない"
+    if state == git_remote.UNVERIFIED:
+        return "手元に無く、取得元と通信を確かめられないので取得しない"
     return "取得しても本文が無い" if state != "absent" else "コミットに無い"
 
 
-def _commit_decl(g: git.Git, remote: str, commit: str) -> tuple[Optional[criteria_decide.CopyDupDecl], str, bool]:
+def _commit_decl(
+    g: git.Git, remote: str, commit: str, *, may_fetch: Optional[Callable[[], bool]] = None
+) -> tuple[Optional[criteria_decide.CopyDupDecl], str, bool]:
     """コミット `commit` の `.ndf/review.json` の copy-dup の設定（#5233 の「確かめたコミットの設定」）。
 
     本文の有無によらず、先に `ensure_blob` でファイルの種類を判定してから本文を読む（シンボリックリンクの本文を設定として読まない）。
     （設定, 読めない理由, 次のラウンドで読み直してよいか）を返す。設定が無い（ファイルも `copy_dup` も無い）ときは（None, "", False）。
-    読み直してよいのは本文の取得のコマンドが失敗したとき（`unfetched`）と git を起動できないときだけ。例外は送出しない。"""
+    読み直してよいのは本文の取得のコマンドが失敗したとき（`unfetched`）と git を起動できないときだけ。例外は送出しない。
+    `may_fetch` は `ensure_blob` へ渡す、本文の取得の前の確かめ（取得元を確かめていないコミットで使う）。"""
     path = settings_path(Path(), "review").as_posix()  # 表 ndf-files の行
     try:
-        state = git_remote.ensure_blob(g, remote, commit, path)
+        state = git_remote.ensure_blob(g, remote, commit, path, may_fetch=may_fetch)
         if state == "absent":
             return None, "", False
         if state != "present":
@@ -203,13 +213,20 @@ def _trigger_read(run: FixRun, snapshot: str) -> bool:
     偽を返し、次のラウンドで読み直す。"""
     if run.readme_checked:
         return True
-    decl, why, retry = _commit_decl(run.g, run.remote, snapshot)
+    # スナップショットのコミットは取得元を確かめていないので、本文の取得が必要になった時点で取得元と通信を確かめる（r1-2）
+    decl, why, retry = _commit_decl(run.g, run.remote, snapshot, may_fetch=lambda: _source_checked(run))
     if why:
         run.warnings.append(f"{_NO_README}: {why}")
     if retry:
         return False
     run.readme_checked, run.readme_declared = True, decl
     return True
+
+
+def _source_checked(run: FixRun) -> bool:
+    """リモートの取得元が PR のベースリポジトリで、通信の検証が有効か（取得の前の確かめ）。偽の理由は `ensure_blob` の
+    `unverified` の注意で残すので、ここでは残さない。"""
+    return bool(run.target_repo) and reviewed_pr.readme_source_checked(run.g, run.remote, str(run.target_repo))[0]
 
 
 def _current_base(run: FixRun) -> Optional[str]:
@@ -230,7 +247,10 @@ def _adopted(run: FixRun, commit: str) -> Optional[str]:
         decl, why, retry = _commit_decl(run.g, run.remote, commit)
     if decl is None:
         return _unadopted(run, why, retry) if why else None
-    state = git_remote.ensure_blob(run.g, run.remote, commit, decl.readme)
+    try:
+        state = git_remote.ensure_blob(run.g, run.remote, commit, decl.readme)
+    except git.GitError:  # 本文が手元に無く、git を起動できない: 手順の追加だけを見送り、次のラウンドでやり直す（r1-4）
+        state = "unfetched"
     if state != "present":
         return _unadopted(run, f"README が{_unready(state)}", state == "unfetched")
     run.readme_commit, run.readme_decl = commit, decl
@@ -385,6 +405,9 @@ def _launch_fixer(run: FixRun, round_no: int, prompt: str, result_path: Path, la
         held = _held(run, None)
         return _run_fixer_child(_fixer_launch(run, round_no, prompt, None, held=held), held, launch), _how(UNSAVED)
     choice = resume_decide.choose(run.fixer_last, run.fixer_growth, int(limits.value(RESUME_MARGIN, "count")))
+    if choice.resume and run.readme_handed is not None and run.readme_handed != run.readme_offer:
+        # 前の会話に渡した README の手順（マージ先の付け替え前のものを含む）を、続けた会話の履歴から使わせない（r1-1）
+        choice = resume_decide.Choice(False, README_CHANGED)
     last = run.fixer_last if choice.resume else None
     session = _new_session() if last is None else claude.Session(last.session_id, True)
     held = _held(run, session) if last is None or last.carry is None else _resumed(last.carry)
@@ -401,6 +424,8 @@ def _launch_fixer(run: FixRun, round_no: int, prompt: str, result_path: Path, la
         status = _run_fixer_child(spec, held, launch)
     carried = last.context if last is not None and session.resume else None
     _keep_fixer(run, session, status, spec.paths.out, carried)
+    # 続けた会話は前の手順が無いか今と同じときだけなので、最後の会話が受け取った手順は今の起動の手順になる
+    run.readme_handed = run.readme_offer
     if held.chosen.choice is not None:
         run.fixer_last = run.fixer_last._replace(carry=held)
     return status, _how(reason)

@@ -126,6 +126,21 @@ def check_base_source(cfg: RunConfig, reader_for: Optional[Callable[[int], threa
         )
 
 
+def readme_source_checked(g: git.Git, remote: str, target_repo: str) -> tuple[bool, str]:
+    """リモート `remote` の取得元が PR のベースリポジトリ `target_repo` で、URL の形と通信の検証が有効か（#5233 の F3・F4）と、
+    偽の理由。取得はしない。部分クローンで手元に無い本文を取得する前の確かめにも使う（PR 5622 の r1-2）。GitHub は呼ばず、
+    例外は送出しない。理由の文に URL を入れない。"""
+    try:
+        source = g.remote_source(remote)
+    except git.GitError:
+        return False, "取得元を読めない"
+    if source.repo is None or source.repo.lower() != target_repo.lower():
+        return False, "取得元が PR のベースリポジトリと違う"
+    if not source.secure:
+        return False, "取得元の URL の形が安全でない"
+    return git_remote.transport_verified(g, remote, source)
+
+
 def readme_source_ok(g: git.Git, remote: str, target_repo: str, branch: str) -> tuple[Optional[str], str, bool]:
     """修正担当に README を手順として渡すための、取得元と通信の確かめと、マージ先の取得（#5233 の F3〜F5）。
 
@@ -133,15 +148,7 @@ def readme_source_ok(g: git.Git, remote: str, target_repo: str, branch: str) -> 
     ブランチ `branch` の先頭を確かめのための取得で取得し（F5）、（コミット, "", False）を返す。偽なら（None, 理由, やり直してよいか）。
     やり直してよいのは F5 の照会か取得の失敗だけ（通信の一時的な失敗のことがある）。前の確かめが偽なら後ろの Git を打たない。
     GitHub は呼ばず、例外は送出しない。理由の文に URL も例外の文も入れない。"""
-    try:
-        source = g.remote_source(remote)
-    except git.GitError:
-        return None, "取得元を読めない", False
-    if source.repo is None or source.repo.lower() != target_repo.lower():
-        return None, "取得元が PR のベースリポジトリと違う", False
-    if not source.secure:
-        return None, "取得元の URL の形が安全でない", False
-    ok, why = git_remote.transport_verified(g, remote, source)
+    ok, why = readme_source_checked(g, remote, target_repo)
     if not ok:
         return None, why, False
     try:
