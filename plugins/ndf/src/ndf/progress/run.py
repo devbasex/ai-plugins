@@ -24,7 +24,7 @@ import argparse
 import functools
 import json
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -99,6 +99,7 @@ from ndf.progress.run_view import (
 
 TOOL = run_failed.TOOL
 carry_path = run_failed.carry_path  # 外から呼ぶ名前（`gate.entry`・テスト）
+_failed = run_failed.failed  # `gate.answering` とテストも呼ぶ
 
 
 # 回答の語（承認・変更要求・承認しない）
@@ -518,6 +519,7 @@ def _prepare(d: Drive, v: View, s: stages.StageDef, prog: StepProgress, inputs: 
         sprint=units_guard.sprint_plan(v, s, d.st.root),
         generation=prog.generation,
         resets=prog.resets[step.id] if step.id in prog.resets else 0,
+        rejections=prog.rejections,
     )
     if invoke.template(run.name) is None:
         return None  # テンプレートの無いプランは、流すときの _call_plan が precondition で止める
@@ -746,20 +748,6 @@ def answer(st: store.Store, machine_id: str, stage: str, value: str, reason: str
 # --- work（next が起動する作業） ----------------------------------------------------------------
 
 
-def _failed_with(
-    s: stages.StageDef, step: Optional[str], rev: int, cause: dict[str, Any], gaps: Sequence[Mapping[str, Any]] = ()
-) -> model.EventDraft:
-    """行を失敗にする事象の下書き（停止理由と、止まったステップ。欠けがあれば `gaps` へ載せる）。"""
-    payload: dict[str, Any] = {"cause": cause, "step": step}
-    if gaps:
-        payload["gaps"] = [dict(g) for g in gaps]
-    return model.EventDraft(FAILED, ACTOR, s.name, payload=payload, rev=rev)
-
-
-def _failed(s: stages.StageDef, step: Optional[str], rev: int, kind: str, detail: str) -> model.EventDraft:
-    return _failed_with(s, step, rev, causes.cause(kind, detail))
-
-
 def _step_draft(v: View, s: stages.StageDef, step: stages.StepDef, prog: StepProgress, res: invoke.StageResult) -> list[model.EventDraft]:
     """ステップの結果を事象にする。終われば出力の規約で照らし、承認ゲートで止まれば待ちを残し、止まれば失敗にする。
 
@@ -772,27 +760,15 @@ def _step_draft(v: View, s: stages.StageDef, step: stages.StepDef, prog: StepPro
         why = f"ステップ {step.id} が {APPROVAL_STALE} で止まったので、レビューから流し直す"
         back = design_record.stale_step_drafts(v, s, step.id, causes.kind_of(cause), why)
         gaps = res.report.get("gaps") if causes.kind_of(cause) == "incomplete" else None
-        return [*back, _failed_with(s, step.id, v.rev, cause, failed_gaps(cause, step.id, gaps))]
+        return [*back, run_failed.failed_with(s, step.id, v.rev, cause, failed_gaps(cause, step.id, gaps))]
     errs = definition.validate_io(step.output_ref, res.report) if step.output_ref and res.status == result.OK else []
     if errs:
-        return [_failed(s, step.id, v.rev, "bad_report", _step_gap_detail(step, res.report, errs))]
+        return [_failed(s, step.id, v.rev, "bad_report", run_failed.step_gap_detail(step, res.report, errs))]
     status = FINISHED if res.status == result.OK else "waiting"
     payload = {"step": step.id, "status": status, "report": res.report, "generation": prog.generation, "warnings": list(res.warnings)}
     done = step_event(v, s.name, payload)
     again = review_again_drafts(v, s, step.gate, res.report) if status == FINISHED and step.kind == stages.READING_KIND else []
     return [done, *again]
-
-
-def _step_gap_detail(step: stages.StepDef, report: Mapping[str, Any], errs: list[str]) -> str:
-    """ステップの出力が規約に合わない失敗の理由。承認の回答を経た結果（`metrics.waited`）なら、規約が必須とするキーのうち
-    結果に無い名前と、判断を求めたステップの要約と、次の操作を示す（#4513）。ほかは今の文。"""
-    ref = step.output_ref
-
-    def missing() -> list[str]:
-        outputs = result.outputs_of(report)
-        return [n for n in definition.required_outputs(ref) if n not in outputs] if ref else []
-
-    return definition.gap_failure_detail([report], missing, f"ステップ {step.id} の出力が規約に合わない: {'; '.join(errs)}")
 
 
 def _reading_skipped(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef, prog: StepProgress) -> Optional[list[model.EventDraft]]:
@@ -838,7 +814,15 @@ def _run_step(d: Drive, v: View, s: stages.StageDef, step: stages.StepDef) -> li
     approved = approved_seen(answers, d.st.root)
     run = invoke.stage_run(s, step, inputs)
     resets = prog.resets[step.id] if step.id in prog.resets else 0
-    run = replace(run, notes=prog.notes, retries=prog.retries, approved=approved, generation=prog.generation, resets=resets)
+    run = replace(
+        run,
+        notes=prog.notes,
+        retries=prog.retries,
+        approved=approved,
+        generation=prog.generation,
+        resets=resets,
+        rejections=prog.rejections,
+    )
     run = judging_run(s, step, prog, run)
     run = replace(run, sprint=units_guard.sprint_plan(v, s, d.st.root), since=tickets_stage.entered(v, s.name))
     if run.kind == invoke.SCRIPT:
@@ -871,7 +855,7 @@ def _finish_stage(d: Drive, v: View, s: stages.StageDef) -> None:
     out, errs, gaps = requirements_stage.checked_output(s, out, d.cwd, issues)
     merged = {**merged, **(out["outputs"] if "outputs" in out else {})}
     if errs:
-        why = f"工程 {s.name} の出力が規約に合わない: {'; '.join(errs)}"
+        why = run_failed.contract_mismatch(f"工程 {s.name}", errs)
         d.write(_failed(s, None, v.rev, "bad_report", definition.gap_failure_detail(out["steps"], lambda: [k for k, _ in gaps], why)))
         return
     gap = tickets_stage.retro_gap(s, merged, v.context(), d.cwd)

@@ -65,6 +65,8 @@ class StepProgress:
     """
 
     generation: int = 0
+    # 承認ゲートで受けた変更要求の回数。開き直しでも 0 に戻さない（#5108 の I3）。レビューの起動へ `--gate-rejections` で渡す
+    rejections: int = 0
     retries: int = 0
     done: dict[str, dict[str, Any]] = field(default_factory=dict)
     waiting: Optional[dict[str, Any]] = None
@@ -201,7 +203,7 @@ class StepProgress:
         self.held.add(gate)
 
     def _answered(self, ev: model.Event, p: dict[str, Any]) -> None:
-        """回答。承認ゲートの変更要求なら世代を上げて初めから流し直し、ほかは数え始めの後の回答だけを残す。
+        """回答。承認ゲートの変更要求なら世代と変更要求の回数を上げて初めから流し直し、ほかは数え始めの後の回答だけを残す。
 
         待っていない工程への回答（`late`）は世代を上げず、待ちへの回答にも使わない。前の読んでいない回答も読まない。
         承認でなければ、済んだ承認ゲートを無効にする（承認は `approval_decide` が事象から読む）。"""
@@ -212,6 +214,7 @@ class StepProgress:
             return
         if p["answer"] == REQUEST_CHANGES and p["kind"] == invoke.LISTEN:
             self.generation += 1
+            self.rejections += 1
             self.done, self.waiting, self.answer, self.anchor = {}, None, None, ev.seq
             self.held, self.again, self.held_finish, self.hand_judged = set(), [], None, None
             self.notes = p["notes"]

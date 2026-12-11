@@ -11,6 +11,8 @@
 - `tests_resume`: 止まったラウンドテストから続けるか（決定 6 の「`not_run` の再開」）
 - `unreviewed_fix`・`reserve_short`: 最後のラウンドの修正を相手役がまだ読んでおらず、読む延長ラウンドが残らない状態（#5120）
 - `normalize_legacy`: 11.0.54 までの状態から移すラウンドに種類を書く（決定 13 の「正規化」）
+- `stopped_rows`・`spent_plan`・`stopped_head`・`handed_known`・`exhausted_detail`: 上限で止まった区分を、新しい材料の無い開き直しで
+  回し直さないための判定（#5108 の決定 1・3）。比べられない記録の欠けは `Unjudgeable` で送る
 
 状態もファイルも読まない。
 """
@@ -45,6 +47,19 @@ ADVANCED = "advanced"
 _REUSABLE = fin.REVIEWED
 # 途中で止まったラウンドの判定
 _STOPPED = (fin.ERROR, fin.INCOMPLETE_REVIEWERS)
+# 上限で止まった区分の最後のラウンドの判定（#5108 の決定 1 の対象）
+_EXHAUSTED = (CHANGES_REQUIRED, fin.MAX_ROUNDS)
+# ラウンドの記録のキー: ラウンドテストの前に上限で止まったラウンドの、止まる時点のラウンドテストの設定のハッシュ（`scope_decide` も読むので
+# 両方が読む `finish_decide` に置く）と、そのラウンドで修正担当へ渡した足すべき内容（`[{"id": <id>, "text": <本文>}, ...]`。#5108）
+STOPPED_TEST_SETTINGS = fin.STOPPED_TEST_SETTINGS
+HANDED_GIVEN = "handed_given"
+# 上限で止まった区分の前回の結果を返したときの止まりの文の始まり（#5108 の受け入れ条件 2）
+EXHAUSTED_REUSED = "前回の止まった結果を返した。回し直すには変更要求を出すか、文書を直して push する"
+
+
+class Unjudgeable(Exception):
+    """上限で止まった区分の記録に、比べるための値が欠けている（#5108 の決定 3 の表の「比べられない欠け」）。引数は注意の文。
+    呼び手は注意に載せて回し直す。"""
 
 
 class Start(enum.Enum):
@@ -97,9 +112,16 @@ class Counts(NamedTuple):
     recorded_rejections: int
 
 
+def round_counts(cfg: Any, data: Mapping[str, Any]) -> Counts:
+    """起動の設定 `cfg`（`RunConfig`）と状態 `data` から計画に渡す数を組み立てる。状態の `gate_rejections` は int でなければ 0 と読む。"""
+    recorded = data.get(GATE_REJECTIONS)
+    return Counts(cfg.max_rounds, cfg.extension_rounds, cfg.gate_rejections, recorded if type(recorded) is int else 0)
+
+
 class RoundPlan(NamedTuple):
     """PR を通した数。`normal` は `--max-rounds`、`reserve` は予備延長枠の大きさ、`rejections` は状態へ書く変更要求の回数。
-    `stopped_kind`・`stopped_extended` は `RESUME` のときの止まったラウンドの `kind` と `extended`。"""
+    `stopped_kind`・`stopped_extended` は `RESUME` のときの止まったラウンドの `kind` と `extended`。`reread` は、前のバージョンの記録
+    だけが理由の `RERUN`（差し引いた範囲の記録が無いので収束を再利用できない。PR 5577 の r8-4）で、通常枠が残っていれば通常ラウンドで読み直す。"""
 
     start: Start
     normal: int
@@ -109,6 +131,7 @@ class RoundPlan(NamedTuple):
     extension_used: int
     stopped_kind: Optional[str] = None
     stopped_extended: Optional[str] = None
+    reread: bool = False
 
 
 def kind_of(row: Mapping[str, Any]) -> str:
@@ -150,10 +173,18 @@ def _start(last: Mapping[str, Any]) -> Start:
 
 
 def plan(
-    rounds: Sequence[Mapping[str, Any]], pending: Optional[Mapping[str, Any]], counts: Counts, reusable: bool, pool: str = ""
+    rounds: Sequence[Mapping[str, Any]],
+    pending: Optional[Mapping[str, Any]],
+    counts: Counts,
+    reusable: bool,
+    pool: str = "",
+    reread: bool = False,
 ) -> RoundPlan:
     """起動の扱いと、`pool` の区分で数えた数。`pending` は判定待ちのラウンドの記録、`reusable` は前回の結果を返す条件を満たすか。
-    前回の結果を返す判定だけは PR 全体の最後のラウンドで決める。判定待ちの記録が `kind` を持たなければ `ValueError`。"""
+    前回の結果を返す判定だけは PR 全体の最後のラウンドで決める。`reread` は、前のバージョンの記録に差し引いた範囲が無いことだけが
+    前回の結果を返せない理由か（PR 5577 の r8-4）。前回の結果を返す判定と同じく PR 全体の最後のラウンドで決め、起動の区分の記録に
+    よらず `RERUN` にして、その区分の通常枠で読み直す（r9-1・r9-2）。
+    判定待ちの記録が `kind` を持たなければ `ValueError`。"""
     if pending is not None and KIND not in pending:
         raise ValueError("判定待ちのラウンドの記録がラウンドの種類（kind）を持たない")
     named = bool(pool)
@@ -170,9 +201,13 @@ def plan(
     rejected = not named and counts.rejections > counts.recorded_rejections
     if rejected and mine:
         return base._replace(start=Start.REJECTED)
-    if not rejected and reusable and whole_last.get("verdict") in _REUSABLE:
-        # 前回の結果を返せるかは区分に関わらず PR 全体の最後のラウンドだけで決める（枠切れの区分の古い判定に左右されない）
-        return base._replace(start=Start.REUSE)
+    if not rejected and whole_last.get("verdict") in _REUSABLE:
+        if reusable:
+            # 前回の結果を返せるかは区分に関わらず PR 全体の最後のラウンドだけで決める（枠切れの区分の古い判定に左右されない）
+            return base._replace(start=Start.REUSE)
+        if reread:
+            # 前のバージョンで返せた結果を、区分の止まり方（延長枠切れ・途中の停止）によらず起動の区分の通常枠で読み直す（r9-1・r9-2）
+            return base._replace(start=Start.RERUN, reread=True)
     if not mine:
         return base  # 区分に記録が無ければ、変更要求が増えていても通常ラウンドから始める
     last = mine[-1]
@@ -259,17 +294,18 @@ def _extension_left(plan_: RoundPlan, done: Sequence[Mapping[str, Any]]) -> int:
 
 def reserve_short(plan_: RoundPlan, done: Sequence[Mapping[str, Any]]) -> bool:
     """区分の最後のラウンド自身にレビュー待ちの critical の修正があり、それを読む延長ラウンドが残らないか。`done` は区分の記録。
-    前の修正を読む延長ラウンドで修正が無くテストだけが止まった記録は偽（テストの再開で収束できる）。判定待ちのラウンドの再開は対象外。"""
-    if plan_.start is Start.PENDING or not done:
+    前の修正を読む延長ラウンドで修正が無くテストだけが止まった記録は偽（テストの再開で収束できる）。判定待ちのラウンドの再開と、PR 全体の収束を読み直す前のバージョンの記録の掛け直し（`reread`。全差分を読むので区分の修正も読む。r9-1）は対象外。"""
+    if plan_.start is Start.PENDING or plan_.reread or not done:
         return False
     return fixed_critical(done[-1]) and _extension_left(plan_, done) <= 0
 
 
 def next_slot(plan_: RoundPlan, done: Sequence[Mapping[str, Any]], number: int, extend: Optional[str]) -> Optional[Slot]:
     """次のラウンド。回せなければ None。`extend` が `critical` で予備延長枠が残らず、最後のラウンドが critical と同じに扱う項目を
-    直した `changes_required` なら、`pre_fix` を通さずに修正担当を起動した誤りとして `ValueError`。"""
+    直した `changes_required` なら、`pre_fix` を通さずに修正担当を起動した誤りとして `ValueError`。前のバージョンの記録だけが理由の
+    掛け直し（`plan_.reread`）は、通常枠が残っていれば通常ラウンドで回し、延長枠を使わない（PR 5577 の r8-4）。"""
     normal_left = plan_.normal - _count(done, NORMAL)
-    if extend is None and normal_left > 0:
+    if (extend is None or (extend == RERUN and plan_.reread)) and normal_left > 0:
         return Slot(number, NORMAL, None, normal_left == 1)
     reason = RESUMED if extend is None else extend
     if _extension_left(plan_, done) > 0:
@@ -348,3 +384,78 @@ def normalize_legacy(rounds: list[dict[str, Any]], pending: Optional[dict[str, A
     pending[KIND] = NORMAL
     if done == max_rounds - 1:
         pending[LAST] = True
+
+
+def stopped_rows(rounds: Sequence[Mapping[str, Any]], pending: Optional[Mapping[str, Any]], pool: str) -> Optional[list[Mapping[str, Any]]]:
+    """上限で止まった区分の記録（#5108 の決定 1 の判定の対象に当たらなければ None）。対象は、今の区分 `pool` が名前を持ち、判定待ちの
+    記録 `pending` が無く（決定 1 の (0)）、PR 全体の最後の記録が `pool` と違う名前の区分の `changes_required` か `max_rounds` のとき。
+    最後の記録が区分のキーを持たなければ対象にしない（区分の名前の無い起動の記録。不変条件 I2）。区分の値が文字列でなければ `Unjudgeable`。"""
+    if not pool or pending is not None or not rounds:
+        return None
+    last = rounds[-1]
+    if not isinstance(last, Mapping) or POOL not in last:
+        return None
+    stopped = last[POOL]
+    if not isinstance(stopped, str):
+        raise Unjudgeable("最後のラウンドの区分を読めない")
+    if stopped == pool or last.get("verdict") not in _EXHAUSTED:
+        return None
+    return in_pool(rounds, stopped)
+
+
+def spent_plan(rows: Sequence[Mapping[str, Any]], counts: Counts, pool: str) -> Optional[RoundPlan]:
+    """止まった区分 `pool` の記録 `rows` に今の上限 `counts` で計画を当て直し、次のラウンドが無ければその計画（あれば None）。
+    延長枠不足（`reserve_short`。#5108 の (c)）は通常枠が残っていても起き、`--max-rounds` を上げても解けないので、計画をそのまま返す。
+    ほかは次のラウンドが無く、今の `--max-rounds` が使った通常ラウンドの数以下のときだけ返す（決定 1 の (1')。(b) の記録は延長枠だけを
+    見るので、通常枠の引き上げをここで拾う）。種類（`kind`）の無い記録があれば `Unjudgeable`（通常ラウンドとして数えない）。"""
+    if any(KIND not in row for row in rows):
+        raise Unjudgeable("止まった区分のラウンドの種類を読めない")
+    plan_ = plan(rows, None, counts, False, pool)
+    if reserve_short(plan_, rows):
+        return plan_
+    if next_slot(plan_, rows, len(rows) + 1, first_extend(plan_, rows[-1])) is not None:
+        return None
+    return plan_ if counts.max_rounds <= plan_.normal_used else None
+
+
+def stopped_head(last: Mapping[str, Any]) -> str:
+    """上限で止まったときの head。最後のラウンドの修正（`fix` の後に `test_fixes` を記録の順に並べる）を後ろから見て、最初の
+    コミットを進めた修正（`advanced` が偽でない）の送ったコミット（`pushed`）。そのような修正が無ければラウンドの読んだ `head`。
+    その修正が送ったコミットを持たない（送る前に止まった）か、`head` が無ければ `Unjudgeable`（それより前の修正へは戻らない）。"""
+    test_fixes = last.get(TEST_FIXES)
+    fixes = [last.get("fix"), *(test_fixes if isinstance(test_fixes, list) else ())]
+    advanced = [fix for fix in fixes if isinstance(fix, Mapping) and fix.get(ADVANCED) is not False]
+    head = advanced[-1].get("pushed") if advanced else last.get("head")
+    if isinstance(head, str) and head:
+        return head
+    raise Unjudgeable("止まったときの head を決められない")
+
+
+def handed_known(last: Mapping[str, Any], undecided: Sequence[fin.Handed]) -> bool:
+    """まだ決めていない足すべき内容 `undecided` が、止まったラウンドの `handed_given` に id と本文の組ですべて含まれるか（#5108 の
+    決定 1 の (5)）。`handed_given` の無い記録は空の並びとみなす（決定 3 の表）。"""
+    pairs = set(handed_given(last))
+    return all(item in pairs for item in undecided)
+
+
+def fixer_handed(last: Mapping[str, Any], handed: Sequence[fin.Handed]) -> Sequence[fin.Handed]:
+    """修正の結果と組にする足すべき内容の候補。ラウンド `last` の `handed_given`（中断した `run` の修正担当へ渡した本文）と、今の
+    `--findings` の `handed`（駆動の外でホストが直した本文）の両方を、id と本文の組の重なりを除いて並べる。前の起動が残した修正の
+    結果を読み込む `run` の再開と `merge-fix` が使う（PR 5584 の r3-1・r4-1・r5-1・r6-1）。同じ id に本文が 2 つあれば、どちらへの
+    決定かは結果の行の `text` で決める（`FindingJournal.apply_fix`。決められない決定は記録しない）。"""
+    given = handed_given(last) if HANDED_GIVEN in last else ()
+    seen = set(given)
+    return (*given, *(h for h in handed if h not in seen))
+
+
+def handed_given(last: Mapping[str, Any]) -> tuple[fin.Handed, ...]:
+    """止まったラウンドの `handed_given`（そのラウンドでまだ決めていなかった足すべき内容）。無い・読めない行は除く。"""
+    given = last.get(HANDED_GIVEN)
+    rows = given if isinstance(given, list) else ()
+    return tuple(fin.Handed(str(row.get("id")), str(row.get("text"))) for row in rows if isinstance(row, Mapping))
+
+
+def exhausted_detail(plan_: RoundPlan, pool: str, ignored: bool) -> str:
+    """前回の止まった結果を返したことと回し直す手段の文に、止まった区分 `pool` の延長枠切れの文（`no_reserve_detail`）を続けた文
+    （#5108 の受け入れ条件 2）。"""
+    return f"{EXHAUSTED_REUSED}。{no_reserve_detail(plan_, pool, ignored)}"

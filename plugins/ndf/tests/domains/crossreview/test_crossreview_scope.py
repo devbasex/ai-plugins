@@ -34,10 +34,11 @@ def _with_merge_base(data, sha: str):
 
 
 def _on_main(r: dict, seats: list[str], base: object) -> dict:
-    """ラウンドの記録に、既定の相手役と比較基点と、MVV を読んだ（比較元の）ブランチ `main` を足す（記録の値を優先する）。
+    """ラウンドの記録に、既定の相手役と比較基点と、MVV を読んだ（比較元の）ブランチ `main` と、`--base origin/main` の `run` が書く
+    差し引いた変更の終わり（無し）を足す（記録の値を優先する）。
     比較基点の無い記録には比較基点を足さない。"""
     mvv = {scope_decide.MVV_BRANCH: "main", **(r.get(scope_decide.MVV) or {})}
-    return {"reviewers": seats, **r, **({"base": base} if base is not None else {}), scope_decide.MVV: mvv}
+    return {"reviewers": seats, scope_decide.LEFT_OUT: "", **r, **({"base": base} if base is not None else {}), scope_decide.MVV: mvv}
 
 
 def test_issue_3780_1_a_round_before_the_pr_was_remade_is_not_an_origin() -> None:
@@ -524,7 +525,18 @@ def test_scope_uses_the_same_reviewers_as_run(repos: Repos, tmp_path: Path, caps
     state.mkdir()
     sha = sh(wt, "merge-base", "origin/main", "HEAD").strip()
     mvv = {scope_decide.MVV_BRANCH: "main"}
-    rounds = [{"round": 1, "head": sha, "base": sha, "reviewers": ["codex"], "verdict": "changes_required", scope_decide.MVV: mvv}]
+    # `--base origin/main` の `run` が書く記録（マージ先から差し引いた変更は無い。記録の無い前のバージョンの記録は起点にしない）
+    rounds = [
+        {
+            "round": 1,
+            "head": sha,
+            "base": sha,
+            "reviewers": ["codex"],
+            "verdict": "changes_required",
+            scope_decide.MVV: mvv,
+            scope_decide.LEFT_OUT: "",
+        }
+    ]
     store.write_object(state / store.STATE_NAME.format(pr=8), {store.ORIGIN_KEY: 8, "rounds": rounds})
     base = ["review-scope", str(wt), "--state-dir", str(state), "--pr", "8", "--base", "origin/main", "--purpose", "check"]
     assert run_cli(capsys, *base, "--reviewer", "codex")[1]["items"][0]["scope"] == scope_decide.SINCE
