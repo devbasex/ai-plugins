@@ -28,7 +28,9 @@ _TYPE_AGAIN = (
 MAJOR_AGAIN_RUN = "。" + _TYPE_AGAIN
 MAJOR_AGAIN_PASTE = (
     "。起動した claude の入力欄へ ndf-next のブロックの中身を貼る。"
-    "起動のときに ndf-relay が既定のログインで起動すると出したら、送り先が止まる前と違いうるので、貼る前に続けるかを決める"
+    "貼る前に、止まる前と起動した後のアカウントを、ndf-relay の記録（log.jsonl の section の行の account）で照らし合わせる。"
+    "起動のときに何も表示されなくても、既定のログインで起動していることがある。"
+    "どちらかのアカウントが分からない（account が null）か、2 つが違えば、その送り先へ送ってよいと決めるまで貼らない"
 )
 # 再起動ループの検出に当たり、子が動いている間に一度だけ端末へ出す 1 行（#3864 の決定 13）
 # `again` は端末のラッパーなら AGAIN_RUN、名前つきのラッパー（NDF_RELAY_SPAWNED）なら AGAIN_SPIN_NAMED と MAJOR_AGAIN_NAMED

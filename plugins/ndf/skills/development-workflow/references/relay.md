@@ -260,7 +260,14 @@ claude plugin update ndf@<マーケットプレイス> -y --json --scope <スコ
   bash -o pipefail -c 'ndf relay ls | jq -c '"'"'if .status != "ok" then error("ndf relay ls が ok を返さない: \(.status)") else [.items[] | select(.running and (.registered | not)) | {name, cwd, session_id}] end'"'"''
   ```
 
-- **送り先**: 同じ会話を開く値で、登録済みのアカウントがあるのにどれも起動できないと、送り先を確かめていない既定のログインでは会話を開かずに止まる（停止理由 `account_unavailable`）。登録済みのアカウントを使えるようにして打ち直すか、既定のログインで開くと決めたら、打ったコマンドの前に `NDF_RELAY=0` を足して打ち直す（ラッパーを挟まず、作り直した引数で claude を起動する。最初の入力も引継ぎの文も送らない）。`new` で打ち直して `ndf-relay: 既定のログインで起動する` が出たら、送り先が止まる前と違いうるので、貼る前に続けるかを決める
+- **送り先**: 同じ会話を開く値で、登録済みのアカウントがあるのにどれも起動できないと、送り先を確かめていない既定のログインでは会話を開かずに止まる（停止理由 `account_unavailable`）。登録済みのアカウントを使えるようにして打ち直すか、既定のログインで開くと決めたら、打ったコマンドの前に `NDF_RELAY=0` を足して打ち直す（ラッパーを挟まず、作り直した引数で claude を起動する。最初の入力も引継ぎの文も送らない）
+- **引継ぎの本文を貼る前の確かめ**: `new` で打ち直したら、`ndf-next` のブロックを貼る前に、止まる前と起動した後のアカウントを照らし合わせる。起動のときの表示は根拠にしない。親の環境から引き継ぐ認証の変数も保留も無ければ、既定のログインで起動しても何も表示されないためである。照らし合わせには、下のコマンドで、ラッパーごとに最後に claude を起動したアカウント（`log.jsonl` の `section` の行の `account`）を、最後に記録した時刻の古い順に並べて直近の 4 本だけ出す。止まる前のラッパーは `cause` が `precondition` の行のうち一番新しいもの、起動した後のラッパーは `cause` が null の行のうち一番新しいものである。2 つの `account` が同じ名前なら貼ってよい。どちらかの `account` が null（既定のログインで、どのアカウントか分からない）か、行が見つからないか、2 つが違えば、利用者がその送り先へ送ってよいと決めるまで貼らない
+
+  ```bash
+  state="${NDF_STATE_HOME:-${XDG_STATE_HOME:-$HOME/.local/state}}/ndf"
+  jq -cn '[inputs | select(.kind == "section" or .kind == "end") | {wrapper: (input_filename | split("/")[-2]), at, kind, account, cause}] | group_by(.wrapper) | map({wrapper: .[0].wrapper, at: (map(.at) | max), account: (map(select(.kind == "section")) | last | .account), cause: (map(select(.kind == "end")) | last | .cause)}) | sort_by(.at) | .[-4:][]' "$state"/relay/wrappers/*/log.jsonl
+  ```
+
 - 貼る `ndf-next` のブロックは、端末の画面を遡って最後に出たものを探す。流れていれば、Claude Code が作業ディレクトリごとに残す会話の記録のファイル（`CLAUDE_CONFIG_DIR` か `~/.claude` の `projects/` の下）で最後のブロックを探す
 
 起動し直すと `ndf` が新しいメジャーバージョンの導入を選ぶので、そのバージョンのラッパーで続く。同じメジャーバージョンの中では止まらずに起動する。
