@@ -294,8 +294,9 @@ def test_db_dir_follows_symlinked_db_file(tmp_path):
     assert got == real.parent.resolve()
 
 
-def test_db_dir_refused_url_is_none(tmp_path):
-    assert disk_space.db_dir(tmp_path, {"NDF_PROGRESS_DB": "sqlite:///:memory:"}) is None
+@pytest.mark.parametrize("url", ["sqlite:///:memory:", "postgresql://db:EXAMPLE_ONLY/name"])
+def test_db_dir_refused_url_is_none(tmp_path, url):
+    assert disk_space.db_dir(tmp_path, {"NDF_PROGRESS_DB": url}) is None
 
 
 def test_db_dir_postgres_is_none(tmp_path):

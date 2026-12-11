@@ -152,7 +152,8 @@ def sqlite_file(database_url: str) -> Path | None:
     """
     try:
         parsed = sa.engine.make_url(database_url)
-    except sa.exc.ArgumentError:
+    except (sa.exc.ArgumentError, ValueError):
+        # ValueError はポート欄が数でないとき（本文に入力の断片が入る）
         raise UrlRefused("ステートマシンの DB の URL（環境変数 NDF_PROGRESS_DB）を読めない") from None
     if parsed.get_backend_name() != "sqlite":
         return None

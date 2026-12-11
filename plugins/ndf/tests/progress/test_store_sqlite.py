@@ -175,7 +175,16 @@ def test_sqlite_path_reads_the_url_with_the_driver_and_refuses_forms_it_cannot_l
         assert err.value.kind == "invalid"
 
 
-@pytest.mark.parametrize("url", ["sqlite:///x.db?token=EXAMPLE_ONLY", "sqlite://", "not a url EXAMPLE_ONLY"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        "sqlite:///x.db?token=EXAMPLE_ONLY",
+        "sqlite://",
+        "not a url EXAMPLE_ONLY",
+        "postgresql://db:EXAMPLE_ONLY/name",  # ポート欄が数でない
+        "sqlite://db:EXAMPLE_ONLY/x.db",
+    ],
+)
 def test_sqlite_path_refusal_hides_the_url(url):
     """断る文にも例外の連なりにも、URL に貼った値を出さない。"""
     with pytest.raises(store.UnsupportedUrl) as err:

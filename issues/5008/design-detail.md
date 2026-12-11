@@ -113,7 +113,7 @@ plugins/ndf/
     - 環境変数がある: `durable_locks.sqlite_file(値)` が返す実パス（`sqlite+pysqlite:///` も SQLite として解く）。SQLite でなければ None、接続が断る URL も None を返す
   - 規則は `progress.store.default_url` と `sqlite_path` に合わせる。PL1 からは `progress.store`（P1a。順番 4）を import できない。そこで、SQLAlchemy で URL を解いて実ファイルを求める処理を C1 の `durable_locks.sqlite_file` へ移し、`progress.store.sqlite_path` もそれを呼ぶ
   - 費用: `sqlite_file` は SQLAlchemy を遅延読み込みで使う。空きを確かめる 3 つの呼び出し元（`domains/worktree/cli.py`・`domains/crossrefactor/cli.py`・`progress/plan/run.py`）は、import の時点で SQLAlchemy を読み込み済みなので、追加の読み込みは無い。2026-12-11 の測定では、これらを読み込んだ新しいプロセスで、初回の `db_dir` が約 0.0007 秒、続く 3 つのディレクトリの `check` が約 0.08 秒だった。SQLAlchemy を使わずに URL を文字列で解く案は、`sqlite+pysqlite:///` などの解釈が接続とずれるので採らない
-  - 断る URL の文には URL を載せず、解析の例外も連ねない（`from None`）。`render_as_string(hide_password=True)` はクエリの値を残すため、クエリに貼った秘密が結果へ出るのを防ぐ
+  - 断る URL の文には URL を載せず、解析の例外も連ねない（`from None`）。`render_as_string(hide_password=True)` はクエリの値を残すため、クエリに貼った秘密が結果へ出るのを防ぐ。`make_url` がポート欄を数に変えられないときの `ValueError` も、本文に入力の断片を含むので、`ArgumentError` と同じく URL を載せない `UrlRefused` に変える
 
 ### 異常系の処理
 
