@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "issues": [5282],
+  "tasks": [
+    {"id": "T1", "title": "今の状態が条件に落ちることを確かめる", "files": [], "lines": 0, "criteria": ["5282:8"], "after": []},
+    {"id": "T2", "title": "#5250 の決定と理由を新しい確定仕様に書く", "files": ["docs/specifications/ndf-relay-major-version-restart.md"], "lines": 180, "criteria": ["5282:1", "5282:2", "5282:3", "5282:4", "5282:5", "5282:7", "5282:9", "5282:10"], "after": ["T1"]},
+    {"id": "T3", "title": "一覧と既存の確定仕様から新しい確定仕様を指す", "files": ["docs/specifications/README.md", "docs/specifications/ndf-relay-plugin-update.md"], "lines": 20, "criteria": ["5282:6", "5282:7"], "after": ["T2"]}
+  ],
+  "units": [
+    {"name": "決定の確定仕様化", "tasks": ["T1", "T2", "T3"], "after": []}
+  ]
+}
