@@ -213,7 +213,7 @@ def masker(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]:
     挟まった書式は伏せた後も残し、開く書式を「［定義の値］」の前、閉じる書式とコメントを後ろに置く。残すタグは
     名前と属性の名前を変えず、属性の値とコメントの中を同じ規則で伏せる。名前が伏せる値に当たる属性は属性ごと除く。
     動かした書式が同じ記号で隣と接するときは、空白を 1 つ挟んで区切りがつながらないようにする（`_joined`）。
-    書式の並びは後戻りせずに読むので、伏せる時間は文の長さに比例する（`_gap`）。
+    書式の並びは後戻りせずに読むので、伏せる時間は文の長さに比例する（`_between`）。
     前後の区切りは、どれか 1 つの読み方（文字どおり・Markdown・URL）で区切りになれば区切りとみなす。
     リンク先・画像・表・HTML・コードの中を区別しないので、コードの中の `sample&#95;role` のように表示では値に
     ならない書き方も伏せる。英字の大小は区別しない。値がホスト名かアカウント名かは定義から分からず、どこに
@@ -222,48 +222,58 @@ def masker(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]:
     found = sorted({v for v in values if v}, key=lambda v: (-len(v), v))
     if not found:
         return list
+    return _Masker(_pattern(found)).mask
+
+
+def _pattern(found: Sequence[str]) -> re.Pattern[str]:
+    """`found` の値のどれかに、表示が同じになる書き方ごと当たる式。"""
     # 一致の始まりになれる文字（値の先頭の文字と、書き換えの始まりの `\`・`&`・`%`）で先に絞り、後読みを打つ位置を減らす
     heads = "".join(sorted({c for v in found for c in (v[0], v[0].lower(), v[0].upper())} | set("\\&%")))
     # 値の文字の間はグループで取る。値そのものの `~` などと、間に挟まった書式を式が区別する
-    body = "|".join(_spelled(v[0]) + "".join(_gap(c) + _spelled(c) for c in v[1:]) for v in found)
-    pattern = re.compile(f"(?=[{re.escape(heads)}]){_LEFT}(?:{body}){_RIGHT}", re.IGNORECASE)
+    body = "|".join(_spelled(v[0]) + "".join(_between(c) + _spelled(c) for c in v[1:]) for v in found)
+    return re.compile(f"(?=[{re.escape(heads)}]){_LEFT}(?:{body}){_RIGHT}", re.IGNORECASE)
 
-    def one(text: str) -> str:
+
+class _Masker:
+    """1 つの式で文を伏せる。挟まった書式は残し、残すタグとコメントの中も同じ式で伏せる。"""
+
+    def __init__(self, pattern: re.Pattern[str]) -> None:
+        self.pattern = pattern
+
+    def mask(self, texts: Sequence[str]) -> list[str]:
+        return [self.one(t) for t in texts]
+
+    def one(self, text: str) -> str:
         probe = _closable(text)
         marks = _Marks(text)
         pieces: list[str] = []
         done = 0
-        for m in pattern.finditer(probe):
+        for m in self.pattern.finditer(probe):
             opens: list[str] = []
             closes: list[str] = []
             for a, b in m.regs[1:]:
                 for mark in _MARK.finditer(probe, a, b) if a < b else ():
-                    (opens if marks.opening(mark) else closes).append(kept(text[mark.start() : mark.end()]))
+                    (opens if marks.opening(mark) else closes).append(self.kept(text[mark.start() : mark.end()]))
             pieces += [text[done : m.start()], "".join(opens), MASKED, "".join(closes)]
             done = m.end()
         return _joined([*pieces, text[done:]])
 
-    def kept(mark: str) -> str:
+    def kept(self, mark: str) -> str:
         # コメントは中を伏せる。タグは名前と属性の名前を残し、属性の値だけを伏せる。名前が伏せる値に当たる属性は、
         # 名前を書き換えるとタグが壊れるので、属性ごと除く。タグの名前が当たれば、タグごと除く
         if mark.startswith("<!"):
-            return one(mark)
+            return self.one(mark)
         if mark.startswith("<"):
             name = _TAG_NAME.match(mark)
-            if name is None or one(name[1]) != name[1]:
+            if name is None or self.one(name[1]) != name[1]:
                 return ""
-            return name[0] + _ATTRIBUTE.sub(attribute, mark[name.end() :])
+            return name[0] + _ATTRIBUTE.sub(self.attribute, mark[name.end() :])
         return mark
 
-    def attribute(a: re.Match[str]) -> str:
-        if one(a[2]) != a[2]:
+    def attribute(self, a: re.Match[str]) -> str:
+        if self.one(a[2]) != a[2]:
             return ""
-        return a[0] if a[4] is None else a[1] + a[2] + a[3] + one(a[4])
-
-    def mask(texts: Sequence[str]) -> list[str]:
-        return [one(t) for t in texts]
-
-    return mask
+        return a[0] if a[4] is None else a[1] + a[2] + a[3] + self.one(a[4])
 
 
 def mask_private(texts: Sequence[str], values: Sequence[str]) -> list[str]:
@@ -397,11 +407,11 @@ _ATTRIBUTE = re.compile(rf"(\s+)({html_re.attr_name})(?:(\s*=\s*)({html_re.attr_
 
 
 @functools.cache
-def _gap(char: str) -> str:
+def _between(char: str) -> str:
     """値の文字 `char` の前に挟まってよい書式の並びを、グループ 1 つで取る式。
 
     並びは後戻りせずに読み切る（`*+`）。値と書式の境目を何通りも試すと、値に `~` などがあるとき、同じ記号の並びを
-    開始位置ごとに読み直して時間が並びの長さの 2 乗に比例する。読み切っても値の文字を取り込まないように、`char` と
+    開始位置ごとに読み直して時間が並びの長さの 2 乗に比例する。読み切っても値の文字を書式として読まないように、`char` と
     同じ記号（`*`・`~`・`` ` ``）と、`char` が `<` ならタグとコメントを、この並びから外す。値の `~` は、記号の並びの
     最初の `~` で読み、残りは次の文字の前の並びが書式として取る。
     """
