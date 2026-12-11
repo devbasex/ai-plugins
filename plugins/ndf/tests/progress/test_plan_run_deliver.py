@@ -638,7 +638,7 @@ def test_5151_an_attempt_the_wrapper_took_but_has_not_settled_is_in_flight(opene
     import dataclasses
 
     from ndf.domains.relay import leave_probe as relay_probe
-    from ndf.domains.relay import registry, signals
+    from ndf.domains.relay import registry, signals_attempts
 
     directory = tmp_path / "wrapper"
     directory.mkdir()
@@ -649,11 +649,11 @@ def test_5151_an_attempt_the_wrapper_took_but_has_not_settled_is_in_flight(opene
     act = _reserved(opened, leaving, route="deliver")
     attempt = "0123456789abcdef0123456789abcdef"
     registry.write_state(directory, {"pid": 10, registry.CHILD_PID: None, registry.TAKING: {"tool_use_id": "t-1", "attempt": attempt}})
-    signals.write_attempt(directory, "t-1", attempt, "taken")
+    signals_attempts.write_attempt(directory, "t-1", attempt, "taken")
     got = leaving.step(act)
     assert got["waiting"] == {"reason": "in-flight"} and leaving.seen["answer"] == [] and leaving.seen["replace"] == []
     # ラッパーが結果 `entered` を書けば受領として記録し、何も打たない
-    signals.write_answer_result(directory, "t-1", "entered", "", attempt)
+    signals_attempts.write_answer_result(directory, "t-1", "entered", "", attempt)
     done = leaving.step(act)
     assert done["ok"] is True and done["sent"] is False and leaving.seen["answer"] == [] and leaving.seen["replace"] == []
     assert _events(opened, leaving.pid, "answer_delivered") == [{"via": "reconcile"}]

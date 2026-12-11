@@ -49,6 +49,7 @@ from ndf.domains.relay import (
     registry,
     session_env,
     signals,
+    signals_attempts,
     stop_signal,
     switch_decide,
     wrapper_fetch,
@@ -903,7 +904,7 @@ class Wrapper(AgainSteps, GuardSteps, AuthSteps, StopSteps, LaunchSteps, FetchSt
                 "reason": reason,
                 "stall": stall,
                 "answer_features": list(
-                    signals.ANSWER_FEATURES
+                    signals_attempts.ANSWER_FEATURES
                 ),  # 回答の要求の項目への対応（`ndf relay answer --require-cache` が書く前に読む。#5151）
                 "section": sec.number if sec else None,
                 registry.CHILD_PID: child_pid,  # 今の子のプロセス（待機を出る手が、予約の後に起動した子かを見分ける。#5151）

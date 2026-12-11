@@ -584,10 +584,10 @@ def test_to_wrapper_reads_the_attempt_of_a_pending_answer_from_the_relay_cli_out
 @pytest.mark.parametrize("outcome", ["withdrawn", "taken", "settled", "busy"])
 def test_withdraw_reads_the_outcome_from_the_relay_cli_output(outcome, monkeypatch, tmp_path, capsys):
     from ndf.domains.relay import cli as relay_cli
-    from ndf.domains.relay import signals
+    from ndf.domains.relay import signals_attempts
 
-    monkeypatch.setattr(relay_cli, "_answer_features", lambda directory: [signals.WITHDRAW])
-    monkeypatch.setattr(signals, "withdraw_answer", lambda directory, tool_use_id, attempt, wait: outcome)
+    monkeypatch.setattr(relay_cli, "_answer_features", lambda directory: [signals_attempts.WITHDRAW])
+    monkeypatch.setattr(signals_attempts, "withdraw_answer", lambda directory, tool_use_id, attempt, wait: outcome)
     relay_cli._withdraw_request(tmp_path, "t-1", _ATTEMPT)
     printed = capsys.readouterr().out
     assert deliver.withdraw_attempt(_WRAPPER, "t-1", _ATTEMPT, _Runner(stdout=printed)) == outcome

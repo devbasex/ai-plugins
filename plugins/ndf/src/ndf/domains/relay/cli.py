@@ -63,6 +63,7 @@ from ndf.domains.relay import (
     seats,
     session_env,
     signals,
+    signals_attempts,
     signals_denial,
     stop_signal,
     switch_decide,
@@ -171,7 +172,7 @@ def _answer(args: argparse.Namespace) -> int:
         )
     attempt = uuid.uuid4().hex
     deadline = time.monotonic() + limits.value("relay.lanes-ask", "answer_seconds")
-    written = signals.write_answer(directory, tid, args.line, max(0.0, deadline - time.monotonic()), attempt, args.require_cache)
+    written = signals_attempts.write_answer(directory, tid, args.line, max(0.0, deadline - time.monotonic()), attempt, args.require_cache)
     if written == "no_question":
         return result.emit(result.stopped(TOOL, "no_question", f"ラッパー {args.name} で質問 {tid} が開いていない"))
     not_written = {"busy": "質問のファイルの排他を取れず", "stale": "前の回答の結果を消せず"}
@@ -211,16 +212,16 @@ def _withdraw_request(directory: Path, tool_use_id: str, attempt: str) -> int:
     取り下げに対応しない古いラッパー（`answer_features` に `withdraw` が無い）は、要求を読んだ後に排他の中で要求が残っているかを
     確かめずに入力する。要求を消しても入力を止められないので、要求に触れずに `unsupported` で断る（入力されたかは未確定のまま）。
     """
-    if not signals.valid_attempt(attempt):
+    if not signals_attempts.valid_attempt(attempt):
         return result.emit(result.stopped(TOOL, "invalid", f"試行の ID の形が違う: {attempt}"))
-    if signals.WITHDRAW not in _answer_features(directory):
+    if signals_attempts.WITHDRAW not in _answer_features(directory):
         return result.emit(
             result.stopped(
                 TOOL, result.UNSUPPORTED, f"ラッパーが取り下げに対応していない。試行 {attempt} の要求は消しておらず、入力されたかは未確定"
             )
         )
     wait = limits.value("relay.lanes-ask", "answer_seconds")
-    got = signals.withdraw_answer(directory, tool_use_id, attempt, wait)
+    got = signals_attempts.withdraw_answer(directory, tool_use_id, attempt, wait)
     if got == "busy":
         return result.emit(
             result.stopped(
@@ -229,7 +230,7 @@ def _withdraw_request(directory: Path, tool_use_id: str, attempt: str) -> int:
                 f"試行 {attempt} の取り下げの排他を取れないか、取り下げを記録できなかった（要求は消していない）。もう一度実行する",
             )
         )
-    return result.emit(result.result(TOOL, result.OK, f"試行 {attempt} の取り下げ: {got}", metrics={signals.WITHDRAW: got}))
+    return result.emit(result.result(TOOL, result.OK, f"試行 {attempt} の取り下げ: {got}", metrics={signals_attempts.WITHDRAW: got}))
 
 
 def _denials_reset(args: argparse.Namespace) -> int:
@@ -258,7 +259,7 @@ def _wait_result(directory: Path, tool_use_id: str, attempt: str, deadline: floa
     """
     tick = limits.value("relay.tick", "interval")
     while True:
-        got = signals.attempt_result(directory, tool_use_id, attempt)
+        got = signals_attempts.attempt_result(directory, tool_use_id, attempt)
         if got is not None:
             return got
         if legacy:

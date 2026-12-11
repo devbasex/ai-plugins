@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 import pytest
-from ndf.domains.relay import signals, wrapper_answer
+from ndf.domains.relay import signals, signals_attempts, wrapper_answer
 from relay_children import rows_of
 
 ATTEMPT = "a" * 32
@@ -21,7 +21,7 @@ def _written(p):
     """`answer-result.json`・試行の SSOT・`log.jsonl` の answer_result の行。"""
     got = signals.read_answer_result(p.w.dir)
     result = None if got is None else (got["tool_use_id"], got["result"], got["detail"], got["attempt"])
-    ssot = signals.attempt_result(p.w.dir, "Q", ATTEMPT)
+    ssot = signals_attempts.attempt_result(p.w.dir, "Q", ATTEMPT)
     ssot = None if ssot is None else (ssot["result"], ssot["detail"])
     rows = [(r["tool_use_id"], r["result"], r["reason"], r["attempt"]) for r in rows_of(p.w, "answer_result")]
     return result, ssot, rows
@@ -119,7 +119,7 @@ def test_an_answer_without_an_attempt_writes_only_the_result_file(patrol):
     got = signals.read_answer_result(p.w.dir)
     assert (got["tool_use_id"], got["result"], got["attempt"]) == ("Q", "entered", None)
     assert [r["attempt"] for r in rows_of(p.w, "answer_result")] == [None]
-    assert not (p.w.dir / signals.ANSWER_ATTEMPTS_DIR / f"{ATTEMPT}.json").exists()
+    assert not (p.w.dir / signals_attempts.ANSWER_ATTEMPTS_DIR / f"{ATTEMPT}.json").exists()
 
 
 def test_the_answer_is_settled_once(patrol):
@@ -137,7 +137,7 @@ def test_answering_is_cleared_even_when_the_result_cannot_be_written(patrol, mon
     # SSOT を書けなくても（`_answer_result` が偽でも）answering は消し、log.jsonl の行は残す
     p = patrol()
     _answering(p)
-    monkeypatch.setattr(signals, "write_answer_result", lambda *args, **kwargs: False)
+    monkeypatch.setattr(signals_attempts, "write_answer_result", lambda *args, **kwargs: False)
     p.w._note_answer(p.sec, False)
     assert p.sec.answering is None
     assert [(r["result"], r["reason"]) for r in rows_of(p.w, "answer_result")] == [("failed", wrapper_answer.ENDED_EARLY)]

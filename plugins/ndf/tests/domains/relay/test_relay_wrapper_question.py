@@ -16,6 +16,7 @@ from ndf.domains.relay import (
     accounts,
     registry,
     signals,
+    signals_attempts,
     signals_denial,
     stop_signal,
     switch_decide,
@@ -372,7 +373,7 @@ class AnsweredChild(AskingChild):
         at, tid, line = self.answer
         alive = super().isalive()
         if self.polls == at and self.wrote is None:
-            self.wrote = signals.write_answer(self.where[0], tid, line, 0.1, "a1")
+            self.wrote = signals_attempts.write_answer(self.where[0], tid, line, 0.1, "a1")
         return alive
 
 
@@ -427,7 +428,7 @@ def test_an_answer_is_kept_while_the_stop_lock_is_held(patrol, hold_lock):
     # 子を止める排他を質問の hook が持っていれば、answer.json を残して次の見回りで止め直す
     p = patrol()
     open_question(p)
-    assert signals.write_answer(p.w.dir, "Q", "回答", 0.1, "a1") == "written"
+    assert signals_attempts.write_answer(p.w.dir, "Q", "回答", 0.1, "a1") == "written"
     fd = hold_lock(p.w.dir / signals.STOP_LOCK)
     try:
         assert p.look().kind == "answer"
@@ -477,13 +478,13 @@ def test_an_answer_dropped_by_a_child_that_must_end_is_failed(patrol):
 def test_write_answer_needs_the_same_open_question_and_clears_a_failed_result(tmp_path):
     d = tmp_path / "w"
     d.mkdir()
-    assert signals.write_answer(d, "Q", "回答", 0.1, "a1") == "no_question"
+    assert signals_attempts.write_answer(d, "Q", "回答", 0.1, "a1") == "no_question"
     payload = {"tool_use_id": "Q", "tool_input": {"questions": []}}
     assert signals.write_question(d / signals.QUESTION_FILE, "s", payload, 0.1)
-    assert signals.write_answer(d, "R", "回答", 0.1, "a1") == "no_question"
+    assert signals_attempts.write_answer(d, "R", "回答", 0.1, "a1") == "no_question"
     assert not (d / signals.ANSWER_FILE).exists()
-    assert signals.write_answer_result(d, "Q", "failed", "前の試行")
-    assert signals.write_answer(d, "Q", "回答", 0.1, "a1") == "written"
+    assert signals_attempts.write_answer_result(d, "Q", "failed", "前の試行")
+    assert signals_attempts.write_answer(d, "Q", "回答", 0.1, "a1") == "written"
     assert signals.read_answer_result(d) is None  # 前の試行の失敗を今の試行の結果として読まない
     got = signals.read_answer_signal(d)
     assert (got["tool_use_id"], got["line"]) == ("Q", "回答")

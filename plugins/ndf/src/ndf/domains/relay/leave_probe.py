@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import identity
-from ndf.domains.relay import hub, registry, signals
+from ndf.domains.relay import hub, registry, signals, signals_attempts
 from ndf.progress.plan import leave_probe as port
 
 
@@ -46,7 +46,7 @@ def _taking(taking: Any) -> Optional[tuple[str, str]]:
     if not isinstance(taking, dict):
         return None
     tool_use_id, attempt = taking.get("tool_use_id"), taking.get("attempt")
-    if not isinstance(tool_use_id, str) or not isinstance(attempt, str) or not signals.valid_attempt(attempt):
+    if not isinstance(tool_use_id, str) or not isinstance(attempt, str) or not signals_attempts.valid_attempt(attempt):
         return None
     return tool_use_id, attempt
 
@@ -57,7 +57,7 @@ def attempt_taken(wrapper: str, state: port.WrapperState) -> bool:
     if state.taking is None:
         return False
     directory = state.where if isinstance(state.where, Path) else wrapper_directory(wrapper)
-    return signals.attempt_state(directory, *state.taking) == "taken"
+    return signals_attempts.attempt_state(directory, *state.taking) == "taken"
 
 
 def pending_answer_request(wrapper: str) -> Optional[dict[str, Any]]:
@@ -67,7 +67,7 @@ def pending_answer_request(wrapper: str) -> Optional[dict[str, Any]]:
 
 def attempt_outcome(wrapper: str, tool_use_id: str, attempt: str) -> Optional[str]:
     """試行 `attempt` の回答の結果（`entered`・`failed`・`cache-expired`）。結果がまだ無ければ None。"""
-    got = signals.attempt_result(wrapper_directory(wrapper), tool_use_id, attempt)
+    got = signals_attempts.attempt_result(wrapper_directory(wrapper), tool_use_id, attempt)
     return None if got is None else str(got["result"])
 
 

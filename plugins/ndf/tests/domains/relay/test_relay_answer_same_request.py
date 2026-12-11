@@ -1,6 +1,6 @@
 """`answer.json` が「同じ質問・同じ試行の要求」かの比べ方（I-003 の前に今の振る舞いを固定する）。
 
-ラッパーの `_request_kept`・`_settle_locked` と `signals.withdraw_answer` は、どれも `answer.json` の `tool_use_id` と
+ラッパーの `_request_kept`・`_settle_locked` と `signals_attempts.withdraw_answer` は、どれも `answer.json` の `tool_use_id` と
 `attempt` を、手元の質問の ID と試行の ID に比べる。試行の ID が無い要求（古い CLI が書いた要求）は `attempt` を None と読む。
 3 か所で一致の判定が同じであることを、同じ組み合わせの表で確かめる。
 """
@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.relay import signals
+from ndf.domains.relay import signals, signals_attempts
 
 _MISSING = object()
 
@@ -77,20 +77,22 @@ def test_settle_locked_drops_and_settles_only_the_same_request(patrol, file_qid,
         assert result is not None
         assert (result["tool_use_id"], result["result"], result["attempt"]) == (qid, "failed", attempt)
         if attempt is not None:  # 試行の ID が無い要求は SSOT を書かない
-            assert signals.attempt_state(p.w.dir, qid, attempt) == "failed"
+            assert signals_attempts.attempt_state(p.w.dir, qid, attempt) == "failed"
         else:
-            assert not (p.w.dir / signals.ANSWER_ATTEMPTS_DIR).exists() or not list((p.w.dir / signals.ANSWER_ATTEMPTS_DIR).iterdir())
+            assert not (p.w.dir / signals_attempts.ANSWER_ATTEMPTS_DIR).exists() or not list(
+                (p.w.dir / signals_attempts.ANSWER_ATTEMPTS_DIR).iterdir()
+            )
     else:
         assert signals.read_answer_signal(p.w.dir) == before
         assert signals.read_answer_result(p.w.dir) is None
         if attempt is not None:
-            assert signals.attempt_state(p.w.dir, qid, attempt) is None
+            assert signals_attempts.attempt_state(p.w.dir, qid, attempt) is None
 
 
 def test_settle_locked_does_nothing_without_a_request(patrol):
     p = patrol()
     p.w._settle_locked("Q", "failed", "閉じた", "a1")
-    assert signals.read_answer_result(p.w.dir) is None and signals.attempt_state(p.w.dir, "Q", "a1") is None
+    assert signals.read_answer_result(p.w.dir) is None and signals_attempts.attempt_state(p.w.dir, "Q", "a1") is None
 
 
 @pytest.mark.parametrize("file_qid, file_attempt, qid, attempt, same", CASES)
@@ -98,13 +100,13 @@ def test_withdraw_answer_drops_only_the_same_request(tmp_path, file_qid, file_at
     d = tmp_path / "w"
     d.mkdir()
     before = _request(d, file_qid, file_attempt)
-    assert signals.withdraw_answer(d, qid, attempt, 0.1) == "withdrawn"
+    assert signals_attempts.withdraw_answer(d, qid, attempt, 0.1) == "withdrawn"
     if same:  # 同じ要求は取り下げを SSOT に記録してから消す
         assert not (d / signals.ANSWER_FILE).exists()
-        assert signals.attempt_state(d, qid, attempt) == "withdrawn"
+        assert signals_attempts.attempt_state(d, qid, attempt) == "withdrawn"
     else:  # SSOT が無く同じ要求も無い試行は、記録せずに withdrawn を返し、別の要求を消さない
         assert signals.read_answer_signal(d) == before
-        assert signals.attempt_state(d, qid, attempt) is None
+        assert signals_attempts.attempt_state(d, qid, attempt) is None
 
 
 @pytest.mark.parametrize("file_qid, file_attempt, qid, attempt, same", CASES)
@@ -113,12 +115,12 @@ def test_withdraw_answer_with_an_unreadable_record_depends_on_the_same_request(t
     d = tmp_path / "w"
     d.mkdir()
     before = _request(d, file_qid, file_attempt)
-    path = d / signals.ANSWER_ATTEMPTS_DIR / f"{attempt}.json"
+    path = d / signals_attempts.ANSWER_ATTEMPTS_DIR / f"{attempt}.json"
     path.parent.mkdir(exist_ok=True)
     path.write_text("{", encoding="utf-8")
-    got = signals.withdraw_answer(d, qid, attempt, 0.1)
+    got = signals_attempts.withdraw_answer(d, qid, attempt, 0.1)
     if same:
         assert got == "withdrawn" and not (d / signals.ANSWER_FILE).exists()
-        assert signals.attempt_state(d, qid, attempt) == "withdrawn"
+        assert signals_attempts.attempt_state(d, qid, attempt) == "withdrawn"
     else:
         assert got == "taken" and signals.read_answer_signal(d) == before

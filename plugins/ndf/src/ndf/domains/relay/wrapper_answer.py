@@ -14,7 +14,7 @@ from typing import Any, Callable, Mapping, Optional
 
 from ndf.adapters import transcript
 from ndf.contracts import limits
-from ndf.domains.relay import keep_cache, launch_target, signals, switch_decide
+from ndf.domains.relay import keep_cache, launch_target, signals, signals_attempts, switch_decide
 from ndf.domains.relay.launch_target import Choice
 from ndf.domains.relay.wrapper_launch import Ended
 
@@ -80,7 +80,7 @@ class AnswerSteps:
         """
         if not signals.same_request(signals.read_answer_signal(self.dir), tool_use_id, attempt):
             return
-        drawn = signals.answer_withdrawn(self.dir, tool_use_id, attempt)
+        drawn = signals_attempts.answer_withdrawn(self.dir, tool_use_id, attempt)
         if drawn is None:
             return
         if not drawn and not self._answer_result(tool_use_id, result, detail, attempt):
@@ -89,7 +89,7 @@ class AnswerSteps:
 
     def _answer_result(self, tool_use_id: str, result: str, detail: str, attempt: Optional[str] = None) -> bool:
         """回答の結果を要求と同じ試行の ID で試行の SSOT・`answer-result.json`・`log.jsonl` に書く。SSOT を書けなければ偽。"""
-        wrote = signals.write_answer_result(self.dir, tool_use_id, result, detail, attempt)
+        wrote = signals_attempts.write_answer_result(self.dir, tool_use_id, result, detail, attempt)
         self._log({"kind": "answer_result", "tool_use_id": tool_use_id, "result": result, "reason": detail, "attempt": attempt})
         return wrote
 
@@ -167,7 +167,7 @@ class AnswerSteps:
         try:
             # 待機を出る手が、試行の SSOT をすべて読まずに処理中の回答を見つけるよう、状態（`wrapper.json`）にも書く（#5151）
             self._note_taking(tool_use_id, attempt)
-            signals.write_attempt(self.dir, tool_use_id, attempt, "taken")
+            signals_attempts.write_attempt(self.dir, tool_use_id, attempt, "taken")
         except OSError:  # noqa: NDF401 ファイル: 書けなければ要求を残し、次の見回りで取り直す
             return False
         return True
@@ -180,7 +180,7 @@ class AnswerSteps:
         """
         if not signals.same_request(signals.read_answer_signal(self.dir), asked["tool_use_id"], asked.get("attempt")):
             return "withdrawn"
-        drawn = signals.answer_withdrawn(self.dir, asked["tool_use_id"], asked.get("attempt"))
+        drawn = signals_attempts.answer_withdrawn(self.dir, asked["tool_use_id"], asked.get("attempt"))
         if drawn is None:
             return "unknown"
         if drawn:
@@ -193,7 +193,7 @@ class AnswerSteps:
         前の実行が要求を取ったまま結果を書かずに終わった試行は、この実行の状態の `taking` に無いので、待機を出る手は処理中と読まない（#5151）。"""
         with signals.held(self.dir / signals.STOP_LOCK, float(limits.value("hook.ask-forward", "seconds"))) as got:
             if got:
-                signals.forget_withdrawn(self.dir)
+                signals_attempts.forget_withdrawn(self.dir)
 
     def _note_answer(self, sec: Section, alive: bool) -> None:
         """回答の 1 行で続けた子が 1 行を受けたら `entered` を、受ける前に止まるか終われば `failed` を書く。

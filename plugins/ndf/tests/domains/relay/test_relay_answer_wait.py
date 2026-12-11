@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from ndf import identity
 from ndf.contracts import limits
-from ndf.domains.relay import cli, registry, signals, wrapper
+from ndf.domains.relay import cli, registry, signals, signals_attempts, wrapper
 from relay_children import open_question
 
 # --- 返送の直前のキャッシュの確かめと試行の ID（#5151 の Task 10） ---
@@ -37,7 +37,7 @@ def _record_reply(p, at: float, **usage) -> None:
 
 def _ask(p, attempt: str = "a1", require_cache: bool = True) -> None:
     open_question(p)
-    assert signals.write_answer(p.w.dir, "Q", "回答", 0.1, attempt, require_cache) == "written"
+    assert signals_attempts.write_answer(p.w.dir, "Q", "回答", 0.1, attempt, require_cache) == "written"
     p.w.wall = wrapper.WallClock(now=lambda: NOW)
 
 
@@ -46,15 +46,15 @@ def test_write_answer_carries_the_attempt_and_require_cache_and_keeps_only_an_en
     d.mkdir()
     payload = {"tool_use_id": "Q", "tool_input": {"questions": []}}
     assert signals.write_question(d / signals.QUESTION_FILE, "s", payload, 0.1)
-    assert signals.write_answer(d, "Q", "回答", 0.1, "a1", True) == "written"
+    assert signals_attempts.write_answer(d, "Q", "回答", 0.1, "a1", True) == "written"
     got = signals.read_answer_signal(d)
     assert (got["attempt"], got["require_cache"]) == ("a1", True)
-    assert signals.write_answer_result(d, "Q", "cache-expired", "失効", "a1")
-    assert signals.write_answer(d, "Q", "回答", 0.1, "a2") == "written"
+    assert signals_attempts.write_answer_result(d, "Q", "cache-expired", "失効", "a1")
+    assert signals_attempts.write_answer(d, "Q", "回答", 0.1, "a2") == "written"
     assert signals.read_answer_result(d) is None  # cache-expired の後の要求は、前の結果を消して書く
     assert signals.read_answer_signal(d)["require_cache"] is False
-    assert signals.write_answer_result(d, "Q", "entered", "", "a2")
-    assert signals.write_answer(d, "Q", "回答", 0.1, "a3") == "written"
+    assert signals_attempts.write_answer_result(d, "Q", "entered", "", "a2")
+    assert signals_attempts.write_answer(d, "Q", "回答", 0.1, "a3") == "written"
     assert signals.read_answer_result(d)["attempt"] == "a2"  # entered は残す
 
 
@@ -122,7 +122,7 @@ def test_a_request_withdrawn_after_it_was_read_does_not_stop_the_child(patrol):
     _record_reply(p, NOW - 100, w1h=300)
     _ask(p, "a1")
     drawn = []
-    p.look(between=lambda: drawn.append(signals.withdraw_answer(p.w.dir, "Q", "a1", 0.1)))
+    p.look(between=lambda: drawn.append(signals_attempts.withdraw_answer(p.w.dir, "Q", "a1", 0.1)))
     assert drawn == ["withdrawn"]
     assert len(p.spawn.calls) == 1 and p.sec.child.alive and signals.read_answer_result(p.w.dir) is None
 
@@ -132,23 +132,25 @@ def test_withdraw_answer_tells_withdrawn_settled_taken_and_busy(tmp_path, hold_l
     d.mkdir()
     payload = {"tool_use_id": "Q", "tool_input": {"questions": []}}
     assert signals.write_question(d / signals.QUESTION_FILE, "s", payload, 0.1)
-    assert signals.write_answer(d, "Q", "回答", 0.1, "a1") == "written"
-    assert signals.withdraw_answer(d, "Q", "other", 0.1) == "withdrawn"  # 取られていない試行は入力されない。別の試行の要求は消さない
+    assert signals_attempts.write_answer(d, "Q", "回答", 0.1, "a1") == "written"
+    assert (
+        signals_attempts.withdraw_answer(d, "Q", "other", 0.1) == "withdrawn"
+    )  # 取られていない試行は入力されない。別の試行の要求は消さない
     assert (d / signals.ANSWER_FILE).exists()
     fd = hold_lock(d / signals.STOP_LOCK)
     try:
-        assert signals.withdraw_answer(d, "Q", "a1", 0.0) == "busy"
+        assert signals_attempts.withdraw_answer(d, "Q", "a1", 0.0) == "busy"
     finally:
         os.close(fd)
-    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn" and not (d / signals.ANSWER_FILE).exists()
-    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # もう一度実行しても取り下げた結果を返す
-    assert signals.write_answer(d, "Q", "回答", 0.1, "a2") == "written"
-    assert signals.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # 次の試行の要求を書いた後も変わらない
-    signals.write_attempt(d, "Q", "a2", "taken")  # ラッパーが要求を取った後（SSOT に taken を書いてから要求を消す）
+    assert signals_attempts.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn" and not (d / signals.ANSWER_FILE).exists()
+    assert signals_attempts.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # もう一度実行しても取り下げた結果を返す
+    assert signals_attempts.write_answer(d, "Q", "回答", 0.1, "a2") == "written"
+    assert signals_attempts.withdraw_answer(d, "Q", "a1", 0.1) == "withdrawn"  # 次の試行の要求を書いた後も変わらない
+    signals_attempts.write_attempt(d, "Q", "a2", "taken")  # ラッパーが要求を取った後（SSOT に taken を書いてから要求を消す）
     (d / signals.ANSWER_FILE).unlink()
-    assert signals.withdraw_answer(d, "Q", "a2", 0.1) == "taken"
-    assert signals.write_answer_result(d, "Q", "failed", "x", "a2")
-    assert signals.withdraw_answer(d, "Q", "a2", 0.1) == "settled"
+    assert signals_attempts.withdraw_answer(d, "Q", "a2", 0.1) == "taken"
+    assert signals_attempts.write_answer_result(d, "Q", "failed", "x", "a2")
+    assert signals_attempts.withdraw_answer(d, "Q", "a2", 0.1) == "settled"
 
 
 def test_the_wrapper_state_names_the_answer_features(patrol):
@@ -181,7 +183,7 @@ def _wrapper_replies(monkeypatch, d: Path, result: str) -> None:
 
     def reply(seconds):
         got = signals.read_answer_signal(d)
-        assert signals.write_answer_result(d, "Q", result, "d", got["attempt"])
+        assert signals_attempts.write_answer_result(d, "Q", result, "d", got["attempt"])
 
     monkeypatch.setattr(cli.time, "sleep", reply)
 
@@ -213,13 +215,13 @@ def test_require_cache_to_a_broken_state_file_is_unsupported(asked_wrapper, caps
 def test_require_cache_is_written_into_the_request_and_cache_expired_is_returned(asked_wrapper, monkeypatch, capsys, last_result):
     _wrapper_state(asked_wrapper, answer_features=["attempt", "require_cache", "withdraw"])
     seen = []
-    real = signals.write_answer
+    real = signals_attempts.write_answer
 
     def spy(*args):
         seen.append(args[4:])
         return real(*args)
 
-    monkeypatch.setattr(cli.signals, "write_answer", spy)
+    monkeypatch.setattr(cli.signals_attempts, "write_answer", spy)
     _wrapper_replies(monkeypatch, asked_wrapper, "cache-expired")
     assert cli.main([*ASK, "--require-cache"]) != 0
     assert last_result(capsys.readouterr().out)["cause"]["kind"] == "cache_expired"
@@ -227,7 +229,7 @@ def test_require_cache_is_written_into_the_request_and_cache_expired_is_returned
 
 
 def test_a_plain_answer_right_after_cache_expired_waits_for_its_own_attempt(asked_wrapper, monkeypatch, capsys, last_result):
-    assert signals.write_answer_result(asked_wrapper, "Q", "cache-expired", "前の試行", "old")
+    assert signals_attempts.write_answer_result(asked_wrapper, "Q", "cache-expired", "前の試行", "old")
     _wrapper_replies(monkeypatch, asked_wrapper, "entered")
     assert cli.main(ASK) == 0
     assert last_result(capsys.readouterr().out)["status"] == "ok"
@@ -235,20 +237,20 @@ def test_a_plain_answer_right_after_cache_expired_waits_for_its_own_attempt(aske
 
 def test_a_result_of_another_attempt_is_not_read_as_this_result(asked_wrapper, monkeypatch, capsys, last_result):
     _no_wait(monkeypatch)
-    real = signals.write_answer
+    real = signals_attempts.write_answer
 
     def write_then_foreign(*args):
         got = real(*args)
-        assert signals.write_answer_result(asked_wrapper, "Q", "entered", "", "someone-else")
+        assert signals_attempts.write_answer_result(asked_wrapper, "Q", "entered", "", "someone-else")
         return got
 
-    monkeypatch.setattr(cli.signals, "write_answer", write_then_foreign)
+    monkeypatch.setattr(cli.signals_attempts, "write_answer", write_then_foreign)
     assert cli.main(ASK) != 0
     out = last_result(capsys.readouterr().out)
     assert out["cause"]["kind"] == "pending" and len(out["cause"]["instance"]) == 32
 
 
-@pytest.mark.parametrize("features", [list(signals.ANSWER_FEATURES), None], ids=["new", "old"])
+@pytest.mark.parametrize("features", [list(signals_attempts.ANSWER_FEATURES), None], ids=["new", "old"])
 def test_withdraw_removes_a_pending_request_only_on_a_wrapper_that_supports_it(asked_wrapper, monkeypatch, capsys, last_result, features):
     if features is not None:
         _wrapper_state(asked_wrapper, answer_features=features)
@@ -270,7 +272,7 @@ def test_cache_expired_does_not_drop_a_request_of_the_next_attempt(patrol):
 
     def then_next(sec, tool_use_id):
         got = real(sec, tool_use_id)
-        assert signals.write_answer(p.w.dir, "Q", "回答", 0.1, "a2") == "written"
+        assert signals_attempts.write_answer(p.w.dir, "Q", "回答", 0.1, "a2") == "written"
         return got
 
     p.w._stop_for_answer = then_next
@@ -282,7 +284,7 @@ def test_a_closed_question_drops_only_the_request_of_the_same_attempt(patrol):
     p = patrol()
     _ask(p, "a1", require_cache=False)
     p.sec.answer = signals.read_answer_signal(p.w.dir)
-    assert signals.write_answer(p.w.dir, "Q", "回答", 0.1, "a2") == "written"
+    assert signals_attempts.write_answer(p.w.dir, "Q", "回答", 0.1, "a2") == "written"
     assert p.w._stop_for_answer(p.sec, "Q") == "withdrawn"  # 読んだ試行の要求は別の試行へ替わった
     assert signals.read_answer_signal(p.w.dir)["attempt"] == "a2"
     p.w._answer_failed("Q", "閉じた", "a1")
@@ -290,26 +292,26 @@ def test_a_closed_question_drops_only_the_request_of_the_same_attempt(patrol):
 
 
 def test_an_answer_that_could_not_take_the_lock_is_transient_without_an_attempt(asked_wrapper, monkeypatch, capsys, last_result):
-    monkeypatch.setattr(cli.signals, "write_answer", lambda *args: "busy")
+    monkeypatch.setattr(cli.signals_attempts, "write_answer", lambda *args: "busy")
     assert cli.main(ASK) != 0
     out = last_result(capsys.readouterr().out)
     assert out["cause"]["kind"] == "transient" and not out["cause"].get("instance")
 
 
-@pytest.mark.parametrize("features, kind", [(None, "ok"), (list(signals.ANSWER_FEATURES), "pending")], ids=["old", "new"])
+@pytest.mark.parametrize("features, kind", [(None, "ok"), (list(signals_attempts.ANSWER_FEATURES), "pending")], ids=["old", "new"])
 def test_a_result_without_an_attempt_is_read_only_from_an_old_wrapper(asked_wrapper, monkeypatch, capsys, last_result, features, kind):
     # 試行の ID に対応しない旧いラッパー（answer_features が無い）は、結果に試行の ID を書かない
     if features is not None:
         _wrapper_state(asked_wrapper, answer_features=features)
     _no_wait(monkeypatch)
-    real = signals.write_answer
+    real = signals_attempts.write_answer
 
     def write_then_bare(*args):
         got = real(*args)
-        assert signals.write_answer_result(asked_wrapper, "Q", "entered", "", None)
+        assert signals_attempts.write_answer_result(asked_wrapper, "Q", "entered", "", None)
         return got
 
-    monkeypatch.setattr(cli.signals, "write_answer", write_then_bare)
+    monkeypatch.setattr(cli.signals_attempts, "write_answer", write_then_bare)
     cli.main(ASK)
     out = last_result(capsys.readouterr().out)
     assert (out["status"] if kind == "ok" else out["cause"]["kind"]) == kind
@@ -320,7 +322,7 @@ def test_an_old_wrapper_result_is_read_after_a_previous_result_could_not_be_drop
     asked_wrapper, monkeypatch, capsys, last_result, previous
 ):
     # 試行の ID に対応しない旧いラッパー（answer_features が無い）は、今回の結果も試行の ID 無しで書く
-    assert signals.write_answer_result(asked_wrapper, "Q", "failed", "前", previous)
+    assert signals_attempts.write_answer_result(asked_wrapper, "Q", "failed", "前", previous)
     real = signals.drop
 
     def fail(directory, name):
@@ -343,6 +345,6 @@ def _wrapper_replies_bare(monkeypatch, d: Path, result: str) -> None:
 
     def reply(seconds):
         assert signals.read_answer_signal(d) is not None
-        assert signals.write_answer_result(d, "Q", result, "d", None)
+        assert signals_attempts.write_answer_result(d, "Q", result, "d", None)
 
     monkeypatch.setattr(cli.time, "sleep", reply)
