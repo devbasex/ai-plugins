@@ -56,6 +56,7 @@
         "plugins/ndf/src/ndf/progress/gate/answering.py::_check_answer",
         "plugins/ndf/src/ndf/progress/gate/answering.py::_check_added",
         "plugins/ndf/src/ndf/progress/gate/answering.py::_drafts",
+        "plugins/ndf/src/ndf/progress/gate/answering.py::_needs_stopped_work",
         "plugins/ndf/tests/progress/test_add_design.py"
       ],
       "lines": 150,

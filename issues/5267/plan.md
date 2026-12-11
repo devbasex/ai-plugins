@@ -62,7 +62,7 @@
 ### Task 4: 追加の設計の質問への回答を照合して記録する
 
 - **対象ファイル:** `src/ndf/progress/gate/answering.py`、`tests/progress/test_add_design.py`
-- **変更内容:** `_matching_question` が `added_gate_id` の形の質問を読む。`_check_answer` は追加の質問を `_check_added` へ進め、元の設計承認ゲートの判定を通さない。`_check_added` は、回答した者が `human` であること・MVV 判定の省略と `organizer` の中継でないこと・許す引数・期限の内であること・元の承認の番号が質問の `base_seq` と同じことを確かめる。`_drafts` は追加の質問では、`payload.kind` を `ADDED_KIND` にした回答の事象 1 つだけを返す（承認でも却下でも開き直さない）
+- **変更内容:** `_matching_question` が `added_gate_id` の形の質問を読む。`_check_answer` は追加の質問を `_check_added` へ進め、元の設計承認ゲートの判定を通さない。`_check_added` は、承認でも却下でも、回答した者が `human` であること・MVV 判定の省略と `organizer` の中継でないこと・許す引数・提示した対象と資料（提示の記録と、回答の HEAD・資料の SHA-256・提示の識別子がそろい、`Target.differs` と `_check_presented` の両方が通ること）を確かめる。承認ではさらに、`add_design.refusal` を同じ PR の今の状態に当て直し（受け付けの期限を含む）、元の承認の番号が質問の `base_seq` と同じことを確かめる。却下には期限・元の承認の番号・`refusal` を当てない。`_drafts` は追加の質問では、`payload.kind` を `ADDED_KIND` にした回答の事象 1 つだけを返す（承認でも却下でも開き直さない）。`_needs_stopped_work` は追加の質問では偽を返し、作業中の却下も回答だけを記録する
 - **満たす受け入れ条件:** 無し（決定 1・決定 5・不変条件 I2）
 - **進め方:** 詳細設計書の `_check_answer` の単体テストの観点を失敗するテストにする → 通す最小の実装 → 整理
 
@@ -71,7 +71,7 @@
 - **対象ファイル:** `src/ndf/progress/add_import.py`（新設）、`src/ndf/progress/run.py`、`tests/progress/test_add_design.py`
 - **変更内容:** `import_pending`・`resume_prepared`・`blocker`・`merge_changes`・`merge_commit`・`push_merge` を置く。`blocker` と `resume_prepared` は元の承認を `base_seq` で比べる。`run.advance` が `run_lock` の後、`_drive` の前に `import_pending` を呼び、`run._start_once` が工程「デプロイ」の開始を `approval_lock` の中で書く
 - **満たす受け入れ条件:** 無し（決定 1・決定 5・不変条件 I1・I2。条件 5267:1 は Task 7 で満たす）
-- **進め方:** 設計書の「テスト設計」の決定 1・再開・デプロイとの境・マージの照合・元の承認の固定・同じ Issue・失効の行を失敗するテストにする → 通す最小の実装 → 整理。git は一時ディレクトリのリポジトリで動かし、GitHub は偽の `GitHub` にする
+- **進め方:** 設計書の「テスト設計」の決定 1・再開・デプロイとの境・マージの照合・元の承認の固定・同じ Issue・失効の行を失敗するテストにする → 通す最小の実装 → 整理。テストでは `Git` の接続口を偽物に差し替え、渡すコマンドの引数・返す出力・失敗（衝突・fast-forward でない push の拒否）を検査する。GitHub は偽の `GitHub` にする。`git merge-tree --write-tree`・`git commit-tree`・強制なしの push の実際の振る舞いはテストに入れず、実装の時に手元の一時リポジトリで 1 回確かめ、確かめたコマンドと結果を PR の本文に残す
 
 ### Task 6: 取り込みの後処理と、足した Issue のスプリントの PR への知らせ
 
@@ -131,7 +131,7 @@
 | リスク | 対処 |
 | --- | --- |
 | `src/ndf/progress/run.py`（983 行）と `units_invoke.py`（996 行）が、書き足すと 1,000 行の上限を超える | `run.py` には呼び出しと排他だけを書き、処理は `add_import.py`・`units_guard.py` に置く。`units_invoke.py` は Task 1 で関数を移して行数を空けてから、Task 7 で書き足す。それでも超えるときは、同じ単位の中で判定を `units_read.py` へ移す |
-| 取り込みのテストが git と GitHub の操作に依存して遅くなる | git は一時ディレクトリのリポジトリで動かし、GitHub は偽の `GitHub` にする。待ちと子のプロセスを使わない（`tdd-cycle` の決まり） |
+| 取り込みのテストが git と GitHub の操作に依存して遅くなる | `Git` の接続口と `GitHub` を偽物に差し替え、待ちと子のプロセスを使わない（`tdd-cycle` の決まり）。実際の git の振る舞いは、実装の時に手元で 1 回確かめて PR の本文に残す |
 
 ## 完了の定義
 
