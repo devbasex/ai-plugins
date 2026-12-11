@@ -285,7 +285,7 @@ def _popen_run(argv: Sequence[str], cwd: Path, log: IO[bytes]) -> Child:
     )
 
 
-def _open_in(conn: Any, pid: str, plan: str, body: dict[str, Any], reason: str) -> str:
+def _open_checked(conn: Any, pid: str, plan: str, body: dict[str, Any], reason: str) -> str:
     view, _ = lane.read_plan(conn, pid)
     body, note = keep_decide.checked_requests(plan, body, {k: r.lane for k, r in view.requests.items()})
     return table.open_request(conn, pid, body, f"{reason}。{note}" if note else reason, ACTOR, view=view)
@@ -297,21 +297,21 @@ def _open_run_down(where: plan_run.Where, plan: str, body: dict[str, Any], reaso
     """
     pid = table.plan_id(where.repo, plan)
     with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
-        return _open_in(conn, pid, plan, body, reason)
+        return _open_checked(conn, pid, plan, body, reason)
 
 
 def _replace_run_down(where: plan_run.Where, plan: str, key: str, body: dict[str, Any], reason: str) -> bool:
     """開いている知らせ `key` を閉じ、`body` の知らせを開き直す（1 つのトランザクション）。
 
-    `key` が既に閉じていれば（`start` を打ち直した）何もせず偽を返す。
+    `key` が既に閉じていれば（`start` が閉じた）何もせず偽を返す。
     """
     pid = table.plan_id(where.repo, plan)
     with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
         view, _ = lane.read_plan(conn, pid)
         if key not in {r.key for r in view.open_requests()}:
             return False
-        table.close_run_down(conn, pid, key, "実行記録を読み直せたので知らせ直す", ACTOR)
-        _open_in(conn, pid, plan, body, reason)
+        table._append(conn, pid, table._close_request(key, "実行記録を読み直せたので知らせ直す", ACTOR))
+        _open_checked(conn, pid, plan, body, reason)
     return True
 
 
@@ -415,7 +415,7 @@ def run(where: plan_run.Where, plan: str, ports: Ports = PORTS, lock_fd: Optiona
     with lock:
         keeper = _Keeper(where, plan, record, lock, ports)
         ended = keeper.loop()
-    # 実行記録を読めずに知らせた後の読み直しは、排他を放してから行う（待つ間に `start --resume` が新しい見守りプロセスを起こせる）
+    # 実行記録を読めずに知らせた後の読み直しは、排他を放してから行う（待つ間に `start --resume` が新しい見守りプロセスを起動できる）
     keeper.reverify()
     return ended
 
