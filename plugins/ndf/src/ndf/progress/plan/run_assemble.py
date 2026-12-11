@@ -11,8 +11,13 @@ from typing import Any
 
 from ndf.adapters.git import GitError
 from ndf.core import durable
+from ndf.progress.store import StoreBusy
 from ndf.progress.plan import release_assemble, release_ports, release_settle, release_shared
 from ndf.progress.plan.run_decide import Assemble, Settle
+
+# DB へ書くだけの打ち切りと知らせのステップは、DB の混雑（`StoreBusy`）をステップの中でリトライする（#5550 の決定 3）。
+# GitHub を変える組み立てと承認の後の手は、外の操作の後に繰り返して結果が同じかを確かめられないので付けない
+_busy_step = durable.retrying_step(StoreBusy.kind)
 
 
 @durable.step
@@ -28,7 +33,7 @@ def assemble_release(spec: dict[str, Any], batch: list[str], base: str) -> dict[
     return release_assemble.advance_assembly(spec, batch, found)
 
 
-@durable.step
+@_busy_step
 def give_up_assembly(spec: dict[str, Any], batch: list[str], failure: dict[str, Any]) -> dict[str, Any]:
     """失敗が続いた組み立てを打ち切るか知らせて人へ戻す耐久ステップ（`release_assemble.give_up`）。"""
     return release_assemble.give_up(spec, batch, failure)
@@ -45,7 +50,7 @@ def settle_release(spec: dict[str, Any], ready: str, base: str) -> dict[str, Any
     return release_settle.advance_settle(spec, ready, found)
 
 
-@durable.step
+@_busy_step
 def give_up_settlement(spec: dict[str, Any], ready: str, failure: dict[str, Any]) -> dict[str, Any]:
     """失敗が続いた承認の後の手を人へ知らせる耐久ステップ（`release_settle.give_up_settle`）。"""
     return release_settle.give_up_settle(spec, ready, failure)
