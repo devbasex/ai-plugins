@@ -38,7 +38,12 @@ class Shared:
 
     def item(self) -> dict[str, Any]:
         """結果 JSON の `items` の `kind: uv_share`。"""
-        return {"kind": "uv_share", "name": "" if self.worktree is None else str(self.worktree), "result": self.result, "detail": self.detail}
+        return {
+            "kind": "uv_share",
+            "name": "" if self.worktree is None else str(self.worktree),
+            "result": self.result,
+            "detail": self.detail,
+        }
 
     def warning(self) -> Optional[str]:
         """警告の文。用意した・`uv.lock` が無いときは None。"""
