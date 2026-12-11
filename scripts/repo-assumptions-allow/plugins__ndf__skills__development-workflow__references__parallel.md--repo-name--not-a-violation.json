@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/skills/development-workflow/references/parallel.md",
+  "name": "repo-name",
+  "kind": "not-a-violation",
+  "reason": "NDF 自身の確定仕様（docs/specifications/ndf-parallel-machine-plan-limit.md）を公開リポジトリで開く URL。配布先には確定仕様が無いので、手順書から数え方と待機を出る条件の決まりへたどれるようにする。対象リポジトリの前提でない（#5151）",
+  "count": 4
+}

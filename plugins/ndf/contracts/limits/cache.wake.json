@@ -4,6 +4,7 @@
   "interval": 60,
   "read_by": [
     "ndf.domains.hooks.budget",
-    "ndf.domains.relay.keep_cache"
+    "ndf.domains.relay.keep_cache",
+    "ndf.domains.relay.wrapper_answer"
   ]
 }

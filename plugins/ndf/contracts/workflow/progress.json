@@ -89,6 +89,9 @@
     {"level": "plan", "kind": "merge_files_set", "actors": ["organizer", "workflow"], "scope": "table"},
     {"level": "plan", "kind": "default_order_kept", "actors": ["workflow"], "scope": "row"},
     {"level": "plan", "kind": "default_order_checked", "actors": ["workflow"], "scope": "table"},
+    {"level": "plan", "kind": "standby_left", "actors": ["workflow"], "scope": "row", "payload": "standby_left"},
+    {"level": "plan", "kind": "standby_returned", "actors": ["workflow"], "scope": "row", "payload": "standby_returned"},
+    {"level": "plan", "kind": "standby_tried", "actors": ["workflow"], "scope": "row", "payload": "standby_tried"},
     {"level": "plan", "kind": "lane_held", "actors": ["conductor"], "scope": "row"},
     {"level": "plan", "kind": "lane_row_ended", "actors": ["workflow", "conductor"], "scope": "row"},
     {"level": "plan", "kind": "idle_listed", "actors": ["organizer"], "scope": "table"},
@@ -102,6 +105,69 @@
     {"level": "repo", "kind": "issues_restore_ordered", "actors": ["conductor"], "scope": "table"},
     {"level": "repo", "kind": "issues_migrated", "actors": ["conductor"], "scope": "table"}
   ],
+  "payloads": {
+    "standby_cover": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reason", "key"],
+      "properties": {
+        "reason": {"enum": ["phase", "approval"], "description": "phase はフェーズの待ち（key は row_held の番号）、approval は承認の待ち（key はリクエストのキー）"},
+        "key": {"type": "string", "minLength": 1}
+      }
+    },
+    "standby_child": {
+      "description": "予約を書いた時点のラッパーの pid と子の child_pid。ラッパーが無ければ null",
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["pid", "child_pid"],
+          "properties": {"pid": {"type": "integer"}, "child_pid": {"type": ["integer", "null"]}}
+        }
+      ]
+    },
+    "standby_left": {
+      "description": "空きの予約（#5151）。act は待機を出る手のキー、covers は予約したときに解けていた待ちのキーの全体",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lane", "row", "act", "covers"],
+      "properties": {
+        "lane": {"type": "string", "minLength": 1},
+        "row": {"type": "string", "minLength": 1},
+        "act": {"type": "string", "minLength": 1},
+        "covers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/standby_cover"}},
+        "child": {"$ref": "#/$defs/standby_child"}
+      }
+    },
+    "standby_tried": {
+      "description": "予約の手が、後の確認で結果を確かめる試行を打った記録（#5151）。launching は続きの起動をリレーハブへ頼む直前、pending は返送の結果が待ち時間の内に確定せず取り下げられなかった（attempt はその試行の ID）",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lane", "row", "act", "outcome"],
+      "properties": {
+        "lane": {"type": "string", "minLength": 1},
+        "row": {"type": "string", "minLength": 1},
+        "act": {"type": "string", "minLength": 1},
+        "outcome": {"enum": ["launching", "pending"]},
+        "attempt": {"type": "string", "minLength": 1}
+      }
+    },
+    "standby_returned": {
+      "description": "予約を放す（#5151）。covers は戻すキーだけ。cause は一部受領なら partial、試行が尽きたか final の失敗なら spent、予約の後に覆われていない待ちが開いたなら new_wait、画面へ渡した後に予約の act を持つ row_resumed の無いままラッパーが消えたなら vanished",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lane", "row", "act", "covers", "cause"],
+      "properties": {
+        "lane": {"type": "string", "minLength": 1},
+        "row": {"type": "string", "minLength": 1},
+        "act": {"type": "string", "minLength": 1},
+        "covers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/standby_cover"}},
+        "child": {"$ref": "#/$defs/standby_child"},
+        "cause": {"enum": ["partial", "spent", "new_wait", "vanished"]}
+      }
+    }
+  },
   "reason_required": ["disabled", "enabled", "retry", "reopened", "finish_held", "manual_finished", "scope_changed", "mode_raised", "cancelled", "request_closed", "idle_adjusted"],
   "gates": {
     "design": "設計 Pull Request のマージ",

@@ -234,6 +234,12 @@ class Patrol:
         return data["state"], data["reason"]
 
 
+def open_question(p, qid: str = "Q") -> None:
+    """質問 `qid` を開く（質問のファイルを書く）。"""
+    payload = {"tool_use_id": qid, "tool_input": {"questions": [{"question": qid}]}}
+    assert signals.write_question(p.w.dir / signals.QUESTION_FILE, p.sec.session_id, payload, 0.1, launch=p.sec.launch)
+
+
 def log_rows(w) -> list[dict]:
     return [json.loads(line) for line in (w.dir / registry.LOG_FILE).read_text(encoding="utf-8").splitlines()]
 
