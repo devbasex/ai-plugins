@@ -894,10 +894,10 @@ def test_cli_run_uses_the_given_progress_db(repo, capsys, advanced, monkeypatch,
 @pytest.mark.parametrize(
     ("url", "detail"),
     [
-        ("sqlite://", "ステートマシンの DB の SQLite の URL にファイルのパスが無い: sqlite://"),
+        ("sqlite://", "ステートマシンの DB の SQLite の URL（環境変数 NDF_PROGRESS_DB）にファイルのパスが無い"),
         (
             "sqlite:///x.db?timeout=3",
-            "ステートマシンの DB の SQLite の URL にクエリは書けない（ファイルのパスだけを書く）: sqlite:///x.db?timeout=3",
+            "ステートマシンの DB の SQLite の URL（環境変数 NDF_PROGRESS_DB）にクエリは書けない（ファイルのパスだけを書く）",
         ),
     ],
 )

@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import shutil
@@ -67,10 +68,7 @@ def worktree_setting(cwd: Path, keys: Sequence[str], schema_def: str) -> Optiona
     path = places.settings_path("worktree", cwd)
     if not path.is_file():
         return None
-    try:
-        node: Any = contracts.read_json(path)
-    except contracts.ContractError as exc:
-        raise FloorInvalid(f"設定 {path} を読めない: {exc}") from None
+    node: Any = _read_setting(path)
     for i, key in enumerate(keys):
         if not isinstance(node, dict):
             raise FloorInvalid(f"設定 {path} の {'.'.join(keys[:i])} は JSON の object でない")
@@ -83,6 +81,23 @@ def worktree_setting(cwd: Path, keys: Sequence[str], schema_def: str) -> Optiona
                 where = ".".join(keys[: i + 1])
                 raise FloorInvalid(f"設定 {path} の {where} の値が {SETTING_DEFS[schema_def]} の規則に合わない: {'; '.join(errors)}")
     return node
+
+
+def _read_setting(path: Path) -> Any:
+    """設定ファイルの値。読めなければ、ファイルの場所と誤りの種類だけを載せた `FloorInvalid`（キーの名前も値も載せない）。"""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise FloorInvalid(f"設定 {path} を読めない: {exc.strerror or type(exc).__name__}") from None
+    except UnicodeDecodeError:
+        raise FloorInvalid(f"設定 {path} を UTF-8 として読めない") from None
+    try:
+        return contracts.parse_json(text)
+    except contracts.ContractError:
+        # 本文は重複したキーの名前を含むので出さない
+        raise FloorInvalid(f"設定 {path} に同じキーが 2 つある") from None
+    except json.JSONDecodeError as exc:
+        raise FloorInvalid(f"設定 {path} が JSON として壊れている: {exc.lineno} 行 {exc.colno} 列") from None
 
 
 def configured_floor(cwd: Path) -> Optional[float]:
@@ -153,14 +168,16 @@ def check(dirs: Sequence[Optional[Path]], cwd: Path) -> Checked:
 def db_dir(cwd: Path, environ: Optional[Mapping[str, str]] = None) -> Optional[Path]:
     """ステートマシンの DB のファイルを置くディレクトリ。ローカルの SQLite でなければ None。
 
-    規則は `progress.store.default_url` と同じ（`NDF_PROGRESS_DB` が無ければ状態の保存先）。URL は接続と同じ
-    `durable_locks.sqlite_file` で解き、実ファイルの親を返す。接続が断る URL も None（DB に書く前に接続が止める）。
-    保存先を求めるだけなので、前のバージョンの記録の移し替えは実行しない（移し替えは DB を開く側が実行する）。
+    規則は `progress.store.default_url` と同じで、どちらの場合も DB の実ファイルの親を返す。`NDF_PROGRESS_DB` が無ければ
+    状態の保存先の `progress.sqlite` の実パス、あれば接続と同じ `durable_locks.sqlite_file` で解いた実パスである。
+    接続が断る URL は None（DB に書く前に接続が止める）。保存先を求めるだけなので、前のバージョンの記録の移し替えは
+    実行しない（移し替えは DB を開く側が実行する）。
     """
     env = os.environ if environ is None else environ
     given = env.get("NDF_PROGRESS_DB")
     if not given:
-        return places.resolve(places.STATE, cwd, env, migrate=False)
+        db = places.resolve(places.STATE, cwd, env, migrate=False) / durable_locks.PROGRESS_DB
+        return Path(os.path.realpath(db)).parent
     try:
         found = durable_locks.sqlite_file(given)
     except durable_locks.UrlRefused:  # noqa: NDF401 利用者の入力: 接続が同じ URL を DB に書く前に断るので、空きを確かめる先が無い

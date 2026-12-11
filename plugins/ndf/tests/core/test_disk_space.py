@@ -141,6 +141,22 @@ def test_floor_invalid_hides_input(settings, tmp_path, disk):
     assert "SECRETVALUE" not in str(info.value)
 
 
+@pytest.mark.parametrize(
+    ("body", "kind"),
+    [
+        ('{"version": 1, "ghp_SECRETVALUE": 1, "ghp_SECRETVALUE": 2}', "同じキーが 2 つある"),
+        ('{"version": 1, "disk": ghp_SECRETVALUE}', "JSON として壊れている"),
+    ],
+)
+def test_unreadable_setting_names_place_and_kind_only(settings, tmp_path, body, kind):
+    """JSON を読む段階の誤りも、ファイルの場所と誤りの種類だけを示し、キーの名前と値を出さない。"""
+    settings(body)
+    with pytest.raises(disk_space.FloorInvalid) as info:
+        disk_space.configured_floor(tmp_path)
+    assert kind in str(info.value) and "worktree.json" in str(info.value)
+    assert "SECRETVALUE" not in str(info.value)
+
+
 def test_worktree_setting_validates_named_def(settings, tmp_path):
     settings({"version": 1, "disk": {"free_floor_gib": 3}})
     assert disk_space.worktree_setting(tmp_path, ("disk",), "disk") == {"free_floor_gib": 3}
@@ -246,8 +262,20 @@ def test_db_dir_default(monkeypatch, tmp_path):
         return tmp_path / name
 
     monkeypatch.setattr(disk_space.places, "resolve", resolve)
-    assert disk_space.db_dir(tmp_path, {}) == tmp_path / disk_space.places.STATE
+    assert disk_space.db_dir(tmp_path, {}) == (tmp_path / disk_space.places.STATE).resolve()
     assert seen == [False]  # 保存先を求めるだけで、前のバージョンの記録を移さない
+
+
+def test_db_dir_default_follows_symlinked_db_file(monkeypatch, tmp_path):
+    """環境変数が無くても、既定の progress.sqlite の実ファイルの親を確かめる。"""
+    real = tmp_path / "other" / "progress.sqlite"
+    real.parent.mkdir()
+    real.touch()
+    state = tmp_path / "state"
+    state.mkdir()
+    (state / "progress.sqlite").symlink_to(real)
+    monkeypatch.setattr(disk_space.places, "resolve", lambda name, cwd, env=None, *, migrate=True: state)
+    assert disk_space.db_dir(tmp_path, {}) == real.parent.resolve()
 
 
 @pytest.mark.parametrize("scheme", ["sqlite", "sqlite+pysqlite"])

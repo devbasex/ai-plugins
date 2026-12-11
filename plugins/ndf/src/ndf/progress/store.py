@@ -53,7 +53,7 @@ from ndf.progress.backup import (  # noqa: F401
 log = logging.getLogger(__name__)
 
 # 保存先の中の既定の DB のファイル名。ロックのファイル名（durable.PROGRESS_LOCK）はこれに .lock を足したもの
-DB_NAME = "progress.sqlite"
+DB_NAME = durable_locks.PROGRESS_DB
 # ステートマシンの DB の検査の目印（保存先の中）
 CHECKED_MARK = "progress.checked"
 # 書き込みの待ちの上限の方針（contracts/limits/）
@@ -186,7 +186,8 @@ def sqlite_path(url: str) -> Optional[Path]:
     try:
         return durable_locks.sqlite_file(url)
     except durable_locks.UrlRefused as exc:
-        raise UnsupportedUrl(str(exc)) from exc
+        # 本文に URL を載せない文だけを写し、元の例外も連ねない
+        raise UnsupportedUrl(str(exc)) from None
 
 
 def default_url(root: Path) -> str:
