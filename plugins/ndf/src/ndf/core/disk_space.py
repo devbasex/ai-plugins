@@ -151,9 +151,7 @@ def store_dir(cwd: Path, environ: Optional[Mapping[str, str]] = None) -> Optiona
 
 def summary(low: Sequence[Reading], what: str) -> str:
     """止めた理由の文。下回ったファイルシステムごとに 1 文で、空きと下限を GiB の小数 1 桁で示す。"""
-    return "。".join(
-        f"{r.path} の空き {r.free_gib:.1f} GiB が下限 {r.floor_gib:.1f} GiB を下回ったので、{what}" for r in low
-    )
+    return "。".join(f"{r.path} の空き {r.free_gib:.1f} GiB が下限 {r.floor_gib:.1f} GiB を下回ったので、{what}" for r in low)
 
 
 def items(checked: Checked) -> list[dict[str, Any]]:
