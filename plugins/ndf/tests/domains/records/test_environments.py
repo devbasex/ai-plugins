@@ -69,6 +69,29 @@ def test_problems_of_is_empty_for_a_valid_definition() -> None:
     assert ed.problems_of(raw(env(private=()))) == []
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"version": 1, "unreleased": [], "unreleased": []}',
+        '{"version": 1, "unreleased": [{"name": "a", "stage": "development", "targets": ["x"], "private": [],'
+        ' "ended": {"on": "2027-01-10", "reason": "published"}, "ended": {"on": "2027-01-10", "reason": "published"}}]}',
+    ],
+    ids=["top-level", "inside-an-environment"],
+)
+def test_definition_of_with_a_duplicated_key_at_any_level_is_unreadable(text: str) -> None:
+    d = ed.definition_of(text.encode())
+    assert d.state == ed.UNREADABLE and d.environments == ()
+
+
+def test_problems_of_does_not_repeat_the_values_it_read() -> None:
+    secret = "db.internal.example.test"
+    wrong_type = json.dumps({"version": 1, "unreleased": [{**env(secret), "private": secret}]}).encode()
+    duplicated = raw(env(secret), env(secret, stage="prelaunch"))
+    for bad in (wrong_type, duplicated):
+        found = ed.problems_of(bad)
+        assert found and not any(secret in p for p in found), found
+
+
 def test_active_names_exclude_ended_and_basis_follows_the_definition() -> None:
     d = ed.definition_of(raw(env("a"), env("b", stage="prelaunch", targets=("x", "y"), ended=ENDED)), commit="c1")
     assert ed.active_names(d) == frozenset({"a"})
@@ -105,8 +128,8 @@ def test_block_lists_active_environments_with_numbers_and_only_the_ended_record(
     d = ed.definition_of(raw(env("開発環境", targets=("DB", "API")), env("旧本番", stage="prelaunch", ended=ENDED)), base="main")
     text = ed.block(PRINCIPLES, d)
     assert "環境 0: 開発環境（development）" in text and "対象 0: DB" in text and "対象 1: API" in text
-    assert "旧本番" in text and "未公開環境でなくなった" in text and "2027-01-10" in text and "published" in text
-    assert "環境 1: 旧本番（" not in text
+    assert "未公開環境でなくなった" in text and "2027-01-10" in text and "published" in text
+    assert "旧本番" not in text
     assert ed.scope_section(PRINCIPLES) in text
 
 
@@ -120,6 +143,15 @@ def test_block_does_not_change_with_only_the_commit() -> None:
 def test_block_says_everything_applies_without_a_usable_definition(d: ed.Definition) -> None:
     text = ed.block(PRINCIPLES, d)
     assert "C1〜C4 はすべて当たる" in text and "環境 0" not in text and "対象 0" not in text
+    assert ed.SCOPE_HEADING not in text
+
+
+def test_scope_withheld_replaces_only_the_scope_section_with_everything_applies() -> None:
+    text = ed.scope_withheld(PRINCIPLES, "定義を渡していない")
+    head, tail = PRINCIPLES.split(ed.scope_section(PRINCIPLES))
+    assert text.startswith(head) and text.endswith(tail)
+    assert f"### {ed.SCOPE_HEADING}\n\n定義を渡していない。{ed.ALL_APPLY}" in text
+    assert "未公開環境の中だけに残る" not in text
 
 
 def test_block_shows_the_form_of_a_judgement_from_the_model_constants() -> None:
@@ -140,6 +172,10 @@ def test_mask_private_replaces_inside_a_longer_host_but_keeps_other_text() -> No
 
 def test_mask_private_matches_only_at_a_boundary() -> None:
     assert ed.mask_private(["devDependencies と dev と dev-tools"], ["dev"]) == [f"devDependencies と {ed.MASKED} と dev-tools"]
+
+
+def test_mask_private_ignores_the_letter_case_of_a_host() -> None:
+    assert ed.mask_private(["API.Dev.Example.TEST に接続した"], ["dev.example.test"]) == [f"API.{ed.MASKED} に接続した"]
 
 
 def test_mask_private_replaces_the_longer_value_first() -> None:
@@ -169,3 +205,9 @@ def test_target_unchanged_is_false_when_ended_shrunk_or_unreadable() -> None:
     assert not ed.target_unchanged(before, ed.definition_of(raw(env("a", targets=("x",)))), 0, 1)
     assert not ed.target_unchanged(before, ed.definition_of(b"{"), 0, 0)
     assert not ed.target_unchanged(before, ed.definition_of(raw(env("a"))), 5, 0)
+
+
+def test_target_unchanged_is_false_when_the_stage_changes() -> None:
+    before = ed.definition_of(raw(env("a", stage="development")))
+    after = ed.definition_of(raw(env("a", stage="prelaunch")))
+    assert not ed.target_unchanged(before, after, 0, 0)

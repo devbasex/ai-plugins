@@ -80,6 +80,7 @@ def test_the_real_ndf_settings_is_checked_with_a_json_pointer(copy):
     found = [f for f in copy.findings() if f.rule == spec_docs.DECL]
     assert [f.path for f in found] == [".ndf/review.json"]
     assert found[0].detail.startswith("/focus:")
+    assert "一つ" not in found[0].detail
 
 
 def test_issue_4013_fixer_sessions_is_accepted_only_in_version_1(copy):

@@ -153,8 +153,9 @@ def _real_errors(decl: NdfSettingsSpec, path: Path) -> list[str]:
         return [f"JSON として読めない: {exc}"]
     if isinstance(data, dict):
         data, _ = renames.migrate(decl.id, data)
+    # 指摘は欄の位置と破った制約だけで組み、入力の値を CI のログへ出さない（型を誤って書いた非公開の接続先など。#5037）
     errs = Draft202012Validator(decl.schema).iter_errors(data)
-    return sorted(f"/{'/'.join(str(p) for p in e.absolute_path)}: {e.message}" for e in errs)
+    return sorted(f"/{'/'.join(str(p) for p in e.absolute_path)}: {e.validator} の制約に合わない" for e in errs)
 
 
 def decl_findings(model: SpecModel, repo_root: Path, rel: Rel) -> list[Finding]:

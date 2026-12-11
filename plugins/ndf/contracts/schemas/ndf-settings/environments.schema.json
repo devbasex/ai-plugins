@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ndf-settings/environments.schema.json",
   "title": "未公開環境の定義（.ndf/environments.json）",
-  "description": "共通原則の C1〜C4 の当たる範囲を限る、未公開環境（開発環境と公開前の本番環境）の定義。ベースブランチにあるものだけが効く",
+  "description": "共通原則の C1〜C4 の当たる範囲を限る、未公開環境（開発環境と公開前の本番環境）の定義。NDF はベースブランチ（リモートの既定ブランチにある `.ndf/project.json` の `branch_strategy.branches.base` が指定するブランチ。指定が無い場合はリモートの既定ブランチ）の定義だけを読む。このファイルは Git で追跡する。公開リポジトリでは、`targets` と `private` には公開できる値だけを記入する",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -63,7 +63,7 @@
               "type": "string",
               "minLength": 1
             },
-            "description": "接続先・アカウント・資源の実際の値を並べる。targets の記述に含まれる値のうち PR などへ書き出してはいけないものを、値だけで並べる。無ければ空の配列"
+            "description": "targets の記述に含まれる接続先・アカウント・資源の値のうち、PR などへ書き出してはいけないものを、値だけで並べる。NDF は PR などへ書く前にこの値を伏せる。ファイル自体は Git で追跡するので、公開リポジトリでは公開できない値をここにも書かない。無ければ空の配列"
           },
           "ended": {
             "type": "object",
@@ -97,7 +97,7 @@
   "x-ndf-read-by": [
     {
       "by": "ndf records environments",
-      "when": "共通原則の C1〜C4 が当たるかを、ベースブランチの定義から決めるとき"
+      "when": "共通原則の C1〜C4 が当たるかを、ベースブランチ（`branch_strategy.branches.base` が指定するブランチ）の定義から決めるとき"
     }
   ],
   "examples": [

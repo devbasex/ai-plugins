@@ -28,6 +28,7 @@ class State(StrEnum):
 DEFINED, ABSENT, UNREADABLE = State.defined, State.absent, State.unreadable
 SCOPE_HEADING = "C1〜C4 の当たる範囲"
 MASKED = "［定義の値］"
+ALL_APPLY = "C1〜C4 はすべて当たる。当たらない判定は返さない。"
 SCHEMA = "schemas/ndf-settings/environments.schema.json"
 _HEADING = re.compile(r"(#+)\s+(.*)")
 
@@ -58,17 +59,38 @@ class Definition(NamedTuple):
     cause: Optional[UnreadableCause] = None
 
 
+class _DuplicateKey(ValueError):
+    """同じ階層に同じ名前の欄がある。後勝ちで読むと先の値（`ended` など）が検証に届かないため、読めない扱いにする。"""
+
+
+def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise _DuplicateKey()
+    return dict(pairs)
+
+
+def _load(raw: bytes) -> Any:
+    return json.loads(raw, object_pairs_hook=_unique_pairs)
+
+
 def problems_of(raw: bytes) -> list[str]:
-    """定義の形に合わない理由（JSON として読めない・スキーマに合わない・名前が重なる）。合えば空。"""
+    """定義の形に合わない理由（JSON として読めない・欄が重なる・スキーマに合わない・名前が重なる）。合えば空。
+
+    理由は欄の位置と破った制約だけで組み、入力の値（型を誤って書いた接続先・環境の名前など）を含めない。
+    """
     try:
-        data = json.loads(raw)
+        data = _load(raw)
+    except _DuplicateKey:
+        return ["同じ階層に同じ名前の欄が 2 つ以上ある"]
     except ValueError as exc:
-        return [f"JSON として読めない: {exc}"]
-    found = contracts.schema_errors(data, SCHEMA)
+        where = f"{exc.lineno} 行 {exc.colno} 列" if isinstance(exc, json.JSONDecodeError) else "不明な位置"
+        return [f"JSON として読めない（{where}）"]
+    found = contracts.broken_places(data, SCHEMA)
     if found:
         return found
     names = [e["name"] for e in data["unreleased"]]
-    return [f"名前が重なる: {n}" for n in sorted({n for n in names if names.count(n) > 1})]
+    return [f"unreleased/{i}/name: 名前がほかの環境と重なる" for i, n in enumerate(names) if names.count(n) > 1]
 
 
 def definition_of(raw: Optional[bytes], *, base: str = "", commit: str = "") -> Definition:
@@ -79,7 +101,7 @@ def definition_of(raw: Optional[bytes], *, base: str = "", commit: str = "") -> 
     if problems:
         return Definition(UNREADABLE, (), base, commit, tuple(problems), UnreadableCause.definition_invalid)
     envs = tuple(
-        Environment(e["name"], e["stage"], tuple(e["targets"]), tuple(e["private"]), e.get("ended")) for e in json.loads(raw)["unreleased"]
+        Environment(e["name"], e["stage"], tuple(e["targets"]), tuple(e["private"]), e.get("ended")) for e in _load(raw)["unreleased"]
     )
     return Definition(DEFINED, envs, base, commit)
 
@@ -131,21 +153,30 @@ def _form() -> str:
     )
 
 
+def scope_withheld(principles: str, why: str) -> str:
+    """共通原則の本文の `### C1〜C4 の当たる範囲` の本文を、定義を渡さない理由 `why` と「すべて当たる」の 2 文に差し替える。
+
+    定義と突き合わせない判定の材料に使う。当たる範囲の条件だけを渡すと、判定役が PR の説明などを根拠に承認を省けるため。
+    """
+    section = scope_section(principles)
+    head = section.splitlines()[0]
+    return principles.replace(section, f"{head}\n\n{why}。{ALL_APPLY}", 1)
+
+
 def block(principles: str, d: Definition) -> str:
     """当たる範囲・定義の状態・環境と対象の番号・回答の形を 1 つの Markdown の文に組む。読んだコミットは載せない。"""
-    parts = [scope_section(principles)]
     if d.state != DEFINED:
+        # 定義が無ければ当たる範囲の条件は使い道が無いので、適用の結果だけを渡す（判定のたびの入力を増やさない）
         why = "定義が無い" if d.state == ABSENT else "定義を読めない"
-        parts += [f"定義: {why}", "C1〜C4 はすべて当たる。当たらない判定は返さない。"]
-        return "\n\n".join(parts)
-    parts.append(f"定義: 起点 `{d.base}` の未公開環境の定義")
+        return "\n\n".join([f"定義: {why}", ALL_APPLY])
+    parts = [scope_section(principles), f"定義: 起点 `{d.base}` の未公開環境の定義"]
     lines: list[str] = []
     for number, e in enumerate(d.environments):
         if _active(e):
             lines.append(f"環境 {number}: {e.name}（{e.stage}）")
             lines += [f"  - 対象 {t}: {text}" for t, text in enumerate(e.targets)]
         else:
-            lines.append(f"環境 {number}: 未公開環境でなくなった（{e.ended['on']}・{e.ended['reason']}）。{e.name}")
+            lines.append(f"環境 {number}: 未公開環境でなくなった（{e.ended['on']}・{e.ended['reason']}）")
     parts.append("\n".join(lines) if lines else "有効な環境は無い。C1〜C4 はすべて当たる。")
     parts.append(_form())
     return "\n\n".join(parts)
@@ -158,19 +189,26 @@ def private_values(d: Definition) -> tuple[str, ...]:
 
 
 def mask_private(texts: Sequence[str], values: Sequence[str]) -> list[str]:
-    """文の中の `values` の値を、前後が英数字・`-`・`_` でない位置だけ「［定義の値］」へ置き換える。"""
+    """文の中の `values` の値を、前後が英数字・`-`・`_` でない位置だけ「［定義の値］」へ置き換える。
+
+    英字の大小は区別しない。ホスト名は大小を区別せず、値がホスト名かアカウント名かは定義から分からないため、
+    伏せる側（多く伏せる側）に倒す。
+    """
     ordered = sorted({v for v in values if v}, key=lambda v: (-len(v), v))
     if not ordered:
         return list(texts)
-    pattern = re.compile(r"(?<![A-Za-z0-9_-])(?:" + "|".join(re.escape(v) for v in ordered) + r")(?![A-Za-z0-9_-])")
+    pattern = re.compile(r"(?<![A-Za-z0-9_-])(?:" + "|".join(re.escape(v) for v in ordered) + r")(?![A-Za-z0-9_-])", re.IGNORECASE)
     return [pattern.sub(MASKED, t) for t in texts]
 
 
 def target_unchanged(before: Definition, after: Definition, environment: int, target: int) -> bool:
-    """同じ番号の環境が `after` で有効で、名前と `target` の記述が `before` と同じか。"""
+    """同じ番号の環境が `after` で有効で、名前・区分（`stage`）・`target` の記述が `before` と同じか。
+
+    区分が変われば（開発環境から公開前の本番へ、など）公開後へ引き継がれるかの判定が変わるので、偽にして判定し直させる。
+    """
     if not all(0 <= environment < len(d.environments) for d in (before, after)):
         return False
     b, a = before.environments[environment], after.environments[environment]
-    if not (_active(a) and a.name == b.name and 0 <= target < min(len(a.targets), len(b.targets))):
+    if not (_active(a) and a.name == b.name and a.stage == b.stage and 0 <= target < min(len(a.targets), len(b.targets))):
         return False
     return a.targets[target] == b.targets[target]

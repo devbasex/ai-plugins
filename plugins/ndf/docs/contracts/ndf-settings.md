@@ -83,9 +83,9 @@ worktree・チーム・内部（予告なく変えてよい）・[design-setting
 
 ## `.ndf/environments.json`（environments）
 
-メインディレクトリ（既定ブランチの worktree）（抑制コメントのキーはメインディレクトリ）・チーム・内部（予告なく変えてよい）・[environments.schema.json](../../contracts/schemas/ndf-settings/environments.schema.json)。読む工程: `ndf records environments`（共通原則の C1〜C4 が当たるかを、ベースブランチの定義から決めるとき）
+メインディレクトリ（既定ブランチの worktree）（抑制コメントのキーはメインディレクトリ）・チーム・内部（予告なく変えてよい）・[environments.schema.json](../../contracts/schemas/ndf-settings/environments.schema.json)。読む工程: `ndf records environments`（共通原則の C1〜C4 が当たるかを、ベースブランチ（`branch_strategy.branches.base` が指定するブランチ）の定義から決めるとき）
 
-共通原則の C1〜C4 の当たる範囲を限る、未公開環境（開発環境と公開前の本番環境）の定義。ベースブランチにあるものだけが効く
+共通原則の C1〜C4 の当たる範囲を限る、未公開環境（開発環境と公開前の本番環境）の定義。NDF はベースブランチ（リモートの既定ブランチにある `.ndf/project.json` の `branch_strategy.branches.base` が指定するブランチ。指定が無い場合はリモートの既定ブランチ）の定義だけを読む。このファイルは Git で追跡する。公開リポジトリでは、`targets` と `private` には公開できる値だけを記入する
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |

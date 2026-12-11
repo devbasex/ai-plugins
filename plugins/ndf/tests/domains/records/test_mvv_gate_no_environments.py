@@ -21,3 +21,11 @@ def test_a_follow_verdict_with_an_empty_exempted_skips_the_gate_without_a_defini
 
 def test_the_skip_decision_for_a_design_gate_stays_the_same_without_a_definition() -> None:
     assert mvv_gate._skip_decision(FACTS, FOLLOW, "design", {"pace": "fast"}, recorded=True, why=[]) == (True, [])
+
+
+def test_the_judge_is_told_that_everything_applies_while_no_definition_is_matched() -> None:
+    """定義と突き合わせない判定の材料には、当たる範囲の条件を載せず「すべて当たる」だけを載せる（#5037）。"""
+    from ndf.domains.records import environments_decide as ed
+
+    material = mvv_gate._judge_inputs("design", 1, "# MVV", "未公開環境の認可だけを変える", [])["material"]
+    assert ed.ALL_APPLY in material and "未公開環境の中だけに残る" not in material

@@ -33,6 +33,7 @@ from ndf.adapters.github import GitHub, GitHubError, Pull, Unread
 from ndf.contracts import internal, limits
 from ndf.core import issue_docs, merge_approval, places, production_merge
 from ndf.domains.records import design_check_rules, files, jsonfile, jsonl, mvv
+from ndf.domains.records import environments_decide as ed
 from ndf.domains.records import mvv_decide as md
 from ndf.domains.records import mvv_material_decide as mm
 from ndf.progress import definition, stages
@@ -447,8 +448,11 @@ def _require_unmoved(reviewed: Optional[Mapping[str, Any]], pull: Pull) -> None:
 
 
 def _judge_inputs(gate_name: str, number: int, project: str, body: Optional[str], rows: list[dict[str, Any]]) -> dict[str, str]:
-    """LLM への質問と判定の材料（共通原則・プロジェクト MVV・PR の本文と差分。レッドラインを先に置く）。"""
-    shared = mvv.principles().decode("utf-8")
+    """LLM への質問と判定の材料（共通原則・プロジェクト MVV・PR の本文と差分。レッドラインを先に置く）。
+
+    未公開環境の定義と突き合わせないので、共通原則の C1〜C4 の当たる範囲は「すべて当たる」に差し替えて渡す（#5037）。
+    """
+    shared = ed.scope_withheld(mvv.principles().decode("utf-8"), "この判定には未公開環境の定義を渡していない")
     materials = {
         "NDF の共通原則": shared,
         "プロジェクト MVV": project,
