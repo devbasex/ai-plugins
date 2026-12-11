@@ -35,10 +35,10 @@
 
 ### Task 1: ほかの計画の DB を読む上限を parallel-run.peers へ移す
 
-- **対象ファイル:** `plugins/ndf/contracts/limits/parallel-run.peers.json`（新設）、`plugins/ndf/src/ndf/progress/store.py`（`PEERS`）、`plugins/ndf/src/ndf/progress/lane/machine.py`（`machine_seats`・`_indexed_source`）、`plugins/ndf/tests/progress/test_lane_machine_read_indexed.py`
-- **変更内容:** 詳細設計書の「上限の値の移し替え」。観測の上限のファイルは観測のモジュールが読むので、消すのは Task 12 にする
+- **対象ファイル:** `plugins/ndf/contracts/limits/parallel-run.peers.json`（新設）、`plugins/ndf/src/ndf/progress/store.py`（`PEERS`・`_pg_engine`）、`plugins/ndf/src/ndf/progress/lane/machine.py`（`machine_seats`・`_indexed_source`）、`plugins/ndf/tests/progress/test_lane_machine_read_indexed.py`
+- **変更内容:** 詳細設計書の「上限の値の移し替え」。`store.py` の `_pg_engine`（PostgreSQL の接続の締め切りを `limits.seconds(TOUCHES)` で読む）も、この Task で `PEERS` を読むように切り替える。切り替えないと、Task 12 で観測の上限のファイルを消した後に、PostgreSQL を使う計画が接続できなくなる。観測の上限のファイルは観測のモジュールが読むので、消すのは Task 12 にする
 - **満たす受け入れ条件:** 無し（Task 12 で観測の上限を消すための準備）
-- **進め方:** `machine.py` が新しい上限の値を読むことを確かめるテストを先に書く → 移す
+- **進め方:** `machine.py` と `_pg_engine` が新しい上限の値を読むことを確かめるテストを先に書く → 移す
 
 ### Task 2: after の理由を記録から畳み込み、自動で足した after を待ちから除く
 
@@ -49,10 +49,10 @@
 
 ### Task 3: after を理由付きで書き、ndf lanes status に理由を出す
 
-- **対象ファイル:** `lane/rules.py`（`after_reason_errors`）、`plan/__init__.py`（`split_after`・`lane_payload`・`_resolved_after`・`change_lanes`・`_lane_changed_drafts`・`_replace_afters`）、`plan/cli_parser.py`（`after_arg`・`_set_parser`）、`plan/cli.py`（`_cmd_set`）、`plan/status_view.py`（`after_items`・`_lane_items`）、`parallel-plan.schema.json`・`lanes.args.schema.json`・`lanes.result.schema.json`・`commands.md`、`tests/progress/test_plan_after_reason.py`（新設）・`test_plan_set.py`・`test_plan_lane_add.py`・`test_plan.py`・`tests/support/plan_decls.py`・`sprint_fixture.py`
-- **変更内容:** 詳細設計書の「計画の形」の `after` の部分と「計画のコマンド」。テストの部品の計画を、理由付きの `after` へ書き直す
+- **対象ファイル:** `plan/__init__.py`（`split_after`・`lane_payload`・`_resolved_after`・`change_lanes`・`_lane_changed_drafts`・`_replace_afters`）、`plan/cli_parser.py`（`after_arg`・`_set_parser`）、`plan/cli.py`（`_cmd_set`）、`plan/status_view.py`（`after_items`・`_lane_items`）、`parallel-plan.schema.json`・`lanes.args.schema.json`・`lanes.result.schema.json`・`commands.md`、`tests/progress/test_plan_after_reason.py`（新設）・`test_plan_set.py`・`test_plan_lane_add.py`・`test_plan.py`・`tests/support/plan_decls.py`・`sprint_fixture.py`
+- **変更内容:** 詳細設計書の「計画の形」の `after` の部分と「計画のコマンド」のうち、理由付きの `after` を受けて記録し、`ndf lanes status` に出す部分。この Task では旧い形を断らない。スキーマの `after` の要素は、文字列と `{ref, reason}` のどちらも受ける。`--after` も `<先>` と `<先>=<理由>` のどちらも受ける。文字列の `after` と `=` の無い `--after` は、旧い記録と同じく理由の無い参照（`reason: null`）として記録する。旧い形を断る変更（I3 の強制）は、移行のコマンド（Task 4）と同じ版で使えるよう、Task 16 で行う。テストの部品の計画を、理由付きの `after` へ書き直す
 - **満たす受け入れ条件:** 5
-- **進め方:** 設計書のテスト設計の「受け入れ条件 5・I3」の行を失敗するテストで書く → スキーマ・`split_after`・`after_arg`・`after_items` → 整理
+- **進め方:** 設計書のテスト設計の「受け入れ条件 5」の行を失敗するテストで書く → スキーマ・`split_after`・`after_arg`・`after_items` → 整理
 
 ### Task 4: 旧い形の計画を新しい形へ移す ndf lanes migrate を足し、旧い形を断る文に出す
 
@@ -140,15 +140,15 @@
 
 ### Task 16: 計画の形から touches を除き、旧い形を断る
 
-- **対象ファイル:** `parallel-plan.schema.json`・`sprint-plan.schema.json`・`lanes.args.schema.json`・`lanes.result.schema.json`・`commands.md`、`tests/support/plan_decls.py`・`sprint_fixture.py`、`tests/progress/test_plan.py`
-- **変更内容:** 詳細設計書の「計画の形」の `touches` の部分
-- **満たす受け入れ条件:** 3
-- **進め方:** 設計書のテスト設計の「I1・入力の形」の行を失敗するテストで書く → スキーマ → テストの部品を直す
+- **対象ファイル:** `parallel-plan.schema.json`・`sprint-plan.schema.json`・`lanes.args.schema.json`・`lanes.result.schema.json`・`commands.md`、`lane/rules.py`（`after_reason_errors`）、`plan/__init__.py`（`_resolved_after`）、`plan/cli_parser.py`（`after_arg`）、`skills/issue-plan-strategy/references/parallel-plan.md`・`sprint-plan.md`（計画の例の JSON と `lanes set --after` の例だけ）、`tests/support/plan_decls.py`・`sprint_fixture.py`、`tests/progress/test_plan.py`・`test_plan_after_reason.py`
+- **変更内容:** 詳細設計書の「計画の形」の `touches` の部分と、旧い形を断る変更をまとめて行う。旧い形とは、文字列の `after`・`=` の無い `--after`・理由の無い `after`（I3）・`touches` である。断る文は `ndf lanes migrate` を案内する。移行のコマンド（Task 4）はこの Task より先に入っている。手順書の計画の例も、この Task で新しい形に直す。こうして、新しい形の強制・移行の入口・使用例が同じ版で切り替わる。`after` の書き方の案内の文章は Task 17 で直す
+- **満たす受け入れ条件:** 3・5（I3 の強制）
+- **進め方:** 設計書のテスト設計の「I1・入力の形」と「受け入れ条件 5・I3」の行を失敗するテストで書く → スキーマ・`after_reason_errors`・`after_arg` → テストの部品と手順書の例を直す
 
 ### Task 17: 手順書を、after を意味の依存の組だけに理由とともに書く案内へ直す
 
 - **対象ファイル:** `skills/development-workflow/references/parallel.md`・`parallel-checks.md`、`skills/issue-plan-strategy/references/parallel-plan.md`・`sprint-plan.md`、`skills/progress-tracking/SKILL.md`
-- **変更内容:** 触る場所の重なりの知らせ・自動の順序付け・I13 の記述を消し、`after` を意味の依存の組だけに理由とともに書く案内にする。例の JSON を新しい形にする
+- **変更内容:** 触る場所の重なりの知らせ・自動の順序付け・I13 の記述を消し、`after` を意味の依存の組だけに理由とともに書く案内にする。計画の例の JSON は Task 16 で新しい形に直してあるので、残りの例（`parallel.md`・`parallel-checks.md`・`SKILL.md`）を新しい形にする
 - **満たす受け入れ条件:** 7
 - **進め方:** テスト駆動にしない（手順書。受け入れ条件 7 はマージの前にレビューする人が読んで確かめる）
 
@@ -161,10 +161,10 @@
 
 ### Task 19: base-sync が衝突したファイルを作り直しの規則で解く
 
-- **対象ファイル:** `src/ndf/ci_merge_files.py`（新設）、`src/ndf/ci_base_check.py`（`sync_base`）、`tests/adapters/test_ci_merge_files.py`（新設）
+- **対象ファイル:** `src/ndf/ci_merge_files.py`（新設）、`src/ndf/adapters/confine.py`（新設）、`src/ndf/core/merge_files.py`（`conflict_marker_paths`）、`src/ndf/ci_base_check.py`（`sync_base`）、`tests/adapters/test_ci_merge_files.py`（新設）・`tests/adapters/test_confine.py`（新設）
 - **変更内容:** 詳細設計書の「作り直しの規則と base-sync」（決定 6、I6）。#5231 の実装の後に始める
 - **満たす受け入れ条件:** 9
-- **進め方:** 設計書のテスト設計の「受け入れ条件 9・I6」「I6・失敗のときの状態」「I6・範囲と信頼元」「I6・保護するパス」「I6・実行経路」の行を失敗するテストで書く → `resolve_conflicts` → `sync_base` → 整理
+- **進め方:** 設計書のテスト設計の「受け入れ条件 9・I6」「I6・失敗のときの状態」「I6・範囲と信頼元」「I6・保護するパス」「I6・実行経路」の行と、詳細設計書の「レーンの作業場所への反映」「書き込みの遮断」の観点を失敗するテストで書く → `confine`（Landlock のライブラリを比べてから）→ `resolve_conflicts` → `sync_base` → 整理
 
 ### Task 20: マージのプランの頭に base-check を置き、ci にマージ先を渡す
 
@@ -178,39 +178,39 @@
 - **対象ファイル:** `src/ndf/adapters/git_merge.py`（`merge_check`）、`plan/release_ports.py`（`_Real`・`_Prober`）、`plan/release_shared.py`（`Ports`）、`tests/adapters/test_git_merged_tree.py`
 - **変更内容:** 詳細設計書の「merge-tree の呼び出し」と「組み立ての前の確かめ」の Git の口。#5231 の `merge_check` が入った後に始める
 - **満たす受け入れ条件:** 無し（受け入れ条件 8 の準備）
-- **進め方:** `--attr-source` を付けずに打つ指定と、口の 3 つの操作を一時のリポジトリで確かめるテストを先に書く → 実装
+- **進め方:** `--attr-source` を付けずに打つ指定と、口の 3 つの操作を、Git の起動の手（`Scratch.run` など）を差し替えたテストで先に書く。確かめるのは、渡した引数（`--attr-source=<土台>` か、古い Git での作業ツリーの `git merge`）、戻り値、エラーの分岐（終了コード 129・ほかの `GitError`）である。一時のリポジトリは作らず、Git の子プロセスを起動しない（設計書の「確かめ方」と詳細設計書の起動の手を差し替える方針） → 実装
 
 ### Task 22: CD の組み立てが渡された本番の SHA の上だけで組む
 
-- **対象ファイル:** `domains/release/assemble.py`（`Target`）・`cli_args.py`（`base_sha_arg`）・`pull_pins.py`（`pin_pulls`・`_production_and_landed`・`BaseMoved`）、`contracts/causes/base_moved.json`（新設）、`docs/contracts/exit-codes.md`、`skills/release/assets/workflows/ndf-release.yml`、`.github/workflows/ndf-release-reusable.yml`、`skills/release/references/release-workflow.md`、`tests/domains/release/test_release_assemble_pulls.py`
+- **対象ファイル:** `domains/release/assemble.py`（`Target`）・`cli.py`（`cmd_assemble` と引数の登録の表）・`cli_args.py`（`base_sha_arg`）・`pull_pins.py`（`pin_pulls`・`_production_and_landed`・`BaseMoved`）、`contracts/causes/base_moved.json`（新設）、`docs/contracts/exit-codes.md`、`skills/release/assets/workflows/ndf-release.yml`、`.github/workflows/ndf-release-reusable.yml`、`skills/release/references/release-workflow.md`、`tests/domains/release/test_release_assemble_pulls.py`
 - **変更内容:** 詳細設計書の「CD の組み立てと workflow」
 - **満たす受け入れ条件:** 無し（受け入れ条件 8 の準備）
-- **進め方:** 設計書のテスト設計の「I5・本番の固定」の CD の側（本番の先頭が動いていれば `base_moved` で組まない）を失敗するテストで書く → 実装
+- **進め方:** 設計書のテスト設計の「I5・本番の固定」の CD の側（本番の先頭が動いていれば `base_moved` で組まない）と、`release-steps assemble --base-sha` の値が `Target.base_sha` に届くことを、失敗するテストで書く → 実装。`domains/release/cli.py` は 1,000 行ちょうどなので、今ある 2 行を書き換えるだけにする
 
 ### Task 23: 出し直し base_conflict を受けたレーンが、マージのプランを base-sync から 1 回だけ流し直す
 
-- **対象ファイル:** `gate/release.py`（`_reflow`・`launch_reflows`・`_reissue`）、`store.py`（`put_reflow`・`pending_reflows`・`mark_reflowed`）、`contracts/templates/merge.json`・`parts/steps.json`、`tests/progress/gate/test_gate_release.py`・`test_sprint_templates.py`
-- **変更内容:** 詳細設計書の「レーンの出し直しの受け口」
+- **対象ファイル:** `gate/release.py`（`_reflow`・`launch_reflows`・`_reissue`）、`store.py`（`put_reflow`・`pending_reflows`・`mark_reflowed`・`accept_reflow`・`reflow_accepted`）、`contracts/templates/merge.json`・`parts/steps.json`、`tests/progress/gate/test_gate_release.py`・`test_sprint_templates.py`
+- **変更内容:** 詳細設計書の「レーンの出し直しの受け口」。次の 2 つの約束を守る。流し直しの記録を書いてから元のリクエストを閉じる（途中で止まっても、次の読み直しが閉じ直す）。起動されたプランは、最初のステップの前に `accept_reflow` で ID を主キーにした受理の記録を 1 回の挿入で書き、挿入できなければ何もせずに終わる。`started` は受理の記録の有無で決める。これで、2 つの観測が同時に起動しても、子が受理の前に止まって起動し直しても、ステップを打つプランは ID ごとに 1 本になる
 - **満たす受け入れ条件:** 無し（受け入れ条件 8 の準備）
-- **進め方:** 設計書のテスト設計の「出し直しの受け口」の行を失敗するテストで書く → `_reflow`・`launch_reflows` → 整理
+- **進め方:** 設計書のテスト設計の「出し直しの受け口」の行を失敗するテストで書く → `accept_reflow`・`_reflow`・`launch_reflows` → 整理
 
 ### Task 24: 組み立ての前に世代の PR を積める・出し直し・先送りに分け、本番が動いた世代を組み直す
 
-- **対象ファイル:** `plan/release_assemble.py`（`Precheck`・`Verdict`・`precheck`・`_judge_request`・`_reused`・`_start`・`_rebuild_ended`・`_assembling_seen`・`next_assembly`・`_blocker`・`_write_started`・`_dispatch`）、`tests/progress/test_plan_release_precheck.py`（新設）・`test_plan_release_assemble.py`・`test_plan_run_release.py`
+- **対象ファイル:** `plan/release_assemble.py`（`Precheck`・`Verdict`・`precheck`・`_judge_request`・`_reused`・`_restack`・`_start`・`_rebuild_ended`・`_assembling_seen`・`next_assembly`・`_blocker`・`_write_started`・`_dispatch`）、`tests/progress/test_plan_release_precheck.py`（新設）・`test_plan_release_assemble.py`・`test_plan_run_release.py`
 - **変更内容:** 詳細設計書の「組み立ての前の確かめ」（決定 5、I5）
 - **満たす受け入れ条件:** 8
 - **進め方:** 設計書のテスト設計の「受け入れ条件 8・I5」と「I5・」で始まる行を、口を差し替えた失敗するテストで書く → `precheck` → 起動と組み直し → 整理
 
 ## レビューの単位
 
-分け方の理由: 見込みの合計は約 12,000 行で、上限の 1,000 行を大きく超える。消すモジュールとテストだけで約 4,000 行ある。そこで、詳細設計書の依存の向き（新しい形を足す → 使う側を切り替える → 使われなくなったものを消す → 欄を除く）で分けた。どの単位も、単独でテストが通り、マージした後も動くようにした。消す単位は、消すモジュールを読む側が先に無くなる順に並べた。観測のテスト（Task 11）と観測のモジュール（Task 12）は、合わせると約 1,800 行になるので分けた。マージの直前の流れは、決定 7 のとおり #5231 の実装が main に入った後に始める。この流れの単位は、作り直しの規則の形・base-sync の作り直し・マージのプランの頭・確かめの口・CD の組み立て・出し直しの受け口・組み立ての前の確かめである。#5231 は別のスプリントの課題なので、この依存は単位のファイルの `after` に書けず、ここと「リスクと対処」に書く。行数は追加と削除の和で、作り直しで作るファイル（`docs/contracts/commands.md`・`exit-codes.md`・`ndf-settings.md`）も含めて見込んだ。
+分け方の理由: 見込みの合計は約 12,000 行で、上限の 1,000 行を大きく超える。消すモジュールとテストだけで約 4,000 行ある。そこで、詳細設計書の依存の向き（新しい形を足す → 使う側を切り替える → 使われなくなったものを消す → 欄を除く）で分けた。どの単位も、単独でテストが通り、マージした後も動くようにした。利用者が書く計画の形は、旧い形を断る変更（計画の形の単位）を、移行のコマンドの単位より後に置き、手順書の計画の例も同じ単位で直す。そのため、どの単位まで入った版でも、既存の計画を `lanes init` で開けるか、断る文が案内する `ndf lanes migrate` で移せる。消す単位は、消すモジュールを読む側が先に無くなる順に並べた。観測のテスト（Task 11）と観測のモジュール（Task 12）は、合わせると約 1,800 行になるので分けた。マージの直前の流れは、決定 7 のとおり #5231 の実装が main に入った後に始める。この流れの単位は、作り直しの規則の形・base-sync の作り直し・マージのプランの頭・確かめの口・CD の組み立て・出し直しの受け口・組み立ての前の確かめである。#5231 は別のスプリントの課題なので、この依存は単位のファイルの `after` に書けず、ここと「リスクと対処」に書く。行数は追加と削除の和で、作り直しで作るファイル（`docs/contracts/commands.md`・`exit-codes.md`・`ndf-settings.md`）も含めて見込んだ。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 上限の移し替え | Task 1 | 無し | 100 | 1 | 無し | 1 |  |
 | after の理由の記録と待ち | Task 2 | 5629:6 | 380 | 1 | 無し | 2 |  |
-| after の理由の書き込みと表示 | Task 3 | 5629:5 | 620 | 2 | after の理由の記録と待ち（書き込みが LaneSpec.after_reasons を使い、ndf lanes status が waited_after で自動で足した after を除く） | 8 |  |
-| 移行のコマンド | Task 4 | 無し | 430 | 3 | after の理由の書き込みと表示（旧い after を新しい {ref, reason} の形へ移し、同じスキーマ lanes.args・lanes.result と規約のページ commands.md を触る） | 13 |  |
+| after の理由の書き込みと表示 | Task 3 | 5629:5 | 560 | 2 | after の理由の記録と待ち（書き込みが LaneSpec.after_reasons を使い、ndf lanes status が waited_after で自動で足した after を除く） | 8 |  |
+| 移行のコマンド | Task 4 | 無し | 430 | 3 | after の理由の書き込みと表示（旧い after を新しい {ref, reason} の形へ移し、同じスキーマ lanes.args・lanes.result と規約のページ commands.md を触る。旧い形を断る計画の形の単位より先に入れる） | 13 |  |
 | 観測の手を外す | Task 5 | 5629:1・5629:11 | 650 | 1 | 無し | 3 |  |
 | 順序の手を外す | Task 6 | 5629:4 | 600 | 2 | 観測の手を外す（同じ関数 run_decide.py::decide の手の並びを触る） | 9 |  |
 | 外のレーン | Task 7 | 5629:1 | 170 | 1 | 無し | 4 |  |
@@ -222,8 +222,8 @@
 | 順序のモジュールを消す | Task 13 | 無し | 830 | 3 | 順序の手を外す（run.py が run_order.py を呼ばなくなってから消す） | 17 |  |
 | 判定と同期のモジュールを消す | Task 14 | 無し | 820 | 4 | 観測のモジュールを消す（touches.py が touches_decide.py・touches_peers.py・merge_sync.py を読む）、順序のモジュールを消す（test_plan_run_order.py が touches_peers.py・merge_sync.py を読む）、書き込みの同期を外す（plan/__init__.py と cli.py が merge_sync.py を読まなくなってから消す） | 19 |  |
 | 重なりの関数と欄を除く | Task 15 | 無し | 700 | 5 | 判定と同期のモジュールを消す（merge_sync.py が fold.apply_merge_files と型の merge_files の欄を読む）、順序のモジュールを消す（lift.py と run_order.py が rules.py の重なりの関数と型の欄を読む）、待ちと drift（waits.py と lane/__init__.py が row_scope と触る場所の欄を読まなくなってから除く）、I13 を外す（rules.py の _touch_errors が触る場所の欄を読まなくなってから除く）、after の理由の書き込みと表示（同じ関数 status_view.py::_lane_items を触る）、after の理由の記録と待ち（同じクラス types.py::LaneSpec と同じテストのファイルを触る） | 20 |  |
-| 計画の形 | Task 16 | 5629:3 | 400 | 6 | 重なりの関数と欄を除く（コードが touches を読まなくなってから、スキーマで touches を断る）、移行のコマンド（旧い形を断る文が ndf lanes migrate を案内し、同じスキーマと commands.md を触る） | 21 |  |
-| 手順書 | Task 17 | 5629:7 | 350 | 7 | 計画の形（手順書の例が touches の無い、理由付きの after の形を書く） | 23 |  |
+| 計画の形 | Task 16 | 5629:3・5629:5 | 520 | 6 | 重なりの関数と欄を除く（コードが touches を読まなくなってから、スキーマで touches を断る）、移行のコマンド（旧い形を断る文が ndf lanes migrate を案内し、同じスキーマと commands.md を触る） | 21 |  |
+| 手順書 | Task 17 | 5629:7 | 350 | 7 | 計画の形（同じ手順書 parallel-plan.md・sprint-plan.md を触る。計画の例を新しい形に直した後に、案内の文を直す） | 23 |  |
 | 作り直しの規則の形 | Task 18 | 無し | 550 | 6 | 判定と同期のモジュールを消す（旧い文字列の merge_files を読む merge_sync.py を消し、同じテストのファイル test_merge_files.py を触る）、重なりの関数と欄を除く（旧い形を読む lane/merge_files.py を消してから、設定の形を変える） | 22 |  |
 | base-sync の作り直し | Task 19 | 5629:9 | 650 | 7 | 作り直しの規則の形（ci_merge_files.py が core/merge_files.py の規則の読み取りと当てはめを使う） | 24 |  |
 | マージのプランの頭 | Task 20 | 5629:8 | 200 | 1 | 無し | 5 |  |
@@ -238,11 +238,11 @@
 | --- | --- | --- | --- |
 | 1 | 上限の移し替え、after の理由の記録と待ち、観測の手を外す、外のレーン、マージのプランの頭、確かめの口、CD の組み立て | 上限の移し替え: after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、観測の手を外す、順序の手を外す、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、観測のテストを消す、順序のモジュールを消す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>after の理由の記録と待ち: 上限の移し替え、観測の手を外す、順序の手を外す、外のレーン、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>観測の手を外す: 上限の移し替え、after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口<br>外のレーン: 上限の移し替え、after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、観測の手を外す、順序の手を外す、待ちと drift、I13 を外す、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、判定と同期のモジュールを消す、重なりの関数と欄を除く、計画の形、手順書、作り直しの規則の形、base-sync の作り直し、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>マージのプランの頭: 上限の移し替え、after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、観測の手を外す、順序の手を外す、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、判定と同期のモジュールを消す、重なりの関数と欄を除く、計画の形、手順書、作り直しの規則の形、base-sync の作り直し、確かめの口、CD の組み立て<br>確かめの口: 上限の移し替え、after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、観測の手を外す、順序の手を外す、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、判定と同期のモジュールを消す、重なりの関数と欄を除く、計画の形、手順書、作り直しの規則の形、base-sync の作り直し、マージのプランの頭、CD の組み立て、出し直しの受け口<br>CD の組み立て: 上限の移し替え、after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、観測の手を外す、順序の手を外す、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、判定と同期のモジュールを消す、重なりの関数と欄を除く、計画の形、手順書、作り直しの規則の形、base-sync の作り直し、マージのプランの頭、確かめの口、出し直しの受け口 | 無し |
 | 2 | after の理由の書き込みと表示、順序の手を外す、待ちと drift、観測のテストを消す、出し直しの受け口 | after の理由の書き込みと表示: 上限の移し替え、観測の手を外す、順序の手を外す、外のレーン、待ちと drift、I13 を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>順序の手を外す: 上限の移し替え、after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口<br>待ちと drift: 上限の移し替え、after の理由の書き込みと表示、移行のコマンド、観測の手を外す、順序の手を外す、外のレーン、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、判定と同期のモジュールを消す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>観測のテストを消す: 上限の移し替え、after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、順序の手を外す、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、順序のモジュールを消す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>出し直しの受け口: 上限の移し替え、after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、観測の手を外す、順序の手を外す、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、判定と同期のモジュールを消す、重なりの関数と欄を除く、計画の形、手順書、作り直しの規則の形、base-sync の作り直し、確かめの口、CD の組み立て | after の理由の記録と待ち → after の理由の書き込みと表示: 書き込みが LaneSpec.after_reasons を使い、ndf lanes status が waited_after で自動で足した after を除く<br>観測の手を外す → 順序の手を外す: 同じ関数 run_decide.py::decide の手の並びを触る<br>after の理由の記録と待ち → 待ちと drift: 同じ関数 waits.py::implementation_wait を触り、waited_after の上で触る場所の待ちを外す<br>観測の手を外す → 観測のテストを消す: 耐久ワークフローが観測を呼ばなくなり、残ったテストが使われないモジュールだけを確かめている<br>マージのプランの頭 → 出し直しの受け口: 流し直すマージのプランが base-sync から始まり、同じテンプレート merge.json・steps.json とテスト test_sprint_templates.py を触る |
-| 3 | 移行のコマンド、I13 を外す、書き込みの同期を外す、観測のモジュールを消す、順序のモジュールを消す、組み立ての前の確かめ | 移行のコマンド: 上限の移し替え、観測の手を外す、順序の手を外す、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、判定と同期のモジュールを消す、重なりの関数と欄を除く、作り直しの規則の形、base-sync の作り直し、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>I13 を外す: 上限の移し替え、after の理由の書き込みと表示、移行のコマンド、観測の手を外す、順序の手を外す、外のレーン、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、判定と同期のモジュールを消す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>書き込みの同期を外す: 上限の移し替え、移行のコマンド、観測の手を外す、順序の手を外す、外のレーン、待ちと drift、I13 を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>観測のモジュールを消す: after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、順序の手を外す、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、順序のモジュールを消す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>順序のモジュールを消す: 上限の移し替え、after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>組み立ての前の確かめ: 上限の移し替え、after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、判定と同期のモジュールを消す、重なりの関数と欄を除く、計画の形、手順書、作り直しの規則の形、base-sync の作り直し | after の理由の書き込みと表示 → 移行のコマンド: 旧い after を新しい {ref, reason} の形へ移し、同じスキーマ lanes.args・lanes.result と規約のページ commands.md を触る<br>after の理由の記録と待ち → I13 を外す: 同じテストのファイル test_lane_order.py を触る<br>待ちと drift → I13 を外す: 同じテストのファイル test_lane.py を触る<br>after の理由の書き込みと表示 → 書き込みの同期を外す: 同じファイル plan/__init__.py と同じ関数 cli.py::_cmd_set・cli_parser.py::_set_parser、テストのファイル test_plan_set.py を触る<br>観測のテストを消す → 観測のモジュールを消す: 消すモジュールを読むテストを先に消す<br>観測の手を外す → 観測のモジュールを消す: run.py が touches.py を呼ばなくなってから消す<br>上限の移し替え → 観測のモジュールを消す: machine.py と store.py が parallel-run.peers を読むようになってから、観測の上限のファイルを消す<br>順序の手を外す → 順序のモジュールを消す: run.py が run_order.py を呼ばなくなってから消す<br>確かめの口 → 組み立ての前の確かめ: precheck が Ports.prober の口と merge_check の打ち直しを使う<br>CD の組み立て → 組み立ての前の確かめ: 固定した本番の SHA を CD へ --base-sha で渡す<br>出し直しの受け口 → 組み立ての前の確かめ: 出し直し base_conflict を受け取る側が先に要る<br>順序の手を外す → 組み立ての前の確かめ: 同じテストのファイル test_plan_run_release.py を触る |
+| 3 | 移行のコマンド、I13 を外す、書き込みの同期を外す、観測のモジュールを消す、順序のモジュールを消す、組み立ての前の確かめ | 移行のコマンド: 上限の移し替え、観測の手を外す、順序の手を外す、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、判定と同期のモジュールを消す、重なりの関数と欄を除く、作り直しの規則の形、base-sync の作り直し、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>I13 を外す: 上限の移し替え、after の理由の書き込みと表示、移行のコマンド、観測の手を外す、順序の手を外す、外のレーン、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、判定と同期のモジュールを消す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>書き込みの同期を外す: 上限の移し替え、移行のコマンド、観測の手を外す、順序の手を外す、外のレーン、待ちと drift、I13 を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>観測のモジュールを消す: after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、順序の手を外す、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、順序のモジュールを消す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>順序のモジュールを消す: 上限の移し替え、after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>組み立ての前の確かめ: 上限の移し替え、after の理由の記録と待ち、after の理由の書き込みと表示、移行のコマンド、外のレーン、待ちと drift、I13 を外す、書き込みの同期を外す、観測のテストを消す、観測のモジュールを消す、順序のモジュールを消す、判定と同期のモジュールを消す、重なりの関数と欄を除く、計画の形、手順書、作り直しの規則の形、base-sync の作り直し | after の理由の書き込みと表示 → 移行のコマンド: 旧い after を新しい {ref, reason} の形へ移し、同じスキーマ lanes.args・lanes.result と規約のページ commands.md を触る。旧い形を断る計画の形の単位より先に入れる<br>after の理由の記録と待ち → I13 を外す: 同じテストのファイル test_lane_order.py を触る<br>待ちと drift → I13 を外す: 同じテストのファイル test_lane.py を触る<br>after の理由の書き込みと表示 → 書き込みの同期を外す: 同じファイル plan/__init__.py と同じ関数 cli.py::_cmd_set・cli_parser.py::_set_parser、テストのファイル test_plan_set.py を触る<br>観測のテストを消す → 観測のモジュールを消す: 消すモジュールを読むテストを先に消す<br>観測の手を外す → 観測のモジュールを消す: run.py が touches.py を呼ばなくなってから消す<br>上限の移し替え → 観測のモジュールを消す: machine.py と store.py が parallel-run.peers を読むようになってから、観測の上限のファイルを消す<br>順序の手を外す → 順序のモジュールを消す: run.py が run_order.py を呼ばなくなってから消す<br>確かめの口 → 組み立ての前の確かめ: precheck が Ports.prober の口と merge_check の打ち直しを使う<br>CD の組み立て → 組み立ての前の確かめ: 固定した本番の SHA を CD へ --base-sha で渡す<br>出し直しの受け口 → 組み立ての前の確かめ: 出し直し base_conflict を受け取る側が先に要る<br>順序の手を外す → 組み立ての前の確かめ: 同じテストのファイル test_plan_run_release.py を触る |
 | 4 | 判定と同期のモジュールを消す | 判定と同期のモジュールを消す: 移行のコマンド、外のレーン、待ちと drift、I13 を外す、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ | 観測のモジュールを消す → 判定と同期のモジュールを消す: touches.py が touches_decide.py・touches_peers.py・merge_sync.py を読む<br>順序のモジュールを消す → 判定と同期のモジュールを消す: test_plan_run_order.py が touches_peers.py・merge_sync.py を読む<br>書き込みの同期を外す → 判定と同期のモジュールを消す: plan/__init__.py と cli.py が merge_sync.py を読まなくなってから消す |
 | 5 | 重なりの関数と欄を除く | 重なりの関数と欄を除く: 移行のコマンド、外のレーン、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ | 判定と同期のモジュールを消す → 重なりの関数と欄を除く: merge_sync.py が fold.apply_merge_files と型の merge_files の欄を読む<br>順序のモジュールを消す → 重なりの関数と欄を除く: lift.py と run_order.py が rules.py の重なりの関数と型の欄を読む<br>待ちと drift → 重なりの関数と欄を除く: waits.py と lane/__init__.py が row_scope と触る場所の欄を読まなくなってから除く<br>I13 を外す → 重なりの関数と欄を除く: rules.py の _touch_errors が触る場所の欄を読まなくなってから除く<br>after の理由の書き込みと表示 → 重なりの関数と欄を除く: 同じ関数 status_view.py::_lane_items を触る<br>after の理由の記録と待ち → 重なりの関数と欄を除く: 同じクラス types.py::LaneSpec と同じテストのファイルを触る |
 | 6 | 計画の形、作り直しの規則の形 | 計画の形: 外のレーン、作り直しの規則の形、base-sync の作り直し、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>作り直しの規則の形: 移行のコマンド、外のレーン、計画の形、手順書、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ | 重なりの関数と欄を除く → 計画の形: コードが touches を読まなくなってから、スキーマで touches を断る<br>移行のコマンド → 計画の形: 旧い形を断る文が ndf lanes migrate を案内し、同じスキーマと commands.md を触る<br>判定と同期のモジュールを消す → 作り直しの規則の形: 旧い文字列の merge_files を読む merge_sync.py を消し、同じテストのファイル test_merge_files.py を触る<br>重なりの関数と欄を除く → 作り直しの規則の形: 旧い形を読む lane/merge_files.py を消してから、設定の形を変える |
-| 7 | 手順書、base-sync の作り直し | 手順書: 外のレーン、作り直しの規則の形、base-sync の作り直し、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>base-sync の作り直し: 移行のコマンド、外のレーン、計画の形、手順書、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ | 計画の形 → 手順書: 手順書の例が touches の無い、理由付きの after の形を書く<br>作り直しの規則の形 → base-sync の作り直し: ci_merge_files.py が core/merge_files.py の規則の読み取りと当てはめを使う |
+| 7 | 手順書、base-sync の作り直し | 手順書: 外のレーン、作り直しの規則の形、base-sync の作り直し、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ<br>base-sync の作り直し: 移行のコマンド、外のレーン、計画の形、手順書、マージのプランの頭、確かめの口、CD の組み立て、出し直しの受け口、組み立ての前の確かめ | 計画の形 → 手順書: 同じ手順書 parallel-plan.md・sprint-plan.md を触る。計画の例を新しい形に直した後に、案内の文を直す<br>作り直しの規則の形 → base-sync の作り直し: ci_merge_files.py が core/merge_files.py の規則の読み取りと当てはめを使う |
 
 ## リファクタリングの時機
 

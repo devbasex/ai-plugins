@@ -9,6 +9,7 @@
       "title": "ほかの計画の DB を読む上限を parallel-run.peers へ移す",
       "files": [
         "plugins/ndf/src/ndf/progress/store.py::PEERS",
+        "plugins/ndf/src/ndf/progress/store.py::_pg_engine",
         "plugins/ndf/src/ndf/progress/lane/machine.py::machine_seats",
         "plugins/ndf/src/ndf/progress/lane/machine.py::_indexed_source",
         "plugins/ndf/contracts/limits/parallel-run.peers.json",
@@ -42,7 +43,6 @@
       "id": "T3",
       "title": "after を理由付きで書き、ndf lanes status に理由を出す",
       "files": [
-        "plugins/ndf/src/ndf/progress/lane/rules.py::after_reason_errors",
         "plugins/ndf/src/ndf/progress/plan/__init__.py::split_after",
         "plugins/ndf/src/ndf/progress/plan/__init__.py::lane_payload",
         "plugins/ndf/src/ndf/progress/plan/__init__.py::_resolved_after",
@@ -65,7 +65,7 @@
         "plugins/ndf/tests/support/plan_decls.py",
         "plugins/ndf/tests/support/sprint_fixture.py"
       ],
-      "lines": 620,
+      "lines": 560,
       "criteria": [
         "5629:5"
       ],
@@ -331,13 +331,20 @@
         "plugins/ndf/contracts/schemas/io/lanes.args.schema.json",
         "plugins/ndf/contracts/schemas/io/lanes.result.schema.json",
         "plugins/ndf/docs/contracts/commands.md",
+        "plugins/ndf/src/ndf/progress/lane/rules.py::after_reason_errors",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::_resolved_after",
+        "plugins/ndf/src/ndf/progress/plan/cli_parser.py::after_arg",
+        "plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md",
+        "plugins/ndf/skills/issue-plan-strategy/references/sprint-plan.md",
         "plugins/ndf/tests/support/plan_decls.py",
         "plugins/ndf/tests/support/sprint_fixture.py",
-        "plugins/ndf/tests/progress/test_plan.py"
+        "plugins/ndf/tests/progress/test_plan.py",
+        "plugins/ndf/tests/progress/test_plan_after_reason.py"
       ],
-      "lines": 400,
+      "lines": 520,
       "criteria": [
-        "5629:3"
+        "5629:3",
+        "5629:5"
       ],
       "after": [
         "T4",
@@ -390,8 +397,11 @@
       "title": "base-sync が衝突したファイルを作り直しの規則で解く",
       "files": [
         "plugins/ndf/src/ndf/ci_merge_files.py",
+        "plugins/ndf/src/ndf/adapters/confine.py",
+        "plugins/ndf/src/ndf/core/merge_files.py::conflict_marker_paths",
         "plugins/ndf/src/ndf/ci_base_check.py::sync_base",
-        "plugins/ndf/tests/adapters/test_ci_merge_files.py"
+        "plugins/ndf/tests/adapters/test_ci_merge_files.py",
+        "plugins/ndf/tests/adapters/test_confine.py"
       ],
       "lines": 650,
       "criteria": [
@@ -434,6 +444,7 @@
       "title": "CD の組み立てが渡された本番の SHA の上だけで組む",
       "files": [
         "plugins/ndf/src/ndf/domains/release/assemble.py::Target",
+        "plugins/ndf/src/ndf/domains/release/cli.py::cmd_assemble",
         "plugins/ndf/src/ndf/domains/release/cli_args.py::base_sha_arg",
         "plugins/ndf/src/ndf/domains/release/pull_pins.py::pin_pulls",
         "plugins/ndf/src/ndf/domains/release/pull_pins.py::_production_and_landed",
@@ -459,6 +470,8 @@
         "plugins/ndf/src/ndf/progress/store.py::put_reflow",
         "plugins/ndf/src/ndf/progress/store.py::pending_reflows",
         "plugins/ndf/src/ndf/progress/store.py::mark_reflowed",
+        "plugins/ndf/src/ndf/progress/store.py::accept_reflow",
+        "plugins/ndf/src/ndf/progress/store.py::reflow_accepted",
         "plugins/ndf/contracts/templates/merge.json",
         "plugins/ndf/contracts/templates/parts/steps.json",
         "plugins/ndf/tests/progress/gate/test_gate_release.py",
@@ -479,6 +492,7 @@
         "plugins/ndf/src/ndf/progress/plan/release_assemble.py::precheck",
         "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_judge_request",
         "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_reused",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_restack",
         "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_start",
         "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_rebuild_ended",
         "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_assembling_seen",
@@ -537,7 +551,7 @@
       "after": [
         {
           "unit": "after の理由の書き込みと表示",
-          "reason": "旧い after を新しい {ref, reason} の形へ移し、同じスキーマ lanes.args・lanes.result と規約のページ commands.md を触る"
+          "reason": "旧い after を新しい {ref, reason} の形へ移し、同じスキーマ lanes.args・lanes.result と規約のページ commands.md を触る。旧い形を断る計画の形の単位より先に入れる"
         }
       ]
     },
@@ -727,7 +741,7 @@
       "after": [
         {
           "unit": "計画の形",
-          "reason": "手順書の例が touches の無い、理由付きの after の形を書く"
+          "reason": "同じ手順書 parallel-plan.md・sprint-plan.md を触る。計画の例を新しい形に直した後に、案内の文を直す"
         }
       ]
     },
