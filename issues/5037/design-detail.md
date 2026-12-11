@@ -79,7 +79,7 @@ plugins/ndf/
 | `contracts/data/review-criteria.json` | 変更 | 相手役と修正担当に `exempted` を書かせる文 | — | — | — |
 | `contracts/hooks/guards.json`・`contracts/limits/hook.git-rev-parse.json` | 変更・新設 | guard の説明と、git を起動する時間の上限 | — | — | — |
 | `contracts/templates/{design-merge,params,parts/steps}.json` | 変更 | 単発の `design-merge` の CI の確かめ、`merge` のステップの CI の記録 | — | — | — |
-| `src/ndf/domains/records/environments_decide.py` | 新設 | 定義の状態と有効な環境を決め、文を組み、値を伏せる | `progress.gate.checks`・`contracts` | モジュール | `problems_of`・`definition_of`・`active_names`・`basis_of`・`scope_section`・`block`・`private_values`・`mask_private`・`unchanged`（新設） |
+| `src/ndf/domains/records/environments_decide.py` | 新設 | 定義の状態と有効な環境を決め、文を組み、値を伏せる | `progress.gate.checks`・`contracts` | モジュール | `problems_of`・`definition_of`・`active_names`・`basis_of`・`scope_section`・`block`・`private_values`・`masker`・`mask_private`・`unchanged`（新設） |
 | `src/ndf/domains/records/environments.py` | 新設 | GitHub への照会で起点を決めて定義を読む | `core.release_config`・`environments_decide` | モジュール | `current`・`recheck`・`check_file`・`pending`（新設） |
 | `src/ndf/domains/records/cli.py` | 変更 | `ndf records environments current / check / recheck / pending` | `environments` | モジュール | `_environments_current`・`_environments_check`・`_environments_recheck`・`_environments_pending`（新設） |
 | `src/ndf/domains/records/mvv_material_decide.py` | 変更 | 判定役の指示と材料に当たる範囲を足す | — | モジュール | `SYSTEM`・`prompt`（変更） |
@@ -150,7 +150,8 @@ plugins/ndf/
 | `scope_section` | `environments_decide.py` | 新設 | `(principles: str) -> str` | 共通原則の本文から `### C1〜C4 の当たる範囲` のセクションを切り出す |
 | `block` | `environments_decide.py` | 新設 | `(principles: str, d: Definition) -> str` | 当たる範囲・定義の状態・環境と対象の番号・回答の形を 1 つの Markdown の文に組む |
 | `private_values` | `environments_decide.py` | 新設 | `(d: Definition) -> tuple[str, ...]` | すべての環境（`ended` を含む）の `private` の値を、長い順に重なりを除いて並べる |
-| `mask_private` | `environments_decide.py` | 新設 | `(texts: Sequence[str], values: Sequence[str]) -> list[str]` | 文の中の `values` の値を、区切りの位置で一致したときだけ「［定義の値］」に置き換える |
+| `masker` | `environments_decide.py` | 新設 | `(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]` | `values` の値を伏せる関数を作る。値を探す正規表現は、作るときに 1 回だけ組み立てる |
+| `mask_private` | `environments_decide.py` | 新設 | `(texts: Sequence[str], values: Sequence[str]) -> list[str]` | 文の中の `values` の値を、区切りの位置で一致したときだけ「［定義の値］」に置き換える（`masker(values)` を 1 回だけ使う） |
 | `unchanged` | `environments_decide.py` | 新設 | `(before: Definition, after: Definition, environment: int, target: int) -> bool` | 同じ番号の環境が `after` で有効で、名前と対象の記述が `before` と同じか |
 
 - `definition_of`
@@ -163,19 +164,23 @@ plugins/ndf/
     3. 有効な環境ごとに「環境 <番号>: <名前>（<stage>）」と、その下に「対象 <番号>: <記述>」の箇条。`ended` を持つ環境は「未公開環境でなくなった（日付・理由）」とだけ書き、対象を載せない
     4. 当たらない判定を返す形（6 つの欄と、`model` の定数から組んだ値の一覧と組の規則）
   - 事後条件: 読んだコミットと読めない理由は文に載せない。ブロックは MVV 判定の材料に載り、判定の再利用のキーは入力の全体の sha256 である。コミットを載せると、定義に関係の無いマージが起点に入るだけでキーが変わり、LLM を呼び直す（設計書の「MVV 判定の回答と指示」）
-- `mask_private`
-  - 事後条件: 値が、PR の閲覧者に表示されるか、リンク先として読める形で書かれていれば、どこに書かれていても伏せる。一致は、値の前後が英数字・`-`・`_` でない位置だけである。長い値から先に置き換え、短い値が長い値の一部を置き換えない。値が空の並びなら `texts` をそのまま返す
-  - 呼び出し元は `functools.partial(mask_private, values=…)` で渡す。型を cross-review の `report_decide.Cleaner`（`Callable[[Sequence[str]], Sequence[str]]`）と同じ形にするためである
+- `masker`・`mask_private`
+  - 事後条件: 値が、PR の閲覧者に表示されるか、リンク先として読める形で書かれていれば、どこに書かれていても伏せる。一致は、値の前後が区切りの位置だけである（下の「前後の区切り」）。長い値から先に置き換え、短い値が長い値の一部を置き換えない。値が空の並びなら `texts` をそのまま返す
+  - 呼び出し元は、読んだ定義 1 つにつき `masker(private_values(定義))` を 1 回だけ作り、定義を読み直して値が変わったときだけ作り直す。作った関数は cross-review の `report_decide.Cleaner`（`Callable[[Sequence[str]], Sequence[str]]`）と同じ形なので、そのまま渡せる。この文書のほかの節で「`mask_private` で伏せる」と書いた所は、この作った関数で伏せることを指す。`mask_private` は、1 回だけ伏せる場面とテストのためにある
+    - 理由: 値を探す正規表現の組み立ては、値 5 件で約 12 ミリ秒かかる。PR の本文・インラインの指摘・返信ごとに組み立て直すと、伏せるたびにこの時間がかかる。作った関数で伏せる 1 回は、値 5 件・3 段落の文で約 0.01 ミリ秒だった（2026-12-11 に手元で `timeit` で測った）
   - 値の探し方: 文を Markdown としても HTML としても解析せず、元の文字列の上を 1 つの正規表現で探す
     - 理由: Markdown を表示した文字列を作って比べる方法では、リンク先・画像の代替テキスト・参照リンクの定義・表のセル・HTML の本文と属性・強調ごとに、表示の規則と元の位置の対応を作る必要がある。1 つでも抜けると値が PR に残る。元の文字列の上で探せば、書かれた場所によらず同じ規則で伏せられる
-    - 値の 1 文字ずつに、表示や URL で同じ文字になる書き方を許す。許すのは、文字そのもの（英字の大小は区別しない）・記号の前に `\` を置いたエスケープ・数値の文字参照（10 進と 16 進。先頭の 0 の数は問わない）・名前の文字参照（標準ライブラリの `html.entities.html5` から引く）・ASCII の文字のパーセントエンコードである
-    - 値の文字の間には、強調・取り消し線・コードの記号（`*`・`~`・`` ` ``）と HTML のタグが挟まってもよい。`**dev**.example.test` のように、表示では文字がつながるためである
-    - 前後の区切りの判定では、英数字・`-`・`_` を上の書き方で書いた形も区切りでないとみなす（`sample&#95;rolex` は伏せない）
-    - 伏せすぎ: コードブロックとインラインコードの中の `sample&#95;role`、HTML の本文の `sample\_role` のように、表示では値にならない書き方も伏せる。値がホスト名かアカウント名かは定義から分からないため、漏らすより多く伏せる側に倒す
-  - 速さ: 一致の始まりになれる文字（値の先頭の文字と `\`・`&`・`%`）を先読みで先に確かめ、その位置でだけ区切りの後読みと値の一致を確かめる。値 4 件・クエリ付きのリンク 35 件を含む 3,409 文字の報告で、1 回の呼び出しの中央値は約 0.13 ミリ秒、値をそのまま並べただけの正規表現では約 0.10 ミリ秒だった（2026-12-11 に手元で `timeit` で 200 回 × 15 組を測った）
-  - 式の保持: NDF は独自のキャッシュを持たない。組み立てた式は、Python の `re` の標準のキャッシュだけが保持する。CPython 3.13 では最大 512 個を保持し、上限を超えると古い式から捨てる
-    - 理由: 呼び出し元は PR へ書く本文・インラインの指摘・返信ごとに `mask_private` を呼び、1 回の実行の中では同じ値の組が続く。同じ組なら組み立てた式の文字列も同じなので、標準のキャッシュから前の式が返る。値 4 件で、キャッシュにあれば 1 回の呼び出しは約 0.015 ミリ秒、無ければ式を作るので約 5 ミリ秒かかる（上と同じ測り方）
-    - 標準のキャッシュに残る式には値が含まれる。ただし、同じプロセスは読んだ定義（`Definition`）として同じ値をすでに持っているので、保持する範囲は広がらない
+    - 値の 1 文字ずつに、表示や URL で同じ文字になる書き方を許す。許すのは、文字そのもの（英字の大小は区別しない）・記号の前に `\` を置いたエスケープ・数値の文字参照（10 進と 16 進。先頭の 0 の数は問わない）・名前の文字参照（標準ライブラリの `html.entities.html5` から引く）・UTF-8 のバイト列のパーセントエンコード（日本語などは 1 文字が複数の `%XX` になる）である
+    - 値の文字の間には、表示では前後の文字がつながる書式が挟まってもよい。強調・取り消し線・コードの記号（`*`・`~`・`` ` ``）と、文字を飾る HTML のタグ（`<b>`・`<em>`・`<span>`・`<a>` など）である。`<br>`・`<p>` のように改行や段落になるタグは含めない
+    - 挟まった書式は伏せた後も残す。開く書式は「［定義の値］」の前、閉じる書式は後ろに置く（`**dev**.example.test` は `**［定義の値］**`）。タグは `</` で始まれば閉じる側、記号の並びは CommonMark の右側の条件（right-flanking）に当たれば閉じる側とする
+  - 前後の区切り: 文字どおり・Markdown・URL のどれか 1 つの読み方で区切りになれば、区切りとみなす。漏らすより多く伏せる側に倒すためである
+    - 前は、直前の文字が英数字・`-`・`_` でないとき、英数字・`-`・`_` でない文字のパーセントエンコード（クエリに埋め込んだ URL の `%2F` など）の直後、強調を開ける `_` の並び（前が英数字・`-` でない 3 つまでの `_`）の直後
+    - 後ろは、直後の文字が英数字・`-`・`_` でないとき（`\`・`&`・`%` で始まる書き換えもこれに当たる。コードの中の `\_logs` の `\` は区切りとして表示されるため）と、強調を閉じる `_` の並びの直後が英数字・`-` でないとき
+    - 文字参照で書いた英数字（`sample_role&#120;`）が直後に続く場合も区切りとみなして伏せる。コードの中では `&` が区切りとして表示されるためである
+  - 伏せすぎ: コードブロックとインラインコードの中の `sample&#95;role`、HTML の本文の `sample\_role` のように、表示では値にならない書き方も伏せる。値がホスト名かアカウント名かは定義から分からないため、漏らすより多く伏せる側に倒す
+  - 速さ: 一致の始まりになれる文字（値の先頭の文字と `\`・`&`・`%`）を先読みで先に確かめ、その位置でだけ区切りの後読みと値の一致を確かめる。値 5 件・クエリ付きのリンク 35 件を含む 3,409 文字の報告で、作った関数で伏せる 1 回の中央値は約 0.16 ミリ秒だった（2026-12-11 に手元で `timeit` で 200 回 × 15 組を測った）
+  - 式の保持: 組み立てた式は、`masker` が返した関数が持つ。呼び出し元がその関数を手放せば式も捨てられる。式を作るときに Python の `re` の標準のキャッシュにも入り、CPython 3.13 では最大 512 個を保持して上限を超えると古い式から捨てる。NDF は独自のキャッシュを持たない
+    - 式には値が含まれる。ただし、同じプロセスは読んだ定義（`Definition`）として同じ値をすでに持っているので、保持する範囲は広がらない
     - 1 文字ごとの書き方の式は `functools.cache` で使い回す。この式は文字の種類だけで決まり、値そのものは含まない
 
 ### 異常系の処理
@@ -215,7 +220,7 @@ plugins/ndf/
 | `active_names`・`basis_of` | `ended` の無い名前だけが有効 | すべて `ended` で有効 0 件 | `absent`・`unreadable` で空 |
 | `block` | 有効な環境と対象が番号つきで載り、`ended` の環境は外れた記録だけが載る | 定義が同じでコミットだけが違えば同じ文 | `absent`・`unreadable` で「すべて当たる」の行が載り、環境の箇条が無い |
 | `scope_section` | 実物の共通原則から次の `###` の前まで切れる | 下に `####` があっても切れない | 見出しが無ければ `ValueError` |
-| `mask_private` | `dev.example.test` が `api.dev.example.test` の中でも置き換わり、ほかの文は残る | 値が `dev` でも `devDependencies` は残る。長い値と短い値が重なっても長い値で置き換わる | 値が空の並びで文が変わらない |
+| `masker`・`mask_private` | `dev.example.test` が `api.dev.example.test` の中でも置き換わり、ほかの文は残る | 値が `dev` でも `devDependencies` は残る。長い値と短い値が重なっても長い値で置き換わる | 値が空の並びで文が変わらない |
 | `unchanged` | 名前と記述が同じで有効なら真 | 並べ替えで同じ番号が別の環境になれば偽 | `ended` が付いた・対象が減った・`after` が `unreadable` で偽 |
 
 ## 定義の取得（`environments.py`）と参照コマンド（`records/cli.py`）

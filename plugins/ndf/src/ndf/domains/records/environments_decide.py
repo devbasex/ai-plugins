@@ -11,7 +11,7 @@ import html.entities
 import json
 import re
 import string
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from enum import Enum, StrEnum, auto
 from typing import Any, NamedTuple, Optional
 
@@ -199,24 +199,57 @@ def private_values(d: Definition) -> tuple[str, ...]:
     return tuple(sorted(seen, key=lambda v: (-len(v), v)))
 
 
-def mask_private(texts: Sequence[str], values: Sequence[str]) -> list[str]:
-    """文の中の `values` の値を、前後が英数字・`-`・`_` でない位置だけ「［定義の値］」へ置き換える。
+def masker(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]:
+    """`values` の値を「［定義の値］」へ置き換える関数を作る。呼び出し元は定義 1 つにつき 1 回作り、使い回す。
 
     文を Markdown や HTML として解析せず、元の文字列の上で値を探す。値の 1 文字ずつに、表示や URL で同じ文字に
-    なる書き方（`\\` のエスケープ・数値と名前の文字参照・パーセントエンコード）を許し、文字の間に強調の記号と
-    HTML のタグが挟まってもよいとする。リンク先・画像・表・HTML・コードの中を区別しないので、コードの中の
-    `sample&#95;role` のように表示では値にならない書き方も伏せる。英字の大小は区別しない。
-    値がホスト名かアカウント名かは定義から分からず、どこに書かれても表示される値を漏らさないため、多く伏せる側に倒す。
+    なる書き方（`\\` のエスケープ・数値と名前の文字参照・UTF-8 のパーセントエンコード）を許し、文字の間に
+    改行にならない書式（強調・取り消し線・コードの記号と、文字を飾る HTML のタグ）が挟まってもよいとする。
+    挟まった書式は伏せた後も残し、開く書式を「［定義の値］」の前、閉じる書式を後ろに置く。
+    前後の区切りは、どれか 1 つの読み方（文字どおり・Markdown・URL）で区切りになれば区切りとみなす。
+    リンク先・画像・表・HTML・コードの中を区別しないので、コードの中の `sample&#95;role` のように表示では値に
+    ならない書き方も伏せる。英字の大小は区別しない。値がホスト名かアカウント名かは定義から分からず、どこに
+    書かれても表示される値を漏らさないため、多く伏せる側に倒す。
     """
     found = sorted({v for v in values if v}, key=lambda v: (-len(v), v))
     if not found:
-        return list(texts)
+        return list
     # 一致の始まりになれる文字（値の先頭の文字と、書き換えの始まりの `\`・`&`・`%`）で先に絞り、後読みを打つ位置を減らす
     heads = "".join(sorted({c for v in found for c in (v[0], v[0].lower(), v[0].upper())} | set("\\&%")))
     body = "|".join(_GAP.join(map(_spelled, v)) for v in found)
-    # 組み立てた式の文字列が同じなら、`re` の標準のキャッシュが前に作った式を返す
     pattern = re.compile(f"(?=[{re.escape(heads)}]){_LEFT}(?:{body}){_RIGHT}", re.IGNORECASE)
-    return [pattern.sub(MASKED, t) for t in texts]
+
+    def mask(texts: Sequence[str]) -> list[str]:
+        return [pattern.sub(_kept_marks, t) for t in texts]
+
+    return mask
+
+
+def mask_private(texts: Sequence[str], values: Sequence[str]) -> list[str]:
+    """`masker(values)` を 1 回だけ使う。同じ値で何度も伏せるなら `masker` で作った関数を使い回す。"""
+    return masker(values)(texts)
+
+
+def _kept_marks(m: re.Match[str]) -> str:
+    """一致の中に挟まった書式を残して伏せる。開く書式は「［定義の値］」の前へ、閉じる書式は後ろへ置く。"""
+    opens: list[str] = []
+    closes: list[str] = []
+    for mark in _MARK.finditer(m.string, m.start(), m.end()):
+        (closes if _closes(m.string, mark) else opens).append(mark.group())
+    return "".join(opens) + MASKED + "".join(closes)
+
+
+def _closes(text: str, mark: re.Match[str]) -> bool:
+    """書式が閉じる側か。タグは `</`、記号の並びは CommonMark の右側の条件（right-flanking）で決める。"""
+    if mark.group().startswith("<"):
+        return mark.group().startswith("</")
+    before = text[mark.start() - 1] if mark.start() else " "
+    after = text[mark.end()] if mark.end() < len(text) else " "
+    return not before.isspace() and not (_punct(before) and not after.isspace() and not _punct(after))
+
+
+def _punct(char: str) -> bool:
+    return char in string.punctuation
 
 
 # 名前の文字参照（`&lowbar;` など）を、表す 1 文字から引く表。HTML の名前の一覧（標準ライブラリ）から作る
@@ -238,17 +271,28 @@ def _spelled(char: str) -> str:
     for case in {c for c in (char, char.lower(), char.upper()) if len(c) == 1}:
         code = ord(case)
         forms += [f"&#0*{code};", f"&#x0*{code:x};", *(re.escape(f"&{n}") for n in (_NAMES[case] if case in _NAMES else ()))]
-        if code < 0x80:
-            forms.append(f"%{code:02x}")
+        # パーセントエンコードは UTF-8 のバイト列（日本語などは 1 文字が複数の `%XX` になる）。対になっていない
+        # サロゲート（JSON の `\ud800` などで書ける）は UTF-8 で表せず、URL にも書けないので形を足さない
+        if not 0xD800 <= code <= 0xDFFF:
+            forms.append("".join(f"%{byte:02x}" for byte in case.encode()))
     return "(?:" + "|".join(forms) + ")"
 
 
-# 値の文字の間に挟まっても、表示では前後の文字がつながる書き方（強調・取り消し線・コードの記号と HTML のタグ）
-_GAP = r"(?:[*~`]|<[^<>]*>)*"
-# 値の前後の区切り。前後が英数字・`-`・`_` か、それを書き換えた形（後ろは `_spelled` の形、前は `\_` と `\-`）なら一致させない
-_WORD = string.ascii_lowercase + string.digits + "_-"
-_LEFT = r"(?<![A-Za-z0-9_-])(?<!\\_)(?<!\\-)"
-_RIGHT = "(?!" + "|".join(_spelled(c) for c in _WORD) + ")"
+# 値の文字の間に挟まっても、表示では前後の文字がつながる書式。改行や段落になる `<br>`・`<p>` などのタグは含めない
+_TAGS = "a|abbr|b|cite|code|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strike|strong|sub|sup|tt|u|var"
+_MARK_TEXT = rf"[*~`]+|</?(?:{_TAGS})\b[^<>]*>"
+_MARK = re.compile(_MARK_TEXT, re.IGNORECASE)
+_GAP = rf"(?:{_MARK_TEXT})*"
+# 値の前後の区切り。どれか 1 つの読み方で区切りになれば区切りとみなす（多く伏せる側）。
+# 前: 文字どおりに英数字・`-`・`_` でない。または、英数字・`-`・`_` でない文字のパーセントエンコード（`%2F` など）の直後。
+# または、強調を開ける `_` の並び（前が英数字・`-` でない 3 つまでの `_`）の直後
+_LEFT = (
+    r"(?:(?<![A-Za-z0-9_-])"
+    r"|(?<=%[0-9a-f]{2})(?<!%2d|%5f)(?<!%3[0-9])(?<!%[46][1-9a-f])(?<!%[57][0-9a])"
+    r"|(?<=_)(?<![A-Za-z0-9-]_)(?<![A-Za-z0-9-]__)(?<![A-Za-z0-9-]___))"
+)
+# 後ろ: 文字どおりに英数字・`-`・`_` でない（`\`・`&`・`%` で始まる書き換えもここに入る）。または、強調を閉じる `_` の並びの前
+_RIGHT = r"(?:(?![A-Za-z0-9_-])|(?=_++(?![A-Za-z0-9-])))"
 
 
 def target_unchanged(before: Definition, after: Definition, environment: int, target: int) -> bool:

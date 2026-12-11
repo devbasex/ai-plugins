@@ -185,8 +185,9 @@ def test_mask_private_ignores_the_letter_case_of_a_host() -> None:
 
 
 def test_mask_private_hides_a_markdown_escaped_quote_as_well_as_a_plain_one() -> None:
+    # `\_x` の `\` は、コードの中なら区切りとして表示されるので、後ろの区切りとみなす（多く伏せる側）
     out = ed.mask_private(["`sample_role` と sample\\_role と sample\\_role\\_x"], ["sample_role"])
-    assert out == [f"`{ed.MASKED}` と {ed.MASKED} と sample\\_role\\_x"]
+    assert out == [f"`{ed.MASKED}` と {ed.MASKED} と {ed.MASKED}\\_x"]
 
 
 def test_mask_private_treats_a_backslash_before_a_letter_as_a_separator() -> None:
@@ -231,9 +232,41 @@ def test_mask_private_hides_html_bodies_and_attributes() -> None:
     assert out == [f'<p>{ed.MASKED}</p><a href="https://{ed.MASKED}">x</a>']
 
 
-def test_mask_private_hides_a_value_split_by_emphasis_or_tags() -> None:
-    out = ed.mask_private(["**dev**.example.test と dev<b>.example</b>.test"], ["dev.example.test"])
-    assert out == [f"**{ed.MASKED} と {ed.MASKED}"]
+def test_mask_private_hides_a_value_split_by_emphasis_or_tags_and_keeps_the_marks() -> None:
+    out = ed.mask_private(["**dev**.example.test と dev<b>.example</b>.test と sample_*role*"], ["dev.example.test", "sample_role"])
+    assert out == [f"**{ed.MASKED}** と <b>{ed.MASKED}</b> と *{ed.MASKED}*"]
+
+
+def test_mask_private_does_not_join_a_value_across_a_line_break_tag() -> None:
+    text = "dev<br>.example.test と dev<p>.example.test"
+    assert ed.mask_private([text], ["dev.example.test"]) == [text]
+
+
+def test_mask_private_hides_a_value_after_a_percent_encoded_separator_in_a_query() -> None:
+    out = ed.mask_private(["https://a.test/?next=https%3A%2F%2Fdev.example.test%2Fx と x%41dev.example.test"], ["dev.example.test"])
+    assert out == [f"https://a.test/?next=https%3A%2F%2F{ed.MASKED}%2Fx と x%41dev.example.test"]
+
+
+def test_mask_private_treats_a_backslash_in_a_unc_path_as_a_separator() -> None:
+    out = ed.mask_private(["`\\\\dev.example.test\\_logs`"], ["dev.example.test"])
+    assert out == [f"`\\\\{ed.MASKED}\\_logs`"]
+
+
+def test_mask_private_hides_a_value_in_underscore_emphasis() -> None:
+    out = ed.mask_private(["__dev.example.test__ と a__dev.example.test と dev.example.test__x"], ["dev.example.test"])
+    assert out == [f"__{ed.MASKED}__ と a__dev.example.test と dev.example.test__x"]
+
+
+def test_mask_private_hides_a_multibyte_value_in_a_percent_encoded_url() -> None:
+    out = ed.mask_private(["[a](https://x.test/%E6%9C%AC%E7%95%AADB/) と 本番DB"], ["本番DB"])
+    assert out == [f"[a](https://x.test/{ed.MASKED}/) と {ed.MASKED}"]
+
+
+def test_masker_builds_once_and_masks_every_call() -> None:
+    mask = ed.masker(["dev.example.test"])
+    assert mask(["dev.example.test"]) == [ed.MASKED]
+    assert mask(["a と DEV.example.test"]) == [f"a と {ed.MASKED}"]
+    assert ed.masker([])(["そのまま"]) == ["そのまま"]
 
 
 @pytest.mark.parametrize("digits", ["00000065", "1" * 5000], ids=["eight-digits", "too-long"])
