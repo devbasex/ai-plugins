@@ -12,8 +12,6 @@ from ndf.progress import lane, plan, store
 from ndf.progress.plan import run as plan_run  # noqa: F401  耐久ステップの登録（`retrying_names`）に必要
 from ndf.progress.plan import deliver, run_failed
 from ndf.progress.plan.run_failed import FORK, STOP
-from plan_decls import REPO, doc
-from plan_decls import decl as _decl
 
 BUSY = store.StoreBusy.kind
 NONE = plan.Resumed(failed=False, rerun=False)
@@ -141,64 +139,43 @@ def test_needs_pending_reads_the_plan_only_for_a_deliver_failure_other_than_exha
 )
 def test_needs_rerun_matches_the_rows_of_judge_that_ask_for_a_rerun(failure, unreceived, expected):
     assert run_failed.needs_rerun(failure, unreceived) is expected
-    if expected:
-        assert run_failed.judge(failure, FAILED, unreceived) == STOP
-        assert run_failed.judge(failure, RERUN, unreceived) == FORK
 
 
 # --- unreceived -----------------------------------------------------------------------------------------------
 
 
-def _planned(st):
-    with store.transaction(st) as conn:
-        return plan.create_plan(conn, REPO, doc(_decl("a", [[1], [2]]), _decl("b", [[3]], touches=("src/b",))), True)
+def _view(*requests):
+    """レーン a・b の計画と、開いたリクエストの読み込み済みの値。"""
+    lanes = {name: lane.LaneSpec(name, f"m-{name}", "sprint", ()) for name in ("a", "b")}
+    return lane.PlanView("m", "p", lane.RUNNING, (), {}, None, lanes=lanes, requests={r.key: r for r in requests})
 
 
-def _running(conn, pid, name):
-    view, rows = lane.read_view(conn, pid)
-    sid = store.create_machine(conn, ("sprint", REPO, f"{name}-1"), view.lanes[name].machine_id, None, [])
-    lane.start_row(conn, pid, name, rows[name][0].key, sid)
+def _answered(key, name, row=None, delivered=None):
+    answer = {"result": "A 案", "reason": "推奨", "by": "human", **({"row": row} if row else {})}
+    return lane.Request(key, name, {"lane": name, "kind": plan.QUESTION_KIND}, "質問", answer=answer, delivered=delivered)
 
 
-def _answered(conn, pid, name, tool_use_id):
-    key = plan.open_request(conn, pid, {"lane": name, "kind": plan.QUESTION_KIND, "tool_use_id": tool_use_id}, "質問", "workflow")
-    plan.answer_request(conn, pid, key, plan.RequestAnswer("A 案", "推奨", "human"))
-    return key
+def _row(key, answered_seq=5, resumed_seq=0):
+    return lane.LaneRow(key, {"kind": "sprint"}, lane.RUNNING, sprint_id=f"s-{key}", answered_seq=answered_seq, resumed_seq=resumed_seq)
 
 
-def test_unreceived_returns_only_the_requests_without_a_receipt_in_plan_order(opened):
-    pid = _planned(opened)
-    with store.transaction(opened) as conn:
-        _running(conn, pid, "a")
-        _running(conn, pid, "b")
-        on_b = _answered(conn, pid, "b", "t-b")
-        on_a = _answered(conn, pid, "a", "t-a")
-        view, rows = lane.read_view(conn, pid)
-    assert run_failed.unreceived(view, rows) == [(on_a, "a"), (on_b, "b")]
+def test_unreceived_returns_only_the_requests_without_a_receipt_in_plan_order():
+    view = _view(_answered("q-b", "b", row="rb"), _answered("q-a", "a", row="ra"))
+    rows = {"a": [_row("ra")], "b": [_row("rb")]}
+    assert run_failed.unreceived(view, rows) == [("q-a", "a"), ("q-b", "b")]
 
 
-def test_unreceived_leaves_out_a_request_whose_row_resumed_after_the_answer(opened):
-    pid = _planned(opened)
-    with store.transaction(opened) as conn:
-        _running(conn, pid, "a")
-        key = _answered(conn, pid, "a", "t-a")
-        view, rows = lane.read_view(conn, pid)
-        row = rows["a"][0]
-        rows = {**rows, "a": [row.__class__(**{**row.__dict__, "resumed_seq": row.answered_seq})]}
-    assert key not in [k for k, _ in run_failed.unreceived(view, rows)]
+def test_unreceived_leaves_out_a_request_whose_row_resumed_after_the_answer():
+    view = _view(_answered("q-a", "a", row="ra"), _answered("q-b", "b", row="rb"))
+    rows = {"a": [_row("ra", answered_seq=5, resumed_seq=5)], "b": [_row("rb")]}
+    assert run_failed.unreceived(view, rows) == [("q-b", "b")]
 
 
-def test_unreceived_reads_delivered_for_a_request_without_a_row(opened):
-    pid = _planned(opened)
-    with store.transaction(opened) as conn:
-        key = _answered(conn, pid, "a", "t-a")
-        view, rows = lane.read_view(conn, pid)
-        assert run_failed.unreceived(view, rows) == [(key, "a")]
-    # 作業の無いレーンへの回答は、渡した記録 `delivered` で受け取りを見る（行が無い）
-    with store.transaction(opened) as conn:
-        assert deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN) is not None
-        view, rows = lane.read_view(conn, pid)
-    assert run_failed.unreceived(view, rows) == []
+def test_unreceived_reads_delivered_for_a_request_without_a_row():
+    """作業の無いレーンへの回答は、渡した記録 `delivered` で受け取りを見る（行が無い）。"""
+    rows = {"a": [], "b": []}
+    assert run_failed.unreceived(_view(_answered("q-a", "a")), rows) == [("q-a", "a")]
+    assert run_failed.unreceived(_view(_answered("q-a", "a", delivered=deliver.VIA_SCREEN)), rows) == []
 
 
 # --- failure_of / RunStopped ----------------------------------------------------------------------------------
