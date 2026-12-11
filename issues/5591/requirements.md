@@ -212,24 +212,39 @@ NDF が起動した会話と処理が受け取る環境変数も、次のとお�
 
 条件 16（テストと静的解析にキーが渡らない）:
 
-1. 試験用のリポジトリ（以下 `$R16`）の既定ブランチに、次の設定をコミットして push する
-   - テストの設定の `test.env_allow` を `["REDMINE_*"]` にする
-   - テストの suite（pytest）と、静的解析の suite（`kind: lint`）を 1 つずつ登録する。静的解析の suite のコマンドは `sh -c 'if [ -z "${REDMINE_API_KEY+x}" ]; then echo R16-LINT=未設定; else echo R16-LINT=あり; fi'` にする
-2. 既定ブランチから枝を切り、テストのファイル `tests/test_r16.py` を足す。中身は、`REDMINE_API_KEY` が環境に無いことを確かめて `R16-TEST=未設定` を出力するテスト 1 つとする。cross-review は、PR で変えたテストのファイルをそのまま実行するテストに選ぶので、このファイルが選ばれる。この枝で PR を作る
-3. `export REDMINE_API_KEY=fake-key-r16` としたシェルで、その PR に cross-review を動かす。結果の JSON のテストの実行の記録に `tests/test_r16.py` があり、合格していることを見る。記録に無ければ、テストが選ばれていないので、確認は済んだと扱わない
-4. 同じシェルで、PR の枝の作業ディレクトリから `ndf route lint --result /tmp/r16/lint-result.json --log-dir /tmp/r16/lint-logs --causes-log /tmp/r16/causes.json` を打つ。`/tmp/r16/lint-logs` の下の、いちばん新しい番号のディレクトリにある静的解析の suite の出力に `R16-LINT=未設定` があり、`R16-LINT=あり` が無いことを見る。出力に `R16-LINT=` が 1 つも無ければ、suite が実行されていないので、確認は済んだと扱わない
-5. 既定ブランチの `test.env_allow` を `["*"]` に変えて push し、手順 3・4 をもう一度行う
+1. 試験用のリポジトリ（以下 `$R16`）の既定ブランチの `.ndf/project.json` に、次の設定をコミットして push する
+   - `test.env_allow` を `["REDMINE_*"]` にする
+   - `test.suites` に、pytest の suite を 1 つ登録する。cross-review は、選んだテストのファイルを suite の `scope_command` の `{paths}` に入れて実行するので、`scope_command` を `pytest {paths}` にし、`paths` に `tests/test_r16.py` を含める。`command` だけの suite では、選んだファイルを実行できない
+   - `test.suites` に、`kind: lint` の suite を 1 つ登録する。コマンドは `sh -c 'if [ -z "${REDMINE_API_KEY+x}" ]; then echo R16-LINT=未設定; else echo R16-LINT=あり; fi'` にする
+2. 既定ブランチから枝を切り、テストのファイル `tests/test_r16.py` を足す。中身は、`REDMINE_API_KEY` が環境に無いことを確かめるテスト 1 つとする。cross-review は、PR で変えたテストのファイルをそのまま実行するテストに選ぶので、このファイルが選ばれる。この枝で PR を作る
+3. 回ごとに、手元で `git fetch origin` を打ち、`git show refs/remotes/origin/HEAD:.ndf/project.json` の `test.env_allow` が今回の設定（1 回目は `["REDMINE_*"]`）になっていることを確かめる。cross-review と静的解析は、この手元のリモート追跡参照から許可を読むためである
+4. `export REDMINE_API_KEY=fake-key-r16` としたシェルで、その PR に cross-review を動かす。結果の JSON のテストの実行の記録（`runs` と `fix_attempts` を持つ項目）を見て、次をすべて満たすことを確かめる。どれかを満たさなければ、確認は済んだと扱わない
+   - `runs` に、`files` が `tests/test_r16.py` を含む項目がある
+   - その項目の `passed` が `true`、`reused` が `false` で、記録の `fix_attempts` が 0 である。修正担当がテストを直した後の合格や、前の回の結果の使い回しは、キーが渡らなかった証拠にならない
+   - その項目の `head` のコミットで `git show <head>:tests/test_r16.py` を打ち、手順 2 で足した内容のまま（キーが環境に無いことを確かめる内容）である
+5. 同じシェルで、PR の枝の作業ディレクトリから、回ごとに新しい保存先を指定して静的解析を打つ。1 回目は `ndf route lint --result /tmp/r16-1/lint-result.json --log-dir /tmp/r16-1/lint-logs --causes-log /tmp/r16-1/causes.json` とする。前の回と同じ保存先を使うと、作業ツリーと suite の設定が同じなので、suite を打たずに前の回の合格の記録が使われる。今回の `/tmp/r16-1/lint-logs` の下にできた番号のディレクトリにある静的解析の suite の出力に `R16-LINT=未設定` があり、`R16-LINT=あり` が無いことを見る。出力に `R16-LINT=` が 1 つも無ければ、suite が実行されていないので、確認は済んだと扱わない
+6. 既定ブランチの `test.env_allow` を `["*"]` に変えて push し、手順 3〜5 をもう一度行う。手順 5 の保存先は `/tmp/r16-2` にする
 
 条件 17（版上げの手順の失敗の結果にキーが残らない）:
 
-1. 試験用のリポジトリの版上げの設定（`.ndf/release.json` の `steps`）に、名前を `r17-leak` とした手順を 1 つ書く。コマンドは `sh -c 'echo R17-MARKER "$REDMINE_API_KEY" >&2; exit 3'` とする
-2. `export REDMINE_API_KEY=fake-key-r17`（8 文字以上）としたシェルで版上げを組み立て、NDF が返した失敗の結果の JSON をファイルに保存する
-3. 保存した結果で、次の 4 つをすべて見る
-   - 手順の名前 `r17-leak` と、終了コード 3 が載っている。載っていなければ、手順が起動する前の設定や引数の誤りで止まっているので、確認は済んだと扱わない
-   - 標準エラーの固定の目印 `R17-MARKER` が載っている
-   - 伏せ字の `[REDACTED]` が載っている
-   - キーの値（`fake-key-r17`）が `grep -F` で見つからない
-4. `export REDMINE_API_KEY=k1r17`（5 文字）として、手順 2・3 をもう一度行う
+1. 版上げの対象になる変更を持つ試験用のリポジトリを用意する。組み立て（assemble）は対象のコミットにある設定を読むので、作業ツリーに書くだけでは手順が実行されない。ベースブランチの `.ndf/release.json` に、次の設定をコミットして push する
+
+   ```json
+   {
+     "version": 1,
+     "steps": [
+       {"name": "r17-leak", "stage": "production", "command": ["sh", "-c", "echo R17-MARKER \"$REDMINE_API_KEY\" >&2; exit 3"]}
+     ]
+   }
+   ```
+
+   `command` はシェルを通さずに実行される引数の配列なので、`sh`・`-c`・シェルの本文の 3 つの要素に分けて書く
+2. 1 回目は、`export REDMINE_API_KEY=fake-key-r17`（8 文字以上）としたシェルで、`ndf release-steps assemble --channel production --base <ベースブランチ> --production <本番ブランチ>` を打ち、NDF が返した失敗の結果の JSON をファイルに保存する。ブランチの名前は、試験用のリポジトリの `.ndf/project.json` の `branch_strategy.branches` の `base` と `production` の値である
+3. 保存した結果で、次の 3 つをすべて見る。どれかを満たさなければ、確認は済んだと扱わない
+   - 手順の名前 `r17-leak` と、終了コード 3 が載っている。載っていなければ、手順が起動する前の設定や引数の誤りで止まっている
+   - 失敗の理由の文に、標準エラーの目印と伏せ字が `R17-MARKER [REDACTED]` と続けて現れる。別々の場所にあるだけでは、目印の後のキーが伏せられたことの証拠にならない
+   - その回に設定したキーの値（1 回目は `fake-key-r17`）が、`grep -F` で結果の JSON のどこにも見つからない
+4. 2 回目は、`export REDMINE_API_KEY=k1r17`（5 文字）としたシェルで、手順 2 の組み立てだけを打ち直し、手順 3 を、その回のキー `k1r17` で行う
 
 ## 境界
 
