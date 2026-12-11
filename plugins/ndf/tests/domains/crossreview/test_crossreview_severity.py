@@ -10,7 +10,7 @@ import pytest
 from ndf import contracts
 from ndf.domains.crossreview import severity_decide as sd
 
-TABLE = sd.load_table()
+TABLE = sd.load_severity_table()
 CTX = sd.Context(TABLE, design_pr=False)
 ROUTE = {"attacker": "外部の人", "route": "入力から到達する"}
 
@@ -99,14 +99,14 @@ def test_empty_route_is_not_filled():
     ],
 )
 def test_target_of_paths(path, kind):
-    assert sd.target_of(CTX, path) == kind
+    assert sd.finding_target_of(CTX, path) == kind
 
 
 def test_target_without_path_follows_design_pr_and_procedure_paths_win():
-    assert sd.target_of(CTX, None) == "code"
-    assert sd.target_of(sd.Context(TABLE, True), "") == "design"
+    assert sd.finding_target_of(CTX, None) == "code"
+    assert sd.finding_target_of(sd.Context(TABLE, True), "") == "design"
     custom = sd.Context(TABLE, False, ("docs/runbook/**",))
-    assert sd.target_of(custom, "docs/runbook/a.md") == "procedure"
+    assert sd.finding_target_of(custom, "docs/runbook/a.md") == "procedure"
 
 
 def test_topic_of():
@@ -140,14 +140,14 @@ def test_build_rejects_bad_tables(mutate):
 
 
 def test_load_table_failure_is_table_invalid(monkeypatch):
-    sd.load_table.cache_clear()
+    sd.load_severity_table.cache_clear()
     monkeypatch.setattr(contracts, "load_json", lambda rel: (_ for _ in ()).throw(FileNotFoundError(rel)))
     try:
         with pytest.raises(sd.TableInvalid):
-            sd.load_table()
+            sd.load_severity_table()
     finally:
         monkeypatch.undo()
-        sd.load_table.cache_clear()
+        sd.load_severity_table.cache_clear()
 
 
 def test_code_finding_blocks_only_with_repro():

@@ -166,7 +166,7 @@ def _build(raw: Any) -> Table:
 
 
 @contracts.cached_reader
-def load_table() -> Table:
+def load_severity_table() -> Table:
     """リリース対象の表を読み、形を確かめて返す。読めない・形が違えば `TableInvalid`。"""
     try:
         raw = contracts.load_json(TABLE)
@@ -179,7 +179,7 @@ def _matches(patterns: tuple[str, ...], path: str) -> bool:
     return pathspec.PathSpec.from_lines("gitwildmatch", patterns).match_file(path)
 
 
-def target_of(ctx: Context, path: Optional[str]) -> str:
+def finding_target_of(ctx: Context, path: Optional[str]) -> str:
     """指摘のパスから対象の種類を決める。パスが無ければ、設計 PR は design、ほかは code。"""
     if not isinstance(path, str) or not path.strip():
         return DESIGN if ctx.design_pr else CODE
@@ -204,7 +204,7 @@ def axes_of(ctx: Context, item: Mapping[str, Any]) -> Axes:
     defenses = item.get("defenses")
     fault = _text(item.get("design_fault"))
     axes = Axes(
-        target=target_of(ctx, item.get("path")),
+        target=finding_target_of(ctx, item.get("path")),
         effect=effect if isinstance(effect, str) and effect in t.effects else None,
         where=where if isinstance(where, str) and where in t.wheres else None,
         defenses=defenses if type(defenses) is int and defenses >= 0 else None,
