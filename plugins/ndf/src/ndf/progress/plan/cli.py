@@ -123,6 +123,11 @@ def _check_start(a: argparse.Namespace, cwd: Path) -> None:
     a.known_repo = repo
 
 
+def _read_plan_files(a: argparse.Namespace) -> PlanInputs:
+    """引数の計画ファイルと各スプリントの計画ファイルを読む（`init`・`start` で共有）。"""
+    return read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
+
+
 def _read_for_start(a: argparse.Namespace, _cwd: Path) -> None:
     """`start` の前処理。対象の計画の名前を決め、計画ファイルなら読んだ入力を `a.start_inputs` に置き、
     耐久ワークフローの記録から状態が `ERROR` の実行の ID を `a.failed_runs` に置く。
@@ -134,7 +139,7 @@ def _read_for_start(a: argparse.Namespace, _cwd: Path) -> None:
     if a.resume is not None:
         name = a.resume
     else:
-        a.start_inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
+        a.start_inputs = _read_plan_files(a)
         name = plan_doc_of(a.start_inputs)[0]["name"]
     a.failed_runs = run_failed.failed_runs(a.store_root, run.durable_key(name))
 
@@ -150,7 +155,7 @@ def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[s
         if a.action == "start":
             pid, a.prior = start_from(conn, repo, a.start_inputs, merge, a.failed_runs, a.rerun)
         else:
-            pid = _init(conn, repo, read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)]), merge)
+            pid = _init(conn, repo, _read_plan_files(a), merge)
     if a.prior in RECOVERED_STATES:
         lane.request_recovery(conn, pid, "organizer")
     view, _ = lane.read_plan(conn, pid)
@@ -640,25 +645,6 @@ def _where(cwd: Path, repo: str | None = None) -> run.Where:
         return run.Where(root=root, url=url, repo=command.repo_id(cwd), cwd=cwd)
 
 
-def _launch_keeper(down_keeper: Optional[int], plan: str, record: Path, cwd: Path) -> Optional[int]:
-    """見守りプロセスを起動して pid を返す。起動しなければ None。`keep.succession` の中で呼ぶ。
-
-    待っている後継が居れば起動しない。見守りプロセスが居なければ通常の起動をする。居て、排他を持つ pid が最新の知らせの
-    `keeper_pid`（知らせを書いて終わる途中）と同じなら、後継（`--succeed`）を起動して記録する。それ以外は正常に動いているので省く。
-    """
-    if keep.waiting_successor(record) is not None:
-        return None
-    env = dict(os.environ)
-    if not keep.alive(record):
-        return keep.detach(plan, cwd, env)
-    owner = keep.holder(record)
-    if owner is None or owner != down_keeper:
-        return None
-    pid = keep.detach(plan, cwd, env, succeed=True)
-    keep.mark_successor(record, pid)
-    return pid
-
-
 class KeepStartError(Exception):
     """見守りプロセスの起動の値を書けない・起動できない（`start` が `precondition` で止まる）。"""
 
@@ -675,7 +661,7 @@ def _detach_keep(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -
         keep.save_start(record, where.cwd, os.environ)
         # 起動の判断は 1 つの排他の中で行う（同時に打った `start` が後継を重ねて起動しない。#5550 の決定 7）
         with keep.succession(record):
-            out["metrics"]["keep_pid"] = _launch_keeper(getattr(a, "down_keeper", None), plan, record, where.cwd)
+            out["metrics"]["keep_pid"] = keep.launch_keeper(getattr(a, "down_keeper", None), plan, record, where.cwd)
     except OSError as exc:
         raise KeepStartError(f"見守りプロセスを起動できない（計画 {plan} は始まっている。直して start を打ち直す）: {exc}") from exc
 

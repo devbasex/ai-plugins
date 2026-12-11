@@ -38,10 +38,10 @@ from ndf.core import durable, durable_locks
 from ndf.progress import lane, store
 from ndf.progress import plan as table
 from ndf.progress.lane import launch
-from ndf.progress.plan import keep_decide
+from ndf.progress.plan import keep_decide, resumed
 from ndf.progress.plan import run as plan_run
 from ndf.progress.plan import run_failed
-from ndf.values import URL_USERINFO
+from ndf.values import URL_USERINFO, is_int
 
 # 計画の記録の保存先（`plan_run.record_dir`）の中の、起動し直しに使う値のファイルと、見守りプロセスの排他のファイル
 START_FILE = "start.json"
@@ -304,7 +304,7 @@ def _successor(record: Path) -> Optional[int]:
         got = json.loads((record / SUCCEED_FILE).read_text(encoding="utf-8")).get("pid")
     except (OSError, ValueError, AttributeError):  # noqa: NDF401 ファイル: 無い・壊れた記録は後継が居ないとして扱う
         return None
-    return got if isinstance(got, int) and not isinstance(got, bool) else None
+    return got if is_int(got) else None
 
 
 def waiting_successor(record: Path, running: Optional[Callable[[int], bool]] = None) -> Optional[int]:
@@ -344,9 +344,9 @@ def clear_successor(record: Path, mine: Collection[int]) -> None:
 
 def last_keeper_pid(view: Any) -> Optional[int]:
     """最新の起動し直しをやめた知らせ（閉じたものを含む）に、見守りプロセスが載せた自分の pid。無ければ None。"""
-    downs = [r for r in view.requests.values() if r.body.get("kind") == keep_decide.RUN_DOWN and r.body.get("gave_up")]
+    downs = [r for r in view.requests.values() if table.gave_up_down(r)]
     got = downs[-1].body.get("keeper_pid") if downs else None
-    return got if isinstance(got, int) and not isinstance(got, bool) else None
+    return got if is_int(got) else None
 
 
 def detach(plan: str, cwd: Path, env: Mapping[str, str], succeed: bool = False) -> int:
@@ -400,6 +400,25 @@ def ensure(where: plan_run.Where, plan: str, view: lane.PlanView, environ: Mappi
     return "restarted", None
 
 
+def launch_keeper(down_keeper: Optional[int], plan: str, record: Path, cwd: Path) -> Optional[int]:
+    """見守りプロセスを起動して pid を返す。起動しなければ None。`succession` の中で呼ぶ。
+
+    待っている後継が居れば起動しない。見守りプロセスが居なければ通常の起動をする。居て、排他を持つ pid が最新の知らせの
+    `keeper_pid`（知らせを書いて終わる途中）と同じなら、後継（`--succeed`）を起動して記録する。それ以外は正常に動いているので省く。
+    """
+    if waiting_successor(record) is not None:
+        return None
+    env = dict(os.environ)
+    if not alive(record):
+        return detach(plan, cwd, env)
+    owner = holder(record)
+    if owner is None or owner != down_keeper:
+        return None
+    pid = detach(plan, cwd, env, succeed=True)
+    mark_successor(record, pid)
+    return pid
+
+
 def probe(entry: Path, plan: str, cwd: Path, runner: Optional[Callable[..., Any]] = None) -> Optional[str]:
     """導入済みのバージョンの `ndf lanes status <計画>` を打ち、結果の `metrics.formats` を自分の形の番号と比べる。
 
@@ -451,7 +470,7 @@ def _started_first(events: Sequence[Any], check: StartCheck) -> bool:
     if check.workflow is not None:
         got = table.resumed_for(events, check.workflow)
         return got.rerun if check.rerun else got.failed
-    return check.since is not None and any(e.draft.kind == "plan_resumed" and e.seq > check.since for e in events)
+    return check.since is not None and any(e.draft.kind == resumed.KIND and e.seq > check.since for e in events)
 
 
 def _open_run_down(where: plan_run.Where, plan: str, body: dict[str, Any], reason: str, check: Optional[StartCheck] = None) -> str | int:
@@ -689,16 +708,17 @@ class _Keeper:
     def _failed_runs(self, seen: keep_decide.Seen) -> Optional[list[str]]:
         """子の返した実行の ID のうち、実行記録で状態が `ERROR` のもの。読めなければ None（記録された失敗かを確かめられない）。
 
+        実行の ID は子の値を信じず、実行記録で失敗したこの計画の実行と突き合わせる。記録は記録された失敗
+        （`keep_decide.WORKFLOW_FAILED`）のときだけ読み、ほかの止まりは空を返す。
         読めなければ、確かめられなかったこと（`keep_decide.UNVERIFIED`）を載せてすぐ知らせ、その後で `reverify` が読み直す。"""
+        if keep_decide.notice_cause(seen.kind) != keep_decide.WORKFLOW_FAILED:
+            return []
         given = seen.failure.get("workflow") if seen.failure is not None else None
         return self.ports.failed_among(self.where, self.plan, [given]) if isinstance(given, str) else []
 
-    def _notice(self, seen: keep_decide.Seen, runs: Optional[list[str]] = None, read: bool = True) -> tuple[str, str, dict[str, Any]]:
-        """子の止まりから、知らせの原因・理由の文・項目を組む。`read` が偽なら実行記録を読まずに `runs` を使う。"""
+    def _notice(self, seen: keep_decide.Seen, runs: Optional[list[str]]) -> tuple[str, str, dict[str, Any]]:
+        """子の止まりと `_failed_runs` の照会結果 `runs` から、知らせの原因・理由の文・項目を組む。"""
         cause = keep_decide.notice_cause(seen.kind)
-        # 実行の ID は子の値を信じず、実行記録で失敗したこの計画の実行と突き合わせる（記録は記録された失敗のときだけ読む）
-        if read:
-            runs = self._failed_runs(seen) if cause == keep_decide.WORKFLOW_FAILED else []
         reason, items = keep_decide.notice_of(self.plan, cause, self.code, seen.failure, resolvable(runs))
         # この計画の実行に当たらない `workflow_failed` は、項目を載せずに `other` として知らせる
         return (keep_decide.OTHER if cause == keep_decide.WORKFLOW_FAILED and not items else cause), reason, items
@@ -752,7 +772,7 @@ class _Keeper:
             self.reread = self._failed_runs(seen)
             if self.reread is None:
                 return False
-        cause, reason, items = self._notice(seen, self.reread, read=False)
+        cause, reason, items = self._notice(seen, self.reread)
         try:
             done = self.ports.replace_run_down(
                 self.where, self.plan, key, self._body(cause, reason, items), f"耐久ワークフローの起動し直しをやめた: {reason}"
@@ -773,7 +793,7 @@ class _Keeper:
 
     def _hand_wait(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
         self.child = None
-        _, reason, _ = self._notice(seen)
+        _, reason, _ = self._notice(seen, self._failed_runs(seen))
         _runlog(self.record, f"耐久ワークフローが異常に終わった（{reason}）。{step.seconds:g} 秒後に起動し直す")
         self.ports.sleep(step.seconds)
 
@@ -785,8 +805,8 @@ class _Keeper:
         self.ports.sleep(self.ports.poll())
 
     def _hand_give_up(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
-        runs = self._failed_runs(seen) if keep_decide.notice_cause(seen.kind) == keep_decide.WORKFLOW_FAILED else []
-        cause, reason, items = self._notice(seen, runs, read=False)
+        runs = self._failed_runs(seen)
+        cause, reason, items = self._notice(seen, runs)
         why = (
             "記録された失敗は起動し直しても返し直すだけなので"
             if seen.kind == keep_decide.WORKFLOW_FAILED
