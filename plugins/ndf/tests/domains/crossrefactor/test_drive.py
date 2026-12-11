@@ -19,7 +19,7 @@ import pytest
 
 from ndf.adapters import git, training
 from ndf.core.converge import participants, worktree
-from ndf.domains.crossrefactor import allocation, cli, drive, final_gate, store
+from ndf.domains.crossrefactor import allocation, cli, drive, drive_resume, final_gate, store
 
 from ._drive_world import (
     BRANCH,
@@ -515,23 +515,23 @@ def test_a_branch_check_that_cannot_reach_the_remote_stops_without_changing_the_
 @pytest.mark.parametrize(
     ("recorded", "current", "expected"),
     [
-        ("origin/main", "origin/main", drive.ArgsMatch.SAME),
-        ("main", "origin/main", drive.ArgsMatch.BASE_SPELLING),
-        ("origin/main", "main", drive.ArgsMatch.BASE_SPELLING),
-        ("origin/main", "origin/origin/main", drive.ArgsMatch.DIFFERENT),
-        ("origin/origin/main", "origin/main", drive.ArgsMatch.DIFFERENT),
-        ("origin/main", "upstream/main", drive.ArgsMatch.DIFFERENT),
-        ("a" * 40, "origin/" + "a" * 40, drive.ArgsMatch.DIFFERENT),
-        ("origin/", "", drive.ArgsMatch.DIFFERENT),
+        ("origin/main", "origin/main", drive_resume.ArgsMatch.SAME),
+        ("main", "origin/main", drive_resume.ArgsMatch.BASE_SPELLING),
+        ("origin/main", "main", drive_resume.ArgsMatch.BASE_SPELLING),
+        ("origin/main", "origin/origin/main", drive_resume.ArgsMatch.DIFFERENT),
+        ("origin/origin/main", "origin/main", drive_resume.ArgsMatch.DIFFERENT),
+        ("origin/main", "upstream/main", drive_resume.ArgsMatch.DIFFERENT),
+        ("a" * 40, "origin/" + "a" * 40, drive_resume.ArgsMatch.DIFFERENT),
+        ("origin/", "", drive_resume.ArgsMatch.DIFFERENT),
     ],
 )
 def test_compare_args_takes_only_the_two_spellings_of_one_branch_as_the_same_base(recorded, current, expected) -> None:
-    assert drive._compare_args([recorded, "src"], [current, "src"], "origin") is expected
+    assert drive_resume._compare_args([recorded, "src"], [current, "src"], "origin") is expected
 
 
 def test_compare_args_with_a_different_scope_is_different_even_for_the_same_branch() -> None:
-    assert drive._compare_args(["main", "src"], ["origin/main", "src", "docs"], "origin") is drive.ArgsMatch.DIFFERENT
-    assert drive._compare_args(["main", "src"], ["origin/main", "docs"], "origin") is drive.ArgsMatch.DIFFERENT
+    assert drive_resume._compare_args(["main", "src"], ["origin/main", "src", "docs"], "origin") is drive_resume.ArgsMatch.DIFFERENT
+    assert drive_resume._compare_args(["main", "src"], ["origin/main", "docs"], "origin") is drive_resume.ArgsMatch.DIFFERENT
 
 
 def test_base_branch_removes_the_remote_name_only_once() -> None:
