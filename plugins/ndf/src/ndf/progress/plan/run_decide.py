@@ -751,6 +751,11 @@ def _wait_for_cap(value: dict[str, Any]) -> bool:
     return bool(waiting) and waiting.get("reason") in CAP_WAITS
 
 
+def _record_unreceived(state: RunState, key: str, number: int) -> RunState:
+    """`unreceived` から同じキーの記録を外し、受領されなかった試行の番号を末尾へ足す。"""
+    return replace(state, unreceived=(*((k, n) for k, n in state.unreceived if k != key), (key, number)))
+
+
 def _after_leave(state: RunState, act: Leave, value: dict[str, Any], policy: Policy) -> loop.Next[Act, RunState]:
     """待機を出る手の結果を受けて次の手を返す（#5151）。
 
@@ -761,7 +766,7 @@ def _after_leave(state: RunState, act: Leave, value: dict[str, Any], policy: Pol
     state = replace(state, tried=(*state.tried, act.key))
     number = value.get("unreceived")
     if number is not None and dict(state.unreceived).get(act.key) != number:
-        state = replace(state, unreceived=(*((k, n) for k, n in state.unreceived if k != act.key), (act.key, number)))
+        state = _record_unreceived(state, act.key, number)
         state = _fail(state, act, str(value.get("detail")), policy, False)
     if value.get("waiting") or value.get("stale"):
         return _after_observe(replace(state, standby_waited=state.standby_waited or _wait_for_cap(value)), policy)
@@ -780,7 +785,7 @@ def _after_leave(state: RunState, act: Leave, value: dict[str, Any], policy: Pol
         return _after_observe(replace(state, launched=(*state.launched, act.key), started=(*state.started, act.key)), policy)
     state = _fail(state, act, str(value.get("detail")), policy, bool(value.get("final")))
     if value.get("tried") is not None:
-        state = replace(state, unreceived=(*((k, n) for k, n in state.unreceived if k != act.key), (act.key, value["tried"])))
+        state = _record_unreceived(state, act.key, value["tried"])
     return _after_observe(state, policy)
 
 
