@@ -34,6 +34,7 @@ from ndf.progress import plan as table
 from ndf.progress.lane import launch
 from ndf.progress.plan import keep_decide
 from ndf.progress.plan import run as plan_run
+from ndf.progress.plan import run_failed
 from ndf.values import URL_USERINFO
 
 # 計画の記録の保存先（`plan_run.record_dir`）の中の、起動し直しに使う値のファイルと、見守りプロセスの排他のファイル
@@ -250,10 +251,7 @@ def ensure(where: plan_run.Where, plan: str, view: lane.PlanView, environ: Mappi
         return "up", None
     saved = read_start(record)
     if saved is None or not keep_decide.restartable(saved["counted"], gave_up_open(view)):
-        return "down", (
-            f"計画 {plan} の見守りプロセスが居ない。サブコマンドからは起動し直せないので、"
-            f"利用者の環境で ndf lanes start --resume {plan} を打ち直す"
-        )
+        return "down", keep_decide.KEEPER_DOWN.format(plan=plan)
     detach(plan, Path(saved["cwd"]), restart_env(environ, saved))
     return "restarted", None
 
@@ -288,9 +286,9 @@ def _popen_run(argv: Sequence[str], cwd: Path, log: IO[bytes]) -> Child:
 
 
 def _open_run_down(where: plan_run.Where, plan: str, body: dict[str, Any], reason: str) -> None:
-    """知らせを開く。`body` の `requests` は、計画に保存したリクエストとそのレーンの組と照合する（`keep_decide.checked_requests`）。
+    """知らせを開く。`body` の `requests` は、計画に保存したリクエストとそのレーンの組と突き合わせる（`keep_decide.checked_requests`）。
 
-    照合と採番には、同じトランザクションで読んだ 1 つの計画を使う。
+    突き合わせと採番には、同じトランザクションで読んだ 1 つの計画を使う。
     """
     pid = table.plan_id(where.repo, plan)
     with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
@@ -319,7 +317,7 @@ class Ports:
     spawn: Callable[[Sequence[str], Path, IO[bytes]], Child] = _popen_run
     probe: Callable[[Path, str, Path], Optional[str]] = probe
     open_run_down: Callable[[plan_run.Where, str, dict[str, Any], str], None] = _open_run_down
-    failed_runs: Callable[[Path, str], list[str]] = plan_run.failed_runs
+    failed_runs: Callable[[Path, str], list[str]] = lambda root, plan: run_failed.failed_runs(root, plan_run.durable_key(plan))
     run_down_told: Callable[[plan_run.Where, str], bool] = _run_down_told
     replace: Callable[[str, list[str]], None] = _exec_keep
     sleep: Callable[[float], None] = time.sleep
@@ -436,7 +434,7 @@ class _Keeper:
     def _notice(self, seen: keep_decide.Seen) -> tuple[str, str, dict[str, Any]]:
         """子の止まりから、知らせの原因・理由の文・項目を組む。"""
         cause = keep_decide.notice_cause(seen.kind)
-        # 実行の ID は子の値を信じず、実行記録で失敗したこの計画の実行と照合する（記録は記録された失敗のときだけ読む）
+        # 実行の ID は子の値を信じず、実行記録で失敗したこの計画の実行と突き合わせる（記録は記録された失敗のときだけ読む）
         runs = self.ports.failed_runs(self.where.root, self.plan) if cause == keep_decide.WORKFLOW_FAILED else []
         reason, items = keep_decide.notice_of(self.plan, cause, self.code, seen.failure, resolvable(runs))
         # この計画の実行に当たらない `workflow_failed` は、項目を載せずに `other` として知らせる

@@ -10,13 +10,15 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from ndf.contracts import causes
 from ndf.core import durable
 from ndf.core.durable_retry import Failure
-from ndf.progress import lane
+from ndf.progress import lane, store
 from ndf.progress import plan as table
 from ndf.progress.plan import deliver, keep_decide
 from ndf.progress.store import StoreBusy
@@ -107,3 +109,19 @@ class RunStopped(Exception):
         self.kind = kind
         self.failure = failure
         self.summary = summary
+
+
+def failed_runs(root: Path, key: str) -> list[str]:
+    """耐久ワークフローのキー `key`（`run.durable_key`）の記録のうち、状態が `ERROR` の実行の ID。DBOS は起動せず、計画の DB へは書かない。
+
+    記録が無い・読めないときは空（`--rerun` を付けていれば `start_plan` が断り、見守りプロセスの知らせは原因を `other` にする）。
+    """
+    url = durable.run_url(root, key)
+    path = store.sqlite_path(url)
+    if path is not None and not path.is_file():
+        return []
+    try:
+        return [w.workflow_id for w in durable.workflows(url, key) if w.status == "ERROR"]
+    except Exception:  # noqa: BLE001 記録を読めない原因は問わない。失敗した実行は無いものとして続ける（理由は下のログに残す）
+        logging.getLogger(__name__).warning("計画の耐久ワークフローの記録を読めなかった", extra={"key": key}, exc_info=True)
+        return []

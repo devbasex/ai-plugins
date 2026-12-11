@@ -47,6 +47,12 @@ NO_SUMMARY = "例外の本文は記録 `log` にある"
 # `--rerun` を付けたコマンドの前に確かめること・返送待ちを読めなかったときに確かめること
 CHECK_OUTSIDE = "外の操作（レーンへの返送・リリースの GitHub の操作）が済んでいないことを確かめてから打つ"
 CHECK_REQUESTS = "ndf lanes status {plan} で返送待ちのリクエストを確かめる"
+# 見守りプロセスが居らず起動し直せない計画の警告（`ndf lanes wait` と、`status` などのサブコマンドが載せる）。
+# 起動し直しをやめた知らせがあれば、その原因ごとの手順を通常の再開より先にする
+KEEPER_DOWN = (
+    "計画 {plan} の見守りプロセスが居ない。起動し直しをやめた知らせ（run_down）が開いていれば、その原因ごとの手順で続ける。"
+    "開いていなければ、計画を始めた環境の認証で ndf lanes start --resume {plan} を打ち直す"
+)
 
 
 @dataclass(frozen=True)
@@ -209,7 +215,7 @@ def notice_of(
 
 
 def requests_in(requests: object, owners: Mapping[str, Optional[str]]) -> Optional[list[dict[str, str]]]:
-    """知らせの `requests` を、計画に保存したリクエストとそのレーン（`owners`: キー → レーン）と照合する。
+    """知らせの `requests` を、計画に保存したリクエストとそのレーン（`owners`: キー → レーン）と突き合わせる。
 
     すべての組が保存した組と一致したときだけ一覧を返す。1 つでも一致しない組があれば、子の一覧からはどのリクエストが
     レーンへ届いたかを判断できないので、読めないとき（None）と同じに扱う。
@@ -227,7 +233,7 @@ def requests_in(requests: object, owners: Mapping[str, Optional[str]]) -> Option
 
 
 def checked_requests(plan: str, body: dict[str, Any], owners: Mapping[str, Optional[str]]) -> tuple[dict[str, Any], Optional[str]]:
-    """知らせの本文の `requests` を照合した本文と、照合で一覧を読めなくなったときに理由へ足す文を返す。"""
+    """知らせの本文の `requests` を突き合わせた本文と、突き合わせで一覧を読めなくなったときに理由へ足す文を返す。"""
     if "requests" not in body:
         return body, None
     kept = requests_in(body["requests"], owners)

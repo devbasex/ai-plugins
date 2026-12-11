@@ -136,7 +136,7 @@ def _read_for_start(a: argparse.Namespace, _cwd: Path) -> None:
     else:
         a.start_inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
         name = plan_doc_of(a.start_inputs)[0]["name"]
-    a.failed_runs = run.failed_runs(a.store_root, name)
+    a.failed_runs = run_failed.failed_runs(a.store_root, run.durable_key(name))
 
 
 def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
