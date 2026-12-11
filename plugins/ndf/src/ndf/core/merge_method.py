@@ -35,7 +35,7 @@ def rule_refusal(method: str, commit: str, facts: MethodFacts, contains_tip: Opt
     """`merge.method` の値 `method` が GitHub の規則 `facts` で守れなければ、送らずに止まるときの停止理由。守れれば None。
 
     `commit` は設定の `merge.commit`、`contains_tip` は head がマージ先の HEAD を含むか（`strict` のときだけ読む。読めなければ None）。
-    キューのマージの方式を読めないときは、`land.ruleset_mismatch` と同じく食い違いにしない。"""
+    キューのマージの方式を読めないときは、`land_checks.ruleset_mismatch` と同じく食い違いにしない。"""
     if method == QUEUE:
         if not facts.queue:
             return "設定の merge.method が merge-queue なのに、マージ先に merge queue が無い。キューを経ずに直接マージしない"
