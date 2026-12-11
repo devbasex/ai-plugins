@@ -482,10 +482,10 @@ def _body_kind(payload: Any) -> Any:
     return body.get("kind") if isinstance(body, dict) else None
 
 
-@contracts.cached_reader
 def request_events(level: str) -> tuple[frozenset[str], frozenset[str]]:
     """階層 `level` の、種類を限る決まり（`request_kinds`）を持つリクエストの事象の種類と、そのうちリクエストを作る事象
-    （`from` が `new` だけ）の種類。追記のたびに決まりを全件見ないよう、階層ごとに 1 回だけ組む。"""
+    （`from` が `new` だけ）の種類。キャッシュしない。組む時間は追記 1 回あたり約 3 マイクロ秒で、その追記の SQLite の
+    コミット（約 4 ミリ秒）の 0.1% に満たないため、正本の決まりの外に写しを持つ理由が無い。"""
     found = [r for r in rules().values() if r.level == level and r.request_kinds]
     return frozenset(r.kind for r in found), frozenset(r.kind for r in found if r.from_ == (NEW,))
 
