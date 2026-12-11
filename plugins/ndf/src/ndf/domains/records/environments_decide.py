@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import string
 from collections.abc import Sequence
 from enum import Enum, StrEnum, auto
 from typing import Any, NamedTuple, Optional
@@ -29,6 +30,12 @@ DEFINED, ABSENT, UNREADABLE = State.defined, State.absent, State.unreadable
 SCOPE_HEADING = "C1〜C4 の当たる範囲"
 MASKED = "［定義の値］"
 ALL_APPLY = "C1〜C4 はすべて当たる。当たらない判定は返さない。"
+# 定義と突き合わせない経路（MVV 判定・MVV のスナップショット）で、当たる範囲の代わりに渡す理由
+NOT_MATCHED = "このバージョンの NDF は未公開環境の定義と突き合わせない"
+# 定義と突き合わせないときに外す、当たる範囲への参照（表の C1〜C4 の行の末尾と、表の前の文）
+SCOPE_MARK = "（当たる範囲は表の下）"
+SCOPE_INTRO = "C1〜C4 の当たる範囲を限る手段は、下の未公開環境の定義だけである。C5〜C8 は環境を区別しない。"
+_MARKDOWN_ESCAPABLE = frozenset(string.punctuation)
 SCHEMA = "schemas/ndf-settings/environments.schema.json"
 _HEADING = re.compile(r"(#+)\s+(.*)")
 
@@ -156,11 +163,17 @@ def _form() -> str:
 def scope_withheld(principles: str, why: str) -> str:
     """共通原則の本文の `### C1〜C4 の当たる範囲` の本文を、定義を渡さない理由 `why` と「すべて当たる」の 2 文に差し替える。
 
-    定義と突き合わせない判定の材料に使う。当たる範囲の条件だけを渡すと、判定役が PR の説明などを根拠に承認を省けるため。
+    定義と突き合わせない経路に使う。当たる範囲の条件だけを渡すと、判定役や担当が PR の説明などを根拠に承認を省けるため。
+    表の行と表の前の文にある当たる範囲への参照も外す（使い道の無い入力を判定のたびに送らない）。
+    改行は LF にそろえてから差し替える。差し替えられなければ `ValueError`（条件を残したまま返さない）。
     """
-    section = scope_section(principles)
+    text = principles.replace("\r\n", "\n").replace(SCOPE_MARK, "").replace(SCOPE_INTRO, "")
+    section = scope_section(text)
     head = section.splitlines()[0]
-    return principles.replace(section, f"{head}\n\n{why}。{ALL_APPLY}", 1)
+    replaced = text.replace(section, f"{head}\n\n{why}。{ALL_APPLY}", 1)
+    if replaced == text:
+        raise ValueError(f"共通原則の「{SCOPE_HEADING}」を差し替えられない")
+    return replaced
 
 
 def block(principles: str, d: Definition) -> str:
@@ -192,13 +205,20 @@ def mask_private(texts: Sequence[str], values: Sequence[str]) -> list[str]:
     """文の中の `values` の値を、前後が英数字・`-`・`_` でない位置だけ「［定義の値］」へ置き換える。
 
     英字の大小は区別しない。ホスト名は大小を区別せず、値がホスト名かアカウント名かは定義から分からないため、
-    伏せる側（多く伏せる側）に倒す。
+    伏せる側（多く伏せる側）に倒す。Markdown で記号の前に `\\` を置いた表記（`sample\\_role`）も、表示すると同じ値に
+    なるので伏せる。
     """
     ordered = sorted({v for v in values if v}, key=lambda v: (-len(v), v))
     if not ordered:
         return list(texts)
-    pattern = re.compile(r"(?<![A-Za-z0-9_-])(?:" + "|".join(re.escape(v) for v in ordered) + r")(?![A-Za-z0-9_-])", re.IGNORECASE)
+    body = "|".join(_escaped_form(v) for v in ordered)
+    pattern = re.compile(r"(?<![A-Za-z0-9_-])(?<![A-Za-z0-9_-]\\)(?:" + body + r")(?!\\?[A-Za-z0-9_-])", re.IGNORECASE)
     return [pattern.sub(MASKED, t) for t in texts]
+
+
+def _escaped_form(value: str) -> str:
+    """`value` と、記号の前に Markdown のエスケープ（`\\`）を置いた表記の両方に一致する正規表現。"""
+    return "".join((r"\\?" + re.escape(c)) if c in _MARKDOWN_ESCAPABLE else re.escape(c) for c in value)
 
 
 def target_unchanged(before: Definition, after: Definition, environment: int, target: int) -> bool:

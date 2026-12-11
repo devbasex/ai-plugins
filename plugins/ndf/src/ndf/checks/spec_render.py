@@ -52,7 +52,13 @@ GENERATED = "<!-- ndf check --write-spec が生成する。手で直さない（
 NONE = "—"
 MAIN_MARK = "（メインディレクトリから読む）"
 # 設定のスキーマの注釈 x-ndf-location の値（spec_model.DECL_LOCATIONS の並び）→ 保存先の語
-LOCATION_LABELS = dict(zip(DECL_LOCATIONS, ("メインディレクトリ（既定ブランチの worktree）", "worktree"), strict=True))
+LOCATION_LABELS = dict(
+    zip(
+        DECL_LOCATIONS,
+        ("メインディレクトリ（既定ブランチの worktree）", "worktree", "Git で追跡し、NDF はリモートのベースブランチの先頭コミットから読む"),
+        strict=True,
+    )
+)
 DEPRECATED_MARK = "（非推奨。読み手は読まない）"
 # ページの名前 → 見出し
 PAGES = {

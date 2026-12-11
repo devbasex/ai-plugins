@@ -17,7 +17,7 @@
   "rows": [
     {"id": "project", "location": "ndf", "path": "project.json", "kind": "ndf_settings", "tracked": true, "writer": "人と解析（M7）", "ends": "kept", "keys": ["test", "ci", "issues", "materials", "docs", "analysis", "workflow", "branch_strategy", "toolchain", "budget"], "main_keys": ["branch_strategy"]},
     {"id": "project-analysis", "location": "analysis", "path": "project.json", "kind": "record", "tracked": false, "writer": "解析（M7）", "ends": "replaced", "keys": ["analyzer", "inputs", "branches", "written_digest", "pending"]},
-    {"id": "environments", "location": "ndf", "path": "environments.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["unreleased"], "main_keys": ["unreleased"]},
+    {"id": "environments", "location": "ndf", "path": "environments.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["unreleased"]},
     {"id": "definition-merge", "location": "ndf-tmp", "path": "definition-merge-<pr>/", "kind": "record", "tracked": false, "writer": "ndf route run", "ends": "cleanup"},
     {"id": "supervise", "location": "ndf", "path": "supervise.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["sync_checks", "format", "queue", "impl_timeout", "impl_stall_seconds", "refactor_budget_minutes"]},
     {"id": "release", "location": "ndf", "path": "release.json", "kind": "ndf_settings", "tracked": true, "writer": "人", "ends": "kept", "keys": ["steps", "undistributed", "bump_undistributed"]},

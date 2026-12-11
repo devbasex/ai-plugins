@@ -27,6 +27,7 @@ from ndf.adapters.github_pulls import previous_name
 from ndf.contracts import internal, worker_paths
 from ndf.core import places
 from ndf.core.converge import oscillation
+from ndf.domains.records import environments_decide as ed
 from ndf.domains.records import files, jsonl
 from ndf.domains.records import mvv_decide as md
 from ndf.domains.records import mvv_material_decide as mm
@@ -125,8 +126,13 @@ def _refuse_legacy(raw: Mapping[str, Any], root: Path) -> None:
 
 
 def principles() -> bytes:
-    """共通原則の本文（元のバイト列）。"""
-    return (contracts.contracts_dir() / PRINCIPLES).read_bytes()
+    """判定・スナップショットに渡す共通原則の本文（UTF-8）。
+
+    未公開環境の定義と突き合わせる仕組み（#5037）が入るまでは、C1〜C4 の当たる範囲を「すべて当たる」に差し替える。
+    MVV 判定・`records mvv current` の写しを読む worker・cross-review の担当が、突き合わせの無いまま承認を省かないため。
+    """
+    raw = (contracts.contracts_dir() / PRINCIPLES).read_text(encoding="utf-8")
+    return ed.scope_withheld(raw, ed.NOT_MATCHED).encode("utf-8")
 
 
 def _sha256(data: bytes) -> str:

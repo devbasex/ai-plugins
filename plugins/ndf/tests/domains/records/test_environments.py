@@ -146,12 +146,18 @@ def test_block_says_everything_applies_without_a_usable_definition(d: ed.Definit
     assert ed.SCOPE_HEADING not in text
 
 
-def test_scope_withheld_replaces_only_the_scope_section_with_everything_applies() -> None:
-    text = ed.scope_withheld(PRINCIPLES, "定義を渡していない")
-    head, tail = PRINCIPLES.split(ed.scope_section(PRINCIPLES))
-    assert text.startswith(head) and text.endswith(tail)
+@pytest.mark.parametrize("newline", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_scope_withheld_replaces_the_scope_section_and_drops_the_references_to_it(newline: str) -> None:
+    text = ed.scope_withheld(PRINCIPLES.replace("\n", newline), "定義を渡していない")
     assert f"### {ed.SCOPE_HEADING}\n\n定義を渡していない。{ed.ALL_APPLY}" in text
     assert "未公開環境の中だけに残る" not in text
+    assert ed.SCOPE_MARK not in text and ed.SCOPE_INTRO not in text
+    assert "## 改訂" in text and "| C7 |" in text
+
+
+def test_scope_withheld_without_the_heading_raises() -> None:
+    with pytest.raises(ValueError):
+        ed.scope_withheld("# t\n\n### 別の見出し\n", "理由")
 
 
 def test_block_shows_the_form_of_a_judgement_from_the_model_constants() -> None:
@@ -176,6 +182,11 @@ def test_mask_private_matches_only_at_a_boundary() -> None:
 
 def test_mask_private_ignores_the_letter_case_of_a_host() -> None:
     assert ed.mask_private(["API.Dev.Example.TEST に接続した"], ["dev.example.test"]) == [f"API.{ed.MASKED} に接続した"]
+
+
+def test_mask_private_hides_a_markdown_escaped_quote_as_well_as_a_plain_one() -> None:
+    out = ed.mask_private(["`sample_role` と sample\\_role と sample\\_role\\_x"], ["sample_role"])
+    assert out == [f"`{ed.MASKED}` と {ed.MASKED} と sample\\_role\\_x"]
 
 
 def test_mask_private_replaces_the_longer_value_first() -> None:

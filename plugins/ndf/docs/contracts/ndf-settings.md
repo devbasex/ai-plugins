@@ -83,14 +83,14 @@ worktree・チーム・内部（予告なく変えてよい）・[design-setting
 
 ## `.ndf/environments.json`（environments）
 
-メインディレクトリ（既定ブランチの worktree）（抑制コメントのキーはメインディレクトリ）・チーム・内部（予告なく変えてよい）・[environments.schema.json](../../contracts/schemas/ndf-settings/environments.schema.json)。読む工程: `ndf records environments`（共通原則の C1〜C4 が当たるかを、ベースブランチ（`branch_strategy.branches.base` が指定するブランチ）の定義から決めるとき）
+Git で追跡し、NDF はリモートのベースブランチの先頭コミットから読む・チーム・内部（予告なく変えてよい）・[environments.schema.json](../../contracts/schemas/ndf-settings/environments.schema.json)。読む工程: `ndf records environments`（共通原則の C1〜C4 が当たるかを、ベースブランチ（`branch_strategy.branches.base` が指定するブランチ）の定義から決めるとき）
 
-共通原則の C1〜C4 の当たる範囲を限る、未公開環境（開発環境と公開前の本番環境）の定義。NDF はベースブランチ（リモートの既定ブランチにある `.ndf/project.json` の `branch_strategy.branches.base` が指定するブランチ。指定が無い場合はリモートの既定ブランチ）の定義だけを読む。このファイルは Git で追跡する。公開リポジトリでは、`targets` と `private` には公開できる値だけを記入する
+共通原則の C1〜C4 の当たる範囲を限る、未公開環境（開発環境と公開前の本番環境）の定義。このファイルは Git で追跡し、NDF はリモートのベースブランチ（リモートの既定ブランチにある `.ndf/project.json` の `branch_strategy.branches.base` が指定するブランチ。指定が無い場合はリモートの既定ブランチ）の先頭コミットから読む。公開リポジトリでは、このファイルのすべての欄に公開できる値だけを記入する。環境名には「開発環境」など、公開できる表示名を使う
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
-| `unreleased`（メインディレクトリから読む） | array of object | — | — | 必須 | 未公開環境の並び。番号は並びの位置（0 から）。名前は重ならない |
+| `unreleased` | array of object | — | — | 必須 | 未公開環境の並び。番号は並びの位置（0 から）。名前は重ならない |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
 
 例: `{"version": 1, "unreleased": [{"name": "開発環境", "stage": "development", "targets": ["compose.dev.yml で起動する DB と API"], "private": []}]}`
