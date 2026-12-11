@@ -914,8 +914,9 @@
     {
       "term": "判定役",
       "context": "ndf-cross-review",
-      "meaning": "cross-review で、相手役が書いた重い指摘が実際に起きるかを確かめる読むだけの AI",
-      "source": "plugins/ndf/skills/cross-review/docs/01-state-and-review.md"
+      "meaning": "cross-review で、止める重さになった指摘について「主な流れで起きる」と「防御が無い」が事実かを確かめる読むだけの AI",
+      "source": "plugins/ndf/skills/cross-review/docs/01-state-and-review.md",
+      "pending_source": "issues/5271/design.md"
     },
     {
       "term": "直さずに残す指摘",
@@ -9387,6 +9388,53 @@
       "meaning": "改名が途中で失敗したときに、同じ引数の rename で続きから終えるための記録（旧い名前・新しい名前・登録の世代・登録の指紋・Keychain の識別子など）。改名の途中はアカウントの保存先の .renaming/active/<新しい名前>.json に置き、改名を終えたら .renaming/done/<新しい名前>.json へ移す。完了後の記録は、終えた後の再実行に同じ結果を返すために残す",
       "source": "",
       "pending_source": "issues/5253/design.md"
+    },
+    {
+      "term": "何が起きるか",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review の指摘の 3 つの軸の 1 つ。戻せない損失・安全の低下（loss）、誤った結果・食い違い・誤らせる文（wrong）、表現だけ（wording）のどれか",
+      "source": "",
+      "pending_source": "issues/5271/design.md",
+      "code": "effect"
+    },
+    {
+      "term": "どこで起きるか",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review の指摘の 3 つの軸の 1 つ。主な流れ（main）、稀な場合・特定の環境（rare）、起きない（never）のどれか",
+      "source": "",
+      "pending_source": "issues/5271/design.md",
+      "code": "where"
+    },
+    {
+      "term": "すでにある防御",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review の指摘の 3 つの軸の 1 つ。同じ経路に効く、すでにある防御の数（defenses）。0 が「無し」",
+      "source": "",
+      "pending_source": "issues/5271/design.md",
+      "code": "defenses"
+    },
+    {
+      "term": "主な流れ",
+      "context": "ndf-cross-review",
+      "meaning": "利用者が普通に使う経路。cross-review の指摘の基準 1 と同じ範囲",
+      "source": "",
+      "pending_source": "issues/5271/design.md"
+    },
+    {
+      "term": "対象の種類",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review の指摘が指すファイルの種類（コード・設計書・手順書）。指摘ごとにパスで決まり、マージを止めてよい条件を変える",
+      "source": "",
+      "pending_source": "issues/5271/design.md",
+      "code": "target"
+    },
+    {
+      "term": "論点",
+      "context": "ndf-cross-review",
+      "meaning": "cross-review で後へ回した指摘を、似た問題ごとにまとめる分け方。重さの表の一覧から相手役が選び、論点ごとに開いている Issue 1 件へ寄せる",
+      "source": "",
+      "pending_source": "issues/5271/design.md",
+      "code": "topic"
     }
   ]
 }
