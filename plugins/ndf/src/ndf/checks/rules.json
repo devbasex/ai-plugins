@@ -235,6 +235,8 @@
     "min_files": 4,
     "min_chars": 8,
     "max_chars": 80,
+    "min_body_nodes": 20,
+    "kept": [],
     "allow_names": ["check", "main", "pick", "open_issues", "closed_since", "issue", "issue_state", "create_issue", "parent_of", "set_parent", "close_with_comment", "versions"]
   },
   "internal_names": {
