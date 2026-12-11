@@ -20,6 +20,8 @@ from ndf.core import durable_locks, places
 
 GIB = 2**30
 SETTINGS_SCHEMA = "schemas/ndf-settings/worktree.schema.json"
+# 設定のキーごとの値のスキーマ（`worktree_setting` の `schema_def` の候補）
+SETTING_DEFS = {"disk": f"{SETTINGS_SCHEMA}#/$defs/disk"}
 # 下限の既定の割合・最小・最大を持つ上限の設定
 FLOOR_POLICY = "worktree.disk-floor"
 # ディレクトリの装置番号を読む（テストが差し替える）
@@ -74,7 +76,7 @@ def worktree_setting(cwd: Path, keys: Sequence[str], schema_def: str) -> Optiona
             return None
         node = node[key]
         if key == schema_def:
-            errors = contracts.schema_errors(node, f"{SETTINGS_SCHEMA}#/$defs/{schema_def}")
+            errors = contracts.schema_errors(node, SETTING_DEFS[schema_def])
             if errors:
                 raise FloorInvalid(f"設定 {path} の {'.'.join(keys[: i + 1])} の値が正しくない: {'; '.join(errors)}")
     return node
