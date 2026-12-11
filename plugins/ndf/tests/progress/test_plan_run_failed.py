@@ -76,9 +76,7 @@ def test_judge_needs_rerun_for_a_deliver_whose_receipt_cannot_be_confirmed(resum
     assert run_failed.judge(_failure("deliver", kind, False), resumed, unreceived) == expected
 
 
-@pytest.mark.parametrize(
-    ("resumed", "expected"), [(NONE, STOP), (FAILED, FORK), (RERUN, FORK)], ids=["no-start", "plain-start", "rerun"]
-)
+@pytest.mark.parametrize(("resumed", "expected"), [(NONE, STOP), (FAILED, FORK), (RERUN, FORK)], ids=["no-start", "plain-start", "rerun"])
 def test_judge_treats_a_deliver_code_exception_like_any_step_when_every_request_was_received(resumed, expected):
     assert run_failed.judge(_failure("deliver", None, False), resumed, []) == expected
 
@@ -105,9 +103,7 @@ def test_judge_needs_rerun_for_the_release_steps_whatever_the_exception(resumed,
 
 @pytest.mark.parametrize("step", ["", "some_step"], ids=["outside-a-step", "other-step"])
 @pytest.mark.parametrize("kind", [BUSY, None], ids=["store-busy", "code-exception"])
-@pytest.mark.parametrize(
-    ("resumed", "expected"), [(NONE, STOP), (FAILED, FORK), (RERUN, FORK)], ids=["no-start", "plain-start", "rerun"]
-)
+@pytest.mark.parametrize(("resumed", "expected"), [(NONE, STOP), (FAILED, FORK), (RERUN, FORK)], ids=["no-start", "plain-start", "rerun"])
 def test_judge_waits_for_start_for_a_failure_outside_the_retrying_steps(resumed, expected, kind, step):
     assert run_failed.judge(_failure(step, kind, False), resumed, None) == expected
 
