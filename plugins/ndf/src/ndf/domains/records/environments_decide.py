@@ -166,7 +166,7 @@ def mask_private(texts: Sequence[str], values: Sequence[str]) -> list[str]:
     return [pattern.sub(MASKED, t) for t in texts]
 
 
-def unchanged(before: Definition, after: Definition, environment: int, target: int) -> bool:
+def target_unchanged(before: Definition, after: Definition, environment: int, target: int) -> bool:
     """同じ番号の環境が `after` で有効で、名前と `target` の記述が `before` と同じか。"""
     if not all(0 <= environment < len(d.environments) for d in (before, after)):
         return False
