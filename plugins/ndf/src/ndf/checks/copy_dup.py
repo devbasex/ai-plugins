@@ -228,7 +228,8 @@ class _Renamer(ast.NodeTransformer):
 
     記号は `@<スコープの番号>.a<引数の位置>` と `@<スコープの番号>.v<束縛した順>`。`class` の本体で束縛する名前は
     属性の名前なので変えない。内側の関数を直接呼ぶ箇所のキーワード名は、その関数の仮引数の記号へ置き換える
-    （呼ぶ先が `def` の 1 回だけで束縛した関数に決まるときだけ。`rename` が最後にまとめて置き換える）。
+    （呼ぶ先が `def` の 1 回だけで束縛した関数に決まり、内側のスコープが `nonlocal` で書き換え得ず、`**` で展開する辞書の
+    キーと衝突し得ないときだけ。`rename` が最後にまとめて置き換える）。
     """
 
     def __init__(self) -> None:
@@ -237,13 +238,15 @@ class _Renamer(ast.NodeTransformer):
         # 呼ぶ先を決められる内側の関数の記号 → その関数のキーワードで渡せる仮引数の名前 → 記号
         self.defined: dict[str, dict[str, str]] = {}
         self.calls: list[tuple[ast.keyword, str]] = []
+        # 内側のスコープが `nonlocal` で受け、書き換え得る束縛の記号（呼ぶ先を `def` に決められない）
+        self.rebound: set[str] = set()
 
     def rename(self, node: Function) -> Function:
         """`node` の名前を置き換え、内側の関数を呼ぶキーワード名を、その関数の仮引数の記号にする。"""
         node = self.visit(node)
         for keyword, target in self.calls:
             params = self.defined[target]
-            if keyword.arg in params:
+            if target not in self.rebound and keyword.arg in params:
                 keyword.arg = params[keyword.arg]
         return node
 
@@ -264,6 +267,7 @@ class _Renamer(ast.NodeTransformer):
             symbols = arguments | {name: f"@{number}.v{i}" for i, name in enumerate(local)}
             self.defined.update({symbols[name]: {} for name in single if name not in arguments})
         self.names = _Names(outer, is_class, symbols, global_names)
+        self.rebound.update(self.names.lookup(name) for name in nonlocal_names)
         return outer
 
     def _arguments(self, args: ast.arguments, body: Sequence[ast.AST]) -> _Names:
@@ -292,7 +296,8 @@ class _Renamer(ast.NodeTransformer):
     visit_AsyncFunctionDef = visit_FunctionDef
 
     def visit_Call(self, node: ast.Call) -> ast.Call:
-        if isinstance(node.func, ast.Name) and (target := self.names.lookup(node.func.id)) in self.defined:
+        expanded = any(keyword.arg is None for keyword in node.keywords)
+        if not expanded and isinstance(node.func, ast.Name) and (target := self.names.lookup(node.func.id)) in self.defined:
             self.calls += [(keyword, target) for keyword in node.keywords if keyword.arg]
         return self.generic_visit(node)
 

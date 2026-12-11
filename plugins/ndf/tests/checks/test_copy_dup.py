@@ -273,6 +273,14 @@ DIFFERENT = {
         "def f(data, c):\n    def h(value):\n        return value\n    if c:\n        h = other\n    return h(value=data)\n",
         "def g(data, c):\n    def h(item):\n        return item\n    if c:\n        h = other\n    return h(item=data)\n",
     ),
+    "内側の nonlocal で書き換える関数へのキーワード": (
+        "def f(data, other):\n    def h(value):\n        return value\n    def swap():\n        nonlocal h\n        h = other\n    swap()\n    return h(value=data)\n",
+        "def g(data, other):\n    def h(item):\n        return item\n    def swap():\n        nonlocal h\n        h = other\n    swap()\n    return h(item=data)\n",
+    ),
+    "** と一緒に渡すキーワード": (
+        "def f(options):\n    def h(value, **rest):\n        return value\n    return h(value=1, **options)\n",
+        "def g(options):\n    def h(item, **rest):\n        return item\n    return h(item=1, **options)\n",
+    ),
     "途中の関数の global の名前": (
         "def f():\n    def g():\n        global x\n        def h():\n            return x\n        return h\n    return g\n",
         "def f():\n    def g():\n        global w\n        def h():\n            return w\n        return h\n    return g\n",
