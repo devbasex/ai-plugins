@@ -101,30 +101,32 @@ def _outline(node: Function) -> tuple[Any, ...]:
     return (*_argument_shape(node), tuple(type(statement).__name__ for statement in _without_docstring(node)))
 
 
-def _compared_children(node: ast.AST) -> list[ast.AST]:
-    """`node` の子のうち、比べる範囲のもの。内側の関数のデコレータ・型注釈・docstring は、正規化で外すので含めない。"""
-    if isinstance(node, FUNCTIONS):
-        return [node.args, *_without_docstring(node), *getattr(node, "type_params", ())]
-    if isinstance(node, ast.arg):
-        return []
-    # `ast.iter_child_nodes` と同じ子。最上位の関数の大半をたどるので、ジェネレータの重なりを避けてフィールドを直接読む
-    children: list[ast.AST] = []
-    for name in node._fields:
+def _field_children(node: ast.AST, stack: list[ast.AST]) -> None:
+    """`node` のフィールドにある子を、先頭の子が最後になる順で `stack` に積む（`ast.iter_child_nodes` と同じ子）。"""
+    for name in reversed(node._fields):
         value = getattr(node, name, None)
-        if isinstance(value, ast.AST):
-            children.append(value)
-        elif isinstance(value, list):
-            children += [item for item in value if isinstance(item, ast.AST)]
-    return children
+        if isinstance(value, list):
+            stack += [item for item in reversed(value) if isinstance(item, ast.AST)]
+        elif isinstance(value, ast.AST):
+            stack.append(value)
 
 
 def _compared(node: Function) -> Iterator[str]:
-    """比べる範囲（docstring を外した本体）のノードの型名を、深さ優先で返す。"""
-    stack: list[ast.AST] = list(reversed(_without_docstring(node)))
+    """比べる範囲（docstring を外した本体）のノードの型名を、深さ優先で返す。
+
+    内側の関数のデコレータ・型注釈・docstring は、正規化で外すのでたどらない。
+    """
+    # 最上位の関数の大半の全ノードをたどるので、ジェネレータの再開と、子の無いノード（`Load` など）の呼び出しを避ける
+    types: list[str] = []
+    stack: list[ast.AST] = [*reversed(_without_docstring(node))]
     while stack:
         child = stack.pop()
-        yield type(child).__name__
-        stack.extend(reversed(_compared_children(child)))
+        types.append(type(child).__name__)
+        if isinstance(child, FUNCTIONS):
+            stack += reversed([child.args, *_without_docstring(child), *getattr(child, "type_params", ())])
+        elif child._fields and not isinstance(child, ast.arg):
+            _field_children(child, stack)
+    return iter(types)
 
 
 def _body_shape(node: Function) -> tuple[int, tuple[Any, ...]]:
