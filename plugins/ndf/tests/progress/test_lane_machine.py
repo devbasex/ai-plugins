@@ -7,12 +7,13 @@ import contextlib
 import subprocess
 from collections import Counter
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
 from ndf import identity
 from ndf.contracts import named_cap
-from ndf.core import durable
+from ndf.core import disk_space, durable
 from ndf.progress import command, lane, plan, store
 from ndf.progress.lane import launch, liveness, machine
 from ndf.progress.plan import run_decide
@@ -544,3 +545,13 @@ def test_cap_reads_the_machine_setting_before_the_env_of_the_relay_hub(monkeypat
     named_cap.write(identity.load().state_dir, None)
     with pytest.raises(named_cap.NamedCapError):
         machine.cap({"NDF_RELAY_MAX_NAMED": "0"})
+
+
+def test_5008_disk_waiting_carries_the_gib_values_the_detail_states():
+    low = [disk_space.Reading(Path("/work"), 3.04, 10.0)]
+    got = machine.disk_waiting(low, disk_space.low_summary(low, "待つ"))
+    assert got["ok"] is False and got["waiting"] == {
+        "reason": machine.DISK,
+        "disks": [{"name": "/work", "free_gib": 3.0, "floor_gib": 10.0}],
+    }
+    assert "3.0 GiB" in got["detail"] and "10.0 GiB" in got["detail"]

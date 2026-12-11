@@ -92,6 +92,7 @@ plugins/ndf/
 | `floor_gib` | `core/disk_space.py` | 新設 | `(total_bytes: int, configured: Optional[float]) -> float` | 設定があればその値、無ければ大きさの割合を最小・最大に収めた値 |
 | `check` | `core/disk_space.py` | 新設 | `(dirs: Sequence[Optional[Path]], cwd: Path) -> Checked` | ディレクトリをファイルシステムごとにまとめ、空きと下限を読む |
 | `db_dir` | `core/disk_space.py` | 新設 | `(cwd: Path, environ: Optional[Mapping[str, str]] = None) -> Optional[Path]` | ステートマシンの DB のファイルを置くディレクトリ（ローカルの SQLite でなければ None） |
+| `url_dir` | `core/disk_space.py` | 新設 | `(url: str) -> Optional[Path]` | DB の URL が指す SQLite の実ファイルの親（SQLite でない・接続が断る URL は None）。`db_dir` とレーンの起動が共有する |
 | `low_summary` | `core/disk_space.py` | 新設 | `(low: Sequence[Reading], what: str) -> str` | 止めた理由の文（空きと下限を GiB の小数 1 桁で示す） |
 | `disk_items` | `core/disk_space.py` | 新設 | `(checked: Checked) -> list[dict[str, Any]]` | 結果 JSON の `items` キーに載せる `kind: disk` の並び |
 
@@ -107,10 +108,12 @@ plugins/ndf/
   - 事前条件: `dirs` の None は読み飛ばす（DB が PostgreSQL のとき、`db_dir` が None を返す）
   - 事後条件: `configured_floor` が 0 なら、何も読まずに空の `Checked` を返す。ほかは、在る最も近い親へ置き換えたディレクトリを `os.stat(...).st_dev` でまとめ、ファイルシステムごとに `shutil.disk_usage` を 1 回だけ呼ぶ。`Reading.path` は、そのファイルシステムで最初に渡されたディレクトリである。読めなかったディレクトリは `unreadable` に理由と並べる
   - 副作用: `os.stat`・`shutil.disk_usage`（読むだけ）
+- `url_dir`
+  - 事後条件: `durable_locks.sqlite_file(url)` が返す実パス（`sqlite+pysqlite:///` も SQLite として解く）の親を返す。SQLite でなければ None、接続が断る URL（`UrlRefused`）も None を返す。URL を選ぶ処理は持たず、呼び出し元が選ぶ（`db_dir` は今の環境、レーンの起動は計画に記録済みの URL）
 - `db_dir`
   - 事後条件: 接続が使う DB の実ファイルの親ディレクトリを返す。DB のファイルは、環境変数 `NDF_PROGRESS_DB` の有無で次のように決める。どちらの場合もシンボリックリンクを `os.path.realpath` で解いた実パスの親を返すので、DB ファイルを別のファイルシステムへリンクで移していても、接続と空きの確認が同じファイルシステムを指す
     - 環境変数が無い: `places.resolve(places.STATE, cwd, migrate=False)` の下の `durable_locks.PROGRESS_DB`（`progress.sqlite`）。ファイル名は `progress.store.DB_NAME` と同じ定数を使う。保存先を求めるだけなので、前のバージョンの記録の移し替えは実行しない（移し替えは DB を開く側が実行する）
-    - 環境変数がある: `durable_locks.sqlite_file(値)` が返す実パス（`sqlite+pysqlite:///` も SQLite として解く）。SQLite でなければ None、接続が断る URL も None を返す
+    - 環境変数がある: `url_dir(値)` を返す
   - 規則は `progress.store.default_url` と `sqlite_path` に合わせる。PL1 からは `progress.store`（P1a。順番 4）を import できない。そこで、SQLAlchemy で URL を解いて実ファイルを求める処理を C1 の `durable_locks.sqlite_file` へ移し、`progress.store.sqlite_path` もそれを呼ぶ
   - 費用: `sqlite_file` は SQLAlchemy を遅延読み込みで使う。空きを確かめる 3 つの呼び出し元（`domains/worktree/cli.py`・`domains/crossrefactor/cli.py`・`progress/plan/run.py`）は、import の時点で SQLAlchemy を読み込み済みなので、追加の読み込みは無い。2026-12-11 の測定では、これらを読み込んだ新しいプロセスで、初回の `db_dir` が約 0.0007 秒、続く 3 つのディレクトリの `check` が約 0.08 秒だった。SQLAlchemy を使わずに URL を文字列で解く案は、`sqlite+pysqlite:///` などの解釈が接続とずれるので採らない
   - 断る URL の文には URL を載せず、解析の例外も連ねない（`from None`）。`render_as_string(hide_password=True)` はクエリの値を残すため、クエリに貼った秘密が結果へ出るのを防ぐ。`make_url` がポート欄を数に変えられないときの `ValueError` も、本文に入力の断片を含むので、`ArgumentError` と同じく URL を載せない `UrlRefused` に変える
@@ -520,7 +523,7 @@ plugins/ndf/
 | `launch_lane` | `progress/plan/run.py` | 変更 | シグネチャは変えない | `not act.continues` の枝で、`machine.admitted` の前に `_disk_wait` を通す |
 
 - `_disk_wait`
-  - 事後条件: 確かめるのは `places.resolve("worktrees", cwd)` と `disk_space.db_dir(cwd)` である。下回れば `disk_waiting(low, low_summary(low, "レーン <名前> の起動を待つ"))`、設定の形が違えば `{"ok": False, "final": True, "detail": …}`、ほかは None
+  - 事後条件: 確かめるのは `places.resolve("worktrees", cwd)` と `disk_space.url_dir(spec["url"])` である。DB の確認先は、計画が開く DB（`_plan_conn` が開く記録済みの `spec["url"]`）の SQLite ファイルの親で、今の `NDF_PROGRESS_DB` や既定の保存先から選び直さない。起動の後に環境変数を変えて再開しても、計画が書き込む DB のファイルシステムで判断するためである（PostgreSQL なら確かめない）。下回れば `disk_waiting(low, low_summary(low, "レーン <名前> の起動を待つ"))`、設定の形が違えば `{"ok": False, "final": True, "detail": …}`、ほかは None
   - 副作用: 読めないディレクトリがあれば `run.log` に 1 行
 - `launch_lane`
   - 事後条件: 止める手（`halt`）と続きの起動（`act.continues`。中止・回答の後・`/goal` の入れ直し・再開の指示）と `_retry_without_seat` は、空きを確かめずに今と同じに打つ（I4）
@@ -548,7 +551,8 @@ plugins/ndf/
 | `DISK` | `RULE`・`LOCK`・`OBSERVE`（待ちの理由の定数） | `progress/lane/machine.py` を読んだ | 同じ並びに足す |
 | `disk_waiting` | `machine.waiting` | `progress/lane/machine.py` を読んだ。本体がレーンの本数の項目を持ち、理由ごとの文の辞書を引く | 使えない。形を合わせて別に作る（`ok`・`waiting.reason`・`detail` の 3 つは同じ） |
 | `_append_run_log` | `_log_recovery` の書き込み | `progress/plan/run.py` を読んだ | 切り出して両方から使う |
-| `_disk_wait` | `disk_space.check`・`db_dir`・`low_summary` | この文書の「空きの確認」 | 使う |
+| `_disk_wait` | `disk_space.check`・`url_dir`・`low_summary` | この文書の「空きの確認」 | 使う |
+| `_disk_wait` | `disk_space.db_dir` | `core/disk_space.py` を読んだ。今の環境変数か既定の保存先から URL を選ぶ | 使わない。計画が開く DB と食い違うことがある。URL からの解決だけを `url_dir` で共有する |
 
 ### 単体テストの観点
 

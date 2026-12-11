@@ -888,17 +888,6 @@ def test_4575_a_record_without_recovery_items_replays_into_the_same_acts():
 # --- #4575 の Task 3: 席が無い続きの起動は、起動の許可を通して席の指定を外して打ち直す（決定 6・受け入れ条件 13） ----------------
 
 
-@pytest.fixture
-def lane_launch(fake_launch_lane):
-    """`launch_lane` の読み取りを偽にし、`installed_entry` と `replace` の呼び出しを数える。`replace` は `answers` を順に返す。"""
-    fake = fake_launch_lane(record=lambda seat: (seat, seat.entry))
-
-    def launch_with(cap, *results, how=None):
-        return fake.launch_with({"resume": "s1", "seq": 3} if how is None else how, *results, cap=cap)
-
-    return launch_with, fake.seen, fake.entry
-
-
 def test_4575_a_continuing_start_without_a_seat_is_launched_through_the_admission(lane_launch):
     launch_with, seen, chosen = lane_launch
     got = launch_with(3, NO_SEAT, {"ok": True, "detail": "起動した"})
