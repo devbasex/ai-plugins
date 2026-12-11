@@ -82,3 +82,13 @@ def test_run_reads_scope_paths_with_a_leading_dot_slash_as_repo_relative(tmp_pat
     argv = ["run", "--pr", "7", "--branch", "feat/x", "--base", "origin/main", "--required", "ci", "--work", str(tmp_path)]
     got = cli.run_config(cli._parser().parse_args([*argv, "--scope", "./-x.py", "./lib/foo.py", "tests"]))
     assert got.scope == ("-x.py", "lib/foo.py", "tests")
+
+
+def test_release_result_keeps_its_status_items_and_metrics(gitwork, capsys, monkeypatch):
+    """`ndf refactor release --pr` の今の結果の形（#5008 の受け入れ条件 14）。片付ける作業場所が無ければ、残したものは 0 件。"""
+    # 実行者の共有の保存先を使わず、保存先を一時リポジトリの中に閉じる
+    monkeypatch.delenv("NDF_WORKTREE_BASE", raising=False)
+    gitwork.make(FILES)
+    code, got = run(capsys, "release", "--pr", "7", "--work", str(gitwork.work))
+    assert code == 0 and got["status"] == "ok" and got["items"] == []
+    assert got["metrics"] == {"kept": 0, "swept": 0}
