@@ -137,6 +137,25 @@ def _fail_in_session(root: Path, key: str) -> None:
         durable.start(sweep_failed_flow, f"wf-{key}", "失敗")
 
 
+def test_a_hold_put_before_the_key_file_exists_survives_the_sweep_at_launch(root):
+    """#5550: 新しい計画は DB 本体ができる前（`before`）に保持の目印を置く。起動時の片付けは、キーのロックが持たれている目印を
+    本体が無いという理由で消さない。失敗で抜けた後も目印が残り、次の片付けでも失敗の記録を移さない。"""
+    name = durable.run_name("fresh")
+
+    def hold() -> None:
+        assert not (root / "dbos" / f"{name}.sqlite").exists()
+        durable.hold_name(root, name)
+
+    # 保存先が新しく、片付けの目印 `.swept` が無いので、起動時の片付けが走る
+    with pytest.raises(ValueError), durable.session(root, "fresh", before=hold):
+        assert (root / "dbos" / f"{name}.hold").exists()
+        durable.start(sweep_failed_flow, "wf-fresh", "失敗")
+
+    assert (root / "dbos" / f"{name}.hold").exists()
+    later = durable.sweep(root, _later(hours=25))
+    assert later.retired == [] and f"{name}.sqlite" in _key_files(root, "fresh")
+
+
 def test_a_held_failure_survives_every_sweep_and_the_next_session_resumes_from_it(root):
     """#5550: 失敗からの続きを待つ保持の目印のあるキーは、保存の日数を過ぎた片付けでも移さず、次のセッションが失敗の記録を読める。
 
@@ -179,8 +198,12 @@ def test_session_does_not_retire_a_held_key_and_sweep_drops_a_hold_without_its_f
     durable.release_name(root, durable.run_name("kept"))
     assert durable.retire(root, "kept") is not None
 
+    # 本体が無く、キーのロックをだれも持たない目印は消す。ロックが持たれている間は残す
     durable.hold_name(root, durable.run_name("gone"))
-    durable.sweep(root, _later(hours=25))
+    with durable.run_lock(root, "gone"):
+        durable.sweep(root, _later(hours=25))
+        assert (root / "dbos" / f"{durable.run_name('gone')}.hold").exists()
+    durable.sweep(root, _later(hours=50))
     assert not (root / "dbos" / f"{durable.run_name('gone')}.hold").exists()
 
 
