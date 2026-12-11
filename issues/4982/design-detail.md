@@ -80,8 +80,8 @@ plugins/ndf/
 | `src/ndf/progress/plan/run_decide.py` | 変更 | スナップショットから手を作って並べる | `recovery_decide`・`run_acts`・`run_snapshot` | `run_decide` | `_launches`・`_candidates`・`_after_launch`・`_notice_stalls`・`_withdrawable`（変更） |
 | `src/ndf/progress/plan/run_snapshot.py` | 変更 | スナップショットに止める対象と回復の対象を載せる | 無し | `Snapshot` | `with_stopped`（新設） |
 | `src/ndf/progress/plan/run_acts.py` | 変更 | 手の型を持つ | `lane.types` | `Launch`・`Leave`・`Recover` | `Launch.key`（変更）、`Recover.key`（新設） |
-| `src/ndf/progress/plan/run_leave.py` | 変更 | 待機を出る手の対象を作り、打つ | `lane`・`deliver` | `run_leave` | `leave_targets`（`run.py` から移動・変更）、`_standby_item`・`_covered_requests`（移動・変更）、`_reserve`・`_launch_input`・`_launch_leave`・`leave_standby`（変更） |
-| `src/ndf/progress/plan/deliver.py` | 変更 | 会話へ渡す回答の文を組む | `lane` | `deliver` | `recovery_line`（新設）、`_resume_line`・`leave_line`（変更） |
+| `src/ndf/progress/plan/run_leave.py` | 変更 | 待機を出る手の対象を作り、打つ | `lane`・`deliver` | `run_leave` | `leave_targets`（`run.py` から移動・変更）、`_standby_item`・`_covered_requests`（移動・変更）、`_reserve`・`_launch_input`・`_launch_leave`・`leave_standby`・`_deliver_leave`・`_received_keys`（変更） |
+| `src/ndf/progress/plan/deliver.py` | 変更 | 会話へ渡す回答の文を組む | `lane` | `deliver` | `recovery_line`・`continue_line`（新設）、`_resume_line`・`leave_line`・`to_wrapper`・`withdraw_attempt`（変更） |
 | `src/ndf/progress/plan/__init__.py` | 変更 | 手で打つ結果の記録を受ける | `release_shared`（関数の中で読み込む） | `plan` | `record_release`（変更） |
 | `src/ndf/progress/plan/release_shared.py` | 変更 | 結果の記録を書く共通の処理を持つ | `lane`・`plan` | `release_shared` | `record_results`・`close_rejected`（新設）、`return_requests`（変更） |
 | `src/ndf/progress/plan/release_settle.py` | 変更 | 耐久ワークフローの結果の記録を共通の処理へ寄せる | `release_shared` | `release_settle` | `_record`（変更） |
@@ -93,7 +93,9 @@ plugins/ndf/
 | `src/ndf/progress/gate/answering.py` | 変更 | 変更要求でリクエストを閉じる経路を保つ | `plan.release_shared` | `answering` | `_reject_release`（変更） |
 | `src/ndf/domains/relay/observe.py` | 変更 | 会話のキャッシュを使い回せるかを一覧に載せる | `keep_cache` | `observe` | `conductor_activity`・`_turn`（変更） |
 | `src/ndf/domains/relay/hub.py` | 変更 | 止める直前に対象を照合する | `observe`・`contracts.named_cap` | `hub` | `_guard`・`_fenced`・`is_replace`（新設）、`handle`・`spawn`・`stop`・`_replace_ready`・`_carries_cap`（変更） |
-| `src/ndf/domains/relay/cli.py` | 変更 | `--pid`・`--idle`・`--fence` を受けて要求に載せる | `hub` | `cli` | `_hub`・`_parser`・`_spawn_flags_error`（変更） |
+| `src/ndf/domains/relay/cli.py` | 変更 | `--pid`・`--idle`・`--fence` を受けて要求に載せる。`answer` は `--continue` を受ける | `hub` | `cli` | `_hub`・`_parser`・`_spawn_flags_error`・`_answer`（変更） |
+| `src/ndf/domains/relay/signals_attempts.py` | 変更 | 回答の入力を書く。`--continue` では質問のファイルを求めない | `keep_cache` | `signals_attempts` | `write_answer`（変更） |
+| `src/ndf/domains/relay/wrapper_answer.py` | 変更 | 子を止めて同じ会話を 1 行で続ける手に、`continue` を足す | `observe`・`keep_cache` | `AnswerSteps` | `AnswerSteps`（変更） |
 
 確定仕様・手順書・用語集（受け入れ条件 7）は、設計書の「設計の結果」の `docs/` と `skills/` のファイルを、実装の PR で実装に合わせて書き直す。手順書の「まとめたリリース」からは `ndf lanes answered` の手順を外す（決定 6）。
 
@@ -358,7 +360,7 @@ plugins/ndf/
 | `fence_of` | `lane/__init__.py` | 新設 | `(store, plan_id: str) -> Optional[Fence]` | 印のロックを占有で待たずに試し、取れたら印のパスと今の値を読んで放す。取れなければ None（書き込みの途中）。ファイルが無ければ作ってから読む |
 | `drop_fence` | `lane/__init__.py` | 新設 | `(store, plan_id: str) -> None` | 耐久ワークフローの終わりに、印のロックを占有で待たずに試し、取れたら値のファイルとロックのファイルを消す |
 
-`targets` の項目（`order`）は `{lane, row, sid, progress, covers, pid, marked, room, kind, seen}` である。`pid` は一覧のラッパーのプロセス ID（記録済みなら記録の値）である。`room` は「`reusable` が真」を表す（待ちの種類を問わない）。`kind` は残す価値の種類で、レーンの待ちのうち `KIND_ORDER`（`phase` → `release` → `gate`）で最も後ろのものである。`room` の項目は `(KIND_ORDER の位置, moved, ラッパーの名前)` の順に並べる。`seen` は空きを数えるための一覧の抜き出し（名前・動いているか・pid・静かか）で、`room` の項目だけが持つ。一覧を読み直さないために手に載せる（設計書の「処理の回数」）。記録に書く `child` は、`run_leave._reserve` と同じくラッパーの状態（`leave_probe`）から読む。その pid が `order` の `pid` と違えば、記録を書かずに `stale` を返す（`child` は null を許さないので、欄だけを省いて書くことはしない）。
+`targets` の項目（`order`）は `{lane, row, sid, progress, covers, pid, marked, room, kind, seen}` である。`pid` は一覧のラッパーのプロセス ID（記録済みなら記録の値）である。`room` は「`reusable` が真」を表す（待ちの種類を問わない）。`kind` は残す価値の種類で、レーンの待ちのうち `KIND_ORDER`（`phase` → `release` → `gate`）で最も後ろのものである。`kind` は、レーンの解けていない待ちから決める。フェーズの待ち（`Wait.reason` が `phase`）は `phase`、リリースのリクエスト（`RELEASE_KIND`）は `release`、承認ゲートの質問（`QUESTION_KIND` で `gate_source` がある）は `gate` である。`KIND_ORDER` は `plan/run_park.py` の定数 `("phase", "release", "gate")` で、並べる順はこの定数だけで決める（設計書の決定 4）。`room` の項目は `(KIND_ORDER の位置, moved, ラッパーの名前)` の順に並べる。`seen` は空きを数えるための一覧の抜き出し（名前・動いているか・pid・静かか）で、`room` の項目だけが持つ。一覧を読み直さないために手に載せる（設計書の「処理の回数」）。記録に書く `child` は、`run_leave._reserve` と同じくラッパーの状態（`leave_probe`）から読む。その pid が `order` の `pid` と違えば、記録を書かずに `stale` を返す（`child` は null を許さないので、欄だけを省いて書くことはしない）。
 
 - `park_lane`
   - 事前条件: `order` は同じ読み直しの `targets` の項目（止める条件 5〜7 はここで確かめ済み。I7）
