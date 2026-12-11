@@ -220,12 +220,12 @@ def remove_redo(main: Git, read: Callable[[], RedoRead], wait: bool = True) -> t
     return rec, redo
 
 
-def _keep_reason(main: Git, branch: str, strategy: Strategy, remote: str) -> Optional[str]:
+def _keep_reason(main: Git, main_dir: Path, branch: str, strategy: Strategy, remote: str) -> Optional[str]:
     """ブランチを残す理由（消してよければ `None`）。"""
     keep = merged_decide.long_lived_keep(branch, strategy.base, strategy.production)
     if keep is None:
         contained = repo.contained_in_production(main, branch, strategy.production, remote)
-        keep = merged_decide.sprint_keep(branch, strategy, contained, remote)
+        keep = merged_decide.sprint_keep(branch, strategy, contained, remote, main_dir)
     return keep
 
 
@@ -310,10 +310,13 @@ def after_merge(main_dir: Path, numbers: list[int], hub: PullsReader, snapshot: 
             rec.add("pr", str(n), outcomes.KEPT, "PR が見つからない" if pull is None else "PR がマージされていない")
             continue
         with mainlock.held(main):
-            _one(main, main_dir, pull, _keep_reason(main, pull.head_ref, strategy, remote), rec)
+            _one(main, main_dir, pull, _keep_reason(main, main_dir, pull.head_ref, strategy, remote), rec)
     main.run("worktree", "prune")
     # worktree の消えた割り当てのテスト環境を回収する（排他の外で行う。並列のレーンのクリーンアップを待たせない）
     t = testenv.target(main_dir)
     if t is not None:
-        rec.items.extend({**i, "swept": True} for i in testenv.reclaim(t))
+        try:
+            rec.items.extend({**i, "swept": True} for i in testenv.reclaim(t))
+        except testenv.TestenvError as exc:  # worktree とブランチは片付け済み。全体を止めず、回収しなかったことを残す
+            rec.add("testenv", "reclaim", outcomes.KEPT, f"回収しなかった: {exc}", swept=True)
     return rec

@@ -25,6 +25,8 @@ from ndf.contracts.exit_codes import GATE, OK, STATUSES, STOPPED
 SCHEMA = contracts.schema_path("result")
 # 判断を求めた結果の metrics で、確かめを通らなかった必須の出力の名前を載せるキー（worker・プラン・工程の進行が読み書きする。#4513）
 MISSING_OUTPUTS = "missing_outputs"
+# 対応しない相手に断る停止の原因の種類（ラッパーの回答の要求。#5151）
+UNSUPPORTED = "unsupported"
 
 
 # 任意の項目のうち配列のもの（置くときは写しの list にする）
@@ -296,13 +298,28 @@ def emit(
     """結果を確かめて 1 行で出し、終了コードを返す。形が違えば元の結果を出さず、値を含まない誤りの文を標準エラーへ書き、代わりの `stopped`（invalid）を
     1 行で出して invalid の終了コードを返す。標準出力が端末なら文で出す（`_format_for`）。`columns` は文の items の表の列と見出し
     （省けば items のキーを並べる。JSON には効かない）。`text` は文の形で結果の代わりに出す文（人が次に打つ手順の案内など。JSON には効かない）。"""
+    return emit_delivered(obj, code, stream, columns, text)[0]
+
+
+def emit_delivered(
+    obj: dict[str, Any],
+    code: Optional[int] = None,
+    stream: Optional[TextIO] = None,
+    columns: Optional[Sequence[text_view.Column]] = None,
+    text: Optional[str] = None,
+) -> tuple[int, bool]:
+    """`emit` と同じく出し、（終了コード, 元の結果を出して出力先の `flush` まで終えたか）を返す。
+
+    形の誤りで代わりの `stopped` を出したときは偽。書き込みか `flush` が失敗すれば例外がそのまま上がる（呼び手は、結果を届けた
+    後にだけ消してよいファイルを、偽か例外のときは消さない）。"""
     if code is None:
         code = code_for(obj)
     errs = _safe_errors(obj, code)
     if errs or code is None:
-        return _emit_instead(errs or ["終了コードを決められない（stopped に cause が無い）"], stream)
+        return _emit_instead(errs or ["終了コードを決められない（stopped に cause が無い）"], stream), False
     _put_out(obj, stream, columns, text)
-    return code
+    (stream or sys.stdout).flush()
+    return code, True
 
 
 def _emit_instead(errs: list[str], stream: Optional[TextIO]) -> int:

@@ -127,6 +127,17 @@
         "url": {
           "type": "string",
           "description": "公開した URL（testenv expose）"
+        },
+        "project": {
+          "type": "string",
+          "description": "共用のストアの compose のプロジェクト名（testenv store-up）"
+        },
+        "services": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "起動した共用のストアのサービス（testenv store-up）"
         }
       }
     },

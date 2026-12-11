@@ -13,6 +13,7 @@ from ndf.adapters import git as git_mod
 from ndf.domains.release import bundle_landed, names_decide, record, record_decide
 from ndf.domains.release import cli as release_cli
 from ndf.domains.release import version_store as store_mod
+from ndf.domains.release.acceptance_record import github_issues
 
 from ._fakes import clone, commit_files, init_repo, strategy
 from .test_release_record import COMMITS, MERGE, RELEASE, VERSION, _closed_by_squash, _commit, _hub, _included_hub
@@ -49,7 +50,7 @@ def test_4304_records_landed_follows_each_units_own_version(
         ]
     )
     hub.commits_of["r" * 40] = [_commit("r" * 40, f"Release: a v1.2.4\n\n{lines}\n", "d2" * 20), *COMMITS[1:]]
-    record.write(hub, RELEASE, "main")
+    record.write(hub, RELEASE, "main", github_issues(hub))
     _code, out = _landed_cli(tmp_path, monkeypatch, capsys, hub, RELEASE)
     assert out["outputs"] == {"version": VERSION, "included": [11, 12], "holders": [11, 12]}
 
@@ -69,7 +70,7 @@ def test_4304_records_landed_reads_a_release_pull_closed_by_a_fast_forward_squas
     message = f"Land #{RELEASE}\n\nNDF-Landed-PR: {RELEASE}\nNDF-Approved-Head: {'r' * 40}\n"
     hub = _closed_by_squash(message)
     hub.responses[("GET", "/repos/o/r/commits")] = [_commit("f" * 40, "後のコミット"), _commit(MERGE, message)]
-    record.write(hub, RELEASE, "main", production_sha=MERGE)
+    record.write(hub, RELEASE, "main", github_issues(hub), production_sha=MERGE)
     code, out = _landed_cli(tmp_path, monkeypatch, capsys, hub, RELEASE)
     assert code == 0 and out["outputs"] == {"version": VERSION, "included": [11, 12], "holders": [11, 12]}
 

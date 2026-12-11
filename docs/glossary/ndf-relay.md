@@ -26,7 +26,7 @@
 | 停止シグナルファイル | — | ラッパーに次のセッションを起動させないために置く空のファイル（stop） | 停止のシグナルファイル | — | `docs/specifications/ndf-relay-segment-restart.md` |
 | 再起動ループ | — | 起動から短い時間（既定 120 秒）で次のセグメントへ移ったセグメントが 3 つ続き、進まずに起動だけが重なる状態。ラッパーは次のセグメントを起動しない。続きの中で初めて使う起動先へアカウントを替えたセグメントは数えない | — | — | `docs/specifications/ndf-relay-segment-restart.md` |
 | 再開コマンド | — | 新しい会話の最初に入力すれば、その工程から再開できるコマンド。ndf-next のブロックの中身 | 再開用のコマンド、引継ぎの 1 行 | — | `docs/specifications/ndf-token-waits-and-context-cut.md` |
-| 引継ぎ文書 | `handoff` | 会話を切って新しいセッションで続けるための文書。メインディレクトリの .ndf/handoff/<名>.md に置き、コミットしない。1 本が 1 つの引継ぎの対象を受け持つ | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
+| 引継ぎ文書 | `handoff` | 会話を切って新しいセッションで続けるための文書。メインディレクトリの .ndf/handoff/<名>.md に置く。1 本が 1 つの引継ぎの対象を受け持つ。通常の作業ブランチには引継ぎ文書をコミットしない。計画の登録を有効にしたリポジトリでは、並列開発計画とそのレーンのスプリントの引継ぎ文書の本文と履歴を、計画の登録専用の git ref（refs/ndf/plans/<計画名>）に送ることがある。送るかどうかの承認の条件は 設計 issues/issue-5391-design-behavior.md の「公開する値の扱い（I9）」と「公開の範囲の確認（I3）」に従う。本文と履歴に残った秘密・メールアドレス・絶対パスなどを伏せる規則は 設計 issues/issue-5391-design-detail.md の「公開の検査」に従う | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | 引継ぎの対象 | — | 引継ぎ文書 1 本が受け持つ仕事のまとまり（並列開発計画・開発ループ・スプリント・マイルストーン・Issue のどれか）。名の頭（parallel- / loop- / sprint- / milestone- / issue-）になる | — | — | `plugins/ndf/skills/development-workflow/references/handoff.md` |
 | 引継ぎの履歴 | — | 引継ぎ文書の本体から終わった項目を移す文書。本体と同じ場所の <名>-history.md | — | — | `plugins/ndf/skills/development-workflow/references/handoff.md` |
 | ndf-next | — | 次のセッションの最初の入力を置く、情報文字列が ndf-next のコードブロック。最後の応答に 1 つだけ置く | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
@@ -107,3 +107,5 @@
 | シェルの設定のディレクトリ | — | 対話シェルが起動のたびに直下の *.sh を読み、作り直しても残るディレクトリ。環境変数 DEVBASE_SHELLRC_DIR が指す。NDF はその下へランチャーを入れ、PATH を足す ndf.sh を置く | — | — | `docs/specifications/ndf-cli-launcher-and-self-install.md` |
 | 古いエントリポイント | — | NDF 11.2 までの relay.py・relay.root・relay.version・ndf-relay と、それを呼ぶ 10.x の claude 関数のシェルの設定。ndf self install・uninstall が片付ける | — | — | `docs/specifications/ndf-cli-launcher-and-self-install.md` |
 | 打った時点の使用率 | — | コマンドを打った時刻以後に使用率の API から取れた値。自分の取得でも、ほかのプロセスが同じ時間に取った結果でもよい。一覧と最初のセグメントの選択はこれだけを使う | — | — | `docs/specifications/ndf-relay-fresh-usage.md` |
+| 改名 | — | 登録済みアカウントの名前を、ログインし直さずに別の名前へ変えること（ndf relay account rename <旧> <新>）。設定ディレクトリと、名前に結び付く記録をまとめて移す | — | — | — |
+| 改名の途中の記録 | — | 改名が途中で失敗したときに、同じ引数の rename で続きから終えるための記録（旧い名前・新しい名前・登録の世代・登録の指紋・Keychain の識別子など）。改名の途中はアカウントの保存先の .renaming/active/<新しい名前>.json に置き、改名を終えたら .renaming/done/<新しい名前>.json へ移す。完了後の記録は、終えた後の再実行に同じ結果を返すために残す | — | — | — |

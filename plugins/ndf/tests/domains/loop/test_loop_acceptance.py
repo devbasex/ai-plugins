@@ -25,7 +25,7 @@ BODY = "## 報告\n\nx\n"
 
 def _doc(issue: int, *criteria: str) -> Doc:
     text = f"元の Issue: https://github.com/o/r/issues/{issue}\n\n## 受け入れ条件\n\n" + "".join(f"- [ ] {c}\n" for c in criteria)
-    return parse_doc(f"issues/issue-{issue}-requirements.md", text.encode(), source="worktree", commit=None, repo="o/r")
+    return parse_doc(f"issues/{issue}/requirements.md", text.encode(), source="worktree", commit=None, repo="o/r")
 
 
 DOC7 = _doc(7, "1 つ目", "2 つ目", "3 つ目（手動確認（マージ前）: arm64 で建てる）")
@@ -357,7 +357,7 @@ def test_new_run_returns_a_different_12_hex_value_each_time(loop):
 # 実行と要求仕様書の組ごとの確認の表の書き出し・比較・削除（#4735 の Task 9）
 
 RUN_A, RUN_B = "5d1c9e0a44b7", "0123456789ab"
-DOC = "issues/issue-7-requirements.md"
+DOC = "issues/7/requirements.md"
 V1, V2 = "3f9a0c1b7d2e", "8b41e6a0c95f"
 TABLE_A = inputs.RunTable(RUN_A, DOC, (inputs.TableRow("マージ前", "a | b", V1, 1), inputs.TableRow("リリース後", "", V2, 2)))
 TABLE_B = inputs.RunTable(RUN_B, DOC, (inputs.TableRow("マージ前", "t", V1, 1),))

@@ -92,7 +92,7 @@
       {"name": "ndf.domains.worktree.session_decide.MAX_LISTED", "kind": "implementation", "reason": "セッションの始めの案内に並べる変更の件数。表示の都合で決めた"},
       {"name": "ndf.progress.store_deadline.GRACE", "kind": "implementation", "reason": "締め切りに届いた操作が取り消しで終わるのを、終了のスレッドが待つ間隔（#4295 の詳細設計で 1 秒に固定）。運用の方針ではなく、上限の設定の数と同じなのは偶然"},
       {"name": "ndf.progress.store_deadline.CONNECT_SECONDS", "kind": "external", "reason": "psycopg が接続の試行 1 回ごとに課す connect_timeout の下限の秒"},
-      {"name": "ndf.progress.lane.machine.LOCK_POLL_SECONDS", "kind": "implementation", "reason": "起動の排他を取り直す間隔。待ちの上限は方針 parallel-machine.admit-lock が持つ"},
+      {"name": "ndf.core.durable_locks.ADMIT_POLL_SECONDS", "kind": "implementation", "reason": "起動の排他を取り直す間隔。待ちの上限は方針 parallel-machine.admit-lock が持つ"},
       {"name": "ndf.progress.plan.deliver.STARTUP_SECONDS", "kind": "implementation", "reason": "耐久ワークフローが ndf relay answer を待つ時間のうち、ラッパーの入力を待つ上限（relay.lanes-ask の answer_seconds）の外の、サブコマンドの起動と結果の出力の分（#4304）。待ちの上限は answer_seconds が持ち、この値は打つ側の時間切れを上限より後ろへずらすだけ"},
       {"name": "ndf.testing.records.SECONDS_PER_DAY", "kind": "external", "reason": "1 日の秒数（単位の換算）"},
       {"name": "ndf.testing.slots.POLL_SECONDS", "kind": "implementation", "reason": "スロットとメモリを確かめる間隔。待ちの上限は方針 test-slots.wait が持つ"}
@@ -235,7 +235,7 @@
     "min_files": 4,
     "min_chars": 8,
     "max_chars": 80,
-    "allow_names": ["check", "main"]
+    "allow_names": ["check", "main", "pick", "open_issues", "closed_since", "issue", "issue_state", "create_issue", "parent_of", "set_parent", "close_with_comment", "versions"]
   },
   "internal_names": {
     "writers": {"write_record": 0, "append": null, "append_locked": null}

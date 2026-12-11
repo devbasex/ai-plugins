@@ -25,7 +25,7 @@ document-rebuild の Skill に従い、次の文書を組み直して作業場�
 $docs
 
 - 章立てと順序を直し、文を短くし、document-style の規則で整える。内容（決定・値・条件・範囲）を足さない・変えない
-- 要求仕様のコピー（issues/issue-*-requirements.md）は組み直さない
+- 要求仕様のコピー（issues/*/requirements.md）は組み直さない
 - push と Pull Request の作成・更新はしない
 - 組み直す所が無ければコミットしない
 - 内容を足さずに見つけた「足すべき内容」は、結果ファイルの items に 1 件ずつ {"id": "R1", "text": "<どの文書に何が足りないか>"} で残す（無ければ空）

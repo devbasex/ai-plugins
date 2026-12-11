@@ -6,7 +6,9 @@
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass
 from typing import NamedTuple, Optional
 
 from ndf import ci_queue_check
@@ -90,6 +92,14 @@ def judge_outside(hub: GitHub, pull: Pull, now: github_merge.FileAt) -> tuple[bo
     return kind is not process_pulls.Kind.PROCESS, found
 
 
+@dataclass
+class _Judged:
+    """`Rejudge` の判定の値。`Rejudge.reading` の写しと元が同じ 1 つを共有する。"""
+
+    verdict: Verdict
+    approved_by: Optional[str]
+
+
 class Rejudge:
     """`GitHub.merge` の直前の確かめで、読み直したプロジェクトのファイルから本番チャネルを判定し直す関数（`MergeExpect.rejudge`）。
 
@@ -116,7 +126,7 @@ class Rejudge:
         held: Held = Held(),
     ) -> None:
         self._hub, self._pull, self._target = hub, pull, target
-        self.verdict, self.approved_by = verdict, approved_by
+        self._judged = _Judged(verdict, approved_by)
         self.held = held
         # `before_verify` が読んだ履歴の差分・確かめの照会に並べるコミット・並べきれずに先に読んだ古い側の本文（同じ送信では読み直さない）
         self._since: Optional[release_config.Since] = None
@@ -124,6 +134,22 @@ class Rejudge:
         self._older: list[Optional[str]] = []
         # 提示に結び付いたマージで `__call__` が読んだコメントの一覧（キューの項目を残すかの確かめで読み直さない）
         self._seen: Optional[list[github_mod.Authored]] = None
+
+    @property
+    def verdict(self) -> Verdict:
+        return self._judged.verdict
+
+    @property
+    def approved_by(self) -> Optional[str]:
+        return self._judged.approved_by
+
+    def reading(self, reader: GitHub) -> "Rejudge":
+        """読み取りに使う接続だけを `reader` に差し替えた写し。書き込みの順番の中の承認の再検査を、送り直さない接続で読む（#4990）。
+        判定し直した値（`verdict`・`approved_by`）は元と共有する。並べたバージョンの引き継ぎは写しに閉じ、送り直しの試行は
+        元の状態から確かめ直す。"""
+        other = copy.copy(self)
+        other._hub = reader
+        return other
 
     def before_verify(self, room: Optional[int] = None) -> tuple[str, ...]:
         """承認を省いた送信でだけ、確かめの照会より前に履歴の差分（`versions_since`）を読み、確かめの照会に並べて本文を読むコミットを返す。
@@ -186,7 +212,7 @@ class Rejudge:
         head = self._pull.head_ref
         keep = self._approved_entry(now)
         current = process_pulls.strategy_section(now.text)
-        if process_pulls.classify(head, [current]) is process_pulls.Kind.PROCESS:
+        if process_pulls.classify_now(head, now.text) is process_pulls.Kind.PROCESS:
             return self._moved(NEEDS_APPROVAL_NOW, keep)
         since = self._since
         if since is None:
@@ -228,12 +254,12 @@ class Rejudge:
         again = verdict_of(self._hub, self._pull.base_ref, text, self._hub.repo)
         if not production_merge.needs_approval(again):
             # 承認の要らない経路でマージする。初めに確かめた証跡の担い手は残す（承認を省いた PR は初めから担い手が無い）
-            self.verdict = again
+            self._judged.verdict = again
             return None
         if self.held.outside:
             stop = self._now_outside(now)
             if stop is None:
-                self.verdict, self.approved_by = again, None
+                self._judged.verdict, self._judged.approved_by = again, None
             return stop
         if not self.held.confirmed:
             # 初めの判定が `unknown`・`manual`・`not_production` で証跡を探さず、工程の PR かも見分けていない。判定からやり直す
@@ -245,6 +271,6 @@ class Rejudge:
             # キューにある PR は、`GitHub.merge` が確かめの応答の最新のキューの状態で外す
             return MergeOutcome(False, branch_strategy.PRECONDITION, str(exc), self._pull.head_sha)
         if row is not None:
-            self.verdict, self.approved_by = again, row.by
+            self._judged.verdict, self._judged.approved_by = again, row.by
             return None
         return MergeOutcome(False, REJUDGED, again.value, self._pull.head_sha)

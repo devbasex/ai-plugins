@@ -47,12 +47,12 @@ def env(repo, monkeypatch):
         launch=lambda st_, tid, cwd: None,
         invoker=invoker,
         prepare=lambda r, work_dir, cwd: None,
-        records=lambda cwd: recs,
+        records=lambda cwd: lambda _kind: recs,
         sleep=lambda s: None,
     )
     # 「通した工程」の確認の表は要求仕様書を読む（リモートの無い試験のリポジトリでは読めない）ので空にする（#4735）
     monkeypatch.setattr(records, "pr_tables", lambda v, cwd: [])
-    monkeypatch.setattr(finishing, "github_records", lambda cwd: recs)
+    monkeypatch.setattr(finishing, "tracker_records", lambda cwd: lambda _kind: recs)
     monkeypatch.setattr(finishing, "shared_hub", lambda cwd: lambda: hub)
     return SimpleNamespace(env=e, values=values, calls=calls, script=script, records=recs, hub=hub)
 

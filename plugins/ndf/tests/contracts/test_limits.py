@@ -87,6 +87,7 @@ _SCHEMA_VALUE_KEYS = (
     "max_interval",
     "max_seconds",
     "stable_seconds",
+    "budget",
     "per_call",
     "attempts",
     "same_cause",

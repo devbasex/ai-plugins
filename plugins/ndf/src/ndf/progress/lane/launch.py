@@ -19,7 +19,8 @@
   `ndf lanes row end <スプリントの ID> --outcome cancelled` で行を中止にする（`progress cancel` はレーンの行を書かない）。
   開発ループの行は、先に `ndf loop stop <レーン> --by organizer --now` でループをその場で止める
 - 行を始める入力も再起動の入力も、先頭を `/goal /ndf:development-workflow <引数> -- <終わりの条件>` にする（#3858。`start_prompt`）。
-  `/goal` が無いと conductor は並びを打って応答を終え、レーンが止まる。終わりの条件は行が `ndf lanes row end` で終わったとき。
+  `/goal` が無いと conductor は並びを打って応答を終え、レーンが止まる。終わりの条件は行が `ndf lanes row end` で終わったときと、
+  NDF の結果が返すターンを終える文（`core.actors.TURN_END`）を引いた報告でターンを終えたときの 2 つ（#5350）。
   hook（`guards.unattended`）はこの 1 行目を conductor の起動と読む
 - 認証の失敗で `/goal` が外れたレーンを再起動する: 入力の先頭に `/goal` を置き、`ndf progress next <スプリントの ID>` で
   止まった所から続ける（`goal_prompt`。#3243）。開発ループの行は `ndf loop get <レーン>` で続ける。アカウントが
@@ -50,6 +51,7 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
 
@@ -57,6 +59,7 @@ from ndf import identity
 from ndf.adapters import claude
 from ndf.contracts import result
 from ndf.contracts import named_cap
+from ndf.core.actors import TURN_END
 from ndf.progress import command
 from ndf.progress.lane import CANCELLED, LaneRow, PlanView
 from ndf.progress.lane.types import DEFAULT_MODE
@@ -176,6 +179,14 @@ class Unsupported(Exception):
     """起動する入力を組めない行（開発ループの行など）。打ち直しても起動できない。"""
 
 
+def check_repo(view: PlanView, lane: str) -> None:
+    """レーンが計画と別のリポジトリを定義していれば `Unsupported`（保存先を解決する経路がまだ無い）。行を始める起動・続きの起動・
+    待機を出る起動が同じこの関数で確かめる（#5151）。"""
+    declared = view.lane_repo(lane)
+    if declared != view.repo:
+        raise Unsupported(f"レーン {lane} はリポジトリ {declared} を定義しているが、保存先を解決できない（計画は {view.repo}）")
+
+
 def sprint_name(plan: str, lane: str, row: str) -> str:
     """行のスプリント名。読める部分（`<計画>-<レーン>-<行>`）に計画・レーン・行の要約を付け、区切りが曖昧な組でも重ならない。"""
     return f"{plan}-{lane}-{row}-{_digest(plan, lane, row)}"
@@ -248,12 +259,16 @@ def _taking_over(sprint_id: str, loop: Optional[str], takeover: bool) -> list[di
     return [takeover_command(sprint_id, loop)] if takeover and loop is not None else []
 
 
-def resume_commands(sprint_id: str, loop: Optional[str] = None, takeover: bool = False) -> list[dict[str, Any]]:
+def resume_commands(
+    sprint_id: str, loop: Optional[str] = None, takeover: bool = False, act: Optional[str] = None, answered: Sequence[str] = ()
+) -> list[dict[str, Any]]:
     """回答が載った行で、回答の後の next のマーカーを書いてから続けるコマンドの並び（`loop` は開発ループの行のループの名前）。
 
     `takeover` なら、開発ループの行は引き継ぎを `row resumed` より前に置く。先に `row resumed` を打つと回答の後の起動の
-    候補から外れ、続くキーの取得に失敗すると同じ回答では起動し直せない（#4575）。"""
-    mark = result.command("lanes", "row", "resumed", sprint_id)
+    候補から外れ、続くキーの取得に失敗すると同じ回答では起動し直せない（#4575）。`act` があれば、`row resumed` に
+    `--act <act>` と承認ごとの `--answered <キー>` を 1 組ずつ足す（#5151 の決定 4 の「レーンの受領」）。"""
+    receipt = ["--act", act, *(x for key in answered for x in ("--answered", key))] if act is not None else []
+    mark = result.command("lanes", "row", "resumed", sprint_id, *receipt)
     return [*_taking_over(sprint_id, loop, takeover), mark, _going_on(sprint_id, loop)]
 
 
@@ -261,35 +276,68 @@ def resume_commands(sprint_id: str, loop: Optional[str] = None, takeover: bool =
 GOAL = "/goal"
 
 
-# 目標の終わりの条件（`/goal` の `--` の後）。行はスプリントのステートマシンの完了と同じ口（`ndf lanes row end`）で終わる
-GOAL_END = "終わり: この行が `ndf lanes row end` で終わったとき（返った next を打ち続けて工程を進め、行の終わりまで止まらない）"
+# 目標の終わり方（#5350 の決定 1）。行はスプリントのステートマシンの完了と同じ口（`ndf lanes row end`）で終わる。
+# 自分では進められない待ちでは、NDF の結果が返すターンを終える文を引いた報告でターンを終え、`/goal` をクリアさせる
+GOAL_ENDINGS = (
+    "この行が `ndf lanes row end` で終わったとき",
+    f"NDF の結果が『{TURN_END}』を返し、その文を引いた報告でターンを終えたとき"
+    "（待ちが解けると、耐久ワークフローが同じ `/goal` コマンドを付けて起動し直す）",
+)
+# 目標の終わりの条件（`/goal` の `--` の後）
+GOAL_END = f"終わり: {'。または、'.join(GOAL_ENDINGS)}。それまでは返った next を打ち続けて工程を進め、止まらない"
 
 
-def _goal_line(args: list[str]) -> str:
+def _goal_line(args: list[str], prefix: str) -> str:
     """目標の先頭。hook（`guards.unattended`）が 1 行目 `/goal /<前置き>development-workflow` を conductor の起動と読む。"""
-    skill = f"/{identity.load().prefix}development-workflow"
+    skill = f"/{prefix}development-workflow"
     return " ".join([GOAL, skill, *args, "--"])
+
+
+def _goaled(args: list[str], prefix: str, body: str) -> str:
+    """`body` の前に `/goal` コマンドの行と終わりの条件を付ける。`with_goal` と `goal_prompt` が共有する組み方。"""
+    return f"{_goal_line(args, prefix)} {GOAL_END}。{body}"
+
+
+def _loop_args(lane: str) -> list[str]:
+    """開発ループの行の Skill の引数 `--loop <レーン>`。`_workflow_args` と `goal_prompt` が共有する。"""
+    return ["--loop", lane]
 
 
 def _workflow_args(lane: str, row: LaneRow) -> list[str]:
     """Skill の引数。スプリントの行は課題（`#<番号>`）、開発ループの行は `--loop <レーン>`。"""
     if row.input.get("kind") == LOOP_KIND:
-        return ["--loop", lane]
+        return _loop_args(lane)
     return [f"#{i}" for i in row.input["issues"]]
+
+
+def _goal_skill_prefix(entry: Optional[Path]) -> str:
+    """`/goal` コマンドの行の Skill の前置き。`entry`（起動に使う `bin/ndf`）があればその導入先のプラグイン定義の名前から、
+    無ければ自分のバージョンの定義から読む。導入先の名前を読めなければ `Unsupported`。"""
+    if entry is None:
+        return identity.load().prefix
+    name = identity.name_of(_root_of(entry))
+    if name is None:
+        raise Unsupported(f"起動先 {entry} のプラグイン定義の名前を読めない")
+    return f"{name}:"
+
+
+def with_goal(lane: str, row: LaneRow, body: str, entry: Optional[Path] = None) -> str:
+    """`body` の前に、行を始める入力と同じ `/goal` コマンドの行を付ける（#4261）。`entry` は起動に使う `bin/ndf` で、
+    渡されたらその導入先の定義から前置きを読む（古いバージョンの保存先が片付けられても組める）。"""
+    return _goaled(_workflow_args(lane, row), _goal_skill_prefix(entry), body)
 
 
 def start_prompt(plan: str, lane: str, lane_table: str, row: LaneRow) -> str:
     """行を始めるレーンの最初の入力（#3858）。`/goal` を先頭に置き、行を始めてから工程を続ける。"""
-    commands = start_commands(plan, lane, lane_table, row)
-    return f"{_goal_line(_workflow_args(lane, row))} {GOAL_END}。{prompt(plan, lane, commands)}"
+    return with_goal(lane, row, prompt(plan, lane, start_commands(plan, lane, lane_table, row)))
 
 
 def goal_prompt(plan: str, lane: str, sprint_id: str, loop: Optional[str] = None, takeover: bool = False) -> str:
     """認証の失敗で `/goal` が外れたレーンを再起動する入力（再開の指示による起動し直しも使う。#4575）。目標を入れ直し、
     スプリントを止まった所から続ける。`takeover` なら、開発ループの行は引き継ぎを並びの先頭に置く。"""
-    args = ["--loop", loop] if loop is not None else []
+    args = _loop_args(loop) if loop is not None else []
     commands = [*_taking_over(sprint_id, loop, takeover), _going_on(sprint_id, loop)]
-    return f"{_goal_line(args)} {GOAL_END}。{prompt(plan, lane, commands)}"
+    return _goaled(args, _goal_skill_prefix(None), prompt(plan, lane, commands))
 
 
 def prompt(plan: str, lane: str, commands: list[dict[str, Any]]) -> str:
@@ -303,12 +351,16 @@ class Seat(NamedTuple):
     数えたうちラッパーが動いていない稼働中のレーンの名前で、ハブはそれも数えて最終の判定をする（決定 3）。
 
     `entry` は打つ `bin/ndf` で、None なら打つたびに選ぶ（`installed_entry`）。同じ起動の中の席なしの打ち直しが、最初の起動と
-    同じ導入先を使い、選び直さないために渡す（#4575 の決定 6）。"""
+    同じ導入先を使い、選び直さないために渡す（#4575 の決定 6）。`standby` は `held` のうち待機レーンの名前で、ハブは本数から引く
+    （`--standby`。#5151）。`absent` なら、ハブが処理する時に対象のラッパーが動いていれば止めも起動もしない（`--if-absent`。消えた
+    ラッパーの起動し直しが、手で戻した conductor を止めないため。#5151）。"""
 
     seat: str
     seated: bool = False
     held: tuple[str, ...] = ()
     entry: Optional[Path] = None
+    standby: tuple[str, ...] = ()
+    absent: bool = False
 
 
 def spawn(repo: str, plan: str, lane: str, cwd: Path, first: str, run: Optional[Any] = None) -> dict[str, Any]:
@@ -325,6 +377,8 @@ def replace(repo: str, plan: str, lane: str, cwd: Path, first: str, seat: Seat) 
     打ち、導入先を選び直さない（#4575 の決定 6）。"""
     own = ["--replace", "--seat", seat.seat, *(["--seated"] if seat.seated else [])]
     own += [word for name in seat.held for word in ("--held", name)]
+    own += [word for name in seat.standby for word in ("--standby", name)]
+    own += ["--if-absent"] if seat.absent else []
     return _spawn(cwd, seat.entry, _spawn_args(repo, plan, lane, cwd, first, own), None)
 
 

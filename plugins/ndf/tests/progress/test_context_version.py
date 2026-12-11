@@ -55,7 +55,7 @@ def _given_to_verification(current: command.Current) -> dict:
     return invoke.resolve_inputs(stage, view.context())
 
 
-def test_the_released_version_goes_from_the_record_to_the_verification_input(monkeypatch):
+def test_the_released_version_goes_from_the_record_to_the_verification_input(monkeypatch, tmp_path):
     made = record_decide.Record(VERSION, 50, (11,))
     monkeypatch.setattr(release_cli, "_hub", lambda args: None)
     monkeypatch.setattr(
@@ -64,9 +64,10 @@ def test_the_released_version_goes_from_the_record_to_the_verification_input(mon
         lambda args: argparse.Namespace(section={"release": {}}, version_store={"kind": "file"}, has_version_number=True),
     )
     monkeypatch.setattr(names_decide, "formats_of", lambda section: None)
-    monkeypatch.setattr(record, "write", lambda *a: (made, []))
+    monkeypatch.setattr(record, "write", lambda *a: (made, [], []))
     report = release_cli.cmd_record(
         argparse.Namespace(
+            root=str(tmp_path),
             pr=50,
             production="main",
             production_sha=None,
@@ -140,3 +141,36 @@ def test_a_definition_is_not_written_with_a_context_of_the_wrong_shape():
     with pytest.raises(internal.InternalError) as exc:
         command._new_doc(_snapshot(), {**INITIAL, "product_version": 3}, {})
     assert exc.value.kind == "invalid"
+
+
+# --- 移行（#5300）の前の形の要求仕様書のパス（#5498） ------------------------------------------------------------
+
+SHA = "0" * 64
+LEGACY = {"path": "issues/issue-3692-requirements.md", "sha256": SHA}
+MOVED = {"path": "issues/3692/requirements.md", "sha256": SHA}
+
+
+def test_a_legacy_requirements_path_created_with_the_context_is_read_in_the_current_form():
+    initial = internal.write_record("context", INITIAL)
+    stored = {**initial, "requirements_docs": [LEGACY, MOVED | {"path": "issues/12/requirements.md"}]}
+
+    got = stages.compose_context(stored, [])
+
+    assert got["requirements_docs"] == [MOVED, MOVED | {"path": "issues/12/requirements.md"}]
+    assert stored["requirements_docs"][0] == LEGACY
+
+
+def test_a_legacy_requirements_path_in_the_outputs_is_read_in_the_current_form():
+    outputs = {"requirements_docs": [LEGACY]}
+
+    got = stages.compose_context(internal.write_record("context", INITIAL), [outputs])
+
+    assert got["requirements_docs"] == [MOVED]
+    assert outputs == {"requirements_docs": [LEGACY]}
+
+
+def test_a_requirements_path_that_cannot_be_moved_is_still_a_shape_error():
+    stored = {**internal.write_record("context", INITIAL), "requirements_docs": [LEGACY | {"path": "issues/issue-1-2-requirements.md"}]}
+
+    with pytest.raises(internal.InternalError):
+        stages.compose_context(stored, [])

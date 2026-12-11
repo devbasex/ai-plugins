@@ -34,8 +34,8 @@ def board(env, monkeypatch):
     records = Records()
     env.hub.pulls_of[DESIGN_PR] = merge_hub.pull(DESIGN_PR, ref="sprint/s1")
     monkeypatch.setattr(entry, "shared_hub", lambda cwd: lambda: env.hub)
-    monkeypatch.setattr(entry, "github_records", lambda cwd: records)
-    monkeypatch.setattr(finishing, "github_records", lambda cwd: records)
+    monkeypatch.setattr(entry, "tracker_records", lambda cwd: lambda _kind: records)
+    monkeypatch.setattr(finishing, "tracker_records", lambda cwd: lambda _kind: records)
     return records
 
 

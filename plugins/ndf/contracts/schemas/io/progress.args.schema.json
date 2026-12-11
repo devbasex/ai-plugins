@@ -274,8 +274,13 @@
         "--issues": {
           "type": "array",
           "items": {
-            "type": "integer"
-          }
+            "type": "string"
+          },
+          "description": "Issue の番号。Redmine で管理するリポジトリでは redmine#<番号> かチケットの URL でもよい"
+        },
+        "--pr-title": {
+          "type": "string",
+          "description": "工程が作る PR の題。Redmine で管理するリポジトリでは必須で、チケットの題をそのまま使わずに書き直して渡す"
         },
         "--loop": {
           "type": "string",

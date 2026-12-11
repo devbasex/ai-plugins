@@ -34,6 +34,7 @@ from ndf.adapters import claude_choice
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub
 from ndf.contracts import causes, internal, result, worker_paths
+from ndf.core.actors import ending_turn
 from ndf.contracts.worker_kinds import (
     DELIVERY,
     PRODUCT_VERSION,
@@ -46,7 +47,8 @@ from ndf.contracts.worker_kinds import (
     work_kinds,
 )
 from ndf.core import branch_strategy, merge_approval, places, route
-from ndf.progress import carry, command, invoke, model, reopening, requirements_stage, run, stages, store, units_cli
+from ndf.core.worker_outcome import optional_outputs
+from ndf.progress import carry, command, invoke, model, reopening, requirements_stage, run, stages, store, tickets_stage, units_cli
 from ndf.progress.gate import carrying
 from ndf.progress.gate.answering import (
     Answer,
@@ -84,7 +86,7 @@ from ndf.progress.gate.records import answers, approved_head
 from ndf.progress.gate.release import request_release, take_reply
 from ndf.progress.gate.targets import TargetReader
 from ndf.progress.plan import external
-from ndf.progress.records import github_records, sync_records
+from ndf.progress.records import tracker_records
 
 
 class Carried(Exception):
@@ -216,7 +218,16 @@ def present(
         return _restart(st, v, asked, out, exc.why)
     if sent is not None:
         metrics["release_request"] = sent
-    return command.with_warnings(gate_result(q, metrics, path), before=warned)
+    return command.with_warnings(_ending_turn(gate_result(q, metrics, path), sent), before=warned)
+
+
+def _ending_turn(got: dict[str, Any], sent: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """計画へリリースのリクエストを出したときだけ、要約の末尾にターンを終える文を足す（#5350 の決定 4）。
+
+    回答の後に耐久ワークフローが起動し直すのは計画のリクエストだけである。質問の文（`gate_summary`）は会話で受けた回答と同じ文かを照らす値なので変えない。"""
+    if sent is not None and sent.get("kind") == "plan":
+        got["summary"] = ending_turn(got["summary"])
+    return got
 
 
 class _Outdated(Exception):
@@ -322,11 +333,14 @@ def _outputs_of(kind: str, result_file: Path, version_number: bool = False) -> s
     `work_argv` の `--require-version-number` と同じ値）に従う（#4513）。
     """
     names = work_kinds()[kind]["outputs"]
+    optional = optional_outputs(kind)
+    given = [f"返せるときだけ入れる outputs（同じ --outputs で渡す）: {'・'.join(optional)}"] if optional else []
     if not names:
-        return "結果ファイルに必ず入れる outputs: 無し"
+        return "\n".join(["結果ファイルに必ず入れる outputs: 無し", *given])
     shown = _arg(json.dumps({n: "<値>" for n in names}, ensure_ascii=False))
     sample = f'ndf contracts emit --tool worker --status ok --summary "<1 行>" --outputs {shown} --out {_arg(result_file)}'
     lines = [f"結果ファイルに必ず入れる outputs: {'・'.join(names)}", f"見本: {sample}"]
+    lines += given
     if PRODUCT_VERSION in names:
         lines.append(VERSION_NUMBER_LINE if version_number else DISTRIBUTION_ID_LINE)
     return "\n".join(lines)
@@ -725,7 +739,7 @@ def _cmd_give(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, An
         return result.stopped(TOOL, "transient", f"{exc}。同じコマンドを打ち直す")
     # 開き直した工程の終了のマーカーを課題と PR の本文から外す（同じキーの送り直しは書き直さない）
     if out["items"] and not out["metrics"].get("replayed"):
-        _, errors = sync_records(run.read(st, a.machine_id), cwd, github_records)
+        _, errors = tickets_stage.synced(run.read(st, a.machine_id), st.root, cwd, tracker_records)
         return command.with_warnings(out, after=[f"{e}（ndf progress resync {a.machine_id} で揃える）" for e in errors])
     return out
 

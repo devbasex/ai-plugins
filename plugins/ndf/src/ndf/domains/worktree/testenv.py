@@ -1,12 +1,14 @@
 """worktree ごとのテスト環境（設定の `testenv` セクション。起動の定義は `localenv.compose_files`）。
 
-- `assign`: 環境名・スロット・ポートを決めて割り当て表（`allocations`）へ記録する。スロットが尽きたら回収（`reclaim`）を 1 回挟む
+- `assign`: 環境名・スロット・ポートを決めて割り当て表（`allocations`）へ記録する。スロットが尽きたら回収（`reclaim`）を 1 回挟む。
+  共用のストア（設定の `shared_store`）があれば、行にデータの接頭辞（`store_prefix`）も書く
 - `reclaim`: worktree の消えた割り当てのテスト環境を破棄して解放する（判定は `ndf.testing.testenv`）
 - `tag`: 基準のタグ（設定の `golden_tag_paths` の内容の要約）。同じ内容なら同じ値で、焼き直しが要るかを内容で決める
 - `bake`: 基準のボリューム（設定の `golden_volumes`）をタグ付きで作る。足りないものだけを作る
 - `up`・`stop`・`down`: compose で起動・停止・破棄する。破棄に失敗したらスロットを解放しない
-- `run_test`: 設定の `test_kinds.<種類>.run` を、割り当ての値（エントリポイントの URL・証跡の保存先）を渡して打つ。終了コードはそのまま返す。
-  種類に `service` があれば、そのコンテナが worktree を見ているかを先に確かめる（`reach`）
+- `run_test`: 設定の `test_kinds.<種類>.run` を、割り当ての値（エントリポイントの URL・証跡の保存先・データの接頭辞）を渡して打つ。
+  終了コードはそのまま返す。種類に `service` があれば、そのコンテナが worktree を見ているかを先に確かめる（`reach`）。
+  `up`・`run_test` は、共用のストアがあれば先にそれが動いているかを確かめる（`_check_store`）
 - `compose_env`: 割り当て済みのテスト環境をコンテナへ渡す値（割り当てを新しく取らない）
 
 設定・`testenv` セクションが無いリポジトリでは `target` が `None` を返し、どれも打たない。
@@ -18,6 +20,8 @@ import hashlib
 import os
 import secrets
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
@@ -27,7 +31,7 @@ from filelock import FileLock, Timeout
 from ndf.adapters.git import Git
 from ndf.contracts import limits
 from ndf.core import places
-from ndf.domains.worktree import container, ndf_settings, deps, allocations, localenv, outcomes, repo, testenv_decide
+from ndf.domains.worktree import container, ndf_settings, deps, allocations, localenv, outcomes, repo, testenv_decide, testenv_store
 from ndf.testing import testenv as placement
 
 SECTION = ndf_settings.TESTENV
@@ -83,6 +87,30 @@ def target(path: Path, shell: Optional[container.Shell] = None) -> Optional[Targ
 # --- 割り当て ------------------------------------------------------------------
 
 
+@contextmanager
+def _store_errors(suffix: str = "") -> Iterator[None]:
+    """共用のストアの `StoreError` を `TestenvError` へ包み直す（文言は元の文言に `suffix` を足したもの）。"""
+    try:
+        yield
+    except testenv_store.StoreError as exc:
+        raise TestenvError(f"{exc}{suffix}") from exc
+
+
+def shared_store(t: Target) -> Optional[testenv_store.Store]:
+    """設定の共用のストア。無ければ `None`、形が違えば `TestenvError`。"""
+    with _store_errors():
+        return testenv_store.parse(t.section, t.main_dir.name)
+
+
+def _check_store(t: Target, environment: str) -> None:
+    """共用のストアが動いていて、worktree のプロジェクトで共用のサービスが動いていないかを確かめる（I1）。違えば `TestenvError`。"""
+    store = shared_store(t)
+    if store is None:
+        return
+    with _store_errors():
+        testenv_store.ensure_running(store, t.shell, environment)
+
+
 def environment_name(t: Target, branch: Optional[str]) -> str:
     """環境名。`branch` は今のブランチ（detached HEAD なら `None`）。"""
     if branch is not None:
@@ -91,7 +119,11 @@ def environment_name(t: Target, branch: Optional[str]) -> str:
 
 
 def assign(t: Target) -> dict[str, Any]:
-    """今の割り当て（無ければ取る）。空きが無い・ポートを決められなければ `TestenvError`。"""
+    """今の割り当て（無ければ取る）。空きが無い・ポートを決められない・共用のストアの設定が誤っていれば `TestenvError`。
+
+    共用のストアがあれば、行に `store_prefix` を書く。設定の前に取った未解放の行にも書き足す（ポートと同じ書き込み）。
+    """
+    store = shared_store(t)  # 設定の誤りでは行を取らない
     branch = repo.current_branch(Git(t.path))
     name = environment_name(t, branch)
     recorded = branch if branch is not None else ""
@@ -109,8 +141,11 @@ def assign(t: Target) -> dict[str, Any]:
         if not had:
             t.book.update(t.key, _release)
         raise TestenvError(str(exc)) from exc
-    t.book.update(t.key, lambda r: r.update(ports=ports))
-    return {**row, "ports": ports}
+    fields: dict[str, Any] = {"ports": ports}
+    if store is not None:
+        fields["store_prefix"] = row.get("store_prefix") or testenv_decide.store_prefix(row["environment"])
+    t.book.update(t.key, lambda r: r.update(fields))
+    return {**row, **fields}
 
 
 def inuse_lock(t: Target, environment: str) -> Path:
@@ -150,8 +185,12 @@ def compose_values(t: Target, row: dict[str, Any]) -> dict[str, str]:
     network = t.at("shared_network")
     ports = row.get("ports")
     worktree = str(row["worktree"]) if row.get("worktree") else t.key
-    return testenv_decide.compose_values(row["environment"], row["slot"], worktree, network if isinstance(network, str) else "",
-                                         ports if isinstance(ports, dict) else {})  # fmt: skip
+    out = testenv_decide.compose_values(row["environment"], row["slot"], worktree, network if isinstance(network, str) else "",
+                                        ports if isinstance(ports, dict) else {})  # fmt: skip
+    prefix = row.get("store_prefix")
+    if isinstance(prefix, str) and prefix:  # 行の値だけを使い、作り直さない
+        out[testenv_store.PREFIX_ENV] = prefix
+    return out
 
 
 def _row_files(t: Target, base: Path) -> list[str]:
@@ -263,6 +302,7 @@ def up(t: Target, profile: Optional[str] = None, value: Optional[str] = None, wa
     if not t.shell.has_docker():
         raise TestenvError("コンテナの実行系が見つからない")
     row = assign(t)
+    _check_store(t, row["environment"])
     recorded = _tag_to_record(t, row, value if value is not None else tag(t))
     services = t.at("profiles", profile) if profile else None
     names = [s for s in services if isinstance(s, str)] if isinstance(services, list) else []
@@ -286,17 +326,47 @@ def stop(t: Target) -> int:
     return compose(t, row, "stop")
 
 
+def _discarding(t: Target, volumes: bool = False) -> bool:
+    """破棄でデータ（ボリュームと接頭辞の DB・キー）も消すか。求められたときか、設定の `discard_volumes` が許すときだけ（消すと戻せない）。"""
+    return volumes or testenv_decide.discards_volumes(t.at("discard_volumes"))
+
+
 def _down_args(t: Target, volumes: bool = False) -> list[str]:
-    """破棄の `compose` の引数。ボリュームを消すのは求められたときか、設定の `discard_volumes` が許すときだけ（消すと戻せない）。"""
-    drop = volumes or testenv_decide.discards_volumes(t.at("discard_volumes"))
-    return ["down", *(["--volumes"] if drop else [])]
+    """破棄の `compose` の引数（打つ相手は worktree の環境名のプロジェクトだけ。I4）。"""
+    return ["down", *(["--volumes"] if _discarding(t, volumes) else [])]
+
+
+def _prefix_to_drop(row: dict[str, Any], rows: list[dict[str, Any]]) -> Optional[str]:
+    """`row` の破棄で消すデータの接頭辞。行が持たないか、未解放の別の行が同じ接頭辞を持てば `None`（I3）。"""
+    prefix = row.get("store_prefix")
+    if not isinstance(prefix, str) or not prefix:
+        return None
+    others = (r for r in rows if allocations.active(r) and r.get("worktree") != row.get("worktree"))
+    return None if any(r.get("store_prefix") == prefix for r in others) else prefix
+
+
+def _drop_data(t: Target, row: dict[str, Any]) -> None:
+    """共用のストアから `row` の接頭辞の DB とキーを消す。消せなければ `TestenvError`（呼び手は解放しない。I5）。
+
+    判定の直前に割り当て表を読み直す（同じ回収で先に解放した行を、未解放と数えない）。
+    """
+    store = shared_store(t)
+    prefix = _prefix_to_drop(row, t.book.rows()) if store is not None else None
+    if store is None or prefix is None:
+        return
+    with _store_errors(f"。スロットは解放していない: {row['environment']}"):
+        testenv_store.drop_prefix(store, t.main_dir, t.shell, prefix)
 
 
 def down(t: Target, volumes: bool = False) -> int:
-    """破棄してスロットを解放する。破棄に失敗したら解放しない（コンテナとポートが残ったまま番号を渡さない）。"""
+    """破棄してスロットを解放する。破棄に失敗したら解放しない（コンテナとポートが残ったまま番号を渡さない）。
+
+    データを消す条件（`_discarding`）なら、共用のストアの接頭辞の DB とキーも消す。消せなければ解放しない（I5）。
+    """
     row = t.book.current(t.key)
     if row is None:
         return 0
+    shared_store(t)  # 設定の誤りでは破棄しない
     if not t.shell.has_docker():
         raise TestenvError(f"コンテナの実行系が見つからず、破棄できたか確かめられない。スロットは解放していない: {row['environment']}")
     t.book.update(t.key, lambda r: r.pop("golden_tag", None))
@@ -307,6 +377,8 @@ def down(t: Target, volumes: bool = False) -> int:
         rc = 0 if left == [] else 1
     if rc != 0:
         raise TestenvError(f"破棄に失敗した。スロットは解放していない: {row['environment']}")
+    if _discarding(t, volumes):
+        _drop_data(t, row)
     if not t.book.update(t.key, _release):
         raise TestenvError(f"スロットの解放を割り当て表へ記録できない。down を打ち直す: {row['environment']}")
     return 0
@@ -353,6 +425,9 @@ def test_values(t: Target, kind: str, row: dict[str, Any], out: Optional[Path]) 
     spec = t.at("test_kinds", kind)
     spec = spec if isinstance(spec, dict) else {}
     values = _kind_values(spec, row["ports"])
+    store = shared_store(t)
+    if store is not None and row.get("store_prefix"):
+        values[store.prefix_env] = str(row["store_prefix"])
     out_env = spec.get("out_env")
     if isinstance(out_env, str):
         values[out_env] = _prepare_evidence(t, row["environment"], out)
@@ -387,6 +462,7 @@ def run_test(t: Target, kind: str, out: Optional[Path] = None) -> int:
     if not isinstance(command, str) or not command:
         return 0
     row = assign(t)
+    _check_store(t, row["environment"])
     values = test_values(t, kind, row, out)
     service = t.at("test_kinds", kind, "service")
     if isinstance(service, str) and service:
@@ -421,28 +497,41 @@ def _workdirs(t: Target, environment: str) -> Optional[list[str]]:
 def _reclaim_one(t: Target, row: dict[str, Any], rows: list[dict[str, Any]]) -> dict[str, Any]:
     env, wt = row["environment"], Path(row["worktree"])
     item: dict[str, Any] = {"kind": "testenv", "name": env, "worktree": str(wt)}
+
+    def kept(reason: str) -> dict[str, Any]:
+        return {**item, "result": outcomes.KEPT, "reason": reason}
+
     if not placement.location_seen(wt, t.main_dir):
-        return {**item, "result": outcomes.KEPT, "reason": "worktree の保存先をここから確かめられない"}
+        return kept("worktree の保存先をここから確かめられない")
     if allocations.exposing(row):
-        return {**item, "result": outcomes.KEPT, "reason": "公開が開いている（unexpose で閉じてから回収する）"}
+        return kept("公開が開いている（unexpose で閉じてから回収する）")
     if not t.shell.has_docker():
-        return {**item, "result": outcomes.KEPT, "reason": "コンテナの実行系が見つからず、破棄できたか確かめられない"}
+        return kept("コンテナの実行系が見つからず、破棄できたか確かめられない")
     workdirs = _workdirs(t, env)
     if workdirs is None:
-        return {**item, "result": outcomes.KEPT, "reason": "コンテナを調べられない（docker ps が失敗した）"}
+        return kept("コンテナを調べられない（docker ps が失敗した）")
     owner, why = placement.owner_of(workdirs, [str(r.get("worktree")) for r in rows if r.get("environment") == env])
     if owner == placement.FOREIGN:
-        return {**item, "result": outcomes.KEPT, "reason": why}
+        return kept(why)
     if owner == placement.OWN:
         rc = compose_row(t, row, *_down_args(t))
         if rc != 0:
-            return {**item, "result": outcomes.KEPT, "reason": f"破棄に失敗した（終了コード {rc}）"}
+            return kept(f"破棄に失敗した（終了コード {rc}）")
+    if _discarding(t):  # コンテナの無い（NONE）行も、共用のストアにデータを書いている
+        try:
+            _drop_data(t, row)
+        except TestenvError as exc:
+            return kept(str(exc))
     t.book.update(str(wt), _release)
     return {**item, "result": outcomes.RECLAIMED if owner == placement.OWN else outcomes.RELEASED}
 
 
 def reclaim(t: Target, limit: Optional[int] = None) -> list[dict[str, Any]]:
-    """worktree の消えた割り当てを回収し、1 件ごとの結果を返す。`limit` は解放する数の上限（スロットを空けるとき 1）。"""
+    """worktree の消えた割り当てを回収し、1 件ごとの結果を返す。`limit` は解放する数の上限（スロットを空けるとき 1）。
+
+    共用のストアの設定が誤っていれば、何もせずに `TestenvError`。
+    """
+    shared_store(t)
     rows = t.book.rows()
     items: list[dict[str, Any]] = []
     for row in rows:

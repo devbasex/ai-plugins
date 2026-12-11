@@ -10,9 +10,9 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import json
+import logging
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
@@ -20,10 +20,16 @@ from typing import Any, NamedTuple, Optional, Protocol
 from ndf.adapters import git
 from ndf.adapters.github import BOT_SUFFIX, Viewer
 from ndf.adapters.github_pulls import PER_PAGE, Authored, account_id_of
+from ndf.adapters.redmine import Kind, RedmineError
 from ndf.contracts import limits
+from ndf.core import tracker
+from ndf.core.tracker import RefError, Ticket, WriteError
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import leftover_decide, report_decide, settings, store, threads
 from ndf.domains.crossreview.leftover_decide import CARRIED_URLS, PARKED, Filed, Listed
+from ndf.domains.tickets import TicketsContext, read, write
+
+log = logging.getLogger(__name__)
 
 # 状態ファイルのキー: 起票に使ったアカウント ID・起票の記録のコメントの番号・一覧が上限を超えたときの上限の値
 ACCOUNT_IDS = "issue_account_ids"
@@ -34,12 +40,17 @@ UNRECORDED = "issue_unrecorded"
 # 起票を見送った理由の状態のキー。見送りの理由はここにだけ持ち、行の `issue_error`（起票の失敗）と分ける。
 # 起票先を GitHub にしない設定で見送ったときは値が null（キーが無い状態と分ける）
 SKIPPED = "issue_skipped"
-# 起票先を GitHub にする `.ndf/project.json` の `issues.primary` の値
+# Redmine で起票したときに、起票に使った Redmine の利用者の ID を残す状態のキー（GitHub のアカウント ID の `issue_account_ids` と
+# 別の番号の空間なので、並びを分ける）。起票の記録のコメントにも同じキーで残す
+TICKET_ACCOUNT_IDS = leftover_decide.ACCOUNTS_KEY
+# 起票先にできる `.ndf/project.json` の `issues.primary` の値
 GITHUB = "github"
+REDMINE = tracker.REDMINE
+FILING = (GITHUB, REDMINE)
 # `issues.primary` が未設定（読めない・`unknown` を含む）のときの注意
 UNDECLARED = (
     f"直さずに残した指摘を起票していない（起票するには {settings.settings_path(Path(), 'project').as_posix()} の "
-    f"issues.primary を {GITHUB} に設定する）"
+    f"issues.primary を {GITHUB} か {REDMINE} に設定する）"
 )
 # 起票の記録の URL が指す Issue を、GraphQL でまとめて読むときの欄
 ISSUE_FIELDS = "url body createdAt authorAssociation author { __typename login ... on User { databaseId } ... on Bot { databaseId } }"
@@ -66,6 +77,15 @@ class TooMany(Exception):
         super().__init__(f"Issue の一覧が {cap} ページを超える（上限 {threads.LIST_PAGES}）")
 
 
+class FilingFailed(Exception):
+    """Redmine への起票の失敗。`str` は PR のコメントへ書ける理由だけで、Redmine の応答の文・URL・題は入れない（詳しい理由は手元のログ）。
+    `status` は、作られていないとはっきり分かるときの 4xx（`_refused`）で、それ以外は None。"""
+
+    def __init__(self, reason: str, status: Optional[int] = None):
+        super().__init__(reason)
+        self.status = status
+
+
 class Port(Protocol):
     """起票の読み書きの口（テストは GitHub の偽物）。失敗は例外で、GitHub が断ったものは HTTP の状態 `status` を持つ。"""
 
@@ -76,6 +96,13 @@ class Port(Protocol):
     def pr_url(self, pr: int) -> str: ...
 
     def issues_url(self) -> str: ...
+
+    # 起票に使った利用者の ID を状態に持つキー
+    account_key: str
+
+    def filer_id(self) -> int: ...
+
+    def ticket_trusted(self, listed: Listed, recorded: Collection[int]) -> bool: ...
 
     def redact(self, *texts: str) -> list[str]: ...
 
@@ -98,17 +125,8 @@ class Port(Protocol):
 
 def primary_of(main: Optional[Path]) -> tuple[Optional[str], Optional[str]]:
     """メインディレクトリ `main` の `.ndf/project.json` の `issues.primary` と、未設定（読めない・`unknown` を含む）のときの注意。"""
-    value: Any = None
-    if main is not None:
-        try:
-            read = json.loads(settings.settings_path(main, "project").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            read = None
-        issues = read.get("issues") if isinstance(read, Mapping) else None
-        value = issues.get("primary") if isinstance(issues, Mapping) else None
-    if isinstance(value, str) and value and value != "unknown":
-        return value, None
-    return None, UNDECLARED
+    value = tracker.kind_of(main) if main is not None else None
+    return (value, None) if value else (None, UNDECLARED)
 
 
 def unconfirmed_target(main: Path, state_repo: Optional[str], make: Callable[[Path], git.Git] = git.Git) -> Optional[str]:
@@ -198,6 +216,8 @@ def _refused(exc: Exception) -> bool:
 
 
 def _reason(exc: Exception) -> str:
+    if isinstance(exc, FilingFailed):
+        return str(exc)  # 公開できる文だけ（詳しい理由は手元のログにある）
     return f"{type(exc).__name__}: {exc}"
 
 
@@ -217,13 +237,24 @@ class _Filing:
     texts: dict[str, tuple[str, str, str]] = field(default_factory=dict)
     urls: list[str] = field(default_factory=list)
     me: int = 0  # 実行しているアカウントの ID
+    recorded_ids: list[int] = field(default_factory=list)  # 起票の記録のコメントが持つ Redmine の利用者の ID（起票先が Redmine のときだけ）
     unsure_post: bool = False  # 記録の新規の POST が、作られたかどうか分からないまま失敗した
 
     def account_ids(self) -> list[int]:
         return [x for x in store.list_of(self.data, ACCOUNT_IDS) if type(x) is int]
 
+    def ticket_ids(self) -> list[int]:
+        """起票に使った利用者の ID（状態と、起票先が Redmine なら起票の記録のコメントの両方から）。"""
+        held = [x for x in store.list_of(self.data, self.port.account_key) if type(x) is int]
+        return list(dict.fromkeys([*held, *self.recorded_ids]))
+
     def fail(self, ident: str, reason: str) -> None:
         self.errors[ident] = reason
+
+    def fail_all(self, idents: Iterable[str], reason: str) -> None:
+        """どの識別値にも同じ理由の失敗を記録する。"""
+        for ident in idents:
+            self.fail(ident, reason)
 
     def done(self, ident: str, url: str) -> None:
         for row in self.rows[ident]:
@@ -243,6 +274,9 @@ class _Filing:
             return
         self.record_id = self.data[RECORD_ID] = found.id
         self.entries = leftover_decide.record_entries(found.body, self.port.issues_url())
+        if self.port.account_key == TICKET_ACCOUNT_IDS:
+            # 記録が持つのは Redmine の利用者 ID なので、GitHub へ起票するときは読まない（同じ数の GitHub のアカウントを信用しない）
+            self.recorded_ids = leftover_decide.record_accounts(found.body)
         for entry in self.entries.values():
             entry.setdefault("at", found.updated_at)
         # 書き込みが届いて応答だけ失われた URL は、書き直さない
@@ -297,9 +331,7 @@ class _Filing:
     def _match(self, ident: str, listed: Sequence[Listed]) -> Optional[str]:
         """この指摘を扱う、信用する作者の Issue の URL。"""
         for issue in listed:
-            if leftover_decide.matches_finding(issue, ident, self.ref.origin_pr) and self._trusts(
-                issue.author, issue.author_id, issue.association
-            ):
+            if leftover_decide.matches_finding(issue, ident, self.ref.origin_pr) and self.port.ticket_trusted(issue, self.ticket_ids()):
                 return issue.url
         return None
 
@@ -357,11 +389,7 @@ class _Filing:
         text = self.rows[ident][0]["text"]
         for url in urls:
             issue = read[url] if url else None
-            if (
-                issue
-                and leftover_decide.names_finding(issue, ident, text, prs_of)
-                and self._trusts(issue.author, issue.author_id, issue.association)
-            ):
+            if issue and leftover_decide.names_finding(issue, ident, text, prs_of) and self.port.ticket_trusted(issue, self.ticket_ids()):
                 return url
         return None
 
@@ -417,7 +445,9 @@ class _Filing:
 
     def write(self) -> str:
         """起票の記録を書き、GitHub が記録した更新時刻を返す。"""
-        body = leftover_decide.record_body(self.entries, self.port.issues_url())
+        # Redmine の利用者 ID は GitHub の権限で確かめられないので、記録のコメントに残す（状態の無い環境で実行し直しても信用できる）
+        accounts = self.ticket_ids() if self.port.account_key == TICKET_ACCOUNT_IDS else ()
+        body = leftover_decide.record_body(self.entries, self.port.issues_url(), accounts)
         if self.record_id is None:
             self.record_id, at = self.port.post(self.ref.origin_pr, body)
         else:
@@ -428,7 +458,12 @@ class _Filing:
     def announce(self, idents: Sequence[str]) -> Optional[str]:
         """作る前に、使うアカウント ID を状態へ残し、起票の記録へ識別値を書く。試みた時刻（この書き込みの応答の更新時刻）を返し、
         書けなければ None（作らない）。"""
-        self.data[ACCOUNT_IDS] = list(dict.fromkeys([*self.account_ids(), self.me]))
+        try:
+            filer = self.port.filer_id()
+        except Exception as exc:  # noqa: BLE001 ネットワーク: 起票に使う利用者を読めなければ作らない
+            self.fail_all(idents, _reason(exc))
+            return None
+        self.data[self.port.account_key] = list(dict.fromkeys([*self.ticket_ids(), filer]))
         self.save()
         before = {ident: self.entries[ident] for ident in idents if ident in self.entries}
         for ident in idents:
@@ -437,8 +472,8 @@ class _Filing:
             at = self.write()
         except Exception as exc:  # noqa: BLE001 ネットワーク: 記録を書けないまま作ると、打ち直しで 2 件になる
             self.unsure_post = self.record_id is None and not _refused(exc)
+            self.fail_all(idents, f"起票の記録を書けない: {_reason(exc)}")
             for ident in idents:
-                self.fail(ident, f"起票の記録を書けない: {_reason(exc)}")
                 # 作っていない識別値は、結果の書き込みに試みた記録として残さない
                 del self.entries[ident]
             self.entries.update(before)
@@ -632,6 +667,16 @@ class GitHubIssues:
         """所有者か、対象リポジトリで write 以上の権限を持つメンバー・共同作業者か（`GitHub.trusts`）。"""
         return bool(self.hub.trusts(Authored(author, association, "")))
 
+    account_key = ACCOUNT_IDS
+
+    def filer_id(self) -> int:
+        return self.viewer().account_id
+
+    def ticket_trusted(self, listed: Listed, recorded: Collection[int]) -> bool:
+        """Issue の作者が、実行しているアカウントか、前に起票に使ったアカウントか、対象リポジトリの権限で信用できる作者か。"""
+        mine = leftover_decide.trusted(listed.author_id, self.viewer().account_id, recorded)
+        return mine or self.trusts(listed.author, listed.association)
+
     def pr_url(self, pr: int) -> str:
         return f"https://github.com/{self.hub.repo}/pull/{int(pr)}"
 
@@ -703,3 +748,150 @@ class GitHubIssues:
 
     def create(self, title: str, body: str, mark: str) -> str:
         return str(self._write(lambda: self.publisher.create_issue(title, body, mark=mark)).url)
+
+
+# 作られていないとはっきり分かる書き込みの失敗の種類（`WriteError.kind`。`_refused` の対象にする）。
+# `field` と `invalid` は `WriteError` だけの停止理由で、`Kind` に無い
+_NOT_CREATED = frozenset(
+    {
+        "field",
+        "invalid",
+        Kind.rejected,
+        Kind.auth,
+        Kind.forbidden,
+        Kind.no_key,
+        Kind.blocked,
+        Kind.no_endpoint,
+        Kind.endpoint_mismatch,
+        Kind.endpoint_from_project,
+    }
+)
+_REJECTED = 422
+
+
+def _ticket_of(ticket: Ticket) -> Listed:
+    """読んだチケットを `Listed` にする（URL は参照 `redmine#<番号>`。作者の ID と名前は Redmine の値で、GitHub の権限は持たない）。"""
+    return Listed(
+        tracker.github_ref(ticket.number),
+        ticket.description,
+        ticket.author_name,
+        "",
+        str(ticket.created_on) if ticket.created_on else "",
+        False,
+        ticket.author_id,
+    )
+
+
+class RedmineFiling:
+    """起票の 4 つ（`search`・`recent`・`issues`・`create`）を Redmine のチケットで行う `Port`。PR のコメントは GitHub の実装（`github`）のまま使う。
+
+    読み取りは `read.search_all`・`read.ticket_list`、書き込みは `write.create` だけを使う。記録の参照は `redmine#<番号>`。失敗は
+    `FilingFailed`（公開できる文だけ）にして、詳しい理由はログに残す。作者の信用は Redmine の利用者 ID で照らす。
+    """
+
+    account_key = TICKET_ACCOUNT_IDS
+
+    def __init__(self, github: Port, ctx: TicketsContext):
+        self.github, self.ctx = github, ctx
+
+    # PR のコメントと伏せ字は GitHub の実装のまま
+    def viewer(self) -> Viewer:
+        return self.github.viewer()
+
+    def trusts(self, author: str, association: str) -> bool:
+        return self.github.trusts(author, association)
+
+    def pr_url(self, pr: int) -> str:
+        return self.github.pr_url(pr)
+
+    def redact(self, *texts: str) -> list[str]:
+        return self.github.redact(*texts)
+
+    def comments(self, pr: int) -> Iterable[Comment]:
+        return self.github.comments(pr)
+
+    def comment(self, comment_id: int) -> Comment:
+        return self.github.comment(comment_id)
+
+    def post(self, pr: int, body: str) -> tuple[int, str]:
+        return self.github.post(pr, body)
+
+    def edit(self, comment_id: int, body: str) -> tuple[int, str]:
+        return self.github.edit(comment_id, body)
+
+    def issues_url(self) -> str:
+        """記録の番号を `redmine#<番号>` の形で書いて読む。"""
+        return f"{REDMINE}#"
+
+    def filer_id(self) -> int:
+        try:
+            return int(read.current_user(self.ctx))
+        except RedmineError as exc:
+            raise self._failed("起票に使う利用者を読めない", exc) from exc
+
+    def ticket_trusted(self, listed: Listed, recorded: Collection[int]) -> bool:
+        """作者が今のキーの Redmine の利用者か、前に起票に使った利用者（`recorded`）のときだけ信用する。GitHub の権限では確かめない。"""
+        # 作者が分からない（0）チケットでは、利用者を読みに行かない
+        return listed.author_id > 0 and leftover_decide.trusted(listed.author_id, self.filer_id(), recorded)
+
+    @staticmethod
+    def _failed(reason: str, exc: Exception, status: Optional[int] = None) -> FilingFailed:
+        log.warning("%s: %s: %s", reason, type(exc).__name__, exc)
+        return FilingFailed(reason, status)
+
+    def _read_many(self, numbers: Iterable[int]) -> dict[int, Listed]:
+        """番号のチケットを、1 回の一覧の照会（100 件まで）ごとに読む。権限で見えない番号は結果に入れない。"""
+        wanted = list(dict.fromkeys(numbers))
+        found: dict[int, Listed] = {}
+        try:
+            for params in read.number_queries(wanted):
+                found.update({t.number: _ticket_of(t) for t in read.ticket_list(self.ctx, params)})
+        except RedmineError as exc:
+            raise self._failed("チケットを読めない", exc) from exc
+        return found
+
+    def search(self, ident: str) -> list[Listed]:
+        try:
+            result = read.search_all(self.ctx, ident)
+        except RedmineError as exc:
+            raise self._failed("チケットを探せない", exc) from exc
+        if not result.complete:
+            # 探し切れていないのに「重複が無い」とは返さない
+            raise FilingFailed("起票済みか確かめられない")
+        found = self._read_many(int(r["number"]) for r in result.results)
+        return list(found.values())
+
+    def recent(self, since: str) -> list[Listed]:
+        cap = int(limits.value(threads.LIST_PAGES, "count"))
+        try:
+            params = dict(project_id=str(read.project_id(self.ctx)), status_id="*", created_on=f">={since}", sort="created_on:desc")
+            return [_ticket_of(t) for t in read.ticket_list(self.ctx, params, cap)]
+        except RedmineError as exc:
+            if exc.kind == Kind.too_many:
+                raise TooMany(cap) from exc
+            raise self._failed("チケットの一覧を読めない", exc) from exc
+
+    def _number_of(self, ref: str) -> Optional[int]:
+        """参照が指すチケットの番号。参照として読めない文字列は None（チケットを指さない）。"""
+        try:
+            return tracker.parse_ref(ref, self.ctx.cfg)
+        except RefError:  # noqa: NDF401 利用者の入力: 参照として読めない文字列は、チケットを指さない
+            return None
+
+    def issues(self, urls: Sequence[str]) -> dict[str, Optional[Listed]]:
+        """参照（`redmine#<番号>` と、設定の `url` のチケットの URL）ごとのチケット。読めない参照・無い番号は None。"""
+        numbers = {url: number for url in urls if (number := self._number_of(url)) is not None}
+        read_back = self._read_many(numbers.values()) if numbers else {}
+        return {url: read_back.get(numbers[url]) if url in numbers else None for url in urls}
+
+    def create(self, title: str, body: str, mark: str) -> str:
+        """指摘の目印を由来のキーにして起票し、`redmine#<番号>` を返す。本文は、`body`・`ndf-id` の行・目印の順に並ぶ（目印が最後の行）。"""
+        description = f"{body.rstrip(chr(10))}\n\n{mark}\n"
+        try:
+            made = write.create(self.ctx, {"subject": title, "description": description}, f"cross-review:{mark}", keep_last=mark)
+        except WriteError as exc:
+            status = _REJECTED if exc.kind in _NOT_CREATED else None
+            raise self._failed("起票に失敗した" if status else "起票済みか確かめられない", exc, status) from exc
+        except RedmineError as exc:
+            raise self._failed("起票に失敗した", exc) from exc
+        return tracker.github_ref(made.number)

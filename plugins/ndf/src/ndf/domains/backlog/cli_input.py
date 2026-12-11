@@ -83,8 +83,13 @@ def config(a: argparse.Namespace) -> model.Config:
         raise Stop("invalid", str(exc)) from exc
 
 
-def table_rows(gh: GitHub, issues: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
-    """課題ごとに、今のマイルストーンの説明の `### 順位` の表の行（番号 → 段階）。表に行の無い課題は入らない。"""
+def table_rows(gh: Optional[GitHub], issues: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    """Issue ごとに、今のマイルストーンの説明の `### 順位` の表の行（番号 → 段階）。表に行の無い課題は入らない。
+
+    `gh` が `None`（管理先が Redmine。順位の表の対応先が無い）なら、行は無い。
+    """
+    if gh is None:
+        return {}
     titles = {i["milestone"] for i in issues if i["milestone"]}
     if not titles:
         return {}
@@ -106,7 +111,7 @@ class Ranked(NamedTuple):
     warnings: list[str]
 
 
-def rank_board(a: argparse.Namespace, sd: Path, issues: list[dict[str, Any]], gh: GitHub, since: Optional[str] = None) -> Ranked:
+def rank_board(a: argparse.Namespace, sd: Path, issues: list[dict[str, Any]], gh: Optional[GitHub], since: Optional[str] = None) -> Ranked:
     """見積を出どころの順に採り、順位の算出の入力を組む。`since` は差分の棚卸しの起点の時刻（見直しへ回す課題を分ける）。"""
     cfg = config(a)
     given = given_rows(a.scores)

@@ -2,6 +2,8 @@
 
 - `failed_routes`・`stale_routes`: 失敗した行で conductor が選ぶ手。`approval_stale` で止まった行は流し直しと承認ゲートの質問し直しの経路を持つ
 - `failed_gaps`: `incomplete` の失敗の事象へ載せ、結果へ返す欠けの一覧（#4857）
+- `failed_with`・`failed`: 行を失敗にする事象の下書き
+- `contract_mismatch`・`step_gap_detail`: 出力が規約に合わない失敗の理由
 - `recovery_target`・`recovery_of`: 延長枠切れで止まった工程の続け方の選択肢（`metrics.recovery`。#5120）
 """
 
@@ -18,7 +20,8 @@ from ndf.contracts import causes, result, review_gaps
 from ndf.core import route
 from ndf.core.ruleset_permission import CHAT
 from ndf.core.plan import runner as plan_runner
-from ndf.progress import carry
+from ndf.progress import carry, definition, model, stages
+from ndf.progress.run_view import ACTOR, FAILED
 
 TOOL = __package__.rpartition(".")[2]
 
@@ -275,3 +278,34 @@ def pending_command(machine_id: str, stage: str, answered: Mapping[str, Any]) ->
     shown = {**shown, "via": answered["via"], "answer-id": answered.get("answer_id")}
     rest = [f"--{key}={value}" for key, value in shown.items() if value is not None and value != ""]
     return _recover_cmd(machine_id, stage, int(answered["stop"]), str(answered["choice"]), *rest, ask=())
+
+
+def failed_with(
+    s: stages.StageDef, step: Optional[str], rev: int, cause: dict[str, Any], gaps: Sequence[Mapping[str, Any]] = ()
+) -> model.EventDraft:
+    """行を失敗にする事象の下書き（停止理由と、止まったステップ。欠けがあれば `gaps` へ載せる）。"""
+    payload: dict[str, Any] = {"cause": cause, "step": step}
+    if gaps:
+        payload["gaps"] = [dict(g) for g in gaps]
+    return model.EventDraft(FAILED, ACTOR, s.name, payload=payload, rev=rev)
+
+
+def failed(s: stages.StageDef, step: Optional[str], rev: int, kind: str, detail: str) -> model.EventDraft:
+    return failed_with(s, step, rev, causes.cause(kind, detail))
+
+
+def contract_mismatch(subject: str, errs: list[str]) -> str:
+    """工程かステップ `subject` の出力が規約に合わないことを言う文。"""
+    return f"{subject} の出力が規約に合わない: {'; '.join(errs)}"
+
+
+def step_gap_detail(step: stages.StepDef, report: Mapping[str, Any], errs: list[str]) -> str:
+    """ステップの出力が規約に合わない失敗の理由。承認の回答を経た結果（`metrics.waited`）なら、規約が必須とするキーのうち
+    結果に無い名前と、判断を求めたステップの要約と、次の操作を示す（#4513）。ほかは今の文。"""
+    ref = step.output_ref
+
+    def missing() -> list[str]:
+        outputs = result.outputs_of(report)
+        return [n for n in definition.required_outputs(ref) if n not in outputs] if ref else []
+
+    return definition.gap_failure_detail([report], missing, contract_mismatch(f"ステップ {step.id}", errs))

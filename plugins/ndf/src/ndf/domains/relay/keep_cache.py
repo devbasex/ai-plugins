@@ -6,6 +6,7 @@
 - `wake_reply` は起床の後の応答（起床の呼び出し）を、`wake_opening` は応答を始めた入力を読む
 - `ratios`・`wake_at`・`wake_cost`・`rewrite_cost`・`n_max`・`wake_step`・`cache_hit` は起床の時点・回数の上限・次の手・当たりを決める
 - `is_wake_input` は起床の文の入力の行の形だけを知る。形はまだ測っていないので、実装の PR では常に None を返す
+- `reusable_cache` は返送の直前に、会話の記録だけからキャッシュが生きているかを判定する（#5151 の決定 2。状態の `ttl` は読まない）
 """
 
 from __future__ import annotations
@@ -152,6 +153,60 @@ def _turn_of(entry: Mapping[str, Any], ref: tuple[str, float], tokens: Optional[
     if tokens is None or not values.is_int(output) or not isinstance(model, str) or not model or writes is None:
         return None
     return LastTurn(ref[0], ref[1], tokens, ttl_of(writes), model, _amount(usage, _READ), _amount(usage, _WRITE), output)
+
+
+class CacheLeft(NamedTuple):
+    """`reusable_cache` の結果。`reason` は `1h`・`5m`・`no-write`・`no-cache`・`unreadable` のどれか。"""
+
+    alive: bool
+    reason: str
+
+
+def _earlier_ttl(tail: str, last_id: Optional[str]) -> Optional[str]:
+    """最後の応答より前を圧縮の境まで遡り、寿命別の書き込みが正の直近の応答の寿命。無ければ None。
+
+    1 つの応答（同じ `message.id`）は物理行を何度も書き直すので、応答ごとに最新の物理行だけを見る。末尾から遡り、
+    ID を見た応答のそれより古い行は読み飛ばす（古い行に残った書き込みで寿命を決めない）。
+    """
+    rows = [transcript.json_line(line) for line in tail.splitlines() if line.strip()]
+    last = max((i for i, rec in enumerate(rows) if transcript.is_reply_line(rec)), default=-1)
+    seen = {last_id} if last_id is not None else set()
+    for rec in reversed(rows[:last]):
+        if transcript.is_boundary(rec):
+            return None
+        if not transcript.is_reply_line(rec):
+            continue
+        mid = transcript.message_id(rec)
+        if mid is not None and mid in seen:
+            continue
+        if mid is not None:
+            seen.add(mid)
+        writes = _split_writes(_usage_row(rec))
+        if writes is not None and ttl_of(writes) is not None:
+            return ttl_of(writes)
+    return None
+
+
+def reusable_cache(tail: str, now: float, margin: float) -> CacheLeft:
+    """返送の直前に、最後の応答の時刻を起点にキャッシュが生きているかを判定する。
+
+    1 時間の書き込みが正なら `起点 + 3600 − margin` の手前まで生きている。5 分は余白を引くと残らないので失効とみなす。
+    書き込みが両方 0 で読み出しが正の応答は、遡った直近の書き込みの寿命を使う（起点は最後の応答の時刻のまま）。
+    遡れる範囲に書き込みが無いか読み出しも 0 のとき、記録を読めないときは失効とみなす。状態の `ttl` は読まない。
+    """
+    got = transcript.last_context(tail, transcript.Tail())
+    at = transcript.timestamp_seconds(got.entry.get(transcript.TIMESTAMP)) if got.entry is not None else None
+    writes = _split_writes(_usage_row(got.entry)) if got.entry is not None else None
+    if got.entry is None or at is None or writes is None:
+        return CacheLeft(False, "unreadable")
+    ttl = ttl_of(writes)
+    if ttl is None:
+        if _amount(_usage_row(got.entry), _READ) <= 0:
+            return CacheLeft(False, "no-cache")
+        ttl = _earlier_ttl(tail, got.message_id)
+        if ttl is None:
+            return CacheLeft(False, "no-write")
+    return CacheLeft(ttl == "1h" and now < at + TTL_SECONDS["1h"] - margin, ttl)
 
 
 def is_wake_input(line: Mapping[str, Any]) -> Optional[bool]:

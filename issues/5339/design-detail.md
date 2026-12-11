@@ -14,10 +14,12 @@ plugins/ndf/
 │   ├── limits/relay.resume-confirm.json *
 │   ├── limits/relay.handoff-index.json *
 │   └── schemas/limits.schema.json
+├── pyproject.toml                              （画面の復元に使うライブラリを足す）
 └── src/ndf/
     ├── domains/
     │   ├── hooks/guards/
     │   │   ├── relay_mark.py                   （Stop: ndf-resume のブロックを resume.json へ）
+    │   │   ├── approval_record.py *            （PostToolUse: 人の回答を承認の記録に残す）
     │   │   └── turn.py                         （UserPromptSubmit: 受理の記録・バージョンの知らせ）
     │   ├── records/cli.py                      （handoff check の後に登録）
     │   ├── records/handoff.py                  （読んだ本文を検査する check_text）
@@ -34,6 +36,9 @@ plugins/ndf/
     │       ├── plugin_update.py                （共有の結果・期限）
     │       ├── handoff_index.py *              （引継ぎ文書の登録）
     │       ├── pending_input.py *              （渡していない入力の保存・受理の記録）
+    │       ├── screen_view.py *                （PTY の出力から今の画面を復元する）
+    │       ├── account_share.py *              （履歴の共有の同意・会話の持ち主の記録）
+    │       ├── cli_account.py                  （ndf relay account share）
     │       ├── notice.py                       （reopen の対応・バージョンの知らせの保存）
     │       ├── hub.py                          （restart・spawn が直前の会話を開く）
     │       └── cli.py                          （spawn・restart の引数、pending show / drop、notice の reopen）
@@ -71,10 +76,15 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/hooks/guards/relay_mark.py` | 変更 | 最後の応答の `ndf-resume` を `resume.json` へ書く | `signals`・`blocks` | モジュール | `check`・`_mark`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/signals.py` | 変更 | 中継のシグナルファイルの読み書き | — | モジュール | `write_resume`・`read_resume`・`write_reopen`・`take_reopen`・`reopen_on`（新設）、`write_next`・`launch_env`・`set_launch`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/switch_decide.py` | 変更 | 次の手を決める | — | `SectionState`・`Step`・モジュール | `decide`・`_ended`・`_alive`（変更）、`_confirm`（新設） |
-| `plugins/ndf/src/ndf/domains/relay/wrapper.py` | 変更 | 手の振り分けと起動 | `wrapper_resume` ほか | `Launch`・`Section`・`Wrapper` | `_state`・`_act`・`_on_switch`・`_on_resume`・`_on_handover`・`_relaunch`・`_start`・`_first_start`（変更）、`_launch_choice`（`_cut_choice` を改名して変更） |
+| `plugins/ndf/src/ndf/domains/relay/wrapper.py` | 変更 | 手の振り分けと起動 | `wrapper_resume` ほか | `Launch`・`Section`・`Wrapper` | `_state`・`_act`・`_on_switch`・`_on_resume`・`_on_handover`・`_relaunch`・`_start`・`_first_start`・`_pump`（変更）、`_launch_choice`（`_cut_choice` を改名して変更） |
 | `plugins/ndf/src/ndf/domains/relay/wrapper_launch.py` | 変更 | 起動先を試して子を起動する | `signals` | `LaunchSteps` | `_try`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/wrapper_answer.py` | 変更 | 回答の 1 行を渡して結果を書く | `pending_input` | `AnswerSteps` | `_note_answer`・`_on_answer`（変更） |
-| `plugins/ndf/src/ndf/domains/relay/wrapper_resume.py` | 新設 | 開き直し・失敗からの戻り・確認の画面・引継ぎ文書の 1 行・受理の確かめ | `switch_decide`・`pending_input`・`handoff_index`・`notice`・`context_thresholds`・`signals` | `ResumeSteps` | `_on_reopen`・`_on_fallback`・`_resume_failed`・`_first_route`・`_write_handoff_line`・`_version_notice`・`_confirm_seen`・`_on_confirm_pick`・`_on_confirm_wait`・`_delivered`・`_settle_delivered`・`_sent_status`・`_carry_to` |
+| `plugins/ndf/src/ndf/domains/relay/wrapper_resume.py` | 新設 | 開き直し・失敗からの戻り・確認の画面・引継ぎ文書の 1 行・受理の確かめ | `switch_decide`・`pending_input`・`handoff_index`・`notice`・`context_thresholds`・`signals` | `ResumeSteps` | `_on_reopen`・`_on_fallback`・`_resume_failed`・`_first_route`・`_write_handoff_line`・`_version_notice`・`_launch_purpose`・`_confirm_seen`・`_on_confirm_pick`・`_on_confirm_wait`・`_confirm_stuck`・`_prompt_ready`・`_delivered`・`_settle_delivered`・`_sent_status`・`_carry_to` |
+| `plugins/ndf/src/ndf/domains/relay/screen_view.py` | 新設 | PTY の出力から今の画面を復元する | 端末のエミュレーターのライブラリ（`pyte` を候補。「再開の確認の画面」の「既存の部品の再利用」で決める） | `ScreenView` | `feed`・`lines`・`selected` |
+| `plugins/ndf/src/ndf/domains/relay/account_share.py` | 新設 | 履歴の共有の同意の記録と、会話の持ち主の記録 | `account_registry`・`account_dir` | モジュール | `allowed`・`same_identity`・`share_lock`・`pair_locked`・`_digest`・`_version`・`request`・`apply`・`apply_now`・`_append`・`drop_for`・`owner`・`begin_move`・`set_owner`・`settle_move`・`approval_question` |
+| `plugins/ndf/src/ndf/domains/hooks/guards/approval_record.py` | 新設 | 人の回答を承認の記録に残す（`AskUserQuestion` の PostToolUse） | `relay/signals` | モジュール | `check` |
+| `plugins/ndf/src/ndf/domains/relay/cli_account.py` | 変更 | `ndf relay account share` | `account_share` | モジュール | `_account_share`（新設）、`parser`・登録の `remove` と登録し直し（変更。名前のロックの中で `drop_for` を呼ぶ） |
+| `plugins/ndf/pyproject.toml`・`plugins/ndf/uv.lock`・`uv.lock` | 変更（ライブラリを採るときだけ） | 端末のエミュレーターの依存 | — | — | — |
 | `plugins/ndf/src/ndf/domains/relay/wrapper_update.py` | 変更 | 更新の手と記録 | `plugin_update` | `UpdateSteps` | `_update_plugin`・`_log_update`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/plugin_update.py` | 変更 | 更新のコマンドと共有の結果 | — | `Updater`・`InstallKey`（新設）・モジュール | `Updater.__call__`・`Updater._update`（変更）、`read_shared`・`write_shared`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/handoff_index.py` | 新設 | 引継ぎ文書の登録と、ラッパーの 1 行の書き込み | `signals`・`blocks`・`records/handoff_decide` | `Entry`・モジュール | `register`・`lookup`・`verify`・`resume_command`・`write_wrapper_line`・`transfer`・`drop`・`sweep`・`doc_lock` |
@@ -84,15 +94,15 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/records/cli.py` | 変更 | `handoff check` が通った文書を登録する | `relay/handoff_index` | モジュール | `_handoff`（変更） |
 | `plugins/ndf/src/ndf/domains/records/handoff.py` | 変更 | 引継ぎ文書を検査する | `records/handoff_decide` | モジュール | `check_text`（新設）・`check_file`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/hub.py` | 変更 | 直前の会話の ID と作業の識別子をラッパーへ渡す | `registry`・`signals` | モジュール | `restart`・`spawn`（変更）、`_last_segment`・`_confirm_matches`（新設） |
-| `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | `ndf relay` の引数と出力 | `hub`・`pending_input`・`notice` | モジュール | `_parser`・`_spawn_flags_error`・`_notice`（変更）、`_pending`（新設） |
+| `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | `ndf relay` の引数と出力 | `hub`・`pending_input`・`notice` | モジュール | `_parser`（変更。`restart` に `--confirm-choice`・`--choices`・`--session`・`--work`・`--screen`・`--account-to`・`--answer`・`--request` を足す）・`_spawn_flags_error`・`_notice`（変更）、`_pending`（新設） |
 | `plugins/ndf/src/ndf/progress/lane/launch.py` | 変更 | レーンのラッパーの起動 | `ndf relay`（サブプロセス） | モジュール | `spawn`・`replace`・`_spawn_args`（変更）、`confirm`（新設） |
 | `plugins/ndf/src/ndf/progress/lane/liveness.py` | 変更 | レーンの生死の判定 | — | モジュール | `judge`（変更） |
 | `plugins/ndf/src/ndf/progress/plan/run.py` | 変更 | 続きの起動・確認の予約の起動・作業の完了の片付け | `lane/launch` | モジュール | `launch_lane`・`_relaunch`・`lanes_workflow`（変更）、`write_confirm`・`confirm_due`・`drop_pending`（新設） |
-| `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes confirm` の振り分け | `run` | モジュール | `_cmd_confirm`（新設） |
-| `plugins/ndf/src/ndf/progress/plan/cli_parser.py` | 変更 | `ndf lanes confirm` の引数 | — | モジュール | `confirm` の parser（変更） |
-| `plugins/ndf/contracts/hooks/guards.json` | 変更 | `relay-marker` の `params.resume_fence` | — | — | — |
+| `plugins/ndf/src/ndf/progress/plan/cli.py` | 変更 | `ndf lanes confirm` の振り分けと回答の記録 | `run` | モジュール | `_cmd_confirm`（新設） |
+| `plugins/ndf/src/ndf/progress/plan/cli_parser.py` | 変更 | `ndf lanes confirm` の引数 | — | モジュール | `confirm` の parser（変更。`<名前>` と 2 回目の `--approved`。`--choice` は持たない。選んだ選択肢は承認の記録から読む） |
+| `plugins/ndf/contracts/hooks/guards.json` | 変更 | `relay-marker` の `params.resume_fence`、`approval-record` の guard の登録（`AskUserQuestion` の PostToolUse） | — | — | — |
 | `plugins/ndf/contracts/limits/relay.plugin-update.json` | 変更 | `fresh_seconds`・`recover_seconds` | — | — | — |
-| `plugins/ndf/contracts/limits/relay.resume-confirm.json` | 新設 | 確認の画面の印・`appear_seconds`・`pending_days` | — | — | — |
+| `plugins/ndf/contracts/limits/relay.resume-confirm.json` | 新設 | 画面ごとの見出しのマーカー・選択中の行のマーカー・選択肢ごと・画面ごとのキー列と確かめる文字・自動で選ぶ目的と選択肢、`step_seconds`・`appear_seconds`・`pending_days`・`prompt_marks`・`share_request_hours` | — | — | — |
 | `plugins/ndf/contracts/limits/relay.handoff-index.json` | 新設 | `sweep_count` | — | — | — |
 | `plugins/ndf/contracts/schemas/limits.schema.json` | 変更 | 上の 3 つの設定の形 | — | — | — |
 
@@ -112,7 +122,7 @@ plugins/ndf/
 | --- | --- |
 | `plugins/ndf/skills/development-workflow/references/context-window.md` | 「起動し直しの経路」を新設し、設計書の「場面ごとの経路」の 2 つの表を置く。カットポイントで切る理由は、2 つの値（判断開始の値と運用上限）を定めるセクションへ移す。カットポイントの手順を「`ndf relay context resolve` の `metrics.over` が真なら `ndf-next`、偽なら引継ぎ文書を更新して `check` を通し、次の工程へ進む。ランタイムが Claude Code でなければ読まずに切る」にする |
 | `plugins/ndf/skills/restart/SKILL.md` | `ndf relay notice` の `metrics.reopen` と `ndf relay context resolve` の `metrics.over` を読んで、`ndf-resume` か `ndf-next` を出す。どちらでも先に引継ぎ文書を更新して `check` を通す（文書を持てない会話は除く）。内側で文脈を捨てる手段は足さない（決定 15） |
-| `relay.md`・`relay-accounts.md`・`relay-background.md`・`handoff.md`・`parallel.md`・`waiting.md`・`asking.md`・`development-workflow/SKILL.md` | 基準の本文を消してリンクにする。`relay.md` に `ndf-resume`・`resume.json`・戻りの 1 行・確認待ち・`pending show / accept / retry / drop` を足す。`handoff.md` の「書く・消すのは conductor だけ」に、ラッパーの印の付いた 1 行の例外を足す（決定 12）。`parallel.md` は行を増やさず、500 行のまま直す |
+| `relay.md`・`relay-accounts.md`・`relay-background.md`・`handoff.md`・`parallel.md`・`waiting.md`・`asking.md`・`development-workflow/SKILL.md` | 基準の本文を消してリンクにする。`relay.md` に `ndf-resume`・`resume.json`・戻りの 1 行・確認待ち・`pending show / accept / retry / drop` を足す。`handoff.md` の「書く・消すのは conductor だけ」に、ラッパーのマーカーの付いた 1 行の例外を足す（決定 12）。`parallel.md` は行を増やさず、500 行のまま直す |
 | `glossary.md`（Skill の側と `docs/`）・`docs/glossary/glossary.json`・`ndf-relay.md`・`ndf-context.md` | 設計書の「用語」の表のとおり足すか、意味を変える |
 
 ### 異常系の処理
@@ -120,7 +130,7 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `restart` の Skill の手順 | 引継ぎ文書を書けない・`check` が通らない | 文書の違反、書き込みの失敗 | `ndf records handoff check` の結果 JSON | ブロックを出さずに止める（決定 12） | 理由を会話で伝える | 直して打ち直せる |
-| `restart` の Skill の手順 | `notice` か `context resolve` を読めない | ラッパーの外・古いラッパー | 結果 JSON の `metrics` | `reopen` が偽なら `ndf-next`。`over` が読めなければ内側（設計書「文脈と制約」） | 無し | — |
+| `restart` の Skill の手順 | `notice` か `context resolve` を読めない | ラッパーの外・古いラッパー | 結果 JSON の `metrics` | `notice` を読めなければ `reopen` を偽として扱い、`ndf-next` を出す。`reopen` が真で `context resolve` の `over` を読めなければ、内側とみなして `ndf-resume` を出す（設計書「文脈と制約」） | 無し | — |
 
 ### 単体テストの観点
 
@@ -221,7 +231,7 @@ plugins/ndf/
 
 満たす決定: 決定 4・10、受け入れ条件 2・9・12・13・14、I3
 
-分け方の理由: 判定は状態（`SectionState`）だけを読む純粋な関数のまま保つ。失敗の判定（決定 10）と確認の画面の印は、画面と記録を読む必要があるのでラッパー（`wrapper_resume`）が求めて `SectionState` に入れる。ログの `why` を手から引けるよう、`Step` に `why` を持たせる（詳細設計で決めた。`restart` の手は異常終了と無応答の両方に使われ、手の名前だけでは分けられないため）。
+分け方の理由: 判定は状態（`SectionState`）だけを読む純粋な関数のまま保つ。失敗の判定（決定 10）と確認の画面のマーカーは、画面と記録を読む必要があるのでラッパー（`wrapper_resume`）が求めて `SectionState` に入れる。ログの `why` を手から引けるよう、`Step` に `why` を持たせる（詳細設計で決めた。`restart` の手は異常終了と無応答の両方に使われ、手の名前だけでは分けられないため）。
 
 ### 関数の仕様
 
@@ -304,7 +314,7 @@ plugins/ndf/
 | `_on_fallback` | `wrapper_resume.py` | 新設 | `(self, step: Step, sec: Section) -> Optional[Ended]` | 登録した引継ぎ文書の再開コマンドで新しい会話を起動するか、`ndf-relay:` の 1 行で止まる |
 | `_first_route` | `wrapper_resume.py` | 新設 | `(self, reopen: Mapping[str, Any]) -> Launch` | ハブが渡した会話の ID と作業の識別子・文脈の量・保存した入力から、最初の起動（経路と入力）を決める |
 | `_carry_to` | `wrapper_resume.py` | 新設 | `(self, src: str, dst: str, work: Optional[str]) -> Union[str, Ended, None]` | 切り替え元の保存を受理の確かめの後に移し、続けて渡す入力を返す。中止の指示なら止まりを返す |
-| `_write_handoff_line` | `wrapper_resume.py` | 新設 | `(self, sec: Section, why: str) -> str` | 登録した引継ぎ文書の「現在地」の印の 1 行を書き換え、`handoff_write` の値を返す |
+| `_write_handoff_line` | `wrapper_resume.py` | 新設 | `(self, sec: Section, why: str) -> str` | 登録した引継ぎ文書の「現在地」のマーカーの 1 行を書き換え、`handoff_write` の値を返す |
 | `_version_notice` | `wrapper_resume.py` | 新設 | `(self, req: Launch, before: Optional[str], after: Optional[str]) -> str` | バージョンが替わった起動で、入力があれば末尾に 1 行を足した入力を返し、無ければ知らせの保存と端末の 1 行を書いて空を返す |
 
 - `_launch_choice` の呼び出し位置
@@ -318,7 +328,7 @@ plugins/ndf/
   - 端末で利用者が起動した最初のセグメントは、これまでどおり期限を置かない（設計書の決定 8 の表）
 - `_resume_failed`
   - 事前条件: 子が終わっている
-  - 事後条件: 真になるのは、次の 4 つがすべて成り立ち、`relay-busy` を止めていないときだけ
+  - 事後条件: 真になるのは、次の 4 つがすべて成り立ち、会話の開始の記録を書く SessionStart の hook（`relay-busy`）を止めていないときだけ
     - `sec.resumed`（会話の ID を指定して `--resume` した）
     - `signals.read_busy` が `None`（会話の開始の記録が無い）
     - `not sec.stopped`
@@ -430,7 +440,7 @@ plugins/ndf/
 | `_on_fallback` | `_start`・`Launch` | — | 使う。`resume=False`・`fallback=True` の `Launch` で起動する |
 | `_first_route` | `context_thresholds.over`・`observe.context_tokens` | 上の構成要素 | 使う |
 | `_write_handoff_line` | `handoff_index.write_wrapper_line` | — | 使う。書き方はそちらに置き、ラッパーは理由と時刻を渡すだけ |
-| `_version_notice` | `markers.mark`（中継が送った入力の印） | `turn.py` を読む | 使う。足した 1 行を含む入力にも、これまでどおり印を付ける |
+| `_version_notice` | `markers.mark`（中継が送った入力のマーカー） | `turn.py` を読む | 使う。足した 1 行を含む入力にも、これまでどおりマーカーを付ける |
 | `_launch_choice` | `_cut_choice`・`account_decide.choose` | `grep -n "account_decide.choose" wrapper*.py` | 使う。改名だけで判定の中身は変えない |
 | `_carry_to` | `pending_input.move`・`accepted`・`settle` | 下の「渡していない入力の保存」 | 使う。ラッパーの側は起動の ID と作業を渡すだけ |
 
@@ -571,7 +581,7 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 
 `_carry_to`・`_first_route`・`_on_fallback` は、保存した入力を送る前にこれを呼ぶ。
 
-**送った起動を特定する印**: 時刻と SHA-256 だけでは、同じ会話を開いた別の起動が後から送った同じ文と見分けられない。そこで、ラッパーは入力を渡す起動で、最初の入力の末尾に起動の ID の 1 行（`ndf-relay-launch: <起動の ID>`）を足す。予定の SHA-256 と `sent` の `digest` は、この 1 行を含めた本文から求める。別の起動が送った同じ文は起動の ID が違うので、SHA-256 も一致しない。
+**送った起動を特定するマーカー**: 時刻と SHA-256 だけでは、同じ会話を開いた別の起動が後から送った同じ文と見分けられない。そこで、ラッパーは入力を渡す起動で、最初の入力の末尾に起動の ID の 1 行（`ndf-relay-launch: <起動の ID>`）を足す。予定の SHA-256 と `sent` の `digest` は、この 1 行を含めた本文から求める。別の起動が送った同じ文は起動の ID が違うので、SHA-256 も一致しない。
 
 上から順に最初に当たった行で決まる。
 
@@ -626,24 +636,24 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | 指定した会話の保存 | 転送先の保存 | 照合する本体 | 照合が通った後 |
 | --- | --- | --- | --- |
 | 無い | — | 無い。`none`（保存が無い）を終了コード 0 で返す | — |
-| `ready` | — | 指定した保存 | 移しは要らない。前半のロックを持ったまま後半へ進む |
-| `moving`（入力を持つ切り替え元） | 無い | 指定した保存（切り替え先を作る前に中断した移しで、入力と `sent` はここに残っている） | 移しを手順 2 から続ける |
-| `moving`（入力を持つ切り替え元） | `moving` | 転送先 | 移しを手順 3 から続ける |
+| `ready` | — | 指定した保存 | 移しは不要である。前半のロックを持ったまま後半へ進む |
+| `moving`（入力を持つ切り替え元） | 無い | 指定した保存（切り替え先を作る前に中断した移しで、入力と `sent` はここに残っている） | 設計書の移しの手順 2 から続ける |
+| `moving`（入力を持つ切り替え元） | `moving` | 転送先 | 設計書の移しの手順 3 から続ける |
 | `moving`（`from` を持つ切り替え先） | — | 指定した保存 | `from` の最後の元から移しを続ける |
-| `forwarded` | `moving` か `ready` | 転送先 | `moving` なら、設計書の表の同じ行のとおり、実際の切り替え元がまだ `moving` なら手順 3 から続けてから転送先を `ready` にする |
+| `forwarded` | `moving` か `ready` | 転送先 | `moving` なら、設計書の表の同じ行のとおり、実際の切り替え元がまだ `moving` なら設計書の移しの手順 3 から続けてから転送先を `ready` にする |
 | `forwarded` | `forwarded` | 連鎖の `to` をたどった先 | 連鎖の元の `to` を本体へ書き換える |
 | `forwarded` | 無い | 無い。本体はすでに解決か期限切れで消えている。`none` を返す（中断した解決の打ち直しもここで終わる） | 残った元は、次に引いた起動が設計書の表のとおりに消す |
 
-前半と後半の手順は次のとおりである。
+前半と後半の手順は次のとおりである（以下、この番号を「解決の手順」と呼ぶ）。
 
 1. `accept` と `drop --sent` に `--human-approved` が無ければ、何も読まずに `needs_approval` を返す
 2. 指定された会話のロックを取って保存を読む。転送先を読む必要があれば、ロックを放してから、指定した会話と転送先（連鎖ならたどった先まで）のロックをまとめて取り直して読む。上の表で本体を決め、本体の `sent` が `--sent` の起動を指しているかを確かめる。指していなければ、何も書かずに `sent_changed` を返す。結果には本体の会話の ID を載せ、利用者はその ID を `pending show` に渡して、今の入力と起動の ID を確かめる
-3. 表の「照合が通った後」が移しの続きなら、ロックを放し、移しで触れるすべての会話のロックをまとめて取る。取った後、最初に書く前に、2 で読んだ値と読み直した値を比べる。比べるのは、指定した保存と転送先の `state`・`to`・`from` と、本体の `sent` である。1 つでも変わっていれば、何も書かずにロックを放して 2 からやり直す。変わっていなければ、同じロックの中で下の 4 つも確かめ、1 つでも外れれば何も書かずに理由を返す。拒む操作で保存を移さないためである。通れば移しを終え、本体の会話の ID で 2 からやり直す（4 つは 4 と 6 で改めて確かめる）
-4. 本体が `ready` になったら、2 で取った本体のロックを持ち続けて進む。`retry` は、このロックのまま下の 4 つを確かめる。通れば本体の `sent` を消し、保存は残す。次の起動が通常の経路で送る
+3. 表の「照合が通った後」が移しの続きなら、ロックを放し、移しで触れるすべての会話のロックをまとめて取る。取った後、最初に書く前に、2 で読んだ値と読み直した値を比べる。比べるのは、指定した保存と転送先の `state`・`to`・`from` と、本体の `sent` である。1 つでも変わっていれば、何も書かずにロックを放して 2 からやり直す。変わっていなければ、同じロックの中で下の「4 つの確かめ」も行い、1 つでも外れれば何も書かずに理由を返す。拒む操作で保存を移さないためである。通れば移しを終え、本体の会話の ID で 2 からやり直す（4 つの確かめは、解決の手順 4 と 6 で改めて行う）
+4. 本体が `ready` になったら、2 で取った本体のロックを持ち続けて進む。どの解決操作も、最初に本体の `sent` に `resolved` があるかを確かめる。あれば、人がすでに決めた解決なので、下の「4 つの確かめ」の後の段落のとおりに扱う。`retry` は、`resolved` があれば `sent` を消さずに残し、決まった解決（`accepted` か `dropped`）を返す。`accept` か `drop` が `resolved` を書いた直後に中断した保存では 4 つの確かめがまだ通るので、`retry` が `sent` を消すと、人が決めた解決が失われ、次の起動が同じ入力を送ってしまうためである。`resolved` が無ければ、`retry` は、このロックのまま「4 つの確かめ」を行う。通れば本体の `sent` を消し、保存は残す。次の起動が通常の経路で送る
 5. `accept` と `drop --sent` は本体と `from` の元を消す。本体の `state`・`to`・`from`・`sent` を控え、`from` の各 ID を確かめて控える。本体のロックを放してから、本体と控えた `from` の元のすべてのロックをまとめて取る（「並行と排他」の表の「受理の後の削除・`drop`」と同じ取り方）
-6. 取った後に本体を読み直し、5 で控えた値と比べる。変わっていれば、ロックを放した間に移しか別の解決が走ったので、ロックを放して 2 からやり直す。新しく読んだ `from` も 5 で確かめ直す。変わっていなければ、`from` の各元を、ある場合だけ読む。無い元は、消えているので消す対象から外す。`forwarded` の元は、`to` が本体を指すときだけ消す対象に入れる。本体を指さない元は、別の入力の転送の記録かもしれないので、消さずに外す（3 で移しを終えているので、この本体の元はすべて本体を指している）。入力を持つ元（`ready` か `moving`）は、ロックを取り直しても直らない壊れた保存なので、何も変えずに `inconsistent` を返し、ログに残す
+6. 取った後に本体を読み直し、5 で控えた値と比べる。変わっていれば、ロックを放した間に移しか別の解決が走ったので、ロックを放して 2 からやり直す。新しく読んだ `from` も 5 で確かめ直す。変わっていなければ、`from` の各元を、ある場合だけ読む。無い元は、消えているので消す対象から外す。`forwarded` の元は、`to` が本体を指すときだけ消す対象に入れる。本体を指さない元は、別の入力の転送の記録かもしれないので、消さずに外す（解決の手順 3 で移しを終えているので、この本体の元はすべて本体を指している）。入力を持つ元（`ready` か `moving`）は、ロックを取り直しても直らない壊れた保存なので、何も変えずに `inconsistent` を返し、ログに残す
 
-4 と 6 で確かめるのは次の 4 つで、1 つでも外れれば保存を変えずに理由を返す。`accept` と `drop --sent` は、通れば 5 で取ったロックを放さずに、本体の `sent` に `resolved` を書き、回答の `answer-result.json` を書き直してから（`accept` は `entered`、`drop` は `failed`）、本体、`from` の元の順に消す。本体にすでに `resolved` があれば、4 つを確かめずに、同じ解決なら残りを終えて結果を返し、違う解決なら何も変えずに決まった解決を返す。消す順と中断した後の扱いは、設計書の「移しの続きと転送先のたどり方」の後の「入力を消す順」に従う。
+解決の手順 4 と 6 で行う「4 つの確かめ」は次のとおりで、1 つでも外れれば保存を変えずに理由を返す。`accept` と `drop --sent` は、通れば 5 で取ったロックを放さずに、本体の `sent` に `resolved` を書き、回答の `answer-result.json` を書き直してから（`accept` は `entered`、`drop` は `failed`）、本体、`from` の元の順に消す。本体にすでに `resolved` があれば、どの解決操作も 4 つを確かめない。`accept` と `drop --sent` は、同じ解決なら残りを終えて結果を返し、違う解決なら何も変えずに決まった解決を返す。`retry` は、何も変えずに決まった解決を返す（解決の手順 4）。消す順と中断した後の扱いは、設計書の「移しの続きと転送先のたどり方」の後の「入力を消す順」に従う。
 
 - 保存の `sent` がまだその起動を指している（外れれば `sent_changed`）
 - `sent` に `unknown_at` がある（外れれば `not_unknown`。受理が不明と決まっていない保存は、ラッパーの通常の照合に任せる）
@@ -658,7 +668,7 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 
 `accept` と `drop --sent` は、受理の証拠が無いまま、利用者の入力の唯一の保存を消す。これは共通原則の C4（戻せない操作。データの削除）に当たり、承認ゲートの外で実行する操作なので、実行の前に人へ戻す。そこで、次の契約にする。
 
-- 2 つのコマンドは `--human-approved` が無ければ保存を変えず、`needs_approval` を返す。`retry` は保存を消さないので要らない
+- 2 つのコマンドは `--human-approved` が無ければ保存を変えず、`needs_approval` を返す。`retry` は保存を消さないので不要である
 - オーガナイザーと conductor は、自分の判断で `--human-approved` を付けない。`pending show` の中身（入力の種類と本文、送った時刻、受理が不明になった理由）を判断の材料として利用者に示し、どの操作にするかを聞く。利用者が `accept` か `drop` を選んだときだけ、その回答を受けて `--human-approved` を付けて打つ
 - 利用者が端末で自分で打つときも、同じく `--human-approved` を付ける
 
@@ -690,7 +700,7 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | `lookup` | `handoff_index.py` | 新設 | `(state_dir: Path, session_id: str) -> Optional[Entry]` | 会話の ID の登録を読む |
 | `verify` | `handoff_index.py` | 新設 | `(state_dir: Path, entry: Entry, handoff_root: Path) -> Optional[str]` | I7 の 3 つ（保存先の中・名が同じ・識別子が同じ）を確かめ、文書の本文を返す。書き換えの途中で終わった登録は、`doc_lock` の中で完了か復元をしてから確かめる（下の箇条） |
 | `resume_command` | `handoff_index.py` | 新設 | `(text: str) -> Optional[str]` | 「次に実行するコマンド」のセクションの `ndf-next` のブロックの中身を返す |
-| `write_wrapper_line` | `handoff_index.py` | 新設 | `(state_dir: Path, entry: Entry, handoff_root: Path, line: str, now: str) -> str` | ロックの中で照合し、「現在地」の印の 1 行を書き換え、置き換える直前に識別子を確かめ直す。`written`・`failed`・`mismatch` を返す |
+| `write_wrapper_line` | `handoff_index.py` | 新設 | `(state_dir: Path, entry: Entry, handoff_root: Path, line: str, now: str) -> str` | ロックの中で照合し、「現在地」のマーカーの 1 行を書き換え、置き換える直前に識別子を確かめ直す。`written`・`failed`・`mismatch` を返す |
 | `transfer` | `handoff_index.py` | 新設 | `(state_dir: Path, old: str, new: str) -> bool` | 登録を新しい会話の ID へ移す |
 | `drop` | `handoff_index.py` | 新設 | `(state_dir: Path, session_id: str) -> None` | 登録を消す |
 | `sweep` | `handoff_index.py` | 新設 | `(state_dir: Path, count: int) -> int` | 古い順に `count` 件だけ見て、文書が無い登録を消す |
@@ -704,7 +714,7 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
   - 検査した本文と登録する SHA-256 を同じ版にするため、本文は 1 回だけ読み、その文字列を `check_text` と `register` の両方へ渡す。`check_file` の後にファイルを読み直して登録すると、間に書き換えられた版（検査を通っていない版）の SHA-256 を登録してしまう
   - `doc_lock` で守る範囲は、`--trim` の書き換えの前から `register` の終わりまでである。ラッパーの `write_wrapper_line` も同じ `doc_lock` を取るので、検査と登録の間にラッパーの 1 行が入ることは無い。conductor のエディタによる書き換えはロックを取らないが、登録は検査した本文の SHA-256 なので、後から書き換えた版は `verify` で一致せず、戻りに使われない
 - `write_wrapper_line`
-  - 事後条件: 文書の「現在地」に印の付いた行が 1 つだけあり、登録の `sha256` と `wrapper_at` が書き換わっている
+  - 事後条件: 文書の「現在地」にマーカーの付いた行が 1 つだけあり、登録の `sha256` と `wrapper_at` が書き換わっている
   - 手順: 文書と登録は別のファイルなので、1 回の置き換えではそろえられない。そこで、`doc_lock` の中で次の順に書く
     1. 登録の `sha256` と照合し、新しい本文を作る
     2. 登録に `next_sha256`（新しい本文の SHA-256）と `next_wrapper_at` を書く。`sha256` はまだ変えない
@@ -772,14 +782,14 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | `mark_typed` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, launch: str, transcript_offset: Optional[int], now: float) -> bool` | 端末へ送る直前に、ロックの中で `typed_at` と `transcript_offset` を書く。`sent` が `launch` を指していなければ偽で、送らない |
 | `sent_status` | `pending_input.py` | 新設 | `(state_dir: Path, p: Pending, transcript: Optional[Path]) -> str` | 上の「受理の記録が無いときの扱い」の表で、`undelivered`・`accepted`・`unknown` を返す。ラッパーと `ndf relay answer` が共有する |
 | `notify_unknown` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, launch: str, notify: Callable[[Pending], None], now: float) -> bool` | 会話のロックの中で、確かめ直し・`unknown_at`・知らせ・`answer-result.json` の `unknown`・`notified_at` を順に行う（上の「受理が不明のときの起動」の手順 1〜5）。確かめ直しが外れれば何も書かずに偽 |
-| `retry` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, sent: str, alive: Callable[[str], bool]) -> Resolution` | ロックの中で解決の 4 つの確かめ（上の「利用者とオーガナイザーが解決する操作」）を通れば、`sent` を消して送っていない状態に戻す。外れれば `sent_changed`・`not_unknown`・`accepted`・`in_use`。保存が無ければ `none`、壊れた保存なら `inconsistent`。`Resolution` は結果の状態（`status`）と、照合した本体の会話の ID（`session`。本体が無ければ `None`）の組で、`_pending` が結果 JSON にそのまま載せる |
+| `retry` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, sent: str, alive: Callable[[str], bool]) -> Resolution` | ロックの中で、まず本体の `sent` に `resolved` があるかを確かめ、あれば `sent` を消さずに、決まった解決（`accepted` か `dropped`）を返す（解決の手順 4）。無ければ、解決の 4 つの確かめ（上の「利用者とオーガナイザーが解決する操作」）を通ったときだけ、`sent` を消して送っていない状態に戻す。外れれば `sent_changed`・`not_unknown`・`accepted`・`in_use`。保存が無ければ `none`、壊れた保存なら `inconsistent`。`Resolution` は結果の状態（`status`）と、照合した本体の会話の ID（`session`。本体が無ければ `None`）の組で、`_pending` が結果 JSON にそのまま載せる |
 | `accept` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, sent: str, alive: Callable[[str], bool], human_approved: bool) -> Resolution` | `human_approved` が偽なら `needs_approval`。同じ確かめを通れば、回答なら `entered` を書いてから `settle` と同じく消す |
 | `write_accepted` | `pending_input.py` | 新設 | `(state_dir: Path, launch: str, digest: str, expected: str, now: float) -> bool` | `digest` が予定の `expected` と一致するときだけ受理の記録を書く（一致しないか、既にあれば書き換えずに偽） |
 | `accepted` | `pending_input.py` | 新設 | `(state_dir: Path, launch: str, digest: str) -> bool` | 起動の ID と SHA-256 が一致する受理の記録があるか |
 | `settle` | `pending_input.py` | 新設 | `(state_dir: Path, p: Pending) -> None` | 受理の後に、本体・`from` の元・受理の記録を消す。順と中断した後の扱いは、設計書の「入力を消す順」に従う |
-| `drop` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, alive: Callable[[str], bool], work: Optional[str] = None, sent: Optional[str] = None, human_approved: bool = False) -> Resolution` | 指定の会話の保存を消す。動いている起動が引き受けていれば `in_use`。`work` を渡したら、会話のロックの中で保存の `work` と照合し、違えば消さずに `work_mismatch` を返す。`sent` を渡したら、`human_approved` が真で、`retry` と同じ 4 つの確かめを通ったときだけ、回答なら `failed` を書いてから消す（偽なら `needs_approval`）。`sent` を渡さなくても、ロックの中で読んだ保存の `sent` に `unknown_at` があれば（受理が不明）、消さずに `needs_approval` を返す。受理が不明の保存を消せるのは、`--sent` の照合と `--human-approved` を通った `drop` だけである |
-| `drop_work` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, work: str) -> bool` | 作業の完了で、その作業のファイルを消す。`drop(…, work=work)` と同じく、ロックの中で作業を照合してから消す。受理が不明の保存（`sent` に `unknown_at` がある）は消さずにログに残し、利用者の解決か期限に任せる |
-| `sweep_expired` | `pending_input.py` | 新設 | `(state_dir: Path, now: float, days: float) -> int` | 期限を過ぎた保存と受理の記録を消す |
+| `drop` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, alive: Callable[[str], bool], work: Optional[str] = None, sent: Optional[str] = None, human_approved: bool = False) -> Resolution` | 指定の会話の保存を消す。動いている起動が引き受けていれば `in_use`。`work` を渡したら、会話のロックの中で保存の `work` と照合し、違えば消さずに `work_mismatch` を返す。`sent` を渡したら、`human_approved` が真で、`retry` と同じ 4 つの確かめを通ったときだけ、回答なら `failed` を書いてから消す（偽なら `needs_approval`）。`sent` を渡さなくても、ロックの中で読んだ保存の `sent` に `typed_at` があり `resolved` が無ければ、消さずに返す。端末へ入力を書き始めた後にラッパーが終わると、次の起動が受理を照合するまでは `typed_at` があっても `unknown_at` が無く、ここで消すと受理の証拠が無いまま利用者の入力の唯一の保存が消えるためである。`unknown_at` があれば（受理が不明）`needs_approval` を返し、人が承認した解決（`--sent` と `--human-approved` を付けた `accept`・`drop`）に任せる。`unknown_at` が無ければ `unsettled` を返し、次の起動の受理の照合に任せる。受理の証拠が無いまま入力を渡した保存を消せるのは、`--sent` の照合と `--human-approved` を通った `drop` と `accept` だけである |
+| `drop_work` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str, work: str) -> bool` | 作業の完了で、その作業のファイルを消す。`drop(…, work=work)` と同じく、ロックの中で作業を照合してから消す。端末へ入力を書き始めた後で受理が決まっていない保存（`sent` に `typed_at` があり `resolved` が無い。`unknown_at` の有無によらない）は、消さずにログに残す。`unknown_at` があれば人が承認した解決に、無ければ次の起動の受理の照合に任せる。期限の削除（`sweep_expired`）もこの保存を消さない |
+| `sweep_expired` | `pending_input.py` | 新設 | `(state_dir: Path, now: float, days: float) -> int` | 期限を過ぎた保存と受理の記録を消す。受理が決まっていない保存（`sent` があり `resolved` が無い。`unknown_at` の有無によらない）は消さない。`typed_at` の無い保存（子へ入力を渡していない）も残す点で、`drop` と `drop_work` より広い条件である。その保存の `sent.launch` の受理の記録も、期限を過ぎても消さない。受理の証拠が無いまま消せるのは、人の承認付きの `accept`・`drop` だけである |
 | `show` | `pending_input.py` | 新設 | `(state_dir: Path, session_id: str) -> Optional[Pending]` | 本文を含めて返す（`pending show` 用） |
 | `_pending` | `relay/cli.py` | 新設 | `(args: argparse.Namespace) -> int` | `pending show / accept / retry / drop` の結果 JSON を出す |
 | `_on_answer`・`_note_answer` | `wrapper_answer.py` | 変更 | シグネチャは変えない | `entered` を書くのを、会話の開始の記録ではなく `_delivered`（保留の解除と受理）で決める。受理の前に子が終わったら `failed` を書かずに保存へ残す |
@@ -806,6 +816,8 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | `accept`・`drop`（`--sent`） | 人の承認が無い | オーガナイザーか conductor が自分の判断で打った | `--human-approved` の有無 | 変えずに `needs_approval` | 結果 JSON | 利用者に `pending show` の中身を示して聞き、選ばれた操作を `--human-approved` を付けて打つ |
 | `retry`・`accept`・`drop`（`--sent`） | 使用中 | `sent` の起動の子かラッパーがまだ動いている | ロックの中で `alive` | 変えずに `in_use` | 結果 JSON | 終わってから打ち直す |
 | `retry`・`accept`・`drop`（`--sent`） | 受理が不明と決まっていない・受理の記録がある・`sent` が変わった | 見た後に状態が変わった | ロックの中での比較 | 変えずに `not_unknown`・`accepted`・`sent_changed` | 結果 JSON（`sent_changed` には本体の会話の ID） | 結果の会話の ID を `pending show` に渡して見直す |
+| `drop`（`--sent` 無し）・`drop_work` | 受理が決まっていない | 端末へ入力を書き始めた後（`typed_at` がある）にラッパーが終わり、`resolved` が無い | ロックの中で読んだ `sent` | 消さない。`unknown_at` があれば `needs_approval`、無ければ `unsettled`（`drop_work` は偽を返してログに残す） | 結果 JSON | `unsettled` は次の起動が受理を照合する。`needs_approval` は利用者に `pending show` の中身を示し、選ばれた `accept`・`retry`・`drop --sent` を打つ |
+| `retry` | 解決が決まっている | `accept`・`drop --sent` が `resolved` を書いた後に中断した | ロックの中で読んだ `resolved` | `sent` を消さず、決まった解決を返す | 結果 JSON | 決まった解決のコマンドを打ち直すと、残りの削除を終える |
 | `drop` | 作業が違う | 耐久ワークフローが一覧を読んだ後に、同じ会話へ別の作業の保存が書かれた | ロックの中での `work` の比較 | 消さずに `work_mismatch` | 結果 JSON | 別の作業の保存は、その作業の完了か期限で消える |
 | `_note_answer` | 受理の前に子が終わった | 確認の画面・起動の失敗 | 子の生き死に | 結果を書かずに保存へ残す（次の起動で渡し直す） | `ndf relay answer` は 30 秒の待ちで結果が無いと返す | 次の起動が `_sent_status` で照合してから渡し直す |
 | `_note_answer` | 受理が不明 | hook の時間切れの後、端末へ送ったが受理を確かめられない | `_sent_status`（上の「受理の記録が無いときの扱い」） | `unknown_at`・`answer-result.json` の `unknown`・`notified_at` の順に書き、保存を残す | `ndf relay answer` は受理が不明であることを返す | 利用者かオーガナイザーが `pending accept`・`retry`・`drop` で解決する |
@@ -855,7 +867,7 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | `save` | `signals.write_json`（モードを指定して書く） | `grep -n "def write_json"` | 使う |
 | `valid_session_id` | `signals.SESSION_ID_RE` | `grep -n "SESSION_ID_RE" signals.py` | 使う。UUID の形の正規表現がすでにある |
 | `merge` | `wrapper_answer` の回答の 1 行の扱い | 読む | 使えない。保存と新しい入力の重なりを扱う関数は無い |
-| `_delivered` | `signals.read_busy`（これまでの渡し済みの判定） | `wrapper_answer._note_answer` を読む | 使えない。開始の記録だけでは受理の印にならない（設計書「入力を渡し終えた」） |
+| `_delivered` | `signals.read_busy`（これまでの渡し済みの判定） | `wrapper_answer._note_answer` を読む | 使えない。開始の記録だけでは受理のマーカーにならない（設計書「入力を渡し終えた」） |
 | `Pending`・`Item`・`PendingError` | `signals.SignalError`・`signals.Background`（状態の型の作り方） | `grep -n "class .*Error\|class Background" plugins/ndf/src/ndf/domains/relay/signals.py` | 形をそろえる。保存の型はこれまで無い |
 | `open_for`・`move`・`mark_sent`・`settle`・`drop`・`drop_work`・`sweep_expired`・`show` | 渡していない入力を保存する仕組み | `grep -rn "pending" plugins/ndf/src/ndf/domains/relay/*.py` | 使えない。`relay/pending.py` と `relay.pending` の設定は、プラグインの更新を反映する再起動の前に読む「待ちを抱えた実行の一覧」（`ndf plan pending`）で、会話ごとの入力を保存しない。名前が近いので、モジュールの先頭の説明で違いを書く |
 | `write_accepted`・`accepted` | `signals.write_busy`・`read_busy`（起動の ID ごとの記録） | `grep -n "def write_busy\|def _busy_path"` | 形をそろえる。起動の ID の形の確かめは `signals.LAUNCH_ID_RE` を使う |
@@ -872,78 +884,184 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | `merge` | ほかは保存が先 | 中止が保存と新しい入力のどちらにあっても中止だけ | 同じ質問への回答で両方を送らない |
 | `move` | 手順 1〜4 で入力が 1 か所 | 各手順の後で終わらせても次の起動が続ける | 端末で `work` が `null` のまま |
 | `mark_sent`・`accepted` | 受理の記録で再送しない | 別の起動の同じ文で受理にしない | 送達の途中の起動の入力を再送しない |
-| `retry`・`accept`・`drop`（`--sent`） | `retry` で `sent` が消え、次の起動が通常の経路で送る。`accept` で回答が `entered` になってから保存が消える。`drop` で回答が `failed` になってから保存が消える | 見た後に `sent` が別の起動へ変わっていれば `sent_changed` で何もしない | `sent` の起動の子かラッパーが動いていれば `in_use`。`unknown_at` が無ければ `not_unknown`。受理の記録があれば `accepted`。どれも保存を変えない |
+| `retry`・`accept`・`drop`（`--sent`） | `retry` で `sent` が消え、次の起動が通常の経路で送る。`accept` で回答が `entered` になってから保存が消える。`drop` で回答が `failed` になってから保存が消える | 見た後に `sent` が別の起動へ変わっていれば `sent_changed` で何もしない。`resolved` を書いた後に中断した保存へ `retry` を打っても、`sent` は残り、決まった解決が返る | `sent` の起動の子かラッパーが動いていれば `in_use`。`unknown_at` が無ければ `not_unknown`。受理の記録があれば `accepted`。どれも保存を変えない |
 | `notify_unknown` | 手順 1〜5 の後に `notified_at` がある | 手順 2〜4 の後で終わらせても、次の呼び出しが手順 1 からやり直して `notified_at` まで書く | `accept` が先に `entered` を書いた後に呼ばれても、`sent` か受理の記録の確かめ直しで止まり、`unknown` で上書きしない |
 | `accept`・`drop`（`--sent`） | `--human-approved` 付きで消える | — | `--human-approved` が無いと `needs_approval` で何も変えない。形の違う会話の ID、保存先の外を指す `from` の元は、たどらず消さない |
 | `mark_typed` | 端末へ送る前に `typed_at` が書かれる | 書き終える前に終わらせると `typed_at` は無く、次の起動が未送達として渡し直す | `sent` が別の起動を指していれば書かずに送らない |
-| `drop`・`sweep_expired` | 消える | `pending_days` ちょうど | 使用中は消さない。`work` を渡した `drop` は、保存の作業が違えば消さない。会話を開く起動は全体を読まない |
+| `drop`・`sweep_expired` | 消える | `pending_days` ちょうど | 使用中は消さない。`work` を渡した `drop` は、保存の作業が違えば消さない。`--sent` 無しの `drop` と `drop_work` は、`typed_at` があり `resolved` が無い保存を消さない（`unknown_at` があれば `needs_approval`、無ければ `unsettled`）。`sweep_expired` は、期限を過ぎても受理が決まっていない保存（`sent` があり `resolved` が無いもの。`unknown_at` の有無によらない）と、その起動の受理の記録を消さない。会話を開く起動は全体を読まない |
 | `_note_answer` | 受理の記録の後に `entered` | SessionStart → 確認の画面 → 受理の順でも受理の後 | 開始の記録・確認待ちの解除だけで書かない。API キーの子は保留を送り終えるまで書かない |
 
 ## 再開の確認の画面
 
-満たす決定: 設計書「再開の確認の画面で入力を待つとき」、受け入れ条件 7
+満たす決定: 設計書「`--resume` を使う目的」「再開の確認の画面で入力を待つとき」、決定 17・18、受け入れ条件 6・7
 
-分け方の理由: 画面の印の照合（`_confirm_seen`）と、自動の選択・確認待ちの手（`_on_confirm_pick`・`_on_confirm_wait`）を `wrapper_resume` に置く。端末への送り方は、これまで API キーの子へ保留した回答を送る処理を使う。印は設定（`relay.resume-confirm`）が持ち、空なら確認の画面の扱いを入れない（設計書の表の最後の行）。実装の前の実測で印が決まらなければ、空のまま出せる。
+分け方の理由: 画面のマーカーの照合（`_confirm_seen`）と、起動の目的の決定（`_launch_purpose`）、自動の選択・確認待ちの手（`_on_confirm_pick`・`_on_confirm_wait`）、入力欄の判定（`_prompt_ready`）を `wrapper_resume` に置く。PTY の出力から今の画面を復元する部品（`ScreenView`）は、ラッパーの手から独立してテストできるように `screen_view.py` に分ける。履歴の共有の同意の記録（設計書の「履歴の共有の同意」）は、アカウントの登録簿と同じ保存先とロックを使うので `account_share.py` に置き、`ndf relay account share` から呼ぶ。端末への書き込みは、これまで API キーの子へ保留した入力を送る `_first_payout` と同じく、`sec.child.write` と描画が止まるまでの待ち（`TYPE_QUIET`）を使う。マーカー・キー・選べる選択肢は設定（`relay.resume-confirm`）が画面ごとに持ち、画面の設定が空なら、その画面の扱いを入れない（設計書の「長い会話の確認」の表の最後の行）。別アカウントの確認の設定は実測（設計書の PRD7）で入れて出す。長い会話の確認は、実装の前の実測でマーカーが決まらなければ空のまま出せる。
+
+2 画面の確認は、画面を 1 つずつ進める小さな状態の遷移として扱う。ラッパーの見回りは 1 回ごとに戻る作り（`_first_payout` と同じ）なので、キーを送って待つ間も見回りを止めない。
+
+```mermaid
+stateDiagram-v2
+    [*] --> 画面1: 1 つ目の画面の見出し（流れた字）と、復元した画面の 1 つ目の画面
+    画面1 --> 画面1: 復元した画面を確かめてキーを 1 つ送り、描き直しを待つ
+    画面1 --> 画面2: Enter の後に 2 つ目の画面の見出し（流れた字と復元した画面）
+    画面2 --> 画面2: 復元した画面を確かめてキーを 1 つ送り、描き直しを待つ
+    画面2 --> 抜けた: Enter の後に入力欄のマーカー（1 つ目の画面の見出しに戻らない）
+    画面1 --> 抜けられない: 復元した画面を確かめられない・step_seconds の間に 2 つ目の画面の見出しが出ない・子が終わる
+    画面2 --> 抜けられない: 復元した画面を確かめられない・1 つ目の画面の見出しに戻る・step_seconds の間に入力欄のマーカーが出ない・子が終わる
+    画面1 --> 手動: 利用者が端末でキーを押した
+    画面2 --> 手動: 利用者が端末でキーを押した
+```
+
+どのキーを送る前にも、復元した今の画面（`ScreenView`）で次の 3 つを確かめる。1 つでも確かめられなければ、そのキーを送らずに `_confirm_stuck`（`cause: screen_mismatch`）へ渡す。流れてきた字の見出しは引き金にだけ使い、送ってよいかの判断には使わない。会話の本文や、再描画で消えた前の画面の字に同じ文字があっても、入力欄へキーを送らないためである。
+
+1. 今の画面の見出し（`stages[].mark`）が、復元した画面の行にある
+2. 通常の入力欄のマーカー（`prompt_marks`）が、復元した画面に無い
+3. Enter を送る前だけ、選択中の行（`selected_mark`。別アカウントの確認では `❯`）の行が、選ぶ選択肢のその画面の確かめる文字（`choices[].stages[].target`）を含む
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_confirm_seen` | `wrapper_resume.py` | 新設 | `(self, sec: Section) -> Optional[str]` | 画面の末尾に印があれば、自動で選べるなら `"pick"`、利用者の判断が必要なら `"wait"` を返す |
-| `_on_confirm_pick` | `wrapper_resume.py` | 新設 | `(self, step: Step, sec: Section) -> Optional[Ended]` | 「そのまま再開する」か予約の番号を送る。予約なら一覧の識別子を確かめ、違えば `_on_confirm_wait` と同じく止める |
-| `_on_confirm_wait` | `wrapper_resume.py` | 新設 | `(self, step: Step, sec: Section) -> Optional[Ended]` | 端末のラッパーは 1 行を出して子を止めない。名前つきのラッパーは選択肢を記録し、入力を保存してから子を止め、`stalled`（`resume_confirm`）で終わる |
+| `_launch_purpose` | `wrapper_resume.py` | 新設 | `(self, req: Launch, prev_account: Optional[str]) -> str` | 起動の種類（`req.kind`）と、前のセグメントのアカウント・この起動のアカウント（登録の名前）から、設計書の「`--resume` を使う目的」の目的を返す。前のアカウントが分かり、この起動のアカウントが登録済みで、両者が違えば、手によらず `account` を返す |
+| `_confirm_seen` | `wrapper_resume.py` | 新設 | `(self, sec: Section) -> Optional[tuple[str, str, Optional[int]]]` | 起動の後に流れてきた字の中に、設定にあるどれかの確認の、1 つ目の画面の見出しがあれば、画面の種類（`another_account` か `long_session`）、`"pick"` か `"wait"`、選ぶ選択肢の番号（`"pick"` のときだけ）を返す。下の「分岐の条件と結果」の表を上の行から順に当て、最初に当たった行の結果を返す。予約（`--confirm-choice`）の照合はこの関数だけが行い、`_on_confirm_pick` は返った番号を選ぶだけにする |
+| `_on_confirm_pick` | `wrapper_resume.py` | 新設 | `(self, step: Step, sec: Section) -> Optional[Ended]` | 見回りの 1 回ごとに、上の 3 つを確かめてから、選ぶ選択肢の今の画面のキー列（`choices[番号].stages[画面の番号].keys`）の次の 1 つを送るか、描き直しか次の見出しを待つ。最後の画面のキー（Enter）の後は、その後に流れた字と復元した画面で次の見出しを照合する。最後の画面を抜けたら、保留した入力を入力欄の判定（`_prompt_ready`）へ渡し、`kind: resume_confirm` の行を書く。利用者のキーを受けたら（`sec.confirm.manual`）、キーを送らず `manual` の行を書いて終える |
+| `_on_confirm_wait` | `wrapper_resume.py` | 新設 | `(self, step: Step, sec: Section) -> Optional[Ended]` | 端末のラッパーは 1 行を出して子を止めない。名前つきのラッパーは、新しい確認待ちの ID（`wait_id`）を振り、その画面の設定の選択肢の一覧・画面の種類・子の起動先のアカウント（登録の名前と本人識別子）・共有元（会話の持ち主。記録が無ければ「不明」）とともに記録し、入力を保存してから子を止め、`stalled`（`resume_confirm`）で終わる。記録する一覧は画面から読まず設定から取る |
+| `_confirm_stuck` | `wrapper_resume.py` | 新設 | `(self, sec: Section, screen: str, stage: int, cause: str) -> Optional[Ended]` | 抜けられないときの終わり方を 1 か所にまとめる。名前つきのラッパーは入力を保存してから子を止め、`screen_unrecognized` で終わり、止まりの記録に `cause` を書く。端末のラッパーは子を止めず 1 行を出す。どちらも `kind: resume_confirm` の行（`unrecognized` と `cause`）を書く |
+| `_prompt_ready` | `wrapper_resume.py` | 新設 | `(self, sec: Section) -> Optional[bool]` | 「入力欄の判定」を 1 か所で行う。復元した画面に確認の画面が無く、入力欄のマーカーがあり、出力が `TYPE_QUIET` の間止まったら真。確認の画面が出ている間は偽で期限を止める。期限を過ぎたら `None` を返し、呼び出し元が `_confirm_stuck`（`cause: screen_mismatch`）へ渡す。保留した入力を端末へ送る経路（`_try` の `held`、`_first_payout`、`_on_confirm_pick` の後）はすべて、送る直前にこの関数を呼ぶ |
+| `ScreenView` | `screen_view.py` | 新設 | `feed(data: bytes) -> None`・`lines() -> list[str]`・`selected(mark: str) -> Optional[str]` | PTY の出力を端末のエミュレーターへ流し、今の画面の行と、選択中のマーカーで始まる行を返す。子の起動ごとに作り直し、`sec.view` に持つ。画面の本文を保存もログもしない |
+| `allowed` | `account_share.py` | 新設 | `(store: Path, src: Identity, dst: Identity) -> Optional[str]` | `history.jsonl` で、共有元と共有先の本人識別子の組（`same_identity` で照合）の最新の 1 件が `grant` なら、その `consent_id` を返す。最新が `revoke`・`invalidate`、組織 ID の欠けた識別子、読めない履歴では `None` |
+| `owner`・`begin_move`・`set_owner`・`settle_move` | `account_share.py` | 新設 | `(state_dir: Path, session_id: str) -> Owner`・`(state_dir, session_id, src: Optional[Identity], dst: Identity, launch_id: str) -> None`・`(state_dir, session_id, who: Identity, launch_id: str) -> None`・`(state_dir, session_id, launch_id: str, dst_opened: Optional[bool], alive: Callable[[str], bool]) -> Owner` | 会話ごとの持ち主の記録（`<状態の保存先>/relay/owner/<会話の ID>.json`、0600）。読み書きはすべて会話ごとのロック（同じ置き場の `<会話の ID>.lock`）の中で行う。`owner` は持ち主と移しの途中（`moving`。元と先と起動の ID）を返す。`begin_move` は確定の Enter の前に移しの途中を書く。移しの途中が既にあれば書かずに断る。`set_owner` は、新しい会話を始めた起動の後と、別アカウントの確認でコピーが成立した後に呼ぶ。移しの途中があれば、その起動の ID が自分のものと同じときだけ消して書き換える。`settle_move` は、移しの途中が残った会話を次に開いた起動が呼ぶ。移しの途中を書いた起動が `alive` で動いていれば何も変えない。終わっていれば、`dst_opened` が真（移し先のアカウントのこの起動で、その会話の受理の記録が書かれた）なら持ち主を移し先へ、偽（移し先のアカウントで別アカウントの確認が出た）なら持ち主は元のまま、それぞれ移しの途中を消す。`None`（確認の画面も会話が開いた証拠も得られない、移し先でないアカウント）なら何も変えない |
+| `approval-record` の guard | `domains/hooks/guards/approval_record.py` | 新設 | `check(ctx, svc) -> Verdict` | `AskUserQuestion` の PostToolUse。既存の `launch-answer`（`domains/hooks/guards/launch_answer.py`）と同じ形で、部品は `ndf.adapters.launch_records` を使う。`launch_records.unattended(ctx.env)` が真なら何もしない。表示された `questions` の `canonical_sha` と会話の ID が、承認の質問の記録（`relay/approval-questions.jsonl`）の行と一致し、回答が `option_labels` のどれかと同じときだけ、承認の記録（`relay/approvals.jsonl`、0600、追記だけ）に要求の ID・選ばれたラベル・承認した人（OS の利用者名）・経路（`ask:redline:C3`）・会話の ID・`tool_use_id`・時刻を `write_row` で書く。止めない |
+| `approval_question` | `account_share.py` | 新設 | `(state_dir: Path, env: Mapping[str, str], session_id: str, request_id: str, questions: list[dict[str, Any]], now: float) -> None` | `ndf relay account share` と `ndf lanes confirm` の 1 回目が、作った質問を承認の質問の記録に残す。`launch_records.unattended(env)` が真なら `Unattended` を投げ、呼び出し元は質問を作らずに断る |
+| `same_identity` | `account_share.py` | 新設 | `(a: Identity, b: Identity) -> bool` | メールアドレス（大文字小文字を区別しない）と組織 ID がどちらも空でなく一致すれば真。`account_registry.same_person` は組織が分からなければ同じとみなすので、履歴の共有には使わない |
+| `share_lock` | `account_share.py` | 新設 | `(store: Path) -> ContextManager[None]` | 共有のロック（`<保存先>/.share/share.lock`。登録名は「.」で始まらないので名前のロック `<保存先>/.locks/<名前>.lock` と重ならない）。ラッパーの確定の Enter はこのロックだけを取る |
+| `pair_locked` | `account_share.py` | 新設 | `(store: Path, src: str, dst: str) -> ContextManager[None]` | 名前のロック（`account_registry.locked`）を共有元と共有先の 2 つ、名前の順に 1 回ずつ取り、続けて `share_lock` を取る。共有元と共有先が同じ名前なら取らずに `refused` を投げる。下の公開の関数はこれを 1 回だけ取り、中の処理（名前が `_` で始まる関数）はロックを取らない |
+| `_digest`・`_version` | `account_share.py` | 新設 | `(store: Path, src: str, dst: str, op: str) -> str`・`(store: Path, src: Identity, dst: Identity) -> int` | ロックを取らない中の処理。`_digest` は登録の名前から今の登録簿の本人識別子を引き、名前・本人識別子・写る内容の説明・操作・同意の範囲と有効期間の説明から SHA-256 を求める。`_version` は `history.jsonl` のその組の件数を返す |
+| `request` | `account_share.py` | 新設 | `(store: Path, state_dir: Path, env: Mapping[str, str], session_id: str, src: str, dst: str, op: str, now: float) -> Request` | `pair_locked` の中で、期限を過ぎた要求と承認の質問・承認の記録の行を片付け、要求の ID・`_version`・`_digest`（登録の世代を含む）・作った時刻を持つ要求を `.share/requests/<要求の ID>.json`（0600）に書く。材料を本文に書いた質問（1 番目の選択肢が「承認する」）を作り、`approval_question` で残してから返す |
+| `apply` | `account_share.py` | 新設 | `(store: Path, state_dir: Path, request_id: str, now: float) -> Applied` | `pair_locked` の中で、次の順に確かめる。(1) `history.jsonl` にこの要求の ID の 1 件があれば、何も書かずにその 1 件から結果を作って返し、要求が使用済みでなければ使用済みのフラグだけを書く（履歴の追記の後、マーカーの前に中断した打ち直しも同じ結果になる）。(2) 要求が `share_request_hours` を過ぎていれば `ApprovalExpired`。(3) `relay/approvals.jsonl` にこの要求の ID の行が無いか、選ばれたラベルが「承認する」でなければ `NeedsApproval`。(4) 要求の版が `_version` と違うか、材料の識別子が `_digest` と違えば `ApprovalStale`。通れば `_append` で要求の ID を持つ 1 件を追記し（承認した人と経路は承認の記録から写す）、その後に要求へ使用済みのフラグと結果を書いて返す |
+| `apply_now` | `account_share.py` | 新設 | `(store: Path, src: str, dst: str, op: str, shown_digest: str, shown_version: int, approved_by: str, now: float) -> Applied` | 対話式の経路。`yes` の入力の後に呼ぶ。`pair_locked` を 1 回だけ取り、その中で `_digest` と `_version` を求め直して、表示した `shown_digest`・`shown_version` と両方が同じときだけ `_append`（経路 `terminal`）を呼ぶ。違えば `ApprovalStale`。`request` と `apply` は呼ばない（ロックを 2 回取らない） |
+| `_append` | `account_share.py` | 新設 | `(store: Path, entry: Mapping[str, Any]) -> str` | ロックを取らない中の処理。`history.jsonl`（0600）に 1 件を追記し、`consent_id` を返す。有効な同意と版は別に持たず、`allowed` と `_version` が履歴から求める |
+| `drop_for` | `account_share.py` | 新設 | `(store: Path, name: str) -> None` | 登録の削除と登録し直しから、その名前のロックを持ったまま呼ぶ。`share_lock` だけを取り、その名前の本人を含む組の最新が `grant` なら、無効化の 1 件（操作 `invalidate`）を `_append` で追記する |
+| `_account_share` | `cli_account.py` | 新設 | `(store: Path, args: argparse.Namespace) -> int` | `ndf relay account share`。標準入力が端末なら対話式で、`pair_locked` の中で求めた材料・`_digest`（登録の世代を含む）・`_version` を表示してロックを放し、`yes` なら表示した識別子と版を渡して `apply_now`（承認した人は OS の利用者名）を呼ぶ。それ以外なら何も書かない。端末でなければ非対話式で、`--human-approved` が無ければ `request` を呼んで要求の ID と質問（`questions`）を `needs_approval` で返す（`Unattended` なら `refused`）。`--human-approved` があれば `--request` を必須にして `apply` を呼ぶ。`ApprovalStale` は `approval_stale`、`ApprovalExpired` は `approval_expired`、`NeedsApproval` は `needs_approval` で返す |
 
+- `_launch_purpose`
+  - 事前条件: `prev_account` は `_start` が前のセグメントから渡す値。リレーハブから起動した最初のセグメントでは `_last_segment` が直前のラッパーの状態から読んだアカウント、端末のラッパーの最初のセグメントでは `None`
+  - 副作用: 無し（目的を返すだけ）
+  - 呼び出し元の `_start` が行う持ち主の記録（この関数は行わない）: `_start` は、子の起動先の登録の名前を `sec.account` に持つ。履歴の共有の同意の共有元には使わない（共有元は会話の持ち主の記録 `account_share.owner`。コピーせずに止まった起動でも持ち主は変わらない）。新しい会話を始めた起動では、子の設定ディレクトリの本人識別子で `set_owner` を呼ぶ。`--resume` の起動で移しの途中が残っていれば、その起動が移し先のアカウントのときだけ、会話が開いた証拠（この起動の ID で、その会話の入力の受理の記録が書かれた）か別アカウントの確認の画面のどちらかを得た時点で `settle_move` を呼ぶ。どちらも得られないまま子が終わるか画面を認識できなければ、`dst_opened` を `None` で渡し、持ち主を変えない。確認の画面が出なかったことだけを、コピーの成立とみなさない
+  - 事後条件: `sec.purpose` に書き、起動の行（`kind: section`）の `why` とは別に持つ（`why` は引き金だけを書く。決定 16）
+- `_confirm_seen`
+  - 事前条件: `sec.purpose` は `_launch_purpose` が書いた値。`sec.reservation` は `--confirm-choice` の起動だけが持つ予約（番号・一覧の識別子・画面の種類・共有先の登録の名前と本人識別子・回答の ID と回答の記録の共有元と共有先）
+- `_on_confirm_pick`
+  - 副作用: 子の端末への書き込み（1 回の見回りで 1 キーまで）、`sec.confirm`（画面・選択肢の番号・何番目の画面か・送ったキーの数・最後に送った時刻・最後の Enter の後の出力の始まり・`manual`・`consent_id`）の更新、`log.jsonl` への 1 行（`picked` では `consent` に、`by: relay` なら `consent_id`、`by: user` ならハブとラッパーが確かめた `answer_id`）
+  - 事前条件（別アカウントの確認でコピーを確定する 2 つ目の画面の Enter。`by: relay` と `by: user` の両方）: `share_lock` を取り、その中で次をすべて確かめたときだけ、`begin_move` で移しの途中を書き、書けたらロックを持ったまま Enter を書く。照合の相手は、`by: relay` なら同意の記録の共有元と共有先、`by: user` なら回答の記録（`answer_id` の行）の共有元と共有先である。
+    - 会話の持ち主（`owner`）が共有元と同じで、移しの途中が残っていないこと。`by: user` で回答の共有元が「不明」のときだけ、持ち主の記録が無いことを一致とみなす
+    - `by: relay` なら、同じ `consent_id` が `allowed` で有効なこと
+    - 子の設定ディレクトリの本人（メールアドレスと組織 ID）が共有先と同じこと
+    - 復元した画面の 2 つ目の画面の見出し「Copy this session to …?」から読んだ宛先のメールアドレスが共有先と同じこと。見出しから宛先を読めなければ送らない
+
+    ロックは Enter を書き終えたら放す。待つのは 1 キーの書き込みの間だけである。どれかが違えば Enter を送らず、`_on_confirm_wait` へ渡す
+  - 事後条件: 画面の種類が別アカウントの確認（`another_account`）のときだけ、最後の画面を抜けて入力欄を確かめたら、`set_owner` で会話の持ち主を共有先の本人識別子へ書き換え、移しの途中を消す。長い会話の確認（`long_session`）では、持ち主を読まず書き換えない。抜けられなかったときと確認待ちにしたときも書き換えない（移しの途中は残し、次の起動の `settle_move` で決める）
+  - 事後条件: 最後の画面を抜けるまで、保留した入力を送らない。抜けた後の入力欄の判定は「入力欄の判定」のとおり
 - `_on_confirm_wait`（名前つき）
   - 副作用: `wrapper.json` に確認待ちの記録、`pending_input.save`、子の停止
-  - 事後条件: レーンの実行枠は空いている
+  - 事後条件: レーンの実行スロットは空いている
+
+### 分岐の条件と結果
+
+`_confirm_seen` は次の表を上の行から順に当てる。予約の行を目的の行より先に置くのは、予約の起動は目的が `account` でないこと（同じアカウントで止まったレーンを起こす）が普通で、目的で判定すると利用者の選択が反映されないためである。
+
+| 順 | 画面 | 条件 | 結果 |
+| --- | --- | --- | --- |
+| 1 | どちらでも | `--confirm-choice` の起動で、画面の種類が予約と同じ。別アカウントの確認では、さらに子の起動先のアカウントの本人識別子と、復元した画面に出た共有先が、予約の共有先と同じ | `"pick"`、予約の番号。`by: user` |
+| 2 | どちらでも | `--confirm-choice` の起動で、1 の条件に当たらない（画面の種類か共有先が違う） | `"wait"`。新しい一覧・画面の種類・共有先を記録し直す |
+| 3 | 別アカウントの確認 | 目的が `account` で、会話の持ち主（`account_share.owner`）から、子が実際にログインしているアカウント（子の設定ディレクトリの `oauthAccount`。`account_dir.config_person`）への同意がある（`account_share.allowed` が `consent_id` を返す）。復元した画面の 1 つ目の画面の「Logged in as」と「Copy to … and continue」の行のメールアドレスが同意の共有先と同じ。持ち主の記録が無いか、ログイン先の組織 ID が読めなければこの行に当たらない | `"pick"`、設定の `pick_choice` の番号。`by: relay`。`consent_id` を `sec.confirm` に持つ |
+| 4 | 別アカウントの確認 | 上のどれでもない（替えていない・前のアカウントが分からない・替え先が登録済みでない・同意が無い） | `"wait"` |
+| 5 | 長い会話の確認 | 目的が設定の `pick_for` にある | `"pick"`、設定の `pick_choice` の番号。`by: relay` |
+| 6 | 長い会話の確認 | 上に当たらない | `"wait"` |
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_confirm_seen` | 印が当たらない | Claude Code の文言の変更 | 画面の照合 | `None`（これまでの無応答として扱う） | 無し | 再起動ループで止まり、作業は失われない |
-| `_on_confirm_pick` | 一覧が予約と違う | 画面の選択肢の変更 | 一覧の識別子の比較 | 送らずに止める（`resume_confirm`） | オーガナイザーへの知らせ | オーガナイザーが聞き直す |
-| `_on_confirm_pick` | `appear_seconds` の間に印が出ない | 確認が要らなくなった | 起動からの秒 | そのまま続ける | 無し | — |
-| `_on_confirm_wait` | 保存を書けない | 権限 | `OSError` | 子を止めずに端末のラッパーと同じ扱いにする | ログ | 次の見回りで再試行 |
+| `_confirm_seen` | マーカーが当たらない | Claude Code の文言の変更・設定が空の画面 | 画面の照合 | `None`。保存した入力を渡す起動は `_prompt_ready` の期限で `_confirm_stuck`（`screen_mismatch`）、それ以外の起動はこれまでの無応答の扱い（「入力欄の判定」の「確認の画面を認識できないとき」） | 保存した入力を渡す起動: `screen_unrecognized` の知らせ。それ以外: 無し | 保存した入力を渡す起動は起動し直さない。それ以外は再起動ループで止まる。どちらも作業は失われない |
+| `_launch_purpose` | 前のセグメントのアカウントが分からない | 端末のラッパーの最初のセグメント・古いラッパーの状態 | `prev_account` が `None` | `account` にしない（起動の種類の目的を返す） | 無し | 別アカウントの確認が出たら確認待ち |
+| `_on_confirm_pick` | 復元した画面で、今の画面の見出しが無い・入力欄のマーカーがある・Enter の前の選択中の行が選ぶ選択肢でない | 選択肢の並び・既定の位置の変更、見出しの文字が会話の本文に出ただけ | キーを送る前の復元した画面の照合 | キーを送らずに `_confirm_stuck`（`screen_mismatch`） | 端末: `ndf-relay:` の 1 行。名前つき: オーガナイザーへの知らせ | 版かマーカーの設定が変わるまで自動で起動し直さない。利用者の指示があれば起動し直す（下の「止まった後の再開」） |
+| `_on_confirm_pick` | 1 つ目の画面の Enter の後、`step_seconds` の間に 2 つ目の画面の見出しが出ない | 描き直しの変更 | 最後の Enter からの秒 | `_confirm_stuck`（`screen_mismatch`）。キーを送り直さない | 同上 | 同上 |
+| `_on_confirm_pick` | 2 つ目の画面の Enter の後に 1 つ目の画面の見出しが出る | 「Go Back」に当たった | 最後の Enter の後の字と復元した画面の照合 | 同上 | 同上 | 同上 |
+| `_on_confirm_pick` | 2 つ目の画面の Enter の後、`step_seconds` の間に入力欄のマーカーが出ない | 描き直しの変更 | 最後の Enter からの秒 | 同上 | 同上 | 同上 |
+| `_on_confirm_pick` | 確認の途中で子が終わる | 接続の切断・端末の状態・Claude Code の異常 | 子の終わり | `_confirm_stuck`（`child_exited`）。決定 10 の `--resume` の失敗として扱わない（確認の画面の途中の終わりなので、引継ぎ文書の戻りに入らない） | 同上 | 自動では起動し直さない。利用者の指示があれば、版や設定が変わっていなくても起動し直す |
+| `_on_confirm_pick` | キーを送った後、`step_seconds` の間に出力が無い | 子が固まった・端末の状態 | 最後に送った時刻からの秒 | `_confirm_stuck`（`no_output`） | 同上 | 同上 |
+| `_on_confirm_pick` | 利用者が端末でキーを押した | 端末のラッパーの利用者が自分で選び始めた | `_pump` が利用者の入力を子へ転送した | 以後キーを送らず、`manual` の行を書き、1 行を出す。保留した入力は `_prompt_ready` が真になってから送る | `ndf-relay:` の 1 行 | — |
+| `_confirm_seen` | 予約の画面の種類か共有先が違う | 予約の後に、決定 7 の判定が別のアカウントを選んだ・別の確認の画面が出た | 予約と子の起動先・復元した画面の比較 | 送らずに止める（`resume_confirm`）。新しい一覧・画面の種類・共有先を記録する | オーガナイザーへの知らせ | オーガナイザーが聞き直す |
+| `_on_confirm_wait`・`_on_confirm_pick` | 一覧が予約と違う | 設定の選択肢の変更 | 一覧の識別子の比較 | 送らずに止める（`resume_confirm`） | オーガナイザーへの知らせ | オーガナイザーが聞き直す |
+| `account_share.allowed` | 同意の記録を読めない | 権限・壊れたファイル | `OSError`・JSON の誤り | 同意が無いものとして扱う（確認待ち） | 確認待ちの知らせ | 利用者が `ndf relay account share` で記録し直す |
+| `_on_confirm_pick` | 2 つ目の画面の確定の Enter の前に、同意が無くなった・子のログイン先か画面の宛先が同意と違う・宛先を読めない | 取り消し・子が別のアカウントか別の組織にログインしている・画面の形の変更 | `share_lock` の中での `allowed` の読み直し、子の設定ディレクトリの本人と 2 つ目の画面の見出しの宛先の照合 | Enter を送らず `_on_confirm_wait` へ渡す。ロックを放す | 確認待ちの知らせ | 利用者が確認待ちで選ぶか、同意を記録し直す |
+| `apply` | 承認の記録が無い・「承認する」以外が選ばれた | 人に質問を出していない・人が承認しなかった | `relay/approvals.jsonl` の読み取り | 書かずに `needs_approval` | 結果 JSON | 人の会話で 1 回目から打ち直し、質問を出す |
+| `apply` | 要求の期限切れ | `share_request_hours` を過ぎた | 要求の作った時刻 | 書かずに `approval_expired` | 結果 JSON | 1 回目から打ち直す |
+| `apply`・`apply_now` | 承認の要求が古い | 人が材料を見た後に、登録名が別の本人へ付け直された・その組の記録か取り消しが先に行われた | 名前のロックと `share_lock` の中での、版と材料の識別子（`approval_digest`）の比較 | 書かずに `approval_stale` | 結果 JSON | 1 回目から打ち直し、新しい材料を人に示す |
+| `apply` | 記録の済んだ要求の打ち直し | 結果を受け取れずに打ち直した・履歴の追記の後、使用済みのフラグの前に中断した | 履歴の要求の ID | 何も書かず（マーカーが無ければマーカーだけ書く）、初めの結果を返す | 結果 JSON（初めと同じ `consent_id`） | — |
+| `_on_confirm_pick` | `appear_seconds` の間に確認の画面のマーカーが出ない（保存した入力を渡す起動で入力欄のマーカーも出ないときは、先に「入力欄の判定」で `screen_unrecognized` として止まる） | 確認が不要になった | 起動からの秒 | そのまま続ける | 無し | — |
+| `_on_confirm_wait`・`_confirm_stuck` | 保存を書けない | 権限 | `OSError` | 子を止めずに端末のラッパーと同じ扱いにする | ログ | 次の見回りで再試行 |
 
-`_on_confirm_wait` で保存を書けないときに子を止めないのは、止めると渡すはずだった入力が失われるためである（詳細設計で決めた）。
+`_on_confirm_wait` と `_confirm_stuck` で保存を書けないときに子を止めないのは、止めると渡すはずだった入力が失われるためである（詳細設計で決めた）。抜けられないときにキーを送り直さないのは、当たらなかったキー列をもう一度送ると、ずれた位置からさらに別の選択肢へ移るためである（設計書の決定 18）。利用者のキーを受けたら自動の選択をやめるのは、両方のキーが同じ画面に混ざると、決まったキー列が前提にするカーソルの位置が崩れるためである。
+
+**止まった後の再開**: `screen_unrecognized` で止まったレーンを起動し直す条件は、止まりの記録の `cause` で決める。`liveness.judge` は区分 `screen_unrecognized` に `cause` を添えて返す。`screen_mismatch` は、記録した Claude Code の版か `relay.resume-confirm` の設定の識別子が今と違えば、オーガナイザーが自動で起動し直してよい。`child_exited`・`no_output` は自動では起動し直さない。どの原因でも、利用者が再開を指示したら、オーガナイザーが `ndf relay restart <名前>` を打つ。版や設定が同じでも打ってよい。利用者の指示は、接続や端末の状態を直したことの代わりになるためである。
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `_confirm_seen` | `observe.auth_failed`・利用上限の行の照合（画面の文字で見分ける読み方） | `grep -n "def auth_failed" plugins/ndf/src/ndf/domains/relay/observe.py` | 形をそろえる。印は設定から読む |
-| `_on_confirm_pick` | `StopSteps.typed` と API キーの子への保留した入力の送り方 | `grep -n "def typed\|held" plugins/ndf/src/ndf/domains/relay/wrapper_stop.py` | 使う |
-| `_on_confirm_wait` | `_write_state`（`stalled` と止まりの原因）・子の止め方（`StopSteps._stop_child`） | `wrapper.py`・`wrapper_stop.py` を読む | 使う。止まりの原因に `resume_confirm` を足す |
+| `_confirm_seen` | `observe.plain`・`observe.limit_line`・`observe.auth_failed`（流れてきた字で見分ける読み方） | `grep -n "def plain\|def limit_line\|def auth_failed" plugins/ndf/src/ndf/domains/relay/observe.py` | 使う。見出しは字のまま流れる（PRD7）ので、引き金は `observe.plain` の字で照合する。キーを送ってよいかは `ScreenView` の復元した画面で決める。マーカーは設定から読む |
+| `_launch_purpose` | 起動の行の `kind: account`（`from`・`account`）と `Section.account` | `sed -n 736,750p plugins/ndf/src/ndf/domains/relay/wrapper.py` | 使う。元と先のアカウントは `_start` が既に持つ値で、新しく読まない |
+| `_on_confirm_pick` | `StopSteps._first_payout` の描画が止まるまでの待ち（`TYPE_QUIET` と `sec.last_output`）と `sec.child.write` | `grep -n "TYPE_QUIET\|def _first_payout" plugins/ndf/src/ndf/domains/relay/wrapper_stop.py` | 使う。キーは貼り付けの括り（`StopSteps.typed`）で包まず、生のキーのバイト列で送る。括ると Down・Enter が文字として入るためである |
+| `_on_confirm_wait`・`_confirm_stuck` | `_write_state`（`stalled` と止まりの原因）・子の止め方（`StopSteps._stop_child`） | `wrapper.py`・`wrapper_stop.py` を読む | 使う。止まりの原因に `resume_confirm`・`screen_unrecognized` を足す |
+| `ScreenView` | 端末のエミュレーターのライブラリ（`pyte` を候補） | 実装の前に `pyte` と自作の最小の解釈を比べる | 比べて決める。ライブラリを採れば `plugins/ndf/pyproject.toml` の `dependencies` に版を固定して足し、`plugins/ndf/uv.lock` と `uv.lock` を更新する |
+| `account_share` | 登録簿の保存先とロック（`account_registry.store_dir`・`write`。`same_person` は組織が分からなければ同じとみなすので使わない） | `grep -n "def store_dir\|def write\|def same_person" plugins/ndf/src/ndf/domains/relay/account_registry.py` | 使う。登録の `remove` から `drop_for` を呼ぶ |
+| 利用者のキーの検知 | `Wrapper._pump`（端末の入力を子へ転送する） | `grep -n "def _pump" plugins/ndf/src/ndf/domains/relay/wrapper.py` | 変える。`sec.confirm` があるときに利用者の入力を転送したら `sec.confirm.manual` を立てる |
 
 ### 内部のデータと定数
 
+`relay.resume-confirm` は、画面ごとに次の項目を持つ（`screens.another_account`・`screens.long_session`）。キー列は選択肢ごとに持つ。選択肢ごとに送るキーが違うので、画面に 1 つのキー列しか持たない形では、予約の番号で選んだ選択肢を送れないためである。読み込みのときに、どの選択肢も画面の数だけキー列と確かめる文字を持つことを schema で確かめ、欠けていればその画面の設定を空として扱う。
+
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| 確認の画面の印・自動で選ぶ選択肢の印 | 設定値 | `contracts/limits/relay.resume-confirm.json` | 実装の前の実測で入れる。空なら扱いを入れない |
-| 入力欄の印（`prompt_marks`） | 設定値 | 同上 | 実装の前の実測で入れる。通常の入力欄が出ているときだけ画面に出て、確認の画面では出ない文字。空では出さない（決まらなければ設計へ戻す） |
+| 画面ごとの見出しのマーカー（`stages[].mark`） | 設定値 | `contracts/limits/relay.resume-confirm.json` | 別アカウントの確認: 1 つ目の画面 `This session belongs to another account`、2 つ目の画面 `Copy this session to`（PRD7）。長い会話の確認: 実装の前の実測で入れる。空なら扱いを入れない |
+| 選択中の行のマーカー（`selected_mark`） | 設定値 | 同上 | 別アカウントの確認: `❯`（PRD7）。長い会話の確認: 実測で入れる |
+| 選べる選択肢（`choices[]`）。選択肢ごとに、示す文（`label`）と、画面ごとに送るキー（`stages[].keys`）と Enter の前に選択中の行で確かめる文字（`stages[].target`） | 設定値 | 同上 | 別アカウントの確認: 1 つ。`label` は `Copy to <今のアカウント> and continue`、1 つ目の画面は keys `["down", "down", "enter"]`・target `Copy to`、2 つ目の画面は keys `["up", "enter"]`・target `Continue`（PRD7）。確認待ちで `label` の並びを利用者に示し、画面の種類と並びから一覧の識別子を求める。予約の番号は `choices` の何番目か（1 から）。キーの名前からバイト列への対応（`down` は `ESC [ B`、`up` は `ESC [ A`、`enter` は `CR`）はコードの定数に置く |
+| 自動で選ぶ目的と選択肢（`pick_for`・`pick_choice`） | 設定値 | 同上 | 別アカウントの確認: `["account"]`・`1`（同意のある組だけ。「分岐の条件と結果」）。長い会話の確認: 実測で決める |
+| `step_seconds` | 設定値 | 同上 | 10 秒（実測していない）。キーを送ってから出力を待つ上限。各画面の最後のキー（Enter）から、次の画面の見出し（2 つ目の画面の後は入力欄のマーカー）を待つ上限にも使う |
+| 入力欄のマーカー（`prompt_marks`） | 設定値 | 同上 | 実装の前の実測で入れる。通常の入力欄が出ているときだけ画面に出て、確認の画面では出ない文字。空では出さない（決まらなければ設計へ戻す） |
 | `appear_seconds` | 設定値 | 同上 | 30 秒（実測していない） |
+| `share_request_hours` | 設定値 | 同上 | 24 時間（実測していない）。履歴の共有の承認の要求と承認の記録を残す時間。人がレッドラインの質問に答えるまでの待ちと、結果を受け取れなかったときの打ち直しに足りる長さ |
+
+描き直しの待ちに新しい値を置かないのは、キーを送った後に出力が来て、それが `TYPE_QUIET` の間止まったことで描画が終わったとみなせるためである。これまでの入力欄の描画が止まるまでの待ちと同じ判断で、待ちの値を 2 つに分けない。
+
+### ログと記録の出力
+
+`kind: resume_confirm` の行の項目は設計書の「入出力のコントラクト」の表のとおりである。書く時点は、`picked`（最後の画面を抜けた）・`waiting`（`_on_confirm_wait`）・`unrecognized`（`_confirm_stuck`）の 3 つで、1 回の確認につき 1 行にする。画面ごとに行を書かないのは、確認の途中の状態は結果を読むのに使わないためである。端末の 1 行とオーガナイザーへの知らせには、アカウントの登録の名前だけを出し、画面の文字（メールアドレスを含む）は出さない。
 
 ### 入力欄の判定
 
 保留した入力は、子の画面が通常の入力欄になったと判定できたときだけ送る。どのアカウントの種類でも、保存した入力を起動の引数に載せる例外は作らない。引数に載せると、子が入力を受け取らずに終わったことをラッパーの記録で示せず、会話の再開に失敗しただけの復旧でも受理が不明になって利用者の判断が必要になる。また、別の OS 利用者が子のコマンドラインを見られる環境では、回答や指示の本文が見えてしまう。
 
-**照合する画面**: 印は、いま表示されている画面に対して照合する。これまでの `Section.screen` は PTY の出力を追記するだけのバッファで、`observe.plain` はカーソルの移動や消去を反映しないため、確認の画面を消して入力欄を描き直した後も、確認の画面の文字が残る。そこで、PTY の出力を端末のエミュレーター（既存のライブラリ `pyte` を候補とし、実装の前に依存へ足すかを比べて決める）へ流して画面を復元し、その画面の行で照合する。利用上限や認証の失敗の照合（これまでの `observe`）は変えない。
+**照合する画面**: マーカーは、いま表示されている画面に対して照合する。これまでの `Section.screen` は PTY の出力を追記するだけのバッファで、`observe.plain` はカーソルの移動や消去を反映しないため、確認の画面を消して入力欄を描き直した後も、確認の画面の文字が残る。そこで、PTY の出力を端末のエミュレーター（既存のライブラリ `pyte` を候補とし、実装の前に依存へ足すかを比べて決める）へ流して画面を復元し、その画面の行で照合する。利用上限や認証の失敗の照合（これまでの `observe`）は変えない。確認の画面の見出し（`stages[].mark`）は、起動の後か最後の画面の Enter の後に流れてきた字（`observe.plain`）でも照合する。見出しは字のまま流れる（設計書の PRD7）ので、引き金を早く拾えるためである。ただし、流れた字は会話の本文の同じ文字も拾うので、引き金にだけ使う。キーを送ってよいか、確認の画面が出ているか・消えたか、入力欄のマーカーがあるかは、すべて復元した画面で決める。
 
-**印の条件**: 印は、確認の画面の印と同じ実測（設計書「再開の確認の画面で入力を待つとき」）で決め、`relay.resume-confirm` に置く。入力欄の印（`prompt_marks`）は、通常の入力欄のときだけ画面に出て、確認の画面では出ない文字でなければならない。実測でそのような文字が決まらなければ、実装の前に設計へ戻す（実装計画の「リスクと対処」）。確認の画面の印が空のまま出す場合でも、入力欄の印があれば、確認の画面へ入力を送ることは無い。確認の画面では入力欄の印が出ないためである。
+**マーカーの条件**: マーカーは、確認の画面のマーカーと同じ実測（設計書「再開の確認の画面で入力を待つとき」）で決め、`relay.resume-confirm` に置く。入力欄のマーカー（`prompt_marks`）は、通常の入力欄のときだけ画面に出て、確認の画面では出ない文字でなければならない。実測でそのような文字が決まらなければ、実装の前に設計へ戻す（実装計画の「リスクと対処」）。確認の画面のマーカーが空のまま出す場合でも、入力欄のマーカーがあれば、確認の画面へ入力を送ることは無い。確認の画面では入力欄のマーカーが出ないためである。
 
-**期限**: 入力欄を待つ期限は `appear_seconds` で、起動の時点から数える。確認の画面の印が出ている間は数えない。確認の画面の印が消えた時点から、`appear_seconds` を計り直す。端末の利用者が確認の画面で時間を掛けて選んでも、選んだ後の入力欄の描画を待てるようにするためである。
+**確認の画面を認識できないとき**: 確認の画面のマーカーが当たらない（設定が空の画面か、Claude Code の文言が変わった）ときの扱いは、保存した入力を渡す起動かどうかだけで決め、確認の画面の設定の有無では変えない。保存した入力を渡す起動では、入力欄のマーカーも出ないまま下の期限を過ぎ、`screen_unrecognized`（`cause: screen_mismatch`）で止まる。この判定を、これまでの無応答の起動し直しより先に当てる。保存した入力が無い起動（最初の入力を起動の引数で渡した起動と、入力の無い起動）は入力欄の判定を通らないので、これまでの無応答の扱いのままにする。前者は無応答の時間で起動し直され、繰り返せば再起動ループの検出で止まる。後者は通常の入力待ちと同じく何もしない。
+
+**期限**: 入力欄を待つ期限は `appear_seconds` で、起動の時点から数える。確認の画面のマーカーが出ている間は数えない。確認の画面のマーカーが消えた時点から、`appear_seconds` を計り直す。端末の利用者が確認の画面で時間を掛けて選んでも、選んだ後の入力欄の描画を待てるようにするためである。
 
 | 画面の様子（復元した今の画面） | 扱い |
 | --- | --- |
-| 確認の画面の印が出ている | 保留を続け、期限を止める。`_on_confirm_pick` か `_on_confirm_wait` が扱う |
-| 確認の画面の印が無く、入力欄の印があり、出力が止まった。API キーの子では払い出しも確かめた | 通常の入力欄とみなし、`mark_typed` を書いてから、保留した本文を一括で貼り付けて（ブラケットペースト）送信する。1 行ずつ打たないのは、途中の改行で送信されないためである |
+| 確認の画面のマーカーが出ている | 保留を続け、期限を止める。`_on_confirm_pick` か `_on_confirm_wait` が扱う |
+| 確認の画面のマーカーが無く、入力欄のマーカーがあり、出力が止まった。API キーの子では払い出しも確かめた | 通常の入力欄とみなし、`mark_typed` を書いてから、保留した本文を一括で貼り付けて（ブラケットペースト）送信する。1 行ずつ打たないのは、途中の改行で送信されないためである |
 | 期限の間に、上のどちらにもならない | 下の「期限を過ぎたとき」 |
 
-**期限を過ぎたとき**: 入力を送らず（`typed_at` は書かない）、同じ条件のままの起動し直しはしない。印が Claude Code の更新で変わった場合、同じ版と同じ印で起動し直しても、子の CLI の起動と待ちを繰り返すだけで判定は変わらないためである（Value 2「役に立たない繰り返しに費用を使わない」）。
+**期限を過ぎたとき**: 入力を送らず（`typed_at` は書かない）、同じ条件のままの起動し直しはしない。マーカーが Claude Code の更新で変わった場合、同じ版と同じマーカーで起動し直しても、子の CLI の起動と待ちを繰り返すだけで判定は変わらないためである（Value 2「役に立たない繰り返しに費用を使わない」）。
 
-- 名前つきのラッパーは子を止め、止まりの原因 `input_unrecognized` で終わる。保存は残す。ログには、照合した印の設定、Claude Code の版、復元した画面の末尾が入力欄の印を含まなかったことを書く。画面の本文はログに出さない
-- レーンでは、`liveness.judge` が区分 `input_unrecognized` を返し、オーガナイザーへ知らせ、実行枠を返す。オーガナイザーは、Claude Code の版か印の設定が変わるまで、そのレーンを起動し直さない。枠はほかの作業に使う（Value 5「決められた範囲の資源はできるだけ使われる」）
+- 名前つきのラッパーは子を止め、止まりの原因 `screen_unrecognized`（`cause: screen_mismatch`）で終わる。この原因は、確認の画面をマーカーどおりに抜けられないとき（`_confirm_stuck`）と共通にする。どちらも Claude Code の画面が設定のマーカーと合わない状態で、版かマーカーの設定が変わるまで起動し直しても結果が変わらず、オーガナイザーの扱いも同じためである。原因ごとの再開の条件は「止まった後の再開」のとおりである。保存は残す。ログには、照合したマーカーの設定、Claude Code の版、復元した画面の末尾が入力欄のマーカーを含まなかったことを書く。画面の本文はログに出さない
+- レーンでは、`liveness.judge` が区分 `screen_unrecognized` と `cause` を返し、オーガナイザーへ知らせ、実行スロットを返す。オーガナイザーは、Claude Code の版かマーカーの設定が変わるまで、そのレーンを自動では起動し直さない。利用者の指示があれば起動し直す。スロットはほかの作業に使う（Value 5「決められた範囲の資源はできるだけ使われる」）
 - 端末のラッパーは子を止めず、`ndf-relay:` の 1 行で、入力欄を判定できず保存した入力を送らなかったことと、`ndf relay pending show` で中身を見られることを伝える
 
 **次の起動の経路**: 期限を過ぎて止まった起動を、後で起動し直すときは、会話が成立したかで経路を決める。保存は、どちらの場合も今の場所に残す。
@@ -959,11 +1077,18 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_confirm_seen` | 印で `"pick"` か `"wait"` | 印の設定が空で `None` | 入力の無い起動で印が無ければ何もしない |
-| 入力欄の判定 | 復元した画面で、確認の画面の印が無く、入力欄の印があり出力が止まると、保留した本文を一括で貼り付けて送る | 確認の画面を描いた後に、画面を消去して入力欄を描き直す出力列を流すと、確認の画面の印が消えたと判定して送る。確認の画面を表示している間は期限を数えず、消えた時点から `appear_seconds` を計り直す | 確認の画面の印が出ている間は、出力が止まっていても送らない。確認の画面の印が空の設定でも、入力欄の印が無い確認の画面には送らない（API キーの子でも同じ）。期限を過ぎると送らず `input_unrecognized` で止まり、起動し直さない |
-| 期限を過ぎた後の次の起動 | 会話の記録があれば同じ ID で `--resume` | 会話の記録が無い新しい会話は、同じ ID を `--session-id` に渡して起動し直し、移した保存を使う | 同じ版・同じ印のまま、オーガナイザーがレーンを起動し直さない |
-| `_on_confirm_pick` | 送ってログに残す | `appear_seconds` を過ぎたらそのまま続ける | 一覧が違うと送らない |
-| `_on_confirm_wait` | 端末では子を止めず、印が消えたら会話の記録を待たずに解く。名前つきでは記録と保存の後に止める | — | 保存せずに止めない |
+| `_launch_purpose` | 前のセグメントと違う登録済みアカウントなら、手が `restart`（異常終了）でも `account` | 前のアカウントが `None` なら手の目的のまま。替え先が登録済みでなければ `account` にしない | 同じアカウントの `account` の手（見回りの確かめで替えなかった）は `account` にしない |
+| `_confirm_seen` | マーカーで画面の種類と `"pick"` か `"wait"`。別アカウントの確認は、目的が `account` で同意のある組か、予約と画面の種類・共有先が一致する `--confirm-choice` の起動のときだけ `"pick"`。同じアカウントで確認待ちから `--confirm-choice` で起動した経路（目的は `account` でない）でも `"pick"` と予約の番号を返す | マーカーの設定が空で `None`。2 つ目の画面の見出しだけが流れても 1 つ目の画面として扱わない。登録だけで同意の無い組・記録した本人識別子が今の登録簿と違う組は `"wait"` | 入力の無い起動でマーカーが無ければ何もしない。予約の後に別のアカウントで起動した子（決定 7）では、一覧の識別子が同じでも `"wait"`。コピーせずに止まった起動の後の会話では、持ち主が元のままなので、止まった起動先からの同意では `"wait"`。持ち主の記録が無い会話は `"wait"`。子の設定ディレクトリの本人（組織 ID を含む）か画面の 1 つ目の画面の共有先が同意の共有先と違えば `"wait"` |
+| `ScreenView` | 確認の画面を描いた出力列から、見出し・選択肢・選択中の行を返す | 変わった行だけを描き直す出力列（PRD7 の `ontinue`・`G Back`）でも、復元した行は欠けない | 画面を消去して入力欄を描いた後は、前の確認の画面の行を返さない |
+| `account_share` | 承認の記録がある 2 回目（`apply`）の後に `allowed` が `consent_id` を返し、履歴に承認の記録から写した承認した人・経路と、操作・要求の ID・版が残る。対話式の `apply_now` も同じ履歴を残す。取り消しと登録の `remove` で `None`。有効な同意と版は履歴の最新の 1 件から求まる | 向きが逆の組は `None`。メールアドレスが同じでも組織 ID が違うか、どちらかの組織 ID が無ければ `None`。使用済みの要求の打ち直しは初めの結果を返し、履歴も版も増えない。`share_request_hours` を過ぎた要求と承認の記録は、次の `request` か `apply` で消える。登録名 `share` のアカウントでも名前のロックと共有のロックが重ならない | 承認の記録が無ければ `needs_approval` で書かない。引数で承認した人や経路を渡すインターフェースが無い。1 回目と 2 回目の間に登録名を別の本人へ付け直すか、同じ組の記録か取り消しが先に行われると `approval_stale`。対話式で表示の後に同じことが起きても `approval_stale`。取り消しの後に以前の記録の要求を送っても同意は戻らない。再承認の後に以前の取り消しの要求を送っても新しい同意は消えない。共有元と共有先に同じ名前を渡すと `refused`。対話式の `yes` で名前のロックを 2 回取らない（ロックの待ちで止まらない）。履歴の追記の後、要求に使用済みのフラグを書く前に中断した打ち直しは、`approval_stale` でなく初めの結果を返す。`share_request_hours` を過ぎた要求では、片付けの前でも記録しない。同じ本人で登録を消して作り直すと、作り直す前の要求と対話式の表示は `approval_stale` になる |
+| `owner`・`begin_move`・`set_owner`・`settle_move` | 新しい会話の起動で持ち主が書かれ、確定の Enter の前に移しの途中が書かれ、コピーの成立で共有先へ書き換わって移しの途中が消える | 持ち主の記録が無い会話では `owner` が `None`。移しの途中を書いた起動が終わった後、移し先の起動で受理の記録があれば持ち主が先へ、移し先で確認が出れば元のまま | 確認の画面も受理の記録も無い（子が終わった・画面を認識できない）ときは持ち主も移しの途中も変えない。移しの途中を書いた起動が動いている間は、ほかの起動の `settle_move` も `set_owner` も変えない。長い会話の確認を抜けても持ち主を書き換えない |
+| `approval-record` の guard | コマンドが作った質問がそのまま出され、選択肢が選ばれると、承認の記録が 0600 で 1 行追記される | 選択肢に無い自由入力の回答では書かない | 質問のハッシュか会話の ID が要求と違う（AI が質問を書き換えた・別の会話で出した）、`unattended` の会話（計画のレーン・オーガナイザーのレーンなど）では書かない |
+| 入力欄の判定 | 復元した画面で、確認の画面のマーカーが無く、入力欄のマーカーがあり出力が止まると、保留した本文を一括で貼り付けて送る | 確認の画面を描いた後に、画面を消去して入力欄を描き直す出力列を流すと、確認の画面のマーカーが消えたと判定して送る。確認の画面を表示している間は期限を数えず、消えた時点から `appear_seconds` を計り直す | 確認の画面のマーカーが出ている間は、出力が止まっていても送らない。確認の画面のマーカーが空の設定でも、入力欄のマーカーが無い確認の画面には送らない（API キーの子でも同じ）。期限を過ぎると送らず `screen_unrecognized` で止まり、起動し直さない |
+| 期限を過ぎた後の次の起動 | 会話の記録があれば同じ ID で `--resume` | 会話の記録が無い新しい会話は、同じ ID を `--session-id` に渡して起動し直し、移した保存を使う | 同じ版・同じマーカーのまま、オーガナイザーがレーンを起動し直さない |
+| `_on_confirm_pick` | 別アカウントの確認で、1 回の見回りに 1 キーずつ、復元した画面を確かめ描き直しを待ってから Down・Down・Enter、2 つ目の画面の見出しの後に Up・Enter を送り、入力欄のマーカーの後に保留した入力を送る。`picked`・元と先のアカウントの 1 行をログに書き、画面の文字を書かない。予約の番号の選択肢のキー列を送る（選択肢が 2 つの設定で、番号ごとに違うキー列が送られる） | 1 つ目の画面の Enter の前に流れた 2 つ目の画面らしい字では次の画面へ進まない（Enter の後の字だけで照合）。`appear_seconds` を過ぎたらそのまま続ける。`--confirm-choice` では `by: user` | 流れた字に見出しがあっても、復元した画面に確認の画面が無いか入力欄のマーカーがあれば、キーも Enter も送らない。Enter の前に選択中の行が確かめる文字を含まなければ送らず `screen_mismatch`。利用者のキーを受けたら以後送らず `manual`。一覧が違うと送らない。2 つ目の画面の見出しが `step_seconds` の間に出ない・Enter の後に 1 つ目の画面の見出しに戻るときは `screen_mismatch`、確認の途中で子が終わるときは `child_exited`、キーの後に出力が無いときは `no_output` で、送り直さず `_confirm_stuck` へ渡し、子の終わりを `--resume` の失敗として扱わない。`by: relay` で、2 つ目の画面の Enter の前に取り消しが終わっていれば Enter を送らず確認待ちにする。2 つ目の画面の見出しから宛先を読めない・宛先が同意の共有先と違うときも送らない。2 つ目の画面では 1 つ目の画面の行を探さない。コピーが成立したら持ち主が共有先に書き換わる。取り消しは、ラッパーが `share_lock` を持つ間は終わらない |
+| `_confirm_stuck` | 名前つきは入力を保存してから子を止め `screen_unrecognized` と `cause`、端末は子を止めず 1 行 | — | 保存を書けなければ子を止めない |
+| `_prompt_ready` | 復元した画面に入力欄のマーカーがあり出力が止まれば真 | 確認の画面の設定が空でも、入力欄のマーカーが無ければ真にしない | 保存した入力を渡す起動で期限を過ぎたら `None`（`screen_mismatch` で止まり、無応答の起動し直しをしない）。保存した入力の無い起動では呼ばれない |
+| `_on_confirm_wait` | 端末では子を止めず、確認の画面のマーカーが消えたら、会話の記録を待たずに確認待ちを解く。名前つきでは設定の一覧・画面の種類・子の起動先のアカウントを記録し、保存の後に止める。別アカウントの確認では示す文に共有元・共有先・写る内容が載る | — | 保存せずに止めない |
 
 ## リレーハブ（`restart`・`spawn`）
 
@@ -975,12 +1100,12 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_last_segment` | `hub.py` | 新設 | `(ctx: Context, name: str) -> Optional[dict[str, Any]]` | ラッパーの状態（`wrapper.json`）から直前の会話の ID・作業の識別子・作業ごとの保存の会話・確認待ちの記録を読む |
-| `_confirm_matches` | `hub.py` | 新設 | `(seg: Mapping[str, Any], req: Mapping[str, Any]) -> bool` | 確認待ちの会話の ID・作業の識別子・一覧の識別子が引数の 3 つと一致するか |
+| `_last_segment` | `hub.py` | 新設 | `(ctx: Context, name: str) -> Optional[dict[str, Any]]` | ラッパーの状態（`wrapper.json`）から直前の会話の ID・作業の識別子・作業ごとの保存の会話・確認待ちの記録・直前のセグメントのアカウント（登録の名前。起動の目的の決定にだけ使う。履歴の共有の同意の共有元には使わず、共有元は会話の持ち主の記録から引く）を読む |
+| `_confirm_matches` | `hub.py` | 新設 | `(seg: Mapping[str, Any], req: Mapping[str, Any]) -> bool` | 確認待ちの会話の ID・作業の識別子・一覧の識別子・画面の種類・共有先のアカウントが引数（`--session`・`--work`・`--choices`・`--screen`・`--account-to`）と一致し、`--answer` の回答の ID の行が回答の記録にあって、その行の確認待ちの ID が今の確認待ちの記録の `wait_id` と同じで、会話・作業・画面の種類・一覧・選んだ番号・共有元と共有先が同じか。一致すれば、回答の ID と回答の記録の共有元と共有先を予約としてラッパーへ渡す。以前の確認待ちへの回答は、`wait_id` が違うので通らない |
 | `restart` | `hub.py` | 変更 | シグネチャは変えない | 直前の会話の ID があれば、要求の ID を振って `reopen.json`（`why: restart`）を書き、その ID をラッパーの引数に渡して起動する。`confirm_choice` があれば、`reopen.lock` の中で `_confirm_matches` を確かめ、一致したときだけ `why: confirm` で書く。要求の ID は、呼び出し元が `--request` で渡せばそれを使う（確認の予約の ID。下の「レーンの起動」） |
 | `spawn` | `hub.py` | 変更 | シグネチャは変えない | 要求の `continue_conversation` と `work` を、要求の ID ごとの `reopen.json`（`why: continue`）に書く。作業ごとの保存の会話から前の作業の会話の ID を `carried` に入れる |
 | `write_reopen`・`take_reopen` | `signals.py` | 新設 | `(directory: Path, request: str, payload: Mapping[str, Any]) -> None` / `(directory: Path, request: str) -> Optional[dict[str, Any]]` | 要求の ID のファイルだけを書く・読んで消す。ID の形は `signals.LAUNCH_ID_RE` と同じ形で確かめる |
-| `_parser`・`_spawn_flags_error` | `relay/cli.py` | 変更 | シグネチャは変えない | `spawn --continue-conversation --work`、`restart --confirm-choice --choices --session --work --request`、`pending show`、`pending drop <会話の ID> [--work <作業>] [--sent <起動の ID>]`、`pending accept <会話の ID> --sent <起動の ID> --human-approved`、`pending retry <会話の ID> --sent <起動の ID>` を足す。`pending drop` の `--sent` にも `--human-approved` を求める。`--continue-conversation` に `--work` が無ければ断る |
+| `_parser`・`_spawn_flags_error` | `relay/cli.py` | 変更 | シグネチャは変えない | `spawn --continue-conversation --work`、`restart --confirm-choice --choices --session --work --screen [--account-to] --answer [--request <予約の ID>]`、`pending show`、`pending drop <会話の ID> [--work <作業>] [--sent <起動の ID>]`、`pending accept <会話の ID> --sent <起動の ID> --human-approved`、`pending retry <会話の ID> --sent <起動の ID>` を足す。`pending drop` の `--sent` にも `--human-approved` を求める。`restart` の `--request` は省略できる。レーンからの起動（`lane/launch.py` の `confirm`）は確認の予約の ID を渡し、省略したときはハブが要求の ID を振る（`restart` の行）。`--continue-conversation` に `--work` が無ければ断る |
 | `_notice` | `relay/cli.py` | 変更 | シグネチャは変えない | `metrics.reopen` を足す |
 | `lines` | `notice.py` | 変更 | シグネチャは変えない | 位置の起動の記録（`launch.json`）の `reopen` を `Notice.reopen` に入れる |
 | `save_version`・`take_version` | `notice.py` | 新設 | `(state_dir: Path, session_id: str, before: str, after: str) -> None` / `(state_dir: Path, session_id: str) -> Optional[tuple[str, str]]` | バージョンの知らせの保存を書く・読んで消す |
@@ -1005,7 +1130,7 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `_last_segment` | `registry.write_state` と、その読み手（`listing` の `_session`） | `grep -n "def write_state\|def read_state\|def _session" plugins/ndf/src/ndf/domains/relay/registry.py plugins/ndf/src/ndf/domains/relay/hub.py` | 使う。`wrapper.json` の読み方をそろえる |
-| `_confirm_matches` | 無し | 同上 | 3 つの値の比較だけなので新しく書く |
+| `_confirm_matches` | 無し | 同上 | 照合する値は上の関数の仕様の表のとおりで、値の比較だけなので新しく書く |
 | `save_version`・`take_version` | `markers.mark`・`take`（会話ごとの小さなファイルを書いて読んで消す） | `grep -n "def mark\|def take" plugins/ndf/src/ndf/domains/relay/markers.py` | 形をそろえる。中身（前と後のバージョン）を持つので、`markers` には入れない |
 
 ### 単体テストの観点
@@ -1023,7 +1148,7 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 
 満たす決定: 決定 2・14、受け入れ条件 7、I8（確認の予約は設計書「確認待ち」）
 
-分け方の理由: 続きの起動かどうかは、2 つで決まる。これまでの `Launch.continues`（中止・回答の後の next・`/goal` の入れ直し）と、再開の指示による起動し直し（`act.recovery`）である。そこで `run.py` が、この 2 つから `--continue-conversation --work` を付ける。確認の予約は計画のステートマシンへ事象として書き、空いた枠で起動するのは `run.py` の 1 か所に置く。
+分け方の理由: 続きの起動かどうかは、2 つで決まる。これまでの `Launch.continues`（中止・回答の後の next・`/goal` の入れ直し）と、再開の指示による起動し直し（`act.recovery`）である。そこで `run.py` が、この 2 つから `--continue-conversation --work` を付ける。確認の予約は計画のステートマシンへイベントとして書き、空いたスロットで起動するのは `run.py` の 1 か所に置く。
 
 ### 関数の仕様
 
@@ -1032,15 +1157,15 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | `spawn` | `lane/launch.py` | 変更 | `(repo, plan, lane, cwd, first, run=None, work: Optional[str] = None, continue_conversation: bool = False) -> dict[str, Any]` | 引数を `_spawn_args` へ渡す |
 | `replace` | `lane/launch.py` | 変更 | `(repo, plan, lane, cwd, first, seat, work: Optional[str] = None, continue_conversation: bool = False) -> dict[str, Any]` | 同上 |
 | `_spawn_args` | `lane/launch.py` | 変更 | `(repo, plan, lane, cwd, first, own, work: Optional[str] = None, continue_conversation: bool = False) -> list[str]` | `--work`（いつも）と `--continue-conversation`（続きだけ）を足す |
-| `confirm` | `lane/launch.py` | 新設 | `(repo, plan, lane, reservation: Mapping[str, Any], run=None) -> dict[str, Any]` | `ndf relay restart <名前> --confirm-choice … --choices … --session … --work … --request <予約の ID>` を打つ |
-| `judge` | `lane/liveness.py` | 変更 | シグネチャは変えない | ラッパーの止まりの原因が `resume_confirm` なら区分 `resume_confirm`、`input_unrecognized` なら区分 `input_unrecognized` を返す（`ask_stalled` と分ける）。どちらも実行枠を返す |
+| `confirm` | `lane/launch.py` | 新設 | `(repo, plan, lane, reservation: Mapping[str, Any], run=None) -> dict[str, Any]` | `ndf relay restart <名前> --confirm-choice <番号> --choices <一覧の識別子> --session <会話の ID> --work <作業の識別子> --screen <画面の種類> [--account-to <共有先の登録の名前>] --answer <回答の ID> --request <予約の ID>` を打つ。値はすべて予約から取る |
+| `judge` | `lane/liveness.py` | 変更 | シグネチャは変えない | ラッパーの止まりの原因が `resume_confirm` なら区分 `resume_confirm`、`screen_unrecognized` なら区分 `screen_unrecognized` を返す（`ask_stalled` と分ける）。どちらも実行スロットを返す |
 | `launch_lane`・`_relaunch` | `plan/run.py` | 変更 | シグネチャは変えない | 続きの起動に `continue_conversation=True` を、すべての起動に作業の識別子（スプリントの ID か開発ループの名前）を付ける |
-| `write_confirm` | `plan/run.py` | 新設 | `(conn: Any, plan_id: str, reservation: Mapping[str, Any]) -> bool` | 予約に新しい予約の ID を振り、状態 `reserved` で計画のステートマシンへ書く。同じレーンの前の予約を置き換える |
+| `write_confirm` | `plan/run.py` | 新設 | `(conn: Any, plan_id: str, reservation: Mapping[str, Any]) -> bool` | 予約に新しい予約の ID を振り、状態 `reserved` で計画のステートマシンへ書く。予約は、確認待ちの記録から写した画面の種類と共有先（登録の名前と本人識別子）も持つ。同じレーンの前の予約を置き換える |
 | `confirm_due` | `plan/run.py` | 新設 | `(spec: dict[str, Any]) -> list[dict[str, Any]]` | 予約ごとに、起動の引き受けと結果を記録しながら `launch.confirm` を打つ（下の箇条）。予約したレーンがもう同じ確認待ちでなければ、予約を消して知らせる |
 | `drop_pending` | `plan/run.py` | 新設 | `(spec: dict[str, Any], lane_name: str, work: str) -> None` | 作業の完了で、作業ごとの保存の会話を引いて `ndf relay pending drop <会話の ID> --work <作業>` を打つ |
 | `lanes_workflow` | `plan/run.py` | 変更 | シグネチャは変えない | 1 回の判定で、ほかの起動より先に `confirm_due` を呼ぶ |
-| `_cmd_confirm` | `plan/cli.py` | 新設 | `(a: argparse.Namespace, conn: Any, repo: str) -> dict[str, Any]` | レーンが確認待ちで番号が記録にあるかを確かめ、`write_confirm` を呼ぶ |
-| `confirm` の parser | `plan/cli_parser.py` | 変更 | `ndf lanes confirm <名前> --choice <番号>` | 引数を足す |
+| `_cmd_confirm` | `plan/cli.py` | 新設 | `(a: argparse.Namespace, conn: Any, repo: str) -> dict[str, Any]` | 1 回目（`--approved` 無し）: レーンが確認待ちかを確かめ、確認待ちの記録の `wait_id`・会話・作業・画面の種類・一覧・共有元と共有先から材料の識別子を求め、それを持つ要求を作る。選択肢ごとに選ぶと会話がどうなるかと C3 の材料を書いた質問（選択肢は確認の画面の選択肢と「選ばない」）を作り、`approval_question` で残して返す。`Unattended` なら断る。2 回目（`--approved`）: 要求と同じレーンの状態のロックの中で、(1) 承認の記録から選ばれたラベルを読み（無ければ `needs_approval`）、「選ばない」なら何も書かない。(2) 今の確認待ちの記録から材料の識別子を求め直し、`wait_id` と識別子が要求と同じことを確かめる（違えば `approval_stale` で、回答の記録にも予約にも書かない）。(3) 回答の ID を求める。回答の記録（`relay/confirm-answers.jsonl`。0600 で作る）に同じ ID の行が無ければ、承認した人と経路を承認の記録から写した行を追記する。(4) その回答の ID の予約が無ければ `write_confirm` で書き、あればそのまま返す。(3) の後、(4) の前に中断しても、打ち直しで (4) が予約を書く |
+| `confirm` の parser | `plan/cli_parser.py` | 変更 | `ndf lanes confirm <名前> [--approved]` | `--approved` を足す。`--choice` は持たない（選んだ選択肢は承認の記録から読む） |
 
 - `confirm_due` の予約の扱い（耐久ワークフローの再実行で、同じ子を 2 回起動しないため）
   - 予約は予約の ID と状態（`reserved`・`launching`・`launched`・`dropped`）を持つ。状態を変える書き込みは、予約の ID が今の予約と同じときだけ行う。古い予約の結果で新しい予約を書き換えたり消したりしない
@@ -1051,13 +1176,13 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 
 `ndf lanes confirm` の `<名前>` は、レーンのラッパーの名前にする。計画は登録簿の項目の `plan` から引く。オーガナイザーへの知らせと `ndf relay restart <名前>` と同じ名前で打てるようにするためである（詳細設計で決めた）。
 
-`confirm_due` を `lanes_workflow` の中で先に呼ぶのは、利用者が判断を済ませた作業を、まだ枠を得ていない作業より先に進めるためである（設計書「確認待ち」）。本数の上限の判定はこれまでの `_free` を使い、別の数え方を作らない。
+`confirm_due` を `lanes_workflow` の中で先に呼ぶのは、利用者が判断を済ませた作業を、まだスロットを得ていない作業より先に進めるためである（設計書「確認待ち」）。本数の上限の判定はこれまでの `_free` を使い、別の数え方を作らない。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_cmd_confirm` | 確認待ちでない・番号が無い | 状態の変化・誤入力 | ラッパーの一覧の記録 | 予約せずに理由を返す | 結果 JSON | 直して打ち直す |
+| `_cmd_confirm` | 確認待ちでない・承認の記録で選ばれたラベルが今の一覧に無い | 状態の変化 | ラッパーの一覧の記録 | 予約せずに理由を返す | 結果 JSON | 直して打ち直す |
 | `confirm_due` | 空きが無い | 本数の上限 | `_free` | 起動を打たずに次の判定を待つ | 無し | 予約は残る |
 | `confirm_due` | 会話の ID か作業の識別子が予約と違う | レーンが別の作業に使われた | 起動の直前の一覧 | 起動せず予約を消し、オーガナイザーへ知らせる（`report`） | 計画の知らせ | オーガナイザーが聞き直す |
 | `confirm_due` | ハブが `precondition` で断った | 照合の間の変化 | `launch.confirm` の結果 | 同上 | 同上 | 同上 |
@@ -1086,7 +1211,7 @@ hook の時間切れでは入力が記録なしで通る。`turn` を `fail_clos
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `launch_lane` | 続きの起動に `--continue-conversation --work`、新しい作業の起動は `--work` だけ | — | 名前の一致だけで続きにしない |
-| `judge` | `resume_confirm`・`input_unrecognized` を返す | — | `ask_stalled` として返さない |
+| `judge` | `resume_confirm`・`screen_unrecognized` を返す | — | `ask_stalled` として返さない |
 | `confirm_due` | 空いた最初の判定で、ほかより先に打つ。成功で `launched` になる | 空きが無い間は打たない。`launching` で中断した後の判定は、`wrapper.json` の `request` が予約の ID と同じなら打ち直さない | 会話か作業が違えば打たずに予約を消して知らせる。古い予約の起動の結果で、後から置き換えた新しい予約を消さない |
-| `_cmd_confirm` | 予約が書かれ、2 回目で置き換わる | — | 確認待ちでない・番号が無いで予約しない |
+| `_cmd_confirm` | 1 回目は質問を返し、承認の記録がある 2 回目で予約と回答の記録が書かれる。違う回答の 2 回目で予約が置き換わる。予約は回答の ID を持つ | 同じ回答の打ち直しは、回答の記録を増やさず同じ予約を返す。回答の行を書いた後、予約を書く前に中断した打ち直しでは予約が書かれる。予約を置き換えても消しても、回答の記録は残る。回答の記録は 0600 で作られる | 確認待ちでない・承認の記録が無い・「選ばない」が選ばれたで予約しない。1 回目の後に確認待ちが新しくなった（`wait_id` が違う）か材料が変わった 2 回目は、回答の記録にも予約にも書かない。AI が答えうる会話の 1 回目は断る |
 | `drop_pending` | 作業の完了で消える。`--work` に完了した作業を渡す | レーンが別の作業を始めただけでは消さない | 消せなくても止まらない。一覧を読んだ後に同じ会話へ別の作業の保存が書かれていれば消さない |

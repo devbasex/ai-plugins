@@ -28,6 +28,7 @@ flowchart TD
   A[自プロセスの外へ書くか] -->|いいえ| B[worktree のみ分ける]
   A -->|はい| C[別プロセスが HTTP を叩くか]
   C -->|いいえ| D[保存先の実体を分ける<br/>基準から復元]
+  D -.->|DB を 1 組に保ちたい| D2[共用のストアを使い<br/>データを接頭辞で分ける]
   C -->|はい| E[叩き手がこのマシンの外か]
   E -->|いいえ| F[アプリ一式を分ける<br/>ブラウザは実行ごとに起動]
   E -->|はい| G[公開の口を 1 本だけ開く<br/>マスク済みデータで起動]
@@ -37,6 +38,7 @@ flowchart TD
 | --- | --- | --- | --- |
 | 単体（外部依存なし） | なし | worktree のファイルと依存物 | 可 |
 | データ保存先を要する | データベース・キャッシュ | 保存先の実体とアプリのプロセス | 可（メモリ上限まで） |
+| データ保存先を要する（共用のストア） | データベース・キャッシュを worktree の数によらず 1 組にする | 接頭辞で分けた DB とキー。アプリのプロセスは worktree ごと | 可（保存先のメモリは 1 組分） |
 | ブラウザを使う | 上記 + HTTP のエントリポイント + ブラウザ | アプリ一式・ブラウザ・証跡の出力先 | 可（同上） |
 | 実機・外部サービス受信 | 上記 + 外部からの到達 | 公開ホスト名と折り返し先 | 折り返しを使う検証は 1 本のみ |
 
@@ -139,6 +141,88 @@ worktree レジストリはメインディレクトリの `.ndf/var/worktree-reg
 
 保存先へ管理権限で接続するときは、資格情報をコマンドの引数に置かない。引数はプロセス一覧から
 読める。対象コンテナ自身が持つ環境変数をその場で参照する。
+
+## 共用のストアを使うテスト
+
+worktree が増えても DB とキャッシュのコンテナを 1 組に保つなら、`testenv.shared_store` を足す。DB とキャッシュは worktree のテスト環境とは別の compose プロジェクト 1 つで動かし、worktree ごとに分けるのはデータだけにする。**このモードは設定したリポジトリでだけ働く。** 書かなければ、上の「データ保存先を要するテスト」のとおり worktree ごとに一式を立てる。
+
+例（`.ndf/worktree.json`。項目の意味は [`ndf-settings.md`](ndf-settings.md) の「共用のストアを持つ」）:
+
+```json
+{
+  "version": 1,
+  "testenv": {
+    "shared_network": "example-test-net",
+    "shared_store": {
+      "project": "example-store",
+      "compose_files": ["docker/compose.store.yml"],
+      "services": ["mysql", "valkey"],
+      "prefix_env": "TEST_DB_PREFIX",
+      "drop_command": "sh scripts/drop-test-data.sh"
+    }
+  }
+}
+```
+
+流れは次のとおり。
+
+| 順 | 誰が | 何をする |
+| --- | --- | --- |
+| 1 | 人か工程 | `ndf worktree testenv store-up` で共用のストアを起動する。メインディレクトリの設定を読むので、どこから打ってもよい |
+| 2 | NDF | `env`・`up`・`test` が worktree にデータの接頭辞（`wt` と環境名の要約値 12 桁の 16 進、14 文字）を割り当て、割り当て表の行の `store_prefix` に残す。同じ worktree には同じ値が返る |
+| 3 | NDF | `test` がテストのコマンドへ、設定の `prefix_env` の名前で接頭辞を渡す。worktree の compose の定義へは `NDF_STORE_PREFIX` で渡る（`up`・`compose-env`） |
+| 4 | テスト | DB の名前とキャッシュのキーに接頭辞を付けて使う |
+| 5 | NDF | worktree を外すとき・回収・`down` が、設定の `drop_command` でその接頭辞の DB とキーだけを消す |
+
+**`test` と `up` は、走る前に共用のストアの `services` が動いているかを確かめる。** 止まっていれば走らせずに終了コード 3（`precondition`）で止まり、`summary` にプロジェクト・止まっているサービス・`shared_network`・`ndf worktree testenv store-up` が出る。worktree の環境名のプロジェクトに同じサービスが動いているときも同じに止まる（DB が worktree ごとに立つ状態へ黙って戻らないため）。
+
+**NDF が共用のストアのプロジェクトへ compose を打つのは `store-up` の起動だけである。** `down`・`stop`・`reap`・回収は worktree の環境名のプロジェクトだけを相手にする。そのため `down --volumes` は、その worktree の接頭辞のデータを消しても、共用のストアのコンテナとボリュームには届かない。
+
+### 利用先が直すこと
+
+NDF は DB の種類とテストのコードを知らない。共用のモードを設定するリポジトリは、先に次を直す。
+
+1. **テストが接頭辞を受け取り、DB の名前とキーに付ける。** `prefix_env` の環境変数を読み、DB の名前を `<接頭辞>` か `<接頭辞>_<任意>` に、キャッシュのキーを `<接頭辞>:<任意>` にする。付けないテストは、別の worktree のデータと重なる
+2. **worktree のプロジェクトで DB とキャッシュを起動しない。** テストのコマンドが `docker compose run` で依存のサービスまで起動する構成は、`--no-deps` を付けるか、worktree の定義から DB とキャッシュを外す
+3. **テンプレートの DB も接頭辞の下に置く。** マイグレーションを流したコピー元の DB は `<接頭辞>_template_<マイグレーションの要約値>` のように名付ける。外すときに一緒に消え、マイグレーションの違うブランチが互いのテンプレートを作り直し合わない。worktree ごとに 1 回、マイグレーションを流す時間がかかる
+4. **`drop_command` を書く。** メインディレクトリで `sh -c` で打たれ、`NDF_STORE_PREFIX`・`NDF_STORE_PROJECT`・設定の `prefix_env` の名前の環境変数が渡る。**0 以外で終わると消せなかったとみなし、その行は解放されない。** 次の見本は、MySQL と Valkey の接頭辞の DB とキーだけを消す
+
+   ```sh
+   #!/bin/sh
+   # scripts/drop-test-data.sh。NDF_STORE_PREFIX（wt と 12 桁の 16 進）の DB とキーだけを消す。消す対象が無くても 0 で終わる
+   set -eu
+   printf '%s' "$NDF_STORE_PREFIX" | grep -Eq '^wt[0-9a-f]{12}$' || { echo "接頭辞の形が違う" >&2; exit 1; }
+   ctr() { docker ps -q --filter "label=com.docker.compose.project=$NDF_STORE_PROJECT" --filter "label=com.docker.compose.service=$1" | head -n 1; }
+   mysql_ctr=$(ctr mysql) valkey_ctr=$(ctr valkey)
+   [ -n "$mysql_ctr" ] && [ -n "$valkey_ctr" ] || { echo "共用のストアのコンテナが見つからない" >&2; exit 1; }
+
+   # MySQL: <接頭辞> と <接頭辞>_ で始まる DB。LIKE の _ は任意の 1 文字に当たるので \_ で逃がす。資格情報はコンテナの環境変数を使う
+   docker exec -i -e PFX="$NDF_STORE_PREFIX" "$mysql_ctr" sh -s <<'SH'
+   set -eu
+   export MYSQL_PWD="$MYSQL_ROOT_PASSWORD"
+   dbs=$(mysql -uroot -N -B -e "SELECT schema_name FROM information_schema.schemata WHERE schema_name = '$PFX' OR schema_name LIKE '${PFX}\_%'")
+   for db in $dbs; do mysql -uroot -e "DROP DATABASE IF EXISTS \`$db\`"; done
+   SH
+
+   # Valkey: <接頭辞>: で始まるキー。キーが無ければ UNLINK を打たない（xargs -r）
+   docker exec -e PFX="$NDF_STORE_PREFIX" "$valkey_ctr" sh -c 'valkey-cli --scan --pattern "$PFX:*" | xargs -r valkey-cli UNLINK >/dev/null'
+   ```
+
+   見本の要点は 3 つある。**消す対象が無くても 0 で終わる**（`DROP DATABASE IF EXISTS`・キーが無ければ `UNLINK` を打たない）。回収が同じ接頭辞を 2 回消しても、`kept` にならないためである。**`LIKE` の `_` を `\_` で逃がす。** 逃がさないと `<接頭辞>_` が `<接頭辞>` + 任意の 1 文字に当たり、`<接頭辞>X…` のような別の名前まで消す。**接頭辞の形を先に確かめる。** 空や短い値で前方一致を打つと、全部の worktree のデータを消す。
+
+   資格情報をコマンドの引数に置かない。引数はプロセス一覧から読める。パスワードを付けた Valkey は、環境変数 `REDISCLI_AUTH`（`valkey-cli` が読む）に入れ、`docker exec -e REDISCLI_AUTH` と名前だけを渡す。
+
+**`drop_command` の正しさは利用先が持つ。** 条件を誤ると、ほかの worktree のデータを消す。書いたら、共用のストアへ別の接頭辞のデータを置いたうえで、接頭辞を 1 つ渡して、その接頭辞のものだけが消えることを確かめる。
+
+### 外すとき・回収・`down` で消える条件
+
+接頭辞の DB とキーを消す条件は、ボリュームを消す条件と同じである。`testenv.discard_volumes` が無し・`true`、または `down --volumes` のときに消す。`false` のときは残り、手で消す。消すときも、同じ接頭辞の未解放の行がほかにあれば、その接頭辞は消さない（同じブランチの worktree を別のパスへ作り直した場合）。
+
+消せなかったとき（共用のストアが止まっている・`drop_command` が 0 以外で終わった）、`down` は終了コード 3 で止まり、スロットを解放しない。回収は `kept` を返し、行を残す。`store-up` で共用のストアを起動した後の、次のクリーンアップでやり直す。**共用のストアが止まっている間は、worktree を外せず、スロットも空かない。**
+
+共用のストアの設定が誤っているとき（必須の項目が無い・`project` が `<リポジトリ>-wt-` で始まる・compose のプロジェクト名に使えない文字を含む）は、`store-up`・`env`・`up`・`test`・`down`・回収が止まり、`summary` にどの項目がどう違うかが出る。
+
+**共用のストアの設定は個人設定から重ねない。** `.ndf/worktree.local.json` の `testenv.shared_store` と `testenv.expose` は無視され、`ndf worktree check` の `local_ignored` に出る（[`ndf-settings.md`](ndf-settings.md)）。`drop_command` は人の操作なしで動くため、レビューを通らないファイルから差し込めないようにしている。
 
 ## ブラウザを使うテスト
 
@@ -365,6 +449,7 @@ ndf worktree --cwd <メインディレクトリ> testenv reclaim  # 結果を 1 
 | `exposed` | 公開が開いている | 残る | 自動で閉じない。`unexpose <消えた worktree のパス>` をリポジトリの中から打つと、閉じる手段をメインディレクトリで動かしてジャーナルを閉じ、次の回収で解放される |
 | `deferred` | 上限に達したか、別の回収やテストが同じ環境を処理している | 残る | 次の回収の対象である |
 | `unseen` | 見えない位置の割り当てである（メインディレクトリの外で、親のディレクトリが無いか、別のファイルシステムにある） | 残る | 自動で解放する手段は無い。別のコンテナの `/tmp` などの生きた worktree を消さないために外す。保存先をメインディレクトリと同じファイルシステムへ設定すれば起きない |
+| `kept` | 回収しなかった。理由は `reason` に載る。共用のストアの設定の誤りで回収を始めなかった場合（`merged` が返す 1 件で、`name` が `reclaim`。回収は 1 件も進めていない）と、接頭辞の DB とキーを消せなかった場合（共用のストアが止まっている・`drop_command` が 0 以外で終わった） | 残る | 設定の誤りは `reason` の項目を `.ndf/worktree.json` で直す。消せなかった場合は共用のストアを起動し（`store-up`）、`drop_command` を直す。次の回収でやり直す |
 
 コンテナが無く名前付きボリュームだけが残った環境は、ボリュームを消さずに解放する（`volumes` は `kept`）。ボリュームのラベルには
 作業ディレクトリが無く、オーナーを確かめられないためである。残ったボリュームは上のコマンドで手で消す。

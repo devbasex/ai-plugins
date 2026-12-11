@@ -84,7 +84,14 @@ def arg_index(p: argparse.ArgumentParser, required: bool) -> Any:
 
 
 def arg_args(p: argparse.ArgumentParser) -> Any:
-    return p.add_argument("--args", nargs="*", default=[])
+    return p.add_argument(
+        "--args",
+        nargs="*",
+        action="extend",
+        default=[],
+        help="行を始めるときに ndf progress new の後ろへ並べる値。ハイフンで始まる値は --args=<値> で 1 つずつ渡し、"
+        "書いた順につなぐ（例: --args=--disable --args=<工程>=<理由> --args=--carry --args=<ID>）",
+    )
 
 
 def arg_reason(p: argparse.ArgumentParser) -> Any:
@@ -101,6 +108,13 @@ def arg_sprint_id(p: argparse.ArgumentParser) -> Any:
 
 def arg_outcome(p: argparse.ArgumentParser) -> Any:
     return p.add_argument("--outcome", choices=lane.DONE_STATES, required=True)
+
+
+def arg_resumed_by(p: argparse.ArgumentParser) -> Any:
+    """`row resumed` の受領の引数（#5151 の決定 4）。待機を出る手の入力だけが渡す。`--answered` は承認ごとに 1 組ずつ繰り返し、
+    1 つの `--answered` の後に値を並べる形は受けない（`nargs` を足さない）。"""
+    p.add_argument("--act", help="待機を出る手のキー（standby_left の act）")
+    return p.add_argument("--answered", action="append", default=[], help="受け取った承認のリクエストのキー（1 件ずつ繰り返す）")
 
 
 class RowAction(StrEnum):

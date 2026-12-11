@@ -71,7 +71,7 @@ def review_values(issue: int, head: str) -> dict:
     """standard の工程「計画」・設計の PR のレビュー・単位の確かめが出す値（#3702）。`head` はレビューしたコミット。"""
     unit = {
         "kind": "unit",
-        "file": f"issues/issue-{issue}-plan.units.json",
+        "file": f"issues/{issue}/plan.units.json",
         "name": "単位",
         "order": 1,
         "merge": 1,
