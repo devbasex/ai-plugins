@@ -25,30 +25,31 @@ plugins/ndf/
     ├── checks/spec_render.py
     ├── domains/relay/{hub,tmux,registry,cli,session_env}.py
     ├── domains/relay/env_handoff.py *
-    ├── domains/release/{ndf_settings,acceptance_record}.py
+    ├── domains/release/{ndf_settings,trusted_steps,assemble,acceptance_record}.py
     ├── domains/records/{issues_entry,close_release}.py
     ├── domains/tickets/read.py
     └── progress/plan/keep.py
 ```
 
-依存の向き: `hub` → `env_handoff`・`tmux`・`registry`・`session_env` の一方向で、`env_handoff` と `tmux` は互いを読まない。`env_handoff` は `bin/env_receive.py` をファイルのパスから読み込み、受け渡しの形（ヘッダーの長さ・応答のバイト）だけを使う。`env_receive.py` は `ndf` のパッケージを読まない。`checks/spec_render.py` は `session_env` と `keep` の定数と関数を読む（`checks` は層の外にあり、今も `domains.settings` を読んでいる）。循環は無い。
+依存の向き: `hub` → `env_handoff`・`tmux`・`registry`・`session_env` の一方向で、`env_handoff` と `tmux` は互いを読まない。`env_handoff` は `bin/env_receive.py` をファイルのパスから読み込み、受け渡しの形（ヘッダーの長さ・応答のバイト）と、フレームの読み書き（`write_frame`・`read_frame`）・ディレクトリの安全の確かめ（`safe_dir`）だけを使う。`env_receive.py` は `ndf` のパッケージを読まない。`checks/spec_render.py` は `session_env` と `keep` の定数と関数を読む（`checks` は層の外にあり、今も `domains.settings` を読んでいる）。循環は無い。
 
-分け方の理由: 受け取りの側は tmux のペインで `python -I` で動き、NDF の仮想環境も `ndf` のパッケージも読めない（決定 2）。そのため、受け渡しの形は `env_receive.py` だけが持ち、送る側の `env_handoff` はそのファイルを読み込んで同じ定数を使う。こうすると、受け渡しの形を 2 か所に書かずに済む（Value 8）。tmux を打つ処理は `tmux.py` だけに置き、ソケットの受け渡しは `env_handoff.py` に分ける。tmux のテストと受け渡しのテストを、互いの偽の部品なしで書けるようにするためである。起動の順序（ソケットを作る → レーンを止める → tmux を打つ → 受け渡す → 確かめる → 片付ける）と排他は、今も起動を組み立てている `hub.py` に置く。
+分け方の理由: 受け取りの側は tmux のペインで `python -I` で動き、NDF の仮想環境も `ndf` のパッケージも読めない（決定 2）。そのため、受け渡しの形と、フレームの読み書き・ディレクトリの確かめ方は `env_receive.py` だけが持ち、送る側の `env_handoff` はそのファイルを読み込んで同じ定数と関数を使う。こうすると、受け渡しの形を 2 か所に書かずに済む（Value 8）。tmux を打つ処理は `tmux.py` だけに置き、ソケットの受け渡しは `env_handoff.py` に分ける。tmux のテストと受け渡しのテストを、互いの偽の部品なしで書けるようにするためである。起動の順序（ソケットを作る → レーンを止める → tmux を打つ → 受け渡す → 確かめる → 片付ける）と排他は、今も起動を組み立てている `hub.py` に置く。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/bin/env_receive.py` | 新設 | ペインで最初に動き、ソケットから受け取った環境で `bin/ndf` を exec する | 標準ライブラリ | モジュール | `main`・`parse_args`・`receive`・`pane_env`（新設） |
+| `plugins/ndf/bin/env_receive.py` | 新設 | ペインで最初に動き、ソケットから受け取った環境で `bin/ndf` を exec する | 標準ライブラリ | モジュール | `main`・`parse_args`・`receive`・`pane_env`・`safe_dir`・`write_frame`・`read_frame`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/env_handoff.py` | 新設 | ソケットを置くディレクトリを決め、待ち受けを作り、環境を 1 回だけ渡す | `bin/env_receive.py`（ファイル） | `Listener`・モジュール | `handoff_dir`・`open_listener`・`Listener.close`・`deliver`・`receiver_path`・`pane_command`（新設） |
-| `plugins/ndf/src/ndf/domains/relay/tmux.py` | 変更 | 所属先のソケットの絶対パスと最小の環境で tmux を打つ | `ndf.testing.slots`・`ndf.contracts.facts` | `Tmux`・`Started`・モジュール | `socket_path`・`minimal_env`・`attach_command`・`Tmux.on`・`Tmux.kill_id`・`Tmux.discard`（新設）、`Tmux.__init__`・`Tmux._run`・`Tmux.start`・`Tmux.has`（変更）、`new_session_args`（削除） |
+| `plugins/ndf/src/ndf/domains/relay/tmux.py` | 変更 | 所属先のソケットの絶対パスと最小の環境で tmux を打つ | `ndf.testing.slots`・`ndf.contracts.facts` | `Tmux`・`Started`・モジュール | `socket_path`・`socket_dir`・`minimal_env`・`attach_command`・`Tmux.on`・`Tmux.kill_marked`・`Tmux.discard`（新設）、`Tmux.__init__`・`Tmux._run`・`Tmux.start`・`Tmux.has`（変更）、`new_session_args`（削除） |
 | `plugins/ndf/src/ndf/domains/relay/hub.py` | 変更 | リクエストしたプロセスのリクエストだけを処理し、ソケットで環境を渡してレーンを起動する | `env_handoff`・`tmux`・`registry`・`session_env`・`account_registry` | `Context`・`Outcome`・モジュール | `lane_server`・`_owner_of`・`_triage`・`_settle_cleanups`・`_run_cleanup`（新設）、`submit`・`drain`・`spawn`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing`（変更） |
-| `plugins/ndf/src/ndf/domains/relay/registry.py` | 変更 | 登録簿の行の所属先と片付け中のマーカーのキーを持つ | — | モジュール | `mark_cleanup`・`clear_cleanup`・`cleanups`（新設） |
+| `plugins/ndf/src/ndf/domains/relay/registry.py` | 変更 | 登録簿の行の所属先と、起動中・片付け中のマーカーのキーを持つ | — | モジュール | `mark_cleanup`・`clear_cleanup`・`cleanups`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | `ndf relay stop` の個別の停止で、所属先のサーバーを引いてからリクエストする | `hub` | モジュール | `_stop_one`（変更）、`hub_context`（呼ぶ引数を 1 つ足すだけ） |
 | `plugins/ndf/src/ndf/domains/relay/session_env.py` | 変更 | Redmine のキーを外す行を消し、止める変数の一部を定数にする | `facts`・`account_registry` | モジュール | `child_env`・`metered_env`・`tool_env`・`with_launched_ndf`（変更）。定数 `PARTIAL_DROPS`・`SHARED_MARKS`・`RELAY_PIN`（新設） |
 | `plugins/ndf/src/ndf/__main__.py` | 変更 | 起動の直後にキーを環境から取り除く呼び出しを消す | — | モジュール | 最上位の文だけ |
 | `plugins/ndf/src/ndf/adapters/redmine.py` | 変更 | キーを使う時に環境から読む | `run_log` を読まなくなる | モジュール | `held_key`・`no_key_reason`（変更）、`take_key`・`keyed_start_hint`（削除） |
 | `plugins/ndf/src/ndf/adapters/run_log.py` | 変更 | 伏せる値を環境と表と値の形だけから作る | — | モジュール | `secret_values`（変更）、`add_secret`（削除） |
 | `plugins/ndf/src/ndf/domains/release/acceptance_record.py`・`domains/records/issues_entry.py`・`domains/records/close_release.py`・`domains/tickets/read.py` | 変更 | 停止理由の文から、ラッパーの会話向けの案内を外す | `redmine` | モジュール | 停止理由を組む関数（`keyed_start_hint` を呼ぶ 4 か所。シグネチャは変えない） |
-| `plugins/ndf/src/ndf/domains/release/ndf_settings.py` | 変更 | リリースの手順へ渡す環境を許可リストで絞る | `ndf.testing.slots`・`git` | モジュール | `release_env_allow`（新設）、`step_env`（変更） |
+| `plugins/ndf/src/ndf/domains/release/ndf_settings.py` | 変更 | リリースの手順へ渡す環境を許可リストで絞り、失敗の文で値を伏せる | `ndf.contracts.facts`・`git`・`run_log` | `EnvAllow`・モジュール | `release_env_allow`（新設）、`step_env`・`run_step`（変更） |
+| `plugins/ndf/src/ndf/domains/release/trusted_steps.py`・`domains/release/assemble.py` | 変更 | 手順を流すコミットを固定する所で許可リストを 1 回読み、各手順へ渡す | `ndf_settings` | `Trusted`・モジュール | `run_steps`・`_write`（引数を足す）、`Trusted`（フィールドを足す） |
 | `plugins/ndf/src/ndf/progress/plan/keep.py` | 変更 | 起動し直しで外す変数の規則を 1 つの関数にまとめる | `facts`・`provider_flag` | モジュール | `restart_drop_rule`（新設）、`restart_env`（変更） |
 | `plugins/ndf/src/ndf/checks/spec_render.py` | 変更 | `env.md` に「子へ渡さない変数」のセクションと、伏せる範囲の説明を足す | `session_env`・`keep`・`provider_flag` | モジュール | `withheld_rows`（新設）、`page_env`（変更） |
 | `plugins/ndf/contracts/domains/env.json` | 変更 | 列 `tmux_arg` を消し、列 `child` の説明に止めてよい 2 つの理由を書く | — | 表 | — |
@@ -68,10 +69,13 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `main` | `bin/env_receive.py` | 新設 | `main(argv: list[str], execve=os.execve, now=time.time) -> int` | 引数を読み、環境を受け取れたときだけ `execve` を呼ぶ。受け取れなければ理由を標準エラーへ出して終わる |
 | `parse_args` | `bin/env_receive.py` | 新設 | `parse_args(argv: list[str]) -> Args` | `<ソケット> <期限の時刻> -- <コマンド…>` を読み、コマンドの `--name` の次の値をレーンの名前にする |
-| `receive` | `bin/env_receive.py` | 新設 | `receive(args: Args, now: Callable[[], float], connect: Callable[[], socket.socket]) -> dict[str, str]` | 名前を送り、環境を受け取り、受け取り済みの応答を返し、起動の許可を待つ |
+| `receive` | `bin/env_receive.py` | 新設 | `receive(args: Args, now: Callable[[], float], connect: Callable[[], socket.socket]) -> dict[str, str]` | ソケットを置いたディレクトリとソケットのファイルが自分の権限に属することを確かめてから接続し、名前のフレームを送り、環境のフレームを受け取り、受け取り済みの応答を返し、起動の許可を待つ |
+| `safe_dir` | `bin/env_receive.py` | 新設 | `safe_dir(path: Path, uid: int) -> Optional[str]` | `path` が絶対パスで、祖先も含めて別の利用者が差し替えられないディレクトリかを確かめる（下の規則）。安全なら None、そうでなければ理由 |
+| `write_frame` | `bin/env_receive.py` | 新設 | `write_frame(sock: socket.socket, body: bytes, deadline: float, now: Callable[[], float]) -> None` | 長さのヘッダーと本体を、全部送り終えるまで送る |
+| `read_frame` | `bin/env_receive.py` | 新設 | `read_frame(sock: socket.socket, limit: int, deadline: float, now: Callable[[], float]) -> bytes` | 長さのヘッダーを読み、`limit` 以下なら、宣言した長さを全部受け取るまで読む |
 | `pane_env` | `bin/env_receive.py` | 新設 | `pane_env(received: Mapping[str, str], own: Mapping[str, str]) -> dict[str, str]` | 受け取った環境に、tmux がペインに入れる 6 つの変数（`TMUX_VARS`）を `own` から足す |
 
-`Args` は `NamedTuple(socket: str, deadline: float, command: list[str], name: str)` とする。
+`Args` は `NamedTuple(socket: str, deadline: float, command: list[str], name: str)` とする。`HandoffBroken` は、フレームを読み書きできないことを表す `env_receive.py` の例外である。
 
 - `main`
   - 事前条件: 引数は `env_handoff.pane_command` が組んだ形である
@@ -79,17 +83,32 @@ plugins/ndf/
   - 副作用: Unix ソケットへの接続、標準エラーへの出力、`os.execve`
 - `receive`
   - 事前条件: `args.deadline` は UNIX 時刻である
-  - 事後条件: 返した辞書は、名前と値がどちらも文字列の組だけからなる
+  - 事後条件: 返した辞書は、名前と値がどちらも文字列の組だけからなる。接続の前に、`safe_dir(<ソケットのディレクトリ>, os.getuid())` が None で、ソケットのファイルを `lstat` で読んだ結果がソケットの種類で所有者が自分であることを確かめている。どちらかに当たらなければ接続しない
   - 副作用: ソケットの読み書き。操作ごとに、期限までの残りの時間をタイムアウトにする
+- `read_frame`・`write_frame`
+  - 事後条件: `read_frame` は、宣言した長さのバイト列をちょうど返す。ストリームでは 1 回の送信と 1 回の読み取りが対応しないので、ヘッダーも本体も、足りなければ読み足す
+  - 異常: 読み終える前に相手が切った（長さ 0 の読み取り）・宣言した長さが `limit` を超える・期限を過ぎた、のどれでも `HandoffBroken` を上げる
+
+受け渡しの順と各フレームの形は次のとおりである。受け取りの側と送る側は、どちらもこの表のとおりに読み書きする。
+
+| 順 | 向き | 形 | 上限 |
+| --- | --- | --- | --- |
+| 1 | 受け取り → 送る側 | 名前のフレーム: 4 バイトの長さ（ビッグエンディアンの符号なし整数）と、レーンの名前の UTF-8。空の名前と、UTF-8 として読めないバイト列は形の違いとする | `NAME_BYTES_MAX` |
+| 2 | 送る側 → 受け取り | 環境のフレーム: 同じ長さのヘッダーと、名前と値の文字列の組だけからなる JSON の UTF-8 | `FRAME_BYTES` |
+| 3 | 受け取り → 送る側 | `ACK` の 1 バイト | 1 |
+| 4 | 送る側 → 受け取り | `GO` の 1 バイト | 1 |
+
+`safe_dir` の規則: `path` は絶対パスでなければならない。`/` から順に各要素を `lstat` で確かめる。各ディレクトリは、所有者が root か `uid` で、グループかほかの利用者が書き込めるならスティッキービットを持つ（`/tmp` など）。シンボリックリンクの要素は、所有者が root か `uid` で、置かれたディレクトリがこの規則を満たすときだけ辿り、辿った先も同じ規則で確かめる（macOS の `/tmp` → `/private/tmp`）。最後のディレクトリは、シンボリックリンクでなく、所有者が `uid` で、権限が `0700` である。この規則は、送る側の `handoff_dir` と受け取りの側の `receive` が同じ関数で使う。別の利用者が祖先を書き換えられると、最後のディレクトリだけを確かめても、確かめた後にパスを差し替えられるためである。
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `parse_args` | 引数の形が違う | `--` が無い・期限が数でない・`--name` が無い | `parse_args` | 止める | 標準エラーに「env_receive: 引数の形が違う」、終了コード 2 | 無し。リクエストした側が期限切れで片付ける |
+| `receive` | 接続先を信頼できない | ソケットのディレクトリかその祖先が `safe_dir` の規則に当たらない・ソケットのファイルがソケットでないか所有者が違う | 接続の前の `safe_dir` と `lstat` | 止める（中止）。接続しない | 標準エラーに理由、終了コード 1。値は出さない | 無し。再実行しない（ペインごと終わる） |
 | `receive` | 接続できない | ソケットが消えた・権限が違う | `connect` | 止める（中止） | 標準エラーに理由、終了コード 1。値は出さない | 無し。再実行しない（ペインごと終わる） |
 | `receive` | 期限 D（決定 2 の「待つ期限」の起動の期限）を過ぎた | 送る側が遅い・止まった | 各操作の前の残り時間の計算と `socket.timeout` | 止める（中止） | 同上 | 同上 |
-| `receive` | 許可の前に切断された | 送る側が名前の不一致・期限切れで閉じた | 長さ 0 の読み取り | 止める（中止） | 同上 | 同上 |
+| `receive` | 許可の前に切断された | 送る側が名前の不一致・期限切れで閉じた。ヘッダーか本体の途中で切れた場合も含む | `read_frame` の長さ 0 の読み取り | 止める（中止） | 同上 | 同上 |
 | `receive` | 受け取った内容が環境の形でない | 長さが上限 `FRAME_BYTES` を超える・JSON でない・文字列でない値 | 長さの読み取りと JSON の検査 | 止める（中止） | 同上 | 同上 |
 | `main` | exec に失敗した | `bin/ndf` が無い・実行できない | `os.execve` の `OSError` | 止める | 標準エラーに理由、終了コード 1 | 無し。リクエストした側の起動の確認（`_confirm`）が失敗として片付ける |
 
@@ -101,11 +120,12 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `HEADER_BYTES` | 定数 | `bin/env_receive.py` | 4（長さを表すビッグエンディアンの符号なし整数） |
 | `FRAME_BYTES` | 定数 | `bin/env_receive.py` | 4 MiB（exec に渡せる引数と環境の合計の上限 `ARG_MAX` より大きい値。手元の Linux では `getconf ARG_MAX` が 2,097,152 バイトだった。2026-12-11 に確かめた） |
+| `NAME_BYTES_MAX` | 定数 | `bin/env_receive.py` | 1024（名前のフレームの本体の上限。レーンの名前はこれより短い） |
 | `ACK` | 定数 | `bin/env_receive.py` | `b"\x06"`（受け取り済み） |
 | `GO` | 定数 | `bin/env_receive.py` | `b"\x01"`（起動の許可） |
 | `TMUX_VARS` | 定数 | `bin/env_receive.py` | `TERM`・`COLORTERM`・`TERM_PROGRAM`・`TERM_PROGRAM_VERSION`・`TMUX`・`TMUX_PANE` |
 
-受け渡しの形の定数は、このファイルだけが持つ。送る側の `env_handoff` は、このファイルを読み込んで同じ定数を使う。
+受け渡しの形の定数と、`write_frame`・`read_frame`・`safe_dir` は、このファイルだけが持つ。送る側の `env_handoff` は、このファイルを読み込んで同じ定数と関数を使う。
 
 ### ログと記録の出力
 
@@ -127,7 +147,9 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `parse_args` | 決定 2 の形の引数から、ソケット・期限・コマンド・名前を読む | `--name` が最後の要素のとき | `--` が無い・期限が数でない・`--name` が無いと終了コード 2 |
-| `receive` | 名前を送り、環境を受け取り、`ACK` を返し、`GO` を受けて辞書を返す | 期限ちょうどの時刻（過ぎたとみなして中止する） | 接続の失敗・期限切れ・許可の前の切断・`ACK` を返しただけで `GO` が来ない・長さが `FRAME_BYTES` を超える・文字列でない値、のどれでも中止する。許可の後の切断では辞書を返す |
+| `receive` | 名前を送り、環境を受け取り、`ACK` を返し、`GO` を受けて辞書を返す | 期限ちょうどの時刻（過ぎたとみなして中止する） | 接続の失敗・期限切れ・許可の前の切断・`ACK` を返しただけで `GO` が来ない・長さが `FRAME_BYTES` を超える・文字列でない値、のどれでも中止する。ソケットのディレクトリの祖先がほかの利用者の書き込めるスティッキーでないディレクトリのとき・ソケットのファイルの所有者が違うときは、接続しない。許可の後の切断では辞書を返す |
+| `read_frame`・`write_frame` | 送った名前と環境が、そのまま読める | 送る側がヘッダーと本体を 1 バイトずつ分けて送っても、同じバイト列が読める。名前がちょうど `NAME_BYTES_MAX` バイト | ヘッダーの途中・本体の途中で切れると `HandoffBroken`。`NAME_BYTES_MAX` を 1 バイト超える名前・UTF-8 でない名前・空の名前は形の違い |
+| `safe_dir` | 自分が所有する `0700` のディレクトリで None | スティッキービットを持つ誰でも書ける祖先（`/tmp`）は通す。root が所有するシンボリックリンクの祖先は辿る | 相対パス・スティッキーでない誰でも書ける祖先・ほかの利用者が所有する祖先・最後のディレクトリがシンボリックリンク・所有者の違い・`0700` でない権限で理由を返す |
 | `pane_env` | `REDMINE_API_KEY` と `UV_NO_SYNC` を持つ tmux の環境の下で、キーを持たないリクエスト元の環境を受け取ると、結果はリクエスト元の環境と `TMUX_VARS` だけになる（受け入れ条件 14） | `own` に `TMUX_VARS` の一部が無いとき、無い変数は足さない | 無し |
 | `main` | 受け取れたときだけ、偽の `execve` が 1 回呼ばれる | 無し | 受け取れないとき、偽の `execve` が呼ばれない |
 
@@ -141,20 +163,20 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `handoff_dir` | `domains/relay/env_handoff.py` | 新設 | `handoff_dir(environ: Mapping[str, str], uid: int) -> Path` | `XDG_RUNTIME_DIR` が使えればその下の `ndf-handoff/` を、無ければ `/tmp/ndf-handoff-<uid>/` を、権限 `0700` で作って確かめる |
+| `handoff_dir` | `domains/relay/env_handoff.py` | 新設 | `handoff_dir(environ: Mapping[str, str], uid: int) -> Path` | `XDG_RUNTIME_DIR` が絶対パスで、`env_receive.safe_dir` の規則を満たせば、その下の `ndf-handoff/` を使う。満たさなければ `/tmp/ndf-handoff-<uid>/` を使う。選んだディレクトリを権限 `0700` で作り、`safe_dir` で祖先まで確かめる |
 | `open_listener` | 同上 | 新設 | `open_listener(environ: Mapping[str, str]) -> Listener` | 無作為の名前でソケットを作り、待ち受けを始める |
 | `Listener.close` | 同上 | 新設 | `close(self) -> None` | 待ち受けを閉じてソケットのファイルを消す。2 回呼んでもよい |
-| `deliver` | 同上 | 新設 | `deliver(listener: Listener, name: str, env: Mapping[str, str], deadline: float, clock: Callable[[], float]) -> Delivered` | 接続を待ち、名前が一致したときだけ環境を送り、受け取り済みの応答を期限の前に読めたときだけ起動の許可を送る |
+| `deliver` | 同上 | 新設 | `deliver(listener: Listener, name: str, env: Mapping[str, str], deadline: float, clock: Callable[[], float]) -> Delivered` | 接続を待ち、`read_frame` で読んだ名前のフレームが一致したときだけ環境のフレームを `write_frame` で送り、受け取り済みの応答を期限の前に読めたときだけ起動の許可を送る |
 | `receiver_path` | 同上 | 新設 | `receiver_path(plugin_root: Path) -> Path` | `<プラグイン>/bin/env_receive.py` のパス |
 | `pane_command` | 同上 | 新設 | `pane_command(plugin_root: Path, listener: Listener, deadline: float, name: str, args: Sequence[str]) -> list[str]` | `<リクエスト元の Python> -I <受け取り> <ソケット> <期限> -- <プラグイン>/bin/ndf relay run --name <名前> -- <引数…>` を返す |
 
 `Listener` は `dataclass(path: Path, sock: socket.socket)`、`Delivered` は `NamedTuple(ok: bool, reason: str)` とする。
 
 - `handoff_dir`
-  - 事後条件: 返したディレクトリはシンボリックリンクでなく、所有者が `uid` で、権限が `0700` である
-  - 副作用: ディレクトリの作成（`os.mkdir(..., 0o700)`）と `os.lstat`
+  - 事後条件: 返したディレクトリについて `env_receive.safe_dir(<ディレクトリ>, uid)` が None である。つまり、絶対パスで、祖先を別の利用者が差し替えられず、最後のディレクトリはシンボリックリンクでなく、所有者が `uid` で、権限が `0700` である。`XDG_RUNTIME_DIR` が相対パスか、それ自身か祖先が規則に当たらなければ、`/tmp` の側を使う。`/tmp` の側も当たらなければ `HandoffError` で、安全を確かめられない保存先は使わない
+  - 副作用: ディレクトリの作成（`os.mkdir(..., 0o700)`）と、祖先ごとの `os.lstat`
 - `open_listener`
-  - 事後条件: `path` のバイト数が `SUN_PATH_BYTES` 以下で、`sock` は待ち受けを始めている
+  - 事後条件: `path` のバイト数が `SUN_PATH_BYTES` 以下で、`sock` は待ち受けを始めている。上限は終端の NUL の 1 バイトを除いた長さである
   - 副作用: ソケットのファイルの作成
 - `deliver`
   - 事前条件: `listener` は待ち受けを始めている。`deadline` は `new-session` の直前に決めた期限 D（UNIX 時刻）である
@@ -165,11 +187,11 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `handoff_dir` | ディレクトリを使えない | シンボリックリンクである・所有者が違う・権限が `0700` でない・作れない | `os.lstat` と `os.mkdir` | 呼び出し元へ返す（`HandoffError`） | リレーハブの結果に「受け渡しのディレクトリ <パス> を使えない: <理由>」、原因の種類 `precondition`。`ndf relay` の終了コードは今の `precondition` と同じ | レーンを止める前に返るので、後始末は無い。ディレクトリを直せば再実行できる |
-| `open_listener` | ソケットのパスが長すぎる | `XDG_RUNTIME_DIR` が深い | パスのバイト数の比較 | 呼び出し元へ返す（`HandoffError`） | 同上（「ソケットのパスが <n> バイトで、上限 104 バイトを超える」） | 同上 |
+| `handoff_dir` | ディレクトリを使えない | `XDG_RUNTIME_DIR` の側も `/tmp` の側も `safe_dir` の規則に当たらない（祖先を別の利用者が書き換えられる・シンボリックリンクである・所有者が違う・権限が `0700` でない）・作れない | `safe_dir` と `os.mkdir` | 呼び出し元へ返す（`HandoffError`） | リレーハブの結果に「受け渡しのディレクトリ <パス> を使えない: <理由>」、原因の種類 `precondition`。`ndf relay` の終了コードは今の `precondition` と同じ | レーンを止める前に返るので、後始末は無い。ディレクトリを直せば再実行できる |
+| `open_listener` | ソケットのパスが長すぎる | `XDG_RUNTIME_DIR` が深い | パスのバイト数の比較 | 呼び出し元へ返す（`HandoffError`） | 同上（「ソケットのパスが <n> バイトで、上限 103 バイトを超える」） | 同上 |
 | `open_listener` | ソケットを作れない | 名前の衝突・空きが無い | `bind` の `OSError` | 呼び出し元へ返す（`HandoffError`） | 同上 | 同上 |
 | `deliver` | 接続が来ない | 受け取りの側が起動しない・期限切れ | `accept` の `socket.timeout` | 呼び出し元へ返す（`Delivered(False, …)`） | リレーハブの結果に「<名前> へ環境を渡せない: <理由>」、原因の種類 `precondition` | 呼び出し元（`hub._launch`）が決定 2 の順に片付ける。リクエストし直せば再実行できる |
-| `deliver` | 名前が違う | 別のレーンの受け取りが接続した | 名前の比較 | 呼び出し元へ返す | 同上 | 同上 |
+| `deliver` | 名前が違う・名前のフレームの形が違う | 別のレーンの受け取りが接続した・名前が `NAME_BYTES_MAX` を超えるか UTF-8 でない・フレームの途中で切れた | `read_frame` と名前の比較 | 呼び出し元へ返す | 同上 | 同上 |
 | `deliver` | 受け取り済みの応答が期限の後に届いた・届かない | 受け取りの側が遅い・切れた | 応答を読んだ後の時刻の比較 | 起動の許可を送らずに呼び出し元へ返す | 同上 | 同上 |
 | `Listener.close` | ソケットのファイルが既に無い | 2 回目の呼び出し | `unlink(missing_ok=True)` | 既定値で続ける | 無し | 何度呼んでもよい |
 
@@ -177,9 +199,9 @@ plugins/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `SUN_PATH_BYTES` | 定数 | `domains/relay/env_handoff.py` | 104（macOS の `sun_path` の大きさ。Linux の 108 より小さいほうに合わせる） |
+| `SUN_PATH_BYTES` | 定数 | `domains/relay/env_handoff.py` | 103（パス自体のバイト数の上限。macOS の `sun_path` は 104 バイトで、終端の NUL に 1 バイトが要る。Python はファイルシステム上のパスの長さが `sun_path` の大きさ以上だと `OSError` にする（[CPython の Unix ソケットのアドレスの処理](https://github.com/python/cpython/blob/3.13/Modules/socketmodule.c#L1693-L1706)）。Linux の 108 バイトより小さいほうに合わせる） |
 | `NAME_BYTES` | 定数 | 同上 | 4（ソケットの名前の無作為の部分のバイト数。16 進数で 8 桁） |
-| 受け渡しの形（`HEADER_BYTES`・`FRAME_BYTES`・`ACK`・`GO`） | 定数 | `bin/env_receive.py`（ここには置かない） | 上の「環境の受け取り」のとおり |
+| 受け渡しの形（`HEADER_BYTES`・`NAME_BYTES_MAX`・`FRAME_BYTES`・`ACK`・`GO`）と `write_frame`・`read_frame`・`safe_dir` | 定数と関数 | `bin/env_receive.py`（ここには置かない） | 上の「環境の受け取り」のとおり |
 
 ### 既存の部品の再利用
 
@@ -195,9 +217,9 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `handoff_dir` | `XDG_RUNTIME_DIR` が所有者・`0700` なら、その下を返す。無ければ `/tmp/ndf-handoff-<uid>/` を返す | `XDG_RUNTIME_DIR` の権限が `0700` でないときは `/tmp` へ移る | シンボリックリンク・所有者の違い・権限の違いで `HandoffError` |
-| `open_listener` | 作ったソケットに接続できる | パスがちょうど 104 バイトなら作れる | 105 バイトで `HandoffError`。ディレクトリが使えないと `HandoffError` |
-| `deliver` | `socketpair` で受け取りの `receive` と組み、同じ環境が届き、`ok` が真になる | 応答を期限ちょうどの時刻に読んだら許可を送らない | 名前の違い・接続が来ない・期限の後の応答で、許可を送らずに偽を返す。どの操作でも、操作のタイムアウトは期限までの残りの時間を超えない |
+| `handoff_dir` | `XDG_RUNTIME_DIR` が所有者・`0700` で、祖先も規則を満たすなら、その下を返す。無ければ `/tmp/ndf-handoff-<uid>/` を返す | `XDG_RUNTIME_DIR` の権限が `0700` でないとき・相対パスのとき・祖先をほかの利用者が書き換えられるときは `/tmp` へ移る | `/tmp` の側も、シンボリックリンク・所有者の違い・権限の違いで `HandoffError` |
+| `open_listener` | 作ったソケットに接続できる | パスがちょうど 103 バイトなら作れる | 104 バイトで `HandoffError`（`bind` を呼ぶ前に返す）。ディレクトリが使えないと `HandoffError` |
+| `deliver` | `socketpair` で受け取りの `receive` と組み、同じ環境が届き、`ok` が真になる | 応答を期限ちょうどの時刻に読んだら許可を送らない。名前のフレームが 1 バイトずつ分かれて届いても、一致を判定できる | 名前の違い・名前のフレームの途中の切断・接続が来ない・期限の後の応答で、許可を送らずに偽を返す。どの操作でも、操作のタイムアウトは期限までの残りの時間を超えない |
 | `pane_command` | 決定 2 の形の引数を返し、どの要素にも環境の値が無い（受け入れ条件 2） | 引数が空 | 無し |
 
 ## tmux の呼び出し（`domains/relay/tmux.py`）
@@ -210,7 +232,8 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `socket_path` | `domains/relay/tmux.py` | 新設 | `socket_path(environ: Mapping[str, str], label: str) -> Path` | `$TMUX_TMPDIR`（無ければ `/tmp`）の下の `tmux-<uid>/<label>` の絶対パス |
+| `socket_path` | `domains/relay/tmux.py` | 新設 | `socket_path(environ: Mapping[str, str], label: str) -> Path` | `$TMUX_TMPDIR`（無ければ `/tmp`）を `os.path.realpath` で解決した下の `tmux-<uid>/<label>` の絶対パス。ファイルシステムには触れない |
+| `socket_dir` | 同上 | 新設 | `socket_dir(socket: Path, uid: int, create: bool) -> Path` | ソケットを置くディレクトリ（`tmux-<uid>`）を確かめる。`create` が真なら無いときに権限 `0700` で作る。tmux 3.2 が `-L` のときに行う確かめと同じ規則で、所有者・権限・種類を `lstat` で確かめる（下の事後条件） |
 | `minimal_env` | 同上 | 新設 | `minimal_env(environ: Mapping[str, str]) -> dict[str, str]` | 環境変数の表で列 `test_command` が真の変数だけの環境 |
 | `attach_command` | 同上 | 新設 | `attach_command(socket: Path, name: str) -> str` | 決定 2 の「端末からの接続」の形のコマンドの文字列 |
 | `Tmux.__init__` | 同上 | 変更 | `__init__(self, environ: Mapping[str, str], timeout: float, runner: Any = subprocess.run, socket: Optional[Path] = None)` | `socket` を省けば `socket_path(environ, SOCKET)` にする。最小の環境をここで 1 度だけ作って持つ |
@@ -218,8 +241,8 @@ plugins/ndf/
 | `Tmux._run` | 同上 | 変更 | `_run(self, args: Sequence[str], timeout: Optional[float] = None) -> Done` | `[exe, "-S", socket, "-f", "/dev/null", *args]` を最小の環境で打つ。タイムアウトは `timeout` と `self.timeout` の短いほう |
 | `Tmux.start` | 同上 | 変更 | `start(self, temp: str, mark: str, name: str, cwd: Path, command: Sequence[str], timeout: float) -> Started` | 決定 2 の手順 3 のコマンド列を 1 回で打ち、作ったセッションの ID を読む |
 | `Tmux.has` | 同上 | 変更 | `has(self, name: str, timeout: Optional[float] = None) -> bool` | 名前の完全一致でセッションがあるか |
-| `Tmux.kill_id` | 同上 | 新設 | `kill_id(self, session_id: str) -> Done` | セッションを ID で止める |
-| `Tmux.discard` | 同上 | 新設 | `discard(self, started: Started, mark: str) -> Done` | 決定 2 の「片付ける対象と順」の 3 つの場合に分けて、この起動のセッションだけを止める |
+| `Tmux.kill_marked` | 同上 | 新設 | `kill_marked(self, session_id: str, mark: str, timeout: Optional[float] = None) -> Done` | ID のセッションが今回の起動の印 `mark` を持つときだけ止める。1 回の tmux の呼び出しで、`if-shell -F -t <ID> '#{==:#{@ndf_start},<印>}' 'kill-session -t <ID>'` を打つ |
+| `Tmux.discard` | 同上 | 新設 | `discard(self, started: Started, mark: str, deadline: float, clock: Callable[[], float]) -> Done` | 決定 2 の「片付ける対象と順」の 3 つの場合に分けて、この起動のセッションだけを止める。各 tmux の呼び出しのタイムアウトは、`deadline` までの残りの時間と `self.timeout` の短いほうにする |
 | `new_session_args` | 同上 | 削除 | — | `-e` を使わなくなるため消す |
 
 `Done` には `out: str = ""`（標準出力）と `timed_out: bool = False` を足す。`Started` は `NamedTuple(ok: bool, session_id: Optional[str], unknown: bool, detail: str)` とする。`unknown` は、クライアントがタイムアウトして結果が分からないときに真になる。定数 `SOCKET` は `"ndf-lanes-v2"` に替え、`LEGACY_SOCKET = "ndf-lanes"` を足す。
@@ -230,18 +253,23 @@ plugins/ndf/
   - 事後条件: tmux のプロセスの環境は `minimal_env` の結果だけで、引数に環境の値は無い
   - 副作用: 外部コマンド（tmux）
 - `Tmux.start`
+  - 事前条件: 呼び出し元（`hub._launch`）が、`socket_dir(self.socket, os.getuid(), create=True)` を済ませている
   - 副作用: 外部コマンド。サーバーが動いていなければ、最小の環境で `-f /dev/null` のサーバーを起動する
+- `socket_dir`
+  - 事後条件: 返したディレクトリは、シンボリックリンクでないディレクトリで、所有者が `uid` で、ほかの利用者の権限（`S_IRWXO`）を持たない。tmux 3.2 は `-L` のときにだけ `tmux-<uid>` を作って同じ確かめをし（[tmux 3.2 のソケットのパスの解決](https://github.com/tmux/tmux/blob/3.2/tmux.c#L456-L478)）、`-S` のときはディレクトリを作らずにソケットを `bind` する（[ソケットの作成](https://github.com/tmux/tmux/blob/3.2/server.c#L94-L123)）。そのため、`-S` を使うこの設計では NDF が同じことをする。`create` が偽で、ディレクトリが無ければ `FileNotFoundError` を上げ、呼び出し元はサーバーが動いていないとみなす
+  - 副作用: `create` が真ならディレクトリの作成（`os.mkdir(..., 0o700)`。既にあれば作らない）と `os.lstat`
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
+| `socket_dir` | ディレクトリを使えない | シンボリックリンクである・ディレクトリでない・所有者が違う・ほかの利用者の権限がある・作れない | `os.lstat` と `os.mkdir` | 呼び出し元へ返す（`TmuxDirError`） | リレーハブの結果に「tmux のソケットのディレクトリ <パス> を使えない: <理由>」、原因の種類 `precondition` | `hub` は `spawn`・`restart` の待ち受けを作る所で呼ぶので、レーンを止める前に返り、後始末は無い。ディレクトリを直せば再実行できる |
 | `Tmux._run` | tmux を起動できない | 実行ファイルが無い | `OSError` | 呼び出し元へ返す（`Done(False, …)`） | 呼び出し元が結果の文に載せる | 無し |
 | `Tmux._run` | タイムアウト | サーバーが応答しない | `TimeoutExpired` | 呼び出し元へ返す（`timed_out=True`） | 同上 | 無し |
 | `Tmux.start` | 一時の名前が重なった | 既存のセッションと同じ名前 | 終了コードが 0 でなく、標準出力に ID が無い | 呼び出し元へ返す（`Started(False, None, False, …)`） | 「<名前> の tmux のセッションを作れない: <詳細>」、原因の種類 `precondition` | 何も止めない（決定 2 の (1)） |
-| `Tmux.start` | 付け替えか後のコマンドが失敗した | レーンの名前のセッションがすでにある | 終了コードが 0 でなく、標準出力に ID がある | 呼び出し元へ返す（`Started(False, <ID>, False, …)`） | 同上 | 呼び出し元が `discard` で ID のセッションを止める（決定 2 の (2)） |
+| `Tmux.start` | 付け替えか後のコマンドが失敗した | レーンの名前のセッションがすでにある | 終了コードが 0 でなく、標準出力に ID がある | 呼び出し元へ返す（`Started(False, <ID>, False, …)`） | 同上 | 呼び出し元が `discard` で、ID のセッションが印を持つときだけ止める（決定 2 の (2)） |
 | `Tmux.start` | 結果が分からない | タイムアウト | `timed_out` | 呼び出し元へ返す（`Started(False, None, True, …)`） | 同上 | 呼び出し元が `discard` でマーカーを持つセッションを探して止める（決定 2 の (3)） |
-| `Tmux.discard` | 止められない | セッションが既に終わった・tmux が応答しない | `kill-session` の結果 | 呼び出し元へ返す | リレーハブのログ（`hub-log.jsonl`）の `summary` に詳細を足す | 呼び出し元（`hub._run_cleanup`）は片付けを済んだものとして扱い、片付け中のマーカーを消す |
+| `Tmux.discard` | 止められない | セッションが既に終わった・tmux が応答しない・片付けの期限を過ぎた | `kill_marked` の結果と、呼び出しの前の残りの時間 | 呼び出し元へ返す。残りの時間が 0 以下なら、次の tmux の呼び出しを打たずに返す | リレーハブのログ（`hub-log.jsonl`）の `summary` に詳細を足す | 呼び出し元（`hub._run_cleanup`）は片付けを済んだものとして扱い、片付け中のマーカーを消す |
 
 設計書の決定に無い扱い: 止められなかったときも、片付け中のマーカーを消す。マーカーを残し続けると、同じレーンへの後のリクエストがいつまでも処理されないためである。起動の許可を送る前の失敗で残ったセッションは、環境の受け取りが期限 D で終わり、tmux の既定（`remain-on-exit` が `off`）でペインとともに終わる。この設計では、許可を送った後の失敗で残ったセッションは、ラッパー（ペインで claude の会話を起動する `ndf relay run`）がロックを持つので、`ndf relay ls` の行に出て、`ndf relay stop` で止められる。
 
@@ -249,8 +277,8 @@ plugins/ndf/
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `Tmux.discard` | `session_id` がある | `kill-session -t <ID>` を 1 回打つ |
-| `Tmux.discard` | `session_id` が無く、`unknown` が真 | `list-sessions -F '#{session_id} #{@ndf_start}'` を打ち、`mark` と一致する行の ID で `kill-session` を打つ。一致が無ければ何も止めない |
+| `Tmux.discard` | `session_id` がある | `kill_marked(<ID>, mark)` を 1 回打つ。ID はサーバーごとの値なので、ID だけでは止めない。サーバーが入れ替わって同じ ID が別のセッションに使われていても、印が一致しないので止めない |
+| `Tmux.discard` | `session_id` が無く、`unknown` が真 | `list-sessions -F '#{session_id} #{@ndf_start}'` を打ち、`mark` と一致する行の ID で `kill_marked` を打つ。一致が無ければ何も止めない |
 | `Tmux.discard` | `session_id` が無く、`unknown` が偽 | 何も打たない |
 
 ### 単体テストの観点
@@ -261,7 +289,9 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `Tmux._run` | どの操作の引数も `-S <絶対パス>` と `-f /dev/null` で始まり、`-L` が無い。クライアントの環境は `minimal_env` の結果だけで、`REDMINE_API_KEY` と表に無い変数が無い（受け入れ条件 2・14） | `timeout` が `self.timeout` より長いときは `self.timeout` | `OSError` とタイムアウトで `Done(False, …)` |
 | `Tmux.start` | 1 回の呼び出しで、作成・マーカー付け・付け替え・ステータス行のコマンドを打つ。どのコマンドも対象を明示する。`-e` が無い | 無し | 重なり・付け替えの失敗・タイムアウトを `Started` の 3 つの形に分ける |
-| `Tmux.discard` | 上の判定表の 3 行 | マーカーが一致しない行だけのとき、何も止めない | 名前で `kill-session` を打たない |
+| `Tmux.discard` | 上の判定表の 3 行 | マーカーが一致しない行だけのとき、何も止めない。期限まで 1 回分しか残らないとき、2 回の呼び出しの和が片付けの期限（`Tmux.timeout` 1 回分）を超えない。`list-sessions` の後に残りが 0 なら `kill_marked` を打たない | 名前で `kill-session` を打たない。ID だけの `kill-session` を打たない |
+| `Tmux.kill_marked` | 引数が `if-shell -F -t <ID> '#{==:#{@ndf_start},<印>}' 'kill-session -t <ID>'` の 1 回の呼び出しになる | 無し | 無し |
+| `socket_dir` | `create` が真で、`tmux-<uid>` が無いときに `0700` で作る。既にある正しいディレクトリはそのまま使う | `create` が偽で無ければ `FileNotFoundError` | シンボリックリンク・ファイル・所有者の違い・ほかの利用者の権限で `TmuxDirError` |
 | `minimal_env` | 表の `secret: true` の行を足しても足さなくても、結果が変わらない（受け入れ条件 6） | 無し | 無し |
 | `attach_command` | 決定 2 の形の文字列で、`-S` に所属先のパスがある | 名前に空白を含むとき、引用される | 無し |
 
@@ -279,45 +309,58 @@ plugins/ndf/
 | `drain` | 同上 | 変更 | 変えない | 排他の中で、終わった片付けを確定し、`_triage` が処理すると決めたリクエストを古い順に処理する。片付けが必要な失敗が出たら、マーカーを書いて排他を放し、排他の外で片付ける |
 | `_owner_of` | 同上 | 新設 | `_owner_of(req: Mapping[str, Any]) -> Literal["mine", "other", "gone"]` | リクエストの `owner` が自分か、生きているほかのプロセスか、終わったプロセスか |
 | `_triage` | 同上 | 新設 | `_triage(req: Mapping[str, Any], owner: str, held: set[str], cleaning: Collection[str]) -> Literal["handle", "skip", "refuse"]` | リクエストを処理するか、残すか、断るかを決める（下の判定表） |
-| `_settle_cleanups` | 同上 | 新設 | `_settle_cleanups(ctx: Context, base: Path, entries: dict[str, dict[str, Any]]) -> list[Leftover]` | 片付けの済んだマーカーを消して結果を書く。終わったプロセスのマーカーは自分のものに書き換え、排他の外で片付ける対象として返す |
-| `_run_cleanup` | 同上 | 新設 | `_run_cleanup(ctx: Context, base: Path, job: Leftover) -> None` | 排他の外で、ソケットのファイルを消し、この起動のセッションを止め、片付けの済んだことをファイルに書く |
-| `spawn` | 同上 | 変更 | 変えない | 置き換えでは、ソケットを作ってから動いているレーンを止める。成功した行に `tmux_socket` を書く |
-| `restart` | 同上 | 変更 | 変えない | ソケットを作ってから動いているレーンを止める。所属先のサーバーを `lane_server` で引く |
-| `_launch` | 同上 | 変更 | `_launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str, str], listener: env_handoff.Listener) -> Outcome` | 期限 D を決めて tmux を打ち、環境を渡し、起動を確かめる。失敗したら、接続とソケットを閉じ、片付ける対象（`Leftover`）を結果に添える |
+| `_settle_cleanups` | 同上 | 新設 | `_settle_cleanups(ctx: Context, base: Path, entries: dict[str, dict[str, Any]]) -> list[Leftover]` | 片付けの済んだマーカーを、下の「完了の手順」の順で消す。終わったプロセスの起動中のマーカーは、期限 D を過ぎてから、起動を確定するか片付けへ回す。終わったプロセスの片付け中のマーカーは自分のものに書き換え、排他の外で片付ける対象として返す |
+| `_run_cleanup` | 同上 | 新設 | `_run_cleanup(ctx: Context, base: Path, job: Leftover) -> None` | 排他の外で、片付けの開始時に期限（`ctx.clock()` + `Tmux.timeout`）を決め、ソケットのファイルを消し、その期限を渡した `Tmux.discard` でこの起動のセッションを止め、片付けの済んだことをファイルに書く |
+| `spawn` | 同上 | 変更 | 変えない | 置き換えでは、tmux のソケットのディレクトリ（`tmux.socket_dir(..., create=True)`）と受け渡しのソケットを用意してから、動いているレーンを止める。成功した行に `tmux_socket` を書く |
+| `restart` | 同上 | 変更 | 変えない | `spawn` と同じく 2 つを用意してから動いているレーンを止める。所属先のサーバーを `lane_server` で引く |
+| `_launch` | 同上 | 変更 | `_launch(ctx: Context, name: str, entry: Mapping[str, Any], env: Mapping[str, str], listener: env_handoff.Listener) -> Outcome` | 期限 D・一時の名前・起動の印を決め、tmux を打つ前に、登録簿のレーンの行へ起動中のマーカーを書いて保存する。続けて tmux を打ち、環境を渡し、起動を確かめる。成功したら、`tmux_socket` を書いた行とマーカーの削除を 1 回で保存する。失敗したら、接続とソケットを閉じ、片付ける対象（`Leftover`）を結果に添える |
 | `_confirm` | 同上 | 変更 | `_confirm(ctx: Context, name: str, deadline: float) -> Outcome` | 待つ上限を、期限 D までの残りの時間にする |
-| `stop` | 同上 | 変更 | 変えない | 所属先のサーバーを `lane_server` で引いてから止める。所属先が決まらなければ何も止めずに `precondition` を返す |
-| `lane_server` | 同上 | 新設 | `lane_server(ctx: Context, name: str, entry: Optional[Mapping[str, Any]]) -> Union[Tmux, Outcome, None]` | 決定 2 の「レーンの所属先」の規則で、レーンのあるサーバーを返す。動いていないと分かれば None |
+| `stop` | 同上 | 変更 | 変えない | 受付箱の順で処理が来た時点で、所属先を `lane_server` で引く。所属先のサーバーか tmux の外と確かめた後に、停止シグナルのファイルを置き、tmux の中ならセッションを止める。所属先が決まらなければ、停止シグナルのファイルも置かずに `precondition` を返す |
+| `lane_server` | 同上 | 新設 | `lane_server(ctx: Context, name: str, entry: Optional[Mapping[str, Any]]) -> Union[Tmux, Outside, Outcome, None]` | 決定 2 の「レーンの所属先」の規則で、レーンのあるサーバーを返す。ラッパーが tmux の外で動いていると確かめられれば `Outside`、動いていないと分かれば None |
 | `spawn_env` | 同上 | 変更 | 変えない | Redmine のキーに空文字を入れる行を消す |
 | `listing` | 同上 | 変更 | 変えない | 各行に `attach`（`tmux.attach_command` の文字列。所属先が分からない行は None）を足す |
 
-`Context` には `clock: Callable[[], float] = time.time`（期限 D を UNIX 時刻で決める時計。テストで差し替える）を足す。`Outcome` には `leftover: Optional[Leftover] = None` を足し、結果のファイルへ書くときは外す。`Leftover` は `NamedTuple(name: str, request: str, socket: str, handoff: str, started: tmux.Started, mark: str, outcome: Outcome)` とする。`socket` は tmux のソケットのパス、`handoff` は受け渡しのソケットのパスである。
+`Context` には `clock: Callable[[], float] = time.time`（期限 D を UNIX 時刻で決める時計。テストで差し替える）を足す。`Outcome` には `leftover: Optional[Leftover] = None` を足し、結果のファイルへ書くときは外す。`Leftover` は `NamedTuple(name: str, request: str, socket: str, handoff: str, started: tmux.Started, mark: str, outcome: Outcome)` とする。`socket` は tmux のソケットのパス、`handoff` は受け渡しのソケットのパスである。`Outside` は、ラッパーが tmux の外で動いていることを表す値（フィールドを持たない）である。
+
+登録簿のレーンの行のマーカー（`pending`）は、起動中と片付け中の 2 つの段階（`phase` が `launch` か `cleanup`）を持つ。どちらも、リクエストしたプロセスの PID と起動時刻・リクエストの ID・一時の名前・起動の印・期限 D・2 つのソケットのパスを持ち、片付け中ではセッションの ID か結果が分からないことも持つ。起動中のマーカーを tmux を打つ前に書くのは、`GO` を送った後で登録を確定する前にリクエストしたプロセスが終わっても、次に排他を取ったプロセスが今回のセッションを印で見つけ、起動を確定するか片付けを続けられるようにするためである。
 
 シグネチャを決めた理由: `_launch` が待ち受けを引数で受けるのは、決定 2 の手順 2 のとおり、待ち受けをレーンを止める前に作るためである。待ち受けを作るのは `spawn` と `restart` で、作れなければレーンを止めずに返す。片付ける対象を `Outcome` に添えるのは、`spawn`・`restart`・`handle` のシグネチャを変えずに、`drain` まで届けるためである。
 
 - `drain`
   - 事後条件: 排他を持つ時間は、リクエスト 1 件ごとに決定 2 の「排他を持つ時間」の (a)〜(c) の和を超えない。片付けは排他の外で行う
   - 副作用: 受付箱・結果・登録簿・`cleaned/` のファイルの読み書き、tmux（`spawn`・`restart`・`stop` を通して）
+- `_launch`
+  - 事後条件: tmux を打つ前に、起動中のマーカーを登録簿に保存している。返るときには、成功ならマーカーが消えて `tmux_socket` を持つ行が保存され、失敗ならマーカーが残っている（`drain` が片付け中へ書き換える）
 - `_run_cleanup`
-  - 副作用: 受け渡しのソケットのファイルの削除、tmux の `kill-session`（1 回か、探す呼び出しと合わせて 2 回）、`cleaned/<リクエストの ID>.json` の作成
+  - 事後条件: tmux の呼び出しの合計の待ちは、片付けの開始時に決めた期限まで、つまり `Tmux.timeout` 1 回分を超えない
+  - 副作用: 受け渡しのソケットのファイルの削除、tmux の呼び出し（印を確かめて止める 1 回か、探す呼び出しと合わせて 2 回）、`cleaned/<リクエストの ID>.json` の作成
+- `_settle_cleanups` の完了の手順（`cleaned/<ID>.json` がある片付け中のマーカー）。どこで中断しても、次の `drain` が同じ手順を続きからやり直せる順にする
+  1. リクエストしたプロセスが生きていれば、結果のファイルを書く。終わっていれば結果のファイルは作らず、診断（リクエストの ID・レーンの名前・失敗の `summary`）を `hub-log.jsonl` に書く
+  2. 登録簿からマーカーを消して保存する
+  3. `cleaned/<ID>.json` を消す。マーカーの無い `cleaned/<ID>.json` は、手順 3 の前に中断した残りなので、手順 3 だけを行う
+- `_settle_cleanups` の起動中のマーカー（`phase` が `launch`）
+  - リクエストしたプロセスが生きていれば、何もしない（そのプロセスが排他を持って起動を進めている）
+  - 終わっていて、期限 D の前なら、何もしない（環境の受け取りがまだ待っている。マーカーがあるので、同じレーンへのリクエストは残る）
+  - 終わっていて、期限 D を過ぎていれば、マーカーのサーバーで `list-sessions -F '#{session_id} #{@ndf_start} #{session_name}'` を 1 回打つ。印を持つセッションがレーンの名前で、ラッパーの錠が取られていれば、起動を確定する（`tmux_socket` を書いた行とマーカーの削除を保存し、`hub-log.jsonl` に書く）。それ以外は、マーカーを自分の片付け中のマーカーに書き換え、排他の外で片付ける対象として返す
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `drain` | リクエストしたプロセスが終わっていた | リクエストの後に `ndf` が止まった | `_owner_of` が `gone` | 断る | 結果に「リクエスト元が終わった」、原因の種類 `precondition`（読む者はいない） | リクエストのファイルを消す。新しいリクエストなら再実行できる |
-| `spawn`・`restart` | 待ち受けを作れない | `env_handoff.HandoffError` | `open_listener` | 呼び出し元へ返す | 「<名前> を起動しない: <理由>」、`precondition` | レーンを止める前に返るので、後始末は無い |
-| `_launch` | tmux のセッションを作れない・環境を渡せない・起動を確かめられない | `Started` が失敗・`Delivered` が偽・`_confirm` が偽 | 各処理の戻り値 | 接続を閉じる → 待ち受けを閉じてソケットを消す、を排他の中で行い、`leftover` を添えて返す | 片付けの後に、今と同じ文と `precondition` | `drain` がマーカーを書き、排他の外で片付ける。リクエストし直せば再実行できる |
-| `stop`・`restart` | 所属先が決まらない | 次のどれか。(1) 旧バージョンの行で、リクエストしたシェルの `TMUX_TMPDIR` のサーバーにレーンが無い。(2) 登録簿に無く、ラッパーのロックがあるレーンが両方のサーバーにある。(3) 同じレーンがどちらのサーバーにも無い。ロックも無いレーンがどちらにも無いときは当たらない（下の `lane_server` の判定表） | `lane_server` | 呼び出し元へ返す | 「起動した時と `TMUX_TMPDIR` が違うシェルからは、旧バージョンのレーンを特定できない」などの文と `precondition` | 何も止めない。起動した時のシェルからもう一度打てる |
-| `_run_cleanup` | セッションを止められない | tmux が応答しない | `Tmux.discard` の戻り値 | 既定値で続ける（片付けの済んだことを書く） | `hub-log.jsonl` の `summary` に詳細を足す | マーカーは次の `drain` が消す。セッションが残っても、同じレーンへの後のリクエストは止まらない |
+| `drain` | リクエストしたプロセスが終わっていた | リクエストの後に `ndf` が止まった | `_owner_of` が `gone` | 断る | 結果のファイルは作らない（読む者がいない）。`hub-log.jsonl` に、リクエストの ID・種類・レーンの名前と「リクエスト元が終わった」を書く | リクエストのファイルを消す。新しいリクエストなら再実行できる |
+| `spawn`・`restart` | 待ち受けを作れない・tmux のソケットのディレクトリを使えない | `env_handoff.HandoffError`・`tmux.TmuxDirError` | `open_listener`・`tmux.socket_dir` | 呼び出し元へ返す | 「<名前> を起動しない: <理由>」、`precondition` | レーンを止める前に返るので、後始末は無い |
+| `_launch` | tmux のセッションを作れない・環境を渡せない・起動を確かめられない | `Started` が失敗・`Delivered` が偽・`_confirm` が偽 | 各処理の戻り値 | 接続を閉じる → 待ち受けを閉じてソケットを消す、を排他の中で行い、`leftover` を添えて返す | 片付けの後に、今と同じ文と `precondition` | `drain` が起動中のマーカーを片付け中へ書き換え、排他の外で片付ける。リクエストし直せば再実行できる |
+| `stop`・`restart` | 所属先が決まらない | 下の `lane_server` の判定表で結果が `precondition` の行。旧バージョンの行で、旧ラッパーのプロセスがそのサーバーのペインの中にあると確かめられない場合を含む | `lane_server` | 呼び出し元へ返す | 「起動した時と `TMUX_TMPDIR` が違うシェルからは、旧バージョンのレーンを特定できない」などの文と `precondition` | 何も止めない。停止シグナルのファイルも置かない。起動した時のシェルからもう一度打てる |
+| `_run_cleanup` | セッションを止められない | tmux が応答しない・片付けの期限を過ぎた | `Tmux.discard` の戻り値 | 既定値で続ける（片付けの済んだことを書く） | `hub-log.jsonl` の `summary` に詳細を足す | マーカーと `cleaned/<ID>.json` は次の `drain` が完了の手順で消す。セッションが残っても、同じレーンへの後のリクエストは止まらない |
 | `_settle_cleanups` | マーカーを書いたプロセスが終わっていた | 片付けの途中で `ndf` が止まった | マーカーの `owner` を `_owner_of` と同じ規則で見る | マーカーの `owner` を自分に書き換え、排他の外で片付けを引き継ぐ | 無し | 何度引き継いでもよい（片付けは同じ ID とマーカーを対象にし、2 回目は何も止めない） |
 
-設計書の決定に無い扱い: 片付けの済んだことを、プロセスのメモリではなく `relay/hub/cleaned/<リクエストの ID>.json` のファイルで示す。片付けたプロセスが排他を取り直せないまま終わっても、次に排他を取ったプロセスがマーカーを消して結果を書けるようにするためである。このファイルにはリクエストの ID と終わった時刻だけを書き、環境の値は書かない。
+設計書の決定に無い扱い: 片付けの済んだことを、プロセスのメモリではなく `relay/hub/cleaned/<リクエストの ID>.json` のファイルで示す。片付けたプロセスが排他を取り直せないまま終わっても、次に排他を取ったプロセスがマーカーを消して結果を書けるようにするためである。このファイルにはリクエストの ID と終わった時刻だけを書き、環境の値は書かない。役目を終えたファイルは、上の完了の手順の 3 で消す（Value 6）。起動中のマーカーも、設計書の決定 2 に無い扱いで、ここで決める。
 
 ### 分岐の条件と結果
 
 `_triage` の判定表。`drain` は受付箱を古い順に読み、「残す」としたリクエストのレーンの名前を `held` に足していく。
 
-| リクエストの種類 | リクエスト元 | レーンの名前が `held` か片付け中にある | 結果 |
+| リクエストの種類 | リクエスト元 | レーンの名前が `held` にあるか、レーンの行にマーカー（起動中・片付け中）がある | 結果 |
 | --- | --- | --- | --- |
 | どれでも | どれでも | ある | 残す（`skip`） |
 | `spawn`・`spawn-held`・`replace`・`restart` | 自分 | 無い | 処理する（`handle`） |
@@ -331,14 +374,19 @@ plugins/ndf/
 
 `lane_server` の判定表（決定 2 の「レーンの所属先」）。
 
-| 登録簿の行 | `tmux_socket` | 確かめる tmux の呼び出し | 結果 |
+| 登録簿の行 | `tmux_socket` | 確かめる tmux の呼び出しとプロセスの情報 | 結果 |
 | --- | --- | --- | --- |
 | ある | ある | 無し | そのパスの `Tmux` |
-| ある | 無い（旧バージョンの行） | `ndf-lanes` のパスにソケットがあれば `has-session` を 1 回 | セッションがあればそのサーバー。ソケットかセッションが無ければ `precondition` |
-| 無い・ラッパーのロックがある | — | `ndf-lanes-v2` と `ndf-lanes` の両方で `has-session`（最大 2 回） | 片方だけにあればそのサーバー。両方にあるかどちらにも無ければ `precondition` |
-| 無い・ロックも無い | — | 同上 | 片方だけにあればそのサーバー。どちらにも無ければ None（動いていない） |
+| ある | 無い（旧バージョンの行） | `ndf-lanes` のパスにソケットがあれば `list-panes -s -t '=<名前>' -F '#{pane_pid}'` を 1 回。続けて、ペインのプロセスの子孫に、起動引数が `relay run` と `--name <名前>` を含む旧ラッパーのプロセスがあるかを `procinfo` で読む | 旧ラッパーがそのサーバーのペインの中にあると確かめられたときだけ、そのサーバー。ソケット・セッション・旧ラッパーのどれかが確かめられなければ `precondition`（同じ名前のセッションがあるだけでは、そのサーバーを所属先にしない） |
+| 無い・ラッパーのロックがある | — | `ndf-lanes-v2` と `ndf-lanes` の両方で `has-session`（最大 2 回） | 片方だけにあればそのサーバー。両方にあれば `precondition` |
+| 無い・ラッパーのロックがある（続き） | — | どちらにも無いときだけ、起動引数が `relay run` と `--name <名前>` を含むラッパーのプロセスを `procinfo` で探し、その祖先に tmux のプロセスがあるかを読む | 祖先に tmux が無ければ `Outside`（tmux の外の正規のラッパー）。祖先に tmux がある・ラッパーのプロセスが見つからない・読めないときは `precondition`（別の `TMUX_TMPDIR` のサーバーにありうる） |
+| 無い・ロックも無い | — | `ndf-lanes-v2` と `ndf-lanes` の両方で `has-session`（最大 2 回） | 片方だけにあればそのサーバー。両方にあれば `precondition`。どちらにも無ければ None（動いていない） |
 
-ロックも無い未登録のレーンは、設計書の決定 2 に書いていない場合で、ここで決める。どちらのサーバーにも無ければ、止めるセッションもラッパーも無いので、今の `stop` と同じく「動いていない」とする。`precondition` にすると、`ndf relay stop` が何も動いていないレーンで失敗するためである。
+旧バージョンの行の確かめ方と、ロックも無い未登録のレーンは、設計書の決定 2 を補う扱いで、ここで決める。
+
+- 旧バージョンの行: 旧版の登録簿の行は所属先のパスを持たない。異なる `TMUX_TMPDIR` のサーバーにも同じ名前のセッションがありうるので、同じ名前のセッションの存在だけでは、旧レーンがそのサーバーにあるとは言えない。旧ラッパーはペインのコマンドとして動くので、そのサーバーのペインの子孫にあれば、そのサーバーが所属先である。tmux の呼び出しは、`has-session` を `list-panes` に替えるだけで 1 回のままである
+- ロックも無い未登録のレーン: どちらのサーバーにも無ければ、止めるセッションもラッパーも無いので、今の `stop` と同じく「動いていない」とする。`precondition` にすると、`ndf relay stop` が何も動いていないレーンで失敗するためである。両方にあるときは、どちらを止めればよいか分からないので `precondition` とする
+- tmux の外のラッパー: tmux の外で正規に起動した `ndf relay run` は、登録簿に無く、ロックを持ち、どちらのサーバーにもセッションが無い。この場合は、停止シグナルのファイルを置くだけで止まる（今の `_stop_one` の tmux の外の扱い）。別の `TMUX_TMPDIR` のサーバーで動くラッパーと区別するため、ラッパーのプロセスの祖先に tmux があるかを読む
 
 ### 内部のデータと定数
 
@@ -356,7 +404,7 @@ plugins/ndf/
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | 別々のシェルの `ndf` の `drain` | 受付箱・結果・登録簿 | 今と同じ `hub.lock`（待たずに取る） | 自分のリクエストだけを処理するので、取れなかったプロセスは次の `drain` で自分のリクエストを処理する |
-| 片付け中のプロセスと、同じレーンへリクエストするプロセス | 登録簿のレーンの行と tmux のセッション | 排他の中で登録簿の行に片付け中のマーカー（`cleanup`）を書いてから排他を放す。マーカーのあるレーンへのリクエストは `_triage` が残す | マーカーを書いたプロセスが終われば、次に排他を取ったプロセスが引き継ぐ。片付けは ID とマーカーを対象にするので、2 回目は何も止めない |
+| 起動中・片付け中のプロセスと、同じレーンへリクエストするプロセス | 登録簿のレーンの行と tmux のセッション | 排他の中で、tmux を打つ前に起動中のマーカー（`pending`）を書く。失敗したら片付け中へ書き換えてから排他を放す。マーカーのあるレーンへのリクエストは `_triage` が残す | マーカーを書いたプロセスが終われば、次に排他を取ったプロセスが、起動中なら期限 D の後に確定か片付けを、片付け中なら片付けを引き継ぐ。片付けは印を確かめてから止めるので、2 回目は何も止めない |
 | 片付け中のプロセスと、別のレーンへリクエストするプロセス | `hub.lock` | 片付けは排他の外なので、待たない | 無し |
 | リクエストしたプロセスと、ペインの環境の受け取り | 受け渡しのソケット | 1 つのリクエストに 1 つのソケット（無作為の名前）。接続は 1 回だけ受ける | 中断したらソケットを消す。受け取りの側は exec しない |
 
@@ -368,7 +416,8 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `drain` | リクエストの ID・成否・`summary`・原因の種類（今と同じ） | `relay/hub/hub-log.jsonl` | 環境の名前と値 |
 | `_run_cleanup` | リクエストの ID と終わった時刻 | `relay/hub/cleaned/<リクエストの ID>.json` | 環境の値 |
-| `drain` | 登録簿の `cleanup`（プロセスの PID と起動時刻、セッションの ID か一時の名前、起動のマーカー、2 つのソケットのパス） | `relay/hub/registry.json` | 環境の値 |
+| `_launch`・`drain` | 登録簿の `pending`（段階、プロセスの PID と起動時刻、リクエストの ID、セッションの ID か一時の名前、起動のマーカー、期限 D、2 つのソケットのパス） | `relay/hub/registry.json` | 環境の値 |
+| `drain`・`_settle_cleanups` | リクエスト元が終わったリクエストの診断（リクエストの ID・種類・レーンの名前・`summary`）と、引き継いで確定した起動 | `relay/hub/hub-log.jsonl` | 環境の値 |
 | `listing` | `attach` のコマンドの文字列（`$PATH` などは展開しない） | `ndf relay ls` の結果の JSON | 環境の値 |
 
 ### 既存の部品の再利用
@@ -386,11 +435,14 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `drain`・`_triage` | 2 つのプロセスのリクエストがあるとき、自分のリクエストだけを処理し、もう一方を残す（受け入れ条件 15） | 残した再起動と同じレーンへの後の停止も残し、再起動の後に処理する | 終わったプロセスのリクエストを断る。名前を決めない起動は後のリクエストを残す理由にしない |
-| `_launch` | 渡した環境に `REDMINE_API_KEY` と `REDMINE_URL` が同じ値で入る（受け入れ条件 2） | 期限 D を過ぎて読んだ応答には許可を送らない | どこで失敗しても、接続を閉じる → ソケットを消す → この起動のセッションを止める、の順になる。名前でセッションを止めない（受け入れ条件 14） |
+| `drain`・`_triage` | 2 つのプロセスのリクエストがあるとき、自分のリクエストだけを処理し、もう一方を残す（受け入れ条件 15） | 残した再起動と同じレーンへの後の停止も残し、再起動の後に処理する。停止を残している間は、停止シグナルのファイルが無い | 終わったプロセスのリクエストを断り、結果のファイルを作らない。名前を決めない起動は後のリクエストを残す理由にしない |
+| `_launch` | 渡した環境に `REDMINE_API_KEY` と `REDMINE_URL` が同じ値で入る（受け入れ条件 2）。tmux を打つ前に起動中のマーカーが登録簿に保存されている | 期限 D を過ぎて読んだ応答には許可を送らない | どこで失敗しても、接続を閉じる → ソケットを消す → この起動のセッションを止める、の順になる。名前でセッションを止めない（受け入れ条件 14） |
+| `_settle_cleanups`（起動の中断） | `GO` を送った後に依頼元が終わった起動を、期限 D の後に、印を持つセッションとラッパーの錠から確定する | 期限 D の前は何もしない | 印を持つセッションが無い・錠が無いときは片付けへ回す。結果のファイルを作らず、`hub-log.jsonl` に書く |
+| `_settle_cleanups`（完了の手順） | 片付けを終えたら、結果 → マーカーの削除 → `cleaned/<ID>.json` の削除の順に進み、ファイルが残らない | 手順 2 の後で中断した残りの `cleaned/<ID>.json` を、次の `drain` が消す | 依頼元が終わっていれば結果のファイルを作らず、診断を `hub-log.jsonl` に書く |
+| `_run_cleanup` | `Tmux.discard` に、片付けの開始時に決めた期限が渡る | 一覧の取得で期限をほぼ使い切ったとき、停止の呼び出しのタイムアウトは残りの時間になり、合計が `Tmux.timeout` 1 回分を超えない | 無し |
 | `spawn`・`restart` | 置き換えと再起動で、ソケットを作ってから動いているレーンを止める。成功した行に `tmux_socket` がある | 無し | 待ち受けを作れなければ、動いているレーンを止めずに `precondition` |
 | `drain`（排他） | 失敗したら、排他の中でマーカーを書いてから排他を放し、排他の外で片付け、次の `drain` でマーカーを消す | 排他を持つ時間が (a)〜(c) の和を超えない | 片付けの間に別のレーンのリクエストが進む。マーカーを書いたプロセスが終われば、次のプロセスが引き継ぐ |
-| `lane_server`・`stop` | 所属先の分かる行は 1 回だけ `has-session` を打つ | ロックの無い未登録のレーンがどちらにも無ければ None | 上の判定表の `precondition` の 3 つの場合で、何も止めない |
+| `lane_server`・`stop` | 所属先の分かる行は 1 回だけ `has-session` を打つ。停止シグナルのファイルは、`stop` の処理が来て所属先を確かめた後に置く。tmux の外のラッパー（`Outside`）では、停止シグナルのファイルだけを置く | ロックの無い未登録のレーンがどちらにも無ければ None。旧バージョンの行で、同じ名前のセッションがあっても旧ラッパーがそのペインの中に無ければ `precondition` | 上の判定表の `precondition` の行で、何も止めず、停止シグナルのファイルも置かない |
 | `listing` | 行ごとに `attach` があり、所属先のソケットを指す | 所属先が分からない行は None | 無し |
 | `spawn_env` | リクエスト元の `REDMINE_API_KEY` が同じ値で入る | 無し | 無し |
 
@@ -398,22 +450,22 @@ plugins/ndf/
 
 満たす決定: 決定 2、受け入れ条件 14
 
-分け方の理由: 登録簿の行のキーの名前（`tmux_socket`・`cleanup`）は、`registry.py` だけが持つ。`hub.py` と `cli.py` は、キーの名前を書かずに、この関数を通して読み書きする。
+分け方の理由: 登録簿の行のキーの名前（`tmux_socket`・`pending`）は、`registry.py` だけが持つ。`hub.py` と `cli.py` は、キーの名前を書かずに、この関数を通して読み書きする。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `mark_cleanup` | `domains/relay/registry.py` | 新設 | `mark_cleanup(entries: dict[str, dict[str, Any]], name: str, mark: Mapping[str, Any]) -> dict[str, dict[str, Any]]` | レーンの行に片付け中のマーカーを書く。行が無ければ、マーカーだけの行を作る |
+| `mark_cleanup` | `domains/relay/registry.py` | 新設 | `mark_cleanup(entries: dict[str, dict[str, Any]], name: str, mark: Mapping[str, Any]) -> dict[str, dict[str, Any]]` | レーンの行にマーカー（`pending`。`mark` の `phase` が起動中か片付け中かを表す）を書く。行が無ければ、マーカーだけの行を作る |
 | `clear_cleanup` | 同上 | 新設 | `clear_cleanup(entries: dict[str, dict[str, Any]], name: str) -> dict[str, dict[str, Any]]` | マーカーを消す。マーカーだけの行は、行ごと消す |
 | `cleanups` | 同上 | 新設 | `cleanups(entries: Mapping[str, Mapping[str, Any]]) -> dict[str, Mapping[str, Any]]` | マーカーを持つレーンの名前とマーカー |
-| `_stop_one` | `domains/relay/cli.py` | 変更 | 変えない | `ctx.tmux.has(name)` の代わりに `hub.lane_server` で所属先を引き、tmux の中にあれば停止をリクエストする |
+| `_stop_one` | `domains/relay/cli.py` | 変更 | 変えない | 停止シグナルのファイルを置かず、`ctx.tmux.has(name)` も打たずに、停止を `hub.submit` でリクエストするだけにする。所属先の確かめと停止シグナルのファイルの作成は、受付箱の順で処理が来たときに `hub.stop` が行う |
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_stop_one` | 所属先が決まらない | `lane_server` が `Outcome` を返した | 戻り値の型 | 呼び出し元へ返す | その `Outcome` の文と `precondition` | 停止シグナルのファイルは置いたままにする（今と同じ） |
+| `_stop_one` | 所属先が決まらない | `hub.stop` の中で `lane_server` が `Outcome` を返した | `hub.submit` の結果 | 呼び出し元へ返す | その `Outcome` の文と `precondition` | 停止シグナルのファイルは置かれていない。ラッパーは止まらず、利用者に見える結果と一致する |
 | `mark_cleanup`・`clear_cleanup`・`cleanups` | 無し（辞書の操作だけで、読み書きは呼び出し元の `read_registry`・`save_registry`） | — | — | — | — | — |
 
 ### 単体テストの観点
@@ -421,7 +473,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `mark_cleanup`・`clear_cleanup` | 行のある名前ではマーカーだけを足して消す | 行の無い名前では、消した後に行が残らない | 無し |
-| `_stop_one` | 所属先のサーバーにあれば停止をリクエストする | 無し | 所属先が決まらなければ `precondition` を返し、停止をリクエストしない |
+| `_stop_one` | 停止シグナルのファイルを置かずに停止をリクエストする | 無し | 所属先が決まらなければ `precondition` を返し、停止シグナルのファイルが無い |
 
 ## Redmine のキーの読み方（`__main__.py`・`adapters/redmine.py`・`adapters/run_log.py`・停止理由を組む 4 か所）
 
@@ -534,40 +586,52 @@ plugins/ndf/
 | `withheld_rows` | 決定 4 の表の 6 つの起動の形で、関数を通して消えた変数と値の一部が消えた変数の集合が、生成した一覧の当たる行の変数の集合と等しい。どの行にも理由がある | NDF が値を入れ替える変数（決定 3 の表の後の 3 種類）は比べる対象から除く | 止め方の値を足して生成を直さないと `CheckError` |
 | `page_env` | 生成した `env.md` がコミットした文書と一致する | 無し | 表を直して文書を作り直さないと落ちる |
 
-## リリースの手順へ渡す環境（`domains/release/ndf_settings.py`・リリースの設定のスキーマ）
+## リリースの手順へ渡す環境（`domains/release/ndf_settings.py`・`trusted_steps.py`・`assemble.py`・リリースの設定のスキーマ）
 
 満たす決定: 決定 3、非機能（セキュリティ）
 
-分け方の理由: 決定 3 のとおり、許可リストは既定ブランチの設定からだけ読む。`run_step` のシグネチャを変えずに済むように、許可リストを読む処理を `release_env_allow` に分け、`run_step` の中で呼ぶ。`run_step` を呼ぶ `trusted_steps.py` と `assemble.py` は、この設計で触るファイルに入っていない。こうすると、手順の設定をどのコミットから読むかにかかわらず、同じ許可リストを使える。
+分け方の理由: 決定 3 のとおり、許可リストは本番のブランチの設定からだけ読む。1 回のリリースの中で、どの手順にも同じ許可リストを渡すため、許可リストはリリースの実行が手順を流すコミットを固定する所で 1 回だけ読み、手順を流す関数へ引数で渡す。手順ごとに読むと、手順の数だけ `git show` が増え、途中でリモート追跡の ref が動けば手順ごとに許可リストが変わりうるためである。読む処理（`release_env_allow`）・絞る処理（`step_env`）・失敗の文を作る処理（`run_step`）を分けるのは、それぞれを git と子のプロセスなしでテストするためである。
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `release_env_allow` | `domains/release/ndf_settings.py` | 新設 | `release_env_allow(root: Path, *, git_of: Callable[[Path], Git] = Git) -> tuple[str, ...]` | リモートの既定ブランチ（`refs/remotes/<remote>/HEAD`）にコミットされた `.ndf/release.json` の `env_allow` を読む。読めなければ空 |
-| `step_env` | 同上 | 変更 | `step_env(environ: Mapping[str, str], allow: Sequence[str]) -> dict[str, str]` | 列 `test_command` が真の変数と `allow` の変数だけを返す |
-| `run_step` | 同上 | 変更 | 変えない | `step_env(os.environ, release_env_allow(root))` の環境で手順を流す |
+| `release_env_allow` | `domains/release/ndf_settings.py` | 新設 | `release_env_allow(git: Git, commit: str) -> EnvAllow` | 固定したコミット `commit` の `.ndf/release.json` の `env_allow` を `git show` で 1 回読む。読めなければ、空の名前と、理由と直し方を書いた `problem` を返す |
+| `step_env` | 同上 | 変更 | `step_env(environ: Mapping[str, str], allow: Sequence[str]) -> dict[str, str]` | 列 `test_command` が真の変数と、`allow` に名前が完全一致する変数だけを返す。GitHub の認証の値（`github.TOKEN_ENV`）と `GIT_CONFIG_*` は、`allow` に載っていても返さない |
+| `run_step` | 同上 | 変更 | `run_step(root: Path, step: Step, version: str, allow: EnvAllow) -> None` | `step_env(os.environ, allow.names)` の環境で手順を流す。失敗したら、標準エラーを伏せてから末尾を切り詰めて `StepFailed` の文に入れる。`allow.problem` があれば、その文も足す |
+| `Trusted` | `domains/release/trusted_steps.py` | 変更 | フィールド `env_allow: EnvAllow` を足す | PR を入れて組むときに、固定した本番のブランチの先頭（`commit`）から読んだ許可リストを持つ |
+| `run_steps` | 同上 | 変更 | `run_steps(root: Path, decl: NdfSettings, facts: Facts, allow: EnvAllow) -> set[str]` | 各手順に同じ `allow` を渡す |
+| リリースの組み立て（`assemble.py` の `Trusted` を作る所と `_write`） | `domains/release/assemble.py` | 変更 | `_write` に `allow: EnvAllow` を足す | PR を入れて組むときは、すでに固定した `run.pulled.production` から 1 回読む。PR を入れずに組むときは、設定で確定している本番のブランチの ref（`target.ref(target.production)`）を手順を流す前に 1 回だけコミットへ解決し、そこから 1 回読む |
 
-シグネチャを変える理由: `step_env` はこれまで除外の規則で、許可する名前を受けなかった。許可リストに替えると、許可する名前を引数で受ける必要がある。`step_env` の呼び出し元は `run_step` だけである（`grep -rn 'step_env' plugins/ndf/src plugins/ndf/tests`）。
+`EnvAllow` は `NamedTuple(names: tuple[str, ...], problem: Optional[str])` とする。
+
+シグネチャを変える理由: `step_env` はこれまで除外の規則で、許可する名前を受けなかった。許可リストに替えると、許可する名前を引数で受ける必要がある。`run_step`・`run_steps` は、許可リストを手順ごとに読まずに受け取るために引数を足す。呼び出し元は `run_steps` → `run_step` の 1 本だけで、`run_steps` を呼ぶのは `assemble._write` と `trusted_steps._pulled_steps` の 2 か所である（`grep -rn 'run_steps\|run_step(' plugins/ndf/src/ndf/domains/release`）。
+
+`refs/remotes/<remote>/HEAD` は使わない。リリースの経路は、どのブランチを本番にするかを設定（`target.production`）ですでに確定しているので、その ref を使えば、リモートの HEAD を持たない checkout でも読める。
 
 `NdfSettings` には `env_allow` を持たせない。手順の設定は PR のブランチから読むことがあり（`load_at`）、そこから許可リストを読ませないためである。
 
 - `release_env_allow`
-  - 副作用: 外部コマンド（`git show`）を 1 回
+  - 副作用: 外部コマンド（`git show`）を、1 回のリリースの実行で 1 回
+- `run_step`
+  - 事後条件: `StepFailed` の文は、`allow.names` の変数の空でない値と、`run_log.redact_output` が伏せる値を含まない。伏せるのは切り詰める前で、値の途中で切れた断片を残さない
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `release_env_allow` | 既定ブランチの設定を読めない | `refs/remotes/<remote>/HEAD` が無い・ファイルが無い・JSON でない | `GitError`・`OSError`・`ValueError` | 既定値で続ける（空。列 `test_command` が真の変数だけを渡す） | 無し。資格情報が必要な手順は、今の `StepFailed` の文で失敗する | 既定ブランチに `env_allow` を足してもう一度打つ |
-| `release_env_allow` | 値の形が違う | `env_allow` が配列でない・文字列でない要素 | 型の確かめ | 既定値で続ける（形の違う要素を除く） | 無し（スキーマの検査が既定ブランチへのマージの前に止める） | 同上 |
+| リリースの組み立て | 本番のブランチの ref をコミットへ解決できない | リモート追跡の ref が無い（取得していない） | `rev_parse` の `GitError` | 既定値で続ける（`release_env_allow` を呼ばずに、空の名前と理由の `EnvAllow` を作る） | 手順が成功すれば無し。手順が失敗すれば、`StepFailed` の文に「リリース専用の許可リストを読めない: <remote>/<ブランチ> が無い（`git fetch <remote> <ブランチ>` で取得してから打ち直す）」を足す | 取得してもう一度打つ |
+| `release_env_allow` | 固定したコミットの設定を読めない | ファイルが無い・JSON でない | `GitError`・`OSError`・`ValueError` | 既定値で続ける（空。列 `test_command` が真の変数だけを渡す） | 手順が失敗すれば、`StepFailed` の文に「リリース専用の許可リストを読めない: <コミット> の .ndf/release.json が <理由>（本番のブランチの .ndf/release.json に env_allow を足す）」を足す | 本番のブランチに `env_allow` を足してもう一度打つ |
+| `release_env_allow` | 値の形が違う | `env_allow` が配列でない・名前の形（`^[A-Za-z_][A-Za-z0-9_]*$`）に合わない要素・`*` を含む要素 | 型と形の確かめ | 既定値で続ける（形の違う要素を除く） | 無し（スキーマの検査が本番のブランチへのマージの前に止める） | 同上 |
+| `run_step` | 手順が失敗した | 終了コードが 0 でない | `returncode` | `StepFailed` | 伏せた後の標準エラーの末尾（今と同じ 500 文字） | 今と同じ |
 
 ### 既存の部品の再利用
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `release_env_allow` | `core/route/lint.py` の `default_branch_env_allow` | `grep -rn 'def default_branch_env_allow' plugins/ndf/src/ndf` | 使えない。読むファイルとキー（`.ndf/project.json` の `test.env_allow`）が違う。`lint.py` を変えずに済むよう、同じ読み方（`refs/remotes/<remote>/HEAD` を git に辿らせる）だけを倣う |
-| `step_env` の絞り込み | `testing.slots.allowed_env` | `grep -n 'def allowed_env' plugins/ndf/src/ndf/testing/slots.py` | 使う（`*` の前方一致もそのまま使える） |
+| `release_env_allow` | `core/route/lint.py` の `default_branch_env_allow` | `grep -rn 'def default_branch_env_allow' plugins/ndf/src/ndf` | 使えない。読むファイルとキー（`.ndf/project.json` の `test.env_allow`）が違い、`refs/remotes/<remote>/HEAD` を辿る。リリースは固定したコミットから読む |
+| `step_env` の絞り込み | `testing.slots.allowed_env` | `grep -n 'def allowed_env' plugins/ndf/src/ndf/testing/slots.py` | 使わない。`allowed_env` は `allow` の `*` を前方一致として扱い、GitHub の認証の値と `GIT_CONFIG_*` を除かない。リリースの許可リストは完全一致だけにし、強制の除外を保つ。列 `test_command` が真の名前は `facts.ids("env", test_command=True)` で同じく読む |
+| `run_step` の伏せ字 | `run_log.redact_output` | `grep -n 'def redact_output' plugins/ndf/src/ndf/adapters/run_log.py` | 使う。加えて、許可した変数の値を伏せる。`redact_output` は名前が秘密の形の変数の値しか伏せないので、名前が秘密の形に当たらない資格情報を許可したときも伏せるためである |
 
 ### 単体テストの観点
 
@@ -575,8 +639,10 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `step_env`・`run_step` | 列 `test_command` が真の変数と、既定ブランチの `env_allow` の変数だけが渡る | `env_allow` が空なら、列 `test_command` が真の変数だけ | `REDMINE_API_KEY`・表に無い資格情報・`test.env_allow` だけに載せた変数が渡らない |
-| `release_env_allow` | 既定ブランチの値を返す | 作業場所と PR のブランチの `.ndf/release.json` の値は読まない | 読めないときは空 |
+| `step_env`・`run_step` | 列 `test_command` が真の変数と、許可リストの変数だけが渡る | 許可リストが空なら、列 `test_command` が真の変数だけ | `REDMINE_API_KEY`・表に無い資格情報・`test.env_allow` だけに載せた変数が渡らない。`NPM_*` のような `*` の名前は何も許さない。`GH_TOKEN` と `GIT_CONFIG_COUNT` は許可リストに載せても渡らない |
+| `run_step`（失敗の文） | 許可した変数の値を標準エラーに出して失敗すると、`StepFailed` の文に値が無い | 値が 500 文字の切れ目にまたがっても、断片が残らない | 許可リストを読めなかったときは、理由と直し方が文に足される |
+| `release_env_allow` | 固定したコミットの値を返す | 作業場所と PR のブランチの `.ndf/release.json` の値は読まない | 読めないときは空と `problem` |
+| `run_steps`・リリースの組み立て | 手順が 3 つあっても `git show` は 1 回で、どの手順にも同じ許可リストが渡る | リリースの途中でリモート追跡の ref を動かしても、手順に渡る許可リストが変わらない | `refs/remotes/<remote>/HEAD` が無い checkout でも、本番のブランチの ref から読める |
 | ラウンドテストと静的解析 | リリース専用の `env_allow` に載せた変数が、cross-review のラウンドテストのコマンドと push の前の静的解析の suite に渡らない | 無し | 無し |
 
 ## 手順書（`issue-trackers.md`・`relay.md`・`relay-background.md`・`release-steps.md`）
