@@ -513,7 +513,7 @@ plugins/ndf/src/ndf/
 | `approved_texts` | 同上 | 移設 | `(root: Path, source: str, units: Sequence[Unit]) -> dict[str, list[str]]` | 今の関数を移す（中身は変えない） |
 | `task_texts_or_stop` | 同上 | 移設 | `(root: Path, units: Sequence[Unit], fallback: str, known: Mapping[str, Sequence[str]] = {}) -> dict[str, list[str]]` | 今の `_task_texts` を移す。`known` に本文があるユニットは読まない。残りを読み元（`Unit.source`、空なら `fallback`）ごとにまとめ、読み元 1 つにつき `approved_texts` を 1 回呼ぶ |
 | `_units_from_files` | `src/ndf/progress/units_invoke.py` | 変更 | 変えない | 承認が要れば `sprint.added` の記録ごとにも並びを組み、ユニットに記録の HEAD を持たせる |
-| `run_stage` | 同上 | 変更 | 変えない | 保存した一覧の世代が `sprint.generation` と違えば `prepare` で作り直す。世代が無ければ `reusable_without_generation` で決める |
+| `run_stage` | 同上 | 変更 | 変えない | 保存した一覧の世代が `sprint.generation` と違えば `prepare` で作り直す。一覧に世代が無ければ `reusable_without_generation` で決める。`sprint.generation` が `None` のときは世代の照合をせず、従来の判定（条件一覧の変化だけで作り直す）を使う |
 | `_announced` | 同上 | 変更 | 変えない | `units.json` に `generation` を書く |
 | `_held_lineup` | 同上 | 変更 | 変えない | `generation` を読む |
 
@@ -539,6 +539,7 @@ plugins/ndf/src/ndf/
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
 | `run_stage` | 保存した一覧が無い | `prepare` で作る |
+| `run_stage` | 今の世代（`sprint.generation`）が `None`（設計承認ゲートを持たず、元の承認の記録が無いスプリント） | 世代を照合せず、`reusable_without_generation` も呼ばない。従来どおり保存した一覧を使い、条件一覧の変化（`units_criteria.stale_digests`）があるときだけ `prepare` で作り直す。世代は書き足さない |
 | `run_stage` | 世代があり、今の世代と同じ | 保存した一覧を使う |
 | `run_stage` | 世代があり、今の世代と違う | `prepare` で作り直す。マージ済みのユニットは今の仕組みで飛ばす |
 | `run_stage` | 世代が無く、`reusable_without_generation` が真 | 保存した一覧を使い、今の世代を書き足す |
@@ -548,7 +549,7 @@ plugins/ndf/src/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `run_stage` | 取り込みの後の打ち直しで、一覧に足したユニットが入り、マージ済みの元のユニットを飛ばす | 追加の無いスプリントで、一覧と流す順が今と同じ | 世代を照合しないと落ちる |
+| `run_stage` | 取り込みの後の打ち直しで、一覧に足したユニットが入り、マージ済みの元のユニットを飛ばす | 追加の無いスプリントで、一覧と流す順が今と同じ。設計承認ゲートを持たないスプリント（`sprint.generation` が `None`）で、保存した一覧からの打ち直しが `prepare` を呼ばない（`prepare` を差し替えて呼び出しの回数 0 を確かめる） | 世代を照合しないと落ちる |
 | `reusable_without_generation` | `source` と定義のすべてが同じなら真 | 名前・ファイル・順が同じで担当 Task か依存だけが違えば偽 | `source` が違えば偽 |
 | `task_texts_or_stop` | 承認の後に実装計画を変えても、渡る本文は承認した HEAD のもの。`source` が空のユニットは `fallback` から読む | 読み元が 2 つで未読なら git の起動は 4 回、片方が `known` にあれば 2 回（git を呼ぶ部品を差し替えて回数を数える） | 読めなければ `invalid` |
 | `unlisted_units` | 一覧がすべてを指せば空 | 補ったユニット（`supplemented`）を数えない | 足したユニットが一覧に無ければパスを返す |
