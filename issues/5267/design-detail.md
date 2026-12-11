@@ -35,7 +35,7 @@ plugins/ndf/src/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `src/ndf/progress/add_design.py` | 新設 | PR とユニットのファイルを確かめ、追加の設計の質問を作る | `design_record`・`gate/entry`・`store`・`units_files` | モジュール | `cmd_add_design`・`added_dirs`・`refusal`・`added_target`（新設） |
-| `src/ndf/progress/add_import.py` | 新設 | 取り込み待ちを調べ、取り込み・失効・再開・後処理を行う | `design_record`・`store`・`adapters/git`・`adapters/github` | モジュール | `import_pending`・`resume_prepared`・`blocker`・`merge_changes`・`notice_body`・`merge_commit`・`push_merge`・`after_import`・`sync_worktree`・`report_pull`・`notify_sprint_pull`（新設） |
+| `src/ndf/progress/add_import.py` | 新設 | 取り込み待ちを調べ、取り込み・失効・再開・後処理を行う | `design_record`・`store`・`adapters/git`・`adapters/github` | モジュール | `import_pending`・`resume_prepared`・`blocker`・`merge_changes`・`notice_body`・`notice_done`・`merge_commit`・`push_merge`・`after_import`・`sync_worktree`・`report_pull`・`notify_sprint_pull`（新設） |
 | `src/ndf/progress/command.py` | 変更 | `add-design` を登録する | `add_design` | モジュール | パーサーの組み立て（登録の行だけ） |
 | `src/ndf/progress/run.py` | 変更 | `next` から取り込みを呼び、デプロイの開始を `approval_lock` の中で書き、工程「実装」の完了で照合する。スプリントを完了する前に残った知らせを 1 回試す | `add_import`・`units_guard` | モジュール | `advance`・`_start_once`・`_finish_stage`・`_complete`（変更） |
 | `src/ndf/progress/design_record.py` | 変更 | 元の承認の記録と有効な追加・承認の世代・取り込み待ちを読む | `run_view`・`store` | モジュール | `added_records`・`pending_additions`・`prepared_imports`・`approval_generation`・`approved_records`・`imported_issues`・`deadline_reason`（新設）、`mismatches`（変更） |
@@ -268,9 +268,10 @@ plugins/ndf/src/ndf/
 | `Added` | 型（`answer_seq`・`base_seq`・`pr`・`head`・`issues`・`record`） | `design_record.py` | 無し |
 | `Prepared` | 型（`seq`・`answer_seq`・`base_seq`・`branch`・`tip`・`merge`） | 同上 | 無し |
 | `ADDED_PAYLOAD` | 定数（`outputs_recorded` の `payload` のキー） | 同上 | `"added_design"` |
-| `ADDED_EVENTS` | 定数（`payload.added_design.event` の値） | 同上 | `("prepared", "cancelled", "imported", "expired", "notice_prepared", "notice_posted", "notice_failed", "finished", "unrecorded_merge")` |
+| `ADDED_EVENTS` | 定数（`payload.added_design.event` の値） | 同上 | `("prepared", "cancelled", "imported", "expired", "notice_prepared", "notice_sending", "notice_posted", "notice_failed", "reported", "finished", "unrecorded_merge")` |
 | `GENERATION_LEN` | 定数 | 同上 | `16` |
 | `NOTICE_RETRIES` | 定数（通信の失敗で知らせを打ち切るまでの回数） | `add_import.py` | `3` |
+| `NOTICE_BUDGET` | 定数（知らせの 1 回の試行で、読み取りと書き込みに使う残り時間の秒） | 同上 | `10` |
 
 ### 単体テストの観点
 
@@ -332,36 +333,57 @@ plugins/ndf/src/ndf/
 | `push_merge` | fast-forward でない | T の後のほかの書き込み | push の終了コード | 準備の取り消しを書き、設計書の「取り込みの手順」の手順 1 から 1 回だけやり直す。2 回目も断られたら取り込み待ちのまま | `items` に「push を断られた」 | 次の `next` がやり直す |
 | `resume_prepared` | push の後に元の承認が変わった・期限切れ・利用者が追加を却下した | 再開までの間の記録し直しか却下 | M が祖先で、`blocker` の承認と期限の条件が当たるか、準備が指す回答より後に同じ質問の ID への却下がある | Issue を足さず、取り込まずに入ったマージを書く | `stopped`（`unrecorded_merge`）。M と、戻すか承認し直すかの判断を人へ戻す。却下のときは理由に「取り込みの途中で却下された設計がスプリントブランチに入った」 | 人が判断する |
 | `sync_worktree` | 違うブランチにいる・手元だけのコミットがある | 作業場所の状態 | ブランチの照合（`units_invoke._checked_branch` と同じ規則） | 進めない | 工程「実装」の起動の前に今の照合の理由で止まる | 作業場所を直して `next` を打ち直す |
-| `notify_sprint_pull` | コメントを書けない（打ち直せば書けうる） | 通信の失敗・API の上限・5xx | `GitHubError` | 準備を残して続ける。失敗の回数を残す | `warnings` に載せる。どの工程の起動も待たせない | 工程を進める次の `next` が同じ印のコメントを探してから書く。続けて 3 回失敗するか、スプリントを完了する `next` でも書けなければ打ち切る |
-| `notify_sprint_pull` | コメントを書けない（打ち直しても書けない） | 権限が無い・PR が無い・ロックされた | `GitHubError` の状態コード | 打ち切る（`notice_failed`、`retryable: false`） | `warnings` と人へ戻す理由に、PR の番号・理由・コメントの本文 | 打ち直さない。人が手で書くかを決める |
+| `notify_sprint_pull` | コメントを書けない（打ち直せば書けうる） | 通信の失敗・5xx・上限・残り時間を過ぎた | `GitHubError.recoverable`・`github_limits.Expired` | 準備を残して続ける。失敗の回数を残す。その場で待たない | `warnings` に載せる。どの工程の起動も待たせない | 工程を進める次の `next` が同じ本文のコメントを探してから書く。続けて 3 回失敗するか、スプリントを完了するまで書けなければ打ち切る |
+| `notify_sprint_pull` | コメントを書けない（打ち直しても書けない） | 権限が無い・PR が無い・ロックされた | `GitHubError.recoverable` が偽 | 打ち切る（`notice_failed`、`retryable: false`） | 結果の `items` に「知らせ未送信」（PR の番号と理由）。人に投稿を求めない | 打ち直さない |
 | `report_pull` | PR が開いたまま | 宛先の変更・push の後の HEAD の前進 | PR の読み取り | PR を閉じない | 人へ戻す理由に 5 つの値 | 無し |
 
 #### 知らせの打ち切り
 
-知らせのコメントは、スプリントが完了するまでの `next` の中でだけ打ち直し、完了の後は打ち直しません。完了したステートマシンには追記できず（`store.append_events` が呼ぶ `model.check_event` が断る）、完了を返す `next` と `wait` も次の手を返さないので、完了の後に打ち直す経路を足すと、遷移の規則と完了の応答の両方を変えることになるためです。知らせは人が読むためのもので、実装・受け入れ条件の確認・クリーンアップは取り込みの記録から Issue を読むので、知らせが残っても成果は変わりません。
+知らせのコメントは、スプリントが完了するまでの `next` の中で、取り込み 1 件につき `next` 1 回あたり 1 回だけ試し、完了の後は打ち直しません。完了したステートマシンには追記できず（`store.append_events` が呼ぶ `model.check_event` が断る）、完了を返す `next` と `wait` も次の手を返さないので、完了の後に打ち直す経路を足すと、遷移の規則と完了の応答の両方を変えることになるためです。知らせは人が読むためのもので、実装・受け入れ条件の確認・クリーンアップは取り込みの記録から Issue を読むので、知らせが残っても成果は変わりません。
 
-`notify_sprint_pull` は、書けなかった理由を次の 2 つに分けます。
+1 回の試行は次のとおり行います。
+
+- 読み取り（コメントの一覧）と書き込み（コメントの投稿）は、どちらも `hub.within` で残り時間（`NOTICE_BUDGET`）を区切った `GitHub` で行う。今の GitHub の接続は、上限の解除を待ち、5xx を送り直す。知らせのためにその場で待たないよう、残り時間を過ぎた試行は `github_limits.Expired` で終える
+- 投稿は `hub.sending_once` で送り、失敗を送り直さない。送る直前に `notice_sending`（送ったかもしれない印）を記録する。投稿の応答が届かず成否が分からないときは、次の試行が先に同じ本文のコメントを探し、あればその ID を記録して送り直さない
+- 書けなかった理由は、今の分類（`GitHubError.recoverable`。不達・5xx・上限。上限を示す 403 も含む）と `Expired` を「打ち直せば書けうる」とし、それ以外を「打ち直しても書けない」とする。状態コードだけでは分けない
 
 | 書けなかった理由 | 例 | 扱い | 記録 |
 | --- | --- | --- | --- |
-| 打ち直せば書けうる | 通信の失敗・API の上限・GitHub の 5xx | 次の `next` で打ち直す。知らせのために `next` を増やさず、工程を進める `next` のついでに 1 回だけ試す。続けて 3 回失敗したら、下の行と同じく打ち切る | 失敗の回数を `notice_failed`（`retryable: true`）で残す |
-| 打ち直しても書けない | 書き込みの権限が無い（403）・PR が無い（404）・PR がロックされた（422 など） | 打ち直さない | `notice_failed`（`retryable: false`）と理由を残す |
+| 打ち直せば書けうる | 通信の失敗・5xx・上限（429、上限を示す 403）・残り時間を過ぎた | 工程を進める次の `next` で 1 回だけ試す。知らせのために `next` を増やさない。続けて 3 回失敗したら打ち切る | 失敗の回数を `notice_failed`（`retryable: true`）で残す |
+| 打ち直しても書けない | 書き込みの権限が無い 403・PR が無い 404・PR がロックされた 422 など | 打ち直さない | `notice_failed`（`retryable: false`）と理由を残す |
 
-打ち切った知らせは、後処理として済んだものと数えます。そのうえで、結果の `warnings` と人へ戻す理由に、PR の番号・書けなかった理由・コメントの本文（`notice_body` の結果）を載せます。人が PR へ手で書くかを決められるようにするためです。工程はどれも待たせません。
+打ち切った知らせは、後処理として済んだものと数え、結果に「知らせ未送信」（`items` の種類 `notice_unsent`。PR の番号と理由）として示します。人へ戻す理由にはせず、人に投稿を求めません。工程はどれも待たせません。
 
-スプリントを完了する `next`（`Action.COMPLETE`）は、完了を書く前に、残った知らせを 1 回だけ試します。書けなければ、完了と同じ書き込みの中で `notice_failed`（打ち切り）を残し、完了の結果の `warnings` と人へ戻す理由に上と同じ値を載せます。この書き込みは完了の前なので、遷移の規則を変えずに書けます。
+スプリントを完了する `next`（`Action.COMPLETE`）は、知らせを試し直しません。同じ `next` の始めの `import_pending` が、後処理として 1 回試しているためです。`run._complete` は、その後も知らせが済んでいない取り込みについて、完了を書く同じ書き込みの中で、次の順に事象を並べます。
+
+1. 打ち切りの `notice_failed`（`retryable: false`、理由「スプリントの完了までに書けなかった」）
+2. 後処理の完了（`finished`）。同期か報告が済んでいなければ、済んでいないものの名前を `left` に載せる
+3. スプリントの完了
+
+完了の結果には、知らせ未送信の PR と、`left` に載った後処理を `items` に載せます。完了の前の書き込みなので、遷移の規則を変えずに書け、利用者は後から記録で後処理の結果を確かめられます。
 
 #### 後処理の記録
 
-後処理の 3 つは、それぞれ自分の事象で済んだことを残し、`after_import` がその 3 つを見て後処理の完了を書きます。
+作業場所の同期は HEAD で判定します。PR の状態の報告は `reported`、知らせの結果は知らせの事象に記録します。`after_import` はこれらを見て、後処理の完了（`finished`）を書きます。
 
-| 後処理 | 済んだことを残す関数と事象 |
+| 後処理 | 済んだかの判定 | 記録する関数と事象 |
+| --- | --- | --- |
+| 作業場所の同期 | 作業場所の HEAD が M を含む | 記録しない（`sync_worktree` が進めるだけ） |
+| PR の状態の報告 | `reported` がある | `report_pull` が PR を読めた時点で `reported`（PR の状態・宛先・HEAD と、人へ戻す理由の有無）を記録する。マージ済みで報告が要らなかった場合も記録する。次の `next` は記録を使い、PR を読み直さない |
+| 足した Issue の知らせ | 下の「知らせが済んだかの規則」 | `notify_sprint_pull` が、コメントの ID を `notice_posted`、送る直前の印を `notice_sending`、失敗を `notice_failed` で記録する |
+
+知らせが済んだかの規則は、`add_import.notice_done` の 1 か所に置き、`after_import`・`notify_sprint_pull`・`run._complete` と設計書の後処理の表が同じ規則を参照します。次のどれかに当たれば済んでいます。
+
+| 条件 | 理由 |
 | --- | --- |
-| 作業場所の同期 | `sync_worktree` が進めたら、`after_import` が事象を書かずに「作業場所の HEAD が M を含む」で判定する（設計書の表のとおり） |
-| PR の状態の報告 | `report_pull` の結果を、`after_import` が後処理の完了と同じ事象に載せる。報告の前に止まれば、後処理の完了が無いので次の `next` が読み直す |
-| 足した Issue の知らせ | `notify_sprint_pull` が、コメントの ID を表の単位の `outputs_recorded`（`payload.added_design.event` が `notice_posted`）で記録する。打ち切ったときは `notice_failed`（`retryable: false` か 3 回目の失敗）を記録する |
+| `notice_posted` がある | コメントを書いた |
+| 打ち切りの `notice_failed`（`retryable: false` か 3 回目）がある | 打ち切った |
+| スプリントの PR がまだ無い（文脈に `pr` が無い） | PR を開くときに、テンプレートが Issue の並びから本文の `Refs` に載せる |
+| スプリントの PR を記録した事象が、取り込みの事象より後にある | PR を開いたときに、取り込んだ Issue が本文の `Refs` に載った |
 
-`after_import` は、作業場所の HEAD が M を含み、報告を書ける状態で、知らせが `notice_posted` か打ち切りの `notice_failed` を持つときだけ、後処理の完了（`finished`。報告の結果を載せる）を書きます。`run.advance` は記録を書かず、`after_import` を呼ぶだけです。後処理の完了が無い取り込みはすべて再開の対象で、`notice_posted` があって後処理の完了が無い取り込み（ID の記録の直後に止まったもの）も含みます。再開では、済んだ後処理を飛ばし、残りだけを行います。
+済んでいる取り込みには、知らせの準備も書かず、コメントも読みません。PR の本文と重なる知らせを書かないためです。
+
+`after_import` は、同期・報告・知らせの 3 つが済んだときだけ後処理の完了を書きます（スプリントの完了の書き込みは上の例外）。`run.advance` は記録を書かず、`after_import` を呼ぶだけです。後処理の完了が無い取り込みはすべて再開の対象で、`notice_posted` か `reported` だけがあって後処理の完了が無い取り込み（記録の直後に止まったもの）も含みます。再開では、済んだ後処理を飛ばし、残りだけを行います。
 
 `push_merge` のやり直しを 1 回に限るのは、設計書の決めた扱いです。`notify_sprint_pull` の失敗でどの工程も待たせないのも、設計書の後処理の表のとおりです。実装・受け入れ条件の確認・クリーンアップは取り込みの記録から Issue を読み、知らせのコメントを読まないためです。
 
@@ -375,13 +397,14 @@ plugins/ndf/src/ndf/
 | `resume_prepared` | M が祖先で、準備が指す回答より後に同じ質問の ID への却下がある | 取り込みを記録せず、取り込まずに入ったマージを書き、`unrecorded_merge`。入ったマージを人へ報告する |
 | `resume_prepared` | M が祖先でなく、準備の後の却下がある | 準備の取り消しを書く。却下が最新の回答なので、取り込み待ちにも入らない |
 
-却下は、準備の前後を問わず受けます（`_check_added` は却下に期限も元の承認の番号も当てない）。準備の前の却下は、`pending_additions` から外れるので取り込まれません。push の後・取り込みの記録の前に受けた却下は、`resume_prepared` が見つけ、通常の取り込みを止めて、すでに入ったマージを人へ報告します。
 | `after_import` | 作業場所の HEAD が M を含む | 同期は済んでいる |
-| `after_import` | 後処理の完了に報告がある | 報告は済んでいる |
-| `after_import` | 記録に知らせのコメントの ID がある、またはスプリントの PR がまだ無い | 知らせは済んでいる（PR を開く前に足した Issue は、PR のテンプレートが本文の `Refs` に載せる） |
+| `after_import` | `reported` がある | 報告は済んでいる。PR を読み直さない |
+| `after_import` | `notice_done` が真（「知らせが済んだかの規則」） | 知らせは済んでいる |
 | `notify_sprint_pull` | 打ち切りの `notice_failed` がある | 何もしない（コメントを読まない） |
 | `notify_sprint_pull` | 知らせの準備があり ID が無く、打ち切っていない | コメントを 100 件ごとに読む。書き手が信用する投稿者（`hub.trusts`）で、本文が `notice_body` の結果と同じコメントがあれば、その ID を記録する。無ければ書く |
 | `notify_sprint_pull` | 同じ印のコメントがあるが、本文が `notice_body` の結果と違うか、書き手を信用しない | 既投稿とみなさず、正しい本文のコメントを書く |
+
+却下は、準備の前後を問わず受けます（`_check_added` は却下に期限も元の承認の番号も当てない）。準備の前の却下は、`pending_additions` から外れるので取り込まれません。push の後・取り込みの記録の前に受けた却下は、`resume_prepared` が見つけ、通常の取り込みを止めて、すでに入ったマージを人へ報告します。
 
 - 繰り返しの終わる条件: 取り込み待ちは事象の順に 1 回ずつ調べ、先頭の失効で止めない
 - 計算量の注意: 取り込み待ちが無いスプリントでは PR を読まず、GitHub の呼び出しは増えない
@@ -403,8 +426,8 @@ plugins/ndf/src/ndf/
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
 | `import_pending` | 取り込み・失効・判定できなかった候補の PR と理由 | `next` の結果 JSON の `items` と `warnings` | git の認証情報 |
-| `after_import` | PR の状態の報告（人へ戻す理由） | 結果 JSON の `items`・後処理の完了の事象 | 無し |
-| 事象 | 準備・取り消し・取り込み・失効・知らせ・後処理の完了・取り込まずに入ったマージ | ステートマシン（`outputs_recorded` の `payload.added_design`） | 無し |
+| `after_import` | PR の状態の報告（人へ戻す理由）・知らせ未送信（`notice_unsent`） | 結果 JSON の `items`・`reported` の事象 | 無し |
+| 事象 | 準備・取り消し・取り込み・失効・知らせ（準備・送る直前の印・投稿・失敗）・報告・後処理の完了・取り込まずに入ったマージ | ステートマシン（`outputs_recorded` の `payload.added_design`） | 無し |
 
 ### 既存の部品の再利用
 
@@ -431,9 +454,11 @@ plugins/ndf/src/ndf/
 | `resume_prepared` | push の直後に止まると、PR がマージ済みでも取り込みを記録する | 準備の後・push の前の停止は取り消す | 元の承認の記録し直しの後、または push の後に却下を受けた後は `unrecorded_merge` で、取り込みを記録しない |
 | `sync_worktree` | HEAD が T なら M まで進める | HEAD が M を含めば何もしない | 同じ T を指す別のブランチでは進めない |
 | `report_pull` | マージ済みなら報告しない | 宛先が同じでも開いていれば報告する | NDF は PR を閉じない |
-| `notify_sprint_pull`（打ち切り） | 通信の失敗の後、次の `next` で書ければ `notice_posted` を残す | 3 回目の通信の失敗で打ち切り、それ以降の `next` ではコメントを読まず書かない（呼び出しの回数で確かめる） | 403 で 1 回目から打ち切り、人へ戻す理由に本文を載せる |
-| `run._complete` | 残った知らせを 1 回試してから完了を書く | 書ければ完了の前に `notice_posted` を残す | 書けなければ完了と同じ書き込みで `notice_failed` を残し、完了の結果に載せる。完了した後は次の手を返さない（今と同じ） |
-| `after_import` | 3 つの後処理が済めば後処理の完了を 1 回だけ書く | `notice_posted` の直後に止まると、次の `next` が後処理の完了を書く | 同期か報告が済んでいなければ、知らせが済んでも後処理の完了を書かない |
+| `notify_sprint_pull`（打ち切り） | 通信の失敗の後、次の `next` で書ければ `notice_posted` を残す | 3 回目の通信の失敗で打ち切り、それ以降の `next` ではコメントを読まず書かない（呼び出しの回数で確かめる）。上限を示す 403 は打ち直せる失敗に数え、権限不足の 403 は 1 回目から打ち切る | 打ち切りは「知らせ未送信」として結果に載り、人へ戻す理由にならない |
+| `notify_sprint_pull`（待たない） | 偽の接続が上限の解除を待たせても、残り時間で試行を終え、打ち直せる失敗に数える | 投稿の応答が届かなかった次の試行は、同じ本文のコメントを見つけて送り直さない | 投稿を `sending_once` 以外で送ると落ちる |
+| `run._complete` | 同じ `next` の始めに試した知らせを、完了の前に試し直さない（コメントの読み取りと投稿の回数で確かめる） | 済んでいない知らせは、`notice_failed`・`finished`・完了の順の 1 回の書き込みで残る | 同期か報告が済んでいなければ、`finished` の `left` に載り、完了の結果の `items` に出る。完了した後は次の手を返さない（今と同じ） |
+| `after_import` | 3 つの後処理が済めば後処理の完了を 1 回だけ書く | `notice_posted` か `reported` の直後に止まると、次の `next` が後処理の完了を書く。`reported` があれば PR を読み直さない | 同期か報告が済んでいなければ、知らせが済んでも後処理の完了を書かない |
+| `notice_done` | `notice_posted` か打ち切りがあれば真 | スプリントの PR が無いか、PR を記録した事象が取り込みより後なら真で、知らせの準備を書かない | PR を開いた後の取り込みで、コメントも打ち切りも無ければ偽 |
 | `notify_sprint_pull` | 印付きのコメントを 1 つ書き、本文を書き換えない。GitHub では `Refs #<番号>`、Redmine では `Refs redmine#<番号>` の行を書く | ID の記録の前に止まると、同じ本文のコメントを見つけて 2 つ目を書かない | 書けなければ次の `next` で続ける。同じ印で別の Issue を載せたコメントを既投稿とみなさない |
 | `closing_issues` | GitHub の経路で `closingIssuesReferences` の Issue に `added` の Issue を足す。Redmine の経路で本文の `Refs redmine#` の Issue に足す | `added` が空なら今と同じ結果 | 印付きのコメントに書かれた、取り込みの記録に無い Issue を拾わない |
 
