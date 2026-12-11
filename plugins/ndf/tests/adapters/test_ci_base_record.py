@@ -11,6 +11,7 @@ import pytest
 from ndf import ci_base_record as record
 from ndf.adapters.git import Git
 from ndf.core import places
+from ndf.domains.worktree import merged, repo as worktree_repo
 
 BRANCH = "sprint/x-u1-aaaaaaaa"
 # git を起動しないテストの SHA（実在しなくてよい）
@@ -219,6 +220,155 @@ def test_a_write_without_create_writes_only_an_existing_record(path: Path) -> No
     assert not path.exists()
     assert record.put_outside(path, BRANCH, OUTSIDE) is True
     assert record.put_failure(path, BRANCH, record.FailField(1.0, "x"), create=False) is True
+
+
+@pytest.fixture
+def main(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """記録の保存先の起点（Git を起動しない。メインディレクトリを求める処理を差し替える）。"""
+    root = tmp_path / "main"
+    root.mkdir()
+    monkeypatch.setattr(places, "layout_main_dir", lambda cwd: root)
+    return root
+
+
+def _stored(main: Path, branch: str = BRANCH) -> Path:
+    """`branch` の記録を、`writable_path` と同じ位置へ書く。"""
+    target = record.base_record_path(main, "o/r", branch)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    record.put_outside(target, branch, OUTSIDE)
+    return target
+
+
+def test_remove_record_deletes_only_the_branch_record(main: Path) -> None:
+    target, kept = _stored(main), _stored(main, "sprint/x-u2-bbbbbbbb")
+    record.remove_record(main, "o/r", BRANCH)
+    record.remove_record(main, "o/r", BRANCH)  # 無い記録は何もしない
+    assert not target.exists() and kept.exists()
+    assert record.record_branches(main, "o/r", "sprint/x-u") == ("sprint/x-u2-bbbbbbbb",)
+
+
+def test_remove_record_keeps_a_file_that_is_not_the_branch_record(main: Path) -> None:
+    target = _stored(main)
+    target.write_text("利用者のファイル", encoding="utf-8")
+    record.remove_record(main, "o/r", BRANCH)
+    assert target.read_text(encoding="utf-8") == "利用者のファイル"
+    record.put_outside(target, "sprint/x-u9-other", OUTSIDE)  # 名前の形は合うが、中身は別のブランチの記録
+    record.remove_record(main, "o/r", BRANCH)
+    assert target.exists()
+
+
+def test_remove_record_keeps_the_branch_record_under_another_name(main: Path) -> None:
+    target = _stored(main)
+    beside = target.parent / "diagnosis.json"
+    target.rename(beside)  # 中身は記録だが、名前が `<ブランチのキー>.json` でない
+    record.remove_record(main, "o/r", BRANCH)
+    assert beside.exists()
+
+
+def test_remove_record_keeps_a_symlink_and_its_target(main: Path, tmp_path: Path) -> None:
+    target = _stored(main)
+    elsewhere = tmp_path / "elsewhere.json"
+    target.rename(elsewhere)
+    target.symlink_to(elsewhere)
+    record.remove_record(main, "o/r", BRANCH)
+    assert target.is_symlink() and elsewhere.exists()
+
+
+def test_remove_record_keeps_a_file_others_can_write(main: Path) -> None:
+    target = _stored(main)
+    target.chmod(0o666)  # ほかの利用者が書き込めるファイルは、NDF の記録と確かめられない
+    record.remove_record(main, "o/r", BRANCH)
+    assert target.exists()
+
+
+def test_remove_record_skips_a_folder_others_can_write(main: Path) -> None:
+    target = _stored(main)
+    target.parent.chmod(0o777)
+    try:
+        record.remove_record(main, "o/r", BRANCH)
+    finally:
+        target.parent.chmod(0o755)
+    assert target.exists()
+
+
+def test_remove_record_ignores_a_file_it_cannot_delete(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = _stored(main)
+
+    def denied(*args: object, **kwargs: object) -> None:
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(record.os, "unlink", denied)
+    record.remove_record(main, "o/r", BRANCH)
+    assert target.exists()
+
+
+def test_remove_record_takes_the_writers_lock(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = _stored(main)
+    seen: list[Path] = []
+
+    class Held:
+        def __init__(self, path: Path) -> None:
+            seen.append(path)
+
+        def __enter__(self) -> None:
+            raise filelock.Timeout("held")
+
+        def __exit__(self, *exc: object) -> None:
+            return None
+
+    monkeypatch.setattr(record, "_file_lock", Held)
+    record.remove_record(main, "o/r", BRANCH)
+    assert target.exists() and seen == [target]
+
+
+def test_a_write_without_create_does_not_bring_back_a_removed_record(main: Path) -> None:
+    target = _stored(main)
+    record.remove_record(main, "o/r", BRANCH)
+    assert record.put_check(target, BRANCH, _check(SHA_A, SHA_B), NoGit(), create=False) is False
+    assert record.put_failure(target, BRANCH, record.FailField(1.0, "x"), create=False) is False
+    assert not target.exists()
+
+
+class FakeMain:
+    """後片付けが読む `Git` の部分（子プロセスを起動しない）。`branches` は手元にあるブランチ。"""
+
+    def __init__(self, root: Path, branches: set[str]) -> None:
+        self.root, self.branches = root, branches
+
+    def has_ref(self, ref: str) -> bool:
+        return ref.removeprefix("refs/heads/") in self.branches
+
+    def rev_parse(self, ref: str) -> str:
+        return SHA_A
+
+    def workdir(self) -> Path:
+        return self.root
+
+
+@pytest.mark.parametrize(("refused", "result", "removed"), [(None, "deleted", True), ("not merged", "kept", False)])
+def test_deleting_a_merged_branch_removes_its_record(
+    main: Path, monkeypatch: pytest.MonkeyPatch, refused: object, result: str, removed: bool
+) -> None:
+    target = _stored(main)
+    monkeypatch.setattr(worktree_repo, "delete_merged_branch", lambda g, branch: refused)
+    rec = merged.Record()
+    merged._delete_branch(FakeMain(main, {BRANCH}), BRANCH, rec, "o/r")  # type: ignore[arg-type]
+    assert [i["result"] for i in rec.items] == [result] and target.exists() is not removed
+
+
+def test_an_absent_branch_still_removes_its_leftover_record(main: Path) -> None:
+    target = _stored(main)
+    rec = merged.Record()
+    merged._delete_branch(FakeMain(main, set()), BRANCH, rec, "o/r")  # type: ignore[arg-type]
+    assert [i["result"] for i in rec.items] == ["absent"] and not target.exists()
+
+
+def test_a_branch_without_a_repo_name_keeps_the_records(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = _stored(main)
+    monkeypatch.setattr(worktree_repo, "delete_merged_branch", lambda g, branch: None)
+    rec = merged.Record()
+    merged._delete_branch(FakeMain(main, {BRANCH}), BRANCH, rec)  # type: ignore[arg-type]
+    assert [i["result"] for i in rec.items] == ["deleted"] and target.exists()
 
 
 def test_row_fields_of_an_empty_record_is_empty() -> None:

@@ -9,11 +9,10 @@
 | 外（`outside`） | ユニットが触る範囲の外で変えたファイル | `put_outside` |
 | 失敗（`failure`） | SHA の組を得る前の失敗（比べていない組を確かめの欄に書かない） | `put_failure` |
 
-書く側はフォルダのロックを取る。書く側は一時ファイルから置き換える。記録を新しく作るのは `create` を真で呼ぶ書き手
-（ユニットのプランの確かめのステップ）だけで、一巡は既にある記録だけを更新する（記録の無いブランチの記録を作らない）。
-NDF は記録のファイルを自動では消さない。同じ利用者の別のプロセスが確かめた後に名前を差し替えると、確かめていないファイルを
-消してしまい、それを防ぐ手段が POSIX のファイル操作に無いためである。マージ済みのユニットの記録は残るが、一巡は開いている
-PR の記録だけを更新するので、判断には使われない。
+書く側と消す側はフォルダのロックを取る。書く側は一時ファイルから置き換える。記録を新しく作るのは `create` を真で呼ぶ書き手
+（ユニットのプランの確かめのステップ）だけで、一巡は既にある記録だけを更新する（後片付けが消した記録を作り直さない）。
+マージ済みのユニットの記録は、後片付け（`domains/worktree/merged`）がブランチを消すときに `remove_record` で消す。消えた記録は
+一巡の下調べ（`record_branches`）に数えられない。
 読む側はロックを取らず、フォルダも作らない。
 """
 
@@ -28,14 +27,14 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from filelock import FileLock
+from filelock import FileLock, Timeout
 from pydantic import TypeAdapter
 
 from ndf.adapters.git import Git, GitError
-from ndf.contracts import limits
+from ndf.contracts import limits, worker_paths
 from ndf.core import places
 
-# 書く側のロックを待つ上限（上限の設定の名前）
+# 書く側と消す側のロックを待つ上限（上限の設定の名前）
 LOCK_LIMIT = "base-check.record-lock"
 # ユニットのブランチ名 `<スプリントブランチ>-u<Issue の番号>-<ダイジェスト>` の、スプリントブランチの後ろの区切り
 UNIT_INFIX = "-u"
@@ -150,7 +149,7 @@ def _plain(value: Any) -> Any:
 def _update(path: Path, change: Callable[[Record], Optional[Record]], create: bool) -> bool:
     """ロックの中で記録を読み、`change` が返した記録に置き換える。None なら書かず偽。
 
-    `create` が偽なら、記録が無いときに書かず偽（一巡は、確かめのステップが作った記録だけを更新する）。
+    `create` が偽なら、記録が無いときに書かず偽（後片付けが消した記録を、消す前に読んだ一巡が作り直さない）。
     ロックを待ち切れなければ `filelock.Timeout`、書けなければ `OSError`。
     """
     with _file_lock(path):
@@ -203,6 +202,34 @@ def put_outside(path: Path, branch: str, field: OutsideField, create: bool = Tru
 
 def put_failure(path: Path, branch: str, field: FailField, create: bool = True) -> bool:
     return _update(path, lambda rec: rec._replace(branch=branch, failure=field), create)
+
+
+def remove_record(cwd: Path, repo: str, branch: str) -> None:
+    """ブランチ `branch` の記録を消す。無ければ何もしない。消せなくても上げない（ブランチの後片付けを止めない）。
+
+    消し方は `progress/units_wait._remove_records` と同じで、書く側と同じロックの中で次の順に行う。
+
+    1. 保存先を信頼できる祖先のリンクだけを解いて 1 回だけ開き（`worker_paths.open_resolved`）、保存先とその祖先の名前を
+       ほかの利用者が差し替えられないことを確かめる（`worker_paths.check_unshared`）。確かめられなければ消さない
+    2. `branch` から作った名前（`<ブランチのキー>.json`）を、リンクをたどらずに開いた記述子から読み、呼んだ利用者が持ち、ほかが
+       書き込めない通常のファイルで、中身が `branch` の記録であることを確かめる。外れれば消さない（リンク・利用者のファイル・
+       別のブランチの記録）
+    3. 開いた保存先の記述子から名前で消す（`worker_paths.remove_file`。名前がリンクならリンクの名前だけを消す）
+
+    受け入れる隙: 2 と 3 の間に同じ OS 利用者の別のプロセスが名前を差し替えると、確かめていないファイルを消す。POSIX には
+    確かめた inode だけを名前から消す操作が無い。この隙は権限の境界をまたがない（同じ利用者のプロセスは、記録も利用者の
+    ファイルも元から直接消せる）ので受け入れる。NDF の脅威のモデルは、うっかりと権限の無い人である（#5657 の案 A）。
+    """
+    try:
+        path = base_record_path(cwd, repo, branch)
+        with worker_paths.open_resolved(path.parent) as wd, _file_lock(Path(wd.path) / path.name):
+            worker_paths.check_unshared(wd)
+            data = worker_paths.read_bytes(wd, path.name, owned=True)
+            if data is None or _parsed(data).branch != branch:
+                return
+            worker_paths.remove_file(wd, path.name)
+    except (OSError, worker_paths.EntryError, Timeout, places.PlaceError):  # noqa: NDF401 ファイル: 消せない記録は残し、後片付けは続ける
+        return
 
 
 def _parsed(data: bytes) -> Record:

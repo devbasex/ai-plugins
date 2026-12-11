@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional, Protocol
 
-from ndf import identity
+from ndf import ci_base_record, identity
 from ndf.adapters.git import Git, picked_marker, same_worktree
 from ndf.adapters.github import Pull
 from ndf.contracts import facts
@@ -111,20 +111,34 @@ def _evacuated_note(got: Optional[trash.Evacuated]) -> str:
     return why
 
 
-def _delete_branch(main: Git, branch: str, rec: Record) -> None:
+def _delete_branch(main: Git, branch: str, rec: Record, repo_name: str = "") -> None:
+    """ブランチを `git branch -d` で消す。消せたか既に無ければ、`repo_name`（PR を読んだリポジトリ `<所有者>/<名前>`）の記録も消す。
+
+    既に無いときも消すのは、前のクリーンアップがブランチを消した後に記録を消せなかった（ロックを待ち切れなかったなど）分を、
+    クリーンアップをもう一度実行したときに回収するためである。`repo_name` が空（作り直し用のブランチ。ユニットのブランチでないので記録は無い）なら
+    記録を見ない。
+    """
     if not main.has_ref(f"refs/heads/{branch}"):
         rec.add("branch", branch, outcomes.ABSENT)
+        _remove_record(main, repo_name, branch)
         return
     sha = main.rev_parse(f"refs/heads/{branch}")
     refused = repo.delete_merged_branch(main, branch)
     if refused is None:
         rec.add("branch", branch, outcomes.DELETED, sha=sha, restore=f"git branch {branch} {sha}")
+        _remove_record(main, repo_name, branch)
         return
     why = f"git がマージ済みと認めない（{repo.MANUAL_FORCE}）: {refused}"
     rec.add("branch", branch, outcomes.KEPT, why, sha=sha)
 
 
-def _clean_branch(main: Git, main_dir: Path, branch: str, rec: Record, merge: str = "") -> None:
+def _remove_record(main: Git, repo_name: str, branch: str) -> None:
+    """ユニットのブランチのマージ先の確かめの記録を消す。PR を読んだリポジトリの名前で引き、記録を書く側と同じ識別子にする。"""
+    if repo_name:
+        ci_base_record.remove_record(main.workdir(), repo_name, branch)
+
+
+def _clean_branch(main: Git, main_dir: Path, branch: str, rec: Record, merge: str = "", repo_name: str = "") -> None:
     free = True
     for item in main.worktrees():
         if item.branch != branch:
@@ -135,7 +149,7 @@ def _clean_branch(main: Git, main_dir: Path, branch: str, rec: Record, merge: st
             continue
         free = _remove_worktree(main, item, rec, merge) and free
     if free:
-        _delete_branch(main, branch, rec)
+        _delete_branch(main, branch, rec, repo_name)
 
 
 def remove_one(main: Git, branch: str, path: Path, rec: Record, delete_from: Git) -> None:
@@ -229,11 +243,11 @@ def _keep_reason(main: Git, main_dir: Path, branch: str, strategy: Strategy, rem
     return keep
 
 
-def _one(main: Git, main_dir: Path, pull: Pull, keep: Optional[str], rec: Record) -> None:
+def _one(main: Git, main_dir: Path, pull: Pull, keep: Optional[str], rec: Record, repo_name: str) -> None:
     if keep is not None:
         rec.add("branch", pull.head_ref, outcomes.KEPT, keep)
         return
-    _clean_branch(main, main_dir, pull.head_ref, rec, pull.merge_sha)
+    _clean_branch(main, main_dir, pull.head_ref, rec, pull.merge_sha, repo_name)
 
 
 def sync_main(main: Git, base: str, remote: str, rec: Record) -> None:
@@ -310,7 +324,7 @@ def after_merge(main_dir: Path, numbers: list[int], hub: PullsReader, snapshot: 
             rec.add("pr", str(n), outcomes.KEPT, "PR が見つからない" if pull is None else "PR がマージされていない")
             continue
         with mainlock.held(main):
-            _one(main, main_dir, pull, _keep_reason(main, main_dir, pull.head_ref, strategy, remote), rec)
+            _one(main, main_dir, pull, _keep_reason(main, main_dir, pull.head_ref, strategy, remote), rec, hub.repo)
     main.run("worktree", "prune")
     # worktree の消えた割り当てのテスト環境を回収する（排他の外で行う。並列のレーンのクリーンアップを待たせない）
     t = testenv.target(main_dir)
