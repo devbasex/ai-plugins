@@ -37,21 +37,15 @@ from ndf.domains.records.issues_migrate_record import (
     open_park_dir,
     save_parked,
 )
-from ndf.safe_read import open_regular
 
 
 def approved_leaf(wd: worker_paths.WorkDir, name: str, expected: Optional[str]) -> Optional[tuple[int, int]]:
     """ディレクトリの記述子の中の `name` が、リンクでない通常のファイルで中身の SHA-256 が `expected` のときの（デバイス, i ノード）。
     無い・違う・リンクなら None。"""
-    try:
-        fd = open_regular(name, dir_fd=wd.fd)
-    except OSError:  # noqa: NDF401 ファイル: 無い・リンク・通常のファイルでない名前は承認したバージョンでないとして呼び手が残す
+    got = issues_files.read_digest(wd, name)
+    if got is None or got[0] != expected:
         return None
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        if issues_files.content_sha256(f.read()) != expected:
-            return None
-        return st.st_dev, st.st_ino
+    return got[1].st_dev, got[1].st_ino
 
 
 def _move_verified(

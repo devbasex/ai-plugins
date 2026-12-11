@@ -28,7 +28,6 @@ from ndf.domains.records import issues_files, issues_ask, issues_decide
 from ndf.domains.records.issues_decide import Answer, FileId, QuarantineRow
 from ndf.domains.records.issues_migrate import RECORD
 from ndf.progress import store
-from ndf.safe_read import open_regular
 
 # 表 ndf-files の行
 _JOURNAL_ROW, _REPORT_ROW = "issues-purged", "issues-purge-report"
@@ -336,17 +335,6 @@ def quarantine_id(main: Path, list_id: str, row: QuarantineRow, name: Optional[s
     except FileNotFoundError:  # noqa: NDF401 ファイル: 無い名前は None を返す
         return None
     return FileId(st.st_dev, st.st_ino, st.st_nlink)
-
-
-def read_digest(wd: worker_paths.WorkDir, name: str) -> Optional[tuple[str, os.stat_result]]:
-    """通常のファイルの SHA-256 と、読んだ記述子の stat。リンクや通常のファイルでなければ None。"""
-    try:
-        fd = open_regular(name, dir_fd=wd.fd)
-    except OSError:  # noqa: NDF401 ファイル: 無い・リンク・通常のファイルでない名前は中身を読まない
-        return None
-    with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
-        return issues_files.content_sha256(f.read()), st
 
 
 # --- 完全な削除の手元の記録と、利用者への報告 ----------------------------------------------------------------
