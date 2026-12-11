@@ -27,13 +27,17 @@
         "plugins/ndf/src/ndf/progress/lane/fold.py::_default_after",
         "plugins/ndf/src/ndf/progress/lane/fold.py::_assigned_after",
         "plugins/ndf/src/ndf/progress/lane/fold.py::_moved_after",
+        "plugins/ndf/src/ndf/progress/lane/fold.py::_inherited_after",
+        "plugins/ndf/src/ndf/progress/lane/fold.py::replaced_rows",
+        "plugins/ndf/src/ndf/progress/lane/fold.py::fold_plan",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::read_view",
         "plugins/ndf/src/ndf/progress/lane/fold.py::_changed_spec",
         "plugins/ndf/src/ndf/progress/lane/waits.py::waited_after",
         "plugins/ndf/src/ndf/progress/lane/waits.py::implementation_wait",
         "plugins/ndf/tests/progress/test_lane_fold_dispatch.py",
         "plugins/ndf/tests/progress/test_lane_order.py"
       ],
-      "lines": 380,
+      "lines": 480,
       "criteria": [
         "5629:6"
       ],
@@ -49,6 +53,7 @@
         "plugins/ndf/src/ndf/progress/plan/__init__.py::change_lanes",
         "plugins/ndf/src/ndf/progress/plan/__init__.py::_lane_changed_drafts",
         "plugins/ndf/src/ndf/progress/plan/__init__.py::_replace_afters",
+        "plugins/ndf/src/ndf/progress/plan/__init__.py::_add_drafts",
         "plugins/ndf/src/ndf/progress/plan/cli_parser.py::after_arg",
         "plugins/ndf/src/ndf/progress/plan/cli_parser.py::_set_parser",
         "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_set",
@@ -65,7 +70,7 @@
         "plugins/ndf/tests/support/plan_decls.py",
         "plugins/ndf/tests/support/sprint_fixture.py"
       ],
-      "lines": 560,
+      "lines": 610,
       "criteria": [
         "5629:5"
       ],
@@ -411,7 +416,8 @@
         "5629:9"
       ],
       "after": [
-        "T18"
+        "T18",
+        "T23"
       ]
     },
     {
@@ -467,6 +473,10 @@
       "title": "出し直し base_conflict を受けたレーンが、マージのプランを base-sync から 1 回だけ流し直す",
       "files": [
         "plugins/ndf/src/ndf/progress/gate/release.py::_reflow",
+        "plugins/ndf/src/ndf/progress/gate/release.py::_sync_also",
+        "plugins/ndf/src/ndf/ci_base_check.py::sync_base",
+        "plugins/ndf/src/ndf/ci_base_check.py::run_base_sync",
+        "plugins/ndf/tests/adapters/test_ci_base_check.py",
         "plugins/ndf/src/ndf/progress/gate/release.py::launch_reflows",
         "plugins/ndf/src/ndf/progress/gate/release.py::ReflowPorts",
         "plugins/ndf/src/ndf/progress/gate/release.py::_reissue",
@@ -480,7 +490,7 @@
         "plugins/ndf/tests/progress/gate/test_gate_release.py",
         "plugins/ndf/tests/progress/test_sprint_templates.py"
       ],
-      "lines": 420,
+      "lines": 540,
       "criteria": [],
       "after": [
         "T20"
@@ -491,6 +501,7 @@
       "title": "組み立ての前に世代の PR を積める・出し直し・先送りに分け、本番が動いた世代を組み直す",
       "files": [
         "plugins/ndf/src/ndf/progress/plan/release_assemble.py::Precheck",
+        "plugins/ndf/src/ndf/progress/plan/release_assemble.py::Judged",
         "plugins/ndf/src/ndf/progress/plan/release_assemble.py::Verdict",
         "plugins/ndf/src/ndf/progress/plan/release_assemble.py::precheck",
         "plugins/ndf/src/ndf/progress/plan/release_assemble.py::_judge_request",
@@ -507,7 +518,7 @@
         "plugins/ndf/tests/progress/test_plan_release_assemble.py",
         "plugins/ndf/tests/progress/test_plan_run_release.py"
       ],
-      "lines": 700,
+      "lines": 780,
       "criteria": [
         "5629:8"
       ],
@@ -773,6 +784,10 @@
         {
           "unit": "作り直しの規則の形",
           "reason": "ci_merge_files.py が core/merge_files.py の規則の読み取りと当てはめを使う"
+        },
+        {
+          "unit": "出し直しの受け口",
+          "reason": "同じ関数 ci_base_check.py::sync_base を触る。--also の取り込みを足した後に、マージ先との衝突へ作り直しの規則を当てる"
         }
       ]
     },
