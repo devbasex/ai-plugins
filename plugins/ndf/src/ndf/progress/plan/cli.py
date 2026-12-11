@@ -70,7 +70,7 @@ from ndf.progress.plan import (
 )
 from ndf.progress.command import FactUnknown
 from ndf.progress.lane import launch, machine
-from ndf.progress.plan import external, idle, keep, report, run, run_decide, wait
+from ndf.progress.plan import external, idle, keep, report, run, run_decide, run_failed, wait
 from ndf.progress.plan import cli_parser
 from ndf.progress.plan.cli_parser import RowAction, RowCommand
 from ndf.progress.plan.merge_sync import MergeSource, read_merge_files
@@ -828,6 +828,7 @@ _STOPPED: dict[type, Callable[[Any], dict[str, Any]]] = {
     places.PlaceError: lambda exc: result.stopped(TOOL, exc.kind, exc.detail),
     github.GitHubError: lambda exc: result.stopped(TOOL, "work_stopped", idle.github_failure(exc)),
     KeepStartError: lambda exc: result.stopped(TOOL, "precondition", str(exc)),
+    run_failed.RunStopped: lambda exc: result.stopped(TOOL, exc.kind, exc.summary, metrics={"failure": exc.failure}),
     subprocess.CalledProcessError: lambda exc: result.stopped(
         TOOL, "precondition", f"git の中で打つ（チェックアウトの保存先を求められない）: {exc}"
     ),
@@ -842,6 +843,7 @@ def _stopped(exc: Exception) -> dict[str, Any]:
 STOPPABLE = (
     model.Refused,
     KeepStartError,
+    run_failed.RunStopped,
     lane.FormatMismatch,
     durable.StoreStopped,
     sa.exc.SQLAlchemyError,

@@ -200,23 +200,26 @@ def test_run_instructs_the_rows_left_running_in_a_stopped_plan(no_git, capsys, t
 
 
 def test_advance_hands_before_to_the_durable_session(no_git, capsys, tmp_path, monkeypatch):
+    """`advance` の `before` は `durable.session` の `before` の中で打たれ、続けて保持の目印が置かれる（DBOS の起動の前。#5550）。"""
     _three_running(capsys, tmp_path)
-    seen = []
+    called = []
+    held = []
 
     @contextlib.contextmanager
     def session(root, key, database_url=None, before=None, revision=0):
-        seen.append(before)
+        before()
+        held.append((root / durable.DBOS_DIR / f"{durable.run_name(key)}{durable.HOLD_SUFFIX}").exists())
         raise model.Refused("進めない")
         yield
 
     monkeypatch.setattr(durable, "session", session)
 
     def marker() -> None:
-        return None
+        called.append(True)
 
     with pytest.raises(model.Refused):
         plan_run.advance(plan_cli._where(no_git), "p6", plan_run.policy(), marker)
-    assert seen == [marker]
+    assert called == [True] and held == [True]
 
 
 def test_a_subcommand_after_start_asks_for_the_keeper_and_carries_its_warning(no_git, capsys, tmp_path, monkeypatch):
