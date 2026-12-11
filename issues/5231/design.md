@@ -154,7 +154,7 @@ graph LR
 
 ## 子の表の変更
 
-`ndf check` の規則 `child-deps` は、新しいモジュールにオーナーの子（`plugins/ndf/src/ndf/checks/children.json`）を求める。確かめの記録（`ci_base_record.py`）は `progress/units_*`（子 P1b）と `domains/worktree/merged`（子 M8）の両方が読むので、両方の依存の閉包にある PL1（保存先の表の子）が持つ。`ndf.ci_*` を持つ M2 は、P1b と M8 の閉包に無い。この行は、確かめの記録の実装で規則が落ちたときに足した。
+`ndf check` の規則 `child-deps` は、新しいモジュールにオーナーの子（`plugins/ndf/src/ndf/checks/children.json`）を求める。確かめの記録（`ci_base_record.py`）は `progress/units_*`（子 P1b）が読むので、その依存の閉包にある PL1（保存先の表の子）が持つ。`ndf.ci_*` を持つ M2 は、P1b の閉包に無い。この行は、確かめの記録の実装で規則が落ちたときに足した。
 
 | 記号か表 | 項目 | 変更の前 | 変更の後 |
 | --- | --- | --- | --- |
@@ -452,7 +452,7 @@ sequenceDiagram
 - 理由: `ndf ci merge` はスプリントの作業の保存先を知らず、ユニットのプランの保存先（プランを 1 回流すごとの保存先）は流すたびに変わる。どちらの入口も引けるのは、リポジトリとブランチ名だけである。メインディレクトリの起点なら、どの worktree から書いても同じ位置になる
 - 採らなかった案: 結果 JSON だけに載せる（ユニットを流す処理が打った `ndf ci merge` の結果は `merge.json` に種類しか残らず、conductor が読めない）
 - 採らなかった案: 回の保存先（`{state_dir}`）に置く（`ndf ci merge` から位置を引けない）
-- 代償: 古い記録が残る。消すのは、ユニットのブランチの後片付け（`merged`）に合わせる。古い組を判定するために、書き込みのたびに Git の起動が 1〜2 回増える
+- 代償: 古い記録が残る。マージ済みのユニットの記録も、この課題では消さない。確かめた後に同じ OS 利用者の別のプロセスが名前を差し替えると、確かめていないファイルを消してしまい、それを防ぐ手段が POSIX のファイル操作に無いためである。片付け方は別の課題（ https://github.com/devbasex/ai-plugins/issues/5657 ）で決める。残った記録は、一巡が開いている PR の記録だけを更新するので判断には使われない。古い組を判定するために、書き込みのたびに Git の起動が 1〜2 回増える
 - 根拠: Value 6「使うほど散らからない」・Value 14「判断の理由が残り、語がそろっている」（MVV バージョン 11）
 
 ### 決定 8: 同じファイルの衝突を繰り返さないよう、触る範囲の外のファイルは確かめのステップが拾い、まだ始まっていないユニットの開始だけを遅らせる
@@ -591,7 +591,7 @@ git の衝突は一時ディレクトリの実リポジトリで、GitHub の応
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5231 | 実装する | — | `plugins/ndf/src/ndf/adapters/git_merge.py`、`plugins/ndf/src/ndf/ci_base_check.py`（新設）、`plugins/ndf/src/ndf/ci_base_record.py`（新設）、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/ci.py`、`plugins/ndf/src/ndf/core/plan/queue_decide.py`、`plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/domains/locations.json`、`plugins/ndf/contracts/limits/base-check.record-lock.json`（新設）、`plugins/ndf/src/ndf/domains/worktree/merged.py`、`plugins/ndf/src/ndf/progress/units_flow.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/units_wait.py`、`plugins/ndf/tests/adapters/test_git_merged_tree.py`、`plugins/ndf/tests/adapters/test_ci_base_check.py`（新設）、`plugins/ndf/tests/adapters/test_ci_base_record.py`（新設）、`plugins/ndf/tests/adapters/test_ci_cli_merge_base_check.py`（新設）、`plugins/ndf/tests/progress/test_units_flow_outside.py`（新設）、`plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py` |
+| #5231 | 実装する | — | `plugins/ndf/src/ndf/adapters/git_merge.py`、`plugins/ndf/src/ndf/ci_base_check.py`（新設）、`plugins/ndf/src/ndf/ci_base_record.py`（新設）、`plugins/ndf/src/ndf/ci_cli.py`、`plugins/ndf/src/ndf/adapters/github.py`、`plugins/ndf/src/ndf/adapters/ci.py`、`plugins/ndf/src/ndf/core/plan/queue_decide.py`、`plugins/ndf/contracts/templates/impl.json`、`plugins/ndf/contracts/templates/parts/steps.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/domains/locations.json`、`plugins/ndf/contracts/limits/base-check.record-lock.json`（新設）、`plugins/ndf/src/ndf/progress/units_flow.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/units_wait.py`、`plugins/ndf/tests/adapters/test_git_merged_tree.py`、`plugins/ndf/tests/adapters/test_ci_base_check.py`（新設）、`plugins/ndf/tests/adapters/test_ci_base_record.py`（新設）、`plugins/ndf/tests/adapters/test_ci_cli_merge_base_check.py`（新設）、`plugins/ndf/tests/progress/test_units_flow_outside.py`（新設）、`plugins/ndf/tests/adapters/test_ci_cli_watch_stall.py` |
 
 ## 未確認のまま残ること
 

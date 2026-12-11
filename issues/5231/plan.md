@@ -15,13 +15,12 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `plugins/ndf/src/ndf/adapters/git_merge.py` | 設定を持たない一時の置き場での merge-tree。`Scratch`・`MergeCheck`・`AttrSourceUnsupported`・`scratch_env`・`scratch_repo`・`Scratch.run`・`merge_check`・`_read_merge_tree` を新設し、`merged_tree` は出力の読み取りを `_read_merge_tree` と共有する |
-| `plugins/ndf/src/ndf/ci_base_record.py`（新設） | 確かめの記録。`branch_key`（`units_wait._branch_key` を移す）・`base_record_path`・`writable_path`・`record_branches`・`read_base_record`・`put_check`・`put_outside`・`put_failure`・`is_older`・`remove_record`・`outside_files`・`row_fields`・`_update`・`_file_lock` と、型 `Pair`・`CheckField`・`OutsideField`・`FailField`・`Record`、定数 `CLEAN`・`CONFLICT`・`UNKNOWN`・`UP_TO_DATE`・`UNIT_INFIX` |
+| `plugins/ndf/src/ndf/ci_base_record.py`（新設） | 確かめの記録。`branch_key`（`units_wait._branch_key` を移す）・`base_record_path`・`writable_path`・`record_branches`・`read_base_record`・`put_check`・`put_outside`・`put_failure`・`is_older`・`outside_files`・`row_fields`・`_update`・`_file_lock` と、型 `Pair`・`CheckField`・`OutsideField`・`FailField`・`Record`、定数 `CLEAN`・`CONFLICT`・`UNKNOWN`・`UP_TO_DATE`・`UNIT_INFIX` |
 | `plugins/ndf/src/ndf/ci_base_check.py`（新設） | マージ先の確かめ。ユニットのプランの 1 回（`add_base_check`・`run_check`・`_worktree_state`・`_still_as_checked`・`_checked`・`_driver_involved`・`_merge_clean`・`_merge_in_worktree`・`_outside_of`）と、マージの直後の一巡（`sweep_after_merge`・`attach_sweep`・`_fetch_units`・`_unit_rows`）、プランのステップの判断（`sync_base`・`run_base_sync`・`conflict_verdict`・`run_conflict_check`） |
 | `plugins/ndf/src/ndf/adapters/github.py` | `GitHub.open_head_rows` を新設し、`GitHub.open_heads` をそこから導く（返す値は同じ） |
 | `plugins/ndf/src/ndf/adapters/ci.py` | `NoChecks.behind` の欄を足し、`NoChecks.__call__` は追いついていない間 `mergeable` を読まない |
 | `plugins/ndf/src/ndf/ci_cli.py` | `_parser` に `ndf ci base-check` を登録し、`_merged` が一巡を呼び、`HeadReader.behind` を新設して `_watch` で `NoChecks` へ渡す。増やす行は 8 行以内 |
 | `plugins/ndf/src/ndf/core/plan/queue_decide.py` | `within` を新設する |
-| `plugins/ndf/src/ndf/domains/worktree/merged.py` | `_delete_branch` がユニットのブランチの記録も消す。`after_merge` が PR を読んだ `hub.repo` を渡す |
 | `plugins/ndf/src/ndf/progress/units_flow.py` | `Order` が外のファイルを変えたユニットの反映まで、重なる未開始のユニットを待たせる（`Order.__init__`・`Order.next`・`Order.waiting`・`Order._delayer`）。`outside_reader` を新設し、`_Flow.fill` が止まりの確定した単位を渡す |
 | `plugins/ndf/src/ndf/progress/units_invoke.py` | `Order` へ読み手を渡し、`unit_branch` が `UNIT_INFIX` を使う。増やす行は 2 行以内 |
 | `plugins/ndf/src/ndf/progress/units_wait.py` | `_branch_key` を `ci_base_record.branch_key` へ移して 3 か所の呼び元（`resume_request`・`_own_record`・`Requests.take`）を差し替え、`unit_rows` が行に確かめの記録を足す |
@@ -65,8 +64,8 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 
 ### Task 3: 確かめの記録を置き、欄ごとに更新する
 
-- **対象ファイル:** `plugins/ndf/src/ndf/ci_base_record.py`（新設）・`plugins/ndf/contracts/domains/locations.json`・`plugins/ndf/contracts/limits/base-check.record-lock.json`（新設）・`plugins/ndf/src/ndf/progress/units_wait.py`（`_branch_key` の移動と 3 か所の呼び元）・`plugins/ndf/src/ndf/domains/worktree/merged.py`（`_delete_branch`）・`plugins/ndf/tests/adapters/test_ci_base_record.py`（新設）
-- **変更内容:** 詳細設計書の「確かめの記録」の関数・型・定数と、保存先の行・上限の設定を置く（決定 7）。後片付けでユニットのブランチを消すときに記録も消す
+- **対象ファイル:** `plugins/ndf/src/ndf/ci_base_record.py`（新設）・`plugins/ndf/contracts/domains/locations.json`・`plugins/ndf/contracts/limits/base-check.record-lock.json`（新設）・`plugins/ndf/src/ndf/progress/units_wait.py`（`_branch_key` の移動と 3 か所の呼び元）・`plugins/ndf/tests/adapters/test_ci_base_record.py`（新設）
+- **変更内容:** 詳細設計書の「確かめの記録」の関数・型・定数と、保存先の行・上限の設定を置く（決定 7）。マージ済みのユニットの記録は消さない（片付け方は https://github.com/devbasex/ai-plugins/issues/5657 で決める）
 - **満たす受け入れ条件:** 無し（記録の形と更新の規則だけで、受け入れ条件を満たすのは記録を書く Task 4・6・7）
 - **進め方:** 詳細設計書の「単体テストの観点」の行ごとに、失敗するテスト → 通す最小の実装 → 整理。`branch_key` を移した後に `units_wait` の既存のテストが通ることを確かめる
 

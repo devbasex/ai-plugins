@@ -9,10 +9,11 @@
 | 外（`outside`） | ユニットが触る範囲の外で変えたファイル | `put_outside` |
 | 失敗（`failure`） | SHA の組を得る前の失敗（比べていない組を確かめの欄に書かない） | `put_failure` |
 
-書く側と消す側はフォルダのロックを取る。書く側は一時ファイルから置き換える。記録を新しく作るのは `create` を真で呼ぶ書き手
-（ユニットのプランの確かめのステップ）だけで、一巡は既にある記録だけを更新する（クリーンアップが消した記録を作り直さない）。
-消す側は保存先をリンクをたどらずに開き、ほかの利用者が名前を差し替えられないことと、そのブランチの記録であることを確かめ、
-確かめたファイル（inode）だけを消す（`remove_record`）。確かめられないファイルには触れない。
+書く側はフォルダのロックを取る。書く側は一時ファイルから置き換える。記録を新しく作るのは `create` を真で呼ぶ書き手
+（ユニットのプランの確かめのステップ）だけで、一巡は既にある記録だけを更新する（記録の無いブランチの記録を作らない）。
+NDF は記録のファイルを自動では消さない。同じ利用者の別のプロセスが確かめた後に名前を差し替えると、確かめていないファイルを
+消してしまい、それを防ぐ手段が POSIX のファイル操作に無いためである。マージ済みのユニットの記録は残るが、一巡は開いている
+PR の記録だけを更新するので、判断には使われない。
 読む側はロックを取らず、フォルダも作らない。
 """
 
@@ -22,21 +23,19 @@ import enum
 import hashlib
 import json
 import os
-import re
 import tempfile
-import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from filelock import FileLock, Timeout
+from filelock import FileLock
 from pydantic import TypeAdapter
 
 from ndf.adapters.git import Git, GitError
-from ndf.contracts import limits, worker_paths
+from ndf.contracts import limits
 from ndf.core import places
 
-# 書く側と消す側のロックを待つ上限（上限の設定の名前）
+# 書く側のロックを待つ上限（上限の設定の名前）
 LOCK_LIMIT = "base-check.record-lock"
 # ユニットのブランチ名 `<スプリントブランチ>-u<Issue の番号>-<ダイジェスト>` の、スプリントブランチの後ろの区切り
 UNIT_INFIX = "-u"
@@ -151,7 +150,7 @@ def _plain(value: Any) -> Any:
 def _update(path: Path, change: Callable[[Record], Optional[Record]], create: bool) -> bool:
     """ロックの中で記録を読み、`change` が返した記録に置き換える。None なら書かず偽。
 
-    `create` が偽なら、記録が無いときに書かず偽（クリーンアップが消した記録を、消す前に読んだ一巡が作り直さない）。
+    `create` が偽なら、記録が無いときに書かず偽（一巡は、確かめのステップが作った記録だけを更新する）。
     ロックを待ち切れなければ `filelock.Timeout`、書けなければ `OSError`。
     """
     with _file_lock(path):
@@ -204,99 +203,6 @@ def put_outside(path: Path, branch: str, field: OutsideField, create: bool = Tru
 
 def put_failure(path: Path, branch: str, field: FailField, create: bool = True) -> bool:
     return _update(path, lambda rec: rec._replace(branch=branch, failure=field), create)
-
-
-def remove_record(cwd: Path, repo: str, branch: str) -> None:
-    """ブランチ `branch` の記録を消す。無ければ何もしない。消せなくても上げない（ブランチのクリーンアップを止めない）。
-
-    消すのは、確かめたファイル（inode）だけである。POSIX には「名前が確かめた inode を指すときだけ消す」操作が無いので、
-    確かめた inode を名前に含めた取り出し用の名前へ `os.rename` で移し（名前に今あるファイルをそのまま 1 回で取り出す）、
-    取り出したファイルが確かめた inode のときだけ消す。書く側と同じロックの中で、次の順に行う。
-
-    1. 保存先を根から 1 要素ずつリンクをたどらずに開き（`worker_paths.open_workdir`）、保存先とその祖先の名前をほかの利用者が
-       差し替えられないことを確かめる（`worker_paths.check_unshared`）。確かめられなければ何もしない
-    2. 前の呼び出しが中断して残した取り出し用の名前を片付ける（`_leftover`）
-    3. 記録を確かめる（`_checked_inode`）。確かめられなければ名前も変えない
-    4. 取り出し用の名前 `.<記録の名前>.<st_dev>-<st_ino>.<乱数>.removing` へ移す。移したファイルが 3 の inode なら消す。
-       違えば（確かめた後に同じ利用者が名前を差し替えた）元の名前へ上書きせずに戻す。戻せなければ（元の名前が埋まった）
-       消さずに取り出し用の名前のまま残す
-    """
-    path = base_record_path(cwd, repo, branch)
-    try:
-        with worker_paths.open_workdir(path.parent) as wd, _file_lock(Path(wd.path) / path.name):
-            worker_paths.check_unshared(wd)
-            for left in _removing_names(wd, path.name):
-                _leftover(wd, left, path.name, branch)
-            seen = _checked_inode(wd, path.name, branch)
-            if seen is None:
-                return
-            taken = f".{path.name}.{seen[0]}-{seen[1]}.{uuid.uuid4().hex}.removing"
-            os.rename(path.name, taken, src_dir_fd=wd.fd, dst_dir_fd=wd.fd)
-            if _inode(wd, taken) == seen:
-                os.unlink(taken, dir_fd=wd.fd)
-                return
-            _return_taken(wd, taken, path.name)
-    except (OSError, worker_paths.EntryError, Timeout):  # noqa: NDF401 ファイル: 残った記録は使い捨てで、読む側の判断を壊さない
-        return
-
-
-def _removing_names(wd: worker_paths.WorkDir, name: str) -> list[tuple[str, tuple[int, int]]]:
-    """開いた保存先 `wd` の、記録 `name` の取り出し用の名前と、名前に含めた確かめた inode。`.` を開き直して一覧を読む。"""
-    pattern = re.compile(rf"\.{re.escape(name)}\.([0-9]+)-([0-9]+)\.[0-9a-f]{{32}}\.removing")
-    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=wd.fd)
-    try:
-        names = os.listdir(fd)
-    finally:
-        os.close(fd)
-    found = ((n, pattern.fullmatch(n)) for n in sorted(names))
-    return [(n, (int(m.group(1)), int(m.group(2)))) for n, m in found if m]
-
-
-def _leftover(wd: worker_paths.WorkDir, left: tuple[str, tuple[int, int]], name: str, branch: str) -> None:
-    """中断で残った取り出し用の名前を片付ける。消すのは次の 2 つだけで、ほかは触れない（移しも消しもしない）。
-
-    - 元の名前と同じ inode（戻す途中で止まり、名前が 2 つ残った）: 余分な取り出し用の名前だけを外す（中身は元の名前に残る）
-    - 名前に含めた確かめた inode で、今も `branch` の記録: 消す（移した直後に止まった削除を終える）
-    """
-    taken, seen = left
-    got = _inode(wd, taken)
-    if got is not None and got == _inode(wd, name):
-        os.unlink(taken, dir_fd=wd.fd)
-    elif got == seen and _checked_inode(wd, taken, branch) == seen:
-        os.unlink(taken, dir_fd=wd.fd)
-
-
-def _checked_inode(wd: worker_paths.WorkDir, name: str, branch: str) -> Optional[tuple[int, int]]:
-    """`name` が `branch` の記録なら、その `(st_dev, st_ino)`。記録と確かめられなければ None。
-
-    `worker_paths.read_bytes(owned=True)` で、リンクをたどらずに開いた記述子から確かめて読む（リンク数が 1 の通常のファイルで、
-    呼んだ利用者が持ち、グループ・ほかの利用者・拡張 ACL が書き込みを許さない）。読む前と後で名前の inode が変われば None。
-    """
-    before = _inode(wd, name)
-    if before is None:
-        return None
-    data = worker_paths.read_bytes(wd, name, owned=True)
-    if data is None or _inode(wd, name) != before or _parsed(data).branch != branch:
-        return None
-    return before
-
-
-def _inode(wd: worker_paths.WorkDir, name: str) -> Optional[tuple[int, int]]:
-    """名前の `(st_dev, st_ino)`（リンクをたどらない）。無ければ None。"""
-    try:
-        st = os.stat(name, dir_fd=wd.fd, follow_symlinks=False)
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 無い名前は None で返す
-        return None
-    return (st.st_dev, st.st_ino)
-
-
-def _return_taken(wd: worker_paths.WorkDir, taken: str, name: str) -> None:
-    """取り出した `taken` を `name` へ上書きせずに戻す。`name` が埋まっていれば `taken` のまま残す（消さない）。"""
-    try:
-        os.link(taken, name, src_dir_fd=wd.fd, dst_dir_fd=wd.fd, follow_symlinks=False)
-    except FileExistsError:  # noqa: NDF401 ファイル: 埋まった名前は上書きせず、取り出した名前のまま残す
-        return
-    os.unlink(taken, dir_fd=wd.fd)
 
 
 def _parsed(data: bytes) -> Record:
