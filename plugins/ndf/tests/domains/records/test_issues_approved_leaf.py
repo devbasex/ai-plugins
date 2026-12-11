@@ -1,4 +1,4 @@
-"""承認したバージョンの照合 `approved_leaf` と、中身の SHA-256 の読み出し `read_digest`（I-002 の共通化の前に今の振る舞いを固定する）。
+"""承認したバージョンと一致するかを確かめる `approved_leaf` と、中身の SHA-256 の読み出し `read_digest`（I-002 の共通化の前に今の振る舞いを固定する）。
 
 `read_digest` を `issues_files` へ移して `open_regular_stat` の返す状態を使い、`approved_leaf` がその結果を `expected` と
 比べるだけになっても、返す値・None になる場合・開いた記述子を閉じ忘れないことが変わらないことを確かめる。

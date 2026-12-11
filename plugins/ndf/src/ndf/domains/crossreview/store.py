@@ -84,7 +84,8 @@ class StateBroken(Exception):
 
 
 class FixResultMismatch(Exception):
-    """修正の結果ファイルの `pr` が、元の番号とも今の番号とも合わない。"""
+    """修正の結果ファイルの `pr` が、元の番号とも今の番号とも合わないか、足すべき内容への決定がどの本文への決定か決められない
+    （PR 5584 の r7-1）。"""
 
 
 class StateUnavailable(Exception):
