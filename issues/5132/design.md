@@ -1,10 +1,10 @@
 # 承認と判断の質問: 読み手役の確認の記録が無くても止めずに利用者へ届ける（#5132）
 
-これまで、承認と判断の質問は、読み手役が確認した記録が無いと hook に止められていた。止められた質問は利用者に届かなかった（要求は [issue-5132-requirements.md](./issue-5132-requirements.md) ）。この設計では、hook の guard `reading-check` を外し、質問を記録の有無によらず通す。あわせて、この guard の結果を読んでいたレーンの拒否と、区分の接頭辞の保存先も直す。外部の調査は既存の形の延長のため省き、採らなかった案は決定の記録にある。
+これまで、承認と判断の質問は、読み手役が確認した記録が無いと hook に止められていた。止められた質問は利用者に届かなかった（要求は [issue-5132-requirements.md](requirements.md) ）。この設計では、hook の guard `reading-check` を外し、質問を記録の有無によらず通す。あわせて、この guard の結果を読んでいたレーンの拒否と、区分の接頭辞の保存先も直す。外部の調査は既存の形の延長のため省き、採らなかった案は決定の記録にある。
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5132-requirements.md](./issue-5132-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5132-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 `AskUserQuestion` の PreToolUse には、これまで 2 つの guard が順に働いていた。変更の位置は `reading-check` と、その結果を読む `ask-forward` の 2 か所である。図の order は guard の表（`plugins/ndf/contracts/hooks/guards.json`）の呼ぶ順で、小さい順に呼ばれる。
 
@@ -37,12 +37,12 @@ graph LR
 
 ## 文脈と制約
 
-- 利用者は 2026-12-02 に、読み手役を hook で強制する機能を削除すると決めた。読み手役そのもの（工程の中で文書を読ませる手順）の廃止は含まない（[要求仕様](./issue-5132-requirements.md)の「含まない」）
+- 利用者は 2026-12-02 に、読み手役を hook で強制する機能を削除すると決めた。読み手役そのもの（工程の中で文書を読ませる手順）の廃止は含まない（[要求仕様](requirements.md)の「含まない」）
 - 区分の無い質問をレーンで拒否する振る舞いと、guard の `ask-answered`・`ask-closed` は変えない
 - 区分の接頭辞（`ndf-gate:`・`ndf-ask:`）は、`ask-forward`・`gate_question`・手順書が使う契約の値である。値は変えない
 - hook は標準ライブラリだけで動く部分（表の `strict` が真の guard）と、依存を読む部分に分かれる。`ask-forward` は依存を読む部分に属する（`strict` が偽）。`kind_of` は文字列の先頭を比べるだけなので、移しても依存は増えない。`ask-forward` は `fail_closed` の guard で、例外を拒否にする。この性質は変えない
 - 普及のフェーズまで後方互換は求めない（Value 4 の運用。守るのは代表のリポジトリの種類を扱えることだけ）
-- 決定の「根拠」に引く Value の本文は、MVV の正本（[.ndf/mvv.md](../.ndf/mvv.md) 、バージョン 11）にある。各決定には、その Value が判断にどう効いたかを理由として書く
+- 決定の「根拠」に引く Value の本文は、MVV の正本（[.ndf/mvv.md](../../.ndf/mvv.md) 、バージョン 11）にある。各決定には、その Value が判断にどう効いたかを理由として書く
 - 環境変数 `NDF_HOOK_OFF` に書く名前は、`frozenset` の所属で判定する（`plugins/ndf/src/ndf/domains/hooks/tables.py` の `is_off` ）。そのため `reading-check` と書き続けても何も起きない
 
 ## 解き方の全体像
@@ -109,7 +109,7 @@ graph LR
 承認ゲートの質問を作るコマンドは、場面によって違う。
 
 - **工程が自動で承認ゲートへ進んだとき**: `ndf document-rebuild gate` が作る。このコマンドは、承認資料と質問を作って読み手役に読ませる。質問は状態の保存先の `questions.json` に書き、そのパスを結果の `outputs.questions` に返す。工程の中では、承認ゲートの直前にある「読み手役のステップ」（設計では `design-reading`）がこのコマンドを打つ
-- **`ndf progress finish` で手で終えて回答待ちにした工程**: このステップが流れず、`ndf progress reread` も断る。そのため、`outputs.questions` は無い。根拠は [approval-answer.md](../plugins/ndf/skills/development-workflow/references/approval-answer.md) の「手で終えた設計の質問を読み手役の確認に通す」と「デプロイなしで終える承認」にある
+- **`ndf progress finish` で手で終えて回答待ちにした工程**: このステップが流れず、`ndf progress reread` も断る。そのため、`outputs.questions` は無い。根拠は [approval-answer.md](../../plugins/ndf/skills/development-workflow/references/approval-answer.md) の「手で終えた設計の質問を読み手役の確認に通す」と「デプロイなしで終える承認」にある
 
 手順書は場面ごとに次のように書き直す。
 
@@ -201,7 +201,7 @@ ndf records reading check --gate design --pr <設計 PR> --questions-out <ファ
 
 ## 設計の結果
 
-詳細設計は [issue-5132-design-detail.md](./issue-5132-design-detail.md) にある。既存の関数のシグネチャを 1 つ変えるため、別ファイルにした。
+詳細設計は [issue-5132-design-detail.md](design-detail.md) にある。既存の関数のシグネチャを 1 つ変えるため、別ファイルにした。
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
@@ -216,7 +216,7 @@ ndf records reading check --gate design --pr <設計 PR> --questions-out <ファ
 
 | 項目 | 内容 |
 | --- | --- |
-| `hook.git-rev-parse` の上限の読み手 | この上限は、hook が git を 1 回起動して参照を読む時間の上限（0.4 秒、`plugins/ndf/contracts/limits/hook.git-rev-parse.json`）である。2026-12-02 の検索では、値を読むコードは `reading_check.py` だけだった。上限のファイルの `read_by` には `ndf.domains.hooks.budget` も載っている。実装の最初に `budget` が実際に読むかを確かめ、読まなければ上限のファイルも消す。読むなら `read_by` から `reading_check` だけを外す。同じ PR の #5133 の設計（[issue-5133-design.md](./issue-5133-design.md)）は、hook で git を起動しないので、この上限を使わない |
+| `hook.git-rev-parse` の上限の読み手 | この上限は、hook が git を 1 回起動して参照を読む時間の上限（0.4 秒、`plugins/ndf/contracts/limits/hook.git-rev-parse.json`）である。2026-12-02 の検索では、値を読むコードは `reading_check.py` だけだった。上限のファイルの `read_by` には `ndf.domains.hooks.budget` も載っている。実装の最初に `budget` が実際に読むかを確かめ、読まなければ上限のファイルも消す。読むなら `read_by` から `reading_check` だけを外す。同じ PR の #5133 の設計（[issue-5133-design.md](../5133/design.md)）は、hook で git を起動しないので、この上限を使わない |
 
 ## 外部の調査
 

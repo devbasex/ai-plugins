@@ -21,9 +21,9 @@
 
 ## 今の姿
 
-並列開発計画の各レーンは、どのレーンの後に動くか（`after`）と触る場所を持つ。オーガナイザーは `ndf lanes set <計画> <レーン> [--touches …] [--after …] --reason <理由>` で、1 本のレーンのこの 2 つを変える（[コマンドの説明](../plugins/ndf/docs/contracts/commands.md) の `ndf lanes set` の行）。
+並列開発計画の各レーンは、どのレーンの後に動くか（`after`）と触る場所を持つ。オーガナイザーは `ndf lanes set <計画> <レーン> [--touches …] [--after …] --reason <理由>` で、1 本のレーンのこの 2 つを変える（[コマンドの説明](../../plugins/ndf/docs/contracts/commands.md) の `ndf lanes set` の行）。
 
-これまで、`ndf lanes set` は 1 回に 1 本のレーンの変更を、トランザクションの中で計画の記録へ追記し、追記した後の計画全体に検査をかけていた。変更の前に無かった誤りが出れば、変更を断り、トランザクションを戻して追記を残さなかった（[plan/__init__.py の `change_lane`](../plugins/ndf/src/ndf/progress/plan/__init__.py)）。検査は次の 2 つを含む（[rules.py の `plan_errors`](../plugins/ndf/src/ndf/progress/lane/rules.py)）。
+これまで、`ndf lanes set` は 1 回に 1 本のレーンの変更を、トランザクションの中で計画の記録へ追記し、追記した後の計画全体に検査をかけていた。変更の前に無かった誤りが出れば、変更を断り、トランザクションを戻して追記を残さなかった（[plan/__init__.py の `change_lane`](../../plugins/ndf/src/ndf/progress/plan/__init__.py)）。検査は次の 2 つを含む（[rules.py の `plan_errors`](../../plugins/ndf/src/ndf/progress/lane/rules.py)）。
 
 - I13: 前後の順序が無い 2 本のレーンの触る場所が重なれば断る
 - I21: `after` が輪になれば断る

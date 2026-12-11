@@ -20,7 +20,7 @@
 
 `ndf ci merge` は、利用者の承認（`ndf release-steps answer --by user` が書く承認の記録）に結び付けて PR をマージ先へ入れるコマンドである。承認の回答を記録すると、`release-steps answer` が次に打つ `ndf ci merge` を返し、そのコマンドには承認した HEAD・マージ先・マージ先の設定（`.ndf/project.json`）のバージョン（`--approved-config`）が入っている（ `plugins/ndf/src/ndf/domains/release/cli.py` の `merge_command`）。
 
-マージの進め方（設定の `merge.method`）が `merge-queue` のとき、これまでの `ndf ci merge` は次の確かめを通った PR だけをキューへ入れていた。この振る舞いの SSOT（その事実の唯一の保存先）は、確定仕様 [docs/specifications/ndf-release-approval-from-settings.md](../docs/specifications/ndf-release-approval-from-settings.md) の「照らせる構成」と、手順書 [plugins/ndf/skills/release/references/release-workflow.md](../plugins/ndf/skills/release/references/release-workflow.md) の「merge queue の検査を置く」である。
+マージの進め方（設定の `merge.method`）が `merge-queue` のとき、これまでの `ndf ci merge` は次の確かめを通った PR だけをキューへ入れていた。この振る舞いの SSOT（その事実の唯一の保存先）は、確定仕様 [docs/specifications/ndf-release-approval-from-settings.md](../../docs/specifications/ndf-release-approval-from-settings.md) の「照らせる構成」と、手順書 [plugins/ndf/skills/release/references/release-workflow.md](../../plugins/ndf/skills/release/references/release-workflow.md) の「merge queue の検査を置く」である。
 
 - 承認を記録した後でマージ先の設定が変わったら、マージせずに `approval_stale` で止まる。キューで待つ間も設定のバージョンを読み直し、変われば PR をキューから外す
 - ただし、最後に読み直してからキューがマージを終えるまでの間に設定が変わる場合は、NDF の読み直しでは止められない。そこで、キューの中で動く必須のチェック（`ndf-release-config`。中身は `ndf ci queue-check`）が、マージの直前に承認と設定のバージョンを照らす

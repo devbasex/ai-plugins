@@ -1,6 +1,6 @@
 # #4045 の詳細設計: 1 文の欠けた基準 2 の重い指摘を下げずに渡す
 
-設計文書 [issue-4045-design.md](./issue-4045-design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。前提はスプリントブランチ `sprint/p12-lcrfast-r1`（head `68d887913`）が main へ入った後の形で、#4014 の `impact`・`effective_severity`・`fixer_impact` を持つ。
+設計文書 [issue-4045-design.md](design.md) の構成要素と構造を、ファイルと関数の粒度へ下ろした文書である。前提はスプリントブランチ `sprint/p12-lcrfast-r1`（head `68d887913`）が main へ入った後の形で、#4014 の `impact`・`effective_severity`・`fixer_impact` を持つ。
 
 ## 地図
 

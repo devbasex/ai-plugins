@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4685-requirements.md](./issue-4685-requirements.md)。要求の正本）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4685-requirements.md](requirements.md)。要求の正本）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 この文書では、要求仕様の「何が起きたか」の 3 件目の例を何度か使う。手元で動かしていた並列開発計画 p9 のレーン lgate（リリース後テスト・振り返り・棚卸しを受け持つレーン）で、行 r1 に接頭辞の無い `p9-lgate-r1-e6f7c044bff5` が記録された。正しい ID は `sprint:2cea9b46d998:p9-lgate-r1-e6f7c044bff5` で、このスプリントは作業の途中だった。要求仕様の 3 件（lz2-ci・lrelfix・lgate）は、どれも記録された ID が接頭辞の無い名前で、どのスプリントも指していなかった。
 
@@ -62,11 +62,11 @@ graph TD
 
 ### CLI と事象の決まり
 
-- 行の事象の決まり（[progress.json](../plugins/ndf/contracts/workflow/progress.json) の `events`）は次のとおりである
+- 行の事象の決まり（[progress.json](../../plugins/ndf/contracts/workflow/progress.json) の `events`）は次のとおりである
   - `row_cancelled` の `from` は `pending` だけである
   - 実行中の行を終える事象は `row_ended`（書き手は `workflow` と `conductor`）だけである
   - `row add` が足すのはスプリントの行（`kind: sprint`）だけである
-- `ndf lanes row` のサブコマンドは、誰が打っても書き手を `conductor` として事象を書く（[plan/cli.py](../plugins/ndf/src/ndf/progress/plan/cli.py) の `_row_change`）。この値は事象の書き手の欄に入るだけで、呼び出し元の確かめには使っていない
+- `ndf lanes row` のサブコマンドは、誰が打っても書き手を `conductor` として事象を書く（[plan/cli.py](../../plugins/ndf/src/ndf/progress/plan/cli.py) の `_row_change`）。この値は事象の書き手の欄に入るだけで、呼び出し元の確かめには使っていない
 - CLI を打った役割は、同じファイルの `caller_actor` が環境変数から決める。レーンの会話と NDF が起動した AI の子なら `conductor`、耐久ワークフローなら `workflow`、ほかは `organizer` である
 - 計画の記録はチェックアウトの DB にあり、NDF は計画ごとの担当者を認証しない。オーガナイザーだけが打つ既存のコマンド（回答の記録など）も、環境変数による経路の判定で断っている
 - `ndf lanes status`（`plan/cli.py` の `_cmd_status`）は `store.open_store` で DB を開く。これは、ほかの `ndf` のコマンドと同じく、保存先の準備（表の用意や旧い形式の保存先の退避、SQLite のバックアップ）を行うことがある。計画とレーンの事象は書かない
@@ -83,7 +83,7 @@ graph TD
   - 観測と最後の観測の対象の判定（`lane.rules` の開始済みのスプリントの行）
   - 完了した計画の行を比べる相手に残すかの判定（`lane.rules.still_retained` の、開始の時刻と終わりの時刻の比べ）
 - 実装の開始前の待ち（`lane.rules.implementation_wait`）は、指定された先行作業（`after`）と、変更箇所の観測・比較・重なりの知らせを待つ判定で、開始の順は見ない
-- 触る場所の観測（[plan/touches.py](../plugins/ndf/src/ndf/progress/plan/touches.py)）は、耐久ワークフローが行のスプリントを周期的に読み、各レーンの作業が変えるファイルを記録して、同時に動く作業どうしの変更が重ならないかを判定する仕組みである。観測が対象にするのはスプリントの行（`kind: sprint`）だけである。開発ループの行は観測せず、最後の観測も求めない
+- 触る場所の観測（[plan/touches.py](../../plugins/ndf/src/ndf/progress/plan/touches.py)）は、耐久ワークフローが行のスプリントを周期的に読み、各レーンの作業が変えるファイルを記録して、同時に動く作業どうしの変更が重ならないかを判定する仕組みである。観測が対象にするのはスプリントの行（`kind: sprint`）だけである。開発ループの行は観測せず、最後の観測も求めない
 - 観測は、行の記録された ID でスプリントを読む。読めなければ観測の記録を書かず、読めなかった回数だけを数える。終わった行は、最後の観測が付くまで読み続ける。回数が上限（既定 3 回）に届くと、変更箇所を「読めない」（`files: null`）とした最後の観測を書く。最後の観測は、終わった行の変更箇所を確定させる観測である
 - レーンの作業は、レーンごとの名前つきのラッパー（レーンの conductor の会話を動かすプロセス。`ndf relay ls` で一覧を読み、`ndf relay stop` で止める）が進める。ラッパーの登録と起動・停止の要求は、リレーハブ（以下「ハブ」）が受けて処理する
 - 耐久ワークフローの見守りプロセスは、既に動いていれば `ndf lanes start` でも起動し直されない。このため、NDF の版を上げても、動いている見守りプロセスは旧版のコードで計画を読み続ける
@@ -93,7 +93,7 @@ graph TD
 
 - 正しい ID を渡したときの `row start`・`row end`・`row resumed` の振る舞いは変えない（受け入れ条件 5）
 - 並列開発計画の外のスプリントの完了は、行が無くても止めない。`end_row` が `None` を返す約束は承認ゲートの処理が使うので保つ（受け入れ条件 6）
-- レーンのステートマシンへ事象を書くのは `checked_write` だけである。`checked_write` は、書くたびに既存の計画の決まり（[lane/rules.py](../plugins/ndf/src/ndf/progress/lane/rules.py)）を検査する。検査するのは次の 5 つである。この変更で足す確かめ（下の不変条件 I1〜I4）は、これらとは別の、行とスプリントの対応の確かめである
+- レーンのステートマシンへ事象を書くのは `checked_write` だけである。`checked_write` は、書くたびに既存の計画の決まり（[lane/rules.py](../../plugins/ndf/src/ndf/progress/lane/rules.py)）を検査する。検査するのは次の 5 つである。この変更で足す確かめ（下の不変条件 I1〜I4）は、これらとは別の、行とスプリントの対応の確かめである
   - 実行中か終わった行より前へ行を置かない
   - 同時に動きうる行どうしで触る場所が重ならない
   - 別のレーンの `after` が指す行を消したり後ろへ回したりしない
@@ -248,7 +248,7 @@ graph LR
 
 ## 入出力のコントラクト
 
-コマンドの約束は、生成物が持つ。生成物は [commands.md](../plugins/ndf/docs/contracts/commands.md) と引数のスキーマ（`contracts/schemas/io/lanes.args.schema.json`）である。どちらも `ndf check --write-spec` が CLI の引数の定義から作るので、手で書かない。
+コマンドの約束は、生成物が持つ。生成物は [commands.md](../../plugins/ndf/docs/contracts/commands.md) と引数のスキーマ（`contracts/schemas/io/lanes.args.schema.json`）である。どちらも `ndf check --write-spec` が CLI の引数の定義から作るので、手で書かない。
 
 | 名前 | 入力 | 出力（成功） | 失敗の形 | 互換性 |
 | --- | --- | --- | --- | --- |
@@ -640,7 +640,7 @@ stateDiagram-v2
 | 決定 10 | 中止した計画の実行中の行に `row cancel`・`row reattach` を打つと、行は閉じるか付け直され、計画へは事象を書かない | 計画が終わっていても通知を書く |
 | 10 | `ndf check` の生成物の検査が通る（`commands.md` と引数のスキーマが `row cancel --by`・`row reattach`・`status --recovery` を載せる）。引数を変える単位ごとに通る | 生成物を作り直さない |
 
-ファイルと関数の粒度の設計は、詳細設計書（[issue-4685-design-detail.md](./issue-4685-design-detail.md)）にある。
+ファイルと関数の粒度の設計は、詳細設計書（[issue-4685-design-detail.md](design-detail.md)）にある。
 
 ## 設計の結果
 

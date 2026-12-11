@@ -56,7 +56,7 @@
 | #1142 の時系列（要求の「目的」） | 実測 | コントラクト・規約の文書がサブ Issue の実装の後から生まれ、追補 10・不具合 12・停止 2 回が起きた |
 | 利用者の決定（2026-11-15） | 利用者の指示の原文 | 呼び名はエピック、新しい Skill と承認ゲートを足さない、Factory の画面への影響のセクションを置く。設計文書は業界の語で書く |
 
-要求と受け入れ条件は #3600 の本文にある（コピーは [issue-3600-requirements.md](issue-3600-requirements.md) ）。この文書は「どう作るか」だけを扱う。ADR（設計判断の記録）は [issue-3600-design-decisions.md](issue-3600-design-decisions.md) にある。
+要求と受け入れ条件は #3600 の本文にある（コピーは [issue-3600-requirements.md](requirements.md) ）。この文書は「どう作るか」だけを扱う。ADR（設計判断の記録）は [issue-3600-design-decisions.md](design-decisions.md) にある。
 
 ## ドメインモデル
 
@@ -622,7 +622,7 @@ stateDiagram-v2
 
 ## 決定の記録
 
-ADR は [issue-3600-design-decisions.md](issue-3600-design-decisions.md) にある。
+ADR は [issue-3600-design-decisions.md](design-decisions.md) にある。
 
 ## テスト設計
 
@@ -669,7 +669,7 @@ ADR は [issue-3600-design-decisions.md](issue-3600-design-decisions.md) にあ�
 | --- | --- | --- | --- |
 | #3600 | 実装する | — | `plugins/ndf-next/skills/development-workflow/SKILL.md`、`plugins/ndf-next/skills/design/SKILL.md`、`plugins/ndf-next/skills/design/references/epic-foundation.md`、`plugins/ndf-next/skills/issue-plan-strategy/references/parallel-plan.md`、`plugins/ndf-next/contracts/epic/foundation.schema.json`、`plugins/ndf-next/contracts/workflow/parallel-plan.schema.json`、`plugins/ndf-next/contracts/workflow/progress.json`、`plugins/ndf-next/contracts/workflow/context.schema.json`、`plugins/ndf-next/contracts/limits.json`、`plugins/ndf-next/src/ndf/cli.py`、`plugins/ndf-next/src/ndf/adapters/markdown.py`、`plugins/ndf-next/src/ndf/progress/epic/__init__.py`、`plugins/ndf-next/src/ndf/progress/epic/foundation.py`、`plugins/ndf-next/src/ndf/progress/epic/foundation_decide.py`、`plugins/ndf-next/src/ndf/progress/epic/verify.py`、`plugins/ndf-next/src/ndf/progress/epic/cli.py`、`plugins/ndf-next/src/ndf/progress/plan/__init__.py`、`plugins/ndf-next/src/ndf/progress/plan/cli.py`、`plugins/ndf-next/src/ndf/progress/plan/epic.py`、`plugins/ndf-next/src/ndf/progress/plan/run.py`、`plugins/ndf-next/src/ndf/progress/plan/run_decide.py`、`plugins/ndf-next/src/ndf/progress/lane/__init__.py`、`plugins/ndf-next/src/ndf/progress/lane/fold.py`、`plugins/ndf-next/src/ndf/progress/lane/rules.py`、`plugins/ndf-next/src/ndf/progress/lane/types.py`、`plugins/ndf-next/src/ndf/progress/command.py`、`plugins/ndf-next/src/ndf/progress/run.py`、`plugins/ndf-next/docs/contracts/commands.md`、`.github/workflows/ndf-next-checks.yml`、`docs/glossary/glossary.json`、`docs/glossary.md`、`plugins/ndf-next/tests/adapters/test_markdown.py`、`plugins/ndf-next/tests/progress/test_epic_foundation.py`、`plugins/ndf-next/tests/progress/test_epic_verify.py`、`plugins/ndf-next/tests/progress/test_epic_cli.py`、`plugins/ndf-next/tests/progress/test_plan_epic.py`、`plugins/ndf-next/tests/progress/test_command.py`、`plugins/ndf-next/tests/progress/test_run.py` |
 
-触るファイルは 11.0 の構造（2026-11-15 の `plugins/ndf-next/`）に対するものである。ファイルと関数の粒度は詳細設計（[issue-3600-design-detail.md](issue-3600-design-detail.md) ）が決める。
+触るファイルは 11.0 の構造（2026-11-15 の `plugins/ndf-next/`）に対するものである。ファイルと関数の粒度は詳細設計（[issue-3600-design-detail.md](design-detail.md) ）が決める。
 
 ## 人へ残す判断
 

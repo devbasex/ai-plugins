@@ -4,13 +4,13 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4716-requirements.md](./issue-4716-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-4716-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 この文書で使う 3 つの語は次のとおりである。
 
-- 決定の根拠に挙げる「Value <番号>」は、このリポジトリの判断基準を定めた文書（プロジェクト MVV、[.ndf/mvv.md](../.ndf/mvv.md) のバージョン 11）の Value の番号である
-- モードは、変更の目的物で決まる工程の並びである。`standard` は本番の振る舞いを変える通常の変更、`legacy-refactor` はテストの少ない既存コードの構造の変更である（[workflow-modes.md](../plugins/ndf/skills/development-workflow/references/workflow-modes.md)）
-- conductor は、スプリントを受け持ち、工程を順に流す AI である（[用語集](../docs/glossary/ndf-workflow.md)）
+- 決定の根拠に挙げる「Value <番号>」は、このリポジトリの判断基準を定めた文書（プロジェクト MVV、[.ndf/mvv.md](../../.ndf/mvv.md) のバージョン 11）の Value の番号である
+- モードは、変更の目的物で決まる工程の並びである。`standard` は本番の振る舞いを変える通常の変更、`legacy-refactor` はテストの少ない既存コードの構造の変更である（[workflow-modes.md](../../plugins/ndf/skills/development-workflow/references/workflow-modes.md)）
+- conductor は、スプリントを受け持ち、工程を順に流す AI である（[用語集](../../docs/glossary/ndf-workflow.md)）
 
 既定の起動は、ステップを打つ時点に PR の番号を読む起動の台本（シェルの本文）で組まれていた。この設計で変えるのは、ブランチから PR を引く 2 つの台本（PR を選ぶ処理を実行するコマンドの中へ移す）と、最終ゲートの CI の待ちである。
 
@@ -39,7 +39,7 @@ graph LR
 
 **根本原因:** 2 つの台本が、PR を head のブランチ名だけで選び、開いているかとマージ先を見ていなかった。設計 PR とスプリントの PR は、同じスプリントブランチを head にする。そのため、設計 PR のマージの後でスプリントの PR が無いと、マージ済みの設計 PR が選ばれ、「PR が無い」の停止に当たらなかった。
 
-最終ゲートの CI の待ち（[final_gate.py の `run_gate`](../plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py)）は、待つ PR と HEAD を出力しないまま待っていた。プランのステップは、上限で打ち切ったときも子の標準エラーをステップのログ（`<状態の保存先>/steps/<ステップ>.log`）へ足す（[steps.py の `run`](../plugins/ndf/src/ndf/core/plan/steps.py)）。ただし、`run_gate` が待つ間に標準エラーへ何も出さないので、足す行が無かった。
+最終ゲートの CI の待ち（[final_gate.py の `run_gate`](../../plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py)）は、待つ PR と HEAD を出力しないまま待っていた。プランのステップは、上限で打ち切ったときも子の標準エラーをステップのログ（`<状態の保存先>/steps/<ステップ>.log`）へ足す（[steps.py の `run`](../../plugins/ndf/src/ndf/core/plan/steps.py)）。ただし、`run_gate` が待つ間に標準エラーへ何も出さないので、足す行が無かった。
 
 ## 文脈と制約
 
@@ -47,9 +47,9 @@ graph LR
 - `ndf refactor run`・`ndf cross-review run` の既存の引数は変えない。この設計では、`--pr` の代わりに渡せる引数 `--pr-base` を 1 つ足す（決定 1。要求仕様の「影響」の公開インタフェースの行に、設計で足したことを書いた）
 - 工程「設計」のプランの中のレビューは、これまでと同じく、そのプランの中で作った開いている設計 PR を対象にする（受け入れ条件 6）
 - 設定 `workflow.launch.refactor`・`workflow.launch.review` で起動を指定したリポジトリの起動の中身には触れない
-- マージ先のブランチは、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）が PR の種類ごとに決める（[branch_strategy.py の `pr_target`](../plugins/ndf/src/ndf/core/branch_strategy.py)）
+- マージ先のブランチは、ブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）が PR の種類ごとに決める（[branch_strategy.py の `pr_target`](../../plugins/ndf/src/ndf/core/branch_strategy.py)）
 - 起動の台本は、macOS 標準の Bash 3.2 でも動く形を保つ（`REFACTOR_WITH_PR` の説明に書いた決まり。#3908）
-- PR を作るステップ（[steps.json](../plugins/ndf/contracts/templates/parts/steps.json) の共通ステップ `pr`。`impl`・`design`・`fix`・`close` が使う）の作成先と照会先のリポジトリは変えない。作業場所のリモートと `gh` の既定の照会先がずれる問題は、次の 2 つで扱った。どちらも「実際の運用で起きた記録が無い」として、2026-11-29 にやらないと決めて閉じている
+- PR を作るステップ（[steps.json](../../plugins/ndf/contracts/templates/parts/steps.json) の共通ステップ `pr`。`impl`・`design`・`fix`・`close` が使う）の作成先と照会先のリポジトリは変えない。作業場所のリモートと `gh` の既定の照会先がずれる問題は、次の 2 つで扱った。どちらも「実際の運用で起きた記録が無い」として、2026-11-29 にやらないと決めて閉じている
   - テンプレートの `gh` の呼び出しに宛先を明示する（[#3653](https://github.com/devbasex/ai-plugins/issues/3653) ）
   - 即時修正の PR 操作を push と同じリポジトリで行う（[#4167](https://github.com/devbasex/ai-plugins/issues/4167) ）
 
@@ -85,16 +85,16 @@ graph LR
 | --- | --- | --- |
 | `--pr-base <ブランチ名>` | 選ぶ PR のマージ先のブランチ名 | `--pr` とどちらか 1 つを必ず渡す。両方は渡せない。head は `--branch` の値である（`ndf cross-review run` で `--branch` を省くと、今と同じく作業場所のブランチ） |
 
-`--pr` を渡したときの振る舞いは変えない。`--pr-base` で PR を選べなかったときは、次の結果 JSON を標準出力へ 1 行出し、終了コード 3 で終える。3 は、終了コードの表（[exit-codes.json](../plugins/ndf/contracts/facts/exit-codes.json)）が停止理由 `precondition` に割り当てた値で、結果 JSON を出す既存の仕組み（`result.emit`）が停止理由から決める。
+`--pr` を渡したときの振る舞いは変えない。`--pr-base` で PR を選べなかったときは、次の結果 JSON を標準出力へ 1 行出し、終了コード 3 で終える。3 は、終了コードの表（[exit-codes.json](../../plugins/ndf/contracts/facts/exit-codes.json)）が停止理由 `precondition` に割り当てた値で、結果 JSON を出す既存の仕組み（`result.emit`）が停止理由から決める。
 
 | 場面 | `summary` | `cause.detail` |
 | --- | --- | --- |
 | 照会は成功し、開いていてマージ先が合う同じリポジトリの PR が無い | リポジトリ・ブランチ・マージ先を示し、そのブランチからそのマージ先への PR を作ってから打ち直すよう書く | 固定文「<リポジトリ> の <ブランチ> から <マージ先> への開いている PR が無い」 |
 | GitHub への照会が失敗した（認証切れ・ネットワークなど。`GitHubError`） | リポジトリ・ブランチ・マージ先を示し、GitHub への照会に失敗したと書く。PR を作るよう書かない | 例外の文。空白だけなら固定文「GitHub への照会が失敗した（説明が空）」 |
 
-`cause` は `{"kind": "precondition", "detail": "<上の表の値>"}` の形である。結果 JSON の `cause` の既存の形（[causes.py の `build`](../plugins/ndf/src/ndf/contracts/causes.py)）を変えない。結果のスキーマ（[result.schema.json](../plugins/ndf/contracts/schemas/result.schema.json) の `cause`）は `detail` に空白以外の文字を求めるので、どちらの場面も空にならない値を決めておく。`summary` で場面を分けるので、照会の失敗を「PR が無い」と取り違えない。
+`cause` は `{"kind": "precondition", "detail": "<上の表の値>"}` の形である。結果 JSON の `cause` の既存の形（[causes.py の `build`](../../plugins/ndf/src/ndf/contracts/causes.py)）を変えない。結果のスキーマ（[result.schema.json](../../plugins/ndf/contracts/schemas/result.schema.json) の `cause`）は `detail` に空白以外の文字を求めるので、どちらの場面も空にならない値を決めておく。`summary` で場面を分けるので、照会の失敗を「PR が無い」と取り違えない。
 
-最終ゲートの「周」は、PR のブランチへ HEAD を送り、その HEAD の CI を待つ 1 回である（[final_gate.py の `run_gate`](../plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py) の繰り返しの 1 回）。CI のテストが落ちて修正担当が直すと、直した HEAD を送り直して次の周になる。周は `--max-fix` の値に 1 を足した回数まで回る。CI の状態を問い合わせる回数ではない。この設計では、各周で CI を待ち始める前に、標準エラーへ次の形の 1 行を出す。周の番号は 1 から数える。
+最終ゲートの「周」は、PR のブランチへ HEAD を送り、その HEAD の CI を待つ 1 回である（[final_gate.py の `run_gate`](../../plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py) の繰り返しの 1 回）。CI のテストが落ちて修正担当が直すと、直した HEAD を送り直して次の周になる。周は `--max-fix` の値に 1 を足した回数まで回る。CI の状態を問い合わせる回数ではない。この設計では、各周で CI を待ち始める前に、標準エラーへ次の形の 1 行を出す。周の番号は 1 から数える。
 
 ```text
 最終ゲート: PR #<番号> の HEAD <SHA> の CI を待つ（<周> 周目）
@@ -105,9 +105,9 @@ graph LR
 ### 決定 1: マージ済み・別のマージ先・別のリポジトリ・フォークの PR を選ばないため、PR は実行するコマンドの中で、書き込みと同じリポジトリから既存の部品で選ぶ
 
 - 質問: スプリントの PR をどう選ぶか。台本の中で `gh` で引くか、実行するコマンドの中で引くか
-- 選んだ案: `ndf refactor run` と `ndf cross-review run` は、`--pr-base <マージ先>` を受けたら `GitHub.open_pulls_of_head(<ブランチ>, enough=1, base=<マージ先>)` を呼んで PR を選ぶ（[github.py](../plugins/ndf/src/ndf/adapters/github.py) ）。呼ぶのは、それぞれが PR へ書き込むのに使う GitHub の部品である。この関数は、照会の時点で開いている PR とマージ先に絞る（`states: [OPEN]` と `baseRefName`）。フォークの同名ブランチから出した PR を除き、新しい順に返す。`ndf ci` がブランチとマージ先から PR を選ぶ処理（[ci_cli.py](../plugins/ndf/src/ndf/ci_cli.py)）が同じ関数を使っている
+- 選んだ案: `ndf refactor run` と `ndf cross-review run` は、`--pr-base <マージ先>` を受けたら `GitHub.open_pulls_of_head(<ブランチ>, enough=1, base=<マージ先>)` を呼んで PR を選ぶ（[github.py](../../plugins/ndf/src/ndf/adapters/github.py) ）。呼ぶのは、それぞれが PR へ書き込むのに使う GitHub の部品である。この関数は、照会の時点で開いている PR とマージ先に絞る（`states: [OPEN]` と `baseRefName`）。フォークの同名ブランチから出した PR を除き、新しい順に返す。`ndf ci` がブランチとマージ先から PR を選ぶ処理（[ci_cli.py](../../plugins/ndf/src/ndf/ci_cli.py)）が同じ関数を使っている
 - 理由:
-  - 照会先と書き込み先が必ずそろう。`ndf refactor run` は作業場所に設定した NDF のリモートからリポジトリを求めて PR へ書き込む（[drive.py の `Ports.github`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py)）。台本の `gh` は、リポジトリを省くと `gh` の規則で照会先を選ぶ（`gh repo set-default` の設定や、`upstream` という名前のリモートを優先する）。作業場所に複数のリモートがあると、照会先と書き込み先がずれ、スプリントの PR があっても止まるか、別のリポジトリの同じ番号の PR へコメントを書く。同じ部品で照会すれば、このずれは起きない
+  - 照会先と書き込み先が必ずそろう。`ndf refactor run` は作業場所に設定した NDF のリモートからリポジトリを求めて PR へ書き込む（[drive.py の `Ports.github`](../../plugins/ndf/src/ndf/domains/crossrefactor/drive.py)）。台本の `gh` は、リポジトリを省くと `gh` の規則で照会先を選ぶ（`gh repo set-default` の設定や、`upstream` という名前のリモートを優先する）。作業場所に複数のリモートがあると、照会先と書き込み先がずれ、スプリントの PR があっても止まるか、別のリポジトリの同じ番号の PR へコメントを書く。同じ部品で照会すれば、このずれは起きない
   - フォークの PR を除ける。head をブランチ名だけで絞ると、同じ名前のブランチを持つフォークから同じマージ先へ出した PR も候補になる。除いた後に残るのは同じリポジトリの同じ head とマージ先の組で開いている PR で、前提 1 により多くとも 1 本である
   - 照会の失敗を例外（`GitHubError`）で受けるので、「PR が無い」と照会の失敗を確実に分けられ、結果 JSON の説明も空にならない
   - 選び方の判断をコマンドの中に置くので、テストは GitHub の部品を差し替えて同じプロセスの中で確かめられる。台本の中で `gh` を引く形では、テストのたびにシェルと偽の `gh` を子のプロセスとして起動することになる
@@ -127,19 +127,19 @@ graph LR
 ### 決定 2: PR を作る先と探す先がずれないよう、`--pr-base` は PR を作るステップと同じ差し込み `base` から決める
 
 - 質問: 絞り込むマージ先を、どの値から決めるか
-- 選んだ案: 既定のレビューとリファクタリングの起動を組む側が、そのプランの差し込み `base` を `--pr-base` に渡す。組む側は [route/\_\_init\_\_.py の `_review_value`](../plugins/ndf/src/ndf/core/route/__init__.py) と、`refactor_launch` を呼ぶ側である。`base` は、リモート名を付けないブランチ名のまま渡す。`base` が差し込みに無いテンプレートでは、今の `_review_value` と同じく `default_base`（ブランチ戦略のスプリントの PR のマージ先）で補う。PR の種類をテンプレート名や工程のステップから別に求めることはしない
-- 理由: レビューする PR は、どれも共通ステップ `pr`（[pr.json](../plugins/ndf/contracts/templates/pr.json) と [steps.json](../plugins/ndf/contracts/templates/parts/steps.json)）が `gh pr create --base {{base}}` で作る。その `base` は、プランを組むときに `route.derived_locally` が補う。差し込みが無ければ `default_base`、つまり `pr_target("sprint")` になる。レビューの `--pr-base` も同じ差し込みから決めれば、作る先と探す先は必ず同じ値になる。次の 3 つの組み合わせのどれでも成り立つ
+- 選んだ案: 既定のレビューとリファクタリングの起動を組む側が、そのプランの差し込み `base` を `--pr-base` に渡す。組む側は [route/\_\_init\_\_.py の `_review_value`](../../plugins/ndf/src/ndf/core/route/__init__.py) と、`refactor_launch` を呼ぶ側である。`base` は、リモート名を付けないブランチ名のまま渡す。`base` が差し込みに無いテンプレートでは、今の `_review_value` と同じく `default_base`（ブランチ戦略のスプリントの PR のマージ先）で補う。PR の種類をテンプレート名や工程のステップから別に求めることはしない
+- 理由: レビューする PR は、どれも共通ステップ `pr`（[pr.json](../../plugins/ndf/contracts/templates/pr.json) と [steps.json](../../plugins/ndf/contracts/templates/parts/steps.json)）が `gh pr create --base {{base}}` で作る。その `base` は、プランを組むときに `route.derived_locally` が補う。差し込みが無ければ `default_base`、つまり `pr_target("sprint")` になる。レビューの `--pr-base` も同じ差し込みから決めれば、作る先と探す先は必ず同じ値になる。次の 3 つの組み合わせのどれでも成り立つ
   - テンプレート `design`: 同じプランの中で、ステップ `pr` が `{{base}}` に設計 PR を作り、同じプランのレビューが同じ `{{base}}` で探す
-  - 設計の工程（[design.json](../plugins/ndf/contracts/workflow/stages/design.json)）の `design-review`: 直前の設計のプランと同じ規則で補った `base` で、設計 PR を探す
-  - 文書の工程（[document-review.json](../plugins/ndf/contracts/workflow/stages/document-review.json)）の `docs-review`: 直前のステップ `docs-pr` が `pr` プランで作ったスプリントの PR を、同じ規則で補った `base` で探す
+  - 設計の工程（[design.json](../../plugins/ndf/contracts/workflow/stages/design.json)）の `design-review`: 直前の設計のプランと同じ規則で補った `base` で、設計 PR を探す
+  - 文書の工程（[document-review.json](../../plugins/ndf/contracts/workflow/stages/document-review.json)）の `docs-review`: 直前のステップ `docs-pr` が `pr` プランで作ったスプリントの PR を、同じ規則で補った `base` で探す
 - 設定 `sprint.doc_prs` について: ブランチ戦略の `pr_target("doc")` は、`sprint.doc_prs` が `sprint` のとき、設計 PR のマージ先をスプリントブランチにする。しかし、今のプランの組み立ては `pr_target("doc")` を呼ばない。設計 PR も `base`（既定は `pr_target("sprint")`）に作っている。この設計でレビューの側だけを `pr_target("doc")` にすると、`sprint.doc_prs` が `sprint` のプロジェクトで困る。作る先（ベースブランチ）と探す先（スプリントブランチ）が分かれ、プランが直前に作った PR を見つけられずに止まる。そのため、レビューの側でも `pr_target("doc")` を使わない。設計 PR のマージ先に `sprint.doc_prs` を効かせる変更は、この不具合の範囲の外である。行うときは、プランの差し込み `base` を 1 か所で変えれば、作る先と探す先が一緒に変わる
-- `--purpose` との関係: `ndf cross-review run` の `--purpose`（`design` か `code`）は、レビューの観点を決める既存の値で、この設計では変えない。テンプレート `document-review` には今も `--purpose code` が渡る（[launch_scripts.py の `review_command`](../plugins/ndf/src/ndf/core/route/launch_scripts.py) ）。そのため、`--purpose` は PR の種類を表さない。PR を選ぶ条件と、PR が無いときの案内は、どちらも `--branch` と `--pr-base` だけから決め、`--purpose` を使わない
+- `--purpose` との関係: `ndf cross-review run` の `--purpose`（`design` か `code`）は、レビューの観点を決める既存の値で、この設計では変えない。テンプレート `document-review` には今も `--purpose code` が渡る（[launch_scripts.py の `review_command`](../../plugins/ndf/src/ndf/core/route/launch_scripts.py) ）。そのため、`--purpose` は PR の種類を表さない。PR を選ぶ条件と、PR が無いときの案内は、どちらも `--branch` と `--pr-base` だけから決め、`--purpose` を使わない
 - 差分の起点との違い: `ndf refactor run`・`ndf cross-review run` の起動に渡す `--base` の値は、差分を比べる起点である。`<リモート名>/main` やコミットの SHA になることがあるため、PR を選ぶマージ先のブランチ名には使えない。`--pr-base` には、起点にする前のブランチ名（差し込み `base`）を渡す
 - 採らなかった案: レビューの `--base` の値からリモート名を外してマージ先にする（範囲が「まだレビューしていない差分」（`unreviewed_diff`）のステップでは、`--base` がコミットの SHA になる。前回のレビューが見終えた位置である。そこからブランチ名は得られない）
 - 採らなかった案: マージ先で絞らず、開いているかだけで選ぶ（受け入れ条件 3 のとおり、ベースブランチと違うマージ先の PR を選んでしまう）
 - 採らなかった案: テンプレート名か工程のステップから PR の種類（`sprint`・`doc`）を決め、`pr_target` でマージ先を求める（PR を作るステップは種類を使わず `base` に作る。そのため、`sprint.doc_prs` が `sprint` のプロジェクトで作る先と探す先が分かれる。テンプレート `document-review` は設計の工程と文書の工程の両方から呼ばれる。テンプレート名では種類も決まらない）
 - 採らなかった案: PR が無いときの案内を `--purpose` から決める（`document-review` は `--purpose code` である。設計 PR を探す起動でも、スプリントの PR を作るよう案内してしまう）
-- 代償: 既定のレビューの起動の並びが、台本で包んだ形から、`--branch` と `--pr-base` を足したコマンドそのものに変わる。組み立てた並びの形で既定の起動を見分ける箇所（[recover.py](../plugins/ndf/src/ndf/progress/recover.py) の既定の起動の目印）も、同じ形に合わせて変える必要がある。前のバージョンの形の扱いは決定 5 にある
+- 代償: 既定のレビューの起動の並びが、台本で包んだ形から、`--branch` と `--pr-base` を足したコマンドそのものに変わる。組み立てた並びの形で既定の起動を見分ける箇所（[recover.py](../../plugins/ndf/src/ndf/progress/recover.py) の既定の起動の目印）も、同じ形に合わせて変える必要がある。前のバージョンの形の扱いは決定 5 にある
 - 根拠: Value 4「どのプロジェクトでもそのまま使える」・Value 9「責務の分かれた設計で作られる」（MVV バージョン 11）
 
 ### 決定 3: 止まった理由を結果から読めるよう、レビューでも PR が無いときに `precondition` の結果 JSON を出す
@@ -164,19 +164,19 @@ graph LR
 ### 決定 5: 版上げの前に止まった工程を止まった所から続けられるよう、保存した前のバージョンの既定の起動は、打ち直しのときに今の既定の起動へ組み直す
 
 - 質問: 前のバージョンが組んで保存した既定の起動（`gh pr view <ブランチ名>` で PR を引く台本）を持つ工程を、版上げの後に打ち直したとき、どう扱うか
-- 今の振る舞い: 打ち直し（`ndf progress retry`）は、止まった工程の保存先にある `values.json` の差し込みをそのまま使う（[invoke.py の `_prepared`](../plugins/ndf/src/ndf/progress/invoke.py)）。そのため、何もしなければ前のバージョンの台本のまま走り、マージ済みの PR を選ぶ不具合が残る。recover.py の既定の起動の目印（`is_default_review`）も今の形とだけ比べるので、前のバージョンの起動を既定の起動と見分けられない
+- 今の振る舞い: 打ち直し（`ndf progress retry`）は、止まった工程の保存先にある `values.json` の差し込みをそのまま使う（[invoke.py の `_prepared`](../../plugins/ndf/src/ndf/progress/invoke.py)）。そのため、何もしなければ前のバージョンの台本のまま走り、マージ済みの PR を選ぶ不具合が残る。recover.py の既定の起動の目印（`is_default_review`）も今の形とだけ比べるので、前のバージョンの起動を既定の起動と見分けられない
 - 選んだ案: 打ち直しで保存した差し込みを読むとき、次の 2 つをどちらも満たす `review`・`refactor` の値だけを組み直す
   - 形の条件: 値が、この変更の前の既定の起動の形と一致する。形は、この変更の前の `REVIEW_WITH_PR`・`REFACTOR_WITH_PR` の台本の本文と引数の並びで、見分けるための目印として残す。`review` の値は、後ろに区分の引数 `--round-pool <区分>`（`plan_runs.pool_values` が付ける）が付いた形も一致とみなす
   - 設定の条件: 今のプロジェクトの設定に、その値を差し替える設定（`workflow.launch.review`・`workflow.launch.refactor`）が無い。`values.json` は値が既定の起動か設定の起動かを記録していないので、今の設定で判断する。前の既定の起動と同じコマンドを設定に書いた利用者の起動は、設定があるので組み直さない
 - 組み直し方:
   - 値は、最初に組むときと同じ関数で組み直す。`review` は `review_launch` と、範囲が「まだレビューしていない差分」のステップの `_fill_review`、`refactor` は `refactor_values.fill` である
   - ブランチは保存した値を引き継ぐ。`--base`（差分の起点）とマージ先は引き継がず、今の規則で求め直す。保存した `--base main` を引き継ぐと、古い手元の `main` からの範囲を使い続けるためである
-  - リファクタリングの差分の起点は、#4634 の設計（[issue-4634-design.md](./issue-4634-design.md) ）の決定 1 の規則（リモート追跡ブランチを先に使う）で求まる
+  - リファクタリングの差分の起点は、#4634 の設計（[issue-4634-design.md](../4634/design.md) ）の決定 1 の規則（リモート追跡ブランチを先に使う）で求まる
   - 保存した `review` の値に `--round-pool <区分>` があれば、同じ区分を組み直した値の後ろに付ける。止まる前と違う区分でラウンドを数えないためである
   - 組み直した値は `values.json` へ書き直す。止まった工程の進捗の記録と、保存先のほかの差し込みはそのまま残す
   - recover.py の `is_default_review` は、設定の条件を満たし、この変更の後の形か前のバージョンの形に一致するものを既定の起動とみなす
 - 続きから始まるか: 組み直した起動で、子のコマンドがどこから続けるかは、子のコマンドの記録の決まりに従う
-  - `ndf refactor run` の作業の記録は、PR の番号ごとの保存先（`rf<PR>`。[workspace.py の `root_of`](../plugins/ndf/src/ndf/domains/crossrefactor/workspace.py)）にある。選んだ PR が前の実行と同じなら、その記録から続けるかを #4634 の設計の決定 3（結果を変える引数の比べ方）が決める
+  - `ndf refactor run` の作業の記録は、PR の番号ごとの保存先（`rf<PR>`。[workspace.py の `root_of`](../../plugins/ndf/src/ndf/domains/crossrefactor/workspace.py)）にある。選んだ PR が前の実行と同じなら、その記録から続けるかを #4634 の設計の決定 3（結果を変える引数の比べ方）が決める
   - 前の実行がマージ済みの設計 PR を選んでいて、今回スプリントの PR を選んだときは、保存先が違うので前の記録を引き継がず、提案から始める。前の記録は、マージ済みの PR を対象にした、最終ゲートを通りようのない実行のものである。前の実行が適用して送ったコミットは、同じスプリントブランチに残るので失われない。やり直すのは、適用していなかった提案だけである
   - 打ち直しの出力（標準エラー）には、前のバージョンの起動を組み直したことと、選んだ PR が前の実行と違えば前の作業の記録を引き継がないことを 1 行で出す
 - 理由: Value 3 は「版上げ・再起動・セッションの入れ替えをまたいでも、進行中の作業と人の回答は失われず、止まった所から続く」を求める。保存した起動をそのまま使うと、版上げの後も同じ不具合で止まり続け、止まった所から進めない。同じ保存先から再開する回に今のテンプレートで判定し直す前例（記録済みの値の `uses_released`。#4513）があり、同じ場所で組み直せる
@@ -193,14 +193,14 @@ graph LR
 - **プロジェクトごとに違うもの**: マージ先のブランチ名。今と同じくブランチ戦略の設定から読み、新しい設定は足さない
 - **当たるモード**: 次の工程とテンプレートを通るモード（`standard`・`legacy-refactor` ほか、それらの工程を持つモード）。工程は「リファクタリング」「コードレビュー」「設計」「ドキュメントレビュー」、テンプレートは `check` である。「設計」「ドキュメントレビュー」と `check` が入るのは、どれも同じ既定のレビューの起動を使うためで、この設計の後は、これらのレビューも開いている PR だけを対象にする
 - **壊れうる箇所**: 既定のレビューの起動の並びが変わる。そのため、次の 3 か所を同じ変更で合わせる。合わせないと、既定の起動を設定の起動と取り違える
-  - 並びの形で既定の起動を見分ける [recover.py](../plugins/ndf/src/ndf/progress/recover.py)。この変更の後の形と前のバージョンの形の両方を見分ける（決定 5）
-  - 打ち直しで保存した差し込みを読む [invoke.py の `_prepared`](../plugins/ndf/src/ndf/progress/invoke.py)。前のバージョンの既定の起動を、この変更の後の形へ組み直す（決定 5）
-  - 範囲が「まだレビューしていない差分」（`unreviewed_diff`）のステップで、前回のレビューが見終えた位置のコミットを起点に起動を組み直す [invoke.py の `_fill_review`](../plugins/ndf/src/ndf/progress/invoke.py)
+  - 並びの形で既定の起動を見分ける [recover.py](../../plugins/ndf/src/ndf/progress/recover.py)。この変更の後の形と前のバージョンの形の両方を見分ける（決定 5）
+  - 打ち直しで保存した差し込みを読む [invoke.py の `_prepared`](../../plugins/ndf/src/ndf/progress/invoke.py)。前のバージョンの既定の起動を、この変更の後の形へ組み直す（決定 5）
+  - 範囲が「まだレビューしていない差分」（`unreviewed_diff`）のステップで、前回のレビューが見終えた位置のコミットを起点に起動を組み直す [invoke.py の `_fill_review`](../../plugins/ndf/src/ndf/progress/invoke.py)
 - **PR の作成先とのずれ**: PR を作る共通ステップ `pr` は変えない。作業場所に複数のリモートがあり、`gh` の既定の照会先が NDF のリモートと違うと、PR は `gh` の既定のリポジトリに作られる。この設計の後は、PR を選ぶのが書き込み先と同じリポジトリなので、そのときは別のリポジトリの PR を使わずに `precondition` で止まる（「文脈と制約」の #3653・#4167）
 - **これまで走っていた場面**: スプリントの PR を作らずに工程を流していたスプリントでは、これからは `precondition` で止まる。回避は今と同じく、スプリントの PR（Draft でよい）を作ってから流し直すこと
 - **同じファイルを触る別の変更**: 同じスプリントのほかの 2 つの設計との重なりは次のとおりである
-  - #4634 の設計（[issue-4634-design.md](./issue-4634-design.md)）: `command.py` の起点を求める関数と、`drive.py` の再開の判定を変える。この設計はどちらも変えない。`ndf refactor run` の PR の選択は、作業の記録の保存先（PR の番号ごとの `rf<PR>`）を決める前に要るので、`drive.py` でなく `crossrefactor/cli.py` に置く。テストの `test_invoke_refactor.py` が重なる
-  - #5335 の設計（[issue-5335-design.md](./issue-5335-design.md)）: `final_gate.py` の `GateStopped` と `run_gate` を変える。`run_gate` はこの設計も変えるので、関数が重なる。この設計が足すのは CI を待つ前の出力で、#5335 の設計が足すのは修正が必要だと判定した直後の確かめ（引数 `ready`）なので、変える位置は別である
+  - #4634 の設計（[issue-4634-design.md](../4634/design.md)）: `command.py` の起点を求める関数と、`drive.py` の再開の判定を変える。この設計はどちらも変えない。`ndf refactor run` の PR の選択は、作業の記録の保存先（PR の番号ごとの `rf<PR>`）を決める前に要るので、`drive.py` でなく `crossrefactor/cli.py` に置く。テストの `test_invoke_refactor.py` が重なる
+  - #5335 の設計（[issue-5335-design.md](../5335/design.md)）: `final_gate.py` の `GateStopped` と `run_gate` を変える。`run_gate` はこの設計も変えるので、関数が重なる。この設計が足すのは CI を待つ前の出力で、#5335 の設計が足すのは修正が必要だと判定した直後の確かめ（引数 `ready`）なので、変える位置は別である
 
 ### 代表のリポジトリでの振る舞い
 
@@ -238,7 +238,7 @@ PR を選ぶ判断は 2 つのコマンドの中にあるので、テストは G
 | 1・2（設定に書いた同じ形の起動） | 設定 `workflow.launch.review` に前のバージョンの既定の起動と同じコマンドを書いたプロジェクトで打ち直すと、保存した起動を組み直さずにそのまま使う | 設定の条件を外し、形の一致だけで組み直すように壊すと落ちる |
 | 7 | 最終ゲートが CI を待つ前に、PR の番号と送った HEAD の SHA を含む行を標準エラーへ出す。待ちの途中で打ち切られても、その行がステップのログに残る | 行を出す位置を CI の待ちの後へ移すと、待ちの途中の打ち切りで行が残らずに落ちる |
 
-詳細設計は [issue-4716-design-detail.md](./issue-4716-design-detail.md) にある（新設する関数 8・シグネチャを変える関数 2）。
+詳細設計は [issue-4716-design-detail.md](design-detail.md) にある（新設する関数 8・シグネチャを変える関数 2）。
 
 ## 設計の結果
 

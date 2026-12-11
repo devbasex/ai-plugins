@@ -25,15 +25,15 @@
 
 ## 今の姿
 
-最終ゲートは、リファクタリングの実行の最後に、全体テストか CI で合否を確かめる手順である。確定仕様は、停止時に作業の記録（状態ファイル `rf<PR>/state.json`）を残し、原因を直してから、停止した工程を再実行する `ndf progress retry` で続けると定めている。中断と再開については「最終ゲートで止まった実行は提案と実装をやり直さない」と定めている（[cross-refactoring-local-test-gate.md](../docs/specifications/cross-refactoring-local-test-gate.md) の停止の表と「中断と再開」）。ところが、最終ゲートの一部の停止では、この再実行に失敗していた。
+最終ゲートは、リファクタリングの実行の最後に、全体テストか CI で合否を確かめる手順である。確定仕様は、停止時に作業の記録（状態ファイル `rf<PR>/state.json`）を残し、原因を直してから、停止した工程を再実行する `ndf progress retry` で続けると定めている。中断と再開については「最終ゲートで止まった実行は提案と実装をやり直さない」と定めている（[cross-refactoring-local-test-gate.md](../../docs/specifications/cross-refactoring-local-test-gate.md) の停止の表と「中断と再開」）。ところが、最終ゲートの一部の停止では、この再実行に失敗していた。
 
 これまでの動きは次のとおりだった（main の 07325531d、NDF 11.3.3 で確かめた）。
 
 | 動き | これまでの振る舞い | 根拠 |
 | --- | --- | --- |
-| 最終ゲートが止まったとき | 停止を知らせる例外（`GateStopped`）が持つ記録を、そのまま状態ファイルの `final` に保存していた | [drive.py の `_record_final`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) |
-| 記録を持たない停止 | 例外に記録を渡さないと、記録は中身の無い `{}` になっていた。CI の経路の `base_conflict`・`push_rejected`、手元のテストの経路（`--local-test`）の `base_conflict`・すべての `precondition`・修正回数の上限（`fix_limit`）が、記録を渡していなかった。記録を渡す停止（`ci_failed`・`refused`・`work_stopped` など）は、`status` に停止理由を入れていた | [final_gate.py の `GateStopped`・`send`・`run_gate`](../plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py)、[local_gate.py](../plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py) |
-| 実行し直したとき | 最終ゲートの関数（`_final`）の先頭が、`final` があれば必ず `status` を持つとして `run.state["final"]["status"]` を読み、`passed` なら最終ゲートを飛ばしていた | [drive.py の `_final`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) |
+| 最終ゲートが止まったとき | 停止を知らせる例外（`GateStopped`）が持つ記録を、そのまま状態ファイルの `final` に保存していた | [drive.py の `_record_final`](../../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) |
+| 記録を持たない停止 | 例外に記録を渡さないと、記録は中身の無い `{}` になっていた。CI の経路の `base_conflict`・`push_rejected`、手元のテストの経路（`--local-test`）の `base_conflict`・すべての `precondition`・修正回数の上限（`fix_limit`）が、記録を渡していなかった。記録を渡す停止（`ci_failed`・`refused`・`work_stopped` など）は、`status` に停止理由を入れていた | [final_gate.py の `GateStopped`・`send`・`run_gate`](../../plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py)、[local_gate.py](../../plugins/ndf/src/ndf/domains/crossrefactor/local_gate.py) |
+| 実行し直したとき | 最終ゲートの関数（`_final`）の先頭が、`final` があれば必ず `status` を持つとして `run.state["final"]["status"]` を読み、`passed` なら最終ゲートを飛ばしていた | [drive.py の `_final`](../../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) |
 
 **根本原因:** 最終ゲートの止まった記録を書く側と読む側で、記録の形の決まりが食い違っていた。書く側は記録を省いた停止で `{}` を保存し、読む側は `status` が必ずあるものとして読んでいた。そのため、記録を省いた停止の後に実行し直すと、最終ゲートの関数の先頭で `KeyError` が起きていた。
 
@@ -98,9 +98,9 @@ KeyError: 'status'
 - [ ] 4. 最終ゲートがどの停止理由で止まっても、状態ファイルの最終ゲートの記録に、その停止理由（結果 JSON の `cause.kind` と同じ値）が残る
 - [ ] 5. この変更の前のバージョンが残した、中身の無い最終ゲートの記録（`"final": {}`）を持つ状態ファイルで同じコマンドを実行し直すと、例外で落ちずに最終ゲートを回し直す
 - [ ] 6. 最終ゲートを通った（`status` が `passed`）記録を持つ実行を実行し直すと、これまでと同じく最終ゲートを回し直さない（退行しない）
-      前提の確認: [drive.py の `_final`](../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) の先頭の判定は、`status` が `passed` のときだけ最終ゲートを飛ばす（コードを読んで確かめた、11.3.3）
+      前提の確認: [drive.py の `_final`](../../plugins/ndf/src/ndf/domains/crossrefactor/drive.py) の先頭の判定は、`status` が `passed` のときだけ最終ゲートを飛ばす（コードを読んで確かめた、11.3.3）
 - [ ] 7. 記録を渡す停止（`ci_failed` など）で止まった後に実行し直すと、これまでと同じく最終ゲートを回し直す（退行しない）
-      前提の確認: [final_gate.py の `_record`](../plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py) は `status` に停止理由を入れ、`_final` はそれを `passed` でないとして最終ゲートへ進む（コードを読んで確かめた、11.3.3）
+      前提の確認: [final_gate.py の `_record`](../../plugins/ndf/src/ndf/domains/crossrefactor/final_gate.py) は `status` に停止理由を入れ、`_final` はそれを `passed` でないとして最終ゲートへ進む（コードを読んで確かめた、11.3.3）
 
 ## 影響
 
