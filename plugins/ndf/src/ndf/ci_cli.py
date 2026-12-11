@@ -745,22 +745,22 @@ def _before_reading(args: argparse.Namespace, hub: GitHub, pull: Pull, target: m
 
 def _approval_of(
     args: argparse.Namespace, hub: GitHub, got: "_Reading", verdict: Verdict, outside: bool = False
-) -> tuple[Optional[str], Optional[merge_approval.BoundNow], Optional[dict]]:
+) -> tuple[Optional[str], Optional[merge_approval.BoundNow], Optional[dict], Optional[list[github_mod.Authored]]]:
     """提示に結び付いたマージの照らし合わせ（`ci_plan.bound_check`）と、工程の `release-merge`（`--production-gate stale`）の CD の扱う PR の
     照らし合わせ（`trail.cd_mvv_stale`。#4795）と承認の証跡の判定（`_approved_by`。承認が要る判定で、工程の外と決まらなかったときだけ）。
-    証跡の担い手・照らす今の値と、止まるときの結果を返す。"""
-    pull, target, pair = got
+    証跡の担い手・照らす今の値・止まるときの結果と、読んだコメントの一覧（読まなければ None）を返す。"""
+    pull, target, pair = got.pull, got.target, got.pair
     bound = ci_plan.bound_of(args, pull, pair)
     cd = trail.cd_now(hub, pull, pair) if args.production_gate == production_merge.STALE else None
     # 照らし合わせと証跡の判定は同じ 1 回の一覧を使う（提示に結び付いたマージと CD の扱う PR では、承認が要らない判定でも読む）
     seen = hub.comments(pull.number) if cd is not None or (bound is not None and pair.base.oid == args.approved_config) else None
     stale = ci_plan.bound_check(args, hub, pull, target, pair, seen)
     if stale is not None:
-        return None, bound, stale
+        return None, bound, stale, seen
     if cd is not None and seen is not None:
         old = trail.cd_mvv_stale(hub, pull, cd, seen)
         if old is not None:
-            return None, bound, _stale(target, f"#{pull.number} の{old.detail}")
+            return None, bound, _stale(target, f"#{pull.number} の{old.detail}"), seen
     approved_by: Optional[str] = None
     unapproved: Optional[dict] = None
     if production_merge.needs_approval(verdict, outside):
@@ -768,7 +768,7 @@ def _approval_of(
     if unapproved is None:
         # `--queued-at` 付きの打ち直しは、失効を見つけなくても、外そうとした項目の確かめと外す操作で終える（投入・マージへ進まない）
         unapproved = ci_plan.queued_retry(args, hub, pull, target, pair)
-    return approved_by, bound, unapproved
+    return approved_by, bound, unapproved, seen
 
 
 def _merge(args: argparse.Namespace) -> dict:
@@ -813,7 +813,7 @@ def _merge(args: argparse.Namespace) -> dict:
     judged = production_merge.needs_approval(verdict) and args.approved_config in (None, pair.base.oid)
     outside, versions = merge_rejudge.judge_outside(hub, pull, pair.base) if judged else (False, None)
     reading = _Reading(pull, target, pair)
-    approved_by, bound, unapproved = _approval_of(args, hub, reading, verdict, outside)
+    approved_by, bound, unapproved, seen = _approval_of(args, hub, reading, verdict, outside)
     if unapproved is not None:
         return unapproved
     plan, refused = ci_plan.method_check(args, hub, pull, pair)
@@ -821,17 +821,20 @@ def _merge(args: argparse.Namespace) -> dict:
         return refused
     held = merge_rejudge.Held(pair.base.text, args.approved_config, bound, outside, versions, approved_by is not None)
     rejudge = merge_rejudge.Rejudge(hub, pull, target, verdict, approved_by, held)
-    return _send_merge(args, hub, reading, plan, rejudge, head)
+    return _send_merge(args, hub, reading._replace(seen=seen), plan, rejudge, head)
 
 
 def _send_merge(
     args: argparse.Namespace, hub: GitHub, got: "_Reading", plan: ci_plan.Plan, rejudge: merge_rejudge.Rejudge, head: Optional[str]
 ) -> dict:
-    """決めた送り方でマージを送る: 提示に結び付いた merge queue（キューを出るまで待つ）・規則の無い `strict` の早送り・`GitHub.merge`。"""
+    """決めた送り方でマージを送る: 提示に結び付いた merge queue（キューを出るまで待つ）・承認に結び付いた通常のマージ（#4990）・
+    規則の無い `strict` の早送り・`GitHub.merge`。"""
     pull = got.pull
     expect_head = head if head is not None else pull.head_sha
     if plan.queue:
         return ci_plan.queue_merge(args, hub, got, rejudge, expect_head, plan.route)
+    if plan.bound:
+        return ci_plan.plain_merge(args, hub, got, rejudge, expect_head, plan)
     if plan.tip is not None:
         outcome = ci_plan.strict_fast_forward(hub, pull, got.pair, plan, rejudge, head)
     else:
@@ -842,11 +845,12 @@ def _send_merge(
 
 
 class _Reading(NamedTuple):
-    """`_merge` が読んだ PR・承認の対象・設定の照会の応答。"""
+    """`_merge` が読んだ PR・承認の対象・設定の照会の応答と、承認の検査が読んだコメントの一覧。"""
 
     pull: Pull
     target: merge_approval.MergeTarget
     pair: release_config.ConfigPair
+    seen: Optional[list[github_mod.Authored]] = None
 
     def expect(
         self, rejudge: "merge_rejudge.Rejudge", always: bool, before: Any = None, queue_only: bool = False, release: Any = None

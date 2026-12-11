@@ -119,7 +119,7 @@ def _flow(repo: Path, monkeypatch, hub: merge_hub.MergeHub) -> SimpleNamespace:
     }
     # 要求と受け入れ条件の工程が書いた要求仕様書（#4735）。工程の出力を照らすところがメインディレクトリから読む
     values["requirements_docs"] = [issue_docs.requirements_path(ISSUE)]
-    (repo / "issues").mkdir(exist_ok=True)
+    (repo / values["requirements_docs"][0]).parent.mkdir(parents=True, exist_ok=True)
     (repo / values["requirements_docs"][0]).write_text("# 要求仕様書\n", encoding="utf-8")
     values["delivery"] = {"target": "t", "kind": "auto", "trigger": "cd", "channel": "production", "versioned": True}
     plans: list[str] = []
@@ -180,7 +180,7 @@ def _flow(repo: Path, monkeypatch, hub: merge_hub.MergeHub) -> SimpleNamespace:
         facts=lambda words, ctx, cwd: {w: True for w in words},
         launch=lambda st_, tid, cwd: None,
         invoker=invoker,
-        records=lambda cwd: Records(),
+        records=lambda cwd: lambda _kind: Records(),
         sleep=lambda s: None,
     )
     return SimpleNamespace(env=env, plans=plans, seen=seen)
@@ -271,7 +271,7 @@ def test_ci_merge_refuses_the_approved_pr_after_the_stages_are_reopened(repo, st
     hub = _hub()
     flow = _flow(repo, monkeypatch, hub)
     monkeypatch.setattr(finishing, "shared_hub", lambda cwd: lambda: hub)
-    monkeypatch.setattr(finishing, "github_records", lambda cwd: Records())
+    monkeypatch.setattr(finishing, "tracker_records", lambda cwd: lambda _kind: Records())
     tid = _new(capsys, "standard")
     gates: list[tuple[str, list[int]]] = []
     for _ in range(MAX_TURNS):

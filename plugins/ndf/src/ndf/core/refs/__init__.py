@@ -32,7 +32,7 @@ from typing import Any, NamedTuple, Optional, Protocol, Union
 from ndf.adapters import github
 from ndf.contracts import internal
 from ndf.contracts.exit_codes import OK, STOPPED
-from ndf.core import durable
+from ndf.core import durable, tracker
 from ndf.core.plan import queue_decide
 from ndf.core.plan.queue_run import QUEUE_PRS
 from ndf.core.plan.files import read_json
@@ -361,7 +361,7 @@ def _unreadable(exc: github.GitHubError, what: str) -> Unreadable:
 
     状態が 0 でも届いていない失敗（GraphQL の誤り・repository が null・ページの上限・認証が無い）は precondition。
     """
-    return Unreadable("transient" if exc.passing else "precondition", f"{what}を読めない: {exc}")
+    return Unreadable(exc.stop_kind, f"{what}を読めない: {exc}")
 
 
 def _closing_numbers(issue: int, node: Mapping[str, Any]) -> list[int]:
@@ -381,6 +381,8 @@ class RepoSources:
     hub: github.GitHub
     # 呼び出し元の作業ディレクトリから求めた、旧位置のパスの読み替えの組（`places.read_pair`）
     pair: Optional[Any] = None
+    # メインディレクトリ。管理先が Redmine なら、チケットと同じ番号の GitHub の Issue を読まない（#5418）
+    main: Optional[Path] = None
 
     def plan_record(self, state_dir: Path) -> Optional[PlanRecord]:
         run = read_json(state_dir / RUN_FILE)
@@ -404,6 +406,8 @@ class RepoSources:
         return [row for row in map(_json_line, text.splitlines()) if row is not None]
 
     def closing_prs(self, issues: Sequence[int]) -> list[int]:
+        if self.main is not None and tracker.kind_of(self.main) == tracker.REDMINE:
+            return []  # チケットを閉じる PR は無い
         try:
             got = self.hub.nodes(issues, "issue", _CLOSING_FIELDS)
         except github.GitHubError as exc:

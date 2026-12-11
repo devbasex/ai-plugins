@@ -300,13 +300,13 @@ NDF が起動した分・引継ぎの期間・復元の期間で、同じ呼び�
 | # | 読むもの | 戻すもの |
 | --- | --- | --- |
 | 0 | 引継ぎ文書（入力が名指ししたもの。無ければ入力の語に一致する 1 本。見つけ方と一致しないときの扱いは [handoff.md](handoff.md) の「読む」） | 次にやることの 1 つ目。状態は 1〜5 で確かめ、食い違えば 1〜5 を正とする |
-| 1 | 課題の本文の `## 進行`（`gh issue view <番号> --json body`） | モード・worktree・計画ファイル・通った工程 |
+| 1 | チケットの進行（本文の `## 進行`。読むコマンドは [課題管理ツールごとの事情の「3 チケットを読む」](issue-trackers.md#3-チケットを読む)） | モード・worktree・計画ファイル・通った工程 |
 | 2 | `ndf progress show <ステートマシンの ID>`（ID は `ndf progress new` の結果にある） | 通過記録。本文と食い違えば通過記録を正とする |
-| 3 | 1 の worktree（`.worktrees/<ブランチ名>`）のブランチ名で `gh pr list --head <ブランチ名> --state all`。実装の Pull Request は `gh issue view <番号> --json closedByPullRequestsReferences` でも引く | 設計・実装の Pull Request と状態 |
+| 3 | 1 の worktree（`.worktrees/<ブランチ名>`）のブランチ名で `gh pr list --head <ブランチ名> --state all`。チケットの実装の Pull Request は、行 1 と同じセクションの「実装の Pull Request を引く」コマンドでも引く | 設計・実装の Pull Request と状態 |
 | 4 | 引継ぎ文書の「今の会話の進み」が指す目録（`<out>/sprint.json`。無ければ改名の前の `<out>/mission.json`）の `ステージ` と、ステージごとのキューの done（`wait <done>` の結果）。プランの途中で止まっていれば、その `<プラン>-state/progress.jsonl` の最後のステップ | 終わったステージ・`gate` で止まったステージ・途中のプランとステップ |
 | 5 | 1〜4 から、チェックの付いていない最初の必須の工程 | 次に打つコマンド。プランのあるフェーズは次のステージの `command`（途中のプランは `ndf plan next <プラン> --from <ステップの id>`）、テンプレートの無い工程は起動する supervisor |
 
-**Pull Request は番号の全文検索で引かない。** 同じ番号に触れただけの別の Pull Request も返す
+**Pull Request は、上の表のコマンドのほかに番号の全文検索で引かない。** 同じ番号に触れただけの別の Pull Request も返す
 ためである。設計の Pull Request は GitHub の closing keywords（PR 本文に `Closes #123` のように書くと、マージ時にその課題を自動で閉じる機能）を持たないため、課題との結び付きでは引けず、
 ブランチ名で引く。
 

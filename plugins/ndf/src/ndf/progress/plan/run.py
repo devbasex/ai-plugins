@@ -639,7 +639,14 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
     if not act.continues:
         return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where, starts=True)
     # 動いているレーンの続き（中止・回答の後の next・/goal の入れ直し）は、行を始めた起動の席を使い、上限で待たせない
-    chosen = launch.installed_entry(Path(spec["cwd"]))
+    if act.resume is None:
+        chosen = launch.installed_entry(Path(spec["cwd"]))
+    else:
+        # 回答の後の起動は、行を始める入力と同じ `/goal` コマンドの行を付ける。前置きは起動先の導入先から読む（#4261）
+        try:
+            first, chosen = run_seat.goal_launch(spec, lane_name, row, ran, first)
+        except launch.Unsupported as exc:
+            return {"ok": False, "final": True, "detail": str(exc)}
     return run_seat.continue_launch(functools.partial(go, chosen=chosen), own, wrapper, lambda: where, act.recovery)
 
 
@@ -742,19 +749,22 @@ def lift_order(spec: dict[str, Any]) -> dict[str, Any] | None:
         return run_order.write_lift(conn, spec["plan_id"])
 
 
-def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str) -> dict[str, Any]:
-    """動いているレーンの続きの起動（`launch_lane` の続きの分岐と同じ形）を、最初の入力 `first` で打つ。行を始めた起動の席を使い、
-    登録簿に席が無ければ起動の許可を通して席の指定を外して打ち直す。"""
+def _relaunch(spec: dict[str, Any], lane_name: str, row: str, first: str, work: lane.LaneRow) -> dict[str, Any]:
+    """動いているレーンの続きの起動（`launch_lane` の続きの分岐と同じ形）を、`first` の前に `/goal` コマンドの行を付けた入力で打つ。
+    行を始めた起動の席を使い、登録簿に席が無ければ起動の許可を通して席の指定を外して打ち直す。"""
     with _conn(spec) as conn:
         view, rows = lane.read_view(conn, spec["plan_id"])
         own = machine.lanes_of(view, rows)
         seat = run_seat.seat_of(view, lane_name, row)
     wrapper = launch.wrapper_name(spec["repo"], spec["plan"], lane_name)
-    chosen = launch.installed_entry(Path(spec["cwd"]))
+    try:
+        goal_first, chosen = run_seat.goal_launch(spec, lane_name, row, work, first)
+    except launch.Unsupported as exc:
+        return {"ok": False, "detail": str(exc)}
 
     def go(held: tuple[str, ...] = (), standby: tuple[str, ...] = (), *, seated: bool = False) -> dict[str, Any]:
         return launch.replace(
-            spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), first, launch.Seat(seat, seated, held, chosen, standby)
+            spec["repo"], spec["plan"], lane_name, Path(spec["cwd"]), goal_first, launch.Seat(seat, seated, held, chosen, standby)
         )
 
     return run_seat.continue_launch(go, own, wrapper, lambda: machine.indexed_place(spec), False)
@@ -793,7 +803,7 @@ def deliver(spec: dict[str, Any], request: str, lane_name: str, row: str, close:
         detail = str(sent["detail"])
     if work is None or not work.sprint_id:
         return {"ok": False, "detail": f"{detail}。続ける作業が無いので起動し直せない"}
-    got = _relaunch(spec, lane_name, row, relaunch_line)
+    got = _relaunch(spec, lane_name, row, relaunch_line, work)
     if not got.get("ok"):
         return got
     return _delivered(spec, request, delivery.VIA_LAUNCH, got)

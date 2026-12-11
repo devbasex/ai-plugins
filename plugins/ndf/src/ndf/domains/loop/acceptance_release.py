@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any, Optional
 
 from filelock import Timeout
@@ -33,9 +34,10 @@ from ndf.contracts import result, worker_paths
 from ndf.core import issue_body
 from ndf.core.plan import inputs_decide as inputs
 from ndf.core.requirements_decide import Doc, RequirementsError, missing_gaps
+from ndf.domains import tickets
 from ndf.domains.loop import acceptance_decide as acc
 from ndf.domains.records import requirements_cmd
-from ndf.domains.release import acceptance_prune, acceptance_record
+from ndf.domains.release import acceptance_ensure, acceptance_prune, acceptance_record
 from ndf.domains.release.acceptance_record_decide import AcceptanceError, AcceptanceMap, chosen_run, copy_rows
 
 # 結果の tool は親のサブコマンド `ndf loop` の名前
@@ -73,25 +75,39 @@ def _same_targets(saved: Optional[Mapping[int, str]], m: AcceptanceMap) -> Optio
     return None
 
 
+def _read_release(a: argparse.Namespace, root: Path, repo: str) -> AcceptanceMap:
+    """対応の記録を読み、`--records` の確認対象のハッシュ値と照らす。読めないか違えば `Stop`。"""
+    again = "release-steps records からもう一度実行する"
+    try:
+        saved = acceptance_record.saved_targets(a.records)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise requirements_cmd.Stop("precondition", f"--records の {a.records} を読めない: {exc}。{again}") from None
+    try:
+        hub = requirements_cmd.hub_of(repo)
+        ensure = acceptance_ensure.ensure_of(root, hub)
+        m = acceptance_record.read_map(hub, a.release, a.version, a.unit, ensure)
+    except AcceptanceError as exc:
+        raise requirements_cmd.Stop("precondition", str(exc), exc.command) from None
+    except GitHubError as exc:
+        raise requirements_cmd.Stop("precondition", str(exc)) from None
+    differ = _same_targets(saved, m)
+    if differ is not None:
+        raise requirements_cmd.Stop("precondition", f"{differ}。{again}")
+    return m
+
+
 def show_release(a: argparse.Namespace) -> dict[str, Any]:
     """対応の記録と `--records` の確認対象のハッシュ値を照らし、本番へ入れた要求仕様書と Issue・実行ごとの区分を返す。"""
     if a.version is None or a.records is None:
         return result.stopped(TOOL, "invalid", "--release には --version と --records が要る")
-    try:
-        saved = acceptance_record.saved_targets(a.records)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        return result.stopped(TOOL, "precondition", f"--records の {a.records} を読めない: {exc}。release-steps records から打ち直す")
     root = git.Git(a.cwd).toplevel()
     g = git.Git(root)
     remote = g.remote()
     repo = g.remote_repo(remote)
     try:
-        m = acceptance_record.read_map(requirements_cmd.hub_of(repo), a.release, a.version, a.unit)
-    except (AcceptanceError, GitHubError) as exc:
-        return result.stopped(TOOL, "precondition", str(exc))
-    differ = _same_targets(saved, m)
-    if differ is not None:
-        return result.stopped(TOOL, "precondition", f"{differ}。release-steps records から打ち直す")
+        m = _read_release(a, root, repo)
+    except requirements_cmd.Stop as exc:
+        return result.stopped(TOOL, exc.kind, exc.detail, next=exc.command)
     issues = list(dict.fromkeys(a.issue))
     unknown = [n for n in issues if n not in m.targets]
     if unknown:
@@ -101,7 +117,9 @@ def show_release(a: argparse.Namespace) -> dict[str, Any]:
         docs = acceptance_record.released_docs(g, remote, m, [n for n in issues if n in held], repo)
         written: dict[str, str] = {}
         if a.out is not None and docs:
-            written = requirements_cmd.write_out(a.out, docs, requirements_cmd.requirement_folders(root, g.main_and_remote()[0]))
+            written = requirements_cmd.write_out(
+                a.out, docs, requirements_cmd.requirement_folders(root, g.main_and_remote()[0], [d.issue for d in docs])
+            )
     except RequirementsError as exc:
         # 結果のコントラクトは、gaps を incomplete の停止にだけ許す
         return result.stopped(TOOL, exc.cause, exc.detail, **({"gaps": exc.gaps} if exc.cause == "incomplete" else {}))
@@ -126,22 +144,35 @@ def prune(a: argparse.Namespace) -> dict[str, Any]:
     copies: dict[int, dict[acceptance_prune.Key, tuple[acceptance_prune.CopyRow, ...]]] = {}
     if a.release is not None:
         try:
-            copies = acceptance_prune.map_copies(acceptance_record.read_map(hub, a.release, a.version, a.unit))
-        except (AcceptanceError, GitHubError) as exc:
+            copies = acceptance_prune.map_copies(
+                acceptance_record.read_map(hub, a.release, a.version, a.unit, acceptance_ensure.ensure_of(root, hub))
+            )
+        except AcceptanceError as exc:
+            return result.stopped(TOOL, "precondition", f"{exc}。本文は変えていない", next=exc.command)
+        except GitHubError as exc:
             return result.stopped(TOOL, "precondition", f"{exc}。本文は変えていない")
-    bodies, locks = issue_body.GitHubBodies(hub), issue_body.BodyLocks(root)
+    place, locks = acceptance_prune.table_place(root, hub), issue_body.BodyLocks(root)
     items: list[dict[str, Any]] = []
+    overwritten: list[tuple[int, Any]] = []
     for n in dict.fromkeys(a.issue):
         try:
-            items.append(acceptance_prune.prune_one(hub, bodies, locks, n, copies[n] if n in copies else {}))
-        except (GitHubError, issue_body.LockError, Timeout) as exc:
+            got = acceptance_prune.prune_one(place, locks, n, copies[n] if n in copies else {})
+            items.append(got.item)
+            overwritten.append((n, got.overwritten))
+        except (GitHubError, *tickets.FAILURES, issue_body.LockError, Timeout) as exc:
             items.append({"issue": n, "result": acceptance_prune.FAILED, "reason": str(exc)})
     failed = [i for i in items if i["result"] == acceptance_prune.FAILED]
     removed = sum(len(i["removed"]) for i in items if i["result"] == acceptance_prune.PRUNED)
+    extra = issue_body.overwrite_extra(overwritten)
     summary = f"Issue {len(items)} 件から確認の表を {removed} 個消した"
     if failed:
         gaps = [{"kind": "issue", "name": f"#{i['issue']}", "reason": i["reason"]} for i in failed]
         return result.stopped(
-            TOOL, "incomplete", f"{summary}。{len(failed)} 件は整理できなかった（打ち直すと続きから進む）", items=items, gaps=gaps
+            TOOL,
+            "incomplete",
+            f"{summary}。{len(failed)} 件は整理できなかった（もう一度実行すると続きから進む）",
+            items=items,
+            gaps=gaps,
+            **extra,
         )
-    return result.result(TOOL, result.OK, summary, items)
+    return result.result(TOOL, result.OK, summary, items, **extra)

@@ -22,6 +22,7 @@ from ndf.domains.relay import signals
 
 SESSION_RE = re.compile(r"^[A-Za-z0-9-]{1,128}$")
 MODEL_WAIT = "model_wait"  # 軽いモデルが待ちと判じたフラグのキー（`_fresh` には足さない）
+LANE_WAITED = "lane_waited"  # レーンの待ちの報告を通したマーカーのキー。値は待ちのキー（`_fresh` には足さない。#5350 の決定 7）
 
 
 def _fresh() -> dict[str, Any]:
@@ -116,6 +117,16 @@ class Counter:
         """今の入力で軽いモデルが待ちと判じたか。フラグが無い・数えない数え手は偽。"""
         return self.usable and self.data.get(MODEL_WAIT) is True
 
+    def mark_lane_wait(self, key: str) -> None:
+        """レーンの待ちの報告でターンを終えたマーカーを、待ちのキー（`tool_use_id`）で置く。数えない数え手は何もしない。"""
+        if self.usable:
+            self.data[LANE_WAITED] = key
+
+    def lane_waited(self) -> Optional[str]:
+        """マーカーの待ちのキー。マーカーが無い・数えない数え手は None。"""
+        value = self.data.get(LANE_WAITED) if self.usable else None
+        return value if isinstance(value, str) else None
+
     def allow_deny(self, key: str) -> bool:
         """同じ拒否のキーの回数が上限の手前なら 1 つ数えて真。数えない数え手は偽（案内へ下げる）。"""
         denies = self.data["denies"]
@@ -199,7 +210,10 @@ class Counter:
         return value
 
     def reset(self, source: str = "human") -> str:
-        """入力を受けた。中継のマーカーがあるか中継の入力ならマーカーを消すだけ。人の入力なら数え直す。消したほうを返す。"""
+        """入力を受けた。中継のマーカーがあるか中継の入力ならマーカーを消すだけ。人の入力なら数え直す。消したほうを返す。
+
+        レーンの待ちのマーカーはどちらの入力でも消す（入力の後の回答を同じ待ちの 2 回目と数えない。#5350 の決定 7）。"""
+        self.data.pop(LANE_WAITED, None)
         if source == "relay" or self.data["relay_mark"]:
             self.data["relay_mark"] = False
             return "relay"

@@ -140,7 +140,7 @@ def test_current_tables_after_the_next_section_are_not_read():
 from ndf.core.plan.inputs_decide import RunTable, TableRow, counted, read_tables  # noqa: E402
 
 RUN_A, RUN_B = "5d1c9e0a44b7", "0123456789ab"
-DOC = "issues/issue-7-requirements.md"
+DOC = "issues/7/requirements.md"
 V1, V2, V3 = "3f9a0c1b7d2e", "8b41e6a0c95f", "aaaaaaaaaaaa"
 
 

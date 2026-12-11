@@ -201,9 +201,9 @@ flowchart TD
 | 引数 | 出所 | 決める時点 |
 | --- | --- | --- |
 | `--branch` | 差し込み `branch`（工程の入力） | プランを組むとき |
-| `--base` | 起点。マージ先は読み込み済みの設定から（`branch_strategy.of_project(project).pr_target("sprint")`）、参照は工程の条件 `code_in_diff` と同じ規則（`progress.command.base_ref`）で決める | プランを組むとき |
+| `--base` | 起点。マージ先は読み込み済みの設定から（`branch_strategy.of_project(project).pr_target("sprint")`）、参照は工程の条件 `code_in_diff` と同じ規則（`progress.command.base_ref`。リモート追跡ブランチを先に使う）で決める | プランを組むとき |
+| `--pr-base` | 選ぶ Pull Request のマージ先。`--base` を決めたのと同じマージ先のブランチ名 | プランを組むとき |
 | `--required <チェック>...` か `--local-test` | `.ndf/project.json` の `ci.required_checks` と `test`（下の選択規則） | プランを組むとき |
-| `--pr` | ブランチの Pull Request の番号（`gh pr view`） | ステップを打つとき |
 | `--scope` | 起点からの差分のファイル（`git diff --name-only -z --diff-filter=d <起点>...HEAD`） | ステップを打つとき |
 
 最終ゲートの手段の引数は、次の順に 1 つだけ決める。この判定は、工程の条件 `tests_verifiable`（#4566）と同じ規則である。両方を付けると `ndf refactor run` が `invalid` で止まるので、2 つを同時には付けない。
@@ -212,9 +212,9 @@ flowchart TD
 2. 必須のチェックが無く、実行できる手元のテスト（`command` を持つテストの suite）があれば、`--local-test` を付ける。CI テストの設定 `test.ci.only` が真なら、手元のテストは使わない
 3. どちらも無ければ、既定の起動を組まない（工程は理由を記録して飛ぶ）
 
-Pull Request の番号と差分は前の工程（実装の Pull Request の作成と push）が終わるまで決まらないので、`bash -c` の包み（`route.REFACTOR_WITH_PR`）が打つ時点に読んで足す。Pull Request が無い・差分を読めない・差分が空のときは `ndf refactor run` を打たず、`stopped`（`precondition`）の結果 JSON を出して終える。差分のパスは NUL 区切りで読んで 1 ファイル 1 引数で渡し、先頭がハイフンのパスを引数と取り違えないよう `./` を前置する。
+差分は前の工程（実装の push）が終わるまで決まらないので、`bash -c` の包み（`launch_scripts.REFACTOR_WITH_SCOPE`）が打つ時点に読んで足す。差分を読めない・差分が空のときは `ndf refactor run` を打たず、`stopped`（`precondition`）の結果 JSON を出して終える。Pull Request は包みの中で引かず、`ndf refactor run` が `--pr-base` で開いている Pull Request を選ぶ（[ndf-default-launch-sprint-pr.md](ndf-default-launch-sprint-pr.md)）。起点の決め方と再開の判定は [cross-refactoring-scope-base-and-resume.md](cross-refactoring-scope-base-and-resume.md) にある。差分のパスは NUL 区切りで読んで 1 ファイル 1 引数で渡し、先頭がハイフンのパスを引数と取り違えないよう `./` を前置する。
 
-起点は 1 つの値として、差分の列挙と `--base` の両方へ同じ文字列で渡す。工程の条件・差分の列挙・リファクタリングの内部が別の起点に解決されることはない。行を始める処理は `progress.command.base_refs_once` の中で走り、同じ作業場所とマージ先の起点を 1 回だけ求める。
+起点は 1 つの参照として、差分の列挙には完全な名前（`refs/remotes/<リモート名>/<ベースブランチ>` か `refs/heads/<ベースブランチ>`）、`--base` には短い表記で渡す。工程の条件・差分の列挙・リファクタリングの内部が別の起点に解決されることはない。行を始める処理は `progress.command.base_refs_once` の中で走り、同じ作業場所とマージ先の起点を 1 回だけ求める。
 
 実装計画の「リファクタリングの時機」のスプリントの終わりの行がある課題は、その対象と理由を候補のファイル（`<保存先>/refactor-candidates.md`）へ書き、既定の argv の後ろに `--candidates` を足す。
 
@@ -301,7 +301,8 @@ ndf plan next <プラン>
 | `ndf progress next`（行を始める前） | 課題を GitHub から読めない | `transient`（上限・不達・5xx）か `precondition`。`retry_after` を添える |
 | `ndf worker run` | 必須の出力が無い・形が違う | `stopped`（`incomplete`）。欠けの名前がプランの結果と工程の `failed` の理由まで返る |
 | `ndf worker run` | 結果ファイルを読めない・`status` が無い | `stopped`（`bad_report`） |
-| リファクタリングの包み | Pull Request が無い・起点を読めない・差分が空 | `stopped`（`precondition`）。`ndf refactor run` を打たない |
+| リファクタリングの包み | 起点からの差分を読めない・差分が空 | `stopped`（`precondition`）。`ndf refactor run` を打たない |
+| `ndf refactor run --pr-base` | 開いている Pull Request を選べない・GitHub への照会に失敗した | `stopped`（`precondition`）。担当を起動しない |
 | `ndf progress finish`・`check` | 出力に文脈のキーが欠ける | `stopped`（`refused`）。欠けた行に取り場所が付く |
 
 ## 運用

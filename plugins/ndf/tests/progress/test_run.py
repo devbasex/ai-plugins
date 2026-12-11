@@ -106,7 +106,7 @@ def env(repo, monkeypatch):
         launch=lambda st_, tid, cwd: launched.append(tid),
         invoker=fake,
         prepare=lambda r, work_dir, cwd: None,  # 作業が偽物なのでプランの差し込みも組まない
-        records=lambda cwd: recs,
+        records=lambda cwd: lambda _kind: recs,
         sleep=slept.append,
     )
     return SimpleNamespace(env=e, fake=fake, records=recs, launched=launched, slept=slept)
@@ -221,7 +221,7 @@ JUDGED = "a" * 40
 
 def _review_again(commit: str):
     """読み手役のステップが文書を直して push した偽の結果（outputs.review_again）。"""
-    again = {"commit": commit, "docs": ["issues/issue-9999-design.md"]}
+    again = {"commit": commit, "docs": ["issues/9999/design.md"]}
     return lambda r: invoke.finished(r, result.result("script", "ok", "文書を直した", outputs={"review_again": again}))
 
 
@@ -557,7 +557,7 @@ def test_prod_branch_cannot_be_decided_without_the_strategy(repo):
 
 
 def test_facts_of_reads_a_ndf_settings_that_is_not_an_object_as_empty_and_refuses_broken_json(repo):
-    # 現状固定（I-018）: 設定の読み方は command._declared と同じ（オブジェクトでなければ空、読めなければ ContractError）
+    # 現状固定（I-018）: 設定の読み方は settings_roots.declared_stages と同じ（オブジェクトでなければ空、読めなければ ContractError）
     (repo / ".ndf").mkdir(exist_ok=True)
     (repo / ".ndf" / "project.json").write_text("[1]")
     assert command.facts_of(("ci_declared",), {}, repo) == {"ci_declared": False}

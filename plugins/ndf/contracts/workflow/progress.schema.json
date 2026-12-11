@@ -30,7 +30,7 @@
         "additionalProperties": false,
         "required": ["level", "kind", "actors", "scope"],
         "properties": {
-          "level": {"enum": ["plan", "lane", "sprint"]},
+          "level": {"enum": ["plan", "lane", "sprint", "repo"], "description": "repo はリポジトリごとの記録（工程も状態も持たない。人に聞く一覧の拒否と完全な削除の写し。#5300 の決定 5）"},
           "kind": {"type": "string", "pattern": "^[a-z][a-z_]*$"},
           "actors": {"$ref": "#/$defs/names"},
           "scope": {"enum": ["row", "table", "any"], "description": "row は行のキーが要る事象、table はステートマシン全体の事象、any はどちらも書ける事象"},

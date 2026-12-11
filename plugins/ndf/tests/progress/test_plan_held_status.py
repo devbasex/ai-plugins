@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 import pytest
 
 from ndf.contracts import limits
-from ndf.progress import lane, model, plan, store
+from ndf.core.actors import TURN_END
+from ndf.progress import lane, model, plan, run_view, store
 from ndf.progress.lane import launch, liveness, machine, waits
 from plan_decls import REPO, doc
 from plan_decls import decl as _decl
@@ -170,3 +171,10 @@ def test_5151_machine_waits_with_a_broken_factor_reports_the_error_without_waits
         view, rows = lane.read_view(conn, pid)
     got, summary = plan.machine_waits(view, rows, {}, True)
     assert got == {} and "倍率が壊れている" in summary["error"]
+
+
+def test_5350_the_summary_of_a_phase_wait_ends_with_the_turn_end_signal():
+    """条件 1: フェーズの待ちの要約の末尾は、`/goal` の終わりの条件と同じターンを終える文（定数）である。"""
+    held = {"stage": ["実装"], "waiting": {"implement": ["a"]}}
+    got = run_view.phase_report("progress", {}, run_view.PhaseChoice(held=held))
+    assert got["summary"].endswith(TURN_END) and got["metrics"]["held"] == held and "next" not in got

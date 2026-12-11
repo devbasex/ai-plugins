@@ -1,6 +1,6 @@
 """単位のファイル・実装計画・上限の読み手と、実装計画の表の書き手（docs/specifications/ndf-review-units-file-and-design-gate.md の「単位のファイル」と「コマンド `ndf plan units`」、#3702 の決定 3・7・11）。
 
-単位のファイルは `issues/issue-<番号の並び>-plan.units.json` で、組の実装計画は同じ番号の並びの `-plan.md` である。読み元は
+単位のファイルは `issues/<番号の並び>/plan.units.json` で、組の実装計画は同じディレクトリの `plan.md` である。読み元は
 worktree かコミット（`Tree`）で、判定は `units_decide.judge` に渡す。ファイルは書き換えない（表は全文を返し、書くのは呼び手）。
 読めないもの・形の違うものは `UnitsFileError`（停止理由の種類は `invalid`）にする。
 """
@@ -19,7 +19,7 @@ from ndf import contracts
 from ndf.adapters.git import END_OF_OPTIONS, Git
 from ndf.contracts import limits
 from ndf.core.production_merge import PROJECT_FILE
-from ndf.core.plan import inputs_decide, queue_decide, review_units_decide
+from ndf.core.plan import inputs_decide, issue_paths, queue_decide, review_units_decide
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan.review_units_decide import PlanDoc, Unit, has_units, task_bodies, unit_key
 
@@ -27,10 +27,6 @@ SCHEMA = "workflow/review-units.schema.json"
 LIMITS_SCHEMA = "schemas/ndf-settings/project.schema.json#/$defs/ReviewUnits"
 LIMITS_KEY = "workflow.review_units"
 # 単位のファイルと設計書の名前の形（名前の番号の並びが課題。詳細設計書は設計書に数えない）
-_UNITS_PATH = re.compile(r"^issues/issue-(\d+(?:-\d+)*)-plan\.units\.json$")
-_DESIGN_PATH = re.compile(r"^issues/issue-(\d+(?:-\d+)*)-design\.md$")
-UNITS_SUFFIX = "-plan.units.json"
-PLAN_SUFFIX = "-plan.md"
 # 単位の回の保存先の、レビューした HEAD のファイル（`ndf cross-review run` の `--reviewed-out` の出力先）
 REVIEWED_HEAD = "reviewed-head"
 # 独立した単位を持たない扱い（設計書の「設計の結果」の表の値）
@@ -77,11 +73,23 @@ class Tree(NamedTuple):
         return Git(self.root, deadline=self.deadline)
 
     def listing(self) -> dict[str, Optional[tuple[str, str, str]]]:
-        """`issues/` の直下の項目（ファイルのほか、ディレクトリとリンクも含む）。値はコミットなら (モード, 種類, id)、worktree なら None。"""
+        """`issues/` の直下の項目（ファイルのほか、ディレクトリとリンクも含む）と、Issue のディレクトリの中の項目（`issues/<ディレクトリ>/<名前>`）。
+
+        値はコミットなら (モード, 種類, id)、worktree なら None。Issue のディレクトリは 1 階層だけ下り、その下のディレクトリは数えない
+        （コミットは 1 回の `ls-tree -r -t` で読む）。Issue のディレクトリがリンクなら、中を読まない。
+        """
+        top = issue_paths.folder()
         if self.commit is not None:
-            return dict(self._entries("issues/"))
-        found = self.root / "issues"
-        return {f"issues/{p.name}": None for p in found.iterdir()} if found.is_dir() else {}
+            return {path: entry for path, entry in self._entries(f"{top}/", recursive=True).items() if _listed_path(top, path)}
+        found = self.root / top
+        if not found.is_dir():
+            return {}
+        out: dict[str, Optional[tuple[str, str, str]]] = {}
+        for p in found.iterdir():
+            out[f"{top}/{p.name}"] = None
+            if issue_paths.ISSUE_DIR.match(p.name) and p.is_dir() and not p.is_symlink():
+                out.update({f"{top}/{p.name}/{q.name}": None for q in p.iterdir()})
+        return out
 
     def names(self) -> list[str]:
         """`listing` のパスの並び。"""
@@ -136,9 +144,10 @@ class Tree(NamedTuple):
         blobs = dict(zip(ids, self._git().blobs(*ids.values()))) if ids else {}
         return {path: blobs[path] if path in blobs else None for path in paths}
 
-    def _entries(self, *specs: str) -> dict[str, tuple[str, str, str]]:
-        """コミットの `git ls-tree` の {パス: (モード, 種類, id)}。"""
-        out = self._git().run_bytes("ls-tree", "-z", END_OF_OPTIONS, str(self.commit), "--", *specs)
+    def _entries(self, *specs: str, recursive: bool = False) -> dict[str, tuple[str, str, str]]:
+        """コミットの `git ls-tree` の {パス: (モード, 種類, id)}。`recursive` なら下のディレクトリも（ディレクトリ自身を含めて）たどる。"""
+        options = ["-r", "-t"] if recursive else []
+        out = self._git().run_bytes("ls-tree", "-z", *options, END_OF_OPTIONS, str(self.commit), "--", *specs)
         found: dict[str, tuple[str, str, str]] = {}
         for record in out.decode("utf-8", "replace").split("\0"):
             if record:
@@ -146,6 +155,12 @@ class Tree(NamedTuple):
                 mode, kind, oid = meta.split(" ", 2)
                 found[path] = (mode, kind, oid)
         return found
+
+
+def _listed_path(top: str, path: str) -> bool:
+    """`listing` に入れるパスか。`issues/` の直下の項目と、Issue のディレクトリの直下の項目（その下の階層は数えない）。"""
+    parts = PurePosixPath(path).relative_to(top).parts
+    return len(parts) == 1 or (len(parts) == 2 and issue_paths.ISSUE_DIR.match(parts[0]) is not None)
 
 
 def _decode(path: str, data: Optional[bytes]) -> Optional[str]:
@@ -203,11 +218,6 @@ class Report(NamedTuple):
 # --- 読み手 -------------------------------------------------------------------------------------
 
 
-def _numbers_in(pattern: re.Pattern[str], path: str) -> frozenset[int]:
-    found = pattern.match(path)
-    return frozenset(int(n) for n in found.group(1).split("-")) if found else frozenset()
-
-
 def find_paths(tree: Tree, issues: Sequence[int], names: Optional[Sequence[str]] = None) -> dict[int, str]:
     """課題の番号 → ファイル名の番号の並びにその課題を持つ単位のファイル。無い課題は入らない。2 つあれば `UnitsFileError`。
 
@@ -216,7 +226,7 @@ def find_paths(tree: Tree, issues: Sequence[int], names: Optional[Sequence[str]]
     wanted = set(issues)
     out: dict[int, str] = {}
     for path in tree.names() if names is None else names:
-        for issue in sorted(_numbers_in(_UNITS_PATH, path) & wanted):
+        for issue in sorted(issue_paths.units_issues(path) & wanted):
             if issue in out:
                 raise UnitsFileError(f"#{issue} の単位のファイルが 2 つある: {out[issue]}、{path}")
             out[issue] = path
@@ -226,7 +236,7 @@ def find_paths(tree: Tree, issues: Sequence[int], names: Optional[Sequence[str]]
 def paths_naming(names: Sequence[str], issues: Sequence[int]) -> set[str]:
     """ファイル名の番号の並びに `issues` のどれかを持つ単位のファイル。`find` と違い、同じ課題のファイルが 2 つあっても止めない。"""
     wanted = set(issues)
-    return {path for path in names if _numbers_in(_UNITS_PATH, path) & wanted}
+    return {path for path in names if issue_paths.units_issues(path) & wanted}
 
 
 def load(tree: Tree, path: str) -> ud.UnitFile:
@@ -246,7 +256,7 @@ def parse_text(path: str, text: Optional[str]) -> ud.UnitFile:
     errs = contracts.broken_places(doc, SCHEMA)
     if errs:
         raise UnitsFileError(f"{path}: 形が違う: {'; '.join(_with_task_id(e, doc) for e in errs)}")
-    named = _numbers_in(_UNITS_PATH, path)
+    named = issue_paths.units_issues(path)
     if named and named != frozenset(doc["issues"]):
         raise UnitsFileError(f"{path}: issues がファイル名の番号と違う: {doc['issues']}")
     return ud.parse(doc, path)
@@ -316,15 +326,17 @@ def _collect(
 
 
 def design_paths(names: Sequence[str], issues: Sequence[int]) -> list[str]:
-    """名前の番号の並びに課題のどれかを持つ設計書（`issues/issue-<番号の並び>-design.md`）のパス。"""
-    return [path for path in names if _numbers_in(_DESIGN_PATH, path) & set(issues)]
+    """ディレクトリの番号の並びに課題のどれかを持つ設計書（`issues/<番号の並び>/design.md`）のパス。"""
+    return [path for path in names if issue_paths.design_only_issues(path) & set(issues)]
 
 
 def _design_rows(
     tree: Tree, listing: Mapping[str, Optional[tuple[str, str, str]]], issues: Sequence[int]
 ) -> dict[int, list[tuple[str, Optional[int]]]]:
     """課題ごとの、名前の番号にその課題を持つ設計書の「設計の結果」の（扱い, 統合先）。設計書のパスの順に並ぶ。"""
-    named = {path: _numbers_in(_DESIGN_PATH, path) & set(issues) for path in design_paths(sorted(listing), issues)}
+    wanted = set(issues)
+    found = {path: issue_paths.design_only_issues(path) & wanted for path in sorted(listing)}
+    named = {path: hits for path, hits in found.items() if hits}
     texts = tree.read_all(list(named), listing)
     rows: dict[int, list[tuple[str, Optional[int]]]] = {}
     for path, text in texts.items():
@@ -424,7 +436,7 @@ def _report(
 
 def paired_plan(units_path: str) -> str:
     """単位のファイルと組の実装計画のパス。"""
-    return units_path.removesuffix(UNITS_SUFFIX) + PLAN_SUFFIX
+    return issue_paths.plan_of_units(units_path)
 
 
 class Rewrite(NamedTuple):
@@ -494,13 +506,16 @@ def lineup_from_files(views: Sequence[ud.View], files: Sequence[ud.UnitFile]) ->
     return tuple(units)
 
 
-def task_texts(tree: Tree, units: Sequence[Unit]) -> dict[str, list[str]]:
+def task_texts(
+    tree: Tree, units: Sequence[Unit], listing: Optional[Mapping[str, Optional[tuple[str, str, str]]]] = None
+) -> dict[str, list[str]]:
     """単位のキー（`unit_key`）ごとの、担当タスクの「タスク分解」の本文（依存の順）。補った単位は入らない。
 
     実装計画はまとめて 1 回で読み、1 度だけ解析する。本文が無いか、見出しが 2 つ以上あるタスクがあれば止める。
+    `listing` を渡すと、その一覧のパスでコミットを読む（移行の前のコミットを移した後のパスで読む。#5484）。
     """
     held = [u for u in units if not u.supplemented]
-    texts = tree.read_all(list(dict.fromkeys(u.plan for u in held)))
+    texts = tree.read_all(list(dict.fromkeys(u.plan for u in held)), listing)
     parsed = {path: task_bodies(text) if text is not None else {} for path, text in texts.items()}
     out: dict[str, list[str]] = {}
     for unit in held:

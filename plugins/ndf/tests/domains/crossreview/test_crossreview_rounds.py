@@ -383,6 +383,40 @@ def test_a_signed_off_round_is_reused_or_rerun_like_a_converged_one() -> None:
     assert rd.plan(signed, None, counts, False).start is rd.Start.RERUN
 
 
+def test_rereading_an_old_record_uses_a_normal_round_while_one_is_left() -> None:
+    """前のバージョンの記録だけが理由の掛け直しは、延長枠が尽きていても、残りの通常枠で読み直す（PR 5577 の r8-4）。通常枠が
+    尽きていれば、ほかの掛け直しと同じく延長枠を使う。"""
+    counts = rd.Counts(4, 1, 0, 0)
+    spent = [*_normal(2), _r(3, CR, kind=rd.EXTENSION, extended=rd.RERUN, last=True, fix=FIX), _r(4, fin.CONVERGED, last=False)]
+    p = rd.plan(spent, None, counts, False, reread=True)
+    assert p.start is rd.Start.RERUN and p.reread
+    assert rd.next_slot(p, spent, 5, rd.first_extend(p, spent[-1])) == rd.Slot(5, rd.NORMAL, None, True)
+    assert rd.next_slot(p._replace(reread=False), spent, 5, rd.first_extend(p, spent[-1])) is None
+    full = _normal(4, fin.CONVERGED)
+    p = rd.plan(full, None, counts, False, reread=True)
+    assert rd.next_slot(p, full, 5, rd.first_extend(p, full[-1])) == rd.Slot(5, rd.EXTENSION, rd.RERUN, True)
+
+
+def test_rereading_an_old_record_follows_the_last_round_of_the_whole_pr_across_pools() -> None:
+    """PR 5577 の r9-1・r9-2: 区分 A の延長枠を使い切った後に区分 B で収束した PR を、前のバージョンの記録の読み直しで区分 A から
+    起動すると、収束の再利用と同じく PR 全体の最後のラウンドで決め、区分 A の残りの通常枠で読み直す。区分 A の最後の修正が
+    読まれていなくても、全差分を読むので延長枠不足で止めない。"""
+    counts = rd.Counts(4, 1, 0, 0)
+    pool_a = [
+        _r(1, CR, pool="A", fix=FIX),
+        _r(2, fin.MAX_ROUNDS, kind=rd.EXTENSION, extended=rd.RERUN, last=True, pool="A", **CRITICAL_UNREAD),
+    ]
+    rows = [*pool_a, _r(3, fin.CONVERGED, pool="B")]
+    p = rd.plan(rows, None, counts, False, pool="A", reread=True)
+    assert p.start is rd.Start.RERUN and p.reread and (p.normal_used, p.extension_used) == (1, 1)
+    assert not rd.reserve_short(p, pool_a)
+    assert rd.next_slot(p, pool_a, 4, rd.first_extend(p, pool_a[-1])) == rd.Slot(4, rd.NORMAL, None, False)
+    # 読み直しでなければ、区分 A の最後の記録どおり延長枠で掛け直し、予備延長枠が残らないので止まる
+    plain = rd.plan(rows, None, counts, False, pool="A")
+    assert rd.reserve_short(plain, pool_a)
+    assert rd.next_slot(plain, pool_a, 4, rd.first_extend(plain, pool_a[-1])) is None
+
+
 def test_tests_resume_needs_the_same_head_and_conditions() -> None:
     last = _r(2, fin.ERROR, tests={"status": fin.TEST_NOT_RUN, "head": "h"})
     assert rd.tests_resume(last, "h", True)
@@ -528,3 +562,21 @@ def test_issue_5120_5_drive_plan_takes_the_reserve_from_the_run_config(monkeypat
     cfg = SimpleNamespace(max_rounds=3, extension_rounds=extension, gate_rejections=rejections, round_pool="")
     got = drive._plan(SimpleNamespace(cfg=cfg, data={}, pool=None))
     assert (got.normal, got.reserve) == (3, extension + rejections)
+
+
+@pytest.mark.parametrize(("pending_pool", "reserve", "recorded"), [("", 1 + 2, 2), ("design-g0", 1, 1)])
+def test_drive_plan_adds_rejections_only_when_the_resumed_pool_is_the_default(
+    monkeypatch, pending_pool: str, reserve: int, recorded: int
+) -> None:
+    """`--round-pool` と `--gate-rejections` を付けた起動が判定待ちのラウンドを再開するとき、回数を足すかは実際に再開する区分で決める
+    （CLI のコントラクト。PR 5568 の指摘 r2-1）。単独の CLI 起動と工程から組んだ起動は同じ引数で同じエントリポイントを通るので、どちらもこの扱いになる。"""
+    from ndf.domains.crossreview import drive
+
+    monkeypatch.setattr(drive, "_save", lambda run: None)
+    cfg = SimpleNamespace(max_rounds=3, extension_rounds=1, gate_rejections=2, round_pool="design-g1")
+    pending = {rd.KIND: rd.NORMAL, **({rd.POOL: pending_pool} if pending_pool else {})}
+    data = {drive.store.PENDING_REVIEW: {"record": pending}, rd.GATE_REJECTIONS: 1}
+    run = SimpleNamespace(cfg=cfg, data=data, pool=None)
+    got = drive._plan(run)
+    assert run.pool == pending_pool and got.start is rd.Start.PENDING
+    assert (got.reserve, data[rd.GATE_REJECTIONS]) == (reserve, recorded)

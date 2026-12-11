@@ -19,7 +19,8 @@
   `ndf lanes row end <スプリントの ID> --outcome cancelled` で行を中止にする（`progress cancel` はレーンの行を書かない）。
   開発ループの行は、先に `ndf loop stop <レーン> --by organizer --now` でループをその場で止める
 - 行を始める入力も再起動の入力も、先頭を `/goal /ndf:development-workflow <引数> -- <終わりの条件>` にする（#3858。`start_prompt`）。
-  `/goal` が無いと conductor は並びを打って応答を終え、レーンが止まる。終わりの条件は行が `ndf lanes row end` で終わったとき。
+  `/goal` が無いと conductor は並びを打って応答を終え、レーンが止まる。終わりの条件は行が `ndf lanes row end` で終わったときと、
+  NDF の結果が返すターンを終える文（`core.actors.TURN_END`）を引いた報告でターンを終えたときの 2 つ（#5350）。
   hook（`guards.unattended`）はこの 1 行目を conductor の起動と読む
 - 認証の失敗で `/goal` が外れたレーンを再起動する: 入力の先頭に `/goal` を置き、`ndf progress next <スプリントの ID>` で
   止まった所から続ける（`goal_prompt`。#3243）。開発ループの行は `ndf loop get <レーン>` で続ける。アカウントが
@@ -58,6 +59,7 @@ from ndf import identity
 from ndf.adapters import claude
 from ndf.contracts import result
 from ndf.contracts import named_cap
+from ndf.core.actors import TURN_END
 from ndf.progress import command
 from ndf.progress.lane import CANCELLED, LaneRow, PlanView
 from ndf.progress.lane.types import DEFAULT_MODE
@@ -274,35 +276,68 @@ def resume_commands(
 GOAL = "/goal"
 
 
-# 目標の終わりの条件（`/goal` の `--` の後）。行はスプリントのステートマシンの完了と同じ口（`ndf lanes row end`）で終わる
-GOAL_END = "終わり: この行が `ndf lanes row end` で終わったとき（返った next を打ち続けて工程を進め、行の終わりまで止まらない）"
+# 目標の終わり方（#5350 の決定 1）。行はスプリントのステートマシンの完了と同じ口（`ndf lanes row end`）で終わる。
+# 自分では進められない待ちでは、NDF の結果が返すターンを終える文を引いた報告でターンを終え、`/goal` をクリアさせる
+GOAL_ENDINGS = (
+    "この行が `ndf lanes row end` で終わったとき",
+    f"NDF の結果が『{TURN_END}』を返し、その文を引いた報告でターンを終えたとき"
+    "（待ちが解けると、耐久ワークフローが同じ `/goal` コマンドを付けて起動し直す）",
+)
+# 目標の終わりの条件（`/goal` の `--` の後）
+GOAL_END = f"終わり: {'。または、'.join(GOAL_ENDINGS)}。それまでは返った next を打ち続けて工程を進め、止まらない"
 
 
-def _goal_line(args: list[str]) -> str:
+def _goal_line(args: list[str], prefix: str) -> str:
     """目標の先頭。hook（`guards.unattended`）が 1 行目 `/goal /<前置き>development-workflow` を conductor の起動と読む。"""
-    skill = f"/{identity.load().prefix}development-workflow"
+    skill = f"/{prefix}development-workflow"
     return " ".join([GOAL, skill, *args, "--"])
+
+
+def _goaled(args: list[str], prefix: str, body: str) -> str:
+    """`body` の前に `/goal` コマンドの行と終わりの条件を付ける。`with_goal` と `goal_prompt` が共有する組み方。"""
+    return f"{_goal_line(args, prefix)} {GOAL_END}。{body}"
+
+
+def _loop_args(lane: str) -> list[str]:
+    """開発ループの行の Skill の引数 `--loop <レーン>`。`_workflow_args` と `goal_prompt` が共有する。"""
+    return ["--loop", lane]
 
 
 def _workflow_args(lane: str, row: LaneRow) -> list[str]:
     """Skill の引数。スプリントの行は課題（`#<番号>`）、開発ループの行は `--loop <レーン>`。"""
     if row.input.get("kind") == LOOP_KIND:
-        return ["--loop", lane]
+        return _loop_args(lane)
     return [f"#{i}" for i in row.input["issues"]]
+
+
+def _goal_skill_prefix(entry: Optional[Path]) -> str:
+    """`/goal` コマンドの行の Skill の前置き。`entry`（起動に使う `bin/ndf`）があればその導入先のプラグイン定義の名前から、
+    無ければ自分のバージョンの定義から読む。導入先の名前を読めなければ `Unsupported`。"""
+    if entry is None:
+        return identity.load().prefix
+    name = identity.name_of(_root_of(entry))
+    if name is None:
+        raise Unsupported(f"起動先 {entry} のプラグイン定義の名前を読めない")
+    return f"{name}:"
+
+
+def with_goal(lane: str, row: LaneRow, body: str, entry: Optional[Path] = None) -> str:
+    """`body` の前に、行を始める入力と同じ `/goal` コマンドの行を付ける（#4261）。`entry` は起動に使う `bin/ndf` で、
+    渡されたらその導入先の定義から前置きを読む（古いバージョンの保存先が片付けられても組める）。"""
+    return _goaled(_workflow_args(lane, row), _goal_skill_prefix(entry), body)
 
 
 def start_prompt(plan: str, lane: str, lane_table: str, row: LaneRow) -> str:
     """行を始めるレーンの最初の入力（#3858）。`/goal` を先頭に置き、行を始めてから工程を続ける。"""
-    commands = start_commands(plan, lane, lane_table, row)
-    return f"{_goal_line(_workflow_args(lane, row))} {GOAL_END}。{prompt(plan, lane, commands)}"
+    return with_goal(lane, row, prompt(plan, lane, start_commands(plan, lane, lane_table, row)))
 
 
 def goal_prompt(plan: str, lane: str, sprint_id: str, loop: Optional[str] = None, takeover: bool = False) -> str:
     """認証の失敗で `/goal` が外れたレーンを再起動する入力（再開の指示による起動し直しも使う。#4575）。目標を入れ直し、
     スプリントを止まった所から続ける。`takeover` なら、開発ループの行は引き継ぎを並びの先頭に置く。"""
-    args = ["--loop", loop] if loop is not None else []
+    args = _loop_args(loop) if loop is not None else []
     commands = [*_taking_over(sprint_id, loop, takeover), _going_on(sprint_id, loop)]
-    return f"{_goal_line(args)} {GOAL_END}。{prompt(plan, lane, commands)}"
+    return _goaled(args, _goal_skill_prefix(None), prompt(plan, lane, commands))
 
 
 def prompt(plan: str, lane: str, commands: list[dict[str, Any]]) -> str:

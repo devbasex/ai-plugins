@@ -12,7 +12,7 @@
 
 Issue・コメント・PR の本文を書く操作は、公開範囲を読むエントリポイント（`ndf.adapters.publish.Publisher`）を通す（#3391）。
 テストは githubkit のクライアントへ `httpx.MockTransport` を渡して、ネットワークへ出ずに確かめる。
-`X as X` で読み込む名前（失敗の型・github_merge と github_pulls の名前）は、呼び手が github から読む再公開の名前である。
+`X as X` で読み込む名前（失敗の型・github_merge と github_pulls と github_trust の名前）は、呼び手が github から読む再公開の名前である。
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ import httpx
 from githubkit import GitHub as Client
 from githubkit.exception import GraphQLFailed, PrimaryRateLimitExceeded, RateLimitExceeded, RequestError, RequestFailed
 
-from ndf.adapters import cli_floor, git_parse, github_limits, github_merge, github_pulls, github_queue, write_gate
+from ndf.adapters import cli_floor, git_parse, github_guarded_merge, github_limits, github_merge, github_pulls, github_queue, write_gate
 from ndf.adapters.github_limits import GRAPHQL, REST, RetryWithin
 from ndf.adapters.github_limits import GitHubError as GitHubError
 from ndf.adapters.github_merge import Dequeued, FileAt, MergeExpect, MergeOutcome
@@ -42,7 +42,21 @@ from ndf.adapters.github_merge import landed as landed
 from ndf.adapters.github_pulls import same_repo as same_repo
 from ndf.adapters.github_pulls import Unread as Unread
 from ndf.adapters.github_pulls import PER_PAGE, PULL_FIELDS, Authored, Pull, account_id_of, graphql_string, text_of
-from ndf.adapters.github_rules import NO_RULES, MethodFacts, RuleFacts, classic_facts_of, merge_facts, method_facts_of, rule_facts_of
+from ndf.adapters.github_rules import (
+    NO_RULES,
+    PROTECTION,
+    MethodFacts,
+    RuleFacts,
+    branch_path,
+    classic_facts_of,
+    merge_facts,
+    method_facts_of,
+    rule_facts_of,
+)
+from ndf.adapters.github_trust import OWNER_ASSOCIATION, PERMISSION_CHECKED_ASSOCIATIONS
+from ndf.adapters.github_trust import WRITE_PERMISSIONS as WRITE_PERMISSIONS
+from ndf.adapters.github_trust import PermissionUnknown as PermissionUnknown
+from ndf.adapters.github_trust import unreadable as unreadable
 from ndf.contracts import limits
 
 T = TypeVar("T")
@@ -55,31 +69,6 @@ PULLS_PER_HEAD = 5
 TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN")
 # GitHub App の bot の login の末尾（`<アプリの slug>[bot]`。commit status の書き手からアプリを引く。#3506）
 BOT_SUFFIX = "[bot]"
-
-
-# 信用の区分（#3364）。OWNER はリポジトリのオーナーでそのまま信用する。MEMBER・COLLABORATOR は所属を表すだけで
-# write を保証しない（read・triage もある）ため、対象リポジトリでの権限を読んで write 以上のときだけ信用する。
-# ほかの値（CONTRIBUTOR・FIRST_TIME_CONTRIBUTOR・FIRST_TIMER・MANNEQUIN・NONE と知らない値）の本文は信用しない入力
-OWNER_ASSOCIATION = "OWNER"
-PERMISSION_CHECKED_ASSOCIATIONS = frozenset({"MEMBER", "COLLABORATOR"})
-# 権限の読み取り（REST の collaborators/{login}/permission の `permission`）で write 以上を表す値。maintain は write に写る
-WRITE_PERMISSIONS = frozenset({"admin", "write"})
-# 照会できない状態（#4580）。上限でない 403 と 404 は、権限や利用者が無いのか見えないだけかを区別できない
-UNREADABLE_STATUSES = (403, 404)
-
-
-def unreadable(exc: GitHubError) -> bool:
-    """照会できない失敗（上限でない `UNREADABLE_STATUSES`）か。上限と他の失敗は偽で、呼び手はそのまま投げる。"""
-    return exc.quota is None and exc.status in UNREADABLE_STATUSES
-
-
-class PermissionUnknown(GitHubError):
-    """書き手の権限を照会できない（レート制限によるものでない `UNREADABLE_STATUSES`。#4580）。`login` は照会できなかった書き手。"""
-
-    def __init__(self, login: str, status: int = 0) -> None:
-        shown = status or "・".join(str(s) for s in UNREADABLE_STATUSES)
-        super().__init__(f"{login} の対象のリポジトリでの権限を照会できない（{shown}）。権限が無いとは扱わずに止める", status)
-        self.login = login
 
 
 def token() -> str:
@@ -227,6 +216,11 @@ class GitHub:
         """同じ接続で、書き込みの順番を取った後・送る直前に `before_send` を呼び、失敗を送り直さない GitHub（`github_limits.once_client`）。"""
         return dataclasses.replace(self, api=github_limits.once_client(self.api, before_send), gate=self.gate)
 
+    def within(self, remaining: Callable[[], float]) -> GitHub:
+        """残りの秒 `remaining` がある間だけ送る GitHub（`github_limits.deadline_client`）。過ぎた後の呼び出しは `github_limits.Expired`。
+        token の利用者（`viewer`）の読んだ値は、元の読み書きと共有する。"""
+        return GitHub(self.repo, github_limits.deadline_client(self.api, remaining), _viewer=self._viewer, gate=self.gate)
+
     def graphql(self, query: str, variables: dict[str, Any], every_error: bool = False) -> dict[str, Any]:
         """GraphQL の 1 回の要求の `data`。読めない番号（`NOT_FOUND`）だけの誤りなら、読めた分を返す（`every_error` なら `NOT_FOUND` も送出し `paths` に載せる）。
         HTTP 200 の誤りが二次レート制限なら `secondary` の `GitHubError` にする（`block` は応答のフックか `_translating`。A6）。
@@ -259,10 +253,14 @@ class GitHub:
         owner, name = self.repo.split("/", 1)
         return {"owner": owner, "name": name}
 
-    def repository(self, query: str, variables: Optional[dict[str, Any]] = None, every_error: bool = False) -> dict[str, Any]:
-        """`repository(owner, name)` の下を読むクエリの `repository` の値。null（読めない・無い）なら `GitHubError`（3394-6）。"""
+    def repository(
+        self, query: str, variables: Optional[dict[str, Any]] = None, every_error: bool = False, timeout: Optional[float] = None
+    ) -> dict[str, Any]:
+        """`repository(owner, name)` の下を読むクエリの `repository` の値。null（読めない・無い）なら `GitHubError`（3394-6）。
+        `timeout` はこの照会の時間の上限の秒（None は既定）。"""
         merged = {**self._owner_name(), **(variables if variables is not None else {})}
-        return self._repository_of(self.graphql(query, merged, every_error=True) if every_error else self.graphql(query, merged))
+        hub = self._limited_to(timeout)
+        return self._repository_of(hub.graphql(query, merged, every_error=True) if every_error else hub.graphql(query, merged))
 
     def _repository_of(self, data: Any) -> dict[str, Any]:
         repo = data["repository"] if isinstance(data, dict) and "repository" in data else None
@@ -629,9 +627,9 @@ class GitHub:
         """従来のブランチ保護の事実。保護が無ければ `present` が偽、有る（か有無を読めない）のに詳細を読めなければ None。
         先に読む権限で読める `branches/<b>` の `protection.enabled`（ruleset を含まない従来の保護だけの有無）を見て、
         偽なら保護の照会を省く（保護の照会は管理者でない利用者に 404 を返しうる）。"""
-        path = f"/repos/{self.repo}/branches/{quote(branch, safe='')}"
+        path = branch_path(self.repo, branch)
         info = self.rest("GET", path)
-        protection = info.get("protection") if isinstance(info, dict) else None
+        protection = info.get(PROTECTION) if isinstance(info, dict) else None
         if isinstance(protection, dict) and protection.get("enabled") is False:
             return NO_RULES
         try:
@@ -833,10 +831,11 @@ class GitHub:
         `jump` はキューへ入れるときに先頭へ入れる（版上げの PR。#3672 の決定 18）。
         `expect`（`ndf ci merge` の判定の値）があれば、PR を読み直さずに `expect.pull` で先の確認をし、要求を送る直前に
         マージ先・HEAD・設定の oid を照らす（#4409 の決定 8）。`expect.queue_only` なら REST のマージを送らず、キューへの追加だけを
-        送る（キューの無いマージ先は `refused`。#4795）。"""
+        送る（キューの無いマージ先は `refused`。#4795）。`expect.guard` があれば保護を確かめてから送り、キューへ切り替えない（#4990）。"""
         refused = lambda exc: exc.status in github_merge.MERGE_REFUSED_STATUS  # noqa: E731
         queue_only = expect is not None and expect.queue_only
-        route = github_merge.MergeRoute(self._send_rest_merge, refused, "", require_method, jump, queue_only)
+        no_queue = expect is not None and expect.guard is not None
+        route = github_merge.MergeRoute(self._send_rest_merge, refused, "", require_method, jump, queue_only, no_queue=no_queue)
         return self._merge_with(number, expect_head, method, route, expect)
 
     def merge_onto(self, number: int, onto: github_merge.Onto) -> MergeOutcome:
@@ -899,13 +898,15 @@ class GitHub:
         """`merge`・`merge_as_admin` の共通の手順。先の確認と方式の選択を通り、`route.send` で要求を打つ。`route.refused` が
         真とみなした誤りは PR を読み直して種類を返し、ほかは投げ直す（`route` の各項目は `github_merge.MergeRoute`）。
         `expect` か `route.held`（`merge_onto` の呼び手が読んだ PR）があれば最初の読み直しをやめる。"""
-        # PR を照らすだけで終わる経路（マージ済み・HEAD かマージ先の食い違い）では方式を読まない
-        expect_base = route.base
-        dest = github_queue.Destination(expect_base, route.recheck) if expect_base is not None else None
+        dest = github_queue.Destination(route.base, route.recheck) if route.base is not None else None
         pull = expect.pull if expect is not None else route.held if route.held is not None else self.pull(number)
-        early = github_merge.preflight(pull, number, expect_head, expect_base)
+        # 照らすだけで終わる経路では方式を読まない。承認に結び付いた送り方は承認と呼び手の HEAD の両方で照らす（方式は送る直前に確かめる）
+        guarded = expect if route.no_queue else None
+        early = github_guarded_merge.first_stop(pull, number, expect_head, route.base, guarded)
         if early is not None:
             return early
+        if guarded is not None:
+            return github_guarded_merge.send(self, pull, method, route, guarded)
         allowed = self.allowed_merge_methods(pull.base_ref)
         chosen = github_merge.pick_merge_method(method, allowed)
         if chosen is None:
@@ -930,10 +931,7 @@ class GitHub:
             )
             if queued is not None:
                 return queued
-            after = self.pull(number)
-            kind = github_merge.refusal_kind(after, pull.head_sha)
-            behind = kind == "not_ci" and after.base_ref == pull.base_ref and after.merge_state == "behind"
-            return MergeOutcome(False, kind, str(exc), after.head_sha, behind=behind)
+            return github_merge.refused_outcome(pull, self.pull(number), str(exc))
         return MergeOutcome(True, None, f"#{number} を {chosen} で{route.how}マージした", pull.head_sha, landed)
 
     def _enqueue(

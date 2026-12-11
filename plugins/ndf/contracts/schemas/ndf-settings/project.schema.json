@@ -1792,6 +1792,41 @@
       "title": "Environment",
       "type": "object"
     },
+    "IssuesRedmine": {
+      "additionalProperties": false,
+      "description": "primary が redmine のときの Redmine の設定。API キーは環境変数 REDMINE_API_KEY、キーの送り先は環境変数 REDMINE_URL に置く（#5418）",
+      "properties": {
+        "url": {
+          "description": "GitHub に書く参照の URL（任意。公開してよいときだけ書く）。https:// で始まる",
+          "pattern": "^https://",
+          "type": "string"
+        },
+        "project": {
+          "description": "既定のプロジェクトの識別子",
+          "minLength": 1,
+          "type": "string"
+        },
+        "statuses": {
+          "additionalProperties": false,
+          "description": "完了・やらない・開き直しに使う状態の ID",
+          "properties": {
+            "done": {"type": "integer"},
+            "rejected": {"type": "integer"},
+            "reopen": {"type": "integer"}
+          },
+          "required": ["done", "rejected", "reopen"],
+          "type": "object"
+        },
+        "branch_prefix": {
+          "description": "作業の全体のブランチの接頭辞（例: feature/）。英小文字・数字・ハイフン・/ で書き、/ で終える。NDF の接頭辞（sprint/・feat/・design/・release/）と重ならない",
+          "pattern": "^[a-z0-9-]+(/[a-z0-9-]+)*/$",
+          "type": "string"
+        }
+      },
+      "required": ["project", "statuses", "branch_prefix"],
+      "title": "IssuesRedmine",
+      "type": "object"
+    },
     "Issues": {
       "additionalProperties": false,
       "properties": {
@@ -1806,6 +1841,9 @@
           },
           "title": "Others",
           "type": "array"
+        },
+        "redmine": {
+          "$ref": "#/$defs/IssuesRedmine"
         }
       },
       "required": [

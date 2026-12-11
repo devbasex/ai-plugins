@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import functools
 import os
+import re
 import stat
 import subprocess
 from pathlib import Path, PurePosixPath
@@ -656,12 +657,13 @@ def test_a_sprint_a_worktree_and_a_work_place_create_nothing_under_git(tmp_path,
     sprint = last_result(capsys.readouterr().out)["metrics"]["machine_id"]
     output = tmp_path / "plan.json"
     # 要求と受け入れ条件の工程の出力は、メインディレクトリの要求仕様書のパスを持つ（#4735）
-    doc = "issues/issue-9999-requirements.md"
-    (main / "issues").mkdir()
+    doc = "issues/9999/requirements.md"
+    (main / doc).parent.mkdir(parents=True)
     (main / doc).write_text("# 要求仕様書\n\n元の Issue: https://github.com/o/r/issues/9999\n", encoding="utf-8")
     output.write_text(json.dumps({"steps": [], "summary": "手で行った", "outputs": {"requirements_docs": [doc]}}), encoding="utf-8")
     assert finishing.main(["finish", sprint, "要求と受け入れ条件", "--output", str(output), "--reason", "通し"]) == 0
     (main / doc).unlink()  # テストが置いた入力。後の「未追跡のファイルが無い」の確かめに数えない
+    (main / doc).parent.rmdir()
     (main / "issues").rmdir()
     worktree_create.create(main, "topic", start="main", git=git.Git(cwd))
     head = git.Git(cwd).rev_parse("HEAD")
@@ -704,3 +706,24 @@ def test_an_unreadable_identity_stops_as_a_precondition_with_its_message(tmp_pat
     # 元の例外の kind と paths は引き継がず、元の例外は連鎖に出さない
     assert stopped.paths == ()
     assert stopped.__cause__ is None and stopped.__suppress_context__
+
+
+@pytest.mark.parametrize("url", ["git@example.invalid:o/r.git", "https://example.invalid/o/r.git", "/srv/o/r"])
+def test_without_userinfo_keeps_urls_without_credentials(url):
+    assert places._without_userinfo(url) == url
+
+
+def test_checkout_id_is_published_whole_and_a_partial_file_is_not_an_id(tmp_path):
+    main = _repo(tmp_path / "r")
+    made = places.checkout_id(main)
+    assert re.fullmatch(r"[0-9a-f]{32}", made) and places.read_checkout_id(main) == made
+    assert [p.name for p in places.file_path(places.CHECKOUT_ID, main).parent.glob(".checkout-id.*")] == []
+    places.file_path(places.CHECKOUT_ID, main).write_text("", encoding="utf-8")  # 作りかけの空のファイル
+    _stops("precondition", lambda: places.read_checkout_id(main))
+
+
+def test_repo_ids_reads_the_remote_once_for_the_identity_and_the_github_repository(tmp_path):
+    main = _repo(tmp_path / "r")
+    git_sandbox.sh(main, "remote", "add", "origin", "https://user:token@github.com/o/r.git")
+    assert places.repo_ids(main) == ("https://github.com/o/r.git", "o/r")
+    assert places.repo_id(main) == "https://github.com/o/r.git"

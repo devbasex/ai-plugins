@@ -1,0 +1,194 @@
+{
+  "version": 1,
+  "issues": [4990],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "承認の後の direct のマージが断られることを再現する",
+      "files": ["plugins/ndf/tests/adapters/test_ci_cli_target.py"],
+      "lines": 60,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "規則の読み直しと必須チェックの判定を足す",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/github_merge.py::Guard",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::RequiredCheck",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::Required",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::CheckResult",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::guarded_verify_query",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::required_of",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::flagged_required",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::required_targets",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::chosen_results",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::check_verdict",
+        "plugins/ndf/tests/adapters/test_github_merge.py"
+      ],
+      "lines": 480,
+      "criteria": ["4990:11"],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "必須レビュー・下書き・マージの状態の判定と、止める順を足す",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/github_merge.py::Pin",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::pin_of",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::review_verdict",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::state_verdict",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::protection_stop",
+        "plugins/ndf/tests/adapters/test_github_merge.py"
+      ],
+      "lines": 380,
+      "criteria": ["4990:11"],
+      "after": ["T2"]
+    },
+    {
+      "id": "T4",
+      "title": "フラグのある送り方で、送る直前に保護を照合してから送る",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/github.py::GitHub._merge_with",
+        "plugins/ndf/src/ndf/adapters/github.py::GitHub.merge",
+        "plugins/ndf/src/ndf/adapters/github.py::GitHub._guarded_read",
+        "plugins/ndf/src/ndf/adapters/github.py::GitHub._guarded_check",
+        "plugins/ndf/src/ndf/adapters/github.py::GitHub._queue_refusal",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::MergeExpect",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::MergeRoute",
+        "plugins/ndf/src/ndf/adapters/github_queue.py::send_guarded",
+        "plugins/ndf/src/ndf/adapters/github_merge.py::MergeOutcome",
+        "plugins/ndf/src/ndf/domains/release/merge_rejudge.py::Rejudge.reading",
+        "plugins/ndf/tests/adapters/test_ci_cli_target.py"
+      ],
+      "lines": 520,
+      "criteria": ["4990:4", "4990:5", "4990:11"],
+      "after": ["T1", "T3"]
+    },
+    {
+      "id": "T5",
+      "title": "マージの後の突き合わせの部品を足す",
+      "files": [
+        "plugins/ndf/src/ndf/adapters/github_queue.py::MergedBasis",
+        "plugins/ndf/src/ndf/adapters/github_queue.py::merged_basis",
+        "plugins/ndf/src/ndf/adapters/github_queue.py::pre_merge_commit",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::PlainFound",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::config_drift_at",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::config_drift",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::stale_base_of",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::rejection_ids",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::plain_warnings",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::plain_result",
+        "plugins/ndf/tests/adapters/test_ci_cli_queue_merged.py"
+      ],
+      "lines": 380,
+      "criteria": ["4990:7"],
+      "after": []
+    },
+    {
+      "id": "T6",
+      "title": "通常のマージの送信と突き合わせの記録を足す",
+      "files": [
+        "plugins/ndf/src/ndf/ci_queue_merged.py::PlainBinding",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::PlainSend",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::PlainCheck",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::PlainRecords",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::render_send",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::render_check",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::plain_records",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::reusable_send",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::pick_check",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::pick_send",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::attributed_check",
+        "plugins/ndf/tests/adapters/test_ci_cli_queue_merged.py"
+      ],
+      "lines": 380,
+      "criteria": ["4990:8"],
+      "after": ["T5"]
+    },
+    {
+      "id": "T7",
+      "title": "承認の後の direct と保護のある strict を断らずに送る",
+      "files": [
+        "plugins/ndf/src/ndf/ci_plan.py::Plan",
+        "plugins/ndf/src/ndf/ci_plan.py::method_check",
+        "plugins/ndf/src/ndf/ci_plan.py::plain_merge",
+        "plugins/ndf/src/ndf/ci_plan.py::UNENFORCEABLE",
+        "plugins/ndf/src/ndf/ci_cli.py::_send_merge",
+        "plugins/ndf/src/ndf/ci_cli.py::_approval_of",
+        "plugins/ndf/src/ndf/ci_cli.py::_Reading",
+        "plugins/ndf/src/ndf/ci_cli.py::_Reading.expect",
+        "plugins/ndf/tests/adapters/test_ci_cli_target.py"
+      ],
+      "lines": 500,
+      "criteria": ["4990:1", "4990:2", "4990:3", "4990:4", "4990:6", "4990:9"],
+      "after": ["T4", "T6"]
+    },
+    {
+      "id": "T8",
+      "title": "マージ済みの PR への打ち直しで、記録から結果を返す",
+      "files": [
+        "plugins/ndf/src/ndf/ci_plan.py::reconcile_merged",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::plain_reconcile",
+        "plugins/ndf/src/ndf/ci_queue_merged.py::plain_unreconciled",
+        "plugins/ndf/tests/adapters/test_ci_cli_queue_merged.py"
+      ],
+      "lines": 350,
+      "criteria": ["4990:8", "4990:9"],
+      "after": ["T7"]
+    },
+    {
+      "id": "T9",
+      "title": "手順書と確定仕様を書き換える",
+      "files": [
+        "plugins/ndf/skills/release/references/release-workflow.md",
+        "docs/specifications/ndf-release-approval-from-settings.md",
+        "docs/specifications/ndf-ci-merge-queue-self-check.md"
+      ],
+      "lines": 120,
+      "criteria": ["4990:10"],
+      "after": ["T8"]
+    }
+  ],
+  "units": [
+    {"name": "再現のテスト", "tasks": ["T1"], "after": []},
+    {"name": "必須チェックの判定", "tasks": ["T2"], "after": []},
+    {
+      "name": "レビューと状態の判定",
+      "tasks": ["T3"],
+      "after": [{"unit": "必須チェックの判定", "reason": "protection_stop が check_verdict と required_of を呼び、test_github_merge.py も同じファイルを足す"}]
+    },
+    {
+      "name": "送る直前の照会",
+      "tasks": ["T4"],
+      "after": [
+        {"unit": "レビューと状態の判定", "reason": "_merge_with が protection_stop を、_guarded_read が Pin と guarded_verify_query を使う"},
+        {"unit": "再現のテスト", "reason": "どちらも test_ci_cli_target.py にテストを足す"}
+      ]
+    },
+    {"name": "マージの後の突き合わせ", "tasks": ["T5"], "after": []},
+    {
+      "name": "通常のマージの記録",
+      "tasks": ["T6"],
+      "after": [{"unit": "マージの後の突き合わせ", "reason": "render_check が PlainFound を受け、ci_queue_merged.py と test_ci_cli_queue_merged.py を同じく触る"}]
+    },
+    {
+      "name": "承認の後のマージへの切り替え",
+      "tasks": ["T7"],
+      "after": [
+        {"unit": "送る直前の照会", "reason": "plain_merge が MergeExpect.guard と record_send を付けて GitHub.merge を呼び、test_ci_cli_target.py も同じく触る"},
+        {"unit": "通常のマージの記録", "reason": "plain_merge が送信の記録と突き合わせの記録を書き、plain_warnings で突き合わせる"}
+      ]
+    },
+    {
+      "name": "打ち直しの突き合わせ",
+      "tasks": ["T8"],
+      "after": [{"unit": "承認の後のマージへの切り替え", "reason": "打ち直しが読む記録は plain_merge が書き、ci_plan.py を同じく触る"}]
+    },
+    {
+      "name": "手順書と確定仕様",
+      "tasks": ["T9"],
+      "after": [{"unit": "打ち直しの突き合わせ", "reason": "文書は、断りを外した後の送り方と打ち直しの結果を書くので、コードがそろってから合わせる"}]
+    }
+  ]
+}

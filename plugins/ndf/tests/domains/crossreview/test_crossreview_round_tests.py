@@ -19,7 +19,7 @@ import pytest
 from git_sandbox import sh
 
 from ndf.adapters import git
-from ndf.domains.crossreview import round_tests
+from ndf.domains.crossreview import drive_tests, round_tests
 from ndf.domains.crossreview.settings import DriveStopped
 from ndf.testing import slots
 
@@ -119,7 +119,7 @@ def test_may_not_run_locally_for_a_fork_or_without_write_permission(cross_repo, 
     assert round_tests.may_run_locally(cross_repo, permission) is False
 
 
-# --- approved_suites・settings_hash ----------------------------------------------------
+# --- approved_tests・stopped_settings・settings_hash ---------------------------------------
 
 
 def _project(suites: Any, env_allow: Any = None) -> str:
@@ -129,37 +129,119 @@ def _project(suites: Any, env_allow: Any = None) -> str:
     return json.dumps({"test": test})
 
 
-def test_approved_suites_reads_the_base_commit_and_tells_a_changed_head(work):
-    base = _commit(work, {".ndf/project.json": _project(SUITES)}, "設定")
+class _BlobsGit:
+    """`g.blobs` だけを持つ差し替え。マージ先（`<base>:<file>`）と PR の HEAD（`HEAD:<file>`）の設定のバイト列を返し、呼び出しを
+    数える（ラウンドテストの設定の読み込みが Git を 1 回だけ起動することを、Git を起動せずに縛る。#5108 の決定 1 の (3)）。"""
+
+    def __init__(self, base: str = "", head: str = "") -> None:
+        self.texts = {"base": base, "HEAD": head}
+        self.blob_calls = 0
+
+    def blobs(self, *names: str) -> list[Any]:
+        self.blob_calls += 1
+        return [self.texts.get(n.split(":", 1)[0], "").encode() or None for n in names]
+
+
+def test_approved_tests_reads_the_base_commit_once_and_tells_a_changed_head():
     changed = [{**SUITES[0], "scope_command": "rm -rf / {paths}"}]
-    _commit(work, {".ndf/project.json": _project(changed)}, "PR が設定を変える")
-    _write(work, {".ndf/project.json": _project([])})  # 作業場所の設定は読まない
-    suites, differs = round_tests.approved_suites(git.Git(work), base)
-    assert suites == SUITES
-    assert differs is True
+    g = _BlobsGit(_project(SUITES, ["JAVA_HOME"]), _project(changed, ["GH_TOKEN"]))
+    assert round_tests.approved_tests(g, "base") == round_tests.Approved(SUITES, ("JAVA_HOME",), True)  # type: ignore[arg-type]
+    assert g.blob_calls == 1
 
 
-def test_approved_suites_without_a_change_in_the_pr(work):
+def test_approved_tests_cannot_compare_a_broken_head_setting():
+    g = _BlobsGit(_project(SUITES), "{")
+    assert round_tests.approved_tests(g, "base") == round_tests.Approved(SUITES, (), None)  # type: ignore[arg-type]
+
+
+def test_approved_tests_without_a_change_in_the_pr(work):
     base = _commit(work, {".ndf/project.json": _project(SUITES)}, "設定")
     _commit(work, {"lib/foo.py": "def f():\n    return 3\n"}, "実装")
-    assert round_tests.approved_suites(git.Git(work), base) == (SUITES, False)
+    assert round_tests.approved_tests(git.Git(work), base) == round_tests.Approved(SUITES, (), False)
 
 
-def test_approved_suites_without_a_project_file_has_no_suites(work):
-    assert round_tests.approved_suites(git.Git(work), _head(work)) == (None, False)
+def test_approved_tests_without_a_project_file_has_no_settings(work):
+    assert round_tests.approved_tests(git.Git(work), _head(work)) == round_tests.Approved(None, (), False)
 
 
-def test_approved_suites_stops_on_a_broken_base_setting(work):
+def test_approved_tests_keeps_only_the_string_names_of_the_env_allow(work):
+    base = _commit(work, {".ndf/project.json": _project(SUITES, ["JAVA_HOME", "ANDROID_*", 3, ""])}, "設定")
+    assert round_tests.approved_tests(git.Git(work), base).env_allow == ("JAVA_HOME", "ANDROID_*")
+
+
+def test_approved_tests_stops_on_a_broken_base_setting(work):
     base = _commit(work, {".ndf/project.json": "{"}, "壊れた設定")
     with pytest.raises(DriveStopped) as caught:
-        round_tests.approved_suites(git.Git(work), base)
+        round_tests.approved_tests(git.Git(work), base)
     assert caught.value.kind == "precondition"
 
 
-def test_approved_env_allow_reads_the_base_commit(work):
-    base = _commit(work, {".ndf/project.json": _project(SUITES, ["JAVA_HOME", "ANDROID_*", 3])}, "設定")
-    _commit(work, {".ndf/project.json": _project(SUITES, ["GH_TOKEN"])}, "PR が許可を足す")
-    assert round_tests.approved_env_allow(git.Git(work), base) == ("JAVA_HOME", "ANDROID_*")
+def _settings_run(g: Any, base: str, digest: Any = None, start: str = "start") -> SimpleNamespace:
+    """`drive_tests.test_settings` と `stopped_settings` が読み書きする `drive._Run` の欄だけを持つ差し替え。`base` はマージ先の
+    先頭（`target_commit`）、`start` は差分の起点（`base_commit`）。"""
+    cfg = SimpleNamespace(base_commit=start, target_commit=base)
+    return SimpleNamespace(g=g, cfg=cfg, test_digest=digest, suites=None, env_allow=(), warnings=[])
+
+
+def test_test_settings_reads_the_merge_target_tip_not_the_diff_start():
+    # `--base` に PR のブランチの途中の SHA を渡すと差分の起点はそのコミットになる。設定はマージ先の先頭から読み、PR が
+    # 広げた env_allow を採らない
+    g = _BlobsGit(head=_project(SUITES))
+    g.texts.update(tip=_project(SUITES, ["JAVA_HOME"]), start=_project(SUITES, ["GH_TOKEN"]))
+    run = _settings_run(g, "tip", start="start")
+    assert drive_tests.test_settings(run) == round_tests.settings_hash(SUITES, ("JAVA_HOME",))
+    assert run.env_allow == ("JAVA_HOME",)
+    assert g.blob_calls == 1
+
+
+def test_test_settings_reads_git_once_and_keeps_the_digest():
+    text = _project(SUITES, ["JAVA_HOME"])
+    g = _BlobsGit(text, text)
+    run = _settings_run(g, "base")
+    digest = drive_tests.test_settings(run)
+    assert digest == round_tests.settings_hash(SUITES, ("JAVA_HOME",))
+    assert (run.suites, run.env_allow, run.warnings) == (SUITES, ("JAVA_HOME",), [])
+    assert drive_tests.test_settings(run) == digest
+    assert g.blob_calls == 1
+
+
+def test_stopped_settings_returns_the_read_digest_without_git():
+    g = _BlobsGit()
+    run = _settings_run(g, "base", digest="read-before")
+    assert drive_tests.stopped_settings(run) == "read-before"
+    assert g.blob_calls == 0
+
+
+def test_stopped_settings_reads_git_once_when_not_read_yet():
+    g = _BlobsGit(_project(SUITES), _project(SUITES))
+    run = _settings_run(g, "base")
+    assert drive_tests.stopped_settings(run) == round_tests.settings_hash(SUITES)
+    assert g.blob_calls == 1
+    assert run.warnings == []
+
+
+def test_a_changed_suites_is_told_once_when_the_settings_are_read():
+    # 読んだ設定の事実として 1 回だけ伝える。テストを実行したとは言わない（テストの前に止まっても正しい文。Value 13）
+    g = _BlobsGit(_project(SUITES), _project([]))
+    run = _settings_run(g, "base")
+    assert drive_tests.stopped_settings(run) == round_tests.settings_hash(SUITES)
+    drive_tests.test_settings(run)
+    assert run.warnings == [drive_tests.SUITES_DIFFER.format(base="base")]
+    assert g.blob_calls == 1
+
+
+def test_a_broken_head_setting_is_told_as_not_compared():
+    run = _settings_run(_BlobsGit(_project(SUITES), "{"), "base")
+    assert drive_tests.test_settings(run) == round_tests.settings_hash(SUITES)
+    assert run.warnings == [drive_tests.SUITES_UNCOMPARED.format(base="base")]
+
+
+def test_stopped_settings_warns_and_returns_none_when_the_settings_are_unreadable(work):
+    base = _commit(work, {".ndf/project.json": "{"}, "壊れた設定")
+    run = _settings_run(git.Git(work), base)
+    assert drive_tests.stopped_settings(run) is None
+    assert len(run.warnings) == 1
+    assert run.test_digest is None
 
 
 def test_settings_hash_follows_the_suites_and_the_env_allow():
@@ -191,6 +273,21 @@ def test_select_keeps_the_carried_tests_with_an_empty_change(work):
     assert sel.files == ("tests/test_foo.py",)
     assert sel.carried == ("tests/test_foo.py",)
     assert [r.files for r in sel.runs] == [("tests/test_foo.py",)]
+
+
+@pytest.mark.parametrize(
+    "support",
+    [  # pytest が集めない名前（`_durable_run.py`）は前の記録を通すテストで確かめる
+        ["tests/conftest.py"],
+        ["tests/conftest.py", "other/tests/conftest.py"],  # 同じ名前のファイルが別の場所にもある
+    ],
+)
+def test_select_drops_a_carried_support_file(work, support):
+    head = _commit(work, {path: "import sys\n" for path in support}, "補助のファイル")
+    sel = round_tests.select(work, git.Git(work), head, head, ["tests/test_foo.py", *support], SUITES)
+    assert sel.files == ("tests/test_foo.py",)
+    assert sel.carried == ("tests/test_foo.py",)
+    assert [r.command for r in sel.runs] == ["pytest -q tests/test_foo.py"]
 
 
 def test_select_drops_a_carried_test_that_is_no_longer_tracked(work):
@@ -518,6 +615,33 @@ def test_run_round_tests_keeps_the_commands_done_before_a_stop_and_reuses_them(w
         ("pytest -q tests/test_bar.py", True),
         ("pytest -x tests/test_foo.py", False),
     ]
+
+
+def _carried_from_a_failed_round(files: list[str]) -> list[str]:
+    """`files` で落ちた前のラウンドの記録から、次のラウンドへ引き継ぐファイル。"""
+    digest = round_tests.settings_hash(SUITES)
+    record = {"settings": digest, "status": "failed", "runs": [{"command": "c", "files": files, "passed": False}]}
+    return round_tests.carried_of(record, digest)
+
+
+def test_run_round_tests_removes_a_support_file_left_in_the_previous_record(work, launched):
+    head = _commit(work, {"tests/core/_durable_run.py": "import sys\n"}, "補助のファイル")
+    carried = _carried_from_a_failed_round(["tests/core/_durable_run.py", "tests/test_foo.py"])
+    record = round_tests.run_round_tests(_Run(work), head, carried, lambda failed: True)
+    assert [c["command"] for c in launched] == ["pytest -q tests/test_foo.py"]
+    assert record["carried"] == ["tests/test_foo.py"]  # 前に落ちたテストは引き継いで実行する
+    assert record["status"] == "passed"
+
+
+def test_run_round_tests_does_not_warn_about_a_carried_support_file_with_a_runner(work, launched):
+    """suite が `runner` を持つと補助のファイルはどの suite にも入らない。外したファイルは警告にも載せない。"""
+    support = ["tests/core/_durable_run.py", "tests/conftest.py"]
+    head = _commit(work, {path: "import sys\n" for path in support}, "補助のファイル")
+    run = _Run(work, suites=[{**SUITES[0], "runner": "pytest"}])
+    record = round_tests.run_round_tests(run, head, [*support, "tests/test_foo.py"], lambda failed: True)
+    assert [c["command"] for c in launched] == ["pytest -q tests/test_foo.py"]
+    assert record["unrunnable"] == []
+    assert run.warnings == []
 
 
 def test_run_round_tests_for_an_untrusted_pr_starts_nothing(work, launched):

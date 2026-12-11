@@ -17,7 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from ndf.domains.crossrefactor import cli, drive, final_gate, store
+from ndf.adapters import git, training
+from ndf.core.converge import participants, worktree
+from ndf.domains.crossrefactor import allocation, cli, drive, final_gate, store
 
 from ._drive_world import (
     BRANCH,
@@ -279,3 +281,258 @@ def test_same_candidates_on_a_stopped_run_continue_from_the_recorded_items(world
     got = drive.drive(world.config(candidates=FIRST), ports(again, FakeHub("clean"), ci=fake_ci(Watched(None))))
     assert got.kind == "ok", got.detail
     assert "propose" not in [phase for _, phase, _, _ in again.seen]
+
+
+# --- 最終ゲートで止まった実行の再開（#5335） ---
+
+
+def _rejected_push(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
+    """PR のブランチへの push だけを拒まれた結果に差し替える。返した差し替えを `undo` すると原因が直る。"""
+    patch = pytest.MonkeyPatch()
+    held = git.Git.attempt
+
+    def rejected(self: git.Git, *args: str) -> git.Completed:
+        if args and args[0] == "push":
+            return git.Completed(1, "", "rejected")
+        return held(self, *args)
+
+    patch.setattr(git.Git, "attempt", rejected)
+    return patch
+
+
+def _stop_at_final_gate(world: World, monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """項目を採った後、最終ゲートが `kind` で止まった実行を作る。止まる原因は戻るときに直っている。"""
+    hub = FakeHub("dirty") if kind == "base_conflict" else FakeHub("clean")
+    patch = _rejected_push(monkeypatch) if kind == "push_rejected" else None
+    ci = fake_ci(Watched("ci_failed" if kind == "ci_failed" else None))
+    try:
+        got = drive.drive(world.config(), ports(FakeAgents(_acts()), hub, ci=ci))
+    finally:
+        if patch is not None:
+            patch.undo()
+    assert got.kind == kind, got.detail
+    assert [i["status"] for i in _state(world)["items"]] == ["adopted"]
+
+
+def _runs_only_the_final_gate(world: World) -> None:
+    """実行し直すと、提案と実装の担当を起動せずに最終ゲートを回し直して完了する。"""
+    again, ci = FakeAgents(_acts()), fake_ci(Watched(None))
+    got = drive.drive(world.config(), ports(again, FakeHub("clean"), ci=ci))
+    assert got.kind == "ok", got.detail
+    assert again.seen == []
+    assert len(ci.waited) == 1
+    assert _state(world)["final"]["status"] == "passed"
+
+
+@pytest.mark.parametrize("kind", ["base_conflict", "push_rejected", "ci_failed"])
+def test_a_stopped_final_gate_records_the_reason_and_runs_again_on_resume(world, monkeypatch, kind) -> None:
+    _stop_at_final_gate(world, monkeypatch, kind)
+    assert _state(world)["final"]["status"] == kind
+    _runs_only_the_final_gate(world)
+
+
+def _rewrite_state(world: World, **over) -> None:
+    path = store.path_of(world.root())
+    store.save(path, {**store.load(path), **over})
+
+
+def test_an_empty_final_record_left_by_an_earlier_version_runs_the_final_gate_again(world, monkeypatch) -> None:
+    _stop_at_final_gate(world, monkeypatch, "ci_failed")
+    _rewrite_state(world, final={})
+    _runs_only_the_final_gate(world)
+
+
+def _refuse_launch(monkeypatch: pytest.MonkeyPatch, *runtimes: str) -> None:
+    monkeypatch.setattr(training, "ensure", lambda runtime, env=None, now=None, read=None: "起動できない" if runtime in runtimes else None)
+
+
+def test_a_resume_at_the_final_gate_does_not_need_the_proposers(world, monkeypatch) -> None:
+    _stop_at_final_gate(world, monkeypatch, "base_conflict")
+    _refuse_launch(monkeypatch, "codex", "kiro", "agy")
+    _runs_only_the_final_gate(world)
+
+
+def test_a_passed_final_record_is_not_run_again_even_without_the_fixer(world, monkeypatch) -> None:
+    # 最終ゲートを通った記録を保存した後、完了の記録の前に止まる
+    def interrupted(*args) -> None:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch:
+        patch.setattr(allocation, "record_run", interrupted)
+        with pytest.raises(KeyboardInterrupt):
+            drive.drive(world.config(), ports(FakeAgents(_acts()), FakeHub("clean"), ci=fake_ci(Watched(None))))
+    assert _state(world)["final"]["status"] == "passed" and "done" not in _state(world)
+    _refuse_launch(monkeypatch, participants.FIXER)
+    again, ci = FakeAgents(_acts()), fake_ci(Watched(None))
+    got = drive.drive(world.config(), ports(again, FakeHub("clean"), ci=ci))
+    assert got.kind == "ok", got.detail
+    assert again.seen == [] and ci.waited == []
+
+
+def test_a_resume_that_needs_a_fix_without_the_fixer_stops_before_touching_the_work_tree(world, monkeypatch) -> None:
+    _stop_at_final_gate(world, monkeypatch, "ci_failed")
+    _refuse_launch(monkeypatch, participants.FIXER)
+    edited = world.root() / "work" / "docs" / "a.md"
+    ci = fake_ci(Watched("test_failed", ("pytest",)))
+    wait = ci.wait
+
+    def edits_while_waiting(hub, sha, cfg):
+        edited.write_text("# 手で直している\n", encoding="utf-8")
+        return wait(hub, sha, cfg)
+
+    ci.wait = edits_while_waiting  # type: ignore[method-assign]
+    ci.failed_tests = lambda *a: pytest.fail("落ちたテストを取得した")  # type: ignore[method-assign]
+    again = FakeAgents(_acts())
+    got = drive.drive(world.config(), ports(again, FakeHub("clean"), ci=ci))
+    assert got.kind == "precondition" and "起動できない" in got.detail
+    final = _state(world)["final"]
+    assert (final["status"], final["rounds"], final["head"]) == ("precondition", 0, ci.waited[0])
+    assert again.seen == []
+    assert edited.read_text(encoding="utf-8") == "# 手で直している\n"
+
+
+# --- 再開の判定は `--base` を同じベースブランチかで比べる（#4634） ---
+
+
+def _stop_with(world: World, **over) -> None:
+    """`over` の引数で項目まで進め、最終ゲートの CI で止める。"""
+    got = drive.drive(world.config(**over), ports(FakeAgents(_acts()), FakeHub("clean"), ci=fake_ci(Watched("ci_failed"))))
+    assert got.kind == "ci_failed", got.detail
+    assert _state(world)["items"]
+
+
+def _remote_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """打った `git fetch`・`git ls-remote` を順に積む。"""
+    seen: list[str] = []
+    held = git.Git.attempt
+
+    def counted(self: git.Git, *args: str) -> git.Completed:
+        if args and args[0] in ("fetch", "ls-remote"):
+            seen.append(args[0])
+        return held(self, *args)
+
+    monkeypatch.setattr(git.Git, "attempt", counted)
+    return seen
+
+
+def test_a_run_stopped_before_the_version_bump_with_a_local_base_name_continues(world, monkeypatch) -> None:
+    # この変更の前の既定の起動は `--base main` を記録した。今回の `--base origin/main` は同じブランチを取得する
+    _stop_with(world, base="main")
+    # 確かめの取得の結果を実行に使い、取得し直さない
+    monkeypatch.setattr(drive, "_fetch_both", lambda *a: pytest.fail("取得し直した"))
+    again, hub = FakeAgents(_acts()), FakeHub("clean")
+    got = drive.drive(world.config(base="origin/main"), ports(again, hub, ci=fake_ci(Watched(None))))
+    assert got.kind == "ok", got.detail
+    assert again.seen == [] and hub.reads > 0
+
+
+def test_a_run_stopped_before_the_version_bump_with_a_wider_scope_stops_as_invalid(world) -> None:
+    _stop_with(world, base="main", scope=("src", "docs"))
+    got = drive.drive(world.config(base="origin/main"), ports(FakeAgents(_acts()), FakeHub("clean"), ci=fake_ci(Watched(None))))
+    assert got.kind == "invalid"
+    assert str(store.path_of(world.root())) in got.detail
+
+
+def test_a_file_added_to_the_sprint_after_the_stop_still_stops_as_invalid(world) -> None:
+    # 受け入れ条件 6: 範囲のファイルの並びが変われば、これまでと同じく続けない
+    _stop_with(world)
+    again = FakeAgents(_acts())
+    got = drive.drive(world.config(scope=("src", "docs")), ports(again, FakeHub("clean"), ci=fake_ci(Watched(None))))
+    assert got.kind == "invalid"
+    assert str(store.path_of(world.root())) in got.detail
+    assert again.seen == []
+
+
+def test_a_resume_with_a_different_scope_stops_before_fetching(world, monkeypatch) -> None:
+    _stop_with(world, base="main", scope=("src", "docs"))
+    calls = _remote_calls(monkeypatch)
+    hub = FakeHub("clean")
+    got = drive.drive(world.config(base="origin/main"), ports(FakeAgents(_acts()), hub, ci=fake_ci(Watched(None))))
+    assert got.kind == "invalid"
+    assert calls == [] and hub.reads == 0
+
+
+def test_reusing_a_finished_run_with_a_full_sha_base_fetches_only_the_pull_request_head(world, monkeypatch) -> None:
+    ci = fake_ci(Watched(None))
+    first = drive.drive(world.config(base=world.base), ports(FakeAgents(_acts()), FakeHub("clean"), ci=ci))
+    assert first.kind == "ok", first.detail
+    calls = _remote_calls(monkeypatch)
+    hub = FakeHub("clean")
+    again = drive.drive(world.config(base=world.base), ports(FakeAgents(_acts(propose=None)), hub, ci=ci))
+    assert again.as_json() == first.as_json()
+    assert calls == ["fetch"] and hub.reads == 0
+
+
+def _tag(world: World, name: str, message: str) -> None:
+    """ベースのコミットの子を作業場所を変えずに作り、タグ `name` を付ける（メッセージが違えば別のコミット）。"""
+    commit = sh(world.main, "commit-tree", f"{world.base}^{{tree}}", "-p", world.base, "-m", message)
+    sh(world.main, "tag", name, commit)
+
+
+def test_switching_between_spellings_of_a_name_that_is_not_a_branch_stops_as_invalid(world, monkeypatch) -> None:
+    # `v1` と `origin/v1` はどちらもタグで別のコミットを指す。表記の規則だけで同じとみなすと、違う起点で続いてしまう
+    _tag(world, "v1", "1")
+    _tag(world, "origin/v1", "2")
+    _stop_with(world, base="v1")
+    calls = _remote_calls(monkeypatch)
+    hub = FakeHub("clean")
+    got = drive.drive(world.config(base="origin/v1"), ports(FakeAgents(_acts()), hub, ci=fake_ci(Watched(None))))
+    assert got.kind == "invalid"
+    assert calls == ["fetch", "ls-remote"] and hub.reads == 0
+
+
+def test_a_branch_left_only_as_a_tracking_ref_is_not_taken_as_the_same_base(world, monkeypatch) -> None:
+    sh(world.origin, "branch", "v1", "main")
+    sh(world.main, "fetch", "-q", "origin")
+    _stop_with(world, base="origin/v1")
+    # リモートのブランチを消しても、手元の追跡参照は残る。タグ v1 は別のコミットを指す
+    sh(world.origin, "branch", "-D", "v1")
+    _tag(world, "v1", "1")
+    assert sh(world.main, "rev-parse", "refs/remotes/origin/v1")
+    calls = _remote_calls(monkeypatch)
+    hub = FakeHub("clean")
+    got = drive.drive(world.config(base="v1"), ports(FakeAgents(_acts()), hub, ci=fake_ci(Watched(None))))
+    assert got.kind == "invalid"
+    assert calls == ["fetch", "ls-remote"] and hub.reads == 0
+
+
+def test_a_branch_check_that_cannot_reach_the_remote_stops_without_changing_the_state(world, monkeypatch) -> None:
+    _stop_with(world, base="main")
+    before = store.path_of(world.root()).read_text(encoding="utf-8")
+    held = git.Git.attempt
+
+    def offline(self: git.Git, *args: str) -> git.Completed:
+        if args and args[0] in ("fetch", "ls-remote"):
+            return git.Completed(128, "", "could not resolve host")
+        return held(self, *args)
+
+    monkeypatch.setattr(git.Git, "attempt", offline)
+    with pytest.raises(git.GitError):
+        drive.drive(world.config(base="origin/main"), ports(FakeAgents(_acts()), FakeHub("clean"), ci=fake_ci(Watched(None))))
+    assert store.path_of(world.root()).read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize(
+    ("recorded", "current", "expected"),
+    [
+        ("origin/main", "origin/main", drive.ArgsMatch.SAME),
+        ("main", "origin/main", drive.ArgsMatch.BASE_SPELLING),
+        ("origin/main", "main", drive.ArgsMatch.BASE_SPELLING),
+        ("origin/main", "origin/origin/main", drive.ArgsMatch.DIFFERENT),
+        ("origin/origin/main", "origin/main", drive.ArgsMatch.DIFFERENT),
+        ("origin/main", "upstream/main", drive.ArgsMatch.DIFFERENT),
+        ("a" * 40, "origin/" + "a" * 40, drive.ArgsMatch.DIFFERENT),
+        ("origin/", "", drive.ArgsMatch.DIFFERENT),
+    ],
+)
+def test_compare_args_takes_only_the_two_spellings_of_one_branch_as_the_same_base(recorded, current, expected) -> None:
+    assert drive._compare_args([recorded, "src"], [current, "src"], "origin") is expected
+
+
+def test_compare_args_with_a_different_scope_is_different_even_for_the_same_branch() -> None:
+    assert drive._compare_args(["main", "src"], ["origin/main", "src", "docs"], "origin") is drive.ArgsMatch.DIFFERENT
+    assert drive._compare_args(["main", "src"], ["origin/main", "docs"], "origin") is drive.ArgsMatch.DIFFERENT
+
+
+def test_base_branch_removes_the_remote_name_only_once() -> None:
+    assert [worktree.base_branch(b, "origin") for b in ("origin/main", "main", "origin/origin/main")] == ["main", "main", "origin/main"]

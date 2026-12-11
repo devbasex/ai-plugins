@@ -16,7 +16,7 @@ from ndf.domains.relay import signals
 _MISSING = object()
 
 # (answer.json の tool_use_id, answer.json の attempt, 手元の質問の ID, 手元の試行の ID, 同じ要求か)
-# attempt が _MISSING なら answer.json に attempt の鍵を書かない
+# attempt が _MISSING なら answer.json に attempt のキーを書かない
 CASES = [
     pytest.param("Q", "a1", "Q", "a1", True, id="same"),
     pytest.param("Q", "a2", "Q", "a1", False, id="other-attempt"),
@@ -102,7 +102,7 @@ def test_withdraw_answer_drops_only_the_same_request(tmp_path, file_qid, file_at
     if same:  # 同じ要求は取り下げを SSOT に記録してから消す
         assert not (d / signals.ANSWER_FILE).exists()
         assert signals.attempt_state(d, qid, attempt) == "withdrawn"
-    else:  # SSOT が無く同じ要求も無い試行は、記録せずに withdrawn と答え、別の要求を消さない
+    else:  # SSOT が無く同じ要求も無い試行は、記録せずに withdrawn を返し、別の要求を消さない
         assert signals.read_answer_signal(d) == before
         assert signals.attempt_state(d, qid, attempt) is None
 

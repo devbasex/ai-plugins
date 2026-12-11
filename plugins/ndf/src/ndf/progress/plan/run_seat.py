@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any
 
 from ndf.progress import lane
@@ -67,3 +68,12 @@ def relaunch_check(listing: Mapping[str, Mapping[str, Any]] | None, wrapper: str
     if liveness.wrapper_running(listing.get(wrapper)):
         return {"ok": True, "detail": f"ラッパー {wrapper} が既に動いているので、起動し直さない"}
     return None
+
+
+def goal_launch(spec: dict[str, Any], lane_name: str, row: str, work: lane.LaneRow | None, first: str) -> tuple[str, Path]:
+    """続きの起動の起動先（今の有効な導入の `bin/ndf`）を選び、`first` の前に `/goal` コマンドの行を付けた入力と起動先を返す
+    （`launch_lane` の回答の後の分岐と `_relaunch`）。行が無い・入力を組めなければ `launch.Unsupported`。"""
+    chosen = launch.installed_entry(Path(spec["cwd"]))
+    if work is None:
+        raise launch.Unsupported(f"レーン {lane_name} に行 {row} が無い")
+    return launch.with_goal(lane_name, work, first, chosen), chosen

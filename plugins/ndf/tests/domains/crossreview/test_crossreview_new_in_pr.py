@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Optional
 
 import pytest
 
 from ndf.adapters import git
-from ndf.domains.crossreview import changes, round_scope, scope_decide
+from ndf.domains.crossreview import changes, local_scope, round_scope, scope_decide
 from ndf.domains.crossreview import finish_decide as fin
 
 from ._repos import commit, sh
@@ -46,6 +48,54 @@ def test_origin_record_is_none_when_something_was_never_read(rounds: list) -> No
     assert scope_decide.origin_record({"rounds": rounds}, NOW) is None
 
 
+LEFT = scope_decide.LEFT_OUT
+
+
+@pytest.mark.parametrize(
+    ("recorded", "now", "back", "reuse"),
+    [
+        # マージ先から差し引く範囲を確かめない起動
+        ({}, None, False, True),
+        # 範囲の記録の無い前のバージョンの記録は、差し引いた範囲を決められない（r4-2・r5-1）
+        ({}, "", True, False),
+        # どちらも差し引かなければ、merge-base が変わっても同じ範囲を読んだ（r4-3・r4-4・r5-2）
+        ({LEFT: ""}, "", False, True),
+        # 差し引いて読んだ後に PR をマージし、閉じた PR を同じ head で読み直す（r3-1）
+        ({LEFT: "b0"}, "", ("b0", "b1"), False),
+        ({LEFT: "b0"}, "b0", False, True),
+        # head が進んで差し引く範囲が変わったら、前の終わりが今の終わりの祖先かを Git で確かめる。リベースで戻った場合も（r4-1）
+        ({LEFT: "b0"}, "b9", ("b0", "b9"), False),
+        # 前は差し引かず、今は開いた PR が fast-forward して head まで差し引く
+        ({LEFT: ""}, "h1", False, False),
+    ],
+)
+def test_the_round_is_used_only_while_the_same_changes_of_the_target_are_left_out(
+    recorded: dict, now: Optional[str], back: object, reuse: bool
+) -> None:
+    """PR 5577 の r1-2・r3-1・r4-1〜r4-4・r5-1・r5-2: 実際に差し引いた範囲が前のラウンドと違えば収束を再利用せず、差し引いた
+    変更が差分に戻るなら起点にも使わない。"""
+    row = _record(pr="o/r#1", **recorded)
+    basis = NOW._replace(base="b1", left_out=now)
+    assert scope_decide.returns_left_out(row, basis) == back
+    assert (scope_decide.origin_record({"rounds": [row]}, basis) == row) is (back is not True)
+    assert scope_decide.same_review({**row, "focus": ["今の重点"], "unit": "u2", "mvv": {"id": APPROVED}}, basis) is reuse
+
+
+def test_a_round_of_an_earlier_version_is_neither_reused_nor_an_origin() -> None:
+    """PR 5577 の r5-1・r7-1: 前のバージョンは `--base` をコミット B に固定しても比較元の名前にマージ先のブランチを書き、M まで
+    差し引いた。マージ先のリベースで merge-base が B に戻り、そのブランチを `--base` にすると、記録と今回の比較基点・比較元の名前は
+    どちらも同じになる。それでも当時の差し引きが空だったとは確かめられないので、再利用も起点もしない。"""
+    # PR と比較元が今回と同じ記録にし、範囲の記録の欠けだけで外れることを確かめる（r8-6）
+    row = _record(base="B", pr="o/r#1", mvv={scope_decide.MVV_BRANCH: "main", "id": APPROVED})
+    now = NOW._replace(base="B", base_branch="main", left_out="")
+    assert scope_decide.left_out_of(row) is None
+    assert scope_decide.returns_left_out(row, now) is True and scope_decide.origin_record({"rounds": [row]}, now) is None
+    assert scope_decide.origin_record({"rounds": [{**row, LEFT: ""}]}, now) == {**row, LEFT: ""}
+    assert scope_decide.same_review({**row, "focus": ["今の重点"], "unit": "u2"}, now) is False
+    assert scope_decide.same_review({**row, LEFT: "", "focus": ["今の重点"], "unit": "u2"}, now) is True
+    assert scope_decide.left_out_of({**row, LEFT: "m"}) == "m"
+
+
 def _head(cwd: Path) -> str:
     return sh(cwd, "rev-parse", "HEAD").strip()
 
@@ -65,6 +115,29 @@ def test_origin_needs_an_ancestor_head_and_line_origin_does_not_ask_who_read(wt:
     for gone in (row, _record(head="0" * 40, base=base), {k: v for k, v in row.items() if k != "base"}):
         assert round_scope.read_origin(g, {"rounds": [gone]}, scope_decide.Basis(), other) is None
         assert round_scope.line_origin(g, {"rounds": [gone]}, other) is None
+
+
+def test_origin_is_dropped_when_the_changes_left_out_of_the_target_would_return(wt: Path) -> None:
+    """PR 5577 の r4-1: 前のラウンドが差し引いた変更の終わりが、今の全差分が除く範囲の終わりの祖先でなければ起点にしない。"""
+    base = _head(wt)
+    merged = commit(wt, "m.txt", "m\n", "マージ先の変更")
+    first = commit(wt, "a.txt", "1\n", "一")
+    head = commit(wt, "a.txt", "2\n", "二")
+    g = git.Git.offline(wt)
+    row = _record(head=first, base=base, left_out=merged)
+    now = scope_decide.Basis(base, reviewers=("codex", "kiro"))
+    assert round_scope.read_origin(g, {"rounds": [row]}, now._replace(left_out=head), head) == changes.Range(base, first)
+    assert round_scope.read_origin(g, {"rounds": [row]}, now._replace(left_out=""), head) is None
+
+
+def test_origin_does_not_ask_again_whether_the_previous_head_is_an_ancestor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR 5577 の r5-7: 開いた PR が続けて fast-forward したとき、差し引いた変更の確かめは前の head の確かめと同じ組なので、もう 1 回は打たない。"""
+    asked: list[tuple[str, str]] = []
+    g = SimpleNamespace(is_ancestor=lambda a, b: asked.append((a, b)) or True)
+    row = _record(head="h1", base="b1", left_out="h1")
+    now = scope_decide.Basis("b1", reviewers=("codex", "kiro"), left_out="h2")
+    assert round_scope.read_origin(g, {"rounds": [row]}, now, "h2") == changes.Range("b1", "h1")
+    assert asked == [("h1", "h2")]
 
 
 def _write(wt: Path, files: dict[str, str | bytes | None], message: str) -> str:
@@ -332,3 +405,71 @@ def test_a_diff_without_new_files_or_commits_starts_no_git(monkeypatch: pytest.M
     merged = changes.merged_since(git.Git(), "h", "h", "b")
     assert changes.with_new_in_pr(git.Git(), merged, changes.Range("b", "h"), (), {}).text == ""
     assert changes.handed_files(git.Git(), merged) == ()
+
+
+def _git(asked: list[str], head: str = "h", merge_base: object = "h") -> SimpleNamespace:
+    """`review-scope` が打つ Git の偽物（打った操作を `asked` に残す）。比較基点 `b` より前のコミットは無い履歴とする。"""
+
+    def is_ancestor(a: str, b: str) -> bool:
+        asked.append("is-ancestor")
+        return b != "b"
+
+    def rev_parse(ref: str) -> str:
+        asked.append("rev-parse")
+        return head
+
+    def merge_base_of(a: str, b: str) -> object:
+        asked.append("merge-base")
+        if isinstance(merge_base, Exception):
+            raise merge_base
+        return merge_base
+
+    return SimpleNamespace(is_ancestor=is_ancestor, rev_parse=rev_parse, merge_base=merge_base_of)
+
+
+REF = "refs/remotes/origin/main"
+SINCE = scope_decide.Scope(scope_decide.SINCE, "p", ())
+FULL = scope_decide.Scope(scope_decide.FULL, None, ())
+
+
+@pytest.mark.parametrize(
+    ("every", "recorded", "target", "merge_base", "expect"),
+    [
+        # HEAD がマージ先の祖先: 開いていれば head まで差し引き、閉じていれば差し引かない。結果が違えば知らせる（r3-2・r5-5）
+        (False, {LEFT: "b0"}, local_scope._Target(REF, "b", False), "h", (SINCE, [local_scope.OPEN_UNKNOWN])),
+        (False, {LEFT: ""}, local_scope._Target(REF, "b", False), "h", (SINCE, [])),
+        (True, {LEFT: ""}, local_scope._Target(REF, "b", False), "h", (FULL, [local_scope.OPEN_UNKNOWN])),
+        (True, {LEFT: "h"}, local_scope._Target(REF, "b", False), "h", (SINCE, [local_scope.OPEN_UNKNOWN])),
+        # --base がマージ先そのもの: 差し引く変更は無く、Git を打たない
+        (False, {LEFT: ""}, local_scope._Target(REF, "b", True), None, (SINCE, [])),
+        (False, {}, local_scope._Target(REF, "b", True), None, (FULL, [])),
+        (True, {LEFT: "m"}, local_scope._Target(REF, "b", True), None, (FULL, [])),
+        # マージ先を読めない: 起点のラウンドが差し引いていた（決められない記録を含む）ときだけ知らせる
+        (False, {LEFT: "b0"}, local_scope._Target(None, "b", False), None, (SINCE, [local_scope.TARGET_UNKNOWN])),
+        # 差し引いた範囲を決められない記録は run も起点に使わない。設計の PR は今回の値が変わるだけで全差分になる（r6-3）
+        (False, {}, local_scope._Target(REF, "b", False), git.GitError("無い"), (FULL, [])),
+        (False, {LEFT: ""}, local_scope._Target(None, "b", False), None, (SINCE, [])),
+        (True, {LEFT: ""}, local_scope._Target(None, "b", False), None, (SINCE, [local_scope.TARGET_UNKNOWN])),
+    ],
+)
+def test_review_scope_checks_what_run_leaves_out_of_the_target(
+    every: bool, recorded: dict, target: local_scope._Target, merge_base: object, expect: tuple
+) -> None:
+    """PR 5577 の r3-2・r4-5・r5-5: 起点に選んだラウンドの記録を、run と同じ差し引く範囲で照らす。開閉で結果が変わるときだけ知らせる。"""
+    asked: list[str] = []
+    record = {"round": 1, "head": "p", "base": "b", **recorded}
+    basis = scope_decide.Basis("b" if every else None)
+    g = _git(asked, merge_base=merge_base if merge_base is not None else "h")
+    assert local_scope._with_target(g, (SINCE, []), record, basis, target, every) == expect
+
+
+def test_review_scope_reads_the_target_only_when_a_round_may_be_an_origin() -> None:
+    """PR 5577 の r5-6: 前のラウンドからの範囲に決まらなければ、マージ先を読まない。"""
+    asked: list[str] = []
+    target = local_scope._Target(REF, "b", False)
+    assert local_scope._with_target(_git(asked), (FULL, []), {"head": "p"}, scope_decide.Basis(), target, False) == (FULL, [])
+    assert local_scope._with_target(_git(asked), (SINCE, []), None, scope_decide.Basis(), target, False) == (SINCE, [])
+    # 差し引いた範囲の記録の無い前のバージョンの記録は、マージ先を読まずに全差分にする（r8-5）
+    for every in (False, True):
+        assert local_scope._with_target(_git(asked), (SINCE, []), {"head": "p"}, scope_decide.Basis(), target, every) == (FULL, [])
+    assert asked == []

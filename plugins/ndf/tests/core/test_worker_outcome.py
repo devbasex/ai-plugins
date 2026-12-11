@@ -146,3 +146,24 @@ def test_a_gate_report_stays_gate_and_names_the_values_that_did_not_pass(tmp_pat
     assert "gaps" not in checked.report and checked.outputs == kept and checked.missing == missing
     got = worker_outcome.checked_outcome("release", tmp_path / "r.json", checked, [], {"attempts": 1})
     assert got["status"] == "gate" and got["metrics"]["missing_outputs"] == list(missing) and result.errors(got) == []
+
+
+# --- 無くても欠けにしない outputs（#5418） ---
+
+RETRO = "https://github.com/o/r/pull/8#issuecomment-11"
+
+
+@pytest.mark.parametrize("kind", ["impl", "document-rebuild"])
+def test_a_work_without_the_field_and_an_unknown_work_have_no_optional_outputs(kind):
+    assert worker_outcome.optional_outputs(kind) == ()
+
+
+def test_an_optional_output_is_handed_on_when_written_and_is_no_gap_when_absent():
+    optional = worker_outcome.optional_outputs("retrospective")
+    assert optional == ("retro_url",)
+    absent, outputs, _ = worker_outcome.require_outputs({"status": "ok", "summary": "済んだ"}, [], optional=optional)
+    assert "gaps" not in absent and outputs is None
+    _, outputs, _ = worker_outcome.require_outputs({"status": "ok", "outputs": {"retro_url": RETRO}}, [], optional=optional)
+    assert outputs == {"retro_url": RETRO}
+    checked, outputs, _ = worker_outcome.require_outputs({"status": "ok", "outputs": {"retro_url": "x y"}}, [], optional=optional)
+    assert outputs is None and [g["name"] for g in checked["gaps"]] == ["retro_url"]

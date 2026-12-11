@@ -267,6 +267,8 @@ def _design_from_merge(ctx: Cycle, target: _Target, number: int) -> Optional[dic
         return None
     tree = units_files.Tree(Path(target.clone), commit, ctx.github_deadline)
     scope = design_results.scope_of(sorted(target.row.issues()), tree)
+    for warning in scope.warnings:
+        _tell(f"行 {target.key[0]}/{target.key[1]} の設計: {warning}")
     sources = [{"repo": target.repo, **s} for s in scope.sources]
     return _design_payload(target.key[1], number, scope.files, sources, scope.reason)
 
