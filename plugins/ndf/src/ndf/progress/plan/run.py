@@ -73,7 +73,7 @@ from ndf.progress import plan as table
 from ndf.progress.lane import launch, lift, liveness, machine, rules
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
-from ndf.progress.plan import idle, release_assemble, release_shared, run_assemble, run_decide, run_order, touches
+from ndf.progress.plan import idle, release_assemble, release_shared, run_assemble, run_decide, run_order, run_resume, touches
 from ndf.progress.plan.run_merged import _live, last_moved, merged_rows
 from ndf.progress.plan.run_decide import (
     Assemble,
@@ -967,25 +967,27 @@ def advance(where: Where, plan: str, pol: Policy, before: Callable[[], None] | N
 
     最初に `NDF_LANES_RUN` を置く。切り離しても直接打っても、耐久ワークフローが起動する子のプロセスが書き手のマーカーを受け継ぐ（決定 23）。
     `before` は実行のキーのロックを取った後、DBOS を起動する前に打つ（`durable.session`）。完了した計画では打たない。
+    どの実行を流すかは `run_resume.pick`、今回の実行が `ERROR` で終われば `RunStopped`（`store_busy`・`workflow_failed`。#5550）。
+    キーのロックを取った後、DBOS を起動する前（`before` の後）に、失敗の記録を片付けで移さない・消さない保持の目印を置き、
+    例外なく終えたら外す（`run_resume.run`）。起動の前に置くのは、起動時の回復で流れた実行が `ERROR` を記録した直後に
+    プロセスが終わっても、目印が残るようにするためである。
     """
     os.environ[identity.env_name("lanes-run")] = plan
     plan_id = table.plan_id(where.repo, plan)
     with store.open_store(where.url, where.root) as st:
-        view, _ = store.read(st, lambda conn: lane.read_plan(conn, plan_id))
+        view, events = store.read(st, lambda conn: lane.read_plan(conn, plan_id))
     if view.state == run_decide.COMPLETED:
         return RunState(outcome=run_decide.OUTCOME_COMPLETED).as_result()
-    with durable.session(where.root, run_key(plan), before=before, revision=LANES_REVISION), _indexed_until_done(plan_id):
-        attempt = 1
-        while True:
-            wid = workflow_id(plan, attempt)
-            if durable.status(wid) is None:
-                return durable.start(lanes_workflow, wid, spec_of(where, plan_id, plan, pol))
-            done = durable.result(wid)
-            # 中止を起動できずに終えた 1 本と区切りで止めて終えた 1 本は記録した結果を返すだけになるので、打ち直したら
-            # 次の ID で中止を試し直す・再開した計画を続ける
-            if done["outcome"] not in run_decide.OUTCOMES_RESTARTABLE:
-                return done
-            attempt += 1
+    seen = run_resume.Seen(where.url, where.root, plan_id, events, functools.partial(workflow_id, plan), spec_of(where, plan_id, plan, pol))
+    name = durable.run_name(run_key(plan))
+
+    def hold() -> None:
+        if before is not None:
+            before()
+        durable.hold_name(where.root, name)
+
+    with durable.session(where.root, run_key(plan), before=hold, revision=LANES_REVISION), _indexed_until_done(plan_id):
+        return run_resume.run(seen, name, functools.partial(durable.start, lanes_workflow))
 
 
 def record_dir(cwd: Path, plan: str) -> Path:
