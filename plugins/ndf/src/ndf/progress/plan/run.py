@@ -968,7 +968,7 @@ def advance(where: Where, plan: str, pol: Policy, before: Callable[[], None] | N
     最初に `NDF_LANES_RUN` を置く。切り離しても直接打っても、耐久ワークフローが起動する子のプロセスが書き手のマーカーを受け継ぐ（決定 23）。
     `before` は実行のキーのロックを取った後、DBOS を起動する前に打つ（`durable.session`）。完了した計画では打たない。
     どの実行を流すかは `run_resume.pick`、今回の実行が `ERROR` で終われば `RunStopped`（`store_busy`・`workflow_failed`。#5550）。
-    `RunStopped` で止まるときは、失敗の記録を片付けで移さない・消さない保持の目印を置き、計画が続けられたら外す（`run_resume.run`）。
+    実行を流す前に、失敗の記録を片付けで移さない・消さない保持の目印を置き、例外なく終えたら外す（`run_resume.run`）。
     """
     os.environ[identity.env_name("lanes-run")] = plan
     plan_id = table.plan_id(where.repo, plan)

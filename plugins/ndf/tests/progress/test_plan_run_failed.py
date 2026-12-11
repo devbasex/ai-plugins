@@ -529,7 +529,22 @@ def test_advance_reraises_an_exception_that_left_no_failed_run(runs, running):
     plan_run.durable.start = start
     with pytest.raises(Unreachable):
         _advance(where)
-    assert not _held(where)  # 失敗の記録が無いので保持の目印は置かない
+    assert _held(where)  # 例外で抜けたので、保持の目印は流す前に置いたまま残る
+
+
+def test_advance_keeps_the_hold_when_the_process_ends_right_after_the_failure_was_recorded(runs, running):
+    """DBOS が `ERROR` を記録した直後にプロセスが終わっても（止まりの判定まで進まない）、保持の目印は流す前に置いてあるので残る。"""
+    where, _ = running
+    runs.script[WID] = KeyboardInterrupt()
+    with pytest.raises(KeyboardInterrupt):
+        _advance(where)
+    assert runs.status_of[WID] == "ERROR" and _held(where)
+
+
+def test_advance_drops_the_hold_when_the_plan_ends_without_an_exception(runs, running):
+    where, _ = running
+    assert _advance(where)["outcome"] == "completed"
+    assert not _held(where)
 
 
 def test_advance_reports_the_unreceived_requests_of_a_deliver_failure(runs, running):

@@ -102,15 +102,13 @@ def pick(
 def run(seen: Seen, name: str, begin: Callable[[str, dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
     """`pick` が選んだ実行を流し、計画の結果を返す。今回の実行が `ERROR` で終われば `stopped_by` の例外を投げる。
 
-    `RunStopped` で止まるときは、キーの名前 `name` に保持の目印（`durable.hold_name`）を置き、片付けが失敗の記録を移さない・
-    消さないようにする。移すと、次の起動が失敗の記録を見つけられず、失敗したステップからでなく最初から流す。計画が続けられたら外す。
-    呼び手は `durable.session` の中で呼ぶ（抜けるときの退避の前に目印を外す）。
+    実行を流す前に、キーの名前 `name` に保持の目印（`durable.hold_name`）を置き、例外なく終えたときだけ外す。目印がある間は、
+    片付けが失敗の記録を移さない・消さない。移すと、次の起動が失敗の記録を見つけられず、失敗したステップからでなく最初から流す。
+    先に置くのは、DBOS が `ERROR` を記録した直後にプロセスが終わっても、目印が残るようにするためである（止まりを受けてから
+    置くと、その間に終わった計画は目印を持たない）。呼び手は `durable.session` の中で呼ぶ（抜けるときの退避の前に目印を外す）。
     """
-    try:
-        done = _run_until_done(seen, begin)
-    except run_failed.RunStopped:
-        durable.hold_name(seen.root, name)
-        raise
+    durable.hold_name(seen.root, name)
+    done = _run_until_done(seen, begin)
     durable.release_name(seen.root, name)
     return done
 
