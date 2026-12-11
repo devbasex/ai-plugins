@@ -54,7 +54,10 @@ plugins/ndf/
 
 - 記録の有効性と回復の状態は、数え方（`lane/machine`）も読む。`lane` は `plan` を読めないので、純粋な判定を `lane/waits` に置き、手を打つ側だけを `plan/run_park`・`plan/run_recover` に置く
 - 空きの要求のファイルは、起動の許可（`machine.admitted`）が同じ排他の中で減らすので、読み書きを `lane/machine` に置く。`plan/run_room` は「何本待つか」を数える側だけを持つ
-- `plan/run.py` は 997 行、`plan/run_decide.py` は 959 行、`plan/__init__.py` は 972 行で、どれも行数の上限 1,000 に近い。そこで `run.py` の待機を出る手の対象を作る 4 関数は `run_leave.py` へ、`run_decide.py` の再開の指示の判断は新設の `recovery_decide.py` へ移し（`run_decide` から同じ名前で公開し続ける）、`__init__.py` に足す処理は `release_shared.py`・`release_answer.py` に置く
+- `plan/run.py` は 997 行、`plan/run_decide.py` は 959 行、`plan/__init__.py` は 972 行で、どれも行数の上限 1,000 に近い。そこで次のように分ける
+  - `run.py` の待機を出る手の対象を作る 4 関数は、`run_leave.py` へ移す
+  - `run_decide.py` の再開の指示の判断は、新設の `recovery_decide.py` へ移す（`run_decide` から同じ名前で公開し続ける）
+  - `__init__.py` に足す処理は、`release_shared.py`・`release_answer.py` に置く
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -184,7 +187,7 @@ plugins/ndf/
 | `plain_question_open` | `lane/waits.py` | 新設 | `(view: PlanView, lane: str) -> bool` | 承認ゲートでない開いた質問があるか（止める条件 4） |
 | `recovery_of` | `lane/waits.py` | 新設 | `(view: PlanView, row: LaneRow, lane: str) -> Optional[Recovery]` | 起点が今の行にあり回復を終える記録が無ければ、起点・区切り・回数・終わり方を返す |
 
-`handover_of` の対応付けは次の規則による。同じ回答を 2 件の結果の受領の証拠に使わないためである。キーの無い回答を番号の小さい順に 1 件ずつ見て、まだ回答を割り当てていないリクエストのうち、結果の語が回答の語と同じで `closed_release_at <= 回答の at` のものから、閉じた時刻が最も新しい 1 件に割り当てる（同じ時刻ならキーの順で後のもの。候補が無い回答は割り当てない）。リクエストと回答は一対一である（設計書の項目「旧いバージョンの回答」）。
+`handover_of` の対応付けは次の規則による。同じ回答を 2 件の結果の受領の証拠に使わないためである。キーの無い回答を、番号の小さい順に 1 件ずつ見る。候補は、まだ回答を割り当てていないリクエストのうち、結果の語が回答の語と同じで `closed_release_at <= 回答の at` のものである。候補から、閉じた時刻が最も新しい 1 件に割り当てる（同じ時刻ならキーの順で後のもの。候補が無い回答は割り当てない）。リクエストと回答は一対一である（設計書の項目「旧いバージョンの回答」）。
 
 `Recovery` は `NamedTuple(origin: StandbyMark, round: int, attempts: int, ends: tuple[Optional[str], ...])` である。起点は、同じレーン・同じ行の最後の記録より後の `standby_left` のうち、その予約のキー（`act`）が `row.act_seqs`（受領した予約のキー）に載っているもの、つまり受領済みの予約である。複数あれば、最初に受領されたものを起点にする（設計書の決定 9 は起点を最初の受領に固定する）。回復を終えたかは、その `act` の再開の番号より `row.entered_seq` か `row.held_seq` が大きいかで決める。
 
@@ -207,7 +210,7 @@ plugins/ndf/
 | `legacy_releases` | 閉じる事象の本体の結果が `released` か `rejected`、中身の `sprint_state` が行の `sprint_id`、受け渡しの回答が無いか、その回答を受領していない | 対象に含める |
 | `legacy_releases` | `returned`、`closed_release_at` が None、`sprint_state` が一致しない、受け渡しの回答を受領している | 含めない |
 
-受け渡しの回答（番号 n）を受領したとは、次のどちらかが成り立つことをいう。`row.resumed_seq` は、`--act` 付きで別の予約のキーだけを受け取った再開でも進むので使わない。1 つは行全体の再開がその回答の後にある（`row.resumed_whole_seq > n`。旧いバージョンの conductor が受け取った場合）こと、もう 1 つは `--act` 付きの再開の `answered` に `@<n>` がある（`row.unreceived` から `@<n>` が外れている。この設計の後に待機を出る手で受け取った場合）ことである。
+受け渡しの回答（番号 n）を受領したとは、次のどちらかが成り立つことをいう。`row.resumed_seq` は、`--act` 付きで別の予約のキーだけを受け取った再開でも進むので使わない。1 つは、行全体の再開がその回答の後にある（`row.resumed_whole_seq > n`。旧いバージョンの conductor が受け取った場合）ことである。もう 1 つは、`--act` 付きの再開の `answered` に `@<n>` がある（`row.unreceived` から `@<n>` が外れている。この設計の後に待機を出る手で受け取った場合）ことである。
 
 記録の承認の待ちが開いたままのときは、今の `_approval_waits` が回答か結果の有無で解けたかを決める。閉じたリクエストは、回答・結果・取り下げのどれで閉じても「解けた」になる（設計書の「止めた待ちが解けたと読む条件」）。
 
@@ -342,7 +345,7 @@ plugins/ndf/
 | `fence_of` | `lane/__init__.py` | 新設 | `(store, plan_id: str) -> Optional[Fence]` | 印のロックを占有で待たずに試し、取れたら印のパスと今の値を読んで放す。取れなければ None（書き込みの途中）。ファイルが無ければ作ってから読む |
 | `drop_fence` | `lane/__init__.py` | 新設 | `(store, plan_id: str) -> None` | 耐久ワークフローの終わりに、印のロックを占有で待たずに試し、取れたら値のファイルとロックのファイルを消す |
 
-`targets` の項目（`order`）は `{lane, row, sid, progress, covers, pid, marked, room, kind, seen}` である。`pid` は一覧のラッパーのプロセス ID（記録済みなら記録の値）である。`room` は「`reusable` が真」を表す（待ちの種類を問わない）。`kind` は残す価値の種類で、レーンの待ちのうち `KIND_ORDER`（`phase` → `release` → `gate`）で最も後ろのものである。`kind` は、レーンの解けていない待ちから決める。フェーズの待ち（`Wait.reason` が `phase`）は `phase`、リリースのリクエスト（`RELEASE_KIND`）は `release`、承認ゲートの質問（`QUESTION_KIND` で `gate_source` がある）は `gate` である。`KIND_ORDER` は `plan/run_park.py` の定数 `("phase", "release", "gate")` で、並べる順はこの定数だけで決める（設計書の決定 4）。`room` の項目は `(KIND_ORDER の位置, moved, ラッパーの名前)` の順に並べる。`seen` は空きを数えるための一覧の抜き出し（名前・動いているか・pid・静かか）で、`room` の項目だけが持つ。一覧を読み直さないために手に載せる（設計書の「処理の回数」）。記録に書く `child` は、`run_leave._reserve` と同じくラッパーの状態（`leave_probe`）から読む。その pid が `order` の `pid` と違えば、記録を書かずに `stale` を返す（`child` は null を許さないので、欄だけを省いて書くことはしない）。
+`targets` の項目（`order`）は `{lane, row, sid, progress, covers, pid, marked, room, kind, seen}` である。`pid` は一覧のラッパーのプロセス ID（記録済みなら記録の値）である。`room` は「`reusable` が真」を表す（待ちの種類を問わない）。`kind` は残す価値の種類で、レーンの待ちのうち `KIND_ORDER`（`phase` → `release` → `gate`）で最も後ろのものである。`kind` は、レーンの解けていない待ちから決める。フェーズの待ち（`Wait.reason` が `phase`）は `phase` である。リリースのリクエスト（`RELEASE_KIND`）は `release`、承認ゲートの質問（`QUESTION_KIND` で `gate_source` がある）は `gate` である。`KIND_ORDER` は `plan/run_park.py` の定数 `("phase", "release", "gate")` で、並べる順はこの定数だけで決める（設計書の決定 4）。`room` の項目は `(KIND_ORDER の位置, moved, ラッパーの名前)` の順に並べる。`seen` は空きを数えるための一覧の抜き出し（名前・動いているか・pid・静かか）で、`room` の項目だけが持つ。一覧を読み直さないために手に載せる（設計書の「処理の回数」）。記録に書く `child` は、`run_leave._reserve` と同じくラッパーの状態（`leave_probe`）から読む。その pid が `order` の `pid` と違えば、記録を書かずに `stale` を返す（`child` は null を許さないので、欄だけを省いて書くことはしない）。
 
 - `park_lane`
   - 事前条件: `order` は同じ読み直しの `targets` の項目（止める条件 5〜7 はここで確かめ済み。I7）
@@ -402,7 +405,7 @@ plugins/ndf/
 | 空きの要求の印（DB のファイルとは別の、マシンに 1 つのファイル `<状態の保存先>/parallel/fence/room.json` と `room.lock`） | `write_room` が `waiting` を前より小さい値にしたときと、`consume_room`・`write_room` がファイルを消したときだけ書き換える。`waiting` が同じか増える上書き（年齢の `at` を新しくするための毎回の上書きを含む）では書き換えない。増えても不足は解消しないので、止める判断を失効させないためである | 計画の印と同じ。値が違えば `changed` |
 | 数えたときの動いているラッパーの数（`--running <数>`。数えに使った一覧の数） | — | ハブが一覧（`hub.listing`。`ndf relay ls` と同じ数え方）で数え直した動いているラッパーの数が、付けた数より少なければ `changed`。ほかのレーンの通常の終了で空きができた場合を見つける |
 
-`park_lane` は、上の「分岐の条件と結果」の `park_lane` の行のとおり、記録を書く → 印を読む → 記録と条件 1〜4 を読み直す → 停止を頼む の順に進む。`ndf relay stop <名前> --pid <pid> --idle --fence <計画の印のパス>=<値>`（`room` が真なら `--fence <空きの要求の印のパス>=<値> --running <数>` も）を 1 回の停止につき 1 回だけ起動し、`replaced`・`busy`・`changed` は `waiting`、止められない・`wait_timeout` は失敗として返す。打ち直しは次の読み直しで手順の初めから行う。
+`park_lane` は、上の「分岐の条件と結果」の `park_lane` の行のとおり、記録を書く → 印を読む → 記録と条件 1〜4 を読み直す → 停止を頼む の順に進む。`ndf relay stop <名前> --pid <pid> --idle --fence <計画の印のパス>=<値>`（`room` が真なら `--fence <空きの要求の印のパス>=<値> --running <数>` も）を、1 回の停止につき 1 回だけ起動する。`replaced`・`busy`・`changed` は `waiting`、止められない・`wait_timeout` は失敗として返す。打ち直しは次の読み直しで手順の初めから行う。
 
 ### 並行と排他
 
@@ -483,7 +486,7 @@ plugins/ndf/
 1. `launch.account_ok()`
 2. 計画の排他の中で `recovery_of` を読み直す。起点が同じで、次のどちらかに当たるときだけ `resume_retried` を書く。回数の上限は、どちらも `order["round"]` の区切りの試行の数に当てる
    - 今の区切りを続ける: `order["round"]` が `recovery_of` の区切りと同じで、その区切りの回数が上限未満
-   - 再開の指示で新しい区切りを始める（`order["instruction"]` がある）: `recovery_of` の区切りが打ち切り済み（回数が上限）で、`order["round"]` がその区切り + 1 で、同じ指示の `resume_retried` がまだ無い。新しい区切りの試行は 0 回なので、旧い区切りの回数が上限でも書く。再開の指示から作った手を耐久ステップでやり直すときに新しい区切りの記録が既にあれば、`recovery_of` の区切りは `order["round"]` と同じになるので、上の「今の区切りを続ける」に当たり、新しい区切りの回数の上限内で書く
+   - 再開の指示で新しい区切りを始める（`order["instruction"]` がある）: `recovery_of` の区切りが打ち切り済み（回数が上限）で、`order["round"]` がその区切り + 1 で、同じ指示の `resume_retried` がまだ無い。新しい区切りの試行は 0 回なので、旧い区切りの回数が上限でも書く。再開の指示から作った手を耐久ステップでやり直すとき、新しい区切りの記録が既にあることがある。そのときは `recovery_of` の区切りが `order["round"]` と同じになるので、上の「今の区切りを続ける」に当たり、新しい区切りの回数の上限内で書く
 3. 起動する
 
 入力は、`deliver.recovery_line` の文に `launch.with_goal` で `/goal` の行を付けたものである。起点がフェーズの待ちだけを覆う予約なら、`launch.goal_prompt` の入力を使う。登録簿にシートが無い（`no_seat`）ときは、数えた `held`・`standby` のまま `run_seat.continue_launch` が打ち直す。
@@ -546,9 +549,9 @@ plugins/ndf/
 
 打ち切ったレーンへの 1 回の再開の指示は、区切りを 1 つだけ進める。そのために、区切りを進める `Recover` と指示の消費を次のように結び付ける。
 
-- `_recoveries` は、打ち切ったレーンへの再開の指示から `Recover` を作るとき、`instruction` に指示の識別を載せる。識別は既存の `run_acts.instruction_token(<スプリントの ID>, <番号>)` の文字列（`<スプリントの ID>:<番号>`）である。番号はレーンの記録の `row_recovery_requested` の `seq`（`row.recovery_seq`）で、事象の番号はステートマシンごとに採番される（`store._write_draft`）ので、番号だけではレーンをまたいで同じ値になりうる
+- `_recoveries` は、打ち切ったレーンへの再開の指示から `Recover` を作るとき、`instruction` に指示の識別を載せる。識別は既存の `run_acts.instruction_token(<スプリントの ID>, <番号>)` の文字列（`<スプリントの ID>:<番号>`）である。番号はレーンの記録の `row_recovery_requested` の `seq`（`row.recovery_seq`）である。事象の番号はステートマシンごとに採番される（`store._write_draft`）ので、番号だけではレーンをまたいで同じ値になりうる
 - `resume_lane` は、その識別を `resume_retried` の中身の `instruction` に書く。回数の上限内の回復（区切りを進めない `Recover`）は null を書く
-- `_recoveries` は、同じレーン・同じ行・同じ起点（`origin`）の `resume_retried` のうち、中身の `instruction` が同じ識別のものがあれば、その指示を処理済みとみなして `Recover` を作らない。ほかのレーンや別の起点の記録とは照合しないので、複数の打ち切ったレーンへの再開の指示が互いに打ち消し合わない。耐久ステップをやり直した場合や、耐久ワークフローを起動し直して `handled` が空になった場合も、計画の事象から同じ判定になる
+- `_recoveries` は、同じレーン・同じ行・同じ起点（`origin`）の `resume_retried` を見る。中身の `instruction` が同じ識別のものがあれば、その指示を処理済みとみなして `Recover` を作らない。ほかのレーンや別の起点の記録とは照合しないので、複数の打ち切ったレーンへの再開の指示が互いに打ち消し合わない。耐久ステップをやり直した場合や、耐久ワークフローを起動し直して `handled` が空になった場合も、計画の事象から同じ判定になる
 
 `Recover` の成功を `launched` に入れないのは、起動の確認（`ndf relay spawn`）がラッパーの立ち上がりまで待つためである。次の読み直しで動いていなければ落ちたと読めるので、起動の期限（`Policy.up`）を待つ必要が無い。
 
@@ -612,7 +615,7 @@ plugins/ndf/
 
 満たす決定: 決定 4・5・6、受け入れ条件 2・3・5・8、I5・I6
 
-分け方の理由: 止めたレーンも、#5151 が作った待機を出る流れ（予約 `standby_left` を書いてから起動し、conductor が `ndf lanes row resumed --act` で受領を書く）をそのまま通る。違いは `Leave` の 4 つの値（止めたレーンか・動いていないか・記録の pid・受け渡しの回答）で表し、手の中の分岐にする。
+分け方の理由: 止めたレーンも、#5151 が作った待機を出る流れをそのまま通る。予約 `standby_left` を書いてから起動し、conductor が `ndf lanes row resumed --act` で受領を書く流れである。違いは `Leave` の 4 つの値（止めたレーンか・動いていないか・記録の pid・受け渡しの回答）で表し、手の中の分岐にする。
 
 ### 関数の仕様
 
