@@ -45,7 +45,6 @@
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import json
 import os
 import re
@@ -56,7 +55,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf import process_group
+from ndf import ci_base_record, process_group
 from ndf.contracts import internal, limits, result, routing, worker_paths
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import queue_decide
@@ -83,11 +82,7 @@ def resume_request(units_root: Path, launch: str, branch: str, call: Optional[st
     """単位の根 `units_root` の、起動 `launch` への単位 `branch` の再開のリクエストのファイル。起動ごとの保存先に、単位の道から
     決めた接頭辞と、`resume` の呼び出しごとの ID `call`（省けば新しく作る）を並べた名前で置く。起動ごとに分け、前の起動の後始末が
     後の起動のリクエストを消さない。呼び出しごとに分け、断った `resume` がほかの呼び出しのリクエストを消さない。"""
-    return units_root / RESUME_DIR / launch / f"{_branch_key(branch)}.{call if call is not None else uuid.uuid4().hex}.json"
-
-
-def _branch_key(branch: str) -> str:
-    return hashlib.sha256(branch.encode()).hexdigest()[:16]
+    return units_root / RESUME_DIR / launch / f"{ci_base_record.branch_key(branch)}.{call if call is not None else uuid.uuid4().hex}.json"
 
 
 # 起動の ID（`uuid.uuid4().hex`）と、リクエストのファイルの名前（`resume_request`）の形。この形の名前だけを読み、消す
@@ -190,7 +185,7 @@ def _own_record(wd: worker_paths.WorkDir, name: str, launch: str) -> Optional[di
     if not isinstance(got, dict) or got.get("launch") != launch or got.get("call") != m["call"]:
         return None
     branch = got.get("branch")
-    return got if isinstance(branch, str) and _branch_key(branch) == m["key"] else None
+    return got if isinstance(branch, str) and ci_base_record.branch_key(branch) == m["key"] else None
 
 
 def _is_own_record(wd: worker_paths.WorkDir, name: str, launch: str) -> bool:
@@ -591,7 +586,7 @@ class Requests:
         """キー `keys` の単位のうち、この起動への今の止まりの再開のリクエストがある単位。リクエストは、起動の保存先をリンクを
         たどらずに開いた記述子から 1 件ずつ読み、頼んだ止まりが単位の今の止まりと合うものだけを受領の記録の保存先へ移す
         （`resume` が受けたと返せる）。合わないものは移さずに消す（古い止まりへの再開を、後の止まりに当てない）。"""
-        by_key = {_branch_key(self.branches[k]): k for k in keys}
+        by_key = {ci_base_record.branch_key(self.branches[k]): k for k in keys}
         with contextlib.ExitStack() as stack:
             try:
                 wd = stack.enter_context(_launch_dir(self.units_root, self.launch))

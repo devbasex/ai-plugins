@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from result_json import last_result
 
+from ndf import ci_base_record
 from ndf.contracts import result
 from ndf.core import durable
 from ndf.core.plan import steps as plan_steps
@@ -491,7 +492,7 @@ def test_cleaning_the_requests_does_not_follow_links_nor_remove_unknown_names(re
     (root / units_wait.RESUME_DIR).unlink()
     stale = root / units_wait.RESUME_DIR / ("b" * 32)
     stale.mkdir(parents=True)
-    key = units_wait._branch_key(STOPPED_UNIT)
+    key = ci_base_record.branch_key(STOPPED_UNIT)
     backup, request = stale / "backup.txt", stale / f"{key}.{'2' * 32}.json"
     backup.write_text("x", encoding="utf-8")
     request.write_text(_request_text("b" * 32, "2" * 32, 1.0), encoding="utf-8")
@@ -511,7 +512,7 @@ def test_requests_in_a_launch_directory_others_can_write_are_not_removed(repo, s
     root = _root(st, tid)
     shared = root / units_wait.RESUME_DIR / ("b" * 32)
     shared.mkdir(parents=True)
-    request = shared / f"{units_wait._branch_key(STOPPED_UNIT)}.{'2' * 32}.json"
+    request = shared / f"{ci_base_record.branch_key(STOPPED_UNIT)}.{'2' * 32}.json"
     request.write_text(_request_text("b" * 32, "2" * 32, 1.0), encoding="utf-8")
     shared.chmod(0o777)
     units_wait.Requests(root, {}).open()

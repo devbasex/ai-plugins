@@ -26,14 +26,15 @@ PR 1 件ごとに、メインディレクトリの排他（`mainlock`）を取�
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping, Optional, Protocol
 
-from ndf import identity
-from ndf.adapters.git import Git, picked_marker, same_worktree
+from ndf import ci_base_record, identity
+from ndf.adapters.git import Git, GitError, picked_marker, same_worktree
 from ndf.adapters.github import Pull
 from ndf.contracts import facts
 from ndf.core import places
@@ -119,6 +120,9 @@ def _delete_branch(main: Git, branch: str, rec: Record) -> None:
     refused = repo.delete_merged_branch(main, branch)
     if refused is None:
         rec.add("branch", branch, outcomes.DELETED, sha=sha, restore=f"git branch {branch} {sha}")
+        # ユニットのブランチのマージ先の確かめの記録も消す。GitHub のリモートが無ければ記録は無い
+        with contextlib.suppress(GitError, places.PlaceError):  # noqa: NDF402 外部コマンド: 消せない記録は残し、クリーンアップは続ける
+            ci_base_record.remove_record(main.workdir(), main.remote_repo(), branch)
         return
     why = f"git がマージ済みと認めない（{repo.MANUAL_FORCE}）: {refused}"
     rec.add("branch", branch, outcomes.KEPT, why, sha=sha)

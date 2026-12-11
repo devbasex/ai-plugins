@@ -152,6 +152,14 @@ graph LR
 | ユニットを流す処理（`units_flow.Order`・`units_invoke`） | 動いているユニットの記録から触る範囲の外のファイルを読み、重なるまだ始まっていないユニットの開始を、外を変えたユニットの反映まで遅らせる。待たせている理由を `Order.waiting` で返す（決定 8） |
 | `ndf progress units wait`（`units_wait.py`） | ユニットの行に、確かめの記録の結果と触る範囲の外のファイルを足す |
 
+## 子の表の変更
+
+`ndf check` の規則 `child-deps` は、新しいモジュールにオーナーの子（`plugins/ndf/src/ndf/checks/children.json`）を求める。確かめの記録（`ci_base_record.py`）は `progress/units_*`（子 P1b）と `domains/worktree/merged`（子 M8）の両方が読むので、両方の依存の閉包にある PL1（保存先の表の子）が持つ。`ndf.ci_*` を持つ M2 は、P1b と M8 の閉包に無い。この行は、確かめの記録の実装で規則が落ちたときに足した。
+
+| 記号か表 | 項目 | 変更の前 | 変更の後 |
+| --- | --- | --- | --- |
+| PL1 | `packages` | `ndf.core.places`・`ndf.domains.places`・`ndf.place_paths` | `ndf.ci_base_record`・`ndf.core.places`・`ndf.domains.places`・`ndf.place_paths` |
+
 ## 入出力のコントラクト
 
 仕様記述の別ファイルは置かない。NDF のコマンドの約束は、サブコマンドの `--help` と結果 JSON の共通の形（`ndf.contracts.result`）が持つためである。

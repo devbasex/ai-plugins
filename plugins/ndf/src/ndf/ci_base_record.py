@@ -1,0 +1,214 @@
+"""マージ先の確かめの記録: ユニットのブランチごとに 1 ファイルを置き、欄ごとに更新する（#5231 の決定 7）。
+
+保存先は保存先の表の行 `base-check`（メインディレクトリの下）の `<所有者>__<名前>/<ブランチのキー>.json` で、どの worktree から
+読み書きしても同じ位置になる。
+
+| 欄 | 中身 | 書く関数 |
+| --- | --- | --- |
+| 確かめ（`check`） | 比べたマージ先とユニットの SHA の組と、その結果。古い組は書かない | `put_check` |
+| 外（`outside`） | ユニットが触る範囲の外で変えたファイル | `put_outside` |
+| 失敗（`failure`） | SHA の組を得る前の失敗（比べていない組を確かめの欄に書かない） | `put_failure` |
+
+書く側はフォルダのロックを取り、一時ファイルから置き換える。読む側はロックを取らず、フォルダも作らない。
+"""
+
+from __future__ import annotations
+
+import contextlib
+import enum
+import hashlib
+import json
+import os
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any, NamedTuple, Optional
+
+from filelock import FileLock
+from pydantic import TypeAdapter
+
+from ndf.adapters.git import Git, GitError
+from ndf.contracts import limits
+from ndf.core import places
+
+# 書く側のロックを待つ上限（上限の設定の名前）
+LOCK_LIMIT = "base-check.record-lock"
+# ユニットのブランチ名 `<スプリントブランチ>-u<Issue の番号>-<ダイジェスト>` の、スプリントブランチの後ろの区切り
+UNIT_INFIX = "-u"
+
+
+class Outcome(enum.StrEnum):
+    """確かめの結果。`CLEAN`・`CONFLICT` は記録の組に merge-tree を打った結果だけに使う。"""
+
+    CLEAN = "clean"
+    CONFLICT = "conflict"
+    # 組は得たが、確かめに失敗した
+    UNKNOWN = "unknown"
+    # マージ先がユニットの祖先で、マージする必要が無い
+    UP_TO_DATE = "up_to_date"
+
+
+CLEAN, CONFLICT, UNKNOWN, UP_TO_DATE = Outcome
+
+
+class Pair(NamedTuple):
+    """確かめで比べたマージ先とユニットの SHA。"""
+
+    base: str
+    unit: str
+
+
+class CheckField(NamedTuple):
+    at: float
+    pair: Pair
+    result: str
+    files: tuple[str, ...]
+    reason: str
+
+
+class OutsideField(NamedTuple):
+    unit: str
+    files: tuple[str, ...]
+    reason: str
+
+
+class FailField(NamedTuple):
+    at: float
+    reason: str
+
+
+class Record(NamedTuple):
+    branch: str
+    check: Optional[CheckField]
+    outside: Optional[OutsideField]
+    failure: Optional[FailField]
+
+
+EMPTY = Record("", None, None, None)
+_READER = TypeAdapter(Record)
+
+
+def branch_key(branch: str) -> str:
+    """ブランチ名をファイル名にするキー（名前全体の SHA-256 の先頭 16 字）。`a/b` と `a__b` は別のキーになる。"""
+    return hashlib.sha256(branch.encode()).hexdigest()[:16]
+
+
+def _records_dir(cwd: Path, repo: str) -> Path:
+    # GitHub の所有者の名前は `_` を含められないので、`__` で区切れば所有者と名前の組が重ならない
+    return places.resolve("base-check", cwd) / repo.replace("/", "__")
+
+
+def base_record_path(cwd: Path, repo: str, branch: str) -> Path:
+    """リポジトリ `repo`（`<所有者>/<名前>`）のブランチ `branch` の記録のパス。何も作らない。"""
+    return _records_dir(cwd, repo) / f"{branch_key(branch)}.json"
+
+
+def writable_path(cwd: Path, repo: str, branch: str) -> Path:
+    """保存先のフォルダ（無視の行を含む）を用意して `base_record_path` を返す。書く側だけが呼ぶ。"""
+    places.prepare("base-check", cwd)
+    path = base_record_path(cwd, repo, branch)
+    path.parent.mkdir(exist_ok=True)
+    return path
+
+
+def record_branches(cwd: Path, repo: str, prefix: str) -> tuple[str, ...]:
+    """記録のあるブランチのうち、名前が `prefix` で始まるもの。git もネットワークも使わない。"""
+    found = (read_base_record(path).branch for path in sorted(_records_dir(cwd, repo).glob("*.json")))
+    return tuple(branch for branch in found if branch and branch.startswith(prefix))
+
+
+def read_base_record(path: Path) -> Record:
+    """記録を読む。無い・読めない・形が違うときは `EMPTY`（記録は使い捨ての写しで、次の確かめが書き直す）。"""
+    try:
+        return _READER.validate_json(path.read_bytes())
+    except (OSError, ValueError):
+        return EMPTY
+
+
+def _file_lock(path: Path) -> FileLock:
+    return FileLock(str(path.parent / ".lock"), timeout=limits.seconds(LOCK_LIMIT))
+
+
+def _plain(value: Any) -> Any:
+    """NamedTuple を、欄の名前を持つ辞書にする。"""
+    if hasattr(value, "_asdict"):
+        return {name: _plain(item) for name, item in value._asdict().items()}
+    return value
+
+
+def _update(path: Path, change: Callable[[Record], Optional[Record]]) -> bool:
+    """ロックの中で記録を読み、`change` が返した記録に置き換える。None なら書かず偽。
+
+    ロックを待ち切れなければ `filelock.Timeout`、書けなければ `OSError`。
+    """
+    with _file_lock(path):
+        new = change(read_base_record(path))
+        if new is None:
+            return False
+        fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as out:
+                out.write(json.dumps(_plain(new), ensure_ascii=False) + "\n")
+            os.replace(tmp, path)
+        finally:
+            Path(tmp).unlink(missing_ok=True)
+    return True
+
+
+def is_older(g: Git, held: Pair, new: Pair) -> bool:
+    """組 `new` が `held` より古いか。マージ先が違えばマージ先の、同じならユニットの祖先関係で比べる。
+
+    祖先関係を読めなければ古くないとみなす（取得した直後の組なので、書いて困らない）。
+    """
+    if held == new:
+        return False
+    older, newer = (new.base, held.base) if held.base != new.base else (new.unit, held.unit)
+    try:
+        return g.is_ancestor(older, newer)
+    except GitError:  # noqa: NDF401 外部コマンド: SHA が手元に無ければ古くないとして書く
+        return False
+
+
+def put_check(path: Path, branch: str, field: CheckField, g: Git) -> bool:
+    """確かめの欄を書く。記録の組のほうが新しければ書かず偽（遅く終わった古い確かめが新しい結果を消さない）。"""
+
+    def change(rec: Record) -> Optional[Record]:
+        if rec.check is not None and is_older(g, rec.check.pair, field.pair):
+            return None
+        return rec._replace(branch=branch, check=field)
+
+    return _update(path, change)
+
+
+def put_outside(path: Path, branch: str, field: OutsideField) -> None:
+    _update(path, lambda rec: rec._replace(branch=branch, outside=field))
+
+
+def put_failure(path: Path, branch: str, field: FailField) -> None:
+    _update(path, lambda rec: rec._replace(branch=branch, failure=field))
+
+
+def remove_record(cwd: Path, repo: str, branch: str) -> None:
+    """記録を消す。無ければ何もしない。消せなくても上げない（ブランチのクリーンアップを止めない）。"""
+    with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 残った記録は使い捨てで、読む側の判断を壊さない
+        base_record_path(cwd, repo, branch).unlink(missing_ok=True)
+
+
+def outside_files(path: Path) -> tuple[str, ...]:
+    """触る範囲の外のファイル。欄が無ければ空。"""
+    outside = read_base_record(path).outside
+    return outside.files if outside is not None else ()
+
+
+def row_fields(rec: Record) -> dict[str, Any]:
+    """`units wait` の行へ足す `base_check`・`outside`。失敗は、確かめより新しいときだけ `base_check` に載せる。"""
+    check, outside, failure = rec.check, rec.outside, rec.failure
+    base_check: dict[str, Any] = {}
+    if check is not None:
+        base_check = {"result": check.result, "at": check.at, "files": list(check.files), "reason": check.reason}
+    if failure is not None and (check is None or failure.at > check.at):
+        base_check.update(failed_at=failure.at, failed_reason=failure.reason)
+    row: dict[str, Any] = {"base_check": base_check} if base_check else {}
+    if outside is not None:
+        row["outside"] = {"files": list(outside.files), "reason": outside.reason}
+    return row
