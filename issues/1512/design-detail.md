@@ -327,7 +327,7 @@ plugins/ndf/
 | `_reconcile` | `domains/settings/apply.py` | 新設 | `(main: Path, item: Item, log_rows: Sequence[Mapping[str, Any]]) -> Literal["confirmed", "retry", "expired"] \| None` | 前の試行に「書く」行があり「書いた」行が無い項目を、今の中身で照合する |
 | `_log` | `domains/settings/apply.py` | 新設 | `(row: Mapping[str, Any]) -> None` | 適用の記録へ 1 行足す（`launch_records.write_row` を使う） |
 | `settle` | `domains/settings/prepare_decide.py` | 新設 | `(items: Sequence[Item], chosen: set[str] \| None) -> list[Item]` | 回答で選ばれなかった承認の必要な項目を `refused`、回答が無ければ `awaiting`、承認されたか承認の要らない項目を `pending` にする |
-| `apply_exit` | `domains/settings/prepare_decide.py` | 新設 | `(protection: Protection, plan_invalid: bool, failed: bool, no_answer: bool) -> int` | 3・2・1・4 の順に優先して終了コードを返す |
+| `apply_exit` | `domains/settings/prepare_decide.py` | 新設 | `(protection: Protection, plan_invalid: bool, failed: bool, no_answer: bool) -> int` | 3・2・1・10 の順に優先して終了コードを返す |
 | `commit` | `domains/project/cli.py` | 変更 | `(main: Path, planned: write.Plan) -> None`（`_commit` の名前だけを変える） | 記録のディレクトリの確かめと書き出し。`apply` の `project` の項目が使う |
 | `plan_digest` | `domains/project/write.py` | 新設 | `(planned: Plan, main: Path) -> str` | 計画のファイルごとの（メインディレクトリからの相対パス・今の中身・書く中身）の正規の JSON の SHA-256 |
 | `_write` | `domains/project/cli.py` | 変更 | 変えない | `--digest` があれば、ロックの中で作り直した計画の `plan_digest` が合うときだけ書き、合わなければ種類 `refused` で 1。`--dry-run` は `metrics.digest` を出す |
@@ -347,13 +347,13 @@ plugins/ndf/
 | `_log` | 適用の記録を開けない | 書けない・所有者だけの形でない | 開始の行の追記 | 設定を書かずに保護だけを確かめる | 種類 `check_failed` で 1。`metrics.progressed` は偽 | 直して打ち直す |
 | `apply` | 計画が無効 | 無い・捨てた・置き換わった・版が違う | ロックの中の `load_plan` | 設定を書かずに保護だけを確かめる | 種類 `invalid` で 2 | `prepare` から打ち直す |
 | `apply` | ロックを取れない | 別の実行が書いている | `filelock.Timeout` | 設定を書かずに保護だけを確かめる | 1（`ndf project write` と同じ文）。`progressed` は偽 | 打ち直す |
-| `_approved` | 回答の記録が無い | 人が回答しない・回答を記録できない基盤 | 回答の記録を読んだ後 | 承認の要らない項目だけを書く | 4（下の注意を参照） | 次の手順 0 で改めて問う |
+| `_approved` | 回答の記録が無い | 人が回答しない・回答を記録できない基盤 | 回答の記録を読んだ後 | 承認の要らない項目だけを書く | 承認待ち（status `gate`、10）。`prepare` が承認を問うときと同じ | 次の手順 0 で改めて問う |
 | `_write_item` | 前提が変わった | 承認の後に設定・`.gitignore`・測定の入力が変わった | `Write` ごとの読み直し | その項目を `expired` にして次の項目へ進む | 項目の結果に理由。1 | 次の `prepare` が改めて問う |
 | `_write_item` | 書けない | `OSError` | 書き込み | その項目を `pending` のまま止め、残りの項目を書かない | 種類 `check_failed` で 1。書き終えた項目を `items` に出す | 打ち直すと残りから続く |
 | `_write_item` | 既にあるファイルを作る項目 | 承認の後に作られた | `create-file` の読み直し | `expired`（I1） | 1 | 同上 |
 | `apply` | 保護されていない・確かめを終えられない | 質問を待つ間に個人設定が置かれた・git が失敗 | 最後の `probe_protection` | 結果を返す | 3（どの終わり方より優先） | 直し方を示す |
 
-**終了コード 4 は、共通の終了コードの表と食い違う。** 設計書は「承認が必要な項目に回答の記録が無い」を 4 とする。ところが、終了コードの値を持つ唯一の表（`contracts/facts/exit-codes.json`）では、4 は `base_conflict`（ベースブランチと衝突）である。停止理由の表で 4 に写る停止理由も `base_conflict` だけである。結果 JSON の終了コードは停止理由から決まるため、4 を返すには、意味の違う `base_conflict` を使うか、表の外の値を直に渡すしかない。この文書は設計書の値のまま書くが、実装の前に設計書で決め直す必要がある（作業の報告に書く）。
+**回答の記録が無いときは承認待ち（status `gate`、10）で返す。** 共通の終了コードの表（`contracts/facts/exit-codes.json`）で 4 は `base_conflict`（ベースブランチと衝突）で、停止理由の表にも承認待ちへ写る行は無い。`prepare` が承認を問うときの 10 と同じ status `gate` で返せば、表に行を足さずに意味も合う（承認がまだ得られていない）。
 
 ### 並行と排他
 
@@ -396,7 +396,7 @@ plugins/ndf/
 | `_reconcile` | 「書く」の後に止まった項目が書いた後と一致すれば `confirmed` | 書く前のままなら `retry` | どちらでもなければ `expired` |
 | `_log` | 行に token の文字列と回答の原文が入らない | — | 所有者だけの形でない記録には書かない |
 | `settle` | 「どれも書かない」で承認の必要な項目がすべて `refused` | 回答が無ければ `awaiting` | — |
-| `apply_exit` | 3・2・1・4 の優先 | 3 と 4 が同時なら 3 | — |
+| `apply_exit` | 3・2・1・10 の優先 | 3 と 10 が同時なら 3 | — |
 | `plan_digest`・`_write` | `--digest` が合えば書く | `--digest` を省くと今のまま書く | 合わなければ書かずに 1 |
 
 ## 回答の記録（hook `launch-answer` を広げる）
