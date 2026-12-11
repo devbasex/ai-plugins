@@ -41,7 +41,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/domains/relay/env_handoff.py` | 新設 | ソケットを置くディレクトリを決め、待ち受けを作り、環境を 1 回だけ渡す | `bin/env_receive.py`（ファイル） | `Listener`・モジュール | `handoff_dir`・`open_listener`・`Listener.close`・`deliver`・`receiver_path`・`pane_command`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/tmux.py` | 変更 | 所属先のソケットの絶対パスと最小の環境で tmux を打つ | `ndf.testing.slots`・`ndf.contracts.facts`・`env_handoff`（`safe_dir` だけ） | `Tmux`・`Started`・モジュール | `socket_path`・`socket_dir`・`minimal_env`・`attach_command`・`Tmux.on`・`Tmux.kill_marked`・`Tmux.discard`（新設）、`Tmux.__init__`・`Tmux._run`・`Tmux.start`・`Tmux.has`（変更）、`new_session_args`（削除） |
 | `plugins/ndf/src/ndf/domains/relay/hub.py` | 変更 | リクエストしたプロセスのリクエストだけを処理し、ソケットで環境を渡してレーンを起動する | `env_handoff`・`tmux`・`registry`・`session_env`・`account_registry` | `Context`・`Outcome`・モジュール | `lane_server`・`_owner_of`・`_triage`・`_settle_cleanups`・`_run_cleanup`・`_recover_launch`・`_start_verdict`（新設）、`submit`・`drain`・`spawn`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing`（変更） |
-| `plugins/ndf/src/ndf/domains/relay/procinfo.py` | 変更 | レーンのロックを実際に持つプロセスを特定する | — | モジュール | `lock_holder`（新設） |
+| `plugins/ndf/src/ndf/domains/relay/procinfo.py` | 変更 | レーンのロックを実際に持つプロセスを特定する | `registry`（`wrapper.json` を読む）・`identity` | モジュール | `lock_holder`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/registry.py` | 変更 | 登録簿の行の所属先と、起動中・片付け中のマーカーのキーを持つ | — | モジュール | `mark_cleanup`・`clear_cleanup`・`cleanups`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | `ndf relay stop` の個別の停止で、所属先のサーバーを引いてからリクエストする | `hub` | モジュール | `_stop_one`（変更）、`hub_context`（呼ぶ引数を 1 つ足すだけ） |
 | `plugins/ndf/src/ndf/domains/relay/session_env.py` | 変更 | Redmine のキーを外す行を消し、止める変数の一部を定数にする | `facts`・`account_registry` | モジュール | `child_env`・`metered_env`・`tool_env`・`with_launched_ndf`（変更）。定数 `PARTIAL_DROPS`・`SHARED_MARKS`・`RELAY_PIN`（新設） |
@@ -312,7 +312,7 @@ plugins/ndf/
 | `_owner_of` | 同上 | 新設 | `_owner_of(req: Mapping[str, Any]) -> Literal["mine", "other", "gone"]` | リクエストの `owner` が自分か、生きているほかのプロセスか、終わったプロセスか |
 | `_triage` | 同上 | 新設 | `_triage(req: Mapping[str, Any], owner: str, held: set[str], cleaning: Collection[str]) -> Literal["handle", "skip", "refuse"]` | リクエストを処理するか、残すか、断るかを決める（下の判定表） |
 | `_settle_cleanups` | 同上 | 新設 | `_settle_cleanups(ctx: Context, base: Path, entries: dict[str, dict[str, Any]]) -> list[Leftover]` | 下の段階の表のとおりに、完了の記録のあるマーカーを完了の手順で消し、引き継ぐマーカーの担当を自分に確定して、排他の外で回復か片付けを行う対象として返す。排他の中では tmux を打たない |
-| `_recover_launch` | 同上 | 新設 | `_recover_launch(ctx: Context, base: Path, job: Leftover) -> None` | 排他の外で、中断した起動のセッションを一覧で探し、`_start_verdict` で起動を判定する。成功なら排他を取り直し、マーカーが担当を確定した時と同じなら行を確定する。失敗なら、その場で片付けて `settled/<ID>.json` を書く |
+| `_recover_launch` | 同上 | 新設 | `_recover_launch(ctx: Context, base: Path, job: Leftover) -> None` | 排他の外で、中断した起動のセッションを一覧で探し、`_start_verdict` で起動を判定する。失敗なら印を持つセッションを止める。成功でも失敗でも、結果（`started`・`cleaned`・`unconfirmed`）を先に完了の記録として公開してから、排他を待たずに取り直して反映を試みる。取れなければ、次の `drain` が記録を反映する |
 | `_start_verdict` | 同上 | 新設 | `_start_verdict(name: str, seen: registry.StartSeen, has_session: bool) -> Outcome` | 起動の成否の判定。`_confirm` と `_recover_launch` が同じ関数を使う。ラッパーが判定と停止要求の処理を通った（`seen.up`）ときだけ成功にし、錠を持つだけの状態や、起動を断って書いた `stopped` は失敗にする |
 | `_run_cleanup` | 同上 | 新設 | `_run_cleanup(ctx: Context, base: Path, job: Leftover) -> None` | 排他の外で、マーカーの `work_deadline`（担当を確定した時刻 + `Tmux.timeout`）を期限として、受け渡しのソケットのファイルを消し、その期限を渡した `Tmux.discard` でこの起動のセッションを止め、結果を完了の記録に書く |
 | `spawn` | 同上 | 変更 | 変えない | 置き換えでは、tmux のソケットのディレクトリ（`tmux.socket_dir(..., create=True)`）と受け渡しのソケットを用意してから、動いているレーンを止める。成功した行に `tmux_socket` を書く |
@@ -326,26 +326,33 @@ plugins/ndf/
 
 `Context` には `clock: Callable[[], float] = time.time`（期限 D を UNIX 時刻で決める時計。テストで差し替える）を足す。`Outcome` には `leftover: Optional[Leftover] = None` を足し、結果のファイルへ書くときは外す。`Leftover` は `NamedTuple(name: str, request: str, socket: str, handoff: str, started: tmux.Started, mark: str, outcome: Outcome)` とする。`socket` は tmux のソケットのパス、`handoff` は受け渡しのソケットのパスである。`Outside` は、ラッパーが tmux の外で動いていることを表す値（フィールドを持たない）である。
 
-登録簿のレーンの行のマーカー（`pending`）は、起動中・回復中・片付け中の 3 つの段階（`phase` が `launch`・`recover`・`cleanup`）を持つ。どれも、リクエストしたプロセスの PID と起動時刻（`requester`）・担当のプロセスの PID と起動時刻（`owner`）・リクエストの ID・一時の名前・起動の印・期限 D・2 つのソケットのパスを持つ。回復中と片付け中は、担当が排他の外の作業を終えるべき時刻（`work_deadline`。担当を確定した時刻 + `Tmux.timeout`）も持ち、片付け中ではセッションの ID か結果が分からないことも持つ。起動中のマーカーを tmux を打つ前に書くのは、`GO` を送った後で登録を確定する前にリクエストしたプロセスが終わっても、次に排他を取ったプロセスが今回のセッションを印で見つけ、起動を確定するか片付けを続けられるようにするためである。
+登録簿のレーンの行のマーカー（`pending`）は、起動中・回復中・片付け中の 3 つの段階（`phase` が `launch`・`recover`・`cleanup`）を持つ。どれも、リクエストしたプロセスの PID と起動時刻（`requester`）・担当のプロセスの PID と起動時刻（`owner`）・担当を割り当てるたびに作り直す無作為の識別子（`claim`。16 進数 16 桁）・リクエストの ID・一時の名前・起動の印・期限 D・2 つのソケットのパスを持つ。回復中と片付け中は、担当が排他の外の作業を終えるべき時刻（`work_deadline`。担当を確定した時刻 + `Tmux.timeout`）も持ち、片付け中ではセッションの ID か結果が分からないことも持つ。起動中のマーカーを tmux を打つ前に書くのは、`GO` を送った後で登録を確定する前にリクエストしたプロセスが終わっても、次に排他を取ったプロセスが今回のセッションを印で見つけ、起動を確定するか片付けを続けられるようにするためである。
 
-排他の外の作業（回復と片付け）の結果は、プロセスのメモリではなく、完了の記録 `relay/hub/settled/<リクエストの ID>.json` に書く。記録の `result` は次の 3 つのどれかである。担当は記録を書いた後に排他を取り直して反映を試み、取れなければ次の `drain` が反映する。
+排他の外の作業（回復と片付け）の結果は、プロセスのメモリではなく、完了の記録 `relay/hub/settled/<リクエストの ID>.<claim>.json` に書く。記録には、書いた担当の `claim` を入れる。担当を引き継ぐと `claim` が変わるので、期限を過ぎてから再開した旧担当の記録は、今の担当の記録と区別できる。
+
+- 公開: 担当は、記録を書く直前に登録簿を読み（排他は取らない）、マーカーの `claim` が自分のものでなければ書かない。書くときは一時のファイルに書いてから名前を変える
+- 反映: 排他の中で、マーカーの `claim` と同じ `claim` の記録だけを反映する。違う `claim` の記録は反映せずに消す（公開の確かめと反映の間に引き継がれた旧担当の記録である）
+- 担当は記録を書いた後に排他を待たずに取り直して反映を試み、取れなければ次の `drain` が反映する
+
+記録の `result` は次の 3 つのどれかである。
 
 | `result` | 意味 | 反映（完了の手順の 1） |
 | --- | --- | --- |
 | `started` | 回復で、印を持つセッションがレーンの名前で、`_start_verdict` が成功した | `tmux_socket` を書いたレーンの行を保存する。`hub-log.jsonl` に書く |
-| `cleaned` | 印を持つセッションを止めた。または、一覧を取得できて、印を持つセッションが無かった | リクエストしたプロセスが生きていれば結果のファイルを書く。終わっていれば診断を `hub-log.jsonl` に書く |
-| `unconfirmed` | 一覧の取得か `kill_marked` が期限で打ち切られ、セッションが残っているかを確かめられなかった | `cleaned` と同じ書き先に「<名前> の tmux のセッションが残っているかを確かめられなかった。`ndf relay ls` で確かめ、残っていれば `ndf relay stop` で止める」を書く。回復のときは、`tmux_socket` を書いたレーンの行も保存し、残っていても一覧に出て止められるようにする |
+| `cleaned` | 印を持つセッションを止めた。または、一覧を正常に取得できて印を持つセッションが無かった。または、`kill_marked` が「対象が無い」で終わり、停止の前に消えたと確かめた | リクエストしたプロセスが生きていれば結果のファイルを書く。終わっていれば診断を `hub-log.jsonl` に書く |
+| `unconfirmed` | 一覧の取得か `kill_marked` が、期限で打ち切られたか、ほかのエラーで失敗し、セッションが残っているかを確かめられなかった | `cleaned` と同じ書き先に「<名前> の tmux のセッションが残っているかを確かめられなかった。`ndf relay ls` で確かめ、残っていれば `ndf relay stop` で止める」を書く。回復でも通常の片付けでも、起動時のソケットのパスを `tmux_socket` に書いたレーンの行を保存する。`GO` の後に確認が失敗した起動の会話が残っていても、起動時と違う `TMUX_TMPDIR` のシェルから一覧に出て、`ndf relay stop` で止められる |
 
 マーカーの段階ごとに、`_settle_cleanups` と `_triage` は次の表（段階の表）のように扱う。上の行から順に当てはめる。
 
 | 段階 | 完了の記録 | リクエスト元・担当 | `_settle_cleanups` | `_triage`（同じレーンへのリクエスト） |
 | --- | --- | --- | --- | --- |
-| どれでも | ある | どれでも | 完了の手順を行う（担当が生きていても行う） | 残す |
+| どれでも | マーカーと同じ `claim` の記録がある | どれでも | 完了の手順を行う（担当が生きていても行う） | 残す |
+| どれでも | 違う `claim` の記録だけがある | どれでも | その記録を消し、下の行で扱う | 残す |
 | `launch` | 無い | リクエスト元が生きている | 何もしない（そのプロセスが排他を持って起動を進めている） | 残す |
 | `launch` | 無い | リクエスト元が終わっていて、期限 D の前 | 何もしない（環境の受け取りがまだ待っている） | 残す |
-| `launch` | 無い | リクエスト元が終わっていて、期限 D を過ぎた | `phase` を `recover` に、`owner` を自分に、`work_deadline` を今 + `Tmux.timeout` に書き換えて保存し、`_recover_launch` の対象として返す | 残す |
+| `launch` | 無い | リクエスト元が終わっていて、期限 D を過ぎた | `phase` を `recover` に、`owner` を自分に、`claim` を新しい値に、`work_deadline` を今 + `Tmux.timeout` に書き換えて保存し、`_recover_launch` の対象として返す | 残す |
 | `recover`・`cleanup` | 無い | 担当が生きていて、`work_deadline` の前（自分も含む） | 何もしない（担当が排他の外で作業している） | 残す |
-| `recover`・`cleanup` | 無い | 担当が終わった、または `work_deadline` を過ぎた | `owner` を自分に、`work_deadline` を今 + `Tmux.timeout` に書き換えて保存し、`recover` なら `_recover_launch`、`cleanup` なら `_run_cleanup` の対象として返す | 残す |
+| `recover`・`cleanup` | 無い | 担当が終わった、または `work_deadline` を過ぎた | `owner` を自分に、`claim` を新しい値に、`work_deadline` を今 + `Tmux.timeout` に書き換えて保存し、`recover` なら `_recover_launch`、`cleanup` なら `_run_cleanup` の対象として返す | 残す |
 
 担当が生きていても `work_deadline` を過ぎれば引き継ぐのは、担当が別のリクエストを待つなどして生き続けても、回復や片付けが止まったままにならないようにするためである。担当の作業は `work_deadline` までに終わる（tmux の呼び出しの合計が `Tmux.timeout` 1 回分を超えない）ので、過ぎてもまだ記録が無ければ、担当は記録を書かずに終わったか、止まっている。
 
@@ -355,19 +362,19 @@ plugins/ndf/
   - 事後条件: 排他を持つ時間は、リクエスト 1 件ごとに決定 2 の「排他を持つ時間」の (a)〜(c) の和を超えない。片付けは排他の外で行う
   - 副作用: 受付箱・結果・登録簿・`settled/` のファイルの読み書き、tmux（`spawn`・`restart`・`stop` を通して）
 - `_launch`
-  - 事後条件: tmux を打つ前に、起動中のマーカーを登録簿に保存している。返るときには、成功ならマーカーが消えて `tmux_socket` を持つ行が保存され、失敗ならマーカーが残っている（`drain` が片付け中へ書き換え、`owner` を自分に、`work_deadline` を今 + `Tmux.timeout` にする）
+  - 事後条件: tmux を打つ前に、起動中のマーカーを登録簿に保存している。返るときには、成功ならマーカーが消えて `tmux_socket` を持つ行が保存され、失敗ならマーカーが残っている（`drain` が片付け中へ書き換え、`owner` を自分に、`claim` を新しい値に、`work_deadline` を今 + `Tmux.timeout` にする）
 - `_run_cleanup`（排他の外）
   - 事後条件: tmux の呼び出しの合計の待ちは、`work_deadline` まで、つまり `Tmux.timeout` 1 回分を超えない
   - 手順: 受け渡しのソケットのファイルを下の「受け渡しのソケットの片付け」で消す → `Tmux.discard` を `work_deadline` まで打つ → 結果が止めた・対象が無いなら `cleaned`、打ち切られたなら `unconfirmed` の完了の記録を書く → 排他を待たずに取れれば完了の手順を行う
 - `_recover_launch`（排他の外）
-  1. `work_deadline` までの残りの時間で、マーカーのサーバーに `list-sessions -F '#{session_id} #{@ndf_start} #{session_name}'` を 1 回打つ。打ち切られたら、手順 4 へ進み `unconfirmed` とする
+  1. `work_deadline` までの残りの時間で、マーカーのサーバーに `list-sessions -F '#{session_id} #{@ndf_start} #{session_name}'` を 1 回打つ。打ち切られたとき、または終了コードが 0 でないとき（サーバーが無いことを示す `no server running` を除く）は、出力が空でも対象が無いとはみなさず、手順 4 へ進み `unconfirmed` とする。`no server running` は、正常な一覧で対象が無い場合として扱う
   2. `registry.start_seen` を 1 回読み、`_start_verdict(name, seen, <印を持つセッションがレーンの名前である>)` で判定する。`_confirm` と同じ判定なので、錠だけを持つ状態や、ラッパーが起動を断って終わった状態は成功にしない。成功なら `started` とする
-  3. 成功でなければ、印を持つセッションがあればその ID と印で `kill_marked` を残りの時間で打つ。止めたなら `cleaned`、打ち切られたか残りの時間が無くて打てなかったなら `unconfirmed` とする。一覧に印を持つセッションが無ければ、止めるものが無いので `cleaned` とする
+  3. 成功でなければ、印を持つセッションがあればその ID と印で `kill_marked` を残りの時間で打つ。止めたとき、または対象のセッションが無いと tmux が答えたとき（`can't find session`）は `cleaned` とする。打ち切られた・残りの時間が無くて打てなかった・ほかのエラーで失敗したときは `unconfirmed` とする。一覧が正常で印を持つセッションが無ければ、止めるものが無いので `cleaned` とする
   4. 受け渡しのソケットのファイルを、下の「受け渡しのソケットの片付け」で消す。成功でも失敗でも行う
   5. 完了の記録を書き、排他を待たずに取れれば完了の手順を行う。取れなければ、次の `drain` が完了の手順を行う
 - 受け渡しのソケットの片付け（`_run_cleanup`・`_recover_launch`）: 依頼元がプロセスごと終わると、`Listener.close` を通らずにソケットのファイルが残る。マーカーに記録したパスについて、親のディレクトリが `env_receive.safe_dir` の受け渡し用の規則を満たし、ファイルを `lstat` で読んだ結果がソケットの種類で所有者が自分のときだけ消す（`unlink(missing_ok=True)`）。当たらなければ消さずに `hub-log.jsonl` に書く。別のファイルに差し替えられていても消さないためである
 - `_settle_cleanups` の完了の手順（完了の記録があるマーカー。段階によらない）。どこで中断しても、次の `drain` が同じ手順を続きからやり直せる順にする
-  1. 記録の `result` を上の表のとおり反映する。記録のリクエストの ID がマーカーと違えば反映しない
+  1. 記録の `result` を上の表のとおり反映する。記録のリクエストの ID と `claim` がマーカーと違えば反映しない
   2. 登録簿からマーカーを消して保存する（手順 1 の行の保存と同じ 1 回の保存にする）
   3. 完了の記録を消す。マーカーの無い完了の記録は、手順 3 の前に中断した残りなので、手順 3 だけを行う
 
@@ -382,7 +389,7 @@ plugins/ndf/
 | `_run_cleanup`・`_recover_launch` | セッションを止めたかを確かめられない | tmux が応答しない・`work_deadline` を過ぎた | `Tmux.discard`・`list-sessions`・`kill_marked` の `timed_out` | `unconfirmed` の完了の記録を書く（片付けを済ませた `cleaned` とは分ける） | 結果のファイルか `hub-log.jsonl` に、確かめられなかったことと `ndf relay ls`・`ndf relay stop` の案内 | 完了の手順でマーカーを消す。セッションが残っても一覧に出て止められ、同じレーンへの後のリクエストは止まらない |
 | `_settle_cleanups` | 担当が作業を終えていない | 担当のプロセスが終わった・`work_deadline` を過ぎても記録が無い | マーカーの `owner` を `_owner_of` と同じ規則で見る・`work_deadline` と時計の比較 | `owner` と `work_deadline` を書き換え、排他の外で回復か片付けを引き継ぐ | 無し | 何度引き継いでもよい（片付けは印を確かめて止めるので、2 回目は何も止めない） |
 
-設計書の決定に無い扱い: 排他の外の作業の結果を、完了の記録 `relay/hub/settled/<リクエストの ID>.json` で示す。担当が排他を取り直せないまま終わっても、生き続けて別のリクエストを待っていても、次に排他を取ったプロセスが反映できるようにするためである。このファイルにはリクエストの ID・`result`・終わった時刻だけを書き、環境の値は書かない。役目を終えたファイルは、完了の手順の 3 で消す（Value 6）。起動中・回復中のマーカーと `work_deadline` も、設計書の決定 2 に無い扱いで、ここで決める。
+設計書の決定に無い扱い: 排他の外の作業の結果を、完了の記録 `relay/hub/settled/<リクエストの ID>.<claim>.json` で示す。担当が排他を取り直せないまま終わっても、生き続けて別のリクエストを待っていても、次に排他を取ったプロセスが反映できるようにするためである。このファイルにはリクエストの ID・`result`・終わった時刻だけを書き、環境の値は書かない。役目を終えたファイルは、完了の手順の 3 で消す（Value 6）。起動中・回復中のマーカーと `work_deadline` も、設計書の決定 2 に無い扱いで、ここで決める。
 
 ### 分岐の条件と結果
 
@@ -412,7 +419,7 @@ plugins/ndf/
 旧バージョンの行の確かめ方と、ロックも無い未登録のレーンは、設計書の決定 2 を補う扱いで、ここで決める。
 
 - ラッパーとペインの対応: 旧バージョンの行と、登録簿に無くロックがあるレーンは、所属先のパスを記録していない。どちらも、ロックを持つラッパーのプロセスがどのサーバーのペインの中にあるかで所属先を決め、同じ名前のセッションがあるだけでは決めない。対応を確かめられなければ、停止シグナルのファイルも置かず、セッションも止めない
-- ロックを持つプロセスの特定（`procinfo.lock_holder(lock: Path) -> Optional[int]`）: 起動引数（`relay run --name <名前>`）は、同じ名前で別に起動してロックを取れなかったラッパーにも一致するので、プロセスを選ぶ条件に使わない。Linux では `/proc/locks` を 1 回読み、`FLOCK` の `WRITE` の行のうち、ロックのファイルの装置番号と inode が一致する行の PID を返す。一致する行がちょうど 1 つでなければ None。`/proc/locks` の無い OS（macOS）と読めないときも None で、`lane_server` は `precondition` を返す。macOS で登録簿に無いレーンを止めるには、そのレーンを起動した端末で止める（`precondition` の文で案内する）
+- ロックを持つプロセスの特定（`procinfo.lock_holder(directory: Path, name: str) -> Optional[int]`）: 起動引数（`relay run --name <名前>`）は、同じ名前で別に起動してロックを取れなかったラッパーにも一致するので、それだけではプロセスを選ばない。ラッパーは、ロックを取った後にだけ状態のファイル（`wrapper.json`）へ自分の PID を書き、ロックを取れなかったラッパーは書かずに終わる（`wrapper.Wrapper.run`。11.0.0 からどの版も同じ）。そこで、`wrapper.json` の `pid` を候補にし、次の 3 つがそろったときだけロックを持つプロセスとする。(1) ロックが取られている（`identity.lock_held`）。(2) その PID のプロセスが生きていて、起動引数が `relay run` と `--name <名前>` を含む（PID の使い回しを除く）。(3) Linux では、`/proc/locks` の `FLOCK` の `WRITE` の行のうち、ロックのファイルの装置番号と inode が一致する行がちょうど 1 つで、その PID と一致する。macOS では `/proc/locks` が無いので (1)(2) で決める。どれかに当たらなければ None で、`lane_server` は `precondition` を返す
 - 旧バージョンの行: 旧版の登録簿の行は所属先のパスを持たない。異なる `TMUX_TMPDIR` のサーバーにも同じ名前のセッションがありうるので、同じ名前のセッションの存在だけでは、旧レーンがそのサーバーにあるとは言えない。旧ラッパーはペインのコマンドとして動くので、そのサーバーのペインの子孫にあれば、そのサーバーが所属先である。tmux の呼び出しは、`has-session` を `list-panes` に替えるだけで 1 回のままである
 - ロックも無い未登録のレーン: どちらのサーバーにも無ければ、止めるセッションもラッパーも無いので、今の `stop` と同じく「動いていない」とする。`precondition` にすると、`ndf relay stop` が何も動いていないレーンで失敗するためである。両方にあるときは、どちらを止めればよいか分からないので `precondition` とする
 - tmux の外のラッパー: tmux の外で正規に起動した `ndf relay run` は、登録簿に無く、ロックを持ち、どちらのサーバーにもセッションが無い。この場合は、停止シグナルのファイルを置くだけで止まる（今の `_stop_one` の tmux の外の扱い）。別の `TMUX_TMPDIR` のサーバーで動くラッパーと区別するため、ラッパーのプロセスの祖先に tmux があるかを読む
@@ -444,7 +451,7 @@ plugins/ndf/
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
 | `drain` | リクエストの ID・成否・`summary`・原因の種類（今と同じ） | `relay/hub/hub-log.jsonl` | 環境の名前と値 |
-| `_run_cleanup`・`_recover_launch` | リクエストの ID・`result`・終わった時刻 | `relay/hub/settled/<リクエストの ID>.json` | 環境の値 |
+| `_run_cleanup`・`_recover_launch` | リクエストの ID・`claim`・`result`・終わった時刻 | `relay/hub/settled/<リクエストの ID>.<claim>.json` | 環境の値 |
 | `_launch`・`drain` | 登録簿の `pending`（段階、プロセスの PID と起動時刻、リクエストの ID、セッションの ID か一時の名前、起動のマーカー、期限 D、2 つのソケットのパス） | `relay/hub/registry.json` | 環境の値 |
 | `drain`・`_settle_cleanups` | リクエスト元が終わったリクエストの診断（リクエストの ID・種類・レーンの名前・`summary`）と、引き継いで確定した起動 | `relay/hub/hub-log.jsonl` | 環境の値 |
 | `listing` | `attach` のコマンドの文字列（`$PATH` などは展開しない） | `ndf relay ls` の結果の JSON | 環境の値 |
@@ -467,7 +474,9 @@ plugins/ndf/
 | `drain`・`_triage` | 2 つのプロセスのリクエストがあるとき、自分のリクエストだけを処理し、もう一方を残す（受け入れ条件 15） | 残した再起動と同じレーンへの後の停止も残し、再起動の後に処理する。停止を残している間は、停止シグナルのファイルが無い | 終わったプロセスのリクエストを断り、結果のファイルを作らない。名前を決めない起動は後のリクエストを残す理由にしない |
 | `_launch` | 渡した環境に `REDMINE_API_KEY` と `REDMINE_URL` が同じ値で入る（受け入れ条件 2）。tmux を打つ前に起動中のマーカーが登録簿に保存されている | 期限 D を過ぎて読んだ応答には許可を送らない | どこで失敗しても、接続を閉じる → ソケットを消す → この起動のセッションを止める、の順になる。名前でセッションを止めない（受け入れ条件 14） |
 | `_settle_cleanups`・`_recover_launch`（起動の中断） | `GO` を送った後に依頼元が終わった起動を、期限 D の後に、印を持つセッションと `_start_verdict` の成功から `started` として確定する。排他の中では tmux を打たず、一覧の取得の間に別のレーンの依頼が進む | 期限 D の前は何もしない。完了の記録のリクエストの ID がマーカーと違えば反映しない | 印を持つセッションが無いとき・錠だけで `up` が無いとき・ラッパーが起動を断って `stopped` を書いたときは成功にしない。結果のファイルを作らず、`hub-log.jsonl` に書く |
-| `_recover_launch`（結果の分け方） | 一覧を取得できて印を持つセッションが無ければ `cleaned` | `kill_marked` の前に残りの時間が尽きたら打たずに `unconfirmed` | 一覧の取得が打ち切られたら、停止を打たずに `unconfirmed`（`cleaned` にしない）。`unconfirmed` の回復は `tmux_socket` の行を保存する |
+| `_recover_launch`（結果の分け方） | 一覧が正常で印を持つセッションが無い・`no server running`・`kill_marked` が `can't find session` なら `cleaned` | `kill_marked` の前に残りの時間が尽きたら打たずに `unconfirmed` | 一覧の取得が打ち切られた・終了コードが 0 でない（出力が空でも）・`kill_marked` がほかのエラーで失敗したときは `unconfirmed`（`cleaned` にしない） |
+| 完了の記録の `claim` | 今の担当の `claim` の記録だけを反映する | 旧担当が `work_deadline` の後に再開して `unconfirmed` を書いても、新担当の作業中にマーカーは消えない。公開の直前にマーカーの `claim` が変わっていれば、旧担当は記録を書かない | 違う `claim` の記録は反映せずに消す |
+| `unconfirmed` の反映 | 回復でも通常の片付けでも、起動時のソケットのパスを `tmux_socket` に書いた行が保存され、`ndf relay ls` に出る | 再起動の失敗では、前の行の `tmux_socket` を今回のパスに書き換える | 無し |
 | `_start_verdict` | `up` のときだけ成功 | 錠を持つが `up` も `stopped` も無いときは失敗 | `stopped` があれば、その理由で失敗 |
 | `_settle_cleanups`（段階の表） | 段階の表の各行のとおりに扱い、`_triage` はどの段階のマーカーでも同じレーンのリクエストを残す | 担当が生きていても `work_deadline` を過ぎれば引き継ぐ。担当が別のリクエストを待って生き続け、`started` の記録を書いた後に排他を取れなかった場合も、次の `drain` が記録を反映する | `work_deadline` の前で担当が生きていれば引き継がない |
 | `_settle_cleanups`（完了の手順） | `launch`・`recover`・`cleanup` のどの段階でも、完了の記録があれば、反映 → マーカーの削除 → 記録の削除の順に進み、ファイルが残らない。記録は、担当が生きている場合も終わった場合も、引き継ぎより先に処理する | 手順 2 の後で中断した残りの記録を、次の `drain` が消す | 依頼元が終わっていれば結果のファイルを作らず、診断を `hub-log.jsonl` に書く |
@@ -476,8 +485,8 @@ plugins/ndf/
 | `spawn`・`restart` | 置き換えと再起動で、ソケットを作ってから動いているレーンを止める。成功した行に `tmux_socket` がある | 無し | 待ち受けを作れなければ、動いているレーンを止めずに `precondition` |
 | `drain`（排他） | 失敗したら、排他の中でマーカーを書いてから排他を放し、排他の外で片付け、次の `drain` でマーカーを消す | 排他を持つ時間が (a)〜(c) の和を超えない | 片付けの間に別のレーンのリクエストが進む。マーカーを書いたプロセスが終われば、次のプロセスが引き継ぐ |
 | `lane_server`・`stop` | 所属先の分かる行は 1 回だけ `has-session` を打つ。停止シグナルのファイルは、`stop` の処理が来て所属先を確かめた後に置く。tmux の外のラッパー（`Outside`）では、停止シグナルのファイルだけを置く | ロックの無い未登録のレーンがどちらにも無ければ None。旧バージョンの行で、同じ名前のセッションがあっても旧ラッパーがそのペインの中に無ければ `precondition` | 上の判定表の `precondition` の行で、何も止めず、停止シグナルのファイルも置かない |
-| `lane_server`（ロックを持つプロセス） | 偽の `/proc/locks` でロックを持つプロセスがペインの中にあれば、そのサーバー。同じ名前のセッションが両方にあっても、その側だけを止める | 同じ起動引数のラッパーが 2 つあり、ロックを取れなかった方だけが別のサーバーのペインにいるとき、ロックを持つ側に決まる | ロックを持つ行が無い・2 つある・`/proc/locks` が無いときは `precondition` で、停止シグナルのファイルも置かない |
-| `procinfo.lock_holder` | 装置番号と inode の一致する `FLOCK` の `WRITE` の行の PID を返す | 別のファイルのロックの行は数えない | 一致する行がちょうど 1 つでなければ None |
+| `lane_server`（ロックを持つプロセス） | 偽の `/proc/locks` でロックを持つプロセスがペインの中にあれば、そのサーバー。同じ名前のセッションが両方にあっても、その側だけを止める | 同じ起動引数のラッパーが 2 つあり、ロックを取れなかった方だけが別のサーバーのペインにいるとき、ロックを持つ側に決まる | ロックを持つプロセスを特定できないときは `precondition` で、停止シグナルのファイルも置かない |
+| `procinfo.lock_holder` | `wrapper.json` の `pid` が生きていて起動引数が一致し、ロックが取られていれば、その PID を返す。Linux では `/proc/locks` の行とも一致する | macOS（`/proc/locks` が無い）でも、`wrapper.json` の PID で決まる。別のファイルのロックの行は数えない | PID が終わっている・起動引数が違う・ロックが取られていない・Linux で `/proc/locks` の PID と違うときは None |
 | `listing` | 行ごとに `attach` があり、所属先のソケットを指す | 所属先が分からない行は None | 無し |
 | `spawn_env` | リクエスト元の `REDMINE_API_KEY` が同じ値で入る | 無し | 無し |
 
@@ -627,16 +636,24 @@ plugins/ndf/
 
 分け方の理由: 決定 3 のとおり、許可リストは本番のブランチの設定からだけ読む。さらに、許可リストの資格情報を渡すのは、手順のコマンドの定義と、手順が実行するコードの両方が本番の承認済みのコミットに固定されている場合だけにする。変数の名前だけを本番から読んでも、承認の前の内容を実行する経路に渡せば、その内容のコードが資格情報を受け取るためである。
 
-経路ごとの扱いは次の表のとおりである。`--prs` はこれまでも、手順を本番の先頭のコミットを取り出した一時の作業場所で流し、手順が書いた差分だけを組み立ての作業場所へ 3-way で当てている（`trusted_steps.write_pulled`）。この設計では、本番と起点が違う方式（`units`・`base`）でも、本番の `env_allow` が空でなければ同じ仕組みで手順を流す。`--prs` は `trunk` の方式でしか使えない（`branch_strategy.bundle_unsupported`）ので、`units`・`base` の利用者に `--prs` への移行を求めずに済む。
+経路ごとの扱いは次の表のとおりである。`--prs` と `trunk` は、これまでも本番のコミットで手順を流しているので、許可リストを渡す。本番と起点が違う方式（`units`・`base`）は、承認の前の内容で手順を流すので、許可リストを渡さない。
 
 | 組み立ての経路 | 手順を流す場所と、手順の定義を読むコミット | 許可リストを読む設定 | 手順に渡す許可リスト | 増える git の起動 |
 | --- | --- | --- | --- | --- |
 | PR を入れて組む（`--prs`） | 固定した本番の先頭 `run.pulled.production` の一時の作業場所（今と同じ） | `load_at(repo_git, run.pulled.production)` で今も読んでいる設定（`run.decl`）の中身 | 読んだ許可リスト | 無し |
 | PR を入れずに組む、本番から組む方式（`trunk`） | `_span` が解決した本番の SHA の作業場所（今と同じ）。設定もその作業場所から読む | 今も `_write` が作業場所から読んでいる設定の中身 | 読んだ許可リスト | 無し |
-| 本番と起点が違う方式（`release_branch` の `units`・`merge_base_branch` の `base`）で、作業場所の設定にその段階の手順がある | 本番の許可リストが空でなければ、`--prs` と同じく本番のコミットの一時の作業場所（`write_pulled`）。空なら、今と同じく組み立ての作業場所 | 本番のコミットの設定（`load_at`）の中身。本番のコミットは、`units` では固定済みの `pins.production`、`base` では `_span` が取得した本番の ref を 1 回だけ解決した SHA | 本番の作業場所で流すときだけ、読んだ許可リスト。組み立ての作業場所で流すときは空 | `load_at` の 1 回。`base` は本番の SHA の解決の 1 回も |
-| 同上で、その段階の手順が無い | 手順を流さない | 読まない | — | 無し |
+| 本番と起点が違う方式（`release_branch` の `units`・`merge_base_branch` の `base`） | 組み立ての作業場所（今と同じ。承認の前の内容） | 読まない | 空（列 `test_command` が真の変数だけ）。`problem` に下の移行の案内を書く | 無し |
 
-`units`・`base` で本番の作業場所で流すときは、`--prs` と同じく、手順の定義は本番のコミットのものになり、組み立ての作業場所の手順の変更はマージされるまで使われない。手順が書いた差分を当てられなければ、`write_pulled` の今の `AssembleError` で止まり、「スプリントの変更を本番へ先にマージしてから組む」と案内する。この表の外の経路を足すときも、手順のコマンドと実行するコードが本番の承認済みのコミットに固定されていなければ、空の許可リストを渡す。
+`units`・`base` の手順を本番のコミットの一時の作業場所で流す案は採らない。手順がスプリントで変わったファイル（バージョン・変更履歴・生成物など）を読んで出力を作る場合、本番の内容から作った出力の差分が衝突せずに当たり、スプリントの変更が抜けた成果物が黙ってリリースに入るためである。加えて、一時の作業場所の追加と削除で git の起動が組み立て 1 回につき少なくとも 2 回増え、手順の有無を組み立ての作業場所と本番のどちらの設定で決めるかも食い違う。
+
+`units`・`base` で資格情報が要るプロジェクトの移行の案内（`problem` の文と `release-steps.md` に書く）は次の 2 つである。
+
+- リリース方式を `trunk` にする。`trunk` では手順を本番のコミットで流すので、`env_allow` の資格情報が渡る。スプリントの PR を入れて組むときは `--prs` を使う（`--prs` は `trunk` でだけ使える。`branch_strategy.bundle_unsupported`）
+- 資格情報を使う処理（パッケージの公開など）を、リリースの手順から、版上げの PR が本番へマージされた後に本番のコミットで動く処理（CI のワークフローなど）へ移す。リリースの手順には、資格情報の要らない生成と更新だけを残す
+
+この表の外の経路を足すときも、手順のコマンドと実行するコードが本番の承認済みのコミットに固定されていなければ、空の許可リストを渡す。
+
+資格情報を渡した手順が書いたファイルは、適用・コミット・送信の前に、許可した変数の空でない値を含まないかを確かめる（`require_clean_outputs`）。含んでいれば、値を出さずに止める。手順の標準エラーを伏せても、手順が `writes` に宣言した生成ファイルに値を書けば、差分としてリリースブランチと PR に載るためである。確かめるのは、`--prs` では本番の作業場所で作った差分（`_pulled_steps` が返すパッチ）を当てる前、`trunk` では `_write` が手順を流した後で `_commit` の前の、手順の `writes` のファイルである。
 
 1 回のリリースの中で、どの手順にも同じ許可リストを渡すため、許可リストは組み立ての起点を固定する所で 1 回だけ作り、手順を流す関数へ引数で渡す。読む処理（`release_env_allow`）・絞る処理（`step_env`）・失敗の文を作る処理（`run_step`）を分けるのは、それぞれを git と子のプロセスなしでテストするためである。
 
@@ -647,10 +664,12 @@ plugins/ndf/
 | `release_env_allow` | `domains/release/ndf_settings.py` | 新設 | `release_env_allow(settings: NdfSettings) -> EnvAllow` | 本番のコミットから読んだ設定の中身（`settings.raw`）から、キー `env_allow` だけを読む。git もファイルも読まない。形が違う要素は除き、キーが無ければ空 |
 | `step_env` | 同上 | 変更 | `step_env(environ: Mapping[str, str], allow: Sequence[str]) -> dict[str, str]` | 列 `test_command` が真の変数と、`allow` に名前が完全一致する変数だけを返す。GitHub の認証の値（`github.TOKEN_ENV`）と `GIT_CONFIG_*` は、`allow` に載っていても返さない |
 | `run_step` | 同上 | 変更 | `run_step(root: Path, step: Step, version: str, allow: EnvAllow) -> None` | `step_env(os.environ, allow.names)` の環境で手順を流す。失敗したら、標準エラーを伏せてから末尾を切り詰めて `StepFailed` の文に入れる。`allow.problem` があれば、その文も足す |
-| `Trusted` | `domains/release/trusted_steps.py` | 変更 | フィールド `env_allow: EnvAllow` を足す | 本番のコミットの一時の作業場所で手順を流すときに、そのコミットの設定から読んだ許可リストを持つ |
+| `Trusted` | `domains/release/trusted_steps.py` | 変更 | フィールド `env_allow: EnvAllow` を足す | `--prs` で本番のコミットの一時の作業場所で手順を流すときに、そのコミットの設定（`run.decl`）から読んだ許可リストを持つ |
 | `run_steps` | 同上 | 変更 | `run_steps(root: Path, decl: NdfSettings, facts: Facts, allow: EnvAllow) -> set[str]` | 各手順に同じ `allow` を渡す |
-| `steps_route` | `domains/release/assemble.py` | 新設 | `steps_route(kind: SpanKind, work_decl: NdfSettings, prod: Callable[[], tuple[str, NdfSettings]], channel: str) -> Union[Trusted, EnvAllow, None]` | 上の表で、手順を流す場所と許可リストを決める。本番の作業場所で流すなら `Trusted`、組み立ての作業場所で流すならそこへ渡す `EnvAllow`、手順が無ければ None。`prod` は本番の SHA と設定を返す関数で、`units`・`base` で手順があるときだけ 1 回呼ぶ |
-| リリースの組み立て（`assemble.py` の `Trusted` を作る所と `_write`） | `domains/release/assemble.py` | 変更 | `_write` に `allow: EnvAllow` を足す | `steps_route` の結果で、`write_pulled` か `_write` を呼ぶ。ref は `base` の 1 回を除いて解決し直さず、固定済みの SHA（`_span` の SHA・`pins.production`・`run.pulled.production`）を引き継ぐ |
+| `require_clean_outputs` | `domains/release/trusted_steps.py` | 新設 | `require_clean_outputs(outputs: Mapping[str, bytes], allow: EnvAllow, environ: Mapping[str, str]) -> None` | 手順が書いたファイル（パスと中身）に、`allow.names` の変数の空でない値が含まれていれば `AssembleError`。文には、パスと変数の名前だけを書き、値は書かない。`allow.names` が空なら何もしない |
+| `steps_allow` | `domains/release/assemble.py` | 新設 | `steps_allow(kind: SpanKind, prod_decl: Optional[NdfSettings]) -> EnvAllow` | 上の表で経路ごとの許可リストを決める。`--prs` と `trunk` では、すでに本番のコミットから読んだ設定を渡し、`release_env_allow` で取り出す。`units`・`base` では設定を受け取らず、空と移行の案内の `problem` を返す |
+| リリースの組み立て（`assemble.py` の `Trusted` を作る所と `_write`） | `domains/release/assemble.py` | 変更 | `_write` に `allow: EnvAllow` を足す | `steps_allow` の結果を渡す。手順を流す場所は今と同じで、git の起動も増えない。`trunk` では、手順の後で `_commit` の前に `require_clean_outputs` を呼ぶ |
+| `write_pulled` | `domains/release/trusted_steps.py` | 変更 | 変えない | `_pulled_steps` のパッチを当てる前に、パッチが変えるファイルの中身で `require_clean_outputs` を呼ぶ |
 
 `EnvAllow` は `NamedTuple(names: tuple[str, ...], problem: Optional[str])` とする。`problem` は、本番の設定を読めなかったときの理由と直し方である。
 
@@ -659,7 +678,7 @@ plugins/ndf/
 `release_env_allow` が git を呼ばない理由: 許可リストは、組み立てがすでに本番のコミットから読んでいる設定の中に入っている。`--prs` は `load_at(repo_git, run.pulled.production)` で、`trunk` は本番の作業場所のファイルで、同じ `.ndf/release.json` を読んでいる。別に `git show` で読み直すと、組み立て 1 回につき git の起動が 1 回増えるだけで、中身は同じである。読み直しを比べた結果、同じ読み込みの結果から、手順の定義と許可リストを別々の関数で取り出す形にした。資格情報を許可できない境界は、次の 2 つで保つ。
 
 - `NdfSettings` には `env_allow` のフィールドを持たせず、`release_env_allow` だけが `raw` から読む。手順の設定は承認の前のブランチから読むことがある（`load`）ので、そこから許可リストを読ませない
-- `release_env_allow` を呼ぶのは `steps_route` だけで、渡す設定は本番のコミットから読んだもの（上の表の「許可リストを読む設定」の列）に限る。組み立ての作業場所が本番でない方式（`units`・`base`）では、作業場所の設定を渡さない
+- `release_env_allow` を呼ぶのは `steps_allow` だけで、渡す設定は本番のコミットから読んだもの（上の表の「許可リストを読む設定」の列）に限る。組み立ての作業場所が本番でない方式（`units`・`base`）では、設定を受け取らない
 
 `refs/remotes/<remote>/HEAD` は使わない。リモートの HEAD を持たない checkout でも読め、別の worktree の取得で ref が進んでも、組み立ての起点と同じ版の許可リストになる。
 
@@ -670,8 +689,8 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `steps_route` | `base` で本番の ref をコミットへ解決できない・本番のコミットの設定を読めない | リモート追跡の ref が無い・ファイルが JSON でない | `prod` の `GitError`・設定の読み込みの例外 | 既定値で続ける（組み立ての作業場所で、空の許可リストで流す。`problem` に理由を書く） | 手順が失敗すれば、`StepFailed` の文に「リリース専用の許可リストを読めない: <理由>（本番のブランチを取得し直すか、本番の .ndf/release.json を直す）」を足す | 直してもう一度打つ |
-| `steps_route`・`write_pulled` | 本番の作業場所で流した手順の差分を、組み立ての作業場所へ当てられない | スプリントの変更と手順が書いたファイルが重なる | `git apply --3way` の `GitError` | 止める（今の `AssembleError`） | 「設定の手順が書いたファイルを、入れたスプリントの変更と合わせられない（本番へ先にマージしてから組む）」と終了コード 1 | マージしてからもう一度打つ |
+| `steps_allow`・`run_step` | `units`・`base` の手順が資格情報を要して失敗した | 承認の前の内容で流す手順には許可リストを渡さない | `StepFailed` | 止める | `StepFailed` の文に、`units`・`base` では資格情報を渡さないことと、上の移行の 2 つの案を足す | リリース方式を `trunk` にするか、資格情報を使う処理をマージ後の CI へ移してから打ち直す |
+| `require_clean_outputs` | 手順が書いたファイルに、許可した資格情報の値がある | 手順が生成ファイルへ値を書いた | 中身の部分一致 | 止める（`AssembleError`。適用・コミット・送信の前） | 「設定の手順 <名前> が書いた <パス> に、許可した変数 <変数の名前> の値が含まれる（手順が資格情報をファイルへ書かないようにする）」と終了コード 1。値は出さない | 手順を直して打ち直す。リリースブランチは送られていない |
 | `release_env_allow` | 許可リストが無い | 本番の設定にキー `env_allow` が無い・ファイルが無い | キーの有無 | 既定値で続ける（空。列 `test_command` が真の変数だけを渡す） | 手順が失敗すれば、`StepFailed` の文に「本番の .ndf/release.json の env_allow に名前を足す」を足す | 本番のブランチに `env_allow` を足してもう一度打つ |
 | `release_env_allow` | 値の形が違う | `env_allow` が配列でない・名前の形（`^[A-Za-z_][A-Za-z0-9_]*$`）に合わない要素・`*` を含む要素 | 型と形の確かめ | 既定値で続ける（形の違う要素を除く） | 無し（スキーマの検査が本番のブランチへのマージの前に止める） | 同上 |
 | `run_step` | 手順が失敗した | 終了コードが 0 でない | `returncode` | `StepFailed` | 伏せた後の標準エラーの末尾（今と同じ 500 文字） | 今と同じ |
@@ -682,7 +701,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `release_env_allow` | `core/route/lint.py` の `default_branch_env_allow` | `grep -rn 'def default_branch_env_allow' plugins/ndf/src/ndf` | 使えない。読むファイルとキー（`.ndf/project.json` の `test.env_allow`）が違い、`refs/remotes/<remote>/HEAD` を辿る。リリースは固定したコミットの設定から読む |
 | `release_env_allow` の読み込み | `ndf_settings.load_at`（`--prs` で本番の設定を読む）と `ndf_settings.load`（作業場所の設定を読む） | `grep -n 'def load_at\|def load' plugins/ndf/src/ndf/domains/release/ndf_settings.py` | 使う。読んだ結果の `raw` から取り出し、git を呼び直さない |
-| `steps_route` の本番の作業場所 | `trusted_steps.write_pulled`（`--prs` の手順を本番のコミットで流し、差分を当てる） | `grep -n 'def write_pulled' plugins/ndf/src/ndf/domains/release/trusted_steps.py` | 使う。`units`・`base` でも同じ関数を呼ぶ |
+| `require_clean_outputs` の照合 | `run_log.redact_output`（文の中の秘密を伏せる） | `grep -n 'def redact_output' plugins/ndf/src/ndf/adapters/run_log.py` | 使わない。伏せるのではなく、値があれば止める。照合はバイト列の部分一致で、値の UTF-8 を探す |
 | `step_env` の絞り込み | `testing.slots.allowed_env` | `grep -n 'def allowed_env' plugins/ndf/src/ndf/testing/slots.py` | 使わない。`allowed_env` は `allow` の `*` を前方一致として扱い、GitHub の認証の値と `GIT_CONFIG_*` を除かない。リリースの許可リストは完全一致だけにし、強制の除外を保つ。列 `test_command` が真の名前は `facts.ids("env", test_command=True)` で同じく読む |
 | `run_step` の伏せ字 | `run_log.redact_output` | `grep -n 'def redact_output' plugins/ndf/src/ndf/adapters/run_log.py` | 使う。加えて、許可した変数の値を伏せる。`redact_output` は名前が秘密の形の変数の値しか伏せないので、名前が秘密の形に当たらない資格情報を許可したときも伏せるためである |
 
@@ -695,7 +714,8 @@ plugins/ndf/
 | `step_env`・`run_step` | 列 `test_command` が真の変数と、許可リストの変数だけが渡る | 許可リストが空なら、列 `test_command` が真の変数だけ | `REDMINE_API_KEY`・表に無い資格情報・`test.env_allow` だけに載せた変数が渡らない。`NPM_*` のような `*` の名前は何も許さない。`GH_TOKEN` と `GIT_CONFIG_COUNT` は許可リストに載せても渡らない |
 | `run_step`（失敗の文） | 許可した変数の値を標準エラーに出して失敗すると、`StepFailed` の文に値が無い | 値が 500 文字の切れ目にまたがっても、断片が残らない | 許可リストを読めなかったときは、理由と直し方が文に足される |
 | `release_env_allow` | 渡した設定の `raw` の値を返し、git を呼ばない | 無し | キーが無いときは空 |
-| `run_steps`・`steps_route`・リリースの組み立て | `trunk` と `--prs` で、手順が 3 つあっても git の起動は今と同じ数で、どの手順にも同じ許可リストが渡る。`units`・`base` で本番の `env_allow` が空でなければ、手順は本番のコミットの一時の作業場所で流れ、`NPM_TOKEN` が渡る | リリースの途中でリモート追跡の ref を動かしても、組み立ての起点の SHA の許可リストが渡る。`units`・`base` で本番の `env_allow` が空なら、今と同じく組み立ての作業場所で流れる | `units`・`base` の組み立ての作業場所（承認の前の内容）で流す手順には、本番の `env_allow` の変数が渡らない。作業場所の `.ndf/release.json` の `env_allow` は読まない。手順が無ければ本番の設定を読まない |
+| `run_steps`・`steps_allow`・リリースの組み立て | `trunk` と `--prs` で、手順が 3 つあっても git の起動は今と同じ数で、どの手順にも同じ許可リストが渡る | リリースの途中でリモート追跡の ref を動かしても、組み立ての起点の SHA の許可リストが渡る | `units`・`base` の手順には、本番の `env_allow` の変数が渡らず、git の起動も増えない。資格情報が要って失敗したときは、移行の 2 つの案が文に出る。作業場所の `.ndf/release.json` の `env_allow` は読まない |
+| `require_clean_outputs` | 許可した値を含まない出力は通る | `allow.names` が空なら照合しない | `trunk` で手順が `writes` のファイルへ許可した値を書くと、`_commit` の前に `AssembleError` で止まり、文に値が無い。`--prs` ではパッチを当てる前に止まる |
 | ラウンドテストと静的解析 | リリース専用の `env_allow` に載せた変数が、cross-review のラウンドテストのコマンドと push の前の静的解析の suite に渡らない | 無し | 無し |
 
 ## 手順書（`issue-trackers.md`・`relay.md`・`relay-background.md`・`release-steps.md`）
@@ -708,4 +728,4 @@ plugins/ndf/
 | --- | --- | --- |
 | `skills/development-workflow/references/issue-trackers.md` | 「ラッパーを通さずに会話を始める」と「次のプロセスは API キーを持たない」を、「キーを入れたシェルから始めれば、ラッパーの会話・レーン・作業を任せた AI でもチケットを読み書きできる」に書き直す。キーがあっても、書き込んでよいのは共通原則 C8 を満たすときだけだと書く | 1 |
 | `skills/development-workflow/references/relay.md`・`relay-background.md` | 接続と承認待ちの案内を、`ndf relay ls` の各行の `attach` を打つ形に書き直す。自分で `tmux attach` を打つと端末の環境がサーバーへ送られることを書く | 2 |
-| `skills/release/references/release-steps.md` | リリースの手順に資格情報が必要なときは、既定ブランチの `.ndf/release.json` の `env_allow` に名前を足すこと、`test.env_allow` には足さないこと、資格情報が渡るのは `--prs` と `trunk` の組み立てだけであることを書く | 3 |
+| `skills/release/references/release-steps.md` | リリースの手順に資格情報が必要なときは、既定ブランチの `.ndf/release.json` の `env_allow` に名前を足すこと、`test.env_allow` には足さないこと、資格情報が渡るのは `--prs` と `trunk` の組み立てだけであることと、`units`・`base` で資格情報が要るときの移行の 2 つの案（リリース方式を `trunk` にする・資格情報を使う処理をマージ後の CI へ移す）を書く | 3 |
