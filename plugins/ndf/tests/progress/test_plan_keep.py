@@ -426,6 +426,8 @@ class _Kit:
         self.entry = installed or tmp_path / "own" / "bin" / "ndf"
         self.probes = list(probes)
         self.told = False
+        # 実行記録で状態が `ERROR` の実行の ID（`Ports.failed_runs` が返す）
+        self.failed = [keep.plan_run.workflow_id("p6")]
         self.clock_now = 0.0
 
     def ports(self):
@@ -447,6 +449,7 @@ class _Kit:
             probe=probe,
             open_run_down=lambda where, plan, body, reason: (self.downs.append(body), self.reasons.append(reason)),
             run_down_told=lambda where, plan: self.told,
+            failed_runs=lambda root, plan: self.failed,
             replace=lambda entry, argv: self.replaced.append((entry, argv, os.get_inheritable(int(argv[-1])))),
             sleep=self.sleeps.append,
             clock=lambda: self.clock_now,
@@ -537,11 +540,13 @@ def test_a_format_difference_already_told_is_not_told_again(kit, tmp_path):
 FAKE_SECRETS = ("ghp_" + "Q" * 36, "https://user:" + "pw" * 6 + "@example.com/x", "Alnum_" + "Z9" * 10)
 PLAN = "p6"
 WORKFLOW = keep.plan_run.workflow_id(PLAN, 2)
-KNOWN = keep_decide.Known(steps=frozenset({"deliver", "launch_lane"}), errors=frozenset({"AttributeError"}))
+KNOWN = keep_decide.Known(steps=frozenset({"deliver", "launch_lane"}), errors=frozenset({"AttributeError"}), runs=frozenset({WORKFLOW}))
+# 計画に保存したリクエストとそのレーン
+OWNERS = {"req-1": "a", "req-2": "b"}
 
 
 def _notice(cause, code, failure, known):
-    return keep_decide.notice_of(PLAN, cause, code, failure, known, keep.plan_run.workflow_id(PLAN))
+    return keep_decide.notice_of(PLAN, cause, code, failure, known)
 
 
 def _failure(step="launch_lane", error_type="AttributeError", workflow=WORKFLOW, rerun=False, **extra):
@@ -607,8 +612,13 @@ def test_5550_unknown_step_and_error_type_are_not_carried():
     assert "step" not in items and items["error"]["type"] == "unknown" and "nope" not in reason
 
 
-def test_5550_a_workflow_that_is_not_of_this_plan_turns_the_cause_into_other():
-    reason, items = _notice("workflow_failed", 1, _failure(workflow="other-run"), KNOWN)
+@pytest.mark.parametrize(
+    "workflow",
+    ["other-run", keep.plan_run.workflow_id(PLAN), keep.plan_run.workflow_id(PLAN, 3), keep.plan_run.workflow_id(PLAN) + "-123456789"],
+)
+def test_5550_a_workflow_that_is_not_a_failed_run_of_the_record_turns_the_cause_into_other(workflow):
+    # この計画の ID の形をしていても、実行記録で失敗した実行でなければ載せない（数字だけの資格情報が紛れても漏らさない）
+    reason, items = _notice("workflow_failed", 1, _failure(workflow=workflow), KNOWN)
     assert items == {} and reason == "終了コード 1（見守りプロセスの子が異常に終わった）"
 
 
@@ -625,7 +635,7 @@ def test_5550_secrets_in_the_identifiers_of_a_failure_never_reach_the_notice(sec
     else:
         failure[field] = secret
     reason, items = _notice("workflow_failed", 1, failure, KNOWN)
-    kept = keep_decide.requests_in(items.get("requests"), {"req-1"}, {"a"})
+    kept = keep_decide.requests_in(items.get("requests"), OWNERS)
     assert secret not in json.dumps([reason, {**items, "requests": kept}], ensure_ascii=False)
 
 
@@ -635,20 +645,24 @@ def test_5550_identifiers_that_are_not_strings_are_not_resolved(value):
     failure["step"], failure["error"]["type"], failure["error"]["summary"] = value, value, value
     reason, items = _notice("workflow_failed", 1, failure, KNOWN)
     assert "step" not in items and items["error"] == {"type": "unknown", "summary": keep_decide.NO_SUMMARY}
-    assert "requests" not in items and keep_decide.requests_in(failure["requests"], {"req-1"}, {"a"}) == []
+    assert "requests" not in items and keep_decide.requests_in(failure["requests"], OWNERS) is None
 
 
-def test_5550_only_requests_of_the_plan_and_its_lanes_are_kept():
-    got = [{"request": "req-1", "lane": "a"}, {"request": "req-9", "lane": "a"}, {"request": "req-1", "lane": "z"}, "bad"]
-    assert keep_decide.requests_in(got, {"req-1"}, {"a"}) == [{"request": "req-1", "lane": "a"}]
-    assert keep_decide.requests_in(None, {"req-1"}, {"a"}) is None
+def test_5550_requests_are_kept_only_when_every_pair_matches_the_stored_lane():
+    both = [{"request": "req-1", "lane": "a"}, {"request": "req-2", "lane": "b"}]
+    assert keep_decide.requests_in(both, OWNERS) == both
+    assert keep_decide.requests_in([], OWNERS) == []
+    # 実在するリクエストに別の実在するレーンを組んだ一覧・計画に無いリクエストを含む一覧からは、受け取りを判断できない
+    for bad in ([{"request": "req-1", "lane": "b"}], [*both, {"request": "req-9", "lane": "a"}], [*both, "bad"]):
+        assert keep_decide.requests_in(bad, OWNERS) is None
+    assert keep_decide.requests_in(None, OWNERS) is None
 
 
-def test_5550_attempt_of_is_the_inverse_of_workflow_id():
-    base = keep.plan_run.workflow_id(PLAN)
-    assert [keep_decide.attempt_of(base, keep.plan_run.workflow_id(PLAN, n)) for n in (1, 2, 12)] == [1, 2, 12]
-    for bad in ("", "x", base + "-0", base + "-1", base + "-x", base + "-2a", keep.plan_run.workflow_id("p7", 2)):
-        assert keep_decide.attempt_of(base, bad) is None
+def test_5550_requests_that_do_not_match_ask_to_read_the_pending_deliveries_again():
+    body = {"reason": "理由", "requests": [{"request": "req-1", "lane": "b"}]}
+    got, note = keep_decide.checked_requests(PLAN, body, OWNERS)
+    assert got["requests"] is None and note == keep_decide.CHECK_REQUESTS.format(plan=PLAN) and note in got["reason"]
+    assert keep_decide.checked_requests(PLAN, {"requests": None}, OWNERS) == ({"requests": None}, None)
 
 
 def _stopped(kind, failure=None, summary="止まった"):
@@ -667,6 +681,14 @@ def test_5550_the_keeper_gives_up_on_a_workflow_failed_child_at_once_and_tells_t
     assert down["command"] == f"ndf lanes start --resume {PLAN}" and down["error"]["type"] == "AttributeError"
     text = json.dumps([down, fake.reasons, got], ensure_ascii=False)
     assert all(s not in text for s in FAKE_SECRETS)
+
+
+def test_5550_the_keeper_tells_other_when_the_workflow_is_not_a_failed_run_of_the_record(kit):
+    where, make = kit
+    fake = make([_Child([1], _stopped("workflow_failed", _failure(workflow=keep.plan_run.workflow_id(PLAN, 2))))])
+    keep.run(where, PLAN, fake.ports())
+    (down,) = fake.downs
+    assert down["cause"] == "other" and "workflow" not in down and "command" not in down
 
 
 def test_5550_the_keeper_restarts_a_store_busy_child_and_tells_the_congestion(kit):
@@ -692,7 +714,7 @@ def test_5550_an_old_child_summary_never_reaches_the_notice_or_the_run_log(kit, 
     assert FAKE_SECRETS[0] not in text and FAKE_SECRETS[0] not in "\n".join(notes)
 
 
-def test_5550_the_notice_keeps_only_requests_of_the_plan(root, tmp_path):
+def test_5550_the_notice_keeps_requests_only_when_they_match_the_stored_pairs(root, tmp_path):
     from ndf.progress import lane, store
     from ndf.progress import plan as table
     from plan_decls import REPO
@@ -706,9 +728,12 @@ def test_5550_the_notice_keeps_only_requests_of_the_plan(root, tmp_path):
     where = keep.plan_run.Where(root, url, REPO, tmp_path)
     plan_name = _doc(_decl("a", [[1]]))["name"]
     asked = [{"request": key, "lane": "a"}, {"request": FAKE_SECRETS[2], "lane": "a"}, {"request": key, "lane": "zz"}]
-    body = {"kind": keep_decide.RUN_DOWN, "gave_up": True, "cause": "workflow_failed", "requests": asked}
-    keep._open_run_down(where, plan_name, body, "理由")
+    for requests in ([{"request": key, "lane": "a"}], asked):
+        body = {"kind": keep_decide.RUN_DOWN, "gave_up": True, "cause": "workflow_failed", "requests": requests}
+        keep._open_run_down(where, plan_name, body, "理由")
     with store.open_store(url, root) as st, store.transaction(st) as conn:
         view, _ = lane.read_plan(conn, pid)
-    (down,) = [r for r in view.requests.values() if r.body.get("kind") == keep_decide.RUN_DOWN]
-    assert down.body["requests"] == [{"request": key, "lane": "a"}]
+    matched, unmatched = [r for r in view.requests.values() if r.body.get("kind") == keep_decide.RUN_DOWN]
+    assert matched.body["requests"] == [{"request": key, "lane": "a"}]
+    assert unmatched.body["requests"] is None and f"ndf lanes status {plan_name}" in unmatched.body["reason"]
+    assert FAKE_SECRETS[2] not in json.dumps(unmatched.body, ensure_ascii=False)

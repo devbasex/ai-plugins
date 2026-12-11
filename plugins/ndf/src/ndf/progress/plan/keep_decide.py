@@ -20,7 +20,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, NamedTuple, Optional
 
@@ -145,10 +145,12 @@ def restartable(counted: Sequence[str], gave_up: bool) -> bool:
 
 @dataclass(frozen=True)
 class Known:
-    """知らせの項目を解決する既知の値。`steps` は耐久ステップの名前、`errors` は読み込んだ例外のクラスの名前。"""
+    """知らせの項目を解決する既知の値。`steps` は耐久ステップの名前、`errors` は読み込んだ例外のクラスの名前、
+    `runs` は実行記録で状態が `ERROR` のこの計画の実行の ID。"""
 
     steps: frozenset[str]
     errors: frozenset[str]
+    runs: frozenset[str] = frozenset()
 
 
 def notice_cause(kind: Optional[str]) -> str:
@@ -167,33 +169,22 @@ def _summary_of(value: object) -> str:
     return value if isinstance(value, str) and _in(value, known) else NO_SUMMARY
 
 
-def attempt_of(base: str, workflow: str) -> Optional[int]:
-    """`run.workflow_id` の逆。`workflow` が 1 本目の ID `base` の実行の ID なら番号を、当たらなければ None を返す。"""
-    if workflow == base:
-        return 1
-    rest = workflow[len(base) + 1 :] if workflow.startswith(f"{base}-") else ""
-    if not (rest.isascii() and rest.isdigit()) or rest.startswith("0"):
-        return None
-    return int(rest) if int(rest) >= 2 else None
-
-
 def notice_of(
     plan: str,
     cause: str,
     code: Optional[int],
     failure: Optional[dict[str, Any]],
     known: Known,
-    base: str,
 ) -> tuple[str, dict[str, Any]]:
     """知らせの理由の文と、知らせへ載せる項目を組む。子の `summary` は使わない。
 
-    `base` はこの計画の 1 本目の実行の ID（`run.workflow_id(plan)`）。
-    `workflow_failed` は、`failure.workflow` がこの計画の実行の ID（`attempt_of` が番号を返す）のときだけ項目を載せ、当たらなければ
-    `other` として組む。`step`・`error.type` は `known` にある値だけを載せる。文字の形では判定しない（英数字と `_` だけの資格情報も通る）。
+    `workflow_failed` は、`failure.workflow` が実行記録にあるこの計画の失敗した実行の ID（`known.runs`）のときだけ項目を載せ、
+    当たらなければ `other` として組む。載せる ID は記録から得た値で、子の値ではない。`step`・`error.type` も `known` にある値だけを
+    載せる。文字の形では判定しない（英数字と `_` だけの資格情報も通る）。
     """
     got = failure if isinstance(failure, dict) else {}
-    workflow = got.get("workflow")
-    if cause != WORKFLOW_FAILED or not isinstance(workflow, str) or attempt_of(base, workflow) is None:
+    workflow = next((w for w in known.runs if w == got.get("workflow")), None)
+    if cause != WORKFLOW_FAILED or workflow is None:
         meaning = causes.row(cause).meaning if cause == STORE_BUSY else OTHER_MEANING
         return f"終了コード {code}（{meaning}）", {}
     error = got.get("error") if isinstance(got.get("error"), dict) else {}
@@ -217,12 +208,31 @@ def notice_of(
     return "。".join(notes), items
 
 
-def requests_in(requests: object, keys: Collection[str], lanes: Collection[str]) -> Optional[list[dict[str, str]]]:
-    """知らせの `requests` のうち、計画のリクエストのキーと計画のレーンに当たる組だけを残す。読めない（None）はそのまま。"""
+def requests_in(requests: object, owners: Mapping[str, Optional[str]]) -> Optional[list[dict[str, str]]]:
+    """知らせの `requests` を、計画に保存したリクエストとそのレーン（`owners`: キー → レーン）と照合する。
+
+    すべての組が保存した組と一致したときだけ一覧を返す。1 つでも一致しない組があれば、子の一覧からはどのリクエストが
+    レーンへ届いたかを判断できないので、読めないとき（None）と同じに扱う。
+    """
     if not isinstance(requests, list):
         return None
-    return [
-        {"request": r["request"], "lane": r["lane"]}
-        for r in requests
-        if isinstance(r, dict) and _in(r.get("request"), keys) and _in(r.get("lane"), lanes)
-    ]
+    kept: list[dict[str, str]] = []
+    for r in requests:
+        key = r.get("request") if isinstance(r, dict) else None
+        lane = owners.get(key) if isinstance(key, str) else None
+        if lane is None or r.get("lane") != lane:
+            return None
+        kept.append({"request": key, "lane": lane})
+    return kept
+
+
+def checked_requests(plan: str, body: dict[str, Any], owners: Mapping[str, Optional[str]]) -> tuple[dict[str, Any], Optional[str]]:
+    """知らせの本文の `requests` を照合した本文と、照合で一覧を読めなくなったときに理由へ足す文を返す。"""
+    if "requests" not in body:
+        return body, None
+    kept = requests_in(body["requests"], owners)
+    if kept is None and body["requests"] is not None:
+        note = CHECK_REQUESTS.format(plan=plan)
+        reason = f"{body['reason']}。{note}" if body.get("reason") else note
+        return {**body, "requests": None, "reason": reason}, note
+    return {**body, "requests": kept}, None

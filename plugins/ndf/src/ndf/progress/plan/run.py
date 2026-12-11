@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import logging
 import math
 import os
 import sys
@@ -149,6 +150,23 @@ def workflow_id(plan: str, attempt: int = 1) -> str:
     """計画の耐久ワークフローの ID。2 本目以降（前の 1 本が `cancel_failed` で終わった後）は番号を付ける。"""
     base = f"{durable.run_name(durable_key(plan))}{WORKFLOW_SUFFIX}-r{LANES_REVISION}"
     return base if attempt == 1 else f"{base}-{attempt}"
+
+
+def failed_runs(root: Path, plan: str) -> list[str]:
+    """計画の耐久ワークフローの記録のうち、状態が `ERROR` の実行の ID。DBOS は起動せず、計画の DB へは書かない。
+
+    記録が無い・読めないときは空（`--rerun` を付けていれば `start_plan` が断り、見守りプロセスの知らせは原因を `other` にする）。
+    """
+    key = durable_key(plan)
+    url = durable.run_url(root, key)
+    path = store.sqlite_path(url)
+    if path is not None and not path.is_file():
+        return []
+    try:
+        return [w.workflow_id for w in durable.workflows(url, key) if w.status == "ERROR"]
+    except Exception:  # noqa: BLE001 記録を読めない原因は問わない。失敗した実行は無いものとして続ける（理由は下のログに残す）
+        logging.getLogger(__name__).warning("計画の耐久ワークフローの記録を読めなかった", extra={"plan": plan}, exc_info=True)
+        return []
 
 
 def policy() -> Policy:

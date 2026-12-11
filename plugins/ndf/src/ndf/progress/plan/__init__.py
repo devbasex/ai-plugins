@@ -750,9 +750,13 @@ def stop_plan(conn: sa.Connection, pid: str, reason: str) -> list[str]:
     return running
 
 
-def open_request(conn: sa.Connection, pid: str, body: dict[str, Any], reason: str, actor: str) -> str:
-    """計画のステートマシンへリクエストを開く（`request_opened`）。リクエストのキーを返す。"""
-    view, _ = lane.read_plan(conn, pid)
+def open_request(conn: sa.Connection, pid: str, body: dict[str, Any], reason: str, actor: str, view: Optional[lane.PlanView] = None) -> str:
+    """計画のステートマシンへリクエストを開く（`request_opened`）。リクエストのキーを返す。
+
+    `view` は呼び手が同じトランザクションで読んだ計画（無ければここで読む。読み直しを省くため）。
+    """
+    if view is None:
+        view, _ = lane.read_plan(conn, pid)
     key = f"{REQUEST_PREFIX}{len(view.requests) + 1}"
     payload = {"lane": body.get("lane"), "body": body}
     _append(conn, pid, [model.EventDraft("request_opened", actor, key, reason=reason, payload=payload)])
