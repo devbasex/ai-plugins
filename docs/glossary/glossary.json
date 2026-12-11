@@ -6836,6 +6836,21 @@
       "code": "mergeable"
     },
     {
+      "term": "字面の衝突",
+      "context": "ndf-ci-test",
+      "meaning": "`git merge` で、両側がファイルの同じ箇所を変えて自動で合わせられないこと。字面は合わさるがテストが落ちる振る舞いの衝突と区別する",
+      "source": "",
+      "pending_source": "issues/5629/design.md"
+    },
+    {
+      "term": "マージで作り直すファイル",
+      "context": "ndf-ci-test",
+      "meaning": "字面の衝突をしたら、設定のコマンドで作り直して解くファイル。`.ndf/project.json` の `workflow.merge_files` に、パスのパターンとコマンドの組で書く",
+      "code": "merge_files",
+      "source": "",
+      "pending_source": "issues/5629/design.md"
+    },
+    {
       "term": "CI の待ち",
       "context": "ndf-ci-test",
       "meaning": "CI に任せる戦略の全体テストで、test-run.py が Pull Request のチェックの結論が出るまで照会を繰り返すこと。上限は ci_wait_timeout",
@@ -8806,16 +8821,18 @@
     {
       "term": "変えたファイル",
       "context": "ndf-parallel",
-      "meaning": "ユニットの PR の差分に現れたファイル。計画を進める耐久ワークフローが拾ってレーンの行に記録し、重なりの知らせだけに使う。レーンの触る場所には足さない。計画の検査（I13）では断らない",
+      "meaning": "ユニットの PR の差分に現れたファイル。重なりの知らせのために耐久ワークフローが拾っていた。#5629 で拾わなくなる",
       "code": "changed_files",
-      "source": "docs/specifications/ndf-parallel-touches-observation.md"
+      "source": "docs/specifications/ndf-parallel-touches-observation.md",
+      "pending_source": "issues/5629/design.md"
     },
     {
       "term": "重なりの知らせ",
       "context": "ndf-parallel",
-      "meaning": "同じ時間帯に動く 2 本のレーンの触る場所か変えたファイルが重なったことを、オーガナイザーへ伝えるリクエスト。別の計画のレーンとの重なりも含む",
+      "meaning": "同じ時間帯に動く 2 本のレーンの触る場所か変えたファイルが重なったことを、オーガナイザーへ伝えたリクエスト。#5629 で開かなくなり、旧い記録で開いたものは耐久ワークフローが閉じる",
       "code": "touches_overlap",
-      "source": "docs/specifications/ndf-parallel-touches-observation.md"
+      "source": "docs/specifications/ndf-parallel-touches-observation.md",
+      "pending_source": "issues/5629/design.md"
     },
     {
       "term": "リリース後レビュー",
@@ -8992,9 +9009,23 @@
     {
       "term": "実装の待ち",
       "context": "ndf-parallel",
-      "meaning": "スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` と、その行に当たる後ろの行の after を満たし、`touches` が確定するまで止まっている状態",
+      "meaning": "スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` と、その行に当たる後ろの行の after を満たすまで止まっている状態",
       "source": "docs/specifications/ndf-parallel-plan-phases-and-idle-list.md",
-      "pending_source": "issues/5101/design.md"
+      "pending_source": "issues/5629/design.md"
+    },
+    {
+      "term": "意味の依存",
+      "context": "ndf-parallel",
+      "meaning": "片方のレーンの変更が、もう片方の作るインターフェースや決定を前提にすること。大きな改名・移動の後でないと作業が無駄になることも含む。`after` はこの依存がある組だけに書く",
+      "source": "",
+      "pending_source": "issues/5629/design.md"
+    },
+    {
+      "term": "after の理由",
+      "context": "ndf-parallel",
+      "meaning": "`after` の 1 件に添える、意味の依存の中身の文。新しく書く `after` には必須で、`ndf lanes status` に出る",
+      "source": "",
+      "pending_source": "issues/5629/design.md"
     },
     {
       "term": "後ろの行の after",
