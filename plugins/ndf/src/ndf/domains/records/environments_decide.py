@@ -17,7 +17,6 @@ from ndf.progress import model
 from ndf.progress.gate import checks
 
 
-
 class State(StrEnum):
     """定義の状態。値は名前と同じ文字列。"""
 
@@ -79,7 +78,9 @@ def definition_of(raw: Optional[bytes], *, base: str = "", commit: str = "") -> 
     problems = problems_of(raw)
     if problems:
         return Definition(UNREADABLE, (), base, commit, tuple(problems), UnreadableCause.definition_invalid)
-    envs = tuple(Environment(e["name"], e["stage"], tuple(e["targets"]), tuple(e["private"]), e.get("ended")) for e in json.loads(raw)["unreleased"])
+    envs = tuple(
+        Environment(e["name"], e["stage"], tuple(e["targets"]), tuple(e["private"]), e.get("ended")) for e in json.loads(raw)["unreleased"]
+    )
     return Definition(DEFINED, envs, base, commit)
 
 

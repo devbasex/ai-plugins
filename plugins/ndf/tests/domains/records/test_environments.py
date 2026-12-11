@@ -17,7 +17,14 @@ def raw(*envs: dict, **extra: object) -> bytes:
     return json.dumps({"version": 1, "unreleased": list(envs), **extra}).encode()
 
 
-def env(name: str = "開発環境", *, stage: str = "development", targets: tuple[str, ...] = ("compose.dev.yml の DB",), private: tuple[str, ...] = (), **more: object) -> dict:
+def env(
+    name: str = "開発環境",
+    *,
+    stage: str = "development",
+    targets: tuple[str, ...] = ("compose.dev.yml の DB",),
+    private: tuple[str, ...] = (),
+    **more: object,
+) -> dict:
     return {"name": name, "stage": stage, "targets": list(targets), "private": list(private), **more}
 
 

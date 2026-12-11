@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/contracts/schemas/ndf-settings/environments.schema.json",
+  "name": "quoted-main",
+  "kind": "not-a-violation",
+  "reason": "x-ndf-location の値（メインディレクトリ）。ブランチ名の既定ではない",
+  "count": 1
+}
