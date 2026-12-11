@@ -177,7 +177,7 @@ plugins/ndf/src/ndf/
 | 項目 | 承認（`approved`） | 却下（`rejected`） |
 | --- | --- | --- |
 | 選べる値 | 質問の選択肢は承認と却下の 2 つだけ。ほかの値は断る | 同左 |
-| `--by` | `human` だけ。MVV 判定での省略と `organizer` の中継は断る | 同左 |
+| `--by` | `human`（利用者本人の回答）だけを受ける。MVV 判定で承認ゲートを省く経路の回答（`--by service:mvv`）と、オーガナイザーが利用者の回答を中継する経路の回答（`--by organizer`）は断る。ほかの値（`conductor` など）も断る | 同左 |
 | `--reason` | 任意 | 必須 |
 | 提示した対象と資料 | 提示の記録（`read_presented`）がそろい、回答に提示の時点の HEAD（`--head`）・資料の SHA-256（`--material-sha256`）・提示の識別子（`--presentation`）のすべてがあるときだけ受ける。CLI の `--require-presented` の有無によらず、`_check_added` が欠けを断る。`observe` で今の対象を読み、`Target.differs`（資料の SHA-256 を含む中身の比較）と `_check_presented`（提示した対象と識別子の比較）の両方で照らす。提示の記録が無いか、どれかが違えば何も書かずに断る | 提示の記録（`read_presented`）がそろい、回答の提示の識別子と資料の SHA-256 が提示の記録と同じときだけ受ける。今の PR は読まず（`observe` を呼ばない）、`Target.differs` と `_check_presented` も当てない。提示の後に PR の宛先や HEAD が変わっても、提示した質問を却下できる |
 | `--key` | 今と同じ（冪等のキー） | 同左 |

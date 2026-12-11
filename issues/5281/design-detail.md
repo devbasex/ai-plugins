@@ -64,7 +64,7 @@ plugins/ndf/
 
 満たす決定: 決定 1、決定 5、受け入れ条件 1・5
 
-分け方の理由: 設計書は `{{work_dir}}` をテンプレートの値として渡す案を置き、渡せなければ環境変数で読むとしていました（未確認の点）。今の実装では、テンプレートの値は `progress/invoke.py` の `FILL_SOURCES` と `template_values` が埋めます。この 2 つは、この設計が触るファイルに含まれません。一方、プランのステップは `ndf plan` のプロセスの環境変数を受け継ぎます。`core/plan/steps.py` の `subprocess.Popen` は、`env` を省くか、`os.environ` に足して渡すためです。そこで、この詳細設計では環境変数で渡します。worker の作業の保存先は、工程のステップの保存先（`run.py` の `step_dir`）と同じディレクトリです。
+分け方の理由: 作業の保存先は、設計書のとおり環境変数 `NDF_STEP_WORK_DIR` で渡します。テンプレートの値で渡さないのは次の理由です。今の実装では、テンプレートの値は `progress/invoke.py` の `FILL_SOURCES` と `template_values` が埋めます。この 2 つは、この設計が触るファイルに含まれません。一方、プランのステップは `ndf plan` のプロセスの環境変数を受け継ぎます。`core/plan/steps.py` の `subprocess.Popen` は、`env` を省くか、`os.environ` に足して渡すためです。worker の作業の保存先は、工程のステップの保存先（`run.py` の `step_dir`）と同じディレクトリです。
 
 この設計では、worker は次の 3 組の値を使います。
 
@@ -125,7 +125,7 @@ plugins/ndf/
 | --- | --- |
 | `machine_id` | ステートマシンの ID。振り返りのコメントに入れる印 `<!-- ndf-retro: <ID> -->` の値 |
 | `first_entered` | 工程「振り返り」に初めて入った時刻（ISO 8601）。閉じた時期の分類に使う |
-| `record_pr` | 記録の PR の番号（閉じる判定の記録を読む PR） |
+| `record_pr` | 記録の PR の番号。文脈の `release_pr`、無ければ `pr`（設計書の「`ndf records retro-check`」の読む元の表の「記録の PR」と同じ）。閉じる判定の記録を読む PR |
 | `retro_pr` | 振り返りを投稿する PR の番号。GitHub で管理するリポジトリでは `record_pr` と同じ。Redmine で管理するリポジトリでは文脈の `pr`（スプリントの PR）で、`release_pr` があっても使わない |
 | `retro_on_issue` | Issue が 1 件のとき、その Issue へ投稿してよいか。GitHub では真、Redmine では偽 |
 | `release_bundle` | まとめの PR の番号。無ければ null |
@@ -151,13 +151,13 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `first_entered` | `src/ndf/progress/tickets_stage.py` | 新設 | `(v: View, stage: str) -> Optional[datetime]` | 工程の行の最初の `STARTED` の事象の `entered_at`（無ければ事象の時刻）を返す |
-| `_run_step` | `src/ndf/progress/run.py` | 変更 | 変えない | `env_extra` に、スクリプトの工程と同じく `NDF_MACHINE_ID` を、プランの工程にも足し、プランの工程には `NDF_STEP_WORK_DIR`（`step_dir` の値）も足す |
+| `_run_step` | `src/ndf/progress/run.py` | 変更 | 変えない | 工程のステップには、コマンドを直接打つもの（スクリプトの工程。定義の `call` が `ndf.script`、`invoke.SCRIPT`）と、プランのテンプレートを `ndf plan` で流すもの（プランの工程。`call` が `ndf.plan`、`invoke.PLAN`）がある。今はスクリプトの工程にだけ `env_extra` で `NDF_MACHINE_ID` を渡している。この分岐に、プランの工程のときも `NDF_MACHINE_ID` と `NDF_STEP_WORK_DIR`（`step_dir` の値）を `env_extra` に足す分岐を加える |
 | `add_retro_check` | `src/ndf/domains/records/retro_check.py` | 新設 | `(sub: Any) -> None` | `retro-check` のパーサー（`--result`・`--machine`・`--context`）を登録する |
 | `retro_check` | 同上 | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | `--context` なら `write_context` を、ほかは確かめを行い、結果 JSON を返す |
 | `load_settings` | 同上 | 新設 | `(root: Path, machine: Optional[str]) -> Settings` | ステートマシンと `.ndf/project.json` から判定に使う値を読む。管理先が Redmine なら、`retro_pr` を文脈の `pr`、`retro_on_issue` を偽、`closing` を `none` にし、`closing_mode` を呼ばない |
 | `closing_mode` | 同上 | 新設 | `(context: Mapping[str, Any], target: Optional[str], store_kind: Optional[str]) -> str` | 閉じ方を上から順に決める（設計書の 1〜3） |
 | `write_context` | 同上 | 新設 | `(settings: Settings, work_dir: Path) -> Path` | `retro-context.json` を書く |
-| `read_result` | 同上 | 新設 | `(path: Path) -> Retro` | `retro-result.json` を読み、形を確かめる |
+| `read_result` | 同上 | 新設 | `(path: Path) -> Retro` | `retro-result.json` を読み、設計書の「振り返りの worker が書く結果」の形（`retro_url` と、`closing` の行ごとの `issue`・`result`・`reason`・`condition`・`evidence`。`result` は 4 つの値のどれかで、値ごとに必須の項目がある）かを確かめる。ファイルが無いか形が違えば、下の異常系の表のとおり止める |
 | `read_states` | 同上 | 新設 | `(hub: GitHub, numbers: Sequence[int]) -> dict[int, IssueState]` | 全 Issue の本文・状態・閉じた時刻を `gh api graphql` 1 回で読む |
 | `classify` | 同上 | 新設 | `(closed_at: datetime, entered: datetime) -> str` | 閉じた時刻が入った時刻より後なら `closed`、同じか前なら `already_closed` |
 | `row_findings` | 同上 | 新設 | `(retro: Retro, states: Mapping[int, IssueState], settings: Settings) -> list[Finding]` | 結果の行と GitHub の状態の食い違いを、設計書の確かめの表の順に挙げる（`evidence` の中身と閉じる判定を除く） |
@@ -332,7 +332,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | 人の判断待ち | 無人の実行で反映しなかった変更（区分「やらない」・承認が要る移動・題と本文の書き換え・起票・付け直し・人の変更と競合したマイルストーンの付与）。結果に番号と理由を載せ、人のいる会話の棚卸しで反映する |
 | 人へ返す | 区分「要判断」の項目。結果に番号を載せ、人が区分を決める |
 
-分け方の理由: 反映の対象の `changes` を作る関数を `target_changes` 1 つにします。書き込み・記録のキー・前の実行で反映済みの Issue の読み直し・Redmine のキーが無いときの照合は、すべてこの関数を通します（設計書「無人の実行で反映しない変更」）。そのため `journal_key` のシグネチャを変え、元の `act` ではなく反映の対象の `changes` を受けます。`reschedule` の記録のキーは、`actions` と同じ関数の中で作ると入力の形が違うので、`reschedule_key` を分けます。マイルストーンの付与の判定（`milestone_action`）と、履歴を読んだ結果の判定（`history_result`）は純粋な関数にします。GitHub と Redmine の違いは、 `issues_gh`・`issues_redmine` の読み取りに閉じ込めます。
+分け方の理由: 反映の対象の `changes` を作る関数を `target_changes` 1 つにします。書き込み・反映の記録（`journal.json`）の行を引く操作キーの算出・前の実行で反映済みの Issue の読み直し・Redmine の API キーを持たない実行の照合は、すべてこの関数を通します（設計書「無人の実行で反映しない変更」）。そのため `journal_key` のシグネチャを変え、元の `act` ではなく反映の対象の `changes` を受けます。`reschedule` の記録のキーは、`actions` と同じ関数の中で作ると入力の形が違うので、`reschedule_key` を分けます。マイルストーンの付与の判定（`milestone_action`）と、履歴を読んだ結果の判定（`history_result`）は純粋な関数にします。GitHub と Redmine の違いは、 `issues_gh`・`issues_redmine` の読み取りに閉じ込めます。
 
 ### 関数の仕様
 
@@ -436,7 +436,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `UNATTENDED_DROPS` | 定数 | 同上 | `("title", "body")` |
 | `MilestoneEvent` | 型（`actor`・`at`・`kind`・`title`・`order`）。`order` は履歴の中の順序（GitHub はタイムラインの並び、Redmine は journal の ID） | 同上 | 無し |
 | 記録の行の状態 | 定数 | `actions.py` | 今の `applied`・`unchanged`・`partial` に、`awaiting_history`（付与を書き、履歴の照合待ち。`read_at`・`wrote` を持つ）・`needs_human`（履歴で競合を確かめた。理由と 3 つの値を持つ）・`changed_since_apply` を足す |
-| `Wrote` | 型（`actor`・`title`・`upper`）。`actor` は NDF が書いたアカウント（GitHub は `hub.viewer()` のログイン、Redmine は `/users/current.json` の ID）、`upper` は書いた応答の更新時刻（GitHub は応答の `updated_at`。Redmine の更新は応答に本文が無いので空で、`order` で特定する） | 同上 | 無し |
+| `Wrote` | 型（`actor`・`title`・`upper`）。`actor` は NDF が書いたアカウント（GitHub は `hub.viewer()` のログイン、Redmine は `/users/current.json` の ID）、`upper` は書いた応答の更新時刻（GitHub は応答の `updated_at`。Redmine の更新は応答に本文が無いので空にする。Redmine では、`history_result` が、履歴の事象（`MilestoneEvent`）のうち書き手が `actor` で値が `title` の付与を 1 つに特定し、ほかの者の変更がその前か後かを、事象の `order`（journal の ID）の大小で決める） | 同上 | 無し |
 | `Conflict` | 型（`number`・`reason`・`section`・`journal_key`・`fields`） | `actions.py` | 無し |
 | `CONFLICTS_FILE` | 定数 | 同上 | `"apply-conflicts.json"` |
 | `PLAN_FILE` | 定数 | `cli.py` | `"backlog-plan.json"` |
@@ -499,7 +499,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 
 | ファイル | 変える前 | 変えた後 |
 | --- | --- | --- |
-| `skills/progress-tracking/SKILL.md` | 「閉じるのは worker ではない」 | 工程のプランでは、振り返りの worker が「スプリントを閉じる」を行い、`retro-check` が確かめる |
+| `skills/progress-tracking/SKILL.md` | 「閉じるのは worker ではない」 | 工程のプランでは、GitHub Issues で管理するリポジトリの振り返りの worker が「スプリントを閉じる」を行い、`retro-check` が確かめる。Redmine で管理するリポジトリでは、今と同じく工程の外で閉じる（worker は閉じない） |
 | `skills/retrospective/SKILL.md` | 投稿だけを求める | 工程のプランでは `retro-context.json` を読み、投稿・辿る行・クローズの後に `retro-result.json` を書く |
 | `skills/backlog-refinement/SKILL.md` | 無人の経路では提案だけ | 無人の経路では反映の計画を書き、反映は `ndf issues apply --unattended` が行う。計画の作り直しの規則を載せる |
 | `docs/contracts/commands.md` | 無し | `ndf records retro-check [--result <ファイル>] [--machine <ID>] [--context]` と `ndf issues apply [--plan <ファイル>] --unattended` の引数と結果 |
