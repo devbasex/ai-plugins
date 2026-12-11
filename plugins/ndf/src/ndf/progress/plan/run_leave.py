@@ -27,9 +27,14 @@ def _leave_of(doc: Mapping[str, Any]) -> Leave:
     return Leave(**{k: run_decide.tupled(v) for k, v in doc.items()})
 
 
+def _act_body(act: Leave) -> dict[str, Any]:
+    """予約の手の記録（`standby_tried`・`standby_left`・`standby_returned`）に共通の `lane`・`row`・`act`。"""
+    return {"lane": act.lane, "row": act.row, "act": act.key}
+
+
 def _write_tried(conn: Any, plan_id: str, act: Leave, outcome: str, attempt: str | None = None) -> int:
     """予約の手が結果を確かめる試行を打った記録（`standby_tried`）を書き、その事象の番号を返す。"""
-    body = {"lane": act.lane, "row": act.row, "act": act.key, "outcome": outcome, **({"attempt": attempt} if attempt else {})}
+    body = {**_act_body(act), "outcome": outcome, **({"attempt": attempt} if attempt else {})}
     return table._append(conn, plan_id, [model.EventDraft("standby_tried", REPORT_ACTOR, act.lane, payload=body)])[-1]
 
 
@@ -57,7 +62,7 @@ def _reserve(conn: Any, plan_id: str, act: Leave, wrapper: str) -> bool:
         return False
     now = leave_probe.installed().state(wrapper)
     held = None if now is None else now.child
-    body: dict[str, Any] = {"lane": act.lane, "row": act.row, "act": act.key, "covers": _covers_doc(act.covers)}
+    body: dict[str, Any] = {**_act_body(act), "covers": _covers_doc(act.covers)}
     body["child"] = None if held is None else {"pid": held[0], "child_pid": held[1]}
     table._append(conn, plan_id, [model.EventDraft("standby_left", REPORT_ACTOR, act.lane, payload=body)])
     return True
@@ -109,7 +114,7 @@ def _return_reservation(conn: Any, plan_id: str, act: Leave, cause: str) -> bool
     back = _unreceived(view, rows, act, cause == VANISHED) if view.state in run_decide.WATCHED_STATES else []
     if not back:
         return False
-    body = {"lane": act.lane, "row": act.row, "act": act.key, "covers": _covers_doc(back), "cause": cause}
+    body = {**_act_body(act), "covers": _covers_doc(back), "cause": cause}
     table._append(conn, plan_id, [model.EventDraft("standby_returned", REPORT_ACTOR, act.lane, payload=body)])
     return True
 
