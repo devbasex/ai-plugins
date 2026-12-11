@@ -42,6 +42,11 @@ on:
         required: false
         type: string
         default: ""
+      prs:
+        description: assemble で、本番ブランチの最新コミットを起点に一時の作業場所へ取り込むスプリントの PR（<番号>@<HEAD の SHA> を空白か改行で区切る。本番ブランチは変えず、承認用のリリースの PR を作る）
+        required: false
+        type: string
+        default: ""
       pr:
         description: merge するリリースの PR の番号
         required: false
@@ -149,7 +154,7 @@ jobs:
           ref: ${{ inputs.ndf_ref }}
           path: ndf
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: 0.13.7
           enable-cache: true
@@ -171,6 +176,7 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           LEVEL: ${{ inputs.level }}
           UNITS: ${{ inputs.units }}
+          PRS: ${{ inputs.prs }}
           BASE: ${{ needs.branches.outputs.base }}
           PRODUCTION: ${{ needs.branches.outputs.production }}
         run: |
@@ -184,6 +190,10 @@ jobs:
           extra=()
           if [ "${#units[@]}" -gt 0 ]; then
             extra=(--units "${units[@]}")
+          fi
+          read -r -d '' -a prs <<< "$PRS" || true
+          if [ "${#prs[@]}" -gt 0 ]; then
+            extra+=(--prs "${prs[@]}")
           fi
           "$NDF" release-steps assemble --root repo --channel "$CHANNEL" --level "$LEVEL" \
             --base "$BASE" --production "$PRODUCTION" "${extra[@]}"
@@ -226,7 +236,7 @@ jobs:
           ref: ${{ inputs.ndf_ref }}
           path: ndf
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: 0.13.7
           enable-cache: true
@@ -317,7 +327,7 @@ jobs:
           ref: ${{ inputs.ndf_ref }}
           path: ndf
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: 0.13.7
           enable-cache: true

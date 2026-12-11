@@ -33,7 +33,7 @@ class Snapshot(NamedTuple):
     unreadable: tuple[str, ...]
 
 
-def config_dirs() -> tuple[Path, Path]:
+def runtime_config_dirs() -> tuple[Path, Path]:
     claude = os.environ.get(CLAUDE_DIR_ENV)
     codex = os.environ.get(CODEX_DIR_ENV)
     return (Path(claude) if claude else Path.home() / ".claude", Path(codex) if codex else Path.home() / ".codex")
@@ -75,7 +75,7 @@ def _from_file(path: Path, parse: Callable[[str], Any], fn: Callable[[Any], dict
 
 def snapshot() -> Snapshot:
     """利用者の設定ディレクトリのバックアップ。"""
-    return snapshot_at(*config_dirs())
+    return snapshot_at(*runtime_config_dirs())
 
 
 def snapshot_at(claude: Path, codex: Path) -> Snapshot:
@@ -97,7 +97,7 @@ def _landed(repo_git: git_mod.Git, paths: list[str], remote_ref: str) -> list[st
     """変更のあるパスのうち、作業場所の中身が origin のベースブランチと同じもの（ハッシュで 1 回に比べる）。"""
     if not paths:
         return []
-    local = repo_git.run("hash-object", "--", *paths).split()
+    local = repo_git.hash_files(*paths)
     remote = repo_git.run("rev-parse", *[f"{remote_ref}:{p}" for p in paths]).split()
     return [p for p, a, b in zip(paths, local, remote) if a == b]
 

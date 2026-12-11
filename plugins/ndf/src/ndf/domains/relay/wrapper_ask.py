@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple, Optional
 
-from ndf.domains.relay import signals, switch_decide
+from ndf.domains.relay import signals, signals_denial, switch_decide
 from ndf.domains.relay.wrapper_launch import Ended
 
 Section = Any  # `wrapper.Section`（import の輪を作らないよう型の名前だけで受ける）
@@ -83,11 +83,11 @@ class AskSteps:
     def _denied(self, sec: Section) -> Optional[str]:
         """今の子の `denied.json` の理由。前の起動の拒否は消して None。読んだ拒否は `sec.refused` に残す。"""
         sec.refused = None
-        got = signals.read_denied(self.dir)
+        got = signals_denial.read_denied(self.dir)
         if got is None:
             return None
         if got.get("launch") != sec.launch:
-            signals.drop(self.dir, signals.DENIED_FILE)
+            signals.drop(self.dir, signals_denial.DENIED_FILE)
             self._log({"kind": "stale_denied", "reason": STALE_DENIED.format(launch=got.get("launch"))})
             return None
         sec.refused = got
@@ -124,7 +124,7 @@ class AskSteps:
         except OSError as exc:  # 保存できなくても子は止め、止まりは知らせる
             self._log({"kind": "ask_keep_failed", "reason": str(exc)})
             kept = NOT_KEPT
-        signals.drop(self.dir, signals.DENIED_FILE)
+        signals.drop(self.dir, signals_denial.DENIED_FILE)
         a = self.asking
         a.held, a.kept, a.reason = ("done" if refused is not None else "unsent"), question, f"{step.reason}。{kept}"
         self._log({"kind": "stop", "cause": "ask", "reason": a.reason})

@@ -546,20 +546,6 @@ def test_relay_writes_create_the_parent_and_leave_no_temporary_file(tmp_path, mo
     assert _no_temporary(tmp_path) == []
 
 
-def test_install_writes_set_the_mode_and_leave_no_temporary_file(tmp_path):
-    from ndf.domains.relay import install
-
-    env = {"CLAUDE_CONFIG_DIR": str(tmp_path / "claude"), "XDG_BIN_HOME": str(tmp_path / "bin"), "PATH": ""}
-    got = install.install(env, tmp_path / "plugin", 9, replace_foreign=False, version="11.0.0")
-    assert got.copy.path.stat().st_mode & 0o777 == 0o755
-    assert got.entry.path.stat().st_mode & 0o777 == 0o755
-    root_file = got.copy.path.parent / install.ROOT_FILE
-    assert root_file.stat().st_mode & 0o777 == 0o644
-    assert root_file.read_text(encoding="utf-8") == f"{tmp_path / 'plugin'}\n"
-    assert got.copy.path.read_text(encoding="utf-8") == install.launcher(9)
-    assert _no_temporary(tmp_path) == []
-
-
 # 現状固定（I-002）: 中継の保存先は状態の保存先の下にあり、設定（locations・ndf-files）のパスと一致する
 def test_relay_locations_match_the_declared_paths():
     from ndf.domains.relay import hub
@@ -778,3 +764,14 @@ def test_launched_ndf_does_not_put_a_bin_without_an_executable_ndf_first(tmp_pat
     got = session_env.with_launched_ndf(env, new)
     assert got["PATH"] == _path(local, "/usr/bin", "/bin")
     assert _resolved(got, "ndf") == [str(local / "ndf")]
+
+
+def test_5138_account_child_drops_the_secure_storage_override_and_metered_child_gets_it_back(tmp_path):
+    """決定 7: 登録済みアカウントの子へ資格情報の保存先の上書きを渡さず、その子から起動する従量の接続と API キーの子へは元の値を戻す。"""
+    parent = {"CLAUDE_SECURESTORAGE_CONFIG_DIR": "/shared-store", "CLAUDE_CONFIG_DIR": "/shared"}
+    account = session_env.account_env(parent, tmp_path / "work1", "g1")
+    assert "CLAUDE_SECURESTORAGE_CONFIG_DIR" not in account
+    assert account["NDF_SHARED_SECURESTORAGE_CONFIG_DIR"] == "/shared-store"
+    for child in (session_env.metered_env(account, {}, saved=False), session_env.key_env(account, "k1")):
+        assert child["CLAUDE_SECURESTORAGE_CONFIG_DIR"] == "/shared-store" and "NDF_SHARED_SECURESTORAGE_CONFIG_DIR" not in child
+    assert "NDF_SHARED_SECURESTORAGE_CONFIG_DIR" not in session_env.account_env({}, tmp_path / "work1", "g1")

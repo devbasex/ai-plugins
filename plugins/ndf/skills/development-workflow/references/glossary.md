@@ -131,7 +131,7 @@ flowchart TB
 | インストール確認 | 隔離した HOME で ref からプラグインをインストールし、バージョンと中身が ref と一致するかを確かめる | プランの `verify` のステップ、`fast.verify` | [release-verification](../../release-verification/SKILL.md) |
 | リリース完了の確認 | 公開が済んだことを、リリース先の状態から読み取れる値 | `release` の結果 JSON の `items[]` | [completion-check.md](../../release/references/completion-check.md) の「用語」 |
 | スタックしたチェック | 実行が終わったのに pending のまま残った CI のチェック。1 度だけ再実行し、再び残れば止まる | `ndf ci watch`、`items` の `rerun` / `stuck` | [merged](../../merged/SKILL.md) の `merge-when-green` |
-| コピー | 元のファイルをそのまま別の場所へ置いたもの。ラッパーの起動の部品の複製（指す先は横の `relay.root`）・マイルストーンの説明から作る `mvv.md`・承認資料の `issues/approval-*.md` | `~/.claude/ndf/` の複製、`relay.root` | [relay.md](relay.md) の「始め方」 |
+| コピー | 元のファイルをそのまま別の場所へ置いたもの。マイルストーンの説明から作る `mvv.md`・承認資料の `issues/approval-*.md`。以前の NDF が置いたラッパーの起動の部品の複製は、片付けが消す | `mvv.md`、`issues/approval-*.md` | [relay.md](relay.md) の「始め方」 |
 | 抜粋 | 呼ぶ側が要る部分だけを Skill の本文から取り出したもの | `EXCERPTS.md` | [EXCERPTS.md](../../EXCERPTS.md) |
 | リリースコマンド | リポジトリが `.ndf/release.json`（リリースの設定）に書き、`release` がリリース種別に合わせて走らせる 1 つのコマンド | `steps[]`、出力の `コマンド: <name> → <終了コード>` | [release-steps.md](../../release/references/release-steps.md) |
 
@@ -208,10 +208,10 @@ flowchart TB
 | 即時修正 | 4 つの条件（[../SKILL.md](../SKILL.md) の「即時修正」）を満たす不具合を、起票せず、その場のプランで直すこと。マージ済みの変更の不具合なら流出不具合として記録する | `new impl --escape-of <PR>` | [../SKILL.md](../SKILL.md) の「即時修正」、[pace.md](pace.md) の「流出不具合の記録」 |
 | 範囲外の課題 | この変更の受け入れ条件にも直す対象にも入らない課題。見つけたその場で issue にする | `/ndf:out-of-scope` | [out-of-scope](../../out-of-scope/SKILL.md) |
 | 棚卸し | 既存の課題の本文・マイルストーン・ラベルを現状に合わせ、着手の順位を決め直すこと。スクラムのバックログリファインメントに当たる。工程表の行名でもある | `/ndf:backlog-refinement`、`ndf issues`、工程 `棚卸し` | [backlog-refinement](../../backlog-refinement/SKILL.md) の「用語」 |
-| 実装計画 | `implementation-plan` が `issues/` に書く、実装の前の計画 | `issues/{feature-name}.md`（タスク ID があれば `issues/TASK-1234_<説明>.md`） | [implementation-plan](../../implementation-plan/SKILL.md) |
+| 実装計画 | `implementation-plan` が `issues/` に書く、実装の前の計画 | `issues/<番号>/plan.md`（Issue の番号が無ければ `issues/{feature-name}.md`。タスク ID があれば `issues/TASK-1234_<説明>.md`） | [implementation-plan](../../implementation-plan/SKILL.md) |
 | 確定仕様化 | 完了した実装計画を `docs/` の確定仕様へ書き直す工程 | `/ndf:plan-to-spec` | [plan-to-spec](../../plan-to-spec/SKILL.md) |
 | 用語集の設定 | プロジェクトの用語集の保存先・形式・チェックの対象を持つファイル。設計の工程を持つモードでは、これと用語集が揃うまで設計へ入らない | `.ndf/glossary.json` | [glossary-format.md](../../requirements-design/references/glossary-format.md) |
-| 要求仕様書 | Issue の報告をもとに今の姿と根本原因を調べ、要求と受け入れ条件を書く要求の正のファイル。Issue と 1 対 1 で、Issue の本文へは写さない | `issues/issue-<番号>-requirements.md`、`ndf records requirements show` | [requirements-design](../../requirements-design/SKILL.md) の手順 7 |
+| 要求仕様書 | Issue の報告をもとに今の姿と根本原因を調べ、要求と受け入れ条件を書く要求の正のファイル。Issue と 1 対 1 で、Issue の本文へは写さない | `issues/<番号>/requirements.md`、`ndf records requirements show` | [requirements-design](../../requirements-design/SKILL.md) の手順 7 |
 | まとめ用の Issue | 同じ要求仕様書で扱う Issue が複数あるときに起票し、本文の 1 行目 `まとめ: #<番号> …` で元の Issue を結ぶ Issue。要求仕様書はこの Issue にだけ作る | `まとめ:` の行 | [requirements-design](../../requirements-design/SKILL.md) の手順 7a |
 | 振り返り | 進め方で変えることを記録し、起票の取りこぼしを拾う工程 | `/ndf:retrospective` | [retrospective](../../retrospective/SKILL.md) |
 

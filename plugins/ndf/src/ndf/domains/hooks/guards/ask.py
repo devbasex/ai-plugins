@@ -9,10 +9,11 @@
 コントラクトの誤りで中継の変数の名前を引けなければ（`signals.keys_known`）、どこにも書かずに通す（#4126 の決定 3）。
 中継へ記録できた後に締め切りの割り込みが来たとき（オーガナイザーのロックの待ちなど）も、記録済みの質問は消さずに通す。
 
-計画のレーン（`NDF_RELAY_PLAN`）と外のオーガナイザーのレーン（`NDF_ORGANIZER_DIR`）では、区分の無い質問（I3）と、guard
-`reading-check` が `no_record`・`head_moved` とした質問（I5）を、どこにも書かずに拒否する（#4304 の決定 6・8）。この guard は
-`fail_closed` で `deny_key` が `none` なので、同じ拒否が続いても案内へ下がらない。拒否は中継の起動ごとに理由ごとに数え、上限
-（`relay.lanes-ask` の `denials`・`denials_total`）を越えたら `denied.json` に書く。区分つきの質問を通せば回数を 0 に戻す。
+計画のレーン（`NDF_RELAY_PLAN`）と外のオーガナイザーのレーン（`NDF_ORGANIZER_DIR`）では、区分の無い質問（I3）を、どこにも
+書かずに拒否する（#4304 の決定 6・8）。区分つきの質問（`metadata.source` が承認の接頭辞か判断の接頭辞で始まる）は、読み手役の
+記録を調べずに通し、レーンでも拒否も数えもしない（#5132）。この guard は `fail_closed` で `deny_key` が `none` なので、同じ拒否が
+続いても案内へ下がらない。拒否は中継の起動ごとに同じ文ごとに数え、上限（`relay.lanes-ask` の `denials`・`denials_total`）を
+越えたら `denied.json` に書く。区分つきの質問を通せば回数を 0 に戻す。
 """
 
 from __future__ import annotations
@@ -23,10 +24,15 @@ from typing import Optional
 from ndf import place_paths
 from ndf.core import actors
 from ndf.domains.hooks import outbox, tables
-from ndf.domains.hooks.guards import reading_check
 from ndf.domains.records import reading_decide as rd
-from ndf.domains.relay import signals
+from ndf.domains.relay import signals, signals_denial
 from ndf.domains.hooks.verdict import Verdict, deny, passing
+
+# 区分の接頭辞は guard の表の `params` が持つ（回答の記録 `ndf.progress.plan` も同じ表から読む）
+_PARAMS = next(g for g in tables.guards() if g["name"] == "ask-forward")["params"]
+GATE = _PARAMS["gate_prefix"]
+ASK = _PARAMS["ask_prefix"]
+_KINDS = ((GATE, "承認を求める質問"), (ASK, "判断を求める質問"))
 
 _recorded: Optional[dict] = None
 """中継へ記録できた事象の payload（同じ実行の `on_deadline` が受け取る payload と同じオブジェクト）。実行ごとに payload は
@@ -36,8 +42,8 @@ QUESTION_NOT_RECORDED = "中継が子を止めている途中で、質問を記�
 
 # レーンの区分の無い質問の拒否の理由。区分を付けて出し直す案内を先頭に、当たらないときの決め方と記録の手段を後に置く（I3）
 _RESUBMIT = (
-    f"承認ゲート・レッドライン・費用・取り消せない操作などの区分に当たるなら、区分（`metadata.source` の `{reading_check.GATE}` か "
-    f"`{reading_check.ASK}`）を付けて出し直す。当たらないときだけ自分で決める（レーンでは区分の無い質問を人へ回さない）。"
+    f"承認ゲート・レッドライン・費用・取り消せない操作などの区分に当たるなら、区分（`metadata.source` の `{GATE}` か "
+    f"`{ASK}`）を付けて出し直す。当たらないときだけ自分で決める（レーンでは区分の無い質問を人へ回さない）。"
 )
 _REPORT = '決めたことと理由を今の工程の報告に書き、その後で `ndf relay denials-reset "$NDF_RELAY_NAME"` を打つ。'
 _NO_SOURCE = {
@@ -58,6 +64,13 @@ def _first_question(tool_input: dict) -> str:
     first = questions[0] if isinstance(questions, list) and questions else None
     text = first.get("question") if isinstance(first, dict) else None
     return text if isinstance(text, str) else ""
+
+
+def kind_of(source: Optional[str]) -> Optional[str]:
+    """質問の区分（`ndf-gate:` か `ndf-ask:`）。区分の無い質問は None。"""
+    if source is None:
+        return None
+    return next((k for k, _ in _KINDS if source.startswith(k)), None)
 
 
 def lane_kind(env: Mapping[str, str]) -> Optional[str]:
@@ -85,7 +98,7 @@ def check(ctx, svc) -> Verdict:
     forwarded: list[str] = []
     relay = signals.relay_dir(ctx.env)
     if relay is not None:
-        if not _write_relay(relay, ctx, wait, _question_extra(ctx)):
+        if not _write_relay(relay, ctx, wait):
             return deny(QUESTION_NOT_RECORDED)
         _recorded = ctx.payload
         forwarded.append("relay")
@@ -123,20 +136,11 @@ def on_deadline(env, payload) -> Optional[str]:
 
 
 def _lane_denial(ctx, svc, kind: str, wait: float) -> Optional[Verdict]:
-    """レーンの質問を拒否するなら拒否の判定（拒否を数える）。通すなら None。
-
-    区分の無い質問は同じ文（質問の並びのハッシュ）ごとの回数と通算を、読み手役の記録で拒否した質問は文が違っても結果の語ごとの
-    回数を数える。区分つきで `reading-check` の結果が無い質問（締め切りで呼ばれなかったなど）は、調べられなかった質問として通す。
-    """
-    category = _category(ctx)
-    if category is None:
-        key, reason = signals.NO_SOURCE + rd.question_key(ctx.tool_input.get("questions")), no_source_denial(kind)
-    else:
-        word = reading_check.outcome_of(ctx.payload)
-        if word not in (rd.NO_RECORD, rd.HEAD_MOVED):
-            return None
-        key, reason = word, reading_check.denial(category, [word])
-    _count_denial(ctx, key, reason, wait)
+    """レーンの区分の無い質問を拒否するなら拒否の判定（同じ文の回数と通算を数える）。区分つきの質問は常に None（通す）。"""
+    if _category(ctx) is not None:
+        return None
+    reason = no_source_denial(kind)
+    _count_denial(ctx, signals.NO_SOURCE + rd.question_key(ctx.tool_input.get("questions")), reason, wait)
     return deny(reason)
 
 
@@ -147,9 +151,9 @@ def _count_denial(ctx, key: str, reason: str, wait: float) -> None:
         return
     launch = signals.relay_launch(ctx.env)
     try:
-        got = signals.bump_denial(relay, launch, ctx.session_id, key, wait)
+        got = signals_denial.bump_denial(relay, launch, ctx.session_id, key, wait)
         if got is not None and (got[0] > _denial_limit("denials") or got[1] > _denial_limit("denials_total")):
-            signals.write_denied(relay, launch, ctx.session_id, ctx.payload, reason, wait)
+            signals_denial.write_denied(relay, launch, ctx.session_id, ctx.payload, reason, wait)
     except OSError:  # noqa: NDF401 ファイル: 記録できなくても拒否は出す。上限では止まらず、静かな時間による止まりの判定に任せる
         return
 
@@ -157,7 +161,7 @@ def _count_denial(ctx, key: str, reason: str, wait: float) -> None:
 def _reset_denials(relay, wait: float) -> None:
     """通した質問で拒否の回数を 0 に戻す。戻せなければそのまま（次に通した質問が戻す）。"""
     try:
-        signals.reset_denials(relay, wait)
+        signals_denial.reset_denials(relay, wait)
     except OSError:  # noqa: NDF401 ファイル: 戻せなくても質問は通す
         return
 
@@ -167,21 +171,14 @@ def _denial_limit(key: str) -> int:
 
 
 def _category(ctx) -> Optional[str]:
-    """質問の区分（`reading_check.kind_of` の値）。区分の無い質問は None。"""
-    return reading_check.kind_of(signals.question_source(ctx.tool_input))
-
-
-def _question_extra(ctx) -> dict[str, str]:
-    """質問のファイルへ足す項目。区分つきの質問は読み手役の記録の検査の結果（結果が無ければ `unreadable`）を持つ。"""
-    if _category(ctx) is None:
-        return {}
-    return {"reading": reading_check.outcome_of(ctx.payload) or "unreadable"}
+    """質問の区分（`kind_of` の値）。区分の無い質問は None。"""
+    return kind_of(signals.question_source(ctx.tool_input))
 
 
 def _to_organizer(ctx, svc, wait: float) -> bool:
     """オーガナイザーのレーンなら質問の保存先へ書けたか。"""
     lane = signals.organizer_question_path(ctx.env)
-    return lane is not None and signals.write_question(lane, ctx.session_id, ctx.payload, wait, extra=_question_extra(ctx))
+    return lane is not None and signals.write_question(lane, ctx.session_id, ctx.payload, wait)
 
 
 def _to_notify(ctx, svc, wait: float) -> bool:
@@ -194,11 +191,11 @@ def _to_notify(ctx, svc, wait: float) -> bool:
     return True
 
 
-def _write_relay(relay, ctx, wait: float, extra: Mapping[str, str]) -> bool:
+def _write_relay(relay, ctx, wait: float) -> bool:
     """中継の質問のファイルへ今の起動の質問として書けたか。書けない `OSError` も偽（質問を拒否する側へ倒す）。"""
     try:
         return signals.write_question(
-            relay / signals.QUESTION_FILE, ctx.session_id, ctx.payload, wait, launch=signals.relay_launch(ctx.env), extra=extra
+            relay / signals.QUESTION_FILE, ctx.session_id, ctx.payload, wait, launch=signals.relay_launch(ctx.env)
         )
     except OSError:  # noqa: NDF401 ファイル: 書けなければ質問を拒否する（I7）
         return False

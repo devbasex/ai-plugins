@@ -42,9 +42,13 @@ _ENTRY = ndf_identity.FIXED_WORDS["entrypoint"]
 # 起票の記録のコメントの先頭の目印と、記録の中身を埋める最後の行の前
 RECORD_MARK = f"<!-- {_ENTRY}:cross-review-leftover-record -->"
 _ENTRIES_MARK = f"<!-- {_ENTRY}:cross-review-leftover-entries "
+# 起票の記録の JSON で、識別値でないキー（Redmine で起票した利用者の ID の並び）
+ACCOUNTS_KEY = "ticket_account_ids"
 # 起票の記録に書く識別値（`identity`）と時刻（GitHub の ISO 8601）の形
 _IDENT = re.compile(r"[0-9a-f]{12}")
 _AT = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})")
+# Redmine のチケットの参照の形
+_REDMINE_REF = re.compile(r"redmine#[1-9][0-9]*")
 # 記録のコメントに載せ、読み戻す起票の URL の形（認証情報・クエリ・断片を持たない）
 _ISSUE_URL = re.compile(r"https://github\.com/(?P<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/issues/[1-9][0-9]*")
 # 本文の先頭の `<名前>:<行>`
@@ -121,10 +125,8 @@ def on_commentable_line(row: Mapping[str, Any], touched: Touched) -> bool:
 
 def proceeds(row: Mapping[str, Any], touched: Touched, *, returned: bool = False, unconfirmed: bool = False) -> bool:
     """指摘の行 `row` を直さずに残さないか（真なら `parked` を付けない）。`returned` は直した後にもう一度出た指摘、
-    `unconfirmed` は判定役へ渡して有効な回答の無かった指摘。minor・nit も真だが、重要度で修正担当へは渡らない。
-
-    必ず人の承認が要る操作の指摘を先頭で通すので、ほかの条件や前の `parked` によらず、人の判断を待つ。"""
-    if row.get(mvv_decide.REVIEW_REDLINE) or row.get("by") == mvv_decide.BY_NDF or row.get("round") == 0 or returned:
+    `unconfirmed` は判定役へ渡して有効な回答の無かった指摘。minor・nit も真だが、重要度で修正担当へは渡らない。"""
+    if row.get("by") == mvv_decide.BY_NDF or row.get("round") == 0 or returned:
         return True
     # 残すのは収束の妨げになる重さのうち最も軽いもの（major）だけ
     if criteria_decide.severity_of(row.get("severity")) != criteria_decide.at_least_blocking(None):
@@ -167,7 +169,10 @@ class Listed(NamedTuple):
 
 def issue_url(value: object, repo: Optional[str] = None) -> Optional[str]:
     """`value` が正規の形の Issue の URL ならその値、違えば None。`repo`（`<所有者>/<リポジトリ>`）を渡せば、そのリポジトリの
-    Issue だけを通す。記録のコメントの一覧は伏せ字を当てずに URL を載せるので、書く側と読む側の両方がこれを通す。"""
+    Issue だけを通す。記録のコメントの一覧は伏せ字を当てずに URL を載せるので、書く側と読む側の両方がこれを通す。
+    Redmine のチケットの参照 `redmine#<番号>`（GitHub に書いてよい形。#5418）も通す。"""
+    if isinstance(value, str) and _REDMINE_REF.fullmatch(value):
+        return value
     found = _ISSUE_URL.fullmatch(value) if isinstance(value, str) else None
     if found is None or (repo and found.group("repo").casefold() != repo.casefold()):
         return None
@@ -277,12 +282,13 @@ def _issue_number(url: str, issues_url: str) -> Optional[int]:
     return int(tail) if head.lower() == issues_url.lower() and tail.isdecimal() else None
 
 
-def record_body(entries: Mapping[str, Mapping[str, Any]], issues_url: str) -> str:
+def record_body(entries: Mapping[str, Mapping[str, Any]], issues_url: str, accounts: Sequence[int] = ()) -> str:
     """起票の記録のコメントの本文（識別値ごとの試みた時刻 `at` と Issue の番号 `number`）。
 
     伏せ字には通さない。通すと、手元のアカウント名が `number` や番号と同じ数字のときにキーや値が置き換わり、読み戻せない。
-    代わりに、固定の文とキーに、形を確かめた識別値・時刻・番号だけを足して組む（形の違う値は書かない）。URL は番号にする。"""
-    stored: dict[str, dict[str, Any]] = {}
+    代わりに、固定の文とキーに、形を確かめた識別値・時刻・番号だけを足して組む（形の違う値は書かない）。URL は番号にする。
+    `accounts`（Redmine で起票した利用者の ID）があれば、`ACCOUNTS_KEY` の並びで足す。"""
+    stored: dict[str, Any] = {}
     for ident, entry in entries.items():
         if not _IDENT.fullmatch(ident):
             continue
@@ -292,6 +298,8 @@ def record_body(entries: Mapping[str, Mapping[str, Any]], issues_url: str) -> st
         number = _issue_number(entry["url"], issues_url) if "url" in entry else None
         if number is not None:
             stored[ident]["number"] = number
+    if accounts:
+        stored[ACCOUNTS_KEY] = [int(a) for a in accounts if type(a) is int and a > 0]
     note = "cross-review が起票を試みた指摘の記録（同じ指摘を 2 件起票しないために読む。書き換えない）。"
     return f"{RECORD_MARK}\n{note}\n\n{_ENTRIES_MARK}{json.dumps(stored, sort_keys=True)} -->"
 
@@ -306,8 +314,7 @@ def _entry(stored: Mapping[str, Any], issues_url: str) -> dict[str, Any]:
     return entry
 
 
-def record_entries(body: str, issues_url: str) -> dict[str, dict[str, Any]]:
-    """起票の記録の本文から、識別値ごとの `at` と `url`（番号から組む。どちらも無いことがある）を読む。読めなければ空。"""
+def _record_doc(body: str) -> dict[str, Any]:
     last = _final_line(body)
     if not (last.startswith(_ENTRIES_MARK) and last.endswith(" -->")):
         return {}
@@ -315,9 +322,18 @@ def record_entries(body: str, issues_url: str) -> dict[str, dict[str, Any]]:
         raw = json.loads(last[len(_ENTRIES_MARK) : -len(" -->")])
     except ValueError:
         return {}
-    if not isinstance(raw, dict):
-        return {}
-    return {ident: _entry(stored, issues_url) for ident, stored in raw.items() if isinstance(stored, dict)}
+    return raw if isinstance(raw, dict) else {}
+
+
+def record_entries(body: str, issues_url: str) -> dict[str, dict[str, Any]]:
+    """起票の記録の本文から、識別値ごとの `at` と `url`（番号から組む。どちらも無いことがある）を読む。読めなければ空。"""
+    return {ident: _entry(stored, issues_url) for ident, stored in _record_doc(body).items() if isinstance(stored, dict)}
+
+
+def record_accounts(body: str) -> list[int]:
+    """起票の記録の本文が持つ、起票に使った Redmine の利用者の ID（無ければ空）。"""
+    found = _record_doc(body).get(ACCOUNTS_KEY)
+    return [a for a in found if type(a) is int and a > 0] if isinstance(found, list) else []
 
 
 # --- 結果への載せ方（#3780） -------------------------------------------------------------

@@ -506,3 +506,16 @@ def test_steady_scrub_on_a_private_target_masks_only_secrets_on_both_sides() -> 
     got = publish._steady_scrub(part + part, [(0, len(part))], False, {PRIVATE_REPO}, ACCOUNTS, None)
     safe = f"alice-local /home/bob {PRIVATE_REPO}#3 {publish.run_log.MASK}\n"
     assert got.text == safe + safe and got.dropped == {"secret": 1}
+
+
+@pytest.mark.parametrize(
+    ("text", "dropped"),
+    [
+        # 取得元をタグへ固定するコマンド（`<owner>/<repo>@<tag>`）の版数はドメインではない
+        ("claude plugin marketplace add devbasex/ai-plugins@ndf--v11.2.1", 0),
+        ("someone@example.com", 1),
+        ("someone@mail.example.co.jp", 1),
+    ],
+)
+def test_a_tag_pinned_source_is_not_taken_for_an_email(text: str, dropped: int) -> None:
+    assert publish._drop_emails(text)[1] == dropped

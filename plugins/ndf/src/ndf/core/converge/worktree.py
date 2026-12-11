@@ -276,6 +276,11 @@ def fetch_tips(g: git.Git, head_branch: str, remote: Optional[str], base_branch:
     return tips[head_branch], tips[base_branch] if base_branch is not None else ""
 
 
+def base_branch(base: str, remote: str) -> str:
+    """引数 `--base` の値から先頭の `<remote>/` を 1 回だけ除いたブランチ名（`fetch_base` がまず取得を試みる名前）。"""
+    return base.removeprefix(f"{remote}/")
+
+
 def fetch_base(g: git.Git, base: str, remote: str, fetch: Callable[[str], T], target: Callable[[], str]) -> tuple[T, Base]:
     """引数 `--base` の値 `base` からベースブランチを決めて `fetch` へ渡し、その結果と決めたベースを返す。
 
@@ -286,7 +291,7 @@ def fetch_base(g: git.Git, base: str, remote: str, fetch: Callable[[str], T], ta
     """
     commit = base if git.FULL_SHA.match(base) else None
     if commit is None:
-        branch = base.removeprefix(f"{remote}/")
+        branch = base_branch(base, remote)
         try:
             return fetch(branch), Base(branch, None)
         except git.GitError:

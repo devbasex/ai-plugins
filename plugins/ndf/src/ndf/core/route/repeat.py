@@ -1,6 +1,6 @@
 """同じ原因の続きを数える（`ndf route repeat`。`ndf.core.route` の行数の上限のため分けた）。
 
-止まった結果から同じ原因のキー（種類と落ちたテストの集まり）を作り、記録の末尾から続いた回数を数える。
+止まった結果から同じ原因のキー（種類と落ちたテスト・静的解析の suite の集まり）を作り、記録の末尾から続いた回数を数える。
 """
 
 from __future__ import annotations
@@ -14,12 +14,26 @@ from ndf.contracts import causes, exit_codes
 from ndf.core.route import local_tests
 
 
+def _failed_suites(found: Mapping[str, Any]) -> list[str]:
+    """結果 JSON の落ちた静的解析の suite の名前（`metrics.failed_suites`）。無いか形が違えば空。"""
+    metrics = found.get("metrics")
+    names = metrics.get("failed_suites") if isinstance(metrics, Mapping) else None
+    return sorted(str(n) for n in names) if isinstance(names, list) else []
+
+
 def cause_key(found: Mapping[str, Any]) -> Optional[str]:
-    """止まった結果の同じ原因のキー（種類と落ちたテストの集まり）。止まっていなければ None。文（summary）を読まない。"""
+    """止まった結果の同じ原因のキー（種類と落ちたテストの集まり。静的解析が落ちていればその suite の集まりも）。
+
+    止まっていなければ None。文（summary）を読まない。落ちた suite が無ければ今までと同じキーにする（#5007 の決定 6）。
+    """
     kind = causes.kind_of(found.get("cause"))
     if found.get("status") != exit_codes.STOPPED or kind is None:
         return None
-    return json.dumps([kind, sorted(local_tests.failed_tests_in(found))], ensure_ascii=False)
+    key: list[Any] = [kind, sorted(local_tests.failed_tests_in(found))]
+    suites = _failed_suites(found)
+    if suites:
+        key.append(suites)
+    return json.dumps(key, ensure_ascii=False)
 
 
 def streak(history: Sequence[str], key: str) -> int:

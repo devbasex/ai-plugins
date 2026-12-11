@@ -11,7 +11,7 @@ from ndf.core.plan import review_units_decide as units
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan import units_files as uf
 
-SKILL = Path(__file__).resolve().parents[3] / "skills" / "implementation-plan" / "SKILL.md"
+TEMPLATE = Path(__file__).resolve().parents[3] / "skills" / "implementation-plan" / "references" / "plan-template.md"
 HEAD = "| 単位 | 含むタスク | 満たす受け入れ条件 |"
 ORDERED = "| 単位 | 実行順 | 含むタスク | 満たす受け入れ条件 |"
 
@@ -34,7 +34,7 @@ def _text(table: str, *, tasks: int = 2, before: str | None = None, heading: str
 def _plan(text: str, *numbers: int) -> units.PlanDoc:
     numbers = numbers or (7,)
     name = "-".join(str(n) for n in numbers)
-    return units.PlanDoc(f"issues/issue-{name}-plan.md", frozenset(numbers), text)
+    return units.PlanDoc(f"issues/{name}/plan.md", frozenset(numbers), text)
 
 
 def _one(task_cell: str, criteria_cell: str, *, tasks: int = 4, numbers: tuple[int, ...] = (7,)) -> units.Unit:
@@ -75,7 +75,7 @@ def test_has_units_looks_for_a_heading_outside_code_blocks(text: str, found: boo
 
 
 def test_lineup_reads_a_row_as_a_unit() -> None:
-    assert _one("Task 1・2・3・4", "1・2") == units.Unit("本体", 7, "issues/issue-7-plan.md", (1, 2, 3, 4), ((7, 1), (7, 2)), False)
+    assert _one("Task 1・2・3・4", "1・2") == units.Unit("本体", 7, "issues/7/plan.md", (1, 2, 3, 4), ((7, 1), (7, 2)), False)
 
 
 @pytest.mark.parametrize("cell", ["Task 1〜4", "T1〜T4", "Task 1〜Task 4", "T1・2・3・4", "Task 1、2, 3・4", "Task 1〜4（本体・テスト）"])
@@ -292,13 +292,13 @@ def test_outside_units_reads_the_lines_outside_code_blocks() -> None:
     assert units.outside_units(text) == ((7, 2, "リリース後", "conductor"),)
 
 
-def test_the_example_of_the_implementation_plan_skill_is_readable_once_rendered() -> None:
-    # 例の「レビューの単位」は `ndf plan units render` が単位のファイルから書く（#3702）。書いた表を読み手が読める
-    skill = SKILL.read_text(encoding="utf-8")
-    template = re.search(r"^```markdown\n(.*?)^```$", skill, re.M | re.S).group(1)
-    view = ud.View("issues/issue-7-plan.units.json", "本体", 1, 1, (), (7,), ("T1", "T2"), ("7:1", "7:2"), 300, None, ())
+def test_the_implementation_plan_template_is_readable_once_rendered() -> None:
+    # テンプレートの「レビューの単位」は `ndf plan units render` が単位のファイルから書く（#3702・#4545）。書いた表を読み手が読める
+    text = TEMPLATE.read_text(encoding="utf-8")
+    template = re.search(r"^```markdown\n(.*?)^```$", text, re.M | re.S).group(1)
+    view = ud.View("issues/7/plan.units.json", "本体", 1, 1, (), (7,), ("T1",), ("7:1", "7:2"), 300, None, ())
     (unit,) = units.lineup([_plan(uf.render_tables(template, [view]))], {7: 2}, [7])
-    assert (unit.name, unit.tasks, unit.criteria) == ("本体", (1, 2), ((7, 1), (7, 2)))
+    assert (unit.name, unit.tasks, unit.criteria) == ("本体", (1,), ((7, 1), (7, 2)))
 
 
 def test_cited_criteria_reads_the_cells_without_the_sprint_and_the_counts() -> None:

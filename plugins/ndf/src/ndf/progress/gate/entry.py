@@ -34,9 +34,11 @@ from ndf.adapters import claude_choice
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub
 from ndf.contracts import causes, internal, result, worker_paths
+from ndf.core.actors import ending_turn
 from ndf.contracts.worker_kinds import (
     DELIVERY,
     PRODUCT_VERSION,
+    Recorded,
     kind_gaps,
     kind_values,
     released_of,
@@ -45,7 +47,8 @@ from ndf.contracts.worker_kinds import (
     work_kinds,
 )
 from ndf.core import branch_strategy, merge_approval, places, route
-from ndf.progress import carry, command, invoke, model, reopening, requirements_stage, run, stages, store, units_cli
+from ndf.core.worker_outcome import optional_outputs
+from ndf.progress import carry, command, invoke, model, reopening, requirements_stage, run, stages, store, tickets_stage, units_cli
 from ndf.progress.gate import carrying
 from ndf.progress.gate.answering import (
     Answer,
@@ -83,7 +86,7 @@ from ndf.progress.gate.records import answers, approved_head
 from ndf.progress.gate.release import request_release, take_reply
 from ndf.progress.gate.targets import TargetReader
 from ndf.progress.plan import external
-from ndf.progress.records import github_records, sync_records
+from ndf.progress.records import tracker_records
 
 
 class Carried(Exception):
@@ -215,7 +218,16 @@ def present(
         return _restart(st, v, asked, out, exc.why)
     if sent is not None:
         metrics["release_request"] = sent
-    return command.with_warnings(gate_result(q, metrics, path), before=warned)
+    return command.with_warnings(_ending_turn(gate_result(q, metrics, path), sent), before=warned)
+
+
+def _ending_turn(got: dict[str, Any], sent: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """計画へリリースのリクエストを出したときだけ、要約の末尾にターンを終える文を足す（#5350 の決定 4）。
+
+    回答の後に耐久ワークフローが起動し直すのは計画のリクエストだけである。質問の文（`gate_summary`）は会話で受けた回答と同じ文かを照らす値なので変えない。"""
+    if sent is not None and sent.get("kind") == "plan":
+        got["summary"] = ending_turn(got["summary"])
+    return got
 
 
 class _Outdated(Exception):
@@ -321,11 +333,14 @@ def _outputs_of(kind: str, result_file: Path, version_number: bool = False) -> s
     `work_argv` の `--require-version-number` と同じ値）に従う（#4513）。
     """
     names = work_kinds()[kind]["outputs"]
+    optional = optional_outputs(kind)
+    given = [f"返せるときだけ入れる outputs（同じ --outputs で渡す）: {'・'.join(optional)}"] if optional else []
     if not names:
-        return "結果ファイルに必ず入れる outputs: 無し"
+        return "\n".join(["結果ファイルに必ず入れる outputs: 無し", *given])
     shown = _arg(json.dumps({n: "<値>" for n in names}, ensure_ascii=False))
     sample = f'ndf contracts emit --tool worker --status ok --summary "<1 行>" --outputs {shown} --out {_arg(result_file)}'
     lines = [f"結果ファイルに必ず入れる outputs: {'・'.join(names)}", f"見本: {sample}"]
+    lines += given
     if PRODUCT_VERSION in names:
         lines.append(VERSION_NUMBER_LINE if version_number else DISTRIBUTION_ID_LINE)
     return "\n".join(lines)
@@ -475,12 +490,15 @@ def released_outcome(work: str, saved: Mapping[str, Any], strategy: Optional[bra
     作業の出力が `product_version` と `delivery` を持ち（今は `release`）、記録済みの値があるときだけ、承認の時点の保存先の種類で
     決める。`none` ならオーガナイザーが出し終えているので、記録した届け先があれば ok、無ければ止まる。`unknown` も止まる。
     `versioned` は起動する。種類が記録に無い（この変更の前に承認されたか、外のオーガナイザーが書かなかった）ときだけ、作業の時点の設定 `strategy` で決める。
-    届け先は今の設定から選び直さない（設定は後から直せるので、過去の届け先の根拠にならない）。
+    届け先は今の設定から選び直さない（設定は後から直せるので、過去の届け先の根拠にならない）。まとめの PR で入った記録（`bundle`）は、
+    種類によらず起動しない（`_bundle_outcome`）。
     """
     outputs = work_kinds()[work]["outputs"]
     recorded = released_of(saved)
     if recorded is None or PRODUCT_VERSION not in outputs or DELIVERY not in outputs:
         return None
+    if recorded.bundle is not None:
+        return _bundle_outcome(work, recorded)
     if recorded.with_number:
         return None
     unknown = recorded.store_unknown
@@ -503,6 +521,23 @@ def released_outcome(work: str, saved: Mapping[str, Any], strategy: Optional[bra
         f"{json.dumps(manual_finish_example(recorded.version), ensure_ascii=False)}。{MANUAL_FINISH_FILL}"
         "finish は書く前に同じ確かめをし、合わなければ何も書かずに断る。書かずに形だけ確かめたいときは、"
         "代わりに ndf progress check <ID> デプロイ --output <JSONファイル> を打てる"
+    )
+    return result.stopped(TOOL, "precondition", detail)
+
+
+def _bundle_outcome(work: str, recorded: Recorded) -> dict[str, Any]:
+    """まとめの PR で本番へ入った記録の結果 JSON（#5119）。まとめの PR はリリース記録を作らないので、記録を確かめる通常のリリースの
+    worker を起動しない。承認と一緒に届け先（反映したコミットの設定の、マージで自動で届く行）を記録していれば、反映した時点の版数とその届け先で ok、無ければ手で終える案内で止まる。"""
+    if recorded.delivery is not None and not recorded.store_unknown:
+        out = {PRODUCT_VERSION: recorded.version, DELIVERY: dict(recorded.delivery)}
+        summary = f"作業 {work} は、まとめの PR（#{recorded.bundle}）の反映でオーガナイザーが記録した値で終えた（worker を起動しない）"
+        return result.result(TOOL, result.OK, summary, outputs=out)
+    detail = (
+        f"まとめの PR（#{recorded.bundle}）で本番へ入ったが、承認の記録にマージで自動で届く届け先が無く（手動の行か、1 つに決まらない）、このリリースの届け先を記録から確かめられない"
+        "（まとめの PR はリリース記録を作らないので、worker を起動しない）。次の操作: 実際の届け先を確かめ、次の JSON をファイルに書き、"
+        "ndf progress finish <ID> デプロイ --output <JSONファイル> --reason <理由> で工程を終える: "
+        f"{json.dumps(manual_finish_example(recorded.version), ensure_ascii=False)}。{MANUAL_FINISH_FILL}"
+        "finish は承認ゲートが記録したまとめの PR とバージョンで確かめ、合わなければ何も書かずに断る"
     )
     return result.stopped(TOOL, "precondition", detail)
 
@@ -704,7 +739,7 @@ def _cmd_give(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, An
         return result.stopped(TOOL, "transient", f"{exc}。同じコマンドを打ち直す")
     # 開き直した工程の終了のマーカーを課題と PR の本文から外す（同じキーの送り直しは書き直さない）
     if out["items"] and not out["metrics"].get("replayed"):
-        _, errors = sync_records(run.read(st, a.machine_id), cwd, github_records)
+        _, errors = tickets_stage.synced(run.read(st, a.machine_id), st.root, cwd, tracker_records)
         return command.with_warnings(out, after=[f"{e}（ndf progress resync {a.machine_id} で揃える）" for e in errors])
     return out
 

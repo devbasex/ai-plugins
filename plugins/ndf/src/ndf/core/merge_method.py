@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import NamedTuple, Optional
 
@@ -23,6 +24,9 @@ from ndf.adapters.github_rules import REQUIRED_RULE, MethodFacts
 from ndf.adapters.publish import Publisher
 
 DIRECT, STRICT, QUEUE = "direct", "strict", "merge-queue"
+# `merge-queue` の承認と設定を照らす経路。`CHECKED` はキューの検査（`ndf ci queue-check`）、`SELF` は NDF だけで照らす経路（#5099）。
+# 追加の記録の「経路:」の値と結果の `outputs.queue_check` の値でもある
+CHECKED, SELF = "checked", "self"
 # 早送りの `merge.commit` の値（`rebase` はマージのコミットを作らずに head そのものへ進める）
 REBASE, SQUASH, MERGE = "rebase", "squash", "merge"
 
@@ -82,6 +86,9 @@ QUEUE_TEMPLATE_NAME = QUEUE_TEMPLATE.rsplit("/", 1)[-1]
 MERGE_QUEUE_RULE, WORKFLOWS_RULE = "merge_queue", "workflows"
 ALLGREEN = "ALLGREEN"
 _QUEUE_COMMAND = "ndf ci queue-check"
+# テンプレートの中で NDF のリリースタグ名を入れる場所を示す文字列と、NDF のリリースタグの書式
+NDF_TAG = "NDF_TAG"
+RELEASE_TAG = re.compile(r"ndf--v\d+\.\d+\.\d+")
 # 照らす形: 起動の条件・ジョブ名 `ndf-release-config` があるか・`merge_group` のときに `ndf ci queue-check` を打つか
 Shape = tuple[tuple[str, ...], bool, bool]
 
@@ -147,7 +154,29 @@ def workflow_shape(text: Optional[str]) -> Optional[Shape]:
 
 def template_shape() -> Optional[Shape]:
     """配ったバージョンのテンプレートの照らす形（`workflow_shape`）。"""
-    return workflow_shape((identity.ROOT / QUEUE_TEMPLATE).read_text(encoding="utf-8"))
+    return workflow_shape(template_text())
+
+
+def template_text() -> str:
+    """配ったバージョンのテンプレートの本文。"""
+    return (identity.ROOT / QUEUE_TEMPLATE).read_text(encoding="utf-8")
+
+
+def template_ndf_repo() -> Optional[str]:
+    """配ったテンプレートが `actions/checkout` で取得する NDF のリポジトリ（`owner/name`）。書かれていなければ None。"""
+    found = re.search(r"^\s*repository:\s*(\S+)\s*$", template_text(), re.M)
+    return found.group(1) if found else None
+
+
+def pinned_tag(text: str) -> str:
+    """固定した定義 `text` の `ref` の値。定義が `NDF_TAG` をその値に置き換えた配ったテンプレートと同一のときだけ返し、違えば空。
+
+    行の正規表現で `ref` を拾うだけでは、別の step の `ref`・`continue-on-error` の追加・検査のコマンドの書き換えを見落とす。
+    テンプレートとの一致を求めれば、取得するリポジトリと ref はジョブの `actions/checkout` のものに限られ、検査が失敗すれば
+    必須のチェックも失敗する（テンプレートは失敗を握りつぶさない）。"""
+    found = re.search(r"^\s*ref:\s*(\S+)\s*$", text, re.M)
+    tag = found.group(1) if found else ""
+    return tag if tag and NDF_TAG not in text and text == template_text().replace(NDF_TAG, tag) else ""
 
 
 def queue_checkable(rules: Sequence[dict], actions_app_id: Optional[int], workflow_text: Optional[str]) -> list[str]:
@@ -167,9 +196,6 @@ def queue_checkable(rules: Sequence[dict], actions_app_id: Optional[int], workfl
     return missing
 
 
-def queue_refusal(rules: Sequence[dict], actions_app_id: Optional[int], workflow_text: Optional[str]) -> Optional[str]:
-    """照らせない構成なら、キューへ追加せずに止まるときの停止理由（直し方を添える）。照らせれば None。"""
-    missing = queue_checkable(rules, actions_app_id, workflow_text)
-    if not missing:
-        return None
-    return f"merge queue の検査で承認と設定のバージョンを照らせない構成なので、キューへ入れない（直し方: {'、'.join(missing)}）"
+def queue_route(rules: Sequence[dict], actions_app_id: Optional[int], workflow_text: Optional[str]) -> str:
+    """キューの承認と設定を照らす経路。キューの検査が照らせる構成（`queue_checkable` が空）なら `CHECKED`、欠けていれば NDF だけで照らす `SELF`（#5099）。"""
+    return SELF if queue_checkable(rules, actions_app_id, workflow_text) else CHECKED

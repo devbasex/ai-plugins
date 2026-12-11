@@ -11,18 +11,19 @@
 自分のパッケージを呼ぶ前に、エントリポイントと uv run が入れた環境の変数を、エントリポイントが写した呼び出し元の値へ戻す
 （`CALLER_ENV`。#4029）。NDF の子孫（プランのステップ・レーンのセッション・cross-review の相手役など）が利用先のリポジトリで
 uv run を打っても、NDF の venv を書き換えない。自分の import の道（sys.path）は起動のときに決まっているので変わらない。
-NDF が自分のパッケージを子で打つときは `ndf.cli` の `ndf_command` で src を子の sys.path にだけ渡す。写しの変数は
+NDF が自分のパッケージを子で打つときは `ndf.child_command` の `ndf_command` で src を子の sys.path にだけ渡す。写しの変数は
 消す（呼び出し元の `CLAUDE_PLUGIN_ROOT` は戻した値として identity.py が読む）。
 """
 
 from __future__ import annotations
 
 import csv
+import importlib.util
 import json
 import os
 import runpy
 import sys
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 from importlib import metadata
 from pathlib import Path
 
@@ -82,18 +83,35 @@ def stop(broken: list[str]) -> int:
 def emit_deps_missing(detail: str) -> int:
     """依存の欠けを結果 JSON（stopped・deps_missing）1 行で出し、説明を標準エラーへ書き、終了コードの表の deps_missing の
     終了コードを返す。隣のシェルのスクリプト（uv を入れられないとき）もここを呼ぶ。"""
+    return _emit_stopped("deps_missing", detail)
+
+
+def emit_cwd_missing(environ: Mapping[str, str]) -> int:
+    """作業ディレクトリが読めないことを結果 JSON（stopped・precondition）1 行で出し、説明を標準エラーへ書き、終了コードの表の
+    precondition の終了コードを返す（#5331 の決定 5）。隣のシェルのスクリプトが依存を用意する前に呼ぶ。
+
+    表示と文は、ランチャーと同じ `cli/src/ndf_cli/cwd_missing.py` を直に読んで組む（標準ライブラリだけのファイル。パッケージは import しない）。"""
+    path = ROOT / "cli" / "src" / "ndf_cli" / "cwd_missing.py"
+    spec = importlib.util.spec_from_file_location("_ndf_cwd_missing", path)
+    rule = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rule)
+    return _emit_stopped("precondition", rule.message(environ))
+
+
+def _emit_stopped(kind: str, detail: str) -> int:
+    """止まった結果 JSON を 1 行で出し、説明を標準エラーへ書き、終了コードの表の `kind` の終了コードを返す。"""
     report = {
         "tool": "cli",
         "status": "stopped",
         "summary": detail,
         "items": [],
         "metrics": {},
-        "cause": {"kind": "deps_missing", "detail": detail},
+        "cause": {"kind": kind, "detail": detail},
     }
     print(json.dumps(report, ensure_ascii=False))
     print(detail, file=sys.stderr)
     rows = json.loads((ROOT / "contracts" / "facts" / "exit-codes.json").read_text(encoding="utf-8"))["rows"]
-    return next(row["code"] for row in rows if row["id"] == "deps_missing")
+    return next(row["code"] for row in rows if row["id"] == kind)
 
 
 def restore_caller_env(env: MutableMapping[str, str]) -> None:

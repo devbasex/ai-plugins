@@ -26,7 +26,7 @@ cross-review / cross-refactoring が参加者の CLI を選び、起動し、監
 | 起動の記録 | — | 起動 1 回の開始の時刻・作業ディレクトリ・ランタイムを、起動が自分で書いたファイル（<stem>-launch.json） | — | — | `docs/specifications/ndf-usage-ledger-by-runtime.md` |
 | ランタイムの設定 | — | .ndf/runtimes.json。NDF が CLI として起動してよいランタイムの一覧（allowed）と、cross-review の固定の組（review_seats）を持つ。無ければ制限しない | — | — | `docs/specifications/cross-review-participants-and-seats.md` |
 | 固定の組 | `review_seats` | ランタイムの設定の review_seats。cross-review の毎ラウンドのスロットを交代させずにこの 2 つにする | — | — | `docs/specifications/cross-assignee-reassignment-on-no-result.md` |
-| 担当 | — | レビュー・提案・実装を受け持つ CLI の起動の単位。ランタイムと、claude ではアカウントで決まる | — | — | `docs/specifications/cross-assignee-reassignment-on-no-result.md` |
+| 担当 | — | レビュー・提案・実装を受け持つ CLI の起動 1 つ。ランタイムと、claude ではアカウントで決まる | — | — | `docs/specifications/cross-assignee-reassignment-on-no-result.md` |
 | 結果なし | — | 担当が結果ファイルを残さずに終わったこと（judge の verdict = no_result、cross-refactoring の failed_attempts） | — | — | `docs/specifications/cross-assignee-reassignment-on-no-result.md` |
 | 利用上限 | — | 担当の CLI が使用量の上限に当たって止まったこと（起動結果の理由 usage_limit） | — | — | `docs/specifications/cross-assignee-reassignment-on-no-result.md` |
 | 振り替え | — | 結果なしの担当の役割を、同じ実行の中で別の担当へ移すこと。同じ担当で起動し直すことは含まない | — | — | `docs/specifications/cross-assignee-reassignment-on-no-result.md` |
@@ -39,12 +39,12 @@ cross-review / cross-refactoring が参加者の CLI を選び、起動し、監
 | 認証の失効 | `auth_expired` | 認証の状態確認は通るが、更新トークンの失効などで実行のときに認証を作り直せないこと（参加の確認と起動結果の理由 auth_expired） | — | — | `docs/specifications/cross-participant-admission-check.md` |
 | 既定のモデルへの切り替え | `default_models` | 引数で明示していないモデルを引けない CLI を、既定のモデルで担当に入れること（participants.default_models） | — | — | `docs/specifications/cross-participant-admission-check.md` |
 | 相手役 | — | cross-review のレビュー担当、cross-refactoring の提案・実装の担当として、ホストから CLI プロセスで起動されるランタイム（#2231） | — | — | `docs/specifications/ndf-distribution-runtimes.md` |
-| 下限（外部 CLI の） | — | NDF が動くために要る外部 CLI と本体（gh・claude・codex）の最も古いバージョン。NDF は起動の前に比べ、古ければ起動しない | — | — | `docs/specifications/dependency-updates-renovate-and-supply-chain.md` |
+| 下限（外部 CLI の） | — | NDF が動くために必要な外部 CLI と本体（gh・claude・codex）の最も古いバージョン。NDF は起動の前に比べ、古ければ起動しない | — | — | `docs/specifications/dependency-updates-renovate-and-supply-chain.md` |
 | 起動の設定 | — | NDF が AI を起動するときの、リポジトリごとの指定を持つ .ndf/launch.json。工程ごとの MCP と Tool の指定、安全装置を外すランタイム、起動の実験の指定を持つ | — | — | `docs/specifications/ndf-launch-permissions-and-approval.md` |
 | 起動の承認 | — | 起動の設定の許可を広げる指定を、利用者がそのマシンで認めた記録。内容のハッシュで持つ | — | — | `docs/specifications/ndf-launch-permissions-and-approval.md` |
 | 起動の選択肢 | — | 工程とランタイムごとに設定する、起動で選べるモデルと effort の組の並び。先頭が基準の組 | — | — | `docs/specifications/ndf-launch-model-experiment.md` |
-| 実験の単位 | — | 起動の組を 1 つ割り付け、効果指標を 1 つ記録する作業のまとまり | — | — | `docs/specifications/ndf-launch-model-experiment.md` |
-| 効果指標 | — | 実験の単位の成果の良さを 0〜1 で表す値 | — | — | `docs/specifications/ndf-launch-model-experiment.md` |
+| 実験の試行 | — | 起動の組を 1 つ割り付け、効果指標を 1 つ記録する作業のまとまり | 実験の単位 | — | `docs/specifications/ndf-launch-model-experiment.md` |
+| 効果指標 | — | 実験の試行の成果の良さを 0〜1 で表す値 | — | — | `docs/specifications/ndf-launch-model-experiment.md` |
 | 出現率 | — | 実験の割り付けで、組が選ばれる確率 | — | — | `docs/specifications/ndf-launch-model-experiment.md` |
 | 値の出所 | — | 起動のモデルか effort を決めた元（引数・環境変数・実験の割り付け・指定なし） | — | — | `docs/specifications/ndf-launch-model-experiment.md` |
 | 値の引き上げ | — | 同じ失敗への 2 回目以降の起動で、モデルか effort を 1 つ上にすること | — | — | `docs/specifications/ndf-launch-model-experiment.md` |

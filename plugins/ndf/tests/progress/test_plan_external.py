@@ -99,6 +99,40 @@ def test_a_released_answer_with_a_version_that_is_not_one_line_is_refused_with_t
         external.read_answer(tmp_path, ident)
 
 
+SECRET_LINK = "https://user:token@github.com/o/r/pull/900"
+
+
+@pytest.mark.parametrize("bundle", [SECRET_LINK, "0900", 0, True, 1.5])
+def test_a_released_bundle_that_is_not_a_positive_pr_number_is_refused_without_its_value(tmp_path, bundle):
+    # まとめの PR をリンクで返しても、未処理の例外でなく直せる回答の誤りとして断る（PR 5212 の r9-7）。
+    # 誤りの文は回答の値を写さない（認証情報を含むリンクが標準出力へ出ない。r10-1）
+    ident = FIELDS["id"]
+    (tmp_path / "answers").mkdir()
+    body = {"result": "released", "version": "10.28.0", "bundle": bundle}
+    (tmp_path / "answers" / f"{ident}.json").write_text(json.dumps(body), encoding="utf-8")
+    with pytest.raises(external.ExchangeError, match=rf"{ident}\.json の bundle") as got:
+        external.read_answer(tmp_path, ident)
+    assert "token" not in str(got.value) and (not isinstance(bundle, str) or bundle not in str(got.value))
+
+
+@pytest.mark.parametrize("bundle", [900, "900", None])
+def test_a_released_bundle_takes_the_number_or_its_decimal_text(tmp_path, bundle):
+    # 文脈の release_bundle と同じ 10 進の文字列も受ける（Factory が文脈の値を引き継ぐ。r10-5）
+    ident = FIELDS["id"]
+    (tmp_path / "answers").mkdir()
+    body = {"result": "released", "version": "10.28.0", "bundle": bundle}
+    (tmp_path / "answers" / f"{ident}.json").write_text(json.dumps(body), encoding="utf-8")
+    assert external.read_answer(tmp_path, ident)["bundle"] == bundle
+
+
+def test_a_rejection_is_taken_whatever_bundle_it_carries(tmp_path):
+    # 却下は出力を文脈へ写さないので、表示用に添えた PR のリンクがあっても却下を受ける（r10-4）
+    ident = FIELDS["id"]
+    (tmp_path / "answers").mkdir()
+    (tmp_path / "answers" / f"{ident}.json").write_text(json.dumps({"result": "rejected", "bundle": SECRET_LINK}), encoding="utf-8")
+    assert external.read_answer(tmp_path, ident)["result"] == "rejected"
+
+
 @pytest.mark.parametrize("body", [{"result": "released", "version": "main abc1234"}, {"result": "rejected"}])
 def test_a_one_line_distribution_id_and_a_rejection_are_taken(tmp_path, body):
     ident = FIELDS["id"]

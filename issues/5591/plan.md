@@ -1,0 +1,221 @@
+# NDF が起動する会話と処理: 親の環境変数を、秘密も含めてそのまま受け継ぐ の実装計画（#5591）
+
+受け入れ条件のハッシュ値: #5591=7d4714926691
+
+## 関連リンク
+
+- 要求仕様: [requirements.md](./requirements.md)（Issue https://github.com/devbasex/ai-plugins/issues/5591 ）。受け入れ条件は `5591:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [design.md](./design.md)。詳細設計書: [design-detail.md](./design-detail.md)
+- モード: `standard`（機能追加で、子が受け取る環境変数と `ndf relay ls` の行が変わり公開インタフェースに触れ、触るファイルが 40 あるため）
+
+## 修正対象
+
+詳細設計書の「モジュールマップ」の表と、構成要素ごとの関数の仕様から写す。関数ごとの入力・返り・異常系は詳細設計書にあるので、ここには写さない。テストのファイルは設計書の「設計の結果」の触るファイルから写し、各タスクの「対象ファイル」に載せる。
+
+| ファイル | 変える中身 |
+| --- | --- |
+| `plugins/ndf/bin/env_receive.py` | 新設。`main`・`parse_args`・`receive`・`pane_env` |
+| `plugins/ndf/src/ndf/domains/relay/env_handoff.py` | 新設。`handoff_dir`・`open_listener`・`Listener.close`・`deliver`・`receiver_path`・`pane_command` |
+| `plugins/ndf/src/ndf/domains/relay/tmux.py` | `socket_path`・`socket_dir`・`minimal_env`・`resolve_exe`・`attach_command`・`Tmux.on`・`Tmux.kill_marked`・`Tmux.discard`・`socket_state` を新設し、`Tmux.__init__`・`Tmux._run`・`Tmux.start`・`Tmux.has` を変え、`new_session_args` を消す。定数 `SOCKET` を `ndf-lanes-v2` に替え、`LEGACY_SOCKET` を足す |
+| `plugins/ndf/src/ndf/domains/relay/hub.py` | `lane_server`・`_owner_of`・`_triage`・`_settle_cleanups`・`_run_cleanup`・`_retry_orphan`・`_recover_launch`・`_start_verdict` を新設し、`submit`・`drain`・`spawn`・`_spawn_admitted`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing` を変える。受付箱を `requests-v3` に替える |
+| `plugins/ndf/src/ndf/domains/relay/registry.py` | `mark_cleanup`・`clear_cleanup`・`cleanups`・`add_orphan`・`drop_orphan`・`orphans` を新設 |
+| `plugins/ndf/src/ndf/domains/relay/procinfo.py` | `lock_holder`・`process_state` を新設 |
+| `plugins/ndf/src/ndf/domains/relay/cli.py` | `_stop_one` は停止シグナルのファイルを置かずに停止をリクエストするだけにする。`hub_context` に引数を 1 つ足す |
+| `plugins/ndf/src/ndf/domains/relay/session_env.py` | `child_env` から Redmine のキーを外す行を消す。定数 `PARTIAL_DROPS`・`SHARED_MARKS`・`RELAY_PIN` を新設し、`child_env`・`metered_env`・`tool_env`・`with_launched_ndf` がそれを読む |
+| `plugins/ndf/src/ndf/__main__.py` | `redmine.take_key(os.environ)` の行と、使わなくなる `import` を消す |
+| `plugins/ndf/src/ndf/adapters/redmine.py` | `held_key`・`no_key_reason` を変え、`take_key`・`keyed_start_hint` を消す |
+| `plugins/ndf/src/ndf/adapters/run_log.py` | `secret_values` を変え、`add_secret` を消す |
+| `plugins/ndf/src/ndf/domains/release/acceptance_record.py`・`domains/records/issues_entry.py`・`domains/records/close_release.py`・`domains/tickets/read.py` | 停止理由の文に `keyed_start_hint()` を足さない。`read.py` の `read_copy` の文を変える |
+| `plugins/ndf/src/ndf/progress/plan/keep.py` | `restart_drop_rule` を新設し、`restart_env` がそれを読む |
+| `plugins/ndf/src/ndf/checks/spec_render.py` | `withheld_rows` を新設し、`page_env` に「子へ渡さない変数」のセクションを足す |
+| `plugins/ndf/contracts/domains/env.json` | 列 `tmux_arg` を消し、列 `child` の説明に止めてよい 2 つの理由を書く |
+| `plugins/ndf/docs/contracts/env.md` | `ndf check --write-spec` で作り直す |
+| `plugins/ndf/skills/development-workflow/references/issue-trackers.md` | キーを持つ会話の始め方と、書き込みの規則（共通原則 C8）を書き直す |
+| `plugins/ndf/skills/development-workflow/references/relay.md`・`relay-background.md` | 接続と承認待ちの案内を `ndf relay ls` の `attach` を打つ形にする |
+
+## タスク分解
+
+分け方と順番の理由: 変更は、設計書の決定ごとに次の 3 つの流れに分かれる。
+
+- Redmine のキーを取り除かない流れ（決定 1・6）
+- レーンへ環境をソケットで渡す流れ（決定 2・5）
+- 子へ渡さない変数の一覧を生成する流れ（決定 3・4）
+
+種類は機能追加なので、最初に、今の「止める変数」と「伏せる値」を縛る退行テストを置く（Task 1）。キーを取り除く処理を外したときに、止めるべき変数まで渡すようになる誤りを、外す前に捕まえるためである。
+
+レーンの流れは、詳細設計書の依存の向き（`hub` → `env_handoff`・`tmux`）に沿って並べる。順は、使う側の無い部品（受け取りと受け渡し・tmux のパスと環境の部品）と、今の起動のままでのリクエストの振り分け → リレーハブの切り替え、である。
+
+- 振り分け（Task 7）を切り替え（Task 8）より先に入れる。切り替えはソケットで依頼元の環境を送るので、その時点で、別のシェルの `drain` が依頼を拾わないようにしておく必要があるためである。振り分けは今の起動の経路のままでも働く
+- 失敗の片付けを排他の外で行う処理は、切り替えと同じ Task 8 に入れる。切り替えで新しく足すセッションの探索と停止を、排他の中で行う版を作らないためである
+- tmux の `start` のシグネチャを変えると今のリレーハブの呼び出しが壊れるので、`Tmux` のクラスの変更は切り替えと同じ Task 8 に入れる。使う側の無い関数（`socket_path`・`socket_dir`・`minimal_env`・`resolve_exe`・`attach_command`）だけを Task 6 に分ける
+
+Redmine のキーを取り除く処理を外す変更（Task 2）は、レーンの起動の切り替え（Task 8）の後にマージする。Task 2 を入れると、`ndf` のプロセスの `os.environ` に Redmine の API キーが残る。Task 8 より前の `Tmux._run` は、`has-session`・`kill-session` などの tmux のクライアントへ親の環境をそのまま渡すので、レーンの起動や停止のたびにキーが tmux サーバーへ送られ、サーバーがデバッグログを有効にしていればログに出る。Task 8 で、tmux のどの操作もクライアントへ最小の環境だけを渡すようにしてから、キーを環境に残す。Task 1 の退行テストは、Task 2 と同じ単位に置くので、同じ順になる。
+
+一覧の生成（Task 9）は最後に置く。生成は Task 3 の定数と関数を読み、環境変数の表から列 `tmux_arg` を消すには、それを読む `new_session_args` を Task 8 で消しておく必要があるためである。
+
+### Task 1: 今の「止める変数」と「伏せる値」を退行テストで縛る
+
+- **対象ファイル:** `plugins/ndf/tests/conftest.py`、`plugins/ndf/tests/domains/relay/test_relay_redmine_key.py`、`plugins/ndf/tests/adapters/test_redact_output.py`
+- **変更内容:** 共通の準備で `REDMINE_API_KEY` を外し、開発者のシェルの実物のキーを読まないようにする。列 `child` が `drop` の変数が子の claude の環境に無いこと（条件 8）と、環境にある 8 文字以上の `REDMINE_API_KEY` が実行ログで伏せられること（条件 12）を、今のコードのまま通るテストで縛る。条件 9 は今の `test_relay_metered_fallback.py`・`test_account_registry.py` のまま縛られているので、書き足さない
+- **満たす受け入れ条件:** 5591:8、5591:9、5591:12
+- **進め方:** 今の振る舞いを縛るテストなので、書いた時点で通る。Task 2 で取り除く処理を外した後も通ることで、退行が無いことを確かめる
+
+### Task 2: Redmine のキーを取り除く処理を外し、使う時に環境から読む
+
+- **対象ファイル:** `plugins/ndf/src/ndf/__main__.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/adapters/run_log.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/records/issues_entry.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/tickets/read.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py`、`plugins/ndf/skills/development-workflow/references/issue-trackers.md` と、設計書の「設計の結果」にある停止理由とチケットのテスト（`test_redmine.py`・`test_redact_output.py`・`test_relay_redmine_key.py`・`core/test_issue_body.py`・`backlog/conftest.py`・cross-review の 2 つ・`test_acceptance_ensure.py`・`tickets/` の 3 つ・`test_plan_keep.py`・`test_run_tickets.py`・`support/tickets_world.py`）
+- **変更内容:** `__main__.py` の `take_key` の呼び出し、`redmine.take_key`・`keyed_start_hint`、`run_log.add_secret`、`child_env` の Redmine のキーを外す行を消す。`held_key` は環境から読む。4 か所の停止理由から、ラッパーの会話向けの案内を外す。手順書は、キーを入れたシェルから始めればどの会話でもチケットを読み書きでき、書き込んでよいのは共通原則 C8 を満たすときだけだと書き直す。見守りプロセスの起動し直しは、起動の直後にキーが消えなくなることで条件 4 を満たすので、`keep.py` は変えずにテストだけを足す
+- **満たす受け入れ条件:** 5591:1、5591:3、5591:4、5591:5、5591:12、5591:13
+- **進め方:** テストは 2 種類に分ける。1 つ目は、変更の前に落ちる Redmine のテストである。条件 1・3・4・13 と、通常の入口（`ndf.__main__` の起動処理）を通った後も `os.environ` に `REDMINE_API_KEY` と `REDMINE_URL` が残ること（条件 1・3 の前提）を先に書き、落ちることを確かめてから、取り除く処理を外して通す。2 つ目は条件 5 の回帰のテストで、環境変数の表に行の無い試験用の変数 `NDF_TEST_UNLISTED_TOKEN` が、子へ渡す環境に親と同じ値で入ることを確かめる。今の `child_env` が取り除くのは Redmine のキーだけなので、このテストは変更の前から通り、変更の後も通り続けることを確かめる。Redmine の変数が残ることは、条件 5 の証拠には数えない。条件 5 の経路ごとの担当は、ラッパーの会話と作業を任せた AI がこの Task の `test_relay_redmine_key.py`、レーンが Task 8 の `test_relay_hub.py`（渡した環境の比較）である。Task 1 のテストが通り続けることを確かめる
+
+### Task 3: 子へ渡さない変数の規則を、定数と 1 つの関数にまとめる
+
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/session_env.py`（`child_env`・`metered_env`・`tool_env`・`with_launched_ndf` と、定数 `PARTIAL_DROPS`・`SHARED_MARKS`・`RELAY_PIN`）、`plugins/ndf/src/ndf/progress/plan/keep.py`（`restart_drop_rule`・`restart_env`）、`plugins/ndf/tests/progress/test_plan_keep.py`、`plugins/ndf/tests/domains/relay/test_relay_redmine_key.py`
+- **変更内容:** 列の値だけでは表せない止め方を定数と関数に出し、子の環境を作る処理がそれを読む。Task 9 の生成が同じ定数と関数を読むので、規則を 2 か所に書かずに済む。振る舞いは変えない
+- **満たす受け入れ条件:** 5591:6、5591:10、5591:11
+- **進め方:** 表に `secret: true` の行を足しても子の環境が変わらないテスト（条件 6）と、`restart_env` の外す集合が `restart_drop_rule` と一致するテストを先に書く。条件 10・11 は今のテストのまま通り続けることを確かめる
+
+### Task 4: ペインで最初に動き、受け取った環境で `bin/ndf` を起動し直す受け取りの側を作る
+
+- **対象ファイル:** `plugins/ndf/bin/env_receive.py`、`plugins/ndf/tests/domains/relay/test_env_handoff.py`
+- **変更内容:** 標準ライブラリだけで、引数の読み取り・受け取り・exec に渡す環境の組み立てを書く。受け渡しの形（ヘッダーの長さ・応答のバイト）はこのファイルだけが持つ
+- **満たす受け入れ条件:** 5591:2、5591:5、5591:14
+- **進め方:** exec と本物のソケットを差し替え、受け取った環境に tmux の 6 つの変数だけが足されること、起動の許可の前の切断では exec しないことを先にテストで書く
+
+### Task 5: 依頼したプロセスが短いパスのソケットで環境を 1 回だけ渡す送り手を作る
+
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/env_handoff.py`、`plugins/ndf/tests/domains/relay/test_env_handoff.py`
+- **変更内容:** ソケットを置くディレクトリの決め方・待ち受け・環境の送信・ペインのコマンドの組み立てを書く。受け渡しの形は Task 4 のファイルを読み込んで使う
+- **満たす受け入れ条件:** 5591:2、5591:14
+- **進め方:** `socket.socketpair` で Task 4 の受け取りと組にし、名前の不一致・期限 D の超過・許可の後の切断の扱いを先にテストで書く
+
+### Task 6: tmux のソケットのパス・ディレクトリ・最小の環境・接続のコマンドを作る部品を足す
+
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/tmux.py`（`socket_path`・`socket_dir`・`minimal_env`・`resolve_exe`・`attach_command`）、`plugins/ndf/tests/domains/relay/test_relay_tmux.py`
+- **変更内容:** 詳細設計書の「tmux の呼び出し」のうち、`Tmux` のクラスの外の 5 つの関数を足す。使う側は Task 8 で足すので、この時点の振る舞いは変わらない
+- **満たす受け入れ条件:** 5591:2、5591:6
+- **進め方:** `tmux-<uid>` が無いときに `0700` で作ること、シンボリックリンク・所有者の違い・ほかの利用者の権限・別の利用者が差し替えられる `TMUX_TMPDIR` の祖先で断ること、`minimal_env` が表の `secret: true` の行によらないこと、`resolve_exe` がシンボリックリンクの直後の `..` を文字列の上で畳まず、OS がたどった先と同じファイルを指すこと（詳細設計書の `resolve_exe` のテストの行）、`attach_command` の形を先にテストで書く
+
+### Task 7: 起動と再起動は依頼したプロセスだけが処理する
+
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/hub.py`（`submit`・`drain`・`_owner_of`・`_triage`・`stop`・`REQUESTS_DIR`）、`plugins/ndf/src/ndf/domains/relay/cli.py`（`_stop_one`）、`plugins/ndf/tests/domains/relay/test_relay_hub.py`
+- **変更内容:** 受付箱を `requests-v3` に替え、リクエストに依頼したプロセスの識別を載せる。`_triage` が処理・残す・断るを決める。リクエスト元が終わったリクエストは、結果のファイルを作らずに `hub-log.jsonl` に書く。今の起動の経路（`-e`）のままで働く。マーカーの集合は Task 8 で渡すので、この時点では空にする。停止の受付も同じタスクで変える。`cli._stop_one` は停止シグナルのファイルを置かずに `hub.submit` で依頼するだけにし、`hub.stop` が受付箱の順で処理が来た時に、今の `ctx.tmux.has` で tmux の中か外かを判定してからシグナルを置く。残した停止のシグナルが先に置かれないようにするためで、判定は Task 8 で `lane_server` に替える
+- **満たす受け入れ条件:** 5591:15
+- **進め方:** 2 つのプロセスのリクエストがあるとき自分のものだけを処理すること、残した再起動と同じレーンへの停止も残すこと、終わったプロセスのリクエストを断ることを先にテストで書く。停止は公開の CLI（`ndf relay stop` の入口の関数をプロセスの中で呼ぶ）から依頼し、再起動を残している間は停止シグナルのファイルが無く、再起動の後に順番が来てから置かれることを確かめる
+
+### Task 8: レーンの起動をソケットでの受け渡しへ切り替え、失敗の片付けを排他の外で行う
+
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/tmux.py`（`Tmux` のクラスと `classify_listing`・`classify_kill`・`new_session_args`・`SOCKET`）、`plugins/ndf/src/ndf/domains/relay/hub.py`（`spawn`・`_spawn_admitted`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing`・`lane_server`・`drain`・`_settle_cleanups`・`_run_cleanup`・`_retry_orphan`・`_recover_launch`・`_start_verdict` と `Context`・`Outcome`）、`plugins/ndf/src/ndf/domains/relay/registry.py`（`mark_cleanup`・`clear_cleanup`・`cleanups`・`add_orphan`・`drop_orphan`・`orphans`）、`plugins/ndf/src/ndf/domains/relay/procinfo.py`（`lock_holder`・`process_state`）、`plugins/ndf/src/ndf/domains/relay/cli.py`（`hub_context`）、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-background.md`、`plugins/ndf/tests/domains/relay/test_relay_tmux.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`
+- **変更内容:**
+  - tmux のどの操作も、所属先のソケットの絶対パスと最小の環境で打つ。起動は、一時の名前での作成・印付け・名前の付け替え・ステータス行の設定を 1 回のコマンド列で打つ。`new_session_args` と `-e` を消す
+  - `spawn_env` の空文字を入れる行を消す。再起動と置き換えでは、tmux のソケットのディレクトリと受け渡しのソケットを用意してから、動いているレーンを止める
+  - `_launch` は、期限 D を決め、tmux を打つ前に起動中のマーカーを登録簿に書いてから、リレーハブの排他を放す。排他の外で tmux を打ち、環境を渡し、起動を確かめる。排他を取り直して登録簿を読み直してから、成功した行に `tmux_socket` と起動の印 `tmux_mark` を書く。`tmux_socket` のある行の停止・置き換え・再起動は、名前ではなく、行の `tmux_mark` と同じ印を持つセッションだけを止める
+  - `stop` の tmux の内外の判定（Task 7 の `ctx.tmux.has`）を `lane_server` に替える。`Tmux.has` は、ある・無いと確かめた・確かめられないの 3 つを返す形に変える。登録簿に行もラッパーの錠も無いレーンは、どのセッションも止めず、両方の候補で無いと確かめたときだけ「動いていない」とし、それ以外は `precondition` を返す。登録簿に所属先が無いレーンは、ロックを実際に持つプロセスを `procinfo.lock_holder` で特定し（`wrapper.json` の PID・argv の照合・`lock_held`。Linux ではさらに `/proc/locks` と一致を確かめ、macOS では `/proc/locks` を使わずに前の 3 つで決める。規則は詳細設計書の `lane_server` の判定表と `procinfo.lock_holder` のテストの行）、そのプロセスとペインの対応を確かめる。確かめられなければシグナルもセッションの停止も行わない
+  - `Tmux.has` の今の呼び出し元（`hub._spawn_admitted`・`hub.stop`・`hub._confirm`。`cli._stop_one` は Task 7 で消える）を、3 つの値に合わせて直す。新しいレーンの起動は `absent` で進め、`present` で「既に動いている」と断り、`unconfirmed` で `precondition` を返す。`_confirm` は `present` だけを起動の確認に数える（詳細設計書の「`Tmux.has` の呼び出し元の移行」）。`Tmux.has` と片付けの一覧の取得と `Tmux.stop_marked` は、先にソケットのファイルを `lstat` で読み、無ければ tmux を打たない。`Tmux.has`（登録簿に行も錠も無いレーン）は、ソケットが無ければ `absent` とする。片付けと登録済みのレーンの停止は、ソケットが無いだけではセッションが無いとせず、起動したサーバーのプロセスが終わったと確かめたときだけ無いとする（詳細設計書の「サーバーの識別」）
+  - 失敗の片付けは、排他の中でマーカーを片付け中に書き換えてから排他を放し、排他の外で、印を確かめて止める。結果は、止めた・対象が無い・確かめられないを分けて完了の記録 `settled/<ID>.<claim>.json` に書き、次の `drain` が完了の手順でマーカーと記録を消す。止めた・対象が無いの分け方は、通常の片付けと回復で同じ関数（`tmux.classify_listing`・`classify_kill`）を使う
+  - 確かめられなかったときは、ソケット・tmux の実行ファイル・起動の印・一時の名前を、行の片付け未確認の記録（`orphans`）に移す。記録を足した `drain` が、切り離した片付けのプロセス（`ndf relay sweep`。動いていなければ起動する）に再試行を任せる。片付けのプロセスは、排他を持つ記述子を受け継いで起動するので、2 本は動かない。ログは既存の `hub-log.jsonl` にだけ書く
+  - 片付けのプロセスは、後の依頼が無くても、次に試してよい時刻（`retry_at`）を過ぎた記録を 1 件ずつ、起動の印で再試行する（`_retry_orphan`）。止めたか対象が無いと確かめた記録は消す。`retry_at` が null の記録は再試行の候補にせず、保留の確かめの時刻（`check_at`）だけで次の確かめを予約する。通知の無い間は、候補の時刻と `check_at` のうち最も早い時刻まで眠る
+  - 既にあるセッションに打つ一覧の取得と停止は、同じ 1 回の呼び出しの先頭に `display-message -p 'ndf-server #{pid}'` を付けて応答したサーバーの PID を読み、起動時刻と合わせて記録したサーバーかを照らし合わせる。一覧は `display-message -p 'ndf-server #{pid}' \; list-sessions -F '#{session_id} #{@ndf_start} #{session_name}'` にそろえる。分け方は `classify_listing`・`classify_kill`・`classify_stop` の 3 つの関数だけが持ち、記録したサーバーの識別と生死を読む部品を受け取って、`stage` を含む `Observed` を返す。一度分かった識別は置き換えない。ソケットのファイルが無いときや別のサーバーの一覧しか読めないときは、記録したサーバーのプロセスが終わったと確かめたときだけ対象が無いとし、そうでなければ記録を残す。プロセスの生死は、終わった・生きている・確かめられないの 3 つに分ける
+  - 再試行の間隔と保留は、詳細設計書の「再試行の間隔」の表に従う。サーバーの応答が無い記録は、間隔を倍にして最大 1 時間で、回数の上限は無い。エラーの応答を受けた記録は、3 回続けば保留にして 1 日 1 回の再試行にし、さらに 7 回続けば tmux での再試行をやめる。記録したサーバーに届かない記録は、tmux での再試行をしない
+  - 保留の記録が再試行へ戻るか片付く条件と、応答の無かった記録を前倒しする条件は、詳細設計書の「片付けへ戻る条件」の表だけに従う。表の 5 つは、同じソケットでの起動の確定（応答の無かった記録の前倒し）・記録したサーバーの終了（記録を消す）・ソケットの識別の変化（再試行に戻す）・サーバーの識別もソケットも無い状態が消えた時刻から 24 時間（休止にし、確かめた状態を通知する）・休止の記録のソケットの再出現（再試行に戻す）である。同じサーバーでの別のレーンの起動や停止の成功では、エラーの応答を受けた記録を再試行に戻さない
+  - 片付けのプロセスは、保留の記録を含めて記録が 1 件も無くなれば終わる。保留の記録だけが残る間は、`check_at` ごとの確かめのために終わらない
+  - `_retry_orphan` の完了の記録には、観測したソケットの識別（無ければ null）を必ず書き、サーバーの識別は記録に値が無いときだけ書く。片付けのプロセスと `drain` は同じ規則で反映し、完了の記録に無いサーバーの識別を、記録の値を消す意味に取らない
+  - `unconfirmed` の反映は、回数と次回の時刻の更新と同じ保存で記録の `claim` を消す。`ndf relay ls` に記録を出す。`ndf relay stop <名前>` は記録を扱わず、記録の片付けは自動の再試行だけが行う
+  - 依頼元が中断した起動は、排他の中で回復の担当を確定するだけにし、tmux の一覧の取得と `_confirm` と同じ起動の判定（`_start_verdict`）は排他の外で行う
+  - 起動に使う tmux の実行ファイル（解決済みの絶対パス）を起動中のマーカーと成功した行の `tmux_exe` に書き、回復・片付け・既にあるレーンの停止はその実行ファイルで打つ。新しいセッションは依頼したプロセスで解決した実行ファイルで作り、解決できなければ動いているレーンを止めない。一覧の各行の `attach` は行の実行ファイルで組む。手順書の接続の案内をそれを打つ形にする
+- **満たす受け入れ条件:** 5591:2、5591:5、5591:6、5591:14
+- **進め方:** 偽の `runner`・偽の tmux・偽の時計で、次を先にテストに書く
+  - どの操作にも `-S <絶対パス>` と `-f /dev/null` があり、`-L` と `-e` と秘密の値が無いこと
+  - 渡した環境に、依頼元の任意の変数（作り物の秘密の変数 `NDF_TEST_UNLISTED_TOKEN` を含む）が同じ値で入ること。通常の入口では Task 2 を入れるまで `ndf.__main__` が Redmine のキーを取り除くので、Redmine のキーがレーンに届くことはここでは確かめない
+  - 失敗の片付けの順（接続を閉じる → ソケットを消す → 印を確かめてこの起動のセッションを止める）と、片付けの tmux の呼び出しの合計が `Tmux.timeout` 1 回分を超えないこと
+  - 所属先が決まらないときに、何も止めず、停止シグナルのファイルも置かないこと
+  - 新しいレーンの起動が、`ndf-lanes-v2` のソケットのファイルが無い状態でも、セッションの無いサーバーでも通り、tmux の有無を確かめられないときは `precondition` で断ること。ソケットのファイルが無い候補には `runner` を呼ばないこと
+  - `failed` が 3 回続いた記録が保留になり、1 日ごとの再試行が 7 回続けて失敗すると選ばれなくなること。`retry_at` が null の記録があっても、ほかの記録の再試行が進むこと
+  - ソケットのファイルが消えても、サーバーのプロセスが生きているか確かめられなければ記録が残り、ソケットが現れると印で再試行し、サーバーのプロセスが終わると tmux を打たずに記録が消えること。同じパスの別のサーバーの一覧に印が無くても、記録を消さないこと。サーバーの識別もソケットも無い記録は、消えずに休止になること
+  - 一覧と停止のどの呼び出しも先頭に応答元の名乗りがあり、別のサーバーが応答したときは、印の無い一覧・`can't find session`・`ndf-mark-mismatch` のどれでも、記録したサーバーが終わったと確かめられなければ `unconfirmed` になること。`kill_marked` の `ndf-mark-mismatch` を `stopped` にしないこと。回復の 1 回の一覧から名前とサーバーの識別を受け取り、`started` の行に `tmux_server` が残ること。サーバーの識別もソケットも無い記録が、ソケットが消えた時刻から 24 時間で休止になり、ソケットが現れると `drain` で再試行に戻ること
+  - 同じサーバーで別のレーンの起動や停止が成功しても、エラーの応答を受けた保留の記録の `retry_at` が変わらないこと
+  - 完了の記録の `socket_id` と `server` が、片付けのプロセスと `drain` のどちらの反映でも同じ規則で写り、`server` の無い完了の記録で記録の値が消えないこと
+  - 登録済みのレーンの停止・再起動・置き換えで、ソケットのファイルが無いだけでは「動いていない」とせず、起動したサーバーのプロセスが終わったと確かめられなければ `precondition` を返し、行の状態を変えないこと
+  - `tmux_socket` のある行の停止が `Tmux.stop_marked` の 1 回の呼び出しで済み、`list-sessions` を打たないこと
+  - `tmux_socket` のある行の停止・置き換え・再起動で、同じパスに作り直したサーバーにある、行の `tmux_mark` と印の違う同じ名前のセッションを止めないこと
+  - 登録簿に行もラッパーの錠も無いレーンで、同じ名前のセッションが片方の候補にだけあるときも、片方の候補で有無を確かめられないときも、何も止めずに `precondition` を返すこと
+  - 受け渡しと起動の確認の間（受け取り側が期限 D まで応答しないときを含む）と片付けの間に、別のレーンの依頼が進み、同じレーンへの後の依頼は残ること。マーカーを書いたプロセスが終われば次のプロセスが引き継ぐこと
+  - 通常の片付けで、出力が空で終了コードが 0 でない一覧が `unconfirmed` になり、対象なしと扱われないこと
+  - 確かめられなかった片付けが片付け未確認の記録に残り、後の依頼が無くても片付けのプロセスが印で止めて記録を消すこと（片付けのプロセスの起動は偽の関数に差し替え、`sweep` は偽の時計で呼ぶ）。名前の付け替えに失敗した一時の名前のセッションも止まり、同じ名前の別のセッションは止まらないこと
+
+### Task 9: 子へ渡さない変数の一覧を、環境変数の表とコードの規則から生成する
+
+- **対象ファイル:** `plugins/ndf/src/ndf/checks/spec_render.py`（`withheld_rows`・`page_env`）、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/tests/checks/test_spec_docs.py`
+- **変更内容:** 「子へ渡さない変数」のセクションと伏せる範囲の説明を生成する。環境変数の表から列 `tmux_arg` を消し、列 `child` の説明に止めてよい 2 つの理由を書く。`ndf check --write-spec` で `env.md` を作り直す
+- **満たす受け入れ条件:** 5591:7
+- **進め方:** 6 つの起動の形で、関数を通して消えた変数の集合と一覧の行の変数の集合が等しく、どの行にも理由があることを先にテストに書く。止め方の値を足して生成を直さないと `CheckError` になることも書く
+
+## レビューの単位
+
+分け方の理由: 合わせた見込みは約 2,930 行で、上限の 1,000 行を超える。そこで、設計書の決定ごとの 3 つの流れを別の単位にし、レーンの流れは詳細設計書の依存の向き（共有の部品 → 使う側）で 4 つに分けた。どの単位も単独でテストが通り、マージした後も動く。マージの順は、途中の版で秘密が漏れない順にした。別のシェルの環境がレーンへ渡らないように、依頼の振り分けをレーンの起動の切り替えより先に入れる。Redmine の API キーが tmux のクライアントへ渡らないように、レーンの起動の切り替えを「Redmine のキー」より先に入れる（「タスク分解」の順の理由）。
+
+どの単位も [#5610](https://github.com/devbasex/ai-plugins/issues/5610) を待たずにマージしてよい。#5610 は、リリースの手順に資格情報が渡る危険を扱う課題である（設計書の決定 7 の「出す条件」）。#5610 への依存を外すことは、2026-12-11 に利用者が設計承認ゲートで変更を求めて決めたので、反映済みである。ただし、単位「Redmine のキー」でリリースの手順へキーが渡ることは秘密に触れる判断（共通原則 C1）なので、設計承認ゲートで利用者が承認した後に限ってマージする（設計書の決定 7 の「承認の扱い」）。
+
+レーンの流れの単位を、「Redmine のキー」を含まない版で試用するときは、通常の入口がまだ Redmine のキーを取り除く。そのため設計書の試用 A の手順 4 では、`t1`・`t3` に `NDF_TEST_UNLISTED_TOKEN` がシェル A と同じ値であり、`t2`・`t4` に `NDF_TEST_UNLISTED_TOKEN` も `STALE` も無いことだけを確かめる（シェル B からは `NDF_TEST_UNLISTED_TOKEN` を外す）。通常の入口から Redmine のキーがレーンに届くことは、「Redmine のキー」を入れた後に、作り物のキーで手順 4 の Redmine の 2 つの変数の比較を足して確かめる。
+
+目安の 400 行を超える単位と、2 つのタスクをまとめた単位の理由は次のとおりである。
+
+- 「レーンの起動の切り替え」（約 950 行）: 目安の 400 行を超える。tmux の `start` のシグネチャを変えると今のリレーハブが動かなくなるので、`Tmux` のクラスの変更とリレーハブの切り替えを分けられない。失敗の片付けを排他の外で行う処理も、切り替えが足す片付けを排他の中で行う版を作らないために同じ単位にした
+- 「環境の受け渡し」（約 550 行）: 受け取りと送り手が受け渡しの形を共有し、同じテストのファイルで組にして確かめる（詳細設計書の「単体テストの観点」）ので、1 つの単位にした。新しいファイルを足すだけで、使う側はまだ無い
+- 「Redmine のキー」（約 420 行）: 退行テスト（Task 1）と取り除く処理を外す変更（Task 2）を同じ単位にし、レビューする人が縛ったテストと外した行を並べて読めるようにした
+
+行数は `git diff --shortstat <ベース>...HEAD -- . ':(exclude)uv.lock'` で数え、生成する `docs/contracts/env.md` も数える。
+
+<!-- ndf plan units render が書き直す -->
+
+| 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 環境の受け渡し | Task 4・5 | 5591:2・5591:5・5591:14 | 550 | 1 | 無し | 1 |  |
+| tmux の部品 | Task 6 | 5591:2・5591:6 | 200 | 1 | 無し | 2 |  |
+| 依頼の振り分け | Task 7 | 5591:15 | 340 | 1 | 無し | 3 |  |
+| レーンの起動の切り替え | Task 8 | 5591:2・5591:5・5591:6・5591:14 | 950 | 2 | 環境の受け渡し（_launch が env_handoff.open_listener・deliver・pane_command を呼び、ペインのコマンドが bin/env_receive.py から始まる）、tmux の部品（Tmux._run と hub が tmux.socket_path・socket_dir・minimal_env・attach_command を呼ぶ）、依頼の振り分け（ソケットで依頼元の環境を送る前に、依頼したプロセスだけが自分の依頼を処理するようにしておく。逆順だと、別のシェルの drain が依頼を拾い、そのシェルの環境をペインへ送る。同じ関数 hub.py::drain と同じテストのファイル test_relay_hub.py も触る） | 4 |  |
+| Redmine のキー | Task 1・2 | 5591:1・5591:3・5591:4・5591:5・5591:8・5591:9・5591:12・5591:13 | 420 | 3 | レーンの起動の切り替え（キーを環境に残す前に、tmux のどの操作でもクライアントへ最小の環境だけを渡しておく。逆順だと、旧実装の Tmux._run が has-session・kill-session などに親の環境を渡し、Redmine の API キーが tmux サーバーのデバッグログに出る） | 5 |  |
+| 止める規則 | Task 3 | 5591:6・5591:10・5591:11 | 160 | 4 | Redmine のキー（同じ関数 session_env.py::child_env と同じテストのファイル test_plan_keep.py・test_relay_redmine_key.py を触り、Redmine のキーを外す行を消した後の child_env を定数へ書き換える） | 6 |  |
+| 一覧の生成 | Task 9 | 5591:7 | 300 | 5 | 止める規則（withheld_rows が session_env の PARTIAL_DROPS・SHARED_MARKS・RELAY_PIN と keep.restart_drop_rule を読む）、レーンの起動の切り替え（環境変数の表から列 tmux_arg を消すには、それを読む tmux.new_session_args を先に消しておく必要がある） | 7 |  |
+
+## 並列と直列
+
+<!-- ndf plan units render が書き直す -->
+
+| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
+| --- | --- | --- | --- |
+| 1 | 環境の受け渡し、tmux の部品、依頼の振り分け | 環境の受け渡し: tmux の部品、依頼の振り分け<br>tmux の部品: 環境の受け渡し、依頼の振り分け<br>依頼の振り分け: 環境の受け渡し、tmux の部品 | 無し |
+| 2 | レーンの起動の切り替え | レーンの起動の切り替え: 無し | 環境の受け渡し → レーンの起動の切り替え: _launch が env_handoff.open_listener・deliver・pane_command を呼び、ペインのコマンドが bin/env_receive.py から始まる<br>tmux の部品 → レーンの起動の切り替え: Tmux._run と hub が tmux.socket_path・socket_dir・minimal_env・attach_command を呼ぶ<br>依頼の振り分け → レーンの起動の切り替え: ソケットで依頼元の環境を送る前に、依頼したプロセスだけが自分の依頼を処理するようにしておく。逆順だと、別のシェルの drain が依頼を拾い、そのシェルの環境をペインへ送る。同じ関数 hub.py::drain と同じテストのファイル test_relay_hub.py も触る |
+| 3 | Redmine のキー | Redmine のキー: 無し | レーンの起動の切り替え → Redmine のキー: キーを環境に残す前に、tmux のどの操作でもクライアントへ最小の環境だけを渡しておく。逆順だと、旧実装の Tmux._run が has-session・kill-session などに親の環境を渡し、Redmine の API キーが tmux サーバーのデバッグログに出る |
+| 4 | 止める規則 | 止める規則: 無し | Redmine のキー → 止める規則: 同じ関数 session_env.py::child_env と同じテストのファイル test_plan_keep.py・test_relay_redmine_key.py を触り、Redmine のキーを外す行を消した後の child_env を定数へ書き換える |
+| 5 | 一覧の生成 | 一覧の生成: 無し | 止める規則 → 一覧の生成: withheld_rows が session_env の PARTIAL_DROPS・SHARED_MARKS・RELAY_PIN と keep.restart_drop_rule を読む<br>レーンの起動の切り替え → 一覧の生成: 環境変数の表から列 tmux_arg を消すには、それを読む tmux.new_session_args を先に消しておく必要がある |
+
+## リファクタリングの時機
+
+| 時機 | 対象 | 理由 |
+| --- | --- | --- |
+| 実装の前（準備のリファクタリング） | しない | 一番大きい `hub.py` は 638 行で、触るタスクは 9 のうち 2 つ（Task 7・8）、覆うテストは `test_relay_hub.py` の 56 件である。次に大きい `spec_render.py`（702 行）は 1 タスクだけが触る。#436 のように 1 つのファイルにタスクが集まる形ではない |
+| 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
+| スプリントの終わり（cross-refactoring） | (1) 環境を許可リストで絞る処理（`tmux.minimal_env` と `testing.slots.allowed_env`）、(2) Task 7・8 が続けて触る `hub.py` の `drain` | (1) は同じ列 `test_command` で絞る処理が 2 か所になる。(2) は 2 つの単位が同じ関数 `drain` を順に書き換えるので、単位をまたいで見ないと重複が分からない |
+
+## リスクと対処
+
+| リスク | 対処 |
+| --- | --- |
+| 自動のテストは tmux とペインのコマンドを偽の起動処理に差し替えるので、本物の tmux のサーバーでの動きを確かめられない | 設計書の「マージ前の試用」（試用 A〜C）を tmux 3.2 と最新の tmux で行い、結果をレーンの流れの最後の単位の PR の本文の「確かめたこと」に書く |
+| [#5574](https://github.com/devbasex/ai-plugins/issues/5574) が同じ Redmine のアダプターを消す予定である | 先に入れた方に後の方が合わせる。Task 2 の変更は削るものが中心で、競合は小さい |
+| 単位「Redmine のキー」をマージすると、版上げ PR の承認前に実行するリリースの設定の手順へ Redmine の API キーが渡る | `NPM_TOKEN` などほかの資格情報と同じ扱いにし、設計承認ゲートで利用者が承認していればマージは止めない。資格情報すべての危険は [#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う（設計書の決定 7 の「出す条件」） |
+
+## 切り戻し手順
+
+- 単位ごとの PR を、マージの逆の順で revert すれば戻る。依存のある組は、次の順を守る
+  - 「レーンの起動の切り替え」を「依頼の振り分け」より先に戻す。逆に戻すと、ソケットで環境を送る版で、別のシェルの `drain` が依頼を拾う
+  - 「Redmine のキー」を「レーンの起動の切り替え」より先に戻す。逆に戻すと、キーを環境に残す版で、tmux のクライアントへ親の環境を渡す旧実装に戻る
+- 「レーンの起動の切り替え」の後に起動したレーンは `ndf-lanes-v2` のサーバーにいるので、戻した版の `ndf relay stop` は届かない。戻す前に `ndf relay stop` でレーンを止めておく。登録簿に起動中・片付け中のマーカーが無いことも確かめる
+- 「依頼の振り分け」を戻すと、受付箱が `requests-v2` に戻り、`requests-v3` に残ったリクエストは処理されない。戻す前に受付箱が空であることを確かめる
+
+## 完了の定義
+
+- [ ] 受け入れ条件（5591:1〜15）をすべて満たし、条件ごとに確かめ方と結果が対応している
+- [ ] 要求仕様書の「検証手段」のテストが通る
+- [ ] 設計書の「マージ前の試用」を tmux 3.2 と最新の tmux で行い、結果を実装 PR の本文に書いた
+- [ ] レビューする人が、`env.md` の「子へ渡さない変数」の各行の理由が 2 つのどちらかに当たるかを読んで判定した（条件 7）

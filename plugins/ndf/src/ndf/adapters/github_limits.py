@@ -16,15 +16,19 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from contextlib import asynccontextmanager, contextmanager
 from http import HTTPStatus
 from typing import Any, NamedTuple, Optional
 
 import httpx
+from githubkit import GitHub as Client
 from githubkit.exception import GitHubException, RateLimitExceeded, RequestError, RequestFailed, SecondaryRateLimitExceeded
 from githubkit.retry import RETRY_DEFAULT, RetryOption
+from githubkit.throttling import BaseThrottler
 
 from ndf.adapters import write_gate
 from ndf.adapters.write_gate import WriteGate
@@ -46,6 +50,13 @@ BLOCKED = "ndf.blocked"
 SDK_DEFAULT_SLEEP = 60.0
 
 
+class Expired(Exception):
+    """読み込みの期限を過ぎたので、要求を送らなかったか、読み込みを待つのをやめた（#4754）。GitHub の失敗（`GitHubError`）にしない。"""
+
+    def __init__(self, detail: str = "GitHub の読み込みの期限を過ぎた") -> None:
+        super().__init__(detail)
+
+
 class Failure(NamedTuple):
     """`github.GitHubError` へ写す失敗（`GitHubError.of(failure)` で作る）。"""
 
@@ -59,6 +70,7 @@ class Failure(NamedTuple):
     reasons: tuple[str, ...] = ()
     recorded: bool = False  # `retry_after` 以上の待ちを同じ応答について知らせ済み（`tell` が知らせ直さない）
     types: tuple[str, ...] = ()  # GraphQL の誤りの種類（`errors[].type`）
+    unsent: bool = False  # 要求を送り出す前に失敗した（接続できない・順番の待ちが予算を越えた）。応答の読み取りの失敗は偽
 
 
 class GitHubError(Exception):
@@ -66,11 +78,18 @@ class GitHubError(Exception):
     `quota` は上限に当たったスロット（`rest`・`graphql`。上限でなければ None）。`unreached` は要求が GitHub へ届かなかったマーカーで、
     状態が 0 でも届いて断られた失敗（GraphQL の誤り・repository が null・ページの上限・認証が無い）は False。
     `secondary` は二次レート制限か、`hinted` は GitHub が待ちの秒を示したか、`reasons` は拒否の理由の全文（切り詰めない。`of` が書く）。
-    `recorded` は同じ応答について待ちの終わりを知らせ済みか（`_translating` が知らせ直さない）。"""
+    `recorded` は同じ応答について待ちの終わりを知らせ済みか（`_translating` が知らせ直さない）。
+    `partial` は GraphQL の応答が誤りと一緒に返した `data`（無ければ None）、`paths` は `NOT_FOUND` 以外の誤りの `path`
+    （GitHub が付けなかった誤りは None）。実行資源の上限に当たると、GitHub は読めた分と誤りを同じ応答で返す（`GitHub.aliased_partial`）。"""
 
     secondary = hinted = recorded = False
     reasons: tuple[str, ...] = ()
     types: tuple[str, ...] = ()  # GraphQL の誤りの種類（`of` が書く）
+    # 要求を送り出す前に失敗した（`of` が書く）。`unreached` は応答が無い失敗をすべて含み、送った後の読み取りの切れ目も真になる。
+    # 一度きりの書き込み（CD の起動）は、これが真のときだけ GitHub が受けていないと決められる（PR 5319 の r3-1）
+    unsent = False
+    partial: Optional[dict[str, Any]] = None
+    paths: tuple[Optional[tuple[int | str, ...]], ...] = ()
 
     def __init__(
         self, detail: str, status: int = 0, retry_after: Optional[float] = None, quota: Optional[str] = None, unreached: bool = False
@@ -87,16 +106,29 @@ class GitHubError(Exception):
         return self.unreached or self.status >= 500 or self.retry_after is not None or self.status == 429
 
     @property
+    def stop_kind(self) -> str:
+        """停止理由の種類。打ち直せば通りうる失敗（`passing`。不達・5xx・上限）は transient、ほかは precondition。
+
+        状態が 0 でも届いて断られた失敗（GraphQL の誤り・repository が null・認証が無い）は precondition。分け方はここ 1 か所に置く。
+        """
+        return "transient" if self.passing else "precondition"
+
+    @property
     def recoverable(self) -> bool:
         """打ち直せば通りうる失敗（`passing`）か、上限に当たった失敗（`quota` がある。待ちの秒が無い 403 も）か。"""
         return self.passing or self.quota is not None
+
+    @property
+    def blocks_rest(self) -> bool:
+        """分けた残りの要求も同じ理由で読めない失敗（不達・5xx・上限・認証の 401 と 403）か（`GitHub.aliased_partial`）。"""
+        return self.recoverable or self.status in (401, 403)
 
     @classmethod
     def of(cls, failure: Failure) -> GitHubError:
         """写した失敗（`Failure`）から作る。"""
         made = cls(failure.detail, failure.status, failure.retry_after, failure.quota, failure.unreached)
         made.secondary, made.hinted, made.reasons, made.recorded = failure.secondary, failure.hinted, failure.reasons, failure.recorded
-        made.types = failure.types
+        made.types, made.unsent = failure.types, failure.unsent
         return made
 
 
@@ -289,6 +321,62 @@ def client_options(gate: Optional[WriteGate], remaining: Optional[Callable[[], f
     return {"throttler": throttler, **hooks}
 
 
+class _ThenCall(BaseThrottler):
+    """順番を `inner` で取った後、送る直前に `call` を呼ぶ throttler（`once_client`）。`call` が例外を出せば、要求を送らずに出る。
+    そのときは順番に `write_gate.Unsent` で知らせて予約を取り消させ（送らなかった試行で次の書き込みの間隔を延ばさない）、
+    呼び手へは `call` の出した例外をそのまま返す。"""
+
+    def __init__(self, inner: BaseThrottler, call: Callable[[], None]) -> None:
+        self.inner, self.call = inner, call
+
+    def _call(self) -> None:
+        try:
+            self.call()
+        except Exception as exc:  # noqa: BLE001 ネットワーク: 送らずに出る理由はどの例外でも、予約を取り消してから元の例外へ戻す
+            raise write_gate.Unsent(exc) from None
+
+    @contextmanager
+    def acquire(self, request: httpx.Request) -> Iterator[None]:
+        try:
+            with self.inner.acquire(request):
+                self._call()
+                yield
+        except write_gate.Unsent as unsent:
+            raise unsent.cause from None
+
+    @asynccontextmanager
+    async def async_acquire(self, request: httpx.Request) -> AsyncIterator[None]:
+        try:
+            async with self.inner.async_acquire(request):
+                self._call()
+                yield
+        except write_gate.Unsent as unsent:
+            raise unsent.cause from None
+
+
+def once_client(api: Client, before_send: Callable[[], None]) -> Client:
+    """`api` と同じ設定で、失敗（5xx・上限）を再試行で送り直さず、書き込みの順番（throttler）を取った後・送る直前に `before_send` を
+    呼ぶクライアント。結果の分からない書き込みを、呼び手が今の状態を読み直して確かめるときに使う（#5099 の r2-3）。"""
+    config = dataclasses.replace(api.config, throttler=_ThenCall(api.config.throttler, before_send), auto_retry=None)
+    return type(api)(api.auth, config=config)
+
+
+def deadline_client(api: Client, remaining: Callable[[], float]) -> Client:
+    """`api` と同じ設定で、残りの秒 `remaining` が 0 以下なら何も送らずに `Expired` を出すクライアント（#4754）。
+
+    確かめは送る直前（throttler の順番を取った後）なので、初回の送信にも githubkit の再送にも働く。再送の前の待ちが
+    残りの秒を超える失敗は、サーバーの誤り（5xx）も再送しない。二次レート制限は再送せず、呼び手が再試行する。
+    """
+
+    def check() -> None:
+        if remaining() <= 0:
+            raise Expired
+
+    retry = RetryWithin(remaining, write_gate.gate_of(api.config.throttler), every=True)
+    config = dataclasses.replace(api.config, throttler=_ThenCall(api.config.throttler, check), auto_retry=retry)
+    return type(api)(api.auth, config=config)
+
+
 class RetryWithin:
     """githubkit の再試行の判断（既定の判断に、上限の待ちの残りを足す）。
 
@@ -296,13 +384,15 @@ class RetryWithin:
     数十分戻らない。githubkit が実際に眠る秒（`sdk_sleep`。`Retry-After: 0` なら 60 秒）が `remaining`（呼んだ時点で
     待ちに使える残りの秒）を越える上限（一次も二次も）は再試行せず、
     `GitHubError` の `retry_after` で呼び手へ返す。残りは呼び手が自分の予算の数え方で返す（`Watch.remaining` は
-    ランナーの割り当ての待ちを予算に数えない）。サーバーの誤り（5xx）の再試行は既定のまま。
+    ランナーの割り当ての待ちを予算に数えない）。サーバーの誤り（5xx）の再試行は既定のまま。`every` が真なら 5xx の再試行も
+    同じ条件にし、残りが無ければ再試行しない。二次レート制限は再試行せず、呼び手（`threads.patient`）に任せる（`deadline_client`）。
     二次レート制限なら、打ち直すかに依らず `gate.block` で待ちの終わりをマシン全体へ知らせる（決定 7）。
     """
 
-    def __init__(self, remaining: Callable[[], float], gate: Optional[WriteGate] = None) -> None:
+    def __init__(self, remaining: Callable[[], float], gate: Optional[WriteGate] = None, every: bool = False) -> None:
         self.remaining = remaining
         self.gate = gate
+        self.every = every
 
     def __call__(self, exc: GitHubException, retry_count: int) -> RetryOption:
         if self.gate is not None and isinstance(exc, RequestFailed):
@@ -310,8 +400,14 @@ class RetryWithin:
             if limit is not None:
                 share(self.gate, exc.response.raw_response, limit.seconds if limit.hinted else backoff(retry_count))
         option = RETRY_DEFAULT(exc, retry_count)
-        if option.do_retry and isinstance(exc, RateLimitExceeded):
-            if sdk_sleep(option.retry_after.total_seconds() if option.retry_after else 0.0) > self.remaining():
+        if self.every and isinstance(exc, SecondaryRateLimitExceeded):
+            # 二次レート制限の再試行は呼び手（`threads.patient`）だけが持つ。ここでも再試行すると、呼び直すたびに githubkit の再試行の回数が戻り
+            # 要求が増える。一次の上限は `patient` が扱わないので、解除までの待ちが残りに収まれば下の判断で再試行する
+            return RetryOption(False)
+        if option.do_retry and (self.every or isinstance(exc, RateLimitExceeded)):
+            wait = sdk_sleep(option.retry_after.total_seconds() if option.retry_after else 0.0)
+            left = self.remaining()
+            if wait > left or (self.every and left <= 0):
                 return RetryOption(False)
         return option
 
@@ -333,6 +429,11 @@ def quota_of(label: str) -> str:
     return GRAPHQL if label == GRAPHQL else REST
 
 
+# 要求を送り出す前に起きる httpx の失敗（接続・接続の待ち・接続の取り合い・プロキシ・URL の形）。読み取りと書き込みの
+# 切れ目（`ReadTimeout`・`ReadError`・`WriteTimeout`・`RemoteProtocolError` など）は、GitHub が要求を受けた後でも起きる
+BEFORE_SEND = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout, httpx.ProxyError, httpx.UnsupportedProtocol)
+
+
 def failure_of(exc: RequestFailed | RequestError | write_gate.Busy, label: str, detail_body: bool, now: float) -> Failure:
     """githubkit の失敗の写し。上限（`RateLimitExceeded`）と二次レート制限（本文で見分けた通常の 403 も）は回復までの秒を、
     HTTP の拒否は状態を添える。`detail_body` なら拒否の文へ応答の本文の先頭 300 字を足す。理由の全文は `reasons` が持つ。
@@ -340,7 +441,7 @@ def failure_of(exc: RequestFailed | RequestError | write_gate.Busy, label: str, 
     if isinstance(exc, write_gate.Busy):
         return busy_failure(exc.seconds, label)
     if not isinstance(exc, RequestFailed):
-        return Failure(f"GitHub へ届かない: {label}: {exc}", unreached=True)
+        return Failure(f"GitHub へ届かない: {label}: {exc}", unreached=True, unsent=isinstance(exc.exc, BEFORE_SEND))
     status, text = exc.response.status_code, exc.response.raw_response.text
     reasons, limit = reasons_of(text), limit_of_failure(exc, now)
     if limit is not None:  # 二次の上限は待てば戻る（#3941）。0 秒の待ちは `limit_of` が読み替え済み
@@ -376,7 +477,7 @@ def graphql_limited(exc: RateLimitExceeded) -> Optional[Failure]:
 
 def busy_failure(seconds: float, label: str) -> Failure:
     """順番の待ちが予算に収まらない（`write_gate.Busy`）の写し。上限の待ちが予算を越えたときと同じく `retry_after` を持つ。"""
-    return Failure(f"書き込みの順番の待ち（{seconds:.1f} 秒）が予算に収まらない: {label}", 0, seconds, quota_of(label))
+    return Failure(f"書き込みの順番の待ち（{seconds:.1f} 秒）が予算に収まらない: {label}", 0, seconds, quota_of(label), unsent=True)
 
 
 def tell(gate: Optional[WriteGate], secondary: bool, retry_after: Optional[float], recorded: bool = False) -> None:

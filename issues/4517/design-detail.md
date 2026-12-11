@@ -4,7 +4,7 @@
 
 ## 地図
 
-パッケージ・モジュール構成（触るファイルだけ。`*` は新設）:
+パッケージ・モジュール構成（触る主なファイル。`*` は新設。触るファイルのすべては下の表にある）:
 
 ```text
 plugins/ndf/
@@ -59,7 +59,20 @@ plugins/ndf/
     └── domains/crossreview/test_crossreview_post_release.py *
 ```
 
-言葉: 「相手役」は `cross-review` でレビューだけをする別の AI（既定は codex と kiro）、「修正担当」は指摘を直すか見送るかを決める claude である。「モードの高さ」は混ざったときに勝つ順の数（`contracts/workflow/modes/*.json` の `metadata.ndf.height`。大きいほど工程が多い）である。
+言葉:
+
+| 言葉 | 意味 |
+| --- | --- |
+| 相手役 | `cross-review` でレビューだけをする別の AI（既定は codex と kiro） |
+| 修正担当 | 指摘を直すか見送るかを決める claude |
+| モードの高さ | 工程の多さの順を表す数（`contracts/workflow/modes/*.json` の `metadata.ndf.height`。大きいほど工程が多い）。完了判定の照らし直し（`recheck`）でモードを比べるときと、分ける組を選ぶときに使う。課題の判定が混ざっても、高い方へ寄せない（`sprint_mode` は `MixedModes` を投げる） |
+| conductor | 利用者と対話し、工程を進める AI のセッション |
+| オーガナイザー | 並列の計画のレーンを起動・監視するセッション |
+| レーン | 並列の計画で、スプリントを順に進める 1 本の作業の列 |
+| 計画の行 | レーンの中の 1 本のスプリントの予定。1 行が 1 本のスプリントになる |
+| ラッパー | 中継（relay）が 1 本のレーンのセッションを包んで起動する単位。名前でレーンを見分ける |
+| ステートマシン | スプリントの工程の並びと、どこまで進んだかを記録するもの。`ndf progress new` で作る |
+| C1〜C4・P3 | 必ず人の承認が要る操作の記号。C1 秘密（トークン・キー・認証情報）に触れる、C2 認証・認可を変える、C3 利用者のデータを変える・移す、C4 戻せない操作（履歴の書き換え・強制 push・データの削除）。定義は NDF の共通原則（`contracts/data/ndf-common-principles.md`）にある。P3 はリリースの経路（CD）の外で、リリースのタグ・GitHub Release・マーケットプレイスの配布物を作る・変える・消す操作で、定義は `.ndf/mvv.md` にある |
 
 依存の向き: `judgment.py` は `definition`・`stages`・`model` だけを読み、`command.py`・`run.py`・`plan/cli.py`・`lane/__init__.py`・`lane/launch.py` から呼ばれる。`command.py` は流し直しの行の付け替えで `lane.restart_row` を呼ぶ（`lane` は `command` を読まない）。`judgment.py` は `store` を読まず、定義の改訂の書き込みは呼び手が `store.append_definition` で行う。レーンの側が使うのは計画の行の確かめ（`row_errors`）と行のモードの決め方（`sprint_mode`）だけで、正式な判定はスプリントの中で行う。循環は無い。
 
@@ -112,6 +125,12 @@ plugins/ndf/
 | `src/ndf/progress/plan/cli.py` | 変更 | `lanes init`・`lane add` が計画の行の `judgments` を `judgment.row_errors` で確かめ、`row add` に `--judgments` を足す | `judgment` | モジュール | `lanes init` の検査・`_row_add`（変更） |
 | `src/ndf/progress/lane/launch.py` | 変更 | 行の判定から決めたモードを参考の値として渡し、`DEFAULT_MODE` を消す | `judgment` | モジュール | `start_commands`（変更） |
 | `src/ndf/domains/crossreview/cli.py` | 変更 | マージ済みの PR を直さずに読むラウンド | 既存の `run` | モジュール | `run` の引数 `--post-release`（変更） |
+| `src/ndf/progress/run_approval.py` | 変更 | `apply-gate` だけの分岐を置く。`needs_approval` が真の単位が無いときだけ `service:operation` の承認を書いて通し、先の承認の使い回しと MVV 判定による省略を使わない。回答待ちの `next`（`Action.GATE`）でも先の承認を使わない。`apply-gate` 以外のゲートへの `service:operation` の承認は承認として読まない（「人に問わずに通す経路」） | `model` | モジュール | `consume_answer`・`_pass_without_answer`・`prior_approval`（変更） |
+| `src/ndf/progress/model.py` | 変更 | `service:operation` の名前を `MVV_SERVICE` と並べて置く | — | モジュール | — |
+| `src/ndf/progress/gate/answering.py` | 変更 | `apply-gate` への回答を、人と、中継と確かめた `organizer` だけ受ける。見た対象の `request` を照らして記録する（「回答した者の確かめ」「見た対象の照合」） | — | モジュール | `_check_presented`・`_trail_by`・`_refusal`・`github_observe`（変更） |
+| `src/ndf/progress/gate/asking.py` | 変更 | 見た対象 `Target` に欄 `request`（承認要求の ID）を足す | — | `Target` | — |
+| `src/ndf/progress/gate/entry.py` | 変更 | `ndf answer` に引数 `--seen-request` を足す | — | モジュール | — |
+| `src/ndf/progress/approval_decide.py` | 変更 | `content_differences` に承認要求の ID（キー `request`）を足す | — | モジュール | `content_differences`（変更） |
 
 ## 判定の記録
 
@@ -144,7 +163,7 @@ plugins/ndf/
 
   - `repo-knowledge` と社外向けのタイプを別の組にするのは、社外の文書に要る工程（素材の収集と出典の確定・体裁レビュー）が課題ごとには選べず、スプリント全体で有効か無効かが決まるためである。モードの違いと同じく `MixedModes` で表し、要求の工程では分けて続け、計画の行では断る（下の「混ざりを分ける・出現の少ないモードを先に流す」）
   - `floor` があれば、まず `hotfix` の課題を `standard` として数え（流し直しのスプリントは即時修正にしない）、その結果と `floor` の高い方を返す。`floor` は `recheck` の戻り値なので `hotfix` にならない。したがって `floor` があるとき `hotfix` は返らず、課題 1 つの条件を破らない
-  - `floor` と課題の判定で側（「コード」「リポジトリの知識」「社外の文書」。`recheck` の「側」）が違えば、高さを比べずに `JudgmentError` を投げる（「差分の分類は `floor` の側。課題の判定を直す」）。`floor` の側は `rerun_floor.mode` と `rerun_floor.doc_type` で決まる。`floor` が文書の側なのは判定の訂正（`reclassify`）のときだけで、そのときは課題の判定がすべて同じ側であることを求め、`documentation` を返す
+  - `floor` と課題の判定で側（「コード」「リポジトリの知識」「社外の文書」。`recheck` の「側」）が違えば、高さを比べずに `JudgmentError` を投げる（「差分の分類（コード・リポジトリの知識・社外の文書）が課題の判定と違う。課題の判定を差分の分類に合わせて直す」）。`floor` の側は `rerun_floor.mode` と `rerun_floor.doc_type` で決まる。`floor` が文書の側なのは判定の訂正（`reclassify`）のときだけで、そのときは課題の判定がすべて同じ側であることを求め、`documentation` を返す
 - `recheck`
   - 返す `mode` は「流し直す先のモード」で、比べたモードと同じものを返す。`hotfix` は返さない
   - 側: 部分とスプリントを、実行する工程の違いで 3 つの側に分けて比べる。`documentation` でないものは「コード」、`documentation` で `doc_type` が `repo-knowledge` のものは「リポジトリの知識」、`documentation` でほかのタイプのものは「社外の文書」である。側が違えば工程表か有効な工程が違うので、高さでは比べない。スプリントの側は、判定の記録の課題ごとのモードとタイプから決まる（`sprint_mode` が 1 つの側しか受けないので 1 つに決まる）
@@ -281,7 +300,7 @@ plugins/ndf/
 | `check` | 判定の記録が無い | 印のあるステートマシンで、文脈にも要求の工程の出力にも `mode_judgment` が無い | `_cmd_finish`・`_finish_stage`・`_prepare_new`（`--requirements`） | 止める | `refused`、「判定の記録が無い」。終了コード 1 | 何も書かない。出力を直して打ち直せる |
 | `check` | 根拠が空・知らないモード・課題の組の食い違い | worker の出力の誤り | 同上 | 止める | `refused` に誤りの一覧 | 同上 |
 | `sprint_mode` | 組が 2 つ以上（`MixedModes`。モードの混ざり・`hotfix` の課題が 2 つ以上・`repo-knowledge` と社外向けのタイプの混ざり） | 計画の切り方の誤りか、要求で判定が分かれた | 計画の行の登録・要求の工程を終えるとき | 計画の行では止める。要求の工程では `split_groups` で分けて続ける（下の「混ざりを分ける」） | 計画の行は `invalid`、「組の違う課題は行を分ける」。要求の工程は `ok` と `items` の `split_out` | 計画の行は直して打ち直せる |
-| `sprint_mode` | `floor` と課題の判定で側が違う（`JudgmentError`。`MixedModes` ではない） | 流し直しの判定が差分の分類と合わない | 流し直しのスプリントの要求の工程を終えるとき | 止める。分けない | `refused`、「差分の分類は `floor` の側。課題の判定を直す」 | 何も書かない。判定を直して打ち直せる |
+| `sprint_mode` | `floor` と課題の判定で側が違う（`JudgmentError`。`MixedModes` ではない） | 流し直しの判定が差分の分類と合わない | 流し直しのスプリントの要求の工程を終えるとき | 止める。分けない | `refused`、「差分の分類（コード・リポジトリの知識・社外の文書）が課題の判定と違う。課題の判定を差分の分類に合わせて直す」 | 何も書かない。判定を直して打ち直せる |
 | `append_definition` | 改訂の番号がぶつかる | 同時の書き込み | `store` の一意の制約 | 呼び元へ返す | 既存の `Conflict` の扱い（読み直して書き直す回数の方針 `contracts/limits/` の方針 `progress.append`） | 読み直して再試行できる |
 
 ### 処理の手順
@@ -295,7 +314,7 @@ plugins/ndf/
 | `run.py` の工程を流す前の確かめ（`_judged`） | 定義に `judgment: "required"` があり、要求の工程より後の工程で、`View.context()` に `mode_judgment` が無い | 流さずに `refused`、「判定の記録が無い。要求と受け入れ条件を終える」 |
 | `_prepare_new` | `--requirements` の `mode_judgment` に出所（`source: {"machine": <ID>, "seq": <mode_decided の事象の番号>}`）がある | 出所のステートマシンをストアから読み、その事象が `mode_decided` で、判定の記録の sha256 が `--requirements` の `mode_judgment` と一致し、判定の記録の `issues` の課題の組（分けたときは残した課題だけ。`split_out` は含めない）が `--issues` と一致するときだけ受ける。判定のモードの定義で改訂 1 を作り、`mode_decided` を最初の事象に含める。`--mode` は参考の値として文脈の `mode_judgment.hint` に残す |
 | `_prepare_new` | `--requirements` に `mode_judgment` があるが出所が無い・一致しない | `refused`、「判定の記録は判定の作業で作る。出所の無い判定は受けない」。手で書いた JSON にモードを書くだけで判定を飛ばす経路を作らない |
-| `_prepare_new` | `--requirements` に `mode_judgment` が無い | 判定が済んでいないので、要求の工程を終えたものにはしない。`--mode`（省けば `standard`）の仮の改訂 1 を作り、`--requirements` の出力を文脈に置いて、要求の工程の行を `pending` に残す。この工程を流すと、要求の文書は文脈にあるので判定の作業 `mode` だけを通す |
+| `_prepare_new` | `--requirements` に `mode_judgment` が無い | 判定が済んでいないので、要求の工程を終えたものにはしない。`--mode`（省けば `standard`）の仮の改訂 1 を作り、`--requirements` の出力を文脈に置いて、要求の工程の行を `pending` に残す。この工程では、利用者が渡した要求仕様を書き直さずに、判定の作業 `mode` だけを流す。そのため、改訂 1 の定義に保存する要求の工程の `steps` から、要求仕様を書くステップ `requirements`（`ndf.plan`）を外し、`mode` だけにする。外し方は「判定を済ませた要求の工程の流し直し」で `redefine` が `mode` を外すのと同じ関数を使う。実行器だけで飛ばすと、`next_step` と `_stage_output` が食い違って止まるためである |
 | `_prepare_new` | `--requirements` が無い | `--mode`（省けば `standard`）の定義で仮の改訂 1 を作る |
 
 ### 内部のデータと定数
@@ -345,6 +364,7 @@ plugins/ndf/
 | `redefine` | `standard` → `light` で、終えた要求の工程を引き継ぎ、設計の行が消える。改訂 `rev + 1` の文書が `judgment`・`mode_judgment` と、今回の要求の出力を持つ | 同じモード → `None`。`legacy-refactor` へ変えても、その定義も要求の行を先頭に持つので、終えた要求の工程を引き継ぐ。`--disable` で外した工程は改訂 `rev + 1` でも無効で、`disabled` は 1 回だけ | 新しく現れる承認ゲートの工程を `.ndf/project.json` で無効にしてある → `Refused` |
 | `_judged` | 判定の後は後の工程が流れる | 要求の工程そのものは判定の前でも流れる。印の無い定義は判定が無くても流れる | 判定の前に後の工程を `next` で流すと `refused` |
 | 流し直した要求の工程の終了 | 文脈に `mode_judgment` があれば、出力に無くても終わり、`mode_decided` を書かない。改訂 `rev + 1` の要求の工程の `steps` に `mode` が無い | — | 出力の `mode_judgment` が文脈と違う → `refused` |
+| `_prepare_new`（判定の無い `--requirements`） | `--requirements` だけで作ったスプリントの要求の工程は `mode` のステップだけが流れ、要求仕様のプラン（`requirements`）は起動されない。文脈の要求の出力は渡したままで残る | 改訂 1 の要求の工程の `steps` が `mode` だけ | — |
 | 要求の工程の無効化 | — | 印の無い定義では今のとおり無効にできる | 印のある定義で `--disable`・`progress disable`・`workflow.stages` の無効 → `refused`。改訂 `rev + 1` で `pending` に戻した要求の工程を `progress disable` → `refused` |
 | 流し直しの作成（`--carry`） | 完了判定が `mode_check` を残して失敗した写し元を `ndf progress cancel` で中止し、`new --carry` で作ると、文脈に `rerun_floor` と元の `worktree`・`branch` があり、`mode_judgment` が無い。要求の工程で判定の作業が流れる（中止で工程の状態が `cancelled` になっても下限が渡る）。`reclassify` の写し元からも `rerun_floor`（`kind: reclassify`）が渡る | 写し元の `mode_check` が `null`（再試行で解消）・`kind` が `split`・最後の `started` より前 → `rerun_floor` を作らない。中止の直前の状態が `failed` でない（失敗の前に中止した）→ 作らない | 写し元に後継がある（名前を変えて打ち直した場合を含む）→ 作らずに断り、`metrics.successor` に後継の ID を返す。レーンの行は付け替えない |
 | 分ける手順の書き込み | 移す先のコミットの木が `move_tree`、打ち消しのコミットの木が `keep_tree` になって push される | — | 分割案を作った後に PR の head が動いた・作業場所の `HEAD` が違う・コミットしていない変更がある → 何も書かずに分割案を作り直す。当てた木の SHA が記録と違う → push しない |
@@ -356,7 +376,7 @@ plugins/ndf/
 
 満たす決定: 決定 9
 
-完了判定が差分から得たモードは、次のスプリントの判定の下限として渡す。下限が無いと、要求が同じなので次の判定もまた低いモードを選び、同じ完了判定で落ち続ける。
+この設計では、完了判定が差分から得たモードを、次のスプリントの判定の下限として渡す。下限が無いと、要求が同じなので次の判定もまた低いモードを選び、同じ完了判定で落ち続ける。
 
 ### `mode_check` を残して失敗にする
 
@@ -623,6 +643,8 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 
 満たす決定: 決定 3・11、受け入れ条件 6・10
 
+ここで「出現の少ないモード」は、`metadata.ndf.priority` の小さいモード（`hotfix` 1・`operation` 2・`light` 3）を指す。並べる順はこの値で決め、出現の頻度は数えない。
+
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
@@ -710,17 +732,67 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 
 | ステップ | 定義 | すること |
 | --- | --- | --- |
-| 1. `prepare`（作業） | 新設の `contracts/workflow/stages/operation-implement.json`（工程名は「実装」。`operation.json` の「実装」はこの定義を指す） | 範囲の表を作り、dry-run を流し、`operation` の問いで判定し、実行計画かリクエストを制限された保存先に保存する（「`operation` の外部への適用の前の確かめ」）。報告の出力に承認要求 `apply_request: {"id", "units": [{"unit", "target", "needs_approval", "ref", "sha256"}]}` を書く。`needs_approval` は、単位が本番系に届くか、必ず人の承認が要る操作（C1・C2・C3・C4・P3）に当たるときに真である。`id` は承認要求の ID で、`units` の sha256 を並べた値の sha256 にする |
-| 2. `apply-gate`（回答を待つ `listen`。`gate: release`） | 同上 | `needs_approval` が真の単位が 1 つでもあれば、人へ問う。問いには `apply_request` の `id` と単位の表と、各単位の `ref` と sha256 を載せる。真の単位が無ければ、MVV 判定で省けるゲートと同じく、回答した者 `service:operation` の承認を書いて人に問わずに通す（今の `service:mvv` と同じ経路） |
-| 3. `apply`（作業） | 同上 | 承認された単位だけを、保存した実行計画かリクエストのまま適用する。適用の後の記録は項目名と変更の種類だけにする |
+| 1. `prepare`（作業） | 新設の `contracts/workflow/stages/operation-implement.json`（工程名は「実装」。`operation.json` の「実装」はこの定義を指す） | 範囲の表を作り、dry-run を流し、`operation` の問いで判定し、実行計画かリクエストを制限された保存先に保存する（「`operation` の外部への適用の前の確かめ」）。報告の出力に承認要求 `apply_request: {"id", "units": [{"unit", "target", "changes", "needs_approval", "ref", "sha256"}]}` を書く。`changes` は単位が変える項目の名前と変更の種類の配列 `[{"field", "change"}]`（`change` は `add`・`modify`・`delete`）で、`evidence` の `changes` と同じ形にする。dry-run の計画を持つ単位も、計画から項目名と変更の種類を書き出す。実値は書かない。`needs_approval` は、単位が本番系に届くか、必ず人の承認が要る操作（C1・C2・C3・C4・P3）に当たるときに真である。`id` は承認要求の ID で、`units` の sha256 を並べた値の sha256 にする |
+| 2. `apply-gate`（回答を待つ `listen`。`gate: release`） | 同上 | `needs_approval` が真の単位が 1 つでもあれば、人へ問う。問いには `apply_request` の `id` と単位の表を載せる。単位の表は、単位ごとに、適用する先（`target`）、変える項目の名前と変更の種類（`changes`）、`needs_approval`、`ref`、sha256 を必ず持つ。承認は承認要求の全体に 1 つで取るので、人が各単位の中身を問いの中で確かめられるようにするためである。実値は問いに載せない。人に問わずに通すのは、`needs_approval` が真の単位が 1 つも無いときだけで、回答した者 `service:operation` の承認を書いて通す。この判定には、MVV 判定による省略と、同じ対象への先の承認の使い回しを使わない（下の「人に問わずに通す経路」） |
+| 3. `apply`（作業） | 同上 | 承認された承認要求の単位すべてを、保存した実行計画かリクエストのまま適用する。承認は承認要求の全体に 1 つで、単位ごとには取らない（下の「承認の粒度」）。適用の後の記録は項目名と変更の種類だけにする |
+
+#### 承認の粒度
+
+承認は、承認要求（`apply_request`）の全体に 1 つの回答で取る。人は問いに載った単位の表をまとめて見て、承認するか、承認しないかを答える。単位ごとの承認と拒否は受けない。回答の事象には、承認した単位を指す項目を持たせないためである。一部の単位だけを適用したいときは、承認せずに工程を失敗にし、`ndf progress retry` で残す単位だけの計画を 1 から作り直して問い直す。
 
 | 項目 | 決まり |
 | --- | --- |
-| 回答の入口 | 今の承認ゲートと同じ `ndf answer` で、質問の id（`gate_id`）と見た対象を添える。見た対象には `apply_request.id` を書く。工程「実装」は 2 のステップで回答を待っている（`next` が `gate` を返す）ので、`answer_draft` は断らない |
-| 承認の記録 | 事象 `answered`（2 のステップへの回答）。payload の `gate_id` と見た対象の `apply_request.id` で、承認した単位と sha256 の組に結び付く。単位と sha256 は 1 の報告の出力に残っているので、回答に写し直さない |
+| 回答の入口 | 今の承認ゲートと同じ `ndf answer` で、質問の id（`gate_id`）と見た対象を添える。見た対象の承認要求の ID は、新しい引数 `--seen-request <apply_request.id>` で渡す。工程「実装」は 2 のステップで回答を待っている（`next` が `gate` を返す）ので、`answer_draft` は断らない |
+| 回答した者 | 2 のステップへの回答は、利用者（`--by human`）と、利用者の回答の中継と確かめられた `organizer` だけを受ける。それ以外（`conductor`・`service:mvv` などの `service:<主体>`）の回答は、本番へ反映されるか（`production`）によらず `refused` にする。今の `_trail_by` は人以外の回答を `production` が真のときだけ断り、PR の無い `apply-gate` では最初の条件（`seen.binding()` が None）で何もしないので、この確かめは `_trail_by` とは別に置く（下の「回答した者の確かめ」） |
+| 見た対象の照合 | 下の「見た対象の照合」のとおり、回答を受けるときに `apply_request.id` を照らす |
+| 承認の記録 | 事象 `answered`（2 のステップへの回答）。payload の見た対象 `seen.request` に `apply_request.id` が残り、1 の出力の承認要求（単位と sha256 の組）に結び付く。単位と sha256 は 1 の報告の出力に残っているので、回答に写し直さない |
 | 再開 | 回答の後に conductor が `ndf progress next` を打つと、今のゲートと同じく回答を読んで 3 のステップを流す。`retry` は使わない |
-| 適用してよいかの判定 | 3 のステップは単位ごとに、2 への回答が承認で、その見た対象が 1 の `apply_request.id` と同じかを見る。さらに、適用しようとしている実行計画かリクエストの sha256 が、1 の出力の sha256 と同じかを見る。どれかが違えば、その単位を適用しない |
-| 承認されなかったとき・適用しないとき | 工程「実装」を失敗にし、理由に承認の無い単位を書く。計画を作り直すときは `ndf progress retry` で 1 から流し直し、新しい `apply_request.id` で問い直す。前の承認は `id` が違うので使われない |
+| 適用してよいかの判定 | 3 のステップは、2 への回答が承認で、その `seen.request` が 1 の出力の `apply_request.id` と同じかを見る。さらに、単位ごとに、適用しようとしている実行計画かリクエストの sha256 が 1 の出力の sha256 と同じかを見る。どれか 1 つでも違えば、どの単位も適用しない |
+| 承認されなかったとき・適用しないとき | 工程「実装」を失敗にする。理由には、承認要求の ID と、`needs_approval` が真の単位か sha256 が合わなかった単位を書く。計画を作り直すときは `ndf progress retry` で 1 から流し直し、新しい `apply_request.id` で問い直す。前の承認は `seen.request` が違うので使われない |
+
+#### 見た対象の照合
+
+これまでの承認ゲートの見た対象（`gate/asking.py` の `Target`）は PR の head・承認資料・本文と題の sha256 などで、承認要求の ID を入れる欄が無い。この設計では、`Target` に欄 `request`（承認要求の ID）を足し、次のように照らす。
+
+| 時点 | すること | 置き場 |
+| --- | --- | --- |
+| 問いを出すとき | 2 のステップの今の対象を、PR ではなく 1 の出力から読む。`Target(request=<apply_request.id>)` で、ほかの欄は None。問いの本文に `apply_request.id` を載せる | `gate/answering.py` の `github_observe` が返す読み手（`Observe`）に、`apply-gate` の分岐を足す |
+| 回答を受けるとき | `--seen-request` の値を見た対象の `request` に入れる。値が無い、または今の対象の `request` と違えば、ほかの承認ゲートで head が違うときと同じく断る | `gate/entry.py`（引数）・`gate/answering.py` の `_check_presented` と `now.differs` |
+| 違いの判定 | `approval_decide.content_differences` に「承認要求の ID」（キー `request`）を足す。今の側が分かるときは、見た側が無くても違いに数える | `approval_decide.py` |
+| 記録 | 回答の事象の `seen` は、今のコードでは `_refusal` が組む。PR の無い `apply-gate` では `shown.binding()` が None なので、`shown.presented(...)` が返す対象がそのまま書かれる。この設計では、次の 3 つを変えて `seen.request` を残す。(1) `_refusal` が返す見た対象に、`now.differs` で照らし済みの `--seen-request` の値を `request` として入れる（binding がある場合の `replace(shown, ...)` も同じ）。(2) `Target.presented` が、回答した者が見た `request` を写す。(3) `Target.as_dict` が `request` を持つときだけ `seen` に書き、`Target.from_dict` が `request` を読み戻す | `gate/answering.py` の `_refusal`・`gate/asking.py` の `Target` |
+
+#### 回答した者の確かめ
+
+`gate/answering.py` の回答を受ける入口で、質問のステップが `apply-gate` なら、`_trail_by` を呼ぶ前に回答した者を見る。`human` か、`_relayed_by_organizer` で中継と確かめられた `organizer` でなければ `model.Refused` を投げる。`run_approval.py` の `consume_answer` も、`apply-gate` では、回答した者が `human`・`organizer`・`service:operation` のどれでもない承認を、承認として読まずに承認ゲートの待ちを返す。入口の確かめを通らずに事象が書かれても、AI の回答だけで 3 へ進まないためである。
+
+`service:operation` の承認も AI（`next`）が書く回答なので、`consume_answer` と 3 の「適用してよいかの判定」は、次の 2 つがどちらも成り立つときだけ承認として読む。どちらかが成り立たなければ、承認ゲートの待ちを返し、3 へ進まない。入口を通らない書き込みや、分岐の誤りで書かれた `service:operation` の承認で、`needs_approval` が真の単位を適用しないためである。
+
+- 1 の出力の `apply_request.units` に、`needs_approval` が真の単位が 1 つも無い
+- 承認の `seen.request` が、1 の出力の今の `apply_request.id` と同じ
+
+#### 人に問わずに通す経路
+
+`apply-gate` は、今の承認ゲートが人に問わずに通る 2 つの経路のどちらも使わない。どちらかに相乗りすると、認証・認可の変更を含む単位が、人の承認なしに外部へ適用されうるためである。
+
+今のコードでは、回答の無い承認ゲートは `src/ndf/progress/run_approval.py` の `_pass_without_answer`（`consume_answer` から呼ぶ）が、次の順で通す。
+
+| 今の経路 | 今の振る舞い | `apply-gate` で使わない理由 |
+| --- | --- | --- |
+| 先の承認の使い回し（`standing_approval`。回答の無い `consume_answer` からの `_pass_without_answer` と、回答待ちの `next` で `run.py` の行動の表（`Action.GATE: prior_approval`）から呼ぶ `prior_approval` の 2 か所で使う） | 同じ工程の今の改訂の事象（`View.row_events(工程名)`）から、同じ `gate` への最新の承認を探し（`approval_decide.counted_approval`）、対象が変わっていなければその承認でゲートを済ませる。境界（`approval_boundary`）は開き直し・手で終えた回答待ち・質問の出し直しで、`retry` の事象は境界にならない | `apply-gate` では、同じ工程「実装」の 2 のステップへの前の承認が数えられうる。例えば、承認の後に計画を作り直して `retry` で 1 から流し直したとき、前の `apply_request.id` への承認が残る。その承認は今の `apply_request.id` と単位の sha256 を見ていない。工程「デプロイ」の承認は別の工程の事象なので、もともと数えられない |
+| MVV 判定による省略（`model.mvv_skip`・`model.MVV_SERVICE`・`_confirm_mvv`） | 直前の MVV 判定が省けると決めていれば、回答した者 `service:mvv` の承認を書いて通す | MVV 判定は設計や変更の方針を見るもので、単位ごとの `needs_approval` を見ない |
+
+この設計では、`apply-gate` だけの分岐を `run_approval.py` に置く。分岐は 1 の出力の `apply_request.units` を読み、`needs_approval` が真の単位が 1 つも無いときだけ、`service:operation` の承認を書いて通す。この承認の payload には、人の回答と同じく見た対象 `seen: {"request": <1 の出力の apply_request.id>}` を書く。3 の「適用してよいかの判定」は、人の回答と同じく `seen.request` を照らすので、書かなければ承認の要らない計画も必ず適用を断られる。照合は省かない。省くと、人の承認の経路でも `apply_request.id` の照合が効かなくなるためである。真の単位が 1 つでもあれば、先の承認も MVV の省略も見ずに人の回答を待つ。`service:operation` の名前は `model.py` に `MVV_SERVICE` と並べて置く。
+
+先の承認を使わないのは、`_pass_without_answer` だけでなく、回答待ちの `next` で呼ばれる `prior_approval` も同じである。`prior_approval` は、ステップが `apply-gate` なら `standing_approval` を呼ばずに承認ゲートの待ちを返す。`prior_approval` が照らす `rechecking.standing` は、今の対象を `reader.read` で読む。この読み手は今の対象の `request` を持たないので、`content_differences` に足したキー `request` が違いに数えられない。そのため、`prior_approval` を直さないと、`retry` で計画を作り直した後の 2 回目の `next` が、前の `apply_request.id` への承認でステップ 2 を済ませてしまう。すると 3 の照合で `seen.request` が合わずに工程が失敗し、`retry` しても同じことを繰り返して人に問い直せない。
+
+`gate/answering.py` の `_trail_by` には、`service:operation` を除く分岐を足さない。PR の無い `apply-gate` では `seen.binding()` が None なので、`_trail_by` はもともと None を返し、除く分岐は要らない。足すと、本番へ反映される設計承認ゲートやリリース承認ゲートへの `ndf answer --by service:operation --result approved` が断られなくなる。`ndf answer --by` は任意の `service:<主体>` を受けるので、AI が書くだけで人の承認なしにそれらのゲートを通せてしまう。`apply-gate` 以外のゲートへの `service:operation` の回答は、ほかの `service:<主体>` と同じく扱う。
+
+- `_trail_by`: 今のとおり、`seen.production` が真なら `model.Refused` で断る
+- `consume_answer`: 回答した者が `service:operation` の承認は、`apply-gate` 以外のゲートでは承認として読まず、承認ゲートの待ちを返す。今の `consume_answer` は `MVV_SERVICE` 以外の承認を `d.write(_passed(...))` でそのまま通すので、`production` が偽のゲートでも AI の回答だけで通らないように、この確かめを足す
+
+`apply-gate` への `ndf answer --by service:operation` で外から書かれた回答は、上の「回答した者の確かめ」で断る（この回答は `next` だけが書く）。
+
+`run_approval.py`・`model.py`・`gate/answering.py`・`gate/asking.py`・`gate/entry.py`・`approval_decide.py` の 6 つのファイルは、地図を作った後に表へ足した。地図は `operation` の工程の定義と手順書を新設・改訂する前提で作ったが、人に問わずに通す分岐と、回答した者と見た対象の照合は、今の承認ゲートの実装の中にしか置けないためである。この 6 つは、実装計画（[issue-4517-plan.md](plan.md)）の Task 14（`operation` の外部への適用の前の確かめ）の対象に足す。
 
 ### リリース後レビューの `hold`
 
@@ -729,6 +801,7 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 | 時点 | すること |
 | --- | --- |
 | 指摘を分けた後 | `hold` の指摘が 1 つでもあれば、コメントも起票もしない。結果のファイルと工程の出力 `post_review` に分け方ごとの件数を書き、工程を `結果: 判断が要る` で止める。`hold` の指摘の題・本文・理由・根拠は、結果のファイル（`--state-dir`。リポジトリの外の制限された場所）にだけ残す。`--findings-out` と PR のコメントと課題には、下の「`hold` だった指摘の書き出し」の公開してよい項目だけを書く |
+| 書く直前の秘密の検査 | コメントを書く前と、課題を起票する前に、書く文字列（コメントの本文、課題の題と本文）を `ndf.adapters.secret_lines` の `SECRET_VALUE` と `ASSIGNED_SECRET` で機械的に確かめる。`hold` かどうかは修正担当（AI）の判断で決まるので、付け損ねた指摘の秘密が公開の PR と課題へ残らないようにするためである。当たった指摘は、書かずに `outcome` を `hold` へ倒し、結果のファイルに倒した理由（当たった規則の名前だけで、値は書かない）を残す。倒した指摘が 1 つでもあれば、上の行と同じくコメントも起票もせずに `判断が要る` で止める。この検査が見つけるのは秘密の形だけで、公開していない値（社内の名前など）は今までどおり `hold` の判断に任せる |
 | 人の判断 | conductor は `hold` の指摘ごとに、`revert`・`fix`・`skip` のどれにするかを利用者に問う。答えを結果のファイルの指摘の `outcome` に書き、`decided_by: "human"` と `held: true`（一度 `hold` だった印）を足す。`held` は人が分け方を決めた後も消さない |
 | 再開 | conductor が `ndf progress retry` で工程を流し直す。打ち直しは結果のファイルを読み（「再開の正本と起票の重複の防ぎ方」）、`hold` が残っていなければコメントと起票へ進む。残っていれば同じく止まる。`held` が真の指摘は、`revert`・`fix` に決まっても、下の公開してよい項目だけでコメントと起票をする |
 
@@ -749,9 +822,9 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 
 | 確かめ | 正常 | 異常 |
 | --- | --- | --- |
-| 承認の記録 | 検証用の系の認証・認可の変更で、2 のステップが回答を待ち、`ndf answer` で承認すると `next` で 3 が流れて適用する。`needs_approval` の単位が無い → `service:operation` の承認で人に問わずに 3 へ進む | 承認しない回答 → 適用せず工程を失敗にする。承認の後に計画を作り直して sha256 か `apply_request.id` が変わった → 適用しない。2 のステップが無い工程への `ndf answer` → 今のとおり断る |
+| 承認の記録 | 検証用の系の認証・認可の変更で、2 のステップが回答を待ち、`ndf answer` で承認すると `next` で 3 が流れて適用する。`needs_approval` の単位が無い → `service:operation` の承認が `seen.request` に今の `apply_request.id` を持って書かれ、人に問わずに 3 が流れて実際に適用する。人が承認した回答の事象の `seen.request` が `apply_request.id` と一致し、3 が適用する。問いの単位の表に、単位ごとの `target` と `changes`（項目名と変更の種類）が載り、実値が載らない | 承認しない回答 → どの単位も適用せず工程を失敗にする。`needs_approval` が真の単位がある計画に `service:operation` の承認の事象がある → 承認として読まず、3 へ進まない。工程「実装」に前の `apply_request.id` への承認がある状態で `retry` し、新しい計画で `needs_approval` が真なら、2 のステップは人の回答を待つ。待ちに入った後の 2 回目の `next`（`prior_approval` の経路）でも、前の承認でステップを済ませずに待ち続ける。設計承認ゲートとリリース承認ゲート（`production` が真）への `ndf answer --by service:operation` の承認 → `refused`。`production` が偽の承認ゲートに `service:operation` の承認の事象がある → `consume_answer` が承認として読まずに待ちを返す。直前の MVV 判定が省けると決めていても同じく待つ。`ndf answer --by conductor`・`--by service:mvv`・`--by service:operation` の承認 → `production` によらず `refused` で、3 へ進まない。`--seen-request` が無い、または今の `apply_request.id` と違う回答 → 断る。承認の後に計画を作り直して sha256 か `apply_request.id` が変わった → どの単位も適用しない。2 のステップが無い工程への `ndf answer` → 今のとおり断る |
 | 記録の値 | 項目名と変更の種類だけが記録・`mode_check`・`rerun_floor` に残る。`evidence` の型が `current`・`planned` を受けない | 秘密の形の値（`check-repo-secrets.py` の規則に当たるもの）が記録に入る → 書かずに止める |
-| 公開の書き込み | 項目名で説明できる指摘はコメントに書く | 説明に実値が要る指摘 → `hold` になり、コメントも起票もせず `判断が要る` で止まる。`--findings-out`・PR のコメント・課題の本文のそれぞれが、「`hold` だった指摘の書き出し」の表の「書く項目」をすべて持ち、「書かない項目」を持たないことを確かめる。人が `fix` に決めた後の `retry` でも同じで、課題の本文には照合の印 `ndf:post-release-finding` が入り、起票の直後に落ちて打ち直しても同じ課題を 2 件作らない |
+| 公開の書き込み | 項目名で説明できる指摘はコメントに書く | 説明に実値が要る指摘 → `hold` になり、コメントも起票もせず `判断が要る` で止まる。修正担当が `hold` にしなかった指摘の本文か題が秘密の形（`SECRET_VALUE`・`ASSIGNED_SECRET`）に当たる → 書かずに `hold` へ倒し、`判断が要る` で止まる。`--findings-out`・PR のコメント・課題の本文のそれぞれが、「`hold` だった指摘の書き出し」の表の「書く項目」をすべて持ち、「書かない項目」を持たないことを確かめる。人が `fix` に決めた後の `retry` でも同じで、課題の本文には照合の印 `ndf:post-release-finding` が入り、起票の直後に落ちて打ち直しても同じ課題を 2 件作らない |
 
 ## レーンの起動と計画の行
 
@@ -765,7 +838,7 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 | `row_errors` | `src/ndf/progress/judgment.py` | 新設 | `row_errors(issues: Sequence[int], judgments: Sequence[Mapping[str, Any]], heights: Mapping[str, int]) -> list[str]` | 計画の行の課題ごとの判定の誤りを並べる。課題の組の食い違い・根拠が空・知らないモード・`doc_type` の欠けと知らない値・モードの混ざり・`hotfix` で課題が 2 つ以上・`repo-knowledge` とほかのタイプの混ざり（どれも `sprint_mode` の `MixedModes`）を誤りにする |
 | `add_row`・`carry_issues` | `src/ndf/progress/lane/__init__.py` | 変更 | 変えない | 足す行の `input` を `row_errors` で確かめ、誤りがあれば `Refused` |
 
-計画の行は、課題ごとの判定をそのまま持つ。行のモードは計画を書く者が書かず、コードが課題ごとの判定から決める（決定 3 と同じ規則）。こうすると、`documentation` と他のモードの混ざりを計画の登録の時点で断れる。
+これまで、計画の行のモードは行の `args` の `--mode` に書き、無ければ `standard` が入っていた。この設計では、計画の行に課題ごとの判定をそのまま持たせる。行のモードは計画を書く者が書かず、コードが課題ごとの判定から決める（決定 3 と同じ規則）。こうすると、`documentation` と他のモードの混ざりを計画の登録の時点で断れる。
 
 - スキーマ `parallel-plan.schema.json` の `kind: sprint` の行は `judgments`（`[{issue, mode, basis, doc_type}]`。`doc_type` は `documentation` の課題だけ。`issues` の課題ごとに 1 つ）を必須にし、`args` に `--mode` を書くことを断る（同じ値を 2 か所に持たない）
 - 行を作る入口は 4 つで、どれも同じ `row_errors` を通す。誤りがあれば行を作らない
@@ -824,7 +897,7 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 
 #### 再開の正本と起票の重複の防ぎ方
 
-再開のときに読む正本は、このスプリントの実行記録（`--state-dir` の結果のファイルと、進捗の DB の工程の出力）だけである。PR のコメントは人が読むための写しで、再開では読まない。PR にコメントできる第三者がレビュー済みの結果を装っても、レビューは省かれず、課題も作られない。
+この設計では、`--post-release` のラウンドを再開するときに読む正本を、このスプリントの実行記録（`--state-dir` の結果のファイルと、進捗の DB の工程の出力）だけにする。PR のコメントは人が読むための写しで、再開では読まない。PR にコメントできる第三者がレビュー済みの結果を装っても、レビューは省かれず、課題も作られない。
 
 | 時点 | すること |
 | --- | --- |
@@ -857,9 +930,9 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 
 ### 前の工程「リリース後テスト」からの続き
 
-`release-verification` の SKILL.md は、振り返りを通らない変更では自分を最終工程とする。`hotfix` は振り返りを通らないが、後にリリース後レビューがあるので、同 Skill の終了の条件を次のとおり直す。
+これまで、`release-verification` の SKILL.md は、振り返りを通らない変更では自分を最終工程としてきた。`hotfix` は振り返りを通らないが、後にリリース後レビューがあるので、同 Skill の終了の条件を次のとおり直す。
 
-`hotfix` のリリース後テストは、工程としてはどの結果でも終わり（`finished`）、検証の結果は出力 `verification` に持つ。不合格のときの起票はリリース後レビューにまとめ、リリース後テストは起票しない。同じ不合格で直しと戻しの 2 件の課題ができないようにするためである。
+この設計では、`hotfix` のリリース後テストは、工程としてはどの結果でも終わり（`finished`）、検証の結果を出力 `verification` に持つ。不合格のときの起票はリリース後レビューにまとめ、リリース後テストは起票しない。同じ不合格で直しと戻しの 2 件の課題ができないようにするためである。
 
 | リリース後テストの結果 | 出力 `verification` | 次 |
 | --- | --- | --- |
@@ -884,5 +957,6 @@ ndf progress new <元の名前>-rerun<回数> --mode <mode_check のモード> -
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `run --post-release` | 指摘 3 件が 3 つに分かれて、本文・根拠・PR・コミットとともに結果に載る | 指摘 0 件（コメントは「指摘なし」）。squash でマージした PR は squash のコミットを比較先にする。`hold` の指摘が 1 件ある → コメントも起票もせず `判断が要る`。その指摘に人の分け方を書いて打ち直す → コメントと起票へ進む | マージされていない PR・4 つの値に無い分け方 |
+| 書く直前の秘密の検査 | 秘密の形の無い指摘はそのままコメントと起票へ進む | `held` が真の指摘は公開してよい項目だけを検査する | `fix` の指摘の本文に GitHub のトークンの形がある → コメントも起票もせず、その指摘が `hold` になり、結果のファイルに規則の名前だけが残る |
 | 起票 | `revert` と `fix` の指摘が 1 件ずつ起票される。リリース後テストの不合格が `revert` に入る | `issue` のある指摘は起票しない。`filing` だけの指摘は、自分が作った印のある課題があればその番号を使う。その課題が一覧の 101 件目以降にあっても見つける | 第三者が作った印のある課題・PR のコメントの JSON は使わない。照合の API が失敗したら起票しない |
 | コメント | 結果を書いた後に 1 件書き、ID を記録する | `comment.started_at` だけがある打ち直しで、自分が書いた印のあるコメントがあれば書かない | 第三者が書いた印のあるコメントは使わず、自分のコメントを書く |

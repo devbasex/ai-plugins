@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import json
 import subprocess
 from pathlib import Path
@@ -12,11 +11,11 @@ import pytest
 import strategy_fixture
 
 from ndf import contracts, identity
-from ndf.adapters.git import Completed, Git, GitError
+from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes
-from ndf.core import durable
+from ndf.core import durable, places
 from ndf.contracts import internal
-from ndf.progress import command, definition, invoke, model, requirements_stage, settings_roots, stages, store
+from ndf.progress import command, definition, invoke, model, requirements_stage, settings_roots, store
 from ndf.progress.gate import finishing
 
 pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
@@ -32,9 +31,9 @@ def _new(capsys, last_result, *extra: str) -> tuple[int, dict]:
 
 
 def _requirements_output(repo: Path, out_file: Path, number: int = 3369) -> Path:
-    """要求仕様書をリポジトリの issues/ に置き、そのパスを持つ要求と受け入れ条件の工程の出力を書く（#4735）。"""
-    path = f"issues/issue-{number}-requirements.md"
-    (repo / "issues").mkdir(exist_ok=True)
+    """要求仕様書をリポジトリの issues/<番号>/ に置き、そのパスを持つ要求と受け入れ条件の工程の出力を書く（#4735）。"""
+    path = f"issues/{number}/requirements.md"
+    (repo / path).parent.mkdir(parents=True, exist_ok=True)
     (repo / path).write_text(f"# 要求仕様書\n\n元の Issue: https://github.com/o/r/issues/{number}\n", encoding="utf-8")
     out_file.write_text(json.dumps({"steps": [], "summary": "要求を書いた", "outputs": {"requirements_docs": [path]}}))
     return out_file
@@ -213,7 +212,7 @@ def _declare(repo: Path, raw: str) -> Path:
 
 
 def test_declared_is_empty_without_the_project_file(repo):
-    assert command._declared(repo) == {}
+    assert settings_roots.declared_stages(repo, command.PROJECT_FILE) == {}
 
 
 @pytest.mark.parametrize(
@@ -230,26 +229,26 @@ def test_declared_is_empty_without_the_project_file(repo):
 )
 def test_declared_is_empty_when_the_workflow_stages_are_not_an_object(repo, raw):
     _declare(repo, raw)
-    assert command._declared(repo) == {}
+    assert settings_roots.declared_stages(repo, command.PROJECT_FILE) == {}
 
 
 def test_declared_returns_the_stages_as_written(repo):
     stages = {"リファクタリング": {"enabled": False, "reason": "止めている"}, "振り返り": {"enabled": True}}
     _declare(repo, json.dumps({"workflow": {"stages": stages, "other": 1}, "test": {}}))
-    assert command._declared(repo) == stages
+    assert settings_roots.declared_stages(repo, command.PROJECT_FILE) == stages
 
 
 def test_declared_reads_the_file_at_the_top_of_the_checkout_from_a_subdirectory(repo):
     _declare(repo, json.dumps({"workflow": {"stages": {"実装": {"enabled": False, "reason": "外す"}}}}))
     sub = repo / "a" / "b"
     sub.mkdir(parents=True)
-    assert command._declared(sub) == {"実装": {"enabled": False, "reason": "外す"}}
+    assert settings_roots.declared_stages(sub, command.PROJECT_FILE) == {"実装": {"enabled": False, "reason": "外す"}}
 
 
 def test_declared_raises_a_contract_error_naming_the_file_when_it_is_not_json(repo):
     path = _declare(repo, "{壊れている")
     with pytest.raises(contracts.ContractError) as caught:
-        command._declared(repo)
+        settings_roots.declared_stages(repo, command.PROJECT_FILE)
     assert str(caught.value).startswith(f"{path} を読めない: ")
 
 
@@ -319,11 +318,6 @@ def test_new_drops_the_credentials_of_the_origin_url_from_the_machine_id(repo, c
     assert "secret" not in json.dumps(table, ensure_ascii=False, default=str)
 
 
-@pytest.mark.parametrize("url", ["git@example.invalid:o/r.git", "https://example.invalid/o/r.git", "/srv/o/r"])
-def test_without_userinfo_keeps_urls_without_credentials(url):
-    assert command._without_userinfo(url) == url
-
-
 def test_unreachable_database_stops_as_store_unreachable_without_the_password(repo, capsys, monkeypatch, last_result):
     monkeypatch.setenv("NDF_PROGRESS_DB", "postgresql+psycopg://u:hunter2@127.0.0.1:1/none")
     code, out = _new(capsys, last_result)
@@ -368,6 +362,7 @@ def test_new_stores_the_context_the_enablement_and_the_parent(repo, capsys, last
         "pace": "fast",
         "mvv_ref": None,
         "run": run_mark,
+        "checkout_id": places.read_checkout_id(repo),  # チェックアウトの識別（#5300 の決定 5）
     }
     assert doc["version"] == internal.version() and doc["definition_version"] == "1.0.0"
     assert doc["mode"] == "standard" and [s["name"] for s in doc["stages"]] == [r["stage"] for r in out["items"]]
@@ -586,32 +581,6 @@ def _sprint_branch_repo(repo: Path) -> None:
     _git(repo, "checkout", "-q", "-b", "sprint/s1")
 
 
-def test_base_ref_is_the_local_branch_or_the_remote_tracking_one(repo):
-    # #3908 の決定 7: 差分の起点の規則（工程の条件 code_in_diff と同じ）を切り出したもの。
-    # 手元に読めるブランチはその名前、読めなければ作業場所のリモート名を付けた参照
-    _sprint_branch_repo(repo)
-    assert command.base_ref(Git(repo), "develop") == "develop"
-    assert command.base_ref(Git(repo), "release") == "origin/release"
-    (repo / ".ndf" / "worktree.json").write_text(json.dumps({"version": 1, "remote": "upstream"}), encoding="utf-8")
-    assert command.base_ref(Git(repo), "release") == "upstream/release"
-
-
-def test_base_ref_is_resolved_once_while_a_stage_starts(tmp_path):
-    # #3908 の r2-5: 工程の始まりの中では、条件の判定と既定の起動の組み立てが同じ起点を 1 回だけ求める。範囲の外では毎回求める
-    calls: list[list[str]] = []
-
-    def runner(args: list[str], cwd: Path | None) -> Completed:
-        calls.append(args)
-        return Completed(0, "0" * 40 + "\n", "")
-
-    git = Git(tmp_path, runner)
-    with command.base_refs_once():
-        assert command.base_ref(git, "develop") == "develop"
-        assert command.base_ref(Git(tmp_path / ".", runner), "develop") == "develop"
-    assert len(calls) == 1
-    assert command.base_ref(git, "develop") == "develop" and len(calls) == 2
-
-
 def test_settings_root_resolves_each_workdir_once_inside_roots_once(tmp_path, monkeypatch):
     """`roots_once` の中では同じ作業場所の根を 1 回だけ求め、範囲の外では毎回求める（#4513）。"""
     calls: list[Path] = []
@@ -637,118 +606,6 @@ def _commit(repo: Path, changed: dict[str, str]) -> str:
     _git(repo, "add", "-A")
     _git(repo, "commit", "-qm", "change")
     return Git(repo).run("rev-parse", "HEAD").strip()
-
-
-def _code_review_enabled(context: dict, repo: Path) -> bool:
-    """工程「コードレビュー」が定義の条件（when）で有効か（条件の語は `facts_of` で求める）。"""
-    snap = definition.load_definition("standard")
-    stage = snap.stage("コードレビュー")
-    facts = command.facts_of(stage.when, context, repo)
-    return stages.resolve_enabled(dataclasses.replace(snap, stages=(stage,)), facts, {}, {})["コードレビュー"].enabled
-
-
-def test_current_code_review_runs_on_a_docs_only_sprint_diff(repo):
-    # 現状固定（#3879 Task 8）: 文脈に gathered が無いスプリントは、文書だけの差分でも工程「コードレビュー」を流す
-    _sprint_branch_repo(repo)
-    _commit(repo, {"docs/a.md": "# a\n"})
-    assert _code_review_enabled({"worktree": str(repo), "branch": "sprint/s1"}, repo) is True
-
-
-SPRINT = {"branch": "sprint/s1"}
-SEAM = ("code_in_unreviewed_diff",)
-
-
-def _seam(repo: Path, context: dict) -> bool:
-    return command.facts_of(SEAM, {"worktree": str(repo), **context}, repo)["code_in_unreviewed_diff"]
-
-
-@pytest.mark.parametrize(
-    ("after", "expect"),
-    [
-        ({"src/a.py": "a = 1\n"}, True),  # 集めた後にコードのコミットがある
-        ({"docs/b.md": "# b\n"}, False),  # 集めた後は文書のコミットだけ
-        (None, False),  # 集めた後にコミットが無い
-    ],
-)
-def test_code_in_unreviewed_diff_reads_only_the_commits_after_gathered(repo, after, expect):
-    # #3879 構成要素 3: つなぎ目（gathered..<HEAD>）にコードのファイルがあるか。集める前のコードは見ない
-    _sprint_branch_repo(repo)
-    gathered = _commit(repo, {"src/unit.py": "u = 1\n"})
-    if after is not None:
-        _commit(repo, after)
-    assert _seam(repo, {**SPRINT, "gathered": gathered}) is expect
-
-
-@pytest.mark.parametrize("changed", [{"src/a.py": "a = 1\n"}, {"docs/a.md": "# a\n"}])
-def test_code_in_unreviewed_diff_without_gathered_is_true_whatever_the_sprint_diff_holds(repo, changed):
-    # gathered を書く前に始まったスプリントは、今のとおり差分の中身を問わずにコードレビューを流す
-    _sprint_branch_repo(repo)
-    _commit(repo, changed)
-    assert _seam(repo, SPRINT) is True
-
-
-def test_code_in_unreviewed_diff_cannot_be_decided_from_a_gathered_that_is_not_a_commit(repo):
-    _sprint_branch_repo(repo)
-    _commit(repo, {"src/a.py": "a = 1\n"})
-    with pytest.raises(command.FactUnknown, match="code_in_unreviewed_diff"):
-        _seam(repo, {**SPRINT, "gathered": "0" * 40})
-
-
-def test_code_in_unreviewed_diff_cannot_be_decided_when_the_sprint_branch_was_rewritten(repo):
-    # 集めた後にスプリントブランチを作り直し、gathered が HEAD の祖先でない。理由に gathered と HEAD を書く
-    _sprint_branch_repo(repo)
-    gathered = _commit(repo, {"src/a.py": "a = 1\n"})
-    _git(repo, "reset", "-q", "--hard", "HEAD~1")
-    tip = _commit(repo, {"src/b.py": "b = 1\n"})
-    with pytest.raises(command.FactUnknown) as info:
-        _seam(repo, {**SPRINT, "gathered": gathered})
-    assert gathered in str(info.value) and tip in str(info.value)
-
-
-def test_code_in_unreviewed_diff_cannot_be_decided_on_another_branch_of_the_worktree(repo):
-    # worktree のブランチが文脈の branch と違う。理由に 2 つのブランチ名を書く
-    _sprint_branch_repo(repo)
-    gathered = _commit(repo, {"src/a.py": "a = 1\n"})
-    _git(repo, "checkout", "-q", "-b", "other")
-    with pytest.raises(command.FactUnknown) as info:
-        _seam(repo, {**SPRINT, "gathered": gathered})
-    assert "sprint/s1" in str(info.value) and "other" in str(info.value)
-
-
-def _pushed_from_elsewhere(repo: Path, tmp_path: Path, changed: dict[str, str]) -> str:
-    """sprint/s1 を origin へ push して gathered にし、別の作業場所から `changed` のコミットを push する（手元は gathered のまま）。"""
-    _sprint_branch_repo(repo)
-    gathered = _commit(repo, {"src/unit.py": "u = 1\n"})
-    subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / "origin.git")], check=True)
-    _git(repo, "remote", "add", "origin", str(tmp_path / "origin.git"))
-    _git(repo, "push", "-q", "origin", "sprint/s1")
-    other = tmp_path / "other"
-    subprocess.run(["git", "clone", "-q", "-b", "sprint/s1", str(tmp_path / "origin.git"), str(other)], check=True)
-    _commit(other, changed)
-    _git(other, "push", "-q", "origin", "sprint/s1")
-    return gathered
-
-
-@pytest.mark.parametrize(("changed", "expect"), [({"src/b.py": "b = 1\n"}, True), ({"docs/b.md": "# b\n"}, False)])
-def test_code_in_unreviewed_diff_reads_the_tip_of_the_pr_pushed_from_another_worktree(repo, tmp_path, changed, expect):
-    # PR 3904 の指摘: 手元が gathered のままでも、別の作業場所から push されたコードがあれば工程「コードレビュー」を飛ばさない
-    gathered = _pushed_from_elsewhere(repo, tmp_path, changed)
-    assert _seam(repo, {**SPRINT, "gathered": gathered}) is expect
-
-
-def test_code_in_unreviewed_diff_cannot_be_decided_when_the_pr_tip_lost_gathered(repo, tmp_path):
-    # リモートのスプリントブランチを書き換えて gathered が PR の HEAD の祖先でなければ、PR の中身を確かめずに飛ばさない
-    gathered = _pushed_from_elsewhere(repo, tmp_path, {"src/b.py": "b = 1\n"})
-    _git(repo, "push", "-q", "--force", "origin", "HEAD~1:refs/heads/sprint/s1")
-    with pytest.raises(command.FactUnknown, match="祖先でない"):
-        _seam(repo, {**SPRINT, "gathered": gathered})
-
-
-def test_unreviewed_range_is_from_gathered_to_the_tip_of_the_sprint_branch(repo):
-    _sprint_branch_repo(repo)
-    gathered = _commit(repo, {"src/a.py": "a = 1\n"})
-    _, rng, got = command.unreviewed_range({"worktree": str(repo), **SPRINT, "gathered": gathered}, repo)
-    assert (rng, got) == (f"{gathered}..sprint/s1", gathered)
 
 
 # --- 工程の出力が要る文脈のキー（show の各行の outputs）と、対象のリポジトリの位置（--cwd） ---------------------

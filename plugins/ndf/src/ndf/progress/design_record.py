@@ -12,6 +12,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.adapters.git import Git, GitError
+from ndf.core import issue_docs
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan import runner as plan_runner
 from ndf.core.plan import units_files
@@ -26,7 +27,7 @@ REVIEW_STAGE_ID, GATE = stages.REVIEW_STAGE_ID, "design"
 IMPLEMENT_DEFINITION = PurePosixPath("workflow/stages/implement.json")
 _RESPLIT = "変更を求めて実装計画を分け直す"
 # `approval_stale` で止まったら、工程の先頭から流し直すステップ
-STALE_STEPS = (*stages.CARRIED_STEPS.values(), "docs-ci", "design-mvv", "design-merge-approved")
+STALE_STEPS = (*stages.CARRIED_STEPS.values(), "docs-ci", model.MOCK_STEP, "design-mvv", "design-merge-approved")
 
 
 def _stage_by_id(snap: stages.Snapshot, stage_id: str) -> Optional[stages.StageDef]:
@@ -53,6 +54,23 @@ def from_steps(stage: stages.StageDef, done: Mapping[str, Mapping[str, Any]]) ->
     """工程の済んだステップの出力から記録を組む（`build`）。"""
     held = stages.carried_values(stage, done)
     return build(held.get("reviewed"), held.get("design_units"))
+
+
+HELD_KEY = "design_record"
+
+
+def approval_record(stage: stages.StageDef, progress: folding.StepProgress) -> dict[str, Any]:
+    """承認ゲートが読む承認の記録（記録を取る唯一のエントリポイント）。手で終えた回答待ちは `finish` の時点で組んで載せた記録、
+    自動の流れは済んだステップの出力から組む。組めなければ `model.Refused`。"""
+    held = progress.held_finish
+    if held is not None and isinstance(held.get(HELD_KEY), dict):
+        return dict(held[HELD_KEY])
+    return from_steps(stage, progress.done)
+
+
+def from_outputs(outputs: Mapping[str, Any]) -> dict[str, Any]:
+    """`finish` の出力から記録を組む（`build`）。"""
+    return build(outputs.get("reviewed"), outputs.get("design_units"))
 
 
 def build(reviewed: Optional[Mapping[str, Any]], design_units: Optional[Mapping[str, Any]]) -> dict[str, Any]:
@@ -102,7 +120,7 @@ def moved_reason(record: Mapping[str, Any], repo: Any, pr: Any, head: Any, base:
 
 
 def mvv_extra(
-    v: run_view.View, stage: stages.StageDef, done: Mapping[str, Mapping[str, Any]], held: Mapping[str, Any]
+    v: run_view.View, stage: stages.StageDef, progress: folding.StepProgress, held: Mapping[str, Any]
 ) -> tuple[dict[str, Any], list[model.EventDraft]]:
     """MVV 判定 `held` で人の承認を省く回答に添える値と、省かずにレビューへ戻す事象（どちらかが空）。
 
@@ -112,7 +130,7 @@ def mvv_extra(
         return {}, []
     target = held["target"] if isinstance(held.get("target"), Mapping) else {}
     try:
-        record = from_steps(stage, done)
+        record = approval_record(stage, progress)
     except model.Refused as exc:
         return {}, reset_drafts(v, stage, exc.reason)
     why = moved_reason(record, *(target.get(k) for k in ("repo", "pr", "head", "base")))
@@ -262,7 +280,7 @@ def _file_mismatches(
     read = [n for n in issues if n not in unread]
     parsed: dict[str, ud.UnitFile] = {}
     try:
-        old_listing = approved.listing()
+        old_listing = issue_docs.migrated_listing(approved.listing())
         old_names, new_names = sorted(old_listing), sorted(listing)
         old_read = set(units_files.find_paths(approved, read, old_names).values())
         new_read = set(units_files.find_paths(now, read, new_names).values())

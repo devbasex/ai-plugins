@@ -485,6 +485,11 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "overlaps": [],
         "release": None,
         "urgent": False,
+        "lifts": False,
+        "standby": [],
+        "waiting": [],
+        "covered": [],
+        "lost": [],
     }
     assert list(snap) == [
         "state",
@@ -511,6 +516,11 @@ def test_snapshot_without_reported_and_answered_has_empty_lists_and_no_judgement
         "overlaps",
         "release",
         "urgent",
+        "lifts",
+        "standby",
+        "waiting",
+        "covered",
+        "lost",
     ]
 
 
@@ -685,7 +695,7 @@ def test_a_loop_row_ends_through_its_table_and_is_cancelled_with_the_loop_halted
         assert '"--loop"' in run.first_input(conn, pid, Launch("lr", "r1"))
         view, _ = lane.read_plan(conn, pid)
         _, doc, drafts = command._loop_new(
-            argparse.Namespace(loop="lr", mode=None, issues=None, requirements=None, disable=[], carry=None, parent="x")
+            argparse.Namespace(loop="lr", mode=None, issues=None, pr_title=None, requirements=None, disable=[], carry=None, parent="x")
         )
         sid = store.create_machine(conn, ("sprint", REPO, "lr-r1"), view.lanes["lr"].machine_id, doc, drafts)
         lane.start_row(conn, pid, "lr", "r1", sid)
@@ -914,6 +924,23 @@ def test_4575_a_continuing_start_without_a_seat_waits_at_the_cap_without_failing
     got = launch_with(1, NO_SEAT)
     assert got["ok"] is False and got["no_seat"] is True and got["waiting"]["reason"] == launch.MACHINE_LANES
     assert len(seen["replace"]) == 1 and seen["entry"] == 1
+
+
+def test_4044_a_start_and_a_retry_without_a_seat_write_the_same_version_2_index(lane_launch, tmp_path):
+    """行を始める起動と、シートが無い続きの起動の打ち直しは、同じ形のバージョン 2 の索引（保存先と接続先）を書く（_place）。"""
+    launch_with, _, _ = lane_launch
+    assert launch_with(3, {"ok": True, "detail": "起動した"}, how={})["ok"]
+    (first,) = machine.indexed()
+    machine.unindex_plan("plan:own")
+    assert launch_with(3, NO_SEAT, {"ok": True, "detail": "起動した"})["ok"]
+    (again,) = machine.indexed()
+    assert (
+        first
+        == again
+        == machine.PlanPlace(
+            "plan:own", str(tmp_path), "p6", str(tmp_path / "store"), {"url": f"sqlite:///{tmp_path}/state.db", "exact": True}
+        )
+    )
 
 
 def test_4575_other_refusals_of_a_continuing_start_are_returned_as_they_are(lane_launch):

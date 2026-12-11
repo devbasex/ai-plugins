@@ -5,12 +5,12 @@ from __future__ import annotations
 import io
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 
 from ndf import identity
-from ndf.domains.hooks import context, main, tables
+from ndf.domains.hooks import context, main, strict, tables
 from ndf.domains.relay import signals
 
 SAMPLES = Path(__file__).resolve().parent / "samples"
@@ -141,6 +141,32 @@ def usage_transcript(root: Path, tokens: int) -> None:
     (root / "transcript.jsonl").write_text(json.dumps(line) + "\n", encoding="utf-8")
 
 
+def _record(kind: str, content: Any) -> dict[str, Any]:
+    return {"type": kind, "message": {"content": content}}
+
+
+def _tool(key: str, out: str) -> list[dict[str, Any]]:
+    """Bash の呼び出しとその結果の 2 レコード。`out` は結果の本文。"""
+    return [
+        _record("assistant", [{"type": "tool_use", "id": key, "name": "Bash", "input": {"command": "ndf progress next x"}}]),
+        _record("user", [{"type": "tool_result", "tool_use_id": key, "content": out}]),
+    ]
+
+
+def tool_transcript(path: Path, *tools: tuple[str, str], asked: bool = False) -> str:
+    """利用者の入力の後に、`tools`（キーと結果の本文の組）の順に Tool を打った会話の記録。`asked` なら先に AskUserQuestion を使う。"""
+    recs = [_record("user", "進めて")]
+    if asked:
+        recs += [
+            _record("assistant", [{"type": "tool_use", "id": "toolu_ask", "name": "AskUserQuestion", "input": {}}]),
+            _record("user", [{"type": "tool_result", "tool_use_id": "toolu_ask", "content": "x"}]),
+        ]
+    for key, out in tools:
+        recs += _tool(key, out)
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
+    return str(path)
+
+
 def state_dir() -> Path:
     return identity.load().state_dir
 
@@ -193,3 +219,18 @@ def deny_reason(out: Any) -> str | None:
 def advise_text(out: Any) -> str | None:
     spec = (out or {}).get("hookSpecificOutput") or {}
     return spec.get("additionalContext")
+
+
+def merge_verdict(cwd: Path, command: str, gh_host: Optional[str] = "github.com") -> Any:
+    """`strict` の guard の判定。`GH_HOST` は既定で github.com（ホストを書かない `-R` のマージ先を github.com と決める）。
+    ホストを決められない場面は None を渡す。"""
+    return strict.check(bash(cwd, command), str(cwd), gh_host=gh_host)
+
+
+def merge_denial_reason(tmp_path: Path, command: str, gh_host: Optional[str] = "github.com", **kwargs: Any) -> str:
+    """自動で本番へ届く worktree（origin は owner/repo）で打った `gh pr merge` を止めた理由。止めなければ失敗する。
+    `GH_HOST` は `merge_verdict` と同じく既定で github.com。"""
+    repo = make_repo(tmp_path / "r", slug="owner/repo", deliveries=AUTO)
+    got = strict.check(bash(repo, command), str(repo), gh_host=gh_host, **kwargs)
+    assert got is not None and got.kind == "deny", command
+    return got.reason

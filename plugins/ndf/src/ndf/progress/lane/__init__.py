@@ -28,8 +28,10 @@ from ndf import identity
 from ndf.adapters.git import Git, GitError
 from ndf.core import durable
 from ndf.progress import command, definition, model, stages, store
+from ndf.progress.lane.fold import apply_merge_files as apply_merge_files
 from ndf.progress.lane.fold import fold_lane as fold_lane
 from ndf.progress.lane.fold import fold_plan as fold_plan
+from ndf.progress.lane.fold import input_seq as input_seq
 from ndf.progress.lane import rules as rules
 from ndf.progress.lane.rules import (
     DESIGN_STAGE as DESIGN_STAGE,
@@ -39,12 +41,6 @@ from ndf.progress.lane.rules import (
     touches_meet as touches_meet,
     Touch as Touch,
     change_errors as change_errors,
-    held_waits as held_waits,
-    implementation_wait as implementation_wait,
-    lane_state as lane_state,
-    next_row as next_row,
-    observation_urgent as observation_urgent,
-    occupants as occupants,
     Overlap as Overlap,
     PlanSide as PlanSide,
     RowRef as RowRef,
@@ -53,15 +49,24 @@ from ndf.progress.lane.rules import (
     ordered_since as ordered_since,
     overlap_pairs as overlap_pairs,
     touches_unsettled as touches_unsettled,
-    touches_wait as touches_wait,
-    phase_of as phase_of,
-    phase_wait as phase_wait,
     plan_complete as plan_complete,
     plan_errors as plan_errors,
+    touch_hit as touch_hit,
+)
+from ndf.progress.lane import waits as waits
+from ndf.progress.lane.waits import (
+    next_row as next_row,
+    wakeable_lanes as wakeable_lanes,
+    observation_urgent as observation_urgent,
+    lane_state as lane_state,
+    phase_of as phase_of,
+    occupants as occupants,
     registered_phases as registered_phases,
     spec_overlaps as spec_overlaps,
-    touch_hit as touch_hit,
-    wakeable_lanes as wakeable_lanes,
+    implementation_wait as implementation_wait,
+    touches_wait as touches_wait,
+    phase_wait as phase_wait,
+    held_waits as held_waits,
 )
 from ndf.progress.lane.types import (
     CANCELLED as CANCELLED,
@@ -77,6 +82,7 @@ from ndf.progress.lane.types import (
     HoldResult as HoldResult,
     PAUSED as PAUSED,
     PENDING as PENDING,
+    PHASE_WAIT as PHASE_WAIT,
     PLAN_ROW as PLAN_ROW,
     RUNNING as RUNNING,
     WAITING_AFTER as WAITING_AFTER,
@@ -91,9 +97,11 @@ from ndf.progress.lane.types import (
     TOUCHES_FOUND as TOUCHES_FOUND,
     FAILURES as FAILURES,
     UNVERIFIED as UNVERIFIED,
+    MERGE_FILES_SET as MERGE_FILES_SET,
     TOUCHES_COMPARED as TOUCHES_COMPARED,
     TOUCHES_OVERLAP as TOUCHES_OVERLAP,
     TOUCHES_RETRY as TOUCHES_RETRY,
+    Wait as Wait,
     row_mode as row_mode,
 )
 
@@ -165,9 +173,14 @@ def folded(events: Mapping[str, list[model.Event]]) -> dict[str, list[LaneRow]]:
 def read_view(conn: sa.Connection, plan_id: str) -> tuple[PlanView, dict[str, list[LaneRow]]]:
     """計画のステートマシンの畳み込みと、レーンごとの順番表の行。
 
-    設計の記録を持つ実装前のスプリントの行には、スプリントの文脈の今の `design_pr` を載せる（#4295 の決定 3）。"""
+    設計の記録を持つ実装前のスプリントの行には、スプリントの文脈の今の `design_pr` を載せる（#4295 の決定 3）。
+    判定の入力の番号（`input_seqs`）には、レーンのステートマシンの番号を足す（#5298）。"""
     view, _ = read_plan(conn, plan_id)
-    rows = folded(read_lanes(conn, view))
+    events = read_lanes(conn, view)
+    rows = folded(events)
+    seqs = {**view.input_seqs, **{view.lanes[name].machine_id: input_seq(evs) for name, evs in events.items()}}
+    # 同じ入力で断った組を設計 PR を読む行から除くので、レーンの番号を足した後の計画を渡す
+    view = replace(view, input_seqs=seqs)
     return replace(view, current_design_prs=_current_design_prs(conn, view, rows)), rows
 
 
@@ -184,11 +197,16 @@ def context_design_pr(context: Mapping[str, Any]) -> Optional[int]:
 
 
 def _current_design_prs(conn: sa.Connection, view: PlanView, rows: Mapping[str, list[LaneRow]]) -> dict[tuple[str, str], Optional[int]]:
+    """設計の記録を持つ実行中のスプリントの行の、今の `design_pr`。設計中の行（`touches_wait` が使う）と、`Lift` が
+    今の設計 PR と突き合わせる行（`rules.lift_rows`。実装に入った後で設計を開き直した行を含む。#5298）だけを読む。"""
     found: dict[tuple[str, str], Optional[int]] = {}
+    paired = rules.lift_rows(view, rows)
     for name in view.lanes:
         for row in rows[name]:
             got = view.touches.get((name, row.key))
-            if got is None or got.design_seq == 0 or row.state != RUNNING or not row.design_phase or not row.sprint_id:
+            if got is None or got.design_seq == 0 or row.state != RUNNING or not row.sprint_id:
+                continue
+            if not row.design_phase and (name, row.key) not in paired:
                 continue
             try:
                 found[(name, row.key)] = context_design_pr(sprint_context(conn, row.sprint_id))
@@ -375,17 +393,35 @@ def sprint_row(conn: sa.Connection, sprint_id: str) -> Optional[tuple[str, str, 
     return (view.machine_id, lane, row) if lane and row else None
 
 
+def no_lane_row(sprint_id: str) -> model.Refused:
+    """`row end`・`row resumed` に、どのレーンの行にも無い ID が渡されたときの断り（#4558）。"""
+    return model.Refused(
+        f"スプリント {sprint_id} を持つレーンの行が無い。"
+        "スプリントのステートマシンの ID（`sprint:<…>`。`ndf lanes status` の行の `sprint_id`）を渡す"
+    )
+
+
 def end_row(conn: sa.Connection, sprint_id: str, outcome: str, actor: str) -> Optional[dict[str, Any]]:
-    """スプリントの終わりをレーンのステートマシンの行へ写す唯一の関数（決定 17）。次に始める行を返す。
+    """スプリントの終わりをレーンの行へ写す（決定 17）。行を引いて `end_found_row` へ渡し、次に始める行を返す。
 
     スプリントのステートマシンの `completed` か `cancelled` を書いたのと同じトランザクションの中で呼ぶ。
-    レーンの行が無ければ None。同じスプリントの行が既に終わっていれば書かずに同じ結果を返す（冪等）。
-    行を終えたら、計画へ知らせ `lane_row_ended`（レーン・行・終わり方）を同じトランザクションで書く（#4050）。
-    終わった（完了か中止の）計画のステートマシンへは書けないので、知らせを書かない（中止した計画の実行中の行の終わり）。
+    レーンの行が無ければ何も書かずに None（レーンの外のスプリント）。
     """
     found = sprint_row(conn, sprint_id)
     if found is None:
         return None
+    return end_found_row(conn, found, sprint_id, outcome, actor)
+
+
+def end_found_row(
+    conn: sa.Connection, found: tuple[str, str, LaneRow], sprint_id: str, outcome: str, actor: str
+) -> Optional[dict[str, Any]]:
+    """`sprint_row` で引いた行を終える、スプリントの終わりをレーンのステートマシンの行へ写す唯一の関数。次に始める行（無ければ None）を返す。
+
+    同じスプリントの行が既に終わっていれば書かずに同じ結果を返す（冪等）。
+    行を終えたら、計画へ知らせ `lane_row_ended`（レーン・行・終わり方）を同じトランザクションで書く（#4050）。
+    終わった（完了か中止の）計画のステートマシンへは書けないので、知らせを書かない（中止した計画の実行中の行の終わり）。
+    """
     plan_id, lane, row = found
     if row.state == RUNNING:
         draft = model.EventDraft("row_ended", actor, row.key, state=outcome, payload={"sprint_id": sprint_id})
@@ -414,9 +450,15 @@ def record_answer(conn: sa.Connection, sprint_id: str, answer: dict[str, Any], a
     return _mark(conn, sprint_id, lambda r: model.EventDraft("row_answered", actor, r.key, payload={"answer": answer}))
 
 
-def record_resumed(conn: sa.Connection, sprint_id: str, actor: str) -> Optional[int]:
-    """conductor が回答の後の `ndf progress next` を打ったマーカー。レーンの外なら None。"""
-    return _mark(conn, sprint_id, lambda r: model.EventDraft("row_resumed", actor, r.key))
+def record_resumed(
+    conn: sa.Connection, sprint_id: str, actor: str, act: Optional[str] = None, answered: Sequence[str] = ()
+) -> Optional[int]:
+    """conductor が回答の後の `ndf progress next` を打ったマーカー。レーンの外なら None。
+
+    `act` があれば、待機を出る手の受領として中身に `act` と受け取った承認のキー `answered` を載せる（#5151 の決定 4）。
+    `act` が無ければ中身を持たない今の事象。"""
+    payload = {"act": act, "answered": list(answered)} if act is not None else None
+    return _mark(conn, sprint_id, lambda r: model.EventDraft("row_resumed", actor, r.key, payload=payload))
 
 
 # フェーズの境の事象の書き手（フェーズに入るのは、行の conductor が打つ `ndf progress next`・`work`）
@@ -461,6 +503,7 @@ def enter_phase(
 
     待ちの記録は、候補の全部が待つと決まったときに `hold_phases` だけが書く。既にそのフェーズを占める行は書かずに入る
     （打ち直しで増やさない）。実装のフェーズは `begin_implementation` へ委ねる（`reader` は Git が要るときだけ呼ぶ）。
+    待ちの解けた行は、待機を出る手の予約に覆われていなければ入らずに今の待ちを返す（`_unreserved_release`。#5151）。
     計画の外のスプリントなら None。
     """
     if phase == definition.implementation_phase():
@@ -479,6 +522,9 @@ def enter_phase(
     waiting = phase_wait(view, rows, name, row, phase, registered)
     if waiting:
         return HoldResult(held=HoldItem(stage, phase, tuple(waiting), registered))
+    unreserved = _unreserved_release(view, name, row)
+    if unreserved is not None:
+        return _reregistered(conn, view, name, row, HoldItem(stage, phase, (), registered)) or unreserved
     payload: dict[str, Any] = {"phase": phase, "stage": stage, **({"paths": list(registered)} if registered is not None else {})}
     checked_write(conn, view.machine_id, name, [model.EventDraft(ROW_ENTERED, PHASE_ACTOR, row.key, payload=payload)])
     return HoldResult(enter=True)
@@ -560,6 +606,10 @@ def begin_implementation(conn: sa.Connection, sprint_id: str, stage: str, reader
             return _implementation_record(row)
         view, rows = read_view(conn, plan_id)
         waiting = implementation_wait(view, rows, name, row.key)
+        # 待ちの解けた行に予約が無ければ、Git を読まずに今の待ちを返す（排他の中の確かめは `_begin_locked` に残す。#5151）
+        unreserved = None if waiting else _unreserved_release(view, name, row)
+        if unreserved is not None:
+            return unreserved
         try:
             got = _read_base(row, waiting, reader)
         except GitError as exc:
@@ -588,9 +638,12 @@ def _begin_locked(conn: sa.Connection, sprint_id: str, stage: str, got: _Fetched
         return None
     payload: dict[str, Any] = {"phase": phase, "stage": stage, "review": False}
     found_drift: Optional[list[str]] = None
+    if holding and got.sha is None:
+        return None
+    unreserved = _unreserved_release(view, name, row)
+    if unreserved is not None:
+        return unreserved
     if holding:
-        if got.sha is None:
-            return None
         found_drift = touched_changes(got.paths, row_scope(view, name, row))
         base_sha = row.hold_base[1] if row.hold_base is not None else None
         payload.update(drift=found_drift, base_sha=base_sha, review=found_drift is None or bool(found_drift))
@@ -623,6 +676,32 @@ def review_drift(conn: sa.Connection, sprint_id: str, reason: str) -> Optional[i
     return checked_write(conn, plan_id, name, [draft])[0]
 
 
+def _unreserved_release(view: PlanView, name: str, row: LaneRow) -> Optional[HoldResult]:
+    """待ちの解けたスプリントの行が、待機を出る手の予約（`standby_left`）に覆われないまま次のフェーズへ入ろうとしたら、入らずに
+    今の待ち（`row_held` の中身）を返す。覆われていれば None（入ってよい）（#5151）。
+
+    待ちの行は待機レーンとして稼働中の数から外れる。予約を書かずに入ると、起動の許可を通らずに稼働中へ戻り、稼働上限を超える。
+    消えた待機レーンを `/goal` の入れ直しで起動した後に待ちが解けた場合もここで止め、許可と予約を通す耐久ワークフローの待機を出る手へ戻す。"""
+    if row.input.get("kind") != "sprint" or row.held_seq == 0 or row.entered_seq > row.held_seq or row.held is None:
+        return None
+    if waits.covering(view, name, Wait(PHASE_WAIT, str(row.held_seq))) is not None:
+        return None
+    return HoldResult(record={**row.held, "seq": row.held_seq})
+
+
+def _reregistered(conn: sa.Connection, view: PlanView, name: str, row: LaneRow, item: HoldItem) -> Optional[HoldResult]:
+    """予約を待つ行が、待ったフェーズ `item.phase` へ前と違う登録（`--spec-paths` の `item.paths`）で入ろうとしたら、新しい登録で
+    待ちを書き直して返す（#5151）。
+
+    新しい登録では待つ先が無いので、待ちは解けたまま記録される。耐久ワークフローは記録した登録で待ちを求め直すので、書き直さないと
+    前の登録の競合相手が終わるまで待機を出る手を作れない。登録が同じか、そのフェーズを待っていなければ None（書かない）。"""
+    if item.paths is None or not row.holding_for(item.phase) or row.held_paths == item.paths:
+        return None
+    payload: dict[str, Any] = {"phase": [item.phase], "waiting": {item.phase: []}, "stage": [item.stage], "paths": list(item.paths)}
+    (seq,) = checked_write(conn, view.machine_id, name, [model.EventDraft(ROW_HELD, PHASE_ACTOR, row.key, payload=payload)])
+    return HoldResult(record={**payload, "seq": seq})
+
+
 def _registration(row: LaneRow, phase: str, paths: Optional[list[str]]) -> Optional[tuple[str, ...]]:
     """フェーズに入る登録: 引数（`--spec-paths`）、無ければ待ちの行がそのフェーズで保存した登録。どちらも無ければ None。"""
     if paths is not None:
@@ -649,7 +728,10 @@ def hold_phases(conn: sa.Connection, sprint_id: str, items: list[HoldItem]) -> H
         waiting[item.phase] = now
     phases = tuple(i.phase for i in items)
     paths = next((i.paths for i in items if i.paths is not None), None)
-    if row.holding and row.held is not None and row.held_phase == phases and row.held_paths == paths:
+    # 待機を出る手の予約が覆った待ち（そのキーの最後の記録が `standby_left`）は再利用しない。起動の後に同じ待ちへ戻った行が、
+    # 前の予約に覆われたまま稼働中と数えられ、空いたスロットを使えなくなるため（#5151）
+    covered = waits.covering(view, name, Wait(PHASE_WAIT, str(row.held_seq))) is not None
+    if row.holding and row.held is not None and row.held_phase == phases and row.held_paths == paths and not covered:
         return HoldResult(record={**row.held, "seq": row.held_seq})
     payload: dict[str, Any] = {"phase": list(phases), "waiting": waiting, "stage": [i.stage for i in items]}
     if paths is not None:

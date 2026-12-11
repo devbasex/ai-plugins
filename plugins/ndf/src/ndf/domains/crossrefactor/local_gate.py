@@ -34,7 +34,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf import identity
-from ndf.adapters import git, run_log, secret_lines
+from ndf.adapters import git
+from ndf.adapters.run_log import redact_output
 from ndf.contracts import limits
 from ndf.core.converge import worktree
 from ndf.domains.crossrefactor import final_gate, launch_decide, protected_decide, verify, workspace
@@ -51,8 +52,6 @@ RUN_CHARS = 12
 ENV_CODES = frozenset({126, 127})
 # 上限で止めた停止理由（drive の安全網も同じ）
 LIMIT_KIND = "fix_limit"
-_KEY_BEGIN = re.compile(r"-----BEGIN[^\n]*PRIVATE KEY")
-_KEY_END = re.compile(r"-----END[^\n]*PRIVATE KEY")
 
 
 @dataclass(frozen=True)
@@ -66,6 +65,8 @@ class LocalGateConfig:
     total_seconds: float
     # suite 1 つの上限（`test.local_total_minutes` があれば None で、累計の残りだけを掛ける）
     suite_seconds: Optional[float]
+    # 直しが必要になった時点で呼ぶ
+    ready: final_gate.FixerCheck = lambda: None
 
 
 @dataclass(frozen=True)
@@ -108,27 +109,6 @@ def listed(state: Mapping[str, Any], key: str) -> list[Any]:
 
 def _str(mapping: Mapping[str, Any], key: str) -> str:
     return str(mapping[key]) if key in mapping else ""
-
-
-def redact_output(text: str) -> str:
-    """コマンド・出力・suite の名前の認証情報を伏せる。秘密鍵のブロックを原文で先に伏せ、全文と行ごとの伏せ字を掛ける。"""
-    lines = text.split("\n")
-    out: list[str] = []
-    inside = False
-    for line in lines:
-        begin = None if inside else _KEY_BEGIN.search(line)
-        if begin is not None:
-            inside = not _KEY_END.search(line[begin.end() :])
-            out.append(secret_lines.MASK)
-            continue
-        if inside:
-            if _KEY_END.search(line):
-                inside = False
-            out.append(secret_lines.MASK)
-            continue
-        out.append(line)
-    masked = str(run_log.redact("\n".join(out)))
-    return "\n".join(secret_lines.redact(line) for line in masked.split("\n"))
 
 
 def suite_label(index: int, name: str) -> str:
@@ -599,6 +579,8 @@ def run_local_gate(
             tip = again
             continue
         own = _compare(gate, tip, head, found, failed, round_no)
+        # `fixing` を残す前に確かめる（起動していない直しの範囲の検査を、再開で走らせない）
+        final_gate.require_fixer(cfg.ready, _record("precondition", round_no, head))
         labels = [f.label for f in own]
         # 担当の起動から範囲の検査の終わりまでに中断しても、再開で検査できるよう直す前の SHA を残す
         state["fixing"] = {"before": head, "tip": tip, "labels": labels}

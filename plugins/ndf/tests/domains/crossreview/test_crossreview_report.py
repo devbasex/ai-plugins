@@ -603,15 +603,13 @@ def test_issue_4090_7_free_text_and_paths_are_hidden_in_one_call_and_kept_in_the
 
     rows = [
         {"id": "r1-1", "text": "a", "mvv": "Value 5", "outcome": "deferred", "reason": "秘密の理由"},
-        {"id": "r1-2", "text": "秘密の操作", "mvv": "P1", "redline": True, "redline_items": ["P1", "C7"], "outcome": "unresolved"},
         {"id": "r1-n1", "text": "b", "by": "ndf", "path": "秘密.md", "line": 3, "cited": "秘密", "unknown": ["秘密"], "outcome": "fixed"},
         {"id": "r1-3", "text": "c", "mvv": "Value 5", "outcome": "deferred", "reason": "前の MVV", "judged_mvv": "approved:10:b:c"},
     ]
     out = _mvv_outputs(rows, clean)
     assert out["disputed"] == [{"id": "r1-1", "item": "Value 5", "reason": "***の理由"}]
-    assert out["redlines"] == [{"id": "r1-2", "item": "P1・C7", "text": "***の操作"}]
     assert out["citations"] == [{"id": "r1-n1", "path": "***.md", "line": 3, "cited": "***", "unknown": ["***"], "outcome": "fixed"}]
-    assert len(calls) == 1 and rows[2]["path"] == "秘密.md"
+    assert len(calls) == 1 and rows[1]["path"] == "秘密.md"
     # 伏せる値が無ければ、照会もしない
     out = _mvv_outputs([{"id": "r1-4", "text": "d", "by": "kiro", "mvv": "Value 1", "outcome": "unresolved"}], clean)
     assert out["findings"] == [{"id": "r1-4", "item": "Value 1", "by": "kiro", "outcome": "unresolved"}] and len(calls) == 1
@@ -943,17 +941,17 @@ def _counted(outcome: Any, severity: str = "major", **marks: Any) -> dict[str, A
     ("findings", "summary"),
     [
         ([], "指摘 0（直した 0・見送った 0・未解決 0）"),
-        # 直した・見送ったは重さ・直さずに残したか・人の承認が要るかによらず数える。知らない終わり方は総数にだけ入る
+        # 直した・見送ったは重さ・直さずに残したかによらず数える。知らない終わり方は総数にだけ入る
         (
             [
                 _counted(fin.FIXED, "minor", parked=True),
-                _counted(fin.FIXED, **{fin.REDLINE: True}),
-                _counted(fin.SKIPPED, "nit", parked=True, **{fin.REDLINE: True}),
+                _counted(fin.FIXED),
+                _counted(fin.SKIPPED, "nit", parked=True),
                 _counted(None),
             ],
             "指摘 4（直した 2・見送った 1・未解決 0）",
         ),
-        # 未解決は 1 件を 1 つの区分だけに数える。人の承認を待つ > 軽い > 直さずに残した の順に優先する
+        # 未解決は 1 件を 1 つの区分だけに数える。軽い > 直さずに残した の順に優先する
         (
             [
                 _counted(fin.UNRESOLVED),
@@ -962,20 +960,25 @@ def _counted(outcome: Any, severity: str = "major", **marks: Any) -> dict[str, A
                 _counted(fin.UNRESOLVED, "minor"),
                 _counted(fin.UNRESOLVED, "nit", parked=True),
                 _counted(fin.UNRESOLVED, "minor"),
-                _counted(fin.UNRESOLVED, **{fin.REDLINE: True}),
-                _counted(fin.UNRESOLVED, "minor", **{fin.REDLINE: True}),
-                _counted(fin.UNRESOLVED, parked=True, **{fin.REDLINE: True}),
-                _counted(fin.UNRESOLVED, "nit", parked=True, **{fin.REDLINE: True}),
             ],
-            "指摘 11（直した 0・見送った 0・未解決 2・直さずに残した 2・軽い 3・人の承認を待つ 4）",
+            "指摘 7（直した 0・見送った 0・未解決 2・直さずに残した 2・軽い 3）",
         ),
         # 0 件の区分は書かない
         ([_counted(fin.UNRESOLVED, parked=True)], "指摘 1（直した 0・見送った 0・未解決 0・直さずに残した 1）"),
         ([_counted(fin.UNRESOLVED, "minor")], "指摘 1（直した 0・見送った 0・未解決 0・軽い 1）"),
-        ([_counted(fin.UNRESOLVED, **{fin.REDLINE: True})], "指摘 1（直した 0・見送った 0・未解決 0・人の承認を待つ 1）"),
     ],
 )
 def test_comment_summary_line_counts_each_finding_in_one_class(findings: list[dict[str, Any]], summary: str) -> None:
     # 指摘でない値は数えない
     body = report_decide.comment(7, {"rounds": [{"round": 1}, None], "findings": [*findings, "x"]}, None)
     assert f"\n終わり方: 途中（終わり方の記録が無い）。ラウンド 1・{summary}\n" in body
+
+
+def test_issue_5418_the_github_primary_files_the_same_issue_as_before(repos: Repos, tmp_path: Path, capsys, monkeypatch, hub) -> None:
+    """退行テスト: `issues.primary` が `github` なら、残した指摘は今と同じ GitHub の POST で 1 件起票される。"""
+    github = _filing(monkeypatch, hub, repos, "github")
+    state_dir = tmp_path / "st"
+    store.write_object(state_dir / store.STATE_NAME.format(pr=7), _left_state())
+    got = _report_of(state_dir, capsys)
+    assert [c for c in github.calls if c[0] == "POST" and c[1] == "repos/o/r/issues"] and len(github.issues) == 1
+    assert not any("issues.primary" in w for w in got.get("warnings", ()))

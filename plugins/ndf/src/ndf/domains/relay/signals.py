@@ -12,7 +12,10 @@
 | `keep-<会話の ID>.json` | 起床の hook（Stop のバックグラウンド）と UserPromptSubmit の guard（`turn`） | 会話ごとのキャッシュの起床の状態（世代・待ち・起床のフラグ）。子を止める排他の中で書く（#4068） |
 | `cache-log.jsonl` | 同上 | 起床の記録（待ちの始まりと終わり・起床・その結果・やめた理由）。`ndf relay cache report` が集計する（#4068） |
 | `answer.json` | `ndf relay answer` | 開いている質問の ID と回答の 1 行。ラッパーが子を止め、同じ会話をその 1 行で続ける（#4304） |
-| `answer-result.json` | 中継のラッパー | 回答の結果（`entered`・`failed`）。`ndf relay answer` が読んで成否を返す（#4304） |
+| `answer-result.json` | 中継のラッパー | 回答の結果（`entered`・`failed`・`cache-expired`）。`ndf relay answer` が読んで成否を返す（#4304） |
+| `answer-attempts/<試行の ID>.json` | `ndf relay answer --withdraw` と中継のラッパー | 試行ごとの SSOT。質問の ID と、試行の状態（`withdrawn`・`taken`・`entered`・`failed`・`cache-expired`）を 1 つのファイルに上書きする。取り下げとラッパーの確定は、どちらも要求を消す前にここへ書く。ラッパーの再起動の後も消さないので、同じ取り下げをもう一度実行しても同じ結果を返す。取り下げの記録だけは、次の試行の要求を書くときに消す（#5151） |
+| `wrapper.json` の `taking` | 中継のラッパー | ラッパーがこの実行で要求を取った回答の質問と試行の ID。要求を取るとき、試行の SSOT へ `taken` を書く前に書く。ラッパーの状態の一部なので、起動のたびに書き直され、別のファイルを置かない。待機を出る手が、試行の SSOT をすべて読まずに処理中の回答を見つけるために置く（採用の根拠の実測は issues/5151/design-detail.md。#5151） |
+| `answer-withdrawals/<試行の ID>` | `ndf relay answer --withdraw` | 取り下げた試行の目印（中身は空）。取り下げを SSOT に書く前に置く。次の試行の要求を書くとき、試行の SSOT をすべて読まずに取り下げの記録だけを見つけて消すために置く（採用の根拠の実測は issues/5151/design-detail.md。#5151） |
 | `denials-<起動の ID>.json` | PreToolUse の hook（`ask-forward`） | レーンで拒否した質問の、理由ごとの回数と区分の無い質問の通算。通した質問と `ndf relay denials-reset` が戻す（#4304） |
 | `denied.json` | 同上 | 拒否が上限を越えた質問と理由。ラッパーが読んで子を止める（#4304） |
 
@@ -32,8 +35,8 @@ import fcntl
 import json
 import os
 import re
+import tempfile
 import time
-from collections import Counter
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,10 +52,8 @@ ACTIVITY_FILE = "activity.json"
 # 開いている質問への回答の 1 行（`ndf relay answer` が書き、ラッパーが読む）と、その結果（ラッパーが書く。#4304）
 ANSWER_FILE = "answer.json"
 ANSWER_RESULT_FILE = "answer-result.json"
-ANSWER_RESULTS = ("entered", "failed")
+ANSWER_RESULTS = ("entered", "failed", "cache-expired")
 # レーンで拒否した質問の起動ごとの記録の名前の頭と、上限を越えた拒否のファイル。区分の無い質問の理由のキーの頭（#4304）
-DENIALS_PREFIX = "denials-"
-DENIED_FILE = "denied.json"
 NO_SOURCE = "no_source:"
 BUSY_PREFIX = "busy-"
 BUSY_SOURCES = ("session", "start", "stop")
@@ -165,7 +166,7 @@ def set_launch(directory: Path, launch: Optional[str], rewake: bool = False, cla
 def _launch_file(directory: Path) -> dict[str, Any]:
     """今の起動の記録。無い・読めないなら空（起床の登録を渡していない起動として扱う）。"""
     try:
-        found = _read(directory / LAUNCH_FILE)
+        found = read_signal(directory / LAUNCH_FILE)
     except (SignalError, OSError, UnicodeDecodeError):  # 読めない記録は今の起動が無いとして書かない
         found = None
     return {} if found is None else found
@@ -186,7 +187,7 @@ def launch_version(directory: Path) -> Optional[str]:
 def current_launch(directory: Path) -> Optional[str]:
     """今の起動の ID。無い・壊れている・読めないなら None（書く側は書かない側へ倒れる）。"""
     try:
-        data = _read(directory / LAUNCH_FILE)
+        data = read_signal(directory / LAUNCH_FILE)
     except (SignalError, OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない記録は今の起動が無いとして書かない
         return None
     value = data.get("launch") if data else None
@@ -232,21 +233,71 @@ def held(path: Path, wait: float) -> Iterator[bool]:
         os.close(fd)
 
 
-def replace_text(path: Path, text: str, mode: Optional[int] = None) -> None:
-    """親の保存先を作り、同じ保存先の一時の名前（`.<名前>.<pid>.tmp`）へ書いてから名前を変える。
+class Guards(NamedTuple):
+    """`replace_text` の `gid` の経路の確かめと公開の仕方。
 
-    `mode` を渡すと、一時のファイルを 0600 で作って書く前にその権限にする（秘密を持つ中身が一時でも広い権限で置かれない）。
+    `before_write` は一時のファイルを作った直後・本文を書く前に、その記述子とパスで呼ぶ（macOS の ACL はパスでしか見られない）。`before_replace` は本文を書き終えた後・
+    名前を変える直前に呼ぶ。`exclusive` が真なら、名前を変える代わりにハードリンクで公開し、既存の名前を上書きしない。
     """
+
+    before_write: Optional[Callable[[int, str], None]] = None
+    before_replace: Optional[Callable[[], None]] = None
+    exclusive: bool = False
+
+
+def replace_text(
+    path: Path,
+    text: str | bytes,
+    mode: Optional[int] = None,
+    gid: Optional[int] = None,
+    guards: Optional[Guards] = None,
+) -> None:
+    """親の保存先を作り、同じ保存先の一時のファイルへ書いてから名前を変える。一時のファイルは乱数の名前で排他的に新しく作り
+    （`O_EXCL`。既存のファイルやリンクを開かず、リンク先を切り詰めない）、どこかで失敗したら消して送出し、元を変えない。
+    `mode` を渡すと一時のファイルを 0600 で作って書く前にその権限にし、渡さなければ 0666 から umask を引いた権限で作る。
+    `gid` を渡すと、書く前にその所有グループと権限にしてから `guards`（`Guards`）の確かめを呼ぶ。`guards.exclusive` が真なら、
+    `path` が無いときだけハードリンクで公開する（既にあれば `FileExistsError`）。バイト列を書けるのは `gid` を渡す経路だけ。"""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    if mode is None:
-        tmp.write_text(text, encoding="utf-8")
-    else:
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    if gid is not None:
+        _replace_owned(path, text, 0o600 if mode is None else mode, gid, guards or Guards())
+        return
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o666 if mode is None else 0o600)
+    try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            os.fchmod(f.fileno(), mode)
+            if mode is not None:
+                os.fchmod(f.fileno(), mode)
             f.write(text)
-    os.replace(tmp, path)
+        os.replace(tmp, path)
+    except BaseException:
+        with suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 一時のファイルが既に無ければ消す物が無い
+            os.unlink(tmp)
+        raise
+
+
+def _replace_owned(path: Path, text: str | bytes, mode: int, gid: int, guards: Guards) -> None:
+    """`replace_text` の `gid` を渡した経路。一時のファイルは `mkstemp`（`O_CREAT | O_EXCL`・0600）で作る。"""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        os.fchown(fd, -1, gid)
+        os.fchmod(fd, mode)
+        if guards.before_write is not None:
+            guards.before_write(fd, tmp)
+        with os.fdopen(os.dup(fd), "wb") as f:
+            f.write(text.encode("utf-8") if isinstance(text, str) else text)
+        if guards.before_replace is not None:
+            guards.before_replace()
+        if guards.exclusive:
+            os.link(tmp, path)  # 既存の名前を上書きしない公開（あれば FileExistsError）
+            os.unlink(tmp)
+        else:
+            os.replace(tmp, path)
+    except BaseException:
+        with suppress(FileNotFoundError):  # noqa: NDF402 ファイル: 一時のファイルが既に無ければ消す物が無い
+            os.unlink(tmp)
+        raise
+    finally:
+        os.close(fd)
 
 
 def replace_json(path: Path, data: Mapping[str, Any]) -> None:
@@ -272,7 +323,7 @@ def write_json(
     with held(Path(f"{path}.lock"), wait) as got:
         if not got or (allow is not None and not allow()):
             return False
-        before = _read(path) if keep else None
+        before = read_signal(path) if keep else None
         merged = dict(data)
         for key in keep:
             if before and key in before:
@@ -281,7 +332,7 @@ def write_json(
         return True
 
 
-def _read(path: Path) -> Optional[dict[str, Any]]:
+def read_signal(path: Path) -> Optional[dict[str, Any]]:
     """シグナルファイルの中身。無ければ None、壊れていれば `SignalError`。"""
     try:
         text = path.read_text(encoding="utf-8")
@@ -305,7 +356,7 @@ def write_next(directory: Path, session_id: str, block: str, goal_active: bool, 
 
 def read_next(directory: Path) -> Optional[dict[str, Any]]:
     """中継が読む次のセグメントのマーカー。無ければ None。時刻を持たないマーカーは `SignalError`（今の時刻へ倒さない）。"""
-    data = _read(directory / NEXT_FILE)
+    data = read_signal(directory / NEXT_FILE)
     if data is None:
         return None
     if not isinstance(data.get("first_written_at"), str) or not isinstance(data.get("block"), str):
@@ -327,7 +378,7 @@ def question_source(tool_input: Any) -> Optional[str]:
     return source if isinstance(source, str) else None
 
 
-def _question_fields(payload: Mapping[str, Any]) -> tuple[Any, Any, Optional[str]]:
+def question_fields(payload: Mapping[str, Any]) -> tuple[Any, Any, Optional[str]]:
     """AskUserQuestion の入力から質問の ID・本文・区分を取り出す（`write_question` と `write_denied` が共有する）。"""
     tool_input = payload.get("tool_input")
     questions = tool_input.get("questions") if isinstance(tool_input, dict) else None
@@ -340,19 +391,17 @@ def write_question(
     payload: Mapping[str, Any],
     wait: float,
     launch: Union[str, None, _Unchecked] = UNCHECKED,
-    extra: Optional[Mapping[str, Any]] = None,
 ) -> bool:
     """AskUserQuestion の質問。転送は中継が待つ。
 
     質問の区分（`metadata.source`）があれば `source` に書く。回答の記録（`ndf lanes answer`）が承認ゲートの質問を見分ける。
-    `extra` の項目（読み手役の記録の検査の結果 `reading`。#4304）も足して書く。
     `launch` を渡すと、排他の中で同じ保存先の今の起動の記録（`current_launch`）と照らし、同じ文字列のときだけ
     `launch` の項目を足して書く。違う・今の起動が無いなら書かずに偽（止めた子の hook が次の子の質問を上書きしない。#3814）。
     `launch` が None（hook の環境に起動の ID が無い）なら、`launch.json` が無いときだけ照らさずに書く。起動の ID を
     渡さない更新前のラッパーは `launch.json` を書かないので、そのラッパーの下で更新後の hook が動いても質問を出せる。
     今のラッパーは起動の前に `launch.json` を書く（起動に失敗しても None を書く）ので、その下では書かずに偽になる。
     """
-    tool_use_id, questions, source = _question_fields(payload)
+    tool_use_id, questions, source = question_fields(payload)
     data = {
         "session_id": session_id,
         "tool_use_id": tool_use_id,
@@ -362,8 +411,6 @@ def write_question(
     }
     if source is not None:
         data["source"] = source
-    if extra is not None:
-        data.update(extra)
     if isinstance(launch, _Unchecked):
         return write_json(path, data, wait)
     if launch is None:
@@ -379,7 +426,7 @@ def read_question(directory: Path) -> Optional[dict[str, Any]]:
     """質問のファイルの中身。無ければ None。壊れていれば `SignalError`、在るが読めなければ `QuestionUnreadable`。"""
     path = directory / QUESTION_FILE
     try:
-        return _read(path)
+        return read_signal(path)
     except UnicodeDecodeError as exc:
         raise SignalError(f"質問のファイルが壊れている（{path}）: {exc}") from exc
     except OSError as exc:
@@ -445,139 +492,41 @@ def dashed_line(line: str) -> bool:
     return line.startswith("-")
 
 
-def write_answer(directory: Path, tool_use_id: str, line: str, wait: float) -> str:
-    """同じ ID の質問が開いていれば `answer.json` を書き、`written` を返す。開いていなければ何も書かずに `no_question`。
-
-    質問のファイルと同じ排他の中で、開いている質問の ID を確かめてから書く。前の試行の `failed` の結果は同じ排他の中で消す
-    （前の失敗を今の試行の結果として読まない）。排他を `wait` 秒までに取れなければ `busy`。`written` は渡せたことを表さない
-    （渡せたかはラッパーが `answer-result.json` に書く。#4304）。
-    """
-    with held(directory / STOP_LOCK, wait) as got:
-        if not got:
-            return "busy"
-        try:
-            question = read_question(directory)
-        except SignalError:  # 読めない質問は ID を確かめられないので、開いていないとして書かない
-            question = None
-        if question is None or question_id(question) != tool_use_id:
-            return "no_question"
-        before = read_answer_result(directory)
-        if before is not None and before["result"] == "failed":
-            drop(directory, ANSWER_RESULT_FILE)
-        replace_json(directory / ANSWER_FILE, {"tool_use_id": tool_use_id, "line": line, "at": now_iso()})
-        return "written"
-
-
-def _strings(path: Path, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:
+def strings(path: Path, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:
     """`keys` がどれも文字列の JSON の中身。無い・読めない・形が違えば None。"""
-    data = _read_or_empty(path)
+    data = read_or_empty(path)
     return data if all(isinstance(data.get(key), str) for key in keys) else None
 
 
 def read_answer_signal(directory: Path) -> Optional[dict[str, Any]]:
     """`answer.json`（`tool_use_id`・`line`・`at`）。無い・読めない・形が違えば None。"""
-    return _strings(directory / ANSWER_FILE, ("tool_use_id", "line"))
+    return strings(directory / ANSWER_FILE, ("tool_use_id", "line"))
 
 
-def write_answer_result(directory: Path, tool_use_id: str, result: str, detail: str = "") -> bool:
-    """回答の結果 `answer-result.json`（`result` は `entered`・`failed`）を書く。書けなければ偽。"""
-    data = {"tool_use_id": tool_use_id, "result": result, "detail": detail, "at": now_iso()}
-    try:
-        replace_json(directory / ANSWER_RESULT_FILE, data)
-    except OSError:  # noqa: NDF401 ファイル: 書けなければ ndf relay answer が結果の無い時間切れで断る
-        return False
-    return True
+def same_request(request: Optional[Mapping[str, Any]], tool_use_id: str, attempt: Optional[str]) -> bool:
+    """`answer.json` の要求（`request`。無ければ None）が、質問 `tool_use_id` の試行 `attempt` の要求か。"""
+    return request is not None and request["tool_use_id"] == tool_use_id and request.get("attempt") == attempt
 
 
 def read_answer_result(directory: Path) -> Optional[dict[str, Any]]:
     """回答の結果。無い・読めない・形が違えば None。"""
-    got = _strings(directory / ANSWER_RESULT_FILE, ("tool_use_id", "result"))
+    got = strings(directory / ANSWER_RESULT_FILE, ("tool_use_id", "result"))
     return got if got is not None and got["result"] in ANSWER_RESULTS else None
 
 
-def _denials_path(directory: Path, launch: Optional[str]) -> Optional[Path]:
-    """起動ごとの拒否の記録のファイル。起動の ID が無いか形が違えば None（環境変数の値をファイルの名前に使わない）。"""
-    return directory / f"{DENIALS_PREFIX}{launch}.json" if launch is not None and LAUNCH_ID_RE.fullmatch(launch) else None
+def answer_entered(directory: Path, tool_use_id: str) -> bool:
+    """質問 `tool_use_id` の回答が入力済みか（質問ごとの最新の結果が `entered`）。"""
+    got = read_answer_result(directory)
+    return got is not None and got["tool_use_id"] == tool_use_id and got["result"] == "entered"
 
 
-def _read_or_empty(path: Path) -> dict[str, Any]:
+def read_or_empty(path: Path) -> dict[str, Any]:
     """シグナルファイルの中身。無い・読めない・壊れていれば空。"""
     try:
-        got = _read(path)
+        got = read_signal(path)
     except (SignalError, OSError, UnicodeDecodeError):  # 壊れた記録は空から数え直す
         got = None
     return {} if got is None else got
-
-
-def _denial_counts(data: Mapping[str, Any]) -> tuple[dict[str, int], int]:
-    """拒否の記録の（理由のキーごとの回数, 通算）。形が違えば空と 0（数え直す）。"""
-    reasons, total = data.get("reasons"), data.get("total")
-    counts = {k: v for k, v in reasons.items() if isinstance(v, int)} if isinstance(reasons, dict) else {}
-    return counts, total if isinstance(total, int) else 0
-
-
-def bump_denial(directory: Path, launch: Optional[str], session_id: str, key: str, wait: float) -> Optional[tuple[int, int]]:
-    """起動ごとの拒否の記録の、理由のキー `key` の回数を 1 つ進め、（その理由の回数, 区分の無い質問の通算）を返す（#4304）。
-
-    通算は区分の無い質問（キーが `NO_SOURCE` で始まる）でだけ進む。質問のファイルと同じ排他（`STOP_LOCK`）を `wait` 秒まで
-    待って取る。取れない・起動の ID が無いか形が違えば数えずに None。書けない `OSError` は呼び出し元へ送出する。
-    """
-    path = _denials_path(directory, launch)
-    if path is None:
-        return None
-    with held(directory / STOP_LOCK, wait) as got:
-        if not got:
-            return None
-        reasons, total = _denial_counts(_read_or_empty(path))
-        counts = Counter(reasons)
-        counts[key] += 1
-        total += 1 if key.startswith(NO_SOURCE) else 0
-        replace_json(path, {"session_id": session_id, "reasons": dict(counts), "total": total, "at": now_iso()})
-        return counts[key], total
-
-
-def reset_denials(directory: Path, wait: float, total_only: bool = False) -> bool:
-    """拒否の記録を 0 に戻す。`total_only` は区分の無い質問の通算だけを戻す（`ndf relay denials-reset`。#4304）。
-
-    起動を問わず保存先の記録をすべて戻す（前の起動の記録は読まれない）。排他を `wait` 秒までに取れなければ偽。
-    書けない `OSError` は呼び出し元へ送出する。
-    """
-    with held(directory / STOP_LOCK, wait) as got:
-        if not got:
-            return False
-        for path in directory.glob(f"{DENIALS_PREFIX}*.json"):
-            if not total_only:
-                path.unlink(missing_ok=True)
-                continue
-            data = _read_or_empty(path)
-            replace_json(path, {**data, "reasons": _denial_counts(data)[0], "total": 0, "at": now_iso()})
-        return True
-
-
-def write_denied(directory: Path, launch: Optional[str], session_id: str, payload: Mapping[str, Any], reason: str, wait: float) -> bool:
-    """拒否が上限を越えた質問と理由を `denied.json` に書く（ラッパーが読んで子を止める。#4304）。
-
-    質問のファイルと同じ排他を `wait` 秒まで待って取る。取れなければ偽。書けない `OSError` は呼び出し元へ送出する。
-    """
-    tool_use_id, questions, source = _question_fields(payload)
-    data = {
-        "launch": launch,
-        "session_id": session_id,
-        "tool_use_id": tool_use_id,
-        "questions": questions,
-        "source": source,
-        "reason": reason,
-        "at": now_iso(),
-    }
-    with held(directory / STOP_LOCK, wait) as got:
-        if got:
-            replace_json(directory / DENIED_FILE, data)
-        return got
-
-
-def read_denied(directory: Path) -> Optional[dict[str, Any]]:
-    """`denied.json`（拒否が上限を越えた質問と理由）。無い・読めない・`reason` が文字列でなければ None（#4304）。"""
-    return _strings(directory / DENIED_FILE, ("reason",))
 
 
 def drop(directory: Path, name: str) -> None:
@@ -686,7 +635,7 @@ def read_busy(directory: Path, launch: str, session_id: str) -> Optional[Backgro
     """今の起動・今の会話の記録。無い・読めない・形が違えば None（不明）。"""
     path = _busy_path(directory, launch)
     try:
-        data = _read(path) if path is not None else None
+        data = read_signal(path) if path is not None else None
     except (SignalError, OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない記録は件数が分からないとして扱う
         return None
     if data is None or data.get("launch") != launch or data.get("session_id") != session_id:
@@ -738,7 +687,7 @@ def read_keep(directory: Path, session_id: Any) -> Optional[dict[str, Any]]:
     if path is None:
         return None
     try:
-        return _read(path)
+        return read_signal(path)
     except (SignalError, OSError, UnicodeDecodeError):  # noqa: NDF401 ファイル: 読めない状態は無い状態として扱い、書き直す
         return None
 

@@ -9,7 +9,8 @@
   （#3995 の決定 6）。変更要求は利用者の入力ごとの合計で数え、上限を超えたら通す
 - 表の列 `fail_closed` が真の guard は、上の 3 つから外す。締め切りを過ぎても呼び、例外は拒否にし、拒否を数えず下げない
   （#3814 の I7）
-- 複数の判定は `deny` > `pushback` > `advise` > `pass` の順で 1 つにまとめる
+- 複数の判定は `deny` > `pushback` > `halt` > `advise` > `pass` の順で 1 つにまとめる。`halt`（会話を止める）は変更要求に数えず、
+  上限で通すときも残す。最終の判定がターンを終え、notes に `lane_wait` があればレーンの待ちのマーカーを置く（#5350 の決定 7）
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from ndf.domains.hooks import tables
 from ndf.domains.hooks.budget import Budget
 from ndf.domains.hooks.context import HookContext
 from ndf.domains.hooks.counter import Counter
-from ndf.domains.hooks.verdict import PASS, REASON_KINDS, Verdict, advise, deny, strength
+from ndf.domains.hooks.verdict import CHANGE_KINDS, PASS, REASON_KINDS, Verdict, advise, deny, strength
 
 _DOWNGRADED = "（同じ拒否が続いたため、止めずに案内した）"
 GUARD_FAILED = "guard {name} が失敗したので止める（{error}）"
@@ -78,6 +79,8 @@ class GuardServices:
     params: dict = field(default_factory=dict)
     # 表の前の guard が変更要求か拒否を既に返したか（`run` が guard ごとに入れる）。stop-wait はモデルの判定を省く
     decided: bool = False
+    # 表の前の guard が返した案内の文をつないだ字数（`run` が guard ごとに入れる）。案内を注入の上限に収める guard が使う
+    advised: int = 0
 
 
 @dataclass(frozen=True)
@@ -132,25 +135,38 @@ def run(
     counter = svc.counter
     outcome = Outcome(PASS)
     verdicts: list[Verdict] = []
+    advised = 0  # それまでの案内の文をつないだ字数（案内を足したときだけ増やす）
     for spec in specs:
         if clock() - start > budget.usable:
             outcome.stopped = "deadline"
             if not spec.fail_closed:
                 continue
         began = clock()
-        decided = any(v.kind in REASON_KINDS for v in verdicts)
-        got, error = _call(spec, ctx, replace(svc, params=spec.params, decided=decided))
+        decided = any(v.kind in CHANGE_KINDS for v in verdicts)
+        got, error = _call(spec, ctx, replace(svc, params=spec.params, decided=decided, advised=advised))
         if got.kind == "deny" and _counted(spec) and not counter.allow_deny(deny_key(spec, got, ctx)):
             got = advise(f"{got.reason}{_DOWNGRADED}")
         outcome.runs.append(GuardRun(spec.name, round((clock() - began) * 1000, 3), got.kind, error))
         outcome.notes.update(got.notes)
         verdicts.append(got)
+        if got.kind == "advise" and got.text:
+            advised += (2 if advised else 0) + len(got.text)
     outcome.verdict = combine(verdicts)
+    _settle(outcome, verdicts, counter)
+    return outcome
+
+
+def _settle(outcome: Outcome, verdicts: list[Verdict], counter: Counter) -> None:
+    """まとめた判定へ変更要求の上限を当て、ターンが終わるときはレーンの待ちのマーカーを置く。"""
     if outcome.verdict.kind == "pushback" and not counter.allow_pushback():
         outcome.limited = True
         outcome.notes["limited_reason"] = outcome.verdict.recorded[:200]
-        outcome.verdict = PASS
-    return outcome
+        # 上限の後も、同じ待ちの読み落としは続けさせない（#5350 の決定 7）
+        outcome.verdict = combine([v for v in verdicts if v.kind == "halt"])
+    lane_wait = outcome.notes.get("lane_wait")
+    if outcome.verdict.kind in ("pass", "advise") and isinstance(lane_wait, str):
+        # ターンが終わるときだけ待ちのマーカーを置く（別の guard が変更を求めた回は 2 回目に数えない。#5350 の決定 7）
+        counter.mark_lane_wait(lane_wait)
 
 
 def _counted(spec: GuardSpec) -> bool:

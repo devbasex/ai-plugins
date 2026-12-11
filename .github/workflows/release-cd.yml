@@ -52,8 +52,21 @@ on:
       pr:
         description: merge するリリースの PR の番号
         required: false
+      prs:
+        description: assemble で、本番ブランチの最新コミットを起点に一時の作業場所へ取り込むスプリントの PR（<番号>@<HEAD の SHA> を空白か改行で区切る。本番ブランチは変えず、承認用のリリースの PR を作る。#5119）
+        required: false
+        default: ""
+      dispatch:
+        description: 耐久ワークフローがマージの起動ごとに作って渡す識別子（32 桁の 16 進数。実行の名前にだけ使い、実行を起動に結び付ける）
+        required: false
+        default: ""
 
-run-name: "Release CD (${{ github.event_name }}${{ inputs.step && format(' {0}', inputs.step) || '' }})"
+# merge の実行の名前は PR・承認（この workflow は承認の ID を受けないので空欄）・起動の識別子を持つ。耐久ワークフローは
+# `ndf merge pr=<番号> approval= dispatch=<起動の識別子>` の pr= と dispatch= が合う実行だけを、その起動の実行として読む（#5119）
+run-name: >-
+  ${{ (github.event_name == 'workflow_dispatch' && inputs.step == 'merge')
+  && format('ndf merge pr={0} approval= dispatch={1}', inputs.pr, inputs.dispatch)
+  || format('Release CD ({0}{1})', github.event_name, inputs.step && format(' {0}', inputs.step) || '') }}
 
 permissions:
   contents: read
@@ -114,7 +127,7 @@ jobs:
             }
             echo "$key=$value" >> "$GITHUB_OUTPUT"
           done
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: 0.13.7
           enable-cache: true
@@ -166,7 +179,7 @@ jobs:
             }
             echo "$key=$value" >> "$GITHUB_OUTPUT"
           done
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: 0.13.7
           enable-cache: true
@@ -180,11 +193,18 @@ jobs:
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
           LEVEL: ${{ inputs.level }}
+          PRS: ${{ inputs.prs }}
           BASE: ${{ steps.branches.outputs.base }}
           PRODUCTION: ${{ steps.branches.outputs.production }}
-        run: >-
-          "$NDF" release-steps assemble --root . --channel production --level "$LEVEL"
-          --base "$BASE" --production "$PRODUCTION"
+        run: |
+          # 空白・改行のどちらの区切りも全行から読む（-d '' は入力の終わりまで読み、終わりで 1 を返す）
+          read -r -d '' -a prs <<< "$PRS" || true
+          extra=()
+          if [ "${#prs[@]}" -gt 0 ]; then
+            extra=(--prs "${prs[@]}")
+          fi
+          "$NDF" release-steps assemble --root . --channel production --level "$LEVEL" \
+            --base "$BASE" --production "$PRODUCTION" "${extra[@]}"
 
   merge:
     # 手動の起動（step=merge）か、証跡の印を含むコメントで承認と判定した後に打つ。キューへ入れてマージされるまで待ち、
@@ -224,7 +244,7 @@ jobs:
             }
             echo "$key=$value" >> "$GITHUB_OUTPUT"
           done
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: 0.13.7
           enable-cache: true
@@ -291,7 +311,7 @@ jobs:
               exit 1
               ;;
           esac
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: 0.13.7
           enable-cache: true

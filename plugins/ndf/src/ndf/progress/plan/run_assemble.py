@@ -11,8 +11,13 @@ from typing import Any
 
 from ndf.adapters.git import GitError
 from ndf.core import durable
-from ndf.progress.plan import release_assemble, release_ports
+from ndf.progress.store import StoreBusy
+from ndf.progress.plan import release_assemble, release_ports, release_settle, release_shared
 from ndf.progress.plan.run_decide import Assemble, Settle
+
+# DB へ書くだけの打ち切りと知らせのステップは、DB の混雑（`StoreBusy`）をステップの中でリトライする（#5550 の決定 3）。
+# GitHub を変える組み立てと承認の後の手は、外の操作の後に繰り返して結果が同じかを確かめられないので付けない
+_busy_step = durable.retrying_step(StoreBusy.kind)
 
 
 @durable.step
@@ -23,12 +28,12 @@ def assemble_release(spec: dict[str, Any], batch: list[str], base: str) -> dict[
     打ち直す）。世代ごとの組み立てのプランは、計画の記録の保存先 `base`（`run.record_dir`）の下に置く。"""
     try:
         found = release_ports.real_ports(spec, Path(base))
-    except (release_assemble.PortError, GitError) as exc:
-        return {"ok": False, "step": release_assemble.ASSEMBLE, "detail": str(exc)}
+    except (release_shared.PortError, GitError) as exc:
+        return {"ok": False, "step": release_shared.ASSEMBLE, "detail": str(exc)}
     return release_assemble.advance_assembly(spec, batch, found)
 
 
-@durable.step
+@_busy_step
 def give_up_assembly(spec: dict[str, Any], batch: list[str], failure: dict[str, Any]) -> dict[str, Any]:
     """失敗が続いた組み立てを打ち切るか知らせて人へ戻す耐久ステップ（`release_assemble.give_up`）。"""
     return release_assemble.give_up(spec, batch, failure)
@@ -36,19 +41,19 @@ def give_up_assembly(spec: dict[str, Any], batch: list[str], failure: dict[str, 
 
 @durable.step
 def settle_release(spec: dict[str, Any], ready: str, base: str) -> dict[str, Any]:
-    """承認の後のまとめたリリースを 1 つ進める耐久ステップ（`release_assemble.advance_settle`）。口を用意できないときの扱いは
+    """承認の後のまとめたリリースを 1 つ進める耐久ステップ（`release_settle.advance_settle`）。口を用意できないときの扱いは
     `assemble_release` と同じである。"""
     try:
         found = release_ports.real_ports(spec, Path(base))
-    except (release_assemble.PortError, GitError) as exc:
-        return {"ok": False, "step": release_assemble.SETTLE, "detail": str(exc)}
-    return release_assemble.advance_settle(spec, ready, found)
+    except (release_shared.PortError, GitError) as exc:
+        return {"ok": False, "step": release_shared.SETTLE, "detail": str(exc)}
+    return release_settle.advance_settle(spec, ready, found)
 
 
-@durable.step
+@_busy_step
 def give_up_settlement(spec: dict[str, Any], ready: str, failure: dict[str, Any]) -> dict[str, Any]:
-    """失敗が続いた承認の後の手を人へ知らせる耐久ステップ（`release_assemble.give_up_settle`）。"""
-    return release_assemble.give_up_settle(spec, ready, failure)
+    """失敗が続いた承認の後の手を人へ知らせる耐久ステップ（`release_settle.give_up_settle`）。"""
+    return release_settle.give_up_settle(spec, ready, failure)
 
 
 def perform(spec: dict[str, Any], act: Assemble | Settle, base: Path) -> dict[str, Any]:

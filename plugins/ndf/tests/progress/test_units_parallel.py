@@ -151,7 +151,9 @@ class Fake(FakePool):
 
         return units_flow.Started(None if unit.name in self.merge_only else call, land)
 
-    def flow(self, *, limit: int = 6, merged=(), chained: bool = False) -> units_flow.Flowed:
+    def flow(
+        self, *, limit: int = 6, merged=(), chained: bool = False, resumed=None, on_halt=None, gate=(lambda: None, lambda: None)
+    ) -> units_flow.Flowed:
         def failed(unit, exc):
             self.log.append(("fail", unit.name))
             if isinstance(exc, UnitsStopped):
@@ -160,6 +162,8 @@ class Fake(FakePool):
 
         order = units_flow.Order(self.units, frozenset(unit_key(3, m) for m in merged), chained=chained)
         ops = units_flow.Ops(self.start, failed, lambda got: got == "usage_limit")
+        if resumed is not None:
+            ops = ops._replace(resumed=resumed, resume_poll=1.0, on_halt=on_halt or (lambda: None), closing=gate[0], reopening=gate[1])
         return units_flow.flow(order, ops, limit, self.workers())
 
     def at(self, kind: str, name: str) -> int:
@@ -226,6 +230,108 @@ def test_a_failed_unit_holds_back_only_the_units_that_need_it():
     assert fake.names("start") == ["A", "B", "E"] and fake.names("merge") == ["B", "E"]
     assert [(u.name, e.kind) for u, e in got.failures] == [("A", "test_failed")]
     assert [(u.name, why) for u, why in got.waiting] == [("C", "先に要る単位 A が止まった"), ("D", "先に要る単位 C が始まらない")]
+
+
+def test_a_resumed_unit_starts_again_in_a_free_slot_while_others_run():
+    # 止まった単位の再開のリクエスト（`ndf progress resume`）を、動いている工程が次の読み取りで受け、空いたスロットで始め直す（#5230）
+    fake = Fake([_unit("A"), _unit("B"), _unit("C", "A")], ["A"], [], stops={"A": "test_failed"})
+    asked: list[list[str]] = []
+
+    def resumed(keys):
+        asked.append(list(keys))
+        if len(asked) < 2:
+            return []  # 止まった直後はまだリクエストが無い
+        fake.stops.pop("A")
+        return [unit_key(3, "A")]
+
+    got = fake.flow(resumed=resumed)
+
+    assert asked == [[unit_key(3, "A")], [unit_key(3, "A")]]
+    assert fake.now == 1.0  # リクエストを読む間隔だけ待った
+    assert fake.names("start") == ["A", "B", "A", "C"] and fake.names("merge") == ["B", "A", "C"]
+    assert not got.failures and not got.waiting
+
+
+def test_a_resume_asked_as_the_last_unit_stops_is_taken_before_the_stage_ends():
+    # 待つものが無くなったら、再開の受け付けを閉じてから残ったリクエストを 1 回読み、受けた単位を始め直して流し続ける（#5230）
+    fake = Fake([_unit("A")], ["A"], stops={"A": "test_failed"})
+    events: list[str] = []
+
+    def resumed(keys):
+        events.append("take")
+        if "close" not in events:
+            return []  # 受け付けを閉じる前の読み取りでは、まだリクエストが無い
+        fake.stops.pop("A", None)
+        return list(keys)
+
+    got = fake.flow(resumed=resumed, gate=(lambda: events.append("close"), lambda: events.append("reopen")))
+
+    assert events[:4] == ["take", "close", "take", "reopen"] and events[-1] == "close"
+    assert fake.names("start") == ["A", "A"] and fake.names("merge") == ["A"]
+    assert not got.failures
+
+
+def test_a_unit_stopped_by_an_infrastructure_wait_can_be_resumed():
+    # CI の利用制限などの基盤の待ちで止まった単位も、PR をキューへ入れる前の止まりなら再開を受けて始め直す
+    fake = Fake([_unit("A"), _unit("B")], ["A"], stops={"A": "infra_wait"})
+    asked: list[list[str]] = []
+
+    def resumed(keys):
+        asked.append(list(keys))
+        fake.stops.pop("A", None)
+        return list(keys)
+
+    got = fake.flow(resumed=resumed)
+
+    assert asked and asked[0] == [unit_key(3, "A")]
+    assert fake.names("start").count("A") == 2 and "A" in fake.names("merge")
+    assert not got.failures
+
+
+def test_a_resume_is_not_taken_after_a_usage_limit():
+    fake = Fake([_unit("A"), _unit("B"), _unit("C")], ["A"], stops={"A": "usage_limit"})
+    asked: list[list[str]] = []
+
+    halted: list[bool] = []
+
+    got = fake.flow(limit=2, resumed=lambda keys: asked.append(list(keys)) or list(keys), on_halt=lambda: halted.append(True))
+
+    assert asked == [] and fake.names("start") == ["A", "B"]
+    assert halted  # 再開のリクエストを読まなくなったことを目印にする（`ndf progress resume` が受けずに断る）
+    assert [(u.name, e.kind) for u, e in got.failures] == [("A", "usage_limit")]
+
+
+def test_a_usage_limit_found_while_merging_marks_the_halt_before_the_next_merge():
+    # A のマージの間に B の impl が利用上限で終わる。マージの後の補充が止まりを検知した時点で、同じ待ちで受けた C をマージする前に
+    # 再開の受け付けを止める（r6-7）
+    fake = Fake([_unit("A"), _unit("B"), _unit("C"), _unit("D")], ["A", "C"], stops={"B": "usage_limit"}, during={("merge", "A"): "B"})
+
+    fake.flow(limit=3, resumed=lambda keys: [], on_halt=lambda: fake.log.append(("halt", "")))
+
+    assert fake.at("merge", "A") < fake.at("halt", "") < fake.at("merge", "C")
+
+
+def test_the_refill_that_reads_a_halt_also_closes_the_resume_window():
+    # 補充の途中で別の単位が利用上限で終わっても、補充を止める判断と受け付けを止める判断が同じ止まりの判定を使う（r13-5）
+    seen: list[bool] = []
+    answers = iter([False, True])
+    noted: list[str] = []
+
+    class _Order:
+        def next(self, running, held):
+            return None
+
+    ops = units_flow.Ops(lambda u: None, lambda u, e: e, lambda got: False, resume_poll=1.0, on_halt=lambda: noted.append("halt"))
+    flow = units_flow._Flow(_Order(), ops)  # type: ignore[arg-type]
+
+    def halted() -> bool:
+        seen.append(next(answers, True))
+        return seen[-1]
+
+    flow.halted = halted  # type: ignore[method-assign]
+    flow.fill(None, 3)
+
+    assert not any(seen) or noted == ["halt"]
 
 
 def test_a_usage_limit_starts_nothing_more_but_merges_the_running_units():
@@ -674,8 +780,8 @@ def test_the_next_step_for_the_state(kind, resent, expected):
 
 # --- run_stage を通す ---------------------------------------------------------------------------
 
-PLAN_PATH = "issues/issue-3-plan.md"
-UNITS_PATH = "issues/issue-3-plan.units.json"
+PLAN_PATH = "issues/3/plan.md"
+UNITS_PATH = "issues/3/plan.units.json"
 
 
 def _task(tid: str, criteria=()) -> dict:

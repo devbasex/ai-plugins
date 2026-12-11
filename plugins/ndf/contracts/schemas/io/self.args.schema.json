@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "schemas/io/self.args.schema.json",
+  "title": "ndf self の引数",
+  "description": "ndf self が受ける引数。キーは引数の名前（オプションは -- の名前、位置引数は名前）。規約の生成が作り、手で直さない",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "install",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--dry-run": {
+          "type": "boolean",
+          "description": "変える前の表示だけを出し、利用者の環境を変えない"
+        },
+        "--no-claude-function": {
+          "type": "boolean",
+          "description": "ndf.sh に claude 関数を書かない"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "status",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "uninstall",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--dry-run": {
+          "type": "boolean",
+          "description": "変える前の表示だけを出し、利用者の環境を変えない"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    }
+  ]
+}

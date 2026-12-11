@@ -360,7 +360,7 @@ def test_wrong_version_is_handed_to_the_fixer_until_it_is_corrected(repos: Repos
     [row] = _by_ndf(fake.state_dir)
     assert (row["id"], row["severity"], row["outcome"]) == ("r1-n1", "major", fin.FIXED)
     assert (row["path"], row["line"], row["cited"], row["unknown"]) == ("doc.md", 2, "Value 1", [])
-    assert not {"mvv", "mvv_pinned", "redline"} & set(row)
+    assert not {"mvv", "mvv_pinned"} & set(row)
     [prompt] = [p for agent, _, p in fake.prompts if agent == "claude"]
     assert f"- r1-n1: {row['text']}（major・doc.md:2）" in prompt
     assert "doc.md" in row["text"] and "Value 1" in row["text"] and "バージョン 11" in row["text"]
@@ -636,10 +636,10 @@ def test_state_is_not_saved_again_when_the_last_check_changes_nothing(repos: Rep
     order: list[Any] = []
     save, check = drive._save, drive_mvv._check_final_head
 
-    def checked(*args: Any) -> Any:
+    def checked(*args: Any, **kwargs: Any) -> Any:
         calls = count_git(monkeypatch)
         order.append("check")
-        got = check(*args)
+        got = check(*args, **kwargs)
         order.append(list(calls))
         return got
 

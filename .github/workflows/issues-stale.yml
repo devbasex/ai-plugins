@@ -1,0 +1,31 @@
+name: Issues stale
+
+# 閉じた Issue の文書が `issues/` に残っていないかを週 1 回と手動で確かめる（#5300 の決定 4）。
+#
+# `ndf records issues check` が、`issues/` の Issue のディレクトリのうち名前のすべての番号の Issue が閉じたもの
+# （片付け忘れ）と、旧い形（`issue-<番号>-…`）のファイルを見つけて、見つかれば失敗にして知らせる。開閉を GitHub から
+# 読めなかったときも失敗にし、文書が残っていないとは報告しない。Pull Request では走らず、必須のチェックにしない。
+on:
+  schedule:
+    # 毎週月曜 09:00 JST。定期の起動は既定ブランチ（main）の workflow で動く
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: read
+
+jobs:
+  issues-stale:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: 0.13.7
+          enable-cache: true
+          cache-dependency-glob: plugins/ndf/uv.lock
+      - name: Find documents of closed Issues left in issues/
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: plugins/ndf/bin/ndf records issues check

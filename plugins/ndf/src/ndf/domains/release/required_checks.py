@@ -8,7 +8,7 @@ from ndf.adapters.github_rules import REQUIRED_RULE
 from ndf.contracts import facts
 
 # 結論の出ていない状態（事実の表 ci-outcomes の pending。commit status の `pending` を含む）
-PENDING_STATES = frozenset(facts.ids("ci-outcomes", outcome="pending"))
+PENDING_STATES = frozenset(facts.ids(facts.CI_OUTCOMES, outcome="pending"))
 # 従来の保護の `app_id` で「どの発行元でもよい」を表す値
 ANY_APP = -1
 

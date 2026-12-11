@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from ndf import contracts
+from ndf.contracts import limits as contract_limits
 from ndf.adapters import agents
 from ndf.domains.crossreview import criteria_decide, drive, round_tests, settings, store
 from ndf.domains.crossreview import finish_decide as fin
@@ -221,14 +222,41 @@ def _limits(limits: object) -> criteria_decide.ProjectLimits:
     return criteria_decide.project_limits_of({"version": 1, "focus": [], "limits": limits}, "r")
 
 
+ROUND_KEYS = criteria_decide.ROUND_KEYS
+LEGACY_KEY = "limits.rounds"  # 改名表の行 /limits/rounds が指す旧いキー（`ndf settings migrate` が消す）
+
+
 def test_issue_2468_project_limits_of_reads_the_declared_keys_and_leaves_the_rest_empty() -> None:
-    assert _limits({"rounds": 4, "seconds": 1800.5, "usd": 5}) == criteria_decide.ProjectLimits(4, 1800.5, 5.0)
-    rounds = _limits({"rounds": 4.0}).rounds
-    assert (rounds, type(rounds)) == (4, int)
-    assert _limits({"rounds": 10**400}).rounds == 10**400  # スキーマの integer と同じく、整数は倍精度の上限で拒まない
+    all_keys = {"design_rounds": 5, "code_rounds": 10, "extension_rounds": 15, "seconds": 1800.5, "usd": 5}
+    assert _limits(all_keys) == criteria_decide.ProjectLimits(5, 10, 15, 1800.5, 5.0)
     assert _limits({"usd": 0.5}) == criteria_decide.ProjectLimits(usd=0.5)
     assert _limits({}) == criteria_decide.ProjectLimits()
     assert criteria_decide.project_limits_of({"version": 1, "focus": []}, "r") == criteria_decide.ProjectLimits()
+
+
+@pytest.mark.parametrize("key", ROUND_KEYS)
+def test_issue_5120_8_round_keys_take_integers_of_one_or_more_as_int(key: str) -> None:
+    """3 つのラウンドのキーは、1 以上の整数値を `int` にして返す（`4.0` は `4`。整数は倍精度の上限で拒まない）。"""
+    for written, want in [(1, 1), (4, 4), (4.0, 4), (10**400, 10**400)]:
+        got = getattr(_limits({key: written}), key)
+        assert (got, type(got)) == (want, int)
+    assert getattr(_limits({}), key) is None
+
+
+@pytest.mark.parametrize("key", ROUND_KEYS)
+@pytest.mark.parametrize("written", [0, -1, 4.5, 0.5, "3", True, False, None, [], float("inf"), float("nan")])
+def test_issue_5120_8_a_wrong_round_value_names_the_key_and_the_wanted_shape_but_not_the_value(key: str, written: object) -> None:
+    with pytest.raises(criteria_decide.ReviewDeclInvalid) as got:
+        _limits({key: written})
+    assert f"limits.{key}" in str(got.value)
+    assert "1 以上の整数" in str(got.value)
+
+
+@pytest.mark.parametrize("key", ROUND_KEYS)
+def test_issue_5120_8_a_round_value_that_looks_like_a_secret_is_not_repeated(key: str) -> None:
+    with pytest.raises(criteria_decide.ReviewDeclInvalid) as got:
+        _limits({key: "dummy-secret"})
+    assert "dummy-secret" not in str(got.value)
 
 
 @pytest.mark.parametrize(
@@ -237,13 +265,6 @@ def test_issue_2468_project_limits_of_reads_the_declared_keys_and_leaves_the_res
         None,
         [],
         {"round": 3},
-        {"rounds": 0},
-        {"rounds": 1.5},
-        {"rounds": True},
-        {"rounds": "3"},
-        {"rounds": None},
-        {"rounds": float("inf")},
-        {"rounds": float("nan")},
         {"seconds": 0},
         {"seconds": -1},
         {"seconds": False},
@@ -259,10 +280,28 @@ def test_issue_2468_project_limits_of_a_wrong_shape_is_invalid(limits: object) -
         _limits(limits)
 
 
-@pytest.mark.parametrize(
-    "limits",
-    ["dummy-secret", {"dummy-secret": 1}, {"rounds": 1, "token": "dummy-secret"}, {"usd": "dummy-secret"}],
-)
+def test_issue_5120_8_the_old_rounds_key_is_stopped_with_the_reason_and_the_migration_steps() -> None:
+    """旧版のキー `limits.rounds` は、廃止の理由と `ndf settings migrate` の手順を示して止める。書かれた値は載せない。"""
+    with pytest.raises(criteria_decide.ReviewDeclInvalid) as got:
+        _limits({"rounds": "dummy-secret", "usd": 5})
+    text = str(got.value)
+    assert LEGACY_KEY in text
+    assert "ndf settings migrate" in text and "--apply" in text
+    assert "dummy-secret" not in text
+
+
+@pytest.mark.parametrize("limits", [{"token": "dummy-secret"}, {"dummy-secret": 1}, {"design_rounds": 3, "dummy-secret": 1}])
+def test_issue_5120_8_an_unknown_key_lists_the_allowed_keys_but_not_the_written_name(limits: object) -> None:
+    """知らないキーの名前は、キーの位置に誤って貼られた認証情報かもしれないので、文に出さない。"""
+    with pytest.raises(criteria_decide.ReviewDeclInvalid) as got:
+        _limits(limits)
+    text = str(got.value)
+    assert all(key in text for key in criteria_decide.ProjectLimits._fields)
+    assert "dummy-secret" not in text and "token" not in text
+    assert "ndf settings migrate" not in text
+
+
+@pytest.mark.parametrize("limits", ["dummy-secret", {"usd": "dummy-secret"}, {"seconds": "dummy-secret"}])
 def test_issue_2468_project_limits_of_errors_do_not_repeat_the_written_values(limits: object) -> None:
     """例外の文は結果 JSON に出るので、書かれた値と知らないキーの名前を載せない。"""
     with pytest.raises(criteria_decide.ReviewDeclInvalid) as got:
@@ -270,20 +309,82 @@ def test_issue_2468_project_limits_of_errors_do_not_repeat_the_written_values(li
     assert "dummy-secret" not in str(got.value)
 
 
+def test_issue_5120_8_the_migration_table_removes_the_old_rounds_key_in_place() -> None:
+    """改名表の行で `ndf settings migrate` が `limits.rounds` を消し、移した後の設定は新しいスキーマに通る。"""
+    from ndf.domains.settings import renames
+
+    body = {"version": 1, "focus": [], "limits": {"rounds": 4, "usd": 5}}
+    assert [(k.file, k.old, k.new) for k in renames.legacy_keys("review", body)] == [("review", "/limits/rounds", None)]
+    migrated, _ = renames.migrate("review", body)
+    assert migrated["limits"] == {"usd": 5}
+    assert contracts.schema_errors(migrated, "schemas/ndf-settings/review.schema.json") == []
+
+
+def _contract_defaults() -> criteria_decide.ProjectLimits:
+    """コントラクト（contracts/limits/）の既定の 5 つの値。数をテストに書かない。"""
+    return criteria_decide.ProjectLimits(
+        contract_limits.value(settings.DESIGN_MAX_ROUNDS, "count"),
+        contract_limits.value(settings.MAX_ROUNDS, "count"),
+        contract_limits.value(settings.EXTENSION_ROUNDS, "count"),
+        contract_limits.value(settings.MAX_SECONDS, "seconds"),
+        contract_limits.value(settings.MAX_USD, "count"),
+    )
+
+
 @pytest.mark.parametrize(
     "body",
     [None, {"version": 1, "focus": []}, {"version": 1, "focus": [], "limits": {}}],
 )
-def test_issue_2468_6_without_declared_limits_seconds_and_usd_take_the_defaults(tmp_path: Path, body: object) -> None:
-    """上限を書かないプロジェクトは秒と費用だけに既定が入り、ラウンドには上限を置かない。"""
+def test_issue_5120_7_without_declared_limits_all_five_values_take_the_contract_defaults(tmp_path: Path, body: object) -> None:
+    """上限を書かないプロジェクトは、3 つのラウンドの値にも秒と費用にもコントラクトの既定が入る。"""
     if body is not None:
         _declare(tmp_path / "main", body)
-    assert settings.read_settings(tmp_path / "main", tmp_path / "wt").limits == criteria_decide.ProjectLimits(None, 3600, 20)
+    got = settings.read_settings(tmp_path / "main", tmp_path / "wt").limits
+    assert got == _contract_defaults()
+    assert None not in got
 
 
-def test_issue_2468_declared_limits_replace_the_defaults(tmp_path: Path) -> None:
-    _declare(tmp_path / "main", {"version": 1, "focus": [], "limits": {"rounds": 2, "usd": 50}})
-    assert settings.read_settings(tmp_path / "main", tmp_path / "wt").limits == criteria_decide.ProjectLimits(2, 3600, 50)
+def test_issue_5120_7_a_declared_round_value_replaces_only_its_own_default(tmp_path: Path) -> None:
+    _declare(tmp_path / "main", {"version": 1, "focus": [], "limits": {"code_rounds": 2, "usd": 50}})
+    want = _contract_defaults()._replace(code_rounds=2, usd=50)
+    assert settings.read_settings(tmp_path / "main", tmp_path / "wt").limits == want
+
+
+def test_issue_5120_7_all_declared_values_are_kept_as_written(tmp_path: Path) -> None:
+    body = {"design_rounds": 7, "code_rounds": 8, "extension_rounds": 9, "seconds": 61, "usd": 62}
+    _declare(tmp_path / "main", {"version": 1, "focus": [], "limits": body})
+    assert settings.read_settings(tmp_path / "main", tmp_path / "wt").limits == criteria_decide.ProjectLimits(7, 8, 9, 61, 62)
+
+
+def test_issue_5120_11_seconds_and_usd_only_settings_keep_their_values(tmp_path: Path) -> None:
+    """秒と費用だけを書いた設定は、書いた値が返り、書かない側はコントラクトの既定になる（ラウンドの設定を足す前から変わらない）。"""
+    default_seconds = contract_limits.value(settings.MAX_SECONDS, "seconds")
+    default_usd = contract_limits.value(settings.MAX_USD, "count")
+    _declare(tmp_path / "both", {"version": 1, "focus": [], "limits": {"seconds": 1800.5, "usd": 5}})
+    both = settings.read_settings(tmp_path / "both", tmp_path / "wt").limits
+    assert (both.seconds, both.usd) == (1800.5, 5.0)
+    _declare(tmp_path / "usd", {"version": 1, "focus": [], "limits": {"usd": 50}})
+    only_usd = settings.read_settings(tmp_path / "usd", tmp_path / "wt").limits
+    assert (only_usd.seconds, only_usd.usd) == (default_seconds, 50)
+    _declare(tmp_path / "seconds", {"version": 1, "focus": [], "limits": {"seconds": 60}})
+    only_seconds = settings.read_settings(tmp_path / "seconds", tmp_path / "wt").limits
+    assert (only_seconds.seconds, only_seconds.usd) == (60, default_usd)
+    assert settings.read_settings(tmp_path / "none", tmp_path / "wt").limits[-2:] == (default_seconds, default_usd)
+
+
+def test_issue_5120_7_only_the_defaults_of_omitted_values_are_read(tmp_path: Path, monkeypatch) -> None:
+    """既定のファイルは書かれていない項目の分だけ開き、`defaults` を偽にした読み込み（`review-scope`）は 1 つも開かずに検証する。"""
+    opened: list[str] = []
+    real = settings.limits.value
+    monkeypatch.setattr(settings.limits, "value", lambda name, key: opened.append(name) or real(name, key))
+    _declare(tmp_path / "main", {"version": 1, "focus": [], "limits": {"seconds": 60, "usd": 5}})
+    got = settings.read_settings(tmp_path / "main", tmp_path / "wt", defaults=False).limits
+    assert (got, opened) == (criteria_decide.ProjectLimits(seconds=60, usd=5), [])
+    settings.read_settings(tmp_path / "main", tmp_path / "wt")
+    assert sorted(opened) == sorted([settings.DESIGN_MAX_ROUNDS, settings.MAX_ROUNDS, settings.EXTENSION_ROUNDS])
+    _declare(tmp_path / "bad", {"version": 1, "focus": [], "limits": {"code_rounds": 0}})
+    with pytest.raises(criteria_decide.ReviewDeclInvalid):
+        settings.read_settings(tmp_path / "bad", tmp_path / "wt", defaults=False)
 
 
 def _link_settings(main: Path, holder: Path, link: str) -> None:
@@ -298,7 +399,7 @@ def _link_settings(main: Path, holder: Path, link: str) -> None:
 
 @pytest.mark.parametrize("link", ["dir", "file"])
 @pytest.mark.parametrize("target", ["wt", "outside"])
-@pytest.mark.parametrize("limits", [{"rounds": 999, "usd": 999}, {"seconds": -1}, None])
+@pytest.mark.parametrize("limits", [{"design_rounds": 999, "usd": 999}, {"rounds": 4}, {"code_rounds": 0}, {"seconds": -1}, None])
 def test_issue_2468_limits_through_a_symlink_are_not_read(tmp_path: Path, link: str, target: str, limits: object) -> None:
     """`.ndf` か `review.json` がシンボリックリンクなら、リンク先によらず `limits` の値もキーの有無も見ずに既定を使い、
     重点は読む（PR が書き換えられるリンク先に `limits` を足しても、上限は変わらずレビューも止まらない）。"""
@@ -309,7 +410,7 @@ def test_issue_2468_limits_through_a_symlink_are_not_read(tmp_path: Path, link: 
     _declare(holder, body)
     _link_settings(main, holder, link)
     got = settings.read_settings(main, tmp_path / "wt")
-    assert (got.focus, got.limits) == (("重点",), criteria_decide.ProjectLimits(None, 3600, 20))
+    assert (got.focus, got.limits) == (("重点",), _contract_defaults())
 
 
 def test_issue_2468_limits_ignored_for_a_link_is_flagged_and_a_regular_file_is_not(tmp_path: Path) -> None:
@@ -333,7 +434,8 @@ def test_issue_2468_a_run_through_a_link_warns_that_limits_were_not_read(
 
 
 def test_issue_2468_wrong_limits_stop_the_run_before_any_launch(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    _declare(repos.main, {"version": 1, "focus": [], "limits": {"seconds": -1}})
+    """不正な値の種類ごとの検証は `project_limits_of` のテストが確かめる。ここは CLI が止まり、相手役を起動しないことだけを見る。"""
+    _declare(repos.main, {"version": 1, "focus": [], "limits": {"design_rounds": 0}})
     fake = Fake(tmp_path / "st", {})
     _, got = _run(capsys, monkeypatch, fake, wt)
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "invalid")
@@ -343,12 +445,23 @@ def test_issue_2468_wrong_limits_stop_the_run_before_any_launch(repos: Repos, wt
 @pytest.mark.parametrize(
     ("body", "valid"),
     [
-        ({"version": 1, "focus": [], "limits": {"rounds": 4, "seconds": 3600, "usd": 20}}, True),
+        (
+            {
+                "version": 1,
+                "focus": [],
+                "limits": {"design_rounds": 5, "code_rounds": 10, "extension_rounds": 15, "seconds": 3600, "usd": 20},
+            },
+            True,
+        ),
         ({"version": 1, "focus": [], "limits": {}}, True),
-        ({"version": 1, "focus": [], "limits": {"rounds": 0}}, False),
+        ({"version": 1, "focus": [], "limits": {"design_rounds": 4.0}}, True),
+        ({"version": 1, "focus": [], "limits": {"rounds": 4}}, False),
+        ({"version": 1, "focus": [], "limits": {"design_rounds": 0}}, False),
+        ({"version": 1, "focus": [], "limits": {"code_rounds": 4.5}}, False),
+        ({"version": 1, "focus": [], "limits": {"extension_rounds": "2"}}, False),
         ({"version": 1, "focus": [], "limits": {"seconds": 0}}, False),
         ({"version": 1, "focus": [], "limits": {"minutes": 1}}, False),
-        ({"version": 3, "focus": [], "limits": {"rounds": 4}}, False),
+        ({"version": 3, "focus": [], "limits": {"code_rounds": 4}}, False),
     ],
 )
 def test_issue_2468_the_settings_schema_takes_limits_only_in_version_1(body: dict, valid: bool) -> None:

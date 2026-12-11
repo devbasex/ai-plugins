@@ -20,12 +20,16 @@ import json
 import uuid
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, NamedTuple
+from types import ModuleType
+from typing import Any, NamedTuple, Optional
 
 from ndf import cli as top
 from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
+from ndf.adapters.redmine import PASSING_KINDS as _TRANSIENT
+from ndf.adapters.redmine import RedmineError
 from ndf.contracts import causes, limits, result
+from ndf.core import tracker
 from ndf.domains.backlog import (
     actions,
     actions_decide,
@@ -34,6 +38,7 @@ from ndf.domains.backlog import (
     due_decide,
     estimates_decide,
     issues_gh,
+    issues_redmine,
     model,
     plan_decide,
     rank_decide,
@@ -45,6 +50,7 @@ from ndf.domains.backlog import (
 from ndf.domains.backlog import tables as tables_mod
 from ndf.domains.backlog import selection_decide as sel
 from ndf.domains.backlog.cli_input import Ranked, Stop, ndf_settings, rank_board, read_json
+from ndf.domains.tickets import TicketsContext, context_of
 
 TOOL = top.tool_of(__name__)
 # 集める候補の件数の上限の既定の方針（contracts/limits/）
@@ -62,6 +68,41 @@ def numbers(text: str) -> list[int]:
         return [int(x) for x in text.replace(" ", "").split(",") if x]
     except ValueError as exc:
         raise argparse.ArgumentTypeError(f"番号の並びはカンマ区切りの整数で書く: {text!r}") from exc
+
+
+def ticket_context(main: Path) -> TicketsContext:
+    """Redmine のチケットの読み書きの文脈（テストが差し替える）。"""
+    return context_of(main)
+
+
+def issues_module(main: Path) -> ModuleType:
+    """管理先（`.ndf/project.json` の `issues.primary`）の Issue の読み書きのモジュール。`redmine` なら `issues_redmine`、そのほかは `issues_gh`。"""
+    return issues_redmine if tracker.kind_of(main) == tracker.REDMINE else issues_gh
+
+
+def _redmine_main() -> Optional[Path]:
+    """管理先が Redmine ならメインディレクトリ。git の外などで求められなければ GitHub として扱う（今までの振る舞い）。"""
+    return tracker.redmine_main(Path.cwd())
+
+
+class Source(NamedTuple):
+    """Issue の読み書き先。`issues` のモジュールの関数は、第 1 引数に `target`（GitHub か Redmine の文脈）を取る。
+
+    `repo` は状態の保存先・記録のキー・書き込み先と記録のリポジトリを比べる名前（Redmine は `redmine/<プロジェクト>`。GitHub の番号と混ぜない）。
+    """
+
+    issues: ModuleType
+    target: Any
+    repo: str
+
+
+def _tracker_source(a: argparse.Namespace) -> Source:
+    main = _redmine_main()
+    if main is None:
+        repo = _repo(a)
+        return Source(issues_gh, hub(repo), repo)
+    ctx = ticket_context(main)
+    return Source(issues_redmine, ctx, a.repo if a.repo else f"redmine/{ctx.cfg.project}")
 
 
 def _repo(a: argparse.Namespace) -> str:
@@ -98,15 +139,15 @@ def _candidate_item(issue: dict[str, Any], routes: set[str]) -> dict[str, Any]:
 
 
 def cmd_candidates(a: argparse.Namespace) -> dict[str, Any]:
-    repo = _repo(a)
+    src = _tracker_source(a)
+    repo = src.repo
     sd = _sd(a, repo)
     carried, weak_carry = _carried(sd)
-    gh = hub(repo)
-    issues = issues_gh.open_issues(gh)
+    issues = src.issues.open_issues(src.target)
     by_num = {i["number"]: i for i in issues}
     stored = state.read(sd, "backlog-estimates", {})
     since = collect.ref_time(Git(Path.cwd()), a.since_ref) if a.since_ref else None
-    closed = tuple(issues_gh.closed_since(gh, since)) if since else ()
+    closed = tuple(src.issues.closed_since(src.target, since)) if since else ()
     found = collect.collect(issues, Path.cwd(), collect.Ask(a.since_ref, a.add, carried, a.depth, closed, since), stored)
     picked = sel.select(found.routes, a.limit, a.depth, {n: i["updated_at"] for n, i in by_num.items()}, weak_carry)
     items = [_candidate_item(by_num[n], found.routes[n]) for n in picked.keep]
@@ -156,12 +197,15 @@ def _since(a: argparse.Namespace) -> str | None:
 
 
 def cmd_rank(a: argparse.Namespace) -> dict[str, Any]:
-    repo = _repo(a)
+    src = _tracker_source(a)
+    repo = src.repo
     sd = _sd(a, repo)
     since = _since(a)
-    gh = hub(repo)
-    issues = issues_gh.open_issues(gh)
-    ranked = rank_board(a, sd, issues, gh, since)
+    issues = src.issues.open_issues(src.target)
+    redmine = src.issues is issues_redmine
+    ranked = rank_board(a, sd, issues, None if redmine else src.target, since)
+    if redmine:
+        ranked.warnings.append(issues_redmine.UNSUPPORTED["rank_table"])
     board = ranked.board
     try:
         got = rank_decide.compute(board)
@@ -240,7 +284,8 @@ def _read_plan(path: str) -> dict[str, Any]:
 
 def cmd_apply(a: argparse.Namespace) -> dict[str, Any]:
     plan = _read_plan(a.plan)
-    repo = _repo(a)
+    src = _tracker_source(a)
+    repo = src.repo
     sd = _sd(a, repo)
     _check_repo(sd, repo, plan)
     reparent.entries_of(plan)
@@ -248,18 +293,19 @@ def cmd_apply(a: argparse.Namespace) -> dict[str, Any]:
     journal = actions.Journal(sd)
     if metrics:
         state.write(sd, "backlog-rejected", plan_decide.rejected_after(state.read(sd, "backlog-rejected", []), plan, metrics))
-    gh = hub(repo)
-    acted = actions.apply_actions(gh, journal, plan)
-    made = actions.create(gh, journal, plan)
-    moves = actions.reschedule(gh, plan, holds, rank_decide.origin(board) if board else {})
+    gh, mod = src.target, src.issues
+    acted = actions.apply_actions(gh, journal, plan, mod, repo)
+    made = actions.create(gh, journal, plan, mod)
+    moves = actions.reschedule(gh, plan, holds, rank_decide.origin(board) if board else {}, mod)
     run_id = a.run_id if a.run_id else uuid.uuid4().hex
-    parents = reparent.apply(gh, sd, plan, run_id)
-    # 表は rank の時点の所属に、実際に済んだ移動を重ね、閉じた課題を除いて組み直す（退けた・保留の移動は動かさない）
-    tables = tables_mod.write(gh, rank_decide.retable(board, moves.placed, set(acted["gone"]))) if plan.get("rank") else {}
+    parents = reparent.apply(gh, sd, plan, run_id, mod, repo)
+    # 表は rank の時点の所属に、実際に済んだ移動を重ね、閉じた Issue を除いて組み直す（退けた・保留の移動は動かさない）。Redmine は書かない
+    retable = rank_decide.retable(board, moves.placed, set(acted["gone"])) if plan.get("rank") else None
+    tables = {} if retable is None else (tables_mod.not_written(retable) if mod is issues_redmine else tables_mod.write(gh, retable))
     # sd は <保存先>/<repo> なので、打ち直しには保存先（親）を渡す
     again = ["--repo", repo, "--plan", str(Path(a.plan).resolve()), "--run-id", run_id, "--state-dir", str(sd.parent)]
     return _apply_outcome(repo, run_id, again, {"acted": acted, "made": made, "moved": moves.moved, "move_failed": moves.failed,
-                                                "holds": holds, "parents": parents, "tables": tables})  # fmt: skip
+                                                "holds": holds, "parents": parents, "tables": tables, "unmoved": moves.unmoved})  # fmt: skip
 
 
 def _apply_failures(got: dict[str, Any]) -> list[dict[str, Any]]:
@@ -270,13 +316,28 @@ def _apply_failures(got: dict[str, Any]) -> list[dict[str, Any]]:
             *({"milestone": t, "error": "順位の表を書けない"} for t in (tables["failed"] if tables else []))]  # fmt: skip
 
 
+def _not_done(got: dict[str, Any]) -> list[dict[str, Any]]:
+    """行わなかった操作（Redmine に対応先が無い・名前から 1 つに決められない対象バージョン）と理由。GitHub では空。"""
+    key = issues_redmine.NOT_DONE
+    table = [got["tables"][key]] if got["tables"] and key in got["tables"] else []
+    return [*got["acted"][key], *got["made"][key], *table, *got["unmoved"]]
+
+
+def _apply_warnings(got: dict[str, Any]) -> list[str]:
+    """行わなかった操作の理由（同じ理由は 1 回）と、本文の訂正が上書きした人の編集があったこと。"""
+    reasons = list(dict.fromkeys(str(x["reason"]) for x in _not_done(got)))
+    over = got["acted"]["overwritten"]
+    return [*reasons, *([f"本文の訂正が、読んだ後の人の本文の変更 {len(over)} 件を上書きした（overwritten）"] if over else [])]
+
+
 def _apply_summary(got: dict[str, Any]) -> str:
     acted, made, parents = got["acted"], got["made"], got["parents"]
     buckets = acted["buckets"]
     return (f"反映した: 判定の反映 {len(buckets[actions_decide.APPLIED])} 件（閉じた {len(acted['closed'])} 件）・"
             f"起票 {len(made['created'])} 件・移動 {len(got['moved'])} 件・保留 {len(got['holds'])} 件・"
             f"付け直し {len(parents['applied'])} 件・承認待ち {len(buckets[actions_decide.WAITING])} 件・"
-            f"人へ返した {len(buckets[actions_decide.RETURNED_BUCKET])} 件")  # fmt: skip
+            f"人へ返した {len(buckets[actions_decide.RETURNED_BUCKET])} 件"
+            + (f"・行わなかった操作 {len(not_done)} 件（理由は not_done）" if (not_done := _not_done(got)) else ""))  # fmt: skip
 
 
 def _next_steps(waiting: list[int], skipped: list[int], holds: list[int]) -> list[str]:
@@ -298,7 +359,7 @@ def _apply_outcome(repo: str, run_id: str, again_args: list[str], got: dict[str,
     failed = _apply_failures(got)
     out = {"repo": repo, **buckets, "closed": acted["closed"], "created": made["created"], "create_rejected": made["rejected"],
            "moved": got["moved"], "held": sorted(got["holds"]), "reparented": parents["applied"], "failed": failed,
-           "before": parents["before"], "tables": tables}  # fmt: skip
+           "before": parents["before"], "tables": tables, issues_redmine.NOT_DONE: _not_done(got), "overwritten": acted["overwritten"]}  # fmt: skip
     summary = _apply_summary(got)
     if failed:
         raise Stop("incomplete", f"{summary}。{len(failed)} 件が失敗した（同じ plan で打ち直せば済んだものは記録で飛ぶ。"
@@ -309,13 +370,13 @@ def _apply_outcome(repo: str, run_id: str, again_args: list[str], got: dict[str,
         again = result.command(TOOL, "apply", *again_args)
         out["next_steps"] = nxt
         return result.result(TOOL, result.GATE, summary + "。" + "。".join(nxt), acted["items"], out, run_id=run_id,
-                             routes={"approved": again, "finish": None})  # fmt: skip
-    return result.result(TOOL, result.OK, summary, acted["items"], out, run_id=run_id)
+                             routes={"approved": again, "finish": None}, warnings=_apply_warnings(got))  # fmt: skip
+    return result.result(TOOL, result.OK, summary, acted["items"], out, run_id=run_id, warnings=_apply_warnings(got))
 
 
 def cmd_revert(a: argparse.Namespace) -> dict[str, Any]:
-    repo = _repo(a)
-    got = reparent.revert(hub(repo), _sd(a, repo), a.run)
+    src = _tracker_source(a)
+    got = reparent.revert(src.target, _sd(a, src.repo), a.run, src.issues, src.repo)
     if got["failed"]:
         raise Stop("incomplete", f"戻しの {len(got['failed'])} 件が失敗した", got["failed"], got["failed"])
     return result.result(TOOL, result.OK, f"付け直しを {len(got['reverted'])} 件戻した", metrics=got, run_id=a.run)
@@ -353,16 +414,23 @@ def cmd_due(a: argparse.Namespace) -> dict[str, Any]:
     return result.result(TOOL, result.OK, f"{a.depth} を起動する（{'・'.join(trig)}）", metrics=out)
 
 
+def _redmine_closer(ctx: TicketsContext) -> settle.Closer:
+    """管理先が Redmine のとき、状態の読み取りと証拠の注記つきの完了（`done`）をチケットへ行う。"""
+    return settle.Closer(lambda n: issues_redmine.issue_state(ctx, n), lambda n, body: issues_redmine.close_as_done(ctx, n, body))
+
+
 def cmd_settle(a: argparse.Namespace) -> dict[str, Any]:
     try:
         rows, bad = settle_decide.parse(read_json(a.file))
     except ValueError as exc:
         raise Stop("invalid", str(exc)) from exc
     repo = _repo(a)
-    gh = hub(repo)
+    gh = hub(repo)  # 証拠（PR・コミット・ファイル）は管理先によらず GitHub のリポジトリで確かめる
+    main = _redmine_main()
+    closer = None if main is None else _redmine_closer(ticket_context(main))
     base = a.base if a.base else settle.default_branch(gh)
     items = [{"kind": "issue", "name": f"#{b['issue']}", "result": settle_decide.UNVERIFIED, **b} for b in bad]
-    items += settle.settle(gh, rows, base, a.dry_run)
+    items += settle.settle(gh, rows, base, a.dry_run, closer)
     left = [i for i in items if i["result"] == settle_decide.UNVERIFIED]
     done = sum(1 for i in items if i["result"] in (settle_decide.CLOSED, settle_decide.VERIFIED))
     summary = f"証拠を確かめた Issue {done} 件を{'確かめた（閉じていない）' if a.dry_run else '閉じた'}"
@@ -435,6 +503,10 @@ def _github_kind(exc: github.GitHubError) -> str:
     return "transient" if exc.status == 0 or exc.status >= 500 else "precondition"
 
 
+def _redmine_kind(exc: RedmineError) -> str:
+    return "transient" if exc.kind in _TRANSIENT else "precondition"
+
+
 def run(a: argparse.Namespace) -> dict[str, Any]:
     """サブコマンドを打ち、結果を返す。分かっている失敗は停止理由の種類へ写す。"""
     try:
@@ -450,6 +522,12 @@ def run(a: argparse.Namespace) -> dict[str, Any]:
         return result.stopped(TOOL, "precondition", str(exc))
     except github.GitHubError as exc:
         return result.stopped(TOOL, _github_kind(exc), str(exc), retry_after=exc.retry_after)
+    except RedmineError as exc:
+        return result.stopped(TOOL, _redmine_kind(exc), str(exc))
+    except tracker.WriteError as exc:
+        return result.stopped(TOOL, "transient" if exc.kind == "unknown" else "precondition", str(exc))
+    except (tracker.ConfigError, tracker.CopyUnavailable) as exc:
+        return result.stopped(TOOL, "invalid" if isinstance(exc, tracker.ConfigError) else "precondition", str(exc))
 
 
 def main(argv: list[str]) -> int:

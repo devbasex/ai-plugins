@@ -11,8 +11,8 @@
 例外・締め切り超え・知らない事象・入力の形の違いは、出力なし・終了コード 0 で通す。ただし締め切り超え（guard を呼ぶ前に
 残りが無い・途中で割り込みが来た）では、事象に当たる `fail_closed` の guard の `on_deadline` を呼び、拒否の理由を返したら
 拒否を出す（中継の下の AskUserQuestion。#3814 の I7）。SessionStart のときだけ、
-古い計測の記録と状態のファイルを消し（`metrics.prune`・`metrics.prune_state`）、根の目印と環境の最後に使った時刻を書き、
-置いてある中継の複製を更新後のプラグインへ向け直す（`relay.install.follow`）。Claude Code では `settings.json` の
+古い計測の記録と状態のファイルを消し（`metrics.prune`・`metrics.prune_state`）、根の目印と環境の最後に使った時刻を書く。
+Claude Code では `settings.json` の
 `cleanupPeriodDays` の下限と statusline も整える（`statusline.settings.keep_retention`・`ensure`）。
 """
 
@@ -72,7 +72,7 @@ def run_entry(argv: List[str], stdin: Optional[TextIO] = None, stdout: Optional[
         (stdout or sys.stdout).write(out)
     record["total_ms"] = round((time.monotonic() - started) * 1000, 3)
     if run.state_dir is not None:
-        _write_metrics(run.state_dir, record)
+        metrics.write_line(run.state_dir, record)
     return 0
 
 
@@ -80,12 +80,6 @@ def _state_dir() -> Optional[Path]:
     from ndf.domains.hooks import metrics
 
     return metrics.state_dir_or_none()
-
-
-def _write_metrics(state_dir: Path, record: dict) -> None:
-    from ndf.domains.hooks import metrics
-
-    metrics.write_line(state_dir, record)
 
 
 def _entry(argv: List[str], text: str, run: _Run) -> str:
@@ -152,11 +146,21 @@ def _guards(runtime: str, event: str, payload: dict, off: frozenset, run: _Run) 
         return ""
     if event == "SessionStart":
         _session_start(runtime, state_dir)
+    notes = tables.hooks_dir(state_dir) / "notes"
+    out: Optional[str] = None
     with Counter.open(ctx.session_id, state_dir) as counter:
         svc = dispatch.GuardServices(state_dir, counter, deadline)
         outcome = dispatch.run(ctx, dispatch.select(dispatch.load_specs(), ctx, off), found, svc)
         record["pushbacks"] = counter.data["pushbacks"] if counter.usable else None
-    _, out = dispatch.render(outcome, runtime, event, found, tables.hooks_dir(state_dir) / "notes")
+        if counter.seen_reserved:
+            # 案内済みの予約は、出力を組み立て終えてから排他の中で書く。書く前に締め切りのタイマーを止め、案内済みと
+            # 記録した出力を締め切りで捨てない（締め切りで出力が空になった呼び出しは、予約を書かずに抜ける）
+            _, out = dispatch.render(outcome, runtime, event, found, notes)
+            if out:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                counter.confirm_seen()
+    if out is None:
+        _, out = dispatch.render(outcome, runtime, event, found, notes)  # 予約が無ければ排他を解いてから組み立てる
     if outcome.limited:
         _notify_wait(state_dir, ctx, outcome.notes.get("limited_reason"))
     _record_outcome(record, outcome)
@@ -215,7 +219,6 @@ def _session_start(runtime: str, state_dir: Path) -> None:
     ident = env.Ident.of(tables.PLUGIN_ROOT)
     env.mark_root(ident)
     env.touch_used(ident)
-    _follow_relay()
     if runtime == "claude":
         _ensure_claude_settings()
 
@@ -237,21 +240,6 @@ def _ensure_claude_settings() -> None:
     try:
         settings.run_locked(settings.paths(os.environ), run, 0)
     except (settings.StatuslineError, OSError):  # noqa: NDF401 ファイル: 書けなくてもセッションの開始は止めない
-        return
-
-
-def _follow_relay() -> None:
-    """消えた中継のエントリポイントを置き直し（#4535）、中継の複製の向き先を今のプラグインへ寄せる。書けなくても hook の判定は変えない。"""
-    from ndf import identity
-    from ndf.domains.relay import install
-
-    version = identity.version_of(tables.PLUGIN_ROOT)
-    if version is None:
-        return
-    try:
-        install.restore_entries(os.environ)
-        install.follow(os.environ, tables.PLUGIN_ROOT, version)
-    except OSError:  # noqa: NDF401 ファイル: 向き先を書けなくてもセッションの開始は止めない
         return
 
 

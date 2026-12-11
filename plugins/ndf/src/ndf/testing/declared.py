@@ -48,15 +48,20 @@ def read_ndf_settings(cwd: Path) -> tuple[Path, object] | None:
         raise NdfSettingsError(path, exc) from exc
 
 
-def test_section(cwd: Path) -> dict[str, object]:
-    """設定（`.ndf/project.json`）の `test` のセクション。設定が無い・読めない・形が違えば空の辞書。"""
+def section(cwd: Path, name: str) -> dict[str, object]:
+    """設定（`.ndf/project.json`）の最上位のセクション `name`。設定が無い・読めない・形が違えば空の辞書。"""
     try:
         found = read_ndf_settings(cwd)
     except NdfSettingsError:  # 読めない設定はセクションが無いとして扱う
         return {}
     data = found[1] if found is not None else None
-    test = data.get("test") if isinstance(data, dict) else None
-    return test if isinstance(test, dict) else {}
+    held = data.get(name) if isinstance(data, dict) else None
+    return held if isinstance(held, dict) else {}
+
+
+def test_section(cwd: Path) -> dict[str, object]:
+    """設定（`.ndf/project.json`）の `test` のセクション。設定が無い・読めない・形が違えば空の辞書。"""
+    return section(cwd, "test")
 
 
 def load_suites(cwd: Path) -> list[dict[str, object]]:

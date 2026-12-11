@@ -14,7 +14,7 @@ import re
 from collections.abc import Iterable, Sequence
 from typing import Any, NamedTuple, Optional
 
-from ndf.core import issue_docs
+from ndf.core import issue_docs, tracker
 from ndf.core.plan import inputs_decide
 
 # 条件と条件一覧のハッシュ値・実行を指す値・確認対象を指す値の桁数。ほかのモジュールはここを読む
@@ -57,6 +57,8 @@ class Lookup(NamedTuple):
 
     docs: dict[int, Doc]
     missing: tuple[int, ...]
+    # 読み先を選ぶときに見つけた注意（移行で衝突して旧い形が新しい形と並んで残っていた、など）。結果の `warnings` へ入れる
+    warnings: tuple[str, ...] = ()
 
 
 class RequirementsError(Exception):
@@ -123,6 +125,17 @@ def criteria_list_digest(criteria: Sequence[Criterion]) -> str:
     return _digest("\n".join(c.digest for c in criteria))
 
 
+def _issue_of(path: str) -> Optional[int]:
+    """要求仕様書のパスの番号。新しい形（`issues/<番号>/requirements.md`）と旧い形（`issues/issue-<番号>-requirements.md`）のどちらも読む。
+
+    旧い形は `current_path` で新しい形へ対応付けてから読むので、番号を複数持つ旧い名前（移す先が決まらない）は None になる。
+    """
+    current = issue_docs.current_path(path)
+    numbers = issue_docs.dir_numbers(current)
+    named = current.rpartition("/")[2] == issue_docs.KINDS[issue_docs.REQUIREMENTS_SUFFIX]
+    return next(iter(numbers)) if named and len(numbers) == 1 else None
+
+
 def parse_doc(path: str, raw: bytes, *, source: str, commit: Optional[str], repo: str) -> Doc:
     """バイト列を UTF-8 で読み、「元の Issue」の行と受け入れ条件を確かめて `Doc` にする。
 
@@ -133,12 +146,15 @@ def parse_doc(path: str, raw: bytes, *, source: str, commit: Optional[str], repo
         text = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise RequirementsError("check_failed", f"{path} を UTF-8 で読めない: {exc}") from None
-    issue = issue_docs.requirements_issue(path)
+    issue = _issue_of(path)
     if issue is None:
         raise ValueError(f"要求仕様書のパスでない: {path!r}")
     named = issue_docs.origin_issues(text, repo)
     if issue not in named:
-        reason = f"{path} の最初の ## より前に「元の Issue: https://github.com/{repo}/issues/{issue}」の行が無い"
+        reason = (
+            f"{path} の最初の ## より前に「元の Issue: https://github.com/{repo}/issues/{issue}」の行が無い"
+            f"（Redmine のチケットなら「元の Issue: {tracker.github_ref(issue)}」）"
+        )
         raise RequirementsError("check_failed", reason, [{"kind": "origin_issue", "name": f"#{issue}", "reason": reason}])
     others = sorted(named - {issue})
     if others:

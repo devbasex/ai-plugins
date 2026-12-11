@@ -10,14 +10,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Optional
 
 from ndf import contracts
 from ndf.contracts import facts
+from ndf.core import tracker
 from ndf.core.branch_strategy import Strategy
 
-# スプリントブランチの名前の接頭辞
-SPRINT_PREFIX = "sprint/"
 # リリース方式の表（`contracts/domains/branch-flows.json`）
 FLOWS = "branch-flows"
 
@@ -40,14 +40,15 @@ def long_lived_keep(branch: Optional[str], base: Optional[str], production: Opti
     return None
 
 
-def sprint_keep(branch: Optional[str], strategy: Strategy, contained: Optional[bool], remote: str) -> Optional[str]:
+def sprint_keep(branch: Optional[str], strategy: Strategy, contained: Optional[bool], remote: str, main: Path) -> Optional[str]:
     """スプリントブランチを残す理由。消してよければ `None`。
 
     `strategy` は開始時のスナップショットか今の設定のセクション（`release_strategy` と `branches.production` を読む）。
     `contained` はブランチが `<remote>/<本番ブランチ>` に含まれるか（確かめられなければ `None`）。`remote` はリモートの
-    名前（呼ぶ側が git の接続から渡す。判断のモジュールは接続を読まない）。
+    名前（呼ぶ側が git の接続から渡す。判断のモジュールは接続を読まない）。`main` はメインディレクトリで、作業の全体のブランチかを
+    その設定で決める（`tracker.is_work_branch`。`redmine` の `<branch_prefix><番号>-` も `sprint/` と同じに残す）。
     """
-    if not branch or not branch.startswith(SPRINT_PREFIX):
+    if not branch or not tracker.is_work_branch(branch, main):
         return None
     if strategy.release_strategy not in keeps_sprint():
         return None

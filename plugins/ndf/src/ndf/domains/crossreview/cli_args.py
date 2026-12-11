@@ -52,7 +52,17 @@ _OUTPUT_RULE = (
 
 def _run_parser(add: Callable[..., argparse.ArgumentParser], tool: str) -> None:
     r = add("run")
-    r.add_argument("--pr", type=int, required=True)
+    # PR の番号か、PR を選ぶマージ先のどちらか一方だけを受ける。引数のスキーマでもどちらか一方だけを通す（`checks.spec_args`。#4716）
+    either = ("--pr", "--pr-base")
+    target = r.add_mutually_exclusive_group(required=True)
+    number = target.add_argument("--pr", type=int)
+    picked = target.add_argument(
+        "--pr-base",
+        help="--pr の代わりに渡す。head が --branch（省くと作業場所のブランチ）でこのマージ先へ出した、対象のリポジトリの開いた PR を"
+        "選ぶ。選べなければ相手役を起動せずに precondition で停止する",
+    )
+    for action in (number, picked):
+        action.ndf_one_of = either
     r.add_argument("--state-dir", help=_STATE_DIR_HELP)
     r.add_argument("--base", required=True)
     r.add_argument("--worktree")
@@ -62,6 +72,12 @@ def _run_parser(add: Callable[..., argparse.ArgumentParser], tool: str) -> None:
     r.add_argument("--max-rounds", type=int)
     r.add_argument(
         "--gate-rejections", type=int, default=0, help="その PR の承認ゲートの変更要求の回数。予備延長枠（延長ラウンドの上限）に足す"
+    )
+    r.add_argument(
+        "--round-pool",
+        help="ラウンドを数える区分の名前（半角英数字・`.`・`-`・`_` の 1〜64 文字）。通常ラウンドと延長ラウンドを指定した区分で数える。"
+        "省略時は区分名が記録されていないラウンドを数える。判定待ちのラウンドを再開するときは、そのラウンドに記録された区分で数える。"
+        "承認ゲートの変更要求の回数（--gate-rejections）は、実際に使う区分が既定の区分である場合にだけ、その予備延長枠に足す",
     )
     r.add_argument("--findings")
     r.add_argument(

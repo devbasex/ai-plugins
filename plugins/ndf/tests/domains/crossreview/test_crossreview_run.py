@@ -21,6 +21,7 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.crossreview import cli, cli_args, criteria_decide, drive, fixer, report_decide, settings, store
 from ndf.domains.crossreview import finish_decide as fin
+from ndf.domains.crossreview import rounds_decide as rd
 
 from ._judge import answer, holding, is_judge
 from ._repos import BRANCH, Repos, commit, run_cli, sh
@@ -159,7 +160,7 @@ def seat_of(spec: agents.Launch) -> str:
 
 
 # 修正担当の結果に載る指摘の id と、その指摘を作ったもの・上限 4 の最後でない通常ラウンドの記録の種類（#4850 の決定 2）
-MADE_BY, NORMAL = (("n1", "ndf"), ("r1-1", "codex")), {"kind": "normal", "last": False}
+MADE_BY, NORMAL = (("n1", "ndf"), ("r1-1", "codex")), {"kind": "normal", "last": False, "handed_given": []}
 
 
 def _run(capsys, monkeypatch, fake: Fake, wt: Path, *extra: str) -> tuple[int, dict]:
@@ -483,14 +484,15 @@ def _findings(state: dict) -> list[dict]:
 
 def _rounds_without_heads(state: dict) -> list[dict]:
     """ラウンドの記録から、コミットの時刻で変わる SHA（head・commit・pushed）と、どのテストも同じ比較基点（base。merge-base の
-    SHA）と相手役の並び（reviewers）と重点（focus）と PR の番号（pr_number）と、MVV が無いときの MVV の記録（mvv）を外す。判定役の
-    出力の名前（judge_output）は、起動ごとに変わる接尾辞だけを落とす。"""
+    SHA）とマージ先から差し引いた変更の終わり（left_out。`--base` がマージ先そのものなので空）と相手役の並び（reviewers）と重点（focus）と PR の番号（pr_number）と、
+    MVV が無いときの MVV の記録（mvv）を外す。判定役の出力の名前（judge_output）は、起動ごとに変わる接尾辞だけを落とす。"""
     out = []
     for r in state["rounds"]:
         assert re.fullmatch(r"[0-9a-f]{40}", r["base"]) and r["reviewers"] == ["codex", "kiro"] and r["focus"] == []
         assert (r["mvv"], r["mvv_checked"]) == ({"id": "absent:::", "mvv_branch": "main"}, True)
-        assert r["pr_number"] == PR
-        row = {k: v for k, v in r.items() if k not in ("head", "base", "reviewers", "focus", "mvv", "mvv_checked", "pr_number")}
+        assert r["pr_number"] == PR and r["left_out"] == ""
+        dropped = ("head", "base", "left_out", "reviewers", "focus", "mvv", "mvv_checked", "pr_number")
+        row = {k: v for k, v in r.items() if k not in dropped}
         if "fix" in row:
             row["fix"] = {k: v for k, v in row["fix"].items() if k not in ("commit", "pushed")}
         if "judge_output" in row:
@@ -530,7 +532,8 @@ def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, c
     ]
     assert state["pr"] == PR
     assert state["reviewed_sections"] == ["doc.md#セクション A", "doc.md#セクション B", "doc.md#設計"]
-    fix = {"fixed": ["r1-1", "r1-2"], "reported": 2}
+    # 修正担当の後に HEAD がラウンドの読んだ head から進んだことを確かめた結果も残す（#5120）
+    fix = {"fixed": ["r1-1", "r1-2"], "reported": 2, rd.ADVANCED: True}
     rounds = _rounds_without_heads(state)
     assert [r.pop("tests")["status"] for r in rounds] == ["none", "none"]
     # 修正のコミットを残し、前の head からの差分のラウンドは新しい指摘の出所の数を持つ（#4850 の決定 10）
@@ -540,7 +543,7 @@ def test_run_records_the_journal_process_and_summary(wt: Path, tmp_path: Path, c
         {"fix": fix, "judge_output": "round1-verify", "round": 1, "scope": "full", "verdict": drive.CHANGES_REQUIRED, **NORMAL},
         {"round": 2, "scope": "since", "verdict": fin.CONVERGED, **NORMAL},
     ]
-    made_by_reviewer = {"mvv": None, "redline": False, "by_ndf": False, "defer": None, "parked": False}
+    made_by_reviewer = {"mvv": None, "by_ndf": False, "defer": None, "parked": False}
     summary = store.read_object(fake.state_dir / drive.SUMMARY_NAME)
     assert summary.pop("tests")["status"] == "none"
     assert summary == {

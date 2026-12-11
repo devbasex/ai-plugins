@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from ndf.adapters import git
-from ndf.domains.crossreview import changes, leftover_decide, reviewed_pr, threads
+from ndf.adapters import git, git_merge
+from ndf.domains.crossreview import changes, leftover_decide, reviewed_pr, reviewing, threads
 
 from ._repos import BRANCH, Repos, commit, sh
 from .test_crossreview_run import PR, Fake, Recording, _push_to_pr, _run, _state
@@ -126,15 +127,20 @@ def test_issue_3702_unreadable_target_stops_before_any_launch(wt: Path, tmp_path
     assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], STOPPED_OUTPUTS)
 
 
+@pytest.mark.parametrize("by_commit", [False, True], ids=["follow-base", "base-commit"])
 @pytest.mark.parametrize("fetched", ["fork/repo", None], ids=["other-repo", "unknown"])
 def test_issue_3702_target_fetched_from_another_repo_stops_before_any_launch(
-    wt: Path, tmp_path: Path, capsys, monkeypatch, fetched
+    wt: Path, tmp_path: Path, capsys, monkeypatch, fetched, by_commit
 ) -> None:
-    """取得するリモートが PR のベースリポジトリと違うか確かめられなければ、担当を起動する前に precondition で止まる。"""
+    """取得するリモートが PR のベースリポジトリと違うか確かめられなければ、担当を起動する前に precondition で止まる。
+    `--base` がコミットの起動も、マージ先の先頭から MVV とラウンドテストの設定を読むので同じに止まる（#5108）。"""
     monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: fetched)
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
-    code, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
-    assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], STOPPED_OUTPUTS)
+    args = ("--base", sh(wt, "rev-parse", "HEAD").strip()) if by_commit else ("--follow-base",)
+    code, got = _run(capsys, monkeypatch, fake, wt, *args)
+    # `outputs.reviewed` は `--follow-base` の起動だけが返す
+    outputs = {k: v for k, v in STOPPED_OUTPUTS.items() if k != "reviewed"} if by_commit else STOPPED_OUTPUTS
+    assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], outputs)
 
 
 def test_issue_3702_stop_before_the_run_starts_also_returns_null_reviewed(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -153,15 +159,6 @@ def test_issue_3702_shared_output_is_invalid_and_kept(wt: Path, tmp_path: Path, 
     extra = ("--reviewed-out", str(shared), "--reviewed-pr-out", str(tmp_path / "." / "out"))
     code, got = _run(capsys, monkeypatch, fake, wt, *extra)
     assert (got["cause"]["kind"], fake.calls, shared.read_text(encoding="utf-8")) == ("invalid", [], "前の値\n")
-
-
-def test_issue_3702_target_resolved_from_the_remote_is_not_read_again(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
-    """対象のリポジトリを作業場所のリモートの URL から決めていれば、その値を取得元として使い、取得元を読み直さない。"""
-    hub.port.fetched_from = hub.port.repo_name
-    monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: pytest.fail("取得元を読み直した"))
-    fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
-    code, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
-    assert (code, got["status"]) == (0, "ok")
 
 
 def test_existing_output_not_written_by_ndf_is_kept_and_stops(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -349,4 +346,43 @@ def test_issue_4850_17_a_git_without_merge_tree_stops(repos: Repos) -> None:
     """`git merge-tree` がツリーを返さなければ（引数の誤り・git 2.38 より前）`GitError` で止める。"""
     g = git.Git.offline(repos.other)
     with pytest.raises(git.GitError, match="2.38"):
-        changes._merged_tree(g, "HEAD", "nosuch")
+        git_merge.merged_tree(g, "HEAD", "nosuch")
+
+
+def test_a_fast_forward_of_the_target_is_left_out_only_while_the_pr_is_open(repos: Repos) -> None:
+    """起点の後にコミットを足さずマージ先を fast-forward でマージした直後は、PR が開いていれば差分が空になる。開いていると
+    確かめていなければ、マージ先へ入った後の読み直しと見分けられないので `<起点>..<HEAD>` のまま（#4721 の決定 2）。"""
+    g = git.Git.offline(repos.other)
+    start = sh(repos.other, "rev-parse", "HEAD").strip()
+    head = commit(repos.other, "mine.txt", "main の変更\n", "main")
+    assert "mine.txt" in changes.merged_since(g, start, head, head).text
+    opened = changes.merged_since(g, start, head, head, opened=True)
+    assert opened.text == "" and opened.tree is not None
+
+
+@pytest.mark.parametrize(("read", "expect"), [(True, True), (False, False), (None, False)])
+def test_the_round_diff_tells_whether_the_pr_read_is_open(monkeypatch: pytest.MonkeyPatch, read: object, expect: bool) -> None:
+    seen: list[bool] = []
+    monkeypatch.setattr(changes, "merged_since", lambda _g, _base, _head, _target, opened, end: seen.append((opened, end)))
+    pr = None if read is None else threads.ReadPr("o/r#9", "feat/x", "h0", "o/r", bool(read))
+    # HEAD がマージ先の祖先（fast-forward の直後）。差し引く変更の終わりは、ラウンドの記録と同じ値を渡す（PR 5577 の r5-4）
+    run = SimpleNamespace(g=None, cfg=SimpleNamespace(target_commit=None, base_commit="b"), merge_bases={"h": "h"}, read_pr=pr)
+    reviewing.merged_diff(run, "s", "h")
+    assert seen == [(expect, "h" if expect else "")] and run.merge_bases["left-out:s..h"] == seen[0][1]
+
+
+@pytest.mark.parametrize("merge_base", ["h", "m"])
+def test_the_merge_base_with_the_target_is_asked_once_per_head(merge_base: str) -> None:
+    """PR 5577 の r2-3・r3-1: マージ先との merge-base は、記録・再利用の確かめ・ラウンドの差分で共有し、head ごとに 1 回だけ求める。"""
+    asked: list[tuple[str, str]] = []
+    g = SimpleNamespace(merge_base=lambda a, b: asked.append((a, b)) or merge_base)
+    run = SimpleNamespace(g=g, cfg=SimpleNamespace(target_commit="t", base_commit="b"), merge_bases={})
+    assert reviewing.target_base(run, "h") == merge_base and reviewing.target_base(run, "h") == merge_base
+    assert asked == [("t", "h")]
+
+
+def test_the_left_out_end_recorded_with_the_same_base_is_not_asked_again() -> None:
+    """PR 5577 の r6-5: 同じ比較基点で今の merge-base を終わりに記録したラウンドがあれば、祖先の確かめを打たない。"""
+    g = SimpleNamespace(merge_base=lambda a, b: "m", is_ancestor=lambda a, b: pytest.fail("祖先の確かめを打った"))
+    run = SimpleNamespace(g=g, cfg=SimpleNamespace(target_commit="t", base_commit="b"), merge_bases={}, read_pr=None)
+    assert reviewing.left_out(run, "b1", "h", [{"base": "b1", "left_out": "m"}]) == "m"

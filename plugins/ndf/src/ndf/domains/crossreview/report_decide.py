@@ -34,12 +34,10 @@ MVV = mvv_decide.REVIEW_ITEM
 # 重さを、修正担当へ渡す重さに固定したか（`Value`・`Vision`・`Mission` に反する指摘）と、固定する前の重さ
 PINNED = "mvv_pinned"
 UNPINNED = "unpinned_severity"
-# 相手役が挙げた、必ず人の承認が要る操作の番号（`P1`・`C7`）
-REDLINE_ITEMS = mvv_decide.REVIEW_REDLINE_ITEMS
-# 上の 4 つを決めたときの MVV の識別子
+# 上の 3 つを決めたときの MVV の識別子
 JUDGED = mvv_decide.REVIEW_JUDGED
-# 上の 5 つの欄
-MARKS = (MVV, PINNED, REDLINE_ITEMS, JUDGED, UNPINNED)
+# 上の 4 つの欄
+MARKS = (MVV, PINNED, JUDGED, UNPINNED)
 # NDF が機械で確かめて作った指摘の `by`
 BY_NDF = mvv_decide.BY_NDF
 # 状態ファイルのキー（書いた記録のコメントの URL。次からは同じコメントを書き換える）
@@ -132,8 +130,6 @@ OUTCOME_LABEL = {fin.FIXED: "直した", fin.SKIPPED: "見送った", fin.UNRESO
 LIGHT_LABEL = "軽い（直さずに残した）"
 # 判定役の確認で下げた指摘の理由の欄（判定役が書いた文は公開せず、状態ファイルの `check` で読む。#4363）
 LOWERED_REASON = "判定役の確認で成り立たないと分かった"
-# 必ず人の承認が要る操作に当たる指摘の表示（修正担当へ渡さない。#4076）
-REDLINE_LABEL = "人の承認を待つ（直さずに残した）"
 
 
 # 一覧の文字列の中で JSON の文字の escape にする文字。公開の検査（`publish.scrub`）の形（URL の資格情報・認証ヘッダー・
@@ -152,7 +148,7 @@ def _same(texts: Sequence[str]) -> Sequence[str]:
 def mvv_outputs(rows: Sequence[Mapping[str, Any]], snapshot: Snapshot, head: str, clean: Cleaner = _same) -> dict[str, Any]:
     """結果 JSON の `outputs.mvv`: MVV `snapshot` で判定した指摘の一覧。`head` はレビューしたコミット。
 
-    見送りの理由・必ず人の承認が要る操作の指摘の本文・根拠の記述の誤りのパスと引いた項目は、`clean` に 1 回で通して出す。
+    見送りの理由・根拠の記述の誤りのパスと引いた項目は、`clean` に 1 回で通して出す。
     同じ 1 回に、記録だけに書く通常の指摘の見送りの理由も通す（`clean` が `publish.Once` なら、記録の側は照会し直さない）。
     """
     # 記録（`mvv.record_review`）だけに書く通常の指摘の自由記述も同じ 1 回で伏せ、公開範囲の照会を 1 回にまとめる
@@ -163,15 +159,13 @@ def mvv_outputs(rows: Sequence[Mapping[str, Any]], snapshot: Snapshot, head: str
     texts += [t for row in cited for t in (row.get("path"), *store.list_of(row, "unknown")) if isinstance(t, str)]
     shown: dict[Any, str] = dict(zip(texts, clean(texts), strict=True)) if texts else {}
     out: dict[str, Any] = {"version": snapshot.version, "sha256": snapshot.sha256, "head": head}
-    out |= {"findings": [], "citations": [], "redlines": [], "disputed": []}
+    out |= {"findings": [], "citations": [], "disputed": []}
     for f in found:
         ident = {"id": f.row["id"], "item": f.item}
         if f.item is None:
             place = {"path": shown.get(f.row.get("path")), "line": f.row.get("line"), "cited": shown.get(f.row.get("cited"))}
             unknown = [shown[t] for t in store.list_of(f.row, "unknown")]
             out["citations"].append({"id": f.row["id"], **place, "unknown": unknown, "outcome": f.outcome})
-        elif f.outcome == fin.REDLINE:
-            out["redlines"].append({**ident, "text": shown[f.row["text"]]})
         elif f.outcome == fin.SKIPPED:
             out["disputed"].append({**ident, "reason": shown.get(f.row.get("reason"))})
         else:
@@ -307,7 +301,8 @@ def _left_label(f: Mapping[str, Any], repo: Optional[str]) -> str:
     """直さずに残した指摘の終わり方（起票の URL か、記録のみ）。プロジェクト MVV に反する指摘は、その項目を添える。"""
     url = _own_issue(f.get(leftover_decide.Filed.URL), repo)
     # `#番号` で出す。完全な URL は、所有者名が手元のアカウント名と同じだと伏せ字で開けなくなる
-    label = f"直さずに残した（起票: #{url.rsplit('/', 1)[-1]}）" if url else "直さずに残した（記録のみ）"
+    ref = url if url and "#" in url else f"#{url.rsplit('/', 1)[-1]}" if url else None  # Redmine の参照は `redmine#<番号>` のまま
+    label = f"直さずに残した（起票: {ref}）" if ref else "直さずに残した（記録のみ）"
     item = f.get(MVV)
     return f"{label}・MVV の {item} に反する" if item else label
 
@@ -318,8 +313,8 @@ def _finding_rows(findings: Sequence[Mapping[str, Any]], repo: Optional[str] = N
     for f in findings:
         outcome = f.get("outcome")
         shown = OUTCOME_LABEL[outcome] if outcome in OUTCOME_LABEL else outcome
-        if outcome == fin.UNRESOLVED and (f.get(fin.REDLINE) or _light(f)):
-            shown = REDLINE_LABEL if f.get(fin.REDLINE) else LIGHT_LABEL
+        if outcome == fin.UNRESOLVED and _light(f):
+            shown = LIGHT_LABEL
         elif outcome == fin.UNRESOLVED and f.get(leftover_decide.PARKED):
             shown = _left_label(f, repo)
         severity, reason = _cell(criteria_decide.severity_of(f.get("severity"))), f.get("reason")
@@ -335,20 +330,19 @@ def _finding_rows(findings: Sequence[Mapping[str, Any]], repo: Optional[str] = N
 
 def _count_summary(findings: Sequence[Mapping[str, Any]]) -> str:
     """記録のコメントの件数の要約（指摘の総数と終わり方ごとの内訳）。"""
-    waiting = sum(1 for f in findings if f.get("outcome") == fin.UNRESOLVED and f.get(fin.REDLINE))
-    rest = [f for f in findings if f.get("outcome") != fin.UNRESOLVED or not f.get(fin.REDLINE)]
     counts = {
-        key: sum(1 for f in rest if f.get("outcome") == key and (key != fin.UNRESOLVED or not (_light(f) or f.get(leftover_decide.PARKED))))
+        key: sum(
+            1 for f in findings if f.get("outcome") == key and (key != fin.UNRESOLVED or not (_light(f) or f.get(leftover_decide.PARKED)))
+        )
         for key in OUTCOME_LABEL
     }
-    parked = sum(1 for f in rest if f.get("outcome") == fin.UNRESOLVED and f.get(leftover_decide.PARKED) and not _light(f))
-    light = sum(1 for f in rest if f.get("outcome") == fin.UNRESOLVED and _light(f))
+    parked = sum(1 for f in findings if f.get("outcome") == fin.UNRESOLVED and f.get(leftover_decide.PARKED) and not _light(f))
+    light = sum(1 for f in findings if f.get("outcome") == fin.UNRESOLVED and _light(f))
     return (
         f"指摘 {len(findings)}"
         f"（直した {counts[fin.FIXED]}・見送った {counts[fin.SKIPPED]}・未解決 {counts[fin.UNRESOLVED]}"
         + (f"・直さずに残した {parked}" if parked else "")
         + (f"・軽い {light}" if light else "")
-        + (f"・人の承認を待つ {waiting}" if waiting else "")
         + "）"
     )
 
@@ -412,9 +406,7 @@ def _listed_findings(data: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     return [
         f
         for f in store.list_of(data, store.FINDINGS)
-        if isinstance(f, Mapping)
-        and f.get("outcome") == fin.UNRESOLVED
-        and not (_light(f) and not f.get(fin.REDLINE) and f.get("by") != BY_NDF)
+        if isinstance(f, Mapping) and f.get("outcome") == fin.UNRESOLVED and not (_light(f) and f.get("by") != BY_NDF)
     ]
 
 
@@ -428,7 +420,7 @@ def _loose_urls(data: Mapping[str, Any]) -> list[str]:
 
 
 def open_block(data: Mapping[str, Any], clean: Cleaner = _same) -> str:
-    """未解決の重い指摘と、重さによらず載せる指摘（必ず人の承認が要る操作に当たるもの・NDF が機械で確かめて作ったもの）の一覧を
+    """未解決の重い指摘と、重さによらず載せる指摘（NDF が機械で確かめて作ったもの）の一覧を
     HTML のコメントに埋めた行（次の実行が `open_items` で読む）。`thread` はスレッドの最初のコメントの id（スレッドが無ければ null）。自由記述の値は JSON にする前に `clean`（書き先に応じた伏せ字。値の並びを
     1 回で受けて同じ順に返す）へ値ごとに通し（保護の種類は許可した値だけなので通さない）、JSON にした後の本文全体の伏せ字が一覧の構造を壊さない形に escape する
     （PR 3944 の r6-4）。引き継いだ起票の URL のうち指摘の項目に無いものは、URL だけの項目で足す（その指摘が出ない実行を

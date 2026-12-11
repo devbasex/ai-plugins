@@ -37,9 +37,7 @@ FOLLOW = {"verdict": "follow", "reasons": ["Value 1 に沿う"], "boundary": [],
 # #2213: 承認ゲートの証跡と、本番・マージへ進める認可の経路を変える設計
 DESIGN_2213 = {
     "body": "承認ゲートの後と止まった後を、キューと待ちだけで流す設計",
-    "files": [
-        {"filename": "issues/issue-1426-design.md", "status": "added", "patch": "+承認ゲートの記録を書かずにマージへ進める経路を足す"}
-    ],
+    "files": [{"filename": "issues/1426/design.md", "status": "added", "patch": "+承認ゲートの記録を書かずにマージへ進める経路を足す"}],
     "verdict": {
         "verdict": "follow",
         "reasons": ["Value 3 に沿う"],
@@ -50,7 +48,7 @@ DESIGN_2213 = {
 # #2704: 耐久の記録を退避し 30 日で削除する設計
 DESIGN_2704 = {
     "body": "耐久ワークフローや耐久の記録を失っても、計画のジャーナルから start 1 回で続ける設計",
-    "files": [{"filename": "issues/issue-2647-design.md", "status": "added", "patch": "+耐久の記録を退避し、30 日で削除する"}],
+    "files": [{"filename": "issues/2647/design.md", "status": "added", "patch": "+耐久の記録を退避し、30 日で削除する"}],
     "verdict": {
         "verdict": "follow",
         "reasons": ["Value 6 に沿う"],

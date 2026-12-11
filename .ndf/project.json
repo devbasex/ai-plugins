@@ -7,6 +7,20 @@
     },
     "suites": [
       {
+        "name": "pytest-ndf",
+        "runner": "pytest",
+        "command": "uv run --frozen --project plugins/ndf pytest -c plugins/ndf/pyproject.toml --rootdir plugins/ndf plugins/ndf/tests -q -n 4 -o junit_family=xunit1 --junitxml=.ndf/tmp/junit-ndf.xml",
+        "scope_command": "uv run --frozen --project plugins/ndf pytest -c plugins/ndf/pyproject.toml --rootdir plugins/ndf {paths} -q -n 4 -o junit_family=xunit1 --junitxml=.ndf/tmp/junit-ndf.xml",
+        "junit": ".ndf/tmp/junit-ndf.xml",
+        "needs": [],
+        "paths": [
+          "plugins/ndf"
+        ],
+        "ci_jobs": [
+          ".github/workflows/pytest.yml"
+        ]
+      },
+      {
         "name": "pytest",
         "runner": "pytest",
         "command": "uv run --frozen --project . --all-extras pytest . -q -n 4 -o junit_family=xunit1 --junitxml=.ndf/tmp/junit.xml",
@@ -236,6 +250,16 @@
         ],
         "tests": [
           "scripts/tests/test_doc_line_limit.py"
+        ]
+      },
+      {
+        "paths": [
+          "issues/README.md",
+          "issues/issue-159-telemetry.md"
+        ],
+        "tests": [
+          "plugins/ndf/tests/domains/records/test_issues_cmd.py",
+          "plugins/ndf/tests/domains/records/test_issues_decide.py"
         ]
       },
       {
@@ -480,7 +504,7 @@
     ]
   },
   "budget": {
-    "ci_jobs": 40,
+    "ci_jobs": 41,
     "unused_deps": 4,
     "replaceable": 25,
     "dep_modules": {
@@ -497,6 +521,14 @@
       "rebuild": [
         "scripts/launch-document-rebuild.sh"
       ]
-    }
+    },
+    "merge_files": [
+      "plugins/ndf/docs/contracts/commands.md",
+      "plugins/ndf/skills/development-workflow/references/parallel.md",
+      "docs/glossary.md",
+      "docs/glossary/*",
+      "plugins/ndf/src/ndf/checks/children.json",
+      "plugins/ndf/src/ndf/checks/ratchet.json"
+    ]
   }
 }

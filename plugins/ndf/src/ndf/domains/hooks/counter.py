@@ -22,6 +22,7 @@ from ndf.domains.relay import signals
 
 SESSION_RE = re.compile(r"^[A-Za-z0-9-]{1,128}$")
 MODEL_WAIT = "model_wait"  # 軽いモデルが待ちと判じたフラグのキー（`_fresh` には足さない）
+LANE_WAITED = "lane_waited"  # レーンの待ちの報告を通したマーカーのキー。値は待ちのキー（`_fresh` には足さない。#5350 の決定 7）
 
 
 def _fresh() -> dict[str, Any]:
@@ -35,6 +36,8 @@ class Counter:
         self.path = path
         self.data = data
         self._fd = fd
+        # `mark_seen` の予約（`confirm_seen` で書く）
+        self._pending: list[tuple[str, list[str], int]] = []
 
     @property
     def usable(self) -> bool:
@@ -71,9 +74,15 @@ class Counter:
         if self._fd is None:
             return
         try:
-            os.lseek(self._fd, 0, os.SEEK_SET)
-            os.ftruncate(self._fd, 0)
-            os.write(self._fd, json.dumps(self.data, ensure_ascii=False).encode("utf-8"))
+            # 書く中身を先に作る。作れない値（UTF-8 で表せない字など）があれば、今のファイルを切り詰めずに残す
+            payload = json.dumps(self.data, ensure_ascii=False).encode("utf-8")
+        except (TypeError, ValueError):  # 書けない状態は捨て、前の状態を残す
+            payload = None
+        try:
+            if payload is not None:
+                os.lseek(self._fd, 0, os.SEEK_SET)
+                os.ftruncate(self._fd, 0)
+                os.write(self._fd, payload)
         finally:
             fcntl.flock(self._fd, fcntl.LOCK_UN)
             os.close(self._fd)
@@ -108,6 +117,16 @@ class Counter:
         """今の入力で軽いモデルが待ちと判じたか。フラグが無い・数えない数え手は偽。"""
         return self.usable and self.data.get(MODEL_WAIT) is True
 
+    def mark_lane_wait(self, key: str) -> None:
+        """レーンの待ちの報告でターンを終えたマーカーを、待ちのキー（`tool_use_id`）で置く。数えない数え手は何もしない。"""
+        if self.usable:
+            self.data[LANE_WAITED] = key
+
+    def lane_waited(self) -> Optional[str]:
+        """マーカーの待ちのキー。マーカーが無い・数えない数え手は None。"""
+        value = self.data.get(LANE_WAITED) if self.usable else None
+        return value if isinstance(value, str) else None
+
     def allow_deny(self, key: str) -> bool:
         """同じ拒否のキーの回数が上限の手前なら 1 つ数えて真。数えない数え手は偽（案内へ下げる）。"""
         denies = self.data["denies"]
@@ -123,6 +142,40 @@ class Counter:
         counts = self.data["counts"]
         counts[key] = counts.get(key, 0) + 1  # noqa: NDF502 ファイル: 初めてのキーは 0 回
         return counts[key]
+
+    def seen(self, key: str, item: str) -> bool:
+        """`seen[key]` に `item` があるか。数えない数え手は偽（覚えられないので毎回知らせる）。"""
+        found = self.data.get("seen")
+        items = found.get(key) if isinstance(found, dict) else None
+        return self.usable and isinstance(items, list) and item in items
+
+    def mark_seen(self, key: str, items: list[str], keep: int) -> None:
+        """`seen[key]` へ `items` を足す予約をする。`confirm_seen` を呼ぶまで状態へ書かない。
+
+        hook の出力を組み立て終えてから確定する（締め切りで出力が空になった呼び出しの案内を、案内済みにしない）。
+        `item` は突き合わせ用の識別子にし、パスなどを平文で置かない。
+        """
+        if self.usable and items:
+            self._pending.append((key, list(items), keep))
+
+    @property
+    def seen_reserved(self) -> bool:
+        """`mark_seen` の予約があり、`confirm_seen` で書くものがあるか。"""
+        return bool(self._pending)
+
+    def confirm_seen(self) -> None:
+        """予約した `seen` を書く。新しい順に `keep` 件だけ残す。利用者の入力で数え直さず、セッションの間は覚える。
+
+        `seen` は `_fresh` に足さない（`memo` と同じ理由）。
+        """
+        for key, items, keep in self._pending:
+            found = self.data.get("seen")
+            if not isinstance(found, dict):
+                found = self.data["seen"] = {}
+            old = found.get(key)
+            kept = [x for x in (old if isinstance(old, list) else []) if x not in items]
+            found[key] = [*kept, *items][-keep:]
+        self._pending = []
 
     def remember(self, key: str, item: str, value: dict, keep: int) -> None:
         """`memo[key]` に今の入力の番号を添えて `item` の値を置く。入力の替わった値と、`keep` を超えた古い値を消す。
@@ -157,7 +210,10 @@ class Counter:
         return value
 
     def reset(self, source: str = "human") -> str:
-        """入力を受けた。中継のマーカーがあるか中継の入力ならマーカーを消すだけ。人の入力なら数え直す。消したほうを返す。"""
+        """入力を受けた。中継のマーカーがあるか中継の入力ならマーカーを消すだけ。人の入力なら数え直す。消したほうを返す。
+
+        レーンの待ちのマーカーはどちらの入力でも消す（入力の後の回答を同じ待ちの 2 回目と数えない。#5350 の決定 7）。"""
+        self.data.pop(LANE_WAITED, None)
         if source == "relay" or self.data["relay_mark"]:
             self.data["relay_mark"] = False
             return "relay"

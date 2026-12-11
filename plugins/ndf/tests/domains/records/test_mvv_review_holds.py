@@ -44,10 +44,6 @@ def _deferred(n: int, defer: Any = "needs_user", **extra: Any) -> dict[str, Any]
     return _row("deferred", n, reason=f"理由 {n}", **({} if defer is None else {"defer": defer}), **extra)
 
 
-def _redline(n: int, item: str = "P1・C7", **extra: Any) -> dict[str, Any]:
-    return _row("redline", n, item=item, text=f"本文 {n}", **extra)
-
-
 def _unnamed(row: dict[str, Any]) -> dict[str, Any]:
     """`github_repo` の無い（どのリポジトリの記録か分からない）行。"""
     return {k: v for k, v in row.items() if k != "github_repo"}
@@ -56,14 +52,7 @@ def _unnamed(row: dict[str, Any]) -> dict[str, Any]:
 OTHER_SHA = {"sha256": "b" * 64}
 # （記録の行, 読めない行の数, 返す保留）
 HOLDS = {
-    # 設計の例: 直っていないレッドラインが、前の見送りより優先される
-    "redline-over-deferred": ([_deferred(1), _deferred(2, "filed"), _redline(3)], 0, ["PR #5 の P1・C7（redline）: 本文 3"]),
     "needs-user-kept-past-filed": ([_deferred(1), _deferred(2, "filed")], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
-    "redline-fixed": ([_redline(1), _row("fixed", 2)], 0, []),
-    "redline-fixed-again": ([_redline(1), _row("fixed", 2), _redline(3, "P1")], 0, ["PR #5 の P1・C7（redline）: 本文 3"]),
-    "redline-fixed-under-another-mvv": ([_redline(1), _row("fixed", 2, mvv_version=9, **OTHER_SHA)], 0, []),
-    "redline-items-joined": ([_redline(1, "P1"), _redline(2, "P1・C7")], 0, ["PR #5 の P1・C7（redline）: 本文 2"]),
-    "redline-withheld": ([_redline(1, withheld=True)], 0, [f"PR #5 の P1・C7（redline）: {HIDDEN}"]),
     "filed-and-not-applicable": ([_deferred(1, "filed"), _deferred(2, "not_applicable", key="l")], 0, []),
     "no-defer": ([_deferred(1, None)], 0, ["PR #5 の Value 1（deferred・区分なし）: 理由 1"]),
     "unknown-defer": ([_deferred(1, "later")], 0, ["PR #5 の Value 1（deferred・later）: 理由 1"]),
@@ -76,22 +65,31 @@ HOLDS = {
     "older-fixed-appended-later": ([_deferred(2), _row("fixed", 1)], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 2"]),
     "withheld-last": ([_deferred(1, "filed"), _row("fixed", 2, withheld=True)], 0, ["PR #5 の Value 1（記録の自由記述が未完了）"]),
     "withheld-of-another-sha": ([_row("fixed", 1, withheld=True, **OTHER_SHA)], 0, []),
-    "other-repo-and-pr": ([_redline(1, repo="/other"), _redline(2, pr=PR + 1)], 0, []),
+    "other-repo-and-pr": ([_deferred(1, repo="/other"), _deferred(2, pr=PR + 1)], 0, []),
     # head A の見送りの後に、head B で別のキーを直しただけでは外れない
     "other-key-fixed": ([_deferred(1), _row("fixed", 2, key="l", head="b" * 40)], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
-    "other-github-repo": ([_redline(1, github_repo="o/other")], 0, []),
+    "other-github-repo": ([_deferred(1, github_repo="o/other")], 0, []),
     "unnamed-deferral-kept": ([_unnamed(_deferred(1))], 0, [UNNAMED + "Value 1（deferred・needs_user）: 理由 1"]),
-    "unnamed-fix-clears-nothing": ([_unnamed(_redline(1)), _unnamed(_row("fixed", 2))], 0, [UNNAMED + "P1・C7（redline）: 本文 1"]),
+    "unnamed-fix-clears-nothing": (
+        [_unnamed(_deferred(1)), _unnamed(_row("fixed", 2))],
+        0,
+        [UNNAMED + "Value 1（deferred・needs_user）: 理由 1"],
+    ),
     "named-fix-keeps-unnamed": ([_unnamed(_deferred(1)), _row("fixed", 2)], 0, [UNNAMED + "Value 1（deferred・needs_user）: 理由 1"]),
     "unnamed-fix-keeps-named": ([_deferred(1), _unnamed(_row("fixed", 2))], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
+    # 旧版が書いた redline の行は、伏せた行でも保留にせず、見送りの保留を解きもしない
+    "legacy-redline-withheld": ([_row("redline", 1, item="P1", withheld=True)], 0, []),
+    "legacy-redline-after-deferral": (
+        [_deferred(1), _row("redline", 2, withheld=True)],
+        0,
+        ["PR #5 の Value 1（deferred・needs_user）: 理由 1"],
+    ),
     "broken-rows": ([], 2, ["mvv-validation.jsonl に読めない行が 2 件ある"]),
 }
 
 
 @pytest.mark.parametrize(("rows", "broken", "expected"), HOLDS.values(), ids=HOLDS.keys())
-def test_review_holds_keep_only_unfixed_redlines_and_deferrals_that_need_the_user(
-    rows: list[dict[str, Any]], broken: int, expected: list[str]
-) -> None:
+def test_review_holds_keep_only_deferrals_that_need_the_user(rows: list[dict[str, Any]], broken: int, expected: list[str]) -> None:
     assert md.review_holds(rows, broken, ("/m", "O/R"), [PR], MVV, hidden=HIDDEN) == expected
 
 
@@ -126,9 +124,10 @@ def _unreadable(kind: str) -> Callable[[], None]:
 
 # （記録の用意, skip, 保留の件数, why に記録に書けない理由があるか）
 GATES = {
-    "redline": (lambda: _write([_redline(1)]), False, 1, False),
-    "redline-fixed": (lambda: _write([_redline(1), _row("fixed", 2)]), True, 0, False),
+    "needs-user-fixed": (lambda: _write([_deferred(1), _row("fixed", 2)]), True, 0, False),
     "filed": (lambda: _write([_deferred(1, "filed")]), True, 0, False),
+    # 旧版が書いた outcome: redline の行は読める行として受け、保留にしない（読めない行の保留を残し続けない）
+    "legacy-redline": (lambda: _write([_row("redline", 1, item="P1", text="本文")]), True, 0, False),
     "needs-user": (lambda: _write([_deferred(1)]), False, 1, False),
     # 読めない記録は保留の 1 件にし、判定は再利用せずに LLM で打つ。ディレクトリと壊れたシンボリックリンクは判定の行の追記もできない
     # （判定の記録は 0600 の追記でリンクをたどらない）
@@ -157,7 +156,7 @@ def _no_git(self: Any, *args: Any, **kw: Any) -> str:
 def test_fast_design_gate_is_not_skipped_while_the_review_holds_remain(
     fake_git: Path, prepare: Callable[[], None], skip: bool, held: int, unwritten: bool
 ) -> None:
-    # 受け入れ条件 4: 直っていないレッドライン・利用者の判断が要る見送り・読めない記録は、fast でも「従う」の判定で省かない。
+    # 受け入れ条件 4: 利用者の判断が要る見送り・読めない記録は、fast でも「従う」の判定で省かない。
     # 承認ゲートの直前の判定と同じ手順 (5)・(7)・(8)（記録を読む・判定を記録する・省くかを決める）を、git を起動せずに通す
     RepoKey.value = mvv.repo_key(fake_git)
     prepare()
@@ -244,6 +243,6 @@ def test_records_are_read_once_and_a_broken_row_stops_the_reuse(repo: Path, monk
 def test_release_gate_does_not_read_the_holds(repo: Path) -> None:
     # 決定 3: リリース承認ゲートは #4105 まで保留を読まず（null）、fast でも省かない
     RepoKey.value = mvv.repo_key(repo)
-    _write([_redline(1)])
+    _write([_deferred(1)])
     out = mvv_gate.gate(repo, "release", _inputs(pr=PR), _hub(PR, DOCS), Ask(FOLLOW))
     assert (out["skip"], out["holds"], out["why"]) == (False, None, [mvv_gate.RELEASE_KEPT])

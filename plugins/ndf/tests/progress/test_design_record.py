@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timezone
 
 import git_sandbox
@@ -12,7 +13,7 @@ from ndf.adapters.git import Git
 from ndf.core.plan import units_decide as ud
 from ndf.core.plan import units_files as uf
 from ndf.progress import design_record as dr
-from ndf.progress import model, run_view, stages
+from ndf.progress import command, definition, folding, model, run, run_view, stages
 
 LIMITS = ud.Limits(target=400, max=1000)
 REVIEWED = {"repo": "o/r", "pr": 12, "head": "a" * 40, "base": "main"}
@@ -178,7 +179,7 @@ def _put(root, name: str, content) -> None:
 
 
 def _design(root, *rows: str) -> None:
-    _put(root, "issue-7-8-9-design.md", "\n".join(["## 設計の結果", "", "| 課題 | 扱い | 統合先 |", "| --- | --- | --- |", *rows, ""]))
+    _put(root, "7-8-9/design.md", "\n".join(["## 設計の結果", "", "| 課題 | 扱い | 統合先 |", "| --- | --- | --- |", *rows, ""]))
 
 
 def _commit(root) -> str:
@@ -196,8 +197,8 @@ def work(tmp_path):
     root = tmp_path / "repo"
     root.mkdir()
     git_sandbox.sh(root, "init", "-q", identity=True)
-    _put(root, "issue-7-plan.units.json", _unit_doc(7))
-    _put(root, "issue-8-plan.units.json", _unit_doc(8))
+    _put(root, "7/plan.units.json", _unit_doc(7))
+    _put(root, "8/plan.units.json", _unit_doc(8))
     _design(root, "| #7 | 実装する | — |")
     _commit(root)
     return root
@@ -220,15 +221,15 @@ def _mismatches(root, record, context=CONTEXT) -> list[str]:
 
 def test_mismatches_ignores_actual_lines_only(work):
     record = _record(work)
-    _put(work, "issue-7-plan.units.json", _unit_doc(7, actual_lines=33))
+    _put(work, "7/plan.units.json", _unit_doc(7, actual_lines=33))
     _commit(work)
 
     compared = dr.mismatches(record, uf.Tree(work, "HEAD"), CONTEXT)
     assert compared.differences == []
     # 比較が読んで解析した対象。単位のファイルは今の中身（実際の行数を含む）を持つ
     files = (
-        ud.parse(_unit_doc(7, actual_lines=33), "issues/issue-7-plan.units.json"),
-        ud.parse(_unit_doc(8), "issues/issue-8-plan.units.json"),
+        ud.parse(_unit_doc(7, actual_lines=33), "issues/7/plan.units.json"),
+        ud.parse(_unit_doc(8), "issues/8/plan.units.json"),
     )
     handled = {n: ("実装する", None) for n in CONTEXT["issues"]}
     assert compared.targets is not None
@@ -238,10 +239,10 @@ def test_mismatches_ignores_actual_lines_only(work):
 @pytest.mark.parametrize(
     ("change", "context", "word"),
     [
-        (lambda r: _put(r, "issue-7-plan.units.json", _unit_doc(7, lines=11)), CONTEXT, "issue-7-plan.units.json"),
-        (lambda r: (r / "issues" / "issue-7-plan.units.json").unlink(), CONTEXT, "issue-7-plan.units.json"),
-        (lambda r: _put(r, "issue-9-plan.units.json", _unit_doc(9)), CONTEXT, "issue-9-plan.units.json"),
-        (lambda r: _put(r, "issue-7-plan.units.json", "壊れた"), CONTEXT, "issue-7-plan.units.json"),
+        (lambda r: _put(r, "7/plan.units.json", _unit_doc(7, lines=11)), CONTEXT, "7/plan.units.json"),
+        (lambda r: (r / "issues" / "7/plan.units.json").unlink(), CONTEXT, "7/plan.units.json"),
+        (lambda r: _put(r, "9/plan.units.json", _unit_doc(9)), CONTEXT, "9/plan.units.json"),
+        (lambda r: _put(r, "7/plan.units.json", "壊れた"), CONTEXT, "7/plan.units.json"),
         (lambda r: _design(r, "| #7 | 閉じる | — |"), CONTEXT, "扱い"),
         (lambda r: None, {**CONTEXT, "issues": [7, 8, 9, 10]}, "課題"),
         (lambda r: None, {**CONTEXT, "plan_omitted": []}, "省いた"),
@@ -266,6 +267,42 @@ def test_mismatches_reports_a_record_head_that_cannot_be_fetched(work):
     assert len(found) == 1 and "f" * 40 in found[0]
 
 
+def _approved_before_migration(root) -> dict:
+    """旧い形（`issues/issue-<番号>-<名前>`）で承認し、その後に新しい形へ移した作業場所の記録（#5449）。"""
+    moves = {
+        "7/plan.units.json": "issue-7-plan.units.json",
+        "8/plan.units.json": "issue-8-plan.units.json",
+        "7-8-9/design.md": "issue-7-8-9-design.md",
+    }
+    record = _record(root)
+    for new, old in moves.items():
+        git_sandbox.sh(root, "mv", f"issues/{new}", f"issues/{old}", identity=True)
+    record["review"]["head"] = _commit(root)
+    for new, old in moves.items():
+        git_sandbox.sh(root, "mv", f"issues/{old}", f"issues/{new}", identity=True)
+    _commit(root)
+    return record
+
+
+def test_mismatches_maps_the_legacy_files_of_the_approval_to_the_migrated_paths(work):
+    record = _approved_before_migration(work)
+
+    compared = dr.mismatches(record, uf.Tree(work, "HEAD"), CONTEXT)
+
+    assert compared.differences == []
+    assert compared.targets is not None
+
+
+def test_mismatches_still_names_a_content_change_across_the_migration(work):
+    record = _approved_before_migration(work)
+    _put(work, "7/plan.units.json", _unit_doc(7, lines=11))
+    _commit(work)
+
+    found = _mismatches(work, record)
+
+    assert len(found) == 1 and found[0].startswith("issues/7/plan.units.json: ") and "中身が違う" in found[0]
+
+
 def _files(root, record) -> list[ud.UnitFile]:
     tree = uf.Tree(root, record["review"]["head"])
     return [uf.load(tree, path) for path in sorted(uf.find_paths(tree, record["targets"]["issues"]).values())]
@@ -285,11 +322,11 @@ def test_without_narrows_the_record_so_that_it_still_matches(work, drop, left):
 
 
 def test_narrowed_record_matches_while_stale_files_of_an_omitted_issue_remain(tmp_path, monkeypatch):
-    _put(tmp_path, "issue-7-plan.units.json", _unit_doc(7))
-    _put(tmp_path, "issue-8-plan.units.json", _unit_doc(8))
+    _put(tmp_path, "7/plan.units.json", _unit_doc(7))
+    _put(tmp_path, "8/plan.units.json", _unit_doc(8))
     # 実装計画を省いた #9 に、承認の記録に載らない古い単位のファイルが残っている（壊れていて、2 つある）
-    _put(tmp_path, "issue-9-plan.units.json", "壊れた")
-    _put(tmp_path, "issue-9-10-plan.units.json", "壊れた")
+    _put(tmp_path, "9/plan.units.json", "壊れた")
+    _put(tmp_path, "9-10/plan.units.json", "壊れた")
     tree = uf.Tree(tmp_path)
     report = uf.check(tree, CONTEXT["issues"], CONTEXT["plan_omitted"], LIMITS, {7: 0, 8: 0, 9: 0}, docs=False)
     record = _built(report, "a" * 40, CONTEXT)
@@ -306,9 +343,9 @@ def test_narrowed_record_matches_while_stale_files_of_an_omitted_issue_remain(tm
 def test_without_refuses_to_split_a_file_of_two_issues(work):
     doc = _unit_doc(7)
     both = {**doc, "issues": [7, 8], "tasks": [{**doc["tasks"][0], "issue": 7}]}
-    (work / "issues" / "issue-7-plan.units.json").unlink()
-    (work / "issues" / "issue-8-plan.units.json").unlink()
-    _put(work, "issue-7-8-plan.units.json", both)
+    (work / "issues" / "7/plan.units.json").unlink()
+    (work / "issues" / "8/plan.units.json").unlink()
+    _put(work, "7-8/plan.units.json", both)
     _commit(work)
     record = _record(work)
 
@@ -319,7 +356,7 @@ def test_without_refuses_to_split_a_file_of_two_issues(work):
 
 @pytest.mark.parametrize("drop", [[7], [8]])
 def test_without_refuses_to_drop_one_side_of_a_merged_issue(work, drop):
-    (work / "issues" / "issue-8-plan.units.json").unlink()
+    (work / "issues" / "8/plan.units.json").unlink()
     _design(work, "| #7 | 実装する | — |", "| #8 | マージする | #7 |")
     _commit(work)
     record = _record(work)
@@ -331,9 +368,102 @@ def test_without_refuses_to_drop_one_side_of_a_merged_issue(work, drop):
 
 def test_without_refuses_when_a_remaining_unit_needs_a_dropped_one(work):
     after = [{"unit": "単位7", "issue": 7, "reason": "形を使う"}]
-    _put(work, "issue-8-plan.units.json", _unit_doc(8, after=after))
+    _put(work, "8/plan.units.json", _unit_doc(8, after=after))
     _commit(work)
     record = _record(work)
 
     with pytest.raises(model.Refused):
         dr.without_issues(record, [7], _files(work, record))
+
+
+def test_approval_record_prefers_the_record_carried_by_a_hand_finish_and_falls_back_to_the_steps():
+    stage = _snap().stage("ドキュメントレビュー")
+    carried = dr.build(REVIEWED, _design_units())
+    by_hand = folding.StepProgress(held_finish={"step": "design-gate", dr.HELD_KEY: carried})
+    assert dr.approval_record(stage, by_hand) == carried
+    flowed = folding.StepProgress(
+        done={"design-pr-review": {"outputs": {"reviewed": REVIEWED}}, "units-check": {"outputs": {"design_units": _design_units()}}}
+    )
+    assert dr.approval_record(stage, flowed) == carried
+    with pytest.raises(model.Refused):
+        dr.approval_record(stage, folding.StepProgress(held_finish={"step": "design-gate"}))
+
+
+# --- 開始済みのスナップショットの進み方（#5459 の設計の「進行中のスプリント」） -----------------------------
+
+REVIEW_STAGE = "ドキュメントレビュー"
+
+
+def _without_mock() -> stages.Snapshot:
+    """ステップ `design-mock` を持たない工程の定義の写し（#5459 の前に始めたスプリントの写し）。"""
+    snap = definition.load_definition("standard")
+    kept = tuple(
+        replace(s, steps=tuple(st for st in s.steps if st.id != "design-mock")) if s.name == REVIEW_STAGE else s for s in snap.stages
+    )
+    return replace(snap, stages=kept)
+
+
+def test_a_started_snapshot_without_design_mock_goes_from_docs_ci_to_design_mvv(repo, st, capsys, monkeypatch):
+    # 写しで始めたステートマシンは、今の定義にステップが足されても写しのとおりに進む（今の定義のステップを足さない）
+    old = _without_mock()
+    with monkeypatch.context() as m:
+        m.setattr(definition, "load_definition", lambda mode: old)
+        code = command.main(["new", "s1", "--mode", "standard", "--issues", "5459"])
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert code == 0, out
+    tid = out["metrics"]["machine_id"]
+    ids = [step.id for step in old.stage(REVIEW_STAGE).steps]
+    finished = ids[: ids.index("docs-ci") + 1]
+
+    def drafts(v: run.View) -> list[model.EventDraft]:
+        started = model.EventDraft(run_view.STARTED, run_view.ACTOR, REVIEW_STAGE, payload={"inputs": {}}, rev=v.rev)
+        payload = {"status": run_view.FINISHED, "report": {}, "generation": 0}
+        steps = [
+            model.EventDraft(run_view.STEP_EVENT, run_view.ACTOR, REVIEW_STAGE, payload={"step": sid, **payload}, rev=v.rev)
+            for sid in finished
+        ]
+        return [started, *steps]
+
+    run.append(st, tid, drafts)
+    v = run.read(st, tid)
+    stage = v.snap.stage(REVIEW_STAGE)
+
+    assert [step.id for step in stage.steps] == ids
+    nxt = folding.step_progress(v, REVIEW_STAGE).next_step(stage)
+    assert nxt is not None and nxt.id == "design-mvv"
+
+
+def test_a_snapshot_with_design_mock_goes_from_docs_ci_to_design_mock(repo, st, capsys):
+    code = command.main(["new", "s1", "--mode", "standard", "--issues", "5459"])
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert code == 0, out
+    tid = out["metrics"]["machine_id"]
+    ids = [step.id for step in definition.load_definition("standard").stage(REVIEW_STAGE).steps]
+    assert ids.index("design-mock") == ids.index("docs-ci") + 1
+    finished = ids[: ids.index("docs-ci") + 1]
+
+    def drafts(v: run.View) -> list[model.EventDraft]:
+        started = model.EventDraft(run_view.STARTED, run_view.ACTOR, REVIEW_STAGE, payload={"inputs": {}}, rev=v.rev)
+        payload = {"status": run_view.FINISHED, "report": {}, "generation": 0}
+        steps = [
+            model.EventDraft(run_view.STEP_EVENT, run_view.ACTOR, REVIEW_STAGE, payload={"step": sid, **payload}, rev=v.rev)
+            for sid in finished
+        ]
+        return [started, *steps]
+
+    run.append(st, tid, drafts)
+    v = run.read(st, tid)
+    nxt = folding.step_progress(v, REVIEW_STAGE).next_step(v.snap.stage(REVIEW_STAGE))
+    assert nxt is not None and nxt.id == "design-mock"
+
+
+def test_design_mock_stopping_with_approval_stale_resets_from_the_first_step_to_the_gate():
+    snap = definition.load_definition("standard")
+    stage = snap.stage(REVIEW_STAGE)
+    v = run_view.View("sprint:x:y", 1, snap, {}, [])
+
+    drafts = dr.stale_step_drafts(v, stage, "design-mock", "approval_stale", "head が変わった")
+
+    steps = [d.payload["step"] for d in drafts]
+    assert steps[0] == "design-pr-review" and steps[-1] == "design-gate"
+    assert {"docs-ci", "design-mock", "design-mvv"} <= set(steps)

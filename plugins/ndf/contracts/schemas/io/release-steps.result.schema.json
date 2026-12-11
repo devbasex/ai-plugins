@@ -108,6 +108,14 @@
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
             "description": "単位の変更点の SHA-256（組み直しの unit。版上げのコミットの Ndf-Notes の行と同じ値。#4882）"
+          },
+          "acceptance_deferred": {
+            "const": true,
+            "description": "対応の記録を後回しにした（リリース記録の記録の PR の pull。Issue の管理先が Redmine で、API キーを持たずに打ったとき。#5418）"
+          },
+          "acceptance_command": {
+            "$ref": "schemas/result.schema.json#/$defs/command",
+            "description": "後回しにした対応の記録を足すコマンド（acceptance_deferred の pull。次にキーを持つ会話で読むコマンドが足すので、打たなくてよい。#5418）"
           }
         },
         "required": [

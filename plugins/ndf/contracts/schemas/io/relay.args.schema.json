@@ -352,13 +352,32 @@
         "--line": {
           "type": "string",
           "description": "会話へ入力する回答の 1 行（- で始まる行は断る）"
+        },
+        "--withdraw": {
+          "type": "string",
+          "description": "結果が未確定（pending）の回答の要求を、その試行の ID で取り下げる"
+        },
+        "--require-cache": {
+          "type": "boolean",
+          "description": "会話のキャッシュが生きていると確かめられたときだけ渡す（失効か不明なら子を止めない）"
         }
       },
       "required": [
         "subcommand",
         "name",
-        "--tool-use-id",
-        "--line"
+        "--tool-use-id"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "--line"
+          ]
+        },
+        {
+          "required": [
+            "--withdraw"
+          ]
+        }
       ]
     },
     {
@@ -546,23 +565,6 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
-          "const": "install",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
-        },
-        "--replace-old": {
-          "type": "boolean",
-          "description": "旧い NDF の複製を置き換える（旧いラッパーが動いていれば断る）"
-        }
-      },
-      "required": [
-        "subcommand"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
           "const": "ls",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -700,6 +702,13 @@
           },
           "description": "起動の許可が数えた、実行中の行を持つレーンの名前（ラッパーの生死を問わない。ハブも数える）"
         },
+        "--standby": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "起動の許可が数えた待機レーンの名前（--held の部分集合。ハブは本数から引く）"
+        },
         "--replace": {
           "type": "boolean",
           "description": "同じ名前のラッパーを、上限を判定してから止めて置き換える"
@@ -707,19 +716,10 @@
         "--seated": {
           "type": "boolean",
           "description": "行を始めた起動の席を使う続きの起動（本数を判定しない）"
-        }
-      },
-      "required": [
-        "subcommand"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
-          "const": "status",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--if-absent": {
+          "type": "boolean",
+          "description": "置き換えの対象が動いていれば、止めも起動もせずに成功で返す（消えたラッパーの起動し直し）"
         }
       },
       "required": [
@@ -742,19 +742,6 @@
         "--all": {
           "type": "boolean",
           "description": "動いている名前つきのラッパーをすべて止める"
-        }
-      },
-      "required": [
-        "subcommand"
-      ]
-    },
-    {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "subcommand": {
-          "const": "uninstall",
-          "description": "下位の命令（入れ子は空白でつなぐ）"
         }
       },
       "required": [

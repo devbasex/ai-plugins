@@ -104,7 +104,7 @@ def load(root: Path) -> list[Plugin]:
 
 def entries(marketplace: dict) -> list[Plugin]:
     """読んだマーケットプレイスの登録（`marketplace.json` の中身）のプラグイン（登録の順）。手元に無いバージョン（PR の head・
-    本番の HEAD）の登録を読む側（`land.read_version`）も、保存先をここの `source` の解決で求める。"""
+    本番の HEAD）の登録を読む側（`land_version.read_version`）も、保存先をここの `source` の解決で求める。"""
     rows = marketplace.get("plugins")
     if not isinstance(rows, list):
         raise PluginsError(f"{MARKETPLACE} に plugins の配列が無い")
@@ -138,10 +138,16 @@ def version_at(repo_git: git_mod.Git, ref: str, plugin: Plugin) -> str | None:
     path = manifest_path(plugin)
     if not repo_git.run("ls-tree", "--name-only", git_mod.END_OF_OPTIONS, ref, path).strip():
         return None
+    return manifest_version(repo_git.run("show", git_mod.END_OF_OPTIONS, f"{ref}:{path}"), f"{ref} の {path}")
+
+
+def manifest_version(text: str, where: str) -> str | None:
+    """プラグインの定義の本文 `text` のバージョン（`version` が文字列でなければ None）。JSON として読めなければ `PluginsError`
+    （`where` は読んだ場所。理由の文に使う）。`version_at` と、読み済みの本文から読む `version_store.version_in` が共有する。"""
     try:
-        value = json.loads(repo_git.run("show", git_mod.END_OF_OPTIONS, f"{ref}:{path}")).get("version")
+        value = json.loads(text).get("version")
     except (json.JSONDecodeError, AttributeError) as exc:
-        raise PluginsError(f"{ref} の {path} を読めない: {exc}") from None
+        raise PluginsError(f"{where} を読めない: {exc}") from None
     return value if isinstance(value, str) else None
 
 
@@ -178,7 +184,7 @@ def _bump_lines(path: Path, name: str, old: str, new: str) -> bool:
 def bump_pointer(path: Path, pointer: str, old: str, new: str) -> bool:
     """JSON のファイル `path` の `pointer` の位置のバージョンが `old` なら `new` へ書き換える。書き換えたか。
 
-    object のキーと配列の添字（`/packages/0/version`）をたどる（読む側の `land.read_version` と同じ `json_pointer.resolve`）。"""
+    object のキーと配列の添字（`/packages/0/version`）をたどる（読む側の `land_version.read_version` と同じ `json_pointer.resolve`）。"""
     data = _read_json(path)
     keys = json_pointer.tokens(pointer)
     if not keys:

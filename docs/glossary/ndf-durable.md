@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- | --- |
 | 結果 JSON | `step_result` | 手順のスクリプトが返す 1 行の JSON。status と終了コードで読み、成功は ok だけ | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | 耐久ワークフロー | `durable_workflow` | DBOS の @DBOS.workflow の関数の 1 回の実行。ID を持ち、落ちた後の起動が記録から続ける。プラン 1 本・キュー 1 本・drive 1 回・投稿の項目 1 件がそれぞれ 1 つ | — | — | `docs/specifications/ndf-rebuild-libraries.md` |
-| 耐久ステップ | `durable_step` | 耐久ワークフローの中で出力を SQLite へ記録する単位（DBOS の @DBOS.step）。記録のある耐久ステップは続けるときに流し直さない。プランのステップとは別の語 | — | — | `docs/specifications/ndf-rebuild-libraries.md` |
+| 耐久ステップ | `durable_step` | 耐久ワークフローの中で出力を SQLite へ記録する処理（DBOS の @DBOS.step）。記録のある耐久ステップは続けるときに流し直さない。プランのステップとは別の語 | — | — | `docs/specifications/ndf-rebuild-libraries.md` |
 | 耐久キュー | `durable_queue` | DBOS の register_queue で作る、同時の本数と分割を持つ待ち行列。supervise.py queue（キュー）とは別の語 | — | — | `docs/specifications/ndf-rebuild-libraries.md` |
 | 耐久の記録 | `durable_store` | 1 回の起動が持つ DBOS の SQLite のファイル（~/.local/state/ndf/dbos/<種類>-<キー>.sqlite） | — | — | `docs/specifications/ndf-rebuild.md` |
 | 実行のキー | `run_key` | 起動を識別する文字列（run-<プランのパスの sha256 の先頭 12 字> など）。耐久の記録のファイル名と executor_id に使う | — | — | `docs/specifications/ndf-rebuild-libraries.md` |
@@ -30,8 +30,8 @@
 | 上限の設定 | `limits_declaration` | 上限の秒・再試行の回数・同じ原因の上限を、方針の名前ごとに 1 ファイルで持つデータ（plugins/ndf/contracts/limits/。#2335） | — | — | `docs/specifications/ndf-limits-declaration-and-retry-policy.md` |
 | 方針の名前 | — | 上限の設定の 1 行を指す名前。エントリポイントのコントラクトと部品の呼び出しが、値でなくこの名前で上限を引く（#2343） | — | — | `docs/specifications/ndf-limits-declaration-and-retry-policy.md` |
 | 原因のキー | — | 失敗が前回と同じ原因かを見る値。例外の型と、数字・時刻・パスを伏せた失敗の理由の文から作る（#2343） | — | — | `docs/specifications/ndf-limits-declaration-and-retry-policy.md` |
-| 再試行 | — | 失敗した同じ呼び出しを、同じプロセスの中で間隔を置いて打ち直すこと。条件が揃うまで繰り返し確かめる待ちとは別である（#2343） | — | — | `docs/specifications/ndf-limits-declaration-and-retry-policy.md` |
-| ステップの打ち直し | — | プランの判定役（judge）が、失敗したステップを同じステップのまま流し直すと返すこと（#2343） | — | — | `docs/specifications/ndf-limits-declaration-and-retry-policy.md` |
+| 再試行 | — | 失敗した同じ呼び出しを、同じプロセスの中で間隔を置いて実行し直すこと。条件が揃うまで繰り返し確かめる待ちとは別である（#2343） | — | — | `docs/specifications/ndf-limits-declaration-and-retry-policy.md` |
+| ステップの再実行 | — | プランの判定役（judge）が、失敗したステップを同じステップのまま流し直すと返すこと（#2343） | ステップの打ち直し | — | `docs/specifications/ndf-limits-declaration-and-retry-policy.md` |
 | 眠りのループ | — | 本体（入れ子の関数を除く）で sleep を呼ぶ for / while のループ。再試行と待ちの両方が当たり、lib/waits.py の外では構造チェックが落とす（#2343） | — | — | `docs/specifications/ndf-limits-declaration-and-retry-policy.md` |
 | 最後の照会 | — | 待ちの次の眠りが上限を超えるとき、残りの秒だけ眠った後に上限の時刻に打つ 1 回の照会（#2343） | — | — | `docs/specifications/ndf-limits-declaration-and-retry-policy.md` |
 | 本体 | — | エントリポイントの仕事の中身を持つ関数。実行の核が呼び、結果 JSON か終了コードを返す（#2337） | — | — | `docs/specifications/ndf-lease-stage-and-concurrent-runs.md` |
@@ -43,14 +43,14 @@
 | 入出力規約 | — | 工程とステップが受け取る入力と、終わったときに返す出力の JSON の形 | — | — | — |
 | 工程の定義 | — | モードの工程の並びと、工程ごとのアクティビティの並び・入出力規約の参照・順序の属性を持つ、Serverless Workflow の書式の JSON 文書 | — | — | — |
 | 組み換え | — | スプリントのまとめの振り返りの後に、次以降のスプリントの順番表を必要なときだけ変える工程 | — | — | — |
-| アクティビティ | — | 工程の中の実行の単位。DBOS のステップ 1 つで流し、入力の範囲と出力の規約を持つ。プラン 1 本の実行・承認ゲートの回答の待ち・記録の 3 種類がある。プランのステップとは別 | — | — | — |
+| アクティビティ | — | 工程の中の実行 1 つ。DBOS のステップ 1 つで流し、入力の範囲と出力の規約を持つ。プラン 1 本の実行・承認ゲートの回答の待ち・記録の 3 種類がある。プランのステップとは別 | — | — | — |
 | ステートマシンのワークフロー | — | スプリントのステートマシン 1 つを、登録した工程の定義に沿って流す DBOS のワークフロー。実行のたびに ID が替わり、ステートマシンの ID は変わらない | — | — | — |
 | 進行の事象 | — | ステートマシンへの変更 1 件の記録。誰が・いつ・何を・理由と変更後の状態を持ち、追記だけで残す。行の今の状態は最新の事象から引く | — | — | — |
 | ステートマシンの DB | — | 計画・レーン・スプリントのステートマシンと進行の事象を置く 1 つのデータベース。URL で指し、ローカルは SQLite、Factory は PostgreSQL。DBOS の記録はローカルでは実行のキーごとのファイルに分け、置かない（#1142 の決定 81） | — | — | `docs/specifications/ndf-rebuild.md` |
 | 定義の改訂 | — | スプリントのステートマシンの定義のスナップショットの番号（`rev`）。作成で 1 になり、範囲とモードの変更で 1 ずつ上がる。工程の行は定義の改訂と工程の名前の組で決まる。定義の文書のバージョン（`document.version`）と MVV の改訂とは別 | — | — | — |
 | 停止理由の種類 | — | 手順のスクリプトとプランが停止理由を、閉じた語彙の 1 語で表したもの。結果 JSON の `cause.kind` に入る。人の読む文（`cause.detail`）とは別で、ルートはこれだけで決まる | — | — | `docs/specifications/ndf-rebuild-scripted-flow.md` |
 | 停止理由の表 | — | 停止理由の種類ごとに、意味・既定のルート・再試行の方針・標準の誤りの型を持つデータ（`plugins/ndf/contracts/causes/`） | — | — | `docs/specifications/ndf-rebuild-scripted-flow.md` |
-| ルート | `route` | 止まったステップや工程の次に進む先。プランのステップ・`retry`（待って打ち直す）・判断の呼び出し・人へのどれか | 行き先 | — | `docs/specifications/ndf-rebuild-scripted-flow.md` |
+| ルート | `route` | 止まったステップや工程の次に進む先。プランのステップ・`retry`（待って実行し直す）・判断の呼び出し・人へのどれか | 行き先 | — | `docs/specifications/ndf-rebuild-scripted-flow.md` |
 | 判断の呼び出し | — | スクリプトが決めた時点で、選択肢か JSON のスキーマを渡して AI を 1 回呼び、回答をスキーマで確かめる操作。今の `type: judge` のステップを置き換える | — | — | `docs/specifications/ndf-rebuild-scripted-flow.md` |
 | 回答ごとのルート | — | 承認ゲートと人への質問の結果に添える、回答の値から次に打つコマンドへの表（結果 JSON の `routes`） | — | — | `docs/specifications/ndf-rebuild-scripted-flow.md` |
 | 遷移の判断 | — | プランの次のステップと結果の確定を決める判断（上限との比較・遅れの再試行を数えない・知らないステップで止まる）。耐久ステップの呼び出しとは別に置く | — | — | `docs/specifications/ndf-rebuild-scripted-flow.md` |
@@ -62,3 +62,6 @@
 | 書き込みの順番の記録 | `write-gate` | NDF の GitHub への書き込みがマシン全体で順番を取るための記録（<OS のユーザーのホーム>/.local/state/ndf-github/write-gate.json）。次の書き込みの時刻・内容を作る書き込みの時刻の一覧・待ちの終わりを持つ | — | — | `docs/specifications/ndf-github-write-gate.md` |
 | 内容を作る書き込み | `content` | REST の POST と、GraphQL の create・add で始まる mutation。マシン全体で 1 分 80 件・1 時間 500 件のウィンドウで数え（github.content-window.minute・github.content-window.hour）、上限に達したときだけウィンドウが空くまで待つ | — | — | `docs/specifications/ndf-github-write-gate.md` |
 | 二次レート制限 | — | GitHub が一次の上限とは別に、短い間の書き込みの多さ・同時の要求の多さで断る上限。403 か 429 と本文の secondary rate limit で返る | — | — | `docs/specifications/ndf-github-write-gate.md` |
+| 子の記録 | `steps/<ステップ>.pid.json` | プランのステップが起動した子のプロセスについて、状態の保存先の steps/<ステップ>.pid.json に書く記録。子が終われば消え、プランの親が落ちると残る。やり直しの前に読み、前の回の子が残っていれば止める | — | — | — |
+| 起動のマーカー | `NDF_STEP_LAUNCH` | プランのステップが子の環境へ渡す、起動 1 回ごとの一意な値（NDF_STEP_LAUNCH）。子孫は環境を引き継ぐので、別のセッションへ出た子孫もこの値で見つけて止める | — | — | — |
+| 子の記録の期限 | `plan.child-lease` | 別のホストの子の記録を、その親がまだ動いているとみなす長さ。子の記録の最後に動いた時刻（seen）から数え、過ぎた記録は外してステップを打つ。値は contracts/limits/plan.child-lease.json に置く | — | — | — |

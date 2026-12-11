@@ -275,6 +275,10 @@
         "--pr": {
           "type": "integer"
         },
+        "--pr-base": {
+          "type": "string",
+          "description": "--pr の代わりに渡す。head が --branch（省くと作業場所のブランチ）でこのマージ先へ出した、対象のリポジトリの開いた PR を選ぶ。選べなければ相手役を起動せずに precondition で停止する"
+        },
         "--state-dir": {
           "type": "string",
           "description": "状態の保存先。省くと保存先の表の行 cross-review-state（メインディレクトリの下）の <所有者>/<リポジトリ>/pr-<元の番号>/ に置き、対象のリポジトリは --repo か作業場所の origin から決める"
@@ -306,6 +310,10 @@
           "default": 0,
           "description": "その PR の承認ゲートの変更要求の回数。予備延長枠（延長ラウンドの上限）に足す"
         },
+        "--round-pool": {
+          "type": "string",
+          "description": "ラウンドを数える区分の名前（半角英数字・`.`・`-`・`_` の 1〜64 文字）。通常ラウンドと延長ラウンドを指定した区分で数える。省略時は区分名が記録されていないラウンドを数える。判定待ちのラウンドを再開するときは、そのラウンドに記録された区分で数える。承認ゲートの変更要求の回数（--gate-rejections）は、実際に使う区分が既定の区分である場合にだけ、その予備延長枠に足す"
+        },
         "--findings": {
           "type": "string"
         },
@@ -332,8 +340,19 @@
       },
       "required": [
         "subcommand",
-        "--pr",
         "--base"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "--pr"
+          ]
+        },
+        {
+          "required": [
+            "--pr-base"
+          ]
+        }
       ]
     },
     {

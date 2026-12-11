@@ -40,7 +40,6 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
-from urllib.parse import urlsplit, urlunsplit
 
 import sqlalchemy as sa
 
@@ -48,15 +47,26 @@ from ndf import contracts, identity
 from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, facts, internal, result
-from ndf.core import branch_strategy, durable, places
-from ndf.progress import definition, model, requirements_stage, stages, store
-from ndf.progress.settings_roots import ndf_settings, ndf_settings_path, read_json, settings_file_at, roots_once, settings_root
+from ndf.core import acceptance_port, durable, places
+from ndf.progress import definition, issue_args, model, requirements_stage, stages, store, tickets_port
+
+# 差分の分け方とつなぎ目の判定は `diff_facts` が持つ（行数の上限のため分けた）。呼ぶ側はこのモジュールから同じ名前で引く
+from ndf.progress.diff_facts import DIFF_WORDS, code_in_unreviewed_diff, context_git_head
+from ndf.progress.diff_facts import PROJECT_FILE as PROJECT_FILE
+from ndf.progress.diff_facts import FactUnknown as FactUnknown
+from ndf.progress.diff_facts import behavior_declared as behavior_declared
+from ndf.progress.diff_facts import docs_only as docs_only
+from ndf.progress.diff_facts import range_diff_kinds as range_diff_kinds
+from ndf.progress.diff_facts import strategy as strategy
+from ndf.progress.diff_facts import unreviewed_range as unreviewed_range
+from ndf.progress.issue_docs_port import IssueDocs
+from ndf.progress.settings_roots import declared_stages, ndf_settings, read_json, roots_once
+from ndf.progress.settings_roots import settings_root as settings_root
 from ndf.testing import means
 
 # 結果 JSON の tool の名前はサブコマンドの名前（パッケージの名前）と同じ
 TOOL = __package__.rpartition(".")[2]
 ACTOR = store.ACTOR
-PROJECT_FILE = identity.FIXED_WORDS["ndf_settings_dir"] + "/project.json"
 # プロジェクト MVV の設定（表 ndf-files の mvv。スプリントの文脈の mvv_ref の出所）
 MVV_FILE = identity.FIXED_WORDS["ndf_settings_dir"] + "/" + facts.value("ndf-files", "mvv", "path")
 # サブコマンド disable・enable が書く事象の種類
@@ -74,79 +84,12 @@ def store_root_of(cwd: Path) -> Path:
     return places.prepare(places.STATE, cwd)
 
 
-def _without_userinfo(url: str) -> str:
-    """URL の userinfo（`user:token@`）を外す。トークンを DB へ残さず、トークンの入れ替えで識別を変えない。"""
-    parts = urlsplit(url)
-    if not parts.scheme or "@" not in parts.netloc:
-        # scp の形（git@host:o/r）と userinfo の無い URL はそのまま
-        return url
-    return urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2]))
-
-
-def repo_id(cwd: Path) -> str:
-    """リポジトリの識別。リモート名のリモートの URL（userinfo を外す）、無ければ git の共通ディレクトリの親の絶対パス。
-
-    git の外と、主 worktree かリモート名を決められないときは `places.PlaceError`（パスへ代えるのはリモートが無いときだけ）。
-    """
-    git = Git(cwd)
-    try:
-        remote = git.remote()
-    except GitError as exc:
-        raise places.PlaceError("precondition", f"{cwd} のリポジトリの識別を求められない: {exc}") from None
-    try:
-        return _without_userinfo(git.remote_url(remote))
-    except GitError:
-        # リモートの無いリポジトリ。識別に使うだけで開かないので、`--separate-git-dir` やサブモジュールでも同じ求め方にする
-        return str(places.common_dir(cwd).parent)
+# リポジトリの識別は下の層（`core.places`）が持つ。呼び出し元（`command.repo_id`）は今の名前で読む（#5300）
+repo_id = places.repo_id
 
 
 # --- 工程の定義の条件（`when`）の語のうち、ステートマシンの外（git の差分と設定のファイル・スプリントの文脈）から求める語 ---
 # `ndf.progress.run` の `Env.facts` の既定（`facts_of`）。ステートマシンから求める語（`run.TABLE_FACTS`）はここに無い。
-
-
-class FactUnknown(Exception):
-    """工程の定義の条件（`when`）の語を、今の材料から求められない。"""
-
-    def __init__(self, word: str) -> None:
-        super().__init__(f"条件 {word} を求められない")
-        self.word = word
-
-
-DOC_FILES = ("**/*.md",)  # `.ndf/project.json` の `docs.files` を省いたときの文書のファイル
-BEHAVIOR_DOCS: tuple[str, ...] = ()  # 同じく `docs.behavior`（振る舞いを決める文書。省けば無し）
-# 差分の語（`diff_kinds` のキー）
-DIFF_WORDS = contracts.schema_enum(model.NDF_SCHEMA, "/$defs/diff_word")
-
-
-def diff_kinds(files: set[str], docs: set[str], behavior: set[str]) -> dict[str, bool]:
-    """差分の語の値。振る舞いを決める文書は文書の部分集合。文書だけは、文書が 1 件以上でコードと振る舞いの文書が 0 件。"""
-    code, behavior = files - docs, behavior & docs
-    return {
-        "code_in_diff": bool(code),
-        "docs_only_diff": bool(files) and not code and not behavior,
-        "behavior_docs_in_diff": bool(behavior),
-    }
-
-
-def _pathspecs(project: Mapping[str, Any], key: str, default: tuple[str, ...]) -> list[str]:
-    """設定のパターン（根からのパス全体に当てる glob。`!` は前が当てたものを外す）を git の pathspec にする。"""
-    value = definition.dig(project, "docs", key)
-    patterns = value if isinstance(value, list) and all(isinstance(p, str) for p in value) else default
-    return [f":(exclude,glob){p[1:]}" if p.startswith("!") else f":(glob){p}" for p in patterns]
-
-
-def behavior_declared(cwd: Path) -> bool:
-    """`.ndf/project.json` が `docs.behavior`（振る舞いを決める文書のパターンの並び）を定義しているか。"""
-    value = definition.dig(ndf_settings(cwd, PROJECT_FILE), "docs", "behavior")
-    return isinstance(value, list) and all(isinstance(p, str) for p in value)
-
-
-def strategy(cwd: Path) -> branch_strategy.Strategy:
-    """リポジトリの根のブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）。読めなければ `FactUnknown`。"""
-    try:
-        return branch_strategy.load(settings_root(cwd))
-    except branch_strategy.StrategyError as exc:
-        raise FactUnknown(f"ブランチ戦略の設定を読めない: {exc.reason}") from exc
 
 
 def separate_production(cwd: Path) -> bool:
@@ -155,13 +98,15 @@ def separate_production(cwd: Path) -> bool:
     return got.production != got.base
 
 
-def _context_git_head(context: Mapping[str, Any], cwd: Path) -> tuple[Git, str]:
-    """文脈の `worktree`（無ければ `cwd`）で打つ git と、文脈の `branch`（無ければ `HEAD`）の HEAD。"""
-    return Git(Path(context.get("worktree") or cwd)), str(context.get("branch") or "HEAD")
+class BaseRef(NamedTuple):
+    """差分の起点。`ref` は git の差分に渡す完全な名前、`arg` は `ndf refactor run` の `--base` に渡す短い表記。"""
+
+    ref: str
+    arg: str
 
 
-# 工程の始まり（`base_refs_once` の中）で求めた起点: (作業場所, ベースブランチ) → 参照。範囲の外では None で、覚えない
-_BASE_REFS: contextvars.ContextVar[Optional[dict[tuple[Optional[Path], str], str]]] = contextvars.ContextVar("base_refs", default=None)
+# 工程の始まり（`base_refs_once` の中）で求めた起点: (作業場所, ベースブランチ) → 起点。範囲の外では None で、覚えない
+_BASE_REFS: contextvars.ContextVar[Optional[dict[tuple[Optional[Path], str], BaseRef]]] = contextvars.ContextVar("base_refs", default=None)
 
 
 @contextlib.contextmanager
@@ -179,9 +124,10 @@ def base_refs_once() -> Iterator[None]:
         _BASE_REFS.reset(token)
 
 
-def base_ref(git: Git, base: str) -> str:
-    """差分の起点の参照: 作業場所で `base` が読めればそのブランチ名、読めなければ `<リモート名>/<base>`（#3908）。
+def base_ref(git: Git, base: str) -> BaseRef:
+    """差分の起点: 作業場所で追跡ブランチ `<リモート名>/<base>` を読めればそれ、読めなければ手元の `base`（#4634）。
 
+    手元のブランチは取得しても進まず古いと分岐点が戻るので追跡ブランチを先に使い、差分には（同名のタグより先に選ばれるよう）完全な名前を渡す。
     工程の条件 `code_in_diff`（`_sprint_range`）とリファクタリングの既定の起動（`refactor_values`）が同じ起点を使い、
     `base_refs_once` の中では先に求めた起点を引き継ぐ（git を打ち直さない）。
     """
@@ -190,49 +136,24 @@ def base_ref(git: Git, base: str) -> str:
     if held is not None and key in held:
         return held[key]
     try:
-        git.rev_parse(base)
-        ref = base
-    except GitError:
-        # 手元に無いベースブランチは、取得し直したリモートの参照で見る
-        ref = f"{git.remote()}/{base}"
+        short = f"{git.remote()}/{base}"
+        found = BaseRef(f"refs/remotes/{short}", short)
+        git.rev_parse(found.ref)
+    except GitError:  # リモート名を読めないか追跡ブランチが無ければ、手元のブランチを使う
+        found = BaseRef(f"refs/heads/{base}", base)
     if held is not None:
-        held[key] = ref
-    return ref
+        held[key] = found
+    return found
 
 
 def _sprint_range(context: Mapping[str, Any], cwd: Path) -> tuple[Git, str]:
-    """スプリントブランチとベースブランチ（ブランチ戦略の設定のスプリントの PR のマージ先。手元に無ければ `<リモート名>/`）の分岐点からの範囲。"""
+    """スプリントブランチとベースブランチ（ブランチ戦略の設定のスプリントの PR のマージ先。起点は `base_ref`）の分岐点からの範囲。"""
     base = strategy(cwd).pr_target("sprint")
     if base.startswith("-"):
         raise FactUnknown(f"差分を求められない: ベースブランチ {base} が - で始まる")
-    git, head = _context_git_head(context, cwd)
-    ref = base_ref(git, base)
+    git, head = context_git_head(context, cwd)
+    ref = base_ref(git, base).ref
     return git, f"{git.merge_base(ref, head)}...{head}"
-
-
-def _diff_names(git: Git, rng: str, specs: list[str] | None) -> set[str]:
-    """範囲の差分のパス。`specs` が `None` なら全体、空の並びなら空（`git diff` を打たない。打つと全体が返る）。
-
-    改名は旧い名前と新しい名前の両方を出す（`--no-renames`。新しい名前だけだと、コードを `.md` へ改名した差分が文書だけになる）。
-    """
-    if specs is None:
-        specs = []
-    elif not specs:
-        return set()
-    return {p for p in git.run("diff", "--name-only", "--no-renames", "-z", rng, "--", *specs).split("\0") if p}
-
-
-def range_diff_kinds(git: Git, rng: str, cwd: Path) -> dict[str, bool]:
-    """範囲 `rng` の差分を、`.ndf/project.json` の `docs.files`・`docs.behavior`（省けば既定）で分ける。git が読めなければ `GitError`。"""
-    project = ndf_settings(cwd, PROJECT_FILE)
-    files = _diff_names(git, rng, None)
-    docs = _diff_names(git, rng, _pathspecs(project, "files", DOC_FILES))
-    return diff_kinds(files, docs, _diff_names(git, rng, _pathspecs(project, "behavior", BEHAVIOR_DOCS)))
-
-
-def docs_only(git: Git, rng: str, cwd: Path) -> bool:
-    """範囲の差分が文書だけか（工程の条件 `docs_only_diff` と同じ判定。#3617 の I8a）。"""
-    return range_diff_kinds(git, rng, cwd)["docs_only_diff"]
 
 
 def sprint_diff_kinds(context: Mapping[str, Any], cwd: Path) -> dict[str, bool]:
@@ -243,64 +164,6 @@ def sprint_diff_kinds(context: Mapping[str, Any], cwd: Path) -> dict[str, bool]:
             return range_diff_kinds(git, rng, cwd)
     except GitError as exc:
         raise FactUnknown(f"差分を求められない: {exc}") from exc
-
-
-def unreviewed_range(context: Mapping[str, Any], cwd: Path) -> tuple[Git, str, str]:
-    """つなぎ目（文脈の `gathered` からスプリントブランチの HEAD まで）の範囲を確かめて返す（git・範囲 `<gathered>..<HEAD>`・`gathered`）。
-
-    HEAD は文脈の `branch`（無ければ `HEAD`）で、git は文脈の `worktree`（無ければ `cwd`）で打つ。`gathered` がコミットとして
-    読めない・worktree のブランチが文脈の `branch` と違う・`gathered` が HEAD の祖先でなければ `FactUnknown`。ベースブランチへ
-    倒さない（倒すと、つなぎ目だけを読む工程が全差分を読む。#3879 構成要素 3）。
-    """
-    git, head = _context_git_head(context, cwd)
-    try:
-        gathered = git.rev_parse(str(context["gathered"]))
-        checked = git.head_name()
-        if "branch" in context and checked != head:
-            raise FactUnknown(f"worktree のブランチ {checked} が文脈のブランチ {head} と違う")
-        if not git.is_ancestor(gathered, head):
-            raise FactUnknown(f"集めた時点 {gathered} が HEAD {git.rev_parse(head)} の祖先でない")
-    except GitError as exc:
-        raise FactUnknown(f"つなぎ目を求められない: {exc}") from exc
-    return git, f"{gathered}..{head}", gathered
-
-
-def code_in_unreviewed_diff(context: Mapping[str, Any], cwd: Path) -> bool:
-    """つなぎ目にコードのファイルがあるか（工程の条件 `code_in_unreviewed_diff`）。
-
-    文脈に `gathered` が無ければ真（`gathered` を書く前に始まったスプリントは、今のとおり差分の中身を問わずにレビューする）。
-    手元の HEAD に加えて、レビューする PR の HEAD（リモートのスプリントブランチ）も見て、どちらかの `gathered` の後にコードが
-    あれば真にする。cross-review はリモートと同期してからレビューするので、別の作業場所から push されたコードを手元の
-    ブランチだけで見落として工程を飛ばさない（PR 3904 の指摘）。
-    """
-    if "gathered" not in context:
-        return True
-    git, rng, gathered = unreviewed_range(context, cwd)
-    try:
-        ranges = [rng, *_remote_unreviewed_range(git, context, gathered)]
-        return any(range_diff_kinds(git, r, cwd)["code_in_diff"] for r in ranges)
-    except GitError as exc:
-        raise FactUnknown(f"つなぎ目の差分を求められない: {exc}") from exc
-
-
-def _remote_unreviewed_range(git: Git, context: Mapping[str, Any], gathered: str) -> list[str]:
-    """レビューする PR の HEAD（`<リモート>/<スプリントブランチ>`）までのつなぎ目。取得してから範囲 `<gathered>..<HEAD>` を返す。
-
-    リモートを持たないリポジトリ（PR が無い）と detached HEAD（ブランチが決まらない）では手元の範囲だけを見るので空を返す。
-    取得できない・`gathered` が HEAD の祖先でなければ `FactUnknown`（PR の中身を確かめずに工程を飛ばさない）。
-    """
-    name = str(context.get("branch") or git.head_name())
-    if name == "HEAD" or not git.run("remote").split():
-        return []
-    far = git.remote()
-    try:
-        git.fetch_branch_or_raise(far, name)
-    except GitError as exc:
-        raise FactUnknown(f"レビューする PR の HEAD を取得できない: {exc}") from exc
-    tip = git.rev_parse(f"refs/remotes/{far}/{name}")
-    if not git.is_ancestor(gathered, tip):
-        raise FactUnknown(f"集めた時点 {gathered} が {far}/{name} の HEAD {tip} の祖先でない")
-    return [f"{gathered}..{tip}"]
 
 
 def open_unit_prs(git: Git, remote: str, branch: str) -> list[int]:
@@ -383,32 +246,6 @@ def facts_of(words: tuple[str, ...], context: Mapping[str, Any], cwd: Path) -> d
     return out
 
 
-def _declared(cwd: Path) -> dict[str, Any]:
-    """`.ndf/project.json` の `workflow.stages`（工程の名前 → 有効と理由）。ファイルか項目が無ければ空。"""
-    path = ndf_settings_path(cwd, PROJECT_FILE)
-    raw = settings_file_at(path)
-    workflow = raw.get("workflow")
-    declared = workflow.get("stages") if isinstance(workflow, dict) else None
-    if not isinstance(declared, dict):
-        return {}
-    errs = [f"workflow.stages.{name}: {e}" for name, value in declared.items() for e in _ndf_settings_errors(value)]
-    if errs:
-        raise contracts.ContractError(f"{path} の設定が形に合わない: {'; '.join(errs)}")
-    return declared
-
-
-def _ndf_settings_errors(value: Any) -> list[str]:
-    """工程の設定 1 つの形 `{"enabled": 真偽, "reason": 理由（無効のとき必須）}` を破る理由。"""
-    if not isinstance(value, dict):
-        return ['{"enabled": 真偽, "reason": 理由} の形でない']
-    if not isinstance(value.get("enabled"), bool):
-        return ["enabled が真偽でない"]
-    reason = value.get("reason")
-    if not value["enabled"] and not (isinstance(reason, str) and reason):
-        return ["無効にするときの reason が空か文字列でない"]
-    return []
-
-
 # --- ステートマシンの読み書き ---------------------------------------------------------------------
 
 
@@ -428,6 +265,21 @@ def read_current(conn: Any, machine_id: str) -> Current:
     rev, saved = store.read_definition(conn, machine_id)
     raw = internal.read_record(internal.STAGE_SNAPSHOT, saved)
     return Current(rev, raw, definition.with_current_optional_inputs(stages.snapshot_from(raw)), store.read_events(conn, machine_id))
+
+
+def read_own_current(cwd: Path, machine_id: str) -> Current:
+    """`cwd` のリポジトリのステートマシン `machine_id` を読むだけで読む（保存先を作らない。無ければ `store.StoreNotReady`）。
+
+    ステートマシンが無い・別のリポジトリのものなら `model.Refused`。リポジトリの突き合わせは定義も事象も読む前に行い、
+    拒否の文にどちらのリポジトリの識別も載せない（`NDF_PROGRESS_DB` で共有する DB でも所属を漏らさない）。"""
+    root = store_root_of(cwd)
+    with store.open_existing(store.default_url(root), root) as st, store.transaction(st) as conn:
+        meta = store.read_machine(conn, machine_id)
+        if meta is None:
+            raise model.Refused(f"ステートマシン {machine_id} は無い")
+        if meta["repo"] != repo_id(cwd):
+            raise model.Refused(f"ステートマシン {machine_id} はこのリポジトリのものでない")
+        return read_current(conn, machine_id)
 
 
 # 追記の打ち直し（`requirements_stage` も使うので store が持つ）。呼び手は今の名前で読む
@@ -502,6 +354,32 @@ def machine_context(current: Current) -> dict[str, Any]:
     return stages.compose_context(current.raw["context"], stages.recorded_outputs(current.events, current.rev))
 
 
+def note_checkout(st: store.Store, machine_id: str, cwd: Path) -> None:
+    """この変更より前に作ったスプリントの工程の記録にチェックアウトの識別が無ければ、書き足す（`next`・`work`。#5300 の決定 5）。
+
+    書き足すのは、保存先がこのチェックアウトの既定の SQLite（`NDF_PROGRESS_DB` を設定していない）のときだけ。この保存先は
+    ほかの clone から書かれないので、そこにあるスプリントはこのチェックアウトで作ったものである。共有の保存先には元の
+    チェックアウトを示す記録が無いので書き足さない。worktree のパスとブランチ名は別のホストの clone でも同じになりうるので
+    根拠にしない。記録の形は作成（`_prepare_new`）と同じ文脈のキーで、どの工程にも属さない出力として書く。"""
+    if not st.url == store.default_url(st.root) == f"{durable.SQLITE_PREFIX}{st.root / store.DB_NAME}":
+        return
+    try:  # 保存先が `cwd` のチェックアウトのものでなければ（別の clone・Git の外）、`cwd` の識別はこのスプリントの根拠にならない
+        if places.resolve(places.STATE, cwd) != st.root:
+            return
+    except places.PlaceError:  # noqa: NDF401 外部コマンド: git の外は保存先を求められず、書き足さない
+        return
+
+    def write(conn: Any) -> list[int]:
+        current = read_current(conn, machine_id)
+        if model.is_terminal(model.table_state("sprint", current.events)) or places.CONTEXT_CHECKOUT in machine_context(current):
+            return []
+        outputs = {places.CONTEXT_CHECKOUT: places.checkout_id(cwd)}
+        draft = model.EventDraft(stages.OUTPUTS_EVENT, ACTOR, payload={"outputs": outputs}, rev=current.rev)
+        return store.append_events(conn, machine_id, [draft], current.events[-1].seq if current.events else 0)
+
+    retrying_transaction(st, write)
+
+
 def _read_carry(st: store.Store, machine_id: str) -> Carry:
     with store.transaction(st) as conn:
         current = read_current(conn, machine_id)
@@ -562,14 +440,18 @@ def _prepare_new(
     unknown = stages.unknown_stages(snap, disables)
     if unknown:
         raise definition.WorkflowDefError([f"--disable の工程がモード {a.mode} に無い: {', '.join(unknown)}"])
-    enabled = stages.resolve_enabled(snap, None, _declared(cwd), disables)
+    enabled = stages.resolve_enabled(snap, None, declared_stages(cwd, PROJECT_FILE), disables)
     finished, docs = [], {}
     if a.requirements is not None:
         given = read_json(Path(a.requirements))
         finished, docs = requirements_stage.creation_finish(snap, a.requirements, given, cwd, a.issues)
     run_of = requirements_stage.context_run(machine_context(carry.current), a.carry) if carry else None
     context = {"issues": a.issues, "mode": a.mode, "pace": a.pace, "mvv_ref": mvv_ref(cwd), **_carried(a, snap, disables, carry, repo)}
-    context.update({**docs, "run": run_of or requirements_stage.run_mark(model.machine_id("sprint", repo, a.name))})
+    context.update(
+        {**issue_args.titled(a.pr_title), **docs, "run": run_of or requirements_stage.run_mark(model.machine_id("sprint", repo, a.name))}
+    )
+    # チェックアウトの識別。人に聞く一覧（`ndf records issues propose`）が、このチェックアウトのスプリントかを照らす（#5300 の決定 5）
+    context[places.CONTEXT_CHECKOUT] = places.checkout_id(cwd)
     errs = contracts.schema_errors(context, definition.CONTEXT)
     if errs:
         raise definition.WorkflowDefError([f"スプリントの文脈: {e}" for e in errs])
@@ -586,6 +468,7 @@ def _loop_new(a: argparse.Namespace) -> tuple[stages.Snapshot, dict[str, Any], l
             ("--requirements", a.requirements),
             ("--disable", a.disable),
             ("--carry", a.carry),
+            ("--pr-title", a.pr_title),
         )
         if given
     ]
@@ -609,6 +492,7 @@ def _cmd_new(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any
     # 引数の不足はリポジトリの識別（origin の URL を解く）より先に invalid で返す
     if a.loop is None and (a.mode is None or not a.issues):
         raise definition.WorkflowDefError(["--mode と --issues（開発ループの行なら --loop）を渡す"])
+    a.issues = issue_args.numbers(a.issues, a.pr_title, cwd)
     if a.loop is not None:
         snap, doc, drafts = _loop_new(a)
         repo = repo_id(cwd)
@@ -665,7 +549,7 @@ def _cmd_toggle(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str,
     return write_stage_event(a, st, TOGGLE_KINDS[a.action], None)
 
 
-def _cmd_cancel(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str, Any]:
+def _cmd_cancel(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
     def build(rev: int, snap: stages.Snapshot, events: list[model.Event]) -> list[model.EventDraft]:
         folded = model.fold(events, rev)
         live = [s.name for s in snap.stages if s.name in folded and not model.is_terminal(folded[s.name].state)]
@@ -675,12 +559,17 @@ def _cmd_cancel(a: argparse.Namespace, _cwd: Path, st: store.Store) -> dict[str,
     with store.run_lock(st, a.machine_id):
         seqs = _append(st, a.machine_id, build)
     rows = len(seqs) - 1
-    return result.result(
+    out = result.result(
         TOOL,
         result.OK,
         f"ステートマシン {a.machine_id} を中止した（中止にした行 {rows}）",
         metrics={"machine_id": a.machine_id, "cancelled_rows": rows},
     )
+    if issue_docs is None:
+        return out
+    # 中止の事象を書いた後に、退避した文書の完全な削除を打つ。止まっても中止は取り消さない（#5300 の決定 5）
+    warnings: list[str] = []
+    return with_warnings(issue_docs.with_purge(out, st, cwd, a.machine_id, warnings), after=warnings)
 
 
 def _cmd_restore(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
@@ -814,7 +703,7 @@ def parser(driving: Optional[AddSubcommands] = None, extra: Iterable[AddSubcomma
     new = sub.add_parser("new", help="スプリントのステートマシンを作る")
     new.add_argument("name", help="スプリント名")
     new.add_argument("--mode")
-    new.add_argument("--issues", type=int, nargs="+")
+    issue_args.add_issue_arguments(new)
     new.add_argument("--loop", help="開発ループの行のステートマシンを作る（工程なし。ループの名前）")
     new.add_argument("--pace", default="normal")
     new.add_argument("--disable", type=_disable_item, action="append", default=[], help="<工程>=<理由>")
@@ -852,6 +741,15 @@ def parser(driving: Optional[AddSubcommands] = None, extra: Iterable[AddSubcomma
     for add in extra:
         add(sub)
     return ap
+
+
+issue_docs: Optional[IssueDocs] = None
+
+
+def set_issue_docs(docs: Optional[IssueDocs]) -> None:
+    """Issue の文書の移行と片付けを差し込む（一番上のエントリポイントが起動時に 1 回呼ぶ）。"""
+    global issue_docs
+    issue_docs = docs
 
 
 def with_warnings(out: dict[str, Any], before: Sequence[str] = (), after: Sequence[str] = ()) -> dict[str, Any]:
@@ -898,6 +796,7 @@ STOPPABLE = (
     places.PlaceError,
     subprocess.CalledProcessError,
     sa.exc.SQLAlchemyError,
+    *tickets_port.FAILURES,
 )
 
 
@@ -922,7 +821,7 @@ def _cause_only(cause: str) -> Callable[[Exception], dict[str, Any]]:
 
 
 # 例外の種類 → 止まった結果への変換（前から引く）
-_STOPPED_FROM: tuple[tuple[type[Exception], Callable[[Any], dict[str, Any]]], ...] = (
+_STOPPED_FROM: tuple[tuple[type[Exception] | tuple[type[Exception], ...], Callable[[Any], dict[str, Any]]], ...] = (
     (sa.exc.SQLAlchemyError, functools.partial(stopped_db, TOOL)),
     (model.Refused, functools.partial(stopped_refused, TOOL)),
     (durable.StoreStopped, lambda exc: exc.stopped(TOOL)),
@@ -933,6 +832,7 @@ _STOPPED_FROM: tuple[tuple[type[Exception], Callable[[Any], dict[str, Any]]], ..
     (GitError, _cause_only("invalid")),
     (identity.IdentityError, _cause_only("config_broken")),
     (places.PlaceError, lambda exc: result.stopped(TOOL, exc.kind, exc.detail)),
+    (tickets_port.FAILURES, lambda exc: result.stopped(TOOL, tickets_port.stop_kind(exc), str(exc))),
 )
 
 
@@ -957,13 +857,20 @@ def run_main(ap: argparse.ArgumentParser, dispatch: Callable[[argparse.Namespace
     except SystemExit as exc:
         # 使い方の誤りは argparse が標準エラーへ書いた。--help は 0
         return causes.exit_code("invalid") if exc.code else 0
-    try:
-        out = dispatch(a, _target_cwd(a))
-    except STOPPABLE as exc:
-        out = stopped_from(exc)
-    if getattr(a, "cwd", None) is not None:
-        result.carry_cwd(out, _target_cwd(a), (TOOL, "answer"))
-    return result.emit(out)
+    with contextlib.nullcontext(lambda: None) if issue_docs is None else issue_docs.collecting() as drop_reports:
+        try:
+            out = dispatch(a, _target_cwd(a))
+            carried = True
+        except STOPPABLE as exc:
+            # 工程が例外で止まった結果は、エントリポイントが読んだ報告の警告を持たないので、報告を消さずに次の next・work へ残す
+            out, carried = stopped_from(exc), False
+        out = acceptance_port.with_overwrites(out)  # チケットの本文へ書く間に上書きした編集（#5418）
+        if getattr(a, "cwd", None) is not None:
+            result.carry_cwd(out, _target_cwd(a), (TOOL, "answer"))
+        code, delivered = result.emit_delivered(out)
+        if delivered and carried:  # 背景の削除の報告は、結果に載せて出し終えた分だけ消す（#5300 の決定 5）
+            drop_reports()
+        return code
 
 
 def main(argv: list[str], driving: Optional[AddSubcommands] = None, extra: Iterable[AddSubcommands] = ()) -> int:

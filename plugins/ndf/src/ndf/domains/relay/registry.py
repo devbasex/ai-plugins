@@ -30,13 +30,17 @@ from ndf.domains.relay import hub_decide, signals
 NAME_RE = signals.NAME_RE
 LOCK_FILE = "relay.lock"
 STATE_FILE = "wrapper.json"
+# 状態の項目のうち、今の子のプロセスの ID（回答で子を起動し直すと変わる。待機を出る手が読む。#5151）
+CHILD_PID = "child_pid"
+# 状態の項目のうち、ラッパーがこの実行で要求を取った回答の質問と試行の ID（`{"tool_use_id", "attempt"}`。待機を出る手が読む。#5151）
+TAKING = "taking"
 # ハブが起動の前に前の起動の `wrapper.json` を移す先（#4575 の決定 7。読み手は持たない）
 PREV_STATE_FILE = "wrapper.prev.json"
 LOG_FILE = "log.jsonl"
 # リレーハブの保存先（`hub.hub_dir`）の下の登録簿
 REGISTRY_FILE = "registry.json"
 # バージョンを記録していないラッパーの記録を読み直して待つ上限と間隔の設定（#4575 の決定 7）
-VERSION_WAIT = "relay.version-wait"
+VERSION_WAIT = "relay.wrapper-version-wait"
 # ラッパーが錠を取ってから、バージョンの混在の判定を通るまでの状態。ハブはこの状態の間は起動したと返さない（#4575 の決定 7）
 STARTING = "starting"
 

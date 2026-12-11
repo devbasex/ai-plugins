@@ -63,7 +63,7 @@ def env(repo, st, monkeypatch):
         launch=lambda st_, tid, cwd: None,
         invoker=invoker,
         prepare=lambda r, work_dir, cwd: None,
-        records=lambda cwd: lanes._NoRecords(),
+        records=lambda cwd: lambda _kind: lanes._NoRecords(),
         sleep=lambda s: None,
         standing=rechecking.standing(reader, st.root),
         confirm=delivery_check.held_check(lambda: hub, repo, reader),
@@ -676,7 +676,7 @@ def test_a_hand_finish_revokes_an_unrecorded_approval_after_the_material_was_pre
 
 
 def test_a_reopen_revokes_an_approval_whose_answer_was_not_recorded(repo, st, env, capsys, monkeypatch):
-    monkeypatch.setattr(finishing, "github_records", lambda cwd: lanes._NoRecords())
+    monkeypatch.setattr(finishing, "tracker_records", lambda cwd: lambda _kind: lanes._NoRecords())
     tid = _held_design(st, capsys, repo, env)
     _fail_answer(st, tid, repo, env, _next(st, tid, repo, env), answering.github_post(repo, hub=lambda: env.hub))
 

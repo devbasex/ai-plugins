@@ -61,12 +61,23 @@ issue のことではない。
 | 型・クラスを追加または変更する、または型を変えずに状態遷移か処理の順序を変える | [references/structure-behavior.md](references/structure-behavior.md) |
 | 永続データを持つ、またはスキーマを変える | [references/data-structure.md](references/data-structure.md) |
 | 呼び出される約束（API・イベント・コマンド）を変える | [references/interface-api.md](references/interface-api.md) |
-| 画面を追加・変更する | [references/interface-ui.md](references/interface-ui.md) |
+| 画面を追加・変更する | [references/interface-ui.md](references/interface-ui.md)。`standard` では [references/screen-mock.md](references/screen-mock.md) も読み、画面モックを作って撮る |
 | 非機能の条件が仕様にある | [references/nonfunctional.md](references/nonfunctional.md) |
 | ドメインモデルのセクションを書く（集約・不変条件・ドメインイベントを変えるとき） | [references/domain-model.md](references/domain-model.md) |
 | **読み手へ渡す文書を作る**（`documentation`） | 共通の [references/layout-common.md](references/layout-common.md) と、出力の形に当たる参照 1 つ（[slide](references/layout-slide.md) / [document](references/layout-document.md) / [spreadsheet](references/layout-spreadsheet.md) / [page](references/layout-page.md)） |
 
 触らない領域の参照は読まない。
+
+[references/design-writing.md](references/design-writing.md) は通読せず、次のセクションを当たるときに読む。
+
+| 当たるとき | 読むセクション |
+| --- | --- |
+| 設計 Pull Request を出す（`legacy-refactor` 以外） | 「承認する人が読む欄」 |
+| 設計 Pull Request を出す `legacy-refactor` | 「`legacy-refactor` の書き方」（そこから指す「承認する人が読む欄」の行を含む） |
+| 設計文書の各節を書く（全モード） | 「各節が実装計画のどこへつながるか」 |
+| テスト設計を書く | 「テスト設計に書く粒度」 |
+| 「設計の結果」を書く | 「設計の結果の書き方」 |
+| 手順 5（全モード） | 「進む前に突き合わせる対」 |
 
 **`documentation` で形態固有の参照を決めるのは、触る領域ではなく出力の形である。**
 
@@ -92,22 +103,23 @@ issue のことではない。
 
 ### 3. 設計文書を書く
 
-テンプレートは [references/design-template.md](references/design-template.md) にある。セクションの並びと、
-各節が `implementation-plan` のどのタスクへつながるかもそこにある。並びは `requirements-design` の
+テンプレートは [references/design-template.md](references/design-template.md) にある。書き方は
+[references/design-writing.md](references/design-writing.md) のうち、手順 1 の表で当たるセクションを読む。セクションの並びは `requirements-design` の
 [document-roles.md](../requirements-design/references/document-roles.md)（文書の役割の表）の設計書の行が決め、承認する人が頭から読み、決定で立ち止まる順である。
 
 **次の順に書く。** ［ ］は当たるときだけ書き、当たらなければ見出しごと消す（「無し」と書かない。外部の調査だけは省くときも `省く: <理由>` の 1 行を残す）。
 
 1. 題（H1）と、見出しの無い要約の段落（4 文以内）
 2. 今の姿（要求仕様へのリンクと、変更の位置が分かる図）→ 文脈と制約 → 解き方の全体像
-3. ［ドメインモデル・機能一覧・構成要素・構造・データ構造・入出力のコントラクト・処理の流れ・非機能の実現方式］
+3. ［ドメインモデル・機能一覧・構成要素・構造・データ構造・入出力のコントラクト・画面モック・処理の流れ・非機能の実現方式］（画面モックは `standard` の画面を変える変更で書き、PNG を `mock/` に置く。[references/screen-mock.md](references/screen-mock.md)）
 4. 決定の記録 → 影響と危険 → ［用語］→ テスト設計 → ［どこを変えるか］→ 設計の結果 → ［人へ残す判断］→ ［未確認のまま残ること］
 5. 外部の調査（付録。手順 2 で調べた結果）
 
 承認する人が読む欄（題・要約の段落・今の姿・解き方の全体像・決定の見出し・影響と危険）の書き方は
-[design-template.md の「承認する人が読む欄」](references/design-template.md#承認する人が読む欄) にある。
+[design-writing.md の「承認する人が読む欄」](references/design-writing.md#承認する人が読む欄) にある。
 目的と受け入れ条件は要求仕様が持つので、設計文書には写さずにリンクで指す。
-設計 Pull Request を分ける `legacy-refactor` は要求仕様を通らないので、欄を design-template.md の「`legacy-refactor` の書き方」（目的・適用範囲・目指す姿・目指す姿の根拠）で書く。
+チケットの内容を設計文書（手順 6 の詳細設計を含む）に載せるときは [課題管理ツールごとの事情の「9 GitHub に載せる内容」](../development-workflow/references/issue-trackers.md#9-github-に載せる内容)に従い、チケットは [課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の形で指す。
+設計 Pull Request を分ける `legacy-refactor` は要求仕様を通らないので、欄を design-writing.md の「`legacy-refactor` の書き方」（目的・適用範囲・目指す姿・目指す姿の根拠）で書く。
 設計 Pull Request を出さない `light`・`operation` は承認資料に載せないため、欄を書かない（モードごとの要否は
 [deliverables.md の「設計の書き先」](references/deliverables.md#設計の書き先)）。
 
@@ -118,8 +130,8 @@ issue のことではない。
   設計者が設計の工程の最初に決め、共通の原因を題と今の姿の筋にし、まとめた理由（共通の原因）を今の姿に書く。cross-review と
   設計承認ゲートがその理由を見る
 - スプリントの都合で設計 Pull Request を 1 本にするのは許す。その Pull Request には課題ごとの設計文書を並べる
-- まとめた設計文書は `issues/issue-<番号1>-<番号2>-design.md` と名付ける。名前に含む番号の**どれで**引いても見つかるものとし、
-  課題の番号で設計文書を探すときは、`-` で区切った番号のどれかが一致するものを読む（先頭の番号だけと照らさず、`78` のように番号の一部とは合わせない）
+- まとめた設計文書は `issues/<番号1>-<番号2>/design.md` に置く（番号は昇順）。ディレクトリ名に含む番号の**どれで**引いても見つかるものとし、
+  課題の番号で設計文書を探すときは、`-` で区切った番号のどれかが一致するディレクトリのものを読む（先頭の番号だけと照らさず、`78` のように番号の一部とは合わせない）
 
 **ドメインモデルのセクションは構成要素より先に書く。** 変更が属するコンテキスト・変える集約とそのオーナー・不変条件・
 ドメインイベントを、構成要素より先に決める。書き方は
@@ -133,7 +145,7 @@ issue のことではない。
 **タスクを機械的に導けるだけの情報を書く。** 導けない設計は、次の工程が成立しない。
 
 **テスト設計は、縛る振る舞いと落ちるべき壊し方までにする。** フィクスチャ・起動の形・待ち方は実装
-（`tdd-cycle`）で走らせて決める。粒度は design-template.md の「テスト設計に書く粒度」にある。
+（`tdd-cycle`）で走らせて決める。粒度は design-writing.md の「テスト設計に書く粒度」にある。
 
 **値の集合へ値を足す設計では、その集合を前提にした既存の規則を集め、新しい値に当てはまるかを
 1 つずつ判定する。** モード・出力の形・種類のような集合へ値を足すと、それまでの値だけを想定して
@@ -149,7 +161,7 @@ issue のことではない。
 
 ### 4. 決定を記録する
 
-決定ごとに 質問・選んだ案・採らなかった案・代償・根拠 を残す。書き方は
+決定ごとに 質問・選んだ案・理由・採らなかった案・代償・根拠 を残す。書き方は
 [references/decisions.md](references/decisions.md) にある。
 
 **設計の判断（作り方・範囲の取り方・既定値・扱いの選択）は設計者が決める。** 「設計承認ゲートで利用者が決める」形で
@@ -166,13 +178,13 @@ issue のことではない。
 
 ### 5. 進む前に文書の内部整合を突き合わせる
 
-**[references/design-template.md](references/design-template.md) の「進む前に突き合わせる対」
+**[references/design-writing.md](references/design-writing.md) の「進む前に突き合わせる対」
 の 7 つを通す。** いずれも同じ文書の中だけで確かめられるもので、外部の情報を必要としない。
 
 **続けて、自前で作る決定に比べた候補があるかと、人へ残す判断がレッドラインを名指すかを確かめる。** 見るのは 2 つである。
 
 - 自前で作る決定ごとに、外部の調査の表に比べた候補の行がある（[references/external-survey.md](references/external-survey.md)）。
-  検査のコマンドは無いため、書いた・直した設計文書と、名前の番号を共有する設計文書（`issue-7-8-design.md` のような
+  検査のコマンドは無いため、書いた・直した設計文書と、ディレクトリ名の番号を共有する設計文書（`issues/7-8/design.md` のような
   複数の番号の文書と、それを介してつながる文書）を読んで確かめる。無ければ作り方・比べた候補を書き直すか、表へ候補の行を足す。
   比べずには直せないものは、設計を進めずに人へ戻す
 - 「決定の記録」「未確認のまま残ること」「人へ残す判断」のセクションで、人へ残す判断がレッドラインの番号を名指す
@@ -189,25 +201,25 @@ issue のことではない。
 設計文書の構成要素と構造を、ファイル・関数の粒度へ下ろす。ファイル配置・関数の責務・異常系の処理を実装の前に決め、
 設計 Pull Request に載せて設計レビューと設計承認ゲートで見せる。
 
-**`standard` では、別ファイル（`issues/issue-<番号の並び>-design-detail.md`）にするのは、新設する関数が 2 つ以上あるか、既存の関数のシグネチャを変えるときだけである。**
+**`standard` では、別ファイル（`issues/<番号の並び>/design-detail.md`）にするのは、新設する関数が 2 つ以上あるか、既存の関数のシグネチャを変えるときだけである。**
 それ以外は設計文書の「どこを変えるか」のセクションに畳む。判定はこの 2 つの数だけで決め、書き手の判断を挟まない。
 関数 1 つの仕様は表の 1 行に収まり、別ファイルにすると 1 つの関数のために別の文書を開かせるためである。`legacy-refactor` は別ファイルに書く。
 
 - 数えた結果は、「どこを変えるか」の頭の 1 行（畳んだとき）か、詳細設計書へのリンク（別ファイルのとき）で示す。どちらも無ければこの手順を終えていない
-- 畳んだときの書き方は [references/design-template.md の「分量」](references/design-template.md#分量)、別ファイルのテンプレートは
+- 畳んだときの書き方は [references/detailed-design.md の「畳んだときの書き方」](references/detailed-design.md#畳んだときの書き方)、別ファイルのテンプレートは
   [references/detail-template.md](references/detail-template.md)、項目ごとの書き方と既存の参照との分担は
   [references/detailed-design.md](references/detailed-design.md) にある
 - 書く関数は、新設する関数と、シグネチャ・責務・失敗の扱いのいずれかを変える関数だけである
-- 別ファイルの名前の番号の並びは、組になる設計書と同じにする。複数の課題をまとめた `issue-7-8-design.md` なら `issue-7-8-design-detail.md` で、課題 1 つなら `issue-7-design-detail.md` になる。完了判定と実装計画は、名前に含む番号のどれかで探す
+- 別ファイルは、組になる設計書と同じディレクトリに置く。複数の課題をまとめた `issues/7-8/design.md` なら `issues/7-8/design-detail.md` で、課題 1 つなら `issues/7/design-detail.md` になる。完了判定と実装計画は、ディレクトリ名に含む番号のどれかで探す
 - 別ファイルは 1 本 1,000 行以下にする。超える主題は設計を 2 本に分けると報告して止まる
-- 別ファイルを書いたら、地図と構成要素ごとの小見出しがそろい、設計文書の構成要素がどれも詳細設計のどこかに下りていることを読んで確かめる（項目の規則は
+- 別ファイルを書いたら、モジュールマップと構成要素ごとの小見出しがそろい、設計文書の構成要素がどれも詳細設計のどこかに下りていることを読んで確かめる（項目の規則は
   [references/detailed-design.md](references/detailed-design.md)）。畳んだら、「どこを変えるか」の触るファイルが「設計の結果」の触るファイルと一致することを確かめる
 
 **プランを使わずに詳細設計を書いたときは、追記の後、push の前に手順 5 と同じ `ndf records design check --base <マージ先のブランチ名>` を
 打つ。** 詳細設計のプランから呼ばれたときは、プランの検査のステップが打つ。
 
 **設計のプランのステップから呼ばれたときは、手前で止まるか、ここだけを書く。** 設計のプランの `design` のステップの指示に
-「詳細設計は後のステップが書く」とあれば、手順 5 で止める。`/ndf:design #<番号> 詳細設計` で呼ばれたら、手順 0〜5 を
+「詳細設計は後のステップが書く」とあれば、手順 5 で止める。`/ndf:design <チケットを指す書き方> 詳細設計` で呼ばれたら、手順 0〜5 を
 繰り返さずにこの手順だけを行う（設計文書は前のステップが書き、設計単体のレビューで直してある）。
 
 ### 7. 設計 Pull Request を出す
@@ -220,7 +232,7 @@ issue のことではない。
 後で直す費用が大きいためである。
 
 **要求は要求仕様書から読む。** `ndf records requirements show --issue <番号>` が作業場所・ベースブランチ・履歴の順に
-`issues/issue-<番号>-requirements.md` を探して返す。Issue の本文は報告で、要求仕様書と一致するかを確かめない
+`issues/<番号>/requirements.md` を探して返す。Issue の本文は報告で、要求仕様書と一致するかを確かめない
 （要求の正を 1 か所にするため。`requirements-design` の手順 7）。要求仕様書は設計 PR と同じ差分に載る。
 
 設計 PR の cross-review は、1 ラウンド目でドメインモデルのセクションだけを見て（モデルレビュー）、2 ラウンド目以降で
@@ -244,8 +256,8 @@ issue のことではない。
 | 本文 | 形は `/ndf:pr` の「設計 Pull Request の本文」に従う（決定の中身を写さない）。GitHub の closing keywords（`Closes` / `Fixes` / `Resolves` の後に課題の番号を書くと、マージ時にその課題を自動で閉じる機能）を書かない |
 
 **closing keywords を書かないのは、実装が終わっていない段階でマージするためである。** 書くと、
-マージした時点で課題が閉じ、実装の工程が残っていることが課題の一覧から見えなくなる。課題を
-指すときは番号だけを書く。
+マージした時点で課題が閉じ、実装の工程が残っていることが課題の一覧から見えなくなる。課題は
+[課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)の形で指す。
 
 **マージした後、実装は新しい worktree で行う。** `merged` が設計のブランチと worktree を消す
 ため、そのまま実装を続けられない。`worktree` を実装用のブランチ名で呼び直す。
@@ -280,7 +292,7 @@ API の記述を求めない。
 
 設計文書の各節は、`implementation-plan` のタスクの単位になる。各節が実装計画のどこへ
 つながるか（書く内容と使われ方の対応）は、
-[references/design-template.md](references/design-template.md) の「各節が実装計画のどこへつながるか」を
+[references/design-writing.md](references/design-writing.md) の「各節が実装計画のどこへつながるか」を
 唯一の定義として読む。
 
 ## 範囲外の課題を見つけたとき

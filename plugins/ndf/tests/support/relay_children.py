@@ -10,7 +10,7 @@ import os
 import time
 from pathlib import Path
 
-from ndf.domains.relay import account_decide, accounts, registry, signals, switch_decide, wrapper, wrapper_ask
+from ndf.domains.relay import account_decide, accounts, registry, session_env, signals, switch_decide, wrapper, wrapper_ask
 from ndf.domains.relay import account_registry as reg
 
 VERSION = "11.0.0-dev.4"
@@ -234,6 +234,12 @@ class Patrol:
         return data["state"], data["reason"]
 
 
+def open_question(p, qid: str = "Q") -> None:
+    """質問 `qid` を開く（質問のファイルを書く）。"""
+    payload = {"tool_use_id": qid, "tool_input": {"questions": [{"question": qid}]}}
+    assert signals.write_question(p.w.dir / signals.QUESTION_FILE, p.sec.session_id, payload, 0.1, launch=p.sec.launch)
+
+
 def log_rows(w) -> list[dict]:
     return [json.loads(line) for line in (w.dir / registry.LOG_FILE).read_text(encoding="utf-8").splitlines()]
 
@@ -286,3 +292,27 @@ def put_usages(store: Path, rows: list[account_decide.Usage], fetched_at: float 
             windows["seven_day"] = {"percent": u.seven, "resets_at": now + 86400}
         row = {"at": at, "fetched_at": at, "error": None, "spend_limit_reached": None, "windows": windows}
         _json(accounts.fetch_path(store, u.name, generation), row)
+
+
+KEY_MAIN = "sk-ant-api03-fake-key-main-not-real"
+
+
+def put_book(store, use="near-limit", keys=None):
+    """API キーの登録簿を書く。`keys` は名前 → (キーの値, 世代)。"""
+    keys = {"key-main": (KEY_MAIN, "gen-1")} if keys is None else keys
+    store.mkdir(parents=True, exist_ok=True)
+    rows = {n: {"key": k, "account": "work1", "added_at": "2026-11-22T00:00:00Z", "generation": g} for n, (k, g) in keys.items()}
+    reg.write(reg.book_path(store), {"version": 1, "use": use, "keys": rows})
+
+
+def child_env(tmp_path, name="key-main", **extra):
+    s = make_settings(tmp_path)
+    environ = {**s.environ, **extra}
+    return s, environ, session_env.child_env(environ, s.state_dir, f"key:{name}", decided=True)
+
+
+def key_src(tmp_path):
+    """合成の一時ファイルを書かせる元の `--settings` のファイル。"""
+    src = tmp_path / "mine.json"
+    src.write_text(json.dumps({"model": "x"}), encoding="utf-8")
+    return ["claude", "--settings", str(src)]

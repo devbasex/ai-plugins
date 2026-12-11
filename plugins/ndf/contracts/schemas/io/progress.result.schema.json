@@ -139,6 +139,167 @@
         "moved": {
           "type": "integer",
           "description": "この呼び出しで移した要求仕様書の数（move-requirements）"
+        },
+        "recovery": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "延長枠切れで止まった工程の続け方（next・wait。設計 PR のドキュメントレビューの no_extension_round の停止だけ。#5120）。choices が空なら問わずに報告する",
+          "required": [
+            "stop",
+            "explanation",
+            "restart_known",
+            "restart",
+            "passes_review",
+            "settings_writable",
+            "findings",
+            "checks",
+            "choices",
+            "ask_source",
+            "sign_off",
+            "pr"
+          ],
+          "properties": {
+            "stop": {
+              "type": "integer",
+              "description": "止まった工程の失敗の事象の番号（recover の --stop）"
+            },
+            "explanation": {
+              "type": "string",
+              "description": "利用者に示す停止の説明と、required で再開したときにできること"
+            },
+            "required": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "続けるのに要る limits.extension_rounds の最小値（延長枠切れの欠けの名前から取る）"
+            },
+            "recommended": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "A で勧める値（決まっていない変更要求が残れば required + 1、無ければ required）"
+            },
+            "pr": {
+              "type": "string",
+              "description": "レビューの対象の PR の URL（組めなければ空）"
+            },
+            "findings": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "by_severity",
+                "unhandled"
+              ],
+              "description": "PR に残る指摘の件数",
+              "properties": {
+                "by_severity": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "integer"
+                  },
+                  "description": "重要度 → 未解決の指摘の件数（重要度の無い指摘は unrated）"
+                },
+                "unhandled": {
+                  "type": "integer",
+                  "description": "まだ直すか見送るかが決まっていない変更要求の件数"
+                }
+              }
+            },
+            "checks": {
+              "type": "array",
+              "description": "指摘の件数に数えない検査の状況の欠け（citation_check・unsent_citations）",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "name",
+                  "reason"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                }
+              }
+            },
+            "restart_known": {
+              "type": "boolean",
+              "description": "打ち直しの再開点を前の回の記録から確かめられたか"
+            },
+            "restart": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "description": "打ち直しが始まるステップ（null は初めから）"
+            },
+            "passes_review": {
+              "type": "boolean",
+              "description": "打ち直しがレビューのステップを通るか"
+            },
+            "settings_writable": {
+              "type": "boolean",
+              "description": "元の clone の .ndf/review.json に A の値を書けるか"
+            },
+            "choices": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "choice",
+                  "label",
+                  "text",
+                  "recommended",
+                  "command"
+                ],
+                "properties": {
+                  "choice": {
+                    "enum": [
+                      "extend",
+                      "reopen",
+                      "cancel"
+                    ],
+                    "description": "選択肢（recover の --choice。extend: 上限を上げて再開する、reopen: 前の工程に戻す、cancel: このスプリント全体を中止する）"
+                  },
+                  "label": {
+                    "type": "string",
+                    "description": "質問に載せる選択肢の名前"
+                  },
+                  "text": {
+                    "type": "string",
+                    "description": "選択肢の説明（書き換える設定・開き直す工程・中止の範囲）"
+                  },
+                  "recommended": {
+                    "type": "boolean",
+                    "description": "推奨の選択肢か（A だけが真で、1 番目に置く）"
+                  },
+                  "to": {
+                    "type": "string",
+                    "description": "戻す工程（reopen だけ）"
+                  },
+                  "command": {
+                    "$ref": "../../schemas/result.schema.json#/$defs/command",
+                    "description": "回答を受けて打つ ndf progress recover のコマンド。ask の値（value・answer・by・via・answer-id）を回答で埋める"
+                  }
+                }
+              },
+              "description": "続け方の選択肢（A を載せられないときは空）"
+            },
+            "ask_source": {
+              "type": "string",
+              "description": "質問に付ける問い合わせの区分（metadata.source。空なら問わない）"
+            },
+            "sign_off": {
+              "type": "boolean",
+              "description": "未解決の指摘・決まっていない変更要求・未完了の検査が 0 件で、設定を変えずに AI が責了にできるか。真なら、質問より先に CI と読まれていない差分を確かめ、問題が無ければ問わずに責了として工程を終える"
+            },
+            "pending": {
+              "$ref": "../../schemas/result.schema.json#/$defs/command",
+              "description": "回答が記録済みで操作が終わっていないとき、続きを打つ ndf progress recover のコマンド（質問を出さずに、そのまま打つ。続きは記録した選択肢・値・戻し先から進むので、回答の文を記録しない進捗 DB でも回答の文は求めない）"
+            }
+          }
         }
       }
     },
@@ -165,7 +326,7 @@
               "string",
               "null"
             ],
-            "description": "行の状態（new・show）"
+            "description": "行の状態（new・show）か、単位の今の状態（wait。stopped は conductor へ戻した、running はステップが動いている、idle はどちらでもない）"
           },
           "label": {
             "type": "string",
@@ -201,7 +362,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "進捗記録の種類（resync）か、欠けた文脈のキーの行の missing（check）"
+            "description": "進捗記録の種類（resync）か、欠けた文脈のキーの行の missing（check）か、工程「実装」の単位の unit（wait）"
           },
           "number": {
             "type": "integer",
@@ -239,6 +400,10 @@
             "type": "string",
             "description": "上書きせずに残したファイルの場所（move-requirements が precondition で止まったとき）"
           },
+          "set_aside": {
+            "type": "string",
+            "description": "移送先で置き換えた旧いファイルを消さずに残した場所。置き換える前から開いている記述子があったか、書き込みリースを使えなかったとき（move-requirements）"
+          },
           "error": {
             "type": "string",
             "description": "定義の誤り（invalid で止まったとき）"
@@ -253,6 +418,47 @@
               "null"
             ],
             "description": "足りない値の出所（同上）か、欠けたキーの値の取り場所（check。文脈のスキーマの x-source で、無ければ null）"
+          },
+          "branch": {
+            "type": "string",
+            "description": "単位のブランチ（wait）"
+          },
+          "round": {
+            "type": "integer",
+            "description": "単位の最新の回の番号（wait。最初の回より先に衝突を解く手順だけが走った単位は 0）"
+          },
+          "pr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "単位の PR の番号（wait。まだ無ければ null）"
+          },
+          "step": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "単位の動いている・止まったステップ（wait。どちらでもなければ null）"
+          },
+          "elapsed": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "単位がそのステップを始めてから（止まってから）の秒（wait。分からなければ null）。衝突を解く手順が動いている・止まった単位は、その手順のステップと秒"
+          },
+          "cause": {
+            "$ref": "../../schemas/result.schema.json#/$defs/cause",
+            "description": "単位のプランの停止理由（wait。conductor へ戻した単位だけ）"
+          },
+          "new_stop": {
+            "type": "boolean",
+            "description": "この wait が新たに見つけた止まりか（wait。conductor へ戻した単位だけ。前の wait が返した止まりは false）"
+          },
+          "next": {
+            "$ref": "../../schemas/result.schema.json#/$defs/command",
+            "description": "止まった単位の再開を動いている工程へ渡すコマンド（ndf progress resume。wait。conductor へ戻した単位だけ）。工程は空いた並列のスロットで、単位の起動の経路から止まったステップの続きを流す"
           }
         }
       }

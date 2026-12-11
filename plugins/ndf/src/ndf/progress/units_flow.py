@@ -16,6 +16,9 @@
   残りうる停止がある間は始めない（その PR が後からマージされると競合しうる）
 - 実装計画の表から読んだ並び（依存を持たない）は、並びの順に 1 つずつ流す
 
+- 止まった単位は、再開のリクエスト（`ndf progress resume`。`Ops.resumed`）を受けたら、実行中の単位があり新しい単位を始めている間は、
+  空いた本数の中で始め直す（#5230。リクエストの保存先は `units_wait`）
+
 打ち直しで単位の回をどう続けるかの判定（`round_state`・`resume_of`）と、回の記録の読み書きもここが持つ。
 """
 
@@ -32,6 +35,8 @@ from typing import Any, NamedTuple, Optional
 from ndf.adapters import github, github_merge, github_pulls
 from ndf.contracts import result, worker_paths
 from ndf.core import route
+from ndf.core.route import launch_scripts
+from ndf.core.route import lint as route_lint
 from ndf.core.plan import runner as plan_runner
 from ndf.core.plan import units_files
 from ndf.core.plan.review_units_decide import Unit, unit_key
@@ -47,6 +52,8 @@ WAIT_KINDS = ("infra_wait", github_merge.MERGE_QUEUE_PENDING)
 REVIEWED_HEAD_FILE = units_files.REVIEWED_HEAD
 STOPPED_HEAD_FILE = "stopped-head"
 MERGE_FILE = "merge.json"
+# 単位の回の保存先の、PR の番号のファイル（`impl` の `pr` のステップが書く）
+PR_NUMBER_FILE = Path(launch_scripts.PR_NUMBER_FILE).name
 # 打ち直しの判定の、レビューのステップ（ほかのステップと停止理由の語は `resume_of` が持つ。定数にすると同じ語の別の事実と重なる）
 REVIEW_STEPS = frozenset({"review", "review-delta", "resolved"})
 
@@ -206,12 +213,20 @@ class Order:
 
 class Ops(NamedTuple):
     """単位 1 つの操作。`start` は単位を始め、`failed` は単位の例外を停止にする（分けられない例外は上げ直す）。`limited` は
-    `impl` の結果が利用上限の停止かを、結果を受ける（マージする）前に読む。`watching` は待ちの扱いの接点。"""
+    `impl` の結果が利用上限の停止かを、結果を受ける（マージする）前に読む。`watching` は待ちの扱いの接点。
+    `resumed` は渡した止まった単位のキーのうち再開を頼まれたものを返し（リクエストは消える）、`resume_poll` はそのリクエストを読む間隔の秒
+    （None なら読まない）。`on_halt` は、新しい単位を始めなくなって再開のリクエストを読まなくなったときに呼ぶ（`resume` が受けずに断る）。
+    `closing` は待つものが無くなったときに再開の受け付けを閉じ、`reopening` は閉じた後の最後の読み取りで単位を始め直したときに開き直す。"""
 
     start: Callable[[Unit], Started]
     failed: Callable[[Unit, Exception], UnitsStopped]
     limited: Callable[[Any], bool]
     watching: units_queue.Watching = units_queue.Watching()
+    resumed: Callable[[Collection[str]], Collection[str]] = lambda keys: ()
+    resume_poll: Optional[float] = None
+    on_halt: Callable[[], None] = lambda: None
+    closing: Callable[[], None] = lambda: None
+    reopening: Callable[[], None] = lambda: None
 
 
 class Workers(NamedTuple):
@@ -236,7 +251,19 @@ class _Flow:
         self.overdue: dict[str, github_pulls.MergedPull] = {}  # 反映を待つ上限を超えて失敗にしたマージ
         self.resent: set[str] = set()  # この起動で `ndf ci merge` を打ち直した単位
         self.stuck: set[str] = set()  # 打ち直しの後にマージを確かめられずに止まった単位（PR がキューに残りうる）
+        self.expired: set[str] = set()  # マージキューの待ちの上限を超えて止まった単位（PR がキューに残りうる）
         self.broken: Optional[UnitsStopped] = None
+        self.halt_noted = False
+
+    def note_halt(self, halted: Optional[bool] = None) -> None:
+        """単位を始め直さなくなったら、その時点で 1 回だけ `Ops.on_halt` を呼ぶ（`resume` が受けずに断る目印。停止を設定した
+        経路ごとに呼び、次に再開のリクエストを読む時点を待たない）。`halted` は呼び手が補充や再開を止めると決めた `halted()` の
+        値で、渡されたらそれを使う（読み直すと、その間に終わった単位で補充の判断と受け付けの判断が食い違う）。"""
+        if self.halt_noted or self.ops.resume_poll is None:
+            return
+        if self.halted() if halted is None else halted:
+            self.halt_noted = True
+            self.ops.on_halt()
 
     def halted(self) -> bool:
         """利用上限は全単位に効くので、以後の単位を始めない。終わってまだ受けていない `impl` の停止理由も読む。
@@ -252,8 +279,13 @@ class _Flow:
         return self.ops.limited(future.result())
 
     def fill(self, executor: Any, limit: int) -> None:
-        """空いた本数だけ単位を始める。"""
-        while len(self.running) < limit and not self.halted():
+        """空いた本数だけ単位を始める。止まりを検知して始めないときも、その時点で再開の受け付けを止める（`note_halt`）。
+        補充を止める判断と受け付けを止める判断は、同じ 1 回の `halted()` の値で決める。"""
+        while True:
+            stop = self.halted()
+            self.note_halt(stop)
+            if stop or len(self.running) >= limit:
+                return
             held = bool(self.fresh or self.stuck) or self.board.waiting() or any(e.kind in WAIT_KINDS for e in self.failures.values())
             key = self.order.next([k for k, _ in self.running.values()], held)
             if key is None:
@@ -265,10 +297,12 @@ class _Flow:
             started = self.ops.start(self.order.units[key])
         except Exception as exc:  # noqa: BLE001 外部コマンド: 単位の失敗にして依存しない単位を流す（分けられない例外は上げ直す）
             self.failures[key] = self.ops.failed(self.order.units[key], exc)
+            self.note_halt()
             return
         if self.halted():
             # 用意の間に利用上限が分かった単位は投入せず、始めていない単位に戻す
             self.order.started.discard(key)
+            self.note_halt()
         elif started.call is None:
             self.land(key, started, None)
         else:
@@ -288,6 +322,7 @@ class _Flow:
         except Outdated as exc:
             if self.halted():
                 self.failures[key] = exc
+                self.note_halt()
             else:
                 self.order.again(key)
             return
@@ -301,6 +336,7 @@ class _Flow:
             if isinstance(exc, Unconfirmed):
                 self.stuck.add(key)
             self.failures[key] = self.ops.failed(self.order.units[key], exc)
+            self.note_halt()
             return
         self.items[key] = item
         self.pulls.append(pull)
@@ -311,6 +347,8 @@ class _Flow:
         waiting = self.broken is None and self.board.waiting()
         if self.running:
             timeout = self.board.until() if waiting else None
+            if self.ops.resume_poll is not None and self._resumable():
+                timeout = self.ops.resume_poll if timeout is None else min(timeout, self.ops.resume_poll)
             done, _ = workers.wait(list(self.running), timeout=timeout, return_when=futures.FIRST_COMPLETED)
             for future in sorted(done, key=lambda f: self.order.position[self.running[f][0]]):
                 self.land(*self.running.pop(future), future)
@@ -319,8 +357,44 @@ class _Flow:
             self.ops.watching.sleep(self.board.until())
         else:
             return False
+        self.resume(executor, limit)
         self.take_in()
         self.poll()
+        return True
+
+    def _resumable(self) -> list[str]:
+        """始め直せる止まった単位。PR がキューに残りうる単位（打ち直しの後にマージを確かめられない・キューの待ちの上限を超えた）と、
+        反映の待ちを超えた単位は除く（始め直すとマージが重なる）。基盤の待ち（`infra_wait`）で止まった単位も、PR をキューへ入れる前に
+        止まっていれば始め直せる（利用制限が解けた後の再開。リクエストは今の止まりと照らしてから受ける。`units_wait.Requests`）。"""
+        return [
+            k
+            for k, e in self.failures.items()
+            if e.kind != USAGE_LIMIT and k not in self.stuck and k not in self.overdue and k not in self.expired
+        ]
+
+    def resume(self, executor: Any, limit: int) -> bool:
+        """再開を頼まれた止まった単位を始め直す単位に戻し、空いた本数で始める（`ndf progress resume`。#5230）。始め直した単位が
+        あれば真。新しい単位を始めない間（利用上限・反映の停止）はリクエストを読まない（工程の打ち直しが止まった単位を続ける）。"""
+        stop = self.halted()
+        self.note_halt(stop)
+        keys = self._resumable() if self.ops.resume_poll is not None and not stop else []
+        taken = list(self.ops.resumed(keys)) if keys else []
+        for key in taken:
+            del self.failures[key]
+            self.order.again(key)
+        self.fill(executor, limit)
+        return bool(taken)
+
+    def last_call(self, executor: Any, limit: int) -> bool:
+        """待つものが無くなったときに、再開の受け付けを閉じて（`Ops.closing`）から、残ったリクエストを 1 回だけ読む。始め直した単位が
+        あれば受け付けを開き直して（`Ops.reopening`）真を返し、流し続ける。受け付けの終わりと読み取りの終わりを一体にし、閉じる前に
+        受理したリクエストを読まずに終わらない（閉じた後に書いたリクエストは `resume` が受け付けの終わりを読んで断る）。"""
+        if self.ops.resume_poll is None:
+            return False
+        self.ops.closing()
+        if not self.resume(executor, limit):
+            return False
+        self.ops.reopening()
         return True
 
     def take_in(self, retry: bool = False) -> bool:
@@ -336,6 +410,7 @@ class _Flow:
             taken = set(self.ops.watching.advance(batch, self.overdue))
         except UnitsStopped as exc:
             self.broken = exc
+            self.note_halt()
             return True
         for key in [k for k in self.overdue if k in taken]:
             del self.overdue[key]
@@ -399,6 +474,7 @@ class _Flow:
         wait = self.board.resets_after_deadline(key)
         kind = github_merge.MERGE_QUEUE_PENDING if wait is None else "infra_wait"
         self.failures[key] = UnitsStopped(kind, detail, retry_after=wait)
+        self.expired.add(key)
 
     def _drop_expired_ingest(self) -> None:
         """上限を超えた反映待ちを外して失敗にする。"""
@@ -482,7 +558,7 @@ def flow(
         more = True
         while more:
             state.fill(executor, limit)
-            more = state.take_in() or state.step(executor, limit, workers)
+            more = state.take_in() or state.step(executor, limit, workers) or state.last_call(executor, limit)
     return state.result()
 
 
@@ -546,8 +622,7 @@ def merged_pulls_of(
     try:
         found = github_pulls.merged_pulls(hub, lacking, base)
     except github.GitHubError as exc:
-        kind = "transient" if exc.passing else "precondition"
-        raise UnitsStopped(kind, f"{where}: {exc}", retry_after=exc.retry_after) from exc
+        raise UnitsStopped(exc.stop_kind, f"{where}: {exc}", retry_after=exc.retry_after) from exc
     if any(branch not in found for branch in lacking):
         raise UnitsStopped("precondition", where)
     return [pull if pull.merge_sha else found[branch] for branch, pull in landed]
@@ -582,8 +657,8 @@ def write_round_record(round_dir: Path, name: str, text: str) -> None:
         worker_paths.write_file(wd, name, text, private=True)
 
 
-def round_state(unit_dir: Path, pair: Optional[Any] = None) -> RoundState:
-    """`run.json` を持つ最新の回の、結果・マージの結果・`reviewed-head`・`stopped-head`。記録の無い空の回は数えない。"""
+def latest_round(unit_dir: Path) -> Optional[Path]:
+    """`run.json` を持つ最新の回の保存先。記録の無い空の回は数えない。回が無ければ None。"""
     latest = max(
         (
             (n, p)
@@ -592,9 +667,20 @@ def round_state(unit_dir: Path, pair: Optional[Any] = None) -> RoundState:
         ),
         default=None,
     )
-    if latest is None:
+    return latest[1] if latest is not None else None
+
+
+def round_pr(round_dir: Path) -> Optional[int]:
+    """回の保存先の、`impl` の `pr` のステップが書いた PR の番号。無ければ None。"""
+    held = saved_head(round_dir / PR_NUMBER_FILE)
+    return int(held) if held is not None and held.isdigit() else None
+
+
+def round_state(unit_dir: Path, pair: Optional[Any] = None) -> RoundState:
+    """`run.json` を持つ最新の回（`latest_round`）の、結果・マージの結果・`reviewed-head`・`stopped-head`。"""
+    path = latest_round(unit_dir)
+    if path is None:
         return RoundState(round_dir=unit_dir / "1", ran=False, done=None, merge=None, reviewed=None, stopped_head=None)
-    path = latest[1]
     _, done = plan_runs.previous(path, pair)
     kind, stopped = _own_records(path)
     return RoundState(path, True, done, kind, saved_head(path / REVIEWED_HEAD_FILE), stopped)
@@ -610,11 +696,23 @@ def stopped_step(done: Optional[Mapping[str, Any]]) -> Optional[str]:
     return step if isinstance(step, str) else None
 
 
-def resume_of(state: RoundState, head: str, local_tests: bool) -> Resume:
+def _never_passed() -> bool:
+    return False
+
+
+def lint_passed_in(round_dir: Path, worktree: Path) -> bool:
+    """回 `round_dir` の静的解析の合格の記録を、作業場所 `worktree` の今の設定と HEAD で使えるか。保存先は実装のプランの `lint` の `--log-dir`。"""
+    run = next(s["run"] for s in route.expanded(route.templates()["impl"])["steps"] if s["id"] == route.LINT_STEPS[0])
+    log_dir = launch_scripts.in_state_dir(str(run[run.index("--log-dir") + 1]), str(round_dir))
+    return route_lint.pass_reusable(Path(log_dir), worktree)
+
+
+def resume_of(state: RoundState, head: str, lint_passed: Callable[[], bool] = _never_passed) -> Resume:
     """打ち直しの扱い（docs/specifications/ndf-implement-stage-review-units.md の「打ち直し」の表。上の行を先に当てる）。`head` は、スプリントブランチをマージした後の単位の作業場所の HEAD。
 
     マージだけを打ち直すのは、マージが CI の待ち（マージキューの待ちを含む）か基盤の待ちで止まった回と、`impl` の成功の後にマージの結果を
     残す前に中断した回である。HEAD が変わった単位を手元のテストから流し直すのは、テストより後のステップで止まった回で、作業・受け入れ条件・テスト・修正で止まった回は含めない。
+    `lint_passed` は、前の回の静的解析の合格の記録が今の設定と HEAD で使えるか（`lint_passed_in`）。成功した回を同じ HEAD で流し直すときだけ呼ぶ。
     """
     # None は `impl` の成功の後、マージの結果を残す前の中断
     merge_only = {None, *WAIT_KINDS}
@@ -625,9 +723,15 @@ def resume_of(state: RoundState, head: str, local_tests: bool) -> Resume:
         return Resume("merge", False, None)
     step = stopped_step(state.done)
     moved = state.stopped_head != head
-    retest = "test" if local_tests else "push"
+    retest = "test"  # 組んだプランにあるステップへの合わせは `plan_argv` が `lint_steps.restart_step` で行う（#5007 の決定 5）
     if finished or step in REVIEW_STEPS:
-        return Resume("run", True, retest if moved else "push")
+        # レビューで止まった回は、HEAD が同じでもレビューの修正のコミットが静的解析を通っていないことがあるので、push の前の
+        # `lint` から流す（静的解析のステップの無いプランは `lint_steps.restart_step` が `push` へ合わせる。PR 5191 の指摘 r1-3）。
+        # 成功した回は、最後の push の前の静的解析の合格が今の設定と HEAD で突き合わせて合うときだけ打ち直さない（PR 5191 の指摘 r2-6）。
+        # 静的解析を持たない前のバージョンの回や、設定が変わった回は突き合わせられないので `lint` から流す（PR 5191 の指摘 r3-6）
+        if moved:
+            return Resume("run", True, retest)
+        return Resume("run", True, "push" if finished and lint_passed() else "lint")
     if step is not None and route.stopped_after_test(step) and moved:
         return Resume("run", True, retest)
     return Resume("run", False, None)

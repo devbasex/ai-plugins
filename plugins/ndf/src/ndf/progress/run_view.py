@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.contracts import result
+from ndf.core.actors import TURN_END
 from ndf.contracts.worker_kinds import DELIVERY, PRODUCT_VERSION, Recorded, recorded_of
 from ndf.progress import invoke, model, requirements_stage, stages, store
 from ndf.progress.records import failure_summary
@@ -46,6 +47,10 @@ FINISH_HELD = _event_kind("finish_held")
 COMPLETION_SYNCED = _event_kind("completion_synced")
 # 失敗した行を待ちへ戻す事象（`ndf progress retry` と同じ種類）
 RETRY_EVENT = _event_kind("retry")
+# 延長枠切れで止まった工程の続け方の回答・設定の書き換えの前・後の記録（`ndf progress recover`。工程の状態を変えない。#5120）
+RECOVERY_ANSWERED = _event_kind("recovery_answered")
+RECOVERY_APPLYING = _event_kind("recovery_applying")
+RECOVERY_APPLIED = _event_kind("recovery_applied")
 # 工程の定義の写しの工程の順を置き換えた事象（このリリースの前に始めた状態機械の移行。#4409 の決定 6）
 DEFINITION_MIGRATED = _event_kind("definition_migrated")
 # デプロイの工程の回答待ちと回答の payload のキー: リリースしないで閉じる用途とその理由、起きたリリースの追認、
@@ -54,6 +59,19 @@ NO_RELEASE, NO_RELEASE_REASON = "no_release", "no_release_reason"
 AFTER_RELEASE, RECORD_PR = model.AFTER_RELEASE, "record_pr"
 # 文脈のリリースの PR の番号のキー（承認ゲートの回答が書き、手で終えるデプロイの工程の確かめが読む）
 RELEASE_PR = "release_pr"
+# 文脈のまとめの PR（上げるユニットが無いまとめ）の番号のキー。まとめの PR はリリース記録を持たないので、`release_pr` の代わりに
+# 承認ゲートの回答が書く（#5119 の決定 5）
+RELEASE_BUNDLE = "release_bundle"
+
+
+def unrecorded_release(context: Mapping[str, Any]) -> bool:
+    """まとめの PR で入り、リリース記録の無いリリースか（文脈に `release_bundle` があり `release_pr` が無い。#5119 の決定 5）。
+
+    後の工程（デプロイの工程を手で終える確かめ）は、このときリリース記録を探さずに進む。`release_pr` を書き忘れた別の経路の
+    古い文脈は `release_bundle` も持たないので、これまでどおり記録を探す。"""
+    return bool(context.get(RELEASE_BUNDLE)) and not context.get(RELEASE_PR)
+
+
 # 出したリリースのリクエストの記録（ステートマシン全体の事象。`gate.requests`）
 REQUEST_ISSUED = _event_kind("request_issued")
 # 工程を無効にする事象の種類
@@ -143,6 +161,17 @@ class View:
 def event_payload(ev: model.Event) -> dict[str, Any]:
     """事象の payload。無ければ空。"""
     return ev.draft.payload if ev.draft.payload is not None else {}
+
+
+def reopen_warnings(events: Iterable[model.Event], stage: str, reason: Optional[str] = None) -> Optional[list[str]]:
+    """工程 `stage` の開き直しの事象（`reason` を渡せば、その理由のもの）に、開き直しの結果で返した警告として残した `warnings`
+    （取り下げなかった質問の ID・ファイルの場所・理由など）。残していなければ（警告を残す前のバージョンの記録）None。書くのは `ndf.progress.gate.finishing` の開き直しで、
+    結果を受け取れなかった再送が、初回と同じ警告を返すのに使う。"""
+    for ev in events:
+        if ev.draft.kind == REOPENED and ev.draft.row_key == stage and (reason is None or ev.draft.reason == reason):
+            held = event_payload(ev).get("warnings")
+            return [str(w) for w in held] if isinstance(held, list) else None
+    return None
 
 
 def last_event(events: Iterable[model.Event], kind: str) -> Optional[model.Event]:
@@ -349,8 +378,28 @@ class StageAnswers:
 def released_answer(answers: StageAnswers) -> Optional[Recorded]:
     """リリース承認ゲートへの最後の回答がオーガナイザーの承認で、次の事象が値を書いていれば、その記録済みの値（#4513）。
 
-    値は `product_version` と、同じ事象に書いた `delivery`・`release_store`（無ければ None）。ほかは None。
+    値は `product_version` と、同じ事象に書いた `delivery`・`release_store`・`release_bundle`（まとめの PR で入ったとき。#5119。
+    無ければ None）。ほかは None。
     """
+    q = _released_payload(answers)
+    if q is None:
+        return None
+    outputs = result.outputs_of(q)
+    store_kind = q.get("release_store")
+    kind = store_kind if isinstance(store_kind, str) else None
+    return recorded_of(outputs.get(PRODUCT_VERSION), outputs.get(DELIVERY), kind, outputs.get(RELEASE_BUNDLE))
+
+
+def released_bundle(answers: StageAnswers) -> Optional[str]:
+    """リリース承認ゲートへの最後の回答がオーガナイザーの承認で、次の事象が書いたまとめの PR の番号（文脈の `release_bundle`）。
+    無ければ None。手で書いた工程の出力はこの値を差し替えられない（反映の根拠は承認ゲートの記録だけから取る。#5119）。"""
+    q = _released_payload(answers)
+    got = result.outputs_of(q).get(RELEASE_BUNDLE) if q is not None else None
+    return str(got) if got else None
+
+
+def _released_payload(answers: StageAnswers) -> Optional[dict[str, Any]]:
+    """リリース承認ゲートへの最後の回答がオーガナイザーの承認なら、その次の値を書いた事象の payload。ほかは None。"""
     found = answers.release_gate()
     if found is None:
         return None
@@ -358,10 +407,7 @@ def released_answer(answers: StageAnswers) -> Optional[Recorded]:
     p = event_payload(ev)
     if p.get("answer") != invoke.APPROVED or p.get("by") != ORGANIZER or after is None or after.draft.kind != stages.OUTPUTS_EVENT:
         return None
-    q = event_payload(after)
-    outputs = result.outputs_of(q)
-    store_kind = q.get("release_store")
-    return recorded_of(outputs.get(PRODUCT_VERSION), outputs.get(DELIVERY), store_kind if isinstance(store_kind, str) else None)
+    return event_payload(after)
 
 
 # --- フェーズの境（#4050） ---------------------------------------------------------------------------
@@ -496,6 +542,9 @@ def _border_pick(got: Any, s: stages.StageDef) -> Optional[PhaseChoice]:
         return PhaseChoice(review=s, drift=got.drift)
     if got.failed is not None:
         return PhaseChoice(failed=got.failed)
+    if got.record is not None:
+        # 待ちの解けた行が予約を持たずに入ろうとした（`lane.enter_phase`）。書いてある待ちのまま止まる（#5151）
+        return PhaseChoice(held=got.record)
     return PhaseChoice(ended=got.ended) if got.ended is not None else None
 
 
@@ -537,12 +586,13 @@ def choose_phase(
     return PhaseChoice(ended=got.ended) if got.ended is not None else PhaseChoice(held=got.record)
 
 
-def peek_phase(st: store.Store, v: View, s: Optional[stages.StageDef], env: Any) -> Optional[PhaseChoice]:
-    """次に始める工程 `s` がフェーズの境なら、書かずに今の待ち（`row_held` の中身）か確認待ちを読む。無い・`env` が無ければ None。"""
+def peek_phase(st: store.Store, v: View, s: Optional[stages.StageDef], env: Any, deadline: Optional[float] = None) -> Optional[PhaseChoice]:
+    """次に始める工程 `s` がフェーズの境なら、書かずに今の待ち（`row_held` の中身）か確認待ちを読む。無い・`env` が無ければ None。
+
+    `deadline` は読みの期限（`store.read`。省けば今から `progress.busy-timeout`）。"""
     if s is None or env is None or not at_phase_border(v, s):
         return None
-    with store.transaction(st) as conn:
-        got = env.peek(conn, v.machine_id)
+    got = store.read(st, lambda conn: env.peek(conn, v.machine_id), deadline)
     if got is None:
         return None
     if got.review:
@@ -571,9 +621,7 @@ def phase_report(tool: str, metrics: Mapping[str, Any], got: PhaseChoice, machin
         return drift_report(tool, metrics, got.review, got.drift, machine_id)
     assert got.held is not None
     waiting = "・".join(f"{p}: {', '.join(w)}" for p, w in got.held["waiting"].items())
-    summary = (
-        f"工程 {'・'.join(got.held['stage'])} の手前でフェーズの待ちに入った（{waiting}）。応答を終える（耐久ワークフローが起動し直す）"
-    )
+    summary = f"工程 {'・'.join(got.held['stage'])} の手前でフェーズの待ちに入った（{waiting}）。{TURN_END}"
     return result.result(tool, result.OK, summary, metrics={**metrics, "held": dict(got.held)})
 
 

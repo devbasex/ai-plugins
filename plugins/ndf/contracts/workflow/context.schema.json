@@ -12,6 +12,7 @@
     "pace": {"anyOf": [{"$ref": "#/$defs/plain_pace"}, {"$ref": "#/$defs/mvv_pace"}], "description": "進め方。モード判定が書く"},
     "mvv_ref": {"type": ["string", "null"], "pattern": "^[0-9a-f]{64}$", "description": "スプリントが参照する承認済みプロジェクト MVV の sha256（.ndf/mvv.json の versions の最後）。ステートマシンの作成が書き、承認が無ければ null。MVV 判定の前の検査 2 が承認の記録と照らす"},
     "mvv_gate": {"$ref": "#/$defs/mvv_gate", "description": "承認ゲートの直前の MVV 判定の結果。判定のステップが書き、承認ゲートのステップが読む", "x-source": "ステートマシンの MVV 判定のステップ（設計は design-mvv、デプロイは release-mvv）の outputs"},
+    "checkout_id": {"type": "string", "pattern": "^[0-9a-f]{32}$", "minLength": 32, "maxLength": 32, "description": "スプリントを作ったチェックアウト（メインディレクトリ）の無作為な識別（.ndf/var/checkout-id）。ステートマシンの作成が書く。人に聞く一覧（ndf records issues propose）が、このチェックアウトのスプリントかを照らす（#5300 の決定 5）"},
     "worktree": {"type": "string", "pattern": "^/[^\\u0000]*$", "description": "作業場所の絶対パス。作業場所の用意が書く。git と作業へ渡す前にこの形で確かめる（3364-7）"},
     "branch": {"type": "string", "pattern": "^(?!.*\\.\\.)(?!.*//)[A-Za-z0-9_][A-Za-z0-9._/-]*(?<![./])$", "description": "スプリントのブランチ。作業場所の用意が書く。先頭の - と .. を断る形で確かめてから渡す（3364-7）"},
     "design_pr": {"type": "integer", "minimum": 1, "description": "設計の Pull Request の番号"},
@@ -22,13 +23,17 @@
     "delivery": {"$ref": "#/$defs/delivery", "description": ".ndf/project.json の delivery の 1 行。デプロイが書く。デプロイの経路になる値なので、キーの型と kind・channel の取りうる値を確かめてから渡す（3364-7）", "x-source": ".ndf/project.json の branch_strategy.release.deliveries の 1 行に result を足す"},
     "product_version": {"$ref": "#/$defs/distribution_id", "description": "出したバージョン。デプロイが書く。バージョン番号を持たないリポジトリ（branch_strategy.release.version_store.kind が none）では、出したものを指す値（例: main abc1234。まとめたリリースでは ndf lanes release --version の値）", "x-source": "ステートマシンの release のステップの outputs の product_version。手でリリースしたら、記録の Pull Request（リリースの Pull Request、Pull Request を作らない形ではスプリントの最後にマージした Pull Request）の本文とコメントにある `## リリース記録` のうち、最後の本番の記録（release Skill の references/release-steps.md の「デプロイの後にリリース記録を置く」でデプロイの後にコメントで足したもの。`ndf release-steps records --pr <PR>` で読む）の `バージョン:` の行の → の後の値から、括弧内の根拠（例: `（MINOR: 機能追加）`）を除いた新しいバージョン"},
     "release_pr": {"type": "string", "minLength": 1, "description": "出したバージョンのリリース記録を書いた Pull Request。まとめたリリースの回答をリリース承認ゲートが書き、閉じとリリース後テストはここから読む"},
+    "release_bundle": {"type": "string", "allOf": [{"pattern": "^[1-9][0-9]*$"}, {"not": {"pattern": "[\\r\\n]"}}], "description": "本番へ入れたまとめの PR（上げるユニットが無いまとめ。#5119）の番号（正の整数の 10 進の文字列。正規表現の $ は末尾の改行の直前にも一致するので、改行を別に断る）。まとめの PR はリリース記録を持たないので release_pr の代わりに、まとめたリリースの回答をリリース承認ゲートが書く。デプロイの工程を手で終える確かめは、これがあって release_pr が無ければリリース記録を探さない"},
     "run": {"$ref": "#/$defs/run", "description": "1 回の作業を指す 12 桁の値。ステートマシンの作成が書く。新しいステートマシンは ID の SHA-256 の先頭 12 桁、--carry は引き継ぎ元の値。値を持たない旧いステートマシンは ID から導く（ndf.progress.requirements_stage.context_run）"},
     "requirements_docs": {"type": "array", "items": {"$ref": "#/$defs/requirements_doc"}, "description": "要求と受け入れ条件の工程が書いた要求仕様書のパスと内容の SHA-256 の組。作業（worker）の結果はパスの一覧（schemas/result.schema.json）で、工程の出力を照らすところ（工程を流すプラン・ndf progress new --requirements・finish・check）が、規約で照らす前にファイルを読んでこの組にする（ndf.progress.requirements_stage.checked_output）。作業場所の用意が移す対象を照らすのに読む"},
-    "gathered": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "すべての単位の PR をスプリントブランチへマージした時点のスプリントブランチのコミット。実装が書き、コードレビューはここから後のコミット（つなぎ目）だけを読む"}
+    "gathered": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "すべての単位の PR をスプリントブランチへマージした時点のスプリントブランチのコミット。実装が書き、コードレビューはここから後のコミット（つなぎ目）だけを読む"},
+    "pr_title": {"type": "string", "pattern": "\\S", "not": {"pattern": "[\\r\\n]"}, "description": "工程が作る PR の題。ステートマシンの作成が引数 --pr-title から書く。チケットの題を GitHub に写せない管理先のとき、Issue の題の代わりに使う（#5418）"},
+    "retro_url": {"$ref": "#/$defs/retro_url", "description": "振り返りの全文を投稿した PR のコメントの URL。振り返りが書き、対象のチケットを指す注記に使う（#5418）"}
   },
   "$defs": {
+    "retro_url": {"type": "string", "allOf": [{"pattern": "^https://github\\.com/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+/pull/[1-9][0-9]*#issuecomment-[0-9]+$"}, {"not": {"pattern": "[\\r\\n]"}}], "description": "PR のコメントの URL の形（https://github.com/<所有者>/<リポジトリ>/pull/<番号>#issuecomment-<識別子>）。正規表現の $ は末尾の改行の直前にも一致するので、改行を別に断る"},
     "run": {"type": "string", "minLength": 12, "maxLength": 12, "pattern": "^[0-9a-f]{12}$", "description": "1 回の作業を指す 12 桁の値の形（文脈の run と ndf progress show の metrics.run が参照する）。Python の正規表現の $ は末尾の改行の直前にも一致するので、長さも 12 文字に限る"},
-    "requirements_path": {"type": "string", "pattern": "^issues/issue-[1-9][0-9]*-requirements\\.md$", "description": "要求仕様書のリポジトリの根からのパス（ndf.core.issue_docs.requirements_path）"},
+    "requirements_path": {"type": "string", "pattern": "^issues/[1-9][0-9]*/requirements\\.md$", "description": "要求仕様書のリポジトリの根からのパス（ndf.core.issue_docs.requirements_path）"},
     "requirements_doc": {
       "type": "object",
       "description": "記録した要求仕様書 1 つ。担当はハッシュを書かず、出力を文脈へ書くコマンドが読んだ内容から計算する",
@@ -37,6 +42,31 @@
       "properties": {
         "path": {"$ref": "#/$defs/requirements_path"},
         "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "記録した時点の内容の SHA-256"}
+      }
+    },
+    "screen_mock": {
+      "type": "object",
+      "description": "ステップ design-mock が確かめた画面モックの載せ方（ndf records design mock --design-gate の outputs.screen_mock）。承認資料の「画面モック」の欄が読む。画像は head のコミットのファイルを指す",
+      "additionalProperties": false,
+      "required": ["enabled", "repo", "head", "images", "notes"],
+      "properties": {
+        "enabled": {"type": "boolean", "description": "画面モックの検査が有効か（.ndf/design.json に screen_mock があるか）"},
+        "repo": {"type": "string", "minLength": 1, "description": "設計 PR のリポジトリ（<所有者>/<リポジトリ>）"},
+        "head": {"type": "string", "minLength": 1, "description": "確かめたコミット。画像はこのコミットのファイルを指す"},
+        "images": {
+          "type": "array",
+          "description": "本文に載せた画像",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["alt", "path"],
+            "properties": {
+              "alt": {"type": "string", "description": "画像の代替テキスト"},
+              "path": {"type": "string", "minLength": 1, "description": "リポジトリの根からの PNG のパス"}
+            }
+          }
+        },
+        "notes": {"type": "array", "items": {"type": "string"}, "description": "設計書の「画面モック」のセクションの理由の行（測定の外れ・画面を変えない・撮れない）"}
       }
     },
     "distribution_id": {"type": "string", "allOf": [{"pattern": "\\S"}, {"not": {"pattern": "[\\r\\n]"}}], "description": "リリースの識別子（出したものを指す値）の唯一の定義。改行を含まない、空白だけでない 1 行。リリース後テストの記録の version もここを参照する（#4513）"},

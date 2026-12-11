@@ -8,7 +8,8 @@
   収束の妨げになる側に倒すのは、ジャーナルへ入れる処理を通らない行（引き継いだ行・前のバージョンの行）を読むときである
 - 重点（基準 3）は `.ndf/review.json` の `version: 1` の `focus` だけを読む。`version: 2`・`3` のプロファイルは
   読まず、形が違えば `ReviewDeclInvalid`（黙って無視しない）
-- 同じ `version: 1` の `limits` は、費用と時間の上限（`rounds`・`seconds`・`usd`。どれも省ける）である（#2468）
+- 同じ `version: 1` の `limits` は、ラウンドの数（`design_rounds`・`code_rounds`・`extension_rounds`。#5120）と、費用と時間の上限
+  （`seconds`・`usd`。#2468）である。どれも省ける
 - レビューの単位の指示（`NDF_UNIT_FILE`）があれば、単位の範囲と例外を相手役と修正担当の両方へ渡す（`unit_block`。#4369）
 - 基準 5（プロジェクト MVV に反しないか）は、ベースブランチの MVV が承認済みのときだけ指示に載せる。MVV の本文と
   NDF の共通原則は、起動の始めに保存したスナップショットのパスで渡す（#4076）
@@ -23,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf import contracts
-from ndf.contracts import facts, writing
+from ndf.contracts import facts, settings_renames, writing
 from ndf.contracts.result import SEVERITIES
 from ndf.domains.records.mvv_decide import State
 
@@ -42,18 +43,39 @@ PROTECT, CHECK, LOWERED = "protect", "check", "lowered"
 RAISED_SEVERITY = "raised_severity"
 # 修正担当の会話を保存するかのキー（#4013）
 FIXER_SESSIONS = "fixer_sessions"
-# 必ず人の承認が要る操作の番号（`P1`・`C7`。MVV の項目の `Value 5`・`Vision` と見分ける）
-_REDLINE = re.compile(r"[A-Z][0-9]+")
+# 修正担当に読ませる copy-dup の直し方の README の設定のキーと、その中のキー（#5233）
+COPY_DUP, COPY_DUP_KEYS = "copy_dup", ("code", "readme", "section")
+# 設定の値に置けない文字（指示のコマンドの単一引用符を崩す `'` と、改行などの制御文字）
+_UNQUOTABLE = re.compile(r"['\x00-\x1f\x7f]")
+# 読ませるセクションの見出しの行（1〜6 個の `#` と半角空白の後に文字がある ATX 見出し）
+_HEADING = re.compile(r"#{1,6} \s*\S")
+# 項目の文の、読む先を入れる場所
+_COPY_DUP_SLOT = re.compile(r"\{(commit|readme|section|code)\}")
 
 
 class ReviewDeclInvalid(ValueError):
     """`.ndf/review.json` の形が違うか、cross-review が読まないバージョンである。"""
 
 
-class ProjectLimits(NamedTuple):
-    """`.ndf/review.json` の `limits`（#2468）。ラウンド数・秒・費用（ドル）で、上限の無いものは None。"""
+class CopyDupDecl(NamedTuple):
+    """`.ndf/review.json` の `copy_dup`（#5233）。`code` は対象のディレクトリ（`/` で終わり、リポジトリの根からの相対のパスが
+    `code` で始まるファイルが対象）、`readme` はリポジトリの根から README への相対のパス、`section` は読ませるセクションの見出しの行。"""
 
-    rounds: Optional[int] = None
+    code: str
+    readme: str
+    section: str
+
+
+# 設定の `limits` のラウンドの数のキー（設計 PR の通常ラウンド・実装 PR の通常ラウンド・予備延長枠の基本の大きさ。#5120）
+ROUND_KEYS = ("design_rounds", "code_rounds", "extension_rounds")
+
+
+class ProjectLimits(NamedTuple):
+    """`.ndf/review.json` の `limits`（#2468・#5120）。ラウンドの数・秒・費用（ドル）で、書かれないものは None。"""
+
+    design_rounds: Optional[int] = None
+    code_rounds: Optional[int] = None
+    extension_rounds: Optional[int] = None
     seconds: Optional[float] = None
     usd: Optional[float] = None
 
@@ -108,14 +130,13 @@ def _has_impact(impact: object) -> bool:
     return isinstance(impact, str) and bool(impact.strip())
 
 
-def effective_severity(severity: Optional[str], impact: object, *, redline: bool = False) -> str:
+def effective_severity(severity: Optional[str], impact: object) -> str:
     """ジャーナルの行に書く重要度（#4014）。`severity` は `severity_of` を通した値。1 文の無い収束の妨げになる重さと
     重要度の無い指摘は、妨げにならない重さのうち最も重いもの（minor）へ下げ、1 文のある重要度の無い指摘は妨げになる
-    重さのうち最も軽いもの（major）にする。妨げにならない重さは 1 文の有無によらずそのまま。必ず人の承認が要る操作に
-    当たる指摘（`redline`）は、1 文が無くても下げない（#4076）。"""
+    重さのうち最も軽いもの（major）にする。妨げにならない重さは 1 文の有無によらずそのまま。"""
     if severity is not None and not blocking(severity):
         return severity
-    if not redline and not _has_impact(impact):
+    if not _has_impact(impact):
         return heaviest_light()
     return severity if severity is not None else _lightest_blocking()
 
@@ -199,13 +220,39 @@ def fixer_sessions_of(raw: Mapping[str, Any], where: str) -> bool:
     return value
 
 
+def copy_dup_of(raw: Mapping[str, Any], where: str) -> Optional[CopyDupDecl]:
+    """`.ndf/review.json` の中身から copy-dup の直し方の README の設定（#5233）。キーが無ければ None。形が違えば
+    `ReviewDeclInvalid`（どちらの側にも黙って倒さない。例外の文に書かれた値は載せない）。"""
+    if COPY_DUP not in raw:
+        return None
+    value = raw[COPY_DUP]
+    wrong = ReviewDeclInvalid(
+        f'{where} の {COPY_DUP} の形が違う（{{"code": "<対象のディレクトリ。/ で終わる>", "readme": "<README のパス>", '
+        '"section": "<## で始まる見出しの行>"} を書く。パスはリポジトリの根からの正規化した相対のパスで、\' と改行を含めない）'
+    )
+    if not isinstance(value, Mapping) or set(value) != set(COPY_DUP_KEYS):
+        raise wrong
+    texts = [value[key] for key in COPY_DUP_KEYS]
+    if not all(isinstance(t, str) and t and not _UNQUOTABLE.search(t) for t in texts):
+        raise wrong
+    code, readme, section = texts
+    if not code.endswith("/") or not _git_relative(code[:-1]) or not _git_relative(readme) or not _HEADING.match(section):
+        raise wrong
+    return CopyDupDecl(code, readme, section)
+
+
+def _git_relative(path: str) -> bool:
+    """`git show <コミット>:<パス>` と前方一致に使える、正規化した相対のパスか（`/` で始まらず、`:` と空・`.`・`..` の要素が無い）。"""
+    return not path.startswith("/") and ":" not in path and all(part not in ("", ".", "..") for part in path.split("/"))
+
+
 def _positive_finite(got: object) -> bool:
     """`seconds`・`usd` の範囲。スキーマの exclusiveMinimum 0 と maximum（倍精度の最大値）と同じ。"""
     return isinstance(got, (int, float)) and not isinstance(got, bool) and 0 < got <= sys.float_info.max
 
 
 def _rounds_ok(got: object) -> bool:
-    """`rounds` の範囲。スキーマの integer・minimum 1 と同じく、整数は大きさを問わず受け、`4.0` のような小数表記は
+    """ラウンドの数のキーの範囲。スキーマの integer・minimum 1 と同じく、整数は大きさを問わず受け、`4.0` のような小数表記は
     有限の整数値だけを受ける（倍精度の上限は秒と費用だけに当てる）。"""
     if isinstance(got, bool):
         return False
@@ -214,23 +261,51 @@ def _rounds_ok(got: object) -> bool:
     return isinstance(got, int) and got >= 1
 
 
+def _setting_name(pointer: str) -> str:
+    """JSON Pointer（`/limits/rounds`）を設定の中の呼び名（`limits.rounds`）にする。"""
+    return ".".join(settings_renames.tokens(pointer))
+
+
+def _legacy_rounds_detail(raw: Mapping[str, Any], where: str) -> Optional[str]:
+    """旧版のキー（改名表の `review` の行で消すもの。`limits.rounds`）が残るときの停止の文。無ければ `None`。
+    キーの名前は改名表の行から取る。書かれた値は載せない。移行の手順は `settings_renames.migrate_steps` の共通の文で案内する。"""
+    found = settings_renames.legacy_keys("review", raw)
+    if not found:
+        return None
+    keys = "・".join(_setting_name(k.old) for k in found)
+    return (
+        f"{where} に旧いキー {keys} がある。ラウンドの数は {'・'.join(ROUND_KEYS)} の 3 つに置き換えて廃止した。"
+        f"{settings_renames.migrate_steps(None)}"
+    )
+
+
 def project_limits_of(raw: Mapping[str, Any], where: str) -> ProjectLimits:
-    """`.ndf/review.json` の中身（`focus_of` が version を確かめた後）から、書かれた上限（#2468）。`limits` と各キーは省ける。
-    `rounds` は 1 以上の整数値（JSON Schema の integer と同じく `4.0` も受け、`int` にして返す）、`seconds`・`usd` は正の
-    有限の数だけを受け、知らないキーと形の違いは `ReviewDeclInvalid`。例外の文は結果 JSON に出るので、書かれた値と知らないキーの
-    名前を載せない（誤って貼られた認証情報を出さない）。"""
+    """`.ndf/review.json` の中身（`focus_of` が version を確かめた後）から、書かれた上限（#2468・#5120）。`limits` と各キーは省ける。
+    ラウンドの数の 3 つのキー（`ROUND_KEYS`）は 1 以上の整数値（JSON Schema の integer と同じく `4.0` も受け、`int` にして返す）、
+    `seconds`・`usd` は正の有限の数だけを受ける。旧版のキー `limits.rounds` は廃止の理由と移行の手順を示して止め、ほかの知らないキー
+    と形の違いも `ReviewDeclInvalid`。例外の文は結果 JSON に出るので、書かれた値と知らないキーの名前は載せない（誤って貼られた
+    認証情報を出さない）。"""
     if "limits" not in raw:
         return ProjectLimits()
     value = raw["limits"]
-    if not isinstance(value, Mapping) or not set(value) <= set(ProjectLimits._fields):
-        keys = "・".join(ProjectLimits._fields)
-        raise ReviewDeclInvalid(f"{where} の limits の形が違う。{keys} だけを持つオブジェクトを書く")
+    if not isinstance(value, Mapping):
+        raise ReviewDeclInvalid(_unknown_keys(where))
+    legacy = _legacy_rounds_detail(raw, where)
+    if legacy is not None:
+        raise ReviewDeclInvalid(legacy)
+    if not set(value) <= set(ProjectLimits._fields):
+        raise ReviewDeclInvalid(_unknown_keys(where))
     for key, got in value.items():
-        if not (_rounds_ok(got) if key == "rounds" else _positive_finite(got)):
-            wanted = "1 以上の整数" if key == "rounds" else "正の数"
-            raise ReviewDeclInvalid(f"{where} の limits.{key} の形か範囲が違う。{wanted}を書く")
-    declared = ProjectLimits(**value)
-    return declared if declared.rounds is None else declared._replace(rounds=int(declared.rounds))
+        if key in ROUND_KEYS and not _rounds_ok(got):
+            raise ReviewDeclInvalid(f"{where} の limits.{key} の形か範囲が違う。1 以上の整数を書く")
+        if key not in ROUND_KEYS and not _positive_finite(got):
+            raise ReviewDeclInvalid(f"{where} の limits.{key} の形か範囲が違う。正の数を書く")
+    return ProjectLimits(**{key: int(got) if key in ROUND_KEYS else got for key, got in value.items()})
+
+
+def _unknown_keys(where: str) -> str:
+    keys = "・".join(ProjectLimits._fields)
+    return f"{where} の limits の形が違う。{keys} だけを持つオブジェクトを書く"
 
 
 def approved(mvv: Optional[Snapshot]) -> Optional[Snapshot]:
@@ -242,11 +317,6 @@ def mvv_item(value: object, items: Sequence[str]) -> Optional[str]:
     """相手役が指摘の `mvv` に書いた MVV の項目（例: `Value 5`）。前後の空白を除き、`items` に無ければ None。"""
     item = value.strip() if isinstance(value, str) else None
     return item if item in items else None
-
-
-def redline(item: Optional[str]) -> bool:
-    """MVV の項目（`mvv_item` の値）が、必ず人の承認が要る操作か。"""
-    return item is not None and _REDLINE.fullmatch(item) is not None
 
 
 def _mvv_lines(who: str, mvv: Optional[Snapshot]) -> list[str]:
@@ -355,6 +425,12 @@ def fixer_failure_lines(tests: Sequence[tuple[str, str]], ci: Sequence[str] = ()
 def fixer_requirements_copy() -> str:
     """要求仕様のコピーを変える PR で、修正担当への指示に足すコピーへの指摘の扱い（#4543 の決定 7）。"""
     return str(_table()["document"]["requirements_copy"])
+
+
+def fixer_copy_dup(commit: str, decl: CopyDupDecl) -> str:
+    """設定したプロジェクトで修正担当への指示に足す、copy-dup の関数の指摘を直すときに `commit` の README のセクションを読ませる項目（#5233）。"""
+    values = {"commit": commit, **decl._asdict()}
+    return _COPY_DUP_SLOT.sub(lambda m: values[m.group(1)], str(_table()["document"][COPY_DUP]["fixer"]))
 
 
 def fixer_block(focus: Sequence[str], mvv: Optional[Snapshot] = None) -> list[str]:

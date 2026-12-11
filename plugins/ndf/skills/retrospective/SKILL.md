@@ -40,8 +40,8 @@ allowed-tools:
 ## 手順
 
 **先に、記録を残すリポジトリを決める。** 記録を置くのは、その変更を行ったリポジトリである。
-起点の issue と、変更をリリースした Pull Request がある場所を指す。以降の `gh` は、すべて
-このリポジトリへ向ける。
+変更をリリースした Pull Request がある場所を指す。以降の `gh` は、参照文書から引いたコマンドも含めて、すべて
+`--repo "$RECORD_REPO"` でこのリポジトリへ向ける。
 
 ```bash
 RECORD_REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
@@ -63,15 +63,18 @@ Pull Request と違う場所へ記録が残り得る。`gh repo view` が別の�
 **この工程で新しく起票を集めない。** 起票は見つけたその場で `/ndf:out-of-scope` が行う。
 ここで行うのは、残っていないものを探すことである。
 
-```bash
-# その変更から出た課題の一覧（本文とコメントの両方・open と closed）。記録先と上流リポジトリのそれぞれで打つ
-gh search issues '"issue #<起点>"' --repo "$RECORD_REPO" --match body --match comments --json repository,number,title,state
-gh search issues '"PR #<番号>"' --repo "$RECORD_REPO" --match body --match comments --json repository,number,title,state
-```
+その変更から出た課題の一覧を作るため、開いたチケットと閉じたチケットを、本文とコメントの両方から探す
+（コマンドは [課題管理ツールごとの事情の「4 探す・起票する」](../development-workflow/references/issue-trackers.md#4-探す起票する)の「本文とコメントから探す」）。語は次の 2 つで、1 つずつ検索する。
+語の全体が一致するものだけを拾うため、二重引用符も語に含めて渡す。
 
-**起点の issue と Pull Request の両方で検索する。** Pull Request を作る前に見つけた課題は起点の issue の
-番号で残る。2 つの結果を課題ごとに 1 件へまとめる。`gh` が非 0 で終わったら検索の失敗であり 0 件と読まない。
-**上流リポジトリ（フォーク元など）があれば、`--repo` をそのリポジトリにして同じ検索を打つ。** 名前が分からなければ
+| 語 | 拾えるもの |
+| --- | --- |
+| `"issue <起点のチケットを指す書き方>"`（書き方は [課題管理ツールごとの事情の「2 チケットを指す書き方」](../development-workflow/references/issue-trackers.md#2-チケットを指す書き方)） | Pull Request を作る前に見つけた課題 |
+| `"PR #<番号>"` | Pull Request を作った後に見つけた課題 |
+
+**起点のチケットと Pull Request の両方で検索する。** 2 つの結果を課題ごとに 1 件へまとめる。検索のコマンドが失敗したら、0 件と読まない。
+**上流リポジトリ（フォーク元など）があれば、そこも同じ 2 つの語で検索する。** 上流は GitHub のリポジトリなので、課題管理ツールに
+よらず同じ行の GitHub Issues の列のコマンドを使い、`--repo` に上流の名前を渡す。名前が分からなければ
 記録（設定・Pull Request・課題の本文）から AI が決める。決まらなければ投稿を止めて報告する。上流リポジトリを
 検索に足しても、記録の投稿先は変わらない。
 
@@ -155,18 +158,21 @@ ndf progress show <ステートマシンの ID> | jq '.metrics.history[]
 
 #### 投稿先を決める
 
-| 起点 | 記録の本体を置く場所 | 辿る経路 |
-| --- | --- | --- |
-| 1 件の issue | その issue へのコメント | その issue の本文末尾へ 1 行 |
-| 複数の issue（スプリント） | そのスプリントをリリースした Pull Request へのコメント | 対象のすべての issue の本文末尾へ 1 行 |
-| 起点の issue を持たない変更 | その変更の Pull Request へのコメント | 追加の 1 行は要らない |
+全文を置く場所と、辿る経路の作り方は、起点の数（1 件のチケット・複数のチケット（スプリント）・起点のチケットを持たない変更）と
+課題管理ツールで決まる。[課題管理ツールごとの事情の「8 振り返りの保存先」](../development-workflow/references/issue-trackers.md#8-振り返りの保存先)の表で決める。表の「記録の Pull Request」は次のとおりである。
 
-**閉じた issue にもコメントは投稿できる。** GitHub が拒むのは locked のときだけである。
+| 起点 | 記録の Pull Request | 辿る経路 |
+| --- | --- | --- |
+| 1 件のチケット・複数のチケット（スプリント） | その変更をリリースした Pull Request | 対象のすべてのチケットに作る |
+| 起点のチケットを持たない変更 | その変更の Pull Request | 要らない |
+
+**閉じたチケットにも記録は残せる。** GitHub がコメントを拒むのは locked のときだけである。
 投稿が失敗したときは、別の場所へ回さずに止めて利用者に伝える。
 
 #### Pull Request の番号を特定する
 
-起点が 1 件の issue なら、番号はそのまま使える。**残る 2 つの場合だけ番号を引く。**
+全文をチケットのコメントに置くときは、チケットの番号をそのまま使う。**記録の Pull Request に置くときだけ番号を引く。**
+起点が 1 件のチケットのときは、下の表のスプリントの行で引く。
 この工程は `merged` の後に来るため、ブランチもworktree も残っていない。番号はマージ先の
 先頭のコミットから引く。
 
@@ -250,12 +256,12 @@ gh api "/repos/$RECORD_REPO/commits/$(git rev-parse "origin/$record_base")/pulls
 
 #### 投稿する
 
-書式は `document-style` に従う。本文のテンプレートは次のとおりである。
+書式は `document-style` に従う。チケットの内容を載せるときは [課題管理ツールごとの事情の「9 GitHub に載せる内容」](../development-workflow/references/issue-trackers.md#9-github-に載せる内容)に従う。本文のテンプレートは次のとおりである。
 
 ```markdown
 ## 振り返り（<YYYY-MM-DD>）
 
-**対象**: [issue #NNN](...) / [PR #NNN](...)
+**対象**: <チケットを指す書き方> / [PR #NNN](...)
 
 （この変更で何を作ったか。1〜2 段落）
 
@@ -296,13 +302,13 @@ worker を減らす・そのままのどれにするかと、その理由を 1 �
 
 | 変えること | 落とし先 | 状態 |
 | --- | --- | --- |
-| ... | `<Skill 名>` の手順 | この変更で反映済み / #NNN として起票 |
+| ... | `<Skill 名>` の手順 | この変更で反映済み / <チケットを指す書き方> として起票 |
 
 ## 途中で起票した課題
 
 | 番号 | 何を見つけたか | 見つけた場面 |
 | --- | --- | --- |
-| #NNN | ... | 実装中 / レビュー中 |
+| <チケットを指す書き方> | ... | 実装中 / レビュー中 |
 ```
 
 **context window の表は貼るだけにする。** 載せてよいのは測定が出す値（数値・層・フェーズ・
@@ -310,28 +316,19 @@ worker を減らす・そのままのどれにするかと、その理由を 1 �
 だけである。**プロンプト・応答の本文・ファイルのパス・サブエージェントの識別子は投稿しない**
 （#159）。測定の出力はこの列だけを持つため、加工せずに貼れば足りる。
 
+「投稿先を決める」で決めた場所へ 1 件だけ投稿する。チケットへ置くときは、チケットにコメントを残す
+（コマンドは [課題管理ツールごとの事情の「5 本文とコメント」](../development-workflow/references/issue-trackers.md#5-本文とコメント)）。記録の Pull Request へ置くときは次を打つ。
+
 ```bash
-gh issue comment <issue番号> --repo "$RECORD_REPO" --body-file <記録のファイル>   # 起点が 1 件の issue
-gh pr comment <PR番号> --repo "$RECORD_REPO" --body-file <記録のファイル>         # スプリント / 起点の issue を持たない変更
+gh pr comment <PR番号> --repo "$RECORD_REPO" --body-file <記録のファイル>
 ```
 
 #### 辿る経路を作る
 
-対象の issue の本文末尾へ、投稿したコメントの URL を 1 行足す。
+対象のチケットから、投稿したコメントの URL へ辿れるようにする。経路の形と書くコマンドは [課題管理ツールごとの事情の「8 振り返りの保存先」](../development-workflow/references/issue-trackers.md#8-振り返りの保存先)にある。
+本文へ行を足す形では、本文の全体が書き直しになるので、いまの本文を読み出してから末尾に足す（[課題管理ツールごとの事情の「5 本文とコメント」](../development-workflow/references/issue-trackers.md#5-本文とコメント)）。
 
-```text
-振り返り: https://github.com/<所有者>/<リポジトリ>/issues/<番号>#issuecomment-<識別子>
-```
-
-**`gh issue edit --body` は本文を全文で書き直す。** いまの本文を読み出してから足す。
-
-```bash
-gh issue view <issue番号> --repo "$RECORD_REPO" --json body --jq .body > /tmp/issue-body.md
-printf '\n振り返り: %s\n' "<コメントの URL>" >> /tmp/issue-body.md
-gh issue edit <issue番号> --repo "$RECORD_REPO" --body-file /tmp/issue-body.md
-```
-
-スプリントでは、対象のすべての issue へ同じ URL の 1 行を足す。起点の issue を持たない変更では
+スプリントでは、対象のすべてのチケットに同じ URL への経路を作る。起点のチケットを持たない変更では
 この手順が要らない。記録は Pull Request 自身に付いている。
 
 **設計判断の理由と実測の結果を残す。** Skill の挙動そのものは各 `SKILL.md` が正であり、
@@ -347,8 +344,8 @@ gh issue edit <issue番号> --repo "$RECORD_REPO" --body-file /tmp/issue-body.md
 
 ## スプリントを閉じる
 
-**振り返りを通る変更では、この工程がその実行の最終工程である。** 記録を投稿し、課題の本文に辿る経路の行を
-足した後に、`progress-tracking` の「スプリントを閉じる」を `--final-stage 振り返り` で行う。辿る経路の行は、
+**振り返りを通る変更では、この工程がその実行の最終工程である。** 記録を投稿し、チケットに辿る経路を
+作った後に、`progress-tracking` の「スプリントを閉じる」を `--final-stage 振り返り` で行う。辿る経路は、
 その手順が確かめる最終工程の記録である。**手順と閉じる条件はそこが SSOT で、ここには写さない。**
 ボードの `Status` を `Done` にするのも、課題を閉じるのも、その手順の中で行う。まとめのプランの `retro` の
 ステップでは課題を閉じない（確定仕様化の Pull Request のマージの後の `close` のステップが閉じる）。
@@ -361,7 +358,7 @@ gh issue edit <issue番号> --repo "$RECORD_REPO" --body-file /tmp/issue-body.md
 **開発ループでは、振り返りは数回のループの 1 回（既定 3 回）に 1 回まとめて走る。** まとめのプランの起動の判定が
 見送った回は振り返りを走らせず、その回の課題はリリース後テストを最終工程として閉じる。走らせる回の振り返りは、
 振り返りの範囲（`backlog-refinement` の `references/depths.md`。見送った回と今の回・課題の番号）を 1 回で扱う。範囲は
-`ndf loop get <ループの名前> --field laps` の周の一覧から、前に振り返った周より後の周と今の周を AI が読み取る。辿る経路の行は範囲のすべての課題へ足し、見送った回の閉じた課題へも足す。
+`ndf loop get <ループの名前> --field laps` の周の一覧から、前に振り返った周より後の周と今の周を AI が読み取る。辿る経路は範囲のすべての課題に作り、見送った回の閉じた課題にも作る。
 ループの外のスプリントは毎回振り返り、範囲は今のスプリントだけである。
 
 **振り返りはクラスタの発見を担わない。** クラスタは、同じ修正レイヤーを指す課題の集まりで

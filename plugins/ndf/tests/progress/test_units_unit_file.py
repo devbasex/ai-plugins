@@ -16,13 +16,11 @@ BODY = "### Task 1: 読む\n\n読み手の本文"
 def _context(tmp_path: Path, unit: Unit, source: str) -> units_invoke.Context:
     run = StageRun("plan", "impl", {"issues": [3], "run": "r1"}, (), "s", "implement", env_extra={"OLD": "1"}, per_unit=True)
     bodies = {units_invoke.unit_key(unit.issue, unit.name): [BODY]} if source else {}
-    return units_invoke.Context(
-        run, tmp_path / "w", tmp_path, "sprint/s1", "origin", "o/r", {"required": []}, ("review",), False, source, bodies
-    )
+    return units_invoke.Context(run, tmp_path / "w", tmp_path, "sprint/s1", "origin", "o/r", {"required": []}, ("review",), source, bodies)
 
 
 def _unit(supplemented: bool = False) -> Unit:
-    return Unit("読み手", 3, "issues/issue-3-plan.md", (1,), (), supplemented)
+    return Unit("読み手", 3, "issues/3/plan.md", (1,), (), supplemented)
 
 
 def _by_unit_run(ctx, unit, tmp_path, monkeypatch) -> tuple[StageRun, dict, Path]:

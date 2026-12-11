@@ -254,6 +254,10 @@
         "--lock-fd": {
           "type": "integer",
           "description": "移行で引き継いだ排他のディスクリプタ（置き換わるときだけ付く）"
+        },
+        "--succeed": {
+          "type": "boolean",
+          "description": "前の見守りプロセスの後を継ぐ（排他が空くのを決まった秒まで待つ。start が必要なときだけ付ける）"
         }
       },
       "required": [
@@ -410,6 +414,24 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "report",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "plan": {
+          "type": "string",
+          "x-ndf-positional": true
+        }
+      },
+      "required": [
+        "subcommand",
+        "plan"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "request close",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -431,7 +453,11 @@
             "minor",
             "patch"
           ],
-          "description": "release_ready を閉じて組み直すときに上げる桁（省けば直前に指定した桁を保つ）"
+          "description": "release_ready を閉じて組み直すときに上げる桁（省けば直前の桁を保つ）"
+        },
+        "--resume-run": {
+          "type": "integer",
+          "description": "取り消された CD の実行で止まった release_stuck を閉じて再開する実行の id"
         }
       },
       "required": [
@@ -439,7 +465,31 @@
         "plan",
         "request",
         "--reason"
-      ]
+      ],
+      "dependentSchemas": {
+        "--level": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "--resume-run"
+                ]
+              }
+            ]
+          }
+        },
+        "--resume-run": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "--level"
+                ]
+              }
+            ]
+          }
+        }
+      }
     },
     {
       "type": "object",
@@ -471,7 +521,8 @@
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "行を始めるときに ndf progress new の後ろへ並べる値。ハイフンで始まる値は --args=<値> で 1 つずつ渡し、書いた順につなぐ（例: --args=--disable --args=<工程>=<理由> --args=--carry --args=<ID>）"
         },
         "--reason": {
           "type": "string"
@@ -633,6 +684,17 @@
         "sprint_id": {
           "type": "string",
           "x-ndf-positional": true
+        },
+        "--act": {
+          "type": "string",
+          "description": "待機を出る手のキー（standby_left の act）"
+        },
+        "--answered": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "受け取った承認のリクエストのキー（1 件ずつ繰り返す）"
         }
       },
       "required": [
@@ -701,6 +763,19 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "seats",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "set",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -710,19 +785,25 @@
         },
         "lane": {
           "type": "string",
+          "description": "変えるレーン（1 本）。--from とは一緒に渡さない",
           "x-ndf-positional": true
         },
         "--touches": {
           "type": "array",
           "items": {
             "type": "string"
-          }
+          },
+          "description": "レーンが触る場所。前後の順序がない 2 本のレーンで触る場所が重なると、計画の検査で変更を拒否する"
         },
         "--after": {
           "type": "array",
           "items": {
             "type": "string"
           }
+        },
+        "--from": {
+          "type": "string",
+          "description": "複数のレーンの変更を持つ JSON ファイル（形は parallel-plan.schema.json の $defs/lane_changes）。{\"changes\": [{\"lane\": \"<レーン>\", \"after\": [...], \"touches\": [...]}, ...]} の形で、各件は after か touches の少なくとも 1 つを持つ。すべてを当てた後の計画に検査を 1 回だけかけ、新しく当たればどのレーンも記録しない。レーンの位置引数・--touches・--after とは一緒に渡さない"
         },
         "--request": {
           "type": "string"
@@ -734,8 +815,37 @@
       "required": [
         "subcommand",
         "plan",
-        "lane",
         "--reason"
+      ],
+      "dependentSchemas": {
+        "--from": {
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "--touches"
+                ]
+              },
+              {
+                "required": [
+                  "--after"
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "lane"
+          ]
+        },
+        {
+          "required": [
+            "--from"
+          ]
+        }
       ]
     },
     {
@@ -762,6 +872,13 @@
         "--resume": {
           "type": "string",
           "description": "ファイルを読まずに、保存済みの計画を名前で選んで始めるか再開する。計画のファイルと一緒には渡さない"
+        },
+        "--rerun": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "保存済みの計画の開始または再開が受理されると、start は実行履歴で確認できた失敗の ID を、--rerun の指定に関係なく再開の記録 plan_resumed の failed に記録する（計画を新しく作るときは記録しない）。実行履歴を読めない場合は failed を空にする。この場合、--rerun を指定すると拒否される。外部への操作（受け取りを確かめられない配信、GitHub を変えるリリース）が完了していないことを確かめ、流し直してよいと判断した失敗した実行にだけ、ID ごとに --rerun を指定して rerun にも記録する。failed に無い ID は拒否される"
         }
       },
       "required": [

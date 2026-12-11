@@ -126,7 +126,7 @@ MVV の欄が `MVV: 無し` なら、MVV と突き合わせずに作業を進め
 | 覆し（「従う」を退けた `override_reject`・「従わない」を通した `override_pass`）・「判定できない」を人が通した `unknown_pass`（覆しに数えない）・「判定できない」の `unknown`（人の回答によらず） | MVV の記録の保存先の `mvv-signals.jsonl` | `ndf records mvv answer [--version <バージョン>]`。標準入力の JSON `{"verdict", "approved", "state", "gate", "pr"}` を受け、食い違うときと「判定できない」のときだけ書く |
 | cross-review の指摘の見送り（`review_disputed`。「判定できない」と合わせて数える） | 同じ `mvv-signals.jsonl` | `ndf cross-review run` |
 | MVV 判定 | 同じ保存先の `mvv-validation.jsonl` | `ndf records mvv gate` |
-| MVV に反するとされた指摘の終わり方（`mvv-review`。直した・見送った・未解決・人の承認を待つ） | 同じ `mvv-validation.jsonl` | `ndf cross-review run` |
+| MVV に反するとされた指摘の終わり方（`mvv-review`。直した・見送った・未解決） | 同じ `mvv-validation.jsonl` | `ndf cross-review run` |
 
 `ndf records mvv signals --base <ベースブランチ>` は、ベースブランチの `.ndf/mvv.json` の今のバージョンの行だけを数え
 （同じスプリント・承認ゲート・PR の組は 1 件、`review_disputed` は同じ PR・指摘の組を 1 件）、`settings.revise_after`（既定 覆し 3・「判定できない」5）と比べて `metrics.revision_due` を返す。
@@ -141,7 +141,7 @@ MVV の欄が `MVV: 無し` なら、MVV と突き合わせずに作業を進め
 | --- | --- |
 | 経緯 | なぜ今この判断が要るか・ここまでに何を決めたか |
 | 前提 | この回答で何が決まり、何が決まらないか |
-| 根拠 | 判断の材料（ファイルと行・課題の番号・コミットの件名・判定の記録）。URL とパスを省かない |
+| 根拠 | 判断の材料（ファイルと行・Issue の番号・コミットの件名・判定の記録）。URL とパスを省かない |
 | 選択肢 | 選べるものと、選んだときに決まること。推奨があれば理由を添える |
 
 内部の用語（MVV・バージョン・MVV 判定・覆しなど）は言い換えるか、その場で 1 行の説明を付ける。

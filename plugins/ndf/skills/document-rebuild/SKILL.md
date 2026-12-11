@@ -101,10 +101,10 @@ Skill を呼べるランタイムでは `document-style` を Skill として起�
 
 **別の Skill が固定した章は動かさない**（共通ルール K3）。設計文書の承認する人が読む欄（H1・要約の段落・今の姿・
 解き方の全体像・決定の見出し・影響と危険）は、`design` の
-[design-template.md の「承認する人が読む欄」](../design/references/design-template.md#承認する人が読む欄) が決める。
+[design-writing.md の「承認する人が読む欄」](../design/references/design-writing.md#承認する人が読む欄) が決める。
 `legacy-refactor`（既存コードを振る舞いを変えずに組み替えるモード）の設計文書では、H1 と、H1 の直後の「目的」から
 「目指す姿の根拠」までの章を、同じファイルの
-[「`legacy-refactor` の書き方」](../design/references/design-template.md#legacy-refactor-の書き方) が決める。
+[「`legacy-refactor` の書き方」](../design/references/design-writing.md#legacy-refactor-の書き方) が決める。
 要求のテンプレート・Pull Request の本文の形・`type-*.md` の必ず書くセクション・`document-sources` の出典のセクションも同じ扱いで、
 目的別の構成は固定されていない章の中だけに当てる。
 
@@ -143,7 +143,7 @@ Skill を呼べるランタイムでは `document-style` を Skill として起�
 | 起動 | Claude Code では新しい `ndf:worker`、ほかのランタイムでは `external-ai` で別の CLI を呼ぶ。指示は `ndf records reading prompt --file <JSON>` で作り、結果の `metrics.prompt` をそのまま渡す |
 | 別の CLI の返答の受け取り | 出力先のファイルは指示に書かない。Codex CLI では、起動のコマンドに `-o <結果ファイル>` を足して最終応答を受け取り、ほかの CLI では標準出力から受け取る。本文の無かった起動も、「回数」の 2 回に数える |
 | 立場 | 基準の表の読み手ごとに、別の読み手役を起動する。要求仕様は非エンジニア・PM・エンジニアの 3 つ、設計書と詳細設計書はエンジニアの 1 つ |
-| 渡すもの | 文書、読み手の 3 点、4 つの型と 2 つの区分の見分け方、返す形だけ。設計書には、組になる要求仕様書をすべて添える（`issue-<番号>-design.md` なら `issues/issue-<番号>-requirements.md`。名前に番号が複数あれば、その番号すべて）。文書を書いた経緯と、使わない言葉の一覧（用語集など）は渡さない |
+| 渡すもの | 文書、読み手の 3 点、4 つの型と 2 つの区分の見分け方、返す形だけ。設計書には、組になる要求仕様書をすべて添える（`issues/<番号>/design.md` なら `issues/<番号>/requirements.md`。ディレクトリ名に番号が複数あれば、その番号すべて）。文書を書いた経緯と、使わない言葉の一覧（用語集など）は渡さない |
 | 補足の扱い | エンジニアでない立場の読み手役には、「エンジニア向けの補足」の見出しからそのセクションの終わりまでを外した文書を、別のファイルに作って渡す |
 | 返させるもの | (1) 要点の言い直し。(2) 通じない文の一覧（引用・型・つまずく理由・書き直した案・2 つの区分のどちらか）。(3) 迷って (2) に入れなかった文を最大 3 つ。(3) は合否に関わらない |
 | 合格の条件 | 起動した担当が、言い直しを文書と読み比べて決める。言い直しが文書の内容と合い、「判断や作業を誤らせる文」が 1 件も無ければ合格とする。要求仕様と設計書の言い直しは、[document-roles.md の「読み手役の言い直し」](../requirements-design/references/document-roles.md#読み手役の言い直し) の質問ごとに読み比べる。要点を言い直せたことだけでは合格にしない。不自然な文でも、AI は要点を言い直せるためである |
@@ -158,7 +158,7 @@ Skill を呼べるランタイムでは `document-style` を Skill として起�
 
 ```json
 {
-  "files": ["issues/issue-1-design.md", "issues/issue-1-requirements.md"],
+  "files": ["issues/1/design.md", "issues/1/requirements.md"],
   "reader": {
     "position": "エンジニア。この設計でよいかを判断し、実装し、保守する",
     "words": "日本のエンジニアが使っている言葉",

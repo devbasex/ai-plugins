@@ -1,4 +1,4 @@
-"""サブコマンド `ndf progress` の、工程を手で扱う `finish`・`check`・`retry`・`question`・`request-status`
+"""サブコマンド `ndf progress` の、工程を手で扱う `finish`・`check`・`retry`・`recover`・`question`・`request-status`
 （`ndf.progress.command` から分けた）。
 
 引数の形は `command.parser` が持つ。`main` はこれらを受け、ほかのサブコマンドは `command` へ渡す。
@@ -18,6 +18,7 @@ from typing import Any, NamedTuple, Optional
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import result
+from ndf.contracts.worker_kinds import PRODUCT_VERSION, Recorded
 from ndf.core import merge_approval
 from ndf.progress import (
     approval_decide,
@@ -25,14 +26,18 @@ from ndf.progress import (
     command,
     definition,
     delivery_decide,
+    design_record,
     invoke,
     model,
+    recover,
     redo,
     reopening,
     requirements_stage,
     run,
+    run_failed,
     stages,
     store,
+    tickets_stage,
 )
 from ndf.progress.gate import delivery_check, requests
 from ndf.progress.gate.answering import github_observe, reopened_items, shared_hub
@@ -54,10 +59,16 @@ from ndf.progress.run_view import (
     NO_RELEASE,
     NO_RELEASE_REASON,
     RECORD_PR,
+    RELEASE_BUNDLE,
+    REOPENED,
+    StageAnswers,
+    reopen_warnings,
     no_release_disables,
+    released_answer,
+    released_bundle,
     work_root,
 )
-from ndf.progress.records import github_records, sync_records
+from ndf.progress.records import tracker_records
 
 # 手で終える操作が MVV 判定のステップを打つ口。テストは差し替える
 judge_invoker: run.Invoker = invoke.invoke
@@ -122,14 +133,17 @@ def _reopen_stage(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str
     読み取りから追記までは、回答と共有する排他（`store.approval_lock`）の中で行う。"""
     with store.approval_lock(st, a.machine_id):
         planned, seqs = _append_reopen(a, st, revoker(shared_hub(cwd), "開き直さない"))
-    _, errors = sync_records(run.read(st, a.machine_id), cwd, github_records)
-    unsynced = [f"{e}（ndf progress resync {a.machine_id} で揃える）" for e in errors]
+    _, errors = tickets_stage.synced(run.read(st, a.machine_id), st.root, cwd, tracker_records)
+    unsynced = [f"{e}（{run_failed.shell(run_failed.cmd('resync', a.machine_id, '--cwd', str(cwd)))} で揃える）" for e in errors]
     return command.with_warnings(_reopened_result(a, planned, seqs), after=[*planned.warnings, *unsynced])
 
 
 def _append_reopen(a: argparse.Namespace, st: store.Store, revoke: reopening.Revoke) -> tuple[reopening.Reopen, list[int]]:
     """承認を取り消し、出したリクエストを取り下げてから、開き直しを追記する。追記がぶつかって打ち直すときは、取り消す対象と
-    取り下げる記録が変わった場合だけ、もう一度行う。"""
+    取り下げる記録が変わった場合だけ、もう一度行う。
+
+    返す警告（取り下げなかった質問の ID・ファイルの場所・理由など）は、指定の工程の事象 `reopened` の payload の `warnings` にも
+    残す。結果を受け取れなかった再送（`_replayed_reopen`・`recover`）が、同じ警告を記録から返すためである。"""
     attempts = command.append_attempts()
     revoked: list[merge_approval.Revocation] = []
     withdrawn: list[requests.Issued] = []
@@ -143,18 +157,32 @@ def _append_reopen(a: argparse.Namespace, st: store.Store, revoke: reopening.Rev
         records = requests.issued(v, [stage for stage, _ in planned.gates])
         if records != withdrawn:
             left, withdrawn = requests.withdraw_files(records), records
+        # ファイルの探索は、DB の書き込みの排他を延ばさないようにトランザクションの前に済ませる
+        candidates = requests.unrecorded_candidates(v, planned.gates, st.root, os.environ)
         try:
             with store.transaction(st) as conn:
                 found = requests.plan_requests(conn, a.machine_id, planned.gates)
-                seqs = store.append_events(conn, a.machine_id, planned.drafts, v.events[-1].seq)
+                known = [str(r.body.get("id")) for r in found[1]]
+                extra = [*left, *requests.unrecorded_warnings(candidates, known)]
+                drafts = _with_warnings(planned.drafts, a.stage, [*planned.warnings, *extra])
+                seqs = store.append_events(conn, a.machine_id, drafts, v.events[-1].seq)
                 requests.close_plan_requests(conn, v, planned.gates, found)
-            known = [str(r.body.get("id")) for r in found[1]]
-            planned.warnings.extend([*left, *requests.unrecorded_requests(v, planned.gates, st.root, os.environ, known)])
+            planned.warnings.extend(extra)
             return planned, seqs
         except store.Conflict:
             if attempt == attempts:
                 raise
     raise AssertionError("到達しない")
+
+
+def _with_warnings(drafts: list[model.EventDraft], stage: str, warnings: list[str]) -> list[model.EventDraft]:
+    """工程 `stage` の事象 `reopened` の payload に、開き直しの結果で返す警告を足す。"""
+    return [
+        replace(d, payload={**d.payload, "warnings": warnings})
+        if d.kind == REOPENED and d.row_key == stage and d.payload is not None
+        else d
+        for d in drafts
+    ]
 
 
 def _trigger(a: argparse.Namespace) -> dict[str, str]:
@@ -183,9 +211,11 @@ def _replayed_reopen(a: argparse.Namespace, v: run.View) -> Optional[dict[str, A
         return None
     before = replace(v, events=[ev for ev in v.events if ev.seq < batch[0].seq])
     planned = reopening.plan_reopen(before, a.stage, later=a.later, reason=a.reason, trigger=_trigger(a))
-    note = f"（開き直しは記録済み。進捗記録が古ければ ndf progress resync {a.machine_id} で揃える）"
+    note = f"（開き直しは記録済み。進捗記録が古ければ {run_failed.shell(run_failed.cmd('resync', a.machine_id))} で揃える）"
     out = _reopened_result(a, planned, [ev.seq for ev in batch], note)
-    return command.with_warnings(out, after=planned.warnings)
+    # 警告を残していない開き直し（警告を残す前のバージョンの記録）は、開き直しの前の記録から組み直した警告を返す
+    held = reopen_warnings(batch, a.stage)
+    return command.with_warnings(out, after=planned.warnings if held is None else held)
 
 
 def _cmd_retry(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
@@ -254,6 +284,9 @@ def _read_stage_output(a: argparse.Namespace, cwd: Path, st: store.Store) -> _St
         stage, output, cwd, issues, handwritten=bool(stage.gates), no_release=a.no_release
     )
     outputs = checked["outputs"] if not errs and "outputs" in checked else {}
+    gap = None if errs else tickets_stage.retro_gap(stage, outputs, command.machine_context(current), cwd)
+    if gap is not None:
+        errs = [gap]
     made = definition.generated_outputs(stage.id) if stage.gates else ()
     generated = [k for k in made if k in outputs]
     kept = {k: v for k, v in outputs.items() if k not in generated}
@@ -270,18 +303,39 @@ def _release_facts(a: argparse.Namespace, v: run.View, read: _StageOutput, cwd: 
     条件に合わなければ `model.Refused`、読めなければ `delivery_decide.Unreadable`。承認の有無は問わない（#4520）。"""
     if read.stage.id != DEPLOY_STAGE_ID:
         return {}
-    context = {**v.context(), **read.outputs}
+    # まとめの PR で入った根拠（`release_bundle`）は、この工程のリリース承認ゲートが記録した回答からだけ取る。手で書いた出力や
+    # 前の改訂の文脈の値で差し替えると、反映を確かめていないバージョンを済んだと記録できる（#5119）
+    context = {k: val for k, val in {**v.context(), **read.outputs}.items() if k != RELEASE_BUNDLE}
+    answers = StageAnswers(v, read.stage.name)
+    if (bundle := released_bundle(answers)) is not None:
+        context[RELEASE_BUNDLE] = bundle
+        _same_bundle_version(a.stage, read.outputs, released_answer(answers))
     record_pr = a.record_pr if a.record_pr is not None else delivery_check.default_record_pr(context)
     asked = delivery_check.Asked(record_pr, a.no_release, delivery_check.stage_reopened_time(v, a.stage))
     got = delivery_check.check(shared_hub(cwd), cwd, context, asked, reader)
     if not got.ok:
         raise model.Refused(f"工程 {a.stage} を終えられない: {got.why}（読んだ PR #{record_pr}。別の PR は --record-pr <番号>）")
-    facts: dict[str, Any] = {RECORD_PR: record_pr}
+    facts: dict[str, Any] = {} if record_pr is None else {RECORD_PR: record_pr}
     if a.no_release:
         facts.update({NO_RELEASE: True, NO_RELEASE_REASON: got.no_release_reason})
     if got.cd_result is not None:
         facts["cd_result"] = got.cd_result
     return facts
+
+
+def _same_bundle_version(stage: str, outputs: Mapping[str, Any], recorded: Optional[Recorded]) -> None:
+    """まとめの PR の反映を根拠に終えるとき、手で書いた `product_version` が承認ゲートの記録したバージョンと同じかを確かめる。
+
+    まとめの PR にはリリース記録が無く、確かめ（`delivery_check.check`）はバージョンを比べない。違うバージョンを完了の記録に残すと、
+    リリース後テストが反映していないバージョンを対象にするので、違えば `model.Refused`。手で書いていなければ記録の値のまま進む。"""
+    written = outputs.get(PRODUCT_VERSION)
+    if written is None:
+        return
+    if recorded is None or str(written) != recorded.version:
+        had = "無い" if recorded is None else recorded.version
+        raise model.Refused(
+            f"工程 {stage} を終えられない: 手で書いた {PRODUCT_VERSION} {written} が、まとめの PR の反映で承認ゲートが記録したバージョン（{had}）と違う"
+        )
 
 
 def _standing_answer(v: run.View, read: _StageOutput, root: Path, reader: TargetReader, facts: Mapping[str, Any]) -> Optional[model.Event]:
@@ -447,6 +501,9 @@ def _finish_drafts(
         payload["judged"] = {"step": step.id, "report": report}
         if report is not None:
             outputs = {**outputs, model.MVV_KEY: report["outputs"][model.MVV_KEY]}
+    if held and design_record.applies(v.snap, read.stage):
+        # 承認資料に載せる記録は `finish` の時点で組む。組めなければ回答待ちに入らず断る（足りない値の名前を返す）
+        payload[design_record.HELD_KEY] = design_record.from_outputs(outputs)
     kind = FINISH_HELD if held else "manual_finished"
     done = model.EventDraft(kind, command.ACTOR, a.stage, reason=a.reason, payload=payload, rev=v.rev)
     draft, dropped = stages.outputs_draft(read.stage, v.rev, outputs, command.ACTOR)
@@ -596,6 +653,9 @@ def _cmd_check(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, A
         return result.stopped(
             command.TOOL, "refused", f"{a.stage} の出力が規約に合わない: {'; '.join(read.errors)}", metrics=metrics, items=missing
         )
+    if stage.gates and design_record.applies(run.read(st, a.machine_id).snap, stage):
+        # `finish` が回答待ちへ載せる承認の記録を、同じ関数で組めるかを確かめる（HEAD の不一致などを `finish` の前に知らせる）
+        design_record.from_outputs(read.outputs)
     _, dropped = stages.keep_declared(stage.outputs, read.outputs)
     st.warnings.extend(_generated_warnings(read))
     st.warnings.extend(f"工程 {a.stage} の定義の outputs に無いキーを finish が捨てる: {k}" for k in dropped)
@@ -613,8 +673,15 @@ def _cmd_request_status(a: argparse.Namespace, _cwd: Path, st: store.Store) -> d
     return request_status(st, a.machine_id, a.request_id)
 
 
+def _cmd_recover(a: argparse.Namespace, cwd: Path, st: store.Store) -> dict[str, Any]:
+    """延長枠切れで止まった工程への続け方の回答（#5120）。工程を動かす操作は、手で打つ `retry`・`cancel` と同じ関数で行う。"""
+    moves = {run_failed.EXTEND: _cmd_retry, run_failed.REOPEN: _cmd_retry, run_failed.CANCEL: command.COMMANDS["cancel"]}
+    return recover.run_recover(st, a, cwd, moves)
+
+
 COMMANDS: dict[str, command.Command] = {
     **command._answer_commands((_cmd_retry, _cmd_finish)),
+    "recover": _cmd_recover,
     "check": _cmd_check,
     "question": _cmd_off_wait,
     "request-status": _cmd_request_status,
@@ -638,6 +705,6 @@ def main(argv: list[str], extra: Iterable[command.AddSubcommands] = ()) -> int:
     サブコマンドを足す関数（`units_cli.add_parsers`。`command.parser` の `extra`）。"""
     if argv and argv[0] in COMMANDS:
         opened = _with_existing_store if argv[0] == "request-status" else command.with_store
-        return command.run_main(command.parser(), lambda a, cwd: opened(cwd, COMMANDS[a.action], a), argv)
+        return command.run_main(command.parser(extra=(recover.add_parser,)), lambda a, cwd: opened(cwd, COMMANDS[a.action], a), argv)
     listing = not argv or argv[0].startswith("-")
-    return command.main(argv, run.add_driving if listing else None, extra)
+    return command.main(argv, run.add_driving if listing else None, (recover.add_parser, *extra))

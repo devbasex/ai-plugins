@@ -17,12 +17,12 @@ C（利用費用）の見込みを、値ごとに根拠を付けて返す。**�
 
 ## 例: 課題 #1856 を実装の完了まで見積もる
 
-AI が本文を読んで着手前の 6 項目を判定し、同じ種類の変更をした閉じた課題（例: #1601・#1631）の実績を GitHub から読む。
+AI が本文を読んで着手前の 6 項目を判定し、同じ種類の変更をした閉じた課題（例: #1601・#1631）の実績を読む。
+初めに、閉じた課題のチケットごとに、作成と完了の時刻を読み、実装の Pull Request を引く
+（どちらのコマンドも [課題管理ツールごとの事情の「3 チケットを読む」](../development-workflow/references/issue-trackers.md#3-チケットを読む)）。続けて、引いた Pull Request を読む。
 
 ```bash
-gh issue view 1601 --json number,title,createdAt,closedAt,closedByPullRequestsReferences \
-  --jq '{number,createdAt,closedAt,prs:[.closedByPullRequestsReferences[].number]}'
-gh pr view <上で出た PR の番号> --json number,createdAt,mergedAt,commits,reviews,additions,deletions \
+gh pr view <引いた PR の番号> --json number,createdAt,mergedAt,commits,reviews,additions,deletions \
   --jq '{number,createdAt,mergedAt,commits:(.commits|length),reviews:(.reviews|length),additions,deletions}'
 ```
 
@@ -31,13 +31,13 @@ gh pr view <上で出た PR の番号> --json number,createdAt,mergedAt,commits,
 
 ## 手順
 
-1. **対象を読む。** 課題番号なら `gh issue view <番号>` で本文を読む。作業の説明なら、その文と、触るファイルの
+1. **対象を読む。** 課題番号ならチケットを読む（コマンドは [課題管理ツールごとの事情の「3 チケットを読む」](../development-workflow/references/issue-trackers.md#3-チケットを読む)）。作業の説明なら、その文と、触るファイルの
    見当を手元のリポジトリで確かめる
 2. **完了条件を決める。** `設計`・`実装`・`検査`・`開発版のデプロイ`・`リリース` のどこまでを見積もるか
    （規約の「見積もりの完了条件」）。利用者が言わなければ `実装` にし、そう決めたことを回答に書く
 3. **着手前の 6 項目を判定する。** 規約の「着手前の 6 項目」の表で `軽`・`重`・`判定できない` を付ける。
    着手前に分かることだけで判定し、分からない項目は `判定できない` のままにする
-4. **近い課題を選ぶ。** 同じ種類の変更をした閉じた課題を、`gh issue list --state closed --search "<語>"` などで探し、
+4. **近い課題を選ぶ。** チケットを探し（コマンドは [課題管理ツールごとの事情の「4 探す・起票する」](../development-workflow/references/issue-trackers.md#4-探す起票する)）、同じ種類の変更をした閉じた課題のうち
    6 項目の判定が近いものを選ぶ（規約の「類似の実績の選び方」）
 5. **実績を読む。** 選んだ課題と、それを閉じた PR を上の例の形で読む。L は課題の作成から完了条件に届いた時点
    （PR のマージなど）までの経過、手戻りの材料は PR のコミット数とレビューの回数である。C の材料は、その課題の

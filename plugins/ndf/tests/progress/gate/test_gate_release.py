@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from dataclasses import replace
 
 import pytest
 
-from ndf.progress import gate, lane, model, plan, run, store
-from ndf.progress.gate import answering, release
+from ndf.core.actors import TURN_END
+from ndf.progress import gate, lane, model, plan, run, run_view, store
+from ndf.progress.gate import answering, asking, release
+from ndf.progress.plan import external
 
 pytestmark = pytest.mark.usefixtures("design_gate_in_the_design_stage")
 
@@ -288,6 +291,174 @@ def test_current_a_rejection_closes_the_open_plan_request_once(st, lane_sprint, 
         assert answering._reject_release(conn, q, _rejection(q)) is None  # 閉じたリクエストは閉じ直さない
 
 
+# --- #5119 の Task 4: リクエストに提示の HEAD を保存し、耐久ワークフローの returned で出し直す ----------------------------
+
+
+def _returned(st, pid, key, reason="#8 の HEAD が h1 から h2 へ動いた"):
+    """耐久ワークフローが書く出し直しの回答（`release_recorded` の `returned`。リクエストは閉じない）。"""
+    payload = {"result": plan.RETURNED, "reason": reason}
+    with store.transaction(st) as conn:
+        plan._append(conn, pid, [model.EventDraft("release_recorded", model.WORKFLOW_ACTOR, key, payload=payload)])
+
+
+def _release_answers(st, tid):
+    return [a for a in gate.answers(run.read(st, tid)) if a["gate"] == "release"]
+
+
+def test_the_plan_request_holds_the_head_of_the_presented_target(st, lane_sprint, flow):
+    pid, tid = lane_sprint()
+    q = replace(_now_at_release(st, tid, flow), target=gate.Target(head="h1"))
+    gate.request_release(st, run.read(st, tid), q, {})
+    (req,) = _requests(st, pid)
+    assert req.body["heads"] == {"8": "h1"}
+
+
+def test_the_file_request_does_not_carry_the_heads(st, new_table, flow, tmp_path):
+    tid = new_table()
+    q = replace(_now_at_release(st, tid, flow), target=gate.Target(head="h1"))
+    sent = gate.request_release(st, run.read(st, tid), q, {"NDF_ORGANIZER_DIR": str(tmp_path / "org"), **ORG_ENV})
+    assert "heads" not in json.loads(open(sent["path"], encoding="utf-8").read())
+
+
+def test_a_returned_reply_reissues_the_request_without_answering_the_gate(st, lane_sprint, flow):
+    pid, tid = lane_sprint()
+    q = _now_at_release(st, tid, flow)
+    sent = gate.request_release(st, run.read(st, tid), q, {})
+    _returned(st, pid, sent["request"])
+    out = gate.take_reply(st, tid, {})
+    assert out is not None and out["status"] == "ok"
+    first, second = _requests(st, pid)
+    assert first.key == sent["request"] and first.closed is not None and first.release["result"] == plan.RETURNED
+    assert second.closed is None and second.release is None and second.body["id"] == gate.request_id(q)
+    assert _release_answers(st, tid) == [] and run.decide(run.read(st, tid)).action == run.Action.GATE
+    # 閉じた returned は読み直さない
+    assert gate.take_reply(st, tid, {}) is None and len(_requests(st, pid)) == 2
+
+
+def test_after_the_reissue_the_release_of_the_new_request_answers_the_gate(st, lane_sprint, flow):
+    pid, tid = lane_sprint()
+    q = _now_at_release(st, tid, flow)
+    sent = gate.request_release(st, run.read(st, tid), q, {})
+    _returned(st, pid, sent["request"])
+    gate.take_reply(st, tid, {})
+    # 出し直した後の発行は、今の試行のリクエストを返し、もう 1 本開かない
+    again = gate.request_release(st, run.read(st, tid), q, {})
+    _first, second = _requests(st, pid)
+    assert again["request"] == second.key and len(_requests(st, pid)) == 2
+    with store.transaction(st) as conn:
+        plan.record_release(conn, pid, [second.key], plan.ReleaseAnswer(plan.RELEASED, "出した", "11.0.0", "https://x/pull/9"))
+    out = gate.take_reply(st, tid, {})
+    assert out is not None
+    (got,) = _release_answers(st, tid)
+    assert got["answer"] == "approved"
+    assert run.read(st, tid).context()["product_version"] == "11.0.0"
+
+
+def test_two_returned_replies_in_a_row_reissue_twice(st, lane_sprint, flow):
+    pid, tid = lane_sprint()
+    q = _now_at_release(st, tid, flow)
+    sent = gate.request_release(st, run.read(st, tid), q, {})
+    _returned(st, pid, sent["request"])
+    gate.take_reply(st, tid, {})
+    _returned(st, pid, _requests(st, pid)[-1].key)
+    assert gate.take_reply(st, tid, {}) is not None
+    reqs = _requests(st, pid)
+    assert len(reqs) == 3 and [r.closed is None for r in reqs] == [False, False, True]
+    assert _release_answers(st, tid) == []
+
+
+def _bound(head, production=False):
+    """承認の対象（PR 8・main 宛て）を持つ今の対象。提示の識別子が HEAD ごとに分かれる。"""
+    return gate.Target(head, None, "o/r", 8, "main", production)
+
+
+def _presented_at(st, tid, q, head, production=False):
+    """承認資料と提示を `head` の対象で書き、その提示へリクエストを出す（`gate.present` と同じ順）。提示した質問を返す。"""
+    shown, _path = asking.show_question(st.root, run.read(st, tid), q, lambda _q: _bound(head, production))
+    gate.request_release(st, run.read(st, tid), shown, {})
+    return shown
+
+
+def _reissued_at_h2(st, pid, tid, flow, production=False):
+    """h1 の提示へ出したリクエストに returned が届き、PR の HEAD が h2 へ動いた後に観測する。最初と出し直しのリクエストを返す。"""
+    first = _presented_at(st, tid, _now_at_release(st, tid, flow), "h1", production)
+    (req,) = _requests(st, pid)
+    _returned(st, pid, req.key)
+    out = gate.take_reply(st, tid, {}, observe=lambda _q, **_k: _bound("h2", production))
+    assert out is not None and out["status"] == "ok"
+    return first, _requests(st, pid)
+
+
+def test_the_reissue_presents_the_moved_head_and_opens_the_request_for_it(st, lane_sprint, flow):
+    pid, tid = lane_sprint()
+    first, (old, new) = _reissued_at_h2(st, pid, tid, flow)
+    assert old.body["heads"] == {"8": "h1"} and old.body["id"] == gate.request_id(first) and old.closed is not None
+    now = release._as_presented(st.root, gate.waiting(run.read(st, tid)))
+    assert now.target.head == "h2" and new.body["id"] == gate.request_id(now) != old.body["id"]
+    assert new.body["heads"] == {"8": "h2"} and new.closed is None and new.release is None
+    assert _release_answers(st, tid) == []
+
+
+def test_after_a_stop_between_the_presentation_and_the_plan_the_next_issue_closes_the_returned_one(st, lane_sprint, flow):
+    """`_reissue` が提示を h2 へ書き換えた後・計画へ書く前に止まっても、次の発行が古い提示の returned を閉じて h2 のリクエストを開く。"""
+    pid, tid = lane_sprint()
+    first = _presented_at(st, tid, _now_at_release(st, tid, flow), "h1")
+    (old,) = _requests(st, pid)
+    _returned(st, pid, old.key)
+    # 止まった後の状態: 提示だけが h2 に変わり、計画には何も書かれていない
+    now = _presented_at(st, tid, first, "h2")
+    assert gate.take_reply(st, tid, {}, observe=lambda _q, **_k: _bound("h2")) is None
+    old, new = _requests(st, pid)
+    assert old.closed is not None and old.release["result"] == plan.RETURNED
+    assert new.body["id"] == gate.request_id(now) != old.body["id"] and new.closed is None and new.body["heads"] == {"8": "h2"}
+    assert _release_answers(st, tid) == []
+
+
+def test_the_organizer_relays_the_release_of_the_reissued_request_to_a_production_merge(st, lane_sprint, flow):
+    pid, tid = lane_sprint()
+    _first, (_old, new) = _reissued_at_h2(st, pid, tid, flow, production=True)
+    with store.transaction(st) as conn:
+        plan.record_release(conn, pid, [new.key], plan.ReleaseAnswer(plan.RELEASED, "出した", "11.0.0", "https://x/pull/9"))
+    now = release._as_presented(st.root, gate.waiting(run.read(st, tid)))
+    assert now.target.production is True
+    relayed = gate.Answer(now.id, "approved", "出した", "organizer", f"organizer:{gate.request_id(now)}")
+    with store.transaction(st) as conn:
+        assert answering._relayed_by_organizer(conn, now, relayed)
+
+
+def test_a_rejection_after_the_reissue_closes_the_reissued_request(st, lane_sprint, flow):
+    pid, tid = lane_sprint()
+    _first, (old, new) = _reissued_at_h2(st, pid, tid, flow)
+    now = release._as_presented(st.root, gate.waiting(run.read(st, tid)))
+    with store.transaction(st) as conn:
+        assert answering._reject_release(conn, now, _rejection(now)) == new.key
+    _old, got = _requests(st, pid)
+    assert got.closed is not None and got.release["result"] == plan.REJECTED
+
+
+def test_under_an_external_organizer_a_returned_file_is_not_read(st, new_table, flow, tmp_path):
+    tid = new_table()
+    q = _now_at_release(st, tid, flow)
+    env = {"NDF_ORGANIZER_DIR": str(tmp_path / "org"), **ORG_ENV}
+    gate.request_release(st, run.read(st, tid), q, env)
+    (tmp_path / "org" / "answers").mkdir()
+    (tmp_path / "org" / "answers" / f"{gate.request_id(q)}.json").write_text(json.dumps({"result": "returned", "reason": "動いた"}))
+    # 外のオーガナイザーの回答の語は released と rejected だけで、returned は形の違う回答として断る（出し直さない）
+    with pytest.raises(external.ExchangeError, match="result"):
+        gate.take_reply(st, tid, env)
+    assert _release_answers(st, tid) == [] and len(os.listdir(tmp_path / "org" / "requests")) == 1
+
+
+def test_the_current_try_skips_a_closed_returned_request_but_not_a_closed_release(st, lane_sprint, flow):
+    pid, tid = lane_sprint()
+    q = _now_at_release(st, tid, flow)
+    sent = gate.request_release(st, run.read(st, tid), q, {})
+    with store.transaction(st) as conn:
+        plan.record_release(conn, pid, [sent["request"]], plan.ReleaseAnswer(plan.RELEASED, "出した", "11.0.0", "https://x/pull/9"))
+        assert lane.read_plan(conn, pid)[0].requests[sent["request"]].closed is not None  # released の記録で閉じた
+        assert asking.release_request_of(conn, q)[2].key == sent["request"]  # 閉じた released は飛ばさない
+
+
 # --- #4513: バージョン番号を持たないリポジトリで、オーガナイザーの承認と一緒に届け先を記録し、デプロイの工程が worker を起動せずに終える ---
 
 
@@ -302,6 +473,8 @@ from .conftest import lanes as gate_lanes  # noqa: E402
 
 DIST = "main abc1234"
 ROW = {"target": "本番", "kind": "manual", "trigger": "手で出す", "channel": "production", "versioned": False}
+# channel を省いた自動の行（branch を足して、まとめの PR の届け先の照らし合わせを確かめる）
+PREVIEW = {**ROW, "kind": "auto", "channel": None}
 
 
 def _strategy(kind: str, rows=(ROW,)) -> branch_strategy.Strategy:
@@ -383,7 +556,7 @@ def _deploy_env(flow_env_values, capsys, launched, ran):
             return gate_lanes.ok_result(r, flow_env_values)
         work_dir.mkdir(parents=True, exist_ok=True)
         ran.append(r.released())
-        worker_kinds.write_values(work_dir, "release", {"repo": str(cwd)}, r.inputs, True, r.released())
+        worker_kinds.write_values(work_dir, "release", {"repo": str(cwd)}, r.inputs, (True, False), r.released())
         code = entry._cmd_work(["--state-dir", str(work_dir), "release"], lambda exe, argv: launched.append(argv))
         out = last_result(capsys.readouterr().out)
         assert code == 0 and out["status"] == "ok", out
@@ -451,6 +624,17 @@ def test_an_approval_without_the_value_fails_with_the_names_and_is_not_relaunche
         ({"store": "versioned", "delivery": ROW}, ("versioned", None)),
         ({"store": "どれでもない", "delivery": ROW}, (None, None)),
         ({"delivery": ROW}, (None, None)),
+        # まとめの PR で入った回答は worker を起動しないので、版数を持つ設定でも記録した届け先を使う（#5119 の r3-3）
+        ({"store": "versioned", "delivery": {**ROW, "kind": "auto"}, "bundle": 900}, ("versioned", {**ROW, "kind": "auto"})),
+        ({"store": "none", "delivery": {**ROW, "kind": "auto"}, "bundle": 900}, ("none", {**ROW, "kind": "auto"})),
+        ({"store": "unknown", "delivery": {**ROW, "kind": "auto"}, "bundle": 900}, ("unknown", None)),
+        # ただしマージで届いたと言えない手動の行は、まとめの PR の届け先にしない（r4-4）
+        ({"store": "versioned", "delivery": ROW, "bundle": 900}, ("versioned", None)),
+        ({"store": "none", "delivery": ROW, "bundle": 900}, ("none", None)),
+        # branch を明示した行も、オーガナイザーが確認した届け先として申告どおり記録する（PR 5212 の r10-3）。本番でないブランチの行を
+        # 返さないのは書き手の確認（計画は records --landed がマージ先で選ぶ。r5-4）で、回答を読む側は照らし直さない
+        ({"store": "none", "delivery": {**PREVIEW, "branch": "main"}, "bundle": 900}, ("none", {**PREVIEW, "branch": "main"})),
+        ({"store": "none", "delivery": {**PREVIEW, "branch": "preview"}, "bundle": 900}, ("none", {**PREVIEW, "branch": "preview"})),
     ],
 )
 def test_the_recorded_delivery_is_kept_only_when_it_reaches_production(reply, want):
@@ -487,6 +671,14 @@ def test_current_an_approval_carries_the_version_the_record_pr_the_delivery_and_
     assert a.release_store == "none"
 
 
+def test_5119_an_external_bundle_approval_carries_the_delivery_with_an_explicit_branch(st, new_table, flow, tmp_path, monkeypatch):
+    """外のオーガナイザーの回答のファイルが返した、明示したブランチの届け先も、確認済みとしてそのまま出力へ写す（PR 5212 の r10-3）。"""
+    row = {**PREVIEW, "branch": "main"}
+    reply = {"result": "released", "version": "11.0.0", "bundle": 900, "store": "none", "delivery": row}
+    a = _replied(st, new_table, flow, tmp_path, monkeypatch, reply)
+    assert a.outputs == {"product_version": "11.0.0", "release_bundle": "900", "delivery": row} and a.release_store == "none"
+
+
 def test_current_a_rejection_carries_no_outputs_and_no_store_even_with_them_in_the_reply(st, new_table, flow, tmp_path, monkeypatch):
     a = _replied(st, new_table, flow, tmp_path, monkeypatch, {"result": "rejected", **FULL})
     assert a.value == run.REJECTED and a.outputs == {} and a.release_store is None
@@ -517,3 +709,50 @@ def test_current_an_approval_writes_the_outputs_and_the_store_in_one_recorded_ev
     payload = v.events[-1].draft.payload
     assert payload["release_store"] == "none" and payload["outputs"]["delivery"] == ROW
     assert v.context()["product_version"] == DIST and v.context()["release_pr"] == "https://x/pull/9"
+
+
+def test_5119_a_bundle_approval_writes_the_bundle_pr_without_the_record_pr_into_the_context(st, new_table, flow, tmp_path):
+    """まとめの PR で入った回答は `release_pr` を置かず、まとめの PR の番号を `release_bundle` に置く（決定 5）。"""
+    tid = new_table()
+    q = _now_at_release(st, tid, flow)
+    env = {**ORG_ENV, "NDF_ORGANIZER_DIR": str(tmp_path / "org")}
+    gate.request_release(st, run.read(st, tid), q, env)
+    (tmp_path / "org" / "answers").mkdir()
+    reply = {"result": "released", "version": "11.0.0", "bundle": 900, "store": "versioned"}
+    (tmp_path / "org" / "answers" / f"{gate.request_id(q)}.json").write_text(json.dumps(reply))
+    assert gate.take_reply(st, tid, env)["status"] == "ok"
+    context = run.read(st, tid).context()
+    assert context["release_bundle"] == "900" and "release_pr" not in context
+    assert run_view.unrecorded_release(context)
+
+
+# --- ターンを終える文（#5350 の決定 4） ---------------------------------------------------------------
+
+
+def _presented(st, tid, flow, monkeypatch, env):
+    """リリース承認ゲートまで流し、`env` の下で `ndf progress next` と同じく提示した結果と質問を返す。"""
+    for name in ("NDF_ORGANIZER_DIR", "NDF_ORGANIZER_LANE", "NDF_VERSION"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    q = _at_release(st, tid, flow)
+    v = run.read(st, tid)
+    return gate.present(st, tid, flow.repo, run.report(v, run.decide(v)), lambda _q, **_: gate.Target(head="h1")), q
+
+
+def test_5350_a_release_gate_sent_to_the_plan_adds_the_turn_end_signal_to_the_summary_only(st, lane_sprint, flow, monkeypatch):
+    """条件 2: 計画へリクエストを出したときだけ、要約の末尾に終える文がある。質問の文（`gate_summary`）は変えない。"""
+    _pid, tid = lane_sprint()
+    out, q = _presented(st, tid, flow, monkeypatch, {})
+    assert out["metrics"]["release_request"]["kind"] == "plan" and out["status"] == "gate"
+    assert out["summary"].endswith(TURN_END) and out["summary"].startswith(asking.gate_summary(q))
+    assert TURN_END not in asking.gate_summary(gate.waiting(run.read(st, tid))) and set(out["routes"]) == set(asking.routes(q))
+
+
+@pytest.mark.parametrize("to_file", [True, False], ids=["file", "nowhere"])
+def test_5350_a_release_gate_sent_to_a_file_or_nowhere_has_no_turn_end_signal(st, new_table, flow, monkeypatch, tmp_path, to_file):
+    """条件 2 の補足: 外のオーガナイザーへファイルで出したときと、出し先が無いときは起動し直す主体が無いので足さない。"""
+    env = {"NDF_ORGANIZER_DIR": str(tmp_path / "org"), "NDF_ORGANIZER_LANE": "a", "NDF_VERSION": "11.0.0"} if to_file else {}
+    out, q = _presented(st, new_table(), flow, monkeypatch, env)
+    sent = out["metrics"].get("release_request")
+    assert (sent["kind"] == "file" if to_file else sent is None) and out["summary"] == asking.gate_summary(q)

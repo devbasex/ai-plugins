@@ -39,6 +39,22 @@
     {
       "name": "test_foo.py",
       "reason": "テストの書き方の例に書く利用者のリポジトリのテストのファイル"
+    },
+    {
+      "name": "ndf.sh",
+      "reason": "ndf self install が利用者の環境に置くシェルの設定（リポジトリに実体が無い）"
+    },
+    {
+      "name": "relay.py",
+      "reason": "以前の NDF が設定ディレクトリに置いた起動の部品の複製（片付けの対象で、リポジトリに実体が無い）"
+    },
+    {
+      "name": "ndf-relay.sh",
+      "reason": "10.x の NDF が利用者のシェルの設定のディレクトリに置いた読み込みのファイル（片付けの対象で、リポジトリに実体が無い）"
+    },
+    {
+      "name": "drop-test-data.sh",
+      "reason": "worktree の共用のストアの drop_command の例（利用者のリポジトリのテストデータを消すスクリプト）"
     }
   ]
 }

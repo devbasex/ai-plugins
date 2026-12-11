@@ -159,8 +159,12 @@ def candidates(
 
 
 def _body_view(hub: GitHub, number: int) -> dict[str, Any]:
-    """PR `number` の本文と、本文の書き手を信用するか（照会できなければ `PermissionUnknown`）。"""
-    got = hub.issue_body(number)
+    """PR `number` の本文と、本文の書き手を信用するか（照会できなければ `PermissionUnknown`）。Issue の API で読む。"""
+    return _body_row(hub, number, hub.issue_body(number))
+
+
+def _body_row(hub: GitHub, number: int, got: Authored) -> dict[str, Any]:
+    """読んだ本文と書き手 `got` から、`bodies` の 1 行（`number`・`author`・`trusted`・`body`）を作る。"""
     return {"number": number, "author": got.author, "trusted": hub.trusts_strict(got), "body": got.body}
 
 
@@ -179,13 +183,35 @@ def _records_outputs(select: Selection, **got: Any) -> dict[str, Any]:
     return {"command": "records", "selection": select._asdict(), **base, **got}
 
 
-def read_release(hub: GitHub, number: int, select: Selection, bodies: bool, issues: Optional[Sequence[int]]) -> dict[str, Any]:
+# 対応の記録の無いリリース記録（記録の PR の番号と記録）に対応の記録を足して返す関数（`acceptance_ensure.ensure_of`。#5418）
+Ensure = Callable[[int, record_decide.Record], acceptance_record_decide.AcceptanceMap]
+
+
+def read_release(
+    hub: GitHub, number: int, select: Selection, bodies: bool, issues: Optional[Sequence[int]], ensure: Optional[Ensure] = None
+) -> dict[str, Any]:
     """`read_with_map` の読み出し結果（`release-steps records` の `outputs`）。"""
-    return read_with_map(hub, number, select, bodies, issues)[0]
+    return read_with_map(hub, number, select, bodies, issues, ensure)[0]
+
+
+def representative_of(
+    hub: GitHub, number: int, select: Selection, comments: Sequence[Authored]
+) -> tuple[Candidates, Optional[record_decide.Record]]:
+    """候補（`candidates`）と、渡した値（無ければ最後の有効な記録の値）の代表のリリース記録（無ければ None）。書き手を確かめて選ぶ。"""
+    got = candidates(hub, number, select, comments=comments)
+    version = _selected_version(select, got)
+    targets = got.authoritative.get(version) if version is not None else None
+    return got, record_decide.representative([r for r in got.releases if r.version == version], targets)
+
+
+def _selected_version(select: Selection, got: Candidates) -> Optional[str]:
+    if select.version is not None:
+        return select.version
+    return got.releases[-1].version if got.releases else None
 
 
 def read_with_map(
-    hub: GitHub, number: int, select: Selection, bodies: bool, issues: Optional[Sequence[int]]
+    hub: GitHub, number: int, select: Selection, bodies: bool, issues: Optional[Sequence[int]], ensure: Optional[Ensure] = None
 ) -> tuple[dict[str, Any], Optional[acceptance_record_decide.AcceptanceMap]]:
     """記録の PR `number` から、閉じる判定に使うリリース記録・テストの記録と、要れば含めた PR の本文とテストする組を読む。
 
@@ -199,16 +225,17 @@ def read_with_map(
     `released_at` は代表の値と単位の最後のリリース記録の投稿時刻。2 つ目の値は選んだ対応の記録（無ければ None。
     `records close-release` が表の整理に使い、記録の PR のコメントを読み直さない）。"""
     comments = hub.comments(number)
-    got = candidates(hub, number, select, comments=comments)
-    version = select.version if select.version is not None else (got.releases[-1].version if got.releases else None)
+    got, rep = representative_of(hub, number, select, comments)
+    version = _selected_version(select, got)
     targets = got.authoritative.get(version) if version is not None else None
-    rep = record_decide.representative([r for r in got.releases if r.version == version], targets)
     if rep is None:  # 正の一覧の記録が無い（後の正でない記録だけ・負けた側の記録だけ）。正の一覧は返す
         return _records_outputs(select, targets=list(targets) if targets is not None else None, verifications=got.verifications), None
     releases = [r for r in got.releases if (r.version, r.unit) == (rep.version, rep.unit)]
     first, mapped = acceptance_record_decide.valid_maps(
         acceptance_record_decide.candidate_comments(comments, rep.version, rep.unit, hub.trusts), rep.version, rep.unit
     )
+    if mapped is None and ensure is not None:
+        first = mapped = ensure(number, rep)  # 足した記録で続け、コメントを読み直さない（#5418）
     extra: dict[str, Any] = {}
     if mapped is not None:
         issues = acceptance_record_decide.map_issues(mapped)
@@ -268,6 +295,14 @@ def _issues_of(hub: GitHub, views: Sequence[Mapping[str, Any]]) -> list[int]:
     return list(dict.fromkeys(n for v in views if v["trusted"] for n in closing_keyword_issues(v["body"], hub.repo)))
 
 
-def pr_body_only(hub: GitHub, number: int) -> dict[str, Any]:
-    """`--pr-body-only`: リリース記録を選ばず記録の PR のコメントも読まずに、PR `number` の本文だけを `trusted` つきで返す。"""
-    return _records_outputs(Selection(None, None, None), bodies=[_body_view(hub, number)])
+def pr_body_only(hub: GitHub, number: int, merged_commit: bool = False) -> dict[str, Any]:
+    """`--pr-body-only`: リリース記録を選ばず記録の PR のコメントも読まずに、PR `number` の本文だけを `trusted` つきで返す。
+
+    本文は `--bodies` と同じ Issue の API で読む（PR の API の読み取り権限を求めない）。`merged_commit` のときだけ PR の API で 1 回読み、
+    同じ照会で得たマージのコミット（`merged_commit`。マージされていなければ None）を足す。まとめの PR より先に本番へ入った
+    スプリントの PR の要求仕様書を探すリリース後テストが、PR を照会し直さずに使う（#5119）。"""
+    if not merged_commit:
+        return _records_outputs(Selection(None, None, None), bodies=[_body_view(hub, number)])
+    got = hub.pull(number)
+    view = {**_body_row(hub, number, got.authored), "merged_commit": got.merge_sha if got.merged else None}
+    return _records_outputs(Selection(None, None, None), bodies=[view])

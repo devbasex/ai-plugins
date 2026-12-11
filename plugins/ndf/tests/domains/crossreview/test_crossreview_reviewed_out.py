@@ -53,3 +53,22 @@ def test_reviewed_out_skips_a_round_some_reviewers_could_not_read(wt: Path, tmp_
     again = Fake(tmp_path / "st2", {"codex": [FAIL, FAIL], "kiro": [[]], "claude": [FAIL]})
     _run(capsys, monkeypatch, again, wt, "--reviewed-out", str(out))
     assert out.read_text() == ""  # 前の起動の出力は同じファイルのまま空に戻す（PR 4638 の r1-3）
+
+
+def test_an_invalid_round_pool_stops_with_precondition_before_the_output_is_touched(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """区分名の誤りは、出力先を片付ける前に終了コード 3 の precondition で返す（前回の証跡を失わない）。"""
+    out = tmp_path / "reviewed-head"
+    (tmp_path / "st").mkdir()
+    previous_output(out, "0" * 40 + "\n")
+    code, got = _run(
+        capsys,
+        monkeypatch,
+        Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]}),
+        wt,
+        "--round-pool",
+        "bad name",
+        "--reviewed-out",
+        str(out),
+    )
+    assert code == 3 and got["cause"]["kind"] == "precondition"
+    assert out.read_text().strip() == "0" * 40

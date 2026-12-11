@@ -33,12 +33,13 @@ from typing import NamedTuple, Optional
 from filelock import FileLock
 
 from ndf import identity
+from ndf.adapters import keychain
 from ndf.adapters.run_log import record
 from ndf.contracts import facts, limits
+from ndf.contracts.result import UNSUPPORTED
 
 CHECK_COMMAND = "ndf training check"
-# 確かめる口の無い担当（kiro・agy など）の記録の値
-UNSUPPORTED = "unsupported"
+# 確かめる口の無い担当（kiro・agy など）の記録の値は、対応しない相手の語 `result.UNSUPPORTED`（同じ文字列を別の定数に持たない。const-fact）
 # バックアップを読んで起動を断ったときの記録の値
 REFUSED = "refused"
 CACHE_FILE = "training.json"
@@ -61,7 +62,8 @@ CLAUDE_CLOUD_AUTH = tuple(
 CLAUDE_STATE = ".claude.json"
 # claude の OAuth の認証情報（設定の保存先の下。CLAUDE_CONFIG_DIR が無い macOS ではキーチェーン）
 CLAUDE_CREDENTIALS = ".credentials.json"
-KEYCHAIN_SERVICE = "Claude Code-credentials"
+# 項目の名前の規則は Keychain の読み書き（adapters/keychain.py）が持つ
+KEYCHAIN_SERVICE = keychain.SERVICE
 # codex のログインの置き換えになる変数
 CODEX_FOREIGN_AUTH = ("OPENAI_API_KEY", "CODEX_API_KEY")
 # バックアップを書く排他の待ちの上限の方針（contracts/limits/training.save-lock.json。#3907 の決定 11）

@@ -10,9 +10,10 @@ from pathlib import Path
 
 import pytest
 import sprint_fixture
+from impl_plan_shape import assert_no_local_tests, impl_routes, no_lint_ndf_settings, routes_of
 from sprint_fixture import sprint_repo as _sprint_repo
 
-from ndf import cli
+from ndf import child_command
 from ndf.adapters import github
 from ndf.contracts import result
 from ndf.core import route
@@ -285,7 +286,7 @@ def test_template_values_missing_from_every_source_stop_as_precondition_by_name(
     assert named.get("worker") == invoke.FROM_DEFAULT
 
 
-def _filled_plan(tmp_path, monkeypatch, name, *, generation=0):
+def _filled_plan(tmp_path, monkeypatch, name, *, generation=0, resets=0, stage_id="", rejections=0):
     """テンプレート `name` を、課題 #3092・設定 `PROJECT`・差し替えた既定（worker と gate）で埋めたプランを組む。
 
     課題の題と本文は課題から、テストのコマンド・必須のチェック・レビューと組み直しの起動は設定から、worker の起動は
@@ -301,7 +302,7 @@ def _filled_plan(tmp_path, monkeypatch, name, *, generation=0):
     monkeypatch.setattr(route, "default_merge_method", lambda repo, base, remote=None, **_: "squash")
     work = tmp_path / "w"
     work.mkdir()
-    run = replace(_stage_run_of(name, repo, [3092]), generation=generation)
+    run = replace(_stage_run_of(name, repo, [3092]), stage_id=stage_id, generation=generation, resets=resets, rejections=rejections)
     argv = invoke.plan_argv(run, work, None, repo)
     plan = json.loads(Path(argv[argv.index("next") + 1]).read_text())
     return plan, json.dumps(plan, ensure_ascii=False), repo, work
@@ -406,8 +407,19 @@ def test_ci_only_ndf_settings_builds_the_impl_plan_without_local_tests(tmp_path,
     assert not {"test", "ci-local"} & set(ids)
     assert not any(s["run"][:3] == ["ndf", "route", "test"] for s in plan["steps"])
     by_id = {s["id"]: s for s in plan["steps"]}
-    assert ids[ids.index("work") + 1] == "acceptance" and ids[ids.index("acceptance") + 1 :][:2] == ["base-merge", "push"]
-    assert by_id["fix"]["next"] == "base-merge" and by_id["ci-fix"]["next"] == "push-fixed"
+    assert ids[ids.index("work") + 1] == "acceptance" and ids[ids.index("acceptance") + 1 :][:3] == ["base-merge", "lint", "push"]
+    assert by_id["fix"]["next"] == "base-merge" and by_id["ci-fix"]["next"] == "lint-fixed"
+
+
+@pytest.mark.parametrize("ci_only", [False, True])
+def test_stage_built_impl_plan_without_lint_suites_keeps_its_steps(tmp_path, monkeypatch, ci_only):
+    # #5007 の条件 7・8: 静的解析の suite を持たない設定では、工程から組む実装のプランのステップとルートは単発のエントリポイントと同じまま変わらず、
+    # CI テストの設定があれば手元でテストを打たない
+    monkeypatch.setitem(PROJECT, "test", no_lint_ndf_settings(ci_only))
+    plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "impl")
+    assert routes_of(plan) == impl_routes(ci_only)
+    if ci_only:
+        assert_no_local_tests(plan)
 
 
 def test_the_impl_plan_checks_the_acceptance_records_of_the_issue_after_the_worker(tmp_path, monkeypatch):
@@ -420,17 +432,17 @@ def test_the_impl_plan_checks_the_acceptance_records_of_the_issue_after_the_work
 
 
 def test_review_without_a_ndf_settings_runs_cross_review_with_the_pr_made_before_the_step(tmp_path, monkeypatch):
-    # #3489: 設定に review が無ければ、設計のプランの review は pr のステップの後に、ブランチの PR の番号で cross-review run を打つ
+    # #3489・#4716: 設定に review が無ければ、設計のプランの review は pr のステップの後に、ブランチから base へ出した開いた PR を
+    # cross-review run が選んで打つ
     held = PROJECT["workflow"]
     monkeypatch.setitem(PROJECT, "workflow", {"launch": {"rebuild": held["launch"]["rebuild"]}})
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "design")
     ids = [s["id"] for s in plan["steps"]]
     review = next(s for s in plan["steps"] if s["id"] == "review")
     assert ids.index("pr") < ids.index("review")
-    head = review["run"][:4]
-    assert head[:2] == ["sh", "-c"] and head[3] == "sprint/s1"
-    rest = review["run"][4:]
+    rest = review["run"]
     assert rest[1:3] == ["cross-review", "run"] and "--state-dir" not in rest and rest[rest.index("--purpose") + 1] == "design"
+    assert rest[rest.index("--branch") + 1] == "sprint/s1" and rest[rest.index("--pr-base") + 1] == "develop"
     assert rest[rest.index("--base") + 1] == "develop" and "--pr" not in rest and rest[-2] == "--findings"
 
 
@@ -440,8 +452,9 @@ def test_review_without_a_ndf_settings_resolves_the_base_for_the_cross_review_te
     monkeypatch.setitem(PROJECT, "workflow", {"launch": {"rebuild": held["launch"]["rebuild"]}})
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "cross-review")
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    rest = review["run"][4:]
+    rest = review["run"]
     assert rest[rest.index("--base") + 1] == "develop" and rest[rest.index("--purpose") + 1] == "code"
+    assert rest[rest.index("--pr-base") + 1] == "develop"
 
 
 def test_impl_review_starts_from_the_remote_base_like_the_single_route(tmp_path, monkeypatch):
@@ -450,11 +463,7 @@ def test_impl_review_starts_from_the_remote_base_like_the_single_route(tmp_path,
     monkeypatch.setitem(PROJECT, "workflow", {"launch": {"rebuild": held["launch"]["rebuild"]}})
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "impl")
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    assert review["run"][5:] == launch_scripts.review_launch("impl", "sprint/s1", "origin/develop")
-
-
-# 打つ時点にブランチの PR の番号を読み、--pr に足して打つシェルの文
-REVIEW_WITH_PR = 'n=$(gh pr view "$0" --json number --jq .number) && [ -n "$n" ] || exit 1; exec "$@" --pr "$n"'
+    assert review["run"][5:] == launch_scripts.review_launch("impl", "sprint/s1", "origin/develop", "develop")
 
 
 def test_review_without_a_ndf_settings_is_the_fixed_launch_of_cross_review(tmp_path, monkeypatch):
@@ -464,37 +473,24 @@ def test_review_without_a_ndf_settings_is_the_fixed_launch_of_cross_review(tmp_p
     plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, "cross-review")
     review = next(s for s in plan["steps"] if s["id"] == "review")
     assert review["run"] == [
-        "sh", "-c", REVIEW_WITH_PR, "sprint/s1",
-        "ndf", "cross-review", "run", "--base", "develop", "--purpose", "code",
+        "ndf", "cross-review", "run", "--base", "develop", "--purpose", "code", "--branch", "sprint/s1", "--pr-base", "develop",
     ]  # fmt: skip
 
 
+def _round_pool_of(review):
+    """レビューの起動の並びから `--round-pool` の値を取る（無ければ None）。"""
+    return next((review[i + 1] for i, a in enumerate(review) if a == "--round-pool"), None)
+
+
 @pytest.mark.parametrize("name", ["cross-review", "impl"])
-@pytest.mark.parametrize("generation", [0, 2])
-def test_review_gets_the_generation_of_the_stage_as_the_gate_rejections(tmp_path, monkeypatch, name, generation):
-    # #4850 の決定 4: 変更要求で上がった工程の世代を --gate-rejections で渡す。変更要求が無ければ足さない
+def test_review_gets_the_round_pool_that_carries_the_resets_of_the_reader_back(tmp_path, monkeypatch, name):
+    # #5042 の決定 2・4: 読み手役の戻し回数が区分の名前に入ってレビューまで届く。#5108 の決定 2: 変更要求の回数も続けて届く
     held = PROJECT["workflow"]
     monkeypatch.setitem(PROJECT, "workflow", {"launch": {"rebuild": held["launch"]["rebuild"]}})
-    plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, name, generation=generation)
+    plan, _, _, _ = _filled_plan(tmp_path, monkeypatch, name, generation=1, resets=2, stage_id="stage-x", rejections=1)
     review = next(s for s in plan["steps"] if s["id"] == "review")["run"]
-    tail = ["--gate-rejections", "2"] if generation else []
-    assert [a for i, a in enumerate(review) if a == "--gate-rejections" or review[i - 1] == "--gate-rejections"] == tail
-
-
-@pytest.mark.parametrize(
-    ("review", "added"),
-    [
-        (["my-review"], False),
-        (["ndf", "cross-review", "run", "--only", "codex"], True),
-        (launch_scripts.unit_review_launch("o/r", ["my-review"]), False),
-        (launch_scripts.unit_review_launch("o/r", launch_scripts.review_command("impl", "develop")), True),
-    ],
-)
-def test_gate_rejections_are_added_only_to_a_launch_of_cross_review(review, added):
-    # #4850 の決定 4: 差し替えた起動はこの引数を受けると決められないので足さない
-    run_ = invoke.StageRun("plan", "impl", {}, (), "", "s", generation=2)
-    expected = {"review": [*review, "--gate-rejections", "2"]} if added else {}
-    assert plan_runs.rejection_values(run_, {"review": review}) == expected
+    assert _round_pool_of(review) == "stage-x.g1.r2"
+    assert review[-2:] == ["--gate-rejections", "1"]
 
 
 def _code_review_plan(tmp_path, monkeypatch, repo: Path, context: dict) -> dict:
@@ -513,7 +509,14 @@ def test_current_code_review_stage_without_gathered_reviews_from_the_base_branch
     repo = _sprint_repo(tmp_path)
     plan = _code_review_plan(tmp_path, monkeypatch, repo, {"issues": [1], "worktree": str(repo), "branch": "sprint/s1", "mode": "standard"})
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    assert review["run"] == launch_scripts.review_launch("cross-review", "sprint/s1", "develop")
+    pool = f"{_stage('コードレビュー', 'standard').id}.g0.r0"
+    assert review["run"] == [
+        *launch_scripts.review_launch("cross-review", "sprint/s1", "develop", "develop"),
+        "--round-pool",
+        pool,
+        "--gate-rejections",
+        "0",
+    ]
 
 
 def _gathered_repo(tmp_path: Path, project: dict | None = None) -> tuple[Path, str]:
@@ -539,11 +542,18 @@ def test_resolve_inputs_takes_an_optional_input_only_when_the_context_has_it():
 
 
 def test_code_review_with_gathered_reviews_from_the_gathered_commit(tmp_path, monkeypatch):
-    # #3879 構成要素 5: 文脈に gathered があれば、既定の起動の起点（--base）を gathered にする
+    # #3879 構成要素 5: 文脈に gathered があれば、既定の起動の起点（--base）を gathered にする。選ぶ PR のマージ先は変えない（#4716）
     repo, gathered = _gathered_repo(tmp_path)
     plan = _code_review_plan(tmp_path, monkeypatch, repo, _seam_context(repo, gathered))
     review = next(s for s in plan["steps"] if s["id"] == "review")
-    assert review["run"] == launch_scripts.review_launch("cross-review", "sprint/s1", gathered)
+    pool = f"{_stage('コードレビュー', 'standard').id}.g0.r0"
+    assert review["run"] == [
+        *launch_scripts.review_launch("cross-review", "sprint/s1", gathered, "develop"),
+        "--round-pool",
+        pool,
+        "--gate-rejections",
+        "0",
+    ]
 
 
 def test_code_review_with_gathered_appends_the_base_to_the_launch_of_the_ndf_settings(tmp_path, monkeypatch):
@@ -886,7 +896,7 @@ def test_plan_is_run_with_the_package_on_the_import_path_and_the_notes(tmp_path,
     got = invoke.invoke(run, tmp_path, tmp_path / "w", runner=runner)
     assert got.outputs == {"worktree": "/w", "branch": "sprint/s"}
     # #4029: src は子の argv（sys.path）で渡し、PYTHONPATH には入れない（プランのステップへ渡らない）
-    assert seen["argv"][: len(cli.ndf_command())] == cli.ndf_command()
+    assert seen["argv"][: len(child_command.ndf_command())] == child_command.ndf_command()
     assert seen["env"].get("PYTHONPATH") == os.environ.get("PYTHONPATH")
     assert seen["env"][plan_runs.NOTES_ENV] == "直す所"
     assert (tmp_path / "w").is_dir()

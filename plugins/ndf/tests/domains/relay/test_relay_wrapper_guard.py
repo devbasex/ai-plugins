@@ -208,7 +208,7 @@ def test_d8_d11_a_fetch_that_returns_100_keeps_the_patrol_on_metered(tmp_path, m
     monkeypatch.setattr(account_choice, "claude_version", lambda env, cwd, exe_of=None: "2.1.330")
     monkeypatch.setattr(wrapper.Wrapper, "_safe_point", lambda self, sec, idle: True)
 
-    def fetch(target, now, force, gate):
+    def fetch(target, now, force, gate, since=None):
         if not force:
             return None
         got = claude_usage.Usage(five_hour=(100.0, base + 3600 - 0.6))
@@ -246,7 +246,7 @@ def _refetched(tmp_path, five):
     """
     store, forced, wrote = _store(tmp_path), [], threading.Event()
 
-    def fetch(target, now, force, gate):
+    def fetch(target, now, force, gate, since=None):
         if not force:
             return None
         forced.append(target.name)
@@ -299,7 +299,7 @@ def test_d4_a_fetch_that_waits_does_not_stop_the_patrol_or_the_relay(tmp_path):
     # 決定 4: 偽の fetch_usage が止まったままでも、見回りとカットポイントの切り替えが進む
     release, began, order = threading.Event(), threading.Event(), []
 
-    def fetch(target, now, force, gate):
+    def fetch(target, now, force, gate, since=None):
         order.append(("fetch", target.name))
         began.set()
         release.wait(10)
@@ -344,7 +344,7 @@ def test_d4_i14_a_refetched_window_frees_a_waiting_account(tmp_path):
     base = time.time()
     store = register(tmp_path, "work1", "work2")
 
-    def fetch(target, now, force, gate):
+    def fetch(target, now, force, gate, since=None):
         if target.name != "work2":
             return None
         got = claude_usage.Usage(five_hour=(10.0, base + 18000), fetched_at=base)
@@ -428,8 +428,8 @@ def test_r1_6_a_target_that_fails_the_last_check_keeps_the_child_and_picks_again
     # cross-review の r1-6: 止めてよい時点を待つ間に替え先（work2）の確かめが外れたら、止める直前の確かめで外し、元の子を残す
     real, real_recheck, armed = account_dir.ready, wrapper.Wrapper._recheck_choice, []
 
-    def ready(store, name, environ, launch):
-        got = real(store, name, environ, launch)
+    def ready(store, name, *args):
+        got = real(store, name, *args)
         return account_dir.Probe(name, "lock_timeout", got.stamps) if name == "work2" and armed else got
 
     def recheck(self, sec):  # 止める直前の確かめから後で work2 の確かめが外れる
@@ -486,7 +486,7 @@ def test_r3_3_the_generations_come_with_the_usage_without_rescanning_the_registr
     base = time.time()
     w, put = _fetching(tmp_path, base - 1)
     w._inputs(base, False)
-    monkeypatch.setattr(w.reader, "generations", lambda: pytest.fail("登録簿を走査し直した"))
+    monkeypatch.setattr(account_choice, "loaded", lambda store: pytest.fail("登録簿を読み直した"))
     w._queue_fetch(base)
     assert put == [] and list(w.due_memo) == ["work1"]
 

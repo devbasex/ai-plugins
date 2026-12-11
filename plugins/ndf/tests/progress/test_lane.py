@@ -231,7 +231,7 @@ def test_adding_an_issue_that_another_lane_has_is_refused(opened, refused):
         ("plan", "release_assembly_started", "keeper"),
         ("plan", "release_dispatched", "organizer"),
         ("plan", "lane_changed", "keeper"),
-        ("plan", "request_closed", "keeper"),
+        ("plan", "request_answered", "keeper"),
         ("lane", "row_answered", "keeper"),
     ],
 )
@@ -478,7 +478,7 @@ def _counted(monkeypatch, name):
 
 @pytest.mark.parametrize(("touches", "concurrent"), [(("src/a",), 9), (("src/b",), 0)], ids=["overlap", "apart"])
 def test_old_rows_compare_touches_once_per_lane_pair(monkeypatch, touches, concurrent):
-    hits, pairs = _counted(monkeypatch, "_touch_hits"), _counted(monkeypatch, "_concurrent")
+    hits, pairs = _counted(monkeypatch, "touch_pairs"), _counted(monkeypatch, "_concurrent")
     rows = {"a": _lane_rows("pending", "pending", "pending"), "b": _lane_rows("pending", "pending", "pending")}
     lane.plan_errors(_view(_spec("a"), _spec("b", touches)), rows)
     assert (len(hits), len(pairs)) == (1, concurrent)
@@ -515,7 +515,7 @@ def test_a_row_added_to_a_lane_of_works_compares_the_touches_of_the_lane():
 
 def test_rows_of_works_compare_touches_once_per_pair_of_works(monkeypatch):
     # 比較は出どころ（作業か、レーンの touches）の組ごとに 1 回。終わった作業の行は数えない
-    hits = _counted(monkeypatch, "_touch_hits")
+    hits = _counted(monkeypatch, "touch_pairs")
     rows = {"a": [_work_row("r1", "a1", ("docs/",), "completed"), _work_row("r2", "a2", ("src/",))], "b": _lane_rows("pending", "pending")}
     lane.plan_errors(_view(_spec("a", ("docs/", "src/")), _spec("b", ("lib/",))), rows)
     assert len(hits) == 1
@@ -524,7 +524,7 @@ def test_rows_of_works_compare_touches_once_per_pair_of_works(monkeypatch):
 def test_touches_check_groups_each_lane_once_and_reuses_the_same_comparison_across_lane_pairs(monkeypatch):
     # 同じリポジトリの 3 レーンでも行のまとめはレーンごとに 1 回。作業が違っても触る場所が同じなら比較は 1 回にまとまり、
     # a・c と b・c の同じ触る場所の組は 1 回だけ比べて使い回す（a・b、a・c の 2 回）
-    groups, hits = _counted(monkeypatch, "_origins"), _counted(monkeypatch, "_touch_hits")
+    groups, hits = _counted(monkeypatch, "_origins"), _counted(monkeypatch, "touch_pairs")
     works = {n: [_work_row(f"r{i}", f"{n}{i}", ("src/x/",)) for i in (1, 2, 3)] for n in ("a", "b")}
     view = _view(_spec("a", ("src/x/",)), _spec("b", ("src/x/",), after=("a",)), _spec("c", ("lib/",), after=("b",)))
     lane.plan_errors(view, {**works, "c": _lane_rows("pending")})
@@ -639,19 +639,6 @@ def test_a_candidate_whose_wait_cleared_before_the_record_retries_instead_of_hol
     assert lane.ROW_HELD not in _kinds(opened, pid, "b")
 
 
-def test_a_held_row_stops_holding_when_it_enters_and_an_ended_row_is_reported(opened):
-    pid, a, b = _two_running(opened)
-    _enter(opened, a, "spec", paths=["docs/*.md"])
-    _hold(opened, b, [_enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]).held])
-    _enter(opened, a, "verify")
-    assert _enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]) == lane.HoldResult(enter=True)
-    _, rows = _rows(opened, pid)
-    assert not rows["b"][0].holding and lane.phase_of(rows["b"][0]) == "spec"
-    with store.transaction(opened) as conn:
-        lane.end_row(conn, b, "cancelled", "workflow")
-    assert _enter(opened, b, "verify") == lane.HoldResult(ended="cancelled")
-
-
 def test_a_sprint_outside_a_plan_has_no_phase_record(opened):
     with store.transaction(opened) as conn:
         sid = store.create_machine(conn, ("sprint", REPO, "alone"), None, None, [])
@@ -684,19 +671,6 @@ def test_two_rows_whose_registrations_do_not_overlap_enter_the_spec_together(ope
     assert _enter(opened, b, "spec", paths=["docs/b.md"]) == lane.HoldResult(enter=True)
     _, rows = _rows(opened, pid)
     assert rows["a"][0].spec_paths == ("docs/a.md",) and rows["b"][0].spec_paths == ("docs/b.md",)
-
-
-def test_a_row_registering_the_same_path_waits_until_the_first_leaves_the_spec(opened):
-    pid, a, b = _two_running(opened)
-    _enter(opened, a, "spec", paths=["docs/a.md"])
-    got = _enter(opened, b, "spec", "確定仕様化", ["docs/a.md"])
-    assert got == lane.HoldResult(held=lane.HoldItem("確定仕様化", "spec", ("a/r1",), ("docs/a.md",)))
-    _hold(opened, b, [got.held])
-    _enter(opened, a, "verify")
-    # 待ちから起動し直した next（登録を持たない）は、保存済みの登録で入る
-    assert _enter(opened, b, "spec", "確定仕様化") == lane.HoldResult(enter=True)
-    _, rows = _rows(opened, pid)
-    assert rows["b"][0].spec_paths == ("docs/a.md",)
 
 
 def test_a_row_registering_none_enters_without_waiting(opened):
@@ -940,10 +914,13 @@ def test_released_touches_are_restored_and_released_again():
     body = {"row": "r1", "sprint_id": "s1"}
     out = model.EventDraft("touches_released", "workflow", "a", payload=body)
     back = model.EventDraft("touches_restored", "workflow", "a", payload=body)
-    assert _fold_plan().released == frozenset()
-    assert _fold_plan(out).released == {("a", "r1")}
-    assert _fold_plan(out, back).released == frozenset()
-    assert _fold_plan(out, back, out).released == {("a", "r1")}
+    assert _fold_plan().released == frozenset() and _fold_plan().release_seqs == {}
+    released = _fold_plan(out)
+    assert released.released == {("a", "r1")} and released.release_seqs == {("a", "r1"): 3}
+    restored = _fold_plan(out, back)
+    assert restored.released == frozenset() and restored.release_seqs == {("a", "r1"): 4}
+    again = _fold_plan(out, back, out)
+    assert again.released == {("a", "r1")} and again.release_seqs == {("a", "r1"): 5}
 
 
 def test_decisions_of_lanes_and_assemblies_are_kept_in_order():
@@ -959,14 +936,24 @@ def test_decisions_of_lanes_and_assemblies_are_kept_in_order():
     assert view.assemblies == (first, second)
 
 
-def test_closing_a_stuck_release_forgets_the_dispatch_of_its_ready_request():
-    dispatch = {"pr": 900, "head": "abc", "at": "2026-11-01T00:00:00+00:00"}
+def test_closing_a_stuck_release_resets_the_attempts_but_keeps_the_dispatch_of_its_ready_request():
+    """止まりを閉じても起動の記録（結び付ける実行と後処理の結果の手がかり）は残し、打った回数だけを 0 に戻して再開の項目（`resumed`）を立てる（#5119 の r1-2）。"""
+    dispatch = {"step": "merge", "after": 20, "at": "2026-11-01T00:00:00+00:00", "attempt": 3, "dispatch": "d3"}
     drafts = [
         _opened("request-1", kind="release_ready"),
         model.EventDraft("release_dispatched", "workflow", "request-1", payload=dispatch),
         _opened("request-2", kind="release_stuck", ready="request-1"),
     ]
     assert _fold_plan(*drafts).requests["request-1"].dispatched == dispatch
+    resumed = {**dispatch, "attempt": 0, "resumed": True}
+    assert _fold_plan(*drafts, _closed("request-2")).requests["request-1"].dispatched == resumed
+    # 取り消された実行の再開は、閉じる事象がその実行の id を持つときだけ置く（知らせを閉じるだけでは置かない。r3-5）
+    again = _fold_plan(*drafts, _closed("request-2", resume_run=31)).requests["request-1"].dispatched
+    assert again == {**resumed, "resumed_run": 31}
+
+
+def test_closing_a_stuck_release_without_a_dispatch_keeps_none():
+    drafts = [_opened("request-1", kind="release_ready"), _opened("request-2", kind="release_stuck", ready="request-1")]
     assert _fold_plan(*drafts, _closed("request-2")).requests["request-1"].dispatched is None
 
 

@@ -1,0 +1,7 @@
+{
+  "summary": "まとめた PR の HEAD を読む GraphQL の照会 1 回に並べる PR の数の上限（質問の間に HEAD を照らす観測と記録の前の判定）",
+  "count": 50,
+  "read_by": [
+    "ndf.progress.plan.release_ports"
+  ]
+}

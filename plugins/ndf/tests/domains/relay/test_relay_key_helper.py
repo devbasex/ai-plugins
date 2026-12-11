@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 
 import pytest
 
@@ -43,7 +44,8 @@ def at(t: float):
 def _pin(tmp_path):
     """確かめた設定への固定のファイル（比べる設定ファイルを持たない形。確かめはいつも通る）。"""
     path = tmp_path / "t.pin.json"
-    key_helper.write_pin(path, {}, {})
+    path.write_text(key_helper.pin_text({}, {}), encoding="utf-8")
+    path.chmod(0o600)
     return path
 
 
@@ -185,3 +187,49 @@ def test_d12_the_gate_row_is_appended_inside_the_helper_lock(tmp_path):
     key_helper.gate(rec, "user_settings")
     assert {"id": rec.helper_id, "gate": "user_settings"} in _rows(rec.path)
     assert key_helper.watch(d, rec) == key_helper.Seen(False, "user_settings")
+
+
+def test_5233_6_file_sha_of_a_missing_settings_file_is_that_of_an_empty_object(tmp_path):
+    assert key_helper.file_sha(tmp_path / "settings.json") == key_helper.view_sha({})
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"{broken", b'{"a": "\xff\xfe"}'],
+    ids=["broken-json", "not-utf8"],
+)
+def test_5233_6_file_sha_of_an_unparsable_settings_file_is_none(tmp_path, content):
+    path = tmp_path / "settings.json"
+    path.write_bytes(content)
+    assert key_helper.file_sha(path) is None
+
+
+def test_5233_6_file_sha_of_a_settings_file_with_too_many_digits_is_none(tmp_path):
+    # 起動時の桁数上限（0 で無効にもできる）に依らないよう、正の上限をテストの中で決めて戻す
+    limit = 640
+    saved = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(limit)
+    try:
+        path = tmp_path / "settings.json"
+        path.write_bytes(b'{"a": ' + b"1" * (limit + 1) + b"}")
+        assert key_helper.file_sha(path) is None
+    finally:
+        sys.set_int_max_str_digits(saved)
+
+
+def test_5233_6_file_sha_of_a_fifo_is_none_without_waiting(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    os.mkfifo(path)
+    real_open, target, seen = os.open, os.path.realpath(path), []
+
+    def watching(name, flags, *args, **kwargs):
+        if os.fspath(name) == target:
+            seen.append(flags)
+            if not flags & os.O_NONBLOCK:  # 本物を呼ぶと書き込む側を待って戻らない
+                raise OSError("O_NONBLOCK が無い")
+        return real_open(name, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", watching)
+    assert key_helper.file_sha(path) is None
+    # None だけでは、FIFO の読み取りの失敗を捕まえる実装も通る
+    assert seen and all(flags & os.O_NONBLOCK for flags in seen)

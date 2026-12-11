@@ -38,6 +38,8 @@ class Policy(NamedTuple):
     max_seconds: Optional[float] = None
     stable_seconds: Optional[float] = None
     per_call: Optional[float] = None
+    # 最初の 1 回からの実経過の上限の秒（`cross-review.pr-head-catch-up`。#4754）
+    budget: Optional[float] = None
     attempts: Optional[int] = None
     same_cause: Optional[int] = None
     count: Optional[int] = None
@@ -89,6 +91,8 @@ class Policy(NamedTuple):
     # 提示に結び付いたマージのキュー（`release.dispatch-retry`。#4795）だけが持つ値
     requeue: Optional[int] = None
     binding_seconds: Optional[float] = None
+    earlier_removals: Optional[int] = None
+    files_retries: Optional[int] = None
     # `release-steps dispatch-merge` の起動し直し・再開の回数と載るまでの秒（`release.dispatch-retry`。#4795）
     retry: Optional[int] = None
     reopen: Optional[int] = None

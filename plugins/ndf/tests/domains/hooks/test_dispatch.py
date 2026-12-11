@@ -13,11 +13,12 @@ from ndf import identity
 from ndf.domains.hooks import budget, dispatch, main
 from ndf.domains.hooks.context import HookContext
 from ndf.domains.hooks.counter import Counter
-from ndf.domains.hooks.guards import ask, context_limit
+from ndf.domains.hooks.guards import ask, context_limit, stop_wait
+from ndf.core.actors import TURN_END
 from ndf.domains.hooks.verdict import Verdict, advise, deny, pushback
 from ndf.domains.relay import signals
 
-from ._hooks import bash, call_entry, deny_reason, records, sample, state_dir
+from ._hooks import bash, call_entry, deny_reason, records, sample, state_dir, tool_transcript
 
 
 def _spec(name: str, module: str, **kw) -> dispatch.GuardSpec:
@@ -262,7 +263,9 @@ def test_context_limit_is_the_first_guard_selected(tmp_path, tool):
         else sample("claude", "PreToolUse", tmp_path, tool_name="Read", tool_input={"file_path": "a"})
     )
     names = [s.name for s in dispatch.select(dispatch.load_specs(), HookContext("claude", "PreToolUse", payload), frozenset())]
-    assert names[0] == "context-limit" and names[-1] == "relay-busy"
+    # relay-busy は止めうる guard の最後（開始を記録した後に、ほかの guard が止めない。#4049）。その後ろには、止めずに案内するだけで、
+    # 前の guard がすべて判定し終えてから案内済みを記録する main-dir-write（Bash・書き込みの Tool だけ）しか置かない（#5059）
+    assert names[0] == "context-limit" and names[names.index("relay-busy") + 1 :] == (["main-dir-write"] if tool == "Bash" else [])
 
 
 def test_context_limit_verdict_survives_the_deadline_inside_run(tmp_path, monkeypatch):
@@ -391,3 +394,108 @@ def test_later_guards_see_that_an_earlier_guard_already_asked_for_a_change(tmp_p
     ]
     _run(tmp_path, specs)
     assert seen == [("first", False), ("second", False), ("third", True)]
+
+
+# --- レーンの待ちの打ち切り（#5350 の決定 7） ------------------------------------------------------------------
+
+LANE_SUMMARY = f"工程 実装 の手前でフェーズの待ちに入った（implement: b）。{TURN_END}"
+LANE_QUOTE = f"> {LANE_SUMMARY}"
+LANE_REPORT = f"{LANE_QUOTE}\n\n結果の要約を引用しました。"
+LANE_ASK = f"{LANE_QUOTE}\n\n別件については利用者の承認を待ちます。"
+STOP_WAIT = _spec("stop-wait", "ndf.domains.hooks.guards.stop_wait", events=["Stop"], order=90)
+
+
+def _lane_transcript(tmp_path, *keys, asked=False):
+    """利用者の入力の後に、`keys` の順に終える文を返す NDF のコマンドを打った会話の記録。"""
+    out = json.dumps({"tool": "progress", "status": "ok", "summary": LANE_SUMMARY}, ensure_ascii=False)
+    path = tmp_path / f"lane-{'-'.join(keys)}-{asked}.jsonl"
+    return tool_transcript(path, *((key, out) for key in keys), asked=asked)
+
+
+def _stop_run(tmp_path, reply, transcript, specs=(STOP_WAIT,), session="s-1", runtime="claude"):
+    ctx = HookContext(runtime, "Stop", {"session_id": session, "last_assistant_message": reply, "transcript_path": transcript})
+    found = budget.budget_for(runtime, "Stop")
+    with Counter.open(session, tmp_path) as counter:
+        return dispatch.run(ctx, list(specs), found, dispatch.GuardServices(tmp_path, counter, time.monotonic() + found.deadline))
+
+
+def _state(tmp_path, session="s-1"):
+    with Counter.open(session, tmp_path) as counter:
+        return counter.lane_waited(), counter.data["pushbacks"]
+
+
+@pytest.fixture
+def lane_env(monkeypatch):
+    from ndf.domains.hooks import reply_judge
+
+    monkeypatch.setenv("NDF_RELAY_PLAN", "p9")
+    judged = {"kind": "report"}
+    monkeypatch.setattr(
+        reply_judge, "parent_launch", lambda env, pid: reply_judge.Launch(argv=["claude"], project_dir="/w", exe="/c", exe_id=[1, 2])
+    )
+    monkeypatch.setattr(reply_judge, "ask", lambda text, seconds, env, launch: reply_judge.Judged(judged["kind"], None, 1.0, 1))
+    return judged
+
+
+@pytest.mark.parametrize("asked", [False, True], ids=["plain", "asked"])
+@pytest.mark.parametrize(
+    "first,second",
+    [(LANE_REPORT, LANE_REPORT), (LANE_QUOTE, LANE_QUOTE), (f"{LANE_QUOTE}\n\n方針が決まるまで保留します。", LANE_QUOTE)],
+    ids=["report", "quote-only", "model"],
+)
+def test_5350_the_second_end_of_the_same_wait_halts_without_counting_a_pushback(tmp_path, lane_env, first, second, asked):
+    path = _lane_transcript(tmp_path, "toolu_a", asked=asked)
+    got = _stop_run(tmp_path, first, path)
+    assert got.verdict.kind == "pass" and _state(tmp_path) == ("toolu_a", 0)
+    got = _stop_run(tmp_path, second, path)
+    assert got.verdict.kind == "halt" and got.notes["judge"] == "stop:lane_wait_again" and _state(tmp_path) == ("toolu_a", 0)
+    assert _stop_run(tmp_path, second, path, session="s-2").verdict.kind == "pass"
+
+
+def test_5350_another_wait_or_an_input_makes_the_end_a_first_one_again(tmp_path, lane_env):
+    """終える文の対応付け (c)(d): 別の待ちは別のキーで 1 回目になる。利用者か中継の入力の後の回答も 1 回目になる。"""
+    a, b = _lane_transcript(tmp_path, "toolu_a"), _lane_transcript(tmp_path, "toolu_a", "toolu_b")
+    assert _stop_run(tmp_path, LANE_REPORT, a).verdict.kind == "pass"
+    assert _stop_run(tmp_path, LANE_REPORT, b).verdict.kind == "pass" and _state(tmp_path)[0] == "toolu_b"
+    assert _stop_run(tmp_path, LANE_REPORT, b).verdict.kind == "halt"
+    for source in ("human", "relay"):
+        with Counter.open("s-1", tmp_path) as counter:
+            counter.reset(source)
+        assert _stop_run(tmp_path, LANE_REPORT, b).verdict.kind == "pass"
+        assert _stop_run(tmp_path, LANE_REPORT, b).verdict.kind == "halt"
+
+
+def test_5350_a_pushback_of_another_guard_wins_over_the_halt_and_is_not_a_second_end(tmp_path, lane_env, fake_guards):
+    """決定 7 の束ね方: 別の guard の変更要求はマーカーを置かせず、`halt` に勝つ。上限の後は `PASS` でなく `halt` になる。"""
+    other = {"push": True}
+    name = fake_guards("unattended_like", lambda ctx, svc: pushback("セグメントの報告が無い") if other["push"] else Verdict("pass"))
+    specs = (_spec("unattended-like", name, events=["Stop"], order=10), STOP_WAIT)
+    path = _lane_transcript(tmp_path, "toolu_a")
+    got = _stop_run(tmp_path, LANE_REPORT, path, specs)
+    assert got.verdict.kind == "pushback" and _state(tmp_path) == (None, 1)
+    other["push"] = False
+    got = _stop_run(tmp_path, LANE_REPORT, path, specs)
+    assert got.verdict.kind == "pass" and _state(tmp_path) == ("toolu_a", 1)
+    other["push"] = True
+    got = _stop_run(tmp_path, LANE_REPORT, path, specs)
+    assert got.verdict.kind == "pushback" and _state(tmp_path) == ("toolu_a", 2)
+    other["push"] = False
+    got = _stop_run(tmp_path, LANE_REPORT, path, specs)
+    assert got.verdict.kind == "halt" and _state(tmp_path) == ("toolu_a", 2)
+    other["push"] = True  # 変更要求の上限（2 回）に当たった後
+    got = _stop_run(tmp_path, LANE_REPORT, path, specs)
+    assert got.limited and got.verdict.kind == "halt" and got.verdict.reason == stop_wait.HALT_REASON
+    found = budget.budget_for("claude", "Stop")
+    _, out = dispatch.render(got, "claude", "Stop", found, tmp_path / "notes")
+    assert json.loads(out) == {"continue": False, "stopReason": stop_wait.HALT_REASON}
+    assert dispatch.render(got, "codex", "Stop", budget.budget_for("codex", "Stop"), tmp_path / "notes") == (0, "")
+
+
+def test_5350_a_request_beside_the_signal_is_let_through_when_other_guards_used_up_the_limit(tmp_path, lane_env, fake_guards):
+    """6 の補足（上限に当たったとき）: 上限は同じ会話の変更要求の累計で数え、stop-wait の最初の変更要求でも通す。"""
+    name = fake_guards("pusher", lambda ctx, svc: pushback("別の検査"))
+    path = _lane_transcript(tmp_path, "toolu_a")
+    for _ in range(2):
+        assert _stop_run(tmp_path, "報告しました。", path, (_spec("pusher", name, events=["Stop"], order=10),)).verdict.kind == "pushback"
+    got = _stop_run(tmp_path, LANE_ASK, path)
+    assert got.limited and got.verdict.kind == "pass" and got.notes["judge"] == "rule:lane_ask"

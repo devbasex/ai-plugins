@@ -49,6 +49,8 @@ class Arg:
     requires: tuple[str, ...] = ()
     # この引数を含み、どれか 1 つだけを渡す引数の名前の組（action の属性 `ndf_one_of`。argparse は位置引数とオプションの排他を表せない）
     one_of: tuple[str, ...] = ()
+    # この引数と一緒に渡せない引数の名前（action の属性 `ndf_excludes`。argparse が表せない排他で、実行時に断る組を引数のスキーマにも載せる）
+    excludes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -127,7 +129,11 @@ def _is_array(action: argparse.Action) -> bool:
 
 
 def _is_repeated(action: argparse.Action) -> bool:
-    """繰り返しごとに値の配列を取る（`action="append"` で `nargs` が `*`・`+`・数）。値は 1 回分の配列の配列になる。"""
+    """繰り返しごとに値の配列を取る（`action="append"` で `nargs` が `*`・`+`・数）。値は 1 回分の配列の配列になる。
+
+    `action="extend"`（`_AppendAction` の子）は繰り返しても 1 つの配列へつなぐので含めない。"""
+    if isinstance(action, argparse._ExtendAction):
+        return False
     return isinstance(action, argparse._AppendAction) and (action.nargs in ("*", "+") or isinstance(action.nargs, int))
 
 
@@ -188,6 +194,7 @@ def arg_of(action: argparse.Action) -> Arg | None:
         repeated=array and _is_repeated(action),
         requires=tuple(getattr(action, "ndf_requires", ())),
         one_of=tuple(getattr(action, "ndf_one_of", ())),
+        excludes=tuple(getattr(action, "ndf_excludes", ())),
     )
 
 

@@ -6,12 +6,19 @@
 from __future__ import annotations
 
 import contextlib
+import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Callable, ContextManager, NamedTuple, Optional, Protocol
 
-from ndf.core import places
+from ndf.core import places, tracker
+from ndf.domains import tickets
 from ndf.domains.crossreview import drive_mvv, journal, leftover, report_decide, store, threads
+
+log = logging.getLogger(__name__)
+
+# Redmine の設定を読めないときの注意。PR のコメントに載るので、設定の値（URL など）を入れない。詳しい理由は手元のログに出す
+REDMINE_UNREADABLE = "直さずに残した指摘を起票していない（Redmine の設定を読めない）"
 
 
 class ReportHub(Protocol):
@@ -96,9 +103,9 @@ def _post_report(
 
 
 def _filing_target(data: Mapping[str, Any], main: Optional[Path]) -> tuple[Optional[str], Optional[str]]:
-    """起票先の設定の値と、起票を見送る理由（見送らないか、GitHub にしないと設定していれば None）。GitHub は呼ばない。"""
+    """起票先の設定の値と、起票を見送る理由（見送らないか、起票先にしないと設定していれば None）。GitHub は呼ばない。"""
     primary, note = leftover.primary_of(main)
-    if primary == leftover.GITHUB and main is not None:
+    if primary in leftover.FILING and main is not None:
         # 別のリポジトリの設定で起票を許可しない（許可する設定と起票先を同じリポジトリにする）
         note = leftover.unconfirmed_target(main, store.repo_of(data))
     return primary, note
@@ -112,7 +119,14 @@ def _file_leftovers(held: store.Held, ref: store.StateRef, data: dict[str, Any],
     # 起票の前提は、公開のロックの待ちとスレッドの同期の後に読む。公開し直すかの判定の結果は使い回さない
     main = filer.locate()
     primary, note = _filing_target(data, main)
-    if primary != leftover.GITHUB or note is not None:
+    port = hub.leftovers(ref.current_pr) if primary in leftover.FILING and note is None else None
+    if primary == leftover.REDMINE and port is not None and main is not None:
+        try:
+            port = leftover.RedmineFiling(port, tickets.context_of(main))
+        except tracker.ConfigError as exc:
+            log.warning("Redmine の設定を読めない: %s", exc)
+            port, note = None, REDMINE_UNREADABLE
+    if port is None or note is not None:
         # 見送るときは元の PR のロックを取らない（取れなくても記録のコメントを書く）
         leftover.defer(data, rows, note)
         # 記録のコメントを書けずに止まっても、打ち直しが起票を試みるように残す
@@ -122,7 +136,7 @@ def _file_leftovers(held: store.Held, ref: store.StateRef, data: dict[str, Any],
     origin = hub.publishing(ref.origin_pr) if ref.origin_pr != ref.current_pr else contextlib.nullcontext()
     with origin:
         save = lambda: store.write_locked(held, ref, data)  # noqa: E731
-        filed = leftover.file_issues(data, ref, hub.leftovers(ref.current_pr), save, manual=filer.manual)
+        filed = leftover.file_issues(data, ref, port, save, manual=filer.manual)
     return filed
 
 

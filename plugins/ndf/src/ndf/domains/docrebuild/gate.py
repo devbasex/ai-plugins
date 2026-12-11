@@ -11,7 +11,6 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import re
 import string
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -45,7 +44,6 @@ PARTS_DIR = "parts"
 DESIGN, RELEASE = "design", "release"
 # 設計 PR の文書のうち読み手役に読ませるもの（要求仕様のコピー・設計書・詳細設計書。実装計画は書いた担当が読み直す）。
 # 要求仕様書の判定は cross-review と同じ `issue_docs.requirements_issue` を使う（#4735 の決定 11）
-GATE_DESIGNS = re.compile(r"^issues/issue-\d+(?:-\d+)*-(?:design|design-detail)\.md$")
 TITLE, BODY = reading.SENT_BACK_TARGETS
 TARGET_NAMES = {TITLE: "題", BODY: "本文"}
 MATERIAL_SHA, MATERIAL_FILE_SHA, BODY_SHA = reading.MATERIAL_SHA, reading.MATERIAL_FILE_SHA, reading.BODY_SHA
@@ -120,6 +118,8 @@ class Plan:
     # 読み手役に見せず目印に置き換えた変更点のブロック（`--gate release`。#4882）と、material.md を戻し終えたか
     kept_notes: tuple[str, ...] = ()
     masked: bool = False
+    # 文書を直してよいファイルに入れるか（`--no-doc-fix` か `--reviewed` があれば偽。#5262）
+    doc_fix: bool = True
 
 
 @dataclass
@@ -339,7 +339,7 @@ def working_material(run: Run, rows: Sequence[Mapping[str, Any]]) -> tuple[str, 
 
 def gate_doc(path: str) -> bool:
     """`path` が読み手役に読ませる文書（要求仕様書・設計書・詳細設計書）か。"""
-    return issue_docs.requirements_issue(path) is not None or GATE_DESIGNS.match(path) is not None
+    return issue_docs.requirements_issue(path) is not None or issue_docs.is_design_or_detail(path)
 
 
 def gate_docs(run: Run) -> dict[str, str]:
@@ -382,7 +382,19 @@ def plan_reads(run: Run, rows: Sequence[Mapping[str, Any]], facts: Optional[form
     shown, kept = reading.mask_notes(start) if run.notes_masked else (start, ())
     material = _put_file(run.state(MATERIAL_FILE), shown)
     docs = gate_docs(run) if args.gate == DESIGN else {}
-    plan = Plan(questions, reading.rd.question_key(questions), material, expected, start, docs, kept_notes=kept, masked=run.notes_masked)
+    # `--reviewed` は設計のレビューへ 1 回戻した後にだけ渡るので、文書を直させない（戻すのは 1 回まで。#5262）
+    doc_fix = not args.no_doc_fix and args.reviewed is None
+    plan = Plan(
+        questions,
+        reading.rd.question_key(questions),
+        material,
+        expected,
+        start,
+        docs,
+        kept_notes=kept,
+        masked=run.notes_masked,
+        doc_fix=doc_fix,
+    )
     try:
         return _plan_targets(run, plan, rows, done, shown, previous)
     except (Stop, OSError):
@@ -434,7 +446,7 @@ def _plan_doc(run: Run, plan: Plan, rows: Sequence[Mapping[str, Any]], path: str
         file = _put_file(run.state(PARTS_DIR) / path.replace("/", "__"), part)
         # 読ませた抜き出しの id は作った時点で決める（worker の終了後に読み直すと、書き換えられた中身で読み替えてしまう）
         plan.targets.append(Read(path, file, reading.ENGINEER, before, mvv.blob_id(part.encode("utf-8"), len(blob))))
-    if not run.args.no_doc_fix:
+    if plan.doc_fix:
         plan.fixable.append(path)
 
 
@@ -467,7 +479,7 @@ def gate_prompt(run: Run, plan: Plan, facts: Path) -> str:
     fixable = [f"- `{p}`" for p in plan.fixable] or ["- 無し"]
     if plan.frozen_body is not None:
         fixable.append("- 承認資料のうち PR の本文から写した行は直さない（変更要求は 1 回まで。残った文として返す）")
-    if run.args.no_doc_fix and plan.docs:
+    if not plan.doc_fix and plan.docs:
         fixable.append("- 文書は直さない（設計のレビューへ戻すのは 1 回まで。残った文として返す）")
     values = {
         "skill": str(root / SKILL_SECTION),

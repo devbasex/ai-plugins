@@ -21,7 +21,9 @@ from typing import NamedTuple, Optional, TypeVar
 
 from ndf import identity
 from ndf.adapters.github import Authored, text_of
+from ndf.adapters.github_pulls import CREATED_AT
 from ndf.core.approval_words import ANSWERS, BY_LINE, HEAD_LINE, MVV_BY, REJECTED, USER_BY
+from ndf.values import SHA256_HEX
 
 _NS = identity.FIXED_WORDS["workflow_namespace"]
 # 証跡（SSOT）のマーカーと、承認資料の提示のマーカー（提示は証跡に数えない）
@@ -40,7 +42,6 @@ ANSWERED_LINE = "回答した資料:"
 AFTER_LINE = "前の回答:"
 # 回答した提示（提示のコメントの ID）
 PRESENTATION_LINE = "回答した提示:"
-_SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 # 承認資料のマージ先と設定のバージョン（マージ先の設定の blob の oid）の行の見出し
 BASE_LINE = "マージ先:"
@@ -56,6 +57,11 @@ APPROVAL_ID_LINE = "承認の SSOT:"
 RUN_ID_LINE = "実行:"
 RUN_URL_LINE = "実行の URL:"
 _SHA = re.compile(r"\b([0-9a-f]{40})\b")
+# 取り消された CD の実行を取り消した主体（`cancel_cause_of`）: 人・運用上の原因（時間の上限・ランナーの停止）・決まらない（人と同じに扱う）。
+# `release-steps dispatch-merge` と耐久ワークフローの承認の後のマージ（#5119）が同じ判定を使う
+HUMAN, OPERATIONAL, UNKNOWN = "human", "operational", "unknown"
+_HUMAN_NOTE = re.compile(r"^The run was canceled by @[^ ]+\.$")
+_OPERATIONAL_NOTES = ("has exceeded the maximum execution time of", "The runner has received a shutdown signal")
 
 
 class Fixed(NamedTuple):
@@ -214,7 +220,7 @@ def render_request(material: str, head: str, material_sha256: str, fixed: Option
 
 def _sha256_of(body: str, label: str) -> Optional[str]:
     got = line_value(body, label)
-    return got if got is not None and _SHA256.fullmatch(got) else None
+    return got if got is not None and SHA256_HEX.fullmatch(got) else None
 
 
 def _after_presentation(body: str) -> Optional[int]:
@@ -337,9 +343,9 @@ def timeline_of(repository: object) -> Optional[Timeline]:
     items: list[tuple[str, int, str]] = []
     for n in _nodes(pull, "timelineItems", "nodes"):
         if n.get("__typename") == "BaseRefChangedEvent":
-            items.append(("base", 0, text_of(n.get("createdAt"))))
+            items.append(("base", 0, text_of(n.get(CREATED_AT))))
         elif n.get("__typename") == "IssueComment" and isinstance(n.get("databaseId"), int):
-            items.append(("comment", n["databaseId"], text_of(n.get("createdAt"))))
+            items.append(("comment", n["databaseId"], text_of(n.get(CREATED_AT))))
     history = _nodes(repository, "ref", "target", "history", "nodes")
     linked = _nodes(history[0], "associatedPullRequests", "nodes") if history else []
     pulls = tuple(LinkedPull(text_of(p.get("baseRefName")), p.get("merged") is True, text_of(p.get("mergedAt"))) for p in linked)
@@ -575,3 +581,13 @@ def dispatch_records_of(comments: Sequence[Authored], writer: int) -> DispatchRe
         if writer and c.author_id == writer and not c.edited:
             _dispatch_of(c, out)
     return DispatchRecords(tuple(out["intents"]), tuple(out["results"]), tuple(out["reopens"]))
+
+
+def cancel_cause_of(annotations: Optional[Sequence[str]]) -> str:
+    """取り消されたジョブの注記から取り消した主体を決める。人の形が 1 つでもあれば人、時間の上限かランナーの停止の形だけなら
+    運用上の原因、読めない・無い・どの形にも合わなければ `unknown`（人が止めた場合と同じに扱う）。"""
+    if not annotations:
+        return UNKNOWN
+    if any(_HUMAN_NOTE.match(a) for a in annotations):
+        return HUMAN
+    return OPERATIONAL if any(n in a for a in annotations for n in _OPERATIONAL_NOTES) else UNKNOWN

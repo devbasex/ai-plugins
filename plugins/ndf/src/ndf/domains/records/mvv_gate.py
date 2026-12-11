@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts, identity
-from ndf.adapters import github, llm, publish, run_log
+from ndf.adapters import github_pulls, llm, publish, run_log
 from ndf.adapters.git import Git, GitError, repo_of_url
 from ndf.adapters.github import GitHub, GitHubError, Pull, Unread
 from ndf.contracts import internal, limits
@@ -545,8 +545,16 @@ def _skip_decision(
 
 
 def _design_paths(rows: Sequence[Mapping[str, Any]]) -> list[str]:
-    """差分の設計文書のうち、head に本文があるもの（削除したものは読まない）。"""
-    return [str(r["filename"]) for r in rows if issue_docs.DESIGN_FILE.match(str(r["filename"])) and r.get("status") != "removed"]
+    """差分の設計文書のうち、head に本文があるもの（削除したものは読まない）。
+
+    旧い形（`issues/issue-<番号>-design*.md`）の設計文書も含め、本文は差分の元のパスで読む。旧い形で開いた設計 PR の
+    「人へ残す判断」の表を見落として承認ゲートを省かないため（PR 5371 の r1-1）。
+    """
+    return [
+        str(r["filename"])
+        for r in rows
+        if issue_docs.design_issues(issue_docs.current_path(str(r["filename"]))) and r.get("status") != "removed"
+    ]
 
 
 def _bound(
@@ -614,8 +622,8 @@ def _table_numbers(got: Mapping[str, Any], paths: Sequence[str]) -> dict[str, Op
     切られた本文では後ろにある表の行を見落とし、省く側へ倒れるので読まない。
     """
     out: dict[str, Optional[tuple[str, ...]]] = {}
-    for p in paths:  # noqa: NDF201 上限: PR の差分の設計文書の数（数件）。応答の dict を読む純粋な関数で外部へは出ない
-        text = github.whole_text(got.get(p))
+    for p in paths:
+        text = github_pulls.whole_text(got.get(p))
         out[p] = None if text is None else design_check_rules.redline_numbers(text)
     return out
 
@@ -626,7 +634,7 @@ def _target(hub: GitHub, pull: Pull, paths: Sequence[str]) -> tuple[dict[str, An
     マージ先の設定と head の本文を `GitHub.branch_file_with` で読む（承認ゲートを省く判定でだけ打つ。設計の費用表の増分に記録する）。
     マージ先の設定を読めなければ本番へ反映され得るとして扱う。最初の要求の失敗は `GitHubError` を送出する。
     """
-    selections = {p: github.whole_blob_at(pull.head_sha, p) for p in paths}  # noqa: NDF201 上限: PR の差分の設計文書の数（数件）。選択の文字列を組む純粋な関数で外部へは出ない
+    selections = {p: github_pulls.whole_blob_at(pull.head_sha, p) for p in paths}
     found, got, unread = hub.branch_file_with(pull.base_ref, production_merge.PROJECT_FILE, selections)
     verdict = production_merge.judge_project_text(found.text, pull.base_ref, source_repo=found.repo, repo=hub.repo)
     production = production_merge.reaches_production(verdict)

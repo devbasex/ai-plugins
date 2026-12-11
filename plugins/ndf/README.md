@@ -41,6 +41,8 @@ plugins/ndf/
 
 ## インストール
 
+**入れる前に、[NDF を運用するのに必要なツール](docs/prerequisites.md) をマシンに用意します。**
+
 **取得元は既定ブランチ（`main`）です。** 正式版は `main` から切った版上げの Pull Request のマージで出ます。開発版のチャネル（`#develop`）は 10.27.75 の後でやめました。入れていた利用者が `main` へ戻す手順は
 [docs/versioning-and-distribution.md の「開発版から正式版へ戻す」](../../docs/versioning-and-distribution.md#開発版から正式版へ戻す)にあります。
 
@@ -78,7 +80,7 @@ agy と Kiro CLI へは配りません。最後に配ったのは v10.27.4 で�
 ## Playwright テストについて
 
 v7.0.0 で Playwright による E2E テストの 4 Skill を **`playwright-kit` プラグイン**へ分離しました。
-Skill 名は変わらないため `/playwright-` まで打てば候補に出ますが、別途インストールが要ります。
+Skill 名は変わらないため `/playwright-` まで打てば候補に出ますが、別途インストールが必要です。
 移行の経緯は [README.md](../../README.md) の「NDF v7.0.0 の主な変更（非互換）」にあります。
 
 ```bash
@@ -126,7 +128,7 @@ guard の一覧と順序は `contracts/hooks/guards.json`、閾値は `contracts
 
 | guard | 事象 | すること |
 | --- | --- | --- |
-| `merge-production` | PreToolUse（Bash） | 直に打つ `gh pr merge` が自動で本番へ届くなら止める |
+| `merge-production` | PreToolUse（Bash） | 直に打つ `gh pr merge` が自動で本番へ届くなら止め、対象を付けた `ndf ci merge` を案内する。設定を読めないときは止めない。例外として、マージ先を明示し、作業中のリポジトリと同じだと確かめられない呼び出しは止める。`ndf ci merge` は、head のブランチ名を今と過去のマージ先の設定に照らし、工程の PR に当たらないと判定した PR には承認を求めない。判定できないときと例外の扱いは [production-merge.md](skills/development-workflow/references/production-merge.md) の「工程の外の PR と、判定できないとき」 |
 | `context-limit` | PreToolUse・PostToolUse | 文脈の量が判断開始の値（既定 450,000）以上なら利用者の入力ごとに 1 度知らせ、運用上限（既定 600,000。`NDF_CONTEXT_LIMIT`）以上なら引継ぎに要る呼び出し（引継ぎ文書の Read・Write・Edit、TaskStop、`ndf records handoff check` と `ndf relay context record` だけの Bash）を除いて止め続ける。サブエージェントは見ない |
 | `heredoc` | PreToolUse（Bash） | 区切りを引用符で囲まないヒアドキュメントの本文にコマンド置換があれば止める |
 | `sleep` | PreToolUse（Bash） | 前景のループの中の `sleep` と前景の長い `sleep` の待ちを止め、Monitor か背景の起動を勧める |
@@ -137,6 +139,7 @@ guard の一覧と順序は `contracts/hooks/guards.json`、閾値は `contracts
 | `ask-forward` | PreToolUse（AskUserQuestion） | 質問を中継とオーガナイザーへ渡し、待ちの知らせを送信待ちへ書く |
 | `stop-wait` | Stop | 最後の応答が AskUserQuestion を使わずに本文で回答を待つなら書き直しを求める |
 | `relay-busy` | SessionStart・PreToolUse | 中継の下で、バックグラウンドの作業と監視の開始を記録する。作業の開始を記録できないときは、その呼び出しを拒否する |
+| `main-dir-write` | PreToolUse（Write・Edit・MultiEdit・NotebookEdit・apply_patch・Bash） | メインディレクトリ内の書き込み先が許可パスの外にあるとき、worktree で作業するよう案内する。`.ndf/worktree.json` で `guard.allow_paths` を省くと、`docs/` や `issues/` などの既定の許可パスを使う。Bash で調べるのは出力リダイレクト、`tee`、`sed -i`、`cp` と `mv` の書き込み先だけで、Python などのスクリプトが書き込むファイルは調べない。構文を解析できない Bash は、書き込み先を判定できなかったことを伝える。同じ書き込み先の案内はセッションごとに 1 回。どの場合も操作は止めない。worktree の中と、`.ndf/worktree.json` が無いか `ndf worktree guard` が受け付けないリポジトリでは何も出さない |
 | `relay-marker` | Stop | 中継の下で、残るバックグラウンドの作業の件数を記録し、最後の応答の `ndf-next` のブロックを中継へ渡す（作業が残る間は渡さずに応答を続けさせる） |
 | `turn`・`session`・`unattended` | UserPromptSubmit・SessionStart ほか | 数え手の数え直し・hook の予算の検査・人のいない実行の報告 |
 
@@ -144,7 +147,7 @@ guard の一覧と順序は `contracts/hooks/guards.json`、閾値は `contracts
 （例 `NDF_HOOK_OFF=sleep,read-repeat`）。
 
 Codex の hook は Codex 側で明示的に有効化するまで実行されません。`~/.codex/config.toml` の `[hooks.state]` に対象 hook の
-`enabled = true` が要ります。`/hooks` で対象 hook を確認し、利用するプロジェクトで有効化してください。
+`enabled = true` が必要です。`/hooks` で対象 hook を確認し、利用するプロジェクトで有効化してください。
 
 ### worktree 運用
 
@@ -164,7 +167,7 @@ Codex の hook は Codex 側で明示的に有効化するまで実行されま�
 }
 ```
 
-`guard.allow_paths` は、メインディレクトリで編集しても案内を出さないパスです。書き込み先の判断は `ndf worktree guard`、
+`guard.allow_paths` は、メインディレクトリで編集しても案内を出さないパスです。書き込み先の判断は `ndf worktree guard` と hook の guard `main-dir-write`（同じ判定）、
 メインディレクトリに残った未コミットの変更の案内は `ndf worktree session` が出します。手順は `/ndf:worktree` にあります。
 
 ### NDF が作る記録の保存先
@@ -175,7 +178,7 @@ NDF の記録のうち機械だけが読むものは、メインディレクト�
 目印を除きます）。
 
 - 追跡しないフォルダは、NDF が用意するときに `*` だけの `.gitignore` を中に置いて無視させます。根の `.gitignore` と
-  `info/exclude` への登録は要りません
+  `info/exclude` への登録は不要です
 - **`.ndf/` の下の追跡しないディレクトリ（`.ndf/var/`・`.ndf/notes/` など）は、`git clean -fdx` で消えます。**
   消えるのは NDF の進行中のスプリントの記録だけではありません。`.ndf/var/worktree-trash/` に退避した利用者のファイル
   （`.env` や未追跡のメモ。Git に無いので戻せません）と、`.ndf/var/testenv-env/` に置いた資格情報も消えます。
@@ -265,14 +268,14 @@ agy models   # 認証確認
 ```text
 $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
 # 既定 ($CODEX_HOME=~/.codex) の例:
-# ~/.codex/plugins/cache/ai-plugins/ndf/11.2.0/skills/deploy/SKILL.md
+# ~/.codex/plugins/cache/ai-plugins/ndf/11.4.6/skills/deploy/SKILL.md
 ```
 
 実体のパスは `codex plugin list` で確かめます。
 
 ```bash
 codex plugin list | grep 'ndf@ai-plugins'
-# => ndf@ai-plugins  installed, enabled  11.2.0  <path>
+# => ndf@ai-plugins  installed, enabled  11.4.6  <path>
 ```
 
 Claude Code では `disable-model-invocation: true` と `/ndf:deploy` のスラッシュコマンドで同じ役割を果たします。

@@ -4,8 +4,9 @@
 そのアカウントの設定ディレクトリを `CLAUDE_CONFIG_DIR` で渡し、認証の変数を外す。設定ディレクトリの中の会話の記録・
 設定・プラグインは共有の設定ディレクトリへの symlink にし、`.claude.json` の共有する部分は起動の前に同期して、
 セグメントの終わりに書き戻す。そのため、アカウントを替えても同じ会話を `--resume` で開ける。使えないアカウントは
-起動の前に確かめて飛ばし、次の候補で起動する。Claude Code だけが対象で、Linux だけで動く（macOS は認証を Keychain に
-置くので、登録の時点で止まる）。
+起動の前に確かめて飛ばし、次の候補で起動する。Claude Code だけが対象で、Linux でも macOS でも動く（資格情報は Linux が
+設定ディレクトリの `.credentials.json`、macOS が Keychain の項目に置く。どちらも保存先の関数
+`account_files.py` が読み書きする）。
 
 例: 登録済みアカウントが `work1` と `work2` で、`ndf relay account use work2` で指定した利用者のとき。
 
@@ -26,7 +27,7 @@
 | --- | --- |
 | 登録・指定・一覧のコマンドの打ち方と画面の文 | [`development-workflow` の `references/relay-accounts.md`](../../plugins/ndf/skills/development-workflow/references/relay-accounts.md) |
 | 子の環境の変数ごとの渡し方 | [`contracts/domains/env.json`](../../plugins/ndf/contracts/domains/env.json) の `child` の列（生成物は [`docs/contracts/env.md`](../../plugins/ndf/docs/contracts/env.md)） |
-| 起動の前の用意・同期・書き戻し・使用の届け・関所 | `plugins/ndf/src/ndf/domains/relay/account_dir.py`・`account_sync.py`・`account_files.py` |
+| 起動の前の用意・同期・書き戻し・使用の届け・関所 | `plugins/ndf/src/ndf/domains/relay/account_dir.py`・`account_lease.py`・`account_sync.py`・`account_files.py` |
 | 子の環境の組み立て | `plugins/ndf/src/ndf/domains/relay/session_env.py` |
 | 登録の保存先・登録の世代・再登録が要る印 | `plugins/ndf/src/ndf/domains/relay/account_registry.py`・`account_register.py` |
 | 待ちの上限 | [`contracts/limits/`](../../plugins/ndf/contracts/limits/) の `claude-accounts.lock`・`claude-account-dir.lock`・`relay.gate-exec` |
@@ -71,7 +72,7 @@
 
 | 要素 | 責務 |
 | --- | --- |
-| 起動の前の用意（`account_dir.py`） | 使えないアカウントの判定（`check_account`）、共有の項目への symlink（`link_shared`）、同期（`sync_config`）、使用の届け（`prepare`・`acquire`・`attach`・`release`・`settle`）、関所（`gated`）、認証の上書きの判定（`effective_env`・`auth_overrides`）。アカウントの排他の中で動く |
+| 起動の前の用意（`account_dir.py`） | 使えないアカウントの判定（`check_account`）、共有の項目への symlink（`link_shared`）、同期（`sync_config`）、使用の届け（`prepare`・`settle` と、`account_lease.py` の `acquire`・`attach`・`release`。`account_dir` と同じ名前で引ける）、関所（`gated`）、認証の上書きの判定（`effective_env`・`auth_overrides`）。アカウントの排他の中で動く |
 | 同期の本体（`account_sync.py`） | `.claude.json` の `projects`・`mcpServers` の 3 者の突き合わせと、途中で止まった後の復旧 |
 | 認証ファイルの読み書き（`account_files.py`） | 認証ファイルと保留の更新を、確かめた実体の記述子からだけ読み書きする（`pin_dir`・`read_auth`・`replace_auth`・`write_pending`・`apply_pending`・`refresh_lock`） |
 | 子の環境（`session_env.py`） | 子の環境の表の `account-set`・`account-drop` の行から、登録済みアカウントの子の環境を作る（`account_env`）。既定のログインの子は `child_env`（`decided=True` で起動先を確定した名前だけを渡す） |
@@ -120,12 +121,13 @@
 
 | 理由の符号 | 当たる条件 | 再登録が要る印 |
 | --- | --- | --- |
-| `no_credentials` | 認証ファイルが無い・読めない・JSON でない・アクセストークンが空 | 立てない |
+| `no_credentials` | Linux: 実体の確かめ（`check_local`）の時点で認証ファイルが無かった、または開いた後に中身を読めない・JSON の object でない。macOS: 項目が見つからない（`security` の結果が `not_found`）か、取得した値が JSON の object でない。両 OS: `claudeAiOauth` が JSON の object でないか、アクセストークンが空でない文字列でない | 立てない |
+| `keychain_unavailable` | macOS で、項目が見つからない以外の理由で `security` の読み取りが失敗した（ロック・アクセス拒否・`relay.keychain` の上限までに応答が無いなど）。資格情報が無いとは限らないので再登録へ案内せず、画面の 1 行はロックの解除とアクセスの許可を求め、次の起動で確かめ直す | 立てない |
 | `no_refresh` | リフレッシュトークンが空 | 立てる |
 | `account_unreadable` | アカウント側の `.claude.json` が無い・JSON の object でない | 立てない |
 | `identity_mismatch` | アカウント側の `oauthAccount` のメールアドレスと組織が `account.json` と違う（組織が無ければメールアドレスだけ比べる） | 立てる |
 | `legacy_config` | アカウント側に旧形式の `.config.json` がある（Claude Code が先に読む） | 立てる |
-| `not_account_local` | 設定ディレクトリ・認証ファイル・設定ファイル・同期のバックアップ・途中の記録・保留の更新が、symlink・ハードリンク（`st_nlink` が 1 でない）・別の実体（`(st_dev, st_ino)` の違い）で、共有側か別のアカウントを指す。共有側の設定ファイルが保存先の下を指す | 立てない |
+| `not_account_local` | Linux で、実体の確かめの時点で在った認証ファイルを開けない（権限が無い・置き換えられた・通常のファイルでない。`account_files.read_auth` が `_open_fixed` の失敗をこの理由にする）。設定ディレクトリ・認証ファイル・設定ファイル・同期のバックアップ・途中の記録・保留の更新が、symlink・ハードリンク（`st_nlink` が 1 でない）・別の実体（`(st_dev, st_ino)` の違い）で、共有側か別のアカウントを指す。共有側の設定ファイルが保存先の下を指す | 立てない |
 | `auth_overridden`・`auth_unresolved` | 実効の設定に認証の上書きがある・源が読めない（下の「認証の上書き」） | 立てない |
 | `projects_not_shared` | アカウント側の `projects` が実体で、共有側の `projects` を指さない（`prepare`） | 立てない |
 | `not_registered` | 登録が無い | 立てない |
@@ -177,8 +179,18 @@ dotfiles への symlink を許すため、名前を 1 回 `realpath` で解き�
 `prepare` はアカウントの排他（`account_registry.locked`。`<保存先>/.locks/<名前>.lock`）の中で次を順に行う。どれかで
 落ちれば `Prepared.ok` が偽で、理由の符号を返す（symlink の作成の途中で止まっていてよい。次の `prepare` が付け替える）。
 
-1. 更新の途中でないことを確かめる。`<設定ディレクトリ>/.oauth_refresh.lock` があれば、何も読み書きせずに排他を放し、
-   0.1 秒おきに取り直してやり直す（上限は `relay.oauth-refresh` と `claude-accounts.lock` の秒の和。超えれば残骸として続ける）
+1. 更新の途中でないことを確かめる。`<設定ディレクトリ>/.oauth_refresh.lock` に持ち主がありうる間は、何も読み書きせずに
+   排他を放し、0.1 秒おきに取り直してやり直す。待つ上限は持ち主で分け、上から順に見分ける（`account_files.refresh_wait`）。
+   待ち始めは、排他を最初に見つけた時点である。待ち始めた後は、登録の排他を取り直す待ちも期限（見つけてから 36 秒）までの
+   残りで打ち切る。期限の後は、登録の排他を待たずに 1 回だけ試す。取れなければ、認証ファイルを読まずに理由 `refresh_busy` で
+   この候補を見送る。取れたら、期限の前でも後でも、その時点の状態で下の表のとおり決める（その時点で `.oauth_refresh.lock` が
+   消えていれば、この候補で続ける）
+
+   | 持ち主の見分け方 | 待つ間 | 上限を過ぎたら |
+   | --- | --- | --- |
+   | NDF の更新が更新用の `flock`（`<保存先>/.fetch-locks/refresh/<名前>.lock`）を持つ。NDF はこの `flock` を、送る前の準備（認証ファイルの読み直しと接続）から POST・保存の終わりまで持つ | まだ POST を送っていなくても待つ。上限は、NDF がこの `flock` を持つ区間の最長（`relay.oauth-refresh` の 2 倍と `claude-accounts.lock` の和。今は 36 秒） | 期限の後に確かめ直した時点でもこの `flock` があれば、保留へ書く途中か、更新しているプロセスが止まっている。認証ファイルを読まずに理由 `refresh_busy` でこの候補を見送り、呼び手が次の候補を確かめる |
+   | 取得の排他（`<保存先>/.fetch-locks/<名前>.lock`）が持たれているか、そのアカウントに生きている使用の届けがある | 更新用の `flock` を持たない更新（それを足す前の版のラッパーか、そのアカウントで動く claude）でありうる。GET だけの取得と見分けられないので、更新の途中とみなして待つ。上限は `relay.oauth-refresh` の 2 倍と `claude-accounts.lock` の和（今は 36 秒） | 残骸として続ける |
+   | どれも無い | 待たない | 見つけた初回から残骸として続ける |
 2. 保留の更新があれば当てる（`apply_pending`。使用率の取得がトークンを更新し、登録の排他を取れずに控えた分）
 3. `check_account` で確かめる
 4. `link_shared` で、共有側の直下のアカウント固有でない項目すべてへ symlink を張る（固定の一覧にしない）。共有側に
@@ -217,8 +229,8 @@ dotfiles への symlink を許すため、名前を 1 回 `realpath` で解き�
 
 | 状態 | 入る時点 | 生きているとみなす条件 | 出る時点 |
 | --- | --- | --- | --- |
-| `starting` | `prepare` が ok を返す直前か `acquire`（`owner` はラッパーか `ndf plan`） | `owner` の pid が、`/proc/<pid>/stat` の開始時刻も同じで生きている | `attach` で子の pid を書けたら `running`。子の起動か `attach` に失敗したら、子を回収してから `release` で消す |
-| `running` | `attach` の後 | `owner` か `child` のどちらかが、開始時刻も同じで生きている | 子の終わりの `settle`（書き戻しの後に消す）か、`acquire` で取った届けなら `release` |
+| `starting` | `prepare` が ok を返す直前か `acquire`（`owner` はラッパーか `ndf plan`） | `owner` の PID が生きており（ゾンビでない）、psutil で読んだ開始時刻（`create_time`）が記録と一致する。権限が無いなどで確かめられないプロセスは生きているとみなす（届けを消さない） | `attach` で子の pid を書けたら `running`。子の起動か `attach` に失敗したら、子を回収してから `release` で消す |
+| `running` | `attach` の後 | `owner` か `child` のどちらかが、`starting` と同じ条件で生きている | 子の終わりの `settle`（書き戻しの後に消す）か、`acquire` で取った届けなら `release` |
 
 関所の手順は、ラッパーの対話の子と `ndf plan` の `claude -p` で同じである。`owner` が `os.pipe()` を 2 組作り、子を
 `gated(argv, r, sw)` の起動引数で起動する。子は 1 バイトを待ち、まだ claude ではない。`owner` が `attach` で子の pid を
@@ -234,6 +246,33 @@ dotfiles への symlink を許すため、名前を 1 回 `realpath` で解き�
 新しい `generation` を書き、バックアップ・途中の記録・アカウント側の一時ファイルを消す（次の同期は最初の同期になる）。
 成功の後、旧い世代の外した間と取得の記録を消す（`accounts.forget`）。削除は登録の
 ディレクトリを `<保存先>/.removing/<名前>/<世代>` へ 1 回の `os.replace` で移して一覧から外してから中身を消す。
+
+**macOS の削除は、登録を外す前に、今の登録の世代に対応する Keychain の項目を消す。** 資格情報は設定ディレクトリの外に
+あるので、ディレクトリを消すだけでは OAuth のトークンが Keychain に残るためである。`cli_account._acc_remove` は、macOS
+（`account_files.keeps_in_keychain()` が真）のときだけ `_item_ops` の `ItemOps`（`guard`・`purge`）を
+`account_registry.remove_account` に渡す。`remove_account` は登録の排他の中で、使用中の届けの確かめ（`refuse_in_use`）と
+ディレクトリの確かめ（`_refuse_shared_dir`）の後に、下の表の順で処理する。
+
+**前の削除の残りがあれば、後始末だけをして返り、下の表の処理にも今の登録の削除にも進まない。** 残りとは、前の削除が
+`<保存先>/.removing/<名前>/` の下に消し残した世代のディレクトリである。`_acc_remove` は、使用率の取得の排他を待つ前に残りを
+1 度だけ見て、その結果を `seen` として `remove_account` に渡す。`remove_account` は、`seen` が真か、登録の排他を取った後に
+残りが見えれば、残った世代ごとに記録の後始末（`settle`）と中身の削除だけを行って返す（`Removal.leftovers`）。排他を待つ間に
+ほかの端末が残りを片付けていても、`seen` が真なら同じくここで返る。この分岐は Keychain の項目に触れない。前の削除で Keychain の処理は済んでおり、NDF が作ったと確かめられずに残した項目
+（下の表の順 3）にも、後始末では触れない。前の削除の後に同じ名前で登録し直されたアカウントが残っていれば（`Removal.kept`）、
+その登録を残したと知らせる。打ち直しの案内は「外すなら `ndf relay account remove <名前>` をもう一度打つ」と、その登録も外したい場合に
+限る条件を付けて出す。今の登録が残っていなければ、打ち直しを案内しない。
+この分岐が無いと、後始末のつもりの打ち直しが、間に同じ名前で登録し直された新しい資格情報と設定ディレクトリを消してしまう。
+
+| 順 | 処理 | 失敗や不一致のときの扱い |
+| --- | --- | --- |
+| 1 | `guard`（`account_login.check_item`）で対象を限る。設定ディレクトリが保存先の直下の専用ディレクトリで、共有の設定ディレクトリと別の実体であり、項目のサービス名が共有の側の子（アカウントを指定しない子・従量の接続の子・API キーの子）のサービス名のどれとも違うことを確かめる。`security` は起動しない | 拒めば項目にも登録にも触れずに止まる（`Removal.blocked`） |
+| 2 | `purge`（`account_login.purge_item`）で、サービス名と今の登録の世代（登録の確定が項目に付けた識別子）の両方が一致する項目だけを、1 回の `security` の起動で消す。待つ上限は `relay.keychain-prompt` の 1 回分 | `security` が失敗すれば（ロック・拒否・応答なし）登録を外さずに止まる（`Removal.blocked`）。打ち直すと 1 からやり直す |
+| 3 | 識別子の項目が無かったとき（世代が識別子に使えない旧い登録・壊れた登録を含む）だけ、同じサービス名とアカウント名の項目が残るかを、2 と合わせた上限の残りでもう 1 回引く | 残っていれば NDF が作ったと確かめられないので消さず、登録は外して、アカウント名とサービス名を添えた警告を出す（`Purged.left` → `Removal.item_left`）。引けなければ登録を外さずに止まる |
+| 4 | 登録を外す（上と同じ `.removing/` への移動と中身の削除） | 消え残れば `OSError`。打ち直すと残りの後始末から行う |
+
+macOS では `claude auth logout`（`release`）を打たない。logout はサービス名だけで項目を消すため、同じサービス名でアカウント名の
+違う項目まで消しうるからである。Linux は `ItemOps` を渡さず、`release`（共有の項目の symlink を外して `claude auth logout`）の
+後に登録を外す。
 
 ## データ・設定
 

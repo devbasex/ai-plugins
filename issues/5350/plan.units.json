@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "issues": [
+    5350
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "`/goal` の終わりの条件がフェーズの待ちの終え方を認めていない不具合の再現テスト",
+      "files": [
+        "plugins/ndf/tests/progress/test_lane_launch.py"
+      ],
+      "lines": 30,
+      "criteria": [
+        "5350:1"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "合図の定数を置き、`/goal` の終わりの条件とフェーズの待ちの要約を同じ合図にする",
+      "files": [
+        "plugins/ndf/src/ndf/contracts/lane_wait.py",
+        "plugins/ndf/src/ndf/progress/lane/launch.py::GOAL_END",
+        "plugins/ndf/src/ndf/progress/run_view.py::phase_report",
+        "plugins/ndf/tests/progress/test_lane_launch.py",
+        "plugins/ndf/tests/progress/test_plan_held_status.py",
+        "plugins/ndf/tests/progress/test_plan_run_deliver.py"
+      ],
+      "lines": 90,
+      "criteria": [
+        "5350:1",
+        "5350:7",
+        "5350:9"
+      ],
+      "after": [
+        "T1"
+      ]
+    },
+    {
+      "id": "T3",
+      "title": "リリース承認ゲートの結果の要約に合図を足す",
+      "files": [
+        "plugins/ndf/src/ndf/progress/gate/entry.py::present",
+        "plugins/ndf/tests/progress/gate/test_gate_release.py"
+      ],
+      "lines": 70,
+      "criteria": [
+        "5350:2"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "stop-wait の hook がレーンの待ちの報告を通す",
+      "files": [
+        "plugins/ndf/src/ndf/domains/hooks/guards/stop_wait.py::check",
+        "plugins/ndf/src/ndf/domains/hooks/reply_wait.py::asks_user",
+        "plugins/ndf/tests/domains/hooks/test_stop_wait.py",
+        "plugins/ndf/src/ndf/domains/hooks/verdict.py",
+        "plugins/ndf/src/ndf/domains/hooks/dispatch.py::run",
+        "plugins/ndf/src/ndf/domains/hooks/counter.py",
+        "plugins/ndf/src/ndf/domains/hooks/transcript_tail.py",
+        "plugins/ndf/src/ndf/domains/hooks/context.py",
+        "plugins/ndf/tests/domains/hooks/test_dispatch.py",
+        "plugins/ndf/tests/domains/hooks/test_counter.py"
+      ],
+      "lines": 130,
+      "criteria": [
+        "5350:3",
+        "5350:6",
+        "5350:10"
+      ],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "レーンの conductor の手順に 3 つの待ちの終え方を書く",
+      "files": [
+        "plugins/ndf/skills/development-workflow/references/parallel.md"
+      ],
+      "lines": 25,
+      "criteria": [
+        "5350:4",
+        "5350:5"
+      ],
+      "after": [
+        "T2"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "待ちの間にターンを終える",
+      "tasks": [
+        "T1",
+        "T2",
+        "T3",
+        "T4",
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "回答の後の起動の /goal コマンド",
+          "issue": 4261,
+          "reason": "待ちが解けた後の起動し直しは回答の後の起動の経路を通り、#4261 の直しが無いと起動し直した conductor に `/goal` コマンドが付いていない。同じ test_lane_launch.py も触る"
+        }
+      ]
+    }
+  ]
+}

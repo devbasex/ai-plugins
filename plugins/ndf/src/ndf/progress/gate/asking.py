@@ -20,6 +20,7 @@ from typing import Any, Optional
 from filelock import FileLock
 
 from ndf import cli
+from ndf.adapters.github_pulls import pr_url
 from ndf.contracts import limits, result
 from ndf.core import merge_approval
 from ndf.core.plan import units_files
@@ -148,10 +149,6 @@ def sprint_issues(v: run.View) -> list[int]:
     """スプリントの文脈の課題の番号（整数の昇順）。文脈に並びが無ければ空。"""
     ctx = v.context()
     return sorted(int(n) for n in ctx["issues"]) if isinstance(ctx.get("issues"), list) else []
-
-
-def pr_url(repo: Optional[str], number: Optional[int]) -> Optional[str]:
-    return f"https://github.com/{repo}/pull/{number}" if repo and number else None
 
 
 def question(v: run.View, m: run.Move, *, repo: Optional[str] = None, target: Target = Target()) -> Question:
@@ -454,7 +451,7 @@ def says_after_release(path: Path) -> bool:
 
 
 def material(v: run.View, q: Question, *, private: bool = True) -> str:
-    """承認資料（Markdown）。質問・見る PR と head・出したバージョン（#2554）・未確認の点（#2444）・MVV 判定（#3959）・回答の選択肢を持つ。
+    """承認資料（Markdown）。質問・見る PR と head・出したバージョン（#2554）・未確認の点（#2444）・MVV 判定（#3959）・画面モック（#5459）・回答の選択肢を持つ。
 
     `private` は保存先の閲覧範囲を限れたか（`store.Store.private`）で、偽なら MVV 判定の自由記述の代わりに件数を載せる。"""
     ctx = v.context()
@@ -480,6 +477,7 @@ def material(v: run.View, q: Question, *, private: bool = True) -> str:
     step = model.MVV_GATE_STEPS.get(q.gate) if q.gate else None
     if step is not None and any(s.id == step for s in v.snap.stage(q.stage).steps):
         lines += ["", "## MVV 判定", "", *mvv_lines(_judged(v, q.stage, step), q.gate, q.pr, q.target.head, private=private)]
+    lines += _mock_section(v, q, private)
     lines += _unit_sections(v, q)
     lines += ["", "## 回答", "", *[f"- {c}" for c in q.choices]]
     return "\n".join(lines) + "\n"
@@ -498,6 +496,49 @@ def judged_elsewhere(v: run.View, q: Question) -> bool:
     return (held.get("pr"), held["head"]) != (q.pr, t.head) or ("base" in held and held["base"] != t.base)
 
 
+# --- 承認資料の「画面モック」の欄（#5459） -----------------------------------------------------------
+
+# 画面モックを確かめるステップ（定義は model に置く）
+MOCK_STEP = model.MOCK_STEP
+# 承認資料に載せる画像の絶対 URL（確かめた head のコミットのファイルを指す。PR の本文は相対の `../blob/...` を使う）
+MOCK_URL = "https://github.com/{repo}/blob/{head}/{path}?raw=true"
+# 確かめた head と承認する head が違うときの行（古い画像を載せない）
+MOCK_ELSEWHERE = "- 画面モックは別の head で確かめた画像なので、ここには載せない。画像は PR で見る"
+
+
+def mock_lines(out: Mapping[str, Any], head: Optional[str], *, private: bool = True) -> list[str]:
+    """承認資料の「## 画面モック」の欄の行。`out` はステップ `design-mock` の出力 `screen_mock`、`head` は承認する PR の head。
+
+    画像ごとに見出しと絶対 URL の画像の行を並べ、理由の行（測定の外れなど）を箇条書きで足す。画像も理由の行も無ければ空。
+    確かめた head と `head` が違えば画像を載せず 1 行だけ返す。`private` が偽なら理由の行の文の代わりに件数を載せる。"""
+    images, notes = _images_of(out.get("images")), _strings(out.get("notes"))
+    if not images and not notes:
+        return []
+    if head is None or out.get("head") != head:
+        return [MOCK_ELSEWHERE]
+    blocks = [[f"### {alt}", "", f"![{alt}]({MOCK_URL.format(repo=out.get('repo'), head=head, path=path)})"] for alt, path in images]
+    if notes:
+        blocks.append(bullets(notes) if private else [f"- 理由の行 {len(notes)} 件（PR で見る）"])
+    return [line for i, block in enumerate(blocks) for line in ([""] if i else []) + block]
+
+
+def _images_of(raw: Any) -> list[tuple[str, str]]:
+    """出力の `images` のうち、文字列の `alt`・`path` を持つ要素の組（形の違う要素は載せない）。"""
+    items = raw if isinstance(raw, list) else []
+    return [
+        (x["alt"], x["path"]) for x in items if isinstance(x, dict) and isinstance(x.get("alt"), str) and isinstance(x.get("path"), str)
+    ]
+
+
+def _mock_section(v: run.View, q: Question, private: bool) -> list[str]:
+    """設計承認ゲートの承認資料の「## 画面モック」の欄。待っている工程の `design-mock` の済んだ出力が無い・形が違えば空。"""
+    if q.gate != DESIGN_GATE:
+        return []
+    out = _done_output(v, q.stage, MOCK_STEP, model.SCREEN_MOCK_KEY)
+    lines = mock_lines(out, q.target.head, private=private) if out is not None else []
+    return ["", "## 画面モック", "", *lines] if lines else []
+
+
 # --- 承認資料の「レビューの単位」の欄（#3702） --------------------------------------------------------
 
 
@@ -506,10 +547,15 @@ def _unit_sections(v: run.View, q: Question) -> list[str]:
     stage = v.snap.stage(q.stage)
     if q.gate != DESIGN_GATE or not design_record.applies(v.snap, stage):
         return []
-    done = run.step_progress(v, q.stage).done
-    record = design_record.from_steps(stage, done)
-    report = done["units-check"]
-    warnings = report["warnings"] if isinstance(report.get("warnings"), list) else []
+    progress = run.step_progress(v, q.stage)
+    record = design_record.approval_record(stage, progress)
+    # 手で終えた回答待ちは単位の確かめのステップを流さないので、確かめの警告は無い
+    # 以前のコミットの `units-check` の警告は今回の単位の結果ではないので、載せずに確かめていない旨を明記する
+    if progress.held_finish is not None:
+        warnings = ["手で終えたため、自動の単位の確かめ（units-check）は流していない。警告の有無は未確認"]
+    else:
+        report = progress.done["units-check"] if "units-check" in progress.done else {}
+        warnings = report["warnings"] if isinstance(report.get("warnings"), list) else []
     return [
         "",
         "## レビューの単位",
@@ -532,9 +578,14 @@ def _judged(v: run.View, stage: str, step: str) -> Optional[Mapping[str, Any]]:
     """待っている工程の判定のステップの済んだ記録の出力 `mvv_gate`（無ければ None）。
 
     文脈（`v.context()`）は工程が終わるまで書かれず前の工程の判定が残るので読まない（#3959）。"""
+    return _done_output(v, stage, step, model.MVV_KEY)
+
+
+def _done_output(v: run.View, stage: str, step: str, key: str) -> Optional[Mapping[str, Any]]:
+    """工程 `stage` のステップ `step` の済んだ記録の出力 `key`。記録・出力が無い・辞書でなければ None。"""
     report = run.step_progress(v, stage).done.get(step)
     outputs = report.get("outputs") if isinstance(report, dict) else None
-    held = outputs.get(model.MVV_KEY) if isinstance(outputs, dict) else None
+    held = outputs.get(key) if isinstance(outputs, dict) else None
     return held if isinstance(held, dict) else None
 
 
@@ -766,12 +817,25 @@ def request_id(q: Question) -> str:
     return f"{RELEASE_KIND}-{presented_id(q)}"
 
 
+def closed_as_returned(r: lane.Request) -> bool:
+    """耐久ワークフローの出し直しの回答（`returned`）を受け、レーンが閉じたリクエスト（終わった試行）。"""
+    return r.closed is not None and r.release is not None and r.release.get("result") == plan.RETURNED
+
+
 def plan_request(view: lane.PlanView, ident: str) -> Optional[lane.Request]:
-    return next((r for r in view.requests.values() if r.body.get("kind") == RELEASE_KIND and r.body.get("id") == ident), None)
+    """ID が `ident` のリリースのリクエストのうち、今の試行（記録の順で最後のもの。閉じた `returned` は飛ばす。#5119）。
+
+    `returned` で同じ ID のリクエストを出し直すので、発行・回答の読み・中継の確かめ・変更要求で閉じる対象はどれもここで選ぶ。
+    閉じた `released`・`rejected` は飛ばさない（回答を読む対象のまま）。"""
+    live = [
+        r for r in view.requests.values() if r.body.get("kind") == RELEASE_KIND and r.body.get("id") == ident and not closed_as_returned(r)
+    ]
+    return live[-1] if live else None
 
 
 def release_request_of(conn: Any, q: Question) -> Optional[tuple[str, str, Optional[lane.Request]]]:
-    """スプリントを持つレーンの行の（計画の ID, レーン）と、質問のリリースのリクエスト（無ければ None）。レーンの外なら None。"""
+    """スプリントを持つレーンの行の（計画の ID, レーン）と、質問のリリースのリクエストの今の試行（`plan_request`。無ければ None）。
+    レーンの外なら None。"""
     found = lane.sprint_row(conn, q.machine_id)
     if found is None:
         return None

@@ -6,22 +6,26 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import causes, facts, result
 from ndf.core import merge_approval
 from ndf.progress import definition, invoke, model, stages
 from ndf.progress.run_view import (
+    ACTOR,
     ANSWERED,
     APPROVAL_POSTING,
     FAILED,
     FINISH_HELD,
     FINISHED,
     REJECTING_KEY,
+    RECOVERY_ANSWERED,
+    RECOVERY_APPLIED,
+    RECOVERY_APPLYING,
     REOPENED,
     RETRY_EVENT,
     STARTED,
@@ -61,6 +65,8 @@ class StepProgress:
     """
 
     generation: int = 0
+    # 承認ゲートで受けた変更要求の回数。開き直しでも 0 に戻さない（#5108 の I3）。レビューの起動へ `--gate-rejections` で渡す
+    rejections: int = 0
     retries: int = 0
     done: dict[str, dict[str, Any]] = field(default_factory=dict)
     waiting: Optional[dict[str, Any]] = None
@@ -156,6 +162,9 @@ class StepProgress:
             self.resets[step] = (self.resets[step] if step in self.resets else 0) + 1
             if self.waiting is not None and self.waiting["step"] == step:
                 self.waiting = None
+            if self.held_finish is not None and self.held_finish.get("step") == step:
+                # 手で終えた回答待ちのゲートを未了へ戻したら回答待ちも外す（外さないと次の `next` が同じ分岐を繰り返す）
+                self.held_finish = None
             if isinstance(p.get(stages.REVIEW_AGAIN), dict):
                 self.again.append({"seq": ev.seq, "gate": p.get("gate"), **p[stages.REVIEW_AGAIN]})
         else:
@@ -194,7 +203,7 @@ class StepProgress:
         self.held.add(gate)
 
     def _answered(self, ev: model.Event, p: dict[str, Any]) -> None:
-        """回答。承認ゲートの変更要求なら世代を上げて初めから流し直し、ほかは数え始めの後の回答だけを残す。
+        """回答。承認ゲートの変更要求なら世代と変更要求の回数を上げて初めから流し直し、ほかは数え始めの後の回答だけを残す。
 
         待っていない工程への回答（`late`）は世代を上げず、待ちへの回答にも使わない。前の読んでいない回答も読まない。
         承認でなければ、済んだ承認ゲートを無効にする（承認は `approval_decide` が事象から読む）。"""
@@ -205,6 +214,7 @@ class StepProgress:
             return
         if p["answer"] == REQUEST_CHANGES and p["kind"] == invoke.LISTEN:
             self.generation += 1
+            self.rejections += 1
             self.done, self.waiting, self.answer, self.anchor = {}, None, None, ev.seq
             self.held, self.again, self.held_finish, self.hand_judged = set(), [], None, None
             self.notes = p["notes"]
@@ -295,6 +305,12 @@ class Move:
     candidates: tuple[stages.StageDef, ...] = ()  # START の候補の工程（定義の並びの順。`run_view.choose_phase`）
 
 
+def step_location(step: str, prog: StepProgress) -> str:
+    """ステップのプランの実行の保存先の名前。変更要求（世代）と未了に戻した記録（#4446）で新しい保存先にする（打ち直しは同じ保存先の新しい回）。"""
+    reset = prog.resets[step] if step in prog.resets else 0
+    return f"{step}-g{prog.generation}" + (f"-r{reset}" if reset else "")
+
+
 def stage_output(s: stages.StageDef, prog: StepProgress) -> tuple[dict[str, Any], dict[str, Any]]:
     """工程の出力（ステップの結果の並び・要約・定義したキーの出力）と、ステップが出した出力のすべて。"""
     reports = [prog.done[st.id] for st in s.steps]
@@ -358,3 +374,52 @@ def notes_text(value: str, path: Optional[Path]) -> Optional[str]:
     if not text.strip():
         raise model.Refused(f"指摘ファイル {path} が空")
     return text
+
+
+class Recovery(NamedTuple):
+    """1 つの停止（失敗の事象の番号）への続け方の記録（`ndf progress recover`。#5120）。どれも事象の payload で、無ければ None。
+
+    `answered` は回答（選択肢・値・戻す工程・回答の文・回答者・経路・回答の ID）、`applying` は設定の置き換えの前（パス・前と後の値）、
+    `applied` は置き換えの後（パス・前と後の値・この操作が書いたと確定したか。再開で確かめた値 `observed`）である。"""
+
+    answered: Optional[dict[str, Any]] = None
+    applying: Optional[dict[str, Any]] = None
+    applied: Optional[dict[str, Any]] = None
+
+
+# 続け方の記録の事象の種類 → `Recovery` の欄
+# 続け方の記録の事象の種類。`Recovery` の欄は種類から接頭辞 `recovery_` を除いた名前
+_RECOVERY_KINDS = (RECOVERY_ANSWERED, RECOVERY_APPLYING, RECOVERY_APPLIED)
+
+
+def recovery_records(events: Iterable[model.Event], stop: int) -> Recovery:
+    """停止 `stop` への続け方の記録。3 つの事象はどれも工程の進みを変えないので、`StepProgress` へは畳み込まない。
+
+    同じ種類が 2 回あれば先の記録を使う（`recover` は済んだ処理を書き直さない）。"""
+    found: dict[str, dict[str, Any]] = {}
+    for ev in events:
+        kind = ev.draft.kind
+        name = kind.removeprefix("recovery_") if kind in _RECOVERY_KINDS else None
+        p = event_payload(ev) if name is not None else {}
+        if name is not None and name not in found and p.get("stop") == stop:
+            found[name] = p
+    return Recovery(**found)
+
+
+def step_event(v: View, stage: str, payload: dict[str, Any]) -> model.EventDraft:
+    """工程 `stage` のステップ記録の事象の下書き。"""
+    return model.EventDraft(STEP_EVENT, ACTOR, stage, payload=payload, rev=v.rev)
+
+
+def review_again_drafts(v: View, s: stages.StageDef, gate: Optional[str], report: Mapping[str, Any]) -> list[model.EventDraft]:
+    """`outputs.review_again` を受けて、設計のレビューから承認ゲート `gate` の前までのステップを未了に戻す事象（#4446）。
+    最初の事象が戻したことと `review_again` のコミットを持ち、工程の記録に残る（`folding.reading_args` が読む）。"""
+    again = stages.review_again_of(report)
+    if again is None:
+        return []
+    gen, why = step_progress(v, s.name).generation, f"読み手役の直しで文書を push した（{again['commit']}）ので、設計のレビューから流し直す"
+    drafts = [
+        {"step": i, "status": stages.RESET, "report": None, "generation": gen, "reason": why} for i in stages.review_again_steps(s, gate)
+    ]
+    drafts[0].update({stages.REVIEW_AGAIN: again, "gate": gate})
+    return [step_event(v, s.name, p) for p in drafts]

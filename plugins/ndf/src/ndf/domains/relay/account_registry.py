@@ -1,7 +1,7 @@
 """アカウントの登録の保存先の読み書き（`ndf relay account` の list・capacity・remove と、登録・従量の接続の基盤。#3569）。
 
 保存先は旧いプラグインと同じ（`NDF_ACCOUNTS_DIR` → `<共有の設定ディレクトリ>/ndf/accounts`）で、形も同じに読み書きする。
-旧い `relay.py account` と新しい `ndf relay account` が同じ登録を使い、同じ排他（`<保存先>/.locks/<名前>.lock`）で互いに待つ。
+旧い NDF の中継の複製の `account` と新しい `ndf relay account` が同じ登録を使い、同じ排他（`<保存先>/.locks/<名前>.lock`）で互いに待つ。
 
 - `<名前>/account.json`（0600）: `name`・`email`・`registered_at`・`needs_relogin`・`limit`・任意の `org_id`・`org_name`・`capacity`
 - `metered.json`（0600）: 保存した従量の接続の設定（`version`・`provider`・`env`・`details`・`verified_at`）
@@ -22,7 +22,7 @@ import shutil
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, Optional, Union
 
 import psutil
 from filelock import FileLock, Timeout
@@ -119,11 +119,23 @@ class Identity(NamedTuple):
     org_name: str
 
 
+def same_person(acc: Account, who: Identity) -> bool:
+    """登録と本人が同じメールアドレス（大文字小文字を区別しない）と組織か。どちらかの組織が分からなければ同じとみなす
+    （登録の重複・登録し直しの本人・スロットの設定の引き継ぎが同じ規則を使う）。"""
+    if acc.email.lower() != who.email.lower():
+        return False
+    return not acc.org_id or not who.org_id or acc.org_id == who.org_id
+
+
 class MeteredDecl(NamedTuple):
     provider: str
     env: dict[str, str]
     details: dict[str, str]
     verified_at: str
+
+
+# 取得の記録と一覧の行で、使用率を取った時刻を持つキー（#5215）
+FETCHED_AT = "fetched_at"
 
 
 def iso_utc(at: float) -> str:
@@ -145,7 +157,7 @@ def store_dir(environ: Mapping[str, str]) -> Path:
     """旧い保存先。`NDF_ACCOUNTS_DIR` → `<共有の設定ディレクトリ>/ndf/accounts`。
 
     `ndf` は旧い NDF のプラグイン名（入れ替えの後の名前 `identity.FINAL_NAME` と同じ。docs/specifications/ndf-rebuild.md の決定 73）で、今の
-    プラグイン名（`plugin.json` の `name`）から求めない。旧い `relay.py account` と登録・API キー・排他を共有するためである。
+    プラグイン名（`plugin.json` の `name`）から求めない。旧い NDF の中継の複製の `account` と登録・API キー・排他を共有するためである。
     """
     forced = environ.get("NDF_ACCOUNTS_DIR")
     if forced:
@@ -171,6 +183,21 @@ def metered_kind(env: Mapping[str, str]) -> Optional[str]:
 
 def account_dir(store: Path, name: str) -> Path:
     return store / name
+
+
+def pending_dir(store: Path, name: str) -> Path:
+    """登録の途中の状態を置くディレクトリ（`<保存先>/.pending-<名前>`）。"""
+    return store / f".pending-{name}"
+
+
+def child_config_dir(store: Path, name: str, pending: bool = False) -> Path:
+    """子の claude へ渡す設定ディレクトリ。本登録は `abspath(store)/<名前>`、登録の途中は `abspath(store)/.pending-<名前>/config`。
+
+    Keychain の項目の名前はこの文字列から組むので、子へ渡す側と NDF が項目を引く側はどれもここで求める（I17）。symlink を解かない。
+    途中のディレクトリの下の名前 `config` は最上位の定数に持たない（const-fact が別の表の id と数える）。"""
+    if pending:
+        return Path(os.path.abspath(pending_dir(store, name))) / "config"
+    return Path(os.path.abspath(account_dir(store, name)))
 
 
 def valid_name(name: str) -> bool:
@@ -239,7 +266,7 @@ def locked(store: Path, name: str, wait: Optional[float] = None) -> Iterator[Non
         lock.acquire(timeout=timeout)
     except Timeout:
         raise AccountLockTimeout(
-            f"{d / name}.lock の排他を {timeout:g} 秒で取れない（旧い relay.py か別のセッションが書いている）"
+            f"{d / name}.lock の排他を {timeout:g} 秒で取れない（旧い NDF の中継か別のセッションが書いている）"
         ) from None
     try:
         yield
@@ -283,24 +310,42 @@ def _alive(who: Any) -> bool:
     return _seen(who) is not False
 
 
-def live_leases(store: Path, name: str) -> list[dict[str, Any]]:
-    """生きている使用の届け（`owner` か `child` が開始時刻も同じで生きているか、確かめられない）。残骸と読めない届けは消して進む。
+def _scan_leases(store: Path, name: str) -> Iterator[tuple[Path, Optional[dict[str, Any]]]]:
+    """使用の届けを 1 件ずつ読み、(パス, 生きていればその中身・残骸か読めなければ None) を流す。消さない。
 
-    消すのは、どちらも消えた・pid が使い回されたと確かめられた届けだけ。呼ぶ側が登録の排他（`locked(store, name)`）を持つ。"""
+    生きているとは、`owner` か `child` が開始時刻も同じで生きているか、確かめられないこと。置き換えで書く届けが読めなければ
+    残骸とする。読み方と生きているかの判定はここだけに置き、全件を集めるか 1 件で打ち切るかは呼ぶ側が選ぶ。
+    """
     d = lease_dir(store, name)
     if not d.is_dir():
-        return []
-    out = []
+        return
     for p in sorted(d.glob("*.json")):
         try:
             row = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            row = None  # 置き換えで書く届けが読めなければ残骸として消す
-        if isinstance(row, dict) and (_alive(row.get("owner")) or _alive(row.get("child"))):
+        except (OSError, ValueError):  # 読めない届けは残骸とする（消すかは呼ぶ側が決める）
+            row = None
+        alive = isinstance(row, dict) and (_alive(row.get("owner")) or _alive(row.get("child")))
+        yield p, row if alive else None
+
+
+def live_leases(store: Path, name: str) -> list[dict[str, Any]]:
+    """生きている使用の届け（`_scan_leases`）。残骸と読めない届けは消して進む。
+
+    消すのは、どちらも消えた・pid が使い回されたと確かめられた届けだけ。呼ぶ側が登録の排他（`locked(store, name)`）を持つ。"""
+    out = []
+    for p, row in _scan_leases(store, name):
+        if row is not None:
             out.append(row)
         else:
             p.unlink(missing_ok=True)
     return out
+
+
+def any_live_lease(store: Path, name: str) -> bool:
+    """生きている使用の届けが 1 件でもあるか（`_scan_leases`）。最初の 1 件で打ち切り、残骸を消さない（消すのは `live_leases`）。
+
+    起動の前の用意が 0.1 秒おきに待つかを決めるのに使う。呼ぶ側が登録の排他を持つ。"""
+    return any(row is not None for _, row in _scan_leases(store, name))
 
 
 def refuse_in_use(store: Path, name: str) -> None:
@@ -459,6 +504,25 @@ class Removal(NamedTuple):
     leftovers: bool  # 前の削除の残りだけを消した（今の登録には触れていない）
     kept: bool  # 残りを消した後も、同じ名前の今の登録が残っている（残りの後に登録し直された）
     logged_out: Optional[bool] = None  # 今の登録を外したときのログアウトの成否（残りだけを消したときは None）
+    blocked: Optional[tuple[str, str]] = None  # 対象の確かめか項目の削除で止まった (原因の種類, 文)。登録は外していない
+    item_left: Optional[str] = None  # 登録は外したが、NDF が作ったと確かめられない項目を消さずに残した知らせ（macOS）
+
+
+class Purged(NamedTuple):
+    """本登録の項目の削除（`ItemOps.purge`）の結果。"""
+
+    blocked: Optional[tuple[str, str]] = None  # 失敗した (原因の種類, 文)。登録を外さずに止まる
+    left: Optional[str] = None  # NDF が作ったと確かめられず消さずに残した項目の知らせ。登録は外し、利用者へ知らせる
+
+
+class ItemOps(NamedTuple):
+    """本登録の項目（macOS）の削除に使う 2 つの操作。
+
+    `guard` は対象の確かめ（I1。`security` を打たない）で、拒めば (原因の種類, 文)、通れば None。
+    `purge` は今の登録の確定が付けた識別子を持つ項目だけを消す操作で、結果は `Purged`。"""
+
+    guard: Callable[[], Optional[tuple[str, str]]]
+    purge: Callable[[], Purged]
 
 
 def remove_account(
@@ -467,6 +531,7 @@ def remove_account(
     release: Callable[[], bool],
     settle: Optional[Callable[[str], None]] = None,
     seen: Optional[bool] = None,
+    item: Optional[ItemOps] = None,
 ) -> Removal:
     """`account remove <名前>` の本体。すべてを登録（`register`）と同じ排他の中で行う。
 
@@ -479,6 +544,13 @@ def remove_account(
     （残りの後始末として打ち直した呼び出しが、残りの後に登録し直された今の登録を外さない）。
     呼び出し元がこの前にほかの排他（使用率の取得の排他）を待つときは、それを待つ前に見た `removing` を `seen` へ渡す。
     省けばここで見る。
+
+    `item`（macOS。本登録の項目）を渡すと、2 の分岐で `release` を呼ばない。`release` が打つ `claude auth logout` はサービス名
+    だけで項目を消し、同じサービス名でアカウント名の違う項目まで消しうるためである。資格情報の削除は `purge` に任せ、設定
+    ディレクトリは登録を外す手順（`_unregister`）が片付ける。`purge` はサービス名と今の登録の世代（識別子）で選んだ項目を直接
+    消し（`security` の 1 回の起動）、識別子の項目が無ければ何も消さない。`guard`（対象の確かめ）が拒むか、`purge` が
+    `Purged.blocked` を返せば、登録を外さずに `Removal.blocked` で返す。それ以外は登録を外す。識別子を持たない項目が主キーに
+    残っていれば（`Purged.left`）、消さずに `Removal.item_left` で知らせる。
 
     登録も残りも無ければ `NotRegistered`、消え残れば `OSError`（打ち直すと 1 から）。
     """
@@ -493,9 +565,16 @@ def remove_account(
             raise NotRegistered(f"登録されていない: {name}")
         refuse_in_use(store, name)
         _refuse_shared_dir(store, name)
-        out = release()
+        if item is None:
+            out = release()
+            _unregister(store, name, settle)
+            return Removal(leftovers=False, kept=False, logged_out=out)
+        blocked = item.guard()
+        purged = Purged(blocked=blocked) if blocked else item.purge()
+        if purged.blocked:
+            return Removal(leftovers=False, kept=False, blocked=purged.blocked)
         _unregister(store, name, settle)
-        return Removal(leftovers=False, kept=False, logged_out=out)
+        return Removal(leftovers=False, kept=False, item_left=purged.left)
 
 
 def _refuse_shared_dir(store: Path, name: str) -> None:
@@ -623,6 +702,23 @@ def parse_declared(raw: str) -> dict[str, str]:
     return out
 
 
+def choose_metered(store: Path, environ: Mapping[str, str]) -> Union[tuple[dict[str, str], bool], str, None]:
+    """従量の接続の設定 (変数の組, 保存した設定か)。無ければ None、使えなければ値を含まない理由の符号。
+
+    環境変数の設定は `parse_declared` の検証（符号は `DeclError.code`）、保存した設定は `load_metered` の検証で、壊れていれば
+    `broken`。子の起動（`account_choice.metered_decl`）と資格情報の保存先の確かめ（`account_files`）が同じ順に選ぶ。"""
+    raw = declared_env(environ)
+    if raw is None:
+        decl, broken = load_metered(store)
+        if broken is not None:
+            return "broken"
+        return (dict(decl.env), True) if decl is not None else None
+    try:
+        return parse_declared(raw), False
+    except DeclError as exc:
+        return exc.code
+
+
 def fallback_env(store: Path, environ: Mapping[str, str]) -> dict[str, str]:
     """従量の接続の設定（子へ足す変数の組）。環境変数 `NDF_SUPERVISE_CLAUDE_FALLBACK` があればそれだけ、無ければ保存した設定。"""
     raw = declared_env(environ)
@@ -732,22 +828,29 @@ def _usage_by_name(usages: list[Any]) -> dict[str, Any]:
     return {u.name: u for u in usages}
 
 
-def _state(acc: Account, usage: Any) -> str:
-    if acc.needs_relogin:
-        return "再登録が要る"
+RELOGIN_STATE = "再登録が要る"  # 一覧の状態の値。登録し直すほかに直らない（`needs_relogin`）
+
+
+def _state(acc: Account, fresh: Any, usage: Any) -> str:
+    """行の状態。取得の前に読んだ登録の記録（`needs_relogin`）か、取得の途中で分かった再ログイン（`Fresh.relogin`）が先。取れなかった行は理由の符号つき。"""
+    if acc.needs_relogin or (fresh is not None and fresh.relogin):
+        return RELOGIN_STATE
+    if fresh is not None and fresh.error is not None:
+        return f"使用率を取れなかった（{fresh.error}）"
     if usage is None:
         return "残量不明"
     return "上限" if usage.limited else "使える"
 
 
-# 一覧の使用率の引き方（登録済みアカウントの名前 → 今の世代を受け、`Usage` の並びを返す）
-UsagesOf = Callable[[Mapping[str, str]], list[Any]]
+# 一覧の使用率の引き方（登録済みアカウントの名前 → 今の世代を受け、取れた `Usage` の並びと名前ごとの `Fresh` を返す）
+UsagesOf = Callable[[Mapping[str, str]], tuple[list[Any], Mapping[str, Any]]]
 
 
 def _oauth_rows(store: Path, pinned: Optional[str], usages: UsagesOf) -> tuple[list[dict[str, Any]], list[str]]:
     """OAuth で登録したアカウントの行と、壊れた登録の警告。
 
-    `account.json` は 1 回だけ読み、その世代で `usages` を引く（行の本人と使用率の世代が食い違わない）。
+    `account.json` は 1 回だけ読み、その世代で `usages` を引く（行の本人と使用率の世代が食い違わない）。行には値を取った時刻
+    （`fetched_at`）と取れなかった理由（`error`）を足し、取れなかった行の数値は `null` にする（古い値を今の値として出さない）。
     """
     loaded: list[tuple[str, Optional[Account]]] = []
     warnings: list[str] = []
@@ -760,13 +863,15 @@ def _oauth_rows(store: Path, pinned: Optional[str], usages: UsagesOf) -> tuple[l
             continue
         if acc is not None:
             loaded.append((n, acc))
-    by_name = _usage_by_name(usages({n: acc.generation for n, acc in loaded if acc is not None}))
+    got, fresh = usages({n: acc.generation for n, acc in loaded if acc is not None})
+    by_name = _usage_by_name(got)
     rows: list[dict[str, Any]] = []
     for n, acc in loaded:
         if acc is None:
             rows.append({"name": n, "kind": "oauth", "state": "broken"})
             continue
-        u = by_name.get(n)
+        f = fresh.get(n)
+        u = by_name.get(n) if f is None or f.fetched_at is not None else None
         rows.append(
             {
                 "name": n,
@@ -774,11 +879,12 @@ def _oauth_rows(store: Path, pinned: Optional[str], usages: UsagesOf) -> tuple[l
                 "email": acc.email,
                 "org_name": acc.org_name or None,  # noqa: NDF501 ファイル: 組織の無い登録は null で並べる
                 "pinned": n == pinned,
+                **(f.cells() if f is not None else {}),  # 値を取った時刻と取れなかった理由（結果の無い名前には足さない）
                 "percent": u.percent if u else None,
                 "five_hour": u.five if u else None,
                 "seven_day": u.seven if u else None,
                 "capacity_declared": capacity_view(acc.declared),
-                "state": _state(acc, u),
+                "state": _state(acc, f, u),
             }
         )
     return rows, warnings
@@ -812,7 +918,7 @@ def _api_key_rows(store: Path) -> tuple[list[dict[str, Any]], list[str]]:
 def list_rows(store: Path, environ: Mapping[str, str], pinned: Optional[str], usages: UsagesOf) -> tuple[list[dict[str, Any]], list[str]]:
     """登録したアカウント・従量の接続・API キーを 1 件ずつ並べる（キーの値とトークンを含まない）。壊れた登録は警告へ。
 
-    `usages` は、読めた登録の名前と世代を受けて使用率の行を返す呼び出し（壊れた登録は渡さない）。
+    `usages` は、読めた登録の名前と世代を受けて、取れた使用率の行と名前ごとの取得の結果を返す呼び出し（壊れた登録は渡さない）。
     """
     oauth, oauth_warnings = _oauth_rows(store, pinned, usages)
     metered = _metered_rows(store, environ)
@@ -879,7 +985,8 @@ def _monthly_cell(row: dict[str, Any]) -> Optional[str]:
     return f"{row['monthly_usd']:g} ドル" if row.get("monthly_usd") is not None else None
 
 
-# 端末で読む一覧（`list_rows` の行）の表の列（`result.emit` の columns。名前の前の `*` は指定のアカウント。識別は email・従量の接続先・API キーの組織の順に引く）
+# 端末で読む一覧（`list_rows` の行）の表の列（`result.emit` の columns。名前の前の `*` は指定のアカウント。識別は email・従量の接続先・API キーの組織の順に引く）。
+# 取得時刻と取れなかった理由も載せる（「再登録が要る」の行は状態の列に理由が入らないため。#5215）
 LIST_COLUMNS = (
     ("名前", lambda r: ("* " if r.get("pinned") else "  ") + str(r["name"])),
     ("種類", "kind"),
@@ -888,4 +995,6 @@ LIST_COLUMNS = (
     ("7d", _percent_cell("seven_day")),
     ("月の額", _monthly_cell),
     ("状態", "state"),
+    ("取得時刻", FETCHED_AT),
+    ("取れなかった理由", "error"),
 )

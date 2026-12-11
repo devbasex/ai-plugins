@@ -43,21 +43,37 @@ fi
 { read -r name; read -r version; } <<<"$meta"
 cache_home="${XDG_CACHE_HOME:-$HOME/.cache}/$name"
 
-# 依存の欠けを結果 JSON 1 行で出して止まる（Python の ndf を起動できないので、標準ライブラリだけで読める start.py の
-# emit_deps_missing で組む）。終了コードは終了コードの表の deps_missing の行から引き、python3 の終了コードをそのまま返す
-stop_deps_missing() {
-  local code=0
+# start.py の関数を呼んで結果 JSON 1 行を出し、python3 の終了コードをそのまま返して止まる（Python の ndf を起動できないので、
+# 標準ライブラリだけで読める start.py で組む）。$1 は start の呼び出し式（sys.argv[2] 以降が残りの引数）
+stop_with_start() {
+  local call="$1" code=0
+  shift
   # -I: 呼び出し元のディレクトリ・PYTHONPATH・利用者の site を import の探索先に入れない（利用先の csv.py・json.py を読まない）。
   # 結果 JSON は標準ライブラリだけで組むので、探索先にはプラグインの bin だけを足す
-  python3 -I -c '
-import sys
+  python3 -I -c "
+import os, sys
 sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 import start
-sys.exit(start.emit_deps_missing(sys.argv[2]))
-' "$root/bin" "$1" || code=$?
+sys.exit(start.$call)
+" "$root/bin" "$@" || code=$?
   exit "$code"
 }
+
+# 依存の欠けを結果 JSON 1 行で出して止まる（start.py の emit_deps_missing で組む）。終了コードは終了コードの表の deps_missing の行から引く
+stop_deps_missing() {
+  stop_with_start 'emit_deps_missing(sys.argv[2])' "$1"
+}
+
+# 作業ディレクトリの欠けを結果 JSON 1 行で出して止まる（#5331 の決定 5）。表示（PWD かどうか）と文は start.py がランチャーと同じ cli/src/ndf_cli/cwd_missing.py で決める
+stop_cwd_missing() {
+  stop_with_start 'emit_cwd_missing(os.environ)'
+}
+
+# 作業ディレクトリが読めなければ（消えた・権限が無い）、uv を探す前に止まる。依存の同期の失敗をネットワークの問題と取り違えない
+if ! pwd -P >/dev/null 2>&1; then
+  stop_cwd_missing
+fi
 
 uv_bin="$(command -v uv || true)"
 if [ -z "$uv_bin" ]; then
@@ -88,6 +104,8 @@ if got != want:
   fi
 fi
 
+# 使った uv のパス。`ndf self install` が同じ uv で入れる（PATH に uv が無く、ここで入れた uv の場合も同じ）
+export NDF_UV_BIN="$uv_bin"
 export NDF_CALLER_PLUGIN_ROOT="${CLAUDE_PLUGIN_ROOT:-}"
 for held in UV_PROJECT_ENVIRONMENT VIRTUAL_ENV UV_RUN_RECURSION_DEPTH PATH PYTHONPATH UV_ISOLATED; do
   if [ -n "${!held+set}" ]; then export "NDF_CALLER_$held=${!held}"; else unset "NDF_CALLER_$held"; fi

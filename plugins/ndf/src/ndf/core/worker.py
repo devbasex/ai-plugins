@@ -6,6 +6,8 @@ worker（`claude -p` の full の起動）へ渡す規則文を組み、作業�
   保存先（`pr_body_draft`。#1742）、GitHub の closing keywords を書いてよい範囲（#2005・#3129）を持つ
 - 作業種別に手順の Skill があれば（`PAUSE_SKILLS`）、SKILL.md の本文を規則文へ載せて届ける。読めなければ worker を
   起動しない（#1958）
+- copy-dup の関数の指摘を改名で通さない指示は、worker の定義 `agents/worker.md` の目印の間を起動のたびに読んで規則文へ足す
+  （`copy_dup_rule`。文のSSOTは定義の 1 か所。#5233）
 - 書き手の付いた本文（Issue・PR・コメント）は、write 以上の権限を持つ書き手と確かめた本文だけをそのまま渡し、
   ほかは信用されない入力として囲って渡す。信用の区分の無い本文は信用されない側に倒す（#3364 の 3364-1）
 - 結果ファイルを書かずに応答を終えた worker は、同じ会話を `RESUMES` 回まで再起動する（`delegate`。#1734）
@@ -19,7 +21,7 @@ worker（`claude -p` の full の起動）へ渡す規則文を組み、作業�
   全体テストを止める（#3112）
 - モデルと effort は会話の最初に選び、再開でも同じ引数と環境で起動する。拒まれたら基準の組と新しい会話で 1 回だけ起動し直し、
   子ごとに値と終わり方を使用量ログの行にし、結果の `metrics.launch` に値と実際のモデルを載せる（`worker_choice`。#2944）
-- push の前に、コミットの件名と本文の closing keywords を照らし、当たれば push させない（`closing_commits`。#3129）
+- push の前に、コミットの件名と本文の closing keywords を照らし、当たれば push させない（`worker_closing`。#3129）
 - conductor がプランを書き換えるときは、前の中身をバックアップ、差分と理由をプランの進捗記録へ残す（`edit_plan`。#3111）
 - 進捗ログの注意は `state` の値だけで決め、本文の語（「止まった」など）では決めない（`needs_attention`。#1984）
 
@@ -39,8 +41,9 @@ ndf worker write --path <ファイル>
     Write・Edit の Tool の代わり（#4590）
 ndf worker collect --report <保存先>
     完了マーカーを確かめ、報告の最後の「## 作業の報告」から末尾までを metrics.report に返す
-ndf worker closing-check --base <参照> [--cwd <作業場所>]
-    `<参照>..HEAD` のコミットに closing keywords があれば refused で止める（push の前に打つ）
+ndf worker closing-check --base <参照> [--cwd <作業場所>] [--ticket <番号>]... [--title <題>] [--body-file <本文>]
+    `<参照>..HEAD` のコミットに closing keywords があれば refused で止める（push の前に打つ）。--ticket の番号を
+    `#<番号>` だけの形で書いたコミットと PR の題・本文も止める。Redmine のリポジトリでは --ticket が必須（#5418）
 ndf worker plan-edit <plan.json> --new <新しい中身> --reason <理由> [--state-dir <保存先>]
     プランを書き換え、バックアップ・差分・理由を残す
 ndf worker plan-edits <plan.json>... [--state-dir <保存先>]
@@ -69,17 +72,17 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
-from typing import Any, NamedTuple, Optional
+from typing import Any, Optional
 
 from ndf import cli, identity
-from ndf.adapters import claude, claude_choice, git, github_pulls, launch_settings, run_log
+from ndf.adapters import claude, claude_choice, launch_settings, run_log
 from ndf.contracts import causes, exit_codes, facts, limits, result, worker_kinds, worker_paths, writing
 from ndf.contracts.exit_codes import OK
-from ndf.core import durable_locks, worker_append, worker_choice, worker_write
+from ndf.core import durable_locks, worker_append, worker_choice, worker_closing, worker_write
 from ndf.core.plan import model, runner
 from ndf.core.plan.records import PROGRESS_FILE
 from ndf.core.worker_guard import WorkerError, check_held
-from ndf.core.worker_outcome import FreshResult, Uncleared, checked_outcome, require_outputs
+from ndf.core.worker_outcome import FreshResult, Uncleared, checked_outcome, optional_outputs, require_outputs
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +103,10 @@ PAUSE_SKILLS: dict[str, tuple[str, ...]] = {"fix": ("fix",), "sweep": ("fix",)}
 WRITING_SKILL = "document-style"
 SKILLS_DIR = "skills"
 SKILL_FILE = "SKILL.md"
+# copy-dup の関数の指摘の直し方の指示を持つ worker の定義（プラグインの根から）と、その文を囲む目印の 2 行（#5233 の決定 7）
+AGENT_FILE = Path("agents") / "worker.md"
+COPY_DUP_BEGIN = "<!-- ndf-copy-dup-worker-begin -->"
+COPY_DUP_END = "<!-- ndf-copy-dup-worker-end -->"
 # 書き手の付いた本文の JSON が持つ文字列のキー（`Source` の並びの順）
 SOURCE_KEYS = ("label", "author", "association", "body")
 # プランの書き換えの記録の種類（進捗記録の event）
@@ -111,10 +118,6 @@ TMP_SUFFIX = ".tmp"
 # 進捗ログで、conductor の注意が要る state
 ATTENTION_STATES = ("failing", "stopped", "gate")
 
-# GitHub の closing keywords（SSOT は `ndf.contracts.closing.CLOSING`。リリース記録の読み取りも同じ形で課題を集める）
-CLOSING = github_pulls.CLOSING
-# `git log` の 1 件の区切り（件名と本文に出ない文字）
-_RECORD_SEP, _FIELD_SEP = "\x1e", "\x1f"
 
 WORK_RULES = (
     "## worker の規則",
@@ -122,7 +125,7 @@ WORK_RULES = (
     "- 作業の中で全体テストを打たない。範囲テストまでで終え、全体テストはプランの後段のステップに任せる",
     "- 応答を終える前に、指示された結果ファイルを書く。書かずに終えると同じ会話で再起動される",
     "- コミットの件名と本文に GitHub の closing keywords（close・closes・closed・fix・fixes・fixed・resolve・resolves・"
-    "resolved の後ろに `#番号` か課題の URL。`Fix: #12` のように `:` を挟んでも、`Fix:#12` のように空白が無くても閉じる）を書かない。課題は `件名 （#12）` の参照の形で指す",
+    "resolved の後ろに `#番号` か課題の URL。`Fix: #12` のように `:` を挟んでも、`Fix:#12` のように空白が無くても閉じる）を書かない。課題は `件名 （{ref_prefix}#12）` の参照の形で指す",
     "- closing keywords を書いてよいのは、工程が PR 本文に置く「閉じる課題」のセクションだけである。それ以外の文書・コメント・コミットには書かない",
     "- PR 本文の下書きを書くときは、本文をヒアドキュメントで `ndf worker draft --state-dir {state_dir}` へ渡して {pr_body_draft} に置く"
     "（`Write`・`Edit` の Tool とリダイレクトで書かない）。PR を作るステップがこの下書きを本文へ載せる",
@@ -234,6 +237,21 @@ def skills_section(kind: str, skills_dir: Path) -> str:
     return "\n\n".join(parts)
 
 
+def copy_dup_rule(skills_dir: Path) -> str:
+    """worker の定義（`skills_dir` の親の `agents/worker.md`）の目印の 2 行の間の文。文のSSOTは定義の 1 か所だけに置き、ここは
+    持たない（#5233 の決定 7）。読めないか目印が 1 組でなければ `WorkerError`（precondition。指示の欠けた worker を起動しない）。"""
+    path = skills_dir.parent / AGENT_FILE
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:  # ファイル: リリースの欠けは worker を起動せずに止める
+        raise WorkerError("precondition", f"worker の定義 {path} を読めない: {exc.strerror or exc}") from None
+    begins = [n for n, line in enumerate(lines) if line.strip() == COPY_DUP_BEGIN]
+    ends = [n for n, line in enumerate(lines) if line.strip() == COPY_DUP_END]
+    if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
+        raise WorkerError("precondition", f"worker の定義 {path} の目印 {COPY_DUP_BEGIN}・{COPY_DUP_END} が 1 組でない")
+    return "\n".join(lines[begins[0] + 1 : ends[0]])
+
+
 def writing_section(kind: str) -> str:
     """文書の基準のセクション。文書を書かない作業種別は空。基準が壊れていれば `WorkerError`（precondition）。"""
     row = worker_kinds.work_kinds().get(kind, {})  # noqa: NDF502 利用者の入力: 定義に無い作業種別（sweep など）は文書を書かない
@@ -246,9 +264,14 @@ def writing_section(kind: str) -> str:
         raise WorkerError("precondition", str(exc)) from None
 
 
-def system_prompt(kind: str, state_dir: Path, skills_dir: Path, sources: Sequence[Source] = ()) -> str:
-    """worker へ渡す規則文（規則・手順書・書き手の付いた本文）。"""
-    rules = "\n".join(WORK_RULES).format(pr_body_draft=pr_body_draft(state_dir), state_dir=shlex.quote(str(state_dir)))
+def system_prompt(kind: str, state_dir: Path, skills_dir: Path, sources: Sequence[Source] = (), ref_prefix: str = "") -> str:
+    """worker へ渡す規則文（規則・手順書・書き手の付いた本文）。
+
+    `ref_prefix` はコミットで Issue を指す参照の接頭辞（`redmine` なら `件名 （redmine#12）` と指示する。#5418）。"""
+    rules = "\n".join(WORK_RULES).format(
+        pr_body_draft=pr_body_draft(state_dir), state_dir=shlex.quote(str(state_dir)), ref_prefix=ref_prefix
+    )
+    rules += "\n" + copy_dup_rule(skills_dir)
     procedure = "\n".join(KIND_RULES.get(kind, ()))  # noqa: NDF502 利用者の入力: 手順を足さない作業種別は空
     parts = [rules, procedure, skills_section(kind, skills_dir), writing_section(kind)]
     if sources:
@@ -451,37 +474,6 @@ def _resume_until_written(
         prompt, timeout, resumes, bound = (RECORD_PROMPT if written else RESUME_PROMPT), handoff.timeout, resumes + 1, None
     out.cause = "work_stopped"
     out.detail = _stopped_detail(handoff, wd)
-
-
-# --- closing keywords ------------------------------------------------------------------------
-
-
-class ClosingHit(NamedTuple):
-    """closing keywords を持つコミット。`words` は当たった語（`Fix: #12` など）。"""
-
-    sha: str
-    subject: str
-    words: tuple[str, ...]
-
-
-def closing_words(text: str) -> tuple[str, ...]:
-    """文の中の closing keywords（語と番号）。"""
-    return tuple(m.group(0) for m in CLOSING.finditer(text))
-
-
-def closing_commits(repo: git.Git, base: str) -> list[ClosingHit]:
-    """`base..HEAD` のコミットのうち、件名か本文に closing keywords を持つもの。git の失敗は `git.GitError`。"""
-    text = repo.run("log", f"--format=%H{_FIELD_SEP}%s{_FIELD_SEP}%b{_RECORD_SEP}", f"{base}..HEAD")
-    hits = []
-    for record in text.split(_RECORD_SEP):
-        fields = record.strip("\n").split(_FIELD_SEP)
-        if len(fields) != 3:
-            continue
-        sha, subject, body = fields
-        words = closing_words(f"{subject}\n{body}")
-        if words:
-            hits.append(ClosingHit(sha, subject, words))
-    return hits
 
 
 # --- プランの書き換え -------------------------------------------------------------------------
@@ -711,7 +703,9 @@ def _cmd_run(a: argparse.Namespace) -> int:
             owned=a.result_dir_id is not None,
             **worker_choice.choice_inputs(a.kind, a.unit, a.mode),
         )
-        done, report = _deliver(handoff, system_prompt(handoff.kind, handoff.state_dir, root / SKILLS_DIR, handoff.sources), root, wd)
+        prefix = worker_closing.ref_prefix_of(handoff.cwd)
+        prompt_text = system_prompt(handoff.kind, handoff.state_dir, root / SKILLS_DIR, handoff.sources, prefix)
+        done, report = _deliver(handoff, prompt_text, root, wd)
     metrics: dict[str, Any] = {"attempts": done.attempts, **({"launch": done.launch} if done.launch else {})}
     if handoff.kind in RECORD_KINDS and done.cause is None:
         metrics[SEARCH_RECORD] = search_record(report)
@@ -720,32 +714,12 @@ def _cmd_run(a: argparse.Namespace) -> int:
     if done.cause is not None:
         out = result.stopped(TOOL, done.cause, done.detail, items=items, metrics=metrics)
     else:
-        checked = require_outputs(report, a.require_output, version_number=a.require_version_number)
+        optional = optional_outputs(handoff.kind)
+        checked = require_outputs(report, a.require_output, version_number=a.require_version_number, optional=optional)
         out = checked_outcome(handoff.kind, handoff.result_file, checked, items, metrics)
     if done.notice is not None:
         out.setdefault("warnings", []).append(done.notice)
     return result.emit(out)
-
-
-def _closing_items(hits: Sequence[ClosingHit]) -> list[dict[str, Any]]:
-    return [{"kind": "closing_commit", "sha": h.sha, "subject": h.subject, "words": list(h.words)} for h in hits]
-
-
-def _closing_detail(hits: Sequence[ClosingHit]) -> str:
-    return (
-        f"closing keywords を持つコミットが {len(hits)} 件ある（push しない）。件名と本文の語を `… （#番号）` の参照の形へ"
-        f"直してから打ち直す: " + "; ".join(f"{h.sha[:12]} {h.subject!r} → {', '.join(h.words)}" for h in hits)
-    )
-
-
-def _cmd_closing(a: argparse.Namespace) -> int:
-    try:
-        hits = closing_commits(git.Git(Path(a.cwd)), a.base)
-    except git.GitError as exc:
-        return result.emit(result.stopped(TOOL, "invalid", f"コミットを読めない: {exc}"))
-    if not hits:
-        return result.emit(result.result(TOOL, OK, f"{a.base}..HEAD のコミットに closing keywords は無い"))
-    return result.emit(result.stopped(TOOL, "refused", _closing_detail(hits), items=_closing_items(hits)))
 
 
 def _plan_unusable(exc: model.PlanError) -> int:
@@ -911,10 +885,7 @@ def _add_run(sub: Any) -> None:
 
 
 def _add_closing(sub: Any) -> None:
-    ck = sub.add_parser("closing-check", help="closing keywords を持つコミットがあれば止める")
-    ck.add_argument("--base", required=True)
-    ck.add_argument("--cwd", default=".")
-    ck.set_defaults(fn=_cmd_closing)
+    worker_closing.add_closing(sub, partial(worker_closing.cmd_closing, tool=TOOL))
 
 
 def _add_plan_edit(sub: Any) -> None:

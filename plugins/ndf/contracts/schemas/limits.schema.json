@@ -40,6 +40,7 @@
     "max_interval": {"type": "number", "minimum": 0, "description": "伸ばした間隔の頭打ちの秒"},
     "max_seconds": {"type": "number", "minimum": 0, "description": "倍々に広げる起動し直しの間隔の頭打ちの秒（parallel-run.keep）"},
     "stable_seconds": {"type": "number", "minimum": 0, "description": "失敗の回数を 0 に戻すまでに子が動き続ける秒（parallel-run.keep）"},
+    "budget": {"type": "number", "minimum": 0, "description": "最初の 1 回からの実経過の上限の秒（待ちと応答の時間を含む。cross-review.pr-head-catch-up）"},
     "per_call": {"type": "number", "minimum": 0, "description": "1 回の呼び出しの上限の秒"},
     "attempts": {"type": "integer", "minimum": 1, "description": "打つ回数の上限（最初の 1 回を含む）"},
     "same_cause": {"type": "integer", "minimum": 1, "description": "同じ原因で続けてよい回数"},
@@ -98,6 +99,8 @@
     "start": {"type": "integer", "minimum": 0, "description": "始まりの値"},
     "requeue": {"type": "integer", "minimum": 0, "description": "キューへの再投入の回数（最初の追加を含まない。release.dispatch-retry）"},
     "binding_seconds": {"type": "number", "minimum": 0, "description": "追加の記録の後に結び付けのコメントを待つ上限の秒（release.dispatch-retry）"},
+    "earlier_removals": {"type": "integer", "minimum": 0, "description": "同じ承認で、先行 PR を避けて自分の項目を外せる通算の回数（release.dispatch-retry）"},
+    "files_retries": {"type": "integer", "minimum": 0, "description": "先行 PR の変更ファイルを読む間に根拠が変わったときの読み直しの回数（release.dispatch-retry）"},
     "retry": {"type": "integer", "minimum": 0, "description": "同じ承認・同じスロットでの workflow の起動し直しの回数（最初の起動を含まない。release.dispatch-retry）"},
     "reopen": {"type": "integer", "minimum": 0, "description": "同じ承認で起動の上限を数え直せる回数（release.dispatch-retry）"},
     "listed_seconds": {"type": "number", "minimum": 0, "description": "起動の要求から実行が一覧に載るまでを待つ上限の秒（release.dispatch-retry）"}

@@ -10,15 +10,18 @@ from __future__ import annotations
 import base64
 import json
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from ndf.adapters.github import Authored
+from ndf.adapters import github_merge
+from ndf.adapters.github import Authored, GitHubError, MergeOutcome
+from ndf.adapters.github_merge import Dequeued
 from ndf.adapters.github_rules import RuleFacts
 from ndf.core.branch_strategy import Strategy
 from ndf.core import release_approval
-from ndf.domains.release import approval_decide, land, route_decide, trail
+from ndf.domains.release import approval_decide, land, land_outcome, land_version, route_decide, trail
 
 import merge_hub
 
@@ -56,6 +59,39 @@ def test_route_without_version_store_is_the_pr_itself() -> None:
     s["release"].update(version_store={"kind": "none"}, tag=None, github_release=False)
     r = route_decide.route_of(Strategy(s))
     assert r.release_pr and not r.bump and (r.source, r.target) == ("develop", "main")
+
+
+def test_issue_5119_bundle_pull_needs_a_trunk_setting_that_merges_with_merge_commits_and_has_versions() -> None:
+    """まとめの PR として扱うのは、ブランチ名がまとめの書式で、設定がまとめたリリースの対象（trunk・`merge.commit` が `merge`・
+    バージョン番号あり）のときだけ。ブランチ名だけで決めない。"""
+    plugin = Strategy(section("plugin"))
+    assert route_decide.bundle_unsupported(plugin) is None
+    assert route_decide.is_bundle_pull(plugin, "release/bundle-12-13")
+    assert not route_decide.is_bundle_pull(plugin, "release/v1.2.3") and not route_decide.is_bundle_pull(plugin, "feat/12")
+    for change, why in (
+        ({"merge": {"actor": "ndf", "method": "merge-queue", "commit": "squash", "admin": False}}, "merge.commit"),
+        ({"merge": {"actor": "ndf", "method": "merge-queue", "commit": "rebase", "admin": False}}, "merge.commit"),
+        ({"release_strategy": "release_branch"}, "trunk"),
+        (
+            {"release": {**section("plugin")["release"], "version_store": {"kind": "none"}, "tag": None, "github_release": False}},
+            "バージョン番号",
+        ),
+    ):
+        got = Strategy({**section("plugin"), **change})
+        assert why in (route_decide.bundle_unsupported(got) or ""), change
+        assert not route_decide.is_bundle_pull(got, "release/bundle-12-13")
+    assert route_decide.bundle_unsupported(Strategy(section("web-develop"))) is not None  # merge_base_branch
+
+
+def test_pr_5197_bundle_pull_needs_merge_queue() -> None:
+    """PR 5197 の r1-4・r1-6・r1-21: 版上げの PR を組む対象（`bundle_unsupported` が None）でも、まとめの PR は `merge-queue` の
+    設定だけで扱う。`strict`・`direct` は本番ブランチの先頭と PR の HEAD を入るときに両方固定できない。"""
+    for method in ("strict", "direct"):
+        got = Strategy({**section("plugin"), "merge": {"actor": "ndf", "method": method, "commit": "merge", "admin": False}})
+        assert route_decide.bundle_unsupported(got) is None, method
+        assert "merge-queue" in (route_decide.bundle_pull_unsupported(got) or ""), method
+        assert not route_decide.is_bundle_pull(got, "release/bundle-12-13"), method
+    assert route_decide.bundle_pull_unsupported(Strategy(section("plugin"))) is None
 
 
 def test_admin_only_with_direct() -> None:
@@ -367,18 +403,18 @@ def test_manifest_path_follows_the_marketplace_source() -> None:
         ".claude-plugin/marketplace.json": json.dumps({"plugins": [{"name": "kit", "source": "./tools/kit"}]}),
         "tools/kit/.claude-plugin/plugin.json": json.dumps({"version": "2.3.4"}),
     }
-    assert land.manifest_paths(kit, files.get) == ["tools/kit/.claude-plugin/plugin.json"]
-    assert land.read_version(land.version_rows(kit, files.get), files.get) == "2.3.4"
-    assert land.manifest_paths(kit, {}.get) == ["plugins/kit/.claude-plugin/plugin.json", ".claude-plugin/plugin.json"]
+    assert land_version.manifest_paths(kit, files.get) == ["tools/kit/.claude-plugin/plugin.json"]
+    assert land_version.read_version(land_version.version_rows(kit, files.get), files.get) == "2.3.4"
+    assert land_version.manifest_paths(kit, {}.get) == ["plugins/kit/.claude-plugin/plugin.json", ".claude-plugin/plugin.json"]
     broken = {".claude-plugin/marketplace.json": "{"}
-    assert land.manifest_paths(kit, broken.get)[0] == "plugins/kit/.claude-plugin/plugin.json"
+    assert land_version.manifest_paths(kit, broken.get)[0] == "plugins/kit/.claude-plugin/plugin.json"
     # 根に置いたプラグイン（source が `./`）は根の定義を読む（先頭にスラッシュを付けない）
     root = {
         ".claude-plugin/marketplace.json": json.dumps({"plugins": [{"name": "kit", "source": "./"}]}),
         ".claude-plugin/plugin.json": json.dumps({"version": "3.0.0"}),
     }
-    assert land.manifest_paths(kit, root.get) == [".claude-plugin/plugin.json"]
-    assert land.read_version(land.version_rows(kit, root.get), root.get) == "3.0.0"
+    assert land_version.manifest_paths(kit, root.get) == [".claude-plugin/plugin.json"]
+    assert land_version.read_version(land_version.version_rows(kit, root.get), root.get) == "3.0.0"
 
 
 def test_human_actor_is_left_to_the_human() -> None:
@@ -545,3 +581,236 @@ def test_land_holds_a_non_bump_pr_while_an_approved_release_pr_is_outside_the_qu
     hub = _held_hub([(8, "8" * 40), (9, H2)])
     done = _lander(hub, strategy("plugin")).land(8)
     assert done.merged and hub.merged == [8] and hub.merge_jumps == [False]
+
+
+def test_cd_merge_stops_with_no_checks_when_no_check_is_registered(monkeypatch) -> None:
+    """CD が打つマージ（`ndf release-steps merge`）も、チェックが 1 つも登録されない PR を `--budget` の終わりまで待たない（#5230）。"""
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    hub = FakeHub(pulls={7: pull(head=H1)})
+    monkeypatch.setattr(land.Lander, "required", lambda self, branch: land.Required(["pytest"], {}))
+    monkeypatch.setattr(land.Lander, "_runs", lambda self, sha, apps, bots: [])
+    limits = {"main": 30.0, "develop": 90.0}
+    lander = land.Lander(hub, strategy("plugin"), 3600.0, clock=lambda: now[0], sleep=sleep, no_checks=limits.__getitem__)
+    assert lander._watch(hub.pull(7), 3600.0) == "no_checks"
+    assert 30.0 <= now[0] < 90.0
+    # 本番の変更をベースブランチへ戻す PR は、その PR のマージ先の上限で待つ
+    now[0] = 0.0
+    hub.pulls[8] = pull(number=8, head=H2, base="develop", ref="main")
+    assert lander._watch(hub.pull(8), 3600.0) == "no_checks"
+    assert 90.0 <= now[0] < 3600.0
+
+
+def test_cd_merge_returns_a_refusal_when_the_pr_moves_while_no_check_is_registered(monkeypatch) -> None:
+    """CD の待ちの間に、ベースブランチへ戻す PR の HEAD が動けば、動いた後の PR の衝突やチェックの未登録でなく断りを返す。
+    本番へのマージは済んでいるので、承認の取り直しでなく、打ち直して戻す PR で続ける手順を返す。"""
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+        hub.pulls[7] = pull(head=H2, base="develop")._replace(mergeable=False)
+
+    hub = FakeHub(pulls={7: pull(head=H1, base="develop")})
+    monkeypatch.setattr(land.Lander, "required", lambda self, branch: land.Required(["pytest"], {}))
+    monkeypatch.setattr(land.Lander, "_runs", lambda self, sha, apps, bots: [])
+    lander = land.Lander(hub, strategy("plugin"), 3600.0, clock=lambda: now[0], sleep=sleep, no_checks=lambda base: 30.0)
+    done = lander._blocker(pull(head=H1, base="develop"), 3600.0, sync=True)
+    assert done is not None and done.kind == "refused" and land.REAPPROVE not in done.detail and "戻す PR で続ける" in done.detail
+
+
+def test_a_sync_pr_moved_to_another_branch_is_not_merged_again() -> None:
+    """戻す PR が設定した戻し先と別のブランチを指すようになったら、HEAD が動いていても戻し先のための方式でマージし直さない。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    refused = land.Landed(False, "refused", "戻す PR が動いた")
+    assert lander._sync_again(pull(number=9, head=H1, base=lander.base, ref="main"), refused, 60.0, "merge", False) is refused
+    assert hub.merged == []
+
+
+def test_a_sync_pr_merged_into_another_branch_is_not_counted_as_synced() -> None:
+    """断られた後に読み直した戻す PR が、設定した戻し先でない別のブランチへマージ済みなら、戻した成功と扱わない（r5-2）。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H1, base="feature", ref="main", merged=True)})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    refused = land.Landed(False, "refused", "戻す PR が断られた")
+    got = lander._sync_again(pull(number=9, head=H1, base=lander.base, ref="main"), refused, 60.0, "merge", False)
+    assert not got.merged
+
+
+def test_a_sync_pr_merged_elsewhere_after_the_retry_is_not_counted_as_synced(monkeypatch) -> None:
+    """マージし直しが断られた後の読み直しでも、マージ先が設定した戻し先のときだけマージ済みを成功と扱う（r5-2）。"""
+    hub = FakeHub(pulls={})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    hub.pulls[9] = pull(number=9, head=H2, base=lander.base, ref="main")
+
+    def lost(*_: Any, **__: Any) -> land.Landed:
+        hub.pulls[9] = pull(number=9, head=H2, base="feature", ref="main", merged=True)
+        return land.Landed(False, "refused", "断られた")
+
+    monkeypatch.setattr(land.Lander, "_merge", lost)
+    refused = land.Landed(False, "refused", "戻す PR が動いた")
+    got = lander._sync_again(pull(number=9, head=H1, base=lander.base, ref="main"), refused, 60.0, "merge", False)
+    assert not got.merged
+
+
+def test_a_pull_merged_into_another_branch_is_not_reported_as_merged_onto_the_chosen_base() -> None:
+    """マージ先を決めた送り（`merge_onto` の `preflight`）は、別のブランチへマージ済みの PR をマージ済みとしない（r6-2）。"""
+    got = github_merge.preflight(pull(number=9, head=H1, base="feature", merged=True), 9, H1, "develop")
+    assert got is not None and not got.merged and got.kind == "refused"
+
+
+def test_a_sync_pr_whose_base_moved_is_not_sent(monkeypatch) -> None:
+    """戻す PR を送る直前に、マージ先が設定した戻し先のままかを照らす（HEAD が同じでも、動いたマージ先へは送らない）。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")})
+    monkeypatch.setattr(land.Lander, "required", lambda self, branch: land.Required([], {}))
+    monkeypatch.setattr(land.Lander, "_runs", lambda self, sha, apps, bots: [])
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    done = lander._merge(pull(number=9, head=H2, base="feature", ref="main"), 60.0, "merge", land.How(sync=True))
+    assert not done.merged and done.kind == "refused" and hub.merged == []
+
+
+def test_a_queued_pr_whose_base_moved_while_waiting_leaves_the_queue() -> None:
+    """キューへ入れた後にマージ先が変わった PR は、キューの待ちが読み直した PR で見つけてキューから外す（要求を足さない）。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")}, queued={9})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(ENTRY))
+    assert not done.merged and done.kind == "refused" and hub.dequeued == [9] and "マージキューから外した" in done.detail
+
+
+ENTRY, OTHER_ENTRY = "2026-12-05T00:00:00Z", "2026-12-05T00:09:00Z"
+
+
+def _queued(entry_at: str | None, before: bool = False) -> MergeOutcome:
+    """キューへの追加の結果（`GitHub.merge_onto` の `ci_pending`）。`before` はこの実行の前からキューにあった項目。"""
+    return MergeOutcome(False, github_merge.MERGE_QUEUE_PENDING, "キューへ入れた", H2, entry_at=entry_at, queued_before=before)
+
+
+def test_a_queued_pr_is_not_dequeued_when_its_entry_is_unknown() -> None:
+    """入れた項目の追加時刻が分からなければ、PR の番号だけでキューから外さず、残っている見込みと確かめ方を返す。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")}, queued={9})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(None))
+    assert done.kind == "refused" and hub.dequeued == [] and "外していない" in done.detail and "PR の画面" in done.detail
+
+
+def test_a_failed_dequeue_is_not_reported_as_removed() -> None:
+    """キューから外す変更が失敗したら、外したと報告せず、キューに残っている見込みと確かめ方を返す。"""
+    failed = Dequeued(github_merge.DEQUEUE_FAILED, cause=github_merge.PERMISSION)
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")}, queued={9}, dequeue_result=failed)
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(ENTRY))
+    assert done.kind == "refused" and "外せなかった" in done.detail and "マージキューから外した" not in done.detail
+
+
+def test_a_pr_merged_into_another_branch_is_not_reported_as_landed() -> None:
+    """キューの待ちでマージ済みと読んだ PR も、マージ先が決めたマージ先でなければ、マージの完了と報告しない。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")._replace(merged=True)})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(ENTRY))
+    assert not done.merged and done.kind == "refused" and "feature" in done.detail
+
+
+def test_a_pr_merged_at_another_head_is_not_reported_as_landed() -> None:
+    """キューの待ちでマージ済みと読んだ PR も、HEAD が承認した HEAD でなければ、承認したマージの完了と記録しない。"""
+    hub = FakeHub()
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    hub.pulls[9] = pull(number=9, head=H1, base=lander.base, ref="main")._replace(merged=True)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(ENTRY))
+    assert not done.merged and done.kind == "refused" and H1[:12] in done.detail
+
+
+@pytest.mark.parametrize(("before", "holds", "removed"), [(True, True, False), (True, False, True), (False, True, True)])
+def test_an_entry_queued_before_this_run_is_kept_while_the_current_approval_holds(monkeypatch, before, holds, removed) -> None:
+    """承認の失効で止めても、この実行の前からキューにあった項目は、今の承認が同じ HEAD を承認していれば外さない。
+    この実行が入れた項目と、今の承認も失効した項目は外す。"""
+    hub = FakeHub(queued={9})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    hub.pulls[9] = pull(number=9, head=H2, base=lander.base, ref="main")
+    monkeypatch.setattr(land.Lander, "_queued_refusal", lambda self, p, now: land.Landed(False, "refused", "承認が失効した"))
+    monkeypatch.setattr(land.Lander, "_current_approval_holds", lambda self, p: holds)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(ENTRY, before))
+    assert done.kind == "refused" and (hub.dequeued == [9]) is removed
+    assert (land.KEPT_BY_CURRENT in done.detail) is not removed
+
+
+@pytest.mark.parametrize(("holds", "removed"), [(True, False), (False, True)])
+def test_an_entry_of_unknown_origin_on_a_moved_base_is_kept_while_the_approval_there_holds(monkeypatch, holds, removed) -> None:
+    """マージ先が動いて止めても、投入元の分からない項目は、動いた先のマージ先で今の承認が今の HEAD を承認していれば外さない
+    （マージ先を変えた後に、別の実行が今の承認で入れた項目でありうる）。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="main", ref="feature")}, queued={9})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    asked: list[str] = []
+    monkeypatch.setattr(land.Lander, "_moved_approval_holds", lambda self, now: asked.append(now.base_ref) or holds)
+    done = lander._await_queue(pull(number=9, head=H2, base="feature", ref="feature"), 60.0, _queued(ENTRY, True))
+    assert done.kind == "refused" and asked == ["main"] and (hub.dequeued == [9]) is removed
+
+
+def test_an_entry_on_a_moved_base_whose_approval_cannot_be_read_is_reported_as_left(monkeypatch) -> None:
+    """動いた先のマージ先で今の承認を読めなければ（`GitHubError`）、外さずに止め、キューに残りうることと確かめ方を返す。"""
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="main", ref="feature")}, queued={9})
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+
+    def unreadable(self, now):
+        raise GitHubError("502", status=502)
+
+    monkeypatch.setattr(land.Lander, "_moved_approval_holds", unreadable)
+    done = lander._await_queue(pull(number=9, head=H2, base="feature", ref="feature"), 60.0, _queued(ENTRY, True))
+    assert done.kind == "refused" and hub.dequeued == [] and land_outcome.CHECK_QUEUE in done.detail
+
+
+def test_a_dequeue_without_the_removed_entry_time_is_not_reported_as_swapped() -> None:
+    """外した応答に追加時刻が無ければ、項目が入れ替わったと断定せず、外れた項目を特定できないと書く。結果の記録を書けなければ、
+    記録を残したと書かない。"""
+    note = land_outcome.dequeue_note(9, Dequeued(github_merge.REMOVED, None, None), ENTRY, written=False)
+    assert "特定できない" in note and "入れ替わり" not in note and "コメントに残した" not in note
+    assert "コメントに残した" in land_outcome.dequeue_note(9, Dequeued(github_merge.REMOVED, None, OTHER_ENTRY), ENTRY, written=True)
+
+
+def test_the_current_approval_read_in_the_same_round_is_not_read_again() -> None:
+    """キューの待ちのループの同じ 1 回で読んだ今の承認があれば、外すかの判定は PR・設定・コメントを取り直さない。"""
+    hub = FakeHub()
+    lander = land.Lander(hub, strategy("plugin"), 60.0, config_oid="c")
+    lander._queue_seen["approved"] = True
+    assert lander._current_approval_holds(pull(number=9, head=H2, base=lander.production, ref="main"))  # PR が無い偽物でも読まない
+
+
+def test_a_dequeue_that_removed_another_entry_is_reported() -> None:
+    """外す間に項目が入れ替わり、外そうとした項目と違う追加時刻の項目が外れたら、外したと報告せず、外れた項目を書く。"""
+    swapped = Dequeued(github_merge.REMOVED, None, OTHER_ENTRY)
+    hub = FakeHub(pulls={9: pull(number=9, head=H2, base="feature", ref="main")}, queued={9}, dequeue_result=swapped)
+    lander = land.Lander(hub, strategy("plugin"), 60.0)
+    done = lander._await_queue(pull(number=9, head=H2, base=lander.base, ref="main"), 60.0, _queued(ENTRY))
+    assert done.kind == "refused" and OTHER_ENTRY in done.detail and "マージキューから外した。" not in done.detail
+
+
+# --- 結果の分からない書き込みを送り直す前の照らし合わせ（PR 5232 の r11-5・r11-6） -------------------------------------
+
+
+def _gauged(monkeypatch: pytest.MonkeyPatch, now: Strategy, oid: str) -> None:
+    """送り直す前の判定が読む、今のマージ先の設定 `now`（blob の oid `oid`）と、今の HEAD を承認した判定。"""
+    approved = approval_decide.Judgment(approval_decide.APPROVED, "承認済み")
+    pair = SimpleNamespace(base=SimpleNamespace(oid=oid))
+    monkeypatch.setattr(
+        land, "approval_state", lambda hub, n, approval, human_only: land.Gauged(trail.Read(pull(head=H1), approved), now, pair)
+    )
+
+
+def test_a_resend_is_refused_when_the_approval_route_changed_after_the_first_send(monkeypatch: pytest.MonkeyPatch) -> None:
+    # レビューで承認を受ける設定で始めた後に、承認の受け方が変わったら、古いレビューの承認で送り直さない
+    review = section("web-develop")
+    review["approval"]["via"] = "review"
+    lander = land.Lander(FakeHub(pulls={7: pull(head=H1)}), Strategy(review), 60.0)
+    _gauged(monkeypatch, Strategy(section("web-develop")), "c1")
+    got = lander._resend_refusal(lander.hub, pull(head=H1), False)
+    assert got is not None and got.kind == "refused" and "設定" in got.detail
+
+
+def test_a_resend_check_does_not_post_a_commit_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    # CD の判定で送り直す前の照らし合わせは、承認が前と同じなら commit status を付け直さない（書き込みを増やさない）
+    s = strategy("web-develop")
+    lander = land.Lander(FakeHub(pulls={7: pull(head=H1)}), s, 60.0, config_oid="c1")
+    _gauged(monkeypatch, s, "c1")
+    monkeypatch.setattr(trail, "post_status", lambda *a, **k: pytest.fail("commit status を付けた"))
+    assert lander._resend_refusal(lander.hub, pull(head=H1), False) is None

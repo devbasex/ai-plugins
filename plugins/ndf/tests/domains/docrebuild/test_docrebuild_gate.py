@@ -26,8 +26,8 @@ from ndf.domains.release import forms_decide
 
 REPO = "o/r"
 BRANCH = "sprint/1-x"
-DESIGN = "issues/issue-1-design.md"
-PLAN = "issues/issue-1-plan.md"
+DESIGN = "issues/1/design.md"
+PLAN = "issues/1/plan.md"
 BODY = "## 目的\n\n設計を直す。\n\n## 決めたこと\n\n- A にする\n"
 H1, H2 = "1" * 40, "2" * 40
 
@@ -840,6 +840,25 @@ def test_pending_review_rows(tmp_path: Path, in_pr: bool, local: bool, push_code
         assert reading.pending_review(reading.doc_rows(), REPO, BRANCH) is not None
 
 
+@pytest.mark.parametrize("fixes", [True, False], ids=["fixes-again", "fails-once"])
+def test_5262_docs_go_back_to_the_design_review_only_once(tmp_path: Path, fixes: bool) -> None:
+    """#5262: --no-doc-fix が無くても、1 回戻した後のレビューを済ませた --reviewed の起動では、文書を直してよいファイルに入れず
+    review_again を返さない。直せば直してよいファイルの外として止め、1 回の不合格は残った文になる。"""
+    w = world(tmp_path)
+    w.hub.on_fetch = lambda hub: setattr(hub, "head", w.git.head)
+    commit = w.run(FakeWorker(_fixing, edit=_fix_doc))["outputs"]["review_again"]["commit"]
+    (w.cwd / DESIGN).write_text("# 設計\n\nレビューの指摘で直した。\n", encoding="utf-8")  # 設計のレビューが直して push した
+    w.git.run("commit")
+    w.hub.on_fetch, w.hub.head = None, w.git.head
+    worker = FakeWorker(_fixing, edit=_fix_doc) if fixes else FakeWorker(_failing_once(DESIGN, "レビューの指摘で直した。"))
+    got = w.run(worker, reviewed=commit)
+    assert worker.calls == 1 and "review_again" not in got.get("outputs", {}) and w.git.pushed == [commit], got
+    if fixes:
+        assert got["cause"]["kind"] == "incomplete" and ("outside", DESIGN) in [(g["kind"], g["name"]) for g in got["gaps"]], got
+    else:
+        assert got["status"] == "ok" and got["items"][0]["doc"] == DESIGN, got
+
+
 def test_no_doc_fix_keeps_docs_out_of_the_fixable_files(tmp_path: Path) -> None:
     """往復の上限: --no-doc-fix では文書を直してよいファイルに入れず、直すと決めたファイルの外として止める。"""
     w = world(tmp_path)
@@ -965,13 +984,13 @@ def test_a_redacted_quote_is_dropped_when_the_value_was_replaced_by_other_words(
 @pytest.mark.parametrize(
     ("path", "read"),
     [
-        ("issues/issue-12-requirements.md", True),
-        ("issues/issue-1-design.md", True),
-        ("issues/issue-1-2-design-detail.md", True),
+        ("issues/12/requirements.md", True),
+        ("issues/1/design.md", True),
+        ("issues/1-2/design-detail.md", True),
         # 要求仕様書の判定は cross-review と同じ（番号は 1 つ、ASCII の数字、パスの全体）
-        ("issues/issue-7-8-requirements.md", False),
-        ("issues/issue-1２-requirements.md", False),
-        ("issues/issue-012-requirements.md", False),
+        ("issues/7-8/requirements.md", False),
+        ("issues/1２/requirements.md", False),
+        ("issues/012/requirements.md", False),
         (PLAN, False),
     ],
 )

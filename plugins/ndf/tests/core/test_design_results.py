@@ -26,7 +26,7 @@ def _design(*rows: str) -> str:
 
 def _detail(*paths: str) -> str:
     rows = "\n".join(f"| `{p}` | 変更 | 役割 |" for p in paths)
-    return f"# 詳細\n\n## 地図\n\n```text\nplugins/\n```\n\n| パス | 種類 | 役割 |\n| --- | --- | --- |\n{rows}\n"
+    return f"# 詳細\n\n## モジュールマップ\n\n```text\nplugins/\n```\n\n| パス | 種類 | 役割 |\n| --- | --- | --- |\n{rows}\n"
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -96,8 +96,11 @@ def test_a_merged_issue_takes_the_files_of_its_target_and_closed_issues_add_noth
         ({"issue_7_design": _design("| #7 | 実装する | — |  |")}, "空"),
         ({"issue_7_design": _design("| #7 | マージする | #8 | — |")}, "統合先"),
         (
-            {"issue_7_design": _design("| #7 | 実装する | — | `a.py` |"), "issue_7_design_detail": "# 詳細\n\n## 地図\n\n文だけ\n"},
-            "地図",
+            {
+                "issue_7_design": _design("| #7 | 実装する | — | `a.py` |"),
+                "issue_7_design_detail": "# 詳細\n\n## モジュールマップ\n\n文だけ\n",
+            },
+            "モジュールマップ",
         ),
     ],
 )
@@ -114,7 +117,14 @@ def test_a_version_that_cannot_be_read_is_a_fetch_failure(tmp_path):
         design_results.scope_of([7], tree._replace(deadline=time.monotonic() - 1))
 
 
-@pytest.mark.parametrize(("text", "expected"), [(_detail("a.py", "b.py"), ["a.py", "b.py"]), ("## 地図\n\n| 種類 |\n| --- |\n", None)])
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (_detail("a.py", "b.py"), ["a.py", "b.py"]),
+        (_detail("a.py").replace("## モジュールマップ", "## 地図"), ["a.py"]),
+        ("## モジュールマップ\n\n| 種類 |\n| --- |\n", None),
+    ],
+)
 def test_map_paths_reads_the_path_column(text, expected):
     assert design_results.map_paths(text) == expected
 
@@ -178,3 +188,80 @@ def test_git_with_a_deadline_does_not_start_without_time_left(tmp_path):
     for call in (lambda: g.attempt("status"), lambda: g.run("status"), lambda: g.run_bytes("status")):
         with pytest.raises(GitError, match="時間"):
             call()
+
+
+# --- 新旧の形の設計の文書（#5300 の決定 3「履歴を読む経路」） ------------------------------------------------------
+
+
+def _tree_of(tmp_path, files: dict[str, str]) -> units_files.Tree:
+    """`files`（リポジトリの根からのパス → 本文）を持つコミット。"""
+    repo = tmp_path / "repo"
+    repo.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    for path, text in files.items():
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_text(text, encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "docs")
+    return units_files.Tree(repo, _git(repo, "rev-parse", "HEAD"))
+
+
+def test_a_design_pr_in_the_new_form_gives_the_scope(tmp_path):
+    tree = _tree_of(
+        tmp_path,
+        {
+            "issues/7-8/design.md": _design("| #7 | 実装する | — | `src/a.py` |", "| #8 | 実装する | — | `src/b.py` |"),
+            "issues/7-8/design-detail.md": _detail("src/a.py", "src/map_only.py"),
+        },
+    )
+    got = design_results.scope_of([7, 8], tree)
+    assert got.files == ("src/a.py", "src/b.py", "src/map_only.py")
+    assert [(s["path"], s["role"]) for s in got.sources] == [("issues/7-8/design.md", "design"), ("issues/7-8/design-detail.md", "detail")]
+
+
+def test_a_design_pr_in_the_legacy_form_gives_the_same_scope_as_the_new_form(tmp_path):
+    legacy = _tree_of(
+        tmp_path / "a",
+        {
+            "issues/issue-7-design.md": _design("| #7 | 実装する | — | `src/a.py` |"),
+            "issues/issue-7-design-detail.md": _detail("src/a.py", "src/map_only.py"),
+        },
+    )
+    new = _tree_of(
+        tmp_path / "b",
+        {
+            "issues/7/design.md": _design("| #7 | 実装する | — | `src/a.py` |"),
+            "issues/7/design-detail.md": _detail("src/a.py", "src/map_only.py"),
+        },
+    )
+    assert design_results.scope_of([7], legacy).files == design_results.scope_of([7], new).files == ("src/a.py", "src/map_only.py")
+
+
+def test_both_forms_in_one_commit_take_the_new_form(tmp_path):
+    tree = _tree_of(
+        tmp_path,
+        {
+            "issues/issue-7-design.md": _design("| #7 | 実装する | — | `src/old.py` |"),
+            "issues/7/design.md": _design("| #7 | 実装する | — | `src/new.py` |"),
+        },
+    )
+    got = design_results.scope_of([7], tree)
+    assert got.files == ("src/new.py",) and [s["path"] for s in got.sources] == ["issues/7/design.md"]
+    # 旧い形を無視したことを、結果の警告で示す
+    assert any("issues/issue-7-design.md" in warning for warning in got.warnings)
+
+
+def test_each_document_kind_is_read_once(tmp_path, monkeypatch):
+    # 候補の選択と本文の取得で同じ文書を読み直さない（設計書と詳細設計書で、ツリーの一覧と本文の取得が各 1 回）
+    tree = _tree_of(
+        tmp_path,
+        {
+            "issues/7/design.md": _design("| #7 | 実装する | — | `src/a.py` |"),
+            "issues/7/design-detail.md": _detail("src/a.py", "src/map_only.py"),
+        },
+    )
+    calls: list[tuple[str, ...]] = []
+    real = units_files.Tree.read_all
+    monkeypatch.setattr(units_files.Tree, "read_all", lambda self, paths, *a: calls.append(tuple(paths)) or real(self, paths, *a))
+    design_results.scope_of([7], tree)
+    assert len(calls) == 2

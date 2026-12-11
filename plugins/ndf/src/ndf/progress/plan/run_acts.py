@@ -6,7 +6,7 @@ DB も DBOS も読まない値の型だけを持つ。判断の決まりは `run
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Optional, Union
+from typing import Any, Literal, Optional, Union
 
 from ndf.progress.lane.types import PAUSED
 
@@ -16,6 +16,10 @@ OUTCOME_COMPLETED, OUTCOME_STOPPED, OUTCOME_CANCEL_FAILED = "completed", "stoppe
 OUTCOME_PAUSED = PAUSED
 # 終えた後に同じ計画で打ち直したら、次の番号の ID で新しく始める終わり（中止を試し直す・再開した計画を続ける）
 OUTCOMES_RESTARTABLE = (OUTCOME_CANCEL_FAILED, OUTCOME_PAUSED)
+# 待機を出る手が予約を戻した結果のキーと、戻した事由（`standby_returned` の `cause`）。画面へ返送した後に予約の `act` を持つ
+# `row_resumed` が無いままラッパーが消えた（`VANISHED`。#5151 の r2-4・r2-5）・一部だけ受領した（`PARTIAL`）。どちらも判断は
+# 計画を読み直してから次の手を選ぶ（戻した待ちが写しにまだ載っていない。#5151 の r8-1）
+VANISHED, PARTIAL = "vanished", "partial"
 
 
 @dataclass(frozen=True)
@@ -75,11 +79,29 @@ def _continue_key(
     return None
 
 
+def instruction_token(sid: Any, seq: Any) -> str:
+    """再開の指示の文字列 `<子の ID>:<番号>` を組み立てる。"""
+    return f"{sid}:{seq}"
+
+
+def instruction_sprint(token: str) -> str:
+    """再開の指示の文字列 `<子の ID>:<番号>` から子の ID を取り出す。"""
+    return token.rsplit(":", 1)[0]
+
+
+def _of_work(key: str, sid: str) -> bool:
+    """起動のキーが、スプリント `sid` の続きの起動（回答の後・中止・目標の再設定・起動し直し）のものか。"""
+    exact = (_continue_key(cancel=sid), _continue_key(goal=sid), _continue_key(goal=sid, recovery=True))
+    return key.startswith(_next_stem(sid)) or key in exact
+
+
 @dataclass(frozen=True)
 class Launch:
     """レーン `lane` の conductor を、行 `row` を始める入力で起動する手。`cancel` があればそのスプリントを中止する入力、
     `resume` があればそのスプリントへ回答の後の next を打つ入力（`seq` は回答の事象の番号）で起動する。`recovery` は再開の
-    指示による起動し直し（#4575）で、`goal` を持つ場合のキーは `recover:<ID>`、ほかのキーは指示の無い起動と同じ。"""
+    指示による起動し直し（#4575）で、`goal` を持つ場合のキーは `recover:<ID>`、ほかのキーは指示の無い起動と同じ。`lost` は待ちが残るまま
+    ラッパーが消えた待機レーンへの `/goal` の入れ直し（#5151）で、キーは `goal` の入れ直しと同じ。`recovery` と `lost` の起動は、打つ直前と
+    リレーハブの処理の時に対象のラッパーが動いていれば、置き換えも起動もしない（消えた後に利用者が手で戻した conductor を止めない）。"""
 
     lane: str
     row: str
@@ -89,6 +111,7 @@ class Launch:
     halt: bool = False
     goal: Optional[str] = None
     recovery: bool = False
+    lost: bool = False
 
     @property
     def key(self) -> str:
@@ -106,6 +129,41 @@ class Launch:
     def sprint(self) -> Optional[str]:
         """続きの起動が対象にするスプリントの ID（行を始める起動と止める手は None）。"""
         return self.goal or self.resume or self.cancel
+
+
+@dataclass(frozen=True)
+class Leave:
+    """待機レーン `lane` の行 `row`（スプリント `sprint`）が待機を出る手（#5151）。解けた待ち `covers`（理由, キー）を 1 つの予約で覆い、
+    返送か続きの起動を打つ。`requests` は覆う承認のリクエストのキー（計画の並びの順）、`reserved` は引き継ぐ予約の手のキー、`spent` は
+    試行が尽きて戻されたキーについての（キー, 戻した予約の手のキー）。`route` は開いた質問へ返送を試すか（`deliver`）、続きの起動だけか
+    （`launch`）、`left` はこの手で使える試行の残り（1 以上）、`counted` はこのキーで最後に失敗に数えた試行の `standby_tried` の番号。
+    `vanished` は読み直した時にレーンのラッパーが動いていなかったか。真なら続きの起動は消えたラッパーの回復で、ハブが処理する時に
+    対象が動いていれば止めも起動もしない（`--if-absent`。予約を戻した後に利用者が手で戻した conductor を止めない。#5151 の r8-2）。
+
+    `key` は (1) `reserved` があればその値、(2) 覆うキーがすべて `spent` に載り、載った手のキーがすべて同じならその値、
+    (3) ほかは回答の後の起動のキー（`_next_key(sprint, seq)`）。同じ回答からは同じキーになり、受け入れ条件 9 の重複を防ぐ。"""
+
+    lane: str
+    row: str
+    sprint: str
+    seq: int
+    covers: tuple[tuple[str, str], ...]
+    requests: tuple[str, ...]
+    reserved: Optional[str] = None
+    spent: tuple[tuple[str, str], ...] = ()
+    route: Literal["deliver", "launch"] = "launch"
+    left: int = 1
+    counted: Optional[int] = None
+    vanished: bool = False
+
+    @property
+    def key(self) -> str:
+        if self.reserved is not None:
+            return self.reserved
+        acts = {act for _, act in self.spent}
+        if len(acts) == 1 and {key for _, key in self.covers} <= {key for key, _ in self.spent}:
+            return next(iter(acts))
+        return _next_key(self.sprint, self.seq)
 
 
 @dataclass(frozen=True)
@@ -205,6 +263,11 @@ class Order:
     request: str
 
 
+@dataclass(frozen=True)
+class Lift:
+    """既定の順序が足した `after` のうち、外せるものを外す手（#5298）。何を外すかは書き込みの側がロックの下で決める。"""
+
+
 # まとめたリリースの進み（`release_assemble.PHASES`）のうち、組み立てを進める語（組み立ての前で対象がある・組み立て中）
 PHASE_NONE, PHASE_ASSEMBLING = "none", "assembling"
 ASSEMBLE_PHASES = (PHASE_NONE, PHASE_ASSEMBLING)
@@ -219,9 +282,12 @@ class Assemble:
     failure: Optional[dict[str, Any]] = None
 
 
-# まとめたリリースの進みのうち、承認の後の手を進める語（回答の後で結果の記録の前・記録の後でクローズか片付けの前）
-PHASE_ANSWERED, PHASE_SETTLING = "answered", "settling"
-SETTLE_PHASES = (PHASE_ANSWERED, PHASE_SETTLING)
+# まとめたリリースの進みのうち、承認の質問と承認の後の手を進める語（質問を出している間・回答の後で結果の記録の前・記録の後でクローズか
+# 片付けの前）。質問の間も観測のたびに、まとめたスプリントの PR の HEAD を照らす（#5119 の I6）
+PHASE_READY, PHASE_ANSWERED, PHASE_SETTLING = "ready", "answered", "settling"
+SETTLE_PHASES = (PHASE_READY, PHASE_ANSWERED, PHASE_SETTLING)
+# 写しの `release` の、質問の間（`ready`）に HEAD を照らす PR（開始の記録の `prs`）がある世代かのキー。無ければ `Settle` を出さない
+WATCHED = "watched"
 
 
 @dataclass(frozen=True)
@@ -238,4 +304,4 @@ class Touches:
     """レーンの触る場所の観測を 1 周打つ手（#4295）。"""
 
 
-Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Assemble, Settle, Touches, Sleep]
+Act = Union[Observe, Launch, Leave, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Lift, Assemble, Settle, Touches, Sleep]

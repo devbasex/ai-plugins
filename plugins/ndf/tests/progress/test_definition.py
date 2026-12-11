@@ -174,6 +174,20 @@ _DESIGN_PR_REVIEW = (
         "design-sync",
     ),
 )
+_DESIGN_PR_REVIEW_STANDARD = (
+    "ドキュメントレビュー",
+    (
+        "design-pr-review",
+        "units-check",
+        "docs-ci",
+        "design-mock",
+        "design-mvv",
+        "design-reading",
+        "design-gate",
+        "design-merge-approved",
+        "design-sync",
+    ),
+)
 _IMPLEMENT = (("実装", ("implement", "gathered")),)
 _CHECKS = (("コードレビュー", ("code-review",)), ("完了判定", ("quality-gates",)), ("Pull Request", ("pr", "pr-merge")))
 _DEPLOY = (("デプロイ", ("release-mvv", "release-reading", "release-gate", "release")), ("クリーンアップ", ("cleanup",)))
@@ -187,9 +201,10 @@ _DESIGN_DOCS = (
     ("ドキュメント再構成", ("document-rebuild",)),
     _DESIGN_PR_REVIEW,
 )
+_DESIGN_DOCS_STANDARD = (*_DESIGN_DOCS[:-1], _DESIGN_PR_REVIEW_STANDARD)
 _SPEC = (("確定仕様化", ("plan-to-spec",)),)
 CURRENT_ROWS = {
-    "standard": (*_START, *_DESIGN_DOCS, *_IMPLEMENT, *_REFACTOR, *_CHECKS, *_SPEC, *_DEPLOY, *_AFTER),
+    "standard": (*_START, *_DESIGN_DOCS_STANDARD, *_IMPLEMENT, *_REFACTOR, *_CHECKS, *_SPEC, *_DEPLOY, *_AFTER),
     "legacy-refactor": (_START[1], *_DESIGN_DOCS, *_IMPLEMENT, *_REFACTOR, *_CHECKS, *_DEPLOY, *_AFTER),
     "light": (*_START, _DESIGN_PLAIN, *_IMPLEMENT, *_CHECKS, *_DEPLOY, _AFTER[-1]),
     "operation": (*_START, _DESIGN_PLAIN, ("計画", ("plan",)), *_IMPLEMENT, *_CHECKS, *_SPEC, *_DEPLOY, *_AFTER),
@@ -317,7 +332,7 @@ def test_design_hands_the_review_result_to_the_gate_without_a_final_judge():
     between = steps[kinds.index("review") + 1 : kinds.index("gate")]
     argvs = [st.args["argv"][1:4] for st in between if st.id in ("design-mvv", "design-reading")]
     assert argvs == [["records", "mvv", "gate"], ["document-rebuild", "gate", "--gate"]]
-    assert [st.id for st in between] == ["units-check", "docs-ci", "design-mvv", "design-reading"]
+    assert [st.id for st in between] == ["units-check", "docs-ci", "design-mock", "design-mvv", "design-reading"]
     assert kinds[kinds.index("gate") + 1 :] == ["merge", "record"]
     gate = steps[kinds.index("gate")]
     assert gate.output_ref.endswith("#/$defs/gate-answer") and not gate.args
@@ -609,12 +624,16 @@ def test_context_schema_holds_the_closed_vocabulary():
         "version",
         "product_version",
         "release_pr",
+        "release_bundle",
         "gathered",
         "run",
         "requirements_docs",
         "plan_omitted",
         "reviewed",
         "design_units",
+        "checkout_id",
+        "pr_title",
+        "retro_url",
     }
     modes = [m for name in ("mvv_mode", "gated_mode") for m in contracts.schema_enum(definition.CONTEXT, f"/$defs/{name}")]
     assert sorted(modes) == sorted(definition.modes())
@@ -630,7 +649,9 @@ def test_the_snapshot_writes_optional_outputs_only_for_the_stages_that_have_them
     for mode in definition.modes():
         saved = stages.snapshot_dict(definition.load_definition(mode))["stages"]
         held = {s["name"]: s["optional_outputs"] for s in saved if "optional_outputs" in s}
-        assert held == ({"計画": ["plan_omitted"]} if mode in ("operation", "documentation") else {})
+        plan = {"計画": ["plan_omitted"]} if mode in ("operation", "documentation") else {}
+        retro = {"振り返り": ["retro_url"]} if any(s["name"] == "振り返り" for s in saved) else {}
+        assert held == {**plan, **retro}
 
 
 def test_gate_stage_with_a_condition_is_refused():

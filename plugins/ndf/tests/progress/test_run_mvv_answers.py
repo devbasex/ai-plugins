@@ -56,7 +56,7 @@ def env(repo):
         launch=lambda st_, tid, cwd: None,
         invoker=fake,
         prepare=lambda r, work_dir, cwd: None,  # 作業が偽物なのでプランの差し込みも組まない
-        records=lambda cwd: lanes._NoRecords(),
+        records=lambda cwd: lambda _kind: lanes._NoRecords(),
         sleep=lambda _s: None,
     )
     return dataclasses.make_dataclass("E", ["env", "fake"])(e, fake)

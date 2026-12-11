@@ -35,6 +35,8 @@ PULL_SELECTION = (
 UNREAD_CHECKS = "100 件を超えて読めていないチェック"
 # first-parent の各コミットを読む形（SHA・親・件名を NUL で区切る）
 _LOG_FORMAT = "--format=%H%x00%P%x00%s"
+# マージの内側（`<第 1 親>..<第 2 親>`）ごとに読んだ first-parent の行（`included_commits` の `inner`）
+Inner = dict[str, list[list[str]]]
 
 
 class OutsideSpan(NamedTuple):
@@ -138,19 +140,36 @@ def _first_parent_rows(repo_git: git_mod.Git, rev: str) -> list[list[str]]:
     return [r for r in split if len(r) == 3]
 
 
-def included_commits(repo_git: git_mod.Git, since: str, until: str, production: str, formats: names_decide.NameFormats) -> dict[int, str]:
+def included_commits(
+    repo_git: git_mod.Git,
+    since: str,
+    until: str,
+    production: str,
+    formats: names_decide.NameFormats,
+    inner: Optional[Inner] = None,
+) -> dict[int, str]:
     """範囲の含む PR の番号から、件名にその番号を読んだコミットの SHA への対応。
 
     範囲の first-parent の件名の PR と、リリースの単位のマージ（第 1 親..第 2 親）の中の PR を数える（本番ブランチから戻す PR と
-    リリースブランチからのマージを除く。#3615 の決定 8）。スプリント経由の PR は、スプリントブランチの側の自分のコミットを指す。"""
+    リリースブランチからのマージを除く。#3615 の決定 8）。版上げの PR かまとめの PR を本番ブランチへ入れたマージ（#5119）は、
+    それ自体の番号を数えず、中のスプリントの PR の番号を数える（スプリントの PR を 1 本ずつ入れたときと同じ番号の集合）。
+    スプリント経由の PR は、スプリントブランチの側の自分のコミットを指す。`inner` を渡すと、マージの内側（第 1 親..第 2 親）の読みを
+    親の組ごとに覚え、起点の違う範囲で同じマージに当たっても `git log` を実行し直さない（PR 5197 の r1-19）。"""
+    seen = inner if inner is not None else {}
     rows = _first_parent_rows(repo_git, f"{since}..{until}")
     for _sha, parents, subject in list(rows):
         pair = parents.split()
-        if len(pair) == 2 and included_decide.is_unit_merge(subject, formats.is_release_branch):
-            rows += _first_parent_rows(repo_git, f"{pair[0]}..{pair[1]}")
+        if len(pair) == 2 and (
+            included_decide.is_unit_merge(subject, formats.is_release_branch)
+            or included_decide.is_assembled_merge(subject, formats.is_assembled_branch)
+        ):
+            span = f"{pair[0]}..{pair[1]}"
+            if span not in seen:
+                seen[span] = _first_parent_rows(repo_git, span)
+            rows += seen[span]
     out: dict[int, str] = {}
     for sha, _parents, subject in rows:
-        number = included_decide.number_of(subject, (production,), formats.is_release_branch)
+        number = included_decide.number_of(subject, (production,), formats.is_assembled_branch)
         if number is not None and number not in out:
             out[number] = sha
     return out

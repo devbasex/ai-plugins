@@ -95,7 +95,7 @@ def test_render_implement_with_the_command_of_decision_1(tmp_path):
     out = tmp_path / "impl.json"
     extra = [x for v in _UNIT_ACCEPTANCE for x in ("--add", f"acceptance={v}")]
     assert route.main(["render", *_impl_args(out, tmp_path, *extra)]) == 0
-    assert _step(out, "review")["run"][5:] == launch_scripts.review_launch("impl", "u1", "origin/sprint/x")
+    assert _step(out, "review")["run"][5:] == launch_scripts.review_launch("impl", "u1", "origin/sprint/x", "sprint/x")
     assert _step(out, "acceptance")["run"] == ["ndf", "loop", "acceptance", "check", *_UNIT_ACCEPTANCE]
 
 
@@ -128,7 +128,7 @@ def test_render_implement_with_the_default_worker_holds_the_values_for_answer_wo
 
 def test_plan_values_go_to_the_state_dir_chosen_at_run_time(tmp_path):
     """PR 4319 の指摘 r2-2: プランが持つ worker の入力は、実行の選んだ保存先（--state-dir で上書きした先）の values.json になる。"""
-    raw = {"name": "impl", worker_kinds.PLAN_KEY: worker_kinds.plan_values("impl", {"branch": "u1"}, False)}
+    raw = {"name": "impl", worker_kinds.PLAN_KEY: worker_kinds.plan_values("impl", {"branch": "u1"}, False, False)}
     assert worker_kinds.hand_plan_values(tmp_path / "elsewhere", raw)
     held = worker_kinds.read_values(tmp_path / "elsewhere")
     assert held is not None and held["plan"] == "impl" and held["values"] == {"branch": "u1"} and held["local_tests"] is False
@@ -244,19 +244,23 @@ def test_launch_values_fill_the_review_from_the_remote_base_for_impl():
     """#3879 構成要素 4: 実装のテンプレートのレビューの起点は <リモート>/<base>。リモートが無ければ既定のリモート。"""
     given = {"branch": "u1", "base": "sprint/x", "remote": "upstream", "issue": "1"}
     got = route.launch_values(_launch_template("impl"), given)
-    assert got["review"] == launch_scripts.review_launch("impl", "u1", "upstream/sprint/x")
+    assert got["review"] == launch_scripts.review_launch("impl", "u1", "upstream/sprint/x", "sprint/x")
     assert got["acceptance"][:3] == ["--issue", "1", "--run"]
     assert route.launch_values(_launch_template("impl"), {**given, "run": RUN, "mode": "light"})["acceptance"] == [
         "--issue", "1", "--run", RUN, "--mode", "light",
     ]  # fmt: skip
     without = {k: v for k, v in given.items() if k != "remote"}
-    assert route.launch_values(_launch_template("impl"), without)["review"] == launch_scripts.review_launch("impl", "u1", "origin/sprint/x")
+    assert route.launch_values(_launch_template("impl"), without)["review"] == launch_scripts.review_launch(
+        "impl", "u1", "origin/sprint/x", "sprint/x"
+    )
 
 
 def test_launch_values_keep_the_base_for_other_templates_and_skip_given_values():
     """実装でないテンプレートの起点は base のまま。値を渡した差し込みは補わない。"""
     given = {"branch": "d1", "base": "develop", "remote": "origin", "issue": "1"}
-    assert route.launch_values(_launch_template("design"), given)["review"] == launch_scripts.review_launch("design", "d1", "develop")
+    assert route.launch_values(_launch_template("design"), given)["review"] == launch_scripts.review_launch(
+        "design", "d1", "develop", "develop"
+    )
     assert route.launch_values(_launch_template("design"), {**given, "review": ["r"], "acceptance": ["--issue", "2"]}) == {}
     assert route.launch_values(_launch_template("design"), {"base": "develop"}) == {}
 
@@ -294,7 +298,9 @@ def test_render_fills_the_default_review_on_the_single_route(tmp_path):
     ]  # fmt: skip
     assert route.main(["render", *args]) == 0
     review = _step(out, "review")["run"]
-    assert review[: len(launch_scripts.review_launch("design", "d1", "develop"))] == launch_scripts.review_launch("design", "d1", "develop")
+    assert review[: len(launch_scripts.review_launch("design", "d1", "develop", "develop"))] == launch_scripts.review_launch(
+        "design", "d1", "develop", "develop"
+    )
 
 
 def test_render_drops_local_tests_when_repo_declares_ci_only(tmp_path):
@@ -521,7 +527,7 @@ def test_design_pr_review_takes_the_base_of_the_design_pr_for_the_design_check(t
     assert "base" not in route.derived_locally(t, given, repo)
     got = route.launch_values(t, given)
     assert got["base"] == "sprint/s1" and seen == [("o/r", 12)]
-    assert got["review"] == launch_scripts.review_launch("design-pr-review", "12", "sprint/s1")
+    assert got["review"] == launch_scripts.review_launch("design-pr-review", "12", "sprint/s1", "sprint/s1")
     seen.clear()
     assert "base" not in route.launch_values(t, {**given, "base": "develop"}) and seen == []
     # 設定の起動を渡しても、base を省けば設計 PR の番号を求める

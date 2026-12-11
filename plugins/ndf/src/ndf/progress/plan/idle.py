@@ -1,7 +1,7 @@
 """空いた時間にやることの一覧（#4050 の決定 7・23・24・27、#4088 の 4・5 点目）。
 
 計画の行の課題のマイルストーンにある開いた Issue のうち、計画の行に無く設計の無いものを、優先順位で並べて計画のステートマシンへ
-`idle_listed` で書く。書き手はオーガナイザーだけである（事象の `actors`。CLI の書き手は `cli.caller_actor` が決める）。
+`idle_listed` で書く。書き手はオーガナイザーだけである（事象の `actors`。CLI の書き手は `caller_actor` が決める）。
 
 - `relist`（`ndf lanes idle refresh`）は最初に使い回しの判定を行う。最後の `idle_listed` の後に計画の事象が無く、その取得の始まりから
   `parallel-run.idle-reuse` の秒を越えていなければ、GitHub と基のブランチを読まずに前の一覧を返し、何も書かない（I20）
@@ -18,14 +18,16 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Optional
 
 import sqlalchemy as sa
 
-from ndf.adapters import github
+from ndf import identity
+from ndf.adapters import github, launch_records
 from ndf.adapters.git import Git, mask_urls
 from ndf.contracts import limits, named_cap, result
-from ndf.core import issue_docs
+from ndf.core import issue_docs, tracker
 from ndf.progress import lane, model, store
 from ndf.progress.lane import machine
 from ndf.progress.lane.types import IDLE_ADJUSTED, IDLE_LISTED, BaseRef, Lanes, PlanView
@@ -63,6 +65,21 @@ class IdleItem:
 
     def payload(self) -> dict[str, Any]:
         return {"issue": self.issue, "title": self.title, "milestone": self.milestone, "milestone_order": self.milestone_order}
+
+
+def caller_actor(environ: Mapping[str, str]) -> str:
+    """CLI を打った書き手（#4050 の決定 23）。オーガナイザーでないものを先に見て決め、`organizer` に決め打ちしない。
+
+    (1) 中継の子（`NDF_RELAY_PLAN`）は conductor (2) 耐久ワークフローの起動経路（`NDF_LANES_RUN`）は workflow
+    (3) NDF が起動した AI の子・人のいない実行・外のオーガナイザーのレーン（`launch_records.unattended`）は conductor (4) ほかは organizer。
+    """
+    if environ.get(identity.env_name("relay-plan")):
+        return "conductor"
+    if environ.get(identity.env_name("lanes-run")):
+        return model.WORKFLOW_ACTOR
+    if launch_records.unattended(environ):
+        return "conductor"
+    return "organizer"
 
 
 def github_failure(exc: Exception) -> str:
@@ -244,6 +261,12 @@ def _fresh_enough(view: PlanView, events: Sequence[model.Event], extra: Sequence
     return within is not None and (now - datetime.fromisoformat(body["fetched_at"])).total_seconds() <= within
 
 
+def refuse_tickets(cwd: Path) -> None:
+    """管理先が Redmine なら `Stop`。一覧はマイルストーンの GitHub の Issue から作るもので、番号の同じ Issue はチケットと別である（#5418）。"""
+    if tracker.redmine_main(cwd) is not None:
+        raise Stop("precondition", "Issue を Redmine で管理するリポジトリでは、空いた時間の一覧を GitHub の Issue から作らない")
+
+
 def _milestones(gh: github.GitHub, planned: Iterable[int], extra: Sequence[int]) -> list[int]:
     """計画の行の課題の所属のマイルストーン（1 束で読む）と `extra` の和。"""
     wanted = sorted(set(planned))
@@ -253,13 +276,13 @@ def _milestones(gh: github.GitHub, planned: Iterable[int], extra: Sequence[int])
 
 
 def _design_numbers(source: Source) -> set[int]:
-    """設計のある課題: 基のブランチの `issues/` の設計文書の番号と、開いた設計ブランチの PR の番号の和。"""
+    """設計のある課題: 基のブランチの `issues/<番号の並び>/` の設計文書の番号と、開いた設計ブランチの PR の番号の和。"""
     gh, git, base = source.gh, source.git, source.base
     done = git.fetch_branch(base.remote, base.branch)
     if done.returncode != 0:
         raise Stop("work_stopped", f"基のブランチ {base.ref} の取得に失敗した（{mask_urls(done.stderr.strip())}）")
-    paths = git.run("ls-tree", "--name-only", base.ref, "issues/").splitlines()
-    docs = {n for p in paths for n in issue_docs.design_issues(p.strip())}
+    paths = git.run("ls-tree", "-r", "--name-only", base.ref, f"{issue_docs.folder()}/").splitlines()
+    docs = {n for p in paths for n in issue_docs.design_issues(issue_docs.current_path(p.strip()))}
     heads = [str(p["head"]["ref"]) for p in gh.pages(f"/repos/{gh.repo}/pulls", {"state": "open"})]
     return docs | {n for h in heads if h.startswith(model.branch_prefix("design")) for n in model.design_branch_issues(h)}
 

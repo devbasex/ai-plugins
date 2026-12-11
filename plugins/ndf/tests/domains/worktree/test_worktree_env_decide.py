@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import re
+import subprocess
+from pathlib import Path
+
 import pytest
 import strategy_fixture
 
@@ -21,9 +25,19 @@ from ndf.domains.worktree import localenv_decide, merged_decide, session_decide,
         ("sprint/s1", "plugin", None, False),
     ],
 )
-def test_sprint_keep(branch: str, kind: str, contained: bool | None, kept: bool) -> None:
+def test_sprint_keep(tmp_path: Path, branch: str, kind: str, contained: bool | None, kept: bool) -> None:
     strategy = Strategy(strategy_fixture.section(kind))
-    assert (merged_decide.sprint_keep(branch, strategy, contained, "origin") is not None) == kept
+    assert (merged_decide.sprint_keep(branch, strategy, contained, "origin", tmp_path) is not None) == kept
+
+
+@pytest.mark.parametrize(("primary", "kept"), [("redmine", True), ("github", False)])
+def test_sprint_keep_protects_the_work_branch_of_redmine(tmp_path: Path, primary: str, kept: bool) -> None:
+    """`redmine` の `<branch_prefix><番号>-` のブランチも `sprint/` と同じく本番に含まれるまで残す（#5418 の受け入れ条件 20）。"""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    redmine = {"project": "ndf", "statuses": {"done": 5, "rejected": 6, "reopen": 2}, "branch_prefix": "feature/"}
+    strategy_fixture.write(tmp_path, "mobile", {"issues": {"primary": primary, "redmine": redmine}})
+    strategy = Strategy(strategy_fixture.section("mobile"))
+    assert (merged_decide.sprint_keep("feature/123-x", strategy, False, "origin", tmp_path) is not None) == kept
 
 
 def test_long_lived_keep() -> None:
@@ -113,10 +127,75 @@ def test_compose_values_and_volumes() -> None:
         ("echo > $HOME/x 2>&1 >/dev/null", []),
         ("cat <<EOF > o\nhi\nEOF", ["/r/o"]),
         ("echo 'unterminated", []),
+        ("rg -n tee README.md", []),
+        ("echo cp a b", []),
+        ("timeout 5 tee t", ["/r/t"]),
+        ("env A=1 /bin/mv a b", ["/r/b"]),
+        ("env -C docs /bin/tee README.md > o", ["/r/docs/README.md", "/r/o"]),
+        ('timeout 5 tee "O\'Reilly.md"', ["/r/O'Reilly.md"]),
+        ("env -S 'tee \"O Reilly.md\"'", ["/r/O Reilly.md"]),
+        ("printf x | xargs /bin/cp README.md", []),
+        ("xargs -I{} cp a {}", []),
+        ("xargs -I{} cp {} d", ["/r/d"]),
+        ("xargs -I{} -n1 tee {} t", ["/r/t"]),
+        ("xargs -I{} -n2 tee {}", ["/r/{}"]),  # 後の -n2 で置換をやめ、{} は字面のまま
+        ("xargs -I{} -I@ tee {} @", ["/r/{}"]),
+        ("xargs -I{} env -C {} tee /r/src/README.md", ["/r/src/README.md"]),
+        ("env -C docs -C src tee README.md", ["/r/src/README.md"]),
+        ("xargs cp -t d", ["/r/d"]),
+        ("flock /tmp/build.lock tee README.md", ["/r/README.md"]),
+        ("flock -w 5 l -c 'tee x'", []),
+        ("flock -nw 5 /tmp/build.lock tee README.md", ["/r/README.md"]),
+        ("flock /tmp/build.lock env -S 'tee \"O Reilly.md\"'", ["/r/O Reilly.md"]),
+        ("env -S '-C docs tee README.md'", ["/r/docs/README.md"]),
+        ("env -iC docs tee README.md", ["/r/docs/README.md"]),
+        ("env -C a env -C b tee R", ["/r/a/b/R"]),
+        ("env -C docs env -C src tee README.md", ["/r/docs/src/README.md"]),
+        ("xargs -I{} flock /tmp/build.lock cp src {}", []),
+        ("xargs -I{} env -C {} tee README.md", []),
+        ("xargs -I{} -n2 cp README.md fixed", []),
+        ("xargs -I{} tee {} t", ["/r/t"]),
+        ("cat <<EOF\n$((1 > 0 && 1 * (2+3)))\nEOF\n", []),
+        ("cat <<EOF\n$((1 + $(echo 2 > q)))\nEOF\n", ["/r/q"]),
     ],
 )
 def test_shell_targets(command: str, want: list[str]) -> None:
     assert write_target.shell_targets(command, "/r") == want
+
+
+def test_normalize_path_follows_links_before_parent_steps(tmp_path) -> None:
+    (tmp_path / "src" / "cache").mkdir(parents=True)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "shared").symlink_to(tmp_path / "src" / "cache")
+    root = str(tmp_path.resolve())
+    assert write_target.normalize_path("docs/shared/../code.py", root) == f"{root}/src/code.py"
+    assert write_target.shell_targets("cd docs/shared/..; echo > f", root) == [f"{root}/docs/f"]
+
+
+def test_trailing_link_is_replaced_by_sed_and_mv(tmp_path) -> None:
+    root = str(tmp_path.resolve())
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "allowed.md").write_text("a", encoding="utf-8")
+    (tmp_path / "file.md").symlink_to(tmp_path / "docs" / "allowed.md")
+    (tmp_path / "src" / "cache").mkdir(parents=True)
+    (tmp_path / "docs" / "shared").symlink_to(tmp_path / "src" / "cache")
+    linked = f"{root}/docs/allowed.md"
+    want = {
+        "sed -i s/a/b/ file.md": f"{root}/file.md",
+        "sed --follow-symlinks -i s/a/b/ file.md": linked,
+        "mv -T new.md file.md": f"{root}/file.md",
+        "mv new.md docs/shared": f"{root}/src/cache",
+        "cp x file.md": linked,
+        "echo > file.md": linked,
+        "cd -P docs/shared && cd .. && echo > note.md": f"{root}/src/note.md",
+    }
+    assert {c: write_target.shell_targets(c, root) for c in want} == {c: [v] for c, v in want.items()}
+
+
+def test_scan_tells_unreadable_from_no_writes() -> None:
+    assert write_target.scan("echo $(( > f", "/r") is None
+    assert write_target.scan("cat f", "/r") == []
+    assert write_target.scan(": < > f", "/r") is None
 
 
 def test_shell_targets_without_base_and_patch() -> None:
@@ -133,7 +212,8 @@ def test_shell_targets_without_base_and_patch() -> None:
         ("echo a &> o2", ["/r/o2"]),
         ("echo a &>> o3", ["/r/o3"]),
         ("echo a >| o4", ["/r/o4"]),
-        ("cat <> o5", []),  # NOTE: 現状固定。`<>` は書き込み先に出ない
+        ("cat <> o5", ["/r/o5"]),
+        ("cat <>o6", ["/r/o6"]),
         ("echo a >&2", []),
         ("echo a >& -", []),
         ("echo a >&2 >& - >& f", ["/r/f"]),
@@ -198,3 +278,21 @@ def test_shell_targets_redirects_home_and_no_base(monkeypatch: pytest.MonkeyPatc
 )
 def test_shell_targets_andor_characterization(command: str, want: list[str]) -> None:
     assert write_target.shell_targets(command, "/r") == want
+
+
+# データの接頭辞（#5456 の決定 2・I2）
+def test_store_prefix_is_stable_per_environment_and_differs_between_them() -> None:
+    assert testenv_decide.store_prefix("repo-wt-feat-a-123abc") == testenv_decide.store_prefix("repo-wt-feat-a-123abc")
+    assert testenv_decide.store_prefix("repo-wt-feat-a-123abc") != testenv_decide.store_prefix("repo-wt-feat-b-456def")
+
+
+@pytest.mark.parametrize("environment", ["", "x" * 40, "repo-wt-feat-a-123abc"])
+def test_store_prefix_has_a_fixed_shape(environment: str) -> None:
+    got = testenv_decide.store_prefix(environment)
+    assert len(got) == 14 and re.fullmatch(r"wt[0-9a-f]{12}", got)
+    assert got.startswith(testenv_decide.STORE_PREFIX_HEAD) and testenv_decide.STORE_PREFIX_DIGEST == 12
+
+
+def test_compose_values_names_the_network_by_the_constant() -> None:
+    assert testenv_decide.SHARED_NETWORK_ENV == "NDF_SHARED_NETWORK"
+    assert testenv_decide.compose_values("e", 0, "/w", "net", {})[testenv_decide.SHARED_NETWORK_ENV] == "net"

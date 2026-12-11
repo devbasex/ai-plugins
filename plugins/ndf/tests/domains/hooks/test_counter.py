@@ -181,3 +181,47 @@ def test_model_wait_without_a_usable_counter(tmp_path):
     c = Counter.unusable()
     c.mark_model_wait()
     assert c.model_waited() is False and "model_wait" not in c.data
+
+
+def test_close_keeps_the_previous_state_when_it_cannot_be_written(tmp_path):
+    with Counter.open("enc-1", tmp_path) as c:
+        c.bump("kept")
+    with Counter.open("enc-1", tmp_path) as c:
+        c.data["counts"]["bad\udcff"] = 1
+    with Counter.open("enc-1", tmp_path) as c:
+        assert c.data["counts"] == {"kept": 1}
+
+
+def test_seen_keeps_only_the_newest_items_across_user_inputs(tmp_path):
+    with Counter.open("seen-1", tmp_path) as c:
+        c.mark_seen("k", ["a", "b"], 3)
+        c.mark_seen("k", ["c", "d"], 3)
+        assert not c.seen("k", "a")  # 確定するまでは書かない
+        c.confirm_seen()
+        c.reset()
+        assert [c.seen("k", x) for x in "abcd"] == [False, True, True, True]
+    with Counter.open("seen-1", tmp_path) as c:
+        c.mark_seen("k", ["e"], 3)  # 確定せずに閉じた予約は残さない
+    with Counter.open("seen-1", tmp_path) as c:
+        assert [c.seen("k", x) for x in "bcde"] == [True, True, True, False]
+    assert not Counter.unusable().seen("k", "b")
+
+
+def test_5350_the_lane_wait_mark_holds_the_key_and_any_input_clears_it(tmp_path):
+    """決定 7・終える文の対応付け (d): マーカーは待ちのキーを持ち、利用者の入力でも中継の入力でも消える（入力の後の回答を 2 回目と数えない）。"""
+    for source in ("human", "relay"):
+        with Counter.open("abc-1", tmp_path) as c:
+            assert c.lane_waited() is None
+            c.mark_lane_wait("toolu_a")
+            assert c.lane_waited() == "toolu_a"
+        with Counter.open("abc-1", tmp_path) as c:
+            assert c.lane_waited() == "toolu_a"
+            c.reset(source)
+            assert c.lane_waited() is None
+    with Counter.open("abc-1", tmp_path) as c:
+        c.mark_relay()
+        c.mark_lane_wait("toolu_b")
+        assert c.reset() == "relay" and c.lane_waited() is None
+    unusable = Counter.unusable()
+    unusable.mark_lane_wait("toolu_c")
+    assert unusable.lane_waited() is None

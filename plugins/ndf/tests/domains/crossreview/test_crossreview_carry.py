@@ -24,10 +24,10 @@ ITEMS = ("Mission", "Value 1", "Value 5", "P1", "C7")
 V11, V12 = (identity_of("approved", n, digit * 64, "c" * 64) for n, digit in ((11, "a"), (12, "b")))
 VALUE, REDLINE, CITATION = "反する指摘", "人に聞く操作", "根拠の記述の誤り"
 ERROR = {"path": "doc.md", "line": 3, "cited": "Value 9", "kind": "unknown", "unknown": ["Value 9"], "text": CITATION}
-MARKS = ("mvv", "mvv_pinned", "redline", "redline_items", "judged_mvv", "unpinned_severity")
+MARKS = ("mvv", "mvv_pinned", "judged_mvv", "unpinned_severity")
 JUDGED = {
     VALUE: {"mvv": "Value 5", "mvv_pinned": True, "judged_mvv": V11, "unpinned_severity": "minor"},
-    REDLINE: {"mvv": "P1", "redline": True, "redline_items": ["P1", "C7"], "judged_mvv": V11},
+    REDLINE: {"mvv": "P1", "mvv_pinned": True, "judged_mvv": V11, "unpinned_severity": "minor"},
     CITATION: {"judged_mvv": V11},
 }
 
@@ -82,11 +82,11 @@ def _handed(journal: FindingJournal) -> list[str]:
 
 
 def test_issue_4090_5_judgements_come_back_from_the_record() -> None:
-    """軽い重さの「人の承認が要る操作」の指摘も記録のコメントに載り、3 つの指摘が判定ごと戻る。"""
+    """MVV の項目（必ず人の承認が要る操作を含む）に反する指摘と根拠の記述の誤りが記録のコメントに載り、判定ごと戻る。"""
     listed, marks = prior_decide.recorded([_published(_left())])
     journal = _resumed(listed)
     assert (_marks(journal), marks) == (JUDGED, {})
-    assert _handed(journal) == [VALUE, CITATION] and journal.warnings == []
+    assert _handed(journal) == [VALUE, REDLINE, CITATION] and journal.warnings == []
     assert journal.restate(V11) == []
 
 
@@ -111,7 +111,7 @@ def test_issue_4090_5_judgements_of_an_earlier_mvv_are_dropped() -> None:
     rows = {r["text"]: r for r in journal.rows.values()}
     assert (rows[VALUE]["severity"], rows[REDLINE]["severity"], rows[CITATION]["by"]) == ("minor", "minor", "ndf")
     [old] = rows[REDLINE]["mvv_history"]
-    assert (old["judged_mvv"], old["mvv"], old["redline_items"], old["outcome"]) == (V11, "P1", ["P1", "C7"], fin.UNRESOLVED)
+    assert (old["judged_mvv"], old["mvv"], old["outcome"]) == (V11, "P1", fin.UNRESOLVED)
     assert _handed(journal) == [CITATION] and journal.warnings == [] and journal.restate(V12) == []
     # 根拠の記述の誤りは、次の確かめが今の MVV での判定を置き直す
     journal.ingest_citations([ERROR], V12, 1)
@@ -120,18 +120,14 @@ def test_issue_4090_5_judgements_of_an_earlier_mvv_are_dropped() -> None:
 
 def test_carried_item_missing_from_the_mvv_is_an_ordinary_finding_with_a_warning() -> None:
     listed, _ = prior_decide.recorded([_published(_left())])
-    journal = _resumed(listed, items=("Mission", "C7"))
-    assert _marks(journal) == {
-        VALUE: {},
-        REDLINE: {"mvv": "C7", "redline": True, "redline_items": ["C7"], "judged_mvv": V11},
-        CITATION: {"judged_mvv": V11},
-    }
+    journal = _resumed(listed, items=("Mission", "P1"))
+    assert _marks(journal) == {VALUE: {}, REDLINE: JUDGED[REDLINE], CITATION: {"judged_mvv": V11}}
     assert journal.rows["p-r1-1"]["severity"] == "minor"
     [warning] = journal.warnings
     assert "p-r1-1" in warning and "MVV の項目" in warning and "p-r1-2" not in warning
 
 
-@pytest.mark.parametrize("bad", [{"redline_items": "P1", "mvv": 5}, {"redline_items": [1, None], "mvv": ["P1"], "unpinned_severity": "?"}])
+@pytest.mark.parametrize("bad", [{"mvv": 5}, {"mvv": ["P1"], "unpinned_severity": "?"}])
 def test_values_of_another_shape_in_the_record_are_not_read(bad: dict[str, Any]) -> None:
     row = {"id": "r1-1", "text": VALUE, "by": "codex", "outcome": fin.UNRESOLVED, "judged_mvv": V11, **bad}
     remark = Remark("comment", "ndf", report_decide.comment(PR, {store.FINDINGS: [row]}, None), trusted=True)
@@ -139,15 +135,15 @@ def test_values_of_another_shape_in_the_record_are_not_read(bad: dict[str, Any])
     assert _marks(journal) == {VALUE: {}} and len(journal.warnings) == 1
 
 
-def test_record_lists_light_findings_only_when_they_wait_for_a_person_or_were_made_by_ndf() -> None:
+def test_record_lists_light_findings_only_when_they_were_made_by_ndf() -> None:
     rows = [
         {"id": "r1-1", "text": "軽い"},
-        {"id": "r1-2", "text": REDLINE, "redline": True, "mvv": "P1", "redline_items": ["P1"], "judged_mvv": V11},
+        {"id": "r1-2", "text": REDLINE, "mvv": "P1", "judged_mvv": V11},
         {"id": "r1-n1", "text": CITATION, "by": "ndf", "citation_key": "k" * 64, "judged_mvv": V11},
     ]
     data = {store.FINDINGS: [{"by": "codex", "outcome": fin.UNRESOLVED, "severity": "minor", **r} for r in rows]}
     block = report_decide.open_block(data)
-    assert [i["id"] for i in report_decide.open_items(block)] == ["r1-2", "r1-n1"]
+    assert [i["id"] for i in report_decide.open_items(block)] == ["r1-n1"]
     # 根拠の記述の誤りを見分ける値は、手元の状態ファイルだけに持つ
     assert "citation_key" not in block and "k" * 64 not in block
 
@@ -165,19 +161,27 @@ def _held(outcome: str = fin.UNRESOLVED, mvv: Optional[str] = None) -> FindingJo
     return journal
 
 
-@pytest.mark.parametrize("outcome", [fin.UNRESOLVED, fin.FIXED, fin.SKIPPED])
-@pytest.mark.parametrize("judged", [None, V11, V12])
-def test_redline_in_the_record_is_put_on_the_finding_already_held(outcome: str, judged: Optional[str]) -> None:
+@pytest.mark.parametrize("judged", [None, V12])
+def test_judgement_in_the_record_is_put_on_an_open_finding_already_held(judged: Optional[str]) -> None:
     listed, _ = prior_decide.recorded([_published(_left())])
-    journal = _held(outcome, judged)
+    journal = _held(fin.UNRESOLVED, judged)
     assert "r1-1" not in journal.carry(listed, ITEMS, V11) and journal.merged == ["r1-1"]
     assert [r["id"] for r in journal.rows.values() if r["text"] == REDLINE] == ["r1-1"]
-    assert (_marks(journal)[REDLINE], journal.rows["r1-1"]["outcome"]) == (JUDGED[REDLINE], fin.UNRESOLVED)
-    assert REDLINE not in _handed(journal) and journal.revived == ([] if outcome == fin.UNRESOLVED else ["r1-1"])
-    # 同じ記録をもう一度読んでも変わらず、人が閉じた後も戻さない
+    marks = _marks(journal)[REDLINE]
+    assert (marks["mvv"], marks["mvv_pinned"], marks["judged_mvv"], journal.rows["r1-1"]["outcome"]) == ("P1", True, V11, fin.UNRESOLVED)
+    assert REDLINE in _handed(journal) and journal.revived == []
+    # 同じ記録をもう一度読んでも変わらず、閉じた後も戻さない
     journal.rows["r1-1"]["outcome"] = fin.FIXED
     assert journal.carry(listed, ITEMS, V11) == [] and journal.merged == []
     assert journal.rows["r1-1"]["outcome"] == fin.FIXED
+
+
+@pytest.mark.parametrize("outcome", [fin.FIXED, fin.SKIPPED])
+def test_judgement_in_the_record_does_not_reopen_a_closed_finding(outcome: str) -> None:
+    listed, _ = prior_decide.recorded([_published(_left())])
+    journal = _held(outcome)
+    journal.carry(listed, ITEMS, V11)
+    assert (journal.merged, journal.revived, journal.rows["r1-1"]["outcome"], _marks(journal)[REDLINE]) == ([], [], outcome, {})
 
 
 def test_judgement_of_another_mvv_in_the_record_is_not_put_on_the_finding_already_held() -> None:
@@ -186,10 +190,11 @@ def test_judgement_of_another_mvv_in_the_record_is_not_put_on_the_finding_alread
     assert (_marks(journal)[REDLINE], journal.merged, REDLINE in _handed(journal)) == ({}, [], True)
 
 
-def test_redline_judged_on_a_tracked_thread_reaches_the_first_state_directory(
+def test_approval_required_operation_judged_on_a_tracked_thread_reaches_the_first_state_directory(
     repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, hub
 ) -> None:
-    """別の保存先が、状態ファイルの追うスレッドの指摘をレッドラインと判定した後に、元の保存先で再開しても修正担当へ渡さない。"""
+    """別の保存先が、状態ファイルの追うスレッドの指摘を `P1` に当たると判定した後に元の保存先で再開すると、その判定を重ねて
+    修正担当へ渡す。"""
     _push_base(repos, text=REDLINE_BODY)
     plain = {**MAJOR, "path": "doc.md"}
     first = Recording(tmp_path / "st", {"codex": [[plain]], "kiro": [[]]}, decide=lambda fid: None)
@@ -199,10 +204,10 @@ def test_redline_judged_on_a_tracked_thread_reaches_the_first_state_directory(
     _run(capsys, monkeypatch, other, wt, "--base", "main", "--max-rounds", "1")
     hub.port.existing = [Remark("comment", "ndf", hub.comments[-1][2], trusted=True)]
     again = Recording(tmp_path / "st", {"codex": [], "kiro": []}, decide=lambda fid: None)
-    _, got = _run(capsys, monkeypatch, again, wt, "--base", "main", "--max-rounds", "1")
+    _run(capsys, monkeypatch, again, wt, "--base", "main", "--max-rounds", "1")
     [row] = _state(tmp_path / "st")["findings"]
-    assert (row["mvv"], row["redline"], row["outcome"]) == ("P1", True, fin.UNRESOLVED)
-    assert "人の承認を待つ 1" in got["summary"]
+    assert (row["mvv"], row["outcome"]) == ("P1", fin.UNRESOLVED)
+    assert MAJOR["text"] in _prompt(again, "claude")
 
 
 # --- 戻した根拠の記述の誤り --------------------------------------------------------------------
@@ -286,11 +291,11 @@ def test_citation_error_of_a_thread_in_the_state_file_is_not_carried_again(
 # --- 起動し直したときの扱い ---------------------------------------------------------------------
 
 
-def test_issue_4090_5_redline_still_waits_for_a_person_after_starting_over(
+def test_issue_4090_5_approval_required_operation_is_handed_to_the_fixer_after_starting_over(
     repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, hub
 ) -> None:
-    """空の状態ディレクトリから始め直しても、必ず人の承認が要る操作の指摘は修正担当へ渡さず、収束も止めない。MVV の項目に反する指摘は
-    スレッドから判定ごと戻り、直すまで収束しない。"""
+    """空の状態ディレクトリから始め直しても、必ず人の承認が要る操作に当たる指摘と MVV の項目に反する指摘は、スレッドから判定ごと
+    戻り、修正担当へ渡る。直すか理由を添えて見送るまで収束しない。"""
     _push_base(repos, text=REDLINE_BODY)
     held = {"text": REDLINE, "severity": "minor", "impact": IMPACT, "mvv": "P1"}
     value = {**MAJOR, "severity": "minor", "mvv": "Value 1", "path": "doc.md"}
@@ -301,10 +306,10 @@ def test_issue_4090_5_redline_still_waits_for_a_person_after_starting_over(
     again = Recording(tmp_path / "st2", {"codex": [], "kiro": []})
     again._fixes = 1
     code, got = _run(capsys, monkeypatch, again, wt, "--base", "main")
-    assert (code, got["status"]) == (0, "ok") and "人の承認を待つ 1" in got["summary"]
-    assert MAJOR["text"] in _prompt(again, "claude") and REDLINE not in _prompt(again, "claude")
+    assert (code, got["status"]) == (0, "ok")
+    assert MAJOR["text"] in _prompt(again, "claude") and REDLINE in _prompt(again, "claude")
     rows = {r["text"]: r for r in _state(again.state_dir)["findings"]}
-    assert (rows[REDLINE]["redline"], rows[REDLINE]["mvv"], rows[REDLINE]["outcome"]) == (True, "P1", fin.UNRESOLVED)
+    assert (rows[REDLINE]["mvv"], rows[REDLINE]["outcome"]) == ("P1", fin.FIXED)
     assert (rows[MAJOR["text"]]["mvv"], rows[MAJOR["text"]]["outcome"]) == ("Value 1", fin.FIXED)
     assert not any("MVV" in p["result"] for p in got["process"] if p["run"] == "start")
 
@@ -318,15 +323,19 @@ def test_issue_4076_finding_hidden_in_the_own_record_is_not_doubled(
     text = f"{SECRET} を文書に書いた"
     held = {"text": text, "severity": "minor", "impact": IMPACT, "mvv": "P1"}
     first = Recording(tmp_path / "st", {"codex": [[held]], "kiro": [[]]}, decide=lambda fid: None)
-    _run(capsys, monkeypatch, first, wt, "--base", "main")
+    _run(capsys, monkeypatch, first, wt, "--base", "main", "--max-rounds", "1")
     body, own = hub.comments[-1][2], _state(tmp_path / "st")[report_decide.COMMENT_KEY]
     assert [i["text"] for i in report_decide.open_items(body)] != [text]
     hub.port.existing = [Remark("comment", "ndf", body, trusted=True, url=own)]
+    # 指摘は修正担当へ渡るので、偽の修正担当のコミットのファイル名を前の起動と重ねない
     again = Recording(tmp_path / "st", {"codex": [[]], "kiro": [[]]}, decide=lambda fid: None)
-    _, got = _run(capsys, monkeypatch, again, wt, "--base", "main")
-    assert [r["id"] for r in _state(tmp_path / "st")["findings"]] == ["r1-1"] and "人の承認を待つ 1" in got["summary"]
+    again._fixes = 1
+    _run(capsys, monkeypatch, again, wt, "--base", "main", "--max-rounds", "1")
+    assert [r["id"] for r in _state(tmp_path / "st")["findings"]] == ["r1-1"]
     # 別の保存先は、同じコメントから引き継ぐ
-    _run(capsys, monkeypatch, Recording(tmp_path / "st2", {"codex": [[]], "kiro": [[]]}), wt, "--base", "main")
+    other = Recording(tmp_path / "st2", {"codex": [[]], "kiro": [[]]})
+    other._fixes = 2
+    _run(capsys, monkeypatch, other, wt, "--base", "main")
     assert [r["id"] for r in _state(tmp_path / "st2")["findings"]] == ["p-r1-1"]
 
 

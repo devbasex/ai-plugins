@@ -163,13 +163,13 @@ def env(world, st, monkeypatch):
         launch=lambda st_, tid, cwd: None,
         invoker=invoker,
         prepare=lambda r, work_dir, cwd: None,
-        records=lambda cwd: lanes._NoRecords(),
+        records=lambda cwd: lambda _kind: lanes._NoRecords(),
         sleep=lambda s: None,
         pull_of=lambda number: hub.pulls_of.get(number),
         pulls_of_head=lambda branch: hub.pulls_by_head([branch])[branch],
     )
     monkeypatch.setattr(finishing, "shared_hub", lambda cwd: lambda: hub)
-    monkeypatch.setattr(finishing, "github_records", lambda cwd: lanes._NoRecords())
+    monkeypatch.setattr(finishing, "tracker_records", lambda cwd: lambda _kind: lanes._NoRecords())
     return SimpleNamespace(env=e, values=values, calls=calls, script=script, hub=hub, commands=commands)
 
 

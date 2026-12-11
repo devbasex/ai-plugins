@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
 
 from ndf.contracts import worker_kinds as wk
 
-PLAN_ERROR = "work_values は plan, values, inputs, local_tests を持つ辞書にする"
+PLAN_ERROR = "work_values は plan, values, inputs, local_tests を持つ辞書にする（lint は、あれば真偽値）"
 
 
 def _held(**over: Any) -> dict[str, Any]:
@@ -24,7 +25,7 @@ def _plan(**over: Any) -> dict[str, Any]:
 
 
 def test_values_of_returns_the_held_values_when_the_shape_matches():
-    held = _held()
+    held = _held(lint=False)
     assert wk.values_of(held) == held
 
 
@@ -35,8 +36,25 @@ def test_values_of_moves_the_product_version_held_before_the_rename():
     assert wk.kind_gaps("layout-review", got["values"], got["inputs"]) == {}
 
 
+def test_values_of_reads_a_missing_lint_as_false():
+    """#5007 の決定 5: `lint` の無い前のバージョンの値は、静的解析のステップの無いプランとして偽で読む。"""
+    assert wk.values_of(_held())["lint"] is False
+    assert wk.values_of(_held(lint=True))["lint"] is True
+
+
+@pytest.mark.parametrize("lint", [0, 1, "true", None])
+def test_values_of_refuses_a_lint_that_is_not_a_boolean(lint):
+    assert wk.values_of(_held(lint=lint)) is None
+
+
+def test_plan_values_error_accepts_a_missing_lint_and_refuses_a_wrong_one():
+    assert wk.plan_values_error({wk.PLAN_KEY: _plan()}) is None
+    assert wk.plan_values_error({wk.PLAN_KEY: _plan(lint=True)}) is None
+    assert wk.plan_values_error({wk.PLAN_KEY: _plan(lint="x")}) == PLAN_ERROR
+
+
 def test_values_of_keeps_extra_keys():
-    held = _held(extra=1)
+    held = _held(extra=1, lint=False)
     assert wk.values_of(held) == held
 
 
@@ -67,7 +85,7 @@ def test_plan_values_error_none_without_the_key():
 
 def test_plan_values_error_none_for_the_matching_shape_without_at():
     assert wk.plan_values_error({wk.PLAN_KEY: _plan()}) is None
-    assert wk.plan_values_error({wk.PLAN_KEY: wk.plan_values("p", {"a": 1}, True)}) is None
+    assert wk.plan_values_error({wk.PLAN_KEY: wk.plan_values("p", {"a": 1}, True, False)}) is None
 
 
 def test_plan_values_error_ignores_at_and_extra_keys():
@@ -115,7 +133,7 @@ def test_released_of_drops_a_delivery_that_is_not_an_object_and_an_unknown_store
 
 
 def test_write_released_changes_only_the_recorded_keys(tmp_path):
-    wk.write_values(tmp_path, "release", {"repo": "/r"}, {"pr": 3}, True)
+    wk.write_values(tmp_path, "release", {"repo": "/r"}, {"pr": 3}, (True, False))
     before = wk.read_values(tmp_path)
     wk.write_released(tmp_path, wk.Recorded("main abc1234", ROW, "none"))
     after = wk.read_values(tmp_path)
@@ -132,7 +150,62 @@ def test_write_released_without_values_raises(tmp_path):
         wk.write_released(tmp_path, wk.Recorded("x", None, None))
 
 
-UNIT_KINDS = ("impl", "fix", "ci-fix", "fix-push", "fix-base")
+def _on_disk(state_dir) -> dict[str, Any]:
+    return json.loads((state_dir / wk.VALUES_FILE).read_text(encoding="utf-8"))
+
+
+FULL = wk.Recorded("main abc1234", ROW, "versioned", 42)
+FULL_ON_DISK = {"released_version": "main abc1234", "released_delivery": ROW, "released_store": "versioned", "released_bundle": 42}
+
+
+def test_write_values_writes_the_recorded_value_under_the_four_keys(tmp_path):
+    # 直す前の NDF が書いた values.json も読むので、ファイル上のキー名と値の形を変えない
+    wk.write_values(tmp_path, "release", {"repo": "/r"}, {}, (False, False), released=FULL)
+    held = _on_disk(tmp_path)
+    assert {k: v for k, v in held.items() if k.startswith("released_")} == FULL_ON_DISK
+    assert wk.released_of(held) == FULL
+
+
+def test_write_values_writes_only_the_given_parts_of_the_recorded_value(tmp_path):
+    wk.write_values(tmp_path, "release", {}, {}, (False, False), released=wk.Recorded("v", None, None))
+    assert {k: v for k, v in _on_disk(tmp_path).items() if k.startswith("released_")} == {"released_version": "v"}
+    wk.write_values(tmp_path, "release", {}, {}, (False, False))
+    assert not [k for k in _on_disk(tmp_path) if k.startswith("released_")]
+
+
+def test_write_released_writes_and_removes_the_bundle(tmp_path):
+    wk.write_values(tmp_path, "release", {}, {}, (False, False))
+    wk.write_released(tmp_path, FULL)
+    held = _on_disk(tmp_path)
+    assert {k: v for k, v in held.items() if k.startswith("released_")} == FULL_ON_DISK
+    assert wk.released_of(held) == FULL
+    wk.write_released(tmp_path, wk.Recorded("x", ROW, "none"))
+    assert "released_bundle" not in _on_disk(tmp_path)
+    wk.write_released(tmp_path, None)
+    assert not [k for k in _on_disk(tmp_path) if k.startswith("released_")]
+
+
+def test_write_released_keeps_other_keys_starting_with_released(tmp_path):
+    # 消すのは 4 つの記録済みのキーだけで、似た名前のほかのキーは残す
+    wk.write_values(tmp_path, "release", {}, {}, (False, False))
+    path = tmp_path / wk.VALUES_FILE
+    held = _on_disk(tmp_path)
+    path.write_text(json.dumps({**held, "released_note": "keep"}), encoding="utf-8")
+    wk.write_released(tmp_path, None)
+    assert _on_disk(tmp_path)["released_note"] == "keep"
+
+
+@pytest.mark.parametrize(("bundle", "number"), [(7, 7), ("12", 12), (0, None), ("07", None), (-1, None), ("x", None), (None, None)])
+def test_released_of_reads_the_bundle_only_as_a_positive_number(bundle, number):
+    held = {**_held(), "released_version": "v", "released_bundle": bundle}
+    assert wk.released_of(held) == wk.Recorded("v", None, None, number)
+
+
+def test_released_keys_are_the_four_on_disk_names():
+    assert set(wk.RELEASED_KEYS) == set(FULL_ON_DISK)
+
+
+UNIT_KINDS = ("impl", "fix", "ci-fix", "lint-fix", "fix-push", "fix-base")
 
 
 @pytest.mark.parametrize("kind", UNIT_KINDS)

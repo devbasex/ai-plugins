@@ -6,19 +6,18 @@ worktree の設定・セッション開始 hook・テスト環境の割り当て
 
 | 語 | 識別子 | 意味 | 廃止した語 | 廃止した識別子 | SSOT |
 | --- | --- | --- | --- | --- | --- |
-| worktree | `worktree` | 開発の変更を行う git worktree。課題ごとに 1 つ切る | 作業ツリー | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
+| worktree | `worktree` | 開発の変更を行う git worktree。Issue ごとに 1 つ切る | 作業ツリー | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | メインディレクトリ | — | リポジトリを clone したディレクトリ | 主ディレクトリ | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | worktree レジストリ | `registry` | 割り当て・ポート・基準のタグ・公開の記録を持つ JSON（<メインディレクトリ>/.ndf/var/worktree-registry.json） | — | — | `docs/specifications/ndf-file-locations.md` |
-| 共有設定 | — | .ndf/worktree.json。git で追跡する | 共有の宣言 | — | `docs/specifications/ndf-worktree-declaration-and-entry-points.md` |
-| 個人設定 | — | .ndf/worktree.local.json。git で追跡しない | 個人の宣言 | — | `docs/specifications/ndf-worktree-declaration-and-entry-points.md` |
-| 実効設定 | — | wt_declaration が返す、共有設定に個人設定を反映した JSON | 重ね合わせた宣言 | — | `docs/specifications/ndf-worktree-declaration-and-entry-points.md` |
 | 追従 | — | セッション開始 hook がメインディレクトリの HEAD を git checkout --detach で動かすこと（follow_branch） | — | — | `docs/specifications/ndf-worktree-declaration-and-entry-points.md` |
 | セッション開始 hook | — | worktree-session.sh。Claude Code / Codex の SessionStart、Kiro の agentSpawn などで動く | 開始時の hook | — | `docs/specifications/ndf-worktree-declaration-and-entry-points.md` |
 | 開発 worktree | — | 人が変更を加えて Pull Request にする worktree。ブランチを持つ | 開発用の worktree | — | `plugins/ndf/skills/worktree/SKILL.md` |
 | レビュー worktree | — | cross-review と cross-refactoring が一時的に使う worktree。システムの一時ディレクトリに置く | レビュー用の worktree | — | `plugins/ndf/skills/worktree/SKILL.md` |
 | 依存物 | — | パッケージマネージャが入れる、追跡されないディレクトリ（`vendor/`・`node_modules/`・`.venv` など）。worktree には最初から無い | — | — | `plugins/ndf/skills/worktree/SKILL.md` |
 | 依存の用意 | — | worktree を作った直後、または未用意の既存 worktree を使う前（使い回し・手で打つやり直し）に、設定に従って依存物を worktree で使える状態にすること。手段（コマンド・参照・複製）は問わない | — | — | `plugins/ndf/skills/worktree/SKILL.md` |
-| テスト環境 | — | 1 つの worktree に対応して立ち上げる、テスト実行に必要なサービスの一式。番号で識別され、他の worktree とポート・データ保存先・ネットワークを共有しない | — | — | `plugins/ndf/skills/worktree/references/test-execution.md` |
+| テスト環境 | — | 1 つの worktree に対応して立ち上げる、テスト実行に必要なサービスの一式。番号で識別され、他の worktree とポートとネットワークを共有しない。データ保存先も共有しないが、共用のストアを設定したリポジトリでは DB とキャッシュを共用し、データの接頭辞で分ける | — | — | `plugins/ndf/skills/worktree/references/test-execution.md` |
+| 共用のストア | `shared_store` | 全部の worktree のテスト環境が共用する DB とキャッシュ。テスト環境とは別の compose プロジェクト 1 つで動き、設定の testenv.shared_store が定める | — | — | `plugins/ndf/skills/worktree/references/test-execution.md` |
+| データの接頭辞 | `store_prefix` | 共用のストアの中で worktree のテストのデータを分ける、割り当ての環境名から決まる固定長の文字列。テストは DB の名前とキャッシュのキーの頭に付ける | — | — | `plugins/ndf/skills/worktree/references/test-execution.md` |
 | テスト環境の用意 | — | 到達の確認が通らないときに、テスト環境を起動して到達を確かめ直すこと | — | — | `plugins/ndf/skills/worktree/references/test-execution.md` |
 | テスト環境のスロット | — | テスト環境へ割り当てる 0〜63 の番号。worktree ごとのポートの計算に使う | — | — | `docs/specifications/ndf-testenv-reclaim.md` |
 | テスト環境の割り当て | — | worktree とテスト環境の環境名・スロット・ポートの対応。worktree レジストリの 1 行で、解放の時刻が空の間は有効である | — | — | `docs/specifications/ndf-testenv-reclaim.md` |
@@ -35,7 +34,9 @@ worktree の設定・セッション開始 hook・テスト環境の割り当て
 | オーナーの記録 | — | オーナーのキーごとに 1 つ、状態の保存先の leases/<リポジトリ>/ に置く記録。実行の識別子・エントリポイント・開始・最後に動いた時刻・終わった時刻・オーナーのプロセス（pid・開始時刻・ホスト名）を持つ。片付けがオーナーの生存を判定するときに読む（#2229・#2342） | — | — | `docs/specifications/ndf-run-state-owner-and-sweep.md` |
 | 寿命の窓 | — | オーナーの記録が終わっていなくても、最後に動いた時刻からこの長さを過ぎたオーナーを死んでいるとみなす長さ。オーナーの部品（leases/）の記録では別のホストの記録にだけ使い、同じホストの生死は pid と開始時刻で決める。値はオーナーのコントラクトの window_seconds に置く。レビュー worktree は 24 時間（#2229・#2342）、見直しのオーナーは既定 15 分（#2315） | — | — | `docs/specifications/ndf-run-state-owner-and-sweep.md` |
 | 片付け | — | 状態の一覧に従い、オーナーの終わった残る状態を外し、残したものと理由を返す処理（run_state.sweep_states）。git が拒めば止まる操作だけで行う（#2229） | — | — | `docs/specifications/ndf-run-state-owner-and-sweep.md` |
-| オーナーのキー | `lease_key` | オーナーの記録を取り合う単位。エントリポイントのコントラクトが、解決した入力から作る形を定義する（例 cross-refactoring:pr=2301。#2335） | — | — | `plugins/ndf/skills/development-workflow/references/loop.md` |
-| オーナーのコントラクト | — | エントリポイントのコントラクトの行が持つ lease の設定。サブコマンドごとにキーの形・オーナーの単位・寿命の窓・返すサブコマンドかを決める。見直しのオーナーが実行時に取る記録（オーナーの設定）とは別の物である（#2342） | — | — | `docs/specifications/ndf-lease-stage-and-concurrent-runs.md` |
-| オーナーの単位 | — | オーナーの記録を誰が持つか。run はエントリポイントの 1 回の実行で、実行の終わりで返す。session はランタイムのセッション（Claude Code・Codex のプロセス）で、返すエントリポイントが呼ばれるかセッションが終わるまで持つ（#2342） | — | — | `docs/specifications/ndf-lease-stage-and-concurrent-runs.md` |
+| オーナーのキー | `lease_key` | オーナーの記録を取り合う対象。エントリポイントのコントラクトが、解決した入力から作る形を定義する（例 cross-refactoring:pr=2301。#2335） | — | — | `plugins/ndf/skills/development-workflow/references/loop.md` |
+| オーナーのコントラクト | — | エントリポイントのコントラクトの行が持つ lease の設定。サブコマンドごとにキーの形・オーナーのスコープ・寿命の窓・返すサブコマンドかを決める。見直しのオーナーが実行時に取る記録（オーナーの設定）とは別の物である（#2342） | — | — | `docs/specifications/ndf-lease-stage-and-concurrent-runs.md` |
+| オーナーのスコープ | — | オーナーの記録を誰が持つか。run はエントリポイントの 1 回の実行で、実行の終わりで返す。session はランタイムのセッション（Claude Code・Codex のプロセス）で、返すエントリポイントが呼ばれるかセッションが終わるまで持つ（#2342） | オーナーの単位 | — | `docs/specifications/ndf-lease-stage-and-concurrent-runs.md` |
 | 割り当て表 | `allocations` | テスト環境の割り当ての一覧（worktree-registry.json） | 台帳 | — | `plugins/ndf-next/skills/development-workflow/references/glossary.md` |
+| 依存物の共有 | — | worktree ごとの依存物を、同じファイルシステムにあるパッケージのキャッシュからのリンクで作り、ファイルの実体を worktree の数だけ複写しないこと。依存物のディレクトリは worktree ごとに別である | — | — | — |
+| 空きの下限 | — | worktree の保存先とステートマシンの DB の保存先のファイルシステムで、新しい worktree の作成と行を始めるレーンの起動を許す空きの最小の量。既定はファイルシステムの大きさの 10% を 5 GiB 以上・20 GiB 以下に収めた値 | — | — | — |

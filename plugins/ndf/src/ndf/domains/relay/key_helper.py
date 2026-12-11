@@ -24,6 +24,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 from ndf.contracts import limits
 from ndf.domains.relay import signals
 from ndf.domains.relay.account_registry import GATED_ENV
+from ndf.safe_read import open_regular, open_regular_stat
 
 RECORD_FILE = "key-helper.jsonl"
 FAIL_FILE = "key-helper.fail"
@@ -235,9 +236,9 @@ def deny(rec: Record, wait: Optional[float] = None) -> bool:
 
 
 def _read(path: Path) -> list[Any]:
-    """`O_NOFOLLOW` で開いて行を読む。無ければ `FileNotFoundError`、開けない・読めない・JSON でなければ `ValueError`。"""
+    """リンクをたどらずに開いて行を読む。無ければ `FileNotFoundError`、開けない・読めない・JSON でなければ `ValueError`。"""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = open_regular(path)
     except FileNotFoundError:
         raise
     except OSError as exc:
@@ -361,11 +362,11 @@ def view_sha(data: Mapping[str, Any]) -> str:
 def file_sha(path: Path) -> Optional[str]:
     """設定ファイルの比べる範囲の SHA-256。無いファイルは空の object と同じ。読めない・JSON の object でなければ None。
 
-    確かめ側（`account_dir._layer`）と同じく symlink を辿る（dotfiles の管理で `~/.claude/settings.json` を symlink にする利用者がいる）。
-    実パスに解いてから `O_NOFOLLOW` で開き、解いた後に差し替わった symlink は辿らない。
+    確かめ側（`account_effective._layer`）と同じく symlink を辿る（dotfiles の管理で `~/.claude/settings.json` を symlink にする利用者がいる）。
+    実パスに解いてからリンクをたどらずに開き、解いた後に差し替わった symlink は辿らない。
     """
     try:
-        fd = os.open(os.path.realpath(path), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        fd = open_regular(os.path.realpath(path))
     except FileNotFoundError:  # ファイル: 無い設定ファイルは空の object と同じ（Claude Code も読まない）
         return view_sha({})
     except OSError:  # noqa: NDF401 ファイル: 読めない設定ファイルは照らせない（呼び手が出さない・拒む）
@@ -388,27 +389,22 @@ def listing(directory: Path) -> Optional[list[str]]:
     return sorted(n for n in names if n.endswith(".json") and not n.startswith("."))
 
 
-def write_pin(path: Path, files: Mapping[str, Optional[str]], dirs: Mapping[str, Optional[list[str]]]) -> None:
-    """固定のファイルを `O_EXCL | O_NOFOLLOW`・0600 で書く。`files` はパス → 比べる範囲の SHA-256、`dirs` は名前の一覧を記録する場所。"""
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    try:
-        _write_all(fd, json.dumps({"format": FORMAT, "files": dict(files), "dirs": dict(dirs)}).encode())
-    except OSError:
-        os.close(fd)
-        path.unlink(missing_ok=True)
-        raise
-    os.close(fd)
+def pin_text(files: Mapping[str, Optional[str]], dirs: Mapping[str, Optional[list[str]]]) -> str:
+    """固定のファイルの本文。`files` はパス → 比べる範囲の SHA-256、`dirs` は名前の一覧を記録する場所。
+
+    作るのは `account_choice.key_target`（確かめた保存先の記述子へ `O_EXCL | O_NOFOLLOW`・0600 で書き、作ったファイルだけを消す）。
+    """
+    return json.dumps({"format": FORMAT, "files": dict(files), "dirs": dict(dirs)})
 
 
 def read_pin(path: Path) -> Optional[dict[str, Any]]:
-    """固定のファイルを `O_NOFOLLOW` で開き、通常のファイル・所有が自分・0600 を確かめて読む。外れれば None。"""
+    """固定のファイルをリンクをたどらずに開き、通常のファイル・所有が自分・0600 を確かめて読む。外れれば None。"""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
-    except OSError:  # noqa: NDF401 ファイル: 開けない固定のファイルでは出さない
+        fd, st = open_regular_stat(path)
+    except OSError:  # noqa: NDF401 ファイル: 開けない・状態を取れない固定のファイルでは出さない
         return None
     try:
-        st = os.fstat(fd)
-        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o600:
+        if st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o600:
             return None
         data = json.loads(_read_all(fd).decode("utf-8"))
     except (OSError, ValueError):  # noqa: NDF401 ファイル: 読めない固定のファイルでは出さない

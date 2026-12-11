@@ -2,12 +2,12 @@
 
 import json
 
-from ndf.domains.relay import signals
+from ndf.domains.relay import signals, signals_denial
 
 
 def _denied(tmp_path, payload):
-    assert signals.write_denied(tmp_path, "L1", "s1", payload, "理由", 0.1)
-    return json.loads((tmp_path / signals.DENIED_FILE).read_text(encoding="utf-8"))
+    assert signals_denial.write_denied(tmp_path, "L1", "s1", payload, "理由", 0.1)
+    return json.loads((tmp_path / signals_denial.DENIED_FILE).read_text(encoding="utf-8"))
 
 
 def test_denied_takes_id_questions_and_source_from_the_payload(tmp_path):

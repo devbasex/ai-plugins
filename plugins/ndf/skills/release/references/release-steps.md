@@ -165,7 +165,14 @@ workflow を置かないリポジトリ（ほかの CI・手元）では、workf
         - `assemble` が作った版上げのコミット（版数、設定の手順が書き出すファイル、変更点の SHA-256 の行）
         - `notes` が足したコミット
         - 設定の手順の `guide` に従って書き足した内容（冒頭の例では、計測の記録への追記）
-     2. 版上げの PR を閉じて、そのブランチを消す。ブランチの削除は戻せないので、削除の方法（`git push --delete`・GitHub の画面・`-D` など）にかかわらず、実行する前に人の承認を得る
+     2. 版上げの PR を閉じ、そのブランチを、承認を得てから消す。ブランチの削除は戻せないので、削除の方法（`git push --delete`・GitHub の画面・`-D` など）にかかわらず、実行する前に人の承認を得る
+        - 承認の質問には、リポジトリ（`<owner>/<repo>` の形。トークンなどの認証情報を含めない）、削除するブランチ名、今の HEAD を示す
+        - 削除は、承認したリポジトリの URL を送り先に直接書き、承認した HEAD を条件にして打つ
+          （`git push --no-follow-tags --force-with-lease=refs/heads/<ブランチ>:<承認した HEAD> <URL> :refs/heads/<ブランチ>`）。
+          リモート名を送り先にすると、`pushurl` に設定した別のリポジトリにも削除が届く
+        - 打つ前に `git config --get-regexp '^url\..*\.(push)?insteadof$'` を打ち、承認した URL の先頭と一致する読み替えの設定が無いことを
+          確かめる。あれば、git が送り先を別のリポジトリへ書き換えるので削除せず、設定を利用者へ報告する
+        - HEAD が承認したときから変わっていて削除が断られたら、新しいコミットを示して承認を取り直す
      3. 退避した変更だけを、組み立ての対象のブランチ（リリース方式により、本番ブランチ、ベースブランチ、スプリントブランチのどれか）へ、
         そのブランチ宛ての PR でマージする。レビューとマージは、プロジェクトが定める手順に従う。対象が本番ブランチでも、直接コミットや
         直接の push はしない
@@ -319,6 +326,12 @@ ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>   
 同じ値と単位の有効な対応の記録が既にあれば作り直さない。更新より前の workflow が書いたリリース記録で対応の記録が無ければ、
 `ndf release-steps record-acceptance --pr <記録の PR> --version <値> --commit <本番へ入れたコミット> [--release-pr <本番の PR>] --included <含めた PR>... [--unit <単位>]`
 で後から書く。有効な記録を訂正するときだけ `--reason` を付ける（元の記録は残る）。
+
+**`record` の結果の、記録の PR の `items[]` に `acceptance_deferred` があれば、対応の記録を作らずにリリース記録だけを書いている。** 対応の記録には
+Issue の本文が必要で、CD の workflow が課題管理ツールの API キーを持たないと読めないためである。後で足すコマンドは同じ項目の `acceptance_command`
+に載るが、すぐに実行する必要はない。対応の記録を次に読むコマンド（`release-steps records`・`loop acceptance show --release`・
+`records close-release`・`records requirements show --release`）が、API キーを持つ会話で実行したときに同じ記録を足してから続きへ進む。
+足せないとき（キーが無い・本番へ入れたコミットを決められない）は `precondition` で止まり、結果の `next` に実行するコマンドが載る。
 
 書いた記録は `ndf release-steps records --pr <PR>` で読む。`record` は書く token の書き手が読み手に信用されるか（write 以上の権限）を
 先に確かめ、信用されなければ 1 件も書かずに `precondition`（3）で止まる。`github.token` で書いた記録は読まれない。

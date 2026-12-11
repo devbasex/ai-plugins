@@ -1,0 +1,8 @@
+{
+  "summary": "利用者の操作なしに security を打つ経路（ラッパーの起動の前の確かめ・使用率の取得、登録の失敗の後の Keychain のロックの確かめ）の待ちの上限。許可の画面を待たずに打ち切り、次の見回りで読み直す（#5138 の決定 8）",
+  "seconds": 10,
+  "read_by": [
+    "ndf.domains.relay.account_files",
+    "ndf.domains.relay.account_dir"
+  ]
+}

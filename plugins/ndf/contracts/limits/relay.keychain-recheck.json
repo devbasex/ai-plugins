@@ -1,0 +1,9 @@
+{
+  "summary": "macOS で起動の前の確かめの判定を使い回してよい上限と、既定の Keychain のパスを引けなかった後に引き直すまでの間隔。ロックの解除や許可は Keychain のファイルを変えないので、時刻でも読み直す（#5138）",
+  "seconds": 60,
+  "read_by": [
+    "ndf.domains.relay.launch_inputs",
+    "ndf.domains.relay.account_dir",
+    "ndf.domains.relay.account_files"
+  ]
+}

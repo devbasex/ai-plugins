@@ -1,8 +1,9 @@
 """サブコマンド `plan`: プランの実行の回を流す・待つ・待ちの一覧を出す。
 
-ndf plan next <plan.json> [--from <ステップ>] [--state-dir <保存先>] [--answer <回答> --by <回答した者> [--waiting <待ち>] [--presented <提示>]] [--set <名前>=<値>]... [--fresh]
+ndf plan next <plan.json> [--from <ステップ>] [--state-dir <保存先>] [--answer <回答> --by <回答した者> [--waiting <待ち>] [--presented <提示>]] [--set <名前>=<値>]... [--fresh] [--after <回>]
     回を始めるか続け、終わるか承認の回答を待つ所まで進める。回答を待つ所では承認ゲートの結果（routes）を出して抜ける。
-    `--fresh` は前の回の耐久の記録に戻らず、新しい回で先頭のステップから流す
+    `--fresh` は前の回の耐久の記録に戻らず、新しい回で先頭のステップから流す。`--after` は停止結果の next が添える
+    止まった回の識別子で、前の回がその回のときだけ新しい回を始める（同じ next の再送は、最初の再送で始めた回を続ける）
 ndf plan queue <plan.json>... [--then <plan.json>...]... [--from <プラン>=<ステップ>]... [--resume] [--fresh] [--queue-dir <保存先>]
     ステップ（並びと `--then` の区切り）ごとに、触るファイルの重ならない組でプランを並べて流す。`--fresh` は子の next へ渡す
 ndf plan wait <plan.json>... [--state-dir <保存先>] [--timeout <秒>]
@@ -32,6 +33,7 @@ import argparse
 import contextlib
 import json
 import os
+import posixpath
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -42,7 +44,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import causes, exit_codes, internal, limits, result, worker_paths
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
-from ndf.core import actors, durable, places
+from ndf.core import actors, durable, places, tracker
 from ndf.core.plan import files, inputs_decide, model, queue_decide, queue_run, runner, units_files, wait_decide
 
 TOOL = runner.TOOL
@@ -88,7 +90,9 @@ def _cmd_next(a: argparse.Namespace) -> int:
     try:
         root = _root()
         with runner.plan_lock(runner.state_dir_of(Path(a.plan), a.state_dir, cwd)):
-            inv = runner.prepare(root, Path(a.plan), a.start, a.state_dir, cwd, runner.RunOptions(_pairs(a.sets, "--set"), a.fresh))
+            inv = runner.prepare(
+                root, Path(a.plan), a.start, a.state_dir, cwd, runner.RunOptions(_pairs(a.sets, "--set"), a.fresh, a.after)
+            )
             reply = runner.Reply(a.answer, a.by, a.waiting, a.presented) if a.answer is not None else None
             return result.emit(runner.advance(root, inv, reply, _exit_with, _url()))
     except model.PlanError as exc:
@@ -305,6 +309,8 @@ def _criteria_counts(
     found = counted(root, issues, mode, ref)
     if found is not None:
         return found
+    if tracker.redmine_main(root) is not None:  # 同じ番号の GitHub の Issue は別のものなので読まない
+        raise _UnitsStopped("precondition", "チケットの本文から受け入れ条件を数えられない（`ndf plan units` はエントリポイントから打つ）")
     bodies = _hub(root).nodes(issues, "issue", "body")
     unread = [n for n in issues if n not in bodies or not isinstance(bodies[n].get("body"), str)]
     if unread:
@@ -433,12 +439,51 @@ def _checked_units(a: argparse.Namespace, targets: _Targets, reviewed: Optional[
     return result.result(TOOL, OK, summary, units + splits, metrics, warnings=warnings, outputs=outputs)
 
 
-def _refuse_changed(root: Path, texts: Mapping[str, units_files.Rewrite]) -> None:
-    """表を作るときに読んだ本文と今の中身が違う実装計画があれば止まる。"""
+def _refuse_changed(opened: Mapping[str, worker_paths.WorkDir], texts: Mapping[str, units_files.Rewrite]) -> None:
+    """表を作るときに読んだ本文と今の中身が違う実装計画があれば止まる。
+
+    一時ファイルを用意したのと同じ Issue のディレクトリの記述子から、リンクをたどらずに読む（PR 5371 の r1-2）。
+    """
     for plan, text in texts.items():
+        where, name = posixpath.split(plan)
         # 本文は改行を変えずに UTF-8 で読んでいるので、符号化し直すと読んだバイト列に戻る
-        if (root / plan).read_bytes() != text.before.encode("utf-8"):
+        if worker_paths.read_bytes(opened[where], name) != text.before.encode("utf-8"):
             raise _UnitsStopped("precondition", f"{plan} が読んだ後に変わったので、実装計画を書き換えない（打ち直す）")
+
+
+def _stage_plans(stack: contextlib.ExitStack, root: Path, texts: Mapping[str, units_files.Rewrite]) -> dict[str, worker_paths.WorkDir]:
+    """実装計画ごとの一時ファイルを用意し、Issue のディレクトリの記述子をパスごとに返す。置き換えは `stack` を抜けるときに行われる。
+
+    祖先のリンクを解くのは worktree の根だけで、`issues/` と Issue のディレクトリは根の記述子から 1 要素ずつリンクをたどらずに
+    開く。読んだ後に `issues/` か Issue のディレクトリを同じ本文を持つ別の場所へのリンクに差し替えられても、worktree の外の
+    実装計画を書き換えない（PR 5371 の r1-2・r2-1）。記述子はスタックに積むので、公開の後に閉じる。
+    """
+    top = stack.enter_context(worker_paths.open_resolved(root))
+    opened: dict[str, worker_paths.WorkDir] = {}
+    for plan, text in texts.items():
+        where, name = posixpath.split(plan)
+        try:
+            if where not in opened:
+                opened[where] = _issue_dir(stack, top, opened, where)
+            stack.enter_context(worker_paths.staged_write(opened[where], name, text.after))
+        except worker_paths.EntryUnsafe as exc:
+            raise _UnitsStopped(
+                "precondition",
+                f"{plan} は今のアクセス権を保って置き換えられないので、実装計画を書き換えない（{exc.kind}）",
+            ) from None
+    return opened
+
+
+def _issue_dir(
+    stack: contextlib.ExitStack, top: worker_paths.WorkDir, opened: dict[str, worker_paths.WorkDir], where: str
+) -> worker_paths.WorkDir:
+    """根からの相対パス `where` のディレクトリを、根の記述子 `top` から 1 要素ずつリンクをたどらずに開く。
+
+    開いた途中のディレクトリ（`issues/`）も `opened` に持ち、ほかの Issue のディレクトリを開くときに使い回す。"""
+    parent, child = posixpath.split(where)
+    base = top if not parent else opened.get(parent) or _issue_dir(stack, top, opened, parent)
+    opened[where] = stack.enter_context(worker_paths.open_existing_subdir(base, child))
+    return opened[where]
 
 
 def _render(targets: _Targets) -> None:
@@ -448,18 +493,12 @@ def _render(targets: _Targets) -> None:
     texts = units_files.rendered(tree, targets.issues, targets.omitted, limits_held)
     if not texts:
         return
-    # 実装計画はどれも `issues/` の直下にある。全部の準備（権限・ACL・所有者の確かめと一時ファイルへの書き込み）が済むまで
+    # 実装計画は Issue のディレクトリごとにある。全部の準備（権限・ACL・所有者の確かめと一時ファイルへの書き込み）が済むまで
     # どれも置き換えない。置き換えは `ExitStack` を抜けるときに行われる
-    try:
-        with worker_paths.open_resolved(targets.root / "issues") as wd, contextlib.ExitStack() as staged:
-            for plan, text in texts.items():
-                staged.enter_context(worker_paths.staged_write(wd, Path(plan).name, text.after))
-            # `ExitStack` の中で上げると、どの実装計画も置き換わらない
-            _refuse_changed(targets.root, texts)
-    except worker_paths.EntryUnsafe as exc:
-        raise _UnitsStopped(
-            "precondition", f"issues/{exc.name} は今のアクセス権を保って置き換えられないので、実装計画を書き換えない（{exc.kind}）"
-        ) from None
+    with contextlib.ExitStack() as staged:
+        opened = _stage_plans(staged, targets.root, texts)
+        # `ExitStack` の中で上げると、どの実装計画も置き換わらない
+        _refuse_changed(opened, texts)
 
 
 def _units(a: argparse.Namespace) -> dict[str, Any]:
@@ -483,7 +522,7 @@ def _cmd_units(a: argparse.Namespace) -> int:
     except units_files.UnitsFileError as exc:
         return result.emit(result.stopped(TOOL, "invalid", str(exc)))
     except github.GitHubError as exc:
-        return result.emit(result.stopped(TOOL, "transient" if exc.passing else "precondition", f"GitHub を読めない: {exc}"))
+        return result.emit(result.stopped(TOOL, exc.stop_kind, f"GitHub を読めない: {exc}"))
     except (GitError, OSError, worker_paths.EntryError) as exc:
         return result.emit(result.stopped(TOOL, "precondition", str(exc)))
 
@@ -504,9 +543,8 @@ _MODE_HELP = (
 )
 
 
-def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog=TOOL, description="プランの実行の回を流す・待つ")
-    sub = p.add_subparsers(dest="cmd", required=True)
+def _add_next(sub: Any) -> None:
+    """サブコマンド `next` の引数。"""
     nx = sub.add_parser("next", help="回を始めるか続ける")
     nx.add_argument("plan")
     nx.add_argument("--from", dest="start")
@@ -517,7 +555,14 @@ def _parser() -> argparse.ArgumentParser:
     nx.add_argument(runner.PRESENTED_FLAG, help="回答する提示の識別子。返された routes が持つ。今の提示と違えば記録しない")
     nx.add_argument("--set", dest="sets", action="append")
     nx.add_argument("--fresh", action="store_true")
+    nx.add_argument(runner.AFTER_FLAG, help=runner.AFTER_HELP)
     nx.set_defaults(fn=_cmd_next)
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog=TOOL, description="プランの実行の回を流す・待つ")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    _add_next(sub)
     qu = sub.add_parser("queue", help="ステップごとにプランを並べて流す")
     qu.add_argument("plans", nargs="+")
     qu.add_argument("--then", action="append", nargs="+")

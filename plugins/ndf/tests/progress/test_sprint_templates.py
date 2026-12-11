@@ -85,7 +85,7 @@ def _sprint(repo: Path, monkeypatch, gathered: str, defaults: dict = DEFAULTS, p
     values = {"worktree": str(repo), "branch": BRANCH, "design_pr": 7, "pr": 8, "product_version": "11.0.0", "gathered": gathered}
     # 要求と受け入れ条件の工程が書いた要求仕様書（#4735）。工程の出力を照らすところがメインディレクトリから読む
     values["requirements_docs"] = [issue_docs.requirements_path(ISSUE)]
-    (repo / "issues").mkdir(exist_ok=True)
+    (repo / values["requirements_docs"][0]).parent.mkdir(parents=True, exist_ok=True)
     (repo / values["requirements_docs"][0]).write_text("# 要求仕様書\n", encoding="utf-8")
     values["delivery"] = {"target": "t", "kind": "auto", "trigger": "cd", "channel": "production", "versioned": True}
     # 工程「計画」と、設計の PR のレビュー・単位の確かめの出力（#3702）
@@ -100,7 +100,7 @@ def _sprint(repo: Path, monkeypatch, gathered: str, defaults: dict = DEFAULTS, p
                 # 工程「実装」の最後のステップ（ndf progress gathered）は集めた時点を返す
                 out = result.result("progress", "ok", "集めた時点", outputs={"gathered": values["gathered"]})
                 return subprocess.CompletedProcess(argv, 0, json.dumps(out) + "\n", "")
-            if r.step in ("units-check", "design-sync"):
+            if r.step in ("units-check", "design-sync", "design-mock"):
                 held = {"design_units": values["design_units"]} if r.step == "units-check" else None
                 out = result.result("progress", "ok", f"{r.step} を終えた", outputs=held)
                 return subprocess.CompletedProcess(argv, 0, json.dumps(out) + "\n", "")
@@ -110,7 +110,7 @@ def _sprint(repo: Path, monkeypatch, gathered: str, defaults: dict = DEFAULTS, p
                 out = result.result("records", "ok", "承認ゲートを人へ問う", outputs={"mvv_gate": held})
                 return subprocess.CompletedProcess(argv, 0, json.dumps(out) + "\n", "")
             plans.append(json.loads(Path(argv[argv.index("next") + 1]).read_text(encoding="utf-8")))
-            out = result.result("plan", "ok", f"{r.step} を終えた", outputs={k: values[k] for k in r.outputs} or None)
+            out = result.result("plan", "ok", f"{r.step} を終えた", outputs={k: values[k] for k in r.outputs if k in values} or None)
             return subprocess.CompletedProcess(argv, 0, json.dumps(out) + "\n", "")
 
         return runner
@@ -122,7 +122,7 @@ def _sprint(repo: Path, monkeypatch, gathered: str, defaults: dict = DEFAULTS, p
         facts=lambda words, ctx, cwd: {w: True for w in words},
         launch=lambda st_, tid, cwd: None,
         invoker=invoker,
-        records=lambda cwd: Records(),
+        records=lambda cwd: lambda _kind: Records(),
         sleep=lambda s: None,
     )
     return SimpleNamespace(env=env, plans=plans, observe=sprint_fixture.observed(values))
@@ -506,9 +506,23 @@ def test_design_merge_approved_plan_merges_only_the_recorded_target(planned, tmp
     run_ = _review_run(planned, "design-merge-approved", "design-merge-approved", approved=approved)
     step = _rendered(run_, planned, tmp_path)["merge"]
     assert step["run"] == [
-        "ndf", "ci", "merge", "--repo", "o/r", "--pr", "12", "--approved-head", "a" * 40, "--approved-base", "sprint/x",
-        "--method", "squash", "--production-gate", "stale", "--verify-merged",
-    ]  # fmt: skip
+        "ndf",
+        "ci",
+        "merge",
+        "--repo",
+        "o/r",
+        "--pr",
+        "12",
+        "--approved-head",
+        "a" * 40,
+        "--approved-base",
+        "sprint/x",
+        "--method",
+        "squash",
+        "--production-gate",
+        "stale",
+        "--verify-merged",
+    ]  # fmt: skip  補った方式には --require-method を付けない（キューの方式に従う）
     assert "probe" not in step
     assert asked == [("sprint/x", "o/r")]
 
@@ -550,3 +564,34 @@ def test_a_design_pr_review_without_the_reviewed_target_stops_as_approval_stale(
     got = invoke.invoke(run_, planned, tmp_path, runner=runner)
 
     assert (got.status, got.cause["kind"] if got.cause else None) == (("stopped", "approval_stale") if stale else ("ok", None))
+
+
+# --- 作る先と探す先のマージ先（#4716 の受け入れ条件 6） ---------------------------------------
+
+
+def _pr_base_of(step: dict) -> str:
+    """PR を作るステップ（共通ステップ `pr`）の `--base` に渡すマージ先。台本の位置引数は `$0` が head、`$1` がマージ先。"""
+    run = step["run"]
+    return run[run.index("-c") + 3]
+
+
+def _review_pr_base(step: dict) -> str:
+    run = step["run"]
+    return run[run.index("--pr-base") + 1]
+
+
+@pytest.mark.parametrize("kind", ["web-develop", "web-trunk"])
+def test_4716_6_the_review_picks_the_pr_on_the_base_the_pr_step_creates_it_on(planned, tmp_path, kind):
+    # 設定 sprint.doc_prs が base（web-develop）でも sprint（web-trunk）でも、作る先と探す先が同じ値になる
+    strategy_fixture.write(planned, kind, PROJECT_WITHOUT_REVIEW)
+    inputs = {"mode": "documentation"}
+    design = _rendered(_review_run(planned, "design", "design", inputs=inputs), planned, tmp_path / "design")
+    design_review = _rendered(_review_run(planned, "document-review", "design-review", inputs=inputs), planned, tmp_path / "dr")
+    docs_pr = _rendered(_review_run(planned, "pr", "docs-pr", inputs=inputs), planned, tmp_path / "docs-pr")
+    docs_review = _rendered(_review_run(planned, "document-review", "docs-review", inputs=inputs), planned, tmp_path / "docs-review")
+    base = _pr_base_of(design["pr"])
+    # (1) テンプレート design の同じプランの pr とレビュー、(2) 設計の工程の pr と design-review、(3) 文書の工程の docs-pr と docs-review
+    assert _review_pr_base(design["review"]) == base
+    assert _review_pr_base(design_review["review"]) == base
+    assert _review_pr_base(docs_review["review"]) == _pr_base_of(docs_pr["pr"]) == base
+    assert design["review"]["run"][design["review"]["run"].index("--branch") + 1] == BRANCH

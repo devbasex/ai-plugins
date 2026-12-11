@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "issues": [
+    4558
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "既存のテストが確かめていない、変えてはいけない振る舞いを縛る退行テスト",
+      "files": [
+        "plugins/ndf/tests/progress/test_plan.py",
+        "plugins/ndf/tests/progress/gate/test_gate_answer.py"
+      ],
+      "lines": 50,
+      "criteria": [
+        "4558:5",
+        "4558:6",
+        "4558:7"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "レーンの行に無い ID を受け口で断る",
+      "files": [
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::end_row",
+        "plugins/ndf/src/ndf/progress/lane/__init__.py::end_found_row",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_no_lane_row",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_row_end",
+        "plugins/ndf/src/ndf/progress/plan/cli.py::_row_resumed",
+        "plugins/ndf/tests/progress/test_plan.py"
+      ],
+      "lines": 120,
+      "criteria": [
+        "4558:1",
+        "4558:2",
+        "4558:3",
+        "4558:4"
+      ],
+      "after": [
+        "T1"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "行に無い ID の断り",
+      "tasks": [
+        "T1",
+        "T2"
+      ],
+      "after": []
+    }
+  ]
+}
