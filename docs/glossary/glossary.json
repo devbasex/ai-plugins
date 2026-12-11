@@ -1749,8 +1749,8 @@
     },
     {
       "term": "共有設定",
-      "context": "ndf-worktree",
-      "meaning": ".ndf/worktree.json。git で追跡する",
+      "context": "ndf-project-settings",
+      "meaning": ".ndf/ の設定のうち、git で追跡してチームで共有するもの",
       "source": "docs/specifications/ndf-worktree-declaration-and-entry-points.md",
       "deprecated": [
         "共有の宣言"
@@ -1758,8 +1758,8 @@
     },
     {
       "term": "個人設定",
-      "context": "ndf-worktree",
-      "meaning": ".ndf/worktree.local.json。git で追跡しない",
+      "context": "ndf-project-settings",
+      "meaning": ".ndf/ の設定のうち、git で追跡せず、各自の機械や認証の出所などの値を書くもの",
       "source": "docs/specifications/ndf-worktree-declaration-and-entry-points.md",
       "deprecated": [
         "個人の宣言"
@@ -1767,8 +1767,8 @@
     },
     {
       "term": "実効設定",
-      "context": "ndf-worktree",
-      "meaning": "wt_declaration が返す、共有設定に個人設定を反映した JSON",
+      "context": "ndf-project-settings",
+      "meaning": "共有設定に、個人設定の重ねてよいキーを重ねた結果。工程はこの値を読む",
       "source": "docs/specifications/ndf-worktree-declaration-and-entry-points.md",
       "deprecated": [
         "重ね合わせた宣言"
@@ -2479,6 +2479,12 @@
       "context": "ndf-project-settings",
       "meaning": "プロジェクトの設定を作るために、リポジトリと CI を決定論で測り、測った値から設定の中身を決めること",
       "source": "docs/specifications/ndf-ci-only-tests.md"
+    },
+    {
+      "term": "値の案",
+      "context": "ndf-project-settings",
+      "meaning": "設定ファイルを作る前に、承認を取るために示す中身の候補と、その根拠",
+      "source": "plugins/ndf/skills/development-workflow/references/project-analysis.md"
     },
     {
       "term": "不明",
