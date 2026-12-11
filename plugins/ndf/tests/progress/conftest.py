@@ -282,3 +282,14 @@ def fake_launch_lane(monkeypatch, tmp_path):
         return SimpleNamespace(launch_with=launch_with, seen=seen, entry=entry)
 
     return arrange
+
+
+@pytest.fixture
+def lane_launch(fake_launch_lane):
+    """`launch_lane` の読み取りを偽にし、`installed_entry` と `replace` の呼び出しを数える。`replace` は `answers` を順に返す。"""
+    fake = fake_launch_lane(record=lambda seat: (seat, seat.entry))
+
+    def launch_with(cap, *results, how=None):
+        return fake.launch_with({"resume": "s1", "seq": 3} if how is None else how, *results, cap=cap)
+
+    return launch_with, fake.seen, fake.entry

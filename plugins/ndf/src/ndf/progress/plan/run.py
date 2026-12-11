@@ -67,14 +67,14 @@ from pathlib import Path
 from typing import Any
 
 from ndf.contracts import facts, limits, result
-from ndf.core import disk_space, durable, loop, places
+from ndf.core import durable, loop, places
 from ndf.core.plan import steps as plan_steps
 from ndf.progress import command, lane, model, stages, store
 from ndf.progress import plan as table
 from ndf.progress.lane import launch, liveness, machine, rules
 from ndf import identity
 from ndf.progress.plan import deliver as delivery
-from ndf.progress.plan import idle, release_assemble, run_assemble, run_decide, run_order, touches
+from ndf.progress.plan import idle, release_assemble, run_assemble, run_decide, run_disk, run_order, touches
 from ndf.progress.plan.run_decide import (
     Assemble,
     Assign,
@@ -612,7 +612,7 @@ def launch_lane(spec: dict[str, Any], lane_name: str, row: str, how: dict[str, A
             return skipped
     where = machine.PlanPlace(spec["plan_id"], spec["cwd"], spec["plan"])
     if not act.continues:
-        waited = _disk_wait(spec, lane_name)
+        waited = run_disk.wait(spec, lane_name, lambda line: _append_run_log(spec, line))
         if waited is not None:
             return waited
         return machine.admitted(own, wrapper, lambda: launch.wrappers(), go, where)
@@ -683,27 +683,6 @@ def _append_run_log(spec: dict[str, Any], line: str) -> None:
             log.write(line)
     except (OSError, places.PlaceError) as exc:
         print(f"ndf lanes: {RUN_LOG} に残せない: {exc}", file=sys.stderr)
-
-
-def _disk_wait(spec: dict[str, Any], lane_name: str) -> dict[str, Any] | None:
-    """行を始める起動の前に空きを確かめる（#5008）。下限を下回れば待たせた結果、設定の誤りなら止める結果、起動してよければ None。
-    空きを読めないディレクトリは `run.log` に残し、確かめずに進める。"""
-    cwd = Path(spec["cwd"])
-    try:
-        checked = disk_space.check([places.resolve("worktrees", cwd), disk_space.db_dir(cwd)], cwd)
-    except disk_space.FloorInvalid as exc:
-        return {"ok": False, "final": True, "detail": str(exc)}
-    except places.PlaceError as exc:
-        _append_run_log(
-            spec, f"ndf lanes: ディスクの空きを確かめる保存先を求められない（{exc}）。確かめずにレーン {lane_name} を起動する\n"
-        )
-        return None
-    for path, why in checked.unreadable:
-        line = f"ndf lanes: ディスクの空きを読めない（{path}: {why}）。確かめずにレーン {lane_name} を起動する\n"
-        _append_run_log(spec, line)
-    if checked.low:
-        return machine.disk_waiting(checked.low, disk_space.low_summary(checked.low, f"レーン {lane_name} の起動を待つ"))
-    return None
 
 
 def write_report(conn: Any, plan_id: str, notice: Report) -> str | None:
