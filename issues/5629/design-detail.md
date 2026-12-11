@@ -93,7 +93,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/progress/plan/release_ports.py` | 変更 | 組み立ての前の確かめの Git の操作と、本番の先頭の読み取りをインターフェースにする | `adapters/git_merge`・`git` | `_Real`・`_Prober`（新設） | `_Real.prober`（新設）・`_Prober.fix_base`・`_Prober.moved`・`_Prober.try_merge`・`_Prober.close`（新設） |
 | `plugins/ndf/src/ndf/progress/plan/release_shared.py` | 変更 | インターフェースの型 `Ports` に、組み立ての前の確かめのインターフェースを足す | — | `Ports` | `Ports.prober`（欄を新設） |
 | `plugins/ndf/src/ndf/progress/plan/files.py` | 変更 | 旧い形の計画を断る文に移行のコマンドを出す | — | モジュール | `_checked`（変更）。`plan_kind`・`_json_of` は移行のコマンドが読むだけ |
-| `plugins/ndf/src/ndf/progress/gate/release.py` | 変更 | `base_conflict` の出し直しで、流し直しを記録してから元のリクエストを閉じ、ID ごとに 1 本だけ動かす | `store`・`lane` | モジュール | `_reflow`（新設）・`_sync_also`（新設）・`launch_reflows`（新設）・`ReflowPorts`（新設）・`_reissue`（変更） |
+| `plugins/ndf/src/ndf/progress/gate/release.py` | 変更 | `base_conflict` の出し直しで、流し直しを記録してから元のリクエストを閉じ、ID ごとに 1 本だけ動かす | `store`・`lane` | モジュール | `_reflow`（新設）・`_sync_also`（新設）・`_hand_over`（新設）・`launch_reflows`（新設）・`ReflowPorts`（新設）・`_reissue`（変更） |
 | `plugins/ndf/src/ndf/progress/store.py` | 変更 | 流し直しの記録を書き読みし、上限の名前を替える | — | モジュール | `put_reflow`・`pending_reflows`・`mark_reflowed`・`accept_reflow`・`reflow_accepted`（新設）・`PEERS`（`TOUCHES` を改名）・`_pg_engine`（読む上限の名前を `PEERS` にする） |
 | `plugins/ndf/src/ndf/domains/release/assemble.py` | 変更 | `Target` に `base_sha` を持たせる | — | `Target` | `Target.base_sha`（欄を新設） |
 | `plugins/ndf/src/ndf/domains/release/cli_args.py` | 変更 | `--base-sha` を受ける | — | モジュール | `base_sha_arg`（新設） |
@@ -142,7 +142,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `waited_after` | `progress/lane/waits.py` | 新設 | `(spec: LaneSpec) -> tuple[str, ...]` | レーンの `after` から、自動で足した組（`spec.default_after` の `ref`）を除いた参照を、設定の順に返す |
 | `implementation_wait` | `progress/lane/waits.py` | 変更 | `(view: PlanView, lanes: Lanes, lane: str, key: str) -> list[str]`（変えない） | `waited_after` のうち満たしていない参照だけを返す。触る場所の待ちを足さない |
-| `after_reason_errors` | `progress/lane/rules.py` | 新設 | `(after: Sequence[str], reasons: Mapping[str, str]) -> list[str]` | 新しく書く `after` のうち、理由が無いか空白だけの参照ごとに「after の <参照> に理由が無い（I3）」を返す |
+| `after_reason_errors` | `progress/lane/rules.py` | 新設 | `(after: Sequence[str], reasons: Mapping[str, str]) -> list[str]` | 人が計画のファイルかコマンドの引数で渡した `after` のうち、理由が無いか空白だけの参照ごとに「after の <参照> に理由が無い（I3）」を返す |
 | `LaneSpec.after_reasons` | `progress/lane/types.py` | 新設（欄） | `Mapping[str, str]`、既定は空 | 参照 → 理由。理由を持たない旧い記録の参照は鍵を持たない |
 | `_changed_spec` | `progress/lane/fold.py` | 変更 | `(spec: LaneSpec, body: Mapping[str, Any], actor: str) -> LaneSpec` | `after` を書いた `lane_changed` で、`after`・`after_reasons`・自動で足した組を求め直す。`touches` を読まない |
 | `_default_after` | `progress/lane/fold.py` | 変更 | `(pairs: tuple[DefaultAfter, ...], body: Mapping[str, Any], before: tuple[str, ...], after: tuple[str, ...]) -> tuple[DefaultAfter, ...]` | 今の規則は 2 つある。`rule: "default_order"` を持つ `lane_changed` を読むと、足した参照を自動で足した組に足す。オーガナイザーが `rule` を持たない `lane_changed` で `after` を書き直すと、自動で足した組を空にする（その時点の `after` をすべて人が書いたものとして扱う）。これに、付け替え（`MOVED` あり）の引き継ぎ（`_moved_after`）を足す。`LIFT_RULE` の枝は除く |
@@ -157,11 +157,17 @@ plugins/ndf/
 
 | 書き直す前の `after` にある参照 | `y/r1` の扱い | `y/r1` の理由（`after_reasons`） |
 | --- | --- | --- |
-| `x` か `x/r2` のどちらか 1 つでも人が書いたもの | 人が書いたもの（待つ） | 人が書いた参照の理由。両方を人が書いていれば、行を直に指す `x/r2` の理由を使い、それが無ければ `x` の理由を使う。`x` の理由は、残る参照 `x` にもそのまま付く |
+| `x` か `x/r2` のどちらか 1 つでも人が書いたもの | 人が書いたもの（待つ） | 人が書いた参照の理由。両方を人が書いていれば、行を直に指す `x/r2` の理由を使い、それが無ければ `x` の理由を使う。`x` の理由は、残る参照 `x` にもそのまま付く。人が書いた参照のどれにも理由が無い（旧い記録の）ときは、`y/r1` も理由なしのまま引き継ぐ（下の「理由の無い旧い参照の付け替え」） |
 | `x`・`x/r2` のうち、ある参照がすべて自動で足したもの | 自動で足した組に入れる（待たない） | 付けない |
 | `x` も `x/r2` も無い（移した元のレーン `x` が、後ろの行のために移した先の行を待つ場合） | 人が書いたものと同じに扱う（待つ）。レーンの中の行の順序を保つための参照で、触る場所の予測から作ったものではないためである | 「行 x/r2 をレーン y へ移した（元の行の順序を保つ）」 |
 
 この表は、書き込み（`_replace_afters` が `after_reasons` を作る）と読み取り（`_moved_after`）の両方で使う。`_moved_after` は、書き直す前の `after` と自動で足した組だけから決めるので、旧い版が書いた付け替えの `lane_changed` にも同じ規則が効く。
+
+理由の無い旧い参照の付け替え: 旧い版の記録にある人の参照には、理由が無いものがある。付け替えでは、この参照の待ちを保ち、理由なしのまま引き継ぐ。書き方は、`after` に参照を書き、`after_reasons` にはその参照のキーを書かない（空の文字列も入れない）。`ndf lanes status` には `reason: null` で出る。足すレーンが元のレーンの `after` を写すときも同じである。
+
+- 理由の必須の検査（`after_reason_errors`）は、人が計画のファイルかコマンドの引数で渡した `after` だけに当てる。`_replace_afters` が作った参照には当てない。付け替えは人が前に書いた依存の指し先を変えるだけで、新しい依存を足さないためである。一律に検査すると、旧い計画のレーンを付け替えられなくなる
+- 仕組みが決まった文の理由を補うことはしない。人が意味の依存として理由を書いたのか、後から見分けられなくなるためである（設計書の決定 9 と同じ理由）
+- 引き継いだ後に `ndf lanes set --after` で `after` を書き直すときは、人が渡す値なので、理由を求める
 
 付け替えで足したレーンの見分け方: 付け替えで足したレーン `y` の `after` には、移した元のレーン `x` の満たされていない `after` の写しが入る。これまでの `_add_drafts` は、通常の追加と付け替えの追加を同じ書き手 `organizer` の `lane_added` で書き、移した元を残していなかった。ほかのレーンの `after` が変わらない付け替えでは、`moved_from` を持つ `lane_changed` も書かれない。そのため、書き手や後続の `lane_changed` では見分けず、次のように決める（詳細設計で決めた）。
 
@@ -212,7 +218,7 @@ plugins/ndf/
 | `lane_payload` | `progress/plan/__init__.py` | 変更 | 引数は変えない | `lane_added` の値に `after`（参照）と `after_reasons` を書き、`touches`・`touches_from_design` を書かない |
 | `_resolved_after` | `progress/plan/__init__.py` | 変更 | 引数は変えない | 参照を行のキーへ置き換え、理由を置き換えた後の参照へ付け替える。`after_reason_errors` の誤りも同じ `Refused` に載せる |
 | `_lane_changed_drafts` | `progress/plan/__init__.py` | 変更 | 引数は変えない | `lane_changed` に `after` と `after_reasons` を書く |
-| `_replace_afters` | `progress/plan/__init__.py` | 変更 | 戻り値に理由の対応を足す: `-> tuple[list[str], dict[str, list[str]], dict[str, dict[str, str]]]` | 付け替えで書き直した参照に、元の参照の理由を引き継ぐ。由来の違う参照が 1 つになるときは、「付け替えで 1 つになった参照の由来」の表で、人が書いた側の理由を引き継ぐ。足すレーンが待つ参照のうち、元のレーンの前の行を指すものには「行 x/r2 をレーン y へ移した（元の行の順序を保つ）」を付け、元のレーンの `after` を写したものには元の理由を付ける |
+| `_replace_afters` | `progress/plan/__init__.py` | 変更 | 戻り値に理由の対応を足す: `-> tuple[list[str], dict[str, list[str]], dict[str, dict[str, str]]]` | 付け替えで書き直した参照に、元の参照の理由を引き継ぐ。由来の違う参照が 1 つになるときは、「付け替えで 1 つになった参照の由来」の表で、人が書いた側の理由を引き継ぐ。足すレーンが待つ参照のうち、元のレーンの前の行を指すものには「行 x/r2 をレーン y へ移した（元の行の順序を保つ）」を付け、元のレーンの `after` を写したものには元の理由を付ける。元の参照に理由が無ければ、理由なしのまま返し、断らない |
 | `_add_drafts` | `progress/plan/__init__.py` | 変更 | 引数に `auto_after: Sequence[str]` を足す | 付け替えの `lane_added` に `moved_from` と `auto_after` を書く。付け替えの `lane_changed` には、これまでの `moved_from` に加えて `after_reasons` を書く |
 | `change_lanes` | `progress/plan/__init__.py` | 変更 | 引数 `how.merge`（`merge_files` の同期）を除く | 書き込みの前に `merge_files` を同期しない。I13 を当てない |
 | `after_arg` | `progress/plan/cli_parser.py` | 新設 | `(value: str) -> dict[str, str]` | `<先>=<理由>` を最初の `=` で分けて `{ref, reason}` にする。`=` が無いか理由が空白だけなら `argparse.ArgumentTypeError` |
@@ -239,7 +245,7 @@ plugins/ndf/
 | `after_arg` | `lb=API を使う` が `{ref: "lb", reason: "API を使う"}` | 理由に `=` を含む（最初の `=` で分ける） | `=` が無い・理由が空白だけ |
 | `_resolved_after` | 作業の名前を置き換えた参照に理由が付く | — | 理由の無い参照が断られる |
 | `_lane_changed_drafts` | 記録の `after` が文字列の並び、`after_reasons` が対応 | — | — |
-| `_replace_afters`・`_add_drafts` | 付け替えた参照に元の理由が付き、`lane_added` に `moved_from` と `auto_after` がある | 人が理由付きで書いた `x` と自動の `x/r2` から作った `y/r1` に、`x` の理由が付く。足すレーンの計画に人が書いた参照は `auto_after` に入らない | 通常の `lane add` の `lane_added` には `moved_from`・`auto_after` が無い |
+| `_replace_afters`・`_add_drafts` | 付け替えた参照に元の理由が付き、`lane_added` に `moved_from` と `auto_after` がある | 人が理由付きで書いた `x` と自動の `x/r2` から作った `y/r1` に、`x` の理由が付く。足すレーンの計画に人が書いた参照は `auto_after` に入らない。旧い記録の理由の無い人の参照 `x/r2` を付け替えると断られず、`y/r1` が待ちに残り、`after_reasons` に `y/r1` のキーが無い | 通常の `lane add` の `lane_added` には `moved_from`・`auto_after` が無い。足すレーンの計画に人が書いた理由の無い `after` は、付け替えのときも断られる |
 | `after_items` | 理由付きの参照が出る | 旧い記録の参照が `reason: None` | 自動で足した組は出ない |
 
 ## 耐久ワークフロー
@@ -508,7 +514,7 @@ Landlock の権限: Landlock は、規則で扱うと宣言した権限だけを
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Judged` | `progress/plan/release_assemble.py` | 新設 | `NamedTuple(kind: str, top: Optional[str], stacked: tuple[str, ...], files: tuple[str, ...], pulls: tuple[str, ...], verdicts: tuple[Verdict, ...])` | 1 件のリクエストの判定。`kind` は `kept`・`returned`・`deferred`。`top` と `stacked` は `kept` のときの新しい仮の土台と、そこに積んだ PR の並び。`pulls` は、同じリクエストの PR どうしの衝突で出し直すときだけ、先に積んだ同じリクエストの PR と衝突した PR を `<番号>@<SHA>` で積んだ順に並べたもの（末尾が衝突した PR）。ほかは空 |
+| `Judged` | `progress/plan/release_assemble.py` | 新設 | `NamedTuple(kind: str, top: Optional[str], stacked: tuple[str, ...], files: tuple[str, ...], pulls: tuple[str, ...], verdicts: tuple[Verdict, ...])` | 1 件のリクエストの判定。`kind` は `kept`・`returned`・`deferred`。`top` と `stacked` は `kept` のときの新しい仮の土台と、そこに積んだ PR の並び。`pulls` は、同じリクエストの PR どうしの衝突で出し直すときだけ、衝突の相手の PR と衝突した PR を `<番号>@<SHA>` で積んだ順に並べたもの（末尾が衝突した PR）。衝突に関わらない PR は入れない。ほかは空 |
 | `Verdict` | `progress/plan/release_assemble.py` | 新設 | `NamedTuple(base: str, stacked: tuple[str, ...], pr: str, clean: bool, files: tuple[str, ...], old_git: bool)` | 1 つの PR の判定と使い回しのキー |
 | `Precheck` | `progress/plan/release_assemble.py` | 新設 | `NamedTuple(base_sha: str, bundle: Bundle, deferred: tuple[str, ...], verdicts: tuple[Verdict, ...], old_git: bool, moved: tuple[int, ...])` | 確かめの結果。`bundle.prs`・`kept` には積めるリクエストだけを残す。`bundle.returned` には `base_conflict` の出し直しを、衝突したファイルと `Judged.pulls` を添えて足す。`moved` は、`ls-remote` で読んだ先端が照会で固定した SHA と違った PR の番号で、空でなければほかの欄は空のまま返す。SHA を読めないときは `moved` にせず、`_Real.prober` が `PortError` を上げる。PR が 0 本の世代では `moved` が常に空なので、読み取りの失敗を `moved` で表すと見分けられないためである |
 | `precheck` | `progress/plan/release_assemble.py` | 新設 | `(bundle: Bundle, requests: Mapping[str, lane.Request], prober: Prober, memo: Sequence[Verdict]) -> Precheck` | `bundle.prs` の固定（`<番号>@<SHA>`。`release_shared.pin_of` の書式）から PR の番号と SHA の対応を作って口を開き、先端のずれた PR があれば何も判定せずに `moved` を返す。無ければ本番の先頭を固定し、`bundle.kept` のリクエストを順に `_judge_request` で判定して、積める・出し直し・先送りに分ける |
@@ -533,7 +539,13 @@ Landlock の権限: Landlock は、規則で扱うと宣言した権限だけを
 | --- | --- | --- |
 | 1 | すべて衝突しない（衝突の相手は別のリクエスト） | `deferred` |
 | 2 | ある PR が衝突し、その PR は固定した本番の SHA の上だけでも衝突する | `returned`（`base_conflict`）。`pulls` は空 |
-| 3 | ある PR が衝突し、その PR は固定した本番の SHA の上だけなら衝突しない（衝突の相手は同じリクエストの PR） | `returned`（`base_conflict`）。`pulls` に、先に積んだ同じリクエストの PR と衝突した PR を入れる |
+| 3 | ある PR が衝突し、その PR は固定した本番の SHA の上だけなら衝突しない（衝突の相手は同じリクエストの PR） | `returned`（`base_conflict`）。`pulls` に、衝突の相手の PR と衝突した PR を入れる |
+
+3 のときの衝突の相手は、次のように絞る。関わらない PR まで相手に入れると、その PR の変更が、衝突を直すブランチへ混ざってしまうためである。
+
+- 先に積んだ同じリクエストの PR が 1 本なら、その PR が相手である。判定は増えない
+- 2 本以上なら、先に積んだ PR を 1 本ずつ、固定した本番の SHA の上へ単独で積み、その上で衝突した PR を判定する。衝突したものだけを相手にする。たとえば `a`・`b`・`c` の順で `b` と `c` だけが衝突するなら、`pulls` は `b`・`c` で、`a` は入らない
+- どの 1 本とも衝突せず、合わせて初めて衝突するときは、先に積んだ PR のすべてを相手にする。どれか 1 本だけを取り込んでも衝突が解けないためである
 
 同じ入力の判定は打ち直さない。判定は、固定した本番の SHA・その上に積んだ PR の並び・対象の PR の 3 つ組で決まる。仮の土台が固定した本番の SHA のまま（世代の先頭など、先に積んだ PR が無い）なら、衝突した判定は本番の SHA の上での判定と同じ 3 つ組なので、その結果をそのまま使い、Git を起動しない。仮の土台に同じリクエストの PR しか積んでいないときも、積み直しの 3 つ組がすべて同じになり、打つのは 2 と 3 を分ける本番の SHA の上だけの判定 1 回である。
 
@@ -619,7 +631,7 @@ merge-tree を使う Git の版: `--attr-source` を付けた merge-tree を正�
 | `next_assembly` | 同上・本番の先頭が同じか、`base_sha` が無い | `stuck` |
 
 - 繰り返しの終わる条件: 世代のリクエストを並びの順に 1 回ずつ、リクエストの中の PR を 1 回ずつ判定して終わる
-- 計算量の注意: Git の起動は、残すリクエストのある世代あたり `ls-remote` 1 回と取得 1 回（ずれた世代は `ls-remote` だけ）と、判定し直す PR があるときだけ `git init` 1 回である。残すリクエストが無い観測では取得も打たない。Git の版を読む `git --version` は、プロセスの中で最初の `try_merge` のときだけ 1 回打つ。PR 1 本あたりの回数は、Git の版で違う。衝突しない PR は、2.43.0 以上では merge-tree 1 回と commit-tree 1 回、2.43.0 より古い Git（2.41・2.42 を含む）では、作業ツリーの作成・`git merge`・`git write-tree`・作業ツリーの削除の 4 回と commit-tree 1 回である。衝突した PR の最初の判定は、2.43.0 以上では merge-tree 1 回、古い Git では作業ツリーの作成・`git merge`・`git diff`・作業ツリーの削除の 4 回である。衝突したときに増える分は次のとおりである。仮の土台が固定した本番の SHA のままなら 0 回である。ほかのリクエストの PR を積んでいて、リクエストの PR が 1 本なら、本番の SHA の上での判定 1 回分（merge-tree 1 回か、作業ツリーの 4 回）が増える。リクエストの PR が n 本なら、積み直しで最大 n 本分の判定（衝突しない PR は commit-tree も）と、衝突した PR の本番の SHA の上での判定 1 回分が増える（設計書の決定 5 の「処理の回数」）
+- 計算量の注意: Git の起動は、残すリクエストのある世代あたり `ls-remote` 1 回と取得 1 回（ずれた世代は `ls-remote` だけ）と、判定し直す PR があるときだけ `git init` 1 回である。残すリクエストが無い観測では取得も打たない。Git の版を読む `git --version` は、プロセスの中で最初の `try_merge` のときだけ 1 回打つ。PR 1 本あたりの回数は、Git の版で違う。衝突しない PR は、2.43.0 以上では merge-tree 1 回と commit-tree 1 回、2.43.0 より古い Git（2.41・2.42 を含む）では、作業ツリーの作成・`git merge`・`git write-tree`・作業ツリーの削除の 4 回と commit-tree 1 回である。衝突した PR の最初の判定は、2.43.0 以上では merge-tree 1 回、古い Git では作業ツリーの作成・`git merge`・`git diff`・作業ツリーの削除の 4 回である。衝突したときに増える分は次のとおりである。仮の土台が固定した本番の SHA のままなら 0 回である。ほかのリクエストの PR を積んでいて、リクエストの PR が 1 本なら、本番の SHA の上での判定 1 回分（merge-tree 1 回か、作業ツリーの 4 回）が増える。リクエストの PR が n 本なら、積み直しで最大 n 本分の判定（衝突しない PR は commit-tree も）と、衝突した PR の本番の SHA の上での判定 1 回分が増える。同じリクエストの PR どうしの衝突で、先に積んだ同じリクエストの PR が m 本（2 本以上）あるときは、相手を絞るために最大 2m 回分の判定が加わる（先に積んだ PR の単独の判定と、その上での衝突した PR の判定。同じ入力の判定は使い回す）（設計書の決定 5 の「処理の回数」）
 
 ### 内部のデータと定数
 
@@ -652,7 +664,7 @@ merge-tree を使う Git の版: `--attr-source` を付けた merge-tree を正�
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `precheck` | 衝突の無い世代はすべて積める。2 本目以降は一時のマージコミットを土台にする | 本番の先頭とだけ衝突するリクエストは出し直し、先に積んだ別のリクエストの PR とだけ衝突するリクエストは先送り | 2 本の PR のリクエストで 1 本だけ衝突すると、もう 1 本も渡らない。外したリクエストの PR は後ろの土台に積まれない |
-| `_judge_request` の同じリクエストの衝突 | 同じリクエストの `a`・`b` がそれぞれ本番の SHA の上では積め、`a` の上で `b` が衝突すると、先送りでなく `returned`（`base_conflict`）になり、`pulls` が `a`・`b` の順に並ぶ | 先に別のリクエストの `x` を積んだ世代でも同じ結果になる。`b` が `x` とだけ衝突し、`a`・`b` だけなら積めるときは `deferred` | 次の世代で同じ SHA のまま判定しても `deferred` にならない |
+| `_judge_request` の同じリクエストの衝突 | 同じリクエストの `a`・`b` がそれぞれ本番の SHA の上では積め、`a` の上で `b` が衝突すると、先送りでなく `returned`（`base_conflict`）になり、`pulls` が `a`・`b` の順に並ぶ | 先に別のリクエストの `x` を積んだ世代でも同じ結果になる。`b` が `x` とだけ衝突し、`a`・`b` だけなら積めるときは `deferred`。`a`・`b`・`c` の順で `b` と `c` だけが衝突すると、`pulls` は `b`・`c` で `a` を含まない。どの 1 本とも衝突せず合わせて初めて衝突すると、`pulls` は `a`・`b`・`c` になる | 次の世代で同じ SHA のまま判定しても `deferred` にならない |
 | `_judge_request` の同じ入力 | — | 仮の土台が固定した本番の SHA のまま衝突すると、`try_merge` の呼び出しは 1 回だけで、`returned` になる（2.43.0 以上と古い Git の両方） | 別のリクエストの PR を積んだ土台で衝突したときだけ、本番の SHA の上の `try_merge` を呼ぶ |
 | `_reused` | 世代のすべての PR で 3 つ組が同じなら、`try_merge` を呼ばない | `b` が出し直しになると、`c` は `a` だけの上で判定し直す。`a`・`b` が当たり `c` が当たらなければ、`a`・`b` を積み直してから `c` を判定する | 本番の SHA と PR の SHA だけが同じ判定は使わない。積み直しで衝突すれば、その PR から判定し直す |
 | `_Prober.try_merge` | 衝突なしでツリーとコミットを返す。merge-tree の引数の `--attr-source` が `onto` | 版が 2.43.0 なら merge-tree を打つ。2.42.4・2.41.0・2.40.1 と、読めない版では、最初の PR から merge-tree を打たず作業ツリーのマージになる。`git --version` は 2 回目の `try_merge` と、同じプロセスの次の世代では打たない。2.43.0 と読めても 129 を返す起動の手で、その PR から後ろが作業ツリーのマージに切り替わる | 古い Git で、作業ツリーの `git merge` が `merge=union` で衝突なしなら積める。`-merge`・`binary` で衝突すれば積まない（merge-tree が衝突なしでも）。ほかの `GitError` は `PortError` |
@@ -723,9 +735,10 @@ merge-tree を使う Git の版: `--attr-source` を付けた merge-tree を正�
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `_reissue` | `progress/gate/release.py` | 変更 | 引数は変えない | 出し直しの理由の種類が `base_conflict` なら `_reflow` へ渡し、提示を作り直さない。ほかは今のまま |
+| `_reissue` | `progress/gate/release.py` | 変更 | 引数は変えない | 出し直しの理由の種類が `base_conflict` なら `_reflow` へ渡し、提示を作り直さない。ほかは今のまま。元のリクエストが `_hand_over` で閉じられていれば、知らせ `pull_conflict` が開いている間は何もせず、閉じた後に、今の HEAD で提示とリクエストを作り直す |
 | `_sync_also` | `progress/gate/release.py` | 新設 | `(pulls: Sequence[str], own: int) -> Optional[tuple[str, ...]]` | 同じリクエストの PR どうしの衝突で、レーンの PR（番号 `own`）のブランチへ取り込む相手の SHA を返す（下の「同じリクエストの PR どうしの衝突の解き方」）。`pulls` が空なら空、レーンの PR が `pulls` に無ければ None |
-| `_reflow` | `progress/gate/release.py` | 新設 | `(st: store.Store, q: Question, ports: ReflowPorts) -> Optional[dict[str, Any]]` | `_sync_also` が None なら、流し直さずに理由を返す。ほかは、先に、元のリクエストの ID をキーにした流し直しの記録を、取り込む相手の SHA を添えて「未完了」でスプリントの記録へ書く（同じ ID があれば書かない）。その後、計画の排他の中で、元のリクエストがまだ開いていれば理由を添えて閉じる。続けて `launch_reflows` を呼ぶ |
+| `_hand_over` | `progress/gate/release.py` | 新設 | `(st: store.Store, q: Question, pulls: Sequence[str], files: Sequence[str]) -> dict[str, Any]` | レーンの PR が衝突に関わらないとき、計画の排他の中の 1 つのトランザクションで、オーガナイザーへの知らせ `pull_conflict` を開き、元のリクエストを理由を添えて閉じる（下の「レーンの PR が衝突に関わらないとき」） |
+| `_reflow` | `progress/gate/release.py` | 新設 | `(st: store.Store, q: Question, ports: ReflowPorts) -> Optional[dict[str, Any]]` | `_sync_also` が None なら、流し直さずに `_hand_over` を呼ぶ。ほかは、先に、元のリクエストの ID をキーにした流し直しの記録を、取り込む相手の SHA を添えて「未完了」でスプリントの記録へ書く（同じ ID があれば書かない）。その後、計画の排他の中で、元のリクエストがまだ開いていれば理由を添えて閉じる。続けて `launch_reflows` を呼ぶ |
 | `launch_reflows` | `progress/gate/release.py` | 新設 | `(st: store.Store, ports: ReflowPorts) -> list[str]` | 「未完了」の記録ごとに、下の「起動と再開の判定」の表で起動・再開・完了を決める。完了にした ID を返す |
 | `ReflowPorts` | `progress/gate/release.py` | 新設 | `NamedTuple(closed: Callable[[str], bool], launch: Callable[[str, Sequence[str]], Optional[str]], resume: Callable[[str], bool], finished: Callable[[str], bool])` | 元のリクエストが閉じたか（計画の DB を読む）・起動・実行の ID での再開・実行が終わったかの口。テストで差し替える |
 | `put_reflow` | `progress/store.py` | 新設 | `(conn: sa.Connection, request_id: str, sprint_id: str, also: Sequence[str]) -> bool` | 「未完了」の記録を、取り込む相手の SHA（`also`）と一緒に書く。同じ ID があれば書かず偽 |
@@ -736,13 +749,21 @@ merge-tree を使う Git の版: `--attr-source` を付けた merge-tree を正�
 
 `launch` は、マージのプランを `--from base-sync` と、部品 `merge` の引数 `reflow=<ID>`、部品 `base-sync` の引数 `also=<取り込む相手の SHA>` を付けて切り離して起動する。起動されたプランは、最初のステップを打つ前に `accept_reflow(ID, <実行の ID>)` を呼び、偽なら何もせずに終わる。`resume` は、受理した実行の ID でプランを切り離して再開する。再開されたプランは、その実行の排他を取れなければ（動いている実行がある）何もせずに終わり、取れれば止まったステップから続ける。`finished` は、その実行が終端（最後のステップを終えたか、失敗で終えた）に達したかを返す。
 
-同じリクエストの PR どうしの衝突の解き方: レーンのブランチはマージ先とは衝突しないので、マージ先を取り込むだけの `base-sync` では衝突が現れず、流し直しても同じ出し直しを受ける。そこで、衝突した相手の PR の SHA を、レーンの PR のブランチへ取り込んで解く。取り込んだ後のブランチは相手の PR を含むので、次の世代ではどちらを先に積んでも衝突しない。
+同じリクエストの PR どうしの衝突の解き方: レーンのブランチはマージ先とは衝突しないので、マージ先を取り込むだけの `base-sync` では衝突が現れず、流し直しても同じ出し直しを受ける。そこで、衝突の相手の PR の SHA だけを、レーンの PR のブランチへ取り込んで解く。取り込んだ後のブランチは相手の PR を含むので、次の世代ではどちらを先に積んでも、その 2 本は衝突しない。衝突に関わらない PR は `pulls` に入らないので、取り込まない。取り込んだ相手の PR を後で取り下げるときは、その変更がレーンのブランチに残るので、レーンのブランチでも打ち消しのコミットで戻す。両方を出すには、相手の変更に合わせた中身がどちらかのブランチに必要なので、この代償は避けられない。
 
 | レーンの PR | `base-sync` で取り込む相手（`_sync_also`） |
 | --- | --- |
-| `pulls` の末尾（衝突した PR） | 先に積んだ同じリクエストの PR |
-| `pulls` の末尾でない（先に積んだ PR） | 衝突した PR |
-| `pulls` に無い | 無い。レーンのブランチでは解けないので流し直さない。元のリクエストを開いたままにし、衝突した PR の番号とファイルを結果の `warnings` に出す |
+| `pulls` の末尾（衝突した PR） | `pulls` の残りの PR（衝突の相手） |
+| `pulls` の末尾でない（衝突の相手） | 衝突した PR |
+| `pulls` に無い（衝突に関わらない） | 無い。レーンのブランチでは解けないので流し直さず、`_hand_over` で修正を引き継ぐ |
+
+レーンの PR が衝突に関わらないとき: 修正できるのは、衝突した PR のブランチを持つ側である。レーンの承認ゲートの受け口は、オーガナイザーへ知らせを開いて修正を引き継ぎ、修正が済んだらリクエストを自動で作り直す。利用者の操作は求めない。
+
+1. 受け口の `_hand_over` が、計画に種類 `pull_conflict` のリクエストを開く。中身は、衝突した PR とその相手の番号と SHA（`pulls`）・衝突したファイル（`files`）・待っているレーン（`lane`）・元のリクエストの ID（`id`）である。同じトランザクションで元のリクエストを閉じるので、途中で止まっても知らせだけが欠けることは無い。リクエストが開いたことは、ほかの知らせと同じくオーガナイザーの待ち（`ndf lanes wait`）へすぐに届く
+2. オーガナイザー（AI）は、衝突した PR（`pulls` の末尾）のブランチを担当するレーンに、相手の PR の取り込みと衝突の修正を渡す。担当のレーンが動いていれば、そのレーンの conductor へ伝え、conductor が行を足して直す（`ndf lanes row add`）。終わっていれば、オーガナイザーが修正のレーンを足す（`ndf lanes lane add`）。渡された側は、そのブランチの作業場所で `ndf ci base-sync --also <相手の SHA>` を打ち、衝突を直して push する。push の後、オーガナイザーが `pull_conflict` を閉じる。手順は `parallel.md` の知らせの表に書く
+3. 待っているレーンの次の観測は、`pull_conflict` が閉じたのを見て `_reissue` を進め、元の `prs` のすべての PR の今の HEAD を読んで、提示とリクエストを作り直す。新しいリクエストは次の世代の対象になる
+
+`pull_conflict` は、`release_stuck` と違って組み立てを止めない。ほかのリクエストは、その間も組み立てへ進む。元のリクエストは閉じているので、直るまで世代の対象にならず、同じ衝突の判定も繰り返さない。直らないまま閉じられたときは、次の世代の確かめが同じ衝突を見つけ、知らせを開き直す。
 
 取り込みは `ndf ci base-sync --also <SHA>`（1 つ以上）が行う。`sync_base` は、`--also` の SHA を `Git.fetch_commits` で取得し、マージ先より先に 1 つずつ `git merge --no-overwrite-ignore` する。衝突したら原因 `base_conflict` を返し、`fix-base` へ進む。このとき作り直しの規則は使わない。規則は承認を経たマージ先の中身を正として作り直すもので、相手の PR はまだ承認を経ていないためである。マージ先を後にするのは、`fix-base` の後に進む `push` → `base-check` がマージ先との衝突を確かめるので、途中で衝突しても取り込みが抜けないためである。取り込み済みの SHA は、もう一度渡されても何も変えない。先に積んだ PR が 2 本以上あり、途中の 1 本で衝突して残りを取り込めなかったときは、次の世代が残りの衝突を見つけて出し直す。1 回ごとに取り込んだ PR が増えるので、同じ衝突は繰り返さない。
 
@@ -772,6 +793,7 @@ merge-tree を使う Git の版: `--attr-source` を付けた merge-tree を正�
 | `launch_reflows` | 2 つの観測が同じ「未完了」を読んだ | 観測の重なり | 子の `accept_reflow` が偽・再開の排他を取れない | 遅れた子は何もせずに終わる | 無し | 冪等 |
 | `launch_reflows` | 元のリクエストを閉じる前に、別の観測が記録を読んだ | 観測の重なり | `closed(ID)` が偽 | 起動しない。閉じた後の読み直しで起動する | 無し | 冪等 |
 | `_reflow` | 記録を書いた後、元のリクエストを閉じる前に止まる | 再起動 | 次の読み直しで、元のリクエストが開いている | 記録は書かず（同じ ID がある）、元のリクエストを閉じて `launch_reflows` を呼ぶ | 無し | 冪等 |
+| `_hand_over` | 書き込みの失敗 | DB の接続 | 計画のトランザクション | 知らせも元のリクエストの閉じも書かない | 無し | 次の観測で同じ出し直しを読み、やり直す |
 | `_reflow` | 元のリクエストが既に閉じている | 2 回目の観測 | 計画の排他の中の読み直し | 閉じずに `launch_reflows` だけを呼ぶ | 無し | 冪等 |
 
 ### 並行と排他
@@ -788,7 +810,8 @@ merge-tree を使う Git の版: `--attr-source` を付けた merge-tree を正�
 | --- | --- | --- | --- |
 | `_reflow` | `returned(base_conflict)` で記録が「未完了」になり、その後に元のリクエストが閉じる | 同じ ID を 2 回読んでも記録は 1 件。記録の後、閉じる前に止めて読み直すと、元のリクエストが閉じて起動される | 理由の種類の無い出し直しは今どおり提示を作り直す |
 | `launch_reflows` | 閉じた元のリクエストの記録で、受理の記録が無ければ起動する。受理した実行が終わっていれば「完了」にする | 受理の後、最初のステップの前に止めて読み直すと、同じ実行の ID で再開され、`base-sync` から始まる。受理した実行が動いている間に読み直しても、2 本目は起動しない | 元のリクエストを閉じる前に別の観測が読むと、起動しない（閉じた後の読み直しで起動する）。`launch` の失敗で「未完了」が残る |
-| `_sync_also` | レーンの PR が衝突した側なら先に積んだ PR の SHA、先に積んだ側なら衝突した PR の SHA を返す | `pulls` が空なら空 | レーンの PR が `pulls` に無ければ None で、`_reflow` は記録も起動もせず、`warnings` に PR の番号が出る |
+| `_sync_also` | レーンの PR が衝突した側なら先に積んだ PR の SHA、先に積んだ側なら衝突した PR の SHA を返す | `pulls` が空なら空 | レーンの PR が `pulls` に無ければ None |
+| `_hand_over` と、その後の `_reissue` | `b`・`c`・`a` の順で `b` と `c` が衝突し、レーンの PR が `a` なら、流し直しを記録も起動もせず、`pulls` と `files` を持つ `pull_conflict` が開き、元のリクエストが閉じる | `pull_conflict` が開いている間の観測では何も書かない（知らせは 1 件のまま）。閉じた後の観測で、`b`・`c`・`a` の今の HEAD を持つ新しいリクエストが 1 件だけ開く | `pull_conflict` が開いていても、ほかのリクエストの世代は組み立てへ進む。書き込みの途中で失敗すると、知らせも元のリクエストの閉じも残らない |
 | `accept_reflow` | 1 回目は真 | 同じ ID の 2 回目は偽で、記録は 1 件 | — |
 | マージのプランの受理と再開 | 受理できたプランだけが `base-sync` を打つ（起動の手を差し替える） | 再開されたプランは止まったステップから続ける | 受理できないプラン・排他を取れない再開はステップを打たずに終わる |
 

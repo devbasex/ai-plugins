@@ -371,7 +371,8 @@
         "5629:7"
       ],
       "after": [
-        "T16"
+        "T16",
+        "T23"
       ]
     },
     {
@@ -474,6 +475,8 @@
       "files": [
         "plugins/ndf/src/ndf/progress/gate/release.py::_reflow",
         "plugins/ndf/src/ndf/progress/gate/release.py::_sync_also",
+        "plugins/ndf/src/ndf/progress/gate/release.py::_hand_over",
+        "plugins/ndf/skills/development-workflow/references/parallel.md",
         "plugins/ndf/src/ndf/ci_base_check.py::sync_base",
         "plugins/ndf/src/ndf/ci_base_check.py::run_base_sync",
         "plugins/ndf/tests/adapters/test_ci_base_check.py",
@@ -490,7 +493,7 @@
         "plugins/ndf/tests/progress/gate/test_gate_release.py",
         "plugins/ndf/tests/progress/test_sprint_templates.py"
       ],
-      "lines": 540,
+      "lines": 640,
       "criteria": [],
       "after": [
         "T20"
@@ -756,6 +759,10 @@
         {
           "unit": "計画の形",
           "reason": "同じ手順書 parallel-plan.md・sprint-plan.md を触る。計画の例を新しい形に直した後に、案内の文を直す"
+        },
+        {
+          "unit": "出し直しの受け口",
+          "reason": "同じ手順書 parallel.md の知らせの表を触る"
         }
       ]
     },
