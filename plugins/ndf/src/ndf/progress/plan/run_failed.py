@@ -18,7 +18,7 @@ from ndf.core import durable
 from ndf.core.durable_retry import Failure
 from ndf.progress import lane
 from ndf.progress import plan as table
-from ndf.progress.plan import deliver
+from ndf.progress.plan import deliver, keep_decide
 from ndf.progress.store import StoreBusy
 
 FORK, STOP = "fork", "stop"
@@ -27,8 +27,8 @@ FORK, STOP = "fork", "stop"
 RELEASE_STEPS = frozenset({"assemble_release", "settle_release"})
 # 失敗の止まりの種類（結果 JSON の `cause.kind`）
 WORKFLOW_FAILED = "workflow_failed"
-# 例外が止まりの種類を持たない（持っても表に無い）ときの `error.summary`
-NO_SUMMARY = "例外の本文は記録 `log` にある"
+# 例外が止まりの種類を持たない（持っても表に無い）ときの `error.summary`（見守りプロセスが知らせへ解決する値と同じ）
+NO_SUMMARY = keep_decide.NO_SUMMARY
 
 
 def _is_deliver(failure: Failure) -> bool:

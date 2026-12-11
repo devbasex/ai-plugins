@@ -11,15 +11,20 @@
 - `finish`: 子が計画の終わりの語で終わった
 
 失敗の回数は、子が `Policy.stable_seconds` 以上動き続けた場合だけ 0 に戻す。見回りの間隔より短い値で戻すと、
-起動して数分で落ちる子の回数が毎回戻り、起動し直しをやめられない。
+起動して数分で落ちる子の回数が毎回戻り、起動し直しをやめられない。子が記録された失敗（`workflow_failed`）で止まったときは、
+起動し直しても同じ記録を返すだけなので、回数を数えずに 1 回目で起動し直しをやめる（#5550）。
+
+起動し直しをやめた知らせの理由と項目（`notice_of`）は、子の `summary` を使わず、止まりの種類の表の固定の文と、既知の値
+（`Known`）へ解決できた項目だけから組む。古い子や汎用の失敗の結果は、例外の本文（資格情報を含みうる）を `summary` に載せうる。
 """
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, replace
-from typing import NamedTuple, Optional
+from typing import Any, NamedTuple, Optional
 
+from ndf.contracts import causes
 from ndf.progress.plan import run_decide
 
 # 耐久ワークフローを起動し直せないこと・形の番号の違いを知らせるリクエストの種類（`gave_up` が起動し直しをやめたかを持つ）
@@ -33,6 +38,17 @@ FINAL_OUTCOMES = (
     run_decide.OUTCOME_PAUSED,
     run_decide.OUTCOME_CANCEL_FAILED,
 )
+# 知らせの原因（`cause`）。子の止まりの種類（結果 JSON の `cause.kind`）を 3 つに畳む
+STORE_BUSY, WORKFLOW_FAILED, OTHER = "store_busy", "workflow_failed", "other"
+# 原因が `other` のときの理由の固定の文
+OTHER_MEANING = "見守りプロセスの子が異常に終わった"
+# 既知の値に解決できない例外のクラスの名前
+UNKNOWN = "unknown"
+# 例外が止まりの種類を持たないときの `error.summary`（`run_failed.failure_of` が載せ、知らせはこの文か止まりの種類の表の文だけを載せる）
+NO_SUMMARY = "例外の本文は記録 `log` にある"
+# `--rerun` を付けたコマンドの前に確かめること・返送待ちを読めなかったときに確かめること
+CHECK_OUTSIDE = "外の操作（レーンへの返送・リリースの GitHub の操作）が済んでいないことを確かめてから打つ"
+CHECK_REQUESTS = "ndf lanes status {plan} で返送待ちのリクエストを確かめる"
 
 
 @dataclass(frozen=True)
@@ -49,6 +65,8 @@ class Seen:
     installed: Optional[str]
     formats: Optional[str]
     uptime: float = 0.0
+    kind: Optional[str] = None
+    failure: Optional[dict[str, Any]] = None
 
 
 @dataclass(frozen=True)
@@ -99,6 +117,8 @@ def decide(policy: Policy, state: State, seen: Seen) -> tuple[Step, State]:
 def _exited(policy: Policy, state: State, seen: Seen) -> tuple[Step, State]:
     if seen.outcome in FINAL_OUTCOMES:
         return Step("finish"), state
+    if seen.kind == WORKFLOW_FAILED:
+        return Step("give_up", reason=seen.error), replace(state, last_error=seen.error)
     failed = replace(state, failures=state.failures + 1, last_error=seen.error)
     if failed.failures >= policy.attempts:
         return Step("give_up", reason=seen.error), failed
@@ -123,3 +143,76 @@ def restartable(counted: Sequence[str], gave_up: bool) -> bool:
     `gave_up` は起動し直しをやめた知らせが開いているか。
     """
     return not counted and not gave_up
+
+
+@dataclass(frozen=True)
+class Known:
+    """知らせの項目を解決する既知の値。`steps` は耐久ステップの名前、`errors` は読み込んだ例外のクラスの名前。"""
+
+    steps: frozenset[str]
+    errors: frozenset[str]
+
+
+def cause_of(kind: Optional[str]) -> str:
+    """子の止まりの種類を、知らせの原因（`store_busy`・`workflow_failed`・`other`）へ畳む。"""
+    return kind if kind in (STORE_BUSY, WORKFLOW_FAILED) else OTHER
+
+
+def _in(value: object, pool: Collection[str]) -> bool:
+    """`value` が文字列で `pool` にあるか（辞書・配列など照合できない値は無いとして扱う）。"""
+    return isinstance(value, str) and value in pool
+
+
+def _summary_of(value: object) -> str:
+    """`error.summary` を止まりの種類の表の文に解決する。表に無い文（子の本文）は使わない。"""
+    known = {r.meaning for r in causes.rows().values()}
+    return value if isinstance(value, str) and _in(value, known) else NO_SUMMARY
+
+
+def notice_of(
+    plan: str,
+    cause: str,
+    code: Optional[int],
+    failure: Optional[dict[str, Any]],
+    known: Known,
+    attempt_of: Callable[[str, str], Optional[int]],
+) -> tuple[str, dict[str, Any]]:
+    """知らせの理由の文と、知らせへ載せる項目を組む。子の `summary` は使わない。
+
+    `workflow_failed` は、`failure.workflow` がこの計画の実行の ID（`attempt_of` が番号を返す）のときだけ項目を載せ、当たらなければ
+    `other` として組む。`step`・`error.type` は `known` にある値だけを載せる。文字の形では判定しない（英数字と `_` だけの資格情報も通る）。
+    """
+    got = failure if isinstance(failure, dict) else {}
+    workflow = got.get("workflow")
+    if cause != WORKFLOW_FAILED or not isinstance(workflow, str) or attempt_of(plan, workflow) is None:
+        meaning = causes.row(cause).meaning if cause == STORE_BUSY else OTHER_MEANING
+        return f"終了コード {code}（{meaning}）", {}
+    error = got.get("error") if isinstance(got.get("error"), dict) else {}
+    step = got["step"] if _in(got.get("step"), known.steps) else None
+    kind = error["type"] if _in(error.get("type"), known.errors) else UNKNOWN
+    rerun = got.get("rerun") is True
+    items: dict[str, Any] = {"workflow": workflow}
+    if step is not None:
+        items["step"] = step
+    items["error"] = {"type": kind, "summary": _summary_of(error.get("summary"))}
+    items["command"] = f"ndf lanes start --resume {plan}" + (f" --rerun {workflow}" if rerun else "")
+    where = f"ステップ {step}・{kind}" if step is not None else kind
+    notes = [f"{causes.row(WORKFLOW_FAILED).meaning}（{where}）。{items['command']} で続ける"]
+    if rerun:
+        notes.append(CHECK_OUTSIDE)
+    if step == "deliver":
+        items["requests"] = got.get("requests") if isinstance(got.get("requests"), list) else None
+        if items["requests"] is None:
+            notes.append(CHECK_REQUESTS.format(plan=plan))
+    return "。".join(notes), items
+
+
+def requests_in(requests: object, keys: Collection[str], lanes: Collection[str]) -> Optional[list[dict[str, str]]]:
+    """知らせの `requests` のうち、計画のリクエストのキーと計画のレーンに当たる組だけを残す。読めない（None）はそのまま。"""
+    if not isinstance(requests, list):
+        return None
+    return [
+        {"request": r["request"], "lane": r["lane"]}
+        for r in requests
+        if isinstance(r, dict) and _in(r.get("request"), keys) and _in(r.get("lane"), lanes)
+    ]

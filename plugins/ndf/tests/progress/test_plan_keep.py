@@ -18,8 +18,8 @@ POLICY = Policy(seconds=5, max_seconds=30, attempts=5, stable_seconds=600)
 OWN, NEW, NEWER = "1.0.0", "1.1.0", "1.2.0"
 
 
-def _seen(child="running", outcome=None, error=None, installed=OWN, formats=None, uptime=0.0):
-    return Seen(child, outcome, error, installed, formats, uptime)
+def _seen(child="running", outcome=None, error=None, installed=OWN, formats=None, uptime=0.0, kind=None):
+    return Seen(child, outcome, error, installed, formats, uptime, kind=kind)
 
 
 def _decide(state=State(OWN), **seen):
@@ -422,6 +422,7 @@ class _Kit:
 
     def __init__(self, tmp_path, children, installed=None, probes=()):
         self.children, self.sleeps, self.downs, self.replaced, self.probed = list(children), [], [], [], []
+        self.reasons = []
         self.entry = installed or tmp_path / "own" / "bin" / "ndf"
         self.probes = list(probes)
         self.told = False
@@ -444,7 +445,7 @@ class _Kit:
             own_entry=lambda: Path("/own/bin/ndf"),
             spawn=spawn,
             probe=probe,
-            open_run_down=lambda where, plan, body, reason: self.downs.append(body),
+            open_run_down=lambda where, plan, body, reason: (self.downs.append(body), self.reasons.append(reason)),
             run_down_told=lambda where, plan: self.told,
             replace=lambda entry, argv: self.replaced.append((entry, argv, os.get_inheritable(int(argv[-1])))),
             sleep=self.sleeps.append,
@@ -528,3 +529,186 @@ def test_a_format_difference_already_told_is_not_told_again(kit, tmp_path):
     fake.told = True
     keep.run(where, "p6", fake.ports())
     assert fake.downs == []
+
+
+# --- 知らせの原因と続けるコマンド（#5550 の受け入れ条件 10・11） -------------------------------------------------
+
+# 作り物の資格情報。英数字と `_` だけから成るものは、文字の形の検査を通るので、既知の値への解決でしか落とせない
+FAKE_SECRETS = ("ghp_" + "Q" * 36, "https://user:" + "pw" * 6 + "@example.com/x", "Alnum_" + "Z9" * 10)
+PLAN = "p6"
+WORKFLOW = keep.plan_run.workflow_id(PLAN, 2)
+KNOWN = keep_decide.Known(steps=frozenset({"deliver", "launch_lane"}), errors=frozenset({"AttributeError"}))
+
+
+def _notice(cause, code, failure, known):
+    return keep_decide.notice_of(PLAN, cause, code, failure, known, keep.plan_run.attempt_of)
+
+
+def _failure(step="launch_lane", error_type="AttributeError", workflow=WORKFLOW, rerun=False, **extra):
+    return {
+        "workflow": workflow,
+        "step": step,
+        "error": {"type": error_type, "summary": keep_decide.causes.row("store_busy").meaning},
+        "rerun": rerun,
+        **extra,
+    }
+
+
+def test_5550_a_workflow_failed_child_gives_up_at_once_without_counting():
+    step, state = _decide(child="exited", error="終了コード 1", kind="workflow_failed")
+    assert step.kind == "give_up" and state.failures == 0
+
+
+@pytest.mark.parametrize(
+    ("kind", "cause"),
+    [("store_busy", "store_busy"), ("workflow_failed", "workflow_failed"), ("invalid", "other"), (None, "other")],
+)
+def test_5550_cause_of_folds_the_stop_kind_into_three_causes(kind, cause):
+    assert keep_decide.cause_of(kind) == cause
+
+
+def test_5550_a_store_busy_notice_names_the_congestion_and_carries_no_failure_items():
+    reason, items = _notice("store_busy", 75, None, KNOWN)
+    assert reason == f"終了コード 75（{keep_decide.causes.row('store_busy').meaning}）" and items == {}
+
+
+def test_5550_another_stop_is_a_fixed_sentence():
+    reason, items = _notice("other", 1, None, KNOWN)
+    assert reason == "終了コード 1（見守りプロセスの子が異常に終わった）" and items == {}
+
+
+def test_5550_a_workflow_failed_notice_carries_the_step_the_error_and_the_command_to_resume():
+    reason, items = _notice("workflow_failed", 1, _failure(), KNOWN)
+    assert items == {
+        "workflow": WORKFLOW,
+        "step": "launch_lane",
+        "error": {"type": "AttributeError", "summary": keep_decide.causes.row("store_busy").meaning},
+        "command": f"ndf lanes start --resume {PLAN}",
+    }
+    assert "launch_lane" in reason and "AttributeError" in reason and "--rerun" not in reason
+
+
+def test_5550_a_failure_that_needs_rerun_puts_rerun_with_the_workflow_into_the_command_and_asks_to_check_first():
+    reason, items = _notice("workflow_failed", 1, _failure(rerun=True), KNOWN)
+    assert items["command"] == f"ndf lanes start --resume {PLAN} --rerun {WORKFLOW}"
+    assert keep_decide.CHECK_OUTSIDE in reason
+
+
+def test_5550_a_deliver_failure_carries_the_requests_and_unreadable_requests_ask_to_read_the_status():
+    requests = [{"request": "req-1", "lane": "a"}]
+    reason, items = _notice("workflow_failed", 1, _failure("deliver", requests=requests), KNOWN)
+    assert items["requests"] == requests and f"ndf lanes status {PLAN}" not in reason
+    reason, items = _notice("workflow_failed", 1, _failure("deliver", requests=None), KNOWN)
+    assert items["requests"] is None and f"ndf lanes status {PLAN}" in reason
+
+
+def test_5550_unknown_step_and_error_type_are_not_carried():
+    reason, items = _notice("workflow_failed", 1, _failure("nope", "NoSuchError"), KNOWN)
+    assert "step" not in items and items["error"]["type"] == "unknown" and "nope" not in reason
+
+
+def test_5550_a_workflow_that_is_not_of_this_plan_turns_the_cause_into_other():
+    reason, items = _notice("workflow_failed", 1, _failure(workflow="other-run"), KNOWN)
+    assert items == {} and reason == "終了コード 1（見守りプロセスの子が異常に終わった）"
+
+
+@pytest.mark.parametrize("secret", FAKE_SECRETS)
+@pytest.mark.parametrize("field", ["step", "error.type", "workflow", "requests", "summary"])
+def test_5550_secrets_in_the_identifiers_of_a_failure_never_reach_the_notice(secret, field):
+    failure = _failure("deliver", requests=[{"request": "req-1", "lane": "a"}])
+    if field == "error.type":
+        failure["error"]["type"] = secret
+    elif field == "requests":
+        failure["requests"] = [{"request": secret, "lane": secret}]
+    elif field == "summary":
+        failure["error"]["summary"] = secret
+    else:
+        failure[field] = secret
+    reason, items = _notice("workflow_failed", 1, failure, KNOWN)
+    kept = keep_decide.requests_in(items.get("requests"), {"req-1"}, {"a"})
+    assert secret not in json.dumps([reason, {**items, "requests": kept}], ensure_ascii=False)
+
+
+@pytest.mark.parametrize("value", [["launch_lane"], {"a": 1}])
+def test_5550_identifiers_that_are_not_strings_are_not_resolved(value):
+    failure = _failure("deliver", requests=[{"request": value, "lane": value}])
+    failure["step"], failure["error"]["type"], failure["error"]["summary"] = value, value, value
+    reason, items = _notice("workflow_failed", 1, failure, KNOWN)
+    assert "step" not in items and items["error"] == {"type": "unknown", "summary": keep_decide.NO_SUMMARY}
+    assert "requests" not in items and keep_decide.requests_in(failure["requests"], {"req-1"}, {"a"}) == []
+
+
+def test_5550_only_requests_of_the_plan_and_its_lanes_are_kept():
+    got = [{"request": "req-1", "lane": "a"}, {"request": "req-9", "lane": "a"}, {"request": "req-1", "lane": "z"}, "bad"]
+    assert keep_decide.requests_in(got, {"req-1"}, {"a"}) == [{"request": "req-1", "lane": "a"}]
+    assert keep_decide.requests_in(None, {"req-1"}, {"a"}) is None
+
+
+def test_5550_attempt_of_is_the_inverse_of_workflow_id():
+    assert [keep.plan_run.attempt_of(PLAN, keep.plan_run.workflow_id(PLAN, n)) for n in (1, 2, 12)] == [1, 2, 12]
+    base = keep.plan_run.workflow_id(PLAN)
+    for bad in ("", "x", base + "-0", base + "-1", base + "-x", base + "-2a", keep.plan_run.workflow_id("p7", 2)):
+        assert keep.plan_run.attempt_of(PLAN, bad) is None
+
+
+def _stopped(kind, failure=None, summary="止まった"):
+    metrics = {"failure": failure} if failure is not None else {}
+    return json.dumps({"summary": summary, "cause": {"kind": kind}, "metrics": metrics}) + "\n"
+
+
+def test_5550_the_keeper_gives_up_on_a_workflow_failed_child_at_once_and_tells_the_cause_and_command(kit):
+    where, make = kit
+    failure = _failure(workflow=keep.plan_run.workflow_id(PLAN), summary=FAKE_SECRETS[0])
+    fake = make([_Child([1], _stopped("workflow_failed", failure, summary=FAKE_SECRETS[2]))])
+    got = keep.run(where, PLAN, fake.ports())
+    assert got["outcome"] == "gave_up" and fake.sleeps == []
+    (down,) = fake.downs
+    assert down["cause"] == "workflow_failed" and down["step"] == "launch_lane"
+    assert down["command"] == f"ndf lanes start --resume {PLAN}" and down["error"]["type"] == "AttributeError"
+    text = json.dumps([down, fake.reasons, got], ensure_ascii=False)
+    assert all(s not in text for s in FAKE_SECRETS)
+
+
+def test_5550_the_keeper_restarts_a_store_busy_child_and_tells_the_congestion(kit):
+    where, make = kit
+    fake = make([_Child([75], _stopped("store_busy", summary=FAKE_SECRETS[1])) for _ in range(5)])
+    got = keep.run(where, PLAN, fake.ports())
+    assert got["outcome"] == "gave_up" and fake.sleeps == [5, 10, 20, 30]
+    (down,) = fake.downs
+    assert down["cause"] == "store_busy" and "command" not in down
+    assert keep_decide.causes.row("store_busy").meaning in down["reason"]
+    assert FAKE_SECRETS[1] not in json.dumps([down, fake.reasons, got], ensure_ascii=False)
+
+
+def test_5550_an_old_child_summary_never_reaches_the_notice_or_the_run_log(kit, tmp_path):
+    where, make = kit
+    fake = make([_Child([1], json.dumps({"summary": FAKE_SECRETS[0]}) + "\n") for _ in range(5)])
+    keep.run(where, PLAN, fake.ports())
+    (down,) = fake.downs
+    assert down["cause"] == "other"
+    text = json.dumps([down, fake.reasons], ensure_ascii=False)
+    log = (tmp_path / "rec" / keep.plan_run.RUN_LOG).read_text(encoding="utf-8")
+    notes = [ln for ln in log.splitlines() if ln.startswith(keep.NOTE_PREFIX)]
+    assert FAKE_SECRETS[0] not in text and FAKE_SECRETS[0] not in "\n".join(notes)
+
+
+def test_5550_the_notice_keeps_only_requests_of_the_plan(root, tmp_path):
+    from ndf.progress import lane, store
+    from ndf.progress import plan as table
+    from plan_decls import REPO
+    from plan_decls import decl as _decl
+    from plan_decls import doc as _doc
+
+    url = store.default_url(root)
+    with store.open_store(url, root) as st, store.transaction(st) as conn:
+        pid = table.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
+        key = table.open_request(conn, pid, {"lane": "a", "kind": table.QUESTION_KIND}, "質問", "workflow")
+    where = keep.plan_run.Where(root, url, REPO, tmp_path)
+    plan_name = _doc(_decl("a", [[1]]))["name"]
+    asked = [{"request": key, "lane": "a"}, {"request": FAKE_SECRETS[2], "lane": "a"}, {"request": key, "lane": "zz"}]
+    body = {"kind": keep_decide.RUN_DOWN, "gave_up": True, "cause": "workflow_failed", "requests": asked}
+    keep._open_run_down(where, plan_name, body, "理由")
+    with store.open_store(url, root) as st, store.transaction(st) as conn:
+        view, _ = lane.read_plan(conn, pid)
+    (down,) = [r for r in view.requests.values() if r.body.get("kind") == keep_decide.RUN_DOWN]
+    assert down.body["requests"] == [{"request": key, "lane": "a"}]

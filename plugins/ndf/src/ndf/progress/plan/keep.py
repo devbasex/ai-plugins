@@ -26,9 +26,9 @@ from pathlib import Path
 from typing import IO, Any, Optional
 
 from ndf import identity
-from ndf.contracts import facts, limits
+from ndf.contracts import causes, facts, limits
 from ndf.contracts.provider_flag import declared_pairs, metered_checked, provider_on
-from ndf.core import durable_locks
+from ndf.core import durable, durable_locks
 from ndf.progress import lane, store
 from ndf.progress import plan as table
 from ndf.progress.lane import launch
@@ -288,8 +288,13 @@ def _popen_run(argv: Sequence[str], cwd: Path, log: IO[bytes]) -> Child:
 
 
 def _open_run_down(where: plan_run.Where, plan: str, body: dict[str, Any], reason: str) -> None:
+    """知らせを開く。`body` の `requests` は、この計画のリクエストのキーと計画のレーンに当たる組だけを残す。"""
+    pid = table.plan_id(where.repo, plan)
     with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
-        table.open_request(conn, table.plan_id(where.repo, plan), body, reason, ACTOR)
+        if "requests" in body:
+            view, _ = lane.read_plan(conn, pid)
+            body = {**body, "requests": keep_decide.requests_in(body["requests"], view.requests, view.lanes)}
+        table.open_request(conn, pid, body, reason, ACTOR)
 
 
 def _run_down_told(where: plan_run.Where, plan: str) -> bool:
@@ -330,17 +335,34 @@ def _runlog(record: Path, line: str) -> None:
         print(f"{NOTE_PREFIX}{plan_run.RUN_LOG} に残せない: {exc}", file=sys.stderr)
 
 
-def _read_outcome(log: Path, offset: int, code: int) -> tuple[Optional[str], str]:
-    """子の出力（`offset` より後）の最後の結果 JSON から、計画の終わりの語と、異常の理由を読む。"""
+def _read_outcome(log: Path, offset: int, code: int) -> tuple[Optional[str], Optional[int], Optional[str], Optional[dict[str, Any]]]:
+    """子の出力（`offset` より後）の最後の結果 JSON から、計画の終わりの語・終了コード・止まりの種類・失敗の要約を読む。
+
+    `summary` は読まない（古い子や汎用の失敗の結果は例外の本文を載せうる）。失敗の要約は辞書でなければ None。
+    """
     try:
         text = log.read_bytes()[offset:].decode("utf-8", errors="replace")
     except OSError:
         text = ""
     got = launch.last_json("\n".join(ln for ln in text.splitlines() if not ln.startswith(NOTE_PREFIX)))
     metrics = got.get("metrics") if got is not None else None
-    outcome = metrics.get("outcome") if isinstance(metrics, dict) else None
-    detail = got.get("summary") if got is not None else None
-    return (outcome if isinstance(outcome, str) else None), f"終了コード {code}" + (f"（{detail}）" if detail else "")
+    metrics = metrics if isinstance(metrics, dict) else {}
+    outcome, failure = metrics.get("outcome"), metrics.get("failure")
+    kind = causes.kind_of(got.get("cause")) if got is not None else None
+    return (outcome if isinstance(outcome, str) else None), code, kind, (failure if isinstance(failure, dict) else None)
+
+
+def _exception_names(cls: type[BaseException] = BaseException) -> set[str]:
+    """読み込んだ `BaseException` の子孫のクラスの名前（知らせの `error.type` を解決する既知の値）。"""
+    out = {cls.__name__}
+    for sub in cls.__subclasses__():
+        out |= _exception_names(sub)
+    return out
+
+
+def known() -> keep_decide.Known:
+    """知らせの項目を解決する既知の値（計画の耐久ステップの名前と、例外のクラスの名前）。"""
+    return keep_decide.Known(steps=durable.step_names(), errors=frozenset(_exception_names()))
 
 
 def _stop_child(child: Child, seconds: float) -> None:
@@ -379,6 +401,7 @@ class _Keeper:
         self.child: Optional[Child] = None
         self.started, self.offset = 0.0, 0
         self.ended: Optional[dict[str, Any]] = None
+        self.code: Optional[int] = None
 
     def loop(self) -> dict[str, Any]:
         """終わりの手が結果を置くまで、観測 → 判断 → 手を繰り返す。"""
@@ -407,9 +430,17 @@ class _Keeper:
     def _hand_watch(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
         self.ports.sleep(self.ports.poll())
 
+    def _notice(self, seen: keep_decide.Seen) -> tuple[str, str, dict[str, Any]]:
+        """子の止まりから、知らせの原因・理由の文・項目を組む。"""
+        cause = keep_decide.cause_of(seen.kind)
+        reason, items = keep_decide.notice_of(self.plan, cause, self.code, seen.failure, known(), plan_run.attempt_of)
+        # この計画の実行に当たらない `workflow_failed` は、項目を載せずに `other` として知らせる
+        return (keep_decide.OTHER if cause == keep_decide.WORKFLOW_FAILED and not items else cause), reason, items
+
     def _hand_wait(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
         self.child = None
-        _runlog(self.record, f"耐久ワークフローが異常に終わった（{step.reason}）。{step.seconds:g} 秒後に起動し直す")
+        _, reason, _ = self._notice(seen)
+        _runlog(self.record, f"耐久ワークフローが異常に終わった（{reason}）。{step.seconds:g} 秒後に起動し直す")
         self.ports.sleep(step.seconds)
 
     def _hand_tell(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
@@ -420,10 +451,12 @@ class _Keeper:
         self.ports.sleep(self.ports.poll())
 
     def _hand_give_up(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
-        _runlog(self.record, f"同じ失敗が {self.pol.attempts} 回続いたので起動し直しをやめる（{step.reason}）")
-        body = {"kind": keep_decide.RUN_DOWN, "gave_up": True, "reason": step.reason, "log": str(self.log)}
-        self.ports.open_run_down(self.where, self.plan, body, f"耐久ワークフローの起動し直しをやめた: {step.reason}")
-        self.ended = {"outcome": GAVE_UP, "reason": step.reason}
+        cause, reason, items = self._notice(seen)
+        why = "記録された失敗は起動し直しても返し直すだけなので" if items else f"同じ失敗が {self.pol.attempts} 回続いたので"
+        _runlog(self.record, f"{why}起動し直しをやめる（{reason}）")
+        body = {"kind": keep_decide.RUN_DOWN, "gave_up": True, "reason": reason, "log": str(self.log), "cause": cause, **items}
+        self.ports.open_run_down(self.where, self.plan, body, f"耐久ワークフローの起動し直しをやめた: {reason}")
+        self.ended = {"outcome": GAVE_UP, "reason": reason}
 
     def _hand_finish(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
         self.ended = {"outcome": seen.outcome}
@@ -445,8 +478,8 @@ class _Keeper:
             return keep_decide.Seen("none", None, None, None, None)
         code = self.child.poll()
         if code is not None:
-            outcome, error = _read_outcome(self.log, self.offset, code)
-            return keep_decide.Seen("exited", outcome, error, None, None)
+            outcome, self.code, kind, failure = _read_outcome(self.log, self.offset, code)
+            return keep_decide.Seen("exited", outcome, f"終了コード {code}", None, None, kind=kind, failure=failure)
         entry = self.ports.installed(self.where.cwd)
         installed = identity.version_of(entry.parent.parent)
         formats = self.ports.probe(entry, self.plan, self.where.cwd) if keep_decide.needs_probe(self.state, installed) else None

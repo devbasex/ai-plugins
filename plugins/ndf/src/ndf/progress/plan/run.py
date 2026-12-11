@@ -151,6 +151,17 @@ def workflow_id(plan: str, attempt: int = 1) -> str:
     return base if attempt == 1 else f"{base}-{attempt}"
 
 
+def attempt_of(plan: str, workflow: str) -> int | None:
+    """`workflow_id` の逆。`workflow` がこの計画の耐久ワークフローの ID なら番号を、当たらなければ None を返す。"""
+    base = workflow_id(plan)
+    if workflow == base:
+        return 1
+    rest = workflow[len(base) + 1 :] if workflow.startswith(f"{base}-") else ""
+    if not (rest.isascii() and rest.isdigit()) or rest.startswith("0"):
+        return None
+    return int(rest) if int(rest) >= 2 else None
+
+
 def policy() -> Policy:
     """読み直しの間隔と起動の回数。間隔は環境変数があればその秒にする。"""
     given = os.environ.get(POLL_ENV, "")
