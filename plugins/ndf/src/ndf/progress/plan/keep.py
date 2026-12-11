@@ -304,7 +304,7 @@ def _successor(record: Path) -> Optional[int]:
         got = json.loads((record / SUCCEED_FILE).read_text(encoding="utf-8")).get("pid")
     except (OSError, ValueError, AttributeError):  # noqa: NDF401 ファイル: 無い・壊れた記録は後継が居ないとして扱う
         return None
-    return got if isinstance(got, int) and not isinstance(got, bool) else None
+    return got if is_int(got) else None
 
 
 def waiting_successor(record: Path, running: Optional[Callable[[int], bool]] = None) -> Optional[int]:
