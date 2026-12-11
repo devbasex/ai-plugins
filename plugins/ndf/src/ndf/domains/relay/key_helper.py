@@ -24,7 +24,7 @@ from typing import Any, Callable, Mapping, NamedTuple, Optional, Union
 from ndf.contracts import limits
 from ndf.domains.relay import signals
 from ndf.domains.relay.account_registry import GATED_ENV
-from ndf.safe_read import open_regular
+from ndf.safe_read import open_regular, open_regular_stat
 
 RECORD_FILE = "key-helper.jsonl"
 FAIL_FILE = "key-helper.fail"
@@ -400,11 +400,10 @@ def pin_text(files: Mapping[str, Optional[str]], dirs: Mapping[str, Optional[lis
 def read_pin(path: Path) -> Optional[dict[str, Any]]:
     """固定のファイルをリンクをたどらずに開き、通常のファイル・所有が自分・0600 を確かめて読む。外れれば None。"""
     try:
-        fd = open_regular(path)
-    except OSError:  # noqa: NDF401 ファイル: 開けない固定のファイルでは出さない
+        fd, st = open_regular_stat(path)
+    except OSError:  # noqa: NDF401 ファイル: 開けない・状態を取れない固定のファイルでは出さない
         return None
     try:
-        st = os.fstat(fd)
         if st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o600:
             return None
         data = json.loads(_read_all(fd).decode("utf-8"))

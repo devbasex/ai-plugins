@@ -54,7 +54,7 @@ from ndf.domains.relay.account_sync import LOCK_STALE as LOCK_STALE
 from ndf.domains.relay.account_sync import ONBOARDING_KEYS as ONBOARDING_KEYS
 from ndf.domains.relay.account_sync import SHARED_KEYS as SHARED_KEYS
 from ndf.domains.relay.account_sync import sync_config as sync_config
-from ndf.safe_read import open_regular
+from ndf.safe_read import StatError, open_regular_stat
 
 RECHECK_LIMIT = account_files.RECHECK_LIMIT  # macOS の判定を使い回す上限と、既定の Keychain のパスを引き直す間隔（秒）
 LEGACY_CONFIG_FILE = reg.LEGACY_CONFIG_FILE
@@ -328,7 +328,9 @@ def _read_fixed(local: Local, key: str, path: Path) -> Any:
 
     リンク・通常のファイルでない・開いたファイルの `(st_dev, st_ino)` が `Local` と違えば `_Outside`（確かめの後に置き換えられた）。"""
     try:
-        fd = open_regular(path)
+        fd, st = open_regular_stat(path)
+    except StatError:  # 開いた記述子の状態を取れない失敗は、実体の違いでなく呼び手へ返す（従来どおり）
+        raise
     except FileNotFoundError:
         if local.ids.get(key) is not None:
             raise _Outside from None
@@ -338,7 +340,6 @@ def _read_fixed(local: Local, key: str, path: Path) -> Any:
             raise _Outside from None
         return ...
     with os.fdopen(fd, "rb") as f:
-        st = os.fstat(f.fileno())
         if (st.st_dev, st.st_ino) != local.ids.get(key):
             raise _Outside
         try:

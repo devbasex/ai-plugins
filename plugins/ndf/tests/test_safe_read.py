@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import dataclasses
 import errno
 import os
 import stat
@@ -173,6 +172,26 @@ def test_a_failure_while_reading_returns_none_and_closes_the_descriptor(regular:
     assert _open_count() == before
 
 
+def test_5233_open_regular_stat_returns_the_state_it_checked(regular: Path) -> None:
+    fd, st = safe_read.open_regular_stat(regular)
+    assert (st.st_dev, st.st_ino) == (os.stat(regular).st_dev, os.stat(regular).st_ino)
+    assert _read_all(fd) == CONTENT
+
+
+def test_5233_a_failing_fstat_is_told_apart_and_closes_the_descriptor(regular: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 開けた後に状態を取れない失敗は、パスの実体の問題（リンク・通常でない）と分けて `StatError` で返す
+    def broken(fd: int) -> os.stat_result:
+        raise OSError(errno.EIO, "I/O")
+
+    before = _open_count()
+    monkeypatch.setattr(os, "fstat", broken)
+    with pytest.raises(safe_read.StatError) as got:
+        safe_read.open_regular_stat(regular)
+    monkeypatch.undo()
+    assert got.value.errno == errno.EIO
+    assert _open_count() == before
+
+
 def _cannot_read(children: child_deps.Children, module: str) -> list[str]:
     """`packages` を持つ子のうち、自分の `needs` の閉包だけでは `module` を読めない子。追補（`+` の子）の経路は数えない。"""
     home = child_deps.owner(module, children)
@@ -185,7 +204,17 @@ def test_5233_1_every_child_with_packages_can_read_the_module() -> None:
     children = child_deps.load_children(table, child_deps.CHILDREN_REL)
     assert _cannot_read(children, "ndf.safe_read") == []
 
-    # 追補の経路（X1+ → D1 → X0）が残っていても、X1 自身の `needs` から X0 が外れれば見つける
-    x1 = children.rows["X1"]
-    cut = dataclasses.replace(x1, needs=tuple(n for n in x1.needs if n != "X0"))
-    assert "X1" in _cannot_read(dataclasses.replace(children, rows={**children.rows, "X1": cut}), "ndf.safe_read")
+
+def test_5233_1_a_child_reaching_the_module_only_through_its_addendum_is_found() -> None:
+    # 固定の表: A は X0 を読めず、追補 A+ だけが B 経由で X0 へ届く。追補の経路は A 自身の読める範囲に数えない
+    def child(name: str, packages: tuple[str, ...], needs: tuple[str, ...]) -> child_deps.Child:
+        return child_deps.Child(name, packages, needs, order=1, lane="l", closed=False)
+
+    rows = [
+        child("X0", ("ndf.safe_read",), ()),
+        child("B", ("ndf.b",), ("X0",)),
+        child("A", ("ndf.a",), ()),
+        child("A+", (), ("A", "B")),
+    ]
+    children = child_deps.Children({c.name: c for c in rows}, {}, child_deps.CHILDREN_REL, {})
+    assert _cannot_read(children, "ndf.safe_read") == ["A"]

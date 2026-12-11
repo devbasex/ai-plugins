@@ -13,7 +13,7 @@ from typing import Any, Mapping, NamedTuple, Optional, Union
 
 from ndf.domains.relay import account_dir, account_files
 from ndf.domains.relay import account_registry as reg
-from ndf.safe_read import open_regular
+from ndf.safe_read import StatError, open_regular_stat
 
 # 登録し直しを止める理由（ログインが切れていない・更新の途中・オーナーの分からない更新の排他が残っている）
 LIVE, BUSY, LEFTOVER = "live", "busy", "leftover"
@@ -112,11 +112,13 @@ def login_org(config_dir: Path, email: str) -> str:
 
     `claude auth status` が組織の ID を返さないときに補う。symlink・ハードリンク・通常でないファイルは読まない。"""
     try:
-        fd = open_regular(config_dir / reg.CONFIG_FILE)
+        fd, st = open_regular_stat(config_dir / reg.CONFIG_FILE)
+    except StatError:  # 開いた記述子の状態を取れない失敗は、組織を補えないのでなく呼び手へ返す（従来どおり）
+        raise
     except OSError:  # noqa: NDF401 ファイル: 無い・symlink・通常でない設定ファイルは組織を補えない（呼び手が本人を確かめられずに止める）
         return ""
     with os.fdopen(fd, "rb") as f:
-        if os.fstat(f.fileno()).st_nlink != 1:  # ハードリンクは読む前に断る
+        if st.st_nlink != 1:  # ハードリンクは読む前に断る
             return ""
         try:
             data = json.loads(f.read().decode("utf-8"))
