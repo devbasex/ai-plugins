@@ -55,7 +55,7 @@ plugins/ndf/
 | `src/ndf/domains/backlog/issues_gh.py` | 変更 | Issue のまとめ読みとマイルストーンの履歴を読む | `adapters/github` | モジュール | `set_milestone`（変更）、`issues_by_numbers`・`milestone_events`（新設） |
 | `src/ndf/domains/backlog/issues_redmine.py` | 変更 | チケットのまとめ読みと対象バージョンの履歴を読む | `adapters/redmine` | モジュール | `issues_by_numbers`・`version_events`（新設） |
 | `src/ndf/domains/backlog/cli.py` | 変更 | `--unattended` を受け、結果を組む | `actions` | モジュール | `cmd_apply`（変更）、`_unattended_outcome`・`_keyless_outcome`（新設） |
-| `docs/contracts/commands.md` | 変更 | `ndf records retro-check` と `ndf issues apply --unattended` の引数と結果を載せる | 無し | 無し | 無し |
+| `docs/contracts/commands.md` | 変更 | `ndf records retro-check`・`ndf issues apply --unattended`・`ndf issues held-plan` の引数と結果を載せる | 無し | 無し | 無し |
 | `skills/progress-tracking/SKILL.md`・`skills/retrospective/SKILL.md`・`skills/backlog-refinement/SKILL.md` | 変更 | 工程のプランでは、閉じるのは振り返りの worker、反映はプランのステップと定める | 無し | 無し | 無し |
 | `tests/domains/records/test_retro_check.py` | 新設 | `retro-check` の判定を縛る | `retro_check` | 無し | 無し |
 | `tests/domains/backlog/test_apply_actions.py`・`tests/domains/backlog/test_issues_cli.py` | 変更 | `--unattended` とマイルストーンの付与を縛る | `actions`・`cli` | 無し | 無し |
@@ -370,6 +370,8 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `cmd_apply` | `src/ndf/domains/backlog/cli.py` | 変更 | 変えない | `--unattended` なら `_unattended_outcome`、Redmine でキーが無ければ `_keyless_outcome` へ進める |
 | `_unattended_outcome` | 同上 | 新設 | `(repo: str, run_id: str, got: dict[str, Any], plan_path: Path) -> dict[str, Any]` | 無人の実行の結果（設計書の結果の表）を組む |
 | `_keyless_outcome` | 同上 | 新設 | `(repo: str, journal: Journal, plan: Mapping[str, Any], plan_path: Path) -> dict[str, Any]` | Redmine のキーが無い実行の結果を、記録だけから組む。`planned_keys` の操作キーごとに、その行の最新の照合の結果を使う |
+| `cmd_held_plan` | 同上 | 新設 | `(a: argparse.Namespace) -> int` | `ndf issues held-plan --plan <元の計画> --out <新しい計画> [--drop 12,34]`。保留の Issue を `issues_by_numbers` で 1 回にまとめて読み、`held_plan` の計画を `--out` に書き、差分を結果 JSON の `items` に載せる |
+| `held_plan` | `src/ndf/domains/backlog/actions_decide.py` | 新設 | `(plan: Mapping[str, Any], current: Mapping[int, Mapping[str, Any]], drop: Collection[int]) -> tuple[dict[str, Any], list[dict[str, Any]]]` | 元の計画から `target_changes(act, True)` が外した題と本文を持つ Issue（区分「やらない」「要判断」を除く）を選ぶ。今の値と違う題と本文だけの `changes` と、読み取りの `updated_at`・要約値（`model.snapshot_digest`）を持つ新しい計画と、Issue ごとの変更前と変更後を返す |
 
 シグネチャを詳細設計で決めた関数の理由:
 
@@ -412,6 +414,9 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | --- | --- | --- |
 | `target_changes` | `unattended` が偽 | 元の `changes` をそのまま返す |
 | `target_changes` | `unattended` が真 | `title`・`body` を外し、外した名前を返す（外した Issue は人の判断待ちにも載る） |
+| `held_plan` | 保留の題か本文が今の値と違う | 違う項目だけを `changes` に入れ、今の `updated_at`・要約値を書く |
+| `held_plan` | 保留の題と本文がどちらも今の値と同じ、または `drop` に含まれる | 計画に入れない |
+| `held_plan` | 区分「やらない」「要判断」、または題と本文を持たない | 選ばない |
 | `unattended_gate` | 区分「要判断」 | `returned` |
 | `unattended_gate` | 区分「やらない」 | `needs_approval`（`approved` を読まない） |
 | `reschedule`（`unattended` が真） | `unattended_move` が真（扱いが「自動」の前倒し） | 移す |
@@ -490,6 +495,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `_one` | GitHub の応答で確かめ、読み直さない（呼び出しの回数で確かめる） | 本文を書いた後にラベルが失敗した `partial` の打ち直しは、ラベルだけを書く | 書き込みの失敗・書き換わり |
 | `recheck_recorded` | 記録にある Issue を 100 件ごとにまとめて読む | 101 件で 2 回 | マイルストーンが後から外されていれば止まる |
 | `write_conflicts` | 書き換わりで止めた Issue だけを書く | 0 件ならファイルを消す | 書き込みの失敗だけの実行では消える |
+| `held_plan` | 無人の実行で閉じた Issue の保留の本文を、今の値と読み取りの値で計画にする | 題と本文が今と同じなら計画が空。状態・ラベル・マイルストーンは計画に入らない | 区分「やらない」の題を選ばない |
 | `_unattended_outcome` | 承認の印・起票・付け直しを反映せずに人の判断待ちで `ok` | 人の判断待ちだけの計画も `ok` | 理由の無い空の計画は `invalid` |
 | `_keyless_outcome` | 記録に反映済みなら `ok` と `at_key_run`。`needs_human` の行は、キーを持つ実行と同じ人の判断待ちで `ok` | 人の判断待ちだけなら `ok` | 残りがあれば `needs_key` と、`--unattended` 付きの案内。キーを持つ実行が `changed_since_apply` を書いた後のキーの無い打ち直しは `incomplete` |
 
@@ -505,8 +511,8 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | --- | --- | --- |
 | `skills/progress-tracking/SKILL.md` | 「閉じるのは worker ではない」 | 工程のプランでは、GitHub Issues で管理するリポジトリの振り返りの worker が「スプリントを閉じる」を行い、`retro-check` が確かめる。Redmine で管理するリポジトリでは、今と同じく工程の外で閉じる（worker は閉じない） |
 | `skills/retrospective/SKILL.md` | 投稿だけを求める | 工程のプランでは `retro-context.json` を読み、投稿・辿る行・クローズの後に `retro-result.json` を書く |
-| `skills/backlog-refinement/SKILL.md` | 無人の経路では提案だけ | 無人の経路では反映の計画を書き、反映は `ndf issues apply --unattended` が行う。計画の作り直しの規則を載せる。人のいる会話で、人の判断待ちの題と本文を反映する手順（今の Issue を `candidates --add` で読み直し、反映済みと人が変えた項目を外し、題と本文だけの新しい計画を利用者に承認させてから `--unattended` なしで `apply` を打つ。元の計画は打ち直さない）を載せる |
-| `docs/contracts/commands.md` | 無し | `ndf records retro-check [--result <ファイル>] [--machine <ID>] [--context]` と `ndf issues apply [--plan <ファイル>] --unattended` の引数と結果 |
+| `skills/backlog-refinement/SKILL.md` | 無人の経路では提案だけ | 無人の経路では反映の計画を書き、反映は `ndf issues apply --unattended` が行う。計画の作り直しの規則を載せる。人のいる会話で、人の判断待ちの題と本文を反映する手順（`ndf issues held-plan` が作った差分を利用者に示して承認を得て、退けた Issue は `--drop` で外し、作られた計画を `--unattended` なしの `apply` で反映する。AI は計画を手で書かず、元の計画は打ち直さない）を載せる |
+| `docs/contracts/commands.md` | 無し | `ndf records retro-check [--result <ファイル>] [--machine <ID>] [--context]` ・`ndf issues apply [--plan <ファイル>] --unattended`・`ndf issues held-plan --plan <ファイル> --out <ファイル> [--drop <番号>]` の引数と結果 |
 
 ### 単体テストの観点
 

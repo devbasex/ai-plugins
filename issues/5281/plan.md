@@ -72,21 +72,21 @@
 
 ### Task 6: Redmine の棚卸しを照合する
 
-- **対象ファイル:** `src/ndf/domains/backlog/issues_redmine.py`、`src/ndf/domains/backlog/cli.py`、`tests/domains/backlog/test_issues_cli.py`
-- **変更内容:** `issues_redmine.issues_by_numbers`・`version_events` と `cli._keyless_outcome` を新設し、キーが無い実行は記録だけから結果を組む。今の計画の操作キー（`planned_keys`）ごとに最新の照合の結果を読み、`changed_since_apply` が残れば `incomplete` で止まる。`metrics.verified` に `current` と `at_key_run` を書き分ける
+- **対象ファイル:** `src/ndf/domains/backlog/issues_redmine.py`、`src/ndf/domains/backlog/actions_decide.py`、`src/ndf/domains/backlog/cli.py`、`tests/domains/backlog/test_apply_actions.py`、`tests/domains/backlog/test_issues_cli.py`
+- **変更内容:** `issues_redmine.issues_by_numbers`・`version_events` と `cli._keyless_outcome` を新設し、キーが無い実行は記録だけから結果を組む。今の計画の操作キー（`planned_keys`）ごとに最新の照合の結果を読み、`changed_since_apply` が残れば `incomplete` で止まる。`metrics.verified` に `current` と `at_key_run` を書き分ける。保留した題と本文を計画し直す `actions_decide.held_plan` と `cli.cmd_held_plan`（`ndf issues held-plan`）を新設する。GitHub と Redmine の両方の `issues_by_numbers` がそろうこの Task で足す
 - **満たす受け入れ条件:** 5281:7、5281:9
-- **進め方:** 設計書の「テスト設計」の「Redmine の棚卸し」「Redmine の確かめた範囲」の行を失敗するテストにする → 通す最小の実装 → 整理
+- **進め方:** 設計書の「テスト設計」の「Redmine の棚卸し」「Redmine の確かめた範囲」「決定 3（後から反映）」の行を失敗するテストにする → 通す最小の実装 → 整理
 
 ### Task 7: 棚卸しのプランに反映のステップをつなぐ
 
 - **対象ファイル:** `contracts/templates/backlog-refinement.json`、`contracts/worker/kinds.json`、`docs/contracts/commands.md`、`skills/backlog-refinement/SKILL.md`、`tests/domains/backlog/test_issues_cli.py`
-- **変更内容:** テンプレートのステップを `work` → `apply` にする。`kinds.json` の `backlog-refinement` の `work` を `修正` に、`summary` を詳細設計書のとおり変える。コマンドのコントラクトに `ndf issues apply [--plan <ファイル>] --unattended` を載せ、手順書に無人の経路の反映と計画の作り直しの規則を書く
+- **変更内容:** テンプレートのステップを `work` → `apply` にする。`kinds.json` の `backlog-refinement` の `work` を `修正` に、`summary` を詳細設計書のとおり変える。コマンドのコントラクトに `ndf issues apply [--plan <ファイル>] --unattended` と `ndf issues held-plan` を載せ、手順書に無人の経路の反映と計画の作り直しの規則、人の判断待ちの題と本文を `held-plan` で反映する手順を書く
 - **満たす受け入れ条件:** 5281:7、5281:9
 - **進め方:** 組んだプランが `work`・`apply` の順に並ぶテストを先に書く → テンプレートと定義を変える → 整理
 
 ## レビューの単位
 
-分け方の理由: 見込みの差分が合わせて約 2,050 行で上限の 1,000 行を超えるので、タスクの依存の向きで分ける。振り返りと棚卸しは互いを呼ばないので別の単位にし、並列に流せるようにする。どちらの流れも、「コマンドを作る単位」を先に、「テンプレートへつなぐ単位」を最後に置く。どの単位をマージした後も、スプリントの工程が動くようにするためである。Task 6 と Task 7 は 1 つの単位にまとめる。Redmine のキーが無い実行の扱いがそろってから、無人の反映をテンプレートへつなぐ必要があるためである。テンプレートへつなぐ 2 つの単位は、どちらも `contracts/worker/kinds.json` と `docs/contracts/commands.md` を触る。そのため振り返りの側を先にする。「振り返りの突き合わせ」は、見込みが目安の 400 行を 20 行超えるが、1 つのままにする。6 つの判定の関数が同じ結果の行と GitHub の状態を読み合うので、分けると片方だけでは受け入れ条件を確かめられないためである。行数は追加と削除の和で、数えないパスは無い。
+分け方の理由: 見込みの差分が合わせて約 2,130 行で上限の 1,000 行を超えるので、タスクの依存の向きで分ける。振り返りと棚卸しは互いを呼ばないので別の単位にし、並列に流せるようにする。どちらの流れも、「コマンドを作る単位」を先に、「テンプレートへつなぐ単位」を最後に置く。どの単位をマージした後も、スプリントの工程が動くようにするためである。Task 6 と Task 7 は 1 つの単位にまとめる。Redmine のキーが無い実行の扱いがそろってから、無人の反映をテンプレートへつなぐ必要があるためである。テンプレートへつなぐ 2 つの単位は、どちらも `contracts/worker/kinds.json` と `docs/contracts/commands.md` を触る。そのため振り返りの側を先にする。「振り返りの突き合わせ」は、見込みが目安の 400 行を 20 行超えるが、1 つのままにする。6 つの判定の関数が同じ結果の行と GitHub の状態を読み合うので、分けると片方だけでは受け入れ条件を確かめられないためである。行数は追加と削除の和で、数えないパスは無い。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -95,7 +95,7 @@
 | 振り返りのプランへの接続 | Task 3 | 5281:1・5281:10 | 180 | 3 | 振り返りの突き合わせ（テンプレートが呼ぶ retro-check が、GitHub の状態を突き合わせてから工程を終了にする必要がある） | 10 |  |
 | 無人の反映の対象 | Task 4 | 5281:7・5281:8・5281:9 | 380 | 1 | 無し | 4 |  |
 | マイルストーンの付与 | Task 5 | 5281:7・5281:8 | 400 | 2 | 無人の反映の対象（付与の記録のキーを、無人の反映の対象の changes から作る journal_key で作る） | 8 |  |
-| Redmine の照合と棚卸しのプランへの接続 | Task 6・7 | 5281:7・5281:9 | 350 | 4 | マイルストーンの付与（Redmine の照合が、付与の確かめと同じ記録とキーを読む）、振り返りのプランへの接続（同じ contracts/worker/kinds.json と docs/contracts/commands.md を書き足す） | 12 |  |
+| Redmine の照合と棚卸しのプランへの接続 | Task 6・7 | 5281:7・5281:9 | 430 | 4 | マイルストーンの付与（Redmine の照合が、付与の確かめと同じ記録とキーを読む）、振り返りのプランへの接続（同じ contracts/worker/kinds.json と docs/contracts/commands.md を書き足す） | 12 |  |
 
 ## 並列と直列
 
