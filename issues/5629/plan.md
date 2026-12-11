@@ -176,9 +176,9 @@
 ### Task 21: 組み立ての前の確かめの Git の口を足す
 
 - **対象ファイル:** `plan/release_ports.py`（`_Real`・`_Prober`）、`plan/release_shared.py`（`Ports`）、`tests/progress/test_plan_release_ports.py`
-- **変更内容:** 詳細設計書の「組み立ての前の確かめ」の Git の口。#5231 の `merge_check` は変えずに使う。merge-tree を使うのは Git 2.43.0 以上のときだけで、それより古いか版を読めないときと、`AttrSourceUnsupported` を受けたときは、merge-tree を打たず、作業ツリーの `git merge` だけで判定する（設計書の「古い Git での確かめ方」）。あわせて、詳細設計書の「一時の置き場での Git の起動」の 3 点を守る。試算のオブジェクトは alternates を持つ一時のディレクトリにだけ書く。`commit-tree` には固定した作成者とコミッターを渡す。古い Git の作業ツリーでは `GIT_DIR` を外して起動する。口は照会で固定した PR の番号と SHA を受け、取得の直後に読んだ `FETCH_HEAD` の SHA とのずれ（読めないときを含む）を `moved` で返す。一時の置き場は最初の `try_merge` まで作らない。#5231 の `merge_check` が入った後に始める
+- **変更内容:** 詳細設計書の「組み立ての前の確かめ」の Git の口。#5231 の `merge_check` は変えずに使う。merge-tree を使うのは Git 2.43.0 以上のときだけで、それより古いか版を読めないときと、`AttrSourceUnsupported` を受けたときは、merge-tree を打たず、作業ツリーの `git merge` だけで判定する（設計書の「古い Git での確かめ方」）。あわせて、詳細設計書の「一時の置き場での Git の起動」の 3 点を守る。試算のオブジェクトは alternates を持つ一時のディレクトリにだけ書く。`commit-tree` には固定した作成者とコミッターを渡す。古い Git の作業ツリーでは `GIT_DIR` を外して起動する。口は照会で固定した PR の番号と SHA を受け、`git ls-remote` で読んだ SHA とのずれを `moved` で返し、ずれが無ければ SHA を指定して取得する。SHA を読めない・取得できないときは `moved` にせず `PortError` を上げる。一時の置き場は最初の `try_merge` まで作らない。#5231 の `merge_check` が入った後に始める
 - **満たす受け入れ条件:** 無し（受け入れ条件 8 の準備）
-- **進め方:** 口の 3 つの操作を、Git の起動の手（`Scratch.run` など）を差し替えたテストで先に書く。確かめるのは、渡した引数（`merge_check` の第 1 引数が土台であること、2.43.0 より古い版と `AttrSourceUnsupported` では作業ツリーの `git merge` を打ち merge-tree を打ち直さないこと）、戻り値、`FETCH_HEAD` の読み取り（行の欠け・重なり・取得先の違い）、エラーの分岐（`AttrSourceUnsupported`・ほかの `GitError`）である。一時のリポジトリは作らず、Git の子プロセスを起動しない（設計書の「確かめ方」と詳細設計書の起動の手を差し替える方針） → 実装
+- **進め方:** 口の 3 つの操作を、Git の起動の手（`Scratch.run` など）を差し替えたテストで先に書く。確かめるのは、渡した引数（`merge_check` の第 1 引数が土台であること、2.43.0 より古い版と `AttrSourceUnsupported` では作業ツリーの `git merge` を打ち merge-tree を打ち直さないこと）、戻り値、`ls-remote` の読み取り（名前の完全一致・行の欠け・PR が 0 本の世代・リモート名と `.git` 付き URL の取得先）、エラーの分岐（`AttrSourceUnsupported`・ほかの `GitError`）である。一時のリポジトリは作らず、Git の子プロセスを起動しない（設計書の「確かめ方」と詳細設計書の起動の手を差し替える方針） → 実装
 
 ### Task 22: CD の組み立てが渡された本番の SHA の上だけで組む
 
