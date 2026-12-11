@@ -283,7 +283,7 @@ plugins/ndf/
   - 副作用: 外部コマンド。サーバーが動いていなければ、最小の環境で `-f /dev/null` のサーバーを起動する
 - `socket_dir`
   - 事後条件: 返したディレクトリは、シンボリックリンクでないディレクトリで、所有者が `uid` で、ほかの利用者の権限（`S_IRWXO`）を持たない。祖先も `safe_dir` の規則を満たし、別の利用者が `TMUX_TMPDIR` の祖先を差し替えて `tmux -S` の接続先をすり替えられない。tmux 3.2 は `-L` のときにだけ `tmux-<uid>` を作って同じ確かめをし（[tmux 3.2 のソケットのパスの解決](https://github.com/tmux/tmux/blob/3.2/tmux.c#L456-L478)）、`-S` のときはディレクトリを作らずにソケットを `bind` する（[ソケットの作成](https://github.com/tmux/tmux/blob/3.2/server.c#L94-L123)）。そのため、`-S` を使うこの設計では NDF が同じことをする。`create` が偽で、ディレクトリが無ければ `FileNotFoundError` を上げる。この関数が保証するのは例外を上げるところまでで、サーバーが動いているかは判定しない。登録済みのレーンが動いていないかは、ディレクトリが無いだけでは決めず、`Tmux.stop_marked` が `classify_stop` の分け方の表（下の「確認した不在と確認の失敗の分け方」）で、記録したサーバーの生死から決める（`hub.lane_server` の判定表の、登録簿の行と `tmux_socket` がある行も同じ扱い）
-  - 使う所: 起動の前（`create=True`）と、所属先のサーバーへ tmux を打つ前のすべて（`create=False`）。登録簿に保存した `tmux_socket` のパスで停止・再起動・接続のコマンドを作るときも、`lane_server` がこの確かめを通してから `Tmux` を返す。確かめに当たらなければ `precondition` で、何も止めない
+  - 使う所: 起動の前（`create=True`）と、所属先のサーバーへ tmux を打つ前のすべて（`create=False`）。登録簿に保存した `tmux_socket` のパスで停止・再起動・接続のコマンドを作るときも、`lane_server` がこの確かめを通してから `Tmux` を返す。ディレクトリかソケットの権限・所有者などの確かめが `TmuxDirError` になったときは、`lane_server` が `precondition` を返し、何も止めない。ディレクトリが無い（`FileNotFoundError`）ときは `precondition` にせず、`lane_server` はそのパスの `Tmux` を返し、登録済みのレーンの停止は `Tmux.stop_marked` へ進む。記録したサーバーの終了を確かめられれば `absent`、生きているか確かめられなければ `unconfirmed` とする
   - 副作用: `create` が真ならディレクトリの作成（`os.mkdir(..., 0o700)`。既にあれば作らない）と `os.lstat`
 
 ### 異常系の処理
