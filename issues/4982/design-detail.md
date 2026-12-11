@@ -123,7 +123,7 @@ plugins/ndf/
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `ParkMark(row, covers, progress, child, seq, at)` | 型 | `lane/types.py` | `child` は `(pid, child_pid)` |
-| `ResumeRetry(row, origin, round, attempt, previous_end, instruction, seq)` | 型 | `lane/types.py` | `previous_end` は None か文字列。`instruction` は None か整数 |
+| `ResumeRetry(row, origin, round, attempt, previous_end, instruction, seq)` | 型 | `lane/types.py` | `previous_end` は None か文字列。`instruction` は None か `<スプリントの ID>:<番号>` の文字列 |
 | `UnkeyedAnswer(seq, at, word)` | 型 | `lane/types.py` | — |
 | `PlanView.parks`・`PlanView.resumes` | 欄 | `lane/types.py` | 空の dict（`retries` は触る場所の取得の回数が使っているので別の名前にする） |
 | `Request.closed_release_at` | 欄 | `lane/types.py` | None |
@@ -138,7 +138,7 @@ plugins/ndf/
 | --- | --- |
 | 事象の表 | `standby_parked`・`resume_retried` を足す（`level: plan`・`actors: ["workflow"]`・`scope: row`・同じ名前の `payload`）。`release_recorded` の `actors` に `organizer` を足す |
 | `payloads.standby_parked` | 必須 `lane`・`row`・`covers`・`progress`・`child`（`standby_cover`・`standby_child` を使う。`child` は null を許さない） |
-| `payloads.resume_retried` | 必須 `lane`・`row`・`origin`・`round`・`attempt`・`previous_end`・`instruction`（区切りを進めた再開の指示の番号。ほかは null） |
+| `payloads.resume_retried` | 必須 `lane`・`row`・`origin`・`round`・`attempt`・`previous_end`・`instruction`（区切りを進めた再開の指示の識別 `<スプリントの ID>:<番号>`。ほかは null） |
 | `payloads.standby_left` | 任意の `handover`（`{"key": 文字列, "seq": 整数}` の配列）を足す |
 | `payloads.standby_returned` | `cause` の値に `replaced`・`busy` を足す |
 
@@ -348,7 +348,7 @@ plugins/ndf/
 - `park_lane`
   - 事前条件: `order` は同じ読み直しの `targets` の項目（止める条件 5〜7 はここで確かめ済み。I7）
   - 事後条件: 記録が書かれていればラッパーは止まっているか、次の読み直しが同じ記録を見て止め直せる
-  - 副作用: 計画への `standby_parked` の追記、`ndf relay stop <名前> --pid <pid> --idle`
+  - 副作用: 計画への `standby_parked` の追記、計画の排他の中の `ndf relay stop <名前> --pid <pid> --idle --no-wait --deadline <期限>`、排他の外の `ndf relay stop <名前> --pid <pid>`（止まるまで待つ）
 
 ### 異常系の処理
 
@@ -357,6 +357,7 @@ plugins/ndf/
 | `targets` | 一覧を読めない | `ndf relay ls` の失敗 | `listing` が None | 何も止めない | 無し | 次の読み直し |
 | `park_lane` | 起動の排他を取れない | ほかの起動が排他を持つ | `AdmitBusy` | 失敗に数えず待つ | 無し | 次の読み直し |
 | `park_lane` | リレーハブが `replaced`・`busy` で断る | 手で起動し直した・作業を始めた | `launch.stop` の結果の `refused` | `waiting` を返し、失敗に数えない（I6） | 無し | 記録は残る。次の読み直しが状態を読み直す |
+| `park_lane` | リレーハブが期限までに処理しない・`expired` で断る | ハブがほかの要求を処理している | 期限を過ぎても結果が無い・`refused` が `expired` | 排他を放し、`waiting` を返して失敗に数えない | 無し | ハブは期限を過ぎた要求で止めない。次の読み直しで頼み直す |
 | `park_lane` | 停止の失敗・時間切れ | tmux が終わらない | `launch.stop` の `ok` が偽 | 呼び出し元へ返す。`Policy.attempts` 回で `halt_failed` | 知らせ「レーン <名前> のラッパーを止められない」 | 打ち切った後は打たない。人が手で止めてリクエストを閉じる |
 | `park_lane` | 記録の後・停止の前で落ちる | プロセスの中断 | 耐久ステップの再実行 | 記録があるので書かない。記録が有効かと条件 1〜4 を読み直してから止める。リレーハブが pid と静かさを照合する | 無し | 再実行できる |
 
@@ -369,15 +370,28 @@ plugins/ndf/
 | `targets` | 承認の待ちがあり `reusable` が真で、`rooms` が空 | 含めない |
 | `targets` | 承認の待ちがあり `reusable` が偽か null、またはフェーズの待ちだけ | `room` が偽の項目 |
 | `park_lane` | `marked` が偽 | 計画の排他の中で条件 1〜4 を読み直し、そろえば記録を書く。そろわなければ `{"ok": False, "waiting": {"reason": "stale"}}` |
-| `park_lane` | `marked` が真（記録の直後に続けて止めるときも、耐久ステップの再実行で止め直すときも） | 停止を頼む前に、計画の排他の中で、記録が有効か（`park_of` が、`order` と同じ `progress` の記録を返すか）と条件 1〜4 を読み直す。どちらかが崩れていれば止めずに `stale` を返す。記録の後に回答や新しい質問が書かれたり、行が進んだりした場合を、ここで見つける。リレーハブの照合（pid と静かさ）は計画の変化を見ないので、この読み直しの代わりにならない |
+| `park_lane` | `marked` が真（記録の直後に続けて止めるときも、耐久ステップの再実行で止め直すときも） | 計画の排他の中で、記録が有効か（`park_of` が、`order` と同じ `progress` の記録を返すか）と条件 1〜4 を読み直す。どちらかが崩れていれば止めずに `stale` を返す。そろえば、同じ排他を持ったまま、リレーハブに照合と停止の開始（tmux のセッションの kill）だけを頼む（下の「停止の確定と計画の書き込みの直列化」）。記録の後に回答や新しい質問が書かれたり、行が進んだりした場合を、ここで見つける。リレーハブの照合（pid と静かさ）は計画の変化を見ないので、この読み直しの代わりにならない |
 | `park_lane` | `room` が真で `marked` が偽 | 上の行の読み直しに加えて、`admit_lock` の中で `shortage − len(expected_stops) >= 1` のときだけ記録を書く（排他は `admit_lock` → 計画の排他の順に取る） |
 | `park_lane` | `room` が真で `marked` が真 | 上の行の読み直しに加えて、`admit_lock` の中で `expected_stops` の並びの先頭から `shortage` 本以内に自分があるときだけ止める（決定 4 の手順 4）。並びはマシン全体で同じなので、不足が候補の数より少ないとき、止めるレーンと見送るレーンがどの計画から見ても同じになる |
+
+#### 停止の確定と計画の書き込みの直列化
+
+止めると確定する時点を、計画の排他の中に置く。排他の外で停止を頼むと、条件を読み直してからハブが kill するまでの間に、回答・質問・予約が計画へ書かれうる。ハブの照合（pid と静かさ）はその書き込みを見ないので、利用者が承認に回答した直後でも、古い計画の状態で出した停止がレーンを止めてしまう。計画の排他は、保存先の書き込みのトランザクション（`BEGIN IMMEDIATE`）と `lane.lock_plan` である。回答（`ndf lanes answer`）・質問の登録・予約（`run_leave._reserve`）もすべてこの排他の中で書くので、排他を持ったまま kill まで済ませれば、書き込みと停止の確定は直列になる。
+
+`park_lane` は次の順に進む。
+
+1. 計画の排他を取り、記録が有効かと条件 1〜4 を読み直す（上の表）。崩れていれば `stale` で終える
+2. 排他を持ったまま、`ndf relay stop <名前> --pid <pid> --idle --no-wait --deadline <期限>` を打つ。リレーハブは照合して tmux のセッションを kill し、ラッパーの錠が空くのを待たずに返す。期限は今の時刻 + `PARK_STOP_DEADLINE`（10 秒）である
+3. ハブの結果か期限を待ってから、排他を放す（コミットする）。結果が `refused`（`replaced`・`busy`・`expired`）なら `waiting` で終える
+4. 排他の外で、`ndf relay stop <名前> --pid <pid>` を打ち、ラッパーの錠が空くまで待つ。この 2 回目は kill を打ち直すだけで、照合した同じプロセスにしか効かない。別のプロセス ID のラッパーなら `replaced` で何もしない。止まるまで待つ時間（最長で `stop_wait` と `save_wait` の和）は排他の外に置くので、ほかの書き込みを待たせない
+
+期限を付けるのは、ハブがほかの要求（ラッパーの立ち上がりを待つ起動など）を処理している間、計画の排他を長く持たないためである。期限の 10 秒は保存先の `busy_timeout`（30 秒）より短く、待たされた書き込みが失敗しない。ハブは要求を処理し始めたとき、照合の直後・kill の直前に期限を確かめ、過ぎていれば止めずに `expired` で断る。そのため、呼び手が期限で排他を放した後に、ハブが古い要求で止めることは無い。
 
 ### 並行と排他
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| `park_lane` と conductor の記録（`row_entered` など） | 記録の有効性 | 計画の排他の中で読み直してから書く。停止はリレーハブが直前に静かさを確かめる | 同じ記録に対して 2 回止めても、2 回目は「動いていない」で成功する |
+| `park_lane` と、conductor・オーガナイザーの書き込み（`row_entered`・回答・質問・予約） | 記録の有効性と止める条件 1〜4 | 計画の排他の中で読み直し、同じ排他の中でハブに照合と kill を頼む。止まるのを待つのは排他の外 | 同じ記録に対して 2 回止めても、2 回目は「動いていない」で成功する |
 | 2 つの計画が同じ不足を数える | マシンの数 | `admit_lock` の中で数えて記録を書く。後の計画は先の記録を見込みとして引く | 停止（`ndf relay stop`）は排他を放してから打つ。止まるまで待つ間、ほかの起動を止めないためである |
 
 ### ログと記録の出力
@@ -398,7 +412,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `targets` | フェーズの待ちだけで静かなレーンと、失効・不明の承認の待ちのレーンを返す | 要求があるときだけ使い回せるレーンを、`moved` の古い順で足す | 条件を 1 つずつ崩すと含めない（承認ゲートでない質問・応答中・`background` が 1 と null・リクエストの登録前） |
-| `park_lane` | 記録を書いてから停止を打つ | 記録済みなら書かずに停止だけを打つ。不足が 2 本から 1 本に減ったとき、記録済みの候補 2 本のうち並びの先頭の 1 本だけが止まる | `busy`・`replaced` は失敗に数えない。足りない本数が 0 なら書かない。2 計画で合わせて 1 本。記録の後に回答・新しい質問・行の進みが書かれていれば、初回も再実行も止めない |
+| `park_lane` | 記録を書いてから停止を打つ | 記録済みなら書かずに停止だけを打つ。不足が 2 本から 1 本に減ったとき、記録済みの候補 2 本のうち並びの先頭の 1 本だけが止まる | `busy`・`replaced` は失敗に数えない。足りない本数が 0 なら書かない。2 計画で合わせて 1 本。記録の後に回答・新しい質問・行の進みが書かれていれば、初回も再実行も止めない。照合と kill を頼む間は計画の排他を持ち、止まるのを待つ間は持たない。ハブが期限までに返さなければ `waiting` |
 
 ## 空きを待つ起動の本数（`plan/run_room`）
 
@@ -453,11 +467,11 @@ plugins/ndf/
 | `resume_lane` | `plan/run_recover.py` | 新設 | `(spec: dict, lane: str, row: str, order: dict) -> dict` | 起動の許可 → アカウントの確認 → `resume_retried` → 起動の順に打つ耐久ステップ |
 
 - `resume_lane`
-  - 事前条件: `order["round"]` は、再開の指示のときは前の区切り + 1、ほかは今の区切り
+  - 事前条件: `order["round"]` は、再開の指示のときは打ち切った区切り + 1、ほかは今の区切り。`order["instruction"]` は、再開の指示のときはその識別、ほかは None
   - 事後条件: `resume_retried` があれば、起動を 1 回打ったか打とうとした
   - 副作用: `ndf relay account show`、計画への追記、`ndf relay spawn --replace --seated --if-absent`
 
-`recovers` の項目は `{lane, row, sid, origin, round, attempts, previous_end}` である。`abandoned` の項目は `{lane, row, sid, key, round, detail, facts}` である。`facts` は次を持つ。
+`recovers` の項目は `{lane, row, sid, origin, round, attempts, previous_end, instruction}` である。`abandoned` の項目は `{lane, row, sid, key, round, detail, facts}` である。`facts` は次を持つ。
 
 - 起点のリクエストと回答
 - 起動の回数
@@ -467,7 +481,9 @@ plugins/ndf/
 `resume_lane` の `go`（`machine.admitted(..., starts=True)` の中）は、次の順に進む。
 
 1. `launch.account_ok()`
-2. 計画の排他の中で `recovery_of` を読み直し、起点が同じで回数が上限未満なら `resume_retried` を書く
+2. 計画の排他の中で `recovery_of` を読み直す。起点が同じで、次のどちらかに当たるときだけ `resume_retried` を書く。回数の上限は、どちらも `order["round"]` の区切りの試行の数に当てる
+   - 今の区切りを続ける: `order["round"]` が `recovery_of` の区切りと同じで、その区切りの回数が上限未満
+   - 再開の指示で新しい区切りを始める（`order["instruction"]` がある）: `recovery_of` の区切りが打ち切り済み（回数が上限）で、`order["round"]` がその区切り + 1 で、同じ指示の `resume_retried` がまだ無い。新しい区切りの試行は 0 回なので、旧い区切りの回数が上限でも書く。再開の指示から作った手を耐久ステップでやり直すときに新しい区切りの記録が既にあれば、`recovery_of` の区切りは `order["round"]` と同じになるので、上の「今の区切りを続ける」に当たり、新しい区切りの回数の上限内で書く
 3. 起動する
 
 入力は、`deliver.recovery_line` の文に `launch.with_goal` で `/goal` の行を付けたものである。起点がフェーズの待ちだけを覆う予約なら、`launch.goal_prompt` の入力を使う。登録簿にシートが無い（`no_seat`）ときは、数えた `held`・`standby` のまま `run_seat.continue_launch` が打ち直す。
@@ -501,7 +517,7 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `targets` | 受領の直後に落ちたレーンを `recovers` に返す | 回数が上限なら `abandoned` に移り、根拠がそろう | 動いているレーン・`row_entered` の後・行が終わったレーンは返さない。一覧が None なら空 |
-| `resume_lane` | 許可 → アカウント → 事象 → 起動の順で打ち、入力に起点の回答が載り `--act` が無い | 上限の待ちを上限の回数より多く繰り返しても事象が増えず、`account_ok` を呼ばない | アカウントが使えなければ事象を書かない。起点が変わっていれば起動しない |
+| `resume_lane` | 許可 → アカウント → 事象 → 起動の順で打ち、入力に起点の回答が載り `--act` が無い | 上限の待ちを上限の回数より多く繰り返しても事象が増えず、`account_ok` を呼ばない | アカウントが使えなければ事象を書かない。起点が変わっていれば起動しない。打ち切った区切りへの再開の指示では、旧い区切りの回数が上限でも新しい区切りの 1 回目を書いて起動する。同じ指示の記録が既にあれば新しい区切りを作らない |
 
 ## 耐久ワークフローの判断と観測（`run`・`run_decide`・`run_snapshot`・`run_acts`・`recovery_decide`）
 
@@ -530,9 +546,9 @@ plugins/ndf/
 
 打ち切ったレーンへの 1 回の再開の指示は、区切りを 1 つだけ進める。そのために、区切りを進める `Recover` と指示の消費を次のように結び付ける。
 
-- `_recoveries` は、打ち切ったレーンへの再開の指示から `Recover` を作るとき、`instruction` に指示の番号（レーンの記録の `row_recovery_requested` の `seq`。`row.recovery_seq`）を載せる
-- `resume_lane` は、その番号を `resume_retried` の中身の `instruction` に書く。回数の上限内の回復（区切りを進めない `Recover`）は null を書く
-- `_recoveries` は、中身の `instruction` が同じ番号の `resume_retried` が計画にあれば、その指示を処理済みとみなして `Recover` を作らない。耐久ステップをやり直した場合や、耐久ワークフローを起動し直して `handled` が空になった場合も、計画の事象から同じ判定になる
+- `_recoveries` は、打ち切ったレーンへの再開の指示から `Recover` を作るとき、`instruction` に指示の識別を載せる。識別は既存の `run_acts.instruction_token(<スプリントの ID>, <番号>)` の文字列（`<スプリントの ID>:<番号>`）である。番号はレーンの記録の `row_recovery_requested` の `seq`（`row.recovery_seq`）で、事象の番号はステートマシンごとに採番される（`store._write_draft`）ので、番号だけではレーンをまたいで同じ値になりうる
+- `resume_lane` は、その識別を `resume_retried` の中身の `instruction` に書く。回数の上限内の回復（区切りを進めない `Recover`）は null を書く
+- `_recoveries` は、同じレーン・同じ行・同じ起点（`origin`）の `resume_retried` のうち、中身の `instruction` が同じ識別のものがあれば、その指示を処理済みとみなして `Recover` を作らない。ほかのレーンや別の起点の記録とは照合しないので、複数の打ち切ったレーンへの再開の指示が互いに打ち消し合わない。耐久ステップをやり直した場合や、耐久ワークフローを起動し直して `handled` が空になった場合も、計画の事象から同じ判定になる
 - 耐久ステップが `resume_retried` を書いた後・起動の前に落ちて再実行されても、`order["round"]` は指示から作った区切りのままなので、同じ区切りの試行が 1 回増えるだけで、次の区切りは作らない
 
 `Recover` の成功を `launched` に入れないのは、起動の確認（`ndf relay spawn`）がラッパーの立ち上がりまで待つためである。次の読み直しで動いていなければ落ちたと読めるので、起動の期限（`Policy.up`）を待つ必要が無い。
@@ -565,7 +581,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `Launch.park` | 欄（`run_park.targets` の項目の辞書。`halt` が真の手だけが持つ） | `plan/run_acts.py` | None |
 | `Leave.parked`・`Leave.stopped`・`Leave.pid`・`Leave.handover` | 欄（有効な記録がある・ラッパーが動いていないと読めた・記録の pid・受け渡しの回答の番号） | `plan/run_acts.py` | 偽・偽・None・`()` |
-| `Recover(lane, row, sprint, origin, round, previous_end, instruction)` | 手の型。`instruction` は区切りを進めるもとになった再開の指示の番号 | `plan/run_acts.py` | `instruction` は None |
+| `Recover(lane, row, sprint, origin, round, previous_end, instruction)` | 手の型。`instruction` は区切りを進めるもとになった再開の指示の識別（`instruction_token` の文字列） | `plan/run_acts.py` | `instruction` は None |
 | `Snapshot.parks`・`Snapshot.recovers`・`Snapshot.abandoned` | 欄 | `plan/run_snapshot.py` | 空のリスト |
 
 ### 既存の部品の再利用
@@ -589,7 +605,7 @@ plugins/ndf/
 | `_indexed_until_done` | 終わりで空きの要求が消える | 例外で終わっても消える | — |
 | `_launches` | 止めたレーンに `/goal` の入れ直しを作らない | 中止は作る | — |
 | `_candidates` | 解けた待ちは止める手より起動し直し | — | — |
-| `_recoveries` | 打ち切りへの指示は区切り + 1 | 止めたレーンへの指示は手にならない | 同じ指示の番号を持つ `resume_retried` があれば、`handled` が空でも手にならない |
+| `_recoveries` | 打ち切りへの指示は区切り + 1 | 止めたレーンへの指示は手にならない | 同じレーン・行・起点に同じ指示の識別を持つ `resume_retried` があれば、`handled` が空でも手にならない。別のレーンの記録が同じ事象の番号を持っていても手になる |
 | `_after_launch` | `busy` は回数に入らない | `Recover` の失敗は `failed` に入らない | 指示から作った `Recover` は成功でも失敗でも指示を `handled` に入れ、`waiting` なら入れない |
 | `_notice_stalls` | 打ち切りを 1 回だけ知らせる | 区切りが進めばまた知らせる | — |
 | `_withdrawable` | 打ち切りが続く間は閉じない | 再開の指示の後は閉じる | — |
@@ -614,9 +630,9 @@ plugins/ndf/
 | `_resume_line` | `plan/deliver.py` | 変更 | `(requests, row, loop, takeover, act, extra: Sequence[str] = ())` | 回答も結果も無く閉じたリクエストを「取り下げられた質問」の欄にキーだけ載せる。受領の引数は全部のキーと `extra` |
 | `leave_line` | `plan/deliver.py` | 変更 | 末尾に `extra: Sequence[str] = ()` を足す | `extra` を `_resume_line` へ渡す |
 | `recovery_line` | `plan/deliver.py` | 新設 | `(requests, row: LaneRow, loop: Optional[str], takeover: bool) -> str` | 起点の回答と、反映済みなら書き直さずに進む指示と、`ndf progress next`（開発ループは `ndf loop get`）を 1 行にする |
-| `stop` | `lane/launch.py` | 変更 | `(repo, plan, lane, run=None, guard: Optional[Guard] = None) -> dict` | `guard` があれば `--pid`・`--idle` を付ける |
+| `stop` | `lane/launch.py` | 変更 | `(repo, plan, lane, run=None, guard: Optional[Guard] = None) -> dict` | `guard` があれば `--pid`・`--idle` を付け、`wait` が偽なら `--no-wait`、`deadline` があれば `--deadline` を付ける |
 | `replace` | `lane/launch.py` | 変更 | 変えない（`Seat.guard` を足す） | 同上 |
-| `read_spawn` | `lane/launch.py` | 変更 | 変えない | 断り `replaced`・`busy` を `{"ok": False, "refused": 語}` にする |
+| `read_spawn` | `lane/launch.py` | 変更 | 変えない | 断り `replaced`・`busy`・`expired` を `{"ok": False, "refused": 語}` にする |
 
 - `leave_standby`
   - 副作用: これまでと同じ（予約の追記・返送・`ndf relay spawn`）。止めたレーンは `ndf relay answer` を打たない
@@ -844,13 +860,13 @@ plugins/ndf/
 | --- | --- | --- | --- | --- |
 | `_guard` | `relay/hub.py` | 新設 | `(ctx: Context, name: str, req: Mapping) -> Optional[Outcome]` | 動いているラッパーが要求の `pid`・`idle` に合わなければ断る結果、合えば None |
 | `handle` | `relay/hub.py` | 変更 | 変えない | 種別 `stop-checked`・`replace-checked` を受ける |
-| `stop` | `relay/hub.py` | 変更 | `(ctx, name, req: Mapping = {}) -> Outcome` | 止める前に `_guard` を通す |
+| `stop` | `relay/hub.py` | 変更 | `(ctx, name, req: Mapping = {}) -> Outcome` | 止める前に `_guard` を通す。要求に `deadline` があれば、照合の直後・kill の直前に今の時刻と比べ、過ぎていれば kill せずに `expired` で断る。`wait` が偽なら kill の後に錠が空くのを待たずに成功を返す |
 | `spawn` | `relay/hub.py` | 変更 | 変えない | `replace-checked` を置き換えとして扱う |
 | `_replace_ready` | `relay/hub.py` | 変更 | 引数に要求を足す | 対象が動いていれば `_guard` を通してから止める |
 | `_carries_cap` | `relay/hub.py` | 変更 | 変えない | 席を指定しない（`seated` が偽の）置き換えなら、`replace` と同じく `replace-checked` にも依頼側の上限を載せる |
 | `is_replace` | `relay/hub.py` | 新設 | `(kind: object) -> bool` | 種別が `replace` か `replace-checked` か。`handle`・`spawn`・`_carries_cap` が `REPLACE` と直接比べている 3 か所をこの関数に寄せ、照合付きの置き換えだけが置き換えの扱いから漏れないようにする |
 | `_hub` | `relay/cli.py` | 変更 | 変えない | `--pid` か `--idle` があれば照合つきの種別で頼む |
-| `_parser` | `relay/cli.py` | 変更 | 変えない | `stop` と `spawn` に `--pid <整数>`・`--idle` を足し、`OWN_OPTIONS`・`OWN_FLAGS` にも載せる |
+| `_parser` | `relay/cli.py` | 変更 | 変えない | `stop` と `spawn` に `--pid <整数>`・`--idle` を足し、`stop` には `--no-wait`・`--deadline <UNIX 時刻>` も足す。`OWN_OPTIONS`・`OWN_FLAGS` にも載せる。`--deadline` があれば、要求の結果を待つ時間も期限までにする |
 | `_spawn_flags_error` | `relay/cli.py` | 変更 | 変えない | `spawn` の `--pid`・`--idle` は `--replace` を要する |
 
 照合つきの要求を別の種別にして `RESENT_KINDS` に足すのは、前のバージョンのリレーハブが `pid` と `idle` を読まずに止めてしまうのを防ぐためである。知らない種別は断られ、対応したバージョンのハブへ送り直される。
@@ -874,9 +890,10 @@ plugins/ndf/
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `REPLACED`・`BUSY` | 定数（断りの語） | `contracts/named_cap.py` | `"replaced"`・`"busy"` |
+| `REPLACED`・`BUSY`・`EXPIRED` | 定数（断りの語） | `contracts/named_cap.py` | `"replaced"`・`"busy"`・`"expired"` |
+| `PARK_STOP_DEADLINE` | 定数（止める手が計画の排他を持ったままハブの結果を待つ上限の秒） | `plan/run_park.py` | 10（保存先の `busy_timeout` 30 秒より短くする） |
 | `STOP_CHECKED`・`REPLACE_CHECKED` | 定数（要求の種別） | `relay/hub.py` | `"stop-checked"`・`"replace-checked"` |
-| `Guard(pid: Optional[int], idle: bool)` | 型 | `lane/launch.py` | — |
+| `Guard(pid: Optional[int], idle: bool, wait: bool = True, deadline: Optional[float] = None)` | 型。`wait` と `deadline` は止める手が計画の排他の中で頼むときだけ使う | `lane/launch.py` | — |
 
 ### 並行と排他
 
@@ -896,7 +913,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `_guard` | 合えば None | 動いていなければ None | pid 違い・応答中・背景の作業・状態を読めない |
 | `handle` | 2 つの種別を処理する | — | 知らない種別は今の文で断る |
-| `stop` | 照合の後に止める | 指定が無ければ今と同じ | 断ったら tmux を止めない |
+| `stop` | 照合の後に止める。`wait` が偽なら kill の後すぐに返す | 指定が無ければ今と同じ | 断ったら tmux を止めない。期限を過ぎた要求は `expired` で断り tmux を止めない |
 | `spawn` | 置き換えの起動が通る | — | 断ったら起動しない |
 | `_replace_ready` | 照合してから止める | 対象が動いていなければ照合しない | — |
 | `_carries_cap` | 席を指定しない `replace-checked` は依頼側の上限を載せる | 席を指定した `replace-checked` は載せない（`replace` と同じ） | 依頼側の上限とハブ側のマシンの設定が違うとき、マシンの設定があればそれを使い、無ければ依頼側の上限で起動を判定する（`replace` と同じ結果） |
