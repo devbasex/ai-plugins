@@ -92,6 +92,14 @@ def test_a_conflicting_pr_without_checks_stops_at_once_with_base_conflict(serve,
     assert _pull_reads(paths) == 1  # 待ちの始めに読んだ PR をそのまま使う
 
 
+@pytest.mark.parametrize("merge_state", ["blocked", "behind"])
+def test_a_mergeable_pr_that_is_blocked_or_behind_is_not_a_conflict(serve, capsys, last_result, merge_state: str) -> None:
+    # 衝突は `mergeable` だけで決める。`mergeStateStatus` の BLOCKED・BEHIND は衝突ではなく、一覧が空なら上限まで待つ（#5231）
+    serve(lambda n: {**pull_json(HEAD, mergeable_state=merge_state), "mergeable": True})
+    assert ci_cli.main(_argv(CAP * 10)) == causes.exit_code("no_checks")
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "no_checks"
+
+
 def test_no_checks_stops_at_the_cap_and_reads_the_pr_only_at_the_start_and_the_cap(serve, capsys, last_result) -> None:
     paths = serve(True)
     assert ci_cli.main(_argv(CAP * 10)) == causes.exit_code("no_checks")
