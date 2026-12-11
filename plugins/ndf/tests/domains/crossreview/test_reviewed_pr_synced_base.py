@@ -1,4 +1,4 @@
-"""`reviewed_pr.synced_base` の、マージ先の取得と取得元の確かめの振る舞い（`--follow-base` の起動と `--base` がコミットの起動）。
+"""`reviewed_pr.synced_base` の、マージ先の取得と取得元の確かめの振る舞い（`--follow-base` の起動と `--base` を渡した起動）。
 
 偽の Git と読む口で直接呼び、読む順序・止まる時点・停止理由に書く用途・返す `Based` を確かめる。
 """
@@ -108,26 +108,38 @@ def test_base_commit_takes_the_target_for_mvv_and_keeps_the_commit(tmp_path: Pat
 
 
 @pytest.mark.parametrize("base", ["release", "origin/release"])
-def test_base_branch_neither_reads_the_target_nor_checks_the_source(tmp_path: Path, calls: list[Any], base: str) -> None:
+def test_base_branch_checks_the_source_without_reading_the_target(tmp_path: Path, calls: list[Any], base: str) -> None:
     got = reviewed_pr.synced_base(_cfg(tmp_path, base, False), FakeGit(calls), _reader_for(calls))
     assert (got.branch, got.commit, got.remote) == ("release", TIP, "origin")
-    assert calls == [("sync", "feature", "origin", "release")]
+    # 渡したブランチの先頭からラウンドテストの設定を読むので、マージ先は読まずに取得元だけを確かめてから同期する（#5108）
+    assert calls == [("reader_for", PR), ("repo",), ("remote_repo", "origin"), ("sync", "feature", "origin", "release")]
 
 
 @pytest.mark.parametrize(
-    ("base", "follow_base", "role"),
-    [("main", True, "比較元"), (SHA, False, "MVV とラウンドテストの設定を読む先")],
-    ids=["follow-base", "base-commit"],
+    ("base", "follow_base", "role", "branch"),
+    [
+        ("main", True, "比較元", "sprint/y"),
+        (SHA, False, "MVV とラウンドテストの設定を読む先", "sprint/y"),
+        ("release", False, "MVV とラウンドテストの設定を読む先", "release"),
+    ],
+    ids=["follow-base", "base-commit", "base-branch"],
 )
 @pytest.mark.parametrize("fetched", ["fork/repo", None], ids=["other-repo", "unknown"])
 def test_source_mismatch_stops_before_sync_and_names_the_use(
-    tmp_path: Path, calls: list[Any], monkeypatch: pytest.MonkeyPatch, base: str, follow_base: bool, role: str, fetched: Optional[str]
+    tmp_path: Path,
+    calls: list[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    base: str,
+    follow_base: bool,
+    role: str,
+    branch: str,
+    fetched: Optional[str],
 ) -> None:
     monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: fetched)
     with pytest.raises(DriveStopped) as exc:
         reviewed_pr.synced_base(_cfg(tmp_path, base, follow_base), FakeGit(calls), _reader_for(calls))
     assert exc.value.kind == "precondition"
-    assert f"マージ先 sprint/y を{role}にできない" in str(exc.value)
+    assert f"ブランチ {branch} を{role}にできない" in str(exc.value)
     assert not [c for c in calls if c[0] == "sync"]
 
 
@@ -137,7 +149,9 @@ def test_source_given_by_the_reader_is_not_read_again(tmp_path: Path, calls: lis
     assert got.branch == "sprint/y"
 
 
-@pytest.mark.parametrize(("base", "follow_base"), [("main", True), (SHA, False)], ids=["follow-base", "base-commit"])
+@pytest.mark.parametrize(
+    ("base", "follow_base"), [("main", True), (SHA, False), ("release", False)], ids=["follow-base", "base-commit", "base-branch"]
+)
 def test_no_reader_stops_before_sync(tmp_path: Path, calls: list[Any], base: str, follow_base: bool) -> None:
     with pytest.raises(DriveStopped) as exc:
         reviewed_pr.synced_base(_cfg(tmp_path, base, follow_base), FakeGit(calls), None)
@@ -145,7 +159,9 @@ def test_no_reader_stops_before_sync(tmp_path: Path, calls: list[Any], base: str
     assert calls == []
 
 
-@pytest.mark.parametrize(("base", "follow_base"), [("main", True), (SHA, False)], ids=["follow-base", "base-commit"])
+@pytest.mark.parametrize(
+    ("base", "follow_base"), [("main", True), (SHA, False), ("release", False)], ids=["follow-base", "base-commit", "base-branch"]
+)
 def test_unreadable_base_repo_stops_before_sync(tmp_path: Path, calls: list[Any], base: str, follow_base: bool) -> None:
     class Broken(FakeReader):
         def repo(self) -> str:

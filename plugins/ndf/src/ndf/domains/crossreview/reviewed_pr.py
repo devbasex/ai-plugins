@@ -310,29 +310,31 @@ def check_base_source(
     branch: str,
     role: str = "比較元",
 ) -> None:
-    """PR の今のマージ先 `branch` を取得するリモートが、PR のベースリポジトリと一致すると確かめる。確かめられなければ、担当を
-    起動する前に止める（`--follow-base` の起動（#3702）と、`--base` がコミットの起動（#5108））。`role` はそのブランチを何に
-    使うか（停止理由に書く）。
+    """ブランチ `branch` を取得するリモートが、PR のベースリポジトリと一致すると確かめる。確かめられなければ、担当を起動する
+    前に止める（`--follow-base` の起動（#3702）と、`--base` を渡した起動（#5108））。`role` はそのブランチを何に使うか
+    （停止理由に書く）。
 
     マージ先の名前は GitHub の PR から読むが、ブランチは作業場所のリモートから取得する。`--repo` やフォークで両者が別の
-    リポジトリだと、同名の別のブランチとの差分をレビューした結果を、承認へ渡す比較元として書いてしまう。`--base` がコミット
-    の起動では、そのブランチの先頭から MVV とラウンドテストの設定（実行するコマンドと子へ渡す環境変数の名前）を読むので、
-    別のリポジトリにだけ書ける人が、承認されていない設定でレビューの実行者の認証情報を子へ渡せてしまう。
+    リポジトリだと、同名の別のブランチとの差分をレビューした結果を、承認へ渡す比較元として書いてしまう。`--base` を渡した
+    起動では、取得したブランチ（ブランチ名ならそのブランチ、コミットなら PR のマージ先）の先頭から MVV とラウンドテストの
+    設定（実行するコマンドと子へ渡す環境変数の名前）を読むので、別のリポジトリにだけ書ける人が、承認されていない設定で
+    レビューの実行者の認証情報を子へ渡せてしまう。
     """
     pr = store.state_pr(cfg.state_dir, cfg.pr).current_pr
     try:
-        # 読む口が無い起動は、呼び手がマージ先を読む時点で止めている
+        # 読む口が無い起動は、ベースリポジトリが分からないので下で止める（マージ先を読む起動はその時点で止めている）
         reader = reader_for(pr) if reader_for is not None else None
         target, known = (reader.repo(), reader.fetched()) if reader is not None else ("", None)
     except Exception as exc:
         raise DriveStopped("precondition", f"PR #{pr} のベースリポジトリを読めないので、比較元を決められない: {exc}") from exc
     # 対象を作業場所の同じリモートの URL から決めていれば、その値が取得元である（`git remote get-url` を打ち直さない）
-    fetched = known if known is not None else fetch_repo(g, remote)
+    # ベースリポジトリが分からなければ一致しないので、取得元を読まない
+    fetched = known if known is not None or not target else fetch_repo(g, remote)
     if not target or fetched is None or fetched.lower() != target.lower():
         raise DriveStopped(
             "precondition",
             f"リモート {remote} の取得元（{fetched or '不明'}）が PR #{pr} のベースリポジトリ {target or '（不明）'} と"
-            f"一致すると確かめられないので、マージ先 {branch} を{role}にできない",
+            f"一致すると確かめられないので、ブランチ {branch} を{role}にできない",
         )
 
 
@@ -403,18 +405,24 @@ def synced_base(
     def sync(branch: str) -> worktree.SyncResult:
         return worktree.sync_worktree(g, cfg.branch, remote, base_branch=branch)
 
-    def target(role: str) -> str:
-        # PR の今のマージ先を、取得するリモートが PR のベースリポジトリと一致すると確かめてから返す（#3702・#5108）
-        branch = _merge_target(cfg, reader_for, open_window)
-        check_base_source(cfg, reader_for, g, remote, branch, role)
-        return branch
-
     if cfg.follow_base:
-        branch = target("比較元")
+        # PR の今のマージ先を、取得するリモートが PR のベースリポジトリと一致すると確かめてから使う（#3702）
+        branch = _merge_target(cfg, reader_for, open_window)
+        check_base_source(cfg, reader_for, g, remote, branch)
         synced = sync(branch)
         return Based(synced, branch, synced.base, remote)
 
-    synced, base = worktree.fetch_base(g, cfg.base, remote, sync, lambda: target("MVV とラウンドテストの設定を読む先"))
+    checked: list[str] = []
+
+    def checked_sync(branch: str) -> worktree.SyncResult:
+        # `--base` がブランチでもコミットでも、取得したブランチの先頭から MVV とラウンドテストの設定を読むので、取得の前に
+        # 取得元を確かめる（#5108）。ブランチとして取得できずコミットへ戻ったときは、取得元が同じなので確かめ直さない
+        if not checked:
+            check_base_source(cfg, reader_for, g, remote, branch, "MVV とラウンドテストの設定を読む先")
+            checked.append(branch)
+        return sync(branch)
+
+    synced, base = worktree.fetch_base(g, cfg.base, remote, checked_sync, lambda: _merge_target(cfg, reader_for, open_window))
     return Based(synced, base.branch, base.commit if base.commit is not None else synced.base, remote)
 
 
