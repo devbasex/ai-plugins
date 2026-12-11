@@ -1,0 +1,109 @@
+"""失敗した耐久ワークフローの記録の判定と要約（#5550 の決定 3・4・6）。DB も DBOS も読まない純粋な関数である。
+
+`advance`（`ndf.progress.plan.run`）が、`ERROR` で終わった実行の記録（`durable.Failure`）を `judge` に渡し、流し直す（`FORK`）か
+人へ戻す（`STOP`）かを受ける。計画の状態を読むのは `advance` で、結論を出すのはここである。
+
+結果へ載せる要約（`failure_of`）と止まり（`RunStopped`）には、例外の本文を載せない。本文には、コマンドの出力に含まれていた
+資格情報や利用者のデータが入りうる。載せるのは NDF が決めた値（実行の ID・ステップの名前・例外のクラスの名前）と、
+止まりの種類の表の固定の文だけである。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+from ndf.contracts import causes
+from ndf.core import durable
+from ndf.core.durable_retry import Failure
+from ndf.progress import lane
+from ndf.progress import plan as table
+from ndf.progress.plan import deliver
+from ndf.progress.store import StoreBusy
+
+FORK, STOP = "fork", "stop"
+
+# GitHub を変えるリリースのステップ。外の操作の済んだかが記録から分からないので、`--rerun` の指示がなければ流し直さない
+RELEASE_STEPS = frozenset({"assemble_release", "settle_release"})
+# 失敗の止まりの種類（結果 JSON の `cause.kind`）
+WORKFLOW_FAILED = "workflow_failed"
+# 例外が止まりの種類を持たない（持っても表に無い）ときの `error.summary`
+NO_SUMMARY = "例外の本文は記録 `log` にある"
+
+
+def _is_deliver(failure: Failure) -> bool:
+    """失敗したステップが、回答を返送する耐久ステップ（`run.deliver`）か。"""
+    return failure.step == "deliver"
+
+
+def _exhausted_busy(failure: Failure) -> bool:
+    """リトライを付けたステップが、`StoreBusy` でリトライを使い切った記録か。送る前の読みの混雑なので、まだ外の操作をしていない。"""
+    return failure.kind == StoreBusy.kind and failure.retried
+
+
+def needs_pending(failure: Failure) -> bool:
+    """判定に計画の返送待ちを読む必要があるか（`deliver` の、リトライを使い切った `StoreBusy` 以外の失敗）。"""
+    return _is_deliver(failure) and not _exhausted_busy(failure)
+
+
+def needs_rerun(failure: Failure, unreceived: Sequence[tuple[str, str]] | None) -> bool:
+    """流し直すのに `--rerun` が要る失敗か（受け取りを確かめられない `deliver`・GitHub を変えるリリースの 2 つ）。"""
+    if failure.step in RELEASE_STEPS:
+        return True
+    return needs_pending(failure) and unreceived != []
+
+
+def judge(failure: Failure, resumed: table.Resumed, unreceived: Sequence[tuple[str, str]] | None) -> str:
+    """失敗の記録を `FORK`（流し直す）か `STOP`（人へ戻す）に判定する。
+
+    `unreceived` は `deliver` の失敗のときだけ使う（`needs_pending`）。受け取りの記録を持たない返送待ちの並びで、読めなければ None。
+    `resumed` は、この実行についての `start` の再開の指示（`plan.resumed_for`）。
+    """
+    if failure.kind == StoreBusy.kind and failure.step in durable.retrying_names(StoreBusy.kind):
+        if not _is_deliver(failure) or failure.retried or unreceived == []:
+            return FORK
+    if needs_rerun(failure, unreceived):
+        return FORK if resumed.rerun else STOP
+    return FORK if resumed.failed else STOP
+
+
+def unreceived(view: lane.PlanView, rows: Mapping[str, list[lane.LaneRow]]) -> list[tuple[str, str]]:
+    """返送待ちのうち、レーンの受け取りの記録を持たないリクエストの（キー, レーン）の並び。"""
+    return [(d.request, d.lane) for d in deliver.pending(view, rows) if not deliver.acknowledged(d)]
+
+
+def _error_summary(kind: str | None) -> str:
+    """例外が持つ止まりの種類の固定の文。持たない・表に無ければ、本文は記録にあるという固定の文。"""
+    return causes.row(kind).meaning if kind is not None and causes.has(kind) else NO_SUMMARY
+
+
+def failure_of(failure: Failure, requests: list[tuple[str, str]] | None) -> dict[str, Any]:
+    """結果 JSON の `metrics.failure`。`requests` は `unreceived` の結果で、`deliver` の失敗のときだけ載せる（読めなければ null）。"""
+    out: dict[str, Any] = {
+        "workflow": failure.workflow_id,
+        "step": failure.step,
+        "error": {"type": failure.error_type, "summary": _error_summary(failure.kind)},
+        "rerun": needs_rerun(failure, requests),
+    }
+    if _is_deliver(failure):
+        out.update(requests=None if requests is None else [{"request": k, "lane": name} for k, name in requests])
+    return out
+
+
+class RunStopped(Exception):
+    """`advance` が、人へ戻す（`workflow_failed`）か混雑で終わる（`store_busy`）ときに投げる。
+
+    `summary` は、固定の文とステップの名前・例外のクラスの名前だけから作る。例外の本文は使わない。
+    """
+
+    def __init__(self, kind: str, failure: dict[str, Any]) -> None:
+        if kind not in (WORKFLOW_FAILED, StoreBusy.kind):
+            raise ValueError(f"RunStopped の種類は {WORKFLOW_FAILED} か {StoreBusy.kind}: {kind!r}")
+        meaning = causes.row(kind).meaning
+        summary = meaning
+        if kind == WORKFLOW_FAILED:
+            summary = f"{meaning}（ステップ {failure['step']}・{failure['error']['type']}）"
+        super().__init__(summary)
+        self.kind = kind
+        self.failure = failure
+        self.summary = summary
