@@ -38,6 +38,12 @@ def text_digest(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
+def str_of(row: Mapping[str, Any], key: str) -> str:
+    """`row` のキー `key` の値。無い・文字列でないときは空の文字列。"""
+    value = row.get(key)
+    return value if isinstance(value, str) else ""
+
+
 def is_int(value: object) -> bool:
     """`value` が整数か（真偽値は整数に数えない）。"""
     return isinstance(value, int) and not isinstance(value, bool)

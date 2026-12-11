@@ -104,11 +104,6 @@ def _io_validator(ref: str) -> Draft202012Validator:
     return Draft202012Validator(bundle)
 
 
-def _errors(validator: Draft202012Validator, instance: Any) -> list[str]:
-    found = sorted(("/".join(str(p) for p in e.absolute_path) or "(最上位)", e.message) for e in validator.iter_errors(instance))
-    return [f"{where}: {message}" for where, message in found]
-
-
 def ref_target(ref: str) -> Any:
     """規約の参照が指す値。指す先が無ければ None。ファイルは検証器の束（`_schema_defs`）と同じ `contracts.load_schema` の読み込みを使う。"""
     if not ref.startswith(URI_ROOT):
@@ -178,7 +173,7 @@ def validate_io(ref: str, obj: Any) -> list[str]:
     """規約の参照で入力か出力を確かめ、誤りを返す。空なら合う（I3・I17）。"""
     if ref_target(ref) is None:
         return [f"規約 {ref} が無い"]
-    return _errors(_io_validator(ref), obj)
+    return contracts.validator_errors(_io_validator(ref), obj)
 
 
 def dig(node: Any, *keys: str) -> Any:
@@ -282,7 +277,7 @@ def validate_stage_input(stage: stages.StageDef, obj: Any) -> list[str]:
 
 def check_dsl(doc: Any) -> list[str]:
     """1 つの文書が Serverless Workflow 1.0.3 の公式スキーマに合うかを確かめる。"""
-    return _errors(_dsl_validator(), doc)
+    return contracts.validator_errors(_dsl_validator(), doc)
 
 
 def _tasks(doc: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
