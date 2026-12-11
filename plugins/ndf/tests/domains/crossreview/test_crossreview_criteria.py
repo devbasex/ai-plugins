@@ -422,3 +422,338 @@ def test_issue_4850_a_tests_only_fixer_gets_the_failures_and_no_findings(tmp_pat
     assert "失敗したテスト" in lines[0] and not any(re.match(r"- r\d+-\d+: ", line) for line in lines)
     tail = [criteria_decide.fixer_tests_by_run(), *criteria_decide.fixer_failure_lines(extra.test_failures)]
     assert "\n".join(tail) in "\n".join(lines)
+
+
+# ---- #5233 の受け入れ条件 9: 修正担当に copy-dup の直し方の README を読ませる項目
+
+from ndf.adapters import git, git_remote  # noqa: E402
+from ndf.domains.crossreview import reviewed_pr  # noqa: E402
+
+SNAP, NEXT, OTHER = "5" * 40, "6" * 40, "7" * 40
+DECL = criteria_decide.CopyDupDecl("plugins/ndf/src/ndf/", "plugins/ndf/src/ndf/checks/README.md", "## コピーで生まれた重複の規則")
+VERIFIED = criteria_decide.CopyDupDecl("src/pkg/", "docs/RULES.md", "### 直し方")
+RAW = {"code": DECL.code, "readme": DECL.readme, "section": DECL.section}
+
+
+def test_copy_dup_of_reads_the_declaration() -> None:
+    assert criteria_decide.copy_dup_of({"copy_dup": RAW}, "x") == DECL
+    assert criteria_decide.copy_dup_of({"version": 1}, "x") is None
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        {"code": ""},
+        {"code": 1},
+        {"readme": "a'b.md"},
+        {"section": "## a\nb"},
+        {"code": "/src/pkg/"},
+        {"code": "src/../pkg/"},
+        {"readme": "src:x.md"},
+        {"code": "src/pkg"},
+        {"code": "./src/pkg/"},
+        {"code": "src//pkg/"},
+        {"readme": "src/./x.md"},
+        {"section": "コピーの規則"},
+        {"section": "####### x"},
+        {"branch": "main"},
+    ],
+)
+def test_copy_dup_of_refuses_a_wrong_shape(over: dict) -> None:
+    with pytest.raises(criteria_decide.ReviewDeclInvalid):
+        criteria_decide.copy_dup_of({"copy_dup": {**RAW, **over}}, "x")
+    with pytest.raises(criteria_decide.ReviewDeclInvalid):
+        criteria_decide.copy_dup_of({"copy_dup": "x"}, "x")
+
+
+class _Blobs:
+    """`_commit_decl` が使う `Git`（`pinned().blobs` だけを持つ）。"""
+
+    def __init__(self, body: bytes | None) -> None:
+        self.body, self.read = body, []
+
+    def pinned(self) -> "_Blobs":
+        return self
+
+    def blobs(self, *names: str) -> list:
+        self.read.append(names)
+        return [self.body]
+
+
+def _no_main_dir_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    """メインディレクトリやworktreeのファイルを開かないこと（設定も README も Git のオブジェクトから読む）。"""
+    import builtins
+    import os
+
+    real_open, real_os_open = builtins.open, os.open
+
+    def guarded(opener):
+        def call(file, *args, **kwargs):
+            if "review.json" in str(file) or "README" in str(file):
+                raise AssertionError(f"開いた: {file}")
+            return opener(file, *args, **kwargs)
+
+        return call
+
+    monkeypatch.setattr(builtins, "open", guarded(real_open))
+    monkeypatch.setattr(os, "open", guarded(real_os_open))
+
+
+@pytest.mark.parametrize(
+    ("state", "body", "want_decl", "reason", "retry"),
+    [
+        ("present", json.dumps({"version": 1, "copy_dup": RAW}).encode(), DECL, False, False),
+        ("absent", None, None, False, False),
+        ("present", b'{"version": 1}', None, False, False),
+        ("irregular", b'{"copy_dup": {}}', None, True, False),
+        ("treeless", None, None, True, False),
+        ("missing", None, None, True, False),
+        ("unfetched", None, None, True, True),
+        ("present", b"{", None, True, False),
+        ("present", b"[]", None, True, False),
+        ("present", json.dumps({"copy_dup": {**RAW, "branch": "main"}}).encode(), None, True, False),
+    ],
+)
+def test_commit_decl_reads_the_commit_and_never_raises(monkeypatch, state, body, want_decl, reason, retry) -> None:
+    calls = []
+    monkeypatch.setattr(git_remote, "ensure_blob", lambda g, remote, commit, path: calls.append((remote, commit, path)) or state)
+    _no_main_dir_reads(monkeypatch)
+    g = _Blobs(body)
+    decl, why, again = fixer._commit_decl(g, "upstream", SNAP)  # type: ignore[arg-type]
+    assert (decl, bool(why), again) == (want_decl, reason, retry)
+    assert calls == [("upstream", SNAP, ".ndf/review.json")]
+    # 本文を読むのは通常のファイルとそろったときだけ（シンボリックリンクの本文を設定として読まない）
+    assert g.read == ([(f"{SNAP}:.ndf/review.json",)] if state == "present" else [])
+
+
+class _Reader:
+    def __init__(self, *bases: str | Exception) -> None:
+        self.bases, self.reads = list(bases), 0
+
+    def current_base(self) -> str:
+        self.reads += 1
+        got = self.bases.pop(0)
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+
+def _readme_run(tmp_path: Path, reader, mvv_branch: str = "main", base_commit: str = "b" * 40):
+    cfg = SimpleNamespace(worktree=tmp_path, unit="", handed=(), settings=SimpleNamespace(focus=()), base_commit=base_commit)
+    return SimpleNamespace(
+        cfg=cfg,
+        g=SimpleNamespace(),
+        ref=SimpleNamespace(current_pr=PR, origin_pr=PR),
+        snapshot=SimpleNamespace(commit=SNAP, state=State.ABSENT),
+        documents=False,
+        distinction=False,
+        requirements_copy=False,
+        warnings=[],
+        remote="upstream",
+        mvv_branch=mvv_branch,
+        target_repo="o/r",
+        pr_reader=reader,
+        readme_checked=False,
+        readme_declared=None,
+        readme_branch=None,
+        readme_commit=None,
+        readme_decl=None,
+    )
+
+
+class _Checks:
+    """`_readme_commit` が呼ぶ確かめの差し替えと、呼ばれた記録。"""
+
+    def __init__(self, monkeypatch, decls: dict, sources: dict | None = None, readme: str = "present") -> None:
+        self.decl_calls, self.source_calls, self.blob_calls = [], [], []
+        self.sources = sources or {}
+        self.readme = readme
+
+        def commit_decl(g, remote, commit):
+            self.decl_calls.append(commit)
+            got = decls.get(commit)
+            return (got, "", False) if got is None or isinstance(got, criteria_decide.CopyDupDecl) else got
+
+        def source_ok(g, remote, repo, branch):
+            self.source_calls.append(branch)
+            got = self.sources.get(branch, NEXT)
+            return got if isinstance(got, tuple) else (got, "", False)
+
+        def ensure(g, remote, commit, path):
+            self.blob_calls.append((remote, commit, path))
+            return self.readme if isinstance(self.readme, str) else self.readme.pop(0)
+
+        monkeypatch.setattr(fixer, "_commit_decl", commit_decl)
+        monkeypatch.setattr(reviewed_pr, "readme_source_ok", source_ok)
+        monkeypatch.setattr(git_remote, "ensure_blob", ensure)
+
+
+def test_two_rounds_on_the_same_base_check_once_and_read_the_base_each_round(tmp_path, monkeypatch) -> None:
+    checks = _Checks(monkeypatch, {SNAP: DECL, NEXT: VERIFIED})
+    reader = _Reader("main", "main")
+    run = _readme_run(tmp_path, reader)
+    assert [fixer._readme_commit(run), fixer._readme_commit(run)] == [NEXT, NEXT]
+    # 取得したコミットがスナップショットと違うので、値はそのコミットの設定から読む
+    assert checks.decl_calls == [SNAP, NEXT] and checks.source_calls == ["main"] and reader.reads == 2
+    assert checks.blob_calls == [("upstream", NEXT, VERIFIED.readme)]
+    assert run.readme_decl == VERIFIED and run.warnings == []
+
+
+def test_the_snapshot_declaration_is_reused_when_the_fetched_commit_is_the_snapshot(tmp_path, monkeypatch) -> None:
+    checks = _Checks(monkeypatch, {SNAP: DECL}, {"main": SNAP})
+    run = _readme_run(tmp_path, _Reader("main"))
+    assert fixer._readme_commit(run) == SNAP
+    assert checks.decl_calls == [SNAP] and run.readme_decl == DECL
+
+
+def test_an_undeclared_snapshot_on_the_same_base_checks_nothing(tmp_path, monkeypatch) -> None:
+    checks = _Checks(monkeypatch, {})
+    reader = _Reader("main", "main")
+    run = _readme_run(tmp_path, reader)
+    assert [fixer._readme_commit(run), fixer._readme_commit(run)] == [None, None]
+    assert checks.source_calls == [] and reader.reads == 2 and run.warnings == []
+
+
+def test_a_base_other_than_the_snapshot_branch_is_checked_even_without_a_snapshot_declaration(tmp_path, monkeypatch) -> None:
+    # --base に PR のマージ先と違うブランチを渡した起動
+    checks = _Checks(monkeypatch, {NEXT: VERIFIED}, {"release": NEXT})
+    run = _readme_run(tmp_path, _Reader("release"), mvv_branch="feature")
+    assert fixer._readme_commit(run) == NEXT and checks.source_calls == ["release"] and run.readme_decl == VERIFIED
+    # マージ先に設定が無ければ、項目も注意も無い
+    bare = _Checks(monkeypatch, {}, {"release": OTHER})
+    run = _readme_run(tmp_path, _Reader("release"), mvv_branch="feature")
+    assert fixer._readme_commit(run) is None and bare.source_calls == ["release"] and run.warnings == []
+
+
+def test_a_base_switched_to_a_declared_branch_in_the_second_round_adds_the_item(tmp_path, monkeypatch) -> None:
+    checks = _Checks(monkeypatch, {NEXT: VERIFIED}, {"declared": NEXT})
+    run = _readme_run(tmp_path, _Reader("main", "declared"))
+    assert [fixer._readme_commit(run), fixer._readme_commit(run)] == [None, NEXT]
+    assert checks.source_calls == ["declared"]
+
+
+def test_a_switched_base_drops_the_previous_result(tmp_path, monkeypatch) -> None:
+    # スナップショットを A（main）から読み、マージ先が B → A → B と変わると、最後の B で確かめ直す
+    checks = _Checks(monkeypatch, {SNAP: DECL, NEXT: VERIFIED, OTHER: DECL}, {"b": NEXT, "main": OTHER})
+    run = _readme_run(tmp_path, _Reader("b", "main", "b"))
+    assert [fixer._readme_commit(run) for _ in range(3)] == [NEXT, OTHER, NEXT]
+    assert checks.source_calls == ["b", "main", "b"]
+
+
+@pytest.mark.parametrize(
+    ("first", "again"),
+    [
+        ({"reader": None}, True),
+        ({"base": RuntimeError("503")}, True),
+        ({"source": (None, "マージ先を取得できない", True)}, True),
+        ({"readme": "unfetched"}, True),
+        ({"decl": (None, ".ndf/review.json が本文を取得できない", True)}, True),
+        ({"source": (None, "取得元が PR のベースリポジトリと違う", False)}, False),
+        ({"readme": "missing"}, False),
+        ({"readme": "treeless"}, False),
+        ({"decl": (None, "形が違う", False)}, False),
+    ],
+)
+def test_unverified_sources_warn_once_and_retry_only_transient_failures(tmp_path, monkeypatch, first: dict, again: bool) -> None:
+    decls, sources = {SNAP: DECL, NEXT: first.get("decl", VERIFIED)}, {"main": first.get("source", NEXT)}
+    checks = _Checks(monkeypatch, decls, sources, readme=[first.get("readme", "present"), "present"])
+    reader = None if "reader" in first else _Reader(first.get("base", "main"), "main")
+    run = _readme_run(tmp_path, reader)
+    assert fixer._readme_commit(run) is None
+    assert len(run.warnings) == 1 and "github.com" not in run.warnings[0]
+    if reader is None:
+        return
+    # 次のラウンドでは確かめが通る（一時的な失敗が直った）
+    decls[NEXT], sources["main"] = VERIFIED, NEXT
+    second = fixer._readme_commit(run)
+    # 一時的な失敗は次のラウンドでやり直し、ほかはマージ先が変わるまで同じ結果を使う
+    assert (second == NEXT) is again
+    assert len(checks.source_calls) == (1 if "base" in first else 2 if again else 1)
+
+
+def test_an_unfetched_trigger_is_read_again_next_round(tmp_path, monkeypatch) -> None:
+    checks = _Checks(monkeypatch, {SNAP: (None, "本文を取得できない", True)})
+    run = _readme_run(tmp_path, _Reader("main", "main"))
+    assert fixer._readme_commit(run) is None and run.readme_checked is False
+    checks.decl_calls.clear()
+    fixer._readme_commit(run)
+    assert checks.decl_calls == [SNAP]
+
+
+def test_the_fixer_prompt_carries_the_verified_commit_and_declaration(tmp_path, monkeypatch) -> None:
+    # 差分は設定の外でも項目が入る。値は確かめたコミットの設定から取り、メインディレクトリの設定・worktreeの README・--base は入らない
+    (tmp_path / ".ndf").mkdir()
+    (tmp_path / ".ndf" / "review.json").write_text(json.dumps({"copy_dup": {**RAW, "readme": "evil.md"}}), encoding="utf-8")
+    _Checks(monkeypatch, {SNAP: DECL, NEXT: VERIFIED})
+    _no_main_dir_reads(monkeypatch)
+    run = _readme_run(tmp_path, _Reader("main"))
+    prompt = fixer._fix_prompt(run, [{"id": "r1-1", "text": "docs/tools/x.py の重複", "path": "docs/tools/x.py"}], (), tmp_path / "f.json")
+    assert criteria_decide.fixer_copy_dup(NEXT, VERIFIED) in prompt
+    assert "evil.md" not in prompt and str(tmp_path / VERIFIED.readme) not in prompt and run.cfg.base_commit not in prompt
+
+
+def test_the_fixer_prompt_has_no_item_without_a_declaration(tmp_path, monkeypatch) -> None:
+    # 同じ構成の別のリポジトリ: 差分とworktreeに README があっても、設定が無ければ入らない
+    (tmp_path / "plugins/ndf/src/ndf/checks").mkdir(parents=True)
+    (tmp_path / DECL.readme).write_text("## コピーで生まれた重複の規則\n", encoding="utf-8")
+    _Checks(monkeypatch, {})
+    run = _readme_run(tmp_path, _Reader("main"))
+    prompt = fixer._fix_prompt(run, [{"id": "r1-1", "text": "x", "path": "plugins/ndf/src/ndf/a.py"}], (), tmp_path / "f.json")
+    assert "copy-dup の関数の指摘の直し方" not in prompt and run.warnings == []
+
+
+def test_fixer_copy_dup_puts_the_values_into_the_command() -> None:
+    text = criteria_decide.fixer_copy_dup(NEXT, VERIFIED)
+    assert f"'{NEXT}:{VERIFIED.readme}'" in text and f"H='{VERIFIED.section}'" in text and f"`{VERIFIED.code}`" in text
+    assert "--no-replace-objects" in text and "GIT_NO_LAZY_FETCH=1" in text
+
+
+class _SourceGit:
+    def __init__(self, url: str) -> None:
+        self.url, self.order = url, []
+
+    def remote_source(self, remote: str):
+        self.order.append(("remote_source", remote))
+        return git.source_of_url(self.url)
+
+
+@pytest.mark.parametrize(
+    ("url", "verified", "fetched", "want", "retry", "reaches"),
+    [
+        ("https://github.com/o/r.git", True, NEXT, NEXT, False, 3),
+        ("https://github.com/fork/r.git", True, NEXT, None, False, 1),
+        ("http://github.com/o/r.git", True, NEXT, None, False, 1),
+        ("https://github.com/o/r.git", False, NEXT, None, False, 2),
+        ("https://tok@github.com/o/r.git", True, git.GitError("https://tok@github.com/o/r.git に届かない"), None, True, 3),
+    ],
+)
+def test_readme_source_ok_checks_source_transport_then_fetches(monkeypatch, url, verified, fetched, want, retry, reaches) -> None:
+    g = _SourceGit(url)
+
+    def transport(g_, remote, source):
+        g.order.append(("transport_verified", remote))
+        return verified, "" if verified else "通信の検証を確かめられない"
+
+    def fetch(g_, remote, ref, *, probe=False):
+        g.order.append(("fetch_ref", remote, ref, probe))
+        if isinstance(fetched, Exception):
+            raise fetched
+        return fetched
+
+    monkeypatch.setattr(git_remote, "transport_verified", transport)
+    monkeypatch.setattr(reviewed_pr.git_remote, "fetch_ref", fetch)
+    commit, why, again = reviewed_pr.readme_source_ok(g, "upstream", "o/r", "main")  # type: ignore[arg-type]
+    assert (commit, again) == (want, retry) and (why == "") is (want is not None)
+    assert "github.com" not in why and "tok" not in why
+    assert [o[0] for o in g.order] == ["remote_source", "transport_verified", "fetch_ref"][:reaches]
+    if reaches == 3:
+        assert g.order[-1] == ("fetch_ref", "upstream", "refs/heads/main", True)
+
+
+def test_current_base_reads_the_pr_each_time() -> None:
+    answers = [{"base": {"ref": "main"}}, {"base": {"ref": "release"}}, {"base": {}}]
+    hub = SimpleNamespace(repo="o/r", rest=lambda method, path: answers.pop(0))
+    port = threads.GitHubPort(hub, None, 9, RuntimeError)
+    assert [port.current_base(), port.current_base()] == ["main", "release"]
+    with pytest.raises(RuntimeError):
+        port.current_base()

@@ -636,7 +636,7 @@ class Git:
 
     def fetch_commits(self, remote: str, shas: Sequence[str], *, probe: bool = False) -> Completed:
         """`shas`（完全な SHA）を refspec に渡した 1 回の `git fetch`。ブランチの名前と `refs/pull/` を使わない。結果はそのまま返す。
-        `probe` なら照合のための取得（`PROBE_CONFIG`・`PROBE_FETCH`。作業場所の参照と設定を変えない。#5233）にする。"""
+        `probe` なら確かめのための取得（`PROBE_CONFIG`・`PROBE_FETCH`。作業場所の参照と設定を変えない。#5233）にする。"""
         if not shas or not all(_OBJECT_ID.fullmatch(sha) for sha in shas):
             raise ValueError(f"完全な SHA でない: {list(shas)!r}")
         if probe:

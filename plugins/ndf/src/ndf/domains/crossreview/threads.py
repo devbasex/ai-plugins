@@ -122,6 +122,8 @@ class Reader(Protocol):
 
     def author_access(self) -> tuple[bool, Optional[str]]: ...
 
+    def current_base(self) -> str: ...
+
 
 def _side_repo(pull: Mapping[str, Any], side: str) -> Optional[str]:
     """PR の応答の `head`・`base` のリポジトリの `<所有者>/<名前>`（無ければ None）。"""
@@ -546,6 +548,16 @@ class GitHubPort:
     def fetched(self) -> Optional[str]:
         """対象のリポジトリを作業場所のリモートの URL から決めたときのその値（それ以外は None）。"""
         return self.fetched_repo
+
+    def current_base(self) -> str:
+        """PR の今のマージ先のブランチの名前（`base.ref`。REST の要求 1 回）。値を残さず、呼ぶたびに読む（レビューの途中の
+        付け替えを反映する。#5233）。読めないか値が無ければ `self.errors`。"""
+        raw = self.hub.rest("GET", f"/repos/{self.hub.repo}/pulls/{self.pr}")
+        base = raw.get("base") if isinstance(raw, dict) else None
+        ref = base.get("ref") if isinstance(base, dict) else None
+        if not isinstance(ref, str) or not ref:
+            raise self.errors(f"PR #{self.pr} のマージ先のブランチを読めない")
+        return ref
 
     def author_access(self) -> tuple[bool, Optional[str]]:
         """PR がフォークからのものか（head と base のリポジトリが違う）と、PR の作者の対象リポジトリでの権限（`GitHub.permission`）。

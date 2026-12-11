@@ -12,12 +12,12 @@ _SKILLS = identity.ROOT / worker.SKILLS_DIR
 _DISTINCTION_KINDS = {"design", "design-detail", "design-check-fix", "requirements"}
 
 
-_COPY_DUP_TEXT = "印の間の任意の指示"
+_COPY_DUP_TEXT = "目印の間の任意の指示"
 
 
 @pytest.fixture(autouse=True)
 def _agent_definition(tmp_path):
-    # `system_prompt` はプラグインの根（skills の親）の agents/worker.md の印の間を読むので、一時の根に置く
+    # `system_prompt` はプラグインの根（skills の親）の agents/worker.md の目印の間を読むので、一時の根に置く
     _write_agent(tmp_path, f"前の行\n{worker.COPY_DUP_BEGIN}\n{_COPY_DUP_TEXT}\n{worker.COPY_DUP_END}\n後の行\n")
 
 
@@ -159,7 +159,7 @@ def test_rules_of_redmine_point_commits_at_the_ticket_ref(tmp_path):
 
 
 def test_issue_5233_the_copy_dup_rule_comes_from_between_the_marks_of_the_agent_definition(tmp_path):
-    # 受け入れ条件 9: プランから起動する worker にも、agents/worker.md の印の間の文が規則文で届く。印の外の行は入らない
+    # 受け入れ条件 9: プランから起動する worker にも、agents/worker.md の目印の間の文が規則文で届く。目印の外の行は入らない
     text = worker.system_prompt("impl", tmp_path / "state", tmp_path / "skills")
     assert _COPY_DUP_TEXT in text
     assert "前の行" not in text and "後の行" not in text
@@ -174,7 +174,7 @@ def test_issue_5233_the_real_agent_definition_has_one_pair_of_marks():
     "text",
     [
         None,
-        "印の無い定義\n",
+        "目印の無い定義\n",
         f"{worker.COPY_DUP_BEGIN}\nA\n{worker.COPY_DUP_END}\n{worker.COPY_DUP_BEGIN}\nB\n{worker.COPY_DUP_END}\n",
         f"{worker.COPY_DUP_BEGIN}\nA\n",
     ],

@@ -35,6 +35,10 @@
       "default": false,
       "description": "version 1 だけで書ける。真なら ndf cross-review run の修正担当が 2 ラウンド目から前のラウンドの会話を続け（#4013）、claude の設定の保存先の projects/<作業ディレクトリのキー>/<会話の ID>.jsonl に会話の記録が残る。止めるのは Claude の会話の記録だけで、値によらず状態の保存先の round<n>-fix.out・round<n>-fix-new.out の stream-json（修正担当が Tool で読んだファイルの中身と未公開の指摘を含む）は残る"
     },
+    "copy_dup": {
+      "$ref": "#/$defs/copy_dup",
+      "description": "ndf cross-review run の修正担当に、copy-dup の関数の指摘を直す前に読ませる README のセクション（#5233）。code は対象のディレクトリ（/ で終わる）、readme はリポジトリの根から README への相対のパス、section は読ませるセクションの ATX 見出しの行。メインディレクトリのこのキーは読まず、取得元（PR のベースリポジトリ）と通信の検証を確かめて取得した PR のマージ先のコミットの .ndf/review.json から読む。設定の値はマージ先へマージした後の起動から効く。設定した README は、見出しをすべて ATX 見出しで書き、HTML コメントは <!-- の行から --> の行までに書き、フェンスは行頭の ``` か ~~~ で開いて閉じる（セクションの範囲を 1 行ずつの判定で決めるため）。code と readme の要素に空・.・.. を含めず、どの値にも ' と改行を含めない（形が違えば項目を足さず、注意を 1 行残す）"
+    },
     "limits": {
       "$ref": "#/$defs/limits",
       "description": "version 1 だけで書ける。cross-review のラウンドの数と費用と時間の上限（#2468・#5120）。limits はオブジェクトです。design_rounds・code_rounds・extension_rounds は 1 以上の整数、seconds と usd は 0 より大きい数です。design_rounds は設計 PR の通常ラウンドの数、code_rounds は設計 PR 以外の通常ラウンドの数、extension_rounds は予備延長枠の基本の大きさ（1 つの区分で延長ラウンドを回せる数のもと。区分名を指定しないレビューでは承認者が修正を求めた回数を足す）、seconds はラウンドにかかった時間の合計の上限（秒。小数も書ける）、usd は計測できた Claude の費用の合計の上限（米ドル。小数も書ける）。0 や負の数は書けず、費用を 0 にする設定は無い。どのキーも省け、省いたキーは NDF の既定（contracts/limits/ の cross-review.max-rounds.design・cross-review.max-rounds・cross-review.extension-rounds・cross-review.max-seconds・cross-review.max-usd）を使う。旧版の limits.rounds は廃止した（ndf settings migrate が消す）。.ndf と review.json がどちらもシンボリックリンクでない場合に限り、ndf cross-review run と ndf cross-review review-scope は limits を検証し、形が違えば invalid で停止する（run は相手役を起動する前に停止する）。どちらかがシンボリックリンクなら、リンク先は PR が書き換えられることがあるので、リンク先によらずキーの有無も値も見ずに既定を使い、形が違っても停止しない。上限を変えたいときは、.ndf と review.json を通常のディレクトリとファイルとして置いてから書く。今の実装は 5 つの値を読み込んで検証するだけで、実行には使わない。通常ラウンドの上限は、今は引き続き ndf cross-review run の引数 --max-rounds か、引数を省いたときの従来の既定で決まり、design_rounds・code_rounds を書いても変わらない。設定したラウンドの数・秒・費用で実行を止める処理は後の変更で追加する"
@@ -113,6 +117,30 @@
     }
   ],
   "$defs": {
+    "copy_dup": {
+      "type": "object",
+      "description": "修正担当に読ませる README のセクションの設定。3 つのキーはどれも必須の空でない文字列で、ほかのキーは持たない",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "readme",
+        "section"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^[^/'\\n:][^'\\n:]*/$"
+        },
+        "readme": {
+          "type": "string",
+          "pattern": "^[^/'\\n:][^'\\n:]*$"
+        },
+        "section": {
+          "type": "string",
+          "pattern": "^#{1,6} [^'\\n]*\\S[^'\\n]*$"
+        }
+      }
+    },
     "limits": {
       "type": "object",
       "description": "上限。design_rounds・code_rounds・extension_rounds はラウンドの数（1 以上の整数）、seconds はラウンドにかかった秒の和、usd は読めた claude の費用の和（ドル）。seconds と usd は正の有限の数（倍精度の最大値以下）だけを受ける。1e309 のように JSON の読み込みで無限大になる値は maximum で拒む",
@@ -297,7 +325,7 @@
     },
     {
       "by": "ndf cross-review run",
-      "when": "相手役と修正担当へ重点（基準 3）を渡すとき・修正担当の会話を続けるかを決めるとき。version 1 の focus と fixer_sessions と limits だけを読み、version 2・3 は invalid で止める（#3941・#4013・#2468）"
+      "when": "相手役と修正担当へ重点（基準 3）を渡すとき・修正担当の会話を続けるかを決めるとき。version 1 の focus と fixer_sessions と limits だけを読み、version 2・3 は invalid で止める（#3941・#4013・#2468）。copy_dup は修正担当を起動するときに、取得元を確かめた PR のマージ先のコミットから読む（#5233）"
     }
   ],
   "examples": [

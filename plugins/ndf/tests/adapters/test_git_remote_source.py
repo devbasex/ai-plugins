@@ -1,4 +1,4 @@
-"""取得元の形・通信の確かめ・照合のための取得・1 ファイルの本文をそろえる取得（#5233 の受け入れ条件 9）。
+"""取得元の形・通信の確かめ・確かめのための取得・1 ファイルの本文をそろえる取得（#5233 の受け入れ条件 9）。
 
 どれも git と ssh の起動を差し替え、渡した引数と回数で確かめる（子のプロセスを起動しない）。
 """
@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from ndf.adapters import git, git_remote, git_source
+from ndf.adapters import git, git_remote
 
 C = "c" * 40
 BLOB = "b" * 40
@@ -119,7 +119,7 @@ def test_fetch_ref_probe_raises_git_error_not_fetch_unsupported(results: dict[st
 
 
 def _config(answers: dict[str, git.Completed]):
-    """`git config` の照会ごとの答え（引数の中の鍵になる語で選ぶ）。"""
+    """`git config` の照会ごとの回答（引数の中のキーになる語で選ぶ）。"""
     calls: list[list[str]] = []
 
     def runner(args: list[str], cwd: Any) -> git.Completed:
@@ -141,7 +141,7 @@ def _https_answers(**over: git.Completed) -> dict[str, git.Completed]:
         "remote.origin.vcs": UNSET,
         "http.sslVerify": UNSET,
         "http.followRedirects": git.Completed(0, "false\n", ""),
-        git_source._USER_URL_KEYS: UNSET,
+        git_remote._USER_URL_KEYS: UNSET,
     }
     return {**base, **over}
 
@@ -149,7 +149,7 @@ def _https_answers(**over: git.Completed) -> dict[str, git.Completed]:
 def test_https_with_default_settings_is_verified(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("GIT_SSL_NO_VERIFY", raising=False)
     runner = _config(_https_answers())
-    assert git_source.transport_verified(git.Git(runner=runner), "origin", HTTPS) == (True, "")
+    assert git_remote.transport_verified(git.Git(runner=runner), "origin", HTTPS) == (True, "")
     assert len(runner.calls) == 4
     follow = next(c for c in runner.calls if "http.followRedirects" in c)
     assert follow[:2] == ["-c", "http.followRedirects=false"] and follow[-1] == "https://github.com/o/r.git"
@@ -163,31 +163,31 @@ def test_https_with_default_settings_is_verified(monkeypatch: pytest.MonkeyPatch
         {"http.sslVerify": git.Completed(0, "false\n", "")},
         {"http.sslVerify": git.Completed(128, "", "bad")},
         {"http.followRedirects": git.Completed(0, "true\n", "")},
-        {git_source._USER_URL_KEYS: git.Completed(0, "http.https://me@github.com/.sslverify\n", "")},
+        {git_remote._USER_URL_KEYS: git.Completed(0, "http.https://me@github.com/.sslverify\n", "")},
     ],
 )
 def test_https_with_an_unverifiable_setting_is_not_verified(monkeypatch: pytest.MonkeyPatch, over: dict[str, git.Completed]) -> None:
     monkeypatch.delenv("GIT_SSL_NO_VERIFY", raising=False)
-    ok, reason = git_source.transport_verified(git.Git(runner=_config(_https_answers(**over))), "origin", HTTPS)
+    ok, reason = git_remote.transport_verified(git.Git(runner=_config(_https_answers(**over))), "origin", HTTPS)
     assert ok is False and "github.com" not in reason and "me@" not in reason
 
 
 def test_a_helper_setting_stops_before_other_queries() -> None:
     runner = _config(_https_answers(**{"remote.origin.vcs": git.Completed(0, "x\n", "")}))
-    assert git_source.transport_verified(git.Git(runner=runner), "origin", HTTPS)[0] is False
+    assert git_remote.transport_verified(git.Git(runner=runner), "origin", HTTPS)[0] is False
     assert len(runner.calls) == 1
 
 
 def test_ssl_no_verify_env_is_not_verified(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GIT_SSL_NO_VERIFY", "1")
-    assert git_source.transport_verified(git.Git(runner=_config(_https_answers())), "origin", HTTPS)[0] is False
+    assert git_remote.transport_verified(git.Git(runner=_config(_https_answers())), "origin", HTTPS)[0] is False
 
 
 def test_an_insecure_source_runs_no_git() -> None:
     def runner(args: list[str], cwd: Any) -> git.Completed:
         raise AssertionError(args)
 
-    assert git_source.transport_verified(git.Git(runner=runner), "origin", git.source_of_url("http://github.com/o/r"))[0] is False
+    assert git_remote.transport_verified(git.Git(runner=runner), "origin", git.source_of_url("http://github.com/o/r"))[0] is False
 
 
 SSH_OUT = "hostname github.com\nport 22\nstricthostkeychecking true\nuserknownhostsfile ~/.ssh/known_hosts\n"
@@ -200,26 +200,26 @@ def _ssh(monkeypatch: pytest.MonkeyPatch, out: Any) -> list[list[str]]:
         calls.append(args)
         return out
 
-    monkeypatch.setattr(git_source, "_ssh_settings", fake)
-    for name in git_source._SSH_OVERRIDES:
+    monkeypatch.setattr(git_remote, "_ssh_settings", fake)
+    for name in git_remote._SSH_OVERRIDES:
         monkeypatch.delenv(name, raising=False)
     return calls
 
 
 def _ssh_git() -> git.Git:
-    return git.Git(runner=_config({"remote.origin.vcs": UNSET, git_source._SSH_KEYS: UNSET}))
+    return git.Git(runner=_config({"remote.origin.vcs": UNSET, git_remote._SSH_KEYS: UNSET}))
 
 
 def test_ssh_with_strict_host_key_checking_is_verified(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _ssh(monkeypatch, SSH_OUT + "hostkeyalias github.com\n")
-    assert git_source.transport_verified(_ssh_git(), "origin", SSH) == (True, "")
+    assert git_remote.transport_verified(_ssh_git(), "origin", SSH) == (True, "")
     assert calls == [["-o", "SendEnv=GIT_PROTOCOL", "-l", "git", "github.com"]]
 
 
 def test_ssh_passes_the_port_only_when_the_url_has_it(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _ssh(monkeypatch, "hostname ssh.github.com\nport 443\nstricthostkeychecking true\nuserknownhostsfile a\n")
     source = git.source_of_url("ssh://git@ssh.github.com:443/o/r.git")
-    assert git_source.transport_verified(_ssh_git(), "origin", source) == (True, "")
+    assert git_remote.transport_verified(_ssh_git(), "origin", source) == (True, "")
     assert calls == [["-o", "SendEnv=GIT_PROTOCOL", "-l", "git", "-p", "443", "ssh.github.com"]]
 
 
@@ -239,16 +239,16 @@ def test_ssh_passes_the_port_only_when_the_url_has_it(monkeypatch: pytest.Monkey
 )
 def test_ssh_without_a_checked_github_endpoint_is_not_verified(monkeypatch: pytest.MonkeyPatch, out: Any) -> None:
     _ssh(monkeypatch, out)
-    assert git_source.transport_verified(_ssh_git(), "origin", SSH)[0] is False
+    assert git_remote.transport_verified(_ssh_git(), "origin", SSH)[0] is False
 
 
 def test_ssh_command_overrides_are_not_verified(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = _ssh(monkeypatch, SSH_OUT)
     monkeypatch.setenv("GIT_SSH_COMMAND", "ssh -o StrictHostKeyChecking=no")
-    assert git_source.transport_verified(_ssh_git(), "origin", SSH)[0] is False
+    assert git_remote.transport_verified(_ssh_git(), "origin", SSH)[0] is False
     monkeypatch.delenv("GIT_SSH_COMMAND")
-    configured = git.Git(runner=_config({"remote.origin.vcs": UNSET, git_source._SSH_KEYS: git.Completed(0, "core.sshcommand x\n", "")}))
-    assert git_source.transport_verified(configured, "origin", SSH)[0] is False
+    configured = git.Git(runner=_config({"remote.origin.vcs": UNSET, git_remote._SSH_KEYS: git.Completed(0, "core.sshcommand x\n", "")}))
+    assert git_remote.transport_verified(configured, "origin", SSH)[0] is False
     assert calls == []
 
 
@@ -290,7 +290,7 @@ def _tree(mode: str = "100644", kind: str = "blob", object_id: str = BLOB, path:
 
 def test_a_present_blob_needs_two_pinned_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     fake = _Git(monkeypatch, [f"{ROOT} \n{DIR} d\n{BLOB} d/README.md\n".encode()], _tree())
-    assert git_source.ensure_blob(fake.g, "origin", C, "d/README.md") == "present"
+    assert git_remote.ensure_blob(fake.g, "origin", C, "d/README.md") == "present"
     assert fake.verbs() == ["rev-list", "ls-tree"]
     rev_list, env = fake.started[0]
     assert rev_list[-3:] == [f"{C}^{{tree}}", "--", ":(top,literal)d/README.md"]
@@ -301,7 +301,7 @@ def test_a_present_blob_needs_two_pinned_reads(monkeypatch: pytest.MonkeyPatch) 
 def test_a_missing_body_is_fetched_by_its_id_alone(monkeypatch: pytest.MonkeyPatch) -> None:
     lists = [f"{ROOT} \n{DIR} d\n?{BLOB}\n".encode(), f"{ROOT} \n{DIR} d\n{BLOB} d/README.md\n".encode()]
     fake = _Git(monkeypatch, lists, _tree())
-    assert git_source.ensure_blob(fake.g, "upstream", C, "d/README.md") == "present"
+    assert git_remote.ensure_blob(fake.g, "upstream", C, "d/README.md") == "present"
     [fetching] = fake.fetched
     assert fetching[-2:] == ["upstream", BLOB]
     for arg in (*PROBE_ARGS, "--no-tags", "http.followRedirects=false", "fetch.bundleURI="):
@@ -313,10 +313,10 @@ def test_a_missing_body_is_fetched_by_its_id_alone(monkeypatch: pytest.MonkeyPat
 def test_a_failed_fetch_is_unfetched_and_a_fetched_but_absent_body_is_missing(monkeypatch: pytest.MonkeyPatch) -> None:
     first = f"{ROOT} \n{DIR} d\n?{BLOB}\n".encode()
     failed = _Git(monkeypatch, [first], _tree(), fetch_rc=1)
-    assert git_source.ensure_blob(failed.g, "origin", C, "d/README.md") == "unfetched"
+    assert git_remote.ensure_blob(failed.g, "origin", C, "d/README.md") == "unfetched"
     assert failed.verbs() == ["rev-list", "ls-tree", "fetch"]
     empty = _Git(monkeypatch, [first, first], _tree())
-    assert git_source.ensure_blob(empty.g, "origin", C, "d/README.md") == "missing"
+    assert git_remote.ensure_blob(empty.g, "origin", C, "d/README.md") == "missing"
 
 
 @pytest.mark.parametrize(
@@ -329,12 +329,12 @@ def test_a_failed_fetch_is_unfetched_and_a_fetched_but_absent_body_is_missing(mo
 )
 def test_a_missing_tree_or_path_reads_nothing_more(monkeypatch: pytest.MonkeyPatch, listed: Any, expected: str) -> None:
     fake = _Git(monkeypatch, [listed])
-    assert git_source.ensure_blob(fake.g, "origin", C, "d/README.md") == expected
+    assert git_remote.ensure_blob(fake.g, "origin", C, "d/README.md") == expected
     assert fake.verbs() == ["rev-list"]
 
 
 @pytest.mark.parametrize(("tree", "expected"), [(_tree("120000"), "irregular"), (_tree("040000", "tree"), "irregular"), (b"", "absent")])
 def test_links_directories_and_absent_entries_are_not_fetched(monkeypatch: pytest.MonkeyPatch, tree: bytes, expected: str) -> None:
     fake = _Git(monkeypatch, [f"{ROOT} \n{DIR} d\n?{BLOB}\n".encode()], tree)
-    assert git_source.ensure_blob(fake.g, "origin", C, "d/README.md") == expected
+    assert git_remote.ensure_blob(fake.g, "origin", C, "d/README.md") == expected
     assert fake.verbs() == ["rev-list", "ls-tree"]

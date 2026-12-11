@@ -211,9 +211,9 @@ _SSH_ENDPOINTS = frozenset({(GITHUB_HOST, None), (GITHUB_HOST, 22), (f"ssh.{GITH
 _SCP_USER = re.compile(r"^(?P<user>[^@/:]+)@(?P<host>[^/:]+):")
 # HTTPS の転送（リダイレクト）に従わない git の設定。確かめた URL と別のリポジトリから取得しない（#5233）
 NO_REDIRECTS = ("-c", "http.followRedirects=false")
-# 照合のための取得（`fetch_ref` の `probe`・`ensure_blob`）の git の設定。転送に従わず、設定済みの bundle を取得しない（#5233）
+# 確かめのための取得（`fetch_ref` の `probe`・`ensure_blob`）の git の設定。転送に従わず、設定済みの bundle を取得しない（#5233）
 PROBE_CONFIG = (*NO_REDIRECTS, "-c", "fetch.bundleURI=")
-# 照合のための取得の引数。`FETCH_HEAD`・追跡参照を書かず、自動メンテナンス・コミットグラフ・サブモジュールの取得を起こさない
+# 確かめのための取得の引数。`FETCH_HEAD`・追跡参照を書かず、自動メンテナンス・コミットグラフ・サブモジュールの取得を走らせない
 PROBE_FETCH = ("--no-write-fetch-head", "--no-auto-maintenance", "--no-write-commit-graph", "--recurse-submodules=no", "--refmap=")
 
 
@@ -249,7 +249,7 @@ def source_of_url(url: str) -> RemoteSource:
     try:
         parts = urlsplit(url)
         port = parts.port
-    except ValueError:  # noqa: NDF401 利用者の入力: ポートの壊れた URL は相手を確かめられない
+    except ValueError:
         return other
     scheme = url.partition("://")[0]
     if scheme == "https" and parts.hostname == GITHUB_HOST and port in (None, 443):

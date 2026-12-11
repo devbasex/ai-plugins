@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional, Protocol
 
-from ndf.adapters import git
+from ndf.adapters import git, git_remote
 from ndf.core.converge import worktree
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import store, threads
@@ -124,6 +124,30 @@ def check_base_source(cfg: RunConfig, reader_for: Optional[Callable[[int], threa
             f"リモート {remote} の取得元（{fetched or '不明'}）が PR #{pr} のベースリポジトリ {target or '（不明）'} と"
             f"一致すると確かめられないので、マージ先 {branch} を比較元にできない",
         )
+
+
+def readme_source_ok(g: git.Git, remote: str, target_repo: str, branch: str) -> tuple[Optional[str], str, bool]:
+    """修正担当に README を手順として渡すための、取得元と通信の確かめと、マージ先の取得（#5233 の F3〜F5）。
+
+    リモート `remote` の取得元が PR のベースリポジトリ `target_repo` で（F3）、URL の形と通信の検証が有効なら（F4）、そのリモートから
+    ブランチ `branch` の先頭を確かめのための取得で取得し（F5）、（コミット, "", False）を返す。偽なら（None, 理由, やり直してよいか）。
+    やり直してよいのは F5 の照会か取得の失敗だけ（通信の一時的な失敗のことがある）。前の確かめが偽なら後ろの Git を打たない。
+    GitHub は呼ばず、例外は送出しない。理由の文に URL も例外の文も入れない。"""
+    try:
+        source = g.remote_source(remote)
+    except git.GitError:
+        return None, "取得元を読めない", False
+    if source.repo is None or source.repo.lower() != target_repo.lower():
+        return None, "取得元が PR のベースリポジトリと違う", False
+    if not source.secure:
+        return None, "取得元の URL の形が安全でない", False
+    ok, why = git_remote.transport_verified(g, remote, source)
+    if not ok:
+        return None, why, False
+    try:
+        return git_remote.fetch_ref(g, remote, f"refs/heads/{branch}", probe=True), "", False
+    except git.GitError:
+        return None, "マージ先を取得できない", True
 
 
 def _merge_target(cfg: RunConfig, reader_for: Optional[Callable[[int], threads.Reader]]) -> str:

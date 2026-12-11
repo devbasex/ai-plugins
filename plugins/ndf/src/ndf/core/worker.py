@@ -6,8 +6,8 @@ worker（`claude -p` の full の起動）へ渡す規則文を組み、作業�
   保存先（`pr_body_draft`。#1742）、GitHub の closing keywords を書いてよい範囲（#2005・#3129）を持つ
 - 作業種別に手順の Skill があれば（`PAUSE_SKILLS`）、SKILL.md の本文を規則文へ載せて届ける。読めなければ worker を
   起動しない（#1958）
-- copy-dup の関数の指摘を改名で通さない指示は、worker の定義 `agents/worker.md` の印の間を起動のたびに読んで規則文へ足す
-  （`copy_dup_rule`。文の正本は定義の 1 か所。#5233）
+- copy-dup の関数の指摘を改名で通さない指示は、worker の定義 `agents/worker.md` の目印の間を起動のたびに読んで規則文へ足す
+  （`copy_dup_rule`。文のSSOTは定義の 1 か所。#5233）
 - 書き手の付いた本文（Issue・PR・コメント）は、write 以上の権限を持つ書き手と確かめた本文だけをそのまま渡し、
   ほかは信用されない入力として囲って渡す。信用の区分の無い本文は信用されない側に倒す（#3364 の 3364-1）
 - 結果ファイルを書かずに応答を終えた worker は、同じ会話を `RESUMES` 回まで再起動する（`delegate`。#1734）
@@ -103,7 +103,7 @@ PAUSE_SKILLS: dict[str, tuple[str, ...]] = {"fix": ("fix",), "sweep": ("fix",)}
 WRITING_SKILL = "document-style"
 SKILLS_DIR = "skills"
 SKILL_FILE = "SKILL.md"
-# copy-dup の関数の指摘の直し方の指示を持つ worker の定義（プラグインの根から）と、その文を囲む印の 2 行（#5233 の決定 7）
+# copy-dup の関数の指摘の直し方の指示を持つ worker の定義（プラグインの根から）と、その文を囲む目印の 2 行（#5233 の決定 7）
 AGENT_FILE = Path("agents") / "worker.md"
 COPY_DUP_BEGIN = "<!-- ndf-copy-dup-worker-begin -->"
 COPY_DUP_END = "<!-- ndf-copy-dup-worker-end -->"
@@ -238,8 +238,8 @@ def skills_section(kind: str, skills_dir: Path) -> str:
 
 
 def copy_dup_rule(skills_dir: Path) -> str:
-    """worker の定義（`skills_dir` の親の `agents/worker.md`）の印の 2 行の間の文。文の正本は定義の 1 か所だけに置き、ここは
-    持たない（#5233 の決定 7）。読めないか印が 1 組でなければ `WorkerError`（precondition。指示の欠けた worker を起動しない）。"""
+    """worker の定義（`skills_dir` の親の `agents/worker.md`）の目印の 2 行の間の文。文のSSOTは定義の 1 か所だけに置き、ここは
+    持たない（#5233 の決定 7）。読めないか目印が 1 組でなければ `WorkerError`（precondition。指示の欠けた worker を起動しない）。"""
     path = skills_dir.parent / AGENT_FILE
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
@@ -248,7 +248,7 @@ def copy_dup_rule(skills_dir: Path) -> str:
     begins = [n for n, line in enumerate(lines) if line.strip() == COPY_DUP_BEGIN]
     ends = [n for n, line in enumerate(lines) if line.strip() == COPY_DUP_END]
     if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
-        raise WorkerError("precondition", f"worker の定義 {path} の印 {COPY_DUP_BEGIN}・{COPY_DUP_END} が 1 組でない")
+        raise WorkerError("precondition", f"worker の定義 {path} の目印 {COPY_DUP_BEGIN}・{COPY_DUP_END} が 1 組でない")
     return "\n".join(lines[begins[0] + 1 : ends[0]])
 
 
