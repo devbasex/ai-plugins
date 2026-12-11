@@ -74,14 +74,14 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**' '
 
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_base_check.py`（新設。`add_base_check`・`run_check`・`_worktree_state`・`_still_as_checked`・`_checked`・`_merge_clean`・`_merge_in_worktree`）・`plugins/ndf/src/ndf/ci_cli.py`（`_parser`）・`plugins/ndf/contracts/causes/base_merged.json`（新設。`run_check` が返す原因）・`plugins/ndf/tests/adapters/test_ci_base_check.py`（新設）
 - **変更内容:** 詳細設計書の「マージ先の確かめ」のうち、ユニットのプランの 1 回の関数を書き、サブコマンドを登録する（決定 3〜6）。分岐の表の行のうち、ドライバが関わらない行と、`--require-pushed` の判定を通す。`--require-pushed` は、追跡参照が古くリモートの先端が手元の HEAD と同じとき（push のステップが `probe` で済んだと判定した後の再開）も `ok` になり、リモートの先端の照会が失敗したときは原因 `precondition`（`base_merged` でない）になることを確かめる。ドライバの判定は Task 5 まで「関わらない」を返す
-- **満たす受け入れ条件:** 5231:2・5231:3・5231:4・5231:7・5231:10
+- **満たす受け入れ条件:** 5231:2・5231:4・5231:7・5231:10（5231:3 は修正担当が解くところまでを含むので、`fix-base` を配線する Task 8 で満たす）
 - **進め方:** 分岐の表の行ごとに、一時のリポジトリで失敗するテスト → 通す最小の実装 → 整理。終わっていないマージで原因 `precondition` を返し作業場所と index を変えない行（受け入れ条件 4）と、取得し直した後の衝突を「衝突あり」とする行（受け入れ条件 7）から始める
 
 ### Task 5: 独自のマージドライバが関わるときは作業場所でマージする
 
 - **対象ファイル:** `plugins/ndf/src/ndf/ci_base_check.py`（`_driver_involved`・`run_check`・`_merge_in_worktree`）・`plugins/ndf/tests/adapters/test_ci_base_check.py`
 - **変更内容:** 詳細設計書の `_driver_involved` と、分岐の表の「ドライバが関わる」行を書く（決定 5）。フックでコミットが拒まれたときの扱いも含む
-- **満たす受け入れ条件:** 5231:2・5231:3
+- **満たす受け入れ条件:** 5231:2（5231:3 は Task 8 で満たす）
 - **進め方:** 設計書のテスト設計の 2・3 の行（属性 `merge=lockdrv`・改名・日本語のパス・`merge.default` の上書き・フックの拒否・確かめと作業場所で衝突したファイルが違う組）ごとに、失敗するテスト → 通す最小の実装 → 整理
 
 ### Task 6: 触る範囲の外のファイルを拾い、記録と知らせに出す
