@@ -88,6 +88,7 @@ class FixRun(Protocol):
     readme_decl: Optional[criteria_decide.CopyDupDecl]
     readme_offer: Optional[tuple[str, criteria_decide.CopyDupDecl]]
     readme_handed: Optional[tuple[str, criteria_decide.CopyDupDecl]]
+    readme_source: Optional[tuple[bool, str]]
 
     def round_stem(self, round_no: int, suffix: str) -> Path: ...
 
@@ -202,7 +203,7 @@ def _readme_commit(run: FixRun) -> Optional[str]:
     if run.readme_branch == branch:
         return run.readme_commit
     run.readme_branch = branch
-    commit, why, retry = reviewed_pr.readme_source_ok(run.g, run.remote, str(run.target_repo), branch)
+    commit, why, retry = reviewed_pr.readme_source_ok(run.g, run.remote, str(run.target_repo), branch, checked=run.readme_source)
     if commit is None:
         return _unadopted(run, why, retry)
     return _adopted(run, commit)
@@ -225,8 +226,13 @@ def _trigger_read(run: FixRun, snapshot: str) -> bool:
 
 def _source_checked(run: FixRun) -> bool:
     """リモートの取得元が PR のベースリポジトリで、通信の検証が有効か（取得の前の確かめ）。偽の理由は `ensure_blob` の
-    `unverified` の注意で残すので、ここでは残さない。"""
-    return bool(run.target_repo) and reviewed_pr.readme_source_checked(run.g, run.remote, str(run.target_repo))[0]
+    `UNVERIFIED` の注意で残すので、ここでは残さない。結果は `run.readme_source` に置き、同じ起動のマージ先の取得
+    （`readme_source_ok`）で照会し直さない（PR 5622 の r2-3）。"""
+    if not run.target_repo:
+        return False
+    if run.readme_source is None:
+        run.readme_source = reviewed_pr.readme_source_checked(run.g, run.remote, str(run.target_repo))
+    return run.readme_source[0]
 
 
 def _current_base(run: FixRun) -> Optional[str]:

@@ -429,8 +429,11 @@ _README_B = ("b" * 40, criteria_decide.CopyDupDecl("src/", "src/README.md", "## 
         (_README_A, None, False),
     ],
 )
-def test_launch_fixer_does_not_resume_a_conversation_given_another_readme(wt: Path, tmp_path: Path, handed, offer, resumed) -> None:
-    run = _unit_run(tmp_path, wt, _taken(100000))
+def test_launch_fixer_does_not_resume_a_conversation_given_another_readme(tmp_path: Path, handed, offer, resumed) -> None:
+    # 修正担当の起動は差し替え、Git も使わないので、作業場所は Git のリポジトリでない一時のディレクトリでよい（PR 5622 の r2-4）
+    worktree = tmp_path / "wt"
+    worktree.mkdir()
+    run = _unit_run(tmp_path, worktree, _taken(100000))
     run.readme_handed, run.readme_offer = handed, offer
     launch = _ScriptedLaunch((130000,))
     _, how = fixer._launch_fixer(run, 2, "質問", tmp_path / "st" / "none.json", launch)

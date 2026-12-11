@@ -595,6 +595,7 @@ def _readme_run(tmp_path: Path, reader, mvv_branch: str = "main", base_commit: s
         readme_decl=None,
         readme_offer=None,
         readme_handed=None,
+        readme_source=None,
     )
 
 
@@ -611,7 +612,7 @@ class _Checks:
             got = decls.get(commit)
             return (got, "", False) if got is None or isinstance(got, criteria_decide.CopyDupDecl) else got
 
-        def source_ok(g, remote, repo, branch):
+        def source_ok(g, remote, repo, branch, **kw):
             self.source_calls.append(branch)
             got = self.sources.get(branch, NEXT)
             return got if isinstance(got, tuple) else (got, "", False)
@@ -736,6 +737,26 @@ def test_the_trigger_fetches_only_after_the_source_is_checked(tmp_path, monkeypa
     run = _readme_run(tmp_path, _Reader("main"))
     assert fixer._trigger_read(run, SNAP) is True and run.readme_declared is None
     assert checked == [("upstream", "o/r")] and seen == [SNAP] and len(run.warnings) == 1
+
+
+def test_the_source_checked_before_fetching_the_trigger_is_not_queried_again(tmp_path, monkeypatch) -> None:
+    # 部分クローンで設定の本文を取得する前に確かめた取得元と通信を、同じ起動のマージ先の取得で照会し直さない（PR 5622 の r2-3）
+    checked, order = [], []
+    monkeypatch.setattr(reviewed_pr, "readme_source_checked", lambda g, remote, repo: checked.append(repo) or (True, ""))
+
+    def ensure(g, remote, commit, path, *, may_fetch=None):
+        return "present" if may_fetch is None or may_fetch() else git_remote.UNVERIFIED
+
+    def fetch(g, remote, ref, *, probe=False):
+        order.append(ref)
+        return SNAP
+
+    monkeypatch.setattr(git_remote, "ensure_blob", ensure)
+    monkeypatch.setattr(reviewed_pr.git_remote, "fetch_ref", fetch)
+    run = _readme_run(tmp_path, _Reader("main"))
+    run.g = _Blobs(json.dumps({"copy_dup": RAW}).encode())
+    assert fixer._readme_commit(run) == SNAP and run.readme_decl == DECL
+    assert checked == ["o/r"] and order == ["refs/heads/main"]
 
 
 def test_an_unfetched_trigger_is_read_again_next_round(tmp_path, monkeypatch) -> None:

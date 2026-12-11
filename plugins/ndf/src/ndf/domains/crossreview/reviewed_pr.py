@@ -141,14 +141,17 @@ def readme_source_checked(g: git.Git, remote: str, target_repo: str) -> tuple[bo
     return git_remote.transport_verified(g, remote, source)
 
 
-def readme_source_ok(g: git.Git, remote: str, target_repo: str, branch: str) -> tuple[Optional[str], str, bool]:
+def readme_source_ok(
+    g: git.Git, remote: str, target_repo: str, branch: str, *, checked: Optional[tuple[bool, str]] = None
+) -> tuple[Optional[str], str, bool]:
     """修正担当に README を手順として渡すための、取得元と通信の確かめと、マージ先の取得（#5233 の F3〜F5）。
 
     リモート `remote` の取得元が PR のベースリポジトリ `target_repo` で（F3）、URL の形と通信の検証が有効なら（F4）、そのリモートから
     ブランチ `branch` の先頭を確かめのための取得で取得し（F5）、（コミット, "", False）を返す。偽なら（None, 理由, やり直してよいか）。
     やり直してよいのは F5 の照会か取得の失敗だけ（通信の一時的な失敗のことがある）。前の確かめが偽なら後ろの Git を打たない。
-    GitHub は呼ばず、例外は送出しない。理由の文に URL も例外の文も入れない。"""
-    ok, why = readme_source_checked(g, remote, target_repo)
+    GitHub は呼ばず、例外は送出しない。理由の文に URL も例外の文も入れない。
+    `checked` は、同じ起動の中で同じリモートとリポジトリについて `readme_source_checked` が返した結果で、渡せば照会し直さない（PR 5622 の r2-3）。"""
+    ok, why = checked if checked is not None else readme_source_checked(g, remote, target_repo)
     if not ok:
         return None, why, False
     try:
