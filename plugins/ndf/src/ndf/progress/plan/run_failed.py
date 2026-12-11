@@ -125,6 +125,12 @@ def _warn_record_unread(key: str, exc: Exception, detail: bool = True) -> None:
     logging.getLogger(__name__).warning("計画の耐久ワークフローの記録を読めなかった", extra=extra, exc_info=exc if detail else None)
 
 
+def _error_ids(url: str, key: str, ids: Optional[list[str]] = None) -> list[str]:
+    """記録の URL `url` のキー `key` の実行（`ids` を渡せばその ID だけ）のうち、状態が `ERROR` の実行の ID。読めなければ例外をそのまま投げる。"""
+    records = durable.workflows(url, key) if ids is None else durable.workflows(url, key, ids=ids)
+    return [w.workflow_id for w in records if w.status == "ERROR"]
+
+
 def failed_runs(root: Path, key: str) -> list[str]:
     """キー `key` の記録のうち、状態が `ERROR` の実行の ID。DBOS は起動せず、計画の DB へは書かない。
 
@@ -134,7 +140,7 @@ def failed_runs(root: Path, key: str) -> list[str]:
     if url is None:
         return []
     try:
-        return [w.workflow_id for w in durable.workflows(url, key) if w.status == "ERROR"]
+        return _error_ids(url, key)
     except Exception as exc:  # noqa: BLE001 ファイル: 記録を読めない原因は問わない。失敗した実行は無いものとして続ける（理由はログに残す）
         _warn_record_unread(key, exc)
         return []
@@ -150,7 +156,7 @@ def failed_among(root: Path, key: str, ids: Sequence[str]) -> Optional[list[str]
     if url is None or not ids:
         return []
     try:
-        return [w.workflow_id for w in durable.workflows(url, key, ids=list(ids)) if w.status == "ERROR"]
+        return _error_ids(url, key, list(ids))
     except Exception as exc:  # noqa: BLE001 ファイル: 記録を読めない原因は問わない。呼び手が確かめられないと知らせる（例外のクラスをログに残す）
         _warn_record_unread(key, exc, detail=False)
         return None
