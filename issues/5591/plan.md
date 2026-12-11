@@ -63,7 +63,7 @@
 - **対象ファイル:** `plugins/ndf/src/ndf/__main__.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/adapters/run_log.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/records/issues_entry.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/tickets/read.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py`、`plugins/ndf/skills/development-workflow/references/issue-trackers.md` と、設計書の「設計の結果」にある停止理由とチケットのテスト（`test_redmine.py`・`test_redact_output.py`・`test_relay_redmine_key.py`・`core/test_issue_body.py`・`backlog/conftest.py`・cross-review の 2 つ・`test_acceptance_ensure.py`・`tickets/` の 3 つ・`test_plan_keep.py`・`test_run_tickets.py`・`support/tickets_world.py`）
 - **変更内容:** `__main__.py` の `take_key` の呼び出し、`redmine.take_key`・`keyed_start_hint`、`run_log.add_secret`、`child_env` の Redmine のキーを外す行を消す。`held_key` は環境から読む。4 か所の停止理由から、ラッパーの会話向けの案内を外す。手順書は、キーを入れたシェルから始めればどの会話でもチケットを読み書きでき、書き込んでよいのは共通原則 C8 を満たすときだけだと書き直す。見守りプロセスの起動し直しは、起動の直後にキーが消えなくなることで条件 4 を満たすので、`keep.py` は変えずにテストだけを足す
 - **満たす受け入れ条件:** 5591:1、5591:3、5591:4、5591:5、5591:12、5591:13
-- **進め方:** 条件 1・3・4・5・13 のテストを先に書いて落ちることを確かめ、取り除く処理を外して通す。条件 5 のテストには、通常の入口（`ndf.__main__` の起動処理）を通った後も、子へ渡す環境の元になる `os.environ` に `REDMINE_API_KEY` と `REDMINE_URL` が残ることを含める。Task 1 のテストが通り続けることを確かめる
+- **進め方:** 条件 1・3・4・5・13 のテストを先に書いて落ちることを確かめ、取り除く処理を外して通す。確かめることは 2 つに分ける。1 つは、通常の入口（`ndf.__main__` の起動処理）を通った後も、`os.environ` に `REDMINE_API_KEY` と `REDMINE_URL` が残ることである。これは条件 1・3 の前提で、条件 5 の証拠には数えない。もう 1 つは条件 5 で、環境変数の表に行の無い試験用の変数 `NDF_TEST_UNLISTED_TOKEN` が、子へ渡す環境に親と同じ値で入ることを確かめる。条件 5 の経路ごとの担当は、ラッパーの会話と作業を任せた AI がこの Task の `test_relay_redmine_key.py`、レーンが Task 8 の `test_relay_hub.py`（渡した環境の比較）である。Task 1 のテストが通り続けることを確かめる
 
 ### Task 3: 子へ渡さない変数の規則を、定数と 1 つの関数にまとめる
 
@@ -111,7 +111,7 @@
   - 失敗の片付けは、排他の中でマーカーを片付け中に書き換えてから排他を放し、排他の外で、印を確かめて止める。結果は、止めた・対象が無い・確かめられないを分けて完了の記録 `settled/<ID>.<claim>.json` に書き、次の `drain` が完了の手順でマーカーと記録を消す。止めた・対象が無いの分け方は、通常の片付けと回復で同じ関数（`tmux.classify_listing`・`classify_kill`）を使う
   - 確かめられなかったときは、ソケット・起動の印・一時の名前を、行の片付け未確認の記録（`orphans`）に移す。後の `drain` が 1 件ずつ印で再試行し（`_retry_orphan`）、止めたか対象が無いと確かめたら記録を消す。`ndf relay ls` に記録を出し、`ndf relay stop <名前>` は記録のセッションを名前ではなく印で止める
   - 依頼元が中断した起動は、排他の中で回復の担当を確定するだけにし、tmux の一覧の取得と `_confirm` と同じ起動の判定（`_start_verdict`）は排他の外で行う
-  - 一覧の各行に `attach` を足し、手順書の接続の案内をそれを打つ形にする
+  - 起動に使った tmux の実行ファイル（解決済みの絶対パス）を行の `tmux_exe` に書き、一覧の各行の `attach` はその実行ファイルで組む。手順書の接続の案内をそれを打つ形にする
 - **満たす受け入れ条件:** 5591:2、5591:5、5591:6、5591:14
 - **進め方:** 偽の `runner`・偽の tmux・偽の時計で、次を先にテストに書く
   - どの操作にも `-S <絶対パス>` と `-f /dev/null` があり、`-L` と `-e` と秘密の値が無いこと
@@ -137,7 +137,7 @@
 
 | 単位 | #5610 との関係 |
 | --- | --- |
-| 環境の受け渡し・tmux の部品・依頼の振り分け・レーンの起動の切り替え | 待たない。Redmine のキーを取り除く処理に依存しないので、実装・レビュー・マージ前の試用・マージまで進める。この時点の試用では、通常の入口がまだ Redmine のキーを取り除くので、設計書の試用 A の手順 4 は Redmine の 2 つの変数を除き、`NDF_TEST_UNLISTED_TOKEN` で受け渡しを確かめる。通常の入口から Redmine のキーがレーンに届くことは、「Redmine のキー」を入れた後に、作り物のキーで試用 A の手順 4 を行って確かめる。表のマージの順で「Redmine のキー」（4）が #5610 を待っている間は、「レーンの起動の切り替え」（5）を先にマージしてよい |
+| 環境の受け渡し・tmux の部品・依頼の振り分け・レーンの起動の切り替え | 待たない。Redmine のキーを取り除く処理に依存しないので、実装・レビュー・マージ前の試用・マージまで進める。この時点の試用では、通常の入口がまだ Redmine のキーを取り除く。そのため設計書の試用 A の手順 4 では、`t1`・`t3` に `NDF_TEST_UNLISTED_TOKEN` がシェル A と同じ値であり、`t2`・`t4` に `NDF_TEST_UNLISTED_TOKEN` も `STALE` も無いことだけを確かめる（シェル B からは `NDF_TEST_UNLISTED_TOKEN` を外す）。通常の入口から Redmine のキーがレーンに届くことは、「Redmine のキー」を入れた後に、作り物のキーで手順 4 の Redmine の 2 つの変数の比較を足して確かめる。表のマージの順で「Redmine のキー」（4）が #5610 を待っている間は、「レーンの起動の切り替え」（5）を先にマージしてよい |
 | Redmine のキー | 実装・レビューは進める。マージは #5610 の決定を実装した後にする。それまでの試用と検証は、`REDMINE_API_KEY` を外すか作り物の値にした環境で行う |
 | 止める規則・一覧の生成 | 実装・レビューは進める。「Redmine のキー」を先に要るので、マージはその後にする |
 
