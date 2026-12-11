@@ -1,5 +1,5 @@
 {
-  "summary": "cross-review の指摘の重さの表（#5271）。相手役が書く 3 つの軸（effect・where・defenses）と対象の種類から、`ndf.domains.crossreview.severity_decide` が rules を上から当て、最初に当たった行で重さを決める。重さの名前と止めるか（blocking）は contracts/domains/severities.json が持つ。実行中の配布物から読み、レビューする作業場所の同名のファイルは読まない",
+  "summary": "cross-review の指摘の重さの表（#5271）。相手役が書く 3 つの軸（effect・where・defenses）と対象の種類から、`ndf.domains.crossreview.severity_decide` が rules を上から当て、最初に当たった行で重さを決める。重さの名前と止めるか（blocking）は contracts/domains/severities.json が持つ。実行中のリリース対象から読み、レビューする作業場所の同名のファイルは読まない",
   "effects": ["loss", "wrong", "wording"],
   "wheres": ["main", "rare", "never"],
   "design_faults": ["contradicts", "misleads"],
