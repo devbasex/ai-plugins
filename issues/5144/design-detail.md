@@ -28,7 +28,7 @@ plugins/ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/ci_setup.py` | 変更 | 読み取り・提示・回答で C を作り、確かめ、提示する | `github_rules`・`github_queue`・`ruleset_permission`・`merge_method` | モジュール `ci_setup` | 新設: `JobChecks`・`PerRepo`・`Retire`・`_Reads`・`_survey_c`・`_retire_scope`・`_c_candidates`・`_c_change`・`_c_items`・`_pinned_flows`・`_emits`・`_c_verdict`・`_c_key`・`_b5_fix`・`writer_reached`・`ensure_writer`・`_presentable`・`_reread_for`・`_c_argv`・`c_recompute`・`c_wanted`。変更: `Survey`・`Target`・`resolve_target`・`_job_checks`・`_per_repo`・`b_unmet`・`_reach`・`_survey_a`・`_survey_b`・`survey_setup`・`_change_out`・`_survey_result`・`present`・`queue_setup`・`_apply_command`。呼ぶ引数だけを合わせる: `_has_copy` |
+| `plugins/ndf/src/ndf/ci_setup.py` | 変更 | 読み取り・提示・回答で C を作り、確かめ、提示する | `github_rules`・`github_queue`・`ruleset_permission`・`merge_method` | モジュール `ci_setup` | 新設: `JobChecks`・`PerRepo`・`Retire`・`_Reads`・`_survey_c`・`_retire_scope`・`_c_candidates`・`_c_change`・`_c_items`・`_pinned_flows`・`_emits`・`_c_verdict`・`_c_key`・`_b5_fix`・`writer_reached`・`ensure_writer`・`_presentable`・`_present_elsewhere`・`_c_argv`・`c_recompute`・`c_wanted`。変更: `Survey`・`Target`・`resolve_target`・`_job_checks`・`_per_repo`・`b_unmet`・`_reach`・`_survey_a`・`_survey_b`・`survey_setup`・`_change_out`・`_survey_result`・`present`・`queue_setup`・`_apply_command`。呼ぶ引数だけを合わせる: `_has_copy` |
 | `plugins/ndf/src/ndf/ci_setup_apply.py` | 変更 | C の適用で、書き先を確かめてから意図と結果を書く | `ci_setup`・`github_rules`・`ruleset_permission` | モジュール `ci_setup_apply` | 新設: `_applied_name`・`_keep_applied`・`_local_applied`・`_result_writable`。変更: `Run`・`apply`・`_already_applied`・`_record_applied`・`_write` |
 | `plugins/ndf/src/ndf/adapters/github_rules.py` | 変更 | 組織ごとの読み取りを 1 回にし、空になった必須のチェックの規則を外す | `adapters.github`（`GitHubError`） | モジュール `github_rules` | 新設: `OrgListing`・`org_listing`・`org_ruleset_repos`・`default_branch_only`。変更: `_listed_all`・`_by_property`・`_org_repos`・`ruleset_reach`・`_branches_of`・`with_rules` |
 | `plugins/ndf/src/ndf/adapters/github_queue.py` | 変更 | 固定した定義を、ID と完全名の対応を使って読む | `adapters.github` | モジュール `github_queue` | 変更: `rule_workflow_text` |
@@ -49,7 +49,7 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `_Reads` | `ci_setup.py` | 新設 | `_Reads(hub: GitHub)`。メソッド `ruleset(scope: rp.Scope) -> dict`・`listing(org: str) -> github_rules.OrgListing`・`workflow_text(flow: RuleWorkflow) -> Optional[str]`・`app_id() -> Optional[int]` | 1 回の実行の中で、ルールセットの本体・組織ごとの読み取り・固定した定義・アプリの ID を、それぞれ 1 回だけ読んで使い回す |
-| `survey_setup` | `ci_setup.py` | 変更 | `(hub: GitHub, target: Target, wanted: str = "") -> Survey` | `_Reads` を作って A・B・C に渡す。条件 2・3 の確かめも、固定した定義とアプリの ID を `reads.workflow_text`・`reads.app_id` で読み、`rule_workflow_text`・`actions_app_id` を直接呼ばない。条件 2・3 がそろって B の調べを省くときも、`target.org_scope` があれば `_survey_c` を呼ぶ。変更を A、C（`_c_key` の順）、B の順に並べる。対象のリポジトリで提示できる変更が無く、当たらない C があるときだけ、`_reread_for` を呼んで `Survey.reread` に入れる。`wanted`（読み取りの `--change`）があるときは、提示先を探さず `_reread_for` を呼ばない |
+| `survey_setup` | `ci_setup.py` | 変更 | `(hub: GitHub, target: Target) -> Survey` | `_Reads` を作って A・B・C に渡す。条件 2・3 の確かめも、固定した定義とアプリの ID を `reads.workflow_text`・`reads.app_id` で読み、`rule_workflow_text`・`actions_app_id` を直接呼ばない。条件 2・3 がそろって B の調べを省くときも、`target.org_scope` があれば `_survey_c` を呼ぶ。変更を A、C（`_c_key` の順）、B の順に並べる。対象のリポジトリで提示できる変更が無く、当たらない C があるときだけ、`_present_elsewhere` を呼んで `Survey.elsewhere` に入れる |
 | `_survey_a` | `ci_setup.py` | 変更 | `(reads: _Reads, target: Target, rules: Sequence[dict]) -> tuple[list[Change], list[Unmet]]` | 今と同じ。ルールセットの本体を `reads.ruleset` で読む |
 | `_survey_b` | `ci_setup.py` | 変更 | `(reads: _Reads, target: Target, app_id: Optional[int]) -> tuple[Optional[Change], list[Unmet], Optional[TemplateFacts], Optional[PerRepo]]` | 今と同じ。組織のルールセットを `reads.ruleset` で、適用範囲を `reads.listing` を渡した `_reach` で読み、`b_unmet` が返した `PerRepo` を C へ渡すために返す |
 | `_reach` | `ci_setup.py` | 変更 | `(hub: GitHub, scope: rp.Scope, ruleset: dict, listing: Optional[github_rules.OrgListing] = None, repo_info: Optional[dict] = None) -> rp.RulesetReach` | 読み済みの組織の一覧・リポジトリの情報があれば `ruleset_reach` へ渡し、読み直さない |
@@ -60,7 +60,7 @@ plugins/ndf/
 | `_survey_c` | `ci_setup.py` | 新設 | `(reads: _Reads, target: Target, per: Optional[PerRepo]) -> tuple[list[Change], list[Unmet], Retire]` | 廃止の範囲を作り、外す候補のルールセットを拾い、ルールセットごとに C か `pending` を作る。返す `Unmet` は、C の探索が出したものすべて（B5・`reach`・条件 2）である。`survey_setup` が `_survey_c` を呼ばなかったとき（B の調べで適用範囲を確定できなかったとき）は、`_b5_fix` に `retire` を None で渡す |
 | `_retire_scope` | `ci_setup.py` | 新設 | `(reads: _Reads, target: Target, per: Optional[PerRepo]) -> Retire` | 組織のルールセットが当たるリポジトリのうち、既存のコピーがあるものを集める。あわせて、それらの既定ブランチの名前と、既定ブランチの規則の一覧を集める |
 | `_c_candidates` | `ci_setup.py` | 新設 | `(retire: Retire) -> list[tuple[str, str, int]]` | 廃止の範囲の規則の一覧から、`ndf-release-config` を持つ必須のチェックの規則の出所（種類・持ち主・ID）を重複なく拾う |
-| `_c_change` | `ci_setup.py` | 新設 | `(reads: _Reads, target: Target, retire: Retire, cand: tuple[str, str, int]) -> Union[Change, Unmet, None]` | 候補 1 つを読み、決定 1 の範囲の条件と決定 2 の判定を当て、C・B5 の `pending`・何も作らない、のどれかを返す |
+| `_c_change` | `ci_setup.py` | 新設 | `(reads: _Reads, target: Target, retire: Retire, cand: tuple[str, str, int]) -> Union[Change, Unmet, None]` | 候補 1 つを読み、まず見つけた廃止の範囲の組（`retire.rules` のうち、その候補の規則が現れた組）に決定 2 の判定を当て、`keep` なら範囲の条件を当てずに何も作らない。`keep` でなければ決定 1 の範囲の条件を当て、収まれば適用範囲の組に決定 2 の判定を当てて、C・B5 の `pending`・何も作らない、のどれかを返す |
 | `_c_items` | `ci_setup.py` | 新設 | `(rules: Sequence[dict], app_id: int) -> tuple[dict, ...]` | 必須のチェックの規則の項目から、名前が `ndf-release-config` で、発行元が無いか GitHub Actions の項目を、規則に書かれた順で返す |
 | `_pinned_flows` | `ci_setup.py` | 新設 | `(rules: Sequence[dict]) -> Optional[tuple[RuleWorkflow, ...]]` | 規則の一覧の `workflows` の規則が指す定義を、ファイル名によらずすべて返す。1 つでも `sha` で固定していない定義（`ref` だけでブランチやタグを指すもの、`sha` が文字列でないもの）があれば None を返す |
 | `_emits` | `ci_setup.py` | 新設 | `(reads: _Reads, flows: Optional[Sequence[RuleWorkflow]]) -> Optional[bool]` | 固定した定義のどれかがチェック `ndf-release-config` を出すかを返す。`flows` が None か、どれか 1 つでも読めないか名前を確定できなければ None |
@@ -110,7 +110,7 @@ plugins/ndf/
 | `_pinned_flows` | 固定先を確かめられない | `workflows` の規則が `ref` だけで定義を指す・`sha` が文字列でない | `sha` の有無 | None を返す | `_c_verdict` が `unknown` にし、B5 の `pending`「固定したワークフローのチェックの名前を確定できない」に、`sha` で固定していない定義がある理由を添える | 打ち直しても変わらない。利用者に判断を求める |
 | `_c_change` | 候補の本体を読めない | 401・403・404 などの `GitHubError` | `reads.ruleset` | 既定値で続ける（C を作らない） | B5 の `pending` に「ルールセット <ID> を読めない」と要る権限（`need_of`） | 権限を整えて打ち直す |
 | `_c_change` | 所有者の種類が組織でもリポジトリでもない | `ruleset_source_type` がほかの値 | 候補の種類 | 既定値で続ける | B5 の `pending`「判定できない」 | 打ち直しても変わらない。利用者に判断を求める |
-| `_c_change` | 廃止の範囲の外にも当たる | 適用範囲に既存のコピーの無いリポジトリがある・ブランチの条件が既定ブランチだけでない・`--org` と違う組織のルールセット | `default_branch_only`・適用範囲と `retire.defaults` の突き合わせ | 既定値で続ける | B5 の `pending` にルールセットと範囲の外のリポジトリかブランチの条件 | 利用者に判断を求める（設計書の「影響と危険」） |
+| `_c_change` | 外す必要がある候補が、廃止の範囲の外にも当たる（見つけた組の判定が `keep` の候補はここに来ない） | 適用範囲に既存のコピーの無いリポジトリがある・ブランチの条件が既定ブランチだけでない・`--org` と違う組織のルールセット | `default_branch_only`・適用範囲と `retire.defaults` の突き合わせ | 既定値で続ける | B5 の `pending` にルールセットと範囲の外のリポジトリかブランチの条件 | 利用者に判断を求める（設計書の「影響と危険」） |
 | `_c_change` | 適用範囲を解決できない | `ruleset_reach` の `complete` が偽・`rp.UnresolvedReach` | `rp.change_id` | 既定値で続ける | `reach` の `pending` | 打ち直せる |
 | `_c_change` | アプリの ID を読めない | Enterprise Server で `/apps/github-actions` を読めない | `reads.app_id()` が None | 既定値で続ける（C を作らない） | `missing` に条件 2 の `pending`（B と同じ文） | 打ち直せる |
 | `_emits` | 定義を読めない・名前を確定できない | `rule_workflow_text` が None・`_job_checks` が None か `exact` が偽 | `_emits` | None を返す | `_c_verdict` が `unknown` にし、B5 の `pending`「固定したワークフローのチェックの名前を確定できない」 | 読めないだけなら打ち直せる。確定できない定義は利用者に判断を求める |
@@ -126,12 +126,14 @@ plugins/ndf/
 | `survey_setup` | `--org` 有り・条件 2・3 がそろう | B の調べを省き、`_survey_c(reads, target, None)` を呼ぶ |
 | `survey_setup` | `--org` 有り・条件 2・3 がそろわない | `_survey_b` の後に `_survey_c(reads, target, per)` を呼ぶ。`per` が None（適用範囲を確定できない）なら C を探さない |
 | `_c_change` | 候補の `_c_items` が空 | 何も作らない |
+| `_c_change` | 見つけた組（`retire.rules` のうち候補の規則が現れた組）の `_c_verdict` が `keep` | 何も作らない。範囲の条件を当てず、適用範囲もブランチも読まない |
 | `_c_change` | 組織のルールセットで、組織が `--org` と違う | B5 の `pending`（範囲の外） |
 | `_c_change` | `default_branch_only` が偽 | B5 の `pending`（ブランチの条件）。適用範囲は解決しない |
 | `_c_change` | 適用範囲のリポジトリに `retire.defaults` に無いものがある | B5 の `pending`（範囲の外のリポジトリ） |
-| `_c_change` | `_c_verdict` が `keep` | 何も作らない |
-| `_c_change` | `_c_verdict` が `remove` | C（`removed` は `_c_items` の全部、`impact` は `_C_IMPACT`） |
-| `_c_change` | `_c_verdict` が `mixed`・`unknown` | B5 の `pending` |
+| `_c_change` | 範囲に収まり、適用範囲の組の `_c_verdict` が `remove` | C（`removed` は `_c_items` の全部、`impact` は `_C_IMPACT`） |
+| `_c_change` | 範囲に収まり、適用範囲の組の `_c_verdict` が `mixed`・`unknown` | B5 の `pending` |
+
+見つけた組の判定を範囲の条件より先に当てるのは、削除の PR のマージ先で固定したワークフローがチェックを出し続けるルールセットは、書き換えずに維持すればよく、範囲の外に当たっていても削除の PR を止めないためである（設計書の決定 1 の「維持の先の判定」、Value 1）。見つけた組の規則の一覧には候補自身の `workflows` の規則も現れるので、`own` に候補の本体の `workflows` の規則を渡し、`pairs` に見つけた組の規則の一覧を渡せば、適用範囲を解決せずに判定できる。範囲に収まる候補の 2 回目の判定（適用範囲の組）でも、1 回目に読んだ定義は読み直さない（`_Reads` が同じ定義を 1 回だけ読む）。そのため、先に判定しても呼び出しは設計書の決定 1 の上限（固定した定義は W 回）を超えない。
 `_b5_fix` は、まず C の探索を終えられたかを見て、終えられていなければ C の有無によらず削除の PR へ進めと案内しない。C の探索を終えられないのは、`retire` が None か、`c_unmet` が 1 つ以上あるときである。`c_unmet` には、判定できない候補の B5 の `pending` のほか、廃止の範囲の外に当たる候補、適用範囲を列挙できない `reach`、アプリの ID を読めない条件 2 も入る。どれも、既定ブランチに必須設定が残りうるか、残るかを確かめられていないことを表す。表は上の行ほど優先する。
 
 | 関数 | 条件の組み合わせ | 結果 |
@@ -161,7 +163,7 @@ C が無くても探索を終えられなければ削除へ進めないのは、
 
 `PerRepo.rules` は、規則の一覧の読み取りの結果を 3 つに分けて表す。キーが無い組は読んでいない。値が規則の一覧の組は読めた。値が None の組は読めなかった。空の一覧は「規則が無いと読めた」ことだけを表し、読めなかった組に使わない。
 
-`PerRepo.branches` と `Retire.org_branches` は、`--org` の組織のルールセットがリポジトリごとに当たるブランチ（昇順）である。B の調べでは `_reach` が解決した適用範囲から写し、新たに読まない。B の調べを省いたときは空で、`_reread_for` が必要なリポジトリの分だけ求める。
+`PerRepo.branches` と `Retire.org_branches` は、`--org` の組織のルールセットがリポジトリごとに当たるブランチ（昇順）である。B の調べでは `_reach` が解決した適用範囲から写し、新たに読まない。B の調べを省いたときは空で、`_present_elsewhere` が必要なリポジトリの分だけ求める。
 
 ### 既存の部品の再利用
 
@@ -187,7 +189,7 @@ C が無くても探索を終えられなければ削除へ進めないのは、
 | `_retire_scope` | B の調べの中では、`_per_repo` が読んだ規則の一覧を読み直さない | 組織のルールセットが既定ブランチに当たらないリポジトリでも、既定ブランチの規則を読む | 既定ブランチの名前か規則の一覧を読めないと `unread` に入り、B5 の `pending` になる。B の調べで既定ブランチの規則の取得に失敗した組は、同じ実行で読み直さず（`branch_rules` の呼び出しが増えない）、規則なしとも扱わずに `unread` に入る |
 | `_pinned_flows` | `sha` で固定した定義をすべて返す | `workflows` の規則が 2 つあり、どちらも `sha` で固定 | `ref` だけを持つ定義が 1 つでもあると None。その候補は C を出さず、B5 の `pending` になる |
 | `_c_candidates` | 組織とリポジトリのルールセットの候補を重複なく拾う | 同じルールセットが複数の組に現れても 1 つ | `ruleset_id` が整数でない規則は拾わない |
-| `_c_change` | 適用範囲が廃止の範囲に収まれば C | ブランチの条件が `refs/heads/<既定ブランチ>` だけでも C | `~ALL`・既定ブランチと保守ブランチの両方・範囲の外のリポジトリ・別の組織のルールセット・ほかの種類の持ち主で `pending` |
+| `_c_change` | 適用範囲が廃止の範囲に収まれば C | ブランチの条件が `refs/heads/<既定ブランチ>` だけでも C。既定ブランチと保守ブランチの両方に当たる組織のルールセットでも、見つけたどの既定ブランチでも固定したワークフローがチェックを出せば、C も `pending` も作らず、適用範囲とブランチの一覧を読まない。適用範囲に既存のコピーの無いリポジトリが入る場合も同じ | 外す必要がある候補が、`~ALL`・既定ブランチと保守ブランチの両方・範囲の外のリポジトリ・別の組織のルールセットに当たると `pending`。ほかの種類の持ち主で `pending` |
 | `_c_items` | 発行元が無い項目と GitHub Actions の項目を返す | 同じ名前で発行元の違う項目が並ぶ | ほかのアプリの項目は返さない |
 | `_emits` | 固定した定義の `name` が `ndf-release-config` なら真 | ファイル名が `ndf-release-queue-check.yml` でもジョブが違えば偽 | 読めない定義、`name` が式、`name` が無く `strategy.matrix`、`uses` のジョブ、`flows` が None（`sha` で固定していない定義がある）で None |
 | `_c_verdict` | どの組でも出さなければ `remove` | 組が 1 つだけ | 片方の組でだけ出すと `mixed`、どれかの組で None なら `unknown` |
@@ -279,12 +281,12 @@ C の失敗では `next` を返さない。C の回答と適用の引数だけ�
 | `writer_reached` | `ci_setup.py` | 新設 | `(scope: rp.Scope, reach: Any, writer: str) -> bool` | 解決した適用範囲で書き先のブランチが 1 件以上あり、リポジトリのルールセットなら書き先が持ち主と同じときだけ真を返す |
 | `ensure_writer` | `ci_setup.py` | 新設 | `(scope: rp.Scope, reach: Any, writer: str, what: str) -> None` | `writer_reached` が偽なら、`what`（提示・許可・意図）を書かずに `precondition` で止める |
 | `_presentable` | `ci_setup.py` | 新設 | `(target: Target, changes: Sequence[Change]) -> Optional[Change]` | 並びの中で、対象のリポジトリで提示できる最初の変更を返す。A・B はいつも、C は `writer_reached` が真のときだけ候補にする |
-| `_reread_for` | `ci_setup.py` | 新設 | `(reads: _Reads, target: Target, c: Change, retire: Retire) -> Optional[dict]` | C が当たるリポジトリを提示先の `--repo` にし、C の探索の基準（`--org` の組織のルールセット）は今のまま引き継いだ読み取りのコマンドを返す。コマンドには `--change <C の識別子>` を付け、その読み取りが `next` にその C を選ぶようにする。作れなければ None |
+| `_present_elsewhere` | `ci_setup.py` | 新設 | `(reads: _Reads, target: Target, cs: Sequence[Change], retire: Retire) -> Optional[dict]` | 対象のリポジトリに当たらない C を並び順に調べ、提示先を決められた最初の C の提示（`--permit --present --change <C の識別子>`）のコマンドを返す。提示先のリポジトリを `--repo` にし、C の探索の基準（`--org` の組織のルールセット）は今のまま引き継ぐ。どの C でも決められなければ None |
 | `Target` | `ci_setup.py` | 変更 | 欄 `repo_candidates: tuple[int, ...] = ()` を足す | `resolve_target` がリポジトリのルールセットを 1 つに決められなかったときの、候補の ID（昇順）を持つ |
 | `resolve_target` | `ci_setup.py` | 変更 | 変えない | `--org` を付けたときは、リポジトリのルールセットの候補が 1 つに決まらなくても止めない。`rid` を None にし、候補の ID を `Target.repo_candidates` に入れて返す。組織のルールセットの選択は今のまま `_single` で行う。`--org` が無いときは今と同じく止める |
 | `_survey_a` | `ci_setup.py` | 変更 | 変えない | `target.repo_candidates` があっても、まず読み済みの規則（`target.rules`）で条件 1 を今と同じく判定する。ブランチの merge queue がすでに ALLGREEN なら A は要らないので、何も載せない。ALLGREEN でなく A が必要なときだけ、A を作らず、`missing` に条件 1 の `blocked`「本番ブランチに当たるリポジトリのルールセットが 1 つに決まらない（ID を並べる）」を載せる。直し方は「`--org` を付けずに `--ruleset` でリポジトリのルールセットを指して読み直す」とする。B と C の調べは続ける |
-| `Survey` | `ci_setup.py` | 変更 | 欄 `reread: Optional[dict] = None` を足す | `survey_setup` が、`wanted` が無く、提示できる変更が無く当たらない C があるときだけ、`_reread_for` の結果を入れる |
-| `_survey_result` | `ci_setup.py` | 変更 | `(target: Target, found: Survey, wanted: str = "") -> dict` | `wanted`（読み取りの `--change`）があれば、その識別子の変更だけを `next` の候補にする（下の「分岐の条件と結果」）。`wanted` が無ければ、`next` を `_presentable` で選ぶ。提示できる変更が無く、当たらない C だけがあれば `found.reread` を `next` にし、要約にその C を今の対象では提示できないと書く。`found.reread` が None なら `next` を付けず、どのリポジトリでも提示できる読み取りを作れなかったと書く |
+| `Survey` | `ci_setup.py` | 変更 | 欄 `elsewhere: Optional[dict] = None` を足す | `survey_setup` が、提示できる変更が無く当たらない C があるときだけ、`_present_elsewhere` の結果を入れる |
+| `_survey_result` | `ci_setup.py` | 変更 | 変えない | `next` を `_presentable` で選ぶ。提示できる変更が無く、当たらない C だけがあれば `found.elsewhere` を `next` にし、要約に、その C を今の対象では提示できず、提示先のリポジトリで提示することを書く。`found.elsewhere` が None なら `next` を付けず、どの C も今の対象では提示できず、組織のルールセットが当たるブランチを適用範囲のどのリポジトリでも決められなかったと書く |
 | `present` | `ci_setup.py` | 変更 | 変えない | C のとき、本文を作る前に `ensure_writer(change.scope, change.reach, hub.repo, "提示")` を呼ぶ |
 | `queue_setup` | `ci_setup.py` | 変更 | 変えない | C の回答で、`c_wanted` が読み直した適用範囲で `ensure_writer(..., "許可")` を呼ぶ |
 | `apply` | `ci_setup_apply.py` | 変更 | 変えない | C の適用で、許可を確かめた後、`_write` の前に `ensure_writer(..., "意図")` を呼ぶ |
@@ -337,13 +339,11 @@ C の失敗では `next` を返さない。C の回答と適用の引数だけ�
 | `_already_applied`（C） | 手元の記録があり照合が合う | その記録を返す。適用範囲を確かめず、コメントを書かない |
 | `_already_applied`（C） | 手元の記録が無い | `_record_applied(..., OBSERVED, intent.url, 読んだ本体)` |
 | `_already_applied`（C） | 手元の記録があり照合が合わない | `precondition` |
-| `_survey_result` | `wanted` があり、その識別子の変更が対象のリポジトリで提示できる | その変更の提示を `next` にする。A など並びの前にある変更より優先する |
-| `_survey_result` | `wanted` があり、その識別子の変更が無いか、対象のリポジトリで提示できない | ほかの変更を `next` にせず、`next` を付けない。要約に、指定された変更がこの読み取りに無いか、ここでは提示できないことと、`--change` を外して読み取りを打ち直す道を書く |
-| `_survey_result` | `wanted` が無く、提示できる変更がある | 最初のその変更の提示を `next` にする |
-| `_survey_result` | `wanted` が無く、提示できる変更が無く、当たらない C があり、`found.reread` がある | `found.reread` を `next` にする |
-| `_survey_result` | `wanted` が無く、提示できる変更が無く、当たらない C があり、`found.reread` が None | `next` を付けない |
+| `_survey_result` | 提示できる変更がある | 最初のその変更の提示を `next` にする |
+| `_survey_result` | 提示できる変更が無く、当たらない C があり、`found.elsewhere` がある | `found.elsewhere`（提示先での C の提示）を `next` にする |
+| `_survey_result` | 提示できる変更が無く、当たらない C があり、`found.elsewhere` が None | `next` を付けず、要約に理由を書く |
 
-`_reread_for` は、C の探索の基準と提示先を分けて扱う。探索の基準は、今の読み取りの `--org` の組織のルールセット（`target.org_scope`）である。提示先は、その C が当たるリポジトリである。読み直しのコマンドは `target_argv(target._replace(repo=<提示先>, base=<下の --base>), "")` で作る。付く引数は次のとおりである。
+`_present_elsewhere` は、C の探索の基準と提示先を分けて扱う。探索の基準は、今の読み取りの `--org` の組織のルールセット（`target.org_scope`）である。提示先は、その C が当たるリポジトリである。コマンドは、今の読み取りが同じリポジトリでの提示に返す `next` と同じ形で、`("--permit", "--present", "--change", <C の識別子>, *target_argv(target._replace(repo=<提示先>, base=<下の --base>), ""))` に `ask=("on",)` を付けて作る。読み取りを提示先で打ち直させず、提示へ直接進めるのは、提示も同じ探索で C の成立と書き先を確かめるので、間に読み取りを挟んでも確かめられることが増えず、組織の探索と CLI の起動が 1 回ずつ増えるだけだからである（設計書の決定 1 の `k+2` 回）。付く引数は次のとおりである。
 
 | 引数 | 付ける値 |
 | --- | --- |
@@ -351,26 +351,27 @@ C の失敗では `next` を返さない。C の回答と適用の引数だけ�
 | `--base` | 提示先のリポジトリで、`--org` の組織のルールセットが当たるブランチのうち、昇順で最初のもの。C が当たる既定ブランチとは限らない |
 | `--org`・`--ruleset` | 今の組織と、今の組織のルールセットの ID（探索の基準）。C のルールセットの ID ではない。C が組織のルールセットでもリポジトリのルールセットでも同じ |
 | `--workflow-repo`・`--workflow-path` | 今の値を引き継ぐ |
-| `--change` | 提示先へ移す C の識別子。C の識別子は対象のルールセットの本体と適用範囲だけで決まるので、提示先の読み取りでも同じ値になる |
+| `--change` | 提示先で提示する C の識別子。C の識別子は対象のルールセットの本体と適用範囲だけで決まるので、提示先での提示でも同じ値になる。提示は今と同じく `_wanted` でこの識別子の変更だけを選ぶので、提示先で A も作れても A は提示されない |
 
-`--change` を付けるのは、提示先の読み取りで A など別の変更が `next` に選ばれないようにするためである。たとえば、`--base` にした保守ブランチに、ALLGREEN でない merge queue を持つリポジトリのルールセットが 1 つ当たると、提示先の読み取りは A も作る。`--change` が無ければ並びの先頭の A が `next` になり、既定ブランチの必須設定を外すために返した `next` から、保守ブランチの merge queue を変える提示へ案内してしまう。読み取りの `--change` は、これまで受け付けるだけで使っていなかったので、意味を持たせても今の打ち方は変わらない。`queue_setup` は、`--permit` の無い読み取りで `args.change` を `survey_setup` と `_survey_result` の `wanted` に渡す。`wanted` がある読み取りでは、`survey_setup` は提示先を探さない（`_reread_for` を呼ばない）。指定した C が見つからないか提示できないときの `_survey_result` は、ほかの C の提示先を案内せずに要約を返すので、探した結果を使う場面が無いためである。探すと、候補のリポジトリごとにブランチの読み取りが増える（Value 2 の「利用者が払う費用が小さい」）。
+読み取りの `--change` は、これまでどおり受け付けるだけで使わない。
 
 提示先と `--base` は次の順で決める。
 
-1. 並びの先頭の当たらない C について、適用範囲のリポジトリを、名前を小文字にした昇順で 1 つずつ試す
-2. そのリポジトリで組織のルールセットが当たるブランチを、`retire.org_branches` から取る。B の調べで解決していれば、新たに読まない
-3. `retire.org_branches` に無ければ、組織のルールセットの本体（`reads.ruleset`。読み済み）の `ref_name` と、`retire.defaults` の既定ブランチの名前で、`_branches_of` を 1 回呼ぶ。`~DEFAULT_BRANCH` か既定ブランチの名前だけなら呼び出しは無い。ほかの字面の名前は 1 件ずつ、ワイルドカードはブランチの一覧を 1 回読む
-4. 当たるブランチが 1 件以上あれば、そのリポジトリと最初のブランチで決める。無いか読めなければ次のリポジトリを試す
-5. どのリポジトリでも決まらなければ None を返す
+1. 当たらない C を並び順に 1 つずつ取り、それぞれについて 2〜5 を行う
+2. その C の適用範囲のリポジトリを、名前を小文字にした昇順で 1 つずつ試す
+3. そのリポジトリで組織のルールセットが当たるブランチを、`retire.org_branches` から取る。B の調べで解決していれば、新たに読まない
+4. `retire.org_branches` に無ければ、組織のルールセットの本体（`reads.ruleset`。読み済み）の `ref_name` と、`retire.defaults` の既定ブランチの名前で、`_branches_of` を 1 回呼ぶ。`~DEFAULT_BRANCH` か既定ブランチの名前だけなら呼び出しは無い。ほかの字面の名前は 1 件ずつ、ワイルドカードはブランチの一覧を 1 回読む。同じリポジトリを 2 つ目の C で試すときは、1 回目の結果を使い、読み直さない
+5. 当たるブランチが 1 件以上あれば、その C・そのリポジトリ・最初のブランチで決めて終える。無いか読めなければ次のリポジトリを試し、その C のどのリポジトリでも決まらなければ次の C へ進む
+6. どの C でも決まらなければ None を返す
 
 この形で `resolve_target` を通る理由は次のとおりである。`resolve_target` は、リポジトリのルールセットと組織のルールセットの 2 つを `_single` で選ぶ。
 
 - 組織のルールセット: C の適用範囲のリポジトリは、どれも廃止の範囲に入る。廃止の範囲は、`--org` の組織のルールセットが当たるリポジトリから作る。そのため提示先にも組織のルールセットが当たり、当たるブランチを `--base` にすれば、付けた `--ruleset` は組織のルールセットの選択に通る。ID を省くと、提示先で同じ組織のルールセットが複数当たったときに止まるので、ID は省かない
 - リポジトリのルールセット: `--org` を付けると `--ruleset` は組織のルールセットを指すので、リポジトリのルールセットを名指しする手段が無い。そのため、`--base` のブランチにリポジトリのルールセットが 2 つ以上当たると、これまでは組織のルールセットを選ぶ前に止まっていた。この設計では、`--org` を付けたときに限り、リポジトリのルールセットが 1 つに決まらなくても止めず、A だけを作らない（上の `resolve_target`・`_survey_a` の行）。B と C は組織のルールセットと廃止の範囲だけで決まり、リポジトリのルールセットを使わないので、この場合も同じ C を作れる
 
-探索の基準が同じなので、提示先の読み取りも同じ廃止の範囲から同じ C を作り、その C は書き先（提示先）に当たるので提示の候補になる。付けた `--change` により、その C が `next` に選ばれる。C の提示（`--permit --present`）も同じ引数で `resolve_target` を通るので、同じく止まらない。
+探索の基準が同じなので、提示先での提示も同じ廃止の範囲から同じ C を作り、その C は書き先（提示先）に当たるので `ensure_writer` を通る。付けた `--change` により、その C が提示される。
 
-呼び出しの回数: B の調べを省いた読み取りで、提示できる変更が無いときだけ、試したリポジトリごとに上の 3 の分だけ増える。B の調べを行った読み取りでは増えない。
+呼び出しの回数: B の調べを省いた読み取りで、提示できる変更が無いときだけ、試したリポジトリごとに上の 4 の分だけ増える。同じリポジトリは C をまたいでも 1 回だけ読む。B の調べを行った読み取りでは増えない。組織の探索は、読み取り 1 回と提示先での提示 1 回で、提示先で読み取りを打ち直す分は無い。
 
 ### ログと記録の出力
 
@@ -387,7 +388,7 @@ C の失敗では `next` を返さない。C の回答と適用の引数だけ�
 | --- | --- | --- | --- |
 | `writer_reached` | `rp._resolved`・`Publisher.comment_unchanged` | 関数を読んだ | 使えない。`_resolved` は例外で返し、`comment_unchanged` は本文の参照だけを調べる（設計書の「文脈と制約」） |
 | `ensure_writer` | `Stop` | — | 使う |
-| `_presentable`・`_reread_for` | `target_argv`・`github_rules._branches_of` | 関数を読んだ | `_reread_for` は `target_argv(target._replace(repo=..., base=...), "")` を使う。空の種類では今の組織のルールセットの ID が付き、探索の基準を引き継ぐ。`--base` を組織のルールセットが当たるブランチにするので、`resolve_target` の選択に通る。当たるブランチは `_branches_of` で求める |
+| `_presentable`・`_present_elsewhere` | `target_argv`・`github_rules._branches_of` | 関数を読んだ | `_present_elsewhere` は `target_argv(target._replace(repo=..., base=...), "")` を使う。空の種類では今の組織のルールセットの ID が付き、探索の基準を引き継ぐ。`--base` を組織のルールセットが当たるブランチにするので、`resolve_target` の選択に通る。当たるブランチは `_branches_of` で求める |
 | `_result_writable` | `setup._reach` | 関数を読んだ | 使う |
 | `_keep_applied` | `setup._private_file`・`_before_ref` | 関数を読んだ | 使う。相対の名前は `_before_ref(scope, name)` で作る |
 | `_local_applied` | `rp.trusted_record` | 関数を読んだ | 使えない。GitHub のコメントの信用の判定で、手元のファイルを読まない |
@@ -399,8 +400,8 @@ C の失敗では `next` を返さない。C の回答と適用の引数だけ�
 | --- | --- | --- | --- |
 | `writer_reached` | 組織のルールセットの適用範囲に入る書き先で真 | `~DEFAULT_BRANCH` を含み書き先の既定ブランチを除外すると、キーがあっても偽 | 持ち主の違うリポジトリのルールセット（公開・社内・非公開のどれでも）、解決できない適用範囲で偽 |
 | `present` | 書き先が適用範囲に入ればコメントを書き、影響の欄に件数が無い | A・B の影響の欄は今のまま件数 | 書き先が当たらなければコメントを送らず `precondition` |
-| `_survey_result` | 先頭の C が当たらず 2 番目が当たると、2 番目の提示が `next` | `--org` の組織のルールセットが、C の当たるリポジトリの既定ブランチに当たらない（保守ブランチだけに当たる）とき、返った `next` は `--base` にその保守ブランチと今の組織のルールセットの ID を付ける。その `next` を打つと `resolve_target` を通って同じ C が提示の候補になり、`--permit --present` で提示のコメントを書くまで通る。リポジトリのルールセットの C でも同じ。提示先の `--base` のブランチにリポジトリのルールセットが 2 つ当たる場合も、返った `next` と提示が止まらず、`missing` に条件 1 の `blocked` が載る。提示先の `--base` のブランチに ALLGREEN でない merge queue を持つリポジトリのルールセットが 1 つ当たり、提示先で A も作れる場合も、返った `next` を打った読み取りの `next` は A でなく C の提示になる | 当たらない C だけなら、その C が当たるリポジトリの読み取りが `next`。組織のルールセットが C のどのリポジトリでもブランチに当たらなければ、`next` を付けない |
-| `survey_setup` | `wanted` が無く、当たらない C だけがあると `_reread_for` を呼ぶ | — | `wanted` を指定した C が消え、提示できない別の C が残っても `_reread_for` を呼ばず、ブランチの読み取りが増えない。`_survey_result` は `next` を付けずに要約を返す |
+| `_survey_result` | 先頭の C が当たらず 2 番目が当たると、2 番目の提示が `next` | `--org` の組織のルールセットが、C の当たるリポジトリの既定ブランチに当たらない（保守ブランチだけに当たる）とき、返った `next` は `--base` にその保守ブランチと今の組織のルールセットの ID を付ける。返った `next` は提示（`--permit --present --change <C の識別子>`）で、`--on` に提示先の PR を足して打つと `resolve_target` を通り、提示のコメントを書くまで通る。リポジトリのルールセットの C でも同じ。提示先の `--base` のブランチにリポジトリのルールセットが 2 つ当たる場合も、提示が止まらない。提示先の `--base` のブランチに ALLGREEN でない merge queue を持つリポジトリのルールセットが 1 つ当たり、提示先で A も作れる場合も、A でなく C の提示のコメントを書く。当たらない C が 2 つあり、先頭の C の適用範囲のどのリポジトリでも組織のルールセットが当たるブランチを決められず、2 番目の C では決められるとき、`next` は 2 番目の C の提示先での提示になる | 当たらない C だけなら、その C が当たるリポジトリでの提示が `next`。組織のルールセットがどの C のどのリポジトリでもブランチに当たらなければ、`next` を付けず要約に理由を書く |
+| `survey_setup` | 当たらない C だけがあると `_present_elsewhere` を呼ぶ | 当たらない C が 2 つあり同じリポジトリを試すとき、そのリポジトリのブランチの読み取りは 1 回 | 提示できる変更があれば `_present_elsewhere` を呼ばず、ブランチの読み取りが増えない |
 | `_survey_a` | `--org` 付きで `--base` にリポジトリのルールセットが 2 つ当たり、merge queue が ALLGREEN でないとき、A を作らず条件 1 の `blocked` に候補の ID を載せる | 同じく 2 つ当たるが、ブランチの merge queue がすでに ALLGREEN なら、条件 1 を載せない | `--org` が無ければ、今と同じく `resolve_target` が止まる |
 | `queue_setup`・`apply` | 書き先が当たれば許可・意図を書く | — | 提示の後に書き先が外れると、許可・意図・`PUT` を送らず `precondition` |
 | `_record_applied` | 書き先が当たれば結果のコメントを書く | — | `PUT` の後に書き先が外れるか適用範囲を解決できないと、コメントを送らず手元に記録して `ok` |
