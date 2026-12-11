@@ -95,13 +95,15 @@ def inherit_protect(row: dict[str, Any], kinds: object) -> bool:
 
 
 def other_content(row: Mapping[str, Any], item: Mapping[str, Any], ctx: severity_decide.Context, *, line: bool = False) -> bool:
-    """出し直し `item` が止める重さで、内容（本文・起きることの 1 文・パス・見出し。`line` が真なら行の番号も）が行 `row` と
-    違うか。行の番号は修正でずれるので、下げた指摘の出し直しでは比べない。#4363"""
+    """出し直し `item` が止める重さで、内容（本文・起きることの 1 文・パス・見出し・被害に至る道筋 `route`・再現 `repro`。`line` が
+    真なら行の番号も）が行 `row` と違うか。行の番号は修正でずれるので、下げた指摘の出し直しでは比べない。道筋と再現は別の経路を示す
+    証拠なので、前の経路への否定を別の経路の報告に残さない（PR 5690 の r1-2）。#4363"""
     new = raised_of(item, ctx)
     if not criteria_decide.blocking(new["severity"]):
         return False
     told = {**new, "text": str(item["text"]).strip(), "section": criteria_decide.nonblank_text(item.get("section"))}
-    return any(told.get(k) != row.get(k) for k in ("text", "impact", "path", "section", *(("line",) if line else ())))
+    keys = ("text", "impact", "path", "section", "route", "repro", *(("line",) if line else ()))
+    return any(told.get(k) != row.get(k) for k in keys)
 
 
 def askable(row: dict[str, Any], reports: Sequence[Mapping[str, Any]], back: bool, ctx: severity_decide.Context) -> bool:

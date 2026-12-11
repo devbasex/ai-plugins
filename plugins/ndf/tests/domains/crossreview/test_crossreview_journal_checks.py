@@ -127,7 +127,16 @@ def test_issue_4363_lowered_finding_stays_lowered_when_raised_again() -> None:
 
 @pytest.mark.parametrize("order", [1, -1])
 @pytest.mark.parametrize(
-    "other", [{"text": "a の別の経路"}, {"impact": "既存の設定が消える"}, {"path": "b.py"}, {"section": "doc.md#移行"}]
+    "other",
+    [
+        {"text": "a の別の経路"},
+        {"impact": "既存の設定が消える"},
+        {"path": "b.py"},
+        {"section": "doc.md#移行"},
+        # 道筋と再現は別の経路を示す証拠（PR 5690 の r1-2）
+        {"route": "設定の読み込みから保存まで"},
+        {"repro": "別の落ちるテスト"},
+    ],
 )
 def test_issue_4363_lowered_finding_raised_with_other_content_is_unlowered_and_not_asked(other: dict, order: int) -> None:
     """下げた指摘は、行の番号だけが違う同じ内容の出し直しでは下げたまま、内容の違う重い出し直しでは元の重要度へ戻し、
@@ -147,7 +156,7 @@ def test_issue_4363_lowered_finding_raised_with_other_content_is_unlowered_and_n
 
 
 @pytest.mark.parametrize("order", [1, -1])
-@pytest.mark.parametrize("other", [{"impact": "既存の設定が消える"}, {"line": 2}])
+@pytest.mark.parametrize("other", [{"impact": "既存の設定が消える"}, {"line": 2}, {"route": "設定の読み込みから保存まで"}])
 def test_issue_4363_finding_with_a_different_report_is_not_asked(other: dict, order: int) -> None:
     """同じ指摘にまとまる重い報告の内容が違えば、判定役へ渡さず重いままにする。"""
     journal = drive.FindingJournal()
