@@ -801,13 +801,15 @@ def _client(database_url: str) -> Iterator[DBOSClient]:
         client.destroy()
 
 
-def _records(database_url: str, names: list[str] | None, statuses: list[str] | None = None) -> list[RunRecord]:
-    """DBOS を起動せずに、`names`（None ならすべてのキー）の耐久ワークフローの記録を読む。
+def _records(
+    database_url: str, names: list[str] | None, statuses: list[str] | None = None, ids: list[str] | None = None
+) -> list[RunRecord]:
+    """DBOS を起動せずに、`names`（None ならすべてのキー）の耐久ワークフローの記録を読む。`ids` を渡せばその ID だけを読む。
 
     DBOS の絞り込みはオーナーの無い（`application_name` が NULL の）行も返すため、`names` を渡したときは除く。
     """
     with _client(database_url) as client:
-        found = client.list_workflows(application_name=names, status=statuses, load_input=False, load_output=False)
+        found = client.list_workflows(application_name=names, status=statuses, workflow_ids=ids, load_input=False, load_output=False)
     return [
         RunRecord(
             run_name=w.application_name,
@@ -822,9 +824,9 @@ def _records(database_url: str, names: list[str] | None, statuses: list[str] | N
     ]
 
 
-def workflows(database_url: str, run_key: str | None = None) -> list[RunRecord]:
-    """DBOS を起動せずに、キー `run_key`（None ならすべて）の耐久ワークフロー（子を含む）の記録を読む。"""
-    return _records(database_url, None if run_key is None else [run_name(run_key)])
+def workflows(database_url: str, run_key: str | None = None, ids: list[str] | None = None) -> list[RunRecord]:
+    """DBOS を起動せずに、キー `run_key`（None ならすべて）の耐久ワークフロー（子を含む）の記録を読む。`ids` を渡せばその ID だけを読む。"""
+    return _records(database_url, None if run_key is None else [run_name(run_key)], ids=ids)
 
 
 # --- 片付け（本体は durable_sweep。DBOS の記録を読む口と消す口をここで渡す） -----------------------

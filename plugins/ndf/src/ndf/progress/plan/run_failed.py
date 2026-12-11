@@ -10,15 +10,17 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Mapping, Sequence
-from typing import Any
+from pathlib import Path
+from typing import Any, Optional
 
 from ndf.contracts import causes
 from ndf.core import durable
 from ndf.core.durable_retry import Failure
-from ndf.progress import lane
+from ndf.progress import lane, store
 from ndf.progress import plan as table
-from ndf.progress.plan import deliver
+from ndf.progress.plan import deliver, keep_decide
 from ndf.progress.store import StoreBusy
 
 FORK, STOP = "fork", "stop"
@@ -27,8 +29,8 @@ FORK, STOP = "fork", "stop"
 RELEASE_STEPS = frozenset({"assemble_release", "settle_release"})
 # 失敗の止まりの種類（結果 JSON の `cause.kind`）
 WORKFLOW_FAILED = "workflow_failed"
-# 例外が止まりの種類を持たない（持っても表に無い）ときの `error.summary`
-NO_SUMMARY = "例外の本文は記録 `log` にある"
+# 例外が止まりの種類を持たない（持っても表に無い）ときの `error.summary`（見守りプロセスが知らせへ解決する値と同じ）
+NO_SUMMARY = keep_decide.NO_SUMMARY
 
 
 def _is_deliver(failure: Failure) -> bool:
@@ -107,3 +109,48 @@ class RunStopped(Exception):
         self.kind = kind
         self.failure = failure
         self.summary = summary
+
+
+def _record_url(root: Path, key: str) -> Optional[str]:
+    """耐久ワークフローのキー `key`（`run.durable_key`）の記録の URL。SQLite の記録のファイルが無ければ None（失敗した実行は無い）。"""
+    url = durable.run_url(root, key)
+    path = store.sqlite_path(url)
+    return None if path is not None and not path.is_file() else url
+
+
+def _warn_record_unread(key: str, exc: Exception, detail: bool = True) -> None:
+    """記録を読めなかったことをログに残す。`detail` が偽なら、例外の本文とトレースバックを出さず例外のクラスの名前だけを残す
+    （SQL のバインド値に子の返した値を渡したとき。DB の例外の本文はバインド値を含みうる）。"""
+    extra = {"key": key, "error_type": type(exc).__name__}
+    logging.getLogger(__name__).warning("計画の耐久ワークフローの記録を読めなかった", extra=extra, exc_info=exc if detail else None)
+
+
+def failed_runs(root: Path, key: str) -> list[str]:
+    """キー `key` の記録のうち、状態が `ERROR` の実行の ID。DBOS は起動せず、計画の DB へは書かない。
+
+    記録が無い・読めないときは空（`--rerun` を付けていれば `start_plan` が断る）。
+    """
+    url = _record_url(root, key)
+    if url is None:
+        return []
+    try:
+        return [w.workflow_id for w in durable.workflows(url, key) if w.status == "ERROR"]
+    except Exception as exc:  # noqa: BLE001 ファイル: 記録を読めない原因は問わない。失敗した実行は無いものとして続ける（理由はログに残す）
+        _warn_record_unread(key, exc)
+        return []
+
+
+def failed_among(root: Path, key: str, ids: Sequence[str]) -> Optional[list[str]]:
+    """キー `key` の記録で、`ids` のうち状態が `ERROR` の実行の ID。記録を読めなければ None（失敗した実行が無い空と分ける）。
+
+    見守りプロセスが、子の返した実行の ID を記録と突き合わせるのに使う。ID とキーで絞って読み、状態が `ERROR` のものを残す。
+    `ids` は突き合わせる前の子の値なので、読めなかったときのログには例外の本文を出さない。読み直しはしない（呼び手がすぐ知らせる）。
+    """
+    url = _record_url(root, key)
+    if url is None or not ids:
+        return []
+    try:
+        return [w.workflow_id for w in durable.workflows(url, key, ids=list(ids)) if w.status == "ERROR"]
+    except Exception as exc:  # noqa: BLE001 ファイル: 記録を読めない原因は問わない。呼び手が確かめられないと知らせる（例外のクラスをログに残す）
+        _warn_record_unread(key, exc, detail=False)
+        return None

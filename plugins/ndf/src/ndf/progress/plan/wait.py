@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from ndf.contracts import limits
 from ndf.progress import lane, model, store_defer
 from ndf.progress import plan as table
-from ndf.progress.plan import wait_decide
+from ndf.progress.plan import keep_decide, wait_decide
 from ndf.progress.plan.wait_decide import Seen
 
 POLL = "parallel-wait.poll"
@@ -58,9 +58,6 @@ def wait(
         sleep(interval)
 
 
-KEEPER_DOWN = "見守りプロセスが居ない。利用者の環境で ndf lanes start --resume {plan} を打ち直す"
-
-
 def report(plan: str, seen: Seen, known: list[str], keeper_known: bool = False) -> dict[str, Any]:
     """結果の中身（要約・知らせ・次に打つ wait）。"""
     new_stalls = sorted(set(seen.stalls) - set(known))
@@ -71,7 +68,7 @@ def report(plan: str, seen: Seen, known: list[str], keeper_known: bool = False) 
         "items": list(seen.notices),
         "metrics": {"state": seen.state, "last_seq": seen.last_seq, "stalls": list(seen.stalls), "new_stalls": new_stalls},
         "next": None if ended else wait_decide.next_wait(plan, seen, keeper_known),
-        "warnings": [KEEPER_DOWN.format(plan=plan)] if seen.keeper_warn else [],
+        "warnings": [keep_decide.KEEPER_DOWN.format(plan=plan)] if seen.keeper_warn else [],
     }
 
 

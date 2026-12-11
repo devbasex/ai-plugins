@@ -376,7 +376,7 @@ def start_plan(
 
 
 def gave_up_down(request: lane.Request) -> bool:
-    """起動し直しをやめた知らせ（`run_down` で `gave_up` が真）か。`start` だけが閉じる。"""
+    """起動し直しをやめた知らせ（`run_down` で `gave_up` が真）か。`start` と、知らせ直す見守りプロセス（`keep._replace_run_down`）だけが閉じる。"""
     return request.body.get("kind") == keep_decide.RUN_DOWN and bool(request.body.get("gave_up"))
 
 
@@ -750,9 +750,13 @@ def stop_plan(conn: sa.Connection, pid: str, reason: str) -> list[str]:
     return running
 
 
-def open_request(conn: sa.Connection, pid: str, body: dict[str, Any], reason: str, actor: str) -> str:
-    """計画のステートマシンへリクエストを開く（`request_opened`）。リクエストのキーを返す。"""
-    view, _ = lane.read_plan(conn, pid)
+def open_request(conn: sa.Connection, pid: str, body: dict[str, Any], reason: str, actor: str, view: Optional[lane.PlanView] = None) -> str:
+    """計画のステートマシンへリクエストを開く（`request_opened`）。リクエストのキーを返す。
+
+    `view` は呼び手が同じトランザクションで読んだ計画（無ければここで読む。読み直しを省くため）。
+    """
+    if view is None:
+        view, _ = lane.read_plan(conn, pid)
     key = f"{REQUEST_PREFIX}{len(view.requests) + 1}"
     payload = {"lane": body.get("lane"), "body": body}
     _append(conn, pid, [model.EventDraft("request_opened", actor, key, reason=reason, payload=payload)])

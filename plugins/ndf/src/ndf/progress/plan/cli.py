@@ -123,23 +123,6 @@ def _check_start(a: argparse.Namespace, cwd: Path) -> None:
     a.known_repo = repo
 
 
-def _failed_runs(root: Path, plan: str) -> list[str]:
-    """計画の耐久ワークフローの記録のうち、状態が `ERROR` の実行の ID。DBOS は起動せず、計画の DB へは書かない。
-
-    記録が無い・読めないときは空（`--rerun` を付けていれば `start_plan` が断る）。
-    """
-    key = run.run_key(plan)
-    url = durable.run_url(root, key)
-    path = store.sqlite_path(url)
-    if path is not None and not path.is_file():
-        return []
-    try:
-        return [w.workflow_id for w in durable.workflows(url, key) if w.status == "ERROR"]
-    except Exception:  # noqa: BLE001 記録を読めない原因は問わない。失敗した実行は無いものとして続ける（理由は下のログに残す）
-        log.warning("計画の耐久ワークフローの記録を読めなかった", extra={"plan": plan}, exc_info=True)
-        return []
-
-
 def _read_for_start(a: argparse.Namespace, _cwd: Path) -> None:
     """`start` の前処理。対象の計画の名前を決め、計画ファイルなら読んだ入力を `a.start_inputs` に置き、
     耐久ワークフローの記録から状態が `ERROR` の実行の ID を `a.failed_runs` に置く。
@@ -153,7 +136,7 @@ def _read_for_start(a: argparse.Namespace, _cwd: Path) -> None:
     else:
         a.start_inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
         name = plan_doc_of(a.start_inputs)[0]["name"]
-    a.failed_runs = _failed_runs(a.store_root, name)
+    a.failed_runs = run_failed.failed_runs(a.store_root, run.durable_key(name))
 
 
 def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
