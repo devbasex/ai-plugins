@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import subprocess
 from collections.abc import Mapping, Sequence
-from typing import Any, Literal, NamedTuple, Optional
+from typing import Any, Literal, NamedTuple, Optional, get_args
 
 from ndf.contracts import limits, result
 from ndf.progress import lane, model
@@ -226,7 +226,7 @@ def withdraw_attempt(wrapper: str, tool_use_id: str, attempt: str, run: Optional
     """
     out, _ = _relay_answer(wrapper, tool_use_id, ["--withdraw", attempt], run)
     got = _withdraw_outcome(out) if out is not None else None
-    return got if isinstance(got, str) and got in ("withdrawn", "taken", "settled", "busy") else "busy"  # type: ignore[return-value]
+    return got if isinstance(got, str) and got in get_args(Withdrawal) else "busy"  # type: ignore[return-value]
 
 
 def watched_open(view: lane.PlanView, request: str) -> Optional[lane.Request]:
