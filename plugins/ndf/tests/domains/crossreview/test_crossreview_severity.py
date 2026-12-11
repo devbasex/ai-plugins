@@ -43,7 +43,7 @@ def test_overlapping_examples(item, rule, severity):
 
 
 def test_defense_count_boundary_for_protected_loss():
-    assert _decide(_item("loss", "main", 1, protect=["secret"], **ROUTE)).severity == "critical"
+    # 防御 1 の loss が critical になることは test_overlapping_examples の 1 行目で確かめる
     assert _decide(_item("loss", "main", 2, protect=["secret"], **ROUTE)).rule == "protect_defended"
     assert _decide(_item("wrong", "main", 1, protect=["secret"], **ROUTE)).rule == "protect_defended"
 
