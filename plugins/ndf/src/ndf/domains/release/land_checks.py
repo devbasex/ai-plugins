@@ -159,12 +159,15 @@ class Gate(NamedTuple):
     pr: Optional[dict] = None
 
 
+def head_moved(pull: Pull, now: Pull) -> Landed:
+    """承認した PR `pull` の HEAD が、読み直した `now` で動いていたときの止まった結果。"""
+    return Landed(False, "refused", f"#{pull.number} の HEAD が {pull.head_sha[:12]} から {now.head_sha[:12]} へ動いた。{REAPPROVE}")
+
+
 def _trail_refusal(got: trail.Read, pull: Pull) -> Landed | None:
     """設定を固定しない従来の判定: 読み直した証跡の判定 `got` で、HEAD が動いたか承認されていなければ止まった結果。"""
     if got.pull.head_sha != pull.head_sha:
-        return Landed(
-            False, "refused", f"#{pull.number} の HEAD が {pull.head_sha[:12]} から {got.pull.head_sha[:12]} へ動いた。{REAPPROVE}"
-        )
+        return head_moved(pull, got.pull)
     if not got.judgment.approved:
         return Landed(False, "refused", f"#{pull.number} は承認されていない: {got.judgment.detail}。{REAPPROVE}")
     return None
