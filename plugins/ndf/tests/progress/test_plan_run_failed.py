@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 
 import pytest
+from jsonschema import Draft202012Validator
 
+from ndf import contracts
 from ndf.contracts import causes, result
 from ndf.core import durable, durable_retry
 from ndf.progress import lane, plan, store
 from ndf.progress.plan import run as plan_run  # noqa: F401  耐久ステップの登録（`retrying_names`）に必要
 from ndf.progress.plan import deliver, run_failed
+from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan.run_failed import FORK, STOP
+from plan_decls import REPO, doc
+from plan_decls import decl as _decl
+from result_json import last_result
 
 BUSY = store.StoreBusy.kind
 NONE = plan.Resumed(failed=False, rerun=False)
@@ -264,3 +271,281 @@ def test_run_stopped_refuses_a_kind_other_than_the_two_stops():
 def test_workflow_failed_is_a_human_stop_with_exit_code_one():
     row = causes.row("workflow_failed")
     assert (row.exit, row.route) == (1, "human")
+
+
+# --- advance: 失敗した実行の記録からの続き（#5550 の決定 3・4・6、受け入れ条件 7・8・9） ----------------------------------
+
+
+class Runs:
+    """耐久の層の偽。実行の ID ごとの状態と結果・失敗の記録を持ち、`start`・`fork` は台本の結果を返すか例外を投げる。
+
+    台本 `script[ID]` は、結果の辞書か、実行の例外。例外を投げたら実行は `ERROR` になり、`failures[ID]` が `failure` の戻り値になる。
+    """
+
+    def __init__(self, monkeypatch):
+        self.status_of: dict[str, str] = {}
+        self.done: dict[str, dict] = {}
+        self.failures: dict[str, durable_retry.Failure] = {}
+        self.script: dict[str, object] = {}
+        self.calls: list[tuple] = []
+        for name in ("status", "failure", "result", "start", "fork"):
+            monkeypatch.setattr(plan_run.durable, name, getattr(self, f"_{name}"))
+        monkeypatch.setattr(plan_run.durable, "session", lambda *a, **k: contextlib.nullcontext())
+
+    def finished(self, wid, outcome="completed"):
+        self.status_of[wid] = "SUCCESS"
+        self.done[wid] = {"outcome": outcome, "launched": [], "failed": [], "errors": []}
+
+    def errored(self, wid, step="launch_lane", kind=None, retried=False, function_id=3, error_type="AttributeError"):
+        self.status_of[wid] = "ERROR"
+        self.failures[wid] = durable_retry.Failure(wid, function_id, step, error_type, kind, retried)
+
+    def _status(self, wid):
+        return self.status_of.get(wid)
+
+    def _failure(self, wid):
+        return self.failures.get(wid) if self.status_of.get(wid) == "ERROR" else None
+
+    def _result(self, wid):
+        self.calls.append(("result", wid))
+        return self._play(wid)
+
+    def _start(self, fn, wid, spec):
+        self.calls.append(("start", wid))
+        return self._play(wid)
+
+    def _fork(self, wid, step, new_id):
+        self.calls.append(("fork", wid, step, new_id))
+        return self._play(new_id)
+
+    def _play(self, wid):
+        got = self.script.get(wid)
+        if isinstance(got, BaseException):
+            self.status_of[wid] = "ERROR"
+            raise got
+        if wid in self.done:
+            return self.done[wid]
+        self.finished(wid, **({"outcome": got} if isinstance(got, str) else {}))
+        return self.done[wid]
+
+    def forked(self):
+        return [c for c in self.calls if c[0] == "fork"]
+
+
+@pytest.fixture
+def runs(monkeypatch):
+    return Runs(monkeypatch)
+
+
+@pytest.fixture
+def running(opened, root):
+    """動いている計画 p6 と、その場所。計画の ID・場所・再開の記録を書く関数を返す。"""
+    with store.transaction(opened) as conn:
+        pid = plan.create_plan(conn, REPO, doc(_decl("a", [[1]]), rules=["develop へ出す"]), True)
+        plan.start_plan(conn, pid)
+
+    def resume(failed=(), rerun=()):
+        with store.transaction(opened) as conn:
+            plan.start_plan(conn, pid, failed=failed, rerun=rerun)
+
+    where = plan_run.Where(root, opened.url, REPO, root)
+    return where, resume
+
+
+WID = plan_run.workflow_id("p6")
+WID2 = plan_run.workflow_id("p6", 2)
+WID3 = plan_run.workflow_id("p6", 3)
+
+
+def _advance(where):
+    return plan_run.advance(where, "p6", plan_run.policy())
+
+
+def test_advance_stops_with_workflow_failed_for_a_code_exception_instead_of_raising_the_recorded_one(runs, running):
+    """再現: リトライを使い切った `ERROR` の実行から起動しても、記録した例外を返し直さず、人へ戻す止まりで終わる。"""
+    where, _ = running
+    runs.errored(WID, kind=None)
+    runs.script[WID] = AttributeError(SECRET)
+    with pytest.raises(run_failed.RunStopped) as stopped:
+        _advance(where)
+    assert stopped.value.kind == "workflow_failed"
+    assert stopped.value.failure["workflow"] == WID and stopped.value.failure["step"] == "launch_lane"
+    assert runs.forked() == [] and ("start", WID2) not in runs.calls and ("result", WID) not in runs.calls
+
+
+@pytest.mark.parametrize("retried", [True, False], ids=["exhausted", "11.3.x-record"])
+def test_advance_forks_a_busy_failure_from_the_failed_step_without_any_start(runs, running, retried):
+    where, _ = running
+    runs.errored(WID, kind=BUSY, retried=retried, function_id=7, error_type="StoreBusy")
+    out = _advance(where)
+    assert runs.forked() == [("fork", WID, 7, WID2)] and out["outcome"] == "completed"
+    assert runs.status_of[WID] == "ERROR"  # 元の記録は書き換えない（I1）
+
+
+def test_advance_forks_a_code_exception_only_after_a_start_that_names_the_failed_run(runs, running):
+    where, resume = running
+    runs.errored(WID, kind=None, function_id=4)
+    resume(failed=["wf-of-another-run"])
+    with pytest.raises(run_failed.RunStopped):
+        _advance(where)
+    assert runs.forked() == []
+    resume(failed=[WID])
+    assert _advance(where)["outcome"] == "completed"
+    assert runs.forked() == [("fork", WID, 4, WID2)]
+
+
+def test_advance_does_not_fork_a_failure_that_happened_after_the_start(runs, running):
+    """時刻は比べない。`start` が失敗した実行の ID を載せていなければ、後に失敗した実行は流し直さない。"""
+    where, resume = running
+    resume(failed=[])
+    runs.errored(WID, kind=None)
+    with pytest.raises(run_failed.RunStopped):
+        _advance(where)
+    assert runs.forked() == []
+
+
+def test_advance_starts_the_next_run_from_the_beginning_when_no_step_was_recorded(runs, running):
+    where, _ = running
+    runs.errored(WID, kind=BUSY, retried=True, function_id=None, error_type="StoreBusy")
+    assert _advance(where)["outcome"] == "completed"
+    assert runs.forked() == [] and ("start", WID2) in runs.calls
+
+
+def test_advance_never_forks_when_the_next_run_exists_and_waits_for_it(runs, running):
+    """次の実行が既にあれば（別のプロセスが fork した後）、もう 1 本 fork せず、その実行の結果を待つ（I2）。"""
+    where, _ = running
+    runs.errored(WID, kind=BUSY, retried=True, function_id=7, error_type="StoreBusy")
+    runs.status_of[WID2] = "PENDING"
+    out = _advance(where)
+    assert runs.forked() == [] and ("result", WID2) in runs.calls and out["outcome"] == "completed"
+
+
+def test_advance_skips_every_errored_run_that_has_a_successor_and_forks_the_last_one(runs, running):
+    where, _ = running
+    runs.errored(WID, kind=BUSY, retried=True, function_id=2, error_type="StoreBusy")
+    runs.errored(WID2, kind=BUSY, retried=True, function_id=5, error_type="StoreBusy")
+    _advance(where)
+    assert runs.forked() == [("fork", WID2, 5, WID3)]
+
+
+def test_advance_returns_the_recorded_result_of_a_run_that_is_not_an_error(runs, running):
+    where, _ = running
+    runs.finished(WID, "stopped")
+    assert _advance(where)["outcome"] == "stopped"
+    assert runs.calls == [("result", WID)]
+
+
+def test_advance_returns_a_restartable_outcome_of_the_run_it_just_started(runs, running):
+    """今回始めた実行が区切りで終われば、そのまま返す（次の ID で始め直さない）。"""
+    where, _ = running
+    runs.script[WID] = plan_run.run_decide.OUTCOME_PAUSED
+    assert _advance(where)["outcome"] == plan_run.run_decide.OUTCOME_PAUSED
+    assert runs.calls == [("start", WID)]
+
+
+def test_advance_goes_on_to_the_next_id_after_a_restartable_outcome(runs, running):
+    where, _ = running
+    runs.finished(WID, plan_run.run_decide.OUTCOME_PAUSED)
+    assert _advance(where)["outcome"] == "completed" and ("start", WID2) in runs.calls
+
+
+def test_advance_stops_with_store_busy_when_this_run_used_up_its_retries(runs, running):
+    """今回の実行（fork したもの）がリトライを使い切れば、`store_busy`（75）。見守りプロセスが間隔を広げて起動し直す。"""
+    where, _ = running
+    runs.errored(WID, kind=BUSY, retried=True, function_id=7, error_type="StoreBusy")
+    runs.script[WID2] = store.StoreBusy("書き込みが待った " + SECRET)
+    runs.failures[WID2] = durable_retry.Failure(WID2, 7, "launch_lane", "StoreBusy", BUSY, True)
+    with pytest.raises(run_failed.RunStopped) as stopped:
+        _advance(where)
+    assert stopped.value.kind == BUSY and stopped.value.failure["workflow"] == WID2
+    assert runs.forked() == [("fork", WID, 7, WID2)]  # 今回の実行をもう 1 本 fork しない
+    out = plan_cli._stopped(stopped.value)
+    assert causes.exit_code(out["cause"]["kind"]) == 75
+    assert "FAKE" not in json.dumps(out, ensure_ascii=False)
+
+
+def test_advance_stops_with_store_busy_when_a_new_run_used_up_its_retries(runs, running):
+    where, _ = running
+    runs.script[WID] = store.StoreBusy("待った")
+    runs.failures[WID] = durable_retry.Failure(WID, 2, "observe", "StoreBusy", BUSY, True)
+    with pytest.raises(run_failed.RunStopped) as stopped:
+        _advance(where)
+    assert stopped.value.kind == BUSY and runs.calls == [("start", WID)]
+
+
+def test_advance_stops_with_workflow_failed_when_this_run_ended_on_a_code_exception(runs, running):
+    where, _ = running
+    runs.errored(WID, kind=BUSY, retried=True, function_id=7, error_type="StoreBusy")
+    runs.script[WID2] = AttributeError(SECRET)
+    runs.failures[WID2] = durable_retry.Failure(WID2, 9, "launch_lane", "AttributeError", None, False)
+    with pytest.raises(run_failed.RunStopped) as stopped:
+        _advance(where)
+    assert stopped.value.kind == "workflow_failed" and stopped.value.failure["workflow"] == WID2
+    assert causes.exit_code(plan_cli._stopped(stopped.value)["cause"]["kind"]) == 1
+    assert "FAKE" not in json.dumps(stopped.value.failure, ensure_ascii=False)
+
+
+def test_advance_stops_with_workflow_failed_when_this_run_ended_on_a_busy_release_step(runs, running):
+    """GitHub を変えるリリースのステップは、リトライを付けない。混雑で終わっても人へ戻す（外の操作の済んだかが分からない）。"""
+    where, _ = running
+    runs.script[WID] = store.StoreBusy("待った")
+    runs.failures[WID] = durable_retry.Failure(WID, 6, "assemble_release", "StoreBusy", BUSY, False)
+    with pytest.raises(run_failed.RunStopped) as stopped:
+        _advance(where)
+    assert stopped.value.kind == "workflow_failed" and stopped.value.failure["rerun"] is True
+
+
+def test_advance_reraises_an_exception_that_left_no_failed_run(runs, running):
+    """実行が `ERROR` になっていない例外（記録を読めないなど）は、これまでどおりそのまま上へ出す。"""
+    where, _ = running
+
+    class Unreachable(Exception):
+        pass
+
+    def start(fn, wid, spec):
+        raise Unreachable()
+
+    runs._start = start
+    plan_run.durable.start = start
+    with pytest.raises(Unreachable):
+        _advance(where)
+
+
+def test_advance_reports_the_unreceived_requests_of_a_deliver_failure(runs, running):
+    """`deliver` の失敗の判定に、計画の返送待ちを読む。返送待ちが無ければ `requests` は空で、`--rerun` は必要ない。"""
+    where, _ = running
+    runs.errored(WID, step="deliver", kind=None, function_id=5)
+    with pytest.raises(run_failed.RunStopped) as stopped:
+        _advance(where)
+    assert stopped.value.failure["requests"] == [] and stopped.value.failure["rerun"] is False
+
+
+def test_advance_keeps_a_deliver_failure_for_a_rerun_when_the_plan_cannot_be_read(runs, running, monkeypatch):
+    where, resume = running
+    runs.errored(WID, step="deliver", kind=None, function_id=5)
+    resume(failed=[WID])
+    real = plan_run.lane.read_view
+
+    def broken(conn, pid):
+        raise store.StoreBusy("待った")
+
+    monkeypatch.setattr(plan_run.lane, "read_view", broken)
+    with pytest.raises(run_failed.RunStopped) as stopped:
+        _advance(where)
+    assert stopped.value.failure["requests"] is None and stopped.value.failure["rerun"] is True and runs.forked() == []
+    monkeypatch.setattr(plan_run.lane, "read_view", real)
+
+
+def test_run_stopped_is_stoppable_and_the_result_carries_the_failure_and_passes_the_schema(runs, running, capsys, monkeypatch):
+    """`ndf lanes run` は、人へ戻す止まりを終了コード 1 の結果 JSON（`metrics.failure`）にして出す。"""
+    where, _ = running
+    runs.errored(WID, step="deliver", kind=None, function_id=5)
+    monkeypatch.setattr(plan_cli, "_where", lambda cwd: where)
+    code = plan_cli.main(["run", "p6", "--instructed"])
+    out = last_result(capsys.readouterr().out)
+    assert code == 1 and out["status"] == "stopped" and out["cause"]["kind"] == "workflow_failed"
+    assert out["metrics"]["failure"]["workflow"] == WID and out["metrics"]["failure"]["requests"] == []
+    # 結果のスキーマの `metrics` は閉じている。`failure` の項目が通る形で定義されていることを、定義から確かめる
+    declared = contracts.load_json(contracts.schema_path("io/lanes.result"))["properties"]["metrics"]["properties"]["failure"]
+    assert set(out["metrics"]["failure"]) <= set(declared["properties"]) and set(declared["required"]) <= set(out["metrics"]["failure"])
+    Draft202012Validator(declared).validate(out["metrics"]["failure"])
