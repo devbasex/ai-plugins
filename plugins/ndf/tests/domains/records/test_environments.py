@@ -286,6 +286,30 @@ def test_mask_private_hides_a_value_with_brackets_that_cannot_close() -> None:
     assert out == [f"接続先 {ed.MASKED} と `{ed.MASKED}` と {ed.MASKED}"]
 
 
+def test_mask_private_hides_a_value_that_starts_with_a_bracket_or_a_bang() -> None:
+    # 値の先頭の `<`・`!` も、`_closable` が替えた文字ごと一致の始まりにする
+    out = ed.mask_private(["`<qa-env` と !qa-env と <!--qa"], ["<qa-env", "!qa-env", "<!--qa"])
+    assert out == [f"`{ed.MASKED}` と {ed.MASKED} と {ed.MASKED}"]
+
+
+def test_mask_private_hides_a_value_split_by_underscore_emphasis_or_a_link() -> None:
+    text = "qa-_int_.example と [qa-in](https://x.test)ternal.example と dev[.example](https://dev.example.test).test"
+    out = ed.mask_private([text], ["qa-int.example", "qa-internal.example", "dev.example.test"])
+    assert out == [f"_{ed.MASKED}_ と [{ed.MASKED}](https://x.test) と [{ed.MASKED}](https://{ed.MASKED})"]
+
+
+def test_mask_private_hides_a_reference_that_shows_several_characters() -> None:
+    assert ed.mask_private(["&fjlig;ord と &FJLIG;ord と f&#106;ord"], ["fjord"]) == [f"{ed.MASKED} と {ed.MASKED} と {ed.MASKED}"]
+
+
+@pytest.mark.parametrize("value", ["~team", "*team", "`team", "_team", "[team", "!team", "~~team"])
+def test_mask_private_reads_a_run_of_the_marks_a_value_starts_with_once(value: str) -> None:
+    # 値の先頭と同じ記号の並びを、開始位置ごとに読み直さない（回数の確認で、時間は測らない）
+    text = value[0] * 20000 + " x"
+    assert ed.mask_private([text], [value]) == [text]
+    assert ed.mask_private([value[0] * 3 + value[1:]], [value]) == [value[0] * 2 + ed.MASKED]
+
+
 def test_mask_private_drops_an_attribute_of_a_kept_tag_whose_name_is_a_value() -> None:
     out = ed.mask_private(['dev<b dev.example.test title="dev.example.test" id=x>.example</b>.test'], ["dev.example.test"])
     assert out == [f'<b title="{ed.MASKED}" id=x>{ed.MASKED}</b>']

@@ -207,8 +207,9 @@ def masker(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]:
     """`values` の値を「［定義の値］」へ置き換える関数を作る。呼び出し元は定義 1 つにつき 1 回作り、使い回す。
 
     文を Markdown や HTML として解析せず、元の文字列の上で値を探す。値の 1 文字ずつに、表示や URL で同じ文字に
-    なる書き方（`\\` のエスケープ・数値と名前の文字参照・UTF-8 のパーセントエンコード）を許し、文字の間に
-    改行にならない書式（強調・取り消し線・コードの記号と、文字を飾る HTML のタグ）と、表示されない HTML の
+    なる書き方（`\\` のエスケープ・数値と名前の文字参照・UTF-8 のパーセントエンコード）を許し、複数の文字に展開される
+    名前の文字参照（`&fjlig;`）も展開した文字として読む。文字の間に改行にならない書式（強調・取り消し線・コードの記号、
+    インラインのリンクの `[`・`](…)` と、文字を飾る HTML のタグ）と、表示されない HTML の
     コメントが挟まってもよいとする。タグとコメントの形は markdown-it-py の `html_re` の式で読む。
     挟まった書式は伏せた後も残し、開く書式を「［定義の値］」の前、閉じる書式とコメントを後ろに置く。残すタグは
     名前と属性の名前を変えず、属性の値とコメントの中を同じ規則で伏せる。名前が伏せる値に当たる属性は属性ごと除く。
@@ -227,11 +228,57 @@ def masker(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]:
 
 def _pattern(found: Sequence[str]) -> re.Pattern[str]:
     """`found` の値のどれかに、表示が同じになる書き方ごと当たる式。"""
-    # 一致の始まりになれる文字（値の先頭の文字と、書き換えの始まりの `\`・`&`・`%`）で先に絞り、後読みを打つ位置を減らす
-    heads = "".join(sorted({c for v in found for c in (v[0], v[0].lower(), v[0].upper())} | set("\\&%")))
-    # 値の文字の間はグループで取る。値そのものの `~` などと、間に挟まった書式を式が区別する
-    body = "|".join(_spelled(v[0]) + "".join(_between(c) + _spelled(c) for c in v[1:]) for v in found)
+    # 一致の始まりになれる文字（値の先頭の文字をそのまま表す文字と、書き換えの始まりの `\`・`&`・`%`）で先に絞り、
+    # 後読みを打つ位置を減らす。先頭の文字は本体と同じ `_alike` で集め、`_closable` が替えた `<`・`!` も含める
+    heads = "".join(sorted({c for v in found for c in _alike(v[0])} | set("\\&%")))
+    body = "|".join(_value(v) for v in found)
     return re.compile(f"(?=[{re.escape(heads)}]){_LEFT}(?:{body}){_RIGHT}", re.IGNORECASE)
+
+
+def _value(v: str) -> str:
+    """値 `v` 1 つに当たる式。文字の間はグループで取り、値そのものの `~` などと、間に挟まった書式を式が区別する。
+
+    複数の文字に展開される名前の文字参照（`&fjlig;` は `fj`）は、展開した文字の並びの代わりとして参照全体に当てる。
+    """
+    lead = _lead(v)
+    parts: list[str] = []
+    i = 0
+    while i < len(v):
+        size, names = _expansion_at(v, i)
+        chars = _spelled(v[i]) + "".join(_gap(v, j, lead) + _spelled(v[j]) for j in range(i + 1, i + size))
+        if names:
+            chars = "(?:" + "|".join([chars, *(re.escape(f"&{n}") for n in names)]) + ")"
+        parts.append(_gap(v, i, lead) + chars)
+        i += size
+    return "".join(parts)
+
+
+def _lead(v: str) -> int:
+    """値の先頭に同じ書式記号（`*`・`~`・`` ` ``・`_`・`[`・`!`）が続く数。先頭が書式記号でなければ 0。"""
+    if v[0] not in _LEAD_MARKS:
+        return 0
+    return len(v) - len(v.lstrip(v[0]))
+
+
+def _gap(v: str, i: int, lead: int) -> str:
+    """値の `i` 番目の文字の前に挟まってよい書式の並び（先頭の文字の前には無い）。
+
+    先頭に続く同じ書式記号の直後の並びからは、その記号も外す。外さないと、記号の並びの中の開始位置ごとに、
+    並びの終わりまで読み直す（時間が並びの長さの 2 乗に比例する）。外しても、並びの中の最後の同じ記号から
+    読み始めれば同じ所で一致するので、伏せる値は減らない。
+    """
+    if i == 0:
+        return ""
+    return _between(frozenset({v[i], v[i - 1]} if i == lead else {v[i]}))
+
+
+def _expansion_at(v: str, i: int) -> tuple[int, tuple[str, ...]]:
+    """`v[i:]` の先頭に当たる、複数の文字に展開される名前の文字参照の、展開した文字の数と名前。無ければ `(1, ())`。"""
+    for size in _MULTI_SIZES:
+        names = _MULTI.get(v[i : i + size].lower())
+        if names:
+            return size, names
+    return 1, ()
 
 
 class _Masker:
@@ -261,7 +308,8 @@ class _Masker:
     def kept(self, mark: str) -> str:
         # コメントは中を伏せる。タグは名前と属性の名前を残し、属性の値だけを伏せる。名前が伏せる値に当たる属性は、
         # 名前を書き換えるとタグが壊れるので、属性ごと除く。タグの名前が当たれば、タグごと除く
-        if mark.startswith("<!"):
+        if mark.startswith(("<!", "](")):
+            # コメントの中とリンク先は、同じ規則で伏せる
             return self.one(mark)
         if mark.startswith("<"):
             name = _TAG_NAME.match(mark)
@@ -291,7 +339,7 @@ def _joined(pieces: Sequence[str]) -> str:
     """
     out: list[str] = []
     for piece in (p for p in pieces if p):
-        if out and out[-1][-1] == piece[0] and piece[0] in "*~`":
+        if out and out[-1][-1] == piece[0] and piece[0] in "*~`_":
             out.append(" ")
         out.append(piece)
     return "".join(out)
@@ -351,23 +399,36 @@ class _Marks:
     def opening(self, mark: re.Match[str]) -> bool:
         """開く側なら真（「［定義の値］」の前に置く）。閉じる側・どちらとも決まらないもの・コメントは偽（後ろに置く）。
 
-        タグは `</` で始まらなければ開く側。バッククォートは実際の対で決める。`*`・`~` は markdown-it-py の
-        `scanDelims`（CommonMark の左右の条件。Unicode の句読点と空白も見る）で、開けて閉じられないときだけ開く側とする。
+        タグは `</` で始まらなければ開く側。リンクは `[`・`![` が開く側で `](…)` が閉じる側。バッククォートは実際の対で
+        決める。`*`・`~`・`_` は markdown-it-py の `scanDelims`（CommonMark の左右の条件。Unicode の句読点と空白も見る）で、
+        開けて閉じられないときだけ開く側とする。単語の中で強調を分けられないのは `_` だけ（markdown-it-py の `emphasis` と同じ）。
         """
         text = mark.group()
         if text.startswith("<"):
             return not text.startswith(("</", "<!"))
+        if text.startswith(("[", "![", "]")):
+            return not text.startswith("]")
         if text.startswith("`"):
             return self.code_runs.get(mark.start()) is True
-        found = self.state.scanDelims(mark.start(), True)
+        found = self.state.scanDelims(mark.start(), not text.startswith("_"))
         return found.can_open and not found.can_close
 
 
-# 名前の文字参照（`&lowbar;` など）を、表す 1 文字から引く表。HTML の名前の一覧（標準ライブラリ）から作る
+# 名前の文字参照（`&lowbar;` など）を、表す 1 文字から引く表と、複数の文字（小文字にそろえる）から引く表。
+# HTML の名前の一覧（標準ライブラリ）から作る
 _NAMES: dict[str, list[str]] = {}
+_MULTI: dict[str, tuple[str, ...]] = {}
 for _name, _char in html.entities.html5.items():
     if _name.endswith(";") and len(_char) == 1:
         _NAMES.setdefault(_char, []).append(_name)
+    elif _name.endswith(";"):
+        _MULTI[_char.lower()] = (*_MULTI.get(_char.lower(), ()), _name)
+_MULTI_SIZES = sorted({len(k) for k in _MULTI}, reverse=True)
+
+
+def _alike(char: str) -> tuple[str, ...]:
+    """`char` をそのまま表す 1 文字（大文字と小文字、`_closable` が書式の候補から外した `<`・`!` の代わりの文字）。"""
+    return tuple(dict.fromkeys(c for c in (char, char.lower(), char.upper(), _HIDDEN.get(char, "")) if len(c) == 1))
 
 
 @functools.cache
@@ -376,10 +437,7 @@ def _spelled(char: str) -> str:
 
     結果は 1 文字ごとに使い回す（文字の種類の数で上限が決まり、値そのものは持たない）。
     """
-    forms = [re.escape(char)]
-    if char in _HIDDEN:
-        # `_closable` が書式の候補から外した `<`・`!` も、値の文字としては同じに読む
-        forms.append(re.escape(_HIDDEN[char]))
+    forms = [re.escape(c) for c in _alike(char)]
     if char in string.punctuation:
         forms.append(re.escape("\\" + char))
     for case in {c for c in (char, char.lower(), char.upper()) if len(c) == 1}:
@@ -397,7 +455,12 @@ def _spelled(char: str) -> str:
 _TAGS = "a|abbr|b|cite|code|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strike|strong|sub|sup|tt|u|var"
 # 記号は 1 文字ずつ、タグとコメントは markdown-it-py の `html_re` の式で読み、同じ文字列を 2 通りに分けて読まない
 _TAG = rf"(?=</?(?:{_TAGS})\b)(?:{html_re.open_tag}|{html_re.close_tag})"
-_MARK = re.compile(rf"\*+|~+|`+|{html_re.comment}|{_TAG}", re.IGNORECASE)
+# インラインのリンクと画像の開き（`[`・`![`）と、閉じからリンク先まで（`](https://…)`。リンク先は空白と括弧の前まで）
+_LINK_OPEN = r"!?\["
+_LINK_CLOSE = r"\]\([^()\s]*+\)"
+_MARK = re.compile(rf"\*+|~+|`+|_+|{_LINK_OPEN}|{_LINK_CLOSE}|{html_re.comment}|{_TAG}", re.IGNORECASE)
+# 書式の記号のうち、値の先頭に続くと `_gap` が直後の並びから外すもの
+_LEAD_MARKS = "*~`_[!"
 # `_closable` が書式の候補から外した文字の代わりの文字（制御文字で、報告の文にはまず現れない）
 _HIDDEN_LT, _HIDDEN_BANG = "\0", "\1"
 _HIDDEN = {"<": _HIDDEN_LT, "!": _HIDDEN_BANG}
@@ -407,16 +470,22 @@ _ATTRIBUTE = re.compile(rf"(\s+)({html_re.attr_name})(?:(\s*=\s*)({html_re.attr_
 
 
 @functools.cache
-def _between(char: str) -> str:
-    """値の文字 `char` の前に挟まってよい書式の並びを、グループ 1 つで取る式。
+def _between(excluded: frozenset[str]) -> str:
+    """値の文字の前に挟まってよい書式の並びを、グループ 1 つで取る式。`excluded` の文字で始まる書式は並びから外す。
 
     並びは後戻りせずに読み切る（`*+`）。値と書式の境目を何通りも試すと、値に `~` などがあるとき、同じ記号の並びを
-    開始位置ごとに読み直して時間が並びの長さの 2 乗に比例する。読み切っても値の文字を書式として読まないように、`char` と
-    同じ記号（`*`・`~`・`` ` ``）と、`char` が `<` ならタグとコメントを、この並びから外す。値の `~` は、記号の並びの
-    最初の `~` で読み、残りは次の文字の前の並びが書式として取る。
+    開始位置ごとに読み直して時間が並びの長さの 2 乗に比例する。読み切っても値の文字を書式として読まないように、
+    呼び出し元は次の値の文字を `excluded` に入れる。`*`・`~`・`` ` ``・`_` はその記号を、`[` はリンクの開きを、
+    `!` は画像の開きの `!` を、`]` はリンクの閉じを、`<` はタグとコメントを外す。値の `~` は、記号の並びの最初の `~` で
+    読み、残りは次の文字の前の並びが書式として取る。
     """
-    items = [f"[{re.escape(''.join(m for m in '*~`' if m != char))}]"]
-    if char != "<":
+    chars = "".join(m for m in "*~`_" if m not in excluded)
+    items = [f"[{re.escape(chars)}]"] if chars else []
+    if "[" not in excluded:
+        items.append(r"\[" if "!" in excluded else _LINK_OPEN)
+    if "]" not in excluded:
+        items.append(_LINK_CLOSE)
+    if "<" not in excluded:
         items += [html_re.comment, _TAG]
     return rf"((?:{'|'.join(items)})*+)"
 
