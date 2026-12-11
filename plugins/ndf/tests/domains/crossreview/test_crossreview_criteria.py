@@ -595,7 +595,6 @@ def _readme_run(tmp_path: Path, reader, mvv_branch: str = "main", base_commit: s
         readme_decl=None,
         readme_offer=None,
         readme_handed=None,
-        readme_source=None,
     )
 
 
@@ -735,7 +734,7 @@ def test_the_trigger_fetches_only_after_the_source_is_checked(tmp_path, monkeypa
     monkeypatch.setattr(reviewed_pr, "readme_source_checked", source_checked)
     monkeypatch.setattr(git_remote, "ensure_blob", ensure)
     run = _readme_run(tmp_path, _Reader("main"))
-    assert fixer._trigger_read(run, SNAP) is True and run.readme_declared is None
+    assert fixer._trigger_read(run, SNAP, []) is True and run.readme_declared is None
     assert checked == [("upstream", "o/r")] and seen == [SNAP] and len(run.warnings) == 1
 
 
@@ -757,6 +756,28 @@ def test_the_source_checked_before_fetching_the_trigger_is_not_queried_again(tmp
     run.g = _Blobs(json.dumps({"copy_dup": RAW}).encode())
     assert fixer._readme_commit(run) == SNAP and run.readme_decl == DECL
     assert checked == ["o/r"] and order == ["refs/heads/main"]
+
+
+def test_a_later_round_checks_the_source_again_before_fetching(tmp_path, monkeypatch) -> None:
+    # 取得元と通信の確かめは、そのラウンドの中でだけ使い回す。次のラウンドで取得し直すときは、その時点の設定で確かめ直す（PR 5622 の r3-1）
+    checked, fetched = [], [git.GitError("届かない"), SNAP]
+    monkeypatch.setattr(reviewed_pr, "readme_source_checked", lambda g, remote, repo: checked.append(repo) or (True, ""))
+
+    def ensure(g, remote, commit, path, *, may_fetch=None):
+        return "present" if may_fetch is None or may_fetch() else git_remote.UNVERIFIED
+
+    def fetch(g, remote, ref, *, probe=False):
+        got = fetched.pop(0)
+        if isinstance(got, Exception):
+            raise got
+        return got
+
+    monkeypatch.setattr(git_remote, "ensure_blob", ensure)
+    monkeypatch.setattr(reviewed_pr.git_remote, "fetch_ref", fetch)
+    run = _readme_run(tmp_path, _Reader("main", "main"))
+    run.g = _Blobs(json.dumps({"copy_dup": RAW}).encode())
+    assert fixer._readme_commit(run) is None and checked == ["o/r"]
+    assert fixer._readme_commit(run) == SNAP and checked == ["o/r", "o/r"]
 
 
 def test_an_unfetched_trigger_is_read_again_next_round(tmp_path, monkeypatch) -> None:

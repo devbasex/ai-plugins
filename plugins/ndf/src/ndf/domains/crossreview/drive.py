@@ -202,10 +202,9 @@ class _Run:
     readme_branch: Optional[str] = None
     readme_commit: Optional[str] = None
     readme_decl: Optional[criteria_decide.CopyDupDecl] = None
-    # 今の起動で修正担当に渡す README の手順・最後の会話が受け取った手順（r1-1）・同じ起動で照会し直さない取得元と通信の確かめ（r2-3）
+    # 今の起動で修正担当に渡す README の手順と、最後に起動した会話が受け取った手順（会話を続けるかの判断。PR 5622 の r1-1）
     readme_offer: Optional[tuple[str, criteria_decide.CopyDupDecl]] = None
     readme_handed: Optional[tuple[str, criteria_decide.CopyDupDecl]] = None
-    readme_source: Optional[tuple[bool, str]] = None
     # 今の席・この実行で座っている埋めた席・この実行の資料のディレクトリ（#3955）
     seats: list[str] = field(default_factory=list)
     filled: list[Filled] = field(default_factory=list)

@@ -88,7 +88,6 @@ class FixRun(Protocol):
     readme_decl: Optional[criteria_decide.CopyDupDecl]
     readme_offer: Optional[tuple[str, criteria_decide.CopyDupDecl]]
     readme_handed: Optional[tuple[str, criteria_decide.CopyDupDecl]]
-    readme_source: Optional[tuple[bool, str]]
 
     def round_stem(self, round_no: int, suffix: str) -> Path: ...
 
@@ -191,7 +190,9 @@ def _readme_commit(run: FixRun) -> Optional[str]:
     きっかけ（MVV のスナップショットのコミットの設定）を最初に読み、ラウンドごとに PR の今のマージ先を読む。きっかけに設定があるか、
     マージ先がスナップショットを読んだブランチと違えば、取得元と通信を確かめて取得したマージ先の先頭の設定と README で決める。
     同じマージ先の結果は使い回し、付け替えられたら捨てる。一時的な失敗は結果を残さず、次のラウンドでやり直す。"""
-    if run.snapshot is None or not _trigger_read(run, run.snapshot.commit):
+    # 取得元と通信の確かめは、このラウンドの中でだけ使い回す（次のラウンドの取得は、その時点の設定で確かめ直す。PR 5622 の r3-1）
+    seen: list[tuple[bool, str]] = []
+    if run.snapshot is None or not _trigger_read(run, run.snapshot.commit, seen):
         return None
     branch = _current_base(run)
     if branch is None:
@@ -203,19 +204,19 @@ def _readme_commit(run: FixRun) -> Optional[str]:
     if run.readme_branch == branch:
         return run.readme_commit
     run.readme_branch = branch
-    commit, why, retry = reviewed_pr.readme_source_ok(run.g, run.remote, str(run.target_repo), branch, checked=run.readme_source)
+    commit, why, retry = reviewed_pr.readme_source_ok(run.g, run.remote, str(run.target_repo), branch, checked=seen[-1] if seen else None)
     if commit is None:
         return _unadopted(run, why, retry)
     return _adopted(run, commit)
 
 
-def _trigger_read(run: FixRun, snapshot: str) -> bool:
+def _trigger_read(run: FixRun, snapshot: str, seen: list[tuple[bool, str]]) -> bool:
     """きっかけ（スナップショットのコミットの設定）を読んだか。最初の 1 回だけ読み、読めない理由は注意に残す。本文を取得できなければ
-    偽を返し、次のラウンドで読み直す。"""
+    偽を返し、次のラウンドで読み直す。取得の前に確かめた取得元と通信は `seen` に置く（同じラウンドのマージ先の取得で使う）。"""
     if run.readme_checked:
         return True
     # スナップショットのコミットは取得元を確かめていないので、本文の取得が必要になった時点で取得元と通信を確かめる（r1-2）
-    decl, why, retry = _commit_decl(run.g, run.remote, snapshot, may_fetch=lambda: _source_checked(run))
+    decl, why, retry = _commit_decl(run.g, run.remote, snapshot, may_fetch=lambda: _source_checked(run, seen))
     if why:
         run.warnings.append(f"{_NO_README}: {why}")
     if retry:
@@ -224,15 +225,14 @@ def _trigger_read(run: FixRun, snapshot: str) -> bool:
     return True
 
 
-def _source_checked(run: FixRun) -> bool:
+def _source_checked(run: FixRun, seen: list[tuple[bool, str]]) -> bool:
     """リモートの取得元が PR のベースリポジトリで、通信の検証が有効か（取得の前の確かめ）。偽の理由は `ensure_blob` の
-    `UNVERIFIED` の注意で残すので、ここでは残さない。結果は `run.readme_source` に置き、同じ起動のマージ先の取得
-    （`readme_source_ok`）で照会し直さない（PR 5622 の r2-3）。"""
+    `UNVERIFIED` の注意で残すので、ここでは残さない。結果は同じラウンドの `seen` にだけ置き、そのラウンドのマージ先の取得
+    （`readme_source_ok`）で照会し直さない（PR 5622 の r2-3）。`run` には残さない（r3-1）。"""
     if not run.target_repo:
         return False
-    if run.readme_source is None:
-        run.readme_source = reviewed_pr.readme_source_checked(run.g, run.remote, str(run.target_repo))
-    return run.readme_source[0]
+    seen.append(reviewed_pr.readme_source_checked(run.g, run.remote, str(run.target_repo)))
+    return seen[-1][0]
 
 
 def _current_base(run: FixRun) -> Optional[str]:
