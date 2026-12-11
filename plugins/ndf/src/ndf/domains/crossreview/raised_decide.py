@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.core.converge import oscillation
-from ndf.domains.crossreview import criteria_decide, leftover_decide, store
+from ndf.domains.crossreview import criteria_decide, store
 from ndf.domains.crossreview.report_decide import UNPINNED
 
 # 指摘に一度でも示された保護の種類の欄（`criteria_decide.protect_kinds`。足した値は外さない。#4363）
@@ -19,14 +19,9 @@ CHECK = criteria_decide.CHECK
 UNLOWERED = "unlowered"
 
 
-def nonblank_text(value: object) -> Optional[str]:
-    """空でない文字列ならそのまま、ほかは None（理由・セクションの無い指摘）。"""
-    return value if isinstance(value, str) and value.strip() else None
-
-
 def body_key(text: object) -> Optional[str]:
     """指摘の本文から、前後の空白を除いてキーを作る。文字列でないか空白だけなら None。"""
-    body = nonblank_text(text)
+    body = criteria_decide.nonblank_text(text)
     return None if body is None else oscillation.finding_key(body.strip())
 
 
@@ -36,9 +31,9 @@ def located(item: Mapping[str, Any]) -> dict[str, Any]:
     severity = criteria_decide.severity_of(item.get("severity"))
     if severity is not None:
         out["severity"] = severity
-    path = nonblank_text(item.get("path"))
+    path = criteria_decide.nonblank_text(item.get("path"))
     if path is not None:
-        out["path"] = leftover_decide.plain_path(path)
+        out["path"] = criteria_decide.plain_path(path)
         line = item.get("line")
         if type(line) is int and line > 0:
             out["line"] = line
@@ -53,7 +48,7 @@ def raised_of(item: dict[str, Any]) -> dict[str, Any]:
     out = place_of(item)
     effective = criteria_decide.effective_severity(raised, item.get("impact"))
     out |= {"severity": effective, criteria_decide.RAISED_SEVERITY: raised}
-    impact = nonblank_text(item.get("impact"))
+    impact = criteria_decide.nonblank_text(item.get("impact"))
     if impact is not None:
         out["impact"] = impact.strip()
     kinds = criteria_decide.protect_of(item.get(PROTECT))
@@ -97,7 +92,7 @@ def other_content(row: Mapping[str, Any], item: Mapping[str, Any], *, line: bool
     new = raised_of(dict(item))
     if not criteria_decide.blocking(new["severity"]):
         return False
-    told = {**new, "text": str(item["text"]).strip(), "section": nonblank_text(item.get("section"))}
+    told = {**new, "text": str(item["text"]).strip(), "section": criteria_decide.nonblank_text(item.get("section"))}
     return any(told.get(k) != row.get(k) for k in ("text", "impact", "path", "section", *(("line",) if line else ())))
 
 
@@ -108,7 +103,7 @@ def askable(row: dict[str, Any], reports: Sequence[Mapping[str, Any]], back: boo
     1 文で下げないため）。保護の種類を挙げた報告があるか、行と内容の違う重い報告がある指摘も、1 つの否定でほかの報告まで
     下げないように渡さない。#4363"""
     if back:
-        told = next((t for i in reports if (t := nonblank_text(i.get("impact")))), None)
+        told = next((t for i in reports if (t := criteria_decide.nonblank_text(i.get("impact")))), None)
         if told is None:
             return False
         row["impact"] = told.strip()
