@@ -460,7 +460,7 @@ settings/cli → settings/prepare・settings/apply
 | `_settings_answer` | `domains/hooks/guards/launch_answer.py` | 新設 | `(ctx, svc, request: Mapping[str, Any], labels: list[str]) -> Verdict` | リクエストの行のロックの中で、同じ計画と質問の回答が無ければ、選んだ項目の ID と `after_sha` と断った無視の行の指紋を追記する |
 | `chosen_labels` | `adapters/launch_records.py` | 新設 | `(question: Mapping[str, Any], raw: Any) -> list[str] \| None` | 回答の値を選択肢のラベルの並びにする。選択肢に無い値を含めば `None` |
 | `lock_at_path` | `adapters/launch_records.py` | 新設 | `(lock_path: Path, timeout: float) -> FileLock` | 渡されたパスそのものをロックのファイルにする（`.lock` を足さない）。`file_lock` は `lock_at_path(Path(str(path) + ".lock"), timeout)` を返すだけにし、今の呼び手の動きを変えない |
-| `answer_session` | `adapters/launch_records.py` | 新設 | `(env: Mapping[str, str]) -> str \| None` | 回答を記録できる会話の ID（`CLAUDE_CODE_SESSION_ID`）。`unattended` の会話か ID が無ければ `None` |
+| `answer_session` | `adapters/launch_records.py` | 新設 | `(env: Mapping[str, str]) -> str \| None` | 回答を記録できる会話の ID（`CLAUDE_CODE_SESSION_ID`）。`unattended` の会話か ID が無ければ `None`。作業場所の GitHub のリモートの有無は見ない（設計書の「人の回答の受け取り方」） |
 | `_answer_session` | `domains/settings/launch_config_cli.py` | 変更 | 変えない | `answer_session(os.environ)` を呼ぶだけにする |
 
 - `_settings_answer`
@@ -589,19 +589,26 @@ settings/cli → settings/prepare・settings/apply
 
 | 順 | 条件 | すること |
 | --- | --- | --- |
-| 1 | 常に（最初に） | `ndf settings prepare --protection-only` で個人設定の保護を確かめる。`metrics.protection` が `ok` か `not_repository` でなければ、理由と直し方を示して止まり、呼び出し元の手順へ戻らない |
+| 1 | 常に（最初に） | `ndf settings prepare --root <今の作業ディレクトリ> --protection-only` で個人設定の保護を確かめる。`metrics.protection` が `ok` か `not_repository` でなければ、理由と直し方を示して止まり、呼び出し元の手順へ戻らない |
 | 2 | 常に | `ndf worktree create <ブランチ> --no-ignore-line` で作り、`ndf worktree deps` の後に移る。`worktree.json` の有無で分けない。起点は `create` の既定（ブランチ戦略の設定のスプリントの起点）で、今の HEAD は使わない。ブランチ戦略が未設定なら `create` が理由を出して止まり、既定ブランチへは落ちない。スプリントの中で課題の worktree を作るときは、`--from <作業の全体のブランチ>` を残したうえで `--no-ignore-line` も必ず付ける。作業の全体のブランチを作るときは、課題管理ツールごとの事情（`issue-trackers.md` の「10 作業の全体のブランチ」）の「作る」の行のコマンドを打つ。この設計で、その行の 2 つのコマンドに `--no-ignore-line` を付ける（GitHub Issues は `ndf worktree create sprint/<名前> --no-ignore-line`、Redmine は `ndf worktree create --ticket <番号> --summary <要約> --no-ignore-line`）。Redmine の `--ticket` と `--summary` は、`create` が設定の `branch_prefix` からブランチ名を組み立てるのに使うので省かない |
 | 3 | 2 の後、メインディレクトリに未コミットの変更が残っている | 同じ Skill の手順 3（メインディレクトリに残った変更を移す）で、移すファイルを示して人の承認を受けてから移す。呼び出し元へ戻る前に、承認の結果（承認されたパスの一覧）と、移送の結果（パスごとの `git apply` の成否と、未追跡のファイルの複製で衝突したパス）を別々に確かめる。承認したパスのうち 1 つでも移せなかったら、失敗したパスを示して止まり、PR のコミットなど呼び出し元の手順へ戻らない |
 
-1 で保護を確かめるのは、この節が単独で起動した `pr` からも参照されるためである。個人設定の保護を確かめる手順 0 は `development-workflow` にしか無い。そのため、`pr` だけを頼んだ利用者のメインディレクトリに無視されていない `.ndf/document.local.json` があると、手順 3 の移送の候補に入り、`pr` の `git add -A` でコミットされる。保護が `ok` なら、個人設定は無視されているので、`git status --short` にも `git add -A` にも現れない。`--protection-only` は `prepare` の `probe_protection` だけを行い、計画も質問も作らず、測定も GitHub の呼び出しもしない（git の起動は保護の確かめ 1 回分の 2 回）。終了コードは `ok`・`not_repository` で 0、それ以外で 3 である。
+1 で保護を確かめるのは、この節が単独で起動した `pr` からも参照されるためである。個人設定の保護を確かめる手順 0 は `development-workflow` にしか無い。そのため、`pr` だけを頼んだ利用者のメインディレクトリに無視されていない `.ndf/document.local.json` があると、手順 3 の移送の候補に入り、`pr` の `git add -A` でコミットされる。保護が `ok` なら、個人設定は無視されているので、`git status --short` にも `git add -A` にも現れない。`--protection-only` は `prepare` の `probe_protection` だけを行い、計画も質問も作らず、測定も GitHub の呼び出しもしない。git の起動の数は、保護の確かめ 1 回分と同じで、`probe_protection` の内訳に従う。`--root` がメインディレクトリなら 2 回、リンクされた worktree なら 4 回である。終了コードは `ok`・`not_repository` で 0、それ以外で 3 である。
 
 2 で `worktree.json` の有無を分けないのは、設計書の「処理の流れ」の後の箇条のとおり、開発工程が設定の有無によらず worktree を使うためである。単位の実行（実装計画を分けた単位ごとに、`progress/units_invoke.py` の `_created` が作る worktree）も、同じく設定の有無によらず `create --no-ignore-line` で作る。3 で承認と移送を別々に確かめるのは、手順 3 が未追跡のファイルの複製で衝突を避けて上書きしないためである。移送先にパスが見えても、承認した中身が届いているとは限らない。確かめずに戻ると、元の変更を含まない PR が作られる。
 
-この設計では、Skill `pr` の手順書に、この節を参照するベースブランチからの経路のほかに、手順 2（コミット）の `git add -A` の前に `ndf settings prepare --protection-only` を打つ手順を足す。結果が `ok` か `not_repository` でなければ、コミットせずに止まる。worktree の中で `pr` を頼まれたときは、この節を通らないためである。
+この設計では、Skill `pr` の手順書に、この節を参照するベースブランチからの経路のほかに、手順 2（コミット）の `git add -A` の前に `ndf settings prepare --root <dir> --protection-only` を打つ手順を足す。`<dir>` には、`git add -A` を実行する作業ディレクトリ（多くはリンクされた worktree）を渡す。そのコマンドが返す `metrics.protection` が `ok` か `not_repository` でなければ、コミットせずに止まる。worktree の中で `pr` を頼まれたときは、この節を通らないためである。
 
-この節の条件とコマンドは、ここの表と直後の 3 段落だけに書く。下の「手順書」の表は、対象のファイルとこの節への参照だけを持つ。
+この設計で足すこの手順は、`pr` のコミットのたびに、NDF の CLI の起動を 1 回と、git の起動を `--root` に応じた回数だけ増やす。リンクされた worktree でコミットするときは、git が 4 回増える。ベースブランチから作業場所を用意してコミットする経路では、この節の手順 1（メインディレクトリから打つので git 2 回）と合わせて、NDF の CLI が 2 回、git が 6 回増える。
 
-行を足さないで作った worktree に個人設定が無視されずに置かれても、手順 0 と `apply` の保護の確かめ（順 1a）が止める。`.ndf/.gitignore` にその行が無いことは、次の手順 0 が「前に追加を断った行」の 1 行の案内として利用者へ示す。
+この節の条件とコマンドは、ここの表と直後の 4 段落だけに書く。下の「手順書」の表は、対象のファイルとこの節への参照だけを持つ。
+
+行を足さないで作った worktree に個人設定が無視されずに置かれても、手順 0 と `apply` の保護の確かめ（順 1a）が止める。次の手順 0 で無視の行が無いときの扱いは、断った記録があるかで分かれる。無視の行が欠けていることだけを根拠に、断ったとは判定しない。
+
+| 状態 | 次の手順 0 の扱い |
+| --- | --- |
+| 回答の記録に、無視の行を明示して断った記録があり、足す行の中身と個人設定のファイルの置き場の指紋が、どちらも記録と同じ | 行を質問に入れず、「前に追加を断った行」の 1 行の案内（行が無いこと、問い直す方法）だけを示す（設計書の「断った無視の行は、同じ状態のあいだ問い直さない」） |
+| 断った記録が無い（初めて導入したときを含む）、または足す行の中身か置き場が記録と変わった | 設計書の決定 9 のとおり、足す行を承認の質問に入れて問う |
 
 単体テストの観点:
 
