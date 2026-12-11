@@ -243,9 +243,66 @@ def test_remove_record_ignores_a_file_it_cannot_delete(main: Path, monkeypatch: 
     def denied(*args: object, **kwargs: object) -> None:
         raise PermissionError("denied")
 
-    monkeypatch.setattr(record.worker_paths, "remove_file", denied)
+    monkeypatch.setattr(record.os, "rename", denied)
     record.remove_record(main, "o/r", BRANCH)
     assert target.exists()
+
+
+def _replace_with_copy(target: Path, text: bytes) -> None:
+    """同じ利用者が、同じ名前へ別のファイル（新しい inode）を置き換える。"""
+    fresh = target.parent / "fresh"
+    fresh.write_bytes(text)
+    fresh.chmod(0o600)
+    fresh.replace(target)
+
+
+def test_remove_record_puts_back_a_file_swapped_in_after_the_check(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = _stored(main)
+    copy = target.read_bytes()
+    real_rename = record.os.rename
+
+    def swapped_then_renamed(src: str, dst: str, **kwargs: int) -> None:
+        _replace_with_copy(target, copy)  # 確かめた後、取り出す直前に差し替える（中身は記録と同じ）
+        real_rename(src, dst, **kwargs)
+
+    monkeypatch.setattr(record.os, "rename", swapped_then_renamed)
+    record.remove_record(main, "o/r", BRANCH)
+    assert target.read_bytes() == copy
+    assert sorted(p.name for p in target.parent.iterdir()) == [".lock", target.name]
+
+
+def _left(target: Path, inode: tuple[int, int]) -> Path:
+    return target.parent / f".{target.name}.{inode[0]}-{inode[1]}.{'0' * 32}.removing"
+
+
+def _inode_of(path: Path) -> tuple[int, int]:
+    st = path.lstat()
+    return (st.st_dev, st.st_ino)
+
+
+def test_remove_record_finishes_a_removal_stopped_after_taking_the_record(main: Path) -> None:
+    target = _stored(main)
+    left = _left(target, _inode_of(target))
+    target.rename(left)
+    record.remove_record(main, "o/r", BRANCH)
+    assert sorted(p.name for p in target.parent.iterdir()) == [".lock"]
+
+
+def test_remove_record_leaves_a_taken_file_whose_inode_was_not_checked(main: Path) -> None:
+    target = _stored(main)
+    left = _left(target, (0, 0))  # 名前の inode と違う（取り出す直前に差し替えられたファイル）
+    target.rename(left)
+    record.remove_record(main, "o/r", BRANCH)
+    assert left.exists() and not target.exists()
+
+
+def test_remove_record_drops_only_the_extra_name_left_while_putting_back(main: Path) -> None:
+    target = _stored(main)
+    target.write_text("利用者のファイル", encoding="utf-8")
+    left = _left(target, (0, 0))
+    left.hardlink_to(target)  # 戻す途中（link の後、unlink の前）で止まった
+    record.remove_record(main, "o/r", BRANCH)
+    assert target.read_text(encoding="utf-8") == "利用者のファイル" and not left.exists()
 
 
 def test_remove_record_keeps_a_file_swapped_in_while_reading(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:

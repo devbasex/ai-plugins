@@ -140,11 +140,19 @@ plugins/ndf/
 | `put_outside` | `ci_base_record.py` | 新設 | `(path: Path, branch: str, field: OutsideField, create: bool = True) -> bool` | 外の欄を書いて真を返す。確かめの欄は読んだまま書き戻す。`create` が偽なら、記録が無いときは書かず偽を返す |
 | `put_failure` | `ci_base_record.py` | 新設 | `(path: Path, branch: str, field: FailField, create: bool = True) -> bool` | SHA の組を得る前に失敗したことを、失敗の欄に書いて真を返す。`create` が偽なら、記録が無いときは書かず偽を返す。確かめの欄と外の欄は読んだまま書き戻す（照合していない組を確かめの欄に書かないため） |
 | `is_older` | `ci_base_record.py` | 新設 | `(g: Git, held: Pair, new: Pair) -> bool` | `new` が `held` より古いかを `git merge-base --is-ancestor` で判定する |
-| `remove_record` | `ci_base_record.py` | 新設 | `(cwd: Path, repo: str, branch: str) -> None` | 対象ブランチの記録だと確かめたファイルだけを、名前を変えずに消す。無ければ何もしない。消し方は `units_wait._remove_records` と同じで、書く側と同じロック（`_file_lock`）の中で次の順に行う。(1) 保存先を `worker_paths.open_workdir` でリンクをたどらずに開き、`worker_paths.check_unshared` で、保存先とその祖先の名前をほかの利用者が差し替えられないことを確かめる。確かめられなければ何もしない。(2) 記録を `worker_paths.read_bytes(owned=True)` で、リンクをたどらずに開いた記述子から確かめて読む。記録とみなすのは、リンク数が 1 の通常のファイルで、呼んだ利用者が持ち、グループ・ほかの利用者・拡張 ACL のどれも書き込みを許さず、中身の `branch` が引数と同じものだけである。読む前と後で名前の inode が変わっていれば消さない。(3) `worker_paths.remove_file` で名前を消す。名前を一時の名前へ移す方式は採らない。移した後に中断すると、移した先のファイルが NDF の記録かを次の呼び出しで確かめる手段が無く、利用者のファイルを動かすか残すかを決められないためである。確かめてから消すまでの間に名前を差し替えられるのは、(1) で確かめたとおり呼んだ利用者と root だけである。同じフォルダのほかの名前や、ほかの場所に利用者が保存したコピーには触れない |
+| `remove_record` | `ci_base_record.py` | 新設 | `(cwd: Path, repo: str, branch: str) -> None` | 対象ブランチの記録だと確かめたファイル（inode）だけを消す。無ければ何もしない。POSIX には「名前が確かめた inode を指すときだけ消す」操作が無い。そのため、確かめた inode を名前に含めた取り出し用の名前へ移し、移したファイルが確かめた inode のときだけ消す。書く側と同じロック（`_file_lock`）の中で、次の順に行う。(1) 保存先を `worker_paths.open_workdir` でリンクをたどらずに開き、`worker_paths.check_unshared` で、保存先とその祖先の名前をほかの利用者が差し替えられないことを確かめる。確かめられなければ何もしない。(2) 前の呼び出しが中断して残した取り出し用の名前を片付ける（下の表）。(3) 記録を `worker_paths.read_bytes(owned=True)` で確かめて読む。記録とみなすのは、リンク数が 1 の通常のファイルで、呼んだ利用者が持ち、グループ・ほかの利用者・拡張 ACL のどれも書き込みを許さず、中身の `branch` が引数と同じものだけである。読む前と後で inode が変われば記録とみなさない。確かめられなければ名前も変えない。(4) `.<記録の名前>.<st_dev>-<st_ino>.<32 桁の乱数>.removing` へ `os.rename` で移す（名前に今あるファイルを 1 回で取り出す）。移したファイルが (3) の inode なら消す。違えば、確かめた後に同じ利用者が名前を差し替えたので、元の名前へ `os.link` で上書きせずに戻してから取り出し用の名前を外す。元の名前が埋まっていれば戻さず、消さずに取り出し用の名前のまま残す。同じフォルダのほかの名前や、ほかの場所に利用者が保存したコピーには触れない |
 | `outside_files` | `ci_base_record.py` | 新設 | `(path: Path) -> tuple[str, ...]` | 外の欄の「触る範囲の外のファイル」を返す（欄が無ければ空） |
 | `row_fields` | `ci_base_record.py` | 新設 | `(rec: Record) -> dict[str, Any]` | `units wait` の行へ足す `base_check`・`outside` を作る（記録が空なら空の辞書）。失敗の欄が確かめの欄より新しければ、`base_check` に失敗の時刻と理由も載せる |
 | `_update` | `ci_base_record.py` | 新設 | `(path: Path, change: Callable[[Record], Optional[Record]], create: bool) -> bool` | `_file_lock(path)` でロックを取る。`create` が偽で記録が無ければ、書かず偽を返す（クリーンアップが消した記録を、消す前に記録を読んだ一巡が作り直さないため）。ロックの中で読んだ記録を `change` に渡し、返った記録を一時ファイルから置き換えて書き、書いたら真を返す。`change` が None を返せば書かず偽を返す。ロックを待ち切れないときと書き込みの失敗は例外（`filelock.Timeout`・`OSError`）のまま上げる |
 | `_file_lock` | `ci_base_record.py` | 新設 | `(path: Path) -> FileLock` | 同じフォルダの `.lock` に、`limits.seconds("base-check.record-lock")` を上限とする `FileLock` を返す。テストはこの関数を差し替える |
+
+中断で残った取り出し用の名前は、次の `remove_record` が、名前に含めた inode を根拠に次のように扱う。どれにも当たらないものは、移しも消しもしない（NDF が確かめたファイルだと示せないため）。
+
+| 残った名前の状態 | 原因 | 扱い |
+| --- | --- | --- |
+| 元の名前と同じ inode を指す | 戻す途中（`os.link` の後、外す前）で止まった | 取り出し用の名前だけを外す。中身は元の名前に残る |
+| 名前に含めた inode を指し、今も対象ブランチの記録 | 移した直後、消す前に止まった | 消す（削除を終える） |
+| 上のどちらでもない | 確かめた後に差し替えられたファイルを移した直後に止まった、など | 触れない |
 
 - 名前: パスと読み取りの関数を `base_record_path`・`read_base_record` とするのは、ほかのモジュールの `record_path`（`domains/records/mvv.py`）・`read_record`（`contracts/internal.py`）と同じ名前の関数を検査の規則 `copy-dup` が重複として落とすためである。後続のタスク（`outside_reader` など）もこの名前で呼ぶ。
 - 型: `Pair(base: str, unit: str)`、`CheckField(at: float, pair: Pair, result: str, files: tuple[str, ...], reason: str)`、`OutsideField(unit: str, files: tuple[str, ...], reason: str)`、`FailField(at: float, reason: str)`、`Record(branch: str, check: Optional[CheckField], outside: Optional[OutsideField], failure: Optional[FailField])`。すべて `NamedTuple`。
@@ -211,7 +219,7 @@ plugins/ndf/
 | `base_record_path`・`writable_path`・`record_branches` | `writable_path` はフォルダと `.gitignore` を作り、`base_record_path` と同じパスを返す。`record_branches` は接頭辞が合うブランチだけを返す | `base_record_path` と `record_branches` を呼んでも、保存先のフォルダは作られない | — |
 | `put_check`・`put_outside`・`put_failure` | 欄ごとに書き、ほかの欄が残る。外の欄を書いた後に確かめの欄を書いても外の欄が残る。失敗の欄を書いても確かめの欄の組と結果は変わらない | 遅く終わった古い組（マージ先が祖先・ユニットが祖先）は書かない。同じマージ先で新しいユニットの SHA は書く | `_file_lock` を差し替えて `filelock.Timeout` を即座に上げると、書かずに例外を上げ、既存のファイルの中身が変わらない（本物のロック待ちはしない）。壊れた JSON は空の記録として上書きされる |
 | `is_older` | 一時のリポジトリの祖先・子孫・無関係の 3 組 | 同じ SHA の組は古くない | 手元に無い SHA で `GitError` を古くないと扱う |
-| `remove_record` | 書いた記録が消える。同じフォルダのほかの名前と、ほかの場所に利用者が保存したコピーは残る | 無い記録は何もしない。中身が別のブランチか記録でないファイル、ほかの利用者が書き込めるファイル、読んでいる間に同じ名前へ差し替えたファイルは消さない | 消せないファイル・リンクの保存先・ほかの利用者が書き込めるフォルダ・ロックを待ち切れないときに、例外にせず何も消さない。テストは保存先の起点を一時ディレクトリへ差し替え、Git を起動しない |
+| `remove_record` | 書いた記録が消える。同じフォルダのほかの名前と、ほかの場所に利用者が保存したコピーは残る | 無い記録は何もしない。中身が別のブランチか記録でないファイル、ほかの利用者が書き込めるファイル、読んでいる間に差し替えたファイルは名前も変えない。確かめた後、取り出す直前に差し替えたファイルは元の名前へ戻す。中断で残った取り出し用の名前は、上の表の 3 つの状態ごとに扱う | 消せないファイル・リンクの保存先・ほかの利用者が書き込めるフォルダ・ロックを待ち切れないときに、例外にせず何も消さない。テストは保存先の起点を一時ディレクトリへ差し替え、Git を起動しない |
 | `put_check`・`put_outside`・`put_failure` の `create` | `create` を省けば、記録が無くても作る | `create=False` は、`remove_record` が消した後の記録を作り直さず偽を返す。記録があれば更新する | — |
 | `_delete_branch` | ブランチを消したら、PR のリポジトリ名で記録も消す | ブランチが既に無くても、残った記録を消す。リポジトリ名が空なら記録を見ない | — |
 | `row_fields` | 確かめの欄と外の欄があれば `base_check`・`outside` を返す | 空の記録は空の辞書。失敗の欄が確かめの欄より新しいときだけ失敗の理由を載せる | — |
