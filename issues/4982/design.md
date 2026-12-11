@@ -158,8 +158,9 @@ stateDiagram-v2
 | `plan/run_recover.py`（新設） | 受領の直後に落ちたレーンを回数を限って起動し直す耐久ステップと、事象 `resume_retried` | 9 |
 | `plan/run.py`・`plan/run_decide.py`・`plan/run_snapshot.py`・`plan/run_acts.py` | 止める手を、今の「終わったレーンのラッパーを止める手」と同じ形（回数・打ち切り・知らせ）で並べる。記録が有効なレーンを回復の対象から外し、待機を出る手を続きの起動に固定する | 3・4・7 |
 | `plan/run_leave.py`・`plan/deliver.py` | 起動し直しの入力の先頭に `/goal` の行を付ける。閉じたリクエストの渡し方は下の「起動し直しの入力に載せるリクエスト」に従う | 4・5 |
-| `plan/__init__.py`（`record_release`。`ndf lanes release`） | リリースの結果を記録する同じトランザクションで、まとめた各リクエストのスプリントの行へ、そのリクエストのキーを持つ回答を書く | 6 |
-| `plan/cli.py`（`ndf lanes answered`） | 結果を記録したリリースのリクエストには何も書かず、`--answer` が記録済みの結果と同じかだけを確かめる | 6 |
+| `plan/__init__.py`（`record_release`。`ndf lanes release`）・`plan/release_settle.py` | 手で打つ結果の記録を、耐久ワークフローの結果の記録（`release_settle._record`）と同じ処理に寄せる。リクエストは閉じず、受領の後に閉じる | 6 |
+| `plan/cli.py`（`ndf lanes answered`） | リリースのリクエストを持つスプリントへの回答を断る | 6 |
+| `lane/waits.py`・`plan/run_decide.py` | 旧いバージョンが結果を持って閉じ、閉じた後にその行の記録が無いリクエストを、解けた承認の待ちとして待機を出る手に渡す | 6 |
 | `lane/liveness.py`・`plan/status_view.py` | 判定 `parked`（停滞でない）と、`ndf lanes status` の表示を足す | 7 |
 | `plugins/ndf/src/ndf/domains/relay/observe.py` | `ndf relay ls --activity` の行に、会話のキャッシュを使い回せるか（`reusable`）を足す。会話の末尾は `turn_done` を求めるために読んだものを使い回す | 2 |
 | `plugins/ndf/src/ndf/domains/relay/hub.py`・`cli.py`（`ndf relay stop` と置き換えの起動） | 止める要求と置き換えの要求に、止めてよいラッパーのプロセス ID（`--pid`）と静かなことの確認（`--idle`）を受け、止める直前に照合する | 3・4 |
@@ -229,8 +230,8 @@ flowchart TD
 | `ndf relay stop <名前>` と置き換えの起動（`ndf relay spawn --replace`） | 名前のラッパーを止める（置き換えは止めてから起動する） | `--pid <ラッパーのプロセス ID>` と `--idle` を足す。指定があれば、リレーハブが止める直前にラッパーの状態の `pid` と conductor の活動を確かめ、違えば止めずに理由 `replaced` か `busy` で返す。指定が無ければこれまでどおり |
 | `ndf lanes status` のレーンの行 | `standby`・`liveness` | `parked`（`stopping`・`stopped`。記録が有効な待機レーンだけ）を足す。`stopped` のレーンの `liveness.kind` は `parked` で、停滞でない |
 | `ndf lanes status` の `metrics.machine` | `lanes`・`standby`・`total`・`cap` | `stopped`（止めた待機レーンの数）を足す。`total` はそれを除く。`standby` は含んだまま |
-| `ndf lanes release` | まとめたリクエストを結果を持って閉じる | 同じトランザクションで、まとめた各リクエストの中身のスプリントの行へ、結果の語（`released` か `rejected`）とそのリクエストのキーを持つ回答を書く。引数は変えない |
-| `ndf lanes answered <スプリントの ID> --answer <語>` | 回答の語だけを行へ載せる | そのスプリントの最新のリリースのリクエストが結果を持って閉じていれば、何も書かない。`--answer` がその結果と同じなら成功、違えば断る。結果を持って閉じたリリースのリクエストが無いスプリントでは、これまでどおり書く。引数は変えない |
+| `ndf lanes release` | まとめたリクエストを結果を持って閉じる | 閉じない。耐久ワークフローの結果の記録と同じく、各リクエストへ結果（`release_recorded`）を書き、スプリントの行へそのリクエストのキーを持つ回答を今の形で書く。リクエストは、レーンが受領した後に今の仕組みで閉じる。引数は変えない |
+| `ndf lanes answered <スプリントの ID> --answer <語>` | 回答の語だけを行へ載せる | そのスプリントのレーンにリリースのリクエストが 1 件でもあれば、開いていても閉じていても、何も書かずに断り、`ndf lanes release` を案内する。リリースのリクエストが無いスプリントでは、これまでどおり書く。引数は変えない |
 | 知らせ `halt_failed` | 終わったレーンのラッパーを止められない | 待機レーンのラッパーを止められないときも同じ知らせを使い、理由の文をどちらにも読める形にする |
 | リレーハブ（ラッパーの起動の要求を受けて上限を判定するプロセス）への起動の要求と `ndf lanes seats` | `held`（実行中の行を持つレーンの名前）・`standby`（待機レーンの名前） | 変えない。止めた待機レーンは `standby` に載るので、ハブの本数に入らない |
 
@@ -285,7 +286,7 @@ sequenceDiagram
 | 開いていて、回答も結果も無い | 解けていない |
 | 開いていて、回答か結果がある | 解けた（これまでと同じ） |
 | 回答を持って閉じた（回答の後にオーガナイザーが閉じた） | 解けた。計画に残る回答の記録（`request_answered`）を正本に、開いていて回答がある場合と同じに扱う |
-| 結果を持って閉じた（`ndf lanes release`） | 結果を記録した時点で解けた（決定 6） |
+| 結果を持って閉じた（旧いバージョンの `ndf lanes release`） | 解けた（決定 6）。この設計の後の `ndf lanes release` は閉じないので、旧いバージョンで記録した計画でだけ起きる |
 | 回答も結果も無く閉じた（取り下げ・出し直し） | 解けた。conductor を起こして質問し直させる。未回答の別の待ちがあれば起動しない |
 
 フェーズの待ちは、これまでと同じ判定（待つ先が空）で解けたと読む。
@@ -298,7 +299,7 @@ sequenceDiagram
 | --- | --- | --- |
 | 開いていて回答がある | 回答の行（今の `leave_line`）と、受領のキー | 回答を適用し、受領を書く |
 | 回答を持って閉じた | 開いていて回答がある場合と同じ行。回答は計画に残る回答の記録から作る | 回答を適用し、受領を書く |
-| 結果を持って閉じた | 今の `leave_line` がリリースの結果に載せる項目と同じもの（結果の語 `released` か `rejected`・バージョン・リリース記録の PR）。正本は閉じた事象の結果（`Request.release`）で、`deliver._what` がそのまま組む | 結果を回答として適用し、受領を書く |
+| 結果を持つ（開いている・閉じた） | 今の `leave_line` がリリースの結果に載せる項目と同じもの（結果の語 `released` か `rejected`・バージョン・リリース記録の PR）。正本は閉じた事象の結果（`Request.release`）で、`deliver._what` がそのまま組む | 結果を回答として適用し、受領を書く |
 | 回答も結果も無く閉じた | 回答の欄には載せず、「取り下げられた質問」の欄にキーだけを載せる | 回答を適用しない。受領を書き、必要なら質問を出し直す |
 
 ## 決定の記録
@@ -360,25 +361,26 @@ sequenceDiagram
 
 - 質問: 起動し直しに失敗したとき、承認のリクエストが閉じていたら、レーンを何と数えるか
 - 選んだ案: 記録が有効な間は、記録が持つ待ちを、リクエストが閉じていても待機の待ちに数える。解けたかは「止めた待ちが解けたと読む条件」の表で決める
-- 理由: これまでの判定は開いたリクエストだけを読むので、閉じると待機でなくなる。claude がいないのに稼働中に数えられ続け、起動の許可も通らずに起こされる（受け入れ条件 5。#4088 の 1 点目）。`ndf lanes release` はリクエストをその場で閉じるので、実際に通る経路である
+- 理由: これまでの判定は開いたリクエストだけを読むので、閉じると待機でなくなる。claude がいないのに稼働中に数えられ続け、起動の許可も通らずに起こされる（受け入れ条件 5。#4088 の 1 点目）。リクエストは取り下げ・出し直し（回答も結果も無く閉じる）と、旧いバージョンの `ndf lanes release`（結果を持って閉じる）で閉じるので、実際に通る経路である
 - 採らなかった案: 閉じたリクエストを開き直す（閉じた理由がオーガナイザーの回答なので、同じ質問が 2 回出る）
 - 代償: `standby_of` が、開いたリクエストのほかに止めた記録も読む
 - 根拠: Value 3「版上げ・再起動・セッションの入れ替えをまたいでも、進行中の作業と人の回答は失われず、止まった所から続く」（MVV バージョン 12）
 
-### 決定 6: 手で記録したリリースの回答で 2 回起動せず、打ち忘れても止まらないように、回答の対象のキーを結果の記録の時点で決める
+### 決定 6: 手で記録したリリースの結果で 2 回起動せず、打ち忘れても止まらないように、手の記録を耐久ワークフローの記録と同じ形にそろえる
 
-- 質問: `ndf lanes release`（リリースの結果の記録）と、その後の `ndf lanes answered`（回答の記録）のどちらでレーンを起こし、回答をどのリクエストに結び付けるか
+- 質問: 手で打つ `ndf lanes release`（リリースの結果の記録）の後、レーンを何で起こし、回答をどのリクエストに結び付けるか
+- 前提: これまで、リリースの結果の記録には 2 つの経路があった。耐久ワークフローの記録（`release_settle._record`）は、リクエストを閉じずに結果（`release_recorded`）を書き、行へキー付きの回答を書いていた。リクエストは、レーンが受領した後に閉じていた。手で打つ `ndf lanes release` だけが、リクエストをその場で閉じ、続く `ndf lanes answered` でキーの無い回答を書いていた
 - 選んだ案: 次の 3 点にする
-  - `ndf lanes release` は、結果を記録する同じトランザクションで、まとめた各リクエストのスプリントの行へ、そのリクエストのキーと結果の語を持つ回答を書く。回答の対象のキーはこの時点で決まり、後から変わらない。止めたレーンは、この時点で待ちが解けたと読んで起こす。起動の入力には閉じた事象の結果を載せる（「起動し直しの入力に載せるリクエスト」）
-  - `ndf lanes answered` は、そのスプリントの最新のリリースのリクエストが結果を持って閉じていれば、何も書かない。`--answer` がその結果と同じなら成功を返し、違えば断る。打ち直しても、後のリリースの結果が記録された後に打っても、回答は書かれない
-  - 受領で外れたキーの回答は、受領より後に行へ載っても起動のきっかけにしない
-- 理由: リリースの結果は人の承認で既に確定しており、`ndf lanes answered` の打ち忘れや中断でレーンを止めておく理由が無い。回答を書くのを結果の記録の 1 か所にすれば、回答の対象のキーを後から引き直すことが無いので、打ち直しで別のリクエストに回答が結び付かない。キーの無い回答は、起動し直した conductor の受領（キーを指定する）では外れず、受領の後に同じ回答でもう一度起動される（受け入れ条件 2・9）
+  - `ndf lanes release` を、耐久ワークフローの記録と同じ処理に寄せる。リクエストは閉じず、結果とキー付きの回答を書く。リクエストは開いたまま結果を持つので、#5151 の待機の判定がそのまま「解けた」と読み、待機を出る手が `leave_line` で結果（`Request.release`）を入力に載せ、受領でキーを外す。止めたレーンも止めていないレーンも、同じ経路で起きる
+  - `ndf lanes answered` は、リリースのリクエストを 1 件でも持つスプリントへの回答を、何も書かずに断る。判定は、そのスプリントにリリースのリクエストがあるかだけで決まり、後のリリースの記録で結果が変わらない。前の回答を打ち直しても、次のリリースのリクエストが開いている間に打っても、回答は書かれない。手順書の「まとめたリリース」の手順 4（`ndf lanes answered`）は、実装の PR で外す
+  - 旧いバージョンで記録した計画: 結果を持って閉じたリリースのリクエストのうち、閉じた後にその行の記録（回答・受領・フェーズに入る・次の待ち）が 1 件も無いものは、未受領の結果として、解けた承認の待ちと同じに待機を出る手へ渡す。閉じた後に行の記録があれば、旧いバージョンの経路で受け取ったので渡さない
+- 理由: リリースの結果は、承認ゲートで人が承認した後に記録される。記録の後に `ndf lanes answered` の打ち忘れや中断でレーンを止めておく理由は無い。手の記録と耐久ワークフローの記録を 1 つの処理にすれば、結果を入力へ渡す経路と、受領で 2 回起動しない仕組みを、#5151 のものだけで済ませられる。回答の対象のキーは結果の記録の時点で決まるので、後から引き直すことが無い
+- 採らなかった案: `ndf lanes release` がリクエストを閉じたまま、行へキー付きの回答を書く（止めていないレーンでは、閉じたリクエストが待機の判定から消え、結果を `leave_line` で渡す経路が無い）
+- 採らなかった案: `ndf lanes answered` が最新の結果と `--answer` を照合する（同じ打ち直しの結果が、後のリリースの記録で変わる）
 - 採らなかった案: `ndf lanes answered` が、結果を持って閉じた最新のリクエストのキーを引いて載せる（後のリリースの結果が記録された後に前の回答を打ち直すと、後のリクエストに結び付く）
-- 採らなかった案: `ndf lanes answered` が載るまで起こさない（打ち忘れると、利用者が打つまでレーンが止まる）
-- 採らなかった案: `ndf lanes answered` に `--request` を足して手順書で渡させる（渡し忘れると 2 回起動する。引けるものは仕組みが引く）
 - 採らなかった案: キーの無い回答も、キーを指定した受領で外す（#5151 が防いだ「予約の外の回答を受け取ったことにする」が戻る）
-- 代償: 止めていない待機レーンも、`ndf lanes release` の時点の回答で待機を出る。待機の判定と予約の形は変えず、回答を書く時点と書き手だけが変わる。手順書の `ndf lanes answered` の手順は確かめだけになり、実装の PR で手順書を直す
-- 根拠: Value 1「ワークフロー上の課題（再起動・告知・確認）で、利用者に操作を求めない」・Value 3「同じ操作を打ち直しても、結果は 1 回打ったときと変わらない」・Value 11「同じ規則・定数・処理は 1 か所にまとまり」（MVV バージョン 12）
+- 代償: 手で打つ `ndf lanes release` の後、リクエストはレーンが受領するまで開いたまま残る（耐久ワークフローの記録と同じ）。旧いバージョンで閉じたリクエストを読む規則が 1 つ増える。手順書と確定仕様の「まとめたリリース」を、実装の PR で書き直す
+- 根拠: Value 1「ワークフロー上の課題（再起動・告知・確認）で、利用者に操作を求めない」・Value 3「同じ操作を打ち直しても、結果は 1 回打ったときと変わらない」「版上げ・再起動・セッションの入れ替えをまたいでも、進行中の作業と人の回答は失われず、止まった所から続く」・Value 11「同じ規則・定数・処理は 1 か所にまとまり」（MVV バージョン 12）
 
 ### 決定 7: 止めたレーンがすぐ起こされないように、回復・再開の指示・停滞の判定から外す
 
@@ -492,7 +494,7 @@ sequenceDiagram
 | I2 | 止めたレーンは、一覧で動いていないと読めたときだけ残りうる数から引かれる | 記録だけで引く |
 | I4 | 止めたレーンに、回復の `/goal` の入れ直しも再開の指示の起動も作らない。中止は打つ | 消えたレーンの回復に含める |
 | I5 | 残りうる数が上限いっぱいのとき、止めたレーンの起動し直しは `machine-total` で待つ。止めていない待機レーンは今のとおり通る | 残りうる数の判定を行の開始だけにする |
-| 決定 6 | `ndf lanes release` だけで、そのリクエストのキーを持つ回答が行に載り、止めたレーンが 1 回起きる。その後の `ndf lanes answered` を受領の前に打っても後に打っても、2 回打っても、後のリリースの結果が記録された後に打っても、回答は書かれず 2 回目の起動が出ない。`--answer` が記録済みの結果と違えば断る | `ndf lanes answered` でキーを引き直す・`ndf lanes answered` まで起こさない・食い違う回答を書く |
+| 決定 6 | `ndf lanes release` だけで、リクエストが開いたまま結果を持ち、止めたレーンも止めていないレーンも、結果（バージョン・リリース記録の PR を含む）を入力に載せた起動で 1 回起きる。受領の後にリクエストが閉じる。`ndf lanes answered` は、受領の前後・打ち直し・次のリリースのリクエストが開いている間のどれでも、何も書かずに断る。旧いバージョンで結果を持って閉じ、閉じた後に行の記録が無いリクエストは渡され、行の記録があるリクエストは渡されない | `ndf lanes release` でリクエストを閉じる・`ndf lanes answered` でキーの無い回答を書く・最新の結果と照合する・受領済みの旧い結果を渡す |
 | 決定 9 | 受領の直後に落ちたレーンは、受領済みの回答を載せ直した入力で決まった回数まで自動で起こされ、尽きると稼働中に数えられて停滞になる。回復で起動した conductor が `row_resumed` を書いてまた落ちても、耐久ワークフローを起動し直しても、回数は `resume_retried` から通算され戻らない。行の記録を書いてから落ちたレーンは、自動で起こさず停滞になる | 回数の上限なしに起こす・回復の受領で回数を戻す・受領済みの回答を載せない・一律に人の指示を待つ |
 
 詳細設計: [design-detail.md](design-detail.md)（新設する関数が 2 つ以上あり、シグネチャを変える関数もあるので別ファイルにする）
@@ -501,7 +503,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #4982 | 実装する | — | `plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/waits.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/run_park.py`（新設）、`plugins/ndf/src/ndf/progress/plan/run_room.py`（新設）、`plugins/ndf/src/ndf/progress/plan/run_recover.py`（新設）、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/run_snapshot.py`、`plugins/ndf/src/ndf/progress/plan/run_acts.py`、`plugins/ndf/src/ndf/progress/plan/run_leave.py`、`plugins/ndf/src/ndf/progress/plan/deliver.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/domains/relay/observe.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/contracts/workflow/progress.json`、`docs/specifications/ndf-parallel-machine-plan-limit.md`、`docs/specifications/ndf-parallel-plan-phases-and-idle-list.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-parallel.md`、`plugins/ndf/tests/progress/test_plan_run_park.py`（新設）、`plugins/ndf/tests/progress/test_plan_run_room.py`（新設）、`plugins/ndf/tests/progress/test_plan_run_recover.py`（新設）、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_lane_fold_dispatch.py`、`plugins/ndf/tests/progress/test_plan_run_relaunch.py`、`plugins/ndf/tests/progress/test_plan_held_status.py`、`plugins/ndf/tests/progress/test_plan_deliver.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py` |
+| #4982 | 実装する | — | `plugins/ndf/src/ndf/progress/lane/types.py`、`plugins/ndf/src/ndf/progress/lane/fold.py`、`plugins/ndf/src/ndf/progress/lane/waits.py`、`plugins/ndf/src/ndf/progress/lane/machine.py`、`plugins/ndf/src/ndf/progress/lane/liveness.py`、`plugins/ndf/src/ndf/progress/plan/run_park.py`（新設）、`plugins/ndf/src/ndf/progress/plan/run_room.py`（新設）、`plugins/ndf/src/ndf/progress/plan/run_recover.py`（新設）、`plugins/ndf/src/ndf/progress/plan/__init__.py`、`plugins/ndf/src/ndf/progress/plan/release_settle.py`、`plugins/ndf/src/ndf/progress/plan/run.py`、`plugins/ndf/src/ndf/progress/plan/run_decide.py`、`plugins/ndf/src/ndf/progress/plan/run_snapshot.py`、`plugins/ndf/src/ndf/progress/plan/run_acts.py`、`plugins/ndf/src/ndf/progress/plan/run_leave.py`、`plugins/ndf/src/ndf/progress/plan/deliver.py`、`plugins/ndf/src/ndf/progress/plan/status_view.py`、`plugins/ndf/src/ndf/progress/plan/idle.py`、`plugins/ndf/src/ndf/progress/plan/cli.py`、`plugins/ndf/src/ndf/domains/relay/observe.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/contracts/workflow/progress.json`、`docs/specifications/ndf-parallel-machine-plan-limit.md`、`docs/specifications/ndf-parallel-plan-phases-and-idle-list.md`、`plugins/ndf/skills/development-workflow/references/parallel.md`、`plugins/ndf/skills/development-workflow/references/parallel-checks.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-parallel.md`、`plugins/ndf/tests/progress/test_plan_run_park.py`（新設）、`plugins/ndf/tests/progress/test_plan_run_room.py`（新設）、`plugins/ndf/tests/progress/test_plan_run_recover.py`（新設）、`plugins/ndf/tests/progress/test_lane_machine.py`、`plugins/ndf/tests/progress/test_lane_fold_dispatch.py`、`plugins/ndf/tests/progress/test_plan_run_relaunch.py`、`plugins/ndf/tests/progress/test_plan_held_status.py`、`plugins/ndf/tests/progress/test_plan_deliver.py`、`plugins/ndf/tests/progress/test_plan_release_settle.py`、`plugins/ndf/tests/domains/relay/test_relay_cli.py` |
 
 ## 未確認のまま残ること
 
