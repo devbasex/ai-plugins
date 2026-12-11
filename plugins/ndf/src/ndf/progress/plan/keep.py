@@ -38,7 +38,7 @@ from ndf.core import durable, durable_locks
 from ndf.progress import lane, store
 from ndf.progress import plan as table
 from ndf.progress.lane import launch
-from ndf.progress.plan import keep_decide
+from ndf.progress.plan import keep_decide, resumed
 from ndf.progress.plan import run as plan_run
 from ndf.progress.plan import run_failed
 from ndf.values import URL_USERINFO, is_int
@@ -470,7 +470,7 @@ def _started_first(events: Sequence[Any], check: StartCheck) -> bool:
     if check.workflow is not None:
         got = table.resumed_for(events, check.workflow)
         return got.rerun if check.rerun else got.failed
-    return check.since is not None and any(e.draft.kind == "plan_resumed" and e.seq > check.since for e in events)
+    return check.since is not None and any(e.draft.kind == resumed.KIND and e.seq > check.since for e in events)
 
 
 def _open_run_down(where: plan_run.Where, plan: str, body: dict[str, Any], reason: str, check: Optional[StartCheck] = None) -> str | int:

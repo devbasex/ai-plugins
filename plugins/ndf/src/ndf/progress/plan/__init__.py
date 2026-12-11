@@ -50,7 +50,7 @@ from ndf.progress.plan.files import (
     read_plan_file as read_plan_file,
 )
 from ndf.progress.plan import keep_decide
-from ndf.progress.plan.resumed import Resumed as Resumed, check_rerun, resumed_for as resumed_for
+from ndf.progress.plan.resumed import KIND as RESUMED_KIND, Resumed as Resumed, check_rerun, resumed_for as resumed_for
 from ndf.progress.plan.after_refs import gone_works, resolve_after as resolve_after, works_by_lane
 from ndf.progress.plan.merge_sync import MergeSource, sync_merge_files
 from ndf.progress.plan.release_answer import ReleaseAnswer as ReleaseAnswer
@@ -367,7 +367,7 @@ def start_plan(
         raise model.Refused(f"計画 {view.name} は{model.label(view.state)}で、始められない", current_id=pid)
     check_rerun(failed, rerun)
     drafts = [] if view.state == lane.RUNNING else [model.EventDraft("plan_started", "organizer")]
-    drafts.append(model.EventDraft("plan_resumed", "organizer", payload={"failed": list(failed), "rerun": list(rerun)}))
+    drafts.append(model.EventDraft(RESUMED_KIND, "organizer", payload={"failed": list(failed), "rerun": list(rerun)}))
     _append(conn, pid, drafts)
     for r in view.open_requests():
         if gave_up_down(r):
