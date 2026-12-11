@@ -307,8 +307,10 @@ sequenceDiagram
 ### メジャーバージョンの違いで止まる
 
 起動先のバージョン（`Target.version`。更新の結果の `to` ではない）のメジャー（最初の `.` の前）がラッパーのメジャーと違えば、
-ラッパーは設定ディレクトリへ何も書かずに、端末へ 1 行（`wrapper.py` の `MAJOR_CHANGED_LINE`）を出して停止理由 `precondition`（終了コード 3）で終わる。
-1 行は、元の作業ディレクトリ・`CLAUDE_CONFIG_DIR`・権限と設定の引数を保って `ndf relay run` で起動し直すよう案内し、続け方の手順を指す。
+ラッパーは設定ディレクトリへ何も書かずに、端末へ 1 行（`wrapper_again.py` の `MAJOR_CHANGED_LINE`）を出して停止理由 `precondition`（終了コード 3）で終わる。
+1 行の後半は、ラッパーの種類と止まった時点で出し分ける。端末のラッパーには、起動したときのコマンドをシェルの履歴から呼び出し、引数は変えずに、
+先頭に `NDF_RELAY_AGAIN=<値>` を付けて打つよう案内する（元の権限と設定の引数・最初の入力を保つ）。名前つきのラッパーには、計画のレーンは計画の再開の手順、
+計画の外は元の起動を頼んだ人に続け方を確かめるよう案内する。出し分けと値の形と理由は [ndf-relay-major-upgrade-rerun.md](ndf-relay-major-upgrade-rerun.md) が正である。
 起動し直すと、ランチャーの `ndf` が導入済みのプラグインから起動先のバージョンを選び、新しいバージョンのラッパーが起動する。
 引き継ぐ引数と外す引数を含む続け方の正本は `plugins/ndf/skills/development-workflow/references/relay.md` の「プラグインの更新とラッパーのバージョン」である。
 
@@ -471,5 +473,6 @@ sequenceDiagram
 - 課題: [#3812](https://github.com/devbasex/ai-plugins/issues/3812)（#3813・#3816 を統合）、[#3909](https://github.com/devbasex/ai-plugins/issues/3909)（ラッパーの外で上がった導入を読む）
 - 耐久ワークフロー自身の入れ替えとレーンの最初の入力: [#3918](https://github.com/devbasex/ai-plugins/issues/3918)
 - 確定仕様と用語集の 10 系の記述の直し: [#3847](https://github.com/devbasex/ai-plugins/issues/3847)
+- 大きな版上げで止まったラッパーの再実行: [ndf-relay-major-upgrade-rerun.md](ndf-relay-major-upgrade-rerun.md)（[#5250](https://github.com/devbasex/ai-plugins/issues/5250)）
 - [ndf-relay-segment-restart.md](ndf-relay-segment-restart.md)・[ndf-relay-install-and-restart.md](ndf-relay-install-and-restart.md)・[ndf-relay-multi-session-supervisor.md](ndf-relay-multi-session-supervisor.md)
 - [Claude Code のプラグインの読み込み](https://code.claude.com/docs/en/plugins/loading.md)・[マーケットプレイスの運用](https://code.claude.com/docs/en/plugins/host-marketplace.md)
