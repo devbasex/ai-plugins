@@ -586,6 +586,7 @@ git の欄は、保護の確かめで増える起動の数である（メイン�
 - 採らなかった案: `*.local.json` の 1 行にする（利用者が追跡したい同名の形のファイルまで外れる）
 - 採らなかった案: 利用者の全体の無視の設定に足す（clone した他の人に効かず、利用者の機械の設定を書き換える）
 - 代償: 個人設定を置いたまま行を断った利用者は、手順 0 で止まる。断った行は 1 行の案内でしか思い出されない。手順 0 の後に、`.ndf/.gitignore` の差分がメインディレクトリに残ることがある
+- 要求への影響: この設計では、要求仕様の受け入れ条件 7・8 を「手順 0 で無視の行を承認した後」の条件に変える（要求仕様書に変更の事実を残した）。行を承認なしで足すと C7 に当たるためである。断った利用者のリポジトリでは行が足されない
 - 根拠: Value 3 / Value 7（MVV バージョン 12）
 - 根拠の要旨: 同じ手順は毎回同じ結果になる（Value 3）、秘密・利用者のデータ・戻せない操作に関わる指摘は効率に寄与しなくても直される（Value 7）。共通原則 C7（`.ndf/` の設定の書き換えには人の承認が必要）と C4（戻せない操作は人の承認を省かない）に当たる操作を、NDF が人の承認なしに行わない
 
@@ -701,13 +702,6 @@ git の欄は、保護の確かめで増える起動の数である（メイン�
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
 | #1512 | 実装する | — | `plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/contracts/schemas/ndf-settings/document.schema.json`（新設）、`plugins/ndf/contracts/schemas/ndf-settings/document-local.schema.json`（新設）、`plugins/ndf/contracts/schemas/io/settings.result.schema.json`、`plugins/ndf/contracts/schemas/io/settings.args.schema.json`、`plugins/ndf/contracts/schemas/io/project.result.schema.json`、`plugins/ndf/src/ndf/core/settings_overlay.py`（新設）、`plugins/ndf/src/ndf/domains/settings/cli.py`、`plugins/ndf/src/ndf/domains/settings/prepare.py`（新設）、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py`（新設）、`plugins/ndf/src/ndf/domains/settings/apply.py`（新設）、`plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py`、`plugins/ndf/src/ndf/adapters/launch_records.py`、`plugins/ndf/src/ndf/domains/project/cli.py`、`plugins/ndf/src/ndf/domains/project/write.py`、`plugins/ndf/src/ndf/domains/backlog/capacity_decide.py`（新設）、`plugins/ndf/src/ndf/domains/backlog/issues_gh.py`、`plugins/ndf/src/ndf/domains/worktree/ndf_settings.py`、`plugins/ndf/src/ndf/checks/spec_model.py`、`plugins/ndf/src/ndf/checks/spec_render.py`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/project-analysis.md`、`plugins/ndf/skills/development-workflow/references/document-destinations.md`、`plugins/ndf/skills/document-systems/SKILL.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/tests/domains/settings/test_settings_prepare.py`（新設）、`plugins/ndf/tests/domains/settings/test_settings_apply.py`（新設）、`plugins/ndf/tests/domains/settings/test_settings_overlay.py`（新設）、`plugins/ndf/tests/domains/backlog/test_capacity.py`（新設）、`plugins/ndf/tests/domains/hooks/test_launch_answer.py`、`plugins/ndf/tests/checks/test_spec_docs.py`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-project-settings.md`、`docs/glossary/ndf-worktree.md` |
-
-## 人へ残す判断
-
-| 判断 | 当たるレッドライン | なぜ当たるか |
-| --- | --- | --- |
-| 要求仕様の受け入れ条件 7・8 を、「手順 0 で無視の行を承認した後」の条件に変えた（要求仕様書に変更の事実を残した） | — （要求の変更） | `.ndf/.gitignore` の行を承認なしで足すと C7 に当たるため、承認の質問に入れた。断った利用者のリポジトリでは行が足されない |
-| Codex など `AskUserQuestion` の無い基盤では、手順 0 は承認が必要な設定を書かず、書く内容と根拠を示して利用者の手の操作に任せる | — （基盤ごとの機能の差） | 人だけが承認を確定する経路（Value 15）を、端末のコマンドでは作れないため。Claude Code の利用者とは、手順 0 の後に設定がそろうまでの手間が違う |
 
 ## 未確認のまま残ること
 
