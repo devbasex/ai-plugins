@@ -72,7 +72,6 @@ class FakePort:
         # PR のベースリポジトリ（`--follow-base` の起動は、取得するリモートがこれと一致するかを確かめる。#3702）
         self.repo_name = "octo/repo"
         # 対象を作業場所のリモートから決めたときのその値（None なら取得元を読み直す）
-        self.fetched_from: str | None = None
         self.base_reads = 0
         # PR がフォークからのものかと、作者の権限（ラウンドテストを手元で実行してよいか。#4850）
         self.access: tuple[bool, str | None] = (False, "write")
@@ -102,9 +101,6 @@ class FakePort:
 
     def repo(self):
         return self.repo_name
-
-    def fetched(self):
-        return self.fetched_from
 
     def read_pr(self):
         return None

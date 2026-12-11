@@ -96,8 +96,8 @@ class RunConfig:
     gate_rejections: int = 0
     # 区分の名前（`--round-pool`。ラウンドをこの区分だけで数える。空は既定の区分。#5042）
     round_pool: str = ""
-    # 準備の段階で作業場所のリモートの URL から読んだ `<所有者>/<リポジトリ>`（小文字。`--state-dir` も `--repo` も渡さない
-    # 起動だけ）。取得元の確かめ（`reviewed_pr.check_base_source`）が同じ URL を読み直さないために持つ（#5582 の 4）
+    # 準備の段階で作業場所のリモートの URL から読んだ `<所有者>/<リポジトリ>`（決められなければ None。決め方は `cli.fetched_repo`）。
+    # レビュー対象の口と取得元の確かめ（`reviewed_pr.check_base_source`）が同じ URL を読み直さないために持つ（#5582 の 4）
     fetched_repo: Optional[str] = None
 
 

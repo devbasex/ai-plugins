@@ -155,16 +155,13 @@ def bounded(until: float, clock: Callable[[], float], call: Callable[[], T]) -> 
 class Reader(Protocol):
     """PR のコメントを読む口（テストは偽物）。失敗は例外。`comments` は PR コメント（引き継ぎの確かめに要る記録のコメントを
     含む）、`reviews` はインラインのレビューコメントとレビュー本文（相手役へ渡す参考資料にだけ使う）。`base` は PR の
-    マージ先のブランチの名前、`repo` はその PR のベースリポジトリ（`<所有者>/<リポジトリ>`）、`fetched` は対象のリポジトリを
-    作業場所のリモートの URL から決めたときのその値（それ以外は None）、`read_pr` は `open_threads` が読んだ PR（読めていなければ
+    マージ先のブランチの名前、`repo` はその PR のベースリポジトリ（`<所有者>/<リポジトリ>`）、`read_pr` は `open_threads` が読んだ PR（読めていなければ
     None。要求を足さない）、`prefetched` は `base` が先に読んだ一覧を次の `open_threads` が要求を送らずに返すか。`base`・`open_threads` の `window` は読み込みの期限と打ち切りの条件で、読んだ PR の確認が必要な
     起動だけが渡す。"""
 
     def base(self, window: Optional[Window] = None) -> str: ...
 
     def repo(self) -> str: ...
-
-    def fetched(self) -> Optional[str]: ...
 
     def read_pr(self) -> Optional[ReadPr]: ...
 
@@ -524,10 +521,8 @@ class GitHubPort:
     ):
         """`errors` は GitHub が断ったときの例外の型（`github.GitHubError`）。`sleep` はテストが差し替える。
         `block`（`WriteGate.block`）へ二次レート制限の打ち直しの待ちを毎回知らせ、ほかのプロセスの書き込みも止める（#4016）。
-        信頼できる書き手は、今の実行の認証の login（`GitHub.viewer`。起票と読み取りを共有する）と同じ書き手だけである。
-        `fetched_repo` は、対象のリポジトリを作業場所のリモートの URL から決めたときに作り手が入れるその値（`Reader.fetched`）。"""
+        信頼できる書き手は、今の実行の認証の login（`GitHub.viewer`。起票と読み取りを共有する）と同じ書き手だけである。"""
         self.hub, self.publisher, self.pr, self.errors = hub, publisher, int(pr), errors
-        self.fetched_repo: Optional[str] = None
         self.sleep, self.block = sleep, block
         self._pr_head: Optional[str] = None
         self._files: Optional[frozenset[str]] = None
@@ -609,10 +604,6 @@ class GitHubPort:
     def repo(self) -> str:
         """PR のベースリポジトリ（`<所有者>/<リポジトリ>`。読む先のリポジトリで、要求を足さない）。"""
         return str(self.hub.repo)
-
-    def fetched(self) -> Optional[str]:
-        """対象のリポジトリを作業場所のリモートの URL から決めたときのその値（それ以外は None）。"""
-        return self.fetched_repo
 
     def author_access(self) -> tuple[bool, Optional[str]]:
         """PR がフォークからのものか（head と base のリポジトリが違う）と、PR の作者の対象リポジトリでの権限（`GitHub.permission`）。

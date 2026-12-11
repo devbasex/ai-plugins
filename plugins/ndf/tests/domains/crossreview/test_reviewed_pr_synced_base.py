@@ -12,7 +12,9 @@ from typing import Any, Optional
 import pytest
 
 from ndf.core.converge import worktree
-from ndf.domains.crossreview import reviewed_pr, threads
+from ndf.domains.crossreview import cli, reviewed_pr, threads
+from ndf.domains.crossreview import repo as repo_mod
+from ndf.domains.crossreview.repo import RepoTarget
 from ndf.domains.crossreview.settings import DriveStopped
 
 PR = 7
@@ -38,8 +40,8 @@ class FakeGit:
 
 
 class FakeReader:
-    def __init__(self, calls: list[Any], base: str = "sprint/y", repo: str = REPO, fetched: Optional[str] = None):
-        self.calls, self._base, self._repo, self._fetched = calls, base, repo, fetched
+    def __init__(self, calls: list[Any], base: str = "sprint/y", repo: str = REPO):
+        self.calls, self._base, self._repo = calls, base, repo
 
     def base(self, window: Optional[threads.Window] = None) -> str:
         self.calls.append(("base", window is not None))
@@ -48,9 +50,6 @@ class FakeReader:
     def repo(self) -> str:
         self.calls.append(("repo",))
         return self._repo
-
-    def fetched(self) -> Optional[str]:
-        return self._fetched
 
 
 def _cfg(tmp_path: Path, base: str, follow_base: bool, fetched_repo: Optional[str] = None) -> Any:
@@ -143,18 +142,11 @@ def test_source_mismatch_stops_before_sync_and_names_the_use(
     assert not [c for c in calls if c[0] == "sync"]
 
 
-def test_source_given_by_the_reader_is_not_read_again(tmp_path: Path, calls: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: pytest.fail("取得元を読み直した"))
-    got = reviewed_pr.synced_base(_cfg(tmp_path, "main", True), FakeGit(calls), _reader_for(calls, fetched=REPO.upper()))
-    assert got.branch == "sprint/y"
-
-
 @pytest.mark.parametrize(("base", "follow_base"), [("release", False), ("main", True)], ids=["base-branch", "follow-base"])
 def test_source_read_while_preparing_is_not_read_again(
     tmp_path: Path, calls: list[Any], monkeypatch: pytest.MonkeyPatch, base: str, follow_base: bool
 ) -> None:
-    """準備の段階で作業場所のリモートの URL から読んだ取得元（`fetched_repo`）があれば、`--repo` や状態ファイルで対象を決めた
-    読む口でも、取得元を読み直さない（#5582 の 4）。"""
+    """準備の段階で作業場所のリモートの URL から読んだ取得元（`fetched_repo`）があれば、取得元を読み直さない（#5582 の 4）。"""
     monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: pytest.fail("取得元を読み直した"))
     got = reviewed_pr.synced_base(_cfg(tmp_path, base, follow_base, REPO.upper()), FakeGit(calls), _reader_for(calls))
     assert [c for c in calls if c[0] == "sync"] == [("sync", "feature", "origin", got.branch)]
@@ -196,3 +188,26 @@ def test_window_from_open_window_is_used_to_read_the_target(tmp_path: Path, call
 
     reviewed_pr.synced_base(_cfg(tmp_path, base, follow_base), FakeGit(calls), _reader_for(calls), open_window)
     assert (opened, ("base", True) in calls) == ([1], True)
+
+
+@pytest.mark.parametrize(
+    ("target", "read", "expected"),
+    [
+        (RepoTarget("Owner/Repo", repo_mod.REMOTE), None, "Owner/Repo"),
+        (RepoTarget("o/given", repo_mod.ARG), "Owner/Repo", "Owner/Repo"),
+        (None, "Owner/Repo", "Owner/Repo"),
+        (None, None, None),
+    ],
+    ids=["layout-from-remote", "layout-from-repo-arg", "state-dir", "not-github"],
+)
+def test_fetched_repo_reads_the_remote_at_most_once(target: Optional[RepoTarget], read: Optional[str], expected: Optional[str]) -> None:
+    """`run` の準備は作業場所のリモートの取得元を 1 回だけ決める。保存先の配置をリモートから決めていればその値を使い、読み直さない
+    （#5582 の 4）。"""
+    reads: list[int] = []
+
+    def remote_repo() -> Optional[str]:
+        reads.append(1)
+        return read
+
+    assert cli.fetched_repo(target, remote_repo) == expected
+    assert len(reads) == (0 if target is not None and target.source == repo_mod.REMOTE else 1)

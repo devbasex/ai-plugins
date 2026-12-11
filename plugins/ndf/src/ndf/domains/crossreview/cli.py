@@ -114,10 +114,7 @@ class Hub(NamedTuple):
 
 def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -> Hub:
     """対象のリポジトリ（`repo.resolve_target_repo` の順で決める）の GitHub へ書く口。書く本文は `publish.Publisher` を通す。"""
-    target = repo.resolve_target_repo(repo_arg, state_repo, cwd)
-    slug = target.slug
-    # 作業場所のリモートの URL から決めたなら、その値が取得元（マージ先の取得元の確かめで読み直さない。#3702）
-    fetched = slug if target.source == repo.REMOTE else None
+    slug = repo.resolve_target_repo(repo_arg, state_repo, cwd).slug
     gh = load_github()
     from ndf.adapters import publish, write_gate
 
@@ -140,7 +137,6 @@ def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -
         # PR ごとに 1 つの口を使い回す（読んだスレッドの一覧を resolve で取り直さない。PR 3944 の r6-8）
         if pr not in ports:
             ports[pr] = threads.GitHubPort(hub, publisher, pr, gh.GitHubError, block=gate.block)
-            ports[pr].fetched_repo = fetched
         return ports[pr]
 
     def clean(texts: Sequence[str]) -> list[str]:
@@ -329,13 +325,16 @@ class Session(NamedTuple):
     opened: store.Opened
 
 
-def _layout(args: argparse.Namespace, main: Optional[Path] = None, cwd: Optional[Path] = None) -> store.Layout:
+def _layout(
+    args: argparse.Namespace, main: Optional[Path] = None, cwd: Optional[Path] = None, target: Optional[repo.RepoTarget] = None
+) -> store.Layout:
     """引数の `--state-dir`・`--repo`・作業場所の origin から状態の保存先の配置を決める。`--state-dir` を渡されたらその値を使う。
+    `target` は呼び手が決めた対象のリポジトリ（無ければここで `repo.resolve_target_repo` で決める）。
     対象のリポジトリが決まらなければ `repo.RepoUnresolved`、メインディレクトリを決められなければ `LayoutUnresolved`。"""
     if args.state_dir:
         return store.layout_for(Path(args.state_dir).absolute(), "", Path())
     where = cwd if cwd is not None else Path.cwd()
-    slug = repo.resolve_target_repo(args.repo, None, where).slug
+    slug = (target if target is not None else repo.resolve_target_repo(args.repo, None, where)).slug
     try:
         if main is None:
             main = places.main_dir(where)
@@ -646,7 +645,8 @@ def _ready(args: argparse.Namespace, stack: contextlib.ExitStack) -> tuple[RunCo
     cfg = _or_stop(lambda: _run_config(args))
     if isinstance(cfg, int):
         return cfg
-    layout = _layout(args, cfg.main, cfg.worktree)
+    target = None if args.state_dir else repo.resolve_target_repo(args.repo, None, cfg.worktree)
+    layout = _layout(args, cfg.main, cfg.worktree, target)
     try:
         # 保存先の検査は状態を最初に読む前に（worktree の中の状態ファイルやリンク先を開かない。PR 3944 の r8-2）。PR の保存先・
         # 番号の対応・ロックはすべて配置の根の下にあるので、根を確かめる（#4850）
@@ -659,11 +659,31 @@ def _ready(args: argparse.Namespace, stack: contextlib.ExitStack) -> tuple[RunCo
     session = stack.enter_context(_open_session(layout, args.pr, "run", legacy))
     _sweep(layout, cfg.worktree)
     ref = session.opened.ref
-    # `--state-dir` も `--repo` も無ければ、保存先の配置は作業場所のリモートの URL から決めている。その値を取得元の確かめへ
-    # 渡し、状態ファイルの対象を使う再開でも URL を読み直さない（#5582 の 4）
-    fetched = layout.slug if not args.state_dir and not args.repo and layout.slug else None
+    state_repo = store.repo_of(session.opened.data)
+    fetched = fetched_repo(target, lambda: _remote_repo(cfg.worktree))
     cfg = replace(checked, state_dir=ref.path.parent, pr=ref.origin_pr, fetched_repo=fetched)
-    return cfg, store.repo_of(session.opened.data), session
+    return cfg, state_repo, session
+
+
+def fetched_repo(target: Optional[repo.RepoTarget], remote_repo: Callable[[], Optional[str]]) -> Optional[str]:
+    """作業場所のリモートの `<所有者>/<リポジトリ>`（取得元）を、`run` の中で 1 回だけ決める（#5582 の 4）。レビュー対象の口
+    （`HUB`。`--repo` も状態ファイルの対象も無いとき）と取得元の確かめ（`reviewed_pr.check_base_source`）は、この値を使い、
+    リモートを読み直さない。
+
+    保存先の配置をリモートから決めていれば（`target` の出所が `repo.REMOTE`）その値を使う。それ以外は `remote_repo` で
+    1 回読む（`--base` は必須で、取得元の確かめはどの `run` でも行うので、読む回数は確かめの時点で読むのと変わらない）。
+    GitHub のリポジトリと決められなければ None。"""
+    if target is not None and target.source == repo.REMOTE:
+        return target.slug
+    return remote_repo()
+
+
+def _remote_repo(worktree_: Path) -> Optional[str]:
+    """作業場所のリモート（`Git.remote`）の `<所有者>/<リポジトリ>`。GitHub のリポジトリと決められなければ None。"""
+    try:
+        return git.Git(worktree_).remote_repo()
+    except git.GitError:  # noqa: NDF401 外部コマンド: 決められなければ、取得元の確かめと口を作るときに同じ理由で止まる
+        return None
 
 
 def _sweep(layout: store.Layout, worktree_: Path) -> None:
@@ -817,7 +837,8 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
     def hub_once() -> Hub:
         # 読む口と書く口で同じクライアントを使う（`gh auth token` の起動などの認証を 1 回の run で 1 回にする）
         if not made:
-            made.append(HUB(args.repo, state_repo, cfg.worktree))
+            # 対象は `--repo`・状態ファイル・準備で読んだ作業場所のリモートの順（リモートを読み直さない。#5582 の 4）
+            made.append(HUB(args.repo, state_repo or cfg.fetched_repo, cfg.worktree))
         return made[0]
 
     got = _drive_or_stop(cfg, hub_once)
