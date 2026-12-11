@@ -11,31 +11,25 @@
 
 | 層 | 何を絞るか | 仕組み |
 | --- | --- | --- |
-| セッションの数 | マシン全体の稼働中のレーンと名前つきのラッパー | 耐久ワークフローの起動の許可（下の決まり）。上限は `relay.max-named`（既定 6） |
+| セッションの数 | マシン全体の稼働中のレーンと名前つきのラッパー | 耐久ワークフローの起動の許可（決まりは下に挙げる確定仕様の節）。上限は `relay.max-named`（既定 6） |
 | 重い処理 | テスト・LLM の CLI | テストのスロット（`ndf.testing.slots`）。重みを数え、メモリが下限を割れば待たせるか止める |
 
-- 耐久ワークフローは、行を始める起動の前に稼働中の数を数え、数 + 1 が上限を超えるなら起動せず、起動の待ちに置く。空きができた後の周に、
-  計画のレーンの並び順に起動する。稼働中の数は、マシンの計画で実行中の行を持つレーンと、ラッパーの一覧（`ndf relay ls`）で動いている
-  ラッパー（オーガナイザーのように計画に無いものと、登録簿に無く錠だけを持つものを含む）の名前を合わせて数える。同じ名前は一度だけ数え、
-  起動するレーン自身と待機レーンの名前は、どちらの側から来ても集計から除く。数え方の正本は NDF の確定仕様の
-  「[稼働中の数の数え方](https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-parallel-machine-plan-limit.md#稼働中の数の数え方)」にある
-- マシンの計画は、自分の計画・一覧に conductor の役で載る計画・マシンの計画の索引（`<状態の保存先>/parallel/plans/`）の計画である。
-  ラッパーがすべて止まった計画も、実行中の行を持つ間は索引から見つかる
-- 数える集まりはリレーハブが数えるラッパーを含むので、許可を通った起動をハブが上限で断らない。許可とハブの判定の隙間で
-  ほかの起動が空きを使ったときは、ハブが元のラッパーを止めずに断り、耐久ワークフローは待ちに戻す
-- 数えてから起動するまでは、マシンで 1 つの起動の排他（`<状態の保存先>/parallel/admit.lock`）の中で行う。`parallel-machine.admit-lock` の秒で
-  取れなければ、その周では起動せず待ちに置く。ラッパーの一覧を読めなければ、自分の計画の実行中の行だけで決める
-- 起動の待ちは起動の失敗に数えず、`launch_failed` の知らせを出さない
-- 中止・`/goal` の入れ直しは、行を始めた起動の席を使うので待たせない（上限を下げた直後は一時的に上限を超え得る）
-- **待機レーンは稼働中の数に入らない。** `ndf lanes status` のレーンの行に `standby` が載るレーンが待機レーンで、claude は止まらず残る。
-  待つ間の空きは、別のスプリントの設計や一覧からの割り当てに使える。空きは `ndf lanes idle show` の `metrics.free`（上限 − 稼働中の数）で読む
-- **待機レーンの判定と、待機を出て再開する条件・順序は、ここに写さず確定仕様を読む。** NDF の確定仕様の
-  「[待機レーンの判定と数え方](https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-parallel-machine-plan-limit.md#待機レーンの判定と数え方5151)」と
-  「[待機を出る手](https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-parallel-machine-plan-limit.md#待機を出る手5151)」にある。
-  再開は耐久ワークフローが上限に空きのある周に打つので、オーガナイザーは打ち直さない
-- 行を始める起動だけは、稼働中と待機中を合わせた数（残りうる claude の数）でも待つことがある（理由 `machine-total`。下の表）
+オーガナイザーがここで知る必要があるのは、待ちの読み方と、待っているときの対応だけである。何を稼働中と数えるか、どのレーンが
+待機レーンになるか、どの起動がいつ上限で待つかは、NDF の確定仕様の次の節にあり、ここには写さない。
 
-**待ちは `ndf lanes status` で読む。** 起動できる行を持つのに待つレーンの行に `machine_wait`、計画の集計に `metrics.machine` が載る。
+- 数え方: 「[稼働中の数の数え方](https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-parallel-machine-plan-limit.md#稼働中の数の数え方)」と「[待機レーンの判定と数え方](https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-parallel-machine-plan-limit.md#待機レーンの判定と数え方5151)」
+- 待機レーンの再開と、続きの起動（回答の後・中止・`/goal` の入れ直し）が上限で待つかどうか: 「[待機を出る手](https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-parallel-machine-plan-limit.md#待機を出る手5151)」
+
+運用で押さえることは次のとおりである。
+
+- 上限で待っている起動は、空きができた周に耐久ワークフローが打つ。オーガナイザーは打ち直さない。起動の待ちは起動の失敗に数えず、
+  `launch_failed` の知らせも出ない
+- `ndf lanes status` の出力で、`items[]` のレーン項目に `standby` があれば、そのレーンは待機中である。claude は止まらず残るが、
+  稼働中の数には入らない。行（`rows[]`）には載らないので、レーン項目を見る
+- 待機レーンが空けた枠は、別のスプリントの設計や一覧からの割り当てに使える。空きは `ndf lanes idle show` の `metrics.free`
+  （上限 − 稼働中の数）で読む
+
+**待ちは `ndf lanes status` で読む。** 起動できる行を持つのに待つレーンは、`items[]` のレーン項目に `machine_wait` が載る。計画の集計には `metrics.machine` が載る。
 
 | `machine_wait.reason` | 意味 | オーガナイザーの動き |
 | --- | --- | --- |
@@ -44,7 +38,7 @@
 | `lock` | 起動の排他を別の計画が持っている（`machine_lanes`・`cap` は null） | その瞬間だけの値なので、`status` を打ち直して読む |
 | `observe` | ラッパーの一覧を読めず、自分の計画の稼働中の数で上限を超える | `ndf relay ls` が読めるかを確かめる |
 
-レーンの行には、待機レーンだけ `standby`（覆われていない待ちの `reason`（フェーズの待ちは `phase`、承認の回答待ちは `approval`）と `key`）が載る。
+`items[]` のレーン項目には、待機レーンだけ `standby`（覆われていない待ちの `reason`（フェーズの待ちは `phase`、承認の回答待ちは `approval`）と `key`）が載る。
 `metrics.machine` は `lanes`（待機レーンを含まないマシンの稼働中の数）・`standby`（待機レーンの数）・`total`（稼働中と待機中の合計）・`cap`（上限。読めなければ null）・`unreadable`（読めない計画）・`others`（ほかの計画の
 ステートマシンを読んだか）・`error`（上限を読めないときの文）である。起動できるレーンが無い `status` はほかの計画を読まず、`others` が偽になる。
 
