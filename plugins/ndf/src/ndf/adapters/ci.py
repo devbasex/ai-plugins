@@ -807,6 +807,8 @@ class NoChecks:
       （GitHub は衝突した PR の CI を始めない）
     - PR を読み直すのは、GitHub が衝突の有無を計算中（`mergeable` が null）の間と、一覧が空のまま上限 `limit` を過ぎたときだけ
       （push の直後に一覧が空なだけの PR に、API の呼び出しを足さない）
+    - チェックを読む側が push した HEAD にまだ追いついていない間は、その待機理由が `running` に入るので、一覧が空でないときと
+      同じく数え直す。前の HEAD の `mergeable` を衝突の判定にも読み直しにも使わない（読み直すのは読む側である。#5231）
     - 上限を過ぎたら、読み直した PR が衝突していれば `base_conflict`、していなければ `no_checks` にする
 
     止める種類と最後に読んだ PR は `kind` と `pull` に残る。`left` は上限までの残りの秒で、`Watch.cap` に渡して上限を過ぎて

@@ -100,6 +100,13 @@ def test_a_mergeable_pr_that_is_blocked_or_behind_is_not_a_conflict(serve, capsy
     assert last_result(capsys.readouterr().out)["cause"]["kind"] == "no_checks"
 
 
+def test_a_pr_whose_mergeable_stays_unknown_is_not_a_conflict(serve, capsys, last_result) -> None:
+    # 計算中（null）のまま上限を過ぎても、衝突とは決めずに CI が始まらないとして止まる（#5231）
+    serve(None)
+    assert ci_cli.main(_argv(CAP * 10)) == causes.exit_code("no_checks")
+    assert last_result(capsys.readouterr().out)["cause"]["kind"] == "no_checks"
+
+
 def test_no_checks_stops_at_the_cap_and_reads_the_pr_only_at_the_start_and_the_cap(serve, capsys, last_result) -> None:
     paths = serve(True)
     assert ci_cli.main(_argv(CAP * 10)) == causes.exit_code("no_checks")
@@ -199,6 +206,31 @@ def test_the_conflict_is_read_from_the_pr_the_checks_were_read_for(serve, monkey
     serve(lambda n: {**pull_json(HEAD if n < 2 else MOVED), "mergeable": n >= 2}, lambda n: [] if n < 2 else [run("pytest")])
     assert ci_cli.main(_argv(CAP * 10)) == 0
     assert last_result(capsys.readouterr().out)["status"] == "ok"
+
+
+@pytest.mark.parametrize("stale", [False, None], ids=["前の HEAD の衝突", "計算中"])
+def test_a_pr_still_behind_the_pushed_head_is_not_judged_and_is_not_read_again(serve, monkeypatch, capsys, last_result, stale) -> None:
+    # push の直後は PR が前の HEAD を指し、その衝突の状態を返す。追いつくまで衝突を判定せず、PR を読むのは読み手の読み直しだけ（#5231）
+    monkeypatch.setattr(ci_cli, "local_head", lambda _ref: MOVED)
+    paths = serve(
+        lambda n: {**pull_json(HEAD if n < 4 else MOVED), "mergeable": stale if n < 4 else True},
+        lambda n: [run("pytest")],
+    )
+    assert ci_cli.main(_argv(CAP * 10)) == 0
+    out = last_result(capsys.readouterr().out)
+    assert out["status"] == "ok"
+    # 待ちの始めの 1 回と、読み手が周ごとに読み直す 3 回
+    assert out["metrics"]["rounds"] == 3 and _pull_reads(paths) == 4
+
+
+def test_a_conflict_of_the_pushed_head_stops_with_base_conflict(serve, monkeypatch, capsys, last_result) -> None:
+    # 追いついた PR が衝突していれば、GitHub の判定どおり `base_conflict` で止まる（#5231）
+    monkeypatch.setattr(ci_cli, "local_head", lambda _ref: MOVED)
+    paths = serve(lambda n: {**pull_json(HEAD if n < 3 else MOVED), "mergeable": False})
+    assert ci_cli.main(_argv(CAP * 10)) == causes.exit_code("base_conflict")
+    out = last_result(capsys.readouterr().out)
+    assert out["cause"]["kind"] == "base_conflict" and out["metrics"]["rounds"] == 2
+    assert _pull_reads(paths) == 3
 
 
 def test_the_merge_wait_stops_with_no_checks_before_the_budget(monkeypatch, tmp_path) -> None:
