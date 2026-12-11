@@ -213,7 +213,7 @@ flowchart TD
 
 基のブランチはブランチ戦略の設定から、リモートは `.ndf/worktree.json` の `remote`（`Git.remote()`）から読み、`origin` を決め打ちしない（`lane.base_ref_of`）。
 
-`review` が真の行は、conductor が `ndf progress next <ID> --drift-reviewed <理由>` で判断を記録する（`row_drift_reviewed`）までは実装の工程を始めない。打ち直しても起動し直されても、記録の `review` から同じ確認の結果を返す。前提が変わったと conductor が判断したら、行を中止して同じ課題の行を `--carry` で足し、設計のフェーズから流し直す（設計承認ゲートを通し直す）。
+`review` が真の行は、conductor が `ndf progress next <ID> --drift-reviewed <理由>` で判断を記録する（`row_drift_reviewed`）までは実装の工程を始めない。実行し直しても起動し直されても、記録の `review` から同じ確認の結果を返す。前提が変わったと conductor が判断したら、行を中止して同じ課題の行を `--carry` で足し、設計のフェーズから流し直す（設計承認ゲートを通し直す）。
 
 計画の排他を取るほかの書き込み（`lanes set`・`lane add`・`row add`・割り当て）は、`row_entered`（`implement`）の前に入れば待ちを生み、後に入れば実装を始めた行を含むグラフで I13 の検査を受ける。
 
@@ -246,7 +246,7 @@ flowchart TD
 | `ndf lanes status` | レーンの項目に `touches` を、行に今のフェーズを、待ちの行に `held`（フェーズ・待つ先・工程・待ち始めた時刻）を出す。`held` は `row_resumed` では消えず、待ったフェーズの `row_entered` の後に消える |
 | `ndf lanes wait` | 知らせの種類 `lane_held`（`lane`・`row`・`phase`・`waiting`）と `lane_row_ended`（`lane`・`row`・`outcome`）を返す。どちらも計画の事象なので、今の `--after` の番号の系列で読める |
 | 生死の判定（`liveness.judge`） | 待ちの行を記録だけで `held`（止まりでない）と判定し、スプリントもラッパーも読まない |
-| 起動し直し（`plan/run.py` の `snapshot_of` と `run_decide._launches`） | 待機レーンの行は、フェーズの待ちと承認の待ちがすべて解けたときだけ起動し直す。1 つでも待ちが残れば起動しない。`snapshot_of` は待ったフェーズのどれかの待つ先が空になり、回答の後の next を待っていない行を写しの `released` に載せるが、待機レーンの行はこの `released` からは起動せず、待ちがすべて解けた行を写しの `standby`（待機を出る手）に載せる（`_leave_targets`）。耐久ワークフローはその行の conductor を、回答の後の next と同じ続きの起動（`seated=True`）で 1 回だけ起動し直す。この起動し直しは起動の許可を通す。上限に空きが無ければ、待機レーンのまま起動の待ちになり、次の周で打ち直す。同じ行に回答の後の next があれば、そちらだけを打つ（I10）。決まった回数（`parallel-run.launch` の `attempts`）続けて失敗したら、打ち直さずに `launch_failed` で知らせる |
+| 起動し直し（`plan/run.py` の `snapshot_of` と `run_decide._launches`） | 待機レーンの行は、フェーズの待ちと承認の待ちがすべて解けたときだけ起動し直す。1 つでも待ちが残れば起動しない。`snapshot_of` は待ったフェーズのどれかの待つ先が空になり、回答の後の next を待っていない行を写しの `released` に載せるが、待機レーンの行はこの `released` からは起動せず、待ちがすべて解けた行を写しの `standby`（待機を出る手）に載せる（`_leave_targets`）。耐久ワークフローはその行の conductor を、回答の後の next と同じ続きの起動（`seated=True`）で 1 回だけ起動し直す。この起動し直しは起動の許可を通す。上限に空きが無ければ、待機レーンのまま起動の待ちになり、次の周で実行し直す。同じ行に回答の後の next があれば、そちらだけを打つ（I10）。決まった回数（`parallel-run.launch` の `attempts`）続けて失敗したら、実行し直さずに `launch_failed` で知らせる |
 
 `end_row` は、`row_ended` と同じトランザクションで計画に `lane_row_ended` を書く。待つ間もラッパーは動いたまま残るが、待機レーンとしてマシン全体の稼働中の数に数えない（#5151。詳細は [ndf-parallel-machine-plan-limit.md](ndf-parallel-machine-plan-limit.md)）。
 
@@ -310,7 +310,7 @@ flowchart TD
 | `after` | 同じリポジトリの終わっていないレーンのすべて |
 | `lane_added` の書き手と中身 | `workflow`。中身の `idle` に課題の番号 |
 
-`assign_idle` は 1 つのトランザクションで、計画の排他を取り、最新の計画を読み直す。計画が `running` でない・一覧の先頭が観測した課題でない・一覧の事象が観測より新しいときは、書かずに `stale` を返し、失敗に数えずに読み直しへ戻る（観測の後の `idle set --pin`・`plan pause` を拾う）。計画の決まりで断られた課題は、（課題, 項目の世代）で覚えて同じ課題を打ち直さず、1 回だけ知らせる。一覧を作り直すかその課題の調整を書いて項目の世代が進むと、候補へ戻す（`still_skipped`・`not_skipped`）。割り当てそのものはスロットを使わず、足したレーンの行の開始が上限の判定を通る。
+`assign_idle` は 1 つのトランザクションで、計画の排他を取り、最新の計画を読み直す。計画が `running` でない・一覧の先頭が観測した課題でない・一覧の事象が観測より新しいときは、書かずに `stale` を返し、失敗に数えずに読み直しへ戻る（観測の後の `idle set --pin`・`plan pause` を拾う）。計画の決まりで断られた課題は、（課題, 項目の世代）で覚えて同じ課題を実行し直さず、1 回だけ知らせる。一覧を作り直すかその課題の調整を書いて項目の世代が進むと、候補へ戻す（`still_skipped`・`not_skipped`）。割り当てそのものはスロットを使わず、足したレーンの行の開始が上限の判定を通る。
 
 足したレーンの設計はすぐ流れ、実装のフェーズは同じリポジトリの先のレーンがすべて終わるまで待つ。足すレーンには `touches_from_design` を付け、触る場所は設計の記録が決める。オーガナイザーは設計承認の回答を届ける前に `after` を空にする（[parallel.md](../../plugins/ndf/skills/development-workflow/references/parallel.md) の「質問に回答する」、[ndf-parallel-touches-observation.md](ndf-parallel-touches-observation.md)）。
 
@@ -378,7 +378,7 @@ flowchart TD
 
 | 形 | `metrics` | `next` |
 | --- | --- | --- |
-| 待ち | `held`（`phase`・`waiting`・`stage`、確定仕様化は `paths`） | 持たない。打ち直すと、待ちを書き足さずに同じ形を返す |
+| 待ち | `held`（`phase`・`waiting`・`stage`、確定仕様化は `paths`） | 持たない。実行し直すと、待ちを書き足さずに同じ形を返す |
 | 登録の求め | `register`（`phase`・`stage`） | `--spec-paths` を問う `next` |
 | 確認 | `drift`（変わったファイルの並び。読めなければ null） | `--drift-reviewed` を問う `next` |
 | 工程を始めた | 実装で待った行だけ `drift` | 今のとおり |
@@ -395,9 +395,9 @@ GitHub の読み取りは作り直しのときだけで、使い回しの間は 
 | 実装の境で基のブランチを取得できない（ネットワーク・認証・リモート名の誤り） | 待ちも開始も書かずに `stopped`・`work_stopped`。古い参照で `base_sha` を書かない |
 | 待つ間の差分を読めない（`base_sha` が取得した履歴に無い） | `drift` を null、`review` を真で記録し、確認の結果を返す |
 | 取得の間に行が中止された・終わった | 書かずに `stopped`・`precondition`。工程を起動しない |
-| 開始の書き込みが I13 などで断られる | `stopped`・`precondition` と断った理由。直して打ち直せる |
+| 開始の書き込みが I13 などで断られる | `stopped`・`precondition` と断った理由。直して実行し直せる |
 | `--spec-paths` が確定仕様化の境でない `next` に付いた | `stopped`・`precondition` |
-| `refresh` で GitHub を読めない・基のブランチを取得できない | `stopped`・`work_stopped`。前の一覧を残す。次の作り直しの時点か知らせ `relist_pending` で打ち直す |
+| `refresh` で GitHub を読めない・基のブランチを取得できない | `stopped`・`work_stopped`。前の一覧を残す。次の作り直しの時点か知らせ `relist_pending` で実行し直す |
 | `refresh` で読むマイルストーンが 1 つも無い | `stopped`・`precondition`。`--milestone` を付ければ作れる |
 | `refresh` で計画が閉じている | 書かずに `stopped`・`precondition` |
 | 使い回しの秒を読めない | 使い回さずに作り直し、`warnings` に理由 |
@@ -426,7 +426,7 @@ GitHub の読み取りは作り直しのときだけで、使い回しの間は 
 
 ## テスト観点
 
-- スプリントの行は、`after` の先が実行中で `touches` が重なっても設計を流し、最初の `implement` の工程（`standard`・`legacy-refactor`・`light` は実装、`operation`・`documentation` は計画）の手前で待つ。待ちの `row_held` は打ち直しても 1 件のまま
+- スプリントの行は、`after` の先が実行中で `touches` が重なっても設計を流し、最初の `implement` の工程（`standard`・`legacy-refactor`・`light` は実装、`operation`・`documentation` は計画）の手前で待つ。待ちの `row_held` は実行し直しても 1 件のまま
 - `after` の無いレーン・満たしたレーン・計画の外のスプリントでは、工程の順と `next` の結果が変わらない。開発ループの行は `after` を満たすまで始まらない
 - 上限 1・計画の並び B、A・`B.after=[A]` では A を先に始める。A・B が両方とも未着手のときに B を先に始めても、`row start` が I13 で断られない
 - 別の場所を触る A・B が両方とも実装を始めた後に、`after: [A]` と重なる `touches` を足すと断られ、A の行が終わった後なら通る。実装の前に中止した行を経由する組と、`gated` を持たない実行中の行の組も断られる

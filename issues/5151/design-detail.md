@@ -159,7 +159,7 @@ contracts/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `_fold_standby` | `covers` が配列でない・`reason` が `phase`・`approval` 以外 | 契約の検査を通らない旧い記録 | 畳み込み | 契約（`progress.json`）の検査が書く前に断るので、畳み込みでは形の違う項目を飛ばす | 無し | 飛ばした覆いは無いものとして読む（待機に残る。多い側に倒れる） |
-| `_row_from` | `answered` が文字列の配列でない | 同上 | 畳み込み | `answered` を空として `act` だけを載せる | 無し | 受領の記録が無いので、照合は打ち直しへ進む |
+| `_row_from` | `answered` が文字列の配列でない | 同上 | 畳み込み | `answered` を空として `act` だけを載せる | 無し | 受領の記録が無いので、照合は実行し直しへ進む |
 
 ### 単体テストの観点
 
@@ -185,7 +185,7 @@ contracts/
 | `over_cap` | `src/ndf/progress/lane/machine.py` | 変更 | `(got: Count, limit: int, observed: bool, total_limit: Optional[int] = None) -> Optional[dict[str, Any]]` | 稼働中の数で `machine-lanes` を判定し、`total_limit` があれば続けて残りうる数で `machine-total` を判定する |
 | `waiting` | `src/ndf/progress/lane/machine.py` | 変更 | 変えない | 理由 `machine-total` の文と、待ちの中身に `standby`・`total` を足す |
 | `total_cap` | `src/ndf/progress/lane/machine.py` | 新設 | `(limit: int) -> int` | 上限 × 倍率を、小数点以下を切り捨てた整数で返す。倍率は `limits.value("parallel-machine.standby", "factor")` で読む。`factor` は `Policy` に既にある数の項目で、上限の設定のスキーマ（`contracts/schemas/limits.schema.json`）が 1 以上の数として検証する。新しい項目は足さない |
-| `recounted` | `src/ndf/progress/lane/machine.py` | 新設 | `(own, lane_wrapper, listed, go: Callable[[tuple[str, ...], tuple[str, ...]], dict[str, Any]]) -> dict[str, Any]` | 引き継いだ予約の打ち直し用。`admitted` と同じ `admit.lock` を取り、同じ数え上げで `held`・`standby` を作り、上限の判定と索引の書き込みをせずに `go(held, standby)` を排他を持ったまま呼ぶ。予約したレーンは `standby_left` で待ちが覆われているので稼働中に数えられ、枠を取り直さない |
+| `recounted` | `src/ndf/progress/lane/machine.py` | 新設 | `(own, lane_wrapper, listed, go: Callable[[tuple[str, ...], tuple[str, ...]], dict[str, Any]]) -> dict[str, Any]` | 引き継いだ予約の実行し直し用。`admitted` と同じ `admit.lock` を取り、同じ数え上げで `held`・`standby` を作り、上限の判定と索引の書き込みをせずに `go(held, standby)` を排他を持ったまま呼ぶ。予約したレーンは `standby_left` で待ちが覆われているので稼働中に数えられ、枠を取り直さない |
 | `standby_seats` | `src/ndf/progress/lane/machine.py` | 新設 | `(plans: Sequence[PlanLanes], skip: str) -> tuple[str, ...]` | 読めた計画の待機レーンのラッパーの名前（`skip` を除く）を並べる |
 | `held_seats` | `src/ndf/progress/lane/machine.py` | 変更 | 変えない | 待機レーンの名前も今のとおり返す（I7。`standby` は `held` の部分集合） |
 | `machine_seats` | `src/ndf/progress/lane/machine.py` | 変更 | 返りの `Seated` に `standby: tuple[tuple[str, str], ...]` を足す | `ndf lanes seats` の項目へ理由を載せるため、待機レーンの（名前, 理由）も返す |
@@ -208,10 +208,10 @@ contracts/
 | `admitted` | 上限を超える | 稼働中の数 + 1 > 上限 | `over_cap` | 待ち `machine-lanes` を返す（失敗に数えない） | `ndf lanes status` の `machine_wait` | 次の周で数え直す |
 | `admitted` | 残りうる数が枠を超える | `alive` + 1 > 上限 × 倍率（`starts` のときだけ） | `over_cap` | 待ち `machine-total` を返す | 同上 | 同上 |
 | `admitted` | 排他を取れない | 別の起動か通常の `spawn` が持つ | `admit_lock` | 待ち `lock` を返す | 同上 | 同上 |
-| `total_cap` | 倍率の値が壊れている・無い | 上限の設定の誤り（`factor` が 1 未満・数でない・ファイルに無い） | `limits.value` の `LimitsError` | 今の上限の値の壊れと同じく `final` の失敗にする | `launch_failed` の知らせ | 設定を直すまで打ち直さない |
+| `total_cap` | 倍率の値が壊れている・無い | 上限の設定の誤り（`factor` が 1 未満・数でない・ファイルに無い） | `limits.value` の `LimitsError` | 今の上限の値の壊れと同じく `final` の失敗にする | `launch_failed` の知らせ | 設定を直すまで実行し直さない |
 | `count` | 計画を読めない | DB の障害など | `read_lanes`・`read_indexed` | 待機と読まず、動いているラッパーを 1 本ずつ数える（I2） | 無し | 次の周で読み直す |
 
-倍率の壊れを `final` にするのは、今の上限の壊れ（`NamedCapError`）と同じ扱いにそろえるためである。打ち直しても同じ値を読むので、知らせて止める。
+倍率の壊れを `final` にするのは、今の上限の壊れ（`NamedCapError`）と同じ扱いにそろえるためである。実行し直しても同じ値を読むので、知らせて止める。
 
 ### 内部のデータと定数
 
@@ -240,14 +240,14 @@ contracts/
 
 この設計で時間切れの扱いを変えないのは、レビューで穴が出続けたためである。直そうとすると、ハブの処理の途中で終わった場合の照合・再処理、起動途中の tmux のセッション、停止の要求との分け方、呼び手の中断を、どれもこの設計で決める必要があった。これらは上の Issue の範囲そのものである。
 
-この穴は、待機を出る手の打ち直しで二重の起動も起こしうる。待機を出る手は、時間切れを今の続きの起動の失敗と同じに扱い、同じ予約のまま打ち直す。打ち直す前に照合（`_reconcile`）を通すが、時間切れになった続きの起動の要求について、起動がまだ進んでいると判断できる手がかりは次の 2 つだけである。
+この穴は、待機を出る手の実行し直しで二重の起動も起こしうる。待機を出る手は、時間切れを今の続きの起動の失敗と同じに扱い、同じ予約のまま実行し直す。実行し直す前に照合（`_reconcile`）を通すが、時間切れになった続きの起動の要求について、起動がまだ進んでいると判断できる手がかりは次の 2 つだけである。
 
-- 予約の後に起動した子が一覧に載り、生きている: 照合は処理中と判定し、打ち直さない
-- ハブに未処理の要求が残っている: 同じく打ち直さない
+- 予約の後に起動した子が一覧に載り、生きている: 照合は処理中と判定し、実行し直さない
+- ハブに未処理の要求が残っている: 同じく実行し直さない
 
 照合は、これとは別に、回答の要求・確認待ち（ラッパーの `answer.json`・`answering`）と受領の記録も見る。その扱いは下の「`plan/run.py`・`plan/run_decide.py` と判断の部品」の異常系の表と「分岐の条件と結果」のとおりで、ここでは変えない。
 
-照合が見分けられない間もある。ハブが要求を処理し始めた後、`hub.submit` が時間切れで要求のファイルを消し、子がまだ一覧に載らない間である。この間は、起動の要求も子も見えない。回答の要求・確認待ち・受領の記録も無ければ、照合は打ち直し（`retry`）を選ぶ。時間切れになった先の起動が、打ち直しの後に遅れて子を立ち上げると、打ち直しの置き換えの起動と重なり、一方の会話がもう一方に止められうる。
+照合が見分けられない間もある。ハブが要求を処理し始めた後、`hub.submit` が時間切れで要求のファイルを消し、子がまだ一覧に載らない間である。この間は、起動の要求も子も見えない。回答の要求・確認待ち・受領の記録も無ければ、照合は実行し直し（`retry`）を選ぶ。時間切れになった先の起動が、実行し直しの後に遅れて子を立ち上げると、実行し直しの置き換えの起動と重なり、一方の会話がもう一方に止められうる。
 
 この設計は、この間の二重の起動を防がない。起動の結果が分からないときの確定（上の #4103）で扱う。そのため実装する人は、時間切れになった起動の要求が進んでいるかを見分ける手がかりとして、上の 2 つのほかに新しいもの（ハブの処理中の印や tmux のセッションの照会など）を足さない。
 
@@ -329,7 +329,7 @@ contracts/
 | `_reconcile` | `src/ndf/progress/plan/run.py` | 新設 | `(spec, act: Leave) -> tuple[Literal["done", "vanished", "in-flight", "fresh", "continue", "retry", "partial"], Optional[int]]` | 2 つ目の値は、`retry` のときの受領されずに終わった試行の `standby_tried` の番号（ほかは None）。引き継いだ予約を、受領の記録・ラッパーとハブの処理中の要求・予約の後の `standby_tried` と照合し、受領したキーに `answer_delivered`（経路は照合）を補う。続きの起動が成功しただけのキーは受領に数えない。予約の後かどうかは、計画の事象の番号（予約の `act` の最後の `standby_left` の番号より大きいか）で決め、時刻は比べない |
 | `_return_reservation` | `src/ndf/progress/plan/run.py` | 新設 | `(conn: Any, plan_id: str, act: Leave) -> bool` | 覆ったキーのうち受領の記録が無いキーだけを `covers` に載せた `standby_returned` を書く（`act` は予約と同じ）。`cause` は、試行が尽きたか `final` で戻すなら `spent`、照合の `partial` で戻すなら `partial` にする。受領したキーは予約のまま残す。どのキーも受領していれば書かない |
 | `launch_lane`・`_relaunch` | `src/ndf/progress/plan/run.py` | 変更 | 変えない | 内側の `go` を `go(held: tuple[str, ...] = (), standby: tuple[str, ...] = (), *, seated: bool = False, chosen: Optional[Path] = None)` にする。`admitted` と `_retry_without_seat` は位置引数で `held`・`standby` を渡し、席を使う呼び出しは `seated=True` をキーワードで渡す。`launch.Seat(seat, seated, held, chosen, standby)` に渡す。行を始める起動（`act.continues` が偽）だけが `admitted(..., starts=True)` で呼ぶ |
-| `_retry_without_seat` | `src/ndf/progress/plan/run.py` | 変更 | `(own, wrapper, where, recovery, go: Callable[[tuple[str, ...], tuple[str, ...]], dict[str, Any]], counted: Optional[tuple[tuple[str, ...], tuple[str, ...]]] = None) -> dict[str, Any]` | 内側の `again` を `again(held, standby)` にし、`go(held, standby)` へ渡す。`counted` があれば `admitted` を呼び直さず、外側の `held`・`standby` で `go` を打つ（決定 4 の「席の無い打ち直し」）。`counted` が無ければ今のとおり `admitted(..., starts=False)` を通す |
+| `_retry_without_seat` | `src/ndf/progress/plan/run.py` | 変更 | `(own, wrapper, where, recovery, go: Callable[[tuple[str, ...], tuple[str, ...]], dict[str, Any]], counted: Optional[tuple[tuple[str, ...], tuple[str, ...]]] = None) -> dict[str, Any]` | 内側の `again` を `again(held, standby)` にし、`go(held, standby)` へ渡す。`counted` があれば `admitted` を呼び直さず、外側の `held`・`standby` で `go` を打つ（決定 4 の「席の無い実行し直し」）。`counted` が無ければ今のとおり `admitted(..., starts=False)` を通す |
 | `_perform` | `src/ndf/progress/plan/run.py` | 変更 | 変えない | `Leave` を `leave_standby` へ渡す |
 
 `Leave.key` を今の回答の後の起動のキーと同じにしたのは、受け入れ条件 9 の重複を、今の `tried`・`launched`・`failed` の仕組みでそのまま防ぐためである。新しいキーの形にすると、旧い版が記録した耐久の記録から再開したときに、同じ回答の起動を別の手と読む。
@@ -343,16 +343,16 @@ contracts/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `leave_standby` | 上限で待つ | `admitted` の待ち | `admitted` の返り | `{"ok": False, "waiting": ...}` を返す。判断は失敗に数えず、その周の行を始める手と割り当てを止める | `machine_wait` | 次の周で打ち直す |
+| `leave_standby` | 上限で待つ | `admitted` の待ち | `admitted` の返り | `{"ok": False, "waiting": ...}` を返す。判断は失敗に数えず、その周の行を始める手と割り当てを止める | `machine_wait` | 次の周で実行し直す |
 | `_reserve` | 書けない | 計画が止まった・待ちが解けていない・覆うキーが既に覆われた | 同じトランザクションの読み直し | 打たずに `{"ok": False, "stale": True}` を返す（失敗に数えない） | 無し | 次の周の写しで決め直す |
 | `_send_leave` | 返送が確定して入らない: `to_wrapper` の返りの `settled` が真（`ndf relay answer` が返した原因が `cache_expired`・`no_question`・`unsupported`・`not_entered`）か、`withdraw_attempt` の返りが `withdrawn`。待ち時間切れ（原因 `pending`）は含まない | キャッシュの失効・質問が閉じた・ラッパーが `require_cache` に対応しない・入力できなかった・取り下げた | `ndf relay answer` の結果 | 同じ予約のまま続きの起動へ進む（決定 2・8）。どれも、ラッパーがこの試行の回答を後から入れることは無い | 無し | — |
 | `_send_leave` | 返送の結果が未確定: `pending` | 結果の待ち時間を過ぎた（ラッパーが処理していない・遅い・旧い版） | `ndf relay answer` の結果 | 続きの起動へ進む前に、同じ試行の要求を取り下げる（`ndf relay answer --withdraw <attempt>`。`relay/signals.py` の `withdraw_answer`）。取り下げは `deliver.withdraw_attempt` で打つ。取り下げられた（`withdrawn`）なら上の行と同じく続きの起動へ進む。ラッパーが既に要求を取っていた（`taken`）か、既に結果がある（`settled`）か、取り下げたかを確かめられない（`busy`）ときは、続きの起動へ進まない。予約を残して `in-flight` の待ちを返し、次の周の照合でこの試行の結果を読む。`busy` を「入らない」とみなして起動すると、後から回答が入った会話を置き換えるおそれがあるためである | 無し | 次の周で照合する |
 | `_send_leave` | 続きの起動が `no-seat` | 登録簿に席が無い | `launch.replace` の返り | `_retry_without_seat` を、受け取った `counted` 付きで打つ（同じ排他の中で、許可も数え上げも呼び直さない） | 無し | — |
-| `_send_leave` | 続きの起動の失敗 | ハブの断り・ラッパーの起動の失敗 | `launch.replace` の返り | 失敗を返し、判断が `_fail` で数える。その試行が最後（残りの試行が 1 回）か `final` なら `_return_reservation`（受領していないキーだけを戻す） | 尽きたら、`route` が `deliver` の手は `delivery_failed`、`launch` の手は `launch_failed` の知らせ（`_leave_limit`） | 知らせを閉じると、戻したキーで、もう一度許可を通して打ち直す |
+| `_send_leave` | 続きの起動の失敗 | ハブの断り・ラッパーの起動の失敗 | `launch.replace` の返り | 失敗を返し、判断が `_fail` で数える。その試行が最後（残りの試行が 1 回）か `final` なら `_return_reservation`（受領していないキーだけを戻す） | 尽きたら、`route` が `deliver` の手は `delivery_failed`、`launch` の手は `launch_failed` の知らせ（`_leave_limit`） | 知らせを閉じると、戻したキーで、もう一度許可を通して実行し直す |
 | `_reconcile` | 処理中 | 生きているラッパーに回答の要求か確認待ちがある（ラッパーが終わった後に残った要求は処理中に数えず、下の「返送の結果を書く前にラッパーが終わった」で扱う）・ハブに未処理の要求がある・予約の後に起動した子が生きていて、予約の `act` を持つ `row_resumed` が無い | ラッパーの `answer.json`・`answering`、ハブの要求の置き場、ラッパーの状態の `pid`・`child_pid` と子の生死 | `{"ok": False, "sent": False, "waiting": {"reason": "in-flight"}}` を返す（失敗に数えず、`standby_waited` も立てない）。予約の後に起動した子とは、ラッパーの `pid` か `child_pid` が予約の `child` と違う生きている子である。待機レーンの子は承認を待つ間も止めずに残る（決定 2）ので、予約の `child` と同じ組の子は予約より前からいる子で、処理中に数えない。予約の間は待機中のレーンの名前の通常の起動をハブが断る（I7）ので、組の違う子は予約の返送か起動が起こしたものと読める | 無し | 次の周で照合し直す |
 | `_reconcile` | 受領が無いまま終わった | 続きの起動は成功したが、子が `row_resumed` を書く前に終わった。または、起動が失敗したか、`launching` を書いた後で起動を頼む前後に耐久ステップが途切れた | 予約の後の最後の `standby_tried` が `launching` で、処理中の要求も予約の後に起動した子も無く、受領の記録が無い | `retry` とその `standby_tried` の番号。起動の成功は受領に数えず、その試行を失敗として 1 回だけ数える（`leave_standby` の `unreceived`。同じ番号は 2 回数えない。打った周の `_after_leave` が既に数えた失敗も `counted` と同じ番号なので数えない）。ハブの結果は頼む側が読んだ時点で消えるので、起動が成功したか、頼む前に途切れたかは区別しない。どの場合も 1 回の試行を使ったと数え、上限を超えて同じ予約から起動しない側に倒す（Value 2）。試行が残っていれば同じ予約で `_send_leave`、残っていなければ打たずに予約を戻す | 上限に達したら `_leave_limit` が返す種類で知らせる | 知らせを閉じたら、戻したキーで再び許可を取る |
 | `_reconcile` | 予約の後に打った試行が無い | `standby_left` を書いた直後に、返送も起動もせずに耐久ワークフローが途切れた | 予約の後の `standby_tried` が無く、処理中の要求も予約の後に起動した子も無い（予約より前からいる子が生きていてもよい） | `fresh`。失敗に数えず、同じ予約で初めての試行を打つ | 無し | — |
-| `_reconcile` | 前の試行の返送が遅れて確定した | 返送が `pending` で取り下げられず、後でラッパーが `failed`・`cache-expired` などの入らない結果を書いた | 予約の後の最後の `standby_tried` が `pending` で、その `attempt` の回答の結果が `entered` 以外で確定している | `continue`。同じ試行の続きとして、返送をせずに続きの起動だけを打つ。返送の打ち直しと待ち時間を繰り返さない（Value 2 の「役に立たない繰り返しに費用を使わない」） | 無し | — |
+| `_reconcile` | 前の試行の返送が遅れて確定した | 返送が `pending` で取り下げられず、後でラッパーが `failed`・`cache-expired` などの入らない結果を書いた | 予約の後の最後の `standby_tried` が `pending` で、その `attempt` の回答の結果が `entered` 以外で確定している | `continue`。同じ試行の続きとして、返送をせずに続きの起動だけを打つ。返送の実行し直しと待ち時間を繰り返さない（Value 2 の「役に立たない繰り返しに費用を使わない」） | 無し | — |
 | `_reconcile` | 返送の結果を書く前にラッパーが終わった | 返送が `pending` で取り下げられず、ラッパーが結果を書く前に終わった | 予約の後の最後の `standby_tried` が `pending` で、その `attempt` の結果が無く、ラッパーの状態が無いか、その `pid` のプロセスが終わっている | 次の順で決める。(1) 古い試行が入力されないことを確かめる。`answer.json` にその `attempt` の要求が残っていれば `withdraw_answer` で消し、`busy` なら `in-flight` の待ちで次の周に回す。要求が残っていなければ、ラッパーが要求を取ってから終わったので、ほかに入力するプロセスは無い。(2) 受領の記録（予約の `act` を持つ `row_resumed`、そのリクエストの `tool_use_id` で `entered` の結果）を照合し、すべて受領なら `done`、一部なら `partial` にする。(3) 受領が無ければ `continue` とし、予約を保持して、同じ試行の続きとして続きの起動だけを打つ。この場面では失敗として予約を戻さない。予約を戻すのは、その続きの起動が失敗して試行が尽きたときだけである（通常の数え方による） | 無し | 次の周で照合し直す（`busy` のとき） |
 | `_reconcile` | 一部のキーだけ受領 | 2 件の回答の 1 件だけ受領した子が終わった | 受領の記録 | 受領したキーに補い、受領していないキーだけを `_return_reservation` で戻す。受領したキーは再送しない | 無し | 次の周で、戻したキーだけを覆う新しい待機を出る手が出る |
 | `_return_reservation` | 書けない | 計画が止まった | 読み直し | 書かずに偽を返す（中止の流れに任せる） | 無し | 計画を止めた後は予約を数えない（中止の手が上限を読まない） |
@@ -388,7 +388,7 @@ contracts/
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | 同じ計画の耐久ワークフローの手と、レーンの conductor の `row resumed`・`row held` | 計画とレーンの事象 | 今の `lane.lock_plan` の中で読み直してから書く（`_reserve`・`_return_reservation`） | `standby_left` は同じキーで続いても 1 つに畳まれる。予約の後に途切れたら、次の耐久ワークフローが `reserved` を持つ `Leave` で照合する |
-| 待機を出る手と、ほかの計画の起動・通常の起動 | マシンの空き | `admit.lock`（`admitted` の間。`standby_left` もその中で書く）。引き継いだ予約の打ち直しは `recounted` の間 | 排他はプロセスの終わりで外れる。打ち直しは予約が占める空きを使うので、枠を取り直さない。ハブへ渡す `held`・`standby` だけを、その排他の中で数え直す（前の周の値は使わない） |
+| 待機を出る手と、ほかの計画の起動・通常の起動 | マシンの空き | `admit.lock`（`admitted` の間。`standby_left` もその中で書く）。引き継いだ予約の実行し直しは `recounted` の間 | 排他はプロセスの終わりで外れる。実行し直しは予約が占める空きを使うので、枠を取り直さない。ハブへ渡す `held`・`standby` だけを、その排他の中で数え直す（前の周の値は使わない） |
 
 ### ログと記録の出力
 
@@ -417,8 +417,8 @@ contracts/
 | `_after_leave` と `_fail` | `route` が `deliver` の手が `deliver_attempts` 回失敗すると `failed` に入り、`delivery_failed` の知らせが 1 つ | 結果に `unreceived` があり今回の起動が成功した周は、失敗を 1 回数えたうえで `launched` に足す。最後の試行の子が受領せずに終わり `sent` が偽の結果では、`_fail` は 1 回で知らせも 1 つ。同じ番号の `unreceived` を載せた `lock` の待ちが 2 周続いても、失敗は 1 回。新しい予約から打った初めての起動が失敗した結果は `sent` が真で、起動の上限が 1 回なら `failed` に入り知らせが 1 つ。起動の上限が 2 回で、起動が失敗した結果（`tried` 付き）を数えた次の周に照合が同じ番号の `retry` を返しても、失敗は 1 回のまま。`final` の失敗は `failed` に入り `final` には入らず、知らせを閉じると候補に戻る | `route` が `launch` の手が尽きたら `launch_failed` |
 | `_recoveries` | 消えた作業のスプリントが `standby` に載れば回復の手を作らない | `waiting` に載り回答済み（`awaiting`）でも、作るのは `/goal` の入れ直しだけ | 中止中の計画は今のまま中止の手 |
 | `snapshot_of`・`_leaves`（予約の復元） | `_reserve` が `standby_left` を書いた直後にステップが途切れた計画から、`snapshot_of` → `_leaves` で、同じ `key`（予約の `act`）・同じ `covers`・同じ `requests` を持ち `reserved` が立った `Leave` が作られる | 予約で待ちがすべて覆われ `waits` が空のレーンでも作られる。待ちも予約も無いレーンは載らない | 受領が済んだ予約からは作らない |
-| `leave_standby` | 許可 → `standby_left` → 返送 → `entered` → `answer_delivered` | 承認 1 件でキャッシュが失効なら続きの起動 1 回。`no-seat` の打ち直しは許可を呼び直さない。引き継いだ予約の打ち直しは `recounted` が数えた、別レーンの新しい待機を含む `standby` をハブへ渡す | 返送が `pending` で取り下げられなければ予約を残して `in-flight`。尽きた失敗では受領していないキーだけを覆う `standby_returned` を書く |
-| `_reconcile` | 回答の結果が `entered` なら補って打たない | 前の行の `row_resumed`（`act` が違う）だけでは補わない。`row_resumed` が A だけを受領していれば `partial` で B を戻す | 処理中なら `in-flight` で打たない。続きの起動を頼む前に `launching` の `standby_tried` を記録した後、子が `row_resumed` を書かずに終われば `retry` とその `standby_tried` の番号。`launching` を記録した直後に途切れて起動を頼んでいなくても `retry` で、起動の上限が 1 回なら打たずに予約を戻す。返送が `pending` の `standby_tried` の後にラッパーが `cache-expired` を書けば `continue` で、返送を打ち直さず続きの起動だけを打つ。残りの試行を減らすのは未計上の `retry`（試行の番号が `counted` と違う）だけである。未計上の `retry` で残りが 1 回なら、`leave_standby` は起動せずに予約を戻す。`continue` では、残りが 1 回でも、その試行の続きとして起動する。予約より前からいる子（`standby_left` の `child` と同じ `pid`・`child_pid`）が承認を待って生きていても、`in-flight` にしない。この子がいる状態で `standby_left` の直後に途切れ、予約の後の `standby_tried` が無ければ `fresh` で、起動の上限が 1 回でも失敗に数えずに初めての試行を打つ。同じ子へ打った返送が `cache-expired` で確定したら `continue` で続きの起動を打つ。返送が `pending` の `standby_tried` の後、ラッパーが結果を書かずに終われば、残った要求を取り下げてから `continue`。そのとき `row_resumed` が受領を示していれば `done` |
+| `leave_standby` | 許可 → `standby_left` → 返送 → `entered` → `answer_delivered` | 承認 1 件でキャッシュが失効なら続きの起動 1 回。`no-seat` の実行し直しは許可を呼び直さない。引き継いだ予約の実行し直しは `recounted` が数えた、別レーンの新しい待機を含む `standby` をハブへ渡す | 返送が `pending` で取り下げられなければ予約を残して `in-flight`。尽きた失敗では受領していないキーだけを覆う `standby_returned` を書く |
+| `_reconcile` | 回答の結果が `entered` なら補って打たない | 前の行の `row_resumed`（`act` が違う）だけでは補わない。`row_resumed` が A だけを受領していれば `partial` で B を戻す | 処理中なら `in-flight` で打たない。続きの起動を頼む前に `launching` の `standby_tried` を記録した後、子が `row_resumed` を書かずに終われば `retry` とその `standby_tried` の番号。`launching` を記録した直後に途切れて起動を頼んでいなくても `retry` で、起動の上限が 1 回なら打たずに予約を戻す。返送が `pending` の `standby_tried` の後にラッパーが `cache-expired` を書けば `continue` で、返送を実行し直さず続きの起動だけを打つ。残りの試行を減らすのは未計上の `retry`（試行の番号が `counted` と違う）だけである。未計上の `retry` で残りが 1 回なら、`leave_standby` は起動せずに予約を戻す。`continue` では、残りが 1 回でも、その試行の続きとして起動する。予約より前からいる子（`standby_left` の `child` と同じ `pid`・`child_pid`）が承認を待って生きていても、`in-flight` にしない。この子がいる状態で `standby_left` の直後に途切れ、予約の後の `standby_tried` が無ければ `fresh` で、起動の上限が 1 回でも失敗に数えずに初めての試行を打つ。同じ子へ打った返送が `cache-expired` で確定したら `continue` で続きの起動を打つ。返送が `pending` の `standby_tried` の後、ラッパーが結果を書かずに終われば、残った要求を取り下げてから `continue`。そのとき `row_resumed` が受領を示していれば `done` |
 
 ## `plan/status_view.py`
 
@@ -470,7 +470,7 @@ contracts/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `row resumed` の引数 | `--answered` の後に 2 つの値を並べた | 打ち方の誤り | `argparse` | 今の引数の誤りと同じく断る | 引数の誤りの結果 JSON・終了コード 2 | 打ち直す |
+| `row resumed` の引数 | `--answered` の後に 2 つの値を並べた | 打ち方の誤り | `argparse` | 今の引数の誤りと同じく断る | 引数の誤りの結果 JSON・終了コード 2 | 実行し直す |
 | `read` | 項目の `standby` の形が違う | 旧い版の `ndf lanes seats` | 項目の読み | その名前を待機として扱わない（多い側に倒れる） | 無し | — |
 
 ### 単体テストの観点
@@ -503,9 +503,9 @@ contracts/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_under_admit_lock` | `relay.hub-wait` の間に排他を取れない | 計画の起動が長く排他を持つ | `durable_locks.admit_lock` の `AdmitBusy` | 要求を送らずに断る | 結果 JSON の `stopped`（原因 `admit_busy`、要求を送っていない旨）・終了コード 1 | 利用者が打ち直してよい（何も送っていない） |
+| `_under_admit_lock` | `relay.hub-wait` の間に排他を取れない | 計画の起動が長く排他を持つ | `durable_locks.admit_lock` の `AdmitBusy` | 要求を送らずに断る | 結果 JSON の `stopped`（原因 `admit_busy`、要求を送っていない旨）・終了コード 1 | 利用者が実行し直してよい（何も送っていない） |
 | `_standby` | `held` に無い名前 | 頼む側の誤り | 名前の照合 | 無視する（I7） | 無し | — |
-| `_parser` | `--standby` だけで `--replace` が無い | 打ち方の誤り | 引数の検査 | 断る | 引数の誤り・終了コード 2 | 打ち直す |
+| `_parser` | `--standby` だけで `--replace` が無い | 打ち方の誤り | 引数の検査 | 断る | 引数の誤り・終了コード 2 | 実行し直す |
 
 ### 単体テストの観点
 
@@ -686,7 +686,7 @@ contracts/
 | `_cache_alive` | 会話の記録の場所が無い | 子の起動の記録が無い | `self._transcript(sec)` | 偽（失効とみなす） | 無し | — |
 | `_on_answer` | 失効 | 上の判定 | `_stop_for_answer` の `expired` | 子を止めず、質問を閉じず、`answer.json` を消して `cache-expired` を書く | `ndf relay answer` が `stopped`（原因 `cache_expired`）・終了コード 1 | 起動の手が同じ予約で続きの起動を打つ |
 | `_on_answer` | 質問の排他を取れない | hook が持つ | `_stop_for_answer` の `held` | 今のとおり要求を残し、次の見回りで止める直前にもう一度判定する | 無し | — |
-| `_wait_result` | 自分の `attempt` の結果が来ない | ラッパーが処理していない・遅い | 締め切り | これまでは `not_entered` を返していたが、この設計では未確定の `pending` を返す。ラッパーが書いた `not_entered`（確定した失敗）と区別する | `stopped`（原因 `pending`、`items` の要素に `attempt`） | `--withdraw <attempt>` で取り下げてから打ち直す。`taken` なら結果を待つ |
+| `_wait_result` | 自分の `attempt` の結果が来ない | ラッパーが処理していない・遅い | 締め切り | これまでは `not_entered` を返していたが、この設計では未確定の `pending` を返す。ラッパーが書いた `not_entered`（確定した失敗）と区別する | `stopped`（原因 `pending`、`items` の要素に `attempt`） | `--withdraw <attempt>` で取り下げてから実行し直す。`taken` なら結果を待つ |
 
 ### 内部のデータと定数
 
@@ -740,7 +740,7 @@ contracts/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 事象 `standby_left` | 形が契約に合わない | 書き手の誤り | 事象を書くときの契約の検査 | 書かずに `ContractError`（`_reserve` は打たずに失敗を返す） | 起動の失敗として数え、尽きたら `launch_failed` | 直すまで打ち直しても同じ |
+| 事象 `standby_left` | 形が契約に合わない | 書き手の誤り | 事象を書くときの契約の検査 | 書かずに `ContractError`（`_reserve` は打たずに失敗を返す） | 起動の失敗として数え、尽きたら `launch_failed` | 直すまで実行し直しても同じ |
 
 ### 単体テストの観点
 

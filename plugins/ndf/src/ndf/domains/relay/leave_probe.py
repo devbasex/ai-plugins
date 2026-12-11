@@ -71,7 +71,7 @@ def attempt_outcome(wrapper: str, tool_use_id: str, attempt: str) -> Optional[st
     return None if got is None else str(got["result"])
 
 
-def answer_entered(wrapper: str, tool_use_id: str) -> bool:
+def wrapper_answer_entered(wrapper: str, tool_use_id: str) -> bool:
     """質問 `tool_use_id` の回答が入力済みか（質問ごとの最新の結果が `entered`）。"""
     return signals.answer_entered(wrapper_directory(wrapper), tool_use_id)
 
@@ -92,4 +92,6 @@ def hub_has_request(wrapper: str) -> bool:
 
 
 # `ndf lanes` の `main` が受け取り、計画の流れ（`ndf.progress.plan.run_leave`）が読む部品（`ndf.cli.PARTS`）
-PROBE = port.Probe(wrapper_alive, wrapper_state, pending_answer_request, attempt_outcome, answer_entered, hub_has_request, attempt_taken)
+PROBE = port.Probe(
+    wrapper_alive, wrapper_state, pending_answer_request, attempt_outcome, wrapper_answer_entered, hub_has_request, attempt_taken
+)

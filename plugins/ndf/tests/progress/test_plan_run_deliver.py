@@ -77,7 +77,7 @@ def test_4304_an_answered_request_is_delivered_once_and_closed_after_the_lane_ta
     assert act == Deliver("q1", "a", "r1")
     act, state = _dstep(state, Done(act, OK))
     assert act == Sleep(30.0)
-    # 渡した後、受け取った記録が無い間（猶予の内）は打ち直さない
+    # 渡した後、受け取った記録が無い間（猶予の内）は実行し直さない
     act, state = _dstep(state, Done(Observe(), _dsnap(("q1", "a", "r1", True, False, False))))
     assert act == Sleep(30.0)
     # 受け取った記録の後に閉じる
@@ -108,7 +108,7 @@ def test_4304_failed_deliveries_open_one_delivery_failed_and_retry_after_it_is_c
     act, state = _dstep(state, Done(Observe(), pending))
     assert act == Deliver("q1", "a", "r1")
     act, state = _dstep(state, Done(act, {"ok": False, "detail": "no_question: 質問が無い"}))
-    # 同じ読み直しでは打ち直さない
+    # 同じ読み直しでは実行し直さない
     assert act == Sleep(30.0)
     act, state = _dstep(state, Done(Observe(), pending))
     act, state = _dstep(state, Done(act, {"ok": False, "detail": "起動できない"}))
@@ -875,7 +875,7 @@ def test_5151_a_resumed_with_the_act_of_the_reservation_is_a_receipt_and_no_leav
 
 @pytest.mark.parametrize("vanished", [False, True])
 def test_i001_leave_launch_without_a_seat_keeps_the_entry_and_absent_on_both_tries(leaving, tmp_path, vanished):
-    """待機を出る続きの起動は、席の指定付きの 1 回目と席を外した打ち直しに、同じ席の値・導入先と `absent`（`vanished`）を渡す。"""
+    """待機を出る続きの起動は、席の指定付きの 1 回目と席を外した実行し直しに、同じ席の値・導入先と `absent`（`vanished`）を渡す。"""
     leaving.seen["replace_results"] = [{"ok": False, "no_seat": True, "detail": "席が無い"}]
     got = leaving.step(leaving.leave(vanished=vanished))
     assert got["no_seat"] is True and got["sent"] is True and got["launched"] is True
@@ -886,7 +886,7 @@ def test_i001_leave_launch_without_a_seat_keeps_the_entry_and_absent_on_both_tri
 
 
 def test_i001_leave_launch_whose_retry_fails_is_sent_but_not_launched(leaving):
-    """席の無い打ち直しも失敗すれば、起動は打った（`sent`）が起動できていない（`launched` が偽）で、`no_seat` を付けて返す。"""
+    """席の無い実行し直しも失敗すれば、起動は打った（`sent`）が起動できていない（`launched` が偽）で、`no_seat` を付けて返す。"""
     leaving.seen["replace_results"] = [{"ok": False, "no_seat": True, "detail": "席が無い"}, {"ok": False, "detail": "失敗"}]
     got = leaving.step(leaving.leave())
     assert got["ok"] is False and got["no_seat"] is True and got["sent"] is True and got["launched"] is False
@@ -894,7 +894,7 @@ def test_i001_leave_launch_whose_retry_fails_is_sent_but_not_launched(leaving):
 
 
 def test_i001_leave_launch_that_fails_for_another_reason_is_not_retried(leaving):
-    """席以外の理由で断られた待機を出る続きの起動は、打ち直さずに返す。"""
+    """席以外の理由で断られた待機を出る続きの起動は、実行し直さずに返す。"""
     leaving.seen["replace_results"] = [{"ok": False, "detail": "別の失敗"}]
     got = leaving.step(leaving.leave())
     assert got["ok"] is False and "no_seat" not in got and got["sent"] is True and got["launched"] is False

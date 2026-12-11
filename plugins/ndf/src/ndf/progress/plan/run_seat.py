@@ -24,8 +24,8 @@ def continue_launch(
     counted: tuple[tuple[str, ...], tuple[str, ...]] | None = None,
 ) -> dict[str, Any]:
     """動いているレーンの続きの起動（`launch_lane` の続きの分岐・`_relaunch`・`run_leave._launch_leave`）。行を始めた起動の席を使って
-    `go(held, standby, seated=True)` を打ち、登録簿に席が無ければ（`no_seat`）`retry_without_seat` で席の指定を外して打ち直す。
-    `counted` があればその（`held`, `standby`）で打ち、打ち直しも許可を呼び直さない。`where` は打ち直すときだけ読む。"""
+    `go(held, standby, seated=True)` を打ち、登録簿に席が無ければ（`no_seat`）`retry_without_seat` で席の指定を外して実行し直す。
+    `counted` があればその（`held`, `standby`）で打ち、実行し直しも許可を呼び直さない。`where` は実行し直すときだけ読む。"""
     got = go(*(counted or ((), ())), seated=True)
     if not got.get("no_seat"):
         return got

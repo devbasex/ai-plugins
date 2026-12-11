@@ -131,7 +131,7 @@ def _launch_input(view: lane.PlanView, rows: Mapping[str, list[lane.LaneRow]], a
     return launch.prompt(view.name, act.lane, launch.resume_commands(act.sprint, loop, takeover, act.key))
 
 
-def _row_of(rows: Mapping[str, list[lane.LaneRow]], act: Leave) -> lane.LaneRow:
+def _leave_row(rows: Mapping[str, list[lane.LaneRow]], act: Leave) -> lane.LaneRow:
     """`rows[act.lane]` から `act.row` の行を引く。無ければ StopIteration（呼び出し側は予約の確認で有ると分かっている）。"""
     return next(r for r in rows[act.lane] if r.key == act.row)
 
@@ -150,7 +150,7 @@ def _deliver_leave(spec: dict[str, Any], act: Leave, wrapper: str) -> dict[str, 
     asked = view.requests.get(act.requests[0]) if act.requests else None
     if asked is None:
         return None
-    row = _row_of(rows, act)
+    row = _leave_row(rows, act)
     loop = launch.loop_of(act.lane, row)
     line = delivery.answer_line(spec["plan"], asked, row, loop, row.recovery_seq > 0, act.key)
     sent = delivery.to_wrapper(wrapper, str(asked.body["tool_use_id"]), line, require_cache=True)
