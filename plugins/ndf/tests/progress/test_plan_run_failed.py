@@ -381,7 +381,7 @@ def _advance(where):
 
 def _held(where):
     """失敗の記録を片付けで移さない保持の目印（`durable.hold_name`）が計画 p6 のキーにあるか。"""
-    return (where.root / durable.DBOS_DIR / f"{durable.run_name(plan_run.run_key('p6'))}{durable.HOLD_SUFFIX}").exists()
+    return (where.root / durable.DBOS_DIR / f"{durable.run_name(plan_run.durable_key('p6'))}{durable.HOLD_SUFFIX}").exists()
 
 
 def test_advance_stops_with_workflow_failed_for_a_code_exception_instead_of_raising_the_recorded_one(runs, running):

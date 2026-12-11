@@ -141,25 +141,14 @@ class Where:
     cwd: Path
 
 
-def run_key(plan: str) -> str:
+def durable_key(plan: str) -> str:
     return f"{RUN_PREFIX}{plan}"
 
 
 def workflow_id(plan: str, attempt: int = 1) -> str:
     """計画の耐久ワークフローの ID。2 本目以降（前の 1 本が `cancel_failed` で終わった後）は番号を付ける。"""
-    base = f"{durable.run_name(run_key(plan))}{WORKFLOW_SUFFIX}-r{LANES_REVISION}"
+    base = f"{durable.run_name(durable_key(plan))}{WORKFLOW_SUFFIX}-r{LANES_REVISION}"
     return base if attempt == 1 else f"{base}-{attempt}"
-
-
-def attempt_of(plan: str, workflow: str) -> int | None:
-    """`workflow_id` の逆。`workflow` がこの計画の耐久ワークフローの ID なら番号を、当たらなければ None を返す。"""
-    base = workflow_id(plan)
-    if workflow == base:
-        return 1
-    rest = workflow[len(base) + 1 :] if workflow.startswith(f"{base}-") else ""
-    if not (rest.isascii() and rest.isdigit()) or rest.startswith("0"):
-        return None
-    return int(rest) if int(rest) >= 2 else None
 
 
 def policy() -> Policy:
@@ -990,14 +979,14 @@ def advance(where: Where, plan: str, pol: Policy, before: Callable[[], None] | N
     if view.state == run_decide.COMPLETED:
         return RunState(outcome=run_decide.OUTCOME_COMPLETED).as_result()
     seen = run_resume.Seen(where.url, where.root, plan_id, events, functools.partial(workflow_id, plan), spec_of(where, plan_id, plan, pol))
-    name = durable.run_name(run_key(plan))
+    name = durable.run_name(durable_key(plan))
 
     def hold() -> None:
         if before is not None:
             before()
         durable.hold_name(where.root, name)
 
-    with durable.session(where.root, run_key(plan), before=hold, revision=LANES_REVISION), _indexed_until_done(plan_id):
+    with durable.session(where.root, durable_key(plan), before=hold, revision=LANES_REVISION), _indexed_until_done(plan_id):
         return run_resume.run(seen, name, functools.partial(durable.start, lanes_workflow))
 
 

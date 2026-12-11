@@ -128,7 +128,7 @@ def _failed_runs(root: Path, plan: str) -> list[str]:
 
     記録が無い・読めないときは空（`--rerun` を付けていれば `start_plan` が断る）。
     """
-    key = run.run_key(plan)
+    key = run.durable_key(plan)
     url = durable.run_url(root, key)
     path = store.sqlite_path(url)
     if path is not None and not path.is_file():

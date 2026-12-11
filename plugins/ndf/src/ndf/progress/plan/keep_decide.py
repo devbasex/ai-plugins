@@ -20,7 +20,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, NamedTuple, Optional
 
@@ -42,8 +42,6 @@ FINAL_OUTCOMES = (
 STORE_BUSY, WORKFLOW_FAILED, OTHER = "store_busy", "workflow_failed", "other"
 # 原因が `other` のときの理由の固定の文
 OTHER_MEANING = "見守りプロセスの子が異常に終わった"
-# 既知の値に解決できない例外のクラスの名前
-UNKNOWN = "unknown"
 # 例外が止まりの種類を持たないときの `error.summary`（`run_failed.failure_of` が載せ、知らせはこの文か止まりの種類の表の文だけを載せる）
 NO_SUMMARY = "例外の本文は記録 `log` にある"
 # `--rerun` を付けたコマンドの前に確かめること・返送待ちを読めなかったときに確かめること
@@ -153,13 +151,13 @@ class Known:
     errors: frozenset[str]
 
 
-def cause_of(kind: Optional[str]) -> str:
+def notice_cause(kind: Optional[str]) -> str:
     """子の止まりの種類を、知らせの原因（`store_busy`・`workflow_failed`・`other`）へ畳む。"""
     return kind if kind in (STORE_BUSY, WORKFLOW_FAILED) else OTHER
 
 
 def _in(value: object, pool: Collection[str]) -> bool:
-    """`value` が文字列で `pool` にあるか（辞書・配列など照合できない値は無いとして扱う）。"""
+    """`value` が文字列で `pool` にあるか（辞書・配列など文字列でない値は無いとして扱う）。"""
     return isinstance(value, str) and value in pool
 
 
@@ -169,27 +167,39 @@ def _summary_of(value: object) -> str:
     return value if isinstance(value, str) and _in(value, known) else NO_SUMMARY
 
 
+def attempt_of(base: str, workflow: str) -> Optional[int]:
+    """`run.workflow_id` の逆。`workflow` が 1 本目の ID `base` の実行の ID なら番号を、当たらなければ None を返す。"""
+    if workflow == base:
+        return 1
+    rest = workflow[len(base) + 1 :] if workflow.startswith(f"{base}-") else ""
+    if not (rest.isascii() and rest.isdigit()) or rest.startswith("0"):
+        return None
+    return int(rest) if int(rest) >= 2 else None
+
+
 def notice_of(
     plan: str,
     cause: str,
     code: Optional[int],
     failure: Optional[dict[str, Any]],
     known: Known,
-    attempt_of: Callable[[str, str], Optional[int]],
+    base: str,
 ) -> tuple[str, dict[str, Any]]:
     """知らせの理由の文と、知らせへ載せる項目を組む。子の `summary` は使わない。
 
+    `base` はこの計画の 1 本目の実行の ID（`run.workflow_id(plan)`）。
     `workflow_failed` は、`failure.workflow` がこの計画の実行の ID（`attempt_of` が番号を返す）のときだけ項目を載せ、当たらなければ
     `other` として組む。`step`・`error.type` は `known` にある値だけを載せる。文字の形では判定しない（英数字と `_` だけの資格情報も通る）。
     """
     got = failure if isinstance(failure, dict) else {}
     workflow = got.get("workflow")
-    if cause != WORKFLOW_FAILED or not isinstance(workflow, str) or attempt_of(plan, workflow) is None:
+    if cause != WORKFLOW_FAILED or not isinstance(workflow, str) or attempt_of(base, workflow) is None:
         meaning = causes.row(cause).meaning if cause == STORE_BUSY else OTHER_MEANING
         return f"終了コード {code}（{meaning}）", {}
     error = got.get("error") if isinstance(got.get("error"), dict) else {}
     step = got["step"] if _in(got.get("step"), known.steps) else None
-    kind = error["type"] if _in(error.get("type"), known.errors) else UNKNOWN
+    # 既知の値に解決できない例外のクラスは `unknown` にする
+    kind = error["type"] if _in(error.get("type"), known.errors) else "unknown"
     rerun = got.get("rerun") is True
     items: dict[str, Any] = {"workflow": workflow}
     if step is not None:

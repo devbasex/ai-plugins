@@ -21,7 +21,7 @@ def test_the_app_version_name_and_the_format_stay_as_they_are():
 
 def test_the_lanes_revision_enters_the_app_version_and_the_workflow_id():
     """並列の進行の番号が違うバージョンは、前の実行を回復せず、新しい ID の耐久ワークフローを始める。"""
-    key = run.run_key("p6")
+    key = run.durable_key("p6")
     revised = durable.app_version(key, run.LANES_REVISION)
     assert revised == f"format-{durable.FORMAT}-r{run.LANES_REVISION}-{durable.run_name(key)}"
     assert run.workflow_id("p6") == f"{durable.run_name(key)}-lanes-r{run.LANES_REVISION}"
@@ -42,4 +42,4 @@ def test_advance_opens_the_durable_session_with_the_lanes_revision(monkeypatch, 
     monkeypatch.setattr(run.durable, "session", session)
     with pytest.raises(RuntimeError):
         run.advance(run.Where(tmp_path, "sqlite://", REPO, tmp_path), "p6", run.Policy(poll=30.0, attempts=2))
-    assert seen == [(run.run_key("p6"), run.LANES_REVISION)]
+    assert seen == [(run.durable_key("p6"), run.LANES_REVISION)]

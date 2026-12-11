@@ -360,7 +360,7 @@ def _exception_names(cls: type[BaseException] = BaseException) -> set[str]:
     return out
 
 
-def known() -> keep_decide.Known:
+def resolvable() -> keep_decide.Known:
     """知らせの項目を解決する既知の値（計画の耐久ステップの名前と、例外のクラスの名前）。"""
     return keep_decide.Known(steps=durable.step_names(), errors=frozenset(_exception_names()))
 
@@ -432,8 +432,8 @@ class _Keeper:
 
     def _notice(self, seen: keep_decide.Seen) -> tuple[str, str, dict[str, Any]]:
         """子の止まりから、知らせの原因・理由の文・項目を組む。"""
-        cause = keep_decide.cause_of(seen.kind)
-        reason, items = keep_decide.notice_of(self.plan, cause, self.code, seen.failure, known(), plan_run.attempt_of)
+        cause = keep_decide.notice_cause(seen.kind)
+        reason, items = keep_decide.notice_of(self.plan, cause, self.code, seen.failure, resolvable(), plan_run.workflow_id(self.plan))
         # この計画の実行に当たらない `workflow_failed` は、項目を載せずに `other` として知らせる
         return (keep_decide.OTHER if cause == keep_decide.WORKFLOW_FAILED and not items else cause), reason, items
 

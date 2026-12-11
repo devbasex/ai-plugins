@@ -315,7 +315,7 @@ def _errored(monkeypatch, tmp_path, *records):
     """`durable.workflows` が返す記録を差し替える。`records` は (workflow_id, status)。読んだキーを返す入れ物を返す。
     記録のファイルは中身の無いものを置く（無ければ読まずに空を返すため）。"""
     asked = []
-    record = store.sqlite_path(durable.run_url(tmp_path / "store", plan_run.run_key("p6")))
+    record = store.sqlite_path(durable.run_url(tmp_path / "store", plan_run.durable_key("p6")))
     record.parent.mkdir(parents=True, exist_ok=True)
     record.touch()
 
@@ -339,7 +339,7 @@ def test_start_by_name_and_by_plan_file_put_the_same_failed_ids_in_plan_resumed(
     by_name = _last_resumed(tmp_path)
     assert _cli(capsys, "start", path)[0] == 0
     assert _last_resumed(tmp_path) == by_name == {"failed": ["wf-1", "wf-3"], "rerun": []}
-    assert asked == [plan_run.run_key("p6")] * 2
+    assert asked == [plan_run.durable_key("p6")] * 2
 
 
 def test_start_rerun_puts_the_given_ids_in_plan_resumed_and_refuses_one_that_did_not_fail(no_git, capsys, tmp_path, monkeypatch):

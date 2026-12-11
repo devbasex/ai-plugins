@@ -541,7 +541,7 @@ KNOWN = keep_decide.Known(steps=frozenset({"deliver", "launch_lane"}), errors=fr
 
 
 def _notice(cause, code, failure, known):
-    return keep_decide.notice_of(PLAN, cause, code, failure, known, keep.plan_run.attempt_of)
+    return keep_decide.notice_of(PLAN, cause, code, failure, known, keep.plan_run.workflow_id(PLAN))
 
 
 def _failure(step="launch_lane", error_type="AttributeError", workflow=WORKFLOW, rerun=False, **extra):
@@ -563,8 +563,8 @@ def test_5550_a_workflow_failed_child_gives_up_at_once_without_counting():
     ("kind", "cause"),
     [("store_busy", "store_busy"), ("workflow_failed", "workflow_failed"), ("invalid", "other"), (None, "other")],
 )
-def test_5550_cause_of_folds_the_stop_kind_into_three_causes(kind, cause):
-    assert keep_decide.cause_of(kind) == cause
+def test_5550_notice_cause_folds_the_stop_kind_into_three_causes(kind, cause):
+    assert keep_decide.notice_cause(kind) == cause
 
 
 def test_5550_a_store_busy_notice_names_the_congestion_and_carries_no_failure_items():
@@ -645,10 +645,10 @@ def test_5550_only_requests_of_the_plan_and_its_lanes_are_kept():
 
 
 def test_5550_attempt_of_is_the_inverse_of_workflow_id():
-    assert [keep.plan_run.attempt_of(PLAN, keep.plan_run.workflow_id(PLAN, n)) for n in (1, 2, 12)] == [1, 2, 12]
     base = keep.plan_run.workflow_id(PLAN)
+    assert [keep_decide.attempt_of(base, keep.plan_run.workflow_id(PLAN, n)) for n in (1, 2, 12)] == [1, 2, 12]
     for bad in ("", "x", base + "-0", base + "-1", base + "-x", base + "-2a", keep.plan_run.workflow_id("p7", 2)):
-        assert keep.plan_run.attempt_of(PLAN, bad) is None
+        assert keep_decide.attempt_of(base, bad) is None
 
 
 def _stopped(kind, failure=None, summary="止まった"):
