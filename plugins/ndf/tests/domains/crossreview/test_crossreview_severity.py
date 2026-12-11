@@ -148,3 +148,9 @@ def test_load_table_failure_is_table_invalid(monkeypatch):
     finally:
         monkeypatch.undo()
         sd.load_table.cache_clear()
+
+
+def test_code_finding_blocks_only_with_repro():
+    assert _decide(_item()).rule == "no_evidence"
+    assert _decide(_item()).severity == "minor"
+    assert _decide(_item(repro="tests/test_a.py::test_x が落ちる")).severity == "major"
