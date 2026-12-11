@@ -928,6 +928,14 @@ def test_4575_a_start_of_a_row_chooses_the_entry_in_replace_as_now(lane_launch):
     assert seen["entry"] == 0 and seen["replace"][0][1] is None and seen["replace"][0][0].seated is False
 
 
+def test_5008_a_start_of_a_row_waits_at_the_cap_of_the_admission(lane_launch):
+    """行を始める起動は `machine.admitted` を通り、上限に当たれば起動せずに待つ（#5008 の受け入れ条件 14）。
+    収まるときの起動は `test_4575_a_start_of_a_row_chooses_the_entry_in_replace_as_now` が確かめる。"""
+    launch_with, seen, _ = lane_launch
+    held = launch_with(1, how={})
+    assert held["ok"] is False and held["waiting"]["reason"] == launch.MACHINE_LANES and seen["replace"] == []
+
+
 @pytest.mark.parametrize(
     ("snap", "act"),
     [
