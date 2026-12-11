@@ -163,7 +163,9 @@ def import_findings(scope: Scope, children: Children, closures: Mapping[str, fro
                     Finding(RULE, src.rel, 1, f"オーナーの子が children.json に無いモジュール: {module}。表を直す設計 PR を先に通す")
                 )
             continue
-        allowed = reach.setdefault(mine, _reach(mine, closures))
+        if mine not in reach:
+            reach[mine] = _reach(mine, closures)
+        allowed = reach[mine]
         found += [
             Finding(RULE, src.rel, line, f"{mine} の先に要るものに無い {theirs} の {target} を読む（IG1）")
             for line, target, theirs in _owned_targets(src, module, known, children)
