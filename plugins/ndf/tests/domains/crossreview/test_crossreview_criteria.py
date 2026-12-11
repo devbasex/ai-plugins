@@ -430,7 +430,7 @@ from ndf.adapters import git, git_remote  # noqa: E402
 from ndf.domains.crossreview import reviewed_pr  # noqa: E402
 
 SNAP, NEXT, OTHER = "5" * 40, "6" * 40, "7" * 40
-DECL = criteria_decide.CopyDupDecl("plugins/ndf/src/ndf/", "plugins/ndf/src/ndf/checks/README.md", "## コピーで生まれた重複の規則")
+DECL = criteria_decide.CopyDupDecl("plugins/ndf/src/ndf/", "plugins/ndf/src/ndf/sample/README.md", "## コピーで生まれた重複の規則")
 VERIFIED = criteria_decide.CopyDupDecl("src/pkg/", "docs/RULES.md", "### 直し方")
 RAW = {"code": DECL.code, "readme": DECL.readme, "section": DECL.section}
 
@@ -694,7 +694,7 @@ def test_the_fixer_prompt_carries_the_verified_commit_and_declaration(tmp_path, 
 
 def test_the_fixer_prompt_has_no_item_without_a_declaration(tmp_path, monkeypatch) -> None:
     # 同じ構成の別のリポジトリ: 差分とworktreeに README があっても、設定が無ければ入らない
-    (tmp_path / "plugins/ndf/src/ndf/checks").mkdir(parents=True)
+    (tmp_path / DECL.readme).parent.mkdir(parents=True)
     (tmp_path / DECL.readme).write_text("## コピーで生まれた重複の規則\n", encoding="utf-8")
     _Checks(monkeypatch, {})
     run = _readme_run(tmp_path, _Reader("main"))
