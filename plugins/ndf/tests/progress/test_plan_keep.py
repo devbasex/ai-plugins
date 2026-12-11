@@ -629,12 +629,12 @@ def test_5550_a_failure_that_needs_rerun_puts_rerun_with_the_workflow_into_the_c
     assert keep_decide.CHECK_OUTSIDE in reason
 
 
-def test_5550_a_deliver_failure_carries_the_requests_and_unreadable_requests_ask_to_read_the_status():
+def test_5550_a_deliver_failure_carries_the_requests_and_unreadable_requests_return_to_the_user():
     requests = [{"request": "req-1", "lane": "a"}]
     reason, items = _notice("workflow_failed", 1, _failure("deliver", requests=requests), KNOWN)
-    assert items["requests"] == requests and f"ndf lanes status {PLAN}" not in reason
+    assert items["requests"] == requests and keep_decide.CHECK_REQUESTS not in reason
     reason, items = _notice("workflow_failed", 1, _failure("deliver", requests=None), KNOWN)
-    assert items["requests"] is None and f"ndf lanes status {PLAN}" in reason
+    assert items["requests"] is None and keep_decide.CHECK_REQUESTS in reason
 
 
 def test_5550_unknown_step_and_error_type_are_not_carried():
@@ -827,7 +827,7 @@ def test_5550_the_notice_keeps_requests_only_when_they_match_the_stored_pairs(ro
         view, _ = lane.read_plan(conn, pid)
     matched, unmatched = [r for r in view.requests.values() if r.body.get("kind") == keep_decide.RUN_DOWN]
     assert matched.body["requests"] == [{"request": key, "lane": "a"}]
-    assert unmatched.body["requests"] is None and f"ndf lanes status {plan_name}" in unmatched.body["reason"]
+    assert unmatched.body["requests"] is None and keep_decide.CHECK_REQUESTS in unmatched.body["reason"]
     assert FAKE_SECRETS[2] not in json.dumps(unmatched.body, ensure_ascii=False)
 
 
