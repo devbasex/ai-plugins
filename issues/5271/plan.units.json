@@ -8,6 +8,12 @@
       "files": [
         "plugins/ndf/contracts/data/review-severity.json",
         "plugins/ndf/src/ndf/domains/crossreview/severity_decide.py",
+        "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py::plain_path",
+        "plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py::nonblank_text",
+        "plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py::plain_path",
+        "plugins/ndf/src/ndf/domains/crossreview/raised_decide.py::nonblank_text",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py",
+        "plugins/ndf/src/ndf/domains/crossreview/changes.py",
         "plugins/ndf/tests/domains/crossreview/test_crossreview_severity.py"
       ],
       "lines": 380,
@@ -46,6 +52,7 @@
         "plugins/ndf/src/ndf/domains/crossreview/verify.py",
         "plugins/ndf/src/ndf/domains/crossreview/drive_heavy.py",
         "plugins/ndf/src/ndf/domains/crossreview/journal.py",
+        "plugins/ndf/src/ndf/domains/crossreview/journal.py::Checked",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_enter_raised",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_wants_tracks",
         "plugins/ndf/contracts/data/review-criteria.json",
@@ -118,13 +125,16 @@
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_round",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_judged",
         "plugins/ndf/src/ndf/domains/crossreview/drive.py::_fix_lines",
+        "plugins/ndf/src/ndf/domains/crossreview/drive_ranges.py::round_diffs",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::Prepared",
+        "plugins/ndf/src/ndf/domains/crossreview/reviewing.py::write_diff",
         "plugins/ndf/src/ndf/domains/crossreview/changes.py::added_rows",
         "plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py",
         "plugins/ndf/tests/domains/crossreview/test_crossreview_finish.py"
       ],
       "lines": 420,
       "criteria": ["5271:23"],
-      "after": ["T2"]
+      "after": ["T3"]
     },
     {
       "id": "T7",
@@ -181,7 +191,7 @@
       {"unit": "指示", "reason": "review.schema.json と settings.py の読み取りを指示の単位が先に変える"}
     ]},
     {"name": "減らない停止", "tasks": ["T6"], "after": [
-      {"unit": "取り込み", "reason": "止める重さの行を表で決まった重さと decided_severity から数える"}
+      {"unit": "判定役", "reason": "判定役の確認の後に残った新規・再発の指摘を、判定役の単位が作る Checked の fresh・returned から受け取って数える"}
     ]},
     {"name": "起票の候補", "tasks": ["T7"], "after": [
       {"unit": "取り込み", "reason": "行の rule・tracks・topic を起票の候補と論点の判定に使う"}

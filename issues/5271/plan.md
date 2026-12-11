@@ -15,6 +15,7 @@
 | ファイル | 変える中身 | タスク |
 | --- | --- | --- |
 | `contracts/data/review-severity.json`（新設）・`crossreview/severity_decide.py`（新設） | 重さの表と、表を読んで 1 件の重さを決める関数 | Task 1 |
+| `crossreview/criteria_decide.py`・`leftover_decide.py`・`raised_decide.py`・`journal.py`・`changes.py` | パスと文字列の正規化（`plain_path`・`nonblank_text`）を `criteria_decide` へ移し、呼び手の import を向け直す（`severity_decide` からの循環 import を避ける） | Task 1 |
 | `crossreview/raised_decide.py`・`journal.py`・`report_decide.py`・`prior_decide.py` | 相手役の指摘を表で決めた重さで行にし、MVV の固定をやめる | Task 2 |
 | `crossreview/criteria_decide.py`・`reviewing.py`・`contracts/data/review-criteria.json` | 相手役に 3 つの軸を書かせる指示（Task 2）、判定役への指示（Task 3）、2 ラウンド目以降の確かめと脅威の範囲（Task 4） | Task 2・3・4 |
 | `crossreview/cli.py`・`settings.py` | 重さの表の読み込みと `precondition`（Task 2）、`procedure_paths` と `threat_scope` の読み取り（Task 4）、大きさから決める上限（Task 5） | Task 2・4・5 |
@@ -22,7 +23,8 @@
 | `crossreview/fixer.py` | 修正担当への指示に脅威の範囲を入れる（Task 4）、送った修正の範囲 `fix_range` を記録する（Task 6） | Task 4・6 |
 | `contracts/schemas/ndf-settings/review.schema.json`・`.ndf/review.json`（リポジトリの根） | `procedure_paths`・`threat_scope` のキー（Task 4）、`limits` の説明（Task 5） | Task 4・5 |
 | `adapters/git.py`・`crossreview/changes.py`・`contracts/limits.py`・`contracts/schemas/limits.schema.json`・上限の 2 つのファイル | `--numstat -z` の 1 回の起動から PR の大きさを数え、上限を決める（Task 5）。`changes.added_rows` は Task 6 | Task 5・6 |
-| `crossreview/drive.py` | `_enter_raised`（Task 2・3）、`_wants_tracks` の削除（Task 3）、`_start` の注意（Task 4）、上限を数える位置（Task 5）、直しが生んだ止める指摘と減らない停止（Task 6） | Task 2〜6 |
+| `crossreview/drive_ranges.py`・`reviewing.py` の `Prepared`・`write_diff` | 前の head からの差分に書いた本文の `MergedDiff` を、直しの行の取り出しへ渡す | Task 6 |
+| `crossreview/drive.py` | `_enter_raised`（Task 2・3。判定役の確認の後の新規・再発の指摘を返す形は Task 3）、`_wants_tracks` の削除（Task 3）、`_start` の注意（Task 4）、上限を数える位置（Task 5）、直しが生んだ止める指摘と減らない停止（Task 6） | Task 2〜6 |
 | `crossreview/rounds_decide.py`・`finish_decide.py` | 終わり方 `stalled` と、直しが生んだ止める指摘の数え方 | Task 6 |
 | `crossreview/leftover_decide.py`・`leftover.py` の `candidates` | 起票の候補の種類と、論点の Issue の本文・目印・寄せ先の選び方 | Task 7 |
 | `crossreview/leftover.py`・`cli_report.py`・`contracts/limits/cross-review.topic-index-grace.json`（新設） | 起票のポートの追記と注記の読み取り、論点ごとのロック、論点の Issue への寄せ方 | Task 8 |
@@ -32,12 +34,12 @@
 
 ## タスク分解
 
-分け方と順番の理由: 重さを決める部品（表と `severity_decide`）を先に単独で作り、次に相手役の指摘を表に通す取り込みへ切り替える。取り込みを切り替えた時点で、相手役は重さを書かなくなる。ほかのすべてのタスク（判定役・指示・停止・起票）は、「表で決まった重さ」と行の新しい欄（`rule`・`decided_severity`・`topic`・`tracks`）を前提にできる。その後は、同じ指示の文（`review-criteria.json`）を書き換える判定役（Task 3）と指示（Task 4）を順に置き、設定のファイルを共有する上限（Task 5）をその後に置く。減らない停止（Task 6）と起票（Task 7・8）は、取り込みの後なら互いに触る関数が重ならないので並べて進められる。手順書と用語集（Task 9）は、決まりがすべてそろってから書く。変更の種類は機能追加なので、各タスクの最初に今の振る舞いを縛る退行テストを置く。縛るのは、尺度を読むほかの Skill、`--max-rounds` を渡したとき、主な流れで防御の無い保護の種類の指摘が止まることである。
+分け方と順番の理由: 重さを決める部品（表と `severity_decide`）を先に単独で作り、次に相手役の指摘を表に通す取り込みへ切り替える。取り込みを切り替えた時点で、相手役は重さを書かなくなる。ほかのすべてのタスク（判定役・指示・停止・起票）は、「表で決まった重さ」と行の新しい欄（`rule`・`decided_severity`・`topic`・`tracks`）を前提にできる。その後は、同じ指示の文（`review-criteria.json`）を書き換える判定役（Task 3）と指示（Task 4）を順に置き、設定のファイルを共有する上限（Task 5）をその後に置く。起票（Task 7・8）は、取り込みの後なら判定役・指示・上限・減らない停止と触る関数が重ならないので並べて進められる。減らない停止（Task 6）は判定役（Task 3）の後に置く。直しが生んだ止める指摘を数えるには、判定役の確認の後に止める重さのまま残った新規・再発の指摘を `_round` が受け取る必要がある。その受け渡し（`journal.Checked` の `fresh`・`returned` と、それを返す `drive._enter_raised`）は Task 3 が作り、Task 6 は使うだけにする。両方で別々に作ると、統合したときに件数の取り方が変わるためである。手順書と用語集（Task 9）は、決まりがすべてそろってから書く。変更の種類は機能追加なので、各タスクの最初に今の振る舞いを縛る退行テストを置く。縛るのは、尺度を読むほかの Skill、`--max-rounds` を渡したとき、主な流れで防御の無い保護の種類の指摘が止まることである。
 
 ### Task 1: 重さの表と、1 件の重さを決める関数を作る
 
-- **対象ファイル:** `plugins/ndf/contracts/data/review-severity.json`（新設）、`plugins/ndf/src/ndf/domains/crossreview/severity_decide.py`（新設）、`plugins/ndf/tests/domains/crossreview/test_crossreview_severity.py`（新設）
-- **変更内容:** 詳細設計書の「重さの表と決め方」の `Rule`・`Table`・`Context`・`Axes`・`Decided`・`TableInvalid`・`load_table`・`target_of`・`axes_of`・`decide`・`topic_of` と、表の 11 行・軸の値・対象の種類のパスの形・防御の必要数・論点の一覧。どこからも呼ばないので、既存の振る舞いは変わらない
+- **対象ファイル:** `plugins/ndf/contracts/data/review-severity.json`（新設）、`plugins/ndf/src/ndf/domains/crossreview/severity_decide.py`（新設）、`criteria_decide.py`（`plain_path`・`nonblank_text` を移して受け入れる）、`leftover_decide.py`・`raised_decide.py`（移す元）、`journal.py`・`changes.py`（import を `criteria_decide` へ向ける）、`plugins/ndf/tests/domains/crossreview/test_crossreview_severity.py`（新設）
+- **変更内容:** 詳細設計書の「重さの表と決め方」の `Rule`・`Table`・`Context`・`Axes`・`Decided`・`TableInvalid`・`load_table`・`target_of`・`axes_of`・`decide`・`topic_of` と、表の 11 行・軸の値・対象の種類のパスの形・防御の必要数・論点の一覧。パスと文字列の正規化（`plain_path`・`nonblank_text`）は、循環 import を避けるため `criteria_decide` へ移す（中身は変えない）。新しい関数はどこからも呼ばず、正規化の移動は中身を変えないので、既存の振る舞いは変わらない
 - **満たす受け入れ条件:** 2・3・4・5・9・10・11・14・15・16（表の行で決まる部分）
 - **進め方:** 設計書の「処理の流れ」の条件が重なる例 8 行と、テスト設計の 2〜5・9〜11・14〜16 の行を落ちるテストで書く → 表と関数を書いて通す → 整理
 
@@ -50,8 +52,8 @@
 
 ### Task 3: 判定役の回答を 3 つの軸の値へ当て直し、表を引き直す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/verify_decide.py`、`verify.py`、`drive_heavy.py`、`journal.py`（`apply_checks`）、`drive.py`（`_enter_raised`・`_wants_tracks`）、`plugins/ndf/contracts/data/review-criteria.json`（判定役への指示）、`plugins/ndf/tests/domains/crossreview/test_crossreview_verify.py`・`test_crossreview_journal_checks.py`
-- **変更内容:** 詳細設計書の「判定役の確認」の `Verdict`・`select`・`_verdict`・`reaxed`・`unlowering`・`confirm_heavy`・`apply_checks` と、`lowers`・`_never_lowered`・`_wants_tracks` の削除
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/verify_decide.py`、`verify.py`、`drive_heavy.py`、`journal.py`（`apply_checks`）、`journal.py`（`Checked`）、`drive.py`（`_enter_raised`・`_wants_tracks`）、`plugins/ndf/contracts/data/review-criteria.json`（判定役への指示）、`plugins/ndf/tests/domains/crossreview/test_crossreview_verify.py`・`test_crossreview_journal_checks.py`
+- **変更内容:** 詳細設計書の「判定役の確認」の `Verdict`・`read`・`select`・`_verdict`・`reaxed`・`unlowering`・`confirm_heavy`・`apply_checks`・`Checked`・`_enter_raised` と、`lowers`・`_never_lowered`・`_wants_tracks` の削除。`Checked` の `fresh`・`returned` は Task 6 が使う受け渡しなので、ここで形を決める
 - **満たす受け入れ条件:** 7
 - **進め方:** 設計書の「判定役の回答」の期待値の表 9 行を落ちるテストで書く → 当て直しと引き直しを書いて通す → 整理
 
@@ -71,7 +73,7 @@
 
 ### Task 6: 直しが生んだ止める指摘が減らないとき、終わり方 `stalled` で止める
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/fixer.py`（`send_fix`・`_record_fixes`）、`rounds_decide.py`、`finish_decide.py`、`drive.py`（`_round`・`_judged`・`_fix_lines`）、`changes.py`（`added_rows`）、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`・`test_crossreview_finish.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/crossreview/fixer.py`（`send_fix`・`_record_fixes`）、`rounds_decide.py`、`finish_decide.py`、`drive.py`（`_round`・`_judged`・`_fix_lines`）、`drive_ranges.py`（`round_diffs`）、`reviewing.py`（`Prepared`・`write_diff`）、`changes.py`（`added_rows`）、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`・`test_crossreview_finish.py`
 - **変更内容:** 詳細設計書の「直しが生んだ止める指摘と減らない停止」の関数
 - **満たす受け入れ条件:** 23
 - **進め方:** テスト設計の 23 の行の並び（3→3→4 で止まる、3→2→2・0→0→1・0→1→1・1→1→1 で止まらない、保護の種類があれば止めない、行で数えない条件）を落ちるテストで書く → 通す → 整理
@@ -108,19 +110,19 @@
 | 判定役 | Task 3 | 5271:7 | 420 | 3 | 取り込み（行に保存した対象の種類と軸の値で表を引き直し、journal.py と review-criteria.json を同じく書き換える） | 3 |  |
 | 指示 | Task 4 | 5271:11・5271:12・5271:13・5271:17・5271:18 | 380 | 4 | 判定役（review-criteria.json の指示の文を判定役の単位の後に書き換える） | 6 |  |
 | 上限 | Task 5 | 5271:21・5271:22・5271:24 | 460 | 5 | 指示（review.schema.json と settings.py の読み取りを指示の単位が先に変える） | 8 |  |
-| 減らない停止 | Task 6 | 5271:23 | 420 | 3 | 取り込み（止める重さの行を表で決まった重さと decided_severity から数える） | 4 |  |
+| 減らない停止 | Task 6 | 5271:23 | 420 | 4 | 判定役（判定役の確認の後に残った新規・再発の指摘を、判定役の単位が作る Checked の fresh・returned から受け取って数える） | 4 |  |
 | 起票の候補 | Task 7 | 5271:20 | 300 | 3 | 取り込み（行の rule・tracks・topic を起票の候補と論点の判定に使う） | 5 |  |
 | 論点の Issue | Task 8 | 5271:19 | 620 | 4 | 起票の候補（topic_target・topic_issue_parts・append_body を使い、leftover.py の candidates を同じく触る） | 7 |  |
 | 手順書と用語集 | Task 9 | 無し | 300 | 6 | 上限（上限の決め方を手順書に書く）、減らない停止（終わり方 stalled を手順書に書く）、論点の Issue（論点の Issue への寄せ方を手順書に書く） | 9 |  |
 
 ## 並列と直列
 
-| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触るファイルが重ならない） | 直列に残す依存と理由 |
+| 実行順 | この実行順の単位 | 並列に流れる単位（依存が無く、触る関数が重ならない。`drive.py` などのファイルは共有するが、変える関数は単位ごとに分かれている） | 直列に残す依存と理由 |
 | --- | --- | --- | --- |
 | 1 | 重さの表 | 重さの表: 無し | 無し |
 | 2 | 取り込み | 取り込み: 無し | 重さの表 → 取り込み: 相手役の指摘の重さを severity_decide の表で決める |
-| 3 | 判定役、減らない停止、起票の候補 | 判定役: 減らない停止、起票の候補、論点の Issue<br>減らない停止: 判定役、指示、上限、起票の候補、論点の Issue<br>起票の候補: 判定役、指示、上限、減らない停止 | 取り込み → 判定役: 行に保存した対象の種類と軸の値で表を引き直し、journal.py と review-criteria.json を同じく書き換える<br>取り込み → 減らない停止: 止める重さの行を表で決まった重さと decided_severity から数える<br>取り込み → 起票の候補: 行の rule・tracks・topic を起票の候補と論点の判定に使う |
-| 4 | 指示、論点の Issue | 指示: 減らない停止、起票の候補、論点の Issue<br>論点の Issue: 判定役、指示、上限、減らない停止 | 判定役 → 指示: review-criteria.json の指示の文を判定役の単位の後に書き換える<br>起票の候補 → 論点の Issue: topic_target・topic_issue_parts・append_body を使い、leftover.py の candidates を同じく触る |
+| 3 | 判定役、起票の候補 | 判定役: 起票の候補、論点の Issue<br>起票の候補: 判定役、指示、上限、減らない停止 | 取り込み → 判定役: 行に保存した対象の種類と軸の値で表を引き直し、journal.py と review-criteria.json を同じく書き換える<br>取り込み → 起票の候補: 行の rule・tracks・topic を起票の候補と論点の判定に使う |
+| 4 | 指示、減らない停止、論点の Issue | 指示: 減らない停止、起票の候補、論点の Issue<br>減らない停止: 指示、上限、起票の候補、論点の Issue<br>論点の Issue: 判定役、指示、上限、減らない停止 | 判定役 → 指示: review-criteria.json の指示の文を判定役の単位の後に書き換える<br>判定役 → 減らない停止: 判定役の確認の後に残った新規・再発の指摘を、判定役の単位が作る Checked の fresh・returned から受け取って数える<br>起票の候補 → 論点の Issue: topic_target・topic_issue_parts・append_body を使い、leftover.py の candidates を同じく触る |
 | 5 | 上限 | 上限: 減らない停止、起票の候補、論点の Issue | 指示 → 上限: review.schema.json と settings.py の読み取りを指示の単位が先に変える |
 | 6 | 手順書と用語集 | 手順書と用語集: 無し | 上限 → 手順書と用語集: 上限の決め方を手順書に書く<br>減らない停止 → 手順書と用語集: 終わり方 stalled を手順書に書く<br>論点の Issue → 手順書と用語集: 論点の Issue への寄せ方を手順書に書く |
 
