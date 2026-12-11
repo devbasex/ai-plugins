@@ -136,6 +136,8 @@ ASSIGN_PREFIX = "assign:"
 
 # 計画のステートマシンのリクエストの中身の kind: 起動できなかったレーン・止まったレーン・終わったのにラッパーを止められないレーン
 LAUNCH_FAILED, LANE_STALLED, HALT_FAILED = "launch_failed", "lane_stalled", "halt_failed"
+# 行を始める起動をディスクの空きの下限で待たせていることの知らせの種類（リクエストの中身の kind と知らせのキーの両方）
+DISK_LOW = "disk_low"
 # まとめたリリースの承認を利用者へ問うリクエストの種類。中身の `pr`（版上げの PR）・`head`（提示した HEAD）・
 # `material_sha256`（承認資料の SHA-256）は、回答の記録（`ndf lanes answer`）が承認の証跡を書くのに読む
 RELEASE_READY = "release_ready"
@@ -163,6 +165,11 @@ class Withdraw:
     lane: str
     request: str
     key: str
+
+
+@dataclass(frozen=True)
+class CloseDisk:
+    """開いている `disk_low` を、空きが下限以上に戻った（待たせる起動が無くなった）ので閉じる手（#5008）。"""
 
 
 @dataclass(frozen=True)
@@ -238,4 +245,4 @@ class Touches:
     """レーンの触る場所の観測を 1 周打つ手（#4295）。"""
 
 
-Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, Deliver, Release, Order, Assemble, Settle, Touches, Sleep]
+Act = Union[Observe, Launch, Complete, Assign, Report, Withdraw, CloseDisk, Deliver, Release, Order, Assemble, Settle, Touches, Sleep]

@@ -87,7 +87,7 @@ from datetime import datetime, timezone
 from typing import Any, NamedTuple, Optional
 
 from ndf.core import loop
-from ndf.progress.lane import liveness
+from ndf.progress.lane import liveness, machine
 
 # 計画の状態（コントラクト progress.json の table_states.plan）は、レーンの行の状態と同じ語の定数を使う
 from ndf.progress.lane.types import CANCELLED, COMPLETED, PAUSED, RUNNING
@@ -103,9 +103,11 @@ from ndf.progress.plan.run_acts import (
     ASSIGN_PREFIX as ASSIGN_PREFIX,
     _cancel_key as _cancel_key,
     CANCEL_PREFIX as CANCEL_PREFIX,
+    CloseDisk as CloseDisk,
     Complete as Complete,
     _continue_key as _continue_key,
     Deliver as Deliver,
+    DISK_LOW as DISK_LOW,
     DELIVERY_FAILED as DELIVERY_FAILED,
     _goal_key as _goal_key,
     GOAL_PREFIX as GOAL_PREFIX,
@@ -148,6 +150,8 @@ from ndf.progress.plan.run_snapshot import (
     with_released as with_released,
     with_urgent as with_urgent,
     with_idle as with_idle,
+    Recovered as Recovered,
+    with_recovery as with_recovery,
 )
 
 
@@ -234,6 +238,8 @@ class RunState:
     delivered: tuple[tuple[str, int, int], ...] = ()
     # まとめたリリースの手（組み立て・承認の後）が続けて失敗した回数。2 つの手は同じ観測で出ないので 1 つで数える
     assemble_fails: int = 0
+    # この読み直しで空きの下限のために待たせた起動のキー（読み直しのたびに空にする。#5008）
+    disk_waits: tuple[str, ...] = ()
 
     def count(self, key: str) -> int:
         return next((n for k, n in self.attempts if k == key), 0)
@@ -280,54 +286,6 @@ def _assignable(snap: Snapshot, acts: list[Launch], failed: Sequence[tuple[int, 
     skip = still_skipped(snap.idle, failed)
     skipped = tuple((int(i), int(s)) for i, s in failed if int(i) in skip)
     return Assign(issue, snap.listed_seq, item_seq, skipped)
-
-
-class Recovered(NamedTuple):
-    """再開の指示（#4575）のある作業を、生死の判定の後に計画とレーンの順番表を 1 回読み直して分類した結果。読むのは耐久
-    ワークフロー（`ndf.progress.plan.run`）で、`with_recovery` が写しへ載せる。
-
-    `works` は写しの `works` の並び、`answered` は子の ID → この読みの回答の項目（レーン, 行, 子の ID, 回答の番号。回答の後の
-    続きを待たない作業は None）、`ended` は判定の前の読みの対象のうち、この読みで実行中でなくなった作業の子の ID、`lanes` は
-    この読みの計画のレーンの順、`state` はこの読みの計画の状態、`wakeable` はこの読みの起動できる未着手の作業の（レーン, 行）
-    （計画が実行中でなければ空）。"""
-
-    works: list[dict[str, Any]]
-    answered: dict[str, Optional[tuple[Any, ...]]]
-    ended: tuple[str, ...]
-    lanes: tuple[str, ...]
-    state: str
-    wakeable: list[tuple[str, str]]
-
-
-def with_recovery(snap: dict[str, Any], rec: Recovered) -> dict[str, Any]:
-    """写しへ、生死の判定の後に読み直した 1 回の読み（`rec`）を載せる（#4575）。
-
-    指示のある作業（`rec.works`）を載せ、判定の間に終わった作業（`rec.ended`）を回答の後・目標の再設定・中止の起動の元の
-    並びから除く。回答は `rec.answered` の項目へ差し替え（None なら除き）、まだ無い項目は足して、計画のレーンの順（`rec.lanes`）に
-    並べ直す（起動の候補は並びの順に作るので、末尾に足すと回答の後の起動の順が変わる）。計画の状態と起動できる未着手の作業も
-    この読みの値にし、分類と候補の選択が同じ計画の状態を使うようにする。ほかの項目は変えない。"""
-    got = Snapshot.of(snap)
-    ended = set(rec.ended)
-    answered = {a[2]: list(a) for a in got.answered if a[2] not in ended}
-    for sid, item in rec.answered.items():
-        if item is None:
-            answered.pop(sid, None)
-        else:
-            answered[sid] = list(item)
-    return replace(
-        got,
-        works=[dict(w) for w in rec.works],
-        answered=sorted(answered.values(), key=lambda a: _lane_order(rec.lanes, a[0])),
-        relaunch=[r for r in got.relaunch if r[2] not in ended],
-        running=[r for r in got.running if r[2] not in ended],
-        state=rec.state,
-        wakeable=[list(w) for w in rec.wakeable],
-    ).as_dict()
-
-
-def _lane_order(lanes: tuple[str, ...], name: str) -> int:
-    """計画のレーンの順での位置。計画の読みに無いレーンは末尾に置く。"""
-    return lanes.index(name) if name in lanes else len(lanes)
 
 
 def instruction_token(sid: Any, seq: Any) -> str:
@@ -485,12 +443,9 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
     if running and snap.complete:
         first = _before_end(state, snap, found, policy)
         return first if first is not None else _after_all_ended(state, snap, policy)
-    gone = _withdrawable(snap) if snap.state in WATCHED_STATES else []
-    if gone:
-        return loop.Next.step(gone[0], state)
-    notices = _reportable(state, snap)
-    if notices:
-        return loop.Next.step(notices[0], state)
+    first_act = _notice_act(state, snap, found)
+    if first_act is not None:
+        return loop.Next.step(first_act, state)
     # 返送・触る場所・既定の順序・まとめたリリースの手（#4304）を、起動の前にこの順で 1 件ずつ出す
     pending = [*_deliveries(state, snap, policy), *_touch_moves(snap), *_orders(state, snap), *_release_act(snap)]
     if pending:
@@ -505,6 +460,14 @@ def _after_observe(state: RunState, policy: Policy) -> loop.Next[Act, RunState]:
     if _touches_due(state, snap, policy):
         return loop.Next.step(Touches(), state)
     return loop.Next.step(Sleep(policy.poll), state)
+
+
+def _notice_act(state: RunState, snap: Snapshot, found: list[Launch]) -> Optional[Act]:
+    """起動の前に打つ、知らせのリクエストを閉じる・書く手。止まりの知らせを閉じる手・知らせを書く手・`disk_low` を閉じる手の順で、無ければ None。"""
+    gone = _withdrawable(snap) if snap.state in WATCHED_STATES else []
+    notices = _reportable(state, snap)
+    closing = _disk_clear(state, found)
+    return next(iter([*gone, *notices, *([closing] if closing else [])]), None)
 
 
 def _touches_due(state: RunState, snap: Snapshot, policy: Policy) -> bool:
@@ -584,7 +547,8 @@ def _before_end(state: RunState, snap: Snapshot, found: list[Launch], policy: Po
     retrying = {a.key for a in _launches(snap) if a.halt} & set(state.tried)
     if retrying - set(state.launched) - set(state.failed):
         return loop.Next.step(Sleep(policy.poll), state)
-    return None
+    closing = _disk_clear(state, found)
+    return None if closing is None else loop.Next.step(closing, state)
 
 
 def _reportable(state: RunState, snap: Snapshot) -> list[Report]:
@@ -807,7 +771,9 @@ def _expiry_reason(act: Launch, policy: Policy) -> str:
 def _after_launch(state: RunState, act: Launch, value: dict[str, Any], policy: Policy) -> RunState:
     state = replace(state, tried=(*state.tried, act.key))
     if value.get("waiting"):
-        # マシンの上限で待たされた起動は失敗でも起動でもない（次の読み直しで数え直す）
+        # マシンの上限・ディスクの空きの下限で待たされた起動は失敗でも起動でもない（次の読み直しで数え直す）
+        if value["waiting"].get("reason") == machine.DISK:
+            return _disk_notice(replace(state, disk_waits=(*state.disk_waits, act.key)), value)
         return state
     if not act.halt:
         state = replace(state, history=(*state.history, LaunchTry(act.lane, act.row, act.key, bool(value["ok"]), str(value["detail"]))))
@@ -820,6 +786,36 @@ def _after_launch(state: RunState, act: Launch, value: dict[str, Any], policy: P
         started = state.started if act.halt else (*state.started, act.key)
         return replace(state, launched=(*state.launched, act.key), started=started)
     return _fail(state, act, value["detail"], policy, bool(value.get("final")))
+
+
+def _disk_notice(state: RunState, value: dict[str, Any]) -> RunState:
+    """空きで待たせた起動の結果 `value` から、`disk_low` の知らせを並べる。写しの `reported`・`state.reported`・`unreported` の
+    どれにも無いときだけで、開いている間と、同じ読み直しの 2 つ目以降の待ちでは足さない（I3）。"""
+    if DISK_LOW in _snap(state).reported or DISK_LOW in state.reported or any(u.key == DISK_LOW for u in state.unreported):
+        return state
+    notice = Report("", DISK_LOW, str(value["detail"]), DISK_LOW, (("disks", value["waiting"]["disks"]),))
+    return replace(state, unreported=(*state.unreported, notice))
+
+
+def _disk_clear(state: RunState, found: Sequence[Launch]) -> Optional[CloseDisk]:
+    """`disk_low` を閉じるときなら手を返す。計画が動いていて、`disk_low` が開いていて、この読み直しに空きで待たせた起動が無く、
+    行を始める起動（止める手でも続きの起動でもない手）が残っていないときだけである。計画が動いていなければ閉じても書けず、
+    読み直しとの間で繰り返すので返さない。"""
+    snap = _snap(state)
+    if snap.state not in WATCHED_STATES or DISK_LOW not in snap.reported or state.disk_waits:
+        return None
+    return None if any(not a.halt and not a.continues for a in found) else CloseDisk()
+
+
+def _after_close_disk(state: RunState, act: CloseDisk, value: Optional[bool], policy: Policy) -> loop.Next[Act, RunState]:
+    """閉じた `disk_low` を写しと `reported` から外す。計画が動いていないか既に閉じていた（None）なら読み直して従う。"""
+    snap = _snap(state)
+    after = replace(
+        state,
+        snapshot=replace(snap, reported=[k for k in snap.reported if k != DISK_LOW]),
+        reported=tuple(k for k in state.reported if k != DISK_LOW),
+    )
+    return loop.Next.step(_observe(after, policy), after) if value is None else _after_observe(after, policy)
 
 
 def _after_withdraw(state: RunState, act: Withdraw, value: Any, policy: Policy) -> loop.Next[Act, RunState]:
@@ -947,6 +943,7 @@ _AFTER: dict[type, Callable[[RunState, Any, Any, Policy], loop.Next[Act, RunStat
     Settle: _after_release_step,
     Report: _after_report,
     Withdraw: _after_withdraw,
+    CloseDisk: _after_close_disk,
     Assign: _after_assign,
     Touches: lambda state, _act, value, policy: _after_touches(state, value, policy),
 }
@@ -959,7 +956,7 @@ def decide(policy: Policy, state: RunState, done: Optional[Done]) -> loop.Next[A
     if isinstance(done.act, Observe):
         snap = Snapshot.of(done.value)
         continued = _continued(state)
-        reread = replace(_reopen_closed(state, snap), snapshot=snap, tried=(), observed=state.observed + 1)
+        reread = replace(_reopen_closed(state, snap), snapshot=snap, tried=(), disk_waits=(), observed=state.observed + 1)
         fresh = _expire_launched(_settle(reread), policy)
         return _after_observe(_notice_stalls(_tick_deliveries(fresh, policy), policy, continued), policy)
     if isinstance(done.act, Launch):

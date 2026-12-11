@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field, fields, replace
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 
 @dataclass(frozen=True)
@@ -148,3 +148,51 @@ def with_idle(
     snapshot = Snapshot.of(snap)
     got = replace(snapshot, idle=[list(i) for i in items], listed_seq=listed_seq, free=free, relist=relist, assigned=list(assigned))
     return got.as_dict()
+
+
+class Recovered(NamedTuple):
+    """再開の指示（#4575）のある作業を、生死の判定の後に計画とレーンの順番表を 1 回読み直して分類した結果。読むのは耐久
+    ワークフロー（`ndf.progress.plan.run`）で、`with_recovery` が写しへ載せる。
+
+    `works` は写しの `works` の並び、`answered` は子の ID → この読みの回答の項目（レーン, 行, 子の ID, 回答の番号。回答の後の
+    続きを待たない作業は None）、`ended` は判定の前の読みの対象のうち、この読みで実行中でなくなった作業の子の ID、`lanes` は
+    この読みの計画のレーンの順、`state` はこの読みの計画の状態、`wakeable` はこの読みの起動できる未着手の作業の（レーン, 行）
+    （計画が実行中でなければ空）。"""
+
+    works: list[dict[str, Any]]
+    answered: dict[str, Optional[tuple[Any, ...]]]
+    ended: tuple[str, ...]
+    lanes: tuple[str, ...]
+    state: str
+    wakeable: list[tuple[str, str]]
+
+
+def with_recovery(snap: dict[str, Any], rec: Recovered) -> dict[str, Any]:
+    """写しへ、生死の判定の後に読み直した 1 回の読み（`rec`）を載せる（#4575）。
+
+    指示のある作業（`rec.works`）を載せ、判定の間に終わった作業（`rec.ended`）を回答の後・目標の再設定・中止の起動の元の
+    並びから除く。回答は `rec.answered` の項目へ差し替え（None なら除き）、まだ無い項目は足して、計画のレーンの順（`rec.lanes`）に
+    並べ直す（起動の候補は並びの順に作るので、末尾に足すと回答の後の起動の順が変わる）。計画の状態と起動できる未着手の作業も
+    この読みの値にし、分類と候補の選択が同じ計画の状態を使うようにする。ほかの項目は変えない。"""
+    got = Snapshot.of(snap)
+    ended = set(rec.ended)
+    answered = {a[2]: list(a) for a in got.answered if a[2] not in ended}
+    for sid, item in rec.answered.items():
+        if item is None:
+            answered.pop(sid, None)
+        else:
+            answered[sid] = list(item)
+    return replace(
+        got,
+        works=[dict(w) for w in rec.works],
+        answered=sorted(answered.values(), key=lambda a: _lane_order(rec.lanes, a[0])),
+        relaunch=[r for r in got.relaunch if r[2] not in ended],
+        running=[r for r in got.running if r[2] not in ended],
+        state=rec.state,
+        wakeable=[list(w) for w in rec.wakeable],
+    ).as_dict()
+
+
+def _lane_order(lanes: tuple[str, ...], name: str) -> int:
+    """計画のレーンの順での位置。計画の読みに無いレーンは末尾に置く。"""
+    return lanes.index(name) if name in lanes else len(lanes)
