@@ -70,7 +70,8 @@ NDF は、利用者が直接起動しない会話や処理を、利用者に代�
 含む:
 - Redmine の API キーを取り除く 3 か所（`ndf` の起動の直後の `take_key`・`session_env.child_env`・`hub.spawn_env`）を外すこと
 - キーが無いときの案内のうち、「`ndf relay run` が起動した会話にはキーを渡さない」の部分と、手順書の同じ回避の説明を外すこと
-- NDF が子のコマンドの出力を外へ出す所で、キーの値を伏せること。対象は、リリースの設定の手順の失敗の結果、`ndf route test` の端末への出力、cross-refactoring のテストの収集の失敗の結果、cross-review で修正担当の AI へ渡すテストの失敗の出力である（キーを取り除かなくなると、子が表示したキーがこれらへ出るため。設計書の決定 3）
+- NDF が子のコマンドの出力を結果や AI への入力に入れる所で、キーの値を伏せること。対象は、リリースの設定の手順と git の hook の失敗の結果、cross-refactoring のテストの収集の失敗の結果、cross-review で修正担当の AI へ渡すテストの失敗の出力、作業場所の依存の用意と手元の環境の検証の結果である。`ndf route test` と `ndf worktree testenv test` の、端末へ直接流す出力は対象にしない（キーを取り除かなくなると、子が表示したキーがこれらへ出るため。設計書の決定 3）
+- リリースの設定の手順が書いたファイルにキーの値があれば、リリースの承認の前の push より先に止めること（設計書の決定 4）
 
 含まない:
 - レーンで Redmine を使うこと。[#5574](https://github.com/devbasex/ai-plugins/issues/5574) で redmine-cli の設定ファイル（`~/.redmine-cli.yaml`）に任せる
@@ -115,13 +116,13 @@ NDF は、利用者が直接起動しない会話や処理を、利用者に代�
 | 公開インタフェース | 変わる（互換あり）。コマンド・引数・結果の JSON は変わらない。NDF が起動する子が受け取る環境変数に Redmine の API キーが加わり、キーが無いときの停止の理由の文から、ラッパーの会話向けの案内が消える |
 | データ | 変わらない |
 | 既存の振る舞い | Redmine を使うリポジトリで、ラッパーの会話・作業を任せた AI・起動し直した耐久ワークフローがキーを受け取る。レーンは、tmux のサーバーの環境にキーがあれば受け取る |
-| 既存の振る舞い（テストとリリースの手順） | `ndf` の起動の直後にキーを取り除かなくなるので、NDF がリポジトリのコマンドを打つ所にもキーが渡る。`ndf route test` と cross-refactoring のテストの収集・検証、リリースの設定の手順には、許可の設定によらず常に渡る。cross-review のテストと静的解析（`ndf route lint`）には、テストの設定（`test.env_allow`）でキーの名前を許可したときだけ渡り、配布結果の確認のコマンドには、その設定（`result.env`）に名前を書いたときだけ渡る。経路ごとの条件と、失敗の出力からキーが漏れないようにする扱いは、設計書の「影響と危険」にある。資格情報すべての受け渡しを絞ることは [#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う |
+| 既存の振る舞い（テストとリリースの手順） | `ndf` の起動の直後にキーを取り除かなくなるので、NDF がリポジトリのコマンドを打つ所にもキーが渡る。`ndf route test` と cross-refactoring のテストの収集・検証、リリースの設定の手順とリリースの組み立てで動く git の hook、`ndf worktree` の依存の用意・手元の環境の検証・テスト環境のテストには、許可の設定によらず常に渡る。cross-review のテストと静的解析（`ndf route lint`）には、テストの設定（`test.env_allow`）でキーの名前を許可したときだけ渡り、配布結果の確認のコマンドには、その設定（`result.env`）に名前を書いたときだけ渡る。経路ごとの条件と、失敗の出力からキーが漏れないようにする扱いは、設計書の「影響と危険」にある。資格情報すべての受け渡しを絞ることは [#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う |
 
 ## 検証手段
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/adapters/test_redmine.py plugins/ndf/tests/adapters/test_redact_output.py plugins/ndf/tests/domains/relay/test_relay_redmine_key.py plugins/ndf/tests/progress/test_plan_keep.py plugins/ndf/tests/progress/test_run_tickets.py plugins/ndf/tests/domains/tickets plugins/ndf/tests/domains/records plugins/ndf/tests/domains/release/test_acceptance_ensure.py plugins/ndf/tests/domains/release/test_release_files.py plugins/ndf/tests/testing/test_command.py plugins/ndf/tests/domains/crossrefactor/test_added_tests_collected.py plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py plugins/ndf/tests/core/test_issue_body.py plugins/ndf/tests/domains/backlog plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py -q -n 4` |
+| テスト | `uv run --frozen --project . --all-extras pytest plugins/ndf/tests/adapters/test_redmine.py plugins/ndf/tests/adapters/test_redact_output.py plugins/ndf/tests/domains/relay/test_relay_redmine_key.py plugins/ndf/tests/progress/test_plan_keep.py plugins/ndf/tests/progress/test_run_tickets.py plugins/ndf/tests/domains/tickets plugins/ndf/tests/domains/records plugins/ndf/tests/domains/release/test_acceptance_ensure.py plugins/ndf/tests/domains/release/test_release_files.py plugins/ndf/tests/adapters/test_git.py plugins/ndf/tests/domains/worktree/test_worktree_envs.py plugins/ndf/tests/domains/release/test_release_assemble_notes.py plugins/ndf/tests/domains/crossrefactor/test_added_tests_collected.py plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py plugins/ndf/tests/core/test_issue_body.py plugins/ndf/tests/domains/backlog plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py -q -n 4` |
 | 手動確認 | 下の「リリース後の確認の計画」のとおり |
 
 受け入れ条件ごとのテスト:
