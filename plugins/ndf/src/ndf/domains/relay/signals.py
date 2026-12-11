@@ -599,7 +599,7 @@ def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float
         if not got:
             return "busy"
         asked = read_answer_signal(directory)
-        mine = asked is not None and asked["tool_use_id"] == tool_use_id and asked.get("attempt") == attempt
+        mine = same_request(asked, tool_use_id, attempt)
         state = attempt_state(directory, tool_use_id, attempt)
         if state in ANSWER_RESULTS:
             return "settled"
@@ -706,6 +706,11 @@ def strings(path: Path, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:
 def read_answer_signal(directory: Path) -> Optional[dict[str, Any]]:
     """`answer.json`（`tool_use_id`・`line`・`at`）。無い・読めない・形が違えば None。"""
     return strings(directory / ANSWER_FILE, ("tool_use_id", "line"))
+
+
+def same_request(request: Optional[Mapping[str, Any]], tool_use_id: str, attempt: Optional[str]) -> bool:
+    """`answer.json` の要求（`request`。無ければ None）が、質問 `tool_use_id` の試行 `attempt` の要求か。"""
+    return request is not None and request["tool_use_id"] == tool_use_id and request.get("attempt") == attempt
 
 
 def write_answer_result(directory: Path, tool_use_id: str, result: str, detail: str = "", attempt: Optional[str] = None) -> bool:

@@ -78,8 +78,7 @@ class AnswerSteps:
         要求は、その試行の取り下げか次の回答の要求が片付ける）。結果は要求を消す前に SSOT へ書き、書けなければ要求を残して
         次の見回りで書き直す（SSOT の無い試行を、取り下げが「入力されない」と判定するため）。
         """
-        now = signals.read_answer_signal(self.dir)
-        if now is None or now["tool_use_id"] != tool_use_id or now.get("attempt") != attempt:
+        if not signals.same_request(signals.read_answer_signal(self.dir), tool_use_id, attempt):
             return
         drawn = signals.answer_withdrawn(self.dir, tool_use_id, attempt)
         if drawn is None:
@@ -179,8 +178,7 @@ class AnswerSteps:
         返りは `kept`（残っている）・`withdrawn`（消えたか、取り下げの記録がある）・`unknown`（試行の SSOT を読めない）。
         取り下げの記録がある試行は、要求が残っていても入力しない。取り下げが記録の後に要求を消せずに終わった場合で、残った要求はここで消す。
         """
-        now = signals.read_answer_signal(self.dir)
-        if now is None or now["tool_use_id"] != asked["tool_use_id"] or now.get("attempt") != asked.get("attempt"):
+        if not signals.same_request(signals.read_answer_signal(self.dir), asked["tool_use_id"], asked.get("attempt")):
             return "withdrawn"
         drawn = signals.answer_withdrawn(self.dir, asked["tool_use_id"], asked.get("attempt"))
         if drawn is None:
