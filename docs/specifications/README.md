@@ -180,7 +180,8 @@
 | [ndf-supervise-queue-overlap-by-file.md](ndf-supervise-queue-overlap-by-file.md) | supervise の queue の重なりの組（同じファイルを宣言したプランだけを直列にする・ディレクトリの宣言を判定に使わない） |
 | [ndf-loop-selection-touch-estimate.md](ndf-loop-selection-touch-estimate.md) | 開発ループの選定と並列開発計画の検査の触る場所の見込み（逆転の幅・見込みの出所・I21 の警告） |
 | [ndf-supervise-progress-host-and-queue-waits.md](ndf-supervise-progress-host-and-queue-waits.md) | supervise の負荷の記録（進捗ログの負荷とメモリ・queue の待ちの秒・全体テストのメモリの山の計測） |
-| [ndf-parallel-machine-plan-limit.md](ndf-parallel-machine-plan-limit.md) | 並列開発計画の同時実行の制御（マシン全体の稼働中のレーンの数とテストのスロットの 2 層・起動の許可と起動の待ち・リレーハブの置き換えの起動・通常の起動と再起動もラッパーの落ちたレーンを数える ndf lanes seats・ndf relay cap）（#3989・#4044） |
+| [ndf-parallel-machine-plan-limit.md](ndf-parallel-machine-plan-limit.md) | 並列開発計画の同時実行の制御（マシン全体の稼働中のレーンの数とテストのスロットの 2 層・起動の許可と起動の待ち・リレーハブの置き換えの起動・通常の起動と再起動もラッパーの落ちたレーンを数える ndf lanes seats・ndf relay cap）・待機レーンを稼働中の数に入れない数え方と残りうる claude の数の上限（#3989・#4044・#5151） |
+| [ndf-parallel-standby-leave.md](ndf-parallel-standby-leave.md) | 待機レーンが待ちを終えるときの空きの予約（`standby_left`・`standby_tried`・`standby_returned`）、開いた質問への返送の直前にラッパーが会話のキャッシュの寿命を確かめること（`ndf relay answer --require-cache`・試行の ID・`--withdraw`）、回答が複数ある予約の続きの起動、予約の引き継ぎと受領の照合、承認のリクエストを閉じる条件、通常の起動の排他（#5151） |
 | [ndf-parallel-cross-repo-lane.md](ndf-parallel-cross-repo-lane.md) | 別のリポジトリの改修が要るときの既定（相手のクローンを repo にしたレーンを足す）の決定と理由・常に成り立つ条件・テスト観点。手順は development-workflow の references/parallel-cross-repo.md が正 |
 | [ndf-ci-only-tests.md](ndf-ci-only-tests.md) | CI テストの宣言（`test.ci.only`）のあるリポジトリで手元のテストを止め、PR の CI の結果を待たずに読んで直し（`ci-watch.py peek`・改修の上限）、テストのチェックがそろってからマージすること。hook の照合と cross-refactoring の最終ゲートを含む。手順は `development-workflow` の SKILL.md が正 |
 | [ndf-pre-push-lint.md](ndf-pre-push-lint.md) | 実装のプランが単位の PR の 3 つの push の前に、設定の静的解析（`kind: lint` の suite）を `ndf route lint` で手元に走らせること。落ちたときに数えて直す輪、suite ごとの上限と打ち直し・`check_timeout`、止めない suite と push の前に打たない suite の設定、同じ内容の合格の再利用。手順は `development-workflow` の SKILL.md が正 |

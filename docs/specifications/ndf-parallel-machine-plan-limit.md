@@ -150,7 +150,7 @@
 | 待機を出る手でないもの（承認ゲートでない質問への回答の後・中止・`/goal` の入れ直し）で、登録簿に席がある | 書かない | 通らない |
 | 待機を出る手でないもので、登録簿に席が無い（ハブが席で断った） | 書かない | 席を書き直す起動として通る。上限に空きが無ければ起動の待ち（`machine-lanes`）になり、失敗に数えない（`run_seat.retry_without_seat`） |
 
-待機を出る手は、次の順で打つ。
+待機を出る手は、次の順で打つ。許可を通った後の予約・返送とキャッシュの確かめ・予約の引き継ぎ・受領の照合の詳細は [ndf-parallel-standby-leave.md](ndf-parallel-standby-leave.md) が持つ。
 
 1. レーンのすべての待ちが解けたときだけ候補にする。解けていない待ちが 1 つでも残れば、返送を含めて打たない
 2. 起動の許可を通す。待機レーンを除いた稼働中の数に 1 を足して上限以内なら通り、収まらなければ起動の待ち（`machine-lanes`）になる。待つ間も待機レーンのままで、稼働中の数に入れない
@@ -329,10 +329,11 @@ jq 'del(.max_lanes, .max_plans) | .lanes |= map(del(.plans))' plan.json > plan.j
 
 ```json
 {"tool": "lanes", "status": "ok", "summary": "実行中の行を持つレーンのラッパー: 1 本",
- "items": [{"name": "<ラッパーの名前>"}], "metrics": {"unreadable": [], "legacy": 0}}
+ "items": [{"name": "<ラッパーの名前>", "standby": null}], "metrics": {"unreadable": [], "legacy": 0}}
 ```
 
 - `items` は実行中の行を持つレーンのラッパーの名前の昇順（ラッパーの生死を問わない）。読むのはマシンの計画の索引に載る計画だけで、1 計画 1 回、索引の接続先を読み取り専用で開く
+- `items` の `standby` は、待機レーンならその理由（`phase` か `approval`）、待機レーンでなければ null である。頼む側は `standby` が null でない名前を要求の `standby` に載せる
 - `metrics.unreadable` は読めなかった計画（`<作業ディレクトリ>:<計画の名前>`）。索引に載らず登録簿の conductor の行にだけ載る計画と、バージョン 1 の索引の計画もここに載る
 - `metrics.legacy` はバージョン 1 の索引の計画の件数で、0 でも必ず置く
 - 標準入力が端末・JSON でない・配列でないときは `stopped`（原因 `invalid`）
@@ -428,7 +429,8 @@ jq 'del(.max_lanes, .max_plans) | .lanes |= map(del(.plans))' plan.json > plan.j
 ## 関連リンク
 
 - [ndf-parallel-organizer.md](ndf-parallel-organizer.md) — 並列開発計画のオーガナイザー
+- [ndf-parallel-standby-leave.md](ndf-parallel-standby-leave.md) — 待機を出る手の予約・返送とキャッシュの確かめ・予約の引き継ぎ
 - [ndf-parallel-other-repo-lanes-and-outside-plan.md](ndf-parallel-other-repo-lanes-and-outside-plan.md) — 計画の所在の一覧
 - [ndf-next-closed-children-subcommands.md](ndf-next-closed-children-subcommands.md) — 11 系のサブコマンドの対応
 - [docs/ndf-parallel-model.md](../ndf-parallel-model.md) — 並行開発の役割と用語
-- Issue #3989・#2999・#4044
+- Issue #3989・#2999・#4044・#5151
