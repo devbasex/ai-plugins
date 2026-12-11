@@ -60,7 +60,7 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 
 - Redmine を使うリポジトリの利用者は、キーを入れたシェルから `ndf relay run` などを始めれば、レーンでも工程を進められるようになる。これまで勧めていた「キーを入れたシェルから `command claude` で始める」回避は不要になる
 - この変更の後は、作業を任せた AI の環境にも Redmine の API キーが入る。`gh` の資格情報をファイルから読めるのと同じ扱いになる
-- リリースの設定の手順は、親の環境を受け継ぐ子に含めない（非機能の条件のセキュリティ）。この変更の後は、どのリリース方式でも、手順に渡る環境変数は、テストのコマンドに要る変数（`HOME`・`PATH` など）と、リリースの設定で名前を 1 つずつ宣言した、資格情報でない設定（社内の証明書の指定や、認証情報を含まないプロキシの指定など）だけになる。プロキシの URL のように、動かす環境によって値に認証情報が入りうる設定は、宣言に含めない。NDF は宣言した名前の値をそのまま渡し、中身は確かめないためである。テスト用に許可した変数は、リリースの手順には渡らない。資格情報（`NPM_TOKEN` など）は環境変数で渡らず、設定で渡し直す方法も設けない。この変更は、組み立ての手順が親の環境変数から公開用の資格情報を受け取る経路を閉じる。ただし、ホームディレクトリにある資格情報のファイル（`~/.npmrc` など）は、これまでどおり手順から読める。そのため、ファイルの資格情報で公開できる環境では、この変更だけでは承認の前の公開を防げず、組み立てを動かす環境に公開の権限を持つ資格情報を置かない運用が別に必要になる。これまで資格情報を使っていたリリースの手順は、その処理を、版上げの PR が本番へマージされた後に動く CI のワークフローへ移すまで失敗する。移し方は設計書（[design.md](./design.md) の決定 3）にある
+- リリースの設定の手順へ渡す環境は、この変更では変えない。Redmine のキーを取り除く処理を外すので、手順にも今の除外の規則のままキーが渡る。承認の前の内容を資格情報つきで流す危険は [#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う
 
 ## なぜ困るか
 
@@ -83,7 +83,8 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 - Redmine の API キーを `ndf` の起動の直後に環境から取り除く処理と、子の環境から取り除く・打ち消す処理を外すこと
 - 子へ渡さない変数の一覧と、止める理由を 1 か所の文書に書くこと
 - Redmine のキーが無いときの案内のうち、「ラッパーが起動した会話にはキーを渡さない」の部分を外すこと
-- Pull Request の変更で中身が変わりうるコマンド（テスト・静的解析・リリースの手順など）へ、許可した変数だけを渡すこと。レビュー中のコードに実行元の資格情報を渡さないためで、これらのコマンドは親の環境を受け継ぐ子に含めない（非機能の条件のセキュリティ）
+- ~~Pull Request の変更で中身が変わりうるコマンド（テスト・静的解析・リリースの手順など）へ、許可した変数だけを渡すこと。レビュー中のコードに実行元の資格情報を渡さないためで、これらのコマンドは親の環境を受け継ぐ子に含めない（非機能の条件のセキュリティ）~~ → 次の文へ変更（2026-12-11、オーガナイザーの指示で、リリースの手順へ渡す環境を絞る変更はプロジェクト MVV の Value 12「親の環境をそのまま受け継がせ、止めるのが自明なものだけ止める」と逆向きで、この要求の範囲の外と決めたため。危険は [#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う）
+- Pull Request の変更で中身が変わりうるコマンドのうち、テストと静的解析へは、今と同じく許可した変数だけを渡し、親の環境を受け継ぐ子に含めないこと（今の扱いを変えない）
 
 含まない:
 - Redmine の操作を外の CLI に任せることと、NDF の自前の Redmine の client を外すこと（[#5574](https://github.com/devbasex/ai-plugins/issues/5574) で扱う）
@@ -92,6 +93,7 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 - Claude の認証の秘密があった計画も起動し直せるようにすること（課金先が変わりうる。起票者の推定 S6）
 - 8 文字未満の秘密がログで伏せられない件（[#4492](https://github.com/devbasex/ai-plugins/issues/4492) で扱う）
 - コンテナの再起動で /home の下のトークンが消える件（[#2594](https://github.com/devbasex/ai-plugins/issues/2594) で扱う）
+- リリースの設定の手順へ渡す環境を許可リストで絞ること（[#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う）
 
 ## 前提
 
@@ -127,7 +129,7 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 | --- | --- |
 | セキュリティ（書き出し） | 次の値を、ログ・結果の JSON・計画の記録・コミットに書かない（受け入れ条件 11・12）。(1) 名前が秘密の形の変数の、8 文字以上の値。(2) 環境変数の表で秘密と宣言した変数の、8 文字以上の値。(3) 値の形で分かる秘密。この条件は設計の案で狭めたもので、経緯は表の下の注にある |
 | セキュリティ（守る相手） | 同じ利用者の権限で動くプロセス（作業を任せた AI を含む）からは守らない（前提 1） |
-| セキュリティ（PR のコマンド） | Pull Request の変更で中身が変わりうるコマンド（テスト・静的解析・リリースの手順など）には、許可した変数だけを渡す |
+| セキュリティ（PR のコマンド） | ~~Pull Request の変更で中身が変わりうるコマンド（テスト・静的解析・リリースの手順など）には、許可した変数だけを渡す~~ → 次の文へ変更（2026-12-11、オーガナイザーの指示で、リリースの手順へ渡す環境を絞る変更はプロジェクト MVV の Value 12「親の環境をそのまま受け継がせ、止めるのが自明なものだけ止める」と逆向きで、この要求の範囲の外と決めたため。危険は [#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う）。Pull Request の変更で中身が変わりうるコマンドのうち、テストと静的解析には、今と同じく許可した変数だけを渡す（退行しない） |
 | 運用・保守性 | 新しい秘密を足すとき、子へ渡すためにコードと環境変数の表を変えなくてよい（受け入れ条件 5・6） |
 
 注（セキュリティ（書き出し）の経緯）: 元の条件は ~~秘密の値を、ログ・結果の JSON・計画の記録・コミットに書かない（受け入れ条件 11・12）。~~ だった。設計の案では、上の (1)〜(3) へ狭める（2026-12-10、設計のレビューで、名前でも値の形でも秘密と分からない値を NDF が見分けられず、この変更でレーンにも届くと分かったため。受け入れるかは「未決」で利用者が決める）。狭めた条件は、プロジェクト MVV の Value 12 の「秘密をログ・結果・記録・コミットに書き出さないことは、今までどおり守る」に反するので、採るには Value 12 の例外として利用者の明示的な承認が要る。
@@ -139,7 +141,7 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 | 公開インタフェース | 変わる（互換あり）。コマンド・引数・結果の JSON の形は変わらない。NDF が起動する子が受け取る環境変数に Redmine の API キーが加わり、Redmine のキーが無いときの案内の文が変わる |
 | データ | 変わらない。計画の記録（`start.json`）の形も、残す変数も変わらない |
 | 既存の振る舞い | Redmine を使うリポジトリで、ラッパーの会話・レーン・作業を任せた AI がキーを受け取る。レーンには、起動を依頼したシェルの環境変数がそのまま届くようになる。レーンを動かす仕組み（tmux）がすでに起動していても同じである。これまで届かなかった Redmine 以外の秘密と、環境変数の表に行の無い変数も届く。逆に、依頼したシェルに無い値は、tmux に残っていても届かなくなる。ラッパーの会話と作業を任せた AI へのほかの秘密の届き方と、起動し直すかの決め方は変わらない |
-| 既存の振る舞い（リリースの設定の手順） | 手順へ渡す環境を、テストのコマンドに要る変数と、リリースの設定で名前を 1 つずつ宣言した資格情報でない設定だけに絞る。これまで親の環境から受け取っていた社内の証明書の指定などは、宣言に足すまで渡らない。これまで資格情報（`NPM_TOKEN` など）を環境変数から受け取っていたリリースの手順は、どのリリース方式でも、資格情報を使う処理をマージ後の CI へ移すまで失敗する。ホームディレクトリの資格情報のファイルは、これまでどおり読めるので、承認の前の公開を防ぐには、組み立ての環境に公開の権限を持つ資格情報を置かない運用が要る。手順が失敗したときに表示される理由には、手順の出力が載らなくなる |
+| 既存の振る舞い（リリースの設定の手順） | 手順へ渡す環境の規則は変えない。Redmine のキーを取り除く処理を外すので、手順にも今の除外の規則のままキーが渡る。この危険は [#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う |
 
 ## ドメインイベント
 
@@ -155,7 +157,7 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 
 | 項目 | 手段 |
 | --- | --- |
-| テスト | 下の表のテストを、`uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay plugins/ndf/tests/progress/test_plan_keep.py plugins/ndf/tests/adapters/test_redmine.py plugins/ndf/tests/adapters/test_redact_output.py plugins/ndf/tests/domains/tickets plugins/ndf/tests/domains/release/test_acceptance_ensure.py plugins/ndf/tests/domains/release/test_release_steps_cli.py plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py plugins/ndf/tests/route/test_lint.py plugins/ndf/tests/core/test_issue_body.py plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py plugins/ndf/tests/checks/test_spec_docs.py -q -n 4` で実行する |
+| テスト | 下の表のテストを、`uv run --frozen --project . --all-extras pytest plugins/ndf/tests/domains/relay plugins/ndf/tests/progress/test_plan_keep.py plugins/ndf/tests/adapters/test_redmine.py plugins/ndf/tests/adapters/test_redact_output.py plugins/ndf/tests/domains/tickets plugins/ndf/tests/domains/release/test_acceptance_ensure.py plugins/ndf/tests/core/test_issue_body.py plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py plugins/ndf/tests/checks/test_spec_docs.py -q -n 4` で実行する |
 | 手動確認（マージ前） | レビューする人が、受け入れ条件 7 の一覧の各行の理由が 2 つのどちらかに当たるかを読んで判定する。実装する人が、設計書の「マージ前の試用」を tmux 3.2 と最新の tmux で行い、条件 2・14・15 と、tmux のデバッグログに秘密が出ないことを、作り物の値で確かめる |
 | 手動確認（リリースの後） | 下の「リリース後の確認の計画」のとおり |
 
@@ -174,7 +176,6 @@ origin/main（3581b9b34f、2026-12-11）のコードで確かめた。
 | 13 | `domains/tickets/`、`domains/release/test_acceptance_ensure.py`、`core/test_issue_body.py`、`domains/crossreview/test_crossreview_report_redmine.py`、`domains/crossreview/test_crossreview_leftover_issues.py` |
 | 14 | `domains/relay/test_env_handoff.py` |
 | 15 | `domains/relay/test_relay_hub.py`（別のプロセスの再起動と、同じレーンへの停止の順も確かめる） |
-| 非機能（PR のコマンドへ渡す環境） | `domains/release/test_release_steps_cli.py`（どのリリース方式でも、リリースの設定の手順に、テストのコマンドに要る変数と本番ブランチのリリースの設定で宣言した変数の外が渡らない。テスト用に `NPM_*` のように広く許可した変数も渡らない。手順の失敗の理由に、手順の出力とコマンドの引数が載らない） |
 
 ## リリース後の確認の計画
 

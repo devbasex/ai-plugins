@@ -1,6 +1,6 @@
 # NDF が起動する会話と処理: 親の環境変数を、秘密も含めてそのまま受け継ぐ（#5591）
 
-これまで NDF は Redmine の API キーを 3 か所で取り除き、レーンや作業を任せた AI では Redmine の工程を進められなかった。この設計では取り除く処理をすべて外し、レーンの起動を依頼したプロセスの環境を tmux を通さずにレーンの最初のプロセスへメモリの上だけで渡すので、tmux のバージョン・サーバーに残った古い値・別のシェルからの依頼に左右されない。この設計では、子へ渡さない変数を「渡すと子が動かない変数」と「違うアカウント・課金先で子が動く変数」だけにし、その一覧を、環境変数の表と子の環境を作るコードの規則から文書に生成する。調べた tmux の挙動は「今の姿」と「外部の調査」に、採らなかった案は「決定の記録」にある。
+これまで NDF は Redmine の API キーを 3 か所（`__main__.py` の `redmine.take_key`・`session_env.py`・`hub.py`）で取り除き、レーンや作業を任せた AI では Redmine の工程を進められなかった。この設計の主張は「取り除く 3 か所を外し、依頼元の環境をレーンへ届ける」の 1 つである。この設計では取り除く処理をすべて外し、レーンの起動を依頼したプロセスの環境を tmux を通さずにレーンの最初のプロセスへメモリの上だけで渡すので、tmux のバージョン・サーバーに残った古い値・別のシェルからの依頼に左右されない。この設計では、子へ渡さない変数を「渡すと子が動かない変数」と「違うアカウント・課金先で子が動く変数」だけにし、その一覧を、環境変数の表と子の環境を作るコードの規則から文書に生成する。調べた tmux の挙動は「今の姿」と「外部の調査」に、採らなかった案は「決定の記録」に、この設計で扱わないことは「範囲外」にある。
 
 ## 今の姿
 
@@ -114,6 +114,10 @@ Factory のサービスが conductor の会話へ自分の環境を渡すかは�
 - tmux の最低バージョンは今と同じ 3.2 とする
 - Redmine の自前の client を外す作業は [#5574](https://github.com/devbasex/ai-plugins/issues/5574) が持つ。この設計は client を残し、キーの読み方だけを変える
 
+## 範囲外
+
+- リリースの設定の手順（`.ndf/release.json` の `steps`）へ渡す環境を許可リストで絞ることは扱わない（決定 7）。キーを取り除く処理を外すと、承認の前の内容を流す手順にも今の除外の規則のまま Redmine のキーが渡る。この危険は [#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う
+
 ## 解き方の全体像
 
 この設計では、親の環境を子へ渡す途中の「秘密を理由に外す処理」を無くし、レーンの環境を tmux に頼らずに渡す。
@@ -133,7 +137,7 @@ graph TD
 
 - この設計では、Redmine の API キーをほかの秘密と同じく環境に置いたままにし、使う時に環境から読む（決定 1）
 - この設計では、レーンの起動を依頼したプロセスが自分で依頼を処理し、自分の環境を Unix ソケットで渡す。tmux のペインで最初に動くのは、環境を受け取るだけの小さなプログラムで、受け取った環境で `bin/ndf` を起動し直す（exec）。そのため、`bin/ndf` の `uv` の探索と依存の同期から、依頼元の環境で動く。tmux のどの操作にも、秘密を含まない最小の環境だけを渡す（決定 2・5）
-- この設計では、会話と作業を任せた AI から Redmine のキーを外す処理をやめ、起動やアカウントの選択に必要な除外（「子が動かない」か「違うアカウント・課金先で動く」に当たるもの）だけを残す。リリースの組み立てで流す設定の手順は、PR によって中身が変わりうるので、この除外の方式から外し、テストのコマンドに要る環境変数だけを渡す。資格情報は渡さない（決定 3）。会話と処理の子へ渡さない変数は、理由つきの一覧を `plugins/ndf/docs/contracts/env.md` に生成する。この設計の後は、新しい秘密は環境変数の表に何も足さなくても子へ届く（決定 3・4）
+- この設計では、会話と作業を任せた AI から Redmine のキーを外す処理をやめ、起動やアカウントの選択に必要な除外（「子が動かない」か「違うアカウント・課金先で動く」に当たるもの）だけを残す（決定 3）。会話と処理の子へ渡さない変数は、理由つきの一覧を `plugins/ndf/docs/contracts/env.md` に生成する。この設計の後は、新しい秘密は環境変数の表に何も足さなくても子へ届く（決定 3・4）
 - この設計では、実行ログで伏せる値の範囲を今のまま明記し、範囲の外の秘密が残りうることを利用者の判断に残す（決定 6）
 
 ## 構成要素
@@ -151,8 +155,6 @@ graph TD
 | tmux の呼び出し（`tmux.py`） | ソケットの名前を `ndf-lanes-v2` に替え、どの操作も所属先のソケットの絶対パスを `-S` で指定する。どの操作にも `-f /dev/null` を付ける。起動は、一時の名前での作成・印付け・名前の付け替え・ステータス行の設定を 1 つのコマンド列で打つ。片付けは ID か印で確かめたセッションだけを止める。`-e` を使わない。どの操作でも、tmux のクライアントへ最小の環境だけを渡す。ペインのコマンドを、環境の受け取りから始める形にする | 2 |
 | 登録簿（`domains/relay/registry.py`）と一覧（`ndf relay ls`） | レーンの行に `tmux_socket`（ソケットの絶対パス）と、失敗の片付けの間だけ「片付け中」の印を書く。一覧の各行に、所属先へ接続するコマンド `attach` を載せる | 2 |
 | 手順書（`development-workflow` の `references/relay.md`・`references/relay-background.md`） | 接続と承認待ちの案内を、`ndf relay ls` の `attach` を打つ形に書き直す。自分で `tmux attach` を打つと端末の環境がサーバーへ送られることを書く | 2 |
-| リリースの設定の手順（`domains/release/ndf_settings.py` の `step_env`・`run_step`、`env_pass` を本番の SHA から読んで手順へ渡す `trusted_steps.py`・`assemble.py`） | 許可リストで環境を絞り、どの組み立て方式でも、列 `test_command` が真の変数と、本番ブランチの固定した SHA の `.ndf/release.json` のキー `env_pass` に名前が完全一致する変数だけを渡す。資格情報を渡す経路は設けない。手順を流す順番と、`writes` の外の変化で止める動きは変えない。手順の出力は読まずに捨て、失敗の文は手順の名前・失敗の種類・終了コードと固定の案内だけにする（決定 3） | 3 |
-| リリースの設定のスキーマ（`contracts/schemas/ndf-settings/release.schema.json`・`skills/release/schemas/release.schema.json`）と保存先の表（`contracts/domains/ndf-files.json` の `release` の行）、生成する `docs/contracts/ndf-settings.md`、手順書（`release` の `references/release-steps.md`） | キー `env_pass`（非機密の変数の名前の配列。`*` を使えない）を足す。手順書に、リリースの手順には資格情報が渡らないこと、非機密の設定は `env_pass` に名前を 1 つずつ書くこと、公開や資格情報を使う確かめはマージ後の CI に置くこと、`HOME` にある資格情報のファイルは手順から読めることを書く | 3 |
 | 環境変数の表（`contracts/domains/env.json`） | 使わなくなる列 `tmux_arg` を消す。列 `child` の説明に、止めてよい理由を書く | 2・3 |
 | 文書の生成（`checks/spec_render.py`）と `docs/contracts/env.md` | 「子へ渡さない変数」の節を、表とコードの規則から生成する | 4 |
 | 手順書（`development-workflow` の `references/issue-trackers.md`） | キーを持つ会話の始め方と、キーを持たないプロセスの説明を書き直す。キーがあっても、書き込んでよいのは既存の書き込みの規則（共通原則 C8）を満たすときだけだと書く | 1 |
@@ -194,7 +196,7 @@ graph TD
 
 | 大項目 | 要求の条件 | 実現方式 | 確かめ方 |
 | --- | --- | --- | --- |
-| セキュリティ | 秘密の値を、ログ・結果の JSON・計画の記録・コミットに書かない。同じ利用者の権限で動くプロセスからは守らない | 実行ログは決定 6 の範囲で秘密の値を伏せる。計画の記録に残す変数の選び方は変えない。レーンの環境は引数にも tmux にも載せず、所有者だけが入れるディレクトリの Unix ソケットで渡す。NDF が打つ tmux のどの操作でも、クライアントには秘密を含まない最小の環境だけを渡すので、tmux のデバッグログにも秘密は出ない。PR によって変わりうるコマンドには許可リストの変数だけを渡す。リリースの手順には資格情報を環境変数で渡さない（決定 3） | 受け入れ条件 11・12 のテスト、tmux のすべての操作の引数とクライアントの環境に秘密の値が無いことのテスト、リリースの設定の手順に、列 `test_command` が真の変数と本番ブランチの `env_pass` の外が渡らないことのテスト、手順の失敗の文に標準エラー・引数・例外の原文が載らないことのテスト、マージ前の試用 |
+| セキュリティ | 秘密の値を、ログ・結果の JSON・計画の記録・コミットに書かない。同じ利用者の権限で動くプロセスからは守らない | 実行ログは決定 6 の範囲で秘密の値を伏せる。計画の記録に残す変数の選び方は変えない。レーンの環境は引数にも tmux にも載せず、所有者だけが入れるディレクトリの Unix ソケットで渡す。NDF が打つ tmux のどの操作でも、クライアントには秘密を含まない最小の環境だけを渡すので、tmux のデバッグログにも秘密は出ない。PR によって変わりうるコマンドのうち、テストと静的解析へ渡す環境は今のまま変えない（決定 3） | 受け入れ条件 11・12 のテスト、tmux のすべての操作の引数とクライアントの環境に秘密の値が無いことのテスト、マージ前の試用 |
 | 運用・保守性 | 新しい秘密を足すとき、子へ渡すためにコードと環境変数の表を変えなくてよい | 子へ渡す処理は、列 `secret` も、渡す変数の許可リストも使わず、止める変数だけを取り除く | 表に無い変数と、`secret: true` の行を足した変数が、同じ値で届くテスト |
 
 ## 決定の記録
@@ -310,41 +312,13 @@ NDF が値を入れ替える変数は、この一覧に含めない。利用者�
 - 起動し直しで計画を始めた時の値にする、列 `keeper` の `keep`
 - 起動の引数で effort を指定したときの `CLAUDE_CODE_EFFORT_LEVEL`
 
-PR によって変わりうるコマンドは、この要求の「子」（会話と処理）に含めない。これらのコマンドには、許可リストで絞った環境を渡す。レビュー中のコードに、実行元の資格情報を渡さないためである。次のコマンドがこれに当たる。リリースの設定の手順だけは、この設計で除外の規則から許可リストに替える。
+PR によって変わりうるコマンドのうち次のものは、この要求の「子」（会話と処理）に含めない。これらのコマンドには、今も許可リストで絞った環境を渡していて、この設計では変えない。レビュー中のコードに、実行元の資格情報を渡さないためである。リリースの設定の手順へ渡す環境は、この設計では扱わない（「範囲外」と決定 7）。
 
 | コマンド | 呼び出す箇所 | 渡す環境 |
 | --- | --- | --- |
 | cross-review が打つテストのコマンド | `domains/crossreview/round_tests.py` の `execute` | `slots.allowed_env`（列 `test_command` が真の変数と、既定ブランチの設定 `test.env_allow`） |
 | push の前の静的解析（`ndf route lint` の suite） | `core/route/lint.py` | 同上 |
 | バージョンの無いリリースで、届け先への反映を確かめるコマンド（設定の `result.command`） | `domains/release/delivery_confirm.py` | `_limited_env`（決めた環境変数だけ） |
-| リリースの設定の手順（設定の `steps` のコマンド。PR を入れずに組むときは、承認の前のブランチの設定から読む） | `domains/release/ndf_settings.py` の `run_step` | この設計で `step_env` を許可リストに替え、どの組み立て方式でも、列 `test_command` が真の変数と、本番ブランチの固定した SHA の `.ndf/release.json` の `env_pass`（リリースの手順に渡す非機密の変数の名前）に完全一致する変数だけを渡す。`test.env_allow` は読まない。これまでは GitHub の認証の値と `GIT_CONFIG_*` を消すだけで、`take_key` を外すと Redmine のキーやほかの資格情報も渡ってしまう |
-
-この設計では、リリースの組み立てで流す設定の手順に、資格情報を渡す経路を設けない。組み立ては版上げの PR を作るまでの処理で、まだリリースの承認を得ていない。この時点で資格情報を渡すと、どの手順に渡すかを絞っても、次の問題が残る。
-
-- 渡した手順のコマンドが公開を実行すれば、承認者が版上げの PR を見る前にパッケージが外部のレジストリへ出る（Value 1「必ず人の承認が要る操作は人の手に残る」）
-- 渡した手順は、前の生成の手順が作業場所に書いたコードやキャッシュを実行できる。生成後のコードは、本番の承認済みの SHA には無い
-- 渡した手順が書いたファイルを、後の手順やコミットから切り離すには、作業場所の変化の検出か、手順の順番の入れ替えが要る。どちらも、既存の設定の手順の順番の約束（`release-steps.md` の「記載の順に流す」）や処理の回数に響く
-
-この設計で決める規則は次のとおりである。
-
-- 渡す環境: すべての組み立て方式（`trunk`・`--prs`・`release_branch` の `units`・`merge_base_branch` の `base`）で、設定の手順に渡すのは、列 `test_command` が真の変数と、キー `env_pass` に名前が完全一致する変数だけである。GitHub の認証の値（`github.TOKEN_ENV`）と `GIT_CONFIG_*` は、`env_pass` に載っていても渡さない。手順を流す順番は変えず、これまでどおり設定に書いた順に流す。`writes` の外を変えた手順があれば、これまでどおりコミットとパッチの作成の前に止める
-- 非機密の設定の宣言: 社内 CA の指定（`NODE_EXTRA_CA_CERTS`）や認証情報を含まないプロキシの指定（`NO_PROXY`、ユーザー名とパスワードを含まない `HTTPS_PROXY`）のように、手順に要るが資格情報でない環境変数は、`.ndf/release.json` に足すキー `env_pass`（変数の名前の配列）に、名前を 1 つずつ書いて渡す（プロジェクト MVV の Value 4「設定か引数を渡せば同じ工程が使える」）。`*` の前方一致は使えない。前方一致を許すと、`NPM_*` のような指定に `NPM_TOKEN` も一致し、承認の前の内容を流す `units`・`base` の手順へ公開用のトークンが渡るためである。NDF は値を見て秘密かどうかを決めないので、`env_pass` に資格情報を書かないことは手順書（`release-steps.md`）で案内する。プロキシの URL のように、組み立てを動かす環境によっては値に認証情報が入る変数名は、`env_pass` に書かない。NDF は名前が一致すれば値をそのまま渡し、値の中身は確かめないためである
-- テストの許可リストとの関係: cross-review のテストと push の前の静的解析の `test.env_allow`（`.ndf/project.json`。`*` の前方一致を許す）は、リリースの手順には使わない。テスト用に広く許した名前が、確認なしにリリースの手順へ渡らないようにするためである。同じ変数がテストにも手順にも要るプロジェクトは、両方のキーに書く
-- `env_pass` を読むコミット: 本番ブランチの、組み立ての起点に固定した SHA の `.ndf/release.json` から読み、PR のブランチと作業場所の設定は読まない。`trunk` は、本番の SHA から作った一時の作業場所で `_write` がすでに読む設定を使う。`--prs` は、本番の SHA を `load_at` ですでに読んだ設定（`run.decl`）を使う。`units` は固定済みの本番の SHA（`pins.production`）を、`base` は組み立ての開始時に固定した本番の SHA を、設定の手順が段階にあるときだけ `load_at` で読む（git の起動が 1 回増える）。`base` の本番の SHA は、`_span` が `base` の参照を解決するのと同じ 1 回の `git rev-parse` で解決し、範囲の情報（`_Span`）に持たせて渡す。後から参照を読み直さない
-- 設定のキー: リリースの設定（`.ndf/release.json`）に、資格情報を渡すキーは足さない。`env_pass` は非機密の設定のためのキーである
-- 資格情報を使う処理の置き場所: 公開や、トークンを使う確かめなど、資格情報が要る処理は、版上げの PR が承認されて本番へマージされた後に本番の SHA で動く既存の経路（`publish` の workflow と同じ時点で動く、プロジェクトの CI のワークフロー）で行う。手順書（`release-steps.md`）にこの置き場所を書く
-- 失敗の文: 手順の標準出力と標準エラーは読まずに捨てる（`subprocess.DEVNULL`）。文字に直さないので、読めない文字コードの出力でも失敗しない。手順が失敗したときは、手順の名前、失敗の種類（起動できない・時間切れ・終了コードが 0 でない）、終了コードか制限の秒数だけを停止の理由に載せ、「リリースの手順には資格情報を環境変数で渡さない。公開やトークンを使う処理は、版上げの PR のマージ後に動く CI のワークフローへ移す。非機密の設定は .ndf/release.json の env_pass に名前を足す。原因を手元で確かめるのは、資格情報も外部への書き込みも伴わないと確かめた手順だけにし、組み立てと同じく絞った環境（env -i で、テストのコマンドに要る変数と env_pass の変数だけを渡す）で打つ。公開や認証を伴う処理は、承認を経た CI で確かめる」という固定の案内を添える。コマンドの引数と例外の原文は、停止の理由にも例外のつながり（`__cause__`・`__context__`）にも残さない。手順はホームディレクトリの資格情報のファイルを読めるので、その値が出力や引数に入っても、名前や形で伏せる規則では見分けられないためである（Value 12「秘密をログ・結果・記録・コミットに書き出さない」）。NDF は失敗の原因が資格情報かどうかを見分けないので、どの失敗にも同じ案内を添える
-- 保証する範囲: この設計が絞るのは環境変数だけである。手順は `HOME` を受け取るので、ホームディレクトリにある資格情報のファイル（`~/.npmrc`、`gh` の `hosts.yml` など）と、Git の認証ヘルパーは、これまでどおり読める。NDF はファイルの秘密に関与しない（Value 12）ので、ファイルとヘルパーは制限しない。この残りは「人へ残す判断」の表に載せる
-- 移行: これまで資格情報（`NPM_TOKEN` など）を環境変数から受け取っていた手順は、どの組み立て方式でも、資格情報を使う処理をマージ後の CI へ移す。資格情報の要らない生成と更新だけを、リリースの手順に残す。これまで親の環境から受け取っていた非機密の設定（社内 CA・認証情報を含まないプロキシの指定など）は、本番ブランチの `.ndf/release.json` の `env_pass` に名前を足す
-
-採らなかった案:
-
-- リリース専用の許可リスト（`.ndf/release.json` のキー `env_allow`）を本番の SHA から読み、ファイルを書かない手順だけに渡す: 上の 3 つの問題が残る。公開を防ぐには、許可した手順のコマンドが何をするかを NDF が判定することになる
-- 資格情報を渡す手順を、生成の手順の後、載せる内容を確定させてから流す: 生成後のコードを実行できる問題が残り、設定に書いた順番の約束を変える
-- 資格情報を渡す手順の前後で、作業場所のツリーの指紋（`git add --all` の後の `git write-tree`）を比べる: 手順が書いたファイルが共有の Git オブジェクトに書かれ、無視設定に当たるファイルの変化を見逃し、手順ごとに git の起動が 4 回増える
-- 非機密の設定を、テストと静的解析の `test.env_allow` で渡す: `test.env_allow` は `*` の前方一致を許すので、テスト用の `NPM_*` に一致する `NPM_TOKEN` が、承認の前の内容を流す `units`・`base` の手順へ渡る。テスト用に許した名前を、リリースの手順の分として確かめる機会も無い。キーを分けると、同じ変数を 2 か所に書くプロジェクトが出るが、渡す相手の信頼の度合いが違うので、同じ事実の重複には当たらない
-- 失敗の文に、伏せた後の標準エラーの末尾を載せる（これまでの形）: ホームディレクトリの資格情報のファイルから読んだ値は、名前でも形でも伏せられない
-- 手順の `HOME` を空の一時ディレクトリにして、ファイルの資格情報も読めなくする: NDF がファイルの秘密の置き場所を管理することになり Value 12 に反する。`HOME` の設定を読むツール（Git の利用者の設定など）が動かなくなる
 
 ### 決定 4: 一覧が実装と食い違わないように、表とコードの規則から環境変数の表の説明の文書へ生成する
 
@@ -420,10 +394,20 @@ PR によって変わりうるコマンドは、この要求の「子」（会�
 - 代償: 名前でも形でも分からない秘密を子が出力すると、その値は実行ログに残る。レーンでは、この残りがこの設計で新たに生じる。この残りを受け入れるかは C1（秘密に触れる）に当たり、Value 12 の書き出しの文にも反するので、「人へ残す判断」の表に載せた
 - 根拠: Value 12「秘密をログ・結果・記録・コミットに書き出さないことは、今までどおり守る」（MVV バージョン 12）・共通原則 C1
 
+### 決定 7: 主張を 1 つに保つため、範囲をリリースの手順の許可リストを含まない形に絞る
+
+- 質問: リリースの設定の手順（`.ndf/release.json` の `steps`）へ渡す環境を、この設計で許可リストに替えるか
+- 選んだ案: 替えない。この設計の主張は「Redmine のキーを取り除く 3 か所（`__main__.py` の `redmine.take_key`・`session_env.py`・`hub.py`）を外し、依頼元の環境をレーンへ届ける」に絞る。リリースの設定の手順の環境は今の除外の規則のままにし、`step_env`・`run_step` も、リリースの設定のスキーマも変えない。承認の前の内容を資格情報つきで流す危険は [#5610](https://github.com/devbasex/ai-plugins/issues/5610) で扱う（2026-12-11、オーガナイザーの指示）
+- 理由: リリースの手順へ渡す環境を許可リストで絞る変更は、Value 12「親の環境をそのまま受け継がせ、止めるのが自明なものだけ止める」と逆向きで、この要求の範囲の外である。この設計に含めると、主張が 2 つになり、範囲の外の判断のためにレビューが続く
+- 採らなかった案: リリースの手順へ渡す環境を、列 `test_command` が真の変数と、本番ブランチの `.ndf/release.json` に宣言した非機密の変数だけに絞る（Value 12 と逆向きで、#5591 の範囲の外。危険の扱いは #5610 で決める）
+- 代償: キーを取り除く処理を外した後は、リリースの設定の手順にも今の除外の規則のまま Redmine のキーが渡る。この危険は #5610 が扱う
+- レビューの方針: この設計の以降のレビューで直すのは、再現手順を示せる誤り（書いたとおりに作ると壊れる・矛盾する）だけとする。「別の判断もありうる」という指摘は、この決定の記録に理由を書いて閉じる（オーガナイザーの指示）
+- 根拠: Value 12「親の環境をそのまま受け継がせ、止めるのが自明なものだけ止める」（MVV バージョン 12）
+
 ## 影響と危険
 
 - **働く範囲**: NDF のプラグインを使うすべてのリポジトリ
-- **プロジェクトごとに違うもの**: リリースの手順に足して渡す非機密の環境変数の名前。この設計では、リリースの設定（`.ndf/release.json`）にキー `env_pass` を足し、本番ブランチの固定した SHA から読む。引数は足さない（決定 3）
+- **プロジェクトごとに違うもの**: 無し。設定のキーも引数も足さない
 - **当たるモード**: すべて
 
 | 壊れうる箇所 | 扱い |
@@ -441,7 +425,6 @@ PR によって変わりうるコマンドは、この要求の「子」（会�
 | 秘密を持つシェルから、利用者が自分で `tmux attach` を打つ | その端末の環境が tmux のサーバーへ送られ、デバッグログを有効にしていればログに残る。NDF の外の操作なので止められない。手順書で、一覧の `attach` を使うように案内する |
 | 状態保存先を深いパスに設定している | ソケットは状態保存先ではなく `XDG_RUNTIME_DIR` か `/tmp` の下の短いパスに置くので、起動できる。それでもパスが長すぎるか、ディレクトリの所有者・権限が違えば、動いているレーンを止める前に起動の失敗を返す |
 | 依頼元が `UV_NO_SYNC` で依存の同期を止めている・`PATH` が tmux サーバーの起動時と違う | 環境の受け取りが `bin/ndf` より前に依頼元の環境へ置き換えるので、`bin/ndf` は依頼元の `PATH` で `uv` を探し、同期を止めたまま起動する |
-| リリースの設定の手順が、これまで受け継いでいた資格情報（`NPM_TOKEN` など）を使っていた | この設計で許可リストに替えるので、その変数は渡らなくなり、手順が失敗する。どの組み立て方式（`trunk`・`--prs`・`units`・`base`）でも、設定で渡す変数を足す方法は無い。資格情報を使う処理（パッケージの公開、トークンを使う確かめなど）は、版上げの PR が本番へマージされた後に本番の SHA で動く CI のワークフローへ移す。資格情報の要らない生成と更新だけをリリースの手順に残す。失敗の文とリリースの変更点の移行の手順で、この移し方を案内する。非機密の設定（社内 CA・認証情報を含まないプロキシの指定など）は、本番ブランチの `.ndf/release.json` の `env_pass` に名前を 1 つずつ足せば渡る。値に認証情報が入りうる変数名（認証つきのプロキシの URL など）は足さないよう案内する。`test.env_allow` に載っている名前は、手順には渡らない |
 | 同じ NDF の状態保存先を使う別々のシェルからレーンの起動を依頼すると、これまでは先に排他を取った NDF のプロセスが両方の依頼を処理し、後から依頼したレーンにも先に処理したシェルの環境が入っていた | 起動と再起動の依頼は依頼したプロセスだけが処理するので、各レーンにはそれぞれの依頼元の環境が入る（決定 5） |
 | 環境の受け取りが環境を受け取れない（期限切れ・名前の不一致・接続の失敗） | `bin/ndf` を exec せずに終わり、依頼したプロセスは決定 2 の順に片付けて起動の失敗を返す。tmux の環境で黙って起動を続けない。リレーハブの排他は、決定 2 の「排他を持つ時間」の上限の内に放し、片付けは排他の外で行うので、別のレーンの依頼は止まらない |
 | 名前でも形でも秘密と分からない値を子が出力する | 実行ログに残る（決定 6）。レーンでは、この設計で新たに生じる。設計承認ゲートで利用者が受け入れるかを決める |
@@ -483,7 +466,6 @@ PR によって変わりうるコマンドは、この要求の「子」（会�
 | 13 | ラッパーの会話の中でキーが無いときの停止理由に、環境変数の名前があり、「キーを渡さない」の案内が無い | 案内の文を戻すと落ちる |
 | 14 | 環境の受け取りが、`REDMINE_API_KEY` と `UV_NO_SYNC` を持つ tmux の環境の下で、キーを持たない依頼元の環境を受け取ると、exec に渡す環境は依頼元の環境と tmux の 6 つの変数だけになる。接続・名前の受信・環境の送信・起動の確認のどこで期限を過ぎても、決定 2 の 1 つの期限 D で打ち切る。失敗が決まったら、排他を持ったまま登録簿のレーンの行に片付け中の印を書いてから排他を放し、排他の外で、片付けの上限（`Tmux.timeout`）の内に決定 2 の順で片付けて失敗を返す。片付けを終えたら、排他を取り直して印を消す。ソケットのパスが長すぎるか、ディレクトリの所有者・権限が違えば、再起動で動いているレーンを止める前に失敗を返す。片付けで止めるのは、この起動のセッションだけで、ID か一時の名前で指定し、レーンの名前では指定しない。排他を持つ時間は、依頼の処理を始めた時刻から数えて、決定 2 の「排他を持つ時間」の (a)〜(c) の和を超えない（再起動と置き換えでは (b) の停止の待ちを含む。失敗の片付けは含まない）。起動の許可の前の切断と、受け取り済みの印を返しただけの状態では exec せず、許可の後の切断では exec する。D を過ぎて読んだ印には許可を送らない。`new-session` の列は tmux のクライアントを 1 回だけ起動し、どのコマンドも対象を明示する。`duplicate session` の失敗では何も止めない。付け替えが失敗したときは、ID のセッションがこの起動の印を持つときだけ止め、同じ ID の印の無いセッションは止めない。結果が分からないタイムアウトでは、この起動の印を持つセッションだけを止める。片付けの間、同じレーンへの後の依頼は残り、別のレーンの依頼は進む。印を書いたプロセスが終わっていれば、次に排他を取ったプロセスが印の内容で片付けを引き継ぐ。どの tmux の操作も `-S <絶対パス>` と `-f /dev/null` で打つ。新しいセッションは `ndf-lanes-v2` に作り、`ndf-lanes` には作らない。存在の確認と停止は登録簿の `tmux_socket` のパスのサーバーだけに 1 回打つ。旧版の行は、依頼したプロセスの環境で解決したパスのサーバーのペインに旧ラッパーが無ければ、同じ名前のセッションがあっても何も止めずに `precondition` を返す。登録簿に無く錠のあるレーンは、錠を持つラッパーがいるペインのサーバーを所属先にし、同じ名前のセッションが両方にあってもその側を止める。錠を持つプロセスを特定できなければ、何も止めずに `precondition` を返す。登録簿に行も錠も無いレーンが両方にあれば、何も止めずに `precondition` を返す。所属先が決まらない停止では、停止シグナルのファイルを置かない。`tmux-<uid>` のディレクトリが無い `TMUX_TMPDIR` でも、`0700` で作って起動できる。`ndf relay ls` の `attach` は所属先のソケットと最小の環境の形になる | グローバル環境の値を残す・受け取れないときに tmux の環境で起動を続ける・段階ごとに別の期限を足す・片付けの順を変える・レーンを止めてからソケットを作る・名前でセッションを止める・古いサーバーにセッションを作る・許可の前に exec する・許可の後の切断で中止する・印の無いセッションを片付けで止める・排他を持ったまま片付ける・片付け中の印を書かずに排他を放す・片付けの間に別のレーンの依頼を待たせる・`-L` の名前で操作する・所属先の分かるレーンで両方のサーバーを呼ぶ・両方にあるセッションを止める・ID だけでセッションを止める・同じ名前のセッションだけで旧版の所属先を決める・停止シグナルのファイルを処理の前に置く、のどれでも落ちる |
 | 15 | 2 つのプロセスの依頼が受付箱にあるとき、排他を取ったプロセスは自分の依頼だけを処理し、もう一方を残す。残した依頼と同じレーンへの後の停止も残す。終わったプロセスの依頼は断る | 他のプロセスの起動の依頼を処理する・残した再起動より先に同じレーンの停止を処理する・終わったプロセスの依頼を残し続ける、のどれでも落ちる |
-| 非機能（セキュリティ） | どの組み立て方式でも、リリースの設定の手順に、列 `test_command` が真の変数と、本番ブランチの固定した SHA の `env_pass` に完全一致する変数（`NODE_EXTRA_CA_CERTS` など）だけが渡る。`REDMINE_API_KEY`・`NPM_TOKEN`・表に行の無い資格情報・PR のブランチや作業場所の `env_pass` だけに載せた変数・`test.env_allow` だけに載せた変数は渡らない。`test.env_allow` に `NPM_*` があっても `NPM_TOKEN` は渡らず、`env_pass` の `*` は何も許さない。GitHub の認証の値と `GIT_CONFIG_*` は `env_pass` に載せても渡らない。`base` では、組み立ての途中で本番ブランチの参照が進んでも、開始時に固定した SHA の `env_pass` が渡る。手順は設定に書いた順に流れ、`writes` の外を変えた手順があれば、コミットとパッチの作成の前に止まる。起動できない・時間切れ・終了コードが 0 でない、のどの失敗でも、停止の理由は手順の名前・失敗の種類・終了コードか秒数と固定の案内だけで、標準出力・標準エラー・コマンドの引数・例外の原文が、文にも例外のつながりにも無い | 除外の規則に戻す・どれかの組み立て方式で資格情報を渡す・PR のブランチか作業場所の `env_pass` を読む・`test.env_allow` を手順に使う・`*` を前方一致にする・`base` で参照を後から読み直す・手順の順番を変える・出力を文字に直す・失敗の文か例外のつながりに標準エラーか引数を載せる、のどれでも落ちる |
 
 ### マージ前の試用
 
@@ -530,7 +512,7 @@ PR によって変わりうるコマンドは、この要求の「子」（会�
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5591 | 実装する | — | `plugins/ndf/src/ndf/__main__.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/adapters/run_log.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/tmux.py`、`plugins/ndf/src/ndf/domains/relay/env_handoff.py`、`plugins/ndf/src/ndf/domains/relay/registry.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-background.md`、`plugins/ndf/bin/env_receive.py`、`plugins/ndf/src/ndf/domains/release/ndf_settings.py`、`plugins/ndf/src/ndf/domains/release/trusted_steps.py`、`plugins/ndf/src/ndf/domains/release/assemble.py`、`plugins/ndf/src/ndf/adapters/git.py`、`plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`、`plugins/ndf/skills/release/schemas/release.schema.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/src/ndf/progress/plan/keep.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/records/issues_entry.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/tickets/read.py`、`plugins/ndf/src/ndf/checks/spec_render.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/skills/development-workflow/references/issue-trackers.md`、`plugins/ndf/tests/conftest.py`、`plugins/ndf/tests/adapters/test_redmine.py`、`plugins/ndf/tests/adapters/test_redact_output.py`、`plugins/ndf/tests/checks/test_spec_docs.py`、`plugins/ndf/tests/core/test_issue_body.py`、`plugins/ndf/tests/domains/backlog/conftest.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py`、`plugins/ndf/tests/domains/relay/test_relay_redmine_key.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`、`plugins/ndf/tests/domains/relay/test_env_handoff.py`、`plugins/ndf/tests/domains/relay/test_relay_tmux.py`、`plugins/ndf/tests/domains/release/test_release_steps_cli.py`、`plugins/ndf/tests/domains/release/test_release_files.py`、`plugins/ndf/tests/domains/release/test_release_assemble.py`、`plugins/ndf/tests/domains/release/test_release_assemble_pulls.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py`、`plugins/ndf/tests/route/test_lint.py`、`plugins/ndf/tests/domains/release/test_acceptance_ensure.py`、`plugins/ndf/tests/domains/tickets/test_read.py`、`plugins/ndf/tests/domains/tickets/test_cli.py`、`plugins/ndf/tests/domains/tickets/test_write.py`、`plugins/ndf/tests/progress/test_plan_keep.py`、`plugins/ndf/tests/progress/test_run_tickets.py`、`plugins/ndf/tests/support/tickets_world.py` |
+| #5591 | 実装する | — | `plugins/ndf/src/ndf/__main__.py`、`plugins/ndf/src/ndf/adapters/redmine.py`、`plugins/ndf/src/ndf/adapters/run_log.py`、`plugins/ndf/src/ndf/domains/relay/session_env.py`、`plugins/ndf/src/ndf/domains/relay/hub.py`、`plugins/ndf/src/ndf/domains/relay/tmux.py`、`plugins/ndf/src/ndf/domains/relay/env_handoff.py`、`plugins/ndf/src/ndf/domains/relay/registry.py`、`plugins/ndf/src/ndf/domains/relay/cli.py`、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-background.md`、`plugins/ndf/bin/env_receive.py`、`plugins/ndf/src/ndf/progress/plan/keep.py`、`plugins/ndf/src/ndf/domains/release/acceptance_record.py`、`plugins/ndf/src/ndf/domains/records/issues_entry.py`、`plugins/ndf/src/ndf/domains/records/close_release.py`、`plugins/ndf/src/ndf/domains/tickets/read.py`、`plugins/ndf/src/ndf/checks/spec_render.py`、`plugins/ndf/contracts/domains/env.json`、`plugins/ndf/docs/contracts/env.md`、`plugins/ndf/skills/development-workflow/references/issue-trackers.md`、`plugins/ndf/tests/conftest.py`、`plugins/ndf/tests/adapters/test_redmine.py`、`plugins/ndf/tests/adapters/test_redact_output.py`、`plugins/ndf/tests/checks/test_spec_docs.py`、`plugins/ndf/tests/core/test_issue_body.py`、`plugins/ndf/tests/domains/backlog/conftest.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_report_redmine.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py`、`plugins/ndf/tests/domains/relay/test_relay_redmine_key.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`、`plugins/ndf/tests/domains/relay/test_env_handoff.py`、`plugins/ndf/tests/domains/relay/test_relay_tmux.py`、`plugins/ndf/tests/domains/release/test_acceptance_ensure.py`、`plugins/ndf/tests/domains/tickets/test_read.py`、`plugins/ndf/tests/domains/tickets/test_cli.py`、`plugins/ndf/tests/domains/tickets/test_write.py`、`plugins/ndf/tests/progress/test_plan_keep.py`、`plugins/ndf/tests/progress/test_run_tickets.py`、`plugins/ndf/tests/support/tickets_world.py` |
 
 ## 人へ残す判断
 
@@ -539,8 +521,6 @@ PR によって変わりうるコマンドは、この要求の「子」（会�
 | 子へ渡す環境の規則と、子へ渡さない変数の一覧を、決定 1〜3 のとおりに変える | C1（秘密に触れる） | Redmine の API キーが、作業を任せた AI を含む子に届くようになる |
 | キーを持った AI が Redmine へ書き込んでよい範囲を、キーの有無ではなく既存の書き込みの規則で決める（決定 1） | C8（GitHub Issues と `issues.primary` を除く課題管理への書き込み） | `issues.primary` に設定していない Redmine のチケットへの書き込みを、人の承認に残す必要がある |
 | 名前でも形でも秘密と分からない値は実行ログで伏せず、要求仕様書の非機能の条件をその範囲へ狭める（決定 6） | C1（秘密に触れる）。Value 12 の「秘密をログ・結果・記録・コミットに書き出さないことは、今までどおり守る」に反する | その値を子が出力すると、NDF のログに残る。レーンでは、この残りがこの設計で新たに生じる。Value 12 の例外として利用者が明示的に承認するか、承認しなければ決定 6 の「Value 12 との関係」の案 B へ戻す |
-| リリースの設定の手順へ渡す環境を許可リストに替え、資格情報を環境変数で渡さない（決定 3） | C1（秘密に触れる） | リリースの設定の手順に届く資格情報（`NPM_TOKEN` など）が無くなる。これまで手順で資格情報を使っていたプロジェクトは、その処理をマージ後の CI へ移すまで、リリースの手順が失敗する。設定で資格情報を渡し直す方法は設けない。非機密の設定は、本番ブランチの `.ndf/release.json` の `env_pass` に名前を 1 つずつ書いて渡す。NDF は名前が一致すれば値をそのまま渡すので、組み立てを動かす環境で値に認証情報が入りうる変数名（認証つきのプロキシの URL など）は、承認する人が宣言から除く必要がある。失敗の原因を手元で確かめるのは、資格情報も外部への書き込みも伴わない手順に限り、組み立てと同じく絞った環境で打つ |
-| リリースの設定の手順から、ホームディレクトリの資格情報のファイルと Git の認証ヘルパーを読めるまま残す（決定 3） | C1（秘密に触れる） | この設計が絞るのは環境変数だけである。手順は `HOME` を受け取るので、`units`・`base` で承認の前の内容を流す手順も、`~/.npmrc` や `gh` の `hosts.yml` などのファイルの資格情報を、これまでどおり読める。制限すると NDF がファイルの秘密の置き場所を管理することになり、Value 12 に反する。ファイルの資格情報で公開できる環境では、この設計だけでは承認の前の公開を防げないので、組み立てを動かす環境に公開の権限を持つ資格情報を置かない運用が要る |
 
 ## 未確認のまま残ること
 
