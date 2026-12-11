@@ -73,16 +73,19 @@ def pick(
     ステップから次の番号へ流し直し（元の記録は書き換えない）、`STOP` なら `RunStopped`（`workflow_failed`）を投げる。
     """
     ids, spec = seen.ids, seen.spec
+    wid = ids(attempt)
+    state = durable.status(wid)
     while True:
-        wid = ids(attempt)
-        state = durable.status(wid)
         if state is None:
             return attempt, lambda: begin(wid, spec), False
         if state != "ERROR":
             return attempt, lambda: durable.result(wid), True
-        if durable.status(ids(attempt + 1)) is None:
+        # 次の番号の状態は、そのまま次の周回の状態にする（同じ ID を読み直さない）
+        successor = durable.status(ids(attempt + 1))
+        if successor is None:
             break
         attempt += 1
+        wid, state = ids(attempt), successor
     failure = durable.failure(wid)
     if failure is None:
         raise RuntimeError(f"耐久ワークフロー {wid} は ERROR だが、失敗の記録を読めない")

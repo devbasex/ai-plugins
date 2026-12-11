@@ -20,6 +20,16 @@ def sweep_done_flow(value: str) -> str:
     return value
 
 
+@durable.step
+def sweep_failing_step(value: str) -> str:
+    raise ValueError(value)
+
+
+@durable.workflow
+def sweep_failed_flow(value: str) -> str:
+    return sweep_failing_step(value)
+
+
 def _later(hours: float = 0, days: float = 0) -> datetime:
     return datetime.now(UTC) + timedelta(hours=hours, days=days)
 
@@ -119,6 +129,32 @@ def test_broken_key_file_is_moved_to_broken_and_stops(root):
     assert moved.name.startswith(durable.run_name("bad") + "-")
     assert moved.with_name(moved.name + "-wal").read_bytes() == b"wal"
     assert _key_files(root, "bad") == []
+
+
+def _fail_in_session(root: Path, key: str) -> None:
+    """耐久ワークフローを `ERROR` で終えたキーのファイルを作る。例外で抜けたセッションは、抜けるときに退避しない。"""
+    with pytest.raises(ValueError), durable.session(root, key):
+        durable.start(sweep_failed_flow, f"wf-{key}", "失敗")
+
+
+def test_sweep_keeps_a_recent_failure_so_the_next_session_can_resume_from_it(root):
+    """#5550: 失敗からの続きを待つ `ERROR` の実行は、別の起動の片付けが走っても移さず、次のセッションが失敗の記録を読める。"""
+    _fail_in_session(root, "failed")
+    _fail_in_session(root, "abandoned")
+
+    kept = durable.sweep(root, _later(hours=25))
+    assert kept.retired == [] and kept.warnings == []
+    assert f"{durable.run_name('failed')}.sqlite" in _key_files(root, "failed")
+
+    # 計画の続きが読む記録（状態と失敗したステップ）が、元の場所に残っている
+    with durable.session(root, "failed"):
+        assert durable.status("wf-failed") == "ERROR"
+        found = durable.failure("wf-failed")
+        assert found is not None and found.step == "sweep_failing_step"
+
+    # `KEEP` の日数を過ぎた失敗は、続きを待たないものとして移す
+    aged = durable.sweep(root, _later(days=durable.keep_days() + 1))
+    assert [p.name for p in aged.retired] == [f"{durable.run_name('abandoned')}.sqlite"]
 
 
 # --- 現状固定: キーごとのファイルの走査（_sweep_live） --------------------------------------

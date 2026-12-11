@@ -126,13 +126,25 @@ def _drop_markers(body: Path) -> None:
     body.with_suffix(LOCK_SUFFIX).unlink(missing_ok=True)
 
 
-def retire_name(root: Path, name: str, records: Records, now: datetime) -> Path | None:
-    """キーの名前 `name` のファイルの耐久ワークフローがすべて終わっていれば retired/ へ移し、移した先を返す。待ちがあれば何もしない。"""
+def _recent_failure(record: Any, failed_since: datetime) -> bool:
+    """`failed_since` 以後に `ERROR` で終わった実行か（終わった時刻が無ければ新しいとみなす）。"""
+    return record.status == "ERROR" and (record.updated_at is None or record.updated_at >= failed_since)
+
+
+def retire_name(root: Path, name: str, records: Records, now: datetime, failed_since: datetime | None = None) -> Path | None:
+    """キーの名前 `name` のファイルの耐久ワークフローがすべて終わっていれば retired/ へ移し、移した先を返す。待ちがあれば何もしない。
+
+    `failed_since` を渡すと、その時刻以後に `ERROR` で終わった実行を持つファイルも移さない。失敗した実行は、記録から失敗した
+    ステップへ流し直して続けるため（#5550 の決定 3）、移すと次の起動が記録を見つけられず最初から流す。
+    """
     body = _dbos_dir(root) / f"{name}{DB_SUFFIX}"
     if not body.exists():
         _drop_markers(body)
         return None
-    if any(r.status not in FINISHED for r in records.read(locks.sqlite_url(body), None)):
+    found = records.read(locks.sqlite_url(body), None)
+    if any(r.status not in FINISHED for r in found):
+        return None
+    if failed_since is not None and any(_recent_failure(r, failed_since) for r in found):
         return None
     conn = sqlite3.connect(body, timeout=30)
     try:
@@ -190,14 +202,19 @@ def _sweep_live(root: Path, records: Records, now: datetime, out: SweepResult) -
 
 
 def _retire_finished(root: Path, records: Records, now: datetime, out: SweepResult) -> None:
-    """開いているプロセスのいないキーのファイルのうち、耐久ワークフローがすべて終わったものを retired/ へ移す。"""
+    """開いているプロセスのいないキーのファイルのうち、耐久ワークフローがすべて終わったものを retired/ へ移す。
+
+    `KEEP` の日数より新しい `ERROR` を持つファイルは、失敗からの続きを待つので移さない。URL の片付け（`sweep_url`）が
+    終わった実行を `KEEP` の日数まで消さないのと同じ期間だけ残す。
+    """
+    failed_since = now - timedelta(days=keep_days())
     for body in sorted(_dbos_dir(root).glob(f"*{DB_SUFFIX}")):
         with locks.file_run_lock(_dbos_dir(root) / f"{body.stem}{LOCK_SUFFIX}", wait=False) as held:
             if held is None:
                 out.busy += 1
                 continue
             try:
-                moved = retire_name(root, body.stem, records, now)
+                moved = retire_name(root, body.stem, records, now, failed_since)
             except Exception as exc:  # noqa: BLE001 ファイル: 1 つのファイルを読めなくても片付けを止めず、warnings に載せる
                 out.warnings.append(f"{body}: {exc}")
                 continue

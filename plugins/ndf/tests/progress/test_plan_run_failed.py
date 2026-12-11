@@ -288,6 +288,7 @@ class Runs:
         self.failures: dict[str, durable_retry.Failure] = {}
         self.script: dict[str, object] = {}
         self.calls: list[tuple] = []
+        self.asked: list[str] = []
         for name in ("status", "failure", "result", "start", "fork"):
             monkeypatch.setattr(plan_run.durable, name, getattr(self, f"_{name}"))
         monkeypatch.setattr(plan_run.durable, "session", lambda *a, **k: contextlib.nullcontext())
@@ -301,6 +302,7 @@ class Runs:
         self.failures[wid] = durable_retry.Failure(wid, function_id, step, error_type, kind, retried)
 
     def _status(self, wid):
+        self.asked.append(wid)
         return self.status_of.get(wid)
 
     def _failure(self, wid):
@@ -335,6 +337,13 @@ class Runs:
 @pytest.fixture
 def runs(monkeypatch):
     return Runs(monkeypatch)
+
+
+@pytest.fixture
+def opened(root):
+    """SQLite だけの計画の DB。耐久の層は偽で、ここの分岐・実行の ID・終了コードは DB の種類で変わらないので、PostgreSQL では流さない。"""
+    with store.open_store(store.default_url(root), root) as st:
+        yield st
 
 
 @pytest.fixture
@@ -426,6 +435,8 @@ def test_advance_skips_every_errored_run_that_has_a_successor_and_forks_the_last
     runs.errored(WID2, kind=BUSY, retried=True, function_id=5, error_type="StoreBusy")
     _advance(where)
     assert runs.forked() == [("fork", WID2, 5, WID3)]
+    # 次の番号の有無を調べた状態をそのまま使い、同じ ID の状態を読み直さない
+    assert runs.asked[:3] == [WID, WID2, WID3]
 
 
 def test_advance_returns_the_recorded_result_of_a_run_that_is_not_an_error(runs, running):
