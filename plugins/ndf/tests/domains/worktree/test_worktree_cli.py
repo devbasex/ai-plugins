@@ -27,6 +27,15 @@ def test_create_outputs_context_keys(main_repo: Path, capsys: pytest.CaptureFixt
     assert out["metrics"] == {"count": 1}
 
 
+def test_create_result_keeps_its_status_items_and_warnings_keys(main_repo: Path, capsys: pytest.CaptureFixture[str], last_result: Callable) -> None:
+    """空きの確認を足しても、作成の結果の今のキーは変わらない（#5008 の受け入れ条件 14）。"""
+    code, out = _run(capsys, last_result, "--cwd", str(main_repo), "create", "feat/a")
+    assert code == 0 and out["status"] == result.OK and not out.get("warnings")
+    assert len(out["items"]) == 1
+    assert {"path", "branch", "base", "start_ref", "new_branch"} <= set(out["items"][0])
+    assert out["items"][0]["branch"] == "feat/a" and out["items"][0]["new_branch"] is True
+
+
 def test_create_without_the_root_registration_keeps_the_worktrees_out_of_git(
     main_repo: Path, run_git: Callable, capsys: pytest.CaptureFixture[str], last_result: Callable
 ) -> None:
