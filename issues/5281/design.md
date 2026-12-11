@@ -69,7 +69,7 @@ graph TB
 | 振り返りの作業の定義（`contracts/worker/kinds.json` の `retrospective`） | 投稿・辿る行（各 Issue の本文に足す `振り返り: <retro_url>` の行）・スプリントを閉じるまでを指示し、コメントの URL と Issue ごとの閉じた結果をファイルに書かせる。打ち直しでは、今回の実行の印を持つ投稿済みのコメントを使わせる |
 | 成果の確かめ `ndf records retro-check`（新設） | worker が書いた結果と GitHub の状態を突き合わせ、欠けがあれば番号と理由を持って止まる。通れば `retro_url` を工程の出力に渡す |
 | 棚卸しのプラン（`contracts/templates/backlog-refinement.json`） | worker の後に、反映のステップを流す |
-| 棚卸しの作業の定義（同 `backlog-refinement`） | 手順書のとおり区分を決め、反映の計画をファイルに書かせる。反映はさせない。計画のファイルがあれば作り直さない |
+| 棚卸しの作業の定義（同 `backlog-refinement`） | 手順書のとおり区分を決め、反映の計画をファイルに書かせる。反映はさせない。計画のファイルがあれば作り直さず、前の反映が書き換わりで止めた Issue の項目だけを調べ直す（「計画の作り直し」） |
 | 棚卸しの反映 `ndf issues apply`（`src/ndf/domains/backlog/`） | 無人の実行の指定（`--unattended`）を足す。反映の計画の変更に、マイルストーンの割り当てを足す |
 | 手順書（`progress-tracking`・`retrospective`・`backlog-refinement`） | 工程のプランでは、だれが閉じ、だれが反映するかを定める |
 
@@ -94,7 +94,7 @@ graph TB
 | `retro_url` | 今回投稿した（打ち直しでは今回の実行の印を持つ投稿済みの）振り返りのコメントの URL |
 | `closing[].result` | `closed`・`already_closed`・`not_closed`・`failed` の 4 つ。`closed`・`already_closed` 以外は `reason` が必須 |
 | `closing[].condition` | `not_closed` のとき必須。満たさなかった閉じる条件の番号（`progress-tracking` の「閉じる条件」の番号） |
-| `closing[].evidence` | `not_closed` のとき必須。条件を満たさないと判断した根拠の記録（リリース後テストのコメントなど）の URL |
+| `closing[].evidence` | `not_closed` のとき必須。条件を満たさないと判断した根拠の記録（リリース後テストのコメントなど）の URL。コマンドで閉じない実行の `closed` でも必須で、閉じる条件を満たしたと判断した根拠の記録の URL を書く |
 
 振り返りのコメントの本文には、今回の実行の印として `<!-- ndf-retro: <ステートマシンの ID> -->` の行を入れます。ステートマシンの ID は実行ごとに違うので、同じ記録の PR に前のリリースの振り返りが並んでいても、今回のものを区別できます。
 
@@ -104,7 +104,24 @@ graph TB
 ndf records retro-check --result <結果のファイル> [--machine <ステートマシンの ID>]
 ```
 
-スプリントの Issue の番号と記録の PR は、工程の入力から読みます。プランのステップとして流すときは、プランが環境変数 `NDF_STAGE_INPUT` に入れる工程の入力（例: `{"issues": [5214, 5215], "pr": 5266}`）を読みます。プランの外で打つときは `--machine` で渡し、同じ値をステートマシンの文脈から組みます（今の `ndf records mvv gate` と同じ読み方）。`pr` は、工程「振り返り」の入力のうち省略可の値（`optional_inputs` の `pr`）で、スプリントの PR を作る工程が文脈に残した記録の PR の番号です。
+`retro-check` は、判定に使う値をステートマシンとリポジトリの設定から読みます。プランのステップとして流すときも、プランの外で `--machine` を付けて打つときも、同じ読み方です。工程の入力（`NDF_STAGE_INPUT`。`issues` と省略可の `pr` だけを持つ）は使いません。照合に要る実行の印・閉じ方・記録の PR が工程の入力に無く、足すには工程の定義を変えることになり、進行中のスプリントの写しには届かないためです（決定 5）。
+
+| 値 | 読む元 |
+| --- | --- |
+| ステートマシンの ID（実行の印） | `--machine`。省けば環境変数 `NDF_MACHINE_ID`。今はスクリプトの工程にだけ渡しているので、プランの工程を起動するときにも渡すように `progress/run.py` を直す。どちらも無ければ `invalid` で止まる |
+| スプリントの Issue | ステートマシンの文脈の `issues` |
+| 記録の PR | 文脈の `release_pr`、無ければ `pr`（`ndf progress finish --record-pr` の既定と同じ）。振り返りのコメントを置く PR と、閉じる判定の記録を読む PR は、どちらもこれにする。`pr`（スプリントの PR）と `release_pr`（本番へ出す PR）が違う実行では、`release_pr` を使う |
+| まとめの PR | 文脈の `release_bundle` |
+| 工程「振り返り」に初めて入った時刻 | ステートマシンの事象（今の `tickets_stage.entered` と同じ読み方）。打ち直しでも、その実行で最初に入った時刻を使う |
+| 閉じ方を決める設定 | `.ndf/project.json` の `approval.target` と `release.version_store.kind`（今の設定の読み取りを使う） |
+
+閉じ方（「文脈と制約」の表）は、上から順に当てはめて決めます。
+
+1. 文脈に `release_bundle` があり `release_pr` が無い: まとめの PR で入った実行
+2. `approval.target` が `production_pr` で、`release.version_store.kind` が `none` でない: 機械が読むリリース記録を書けない設定
+3. どちらでもない: コマンドで閉じる実行
+
+設定のファイルが読めない、または記録の PR もまとめの PR も文脈に無いなど、閉じ方か記録の PR を決められないときは、どちらの側にも倒さず `invalid` で止まり、読めなかった値を理由に載せます。「コマンドで閉じない」側に倒すと閉じ忘れの確かめが働かなくなり、「コマンドで閉じる」側に倒すと記録を読めずに毎回止まるためです。
 
 プランのテンプレートには、次のステップを足します。
 
@@ -112,7 +129,7 @@ ndf records retro-check --result <結果のファイル> [--machine <ステー�
 {"id": "check", "run": ["ndf", "records", "retro-check", "--result", "{{work_dir}}/retro-result.json"]}
 ```
 
-`{{work_dir}}` は、worker の作業の保存先をテンプレートへ渡す値です。今のテンプレートの `params` にはこの値が無いので、振り返りのプランの `params` に足し、worker に渡すのと同じパスを埋めます（未確認: プランを組む側が作業の保存先をテンプレートの値として渡せるか。渡せなければ、`retro-check` が `NDF_STAGE_INPUT` と同じく環境変数から読む形にする）。
+`{{work_dir}}` は、worker の作業の保存先をテンプレートへ渡す値です。今のテンプレートの `params` にはこの値が無いので、振り返りのプランの `params` に足し、worker に渡すのと同じパスを埋めます（未確認: プランを組む側が作業の保存先をテンプレートの値として渡せるか。渡せなければ、`retro-check` が `NDF_MACHINE_ID` と同じく環境変数から読む形にする）。
 
 | 確かめること | 通らないとき | 受け入れ条件 |
 | --- | --- | --- |
@@ -122,6 +139,9 @@ ndf records retro-check --result <結果のファイル> [--machine <ステー�
 | `not_closed` の行に `reason`・`condition`・`evidence` がある | 止まる。欠けた番号を載せる | 4 |
 | コマンドで閉じる実行では、`not_closed` の Issue を既存のクローズの判定（`close_decide` の `close_verdict`。`ndf records close-check` と同じ判定）にかけ、閉じてよいと判定されない | 止まる。「条件を満たすのに閉じていない」番号を載せる | 3 |
 | `closed`・`already_closed` の Issue が GitHub で CLOSED である | 止まる。開いたままの番号を載せる | 3・6 |
+| `closed` の Issue は、閉じた時刻（GitHub の `closedAt`）が工程「振り返り」に初めて入った時刻より後で、`already_closed` の Issue はそれより前である | 止まる。「今回閉じたのに既に閉じていたと書いた」か「前から閉じていたのに今回閉じたと書いた」番号を載せる | 3 |
+| コマンドで閉じる実行では、`closed` の Issue も同じクローズの判定にかけ、閉じてよいと判定される | 止まる。「閉じる条件を満たさないのに閉じた」番号と、満たさなかった条件を載せる。Issue は開き直さない（開き直すかは人が決める） | 3 |
+| コマンドで閉じない実行では、`closed` の行に `evidence` がある | 止まる。欠けた番号を載せる | 3・4 |
 | `failed` の行が無い | 止まる。番号と理由を載せる | 6 |
 
 すべて通れば `ok` で、Issue ごとの結果・理由・条件・根拠を `items` に、`retro_url` を `outputs` に返します（受け入れ条件 4）。
@@ -135,10 +155,19 @@ ndf records retro-check --result <結果のファイル> [--machine <ステー�
 | 読むもの | 呼び出し | 回数 |
 | --- | --- | --- |
 | 振り返りのコメント | `gh api repos/<所有者>/<リポジトリ>/issues/comments/<ID>` | 1 |
-| スプリントの全 Issue の本文と状態 | `gh api graphql` の 1 回の問い合わせで全 Issue をまとめて読む | 1（Issue の数によらない） |
-| コマンドで閉じる実行で `not_closed` があるとき、閉じる判定の記録 | `close-release` と同じ記録の読み取り（`release-steps records` の読み取り関数を同じプロセスで呼ぶ） | `not_closed` があるときだけ、記録の読み取り 1 回分 |
+| スプリントの全 Issue の本文・状態・閉じた時刻 | `gh api graphql` の 1 回の問い合わせで全 Issue をまとめて読む | 1（Issue の数によらない） |
+| コマンドで閉じる実行で `closed` か `not_closed` があるとき、閉じる判定の記録 | `close-release` と同じ記録の読み取り（`domains/release/record_read.py` の `read_with_map` を同じプロセスで 1 回呼ぶ。記録を足す `ensure` は渡さない） | 下の表 |
 
-振り返り 1 回で増えるのは、コマンドの起動 1 回と、API の呼び出し 2〜3 回です。Issue ごとに読むと、Issue の数だけ呼び出しが増えるので採りません。worker の読み取りと共有する案は、worker の申告をそのまま使うことになり、確かめにならないので採りません。
+`read_with_map` の呼び出しの内訳は、対応の記録（リリースの値と単位ごとに、テストする Issue を決めた記録。#4735）の有無で変わります。
+
+| 読むもの | 対応の記録があるとき | 対応の記録が無いとき |
+| --- | --- | --- |
+| 記録の PR のコメントの一覧 | 100 件ごとに 1 回 | 同じ |
+| コメントの書き手の権限 | 書き手ごとに 1 回（同じ起動の中では使い回す） | 同じ |
+| リリースに含まれる PR（記録の `included`）の本文 | 読まない | PR ごとに 1 回 |
+| 含まれる PR の書き手の権限 | 読まない | まだ照会していない書き手ごとに 1 回 |
+
+振り返り 1 回で増えるのは、コマンドの起動 1 回と、記録を読まない実行では API の呼び出し 2 回です。記録を読む実行では、上の内訳の分が足されます。最も多いのは対応の記録が無いときで、リリースに含まれる PR の数だけ本文の取得が増えます。これは `close-release` が同じ記録から閉じる判定をするときと同じ数です。閉じる判定を `retro-check` の中に作り直すと、同じ規則を 2 か所に持つことになるので、この増え方を受け入れて同じ読み取りと判定を使います。Issue ごとに読むと、Issue の数だけ呼び出しが増えるので採りません。worker の読み取りと共有する案は、worker の申告をそのまま使うことになり、確かめにならないので採りません。
 
 ### `ndf issues apply --plan <ファイル> --unattended`
 
@@ -151,11 +180,37 @@ ndf records retro-check --result <結果のファイル> [--machine <ステー�
 
 `milestone` は、書き込みの前の照合・書く差分（`diff`）・書いた後の状態（`after_write`）・再開用の記録（`journal.json` のキー）のすべてに含めます。
 
+`changes.milestone` は、マイルストーンの無い Issue への付与だけに使えます。`--unattended` の有無によらず、書き込みの直前に読んだ Issue にマイルストーンがあれば、その Issue は書かずに失敗にし、理由に「マイルストーンの移動は `reschedule` で書く」と載せます。マイルストーンの移動（前倒し・後ろ倒し）を書けるのを `reschedule` だけにして、移動の承認の判定を 1 か所に保つためです。
+
+#### 記録の契約
+
+`--unattended` の有無によらず、反映してよい操作のすべて（`actions` の変更と `reschedule` の移動）は、同じ関数で記録（`journal.json`）に書きます。人のいる会話の反映と無人の反映が、同じ記録で「反映済み」を判定できるようにするためです。
+
+| 項目 | 契約 |
+| --- | --- |
+| キー | 今の `journal_key`（リポジトリ・番号・変更の要約値・計画が読んだ時点の更新時刻と要約値）。`reschedule` は、変更の代わりに移動の元と先のマイルストーンを要約値に入れる |
+| 成功の条件 | 書いた後に読んだ Issue が、書いた値と一致する。一致したときだけ `applied` を書く。書く前から同じなら `unchanged` を書く |
+| 書かないもの | 失敗した操作・「人の判断待ち」・「人へ返す」 |
+
+これまで `reschedule` は記録を書いていなかったので、この設計で書くようにします（`domains/backlog/actions.py` の `reschedule`）。
+
+#### 計画の作り直し
+
+worker は、計画のファイルがあれば作り直しません。ただし、前の `apply --unattended` が「計画の後に書き換わった」「反映の後に書き換わった」で止めた Issue だけは、今の状態から調べ直します。
+
+- `apply --unattended` は、これらの Issue の番号と違った項目を、計画と同じ作業の保存先の `apply-conflicts.json` に書く。止まらずに終わったときは消す
+- 工程を打ち直すと、worker は `apply-conflicts.json` の Issue だけを今の状態から調べ直し、計画のその項目を書き直すか外す。人の変更をそのまま採るなら外す
+- ほかの項目と、記録に反映済みの項目は書き直さない
+- 書き直した項目は、読んだ時点の更新時刻と要約値が変わるので記録のキーも変わり、新しい変更として照合してから反映される
+- 書き込みの失敗（API の誤りなど）で止まった Issue は調べ直さず、同じ計画のまま打ち直す
+
+棚卸しの途中で利用者が Issue を編集した場合、最初の反映はその編集を守って止まり、工程を打ち直すと、その Issue だけが編集の後の状態から計画し直されます。
+
 `--unattended` を付けると、反映する範囲を次のとおり絞ります。計画に `approved: true` や、順位の算出の扱い「承認済み」が書かれていても、無人の実行では承認の証拠として扱いません。無人の実行には人がいないので、承認は人のいる会話で `--unattended` を付けずに反映するときだけ成り立ちます。
 
 | 計画の中身 | `--unattended` での扱い |
 | --- | --- |
-| 区分が「やらない」以外・「要判断」以外の `actions` の変更（題・本文・状態・ラベル・マイルストーン） | 反映する |
+| 区分が「やらない」以外・「要判断」以外の `actions` の変更（題・本文・状態・ラベル・マイルストーンの無い Issue へのマイルストーンの付与） | 反映する |
 | 区分「やらない」（`approved` の値によらない） | 反映せず「人の判断待ち」（`needs_approval`）に載せる |
 | `reschedule` のうち扱いが「自動」の前倒し | 反映する |
 | `reschedule` のうち扱いが「承認」「承認済み」の前倒しと、すべての後ろ倒し | 反映せず「人の判断待ち」に載せる |
@@ -169,37 +224,41 @@ ndf records retro-check --result <結果のファイル> [--machine <ステー�
 | 反映の結果 | 状態 | 受け入れ条件 |
 | --- | --- | --- |
 | 反映する変更がすべて今の Issue に反映されている（今回書いた・前に書いた・もともと同じ） | `ok` | 7 |
-| 人の判断待ちがある | `ok`。反映せず、番号を「人の判断待ち」として結果に載せる | 7 |
+| 人の判断待ちがある（反映する変更が 0 件で、人の判断待ちだけの計画も含む） | `ok`。反映せず、番号を「人の判断待ち」として結果に載せる | 7 |
 | 書き込みに失敗した、または計画の後に Issue が書き換わって書かなかった | `stopped`（`incomplete`）。番号と理由を載せる | 8 |
 | 前の実行で反映済みと記録した Issue が、その後に書き換わり、今の状態が計画と違う | `stopped`（`incomplete`）。「反映の後に書き換わった」と番号と違う項目を載せ、書き直さない | 7・8 |
-| 変更が 0 件で `no_change_reason` がある | `ok`。理由を要約に載せる | 9 |
-| 変更が 0 件で理由が無い、または計画のファイルが無い | `stopped`（`invalid`） | 9 |
+| 計画の項目が 0 件で `no_change_reason` がある | `ok`。理由を要約に載せる | 9 |
+| 計画の項目が 0 件で理由が無い、または計画のファイルが無い | `stopped`（`invalid`） | 9 |
+
+この表の「計画の項目」には、反映する変更・人の判断待ち・人へ返す（区分「要判断」）のすべてを数えます。人の判断待ちか人へ返すが 1 件でもあれば、反映する変更が 0 件でも `invalid` にしません。承認待ちだけの計画で止めると、決定 3 が避けたい「棚卸しが毎回止まる」状態になるためです。
 
 今の `gate` は、記録（`journal.json`）に反映済みとあれば、Issue を読む前に「記録にある」（`already`）を返します。`--unattended` では、記録にある Issue も読み直し、状態・本文・マイルストーンが計画のとおりかを確かめます。受け入れ条件 7 の「状態・本文・マイルストーンが結果のとおりである」を、記録ではなく今の Issue で確かめるためです。人がその後に変えた値は書き直さず、止めて知らせます（人の変更を AI の計画で上書きしないため）。
 
 #### 管理先が Redmine のとき
 
-バックグラウンドの工程は Redmine の API キーを持たないので、`--unattended` は Redmine を読みも書きもしません。管理先は今の `.ndf/project.json` の課題管理の宣言から読みます。
+バックグラウンドの工程は Redmine の API キーを持ちません。`--unattended` は、Redmine の API キーが読めないときは Redmine を読みも書きもせず、次の表で終わります。キーが読めるときは、GitHub と同じく上の範囲で反映します。管理先は今の `.ndf/project.json` の課題管理の宣言から読みます。
 
 | 状況 | 状態 |
 | --- | --- |
-| 計画の反映する変更が 0 件で `no_change_reason` がある | `ok` |
-| 計画の反映する変更が、すべて記録（`journal.json`）に反映済みとある | `ok`。記録を書いた実行（キーを持つ会話）の時刻を要約に載せる |
-| 記録に無い変更が残る | `stopped`（`needs_key`）。残った番号と、キーを持つ会話で打つ `ndf issues apply --plan <同じ計画のファイル>` を `next` に載せる |
+| 計画の項目が 0 件で `no_change_reason` がある | `ok` |
+| 反映する変更が、すべて記録（`journal.json`）に反映済みとある（「記録の契約」のキーで判定する） | `ok`。記録を書いた実行（キーを持つ会話）の時刻を要約に載せる。人の判断待ちは結果に載せる |
+| 記録に無い反映する変更が残る | `stopped`（`needs_key`）。残った番号と、キーを持つ会話で打つ `ndf issues apply --plan <同じ計画のファイル> --unattended` を `next` に載せる |
 
-キーを持つ会話で同じ計画のファイルを `--unattended` なしで反映すると、記録に反映済みと残ります。その後に工程を打ち直すと、worker は計画のファイルがあるので作り直さず、反映のステップが記録を読んで `ok` で終わります。キーを持つ会話の反映で書けなかった変更は記録に残らないので、打ち直しでも同じ番号で止まります。
+案内のコマンドは `--unattended` を付けたまま打たせます。無人の worker が書いた計画を引き継ぐので、キーを持つ会話でも、計画の `approved: true`・扱い「承認済み」・起票・付け直しは反映せず、「人の判断待ち」に残します。キーがあれば実行できる変更（上の表で「反映する」もの）だけが反映され、記録に反映済みと残ります。人の判断待ちの変更は、利用者がその会話で棚卸しの手順どおりに承認してから、別の計画として `--unattended` なしで反映します。
+
+その後に工程を打ち直すと、worker は計画のファイルがあるので作り直さず、反映のステップが記録を読んで `ok` で終わります。キーを持つ会話の反映で書けなかった変更は記録に残らないので、打ち直しでも同じ番号で止まります。
 
 ## 決定の記録
 
 ### 決定 1: どの設定のリポジトリでも閉じられるように、振り返りのクローズは worker が行い、結果をスクリプトで確かめる
 
 - 質問: スプリントの Issue を閉じる操作を、プランのスクリプトが行うか、worker が行うか
-- 選んだ案: 振り返りの worker が、投稿に続けて「スプリントを閉じる」を手順書どおりに行う。続くステップのスクリプトが、投稿・辿る行・Issue の状態を GitHub から読んで確かめる。閉じなかった Issue は、コマンドで閉じる実行では既存の閉じる判定にかけ直し、ほかの実行では満たさなかった条件と根拠の記録を求める
+- 選んだ案: 振り返りの worker が、投稿に続けて「スプリントを閉じる」を手順書どおりに行う。続くステップのスクリプトが、投稿・辿る行・Issue の状態を GitHub から読んで確かめる。閉じた Issue と閉じなかった Issue は、コマンドで閉じる実行では既存の閉じる判定にかけ直し、ほかの実行では判断の根拠の記録（閉じなかった Issue は満たさなかった条件も）を求める。今回閉じたか前から閉じていたかは、worker の申告ではなく GitHub の閉じた時刻で確かめる
 - 理由: 「文脈と制約」の表の 2 行目と 3 行目（機械が読むリリース記録を書けない設定と、まとめの PR で入った実行）では、`ndf records close-release` は対応の記録を読めず、閉じない。どちらも、人が書いた形のコメントを AI が読んで閉じる条件を確かめる。このリポジトリの並列のレーンもまとめの PR を通る
 - 採らなかった案: プランのステップが `ndf records close-release` を打つ（上の 2 つの形では閉じられず、工程が毎回止まる）
 - 採らなかった案: worker への指示だけを直す（指示どおりに動かなかったときに、同じ不具合が気づかれずに起きる）
-- 代償: コマンドで閉じられない実行では、worker が「閉じない」とした判断を、スクリプトは判定し直さない。代わりに、満たさなかった条件と根拠の記録の URL を結果に残し、人が後から確かめられるようにする。`progress-tracking` の「閉じるのは worker ではない」という決まりは、工程のプランでは worker が行う形に改める
-- 根拠: Value 4「テストのコマンド・起点のブランチ・配布の手段…が違っても、設定か引数を渡せば同じ工程が使える」。Value 3「判断の要らない手順は仕組みが進める」。Value 13「確かめていないものは済んだと記録されない」（MVV バージョン 12）
+- 代償: コマンドで閉じられない実行では、worker が「閉じる」「閉じない」とした判断を、スクリプトは判定し直さない。代わりに、根拠の記録の URL（閉じなかった Issue は満たさなかった条件も）を結果に残し、人が後から確かめられるようにする。`progress-tracking` の「閉じるのは worker ではない」という決まりは、工程のプランでは worker が行う形に改める
+- 根拠: Value 4「テストのコマンド・起点のブランチ・配布の手段…が違っても、設定か引数を渡せば同じ工程が使える」 / Value 3「判断の要らない手順は仕組みが進める」 / Value 13「確かめていないものは済んだと記録されない」（MVV バージョン 12）
 
 ### 決定 2: 反映できなかった変更が必ず結果に出るように、棚卸しの反映はプランのステップが行う
 
@@ -208,7 +267,7 @@ ndf records retro-check --result <結果のファイル> [--machine <ステー�
 - 理由: このコマンドは、書き込みの前の照合、打ち直しで 2 度書かないこと、書けなかった番号と理由を返すことをすでに持つ。反映の結果がそのまま工程の結果になる
 - 採らなかった案: worker が反映まで行い、スクリプトが後で突き合わせる（何を変えるつもりだったかを別に書かせ、比べる処理を新しく作ることになる）
 - 代償: worker は、反映の結果を見て直すことができない。反映に失敗すると工程が止まり、人か conductor がその理由を見る
-- 根拠: Value 3「判断の要らない手順（記録・検査など）は仕組みが進めるので、結果が実行ごとにばらつかない」。Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」（MVV バージョン 12）
+- 根拠: Value 3「判断の要らない手順（記録・検査など）は仕組みが進めるので、結果が実行ごとにばらつかない」 / Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」（MVV バージョン 12）
 
 ### 決定 3: 棚卸しが毎回止まらないように、承認が必要な反映は「人の判断待ち」にして終える。無人の実行では計画の承認の印を信頼しない
 
@@ -223,12 +282,12 @@ ndf records retro-check --result <結果のファイル> [--machine <ステー�
 ### 決定 4: マイルストーンの付与も確かめられるように、反映の計画にマイルストーンの割り当てを足す
 
 - 質問: マイルストーンの無い Issue への付与を、どう反映するか
-- 選んだ案: 反映の計画の変更（`changes`）に `milestone` を足し、`ndf issues apply` が書く。マイルストーンの題が無ければ、その Issue の失敗にする。書き込みの前の照合・差分・書いた後の状態・再開用の記録にも含める
+- 選んだ案: 反映の計画の変更（`changes`）に `milestone` を足し、`ndf issues apply` が書く。使えるのはマイルストーンの無い Issue への付与だけで、移動は今の `reschedule` に残す。マイルストーンの題が無いか、Issue がすでにマイルストーンを持てば、その Issue の失敗にする。書き込みの前の照合・差分・書いた後の状態・再開用の記録にも含める
 - 理由: 今の反映が書ける項目は 2 か所に分かれる。`actions` の `changes` は、題・本文・状態（`open`・`closed` とその理由）・ラベルの追加と削除を書ける（`actions_decide.py` の `CHANGE_KEYS`。マイルストーンは無い）。`reschedule` はマイルストーンを書けるが、対象は順位の算出（`ndf issues rank`）が挙げた候補に限られる。前倒しは Issue を直近のマイルストーンへ移し、後ろ倒しは直近から次のマイルストーンへ移す。順位の候補に入らない、マイルストーンの無い Issue への付与は、どちらでも書けない。付与が反映の外にあると、受け入れ条件 7・8 を確かめられない
 - 採らなかった案: worker が `gh` で直接付ける（失敗が工程の結果に出ない）
 - 採らなかった案: `reschedule` の対象を順位の候補の外へ広げる（`reschedule` は順位の表と組で検査されるので、表に無い Issue を足すと検査の決まりも変えることになる）
 - 代償: 反映の計画の形と、書き込みの前の照合が見る項目が 1 つ増える
-- 根拠: Value 3「判断の要らない手順は仕組みが進める」。Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」（MVV バージョン 12）
+- 根拠: Value 3「判断の要らない手順は仕組みが進める」 / Value 11「同じ規則・定数・処理は 1 か所にまとまり、ほかはそこを参照する」（MVV バージョン 12）
 
 ### 決定 5: 進行中のスプリントにも効くように、足すステップはプランのテンプレートに置く
 
@@ -248,7 +307,7 @@ ndf records retro-check --result <結果のファイル> [--machine <ステー�
 | 壊れうる箇所 | 扱い |
 | --- | --- |
 | 工程を打ち直すと worker がもう一度起動され、振り返りが 2 件投稿されうる | 決まった場所に、今回の実行の印（ステートマシンの ID）を持つ振り返りがあれば、その URL を使うと指示する。前のリリースの振り返りは印が違うので使わない。投稿済みでも辿る行やクローズが途中なら、worker は残りの Issue について行を足し、閉じてから結果を書く。`retro-check` は印と Issue ごとの行を確かめるので、前の実行の振り返りを指したままでは通らない |
-| Redmine で管理するリポジトリの棚卸しは、バックグラウンドの工程が API キーを持たないので、変更があると反映できずに止まる（これまでは提案だけで終了していた） | 止まりの `next` に、キーを持つ会話で打つ `ndf issues apply --plan <同じ計画のファイル>` を載せる。その後に工程を打ち直すと、worker は同じ計画を使い、反映のステップは記録から反映済みを確かめて終わる（「管理先が Redmine のとき」） |
+| Redmine で管理するリポジトリの棚卸しは、バックグラウンドの工程が API キーを持たないので、変更があると反映できずに止まる（これまでは提案だけで終了していた） | 止まりの `next` に、キーを持つ会話で打つ `ndf issues apply --plan <同じ計画のファイル> --unattended` を載せる。その後に工程を打ち直すと、worker は同じ計画を使い、反映のステップは記録から反映済みを確かめて終わる（「管理先が Redmine のとき」） |
 | Redmine で管理するリポジトリでは、スプリントを閉じることは今までどおり工程の外に残る | worker は閉じずに理由・条件・根拠を結果へ書く。確かめのステップは Redmine を読まない |
 | [#5267 の設計](../5267/design.md) と同じファイルを変える | 重なるのは `docs/contracts/commands.md` だけで、変える行は別である |
 
@@ -270,7 +329,8 @@ ndf records retro-check --result <結果のファイル> [--machine <ステー�
 | --- | --- | --- |
 | 1 | `retro_url` が決まった場所の、今回の実行の印を持つコメントを指すときだけ、確かめが通る | 別の PR や Issue のコメント、前の実行の振り返りの URL を通すと落ちる |
 | 2 | 辿る行の無い Issue があると、その番号を持って止まる | 本文を読まずに通すと落ちる |
-| 3 | `closed` と書かれた Issue が開いたままなら、その番号を持って止まる。コマンドで閉じる実行で、閉じてよいと判定される Issue を `not_closed` としていたら止まる | worker の申告だけで通すか、閉じる判定にかけ直さないと落ちる |
+| 3 | `closed` と書かれた Issue が開いたままなら、その番号を持って止まる。コマンドで閉じる実行で、閉じてよいと判定される Issue を `not_closed` としていたら止まり、閉じてよいと判定されない Issue を `closed` としていても止まる。閉じた時刻が工程に入った後の Issue を `already_closed` としていたら止まる | worker の申告だけで通すか、`closed` と `not_closed` を閉じる判定にかけ直さないか、閉じた時刻を見ないと落ちる |
+| 閉じ方の判定 | 文脈の `release_bundle`・`release_pr` と設定の `approval.target`・`release.version_store.kind` から閉じ方が決まり、`release_pr` があればその PR を記録の PR にする。プランの工程にも `NDF_MACHINE_ID` が渡る。決められなければ `invalid` で止まる | 閉じ方を一方に倒すか、`pr` を記録の PR にすると落ちる |
 | 4 | 閉じなかった Issue の番号・理由・条件・根拠が、工程の結果に載る | 条件か根拠の無い `not_closed` を通すか、結果から落とすと落ちる |
 | 5 | 結果のファイルが無い・`retro_url` が無いと、GitHub で管理するスプリントでも止まる | `retro_url` を任意として終了にすると落ちる |
 | 6 | `failed` の行があると、その番号と理由を持って止まる | 失敗の行を数えないと落ちる |
@@ -278,14 +338,17 @@ ndf records retro-check --result <結果のファイル> [--machine <ステー�
 | 8 | 1 件の書き込みの失敗と、計画の後の書き換わりで、番号と理由を持って止まる | 失敗した行を残したまま `ok` にすると落ちる |
 | 9 | 変更 0 件は、理由があれば終了し、無ければ止まる | 理由の無い空の計画を通すと落ちる |
 | 10 | Redmine のスプリントでは、今の投稿の確かめが働き、`retro-check` が `outputs` に写した `retro_url` を `retro_gap` が読む | 今のテスト `test_a_retrospective_without_a_comment_of_the_pr_is_a_bad_report` が落ちるか、`outputs` に写さないと落ちる |
-| 決定 3 | `--unattended` では、`approved: true` の「やらない」・扱い「承認済み」の移動・起票・付け直しを反映せず、番号を「人の判断待ち」に載せて終了する | 計画の承認の印で反映するか、承認待ちを失敗にすると落ちる |
-| Redmine の棚卸し | 記録に反映済みの計画は `ok`、記録に無い変更が残れば `needs_key` で止まり、`next` に同じ計画のファイルの反映が載る | Redmine を読みに行くか、残りを `ok` にすると落ちる |
+| 決定 3 | `--unattended` では、`approved: true` の「やらない」・扱い「承認済み」の移動・起票・付け直しを反映せず、番号を「人の判断待ち」に載せて終了する。人の判断待ちだけの計画も `ok` で終わる | 計画の承認の印で反映するか、承認待ちを失敗にするか、承認待ちだけの計画を `invalid` にすると落ちる |
+| 決定 4 | マイルストーンを持つ Issue への `changes.milestone` は、`--unattended` の有無によらず書かずに失敗にする | `actions` の変更でマイルストーンを移せると落ちる |
+| 記録の契約 | `reschedule` の移動も `actions` の変更と同じキーで記録に書かれ、人のいる会話で反映した前倒しを、無人の Redmine の確かめが反映済みと読む | `reschedule` が記録を書かないと落ちる |
+| Redmine の棚卸し | キーが読めなければ、記録に反映済みの計画は `ok`、記録に無い変更が残れば `needs_key` で止まり、`next` に同じ計画のファイルの `--unattended` 付きの反映が載る。キーを持つ会話でその反映を打っても、承認の印・起票・付け直しは反映しない | Redmine を読みに行くか、残りを `ok` にするか、案内から `--unattended` を外すと落ちる |
+| 計画の作り直し | 書き換わりで止まった Issue の番号が `apply-conflicts.json` に残り、打ち直した worker はその項目だけを書き直し、ほかの項目を変えない | 計画のファイルをそのまま使い続けるか、全体を作り直すと落ちる |
 
 ## 設計の結果
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5281 | 実装する | — | `plugins/ndf/contracts/templates/retrospective.json`、`plugins/ndf/contracts/templates/backlog-refinement.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/src/ndf/domains/records/retro_check.py`（新設）、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/domains/backlog/actions_decide.py`、`plugins/ndf/src/ndf/domains/backlog/actions.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/tests/domains/records/test_retro_check.py`（新設）、`plugins/ndf/tests/domains/backlog/test_apply_actions.py`、`plugins/ndf/tests/domains/backlog/test_issues_cli.py` |
+| #5281 | 実装する | — | `plugins/ndf/contracts/templates/retrospective.json`、`plugins/ndf/contracts/templates/backlog-refinement.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/src/ndf/domains/records/retro_check.py`（新設）、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/domains/backlog/actions_decide.py`、`plugins/ndf/src/ndf/domains/backlog/actions.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/tests/domains/records/test_retro_check.py`（新設）、`plugins/ndf/tests/domains/backlog/test_apply_actions.py`、`plugins/ndf/tests/domains/backlog/test_issues_cli.py` |
 
 ## 外部の調査
 
