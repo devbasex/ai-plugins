@@ -197,9 +197,9 @@
 
 ### Task 23: cross-refactoring の指示にブロックを足し、項目の当たらない判定を突き合わせる
 - **対象ファイル:** `src/ndf/domains/crossrefactor/prompt_decide.py`・`src/ndf/domains/crossrefactor/items_decide.py`・`src/ndf/domains/crossrefactor/report_decide.py`・`src/ndf/domains/crossrefactor/drive.py`・`tests/domains/crossrefactor/test_prompt_decide.py`・`tests/domains/crossrefactor/test_refactor_exempted.py`
-- **変更内容:** `propose`・`plan` に `scope`、`_item_rows`・`plan_comment`・`report` に `clean` と `exempt_lines`、実行の始めの `environments.current` と、計画を受けた後の `judge_exemptions` と見送り。`items_decide.merge_proposals`・`plan_items` で `exempted` を引き継ぐ。再開で計画を飛ばすときの `_recheck_open`。`test_refactor_exempted.py` は詳細設計書に無い。報告と実行の場面を指示のテストと分けるため新しいファイルに置く
+- **変更内容:** `propose`・`plan` に `scope`、`_item_rows`・`plan_comment`・`report` に `clean` と `exempt_lines`、実行の始めの `environments.current` と、計画を受けた後の `judge_exemptions` と見送り。`items_decide.merge_proposals`・`plan_items` で `exempted` を引き継ぎ、計画の項目と提案を `path` と `symbol` で結び付ける。項目を実行する直前の `_recheck_item` と `_items` での呼び出し。出力の自由記述をまとめて伏せる `masked_view` を `plan_comment`・`report`・`_summary` に通し、`definition_commits` から伏せ方を組む `_masker`。`test_refactor_exempted.py` は詳細設計書に無い。報告と実行の場面を指示のテストと分けるため新しいファイルに置く
 - **満たす受け入れ条件:** 5037:10・5037:14
-- **進め方:** 失敗するテスト（MVV の有無によらずブロックが載る、`exempted` を持つ項目は残す形の文だけが載り `reason` が載らない、`private` の値を `reason` へ写した項目は計画のコメントにも完了の報告にもその値が載らない、合わない要素を持つ項目は `deferred`）→ 通す最小の実装 → 整理。あわせて、計画の担当が結果を出さず提案で代えた経路でも合わない項目が見送りになること、再開の前に環境を公開済みにすると未実行の項目が見送りになることを確かめる
+- **進め方:** 失敗するテスト（MVV の有無によらずブロックが載る、`exempted` を持つ項目は残す形の文だけが載り `reason` が載らない、`private` の値を `reason` へ写した項目は計画のコメントにも完了の報告にもその値が載らない、合わない要素を持つ項目は `deferred`）→ 通す最小の実装 → 整理。あわせて、計画の担当が `exempted` を省いても、結果を出さず提案で代えても、合わない項目が見送りになること、計画の後に環境を公開済みにすると未実行の項目が実行の直前に見送りになること、中断の前に項目がコミットを残していれば `start` まで戻してから見送ること、見送りの理由・成立の判定・結果 JSON にも `private` の値が載らないこと、再開の前に環境を消しても前の回の値が伏せられることを確かめる
 
 ### Task 24: 手元に定義があるリポジトリの直接のマージを止める
 - **対象ファイル:** `src/ndf/domains/hooks/strict.py`・`contracts/hooks/guards.json`・`contracts/limits/hook.git-rev-parse.json`・`tests/domains/hooks/test_strict.py`
