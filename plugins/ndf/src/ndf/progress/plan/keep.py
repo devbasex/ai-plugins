@@ -317,8 +317,8 @@ class Ports:
     spawn: Callable[[Sequence[str], Path, IO[bytes]], Child] = _popen_run
     probe: Callable[[Path, str, Path], Optional[str]] = probe
     open_run_down: Callable[[plan_run.Where, str, dict[str, Any], str], None] = _open_run_down
-    failed_runs: Callable[[plan_run.Where, str], list[str]] = lambda where, plan: run_failed.failed_runs(
-        where.root, plan_run.durable_key(plan)
+    failed_among: Callable[[plan_run.Where, str, Sequence[str]], Optional[list[str]]] = lambda where, plan, ids: run_failed.failed_among(
+        where.root, plan_run.durable_key(plan), ids
     )
     run_down_told: Callable[[plan_run.Where, str], bool] = _run_down_told
     replace: Callable[[str, list[str]], None] = _exec_keep
@@ -363,9 +363,13 @@ def _exception_names(cls: type[BaseException] = BaseException) -> set[str]:
     return out
 
 
-def resolvable(runs: Sequence[str] = ()) -> keep_decide.Known:
-    """知らせの項目を解決する既知の値（計画の耐久ステップの名前・例外のクラスの名前・実行記録で失敗したこの計画の実行の ID）。"""
-    return keep_decide.Known(steps=durable.step_names(), errors=frozenset(_exception_names()), runs=frozenset(runs))
+def resolvable(runs: Optional[Sequence[str]] = ()) -> keep_decide.Known:
+    """知らせの項目を解決する既知の値（計画の耐久ステップの名前・例外のクラスの名前・実行記録で失敗したこの計画の実行の ID）。
+
+    `runs` が None なら実行記録を読めなかった。
+    """
+    found = None if runs is None else frozenset(runs)
+    return keep_decide.Known(steps=durable.step_names(), errors=frozenset(_exception_names()), runs=found)
 
 
 def _stop_child(child: Child, seconds: float) -> None:
@@ -433,11 +437,25 @@ class _Keeper:
     def _hand_watch(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
         self.ports.sleep(self.ports.poll())
 
+    def _failed_runs(self, seen: keep_decide.Seen) -> Optional[list[str]]:
+        """子の返した実行の ID のうち、実行記録で状態が `ERROR` のもの。読めなければ起動し直しの間隔で読み直し、
+        `Policy.attempts` 回読めなければ None（記録された失敗かを確かめられない）。"""
+        given = seen.failure.get("workflow") if seen.failure is not None else None
+        if not isinstance(given, str):
+            return []
+        for tried in range(self.pol.attempts):
+            if tried:
+                self.ports.sleep(min(self.pol.seconds * 2 ** (tried - 1), self.pol.max_seconds))
+            found = self.ports.failed_among(self.where, self.plan, [given])
+            if found is not None:
+                return found
+        return None
+
     def _notice(self, seen: keep_decide.Seen) -> tuple[str, str, dict[str, Any]]:
         """子の止まりから、知らせの原因・理由の文・項目を組む。"""
         cause = keep_decide.notice_cause(seen.kind)
         # 実行の ID は子の値を信じず、実行記録で失敗したこの計画の実行と突き合わせる（記録は記録された失敗のときだけ読む）
-        runs = self.ports.failed_runs(self.where, self.plan) if cause == keep_decide.WORKFLOW_FAILED else []
+        runs = self._failed_runs(seen) if cause == keep_decide.WORKFLOW_FAILED else []
         reason, items = keep_decide.notice_of(self.plan, cause, self.code, seen.failure, resolvable(runs))
         # この計画の実行に当たらない `workflow_failed` は、項目を載せずに `other` として知らせる
         return (keep_decide.OTHER if cause == keep_decide.WORKFLOW_FAILED and not items else cause), reason, items

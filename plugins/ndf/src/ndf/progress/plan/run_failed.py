@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from ndf.contracts import causes
 from ndf.core import durable
@@ -111,17 +111,42 @@ class RunStopped(Exception):
         self.summary = summary
 
 
-def failed_runs(root: Path, key: str) -> list[str]:
-    """耐久ワークフローのキー `key`（`run.durable_key`）の記録のうち、状態が `ERROR` の実行の ID。DBOS は起動せず、計画の DB へは書かない。
-
-    記録が無い・読めないときは空（`--rerun` を付けていれば `start_plan` が断り、見守りプロセスの知らせは原因を `other` にする）。
-    """
+def _record_url(root: Path, key: str) -> Optional[str]:
+    """耐久ワークフローのキー `key`（`run.durable_key`）の記録の URL。SQLite の記録のファイルが無ければ None（失敗した実行は無い）。"""
     url = durable.run_url(root, key)
     path = store.sqlite_path(url)
-    if path is not None and not path.is_file():
+    return None if path is not None and not path.is_file() else url
+
+
+def _warn_record_unread(key: str) -> None:
+    logging.getLogger(__name__).warning("計画の耐久ワークフローの記録を読めなかった", extra={"key": key}, exc_info=True)
+
+
+def failed_runs(root: Path, key: str) -> list[str]:
+    """キー `key` の記録のうち、状態が `ERROR` の実行の ID。DBOS は起動せず、計画の DB へは書かない。
+
+    記録が無い・読めないときは空（`--rerun` を付けていれば `start_plan` が断る）。
+    """
+    url = _record_url(root, key)
+    if url is None:
         return []
     try:
         return [w.workflow_id for w in durable.workflows(url, key) if w.status == "ERROR"]
-    except Exception:  # noqa: BLE001 記録を読めない原因は問わない。失敗した実行は無いものとして続ける（理由は下のログに残す）
-        logging.getLogger(__name__).warning("計画の耐久ワークフローの記録を読めなかった", extra={"key": key}, exc_info=True)
+    except Exception:  # noqa: BLE001 ファイル: 記録を読めない原因は問わない。失敗した実行は無いものとして続ける（理由はログに残す）
+        _warn_record_unread(key)
         return []
+
+
+def failed_among(root: Path, key: str, ids: Sequence[str]) -> Optional[list[str]]:
+    """キー `key` の記録で、`ids` のうち状態が `ERROR` の実行の ID。記録を読めなければ None（失敗した実行が無い空と分ける）。
+
+    見守りプロセスが、子の返した実行の ID を記録と突き合わせるのに使う。ID とキーで絞って読み、状態が `ERROR` のものを残す。
+    """
+    url = _record_url(root, key)
+    if url is None or not ids:
+        return []
+    try:
+        return [w.workflow_id for w in durable.workflows(url, key, ids=list(ids)) if w.status == "ERROR"]
+    except Exception:  # noqa: BLE001 ファイル: 記録を読めない原因は問わない。呼び手が読み直すか、確かめられないと知らせる（理由はログに残す）
+        _warn_record_unread(key)
+        return None

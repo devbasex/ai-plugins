@@ -47,11 +47,16 @@ NO_SUMMARY = "例外の本文は記録 `log` にある"
 # `--rerun` を付けたコマンドの前に確かめること・返送待ちを読めなかったときに確かめること
 CHECK_OUTSIDE = "外の操作（レーンへの返送・リリースの GitHub の操作）が済んでいないことを確かめてから打つ"
 CHECK_REQUESTS = "ndf lanes status {plan} で返送待ちのリクエストを確かめる"
+# 子が記録された失敗で止まったが、実行記録を読み直しても読めず、記録された失敗かを確かめられなかったときに足す文
+UNVERIFIED = (
+    "実行記録を読めず、記録された失敗かを確かめられなかった。ndf lanes start --resume {plan} で再開すると、"
+    "記録された失敗なら見守りプロセスが続けるコマンドを載せて知らせ直す"
+)
 # 見守りプロセスが居らず起動し直せない計画の警告（`ndf lanes wait` と、`status` などのサブコマンドが載せる）。
 # 起動し直しをやめた知らせがあれば、その原因ごとの手順を通常の再開より先にする
 KEEPER_DOWN = (
-    "計画 {plan} の見守りプロセスが居ない。起動し直しをやめた知らせ（run_down）が開いていれば、その原因ごとの手順で続ける。"
-    "開いていなければ、計画を始めた環境の認証で ndf lanes start --resume {plan} を打ち直す"
+    "計画 {plan} の見守りプロセスが居ない。起動し直しをやめた知らせ（gave_up が真の run_down）が開いていれば、その原因ごとの手順で続ける。"
+    "開いていなければ、計画を始めたときと同じ認証の環境で ndf lanes start --resume {plan} を打ち直す"
 )
 
 
@@ -152,11 +157,11 @@ def restartable(counted: Sequence[str], gave_up: bool) -> bool:
 @dataclass(frozen=True)
 class Known:
     """知らせの項目を解決する既知の値。`steps` は耐久ステップの名前、`errors` は読み込んだ例外のクラスの名前、
-    `runs` は実行記録で状態が `ERROR` のこの計画の実行の ID。"""
+    `runs` は実行記録で状態が `ERROR` のこの計画の実行の ID（実行記録を読めなかったときは None）。"""
 
     steps: frozenset[str]
     errors: frozenset[str]
-    runs: frozenset[str] = frozenset()
+    runs: Optional[frozenset[str]] = frozenset()
 
 
 def notice_cause(kind: Optional[str]) -> str:
@@ -185,14 +190,16 @@ def notice_of(
     """知らせの理由の文と、知らせへ載せる項目を組む。子の `summary` は使わない。
 
     `workflow_failed` は、`failure.workflow` が実行記録にあるこの計画の失敗した実行の ID（`known.runs`）のときだけ項目を載せ、
-    当たらなければ `other` として組む。載せる ID は記録から得た値で、子の値ではない。`step`・`error.type` も `known` にある値だけを
+    当たらなければ `other` として組む。実行記録を読めなかった（`known.runs` が None）ときは、`other` の理由に、確かめられなかったことと
+    再開の仕方（`UNVERIFIED`）を足す。載せる ID は記録から得た値で、子の値ではない。`step`・`error.type` も `known` にある値だけを
     載せる。文字の形では判定しない（英数字と `_` だけの資格情報も通る）。
     """
     got = failure if isinstance(failure, dict) else {}
-    workflow = next((w for w in known.runs if w == got.get("workflow")), None)
+    workflow = got.get("workflow") if known.runs is not None and _in(got.get("workflow"), known.runs) else None
     if cause != WORKFLOW_FAILED or workflow is None:
         meaning = causes.row(cause).meaning if cause == STORE_BUSY else OTHER_MEANING
-        return f"終了コード {code}（{meaning}）", {}
+        unverified = cause == WORKFLOW_FAILED and known.runs is None
+        return f"終了コード {code}（{meaning}）" + (f"。{UNVERIFIED.format(plan=plan)}" if unverified else ""), {}
     error = got.get("error") if isinstance(got.get("error"), dict) else {}
     step = got["step"] if _in(got.get("step"), known.steps) else None
     # 既知の値に解決できない例外のクラスは `unknown` にする

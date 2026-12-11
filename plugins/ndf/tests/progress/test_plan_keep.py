@@ -426,9 +426,14 @@ class _Kit:
         self.entry = installed or tmp_path / "own" / "bin" / "ndf"
         self.probes = list(probes)
         self.told = False
-        # 実行記録で状態が `ERROR` の実行の ID（`Ports.failed_runs` が返す）
+        # 実行記録で状態が `ERROR` の実行の ID（`Ports.failed_among` が絞って返す）。要素が None の回は記録を読めない
         self.failed = [keep.plan_run.workflow_id("p6")]
+        self.reads = []
         self.clock_now = 0.0
+
+    def _failed_among(self, where, plan, ids):
+        got = self.reads.pop(0) if self.reads else self.failed
+        return None if got is None else [i for i in ids if i in got]
 
     def ports(self):
         def spawn(argv, cwd, log):
@@ -449,7 +454,7 @@ class _Kit:
             probe=probe,
             open_run_down=lambda where, plan, body, reason: (self.downs.append(body), self.reasons.append(reason)),
             run_down_told=lambda where, plan: self.told,
-            failed_runs=lambda where, plan: self.failed,
+            failed_among=self._failed_among,
             replace=lambda entry, argv: self.replaced.append((entry, argv, os.get_inheritable(int(argv[-1])))),
             sleep=self.sleeps.append,
             clock=lambda: self.clock_now,
@@ -689,6 +694,27 @@ def test_5550_the_keeper_tells_other_when_the_workflow_is_not_a_failed_run_of_th
     keep.run(where, PLAN, fake.ports())
     (down,) = fake.downs
     assert down["cause"] == "other" and "workflow" not in down and "command" not in down
+
+
+def test_5550_the_keeper_reads_the_record_again_when_it_cannot_read_it_once(kit):
+    where, make = kit
+    fake = make([_Child([1], _stopped("workflow_failed", _failure(workflow=keep.plan_run.workflow_id(PLAN))))])
+    fake.reads = [None]
+    keep.run(where, PLAN, fake.ports())
+    (down,) = fake.downs
+    assert down["cause"] == "workflow_failed" and fake.sleeps == [5]
+
+
+def test_5550_an_unreadable_record_tells_other_without_the_child_values_and_says_how_to_resume(kit):
+    where, make = kit
+    failure = _failure(workflow=keep.plan_run.workflow_id(PLAN))
+    fake = make([_Child([1], _stopped("workflow_failed", failure))])
+    fake.failed = None
+    keep.run(where, PLAN, fake.ports())
+    (down,) = fake.downs
+    assert down["cause"] == "other" and "workflow" not in down and "command" not in down
+    assert keep_decide.UNVERIFIED.format(plan=PLAN) in down["reason"] and fake.sleeps == [5, 10, 20, 30]
+    assert failure["workflow"] not in json.dumps([down, fake.reasons], ensure_ascii=False)
 
 
 def test_5550_the_keeper_restarts_a_store_busy_child_and_tells_the_congestion(kit):
