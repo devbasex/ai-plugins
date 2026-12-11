@@ -357,7 +357,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 
 - `_one`
   - 事前条件: `act` は `plan_errors` を通っている
-  - 事後条件: `applied` のときは、記録の状態が `applied` で、書いた差分の要約値も記録にある。付与だけを書いて確かめていないときは `partial`
+  - 事後条件: `applied` のときは、記録の状態が `applied` で、書いた差分の要約値も記録にある。マイルストーンの付与を含む変更は、API が成功しても `partial` を残し、`confirm_milestones` が履歴で確かめた後にだけ `applied` にする。履歴に競合があれば `applied` を残さず人の判断待ちの状態、履歴を読めなければ `partial` のまま
   - 副作用: GitHub か Redmine への書き込み、`journal.json` の更新
 - `confirm_milestones`
   - 副作用: 履歴の読み取り（GitHub は 100 件ごとに 1 回、Redmine はチケットごとに 1 回）、書き手のアカウントの読み取り（GitHub は `hub.viewer()`、Redmine は `/users/current.json`。どちらも 1 回の実行で 1 回）、`journal.json` の更新
