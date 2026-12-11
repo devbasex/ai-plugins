@@ -258,6 +258,34 @@ def test_mask_private_returns_quickly_after_a_long_run_of_marks(mark: str) -> No
     assert ed.mask_private([text], ["dev.example.test"]) == [text]
 
 
+def test_mask_private_hides_a_value_that_contains_a_tilde() -> None:
+    out = ed.mask_private(["https://dev.example.test/~team/a"], ["dev.example.test/~team"])
+    assert out == [f"https://{ed.MASKED}/a"]
+
+
+def test_mask_private_reads_empty_comments_and_quoted_brackets_like_markdown_it() -> None:
+    text = 'dev<!---->.example.test と dev<!-->.example.test と dev<b title="a>b">.example</b>.test'
+    out = ed.mask_private([text], ["dev.example.test"])
+    assert out == [f'{ed.MASKED}<!----> と {ed.MASKED}<!--> と <b title="a>b">{ed.MASKED}</b>']
+
+
+def test_mask_private_keeps_the_names_of_a_kept_tag_and_masks_only_attribute_values() -> None:
+    out = ed.mask_private(['dev<mark title="title">.example</mark>.test'], ["dev.example.test", "title"])
+    assert out == [f'<mark title="{ed.MASKED}">{ed.MASKED}</mark>']
+
+
+def test_mask_private_keeps_inline_code_around_the_mask() -> None:
+    out = ed.mask_private(["item`part`42 と item`part`42`x`"], ["itempart42"])
+    assert out == [f"`{ed.MASKED}` と `{ed.MASKED}``x`"]
+
+
+@pytest.mark.parametrize("opener", ["dev<!-- ", 'dev<b title="'], ids=["comment", "tag"])
+def test_mask_private_skips_openers_that_cannot_close(opener: str) -> None:
+    # 閉じられない開きを値を探す前に除く（回数の確認で、時間は測らない）
+    text = opener * 3000
+    assert ed.mask_private([text], ["dev.example.test"]) == [text]
+
+
 def test_mask_private_does_not_join_a_value_across_a_line_break_tag() -> None:
     text = "dev<br>.example.test と dev<p>.example.test"
     assert ed.mask_private([text], ["dev.example.test"]) == [text]

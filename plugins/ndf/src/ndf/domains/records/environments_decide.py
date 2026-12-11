@@ -16,7 +16,8 @@ from enum import Enum, StrEnum, auto
 from typing import Any, NamedTuple, Optional
 
 from markdown_it import MarkdownIt
-from markdown_it.rules_inline import StateInline
+from markdown_it.common import html_re
+from markdown_it.rules_inline import StateInline, backtick
 
 from ndf import contracts
 from ndf.progress import model
@@ -208,8 +209,9 @@ def masker(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]:
     文を Markdown や HTML として解析せず、元の文字列の上で値を探す。値の 1 文字ずつに、表示や URL で同じ文字に
     なる書き方（`\\` のエスケープ・数値と名前の文字参照・UTF-8 のパーセントエンコード）を許し、文字の間に
     改行にならない書式（強調・取り消し線・コードの記号と、文字を飾る HTML のタグ）と、表示されない HTML の
-    コメントが挟まってもよいとする。挟まった書式は伏せた後も残し、開く書式を「［定義の値］」の前、閉じる書式と
-    コメントを後ろに置く。残すタグの属性とコメントの中も同じ規則で伏せる。
+    コメントが挟まってもよいとする。タグとコメントの形は markdown-it-py の `html_re` の式で読む。
+    挟まった書式は伏せた後も残し、開く書式を「［定義の値］」の前、閉じる書式とコメントを後ろに置く。残すタグは
+    名前と属性の名前を変えず、属性の値とコメントの中を同じ規則で伏せる。
     前後の区切りは、どれか 1 つの読み方（文字どおり・Markdown・URL）で区切りになれば区切りとみなす。
     リンク先・画像・表・HTML・コードの中を区別しないので、コードの中の `sample&#95;role` のように表示では値に
     ならない書き方も伏せる。英字の大小は区別しない。値がホスト名かアカウント名かは定義から分からず、どこに
@@ -220,20 +222,35 @@ def masker(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]:
         return list
     # 一致の始まりになれる文字（値の先頭の文字と、書き換えの始まりの `\`・`&`・`%`）で先に絞り、後読みを打つ位置を減らす
     heads = "".join(sorted({c for v in found for c in (v[0], v[0].lower(), v[0].upper())} | set("\\&%")))
+    # 値の文字の間はグループで取る。値そのものの `~` などと、間に挟まった書式を式が区別する
     body = "|".join(_GAP.join(map(_spelled, v)) for v in found)
     pattern = re.compile(f"(?=[{re.escape(heads)}]){_LEFT}(?:{body}){_RIGHT}", re.IGNORECASE)
 
-    def kept_marks(m: re.Match[str]) -> str:
-        # 一致の中に挟まった書式を残して伏せる。残すタグの属性とコメントの中にも値があり得るので、同じ式で伏せる
-        opens: list[str] = []
-        closes: list[str] = []
-        state = StateInline(m.string, _INLINE, {}, [])
-        for mark in _MARK.finditer(m.string, m.start(), m.end()):
-            (opens if _opening_mark(state, mark) else closes).append(pattern.sub(kept_marks, mark.group()))
-        return "".join(opens) + MASKED + "".join(closes)
+    def one(text: str) -> str:
+        probe = _closable(text)
+        marks = _Marks(text)
+        out: list[str] = []
+        done = 0
+        for m in pattern.finditer(probe):
+            opens: list[str] = []
+            closes: list[str] = []
+            for a, b in m.regs[1:]:
+                for mark in _MARK.finditer(probe, a, b) if a < b else ():
+                    (opens if marks.opening(mark) else closes).append(kept(text[mark.start() : mark.end()]))
+            out += [text[done : m.start()], *opens, MASKED, *closes]
+            done = m.end()
+        return "".join(out) + text[done:]
+
+    def kept(mark: str) -> str:
+        # コメントは中を伏せる。タグは名前と属性の名前を残し、属性の値だけを伏せる
+        if mark.startswith("<!"):
+            return one(mark)
+        if mark.startswith("<"):
+            return _ATTR_VALUE.sub(lambda v: v[1] + one(v[2]), mark)
+        return mark
 
     def mask(texts: Sequence[str]) -> list[str]:
-        return [pattern.sub(kept_marks, t) for t in texts]
+        return [one(t) for t in texts]
 
     return mask
 
@@ -243,17 +260,68 @@ def mask_private(texts: Sequence[str], values: Sequence[str]) -> list[str]:
     return masker(values)(texts)
 
 
-def _opening_mark(state: StateInline, mark: re.Match[str]) -> bool:
-    """挟まった書式が開く側か。タグは `</` で始まらない開きのタグ、コメントは閉じる側（後ろへ置く）。
+def _closable(text: str) -> str:
+    """閉じられない HTML のコメントの開きとタグの `<` を、同じ長さの別の文字に替えた写し（位置は元と同じ）。
 
-    記号は markdown-it-py の `scanDelims`（CommonMark の左右の条件。Unicode の句読点と空白も見る）で、開けて閉じられない
-    ときだけ開く側とする。開けも閉じもできる・どちらもできない並びは後ろへ置く。
+    markdown-it-py の `html_inline` と同じく、閉じ記号（`-->`・`>`）の最後の位置を 1 回だけ求め、それより後ろの開きは
+    コメントやタグとして読ませない。読ませると、開きのたびに式が末尾まで読み、開きの数の 2 乗に比例して時間がかかる。
     """
-    text = mark.group()
-    if text.startswith("<"):
-        return not text.startswith(("</", "<!--"))
-    found = state.scanDelims(mark.start(), True)
-    return found.can_open and not found.can_close
+    if "<" not in text:
+        return text
+    tag_end = text.rfind(">")
+    comment_end = text.rfind("-->")
+    chars = list(text)
+    for at in (i for i, c in enumerate(text) if c == "<"):
+        if text.startswith("<!--", at) and not text.startswith(("<!-->", "<!--->"), at) and comment_end < at + 4:
+            chars[at + 1] = "\0"
+        elif tag_end < at:
+            chars[at] = "\0"
+    return "".join(chars)
+
+
+class _Marks:
+    """1 つの文の中の、挟まった書式が開く側かを決める。解析は必要になったときに文ごとに 1 回だけ行う。"""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    @functools.cached_property
+    def state(self) -> StateInline:
+        return StateInline(self.text, _INLINE, {}, [])
+
+    @functools.cached_property
+    def code_runs(self) -> dict[int, bool]:
+        """バッククォートの並びの位置ごとに、インラインコードを開くか（偽は閉じる）。対の無い並びは載せない。
+
+        対は markdown-it-py の `backtick` の規則で、前から順に決める。
+        """
+        found: dict[int, bool] = {}
+        pos = 0
+        while (start := self.text.find("`", pos)) != -1:
+            end = start
+            while end < len(self.text) and self.text[end] == "`":
+                end += 1
+            self.state.pos = start
+            backtick(self.state, True)
+            if self.state.pos > end:
+                found[start] = True
+                found[self.state.pos - (end - start)] = False
+            pos = self.state.pos
+        return found
+
+    def opening(self, mark: re.Match[str]) -> bool:
+        """開く側なら真（「［定義の値］」の前に置く）。閉じる側・どちらとも決まらないもの・コメントは偽（後ろに置く）。
+
+        タグは `</` で始まらなければ開く側。バッククォートは実際の対で決める。`*`・`~` は markdown-it-py の
+        `scanDelims`（CommonMark の左右の条件。Unicode の句読点と空白も見る）で、開けて閉じられないときだけ開く側とする。
+        """
+        text = mark.group()
+        if text.startswith("<"):
+            return not text.startswith(("</", "<!"))
+        if text.startswith("`"):
+            return self.code_runs.get(mark.start()) is True
+        found = self.state.scanDelims(mark.start(), True)
+        return found.can_open and not found.can_close
 
 
 # 名前の文字参照（`&lowbar;` など）を、表す 1 文字から引く表。HTML の名前の一覧（標準ライブラリ）から作る
@@ -285,11 +353,13 @@ def _spelled(char: str) -> str:
 # 値の文字の間に挟まっても、表示では前後の文字がつながる書式と、表示されない HTML のコメント。改行や段落になる
 # `<br>`・`<p>` などのタグは含めない
 _TAGS = "a|abbr|b|cite|code|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strike|strong|sub|sup|tt|u|var"
-# 記号は 1 文字ずつ数え、コメントは中に `-->` を含まない形にして、同じ文字列を 2 通りに分けて読まない。
-# 値の文字に `*`・`~`・`` ` ``・`<` は使われないとみなし、挟まった書式は取り切る（possessive。後戻りして分け直さない）
-_MARK_TEXT = rf"[*~`]|<!--(?:[^-]|-(?!->))*-->|</?(?:{_TAGS})\b[^<>]*>"
-_MARK = re.compile(rf"\*+|~+|`+|<!--(?:[^-]|-(?!->))*-->|</?(?:{_TAGS})\b[^<>]*>", re.IGNORECASE)
-_GAP = rf"(?:{_MARK_TEXT})*+"
+# 記号は 1 文字ずつ、タグとコメントは markdown-it-py の `html_re` の式で読み、同じ文字列を 2 通りに分けて読まない
+_TAG = rf"(?=</?(?:{_TAGS})\b)(?:{html_re.open_tag}|{html_re.close_tag})"
+_MARK_ONE = rf"[*~`]|{html_re.comment}|{_TAG}"
+_MARK = re.compile(rf"\*+|~+|`+|{html_re.comment}|{_TAG}", re.IGNORECASE)
+_GAP = rf"((?:{_MARK_ONE})*)"
+# 残すタグの属性の値（`=` の後ろ）
+_ATTR_VALUE = re.compile(rf"(=\s*)({html_re.attr_value})")
 # 挟まった記号の開閉を決めるためだけに使う。規則の既定（CommonMark）で足りる
 _INLINE = MarkdownIt()
 # 値の前後の区切り。どれか 1 つの読み方で区切りになれば区切りとみなす（多く伏せる側）。

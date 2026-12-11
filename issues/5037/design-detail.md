@@ -171,10 +171,14 @@ plugins/ndf/
   - 値の探し方: 文を Markdown としても HTML としても解析せず、元の文字列の上を 1 つの正規表現で探す
     - 理由: Markdown を表示した文字列を作って比べる方法では、リンク先・画像の代替テキスト・参照リンクの定義・表のセル・HTML の本文と属性・強調ごとに、表示の規則と元の位置の対応を作る必要がある。1 つでも抜けると値が PR に残る。元の文字列の上で探せば、書かれた場所によらず同じ規則で伏せられる
     - 値の 1 文字ずつに、表示や URL で同じ文字になる書き方を許す。許すのは、文字そのもの（英字の大小は区別しない）・記号の前に `\` を置いたエスケープ・数値の文字参照（10 進と 16 進。先頭の 0 の数は問わない）・名前の文字参照（標準ライブラリの `html.entities.html5` から引く）・UTF-8 のバイト列のパーセントエンコード（日本語などは 1 文字が複数の `%XX` になる）である
-    - 値の文字の間には、表示では前後の文字がつながる書式と、表示されない HTML のコメント（`<!-- … -->`）が挟まってもよい。書式は、強調・取り消し線・コードの記号（`*`・`~`・`` ` ``）と、文字を飾る HTML のタグ（`<b>`・`<em>`・`<span>`・`<a>` など）である。`<br>`・`<p>` のように改行や段落になるタグは含めない
-    - 挟まる書式は、記号を 1 文字ずつ、コメントを中に `-->` を含まない形で数え、取り切って後戻りしない（possessive）。同じ記号の並びを何通りにも分けて試すと、`*` が長く続いた後に値と合わない文字が来たときに照合の時間が指数的に増えるためである。値の文字に `*`・`~`・`` ` ``・`<` は使われないとみなす。`dev` の後に `*` が 200 個続く文でも、1 回の伏せ字は約 0.03 ミリ秒だった
-    - 挟まった書式は伏せた後も残す。開く書式は「［定義の値］」の前、閉じる書式とコメントは後ろに置く（`**dev**.example.test` は `**［定義の値］**`）。タグは `</` で始まらなければ開く側とする。記号の並びは、markdown-it-py の `StateInline.scanDelims`（CommonMark の左右の条件。Unicode の句読点と空白も見る）で、開けて閉じられないときだけ開く側とする
-    - 残すタグの属性（`href` など）とコメントの中にも値があり得るので、残す前に同じ式で伏せる
+    - 値の文字の間には、表示では前後の文字がつながる書式と、表示されない HTML のコメントが挟まってもよい。書式は、強調・取り消し線・コードの記号（`*`・`~`・`` ` ``）と、文字を飾る HTML のタグ（`<b>`・`<em>`・`<span>`・`<a>` など）である。`<br>`・`<p>` のように改行や段落になるタグは含めない。タグとコメントの形は、markdown-it-py の `markdown_it.common.html_re` の `open_tag`・`close_tag`・`comment` の式で読む（空のコメント `<!---->`・`<!-->` と、引用符の中に `>` を含む属性も読める）
+    - 値の文字の間は、式のグループで取る。値そのものに `~` などが含まれる（`https://dev.example.test/~team`）とき、その文字を値の一部として読むか、挟まった書式として読むかを式が決めるためである。書式の記号は 1 文字ずつ数え、同じ記号の並びを何通りにも分けて試さない。分け方を何通りも試すと、`*` が長く続いた後に値と合わない文字が来たときに値を探す時間が指数的に増えるためである。`dev` の後に `*` が 2 万個続く文でも、1 回の伏せ字は約 4.5 ミリ秒で、時間は並びの長さに比例する
+    - 閉じられないコメントの開きとタグの `<` は、値を探す前に同じ長さの別の文字に替えた写しで読む（位置は元と同じなので、伏せる範囲は元の文字列に戻せる）。markdown-it-py の `html_inline` と同じく、閉じ記号（`-->`・`>`）の最後の位置を文ごとに 1 回だけ求め、それより後ろの開きを除く。除かないと、開きのたびに式が末尾まで読み、時間が開きの数の 2 乗に比例する。`dev<!-- ` を 2 万回並べた文でも約 24 ミリ秒だった
+    - 挟まった書式は伏せた後も残す。開く書式は「［定義の値］」の前、閉じる書式とコメントは後ろに置く（`**dev**.example.test` は `**［定義の値］**`）。どちらの側かは次のように決める
+      - タグは `</` で始まらなければ開く側
+      - バッククォートは、markdown-it-py の `backtick` の規則で文の前から実際の対を求め、インラインコードを開く並びだけを開く側とする（`item`part`42` は `` `［定義の値］` ``）
+      - `*`・`~` は、markdown-it-py の `StateInline.scanDelims`（CommonMark の左右の条件。Unicode の句読点と空白も見る）で、開けて閉じられないときだけ開く側とする
+    - 残すタグは、タグの名前と属性の名前を変えず、属性の値（`href` など）だけを同じ式で伏せる。属性の名前が伏せる値と同じ綴りでも、タグが壊れない。コメントは中を同じ式で伏せる
   - 前後の区切り: 文字どおり・Markdown・URL のどれか 1 つの読み方で区切りになれば、区切りとみなす。漏らすより多く伏せる側に倒すためである
     - 前は、直前の文字が英数字・`-`・`_` でないとき、英数字・`-`・`_` でない文字のパーセントエンコード（クエリに埋め込んだ URL の `%2F` など）の直後、強調を開ける `_` の並び（前が英数字・`-` でない 3 つまでの `_`）の直後
     - 後ろは、直後の文字が英数字・`-`・`_` でないとき（`\`・`&`・`%` で始まる書き換えもこれに当たる。コードの中の `\_logs` の `\` は区切りとして表示されるため）と、強調を閉じる `_` の並びの直後が英数字・`-` でないとき
@@ -794,6 +798,8 @@ plugins/ndf/
 
 分け方の理由: 回答の `exempted` は、読み取りの段で形を確かめずに生の値のまま `judge_exemptions` へ渡す。読み取りで捨てると、形の違う値が人の目に届かない（設計書の「cross-review と cross-refactoring」）。PR へ書く文の伏せ方は、PR へ書く口（`cli._github_hub` の `Hub`）の 1 か所に、実行の始めに作った伏せ字の関数（`_Run.mask`）を置く。今の記録のコメントは `cli_report._publish` が `hub.clean` で組み、インラインの指摘は `threads.sync` が `threads.GitHubPort` で先に投稿する。どちらも `_Run.clean` を通らないので、`_Run.clean` だけに重ねると、指摘に引用された値がインラインの指摘と記録のコメントに残る。単独の `cross-review report` による再投稿も同じ口を使う。
 
+定義を読めないときの公開: 定義が `unreadable` のときは、伏せる値（定義の `private`）が分からない。この状態で指摘を投稿すると、指摘に引用された未公開の接続先やアカウント名が PR の閲覧者に見える。そのため、通常の実行でも単独の `cross-review report` でも、自由記述（インラインの指摘・返信・記録のコメント・残った指摘の起票）を投稿しない。PR の既存のコメントとスレッドは書き換えず、そのまま残す。ジャーナルと各ラウンドの記録は手元に残るので、定義を読めるようになった後に `cross-review report` を打てば、保留した投稿を伏せてから書く。定義が `absent`（ファイルが無い）なら伏せる値が無いことが確かなので、これまでどおり投稿する。
+
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
@@ -810,8 +816,9 @@ plugins/ndf/
 | `FindingJournal.revoke_exemptions` | `journal.py` | 新設 | `(self, revoked: Sequence[tuple[Optional[str], Mapping[str, Any]]], round_no: int) -> None` | 終わりの確かめで合わなくなった判定を、指摘の行なら `needs_user` の見送りに戻し、指摘に紐づかないものは NDF の指摘を作る |
 | `_made_by_ndf` | `journal.py` | 変更 | 変えない | 当たらない判定の指摘（`EXEMPTION_KEY` を持つ行）を外し、根拠の確かめ直しで閉じない |
 | `comment`・`result_outputs` | `report_decide.py` | 変更 | `result_outputs` に `exempted: Optional[ExemptView] = None` を足す | ジャーナルの行と各ラウンドの記録から、受理した行とそのコミットの組を集めて `ExemptView.of` でまとめる。記録のコメントと要約に `exempt_lines` を載せ、結果 JSON の `outputs.exempted` にまとまりの配列で置く |
-| `_Run` と準備 | `drive.py` | 変更 | `_Run` に `definition: Definition`・`scope: str`・`basis: Optional[ExemptBasis]`・`mask: Cleaner` を足す | 実行の始めに `environments.current` を 1 回打ち、読んだ定義から `masker(private_values(definition))` を 1 回だけ作って `mask` に置く。実行の途中では作り直さない。`clean` を `run_log.redact` と `mask` の重ねにする。PR へ書く口を作るときは、この `mask` をそのまま渡す |
-| `_github_hub` | `cli.py` | 変更 | 引数 `mask: Optional[Cleaner] = None` を足す | PR へ書くすべての本文に `mask` を通す。`clean` は `publisher.guarded` の後に重ね、`threads.GitHubPort` へも同じ関数を渡す。`mask` が None（単独の `cross-review report`）なら、最初に本文を書く前に `environments.current` を 1 回打ち、`masker` で 1 回だけ作った関数をその公開の間ずっと使う |
+| `_Run` と準備 | `drive.py` | 変更 | `_Run` に `definition: Definition`・`scope: str`・`basis: Optional[ExemptBasis]`・`mask: Optional[Cleaner]` を足す | 実行の始めに `environments.current` を 1 回打ち、読んだ定義から `masker(private_values(definition))` を 1 回だけ作って `mask` に置く。定義が `absent` なら伏せる値が無いので、何も変えない関数を置く。`unreadable` なら伏せる値が分からないので None を置く（上の「定義を読めないときの公開」）。実行の途中では作り直さない。`clean` を `run_log.redact` と `mask` の重ねにする。PR へ書く口を作るときは、この `mask` をそのまま渡す。`mask` が None なら、代わりに `withheld` を真にして渡す（`_github_hub` の `mask` の None は「自分で定義を読む」の意味なので、読めなかったことを別の引数で伝える） |
+| `_github_hub` | `cli.py` | 変更 | 引数 `mask: Optional[Cleaner] = None` と `withheld: bool = False` を足す | PR へ書くすべての本文に `mask` を通す。`clean` は `publisher.guarded` の後に重ね、`threads.GitHubPort` と、残った指摘を起票する `Hub.leftovers` へも同じ関数を渡す。`mask` が None（単独の `cross-review report`）なら、最初に本文を書く前に `environments.current` を 1 回打ち、`masker` で 1 回だけ作った関数をその公開の間ずっと使う。`withheld` が真か、読んだ定義が `unreadable` なら、上の「定義を読めないときの公開」のとおり自由記述を投稿しない |
+| `Hub.leftovers` | `cli.py` | 変更 | 変えない | 残った指摘を GitHub Issues か Redmine へ起票する前に、件名と本文の材料にする指摘の文を `mask` へ通す。伏せるのは、件名を切り出す前と、本文を組む前である（切り出した後に伏せると、値の途中で切れた部分が残る）。`GitHubIssues.redact` は既知の形の秘密を伏せる処理として、`mask` の後に重ねる |
 | `threads.GitHubPort` | `threads.py` | 変更 | 引数 `mask: Cleaner = _same` を足す | 指摘のスレッド・返信・まとめたレビューの本文を、投稿の前に `mask` へ通す |
 | `_final_recheck` | `drive.py` | 新設 | `(run: _Run) -> None` | 受け入れた当たらない判定が 1 件でもあれば `environments.recheck` を打ち、`unchanged` が偽のものを `revoke_exemptions` へ渡す |
 
@@ -825,7 +832,8 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 実行の準備 | 定義を読めない | `current` が `unreadable` | `state` | 続ける（`basis` は None、ブロックに「読めない」） | 当たらない判定はすべて合わない扱い | 次の実行で読み直す |
+| 実行の準備 | 定義を読めない | `current` が `unreadable` | `state` | レビューと修正は続ける（`basis` は None、ブロックに「読めない」、`mask` は None）。PR・Issue・Redmine へ自由記述を書かない（上の「定義を読めないときの公開」） | 当たらない判定はすべて合わない扱い。結果 JSON の `warnings` に「定義を読めないため PR への投稿を保留した」と原因（`cause`） | 定義を直すか照会が通るようになった後に `cross-review report` を打つと、保留した投稿をまとめて書く |
+
 | `ingest_exemptions`・`apply_fix` | 定義に合わない | 担当の思い込み・定義が無い | `judge_exemptions` | `needs_user` の見送りにする | 要約と記録のコメントに「定義に合わない」、承認ゲートの保留 | 人が判断する |
 | `_parsed_answer`・`_fix_record` | `exempted` の形が違う | 担当の書き誤り | `judge_exemptions` | 生の値のまま渡し、合わない要素にする | 同上 | 同上 |
 | `_final_recheck` | 照会できない・定義が変わった | GitHub・利用者が `ended` を入れた | `recheck` の None・`unchanged` の偽 | `needs_user` の見送りにする | 同上 | 同上 |
@@ -849,7 +857,7 @@ plugins/ndf/
 | `_parsed_answer`・`_fix_record` | 配列の `exempted` を読む | キーが無ければ空 | 文字列の配列と、配列でない値が `needs_user` の指摘と一覧に残る |
 | `_final_recheck` | 起点が替わらなければ照会 1 回 | 起点が替わっても、新しい起点で有効で名前と記述が同じなら受け入れたまま | 環境に `ended` が付いた・同じ番号の対象が差し替わった・照会できないと `needs_user` |
 | `comment` | 当たらない判定が残す形とリンクで載る（条件 14） | 空なら見出しを出さない | `private` の値を引用した指摘はその値だけが置き換わり、ほかの文は残る |
-| `_github_hub`・`threads.GitHubPort` | `private` の値を引用した指摘が、インラインの指摘・返信・記録のコメントのどれにも載らない | 単独の `cross-review report` で再投稿しても載らない。定義の照会は 1 回の公開で 1 回だけ | 定義を読めない（`unreadable`）ときは値が無いので伏せない。偽物の口で確かめ、子のプロセスを起動しない |
+| `_github_hub`・`threads.GitHubPort`・`Hub.leftovers` | `private` の値を引用した指摘が、インラインの指摘・返信・記録のコメント・残った指摘の Issue と Redmine のチケットの件名と本文のどれにも載らない | 単独の `cross-review report` で再投稿しても載らない。定義の照会は 1 回の公開で 1 回だけ。定義が `absent` なら伏せずに投稿する | 定義を読めない（`unreadable`）ときは、通常の実行でも単独の `cross-review report` でも、インラインの指摘・返信・記録のコメント・起票のどれも投稿せず、PR の既存のコメントとスレッドを変えない。偽物の口で確かめ、子のプロセスを起動しない |
 
 ## cross-refactoring（`prompt_decide.py`・`items_decide.py`・`symbols_decide.py`・`report_decide.py`・`launch.py`・`drive.py`・`cli.py`）
 
@@ -875,14 +883,14 @@ plugins/ndf/
 | `_item_rows` | `report_decide.py` | 変更 | 変えない | 項目の `exempt_state` で理由の欄を決める（下の箇条） |
 | `plan_comment`・`report` | `report_decide.py` | 変更 | `(pr, state, outcome, clean: Cleaner = _same, repo: str = "") -> str` | 初めに `masked_view(state, outcome, clean)` を通し、その写しと伏せた `outcome` から、項目の表・見送りの理由（`_skipped_lines`）・成立の判定（`_judge_lines`）を組む。`exempt_state` が `accepted` の項目だけを、受理したときのコミットごとに `ExemptView.of` でまとめて `exempt_lines` を足す |
 | `_summary`・`_publish` | `drive.py` | 変更 | 変えない | 結果 JSON の項目と、停止理由を含む `outcome` を、`masked_view` を通した写しから取る。push の失敗の標準エラーなど、`finish.detail` に入る文も伏せる |
-| `_state` | `crossrefactor/cli.py` | 変更 | 変えない | `ndf refactor state` が出す項目を、`masked_view(data, "", run_log.redact)` を通した写しから組む。定義は読まない（照会は増えない）。保存した状態は受け取った時点で伏せてあるので、ここでは既知の形の秘密を伏せることだけを行う |
-| `Snapshot` | `drive.py` | 新設 | 型（`NamedTuple`: `definition: Definition`・`basis: Optional[ExemptBasis]`・`values: tuple[str, ...]`・`mask: Cleaner`）と `of(d: Definition, before: Optional[Snapshot] = None) -> Snapshot` | 定義・照合の基準・伏せる値と伏せ字の関数を、同じ 1 つの定義から組んだ組。4 つを別々に更新しない。`values` は `private_values(d)`。`mask` は `masker(values)` で作る。ただし `before` の `values` と同じなら `before.mask` をそのまま使い、作り直さない。組を作るのは、実行の始めに定義を読んだときと、`_recheck_item` の `ok` で組を置き換えるときだけである |
+| `_state` | `crossrefactor/cli.py` | 変更 | 変えない | `ndf refactor state` が出す項目を、`masked_view(data, "", run_log.redact)` を通した写しから組む。範囲に入る `path` と `symbol` は、元の値の代わりに、受け取った時点で伏せた表示用の値（`shown_path`・`shown_symbol`、下の「回答の保存の形」）を出す。定義は読まない（照会は増えない） |
+| `Snapshot` | `drive.py` | 新設 | 型（`NamedTuple`: `definition: Definition`・`basis: Optional[ExemptBasis]`・`values: tuple[str, ...]`・`mask: Cleaner`）と `of(d: Definition, before: Optional[Snapshot] = None) -> Snapshot` | 定義・照合の基準・伏せる値と伏せ字の関数を、同じ 1 つの定義から組んだ組。4 つを別々に更新しない。`values` は `private_values(d)`。`mask` は `masker(values)` で作る。ただし `before` の `values` と同じなら `before.mask` をそのまま使い、作り直さない。組を作るのは、実行の始めに定義を読んだときと、`_recheck_item` の `ok`・`_recheck_adopted` の成功で組を置き換えるときだけである |
 | `_Run` | `drive.py` | 変更 | 欄 `snapshot: Snapshot` を足す | 今の定義の組。置き換えるときは `Snapshot.of` で組んだ組を丸ごと入れ替える |
 | 実行の処理 | `drive.py` | 変更 | 変えない | 実行の始めに `environments.current` を 1 回打ち、`run.snapshot` を置く。定義が `unreadable` なら、どの担当も起動せずに止める（下の「`_ingest` と `launch.run` の約束」）。`propose`・`plan`・項目の担当の指示へブロックを渡し、どの起動にも `launch.run(..., sanitize=_ingest(run))` を渡す（`_ingest` は起動の前に評価されるので、起動の時点の組が回収まで固定される）。計画を受けた後に結び付けを検査し、`exempted` に合わない要素がある項目は `exempt_state: unmatched` で `deferred` にしてから、`open` の項目だけを予算の選定へ渡す |
 | `_recheck_item` | `drive.py` | 新設 | `(run: _Run, item: dict[str, Any]) -> Recheck` | 項目の担当（テストを足す・実装する・検証で直す）を起動する直前と、NDF がその項目のテストを打つ直前に、項目の当たらない判定を今の定義で確かめ直す。`Recheck` は `ok`・`revoked`・`unreachable` の 3 つの値の列挙（下の箇条） |
 | `_items`・`_add_tests`・`_implement`・`_verify` | `drive.py` | 変更 | 変えない | 項目の実行点（担当の起動・足したテストの収集・足したテストの実行・検証）の入口で `_checkpoint` を通す。`revoked` なら起動もテストもせず、その項目の変更を `start` まで戻して `deferred` にする。`unreachable` なら起動もテストもせず、続きの位置を残して実行を止める。再開では `_items` は確かめを打たず、保存した実行点の入口から続ける（下の「`_recheck_item`」） |
 | `_checkpoint` | `drive.py` | 新設 | `(run: _Run, item: dict[str, Any], point: str, carry: Mapping[str, Any]) -> Recheck` | 実行点の入口で `_recheck_item` を 1 回だけ打ち、`unreachable` なら `resume`（`point`・HEAD・`carry`）を項目に保存する |
-| `_recheck_adopted` | `drive.py` | 新設 | `(run: _Run) -> None` | 実行全体でテストを打つ処理（フレーキーなテストの直しのテストの実行・最終ゲートの各周）の直前に、そのたびに、採った項目のうち `exempt_state` が `accepted` のものを 1 回の `recheck` でまとめて確かめる。1 件でも合わなくなればテストを打たず、停止の種類 `needs_human`（既存の `contracts/causes/needs_human.json`）で止める。照会できなければテストを打たず、`github` で止める（打ち直すとこの確かめから続く）。該当する項目が 0 件なら照会しない |
+| `_recheck_adopted` | `drive.py` | 新設 | `(run: _Run) -> None` | 実行全体でテストを打つ処理（フレーキーなテストの直しのテストの実行・最終ゲートの各周）の直前に、そのたびに、採った項目のうち `exempt_state` が `accepted` のものを 1 回の `recheck` でまとめて確かめる。すべて合えば、確かめで取得した今の定義で `run.snapshot` を `Snapshot.of(今の定義, run.snapshot)` に置き換える（照会は増えない）。最終ゲートの前に `private` の値が足されていれば、その後の担当の回収と出力はその値も伏せる。1 件でも合わなくなればテストを打たず、停止の種類 `needs_human`（既存の `contracts/causes/needs_human.json`）で止める。照会できなければテストを打たず、`github` で止める（打ち直すとこの確かめから続く）。該当する項目が 0 件なら照会しない |
 | `_masker` | `drive.py` | 新設 | `(run: _Run) -> Cleaner` | 出力を組むときの伏せ方。`run_log.redact` と `run.snapshot.mask` の重ね。照会も、伏せ字の関数の作り直しもしない |
 
 - `_ingest` と `launch.run` の約束
@@ -901,7 +909,7 @@ plugins/ndf/
     - 後始末: 回収の後に、成否によらず境界の中のファイルを消す（`try`/`finally`）。プロセスごと止まって消せなかった残りは、次の `ndf refactor` の開始と再開の最初の処理で `Dirs.raw` を消し、`.cross_refactoring/` を `reset_results` で作り直して消す。残りが手元に残るのは次の実行までの間だけで、どの出力にも載らない
   - 事後条件: 永続のログ・回収のファイル・状態ファイルに残るのは、検証済みの `exempted`（`judge_exemptions` の形。合わない要素は番号と `matched: false` だけ）と、伏せた自由記述と、下の「回答の保存の形」の `path`・`symbol` と、決まった形のイベントだけである
   - 受け取った時点で伏せるので、再開の前に利用者が環境を定義から消しても、前の回の値は状態に残っていない。出力のときに過去の定義を読み直す必要が無く、照会は増えない
-  - 実行の始めに定義を読めない（`unreadable`）ときは、伏せる値（定義の `private`）が分からない。担当の回答を伏せないまま状態ファイルへ保存すると、担当が題や理由に写した認証情報が、実行の後も状態ファイルを読める人に見える。そのため、どの担当も起動せずに実行を止める。止める種類と、利用者が何を直せば打ち直せるかは、`Definition.cause` で決める（下の表）。提案の前に止めるので、担当の費用はかからない。実行の途中で `run.snapshot` を置き換えるのは `_recheck_item` の `ok` だけなので、途中で `unreadable` の組に替わることも無い
+  - 実行の始めに定義を読めない（`unreadable`）ときは、伏せる値（定義の `private`）が分からない。担当の回答を伏せないまま状態ファイルへ保存すると、担当が題や理由に写した認証情報が、実行の後も状態ファイルを読める人に見える。そのため、どの担当も起動せずに実行を止める。止める種類と、利用者が何を直せば打ち直せるかは、`Definition.cause` で決める（下の表）。提案の前に止めるので、担当の費用はかからない。実行の途中で `run.snapshot` を置き換えるのは `_recheck_item` の `ok` と `_recheck_adopted` の成功だけで、どちらも読めた定義なので、途中で `unreadable` の組に替わることも無い
 
 | `cause` | 原因 | 停止の種類 | 利用者が直すもの |
 | --- | --- | --- | --- |
@@ -914,11 +922,12 @@ plugins/ndf/
 - 回答の保存の形（`path` と `symbol`）
   - 理由: `path` と `symbol` は、範囲の照合と担当への指示に元の値が必要である。一方で、これまでは範囲外の項目が見送りの行に元の値のまま残り、結果 JSON から読めた。照合の前に伏せると、伏せる値を名前に含む関数が解決できない。照合の後に伏せないと、担当が `path` に写した未公開の接続先が PR に載り、Value 17「インフラの実際の値をリポジトリ・Issue・PR・CI の記録に置かない」に反する
   - `_ingest` は、伏せる前の元の値で `symbols_decide.in_touched(entry, run.touched)` を打ち、その後に保存する値を次のように決める。`run.touched` は提案の前に PR の差分から作るので、起動の時点で決まっている
-    - 範囲に入る `path`（`touched.symbols` か `touched.whole_files` にある）は、PR の差分に載っているファイルの名前なので元の値のまま保存する
+    - 範囲に入る `path`（`touched.symbols` か `touched.whole_files` にある）は、実行に元の値が必要なので元の値のまま保存する。PR の差分に載っているファイルの名前でも、`private` の値を含み得る
     - 範囲に入る `path` で、構文解析できたファイルの `symbol` が範囲に入るなら元の値のまま保存する。範囲に入る `symbol` は、差分から得た触る関数の名前と同じか、その一部である
+    - 元の値のまま保存した `path` と `symbol` には、`run_log.redact` と `snapshot.mask` で伏せた表示用の値を `shown_path`・`shown_symbol` として並べて保存する。定義を読まない `ndf refactor state` は、この表示用の値を出す
     - それ以外（範囲外の `path`、範囲外の `symbol`、構文解析できないファイルの `symbol`）は、`run_log.redact` と `snapshot.mask` で伏せた値を保存する。伏せた値は範囲の照合に二度と当たらないので、範囲外の項目はそのまま範囲外として見送られる
   - 再開: 状態ファイルには上の値が残る。実行に必要な範囲内の `path` と `symbol` は元の値なので、再開した実行は状態ファイルからそのまま実行の対象を組める。`resolve_symbol` の照合も保存した値で同じ結果になる
-  - 表示: `masked_view` が `path`・`symbol` も今の定義で重ねて伏せる。照合と実行は状態の値を使い、表示だけが伏せた写しを使う
+  - 表示: 実行の中の出力（PR のコメント・完了の報告・結果 JSON）では、`masked_view` が `path`・`symbol` も今の定義（`run.snapshot.mask`）で重ねて伏せる。`ndf refactor state` は表示用の値（`shown_path`・`shown_symbol`）を出す。照合と実行は元の値を使い、表示だけが伏せた値を使う
 - 関数の解決（`resolve_symbol`）と提案との結び付け
   - 理由: これまで計画の指示に並ぶ提案には `exempted` が無く、`_planned` は計画の担当が返した項目を使う。計画の担当が `exempted` を省くと判定が消える。番号（`from`）だけで結ぶと、別の関数の提案の有効な番号を返したときに本来の判定が落ちる
   - 結び付けの目的は、提案の `exempted` を項目へ移し、移らなかった判定を落とさないことである。移す判定が無い項目では、結び付けを確かめず、これまでの範囲の検査（`split_by_touched`）だけで決める。ファイル単位で受け付ける構文解析できない言語のファイルと、クラス単位の提案も、これまでどおり実行される
