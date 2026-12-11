@@ -358,18 +358,19 @@ def _leave_targets(
     lost: list[tuple[str, str, str]] = []
     table = found.wrappers() if found is not None else None
     for name in view.lanes:
+        vanished = _vanished(view, name, table, found)
         row = next((r for r in rows[name] if r.state == lane.RUNNING and r.sprint_id), None)
         got = waits.standby_of(view, rows, name)
-        if row is not None and got.reserved is None and got.unresumed is not None and _vanished(view, name, table, found):
+        if row is not None and got.reserved is None and got.unresumed is not None and vanished:
             got = dataclasses.replace(got, reserved=got.unresumed)
         if row is None or (not got.waits and got.reserved is None):
             continue
         if got.reserved is None and set(got.released) != set(got.waits):
             waiting.append(str(row.sprint_id))
-            if _vanished(view, name, table, found):
+            if vanished:
                 lost.append((name, row.key, str(row.sprint_id)))
             continue
-        items.append(_standby_item(view, name, row, got, table, found))
+        items.append(_standby_item(view, name, row, got, vanished))
     return items, waiting, lost
 
 
@@ -393,8 +394,7 @@ def _standby_item(
     name: str,
     row: lane.LaneRow,
     got: Standby,
-    table: Mapping[str, Mapping[str, Any]] | None,
-    found: liveness.Probes | None,
+    vanished: bool,
 ) -> dict[str, Any]:
     """`Snapshot.standby` の 1 件。`got.reserved` があればその予約の手と覆いを、無ければ解けた待ちを覆いにする。"""
     covers = got.reserved.covers if got.reserved is not None else got.waits
@@ -417,7 +417,7 @@ def _standby_item(
         requests=requests,
         reserved=got.reserved.act if got.reserved is not None else None,
         spent=[list(x) for x in spent],
-        vanished=_vanished(view, name, table, found),
+        vanished=vanished,
         route="deliver" if deliver else "launch",
     )
 
