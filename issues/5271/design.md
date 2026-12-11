@@ -149,7 +149,7 @@ graph TD
 判定役は次の形で答える。
 
 ```text
-{"verdicts": [{"id", "main_flow": <true|false|null>, "no_defense": <true|false|null>, "defense_at": ["<防御のファイルと行>", ...], "route_holds": <true|false|null>, "causes": <true|false|null>, "reason", "tracks": ["<指摘の種類>", ...], "attacker": "<被害を起こすもの>", "route": "<被害に至る道筋>"}]}
+{"verdicts": [{"id", "main_flow": <true|false|null>, "no_defense": <true|false|null>, "defense_at": ["<防御のファイルと行>", ...], "route_holds": <true|false|null>, "causes": <true|false|null>, "reason", "tracks": ["<指摘の種類>", ...], "attacker": "<被害を起こすもの>", "route": "<被害に至る道筋>", "route_effect": <"wrong"|"loss"|null>}]}
 ```
 
 この設計では、判定役の回答で指摘の重さを直接書き換えない。回答で確かめた事実を 3 つの軸の値へ当て直し、同じ重さの表をもう一度引いた結果を行の重さにする。こうすると、手順書の例外と保護の種類の防御の必要数が、判定の後にも同じく効く。
@@ -160,10 +160,11 @@ graph TD
 | `no_defense` | `true`・`false`・`null` | `false` なら `defenses` を `defense_at` の異なる位置の数に置き換える（同じ位置を重ねて挙げても 1 と数える）。`true` と `null` は値を変えない |
 | `defense_at` | 文字列の配列 | 同じ経路に効く、互いに独立した防御の位置を、`<パス>:<行>` の形で 1 件ずつ並べる。防御ごとに、その検査が実行される位置を 1 つ書く。`no_defense` が `false` なのに空か、配列でないか、`<パス>:<行>` の形でない要素を含む回答は、その 1 件を採らず `warnings` に載せる（今の不正な回答と同じ扱い） |
 | `route_holds` | `true`・`false`・`null` | 判定役へ渡す一覧に載せた、相手役の `attacker` と `route`（行に保存した値）の道筋が、設定やコードの条件から成り立つか。判定役が自分で考えた別の道筋を確かめた答えにしない。載せた道筋を確かめられなければ `null` にする。`false` なら `where` を `never` に置き換える（行 4 で minor になる）。`true` と `null` は値を変えない |
-| `causes` | `true`・`false`・`null` | 手順書の行 7 に当たった指摘にだけ問う。指摘が引用した指示が対象の手順書に実際にあり、その指示のとおりに作業すると指摘の言う誤った作業になるか。`false` なら行の重さを minor にし、`check.rule` に `procedure_unfounded` を残す。ただし、同じ回答で判定役が保護の種類を足す（下の `attacker`・`route` の欄の条件がそろう）ときは、minor にせず、保護の種類を足した値で表を引き直す。引用した指示が誤りでも、判定役が同じ箇所に利用者のデータなどを損なう別の経路を確かめていれば、その経路は受け入れ条件 15 で止める対象だからである。`true` と `null` は重さを変えない。行 7 に当たらない指摘への回答の `causes` は、回答を検証する前に捨てる（適用外の欄のために、同じ回答のほかの欄を捨てない） |
+| `causes` | `true`・`false`・`null` | 手順書の行 7 に当たった指摘にだけ問う。指摘が引用した指示が対象の手順書に実際にあり、その指示のとおりに作業すると指摘の言う誤った作業になるか。`false` なら行の重さを minor にし、`check.rule` に `procedure_unfounded` を残す。ただし、同じ回答で判定役が保護の種類を足す（下の `attacker`・`route` の欄の条件がそろう）ときは、minor にせず、判定役が確かめた別の経路の値で表を引き直す（下の `route_effect` の欄）。引用した指示が誤りでも、判定役が同じ箇所に利用者のデータなどを損なう別の経路を確かめていれば、その経路は受け入れ条件 15 で止める対象だからである。`true` と `null` は重さを変えない。行 7 に当たらない指摘への回答の `causes` は、回答を検証する前に捨てる（適用外の欄のために、同じ回答のほかの欄を捨てない） |
 | `reason` | 文字列 | 何を読んで何が成り立たないか。下の「回答の欄を問う条件と採る条件」の表で、根拠が必須の欄のどれかが `false` なら必須 |
 | `tracks` | 文字列の配列 | 今と同じく、`kinds.protect` と `kinds.other` の値から当たるものを並べる。行の `check.tracks` に残し、起票の判定の指摘の種類に足す |
 | `attacker`・`route` | 文字列 | 相手役が `protect` を書かなかった指摘に、判定役が `tracks` で保護の種類を足したときに書く。中身は相手役の同名の欄と同じ（被害を起こすものと、被害に至る道筋）。両方が空でなければ、判定役の `tracks` の保護の種類を行の `protect` に足し、この 2 つを行の `attacker`・`route` として表を引き直す。どちらかが空なら、保護の種類の行を当てず、相手役の `protect` だけで表を引く（根拠の無いまま保護の種類の行 2 で nit に閉じないため）。相手役が `protect` を書いた指摘では読まない |
+| `route_effect` | `"wrong"`・`"loss"`・`null` | `causes: false` の手順書の指摘に判定役が保護の種類を足したときだけ読む。元の指摘の引用は成り立たないので、元の指摘の `effect`・`defenses` を別の経路へ引き継がない。`effect` を `route_effect`（`null` なら最も重い `loss`）、`defenses` を `no_defense: false` のときの `defense_at` の異なる位置の数（それ以外は 0）、`where` を `main_flow: false` なら `rare`（それ以外は `main`）にして表を引く。ほかの指摘への回答では捨てる |
 
 **回答の欄を問う条件と採る条件**: 判定役の 4 つの真偽の欄を、どの指摘に問い、いつ採るかは次の表だけで決める。決定 5 と詳細設計の `_verdict`・`unlowering`・`verify._vet_negative_answers` は、この表を参照し、条件を別に書かない。
 
@@ -187,12 +188,12 @@ graph TD
 | 同上 | `main_flow: false`・`tracks` に利用者のデータ・`route` が空 | `where` が `rare` | 行 8。minor へ下がる。`tracks` は起票の判定に残る |
 | 手順書の誤った作業をさせる文の指摘。`wrong`・`rare`・防御 1 | `causes: true`（`main_flow`・`no_defense` の値によらない） | 変えない | 行 7。止めたまま（major） |
 | 同上 | `causes: false` | 変えない | minor へ下がる（`procedure_unfounded`） |
-| 手順書の指摘（保護の種類でない）。`loss`・`main`・防御 0（行 7 で止まり、判定役へ渡る） | `causes: false`・`tracks` に利用者のデータ・`attacker` と `route` あり（判定役が同じ箇所に、利用者のデータを消す別の手順を確かめた） | `protect` に利用者のデータ、`attacker`・`route` を行へ | 行 6。止めたまま（critical）。`causes: false` でも minor にしない。行の `protect`・`attacker`・`route`・`rule` は保護の種類のものになる |
+| 手順書の指摘（保護の種類でない）。`wrong`・`main`・防御 1（行 7 で major） | `causes: false`・`tracks` に利用者のデータ・`attacker` と `route` あり・`route_effect: "loss"`・`no_defense` は `null`（判定役が同じ箇所に、利用者のデータを消す防御の無い別の手順を確かめた） | 元の値を引き継がず、`effect` が `loss`・`where` が `main`・`defenses` が 0、`protect` に利用者のデータ、`attacker`・`route` を行へ | 行 6。止めたまま。`causes: false` でも minor にしない。元の防御 1 で行 5 の minor にしない。行の `severity` は critical に上がり、`decided_severity` は major のまま |
 | 保護の種類。`loss`・`main`・防御 0 | `route_holds: false`（一覧に載せた道筋が成り立たない） | `where` が `never` | 行 4。minor へ下がる |
-| 保護の種類でない（相手役が `protect` を付け忘れた）コードの指摘。`loss`・`main`・防御 0・再現あり（行 11 で止まり、判定役へ渡る） | 真偽の欄はすべて `null`・`tracks` に利用者のデータ・`attacker` と `route` あり | `protect` に利用者のデータ、`attacker`・`route` を行へ | 行 6。止めたまま（critical）。重さは同じでも、行の `protect`・`rule` は保護の種類のものになる |
+| 保護の種類でない（相手役が `protect` を付け忘れた）コードの指摘。`loss`・`main`・防御 0・再現あり（行 11 で止まり、判定役へ渡る） | 真偽の欄はすべて `null`・`tracks` に利用者のデータ・`attacker` と `route` あり | `protect` に利用者のデータ、`attacker`・`route` を行へ | 行 6。止めたまま（critical）。重さは同じでも、行の `protect` と `check.rule` は保護の種類のものになる |
 
 - 保護の種類の指摘は、表が `never` だけを下げ（行 4）、`rare` は防御が必要数に満たなければ行 6 で止める。そのため、`main_flow` の偽では下がらない。判定役が保護の種類の指摘を下げられるのは、防御の件数で下げる場合と、一覧に載せた道筋が成り立たない（`route_holds: false`）場合だけである。防御の件数で下げるのは、影響が重い経路（`loss`）では `defense_at` が 2 件以上のときに限る。どの欄をいつ採るかは「回答の欄を問う条件と採る条件」の表による
-- 手順書への `wrong`・`loss` の指摘は、`main_flow` と `no_defense` の回答では表の行 7 に当たって止めたままになる。受け入れ条件 11 が、どこで起きるかと防御の値によらず止めると定めている。ただし、相手役が手順書の文を読み違えた指摘まで止め続けないよう、行 7 の指摘も判定役へ渡し、`causes` で指摘そのものが成り立つかを確かめる。偽と示せた指摘だけを下げるので、手順書の停止の条件は変わらない。`causes` が偽でも、同じ回答で判定役が保護の種類を足したときは下げず、保護の種類の行で表を引き直す（上の期待値の表の手順書の 3 行目）。判定役の起動は今と同じく 1 ラウンドに 1 回で、行 7 の指摘も同じ起動に入れる
+- 手順書への `wrong`・`loss` の指摘は、`main_flow` と `no_defense` の回答では表の行 7 に当たって止めたままになる。受け入れ条件 11 が、どこで起きるかと防御の値によらず止めると定めている。ただし、相手役が手順書の文を読み違えた指摘まで止め続けないよう、行 7 の指摘も判定役へ渡し、`causes` で指摘そのものが成り立つかを確かめる。偽と示せた指摘だけを下げるので、手順書の停止の条件は変わらない。`causes` が偽でも、同じ回答で判定役が保護の種類を足したときは下げず、判定役が確かめた別の経路の影響と防御で、保護の種類の行の表を引き直す（上の期待値の表の手順書の 3 行目）。このときの修正担当への指示には、元の指摘の文ではなく、判定役が確かめた被害を起こすもの・道筋・理由を、直す対象として載せる。元の引用が誤りだと確かめて見送るだけでは、判定役が見つけた経路が残るためである判定役の起動は今と同じく 1 ラウンドに 1 回で、行 7 の指摘も同じ起動に入れる
 - 4 つの真偽の欄がすべて `null` の回答は、3 つの軸の値を変えない。ただし、相手役が `protect` を書かなかった指摘に、判定役が `tracks` の保護の種類と `attacker`・`route` の両方を書いたときは、真偽の欄がすべて `null` でも保護の種類を足して表を引き直す（上の `attacker`・`route` の欄。期待値は上の期待値の表の最後の行）。それ以外の、真偽の欄がすべて `null` の回答では重さも変わらない
 
 ### 状態ファイルの指摘の行（受け入れ条件 25）
@@ -207,7 +208,9 @@ graph TD
 | `decided_severity` | 表で決まった重さ（判定役の回答の前） |
 | `tracks`・`topic` | 相手役が返した指摘の種類と論点（欠けたときは空の配列と `other`） |
 
-`raised_severity` は消す。判定役の当て直しで重さが下がった行は、今と同じく `check.lowered` を持ち、`check.rule` に当て直しで当たった表の行の名前を残す。判定役が保護の種類を足して表を引き直した行は、重さが変わらなくても、行の `protect`・`attacker`・`route`・`rule` を引き直した結果に書き換える（`rule` は `check.rule` と同じ行の名前になる）。行の `rule` に保護の種類を考えない行（行 7 や行 11）を残さないためである。`decided_severity` は判定役の回答の前の重さのまま変えない。
+`raised_severity` は消す。判定役の当て直しで重さが下がった行は、今と同じく `check.lowered` を持ち、`check.rule` に当て直しで当たった表の行の名前を残す。判定役が保護の種類を足して表を引き直した行は、行の `protect`・`attacker`・`route` を書き換え、行の `severity` を引き直した重さにする。重さは上がることも下がることもあり、`decided_severity` は判定役の回答の前の重さのまま変えない。
+
+行の `rule` と `check.rule` は同じ事実を重ねて持たない。行の `rule` は判定役の回答の前に当たった表の行で、`decided_severity` と対になる。判定役の回答で表を引き直したときだけ、当たった行の名前を `check.rule` に置く。今の行の名前が必要な処理（記録のコメントの表・起票の判定）は、`check.rule` があればそれを、無ければ行の `rule` を使う。この選び方は `journal.rule_of` の 1 か所だけが持つ。
 
 ラウンドの記録には `blocking_by_fix` を足す。そのラウンドで、判定役の確認の後に止める重さのまま残った指摘のうち、直しが生んだものの件数である。直しが生んだ指摘とは、直した後に戻った指摘と、新しく出た指摘のうち修正担当のコミットが変えた行を指すものである。変えた行の外で新しく見つかった、直しと無関係な指摘は数えない。
 
@@ -529,7 +532,7 @@ graph TD
 | 4 | `defenses` が 1 以上の指摘は止めない（手順書と、影響が重い経路の保護の種類を除く）。`loss`・`main`・防御 1・攻撃者と道筋のある保護の種類の指摘は止める | 防御の行を消すと落ちる。行 9 の条件を保護の種類にも当てる（行 6 より前へ移す）と落ちる |
 | 5 | `wording` の指摘は nit になる | 表現だけの行を消すと落ちる |
 | 6 | 3 つの軸の値が欠けた・知らない値の指摘は受け取られ、minor で、結果 JSON の `warnings` に番号が載る。ただし `attacker`・`route` を書いた保護の種類の指摘は、欠けた軸だけを最も重い側で補い、`warnings` に番号が載る。上の補い方の表の 4 行が、その行と判定役へ渡すかのとおりになる。判定役が `null` を返した補った指摘は、修正担当への指示に確かめられていない事実として載る。`topic` が欠けた指摘は `other` になる。`text` の無い指摘だけが受信時に除かれる | 保護の種類でない指摘の欠けた値を止める側に倒すと落ちる。道筋を書いた保護の種類の指摘を欠けた値で minor にすると落ちる。書かれた軸まで最も重い側で上書きすると落ちる。補った指摘をすべて判定役へ渡すと落ちる。注意を出さないと落ちる。3 つの軸の欠けを受信時の形の検査で除くと落ちる |
-| 7 | 判定役の偽の回答は軸の値へ当て直して表を引き直し、当たった行で重さが決まる。期待値は「入出力のコントラクト」の判定役の回答の表のとおりで、ケースを分けて確かめる。(a) 保護の種類でないコードの指摘は、防御 1 件の `no_defense: false` で minor、`main_flow: false` で minor。(b) `loss` の保護の種類の指摘は、防御 1 件で止めたまま（critical）、防御 2 件で minor、`main_flow: false` で止めたまま（critical）。(c) 相手役が `protect` を付けなかった `loss` の指摘は、判定役が `tracks` に利用者のデータと `attacker`・`route` を書けば `main_flow: false` でも止めたまま（critical）、`route` が空なら minor。(d) 手順書の行 7 の指摘は判定役へ渡り、`main_flow`・`no_defense` が偽でも止めたまま、`causes: false` なら minor。(e) `where` を補った保護の種類の指摘は、`main_flow: false` では止めたまま、根拠つきの `route_holds: false` で minor。(f) 手順書の行 7 の `loss`・`main`・防御 0 の指摘は、`causes: false` と同じ回答に `tracks` の利用者のデータと `attacker`・`route` があれば、行 6 で止めたまま（critical）で、`procedure_unfounded` にならない。(g) 真偽の欄がすべて `null` で保護の種類を足したコードの指摘は、重さが critical のままでも、行の `rule` が行 11 から行 6 の名前に変わり、行の `protect`・`attacker`・`route` が書き換わる。`no_defense` を偽にして `defense_at` が空か配列でない回答は採らない。`null` の回答は重さを変えない | 場所の無い回答で下げると落ちる。偽の回答で一律に minor へ下げると落ちる。判定役の保護の種類を無視すると落ちる。根拠の無い判定役の保護の種類で行 2 の nit に閉じると落ちる。手順書の指摘を判定役へ渡さないと落ちる。手順書の指摘を `main_flow` の偽で下げると落ちる。`causes: false` のときに保護の種類の追加を見ずに minor にすると落ちる。保護の種類を足した引き直しの行の名前を `check.rule` だけに書くと落ちる |
+| 7 | 判定役の偽の回答は軸の値へ当て直して表を引き直し、当たった行で重さが決まる。期待値は「入出力のコントラクト」の判定役の回答の表のとおりで、ケースを分けて確かめる。(a) 保護の種類でないコードの指摘は、防御 1 件の `no_defense: false` で minor、`main_flow: false` で minor。(b) `loss` の保護の種類の指摘は、防御 1 件で止めたまま（critical）、防御 2 件で minor、`main_flow: false` で止めたまま（critical）。(c) 相手役が `protect` を付けなかった `loss` の指摘は、判定役が `tracks` に利用者のデータと `attacker`・`route` を書けば `main_flow: false` でも止めたまま（critical）、`route` が空なら minor。(d) 手順書の行 7 の指摘は判定役へ渡り、`main_flow`・`no_defense` が偽でも止めたまま、同じ回答で保護の種類を足さない（`tracks` に保護の種類が無いか、`attacker`・`route` のどちらかが空）`causes: false` なら minor。(e) `where` を補った保護の種類の指摘は、`main_flow: false` では止めたまま、根拠つきの `route_holds: false` で minor。(f) 手順書の行 7 の `wrong`・`main`・防御 1 の指摘（major）は、`causes: false` と同じ回答に `tracks` の利用者のデータ、`attacker`・`route`、`route_effect: "loss"` があり `no_defense` が `null` なら、行 6 で止めたまま `severity` が critical に上がり、`decided_severity` は major のまま、`procedure_unfounded` にならない。同じ回答で `no_defense: false`・防御 2 件なら行 5 で minor。修正担当への指示に、元の指摘の文ではなく判定役の `attacker`・`route`・`reason` が載る。(g) 真偽の欄がすべて `null` で保護の種類を足したコードの指摘は、重さが critical のままでも、`check.rule` が行 6 の名前になり、行の `rule` は行 11 のまま、`rule_of` が行 6 の名前を返し、行の `protect`・`attacker`・`route` が書き換わる。`no_defense` を偽にして `defense_at` が空か配列でない回答は採らない。`null` の回答は重さを変えない | 場所の無い回答で下げると落ちる。偽の回答で一律に minor へ下げると落ちる。判定役の保護の種類を無視すると落ちる。根拠の無い判定役の保護の種類で行 2 の nit に閉じると落ちる。手順書の指摘を判定役へ渡さないと落ちる。手順書の指摘を `main_flow` の偽で下げると落ちる。`causes: false` のときに保護の種類の追加を見ずに minor にすると落ちる。別の経路に元の指摘の `effect`・`defenses` を引き継ぐと落ちる。止める重さのまま残った行の `severity` を引き直した重さにしないと落ちる。今の行の名前を `rule_of` を通さずに行の `rule` から読むと落ちる |
 | 8・I2 | 3 つの値が同じで MVV の区分だけが違う 2 件が同じ重さになり、区分は行に残る | MVV の固定を戻すと落ちる |
 | 9 | 再現の無いコードの指摘は止めない。再現があれば止める。保護の種類のコードの指摘は、再現が無くても `main`・防御 0・攻撃者と道筋があれば止める | 再現の欄を見ないと落ちる。再現の行を保護の種類にも当てると落ちる |
 | 10 | `issues/` の設計書への `rare` の指摘は止めない。`wrong`・`main`・0 の設計書の指摘は、`design_fault` が `contradicts` か `misleads` なら止め、無いか知らない値なら止めない | 設計書のパスの形を外すと落ちる。`design_fault` を見ずに行 11 で止めると落ちる |
