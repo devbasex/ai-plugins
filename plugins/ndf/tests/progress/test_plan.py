@@ -989,3 +989,12 @@ def test_lane_question_copies_the_source_but_not_the_reading_into_the_request(op
         key, _ = plan.ask_request(conn, pid, wrapper, {**QUESTION, "source": "gate:design", "reading": "ok"})
     view, _ = _view(opened, pid)
     assert view.requests[key].body["source"] == "gate:design" and "reading" not in view.requests[key].body
+
+
+def test_cli_status_leaves_out_finished_lanes_and_counts_them(repo, capsys, tmp_path):
+    # 終わったレーンは items に載せず、数だけ metrics.finished_lanes に残す
+    _cli(capsys, "start", _plan_file(tmp_path / "plan.json", _doc(_decl("a", [[1]]), _decl("b", [[2]], touches=("docs/",)))))
+    _cli(capsys, "row", "start", "p6", "a", "r1", "--sprint", (sid := _sprint_of_lane(repo, "a", "s1")))
+    _cli(capsys, "row", "end", sid, "--outcome", "completed")
+    out = _cli(capsys, "status", "p6")[1]
+    assert [i["lane"] for i in out["items"]] == ["b"] and out["metrics"]["finished_lanes"] == 1
