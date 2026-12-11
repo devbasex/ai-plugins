@@ -16,6 +16,10 @@ OUTCOME_COMPLETED, OUTCOME_STOPPED, OUTCOME_CANCEL_FAILED = "completed", "stoppe
 OUTCOME_PAUSED = PAUSED
 # 終えた後に同じ計画で打ち直したら、次の番号の ID で新しく始める終わり（中止を試し直す・再開した計画を続ける）
 OUTCOMES_RESTARTABLE = (OUTCOME_CANCEL_FAILED, OUTCOME_PAUSED)
+# 待機を出る手が予約を戻した結果のキーと、戻した事由（`standby_returned` の `cause`）。画面へ返送した後に予約の `act` を持つ
+# `row_resumed` が無いままラッパーが消えた（`VANISHED`。#5151 の r2-4・r2-5）・一部だけ受領した（`PARTIAL`）。どちらも判断は
+# 計画を読み直してから次の手を選ぶ（戻した待ちが写しにまだ載っていない。#5151 の r8-1）
+VANISHED, PARTIAL = "vanished", "partial"
 
 
 @dataclass(frozen=True)
@@ -133,6 +137,8 @@ class Leave:
     返送か続きの起動を打つ。`requests` は覆う承認のリクエストのキー（計画の並びの順）、`reserved` は引き継ぐ予約の手のキー、`spent` は
     試行が尽きて戻されたキーについての（キー, 戻した予約の手のキー）。`route` は開いた質問へ返送を試すか（`deliver`）、続きの起動だけか
     （`launch`）、`left` はこの手で使える試行の残り（1 以上）、`counted` はこのキーで最後に失敗に数えた試行の `standby_tried` の番号。
+    `vanished` は読み直した時にレーンのラッパーが動いていなかったか。真なら続きの起動は消えたラッパーの回復で、ハブが処理する時に
+    対象が動いていれば止めも起動もしない（`--if-absent`。予約を戻した後に利用者が手で戻した conductor を止めない。#5151 の r8-2）。
 
     `key` は (1) `reserved` があればその値、(2) 覆うキーがすべて `spent` に載り、載った手のキーがすべて同じならその値、
     (3) ほかは回答の後の起動のキー（`_next_key(sprint, seq)`）。同じ回答からは同じキーになり、受け入れ条件 9 の重複を防ぐ。"""
@@ -148,6 +154,7 @@ class Leave:
     route: Literal["deliver", "launch"] = "launch"
     left: int = 1
     counted: Optional[int] = None
+    vanished: bool = False
 
     @property
     def key(self) -> str:

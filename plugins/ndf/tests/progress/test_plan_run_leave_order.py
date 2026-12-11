@@ -78,6 +78,15 @@ def test_5151_a_leave_waiting_for_the_cap_stops_starting_rows_and_assigning_in_t
     assert not state.standby_waited and isinstance(act, run_decide.Leave)
 
 
+@pytest.mark.parametrize("cause", ["vanished", "partial"])
+def test_5151_a_returned_reservation_reads_the_plan_again_before_starting_a_row(cause):
+    """予約を戻した周は、古い写しから行を始める手を選ばず、計画を読み直す（戻した待ちの回復を先に並べる。#5151 の r8-1）。"""
+    snap = _leave_snap([_item(reserved="next:sb:3")], wakeable=[["c", "r1"]], idle=[(9, 1)])
+    act, state = _step(RunState(), Done(Observe(), snap))
+    act, state = _step(state, Done(act, {"ok": True, "sent": False, cause: True, "detail": "予約を戻した"}))
+    assert isinstance(act, Observe) and state.failed == ()
+
+
 @pytest.mark.parametrize("reason", ["lock", "in-flight"])
 def test_5151_a_leave_waiting_for_the_lock_or_the_check_does_not_stop_the_other_acts(reason):
     """排他の待ち `lock` と確認の待ち `in-flight` の周は、行を始める手を止めない。"""

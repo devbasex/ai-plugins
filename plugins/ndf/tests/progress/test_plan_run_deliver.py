@@ -770,10 +770,15 @@ def _screen_answered_then_vanished(opened, leaving):
 
 
 def test_5151_a_screen_answer_whose_wrapper_vanished_before_resumed_is_returned_and_recovered_by_a_launch(opened, leaving):
-    item = _screen_answered_then_vanished(opened, leaving)
+    _screen_answered_then_vanished(opened, leaving)
+    # ラッパーの一覧を読めて動いていない写しから作る（判断が組み立てる `Leave` と同じ `vanished`）
+    (item,) = _vanished_targets(opened, leaving.pid)
+    assert item["reserved"] is None and item["vanished"] is True
     again = _leave_of(item)
     got = leaving.step(again)
     assert got["launched"] is True and len(leaving.seen["replace"]) == 1 and leaving.seen["admitted"] == 2
+    # 消えたラッパーの回復は、ハブが処理する時に利用者が手で戻した conductor を置き換えない（#5151 の r8-2）
+    assert leaving.seen["replace"][0].absent is True
     assert [e["act"] for e in _events(opened, leaving.pid, "standby_left")][-1] == again.key
     with store.transaction(opened) as conn:
         lane.record_resumed(conn, leaving.sid, "conductor", again.key, [leaving.first])
@@ -806,7 +811,7 @@ def test_5151_an_answer_delivered_before_the_reservation_is_not_a_receipt(opened
         view, rows = lane.read_view(conn, leaving.pid)
     assert lane.waits.standby_of(view, rows, "a").reserved.act == act.key
     got = leaving.step(act)
-    assert got["launched"] is True and len(leaving.seen["replace"]) == 1
+    assert got["launched"] is True and len(leaving.seen["replace"]) == 1 and leaving.seen["replace"][0].absent is False
 
 
 def test_5151_a_resumed_with_the_act_of_the_reservation_is_a_receipt_and_no_leave_is_made(opened, leaving):

@@ -133,6 +133,7 @@ from ndf.progress.plan.run_acts import (
     OUTCOME_PAUSED as OUTCOME_PAUSED,
     OUTCOME_STOPPED as OUTCOME_STOPPED,
     OUTCOMES_RESTARTABLE as OUTCOMES_RESTARTABLE,
+    PARTIAL as PARTIAL,
     RECOVER_PREFIX as RECOVER_PREFIX,
     RELEASE_READY as RELEASE_READY,
     RELIST_PENDING as RELIST_PENDING,
@@ -143,6 +144,7 @@ from ndf.progress.plan.run_acts import (
     Report as Report,
     Sleep as Sleep,
     Touches as Touches,
+    VANISHED as VANISHED,
     Withdraw as Withdraw,
 )
 
@@ -754,6 +756,7 @@ def _after_leave(state: RunState, act: Leave, value: dict[str, Any], policy: Pol
 
     (1) 前の試行が受領されずに終わった（`unreceived`）なら、その試行の番号が前に数えた番号と違うときだけ失敗を 1 回数える。
     (2) 待ち（`waiting`）か写しが古かった（`stale`）なら失敗に数えない。稼働上限の待ちだけ、この周の行を始める手と割り当てを止める。
+    予約を戻した（`vanished`・`partial`）なら、計画を読み直してから次の手を選ぶ。
     (3) 打っていない（`sent` が偽）なら、打つ前の失敗（`ok` が偽）だけ 1 回数えて終える。(4) 打ったなら、成功は `launched`・`started` に足し、失敗は 1 回数える。"""
     state = replace(state, tried=(*state.tried, act.key))
     number = value.get("unreceived")
@@ -762,6 +765,9 @@ def _after_leave(state: RunState, act: Leave, value: dict[str, Any], policy: Pol
         state = _fail(state, act, str(value.get("detail")), policy, False)
     if value.get("waiting") or value.get("stale"):
         return _after_observe(replace(state, standby_waited=state.standby_waited or _wait_for_cap(value)), policy)
+    if value.get(VANISHED) or value.get(PARTIAL):
+        # 予約を戻した。戻した待ちは今の写しに無いので、行を始める手や割り当てを選ぶ前に読み直し、回復の手を先に並べる（#5151 の r8-1）
+        return loop.Next.step(_observe(state, policy), state)
     if not value.get("sent"):
         # 打つ前の失敗（索引を書けない・上限の設定が壊れている など）も 1 回数える。(1) で既に尽きた手は数え直さない
         if value.get("ok") is False and act.key not in state.failed:

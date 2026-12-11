@@ -16,7 +16,7 @@ from ndf.progress.lane import launch, machine, waits
 from ndf.progress.lane.types import APPROVAL_WAIT, Wait
 from ndf.progress.plan import deliver as delivery
 from ndf.progress.plan import leave_probe, release_shared, run_decide, run_seat, run_state
-from ndf.progress.plan.run_decide import Leave
+from ndf.progress.plan.run_decide import PARTIAL, VANISHED, Leave
 
 _conn = release_shared.plan_conn
 REPORT_ACTOR = model.WORKFLOW_ACTOR
@@ -81,8 +81,6 @@ def _still_reserved(conn: Any, plan_id: str, act: Leave) -> tuple[lane.PlanView,
 
 # 予約の後に覆われていない待ちが開いたので予約を戻した事由（`standby_returned` の `cause`）
 OPENED = "new_wait"
-# 画面へ返送した後に予約の `act` を持つ `row_resumed` が無いままラッパーが消えたので予約を戻した事由（#5151 の r2-4・r2-5）
-VANISHED = "vanished"
 
 
 def _stale_reservation() -> dict[str, Any]:
@@ -181,7 +179,9 @@ def _launch_leave(spec: dict[str, Any], act: Leave, counted: tuple[tuple[str, ..
     chosen = launch.installed_entry(Path(spec["cwd"]))
 
     def go(held: tuple[str, ...] = (), standby: tuple[str, ...] = (), *, seated: bool = False) -> dict[str, Any]:
-        seat_args = launch.Seat(seat, seated, held, chosen, standby)
+        # 消えたラッパーの回復（`act.vanished`）は、ハブが処理する時に対象が動いていれば置き換えない。置き換えなかった起動は受領の証拠に
+        # せず、残した予約を次の読み直しで引き継いで受領と処理中を確かめ直す（`_check_inherited`。#5151 の r8-2）
+        seat_args = launch.Seat(seat, seated, held, chosen, standby, absent=act.vanished)
         return launch.replace(spec["repo"], spec["plan"], act.lane, Path(spec["cwd"]), first, seat_args)
 
     started = go(*counted, seated=True)
@@ -230,7 +230,7 @@ def _check_inherited(spec: dict[str, Any], act: Leave) -> tuple[str, int | None]
     if _in_flight(view, act, mark, wrapper):
         return IN_FLIGHT, None
     if got:
-        return "partial", None
+        return PARTIAL, None
     tried = view.standby_tries.get((act.lane, act.key))
     if tried is None or tried[0] < mark.seq:
         return "fresh", None
@@ -401,11 +401,11 @@ def _inherited_verdict(spec: dict[str, Any], act: Leave) -> tuple[dict[str, Any]
         return {"ok": True, "sent": False, VANISHED: True, "detail": detail}, left, extra, False
     if verdict == IN_FLIGHT:
         return {"ok": False, "sent": False, "waiting": {"reason": IN_FLIGHT}, "detail": "返送か起動した子の結果を待つ"}, left, extra, False
-    if verdict == "partial":
+    if verdict == PARTIAL:
         with _conn(spec) as conn:
-            _return_reservation(conn, plan_id, act, "partial")
+            _return_reservation(conn, plan_id, act, PARTIAL)
         return (
-            {"ok": True, "sent": False, "partial": True, "detail": "一部だけ受領したので、受領していない待ちを戻した"},
+            {"ok": True, "sent": False, PARTIAL: True, "detail": "一部だけ受領したので、受領していない待ちを戻した"},
             left,
             extra,
             False,
