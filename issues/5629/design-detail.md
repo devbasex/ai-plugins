@@ -9,7 +9,11 @@
 | 語 | この文書で前提にすること |
 | --- | --- |
 | #5231 の部品 | `adapters/git_merge.py` の `Scratch`・`scratch_repo`・`merge_check`・`AttrSourceUnsupported` と、`ci_base_check.py` の `sync_base`・`run_check` は、#5231 の詳細設計（[../5231/design-detail.md](../5231/design-detail.md)）の名前と形で実装済みとする。この文書は、その実装の後に足す変更だけを書く（決定 7） |
-| 自動で足した組 | 旧い版の既定の順序と旧い版の割り当てが足した `after` の参照の組。今の `LaneSpec.default_after`（`DefaultAfter` の並び）をそのまま使う（決定 8） |
+| 自動で足した組 | 旧い版の耐久ワークフローが、人の判断なしに `after` へ書き足した参照の集まり（2 本のレーンの対の意味ではない）。書き足したのは 2 つの処理である。触る場所の重なりから順序を付ける処理（既定の順序）と、空いたレーンへ作業を割り当てる処理（割り当て）である。今の `LaneSpec.default_after`（`DefaultAfter` の並び）をそのまま使う（決定 8） |
+| I13 | 今の計画の検査のうち、触る場所が重なる行どうしの書き込みと開始を断るもの。この設計で除く（決定 1） |
+| 世代 | まとめたリリースの 1 回の組み立てでまとめて CD へ渡す、リクエストとその PR の集まり。先送りした PR は次の世代（次のまとめたリリース）へ回る |
+| 出し直しと流し直し | 出し直しは、組み立ての前の確かめで本番の先頭と衝突したリクエストを、理由 `base_conflict` を付けてレーンへ戻すこと。流し直しは、戻したリクエストのために、レーンがマージのプランを `base-sync` から走らせ直すこと |
+| drift | 実装の待ちが解けた行へ渡す、待つ間に基のブランチで変わったファイルの一覧。行はこれで、先の変更が自分の設計の前提を変えたかを確かめる（決定 4） |
 | 判定の使い回しのキー | 固定した本番の SHA・その上に積んだ PR の SHA の並び・対象の PR の SHA の 3 つ組（設計書の「組み立ての前の確かめ」） |
 
 ## モジュールマップ
@@ -140,8 +144,8 @@ plugins/ndf/
 | `after_reason_errors` | `progress/lane/rules.py` | 新設 | `(after: Sequence[str], reasons: Mapping[str, str]) -> list[str]` | 新しく書く `after` のうち、理由が無いか空白だけの参照ごとに「after の <参照> に理由が無い（I3）」を返す |
 | `LaneSpec.after_reasons` | `progress/lane/types.py` | 新設（欄） | `Mapping[str, str]`、既定は空 | 参照 → 理由。理由を持たない旧い記録の参照は鍵を持たない |
 | `_changed_spec` | `progress/lane/fold.py` | 変更 | `(spec: LaneSpec, body: Mapping[str, Any], actor: str) -> LaneSpec` | `after` を書いた `lane_changed` で、`after`・`after_reasons`・自動で足した組を求め直す。`touches` を読まない |
-| `_default_after` | `progress/lane/fold.py` | 変更 | `(pairs: tuple[DefaultAfter, ...], body: Mapping[str, Any], before: tuple[str, ...], after: tuple[str, ...]) -> tuple[DefaultAfter, ...]` | 今の規則は 2 つある。`default_order` で組を足す。`rule` の無いオーガナイザーの書き直しで組を手放す。これに、付け替え（`MOVED` あり）の引き継ぎ（`_moved_after`）を足す。`LIFT_RULE` の枝は除く |
-| `_moved_after` | `progress/lane/fold.py` | 新設 | `(pairs: tuple[DefaultAfter, ...], before: tuple[str, ...], after: tuple[str, ...], moved_from: str) -> tuple[DefaultAfter, ...]` | 付け替えで書き直す前と後の `after` を比べ、組の参照から書き直された参照を組として返す。返すのは、(1) 移した元の行を指していた参照の書き直し先と、(2) 移した元のレーンを指す参照に足した、移した先の行である |
+| `_default_after` | `progress/lane/fold.py` | 変更 | `(pairs: tuple[DefaultAfter, ...], body: Mapping[str, Any], before: tuple[str, ...], after: tuple[str, ...]) -> tuple[DefaultAfter, ...]` | 今の規則は 2 つある。`rule: "default_order"` を持つ `lane_changed` を読むと、足した参照を自動で足した組に足す。オーガナイザーが `rule` を持たない `lane_changed` で `after` を書き直すと、自動で足した組を空にする（その時点の `after` をすべて人が書いたものとして扱う）。これに、付け替え（`MOVED` あり）の引き継ぎ（`_moved_after`）を足す。`LIFT_RULE` の枝は除く |
+| `_moved_after` | `progress/lane/fold.py` | 新設 | `(pairs: tuple[DefaultAfter, ...], before: tuple[str, ...], after: tuple[str, ...], moved_from: str) -> tuple[DefaultAfter, ...]` | 付け替え（`lane add --replace` で行を別のレーンへ移し、ほかのレーンの `after` を移した先の行へ書き直すこと）の記録で、書き直す前と後の `after` を比べる。自動で足した組の参照が書き直されたら、書き直した後の参照を自動で足した組として返す。返すのは次の 2 種類である。(1) 移した元の行を指していた参照の書き直し先。(2) ある `after` が移した元のレーン全体を指していたとき、付け替えでその同じ `after` へ足した、移した先の行への参照 |
 | `_assigned_after` | `progress/lane/fold.py` | 新設 | `(body: Mapping[str, Any], actor: str) -> tuple[DefaultAfter, ...]` | 書き手が `model.WORKFLOW_ACTOR` で `idle` を持つ `lane_added` なら、`after` の参照をすべて自動で足した組にして返す。ほかは空 |
 
 `_changed_spec` に書き手（`actor`）を渡すのは、割り当てと見分けるためである。付け替えで足したレーンの `lane_added` も、移した元のレーンの組をコピーする。この `lane_added` と割り当ての `lane_added` は、書き手で見分ける（詳細設計で決めた）。
@@ -470,7 +474,7 @@ Landlock の権限: Landlock は、規則で扱うと宣言した権限だけを
 
 満たす決定: 決定 5、受け入れ条件 8、不変条件 I5
 
-分け方の理由: 判定の順は `release_assemble.precheck` が持つ。判定の順とは、リクエストの順・リクエストの中の PR の順・出し直しと先送りの見分け・判定の使い回しである。Git はインターフェース `Prober` の 3 つの操作だけにする。インターフェースを差し替えれば、設計書のテスト設計の「I5」の行をすべて Git 無しで確かめられる。判定の記録は開始の記録（`release_assembly_started`）の欄 `precheck` に置き、次の世代の判定は前の開始の記録から使い回す。新しい事象の種類を足さないためである（詳細設計で決めた）。
+分け方の理由: 判定の順は `release_assemble.precheck` が持つ。判定の順とは、リクエストの順・リクエストの中の PR の順・出し直しと先送りの見分け・判定の使い回しである。Git に触れるのは、インターフェース `Prober` が開く確かめの口と、その口の操作（`fix_base`・`moved`・`try_merge`）だけにする。このうち Git を起動するのは、口を開くとき（`ls-remote` と取得）と `try_merge` だけである。インターフェースを差し替えれば、設計書のテスト設計の「I5」の行をすべて Git 無しで確かめられる。判定の記録は開始の記録（`release_assembly_started`）の欄 `precheck` に置き、次の世代の判定は前の開始の記録から使い回す。新しい事象の種類を足さないためである（詳細設計で決めた）。
 
 ### 関数の仕様
 
