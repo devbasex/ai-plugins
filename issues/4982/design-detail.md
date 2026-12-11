@@ -635,7 +635,7 @@ plugins/ndf/
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
 | `Launch.park` | 欄（`run_park.targets` の項目の辞書。`halt` が真の手だけが持つ） | `plan/run_acts.py` | None |
-| `Leave.parked`・`Leave.stopped`・`Leave.pid`・`Leave.handover` | 欄（有効な記録がある・ラッパーが動いていないと読めた・記録の pid・受け渡しの回答の番号） | `plan/run_acts.py` | 偽・偽・None・`()` |
+| `Leave.parked`・`Leave.stopped`・`Leave.pid`・`Leave.handover` | 欄（有効な記録がある・記録が有効なレーンか `dormant` のレーンで、ラッパーが動いていないと読めた・記録の pid・受け渡しの回答の番号） | `plan/run_acts.py` | 偽・偽・None・`()` |
 | `Recover(lane, row, sprint, origin, round, previous_end, instruction)` | 手の型。`instruction` は区切りを進めるもとになった再開の指示の識別（`instruction_token` の文字列） | `plan/run_acts.py` | `instruction` は None |
 | `Snapshot.parks`・`Snapshot.recovers`・`Snapshot.abandoned` | 欄 | `plan/run_snapshot.py` | 空のリスト |
 
