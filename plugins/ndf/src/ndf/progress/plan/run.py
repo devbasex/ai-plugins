@@ -351,7 +351,8 @@ def _leave_targets(
 
     レーンごとに `waits.standby_of` を 1 回呼ぶ。未完了の予約を持つレーンは待ちの一致を見ずに予約から復元し、予約が無く待ちのすべてが
     解けたレーンは待ちから作る。待ちが残り予約が無いレーンは `waiting` に載せ、ラッパーの一覧を読めてそのラッパーが動いていなければ
-    `lost` にも載せる。"""
+    `lost` にも載せる。画面へ返送した後に予約の `act` を持つ `row_resumed` が無いまま（`Standby.unresumed`）ラッパーが消えたレーンは、
+    その予約を引き継ぐ手にし、耐久ステップが予約を戻す（`standby_returned`、事由 `vanished`。#5151 の r2-4・r2-5）。"""
     items: list[dict[str, Any]] = []
     waiting: list[str] = []
     lost: list[tuple[str, str, str]] = []
@@ -359,6 +360,8 @@ def _leave_targets(
     for name in view.lanes:
         row = next((r for r in rows[name] if r.state == lane.RUNNING and r.sprint_id), None)
         got = waits.standby_of(view, rows, name)
+        if row is not None and got.reserved is None and got.unresumed is not None and _vanished(view, name, table, found):
+            got = dataclasses.replace(got, reserved=got.unresumed)
         if row is None or (not got.waits and got.reserved is None):
             continue
         if got.reserved is None and set(got.released) != set(got.waits):
@@ -399,11 +402,12 @@ def _standby_item(
     requests = [k for k in view.requests if k in approvals]
     marks = [view.standby_marks.get((name, w.reason, w.key)) for w in covers]
     seqs = [row.held_seq if w.reason == PHASE_WAIT else row.answered_seq for w in covers]
-    seqs += [m.seq for m in marks if m is not None and m.kind == "returned-partial"]
+    seqs += [m.seq for m in marks if m is not None and m.kind in ("returned-partial", "returned-vanished")]
     spent = [(w.key, m.act) for w, m in zip(covers, marks) if m is not None and m.kind == "returned-spent"]
     single = len(requests) == 1 and len(covers) == 1
     tool_use = view.requests[requests[0]].body.get("tool_use_id") if single else None
-    deliver = bool(tool_use) and view.requests[requests[0]].delivered != delivery.VIA_SCREEN
+    # 渡した記録のある回答は、開いた質問がもう無いので続きの起動で渡す（ラッパーが消えて戻した予約の回復も同じ。#5151 の r2-4）
+    deliver = bool(tool_use) and view.requests[requests[0]].delivered is None
     return dict(
         lane=name,
         row=row.key,

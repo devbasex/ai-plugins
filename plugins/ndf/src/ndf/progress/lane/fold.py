@@ -317,7 +317,7 @@ def _fold_standby(marks: dict[tuple[str, str, str], StandbyMark], ev: model.Even
     lane = str(body["lane"]) if "lane" in body else d.row_key
     covers = _wait_covers(body.get("covers"))
     kind = d.kind.removeprefix("standby_")
-    if kind != MARK_LEFT and body.get("cause") in ("partial", "spent"):
+    if kind != MARK_LEFT and body.get("cause") in ("partial", "spent", "vanished"):
         kind = f"{kind}-{body['cause']}"
     mark = StandbyMark(kind, _mark_text(body, "act"), _mark_text(body, "row"), ev.seq, ev.at, covers, _child_of(body.get("child")))
     for w in covers:
@@ -352,7 +352,7 @@ _PLAN_FOLDS: dict[str, Callable[[PlanView, model.Event], PlanView]] = {
     "release_dispatched": _fold_dispatched,
     "request_closed": lambda view, ev: _fold_closed(view, ev.draft),
     "request_answered": lambda view, ev: _with_request(view, ev.draft.row_key, answer=dict(ev.draft.payload)),
-    "answer_delivered": lambda view, ev: _with_request(view, ev.draft.row_key, delivered=ev.draft.payload["via"]),
+    "answer_delivered": lambda view, ev: _with_request(view, ev.draft.row_key, delivered=ev.draft.payload["via"], delivered_seq=ev.seq),
     "release_recorded": lambda view, ev: _with_request(view, ev.draft.row_key, release=dict(ev.draft.payload)),
 }
 """計画の事象の種類から、それを畳み込む関数への表。表に無い種類は計画を変えない。"""
