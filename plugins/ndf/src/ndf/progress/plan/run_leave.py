@@ -385,23 +385,26 @@ def _reserving(spec: dict[str, Any], act: Leave, wrapper: str) -> machine.Go:
 RESERVED = "reserved"
 
 
+def _give_back(spec: dict[str, Any], act: Leave, cause: str) -> None:
+    """計画の接続を開き、予約を `cause` の理由で戻す。"""
+    with _conn(spec) as conn:
+        _return_reservation(conn, spec["plan_id"], act, cause)
+
+
 def _inherited_verdict(spec: dict[str, Any], act: Leave) -> tuple[dict[str, Any] | None, int, dict[str, Any], bool]:
     """引き継いだ予約を確かめ、（ここで終える結果か None, 残りの試行, 結果に足す値, 続きの起動だけか）を返す。"""
-    plan_id = spec["plan_id"]
     verdict, number = _check_inherited(spec, act)
     left, extra = act.left, {}
     if verdict in ("done", "stale"):
         return {"ok": True, "sent": False, "stale": verdict == "stale", "detail": "予約はすべて受領済みか、もう無い"}, left, extra, False
     if verdict == VANISHED:
-        with _conn(spec) as conn:
-            _return_reservation(conn, plan_id, act, VANISHED)
+        _give_back(spec, act, VANISHED)
         detail = "画面へ渡した後に再開の記録が無いままラッパーが消えたので、予約を戻した（続きの起動で回復する）"
         return {"ok": True, "sent": False, VANISHED: True, "detail": detail}, left, extra, False
     if verdict == IN_FLIGHT:
         return {"ok": False, "sent": False, "waiting": {"reason": IN_FLIGHT}, "detail": "返送か起動した子の結果を待つ"}, left, extra, False
     if verdict == PARTIAL:
-        with _conn(spec) as conn:
-            _return_reservation(conn, plan_id, act, PARTIAL)
+        _give_back(spec, act, PARTIAL)
         return (
             {"ok": True, "sent": False, PARTIAL: True, "detail": "一部だけ受領したので、受領していない待ちを戻した"},
             left,
@@ -411,7 +414,6 @@ def _inherited_verdict(spec: dict[str, Any], act: Leave) -> tuple[dict[str, Any]
     if verdict == "retry" and number != act.counted:
         left, extra = left - 1, {"unreceived": number}
     if left <= 0:
-        with _conn(spec) as conn:
-            _return_reservation(conn, plan_id, act, "spent")
+        _give_back(spec, act, "spent")
         return {"ok": False, "sent": False, "detail": "試行を使い切ったので予約を戻した", **extra}, left, extra, False
     return None, left, extra, verdict == "continue"
