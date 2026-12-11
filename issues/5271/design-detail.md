@@ -281,7 +281,7 @@ domains/crossreview/
 - `reaxed`
   - 事後条件: `main_flow` が `False` なら `where` を `rare`、`route_holds` が `False` なら `where` を `never`（`main_flow` より優先する）、`no_defense` が `False` なら `defenses` を `defense_at` の異なる位置の数にする。位置は、パスを `criteria_decide.plain_path` で正規化し、行を整数にした組で比べる。`./a.py:10` と `a.py:10` のように同じ位置を別の書き方で挙げた回答は 1 つと数える。次の 3 つがそろえば、その種類を `protect` に、2 つを `attacker`・`route` にする。行の `protect` が空である。回答の `tracks` に `protect` の種類がある。`attacker` と `route` が両方空でない。ほかの値は行の保存した値のまま（`target` も行の値）。
 - `apply_checks`
-  - 事後条件: 有効な回答（`invalid` でない）の指摘について、`reaxed` の値で `decide` を引き直す。行 7（`rule` が `procedure`）に当たった指摘で `causes` が `False` なら、引き直さず minor にし、`check.rule` を `procedure_unfounded` にする（行 7 以外の指摘の `causes` は、`_verdict` が検証の前に捨てている）。引き直しが行 2（`protect_unrouted`）に当たったら、`protect` を空にした値で引き直した結果を使う。行 2 に当たるのは、前の実行から `inherit_protect` で保護の種類だけを引き継ぎ、保存済みの `attacker`・`route` が空の行である。引き直しは行の `closed` を変えない。`closed` を決めるのは、相手役の指摘を入れるときの `raised_of` だけである。引き直した結果が止めない重さなら `lowered` を真にし、行の `severity` をその重さにする（`decided_severity` は変えない）。`reaxed` が保護の種類を足したときだけ、行の `protect`・`attacker`・`route` を書き換える。回答の `tracks` は `check.tracks` に残す（起票の判定に使う）。3 つの欄がすべて `null` の回答は重さを変えない。
+  - 事後条件: 有効な回答（`invalid` でない）の指摘について、`reaxed` の値で `decide` を引き直す。行 7（`rule` が `procedure`）に当たった指摘で `causes` が `False` なら、引き直さず minor にし、`check.rule` を `procedure_unfounded` にする（行 7 以外の指摘の `causes` は、`_verdict` が検証の前に捨てている）。引き直しが行 2（`protect_unrouted`）に当たったら、`protect` を空にした値で引き直した結果を使う。行 2 に当たるのは、前の実行から `inherit_protect` で保護の種類だけを引き継ぎ、保存済みの `attacker`・`route` が空の行である。引き直しは行の `closed` を変えない。`closed` を決めるのは、相手役の指摘を入れるときの `raised_of` だけである。引き直した結果が止めない重さなら `lowered` を真にし、行の `severity` をその重さにする（`decided_severity` は変えない）。`reaxed` が保護の種類を足したときだけ、行の `protect`・`attacker`・`route` を書き換える。回答の `tracks` は `check.tracks` に残す（起票の判定に使う）。4 つの真偽の欄がすべて `null` の回答は重さを変えない。ただし、`reaxed` が保護の種類を足したときは表を引き直す（設計書の「判定役の回答」の期待値の表の最後の行）。
 
 詳細設計で決めたこと:
 
@@ -307,7 +307,7 @@ domains/crossreview/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `apply_checks` | 設計書の「判定役の回答」の期待値の表の 9 行が、その結果になる（受け入れ条件 7 の (a)〜(d)） | 3 つの欄がすべて `null` の回答で重さが変わらない。`inherit_protect` で保護の種類だけを引き継いだ `attacker`・`route` の空の行は、引き直しで閉じず、保護の種類を除いた重さになり起票の候補に入る | `attacker`・`route` の片方が空の判定役の保護の種類で、行 2 に当たらない |
+| `apply_checks` | 設計書の「判定役の回答」の期待値の表の 11 行が、その結果になる（設計書のテスト設計の 7 の (a)〜(e)） | 4 つの真偽の欄がすべて `null` で、保護の種類を足さない回答で重さが変わらない。`inherit_protect` で保護の種類だけを引き継いだ `attacker`・`route` の空の行は、引き直しで閉じず、保護の種類を除いた重さになり起票の候補に入る | `attacker`・`route` の片方が空の判定役の保護の種類で、行 2 に当たらない |
 | `_verdict` | `no_defense: false` と防御 1 件の回答が通る。保護の種類でない指摘への `route_holds: false` は捨てられ、ほかの欄は通る。`reason` の無い `route_holds: false` は不正。行 7 以外の指摘への、`reason` の無い `causes: false` を含む回答も、`no_defense`・`defense_at` が有効なら通り、`causes` は `None` になる | `defense_at` が空の配列・文字列・空の文字列を含む配列・`<パス>:<行>` の形でない要素を含む配列なら不正 | `main_flow` が文字列なら不正 |
 | `reaxed` | 異なる 2 つの位置で `defenses` が 2。保護の種類の指摘への `route_holds: false` で `where` が `never` | 同じ位置を 2 回、`./a.py:10` と `a.py:10` で挙げた回答は 1。`main_flow: false` と `route_holds: false` の両方で `never` | — |
 | `select` | NDF の指摘を除いた止める指摘をすべて返す | 手順書の行 7 の指摘が入る | — |
@@ -475,7 +475,7 @@ domains/crossreview/
 | `write_merged` | `reviewing.py` | 新設 | `write_merged(run, round_no: int, suffix: str, base: str, head: str) -> tuple[Path, changes.MergedDiff]` | `merged_diff` の本文をラウンドのファイルへ書き、パスと `MergedDiff` を返す。今の `write_diff` はこれを呼んでパスだけを返す形に変え、戻り値（`Path`）は変えない。全差分を用意する今の呼び手（`reviewing._full_diff`・`drive._prepare_round`）は `write_diff` のまま変えない |
 | `round_diffs` | `drive_ranges.py` | 変更 | 戻り値に `since_merged: Optional[changes.MergedDiff]` を足す。`-since.diff` は `write_merged` で書く | 前の head からの差分のファイルに書いた本文の `MergedDiff`（差分を前の head から作ったラウンドでは `merged` と同じもの、全差分を渡すラウンドでは `-since.diff` に書いたもの、前の head が無ければ `None`） |
 | `Prepared` | `reviewing.py` | 変更 | 欄 `since_merged: Optional[changes.MergedDiff] = None` を足す | `round_diffs` の `since_merged` を `_fix_lines` へ渡す |
-| `_prepare_round` | `drive.py` | 変更 | シグネチャは同じ | `round_diffs` の戻り値を 4 つで受け取り、`since_merged` を `Prepared` へ渡す。同じ関数を単位「上限」も変える（`first_changed` の使い方）ので、実装計画では「上限」をこの単位の後に置く |
+| `_prepare_round` | `drive.py` | 変更 | シグネチャは同じ | `round_diffs` の戻り値を 4 つで受け取り、`since_merged` を `Prepared` へ渡す。同じ関数を、上限の計算の変更（`first_changed` の使い方。「設定・表の読み込み・上限」の節）も変える。そのため、実装ではこの節の変更を先に入れ、上限の計算の変更を後に入れる |
 | `added_rows` | `changes.py` | 新設 | `added_rows(text: str) -> dict[str, frozenset[int]]` | 行の差分の本文の、足した行と書き換えた行の head の側の番号（`_added_rows(_parsed_hunks(text))` を公開する） |
 | `_round` | `drive.py` | 変更 | シグネチャは同じ | ジャーナルへ入れて判定役の確認を当てた後、記録に `BY_FIX` を書く |
 | `_judged` | `drive.py` | 変更 | シグネチャは同じ | 振動の判定の後、修正の前の判定の前に、`stalled` が値を返し `protect_left` が偽なら、記録の `verdict` と `STALLED_KEY` を書いて `fin.STALLED` を返す |
