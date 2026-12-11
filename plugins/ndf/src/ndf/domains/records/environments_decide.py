@@ -6,6 +6,7 @@ C1〜C4 はすべて当たる側に倒す（I1）。
 
 from __future__ import annotations
 
+import collections
 import functools
 import html.entities
 import json
@@ -223,10 +224,10 @@ def masker(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]:
     found = sorted({v for v in values if v}, key=lambda v: (-len(v), v))
     if not found:
         return list
-    return _Masker(_pattern(found)).mask
+    return _Masker(_value_pattern(found)).mask
 
 
-def _pattern(found: Sequence[str]) -> re.Pattern[str]:
+def _value_pattern(found: Sequence[str]) -> re.Pattern[str]:
     """`found` の値のどれかに、表示が同じになる書き方ごと当たる式。"""
     # 一致の始まりになれる文字（値の先頭の文字をそのまま表す文字と、書き換えの始まりの `\`・`&`・`%`）で先に絞り、
     # 後読みを打つ位置を減らす。先頭の文字は本体と同じ `_alike` で集め、`_closable` が替えた `<`・`!` も含める
@@ -245,10 +246,10 @@ def _value(v: str) -> str:
     i = 0
     while i < len(v):
         size, names = _expansion_at(v, i)
-        chars = _spelled(v[i]) + "".join(_gap(v, j, lead) + _spelled(v[j]) for j in range(i + 1, i + size))
+        chars = _spelled(v[i]) + "".join(_gap_at(v, j, lead) + _spelled(v[j]) for j in range(i + 1, i + size))
         if names:
             chars = "(?:" + "|".join([chars, *(re.escape(f"&{n}") for n in names)]) + ")"
-        parts.append(_gap(v, i, lead) + chars)
+        parts.append(_gap_at(v, i, lead) + chars)
         i += size
     return "".join(parts)
 
@@ -260,7 +261,7 @@ def _lead(v: str) -> int:
     return len(v) - len(v.lstrip(v[0]))
 
 
-def _gap(v: str, i: int, lead: int) -> str:
+def _gap_at(v: str, i: int, lead: int) -> str:
     """値の `i` 番目の文字の前に挟まってよい書式の並び（先頭の文字の前には無い）。
 
     先頭に続く同じ書式記号の直後の並びからは、その記号も外す。外さないと、記号の並びの中の開始位置ごとに、
@@ -416,19 +417,20 @@ class _Marks:
 
 # 名前の文字参照（`&lowbar;` など）を、表す 1 文字から引く表と、複数の文字（小文字にそろえる）から引く表。
 # HTML の名前の一覧（標準ライブラリ）から作る
-_NAMES: dict[str, list[str]] = {}
-_MULTI: dict[str, tuple[str, ...]] = {}
+_NAMES: collections.defaultdict[str, list[str]] = collections.defaultdict(list)
+_MULTI: collections.defaultdict[str, tuple[str, ...]] = collections.defaultdict(tuple)
 for _name, _char in html.entities.html5.items():
     if _name.endswith(";") and len(_char) == 1:
-        _NAMES.setdefault(_char, []).append(_name)
+        _NAMES[_char].append(_name)
     elif _name.endswith(";"):
-        _MULTI[_char.lower()] = (*_MULTI.get(_char.lower(), ()), _name)
+        _MULTI[_char.lower()] += (_name,)
 _MULTI_SIZES = sorted({len(k) for k in _MULTI}, reverse=True)
 
 
 def _alike(char: str) -> tuple[str, ...]:
     """`char` をそのまま表す 1 文字（大文字と小文字、`_closable` が書式の候補から外した `<`・`!` の代わりの文字）。"""
-    return tuple(dict.fromkeys(c for c in (char, char.lower(), char.upper(), _HIDDEN.get(char, "")) if len(c) == 1))
+    hidden = (_HIDDEN[char],) if char in _HIDDEN else ()
+    return tuple(dict.fromkeys(c for c in (char, char.lower(), char.upper(), *hidden) if len(c) == 1))
 
 
 @functools.cache
@@ -459,7 +461,7 @@ _TAG = rf"(?=</?(?:{_TAGS})\b)(?:{html_re.open_tag}|{html_re.close_tag})"
 _LINK_OPEN = r"!?\["
 _LINK_CLOSE = r"\]\([^()\s]*+\)"
 _MARK = re.compile(rf"\*+|~+|`+|_+|{_LINK_OPEN}|{_LINK_CLOSE}|{html_re.comment}|{_TAG}", re.IGNORECASE)
-# 書式の記号のうち、値の先頭に続くと `_gap` が直後の並びから外すもの
+# 書式の記号のうち、値の先頭に続くと `_gap_at` が直後の並びから外すもの
 _LEAD_MARKS = "*~`_[!"
 # `_closable` が書式の候補から外した文字の代わりの文字（制御文字で、報告の文にはまず現れない）
 _HIDDEN_LT, _HIDDEN_BANG = "\0", "\1"
