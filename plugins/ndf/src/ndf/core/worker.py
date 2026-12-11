@@ -6,6 +6,8 @@ worker（`claude -p` の full の起動）へ渡す規則文を組み、作業�
   保存先（`pr_body_draft`。#1742）、GitHub の closing keywords を書いてよい範囲（#2005・#3129）を持つ
 - 作業種別に手順の Skill があれば（`PAUSE_SKILLS`）、SKILL.md の本文を規則文へ載せて届ける。読めなければ worker を
   起動しない（#1958）
+- copy-dup の関数の指摘を改名で通さない指示は、worker の定義 `agents/worker.md` の印の間を起動のたびに読んで規則文へ足す
+  （`copy_dup_rule`。文の正本は定義の 1 か所。#5233）
 - 書き手の付いた本文（Issue・PR・コメント）は、write 以上の権限を持つ書き手と確かめた本文だけをそのまま渡し、
   ほかは信用されない入力として囲って渡す。信用の区分の無い本文は信用されない側に倒す（#3364 の 3364-1）
 - 結果ファイルを書かずに応答を終えた worker は、同じ会話を `RESUMES` 回まで再起動する（`delegate`。#1734）
@@ -101,6 +103,10 @@ PAUSE_SKILLS: dict[str, tuple[str, ...]] = {"fix": ("fix",), "sweep": ("fix",)}
 WRITING_SKILL = "document-style"
 SKILLS_DIR = "skills"
 SKILL_FILE = "SKILL.md"
+# copy-dup の関数の指摘の直し方の指示を持つ worker の定義（プラグインの根から）と、その文を囲む印の 2 行（#5233 の決定 7）
+AGENT_FILE = Path("agents") / "worker.md"
+COPY_DUP_BEGIN = "<!-- ndf-copy-dup-worker-begin -->"
+COPY_DUP_END = "<!-- ndf-copy-dup-worker-end -->"
 # 書き手の付いた本文の JSON が持つ文字列のキー（`Source` の並びの順）
 SOURCE_KEYS = ("label", "author", "association", "body")
 # プランの書き換えの記録の種類（進捗記録の event）
@@ -231,6 +237,21 @@ def skills_section(kind: str, skills_dir: Path) -> str:
     return "\n\n".join(parts)
 
 
+def copy_dup_rule(skills_dir: Path) -> str:
+    """worker の定義（`skills_dir` の親の `agents/worker.md`）の印の 2 行の間の文。文の正本は定義の 1 か所だけに置き、ここは
+    持たない（#5233 の決定 7）。読めないか印が 1 組でなければ `WorkerError`（precondition。指示の欠けた worker を起動しない）。"""
+    path = skills_dir.parent / AGENT_FILE
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:  # ファイル: リリースの欠けは worker を起動せずに止める
+        raise WorkerError("precondition", f"worker の定義 {path} を読めない: {exc.strerror or exc}") from None
+    begins = [n for n, line in enumerate(lines) if line.strip() == COPY_DUP_BEGIN]
+    ends = [n for n, line in enumerate(lines) if line.strip() == COPY_DUP_END]
+    if len(begins) != 1 or len(ends) != 1 or ends[0] < begins[0]:
+        raise WorkerError("precondition", f"worker の定義 {path} の印 {COPY_DUP_BEGIN}・{COPY_DUP_END} が 1 組でない")
+    return "\n".join(lines[begins[0] + 1 : ends[0]])
+
+
 def writing_section(kind: str) -> str:
     """文書の基準のセクション。文書を書かない作業種別は空。基準が壊れていれば `WorkerError`（precondition）。"""
     row = worker_kinds.work_kinds().get(kind, {})  # noqa: NDF502 利用者の入力: 定義に無い作業種別（sweep など）は文書を書かない
@@ -250,6 +271,7 @@ def system_prompt(kind: str, state_dir: Path, skills_dir: Path, sources: Sequenc
     rules = "\n".join(WORK_RULES).format(
         pr_body_draft=pr_body_draft(state_dir), state_dir=shlex.quote(str(state_dir)), ref_prefix=ref_prefix
     )
+    rules += "\n" + copy_dup_rule(skills_dir)
     procedure = "\n".join(KIND_RULES.get(kind, ()))  # noqa: NDF502 利用者の入力: 手順を足さない作業種別は空
     parts = [rules, procedure, skills_section(kind, skills_dir), writing_section(kind)]
     if sources:
