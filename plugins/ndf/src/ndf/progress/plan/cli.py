@@ -163,6 +163,10 @@ def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
             view, rows = lane.read_view(conn, pid)
         warnings = list(st.warnings)
     out = status_of(pid, view, rows, datetime.now(UTC), run.probes(where.repo, a.plan))
+    # 終わったレーン（完了・中止）は載せず数だけ残す。読み手が毎回読み飛ばす分を出さない
+    finished = [i for i in out["items"] if model.is_terminal(i["state"])]
+    out["items"] = [i for i in out["items"] if not model.is_terminal(i["state"])]
+    out["metrics"]["finished_lanes"] = len(finished)
     out["metrics"]["formats"] = lane.current_formats()
     if warnings:
         out.setdefault("warnings", []).extend(warnings)
