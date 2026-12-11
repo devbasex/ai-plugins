@@ -5197,14 +5197,16 @@
     {
       "term": "待機中のレーンの一時停止",
       "context": "ndf-parallel",
-      "meaning": "実装の待ちか承認ゲートの回答の待ちのスプリントのラッパーを止め、止まったと一覧で確かめた後に、マシン全体の同時実行数から外すこと。名前の「レーン」は、そのスプリントを実行中に持つレーンを指す",
-      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+      "meaning": "会話を使い回さない待機レーン（フェーズの待ちだけのレーンと、承認の待ちで会話のキャッシュが生きていると確かめられないレーン）のラッパーを耐久ワークフローが止め、止まったと一覧で確かめた後に、残りうる claude の数から外すこと",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md",
+      "pending_source": "issues/4982/design.md"
     },
     {
       "term": "一時停止中のレーンの再開",
       "context": "ndf-parallel",
-      "meaning": "一時停止中のスプリントを、スプリントを始める起動と同じく上限の判定を通して（同時実行数の空きを確かめて）再開すること。上限なら待つ。名前の「レーン」は、そのスプリントを持つレーンを指す",
-      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md"
+      "meaning": "一時停止した待機レーンを、待機を出る手として稼働中の数と残りうる claude の数の上限の判定を通し、新しい会話で起動し直すこと。上限なら待つ",
+      "source": "docs/specifications/ndf-parallel-machine-plan-limit.md",
+      "pending_source": "issues/4982/design.md"
     },
     {
       "term": "オーガナイザー",
