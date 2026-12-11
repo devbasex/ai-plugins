@@ -51,6 +51,12 @@ def write_report(conn: Any, plan_id: str, notice: Report) -> str | None:
     view, _ = lane.read_plan(conn, plan_id)
     if view.state not in run_decide.WATCHED_STATES:
         return None
+    if notice.kind == DISK_LOW:
+        # 書いた後、耐久ステップの結果を残す前に落ちると、回復が同じ知らせを打ち直す。`disk_low` は計画に 1 件なので、
+        # 開いているものがあればそのキーを返し、2 件目を書かない
+        opened = next((r.key for r in view.open_requests() if r.body.get("kind") == DISK_LOW), None)
+        if opened is not None:
+            return opened
     facts = {str(k): v for k, v in notice.facts}
     body = {**facts, "lane": notice.lane, "kind": notice.kind, NOTICE_FIELDS[notice.kind]: notice.key, "detail": notice.detail}
     return table.open_request(conn, plan_id, body, NOTICE_REASONS[notice.kind].format(notice.lane), REPORT_ACTOR)

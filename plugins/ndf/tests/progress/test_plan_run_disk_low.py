@@ -145,6 +145,16 @@ def test_disk_low_is_written_as_a_request_and_closed_by_the_step(opened):
         assert run.write_close_disk(conn, pid) is None
 
 
+def test_writing_disk_low_again_while_one_is_open_returns_the_open_key(opened):
+    """書いた後に結果を残す前に落ちて、回復が同じ知らせを打ち直しても、2 件目を書かない。"""
+    pid = _create(opened)
+    with store.transaction(opened) as conn:
+        key = run.write_report(conn, pid, _notice())
+        assert run.write_report(conn, pid, _notice()) == key
+        view, _ = lane.read_plan(conn, pid)
+        assert [r.key for r in view.open_requests() if r.body.get("kind") == DISK_LOW] == [key]
+
+
 def test_write_close_disk_leaves_other_open_requests(opened):
     pid = _create(opened)
     with store.transaction(opened) as conn:

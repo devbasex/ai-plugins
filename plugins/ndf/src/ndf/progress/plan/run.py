@@ -116,7 +116,7 @@ RUN_PREFIX = "lanes-"
 WORKFLOW_SUFFIX = "-lanes"
 # 並列の進行の番号。この耐久ワークフローの手の並びを変えるバージョンで上げる。耐久ワークフローの ID とアプリのバージョンに入り、
 # 番号が違うバージョンは前の実行を回復せず、計画とレーンのステートマシンから読み直して始める（#4304）。形の番号には含めない
-LANES_REVISION = 2
+LANES_REVISION = 3
 # 読み直しの待ちを早めに起動する話題（送り手はまだ無く、期限で起きる）
 TOPIC_WAKE = "wake"
 POLL_ENV = "NDF_PARALLEL_POLL"
