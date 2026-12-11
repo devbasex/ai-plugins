@@ -50,7 +50,7 @@ _UNITS_HEAD = (
 _PARALLEL_HEAD = (
     review_units_decide.ORDER_COLUMN,
     "この実行順の単位",
-    "並列に流れる単位（依存が無く、触るファイルが重ならない）",
+    "並列に進められる単位（互いに依存せず、同じファイルでも変更箇所が重ならない）",
     "直列に残す依存と理由",
 )
 _NONE = review_units_decide.NO_CRITERIA
@@ -732,7 +732,7 @@ def _closures(views: Sequence[ud.View]) -> dict[tuple[str, str], set[tuple[str, 
 
 
 def _parallel_rows(mine: Sequence[ud.View], views: Sequence[ud.View]) -> list[list[str]]:
-    """実行順ごとの 1 行。並列に流れる単位は、どちらからも依存で届かず、触る範囲（`queue_decide.shared_hits`）が重ならない単位である。
+    """実行順ごとの 1 行。並列に進められる単位は、どちらからも依存で届かず、同じファイルでも触る範囲（`queue_decide.shared_hits`）が重ならない単位である。
 
     計画を省いた課題の単位（`units_decide.single`。パスが空）は触るファイルが分からず直列に流すので、並列の相手にしない。
     """
