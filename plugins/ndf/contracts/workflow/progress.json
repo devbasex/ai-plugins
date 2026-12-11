@@ -74,7 +74,7 @@
     {"level": "plan", "kind": "lane_added", "actors": ["organizer", "workflow"], "scope": "row", "from": ["new"]},
     {"level": "plan", "kind": "lane_changed", "actors": ["organizer", "workflow"], "scope": "row"},
     {"level": "plan", "kind": "request_opened", "actors": ["organizer", "workflow", "keeper"], "scope": "row", "from": ["new"]},
-    {"level": "plan", "kind": "request_closed", "actors": ["organizer", "workflow"], "scope": "row"},
+    {"level": "plan", "kind": "request_closed", "actors": ["organizer", "workflow", "keeper"], "scope": "row"},
     {"level": "plan", "kind": "request_answered", "actors": ["organizer"], "scope": "row"},
     {"level": "plan", "kind": "answer_delivered", "actors": ["workflow"], "scope": "row"},
     {"level": "plan", "kind": "release_recorded", "actors": ["workflow"], "scope": "row"},

@@ -496,7 +496,9 @@ class _Keeper:
             if runs is None:
                 continue
             cause, reason, items = self._notice(seen, runs, read=False)
-            done = self.ports.replace_run_down(self.where, self.plan, key, self._body(cause, reason, items), f"耐久ワークフローの起動し直しをやめた: {reason}")
+            done = self.ports.replace_run_down(
+                self.where, self.plan, key, self._body(cause, reason, items), f"耐久ワークフローの起動し直しをやめた: {reason}"
+            )
             _runlog(self.record, f"実行記録を読み直せた（{reason}）" if done else "知らせが閉じていたので読み直しをやめる")
             return
         _runlog(self.record, f"実行記録を {self.pol.attempts} 回読み直しても読めなかった")
@@ -517,9 +519,15 @@ class _Keeper:
     def _hand_give_up(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
         runs = self._failed_runs(seen) if keep_decide.notice_cause(seen.kind) == keep_decide.WORKFLOW_FAILED else []
         cause, reason, items = self._notice(seen, runs, read=False)
-        why = "記録された失敗は起動し直しても返し直すだけなので" if seen.kind == keep_decide.WORKFLOW_FAILED else f"同じ失敗が {self.pol.attempts} 回続いたので"
+        why = (
+            "記録された失敗は起動し直しても返し直すだけなので"
+            if seen.kind == keep_decide.WORKFLOW_FAILED
+            else f"同じ失敗が {self.pol.attempts} 回続いたので"
+        )
         _runlog(self.record, f"{why}起動し直しをやめる（{reason}）")
-        key = self.ports.open_run_down(self.where, self.plan, self._body(cause, reason, items), f"耐久ワークフローの起動し直しをやめた: {reason}")
+        key = self.ports.open_run_down(
+            self.where, self.plan, self._body(cause, reason, items), f"耐久ワークフローの起動し直しをやめた: {reason}"
+        )
         if runs is None:
             self.unverified = (key, seen)
         self.ended = {"outcome": GAVE_UP, "reason": reason}
