@@ -237,6 +237,27 @@ def test_mask_private_hides_a_value_split_by_emphasis_or_tags_and_keeps_the_mark
     assert out == [f"**{ed.MASKED}** と <b>{ed.MASKED}</b> と *{ed.MASKED}*"]
 
 
+def test_mask_private_masks_attributes_of_the_tags_it_keeps() -> None:
+    out = ed.mask_private(['dev<a href="https://dev.example.test">.example</a>.test'], ["dev.example.test"])
+    assert out == [f'<a href="https://{ed.MASKED}">{ed.MASKED}</a>']
+
+
+def test_mask_private_hides_a_value_split_by_an_html_comment() -> None:
+    out = ed.mask_private(["dev<!-- x -->.example.test と dev<!-- a -- b -->.example.test"], ["dev.example.test"])
+    assert out == [f"{ed.MASKED}<!-- x --> と {ed.MASKED}<!-- a -- b -->"]
+
+
+def test_mask_private_keeps_emphasis_after_a_unicode_punctuation() -> None:
+    assert ed.mask_private(["dev。**example**.test"], ["dev。example.test"]) == [f"**{ed.MASKED}**"]
+
+
+@pytest.mark.parametrize("mark", ["*", "~", "`"])
+def test_mask_private_returns_quickly_after_a_long_run_of_marks(mark: str) -> None:
+    # 値の途中で長い記号の並びの後に合わない文字が来ても、並びの分け方を試し直さない（回数の確認で、時間は測らない）
+    text = ("dev" + mark * 5000 + "x ") * 3
+    assert ed.mask_private([text], ["dev.example.test"]) == [text]
+
+
 def test_mask_private_does_not_join_a_value_across_a_line_break_tag() -> None:
     text = "dev<br>.example.test と dev<p>.example.test"
     assert ed.mask_private([text], ["dev.example.test"]) == [text]

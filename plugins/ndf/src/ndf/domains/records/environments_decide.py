@@ -15,6 +15,9 @@ from collections.abc import Callable, Sequence
 from enum import Enum, StrEnum, auto
 from typing import Any, NamedTuple, Optional
 
+from markdown_it import MarkdownIt
+from markdown_it.rules_inline import StateInline
+
 from ndf import contracts
 from ndf.progress import model
 from ndf.progress.gate import checks
@@ -204,8 +207,9 @@ def masker(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]:
 
     文を Markdown や HTML として解析せず、元の文字列の上で値を探す。値の 1 文字ずつに、表示や URL で同じ文字に
     なる書き方（`\\` のエスケープ・数値と名前の文字参照・UTF-8 のパーセントエンコード）を許し、文字の間に
-    改行にならない書式（強調・取り消し線・コードの記号と、文字を飾る HTML のタグ）が挟まってもよいとする。
-    挟まった書式は伏せた後も残し、開く書式を「［定義の値］」の前、閉じる書式を後ろに置く。
+    改行にならない書式（強調・取り消し線・コードの記号と、文字を飾る HTML のタグ）と、表示されない HTML の
+    コメントが挟まってもよいとする。挟まった書式は伏せた後も残し、開く書式を「［定義の値］」の前、閉じる書式と
+    コメントを後ろに置く。残すタグの属性とコメントの中も同じ規則で伏せる。
     前後の区切りは、どれか 1 つの読み方（文字どおり・Markdown・URL）で区切りになれば区切りとみなす。
     リンク先・画像・表・HTML・コードの中を区別しないので、コードの中の `sample&#95;role` のように表示では値に
     ならない書き方も伏せる。英字の大小は区別しない。値がホスト名かアカウント名かは定義から分からず、どこに
@@ -219,8 +223,17 @@ def masker(values: Sequence[str]) -> Callable[[Sequence[str]], list[str]]:
     body = "|".join(_GAP.join(map(_spelled, v)) for v in found)
     pattern = re.compile(f"(?=[{re.escape(heads)}]){_LEFT}(?:{body}){_RIGHT}", re.IGNORECASE)
 
+    def kept_marks(m: re.Match[str]) -> str:
+        # 一致の中に挟まった書式を残して伏せる。残すタグの属性とコメントの中にも値があり得るので、同じ式で伏せる
+        opens: list[str] = []
+        closes: list[str] = []
+        state = StateInline(m.string, _INLINE, {}, [])
+        for mark in _MARK.finditer(m.string, m.start(), m.end()):
+            (opens if _opening_mark(state, mark) else closes).append(pattern.sub(kept_marks, mark.group()))
+        return "".join(opens) + MASKED + "".join(closes)
+
     def mask(texts: Sequence[str]) -> list[str]:
-        return [pattern.sub(_kept_marks, t) for t in texts]
+        return [pattern.sub(kept_marks, t) for t in texts]
 
     return mask
 
@@ -230,26 +243,17 @@ def mask_private(texts: Sequence[str], values: Sequence[str]) -> list[str]:
     return masker(values)(texts)
 
 
-def _kept_marks(m: re.Match[str]) -> str:
-    """一致の中に挟まった書式を残して伏せる。開く書式は「［定義の値］」の前へ、閉じる書式は後ろへ置く。"""
-    opens: list[str] = []
-    closes: list[str] = []
-    for mark in _MARK.finditer(m.string, m.start(), m.end()):
-        (closes if _closes(m.string, mark) else opens).append(mark.group())
-    return "".join(opens) + MASKED + "".join(closes)
+def _opening_mark(state: StateInline, mark: re.Match[str]) -> bool:
+    """挟まった書式が開く側か。タグは `</` で始まらない開きのタグ、コメントは閉じる側（後ろへ置く）。
 
-
-def _closes(text: str, mark: re.Match[str]) -> bool:
-    """書式が閉じる側か。タグは `</`、記号の並びは CommonMark の右側の条件（right-flanking）で決める。"""
-    if mark.group().startswith("<"):
-        return mark.group().startswith("</")
-    before = text[mark.start() - 1] if mark.start() else " "
-    after = text[mark.end()] if mark.end() < len(text) else " "
-    return not before.isspace() and not (_punct(before) and not after.isspace() and not _punct(after))
-
-
-def _punct(char: str) -> bool:
-    return char in string.punctuation
+    記号は markdown-it-py の `scanDelims`（CommonMark の左右の条件。Unicode の句読点と空白も見る）で、開けて閉じられない
+    ときだけ開く側とする。開けも閉じもできる・どちらもできない並びは後ろへ置く。
+    """
+    text = mark.group()
+    if text.startswith("<"):
+        return not text.startswith(("</", "<!--"))
+    found = state.scanDelims(mark.start(), True)
+    return found.can_open and not found.can_close
 
 
 # 名前の文字参照（`&lowbar;` など）を、表す 1 文字から引く表。HTML の名前の一覧（標準ライブラリ）から作る
@@ -278,11 +282,16 @@ def _spelled(char: str) -> str:
     return "(?:" + "|".join(forms) + ")"
 
 
-# 値の文字の間に挟まっても、表示では前後の文字がつながる書式。改行や段落になる `<br>`・`<p>` などのタグは含めない
+# 値の文字の間に挟まっても、表示では前後の文字がつながる書式と、表示されない HTML のコメント。改行や段落になる
+# `<br>`・`<p>` などのタグは含めない
 _TAGS = "a|abbr|b|cite|code|del|dfn|em|i|ins|kbd|mark|q|s|samp|small|span|strike|strong|sub|sup|tt|u|var"
-_MARK_TEXT = rf"[*~`]+|</?(?:{_TAGS})\b[^<>]*>"
-_MARK = re.compile(_MARK_TEXT, re.IGNORECASE)
-_GAP = rf"(?:{_MARK_TEXT})*"
+# 記号は 1 文字ずつ数え、コメントは中に `-->` を含まない形にして、同じ文字列を 2 通りに分けて読まない。
+# 値の文字に `*`・`~`・`` ` ``・`<` は使われないとみなし、挟まった書式は取り切る（possessive。後戻りして分け直さない）
+_MARK_TEXT = rf"[*~`]|<!--(?:[^-]|-(?!->))*-->|</?(?:{_TAGS})\b[^<>]*>"
+_MARK = re.compile(rf"\*+|~+|`+|<!--(?:[^-]|-(?!->))*-->|</?(?:{_TAGS})\b[^<>]*>", re.IGNORECASE)
+_GAP = rf"(?:{_MARK_TEXT})*+"
+# 挟まった記号の開閉を決めるためだけに使う。規則の既定（CommonMark）で足りる
+_INLINE = MarkdownIt()
 # 値の前後の区切り。どれか 1 つの読み方で区切りになれば区切りとみなす（多く伏せる側）。
 # 前: 文字どおりに英数字・`-`・`_` でない。または、英数字・`-`・`_` でない文字のパーセントエンコード（`%2F` など）の直後。
 # または、強調を開ける `_` の並び（前が英数字・`-` でない 3 つまでの `_`）の直後
