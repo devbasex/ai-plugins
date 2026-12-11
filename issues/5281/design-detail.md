@@ -48,10 +48,10 @@ plugins/ndf/
 | `contracts/worker/kinds.json` | 変更 | 振り返りと棚卸しの worker への指示を変える | 無し | 無し | 無し |
 | `src/ndf/progress/run.py` | 変更 | プランの工程にもステートマシンの ID と作業の保存先を渡す | `tickets_stage` | モジュール | `_run_step`（変更） |
 | `src/ndf/progress/tickets_stage.py` | 変更 | 工程に初めて入った時刻を読む | `run_view` | モジュール | `first_entered`（新設） |
-| `src/ndf/domains/records/retro_check.py` | 新設 | worker の結果と GitHub の状態を突き合わせる | `tickets_stage`・`store`・`close_decide`・`record_read`・`record_decide` | モジュール | `retro_check`・`add_retro_check`・`load_settings`・`closing_mode`・`read_result`・`classify`・`row_findings`・`evidence_finding`・`issue_referenced`・`verdict_findings`・`read_states`・`write_context`（すべて新設） |
+| `src/ndf/domains/records/retro_check.py` | 新設 | worker の結果と GitHub の状態を突き合わせる | `tickets_stage`・`store`・`close_decide`・`record_read`・`record_decide` | モジュール | `retro_check`・`add_retro_check`・`load_settings`・`closing_mode`・`read_result`・`classify`・`row_findings`・`retro_finding`・`evidence_finding`・`issue_referenced`・`verdict_findings`・`read_states`・`write_context`（すべて新設） |
 | `src/ndf/domains/records/cli.py` | 変更 | `retro-check` を登録する | `retro_check` | モジュール | `_parser`（変更。登録の 1 行） |
-| `src/ndf/domains/backlog/actions_decide.py` | 変更 | 反映の対象の `changes`・記録のキー・マイルストーンの扱いを決める | `model` | モジュール | `target_changes`・`unattended_gate`・`milestone_action`・`reschedule_key`・`history_result`・`empty_plan_error`（新設）、`journal_key`・`diff`・`after_write`・`Diff`（変更） |
-| `src/ndf/domains/backlog/actions.py` | 変更 | 書き込み・マイルストーンの付与の確かめ・記録・止めた Issue の書き出し | `actions_decide`・`issues_gh`・`issues_redmine` | `Journal`・モジュール | `apply_actions`・`reschedule`・`_one`（変更）、`recheck_recorded`・`confirm_milestones`・`write_conflicts`・`Journal.put_verified`（新設） |
+| `src/ndf/domains/backlog/actions_decide.py` | 変更 | 反映の対象の `changes`・記録のキー・マイルストーンの扱いを決める | `model` | モジュール | `target_changes`・`unattended_gate`・`unattended_move`・`milestone_action`・`reschedule_key`・`history_result`・`empty_plan_error`・`Wrote`（新設）、`journal_key`・`diff`・`after_write`・`Diff`（変更） |
+| `src/ndf/domains/backlog/actions.py` | 変更 | 書き込み・マイルストーンの付与の確かめ・記録・止めた Issue の書き出し | `actions_decide`・`issues_gh`・`issues_redmine` | `Journal`・モジュール | `apply_actions`・`reschedule`・`_one`（変更）、`recheck_recorded`・`confirm_milestones`・`write_conflicts`・`planned_keys`・`Journal.put_verified`・`Journal.put_check`（新設） |
 | `src/ndf/domains/backlog/issues_gh.py` | 変更 | Issue のまとめ読みとマイルストーンの履歴を読む | `adapters/github` | モジュール | `set_milestone`（変更）、`issues_by_numbers`・`milestone_events`（新設） |
 | `src/ndf/domains/backlog/issues_redmine.py` | 変更 | チケットのまとめ読みと対象バージョンの履歴を読む | `adapters/redmine` | モジュール | `issues_by_numbers`・`version_events`（新設） |
 | `src/ndf/domains/backlog/cli.py` | 変更 | `--unattended` を受け、結果を組む | `actions` | モジュール | `cmd_apply`（変更）、`_unattended_outcome`・`_keyless_outcome`（新設） |
@@ -107,7 +107,7 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 
 | 項目 | 変える前 | 変えた後 |
 | --- | --- | --- |
-| `summary` | 振り返りを残す | 作業の保存先の `retro-context.json` を読み、振り返りを記録の PR（Issue が 1 件ならその Issue でもよい）へ今回の実行の印つきで投稿し、各 Issue の本文に `振り返り: <retro_url>` の行を足し、閉じ方に従って Issue を閉じ、`retro-result.json` を書く。同じ印のコメントがあれば投稿せずにその URL を使う |
+| `summary` | 振り返りを残す | 作業の保存先の `retro-context.json` を読み、振り返りを `retro_pr` の PR（`retro_on_issue` が真で Issue が 1 件ならその Issue でもよい）へ今回の実行の印つきで投稿し、各 Issue の本文に `振り返り: <retro_url>` の行を足し、閉じ方に従って Issue を閉じ（`closing` が `none` なら閉じない）、`retro-result.json` を書く。同じ印のコメントが投稿先にあり、書き手が自分（`gh api user` のログイン）なら、投稿せずにその URL を使う |
 | `outputs` | `[]` | 変えない（`retro_url` は `check` のステップが `outputs` へコピーする） |
 | `optional_outputs` | `["retro_url"]` | 変えない |
 
@@ -117,9 +117,13 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 | --- | --- |
 | `machine_id` | ステートマシンの ID。振り返りのコメントに入れる印 `<!-- ndf-retro: <ID> -->` の値 |
 | `first_entered` | 工程「振り返り」に初めて入った時刻（ISO 8601）。閉じた時期の分類に使う |
-| `record_pr` | 記録の PR の番号 |
+| `record_pr` | 記録の PR の番号（閉じる判定の記録を読む PR） |
+| `retro_pr` | 振り返りを投稿する PR の番号。GitHub で管理するリポジトリでは `record_pr` と同じ。Redmine で管理するリポジトリでは文脈の `pr`（スプリントの PR）で、`release_pr` があっても使わない |
+| `retro_on_issue` | Issue が 1 件のとき、その Issue へ投稿してよいか。GitHub では真、Redmine では偽 |
 | `release_bundle` | まとめの PR の番号。無ければ null |
-| `closing` | `command`・`manual_record`・`bundle` のどれか（設計書の閉じ方の 3 つ） |
+| `closing` | `command`・`manual_record`・`bundle` のどれか（設計書の閉じ方の 3 つ）。Redmine で管理するリポジトリでは `none`（worker は閉じず、理由・条件・根拠を結果へ書く。スプリントを閉じるのは今と同じく工程の外） |
+
+Redmine で管理するリポジトリでは、投稿先とクローズを今の扱いに固定します。今の工程の終わりの確かめ（`tickets_stage.retro_gap`）は、`retro_url` が文脈の `pr` のコメントを指すかを確かめ、チケットへの注記（`records.retro_notes`）も同じ `pr` を使います。`release_pr` を優先すると、worker が本番の PR へ正しく投稿しても、この確かめで止まるためです。
 | `issues` | スプリントの Issue の番号の並び |
 
 ### 単体テストの観点
@@ -142,7 +146,7 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 | `_run_step` | `src/ndf/progress/run.py` | 変更 | 変えない | `env_extra` に、スクリプトの工程と同じく `NDF_MACHINE_ID` を、プランの工程にも足し、プランの工程には `NDF_STEP_WORK_DIR`（`step_dir` の値）も足す |
 | `add_retro_check` | `src/ndf/domains/records/retro_check.py` | 新設 | `(sub: Any) -> None` | `retro-check` のパーサー（`--result`・`--machine`・`--context`）を登録する |
 | `retro_check` | 同上 | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | `--context` なら `write_context` を、ほかは確かめを行い、結果 JSON を返す |
-| `load_settings` | 同上 | 新設 | `(root: Path, machine: Optional[str]) -> Settings` | ステートマシンと `.ndf/project.json` から判定に使う値を読む |
+| `load_settings` | 同上 | 新設 | `(root: Path, machine: Optional[str]) -> Settings` | ステートマシンと `.ndf/project.json` から判定に使う値を読む。管理先が Redmine なら、`retro_pr` を文脈の `pr`、`retro_on_issue` を偽、`closing` を `none` にし、`closing_mode` を呼ばない |
 | `closing_mode` | 同上 | 新設 | `(context: Mapping[str, Any], target: Optional[str], store_kind: Optional[str]) -> str` | 閉じ方を上から順に決める（設計書の 1〜3） |
 | `write_context` | 同上 | 新設 | `(settings: Settings, work_dir: Path) -> Path` | `retro-context.json` を書く |
 | `read_result` | 同上 | 新設 | `(path: Path) -> Retro` | `retro-result.json` を読み、形を確かめる |
@@ -150,8 +154,11 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 | `classify` | 同上 | 新設 | `(closed_at: datetime, entered: datetime) -> str` | 閉じた時刻が入った時刻より後なら `closed`、同じか前なら `already_closed` |
 | `row_findings` | 同上 | 新設 | `(retro: Retro, states: Mapping[int, IssueState], settings: Settings) -> list[Finding]` | 結果の行と GitHub の状態の食い違いを、設計書の確かめの表の順に挙げる（`evidence` の中身と閉じる判定を除く） |
 | `issue_referenced` | 同上 | 新設 | `(body: str, number: int) -> bool` | 本文に `#<番号>` の完全な参照がある（直前が英数字でなく、直後が数字でない） |
-| `evidence_finding` | 同上 | 新設 | `(comment: Comment, issue: int, settings: Settings) -> Optional[str]` | 根拠のコメントが、この実行のこの Issue のものかを確かめ、通らなければ理由を返す |
-| `verdict_findings` | 同上 | 新設 | `(hub: GitHub, retro: Retro, settings: Settings, conditions: Mapping[str, Condition]) -> list[Finding]` | コマンドで閉じる実行で、`closed`・`not_closed` の Issue を `read_with_map` と `close_verdict` にかけ直す |
+| `retro_finding` | 同上 | 新設 | `(comment: Comment, settings: Settings, viewer: Viewer) -> Optional[str]` | 振り返りのコメントが決まった場所にあり、今回の実行の印を持ち、書き手がこの実行の書き込み主体（`hub.viewer()` のアカウント）であるかを確かめ、通らなければ理由を返す |
+| `evidence_finding` | 同上 | 新設 | `(comment: Comment, issue: int, settings: Settings, trusted: bool) -> Optional[str]` | 根拠のコメントが、信用する書き手のもので、この実行のこの Issue のものかを確かめ、通らなければ理由を返す。`trusted` は呼び手が `hub.trusts_strict` で求める |
+| `verdict_findings` | 同上 | 新設 | `(retro: Retro, views: Mapping[int, Mapping[str, Any]], retro_at: str, settings: Settings, conditions: Mapping[str, Condition]) -> list[Finding]` | コマンドで閉じる実行で、`closed`・`not_closed` の Issue を `close_verdict` にかけ直す。`views` は `retro_check` が `read_with_map` を 1 回呼んで得た Issue ごとの記録、`retro_at` は読み済みの振り返りのコメントの投稿時刻 |
+
+`verdict_findings` は、`close_verdict` の `retro_after` を、`retro_at` が Issue の記録の最後のリリース記録の時刻（`views[n][record_read.RELEASED_AT]`）より後かで決めます。記録の時刻が無ければ偽です。今の `close_release._retro_after` と同じ比べ方で、振り返りへのリンクがあることだけでは真にしません。リリース記録より前の振り返りを根拠に閉じた Issue を通さないためです。振り返りのコメントは `retro_finding` のために読み済みなので、投稿時刻のために GitHub を読み直しません。
 
 `Settings`・`Retro`・`IssueState`・`Comment`・`Finding` は同じファイルの `NamedTuple` です（「内部のデータと定数」）。
 
@@ -173,7 +180,9 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 | `load_settings` | 工程に入った時刻が無い | 工程「振り返り」を始めていない | `first_entered` が None | 止める | `stopped`（`invalid`） | 無し |
 | `read_result` | 結果のファイルが無い・形が違う・`retro_url` が無い | worker が書かなかった | エントリポイント | 止める | `stopped`（`incomplete`）。「振り返りが投稿されていない」 | 無し。worker から打ち直す |
 | `row_findings` | 確かめが通らない | 設計書の確かめの表の各行 | 判定 | 止める | `stopped`（`incomplete`）。番号・理由・閉じた時刻を `items` に載せる | 無し。Issue は開き直さない |
-| `evidence_finding` | 根拠が通らない | 削除・別のリポジトリ・別の実行・別の Issue | 判定 | 止める | `stopped`（`incomplete`）。番号と通らなかった項目 | 無し |
+| `retro_finding` | 振り返りが通らない | 印が無い・決まった場所でない・書き手がこの実行の書き込み主体でない | 判定 | 止める | `stopped`（`incomplete`）。「振り返りが投稿されていない」と通らなかった項目 | 無し。worker から打ち直す |
+| `evidence_finding` | 根拠が通らない | 削除・別のリポジトリ・別の実行・別の Issue・信用しない書き手 | 判定 | 止める | `stopped`（`incomplete`）。番号と通らなかった項目 | 無し |
+| `evidence_finding` の前 | 書き手の権限が分からない | `record_read.PermissionUnknown`（`hub.trusts_strict`） | 書き手の照会 | 止める | `stopped`（`infra_wait`） | 無し。打ち直すと読み直す |
 | `read_states`・コメントの読み取り | 読めない | 通信の失敗・API の上限 | `GitHubError` | 止める（根拠の誤りと分ける） | `stopped`（`infra_wait`）。`retry_after` があれば載せる | 無し。打ち直すと読み直す |
 | `verdict_findings` | 記録の作成者の権限が分からない | `record_read.PermissionUnknown` | `read_with_map` | 止める | `stopped`（`infra_wait`） | 無し |
 | `retro_check` | 管理先が Redmine | 設定 | エントリポイント | GitHub を読まずに `ok` | `ok`。`outputs.retro_url` に結果のファイルの値をコピーする | 無し。工程の終わりの `retro_gap` が確かめる |
@@ -187,19 +196,25 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 | `closing_mode` | `release_bundle` があり `release_pr` が無い | `bundle` |
 | `closing_mode` | 上に当たらず、`approval.target` が `production_pr` で `release.version_store.kind` が `none` でない | `manual_record` |
 | `closing_mode` | どちらでもない | `command` |
+| `evidence_finding` | `trusted` が偽 | 「根拠の記録の書き手を信用できない」（下の行より先に当てる） |
 | `evidence_finding` | コメントが `VERIFICATION_MARK` を持つ | 記録の `version`（単位が 2 つ以上なら `unit` も）が `product_version` と同じで、`issues` に番号が整数で含まれれば通す |
 | `evidence_finding` | コメントが `## リリース記録` の見出しを持つ | 「対象のバージョン: <値>」が `product_version` と同じで、`issue_referenced` が真なら通す |
 | `evidence_finding` | コメントがその Issue に付き、文脈に `product_version` が無い | 投稿の時刻が、工程「デプロイ」（工程「デプロイ」を飛ばした実行では「リリース後テスト」）に初めて入った時刻より後なら通す |
 | `evidence_finding` | 上のどれにも当たらない | 「根拠の記録がこの実行のものでない」 |
 
+| `retro_finding` | 書き手のアカウントが `hub.viewer()` と同じで、印と場所が合う | 通す |
+| `retro_finding` | 書き手が違う（同じ印を持つ他人のコメント） | 「振り返りが投稿されていない」 |
+
+根拠の記録の書き手は、今の記録の読み手（`read_with_map`）と同じ信頼判定（`hub.trusts_strict`。write 以上の権限か OWNER）で確かめます。3 種類の根拠のどれも、書き手を信用できなければ通しません。振り返りのコメントは、権限ではなく、この実行の書き込み主体と同じアカウントかで確かめます。worker と `retro-check` は同じプランのプロセスの認証で GitHub を使うので、worker が書いたコメントの書き手は `hub.viewer()` と同じになるためです。
+
 - 繰り返しの終わる条件: 根拠の URL は重複を除いた集合を 1 回ずつ読む。振り返りのコメントと同じ URL は読み直さない
-- 計算量の注意: GitHub の呼び出しは、Issue の数によらず状態の読み取り 1 回と振り返りのコメント 1 回に、違う根拠の URL の数を足した回数になる
+- 計算量の注意: GitHub の呼び出しは、Issue の数によらない次の和になる。状態の読み取り 1 回、振り返りのコメント 1 回、書き込み主体の読み取り（`hub.viewer()`）1 回、違う根拠の URL の数、根拠の書き手の権限の照会（違う書き手ごとに 1 回。同じ `GitHub` のインスタンスを `read_with_map` と共有するので、記録の書き手と同じなら照会し直さない）。コマンドで閉じる実行で `closed` か `not_closed` があれば、`read_with_map` の 1 回の呼び出しの分（設計書「GitHub を読む回数」の内訳）を足す
 
 ### 内部のデータと定数
 
 | 名前 | 種類 | 保存先 | 既定値 |
 | --- | --- | --- | --- |
-| `Settings` | 型（`machine_id`・`repo`・`issues`・`record_pr`・`bundle_pr`・`entered`・`deploy_entered`・`product_version`・`unit`・`closing`） | `retro_check.py` | 無し |
+| `Settings` | 型（`machine_id`・`repo`・`issues`・`record_pr`・`retro_pr`・`retro_on_issue`・`bundle_pr`・`entered`・`deploy_entered`・`product_version`・`unit`・`closing`） | `retro_check.py` | 無し |
 | `Retro` | 型（`retro_url`・`closing` の行の並び） | 同上 | 無し |
 | `RESULTS` | 定数 | 同上 | `("closed", "already_closed", "not_closed", "failed")` |
 | `RETRO_MARK` | 定数 | 同上 | `"<!-- ndf-retro: {} -->"` |
@@ -232,11 +247,14 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 | --- | --- | --- | --- |
 | `first_entered` | 開始の事象が 2 つある行で、最初の事象の時刻を返す | `entered_at` が無い事象は事象の時刻 | 開始の事象が無ければ None |
 | `closing_mode` | 3 つの閉じ方を返す | `release_bundle` と `release_pr` の両方がある実行は `bundle` にしない | 設定が読めないと止まる |
+| `load_settings`・`write_context` | GitHub では `retro_pr` が `record_pr`（`release_pr` があればそれ）と同じ | Redmine で `pr` と `release_pr` が違う実行では、`retro_pr` が `pr`、`retro_on_issue` が偽、`closing` が `none` になり、その `pr` へ投稿した `retro_url` を今の `retro_gap` が通す | 無し |
 | `classify` | 後なら `closed` | 同じ時刻は `already_closed` | 無し |
 | `row_findings` | 全行がそろい状態と一致すれば空 | Issue が 1 件で、振り返りがその Issue のコメントでも通る | 行の欠け・辿る行の欠け・`not_closed` の欄の欠け・CLOSED の `not_closed`・OPEN の `closed`・分類の違い・`failed` の行で、番号を持って止まる |
 | `issue_referenced` | `#12` を含めば真 | `#123` だけなら `#12` に偽、`a#12` は偽 | 無し |
-| `evidence_finding` | 3 種類の根拠が通る | 単位が 2 つ以上のとき `unit` の違いで止まる | 別のバージョン・別の Issue・別のリポジトリ・コメントでない URL で止まる |
-| `verdict_findings` | 閉じてよい Issue の `closed` が通る | 対応の記録の有無で読み取りの回数が変わる | 閉じてよい Issue の `not_closed`、閉じてよくない Issue の `closed` で止まる |
+| `retro_finding` | この実行の書き込み主体が書いた印付きのコメントが通る | 同じ印のコメントが 2 つあり、片方だけが書き込み主体のもの | 他人が書いた同じ印のコメントを `retro_url` にすると止まる |
+| `evidence_finding` | 信用する書き手の 3 種類の根拠が通る | 単位が 2 つ以上のとき `unit` の違いで止まる | 別のバージョン・別の Issue・別のリポジトリ・コメントでない URL・write の権限を持たない書き手の記録で止まる |
+| `verdict_findings` | 閉じてよい Issue の `closed` が通る | 振り返りがリリース記録より前の時刻なら、リンクがあっても `retro_after` を偽にする | 閉じてよい Issue の `not_closed`、閉じてよくない Issue の `closed` で止まる |
+| `retro_check`（読み取りの回数） | `read_with_map` を 1 回だけ呼ぶ | 対応の記録の有無で読み取りの回数が変わる。根拠の書き手が記録の書き手と同じなら権限を照会し直さない | 無し |
 | `retro_check` | 通れば `outputs.retro_url` を返す | 管理先が Redmine なら GitHub を読まずに `ok` | 結果のファイルが無い・通信の失敗（`infra_wait`）・ID が無い（`invalid`） |
 
 ## 棚卸しのプラン
@@ -303,18 +321,21 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 | `Diff` | `src/ndf/domains/backlog/actions_decide.py` | 変更 | フィールド `milestone: Optional[str] = None` を足す | 書く差分にマイルストーンの付与を持たせる |
 | `target_changes` | 同上 | 新設 | `(act: dict[str, Any], unattended: bool) -> tuple[dict[str, Any], list[str]]` | 反映の対象の `changes` と、無人の実行で外した項目の名前（`title`・`body`）を返す |
 | `unattended_gate` | 同上 | 新設 | `(act: dict[str, Any]) -> Optional[tuple[str, str]]` | 無人の実行で、Issue を読む前に決まる区分（「やらない」は `approved` によらず `needs_approval`、「要判断」は `returned`） |
+| `unattended_move` | 同上 | 新設 | `(entry: Mapping[str, Any]) -> bool` | `reschedule` の 1 件を無人の実行で移してよいか。扱いが「自動」の前倒しだけが真 |
 | `journal_key` | 同上 | 変更 | `(repo: str, act: dict[str, Any], changes: Mapping[str, Any]) -> str` | 反映の対象の `changes` と計画の `updated_at`・`digest` からキーを作る |
 | `reschedule_key` | 同上 | 新設 | `(repo: str, entry: Mapping[str, Any], origin: Optional[str]) -> str` | `reschedule` の移す先と移す元からキーを作る |
 | `milestone_action` | 同上 | 新設 | `(now: Optional[str], planned: str) -> str` | 付与（`assign`）・`unchanged`・失敗（`moved`）のどれかを返す |
 | `diff` | 同上 | 変更 | 変えない | `changes.milestone` があれば `milestone_action` の結果に従い `Diff.milestone` を埋める |
 | `after_write` | 同上 | 変更 | 変えない | 書いた後の課題にマイルストーンを含める |
-| `history_result` | 同上 | 新設 | `(events: Sequence[MilestoneEvent], read_at: str, written: str) -> str` | 直前の読み取りから付与までに、ほかの者の変更があったか（`applied` か `moved_by_other`） |
+| `history_result` | 同上 | 新設 | `(events: Sequence[MilestoneEvent], read_at: str, wrote: Wrote) -> str` | 履歴の中から NDF 自身の付与を 1 つに特定し、その前後にほかの者の変更があったかを返す（`applied`・`moved_by_other`・`unknown`） |
 | `empty_plan_error` | 同上 | 新設 | `(plan: Mapping[str, Any]) -> Optional[str]` | 計画の項目が 0 件で `no_change_reason` が無いときの理由 |
 | `_one` | `src/ndf/domains/backlog/actions.py` | 変更 | `(gh, act, journal, issues, notes, unattended: bool) -> tuple[str, str]` | 反映の対象の `changes` で照合して書き、マイルストーンを付与した Issue を確かめ待ちに入れる |
 | `apply_actions` | 同上 | 変更 | `(gh, journal, plan, issues=issues_gh, repo=None, unattended: bool = False) -> dict[str, Any]` | `--unattended` の範囲で反映し、確かめ待ちの付与を `confirm_milestones` へ渡す |
-| `reschedule` | 同上 | 変更 | `(gh, plan, holds, origin, issues=issues_gh, journal: Optional[Journal] = None, repo: Optional[str] = None) -> Rescheduled` | 移動を書いたら記録に残す。無人の実行では扱いが「自動」の前倒しだけを移す |
+| `reschedule` | 同上 | 変更 | `(gh, plan, holds, origin, issues=issues_gh, journal: Optional[Journal] = None, repo: Optional[str] = None, unattended: bool = False) -> Rescheduled` | 移動を書いたら記録に残す。`unattended` が真なら、関数の中で `unattended_move` が偽の移動を書かずに人の判断待ちへ回す |
 | `confirm_milestones` | 同上 | 新設 | `(gh, journal: Journal, assigned: Sequence[Assigned], issues: ModuleType) -> Confirmed` | 付与した Issue の履歴をまとめて読み、`applied`・人の判断待ち・`partial` に分ける |
-| `recheck_recorded` | 同上 | 新設 | `(gh, journal: Journal, plan: Mapping[str, Any], issues: ModuleType, repo: str) -> list[Conflict]` | 記録に反映済みの Issue をまとめて読み直し、計画と違う Issue を返す |
+| `recheck_recorded` | 同上 | 新設 | `(gh, journal: Journal, plan: Mapping[str, Any], issues: ModuleType, repo: str) -> list[Conflict]` | 記録に反映済みの Issue をまとめて読み直し、計画と違う Issue を返す。違った操作キーの行には `Journal.put_check` で `changed_since_apply` を書く |
+| `Journal.put_check` | 同上 | 新設 | `(self, key: str, state: str, fields: Sequence[str], at: str) -> None` | 操作キーの行に、最新の照合の結果（`applied` か `changed_since_apply`）と項目と時刻を残す。行の反映の要約値は消さない |
+| `planned_keys` | 同上 | 新設 | `(plan: Mapping[str, Any], repo: str, unattended: bool) -> list[tuple[int, str]]` | 今の計画のうち、反映する変更の Issue と操作キーの組。`actions` は `target_changes` と `journal_key`、`reschedule` は `unattended_move` と `reschedule_key` で作る。書き込み・`recheck_recorded`・`_keyless_outcome` が同じ関数を使う |
 | `write_conflicts` | 同上 | 新設 | `(plan_path: Path, conflicts: Sequence[Conflict]) -> None` | 計画と同じディレクトリの `apply-conflicts.json` を上書きし、0 件なら消す |
 | `Journal.put_verified` | 同上 | 新設 | `(self, numbers: Sequence[int], at: str) -> None` | 確かめた範囲と時刻を記録の `verified` に残す |
 | `set_milestone` | `src/ndf/domains/backlog/issues_gh.py` | 変更 | `(gh, n, number) -> dict[str, Any]` | 更新の API の応答（更新後の Issue）を返す |
@@ -324,12 +345,14 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 | `version_events` | 同上 | 新設 | `(ctx: TicketsContext, n: int) -> list[MilestoneEvent]` | チケットの変更の履歴から対象バージョンの変更を読む |
 | `cmd_apply` | `src/ndf/domains/backlog/cli.py` | 変更 | 変えない | `--unattended` なら `_unattended_outcome`、Redmine でキーが無ければ `_keyless_outcome` へ進める |
 | `_unattended_outcome` | 同上 | 新設 | `(repo: str, run_id: str, got: dict[str, Any], plan_path: Path) -> dict[str, Any]` | 無人の実行の結果（設計書の結果の表）を組む |
-| `_keyless_outcome` | 同上 | 新設 | `(repo: str, journal: Journal, plan: Mapping[str, Any], plan_path: Path) -> dict[str, Any]` | Redmine のキーが無い実行の結果を、記録だけから組む |
+| `_keyless_outcome` | 同上 | 新設 | `(repo: str, journal: Journal, plan: Mapping[str, Any], plan_path: Path) -> dict[str, Any]` | Redmine のキーが無い実行の結果を、記録だけから組む。`planned_keys` の操作キーごとに、その行の最新の照合の結果を使う |
 
 シグネチャを詳細設計で決めた関数の理由:
 
 - `journal_key` は `changes` を引数で受けます。中で `target_changes` を呼ぶと、記録のキーが `unattended` の値に依存し、人のいる会話の反映と無人の反映で同じ Issue のキーが分かれるためです。呼び手は、書き込みに使ったのと同じ `changes` を渡します
 - `reschedule` の `journal` と `repo` は省略できるようにします。`ndf issues apply` 以外の呼び手（順位の算出のテスト）がそのまま呼べるようにするためです
+- 無人の実行で移してよい移動の判定は `unattended_move` 1 つに置き、`reschedule` は `unattended` を受けて関数の中で絞り込みます。呼び手が絞り込む形にすると、`unattended` を渡し忘れた呼び手から承認待ちの移動が書かれるためです。`cmd_apply` は、`apply_actions` と `reschedule` の両方に同じ `unattended` を渡します。Redmine のキーが無いときの照合も、`planned_keys` を通して同じ `unattended_move` を使います
+- `history_result` は、書いた応答から得た値（`Wrote`）を受けます。NDF 自身の付与を履歴の中で特定するためです
 - `set_milestone` は応答を返すように変えます。書いた後の確かめを読み直しなしで行うためです（設計書「書いた後の確かめと API の呼び出し」）
 
 - `_one`
@@ -337,7 +360,7 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
   - 事後条件: `applied` のときは、記録の状態が `applied` で、書いた差分の要約値も記録にある。付与だけを書いて確かめていないときは `partial`
   - 副作用: GitHub か Redmine への書き込み、`journal.json` の更新
 - `confirm_milestones`
-  - 副作用: 履歴の読み取り（GitHub は 100 件ごとに 1 回、Redmine はチケットごとに 1 回）、`journal.json` の更新
+  - 副作用: 履歴の読み取り（GitHub は 100 件ごとに 1 回、Redmine はチケットごとに 1 回）、書き手のアカウントの読み取り（GitHub は `hub.viewer()`、Redmine は `/users/current.json`。どちらも 1 回の実行で 1 回）、`journal.json` の更新
 - `write_conflicts`
   - 事後条件: `apply-conflicts.json` は今回止めた Issue だけを持つか、無い
   - 副作用: ファイルの上書きか削除
@@ -352,7 +375,9 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 | `_one` | 書き込みの失敗 | API の誤り・上限 | `ERRORS` | その Issue を `failed` にし、残りを続ける | 最後に `stopped`（`incomplete`）。番号と理由 | 書けた分は `partial` と要約値。打ち直しで残りを書く |
 | `_one` | 計画の後に書き換わった | 人の編集 | `changed_since_plan` | 書かずに `skipped_changed` | `stopped`（`incomplete`）。`apply-conflicts.json` に `changed_since_plan` | worker が計画し直す |
 | `diff` | 別のマイルストーンが付いている | 移動を `changes` で書いた | `milestone_action` が `moved` | その Issue を `failed` | 理由「マイルストーンの移動は `reschedule` で書く」 | 計画を直して打ち直す |
-| `confirm_milestones` | ほかの者のマイルストーンを置き換えた | 読み取りと付与の間の人の変更 | `history_result` | 書き戻さず人の判断待ち | `ok`。人へ戻す理由に 3 つの値 | `applied` にしない |
+| `confirm_milestones` | ほかの者のマイルストーンを置き換えた | 読み取りと付与の間の人の変更 | `history_result` が `moved_by_other` | 書き戻さず人の判断待ち | `ok`。人へ戻す理由に 3 つの値 | `applied` にしない |
+| `confirm_milestones` | NDF 自身の付与を履歴で特定できない | 同じ書き手・同じ値の変更が 2 つ以上ある・書き手を読めない・付与が履歴に無い | `history_result` が `unknown` | 書き戻さず人の判断待ち | `ok`。人へ戻す理由に「履歴で自分の付与を特定できない」 | `applied` にしない |
+| `_keyless_outcome` | 前の照合で反映の後の書き換わりを見つけたまま | キーを持つ実行が `changed_since_apply` を書き、その後に計画を作り直していない | 操作キーの行の最新の照合の結果 | 止める | `stopped`（`incomplete`）。番号と項目。`apply-conflicts.json` に `changed_since_apply` | worker が計画し直すと操作キーが変わる |
 | `confirm_milestones` | 履歴を読めない | 通信の失敗・上限 | `ERRORS` | 止める | `stopped`（`incomplete`） | `partial` のまま。打ち直すと履歴の読み取りから続ける |
 | `recheck_recorded` | 反映の後に書き換わった | 人の編集 | 計画と今の値の比較 | 書き直さずに止める | `stopped`（`incomplete`）。「反映の後に書き換わった」と番号と項目 | `apply-conflicts.json` に `changed_since_apply` |
 | `_keyless_outcome` | 記録に無い変更が残る | Redmine のキーが無い | `redmine.held_key()` が None | 止める | `stopped`（`needs_key`）。`next` に `ndf issues apply --plan <同じファイル> --unattended` | 無し |
@@ -365,8 +390,14 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 | `target_changes` | `unattended` が真 | `title`・`body` を外し、外した名前を返す（外した Issue は人の判断待ちにも載る） |
 | `unattended_gate` | 区分「要判断」 | `returned` |
 | `unattended_gate` | 区分「やらない」 | `needs_approval`（`approved` を読まない） |
-| `reschedule`（`unattended`） | 扱いが「自動」の前倒し | 移す |
-| `reschedule`（`unattended`） | 扱いが「承認」「承認済み」の前倒し、すべての後ろ倒し | 移さずに人の判断待ち |
+| `reschedule`（`unattended` が真） | `unattended_move` が真（扱いが「自動」の前倒し） | 移す |
+| `reschedule`（`unattended` が真） | `unattended_move` が偽（扱いが「承認」「承認済み」の前倒し、すべての後ろ倒し） | 移さずに人の判断待ち |
+| `history_result` | 読み取りの後の履歴に、書き手が NDF（`Wrote.actor`）で値が `Wrote.title` の付与がちょうど 1 つあり、その前後にほかの書き手の変更が無い | `applied` |
+| `history_result` | 上の付与の前（読み取りの後）か後に、ほかの書き手の変更がある。同じ値を付け直した変更も含む | `moved_by_other` |
+| `history_result` | 上の付与が 0 個か 2 個以上、または書き手を読めない変更がある | `unknown`（`applied` にしない） |
+| `_keyless_outcome` | `planned_keys` のすべての操作キーの行があり、最新の照合の結果が `applied` | `ok`（`at_key_run`） |
+| `_keyless_outcome` | どれかの操作キーの最新の照合の結果が `changed_since_apply` | `stopped`（`incomplete`）。キーの無い打ち直しでも、既知の食い違いを引き継ぐ |
+| `_keyless_outcome` | 上に当たらず、行の無い操作キーがある | `stopped`（`needs_key`） |
 | `apply_actions`（`unattended`） | `create`・`reparent` | 書かずに人の判断待ち |
 | `milestone_action` | 今が無い | `assign` |
 | `milestone_action` | 今が計画と同じ | `unchanged` |
@@ -380,7 +411,8 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 | --- | --- | --- | --- |
 | `CHANGE_KEYS`・`CHANGE_SHAPES` | 定数 | `actions_decide.py` | 今の値に `milestone`（文字列）を足す |
 | `UNATTENDED_DROPS` | 定数 | 同上 | `("title", "body")` |
-| `MilestoneEvent` | 型（`actor`・`at`・`kind`・`title`） | 同上 | 無し |
+| `MilestoneEvent` | 型（`actor`・`at`・`kind`・`title`・`order`）。`order` は履歴の中の順序（GitHub はタイムラインの並び、Redmine は journal の ID） | 同上 | 無し |
+| `Wrote` | 型（`actor`・`title`・`upper`）。`actor` は NDF が書いたアカウント（GitHub は `hub.viewer()` のログイン、Redmine は `/users/current.json` の ID）、`upper` は書いた応答の更新時刻（GitHub は応答の `updated_at`。Redmine の更新は応答に本文が無いので空で、`order` で特定する） | 同上 | 無し |
 | `Conflict` | 型（`number`・`reason`・`section`・`journal_key`・`fields`） | `actions.py` | 無し |
 | `CONFLICTS_FILE` | 定数 | 同上 | `"apply-conflicts.json"` |
 | `PLAN_FILE` | 定数 | `cli.py` | `"backlog-plan.json"` |
@@ -424,12 +456,13 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 | `journal_key` | 外した `changes` でキーを作り、打ち直しで本文の差に止まらない | `changes` が同じで `updated_at` が違えば別のキー | 無し |
 | `reschedule_key`・`reschedule` | 移動を記録に書き、人のいる会話の反映を無人の照合が反映済みと読む | 移す元が None | 記録しない形が落ちる |
 | `milestone_action`・`diff` | 無いところへ付与する | 同じ値は `unchanged` | 別の値は失敗 |
-| `history_result`・`confirm_milestones` | ほかの変更が無ければ `applied` | 付与と同じ時刻のほかの変更 | 人の値を置き換えたら人の判断待ち、履歴が読めなければ `partial` |
+| `history_result`・`confirm_milestones` | ほかの変更が無ければ `applied` | 付与と同じ時刻のほかの書き手の変更は `moved_by_other`。付与の直後に人が同じ値を付け直したら `moved_by_other` | 人の値を置き換えたら人の判断待ち、自分の付与が履歴に 0 個か 2 個なら `unknown`、履歴が読めなければ `partial` |
+| `reschedule` | `unattended` が真なら「自動」の前倒しだけを書く | `unattended` を省いた呼び出しは今と同じ | 承認待ちの移動を無人の実行で書くと落ちる |
 | `_one` | GitHub の応答で確かめ、読み直さない（呼び出しの回数で確かめる） | 本文を書いた後にラベルが失敗した `partial` の打ち直しは、ラベルだけを書く | 書き込みの失敗・書き換わり |
 | `recheck_recorded` | 記録にある Issue を 100 件ごとにまとめて読む | 101 件で 2 回 | マイルストーンが後から外されていれば止まる |
 | `write_conflicts` | 書き換わりで止めた Issue だけを書く | 0 件ならファイルを消す | 書き込みの失敗だけの実行では消える |
 | `_unattended_outcome` | 承認の印・起票・付け直しを反映せずに人の判断待ちで `ok` | 人の判断待ちだけの計画も `ok` | 理由の無い空の計画は `invalid` |
-| `_keyless_outcome` | 記録に反映済みなら `ok` と `at_key_run` | 人の判断待ちだけなら `ok` | 残りがあれば `needs_key` と、`--unattended` 付きの案内 |
+| `_keyless_outcome` | 記録に反映済みなら `ok` と `at_key_run` | 人の判断待ちだけなら `ok` | 残りがあれば `needs_key` と、`--unattended` 付きの案内。キーを持つ実行が `changed_since_apply` を書いた後のキーの無い打ち直しは `incomplete` |
 
 ## 手順書
 

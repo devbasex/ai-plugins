@@ -19,10 +19,10 @@
 | `contracts/worker/kinds.json` | `retrospective` の `summary`、`backlog-refinement` の `work` と `summary` を変える |
 | `src/ndf/progress/run.py` | `_run_step` がプランの工程にも `NDF_MACHINE_ID` と `NDF_STEP_WORK_DIR` を渡す。定数 `WORK_DIR_ENV` を置く |
 | `src/ndf/progress/tickets_stage.py` | `first_entered` を新設する |
-| `src/ndf/domains/records/retro_check.py`（新設） | `retro_check`・`add_retro_check`・`load_settings`・`closing_mode`・`read_result`・`classify`・`row_findings`・`evidence_finding`・`issue_referenced`・`verdict_findings`・`read_states`・`write_context` と型・定数 |
+| `src/ndf/domains/records/retro_check.py`（新設） | `retro_check`・`add_retro_check`・`load_settings`・`closing_mode`・`read_result`・`classify`・`row_findings`・`retro_finding`・`evidence_finding`・`issue_referenced`・`verdict_findings`・`read_states`・`write_context` と型・定数 |
 | `src/ndf/domains/records/cli.py` | `_parser` に `retro-check` の登録を 1 行足す |
-| `src/ndf/domains/backlog/actions_decide.py` | `target_changes`・`unattended_gate`・`milestone_action`・`reschedule_key`・`history_result`・`empty_plan_error` を新設し、`journal_key`・`diff`・`after_write`・`Diff` を変える |
-| `src/ndf/domains/backlog/actions.py` | `apply_actions`・`reschedule`・`_one` を変え、`recheck_recorded`・`confirm_milestones`・`write_conflicts`・`Journal.put_verified` を新設する |
+| `src/ndf/domains/backlog/actions_decide.py` | `target_changes`・`unattended_gate`・`unattended_move`・`milestone_action`・`reschedule_key`・`history_result`・`empty_plan_error` と型 `Wrote` を新設し、`journal_key`・`diff`・`after_write`・`Diff` を変える |
+| `src/ndf/domains/backlog/actions.py` | `apply_actions`・`reschedule`・`_one` を変え、`recheck_recorded`・`confirm_milestones`・`write_conflicts`・`planned_keys`・`Journal.put_verified`・`Journal.put_check` を新設する |
 | `src/ndf/domains/backlog/issues_gh.py` | `set_milestone` が応答を返す。`issues_by_numbers`・`milestone_events` を新設する |
 | `src/ndf/domains/backlog/issues_redmine.py` | `issues_by_numbers`・`version_events` を新設する |
 | `src/ndf/domains/backlog/cli.py` | `cmd_apply` が `--unattended` を受け、`--plan` を省けば作業の保存先の計画を読む。`_unattended_outcome`・`_keyless_outcome` を新設する |
@@ -45,7 +45,7 @@
 ### Task 2: 結果の行と GitHub の状態を突き合わせる
 
 - **対象ファイル:** `src/ndf/domains/records/retro_check.py`、`tests/domains/records/test_retro_check.py`
-- **変更内容:** `read_states`・`classify`・`row_findings`・`issue_referenced`・`evidence_finding`・`verdict_findings` を足す。これらは `retro_check` から呼ぶ。型 `IssueState`・`Comment`・`Finding` と定数 `RESULTS`・`RETRO_MARK` も足す。閉じてよいかは `close_decide.close_verdict` と `record_read.read_with_map` を呼び、同じ規則を持たない
+- **変更内容:** `read_states`・`classify`・`row_findings`・`issue_referenced`・`retro_finding`・`evidence_finding`・`verdict_findings` を足す。振り返りのコメントは書き手が `hub.viewer()` と同じかで、根拠の記録は `hub.trusts_strict` で確かめる。`verdict_findings` は、`read_with_map` を 1 回呼んだ結果と、読み済みの振り返りのコメントの投稿時刻から `retro_after` を決める。これらは `retro_check` から呼ぶ。型 `IssueState`・`Comment`・`Finding` と定数 `RESULTS`・`RETRO_MARK` も足す。閉じてよいかは `close_decide.close_verdict` と `record_read.read_with_map` を呼び、同じ規則を持たない
 - **満たす受け入れ条件:** 5281:1、5281:2、5281:3、5281:4、5281:6
 - **進め方:** 設計書の「テスト設計」の 1〜4・6 と「閉じた時期と根拠」「閉じ方の判定」の行を失敗するテストにする → 通す最小の実装 → 整理。GitHub の読み取りは偽の `GitHub` で、呼び出しの回数も確かめる
 
@@ -59,21 +59,21 @@
 ### Task 4: 無人の反映の対象と記録のキーを決める
 
 - **対象ファイル:** `src/ndf/domains/backlog/actions_decide.py`、`src/ndf/domains/backlog/actions.py`、`src/ndf/domains/backlog/cli.py`、`tests/domains/backlog/test_apply_actions.py`、`tests/domains/backlog/test_issues_cli.py`
-- **変更内容:** `target_changes`・`unattended_gate`・`reschedule_key`・`empty_plan_error` と定数 `UNATTENDED_DROPS` を新設する。`journal_key` は、反映の対象の `changes` を受けるように変える。`_one`・`apply_actions`・`reschedule` が `unattended` と記録を受ける。`cmd_apply` は `--unattended` を受け、`_unattended_outcome` で結果を組む。`--plan` を省けば作業の保存先の `backlog-plan.json`（定数 `PLAN_FILE`）を読む
+- **変更内容:** `target_changes`・`unattended_gate`・`unattended_move`・`reschedule_key`・`planned_keys`・`empty_plan_error` と定数 `UNATTENDED_DROPS` を新設する。`reschedule` は `unattended` を受け、関数の中で `unattended_move` で絞り込む。`journal_key` は、反映の対象の `changes` を受けるように変える。`_one`・`apply_actions`・`reschedule` が `unattended` と記録を受ける。`cmd_apply` は `--unattended` を受け、`_unattended_outcome` で結果を組む。`--plan` を省けば作業の保存先の `backlog-plan.json`（定数 `PLAN_FILE`）を読む
 - **満たす受け入れ条件:** 5281:7、5281:8、5281:9
 - **進め方:** 設計書の「テスト設計」の 8・9・決定 3・「反映の対象の絞り込み」・「記録の契約」の行を失敗するテストにする → 通す最小の実装 → 整理
 
 ### Task 5: マイルストーンを付け、付けた後に確かめる
 
 - **対象ファイル:** `src/ndf/domains/backlog/actions_decide.py`、`src/ndf/domains/backlog/actions.py`、`src/ndf/domains/backlog/issues_gh.py`、`tests/domains/backlog/test_apply_actions.py`
-- **変更内容:** `Diff.milestone`・`milestone_action`・`history_result` と型 `MilestoneEvent` を足す。`diff`・`after_write` と定数 `CHANGE_KEYS`・`CHANGE_SHAPES` に `milestone` を加える。`set_milestone` が応答を返す。`issues_by_numbers`・`milestone_events` を新設する。`confirm_milestones`・`recheck_recorded`・`write_conflicts`・`Journal.put_verified` を新設する。型 `Conflict` と定数 `CONFLICTS_FILE` も新設する
+- **変更内容:** `Diff.milestone`・`milestone_action`・`history_result` と型 `MilestoneEvent`・`Wrote` を足す。`history_result` は書き手と値と履歴の順序で NDF 自身の付与を 1 つに特定し、特定できなければ `unknown` を返す。`diff`・`after_write` と定数 `CHANGE_KEYS`・`CHANGE_SHAPES` に `milestone` を加える。`set_milestone` が応答を返す。`issues_by_numbers`・`milestone_events` を新設する。`confirm_milestones`・`recheck_recorded`・`write_conflicts`・`Journal.put_verified`・`Journal.put_check` を新設する。`recheck_recorded` は食い違いを見つけた操作キーの行に `changed_since_apply` を残す。型 `Conflict` と定数 `CONFLICTS_FILE` も新設する
 - **満たす受け入れ条件:** 5281:7、5281:8
 - **進め方:** 設計書の「テスト設計」の行を失敗するテストにする → 通す最小の実装 → 整理。テストにする行は 7・決定 4・「書いた後の確かめ」・「計画の作り直し」（`apply-conflicts.json` の上書きと削除）である。読み直さないことは呼び出しの回数で確かめる
 
 ### Task 6: Redmine の棚卸しを照合する
 
 - **対象ファイル:** `src/ndf/domains/backlog/issues_redmine.py`、`src/ndf/domains/backlog/cli.py`、`tests/domains/backlog/test_issues_cli.py`
-- **変更内容:** `issues_redmine.issues_by_numbers`・`version_events` と `cli._keyless_outcome` を新設し、キーが無い実行は記録だけから結果を組む。`metrics.verified` に `current` と `at_key_run` を書き分ける
+- **変更内容:** `issues_redmine.issues_by_numbers`・`version_events` と `cli._keyless_outcome` を新設し、キーが無い実行は記録だけから結果を組む。今の計画の操作キー（`planned_keys`）ごとに最新の照合の結果を読み、`changed_since_apply` が残れば `incomplete` で止まる。`metrics.verified` に `current` と `at_key_run` を書き分ける
 - **満たす受け入れ条件:** 5281:7、5281:9
 - **進め方:** 設計書の「テスト設計」の「Redmine の棚卸し」「Redmine の確かめた範囲」の行を失敗するテストにする → 通す最小の実装 → 整理
 
