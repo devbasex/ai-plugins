@@ -156,6 +156,10 @@
           "type": "string",
           "description": "重なってもマージで解くファイルの一覧の設定が使えない理由。使えない間は空の一覧として扱う（status。#5298）"
         },
+        "finished_lanes": {
+          "type": "integer",
+          "description": "終わった（完了・中止の）レーンの数（status）。終わったレーンは items に載せない"
+        },
         "formats": {
           "type": "object",
           "additionalProperties": {
