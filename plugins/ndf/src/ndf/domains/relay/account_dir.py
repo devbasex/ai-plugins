@@ -54,6 +54,7 @@ from ndf.domains.relay.account_sync import LOCK_STALE as LOCK_STALE
 from ndf.domains.relay.account_sync import ONBOARDING_KEYS as ONBOARDING_KEYS
 from ndf.domains.relay.account_sync import SHARED_KEYS as SHARED_KEYS
 from ndf.domains.relay.account_sync import sync_config as sync_config
+from ndf.safe_read import open_regular
 
 RECHECK_LIMIT = account_files.RECHECK_LIMIT  # macOS の判定を使い回す上限と、既定の Keychain のパスを引き直す間隔（秒）
 LEGACY_CONFIG_FILE = reg.LEGACY_CONFIG_FILE
@@ -325,15 +326,15 @@ def check_local(store: Path, account: Path, shared_file: Path) -> Union[Local, s
 def _read_fixed(local: Local, key: str, path: Path) -> Any:
     """`Local` の固定したパスを開いて JSON を読む。無ければ None、壊れていれば `...`。
 
-    開いたファイルの `(st_dev, st_ino)` が `Local` と違えば `_Outside`（確かめの後に置き換えられた）。"""
+    リンク・通常のファイルでない・開いたファイルの `(st_dev, st_ino)` が `Local` と違えば `_Outside`（確かめの後に置き換えられた）。"""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = open_regular(path)
     except FileNotFoundError:
         if local.ids.get(key) is not None:
             raise _Outside from None
         return None
     except OSError as exc:
-        if exc.errno == errno.ELOOP:
+        if exc.errno in (errno.ELOOP, errno.EINVAL):  # リンクと、通常のファイルでないもの
             raise _Outside from None
         return ...
     with os.fdopen(fd, "rb") as f:

@@ -30,6 +30,7 @@ from ndf.adapters import claude_usage, keychain
 from ndf.contracts import limits
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay import signals
+from ndf.safe_read import open_regular
 from ndf.values import EXPIRES_AT, SHA256_HEX, filled
 
 NOT_LOCAL = "not_account_local"
@@ -408,13 +409,13 @@ def _open_fixed(
 
     `denied` を渡すと、読む権限が無くて開けない（拡張 ACL の拒否など）ときは None の代わりにその値を返す。"""
     try:
-        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=d)
+        fd = open_regular(name, dir_fd=d)
     except PermissionError:  # 読む権限の無いファイルは、求められた呼び手だけが実体の違いと分ける
         return denied
-    except OSError:  # noqa: NDF401 ファイル: 無い・symlink・開けないファイルは確かめた実体でない（呼び手が理由にする）
+    except OSError:  # noqa: NDF401 ファイル: 無い・symlink・通常でない・開けないファイルは確かめた実体でない（呼び手が理由にする）
         return None
     st = os.fstat(fd)
-    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or (st.st_dev, st.st_ino) != want:
+    if st.st_nlink != 1 or (st.st_dev, st.st_ino) != want:
         os.close(fd)
         return None
     return fd, st

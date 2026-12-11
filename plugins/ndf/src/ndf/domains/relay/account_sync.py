@@ -26,6 +26,7 @@ from typing import Any, Iterator, Optional, Protocol, Union
 from ndf.contracts import limits
 from ndf.domains.relay import account_files as af
 from ndf.domains.relay import account_registry as reg
+from ndf.safe_read import open_regular
 
 SHARED_KEYS = ("projects", "mcpServers")
 ONBOARDING_KEYS = ("hasCompletedOnboarding", "lastOnboardingVersion")
@@ -154,7 +155,7 @@ def _open_side(path: Path, want: Optional[tuple[int, int]]) -> Optional[int]:
     中身を読む前に絞る（壊れていて同期できない回でも、認証のヘッダーを他のユーザーが読める権限のまま残さない）。
     実体が違えば `_Lost`、絞れなければ `OSError`。"""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = open_regular(path)
     except FileNotFoundError:
         if want is None:
             return None
@@ -184,7 +185,7 @@ def _parse(fd: Optional[int]) -> Optional[dict[str, Any]]:
 def _plain(path: Path) -> Optional[dict[str, Any]]:
     """バックアップと途中の記録（アカウント固有のファイル）。無い・読めなければ None。"""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = open_regular(path)
     except OSError:  # noqa: NDF401 ファイル: 無い・読めない記録は無いものとする
         return None
     data = _load(fd)

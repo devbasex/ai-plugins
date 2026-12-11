@@ -215,3 +215,21 @@ def test_5233_6_file_sha_of_a_settings_file_with_too_many_digits_is_none(tmp_pat
         assert key_helper.file_sha(path) is None
     finally:
         sys.set_int_max_str_digits(saved)
+
+
+def test_5233_6_file_sha_of_a_fifo_is_none_without_waiting(tmp_path, monkeypatch):
+    path = tmp_path / "settings.json"
+    os.mkfifo(path)
+    real_open, target, seen = os.open, os.path.realpath(path), []
+
+    def watching(name, flags, *args, **kwargs):
+        if os.fspath(name) == target:
+            seen.append(flags)
+            if not flags & os.O_NONBLOCK:  # 本物を呼ぶと書き込む側を待って戻らない
+                raise OSError("O_NONBLOCK が無い")
+        return real_open(name, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", watching)
+    assert key_helper.file_sha(path) is None
+    # None だけでは、FIFO の読み取りの失敗を捕まえる実装も通る
+    assert seen and all(flags & os.O_NONBLOCK for flags in seen)
