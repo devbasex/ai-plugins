@@ -83,7 +83,8 @@ def test_a_resume_and_a_relaunch_send_the_same_goal_input_for_the_same_row_and_b
     ids=["resume", "relaunch"],
 )
 def test_the_entry_is_chosen_once_and_kept_for_the_retry_without_a_seat(real, call):
-    """起動先は 1 回だけ選び、`/goal` の行の前置きと席の指定を外したもう一度の起動の両方に同じ起動先を渡す。"""
+    """起動先は 1 回だけ選び、`/goal` の行の前置きと席の指定を外したもう一度の起動の両方に同じ起動先を渡す。
+    `absent` はどちらにも付けず、席の指定付きの 1 回目は留め置きも待機のレーンも渡さない。"""
     spec, work, entry, seen, answers = real
     answers[:] = [NO_SEAT, OK]
     assert call(spec, work) == {**OK, "no_seat": True}
@@ -91,7 +92,9 @@ def test_the_entry_is_chosen_once_and_kept_for_the_retry_without_a_seat(real, ca
     (first, seated), (again, unseated) = seen["replace"]
     assert first == again == launch.with_goal("a", work, BODY, entry)
     assert seated.entry == unseated.entry == entry
-    assert (seated.seated, unseated.seated) == (True, False)
+    assert seated.absent is unseated.absent is False
+    assert (seated.seated, seated.held, seated.standby) == (True, (), ())
+    assert unseated.seated is False
 
 
 @pytest.mark.parametrize("how", [{"cancel": "s1"}, {"goal": "s1"}])

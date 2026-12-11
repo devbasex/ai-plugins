@@ -207,36 +207,6 @@ def test_i001_a_starting_launch_does_not_try_a_seated_launch_first(continuing):
     assert got == NO_SEAT and [s.seated for s in seats] == [False] and seats[0].entry is None
 
 
-def test_i001_a_relaunch_passes_the_first_input_and_the_entry_to_both_tries(real, monkeypatch, tmp_path, plugin_entry):
-    """返送の起動し直しは、渡された最初の入力と 1 回だけ選んだ導入先を、1 回目と実行し直しの両方に渡す。`absent` は付けない。"""
-    spec, machine_id, seen, answers = real
-    calls: list[tuple[str, str, launch.Seat]] = []
-    results = [NO_SEAT, OK]
-    picked: list[str] = []
-
-    def replace(repo, plan_name, lane_name, cwd, first, seat):
-        calls.append((lane_name, first, seat))
-        return results.pop(0)
-
-    chosen = plugin_entry(tmp_path / "cache" / "2.0.0")
-
-    def entry(cwd):
-        picked.append(cwd)
-        return chosen
-
-    monkeypatch.setattr(launch, "replace", replace)
-    monkeypatch.setattr(launch, "installed_entry", entry)
-    assert run._relaunch(spec, "a", "r1", "続き", WORK) == {**OK, "no_seat": True}
-    assert len(picked) == 1
-    (lane1, first1, seat1), (lane2, first2, seat2) = calls
-    assert (lane1, first1) == (lane2, first2)
-    assert lane1 == "a" and first1.startswith("/goal") and first1.endswith("続き")
-    assert seat1.entry == seat2.entry == chosen
-    assert seat1.absent is seat2.absent is False
-    assert (seat1.seated, seat1.held, seat1.standby) == (True, (), ())
-    assert seat2.seated is False
-
-
 def test_i001_a_relaunch_that_fails_for_another_reason_is_not_retried(real):
     """席以外の理由で断られた起動し直しは、そのまま返して実行し直さない。"""
     spec, machine_id, seen, answers = real

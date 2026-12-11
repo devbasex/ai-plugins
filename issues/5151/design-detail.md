@@ -686,7 +686,7 @@ contracts/
 | `_cache_alive` | 会話の記録の場所が無い | 子の起動の記録が無い | `self._transcript(sec)` | 偽（失効とみなす） | 無し | — |
 | `_on_answer` | 失効 | 上の判定 | `_stop_for_answer` の `expired` | 子を止めず、質問を閉じず、`answer.json` を消して `cache-expired` を書く | `ndf relay answer` が `stopped`（原因 `cache_expired`）・終了コード 1 | 起動の手が同じ予約で続きの起動を打つ |
 | `_on_answer` | 質問の排他を取れない | hook が持つ | `_stop_for_answer` の `held` | 今のとおり要求を残し、次の見回りで止める直前にもう一度判定する | 無し | — |
-| `_wait_result` | 自分の `attempt` の結果が来ない | ラッパーが処理していない・遅い | 締め切り | これまでは `not_entered` を返していたが、この設計では未確定の `pending` を返す。ラッパーが書いた `not_entered`（確定した失敗）と区別する | `stopped`（原因 `pending`、`items` の要素に `attempt`） | `--withdraw <attempt>` で取り下げてから実行し直す。`taken` なら結果を待つ |
+| `_wait_result` | 自分の `attempt` の結果が来ない | ラッパーが処理していない・遅い | 締め切り | これまでは期限切れでも `not_entered` を返していた。この設計では、ラッパーが記録した `failed` は CLI が停止理由 `not_entered` に変換する。期限までに結果が得られなければ `cause.kind: pending` とし、試行 ID は `cause.instance` に載せる | `stopped`（`cause.kind` が `pending`、`cause.instance` に試行 ID） | `--withdraw <attempt>` で取り下げてから実行し直す。`taken` なら結果を待つ |
 
 ### 内部のデータと定数
 
