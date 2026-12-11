@@ -244,7 +244,7 @@
         },
         {
           "unit": "依存物の共有",
-          "reason": "作った後に uv_share.share を打つ"
+          "reason": "作った後に uv_share.share_deps を打つ"
         },
         {
           "unit": "退行テスト",
@@ -264,7 +264,7 @@
         },
         {
           "unit": "依存物の共有",
-          "reason": "work と検証用の作業場所に uv_share.share を打つ"
+          "reason": "work と検証用の作業場所に uv_share.share_deps を打つ"
         },
         {
           "unit": "退行テスト",

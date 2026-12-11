@@ -57,7 +57,7 @@
 ### Task 3: 依存物の共有の部品を置く
 
 - **対象ファイル:** `src/ndf/core/uv_share.py`、`tests/core/test_uv_share.py`、`contracts/limits/worktree.uv-share.json`、`contracts/domains/locations.json`、`contracts/schemas/ndf-settings/worktree.schema.json`、`src/ndf/checks/children.json`、`.ndf/worktree.json`（根）、`docs/contracts/ndf-settings.md`、`docs/contracts/files.md`
-- **変更内容:** 詳細設計書の「依存物の共有」の `Shared`・`share`・`sync_args`・`choose_cache` を作る。設定 `deps.uv_sync_args`、保存先 `uv-cache`、上限の設定 `worktree.uv-share` を置き、PL1 に `ndf.core.uv_share` を足す。このリポジトリの `.ndf/worktree.json` に `deps.uv_sync_args: ["--all-extras"]` を書く
+- **変更内容:** 詳細設計書の「依存物の共有」の `Shared`・`share_deps`・`sync_args`・`choose_cache` を作る。設定 `deps.uv_sync_args`、保存先 `uv-cache`、上限の設定 `worktree.uv-share` を置き、PL1 に `ndf.core.uv_share` を足す。このリポジトリの `.ndf/worktree.json` に `deps.uv_sync_args: ["--all-extras"]` を書く
 - **満たす受け入れ条件:** 5008:1、5008:2、5008:3、5008:4
 - **進め方:** 失敗するテスト → 通す最小実装 → 整理。`uv` の子のプロセスは `run` を差し替えて、打つコマンドと環境変数を確かめる
 
@@ -66,7 +66,7 @@
 - **対象ファイル:** `src/ndf/domains/worktree/create.py`、`src/ndf/domains/worktree/cli.py`、`contracts/schemas/io/worktree.result.schema.json`、`contracts/causes/infra_wait.json`、`tests/domains/worktree/test_worktree_git.py`、`skills/worktree/SKILL.md`、`skills/worktree/references/ndf-settings.md`、`docs/contracts/commands.md`
 - **変更内容:** 詳細設計書の「worktree の作成」の `CreateError.__init__`・`Created`・`_check_disk`・`create`・`_create` を変える。下回れば `git worktree add` を打たずに `infra_wait` で止め、設定の誤りは `invalid` で止め、共有の失敗は警告にして成功で返す。手順書に依存物の共有と空きの下限を書く
 - **満たす受け入れ条件:** 5008:1、5008:10、5008:12、5008:13、5008:14、5008:17
-- **進め方:** 失敗するテスト → 通す最小実装 → 整理。`disk_space.check` と `uv_share.share` を差し替えて確かめる
+- **進め方:** 失敗するテスト → 通す最小実装 → 整理。`disk_space.check` と `uv_share.share_deps` を差し替えて確かめる
 
 ### Task 5: cross-refactoring の作業場所を新しく作るときに空きを確かめ、依存物を共有する
 
@@ -110,8 +110,8 @@
 | 退行テスト | Task 1 | 5008:14 | 120 | 1 | 無し | 1 |  |
 | 空きの確認 | Task 2 | 5008:16・5008:17 | 380 | 1 | 無し | 2 |  |
 | 依存物の共有 | Task 3 | 5008:1・5008:2・5008:3・5008:4 | 330 | 2 | 空きの確認（共有の部品が設定の読み取り worktree_setting を使い、設定のスキーマ・子の表・設定の仕様書も同じファイルを触る） | 3 |  |
-| worktree の作成 | Task 4 | 5008:1・5008:10・5008:12・5008:13・5008:14・5008:17 | 300 | 3 | 空きの確認（作る前に disk_space.check を打つ）、依存物の共有（作った後に uv_share.share を打つ）、退行テスト（同じ test_worktree_git.py に足し、退行テストを先に通しておく） | 5 |  |
-| 作業場所の作成 | Task 5 | 5008:1・5008:10・5008:12 | 220 | 3 | 空きの確認（新しい作業場所を作る前に disk_space.check を打つ）、依存物の共有（work と検証用の作業場所に uv_share.share を打つ）、退行テスト（同じ test_refactor_cli.py に足し、退行テストを先に通しておく） | 6 |  |
+| worktree の作成 | Task 4 | 5008:1・5008:10・5008:12・5008:13・5008:14・5008:17 | 300 | 3 | 空きの確認（作る前に disk_space.check を打つ）、依存物の共有（作った後に uv_share.share_deps を打つ）、退行テスト（同じ test_worktree_git.py に足し、退行テストを先に通しておく） | 5 |  |
+| 作業場所の作成 | Task 5 | 5008:1・5008:10・5008:12 | 220 | 3 | 空きの確認（新しい作業場所を作る前に disk_space.check を打つ）、依存物の共有（work と検証用の作業場所に uv_share.share_deps を打つ）、退行テスト（同じ test_refactor_cli.py に足し、退行テストを先に通しておく） | 6 |  |
 | 作業場所の片付けの部品 | Task 6 | 5008:6・5008:7・5008:9 | 320 | 4 | 作業場所の作成（同じ workspace.py と test_refactor_cli.py を触る） | 8 |  |
 | release --merged | Task 7 | 5008:5・5008:6・5008:7・5008:8・5008:9 | 330 | 5 | 作業場所の片付けの部品（release_merged・merged_roots を呼ぶ）、worktree の作成（同じ docs/contracts/commands.md を触る） | 9 |  |
 | レーンの起動 | Task 8 | 5008:11・5008:12・5008:14・5008:15・5008:17 | 220 | 2 | 空きの確認（行を始める起動の前に disk_space.check を打つ）、退行テスト（同じ test_plan_run.py に足し、退行テストを先に通しておく） | 4 |  |
@@ -123,7 +123,7 @@
 | --- | --- | --- | --- |
 | 1 | 退行テスト、空きの確認 | 退行テスト: 空きの確認、依存物の共有<br>空きの確認: 退行テスト | 無し |
 | 2 | 依存物の共有、レーンの起動 | 依存物の共有: 退行テスト、レーンの起動、disk_low<br>レーンの起動: 依存物の共有、worktree の作成、作業場所の作成、作業場所の片付けの部品、release --merged | 空きの確認 → 依存物の共有: 共有の部品が設定の読み取り worktree_setting を使い、設定のスキーマ・子の表・設定の仕様書も同じファイルを触る<br>空きの確認 → レーンの起動: 行を始める起動の前に disk_space.check を打つ<br>退行テスト → レーンの起動: 同じ test_plan_run.py に足し、退行テストを先に通しておく |
-| 3 | worktree の作成、作業場所の作成、disk_low | worktree の作成: 作業場所の作成、作業場所の片付けの部品、レーンの起動、disk_low<br>作業場所の作成: worktree の作成、レーンの起動、disk_low<br>disk_low: 依存物の共有、worktree の作成、作業場所の作成、作業場所の片付けの部品、release --merged | 空きの確認 → worktree の作成: 作る前に disk_space.check を打つ<br>依存物の共有 → worktree の作成: 作った後に uv_share.share を打つ<br>退行テスト → worktree の作成: 同じ test_worktree_git.py に足し、退行テストを先に通しておく<br>空きの確認 → 作業場所の作成: 新しい作業場所を作る前に disk_space.check を打つ<br>依存物の共有 → 作業場所の作成: work と検証用の作業場所に uv_share.share を打つ<br>退行テスト → 作業場所の作成: 同じ test_refactor_cli.py に足し、退行テストを先に通しておく<br>レーンの起動 → disk_low: disk_waiting の待ちの結果を読み、同じ run.py と test_plan_run.py を触る<br>空きの確認 → disk_low: 同じ用語集のファイルを触る |
+| 3 | worktree の作成、作業場所の作成、disk_low | worktree の作成: 作業場所の作成、作業場所の片付けの部品、レーンの起動、disk_low<br>作業場所の作成: worktree の作成、レーンの起動、disk_low<br>disk_low: 依存物の共有、worktree の作成、作業場所の作成、作業場所の片付けの部品、release --merged | 空きの確認 → worktree の作成: 作る前に disk_space.check を打つ<br>依存物の共有 → worktree の作成: 作った後に uv_share.share_deps を打つ<br>退行テスト → worktree の作成: 同じ test_worktree_git.py に足し、退行テストを先に通しておく<br>空きの確認 → 作業場所の作成: 新しい作業場所を作る前に disk_space.check を打つ<br>依存物の共有 → 作業場所の作成: work と検証用の作業場所に uv_share.share_deps を打つ<br>退行テスト → 作業場所の作成: 同じ test_refactor_cli.py に足し、退行テストを先に通しておく<br>レーンの起動 → disk_low: disk_waiting の待ちの結果を読み、同じ run.py と test_plan_run.py を触る<br>空きの確認 → disk_low: 同じ用語集のファイルを触る |
 | 4 | 作業場所の片付けの部品 | 作業場所の片付けの部品: worktree の作成、レーンの起動、disk_low | 作業場所の作成 → 作業場所の片付けの部品: 同じ workspace.py と test_refactor_cli.py を触る |
 | 5 | release --merged | release --merged: レーンの起動、disk_low | 作業場所の片付けの部品 → release --merged: release_merged・merged_roots を呼ぶ<br>worktree の作成 → release --merged: 同じ docs/contracts/commands.md を触る |
 

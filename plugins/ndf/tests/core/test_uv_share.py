@@ -82,9 +82,9 @@ def _cache(env, path=None):
 # --- share: 正常 ---
 
 
-def test_share_runs_uv_sync_frozen_in_worktree_root(env):
+def test_share_deps_runs_uv_sync_frozen_in_worktree_root(env):
     run = FakeRun(cache=_cache(env))
-    got = uv_share.share(env.wt, run)
+    got = uv_share.share_deps(env.wt, run)
     assert got.result == uv_share.PREPARED
     (sync,) = run.syncs()
     assert sync.cmd == ["uv", "sync", "--frozen"]
@@ -92,100 +92,100 @@ def test_share_runs_uv_sync_frozen_in_worktree_root(env):
     assert got.warning() is None
 
 
-def test_share_appends_configured_args_after_frozen_in_order(env):
+def test_share_deps_appends_configured_args_after_frozen_in_order(env):
     env.args = ("--all-extras", "--group", "lint")
     run = FakeRun(cache=_cache(env))
-    uv_share.share(env.wt, run)
+    uv_share.share_deps(env.wt, run)
     assert run.syncs()[0].cmd == ["uv", "sync", "--frozen", "--all-extras", "--group", "lint"]
 
 
-def test_share_drops_uv_project_environment_and_keeps_default_cache(env, monkeypatch):
+def test_share_deps_drops_uv_project_environment_and_keeps_default_cache(env, monkeypatch):
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "/elsewhere/venv")
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
     run = FakeRun(cache=_cache(env))
-    uv_share.share(env.wt, run)
+    uv_share.share_deps(env.wt, run)
     sync_env = run.syncs()[0].env
     assert "UV_PROJECT_ENVIRONMENT" not in sync_env
     assert "UV_CACHE_DIR" not in sync_env
 
 
-def test_share_passes_ndf_cache_when_default_cache_is_on_another_filesystem(env):
+def test_share_deps_passes_ndf_cache_when_default_cache_is_on_another_filesystem(env):
     env.devices[env.default_cache] = 2
     run = FakeRun(cache=_cache(env))
-    got = uv_share.share(env.wt, run)
+    got = uv_share.share_deps(env.wt, run)
     assert got.result == uv_share.PREPARED
     assert run.syncs()[0].env["UV_CACHE_DIR"] == str(env.ndf_cache)
     assert got.cache == env.ndf_cache
 
 
-def test_share_timeout_comes_from_the_limits(env):
+def test_share_deps_timeout_comes_from_the_limits(env):
     run = FakeRun(cache=_cache(env))
-    uv_share.share(env.wt, run)
+    uv_share.share_deps(env.wt, run)
     assert run.syncs()[0].timeout == uv_share.limits.value(uv_share.POLICY, "seconds")
 
 
 # --- share: 打たない・失敗 ---
 
 
-def test_share_skips_without_uv_lock_and_does_not_warn(env):
+def test_share_deps_skips_without_uv_lock_and_does_not_warn(env):
     (env.wt / "uv.lock").unlink()
     run = FakeRun(cache=_cache(env))
-    got = uv_share.share(env.wt, run)
+    got = uv_share.share_deps(env.wt, run)
     assert got.result == uv_share.SKIPPED
     assert got.warning() is None
     assert run.calls == []
 
 
-def test_share_skips_when_uv_is_missing_and_warns(env):
+def test_share_deps_skips_when_uv_is_missing_and_warns(env):
     env.uv = False
     run = FakeRun(cache=_cache(env))
-    got = uv_share.share(env.wt, run)
+    got = uv_share.share_deps(env.wt, run)
     assert got.result == uv_share.SKIPPED
     assert got.warning()
     assert run.calls == []
 
 
-def test_share_skips_when_venv_already_exists_and_keeps_it(env):
+def test_share_deps_skips_when_venv_already_exists_and_keeps_it(env):
     (env.wt / ".venv").mkdir()
     (env.wt / ".venv" / "keep").write_text("x", encoding="utf-8")
     run = FakeRun(cache=_cache(env))
-    got = uv_share.share(env.wt, run)
+    got = uv_share.share_deps(env.wt, run)
     assert got.result == uv_share.SKIPPED
     assert (env.wt / ".venv" / "keep").exists()
     assert run.syncs() == []
 
 
-def test_share_skips_when_both_caches_are_on_another_filesystem(env):
+def test_share_deps_skips_when_both_caches_are_on_another_filesystem(env):
     env.devices[env.default_cache] = 2
     env.devices[env.ndf_cache] = 3
     run = FakeRun(cache=_cache(env))
-    got = uv_share.share(env.wt, run)
+    got = uv_share.share_deps(env.wt, run)
     assert got.result == uv_share.SKIPPED
     assert got.warning()
     assert run.syncs() == []
 
 
-def test_share_skips_when_ndf_cache_cannot_be_prepared(env):
+def test_share_deps_skips_when_ndf_cache_cannot_be_prepared(env):
     env.devices[env.default_cache] = 2
     env.prepared = places.PlaceError("precondition", "作れない")
-    got = uv_share.share(env.wt, FakeRun(cache=_cache(env)))
+    got = uv_share.share_deps(env.wt, FakeRun(cache=_cache(env)))
     assert got.result == uv_share.SKIPPED
     assert "作れない" in got.warning()
 
 
-def test_share_fails_without_running_uv_when_setting_is_invalid(env, monkeypatch):
+def test_share_deps_fails_without_running_uv_when_setting_is_invalid(env, monkeypatch):
     def broken(cwd):
         raise disk_space.FloorInvalid("設定の deps.uv_sync_args が規則に合わない")
 
     monkeypatch.setattr(uv_share, "sync_args", broken)
     run = FakeRun(cache=_cache(env))
-    got = uv_share.share(env.wt, run)
+    got = uv_share.share_deps(env.wt, run)
     assert got.result == uv_share.FAILED
     assert "deps.uv_sync_args" in got.warning()
     assert run.syncs() == []
 
 
-def test_share_fails_removes_partial_venv_and_shows_stderr_tail(env):
+def test_share_deps_fails_removes_partial_venv_and_shows_stderr_tail(env):
     class Partial(FakeRun):
         def __call__(self, cmd, **kwargs):
             if list(cmd)[:2] == ["uv", "sync"]:
@@ -194,7 +194,7 @@ def test_share_fails_removes_partial_venv_and_shows_stderr_tail(env):
 
     err = "\n".join(f"line {i}" for i in range(50))
     run = Partial(cache=_cache(env), sync=_done(code=2, err=err))
-    got = uv_share.share(env.wt, run)
+    got = uv_share.share_deps(env.wt, run)
     assert got.result == uv_share.FAILED
     assert not (env.wt / ".venv").exists()
     warning = got.warning()
@@ -203,7 +203,7 @@ def test_share_fails_removes_partial_venv_and_shows_stderr_tail(env):
     assert "line 29" not in warning
 
 
-def test_share_fails_on_timeout_and_removes_partial_venv(env):
+def test_share_deps_fails_on_timeout_and_removes_partial_venv(env):
     class Partial(FakeRun):
         def __call__(self, cmd, **kwargs):
             if list(cmd)[:2] == ["uv", "sync"]:
@@ -211,15 +211,15 @@ def test_share_fails_on_timeout_and_removes_partial_venv(env):
             return super().__call__(cmd, **kwargs)
 
     run = Partial(cache=_cache(env), sync=subprocess.TimeoutExpired(["uv"], 600))
-    got = uv_share.share(env.wt, run)
+    got = uv_share.share_deps(env.wt, run)
     assert got.result == uv_share.FAILED
     assert not (env.wt / ".venv").exists()
     assert got.warning()
 
 
-def test_share_fails_when_uv_cannot_start(env):
+def test_share_deps_fails_when_uv_cannot_start(env):
     run = FakeRun(cache=_cache(env), sync=FileNotFoundError(2, "No such file", "uv"))
-    assert uv_share.share(env.wt, run).result == uv_share.FAILED
+    assert uv_share.share_deps(env.wt, run).result == uv_share.FAILED
 
 
 # --- choose_cache ---

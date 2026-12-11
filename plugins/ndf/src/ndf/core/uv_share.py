@@ -105,7 +105,7 @@ def _fail_cleaning(worktree: Path, detail: str, cache: Optional[Path] = None) ->
     return Shared(FAILED, detail, cache, worktree)
 
 
-def share(worktree: Path, run: Run = subprocess.run) -> Shared:
+def share_deps(worktree: Path, run: Run = subprocess.run) -> Shared:
     """worktree の根で `uv sync --frozen` を、同じファイルシステムのキャッシュで打つ。
 
     作ったばかりの worktree に 1 回だけ打つ。`.venv` が既にあれば触れずに `SKIPPED` を返す。

@@ -50,7 +50,7 @@ plugins/ndf/
 | `src/ndf/core/places.py` | 変更 | 保存先を求めるだけの読み手が、前のバージョンの記録の移し替えを実行せずにパスを得られるようにする | — | — | `resolve` にキーワード引数 `migrate`（既定は真） |
 | `src/ndf/core/durable_locks.py` | 変更 | SQLite の URL を SQLAlchemy で解き、DB の実ファイルのパスを求める処理と、既定の DB のファイル名を、接続と空きの確認で共通にする | — | `UrlRefused`・定数 `PROGRESS_DB` | `sqlite_file`（`progress/store.py` の `sqlite_path` から移す） |
 | `src/ndf/progress/store.py` | 変更 | `sqlite_path` が `durable_locks.sqlite_file` を呼び、断る URL を `UnsupportedUrl` に写す。`DB_NAME` は `durable_locks.PROGRESS_DB` を指す。断る文から URL を外す | `durable_locks` | — | — |
-| `src/ndf/core/uv_share.py` | 新設 | worktree と同じファイルシステムの uv のキャッシュで `uv sync --frozen` を打つ | `disk_space`・`places`・`contracts.limits` | モジュール `uv_share`、`Shared` | `share`・`sync_args`・`choose_cache`（新設） |
+| `src/ndf/core/uv_share.py` | 新設 | worktree と同じファイルシステムの uv のキャッシュで `uv sync --frozen` を打つ | `disk_space`・`places`・`contracts.limits` | モジュール `uv_share`、`Shared` | `share_deps`・`sync_args`・`choose_cache`（新設） |
 | `src/ndf/checks/children.json` | 変更 | PL1 の `packages` に 2 つのモジュールを足す | — | — | — |
 | `src/ndf/contracts/limits.py` | 変更 | 方針の値 `min_gib`・`max_gib` を読めるようにする | — | `Policy` | `Policy` の項目（変更） |
 | `src/ndf/domains/worktree/create.py` | 変更 | 作る前に空きを確かめ、作った後に依存物を共有する | `disk_space`・`uv_share` | `CreateError`・`Created` | `CreateError.__init__`・`create`（変更）、`_check_disk`（新設） |
@@ -193,11 +193,11 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `Shared` | `core/uv_share.py` | 新設 | `@dataclass(frozen=True) Shared(result: str, detail: str, cache: Optional[Path] = None)`、`item() -> dict[str, Any]`、`warning() -> Optional[str]` | 共有の結果（`prepared`・`skipped`・`failed`） |
-| `share` | `core/uv_share.py` | 新設 | `(worktree: Path, run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run) -> Shared` | worktree の根で `uv sync --frozen` を、同じファイルシステムのキャッシュで打つ |
+| `share_deps` | `core/uv_share.py` | 新設 | `(worktree: Path, run: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run) -> Shared` | worktree の根で `uv sync --frozen` を、同じファイルシステムのキャッシュで打つ |
 | `sync_args` | `core/uv_share.py` | 新設 | `(cwd: Path) -> tuple[str, ...]` | 設定 `deps.uv_sync_args` の引数（無ければ空） |
 | `choose_cache` | `core/uv_share.py` | 新設 | `(worktree: Path, run: Callable[..., subprocess.CompletedProcess[str]]) -> tuple[Optional[Path], bool, str]` | 使うキャッシュと、`UV_CACHE_DIR` を渡すか、選べない理由 |
 
-- `share`
+- `share_deps`
   - 事前条件: worktree は作ったばかりで、AI がまだテストを打っていない
   - 事後条件: 次のどれかが成り立つ。(1) `prepared`: `<worktree>/.venv` があり、ファイルはキャッシュからのリンクである (2) `skipped`: `.venv` に触れていない (3) `failed`: `<worktree>/.venv` が無い（作りかけを消した）
   - 副作用: 子のプロセス `uv cache dir`・`uv sync --frozen <引数>` を、作業ディレクトリ worktree の根で起動する。環境変数から `UV_PROJECT_ENVIRONMENT` を外し、キャッシュを NDF の保存先にするときだけ `UV_CACHE_DIR` を足す。保存先 `uv-cache` を用意する（`places.prepare`）。ネットワークからパッケージを取得しうる
@@ -210,14 +210,14 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `share` | `uv.lock` が無い | uv を使わないリポジトリ | `(worktree / "uv.lock").is_file()` | 既定値で続ける（`skipped`。警告にしない） | `items` の `uv_share` が `skipped` | — |
-| `share` | `uv` が無い | 環境に入っていない | `shutil.which("uv")` が None | 既定値で続ける（`skipped`、警告に理由） | `warnings` に 1 行 | — |
+| `share_deps` | `uv.lock` が無い | uv を使わないリポジトリ | `(worktree / "uv.lock").is_file()` | 既定値で続ける（`skipped`。警告にしない） | `items` の `uv_share` が `skipped` | — |
+| `share_deps` | `uv` が無い | 環境に入っていない | `shutil.which("uv")` が None | 既定値で続ける（`skipped`、警告に理由） | `warnings` に 1 行 | — |
 | `choose_cache` | `uv cache dir` が失敗する | uv の設定の誤り | 終了コードが 0 でない・`OSError` | 既定のキャッシュを使えないとみなし、NDF の保存先を試す | 無し | — |
 | `choose_cache` | どちらのキャッシュも別のファイルシステム | `NDF_WORKTREE_BASE` で別のディスクへ移した | `st_dev` の比較 | 既定値で続ける（`skipped`、決定 2） | `warnings` に理由 | — |
 | `choose_cache` | 保存先 `uv-cache` を用意できない | 権限が無い | `places.PlaceError`・`OSError` | 既定値で続ける（`skipped`） | `warnings` に理由 | — |
 | `sync_args` | 設定の形が違う | 文字列の並びでない | `disk_space.FloorInvalid` | `uv sync` を打たずに `failed` を返し、worktree の作成は続ける（共有の失敗は止めない。決定 3） | `warnings` に設定の誤り | 設定を直し、次に作る worktree から効く |
-| `share` | `uv sync` が 0 以外で終わる | extras の衝突・取得の失敗 | 終了コード | 既定値で続ける（`failed`）。`.venv` を消す | `warnings` に標準エラーの末尾 | テストのコマンドが今と同じに `.venv` を作る |
-| `share` | `uv sync` が時間切れ | 回線が遅い | `subprocess.TimeoutExpired`（上限は `worktree.uv-share` の `seconds`） | 同上 | 同上 | 同上 |
+| `share_deps` | `uv sync` が 0 以外で終わる | extras の衝突・取得の失敗 | 終了コード | 既定値で続ける（`failed`）。`.venv` を消す | `warnings` に標準エラーの末尾 | テストのコマンドが今と同じに `.venv` を作る |
+| `share_deps` | `uv sync` が時間切れ | 回線が遅い | `subprocess.TimeoutExpired`（上限は `worktree.uv-share` の `seconds`） | 同上 | 同上 | 同上 |
 
 ### 内部のデータと定数
 
@@ -234,7 +234,7 @@ plugins/ndf/
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
 | 複数のレーンが同時に worktree を作る | uv のキャッシュ（既定か `.ndf/var/uv-cache`） | uv が自分のキャッシュのロックで守る（NDF は取らない） | `uv sync --frozen` は同じ結果になる。中断した `.venv` は次のテストのコマンドが作り直す |
-| 同じ worktree への `share` | `<worktree>/.venv` | 作った直後の 1 回だけ打つ（再開では打たない） | — |
+| 同じ worktree への `share_deps` | `<worktree>/.venv` | 作った直後の 1 回だけ打つ（再開では打たない） | — |
 
 ### ログと記録の出力
 
@@ -248,8 +248,8 @@ plugins/ndf/
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `Shared` | `deps.Prepared`（`ndf worktree deps` の結果） | `domains/worktree/deps.py` を読んだ | 使えない。M8 の型で、M4 から読めない |
-| `share` | `domains/worktree/deps.prepare`（`ndf worktree deps`） | `deps.py` を読んだ。M8 の部品で、`copy_from_main`・`run` の手順を設定で受ける | 使えない。M4 から読めず、キャッシュの選び方を持たない |
-| `share` | uv の `link-mode`・`UV_PROJECT_ENVIRONMENT` | 設計書の STD2・決定 1 | `link-mode` は変えず、`UV_PROJECT_ENVIRONMENT` は外す |
+| `share_deps` | `domains/worktree/deps.prepare`（`ndf worktree deps`） | `deps.py` を読んだ。M8 の部品で、`copy_from_main`・`run` の手順を設定で受ける | 使えない。M4 から読めず、キャッシュの選び方を持たない |
+| `share_deps` | uv の `link-mode`・`UV_PROJECT_ENVIRONMENT` | 設計書の STD2・決定 1 | `link-mode` は変えず、`UV_PROJECT_ENVIRONMENT` は外す |
 | `choose_cache` | `places.prepare` | `core/places.py` を読んだ | 使う |
 | `sync_args` | `disk_space.worktree_setting` | この文書の「空きの確認」 | 使う |
 
@@ -259,8 +259,8 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `share` | `uv.lock` がある → `uv sync --frozen` を worktree の根で打ち `prepared` | 設定の引数が無い → `--frozen` の後に何も足さない・`["--all-extras"]` → その順に足す | `uv.lock` が無い → 打たない・`uv` が無い → `skipped`・0 以外 → `failed` で `.venv` を消す・時間切れ → `failed` |
-| `share` | 環境変数に `UV_PROJECT_ENVIRONMENT` があっても子へ渡さない | — | — |
+| `share_deps` | `uv.lock` がある → `uv sync --frozen` を worktree の根で打ち `prepared` | 設定の引数が無い → `--frozen` の後に何も足さない・`["--all-extras"]` → その順に足す | `uv.lock` が無い → 打たない・`uv` が無い → `skipped`・0 以外 → `failed` で `.venv` を消す・時間切れ → `failed` |
+| `share_deps` | 環境変数に `UV_PROJECT_ENVIRONMENT` があっても子へ渡さない | — | — |
 | `choose_cache` | 既定のキャッシュが同じファイルシステム → `UV_CACHE_DIR` を渡さない | 既定が別・NDF の保存先が同じ → `UV_CACHE_DIR` を渡す | どちらも別 → `skipped` と理由・`uv cache dir` が失敗 → NDF の保存先を試す |
 | `sync_args` | 文字列の並びを返す | 空の並び | 文字列の並びでない → `failed` |
 
@@ -275,7 +275,7 @@ plugins/ndf/
 | `CreateError.__init__` | `domains/worktree/create.py` | 変更 | `(kind: str, detail: str, items: Sequence[dict[str, Any]] = ()) -> None` | 止めた理由に、確かめたディレクトリごとの `kind: disk` を添える |
 | `Created` | `domains/worktree/create.py` | 変更 | 項目 `disks: tuple[dict[str, Any], ...] = ()`・`shared: Optional[dict[str, Any]] = None` を足す | 確かめた空きと共有の結果を返す |
 | `_check_disk` | `domains/worktree/create.py` | 新設 | `(main_dir: Path, target: Path) -> tuple[list[dict[str, Any]], list[str]]` | worktree の保存先と DB の保存先の空きを確かめ、`items` と警告を返す。下回れば `CreateError("infra_wait")` |
-| `create` | `domains/worktree/create.py` | 変更 | シグネチャは変えない | 設定を読んだ後・取得（`git fetch`）の前に `_check_disk`、`git worktree add` の後に `uv_share.share` を打つ |
+| `create` | `domains/worktree/create.py` | 変更 | シグネチャは変えない | 設定を読んだ後・取得（`git fetch`）の前に `_check_disk`、`git worktree add` の後に `uv_share.share_deps` を打つ |
 | `_create` | `domains/worktree/cli.py` | 変更 | シグネチャは変えない | 止めた結果に `exc.items` を、成功の結果に `disks` と `shared` を載せる |
 
 - `_check_disk`
@@ -303,7 +303,7 @@ plugins/ndf/
 
 ### 単体テストの観点
 
-テストは `tests/domains/worktree/test_worktree_git.py` に足し、`disk_space.check` と `uv_share.share` を差し替える。
+テストは `tests/domains/worktree/test_worktree_git.py` に足し、`disk_space.check` と `uv_share.share_deps` を差し替える。
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
@@ -327,7 +327,7 @@ plugins/ndf/
 
 - `prepare`
   - 事前条件: 呼び手は PR のロック（`hold_pr`）を持っている
-  - 事後条件: `work` が無かったときは、`disk_space.check([root_of(...).parent, disk_space.db_dir(...)], ...)` に下回るものが無い。作った `work` には `uv_share.share` を 1 回打ってある。`read/<ランタイム>` には打っていない
+  - 事後条件: `work` が無かったときは、`disk_space.check([root_of(...).parent, disk_space.db_dir(...)], ...)` に下回るものが無い。作った `work` には `uv_share.share_deps` を 1 回打ってある。`read/<ランタイム>` には打っていない
   - 副作用: 既存に加えて `uv sync` の子のプロセス。共有の警告は標準エラーへ 1 行（`⚠ 依存物を共有しなかった: …`）
 - `merged_roots`
   - 事後条件: 今の保存先の `rf<数字>/` と、前のバージョンの保存先のうちこのリポジトリのものを、PR 番号ごとに並べる。今の保存先は `_dir_of(repo)` の直下である。前のバージョンの保存先は、`NDF_WORKTREE_BASE` が無ければ `_previous_dir(common)` の直下、あれば `_legacy_roots` である。名前が `rf<数字>` でないディレクトリとシンボリックリンクは入れない
@@ -414,7 +414,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `verify_tree` | `domains/crossrefactor/local_gate.py` | 変更 | シグネチャは変えない | 検証用の作業場所を作って lock を掛けた後に `uv_share.share` を打つ。空きは確かめない |
+| `verify_tree` | `domains/crossrefactor/local_gate.py` | 変更 | シグネチャは変えない | 検証用の作業場所を作って lock を掛けた後に `uv_share.share_deps` を打つ。空きは確かめない |
 
 - `verify_tree`
   - 副作用: 既存に加えて `uv sync` の子のプロセス。`Shared.warning()` があれば標準エラーへ 1 行
