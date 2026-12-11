@@ -229,13 +229,18 @@ def remove_record(cwd: Path, repo: str, branch: str, gone: Callable[[], bool]) -
         path = base_record_path(cwd, repo, branch)
         with worker_paths.open_resolved(path.parent.parent) as top, _open_folder(top, path.parent.name) as wd:
             worker_paths.check_unshared(wd)
-            with _file_lock(Path(wd.path) / path.name):
-                data = worker_paths.read_bytes(wd, path.name, owned=True)
-                if data is None or _parsed(data).branch != branch or not gone():
-                    return
-                worker_paths.remove_file(wd, path.name)
+            _remove_held(wd, path.name, branch, gone)
     except (OSError, worker_paths.EntryError, Timeout, places.PlaceError, GitError):  # noqa: NDF401 ファイル: 消せない記録は残し、クリーンアップは続ける
         return
+
+
+def _remove_held(wd: worker_paths.WorkDir, name: str, branch: str, gone: Callable[[], bool]) -> None:
+    """`remove_record` の 3 と 4。書く側と同じロックの中で、`wd` の `name` が `branch` の記録で、ブランチが今も無いときだけ消す。"""
+    with _file_lock(Path(wd.path) / name):
+        data = worker_paths.read_bytes(wd, name, owned=True)
+        if data is None or _parsed(data).branch != branch or not gone():
+            return
+        worker_paths.remove_file(wd, name)
 
 
 @contextlib.contextmanager

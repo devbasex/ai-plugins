@@ -251,13 +251,14 @@ def _one(main: Git, main_dir: Path, pull: Pull, keep: Optional[str], rec: Record
     return _clean_branch(main, main_dir, pull.head_ref, rec, pull.merge_sha)
 
 
-def _clean_pull(main: Git, main_dir: Path, pull: Pull, strategy: Strategy, remote: str, rec: Record, repo_name: str) -> None:
+def _clean_pull(main: Git, pull: Pull, strategy: Strategy, remote: str, rec: Record, repo_name: str) -> None:
     """マージ済みの PR 1 件を片付ける。ブランチは主 worktree の排他の中で消し、記録は排他を外してから消す。
 
     ブランチが既に無いときも記録を消すのは、前のクリーンアップがブランチを消した後に記録を消せなかった（ロックを待ち切れ
     なかったなど）分を、クリーンアップをもう一度実行したときに回収するためである。フォークの PR のブランチ名は、マージ先の
     リポジトリのユニットを指さないので、記録を消さない（同じ名前のユニットの記録を残す）。
     """
+    main_dir = main.workdir()
     with mainlock.held(main):
         gone = _one(main, main_dir, pull, _keep_reason(main, main_dir, pull.head_ref, strategy, remote), rec)
     if gone and not pull.cross_repository:
@@ -337,7 +338,7 @@ def after_merge(main_dir: Path, numbers: list[int], hub: PullsReader, snapshot: 
         if pull is None or not pull.merged:
             rec.add("pr", str(n), outcomes.KEPT, "PR が見つからない" if pull is None else "PR がマージされていない")
             continue
-        _clean_pull(main, main_dir, pull, strategy, remote, rec, hub.repo)
+        _clean_pull(main, pull, strategy, remote, rec, hub.repo)
     main.run("worktree", "prune")
     # worktree の消えた割り当てのテスト環境を回収する（排他の外で行う。並列のレーンのクリーンアップを待たせない）
     t = testenv.target(main_dir)

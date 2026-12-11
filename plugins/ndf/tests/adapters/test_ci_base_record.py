@@ -407,9 +407,9 @@ def _pull(fork: bool = False) -> Pull:
     return Pull(5, "closed", True, SHA_A, BRANCH, "sprint/x", "", "clean", "a", "MEMBER", SHA_B, cross_repository=fork)
 
 
-def _clean(main: Path, fake: FakeMain, pull: Pull) -> merged.Record:
+def _clean(fake: FakeMain, pull: Pull) -> merged.Record:
     rec = merged.Record()
-    merged._clean_pull(fake, main, pull, None, "origin", rec, "o/r")  # type: ignore[arg-type]
+    merged._clean_pull(fake, pull, None, "origin", rec, "o/r")  # type: ignore[arg-type]
     return rec
 
 
@@ -425,20 +425,20 @@ def test_deleting_a_merged_branch_removes_its_record_outside_the_main_lock(
         return refused
 
     monkeypatch.setattr(worktree_repo, "delete_merged_branch", delete)
-    rec = _clean(main, fake, _pull())
+    rec = _clean(fake, _pull())
     assert [i["result"] for i in rec.items] == [result] and target.exists() is not removed
     assert removal.calls == ([False] if removed else [])  # 記録の書き手を待つ間、主 worktree の排他を持たない
 
 
 def test_an_absent_branch_still_removes_its_leftover_record(main: Path, removal: Removal) -> None:
     target = _stored(main)
-    rec = _clean(main, FakeMain(main, set()), _pull())
+    rec = _clean(FakeMain(main, set()), _pull())
     assert [i["result"] for i in rec.items] == ["absent"] and not target.exists()
 
 
 def test_a_fork_pull_keeps_the_record_of_the_same_branch_name(main: Path, removal: Removal) -> None:
     target = _stored(main)  # マージ先のリポジトリの、同じ名前のユニットの記録
-    rec = _clean(main, FakeMain(main, set()), _pull(fork=True))
+    rec = _clean(FakeMain(main, set()), _pull(fork=True))
     assert [i["result"] for i in rec.items] == ["absent"] and target.exists() and removal.calls == []
 
 
