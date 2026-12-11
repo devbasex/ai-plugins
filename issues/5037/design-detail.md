@@ -55,7 +55,7 @@ plugins/ndf/
         ├── records/{environments_decide *, environments *, cli, mvv_material_decide, mvv_gate, mvv_decide}.py
         ├── release/{merge_rejudge, land, trail, cli}.py
         ├── crossreview/{criteria_decide, reviewing, seats, fixer, verify, journal, report_decide, drive, cli, threads}.py
-        └── crossrefactor/{prompt_decide, items_decide, report_decide, drive}.py
+        └── crossrefactor/{prompt_decide, items_decide, symbols_decide, report_decide, drive}.py
 ```
 
 依存の向き: `core` は標準ライブラリと `adapters` だけに依ります。`progress` は `core` に、`domains` と `ci_*` は `progress` と `core` に依ります。逆向きの import は足しません。
@@ -101,7 +101,7 @@ plugins/ndf/
 | `src/ndf/core/route/__init__.py` | 変更 | 既定の値の中の `{{名前}}` を置き換える | — | モジュール | `resolve`（変更） |
 | `src/ndf/core/converge/participants.py` | 変更 | 担当の回答の object を、値の形を変えずに取り出す | — | モジュール | `object_of`（新設） |
 | `src/ndf/domains/crossreview/*.py` | 変更 | 指示にブロックを足し、`exempted` を突き合わせ、終わりに確かめ直し、PR へ書く文を伏せる | `environments`・`progress.gate.checks` | `FindingJournal`・`_Run`・モジュール | 下の「cross-review」 |
-| `src/ndf/domains/crossrefactor/{prompt_decide,items_decide,report_decide,drive}.py` | 変更 | 指示にブロックを足し、項目の `exempted` を突き合わせ、計画のコメントを残す形と伏せた文で組む | `environments`・`progress.gate.checks` | モジュール | 下の「cross-refactoring」 |
+| `src/ndf/domains/crossrefactor/{prompt_decide,items_decide,symbols_decide,report_decide,drive}.py` | 変更 | 指示にブロックを足し、項目の `exempted` を突き合わせ、計画のコメントを残す形と伏せた文で組む | `environments`・`progress.gate.checks` | モジュール | 下の「cross-refactoring」 |
 | 手順書・エージェント定義（`skills/`・`agents/`・`docs/contracts/`） | 変更 | 当たる範囲を共通原則へ指す | — | — | — |
 | テスト（設計書の「設計の結果」の `tests/`） | 新設・変更 | 各セクションの「単体テストの観点」を確かめる | — | — | — |
 
@@ -796,7 +796,7 @@ plugins/ndf/
 | `comment` | 当たらない判定が残す形とリンクで載る（条件 14） | 空なら見出しを出さない | `private` の値を引用した指摘はその値だけが置き換わり、ほかの文は残る |
 | `_github_hub`・`threads.GitHubPort` | `private` の値を引用した指摘が、インラインの指摘・返信・記録のコメントのどれにも載らない | 単独の `cross-review report` で再投稿しても載らない。定義の照会は 1 回の公開で 1 回だけ | 定義を読めない（`unreadable`）ときは値が無いので伏せない。偽物の口で確かめ、子のプロセスを起動しない |
 
-## cross-refactoring（`prompt_decide.py`・`items_decide.py`・`report_decide.py`・`drive.py`）
+## cross-refactoring（`prompt_decide.py`・`items_decide.py`・`symbols_decide.py`・`report_decide.py`・`drive.py`）
 
 満たす決定: 決定 8・9、受け入れ条件 10・14、I5
 
@@ -807,15 +807,15 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `propose` | `prompt_decide.py` | 変更 | `(pr: int, touched: Touched, candidates: str = "", mvv: str = "", scope: str = "") -> str` | 提案の指示にブロックを足し、当たらないとした項目は `exempted` に書き、`reason` に環境の名前・接続先・アカウントを書かないよう示す |
-| `plan` | `prompt_decide.py` | 変更 | `(pr: int, proposals: Sequence[Mapping[str, Any]], mvv: str = "", scope: str = "") -> str` | 計画の指示に同じブロックと同じ指示を足す。提案ごとに提案の番号（`P-<3 桁>`）を添え、計画の項目に採った提案の番号を必須の欄 `from` で返させる。提案が持つ当たらない判定は、`judge_exemptions` で定義と突き合わせた結果を `exempt_text` で添える（合う要素は環境を番号にした文、合わない要素は値を引用せずに「定義に合わない」）。生の値は指示に載せない |
+| `plan` | `prompt_decide.py` | 変更 | `(pr: int, proposals: Sequence[Mapping[str, Any]], mvv: str = "", scope: str = "", basis: Optional[ExemptBasis] = None) -> str` | 計画の指示に同じブロックと同じ指示を足す。提案ごとに提案の番号（`P-<3 桁>`）を添え、計画の項目に採った提案の番号を必須の欄 `from` で返させる。提案が持つ当たらない判定は、`judge_exemptions(raw, basis)` で定義と突き合わせた結果を `exempt_text` で添える（合う要素は環境を番号にした文、合わない要素は値を引用せずに「定義に合わない」）。生の値は指示に載せない。`basis` は `drive.py` が `scope` と同じ定義から `basis_of` で組んで渡す。定義が無いか読めないときだけ None で、そのときはすべて「定義に合わない」と載る |
 | `merge_proposals` | `items_decide.py` | 変更 | 変えない | まとめた提案に、並べた順の番号 `id`（`P-001` から）を振る。提案の `exempted` を、形を確かめずに生の値のまま引き継ぐ。同じ項目に複数の担当が提案したら、それぞれの値を 1 つの配列に並べる（配列でない値は 1 要素として並べる） |
-| `plan_items` | `items_decide.py` | 変更 | `(planned, touched, proposals: Sequence[Mapping[str, Any]] = ()) -> tuple[list, list]` | 項目を組む欄の許可リスト（`PLANNED`）に `exempted` と `from` を足す。各項目の `exempted` には、計画の担当が書いた値に、`from` が指す提案の `exempted` を足す（下の箇条）。`from` を確かめられない項目は、実行の前に `deferred` にする |
+| `plan_items` | `items_decide.py` | 変更 | `(planned, touched, proposals: Sequence[Mapping[str, Any]] = ()) -> tuple[list, list]` | 項目を組む欄の許可リスト（`PLANNED`）に `exempted` と `from` を足す。各項目の `exempted` には、計画の担当が書いた値に、項目と同じ関数を指す提案すべての `exempted` を機械で足す（下の箇条）。`from` と機械の照合が食い違う項目は `deferred` にする |
+| `same_symbol` | `symbols_decide.py` | 新設 | `(a: str, b: str) -> bool` | 2 つの `symbol` が同じ関数を指すか。対象の検査（`_name_matches`）と同じ規則で、片方が他方の修飾した名前か、同じ名前なら真 |
 | `masked_view` | `report_decide.py` | 新設 | `(state: Mapping[str, Any], clean: Cleaner) -> dict[str, Any]` | 状態の写しを作り、出力に載る自由記述（項目と見送りの `title`・`symbol`・`reason`、成立の判定の `reason`・`evidence`）を `clean` に通す。`symbol` を含めるのは、構文解析できない言語のファイルでは対象の検査がファイル名だけで項目を受け付け、AI が書いた任意の文字列が表と結果 JSON に出るためである。元の状態は書き換えない |
 | `_item_rows` | `report_decide.py` | 変更 | 変えない | `exempted` を持つ項目は理由の欄に `exempt_text` だけを載せ、`reason` を載せない |
 | `plan_comment`・`report` | `report_decide.py` | 変更 | `(pr, state, outcome, clean: Cleaner = _same, repo: str = "") -> str` | 初めに `masked_view(state, clean)` を通し、その写しから項目の表・見送りの理由（`_skipped_lines`）・成立の判定（`_judge_lines`）を組む。項目が受理したときのコミット（項目の欄 `exempted_commit`）ごとに `ExemptView.of` でまとめて `exempt_lines` を足す |
 | `_summary` | `drive.py` | 変更 | 変えない | 結果 JSON の項目の `symbol`・`title`・`reason` を、`masked_view` を通した写しから取る |
 | 実行の処理 | `drive.py` | 変更 | 変えない | 実行の始めに `environments.current` を 1 回打ち、`propose` と `plan` へブロックを渡す。提案と計画に渡した定義のコミットを状態の `definition_commits` に足す。計画を受けた後（計画の担当が結果を出さず提案で代えた場合も同じ）に、項目ごとの `exempted` を `judge_exemptions` で残す形へ置き換え、受理したコミット（`exempted_commit`）を項目に置く。合わない要素を持つ項目は `deferred`（理由「当たらない判定が定義に合わない」）にする |
-| `_Run.definitions` | `drive.py` | 新設 | 欄（`dict[str, Definition]`。キーはコミット） | 実行の中で読んだ定義をコミットごとに持つ。コミットで固定された定義は変わらないので、同じコミットを読み直さない |
 | `_recheck_item` | `drive.py` | 新設 | `(run: _Run, item: dict[str, Any]) -> bool` | 項目を実行する直前に、項目の当たらない判定を今の定義で確かめ直す。合わなければ `deferred`（理由「当たらない判定が今の定義に合わない」）にして偽を返す |
 | `_items` | `drive.py` | 変更 | 変えない | 途中の項目を `start` まで戻した後、各項目の `start` を置く前に `_recheck_item` を打ち、偽なら実行しない |
 | `_masker` | `drive.py` | 新設 | `(run: _Run) -> Cleaner` | PR と結果 JSON へ出す文の伏せ方を組む。`definition_commits` のすべての定義の `private` の値を `mask_private` に渡す。当時の定義を読めないコミットがあれば、自由記述を出さない関数を返す |
@@ -823,13 +823,20 @@ plugins/ndf/
 - `plan_items` の提案との結び付け
   - 理由: これまで計画の指示に並ぶ提案には `exempted` が無く、`_planned` は計画の担当が返した項目を使う。計画の担当が `exempted` を省くと、許可リストに足しても判定が消え、定義に合わない提案が照合を通らずに実行される
   - 文字列の一致で結ばない理由: 対象の検査（`symbols_decide.in_touched`）は、`run` と `Worker.run` のような書き方の違いを同じ関数として受け付ける。`path` と `symbol` の完全一致で結ぶと、計画の担当が関数名を修飾しただけで提案の判定が引き継がれない
-  - 事後条件: 項目の `from` は、空でない提案の番号の配列で、どれも今回の提案の番号でなければならない。満たせば、指す提案すべての `exempted` を項目の値に足す。計画の担当が `exempted` を省いても、関数名を書き直しても、提案の判定は項目に残る
-  - `from` が無い・空・知らない番号を含む項目は、`deferred`（理由「提案との結び付けを確かめられない」）にして実行しない。計画の担当が結果を出さず提案をそのまま項目にした経路では、提案自身の番号を `from` に置く
+  - 番号だけで結ばない理由: 計画の担当が、別の関数の提案の有効な番号を誤って返すことがある。番号が今回の提案にあるかだけを確かめると、本来の提案の判定が落ちる
+  - 機械の照合: 項目と提案が「同じ関数を指す」とは、`path` が同じで、`symbol` が対象の検査と同じ規則（`symbols_decide._name_matches` を 1 対 1 に使う新設の `same_symbol(a, b)`。一方が他方の修飾した名前か、同じ名前）で一致することをいう。`run` と `Worker.run` は一致し、`Worker.run` と `Other.run` は一致しない
+  - 事後条件: 項目と同じ関数を指す提案を、機械の照合で今回の提案からすべて集め、そのすべての `exempted` を項目の値に足す。計画の担当が `from` から一部の提案を省いても、`exempted` を省いても、関数名を修飾しても、提案の判定は項目に残る
+  - 次のどれかに当たる項目は、`deferred`（理由「提案との結び付けを確かめられない」）にして実行しない
+    - `from` が無い・空・今回の提案に無い番号を含む
+    - `from` が指す提案に、項目と同じ関数を指さないものがある（別の関数の有効な番号を返した）
+    - 機械の照合で、項目と同じ関数を指す提案が 1 件も無い
+  - 計画の担当が結果を出さず提案をそのまま項目にした経路では、提案自身の番号を `from` に置く
+- 予算との順序: これまでの `_plan` は `plan_items` の戻り値をそのまま予算の選定（`budget_decide.select`）へ渡し、選定は項目の状態を見ずに見積りを差し引いていた。この設計では、`plan_items` の後に、結び付けの検査と計画を受けた後の当たらない判定の突き合わせを済ませ、`open` の項目だけを予算の選定へ渡す。`deferred` にした項目は見積りを持たせず、理由を付けたまま `items` に残すので、完了の報告の見送りの理由に載る。実行されない項目が予算を占めて、実行できる項目が予算の外へ外れることは無い
 - `_recheck_item`
   - 理由: 項目の実行は AI の担当による実装で時間がかかる。計画の後や中断の間に利用者が環境へ `ended` を書くと、公開済みになった環境への操作を公開前の判定のまま実行してしまう。cross-review の終わりの確かめ（`_final_recheck`）と同じ方法で、実行の直前に確かめる
-  - 事後条件: `exempted` を持たない項目は照会せずに真。持つ項目は `environments.recheck` を打つ。`commits` には、項目の `exempted_commit` が `run.definitions` に無いときだけそれを渡し、読めた定義は `run.definitions` に足す。照会は今の起点の定義を確かめるためで、受理したときの定義は 1 回の実行で 1 回しか読まない。`unchanged` がすべて真なら真。照会できなければ偽（`deferred`）。結果は `run.definition` を置き換え、後の項目は新しい定義を基準にする
+  - 事後条件: `exempted` を持たない項目は照会せずに真。持つ項目は `environments.recheck` を打つ。`commits` には、項目の `exempted_commit` が `run.definition.commit` と違うときにそれを渡す。読んだ定義は持ち越さず、項目ごとに同じ照会で読み直す（下の「読んだ定義を持ち越さない理由」）。`unchanged` がすべて真なら真。照会できなければ偽（`deferred`）。結果は `run.definition` を置き換え、後の項目は新しい定義を基準にする
   - 再開の扱い: 再開では、計画を飛ばした後に `_items` が途中の項目を `start` まで戻してから、未実行の項目をこの確かめに通す。戻す前に状態を `deferred` に変えると、`next_open` がその項目を見つけず、途中のコミットが残って最終ゲートから PR へ送られるためである。未実行の項目はすべて実行の直前にこの確かめを通るので、再開だけのための確かめは置かない
-  - 副作用: `exempted` を持つ項目 1 件につき GraphQL 1 回。確かめの間に起点が替わっていれば 2 回（`recheck` の契約）。受理したときの定義は、まだ読んでいないコミットのときだけ同じ照会に載る。持たない項目と、`exempted` を持つ項目が 0 件の実行では増えない
+  - 副作用: `exempted` を持つ項目 1 件につき GraphQL 1 回。確かめの間に起点が替わっていれば 2 回（`recheck` の契約）。受理したときの定義は同じ照会に載るので、照会の回数は増えない。持たない項目と、`exempted` を持つ項目が 0 件の実行では増えない
 - 照会の組み方は次の 2 案を比べ、案 B を採った。案 A は実行の時間が長いほど古い定義で実行する。項目の実行は数分から数十分かかるので、計画の後や中断の間の公開を拾えない
 
 | 案 | 照会の回数 | 拾える変化 |
@@ -839,9 +846,13 @@ plugins/ndf/
 
 - `_masker`
   - 理由: `exempted_commit` は当たらない判定を持つ項目にしか付かない。`exempted` を省いて `reason` や題に値を写した項目では、当時の定義が分からない。再開の前に環境を定義から消すと、今の定義だけで伏せても前の回の値が残る
-  - 事後条件: `definition_commits` のうち `run.definitions` に無いコミットだけを、`environments.recheck` の `commits` に並べて 1 回で読み、`run.definitions` に足す。そのうえで、記録したコミットごとに読み取りの結果を確かめる。すべてのコミットの定義が `run.definitions` にあり、どれも `defined` か `absent` なら、すべての定義の `private_values` を重ねて伏せる
-  - 次のどれかに当たれば、自由記述を「（伏せた: 当時の定義を読めない）」に置き換える関数を返す。照会そのものが失敗した（`recheck` の 1 つ目が None）。照会は通ったが、記録したコミットの定義が戻り値に無い。戻った定義が `unreadable`。今の定義だけが読めても、過去の定義が 1 つでも欠ければ伏せ方を組まない。削除した環境の値は今の定義に無く、今の定義だけで伏せると漏れるためである
-  - 副作用: 記録したコミットがすべて `run.definitions` にあれば照会しない。項目の確かめで読んだ定義も使う。足りなければ、1 回の実行で最初に組むときだけ GraphQL 1 回（起点が替われば 2 回）。組んだ関数は実行の中で使い回す
+  - 事後条件: `definition_commits` を、`run.definition.commit` と同じもの（今の定義で足りる）と、違うもの（要求するコミット）に分ける。要求するコミットがあれば、`environments.recheck` の `commits` に並べて 1 回で読む。`recheck` の 2 つ目の戻り値は、要求したコミットだけの辞書である。今の定義と、要求したコミットごとの戻り値を合わせて、記録したすべてのコミットの定義がそろい、どれも `defined` か `absent` なら、すべての定義の `private_values` を重ねて伏せる
+  - 次のどれかに当たれば、自由記述を「（伏せた: 当時の定義を読めない）」に置き換える関数を返す。照会そのものが失敗した（`recheck` の 1 つ目が None）。照会は通ったが、要求したコミットの定義が 2 つ目の戻り値に無い。戻った定義が `unreadable`。今の定義だけが読めても、要求した過去の定義が 1 つでも欠ければ伏せ方を組まない。削除した環境の値は今の定義に無く、今の定義だけで伏せると漏れるためである
+  - 副作用: 記録したコミットがすべて今の定義のコミットと同じなら照会しない。違うものがあれば、1 回の実行で最初に組むときだけ GraphQL 1 回（起点が替われば 2 回）。組んだ関数は実行の中で使い回す
+- 読んだ定義を持ち越さない理由（Value 8「正本の外に写した値は、読む速さや費用を実測した根拠を設計文書に書いてから足される」）
+  - 2026-12-11 に、ai-plugins の既定ブランチの設定を読む GraphQL の照会を、過去のコミット 3 件の同じファイルを足した場合と足さない場合で 5 回ずつ測った。足さない場合は 378〜442 ミリ秒（中央値 387）、足した場合は 441〜836 ミリ秒（中央値 483、最も遅い 836 は 1 回目）だった。rate limit の費用はどちらも 1 だった
+  - 項目の確かめでは、過去のコミットを同じ照会に載せるので、照会の回数は持ち越しの有無で変わらない。持ち越して省けるのは 1 件あたり数十ミリ秒で、数分から数十分かかる項目の実行に比べて小さい。そのため、読んだ定義をコミットごとに実行の中で持ち越す仕組みは足さない
+  - `_masker` は、持ち越せば項目の確かめで読んだ定義で照会を 1 回省ける場合がある。省けるのは再開した実行の 1 回の照会（約 0.4 秒・rate limit の費用 1）だけなので、これも足さない
 
 ### 異常系の処理
 
@@ -856,13 +867,14 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `merge_proposals`・`plan_items` | 提案の `exempted` が `from` を通して項目まで生の値のまま残る | 同じ項目を 2 つの担当が提案すると、両方の値が 1 つの配列に並ぶ。計画の担当が題を書き直しても、関数名を `run` から `Worker.run` へ修飾しても、`from` が同じなら提案の値が残る | 計画の担当が `exempted` を省いた項目でも、定義に合わない提案の判定で `deferred` になる。計画の担当が結果を出さず提案で代えた経路でも同じ。`from` が無い・空・知らない番号を含む項目は `deferred` で実行しない |
-| `_recheck_item` | 受理したときと今の定義で、環境が有効で名前と記述が同じなら実行する | `exempted` を持たない項目は照会しない。同じコミットで受理した項目が 3 件あっても、受理したときの定義を読むのは 1 回だけ | 計画の後に環境に `ended` が付いた・環境を消した・照会できないと `deferred` で実行しない |
+| `merge_proposals`・`plan_items` | 提案の `exempted` が、同じ関数を指す提案の照合で項目まで生の値のまま残る | 同じ項目を 2 つの担当が提案すると、両方の値が 1 つの配列に並ぶ。計画の担当が題を書き直しても、関数名を `run` から `Worker.run` へ修飾しても提案の値が残る。2 つの提案を 1 つの項目に統合し、`from` から片方を省いても、省いた提案の値も残る | 計画の担当が `exempted` を省いた項目でも、定義に合わない提案の判定で `deferred` になる。計画の担当が結果を出さず提案で代えた経路でも同じ。`from` が無い・空・知らない番号を含む項目と、別の関数の提案の有効な番号を返した項目は `deferred` で実行しない |
+| 予算の選定 | `deferred` の項目を除いた `open` の項目だけで予算を使う | 結び付けを確かめられない項目と正常な項目が混ざり、予算が正常な項目の見積りの合計ちょうどのとき、正常な項目がすべて予算に入る | `deferred` の項目は見積りを持たず、完了の報告の見送りの理由に残る |
+| `_recheck_item` | 受理したときと今の定義で、環境が有効で名前と記述が同じなら実行する | `exempted` を持たない項目は照会しない。受理したときの定義は今の定義を確かめる照会に載り、項目 1 件の照会は 1 回のまま | 計画の後に環境に `ended` が付いた・環境を消した・照会できないと `deferred` で実行しない |
 | `_items` の再開 | 中断の前に項目がコミットを残し、再開の前に環境が公開された場合、項目は `start` まで戻されてから `deferred` になり、そのコミットは作業ブランチに残らない | — | — |
-| `propose`・`plan` | 承認済みの MVV の有無によらずブロックが載る（条件 10）。`plan` の提案の一覧に、提案の番号と、環境を番号にした当たらない判定の文が載る | `scope` が空なら載せない（呼び出し元は空を渡さない） | 提案の `exempted` に未公開の環境名や知らない欄の値を入れても、指示にその値が載らず「定義に合わない」と載る。形の違う要素でも整形が失敗しない |
+| `propose`・`plan` | 承認済みの MVV の有無によらずブロックが載る（条件 10）。`plan` の提案の一覧に、提案の番号と、環境を番号にした当たらない判定の文が載る。定義があるとき、`drive.py` は `basis_of` で組んだ `basis` を渡し、定義に合う提案が「定義に合わない」と載らない | `scope` が空なら載せない（呼び出し元は空を渡さない） | 提案の `exempted` に未公開の環境名や知らない欄の値を入れても、指示にその値が載らず「定義に合わない」と載る。形の違う要素でも整形が失敗しない |
 | `_item_rows`・`plan_comment`・`report` | `exempted` を持つ項目は残す形の文だけが載り、`reason` が載らない（条件 14） | `exempted` が無ければ今の行と同じ | `exempted` を書かずに `private` の値（`000000000000`・`app.example.test`）を `reason` へ写した項目は、計画のコメントにも完了の報告にもその値が載らない。見送りの理由と成立の判定の理由に写した値も、完了の報告に載らない |
 | `_summary` | — | — | `private` の値を題・理由・`symbol` に写した項目でも、結果 JSON の `items` にその値が載らない。構文解析できない言語のファイルでファイル単位に受け付けた項目の `symbol` でも同じ |
-| `_masker` | 前の回の定義のコミットを記録していれば、再開の前に環境を消しても、前の回の値が伏せられる | 記録したコミットがすべて読んだ定義にあれば照会しない | 照会が失敗したとき、照会は通ったが過去のコミットの定義が戻らなかったとき（今の定義だけが読めたとき）、戻った定義が `unreadable` のときは、題と理由を出さない |
+| `_masker` | 前の回の定義のコミットを記録していれば、再開の前に環境を消しても、前の回の値が伏せられる。今の定義と同じコミットと違うコミットが混ざり、違うコミットの定義がすべて戻れば伏せ方を組む（今の定義と同じコミットは要求せず、戻り値に無くても欠けとみなさない） | 記録したコミットがすべて今の定義のコミットと同じなら照会しない | 照会が失敗したとき、照会は通ったが過去のコミットの定義が戻らなかったとき（今の定義だけが読めたとき）、戻った定義が `unreadable` のときは、題と理由を出さない |
 | 実行の処理 | 合う `exempted` の項目は実行する | — | 合わない要素を持つ項目は `deferred` |
 
 ## 手順書とエージェント定義
