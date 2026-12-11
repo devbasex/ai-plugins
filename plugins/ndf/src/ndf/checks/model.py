@@ -47,12 +47,16 @@ class CheckError(Exception):
 
 @dataclass(frozen=True)
 class Finding:
-    """1 つの規則が 1 つの箇所で見つけた違反。`path` はリポジトリの根からの相対のパス。"""
+    """1 つの規則が 1 つの箇所で見つけた違反。`path` はリポジトリの根からの相対のパス。
+
+    `related` は、指摘を付けた箇所のほかに違反に関わるファイル（重複の相手）。ラチェットが変更したファイルの指摘を選ぶときに見る。
+    """
 
     rule: str
     path: str
     line: int
     detail: str
+    related: tuple[str, ...] = ()
 
     def as_item(self) -> dict[str, Any]:
         return {"rule": self.rule, "path": self.path, "line": self.line, "detail": self.detail}
@@ -421,4 +425,39 @@ def load_rules(path: Path = RULES_PATH) -> dict[str, Any]:
     bad = [code for code, rule in data["smells"].items() if rule["suppress"] not in ("none", "boundary", "boundary-or-limit")]
     if bad:
         raise CheckError(f"規則のデータの mark が知らない値: {bad}")
+    if wrong := _copy_dup_error(data["copy_dup"]):
+        raise CheckError(f"規則のデータの copy_dup が違う: {path}: {wrong}")
     return data
+
+
+def _kept_item_error(item: Any) -> Optional[str]:
+    """`copy_dup.kept` の 1 項目の形の誤り（無ければ None）。"""
+    functions = item.get("functions") if isinstance(item, dict) else None
+    if not isinstance(functions, list) or len(functions) < 2:
+        return "functions が 2 本以上の list でない"
+    if not all(isinstance(f, dict) for f in functions):
+        return "functions がオブジェクトの list でない"
+    texts = [item.get("reason"), *(f.get(key) for f in functions for key in ("path", "name"))]
+    if not all(isinstance(text, str) and text for text in texts):
+        return "path・name・reason のどれかが空でない文字列でない"
+    if "body" in item and item["body"] not in ("same", "differs"):
+        return "body が same でも differs でもない"
+    if item.get("body") == "differs" and len({f["name"] for f in functions}) > 1:
+        return "body が differs の項目の関数の名前がそろっていない"
+    return None
+
+
+def _copy_dup_error(conf: Any) -> Optional[str]:
+    """規則 `copy-dup-body` と `kept` が使う値の誤り（無ければ None）。使う側のキーの参照に任せると、結果 JSON を出さずに落ちる。"""
+    if not isinstance(conf, dict) or type(conf.get("min_body_nodes")) is not int or conf["min_body_nodes"] < 1:
+        return "min_body_nodes が 1 以上の整数でない"
+    kept = conf.get("kept")
+    if not isinstance(kept, list):
+        return "kept が list でない"
+    for number, item in enumerate(kept):
+        if wrong := _kept_item_error(item):
+            return f"kept の {number + 1} 番目の項目の {wrong}"
+    listed = [(f["path"], f["name"]) for item in kept for f in item["functions"]]
+    if repeated := sorted({pair for pair in listed if listed.count(pair) > 1}):
+        return f"kept に同じ関数が 2 回以上ある: {repeated}"
+    return None
