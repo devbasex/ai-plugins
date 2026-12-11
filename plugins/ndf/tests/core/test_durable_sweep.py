@@ -137,24 +137,69 @@ def _fail_in_session(root: Path, key: str) -> None:
         durable.start(sweep_failed_flow, f"wf-{key}", "失敗")
 
 
-def test_sweep_keeps_a_recent_failure_so_the_next_session_can_resume_from_it(root):
-    """#5550: 失敗からの続きを待つ `ERROR` の実行は、別の起動の片付けが走っても移さず、次のセッションが失敗の記録を読める。"""
-    _fail_in_session(root, "failed")
-    _fail_in_session(root, "abandoned")
+def test_a_held_failure_survives_every_sweep_and_the_next_session_resumes_from_it(root):
+    """#5550: 失敗からの続きを待つ保持の目印のあるキーは、保存の日数を過ぎた片付けでも移さず、次のセッションが失敗の記録を読める。
 
-    kept = durable.sweep(root, _later(hours=25))
-    assert kept.retired == [] and kept.warnings == []
+    保持の目印の無い失敗したキーは、これまでどおり最初の片付けで移す。
+    """
+    _fail_in_session(root, "failed")
+    durable.hold_name(root, durable.run_name("failed"))
+    _fail_in_session(root, "other")
+
+    first = durable.sweep(root, _later(hours=25))
+    assert [p.name for p in first.retired] == [f"{durable.run_name('other')}.sqlite"]
+    aged = durable.sweep(root, _later(days=durable.keep_days() + 1))
+    assert aged.retired == [] and aged.warnings == []
     assert f"{durable.run_name('failed')}.sqlite" in _key_files(root, "failed")
 
-    # 計画の続きが読む記録（状態と失敗したステップ）が、元の場所に残っている
+    # 計画の続きが読む記録（状態と失敗したステップ）が、元の場所に残っている。続けられて保持の目印を外せば、抜けるときに移す
     with durable.session(root, "failed"):
         assert durable.status("wf-failed") == "ERROR"
         found = durable.failure("wf-failed")
         assert found is not None and found.step == "sweep_failing_step"
+        durable.release_name(root, durable.run_name("failed"))
+    assert _key_files(root, "failed") == []
 
-    # `KEEP` の日数を過ぎた失敗は、続きを待たないものとして移す
-    aged = durable.sweep(root, _later(days=durable.keep_days() + 1))
-    assert [p.name for p in aged.retired] == [f"{durable.run_name('abandoned')}.sqlite"]
+
+def test_sweep_does_not_open_the_file_of_a_held_key(root):
+    """保持の目印のあるキーは DB を開かない（読めないファイルでも警告にならない）。"""
+    durable.prepare_store(root)
+    body = root / "dbos" / f"{durable.run_name('held')}.sqlite"
+    body.parent.mkdir(parents=True, exist_ok=True)
+    body.write_bytes(b"this is not a database" * 100)
+    durable.hold_name(root, durable.run_name("held"))
+    result = durable.sweep(root, _later(hours=25))
+    assert result.warnings == [] and result.retired == [] and result.busy == 0
+
+
+def test_session_does_not_retire_a_held_key_and_sweep_drops_a_hold_without_its_file(root):
+    _finish_without_retire(root, "kept")
+    durable.hold_name(root, durable.run_name("kept"))
+    assert durable.retire(root, "kept") is None
+    durable.release_name(root, durable.run_name("kept"))
+    assert durable.retire(root, "kept") is not None
+
+    durable.hold_name(root, durable.run_name("gone"))
+    durable.sweep(root, _later(hours=25))
+    assert not (root / "dbos" / f"{durable.run_name('gone')}.hold").exists()
+
+
+def test_sweep_url_skips_a_held_key_without_reading_it(root, monkeypatch):
+    """URL の片付けも、保持の目印のあるキーはロックも記録も読まない（保存の日数を過ぎても消さない）。"""
+    from ndf.core import durable_sweep
+
+    name = durable.run_name("held")
+    old = datetime.now(UTC) - timedelta(days=durable.keep_days() + 1)
+    row = type("Row", (), {"run_name": name, "started_at": old})()
+    monkeypatch.setattr(durable_sweep, "_runs", lambda url: [row])
+
+    def unread(*_args):
+        raise AssertionError("保持の目印のあるキーを読んだ")
+
+    root.mkdir(parents=True, exist_ok=True)
+    durable.hold_name(root, durable.run_name("held"))
+    out = durable_sweep.sweep_url(root, "postgresql://unused.invalid/x", durable_sweep.Records(unread, unread), datetime.now(UTC))
+    assert not out.skipped and out.deleted == [] and out.warnings == []
 
 
 # --- 現状固定: キーごとのファイルの走査（_sweep_live） --------------------------------------

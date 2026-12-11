@@ -40,6 +40,8 @@ SIDE_SUFFIXES = ("-wal", "-shm", "-journal")
 DB_SUFFIX = ".sqlite"
 CHECKED_SUFFIX = ".checked"
 LOCK_SUFFIX = ".lock"
+# 失敗からの続きを待つ間、キーの記録を片付けで移さない・消さない保持の目印の接尾辞（#5550 の決定 3）
+HOLD_SUFFIX = ".hold"
 FINISHED = frozenset({"SUCCESS", "ERROR", "CANCELLED"})
 # 表の移行の前に取るキーのファイルのバックアップの保存先（dbos/ の下）
 BACKUP_DIR = "backup"
@@ -126,25 +128,40 @@ def _drop_markers(body: Path) -> None:
     body.with_suffix(LOCK_SUFFIX).unlink(missing_ok=True)
 
 
-def _recent_failure(record: Any, failed_since: datetime) -> bool:
-    """`failed_since` 以後に `ERROR` で終わった実行か（終わった時刻が無ければ新しいとみなす）。"""
-    return record.status == "ERROR" and (record.updated_at is None or record.updated_at >= failed_since)
+def _hold_mark(root: Path, name: str) -> Path:
+    return _dbos_dir(root) / f"{name}{HOLD_SUFFIX}"
 
 
-def retire_name(root: Path, name: str, records: Records, now: datetime, failed_since: datetime | None = None) -> Path | None:
+def is_held(root: Path, name: str) -> bool:
+    """キーの名前 `name` の記録が、失敗からの続きを待つ保持の目印を持つか。"""
+    return _hold_mark(root, name).exists()
+
+
+def hold_name(root: Path, name: str) -> None:
+    """キーの名前 `name` の記録を、失敗からの続きを待つ間は片付けで移さない・消さない保持の目印を置く。"""
+    mark = _hold_mark(root, name)
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.touch()
+
+
+def release_name(root: Path, name: str) -> None:
+    """失敗からの続きを待つ保持の目印を外す。保持の目印が無ければ何もしない。"""
+    _hold_mark(root, name).unlink(missing_ok=True)
+
+
+def retire_name(root: Path, name: str, records: Records, now: datetime) -> Path | None:
     """キーの名前 `name` のファイルの耐久ワークフローがすべて終わっていれば retired/ へ移し、移した先を返す。待ちがあれば何もしない。
 
-    `failed_since` を渡すと、その時刻以後に `ERROR` で終わった実行を持つファイルも移さない。失敗した実行は、記録から失敗した
-    ステップへ流し直して続けるため（#5550 の決定 3）、移すと次の起動が記録を見つけられず最初から流す。
+    失敗からの続きを待つ保持の目印（`hold_name`）を持つキーは、DB を開かずに何もしない。移すと、次の起動が失敗の記録を見つけられず、
+    失敗したステップからでなく最初から流す（#5550 の決定 3）。
     """
     body = _dbos_dir(root) / f"{name}{DB_SUFFIX}"
     if not body.exists():
         _drop_markers(body)
         return None
-    found = records.read(locks.sqlite_url(body), None)
-    if any(r.status not in FINISHED for r in found):
+    if is_held(root, name):
         return None
-    if failed_since is not None and any(_recent_failure(r, failed_since) for r in found):
+    if any(r.status not in FINISHED for r in records.read(locks.sqlite_url(body), None)):
         return None
     conn = sqlite3.connect(body, timeout=30)
     try:
@@ -204,17 +221,17 @@ def _sweep_live(root: Path, records: Records, now: datetime, out: SweepResult) -
 def _retire_finished(root: Path, records: Records, now: datetime, out: SweepResult) -> None:
     """開いているプロセスのいないキーのファイルのうち、耐久ワークフローがすべて終わったものを retired/ へ移す。
 
-    `KEEP` の日数より新しい `ERROR` を持つファイルは、失敗からの続きを待つので移さない。URL の片付け（`sweep_url`）が
-    終わった実行を `KEEP` の日数まで消さないのと同じ期間だけ残す。
+    失敗からの続きを待つ保持の目印を持つキーは、ロックも DB も開かずに飛ばす。
     """
-    failed_since = now - timedelta(days=keep_days())
     for body in sorted(_dbos_dir(root).glob(f"*{DB_SUFFIX}")):
+        if is_held(root, body.stem):
+            continue
         with locks.file_run_lock(_dbos_dir(root) / f"{body.stem}{LOCK_SUFFIX}", wait=False) as held:
             if held is None:
                 out.busy += 1
                 continue
             try:
-                moved = retire_name(root, body.stem, records, now, failed_since)
+                moved = retire_name(root, body.stem, records, now)
             except Exception as exc:  # noqa: BLE001 ファイル: 1 つのファイルを読めなくても片付けを止めず、warnings に載せる
                 out.warnings.append(f"{body}: {exc}")
                 continue
@@ -223,11 +240,12 @@ def _retire_finished(root: Path, records: Records, now: datetime, out: SweepResu
 
 
 def _drop_orphans(root: Path) -> None:
-    """本体の無い `.checked` と、本体が無くだれも持たない `.lock` を消す。"""
+    """本体の無い `.checked`・`.hold` と、本体が無くだれも持たない `.lock` を消す。"""
     dbos_dir = _dbos_dir(root)
-    for mark in dbos_dir.glob(f"*{CHECKED_SUFFIX}"):
-        if not mark.with_suffix(DB_SUFFIX).exists():
-            mark.unlink(missing_ok=True)
+    for suffix in (CHECKED_SUFFIX, HOLD_SUFFIX):
+        for mark in dbos_dir.glob(f"*{suffix}"):
+            if not mark.with_suffix(DB_SUFFIX).exists():
+                mark.unlink(missing_ok=True)
     for lock in dbos_dir.glob(f"*{LOCK_SUFFIX}"):
         if lock.with_suffix(DB_SUFFIX).exists():
             continue
@@ -261,6 +279,7 @@ def sweep_url(root: Path, database_url: str, records: Records, now: datetime | N
     """実行の一覧のキーのうち、実行（子を含む）がすべて終わって `KEEP` の日数を過ぎたキーの実行と実行の一覧の行を消す（A6・A12）。
 
     目印と排他は `sweep` と同じ。キーごとに DB 側のキーのロックを待たずに試し、取れないキーは触らない（I13）。
+    失敗からの続きを待つ保持の目印（`hold_name`。保存先の `dbos/` に置く）を持つキーは、ロックも記録も読まずに飛ばす。
     消すときは集めた ID をすべて並べて `delete_workflows` を呼び、`delete_children` には頼らない（I8）。
     """
 
@@ -272,6 +291,8 @@ def sweep_url(root: Path, database_url: str, records: Records, now: datetime | N
             rows = []
         cutoff = now - timedelta(days=keep_days())
         for row in rows:
+            if is_held(root, row.run_name):
+                continue
             try:
                 _sweep_url_run(database_url, row.run_name, row.started_at, cutoff, records, out)
             except Exception as exc:  # noqa: BLE001 ネットワーク: 1 つのキーを片付けられなくても止めず、warnings に載せる

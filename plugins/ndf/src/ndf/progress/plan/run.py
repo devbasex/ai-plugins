@@ -968,6 +968,7 @@ def advance(where: Where, plan: str, pol: Policy, before: Callable[[], None] | N
     最初に `NDF_LANES_RUN` を置く。切り離しても直接打っても、耐久ワークフローが起動する子のプロセスが書き手のマーカーを受け継ぐ（決定 23）。
     `before` は実行のキーのロックを取った後、DBOS を起動する前に打つ（`durable.session`）。完了した計画では打たない。
     どの実行を流すかは `run_resume.pick`、今回の実行が `ERROR` で終われば `RunStopped`（`store_busy`・`workflow_failed`。#5550）。
+    `RunStopped` で止まるときは、失敗の記録を片付けで移さない・消さない保持の目印を置き、計画が続けられたら外す（`run_resume.run`）。
     """
     os.environ[identity.env_name("lanes-run")] = plan
     plan_id = table.plan_id(where.repo, plan)
@@ -977,18 +978,7 @@ def advance(where: Where, plan: str, pol: Policy, before: Callable[[], None] | N
         return RunState(outcome=run_decide.OUTCOME_COMPLETED).as_result()
     seen = run_resume.Seen(where.url, where.root, plan_id, events, functools.partial(workflow_id, plan), spec_of(where, plan_id, plan, pol))
     with durable.session(where.root, run_key(plan), before=before, revision=LANES_REVISION), _indexed_until_done(plan_id):
-        attempt = 1
-        while True:
-            attempt, go, recorded = run_resume.pick(seen, attempt, functools.partial(durable.start, lanes_workflow))
-            try:
-                done = go()
-            except Exception as exc:
-                raise run_resume.stopped_by(seen, attempt, exc) from exc
-            # 中止を起動できずに終えた 1 本と区切りで止めて終えた 1 本は記録した結果を返すだけになるので、打ち直したら次の ID で
-            # 中止を試し直す・再開した計画を続ける。今回流した実行の結果はそのまま返す
-            if not recorded or done["outcome"] not in run_decide.OUTCOMES_RESTARTABLE:
-                return done
-            attempt += 1
+        return run_resume.run(seen, durable.run_name(run_key(plan)), functools.partial(durable.start, lanes_workflow))
 
 
 def record_dir(cwd: Path, plan: str) -> Path:

@@ -370,6 +370,11 @@ def _advance(where):
     return plan_run.advance(where, "p6", plan_run.policy())
 
 
+def _held(where):
+    """失敗の記録を片付けで移さない保持の目印（`durable.hold_name`）が計画 p6 のキーにあるか。"""
+    return (where.root / durable.DBOS_DIR / f"{durable.run_name(plan_run.run_key('p6'))}{durable.HOLD_SUFFIX}").exists()
+
+
 def test_advance_stops_with_workflow_failed_for_a_code_exception_instead_of_raising_the_recorded_one(runs, running):
     """再現: リトライを使い切った `ERROR` の実行から起動しても、記録した例外を返し直さず、人へ戻す止まりで終わる。"""
     where, _ = running
@@ -398,9 +403,12 @@ def test_advance_forks_a_code_exception_only_after_a_start_that_names_the_failed
     with pytest.raises(run_failed.RunStopped):
         _advance(where)
     assert runs.forked() == []
+    # 止まっている間は、片付けが失敗の記録を移さないよう保持の目印を置き、続けられたら外す
+    assert _held(where)
     resume(failed=[WID])
     assert _advance(where)["outcome"] == "completed"
     assert runs.forked() == [("fork", WID, 4, WID2)]
+    assert not _held(where)
 
 
 def test_advance_does_not_fork_a_failure_that_happened_after_the_start(runs, running):
@@ -470,6 +478,7 @@ def test_advance_stops_with_store_busy_when_this_run_used_up_its_retries(runs, r
         _advance(where)
     assert stopped.value.kind == BUSY and stopped.value.failure["workflow"] == WID2
     assert runs.forked() == [("fork", WID, 7, WID2)]  # 今回の実行をもう 1 本 fork しない
+    assert _held(where)
     out = plan_cli._stopped(stopped.value)
     assert causes.exit_code(out["cause"]["kind"]) == 75
     assert "FAKE" not in json.dumps(out, ensure_ascii=False)
@@ -520,6 +529,7 @@ def test_advance_reraises_an_exception_that_left_no_failed_run(runs, running):
     plan_run.durable.start = start
     with pytest.raises(Unreachable):
         _advance(where)
+    assert not _held(where)  # 失敗の記録が無いので保持の目印は置かない
 
 
 def test_advance_reports_the_unreceived_requests_of_a_deliver_failure(runs, running):

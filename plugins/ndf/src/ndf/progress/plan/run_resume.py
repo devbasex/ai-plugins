@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from ndf.core import durable
 from ndf.progress import lane, model, store
 from ndf.progress import plan as table
-from ndf.progress.plan import run_failed
+from ndf.progress.plan import run_decide, run_failed
 
 NO_START = table.Resumed(failed=False, rerun=False)
 
@@ -80,7 +80,7 @@ def pick(
             return attempt, lambda: begin(wid, spec), False
         if state != "ERROR":
             return attempt, lambda: durable.result(wid), True
-        # 次の番号の状態は、そのまま次の周回の状態にする（同じ ID を読み直さない）
+        # 次の番号の状態は、そのままループの次の 1 回で使う（同じ ID を読み直さない）
         successor = durable.status(ids(attempt + 1))
         if successor is None:
             break
@@ -97,3 +97,34 @@ def pick(
         return attempt + 1, lambda: begin(new_id, spec), False
     step = failure.function_id
     return attempt + 1, lambda: durable.fork(wid, step, new_id), False
+
+
+def run(seen: Seen, name: str, begin: Callable[[str, dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+    """`pick` が選んだ実行を流し、計画の結果を返す。今回の実行が `ERROR` で終われば `stopped_by` の例外を投げる。
+
+    `RunStopped` で止まるときは、キーの名前 `name` に保持の目印（`durable.hold_name`）を置き、片付けが失敗の記録を移さない・
+    消さないようにする。移すと、次の起動が失敗の記録を見つけられず、失敗したステップからでなく最初から流す。計画が続けられたら外す。
+    呼び手は `durable.session` の中で呼ぶ（抜けるときの退避の前に目印を外す）。
+    """
+    try:
+        done = _run_until_done(seen, begin)
+    except run_failed.RunStopped:
+        durable.hold_name(seen.root, name)
+        raise
+    durable.release_name(seen.root, name)
+    return done
+
+
+def _run_until_done(seen: Seen, begin: Callable[[str, dict[str, Any]], dict[str, Any]]) -> dict[str, Any]:
+    attempt = 1
+    while True:
+        attempt, go, recorded = pick(seen, attempt, begin)
+        try:
+            done = go()
+        except Exception as exc:
+            raise stopped_by(seen, attempt, exc) from exc
+        # 中止を起動できずに終えた 1 本と区切りで止めて終えた 1 本は記録した結果を返すだけになるので、打ち直したら次の ID で
+        # 中止を試し直す・再開した計画を続ける。今回流した実行の結果はそのまま返す
+        if not recorded or done["outcome"] not in run_decide.OUTCOMES_RESTARTABLE:
+            return done
+        attempt += 1

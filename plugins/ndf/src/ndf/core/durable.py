@@ -101,6 +101,7 @@ from ndf.core.durable_sweep import (
     DB_SUFFIX as DB_SUFFIX,
     DBOS_DIR as DBOS_DIR,
     FINISHED as FINISHED,
+    HOLD_SUFFIX as HOLD_SUFFIX,
     LOCK_SUFFIX as LOCK_SUFFIX,
     RETIRED_DIR as RETIRED_DIR,
     SIDE_SUFFIXES as SIDE_SUFFIXES,
@@ -109,8 +110,10 @@ from ndf.core.durable_sweep import (
     _dbos_dir,
     _free_name,
     _move_out,
+    hold_name as hold_name,
     is_fresh as is_fresh,
     keep_days as keep_days,
+    release_name as release_name,
     touch_mark as touch_mark,
 )
 
