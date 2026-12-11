@@ -738,6 +738,12 @@ def read_answer_result(directory: Path) -> Optional[dict[str, Any]]:
     return got if got is not None and got["result"] in ANSWER_RESULTS else None
 
 
+def answer_entered(directory: Path, tool_use_id: str) -> bool:
+    """質問 `tool_use_id` の回答が入力済みか（質問ごとの最新の結果が `entered`）。"""
+    got = read_answer_result(directory)
+    return got is not None and got["tool_use_id"] == tool_use_id and got["result"] == "entered"
+
+
 def read_or_empty(path: Path) -> dict[str, Any]:
     """シグナルファイルの中身。無い・読めない・壊れていれば空。"""
     try:

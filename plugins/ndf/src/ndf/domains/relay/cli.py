@@ -249,8 +249,7 @@ def _denials_reset(args: argparse.Namespace) -> int:
 
 
 def _already_entered(directory: Path, tool_use_id: str) -> bool:
-    got = signals.read_answer_result(directory)
-    return got is not None and got["tool_use_id"] == tool_use_id and got["result"] == "entered"
+    return signals.answer_entered(directory, tool_use_id)
 
 
 def _wait_result(directory: Path, tool_use_id: str, attempt: str, deadline: float, legacy: bool = False) -> Optional[dict[str, Any]]:

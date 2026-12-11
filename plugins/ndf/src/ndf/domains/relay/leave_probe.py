@@ -73,8 +73,7 @@ def attempt_outcome(wrapper: str, tool_use_id: str, attempt: str) -> Optional[st
 
 def answer_entered(wrapper: str, tool_use_id: str) -> bool:
     """質問 `tool_use_id` の回答が入力済みか（質問ごとの最新の結果が `entered`）。"""
-    got = signals.read_answer_result(wrapper_directory(wrapper))
-    return got is not None and got["tool_use_id"] == tool_use_id and got["result"] == "entered"
+    return signals.answer_entered(wrapper_directory(wrapper), tool_use_id)
 
 
 def _request_target(path: Path) -> Optional[str]:
