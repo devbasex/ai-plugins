@@ -428,10 +428,25 @@ class _Kit:
         self.told = False
         # 実行記録で状態が `ERROR` の実行の ID（`Ports.failed_among` が絞って返す）。None なら記録を読めない
         self.failed = [keep.plan_run.workflow_id("p6")]
+        # 読むたびに先頭から使う `failed` の値（空なら `failed` を使う）。読み直しで読めるようになる記録を作る
+        self.reads = []
+        # 開き直した知らせ（閉じたキー・本文・理由）。`still_open` が偽なら `start` が閉じた後として開き直さない
+        self.replaced_downs, self.still_open = [], True
         self.clock_now = 0.0
 
     def _failed_among(self, where, plan, ids):
-        return None if self.failed is None else [i for i in ids if i in self.failed]
+        failed = self.reads.pop(0) if self.reads else self.failed
+        return None if failed is None else [i for i in ids if i in failed]
+
+    def _open(self, where, plan, body, reason):
+        self.downs.append(body)
+        self.reasons.append(reason)
+        return f"r{len(self.downs)}"
+
+    def _replace(self, where, plan, key, body, reason):
+        if self.still_open:
+            self.replaced_downs.append((key, body, reason))
+        return self.still_open
 
     def ports(self):
         def spawn(argv, cwd, log):
@@ -450,7 +465,8 @@ class _Kit:
             own_entry=lambda: Path("/own/bin/ndf"),
             spawn=spawn,
             probe=probe,
-            open_run_down=lambda where, plan, body, reason: (self.downs.append(body), self.reasons.append(reason)),
+            open_run_down=self._open,
+            replace_run_down=self._replace,
             run_down_told=lambda where, plan: self.told,
             failed_among=self._failed_among,
             replace=lambda entry, argv: self.replaced.append((entry, argv, os.get_inheritable(int(argv[-1])))),
@@ -702,9 +718,33 @@ def test_5550_an_unreadable_record_tells_other_without_the_child_values_and_says
     keep.run(where, PLAN, fake.ports())
     (down,) = fake.downs
     assert down["cause"] == "other" and "workflow" not in down and "command" not in down
-    # 読み直さずにすぐ知らせる
-    assert keep_decide.UNVERIFIED.format(plan=PLAN) in down["reason"] and fake.sleeps == []
+    assert keep_decide.UNVERIFIED.format(plan=PLAN) in down["reason"]
     assert failure["workflow"] not in json.dumps([down, fake.reasons], ensure_ascii=False)
+    # 知らせた後に上限の回数まで読み直し、読めなければ知らせを開き直さない
+    assert fake.sleeps == [5, 10, 20, 30, 30] and fake.replaced_downs == []
+
+
+def test_5550_the_keeper_rereads_an_unreadable_record_and_reopens_the_notice_with_the_command(kit):
+    where, make = kit
+    fake = make([_Child([1], _stopped("workflow_failed", _failure(workflow=keep.plan_run.workflow_id(PLAN))))])
+    fake.reads = [None, None, [keep.plan_run.workflow_id(PLAN)]]
+    got = keep.run(where, PLAN, fake.ports())
+    assert got["outcome"] == "gave_up"
+    # 停止は先に知らせ、読めた時点で同じ知らせを閉じて続けるコマンドを載せて開き直す
+    (first,) = fake.downs
+    assert first["cause"] == "other"
+    ((key, down, _),) = fake.replaced_downs
+    assert key == "r1" and fake.sleeps == [5, 10]
+    assert down["cause"] == "workflow_failed" and down["command"] == f"ndf lanes start --resume {PLAN}"
+    assert keep_decide.UNVERIFIED.format(plan=PLAN) not in down["reason"]
+
+
+def test_5550_the_keeper_stops_rereading_when_start_closed_the_notice(kit):
+    where, make = kit
+    fake = make([_Child([1], _stopped("workflow_failed", _failure(workflow=keep.plan_run.workflow_id(PLAN))))])
+    fake.reads, fake.still_open = [None, [keep.plan_run.workflow_id(PLAN)]], False
+    keep.run(where, PLAN, fake.ports())
+    assert fake.replaced_downs == [] and fake.sleeps == [5]
 
 
 def test_5550_the_keeper_restarts_a_store_busy_child_and_tells_the_congestion(kit):

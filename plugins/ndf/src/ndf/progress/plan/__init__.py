@@ -376,8 +376,13 @@ def start_plan(
 
 
 def gave_up_down(request: lane.Request) -> bool:
-    """起動し直しをやめた知らせ（`run_down` で `gave_up` が真）か。`start` だけが閉じる。"""
+    """起動し直しをやめた知らせ（`run_down` で `gave_up` が真）か。`start` と、知らせ直す見守りプロセス（`close_run_down`）だけが閉じる。"""
     return request.body.get("kind") == keep_decide.RUN_DOWN and bool(request.body.get("gave_up"))
+
+
+def close_run_down(conn: sa.Connection, pid: str, key: str, reason: str, actor: str) -> None:
+    """見守りプロセスが、実行記録を読み直せたので開き直す前の、起動し直しをやめた知らせ `key` を閉じる。"""
+    _append(conn, pid, [model.EventDraft("request_closed", actor, key, reason=reason)])
 
 
 def source_mismatch(saved: Optional[Mapping[str, Any]], inputs: PlanInputs) -> Optional[str]:

@@ -285,16 +285,34 @@ def _popen_run(argv: Sequence[str], cwd: Path, log: IO[bytes]) -> Child:
     )
 
 
-def _open_run_down(where: plan_run.Where, plan: str, body: dict[str, Any], reason: str) -> None:
-    """知らせを開く。`body` の `requests` は、計画に保存したリクエストとそのレーンの組と突き合わせる（`keep_decide.checked_requests`）。
+def _open_in(conn: Any, pid: str, plan: str, body: dict[str, Any], reason: str) -> str:
+    view, _ = lane.read_plan(conn, pid)
+    body, note = keep_decide.checked_requests(plan, body, {k: r.lane for k, r in view.requests.items()})
+    return table.open_request(conn, pid, body, f"{reason}。{note}" if note else reason, ACTOR, view=view)
 
-    突き合わせと採番には、同じトランザクションで読んだ 1 つの計画を使う。
+
+def _open_run_down(where: plan_run.Where, plan: str, body: dict[str, Any], reason: str) -> str:
+    """知らせを開き、リクエストのキーを返す。`body` の `requests` は、計画に保存したリクエストとそのレーンの組と突き合わせる
+    （`keep_decide.checked_requests`）。突き合わせと採番には、同じトランザクションで読んだ 1 つの計画を使う。
+    """
+    pid = table.plan_id(where.repo, plan)
+    with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
+        return _open_in(conn, pid, plan, body, reason)
+
+
+def _replace_run_down(where: plan_run.Where, plan: str, key: str, body: dict[str, Any], reason: str) -> bool:
+    """開いている知らせ `key` を閉じ、`body` の知らせを開き直す（1 つのトランザクション）。
+
+    `key` が既に閉じていれば（`start` を打ち直した）何もせず偽を返す。
     """
     pid = table.plan_id(where.repo, plan)
     with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
         view, _ = lane.read_plan(conn, pid)
-        body, note = keep_decide.checked_requests(plan, body, {k: r.lane for k, r in view.requests.items()})
-        table.open_request(conn, pid, body, f"{reason}。{note}" if note else reason, ACTOR, view=view)
+        if key not in {r.key for r in view.open_requests()}:
+            return False
+        table.close_run_down(conn, pid, key, "実行記録を読み直せたので知らせ直す", ACTOR)
+        _open_in(conn, pid, plan, body, reason)
+    return True
 
 
 def _run_down_told(where: plan_run.Where, plan: str) -> bool:
@@ -316,7 +334,8 @@ class Ports:
     own_entry: Callable[[], Path] = launch.entry
     spawn: Callable[[Sequence[str], Path, IO[bytes]], Child] = _popen_run
     probe: Callable[[Path, str, Path], Optional[str]] = probe
-    open_run_down: Callable[[plan_run.Where, str, dict[str, Any], str], None] = _open_run_down
+    open_run_down: Callable[[plan_run.Where, str, dict[str, Any], str], str] = _open_run_down
+    replace_run_down: Callable[[plan_run.Where, str, str, dict[str, Any], str], bool] = _replace_run_down
     failed_among: Callable[[plan_run.Where, str, Sequence[str]], Optional[list[str]]] = lambda where, plan, ids: run_failed.failed_among(
         where.root, plan_run.durable_key(plan), ids
     )
@@ -394,7 +413,11 @@ def run(where: plan_run.Where, plan: str, ports: Ports = PORTS, lock_fd: Optiona
     if lock is None:
         return {"outcome": ALREADY}
     with lock:
-        return _Keeper(where, plan, record, lock, ports).loop()
+        keeper = _Keeper(where, plan, record, lock, ports)
+        ended = keeper.loop()
+    # 実行記録を読めずに知らせた後の読み直しは、排他を放してから行う（待つ間に `start --resume` が新しい見守りプロセスを起こせる）
+    keeper.reverify()
+    return ended
 
 
 class _Keeper:
@@ -409,6 +432,8 @@ class _Keeper:
         self.started, self.offset = 0.0, 0
         self.ended: Optional[dict[str, Any]] = None
         self.code: Optional[int] = None
+        # 実行記録を読めずに開いた知らせのキーと、そのときの観測（読み直して知らせ直す。`reverify`）
+        self.unverified: Optional[tuple[str, keep_decide.Seen]] = None
 
     def loop(self) -> dict[str, Any]:
         """終わりの手が結果を置くまで、観測 → 判断 → 手を繰り返す。"""
@@ -440,19 +465,41 @@ class _Keeper:
     def _failed_runs(self, seen: keep_decide.Seen) -> Optional[list[str]]:
         """子の返した実行の ID のうち、実行記録で状態が `ERROR` のもの。読めなければ None（記録された失敗かを確かめられない）。
 
-        読み直さずにすぐ知らせる。知らせの理由に、確かめられなかったことと再開の仕方（`keep_decide.UNVERIFIED`）が載り、
-        再開して同じ失敗が返れば、記録を読めたときに続けるコマンドを載せて知らせ直す。"""
+        読めなければ、確かめられなかったこと（`keep_decide.UNVERIFIED`）を載せてすぐ知らせ、その後で `reverify` が読み直す。"""
         given = seen.failure.get("workflow") if seen.failure is not None else None
         return self.ports.failed_among(self.where, self.plan, [given]) if isinstance(given, str) else []
 
-    def _notice(self, seen: keep_decide.Seen) -> tuple[str, str, dict[str, Any]]:
-        """子の止まりから、知らせの原因・理由の文・項目を組む。"""
+    def _notice(self, seen: keep_decide.Seen, runs: Optional[list[str]] = None, read: bool = True) -> tuple[str, str, dict[str, Any]]:
+        """子の止まりから、知らせの原因・理由の文・項目を組む。`read` が偽なら実行記録を読まずに `runs` を使う。"""
         cause = keep_decide.notice_cause(seen.kind)
         # 実行の ID は子の値を信じず、実行記録で失敗したこの計画の実行と突き合わせる（記録は記録された失敗のときだけ読む）
-        runs = self._failed_runs(seen) if cause == keep_decide.WORKFLOW_FAILED else []
+        if read:
+            runs = self._failed_runs(seen) if cause == keep_decide.WORKFLOW_FAILED else []
         reason, items = keep_decide.notice_of(self.plan, cause, self.code, seen.failure, resolvable(runs))
         # この計画の実行に当たらない `workflow_failed` は、項目を載せずに `other` として知らせる
         return (keep_decide.OTHER if cause == keep_decide.WORKFLOW_FAILED and not items else cause), reason, items
+
+    def _body(self, cause: str, reason: str, items: dict[str, Any]) -> dict[str, Any]:
+        return {"kind": keep_decide.RUN_DOWN, "gave_up": True, "reason": reason, "log": str(self.log), "cause": cause, **items}
+
+    def reverify(self) -> None:
+        """実行記録を読めずに知らせた後、記録を上限（`Policy.attempts` 回、間隔は倍々で `max_seconds` まで）まで読み直す。
+
+        読めたら、確かめた原因と続けるコマンドで知らせを開き直す。その前に `start` が知らせを閉じていれば（再開した）やめる。
+        """
+        if self.unverified is None:
+            return
+        key, seen = self.unverified
+        for n in range(self.pol.attempts):
+            self.ports.sleep(min(self.pol.seconds * 2**n, self.pol.max_seconds))
+            runs = self._failed_runs(seen)
+            if runs is None:
+                continue
+            cause, reason, items = self._notice(seen, runs, read=False)
+            done = self.ports.replace_run_down(self.where, self.plan, key, self._body(cause, reason, items), f"耐久ワークフローの起動し直しをやめた: {reason}")
+            _runlog(self.record, f"実行記録を読み直せた（{reason}）" if done else "知らせが閉じていたので読み直しをやめる")
+            return
+        _runlog(self.record, f"実行記録を {self.pol.attempts} 回読み直しても読めなかった")
 
     def _hand_wait(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
         self.child = None
@@ -468,11 +515,13 @@ class _Keeper:
         self.ports.sleep(self.ports.poll())
 
     def _hand_give_up(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
-        cause, reason, items = self._notice(seen)
-        why = "記録された失敗は起動し直しても返し直すだけなので" if items else f"同じ失敗が {self.pol.attempts} 回続いたので"
+        runs = self._failed_runs(seen) if keep_decide.notice_cause(seen.kind) == keep_decide.WORKFLOW_FAILED else []
+        cause, reason, items = self._notice(seen, runs, read=False)
+        why = "記録された失敗は起動し直しても返し直すだけなので" if seen.kind == keep_decide.WORKFLOW_FAILED else f"同じ失敗が {self.pol.attempts} 回続いたので"
         _runlog(self.record, f"{why}起動し直しをやめる（{reason}）")
-        body = {"kind": keep_decide.RUN_DOWN, "gave_up": True, "reason": reason, "log": str(self.log), "cause": cause, **items}
-        self.ports.open_run_down(self.where, self.plan, body, f"耐久ワークフローの起動し直しをやめた: {reason}")
+        key = self.ports.open_run_down(self.where, self.plan, self._body(cause, reason, items), f"耐久ワークフローの起動し直しをやめた: {reason}")
+        if runs is None:
+            self.unverified = (key, seen)
         self.ended = {"outcome": GAVE_UP, "reason": reason}
 
     def _hand_finish(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
