@@ -51,7 +51,7 @@ def test_each_check_refuses_its_own_fact(check, changes, word):
 def test_the_gate_is_skipped_only_for_a_well_formed_follow_without_a_boundary():
     assert gate.may_skip(PASSING, FOLLOW) == (True, [])
     assert gate.may_skip(PASSING, {**FOLLOW, "verdict": "unknown"})[0] is False
-    # 明示的に従わない回答も省かない（判断できない unknown とは別の契約）
+    # 明示的に従わない回答も省かない（判断できない unknown とは別のコントラクト）
     assert gate.may_skip(PASSING, {**FOLLOW, "verdict": "not_follow"}) == (False, ["MVV 判定が not_follow"])
     assert gate.may_skip(PASSING, {**FOLLOW, "boundary": ["C4 の削除"]}) == (False, ["レッドラインに当たる: C4 の削除"])
     for broken in ({"verdict": "follow", "reasons": ["r"]}, {**FOLLOW, "boundary": [""]}, {**FOLLOW, "boundary": {}}, "follow"):
