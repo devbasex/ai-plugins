@@ -188,7 +188,7 @@ def test_5233_a_failing_fstat_is_told_apart_and_closes_the_descriptor(regular: P
     with pytest.raises(safe_read.StatError) as got:
         safe_read.open_regular_stat(regular)
     monkeypatch.undo()
-    assert got.value.errno == errno.EIO
+    assert (got.value.errno, got.value.filename) == (errno.EIO, None)  # 開いたパスを足さない
     assert _open_count() == before
 
 

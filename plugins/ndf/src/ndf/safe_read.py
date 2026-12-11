@@ -19,7 +19,7 @@ _FLAGS = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
 
 
 class StatError(OSError):
-    """開けた記述子の状態を `fstat` で取れなかった（一時的な I/O の失敗など）。errno は元の失敗のまま。
+    """開けた記述子の状態を `fstat` で取れなかった（一時的な I/O の失敗など）。元の失敗の引数（errno と説明）だけを持ち、パスは持たない。
 
     開けない・リンク・通常のファイルでない（パスの指す実体の問題）と、開いた後の状態の取得の失敗を分けたい使う側が捕まえる。
     """
@@ -37,7 +37,7 @@ def open_regular_stat(path: str | os.PathLike[str], *, dir_fd: int | None = None
         try:
             st = os.fstat(fd)
         except OSError as exc:
-            raise StatError(exc.errno, exc.strerror, os.fspath(path)) from exc
+            raise StatError(*exc.args) from exc  # パスは足さない（呼び手が文字列にして外へ出すと保存先が漏れる）
         if not stat.S_ISREG(st.st_mode):
             raise OSError(errno.EINVAL, "通常のファイルでない", os.fspath(path))
     except BaseException:
