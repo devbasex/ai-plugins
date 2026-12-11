@@ -131,6 +131,20 @@ def test_a_cleared_wait_without_a_reservation_stays_held_and_writes_nothing(open
     assert _kinds(opened, pid) == before and not _row(opened, pid).implementing
 
 
+def test_a_cleared_wait_without_a_reservation_returns_the_hold_before_reading_git(opened):
+    # 予約を待つ行の next は、Git（取得・参照・差分）を打たずに書いてある待ちを返す（#5151）
+    pid, a, b = _waiting_pair(opened)
+    _hold(opened, b, [_begin(opened, b, lane._Fetched(_BASE, "sha1")).held])
+    _end(opened, a)
+
+    def no_git():
+        raise AssertionError("Git を読んだ")
+
+    with store.transaction(opened) as conn:
+        got = lane.begin_implementation(conn, b, "実装", lane.GitReader(no_git, no_git))
+    assert got is not None and got.record is not None and got.record["seq"] == _row(opened, pid).held_seq
+
+
 def test_a_cleared_wait_with_no_touched_change_enters_with_an_empty_drift(opened):
     pid, a, b = _waiting_pair(opened)
     _hold(opened, b, [_begin(opened, b, lane._Fetched(_BASE, "sha1")).held])

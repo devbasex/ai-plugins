@@ -74,3 +74,22 @@ def test_a_cleared_wait_without_a_reservation_stays_held_and_writes_nothing(open
     assert not got.enter and got.record is not None and got.record["seq"] == held["seq"]
     after = _row_b(opened, pid)
     assert after.holding and after.entered_seq == before.entered_seq and lane.phase_of(after) is None
+
+
+def test_a_held_row_registering_other_paths_records_them_so_the_wait_reads_as_cleared(opened):
+    """予約を待つ行が競合しないパスで登録し直すと、新しい登録で待ちを書き直す。耐久ワークフローの待機の判定は、書き直した
+    登録で待ちが解けたと読み、待機を出る手を作れる（前の登録の競合相手が終わるのを待たない。#5151）。"""
+    pid, a, b = _two_running(opened)
+    _enter(opened, a, "spec", paths=["docs/a.md"])
+    held = _hold(opened, b, [_enter(opened, b, "spec", "確定仕様化", ["docs/a.md"]).held]).record
+    got = _enter(opened, b, "spec", "確定仕様化", ["docs/b.md"])
+    assert not got.enter and got.record is not None and got.record["seq"] > held["seq"]
+    row = _row_b(opened, pid)
+    assert row.held_paths == ("docs/b.md",) and lane.phase_of(row) is None
+    with store.transaction(opened) as conn:
+        view, rows = lane.read_view(conn, pid)
+    standby = lane.waits.standby_of(view, rows, "b")
+    assert standby.waits and set(standby.released) == set(standby.waits)
+    # 同じ登録でもう一度入ろうとしても書き直さない
+    again = _enter(opened, b, "spec", "確定仕様化", ["docs/b.md"])
+    assert again.record is not None and again.record["seq"] == got.record["seq"]

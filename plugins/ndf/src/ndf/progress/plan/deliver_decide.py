@@ -20,7 +20,7 @@ def _reportable(state: RunState, snap: Snapshot) -> list[Report]:
     """いま書く知らせ。動いている計画ではすべて、区切りで止めた計画では止まりと、前の起動の記録を忘れた再開の指示を持つ
     作業の続きの起動の失敗（#4575）と、待機レーンの作業（待機を出る手・消えた待機レーンの `/goal` の入れ直し。写しの `standby`・
     `waiting`）の続きの起動の失敗（#5151）だけ（ほかの起動できなかった起動は再開してから）。待機レーンの行も区切りの後に流すので、
-    知らせないと理由が届かないまま `paused` で終われない。知らせを閉じれば打ち直せる（`_reopen_closed`）。"""
+    知らせないと理由が届かないまま `paused` で終われない。知らせを閉じればもう一度起動できる（`_reopen_closed`）。"""
     if snap.state == RUNNING:
         return list(state.unreported)
     if snap.state == PAUSED:

@@ -506,7 +506,7 @@ def enter_phase(
         return HoldResult(held=HoldItem(stage, phase, tuple(waiting), registered))
     unreserved = _unreserved_release(view, name, row)
     if unreserved is not None:
-        return unreserved
+        return _reregistered(conn, view, name, row, HoldItem(stage, phase, (), registered)) or unreserved
     payload: dict[str, Any] = {"phase": phase, "stage": stage, **({"paths": list(registered)} if registered is not None else {})}
     checked_write(conn, view.machine_id, name, [model.EventDraft(ROW_ENTERED, PHASE_ACTOR, row.key, payload=payload)])
     return HoldResult(enter=True)
@@ -588,6 +588,10 @@ def begin_implementation(conn: sa.Connection, sprint_id: str, stage: str, reader
             return _implementation_record(row)
         view, rows = read_view(conn, plan_id)
         waiting = implementation_wait(view, rows, name, row.key)
+        # 待ちの解けた行に予約が無ければ、Git を読まずに今の待ちを返す（排他の中の確かめは `_begin_locked` に残す。#5151）
+        unreserved = None if waiting else _unreserved_release(view, name, row)
+        if unreserved is not None:
+            return unreserved
         try:
             got = _read_base(row, waiting, reader)
         except GitError as exc:
@@ -665,6 +669,19 @@ def _unreserved_release(view: PlanView, name: str, row: LaneRow) -> Optional[Hol
     if waits.covering(view, name, Wait(PHASE_WAIT, str(row.held_seq))) is not None:
         return None
     return HoldResult(record={**row.held, "seq": row.held_seq})
+
+
+def _reregistered(conn: sa.Connection, view: PlanView, name: str, row: LaneRow, item: HoldItem) -> Optional[HoldResult]:
+    """予約を待つ行が、待ったフェーズ `item.phase` へ前と違う登録（`--spec-paths` の `item.paths`）で入ろうとしたら、新しい登録で
+    待ちを書き直して返す（#5151）。
+
+    新しい登録では待つ先が無いので、待ちは解けたまま記録される。耐久ワークフローは記録した登録で待ちを求め直すので、書き直さないと
+    前の登録の競合相手が終わるまで待機を出る手を作れない。登録が同じか、そのフェーズを待っていなければ None（書かない）。"""
+    if item.paths is None or not row.holding_for(item.phase) or row.held_paths == item.paths:
+        return None
+    payload: dict[str, Any] = {"phase": [item.phase], "waiting": {item.phase: []}, "stage": [item.stage], "paths": list(item.paths)}
+    (seq,) = checked_write(conn, view.machine_id, name, [model.EventDraft(ROW_HELD, PHASE_ACTOR, row.key, payload=payload)])
+    return HoldResult(record={**payload, "seq": seq})
 
 
 def _registration(row: LaneRow, phase: str, paths: Optional[list[str]]) -> Optional[tuple[str, ...]]:
