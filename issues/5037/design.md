@@ -144,8 +144,8 @@ E6 は E5 より前に済ませます。公開した後に `ended` を書く順�
 
 1. 利用者は、一般公開か実在のデータの投入を予定したら、その環境に `ended`（予定の日付と理由）を書く PR を出し、開発の起点へマージする。`ended` があれば日付によらず有効でなくなる（I2）ので、予定の日付を書いてよい
 2. 利用者か AI が `ndf records environments current` を打ち、`names` からその環境が外れたことを確かめる。`names` は起点から読んだ値なので、外れていれば以後の判定に反映されている
-3. 公開の準備をする AI が `ndf records environments pending` を打ち、1 の前の判定のまま始まった処理が残っていないかを確かめる。NDF が集めるのは、実行中・待機中の GitHub Actions の実行と、この手元で動いている、受け入れた判定を持つ NDF の実行である。どちらかが残っていれば、AI が終わるまで待つ。1 の前に始まった処理は、受理した判定のまま、その環境の資源を変え得るためである。NDF は push の前とテストの前に判定を確かめ直すが、CI や手元のテストが外部の資源に触れる時点までは確かめられない
-4. NDF が確かめられない処理（ほかのマシンで動く NDF の実行、GitHub Actions 以外の CI）だけを、AI が理由と一緒に利用者へ示す。利用者は、それらが終わったか、その環境への接続を断ったことを確かめる。その環境へ届くテストは、公開の前に外すか、その環境へ接続できなくする
+3. 公開の準備をする AI が `ndf records environments pending --environment <名前> --wait` を背景で打つ。NDF は、1 の前の判定のまま始まった処理を集め、終わるまで待つ。集めるのは、終わっていない GitHub Actions の実行と、この手元で動いていて、公開する環境を指す判定を持つ NDF の実行である。1 の前に始まった処理は、受理した判定のまま、その環境の資源を変え得るためである。NDF は push の前とテストの前に判定を確かめ直すが、CI や手元のテストが外部の資源に触れる時点までは確かめられない
+4. NDF が仕組みで確かめられない処理だけを、AI が理由と一緒に利用者へ示す。ほかの CI の設定のファイルがあるときの GitHub Actions 以外の CI、受け入れた判定を載せた開いている PR があるときのほかのマシンの NDF の実行、一覧を全件読めなかったときの GitHub Actions の実行である。使っていない経路は示さない。示されたものがあるときだけ、利用者は、それらが終わったか、その環境への接続を断ったことを確かめる。その環境へ届くテストは、公開の前に外すか、その環境へ接続できなくする
 5. 3 で残った処理が無くなり、4 を確かめた後に、一般公開や実在のデータの投入を行う
 
 手順を飛ばして先に公開した場合の備えは、決定 5 の「直し忘れ」と同じです。
@@ -305,7 +305,7 @@ C1〜C4 に当たるかは、作業している場所ではなく、操作が影
 | --- | --- | --- | --- |
 | `ndf records environments current` | 無し（開発の起点の名前は下の「開発の起点の決め方」） | `ok`。`outputs.environments` に `state`（`defined`・`absent`・`unreadable`）・`base`・`commit`・`names`（有効な環境の名前）・`block`（当たる範囲と定義の文） | 取得できない・既定ブランチや起点の設定を読めないときも `ok` で `state: unreadable` と警告を返す。読み手は当たる扱いにする |
 | `ndf records environments check` | `--file`（省けば作業場所の `.ndf/environments.json`） | 形に合えば `ok` | 形に合わない・名前が重なると `stopped` で、欄と理由を返す。ファイルが無ければ `ok` |
-| `ndf records environments pending` | 無し | `ok`。`outputs.pending` に、実行中・待機中の GitHub Actions の実行（`ci`）、受け入れた判定を持つ手元の NDF の実行（`local`）、NDF が確かめられない処理と理由（`unverifiable`） | 照会に失敗した部分は `unverifiable` に理由と一緒に載る |
+| `ndf records environments pending` | `--environment`（公開する環境の名前）・`--wait`（終わるまで待つ） | `ok`。`outputs.pending` に、終わっていない GitHub Actions の実行（`ci`）、公開する環境を指す判定を持つ手元の NDF の実行（`local`）、NDF が確かめられない処理と理由（`unverifiable`）、待ちの上限に達したか（`timed_out`） | 一覧を全件読めない・読み直しが続けて失敗した部分は `unverifiable` に理由と一緒に載る |
 | `ndf records environments recheck` | `--commit`（受理したときの定義のコミット）・`--environment`・`--target`（環境と対象の番号） | `ok`。`outputs.environments.unchanged` に、その番号の環境と対象が今も有効で、受理したときと名前と記述が同じか | 照会できないときも `ok` で `unchanged` は偽と警告を返す。読み手は操作しない扱いにする |
 
 ベースブランチを引数にしないのは、呼ぶ AI が定義を読むブランチを選べないようにするためです。どれも追加で、今あるコマンドの形は変えません。
