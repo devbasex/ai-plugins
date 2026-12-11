@@ -968,7 +968,9 @@ def advance(where: Where, plan: str, pol: Policy, before: Callable[[], None] | N
     最初に `NDF_LANES_RUN` を置く。切り離しても直接打っても、耐久ワークフローが起動する子のプロセスが書き手のマーカーを受け継ぐ（決定 23）。
     `before` は実行のキーのロックを取った後、DBOS を起動する前に打つ（`durable.session`）。完了した計画では打たない。
     どの実行を流すかは `run_resume.pick`、今回の実行が `ERROR` で終われば `RunStopped`（`store_busy`・`workflow_failed`。#5550）。
-    実行を流す前に、失敗の記録を片付けで移さない・消さない保持の目印を置き、例外なく終えたら外す（`run_resume.run`）。
+    キーのロックを取った後、DBOS を起動する前（`before` の後）に、失敗の記録を片付けで移さない・消さない保持の目印を置き、
+    例外なく終えたら外す（`run_resume.run`）。起動の前に置くのは、起動時の回復で流れた実行が `ERROR` を記録した直後に
+    プロセスが終わっても、目印が残るようにするためである。
     """
     os.environ[identity.env_name("lanes-run")] = plan
     plan_id = table.plan_id(where.repo, plan)
@@ -977,8 +979,15 @@ def advance(where: Where, plan: str, pol: Policy, before: Callable[[], None] | N
     if view.state == run_decide.COMPLETED:
         return RunState(outcome=run_decide.OUTCOME_COMPLETED).as_result()
     seen = run_resume.Seen(where.url, where.root, plan_id, events, functools.partial(workflow_id, plan), spec_of(where, plan_id, plan, pol))
-    with durable.session(where.root, run_key(plan), before=before, revision=LANES_REVISION), _indexed_until_done(plan_id):
-        return run_resume.run(seen, durable.run_name(run_key(plan)), functools.partial(durable.start, lanes_workflow))
+    name = durable.run_name(run_key(plan))
+
+    def hold() -> None:
+        if before is not None:
+            before()
+        durable.hold_name(where.root, name)
+
+    with durable.session(where.root, run_key(plan), before=hold, revision=LANES_REVISION), _indexed_until_done(plan_id):
+        return run_resume.run(seen, name, functools.partial(durable.start, lanes_workflow))
 
 
 def record_dir(cwd: Path, plan: str) -> Path:

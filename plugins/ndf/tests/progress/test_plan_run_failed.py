@@ -291,7 +291,16 @@ class Runs:
         self.asked: list[str] = []
         for name in ("status", "failure", "result", "start", "fork"):
             monkeypatch.setattr(plan_run.durable, name, getattr(self, f"_{name}"))
-        monkeypatch.setattr(plan_run.durable, "session", lambda *a, **k: contextlib.nullcontext())
+        self.held_at_launch: bool | None = None
+        monkeypatch.setattr(plan_run.durable, "session", self._session)
+
+    @contextlib.contextmanager
+    def _session(self, root, key, before=None, revision=0):
+        """本物と同じく、キーのロックを取った後・DBOS を起動する前に `before` を打つ。起動の時点の保持の目印の有無を残す。"""
+        if before is not None:
+            before()
+        self.held_at_launch = (root / durable.DBOS_DIR / f"{durable.run_name(key)}{durable.HOLD_SUFFIX}").exists()
+        yield
 
     def finished(self, wid, outcome="completed"):
         self.status_of[wid] = "SUCCESS"
@@ -539,6 +548,13 @@ def test_advance_keeps_the_hold_when_the_process_ends_right_after_the_failure_wa
     with pytest.raises(KeyboardInterrupt):
         _advance(where)
     assert runs.status_of[WID] == "ERROR" and _held(where)
+
+
+def test_advance_holds_the_records_before_dbos_launches_and_recovers_old_runs(runs, running):
+    """保持の目印は DBOS の起動（途中の実行の回復）より前に置く。旧版の途中の実行が回復で失敗した直後に終わっても残る。"""
+    where, _ = running
+    assert _advance(where)["outcome"] == "completed"
+    assert runs.held_at_launch is True
 
 
 def test_advance_drops_the_hold_when_the_plan_ends_without_an_exception(runs, running):
