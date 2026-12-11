@@ -32,7 +32,7 @@ from ndf import identity, place_paths
 from ndf.adapters import git, git_layout
 from ndf.contracts import facts
 from ndf.core import legacy_store
-from ndf.safe_read import open_regular
+from ndf.safe_read import read_prefix
 
 # 追跡しないフォルダに置く `.gitignore` の中身（中のファイルと `.gitignore` 自身を無視する）
 IGNORE_ALL = "*\n"
@@ -158,11 +158,7 @@ def read_checkout_id(cwd: Path) -> Optional[str]:
     if not os.path.lexists(path):
         return None
     try:
-        fd = open_regular(path)
-        try:
-            value = os.read(fd, 64).decode("utf-8", "replace").strip()
-        finally:
-            os.close(fd)
+        value = read_prefix(path, 64).decode("utf-8", "replace").strip()
     except OSError as exc:
         raise PlaceError("precondition", f"チェックアウトの識別を読めない: {exc}", (path,)) from None
     if not UUID_HEX.fullmatch(value):

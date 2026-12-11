@@ -56,6 +56,18 @@ def open_regular(path: str | os.PathLike[str], *, dir_fd: int | None = None, fol
     return open_regular_stat(path, dir_fd=dir_fd, follow_links=follow_links)[0]
 
 
+def read_prefix(path: str | os.PathLike[str], size: int) -> bytes:
+    """`open_regular` で開いた通常のファイルの先頭から、1 回の `os.read` で最大 `size` バイトを読んで閉じる。
+
+    失敗は `open_regular` と同じく `OSError` を送出する（読む途中の失敗も同じ）。
+    """
+    fd = open_regular(path)
+    try:
+        return os.read(fd, size)
+    finally:
+        os.close(fd)
+
+
 def read_regular(path: str | os.PathLike[str], *, dir_fd: int | None = None) -> tuple[bytes, os.stat_result] | None:
     """通常のファイルの中身と、読む前の状態。無い・リンク・通常のファイルでない・開けない・読めないときは None。
 
