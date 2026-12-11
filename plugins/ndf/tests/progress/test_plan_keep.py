@@ -861,6 +861,25 @@ def test_5550_the_keeper_opens_and_closes_only_open_run_down_notices(root, tmp_p
         store.append_latest(conn, pid, [model.EventDraft("request_closed", keep.ACTOR, down, reason="閉じる")])
 
 
+def test_5550_a_lane_named_like_the_first_request_key_does_not_block_the_run_down_notice(root, tmp_path):
+    from ndf.progress import store
+    from ndf.progress import plan as table
+    from plan_decls import REPO
+    from plan_decls import decl as _decl
+    from plan_decls import doc as _doc
+
+    # 計画ではレーン名も行のキーなので、最初のリクエストのキーと同じ名前のレーンがあっても、知らせを開き直して閉じられる
+    lane_name = f"{table.REQUEST_PREFIX}1"
+    url = store.default_url(root)
+    with store.open_store(url, root) as st, store.transaction(st) as conn:
+        table.create_plan(conn, REPO, _doc(_decl(lane_name, [[1]])), True)
+    where = keep.plan_run.Where(root, url, REPO, tmp_path)
+    plan_name = _doc(_decl(lane_name, [[1]]))["name"]
+    body = {"kind": keep_decide.RUN_DOWN, "gave_up": True, "cause": "other"}
+    down = keep._open_run_down(where, plan_name, body, "理由")
+    assert down == lane_name and keep._replace_run_down(where, plan_name, down, body, "理由")
+
+
 def test_5550_an_unreadable_record_logs_no_child_value_given_to_the_query(tmp_path, monkeypatch, caplog):
     # DB の例外の本文はバインド値（突き合わせる前の子の値）を含みうるので、ログには例外のクラスの名前だけを残す
     from ndf.core import durable
