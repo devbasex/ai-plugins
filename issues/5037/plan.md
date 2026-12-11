@@ -27,7 +27,7 @@
 | `src/ndf/progress/model.py`・`src/ndf/progress/gate/checks.py` | 残す形の値と文に組む関数、突き合わせ（Task 7）、MVV 判定の形の確かめ（Task 10）、定義を変える PR の検査（Task 12） |
 | `src/ndf/domains/records/environments_decide.py`（新設） | 定義の状態と有効な環境、文を組む、値を伏せる（Task 8） |
 | `src/ndf/domains/records/environments.py`（新設）・`src/ndf/domains/records/cli.py` | GitHub への照会で起点の定義を読む、参照コマンド（Task 9） |
-| `src/ndf/core/production_merge.py`・`src/ndf/core/release_config.py` | 起点の決め方と照会の選択式（Task 9）、定義を変えるマージかの判定と識別子（Task 11） |
+| `src/ndf/core/production_merge.py`・`src/ndf/core/release_config.py` | 起点の決め方と照会の選択式（Task 9）、定義を変えるマージかの判定と識別子（Task 11）、マージグループの中の判定（Task 18） |
 | `src/ndf/domains/records/{mvv_material_decide,mvv_gate,mvv_decide}.py`・`src/ndf/progress/gate/asking.py` | MVV 判定の指示・材料・記録・承認資料（Task 10）、承認ゲートを省かない検査（Task 12） |
 | `src/ndf/core/merge_approval.py`・`src/ndf/core/release_approval.py`・`src/ndf/progress/approval_decide.py` | 証跡の行と提示に固定する値に「定義が変わる」と識別子（Task 13） |
 | `src/ndf/core/merge_revocations.py`（新設） | 詳細設計書に無い。`merge_approval.py` が 967 行で上限の 1,000 行を超えるため、取り消しの群を移す（Task 4）。`_not_voided`・`_queued_on_another` の変更は移した先で行う（Task 13） |
@@ -38,10 +38,10 @@
 | `src/ndf/domains/release/merge_rejudge.py` | マージの直前の判定し直しで定義の承認を確かめ直す（Task 17） |
 | `src/ndf/core/route/__init__.py` | 既定の値の中の `{{名前}}` を置き換える（Task 17） |
 | `src/ndf/ci_plan.py`・`src/ndf/ci_queue_check.py` | キューへ入れる前の確かめ、キューの検査で識別子を照らす（Task 18） |
-| `src/ndf/domains/release/land.py` | 戻す PR の確かめと承認の結び付け（Task 19） |
+| `src/ndf/domains/release/land.py` | 本番の PR と戻す PR の確かめ、承認の結び付け（Task 19） |
 | `src/ndf/domains/release/land_checks.py`（新設） | 詳細設計書に無い。`land.py` が 993 行のため、`Lander` の前にある本番の PR の確かめの関数を移す（Task 3） |
 | `src/ndf/domains/crossreview/*.py`・`src/ndf/core/converge/participants.py` | 指示のブロック・伏せ方（Task 20）、`exempted` の受け取りと要約（Task 21）、終わりの確かめ直し（Task 22） |
-| `src/ndf/domains/crossrefactor/{prompt_decide,report_decide,drive}.py` | 指示のブロック、項目の `exempted` の突き合わせ、伏せた文（Task 23） |
+| `src/ndf/domains/crossrefactor/{prompt_decide,items_decide,report_decide,drive}.py` | 指示のブロック、提案から項目への `exempted` の引き継ぎ、項目の `exempted` の突き合わせと再開時の確かめ直し、伏せた文（Task 23） |
 | `src/ndf/domains/crossrefactor/drive_resume.py`（新設） | 詳細設計書に無い。`crossrefactor/drive.py` が 977 行のため、再開の引数の群を移す（Task 5） |
 | `src/ndf/domains/hooks/strict.py` | 手元に定義があるリポジトリの直接の `gh pr merge` を止める（Task 24） |
 | `src/ndf/checks/children.json` | 詳細設計書に無い。新しいモジュール（`ci_args`・`merge_revocations`）を規則 `child-deps` のオーナーへ載せる（Task 1・4） |
@@ -125,7 +125,7 @@
 
 ### Task 11: 定義を変えるマージかの判定
 - **対象ファイル:** `src/ndf/core/production_merge.py`・`src/ndf/core/release_config.py`・`tests/core/test_definition_merge_approval.py`
-- **変更内容:** `production_of`・`pr_touches`、`DefinitionFacts`・`DefinitionId`・`DefinitionMerge`・`definition_selections`・`definition_merge`・`read_definition_merge`・`group_definition_id`、`ConfigPair.definition`・`read_pair`
+- **変更内容:** `production_of`・`pr_touches`、`DefinitionFacts`・`DefinitionId`・`DefinitionMerge`・`definition_selections`・`definition_merge`・`read_definition_merge`、`ConfigPair.definition`・`read_pair`
 - **満たす受け入れ条件:** 5037:7・5037:8
 - **進め方:** 失敗するテスト（詳細設計書の「分岐の条件と結果」の表、本番ブランチ宛ての持ち込みは真で起点の定義を運ぶ PR は偽、値が同じなら照会の要求が増えない、読めなければ真、`ident` の 3 つの決め方）→ 通す最小の実装 → 整理
 
@@ -155,39 +155,39 @@
 
 ### Task 16: 単発の design-merge で CI を確かめ直す
 - **対象ファイル:** `contracts/templates/params.json`・`contracts/templates/design-merge.json`・`contracts/templates/parts/steps.json`・`src/ndf/ci_cli.py`・`src/ndf/ci_args.py`・`contracts/schemas/io/ci.args.schema.json`・`contracts/schemas/io/ci.result.schema.json`・`docs/contracts/commands.md`・`tests/adapters/test_ci_recheck.py`
-- **変更内容:** 詳細設計書の「単発の `design-merge` の CI の確かめ」の表のとおり。`_recheck`（新設）、`_ask_approval` の `--checked`、`_report` の `metrics.head`・`required`
+- **変更内容:** 詳細設計書の「単発の `design-merge` の CI の確かめ」の表のとおり。`_recheck`（新設）、`_ask_approval` の `--checked`、`_report` の `metrics.head`・`required`、`_answer` の断りを対象の変化（`approval_stale`）と権限（`refused`）に分ける
 - **満たす受け入れ条件:** 5037:8
-- **進め方:** 失敗するテスト（head が同じなら待たない、チェックの名前が無ければ待たない、head が違えば同じチェックを新しい head で待ち落ちれば書かずに止まる、確かめた head と今の head が違えば `approval_stale`）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（head が同じなら待たない、チェックの名前が無ければ待たない、前の回が同じ head とチェックを書いていれば待たない、head が違えば同じチェックを新しい head で待ち落ちれば書かずに止まる、`_watch` の `approval_stale` で `ci-recheck` をやり直す、確かめた head と今の head が違えば `approval_stale`、提示の後に head が変わった回答は `approval_stale`、利用者でない回答者は `refused` で止まる）→ 通す最小の実装 → 整理
 
 ### Task 17: ndf ci merge が定義を変えるマージに利用者の承認を求める
-- **対象ファイル:** `src/ndf/ci_cli.py`・`src/ndf/ci_args.py`・`src/ndf/domains/release/merge_rejudge.py`・`contracts/causes/definition_unapproved.json`・`contracts/domains/ndf-files.json`・`contracts/templates/parts/steps.json`・`contracts/schemas/io/ci.result.schema.json`・`src/ndf/core/route/__init__.py`・`docs/contracts/files.md`・`tests/adapters/test_ci_cli_definition.py`
-- **変更内容:** `_merge` の順（`definition_merge` を `judge_outside` より前に打つ）、`_approval_of`・`_approved_by`・`_unapproved`・`_definition_next`・`_after_merge`・`_merged`、`--ci-record` と `merge` のステップの引数。`merge_rejudge` の `approval`・`Held`・`Rejudge.__call__`・`Rejudge._definition_stop`・`Held.always_rejudge`。停止の種類 `definition_unapproved` とその `next`、プランの保存先の行、`route.resolve` の既定の値の置き換え
+- **対象ファイル:** `src/ndf/ci_cli.py`・`src/ndf/ci_args.py`・`src/ndf/domains/release/merge_rejudge.py`・`src/ndf/adapters/github_merge.py`・`contracts/causes/definition_unapproved.json`・`contracts/domains/ndf-files.json`・`contracts/templates/parts/steps.json`・`contracts/schemas/io/ci.result.schema.json`・`src/ndf/core/route/__init__.py`・`docs/contracts/files.md`・`tests/adapters/test_ci_cli_definition.py`
+- **変更内容:** `_merge` の順（`definition_merge` を `judge_outside` より前に打つ）、`_approval_of`・`_approved_by`・`_unapproved`・`_definition_next`・`_after_merge`・`_merged`、`--ci-record` と `merge` のステップの引数。`merge_rejudge` の `approval`・`Held`・`Rejudge.__call__`・`Rejudge._definition_stop`・`Held.always_rejudge`、送信の直前の照会に定義の選択を載せる `github_merge` の変更。停止の種類 `definition_unapproved` とその `next`、プランの保存先の行、`route.resolve` の既定の値の置き換え
 - **満たす受け入れ条件:** 5037:7・5037:8
 - **進め方:** 失敗するテスト（詳細設計書の「マージの前の承認の確かめ」の `_merge`・`_unapproved`・`_definition_next`・`Rejudge`・`_after_merge` の単体テストの観点。`next` の argv を `ndf route render` に渡すとプランが組め、どのステップにも `{{` が残らない）→ 通す最小の実装 → 整理
 
 ### Task 18: キューへ入れる前とキューの検査で定義の承認を照らす
-- **対象ファイル:** `src/ndf/ci_plan.py`・`src/ndf/ci_cli.py`・`src/ndf/ci_queue_check.py`・`tests/adapters/test_ci_queue_definition.py`
-- **変更内容:** `ci_plan.definition_queue_refusal` と、`_merge` の 6 番目での呼び出し。`queue_check`・`_definition_refusal`・`_trail_entry`
+- **対象ファイル:** `src/ndf/ci_plan.py`・`src/ndf/ci_cli.py`・`src/ndf/ci_queue_check.py`・`src/ndf/core/merge_method.py`・`src/ndf/core/release_config.py`・`tests/adapters/test_ci_queue_definition.py`
+- **変更内容:** `merge_method.definition_queue_problem`、`ci_plan.definition_queue_refusal` と、`_merge` の 6 番目での呼び出し。`release_config.group_definition_merge`、`queue_check`・`_definition_refusal`・`_trail_entry`
 - **満たす受け入れ条件:** 5037:8
-- **進め方:** 失敗するテスト（経路が `SELF` なら止まる、定義に触れない PR は規則を読まない、識別子が違えば失敗、結び付きが無く証跡も無ければ GitHub の承認のレビューがあっても失敗、`merge.actor: human` で画面から入れた項目に条件に合う行があれば通る）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（経路が `SELF` なら止まる、方式が `HEADGREEN` なら止まる、定義に触れない PR は規則を読まない、識別子が違えば失敗、結び付いた承認を取り消せば識別子が同じでも失敗、設定の版が違えば失敗、今のマージ先とグループの中の状態が違えばグループの直前と直後で判定する、結び付きが無く証跡も無ければ GitHub の承認のレビューがあっても失敗、`merge.actor: human` で画面から入れた項目に条件に合う行があれば通る）→ 通す最小の実装 → 整理
 
 ### Task 19: 戻す PR の定義の確かめと承認の結び付け
 - **対象ファイル:** `src/ndf/domains/release/land.py`・`tests/domains/release/test_land_definition.py`
-- **変更内容:** `Lander._sync`・`Lander._sync_definition_refusal`・`Lander._bind_entry`。テストのファイルは詳細設計書に無い。今の `land` のテストと分けて、戻す PR の定義の場面だけを置く
+- **変更内容:** `Lander._sync`・`Lander._sync_again`・`Lander._send_sync`・`Lander._sync_definition_refusal`・`Lander._bind_entry`、本番の PR を送る前の `Lander._production_definition_refusal` と `_land_production` での呼び出し。戻す PR をキューへ入れる前に `merge_method.definition_queue_problem` を通す（Task 18 で足す）。テストのファイルは詳細設計書に無い。今の `land` のテストと分けて、戻す PR の定義の場面だけを置く
 - **満たす受け入れ条件:** 5037:8
-- **進め方:** 失敗するテスト（起点で消した定義を復活させると `definition_unapproved` で止まる、起点から運んだ定義を戻すだけなら止まらない、キューへ入れると結び付けが書かれる）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（起点で消した定義を復活させると `definition_unapproved` で止まる、起点から運んだ定義を戻すだけなら止まらない、キューへ入れると結び付けが書かれる、キューの検査が必須でない戻し先へは送らない、`_sync_again` の新しい head でも確かめと結び付けをやり直す、`approval.via: review` でレビューだけの本番の PR は定義を変えるなら送らない）→ 通す最小の実装 → 整理
 
 ### Task 20: cross-review の指示に当たる範囲と定義のブロックを足し、PR へ書く文を伏せる
-- **対象ファイル:** `src/ndf/domains/crossreview/criteria_decide.py`・`src/ndf/domains/crossreview/reviewing.py`・`src/ndf/domains/crossreview/fixer.py`・`src/ndf/domains/crossreview/verify.py`・`src/ndf/domains/crossreview/drive.py`・`tests/domains/crossreview/test_crossreview_criteria.py`
-- **変更内容:** `reviewer_block`・`fixer_block` に `scope` を足し、`review_prompt`・`_fix_prompt`・`verify.ask` へ渡す。`_Run` に `definition`・`scope`・`basis` を足し、実行の始めに `environments.current` を 1 回打つ。`_Run.clean` を `run_log.redact` と `mask_private` の重ねにする
+- **対象ファイル:** `src/ndf/domains/crossreview/criteria_decide.py`・`src/ndf/domains/crossreview/reviewing.py`・`src/ndf/domains/crossreview/fixer.py`・`src/ndf/domains/crossreview/verify.py`・`src/ndf/domains/crossreview/drive.py`・`src/ndf/domains/crossreview/cli.py`・`src/ndf/domains/crossreview/threads.py`・`tests/domains/crossreview/test_crossreview_criteria.py`・`tests/domains/crossreview/test_crossreview_masking.py`
+- **変更内容:** `reviewer_block`・`fixer_block` に `scope` を足し、`review_prompt`・`_fix_prompt`・`verify.ask` へ渡す。`_Run` に `definition`・`scope`・`basis` を足し、実行の始めに `environments.current` を 1 回打つ。`_Run.clean` を `run_log.redact` と `mask_private` の重ねにする。PR へ書く口（`cli._github_hub` の `clean` と `threads.GitHubPort`）にも同じ伏せ方を通し、単独の `cross-review report` では定義を 1 回読んで伏せる。`test_crossreview_masking.py` は詳細設計書に無い。偽物の口で公開の経路を確かめる場面を、指示のテストと分けるため新しいファイルに置く
 - **満たす受け入れ条件:** 5037:10・5037:14
-- **進め方:** 失敗するテスト（承認済みの MVV が無くても 3 つの指示にブロックが載る、`private` の値を引用した指摘はその値だけが置き換わる）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（承認済みの MVV が無くても 3 つの指示にブロックが載る、`private` の値を引用した指摘はその値だけが置き換わる、その値がインラインの指摘・返信・記録のコメントのどれにも載らない、単独の `cross-review report` の再投稿でも載らない）→ 通す最小の実装 → 整理
 
 ### Task 21: cross-review が当たらない判定を受けて突き合わせ、要約に載せる
 - **対象ファイル:** `contracts/data/review-criteria.json`・`contracts/schemas/result.schema.json`・`src/ndf/core/converge/participants.py`・`src/ndf/domains/crossreview/seats.py`・`src/ndf/domains/crossreview/fixer.py`・`src/ndf/domains/crossreview/journal.py`・`src/ndf/domains/crossreview/report_decide.py`・`src/ndf/domains/crossreview/cli.py`・`tests/domains/crossreview/test_crossreview_exempted.py`
 - **変更内容:** `participants.object_of`、`_SeatResult.exempted`・`_parsed_answer`、`_fix_record`、`FindingJournal.apply_fix`・`ingest_exemptions`・`_made_by_ndf`、`comment`・`result_outputs`、担当に書かせる形と結果のスキーマ。`cli.py` は `result_outputs` の呼び出し元なので触る。テストは詳細設計書の `test_crossreview_report.py` が 981 行で足せないため、新しいファイルに置く
 - **満たす受け入れ条件:** 5037:13・5037:14
-- **進め方:** 失敗するテスト（合わない行は `outcome` が `fixed` でも `needs_user`、紐づかない `exempted` は指摘を 1 件作り同じ組で増えない、根拠の確かめ直しで閉じない、文字列の配列と配列でない値も残る、要約と記録のコメントに残す形とリンクが載る）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（合わない行は `outcome` が `fixed` でも `needs_user`、紐づかない `exempted` は指摘を 1 件作り同じ組で増えない、根拠の確かめ直しで閉じない、文字列の配列と配列でない値も残る、要約と記録のコメントに残す形とリンクが載る、再開の前後で別のコミットで受理した行はコミットごとのリンクの下に分かれ、`outputs.exempted` もコミットごとのまとまりになる）→ 通す最小の実装 → 整理
 
 ### Task 22: cross-review の終わりに当たらない判定を確かめ直す
 - **対象ファイル:** `src/ndf/domains/crossreview/journal.py`・`src/ndf/domains/crossreview/drive.py`・`tests/domains/crossreview/test_crossreview_recheck.py`
@@ -196,10 +196,10 @@
 - **進め方:** 失敗するテスト（起点が替わらなければ照会 1 回、起点が替わっても新しい起点で有効で名前と記述が同じなら受け入れたまま、`ended` が付いた・対象が差し替わった・照会できないと `needs_user`）→ 通す最小の実装 → 整理
 
 ### Task 23: cross-refactoring の指示にブロックを足し、項目の当たらない判定を突き合わせる
-- **対象ファイル:** `src/ndf/domains/crossrefactor/prompt_decide.py`・`src/ndf/domains/crossrefactor/report_decide.py`・`src/ndf/domains/crossrefactor/drive.py`・`tests/domains/crossrefactor/test_prompt_decide.py`・`tests/domains/crossrefactor/test_refactor_exempted.py`
-- **変更内容:** `propose`・`plan` に `scope`、`_item_rows`・`plan_comment`・`report` に `clean` と `exempt_lines`、実行の始めの `environments.current` と、計画を受けた後の `judge_exemptions` と見送り。`test_refactor_exempted.py` は詳細設計書に無い。報告と実行の場面を指示のテストと分けるため新しいファイルに置く
+- **対象ファイル:** `src/ndf/domains/crossrefactor/prompt_decide.py`・`src/ndf/domains/crossrefactor/items_decide.py`・`src/ndf/domains/crossrefactor/report_decide.py`・`src/ndf/domains/crossrefactor/drive.py`・`tests/domains/crossrefactor/test_prompt_decide.py`・`tests/domains/crossrefactor/test_refactor_exempted.py`
+- **変更内容:** `propose`・`plan` に `scope`、`_item_rows`・`plan_comment`・`report` に `clean` と `exempt_lines`、実行の始めの `environments.current` と、計画を受けた後の `judge_exemptions` と見送り。`items_decide.merge_proposals`・`plan_items` で `exempted` を引き継ぐ。再開で計画を飛ばすときの `_recheck_open`。`test_refactor_exempted.py` は詳細設計書に無い。報告と実行の場面を指示のテストと分けるため新しいファイルに置く
 - **満たす受け入れ条件:** 5037:10・5037:14
-- **進め方:** 失敗するテスト（MVV の有無によらずブロックが載る、`exempted` を持つ項目は残す形の文だけが載り `reason` が載らない、`private` の値を `reason` へ写した項目は計画のコメントにも完了の報告にもその値が載らない、合わない要素を持つ項目は `deferred`）→ 通す最小の実装 → 整理
+- **進め方:** 失敗するテスト（MVV の有無によらずブロックが載る、`exempted` を持つ項目は残す形の文だけが載り `reason` が載らない、`private` の値を `reason` へ写した項目は計画のコメントにも完了の報告にもその値が載らない、合わない要素を持つ項目は `deferred`）→ 通す最小の実装 → 整理。あわせて、計画の担当が結果を出さず提案で代えた経路でも合わない項目が見送りになること、再開の前に環境を公開済みにすると未実行の項目が見送りになることを確かめる
 
 ### Task 24: 手元に定義があるリポジトリの直接のマージを止める
 - **対象ファイル:** `src/ndf/domains/hooks/strict.py`・`contracts/hooks/guards.json`・`contracts/limits/hook.git-rev-parse.json`・`tests/domains/hooks/test_strict.py`
