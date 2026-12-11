@@ -58,7 +58,9 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/adapters/redmine.py` | 変更 | キーを使う時に環境から読む | `run_log` を読まなくなる | モジュール | `held_key`・`no_key_reason`（変更）、`take_key`・`keyed_start_hint`（削除） |
 | `plugins/ndf/src/ndf/adapters/run_log.py` | 変更 | 伏せる値を環境と表と値の形だけから作る | — | モジュール | `secret_values`（変更）、`add_secret`（削除） |
 | `plugins/ndf/src/ndf/domains/release/acceptance_record.py`・`domains/records/issues_entry.py`・`domains/records/close_release.py`・`domains/tickets/read.py` | 変更 | 停止理由の文から、ラッパーの会話向けの案内を外す | `redmine` | モジュール | 停止理由を組む関数（`keyed_start_hint` を呼ぶ 4 か所。シグネチャは変えない） |
-| `plugins/ndf/src/ndf/domains/release/ndf_settings.py` | 変更 | リリースの手順へ渡す環境を、列 `test_command` が真の変数だけに絞り、失敗の文で値を伏せて移行の案内を添える | `testing.slots`・`git`・`run_log` | モジュール | `step_env`・`run_step`（変更。シグネチャは変えない） |
+| `plugins/ndf/src/ndf/domains/release/ndf_settings.py` | 変更 | リリースの手順へ渡す環境を、列 `test_command` が真の変数と本番ブランチの `test.env_allow` に絞り、失敗の文を固定の形にする | `testing.slots`・`git` | モジュール | `load_trusted`（新設）、`step_env`・`run_step`（変更） |
+| `plugins/ndf/src/ndf/domains/release/trusted_steps.py`・`domains/release/assemble.py` | 変更 | 本番ブランチの固定した SHA から `test.env_allow` を 1 回読み、手順まで引数で渡す | `ndf_settings`・`testing.slots` | `Trusted`・モジュール | `steps_allow`（新設）、`run_steps`・`_write`・`_build`・`_pulled_steps`（変更）、`Trusted`（フィールドを足す） |
+| `plugins/ndf/src/ndf/testing/slots.py`・`domains/crossreview/round_tests.py`・`core/route/lint.py` | 変更 | `test.env_allow` の取り出しを 1 つの関数にまとめる | — | モジュール | `env_allow_of`（新設）、`approved_env_allow`・`default_branch_env_allow`（中身を置き換え。シグネチャは変えない） |
 | `plugins/ndf/src/ndf/progress/plan/keep.py` | 変更 | 起動し直しで外す変数の規則を 1 つの関数にまとめる | `facts`・`provider_flag` | モジュール | `restart_drop_rule`（新設）、`restart_env`（変更） |
 | `plugins/ndf/src/ndf/checks/spec_render.py` | 変更 | `env.md` に「子へ渡さない変数」のセクションと、伏せる範囲の説明を足す | `session_env`・`keep`・`provider_flag` | モジュール | `withheld_rows`（新設）、`page_env`（変更） |
 | `plugins/ndf/contracts/domains/env.json` | 変更 | 列 `tmux_arg` を消し、列 `child` の説明に止めてよい 2 つの理由を書く | — | 表 | — |
@@ -661,22 +663,28 @@ plugins/ndf/
 | `withheld_rows` | 決定 4 の表の 6 つの起動の形で、関数を通して消えた変数と値の一部が消えた変数の集合が、生成した一覧の当たる行の変数の集合と等しい。どの行にも理由がある | NDF が値を入れ替える変数（決定 3 の表の後の 3 種類）は比べる対象から除く | 止め方の値を足して生成を直さないと `CheckError` |
 | `page_env` | 生成した `env.md` がコミットした文書と一致する | 無し | 表を直して文書を作り直さないと落ちる |
 
-## リリースの手順へ渡す環境（`domains/release/ndf_settings.py`）
+## リリースの手順へ渡す環境（`domains/release/ndf_settings.py`・`trusted_steps.py`・`assemble.py`）
 
 満たす決定: 決定 3、非機能（セキュリティ）
 
-分け方の理由: 決定 3 のとおり、リリースの組み立てで流す設定の手順には、どの組み立て方式でも資格情報を環境変数で渡さない。変えるのは手順へ渡す環境を作る `step_env` と、失敗の文を作る `run_step` だけで、手順を流す場所・順番・`writes` の外の変化で止める動き（`trusted_steps.require_declared`）は今のまま変えない。そのため `trusted_steps.py`・`assemble.py`・リリースの設定のスキーマは変えない。
+分け方の理由: 決定 3 のとおり、リリースの組み立てで流す設定の手順には、どの組み立て方式でも資格情報を環境変数で渡さず、非機密の設定は既存のキー `test.env_allow` で渡す。手順を流す場所・順番・`writes` の外の変化で止める動き（`trusted_steps.require_declared`）は今のまま変えない。変えるのは、手順へ渡す環境を作る処理、`test.env_allow` を本番ブランチの固定した SHA から読んで手順まで引数で渡す処理、失敗の文を作る処理である。リリースの設定のスキーマは変えない。
 
-組み立て方式ごとの扱いは次の表のとおりで、どの行も手順に渡す環境は同じである。
+組み立て方式ごとの扱いは次の表のとおりである。手順に渡す環境の規則はどの行も同じで、`test.env_allow` を読む場所だけが違う。
 
-| 組み立て方式 | 方式の意味 | 手順を流す場所（今と同じ） | 手順に渡す環境 |
-| --- | --- | --- | --- |
-| `trunk` | PR を入れずに、本番ブランチの SHA から版上げの PR を組む | 本番の SHA から作った一時の作業場所 | 列 `test_command` が真の変数だけ |
-| `--prs` | `trunk` のプロジェクトで、承認済みのスプリントの PR を入れて組む | 本番の SHA だけを取り出した一時の作業場所。手順が `writes` に書いた差分だけを、PR を取り込んだ別の作業場所へ当てる | 同上 |
-| `units`（`release_branch`） | リリースブランチの内容から組む | 組み立ての作業場所（承認の前の内容） | 同上 |
-| `base`（`merge_base_branch`） | マージ先のブランチの内容から組む | 同上 | 同上 |
+| 組み立て方式 | 方式の意味 | 手順を流す場所（今と同じ） | `test.env_allow` を読む場所 | 増える git の起動 |
+| --- | --- | --- | --- | --- |
+| `trunk` | PR を入れずに、本番ブランチの SHA から版上げの PR を組む | 本番の SHA から作った一時の作業場所 | その作業場所の `.ndf/project.json`（本番の SHA の内容。ファイルを読む） | 無し |
+| `--prs` | `trunk` のプロジェクトで、承認済みのスプリントの PR を入れて組む | 本番の SHA だけを取り出した一時の作業場所。手順が `writes` に書いた差分だけを、PR を取り込んだ別の作業場所へ当てる | 本番の SHA の `.ndf/project.json`。`.ndf/release.json` を読む今の 1 回の `cat-file --batch` で、あわせて読む | 無し |
+| `units`（`release_branch`） | リリースブランチの内容から組む | 組み立ての作業場所（承認の前の内容） | 固定済みの本番の SHA（`pins.production`）の `.ndf/project.json` | 設定の手順が段階にあるときだけ 1 回 |
+| `base`（`merge_base_branch`） | マージ先のブランチの内容から組む | 同上 | 組み立てが取得した本番ブランチの参照（`target.ref(target.production)`）の `.ndf/project.json` | 同上 |
 
-手順が失敗したときは、利用者（`ndf release-steps assemble` を打った人か、打った AI）に向けて、`StepFailed` の文に次の固定の案内を添える。「リリースの手順には資格情報を環境変数で渡さない。公開やトークンを使う処理は、版上げの PR のマージ後に動く CI のワークフローへ移す（release-steps.md の「資格情報を使う処理」）」。NDF は失敗の原因が資格情報かどうかを見分けないので、どの失敗にも同じ案内を添える。
+`units`・`base` で組み立ての作業場所の `.ndf/project.json` を読まないのは、その内容がまだ承認されておらず、PR で `test.env_allow` を広げられるためである。手順に渡す環境の規則は、どの方式でも次のとおりである。
+
+- 列 `test_command` が真の変数と、`test.env_allow` に載った変数だけを渡す（`testing.slots.allowed_env`。cross-review のテストと push の前の静的解析と同じ規則で、`*` は前方一致）
+- GitHub の認証の値（`github.TOKEN_ENV`）と `GIT_CONFIG_*` は、`test.env_allow` に載っていても渡さない
+- `test.env_allow` は非機密の設定（社内 CA の `NODE_EXTRA_CA_CERTS`、プロキシなど）を書くキーである。NDF は値を見て秘密かどうかを決めないので、書かれた名前をそのまま渡す。資格情報を書かないことは `release-steps.md` で案内する
+
+手順が失敗したときの停止の理由は、手順の名前・失敗の種類・終了コードか制限の秒数と、固定の案内だけにする。手順の標準出力・標準エラー、コマンドの引数、例外の原文は載せない。手順はホームディレクトリの資格情報のファイルを読めるので、その値が出力に入っても、名前や形で伏せる規則では見分けられないためである。固定の案内は、`ndf release-steps assemble` を打った利用者か AI に向けた次の文である。「リリースの手順には資格情報を環境変数で渡さない。公開やトークンを使う処理は、版上げの PR のマージ後に動く CI のワークフローへ移す。非機密の設定は .ndf/project.json の test.env_allow に名前を足す。原因は、手順のコマンドを手元で打って確かめる（release-steps.md の「資格情報を使う処理」）」。NDF は失敗の原因が資格情報かどうかを見分けないので、どの失敗にも同じ案内を添える。
 
 この設計が絞るのは環境変数だけである。手順は `HOME`（列 `test_command` が真）を受け取るので、ホームディレクトリの資格情報のファイルと Git の認証ヘルパーはこれまでどおり読める。NDF はファイルの秘密に関与しない（プロジェクト MVV の Value 12）ので制限せず、設計書の「人へ残す判断」に載せる。
 
@@ -684,24 +692,37 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `step_env` | `domains/release/ndf_settings.py` | 変更 | 変えない（`step_env(environ: Mapping[str, str]) -> dict[str, str]`） | `testing.slots.allowed_env(environ)` で列 `test_command` が真の変数だけを残し、GitHub の認証の値（`github.TOKEN_ENV`）と `GIT_CONFIG_*` を除いて返す |
-| `run_step` | 同上 | 変更 | 変えない | `step_env(os.environ)` の環境で手順を流す。失敗したら、標準エラーを `run_log.redact_output` で伏せてから末尾を切り詰め、上の固定の案内を足して `StepFailed` の文に入れる |
+| `env_allow_of` | `testing/slots.py` | 新設 | `env_allow_of(project: Optional[bytes]) -> tuple[str, ...]` | `.ndf/project.json` の中身から `test.env_allow` の文字列の要素だけを返す。読めない・キーが無ければ空。git もファイルも読まない。`round_tests.approved_env_allow` と `lint.default_branch_env_allow` の取り出しもこれを呼ぶ |
+| `step_env` | `domains/release/ndf_settings.py` | 変更 | `step_env(environ: Mapping[str, str], allow: Sequence[str]) -> dict[str, str]` | `testing.slots.allowed_env(environ, allow)` の結果から、GitHub の認証の値と `GIT_CONFIG_*` を除いて返す |
+| `run_step` | 同上 | 変更 | `run_step(root: Path, step: Step, version: str, allow: Sequence[str]) -> None` | `step_env(os.environ, allow)` の環境で手順を流す。失敗は下の異常系の表の 3 つの経路で、どれも固定の形の文で `StepFailed` にする |
+| `load_trusted` | 同上 | 新設 | `load_trusted(repo_git: Git, commit: str) -> tuple[NdfSettings, tuple[str, ...]]` | コミット `commit` の `.ndf/release.json` と `.ndf/project.json` を 1 回の `blobs` で読み、設定と `env_allow_of` の結果を返す。`--prs` で今の `load_at` の呼び出しを置き換える |
+| `Trusted` | `domains/release/trusted_steps.py` | 変更 | フィールド `env_allow: tuple[str, ...]` を足す | `--prs` で `load_trusted` が読んだ `test.env_allow` を持つ |
+| `run_steps` | 同上 | 変更 | `run_steps(root: Path, decl: NdfSettings, facts: Facts, allow: Sequence[str]) -> set[str]` | 今と同じく設定の順に手順を流し、各手順の `run_step` に `allow` を渡す |
+| `_pulled_steps` | 同上 | 変更 | 変えない | `trusted.env_allow` を `run_steps` へ渡す |
+| `steps_allow` | `domains/release/assemble.py` | 新設 | `steps_allow(kind: SpanKind, work: Path, repo_git: Git, production: str) -> tuple[str, ...]` | PR を入れない組み立てで、上の表の読む場所から `test.env_allow` を読む。`trunk` は `work` のファイル、`units`・`base` は `production`（固定した SHA か本番ブランチの参照）を `blobs` で 1 回読む |
+| `_write` | 同上 | 変更 | `_write(root: Path, decl: NdfSettings, read: _Read, allow: Sequence[str]) -> list[str]` | `allow` を `run_steps` へ渡す。`_build` は、設定の手順が段階にあるときだけ `steps_allow` を呼ぶ |
+
+シグネチャを変える理由: `step_env` はこれまで除外の規則で、渡す名前を受けなかった。許可リストに替えると、`test.env_allow` の名前を引数で受ける必要がある。`run_step`・`run_steps`・`_write` は、`test.env_allow` を手順ごとに読み直さず、組み立ての起点を固定する所で 1 回だけ読んで渡すために引数を足す。`run_steps` を呼ぶのは `assemble._write` と `trusted_steps._pulled_steps` の 2 か所である（`grep -rn 'run_steps\|run_step(' plugins/ndf/src/ndf/domains/release`）。
 
 - `run_step`
-  - 事後条件: `StepFailed` の文は、`run_log.redact_output` が伏せる値を含まない。伏せるのは切り詰める前で、値の途中で切れた断片を残さない
+  - 事後条件: `StepFailed` の文は、手順の名前・失敗の種類・終了コードか秒数・固定の案内だけからなる。手順の出力、コマンドの引数（`{version}` を置き換えた後のものを含む）、例外の文字列を含まない
 
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `run_step` | 手順が失敗した（資格情報が無くて失敗した場合を含む） | 終了コードが 0 でない | `returncode` | `StepFailed` | 伏せた後の標準エラーの末尾（今と同じ 500 文字）と、資格情報を使う処理をマージ後の CI へ移す案内 | 資格情報を使う処理を CI へ移してから打ち直す。手順の失敗はリリースブランチを送る前なので、今と同じく打ち直せる |
+| `run_step` | 手順を起動できない | コマンドが無い・実行の権限が無い（`OSError`） | `subprocess.run` の例外 | `StepFailed`（例外の原文を捨てる） | 「手順 <名前> を起動できない」と固定の案内。終了コード 1 | コマンドを直して打ち直す。リリースブランチを送る前なので、今と同じく打ち直せる |
+| `run_step` | 手順が時間切れになった | `timeout_seconds` を過ぎた（`TimeoutExpired`。例外の文字列にコマンドの引数が入る） | `subprocess.run` の例外 | `StepFailed`（例外の原文を捨てる） | 「手順 <名前> が <秒数> 秒で時間切れ」と固定の案内。終了コード 1 | 同上 |
+| `run_step` | 手順が失敗した（資格情報や非機密の設定が無くて失敗した場合を含む） | 終了コードが 0 でない | `returncode` | `StepFailed`（標準出力・標準エラーを捨てる） | 「手順 <名前> が終了コード <N> で失敗」と固定の案内。終了コード 1 | 資格情報を使う処理を CI へ移すか、非機密の設定を `test.env_allow` に足してから打ち直す |
+| `steps_allow`・`load_trusted` | `test.env_allow` を読めない | 本番の `.ndf/project.json` が無い・JSON でない・キーが無い | `env_allow_of` | 既定値で続ける（空。列 `test_command` が真の変数だけを渡す） | 手順が失敗すれば、上の行の文 | 本番ブランチの `test.env_allow` に足して打ち直す |
 
 ### 既存の部品の再利用
 
 | 変える関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `step_env` の絞り込み | `testing.slots.allowed_env` | `grep -n 'def allowed_env' plugins/ndf/src/ndf/testing/slots.py` | 使う。`allow` を渡さず、列 `test_command` が真の名前（`LC_*` の前方一致を含む）だけを残す。cross-review のテストと push の前の静的解析と、同じ規則で絞る |
-| `run_step` の伏せ字 | `run_log.redact_output` | `grep -n 'def redact_output' plugins/ndf/src/ndf/adapters/run_log.py` | 使う |
+| `step_env` の絞り込み | `testing.slots.allowed_env` | `grep -n 'def allowed_env' plugins/ndf/src/ndf/testing/slots.py` | 使う。cross-review のテストと push の前の静的解析と、同じ規則で絞る |
+| `env_allow_of` | `round_tests.approved_env_allow`・`lint.default_branch_env_allow`（どちらも `test.env_allow` の要素を取り出す） | `grep -rn 'env_allow' plugins/ndf/src/ndf/domains/crossreview/round_tests.py plugins/ndf/src/ndf/core/route/lint.py` | 取り出しの部分を 1 つの関数にし、3 か所から呼ぶ。読むコミットはそれぞれ違うので、git を読む部分は各所に残す |
+| `load_trusted` | `ndf_settings.load_at`（1 回の `blobs` で `.ndf/release.json` を読む） | `grep -n 'def load_at' plugins/ndf/src/ndf/domains/release/ndf_settings.py` | 同じ `blobs` に `.ndf/project.json` のパスを足し、起動を増やさない |
 
 ### 単体テストの観点
 
@@ -709,8 +730,9 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `step_env` | 列 `test_command` が真の変数（`HOME`・`PATH`・`LC_ALL` など）だけが渡る | 無し | `REDMINE_API_KEY`・`NPM_TOKEN`・表に無い資格情報・`test.env_allow` だけに載せた変数・`GH_TOKEN`・`GIT_CONFIG_COUNT` が渡らない |
-| `run_step`（失敗の文） | 失敗すると、`StepFailed` の文に資格情報を CI へ移す案内が付く | 秘密の形の値が 500 文字の切れ目にまたがっても、断片が残らない | 名前が秘密の形の変数の値を標準エラーに出して失敗しても、文に値が無い |
+| `step_env` | 列 `test_command` が真の変数（`HOME`・`PATH`・`LC_ALL` など）と、`allow` の `NODE_EXTRA_CA_CERTS` が渡る | `allow` が空なら、列 `test_command` が真の変数だけ | `REDMINE_API_KEY`・`NPM_TOKEN`・表に無い資格情報は `allow` に無ければ渡らない。`GH_TOKEN`・`GIT_CONFIG_COUNT` は `allow` に載せても渡らない |
+| `steps_allow`・`load_trusted`・リリースの組み立て | 4 つの方式で、本番の固定した SHA の `test.env_allow` が手順に渡る。`trunk` と `--prs` で git の起動が今と同じ数 | `units`・`base` で設定の手順が段階に無ければ、git の起動が増えない | `units`・`base` で、組み立ての作業場所の `.ndf/project.json` にだけ足した変数は渡らない。本番の設定に `test.env_allow` が無ければ空 |
+| `run_step`（失敗の文） | 3 つの失敗の経路で、文が手順の名前・失敗の種類・終了コードか秒数・固定の案内だけになる | 無し | 名前が秘密の形でない変数の値を標準エラーに出して失敗しても、時間切れの手順の引数に値があっても、文に値が無い |
 
 ## 手順書（`issue-trackers.md`・`relay.md`・`relay-background.md`・`release-steps.md`）
 
@@ -722,4 +744,4 @@ plugins/ndf/
 | --- | --- | --- |
 | `skills/development-workflow/references/issue-trackers.md` | 「ラッパーを通さずに会話を始める」と「次のプロセスは API キーを持たない」を、「キーを入れたシェルから始めれば、ラッパーの会話・レーン・作業を任せた AI でもチケットを読み書きできる」に書き直す。キーがあっても、書き込んでよいのは共通原則 C8（GitHub Issues と `issues.primary` で設定した課題管理を除く外部の課題管理への書き込みは、人の承認が要る）を満たすときだけだと書く | 1 |
 | `skills/development-workflow/references/relay.md`・`relay-background.md` | 接続と承認待ちの案内を、`ndf relay ls` の各行の `attach` を打つ形に書き直す。自分で `tmux attach` を打つと端末の環境がサーバーへ送られることを書く | 2 |
-| `skills/release/references/release-steps.md` | 「資格情報を使う処理」の節を足す。リリースの手順には、どの組み立て方式でも資格情報が環境変数で渡らないこと。公開やトークンを使う確かめは、版上げの PR のマージ後に本番の SHA で動く CI のワークフローに置くこと。`test.env_allow` に足しても手順には渡らず、テストと静的解析に渡るだけなので足さないこと。手順は `HOME` のファイルの資格情報を読めるので、組み立てで流す手順にファイルの資格情報を使わせないこと。手順は設定に書いた順に流れ、`writes` の外を変えた手順があればコミットとパッチの作成の前に止まること（今と同じ）を書く | 3 |
+| `skills/release/references/release-steps.md` | 「資格情報を使う処理」の節を足す。リリースの手順には、どの組み立て方式でも資格情報が環境変数で渡らないこと。社内 CA やプロキシなど非機密の設定は、本番ブランチの `.ndf/project.json` の `test.env_allow` に名前を足せば渡ること。手順が失敗したときの停止の理由には出力が載らないので、原因は手順のコマンドを手元で打って確かめること。公開やトークンを使う確かめは、版上げの PR のマージ後に本番の SHA で動く CI のワークフローに置くこと。`test.env_allow` は PR のコードを実行するテストにも渡るので、資格情報は足さないこと。手順は `HOME` のファイルの資格情報を読めるので、組み立てで流す手順にファイルの資格情報を使わせないこと。手順は設定に書いた順に流れ、`writes` の外を変えた手順があればコミットとパッチの作成の前に止まること（今と同じ）を書く | 3 |
