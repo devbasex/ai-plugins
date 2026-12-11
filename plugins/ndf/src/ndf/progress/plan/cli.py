@@ -123,6 +123,11 @@ def _check_start(a: argparse.Namespace, cwd: Path) -> None:
     a.known_repo = repo
 
 
+def _read_plan_files(a: argparse.Namespace) -> PlanInputs:
+    """引数の計画ファイルと各スプリントの計画ファイルを読む（`init`・`start` で共有）。"""
+    return read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
+
+
 def _read_for_start(a: argparse.Namespace, _cwd: Path) -> None:
     """`start` の前処理。対象の計画の名前を決め、計画ファイルなら読んだ入力を `a.start_inputs` に置き、
     耐久ワークフローの記録から状態が `ERROR` の実行の ID を `a.failed_runs` に置く。
@@ -134,7 +139,7 @@ def _read_for_start(a: argparse.Namespace, _cwd: Path) -> None:
     if a.resume is not None:
         name = a.resume
     else:
-        a.start_inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
+        a.start_inputs = _read_plan_files(a)
         name = plan_doc_of(a.start_inputs)[0]["name"]
     a.failed_runs = run_failed.failed_runs(a.store_root, run.durable_key(name))
 
@@ -150,7 +155,7 @@ def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[s
         if a.action == "start":
             pid, a.prior = start_from(conn, repo, a.start_inputs, merge, a.failed_runs, a.rerun)
         else:
-            pid = _init(conn, repo, read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)]), merge)
+            pid = _init(conn, repo, _read_plan_files(a), merge)
     if a.prior in RECOVERED_STATES:
         lane.request_recovery(conn, pid, "organizer")
     view, _ = lane.read_plan(conn, pid)
