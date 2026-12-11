@@ -61,7 +61,7 @@ graph TD
 この設計では、次のようにする。
 
 - 重さの名前は今の 4 つのままにし、表が「止める・止めない」と「何が起きるか」の組から名前を選ぶ。尺度を読むほかの Skill は変わらない
-- MVV の区分は指摘の行に記録として残すが、重さには使わない。保護の種類の指摘は、脅威の範囲の中の攻撃者と道筋があり、効く防御が足りないときだけ止める
+- MVV の区分は指摘の行に記録として残すが、重さには使わない。保護の種類の指摘は、被害を起こすもの（脅威の範囲の中の攻撃者、利用者の誤操作、故障など）と道筋があり、効く防御が足りないときだけ止める。稀な場合に起きるものも止める
 - 2 ラウンド目以降の相手役は、前の指摘が直ったかと、直しが主な流れを壊していないかを確かめ、新しい指摘は止める条件に当たるものだけを書く
 - ラウンドの上限は PR の大きさから起動のたびに決め、止める指摘の新しい件数が 2 ラウンド続けて減らなければ止める
 
@@ -114,7 +114,7 @@ graph TD
 | `raised_decide.py`・`journal.py` | 相手役の 1 件を `severity_decide` に通して行へ書く。MVV の固定をやめる（決定 4） |
 | `verify_decide.py`・`verify.py` | 止める指摘だけを判定役へ渡し、2 つの事実の回答で下げる（決定 5） |
 | `leftover_decide.py`・`leftover.py`・`cli_report.py` | 起票の候補を「起票の種類を持ち、止めない重さになったか直さずに残した指摘」に変え、論点ごとの Issue（Redmine ならチケット）へ寄せる。起票のポートに追記（`append`）と、論点の寄せ先の調停を足す（決定 9） |
-| `settings.py`・`cli.py`・上限の 2 つのファイル | 上限を指定・設定・PR の大きさの順で決める（決定 10）。`.ndf/review.json` の `procedure_paths` を読む（決定 3） |
+| `settings.py`・`cli.py`・`changes.py`・`adapters/git.py`・上限の 2 つのファイル | 上限を指定・設定・PR の大きさの順で決める。PR の大きさは、変わったファイルの一覧を取る今の `git diff` の起動を `--numstat` に替えて同じ起動から得る（決定 10）。`.ndf/review.json` の `procedure_paths` を読む（決定 3） |
 | `rounds_decide.py`・`finish_decide.py`・`drive.py` | 止める指摘が減らないときの終わり方 `stalled` を足す（決定 11） |
 | `criteria_decide.py`・`fixer.py`・`settings.py` | 脅威の範囲を相手役と修正担当の指示へ入れる（#5304 の決定 4 の形。決定 6） |
 | `.ndf/review.json`（このリポジトリ） | `threat_scope` に、このリポジトリが防ぐ相手の範囲を書く（決定 6） |
@@ -134,7 +134,7 @@ graph TD
 | `impact` | 文字列 | 起きることの 1 文。重さには使わず、修正担当への指示と Issue の本文に載せる | 空のまま。重さに影響しない |
 | `protect` | 配列 | 保護の種類（今と同じ）。値があれば、表は保護の種類の行で重さを決める | 保護の種類でない指摘として扱う |
 | `tracks` | 配列 | 起票の判定に使う、保護の種類以外の指摘の種類（`kinds.other` の値。`delivered` は配布済みの版で利用者に届いた不具合、`approval` は承認資料の誤り） | 空として扱う。重さに影響しない |
-| `attacker`・`route` | 文字列 | 脅威の範囲の中の攻撃者と、攻撃が入る所から危険な操作までの道筋。`protect` があるときに書く | `protect` があれば表の行 2（nit・閉じる）。無ければ読まない |
+| `attacker`・`route` | 文字列 | 被害を起こす主体と、被害に至るまでの道筋。`protect` があるときに書く。攻撃を前提とする指摘では、脅威の範囲の中の攻撃者と、攻撃が入る所から危険な操作までの道筋を書く。攻撃者のいない被害（利用者の誤操作によるデータの消失、故障や中断による人の安全の低下など）では、`attacker` に「利用者の操作」「故障」などの起こすものを書き、`route` に被害に至る操作や条件を書く | `protect` があれば表の行 2（nit・閉じる）。無ければ読まない |
 | `repro` | 文字列 | 主な流れで誤ることを示す落ちるテストの名前か再現の手順。対象がコードの指摘に書く | 対象がコードで保護の種類でなければ表の行 10（minor）。ほかは読まない |
 | `topic` | 文字列 | 論点。重さの表の `topics` の値 | `other` として扱う。重さに影響しないので注意は出さない |
 | `path`・`line`・`section`・`mvv` | 今と同じ | 今と同じ | 今と同じ |
@@ -161,9 +161,17 @@ graph TD
 | `reason` | 文字列 | 何を読んで何が成り立たないか。`main_flow` か `no_defense` が `false` なら必須（今と同じ） |
 | `tracks` | 文字列の配列 | 今と同じく、`kinds.protect` と `kinds.other` の値から当たるものを並べる。行の `check.tracks` に残し、起票の判定の指摘の種類に足す。表が保護の種類の行を当てるかは相手役の `protect` だけで決め、判定役の `tracks` では変えない（判定役が後から保護の種類を足した指摘に、攻撃者と道筋の欠けで nit を当てないため） |
 
-当て直しの結果は次のようになる。
+当て直しの結果は、引き直した表で当たった行が決める。`main_flow` か `no_defense` が偽でも、当たった行が止める行なら止めたままになる。主な場合の期待値は次のとおりである。
 
-- 保護の種類で `effect` が `loss` の指摘は、`defense_at` が 2 件以上のときだけ表の行 5（防御が必要数以上）に当たって下がる。1 件なら行 6 に当たり、止めたままになる
+| 指摘 | 回答 | 当て直した値 | 当たる行と結果 |
+| --- | --- | --- | --- |
+| コードの指摘（保護の種類でない）。`wrong`・`main`・防御 0・再現あり | `no_defense: false`・防御 1 件 | `defenses` が 1 | 行 9。minor へ下がる |
+| コードの指摘（保護の種類でない）。`wrong`・`main`・防御 0・再現あり | `main_flow: false` | `where` が `rare` | 行 8。minor へ下がる |
+| 保護の種類。`loss`・`main`・防御 0 | `no_defense: false`・防御 1 件 | `defenses` が 1 | 行 6。必要数 2 に満たないので止めたまま（critical） |
+| 保護の種類。`loss`・`main`・防御 0 | `no_defense: false`・防御 2 件 | `defenses` が 2 | 行 5。minor へ下がる |
+| 保護の種類。`loss`・`main`・防御 0 | `main_flow: false` | `where` が `rare` | 行 6。止めたまま（critical） |
+
+- 保護の種類の指摘は、表の行 4〜6 が `rare` を止める側に置くので、`main_flow` の偽では下がらない。判定役が保護の種類の指摘を下げられるのは、防御の件数で下げる場合だけで、影響が重い経路（`loss`）では `defense_at` が 2 件以上のときに限る
 - 手順書への `wrong`・`loss` の指摘は、どの回答でも表の行 7 に当たって止めたままになる。そのため、手順書の行に当たった指摘は判定役へ渡さない（受け入れ条件 11 が、どこで起きるかと防御の値によらず止めると定めているので、2 つの事実を確かめても重さが変わらない）
 - `main_flow` と `no_defense` が両方 `null` の回答は値を変えないので、重さも変わらない
 
@@ -200,7 +208,7 @@ graph TD
 ```mermaid
 graph TD
   L0["起動の始め（同期の前）: settings.py<br>配布物の review-severity.json を読む（読めなければ precondition）<br>メインディレクトリの .ndf/review.json から threat_scope・procedure_paths・limits を読む"]
-  L["同期の後: cli.py<br>--base と HEAD の merge-base から上限を決める"]
+  L["同期の後、最初のラウンドの準備: changes.py・drive.py<br>変わったファイルの一覧を取る git diff（--numstat）の 1 回の起動から行数も得て上限を決める"]
   L0 --> L
   R["reviewing.py・criteria_decide.py<br>review-criteria.json の文で相手役へ指示<br>（3 つの軸・脅威の範囲・2 ラウンド目以降の確かめ）"]
   J["raised_decide.py・journal.py<br>severity_decide.py で重さを決めて行へ書く"]
@@ -213,16 +221,18 @@ graph TD
   S -->|"止める"| P
 ```
 
-1 件の指摘の重さは、`severity_decide.py` が表の行を上から当て、最初に当たった行で決める。保護の種類（`protect` を持つ）の指摘は行 1〜6 のどれかで必ず決まり、手順書の行 7 とコードの再現の行 10 には届かない。これは、保護の種類の止める条件を受け入れ条件 14〜16（攻撃者と道筋・主な流れ・防御の必要数）だけで決め、対象の種類の条件と重ねないためである。
+1 件の指摘の重さは、`severity_decide.py` が表の行を上から当て、最初に当たった行で決める。保護の種類（`protect` を持つ）の指摘は行 1〜6 のどれかで必ず決まり、手順書の行 7 とコードの再現の行 10 には届かない。これは、保護の種類の止める条件を受け入れ条件 14〜16（攻撃者と道筋・防御の必要数）だけで決め、対象の種類の条件と重ねないためである。
+
+保護の種類の指摘は、稀な場合（`rare`）に起きるものでも、被害を起こすものと道筋が書かれ、防御が必要数に満たなければ止める（行 4 は `never` だけを下げる）。受け入れ条件 15 は防御 0 の保護の種類を止めると定め、どこで起きるかを条件にしていない。MVV の Value 7「不具合が根本原因から直される」は、人を害する・秘密・利用者のデータ・戻せない操作に関わる指摘を効率に寄与しなくても直すと定める。前提 2 はこれを効く防御が無い指摘に当たると読むので、頻度だけで下げると、特定の環境の利用者に未防御の経路が残った版が届く。要求仕様書の受け入れ条件 3 は、この食い違いを解くために受け入れ条件 15 の例外を足す形へ変えた（変更の記録は要求仕様書にある）。
 
 | 行 | 条件 | 重さ |
 | --- | --- | --- |
 | 1 | `effect`・`where`・`defenses` のどれかが欠けたか、知らない値 | minor・`warnings` に番号 |
-| 2 | 保護の種類で、`attacker` か `route` が空 | nit・`closed` |
+| 2 | 保護の種類で、`attacker` か `route` が空（被害を起こすものか、被害に至る道筋・操作・条件を書いていない） | nit・`closed` |
 | 3 | `effect` が `wording` | nit |
-| 4 | 保護の種類で、`where` が `main` でない | minor |
+| 4 | 保護の種類で、`where` が `never` | minor |
 | 5 | 保護の種類で、`defenses` が必要数以上 | minor |
-| 6 | 保護の種類（行 2〜5 に当たらない。主な流れで、防御が必要数に満たない） | 止める |
+| 6 | 保護の種類（行 2〜5 に当たらない。主な流れか稀な場合に起き、防御が必要数に満たない） | 止める |
 | 7 | 手順書で、`effect` が `wrong` か `loss` | 止める |
 | 8 | `where` が `main` でない | minor |
 | 9 | `defenses` が 1 以上 | minor |
@@ -239,6 +249,8 @@ graph TD
 | Skill の本文への秘密の指摘。`wrong`・`main`・防御 1・攻撃者と道筋あり | 5 | minor。手順書の行 7 には届かない |
 | Skill の本文への、誤った作業をさせる文の指摘。`wrong`・`rare`・防御 1・保護の種類でない | 7 | 止める（major） |
 | 設計書への稀な場合の指摘。`wrong`・`rare`・防御 0 | 8 | minor |
+| 特定の環境でだけ秘密が漏れる指摘。`loss`・`rare`・防御 0・攻撃者と道筋あり | 6 | 止める（critical） |
+| 利用者の誤操作でデータが消える指摘。`loss`・`main`・防御 0・`attacker` が「利用者の操作」・`route` が消える操作の手順 | 6 | 止める（critical）。攻撃者がいなくても閉じない |
 
 ## 決定の記録
 
@@ -276,7 +288,7 @@ graph TD
 
 ### 決定 4: MVV の区分が重さを誤って上げないよう、重さの固定をやめて記録だけに残す
 
-- 前提の語: MVV は、プロジェクトが判断の基準として承認した Mission・Vision・Value の文書（このリポジトリでは `.ndf/mvv.md`）である。相手役は指摘の基準 5 で、差分が MVV に反するかを調べ、反する項目を指摘の `mvv` に書く。項目には Value の番号のほか、「必ず人の承認が必要な操作」の番号も書く。C1〜C8 は NDF の共通原則が全プロジェクトに定める操作（秘密に触れる・認証認可を変える・利用者のデータを変える・戻せない操作・他のリポジトリへの公開・利用者のローカル環境の書き換え・利用者の設定と指示書の書き換え・外部の課題管理への書き込み）で、P1〜P4 はこのプロジェクトが足す操作である。これらは承認ゲートで人が承認する操作であり、MVV の判定で自動では通さない
+- 前提の語: MVV は、プロジェクトが判断の基準として承認した Mission・Vision・Value の文書（このリポジトリでは `.ndf/mvv.md`）である。相手役は指摘の基準 5 で、差分が MVV に反するかを調べ、反する項目を指摘の `mvv` に書く。項目には Value の番号のほか、「必ず人の承認が必要な操作」の番号も書く。C1〜C8 は NDF の共通原則が全プロジェクトに定める操作（秘密に触れる・認証認可を変える・利用者のデータを変える・戻せない操作・他のリポジトリへの公開・利用者のローカル環境の書き換え・利用者の設定と指示書の書き換え・外部の課題管理への書き込み）で、P1〜P4 はこのプロジェクトが足す操作である。C8 に当たるのは、GitHub Issues と、`.ndf/project.json` の `issues.primary` に設定済みの課題管理を除く、外部の課題管理に書き込む操作である。決定 9 が設定済みの Redmine へ起票・追記する経路は C8 に当たらず、追加の承認を待たない。これらは承認ゲートで人が承認する操作であり、MVV の判定で自動では通さない
 - 質問: MVV に反する指摘を、これまでどおり major 以上に固定するか
 - 選んだ案: 固定（`journal.py` の `_classify` の `mvv_pinned`・`unpinned_severity`）をやめ、`mvv`・`judged_mvv` の記録だけを残す。重さは 3 つの値で決まり、判定役の確認でも下げられる。1 文の無い MVV の指摘の注意も消す
 - 理由: 要求仕様の分析で、MVV の区分が付いた指摘ほど直す価値が低く、誤指摘 9 件のうち 8 件に共通原則の区分が付いていた。受け入れ条件 8 は、区分の有無だけが違う指摘を同じ重さにすることを求める
@@ -287,7 +299,7 @@ graph TD
 ### 決定 5: 判定役の確認を重さの決め方とそろえるため、止める指摘だけに 2 つの事実を問い、保護の種類も防御の場所を示せば下げる
 
 - 質問: 判定役に何を確かめさせ、どの指摘を下げてよいとするか
-- 選んだ案: 表で止める重さになった指摘のうち、手順書の行（行 7）に当たらないものだけを渡し、「主な流れで起きる」と「防御が無い」をそれぞれ真・偽・不明で答えさせる。偽の回答は 3 つの軸の値へ当て直し（「主な流れで起きる」が偽なら `where` を `rare`、「防御が無い」が偽なら `defenses` を示した防御の件数）、同じ重さの表をもう一度引く（「入出力のコントラクト」の判定役の回答）。保護の種類の指摘も、この当て直しで下がりうる。「防御が無い」を偽にする回答には、互いに独立した防御の位置（`defense_at` の配列）を 1 件以上必須にする。影響が重い経路の保護の種類の指摘は、表の必要数が 2 なので、防御が 2 件示されたときだけ下がる。MVV の区分による「下げない」はやめる
+- 選んだ案: 表で止める重さになった指摘のうち、手順書の行（行 7）に当たらないものだけを渡し、「主な流れで起きる」と「防御が無い」をそれぞれ真・偽・不明で答えさせる。偽の回答は 3 つの軸の値へ当て直し（「主な流れで起きる」が偽なら `where` を `rare`、「防御が無い」が偽なら `defenses` を示した防御の件数）、同じ重さの表をもう一度引く（「入出力のコントラクト」の判定役の回答）。重さは、引き直した表で当たった行が決める。「防御が無い」を偽にする回答には、互いに独立した防御の位置（`defense_at` の配列）を 1 件以上必須にする。保護の種類の指摘は、表が稀な場合も止める側に置くので、「主な流れで起きる」の偽では下がらず、防御の件数で下げる場合だけ下がる。そのうち影響が重い経路（`loss`）では、表の必要数が 2 なので、防御が 2 件示されたときだけ下がる。MVV の区分による「下げない」はやめる
 - 理由: 受け入れ条件 7 は、止める指摘の 2 つの事実を確かめて下げることを求める。保護の種類だけを下げないままにすると、効く防御がある経路への重ね掛けの指摘（要求仕様の分析の 63%）を判定役が下げられず、止める指摘のまま残る。一方、受け入れ条件 11 は手順書の誤らせる文を、どこで起きるかと防御の値によらず止めると定め、受け入れ条件 15 は影響が重い経路で防御 2 つを求める。偽の回答で一律に minor へ下げるとこの 2 つの例外が判定の後に効かなくなるので、事実を軸の値へ戻して同じ表で決め直す
 - 採らなかった案: どちらかが偽なら一律に minor へ下げる（手順書の誤らせる文が稀な経路というだけで下がり、影響が重い経路の保護の種類が防御 1 つで下がる）
 - 採らなかった案: 保護の種類の指摘は今と同じく下げない（受け入れ条件 15 の「防御が 1 つ以上なら止めない」を、相手役の自己申告だけで決めることになる）
@@ -307,10 +319,12 @@ graph TD
 ### 決定 7: 防御の重ね掛けで変更を膨らませないため、保護の種類の指摘に攻撃者と道筋を求め、効く防御の必要数を表に置く
 
 - 質問: 保護の種類の指摘のうち、どれを閉じ、どれを止めるか
-- 選んだ案: 攻撃者（`attacker`）か道筋（`route`）が空の保護の種類の指摘は、nit にして行に `closed` を付け、修正担当にも起票にも回さない。書いてあれば、同じ経路に効く防御の数（`defenses`）が必要数（影響が重い経路は 2、ほかは 1）に満たないときだけ止める
-- 理由: 受け入れ条件 14・15 と、要求仕様の前提 2（Value 7 は効く防御が無い指摘に当たると読む）に合う。数で書かせると、判定役と記録の両方で比べられる
+- 選んだ案: 被害を起こすもの（`attacker`）か、被害に至る道筋（`route`）が空の保護の種類の指摘は、nit にして行に `closed` を付け、修正担当にも起票にも回さない。攻撃を前提とする指摘では、脅威の範囲の中の攻撃者と、攻撃が入る所から危険な操作までの道筋を書かせる。利用者の誤操作や故障・中断だけで被害が起きる指摘では、起こすもの（「利用者の操作」「故障」など）と、被害に至る操作や条件を書かせる。書いてあれば、どこで起きるかが「起きない」（`never`）でない限り、同じ経路に効く防御の数（`defenses`）が必要数（影響が重い経路は 2、ほかは 1）に満たないときに止める
+- 理由: 受け入れ条件 14・15 と、要求仕様の前提 2（Value 7 は効く防御が無い指摘に当たると読む）に合う。数で書かせると、判定役と記録の両方で比べられる。脅威の範囲にはうっかりした操作も入るので、攻撃者のいない被害も同じ欄で表せる。攻撃者を名指せないことを理由に閉じると、Value 7 が直すと定める利用者のデータの消失や人の安全の低下がレビューを通る。稀な場合も止めるのは、受け入れ条件 15 が防御 0 の保護の種類を、どこで起きるかによらず止めると定めているからである
+- 採らなかった案: 保護の種類も稀な場合なら止めない（特定の環境の利用者に、秘密の漏えいやデータの損失につながる未防御の経路が残った版が届く）
+- 採らなかった案: `attacker` を攻撃者だけに限る（誤操作や故障による被害の指摘が、攻撃者を書けないことを理由に閉じる）
 - 採らなかった案: 防御を「無し・ある」の 2 値で書かせる（影響が重い経路で 2 つ目を求める受け入れ条件 15 を表せない）
-- 代償: 相手役は、範囲の中の攻撃者を名指せないセキュリティの懸念を、止める指摘として書けなくなる
+- 代償: 相手役は、被害を起こすものと道筋を名指せないセキュリティの懸念を、止める指摘として書けなくなる。稀な場合の保護の種類の指摘も止めるので、その分のラウンドは減らない
 - 根拠: Value 2「安く使える」・Value 7「不具合が根本原因から直される」（MVV バージョン 12）。STD1
 
 ### 決定 8: 2 ラウンド目以降を直しの確かめにするため、指示だけを変え、機械の扱いは重さの決まりに任せる
@@ -326,32 +340,36 @@ graph TD
 
 - 質問: 同じ論点かをどう見分け、どこへ寄せるか（要求仕様の「未決」の 4）
 - 選んだ案（候補と寄せ先）: 重さの表に論点の一覧（再開と中断からの回復・稀な環境・競合・人の承認の範囲・防御の追加・入力の検証・その他）を置き、相手役に `topic` を選ばせる。起票の候補は、起票対象の種類（`kinds.filed`）に当たり、止めない重さになった指摘か、実装 PR の線引きで直さずに残した指摘である。`kinds.filed` の条件は 2 つの経路の両方に掛かる。表現だけの指摘と閉じた指摘は候補から除く。指摘の種類は、行の `protect`・行の `tracks`（相手役が書く `delivered`・`approval`）・判定役の `tracks` の和で決める（「入出力のコントラクト」）。`kinds.filed` の値は、配布済みの版で利用者に届いた不具合（`delivered`）・承認資料の誤り（`approval`）と、保護の種類のうち秘密・利用者のデータ・戻せない操作・人の安全である。同じリポジトリで、本文の末尾に論点のマーカー（`<!-- ndf:cross-review-topic <論点> -->`）を持ち、起票に使うアカウントが作った開いている Issue があれば、その Issue へ指摘をコメントで足す。無ければ論点の Issue を 1 件作る
-- 選んだ案（起票先）: 起票先の宣言（`.ndf/project.json` の `issues.primary`）は今のまま読み、GitHub と Redmine の両方で論点ごとに束ねる。起票のポート（今の `search`・`recent`・`issues`・`create`）に追記の `append` を足し、GitHub では Issue のコメント、Redmine ではチケットの注記（journal）で書く。論点のマーカーは、GitHub では Issue の本文、Redmine ではチケットの説明の末尾に置き、どちらも今の `search` で探す
-- 選んだ案（同時に起票したときの調停）: 同じリポジトリの複数の PR が同時に検索を終え、同じ論点の Issue を 2 件作ることがある。作った直後に同じ論点をもう一度探し、起票のアカウントが作った開いている Issue のうち番号が最も小さいものを寄せ先とする。自分が作った Issue が最小でなければ、指摘を寄せ先へ追記し、自分が作った Issue に寄せ先へのリンクを書いて閉じる。これにより、重複が起きても開いている Issue は 1 件に収束し、後続の指摘は寄せ先へ集まる。作成をロックで直列化する案は、PR ごとに別のプロセスで走る起票の間で共有できるロックの置き場が無いので採らない
+- 選んだ案（起票先）: 起票先の宣言（`.ndf/project.json` の `issues.primary`）は今のまま読み、GitHub と Redmine の両方で論点ごとに束ねる。起票のポート（今の `search`・`recent`・`issues`・`create`）に、追記の `append`・閉じる `close`・論点の Issue の一覧 `open_topics` を足す。追記は、GitHub では Issue のコメント、Redmine ではチケットの注記（journal）で書く。論点のマーカーは、GitHub では Issue の本文、Redmine ではチケットの説明の末尾に置く
+- 選んだ案（寄せ先の見つけ方）: 論点の寄せ先は、検索（GitHub の `/search/issues`）でなく、検索インデックスを使わない一覧の API で探す。1 回の起票の処理につき 1 回、`open_topics` で、起票のアカウントが作った開いている Issue を読む（GitHub は `GET /repos/{repo}/issues?state=open&creator=<アカウント>&sort=created&direction=asc`、Redmine は作成者と状態で絞ったチケットの一覧を作成の古い順に）。その中から論点のマーカーを持つものを論点ごとに集め、番号が最も小さいものを寄せ先とする。一覧はページの上限を今の `recent` と同じ `TooMany` の扱いで守る。検索インデックスは作成からの反映が遅れるので、作成の直後に検索で探すと、別の PR が作った Issue を見落とし、どちらも閉じないことがある。一覧の API は作成をすぐ返すので、この見落としが起きない
+- 選んだ案（同時に起票したときの調停）: 同じリポジトリの複数の PR が同時に一覧を読み、同じ論点の Issue を 2 件作ることがある。1 回の起票の処理で 1 件以上作ったときだけ、処理の最後に `open_topics` をもう 1 回読む。同じ論点に開いている Issue が 2 件以上あれば、番号が最も小さいものを寄せ先とし、ほかを重複として次の順に片付ける。(1) 重複の Issue に載っている指摘（本文と、目印つきの追記）を寄せ先へ追記する。(2) 重複の Issue に寄せ先へのリンクをコメントで書く。(3) 重複の Issue を閉じる。2 つの PR は、それぞれ作った後に一覧を読むので、後から作った側が必ず両方を見て片付ける。さらに、どの起票の処理も最初の一覧で重複を見つければ同じ手順で片付ける（再調停）。これにより、作成の後の一覧で見落としても、次の起票の処理で 1 件に収束する。作成をロックで直列化する案は、PR ごとに別のプロセスで走る起票の間で共有できるロックの置き場が無いので採らない
+- 選んだ案（調停の中断と再開）: 調停の進み具合は、状態に `topic_merges`（論点・寄せ先の番号・重複の番号・終えた手順）として書く。ただし、どこから再開するかはこの記録でなく、再開した処理の最初の `open_topics` の一覧から決め直す。重複の Issue が開いたままなら、(1) から順にもう一度行う。(1) の追記は指摘ごとの目印で、(2) のリンクのコメントは寄せ先の番号の目印（`<!-- ndf:cross-review-topic-merged <寄せ先の番号> -->`）で、すでにあれば打たない。(3) は開いているときだけ閉じる。作成そのものは、今の起票と同じく作成の前に識別値と時刻を状態に書き、再開したときに `recent` の一覧で目印と突き合わせて打ち直さない。このため、どの書き込みの直後に中断しても、再開した結果は続けて実行した結果と同じになる
+- 呼び出しの回数: 論点の寄せ先を探すのは、今の 1 件ずつの検索の代わりに、1 回の起票の処理につき 1 回の一覧である。作成の後の一覧は、新しい論点の Issue を作った処理だけで 1 回増える。論点の Issue は論点ごとに 1 度作れば以後は追記なので、この 1 回は論点の数（11 程度）しか起きない。作成ごとに検索を打ち直す案と比べて、検索インデックスの遅れの影響を受けず、呼び出しも論点ごとでなく処理ごとになる。作成の後に読まず次の起票の処理を待つ案は、呼び出しは増えないが、同じリポジトリで次の起票が起きるまで重複の Issue が開いたまま利用者の一覧に残るので採らない
 - 選んだ案（再開での重複の防止）: 追記のコメントの末尾に、今の起票と同じ指摘ごとの識別値の目印（`issue_mark`。元の PR の番号と本文から作る値）を置く。追記の前に、状態へ「この識別値をこの論点の Issue へ追記する」ことを記録する。再開したときは、記録が残っている指摘について論点の Issue のコメントを読み、同じ目印があれば追記済みとして打ち直さない。今の起票が作成の前に識別値を記録し、再開時に Issue の目印と突き合わせる仕組みを、追記にも広げる形である
 - 理由: 要求仕様の分析で、後へ回せた指摘は 72 のファイルに散ったが、論点では 11 にまとまった。本文の似かよりで機械が分けると、同じ論点でも言い回しで分かれる。マーカーは今の起票のマーカー（`issue_mark`）と同じ仕組みで探せる。`kinds.filed` を両方の経路に掛けるのは、受け入れ条件 20 が起票の種類を広げないことを求めるからである。起票先を宣言のまま読むのは、Issue の置き場が違っても設定を渡せば同じ工程が使えるようにするためである
 - 採らなかった案: 指摘の本文の似かよりで機械がまとめる（閾値を決める材料が無く、言い回しの違いで分かれる）
 - 採らなかった案: 起票の種類（`kinds.filed`）を論点にする（6 種類のうち `delivered` に大半が入り、分析の論点と合わない）
-- 代償: 相手役が論点を誤ると別の Issue へ入る。一覧に無いものは `other` の Issue に集まる。同時に起票したときは、閉じる重複の Issue が一時的に作られる。追記の前に記録を書くので、追記 1 件につき状態の保存が 1 回増える
+- 代償: 相手役が論点を誤ると別の Issue へ入る。一覧に無いものは `other` の Issue に集まる。同時に起票したときは、閉じる重複の Issue が一時的に作られる。追記の前に記録を書くので、追記 1 件につき状態の保存が 1 回増える。起票のアカウントが作った開いている Issue が一覧のページの上限を超えると、読めた分だけで寄せ先を決めるので、上限より後ろの論点の Issue を見落として新しく作ることがある。一覧は作成の古い順に読むので、先に作られた論点の Issue ほど見落としにくい
 - 根拠: Value 6「使うほど散らからない」・Value 3「同じ手順は毎回同じ結果になる」・Value 4「どのプロジェクトでもそのまま使える」（MVV バージョン 12）
 
 ### 決定 10: PR の大きさに合ったラウンドの数にするため、上限を指定・設定・大きさの順で決め、起動のたびに数える
 
 - 質問: 上限を何から決め、いつ数えるか
-- 選んだ案: `--max-rounds` があればその値、設定の `limits.code_rounds`・`design_rounds` があればその値、どちらも無ければ PR の大きさから決める。PR の大きさは、`run` の起動のたびに、PR を同期した後に数える。比較の基点は、今の全差分のレビューと同じく `--base` と同期後の HEAD の merge-base（`drive._merge_base`）である。その基点と HEAD の間の `git diff --numstat` を 1 回取り、次のように数える。
+- 選んだ案: `--max-rounds` があればその値、設定の `limits.code_rounds`・`design_rounds` があればその値、どちらも無ければ PR の大きさから決める。PR の大きさは、`run` の起動のたびに、PR を同期した後の最初のラウンドの準備で数える。今もラウンドの準備で `changes.changed` が変わったファイルの一覧を取るために `git diff --name-only -z <基点>...HEAD` を 1 回起動している（`git.changed_files`）。この起動の `--name-only` を `--numstat` に替え、同じ 1 回の起動からファイルの一覧と行数の両方を得る。行数のための Git の起動は増えない。比較の基点は、この一覧と同じく `--base` が起動の始めに指していたコミット（`cfg.base_commit`）で、三点の範囲（`...`）なので HEAD との merge-base から数える。今の全差分のレビュー（`drive._merge_base`）も同じ merge-base を使う。得た行数を次のように数える。
   - コードの PR: すべてのファイルの追加行の列の合計（バイナリの `-` は 0 と数える）を追加行数とし、上限を `2 + ceil(追加行数 / 250)` にする。6 を超えれば 6 にする
   - 設計の PR: `issues/**/*.md`（設計書・詳細設計書・要求仕様書。決定 3 の設計書の形）に当たるファイルの、追加行の列と削除行の列の合計を設計書の行数とする。300 以下なら 3、超えれば 4 にする。既存の長い文書を数行だけ変える PR は、変えた行だけを数えるので 3 になる
   - 値（基本の数・割る数・頭打ち・設計書の閾値と 2 つの値・設計の頭打ち）は 2 つの上限のファイルに置く。設計の頭打ち 5 は、上限のファイルの値を変えて計算の結果が 5 を超えたときに 5 へ抑えるための値である。今の既定の値（3 と 4）では効かない
 - 理由: 要求仕様の前提 4・5 と受け入れ条件 21〜24 の値である。要求仕様の受け入れ条件 10 が要求仕様書も設計書に含めるので、設計書の形も要求仕様書を含める。ファイル全体の行数でなく変えた行を数えるのは、PR が持ち込んだ量でレビューの量が決まるからである。起動のたびに数えれば、レビューの途中で PR が大きくなっても次の起動で合わせられる
 - 採らなかった案: 最初の起動の数を状態ファイルに残して使い続ける（直しで PR が大きくなっても上限が変わらない）
-- 代償: 起動のたびに差分の行数を 1 回数える `git diff --numstat` が増える
+- 採らなかった案: 行数のために専用の `git diff --numstat` を起動する（同じ基点と HEAD の差分を今の一覧の起動が読んでいるので、Git の起動が 1 回増えるだけになる）
+- 代償: `--numstat` の出力は `--name-only` より長いので、一覧を読む処理が行数の列を読み飛ばす形に変わる。改名の扱いは今の一覧の起動と同じで、行数も同じ起動の結果から数える
 - 根拠: Value 2「安く使える」・Value 3「同じ手順は毎回同じ結果になる」（MVV バージョン 12）
 
 ### 決定 11: 直しが新しい止める指摘を生み続ける PR を早く止めるため、減らない判定を終わり方 `stalled` で表す
 
 - 質問: 止める指摘が減らないことを、どの時点で、何で表すか
-- 選んだ案: 各ラウンドの判定役の確認の後に、そのラウンドで新しく出たか戻った止める指摘の件数を記録（`blocking_new`）に残す。ラウンドの記録にある `pool`（`--round-pool` で指定する予算の区分）が同じ直前 2 ラウンドと比較する。`pool` が無い記録は既定の区分（空の名前）とする。通常ラウンドと延長ラウンドは分けず、同じ区分の中で番号の順に並べて比べる。2 ラウンド続けて前より減らず、今のラウンドが 1 件以上なら、修正担当を起動せずに `stalled`（`status: stopped`・`incomplete`）で終える
-- 理由: 修正の前に止めれば、減らないと分かったラウンドの修正の費用を使わない。件数を記録に残せば、再開しても数え直せる
+- 選んだ案: 各ラウンドの判定役の確認の後に、そのラウンドで新しく出たか戻った止める指摘の件数を記録（`blocking_new`）に残す。ラウンドの記録にある `pool`（`--round-pool` で指定する予算の区分）が同じ直前 2 ラウンドと比較する。`pool` が無い記録は既定の区分（空の名前）とする。通常ラウンドと延長ラウンドは分けず、同じ区分の中で番号の順に並べて比べる。比べる 3 ラウンド（直前 2 ラウンドと今のラウンド）の件数がどれも 1 件以上で、2 ラウンド続けて前より減らなければ、修正担当を起動せずに `stalled`（`status: stopped`・`incomplete`）で終える。たとえば 3→3→4 は止まり、0→0→1 と 0→1→1 は止まらない
+- 理由: 修正の前に止めれば、減らないと分かったラウンドの修正の費用を使わない。件数を記録に残せば、再開しても数え直せる。3 ラウンドすべてに 1 件以上を求めるのは、修正が停滞した PR（直すたびに止める指摘が同じ数以上出る）と、前の指摘が片付いて新しい指摘が初めて出た PR（0→0→1）を分けるためである。後者を止めると、初めて出た不具合を修正担当へ渡す前に止まり、届くのが遅れる
 - 採らなかった案: 未解決の止める指摘の総数で比べる（直した指摘と新しい指摘が相殺され、直しが新しい指摘を生み続けていることが見えない）
 - 代償: 3 ラウンド目より前には効かない。件数の無い前のバージョンの記録がある PR では、記録のあるラウンドがそろうまで効かない
 - 根拠: Value 2「安く使える」（MVV バージョン 12）
@@ -420,27 +438,27 @@ graph TD
 | --- | --- | --- |
 | 1 | 相手役への指示に 3 つの軸の欄があり、`severity` の欄が無い | 指示に `severity` を戻すと落ちる。相手役が `severity` だけを返した指摘が止める重さになると落ちる |
 | 2 | `wrong`・`main`・0 のコードの指摘（再現つき）が major、`loss` なら critical になる | 表の止める行を消すと落ちる |
-| 3 | `rare`・`never` の指摘は、ほかの値によらず止めない（手順書で誤らせる文を除く） | `where` を見ない表にすると落ちる |
+| 3 | `rare`・`never` の指摘は、ほかの値によらず止めない（手順書で誤らせる文と、保護の種類の `rare` を除く）。保護の種類で `rare`・防御 0・攻撃者と道筋のある指摘は止め、`never` は止めない | `where` を見ない表にすると落ちる。保護の種類の `rare` を止めない側にすると落ちる |
 | 4 | `defenses` が 1 以上の指摘は止めない（手順書と、影響が重い経路の保護の種類を除く）。`loss`・`main`・防御 1・攻撃者と道筋のある保護の種類の指摘は止める | 防御の行を消すと落ちる。行 9 の条件を保護の種類にも当てる（行 6 より前へ移す）と落ちる |
 | 5 | `wording` の指摘は nit になる | 表現だけの行を消すと落ちる |
 | 6 | 3 つの軸の値が欠けた・知らない値の指摘は受け取られ、minor で、結果 JSON の `warnings` に番号が載る。`topic` が欠けた指摘は `other` になる。`text` の無い指摘だけが受信時に除かれる | 欠けた値を止める側に倒すと落ちる。注意を出さないと落ちる。3 つの軸の欠けを受信時の形の検査で除くと落ちる |
-| 7 | 判定役が `main_flow` か `no_defense` を偽にした止める指摘は、軸の値へ当て直して表を引き直し、minor へ下がる。`no_defense` を偽にして `defense_at` が空か配列でない回答は採らない。`loss` の保護の種類の指摘は `defense_at` が 1 件なら止めたまま、2 件で下がる。手順書の行に当たった指摘は判定役へ渡らない。`null` の回答は重さを変えない | 場所の無い回答で下げると落ちる。偽の回答で一律に minor へ下げると落ちる |
+| 7 | 判定役の偽の回答は軸の値へ当て直して表を引き直し、当たった行で重さが決まる。期待値は「入出力のコントラクト」の判定役の回答の表のとおりで、ケースを分けて確かめる。(a) 保護の種類でないコードの指摘は、防御 1 件の `no_defense: false` で minor、`main_flow: false` で minor。(b) `loss` の保護の種類の指摘は、防御 1 件で止めたまま（critical）、防御 2 件で minor、`main_flow: false` で止めたまま（critical）。`no_defense` を偽にして `defense_at` が空か配列でない回答は採らない。手順書の行に当たった指摘は判定役へ渡らない。`null` の回答は重さを変えない | 場所の無い回答で下げると落ちる。偽の回答で一律に minor へ下げると落ちる |
 | 8・I2 | 3 つの値が同じで MVV の区分だけが違う 2 件が同じ重さになり、区分は行に残る | MVV の固定を戻すと落ちる |
 | 9 | 再現の無いコードの指摘は止めない。再現があれば止める。保護の種類のコードの指摘は、再現が無くても `main`・防御 0・攻撃者と道筋があれば止める | 再現の欄を見ないと落ちる。再現の行を保護の種類にも当てると落ちる |
 | 10 | `issues/` の設計書への `rare` の指摘は止めず、`wrong`・`main`・0 は止める | 設計書のパスの形を外すと落ちる |
 | 11 | Skill の本文への `wrong` の指摘は、`rare`・防御ありでも止める。`procedure_paths` に書いた形のパスも手順書になる。信頼できない置き方の `procedure_paths` は読まず `warnings` に載る。保護の種類の手順書の指摘は、防御が必要数以上なら止めない | 手順書の行を表の下へ移すと落ちる。`procedure_paths` を読まないと落ちる。手順書の行を保護の種類の行より前へ移すと落ちる |
 | 12 | `threat_scope` が書かれていれば、相手役と修正担当の両方の指示に「脅威の範囲」の見出しで入る。`.ndf` か `review.json` がシンボリックリンクか、実体がレビューする作業場所の中にあれば読まず `warnings` に載る | 片方の指示から外すと落ちる。作業場所の中の設定を読むと落ちる |
 | 13 | このリポジトリの `.ndf/review.json` の `threat_scope` が、うっかりした操作と権限の無い人の書き込みを含み、公開リポジトリの Issue・PR・コメントの経路を含めない | 値の存在だけを確かめるテストにする（文言は縛らない）。キーを消すと落ちる |
-| 14 | 攻撃者か道筋が空の保護の種類の指摘は nit・`closed` で、修正担当へ渡らず起票の候補にもならない | 閉じる行を消すと落ちる |
+| 14 | 被害を起こすものか道筋が空の保護の種類の指摘は nit・`closed` で、修正担当へ渡らず起票の候補にもならない。`attacker` に「利用者の操作」、`route` に消える操作を書いた利用者のデータの指摘（`loss`・`main`・防御 0）は閉じずに止める | 閉じる行を消すと落ちる。攻撃者のいない被害の指摘を閉じると落ちる |
 | 15 | 保護の種類の指摘は、防御 0 なら止め、1 なら止めない。`loss` では 1 でも止め、2 で止めない（表の行 5・6 と、行 9 が保護の種類に当たらないこと） | 必要数を 1 に固定すると落ちる。行 9 を保護の種類にも当てると落ちる |
 | 16 | `main`・0・攻撃者と道筋のある保護の種類の指摘は止める | 保護の種類を常に止めない側にすると落ちる |
 | 17 | 2 ラウンド目以降の相手役への指示に、直ったかと主な流れを壊していないかの確かめがあり、1 ラウンド目には無い | ラウンドの番号で指示を分けないと落ちる |
 | 18・I3 | 2 ラウンド目以降の止めない新しい指摘は、修正担当への指示にもスレッドにも出ない | 止めない指摘を渡すと落ちる |
-| 19 | 同じ論点の開いている Issue（マーカーつき・起票のアカウントが作成）があればコメントで足し、無ければ 1 件作る。2 件目の同じ論点は新しく作らない。偽の起票のポートで 2 本の PR の検索と作成を交互に進めると、番号の小さい Issue だけが開いて残り、両方の指摘がそこへ載る。追記の応答を失った後に再開しても、同じ目印のコメントは 1 件だけである。起票先が Redmine の宣言でも、同じ論点のチケットへ注記で足す | 毎回作ると落ちる。マーカーの無い Issue や別のアカウントの Issue へ足すと落ちる。作った後に探し直さないと落ちる。追記の目印を突き合わせないと落ちる。Redmine の宣言で GitHub へ書くと落ちる |
+| 19 | 同じ論点の開いている Issue（マーカーつき・起票のアカウントが作成）があればコメントで足し、無ければ 1 件作る。2 件目の同じ論点は新しく作らない。偽の起票のポートで 2 本の PR の一覧の読み取りと作成を交互に進めると、番号の小さい Issue だけが開いて残り、両方の指摘がそこへ載る。偽のポートの検索の結果に作成を反映させない（検索インデックスの遅れ）ときも同じ結果になる。調停の (1)・(2)・(3) のそれぞれの書き込みの直後で止めて再開しても、続けて実行した結果と同じになる。追記の応答を失った後に再開しても、同じ目印のコメントは 1 件だけである。寄せ先を探す呼び出しは、1 回の起票の処理につき一覧 1 回（作成した処理は 2 回）で、検索を使わない。起票先が Redmine の宣言でも、同じ論点のチケットへ注記で足す | 毎回作ると落ちる。マーカーの無い Issue や別のアカウントの Issue へ足すと落ちる。作った後に一覧を読み直さないと落ちる。寄せ先を検索で探すと落ちる。調停の再開で手順を打ち直すと落ちる。追記の目印を突き合わせないと落ちる。Redmine の宣言で GitHub へ書くと落ちる |
 | 20 | 起票の候補の種類が `kinds.filed` の外へ広がらない。線引きで残した指摘も `kinds.filed` に当たらなければ候補にならない。相手役が `tracks` に `delivered` を書いた minor の指摘は候補になる | `kinds.filed` を見ないと落ちる。線引きで残した指摘を種類によらず起票すると落ちる。行の `tracks` を読まないと落ちる |
-| 21 | 指定が無いとき、コードの PR の上限が追加 1 行で 3、500 行で 4、5,000 行で 6 になる | 6 の頭打ちを外すと落ちる |
-| 22 | 指定が無いとき、設計の PR の上限が、`issues/**/*.md` の追加行と削除行の合計 300 行で 3、301 行で 4 になる。要求仕様書だけを変える PR も同じ数え方になる。`--base` と HEAD の merge-base から数える | 境界を `<` にすると落ちる。ファイル全体の行数を数えると落ちる |
-| 23・I4 | 止める指摘の新しい件数が 3→3→4 なら 3 ラウンド目で `stalled`（`status: stopped`・`incomplete`）で止まり、`decisions` に件数が載る。3→2→2 では止まらない。同じ `pool` の中では、通常ラウンドから延長ラウンドへまたいでも比べる。別の `pool` の記録とは比べない | 比べを総数にすると落ちる。記録の無いラウンドを 0 と数えると落ちる。区分を通常と延長で分けると落ちる |
+| 21 | 指定が無いとき、コードの PR の上限が追加 1 行で 3、500 行で 4、5,000 行で 6 になる。行数は変わったファイルの一覧と同じ `git diff` の 1 回の出力（偽の Git が返す `--numstat` の出力）から数える | 6 の頭打ちを外すと落ちる。行数のために Git をもう 1 回呼ぶと落ちる |
+| 22 | 指定が無いとき、設計の PR の上限が、`issues/**/*.md` の追加行と削除行の合計 300 行で 3、301 行で 4 になる。要求仕様書だけを変える PR も同じ数え方になる。`--base` と HEAD の merge-base（三点の範囲）から数える | 境界を `<` にすると落ちる。ファイル全体の行数を数えると落ちる |
+| 23・I4 | 止める指摘の新しい件数が 3→3→4 なら 3 ラウンド目で `stalled`（`status: stopped`・`incomplete`）で止まり、`decisions` に件数が載る。3→2→2・0→0→1・0→1→1 では止まらない。同じ `pool` の中では、通常ラウンドから延長ラウンドへまたいでも比べる。別の `pool` の記録とは比べない | 比べを総数にすると落ちる。記録の無いラウンドを 0 と数えると落ちる。区分を通常と延長で分けると落ちる。0 件のラウンドを含む並びで止めると落ちる |
 | 24 | `--max-rounds` を渡すと、設定と大きさによらずその値が上限になる | 大きさの値を優先すると落ちる |
 | 25 | 状態ファイルの指摘の行に `effect`・`where`・`defenses`・`target`・`rule`・`decided_severity`・`check.lowered` が残る | 欄を書かないと落ちる |
 | 26 | pr-review・fix・cross-refactoring のテストが変更の前と同じく通る | `severities.json` の名前か `blocking` を変えると落ちる |
@@ -453,7 +471,7 @@ graph TD
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5271 | 実装する | — | `plugins/ndf/contracts/data/review-severity.json`（新設）、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`、`plugins/ndf/src/ndf/domains/crossreview/severity_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/raised_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/verify_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/verify.py`、`plugins/ndf/src/ndf/domains/crossreview/reviewing.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_report.py`、`plugins/ndf/src/ndf/domains/crossreview/settings.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`.ndf/review.json`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md`、`plugins/ndf/tests/domains/crossreview/test_crossreview_severity.py`（新設）、`plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_verify.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_max_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_mvv.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_review.py` |
+| #5271 | 実装する | — | `plugins/ndf/contracts/data/review-severity.json`（新設）、`plugins/ndf/contracts/data/review-criteria.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.json`、`plugins/ndf/contracts/limits/cross-review.max-rounds.design.json`、`plugins/ndf/contracts/schemas/ndf-settings/review.schema.json`、`plugins/ndf/src/ndf/domains/crossreview/severity_decide.py`（新設）、`plugins/ndf/src/ndf/domains/crossreview/criteria_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/raised_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/journal.py`、`plugins/ndf/src/ndf/domains/crossreview/verify_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/verify.py`、`plugins/ndf/src/ndf/domains/crossreview/reviewing.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/leftover.py`、`plugins/ndf/src/ndf/domains/crossreview/cli_report.py`、`plugins/ndf/src/ndf/domains/crossreview/settings.py`、`plugins/ndf/src/ndf/domains/crossreview/cli.py`、`plugins/ndf/src/ndf/domains/crossreview/changes.py`、`plugins/ndf/src/ndf/adapters/git.py`、`plugins/ndf/src/ndf/domains/crossreview/rounds_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/finish_decide.py`、`plugins/ndf/src/ndf/domains/crossreview/drive.py`、`plugins/ndf/src/ndf/domains/crossreview/fixer.py`、`plugins/ndf/src/ndf/domains/crossreview/report_decide.py`、`plugins/ndf/skills/cross-review/docs/01-state-and-review.md`、`plugins/ndf/skills/cross-review/docs/02-fix-and-rotation.md`、`plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md`、`.ndf/review.json`、`docs/glossary/glossary.json`、`docs/glossary/ndf-cross-review.md`、`plugins/ndf/tests/domains/crossreview/test_crossreview_severity.py`（新設）、`plugins/ndf/tests/domains/crossreview/test_crossreview_criteria.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_journal.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_verify.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_leftover_issues.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_max_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_rounds.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_mvv.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_review.py` |
 
 ## 人へ残す判断
 
