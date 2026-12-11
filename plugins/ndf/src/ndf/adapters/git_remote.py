@@ -169,20 +169,25 @@ def transport_verified(g: Git, remote: str, source: RemoteSource) -> tuple[bool,
         return False, "通信の検証を確かめられない（git を起動できない）"
 
 
+def _unverifiable(detail: str) -> tuple[bool, str]:
+    """通信の検証を確かめられないときの偽と理由（`detail` は括弧の中の説明）。"""
+    return False, f"通信の検証を確かめられない（{detail}）"
+
+
 def _https_verified(g: Git, source: RemoteSource) -> tuple[bool, str]:
     """HTTPS の証明書の検証が有効で、転送に従わないか（git config 3 回）。"""
     url = str(source.match_url)
     if _SSL_OFF in os.environ:
-        return False, f"通信の検証を確かめられない（{_SSL_OFF} がある）"
+        return _unverifiable(f"{_SSL_OFF} がある")
     ssl = g.attempt("config", "--type=bool", "--get-urlmatch", "http.sslVerify", url)
     if ssl.returncode not in (0, 1) or (ssl.returncode == 0 and ssl.stdout.strip() == "false"):
-        return False, "通信の検証を確かめられない（証明書の検証が無効か、設定を読めない）"
+        return _unverifiable("証明書の検証が無効か、設定を読めない")
     follow = g.attempt(*NO_REDIRECTS, "config", "--get-urlmatch", "http.followRedirects", url)
     if follow.returncode != 0 or follow.stdout.strip() != "false":
-        return False, "通信の検証を確かめられない（転送に従う設定がある）"
+        return _unverifiable("転送に従う設定がある")
     keyed = g.attempt("config", "--name-only", "--get-regexp", _USER_URL_KEYS)
     if keyed.returncode != 1:
-        return False, "通信の検証を確かめられない（ユーザー名付きの URL の検証か転送の設定がある）"
+        return _unverifiable("ユーザー名付きの URL の検証か転送の設定がある")
     return True, ""
 
 
