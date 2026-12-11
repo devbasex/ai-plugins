@@ -1,4 +1,4 @@
-# 並列開発計画: 会話を使い回さない待機レーンを止めて起動し直すための詳細設計（#4982）
+# 並列開発計画: 待機レーンをキャッシュの寿命まで残し、尽きたら止めて起動し直すための詳細設計（#4982）
 
 元の設計書は [design.md](design.md)（以下「設計書」）である。決定の番号と I1〜I7 は設計書、受け入れ条件の番号は [requirements.md](requirements.md) を指す。パスは `plugins/ndf/` からの相対で書く。
 
@@ -41,11 +41,11 @@ plugins/ndf/
     │   ├── run_recover.py*                 # 回復の対象と、回復の起動
     │   ├── recovery_decide.py*             # 再開の指示の判断（run_decide から移す）
     │   ├── run.py・run_decide.py・run_snapshot.py・run_acts.py  # 観測と手の配線
-    │   ├── run_leave.py・deliver.py        # 起動し直し
+    │   ├── run_leave.py・deliver.py        # 起動し直しと、同じ会話へ続きの 1 行を返す
     │   ├── __init__.py・release_shared.py・release_settle.py・release_answer.py・cli.py   # リリースの結果の記録
     │   └── status_view.py・idle.py         # 表示と空き
     ├── progress/gate/{release,answering}.py   # 回答の冪等のキーと、変更要求で閉じる経路
-    └── domains/relay/{observe,hub,cli}.py  # reusable と、照合してから止める
+    └── domains/relay/{observe,hub,cli,signals_attempts,wrapper_answer}.py  # reusable と、照合してから止める・続きの 1 行（--continue）
 ```
 
 依存の向き: `gate` → `plan` → `lane` の一方向で、これまでと同じである。`plan` の中では `run` → `run_park`・`run_room`・`run_recover`・`run_leave` → `lane` と呼ぶ。`run_decide` は DB と DBOS を読むモジュールを読み込まない。そのため `run_park`・`run_room`・`run_recover` は `run_decide` から読み込まず、観測がスナップショットに載せた値で受ける。`progress` は `domains/relay` を読み込まず、中継の事実は `ndf relay` のコマンドで受ける。
@@ -352,13 +352,13 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `targets` | `plan/run_park.py` | 新設 | `(view, rows, listing: Optional[Mapping], wrapper_of: Callable[[str], str], rooms: Mapping[str, int]) -> list[dict]` | 止める条件 1〜6 がそろうレーンを、キャッシュを使い回せないもの（計画の並びの順）、空きの要求があるときの使い回せるもの（`moved` の古い順）の順で返す |
+| `targets` | `plan/run_park.py` | 新設 | `(view, rows, listing: Optional[Mapping], wrapper_of: Callable[[str], str], rooms: Mapping[str, int]) -> list[dict]` | 止める条件 1〜6 がそろうレーンを、キャッシュを使い回せないもの（計画の並びの順）、空きの要求があるときの使い回せるもの（待ちの種類の順 `KIND_ORDER`、同じ種類は `moved` の古い順）の順で返す。待ちの種類を問わず、`reusable` だけで使い回せるかを決める（設計書の決定 2・4） |
 | `park_lane` | `plan/run_park.py` | 新設 | `(spec: dict, lane: str, row: str, order: dict) -> dict` | 記録が無ければ確かめ直して書き、リレーハブに照合させてラッパーを止める |
 | `plan_write` | `lane/__init__.py` | 新設 | `(store, plan_id: str, deadline: Optional[float] = None, wait: bool = True) -> ContextManager[sa.Connection]` | 印のロックを共有で取り、印を書き換えてから `store.transaction` を始め、コミットか中断の後に放す。印を書き換えられなければトランザクションを始めずに誤り。`deadline` があれば残り時間だけ待つ。`wait` が偽なら待たずに試し、取れなければ `FenceBusy`。保存先が SQLite でなければ印に触れずに `store.transaction` だけを開く |
 | `fence_of` | `lane/__init__.py` | 新設 | `(store, plan_id: str) -> Optional[Fence]` | 印のロックを占有で待たずに試し、取れたら印のパスと今の値を読んで放す。取れなければ None（書き込みの途中）。ファイルが無ければ作ってから読む |
 | `drop_fence` | `lane/__init__.py` | 新設 | `(store, plan_id: str) -> None` | 耐久ワークフローの終わりに、印のロックを占有で待たずに試し、取れたら値のファイルとロックのファイルを消す |
 
-`targets` の項目（`order`）は `{lane, row, sid, progress, covers, pid, marked, room, seen}` である。`pid` は一覧のラッパーのプロセス ID（記録済みなら記録の値）である。`room` は「承認の待ちがあり、`reusable` が真」を表す。`seen` は空きを数えるための一覧の抜き出し（名前・動いているか・pid・静かか）で、`room` の項目だけが持つ。一覧を読み直さないために手に載せる（設計書の「処理の回数」）。記録に書く `child` は、`run_leave._reserve` と同じくラッパーの状態（`leave_probe`）から読む。その pid が `order` の `pid` と違えば、記録を書かずに `stale` を返す（`child` は null を許さないので、欄だけを省いて書くことはしない）。
+`targets` の項目（`order`）は `{lane, row, sid, progress, covers, pid, marked, room, kind, seen}` である。`pid` は一覧のラッパーのプロセス ID（記録済みなら記録の値）である。`room` は「`reusable` が真」を表す（待ちの種類を問わない）。`kind` は残す価値の種類で、レーンの待ちのうち `KIND_ORDER`（`phase` → `release` → `gate`）で最も後ろのものである。`room` の項目は `(KIND_ORDER の位置, moved, ラッパーの名前)` の順に並べる。`seen` は空きを数えるための一覧の抜き出し（名前・動いているか・pid・静かか）で、`room` の項目だけが持つ。一覧を読み直さないために手に載せる（設計書の「処理の回数」）。記録に書く `child` は、`run_leave._reserve` と同じくラッパーの状態（`leave_probe`）から読む。その pid が `order` の `pid` と違えば、記録を書かずに `stale` を返す（`child` は null を許さないので、欄だけを省いて書くことはしない）。
 
 - `park_lane`
   - 事前条件: `order` は同じ読み直しの `targets` の項目（止める条件 5〜7 はここで確かめ済み。I7）
@@ -385,8 +385,9 @@ plugins/ndf/
 | --- | --- | --- |
 | `targets` | 計画が `WATCHED_STATES` でない、一覧が None、または保存先が SQLite でない | 空 |
 | `targets` | 待機でない・予約（`reserved`・`unresumed`）がある・すべて解けた・承認ゲートでない質問がある・ラッパーが動いていない・静かでない | そのレーンを含めない |
-| `targets` | 承認の待ちがあり `reusable` が真で、`rooms` が空 | 含めない |
-| `targets` | 承認の待ちがあり `reusable` が偽か null、またはフェーズの待ちだけ | `room` が偽の項目 |
+| `targets` | `reusable` が真で、`rooms` が空（待ちの種類を問わない） | 含めない |
+| `targets` | `reusable` が偽か null（待ちの種類を問わない） | `room` が偽の項目 |
+| `targets` | `reusable` が真で、`rooms` があり、足りない本数が 1 以上 | `room` が真の項目。`kind` の順（`phase` → `release` → `gate`）、同じ `kind` は `moved` の古い順 |
 | `park_lane` | `marked` が偽 | `lane.plan_write` のトランザクションで条件 1〜4 を読み直し、そろえば記録を書いて、下の行の停止へ続ける。そろわなければ `{"ok": False, "waiting": {"reason": "stale"}}` |
 | `park_lane` | `marked` が真（記録の直後に続けて止めるときも、耐久ステップの再実行で止め直すときも） | 先に計画の印を読み、それから記録が有効か（`park_of` が、`order` と同じ `progress` の記録を返すか）と条件 1〜4 を読み直す。どちらかが崩れていれば止めずに `stale` を返す。そろえば、読んだ印を付けてリレーハブに停止を頼む（下の「停止と計画の書き込みの直列化」）。記録の後に回答や新しい質問が書かれたり、行が進んだりした場合を、ここで見つける。リレーハブの照合（pid と静かさ）は計画の変化を見ないので、この読み直しの代わりにならない |
 | `park_lane` | `room` が真で `marked` が偽 | 上の行の読み直しに加えて、`admit_lock` の中で `shortage − len(expected_stops) >= 1` のときだけ記録を書く（排他は `admit_lock` → 印の共有 → 保存先のトランザクションの順に取る）。`admit_lock` を持つ間は印を待たない。印の共有を待たずに取れなければ、`admit_lock` を放して `waiting` を返し、次の読み直しで判定し直す。`admit_lock` は記録を書いたら放す |
@@ -463,7 +464,7 @@ plugins/ndf/
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `targets` | フェーズの待ちだけで静かなレーンと、失効・不明の承認の待ちのレーンを返す | 要求があるときだけ使い回せるレーンを、`moved` の古い順で足す | 条件を 1 つずつ崩すと含めない（承認ゲートでない質問・応答中・`background` が 1 と null・リクエストの登録前） |
+| `targets` | 失効・不明のレーンを、待ちの種類によらず返す。キャッシュが有効なフェーズの待ちだけのレーンは返さない | 要求があるときだけ使い回せるレーンを、`kind` の順と `moved` の古い順で足す。承認ゲートの質問とフェーズの待ちを両方持つレーンは `gate` として並ぶ | 条件を 1 つずつ崩すと含めない（承認ゲートでない質問・応答中・`background` が 1 と null・リクエストの登録前） |
 | `park_lane` | 記録を書いてから停止を打つ | 記録済みなら書かずに停止だけを打つ。不足が 2 本から 1 本に減ったとき、記録済みの候補 2 本のうち並びの先頭の 1 本だけが止まる | `busy`・`replaced`・`changed` は失敗に数えない。足りない本数が 0 なら書かない。2 計画で合わせて 1 本。記録の後に回答・新しい質問・行の進みが書かれていれば、初回も再実行も止めない。印を読んだ後・停止を頼む前に回答が書かれると、`--fence` の値が古く `changed` になる。停止を頼む間はどの排他も持たない。tmux を止められなければ失敗を返し、`ndf relay stop` を打ち直さない。1 回の停止で `ndf relay stop` の起動は 1 回 |
 | `plan_write` | トランザクションを始める前に印の値が変わる | 書き込み同士は待ち合わない。印を変えた後にトランザクションが例外で抜けても印は変わったまま（停止を見送るだけで安全） | 印を書き換えられなければトランザクションを始めない。印を占有で持つ間、同じ計画の書き込みは放されるまで待ち、`deadline` があれば残り時間で締め切り切れになる。`wait` が偽なら待たずに `FenceBusy`。別の計画の書き込みと `record_touches` は待たない |
 | `fence_of` | 書いた値を読める | ファイルが無ければ作って値を返す。書き込みが共有を持つ間は None | 壊れたファイルは新しい値で書き直す（停止を見送る側へ倒れる） |
@@ -739,6 +740,52 @@ plugins/ndf/
 | `stop` | `guard` で引数が付く | `guard` が無ければ今と同じ | — |
 | `replace` | 同上 | — | — |
 | `read_spawn` | 3 つの断りを読む | 知らない断りは失敗 | — |
+
+## 同じ会話へ続きの 1 行を返す（`run_leave`・`deliver`・`relay/cli`・`relay/signals_attempts`・`relay/wrapper_answer`）
+
+満たす決定: 決定 2・6・10、受け入れ条件 2・11
+
+分け方の理由: 開いた質問への回答の渡し方（#4304）と、#5151 の予約・受領・取り下げを、照合の ID を替えるだけで使う。開いた質問の ID の代わりに予約のキー（`Leave.key`）を ID にすれば、入力済みの記録・打ち直し・取り下げ・`--require-cache` は今の処理のまま働く。違いは「質問のファイルと照合する」を「質問が開いていない・子が静か」に替える 1 か所だけである。
+
+### 関数の仕様
+
+| 関数 | 保存先 | 種類 | シグネチャ | 責務 |
+| --- | --- | --- | --- | --- |
+| `leave_targets` | `plan/run_leave.py` | 変更 | 変えない | 記録の無いレーンで、ラッパーが動いていて、覆う待ちに質問の ID を持つリクエストが無い（フェーズの待ち・リリースの結果だけ）なら `route` を `continue` にする。質問の ID を持つリクエストが 1 件だけなら今の `deliver`。それ以外と止めたレーンは今の `launch` |
+| `_deliver_leave` | `plan/run_leave.py` | 変更 | 変えない | `route` が `continue` なら `continue_line` の 1 行を `to_wrapper(..., key=act.key)` で渡す。入れば受領の待ちへ（`answer_delivered` は書かない。受領は `row_resumed --act <予約のキー>`）。確定して入らなければ None（続きの起動へ）。`busy`・`question_open` は確定しない失敗。`pending` は今と同じく取り下げてから |
+| `_received_keys` | `plan/run_leave.py` | 変更 | 変えない | `continue` の予約では、入力済みの確かめ（`leave_probe.entered`）を予約のキーで引く |
+| `continue_line` | `plan/deliver.py` | 新設 | `(view, rows, act: Leave) -> str` | `_launch_input` と同じ指示（受領のコマンド・リリースの結果の項目・次に打つコマンド）を、`/goal` を付けずに 1 行にする。`-` で始めない |
+| `to_wrapper` | `plan/deliver.py` | 変更 | `(wrapper, tool_use_id: Optional[str], line, run=None, require_cache=False, key: Optional[str] = None) -> dict` | `key` があれば `--continue <key>` で打つ（`tool_use_id` は None）。結果の分け方に `busy`・`question_open`（確定しない失敗）を足す |
+| `withdraw_attempt` | `plan/deliver.py` | 変更 | `key` を足す | `--continue <key> --withdraw <試行>` で取り下げる |
+| `_answer` | `relay/cli.py` | 変更 | 引数に `--continue KEY`（`--tool-use-id` と排他）を足す | ID を `KEY` にして今の処理を通す。`answer_features` に `continue` が無いラッパーへは要求を書かずに `unsupported` |
+| `write_answer` | `relay/signals_attempts.py` | 変更 | `mode: str = "question"` を足す | `continue` では質問のファイルを求めず、質問が開いていれば `question_open` を返して書かない |
+| `AnswerSteps`（`continue` の手） | `relay/wrapper_answer.py` | 変更 | — | 子を止める直前に、質問が開いていない・応答が終わり背景の作業が 0 件（`observe.conductor_activity`）・`--require-cache` ならキャッシュが生きている（`reusable_cache`）を確かめ、そろえば今の回答と同じく子を止めて `claude --resume <ID> <1 行>` で続け、ID（予約のキー）で入力済みを書く。そろわなければ子を止めずに `busy`・`question_open`・`cache-expired` を書く |
+
+### 異常系の処理
+
+| 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `_deliver_leave` | `cache_expired`・`not_entered`・`unsupported`・`no_question`（ラッパーが動いていない） | 失効・入力の失敗・旧いラッパー | `to_wrapper` の `settled` | None を返し、同じ予約のまま続きの起動 | 無し | 続きの起動の回数に従う |
+| `_deliver_leave` | `busy`・`question_open` | 会話が動いている・別の質問が開いた | `to_wrapper` の結果 | 確定しない失敗。新しい会話を起動しない | 無し | 次の読み直しで打ち直す。回数が尽きれば予約を戻す（#5151 のまま） |
+| `_deliver_leave` | `pending` | 結果の待ち時間を過ぎた | `to_wrapper` の `pending` | 取り下げ、取り下げられれば続きの起動、取られていれば予約を残す | 無し | 次の読み直しで `_check_inherited` |
+| `AnswerSteps` | `--resume` の子が会話を始める前に終わる | 起動の失敗 | 今の `ENDED_EARLY` | `failed`（`not_entered`） | 無し | 耐久ワークフローが続きの起動へ |
+
+### 既存の部品の再利用
+
+| 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
+| --- | --- | --- | --- |
+| `continue_line` | `run_leave._launch_input`・`launch.resume_commands`・`deliver._what` | `plan/run_leave.py`・`plan/deliver.py`・`lane/launch.py` を読んだ | 使う。`launch.prompt` の `/goal` の前置きだけを付けない |
+| `--continue` の手 | `relay/cli._answer`・`signals_attempts.write_answer`・`wrapper_answer.AnswerSteps`・`keep_cache.reusable_cache`・`observe.conductor_activity` | 各ファイルを読んだ | 使う。照合の ID と質問のファイルの扱いだけを替える |
+
+### 単体テストの観点
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `leave_targets` | フェーズの待ちだけが解けた止めていないレーンは `route` が `continue` | リリースの結果だけでも `continue`。質問の ID を持つ回答が 1 件なら `deliver`。記録のあるレーンは `launch` | ラッパーが動いていなければ `launch` |
+| `_deliver_leave` | `continue` で入れば続きの起動を打たない | 同じ予約で打ち直しても入力は 1 回 | `cache_expired` で続きの起動が 1 回。`busy` で起動しない |
+| `continue_line` | 受領のコマンドと次のコマンドが 1 行に載り、`/goal` が無い | リリースの結果の項目が載る | `-` で始まらない |
+| `_answer`（`--continue`） | 質問の無い会話へ入力済みになる | `--tool-use-id` と同時は断る | 旧いラッパーは `unsupported` |
+| `AnswerSteps`（`continue` の手） | 静かな子を止めて同じ会話を 1 行で続ける | キャッシュが失効なら子を止めずに `cache-expired` | 応答中なら `busy`、質問が開いていれば `question_open` で子を止めない |
 
 ## リリースの結果の記録（`plan`・`gate`・`cli`）
 
