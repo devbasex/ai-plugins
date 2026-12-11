@@ -16,8 +16,8 @@
 | --- | --- |
 | `plugins/ndf/bin/env_receive.py` | 新設。`main`・`parse_args`・`receive`・`pane_env` |
 | `plugins/ndf/src/ndf/domains/relay/env_handoff.py` | 新設。`handoff_dir`・`open_listener`・`Listener.close`・`deliver`・`receiver_path`・`pane_command` |
-| `plugins/ndf/src/ndf/domains/relay/tmux.py` | `socket_path`・`socket_dir`・`minimal_env`・`resolve_exe`・`attach_command`・`Tmux.on`・`Tmux.kill_marked`・`Tmux.discard` を新設し、`Tmux.__init__`・`Tmux._run`・`Tmux.start`・`Tmux.has` を変え、`new_session_args` を消す。定数 `SOCKET` を `ndf-lanes-v2` に替え、`LEGACY_SOCKET` を足す |
-| `plugins/ndf/src/ndf/domains/relay/hub.py` | `lane_server`・`_owner_of`・`_triage`・`_settle_cleanups`・`_run_cleanup`・`_retry_orphan`・`_recover_launch`・`_start_verdict` を新設し、`submit`・`drain`・`spawn`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing` を変える。受付箱を `requests-v3` に替える |
+| `plugins/ndf/src/ndf/domains/relay/tmux.py` | `socket_path`・`socket_dir`・`minimal_env`・`resolve_exe`・`attach_command`・`Tmux.on`・`Tmux.kill_marked`・`Tmux.discard`・`socket_state` を新設し、`Tmux.__init__`・`Tmux._run`・`Tmux.start`・`Tmux.has` を変え、`new_session_args` を消す。定数 `SOCKET` を `ndf-lanes-v2` に替え、`LEGACY_SOCKET` を足す |
+| `plugins/ndf/src/ndf/domains/relay/hub.py` | `lane_server`・`_owner_of`・`_triage`・`_settle_cleanups`・`_run_cleanup`・`_retry_orphan`・`_recover_launch`・`_start_verdict` を新設し、`submit`・`drain`・`spawn`・`_spawn_admitted`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing` を変える。受付箱を `requests-v3` に替える |
 | `plugins/ndf/src/ndf/domains/relay/registry.py` | `mark_cleanup`・`clear_cleanup`・`cleanups`・`add_orphan`・`drop_orphan`・`orphans` を新設 |
 | `plugins/ndf/src/ndf/domains/relay/procinfo.py` | `lock_holder` を新設 |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | `_stop_one` は停止シグナルのファイルを置かずに停止をリクエストするだけにする。`hub_context` に引数を 1 つ足す |
@@ -104,14 +104,20 @@ Redmine のキーを取り除く処理を外す変更（Task 2）は、レーン
 
 ### Task 8: レーンの起動をソケットでの受け渡しへ切り替え、失敗の片付けを排他の外で行う
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/tmux.py`（`Tmux` のクラスと `classify_listing`・`classify_kill`・`new_session_args`・`SOCKET`）、`plugins/ndf/src/ndf/domains/relay/hub.py`（`spawn`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing`・`lane_server`・`drain`・`_settle_cleanups`・`_run_cleanup`・`_retry_orphan`・`_recover_launch`・`_start_verdict` と `Context`・`Outcome`）、`plugins/ndf/src/ndf/domains/relay/registry.py`（`mark_cleanup`・`clear_cleanup`・`cleanups`・`add_orphan`・`drop_orphan`・`orphans`）、`plugins/ndf/src/ndf/domains/relay/procinfo.py`（`lock_holder`）、`plugins/ndf/src/ndf/domains/relay/cli.py`（`hub_context`）、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-background.md`、`plugins/ndf/tests/domains/relay/test_relay_tmux.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/tmux.py`（`Tmux` のクラスと `classify_listing`・`classify_kill`・`new_session_args`・`SOCKET`）、`plugins/ndf/src/ndf/domains/relay/hub.py`（`spawn`・`_spawn_admitted`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing`・`lane_server`・`drain`・`_settle_cleanups`・`_run_cleanup`・`_retry_orphan`・`_recover_launch`・`_start_verdict` と `Context`・`Outcome`）、`plugins/ndf/src/ndf/domains/relay/registry.py`（`mark_cleanup`・`clear_cleanup`・`cleanups`・`add_orphan`・`drop_orphan`・`orphans`）、`plugins/ndf/src/ndf/domains/relay/procinfo.py`（`lock_holder`）、`plugins/ndf/src/ndf/domains/relay/cli.py`（`hub_context`）、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-background.md`、`plugins/ndf/tests/domains/relay/test_relay_tmux.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`
 - **変更内容:**
   - tmux のどの操作も、所属先のソケットの絶対パスと最小の環境で打つ。起動は、一時の名前での作成・印付け・名前の付け替え・ステータス行の設定を 1 回のコマンド列で打つ。`new_session_args` と `-e` を消す
   - `spawn_env` の空文字を入れる行を消す。再起動と置き換えでは、tmux のソケットのディレクトリと受け渡しのソケットを用意してから、動いているレーンを止める
   - `_launch` は、期限 D を決め、tmux を打つ前に起動中のマーカーを登録簿に書いてから、リレーハブの排他を放す。排他の外で tmux を打ち、環境を渡し、起動を確かめる。排他を取り直して登録簿を読み直してから、成功した行に `tmux_socket` と起動の印 `tmux_mark` を書く。`tmux_socket` のある行の停止・置き換え・再起動は、名前ではなく、行の `tmux_mark` と同じ印を持つセッションだけを止める
   - `stop` の tmux の内外の判定（Task 7 の `ctx.tmux.has`）を `lane_server` に替える。`Tmux.has` は、ある・無いと確かめた・確かめられないの 3 つを返す形に変える。登録簿に行もラッパーの錠も無いレーンは、どのセッションも止めず、両方の候補で無いと確かめたときだけ「動いていない」とし、それ以外は `precondition` を返す。登録簿に所属先が無いレーンは、ロックを実際に持つプロセスを `procinfo.lock_holder` で特定し（`wrapper.json` の PID・argv の照合・`lock_held`。Linux ではさらに `/proc/locks` と一致を確かめ、macOS では `/proc/locks` を使わずに前の 3 つで決める。規則は詳細設計書の `lane_server` の判定表と `procinfo.lock_holder` のテストの行）、そのプロセスとペインの対応を確かめる。確かめられなければシグナルもセッションの停止も行わない
+  - `Tmux.has` の今の呼び出し元（`hub._spawn_admitted`・`hub.stop`・`hub._confirm`。`cli._stop_one` は Task 7 で消える）を、3 つの値に合わせて直す。新しいレーンの起動は `absent` で進め、`present` で「既に動いている」と断り、`unconfirmed` で `precondition` を返す。`_confirm` は `present` だけを起動の確認に数える（詳細設計書の「`Tmux.has` の呼び出し元の移行」）。`Tmux.has` と片付けの一覧の取得は、先にソケットのファイルを `lstat` で読み、無ければ tmux を打たずに `absent` とする
   - 失敗の片付けは、排他の中でマーカーを片付け中に書き換えてから排他を放し、排他の外で、印を確かめて止める。結果は、止めた・対象が無い・確かめられないを分けて完了の記録 `settled/<ID>.<claim>.json` に書き、次の `drain` が完了の手順でマーカーと記録を消す。止めた・対象が無いの分け方は、通常の片付けと回復で同じ関数（`tmux.classify_listing`・`classify_kill`）を使う
-  - 確かめられなかったときは、ソケット・tmux の実行ファイル・起動の印・一時の名前を、行の片付け未確認の記録（`orphans`）に移す。記録を足した `drain` が、切り離した片付けのプロセス（`ndf relay sweep`。動いていなければ起動する）に再試行を任せる。片付けのプロセスは、後の依頼が無くても、次に試してよい時刻（`retry_at`。間隔を倍にして最大 1 時間。サーバーの応答が無い記録に回数の上限は無い。サーバーが応答してエラーを返す記録は、3 回続けば記録を残したまま保留にし、同じパスのサーバーが作り直されたと分かった時点で再開する）を過ぎた記録を 1 件ずつ印で再試行し（`_retry_orphan`）、止めたか対象が無いと確かめたら記録を消し、記録が無くなると終わる。片付けのプロセスは、排他を持つ記述子を受け継いで起動するので、2 本は動かない。通知の無い間は次に選べる時刻まで眠り、ログは既存の `hub-log.jsonl` にだけ書く。同じ tmux サーバーで起動が成功したら、サーバーの応答が無かった記録だけを、前の試みから 60 秒以上空けて 1 回だけ前倒しし、合図で片付けのプロセスを起こす。応答はあったが片付けられなかった記録は間隔を保つ。`unconfirmed` の反映は、回数と次回の時刻の更新と同じ保存で記録の `claim` を消す。`ndf relay ls` に記録を出す。`ndf relay stop <名前>` は記録を扱わず、記録の片付けは自動の再試行だけが行う
+  - 確かめられなかったときは、ソケット・tmux の実行ファイル・起動の印・一時の名前を、行の片付け未確認の記録（`orphans`）に移す。記録を足した `drain` が、切り離した片付けのプロセス（`ndf relay sweep`。動いていなければ起動する）に再試行を任せる。片付けのプロセスは、排他を持つ記述子を受け継いで起動するので、2 本は動かない。ログは既存の `hub-log.jsonl` にだけ書く
+  - 片付けのプロセスは、後の依頼が無くても、次に試してよい時刻（`retry_at`。間隔を倍にして最大 1 時間）を過ぎた記録を 1 件ずつ印で再試行する（`_retry_orphan`）。止めたか対象が無いと確かめた記録は消す。ソケットのファイルが無い記録は、tmux を打たずに対象が無いとする。通知の無い間は、次に選べる時刻まで眠る
+  - サーバーの応答が無かった記録には、回数の上限を設けない。サーバーが応答してエラーを返した記録は、3 回続けば記録を残したまま保留にする。保留の記録は、1 時間ごとにソケットのファイルだけを読み（tmux は打たない）、ファイルが無くなれば消し、サーバーが作り直されていれば再試行に戻す。同じサーバーのエラーが解けたことは、24 時間に 1 回の再試行で確かめる。詳しい条件は詳細設計書の「再試行の間隔」と「復旧の検知」に従う
+  - 片付けのプロセスは、保留の記録を含めて記録が 1 件も無くなれば終わる。保留の記録だけが残る間は、ソケットの確かめのために終わらない
+  - 同じ tmux サーバーで起動が成功したら、サーバーの応答が無かった記録だけを、前の試みから 60 秒以上空けて 1 回だけ前倒しし、合図で片付けのプロセスを起こす。エラーの応答を受けた記録は間隔を保つ。ただし、ソケットの識別が記録と違えば、サーバーが作り直されたので、保留も含めて再試行に戻す
+  - `unconfirmed` の反映は、回数と次回の時刻の更新と同じ保存で記録の `claim` を消す。`ndf relay ls` に記録を出す。`ndf relay stop <名前>` は記録を扱わず、記録の片付けは自動の再試行だけが行う
   - 依頼元が中断した起動は、排他の中で回復の担当を確定するだけにし、tmux の一覧の取得と `_confirm` と同じ起動の判定（`_start_verdict`）は排他の外で行う
   - 起動に使う tmux の実行ファイル（解決済みの絶対パス）を起動中のマーカーと成功した行の `tmux_exe` に書き、回復・片付け・既にあるレーンの停止はその実行ファイルで打つ。新しいセッションは依頼したプロセスで解決した実行ファイルで作り、解決できなければ動いているレーンを止めない。一覧の各行の `attach` は行の実行ファイルで組む。手順書の接続の案内をそれを打つ形にする
 - **満たす受け入れ条件:** 5591:2、5591:5、5591:6、5591:14
@@ -120,6 +126,8 @@ Redmine のキーを取り除く処理を外す変更（Task 2）は、レーン
   - 渡した環境に、依頼元の任意の変数（作り物の秘密の変数 `NDF_TEST_UNLISTED_TOKEN` を含む）が同じ値で入ること。通常の入口では Task 2 を入れるまで `ndf.__main__` が Redmine のキーを取り除くので、Redmine のキーがレーンに届くことはここでは確かめない
   - 失敗の片付けの順（接続を閉じる → ソケットを消す → 印を確かめてこの起動のセッションを止める）と、片付けの tmux の呼び出しの合計が `Tmux.timeout` 1 回分を超えないこと
   - 所属先が決まらないときに、何も止めず、停止シグナルのファイルも置かないこと
+  - 新しいレーンの起動が、`ndf-lanes-v2` のソケットのファイルが無い状態でも、セッションの無いサーバーでも通り、tmux の有無を確かめられないときは `precondition` で断ること。ソケットのファイルが無い候補には `runner` を呼ばないこと
+  - `failed` が 3 回続いた記録が保留になり、ソケットのファイルが消えると tmux を打たずに記録が消え、ソケットが作り直されると再試行に戻り、24 時間後の再試行で解けること
   - `tmux_socket` のある行の停止・置き換え・再起動で、同じパスに作り直したサーバーにある、行の `tmux_mark` と印の違う同じ名前のセッションを止めないこと
   - 登録簿に行もラッパーの錠も無いレーンで、同じ名前のセッションが片方の候補にだけあるときも、片方の候補で有無を確かめられないときも、何も止めずに `precondition` を返すこと
   - 受け渡しと起動の確認の間（受け取り側が期限 D まで応答しないときを含む）と片付けの間に、別のレーンの依頼が進み、同じレーンへの後の依頼は残ること。マーカーを書いたプロセスが終われば次のプロセスが引き継ぐこと
