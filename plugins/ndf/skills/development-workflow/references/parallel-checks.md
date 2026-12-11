@@ -17,8 +17,8 @@
 オーガナイザーがここで知る必要があるのは、待ちの読み方と、待っているときの対応だけである。何を稼働中と数えるか、どのレーンが
 待機レーンになるか、どの起動がいつ上限で待つかは、NDF の確定仕様の次の節にあり、ここには写さない。
 
-- 数え方: 「[稼働中の数の数え方](https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-parallel-machine-plan-limit.md#稼働中の数の数え方)」と「[待機レーンの判定と数え方](https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-parallel-machine-plan-limit.md#待機レーンの判定と数え方5151)」
-- 待機レーンの再開と、続きの起動（回答の後・中止・`/goal` の入れ直し）が上限で待つかどうか: 「[待機を出る手](https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-parallel-machine-plan-limit.md#待機を出る手5151)」
+- 数え方: 「稼働中の数の数え方」と「待機レーンの判定と数え方」
+- 待機レーンの再開と、続きの起動（回答の後・中止・`/goal` の入れ直し）が上限で待つかどうか: 「待機を出る手」
 
 運用で押さえることは次のとおりである。
 
