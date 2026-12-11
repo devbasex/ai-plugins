@@ -15,10 +15,11 @@
 | 重い処理 | テスト・LLM の CLI | テストのスロット（`ndf.testing.slots`）。重みを数え、メモリが下限を割れば待たせるか止める |
 
 オーガナイザーがここで知る必要があるのは、待ちの読み方と、待っているときの対応だけである。何を稼働中と数えるか、どのレーンが
-待機レーンになるか、どの起動がいつ上限で待つかは、NDF の確定仕様の次のセクションにあり、ここには写さない。
+待機レーンになるか、どの起動がいつ上限で待つかは、NDF の確定仕様「並列開発計画の同時実行の制御」の次のセクションにあり、ここには写さない。
+確定仕様は配布物に含まれないので、NDF の公開リポジトリにある本文を開いて読む。
 
-- 数え方: 「稼働中の数の数え方」と「待機レーンの判定と数え方」
-- 待機レーンの再開と、続きの起動（回答の後・中止・`/goal` の入れ直し）が上限で待つかどうか: 「待機を出る手」
+- 数え方: 「[稼働中の数の数え方](https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-parallel-machine-plan-limit.md#稼働中の数の数え方)」と「[待機レーンの判定と数え方](https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-parallel-machine-plan-limit.md#待機レーンの判定と数え方5151)」
+- 待機レーンの再開と、続きの起動（回答の後・中止・`/goal` の入れ直し）が上限で待つかどうか: 「[待機を出る手](https://github.com/devbasex/ai-plugins/blob/main/docs/specifications/ndf-parallel-machine-plan-limit.md#待機を出る手5151)」
 
 運用で押さえることは次のとおりである。
 
