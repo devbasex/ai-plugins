@@ -19,6 +19,7 @@
 | `plugins/ndf/src/ndf/domains/relay/tmux.py` | `socket_path`・`socket_dir`・`minimal_env`・`attach_command`・`Tmux.on`・`Tmux.kill_marked`・`Tmux.discard` を新設し、`Tmux.__init__`・`Tmux._run`・`Tmux.start`・`Tmux.has` を変え、`new_session_args` を消す。定数 `SOCKET` を `ndf-lanes-v2` に替え、`LEGACY_SOCKET` を足す |
 | `plugins/ndf/src/ndf/domains/relay/hub.py` | `lane_server`・`_owner_of`・`_triage`・`_settle_cleanups`・`_run_cleanup`・`_recover_launch`・`_start_verdict` を新設し、`submit`・`drain`・`spawn`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing` を変える。受付箱を `requests-v3` に替える |
 | `plugins/ndf/src/ndf/domains/relay/registry.py` | `mark_cleanup`・`clear_cleanup`・`cleanups` を新設 |
+| `plugins/ndf/src/ndf/domains/relay/procinfo.py` | `lock_holder` を新設 |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | `_stop_one` は停止シグナルのファイルを置かずに停止をリクエストするだけにする。`hub_context` に引数を 1 つ足す |
 | `plugins/ndf/src/ndf/domains/relay/session_env.py` | `child_env` から Redmine のキーを外す行を消す。定数 `PARTIAL_DROPS`・`SHARED_MARKS`・`RELAY_PIN` を新設し、`child_env`・`metered_env`・`tool_env`・`with_launched_ndf` がそれを読む |
 | `plugins/ndf/src/ndf/__main__.py` | `redmine.take_key(os.environ)` の行と、使わなくなる `import` を消す |
@@ -30,7 +31,7 @@
 | `plugins/ndf/contracts/domains/env.json` | 列 `tmux_arg` を消し、列 `child` の説明に止めてよい 2 つの理由を書く |
 | `plugins/ndf/docs/contracts/env.md` | `ndf check --write-spec` で作り直す |
 | `plugins/ndf/src/ndf/domains/release/ndf_settings.py` | `EnvAllow`・`release_env_allow` を新設し、`step_env`・`run_step`（どちらもシグネチャを変える）を変える |
-| `plugins/ndf/src/ndf/domains/release/trusted_steps.py`・`domains/release/assemble.py` | 固定済みの本番の SHA から許可リストを 1 回読み（`steps_allow`）、`Trusted`・`run_steps`・`_write` で各手順へ渡す |
+| `plugins/ndf/src/ndf/domains/release/trusted_steps.py`・`domains/release/assemble.py` | 手順を流す場所と許可リストを `steps_route` で決め、`Trusted`・`run_steps`・`_write` で各手順へ渡す。`units`・`base` でも `write_pulled` を使う |
 | `plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`・`skills/release/schemas/release.schema.json`・`contracts/domains/ndf-files.json` | リリースの設定にキー `env_allow` を足す |
 | `plugins/ndf/docs/contracts/ndf-settings.md` | `ndf check --write-spec` で作り直す |
 | `plugins/ndf/skills/development-workflow/references/issue-trackers.md` | キーを持つ会話の始め方と、書き込みの規則（共通原則 C8）を書き直す |
@@ -109,13 +110,13 @@
 
 ### Task 8: レーンの起動をソケットでの受け渡しへ切り替え、失敗の片付けを排他の外で行う
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/tmux.py`（`Tmux` のクラスと `new_session_args`・`SOCKET`）、`plugins/ndf/src/ndf/domains/relay/hub.py`（`spawn`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing`・`lane_server`・`drain`・`_settle_cleanups`・`_run_cleanup`・`_recover_launch`・`_start_verdict` と `Context`・`Outcome`）、`plugins/ndf/src/ndf/domains/relay/registry.py`（`mark_cleanup`・`clear_cleanup`・`cleanups`）、`plugins/ndf/src/ndf/domains/relay/cli.py`（`hub_context`）、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-background.md`、`plugins/ndf/tests/domains/relay/test_relay_tmux.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/relay/tmux.py`（`Tmux` のクラスと `new_session_args`・`SOCKET`）、`plugins/ndf/src/ndf/domains/relay/hub.py`（`spawn`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing`・`lane_server`・`drain`・`_settle_cleanups`・`_run_cleanup`・`_recover_launch`・`_start_verdict` と `Context`・`Outcome`）、`plugins/ndf/src/ndf/domains/relay/registry.py`（`mark_cleanup`・`clear_cleanup`・`cleanups`）、`plugins/ndf/src/ndf/domains/relay/procinfo.py`（`lock_holder`）、`plugins/ndf/src/ndf/domains/relay/cli.py`（`hub_context`）、`plugins/ndf/skills/development-workflow/references/relay.md`、`plugins/ndf/skills/development-workflow/references/relay-background.md`、`plugins/ndf/tests/domains/relay/test_relay_tmux.py`、`plugins/ndf/tests/domains/relay/test_relay_hub.py`
 - **変更内容:**
   - tmux のどの操作も、所属先のソケットの絶対パスと最小の環境で打つ。起動は、一時の名前での作成・印付け・名前の付け替え・ステータス行の設定を 1 回のコマンド列で打つ。`new_session_args` と `-e` を消す
   - `spawn_env` の空文字を入れる行を消す。再起動と置き換えでは、tmux のソケットのディレクトリと受け渡しのソケットを用意してから、動いているレーンを止める
   - `_launch` は、tmux を打つ前に起動中のマーカーを登録簿に書き、期限 D を決めて tmux を打ち、環境を渡し、起動を確かめる。成功した行に `tmux_socket` を書く
-  - `stop` の tmux の内外の判定（Task 7 の `ctx.tmux.has`）を `lane_server` に替える。登録簿に所属先が無いレーンは、ロックを持つラッパーとペインの対応を確かめ、確かめられなければシグナルもセッションの停止も行わない
-  - 失敗の片付けは、排他の中でマーカーを片付け中に書き換えてから排他を放し、排他の外で、印を確かめて止める。次の `drain` が完了の手順で、マーカーと `cleaned/<ID>.json` を消す
+  - `stop` の tmux の内外の判定（Task 7 の `ctx.tmux.has`）を `lane_server` に替える。登録簿に所属先が無いレーンは、ロックを実際に持つプロセスを `/proc/locks` で特定し、そのプロセスとペインの対応を確かめる。確かめられなければシグナルもセッションの停止も行わない
+  - 失敗の片付けは、排他の中でマーカーを片付け中に書き換えてから排他を放し、排他の外で、印を確かめて止める。結果は、止めた・対象が無い・確かめられないを分けて完了の記録 `settled/<ID>.json` に書き、次の `drain` が完了の手順でマーカーと記録を消す
   - 依頼元が中断した起動は、排他の中で回復の担当を確定するだけにし、tmux の一覧の取得と `_confirm` と同じ起動の判定（`_start_verdict`）は排他の外で行う
   - 一覧の各行に `attach` を足し、手順書の接続の案内をそれを打つ形にする
 - **満たす受け入れ条件:** 5591:2、5591:5、5591:6、5591:14
@@ -136,9 +137,9 @@
 ### Task 10: リリースの手順へ渡す環境を、既定ブランチの許可リストで絞る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/release/ndf_settings.py`（`EnvAllow`・`release_env_allow`・`step_env`・`run_step`）、`plugins/ndf/src/ndf/domains/release/trusted_steps.py`（`Trusted`・`run_steps`）、`plugins/ndf/src/ndf/domains/release/assemble.py`（`_write` と `Trusted` を作る所）、`plugins/ndf/contracts/schemas/ndf-settings/release.schema.json`、`plugins/ndf/skills/release/schemas/release.schema.json`、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/skills/release/references/release-steps.md`、`plugins/ndf/tests/domains/release/test_release_steps_cli.py`、`plugins/ndf/tests/domains/crossreview/test_crossreview_round_tests.py`、`plugins/ndf/tests/route/test_lint.py`
-- **変更内容:** リリースの設定にキー `env_allow` を足し、リリースの手順には列 `test_command` が真の変数と既定ブランチの `env_allow` に完全一致する変数だけを渡す。GitHub の認証の値と `GIT_CONFIG_*` は載っていても渡さない。許可リストは、組み立ての起点として固定済みの本番の SHA から 1 回だけ読み、各手順へ渡す。資格情報は、手順のコマンドと実行するコードが本番のコミットに固定された経路（`--prs`・`trunk`）にだけ渡し、`units`・`base` には渡さない。失敗の文は、標準エラーを伏せてから切り詰める。生成する `ndf-settings.md` を作り直し、手順書に足し方と、`test.env_allow` へ足さないことを書く
+- **変更内容:** リリースの設定にキー `env_allow` を足し、リリースの手順には列 `test_command` が真の変数と既定ブランチの `env_allow` に完全一致する変数だけを渡す。GitHub の認証の値と `GIT_CONFIG_*` は載っていても渡さない。許可リストは、組み立てが本番のコミットからすでに読んでいる設定から取り出し（git を読み直さない）、各手順へ渡す。資格情報は、手順のコマンドと実行するコードが本番のコミットに固定された場合にだけ渡す。`units`・`base` で本番の `env_allow` が空でなければ、`--prs` と同じ `trusted_steps.write_pulled` で手順を本番のコミットの上で流す。失敗の文は、標準エラーを伏せてから切り詰める。生成する `ndf-settings.md` を作り直し、手順書に足し方と、`test.env_allow` へ足さないことを書く
 - **満たす受け入れ条件:** 無し（要求仕様の非機能の条件「セキュリティ」を満たす）
-- **進め方:** `REDMINE_API_KEY`・表に無い資格情報・`test.env_allow` だけの変数がリリースの手順に渡らないこと、`*` の名前と GitHub の認証の値が許可リストに載っても渡らないこと、手順が 3 つでも `git show` が 1 回であること、`units`・`base` で本番の `env_allow` の変数が渡らないこと、失敗の文に許可した値が残らないこと、リリース専用の `env_allow` の変数がラウンドテストと push の前の静的解析に渡らないことを先にテストに書く
+- **進め方:** `REDMINE_API_KEY`・表に無い資格情報・`test.env_allow` だけの変数がリリースの手順に渡らないこと、`*` の名前と GitHub の認証の値が許可リストに載っても渡らないこと、`trunk` と `--prs` で git の起動が増えないこと、`units`・`base` で本番の `env_allow` があれば手順が本番のコミットの上で流れ、組み立ての作業場所で流す手順には渡らないこと、失敗の文に許可した値が残らないこと、リリース専用の `env_allow` の変数がラウンドテストと push の前の静的解析に渡らないことを先にテストに書く
 
 ## レビューの単位
 
