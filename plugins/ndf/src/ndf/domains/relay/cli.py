@@ -174,13 +174,10 @@ def _answer(args: argparse.Namespace) -> int:
     written = signals.write_answer(directory, tid, args.line, max(0.0, deadline - time.monotonic()), attempt, args.require_cache)
     if written == "no_question":
         return result.emit(result.stopped(TOOL, "no_question", f"ラッパー {args.name} で質問 {tid} が開いていない"))
-    if written == "busy":  # 要求を書いていないので、待つ試行も取り下げる試行も無い
+    not_written = {"busy": "質問のファイルの排他を取れず", "stale": "前の回答の結果を消せず"}
+    if written in not_written:  # 要求を書いていないので、待つ試行も取り下げる試行も無い
         return result.emit(
-            result.stopped(TOOL, "transient", f"ラッパー {args.name} の質問のファイルの排他を取れず、回答を書いていない。もう一度実行する")
-        )
-    if written == "stale":  # 要求を書いていないので、待つ試行も取り下げる試行も無い
-        return result.emit(
-            result.stopped(TOOL, "transient", f"ラッパー {args.name} の前の回答の結果を消せず、回答を書いていない。もう一度実行する")
+            result.stopped(TOOL, "transient", f"ラッパー {args.name} の{not_written[written]}、回答を書いていない。もう一度実行する")
         )
     got = _wait_result(directory, tid, attempt, deadline, legacy="attempt" not in features)
     return result.emit(_answer_outcome(tid, attempt, got))
