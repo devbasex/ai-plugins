@@ -232,6 +232,23 @@ def test_keeper_step_returns_whether_to_warn_and_whether_the_flag_stays():
     assert wait_decide.keeper_step("restarted", True) == (False, False)
     assert wait_decide.keeper_step("down", False) == (True, True)
     assert wait_decide.keeper_step("down", True) == (False, True)
+    # 確かめられなかった読みは、警告で返らずフラグをそのまま保つ
+    assert wait_decide.keeper_step("busy", True) == (False, True)
+    assert wait_decide.keeper_step("busy", False) == (False, False)
+
+
+def test_a_busy_check_keeps_the_flag_and_does_not_repeat_the_down_warning():
+    # 通知済みのまま、確かめられない読みを挟んでも、同じ居ないことで返らない（上限まで待ち、フラグを次の wait へ渡す）
+    seen, slept = _run_wait(["down", "busy", "down"], keeper_known=True)
+    assert (seen.keeper_warn, seen.keeper_known, slept) == (False, True, 2)
+    seen, slept = _run_wait(["busy"], keeper_known=True)
+    out = wait.report("p6", seen, [], seen.keeper_known)
+    assert out["warnings"] == [] and out["next"]["argv"][-1] == "--keeper-down-known"
+
+
+def test_a_busy_check_without_the_flag_rechecks_and_warns_when_the_keeper_is_down():
+    seen, slept = _run_wait(["busy", "down"])
+    assert (seen.keeper_warn, slept) == (True, 1)
 
 
 def test_wait_of_a_restartable_plan_does_not_return_on_a_restart():

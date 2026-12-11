@@ -805,7 +805,8 @@ def _cmd_wait(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
 
             seen, view = store.read(st, load, deadline)
             state, _ = keep.ensure(where, a.plan, view, os.environ)
-            return replace(seen, keeper="down" if state == "down" else "up")
+            # `busy`（確かめられなかった）は、そのまま渡して通知済みのフラグを保つ
+            return replace(seen, keeper=state if state in ("down", "busy") else "up")
 
         seen = wait.wait(read, a.known_stalls, limits.seconds(wait.POLL), keeper_known=a.keeper_down_known)
     got = wait.report(a.plan, seen, a.known_stalls, seen.keeper_known)

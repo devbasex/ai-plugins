@@ -376,8 +376,9 @@ def gave_up_open(view: lane.PlanView) -> bool:
 def ensure(where: plan_run.Where, plan: str, view: lane.PlanView, environ: Mapping[str, str]) -> tuple[str, Optional[str]]:
     """見守りプロセスが居なければ起動し直すか、警告の文を返す。（状態の語, 警告）。
 
-    状態の語は `idle`（計画が動いていない）・`up`（動いている）・`restarted`（起動し直した）・`down`（起動し直せない計画で居ない）。
-    警告を返すのは `down` だけである。
+    状態の語は `idle`（計画が動いていない）・`up`（動いている）・`restarted`（起動し直した）・`down`（起動し直せない計画で居ない）・
+    `busy`（後継の確認の排他をほかの誰かが持っていて、居るかを確かめられなかった）。警告を返すのは `down` だけである。
+    `busy` は居るとも居ないとも決めず、呼び出し元が次の確認に回す（`lanes wait` は通知済みのフラグを保つ）。
     """
     if view.state != lane.RUNNING:
         return "idle", None
@@ -385,9 +386,12 @@ def ensure(where: plan_run.Where, plan: str, view: lane.PlanView, environ: Mappi
     if alive(record):
         return "up", None
     # 前の見守りプロセスが排他を放してから後継が取るまでの間は、待っている後継を見守りプロセスとして数える（`start` と同じ排他で判断する）。
-    # 排他は待たない（`lanes wait` の期限を越えて止まらない）。ほかの誰かが持っていれば、起動か引き継ぎの最中なので起動を見送り、次の確認に回す
+    # 排他は待たない（`lanes wait` の期限を越えて止まらない）。ほかの誰か（`start`・後継・別の `ensure`）が持っていれば、
+    # 居るかを確かめられないので起動を見送り、未確認（`busy`）として次の確認に回す
     with try_succession(record) as got:
-        if not got or alive(record) or waiting_successor(record) is not None:
+        if not got:
+            return "busy", None
+        if alive(record) or waiting_successor(record) is not None:
             return "up", None
         saved = read_start(record)
         if saved is None or not keep_decide.restartable(saved["counted"], gave_up_open(view)):
