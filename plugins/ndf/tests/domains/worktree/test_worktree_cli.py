@@ -27,7 +27,9 @@ def test_create_outputs_context_keys(main_repo: Path, capsys: pytest.CaptureFixt
     assert out["metrics"] == {"count": 1}
 
 
-def test_create_result_keeps_its_status_items_and_warnings_keys(main_repo: Path, capsys: pytest.CaptureFixture[str], last_result: Callable) -> None:
+def test_create_result_keeps_its_status_items_and_warnings_keys(
+    main_repo: Path, capsys: pytest.CaptureFixture[str], last_result: Callable
+) -> None:
     """空きの確認を足しても、作成の結果の今のキーは変わらない（#5008 の受け入れ条件 14）。"""
     code, out = _run(capsys, last_result, "--cwd", str(main_repo), "create", "feat/a")
     assert code == 0 and out["status"] == result.OK and not out.get("warnings")
