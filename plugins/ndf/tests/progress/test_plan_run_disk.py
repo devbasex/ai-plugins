@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
 
-from ndf.core import disk_space
+from ndf.core import disk_space, places
 from ndf.progress.plan import run
 
 
@@ -17,8 +16,8 @@ def _readings(*free_floor):
 
 @pytest.fixture
 def disk(monkeypatch, tmp_path):
-    """`disk_space.check` を偽にし、確かめたディレクトリを `asked` に残す。"""
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    """`disk_space.check` と保存先の解決を偽にし、確かめたディレクトリを `asked` に残す（git を起動しない）。"""
+    monkeypatch.setattr(places, "resolve", lambda name, cwd, *a, **k: tmp_path / name)
     state = {"result": _readings((50.0, 10.0)), "asked": []}
 
     def check(dirs, cwd):
@@ -31,14 +30,14 @@ def disk(monkeypatch, tmp_path):
     return state
 
 
-def test_5008_a_start_of_a_row_is_not_launched_while_the_disk_is_below_the_floor(lane_launch, disk):
+def test_5008_a_start_of_a_row_is_not_launched_while_the_disk_is_below_the_floor(lane_launch, disk, tmp_path):
     launch_with, seen, _ = lane_launch
     disk["result"] = _readings((50.0, 10.0), (2.0, 10.0))
     got = launch_with(3, how={})
     assert got["ok"] is False and got["waiting"]["reason"] == "disk" and seen["replace"] == []
     assert [d["free_gib"] for d in got["waiting"]["disks"]] == [2.0] and "2.0 GiB" in got["detail"]
-    # 確かめたのは worktree の保存先と DB の保存先の 2 つ（受け入れ条件 12）
-    assert len(disk["asked"][0]) == 2
+    # 確かめたのは worktree の保存先と、記録済みの URL の SQLite ファイルの親（受け入れ条件 12）
+    assert disk["asked"] == [[tmp_path / "worktrees", (tmp_path / "db").resolve()]]
 
 
 def test_5008_a_start_of_a_row_is_launched_as_now_when_the_disk_is_above_the_floor(lane_launch, disk):

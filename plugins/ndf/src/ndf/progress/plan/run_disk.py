@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from ndf.core import disk_space, places
+from ndf.core import disk_space, durable_locks, places
 from ndf.progress.lane import machine
 
 
@@ -15,7 +15,7 @@ def wait(spec: dict[str, Any], lane_name: str, log: Callable[[str], None]) -> di
     空きを読めないディレクトリは `log` で残し、確かめずに進める。"""
     cwd = Path(spec["cwd"])
     try:
-        checked = disk_space.check([places.resolve("worktrees", cwd), disk_space.db_dir(cwd)], cwd)
+        checked = disk_space.check([places.resolve("worktrees", cwd), _db_dir(spec["url"])], cwd)
     except disk_space.FloorInvalid as exc:
         return {"ok": False, "final": True, "detail": str(exc)}
     except places.PlaceError as exc:
@@ -26,3 +26,13 @@ def wait(spec: dict[str, Any], lane_name: str, log: Callable[[str], None]) -> di
     if checked.low:
         return machine.disk_waiting(checked.low, disk_space.low_summary(checked.low, f"レーン {lane_name} の起動を待つ"))
     return None
+
+
+def _db_dir(url: str) -> Path | None:
+    """計画が開く DB（記録済みの `spec["url"]`）の実ファイルの親。今の環境変数から選び直さない。
+    SQLite でない URL と接続が断る URL は None（後者は DB に書く前に接続が止める）。"""
+    try:
+        found = durable_locks.sqlite_file(url)
+    except durable_locks.UrlRefused:  # noqa: NDF401 利用者の入力: 接続が同じ URL を DB に書く前に断るので、空きを確かめる先が無い
+        return None
+    return None if found is None else found.parent

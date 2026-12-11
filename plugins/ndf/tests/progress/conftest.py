@@ -272,7 +272,7 @@ def fake_launch_lane(monkeypatch, tmp_path):
         monkeypatch.setattr(launch, "installed_entry", chosen)
         monkeypatch.setattr(launch, "replace", replace)
         monkeypatch.setattr(launch, "wrappers", wrappers)
-        spec = {"repo": "o/r", "plan": "p6", "cwd": str(tmp_path), "plan_id": "plan:own"}
+        spec = {"repo": "o/r", "plan": "p6", "cwd": str(tmp_path), "plan_id": "plan:own", "url": f"sqlite:///{tmp_path}/db/progress.sqlite"}
 
         def launch_with(how, *results, cap):
             named_cap.write(identity.load().state_dir, cap)
