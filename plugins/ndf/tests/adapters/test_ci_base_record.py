@@ -230,9 +230,49 @@ def test_remove_record_ignores_a_file_it_cannot_delete(repo: Path, monkeypatch: 
     def denied(*args: object, **kwargs: object) -> None:
         raise PermissionError("denied")
 
-    monkeypatch.setattr(record.os, "unlink", denied)
+    monkeypatch.setattr(record.os, "rename", denied)
     record.remove_record(repo, "o/r", BRANCH)
     assert target.exists()
+
+
+def test_remove_record_restores_a_file_swapped_in_after_the_check(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    target = record.writable_path(repo, "o/r", BRANCH)
+    record.put_outside(target, BRANCH, OUTSIDE)
+    checked = record.worker_paths.entry_state
+
+    def swapped(wd: record.worker_paths.WorkDir, name: str) -> object:
+        st = checked(wd, name)
+        if name == target.name:
+            target.write_text("利用者が差し替えたファイル", encoding="utf-8")
+        return st
+
+    monkeypatch.setattr(record.worker_paths, "entry_state", swapped)
+    record.remove_record(repo, "o/r", BRANCH)
+    assert target.read_text(encoding="utf-8") == "利用者が差し替えたファイル"
+    assert sorted(p.name for p in target.parent.iterdir()) == [target.name]
+
+
+def test_remove_record_keeps_the_users_files_beside_the_records(repo: Path, tmp_path: Path) -> None:
+    target = record.writable_path(repo, "o/r", BRANCH)
+    record.put_outside(target, BRANCH, OUTSIDE)
+    saved = target.read_bytes()
+    beside, elsewhere = target.parent / "diagnosis.json", tmp_path / "diagnosis.json"
+    beside.write_bytes(saved)
+    elsewhere.write_bytes(saved)
+    record.remove_record(repo, "o/r", BRANCH)
+    assert not target.exists() and beside.read_bytes() == saved and elsewhere.read_bytes() == saved
+
+
+def test_a_write_without_create_does_not_bring_back_a_removed_record(repo: Path) -> None:
+    target = record.writable_path(repo, "o/r", BRANCH)
+    record.put_outside(target, BRANCH, OUTSIDE)
+    record.remove_record(repo, "o/r", BRANCH)
+    assert record.put_check(target, BRANCH, _check(SHA_A, SHA_B), NoGit(), create=False) is False
+    assert record.put_failure(target, BRANCH, record.FailField(1.0, "x"), create=False) is False
+    assert not target.exists()
+    assert record.put_outside(target, BRANCH, OUTSIDE, create=False) is False
+    assert record.put_outside(target, BRANCH, OUTSIDE) is True and target.exists()
+    assert record.put_failure(target, BRANCH, record.FailField(1.0, "x"), create=False) is True
 
 
 def test_remove_record_does_not_follow_a_linked_folder(repo: Path, tmp_path: Path) -> None:
@@ -311,6 +351,14 @@ def test_deleting_a_merged_branch_removes_its_record(repo: Path, monkeypatch: py
     rec = merged.Record()
     merged._delete_branch(Git(repo), BRANCH, rec, "o/r")
     assert [i["result"] for i in rec.items] == ["deleted"] and not target.exists()
+
+
+def test_an_absent_branch_still_removes_its_leftover_record(repo: Path) -> None:
+    target = record.writable_path(repo, "o/r", BRANCH)
+    record.put_outside(target, BRANCH, OUTSIDE)
+    rec = merged.Record()
+    merged._delete_branch(Git(repo), BRANCH, rec, "o/r")
+    assert [i["result"] for i in rec.items] == ["absent"] and not target.exists()
 
 
 def test_a_kept_branch_keeps_its_record(repo: Path) -> None:

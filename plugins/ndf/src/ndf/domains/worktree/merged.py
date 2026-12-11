@@ -113,24 +113,31 @@ def _evacuated_note(got: Optional[trash.Evacuated]) -> str:
 
 
 def _delete_branch(main: Git, branch: str, rec: Record, repo_name: str = "") -> None:
-    """ブランチを `git branch -d` で消す。消せたら、`repo_name`（PR を読んだリポジトリ `<所有者>/<名前>`）の記録も消す。
+    """ブランチを `git branch -d` で消す。消せたか既に無ければ、`repo_name`（PR を読んだリポジトリ `<所有者>/<名前>`）の記録も消す。
 
-    `repo_name` が空（作り直し用のブランチ。ユニットのブランチでないので記録は無い）なら記録を見ない。
+    既に無いときも消すのは、前のクリーンアップがブランチを消した後に記録を消せなかった（ロックを待ち切れなかったなど）分を、
+    クリーンアップをもう一度実行したときに回収するためである。`repo_name` が空（作り直し用のブランチ。ユニットのブランチでないので記録は無い）なら
+    記録を見ない。
     """
     if not main.has_ref(f"refs/heads/{branch}"):
         rec.add("branch", branch, outcomes.ABSENT)
+        _remove_record(main, repo_name, branch)
         return
     sha = main.rev_parse(f"refs/heads/{branch}")
     refused = repo.delete_merged_branch(main, branch)
     if refused is None:
         rec.add("branch", branch, outcomes.DELETED, sha=sha, restore=f"git branch {branch} {sha}")
-        # ユニットのブランチのマージ先の確かめの記録も消す。PR を読んだリポジトリの名前で引き、記録を書く側と同じ識別子にする
-        if repo_name:
-            with contextlib.suppress(places.PlaceError):  # noqa: NDF402 ファイル: 消せない記録は残し、クリーンアップは続ける
-                ci_base_record.remove_record(main.workdir(), repo_name, branch)
+        _remove_record(main, repo_name, branch)
         return
     why = f"git がマージ済みと認めない（{repo.MANUAL_FORCE}）: {refused}"
     rec.add("branch", branch, outcomes.KEPT, why, sha=sha)
+
+
+def _remove_record(main: Git, repo_name: str, branch: str) -> None:
+    """ユニットのブランチのマージ先の確かめの記録を消す。PR を読んだリポジトリの名前で引き、記録を書く側と同じ識別子にする。"""
+    if repo_name:
+        with contextlib.suppress(places.PlaceError):  # noqa: NDF402 ファイル: 消せない記録は残し、クリーンアップは続ける
+            ci_base_record.remove_record(main.workdir(), repo_name, branch)
 
 
 def _clean_branch(main: Git, main_dir: Path, branch: str, rec: Record, merge: str = "", repo_name: str = "") -> None:

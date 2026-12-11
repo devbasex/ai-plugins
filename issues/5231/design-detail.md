@@ -61,7 +61,7 @@ plugins/ndf/
 | `plugins/ndf/src/ndf/adapters/ci.py` | 変更 | PR の HEAD が追いつくまで衝突を判定しない | — | `NoChecks` | `NoChecks.behind`（欄）・`NoChecks.__call__` |
 | `plugins/ndf/src/ndf/ci_cli.py` | 変更 | merge の後に一巡を呼ぶ・watch に追いつきの判定を渡す | `ci_base_check` | `HeadReader`・モジュール | `HeadReader.behind`（新設）・`_merged`・`_watch`・`_parser` |
 | `plugins/ndf/src/ndf/core/plan/queue_decide.py` | 変更 | 変えたファイルが触る範囲の中にあるかを判定する | — | モジュール | `within`（新設） |
-| `plugins/ndf/src/ndf/domains/worktree/merged.py` | 変更 | ユニットのブランチを消すときに記録も消す | `ci_base_record` | モジュール | `_delete_branch`・`_clean_branch`・`_one`（`after_merge` が PR を読んだ `hub.repo` を `_delete_branch` まで渡し、記録を書く側と同じリポジトリ名で消す。`git remote get-url` は打たない） |
+| `plugins/ndf/src/ndf/domains/worktree/merged.py` | 変更 | ユニットのブランチを消すときに記録も消す | `ci_base_record` | モジュール | `_delete_branch`・`_clean_branch`・`_one`（`after_merge` が PR を読んだ `hub.repo` を `_delete_branch` まで渡し、記録を書く側と同じリポジトリ名で消す。`git remote get-url` は打たない。ブランチが既に無いときも記録を消し、前のクリーンアップが消せなかった記録をもう一度の実行で回収する） |
 | `plugins/ndf/src/ndf/progress/units_flow.py` | 変更 | 外のファイルを変えたユニットの反映まで、重なる未開始のユニットを待たせる | `ci_base_record`・`queue_decide` | `Order` | `Order.__init__`・`Order.hold`・`Order.next`・`Order.waiting`・`Order._delayer`（新設）・`outside_reader`（新設）・`_Flow.fill` |
 | `plugins/ndf/src/ndf/progress/units_invoke.py` | 変更 | `Order` へ読み手を渡す | `units_flow`・`ci_base_record` | モジュール | `Order(...)` の呼び出し・ブランチ名の組み立て（接頭辞の定数を使う） |
 | `plugins/ndf/src/ndf/progress/units_wait.py` | 変更 | 鍵の関数を共通の場所へ移し、行に確かめの記録を足す | `ci_base_record` | モジュール | `_branch_key`（削除）・`unit_rows` |
@@ -132,18 +132,18 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `branch_key` | `ci_base_record.py` | 変更（`units_wait._branch_key` を移す） | `(branch: str) -> str` | ブランチ名全体の SHA-256 の先頭 16 文字を返す |
-| `base_record_path` | `ci_base_record.py` | 新設 | `(cwd: Path, repo: str, branch: str) -> Path` | `<メインディレクトリ>/<行 base-check の相対パス>/<所有者>__<名前>/<鍵>.json` のパスを返す。メインディレクトリは `places.layout_main_dir` で `.git` の配置から求め、Git を起動しない（一巡の下調べで毎回呼ぶため）。行 `base-check` は起点がメインディレクトリで環境変数の差し替えを持たないので、`places.prepare` と同じパスになる。フォルダもファイルも作らない |
+| `base_record_path` | `ci_base_record.py` | 新設 | `(cwd: Path, repo: str, branch: str) -> Path` | `<メインディレクトリ>/<行 base-check の相対パス>/<所有者>__<名前>/<鍵>.json` のパスを返す。メインディレクトリは `places.layout_main_dir` で `.git` の配置から求める（一巡の下調べで毎回呼ぶため）。通常の clone と、共通管理ディレクトリが主 worktree の下にある linked worktree では Git を起動しない。管理領域を別の場所に置いたリポジトリ（`--separate-git-dir` など）では配置から求められないので、`places.main_dir` に切り替えて `git rev-parse` を起動する。記録が無いときも、このときは起動する。求めた起点はプロセスの中で覚えるので、同じプロセスで 2 回目からは起動しない。行 `base-check` は起点がメインディレクトリで環境変数の差し替えを持たないので、`places.prepare` と同じパスになる。フォルダもファイルも作らない |
 | `writable_path` | `ci_base_record.py` | 新設 | `(cwd: Path, repo: str, branch: str) -> Path` | `places.prepare` で保存先のフォルダと無視の行を用意し、`<所有者>__<名前>` のフォルダを作ってから `base_record_path` と同じパスを返す。書く側（`run_check`・`sweep_after_merge`）だけが呼ぶ |
-| `record_branches` | `ci_base_record.py` | 新設 | `(cwd: Path, repo: str, prefix: str) -> tuple[str, ...]` | `base_record_path` と同じ位置のフォルダにある記録を読み、ブランチ名が `prefix` で始まるものを返す。フォルダが無ければ空。Git もネットワークも使わない（一巡の下調べ） |
+| `record_branches` | `ci_base_record.py` | 新設 | `(cwd: Path, repo: str, prefix: str) -> tuple[str, ...]` | `base_record_path` と同じ位置のフォルダにある記録を読み、ブランチ名が `prefix` で始まるものを返す。フォルダが無ければ空。ネットワークは使わない。Git は `base_record_path` と同じ条件でだけ起動する（一巡の下調べ） |
 | `read_base_record` | `ci_base_record.py` | 新設 | `(path: Path) -> Record` | 記録を読む。無い・読めない・形が違うときは空の `Record` を返す |
-| `put_check` | `ci_base_record.py` | 新設 | `(path: Path, branch: str, field: CheckField, g: Git) -> bool` | 確かめの欄を書いて真を返す。記録の組のほうが新しければ書かず偽を返す |
-| `put_outside` | `ci_base_record.py` | 新設 | `(path: Path, branch: str, field: OutsideField) -> None` | 外の欄を書く。確かめの欄は読んだまま書き戻す |
-| `put_failure` | `ci_base_record.py` | 新設 | `(path: Path, branch: str, field: FailField) -> None` | SHA の組を得る前に失敗したことを、失敗の欄に書く。確かめの欄と外の欄は読んだまま書き戻す（照合していない組を確かめの欄に書かないため） |
+| `put_check` | `ci_base_record.py` | 新設 | `(path: Path, branch: str, field: CheckField, g: Git, create: bool = True) -> bool` | 確かめの欄を書いて真を返す。記録の組のほうが新しければ書かず偽を返す。`create` が偽なら、記録が無いときも書かず偽を返す |
+| `put_outside` | `ci_base_record.py` | 新設 | `(path: Path, branch: str, field: OutsideField, create: bool = True) -> bool` | 外の欄を書いて真を返す。確かめの欄は読んだまま書き戻す。`create` が偽なら、記録が無いときは書かず偽を返す |
+| `put_failure` | `ci_base_record.py` | 新設 | `(path: Path, branch: str, field: FailField, create: bool = True) -> bool` | SHA の組を得る前に失敗したことを、失敗の欄に書いて真を返す。`create` が偽なら、記録が無いときは書かず偽を返す。確かめの欄と外の欄は読んだまま書き戻す（照合していない組を確かめの欄に書かないため） |
 | `is_older` | `ci_base_record.py` | 新設 | `(g: Git, held: Pair, new: Pair) -> bool` | `new` が `held` より古いかを `git merge-base --is-ancestor` で判定する |
-| `remove_record` | `ci_base_record.py` | 新設 | `(cwd: Path, repo: str, branch: str) -> None` | 記録を消す。無ければ何もしない。書く側と同じロック（`_file_lock`）の中で消すので、読んだ直後の書き込みが消した記録を置き換えで戻さない。保存先は `worker_paths.open_workdir` でリンクをたどらずに開き、リンクでない通常のファイルで、中身の `branch` が引数と同じ記録だけを名前で消す（リンクを経た保存先や、利用者が置いた同じ名前のファイルを消さない） |
+| `remove_record` | `ci_base_record.py` | 新設 | `(cwd: Path, repo: str, branch: str) -> None` | 記録を消す。無ければ何もしない。書く側と同じロック（`_file_lock`）の中で消す。保存先は `worker_paths.open_workdir` でリンクをたどらずに開く。記録はまず同じフォルダの推測できない名前へ `os.rename` で移し、移したファイルを確かめてから消す（確かめた後に名前を差し替えられても、確かめていないファイルを消さないため）。消すのは、リンクでなくリンク数が 1 の通常のファイルで、呼んだ利用者が持ち、ほかの利用者が書き込めず、中身の `branch` が引数と同じものだけである。合わなければ元の名前へ戻し、元の名前が埋まっていれば上書きせずに移した名前のまま残す。消すのは保存先の行 `base-check`（NDF の機械の状態の置き場で、Git に追跡させない）の、ブランチのキーの名前のファイルだけで、同じフォルダのほかの名前や、ほかの場所に利用者が保存したコピーは見ない |
 | `outside_files` | `ci_base_record.py` | 新設 | `(path: Path) -> tuple[str, ...]` | 外の欄の「触る範囲の外のファイル」を返す（欄が無ければ空） |
 | `row_fields` | `ci_base_record.py` | 新設 | `(rec: Record) -> dict[str, Any]` | `units wait` の行へ足す `base_check`・`outside` を作る（記録が空なら空の辞書）。失敗の欄が確かめの欄より新しければ、`base_check` に失敗の時刻と理由も載せる |
-| `_update` | `ci_base_record.py` | 新設 | `(path: Path, change: Callable[[Record], Optional[Record]]) -> bool` | `_file_lock(path)` でロックを取り、読んだ記録を `change` に渡し、返った記録を一時ファイルから置き換えて書き、書いたら真を返す。`change` が None を返せば書かず偽を返す。ロックを待ち切れないときと書き込みの失敗は例外（`filelock.Timeout`・`OSError`）のまま上げる |
+| `_update` | `ci_base_record.py` | 新設 | `(path: Path, change: Callable[[Record], Optional[Record]], create: bool) -> bool` | `_file_lock(path)` でロックを取る。`create` が偽で記録が無ければ、書かず偽を返す（クリーンアップが消した記録を、消す前に記録を読んだ一巡が作り直さないため）。ロックの中で読んだ記録を `change` に渡し、返った記録を一時ファイルから置き換えて書き、書いたら真を返す。`change` が None を返せば書かず偽を返す。ロックを待ち切れないときと書き込みの失敗は例外（`filelock.Timeout`・`OSError`）のまま上げる |
 | `_file_lock` | `ci_base_record.py` | 新設 | `(path: Path) -> FileLock` | 同じフォルダの `.lock` に、`limits.seconds("base-check.record-lock")` を上限とする `FileLock` を返す。テストはこの関数を差し替える |
 
 - 名前: パスと読み取りの関数を `base_record_path`・`read_base_record` とするのは、ほかのモジュールの `record_path`（`domains/records/mvv.py`）・`read_record`（`contracts/internal.py`）と同じ名前の関数を検査の規則 `copy-dup` が重複として落とすためである。後続のタスク（`outside_reader` など）もこの名前で呼ぶ。
@@ -211,7 +211,9 @@ plugins/ndf/
 | `base_record_path`・`writable_path`・`record_branches` | `writable_path` はフォルダと `.gitignore` を作り、`base_record_path` と同じパスを返す。`record_branches` は接頭辞が合うブランチだけを返す | `base_record_path` と `record_branches` を呼んでも、保存先のフォルダは作られない | — |
 | `put_check`・`put_outside`・`put_failure` | 欄ごとに書き、ほかの欄が残る。外の欄を書いた後に確かめの欄を書いても外の欄が残る。失敗の欄を書いても確かめの欄の組と結果は変わらない | 遅く終わった古い組（マージ先が祖先・ユニットが祖先）は書かない。同じマージ先で新しいユニットの SHA は書く | `_file_lock` を差し替えて `filelock.Timeout` を即座に上げると、書かずに例外を上げ、既存のファイルの中身が変わらない（本物のロック待ちはしない）。壊れた JSON は空の記録として上書きされる |
 | `is_older` | 一時のリポジトリの祖先・子孫・無関係の 3 組 | 同じ SHA の組は古くない | 手元に無い SHA で `GitError` を古くないと扱う |
-| `remove_record` | 書いた記録が消える | 無い記録は何もしない。中身が別のブランチか記録でないファイルは消さない | 消せないファイル・リンクの保存先・ロックを待ち切れないときに、例外にせず何も消さない |
+| `remove_record` | 書いた記録が消える。同じフォルダのほかの名前とほかの場所に利用者が保存したコピーは残る | 無い記録は何もしない。中身が別のブランチか記録でないファイルは消さない。確かめた後に同じ名前へ差し替えたファイルは消さずに元の名前へ戻す | 消せないファイル・リンクの保存先・ロックを待ち切れないときに、例外にせず何も消さない |
+| `put_check`・`put_outside`・`put_failure` の `create` | `create` を省けば、記録が無くても作る | `create=False` は、`remove_record` が消した後の記録を作り直さず偽を返す。記録があれば更新する | — |
+| `_delete_branch` | ブランチを消したら、PR のリポジトリ名で記録も消す | ブランチが既に無くても、残った記録を消す。リポジトリ名が空なら記録を見ない | — |
 | `row_fields` | 確かめの欄と外の欄があれば `base_check`・`outside` を返す | 空の記録は空の辞書。失敗の欄が確かめの欄より新しいときだけ失敗の理由を載せる | — |
 
 ## マージ先の確かめ
@@ -234,7 +236,7 @@ plugins/ndf/
 | `run_conflict_check` | `ci_base_check.py` | 新設 | `(args: Namespace) -> dict` | `ndf ci conflict-check`。`--repo` のリポジトリの PR を 1 回読み（`Pull.merge_state`・`Pull.head_sha`）、作業場所の HEAD を読んで `conflict_verdict` に渡し、None なら `ok`、原因があればその `stopped` を返す。読めなければ原因 `precondition` |
 | `_worktree_state` | `ci_base_check.py` | 新設 | `(g: Git) -> str` | `"merging"`（`MERGE_HEAD` あり）・`"dirty"`（追跡するファイルに未コミットの変更あり）・`"clean"` を返す |
 | `_still_as_checked` | `ci_base_check.py` | 新設 | `(g: Git, branch: str, head_sha: str) -> bool` | 作業場所を書き換える直前に、今のブランチが `branch`、HEAD が照合した `head_sha`、`_worktree_state` が `"clean"` であることを確かめる |
-| `_checked` | `ci_base_check.py` | 新設 | `(g: Git, scratch: Callable[[], Scratch], path: Path, branch: str, pair: Pair, need_tree: bool) -> Checked` | 記録の結果を再利用するか照合し直すかを決める唯一の関数。照合したら `put_check` に書く。`scratch` は一時の置き場を必要になったときに作る関数 |
+| `_checked` | `ci_base_check.py` | 新設 | `(g: Git, scratch: Callable[[], Scratch], path: Path, branch: str, pair: Pair, need_tree: bool, create: bool) -> Checked` | 記録の結果を再利用するか照合し直すかを決める唯一の関数。照合したら `put_check` に `create` を渡して書く。記録を新しく作るのはユニットのプランの確かめのステップ（`run_check` が `create=True` で呼ぶ）だけで、一巡（`sweep_after_merge`）は `create=False` で呼び、既にある記録だけを更新する。`scratch` は一時の置き場を必要になったときに作る関数 |
 | `_driver_involved` | `ci_base_check.py` | 新設 | `(g: Git, base_sha: str, unit: str) -> bool` | 両側が変えたファイルに、作業場所の独自のドライバ（`merge.<名前>.driver`）か `merge.default` の `text` 以外が使われるかを、決定 5 の 1〜3 で判定する |
 | `_merge_clean` | `ci_base_check.py` | 新設 | `(g: Git, tree: str, head_sha: str, base_sha: str) -> bool` | `commit-tree <tree> -p <head_sha> -p <base_sha>` でマージのコミットを作り、`git merge --ff-only --no-overwrite-ignore` で進める。進んだら真 |
 | `_merge_in_worktree` | `ci_base_check.py` | 新設 | `(g: Git, base_sha: str) -> tuple[str, tuple[str, ...]]` | `git merge --no-commit --no-ff --no-overwrite-ignore` を打ち、`"started"`（衝突なし）・`"conflict"`・`"refused"`（マージが始まらない）と、`git diff --name-only --diff-filter=U -z` の衝突したファイルを返す |
@@ -285,7 +287,7 @@ plugins/ndf/
 - `sweep_after_merge`
   - 事前条件: 打った作業ディレクトリが、マージした PR のリポジトリの clone（`g.remote_repo()` が `hub.repo` と同じ）。
   - 事後条件: 作業場所・ブランチ・index を書き換えない。
-  - 手順: 最初に `record_branches(cwd, hub.repo, base + UNIT_INFIX)` で、このリポジトリのユニットのプランが書いた記録があるかを見る。ユニットの PR は、最初の push の直前の確かめのステップ（記録を書く）を通ってから開くので、開いたユニットの PR があれば記録もある。記録が無ければ、Git もネットワークも使わずに終える。あれば、clone の確かめ・GitHub の一覧・取得・照合へ進む。
+  - 手順: 最初に `record_branches(cwd, hub.repo, base + UNIT_INFIX)` で、このリポジトリのユニットのプランが書いた記録があるかを見る。ユニットの PR は、最初の push の直前の確かめのステップ（記録を書く）を通ってから開くので、開いたユニットの PR があれば記録もある。記録が無ければ、ネットワークを使わずに終える。Git は `record_branches` が管理領域を別の場所に置いたリポジトリで `git rev-parse` を起動するときを除いて使わない（「確かめの記録」の節の `base_record_path`）。あれば、clone の確かめ・GitHub の一覧・取得・照合へ進む。
   - 副作用: 記録が無いときは、記録の置き場を読むだけ（メインディレクトリを求める Git の起動 0〜1 回、通信なし）。あるときは、`git remote get-url`（1 回）・GitHub の一覧（1 回）・`git fetch`（1 回）・取得した SHA の読み取り（`git rev-parse` に全ブランチをまとめて 1 回）・一時の置き場の作成（1 回）・ユニットごとの `merge_check` と記録の書き込み（書き込みごとに古い組の判定で 0〜2 回。組が記録と同じか記録が無ければ 0 回）。
 - `sync_base` の設定の読み方: `git config --get-regexp` は、設定の値を Git が使うときの形に直さずに返す。そこで、Git が `git pull` で解釈するのと同じ規則で読む。
   - 出力の形（git 2.53.0 で確かめた）: `-z` の出力は `キー\n値\0` の繰り返しで、キーは小文字になる（`pull.autostash`）。値を省いた設定（`[pull]` の下の `autoStash` だけの行）は、改行も値も無い `キー\0` になる。同じキーが複数の設定ファイルや複数の行にあれば、システム・利用者・リポジトリの順にすべて出る
@@ -342,7 +344,7 @@ plugins/ndf/
 | `_merge_in_worktree` | `git commit --no-edit` がフックで拒まれる | `pre-commit` の失敗 | `run_check`（ドライバが関わる経路） | `MERGE_HEAD` と index を残し、拒まれた理由を記録に書き、修正担当へ渡す（決定 5 の表） | 原因 `base_conflict`、`metrics.merged` は偽 | 修正担当が終えるまで、次の確かめのステップは原因 `precondition` で止まる |
 | `sweep_after_merge` | clone の外・別のリポジトリ | `--repo` が clone と違う | `record_branches` の `PlaceError`、`g.remote_repo()` と `hub.repo` の比較 | 確かめず、`items` に「確かめられない」（理由: 対象のリポジトリの clone が無い）を 1 件、`warnings` に足す。記録は書かない | `ndf ci merge` の `status` は変えない | 再実行は不要（ユニットのプランの確かめが同じ衝突を拾う） |
 | `sweep_after_merge` | 段階 A: 対象の一覧を得る前の失敗（記録の置き場・GitHub の一覧） | 通信・上限 | `PlaceError`・`GitHubError` | PR もブランチも分からないので、`items` に PR 番号の無い「確かめられない」を 1 件と、`warnings` に 1 行を足す。ブランチの記録は書かない | `status` は変えない | 再実行できる |
-| `sweep_after_merge` | 段階 B: PR は分かったが SHA の組を得られない（`git fetch`・SHA の読み取りの失敗、取得した head が一覧の SHA と違う） | 通信・取得の間の push | `GitError`・`_fetch_units` の比較 | 対象の PR ごとに `items` へ「確かめられない」と理由を足し、`warnings` に 1 行を足す。ブランチの記録には、確かめの欄でなく失敗の欄（`put_failure`）に理由を書く。古い追跡参照の SHA を今回の組として書かない | `warnings` | 再実行できる。ユニットの次の確かめのステップが組を取り直す |
+| `sweep_after_merge` | 段階 B: PR は分かったが SHA の組を得られない（`git fetch`・SHA の読み取りの失敗、取得した head が一覧の SHA と違う） | 通信・取得の間の push | `GitError`・`_fetch_units` の比較 | 対象の PR ごとに `items` へ「確かめられない」と理由を足し、`warnings` に 1 行を足す。ブランチの記録には、確かめの欄でなく失敗の欄（`put_failure`、`create=False`）に理由を書く。古い追跡参照の SHA を今回の組として書かない | `warnings` | 再実行できる。ユニットの次の確かめのステップが組を取り直す |
 | `sweep_after_merge` | 段階 C: 組を得た後の照合の失敗 | merge-tree の失敗・Git が 2.41 より前 | `GitError`・`AttrSourceUnsupported` | その PR の組で確かめの欄を `UNKNOWN` と理由で書き、`items` と `warnings` に足す | `warnings` | 再実行できる（`UNKNOWN` は再利用しない） |
 | `sync_base` | 無視対象か追跡していないファイルを上書きするのでマージが始まらない | マージ先が追加したパスに利用者のファイルがある | `git merge --no-overwrite-ignore` が `MERGE_HEAD` を作らずに失敗し、HEAD も変わらない | 作業場所を変えず止める。修正担当へ渡す衝突（`base_conflict`）と分ける | 原因 `precondition`、理由「マージ先が追加したパスに、作業場所の追跡していないか無視対象のファイルがある（<パス>）。移すか消してから再開する」 | 利用者がファイルを移した後に再実行できる |
 | `sync_base` | 履歴が分岐していて fast-forward できないのでマージが始まらない | `pull.ff` が未設定で、`merge.ff` の最後の値が `only`（`git merge` が自分で読む） | `git merge` が `refused` で終わり、`merge.ff=only` で、`git merge-base --is-ancestor HEAD <取得した SHA>` が偽 | 作業場所を変えず止める。上書きの拒否とは別の理由を返す | 原因 `precondition`、理由「merge.ff=only のため、分岐した履歴を fast-forward で取り込めない。手で取り込むか、pull.ff を設定してから再開する」 | 利用者が取り込むか設定を変えた後に再実行できる |

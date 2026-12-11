@@ -9,8 +9,10 @@
 | 外（`outside`） | ユニットが触る範囲の外で変えたファイル | `put_outside` |
 | 失敗（`failure`） | SHA の組を得る前の失敗（比べていない組を確かめの欄に書かない） | `put_failure` |
 
-書く側と消す側はフォルダのロックを取る。書く側は一時ファイルから置き換え、消す側は保存先をリンクをたどらずに開いて、中身が
-そのブランチの記録である名前だけを消す。読む側はロックを取らず、フォルダも作らず、Git も起動しない。
+書く側と消す側はフォルダのロックを取る。書く側は一時ファイルから置き換える。記録を新しく作るのは `create` を真で呼ぶ書き手
+（ユニットのプランの確かめのステップ）だけで、一巡は既にある記録だけを更新する（クリーンアップが消した記録を作り直さない）。
+消す側は保存先をリンクをたどらずに開き、記録を推測できない名前へ移してから中身を確かめ、そのブランチの記録だけを消す（`remove_record`）。
+読む側はロックを取らず、フォルダも作らない。
 """
 
 from __future__ import annotations
@@ -20,6 +22,7 @@ import hashlib
 import json
 import os
 import tempfile
+import uuid
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -94,9 +97,12 @@ def branch_key(branch: str) -> str:
 
 
 def _records_dir(cwd: Path, repo: str) -> Path:
-    """記録のフォルダ。メインディレクトリは `.git` の配置から求め、Git を起動しない（一巡の下調べで毎回読むため）。
+    """記録のフォルダ。メインディレクトリは `places.layout_main_dir` で `.git` の配置から求める（一巡の下調べで毎回読むため）。
 
-    行 `base-check` は起点がメインディレクトリで環境変数の差し替えを持たないので、`places.prepare` と同じパスになる。
+    通常の clone と、共通管理ディレクトリが主 worktree の下にある linked worktree では Git を起動しない。管理領域を別の場所に
+    置いたリポジトリ（`--separate-git-dir` など）は配置から求められず、`places.main_dir` が `git rev-parse` を起動する（求めた起点は
+    プロセスの中で覚えるので、同じプロセスで 2 回目からは起動しない）。行 `base-check` は起点がメインディレクトリで環境変数の
+    差し替えを持たないので、`places.prepare` と同じパスになる。
     """
     # GitHub の所有者の名前は `_` を含められないので、`__` で区切れば所有者と名前の組が重ならない
     return places.layout_main_dir(cwd) / places.relpath("base-check") / repo.replace("/", "__")
@@ -116,7 +122,7 @@ def writable_path(cwd: Path, repo: str, branch: str) -> Path:
 
 
 def record_branches(cwd: Path, repo: str, prefix: str) -> tuple[str, ...]:
-    """記録のあるブランチのうち、名前が `prefix` で始まるもの。git もネットワークも使わない。"""
+    """記録のあるブランチのうち、名前が `prefix` で始まるもの。ネットワークは使わず、Git は `_records_dir` の条件でだけ起動する。"""
     found = (read_base_record(path).branch for path in sorted(_records_dir(cwd, repo).glob("*.json")))
     return tuple(branch for branch in found if branch and branch.startswith(prefix))
 
@@ -140,12 +146,15 @@ def _plain(value: Any) -> Any:
     return value
 
 
-def _update(path: Path, change: Callable[[Record], Optional[Record]]) -> bool:
+def _update(path: Path, change: Callable[[Record], Optional[Record]], create: bool) -> bool:
     """ロックの中で記録を読み、`change` が返した記録に置き換える。None なら書かず偽。
 
+    `create` が偽なら、記録が無いときに書かず偽（クリーンアップが消した記録を、消す前に読んだ一巡が作り直さない）。
     ロックを待ち切れなければ `filelock.Timeout`、書けなければ `OSError`。
     """
     with _file_lock(path):
+        if not create and not os.path.lexists(path):
+            return False
         new = change(read_base_record(path))
         if new is None:
             return False
@@ -173,40 +182,62 @@ def is_older(g: Git, held: Pair, new: Pair) -> bool:
         return False
 
 
-def put_check(path: Path, branch: str, field: CheckField, g: Git) -> bool:
-    """確かめの欄を書く。記録の組のほうが新しければ書かず偽（遅く終わった古い確かめが新しい結果を消さない）。"""
+def put_check(path: Path, branch: str, field: CheckField, g: Git, create: bool = True) -> bool:
+    """確かめの欄を書く。記録の組のほうが新しければ書かず偽（遅く終わった古い確かめが新しい結果を消さない）。
+
+    `create` が偽なら、記録が無いときに書かず偽（一巡は偽で呼ぶ）。
+    """
 
     def change(rec: Record) -> Optional[Record]:
         if rec.check is not None and is_older(g, rec.check.pair, field.pair):
             return None
         return rec._replace(branch=branch, check=field)
 
-    return _update(path, change)
+    return _update(path, change, create)
 
 
-def put_outside(path: Path, branch: str, field: OutsideField) -> None:
-    _update(path, lambda rec: rec._replace(branch=branch, outside=field))
+def put_outside(path: Path, branch: str, field: OutsideField, create: bool = True) -> bool:
+    return _update(path, lambda rec: rec._replace(branch=branch, outside=field), create)
 
 
-def put_failure(path: Path, branch: str, field: FailField) -> None:
-    _update(path, lambda rec: rec._replace(branch=branch, failure=field))
+def put_failure(path: Path, branch: str, field: FailField, create: bool = True) -> bool:
+    return _update(path, lambda rec: rec._replace(branch=branch, failure=field), create)
 
 
 def remove_record(cwd: Path, repo: str, branch: str) -> None:
     """ブランチ `branch` の記録を消す。無ければ何もしない。消せなくても上げない（ブランチのクリーンアップを止めない）。
 
-    書く側と同じロックの中で消すので、読んだ直後の書き込みが消した記録を置き換えで戻すことは無い。保存先は根から 1 要素ずつ
-    リンクをたどらずに開き（`worker_paths.open_workdir`）、リンクでない通常のファイルで、中身の `branch` が `branch` と同じ記録だけを
-    名前で消す。リンクを経た保存先・形の違うファイル・ほかのブランチの記録は残す（NDF の記録でないファイルを消さない）。
+    書く側と同じロックの中で消す（ロックの後の一巡の書き込みは、記録が無ければ作らない。`_update`）。保存先は根から 1 要素ずつ
+    リンクをたどらずに開く（`worker_paths.open_workdir`）。記録はまず同じフォルダの推測できない名前へ移し（`os.rename` は名前に
+    今あるファイルをそのまま取り出す）、取り出したファイルを確かめてから消す。確かめるのは、リンクでなくリンク数が 1 の通常の
+    ファイルで、呼んだ利用者が持ち、ほかの利用者が書き込めず（`read_bytes(owned=True)`）、中身が `branch` の記録であることである。
+    合わなければ元の名前へ戻す（その間に元の名前へ別のファイルが置かれていれば、上書きせずに移した名前のまま残す）。
+    リンクを経た保存先・形の違うファイル・ほかのブランチの記録・ほかの利用者のファイルは消さない。
     """
     path = base_record_path(cwd, repo, branch)
     try:
         with worker_paths.open_workdir(path.parent) as wd, _file_lock(Path(wd.path) / path.name):
-            data = worker_paths.read_bytes(wd, path.name)
-            if data is not None and _parsed(data).branch == branch:
-                worker_paths.remove_file(wd, path.name)
+            if worker_paths.entry_state(wd, path.name) is None:
+                return
+            taken = f".{path.name}.{uuid.uuid4().hex}.removing"
+            os.rename(path.name, taken, src_dir_fd=wd.fd, dst_dir_fd=wd.fd)
+            _drop_taken(wd, taken, path.name, branch)
     except (OSError, worker_paths.EntryError, Timeout):  # noqa: NDF401 ファイル: 残った記録は使い捨てで、読む側の判断を壊さない
         return
+
+
+def _drop_taken(wd: worker_paths.WorkDir, taken: str, name: str, branch: str) -> None:
+    """移した `taken` が `branch` の記録なら消し、違えば `name` へ戻す（`name` が埋まっていれば `taken` のまま残す）。"""
+    try:
+        data = worker_paths.read_bytes(wd, taken, owned=True)
+        ours = data is not None and worker_paths.entry_state(wd, taken) is not None and _parsed(data).branch == branch
+    except worker_paths.EntryError:  # リンク・ほかの利用者のファイルは記録でないとして戻す
+        ours = False
+    if ours:
+        os.unlink(taken, dir_fd=wd.fd)
+        return
+    os.link(taken, name, src_dir_fd=wd.fd, dst_dir_fd=wd.fd, follow_symlinks=False)
+    os.unlink(taken, dir_fd=wd.fd)
 
 
 def _parsed(data: bytes) -> Record:
