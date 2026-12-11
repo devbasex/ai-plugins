@@ -2,7 +2,7 @@
 
 当たらない判定の突き合わせを足しても、定義の無いプロジェクトの振る舞いは今と同じでなければならない。
 正常系は `exempted` が空で `boundary` も空の「従う」の回答。突き合わせの値（`exempt_basis`）は渡さない（定義が無い）。
-レッドライン・従わない判定・形の違う回答で省かないことは `tests/progress/gate/test_gate_checks.py` が確かめるので、ここでは重ねない。
+レッドライン・従わない判定（`not_follow`）・形の違う回答で省かないことは `tests/progress/gate/test_gate_checks.py` が確かめるので、ここでは重ねない。
 """
 
 from __future__ import annotations
