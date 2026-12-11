@@ -8,6 +8,8 @@ import re
 from ndf.core import merge_approval
 from ndf.domains.release import approval_decide, pull_pins, record_read, version_decide
 
+APPROVAL_FLAG, BUDGET_FLAG = "--approval", "--budget"
+
 
 def branches(p: argparse.ArgumentParser) -> None:
     p.add_argument("--base", required=True, help="ベースブランチ（設定 project.json の branch_strategy.branches.base）")
@@ -94,7 +96,7 @@ def pr(p: argparse.ArgumentParser) -> None:
     p.add_argument("--pr", type=int, required=True)
 
 
-def material(p: argparse.ArgumentParser) -> None:
+def material_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument("--material", help="承認資料のファイル（省けば PR の本文）")
 
 
@@ -144,18 +146,18 @@ def production_sha(p: argparse.ArgumentParser) -> None:
     p.add_argument("--production-sha", help="本番へ入れたコミット（strict の squash で閉じた PR の記録に要る）")
 
 
-def budget(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--budget", type=float, required=True, help="必須のチェックを待つ秒")
+def budget_arg(p: argparse.ArgumentParser) -> None:
+    p.add_argument(BUDGET_FLAG, type=float, required=True, help="必須のチェックを待つ秒")
 
 
 def approval_id_arg(p: argparse.ArgumentParser) -> None:
     p.add_argument(
-        "--approval", help="承認の SSOT のコメントの ID（数字だけ）。この承認でだけマージし、後処理を終えたら完了の記録を書く（#4795）"
+        APPROVAL_FLAG, help="承認の SSOT のコメントの ID（数字だけ）。この承認でだけマージし、後処理を終えたら完了の記録を書く（#4795）"
     )
 
 
 def dispatch_args(p: argparse.ArgumentParser) -> None:
-    p.add_argument("--approval", type=int, required=True, help="承認の SSOT のコメントの ID（present・answer の next が渡す）")
+    p.add_argument(APPROVAL_FLAG, type=int, required=True, help="承認の SSOT のコメントの ID（present・answer の next が渡す）")
     p.add_argument("--deadline", help="待ちの期限（ISO 8601。前の dispatch-merge の next が渡す。受けたら決め直さない）")
     group = p.add_mutually_exclusive_group()
     group.add_argument("--wait-run", type=int, help="この ID の実行の完了を待つ（起動の要求を送らない）")

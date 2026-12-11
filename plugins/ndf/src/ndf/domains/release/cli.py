@@ -275,14 +275,14 @@ def merge_command(repo: str, pr: int, approved: Approved) -> dict:
     head, base, terms = approved
     argv = ["merge", "--repo", repo, "--pr", str(pr), "--approved-head", head, "--approved-base", base]
     if terms.config is not None:
-        argv += ["--approved-config", terms.config, "--presentation", str(terms.presentation), "--approval", str(terms.approval)]
+        argv += ["--approved-config", terms.config, "--presentation", str(terms.presentation), cli_args.APPROVAL_FLAG, str(terms.approval)]
     commit, required, no_checks = _merge_settings(terms.project)
     if commit is not None:  # 設定の方式は、投入の直前に読んだキューの方式とも照らす（違えば入れずに止める）
         argv += ["--method", commit, REQUIRE_METHOD_FLAG]
     if required:
         for name in required:
             argv += ["--required", name]
-        argv += ["--budget", ci_queue.default_budget()]
+        argv += [cli_args.BUDGET_FLAG, ci_queue.default_budget()]
         # チェックの一覧が空のまま待つ上限も、マージ先の設定の値で待つ（打つ場所の作業場所の設定を読ませない）
         argv += ["--no-checks", repr(no_checks)]
     return result.command("ci", *argv)
@@ -299,7 +299,7 @@ def merge_next(
         return merge_command(repo, pr, Approved(*target))
     if not _dispatching(merger, strategy) or trail_ is None or trail_.comment_id <= 0:
         return None
-    return result.command(TOOL, "dispatch-merge", "--repo", repo, "--pr", str(pr), "--approval", str(trail_.comment_id))
+    return result.command(TOOL, "dispatch-merge", "--repo", repo, "--pr", str(pr), cli_args.APPROVAL_FLAG, str(trail_.comment_id))
 
 
 def _dispatching(merger: Optional[route_decide.Merger], strategy: branch_strategy.Strategy) -> bool:
@@ -783,13 +783,13 @@ _DISPATCH_MODES = (dd.WAIT_RUN, dd.WAIT_LISTED, dd.WAIT_QUEUE, dd.RECHECK, dd.RE
 ARGS: dict[Callable[[argparse.Namespace], dict], tuple[Callable[[argparse.ArgumentParser], None], ...]] = {
     cmd_assemble: (cli_args.target_args, cli_args.prs_arg),
     cmd_materials: (cli_args.target_args, cli_args.materials_out),
-    cmd_present: (cli_args.pr, cli_args.material, cli_args.reask),
+    cmd_present: (cli_args.pr, cli_args.material_arg, cli_args.reask),
     cmd_answer: (cli_args.pr, cli_args.answer_args),
     cmd_approval_check: (cli_args.pr, cli_args.production),
     cmd_approval_state: (cli_args.pr,),
     cmd_notes: (cli_args.pr,),
     cmd_pull_checks: (cli_args.pr,),
-    cmd_merge: (cli_args.pr, cli_args.budget, cli_args.approval_id_arg),
+    cmd_merge: (cli_args.pr, cli_args.budget_arg, cli_args.approval_id_arg),
     cmd_dispatch_merge: (cli_args.pr, cli_args.dispatch_args),
     cmd_record: (cli_args.pr, cli_args.production, cli_args.production_sha, cli_args.unversioned),
     cmd_record_acceptance: (cli_args.pr, acceptance_record.add_record_acceptance),
