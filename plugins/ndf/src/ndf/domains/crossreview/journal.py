@@ -102,13 +102,12 @@ def _unlisted_handed(row: Optional[Mapping[str, Any]], told: Any) -> bool:
     return row.get("by") == BY_HANDED and told != row.get("text")
 
 
-def _check_handed(items: Sequence[Any], texts: Mapping[str, Sequence[str]], rows: Mapping[str, Mapping[str, Any]]) -> None:
-    """足すべき内容への決定のうち、どの本文への決定か決められないものがあれば `store.FixResultMismatch`（何も書き換える前に呼ぶ）。
-    渡した一覧（`texts`）に id が無くても、足すべき内容への決定と見分けられる行（`_unlisted_handed`）は止める。"""
+def _check_handed(decided: Sequence[Mapping[str, Any]], texts: Mapping[str, Sequence[str]], rows: Mapping[str, Mapping[str, Any]]) -> None:
+    """決定行（`decided`。決定行の選別は呼び手の `FindingJournal.apply_fix` だけが持つ）のうち、どの本文への決定か決められない
+    足すべき内容への決定があれば `store.FixResultMismatch`（何も書き換える前に呼ぶ）。渡した一覧（`texts`）に id が無くても、
+    足すべき内容への決定と見分けられる行（`_unlisted_handed`）は止める。"""
     unsure = []
-    for item in items:
-        if not isinstance(item, dict) or item.get("outcome") not in fin.DECIDED:
-            continue
+    for item in decided:
         fid = str(item.get("id"))
         told = item.get("text")
         if fid in texts:
