@@ -30,9 +30,16 @@ plugins/ndf/
 └── tests/domains/{records/test_retro_check.py *, backlog/test_apply_actions.py, backlog/test_issues_cli.py}
 ```
 
-依存の向き: `progress/run.py` → `progress/tickets_stage.py`。`domains/records/retro_check.py` → `progress/tickets_stage.py`・`progress/store.py`・`domains/records/close_decide.py`・`domains/release/record_read.py`・`domains/release/record_decide.py`。`domains/backlog/cli.py` → `actions.py` → `actions_decide.py`・`issues_gh.py`・`issues_redmine.py`。どれも一方向で、循環はありません。
+依存の向きは次の表のとおりです。どれも一方向で、循環はありません。
 
-分け方の理由: 確かめの判定は、GitHub を読む部分と純粋な判定に分けます。判定だけを入力の組で単体テストできるようにするためです。`retro_check.py` は `domains/records/close_release.py` と同じく、1 つのファイルにコマンドのエントリポイント・読み取り・判定を置きます。`domains/records/cli.py` は 866 行あるので、パーサーの登録だけを `add_retro_check` で受けます（`close_release.add_close_release` と同じ形）。棚卸しは、今の分け方（決まりは `actions_decide.py`、書き込みは `actions.py`）に従います。
+| 依存する元 | 依存する先 |
+| --- | --- |
+| `progress/run.py` | `progress/tickets_stage.py` |
+| `domains/records/retro_check.py` | `progress/tickets_stage.py`・`progress/store.py`・`domains/records/close_decide.py`・`domains/release/record_read.py`・`domains/release/record_decide.py` |
+| `domains/backlog/cli.py` | `actions.py` |
+| `actions.py` | `actions_decide.py`・`issues_gh.py`・`issues_redmine.py` |
+
+分け方の理由: 確かめの判定は、GitHub を読む部分と純粋な判定に分けます。判定だけを入力の組で単体テストできるようにするためです。`retro_check.py` は `domains/records/close_release.py` と同じく、1 つのファイルにコマンドのエントリポイント・読み取り・判定を置きます。`domains/records/cli.py` は 866 行あります。そのため、`cli.py` はパーサーの登録だけを `add_retro_check` で受けます（`close_release.add_close_release` と同じ形）。棚卸しは、今の分け方（決まりは `actions_decide.py`、書き込みは `actions.py`）に従います。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -57,7 +64,7 @@ plugins/ndf/
 
 満たす決定: 決定 1、決定 5、受け入れ条件 1・5
 
-分け方の理由: 設計書は `{{work_dir}}` をテンプレートの値として渡す案を置き、渡せなければ環境変数で読むとしていました（未確認の点）。テンプレートの値は `progress/invoke.py` の `FILL_SOURCES` と `template_values` が埋め、この設計の触るファイルに含まれません。一方、プランのステップは `ndf plan` のプロセスの環境変数を受け継ぎます（`core/plan/steps.py` の `subprocess.Popen` は `env` を省くか `os.environ` に足して渡す）。そこで、この詳細設計では環境変数で渡します。worker の作業の保存先は、工程のステップの保存先（`run.py` の `step_dir`）と同じディレクトリです。
+分け方の理由: 設計書は `{{work_dir}}` をテンプレートの値として渡す案を置き、渡せなければ環境変数で読むとしていました（未確認の点）。テンプレートの値は `progress/invoke.py` の `FILL_SOURCES` と `template_values` が埋めます。この 2 つは、この設計が触るファイルに含まれません。一方、プランのステップは `ndf plan` のプロセスの環境変数を受け継ぎます。`core/plan/steps.py` の `subprocess.Popen` は、`env` を省くか、`os.environ` に足して渡すためです。そこで、この詳細設計では環境変数で渡します。worker の作業の保存先は、工程のステップの保存先（`run.py` の `step_dir`）と同じディレクトリです。
 
 worker は、閉じた時期の分類に工程に初めて入った時刻を、投稿に今回の実行の印（ステートマシンの ID）を、閉じ方の判定に記録の PR と閉じ方を使います。これらを worker に推測させず、`retro-check` と同じ関数で求めた値をファイルで渡すため、worker の前に `context` のステップを置きます。設計書の「worker への指示にも同じ値を載せる」を、工程の定義（スプリントを作った時点のコピーで進む）を変えずに満たす形です。
 
@@ -94,7 +101,7 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 
 満たす決定: 決定 1、受け入れ条件 1〜6
 
-分け方の理由: 指示の文は `kinds.json` の `summary` だけが持ちます。値は `context` のステップが書いた `retro-context.json` から読ませ、指示の文に値を埋めません（工程の入力は工程の定義が決め、定義を変えないため。決定 5）。
+分け方の理由: 指示の文は `kinds.json` の `summary` だけが持ちます。値は `context` のステップが書いた `retro-context.json` から読ませ、指示の文に値を埋めません。工程の入力は工程の定義が決め、その定義を変えないためです（決定 5）。
 
 ### 定義の変更
 
@@ -125,7 +132,7 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 
 満たす決定: 決定 1、決定 5、受け入れ条件 1〜6・10
 
-分け方の理由: 判定は `classify`・`row_findings`・`evidence_finding`・`issue_referenced`・`closing_mode` の純粋な関数に分け、GitHub の読み取りは `read_states` と `retro_check` の中の 1 か所に集めます。閉じてよいかの判定は `close_decide.close_verdict` を呼び、同じ規則を 2 か所に持ちません（設計書「GitHub を読む回数」）。工程に初めて入った時刻は `tickets_stage.first_entered` だけが求め、`context` と `check` の両方がこれを呼びます。
+分け方の理由: 判定は純粋な関数に分けます。`classify`・`row_findings`・`evidence_finding`・`issue_referenced`・`closing_mode` です。GitHub の読み取りは、`read_states` と `retro_check` の中の 1 か所に集めます。閉じてよいかの判定は `close_decide.close_verdict` を呼び、同じ規則を 2 か所に持ちません（設計書「GitHub を読む回数」）。工程に初めて入った時刻は `tickets_stage.first_entered` だけが求め、`context` と `check` の両方がこれを呼びます。
 
 ### 関数の仕様
 
@@ -275,7 +282,7 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 | `work` | `調査` | `修正`（計画のファイルを書くため） |
 | `summary` | 整理を提案する | 手順書のとおり区分を決め、作業の保存先の `backlog-plan.json` に反映の計画を書く。反映はしない。計画のファイルがあれば作り直さず、`apply-conflicts.json` の Issue だけを設計書の 1〜5 の順に計画し直す。変える Issue が 0 件なら `no_change_reason` を書く |
 
-`work` の値は、worker への指示の先頭に作業の種類として載るだけで、書き込みを縛りません（`progress/gate/entry.py` の `work_prompt` が `spec["work"]` を載せる）。計画のファイルを書く作業なので、指示の先頭が実際の作業と合うように `修正` にします。
+`work` の値は、worker への指示の先頭に作業の種類として載るだけで、書き込みを縛りません。載せるのは `progress/gate/entry.py` の `work_prompt` で、`spec["work"]` をそのまま載せます。計画のファイルを書く作業なので、指示の先頭が実際の作業と合うように `修正` にします。
 
 ### 単体テストの観点
 
@@ -287,7 +294,7 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 
 満たす決定: 決定 2、決定 3、決定 4、受け入れ条件 7〜9
 
-分け方の理由: 反映の対象の `changes` を作る関数を `target_changes` 1 つにし、書き込み・記録のキー・前の実行で反映済みの Issue の読み直し・Redmine のキーが無いときの照合のすべてがこれを通します（設計書「無人の実行で反映しない変更」）。そのため `journal_key` のシグネチャを変え、元の `act` ではなく反映の対象の `changes` を受けます。`reschedule` の記録のキーは、`actions` と同じ関数の中で作ると入力の形が違うので、`reschedule_key` を分けます。マイルストーンの付与の判定（`milestone_action`）と、履歴を読んだ結果の判定（`history_result`）は純粋な関数にし、GitHub と Redmine の違いは `issues_gh`・`issues_redmine` の読み取りに閉じ込めます。
+分け方の理由: 反映の対象の `changes` を作る関数を `target_changes` 1 つにします。書き込み・記録のキー・前の実行で反映済みの Issue の読み直し・Redmine のキーが無いときの照合は、すべてこの関数を通します（設計書「無人の実行で反映しない変更」）。そのため `journal_key` のシグネチャを変え、元の `act` ではなく反映の対象の `changes` を受けます。`reschedule` の記録のキーは、`actions` と同じ関数の中で作ると入力の形が違うので、`reschedule_key` を分けます。マイルストーンの付与の判定（`milestone_action`）と、履歴を読んだ結果の判定（`history_result`）は純粋な関数にします。GitHub と Redmine の違いは、 `issues_gh`・`issues_redmine` の読み取りに閉じ込めます。
 
 ### 関数の仕様
 

@@ -4,13 +4,13 @@
 
 ## 関連リンク
 
-- 要求仕様: [requirements.md](./requirements.md)（Issue https://github.com/devbasex/ai-plugins/issues/5281 ）。受け入れ条件は `5281:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 要求仕様: [requirements.md](./requirements.md)。元の Issue は https://github.com/devbasex/ai-plugins/issues/5281 である。受け入れ条件は `5281:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
 - 設計書: [design.md](./design.md)。詳細設計書: [design-detail.md](./design-detail.md)
-- モード: `standard`（不具合の直しだが、コマンド `ndf records retro-check` と `ndf issues apply --unattended` を足して公開インタフェースが変わり、触るファイルが 19 あるため。同じスプリントの #5267 と合わせて課題が 2 つあり、実装計画は省けない）
+- モード: `standard`。不具合の直しだが、コマンド `ndf records retro-check` と `ndf issues apply --unattended` を足すので、公開インターフェースが変わる。触るファイルも 19 ある。同じスプリントの #5267 と合わせて課題が 2 つあるので、実装計画は省けない
 
 ## 修正対象
 
-詳細設計書の「モジュールマップ」の表と、構成要素ごとの関数の仕様から引き写す。関数ごとの入力・返り・異常系は詳細設計書にあるので、ここには写さない。パスは `plugins/ndf/` からの相対である。
+詳細設計書の「モジュールマップ」の表と、構成要素ごとの関数の仕様からコピーする。関数ごとの入力・返り・異常系は詳細設計書にあるので、ここにはコピーしない。パスは `plugins/ndf/` からの相対である。
 
 | ファイル | 変える中身 |
 | --- | --- |
@@ -33,19 +33,19 @@
 
 ## タスク分解
 
-分け方と順番の理由: 振り返りと棚卸しは互いのコードを呼ばないので、2 つの流れに分ける。どちらの流れも、確かめや反映をするコマンドを先に作り、最後に工程のテンプレートへつなぐ。テンプレートを先に変えると、まだ無いコマンドをプランが呼び、進行中のスプリントの工程が止まるためである。不具合の直しなので、振り返りの流れの最初のタスクは、worker が投稿しなかった結果で止まることを示す再現のテスト（今は止まらずに終了になる）から始める。棚卸しの流れは、反映の対象を絞る規則（Task 4）がマイルストーンの付与（Task 5）と Redmine の照合（Task 6）のキーの作り方を決めるので、Task 4 を先に置く。
+分け方と順番の理由: 振り返りと棚卸しは互いのコードを呼ばないので、2 つの流れに分ける。どちらの流れも、確かめや反映をするコマンドを先に作り、最後に工程のテンプレートへつなぐ。テンプレートを先に変えると、まだ無いコマンドをプランが呼び、進行中のスプリントの工程が止まるためである。不具合の直しなので、振り返りの流れの最初のタスクは再現のテストから始める。このテストは、worker が投稿しなかった結果で止まることを示す（今は止まらずに終了になる）。棚卸しの流れでは Task 4 を先に置く。反映の対象を絞る規則（Task 4）が、マイルストーンの付与（Task 5）と Redmine の照合（Task 6）のキーの作り方を決めるためである。
 
 ### Task 1: 振り返りの結果が無ければ止まる確かめのコマンドを置く
 
 - **対象ファイル:** `src/ndf/domains/records/retro_check.py`（新設）、`src/ndf/domains/records/cli.py`、`src/ndf/progress/run.py`、`src/ndf/progress/tickets_stage.py`、`tests/domains/records/test_retro_check.py`（新設）
-- **変更内容:** `retro_check`・`add_retro_check`・`load_settings`・`closing_mode`・`read_result` と型 `Settings`・`Retro`、定数 `RESULT_FILE`・`CONTEXT_FILE` を置き、`records/cli.py` の `_parser` に登録する。`run._run_step` がプランの工程にも `NDF_MACHINE_ID` と `NDF_STEP_WORK_DIR`（定数 `WORK_DIR_ENV`）を渡す。`tickets_stage.first_entered` を新設する。管理先が Redmine の実行は GitHub を読まずに `ok` を返し、`outputs.retro_url` に結果のファイルの値を写す
+- **変更内容:** `retro_check`・`add_retro_check`・`load_settings`・`closing_mode`・`read_result` を置く。型 `Settings`・`Retro` と定数 `RESULT_FILE`・`CONTEXT_FILE` も置く。`records/cli.py` の `_parser` に `retro-check` を登録する。`run._run_step` がプランの工程にも `NDF_MACHINE_ID` と `NDF_STEP_WORK_DIR`（定数 `WORK_DIR_ENV`）を渡す。`tickets_stage.first_entered` を新設する。管理先が Redmine の実行は GitHub を読まずに `ok` を返し、`outputs.retro_url` に結果のファイルの値をコピーする
 - **満たす受け入れ条件:** 5281:5
-- **進め方:** 再現のテスト（結果のファイルが無い・`retro_url` が無い実行が `stopped`（`incomplete`）になる。今はコマンドが無く、工程は worker の `ok` で終了になる）→ 通す最小の実装 → `first_entered`・`closing_mode`・`load_settings` の境界値と異常のテストを足す → 整理
+- **進め方:** 再現のテスト → 通す最小の実装 → `first_entered`・`closing_mode`・`load_settings` の境界値と異常のテストを足す → 整理。再現のテストでは、結果のファイルが無い実行と `retro_url` が無い実行が `stopped`（`incomplete`）になる。今はコマンドが無く、工程は worker の `ok` で終了になる
 
 ### Task 2: 結果の行と GitHub の状態を突き合わせる
 
 - **対象ファイル:** `src/ndf/domains/records/retro_check.py`、`tests/domains/records/test_retro_check.py`
-- **変更内容:** `read_states`・`classify`・`row_findings`・`issue_referenced`・`evidence_finding`・`verdict_findings` と型 `IssueState`・`Comment`・`Finding`、定数 `RESULTS`・`RETRO_MARK` を足し、`retro_check` から呼ぶ。閉じてよいかは `close_decide.close_verdict` と `record_read.read_with_map` を呼び、同じ規則を持たない
+- **変更内容:** `read_states`・`classify`・`row_findings`・`issue_referenced`・`evidence_finding`・`verdict_findings` を足す。これらは `retro_check` から呼ぶ。型 `IssueState`・`Comment`・`Finding` と定数 `RESULTS`・`RETRO_MARK` も足す。閉じてよいかは `close_decide.close_verdict` と `record_read.read_with_map` を呼び、同じ規則を持たない
 - **満たす受け入れ条件:** 5281:1、5281:2、5281:3、5281:4、5281:6
 - **進め方:** 設計書の「テスト設計」の 1〜4・6 と「閉じた時期と根拠」「閉じ方の判定」の行を失敗するテストにする → 通す最小の実装 → 整理。GitHub の読み取りは偽の `GitHub` で、呼び出しの回数も確かめる
 
@@ -54,21 +54,21 @@
 - **対象ファイル:** `contracts/templates/retrospective.json`、`contracts/worker/kinds.json`、`src/ndf/domains/records/retro_check.py`、`docs/contracts/commands.md`、`skills/retrospective/SKILL.md`、`skills/progress-tracking/SKILL.md`、`tests/domains/records/test_retro_check.py`
 - **変更内容:** `write_context`（`--context`）を足す。テンプレートのステップを `context` → `work` → `check` にし、`kinds.json` の `retrospective` の `summary` を詳細設計書のとおり変える。コマンドのコントラクトと 2 つの手順書に、工程のプランでは振り返りの worker が閉じ、`retro-check` が確かめると書く
 - **満たす受け入れ条件:** 5281:1、5281:10
-- **進め方:** `ndf route render` で組んだプランが 3 つのステップを順に持つテストと、Redmine の実行で `retro_gap` が `outputs` に写った `retro_url` を読むテストを先に書く → テンプレートと定義を変える → 今のテスト `test_a_retrospective_without_a_comment_of_the_pr_is_a_bad_report` が通ることを確かめる → 整理
+- **進め方:** 2 つのテストを先に書く → テンプレートと定義を変える → 今のテストが通ることを確かめる → 整理。今のテストは `test_a_retrospective_without_a_comment_of_the_pr_is_a_bad_report` である。先に書く 1 つ目は、`ndf route render` で組んだプランが 3 つのステップを順に持つテストである。2 つ目は、Redmine の実行で `retro_gap` が `outputs` にコピーされた `retro_url` を読むテストである
 
 ### Task 4: 無人の反映の対象と記録のキーを決める
 
 - **対象ファイル:** `src/ndf/domains/backlog/actions_decide.py`、`src/ndf/domains/backlog/actions.py`、`src/ndf/domains/backlog/cli.py`、`tests/domains/backlog/test_apply_actions.py`、`tests/domains/backlog/test_issues_cli.py`
-- **変更内容:** `target_changes`・`unattended_gate`・`reschedule_key`・`empty_plan_error` と定数 `UNATTENDED_DROPS` を新設し、`journal_key` が反映の対象の `changes` を受けるように変える。`_one`・`apply_actions`・`reschedule` が `unattended` と記録を受け、`cmd_apply` が `--unattended` を受けて `_unattended_outcome` で結果を組む。`--plan` を省けば作業の保存先の `backlog-plan.json`（定数 `PLAN_FILE`）を読む
+- **変更内容:** `target_changes`・`unattended_gate`・`reschedule_key`・`empty_plan_error` と定数 `UNATTENDED_DROPS` を新設する。`journal_key` は、反映の対象の `changes` を受けるように変える。`_one`・`apply_actions`・`reschedule` が `unattended` と記録を受ける。`cmd_apply` は `--unattended` を受け、`_unattended_outcome` で結果を組む。`--plan` を省けば作業の保存先の `backlog-plan.json`（定数 `PLAN_FILE`）を読む
 - **満たす受け入れ条件:** 5281:7、5281:8、5281:9
 - **進め方:** 設計書の「テスト設計」の 8・9・決定 3・「反映の対象の絞り込み」・「記録の契約」の行を失敗するテストにする → 通す最小の実装 → 整理
 
 ### Task 5: マイルストーンを付け、付けた後に確かめる
 
 - **対象ファイル:** `src/ndf/domains/backlog/actions_decide.py`、`src/ndf/domains/backlog/actions.py`、`src/ndf/domains/backlog/issues_gh.py`、`tests/domains/backlog/test_apply_actions.py`
-- **変更内容:** `Diff.milestone`・`milestone_action`・`history_result` と型 `MilestoneEvent` を足し、`diff`・`after_write` と定数 `CHANGE_KEYS`・`CHANGE_SHAPES` に `milestone` を加える。`set_milestone` が応答を返し、`issues_by_numbers`・`milestone_events` を新設する。`confirm_milestones`・`recheck_recorded`・`write_conflicts`・`Journal.put_verified` と型 `Conflict`、定数 `CONFLICTS_FILE` を新設する
+- **変更内容:** `Diff.milestone`・`milestone_action`・`history_result` と型 `MilestoneEvent` を足す。`diff`・`after_write` と定数 `CHANGE_KEYS`・`CHANGE_SHAPES` に `milestone` を加える。`set_milestone` が応答を返す。`issues_by_numbers`・`milestone_events` を新設する。`confirm_milestones`・`recheck_recorded`・`write_conflicts`・`Journal.put_verified` を新設する。型 `Conflict` と定数 `CONFLICTS_FILE` も新設する
 - **満たす受け入れ条件:** 5281:7、5281:8
-- **進め方:** 設計書の「テスト設計」の 7・決定 4・「書いた後の確かめ」・「計画の作り直し」の行（`apply-conflicts.json` の上書きと削除）を失敗するテストにする → 通す最小の実装 → 整理。読み直さないことは呼び出しの回数で確かめる
+- **進め方:** 設計書の「テスト設計」の行を失敗するテストにする → 通す最小の実装 → 整理。テストにする行は 7・決定 4・「書いた後の確かめ」・「計画の作り直し」（`apply-conflicts.json` の上書きと削除）である。読み直さないことは呼び出しの回数で確かめる
 
 ### Task 6: Redmine の棚卸しを照合する
 
@@ -80,13 +80,13 @@
 ### Task 7: 棚卸しのプランに反映のステップをつなぐ
 
 - **対象ファイル:** `contracts/templates/backlog-refinement.json`、`contracts/worker/kinds.json`、`docs/contracts/commands.md`、`skills/backlog-refinement/SKILL.md`、`tests/domains/backlog/test_issues_cli.py`
-- **変更内容:** テンプレートのステップを `work` → `apply` にし、`kinds.json` の `backlog-refinement` の `work` を `修正` に、`summary` を詳細設計書のとおり変える。コマンドのコントラクトに `ndf issues apply [--plan <ファイル>] --unattended` を載せ、手順書に無人の経路の反映と計画の作り直しの規則を書く
+- **変更内容:** テンプレートのステップを `work` → `apply` にする。`kinds.json` の `backlog-refinement` の `work` を `修正` に、`summary` を詳細設計書のとおり変える。コマンドのコントラクトに `ndf issues apply [--plan <ファイル>] --unattended` を載せ、手順書に無人の経路の反映と計画の作り直しの規則を書く
 - **満たす受け入れ条件:** 5281:7、5281:9
 - **進め方:** 組んだプランが `work`・`apply` の順に並ぶテストを先に書く → テンプレートと定義を変える → 整理
 
 ## レビューの単位
 
-分け方の理由: 見込みの差分が合わせて約 2,050 行で上限の 1,000 行を超えるので、タスクの依存の向きで分ける。振り返りと棚卸しは互いを呼ばないので別の単位にし、並列に流せるようにする。どちらの流れも「コマンドを作る単位」を先に、「テンプレートへつなぐ単位」を最後に置き、どの単位をマージした後もスプリントの工程が動くようにする。Task 6 と Task 7 は、Redmine のキーが無い実行の扱いがそろってから無人の反映をテンプレートへつなぐ必要があるので、1 つの単位に束ねる。テンプレートへつなぐ 2 つの単位は、どちらも `contracts/worker/kinds.json` と `docs/contracts/commands.md` を触るので、振り返りの側を先にする。「振り返りの突き合わせ」は見込みが目安の 400 行を 20 行超えるが、6 つの判定の関数が同じ結果の行と GitHub の状態を読み合い、分けると片方だけでは受け入れ条件を確かめられないので 1 つのままにする。行数は追加と削除の和で、数えないパスは無い。
+分け方の理由: 見込みの差分が合わせて約 2,050 行で上限の 1,000 行を超えるので、タスクの依存の向きで分ける。振り返りと棚卸しは互いを呼ばないので別の単位にし、並列に流せるようにする。どちらの流れも、「コマンドを作る単位」を先に、「テンプレートへつなぐ単位」を最後に置く。どの単位をマージした後も、スプリントの工程が動くようにするためである。Task 6 と Task 7 は 1 つの単位にまとめる。Redmine のキーが無い実行の扱いがそろってから、無人の反映をテンプレートへつなぐ必要があるためである。テンプレートへつなぐ 2 つの単位は、どちらも `contracts/worker/kinds.json` と `docs/contracts/commands.md` を触る。そのため振り返りの側を先にする。「振り返りの突き合わせ」は、見込みが目安の 400 行を 20 行超えるが、1 つのままにする。6 つの判定の関数が同じ結果の行と GitHub の状態を読み合うので、分けると片方だけでは受け入れ条件を確かめられないためである。行数は追加と削除の和で、数えないパスは無い。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |

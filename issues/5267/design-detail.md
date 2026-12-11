@@ -27,9 +27,9 @@ plugins/ndf/src/ndf/
 
 依存の向き: `run.py` → `add_import.py` → `design_record.py`・`store.py`。`add_design.py` → `design_record.py`・`gate/entry.py`・`store.py`。`gate/answering.py` → `design_record.py`。`units_guard.py` → `design_record.py`・`plan_runs.py`。`units_invoke.py` → `plan_runs.py`・`units_read.py`・`review_units_decide.py`。`domains/records/cleanup_stage.py` → `domains/release/acceptance_record.py`。`design_record.py` は `add_import.py`・`add_design.py` を import しないので、循環はありません。
 
-分け方の理由: 取り込みは `run.py`（983 行）に置くと行数の上限（1,000 行）を超えるので、設計書のとおり `add_import.py` に置き、`run.py` は呼び出しと排他だけを持ちます。承認の記録を読む関数（元の承認・追加・世代・取り込み待ち）は `design_record.py` だけに置き、`add_design`・回答・取り込み・工程「実装」が同じ読み方を使います（決定 2）。`units_invoke.py`（996 行）には呼び出しの差し替えだけを置き、判定は `units_read.py` に置きます。`units_invoke.py` の行数を増やさないため、今の `approved_texts` と `_task_texts` を `units_read.py` へ移し、空いた行に呼び出しを足します。
+分け方の理由: 取り込みは `run.py`（983 行）に置くと行数の上限（1,000 行）を超えます。そのため、設計書のとおり `add_import.py` に置き、`run.py` は呼び出しと排他だけを持ちます。承認の記録を読む関数（元の承認・追加・世代・取り込み待ち）は `design_record.py` だけに置き、`add_design`・回答・取り込み・工程「実装」が同じ読み方を使います（決定 2）。`units_invoke.py`（996 行）には呼び出しの差し替えだけを置き、判定は `units_read.py` に置きます。`units_invoke.py` の行数を増やさないため、今の `approved_texts` と `_task_texts` を `units_read.py` へ移し、空いた行に呼び出しを足します。
 
-事象の扱い: この詳細設計では、取り込みに関わる事象（取り込みの準備・準備の取り消し・追加の取り込み・追加の承認の失効・知らせの準備・知らせの投稿・後処理の完了・取り込まずに入ったマージ）を、新しい事象の種類にせず、表の単位（`row_key` が無い）の `outputs_recorded` の事象に載せます。`outputs_recorded` は今もスプリントの文脈を変える唯一の事象で（`run_view.View.context` が `stages.recorded_outputs` で重ねる）、表の単位の出力は工程の開き直しで消えません（`stages.recorded_outputs` は行の単位の出力だけを開き直しで切る）。種類を足すと事象のコントラクト（`contracts/workflow/progress.json`）を変えることになり、設計書の触るファイルに無いためです。事象の中身は `payload` の `added_design` に置き、`outputs` には Issue の並びを変える取り込みだけが `issues` を載せます。
+事象の扱い: この詳細設計では、取り込みに関わる事象を新しい事象の種類にせず、表の単位（`row_key` が無い）の `outputs_recorded` の事象に載せます。取り込みに関わる事象は、取り込みの準備・準備の取り消し・追加の取り込み・追加の承認の失効・知らせの準備・知らせの投稿・後処理の完了・取り込まずに入ったマージです。`outputs_recorded` は今もスプリントの文脈を変える唯一の事象です（`run_view.View.context` が `stages.recorded_outputs` で重ねる）。表の単位の出力は、工程の開き直しで消えません（`stages.recorded_outputs` は行の単位の出力だけを開き直しで切る）。種類を足すと事象のコントラクト（`contracts/workflow/progress.json`）を変えることになり、設計書の触るファイルに無いためです。事象の中身は `payload` の `added_design` に置き、`outputs` には Issue の並びを変える取り込みだけが `issues` を載せます。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -58,7 +58,7 @@ plugins/ndf/src/ndf/
 
 満たす決定: 決定 1、決定 3、決定 5、受け入れ条件 1・4、不変条件 I2
 
-分け方の理由: PR のファイルの一覧から足す Issue を決める処理（`added_dirs`）と、受け付けるかの判定（`refusal`）は純粋な関数にし、GitHub と git を読む部分（`cmd_add_design`）から分けます。断る条件が多く、入力の組で単体テストするためです。質問と承認資料は、今の設計承認ゲートの部品を `gate/entry.py` の `present_question` に分けて呼び、資料の書き方を 2 か所に持ちません（決定 1 の「同じ回答の経路に載せる」）。
+分け方の理由: PR のファイルの一覧から足す Issue を決める処理（`added_dirs`）と、受け付けるかの判定（`refusal`）は、純粋な関数にします。どちらも、GitHub と git を読む部分（`cmd_add_design`）から分けます。断る条件が多く、入力の組で単体テストするためです。質問と承認資料は、今の設計承認ゲートの部品を `gate/entry.py` の `present_question` に分けて呼びます。これで、資料の書き方を 2 か所に持ちません（決定 1 の「同じ回答の経路に載せる」）。
 
 ### 関数の仕様
 
@@ -215,7 +215,7 @@ plugins/ndf/src/ndf/
 
 満たす決定: 決定 1、決定 2、決定 5、不変条件 I1・I2、受け入れ条件 4
 
-分け方の理由: 取り込める条件の判定（`blocker`）は、PR の今の状態・記録・ステートマシンだけを受ける純粋な関数にします。git の操作（`merge_commit`・`push_merge`）と GitHub の操作（`report_pull`・`notify_sprint_pull`）は 1 つずつ関数にし、後処理は 3 つを別の関数にして、済んでいないものだけを呼べるようにします（設計書「後処理」）。中断からの再開は `resume_prepared` が先に扱い、`import_pending` はその後に取り込み待ちを順に調べます。スプリントの PR から Issue を集める読み方は、読み手が 2 つ（`acceptance_record`・`cleanup_stage`）あるので、`acceptance_record.sprint_pull_issues` 1 つに置きます。
+分け方の理由: 取り込める条件の判定（`blocker`）は、PR の今の状態・記録・ステートマシンだけを受ける純粋な関数にします。git の操作（`merge_commit`・`push_merge`）と GitHub の操作（`report_pull`・`notify_sprint_pull`）は、1 つずつ関数にします。後処理は 3 つを別の関数にして、済んでいないものだけを呼べるようにします（設計書「後処理」）。中断からの再開は `resume_prepared` が先に扱い、`import_pending` はその後に取り込み待ちを順に調べます。スプリントの PR から Issue を集める読み方は、読み手が 2 つ（`acceptance_record`・`cleanup_stage`）あります。そのため、`acceptance_record.sprint_pull_issues` 1 つに置きます。
 
 ### 関数の仕様
 
@@ -323,7 +323,7 @@ plugins/ndf/src/ndf/
 
 満たす決定: 決定 4、決定 5、不変条件 I4・I5
 
-分け方の理由: ユニットを流す処理は `design_record` を import できない（今の `sprint_plan` の注記）ので、今の `differences` と同じく、関数を `SprintPlan` に持たせて渡します。完了を書く時点の照合（`completion_gaps`）は、ステートマシンを読み直すので `units_guard.py` に置き、`run.py` の `_finish_stage` が工程「実装」で呼びます。
+分け方の理由: ユニットを流す処理は `design_record` を import できません（今の `sprint_plan` の注記）。そのため、今の `differences` と同じく、関数を `SprintPlan` に持たせて渡します。完了を書く時点の照合（`completion_gaps`）は、ステートマシンを読み直すので `units_guard.py` に置き、`run.py` の `_finish_stage` が工程「実装」で呼びます。
 
 ### 関数の仕様
 

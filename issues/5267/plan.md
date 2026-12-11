@@ -10,7 +10,7 @@
 
 ## 修正対象
 
-詳細設計書の「モジュールマップ」の表と、構成要素ごとの関数の仕様から引き写す。関数ごとの入力・返り・異常系は詳細設計書にあるので、ここには写さない。パスは `plugins/ndf/` からの相対である。
+詳細設計書の「モジュールマップ」の表と、構成要素ごとの関数の仕様からコピーする。関数ごとの入力・返り・異常系は詳細設計書にあるので、ここにはコピーしない。パスは `plugins/ndf/` からの相対である。
 
 | ファイル | 変える中身 |
 | --- | --- |
@@ -35,20 +35,20 @@
 
 ## タスク分解
 
-分け方と順番の理由: 機能追加なので、最初のタスクで、途中で Issue を足さないスプリントの一覧と流す順を退行テストで縛る。あわせて、`units_invoke.py`（996 行）の行数を増やさないために詳細設計が決めた関数の移設（`approved_texts`・`_task_texts` を `units_read.py` へ）を、振る舞いを変えない変更としてここで行う。後のタスクが同じファイルへ書き足す前に移しておくと、移設の差分と機能の差分が混ざらない。その後は、承認の記録を読む関数（Task 2）を土台にして、2 つの流れに分かれる。1 つは問う・答える・取り込む・後処理（Task 3〜6）で、記録を書く側である。もう 1 つは一覧の作り直しと完了の照合（Task 7）で、記録を読む側である。読む側は書く側のコードを呼ばず、取り込みの事象をテストの中で直接書いて確かめられるので、並列に進められる。手順書とコマンドのコントラクト（Task 8）は、振る舞いがそろった最後に書く。
+分け方と順番の理由: 機能追加なので、最初のタスクで、途中で Issue を足さないスプリントの一覧と流す順を退行テストで縛る。あわせて、関数の移設（`approved_texts`・`_task_texts` を `units_read.py` へ）を、振る舞いを変えない変更としてここで行う。この移設は、`units_invoke.py`（996 行）の行数を増やさないために詳細設計が決めたものである。後のタスクが同じファイルへ書き足す前に移しておくと、移設の差分と機能の差分が混ざらない。その後は、承認の記録を読む関数（Task 2）を基盤にして、2 つの流れに分かれる。1 つは問う・答える・取り込む・後処理（Task 3〜6）で、記録を書く側である。もう 1 つは一覧の作り直しと完了の照合（Task 7）で、記録を読む側である。読む側は書く側のコードを呼ばず、取り込みの事象をテストの中で直接書いて確かめられるので、並列に進められる。手順書とコマンドのコントラクト（Task 8）は、振る舞いがそろった最後に書く。
 
 ### Task 1: 追加の無いスプリントの一覧と流す順を退行テストで縛り、本文の読み元を移す
 
 - **対象ファイル:** `tests/progress/test_units_run.py`、`tests/progress/test_units_invoke.py`、`src/ndf/core/plan/review_units_decide.py`、`src/ndf/progress/units_read.py`、`src/ndf/progress/units_invoke.py`
-- **変更内容:** 追加の記録が無いスプリントで、一覧・流す順・マージ済みのユニットを飛ばす振る舞いが変わらないことを縛るテストを足す。`Unit` に `source` を足し、`unit_json`・`unit_from` が書いて読む（無ければ空）。`approved_texts` と `_task_texts` を `units_read.py` へ移し、`_task_texts` は `task_texts_or_stop` として `Unit.source` ごとにまとめて読む（`source` が空なら `Lineup.source`）
+- **変更内容:** 追加の記録が無いスプリントで、一覧・流す順・マージ済みのユニットを飛ばす振る舞いが変わらないことを縛るテストを足す。`Unit` に `source` を足し、`unit_json`・`unit_from` が書いて読む（無ければ空）。`approved_texts` と `_task_texts` を `units_read.py` へ移す。`_task_texts` は `task_texts_or_stop` として、`Unit.source` ごとにまとめて読む（`source` が空なら `Lineup.source`）
 - **満たす受け入れ条件:** 5267:3、5267:6
-- **進め方:** 退行テストを先に書き、今のコードで通ることを確かめる → 移設とフィールドの追加 → 退行テストと今のテストが通ることを確かめる → `task_texts_or_stop` の境界値（`source` が 2 つで git の起動が 2 回）のテストを足す → 整理
+- **進め方:** 退行テストを先に書き、今のコードで通ることを確かめる → 移設とフィールドの追加 → 退行テストと今のテストが通ることを確かめる。続けて `task_texts_or_stop` の境界値（`source` が 2 つで git の起動が 2 回）のテストを足す → 整理
 
 ### Task 2: 承認の記録から、有効な追加・取り込み待ち・承認の世代を読む
 
 - **対象ファイル:** `src/ndf/progress/design_record.py`、`tests/progress/test_add_design.py`（新設）
-- **変更内容:** `added_records`・`pending_additions`・`prepared_imports`・`approval_generation`・`approved_records`・`deadline_reason`、型 `Added`・`Prepared`、定数 `ADDED_KIND`・`ADDED_PAYLOAD`・`ADDED_EVENTS`・`GENERATION_LEN`・関数 `added_gate_id` を新設する。`mismatches` に `added` を足し、Issue の並びを元の記録と有効な追加の和で比べる
-- **満たす受け入れ条件:** 無し（不変条件 I1・I3・I5 の土台。条件は Task 6・Task 7 で満たす）
+- **変更内容:** `added_records`・`pending_additions`・`prepared_imports`・`approval_generation`・`approved_records`・`deadline_reason` を新設する。型 `Added`・`Prepared`、定数 `ADDED_KIND`・`ADDED_PAYLOAD`・`ADDED_EVENTS`・`GENERATION_LEN`・関数 `added_gate_id` も新設する。`mismatches` に `added` を足し、Issue の並びを元の記録と有効な追加の和で比べる
+- **満たす受け入れ条件:** 無し（不変条件 I1・I3・I5 の基盤。条件は Task 6・Task 7 で満たす）
 - **進め方:** 詳細設計書の「承認の記録の読み手」の単体テストの観点を失敗するテストにする → 通す最小の実装 → 整理
 
 ### Task 3: 追加の設計を問うサブコマンド `ndf progress add-design` を置く
@@ -61,7 +61,7 @@
 ### Task 4: 追加の設計の質問への回答を照合して記録する
 
 - **対象ファイル:** `src/ndf/progress/gate/answering.py`、`tests/progress/test_add_design.py`
-- **変更内容:** `_matching_question` が `added_gate_id` の形の質問を読み、`_check_answer` が回答した者が `human` であること・MVV 判定の省略と `organizer` の中継でないこと・期限の内であることを確かめ、`payload.kind` を `ADDED_KIND` にして記録する
+- **変更内容:** `_matching_question` が `added_gate_id` の形の質問を読む。`_check_answer` は、回答した者が `human` であること・MVV 判定の省略と `organizer` の中継でないこと・期限の内であることを確かめる。そのうえで `_check_answer` が `payload.kind` を `ADDED_KIND` にして記録する
 - **満たす受け入れ条件:** 無し（決定 1・決定 5・不変条件 I2）
 - **進め方:** 詳細設計書の `_check_answer` の単体テストの観点を失敗するテストにする → 通す最小の実装 → 整理
 
@@ -82,9 +82,9 @@
 ### Task 7: 承認の世代が変われば一覧を作り直し、完了の前に照合する
 
 - **対象ファイル:** `src/ndf/progress/plan_runs.py`、`src/ndf/progress/units_guard.py`、`src/ndf/progress/units_invoke.py`、`src/ndf/progress/units_read.py`、`src/ndf/progress/run.py`、`tests/progress/test_units_run.py`、`tests/progress/test_units_invoke.py`
-- **変更内容:** `SprintPlan` に `added`・`generation` を足し、`sprint_plan` が埋める。`units_invoke` の `_units_from_files` が有効な追加の記録ごとにも並びを組み、`run_stage` が世代で作り直すかを決め、`_announced`・`_held_lineup` が `generation` を書いて読む。`units_read` に `reusable_without_generation`・`unlisted_units` を足す。`units_guard.completion_gaps` を新設し、`run._finish_stage` が工程「実装」で呼ぶ
+- **変更内容:** `SprintPlan` に `added`・`generation` を足し、`sprint_plan` が埋める。`units_invoke` では、`_units_from_files` が有効な追加の記録ごとにも並びを組む。`run_stage` が世代で作り直すかを決め、`_announced`・`_held_lineup` が `generation` を書いて読む。`units_read` に `reusable_without_generation`・`unlisted_units` を足す。`units_guard.completion_gaps` を新設し、`run._finish_stage` が工程「実装」で呼ぶ
 - **満たす受け入れ条件:** 5267:1、5267:2、5267:5
-- **進め方:** 設計書の「テスト設計」の 1・2・5・I4・I5・6（世代の無い一覧）・決定 2 の行を失敗するテストにする（取り込みの事象はテストの中で直接書く）→ 通す最小の実装 → Task 1 の退行テストが通ることを確かめる → 整理
+- **進め方:** 設計書の「テスト設計」の 1・2・5・I4・I5・6（世代の無い一覧）・決定 2 の行を失敗するテストにする → 通す最小の実装 → Task 1 の退行テストが通ることを確かめる → 整理。取り込みの事象はテストの中で直接書く
 
 ### Task 8: 手順書とコマンドのコントラクトに、途中で足す設計 PR の扱いを書く
 
@@ -95,7 +95,7 @@
 
 ## レビューの単位
 
-分け方の理由: 見込みの差分が合わせて約 2,330 行で上限の 1,000 行を超えるので、タスクの依存の向きで分ける。既定の向き（共有の部品 → 使う側 → 手順書）に合わせ、承認の記録を読む関数（Task 2）を最初の共有の部品にする。問う（Task 3）と答える（Task 4）は、同じ質問の ID と承認資料を書く側と読む側で、片方だけでは振る舞いを確かめられないので 1 つの単位に束ねる。一覧の作り直し（Task 7）は取り込みのコードを呼ばないので、問う・答える・取り込むの単位と並列に流す。手順書（Task 8）は、#5281 の単位と同じ `docs/contracts/commands.md`・`skills/progress-tracking/SKILL.md` を書き足すので、#5281 の単位の後に置く。「追加の設計の質問と回答」「追加の取り込み」「一覧の作り直しと完了の照合」の 3 つは見込みが目安の 400 行を超える（480・460・440 行）が、上限の 1,000 行には収まる。どれもこれ以上分けると、片方の単位だけでは不変条件（I2・I5）を確かめられないので、目安の超過を受け入れる。行数は追加と削除の和で、数えないパスは無い。
+分け方の理由: 見込みの差分が合わせて約 2,330 行で上限の 1,000 行を超えるので、タスクの依存の向きで分ける。既定の向き（共有の部品 → 使う側 → 手順書）に合わせ、承認の記録を読む関数（Task 2）を最初の共有の部品にする。問う（Task 3）と答える（Task 4）は、同じ質問の ID と承認資料を書く側と読む側で、片方だけでは振る舞いを確かめられないので 1 つの単位にまとめる。一覧の作り直し（Task 7）は取り込みのコードを呼ばないので、問う・答える・取り込むの単位と並列に流す。手順書（Task 8）は、#5281 の単位の後に置く。#5281 の単位と同じ `docs/contracts/commands.md`・`skills/progress-tracking/SKILL.md` を書き足すためである。「追加の設計の質問と回答」「追加の取り込み」「一覧の作り直しと完了の照合」の 3 つは見込みが目安の 400 行を超える（480・460・440 行）が、上限の 1,000 行には収まる。どれもこれ以上分けると、片方の単位だけでは不変条件（I2・I5）を確かめられないので、目安の超過を受け入れる。行数は追加と削除の和で、数えないパスは無い。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
