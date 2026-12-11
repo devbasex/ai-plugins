@@ -504,7 +504,7 @@ def check_request_kind(level: str, events: Iterable[Event], draft: EventDraft) -
     # 計画ではレーン名も行のキーに使うので、同じキーのリクエストの事象（種類を限る決まりを持つ開閉の事象）だけを見る
     requests, opening = request_events(level)
     same = [ev.draft for ev in events if ev.draft.row_key == draft.row_key and ev.draft.kind in requests]
-    if rule.from_ == (NEW,):
+    if draft.kind in opening:
         # リクエストの事象は行の状態を持たず `from: new` の確かめを通るので、同じキーの事象があれば既にあるとして断る
         kind = _body_kind(draft.payload)
         if same or kind not in allowed:
