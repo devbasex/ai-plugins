@@ -482,6 +482,14 @@ def _body_kind(payload: Any) -> Any:
     return body.get("kind") if isinstance(body, dict) else None
 
 
+@contracts.cached_reader
+def request_events(level: str) -> tuple[frozenset[str], frozenset[str]]:
+    """階層 `level` の、種類を限る決まり（`request_kinds`）を持つリクエストの事象の種類と、そのうちリクエストを作る事象
+    （`from` が `new` だけ）の種類。追記のたびに決まりを全件見ないよう、階層ごとに 1 回だけ組む。"""
+    found = [r for r in rules().values() if r.level == level and r.request_kinds]
+    return frozenset(r.kind for r in found), frozenset(r.kind for r in found if r.from_ == (NEW,))
+
+
 def check_request_kind(level: str, events: Iterable[Event], draft: EventDraft) -> None:
     """種類を限られた書き手（`request_kinds`）が、限られた種類のリクエストだけを開き、開いているものだけを閉じるかを確かめる。
 
@@ -494,7 +502,7 @@ def check_request_kind(level: str, events: Iterable[Event], draft: EventDraft) -
         return
     names = ", ".join(sorted(allowed))
     # 計画ではレーン名も行のキーに使うので、同じキーのリクエストの事象（種類を限る決まりを持つ開閉の事象）だけを見る
-    requests = {r.kind for r in rules().values() if r.level == level and r.request_kinds}
+    requests, opening = request_events(level)
     same = [ev.draft for ev in events if ev.draft.row_key == draft.row_key and ev.draft.kind in requests]
     if rule.from_ == (NEW,):
         # リクエストの事象は行の状態を持たず `from: new` の確かめを通るので、同じキーの事象があれば既にあるとして断る
@@ -503,7 +511,6 @@ def check_request_kind(level: str, events: Iterable[Event], draft: EventDraft) -
             raise Refused(f"{draft.actor} が開けるのは新しいキーの {names} のリクエストだけで、{draft.row_key}（{kind}）は開けない")
         return
     # 同じキーの事象の先頭がリクエストを開いた事象で、下書きと同じ種類（閉じる事象）があれば既に閉じている
-    opening = {r.kind for r in rules().values() if r.kind in requests and r.from_ == (NEW,)}
     first = same[0] if same else None
     opened = first is not None and first.kind in opening and _body_kind(first.payload) in allowed
     if not opened or any(d.kind == draft.kind for d in same):
