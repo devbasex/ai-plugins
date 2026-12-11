@@ -39,7 +39,7 @@
 ### Task 1: 重さの表と、1 件の重さを決める関数を作る
 
 - **対象ファイル:** `plugins/ndf/contracts/data/review-severity.json`（新設）、`plugins/ndf/src/ndf/domains/crossreview/severity_decide.py`（新設）、`criteria_decide.py`（`plain_path`・`nonblank_text` を移して受け入れる）、`leftover_decide.py`・`raised_decide.py`（移す元）、`journal.py`・`changes.py`（import を `criteria_decide` へ向ける）、`plugins/ndf/tests/domains/crossreview/test_crossreview_severity.py`（新設）
-- **変更内容:** 詳細設計書の「重さの表と決め方」の `Rule`・`Table`・`Context`・`Axes`・`Decided`・`TableInvalid`・`load_table`・`target_of`・`axes_of`・`decide`・`topic_of` と、表の 11 行・軸の値・対象の種類のパスの形・防御の必要数・論点の一覧。パスと文字列の正規化（`plain_path`・`nonblank_text`）は、循環 import を避けるため `criteria_decide` へ移す（中身は変えない）。新しい関数はどこからも呼ばず、正規化の移動は中身を変えないので、既存の振る舞いは変わらない
+- **変更内容:** 詳細設計書の「重さの表と決め方」の `Rule`・`Table`・`Context`・`Axes`・`Decided`・`TableInvalid`・`load_severity_table`・`finding_target_of`・`axes_of`・`decide`・`topic_of` と、表の 11 行・軸の値・対象の種類のパスの形・防御の必要数・論点の一覧。パスと文字列の正規化（`plain_path`・`nonblank_text`）は、循環 import を避けるため `criteria_decide` へ移す（中身は変えない）。新しい関数はどこからも呼ばず、正規化の移動は中身を変えないので、既存の振る舞いは変わらない
 - **満たす受け入れ条件:** 2・3・4・5・9・10・11・14・15・16（表の行で決まる部分）
 - **進め方:** 設計書の「処理の流れ」の条件が重なる例 8 行と、テスト設計の 2〜5・9〜11・14〜16 の行を落ちるテストで書く → 表と関数を書いて通す → 整理
 
