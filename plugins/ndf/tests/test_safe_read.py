@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import os
 import stat
@@ -15,6 +16,7 @@ from typing import Iterator
 import pytest
 
 from ndf import safe_read
+from ndf.checks import child_deps
 
 CONTENT = b"content\n"
 
@@ -169,3 +171,21 @@ def test_a_failure_while_reading_returns_none_and_closes_the_descriptor(regular:
     monkeypatch.setattr(os, "fdopen", broken)
     assert safe_read.read_regular(regular) is None
     assert _open_count() == before
+
+
+def _cannot_read(children: child_deps.Children, module: str) -> list[str]:
+    """`packages` を持つ子のうち、自分の `needs` の閉包だけでは `module` を読めない子。追補（`+` の子）の経路は数えない。"""
+    home = child_deps.owner(module, children)
+    return [c.name for c in children.rows.values() if c.packages and home not in {c.name, *child_deps.closure(c.name, children)}]
+
+
+def test_5233_1_every_child_with_packages_can_read_the_module() -> None:
+    # `ndf check` の child-deps は実際にある import だけを調べるので、まだ読んでいない子は表の上で確かめる
+    table = Path(safe_read.__file__).parent / "checks" / "children.json"
+    children = child_deps.load_children(table, child_deps.CHILDREN_REL)
+    assert _cannot_read(children, "ndf.safe_read") == []
+
+    # 追補の経路（X1+ → D1 → X0）が残っていても、X1 自身の `needs` から X0 が外れれば見つける
+    x1 = children.rows["X1"]
+    cut = dataclasses.replace(x1, needs=tuple(n for n in x1.needs if n != "X0"))
+    assert "X1" in _cannot_read(dataclasses.replace(children, rows={**children.rows, "X1": cut}), "ndf.safe_read")
