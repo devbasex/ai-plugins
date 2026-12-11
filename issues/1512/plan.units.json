@@ -14,10 +14,16 @@
         "plugins/ndf/src/ndf/domains/worktree/ndf_settings.py::_local_overrides",
         "plugins/ndf/src/ndf/core/places.py::_add_ignore_line",
         "plugins/ndf/src/ndf/core/places.py::add_ignore_line",
+        "plugins/ndf/src/ndf/domains/worktree/create.py::create",
+        "plugins/ndf/src/ndf/domains/worktree/cli.py::_parser",
+        "plugins/ndf/src/ndf/progress/units_invoke.py::_created",
+        "plugins/ndf/src/ndf/progress/redo.py::ensure_workspace",
         "plugins/ndf/tests/domains/settings/test_settings_overlay.py",
-        "plugins/ndf/tests/domains/worktree/test_worktree_cli.py"
+        "plugins/ndf/tests/domains/worktree/test_worktree_cli.py",
+        "plugins/ndf/tests/progress/test_units_invoke.py",
+        "plugins/ndf/tests/progress/test_redo.py"
       ],
-      "lines": 150,
+      "lines": 220,
       "criteria": [
         "1512:10",
         "1512:11"
@@ -74,6 +80,8 @@
       "files": [
         "plugins/ndf/src/ndf/adapters/launch_records.py::answer_session",
         "plugins/ndf/src/ndf/adapters/launch_records.py::chosen_labels",
+        "plugins/ndf/src/ndf/adapters/launch_records.py::lock_at_path",
+        "plugins/ndf/src/ndf/adapters/launch_records.py::file_lock",
         "plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py",
         "plugins/ndf/src/ndf/domains/settings/launch_config_cli.py::_answer_session",
         "plugins/ndf/contracts/hooks/guards.json",
@@ -114,6 +122,8 @@
         "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::build_question",
         "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::prepare_exit",
         "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::refused_before",
+        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::approved",
+        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::settle",
         "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::Item",
         "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::Write",
         "plugins/ndf/tests/domains/settings/test_settings_prepare.py"
@@ -186,7 +196,6 @@
       "title": "承認された項目だけを書き、記録を残す ndf settings apply を作る",
       "files": [
         "plugins/ndf/src/ndf/domains/settings/apply.py",
-        "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::settle",
         "plugins/ndf/src/ndf/domains/settings/prepare_decide.py::apply_exit",
         "plugins/ndf/src/ndf/domains/settings/cli.py::_parser",
         "plugins/ndf/src/ndf/domains/settings/cli.py::main",
@@ -218,6 +227,8 @@
         "plugins/ndf/skills/development-workflow/references/document-destinations.md",
         "plugins/ndf/skills/document-systems/SKILL.md",
         "plugins/ndf/skills/worktree/SKILL.md",
+        "plugins/ndf/skills/issue-plan-strategy/SKILL.md",
+        "plugins/ndf/skills/development-workflow/references/issue-trackers.md",
         "plugins/ndf/skills/backlog-refinement/SKILL.md",
         "plugins/ndf/skills/retrospective/SKILL.md",
         "docs/glossary/glossary.json",

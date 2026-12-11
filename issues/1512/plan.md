@@ -6,7 +6,7 @@
 
 - 要求仕様: [requirements.md](./requirements.md)（Issue https://github.com/devbasex/ai-plugins/issues/1512 ）。受け入れ条件は `1512:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
 - 設計書: [design.md](./design.md)。詳細設計書: [design-detail.md](./design-detail.md)
-- モード: `standard`（機能追加で、手順 0 の出力と保存先の表の列が変わり公開インタフェースに触れ、触るファイルが 45 あるため）
+- モード: `standard`（機能追加で、手順 0 の出力と保存先の表の列が変わり公開インタフェースに触れ、触るファイルが 51 あるため）
 
 ## 修正対象
 
@@ -22,25 +22,27 @@
 | `contracts/schemas/io/settings.args.schema.json` | `prepare`・`apply`・`show` の引数 |
 | `contracts/schemas/io/settings.result.schema.json` | `metrics.protection`・`resume_plan`・`answers_needed`・`progressed`・`plan` |
 | `contracts/schemas/io/project.result.schema.json` | `metrics.digest` |
-| `src/ndf/core/places.py` | `_add_ignore_line` を `add_ignore_line` へ公開に改名する |
+| `src/ndf/core/places.py` | `_add_ignore_line` を `add_ignore_line` へ公開に改名し、引数 `effective` を足す |
 | `src/ndf/core/settings_overlay.py` | 新設。`merge`・`overlay_destinations`・`auth_problems` |
-| `src/ndf/adapters/launch_records.py` | `answer_session`・`chosen_labels` を新設 |
+| `src/ndf/adapters/launch_records.py` | `answer_session`・`chosen_labels`・`lock_at_path` を新設し、`file_lock` を `lock_at_path` の上に作り直す |
 | `src/ndf/checks/spec_model.py` | `NdfSettingsSpec` に欄を足し、`ndf_settings` を変え、`scope_of` を新設 |
 | `src/ndf/checks/spec_docs.py` | `lifecycle_errors` を新設し、`decl_findings` を変える |
 | `src/ndf/checks/spec_render.py` | `page_ndf_settings`・`_ndf_settings` を変え、`_lifecycle_table` を新設 |
 | `src/ndf/domains/settings/cli.py` | `_parser`・`main` を変え、`show` を新設する |
 | `src/ndf/domains/settings/launch_config_cli.py` | `_answer_session` が `launch_records.answer_session` を呼ぶ |
-| `src/ndf/domains/settings/prepare.py` | 新設。`prepare`・`probe_protection`・`plan_lock`・`load_plan`・`save_plan`・`drop_plan`・`repo_plans`・`repo_label` |
-| `src/ndf/domains/settings/prepare_decide.py` | 新設。`personal_rels`・`classify`・`overall`・`build_items`・`build_question`・`prepare_exit`・`apply_exit`・`settle`・`refused_before` |
-| `src/ndf/domains/settings/apply.py` | 新設。`apply`・`_approved`・`_write_item`・`_reconcile`・`_log` |
+| `src/ndf/domains/settings/prepare.py` | 新設。`prepare`・`probe_protection`・`plan_lock`・`load_plan`・`save_plan`・`drop_plan`・`repo_plans`・`checkout_key`・`repo_label` |
+| `src/ndf/domains/settings/prepare_decide.py` | 新設。`personal_rels`・`classify`・`overall`・`build_items`・`build_question`・`prepare_exit`・`apply_exit`・`approved`・`settle`・`refused_before` |
+| `src/ndf/domains/settings/apply.py` | 新設。`apply`・`_write_item`・`_reconcile`・`_log` |
 | `src/ndf/domains/hooks/guards/launch_answer.py` | `check`・`_request` を変え、`_settings_answer` を新設する |
 | `src/ndf/domains/project/cli.py` | `_write`・`_parser`・`_report_write` を変え、`_commit` を `commit` へ公開に改名する |
 | `src/ndf/domains/project/write.py` | `plan_digest` を新設 |
 | `src/ndf/domains/backlog/capacity_decide.py` | 新設。`capacity_draft` |
 | `src/ndf/domains/backlog/issues_gh.py` | `closed_milestones` を新設 |
 | `src/ndf/domains/worktree/ndf_settings.py` | `_merge` を消し、`settings_overlay.merge` を呼ぶ |
+| `src/ndf/domains/worktree/create.py`・`cli.py` | `create` に引数 `add_ignore` と `--no-ignore-line` を足す |
+| `src/ndf/progress/units_invoke.py`・`redo.py` | 開発工程が打つ `ndf worktree create` に `--no-ignore-line` を付ける |
 | `docs/contracts/ndf-settings.md`・`commands.md`・`files.md` | `ndf check --write-spec` で作り直す |
-| `skills/` の手順書 7 本 | 詳細設計書の「手順書」の表のとおり |
+| `skills/` の手順書 9 本 | 詳細設計書の「手順書」の表のとおり |
 
 ## タスク分解
 
@@ -60,10 +62,10 @@
 
 ### Task 1: 今の worktree の重ねと無視の行を退行テストで縛り、2 つの部品を公開の形へ移す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/core/settings_overlay.py`、`plugins/ndf/src/ndf/domains/worktree/ndf_settings.py`、`plugins/ndf/src/ndf/core/places.py`、`plugins/ndf/tests/domains/settings/test_settings_overlay.py`、`plugins/ndf/tests/domains/worktree/test_worktree_cli.py`
-- **変更内容:** `ndf_settings._merge` を `settings_overlay.merge` へ中身を変えずに移し、`places._add_ignore_line` を `add_ignore_line` に改名する。`test_worktree_cli.py` では、受け入れ条件 10・11 の前提の確認で通した 2 件が今の振る舞いを縛ることを確かめ、足りなければ足す。このファイルは設計書の「設計の結果」に無いが、条件 10・11 の確かめ方がこのテストを指すため対象に入れた
+- **対象ファイル:** `plugins/ndf/src/ndf/core/settings_overlay.py`、`plugins/ndf/src/ndf/domains/worktree/ndf_settings.py`、`plugins/ndf/src/ndf/core/places.py`、`plugins/ndf/src/ndf/domains/worktree/create.py::create`、`plugins/ndf/src/ndf/domains/worktree/cli.py::_parser`、`plugins/ndf/src/ndf/progress/units_invoke.py::_created`、`plugins/ndf/src/ndf/progress/redo.py::ensure_workspace`、`plugins/ndf/tests/domains/settings/test_settings_overlay.py`、`plugins/ndf/tests/domains/worktree/test_worktree_cli.py`、`plugins/ndf/tests/progress/test_units_invoke.py`、`plugins/ndf/tests/progress/test_redo.py`
+- **変更内容:** `ndf_settings._merge` を `settings_overlay.merge` へ中身を変えずに移し、`places._add_ignore_line` を `add_ignore_line` に改名し、行が効いているかで足す引数 `effective`（既定は偽で今の動き）を足す。`ndf worktree create --no-ignore-line` を足し、NDF の開発工程が打つ `create`（単位の作業場所と設計の開き直し）に付ける（詳細設計書の「開発工程から作る worktree と無視の行」）。`test_worktree_cli.py` では、受け入れ条件 10・11 の前提の確認で通した 2 件が今の振る舞いを縛ることを確かめ、足りなければ足す。このファイルは設計書の「設計の結果」に無いが、条件 10・11 の確かめ方がこのテストを指すため対象に入れた
 - **満たす受け入れ条件:** 1512:10、1512:11
-- **進め方:** 今のテストが通ることを確かめる → `merge` の配列の置き換えを縛るテストを先に書く → 移す → 今のテストがそのまま通る
+- **進め方:** 今のテストが通ることを確かめる → `merge` の配列の置き換えを縛るテストを先に書く → 移す → 今のテストがそのまま通る → `--no-ignore-line` で `.ndf/.gitignore` が変わらないテストと、開発工程の組み立てたコマンドに引数が入るテスト（コマンドを打つ部分を差し替える）を先に書く → 実装
 
 ### Task 2: 保存先の表に作る・見直す・やめる時点と範囲の列を足し、検査と規約の文書の生成を広げる
 
@@ -81,8 +83,8 @@
 
 ### Task 4: 設定の質問への人の回答を、計画の ID と選んだ項目と一緒に記録する
 
-- **対象ファイル:** `plugins/ndf/src/ndf/adapters/launch_records.py::answer_session`、`plugins/ndf/src/ndf/adapters/launch_records.py::chosen_labels`、`plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py`、`plugins/ndf/src/ndf/domains/settings/launch_config_cli.py::_answer_session`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/tests/domains/hooks/test_launch_answer.py`
-- **変更内容:** `chosen_labels`・`answer_session` を足し、hook が `source: "settings"` のリクエストへの回答を、ロックの中で 1 件目だけ記録する。最初に実際の複数選択の質問を 1 回出し、回答が hook に届く形を確かめる（詳細設計書の「回答の記録」の未確認の点）
+- **対象ファイル:** `plugins/ndf/src/ndf/adapters/launch_records.py::answer_session`、`plugins/ndf/src/ndf/adapters/launch_records.py::chosen_labels`、`plugins/ndf/src/ndf/adapters/launch_records.py::lock_at_path`、`plugins/ndf/src/ndf/adapters/launch_records.py::file_lock`、`plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py`、`plugins/ndf/src/ndf/domains/settings/launch_config_cli.py::_answer_session`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/tests/domains/hooks/test_launch_answer.py`
+- **変更内容:** `chosen_labels`・`answer_session`・`lock_at_path` を足し、hook が `prepare` の書いたロックのパスをそのまま（`.lock` を足さずに）取って、`source: "settings"` のリクエストへの回答を、ロックの中で 1 件目だけ記録する。最初に実際の複数選択の質問を 1 回出し、回答が hook に届く形を確かめる（詳細設計書の「回答の記録」の未確認の点）
 - **満たす受け入れ条件:** 無し（不変条件 I6・I7 を満たし、受け入れ条件 1・7・8 の承認を Task 9 が確かめる前提を作る）
 - **進め方:** 2 件目の回答を書かないテストと、`unattended` の会話で書かないテストを先に書く → 実装 → 今の起動の承認のテストがそのまま通る
 
@@ -95,8 +97,8 @@
 
 ### Task 6: 計画の項目・質問・個人設定の保護の状態・終了コードを判定する
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/settings/prepare_decide.py::personal_rels`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::classify`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::overall`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::build_items`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::build_question`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::prepare_exit`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::refused_before`、`plugins/ndf/tests/domains/settings/test_settings_prepare.py`
-- **変更内容:** 詳細設計書の「計画の作成」の判定の関数 7 つと、型 `Item`・`Write`、定数を足す（純粋な処理）
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/settings/prepare_decide.py::personal_rels`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::classify`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::overall`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::build_items`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::build_question`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::prepare_exit`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::refused_before`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::approved`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::settle`、`plugins/ndf/tests/domains/settings/test_settings_prepare.py`
+- **変更内容:** 詳細設計書の「計画の作成」の判定の関数 7 つと、型 `Item`・`Write`、定数を足す（純粋な処理）。回答の照合 `approved` と項目の状態を決める `settle` もここで足す。`prepare` が古い計画を置き換える前に、記録済みの回答を照合するのに使うためである（`apply` も同じ 2 つを使う）
 - **満たす受け入れ条件:** 1512:7、1512:8
 - **進め方:** 決定 9 の表の各行と `prepare_exit` の表の 7 行のテストを先に書く → 実装
 
@@ -116,21 +118,21 @@
 
 ### Task 9: 承認された項目だけを書き、記録を残す `ndf settings apply` を作る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/domains/settings/apply.py`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::settle`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::apply_exit`、`plugins/ndf/src/ndf/domains/settings/cli.py::_parser`、`plugins/ndf/src/ndf/domains/settings/cli.py::main`、`plugins/ndf/contracts/schemas/io/settings.args.schema.json`、`plugins/ndf/contracts/schemas/io/settings.result.schema.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/tests/domains/settings/test_settings_apply.py`
-- **変更内容:** 設計書の「計画の適用の約束」の 1〜6 を `apply` に並べ、`settle`・`apply_exit` を判定のモジュールに足す
+- **対象ファイル:** `plugins/ndf/src/ndf/domains/settings/apply.py`、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py::apply_exit`、`plugins/ndf/src/ndf/domains/settings/cli.py::_parser`、`plugins/ndf/src/ndf/domains/settings/cli.py::main`、`plugins/ndf/contracts/schemas/io/settings.args.schema.json`、`plugins/ndf/contracts/schemas/io/settings.result.schema.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/tests/domains/settings/test_settings_apply.py`
+- **変更内容:** 設計書の「計画の適用の約束」の 1〜6 を `apply` に並べ、`apply_exit` を判定のモジュールに足す
 - **満たす受け入れ条件:** 1512:3、1512:7、1512:8、1512:10
-- **進め方:** 回答の記録が無いと承認が必要な項目を書かないテストと、承認の後に前提が変わると書かないテストを先に書く → 実装 → `git add -A` で個人設定がステージされないテスト
+- **進め方:** 回答の記録が無いと承認が必要な項目を書かないテストと、承認の後に前提が変わると書かないテストを先に書く → 実装 → 無視の行を承認した `apply` の後に保護の確かめが `ok` になるテスト（索引と無視の判定の結果を差し替え、`git add -A` は打たない）。実際に個人設定がステージされないことは、受け入れ条件 7 の手動の確認で見る
 
 ### Task 10: 手順 0・提出先・棚卸し・振り返りの手順書を新しいコマンドへ替え、用語集を直す
 
-- **対象ファイル:** `plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/project-analysis.md`、`plugins/ndf/skills/development-workflow/references/document-destinations.md`、`plugins/ndf/skills/document-systems/SKILL.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-project-settings.md`、`docs/glossary/ndf-worktree.md`
+- **対象ファイル:** `plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/project-analysis.md`、`plugins/ndf/skills/development-workflow/references/document-destinations.md`、`plugins/ndf/skills/document-systems/SKILL.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/issue-plan-strategy/SKILL.md`、`plugins/ndf/skills/development-workflow/references/issue-trackers.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-project-settings.md`、`docs/glossary/ndf-worktree.md`
 - **変更内容:** 詳細設計書の「手順書」の表のとおり。`document.json` の手順書の例が新しいスキーマに通ることを確かめる
 - **満たす受け入れ条件:** 1512:1、1512:3、1512:7、1512:8、1512:9
 - **進め方:** 手順書は文言のテストを書かない（設計書の「テスト設計」の末尾）。書き換えた例をスキーマで検査し、手順 0 の流れを設定の無い作業場所で 1 回通す
 
 ## レビューの単位
 
-分け方の理由: 合わせた見込みは約 4,400 行で、上限の 1,000 行を超える。そこで、詳細設計書の構成要素ごとに単位を分けた。並びは依存の向きで「共有の部品 → 判定 → 作成 → 適用 → 手順書」である。どの単位も単独でテストが通り、マージした後も今の振る舞いを変えない（新しいコマンドは手順書が呼ぶまで使われない）。
+分け方の理由: 合わせた見込みは約 4,470 行で、上限の 1,000 行を超える。そこで、詳細設計書の構成要素ごとに単位を分けた。並びは依存の向きで「共有の部品 → 判定 → 作成 → 適用 → 手順書」である。どの単位も単独でテストが通り、マージした後も今の振る舞いを変えない（新しいコマンドは手順書が呼ぶまで使われない）。
 
 - **最初に並列に流す単位:** 併合の共通化・表と検査・容量の案・回答の記録・解析の書き出しの指紋。どれも先に要る単位が無い
 - **表の後に並列に流す単位:** 判定と実効設定の表示
@@ -145,7 +147,7 @@ git diff --shortstat <ベース>...HEAD -- . ':(exclude)plugins/ndf/docs/contrac
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 併合の共通化 | Task 1 | 1512:10・1512:11 | 150 | 1 | 無し | 1 |  |
+| 併合の共通化 | Task 1 | 1512:10・1512:11 | 220 | 1 | 無し | 1 |  |
 | 表と検査 | Task 2 | 1512:2・1512:4・1512:5・1512:9 | 700 | 1 | 無し | 2 |  |
 | 容量の案 | Task 3 | 1512:3 | 300 | 1 | 無し | 3 |  |
 | 回答の記録 | Task 4 | 無し | 300 | 1 | 無し | 4 |  |

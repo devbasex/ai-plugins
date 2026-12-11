@@ -33,7 +33,7 @@ graph TD
 - `.ndf/` の書き換えには、導入先のリポジトリで人の承認が必要である（共通原則 C7「利用者の設定（`.ndf/`）を書き換える操作は人の承認を省かない。解析で新しく作る場合は除く」）。この設計の承認は NDF の作り方の承認であり、導入先の `.ndf/` を書き換える承認ではない。要求仕様の前提 1 は、作るときも承認を取ると定める
 - 承認ゲートを足さない。承認は手順 0 の中の質問で取る
 - 各設定ファイルのキーの意味は変えない（要求仕様の「含まない」）
-- `ndf worktree init` と `ndf worktree create` が `.ndf/.gitignore` に行を足す今の動きは変えない（受け入れ条件 11）
+- `ndf worktree init` と `ndf worktree create` が `.ndf/.gitignore` に行を足す今の動きは変えない（受け入れ条件 11）。この設計では、`create` に行を足さない引数 `--no-ignore-line` を足し、NDF の開発工程だけが付ける。引数を付けないときの動きは今のままである
 - 工程が書く実行の記録の保存先と `.gitignore` の行は、この変更で扱わない（#2600 の範囲）
 - 設定の一覧は保存先の表、キーの意味はスキーマを唯一の正とし、手順書にコピーしない
 
@@ -280,7 +280,7 @@ graph TD
 | 条件 | 終了コード | 手順 0 の次の動き |
 | --- | --- | --- |
 | git の外（`metrics.protection` が `not_repository`） | 0。計画も質問も作らない | 今の `worktree check` と `project check` の終了コード 1 と同じく、止めずに手順 1 へ進む |
-| 引数の誤り・設定が壊れている（今の `worktree check` の 3 と `project check` の 2 に当たる） | 2 | 先へ進まず、出力を示して利用者に直してもらう |
+| 引数の誤り・設定が壊れている（今の `worktree check` の 3 と `project check` の 2 に当たる）。`project.json` やブランチ戦略のセクションが無いだけのときは、壊れているに数えない | 2 | 先へ進まず、出力を示して利用者に直してもらう |
 | 保護を確かめられない（`unknown`）か、保護されていない個人設定のうち行の追加では直らないものがある。行の追加で直らないのは、索引に残っている、行を足せずにファイルが置かれている、呼び出し元のリンクされた worktree の `.ndf/` に無視されずに置かれている、のどれかである | 3 | 理由と直し方を示し、手順 1 へ進まない |
 | 未処理の項目が残る計画がある（下の「途中で止まった計画の再開」） | 0（`metrics.resume_plan` に計画の ID） | 下の「途中で止まった計画の再開」の表に従う |
 | 解析の質問に回答が必要（`project.json` が無いか古く、測定に回答が必要な項目がある） | 0（`metrics.answers_needed` が真） | AI が今の解析の手順どおり回答を書き、`--plan <同じ ID> --answers` を付けて 2 回目を打つ |
@@ -295,7 +295,7 @@ graph TD
 
 **2 回目の `prepare` は同じ計画を更新する。** `--plan <ID> --answers` を付けた 2 回目は、新しい計画を作らず、同じ ID の計画に `project.json` の項目と質問を足す。測定と容量の案は 1 回目に取得して計画に保存し、2 回目は取り直さない。容量の案のための GitHub の呼び出しは、1 つの計画につき 1 回である。
 
-計画のファイルは、保存先の表に `settings-plan` として足す。置き場はリポジトリの外の NDF の状態のディレクトリ（`settings-plans/<リポジトリの識別子>/<計画の ID>.json`）で、所有者だけが読める普通のファイルにする。リポジトリの中に置かないので、導入先の `.gitignore` によらずコミットに入らない。
+計画のファイルは、保存先の表に `settings-plan` として足す。置き場はリポジトリの外の NDF の状態のディレクトリ（`settings-plans/<チェックアウトの識別子>/<計画の ID>.json`）で、所有者だけが読める普通のファイルにする。チェックアウトの識別子は、メインディレクトリの実パスから求める。同じ remote を持つ clone が複数あっても、計画の保存・列挙・再開・破棄・適用は、ロックと同じ clone の範囲で行う。リポジトリの中に置かないので、導入先の `.gitignore` によらずコミットに入らない。
 
 **計画を作る・置き換える・捨てる・適用するのは、すべて同じロックの中で行う。** ロックは `ndf project write` と同じもの（メインディレクトリの `.ndf/var/locks/` のファイル）である。`apply` は、ロックを取った後で、計画がまだ有効か（捨てられていない・置き換わっていない）と承認を確かめる。そのため、捨てた計画や置き換わった計画で書くことは無い。
 
@@ -314,14 +314,16 @@ graph TD
 | 時点 | 理由 |
 | --- | --- |
 | `apply` の後、未処理と回答待ちの項目が無くなった | 再開するものも、待つ回答も無い |
-| 同じリポジトリで次の `prepare` が計画を作るとき、古い計画に未処理の項目が無い（回答待ちだけが残るものを含む） | 回答が届かなかった計画は、今のファイルの状態から作り直した計画に置き換える。承認済みで書き終えていない項目は無いので、失うものが無い |
+| 同じチェックアウトで次の `prepare` が計画を作るとき、古い計画に未処理の項目が無く、回答待ちの項目に合う回答の記録も無い | 回答が届かなかった計画は、今のファイルの状態から作り直した計画に置き換える。承認済みで書き終えていない項目は無いので、失うものが無い |
 | `ndf settings apply --plan <ID> --discard` を打った | 利用者か手順が明示して捨てた |
 
 未処理の項目が残る計画は、書き終えるか捨てるまで、次の `prepare` でも置き換えない。
 
+**回答待ちの計画は、置き換える前に回答の記録と照合する。** hook が回答を記録した直後、最初の `apply` を打つ前にセッションが止まると、計画の項目はまだ回答待ちのままである。項目の状態だけで置き換えを決めると、利用者が選んだ回答を捨てて承認を問い直すことになる。そこで `prepare` は、同じロックの中で、`apply` と同じ規則（計画の ID・質問のハッシュ・項目の中身の指紋）で古い計画への回答を探す。合う回答があれば、その回答で項目の状態を決め直す（選ばれた項目は未処理、選ばれなかった項目は断られた）。未処理の項目ができれば、置き換えずに再開の対象とし、その ID を `metrics.resume_plan` で返す。
+
 ### 途中で止まった計画の再開
 
-適用の途中でセッションが止まった場合も、人の回答を失わずに続ける。`prepare` は、計画を作る前に、同じリポジトリに未処理の項目が残る計画があるかを見る。あれば、その計画を置き換えずに残し、その ID を `metrics.resume_plan` で返す。
+適用の途中でセッションが止まった場合も、人の回答を失わずに続ける。`prepare` は、計画を作る前に、同じチェックアウトに未処理の項目が残る計画があるかを見る。あれば、その計画を置き換えずに残し、その ID を `metrics.resume_plan` で返す。
 
 **個人設定の保護に必要な行は、再開より先に問う。** 未処理の計画があっても、次の 2 つがそろう場合がある。保護されていない個人設定のファイルが置かれていることと、メインディレクトリの `.ndf/.gitignore` に行を足せば保護できることである。このとき `prepare` は、その行だけを項目に持つ別の計画（保護の計画）を作り、10 で終わる。古い計画とその回答はそのまま残す。手順 0 は、保護の計画を質問して `apply` し、その後で古い計画の再開に進む。
 
@@ -362,10 +364,12 @@ AI が打てるコマンドと、AI が書き換えられるファイルだけ�
 2. ロック（上の「計画と承認の結び付け」）を取り、最後のファイルを書くまで持つ
 3. ロックの中で、計画がまだ有効かを確かめる。無効なら設定を何も書かず、保護の確かめ（6）だけを行って 2 で終わる。有効なら、回答の記録から、この計画の ID・質問のハッシュ・項目の中身の指紋に合う回答を探す。承認が必要な項目のうち、回答で選ばれていない項目は書かない
 4. ロックの中で、項目ごとに今の中身を読み直す。今の中身が「書いた後の中身」なら、既に書いてあったとして飛ばす。「書く前の中身の指紋」と違えば、その項目を書かない。`project.json` と解析の記録の項目は、測定の入力の指紋も今の入力と比べ、違えば書かない。容量の案は計画の値を使い、実績は取り直さない
-5. 書く項目を `.ndf/.gitignore` の行 → `worktree.json` → `project.json` と解析の記録 → `backlog.json` の順に書く。1 項目ごとに、書く前に「書く」行を、書いた後に「書いた」行を、試行の ID を付けて適用の記録に追記する
+5. 書く項目を `.ndf/.gitignore` の行 → `worktree.json` → `project.json` と解析の記録 → `backlog.json` の順に書く。1 つのファイルを書くごとに、書く前に「書く」行を、書いた後に「書いた」行を、試行の ID と項目の ID とファイルのパスを付けて適用の記録に追記する
 6. ロックを外した後、個人設定の保護をメインディレクトリと呼び出し元の worktree で確かめ直し（I2）、結果を `metrics.protection` と、適用の記録の終わりの行に書く
 
 **再開したときの照合。** 前の試行に「書く」行があって「書いた」行の無い項目は、書き込みの直後に止まった可能性がある。打ち直した `apply` は、その項目の今の中身を比べる。「書いた後の中身」と一致すれば、「前の試行 <ID> の書き込みと一致（照合で確定）」と記録する。この記録は、適用が書いたのか、別の操作で同じ中身になったのかを区別できないことを示す。「書く前の中身」のままなら、今回の試行で書く。どちらでもなければ書かない。
+
+複数のファイルを書く項目（`project.json` と解析の記録を書く `project` の項目）は、この照合をファイルごとに行う。「書く」行と「書いた」行もファイルごとに記録する。ファイルを順に置き換える途中で止まると、項目全体は書く前とも書いた後とも一致しないからである。どのファイルも書く前か書いた後のどちらかなら、書く前のファイルだけを今回の試行で書く。1 つでもどちらでもないファイルがあれば、その項目を書かない。
 
 適用の記録の行には、次だけを書く（I7）。
 
@@ -429,7 +433,8 @@ sequenceDiagram
 - **解析が古いだけで `project.json` に差分が無いとき**、計画には解析の記録（`.ndf/analysis/project.json`）を書き直す項目だけが入る。解析の記録は NDF の実行の記録で、利用者の設定ではない（保存先の表の種類 `record`。git で追跡しない）ので、承認を問う項目に数えない。終了コードは上の「終了コードの決め方」のとおり、個人設定の保護とほかの項目で決まる。`apply` は、ロックの中で `project.json` が書く前の指紋のままか、測定の入力が変わっていないかを確かめてから記録を書く。そのため、記録だけの書き直しで設定が書き換わることは無い
 - 承認しなければ書かない。人が回答できない実行でも同じである。どちらの場合も、質問をした回は `apply` を打ち、承認が不要な項目だけを書いて、個人設定の保護を確かめ直す。保護を確かめられなければ、手順 1 へ進まない（決定 9）
 - 手順 0 の後に `worktree.json` が無ければ、開発の工程は `ndf worktree init` を呼ばず、worktree を使わずに進む。無い理由（断った・回答が無い・人のいない実行・前提が変わって書かなかった）は問わない。開発の工程とは、`development-workflow` の後の手順と、そこから呼ぶ並列の作業である
-- 利用者が自分で worktree の工程（Skill `worktree`）を起動したときは、今の動きを変えない（受け入れ条件 11）。`ndf worktree init` と `ndf worktree create` が、今のまま設定と無視の行を作る。利用者が明示して起動したことを承認として扱う
+- `worktree.json` があって開発の工程が worktree を作るときは、`ndf worktree create --no-ignore-line` で作り、`.ndf/.gitignore` に行を足さない。今の `create` は `worktree.json` があると行を足すので、手順 0 で行を断った利用者の `.ndf/.gitignore` を承認の範囲の外で書き換えてしまうためである。開発の工程の手順書と、NDF が単位の作業場所や設計の開き直しのために打つ `create` は、すべてこの引数を付ける
+- 利用者が自分で worktree の工程（Skill `worktree`）を起動したときは、今の動きを変えない（受け入れ条件 11）。`ndf worktree init` と `ndf worktree create`（`--no-ignore-line` を付けない）が、今のまま設定と無視の行を作る。利用者が明示して起動したことを承認として扱う
 - 既に `project.json` と `worktree.json` があるリポジトリでは、手順 0 は容量の案を作らない。容量の案は棚卸しの手順が `prepare --drafts` を打って示し、棚卸しの質問で承認を取って `apply` で書く。これが、既にあるリポジトリで容量の根拠を確かめて承認する起点になる
 
 ## 非機能の実現方式
@@ -575,13 +580,13 @@ git の欄は、保護の確かめで増える起動の数である（メイン�
 | 順 | 状態 | 手順 0 の扱い |
 | --- | --- | --- |
 | 1 | 索引に残っている（追跡されているかステージされている。作業ツリーから消したものを含む） | 手順 1 へ進まずに止まる。人に、追跡を外すこと（`git rm --cached <パス>`）と、既にコミットされた履歴に値が残っていないかの確認を求める。履歴の書き換えは戻せない操作なので、NDF は行わない |
-| 2 | 無視されている | 何もしない |
+| 1a | 呼び出し元のリンクされた worktree の `.ndf/` に、無視されずに置かれている（メインディレクトリで無視されているかは問わない） | メインディレクトリに行を足しても、worktree のブランチの `.ndf/.gitignore` には効かない。そのため質問には入れず、手順 1 へ進まずに止まる。ファイルをメインディレクトリへ移すよう示す（個人設定はメインディレクトリからしか読まない）。2 より先に見るのは、メインディレクトリで無視されていても worktree のファイルは `git add -A` でステージされるためである |
+| 2 | メインディレクトリで無視されている | 何もしない |
 | 3 | メインディレクトリで無視されず、行を足せる | 足す行を手順 0 の質問に入れる（5 で断られて状態が同じなら入れない）。承認されれば `apply` がメインディレクトリの `.ndf/.gitignore` に足す |
-| 3a | 呼び出し元のリンクされた worktree の `.ndf/` に、無視されずに置かれている | メインディレクトリに行を足しても、worktree のブランチの `.ndf/.gitignore` には効かない。そのため質問には入れず、手順 1 へ進まずに止まる。ファイルをメインディレクトリへ移すよう示す（個人設定はメインディレクトリからしか読まない） |
-| 4 | 行を足せない（`.ndf/.gitignore` に書けない、否定の行 `!` で外されている など） | ファイルが置かれていれば止まり、理由を示す。置かれていなければ 1 行の案内を出して進む |
+| 4 | 行を足せない（`.ndf/` か `.ndf/.gitignore` がシンボリックリンク、または書けない）。否定の行 `!` で外されているだけなら 3 に当たり、末尾に足した行が否定より後に読まれて効く | ファイルが置かれていれば止まり、理由を示す。置かれていなければ 1 行の案内を出して進む |
 | 5 | 3 で承認されなかった・人が回答できない | 手順 0 の最後の確かめ（`apply`）で、ファイルが置かれていれば止まる。置かれていなければ 1 行の案内を出して進む。断った行は、足す行の中身と個人設定のファイルの置き場が同じあいだは問い直さない（利用者が見直しを求めたときは問う） |
 
-- 選んだ案（つづき）: `worktree.local.json` の行は、`worktree.json` を作る項目に含めて 1 つの選択肢で問う。`worktree.json` を作らないと回答したら、開発の工程は `ndf worktree init` を呼ばない。利用者が自分で worktree の工程を起動したときの `ndf worktree init` と `create` は、今のまま行を足す
+- 選んだ案（つづき）: `worktree.local.json` の行は、`worktree.json` を作る項目に含めて 1 つの選択肢で問う。`worktree.json` を作らないと回答したら、開発の工程は `ndf worktree init` を呼ばない。`worktree.json` が既にあって開発の工程が worktree を作るときは、`create --no-ignore-line` で行を足さずに作る。利用者が自分で worktree の工程を起動したときの `ndf worktree init` と `create` は、今のまま行を足す
 - 理由: 手順 0 は必ず通るので、worktree を使わないリポジトリにも、今あるリポジトリにも同じ経路で届く。この設計の承認は NDF の作り方の承認で、導入先の `.ndf/` を書き換える承認ではないので、導入先の利用者の承認を手順 0 の質問で取る。足りない行は、設定のそろったリポジトリでも手順 0 の質問に入るので、その回に承認して足せる。一度断った行は、足す行と個人設定の置き場が同じあいだは問い直さないので、新しい判断の無い場面で利用者を止めない。保護できない個人設定が置かれたまま進むと、NDF の工程のコミットに入りうるので、手順 1 へ進まずに止めて、NDF の作業がコミットを作らないようにする。確かめを手順 0 の最後に行うので、質問を待つ間に置かれた個人設定も見つかる。索引を先に見るので、作業ツリーから消しても索引に残る値を見逃さない
 - 採らなかった案: 承認を待たずに行を足す（導入先の利用者が承認していない `.ndf/` の書き換えになり、C7 に当たる）
 - 採らなかった案: 保護できないときに警告だけを出して進む（警告の後のコミットで、個人の提出先や端末固有の値がリポジトリの閲覧者に届く）
@@ -657,7 +662,7 @@ git の欄は、保護の確かめで増える起動の数である（メイン�
 
 | 受け入れ条件・不変条件 | どの振る舞いで縛るか | どう壊したら落ちるべきか |
 | --- | --- | --- |
-| 1 | 設定の無いリポジトリの `prepare` が、作る 2 つと、提案のすべてについてパスと置くと働くことを返し、10 で終わり、設定ファイルと `.gitignore` を書かない | 提案の行を 1 つ落とす・承認の前に設定か `.gitignore` を書くと落ちる |
+| 1 | 設定の無いリポジトリ（`project.json` が無く、ブランチ戦略も未設定）の `prepare` が、作る 2 つと、提案のすべてについてパスと置くと働くことを返し、10 で終わり、設定ファイルと `.gitignore` を書かない。`branch_strategy` のセクションが無い `project.json` でも 2 で止まらない | 提案の行を 1 つ落とす・承認の前に設定か `.gitignore` を書く・ブランチ戦略の未設定を壊れた設定として 2 を返すと落ちる |
 | 1 | 設定がそろい無視の行もあるリポジトリの `prepare` は 0 で終わり、`worktree check` と `project check` と同じ判定を `metrics` に返す | 問う項目が無いのに 10 を返す・判定が今のコマンドと違うと落ちる |
 | 2・I4 | 種類 `ndf_settings` のどれかの行の `create` か `review` の項目（who・when・trigger のどれか）を空にすると、`ndf check` が失敗する | 検査が空を通すと落ちる |
 | 3 | 課題管理先が GitHub で、`### 順位` の表と閉じた Issue の番号が一致する行の Size から、条件に合うマイルストーンが 3 件以上なら容量は和の中央値で、使った名前と和が根拠に出る。2 件以下・読めないときは容量を書かず、理由が出る | 平均にする・Issue が 2 件のマイルストーンを数える・閉じた Issue に無い行の Size を足す・固定の値を置くと落ちる |
@@ -668,17 +673,19 @@ git の欄は、保護の確かめで増える起動の数である（メイン�
 | 6 | `show` が、個人設定の値を共有設定より優先して返し、個人設定が無ければ共有設定の値を返す（`document` と `worktree`） | 重ねの順を逆にすると落ちる |
 | I3 | 個人設定に `production`、`location`、本番の提出先の `auth` を書いても、実効設定は共有設定の値のままで、重ねなかったキーが出る | 配列を丸ごと置き換える・本番の `auth` を重ねると落ちる |
 | I5 | `auth` に形に合わない値を書くと、`show` の結果 JSON と診断にその値の文字列が含まれない | 値を診断に出すと落ちる |
-| 7・I2 | worktree の設定の無いリポジトリで、無視の行を承認して `apply` した後、2 つの個人設定を置いて `git add -A` してもステージされない | 行を足さないと落ちる |
+| 7・I2 | worktree の設定の無いリポジトリで、無視の行を承認して `apply` すると、`.ndf/.gitignore` に 2 つの個人設定の行が効く形（後ろに否定の行が無い）で入る。その後、2 つの個人設定を置いて保護を確かめると `ok` になる（索引と無視の判定の結果は差し替えて与える）。実際に `git add -A` でステージされないことは、受け入れ条件 7 の手動の確認で見る | 行を足さない・否定の行の前に足して `already` にすると落ちる |
 | 8 | 設定がそろい、個人設定のファイルが無く、無視の行だけが足りないリポジトリで、`prepare` が足す行を問う項目にして 10 で終わる | 問わずに 0 を返すと落ちる |
 | 8 | 行を持つ `.ndf/.gitignore` に `apply` すると、今の行が残り、無い行だけが `/` 付きの形で足され、2 回打っても増えない | ファイルを上書きする・重ねて足すと落ちる |
-| I2 | 個人設定が索引に残っている（作業ツリーから消してステージだけに残るものを含む）・行を足せずに置かれている・リンクされた worktree の `.ndf/` に無視されずに置かれているとき、質問を作らずに `prepare` と `apply` が 3 で終わり、理由と直し方を返す。行を足せて置かれているときは、`prepare` は足す行を問う項目にして 10 で終わる | 警告だけで 0 を返す・ファイルの有無を索引より先に見る・メインディレクトリだけを見ると落ちる |
+| I2 | 個人設定が索引に残っている（作業ツリーから消してステージだけに残るものを含む）・行を足せずに置かれている・リンクされた worktree の `.ndf/` に無視されずに置かれているとき（メインディレクトリでは無視されている場合を含む）、質問を作らずに `prepare` と `apply` が 3 で終わり、理由と直し方を返す。行を足せて置かれているときは、`prepare` は足す行を問う項目にして 10 で終わる | 警告だけで 0 を返す・ファイルの有無を索引より先に見る・メインディレクトリだけを見る・メインディレクトリの無視を worktree の置き忘れより先に確定すると落ちる |
 | I2 | 解析の記録だけを書き直す項目があり、保護されていない個人設定もあるとき、`prepare` は 0 を返さない | 解析の記録を優先して 0 を返すと落ちる |
 | I2 | `prepare` の後、`apply` の前に、保護されていない個人設定を置くと、承認の有無によらず `apply` が 3 で終わる | `apply` が保護を確かめ直さないと落ちる |
-| I6 | 回答の記録が無いまま `apply` を打つと、承認が必要な項目を書かずに 4 で終わり、承認が不要な項目と保護の確かめは行う。別の計画を指す回答や、選ばれていない項目も書かない | 記録なしで書く・別の計画の回答で書くと落ちる |
+| I6 | 回答の記録が無いまま `apply` を打つと、承認が必要な項目を書かずに承認待ち（status `gate`、終了コード 10）で終わり、承認が不要な項目と保護の確かめは行う。別の計画を指す回答や、選ばれていない項目も書かない | 記録なしで書く・別の計画の回答で書く・4（ベースブランチとの衝突）で終わると落ちる |
 | I6 | 同じ会話で `prepare` を打ち直すと、質問のハッシュが前の計画と違い、前の計画への回答で後の計画の項目が書かれない | 質問のハッシュに計画の ID を含めないと落ちる |
 | 計画の消し方 | 「どれも書かない」を選んだ回答の後の `apply` は、承認が必要な項目を書かずに計画を消す。未処理の項目の無い計画（回答待ちだけが残るものを含む）は、次の `prepare` が置き換える | 断った計画を残す・回答の無い計画を残し続けると落ちる |
 | 再開 | 未処理の項目が残る計画があると、`prepare` は新しい計画を作らずにその ID を返し、`apply` が残りを書く | 未処理の項目のある計画を置き換えると落ちる |
+| 再開 | hook が回答を記録した後、最初の `apply` の前に止まった計画（項目は回答待ちのまま）があると、次の `prepare` は置き換えずにその ID を `resume_plan` で返し、`apply` が回答で選ばれた項目を書く | 回答待ちの項目だけを見て置き換え、承認を問い直すと落ちる |
 | 再開 | 承認後に前提が変わった項目は失効し、未処理の項目が無くなった計画は消え、次の `prepare` が新しい計画を作る。一部だけを選んだ回答では、選ばれなかった項目が「断られた」になり、計画が残り続けない | 失効や未選択の項目で計画を残すと落ちる |
+| 再開 | `project` の項目で `project.json` を書いた後、解析の記録を書く前に止まると、打ち直した `apply` は `project.json` を照合で確定し、解析の記録だけを書いて計画を消す | 項目全体を失効させる・書き終えた `project.json` を書き直すと落ちる |
 | 再開 | 再開の `apply` でどの項目の状態も変わらない（記録を開けない）と、`metrics.progressed` が偽になる | 変わらないのに真を返すと落ちる |
 | 再開と保護 | 未処理の計画があり、行を足せば保護できる個人設定が置かれているとき、`prepare` は古い計画を残したまま、無視の行だけの計画を作って 10 で終わる | 古い計画へ戻るだけで行を問わない・古い計画を捨てると落ちる |
 | 回答の確定 | 同じ計画と質問に 2 件目の回答が届くと、hook は記録せず、`apply` は 1 件目の回答で選ばれた項目だけを書く | 後の回答で上書きすると落ちる |
@@ -699,8 +706,9 @@ git の欄は、保護の確かめで増える起動の数である（メイン�
 | 計画の置き場 | 計画のファイルはリポジトリの外にあり、所有者だけが読める | リポジトリの `.ndf/` に置くと落ちる |
 | `--root` | リンクされた worktree を `--root` に渡しても、`apply` はメインディレクトリの `.ndf/` に書く | 呼び出し元の worktree に書くと落ちる |
 | 11 | 今の worktree の init と gitignore のテストがそのまま通る | 併合の共通化で worktree の重ね方が変わると落ちる |
+| 決定 9 | `worktree.json` があるリポジトリで `ndf worktree create --no-ignore-line` を打つと、`.ndf/.gitignore` を変えずに worktree を作る。単位の作業場所と設計の開き直しが組み立てる `create` のコマンドに `--no-ignore-line` が入る（コマンドを打つ部分を差し替えて確かめる） | 開発工程の `create` が、断られた行を足すと落ちる |
 
-手順書の変更は、文言を照合するテストを書かない。対象は、手順 0 の質問の形と、`worktree.json` を断った後に開発の工程が `ndf worktree init` を呼ばないことである。要求仕様の手動確認（リリースの後に設定の無いリポジトリで手順 0 を実行する）で確かめる。hook が回答を記録する振る舞いは、今の `launch-answer` のテストと同じく、hook に渡す入力を組み立てて確かめる。
+手順書の変更は、文言を照合するテストを書かない。対象は、手順 0 の質問の形と、`worktree.json` を断った後に開発の工程が `ndf worktree init` を呼ばないことである。要求仕様の手動確認（リリースの後に設定の無いリポジトリで手順 0 を実行する）で確かめる。承認した無視の行で個人設定が `git add -A` でステージされないことも、単体テストで `git add -A` を打たずに、同じ手動確認で確かめる。hook が回答を記録する振る舞いは、今の `launch-answer` のテストと同じく、hook に渡す入力を組み立てて確かめる。
 
 詳細設計は [design-detail.md](./design-detail.md) にある（新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにした）。
 
@@ -708,7 +716,7 @@ git の欄は、保護の確かめで増える起動の数である（メイン�
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #1512 | 実装する | — | `plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/schemas/ndf-settings/document.schema.json`（新設）、`plugins/ndf/contracts/schemas/ndf-settings/document-local.schema.json`（新設）、`plugins/ndf/contracts/schemas/io/settings.result.schema.json`、`plugins/ndf/contracts/schemas/io/settings.args.schema.json`、`plugins/ndf/contracts/schemas/io/project.result.schema.json`、`plugins/ndf/src/ndf/core/places.py`、`plugins/ndf/src/ndf/core/settings_overlay.py`（新設）、`plugins/ndf/src/ndf/domains/settings/cli.py`、`plugins/ndf/src/ndf/domains/settings/launch_config_cli.py`、`plugins/ndf/src/ndf/domains/settings/prepare.py`（新設）、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py`（新設）、`plugins/ndf/src/ndf/domains/settings/apply.py`（新設）、`plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py`、`plugins/ndf/src/ndf/adapters/launch_records.py`、`plugins/ndf/src/ndf/domains/project/cli.py`、`plugins/ndf/src/ndf/domains/project/write.py`、`plugins/ndf/src/ndf/domains/backlog/capacity_decide.py`（新設）、`plugins/ndf/src/ndf/domains/backlog/issues_gh.py`、`plugins/ndf/src/ndf/domains/worktree/ndf_settings.py`、`plugins/ndf/src/ndf/checks/spec_model.py`、`plugins/ndf/src/ndf/checks/spec_docs.py`、`plugins/ndf/src/ndf/checks/spec_render.py`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/project-analysis.md`、`plugins/ndf/skills/development-workflow/references/document-destinations.md`、`plugins/ndf/skills/document-systems/SKILL.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/tests/domains/settings/test_settings_prepare.py`（新設）、`plugins/ndf/tests/domains/settings/test_settings_apply.py`（新設）、`plugins/ndf/tests/domains/settings/test_settings_overlay.py`（新設）、`plugins/ndf/tests/domains/backlog/test_capacity.py`（新設）、`plugins/ndf/tests/domains/hooks/test_launch_answer.py`、`plugins/ndf/tests/checks/test_spec_docs.py`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-project-settings.md`、`docs/glossary/ndf-worktree.md` |
+| #1512 | 実装する | — | `plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/contracts/domains/entrypoints.json`、`plugins/ndf/contracts/hooks/guards.json`、`plugins/ndf/contracts/schemas/ndf-settings/document.schema.json`（新設）、`plugins/ndf/contracts/schemas/ndf-settings/document-local.schema.json`（新設）、`plugins/ndf/contracts/schemas/io/settings.result.schema.json`、`plugins/ndf/contracts/schemas/io/settings.args.schema.json`、`plugins/ndf/contracts/schemas/io/project.result.schema.json`、`plugins/ndf/src/ndf/core/places.py`、`plugins/ndf/src/ndf/core/settings_overlay.py`（新設）、`plugins/ndf/src/ndf/domains/settings/cli.py`、`plugins/ndf/src/ndf/domains/settings/launch_config_cli.py`、`plugins/ndf/src/ndf/domains/settings/prepare.py`（新設）、`plugins/ndf/src/ndf/domains/settings/prepare_decide.py`（新設）、`plugins/ndf/src/ndf/domains/settings/apply.py`（新設）、`plugins/ndf/src/ndf/domains/hooks/guards/launch_answer.py`、`plugins/ndf/src/ndf/adapters/launch_records.py`、`plugins/ndf/src/ndf/domains/project/cli.py`、`plugins/ndf/src/ndf/domains/project/write.py`、`plugins/ndf/src/ndf/domains/backlog/capacity_decide.py`（新設）、`plugins/ndf/src/ndf/domains/backlog/issues_gh.py`、`plugins/ndf/src/ndf/domains/worktree/ndf_settings.py`、`plugins/ndf/src/ndf/domains/worktree/create.py`、`plugins/ndf/src/ndf/domains/worktree/cli.py`、`plugins/ndf/src/ndf/progress/units_invoke.py`、`plugins/ndf/src/ndf/progress/redo.py`、`plugins/ndf/src/ndf/checks/spec_model.py`、`plugins/ndf/src/ndf/checks/spec_docs.py`、`plugins/ndf/src/ndf/checks/spec_render.py`、`plugins/ndf/docs/contracts/ndf-settings.md`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/skills/development-workflow/SKILL.md`、`plugins/ndf/skills/development-workflow/references/project-analysis.md`、`plugins/ndf/skills/development-workflow/references/document-destinations.md`、`plugins/ndf/skills/document-systems/SKILL.md`、`plugins/ndf/skills/worktree/SKILL.md`、`plugins/ndf/skills/issue-plan-strategy/SKILL.md`、`plugins/ndf/skills/development-workflow/references/issue-trackers.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/tests/domains/settings/test_settings_prepare.py`（新設）、`plugins/ndf/tests/domains/settings/test_settings_apply.py`（新設）、`plugins/ndf/tests/domains/settings/test_settings_overlay.py`（新設）、`plugins/ndf/tests/domains/backlog/test_capacity.py`（新設）、`plugins/ndf/tests/domains/hooks/test_launch_answer.py`、`plugins/ndf/tests/checks/test_spec_docs.py`、`docs/glossary/glossary.json`、`docs/glossary.md`、`docs/glossary/ndf-project-settings.md`、`docs/glossary/ndf-worktree.md` |
 
 ## 未確認のまま残ること
 

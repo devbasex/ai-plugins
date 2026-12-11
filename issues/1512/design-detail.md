@@ -20,8 +20,9 @@ plugins/ndf/
 │   ├── core/
 │   │   ├── places.py                     add_ignore_line を公開する
 │   │   └── settings_overlay.py *         共有設定に個人設定を重ねる（純粋）
-│   ├── adapters/launch_records.py        回答のラベルの読み取り・回答できる会話
+│   ├── adapters/launch_records.py        回答のラベルの読み取り・回答できる会話・パスそのもののロック
 │   ├── checks/spec_model.py・spec_docs.py・spec_render.py
+│   ├── progress/units_invoke.py・redo.py 開発工程の create に --no-ignore-line
 │   └── domains/
 │       ├── settings/
 │       │   ├── cli.py                    prepare・apply・show の入口
@@ -33,9 +34,10 @@ plugins/ndf/
 │       ├── project/cli.py・write.py      --digest と書き出しの公開
 │       ├── backlog/capacity_decide.py *  容量の案（純粋）
 │       ├── backlog/issues_gh.py          閉じたマイルストーンの取得
-│       └── worktree/ndf_settings.py      併合を core へ移す
+│       ├── worktree/ndf_settings.py      併合を core へ移す
+│       └── worktree/create.py・cli.py    create --no-ignore-line
 ├── docs/contracts/ndf-settings.md・commands.md・files.md   ndf check --write-spec が生成する
-├── skills/                               手順書 6 本
+├── skills/                               手順書 9 本
 └── tests/                                下の「単体テストの観点」
 ```
 
@@ -66,21 +68,25 @@ settings/cli → settings/prepare・settings/apply
 | `contracts/schemas/io/project.result.schema.json` | 変更 | `ndf project write` の結果 | — | スキーマ | `metrics.digest` |
 | `src/ndf/core/places.py` | 変更 | 保存先の解決 | `adapters/git` | モジュール | `add_ignore_line`（`_add_ignore_line` を公開に改名） |
 | `src/ndf/core/settings_overlay.py` | 新設 | 個人設定を重ねる純粋な処理 | 標準ライブラリ | モジュール | `merge`・`overlay_destinations`・`auth_problems` |
-| `src/ndf/adapters/launch_records.py` | 変更 | 承認の記録の読み書き | 標準ライブラリ・`filelock` | モジュール | `answer_session`・`chosen_labels` |
+| `src/ndf/adapters/launch_records.py` | 変更 | 承認の記録の読み書き | 標準ライブラリ・`filelock` | モジュール | `answer_session`・`chosen_labels`・`lock_at_path`（新設）・`file_lock`（中身を `lock_at_path` へ寄せる） |
 | `src/ndf/checks/spec_model.py` | 変更 | 規約のモデル | 契約の表 | `NdfSettingsSpec`・モジュール | `NdfSettingsSpec`（欄を足す）・`ndf_settings`（変更）・`scope_of`（新設） |
 | `src/ndf/checks/spec_docs.py` | 変更 | 規約の検査 | `spec_model` | モジュール | `lifecycle_errors`（新設）・`decl_findings`（変更） |
 | `src/ndf/checks/spec_render.py` | 変更 | 規約の文書の生成 | `spec_model` | モジュール | `page_ndf_settings`・`_ndf_settings`（変更）・`_lifecycle_table`（新設） |
 | `src/ndf/domains/settings/cli.py` | 変更 | `ndf settings` の入口 | `prepare`・`apply`・`settings_overlay` | モジュール | `_parser`・`main`（変更）・`show`（新設） |
 | `src/ndf/domains/settings/launch_config_cli.py` | 変更 | 起動の承認 | `launch_records` | モジュール | `_answer_session`（`launch_records.answer_session` を呼ぶ） |
-| `src/ndf/domains/settings/prepare.py` | 新設 | 計画を作り、保存し、保護を確かめる | `prepare_decide`・`project`・`worktree.setup`・`backlog`・`launch_records` | モジュール | `prepare`・`probe_protection`・`plan_lock`・`load_plan`・`save_plan`・`drop_plan`・`repo_plans`・`repo_label` |
-| `src/ndf/domains/settings/prepare_decide.py` | 新設 | 計画の項目・質問・状態・終了コードの判定 | 標準ライブラリ | モジュール | `personal_rels`・`classify`・`overall`・`build_items`・`build_question`・`prepare_exit`・`apply_exit`・`settle`・`refused_before` |
-| `src/ndf/domains/settings/apply.py` | 新設 | 承認された項目を書き、記録する | `prepare`・`prepare_decide`・`project.cli`・`places`・`launch_records` | モジュール | `apply`・`_approved`・`_write_item`・`_reconcile`・`_log` |
+| `src/ndf/domains/settings/prepare.py` | 新設 | 計画を作り、保存し、保護を確かめる | `prepare_decide`・`project`・`worktree.setup`・`backlog`・`launch_records` | モジュール | `prepare`・`probe_protection`・`plan_lock`・`load_plan`・`save_plan`・`drop_plan`・`repo_plans`・`checkout_key`・`repo_label` |
+| `src/ndf/domains/settings/prepare_decide.py` | 新設 | 計画の項目・質問・状態・終了コードの判定 | 標準ライブラリ | モジュール | `personal_rels`・`classify`・`overall`・`build_items`・`build_question`・`prepare_exit`・`apply_exit`・`approved`・`settle`・`refused_before` |
+| `src/ndf/domains/settings/apply.py` | 新設 | 承認された項目を書き、記録する | `prepare`・`prepare_decide`・`project.cli`・`places`・`launch_records` | モジュール | `apply`・`_write_item`・`_reconcile`・`_log` |
 | `src/ndf/domains/hooks/guards/launch_answer.py` | 変更 | 承認の質問への回答の記録 | `launch_records` | モジュール | `check`・`_request`（変更）・`_settings_answer`（新設） |
 | `src/ndf/domains/project/cli.py` | 変更 | `ndf project` の入口 | `project.write` | モジュール | `_write`・`_parser`・`_report_write`（変更）・`commit`（`_commit` を公開に改名） |
 | `src/ndf/domains/project/write.py` | 変更 | 解析の書き出しの計画 | — | モジュール | `plan_digest`（新設） |
 | `src/ndf/domains/backlog/capacity_decide.py` | 新設 | 容量の案と根拠 | `backlog.table_decide` | モジュール | `capacity_draft` |
 | `src/ndf/domains/backlog/issues_gh.py` | 変更 | GitHub の Issue とマイルストーン | `adapters/github` | モジュール | `closed_milestones`（新設） |
 | `src/ndf/domains/worktree/ndf_settings.py` | 変更 | worktree の設定を読む | `core/settings_overlay` | モジュール | `_merge` を消し `settings_overlay.merge` を呼ぶ |
+| `src/ndf/domains/worktree/create.py` | 変更 | worktree を作る | `worktree.setup` | モジュール | `create`（引数 `add_ignore` を足す） |
+| `src/ndf/domains/worktree/cli.py` | 変更 | `ndf worktree` の入口 | `worktree.create` | モジュール | `_parser`（`create --no-ignore-line`） |
+| `src/ndf/progress/units_invoke.py` | 変更 | 単位の実行 | `ndf` のコマンド | モジュール | `_created`（`--no-ignore-line` を付ける） |
+| `src/ndf/progress/redo.py` | 変更 | 設計の開き直し | `ndf` のコマンド | モジュール | `ensure_workspace`（`--no-ignore-line` を付ける） |
 
 ## 保存先の表の列と設定の検査
 
@@ -118,7 +124,7 @@ settings/cli → settings/prepare・settings/apply
 | `SCOPE_WORDS` | 定数 | `checks/spec_render.py` | `{"shared": "共有", "personal": "個人", "both": "両方"}`（今の 2 値の辞書を置き換える） |
 | 行 `document` | 表の行 | `ndf-files.json` | 場所 `ndf`・`document.json`・`tracked` 真 |
 | 行 `document-local` | 表の行 | 同上 | 場所 `ndf-main`・`document.local.json`・`tracked` 偽・`overlays` `document`・`keys` `["destinations"]` |
-| 行 `settings-plan` | 表の行 | 同上 | 場所 `state-root`・`settings-plans/<repo>/<id>.json`・種類 `record`・`ends` `run` |
+| 行 `settings-plan` | 表の行 | 同上 | 場所 `state-root`・`settings-plans/<checkout>/<id>.json`・種類 `record`・`ends` `run` |
 | 行 `settings-apply-log` | 表の行 | 同上 | 場所 `state-root`・`settings-apply.jsonl`・種類 `record`・`ends` `kept` |
 
 設定ごとの列の値は、設計書の「設定ごとの定義」の表をそのまま写す。`step0` は表の「手順 0」の列（作る → `create`・提案する → `propose`・扱わない → `none`）である。
@@ -152,13 +158,14 @@ settings/cli → settings/prepare・settings/apply
 | `prepare` | `domains/settings/prepare.py` | 新設 | `(root: Path, drafts: bool, plan_id: str \| None, answers: Path \| None, reask_ignore: bool, env: Mapping[str, str]) -> tuple[dict[str, Any], int]` | 設計書の「`prepare` の終了コードの決め方」の順に判定し、結果 JSON と終了コードを返す |
 | `probe_protection` | `domains/settings/prepare.py` | 新設 | `(main: Path, caller: Path, rels: Sequence[str]) -> Probe` | メインディレクトリと呼び出し元の worktree で、個人設定のパスごとに索引・無視・ファイルの有無・行を足せるかを調べる |
 | `plan_lock` | `domains/settings/prepare.py` | 新設 | `(main: Path) -> FileLock` | `ndf project write` と同じロック（`strategy_write.lock_at`、待ちの上限 `branch-strategy.write-lock`）を返す |
-| `repo_label` | `domains/settings/prepare.py` | 新設 | `(main: Path) -> str` | 記録に書くリポジトリの識別子（設計書の「計画の適用の約束」の表の 1 行目）を返す |
-| `repo_plans` | `domains/settings/prepare.py` | 新設 | `(label: str) -> list[Path]` | 同じリポジトリの計画のファイルを、作った順に返す |
-| `load_plan` | `domains/settings/prepare.py` | 新設 | `(label: str, plan_id: str) -> dict[str, Any] \| None` | 計画を読む。無い・版が違う・壊れているは `None`（無効な計画） |
-| `save_plan` | `domains/settings/prepare.py` | 新設 | `(label: str, plan: Mapping[str, Any]) -> Path` | 所有者だけが読めるファイルへ、一時ファイルを経て書く |
-| `drop_plan` | `domains/settings/prepare.py` | 新設 | `(label: str, plan_id: str) -> None` | 計画を消す。無ければ何もしない |
+| `repo_label` | `domains/settings/prepare.py` | 新設 | `(main: Path) -> str` | 記録に書くリポジトリの識別子（設計書の「計画の適用の約束」の表の 1 行目）を返す。計画の置き場と列挙には使わない |
+| `checkout_key` | `domains/settings/prepare.py` | 新設 | `(main: Path) -> str` | 計画の置き場と列挙の範囲にするチェックアウト（clone）の識別子。メインディレクトリの実パスの SHA-256 の先頭 16 桁 |
+| `repo_plans` | `domains/settings/prepare.py` | 新設 | `(checkout: str) -> list[Path]` | 同じチェックアウトの計画のファイルを、作った順に返す |
+| `load_plan` | `domains/settings/prepare.py` | 新設 | `(checkout: str, plan_id: str) -> dict[str, Any] \| None` | 計画を読む。無い・版が違う・壊れている・計画の `main` が今のメインディレクトリと違うは `None`（無効な計画） |
+| `save_plan` | `domains/settings/prepare.py` | 新設 | `(checkout: str, plan: Mapping[str, Any]) -> Path` | 所有者だけが読めるファイルへ、一時ファイルを経て書く |
+| `drop_plan` | `domains/settings/prepare.py` | 新設 | `(checkout: str, plan_id: str) -> None` | 計画を消す。無ければ何もしない |
 | `personal_rels` | `domains/settings/prepare_decide.py` | 新設 | `(rows: Sequence[Mapping[str, Any]]) -> list[str]` | 種類 `ndf_settings`・`tracked` 偽・場所 `ndf` か `ndf-main` の行の、`.ndf/` からの相対パス（今は 2 つ） |
-| `classify` | `domains/settings/prepare_decide.py` | 新設 | `(probe: Probe) -> dict[str, PathState]` | 決定 9 の表の順 1〜5（と 3a）で、パスごとの状態を決める |
+| `classify` | `domains/settings/prepare_decide.py` | 新設 | `(probe: Probe) -> dict[str, PathState]` | 決定 9 の表の順 1〜5（と 1a）で、パスごとの状態を決める |
 | `overall` | `domains/settings/prepare_decide.py` | 新設 | `(states: Mapping[str, PathState], refused: bool) -> tuple[Protection, bool]` | `metrics.protection` の値と、行の追加だけで直るか（fixable）を返す |
 | `build_items` | `domains/settings/prepare_decide.py` | 新設 | `(facts: PrepareFacts) -> list[Item]` | 設計書の「`prepare` は、ファイルごとの状態で測定と案を分ける」の表で、計画の項目を作る |
 | `build_question` | `domains/settings/prepare_decide.py` | 新設 | `(plan_id: str, items: Sequence[Item], proposals: Sequence[Mapping[str, Any]]) -> dict[str, Any]` | `AskUserQuestion` へそのまま渡す `questions`（複数選択・項目ごとの選択肢と「どれも書かない」）を作る |
@@ -181,28 +188,32 @@ settings/cli → settings/prepare・settings/apply
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `prepare` | git の外 | `git rev-parse --show-toplevel` が失敗 | `check.repo_dirs` の前に自分で打つ | 計画も質問も作らずに返す | `metrics.protection` が `not_repository`、0 | 無し |
-| `prepare` | 共有設定が壊れている | `worktree.json`・`project.json` が読めない、ブランチ戦略が読めない | `setup.state`・`ndf_settings.strategy`・`check.judge` | 止める | 種類 `invalid` で 2。保護は見ない（設計書の「進む条件」の 1） | 直して打ち直す |
+| `prepare` | 共有設定が壊れている | `worktree.json`・`project.json` が JSON として読めない・スキーマに通らない。`project.json` に `branch_strategy` のセクションがあり、スキーマに通らないか旧いキーが残る | `setup.state`・`ndf_settings.strategy`・`check.judge` | 止める | 種類 `invalid` で 2。保護は見ない（設計書の「進む条件」の 1） | 直して打ち直す |
 | `prepare` | 解析を判定できない | `check.judge` の `CheckError` | `check.judge` | 止める | 種類 `invalid` で 2 | 打ち直す |
-| `prepare` | `--plan` の計画が無い・別のリポジトリ | 捨てた・置き換わった | `load_plan` | 止める | 種類 `invalid` で 2。`--plan` なしで打ち直す案内 | 打ち直す |
+| `prepare` | `--plan` の計画が無い・別のチェックアウトの計画 | 捨てた・置き換わった | `load_plan` | 止める | 種類 `invalid` で 2。`--plan` なしで打ち直す案内 | 打ち直す |
 | `prepare` | 実績を読めない | GitHub のリモートが無い・`gh` が失敗・`issues.primary` が `redmine` | `issues_gh.closed_milestones` の呼び出し | 既定値で続ける | 容量の案を出さず、根拠に理由を書く（設計書のとおり失敗にしない） | 次の手順 0 か棚卸しで再び試す |
 | `prepare` | 測定が締め切りを超えた | `project measure` と同じ締め切り | `measure_project` | 測定の結果の `unknown` の項目のまま続ける | 今の `project measure` と同じ | 無し |
 | `probe_protection` | git のコマンドが失敗 | 終了コード 128 など | `git ls-files`・`git check-ignore` の終了コード | 呼び出し元へ返す | `unknown` → 3 | 打ち直す |
 | `save_plan` | 書けない | 状態のディレクトリに書けない | `OSError` | 止める | 種類 `invalid` で 2（計画が無いと承認を結び付けられない） | 打ち直す |
 | `plan_lock` | 待ちの上限を超えた | 別の `prepare`・`apply`・`project write` が書いている | `filelock.Timeout` | 止める | 種類 `check_failed` で 1。「別の実行が設定を書いています」（`ndf project write` と同じ文） | 終わってから打ち直す |
 
+**ブランチ戦略が無いことは、壊れた設定に数えない。** 今の `ndf_settings.strategy` は、`branch_strategy` のセクションが無いときも `NdfSettingsError` を投げる。そのまま `prepare` が呼ぶと、NDF を初めて導入するリポジトリで手順 0 が 2 で止まり、利用者は `project.json` と `worktree.json` を作る承認にたどり着けない。そこで `prepare` は、`project.json` が無いか、`branch_strategy` のセクションが無いときは `strategy` を呼ばず、ブランチ戦略を「未設定」として扱う。セクションがあって読めないときだけ、上の表の「共有設定が壊れている」で 2 を返す。
+
 `git check-ignore` は、無視されたパスが 1 つも無いと 1 で終わる。そのため、0 と 1 を成功、それ以外を失敗とする。`-v -n` を付けると、パスごとに「出所・行番号・パターン・パス」の 4 つの欄が NUL で区切って返り、一致しないパスは前の 3 欄が空になる。パターンが `!` で始まる一致は「無視しない」と読む（2026-12-11 に git 2.x で確かめた）。
 
-`.ndf/.gitignore` の末尾に足した行は、同じファイルの前にある否定の行（`!`）より後に読まれるので勝つ（同日に確かめた）。そのため、「行を足せない」（決定 9 の表の順 4）は、`.ndf/` か `.ndf/.gitignore` がシンボリックリンク、または書けないときだけとする。否定の行が今あることは、足せない理由に数えない。
+`.ndf/.gitignore` の末尾に足した行は、同じファイルの前にある否定の行（`!`）より後に読まれるので勝つ（同日に確かめた）。そのため、「行を足せない」（決定 9 の表の順 4）は、`.ndf/` か `.ndf/.gitignore` がシンボリックリンク、または書けないときだけとする。否定の行が今あることは、足せない理由に数えない。否定の行の後ろへ足すときに、同じ文字列が前にあっても足すことは、下の「書き込みの指紋」の段落にある。
 
 ### 分岐の条件と結果
 
 `classify` は、パスごとに次の順で最初に当たる行を返す。索引を先に見るのは、作業ツリーから消しても索引に残る値を見逃さないためである（決定 9）。
 
+呼び出し元の worktree の置き忘れ（順 1a）は、メインディレクトリの無視（順 2）より先に見る。メインディレクトリの無視の判定は、リンクされた worktree のファイルを守らないからである。リンクされた worktree の `.ndf/.gitignore` は、その worktree のブランチの中身であり、メインディレクトリの `.ndf/.gitignore` とは別のファイルである。順 2 を先に見ると、メインディレクトリでは無視されていても、worktree に置いた個人設定が `git add -A` でステージされ、コミットに入る。
+
 | 順 | 条件 | 状態 |
 | --- | --- | --- |
 | 1 | どちらかの作業場所の `git ls-files --cached` に出る | `indexed`（止まる） |
+| 1a | 呼び出し元がリンクされた worktree で、その `.ndf/` にファイルがあり、そこで無視されていない（メインディレクトリで無視されているかは問わない） | `stray_in_worktree`（止まる） |
 | 2 | メインディレクトリの `check-ignore` で無視されている | `ignored` |
-| 3a | 呼び出し元がリンクされた worktree で、その `.ndf/` にファイルがあり、そこで無視されていない | `stray_in_worktree`（止まる） |
 | 3 | メインディレクトリで無視されず、行を足せる | `addable` |
 | 4 | 行を足せない | ファイルがあれば `blocked`（止まる）、無ければ `note` |
 
@@ -222,9 +233,17 @@ settings/cli → settings/prepare・settings/apply
 | 選択肢のラベル | 書式 | `build_question` | `<項目の ID>: <書く先>を<作る / 足す / 変える>`。`, ` を含めない（下の `chosen_labels` が区切るため） |
 | 「どれも書かない」のラベル | 定数 | `prepare_decide.py` | `どれも書かない` |
 
-**書き込みの指紋を書き込みの種類ごとに分ける。** `append-line` の「書く前」は「その行が無い」、「書いた後」は「その行がある」とする（`places.add_ignore_line` と同じ、末尾の空白を除いた行の一致）。`create-file` の「書く前」は「ファイルが無い」、`replace-file` はファイル全体の SHA-256 である。理由: `worktree` の項目（`worktree.local.json` の行を含む。決定 9）と、`document.local.json` の `ignore-line` の項目は、同じ `.gitignore` に書く。ファイル全体の指紋にすると、先に書いた項目が後の項目の前提を変え、後の項目が必ず失効する。
+**書き込みの指紋を書き込みの種類ごとに分ける。** `append-line` の「書いた後」は「その行が効いている」、「書く前」はそれ以外とする。`create-file` の「書く前」は「ファイルが無い」、`replace-file` はファイル全体の SHA-256 である。
 
-**計画の ID は `uuid4().hex`、計画のファイルの置き場の `<repo>` は `repo_label` の SHA-256 の先頭 16 桁にする。** `launch_approval.repo_digest` と同じ桁数で、パスや URL をディレクトリ名に出さないためである（I7）。
+`append-line` で「その行が効いている」とは、`.ndf/.gitignore` にその行があり（末尾の空白を除いた一致）、最後に現れた位置より後ろに `!` で始まる行が無いことである。同じ文字列の有無だけで決めると、`/document.local.json` の後に `!/document.local.json` があるファイルで、行を足さずに「書いた後」と判定してしまう。そうなると、利用者が追加を承認しても個人設定は無視されず、手順 0 が止まり続けるか、後から置いたファイルがステージされる。後ろの `!` の行が別のパスを指していても「効いていない」と数える。その場合は同じ行をもう一度末尾に足すだけで、害が無く、足した後は効いている側に判定が変わるので 2 回目は足さない。git を起動せずにファイルの中身だけで決められる。
+
+`apply` の `append-line` は、この判定で「書く前」のときに末尾へ行を足す。`places.add_ignore_line` に引数 `effective` を足し、真のときは「効いている」ときだけ足さない。既定は偽で、今の `ndf worktree init` と `create` の動き（同じ文字列があれば足さない）を変えない（受け入れ条件 11）。
+
+`append-line` をファイル全体の指紋にしないのは、次の理由による。`worktree` の項目（`worktree.local.json` の行を含む。決定 9）と、`document.local.json` の `ignore-line` の項目は、同じ `.gitignore` に書く。ファイル全体の指紋にすると、先に書いた項目が後の項目の前提を変え、後の項目が必ず失効する。
+
+**計画の ID は `uuid4().hex`、計画のファイルの置き場の `<checkout>` は `checkout_key`（メインディレクトリの実パスの SHA-256 の先頭 16 桁）にする。** 桁数は `launch_approval.repo_digest` と同じで、パスや URL をディレクトリ名に出さないためである（I7）。
+
+置き場を remote から求める `repo_label` にしないのは、排他の範囲とそろえるためである。ロック（`plan_lock`）はメインディレクトリの `.ndf/var/locks/` にあり、clone ごとに別になる。置き場を remote で決めると、同じ remote を持つ別の clone の計画が、ロックの外から再開の候補に出たり、置き換えられたりする。そこで、保存・列挙・再開・破棄・適用のすべてを `checkout_key` の範囲で行い、`load_plan` は計画に書いた `main` が今のメインディレクトリと同じかも確かめる。`repo_label` は、適用の記録と回答の記録に書く識別子としてだけ使う。
 
 **承認の質問のリクエストは、新しい記録を作らず `launch-questions.jsonl` に `source: "settings"` の行として足す。** hook `launch-answer` が今読む記録なので、hook の読む先を増やさずに済む。
 
@@ -232,7 +251,7 @@ settings/cli → settings/prepare・settings/apply
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 同じリポジトリの `prepare` と `prepare`・`apply`・`ndf project write`・`ndf project branch-strategy` | 計画のファイル・`.ndf/` の設定 | `plan_lock`（メインディレクトリの `.ndf/var/locks/` の 1 つのファイル）。計画を作る・置き換える・捨てる・リクエストの行を書くまでを持つ | `prepare` は設定を書かないので、何度打っても設定は変わらない。古い計画の置き換えは、未処理の項目が無いときだけ |
+| 同じチェックアウトの `prepare` と `prepare`・`apply`・`ndf project write`・`ndf project branch-strategy` | 計画のファイル・`.ndf/` の設定 | `plan_lock`（メインディレクトリの `.ndf/var/locks/` の 1 つのファイル）。計画を作る・置き換える・捨てる・リクエストの行を書くまでを持つ | `prepare` は設定を書かないので、何度打っても設定は変わらない。古い計画の置き換えは、未処理の項目が無く、回答待ちの項目に合う回答の記録も無いときだけ。ロックの中で `prepare_decide.approved` と `settle` を古い計画に当て、選ばれた項目があれば計画を保存し直して `resume_plan` で返す（下の段落） |
 | `prepare` と、ロックを取らない `ndf worktree init`・`create` | `.ndf/.gitignore`・`worktree.json` | 取らない（今の動きを変えない。受け入れ条件 11） | 後の `apply` が前提を確かめ直す |
 
 ### 既存の部品の再利用
@@ -244,7 +263,7 @@ settings/cli → settings/prepare・settings/apply
 | `plan_lock` | `strategy_write.lock_at`・`limits.seconds(LOCK_LIMIT)` | `grep -rn "def lock_at"` | 使う（設計書が同じロックを求める） |
 | `repo_label` | `places.repo_ids`・`places._without_userinfo` | `grep -n "def repo_id" core/places.py` | `repo_ids` を使い、URL ならクエリと断片を外し、パスなら SHA-256 にする。`repo_ids` はクエリを外さないため、そのままでは使えない |
 | `load_plan`・`save_plan` | `worktree.atomic.write_text`・`launch_records.private_to_me` | `grep -rn "def write_text\|def private_to_me"` | 使う。作るときは `0o600` で開き、読むときは `private_to_me` で確かめる |
-| `repo_plans`・`drop_plan` | `identity.load().state_dir`・`facts.value("ndf-files", ...)` | `grep -n "def state_file" adapters/launch_approval.py` | 使う（`launch_approval.state_file` と同じ引き方で行 `settings-plan` の場所を求める） |
+| `checkout_key`・`repo_plans`・`drop_plan` | `identity.load().state_dir`・`launch_approval.repo_digest`・`facts.value("ndf-files", ...)` | `grep -n "def state_file" adapters/launch_approval.py` | 使う（`launch_approval.state_file` と同じ引き方で行 `settings-plan` の場所を求める。`checkout_key` は `repo_digest` と同じ桁の切り方にする） |
 | `personal_rels` | `places.file_relpath` | `grep -n "def file_relpath" core/places.py` | 使う。行の選び方（種類・`tracked`・場所）だけを新しく書く |
 | `build_items` | `project.write.plan`・`worktree.setup.init` の既定値 | `grep -n "def plan\|def init"` | 使う。`project` の項目の中身は `write.plan` の結果、`worktree` の項目の中身は `{"version": ndf_settings.VERSION}` |
 | `prepare_exit` | `worktree.cli._check`・`project.cli._check` の終了コード | 読んで比べた | 使えない（2 つの判定を別々に返す）。今の 2 コマンドの区分を設計書の表へ写す |
@@ -256,9 +275,9 @@ settings/cli → settings/prepare・settings/apply
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `prepare` | 設定の無いリポジトリで 10、作る 2 つと提案のすべて、ファイルを書かない。設定がそろって無視の行もあれば 0 で、`metrics` の判定が今の 2 コマンドと同じ | 解析だけが古く差分が無いと `analysis-record` の項目だけで 0。2 回目（`--plan --answers`）は同じ ID で、取得を呼ばない | git の外は `not_repository` で 0。壊れた設定は 2。無効な `--plan` は 2。ロックの待ち切れは 1 |
+| `prepare` | 設定の無いリポジトリ（`project.json` が無く、ブランチ戦略も未設定）で 10、作る 2 つと提案のすべて、ファイルを書かない。`branch_strategy` の無い `project.json` でも 2 にならない。設定がそろって無視の行もあれば 0 で、`metrics` の判定が今の 2 コマンドと同じ | 解析だけが古く差分が無いと `analysis-record` の項目だけで 0。2 回目（`--plan --answers`）は同じ ID で、取得を呼ばない。同じ remote を持つ別の clone の計画を、再開の候補にも置き換えの対象にもしない。回答待ちの項目だけの古い計画に合う回答の記録があると、置き換えずに `resume_plan` で返す | git の外は `not_repository` で 0。壊れた設定は 2。無効な `--plan` は 2。ロックの待ち切れは 1 |
 | `probe_protection` | 2 つの作業場所でパスごとの 4 つの事実を返す | 作業ツリーから消して索引だけに残るパスを `indexed` の材料として返す | `git` が 128 で終わると `unknown` の材料を返す |
-| `classify` | 決定 9 の表の各行 | 索引にあり、かつ無視の行もあるパスは `indexed` | — |
+| `classify` | 決定 9 の表の各行 | 索引にあり、かつ無視の行もあるパスは `indexed`。メインディレクトリで無視され、かつ呼び出し元の worktree に無視されずに置かれているパスは `stray_in_worktree`（`ignored` にしない） | — |
 | `overall` | `ok`・`unprotected`（fixable の真と偽） | ファイルの無い `addable` だけなら `ok` | — |
 | `build_items` | `worktree.json` が無いと `worktree` の項目に `.gitignore` の書き込みも入る | 既にある `backlog.json` で `--drafts` の差は `capacity` だけを変える `replace-file` | — |
 | `build_question` | 項目ごとの選択肢と「どれも書かない」、文に計画の ID | ラベルに `, ` が入らない | — |
@@ -332,7 +351,7 @@ settings/cli → settings/prepare・settings/apply
 
 - 書き込み 1 件（`_write_item`）
 - 再開の照合（`_reconcile`）
-- 承認の確かめ（`_approved`）
+- 承認の確かめ（`prepare_decide.approved`。`prepare` も古い計画の置き換えの前に使うので、純粋な判定のモジュールに置く）
 - 記録の追記（`_log`）
 
 ### 関数の仕様
@@ -340,16 +359,16 @@ settings/cli → settings/prepare・settings/apply
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `apply` | `domains/settings/apply.py` | 新設 | `(root: Path, plan_id: str, discard: bool) -> tuple[dict[str, Any], int]` | 約束の 1〜6 を行い、項目ごとの結果・`metrics.protection`・`metrics.progressed` と終了コードを返す |
-| `_approved` | `domains/settings/apply.py` | 新設 | `(plan: Mapping[str, Any], answer_rows: Sequence[Mapping[str, Any]]) -> tuple[set[str] \| None, Mapping[str, Any] \| None]` | 計画の ID・質問のハッシュ・項目の `after_sha` が合う最初の回答から、選ばれた項目の ID と回答の行を返す。回答が無ければ `None` |
+| `approved` | `domains/settings/prepare_decide.py` | 新設 | `(plan: Mapping[str, Any], answer_rows: Sequence[Mapping[str, Any]]) -> tuple[set[str] \| None, Mapping[str, Any] \| None]` | 計画の ID・質問のハッシュ・項目の `after_sha` が合う最初の回答から、選ばれた項目の ID と回答の行を返す。回答が無ければ `None` |
 | `_write_item` | `domains/settings/apply.py` | 新設 | `(main: Path, item: Item) -> Literal["written", "already", "expired"]` | 項目の書き込みを、`Write` ごとに前提を読み直してから行う |
-| `_reconcile` | `domains/settings/apply.py` | 新設 | `(main: Path, item: Item, log_rows: Sequence[Mapping[str, Any]]) -> Literal["confirmed", "retry", "expired"] \| None` | 前の試行に「書く」行があり「書いた」行が無い項目を、今の中身で照合する |
+| `_reconcile` | `domains/settings/apply.py` | 新設 | `(main: Path, item: Item, log_rows: Sequence[Mapping[str, Any]]) -> tuple[Literal["confirmed", "retry", "expired"], list[Write]] \| None` | 前の試行に「書く」行があり「書いた」行が無い項目を、`Write` ごとに今の中身で照合し、項目の判定と、まだ書く `Write` の並びを返す |
 | `_log` | `domains/settings/apply.py` | 新設 | `(row: Mapping[str, Any]) -> None` | 適用の記録へ 1 行足す（`launch_records.write_row` を使う） |
 | `settle` | `domains/settings/prepare_decide.py` | 新設 | `(items: Sequence[Item], chosen: set[str] \| None) -> list[Item]` | 回答で選ばれなかった承認の必要な項目を `refused`、回答が無ければ `awaiting`、承認されたか承認の要らない項目を `pending` にする |
 | `apply_exit` | `domains/settings/prepare_decide.py` | 新設 | `(protection: Protection, plan_invalid: bool, failed: bool, no_answer: bool) -> int` | 3・2・1・10 の順に優先して終了コードを返す |
 | `commit` | `domains/project/cli.py` | 変更 | `(main: Path, planned: write.Plan) -> None`（`_commit` の名前だけを変える） | 記録のディレクトリの確かめと書き出し。`apply` の `project` の項目が使う |
 | `plan_digest` | `domains/project/write.py` | 新設 | `(planned: Plan, main: Path) -> str` | 計画のファイルごとの（メインディレクトリからの相対パス・今の中身・書く中身）の正規の JSON の SHA-256 |
 | `_write` | `domains/project/cli.py` | 変更 | 変えない | `--digest` があれば、ロックの中で作り直した計画の `plan_digest` が合うときだけ書き、合わなければ種類 `refused` で 1。`--dry-run` は `metrics.digest` を出す |
-| `add_ignore_line` | `core/places.py` | 変更 | `(folder: Path, line: str) -> None`（名前だけを公開にする） | `apply` の `append-line` が使う |
+| `add_ignore_line` | `core/places.py` | 変更 | `(folder: Path, line: str, effective: bool = False) -> None`（公開に改名し、引数 `effective` を足す） | `apply` の `append-line` が `effective=True` で使い、行が効いていなければ同じ文字列が前にあっても末尾に足す。既定の偽は今の動き |
 
 - `apply`
   - 事前条件: `plan_id` は `prepare` が返した 32 桁の 16 進
@@ -358,6 +377,12 @@ settings/cli → settings/prepare・settings/apply
 
 `project` の項目は、計画に保存した測定と回答から、ロックの中で `write.plan` を作り直す。`commit` で書くのは、次の 2 つが合うときだけである。`plan_digest` が項目の指紋と合うことと、`check.inputs` の指紋が `inputs_sha` と合うことである。今の `ndf project write` の書き出しを通すので、記録のディレクトリの確かめも同じになる。`--digest` は同じ `plan_digest` を使う。
 
+**複数のファイルを書く項目は、書き込み（`Write`）ごとに成立を照合して再開する。** `project` の項目は `project.json` と解析の記録の 2 つを書き、`commit` はファイルを順に置き換える。`project.json` を書いた後にセッションが止まると、項目全体は「書く前」とも「書いた後」とも一致しない。項目単位で照合すると、打ち直した `apply` がこの項目を失効させ、承認済みの解析の記録を書けなくなる。そこで次のようにする。
+
+- 適用の記録の「書く」行と「書いた」行は `Write` ごとに書き、行に `Write` の `path` を持たせる
+- `_reconcile` は、「書いた」行の無い `Write` を 1 つずつ今の中身と比べる。どの `Write` も「書く前」か「書いた後」のどちらかなら、項目を `retry` にし、「書く前」の `Write` だけを残りとして返す。残りが無ければ `confirmed` にする。どれか 1 つでもどちらでもなければ `expired` にする
+- `project` の項目の再開では、項目全体の `plan_digest` を比べない（書き終えたファイルの今の中身が変わっているので合わない）。測定の入力の指紋（`inputs_sha`）と、`Write` ごとの照合で前提を確かめ、残りのファイルだけを書く。記録のディレクトリの確かめは `commit` と同じ関数を通す
+
 ### 異常系の処理
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
@@ -365,10 +390,10 @@ settings/cli → settings/prepare・settings/apply
 | `_log` | 適用の記録を開けない | 書けない・所有者だけの形でない | 開始の行の追記 | 設定を書かずに保護だけを確かめる | 種類 `check_failed` で 1。`metrics.progressed` は偽 | 直して打ち直す |
 | `apply` | 計画が無効 | 無い・捨てた・置き換わった・版が違う | ロックの中の `load_plan` | 設定を書かずに保護だけを確かめる | 種類 `invalid` で 2 | `prepare` から打ち直す |
 | `apply` | ロックを取れない | 別の実行が書いている | `filelock.Timeout` | 設定を書かずに保護だけを確かめる | 1（`ndf project write` と同じ文）。`progressed` は偽 | 打ち直す |
-| `_approved` | 回答の記録が無い | 人が回答しない・回答を記録できない基盤 | 回答の記録を読んだ後 | 承認の要らない項目だけを書く | 承認待ち（status `gate`、10）。`prepare` が承認を問うときと同じ | 次の手順 0 で改めて問う |
+| `approved` | 回答の記録が無い | 人が回答しない・回答を記録できない基盤 | 回答の記録を読んだ後 | 承認の要らない項目だけを書く | 承認待ち（status `gate`、10）。`prepare` が承認を問うときと同じ | 次の手順 0 で改めて問う |
 | `_write_item` | 前提が変わった | 承認の後に設定・`.gitignore`・測定の入力が変わった | `Write` ごとの読み直し | その項目を `expired` にして次の項目へ進む | 項目の結果に理由。1 | 次の `prepare` が改めて問う |
 | `_write_item` | 書けない | `OSError` | 書き込み | その項目を `pending` のまま止め、残りの項目を書かない | 種類 `check_failed` で 1。書き終えた項目を `items` に出す | 打ち直すと残りから続く |
-| `_write_item` | 既にあるファイルを作る項目 | 承認の後に作られた | `create-file` の読み直し | `expired`（I1） | 1 | 同上 |
+| `_write_item` | 既にあるファイルを作る項目 | 承認の後に作られた（読み直しの後、置く直前に作られた場合を含む） | `create-file` の読み直しと `os.link` の `FileExistsError` | `expired`（I1）。既にあるファイルは上書きしない | 1 | 同上 |
 | `apply` | 保護されていない・確かめを終えられない | 質問を待つ間に個人設定が置かれた・git が失敗 | 最後の `probe_protection` | 結果を返す | 3（どの終わり方より優先） | 直し方を示す |
 
 **回答の記録が無いときは承認待ち（status `gate`、10）で返す。** `prepare` が承認を問うときの 10 と同じ status `gate` で返せば、表に行を足さずに意味も合う（承認がまだ得られていない）。4 は使わない。共通の終了コードの表（`contracts/facts/exit-codes.json`）で 4 は `base_conflict`（ベースブランチと衝突）で、停止理由の表にも承認待ちへ写る行は無い。
@@ -380,7 +405,9 @@ settings/cli → settings/prepare・settings/apply
 | `apply` と `apply`・`prepare`・`ndf project write` | 計画のファイル・`.ndf/` の設定 | `plan_lock` を、計画の有効性の確かめから最後のファイルを書くまで持つ（約束の 2） | 項目ごとに前提を持つので、打ち直すと未処理の項目だけを書く |
 | `apply` と hook `launch-answer` | 回答の記録 | hook も同じロックの中で追記する（下の「回答の記録」） | `apply` はロックの中で回答を読むので、読み終えた後の回答は次の回に回る |
 | 同じ記録への複数の `apply` の追記 | 適用の記録 | ロックの中で追記する。行は `write_row` が 1 回の `write` で書く | 書きかけの末尾は `TORN_END` で閉じ、読む側が捨てる |
-| `apply` と、ロックを取らない `ndf worktree init` | `.ndf/.gitignore`・`worktree.json` | 取らない | `append-line` は行が既にあれば `already`。`worktree.json` が先に作られれば `expired` |
+| `apply` と、ロックを取らない `ndf worktree init`・利用者の手の編集 | `.ndf/.gitignore`・`worktree.json` | 取らない | `append-line` は行が既に効いていれば `already`。`create-file` は確かめと書き込みを 1 回の操作にする（下の段落）ので、確かめた後に作られたファイルも上書きせず `expired` |
+
+**`create-file` は、無いことの確かめと置く操作を分けない。** 今の `worktree.atomic.write_text` は一時ファイルを `replace` で置くので、確かめた後に `ndf worktree init` や利用者の手の編集でファイルが作られると、それを上書きする。作ることだけを承認された `apply` が、利用者が後から作った設定を消してしまう。そこで `create-file` は、同じディレクトリの一時ファイルに書き終えてから `os.link(一時ファイル, 対象)` で置き、一時ファイルを消す。`os.link` は対象が既にあれば `FileExistsError` で失敗するので、その項目を `expired` にして中身に触れない。書いている途中で止まっても、対象は無いか書き終えた中身のどちらかになる。
 
 **保護の確かめはロックを外した後に行う**（約束の 6）。git の起動の間、ほかの `prepare`・`apply` を待たせないためである。
 
@@ -388,7 +415,7 @@ settings/cli → settings/prepare・settings/apply
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `_log` | 設計書の「適用の記録の行には、次だけを書く」の表の 7 つ。行の種類 `start`・`write`・`wrote`・`end` と試行の ID | 適用の記録（行 `settings-apply-log`） | remote の URL のユーザー情報とクエリ、回答の原文、`git config user.name`、設定の値 |
+| `_log` | 設計書の「適用の記録の行には、次だけを書く」の表の 7 つ。行の種類 `start`・`write`・`wrote`・`end` と試行の ID。`write`・`wrote` の行には項目の ID と `Write` の `path`（メインディレクトリからの相対） | 適用の記録（行 `settings-apply-log`） | remote の URL のユーザー情報とクエリ、回答の原文、`git config user.name`、設定の値 |
 | `apply` | 項目ごとの結果・`protection`・`progressed`・書き終えた項目 | 結果 JSON | 設定の値（項目の ID・パス・理由の種類だけ） |
 | `repo_label` | host と path、または SHA-256 | 記録と計画 | `user:token@`・クエリ・断片 |
 
@@ -397,9 +424,9 @@ settings/cli → settings/prepare・settings/apply
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `apply` | `settings.cli.apply`（改名表の適用） | 読んで比べた | 使えない（差分全体を 1 つのハッシュで照合する。決定 3 で採らなかった形） |
-| `_write_item` | `places.add_ignore_line`・`worktree.atomic.write_text`・`project.cli.commit` | `grep -rn "def _add_ignore_line\|def write_text\|def _commit"` | 使う。`add_ignore_line` と `commit` は公開に改名する |
+| `_write_item` | `places.add_ignore_line`・`worktree.atomic.write_text`・`project.cli.commit` | `grep -rn "def _add_ignore_line\|def write_text\|def _commit"` | `add_ignore_line` と `commit` は公開に改名して使う。`write_text` は `replace-file` だけに使う。`create-file` には使えない（`replace` が既にあるファイルを上書きする）ので、一時ファイルを `os.link` で置く処理を新しく書く |
 | `_log` | `launch_records.write_row`・`private_to_me` | `grep -n "def write_row" adapters/launch_records.py` | 使う（所有者だけの追記と書きかけの閉じ方が同じ） |
-| `_approved` | `launch_approval` の回答の照らし合わせ | 読んで比べた | 使えない（承認する・しないの 1 ラベル）。記録の読み方（`whole_rows`）だけを使う |
+| `approved` | `launch_approval` の回答の照らし合わせ | 読んで比べた | 使えない（承認する・しないの 1 ラベル）。記録の読み方（`whole_rows`）だけを使う |
 | `_reconcile` | 無し | `grep -rn "reconcile\|照合で確定" src/ndf` | 新しく書く |
 | `settle`・`apply_exit` | 無し | 同上 | 新しく書く |
 | `plan_digest` | `strategy_write` の差分のハッシュ | `grep -n "digest" domains/project/strategy_write.py` | 考え方（正規の JSON の SHA-256）を同じにし、対象を `write.Plan` のファイルにする |
@@ -409,9 +436,9 @@ settings/cli → settings/prepare・settings/apply
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `apply` | 承認した項目だけを約束の順に書き、記録に開始・項目ごと・終わりの行 | 一部だけを選んだ回答で、選ばれない項目が `refused` になり計画が消える | 記録を開けないと何も書かず 1。無効な計画は 2 で保護は確かめる。保護されていなければ 3 が優先 |
-| `_approved` | 1 件目の回答の項目を返す | 同じ計画と質問に 2 件の回答があっても 1 件目だけ | 別の計画・別の `after_sha` の回答は使わない |
-| `_write_item` | `append-line` を 2 回打っても行が 1 つ。`replace-file` は `capacity` 以外のキーを残す | 書いた後の中身と同じなら `already` | 前提が変わると `expired`。既にあるファイルを作る項目は `expired` |
-| `_reconcile` | 「書く」の後に止まった項目が書いた後と一致すれば `confirmed` | 書く前のままなら `retry` | どちらでもなければ `expired` |
+| `approved` | 1 件目の回答の項目を返す | 同じ計画と質問に 2 件の回答があっても 1 件目だけ | 別の計画・別の `after_sha` の回答は使わない |
+| `_write_item` | `append-line` を 2 回打っても行が 1 つ。`replace-file` は `capacity` 以外のキーを残す | 書いた後の中身と同じなら `already`。`/document.local.json` の後に `!/document.local.json` があると `already` にせず末尾に足し、もう一度打っても増えない | 前提が変わると `expired`。既にあるファイルを作る項目は `expired`。読み直しの後、置く直前にファイルを作っても（置く関数を差し替えて間に作る）、その中身が残り `expired` |
+| `_reconcile` | 「書く」の後に止まった項目が書いた後と一致すれば `confirmed` | 書く前のままなら `retry`。`project` の項目で `project.json` だけを書いて止まった状態からは `retry` と解析の記録の `Write` だけを返し、打ち直した `apply` が解析の記録を書いて計画が消える | どれかの `Write` が書く前とも書いた後とも違えば `expired` |
 | `_log` | 行に token の文字列と回答の原文が入らない | — | 所有者だけの形でない記録には書かない |
 | `settle` | 「どれも書かない」で承認の必要な項目がすべて `refused` | 回答が無ければ `awaiting` | — |
 | `apply_exit` | 3・2・1・10 の優先 | 3 と 10 が同時なら 3 | — |
@@ -431,14 +458,17 @@ settings/cli → settings/prepare・settings/apply
 | `_request` | `domains/hooks/guards/launch_answer.py` | 変更 | `(path: Path, sha: str, session: str) -> Mapping[str, Any] \| None`（識別子でなく行の全体を返す） | 同じ質問と会話の最後のリクエストの行を返す |
 | `_settings_answer` | `domains/hooks/guards/launch_answer.py` | 新設 | `(ctx, svc, request: Mapping[str, Any], labels: list[str]) -> Verdict` | リクエストの行のロックの中で、同じ計画と質問の回答が無ければ、選んだ項目の ID と `after_sha` と断った無視の行の指紋を追記する |
 | `chosen_labels` | `adapters/launch_records.py` | 新設 | `(question: Mapping[str, Any], raw: Any) -> list[str] \| None` | 回答の値を選択肢のラベルの並びにする。選択肢に無い値を含めば `None` |
+| `lock_at_path` | `adapters/launch_records.py` | 新設 | `(lock_path: Path, timeout: float) -> FileLock` | 渡されたパスそのものをロックのファイルにする（`.lock` を足さない）。`file_lock` は `lock_at_path(Path(str(path) + ".lock"), timeout)` を返すだけにし、今の呼び手の動きを変えない |
 | `answer_session` | `adapters/launch_records.py` | 新設 | `(env: Mapping[str, str]) -> str \| None` | 回答を記録できる会話の ID（`CLAUDE_CODE_SESSION_ID`）。`unattended` の会話か ID が無ければ `None` |
 | `_answer_session` | `domains/settings/launch_config_cli.py` | 変更 | 変えない | `answer_session(os.environ)` を呼ぶだけにする |
 
 - `_settings_answer`
   - 事後条件: 同じ `(request_id, question_sha)` の回答の行は記録に高々 1 行
-  - 副作用: リクエストの行の `lock` のファイルのロック（待ちの上限は行の `lock_wait`）、`launch-answers.jsonl` への追記
+  - 副作用: リクエストの行の `lock` のファイルのロック（`lock_at_path(Path(request["lock"]), request["lock_wait"])`。待ちの上限は行の `lock_wait`）、`launch-answers.jsonl` への追記
 
 **ロックのパスと待ちの上限は、`prepare` がリクエストの行に書く。** hook は import の表に収めるため `ndf.contracts` と `core.places` を読めず、メインディレクトリも上限の表も引けないからである。値の出所は `strategy_write.lock_at` と `limits.seconds(LOCK_LIMIT)` の 1 か所のままになる。
+
+**hook は、リクエストの行の `lock` をそのままロックのファイルにする。** 行の `lock` は `strategy_write.lock_at` が返した完成済みのパスで、`plan_lock` も同じパスを `FileLock` に渡す。今の `launch_records.file_lock` は渡したパスに `.lock` を足すので、それに渡すと `apply` と別のファイルをロックし、回答の記録と設定の適用が同時に進む。そこで hook は `lock_at_path` を使う。
 
 ### 異常系の処理
 
@@ -467,7 +497,7 @@ settings/cli → settings/prepare・settings/apply
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `_settings_answer` | `launch_answer._request`・`launch_records.write_row`・`file_lock` | `grep -n "^def " domains/hooks/guards/launch_answer.py adapters/launch_records.py` | 使う。`_request` は行の全体を返すように直し、`source` で分ける |
+| `_settings_answer` | `launch_answer._request`・`launch_records.write_row`・`file_lock` | `grep -n "^def " domains/hooks/guards/launch_answer.py adapters/launch_records.py` | `_request` と `write_row` を使う。`_request` は行の全体を返すように直し、`source` で分ける。`file_lock` はパスに `.lock` を足すので使えない。完成済みのパスをそのままロックする `lock_at_path` を足し、`file_lock` をその上に作り直す |
 | `chosen_labels` | `launch_records.option_labels`・`reading_decide.question_key` | `grep -rn "multiSelect" src/ndf` | `option_labels` を使う。複数選択の回答を読む部品は無いので新しく書く |
 | `answer_session` | `launch_config_cli._answer_session` | `grep -rn "CLAUDE_CODE_SESSION_ID" src/ndf` | 移す（`prepare` と同じ規則にするため） |
 
@@ -475,7 +505,8 @@ settings/cli → settings/prepare・settings/apply
 
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
-| `_settings_answer` | 選んだ項目の ID と `after_sha` を 1 行書く | 2 件目の回答は書かずに `advise` | ロックの待ち切れ・書けない記録で書かずに `advise`。`unattended` の会話では書かない |
+| `_settings_answer` | 選んだ項目の ID と `after_sha` を 1 行書く | 2 件目の回答は書かずに `advise` | ロックの待ち切れ・書けない記録で書かずに `advise`。`plan_lock` で同じパスのロックを持った間に hook を呼ぶと待ち切れになる（hook と `apply` が同じファイルを取る）。`unattended` の会話では書かない |
+| `lock_at_path` | 渡したパスのファイルをロックする | `file_lock` は今と同じ `<パス>.lock` を取る | — |
 | `chosen_labels` | 3 つの形 | 1 つだけ選んだ複数選択 | 選択肢に無い部分を含めば `None` |
 | `answer_session` | ID を返す | — | `NDF_AI_CHILD` などがあれば `None` |
 
@@ -533,6 +564,29 @@ settings/cli → settings/prepare・settings/apply
 | `auth_problems` | 合う形で空 | `keys` が 0 件 | 値の文字列が出力に含まれない |
 | `show` | `document` と `worktree` で個人設定が勝つ | ファイルが無いと「無い」で 0 | 共有設定が壊れていると 2、個人設定だけが壊れていると警告で 0 |
 
+## 開発工程から作る worktree と無視の行（`ndf worktree create --no-ignore-line`）
+
+満たす決定: 決定 9、受け入れ条件 7・8・11
+
+利用者が手順 0 で無視の行を断っても、`worktree.json` が既にあれば、開発工程は worktree を使う。今の `worktree create` は、`worktree.json` があると `setup.ignore_local` を呼び、`.ndf/.gitignore` に行を足す。手順書が `ndf worktree init` を避けるだけでは、開発工程から呼んだ `create` が、利用者の断った行を承認の範囲の外で足してしまう。そこで、この設計では `create` に行を足さない引数を設け、NDF の開発工程の呼び出しはすべてそれを付ける。引数を付けない `create`（利用者が Skill `worktree` から自分で起動したとき）は今のまま行を足す（受け入れ条件 11）。
+
+| 関数・ファイル | 保存先 | 種類 | 変える中身 |
+| --- | --- | --- | --- |
+| `create` | `domains/worktree/create.py` | 変更 | 引数 `add_ignore: bool = True` を足す。偽のときは `setup.ignore_local` を呼ばない。ほかの動き（設定の読み込み・起点・fetch）は変えない |
+| `_parser` | `domains/worktree/cli.py` | 変更 | `create` に `--no-ignore-line` を足し、`add_ignore=False` で `create` を呼ぶ |
+| `_created`（単位の作業場所を作る） | `progress/units_invoke.py` | 変更 | `ndf worktree create` の引数に `--no-ignore-line` を足す |
+| `ensure_workspace`（設計を開き直す作業場所を用意する） | `progress/redo.py` | 変更 | `_worktree_words(main, "create", ...)` の引数に `--no-ignore-line` を足す |
+| `skills/issue-plan-strategy/SKILL.md`・`skills/development-workflow/references/issue-trackers.md` | 手順書 | 変更 | 開発工程の例の `ndf worktree create` に `--no-ignore-line` を付ける |
+
+行を足さないで作った worktree に個人設定が無視されずに置かれても、手順 0 と `apply` の保護の確かめ（順 1a）が止める。行が無いことは、次の手順 0 で断った行の案内として示される。
+
+単体テストの観点:
+
+| 関数 | 正常 | 境界値 | 異常 |
+| --- | --- | --- | --- |
+| `create` | `add_ignore=False` で `.ndf/.gitignore` が 1 バイトも変わらない | 引数を省くと今のまま行を足す（今のテストがそのまま通る） | — |
+| `_created`・`ensure_workspace` | 組み立てたコマンドに `--no-ignore-line` が入る（`Ports` を差し替えて確かめ、子のプロセスを起動しない） | — | — |
+
 ## 手順書
 
 満たす決定: 決定 3・5・9、受け入れ条件 1・3・7・8
@@ -545,6 +599,7 @@ settings/cli → settings/prepare・settings/apply
 | `skills/development-workflow/references/project-analysis.md` | 解析の書き出しを `prepare --plan --answers` と `apply` に替え、`ndf project write` を手で打つのは回答を記録できない基盤だけにする |
 | `skills/development-workflow/references/document-destinations.md` | 提出先を `ndf settings show --file document` で読む。`document.local.json` の形と、重ねられるキー |
 | `skills/document-systems/SKILL.md` | `document.json` を直接読む記述を `ndf settings show` に替える |
-| `skills/worktree/SKILL.md` | 利用者が自分で起動したときの `ndf worktree init` は今のまま行を足すこと |
+| `skills/worktree/SKILL.md` | 利用者が自分で起動したときの `ndf worktree init` と `create` は今のまま行を足すこと。`--no-ignore-line` は NDF の開発工程が使うこと |
+| `skills/issue-plan-strategy/SKILL.md`・`skills/development-workflow/references/issue-trackers.md` | 開発工程の例の `ndf worktree create` に `--no-ignore-line` を付ける（上の「開発工程から作る worktree と無視の行」） |
 | `skills/backlog-refinement/SKILL.md` | 順位付けの前に `prepare --drafts` を打ち、容量の差を質問し、`apply` で書く |
 | `skills/retrospective/SKILL.md` | 生成した `ndf-settings.md` から、見直す時点が「振り返り」の設定を探す。その設定ごとに、契機に当たる出来事があったかを確かめる |
