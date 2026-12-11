@@ -48,7 +48,7 @@ plugins/ndf/
 | `contracts/worker/kinds.json` | 変更 | 振り返りと棚卸しの worker への指示を変える | 無し | 無し | 無し |
 | `src/ndf/progress/run.py` | 変更 | プランの工程にもステートマシンの ID と作業の保存先を渡す | `tickets_stage` | モジュール | `_run_step`（変更） |
 | `src/ndf/progress/tickets_stage.py` | 変更 | 工程に初めて入った時刻を読む | `run_view` | モジュール | `first_entered`（新設） |
-| `src/ndf/domains/records/retro_check.py` | 新設 | worker の結果と GitHub の状態を突き合わせる | `tickets_stage`・`store`・`close_decide`・`record_read`・`record_decide` | モジュール | `retro_check`・`add_retro_check`・`load_settings`・`closing_mode`・`read_result`・`classify`・`row_findings`・`retro_finding`・`evidence_finding`・`issue_referenced`・`verdict_findings`・`read_states`・`write_context`（すべて新設） |
+| `src/ndf/domains/records/retro_check.py` | 新設 | worker の結果と GitHub の状態を突き合わせる | `tickets_stage`・`store`・`close_decide`・`record_read`・`record_decide` | モジュール | `retro_check`・`add_retro_check`・`load_settings`・`closing_mode`・`read_result`・`classify`・`row_findings`・`retro_finding`・`evidence_finding`・`issue_referenced`・`verdict_findings`・`skipped_findings`・`read_states`・`write_context`（すべて新設） |
 | `src/ndf/domains/records/cli.py` | 変更 | `retro-check` を登録する | `retro_check` | モジュール | `_parser`（変更。登録の 1 行） |
 | `src/ndf/domains/backlog/actions_decide.py` | 変更 | 反映の対象の `changes`・記録のキー・マイルストーンの扱いを決める | `model` | モジュール | `target_changes`・`unattended_gate`・`unattended_move`・`milestone_action`・`reschedule_key`・`history_result`・`empty_plan_error`・`Wrote`（新設）、`journal_key`・`diff`・`after_write`・`Diff`（変更） |
 | `src/ndf/domains/backlog/actions.py` | 変更 | 書き込み・マイルストーンの付与の確かめ・記録・止めた Issue の書き出し | `actions_decide`・`issues_gh`・`issues_redmine` | `Journal`・モジュール | `apply_actions`・`reschedule`・`_one`（変更）、`recheck_recorded`・`confirm_milestones`・`write_conflicts`・`planned_keys`・`Journal.put_verified`・`Journal.put_check`（新設） |
@@ -129,7 +129,7 @@ plugins/ndf/
 | `retro_pr` | 振り返りを投稿する PR の番号。GitHub で管理するリポジトリでは `record_pr` と同じ。Redmine で管理するリポジトリでは文脈の `pr`（スプリントの PR）で、`release_pr` があっても使わない |
 | `retro_on_issue` | Issue が 1 件のとき、その Issue へ投稿してよいか。GitHub では真、Redmine では偽 |
 | `release_bundle` | まとめの PR の番号。無ければ null |
-| `closing` | `command`・`manual_record`・`bundle` のどれか（設計書の閉じ方の 3 つ）。Redmine で管理するリポジトリでは `none`（worker は閉じず、理由・条件・根拠を結果へ書く。スプリントを閉じるのは今と同じく工程の外） |
+| `closing` | `command`・`manual_record`・`bundle`・`skipped_deploy` のどれか（設計書の閉じ方の 4 つ）。Redmine で管理するリポジトリでは `none`（worker は閉じず、理由・条件・根拠を結果へ書く。スプリントを閉じるのは今と同じく工程の外） |
 | `issues` | スプリントの Issue の番号の並び |
 
 Redmine で管理するリポジトリでは、投稿先とクローズを今の扱いに固定します。今の工程の終わりの確かめ（`tickets_stage.retro_gap`）は、`retro_url` が文脈の `pr` のコメントを指すかを確かめ、チケットへの注記（`records.retro_notes`）も同じ `pr` を使います。`release_pr` を優先すると、worker が本番の PR へ正しく投稿しても、この確かめで止まるためです。
@@ -144,7 +144,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 
 満たす決定: 決定 1、決定 5、受け入れ条件 1〜6・10
 
-分け方の理由: 判定は純粋な関数に分けます。`classify`・`row_findings`・`evidence_finding`・`issue_referenced`・`closing_mode` です。GitHub の読み取りは、`read_states` と `retro_check` の中の 1 か所に集めます。閉じてよいかの判定は `close_decide.close_verdict` を呼び、同じ規則を 2 か所に持ちません（設計書「GitHub を読む回数」）。工程に初めて入った時刻は `tickets_stage.first_entered` だけが求め、`context` と `check` の両方がこれを呼びます。
+分け方の理由: 判定は純粋な関数に分けます。`classify`・`row_findings`・`evidence_finding`・`issue_referenced`・`closing_mode` です。GitHub の読み取りは、`read_states` と `retro_check` の中の 1 か所に集めます。閉じてよいかの判定は、コマンドで閉じる実行では `close_decide.close_verdict` を、デプロイを飛ばした実行では `close-check` と同じ `close_decide.verdict` を呼び、同じ規則を 2 か所に持ちません（設計書「GitHub を読む回数」）。デプロイを飛ばした実行で `close_verdict` を使わないのは、リリース記録が無く、`close_verdict` で判定し直せないためです。工程に初めて入った時刻は `tickets_stage.first_entered` だけが求め、`context` と `check` の両方がこれを呼びます。
 
 ### 関数の仕様
 
@@ -155,7 +155,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `add_retro_check` | `src/ndf/domains/records/retro_check.py` | 新設 | `(sub: Any) -> None` | `retro-check` のパーサー（`--result`・`--machine`・`--context`）を登録する |
 | `retro_check` | 同上 | 新設 | `(args: argparse.Namespace, root: Path) -> dict[str, Any]` | `--context` なら `write_context` を、ほかは確かめを行い、結果 JSON を返す |
 | `load_settings` | 同上 | 新設 | `(root: Path, machine: Optional[str]) -> Settings` | ステートマシンと `.ndf/project.json` から判定に使う値を読む。管理先が Redmine なら、`retro_pr` を文脈の `pr`、`retro_on_issue` を偽、`closing` を `none` にし、`closing_mode` を呼ばない |
-| `closing_mode` | 同上 | 新設 | `(context: Mapping[str, Any], target: Optional[str], store_kind: Optional[str]) -> str` | 閉じ方を上から順に決める（設計書の 1〜3） |
+| `closing_mode` | 同上 | 新設 | `(context: Mapping[str, Any], target: Optional[str], store_kind: Optional[str], deploy_skipped: bool) -> str` | 閉じ方を上から順に決める（設計書の 1〜4）。`deploy_skipped` は、`load_settings` がステートマシンの工程「デプロイ」の行が飛ばした状態かを読んで渡す |
 | `write_context` | 同上 | 新設 | `(settings: Settings, work_dir: Path) -> Path` | `retro-context.json` を書く |
 | `read_result` | 同上 | 新設 | `(path: Path) -> Retro` | `retro-result.json` を読み、設計書の「振り返りの worker が書く結果」の形（`retro_url` と、`closing` の行ごとの `issue`・`result`・`reason`・`condition`・`evidence`。`result` は 4 つの値のどれかで、値ごとに必須の項目がある）かを確かめる。ファイルが無いか形が違えば、下の異常系の表のとおり止める |
 | `read_states` | 同上 | 新設 | `(hub: GitHub, numbers: Sequence[int]) -> dict[int, IssueState]` | 全 Issue の本文・状態・閉じた時刻を `gh api graphql` 1 回で読む |
@@ -165,6 +165,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `retro_finding` | 同上 | 新設 | `(comment: Comment, settings: Settings, viewer: Viewer) -> Optional[str]` | 振り返りのコメントが決まった場所にあり、今回の実行の印を持ち、書き手がこの実行の書き込み主体（`hub.viewer()` のアカウント）であるかを確かめ、通らなければ理由を返す |
 | `evidence_finding` | 同上 | 新設 | `(comment: Comment, issue: int, settings: Settings, trusted: bool) -> Optional[str]` | 根拠のコメントが、信用する書き手のもので、この実行のこの Issue のものかを確かめ、通らなければ理由を返す。`trusted` は呼び手が `hub.trusts_strict` で求める |
 | `verdict_findings` | 同上 | 新設 | `(retro: Retro, views: Mapping[int, Mapping[str, Any]], retro_at: str, settings: Settings, conditions: Mapping[str, Condition]) -> list[Finding]` | コマンドで閉じる実行で、`closed`・`not_closed` の Issue を `close_verdict` にかけ直す。`views` は `retro_check` が `read_with_map` を 1 回呼んで得た Issue ごとの記録、`retro_at` は読み済みの振り返りのコメントの投稿時刻 |
+| `skipped_findings` | 同上 | 新設 | `(retro: Retro, record: Optional[Mapping[str, Any]], settings: Settings, conditions: Mapping[str, Condition]) -> list[Finding]` | デプロイを飛ばした実行で、`closed`・`not_closed` の Issue を `close-check` のデプロイを飛ばした実行の判定（`close_decide.verdict`）にかけ直す。`record` は、`retro_check` が記録の PR から読んだ、`state_machine` がこの実行の ID のリリース後テストの記録（無ければ None）。`state_machine` が違う記録は渡さない |
 
 `verdict_findings` は、`close_verdict` の `retro_after` を、`retro_at` が Issue の記録の最後のリリース記録の時刻（`views[n][record_read.RELEASED_AT]`）より後かで決めます。記録の時刻が無ければ偽です。今の `close_release._retro_after` と同じ比べ方で、振り返りへのリンクがあることだけでは真にしません。リリース記録より前の振り返りを根拠に閉じた Issue を通さないためです。振り返りのコメントは `retro_finding` のために読み済みなので、投稿時刻のために GitHub を読み直しません。
 
@@ -201,9 +202,10 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 
 | 関数 | 条件の組み合わせ | 結果 |
 | --- | --- | --- |
-| `closing_mode` | `release_bundle` があり `release_pr` が無い | `bundle` |
-| `closing_mode` | 上に当たらず、`approval.target` が `production_pr` で `release.version_store.kind` が `none` でない | `manual_record` |
-| `closing_mode` | どちらでもない | `command` |
+| `closing_mode` | `deploy_skipped` が真 | `skipped_deploy`（下の行より先に当てる） |
+| `closing_mode` | 上に当たらず、`release_bundle` があり `release_pr` が無い | `bundle` |
+| `closing_mode` | 上の 2 つに当たらず、`approval.target` が `production_pr` で `release.version_store.kind` が `none` でない | `manual_record` |
+| `closing_mode` | どれでもない | `command` |
 | `evidence_finding` | `trusted` が偽 | 「根拠の記録の書き手を信用できない」（下の行より先に当てる） |
 | `evidence_finding` | コメントが `VERIFICATION_MARK` を持つ | 記録の `version`（単位が 2 つ以上なら `unit` も）が `product_version` と同じで、`issues` に番号が整数で含まれれば通す |
 | `evidence_finding` | コメントが `## リリース記録` の見出しを持つ | 「対象のバージョン: <値>」が `product_version` と同じで、`issue_referenced` が真なら通す |
@@ -216,7 +218,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 根拠の記録の書き手は、今の記録の読み手（`read_with_map`）と同じ信頼判定（`hub.trusts_strict`。write 以上の権限か OWNER）で確かめます。3 種類の根拠のどれも、書き手を信用できなければ通しません。振り返りのコメントは、権限ではなく、この実行の書き込み主体と同じアカウントかで確かめます。worker と `retro-check` は同じプランのプロセスの認証で GitHub を使うので、worker が書いたコメントの書き手は `hub.viewer()` と同じになるためです。
 
 - 繰り返しの終わる条件: 根拠の URL は重複を除いた集合を 1 回ずつ読む。振り返りのコメントと同じ URL は読み直さない
-- 計算量の注意: GitHub の呼び出しは、Issue の数によらない次の和になる。状態の読み取り 1 回、振り返りのコメント 1 回、書き込み主体の読み取り（`hub.viewer()`）1 回、違う根拠の URL の数、根拠の書き手の権限の照会（違う書き手ごとに 1 回。同じ `GitHub` のインスタンスを `read_with_map` と共有するので、記録の書き手と同じなら照会し直さない）。コマンドで閉じる実行で `closed` か `not_closed` があれば、`read_with_map` の 1 回の呼び出しの分（設計書「GitHub を読む回数」の内訳）を足す
+- 計算量の注意: GitHub の呼び出しは、Issue の数によらない次の和になる。状態の読み取り 1 回、振り返りのコメント 1 回、書き込み主体の読み取り（`hub.viewer()`）1 回、違う根拠の URL の数、根拠の書き手の権限の照会（違う書き手ごとに 1 回。同じ `GitHub` のインスタンスを `read_with_map` と共有するので、記録の書き手と同じなら照会し直さない）。コマンドで閉じる実行で `closed` か `not_closed` があれば、`read_with_map` の 1 回の呼び出しの分（設計書「GitHub を読む回数」の内訳）を足す。デプロイを飛ばした実行で `closed` か `not_closed` があれば、記録の PR のコメントの一覧（100 件ごとに 1 回）と、その書き手の権限の照会の分を足す
 
 ### 内部のデータと定数
 
@@ -235,7 +237,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 
 | 関数 | 出すもの | レベルまたは書き先 | 出さないもの |
 | --- | --- | --- | --- |
-| `retro_check` | Issue ごとの結果・理由・条件・根拠の URL、コマンドで閉じない実行では「中身は判定し直していない」の注記 | 結果 JSON の `items` | コメントの本文 |
+| `retro_check` | Issue ごとの結果・理由・条件・根拠の URL、閉じる判定をし直さない実行（`manual_record`・`bundle`）では「中身は判定し直していない」の注記 | 結果 JSON の `items` | コメントの本文 |
 | `retro_check` | `retro_url` | 結果 JSON の `outputs` | 無し |
 
 ### 既存の部品の再利用
@@ -245,6 +247,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `first_entered` | `tickets_stage.entered` | `grep -n "def entered" progress/tickets_stage.py` | 使えない。最後の開始の事象を読むので、打ち直すと値が変わる。同じファイルに並べ、`event_payload` の読み方は共有する |
 | `read_states` | `domains/backlog/issues_gh._graphql_pages` | `grep -n "_graphql_pages" domains/backlog/issues_gh.py` | 使えない。`domains/backlog` の非公開の関数で、`records` から import すると依存が増える。問い合わせの組み立てだけを新設する |
 | `verdict_findings` | `record_read.read_with_map`・`close_decide.close_verdict` | `grep -n "def read_with_map\|def close_verdict"` | 使う。`ensure` は渡さない |
+| `skipped_findings` | `close_decide.verdict`（`close-check` が `--verification`・`--skipped-deploy` の経路で使う判定） | `grep -n "def verdict" domains/records/close_decide.py` | 使う。`close_verdict` は使わない。デプロイを飛ばした実行にはリリース記録が無く、`close_verdict` で判定し直せないため |
 | `evidence_finding` | `record_decide.VERIFICATION_MARK` | `grep -n VERIFICATION_MARK domains/release/record_decide.py` | 使う |
 | `add_retro_check` | `close_release.add_close_release` | `grep -n "def add_close_release"` | 形を合わせる（登録の関数を同じファイルに置く） |
 | `closing_mode` | `core/branch_strategy.py` の `Strategy.version_store` | `grep -rn "version_store" src/ndf/core` | 使う。`load_settings` が設定を読み、`closing_mode` には値だけを渡す |
@@ -254,7 +257,8 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `first_entered` | 開始の事象が 2 つある行で、最初の事象の時刻を返す | `entered_at` が無い事象は事象の時刻 | 開始の事象が無ければ None |
-| `closing_mode` | 3 つの閉じ方を返す | `release_bundle` と `release_pr` の両方がある実行は `bundle` にしない | 設定が読めないと止まる |
+| `closing_mode` | 4 つの閉じ方を返す | `release_bundle` と `release_pr` の両方がある実行は `bundle` にしない。工程「デプロイ」を飛ばした実行は、設定が `production_pr` でも `skipped_deploy` にする | 設定が読めないと止まる |
+| `skipped_findings` | 記録の `issues` の行が合格なら、`closed` の Issue を通す | リリース後テストの記録が無いときは、`close-check` に記録を渡さないときと同じ判定になる | 閉じてよいと判定されない Issue の `closed`・閉じてよいと判定される Issue の `not_closed` で止まる。`close_verdict` を呼ばない |
 | `load_settings`・`write_context` | GitHub では `retro_pr` が `record_pr`（`release_pr` があればそれ）と同じ | Redmine で `pr` と `release_pr` が違う実行では、`retro_pr` が `pr`、`retro_on_issue` が偽、`closing` が `none` になり、その `pr` へ投稿した `retro_url` を今の `retro_gap` が通す | 無し |
 | `classify` | 後なら `closed` | 同じ時刻は `already_closed` | 無し |
 | `row_findings` | 全行がそろい状態と一致すれば空 | Issue が 1 件で、振り返りがその Issue のコメントでも通る | 行の欠け・辿る行（各 Issue の本文の末尾に足す `振り返り: <retro_url>` の行）の欠け・`not_closed` の欄の欠け・CLOSED の `not_closed`・OPEN の `closed`・分類の違い・`failed` の行で、番号を持って止まる |
