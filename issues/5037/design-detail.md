@@ -833,7 +833,6 @@ plugins/ndf/
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 実行の準備 | 定義を読めない | `current` が `unreadable` | `state` | レビューと修正は続ける（`basis` は None、ブロックに「読めない」、`mask` は None）。PR・Issue・Redmine へ自由記述を書かない（上の「定義を読めないときの公開」） | 当たらない判定はすべて合わない扱い。結果 JSON の `warnings` に「定義を読めないため PR への投稿を保留した」と原因（`cause`） | 定義を直すか照会が通るようになった後に `cross-review report` を打つと、保留した投稿をまとめて書く |
-
 | `ingest_exemptions`・`apply_fix` | 定義に合わない | 担当の思い込み・定義が無い | `judge_exemptions` | `needs_user` の見送りにする | 要約と記録のコメントに「定義に合わない」、承認ゲートの保留 | 人が判断する |
 | `_parsed_answer`・`_fix_record` | `exempted` の形が違う | 担当の書き誤り | `judge_exemptions` | 生の値のまま渡し、合わない要素にする | 同上 | 同上 |
 | `_final_recheck` | 照会できない・定義が変わった | GitHub・利用者が `ended` を入れた | `recheck` の None・`unchanged` の偽 | `needs_user` の見送りにする | 同上 | 同上 |
