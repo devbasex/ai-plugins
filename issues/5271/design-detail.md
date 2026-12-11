@@ -262,21 +262,21 @@ domains/crossreview/
 | --- | --- | --- | --- | --- |
 | `Verdict` | `verify_decide.py` | 変更 | `class Verdict(NamedTuple): id: str; main_flow: Optional[bool] = None; no_defense: Optional[bool] = None; defense_at: tuple[str, ...] = (); route_holds: Optional[bool] = None; causes: Optional[bool] = None; reason: str = ""; tracks: tuple[str, ...] = (); attacker: str = ""; route: str = ""; unknown: bool = False; invalid: bool = False` | 指摘 1 件への回答。`holds`・`condition`・`path`・`result` は消す |
 | `select` | `verify_decide.py` | 変更 | `select(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]`（`use_tracks` を外す） | NDF の指摘を除いた止める指摘を返す。手順書の行 7 の指摘も渡す |
-| `_SHOWN` | `verify_decide.py` | 変更 | 定数 | 一覧に `effect`・`where`・`defenses`・`target`・`rule`・`protect` を載せ、`severity` を外す |
+| `_SHOWN` | `verify_decide.py` | 変更 | 定数 | 一覧に `effect`・`where`・`defenses`・`target`・`rule`・`protect`・`attacker`・`route` を載せ、`severity` を外す。`attacker`・`route` は、`route_holds` で確かめる道筋として行に保存した値をそのまま載せる |
 | `read` | `verify_decide.py` | 変更 | `read(found, ids, procedure: Collection[str] = frozenset(), protect: Collection[str] = frozenset()) -> Answers` | `procedure` は手順書の行 7（`rule` が `procedure`）に当たった指摘の番号、`protect` は保護の種類の指摘（行の `protect` が空でない）の番号。`confirm_heavy` が渡した行から作る |
 | `_verdict` | `verify_decide.py` | 変更 | `_verdict(fid: str, item: Mapping[str, Any], procedure: bool, protect: bool) -> Optional[Verdict]` | 指摘の行を確かめてから、新しい欄の回答を検証する |
 | `_invalid`・`_repeated` | `verify_decide.py` | 変更 | シグネチャは同じ | 不正な回答と重なる回答から、指摘の種類だけを残す（今の役割のまま、欄の名前を合わせる） |
-| `unlowering` | `verify_decide.py` | 変更 | シグネチャは同じ | 否定の回答を採れない起動で、`main_flow`・`no_defense`・`route_holds`・`causes` の `False` を `None` にする |
+| `unlowering` | `verify_decide.py` | 変更 | シグネチャは同じ | 否定の回答を採れない起動で、設計書の「回答の欄を問う条件と採る条件」の表の 4 つの欄の `False` を `None` にする |
 | `reaxed` | `verify_decide.py` | 新設 | `reaxed(row: Mapping[str, Any], verdict: Verdict, protect: Sequence[str]) -> severity_decide.Axes` | 回答で確かめた事実を、行に保存した軸の値へ当て直す |
 | `lowers`・`_never_lowered` | `verify_decide.py` | 削除 | — | 下げてよいかは引き直した表が決める |
-| `_vet_negative_answers` | `verify.py` | 変更 | シグネチャは同じ | 判定役が資料のほかのファイルの読み取りを拒否されたときは、否定の回答（3 つの欄のどれかが `False`）を採らない（今と同じ） |
+| `_vet_negative_answers` | `verify.py` | 変更 | シグネチャは同じ | 判定役が資料のほかのファイルの読み取りを拒否されたときは、否定の回答（設計書の「回答の欄を問う条件と採る条件」の表の 4 つの欄のどれかが `False`）を採らない。欄の一覧は `unlowering` と同じ定数から得る |
 | `confirm_heavy` | `drive_heavy.py` | 変更 | `confirm_heavy(run, round_no, diff, launch, ctx: severity_decide.Context, filled=None) -> Checked`（`use_tracks` を外し `ctx` を足す） | 新しく出たか戻った止める指摘を判定役へ渡し、回答を `apply_checks` へ当てる |
 | `FindingJournal.apply_checks` | `journal.py` | 変更 | `apply_checks(asked, verdicts, ctx: severity_decide.Context) -> Checked` | 有効な回答で表を引き直して行の重さにし、`check` に回答・`tracks`・`rule`・`lowered` を残す |
 | `Checked` | `journal.py` | 変更 | 欄 `fresh: frozenset[str] = frozenset()`・`returned: frozenset[str] = frozenset()` を足す | このラウンドで新しく出た指摘と戻った指摘のうち、判定役の確認の後も止める重さのまま残った行の id。`apply_checks` が `self.fresh`・`self.returned` から作る |
 | `_enter_raised` | `drive.py` | 変更 | シグネチャは同じ | `confirm_heavy` の `Checked`（`fresh`・`returned` を含む）を返す。`_round` は、直しが生んだ止める指摘を、この 2 つの欄だけから数える |
 
 - `_verdict`
-  - 事前条件: `procedure` が偽（指摘が行 7 に当たっていない）なら `causes` の欄を、`protect` が偽（保護の種類の指摘でない）なら `route_holds` の欄を、検証の前に捨てて無かったものとして扱う。どちらも問う指摘が限られるので、ほかの指摘に適用外の欄が混ざっても、同じ回答の `main_flow`・`no_defense`・`defense_at` は捨てない。
+  - 事前条件: 設計書の「回答の欄を問う条件と採る条件」の表に従う。`procedure` が偽（指摘が行 7 に当たっていない）なら `causes` の欄を、`protect` が偽（保護の種類の指摘でない）なら `route_holds` の欄を、検証の前に捨てて無かったものとして扱う。どちらも問う指摘が限られるので、ほかの指摘に適用外の欄が混ざっても、同じ回答の `main_flow`・`no_defense`・`defense_at` は捨てない。
   - 事後条件: 次のどれかに当たる回答は不正（`None`）。`main_flow`・`no_defense`・`route_holds`・`causes` のどれかが真偽値でも `null` でもない。どれかが `False` なのに `reason` が空。`no_defense` が `False` なのに `defense_at` が空か、`<パス>:<行>` の形の文字列の配列でない（パスは空でなく、行は 1 以上の整数）。`tracks` が配列でない（`False` の回答があるとき。今と同じ）。`attacker`・`route` は文字列でなければ空として読む。
 - `reaxed`
   - 事後条件: `main_flow` が `False` なら `where` を `rare`、`route_holds` が `False` なら `where` を `never`（`main_flow` より優先する）、`no_defense` が `False` なら `defenses` を `defense_at` の異なる位置の数にする。位置は、パスを `criteria_decide.plain_path` で正規化し、行を整数にした組で比べる。`./a.py:10` と `a.py:10` のように同じ位置を別の書き方で挙げた回答は 1 つと数える。次の 3 つがそろえば、その種類を `protect` に、2 つを `attacker`・`route` にする。行の `protect` が空である。回答の `tracks` に `protect` の種類がある。`attacker` と `route` が両方空でない。ほかの値は行の保存した値のまま（`target` も行の値）。
@@ -542,7 +542,7 @@ domains/crossreview/
 | `Port.notes` | `leftover.py` | 新設 | `notes(self, url: str) -> list[Listed]` | Issue のコメント（Redmine は注記）を読む。再開で追記済みかを確かめる |
 | `ISSUE_FIELDS`・`_listed_of`・`_listed_node`・`_ticket_of` | `leftover.py` | 変更 | シグネチャは同じ | 開いているか（GitHub は `state`、Redmine は状態の `is_closed`）を `Listed.open` に入れる |
 | `candidates` | `leftover.py` | 変更 | シグネチャは同じ | 未解決で起票していない行のうち、止めない重さか直さずに残した（`parked`）もので、`files_issue` が真のもの（と今の引き継ぎの URL の照合の行） |
-| `topic_locks` | `leftover.py` | 新設 | `topic_locks(root: Path, target: str, topics: Sequence[str], wait: float) -> ContextManager[frozenset[str]]` | 「起票先と論点」ごとのロックを論点の名前の順に 1 つずつ、`wait` 秒を上限に取り、取れた論点の集合を返す |
+| `topic_locks` | `leftover.py` | 新設 | `topic_locks(root: Path, target: str, topics: Sequence[str]) -> ContextManager[frozenset[str]]` | 「起票先と論点」ごとのロックを論点の名前の順に、待たずに取れるものだけ取り、取れた論点の集合を返す |
 | `_Filing.place` | `leftover.py` | 新設 | `place(self, groups: Mapping[str, Sequence[str]]) -> None` | ロックの中で寄せ先を読み、論点ごとに追記か作成をする |
 | `_Filing.sort` | `leftover.py` | 変更 | シグネチャは同じ | 作る候補を論点ごとにまとめて返す（`place` へ渡す）。前に作成を試みた記録だけを検索で確かめる今の処理は、`place` の照合に移す |
 | `_Filing.known` | `leftover.py` | 変更 | シグネチャは同じ | 起票の記録の `url`・`topic` と、引き継いだ URL を確かめる。追記の項目（`appending`・`appended`）と論点の Issue を指す引き継いだ URL は、注記（`notes`）で確かめる |
@@ -555,15 +555,14 @@ domains/crossreview/
 - `matches_topic_creation`
   - 事後条件: 最後の行が論点のマーカーで、その直前に続く `issue_mark` の行の中に `issue_mark(ident)` があり、引用とコードブロックの外に元の PR の URL があるとき真。
 - `topic_locks`
-  - 事後条件: `root / ".ndf/cross-review/locks/<起票先のキー>-<論点>.lock` の `FileLock` を、`topics` を名前の順に並べ直して 1 つずつ取る。`wait` が 0 なら待たずに試すだけで、0 より大きければ、すべての論点で共有する締め切り（呼んだ時刻から `wait` 秒後）までに取れたものを取る。論点ごとに上限を数え直さないので、待ちは競合する論点の数に比例して積み上がらない。取れなかった論点は飛ばし、例外で全体を打ち切らない。返すのは取れた論点の集合で、ブロックを出るときに取れたロックだけを外す。名前の順に取り、待ちに上限があるので、2 つの処理が互いを待ち続けることは無い。起票先のキーは `port.issues_url()` の SHA-256 の先頭 12 字（URL をファイル名に入れない）。
+  - 事後条件: `root / ".ndf/cross-review/locks/<起票先のキー>-<論点>.lock` の `FileLock` を、`topics` を名前の順に並べ直して 1 つずつ、待たずに（`timeout=0`）試す。取れなかった論点は飛ばし、例外で全体を打ち切らない。返すのは取れた論点の集合で、ブロックを出るときに取れたロックだけを外す。待ちながらロックを持ち続けることが無いので、2 つの処理が互いを待ち続けることは無い。締め切りまでの試し直しは `_Filing.place` が行う。起票先のキーは `port.issues_url()` の SHA-256 の先頭 12 字（URL をファイル名に入れない）。
   - 副作用: ロックファイルの作成。
 - `_Filing.place`
   - 事前条件: `groups` は論点 → 作る識別値の並び（空の論点を含めない）。
-  - 事後条件: 論点の処理を 2 巡に分ける。1 巡目は `topic_locks(..., wait=0)` で待たずに取れた論点を、下の読み取りと起票まで終えてからロックを外す。2 巡目は、1 巡目で取れなかった論点だけを `topic_locks(..., wait=cross-review.state-lock の秒)` で取り直し、取れた論点を同じく処理する。2 巡目でも取れなかった論点の識別値は `Filed.ERROR` で残し、次の起票の処理が打ち直す。競合の無い論点の起票は、競合する論点の待ちの前に終わる。各巡の処理は、作成済みの照合と寄せ先の決定の 2 つに分ける。
-    - 作成済みの照合: 前に作成を試みた識別値（記録に識別値と試行時刻 `at` がある）を、今の `_search` と `_listed` と同じ読み方で確かめる。`_search` は識別値の検索で、閉じた Issue も対象にし、検索の反映の猶予に頼らない。`_listed` は、試行時刻のうち最も早いもの以後に作られた Issue の一覧（閉じた Issue を含む `recent`）で、検索に反映される前の Issue を拾う。照合の信頼確認は `_match` と同じ強さにする。指摘ごとの Issue は `matches_finding` と `port.ticket_trusted` の両方で照らす（今の `_match`）。論点の Issue は `matches_topic_creation` に加え、`belongs`（起票先に属する）と `leftover_decide.trusted`（作者が起票に使うアカウントの ID）の両方が真のときだけ当たりとする。当たれば `done` にし、作成した Issue の URL を `url` に書く。猶予を過ぎてから再開しても、作成した論点の Issue を閉じられてから再開しても、識別値の検索と試行時刻からの一覧の両方が閉じた Issue を含むので、作り直さない。
-    - 寄せ先の決定: 残りの識別値について、論点ごとに `port.search(topic_mark(論点), open_only=True)` を 1 回呼び、`port.recent` の結果と合わせて `topic_target` で寄せ先を選ぶ。寄せ先があれば、項目に `topic` と `appending` を書いて記録を保存してから `append` する。成功したら `appending` を `appended` に替えて `done` にする。寄せ先が無ければ、識別値と試行時刻を記録へ書いて保存してから、論点の Issue を `topic_issue_parts` で 1 件作り、論点の識別値すべての `url` に書いて `done` にする。
-    - `port.recent` は、論点を 1 つ以上取れた巡ごとに 1 回だけ呼ぶ（競合が無ければ 1 回）。下限は、作成済みの照合の試行時刻のうち最も早いものと `clock() - 猶予` の早い方にする。同じ結果を 2 つの処理で使い、`_listed` は別に `recent` を呼ばない。
-    - 一覧がページの上限で切れたとき（`TooMany`）は、読めた分（新しい順）で 2 つの処理の成否を分けて決める。寄せ先の決定は、読めた分の最も古い作成時刻が `clock() - 猶予` 以前なら、猶予の範囲を読み切ったので続ける。作成済みの照合は、試行時刻が読めた分の最も古い作成時刻以後の識別値だけを照らす。それより古い試行の識別値だけを `Filed.ERROR` で残す。古い作成の試行 1 件が読み切れなくても、直近の一覧を確かめられた無関係な論点の起票は止めない。猶予の範囲まで読めなかったときだけ、その巡のすべての論点を残す。
+  - 事後条件: 作成済みの照合を先にロックの外で済ませ、残りの識別値の寄せ先の決定と書き込みを、論点のロックの中で行う。
+    - 作成済みの照合（ロックの外。書き込みをしない）: 前に作成を試みた識別値（記録に識別値と試行時刻 `at` がある）を、今の `_search` と `_listed` で確かめる。`_search` は識別値の検索で、閉じた Issue も対象にし、検索の反映の猶予に頼らない。`_listed` は、試行時刻のうち最も早いもの以後に作られた Issue の一覧（閉じた Issue を含む `recent`）で、検索に反映される前の Issue を拾う。照合の信頼確認は `_match` と同じ強さにする。指摘ごとの Issue は `matches_finding` と `port.ticket_trusted` の両方で照らす（今の `_match`）。論点の Issue は `matches_topic_creation` に加え、`belongs`（起票先に属する）と `leftover_decide.trusted`（作者が起票に使うアカウントの ID）の両方が真のときだけ当たりとする。当たった識別値は、その場で `done` にし、作成した Issue の URL を `url` に書いて記録を保存する。検索で当たった識別値は、一覧の結果を待たずに確定する。一覧がページの上限で切れたとき（`TooMany`）の扱いは今の `_listed` のままで、読めた分の一致は使い、検索でも一覧でも見つからなかった識別値だけを `Filed.ERROR` で残す。読めた分の一覧から「無い」とは決めないので、読めた範囲の境界と同じ作成時刻の Issue を見落として作り直すことは無い。Redmine の `recent` が読めた分を `TooMany` に載せないことも、この扱いでは問題にならない（読めた分が無いものとして、見つからない識別値を残す）。猶予を過ぎてから再開しても、作成した論点の Issue を閉じられてから再開しても、識別値の検索と試行時刻からの一覧の両方が閉じた Issue を含むので、作り直さない。
+    - 寄せ先の決定と書き込み（ロックの中）: 作成済みと確かめられなかった識別値と、初めて起票する識別値を、論点ごとにロックの中で扱う。ロックの取り方は次の項目のとおりで、ロックを取れた論点のまとまりごとに次を行う。まとまりごとに `port.recent(clock() - 猶予)` を 1 回呼び、論点ごとに `port.search(topic_mark(論点), open_only=True)` を 1 回呼ぶ。2 つの結果から `topic_target` で寄せ先を選ぶ。寄せ先があれば、項目に `topic` と `appending` を書いて記録を保存してから `append` する。成功したら `appending` を `appended` に替えて `done` にする。寄せ先が無ければ、識別値と試行時刻を記録へ書いて保存してから、論点の Issue を `topic_issue_parts` で 1 件作り、論点の識別値すべての `url` に書いて `done` にする。記録の保存は、ロックを持ったまま、書き込みの前に行う。この `recent` が失敗するかページの上限（`TooMany`）で切れたときは、そのまとまりの論点の識別値をすべて `Filed.ERROR` で残す（猶予の範囲を読み切れないと、作ったばかりの論点の Issue を見落とすため）。
+    - ロックの取り方: まず `topic_locks` で、待たずに取れる論点をすべて取り、1 つのまとまりとして上の処理を終えてからロックを外す。取れなかった論点は、`cross-review.state-lock` の秒を全体の締め切りとし、締め切りまで待たずに取れるかを `FileLock` の既定の間隔で試し直す。試すたびに取れた論点は、その場で 1 つのまとまりとして処理し、ほかの論点の待ちを待たない。締め切りまでに取れなかった論点の識別値は `Filed.ERROR` で残し、次の起票の処理が打ち直す。
   - 副作用: 課題管理の読み書き・起票の記録のコメント・状態ファイル・ロックファイル。
 
 詳細設計で決めたこと:
@@ -571,12 +570,13 @@ domains/crossreview/
 - 起票の候補の重さの条件（止めない重さか直さずに残した）は `candidates` に置き、`files_issue` は種類だけを見る。`files_issue` は `_Filing.sort` と `_finish` からも呼ばれ、そこでは候補に入った後の行の種類だけを見たいためである。
 - `Port.notes` を足す。決定 9 の「再開での重複の防止」は論点の Issue のコメントを読むので、それを読むポートのメソッドが必要なためである。GitHub の PR のコメントを読む今の `comments(pr)` は、Redmine の実装では GitHub へ委ねるので、チケットの注記を読めない。
 - `Port.search` は引数 `open_only` で 2 つの読み方を分ける。指摘の識別値の検索（今の 1 ページ・閉じた Issue を含む）は、作成済みの指摘の Issue を閉じた後も見つけるために今のまま残す。
-- ロックは 2 巡で取る。1 巡目は待たずに取れる論点だけを処理し、2 巡目で競合した論点だけを、既存の `cross-review.state-lock` の秒を全体の締め切りとして待つ。待ちきれなければ、その論点の候補だけを `Filed.ERROR` で残し、次の起票の処理が打ち直す（呼び出しの失敗と同じ扱い）。すべてのロックを取ってから処理を始めると、競合の無い論点まで別の論点の待ちを待つ。論点ごとに上限を数えると、待ちが競合する論点の数だけ積み上がる。どちらも Value 5（並べられる作業は並べて進める）に反するためである。代償として、競合があった起動では `recent` を 2 回読む。
+- ロックは待たずに試し、取れた論点からすぐ処理する。取れなかった論点は、既存の `cross-review.state-lock` の秒を全体の締め切りとして試し直し、取れた時点で処理する。締め切りまでに取れなければ、その論点の候補だけを `Filed.ERROR` で残し、次の起票の処理が打ち直す（呼び出しの失敗と同じ扱い）。すべてのロックを取ってから処理を始めると、競合の無い論点まで別の論点の待ちを待つ。取れたロックを持ったまま残りを待っても、取れた論点の起票が締め切りまで遅れる。論点ごとに上限を数えると、待ちが競合する論点の数だけ積み上がる。どれも Value 5（並べられる作業は並べて進める）に反するためである。代償として、寄せ先の一覧（`recent`）は、ロックを 1 つ以上取れたまとまりごとに 1 回読む。競合が無ければ 1 回で、競合した論点を後から取れた回数だけ増える。ロックを 1 つも取れなかった試しでは読まない。
+- 作成済みの照合をロックの外に置き、読めた分の一覧から「無い」とは決めない。照合は書き込みをせず、今の `_search`・`_listed` の扱い（一覧が上限で切れたら、見つからない識別値だけを残す）がそのまま使えるためである。読めた分の一覧から不在を推定すると、境界と同じ作成時刻の行の扱いと、読めた分を渡さない Redmine の扱いを別に決める必要が生じる。
 - 作成済みの照合と寄せ先の検索を分ける。寄せ先は開いている論点の Issue に限るが、作成済みの照合を開いている Issue と直近の猶予の分だけに狭めると、応答を失った作成を後から打ち直したときに、閉じられた Issue や猶予より前の Issue を見落として作り直すためである（Value 3「同じ操作を打ち直しても、結果は 1 回打ったときと変わらない」）。
 - 照合の信頼確認は、寄せ先の選び方（`topic_target`）と作成済みの照合のどちらでも、起票先への所属と起票に使うアカウントの ID を見る。作成済みの判定は寄せ先の選び方より先に行うので、ここが弱いと、起票を書き込む権限のない投稿者が目印を置くだけで正規の起票を済んだ扱いにできる。
 - 追記が成功した後も、記録の項目に `topic` と `appended` を残し、作成（`url`）と区別する。追記の目印は論点の Issue のコメント（Redmine は注記）にしか無く、Issue の本文だけを読む今の `_named` では見つからないためである。
 - `_Filing.known` の確かめ方は次のとおりにする。
-  - 論点の Issue の確かめ（`_topic_named`。下の 3 段を上から順に行い、どれかで当たれば済んだとする）は、次の場合に使う。記録の `url` の項目が今の `_named` に当たらなかったとき、`topic` の項目（`appending`・`appended`）、引き継いだ URL（`prior_issue`・`CARRIED_URLS`）が `_named` に当たらなかったとき。
+  - 読んだ Issue を、本文の最後の行が論点のマーカー（`topic_mark`）かどうかで先に振り分ける。論点のマーカーを持つ Issue は、記録の `url`・`topic` の項目でも引き継いだ URL（`prior_issue`・`CARRIED_URLS`）でも、今の `_named` に掛けず、論点の Issue の確かめ（`_topic_named`）だけで照らす。今の `_named` は本文の途中にある目印も認め（`names_finding`）、GitHub では起票に使うアカウント以外の信頼済みの投稿者も認める（`ticket_trusted`）。論点の Issue をそこへ先に通すと、下の 1 段目の確認を経ずに済んだと採るためである。論点のマーカーを持たない Issue は、今の `_named` のまま照らす。`_topic_named` は、下の 3 段を上から順に行い、どれかで当たれば済んだとする。
     1. 起票先への所属（`belongs`）と、Issue の作者が起票に使うアカウントの ID（`trusted`）を確かめる。どちらかが偽なら、本文も注記も照らさず当たらないとする。`matches_topic_creation` は本文だけを照らす関数なので、今の `_named` と単純に「または」でつなぐと、この確認を通らない分岐ができる。そのため、この段を必ず先に通す。
     2. 本文を `matches_topic_creation` で照らす。論点の Issue を作ったときに本文へ載せた指摘は、ここで当たる。引き継いだ URL でも、注記より先に本文を照らす。
     3. 本文で当たらなかった識別値だけを `port.notes(URL)` で照らす。起票に使うアカウントの ID（`trusted`）が書き、最後の行が `issue_mark(識別値)` のコメントがあれば追記済みとする。
@@ -587,8 +587,9 @@ domains/crossreview/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `_Filing.place` | `recent` の失敗 | ネットワーク | `place` | その巡のすべての論点の候補を作成も追記もせず `Filed.ERROR` で残す | `warnings` に「論点の Issue を確かめられない」 |
-| `_Filing.place` | `recent` の `TooMany` | ページの上限 | `place` | 読めた分が猶予の範囲に届けば寄せ先の決定を続け、読めた範囲より古い作成の試行の識別値だけを残す。届かなければ、その巡のすべての論点の候補を残す | 同上 | 次のラウンドの記録のコメントか次の `run`（同じ head でも `cli._without_refiling` の経路）が打ち直す |
+| `_Filing.place` | 寄せ先の `recent` の失敗 | ネットワーク | `place` | そのまとまりのすべての論点の候補を作成も追記もせず `Filed.ERROR` で残す | `warnings` に「論点の Issue を確かめられない」 |
+| `_Filing.place` | 寄せ先の `recent` の `TooMany` | ページの上限 | `place` | そのまとまりのすべての論点の候補を残す | 同上 |
+| `_Filing.place` | 作成済みの照合の `_listed` の `TooMany` | ページの上限 | `place` | 今と同じく、検索か読めた分で当たった識別値は確定し、見つからなかった識別値だけを残す。寄せ先の決定には影響しない | 同上 | 次のラウンドの記録のコメントか次の `run`（同じ head でも `cli._without_refiling` の経路）が打ち直す |
 | `_Filing.place` | 論点の `search` の失敗・`TooMany`・`incomplete_results` | ネットワーク・上限・検索の打ち切り | `place` | その論点の候補だけを残す | 同上 | 同上 |
 | `topic_locks`・`_Filing.place` | ロックを待ちきれない | 同じ論点の別の起票が長く持つ | `topic_locks` | その論点の候補だけを残し、ロックを取れたほかの論点は処理する | 同上 | 同上 |
 | `_Filing.place` | 追記の失敗 | ネットワーク | `place` | `appending` を残したまま `Filed.ERROR` | 同上 | 再開で `notes` を読み、目印が無ければ追記し直す |
@@ -631,8 +632,8 @@ domains/crossreview/
 | --- | --- | --- | --- |
 | `candidates`・`files_issue` | 相手役が `tracks` に `delivered` を書いた minor の行が候補になる（受け入れ条件 20） | 線引きで残した行も `kinds.filed` に当たらなければ候補にならない。`wording` と `closed` の行は候補にならない | — |
 | `topic_target` | 4 つの条件を満たす最小の番号を返す | 別の Redmine のプロジェクト・別の論点のマーカー・閉じた Issue・ID の違う作者（OWNER を含む）を返さない | 該当なしで `None` |
-| `_Filing.place` | 受け入れ条件 19 のテスト設計の行の各場面（寄せる・作る・2 ページ目の寄せ先・反映前の `recent`・2 つの処理の交互の起動・応答を失った作成と追記の再開・2 つの手元の 2 件・Redmine の注記） | `recent` は論点が 3 つでも 1 回、`search` は論点ごとに 1 回。応答を失った作成を、猶予の 600 秒を過ぎてから再開しても、作成した論点の Issue が閉じられてから再開しても、作り直さない。起票に使うアカウント以外の作者が、目印の並んだ論点の Issue を置いても作成済みにしない | 検索・一覧の失敗、`incomplete_results` で作らずに残し、次の処理で起票する。2 つの論点のうち一方だけのロックを別の処理が持つとき、もう一方は待たずに 1 巡目で起票し、持たれた論点だけを 2 巡目で待つ。2 巡目も待ちきれなければ、その論点だけを残す。3 つの論点が競合しても、待つのは締め切りまでの 1 回分。古い作成の試行の照合で一覧が `TooMany` になっても、猶予の範囲を読めていれば、ほかの論点は起票する |
-| `_Filing.known` | 追記が成功した指摘を、次の `run` で注記の目印から追記済みとし、論点の Issue へ再投稿しない。引き継いだ URL が論点の Issue を指し、作成のときに本文へ載せた指摘は、本文で済んだとし `notes` を読まない | 同じ論点の Issue に寄せた 3 件の指摘で、`notes` の読み取りは 1 回 | 起票に使うアカウント以外が書いた同じ目印のコメントでは追記済みにしない。記録の `url` の Issue の本文が目印を持っても、作者の ID が起票に使うアカウントでないか起票先に属さなければ、済んだとしない |
+| `_Filing.place` | 受け入れ条件 19 のテスト設計の行の各場面（寄せる・作る・2 ページ目の寄せ先・反映前の `recent`・2 つの処理の交互の起動・応答を失った作成と追記の再開・2 つの手元の 2 件・Redmine の注記） | 寄せ先の `recent` は、競合が無ければ論点が 3 つでも 1 回、`search` は論点ごとに 1 回。応答を失った作成を、猶予の 600 秒を過ぎてから再開しても、作成した論点の Issue が閉じられてから再開しても、作り直さない。起票に使うアカウント以外の作者が、目印の並んだ論点の Issue を置いても作成済みにしない | 検索・一覧の失敗、`incomplete_results` で作らずに残し、次の処理で起票する。2 つの論点のうち一方だけのロックを別の処理が持つとき、もう一方は待たずに起票し、持たれた論点だけを試し直す。締め切りまでに取れなければ、その論点だけを残す。3 つの論点が競合しても、待つのは締め切りまでの 1 回分。競合した 2 つの論点のうち片方のロックだけが先に外れたとき、その論点はもう片方を待たずに起票する（ロックと時刻は偽物に差し替え、本物の時間を待たない）。作成済みの照合で一覧が `TooMany` になっても、検索で当たった識別値は確定し、寄せ先の決定はほかの論点を起票する |
+| `_Filing.known` | 追記が成功した指摘を、次の `run` で注記の目印から追記済みとし、論点の Issue へ再投稿しない。本文の途中に目印を持つ論点の Issue を、OWNER など起票に使うアカウント以外の信頼済みの作者が作っていても、`_named` で済んだとしない。引き継いだ URL が論点の Issue を指し、作成のときに本文へ載せた指摘は、本文で済んだとし `notes` を読まない | 同じ論点の Issue に寄せた 3 件の指摘で、`notes` の読み取りは 1 回 | 起票に使うアカウント以外が書いた同じ目印のコメントでは追記済みにしない。記録の `url` の Issue の本文が目印を持っても、作者の ID が起票に使うアカウントでないか起票先に属さなければ、済んだとしない |
 | `topic_issue_parts` | 本文の最後の行が論点のマーカーで、その前に指摘の目印が並ぶ | 指摘 1 件でも同じ形 | — |
 
 ## 契約・設定・手順書
