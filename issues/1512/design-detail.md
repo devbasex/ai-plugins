@@ -182,7 +182,7 @@ settings/cli → settings/prepare・settings/apply
     - `git ls-files --cached -z -- <パス>`
     - `git check-ignore --stdin -z -v -n`
 
-`prepare_exit` は、承認の質問を出せない基盤（下の `answer_session` が `None`）でも 10 を返す。結果の `items` に、項目ごとの書き込み先・中身か差分・根拠を載せ、`routes` に回答の経路を載せない。設計書の「回答の無い基盤」の行のとおり、手順 0 はこれを利用者へ示す。
+`prepare_exit` は、承認の質問を出せない基盤（下の `answer_session` が `None`）でも 10 を返す。そのとき結果の `items` には、項目ごとの書き込み先・中身か差分・根拠を載せ、回答を記録する経路（キー `routes`）は載せない。手順 0 は、設計書のテスト設計の「回答の無い基盤」の行のとおり、この `items` を利用者へ示し、手で書くかを利用者に委ねる。
 
 ### 異常系の処理
 
@@ -208,7 +208,7 @@ settings/cli → settings/prepare・settings/apply
 
 `classify` は、パスごとに次の順で最初に当たる行を返す。索引を先に見るのは、作業ツリーから消しても索引に残る値を見逃さないためである（決定 9）。
 
-呼び出し元の worktree の置き忘れ（順 1a）は、メインディレクトリの無視（順 2）より先に見る。メインディレクトリの無視の判定は、リンクされた worktree のファイルを守らないからである。リンクされた worktree の `.ndf/.gitignore` は、その worktree のブランチの中身であり、メインディレクトリの `.ndf/.gitignore` とは別のファイルである。順 2 を先に見ると、メインディレクトリでは無視されていても、worktree に置いた個人設定が `git add -A` でステージされ、コミットに入る。
+呼び出し元の worktree の置き忘れ（順 1a）は、メインディレクトリの無視（順 2）より先に見る。メインディレクトリの `.ndf/.gitignore` の規則は、リンクされた worktree のファイルには効かないからである。リンクされた worktree の `.ndf/.gitignore` は、その worktree のブランチの中身であり、メインディレクトリの `.ndf/.gitignore` とは別のファイルである。順 2 を先に見ると、メインディレクトリでは無視されていても、worktree に置いた個人設定が `git add -A` でステージされ、コミットに入る。
 
 | 順 | 条件 | 状態 |
 | --- | --- | --- |
@@ -242,7 +242,7 @@ settings/cli → settings/prepare・settings/apply
 
 `append-line` をファイル全体の指紋にしないのは、次の理由による。`worktree` の項目（`worktree.local.json` の行を含む。決定 9）と、`document.local.json` の `ignore-line` の項目は、同じ `.gitignore` に書く。ファイル全体の指紋にすると、先に書いた項目が後の項目の前提を変え、後の項目が必ず失効する。
 
-**計画の ID は `uuid4().hex`、計画のファイルの置き場の `<checkout>` は `checkout_key`（メインディレクトリの実パスの SHA-256 の先頭 16 桁）にする。** 桁数は `launch_approval.repo_digest` と同じで、パスや URL をディレクトリ名に出さないためである（I7）。
+**計画の ID は `uuid4().hex`、計画のファイルの置き場の `<checkout>` は `checkout_key`（メインディレクトリの実パスの SHA-256 の先頭 16 桁）にする。** ハッシュにするのは、パスや URL をディレクトリ名に出さないためである（I7）。桁数は `launch_approval.repo_digest` にそろえる。
 
 置き場を remote から求める `repo_label` にしないのは、排他の範囲とそろえるためである。ロック（`plan_lock`）はメインディレクトリの `.ndf/var/locks/` にあり、clone ごとに別になる。置き場を remote で決めると、同じ remote を持つ別の clone の計画が、ロックの外から再開の候補に出たり、置き換えられたりする。そこで、保存・列挙・再開・破棄・適用のすべてを `checkout_key` の範囲で行い、`load_plan` は計画に書いた `main` が今のメインディレクトリと同じかも確かめる。`repo_label` は、適用の記録と回答の記録に書く識別子としてだけ使う。
 
@@ -252,7 +252,7 @@ settings/cli → settings/prepare・settings/apply
 
 | 同時に走りうる処理 | 共有する資源 | 排他の取り方 | 冪等性と中断からの再開 |
 | --- | --- | --- | --- |
-| 同じチェックアウトの `prepare` と `prepare`・`apply`・`ndf project write`・`ndf project branch-strategy` | 計画のファイル・`.ndf/` の設定 | `plan_lock`（メインディレクトリの `.ndf/var/locks/` の 1 つのファイル）。計画を作る・置き換える・捨てる・リクエストの行を書くまでを持つ | `prepare` は設定を書かないので、何度打っても設定は変わらない。古い計画の置き換えは、未処理の項目が無く、回答待ちの項目に合う回答の記録も無いときだけ。ロックの中で `prepare_decide.approved` と `settle` を古い計画に当て、選ばれた項目があれば計画を保存し直して `resume_plan` で返す（下の段落） |
+| 同じチェックアウトの `prepare` と `prepare`・`apply`・`ndf project write`・`ndf project branch-strategy` | 計画のファイル・`.ndf/` の設定 | `plan_lock`（メインディレクトリの `.ndf/var/locks/` の 1 つのファイル）。計画を作る・置き換える・捨てる・リクエストの行を書くまでを持つ | `prepare` は設定を書かないので、何度打っても設定は変わらない。古い計画の置き換えは、未処理の項目が無く、回答待ちの項目に合う回答の記録も無いときだけ。ロックの中で `prepare_decide.approved` と `settle` を古い計画に当て、選ばれた項目があれば計画を保存し直して `resume_plan` で返す（設計書の「計画と承認の結び付け」の「回答待ちの計画は、置き換える前に回答の記録と照合する」） |
 | `prepare` と、ロックを取らない `ndf worktree init`・`create` | `.ndf/.gitignore`・`worktree.json` | 取らない（今の動きを変えない。受け入れ条件 11） | 後の `apply` が前提を確かめ直す |
 
 ### 既存の部品の再利用
@@ -376,7 +376,7 @@ settings/cli → settings/prepare・settings/apply
   - 事後条件: 書いた項目は、どれも人の回答で選ばれたか承認の要らない項目で、ロックの中で前提が合った。適用の記録に、開始の行・項目ごとの「書く」と「書いた」の行・終わりの行がある。未処理と回答待ちの項目が無ければ計画は無い
   - 副作用: 適用の記録の追記、`.ndf/.gitignore`・`worktree.json`・`project.json`・解析の記録・`backlog.json` の書き込み、git の起動（保護の確かめ）
 
-`project` の項目は、計画に保存した測定と回答から、ロックの中で `write.plan` を作り直す。`commit` で書くのは、次の 2 つが合うときだけである。`plan_digest` が項目の指紋と合うことと、`check.inputs` の指紋が `inputs_sha` と合うことである。今の `ndf project write` の書き出しを通すので、記録のディレクトリの確かめも同じになる。`--digest` は同じ `plan_digest` を使う。
+`project` の項目は、計画に保存した測定と回答から、ロックの中で `write.plan` を作り直す。`commit` で書くのは、次の 2 つが合うときだけである。`plan_digest` が項目の指紋と合うことと、`check.inputs` の指紋が `inputs_sha` と合うことである。今の `ndf project write` の書き出しを通すので、記録のディレクトリの確かめも同じになる。この設計で `ndf project write` に足す引数 `--digest` も、同じ `plan_digest` で照合する。
 
 **複数のファイルを書く項目は、書き込み（`Write`）ごとに成立を照合して再開する。** `project` の項目は `project.json` と解析の記録の 2 つを書き、`commit` はファイルを順に置き換える。`project.json` を書いた後にセッションが止まると、項目全体は「書く前」とも「書いた後」とも一致しない。項目単位で照合すると、打ち直した `apply` がこの項目を失効させ、承認済みの解析の記録を書けなくなる。そこで次のようにする。
 
@@ -490,7 +490,7 @@ settings/cli → settings/prepare・settings/apply
 | `chosen_labels` | `raw` が文字列で、`, ` で区切った各部分がどれも選択肢 | 区切った並び |
 | `chosen_labels` | `raw` が文字列の配列で、どれも選択肢 | その並び |
 | `chosen_labels` | ほか | `None` |
-| `_settings_answer` | 選んだラベルに「どれも書かない」がある | ほかを選んでいても、選んだ項目を空にする（書かない側に倒す。C7） |
+| `_settings_answer` | 選んだラベルに「どれも書かない」がある | ほかを選んでいても、選んだ項目を空にする（書かない側に倒す。共通原則 C7「`.ndf/` の書き換えには人の承認が必要」） |
 
 `AskUserQuestion` の複数選択の回答が、どの形（区切った文字列か配列か）で hook に届くかは、この文書を書いた時点で確かめていない。`chosen_labels` は上の 3 つの形を受け、実装の最初に実際の質問を 1 回出して届く形を確かめる（AGENTS.md の「外部コマンドの挙動を書く前に確かめる」）。
 
@@ -595,13 +595,13 @@ settings/cli → settings/prepare・settings/apply
 
 1 で保護を確かめるのは、この節が単独で起動した `pr` からも参照されるためである。個人設定の保護を確かめる手順 0 は `development-workflow` にしか無い。そのため、`pr` だけを頼んだ利用者のメインディレクトリに無視されていない `.ndf/document.local.json` があると、手順 3 の移送の候補に入り、`pr` の `git add -A` でコミットされる。保護が `ok` なら、個人設定は無視されているので、`git status --short` にも `git add -A` にも現れない。`--protection-only` は `prepare` の `probe_protection` だけを行い、計画も質問も作らず、測定も GitHub の呼び出しもしない（git の起動は保護の確かめ 1 回分の 2 回）。終了コードは `ok`・`not_repository` で 0、それ以外で 3 である。
 
-2 で `worktree.json` の有無を分けないのは、設計書の「処理の流れ」の後の箇条のとおり、開発工程が設定の有無によらず worktree を使うためである。単位の実行（`unit_worktree` が `_created` で作る作業場所）も、同じく設定の有無によらず `create --no-ignore-line` で作る。3 で承認と移送を別々に確かめるのは、手順 3 が未追跡のファイルの複製で衝突を避けて上書きしないためである。移送先にパスが見えても、承認した中身が届いているとは限らない。確かめずに戻ると、元の変更を含まない PR が作られる。
+2 で `worktree.json` の有無を分けないのは、設計書の「処理の流れ」の後の箇条のとおり、開発工程が設定の有無によらず worktree を使うためである。単位の実行（実装計画を分けた単位ごとに、`progress/units_invoke.py` の `_created` が作る worktree）も、同じく設定の有無によらず `create --no-ignore-line` で作る。3 で承認と移送を別々に確かめるのは、手順 3 が未追跡のファイルの複製で衝突を避けて上書きしないためである。移送先にパスが見えても、承認した中身が届いているとは限らない。確かめずに戻ると、元の変更を含まない PR が作られる。
 
-`pr` は、この節を参照するベースブランチからの経路のほかに、手順 2（コミット）の `git add -A` の前にも `ndf settings prepare --protection-only` を打ち、`ok` か `not_repository` でなければコミットせずに止まる。worktree の中で `pr` を頼まれたときは、この節を通らないためである。
+この設計では、Skill `pr` の手順書に、この節を参照するベースブランチからの経路のほかに、手順 2（コミット）の `git add -A` の前に `ndf settings prepare --protection-only` を打つ手順を足す。結果が `ok` か `not_repository` でなければ、コミットせずに止まる。worktree の中で `pr` を頼まれたときは、この節を通らないためである。
 
 この節の条件とコマンドは、ここの表と直後の 3 段落だけに書く。下の「手順書」の表は、対象のファイルとこの節への参照だけを持つ。
 
-行を足さないで作った worktree に個人設定が無視されずに置かれても、手順 0 と `apply` の保護の確かめ（順 1a）が止める。行が無いことは、次の手順 0 で断った行の案内として示される。
+行を足さないで作った worktree に個人設定が無視されずに置かれても、手順 0 と `apply` の保護の確かめ（順 1a）が止める。`.ndf/.gitignore` にその行が無いことは、次の手順 0 が「前に追加を断った行」の 1 行の案内として利用者へ示す。
 
 単体テストの観点:
 
