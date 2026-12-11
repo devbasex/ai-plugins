@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import ast
 import copy
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence
 from types import MappingProxyType
 from typing import Any
@@ -41,8 +41,9 @@ Places = Mapping[str, Mapping[str, int]]
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 # （ファイル, 最上位の関数）
 Located = tuple[str, Function]
-# `verified_kept` の表:（ファイル, 関数の名前）→（項目の番号, 正規化した本体。`differs` の項目は空）
-Kept = Mapping[tuple[str, str], tuple[int, str]]
+# `verified_kept` の表:（ファイル, 関数の名前）→（項目の番号, 正規化した本体, `copy-dup-body` で同じ項目を 1 本にまとめるか）。
+# `differs` の項目も本体を持ち、まとめない
+Kept = Mapping[tuple[str, str], tuple[int, str, bool]]
 NOTHING_KEPT: Kept = MappingProxyType({})
 
 
@@ -179,9 +180,11 @@ def _scope_nodes(nodes: Sequence[ast.AST]) -> Iterator[ast.AST]:
         yield from _scope_nodes(_outer_parts(node))
 
 
-def _bindings(nodes: Sequence[ast.AST]) -> tuple[list[str], set[str], set[str]]:
-    """スコープの本体 `nodes` が束縛する名前（最初に束縛した順）と、`global`・`nonlocal` に書いた名前。"""
-    bound: dict[str, None] = {}
+def _bindings(nodes: Sequence[ast.AST]) -> tuple[list[str], set[str], set[str], set[str]]:
+    """スコープの本体 `nodes` が束縛する名前（最初に束縛した順）と、`global`・`nonlocal` に書いた名前と、
+    `def` の 1 回だけで束縛する名前（呼ぶ先の関数を決められる名前）。"""
+    bound: Counter[str] = Counter()
+    defs: set[str] = set()
     global_names: set[str] = set()
     nonlocal_names: set[str] = set()
     for node in _scope_nodes(nodes):
@@ -189,12 +192,14 @@ def _bindings(nodes: Sequence[ast.AST]) -> tuple[list[str], set[str], set[str]]:
             global_names.update(node.names)
         if isinstance(node, ast.Nonlocal):
             nonlocal_names.update(node.names)
-        if isinstance(node, COMPREHENSIONS):
-            bound.update(dict.fromkeys(_walruses(node)))
-        elif name := _bound_name(node):
-            bound[name] = None
+        names = list(_walruses(node)) if isinstance(node, COMPREHENSIONS) else [name] if (name := _bound_name(node)) else []
+        for name in names:
+            bound[name] += 1
+        if isinstance(node, FUNCTIONS):
+            defs.add(node.name)
     declared = global_names | nonlocal_names
-    return [name for name in bound if name not in declared], global_names, nonlocal_names
+    single = {name for name in defs if bound[name] == 1 and name not in declared}
+    return [name for name in bound if name not in declared], global_names, nonlocal_names, single
 
 
 class _Names:
@@ -222,12 +227,25 @@ class _Renamer(ast.NodeTransformer):
     """関数の名前・docstring・型注釈・デコレータを外し、引数と局所名を、指す束縛で決まる記号へ置き換える。
 
     記号は `@<スコープの番号>.a<引数の位置>` と `@<スコープの番号>.v<束縛した順>`。`class` の本体で束縛する名前は
-    属性の名前なので変えない。
+    属性の名前なので変えない。内側の関数を直接呼ぶ箇所のキーワード名は、その関数の仮引数の記号へ置き換える
+    （呼ぶ先が `def` の 1 回だけで束縛した関数に決まるときだけ。`rename` が最後にまとめて置き換える）。
     """
 
     def __init__(self) -> None:
         self.names = _Names(None, False, {}, set())
         self.scopes = 0
+        # 呼ぶ先を決められる内側の関数の記号 → その関数のキーワードで渡せる仮引数の名前 → 記号
+        self.defined: dict[str, dict[str, str]] = {}
+        self.calls: list[tuple[ast.keyword, str]] = []
+
+    def rename(self, node: Function) -> Function:
+        """`node` の名前を置き換え、内側の関数を呼ぶキーワード名を、その関数の仮引数の記号にする。"""
+        node = self.visit(node)
+        for keyword, target in self.calls:
+            params = self.defined[target]
+            if keyword.arg in params:
+                keyword.arg = params[keyword.arg]
+        return node
 
     def _all(self, nodes: list[Any]) -> list[Any]:
         return [None if node is None else self.visit(node) for node in nodes]
@@ -236,7 +254,7 @@ class _Renamer(ast.NodeTransformer):
         """内側のスコープへ入り、囲むスコープの解決表を返す。"""
         outer, number = self.names, self.scopes
         self.scopes += 1
-        bound, global_names, nonlocal_names = _bindings(nodes)
+        bound, global_names, nonlocal_names, single = _bindings(nodes)
         if is_class:
             symbols = {name: name for name in bound}
         else:
@@ -244,6 +262,7 @@ class _Renamer(ast.NodeTransformer):
             arguments = {p.arg: f"@{number}.a{i}" for i, p in enumerate(params) if p.arg not in declared}
             local = (name for name in bound if name not in arguments)
             symbols = arguments | {name: f"@{number}.v{i}" for i, name in enumerate(local)}
+            self.defined.update({symbols[name]: {} for name in single if name not in arguments})
         self.names = _Names(outer, is_class, symbols, global_names)
         return outer
 
@@ -261,12 +280,21 @@ class _Renamer(ast.NodeTransformer):
         node.decorator_list, node.returns, node.type_comment = [], None, None
         node.body = _without_docstring(node)
         node.args.defaults, node.args.kw_defaults = self._all(node.args.defaults), self._all(node.args.kw_defaults)
+        named = [*node.args.args, *node.args.kwonlyargs]
+        written = [param.arg for param in named]
         outer = self._arguments(node.args, node.body)
+        if node.name in self.defined:
+            self.defined[node.name] = {name: param.arg for name, param in zip(written, named)}
         node.body = self._all(node.body)
         self.names = outer
         return node
 
     visit_AsyncFunctionDef = visit_FunctionDef
+
+    def visit_Call(self, node: ast.Call) -> ast.Call:
+        if isinstance(node.func, ast.Name) and (target := self.names.lookup(node.func.id)) in self.defined:
+            self.calls += [(keyword, target) for keyword in node.keywords if keyword.arg]
+        return self.generic_visit(node)
 
     def visit_Lambda(self, node: ast.Lambda) -> ast.Lambda:
         node.args.defaults, node.args.kw_defaults = self._all(node.args.defaults), self._all(node.args.kw_defaults)
@@ -342,7 +370,7 @@ def _key(node: Any) -> str:
 
 def normalized_body(node: Function) -> str:
     """名前の付け替えだけが違う関数が同じ値になる、最上位の関数の本体の文字列。`node` は変えない。"""
-    return _key(_Renamer().visit(copy.deepcopy(node)))
+    return _key(_Renamer().rename(copy.deepcopy(node)))
 
 
 def _shared_groups(functions: Iterable[Located], key: Callable[[Function], Hashable]) -> list[list[Located]]:
@@ -371,7 +399,7 @@ def _one_per_item(group: list[Located], kept: Kept) -> list[Located]:
     first: dict[Hashable, Located] = {}
     for rel, node in group:
         known = kept.get((rel, node.name))
-        first.setdefault(known[0] if known and known[1] else (rel, node.lineno), (rel, node))
+        first.setdefault(known[0] if known and known[2] else (rel, node.lineno), (rel, node))
     return list(first.values())
 
 
@@ -381,7 +409,7 @@ def same_bodies(trees: Mapping[str, ast.Module], conf: Mapping[str, Any], kept: 
     bodies: dict[int, str] = {}
     for rel, node in candidates:
         known = kept.get((rel, node.name))
-        bodies[id(node)] = known[1] if known and known[1] else normalized_body(node)
+        bodies[id(node)] = known[1] if known else normalized_body(node)
     found = []
     for group in _shared_groups(sorted(candidates, key=lambda f: (f[0], f[1].lineno)), lambda node: bodies[id(node)]):
         (origin_rel, origin), *copies = _one_per_item(group, kept)
@@ -412,13 +440,13 @@ def _kept_item(trees: Mapping[str, ast.Module], files: Mapping[str, str], item: 
     return found
 
 
-def verified_kept(trees: Mapping[str, ast.Module], conf: Mapping[str, Any]) -> dict[tuple[str, str], tuple[int, str]]:
+def verified_kept(trees: Mapping[str, ast.Module], conf: Mapping[str, Any]) -> dict[tuple[str, str], tuple[int, str, bool]]:
     """`kept` の項目が今のコードで成り立つことを確かめ、数え方に当てる表を返す。成り立たなければ `CheckError`。
 
     `same` の項目は本体がすべて一致し、`differs` の項目は本体がすべて違う（本体の大きさによらない）。
     """
     files = {rel.partition(KEPT_ROOT)[2]: rel for rel in trees if KEPT_ROOT in rel}
-    table: dict[tuple[str, str], tuple[int, str]] = {}
+    table: dict[tuple[str, str], tuple[int, str, bool]] = {}
     for number, item in enumerate(conf["kept"]):
         found = _kept_item(trees, files, item)
         bodies = [normalized_body(node) for _, node in found]
@@ -427,7 +455,7 @@ def verified_kept(trees: Mapping[str, ast.Module], conf: Mapping[str, Any]) -> d
             why = "differs の項目に本体が同じ関数がある" if differs else "項目の本体が一致しない"
             listed = ", ".join(f"{rel} の {node.name}" for rel, node in found)
             raise CheckError(f"copy_dup.kept の{why}: {listed}")
-        table.update({(rel, node.name): (number, "" if differs else body) for (rel, node), body in zip(found, bodies)})
+        table.update({(rel, node.name): (number, body, not differs) for (rel, node), body in zip(found, bodies)})
     return table
 
 

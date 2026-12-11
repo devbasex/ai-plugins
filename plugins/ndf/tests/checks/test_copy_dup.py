@@ -206,6 +206,10 @@ SAME = {
         "def g(w):\n    try:\n        pass\n    except E as k:\n        return k\n    match w:\n        case [x, *y]:\n            return x, y\n        case {**z}:\n            return z\n",
     ),
     "lambda": ("def f(a):\n    return lambda b=a: (a, b)\n", "def g(x):\n    return lambda y=x: (x, y)\n"),
+    "内側の関数の仮引数と呼ぶ側のキーワードを一緒に改名": (
+        "def f(data):\n    def convert(value, *, scale):\n        return value * scale\n    return convert(value=data, scale=2)\n",
+        "def g(rows):\n    def convert(item, *, factor):\n        return item * factor\n    return convert(item=rows, factor=2)\n",
+    ),
 }
 
 DIFFERENT = {
@@ -260,6 +264,14 @@ DIFFERENT = {
     "基底クラスは外の class の属性": (
         "def f():\n    class C:\n        x = 1\n        class D(x):\n            pass\n    return C\n",
         "def g():\n    class C:\n        z = 1\n        class D(z):\n            pass\n    return C\n",
+    ),
+    "モジュールの関数へのキーワード": (
+        "def f(data):\n    return convert(value=data)\n",
+        "def g(data):\n    return convert(item=data)\n",
+    ),
+    "2 回束縛する内側の関数へのキーワード": (
+        "def f(data, c):\n    def h(value):\n        return value\n    if c:\n        h = other\n    return h(value=data)\n",
+        "def g(data, c):\n    def h(item):\n        return item\n    if c:\n        h = other\n    return h(item=data)\n",
     ),
     "途中の関数の global の名前": (
         "def f():\n    def g():\n        global x\n        def h():\n            return x\n        return h\n    return g\n",
@@ -436,6 +448,13 @@ def test_a_kept_function_is_normalized_once_per_rule(monkeypatch):
     normalized_names = spy(monkeypatch, "normalized_body")
     assert len(bodies(given, with_kept(kept(("a.py", "load"), ("b.py", "read"))))) == 1
     assert sorted(normalized_names) == ["fetch", "load", "read"]
+
+
+def test_a_differs_function_is_normalized_once_per_rule(monkeypatch):
+    given = parsed(a=function("load"), b=function("load", OTHER), c=function("fetch"))
+    normalized_names = spy(monkeypatch, "normalized_body")
+    assert len(bodies(given, with_kept(kept(("a.py", "load"), ("b.py", "load"), body="differs")))) == 1
+    assert sorted(normalized_names) == ["fetch", "load", "load"]
 
 
 def test_kept_applies_to_the_listed_functions_only():
