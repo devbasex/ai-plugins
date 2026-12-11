@@ -148,3 +148,97 @@ def test_5151_a_continuing_launch_passes_no_standby_and_skips_the_total(standing
 def test_5151_a_continuing_launch_without_a_seat_passes_the_standby_lanes_without_the_total(standing):
     got, (_, retried) = standing({"resume": "s1", "seq": 3}, NO_SEAT, OK, cap=1, names=("w-b", "w-c"))
     assert got == {**OK, "no_seat": True} and (retried.seated, retried.standby) == (False, ("w-b", "w-c"))
+
+
+# --- 席を使った続きの起動と席の無いときの打ち直しの現状の振る舞い（cross-refactoring I-001 の前に固定する） --------------------
+
+
+@pytest.fixture
+def continuing(fake_launch_lane):
+    """偽の読み取りでレーン a の作業 r1 の続きを起動し、結果・`replace` へ渡した席・呼び出しの記録を返す関数。"""
+    fake = fake_launch_lane()
+
+    def launch_with(how, *results, cap=3):
+        got = fake.launch_with(how, *results, cap=cap)
+        return got, list(fake.seen["replace"]), fake
+
+    return launch_with
+
+
+@pytest.mark.parametrize(
+    ("how", "absent"),
+    [
+        ({"resume": "s1", "seq": 3}, False),
+        ({"goal": "s1", "lost": True}, True),
+        ({"goal": "s1", "recovery": True}, True),
+    ],
+)
+def test_i001_a_continuing_launch_without_a_seat_keeps_the_entry_and_absent_on_both_tries(continuing, how, absent):
+    """続きの起動は導入先を 1 回だけ選び、席の指定付きの 1 回目と席を外した打ち直しの両方に同じ導入先と `absent`
+    （`recovery` か `lost` のとき真）を渡す。1 回目は数えた値を渡さない。"""
+    got, (first, again), fake = continuing(how, NO_SEAT, OK)
+    assert got == {**OK, "no_seat": True}
+    assert fake.seen["entry"] == 1
+    assert first.entry == again.entry == fake.entry
+    assert first.absent is again.absent is absent
+    assert (first.seated, first.held, first.standby) == (True, (), ())
+    assert (again.seated, again.held) == (False, ("w-b",))
+
+
+def test_i001_a_continuing_launch_that_fails_for_another_reason_is_not_retried(continuing):
+    """席以外の理由で断られた続きの起動は、そのまま返し、許可も一覧も読まずに打ち直さない。"""
+    refused = {"ok": False, "detail": "別の失敗"}
+    got, seats, fake = continuing({"resume": "s1", "seq": 3}, refused)
+    assert got == refused and len(seats) == 1 and fake.seen["ls"] == 0
+
+
+def test_i001_a_starting_launch_does_not_try_a_seated_launch_first(continuing):
+    """行を始める起動は席の指定付きの 1 回目を打たず、許可を通して 1 回だけ打つ。席が無い結果も打ち直さない。"""
+    got, seats, fake = continuing({}, NO_SEAT)
+    assert got == NO_SEAT and [s.seated for s in seats] == [False] and seats[0].entry is None
+
+
+def test_i001_a_relaunch_passes_the_first_input_and_the_entry_to_both_tries(real, monkeypatch, tmp_path):
+    """返送の起動し直しは、渡された最初の入力と 1 回だけ選んだ導入先を、1 回目と打ち直しの両方に渡す。`absent` は付けない。"""
+    spec, machine_id, seen, answers = real
+    calls: list[tuple[str, str, launch.Seat]] = []
+    results = [NO_SEAT, OK]
+    picked: list[str] = []
+
+    def replace(repo, plan_name, lane_name, cwd, first, seat):
+        calls.append((lane_name, first, seat))
+        return results.pop(0)
+
+    def entry(cwd):
+        picked.append(cwd)
+        return tmp_path / "bin" / "ndf"
+
+    monkeypatch.setattr(launch, "replace", replace)
+    monkeypatch.setattr(launch, "installed_entry", entry)
+    assert run._relaunch(spec, "a", "r1", "続き") == {**OK, "no_seat": True}
+    assert len(picked) == 1
+    (lane1, first1, seat1), (lane2, first2, seat2) = calls
+    assert (lane1, first1) == (lane2, first2) == ("a", "続き")
+    assert seat1.entry == seat2.entry == tmp_path / "bin" / "ndf"
+    assert seat1.absent is seat2.absent is False
+    assert (seat1.seated, seat1.held, seat1.standby) == (True, (), ())
+    assert seat2.seated is False
+
+
+def test_i001_a_relaunch_that_fails_for_another_reason_is_not_retried(real):
+    """席以外の理由で断られた起動し直しは、そのまま返して打ち直さない。"""
+    spec, machine_id, seen, answers = real
+    refused = {"ok": False, "detail": "別の失敗"}
+    answers[:] = [refused]
+    assert run._relaunch(spec, "a", "r1", "続き") == refused
+    assert len(seen) == 1
+
+
+def test_i001_a_relaunch_without_a_seat_does_not_check_the_list_before_retrying(real, monkeypatch):
+    """返送の起動し直しは指示による起動し直しではないので、許可が読んだ一覧に自分のラッパーが動いていても打ち直す。"""
+    spec, machine_id, seen, answers = real
+    wrapper = launch.wrapper_name(REPO, spec["plan"], "a")
+    monkeypatch.setattr(launch, "wrappers", lambda run=None, activity=False: {wrapper: {"running": True, "state": "running"}})
+    answers[:] = [NO_SEAT, OK]
+    assert run._relaunch(spec, "a", "r1", "続き") == {**OK, "no_seat": True}
+    assert [s.seated for s in seen] == [True, False]
