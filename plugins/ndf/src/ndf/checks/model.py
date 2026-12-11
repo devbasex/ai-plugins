@@ -12,6 +12,7 @@ import os
 import re
 import sys
 import warnings
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -457,7 +458,7 @@ def _copy_dup_error(conf: Any) -> Optional[str]:
     for number, item in enumerate(kept):
         if wrong := _kept_item_error(item):
             return f"kept の {number + 1} 番目の項目の {wrong}"
-    listed = [(f["path"], f["name"]) for item in kept for f in item["functions"]]
-    if repeated := sorted({pair for pair in listed if listed.count(pair) > 1}):
+    counts = Counter((f["path"], f["name"]) for item in kept for f in item["functions"])
+    if repeated := sorted(pair for pair, count in counts.items() if count > 1):
         return f"kept に同じ関数が 2 回以上ある: {repeated}"
     return None
