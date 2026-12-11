@@ -1,0 +1,7 @@
+{
+  "meaning": "動いているラッパーが古いバージョンで、指定した機能（--require-cache か --withdraw）に対応していない。回答の要求は書き込みも削除もしていない。--require-cache で返った場合、呼び出し元は、確保済みの起動枠を維持し、スプリントの記録と引継ぎの文書から作業を再開する新しい会話に回答を渡す。--withdraw で返った場合、回答が入力されたかは未確定のままである",
+  "std_type": "validation",
+  "exit": "precondition",
+  "route": "step",
+  "retry": null
+}

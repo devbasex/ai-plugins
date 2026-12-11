@@ -36,10 +36,10 @@ from ndf import identity
 from ndf.adapters import keychain
 from ndf.adapters.run_log import record
 from ndf.contracts import facts, limits
+from ndf.contracts.result import UNSUPPORTED
 
 CHECK_COMMAND = "ndf training check"
-# 確かめる口の無い担当（kiro・agy など）の記録の値
-UNSUPPORTED = "unsupported"
+# 確かめる口の無い担当（kiro・agy など）の記録の値は、対応しない相手の語 `result.UNSUPPORTED`（同じ文字列を別の定数に持たない。const-fact）
 # バックアップを読んで起動を断ったときの記録の値
 REFUSED = "refused"
 CACHE_FILE = "training.json"

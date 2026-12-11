@@ -70,7 +70,7 @@ from ndf.progress.plan import (
 )
 from ndf.progress.command import FactUnknown
 from ndf.progress.lane import launch, machine
-from ndf.progress.plan import external, idle, keep, report, run, run_decide, wait
+from ndf.progress.plan import external, idle, keep, leave_probe, report, run, run_decide, run_state, wait
 from ndf.progress.plan import cli_parser
 from ndf.progress.plan.cli_parser import RowAction, RowCommand
 from ndf.progress.plan.merge_sync import MergeSource, read_merge_files
@@ -174,7 +174,8 @@ def _cmd_seats(stdin: Optional[TextIO] = None) -> dict[str, Any]:
 
     標準入力の `ndf relay ls` の `items`（登録簿の一覧）から、計画の索引にある計画だけを読む。子プロセスは起動しない
     （Git も `ndf relay ls` も呼ばない）。端末なら待たずに止める。読めない計画は読めた分で続け、`metrics.unreadable` に載せる。
-    `items` の要素は共通の結果の規約でオブジェクトに限るので、名前は `{"name": ...}` で返す。"""
+    `items` の要素は共通の結果の規約でオブジェクトに限るので、名前は `{"name": ..., "standby": ...}` で返す。`standby` は待機レーンなら
+    待機の理由（`phase`・`approval`）、ほかは null（#5151）。"""
     src = stdin if stdin is not None else sys.stdin
     detail = "登録簿の一覧（ndf relay ls の items の JSON 配列）を標準入力に渡す"
     if src.isatty():
@@ -186,11 +187,12 @@ def _cmd_seats(stdin: Optional[TextIO] = None) -> dict[str, Any]:
     if listed is None:
         return result.stopped(TOOL, "invalid", detail)
     seated = machine.machine_seats(listed)
+    reasons = dict(seated.standby)
     return result.result(
         TOOL,
         result.OK,
         f"実行中の行を持つレーンのラッパー: {len(seated.names)} 本",
-        items=[{"name": n} for n in sorted(seated.names)],
+        items=[{"name": n, "standby": reasons.get(n)} for n in sorted(seated.names)],
         metrics={"unreadable": list(seated.unreadable), "legacy": seated.legacy},
     )
 
@@ -516,7 +518,7 @@ def _row_end(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
 
 
 def _row_resumed(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
-    seq = lane.record_resumed(conn, a.sprint_id, "conductor")
+    seq = lane.record_resumed(conn, a.sprint_id, "conductor", a.act, a.answered)
     if seq is None:
         raise lane.no_lane_row(a.sprint_id)
     return _ok(f"スプリント {a.sprint_id} の回答の後の next を記録した", seq=seq)
@@ -536,7 +538,7 @@ ROW_COMMANDS: dict[RowAction, RowCommand] = {
     RowAction.CARRY: RowCommand(_row_carry, True, (cli_parser.arg_row, cli_parser.arg_issues, cli_parser.arg_reason)),
     RowAction.START: RowCommand(_row_start, True, (cli_parser.arg_row, cli_parser.arg_sprint)),
     RowAction.END: RowCommand(_row_end, False, (cli_parser.arg_sprint_id, cli_parser.arg_outcome)),
-    RowAction.RESUMED: RowCommand(_row_resumed, False, (cli_parser.arg_sprint_id,)),
+    RowAction.RESUMED: RowCommand(_row_resumed, False, (cli_parser.arg_sprint_id, cli_parser.arg_resumed_by)),
 }
 
 
@@ -724,7 +726,7 @@ def _cmd_run(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     os.environ[identity.env_name("lanes-run")] = a.plan
     before = None if a.instructed else functools.partial(_instruct, where, a.plan)
     final = run.advance(where, a.plan, run.policy(), before)
-    summary = f"計画 {a.plan} の耐久ワークフローが終わった（{final['outcome']}・起動した {len(final['launched'])}・起動できなかった {len(final['failed'])}）"
+    summary = f"計画 {a.plan} の耐久ワークフローが終わった（{final['outcome']}・起動した {len(final[run_state.LAUNCHED])}・起動できなかった {len(final['failed'])}）"
     return result.result(TOOL, result.OK, summary, metrics=final, warnings=final["errors"])
 
 
@@ -810,7 +812,10 @@ STOPPABLE = (
 )
 
 
-def main(argv: list[str]) -> int:
+def main(argv: list[str], *, relay_probe: Optional[leave_probe.Probe] = None) -> int:
+    """`relay_probe` は待機を出る手が読むリレーの記録の読み口（上の層にあるので `ndf.cli.PARTS` が渡す）。"""
+    if relay_probe is not None:
+        leave_probe.install(relay_probe)
     try:
         a = parser().parse_args(argv)
     except SystemExit as exc:

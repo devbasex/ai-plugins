@@ -25,6 +25,8 @@ from ndf.contracts.exit_codes import GATE, OK, STATUSES, STOPPED
 SCHEMA = contracts.schema_path("result")
 # 判断を求めた結果の metrics で、確かめを通らなかった必須の出力の名前を載せるキー（worker・プラン・工程の進行が読み書きする。#4513）
 MISSING_OUTPUTS = "missing_outputs"
+# 対応しない相手に断る停止の原因の種類（ラッパーの回答の要求。#5151）
+UNSUPPORTED = "unsupported"
 
 
 # 任意の項目のうち配列のもの（置くときは写しの list にする）

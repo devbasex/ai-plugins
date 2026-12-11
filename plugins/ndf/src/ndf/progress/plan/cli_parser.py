@@ -110,6 +110,13 @@ def arg_outcome(p: argparse.ArgumentParser) -> Any:
     return p.add_argument("--outcome", choices=lane.DONE_STATES, required=True)
 
 
+def arg_resumed_by(p: argparse.ArgumentParser) -> Any:
+    """`row resumed` の受領の引数（#5151 の決定 4）。待機を出る手の入力だけが渡す。`--answered` は承認ごとに 1 組ずつ繰り返し、
+    1 つの `--answered` の後に値を並べる形は受けない（`nargs` を足さない）。"""
+    p.add_argument("--act", help="待機を出る手のキー（standby_left の act）")
+    return p.add_argument("--answered", action="append", default=[], help="受け取った承認のリクエストのキー（1 件ずつ繰り返す）")
+
+
 class RowAction(StrEnum):
     """row のサブコマンドの名前（`ndf lanes row <名前>`）。`cli.ROW_COMMANDS` のキー。"""
 
