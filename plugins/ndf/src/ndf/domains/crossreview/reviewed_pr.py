@@ -327,15 +327,16 @@ def check_base_source(
         target = reader.repo() if reader is not None else ""
     except Exception as exc:
         raise DriveStopped("precondition", f"PR #{pr} のベースリポジトリを読めないので、比較元を決められない: {exc}") from exc
-    # 取得元は準備の段階で 1 回だけ読む（`cli.fetched_repo`。`git remote get-url` を打ち直さない。#5582 の 4）。読めなかった
-    # とき（GitHub の URL でない・RunConfig を直接作る呼び手）だけ、ここで読む。
-    # 費用: 照合に Git の起動が 1 回要る。取得元を確かめずに取得したブランチから設定を読むと、取得元だけに書ける人がレビューの
+    # 取得元は、この後の取得（`sync`）が使うのと同じリモート名で、取得の直前にここで読む。準備の段階で読んだ値は使わない。
+    # 準備から同期までの間に `.ndf/worktree.json` の `remote` や取得の URL が変わると、確かめた先と取得する先が食い違うため
+    # である（PR 5594 の r4-1）。
+    # 費用: Git の起動が 1 回要る。取得元を確かめずに取得したブランチから設定を読むと、取得元だけに書ける人がレビューの
     # 実行者の認証情報を子へ渡せる（#5108）ので省けない。ネットワーク・API・token は使わない。代案と採らない理由:
-    # (1) `.git/config` を自分で読む — `url.<base>.insteadOf` やインクルードを解かず、取得の実際の先と食い違う。
-    # (2) 確かめを省く — 上の理由で採れない。
+    # (1) 準備で読んだ値を使い回す — 上の食い違いが起きる。(2) 確かめた URL を `git fetch` へ直接渡す — URL に含まれ得る
+    # 認証情報がプロセスの引数に出て、部分クローンのフィルターなどリモートの設定も通らない。(3) `.git/config` を自分で読む —
+    # `url.<base>.insteadOf` やインクルードを解かず、取得の実際の先と食い違う。(4) 確かめを省く — 上の理由で採れない。
     # ベースリポジトリが分からなければ一致しないので、取得元を読まない
-    known = cfg.fetched_repo
-    fetched = known if known is not None or not target else fetch_repo(g, remote)
+    fetched = fetch_repo(g, remote) if target else None
     if not target or fetched is None or fetched.lower() != target.lower():
         raise DriveStopped(
             "precondition",

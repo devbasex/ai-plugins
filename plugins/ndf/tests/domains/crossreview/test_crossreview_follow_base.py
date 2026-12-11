@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf.adapters import git, git_merge
-from ndf.domains.crossreview import changes, cli, leftover_decide, reviewed_pr, reviewing, threads
+from ndf.domains.crossreview import changes, leftover_decide, reviewed_pr, reviewing, threads
 
 from ._repos import BRANCH, Repos, commit, sh
 from .test_crossreview_run import PR, Fake, Recording, _push_to_pr, _run, _state
@@ -159,15 +159,6 @@ def test_issue_3702_shared_output_is_invalid_and_kept(wt: Path, tmp_path: Path, 
     extra = ("--reviewed-out", str(shared), "--reviewed-pr-out", str(tmp_path / "." / "out"))
     code, got = _run(capsys, monkeypatch, fake, wt, *extra)
     assert (got["cause"]["kind"], fake.calls, shared.read_text(encoding="utf-8")) == ("invalid", [], "前の値\n")
-
-
-def test_issue_3702_target_resolved_from_the_remote_is_not_read_again(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
-    """準備の段階で作業場所のリモートの URL から取得元を決めていれば、その値を使い、取得元を読み直さない（#5582 の 4）。"""
-    monkeypatch.setattr(cli, "_remote_repo", lambda worktree_: hub.port.repo_name)
-    monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: pytest.fail("取得元を読み直した"))
-    fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
-    code, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
-    assert (code, got["status"]) == (0, "ok")
 
 
 def test_existing_output_not_written_by_ndf_is_kept_and_stops(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

@@ -96,9 +96,9 @@ class RunConfig:
     gate_rejections: int = 0
     # 区分の名前（`--round-pool`。ラウンドをこの区分だけで数える。空は既定の区分。#5042）
     round_pool: str = ""
-    # 準備の段階で作業場所のリモートの URL から読んだ `<所有者>/<リポジトリ>`（決められなければ None。決め方は `cli.fetched_repo`）。
-    # レビュー対象の口と取得元の確かめ（`reviewed_pr.check_base_source`）が同じ URL を読み直さないために持つ（#5582 の 4）
-    fetched_repo: Optional[str] = None
+    # 保存先の配置を作業場所のリモートの URL から決めたときの対象のリポジトリ（`--repo` も `--state-dir` も無い起動だけ）。
+    # レビュー対象の口を作るときにリモートを読み直さないために持つ。取得元の確かめには使わない（取得の直前に読む。PR 5594 の r4-1）
+    remote_target: Optional[str] = None
 
 
 def settings_path(root: Path, file_id: str) -> Path:

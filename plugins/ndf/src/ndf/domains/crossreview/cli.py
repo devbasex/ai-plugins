@@ -659,31 +659,11 @@ def _ready(args: argparse.Namespace, stack: contextlib.ExitStack) -> tuple[RunCo
     session = stack.enter_context(_open_session(layout, args.pr, "run", legacy))
     _sweep(layout, cfg.worktree)
     ref = session.opened.ref
-    state_repo = store.repo_of(session.opened.data)
-    fetched = fetched_repo(target, lambda: _remote_repo(cfg.worktree))
-    cfg = replace(checked, state_dir=ref.path.parent, pr=ref.origin_pr, fetched_repo=fetched)
-    return cfg, state_repo, session
-
-
-def fetched_repo(target: Optional[repo.RepoTarget], remote_repo: Callable[[], Optional[str]]) -> Optional[str]:
-    """作業場所のリモートの `<所有者>/<リポジトリ>`（取得元）を、`run` の中で 1 回だけ決める（#5582 の 4）。レビュー対象の口
-    （`HUB`。`--repo` も状態ファイルの対象も無いとき）と取得元の確かめ（`reviewed_pr.check_base_source`）は、この値を使い、
-    リモートを読み直さない。
-
-    保存先の配置をリモートから決めていれば（`target` の出所が `repo.REMOTE`）その値を使う。それ以外は `remote_repo` で
-    1 回読む（`--base` は必須で、取得元の確かめはどの `run` でも行うので、読む回数は確かめの時点で読むのと変わらない）。
-    GitHub のリポジトリと決められなければ None。"""
-    if target is not None and target.source == repo.REMOTE:
-        return target.slug
-    return remote_repo()
-
-
-def _remote_repo(worktree_: Path) -> Optional[str]:
-    """作業場所のリモート（`Git.remote`）の `<所有者>/<リポジトリ>`。GitHub のリポジトリと決められなければ None。"""
-    try:
-        return git.Git(worktree_).remote_repo()
-    except git.GitError:  # noqa: NDF401 外部コマンド: 決められなければ、取得元の確かめと口を作るときに同じ理由で止まる
-        return None
+    # 保存先の配置を作業場所のリモートから決めていれば、その値をレビュー対象の口へ渡し、リモートを読み直さない（PR 5594 の
+    # r3-1）。取得元の確かめには使わない（取得の直前に読む。`reviewed_pr.check_base_source`）
+    remote_target = target.slug if target is not None and target.source == repo.REMOTE else None
+    cfg = replace(checked, state_dir=ref.path.parent, pr=ref.origin_pr, remote_target=remote_target)
+    return cfg, store.repo_of(session.opened.data), session
 
 
 def _sweep(layout: store.Layout, worktree_: Path) -> None:
@@ -837,8 +817,8 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
     def hub_once() -> Hub:
         # 読む口と書く口で同じクライアントを使う（`gh auth token` の起動などの認証を 1 回の run で 1 回にする）
         if not made:
-            # 対象は `--repo`・状態ファイル・準備で読んだ作業場所のリモートの順（リモートを読み直さない。#5582 の 4）
-            made.append(HUB(args.repo, state_repo or cfg.fetched_repo, cfg.worktree))
+            # 対象は `--repo`・状態ファイル・準備で読んだ作業場所のリモートの順（リモートを読み直さない。PR 5594 の r3-1）
+            made.append(HUB(args.repo, state_repo or cfg.remote_target, cfg.worktree))
         return made[0]
 
     got = _drive_or_stop(cfg, hub_once)

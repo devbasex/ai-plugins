@@ -12,9 +12,7 @@ from typing import Any, Optional
 import pytest
 
 from ndf.core.converge import worktree
-from ndf.domains.crossreview import cli, reviewed_pr, threads
-from ndf.domains.crossreview import repo as repo_mod
-from ndf.domains.crossreview.repo import RepoTarget
+from ndf.domains.crossreview import reviewed_pr, threads
 from ndf.domains.crossreview.settings import DriveStopped
 
 PR = 7
@@ -52,8 +50,8 @@ class FakeReader:
         return self._repo
 
 
-def _cfg(tmp_path: Path, base: str, follow_base: bool, fetched_repo: Optional[str] = None) -> Any:
-    return SimpleNamespace(state_dir=tmp_path, pr=PR, branch="feature", base=base, follow_base=follow_base, fetched_repo=fetched_repo)
+def _cfg(tmp_path: Path, base: str, follow_base: bool, remote_target: Optional[str] = None) -> Any:
+    return SimpleNamespace(state_dir=tmp_path, pr=PR, branch="feature", base=base, follow_base=follow_base, remote_target=remote_target)
 
 
 @pytest.fixture
@@ -143,13 +141,15 @@ def test_source_mismatch_stops_before_sync_and_names_the_use(
 
 
 @pytest.mark.parametrize(("base", "follow_base"), [("release", False), ("main", True)], ids=["base-branch", "follow-base"])
-def test_source_read_while_preparing_is_not_read_again(
+def test_source_is_read_right_before_the_fetch_even_if_known_while_preparing(
     tmp_path: Path, calls: list[Any], monkeypatch: pytest.MonkeyPatch, base: str, follow_base: bool
 ) -> None:
-    """準備の段階で作業場所のリモートの URL から読んだ取得元（`fetched_repo`）があれば、取得元を読み直さない（#5582 の 4）。"""
-    monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: pytest.fail("取得元を読み直した"))
-    got = reviewed_pr.synced_base(_cfg(tmp_path, base, follow_base, REPO.upper()), FakeGit(calls), _reader_for(calls))
-    assert [c for c in calls if c[0] == "sync"] == [("sync", "feature", "origin", got.branch)]
+    """準備の段階で作業場所のリモートから対象を決めていても、取得元は取得の直前に同じリモート名で読み直して確かめる。準備の後に
+    リモートが変われば、取得する前に止まる（PR 5594 の r4-1）。"""
+    monkeypatch.setattr(reviewed_pr, "fetch_repo", lambda g, remote: "fork/repo")
+    with pytest.raises(DriveStopped):
+        reviewed_pr.synced_base(_cfg(tmp_path, base, follow_base, REPO), FakeGit(calls), _reader_for(calls))
+    assert not [c for c in calls if c[0] == "sync"]
 
 
 @pytest.mark.parametrize(
@@ -188,26 +188,3 @@ def test_window_from_open_window_is_used_to_read_the_target(tmp_path: Path, call
 
     reviewed_pr.synced_base(_cfg(tmp_path, base, follow_base), FakeGit(calls), _reader_for(calls), open_window)
     assert (opened, ("base", True) in calls) == ([1], True)
-
-
-@pytest.mark.parametrize(
-    ("target", "read", "expected"),
-    [
-        (RepoTarget("Owner/Repo", repo_mod.REMOTE), None, "Owner/Repo"),
-        (RepoTarget("o/given", repo_mod.ARG), "Owner/Repo", "Owner/Repo"),
-        (None, "Owner/Repo", "Owner/Repo"),
-        (None, None, None),
-    ],
-    ids=["layout-from-remote", "layout-from-repo-arg", "state-dir", "not-github"],
-)
-def test_fetched_repo_reads_the_remote_at_most_once(target: Optional[RepoTarget], read: Optional[str], expected: Optional[str]) -> None:
-    """`run` の準備は作業場所のリモートの取得元を 1 回だけ決める。保存先の配置をリモートから決めていればその値を使い、読み直さない
-    （#5582 の 4）。"""
-    reads: list[int] = []
-
-    def remote_repo() -> Optional[str]:
-        reads.append(1)
-        return read
-
-    assert cli.fetched_repo(target, remote_repo) == expected
-    assert len(reads) == (0 if target is not None and target.source == repo_mod.REMOTE else 1)
