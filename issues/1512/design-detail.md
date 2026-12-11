@@ -35,7 +35,7 @@ plugins/ndf/
 │       ├── backlog/capacity_decide.py *  容量の案（純粋）
 │       ├── backlog/issues_gh.py          閉じたマイルストーンの取得
 │       ├── worktree/ndf_settings.py      併合を core へ移す
-│       └── worktree/create.py・cli.py    create --no-ignore-line
+│       └── worktree/create.py・cli.py・guard_decide.py・session_decide.py  create --no-ignore-line とその案内
 ├── docs/contracts/ndf-settings.md・commands.md・files.md   ndf check --write-spec が生成する
 ├── skills/                               手順書 9 本
 └── tests/                                下の「単体テストの観点」
@@ -84,7 +84,8 @@ settings/cli → settings/prepare・settings/apply
 | `src/ndf/domains/backlog/issues_gh.py` | 変更 | GitHub の Issue とマイルストーン | `adapters/github` | モジュール | `closed_milestones`（新設） |
 | `src/ndf/domains/worktree/ndf_settings.py` | 変更 | worktree の設定を読む | `core/settings_overlay` | モジュール | `_merge` を消し `settings_overlay.merge` を呼ぶ |
 | `src/ndf/domains/worktree/create.py` | 変更 | worktree を作る | `worktree.setup` | モジュール | `create`（引数 `add_ignore` を足す） |
-| `src/ndf/domains/worktree/cli.py` | 変更 | `ndf worktree` の入口 | `worktree.create` | モジュール | `_parser`（`create --no-ignore-line`） |
+| `src/ndf/domains/worktree/cli.py` | 変更 | `ndf worktree` の入口 | `worktree.create` | モジュール | `_parser`・`_create`（`create --no-ignore-line`） |
+| `src/ndf/domains/worktree/guard_decide.py`・`session_decide.py` | 変更 | 開発中の AI への worktree の案内 | — | モジュール | `CONTEXT`・`DIRTY`（案内のコマンドに `--no-ignore-line`） |
 | `src/ndf/progress/units_invoke.py` | 変更 | 単位の実行 | `ndf` のコマンド | モジュール | `_created`（`--no-ignore-line` を付ける） |
 | `src/ndf/progress/redo.py` | 変更 | 設計の開き直し | `ndf` のコマンド | モジュール | `ensure_workspace`（`--no-ignore-line` を付ける） |
 
@@ -568,14 +569,18 @@ settings/cli → settings/prepare・settings/apply
 
 満たす決定: 決定 9、受け入れ条件 7・8・11
 
-利用者が手順 0 で無視の行を断っても、`worktree.json` が既にあれば、開発工程は worktree を使う。今の `worktree create` は、`worktree.json` があると `setup.ignore_local` を呼び、`.ndf/.gitignore` に行を足す。手順書が `ndf worktree init` を避けるだけでは、開発工程から呼んだ `create` が、利用者の断った行を承認の範囲の外で足してしまう。そこで、この設計では `create` に行を足さない引数を設け、NDF の開発工程の呼び出しはすべてそれを付ける。引数を付けない `create`（利用者が Skill `worktree` から自分で起動したとき）は今のまま行を足す（受け入れ条件 11）。
+この設計では、開発工程が worktree を作るときに `.ndf/.gitignore` へ行を足さないようにする。利用者が手順 0 で `.ndf/.gitignore` への追加を断っても、`worktree.json` が既にあれば、開発工程はこの設計でも worktree を使い続けるためである（worktree を使うかどうかは、これまでどおり `worktree.json` の有無で決まる）。
+
+これまでの `worktree create` は、`worktree.json` があると `setup.ignore_local` を呼び、`.ndf/.gitignore` に行を足していた。手順書が `ndf worktree init` を避けるだけでは、開発工程から呼んだ `create` が、利用者の断った行を承認の範囲の外で足してしまう。そこで、この設計では `create` に行を足さない引数 `--no-ignore-line` を設け、NDF の開発工程の呼び出しと、開発中の AI へ出す案内はすべてそれを付ける。引数を付けない `create`（利用者が Skill `worktree` から自分で起動したとき）は、これまでどおり行を足す（受け入れ条件 11）。
 
 | 関数・ファイル | 保存先 | 種類 | 変える中身 |
 | --- | --- | --- | --- |
 | `create` | `domains/worktree/create.py` | 変更 | 引数 `add_ignore: bool = True` を足す。偽のときは `setup.ignore_local` を呼ばない。ほかの動き（設定の読み込み・起点・fetch）は変えない |
-| `_parser` | `domains/worktree/cli.py` | 変更 | `create` に `--no-ignore-line` を足し、`add_ignore=False` で `create` を呼ぶ |
+| `_parser`・`_create` | `domains/worktree/cli.py` | 変更 | `_parser` で `create` の `--no-ignore-line` を受け付ける。`_create` は、指定されたときに `add_ignore=False`、省いたときに `add_ignore=True` を `create` に渡す |
 | `_created`（単位の作業場所を作る） | `progress/units_invoke.py` | 変更 | `ndf worktree create` の引数に `--no-ignore-line` を足す |
 | `ensure_workspace`（設計を開き直す作業場所を用意する） | `progress/redo.py` | 変更 | `_worktree_words(main, "create", ...)` の引数に `--no-ignore-line` を足す |
+| `CONTEXT`（メインディレクトリを編集した AI への案内） | `domains/worktree/guard_decide.py` | 変更 | 案内の `ndf worktree create <ブランチ名>` に `--no-ignore-line` を付ける。開発中の AI はこの案内に従って worktree を作るため |
+| `DIRTY`（メインディレクトリに未コミットの変更があるときの案内） | `domains/worktree/session_decide.py` | 変更 | 同上 |
 | `skills/issue-plan-strategy/SKILL.md`・`skills/development-workflow/references/issue-trackers.md` | 手順書 | 変更 | 開発工程の例の `ndf worktree create` に `--no-ignore-line` を付ける |
 
 行を足さないで作った worktree に個人設定が無視されずに置かれても、手順 0 と `apply` の保護の確かめ（順 1a）が止める。行が無いことは、次の手順 0 で断った行の案内として示される。
@@ -585,6 +590,7 @@ settings/cli → settings/prepare・settings/apply
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `create` | `add_ignore=False` で `.ndf/.gitignore` が 1 バイトも変わらない | 引数を省くと今のまま行を足す（今のテストがそのまま通る） | — |
+| `_create`（CLI） | `--no-ignore-line` を付けると `create` が `add_ignore=False` で呼ばれる | 省くと `add_ignore=True` で呼ばれる（`create` を差し替えて渡した値を確かめる） | — |
 | `_created`・`ensure_workspace` | 組み立てたコマンドに `--no-ignore-line` が入る（`Ports` を差し替えて確かめ、子のプロセスを起動しない） | — | — |
 
 ## 手順書

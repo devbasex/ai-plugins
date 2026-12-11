@@ -6,7 +6,7 @@
 
 - 要求仕様: [requirements.md](./requirements.md)（Issue https://github.com/devbasex/ai-plugins/issues/1512 ）。受け入れ条件は `1512:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
 - 設計書: [design.md](./design.md)。詳細設計書: [design-detail.md](./design-detail.md)
-- モード: `standard`（機能追加で、手順 0 の出力と保存先の表の列が変わり公開インタフェースに触れ、触るファイルが 51 あるため）
+- モード: `standard`（機能追加で、手順 0 の出力と保存先の表の列が変わり公開インタフェースに触れ、触るファイルが 53 あるため）
 
 ## 修正対象
 
@@ -39,7 +39,8 @@
 | `src/ndf/domains/backlog/capacity_decide.py` | 新設。`capacity_draft` |
 | `src/ndf/domains/backlog/issues_gh.py` | `closed_milestones` を新設 |
 | `src/ndf/domains/worktree/ndf_settings.py` | `_merge` を消し、`settings_overlay.merge` を呼ぶ |
-| `src/ndf/domains/worktree/create.py`・`cli.py` | `create` に引数 `add_ignore` と `--no-ignore-line` を足す |
+| `src/ndf/domains/worktree/create.py`・`cli.py` | `create` に引数 `add_ignore` と `--no-ignore-line` を足す。省いたときは `add_ignore=True` を渡す |
+| `src/ndf/domains/worktree/guard_decide.py`・`session_decide.py` | 開発中の AI への案内の `ndf worktree create` に `--no-ignore-line` を付ける |
 | `src/ndf/progress/units_invoke.py`・`redo.py` | 開発工程が打つ `ndf worktree create` に `--no-ignore-line` を付ける |
 | `docs/contracts/ndf-settings.md`・`commands.md`・`files.md` | `ndf check --write-spec` で作り直す |
 | `skills/` の手順書 9 本 | 詳細設計書の「手順書」の表のとおり |
@@ -62,8 +63,8 @@
 
 ### Task 1: 今の worktree の重ねと無視の行を退行テストで縛り、2 つの部品を公開の形へ移す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/core/settings_overlay.py`、`plugins/ndf/src/ndf/domains/worktree/ndf_settings.py`、`plugins/ndf/src/ndf/core/places.py`、`plugins/ndf/src/ndf/domains/worktree/create.py::create`、`plugins/ndf/src/ndf/domains/worktree/cli.py::_parser`、`plugins/ndf/src/ndf/progress/units_invoke.py::_created`、`plugins/ndf/src/ndf/progress/redo.py::ensure_workspace`、`plugins/ndf/tests/domains/settings/test_settings_overlay.py`、`plugins/ndf/tests/domains/worktree/test_worktree_cli.py`、`plugins/ndf/tests/progress/test_units_invoke.py`、`plugins/ndf/tests/progress/test_redo.py`
-- **変更内容:** `ndf_settings._merge` を `settings_overlay.merge` へ中身を変えずに移し、`places._add_ignore_line` を `add_ignore_line` に改名し、行が効いているかで足す引数 `effective`（既定は偽で今の動き）を足す。`ndf worktree create --no-ignore-line` を足し、NDF の開発工程が打つ `create`（単位の作業場所と設計の開き直し）に付ける（詳細設計書の「開発工程から作る worktree と無視の行」）。`test_worktree_cli.py` では、受け入れ条件 10・11 の前提の確認で通した 2 件が今の振る舞いを縛ることを確かめ、足りなければ足す。このファイルは設計書の「設計の結果」に無いが、条件 10・11 の確かめ方がこのテストを指すため対象に入れた
+- **対象ファイル:** `plugins/ndf/src/ndf/core/settings_overlay.py`、`plugins/ndf/src/ndf/domains/worktree/ndf_settings.py`、`plugins/ndf/src/ndf/core/places.py`、`plugins/ndf/src/ndf/domains/worktree/create.py::create`、`plugins/ndf/src/ndf/domains/worktree/cli.py::_parser`、`plugins/ndf/src/ndf/domains/worktree/cli.py::_create`、`plugins/ndf/src/ndf/domains/worktree/guard_decide.py::CONTEXT`、`plugins/ndf/src/ndf/domains/worktree/session_decide.py::DIRTY`、`plugins/ndf/src/ndf/progress/units_invoke.py::_created`、`plugins/ndf/src/ndf/progress/redo.py::ensure_workspace`、`plugins/ndf/tests/domains/settings/test_settings_overlay.py`、`plugins/ndf/tests/domains/worktree/test_worktree_cli.py`、`plugins/ndf/tests/progress/test_units_invoke.py`、`plugins/ndf/tests/progress/test_redo.py`
+- **変更内容:** `ndf_settings._merge` を `settings_overlay.merge` へ中身を変えずに移し、`places._add_ignore_line` を `add_ignore_line` に改名し、行が効いているかで足す引数 `effective`（既定は偽で今の動き）を足す。`ndf worktree create --no-ignore-line` を足し、NDF の開発工程が打つ `create`（単位の作業場所と設計の開き直し）と、hook が開発中の AI へ出す worktree の案内に付ける（詳細設計書の「開発工程から作る worktree と無視の行」）。`test_worktree_cli.py` では、受け入れ条件 10・11 の前提の確認で通した 2 件が今の振る舞いを縛ることを確かめ、足りなければ足す。このファイルは設計書の「設計の結果」に無いが、条件 10・11 の確かめ方がこのテストを指すため対象に入れた
 - **満たす受け入れ条件:** 1512:10、1512:11
 - **進め方:** 今のテストが通ることを確かめる → `merge` の配列の置き換えを縛るテストを先に書く → 移す → 今のテストがそのまま通る → `--no-ignore-line` で `.ndf/.gitignore` が変わらないテストと、開発工程の組み立てたコマンドに引数が入るテスト（コマンドを打つ部分を差し替える）を先に書く → 実装
 
