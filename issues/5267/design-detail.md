@@ -35,9 +35,9 @@ plugins/ndf/src/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `src/ndf/progress/add_design.py` | 新設 | PR とユニットのファイルを確かめ、追加の設計の質問を作る | `design_record`・`gate/entry`・`store`・`units_files` | モジュール | `cmd_add_design`・`added_dirs`・`refusal`・`added_target`（新設） |
-| `src/ndf/progress/add_import.py` | 新設 | 取り込み待ちを調べ、取り込み・失効・再開・後処理を行う | `design_record`・`store`・`adapters/git`・`adapters/github` | モジュール | `import_pending`・`resume_prepared`・`blocker`・`merge_changes`・`notice_body`・`merge_commit`・`push_merge`・`after_import`・`sync_worktree`・`report_pull`・`notify_sprint_pull`（新設） |
+| `src/ndf/progress/add_import.py` | 新設 | 取り込み待ちを調べ、取り込み・失効・再開・後処理を行う | `design_record`・`store`・`adapters/git`・`adapters/github` | モジュール | `import_pending`・`resume_prepared`・`blocker`・`merge_changes`・`notice_body`・`pending_notices`・`merge_commit`・`push_merge`・`after_import`・`sync_worktree`・`report_pull`・`notify_sprint_pull`（新設） |
 | `src/ndf/progress/command.py` | 変更 | `add-design` を登録する | `add_design` | モジュール | パーサーの組み立て（登録の行だけ） |
-| `src/ndf/progress/run.py` | 変更 | `next` から取り込みを呼び、デプロイの開始を `approval_lock` の中で書き、工程「実装」の完了で照合する | `add_import`・`units_guard` | モジュール | `advance`・`_start_once`・`_finish_stage`（変更） |
+| `src/ndf/progress/run.py` | 変更 | `next` から取り込みを呼び、デプロイの開始を `approval_lock` の中で書き、工程「実装」の完了で照合する。完了の後も残った知らせを打ち直す | `add_import`・`units_guard` | モジュール | `advance`・`hand`・`_start_once`・`_finish_stage`（変更） |
 | `src/ndf/progress/design_record.py` | 変更 | 元の承認の記録と有効な追加・承認の世代・取り込み待ちを読む | `run_view`・`store` | モジュール | `added_records`・`pending_additions`・`prepared_imports`・`approval_generation`・`approved_records`・`imported_issues`・`deadline_reason`（新設）、`mismatches`（変更） |
 | `src/ndf/progress/plan_runs.py` | 変更 | 工程の呼び出しに追加と世代を持たせる | 無し | `SprintPlan` | フィールドを足す |
 | `src/ndf/progress/units_guard.py` | 変更 | `SprintPlan` の追加と世代を埋め、完了の照合を返す | `design_record`・`plan_runs` | モジュール | `sprint_plan`（変更）、`completion_gaps`（新設） |
@@ -179,7 +179,7 @@ plugins/ndf/src/ndf/
 | 選べる値 | 質問の選択肢は承認と却下の 2 つだけ。ほかの値は断る | 同左 |
 | `--by` | `human` だけ。MVV 判定での省略と `organizer` の中継は断る | 同左 |
 | `--reason` | 任意 | 必須 |
-| 提示した対象と資料 | 提示の記録（`read_presented`）がそろい、回答に提示の時点の HEAD（`--head`）・資料の SHA-256（`--material-sha256`）・提示の識別子（`--presentation`）のすべてがあるときだけ受ける。CLI の `--require-presented` の有無によらず、`_check_added` が欠けを断る。`observe` で今の対象を読み、`Target.differs`（資料の SHA-256 を含む中身の比較）と `_check_presented`（提示した対象と識別子の比較）の両方で照らす。提示の記録が無いか、どれかが違えば何も書かずに断る | 同左 |
+| 提示した対象と資料 | 提示の記録（`read_presented`）がそろい、回答に提示の時点の HEAD（`--head`）・資料の SHA-256（`--material-sha256`）・提示の識別子（`--presentation`）のすべてがあるときだけ受ける。CLI の `--require-presented` の有無によらず、`_check_added` が欠けを断る。`observe` で今の対象を読み、`Target.differs`（資料の SHA-256 を含む中身の比較）と `_check_presented`（提示した対象と識別子の比較）の両方で照らす。提示の記録が無いか、どれかが違えば何も書かずに断る | 提示の記録（`read_presented`）がそろい、回答の提示の識別子と資料の SHA-256 が提示の記録と同じときだけ受ける。今の PR は読まず（`observe` を呼ばない）、`Target.differs` と `_check_presented` も当てない。提示の後に PR の宛先や HEAD が変わっても、提示した質問を却下できる |
 | `--key` | 今と同じ（冪等のキー） | 同左 |
 | `--drop`・`--outputs` | 断る（追加の質問はスプリントの Issue も工程の出力も変えない） | 同左 |
 | 元の承認の番号 | 今の `approval_seq_of(v)` が質問の `base_seq` と同じこと。違えば断る（理由「元の設計が承認し直された。`add-design` で問い直す」） | 照らさない |
@@ -188,7 +188,7 @@ plugins/ndf/src/ndf/
 | 書かない事象 | 開き直し（`reopening`）・工程の失敗（`_failed`）・工程の出力（`_outputs`）・Issue の除外（`_dropped`）・`design_pr` の確定（`_confirmed_pr`）・外した課題の移し先（`_carry`）・リリースのリクエストの却下（`_reject_release`） | 同左 |
 | 後の扱い | 取り込み待ちになる | 同じ質問の ID への最新の回答が却下なので、取り込み待ちにならない。工程は開き直さない |
 
-元の設計承認ゲートの照合のうち、工程の設計 PR を対象にする確かめ（`check_stage_pr` と `design.outdated`）は、追加の質問には当てません。追加の質問の対象は工程の設計 PR ではなく、`add-design` が確かめた PR だからです。代わりに、承認では `_check_added` が `add_design.refusal` を同じ PR の今の状態に当て直します。却下では、提示した対象と資料の照合だけを行い、元の承認の番号・受け付けの期限・`refusal` は当てません。却下は何も取り込まないので、期限の後や元の設計の承認し直しの後でも受けられるようにするためです。
+元の設計承認ゲートの照合のうち、工程の設計 PR を対象にする確かめ（`check_stage_pr` と `design.outdated`）は、追加の質問には当てません。追加の質問の対象は工程の設計 PR ではなく、`add-design` が確かめた PR だからです。代わりに、承認では `_check_added` が `add_design.refusal` を同じ PR の今の状態に当て直します。却下では、回答と提示した質問の結び付き（提示の識別子と資料の SHA-256）だけを照らし、今の PR との照合・元の承認の番号・受け付けの期限・`refusal` は当てません。却下は何も取り込まないので、PR が変えられた後・期限の後・元の設計の承認し直しの後でも受けられるようにするためです。今の PR との照合は承認だけに当てます。
 
 ### 異常系の処理
 
@@ -199,7 +199,8 @@ plugins/ndf/src/ndf/
 | `_check_added` | 提示の記録が無い・回答に HEAD・資料の SHA-256・提示の識別子のどれかが無い | `routes` を使わずに打った | 提示の記録と回答の引数 | 何も書かずに断る | `model.Refused`。足りない値を載せる | `routes` の値で打ち直す |
 | `_check_added`（承認だけ） | 元の承認の番号が違う | 質問の後に元の設計が承認し直された | `approval_seq_of(v)` と `q.base_seq` | 何も書かずに断る | 理由「元の設計が承認し直された。`add-design` で問い直す」 | `add-design` を打ち直す |
 | `_check_added` | 許さない引数 | `--drop`・`--outputs`・選択肢に無い値・理由の無い却下 | 引数 | 何も書かずに断る | `model.Refused`。終了コード 1 | 引数を直して打ち直せる |
-| `_check_added` | 示した対象・資料と違う | 提示の後に HEAD が進んだ・資料が差し替えられた | `Target.differs` と `_check_presented` | 何も書かずに断る | 今と同じ理由 | `add-design` を打ち直して問い直す |
+| `_check_added`（承認だけ） | 示した対象・資料と違う | 提示の後に HEAD が進んだ・宛先が変わった・資料が差し替えられた | `Target.differs` と `_check_presented` | 何も書かずに断る | 今と同じ理由 | `add-design` を打ち直して問い直す。却下は受ける |
+| `_check_added`（却下） | 提示した質問と結び付かない | 回答の提示の識別子か資料の SHA-256 が提示の記録と違う | 提示の記録 | 何も書かずに断る | `model.Refused` | 提示した `routes` で打ち直す |
 
 ### 単体テストの観点
 
@@ -207,7 +208,7 @@ plugins/ndf/src/ndf/
 | --- | --- | --- | --- |
 | `_check_answer` | `--by human` の承認が、`ADDED_KIND` の回答として `base_seq` 付きで記録され、`approved_of` が元の承認を返し続ける | デプロイの開始と同時の回答（先に記録された方が勝つ） | `--by` が `human` でない・HEAD や資料が違う・期限切れ・元の設計が承認し直された後で何も書かない |
 | `_drafts`（追加の質問） | 承認でも却下でも、書く事象は回答の 1 つだけ | 工程「ドキュメントレビュー」が終了した後の却下でも開き直さない | `--drop` か `--outputs` 付きの回答を断る |
-| `_check_added` | 提示した資料と同じ SHA-256 の承認を受ける | デプロイの開始後・元の設計の承認し直しの後でも、却下は受ける | 資料を差し替えた後の承認（SHA-256 の違い）・提示の識別子か資料の SHA-256 を省いた承認を断る |
+| `_check_added` | 提示した資料と同じ SHA-256 の承認を受ける | デプロイの開始後・元の設計の承認し直しの後・提示の後に PR の宛先か HEAD が変わった後でも、提示した質問への却下は受ける | 資料を差し替えた後の承認（SHA-256 の違い）・提示の識別子か資料の SHA-256 を省いた承認を断る |
 | `_needs_stopped_work` | 工程「実装」の作業が動いている間の追加の却下が、作業を止めずに回答の事象だけで記録される | 元の設計承認ゲートへの待ちの外の却下は、今と同じく作業の停止を求める | 無し |
 
 ## 承認の記録の読み手
@@ -330,8 +331,20 @@ plugins/ndf/src/ndf/
 | `push_merge` | fast-forward でない | T の後のほかの書き込み | push の終了コード | 準備の取り消しを書き、設計書の「取り込みの手順」の手順 1 から 1 回だけやり直す。2 回目も断られたら取り込み待ちのまま | `items` に「push を断られた」 | 次の `next` がやり直す |
 | `resume_prepared` | push の後に元の承認が変わった・期限切れ・利用者が追加を却下した | 再開までの間の記録し直しか却下 | M が祖先で、`blocker` の承認と期限の条件が当たるか、準備が指す回答より後に同じ質問の ID への却下がある | Issue を足さず、取り込まずに入ったマージを書く | `stopped`（`unrecorded_merge`）。M と、戻すか承認し直すかの判断を人へ戻す。却下のときは理由に「取り込みの途中で却下された設計がスプリントブランチに入った」 | 人が判断する |
 | `sync_worktree` | 違うブランチにいる・手元だけのコミットがある | 作業場所の状態 | ブランチの照合（`units_invoke._checked_branch` と同じ規則） | 進めない | 工程「実装」の起動の前に今の照合の理由で止まる | 作業場所を直して `next` を打ち直す |
-| `notify_sprint_pull` | コメントを書けない | 通信の失敗 | `GitHubError` | 準備を残して続ける | `warnings` に載せる。どの工程の起動も待たせない | 次の `next` が同じ印のコメントを探してから書く。工程「デプロイ」の開始後も、後処理の完了まで打ち直す |
+| `notify_sprint_pull` | コメントを書けない | 通信の失敗 | `GitHubError` | 準備を残して続ける | `warnings` に載せる。どの工程の起動も待たせない | 次の `next` が同じ印のコメントを探してから書く。スプリントが完了した後も、下の「完了の後の知らせ」で打ち直す |
 | `report_pull` | PR が開いたまま | 宛先の変更・push の後の HEAD の前進 | PR の読み取り | PR を閉じない | 人へ戻す理由に 5 つの値 | 無し |
+
+#### 完了の後の知らせ
+
+知らせのコメントは、スプリントが完了した後も、後処理の完了まで自動で打ち直します。今の `run.hand` は完了したステートマシンに次の手を返さないので、知らせが残ったまま完了すると打ち直す入口が無くなるためです。
+
+| 関数 | 変える内容 |
+| --- | --- |
+| `run.hand` | 完了したステートマシンでも、知らせの準備があってコメントの ID が無い取り込みがあれば、次の手に `next` を返す（理由 `notice_pending`）。無ければ今と同じく None |
+| `run.advance` | 完了したステートマシンでは、工程を決めずに `add_import.pending_notices` を呼び、`notify_sprint_pull` で知らせだけを打ち直す。ID を記録したら、表の単位の `outputs_recorded`（`payload.added_design.event` が `notice_posted`）を追記し、すべて済めば後処理の完了を書く。ステートマシンへの追記は、完了した後も断られない（`store.append_events` は完了を見ない） |
+| `add_import.pending_notices` | 新設。`(v: View) -> list[ImportRecord]`。知らせの準備があり ID が無い取り込みを返す |
+
+結果は `ok` で、まだ書けなければ `warnings` に載せ、次の手に再び `next` を返します。工程は起動しません。conductor は、ふだんどおり返された次の手を打つので、知らせのために別のコマンドを覚える必要はありません。
 
 `push_merge` のやり直しを 1 回に限るのは、設計書の決めた扱いです。`notify_sprint_pull` の失敗でどの工程も待たせないのも、設計書の後処理の表のとおりです。実装・受け入れ条件の確認・クリーンアップは取り込みの記録から Issue を読み、知らせのコメントを読まないためです。
 
@@ -400,6 +413,7 @@ plugins/ndf/src/ndf/
 | `resume_prepared` | push の直後に止まると、PR がマージ済みでも取り込みを記録する | 準備の後・push の前の停止は取り消す | 元の承認の記録し直しの後、または push の後に却下を受けた後は `unrecorded_merge` で、取り込みを記録しない |
 | `sync_worktree` | HEAD が T なら M まで進める | HEAD が M を含めば何もしない | 同じ T を指す別のブランチでは進めない |
 | `report_pull` | マージ済みなら報告しない | 宛先が同じでも開いていれば報告する | NDF は PR を閉じない |
+| `run.hand`・`run.advance`（完了の後） | 知らせが残ったまま完了したステートマシンに `next` を返し、`next` が知らせを書いて ID を記録する | 知らせが済んだら、完了したステートマシンに次の手を返さない（今と同じ） | 書けなければ `warnings` と、次の手の `next` を返し続ける。工程は起動しない |
 | `notify_sprint_pull` | 印付きのコメントを 1 つ書き、本文を書き換えない。GitHub では `Refs #<番号>`、Redmine では `Refs redmine#<番号>` の行を書く | ID の記録の前に止まると、同じ本文のコメントを見つけて 2 つ目を書かない | 書けなければ次の `next` で続ける。同じ印で別の Issue を載せたコメントを既投稿とみなさない |
 | `closing_issues` | GitHub の経路で `closingIssuesReferences` の Issue に `added` の Issue を足す。Redmine の経路で本文の `Refs redmine#` の Issue に足す | `added` が空なら今と同じ結果 | 印付きのコメントに書かれた、取り込みの記録に無い Issue を拾わない |
 

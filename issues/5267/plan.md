@@ -62,7 +62,7 @@
 ### Task 4: 追加の設計の質問への回答を照合して記録する
 
 - **対象ファイル:** `src/ndf/progress/gate/answering.py`、`tests/progress/test_add_design.py`
-- **変更内容:** `_matching_question` が `added_gate_id` の形の質問を読む。`_check_answer` は追加の質問を `_check_added` へ進め、元の設計承認ゲートの判定を通さない。`_check_added` は、承認でも却下でも、回答した者が `human` であること・MVV 判定の省略と `organizer` の中継でないこと・許す引数・提示した対象と資料（提示の記録と、回答の HEAD・資料の SHA-256・提示の識別子がそろい、`Target.differs` と `_check_presented` の両方が通ること）を確かめる。承認ではさらに、`add_design.refusal` を同じ PR の今の状態に当て直し（受け付けの期限を含む）、元の承認の番号が質問の `base_seq` と同じことを確かめる。却下には期限・元の承認の番号・`refusal` を当てない。`_drafts` は追加の質問では、`payload.kind` を `ADDED_KIND` にした回答の事象 1 つだけを返す（承認でも却下でも開き直さない）。`_needs_stopped_work` は追加の質問では偽を返し、作業中の却下も回答だけを記録する
+- **変更内容:** `_matching_question` が `added_gate_id` の形の質問を読む。`_check_answer` は追加の質問を `_check_added` へ進め、元の設計承認ゲートの判定を通さない。`_check_added` は、承認でも却下でも、回答した者が `human` であること・MVV 判定の省略と `organizer` の中継でないこと・許す引数・提示した対象と資料（提示の記録と、回答の HEAD・資料の SHA-256・提示の識別子がそろい、`Target.differs` と `_check_presented` の両方が通ること）を確かめる。承認ではさらに、`add_design.refusal` を同じ PR の今の状態に当て直し（受け付けの期限を含む）、元の承認の番号が質問の `base_seq` と同じことを確かめる。却下には、回答と提示した質問の結び付き（提示の識別子と資料の SHA-256）だけを照らし、今の PR との照合・期限・元の承認の番号・`refusal` を当てない。`_drafts` は追加の質問では、`payload.kind` を `ADDED_KIND` にした回答の事象 1 つだけを返す（承認でも却下でも開き直さない）。`_needs_stopped_work` は追加の質問では偽を返し、作業中の却下も回答だけを記録する
 - **満たす受け入れ条件:** 無し（決定 1・決定 5・不変条件 I2）
 - **進め方:** 詳細設計書の `_check_answer` の単体テストの観点を失敗するテストにする → 通す最小の実装 → 整理
 
@@ -75,8 +75,8 @@
 
 ### Task 6: 取り込みの後処理と、足した Issue のスプリントの PR への知らせ
 
-- **対象ファイル:** `src/ndf/progress/add_import.py`、`src/ndf/domains/records/cleanup_stage.py`、`src/ndf/domains/records/cli.py`、`skills/merged/SKILL.md`、`tests/progress/test_add_design.py`
-- **変更内容:** `after_import`・`sync_worktree`・`report_pull`・`notify_sprint_pull` を置き、`import_pending` から呼ぶ。`notice_body` は `issue_values.requirements_refs` で管理先に合った `Refs` の行を作る。`cleanup_stage.closing_issues` は取り込みの記録の Issue を足し、`ndf records cleanup-stage` は `--machine` でそれを読む。`merged` の手順書は `--machine` を渡す
+- **対象ファイル:** `src/ndf/progress/add_import.py`、`src/ndf/progress/run.py`、`src/ndf/domains/records/cleanup_stage.py`、`src/ndf/domains/records/cli.py`、`skills/merged/SKILL.md`、`tests/progress/test_add_design.py`
+- **変更内容:** `after_import`・`sync_worktree`・`report_pull`・`notify_sprint_pull` を置き、`import_pending` から呼ぶ。`notice_body` は `issue_values.requirements_refs` で管理先に合った `Refs` の行を作る。`cleanup_stage.closing_issues` は取り込みの記録の Issue を足し、`ndf records cleanup-stage` は `--machine` でそれを読む。`merged` の手順書は `--machine` を渡す。`run.hand` と `run.advance` は、知らせが残ったまま完了したステートマシンにも `next` を返して知らせだけを打ち直す（`add_import.pending_notices`）
 - **満たす受け入れ条件:** 5267:4
 - **進め方:** 設計書の「テスト設計」の 4・取り込んだ後も開いている PR・作業場所のブランチ・再開の後処理の行を失敗するテストにする → 通す最小の実装 → 整理
 

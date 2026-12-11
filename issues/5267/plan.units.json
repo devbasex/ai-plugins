@@ -85,6 +85,7 @@
       "title": "取り込みの後処理と、足した Issue のスプリントの PR への知らせ",
       "files": [
         "plugins/ndf/src/ndf/progress/add_import.py",
+        "plugins/ndf/src/ndf/progress/run.py::hand",
         "plugins/ndf/src/ndf/domains/records/cleanup_stage.py::closing_issues",
         "plugins/ndf/src/ndf/domains/records/cleanup_stage.py::record_cleanup_stage",
         "plugins/ndf/src/ndf/domains/records/cli.py::_cleanup_stage",
