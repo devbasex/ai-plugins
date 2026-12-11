@@ -39,7 +39,7 @@ plugins/ndf/
 | `domains/backlog/cli.py` | `actions.py` |
 | `actions.py` | `actions_decide.py`・`issues_gh.py`・`issues_redmine.py` |
 
-分け方の理由: 確かめの判定は、GitHub を読む部分と純粋な判定に分けます。判定だけを入力の組で単体テストできるようにするためです。`retro_check.py` は `domains/records/close_release.py` と同じく、1 つのファイルにコマンドのエントリポイント・読み取り・判定を置きます。`domains/records/cli.py` は 866 行あります。そのため、`cli.py` はパーサーの登録だけを `add_retro_check` で受けます（`close_release.add_close_release` と同じ形）。棚卸しは、今の分け方（決まりは `actions_decide.py`、書き込みは `actions.py`）に従います。
+分け方の理由: 確かめの判定は、GitHub を読む部分と純粋な判定に分けます。判定だけを入力の組で単体テストできるようにするためです。`retro_check.py` は `domains/records/close_release.py` と同じく、1 つのファイルにコマンドのエントリポイント・読み取り・判定を置きます。`domains/records/cli.py` は今 866 行あります。そのため、この設計では `retro-check` の本体を `retro_check.py` に置き、`cli.py` には `add_retro_check` を呼んでパーサーを登録する処理だけを足します（`close_release.add_close_release` と同じ形）。棚卸しは、今の分け方（決まりは `actions_decide.py`、書き込みは `actions.py`）に従います。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
@@ -66,7 +66,15 @@ plugins/ndf/
 
 分け方の理由: 設計書は `{{work_dir}}` をテンプレートの値として渡す案を置き、渡せなければ環境変数で読むとしていました（未確認の点）。今の実装では、テンプレートの値は `progress/invoke.py` の `FILL_SOURCES` と `template_values` が埋めます。この 2 つは、この設計が触るファイルに含まれません。一方、プランのステップは `ndf plan` のプロセスの環境変数を受け継ぎます。`core/plan/steps.py` の `subprocess.Popen` は、`env` を省くか、`os.environ` に足して渡すためです。そこで、この詳細設計では環境変数で渡します。worker の作業の保存先は、工程のステップの保存先（`run.py` の `step_dir`）と同じディレクトリです。
 
-worker は、閉じた時期の分類に工程に初めて入った時刻を、投稿に今回の実行の印（ステートマシンの ID）を、閉じ方の判定に記録の PR と閉じ方を使います。これらを worker に推測させず、`retro-check` と同じ関数で求めた値をファイルで渡すため、worker の前に `context` のステップを置きます。設計書の「worker への指示にも同じ値を載せる」を、工程の定義（スプリントを作った時点のコピーで進む）を変えずに満たす形です。
+この設計では、worker は次の 3 組の値を使います。
+
+| 用途 | 値 |
+| --- | --- |
+| 閉じた時期の分類 | 工程「振り返り」に初めて入った時刻 |
+| 振り返りの投稿 | 今回の実行の印（ステートマシンの ID） |
+| 閉じ方の判定 | 記録の PR と閉じ方 |
+
+これらを worker に推測させず、`retro-check` と同じ関数で求めた値をファイルで渡すため、worker の前に `context` のステップを置きます。設計書の「worker への指示にも同じ値を載せる」を、工程の定義（スプリントを作った時点のコピーで進む）を変えずに満たす形です。
 
 ### 定義の変更
 
@@ -122,9 +130,9 @@ worker は、閉じた時期の分類に工程に初めて入った時刻を、�
 | `retro_on_issue` | Issue が 1 件のとき、その Issue へ投稿してよいか。GitHub では真、Redmine では偽 |
 | `release_bundle` | まとめの PR の番号。無ければ null |
 | `closing` | `command`・`manual_record`・`bundle` のどれか（設計書の閉じ方の 3 つ）。Redmine で管理するリポジトリでは `none`（worker は閉じず、理由・条件・根拠を結果へ書く。スプリントを閉じるのは今と同じく工程の外） |
+| `issues` | スプリントの Issue の番号の並び |
 
 Redmine で管理するリポジトリでは、投稿先とクローズを今の扱いに固定します。今の工程の終わりの確かめ（`tickets_stage.retro_gap`）は、`retro_url` が文脈の `pr` のコメントを指すかを確かめ、チケットへの注記（`records.retro_notes`）も同じ `pr` を使います。`release_pr` を優先すると、worker が本番の PR へ正しく投稿しても、この確かめで止まるためです。
-| `issues` | スプリントの Issue の番号の並び |
 
 ### 単体テストの観点
 
@@ -249,7 +257,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `closing_mode` | 3 つの閉じ方を返す | `release_bundle` と `release_pr` の両方がある実行は `bundle` にしない | 設定が読めないと止まる |
 | `load_settings`・`write_context` | GitHub では `retro_pr` が `record_pr`（`release_pr` があればそれ）と同じ | Redmine で `pr` と `release_pr` が違う実行では、`retro_pr` が `pr`、`retro_on_issue` が偽、`closing` が `none` になり、その `pr` へ投稿した `retro_url` を今の `retro_gap` が通す | 無し |
 | `classify` | 後なら `closed` | 同じ時刻は `already_closed` | 無し |
-| `row_findings` | 全行がそろい状態と一致すれば空 | Issue が 1 件で、振り返りがその Issue のコメントでも通る | 行の欠け・辿る行の欠け・`not_closed` の欄の欠け・CLOSED の `not_closed`・OPEN の `closed`・分類の違い・`failed` の行で、番号を持って止まる |
+| `row_findings` | 全行がそろい状態と一致すれば空 | Issue が 1 件で、振り返りがその Issue のコメントでも通る | 行の欠け・辿る行（各 Issue の本文の末尾に足す `振り返り: <retro_url>` の行）の欠け・`not_closed` の欄の欠け・CLOSED の `not_closed`・OPEN の `closed`・分類の違い・`failed` の行で、番号を持って止まる |
 | `issue_referenced` | `#12` を含めば真 | `#123` だけなら `#12` に偽、`a#12` は偽 | 無し |
 | `retro_finding` | この実行の書き込み主体が書いた印付きのコメントが通る | 同じ印のコメントが 2 つあり、片方だけが書き込み主体のもの | 他人が書いた同じ印のコメントを `retro_url` にすると止まる |
 | `evidence_finding` | 信用する書き手の 3 種類の根拠が通る | 単位が 2 つ以上のとき `unit` の違いで止まる | 別のバージョン・別の Issue・別のリポジトリ・コメントでない URL・write の権限を持たない書き手の記録で止まる |
@@ -311,6 +319,18 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 ## 棚卸しの反映 `ndf issues apply`
 
 満たす決定: 決定 2、決定 3、決定 4、受け入れ条件 7〜9
+
+この節の区分と扱いの名前は、手順書 `skills/backlog-refinement/SKILL.md` が決めるものです。棚卸しの計画の各項目には区分が付き、マイルストーンの移動（`reschedule`）の候補には扱いが付きます。
+
+| 名前 | 意味 |
+| --- | --- |
+| 区分「やらない」 | Issue は成り立つが、抱える費用が直す費用を下回るので、理由と再検討条件を添えて閉じる |
+| 区分「要判断」 | 自動で決められない。反映せずに人へ返す（記録の状態は `returned`） |
+| 扱い「自動」 | 順位の算出（`ndf issues rank`）が、承認なしで移してよいとした前倒し |
+| 扱い「承認」 | 移すのに承認が要る前倒し |
+| 扱い「承認済み」 | `rank --approved` で承認を渡して算出し直した前倒し |
+| 人の判断待ち | 無人の実行で反映しなかった変更（区分「やらない」・承認が要る移動・題と本文の書き換え・起票・付け直し・人の変更と競合したマイルストーンの付与）。結果に番号と理由を載せ、人のいる会話の棚卸しで反映する |
+| 人へ返す | 区分「要判断」の項目。結果に番号を載せ、人が区分を決める |
 
 分け方の理由: 反映の対象の `changes` を作る関数を `target_changes` 1 つにします。書き込み・記録のキー・前の実行で反映済みの Issue の読み直し・Redmine のキーが無いときの照合は、すべてこの関数を通します（設計書「無人の実行で反映しない変更」）。そのため `journal_key` のシグネチャを変え、元の `act` ではなく反映の対象の `changes` を受けます。`reschedule` の記録のキーは、`actions` と同じ関数の中で作ると入力の形が違うので、`reschedule_key` を分けます。マイルストーンの付与の判定（`milestone_action`）と、履歴を読んだ結果の判定（`history_result`）は純粋な関数にします。GitHub と Redmine の違いは、 `issues_gh`・`issues_redmine` の読み取りに閉じ込めます。
 
@@ -375,10 +395,10 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `_one` | 書き込みの失敗 | API の誤り・上限 | `ERRORS` | その Issue を `failed` にし、残りを続ける | 最後に `stopped`（`incomplete`）。番号と理由 | 書けた分は `partial` と要約値。打ち直しで残りを書く |
 | `_one` | 計画の後に書き換わった | 人の編集 | `changed_since_plan` | 書かずに `skipped_changed` | `stopped`（`incomplete`）。`apply-conflicts.json` に `changed_since_plan` | worker が計画し直す |
 | `diff` | 別のマイルストーンが付いている | 移動を `changes` で書いた | `milestone_action` が `moved` | その Issue を `failed` | 理由「マイルストーンの移動は `reschedule` で書く」 | 計画を直して打ち直す |
-| `confirm_milestones` | ほかの者のマイルストーンを置き換えた | 読み取りと付与の間の人の変更 | `history_result` が `moved_by_other` | 書き戻さず人の判断待ち | `ok`。人へ戻す理由に 3 つの値 | `applied` にしない |
-| `confirm_milestones` | NDF 自身の付与を履歴で特定できない | 同じ書き手・同じ値の変更が 2 つ以上ある・書き手を読めない・付与が履歴に無い | `history_result` が `unknown` | 書き戻さず人の判断待ち | `ok`。人へ戻す理由に「履歴で自分の付与を特定できない」 | `applied` にしない |
+| `confirm_milestones` | ほかの者のマイルストーンを置き換えた | 読み取りと付与の間の人の変更 | `history_result` が `moved_by_other` | 書き戻さず人の判断待ち | `ok`。人の判断待ちの理由に、書いたアカウント・付けたマイルストーン・書いた時刻（`Wrote` の `actor`・`title`・`upper`）を載せる | `applied` にしない |
+| `confirm_milestones` | NDF 自身の付与を履歴で特定できない | 同じ書き手・同じ値の変更が 2 つ以上ある・書き手を読めない・付与が履歴に無い | `history_result` が `unknown` | 書き戻さず人の判断待ち | `ok`。人の判断待ちの理由に「履歴で自分の付与を特定できない」 | `applied` にしない |
 | `_keyless_outcome` | 前の照合で反映の後の書き換わりを見つけたまま | キーを持つ実行が `changed_since_apply` を書き、その後に計画を作り直していない | 操作キーの行の最新の照合の結果 | 止める | `stopped`（`incomplete`）。番号と項目。`apply-conflicts.json` に `changed_since_apply` | worker が計画し直すと操作キーが変わる |
-| `confirm_milestones` | 履歴を読めない | 通信の失敗・上限 | `ERRORS` | 止める | `stopped`（`incomplete`） | `partial` のまま。打ち直すと履歴の読み取りから続ける |
+| `confirm_milestones` | 履歴を読めない | 通信の失敗・上限 | `ERRORS` | 止める | `stopped`（`incomplete`） | 記録の状態は `awaiting_history` のまま。打ち直すと履歴の読み取りから続ける |
 | `recheck_recorded` | 反映の後に書き換わった | 人の編集 | 計画と今の値の比較 | 書き直さずに止める | `stopped`（`incomplete`）。「反映の後に書き換わった」と番号と項目 | `apply-conflicts.json` に `changed_since_apply` |
 | `_keyless_outcome` | 記録に無い変更が残る | Redmine のキーが無い | `redmine.held_key()` が None | 止める | `stopped`（`needs_key`）。`next` に `ndf issues apply --plan <同じファイル> --unattended` | 無し |
 
@@ -461,7 +481,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `reschedule_key`・`reschedule` | 移動を記録に書き、人のいる会話の反映を無人の照合が反映済みと読む | 移す元が None | 記録しない形が落ちる |
 | `milestone_action`・`diff` | 無いところへ付与する | 同じ値は `unchanged` | 別の値は失敗 |
 | `confirm_milestones`（打ち直し） | `awaiting_history` の行は、記録の `read_at` と `wrote` で履歴を照合し、付与を書き直さない | `needs_human` の行は履歴を読まず、同じ理由で人の判断待ちに載る（呼び出しの回数で確かめる） | 履歴を読めなければ `awaiting_history` のまま |
-| `history_result`・`confirm_milestones` | ほかの変更が無ければ `applied` | 付与と同じ時刻のほかの書き手の変更は `moved_by_other`。付与の直後に人が同じ値を付け直したら `moved_by_other` | 人の値を置き換えたら人の判断待ち、自分の付与が履歴に 0 個か 2 個なら `unknown`、履歴が読めなければ `partial` |
+| `history_result`・`confirm_milestones` | ほかの変更が無ければ `applied` | 付与と同じ時刻のほかの書き手の変更は `moved_by_other`。付与の直後に人が同じ値を付け直したら `moved_by_other` | 人の値を置き換えたら人の判断待ち、自分の付与が履歴に 0 個か 2 個なら `unknown`、履歴が読めなければ記録の状態は `awaiting_history` のまま |
 | `reschedule` | `unattended` が真なら「自動」の前倒しだけを書く | `unattended` を省いた呼び出しは今と同じ | 承認待ちの移動を無人の実行で書くと落ちる |
 | `_one` | GitHub の応答で確かめ、読み直さない（呼び出しの回数で確かめる） | 本文を書いた後にラベルが失敗した `partial` の打ち直しは、ラベルだけを書く | 書き込みの失敗・書き換わり |
 | `recheck_recorded` | 記録にある Issue を 100 件ごとにまとめて読む | 101 件で 2 回 | マイルストーンが後から外されていれば止まる |

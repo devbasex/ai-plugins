@@ -22,7 +22,7 @@ conductor（スプリントを進める AI）が報告を読んで気づき、�
 | 工程 | 手順書が決めていること | 根拠 |
 | --- | --- | --- |
 | 振り返り | 振り返りの全文を決まった場所に投稿する（スプリントなら記録の PR のコメント 1 件）。対象の各 Issue の本文の末尾に `振り返り: <コメントの URL>` の行を足し、Issue から振り返りへ辿れるようにする | [課題管理ツールごとの事情の「8 振り返りの保存先」](../../plugins/ndf/skills/development-workflow/references/issue-trackers.md#8-振り返りの保存先) |
-| 振り返り | 投稿して辿る経路を作った後、条件を満たすスプリントの Issue を閉じる（「スプリントを閉じる」）。閉じるのは worker ではなく supervisor か conductor である | [progress-tracking の「スプリントを閉じる」](../../plugins/ndf/skills/progress-tracking/SKILL.md#スプリントを閉じる) |
+| 振り返り | 投稿して辿る経路を作った後、条件を満たすスプリントの Issue を閉じる（「スプリントを閉じる」）。今の手順書では、閉じるのは worker ではなく、worker を起動して結果を受け取る supervisor か、スプリントを進める conductor である | [progress-tracking の「スプリントを閉じる」](../../plugins/ndf/skills/progress-tracking/SKILL.md#スプリントを閉じる) |
 | 棚卸し | 使わなくなった Issue を閉じ、古い本文を直し、マイルストーンを付ける | [backlog-refinement](../../plugins/ndf/skills/backlog-refinement/SKILL.md) |
 
 ### 根本原因
@@ -110,7 +110,7 @@ conductor が手で行ったこと（2026-12-06）:
 - [ ] 7. 工程「棚卸し」が終了になったとき、結果に挙げた変更（閉じる・本文を絞る・マイルストーンを付ける）がすべて GitHub に反映されている。結果に挙げた Issue ごとに、状態・本文・マイルストーンが結果のとおりである
 - [ ] 8. 棚卸しの結果に挙げた変更のうち 1 つでも反映できなかったとき、工程「棚卸し」は終了にならずに止まり、反映できなかった Issue の番号と理由が結果に載る
 - [ ] 9. 棚卸しで変える Issue が 0 件で、その理由を結果に書いたときは、工程「棚卸し」は終了になる（前提 1）
-- [ ] 10. Redmine で管理するスプリントで、振り返りのコメントの URL が記録の PR のコメントを指さないときに工程が止まる今の振る舞いは、変わらない（退行しない）
+- [ ] 10. Redmine で管理するスプリントで、振り返りのコメントの URL がスプリントの PR（ステートマシンの文脈の `pr`）のコメントを指さないときに工程が止まる今の振る舞いは、変わらない（退行しない）
       前提の確認: `pytest plugins/ndf/tests/progress/test_run_tickets.py -k test_a_retrospective_without_a_comment_of_the_pr_is_a_bad_report` → passed（main のコミット af0618e9cc、2026-12-11）
 
 ## 影響
@@ -133,6 +133,7 @@ conductor が手で行ったこと（2026-12-06）:
 | 記録の PR | リリース記録を置いた Pull Request。スプリントでは振り返りの全文の投稿先でもある |
 | ステートマシン | 工程の並びと、それぞれの状態を持つ表。`ndf progress next` が次の工程を流す |
 | worker | 1 つの作業（調査・修正・検証・集計）を行うサブエージェント |
+| supervisor | 1 つのフェーズを受け持ち、worker を起動して結果を受け取るサブエージェント |
 | conductor | スプリントを持ち、プランを流す役割 |
 
 ## ドメインイベント
