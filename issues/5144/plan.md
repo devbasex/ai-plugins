@@ -10,7 +10,7 @@
 
 ## 修正対象
 
-詳細設計書の「モジュールマップ」と、構成要素ごとの関数の仕様から引き写す。
+詳細設計書の「モジュールマップ」と、構成要素ごとの関数の仕様から転記する。
 
 | ファイル | 変える中身 |
 | --- | --- |
@@ -30,49 +30,74 @@
 
 ### Task 1: 今の読み取りの出力を縛る退行テストを置き、変更の項目に `removed` を足す
 
-- **対象ファイル:** `plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`、`plugins/ndf/src/ndf/ci_setup.py`（`_change_out`）、`plugins/ndf/contracts/schemas/result.schema.json`
-- **変更内容:** 既存のコピーが無いときと `--org` の無いときの読み取りの出力を、`removed: []` が増えることを除いて今と同じだと縛るテストを置く。`_change_out` が A・B の項目に空の `removed` を出し、契約の `outputs.changes[].items` に必須の `removed` を足す（`changes` の説明の「（A・B）」を「（A・B・C）」に直す）
+- **対象ファイル:**
+  - `plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`
+  - `plugins/ndf/src/ndf/ci_setup.py`（`_change_out`）
+  - `plugins/ndf/contracts/schemas/result.schema.json`
+- **変更内容:** 既存のコピーが無いときと `--org` の無いときの読み取りの出力を、`removed: []` が増えることを除いて今と同じだと縛るテストを置く。`_change_out` が A・B の項目に空の `removed` を出す。契約の `outputs.changes[].items` には必須の `removed` を足す（`changes` の説明の「（A・B）」を「（A・B・C）」に直す）
 - **満たす受け入れ条件:** 14
 - **進め方:** 退行テストを先に置いて今のコードで通ることを確かめ、`removed` を足す契約の検査のテスト（`removed` の無い項目は落ちる）を落ちる状態で書いてから実装する
 
 ### Task 2: 1 回の実行の中の読み取りを使い回す部品を作る
 
-- **対象ファイル:** `plugins/ndf/src/ndf/adapters/github_rules.py`（`OrgListing`・`org_listing`・`org_ruleset_repos`・`default_branch_only`・`_listed_all`・`_by_property`・`_org_repos`・`ruleset_reach`・`_branches_of`）、`plugins/ndf/src/ndf/adapters/github_queue.py`（`rule_workflow_text`）、`plugins/ndf/src/ndf/ci_setup.py`（`_Reads`・`_reach`）、`plugins/ndf/tests/adapters/test_github_rules.py`、`plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/adapters/github_rules.py`（`OrgListing`・`org_listing`・`org_ruleset_repos`・`default_branch_only`・`_listed_all`・`_by_property`・`_org_repos`・`ruleset_reach`・`_branches_of`）
+  - `plugins/ndf/src/ndf/adapters/github_queue.py`（`rule_workflow_text`）
+  - `plugins/ndf/src/ndf/ci_setup.py`（`_Reads`・`_reach`）
+  - `plugins/ndf/tests/adapters/test_github_rules.py`
+  - `plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`
 - **変更内容:** 組織のリポジトリの一覧と組織の情報を `org_listing` で 1 回だけ読み、`ruleset_reach`・`_org_repos` が読み済みの一覧を受け取れるようにする。ブランチの一覧を読まずに既定ブランチだけを指すかを決める `default_branch_only` を足す。`rule_workflow_text` に省略できる `full_names` を足し、渡さない今の呼び手（`queue_guard`・`ci_plan`）の振る舞いは変えない。`_Reads` で、ルールセットの本体・組織の一覧・固定した定義・アプリの ID を 1 回の実行で 1 回だけ読む。`test_ci_cli_queue_setup.py` は、`_Reads` の使い回し（失敗した読み取りも送り直さない）を縛るために触る（詳細設計の「単体テストの観点」の `_Reads` の行）
 - **満たす受け入れ条件:** 無し（設計書の「テスト設計」の費用の行を縛る。受け入れ条件は Task 3 以降が使って満たす）
 - **進め方:** 呼び出しの回数を数えるテスト（`listing` を渡すと一覧を読まない、同じルールセットを 2 回求めても `GET` は 1 回）を先に書いて落とし、部品を足して通す
 
 ### Task 3: 外す項目を判定する
 
-- **対象ファイル:** `plugins/ndf/src/ndf/ci_setup.py`（`JobChecks`・`_job_checks`・`_has_copy`・`_c_items`・`_pinned_flows`・`_emits`・`_c_verdict`）、`plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`
-- **変更内容:** `_job_checks` がジョブの名前を確定できたか（`exact`）も返し、`_has_copy` は名前だけを見て今の判定を保つ。発行元が無いか GitHub Actions の `ndf-release-config` の項目を拾う `_c_items`、`workflows` の規則が固定した定義を拾う `_pinned_flows`、固定した定義がそのチェックを出すかを見る `_emits`、適用範囲の組ごとに `remove`・`keep`・`mixed`・`unknown` を返す `_c_verdict` を足す
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/ci_setup.py`（`JobChecks`・`_job_checks`・`_has_copy`・`_c_items`・`_pinned_flows`・`_emits`・`_c_verdict`）
+  - `plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`
+- **変更内容:** `_job_checks` がジョブの名前を確定できたか（`exact`）も返し、`_has_copy` は名前だけを見て今の判定を保つ。次の 4 つを足す
+  - `_c_items`: 発行元が無いか GitHub Actions の `ndf-release-config` の項目を拾う
+  - `_pinned_flows`: `workflows` の規則が固定した定義を拾う
+  - `_emits`: 固定した定義がそのチェックを出すかを見る
+  - `_c_verdict`: 適用範囲の組ごとに `remove`・`keep`・`mixed`・`unknown` を返す
 - **満たす受け入れ条件:** 11、12
 - **進め方:** 発行元がほかのアプリの項目を返さないテストと、ファイル名でなくジョブで見分けるテスト（名前が式・matrix・`uses` は `unknown`）を先に落としてから実装する
 
 ### Task 4: `--org` 付きの読み取りで C を探して並べる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/ci_setup.py`（`PerRepo`・`Retire`・`_per_repo`・`b_unmet`・`_survey_a`・`_survey_b`・`_retire_scope`・`_c_candidates`・`_c_change`・`_c_key`・`_survey_c`・`survey_setup`・`_C_IMPACT`）、`plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/ci_setup.py`（`PerRepo`・`Retire`・`_per_repo`・`b_unmet`・`_survey_a`・`_survey_b`・`_retire_scope`・`_c_candidates`・`_c_change`・`_c_key`・`_survey_c`・`survey_setup`・`_C_IMPACT`）
+  - `plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`
 - **変更内容:** B の調べが読んだブランチの規則の一覧を `PerRepo` に残して C の探索へ渡す。既存のコピーがあるリポジトリの既定ブランチの規則の一覧から候補を拾い、適用範囲が廃止の範囲（既存のコピーのあるリポジトリの既定ブランチ）に収まるルールセットだけを C にする。収まらない・読めない・判定できない候補は B5 の `pending` にする。C を組織が先・所有者の名前の昇順・ID の昇順に並べ、変更を A、C、B の順に返す。条件 2・3 がそろって B の調べを省くときも C を探す
 - **満たす受け入れ条件:** 1、2、3、9、10、14
 - **進め方:** 外せる項目を持つルールセットが 1 つ・2 つのときに C が載るテストと、範囲の外・`~ALL`・保守ブランチ・読めない既定ブランチで C を出さないテストを先に落とし、探索を足して通す。呼び出しの回数のテスト（設計書の「テスト設計」の費用の行）もここで縛る
 
 ### Task 5: B5 の直し方を C の有無で決め直す
 
-- **対象ファイル:** `plugins/ndf/src/ndf/ci_setup.py`（`_b5_fix`・`survey_setup`）、`plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/ci_setup.py`（`_b5_fix`・`survey_setup`）
+  - `plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`
 - **変更内容:** C があれば B5 の `fix` を「C をすべて適用し、読み取りを打ち直して C が残らないことを確かめてから、既存のコピーを消す PR を `ndf ci merge` で出す」にする。判定できない候補があれば削除の PR へ進めと案内しない。B の調べを省いたときも既存のコピーの B5 を足す
 - **満たす受け入れ条件:** 13
 - **進め方:** C が 2 つあり 1 つを適用した後の読み取りでも `fix` が変わらないテストを先に落としてから実装する
 
 ### Task 6: C の提示・回答を、提示の URL と識別子だけで通し、書き先を確かめる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/ci_setup.py`（`c_recompute`・`c_wanted`・`_c_argv`・`writer_reached`・`ensure_writer`・`_presentable`・`_reread_for`・`_survey_result`・`present`・`queue_setup`・`_apply_command`）、`plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`
-- **変更内容:** 回答で提示の記録が C なら、記録のルールセット 1 つだけを読み直して C を計算し直し（`c_recompute`）、`--ruleset`・`--org`・明示した `--base` を記録と突き合わせる（`c_wanted`）。次のコマンドの引数を `_c_argv` で作り、`--repo`・`--base` を付けない。提示・許可を書く前に、書き先に C のルールセットが当たるかを `ensure_writer` で確かめる。読み取りの `next` は対象のリポジトリで提示できる最初の変更にし、当たらない C だけなら、その C が当たるリポジトリの読み取りを `next` にする。C の提示の影響の欄を、件数を含まない固定の文（`_C_IMPACT`）にする
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/ci_setup.py`（`c_recompute`・`c_wanted`・`_c_argv`・`writer_reached`・`ensure_writer`・`_presentable`・`_reread_for`・`_survey_result`・`present`・`queue_setup`・`_apply_command`）
+  - `plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py`
+- **変更内容:** 回答で提示の記録が C なら、記録のルールセット 1 つだけを読み直して C を計算し直す（`c_recompute`）。あわせて、`--ruleset`・`--org`・明示した `--base` を記録と突き合わせる（`c_wanted`）。次のコマンドの引数を `_c_argv` で作り、`--repo`・`--base` を付けない。提示・許可を書く前に、書き先に C のルールセットが当たるかを `ensure_writer` で確かめる。読み取りの `next` は対象のリポジトリで提示できる最初の変更にし、当たらない C だけなら、その C が当たるリポジトリの読み取りを `next` にする。C の提示の影響の欄を、件数を含まない固定の文（`_C_IMPACT`）にする
 - **満たす受け入れ条件:** 3、4、5
 - **進め方:** 読み取りの `next` → 提示 → 回答を引数を足さずに打ち通すテストと、書き先が当たらないとコメントを送らず `precondition` で止まるテストを先に落としてから実装する
 
 ### Task 7: 許可した C を適用し、提示した項目だけを外して確かめる
 
-- **対象ファイル:** `plugins/ndf/src/ndf/ci_setup_apply.py`（`Run`・`apply`・`_write`・`_record_applied`・`_result_writable`・`_already_applied`・`_applied_name`・`_keep_applied`・`_local_applied`）、`plugins/ndf/src/ndf/adapters/github_rules.py`（`with_rules`）、`plugins/ndf/contracts/schemas/result.schema.json`、`plugins/ndf/tests/adapters/test_ci_cli_queue_setup_apply.py`、`plugins/ndf/tests/adapters/test_github_rules.py`
+- **対象ファイル:**
+  - `plugins/ndf/src/ndf/ci_setup_apply.py`（`Run`・`apply`・`_write`・`_record_applied`・`_result_writable`・`_already_applied`・`_applied_name`・`_keep_applied`・`_local_applied`）
+  - `plugins/ndf/src/ndf/adapters/github_rules.py`（`with_rules`）
+  - `plugins/ndf/contracts/schemas/result.schema.json`
+  - `plugins/ndf/tests/adapters/test_ci_cli_queue_setup_apply.py`
+  - `plugins/ndf/tests/adapters/test_github_rules.py`
 - **変更内容:** 適用で記録が C なら、`resolve_target`・`survey_setup` を通らず `c_wanted` で C を得る。`with_rules` は項目が空になった必須のチェックの規則を規則ごと外す。意図の前に `ensure_writer` を呼び、書き込みの後の読み直しの停止理由を「提示した変更のほかにも変更前と違う」にする。結果のコメントの前に書き先を確かめ直し、外れていれば手元に `<識別子>-applied.json` を記録して `ok` を返す。打ち直しでは手元の記録を意図と照合して同じ結果を返す。契約の `outputs.applied.record` の説明を直す
 - **満たす受け入れ条件:** 3、6、7、8
 - **進め方:** C の許可で A・B を、A・B の許可で C を適用しようとすると `PUT` を送らないテストと、`PUT` の本体が提示した項目を除いただけになるテストを先に落とし、適用の経路を足して通す
@@ -80,13 +105,17 @@
 ### Task 8: 手順書の「merge queue の検査を置く」の 2 を、C の手順に直す
 
 - **対象ファイル:** `plugins/ndf/skills/release/references/release-workflow.md`
-- **変更内容:** 利用者が手で必須設定を外す案内を、`queue-setup` の読み取り（`--org` 付き）→ C の提示 → 回答 → 適用 → すべての C の後に読み取りを打ち直す → 既存のコピーを消す PR、の順に直す。人の承認を `AskUserQuestion` で取る操作の表から「必須のチェック `ndf-release-config` を外す（手順 2）」の行を消す（設計書の決定 7）
+- **変更内容:** 利用者が手で必須設定を外す案内を、次の順の手順に直す。`queue-setup` の読み取り（`--org` 付き）→ C の提示 → 回答 → 適用 → すべての C の後に読み取りを打ち直す → 既存のコピーを消す PR。人の承認を `AskUserQuestion` で取る操作の表から「必須のチェック `ndf-release-config` を外す（手順 2）」の行を消す（設計書の決定 7）
 - **満たす受け入れ条件:** 15
 - **進め方:** 文書の変更なのでテスト駆動にしない（`.md` の文言のテストは書かない決まり）。レビューする人が読んで確かめる
 
 ## レビューの単位
 
-分け方の理由: 見込みの差分は合わせて約 2,100 行で、1 単位の上限 1,000 行を超えるので、詳細設計書の依存の向きで 6 つに分けた。部品（Task 1・2）→ 判定（Task 3）→ 探索と B5（Task 4・5）→ 提示と回答（Task 6）→ 適用（Task 7）→ 手順書（Task 8）の順で、どの単位も単独でテストが通り、マージした後も読み取りの出力が壊れない（C を出さない間は今と同じ）。Task 4 と Task 5 は同じ `survey_setup` を触り、B5 の直し方は C の探索の結果を見ないと読めないので 1 つの単位に束ねた。そのため「C の探索と B5 の直し方」は目安の 400 行を超える（530 行）。「C の提示と回答」（420 行）と「C の適用」（480 行）も目安を超えるが、それぞれ 1 つのタスクで、提示から回答まで・意図から結果の記録までを途中で切ると単独で動かないので分けない。行数は追加と削除の和で、工程が書く文書（`issues/5144/`）は数えない（`git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'`）。
+分け方の理由: 見込みの差分は合わせて約 2,100 行で、1 単位の上限 1,000 行を超えるので、詳細設計書の依存の向きで 6 つに分けた。順は、部品（Task 1・2）→ 判定（Task 3）→ 探索と B5（Task 4・5）→ 提示と回答（Task 6）→ 適用（Task 7）→ 手順書（Task 8）である。どの単位も単独でテストが通り、マージした後も読み取りの出力が壊れない（C を出さない間は今と同じ）。
+
+Task 4 と Task 5 は同じ `survey_setup` を触り、B5 の直し方は C の探索の結果を見ないと読めないので 1 つの単位に束ねた。そのため「C の探索と B5 の直し方」は目安の 400 行を超える（530 行）。「C の提示と回答」（420 行）と「C の適用」（480 行）も目安を超えるが、それぞれ 1 つのタスクで、提示から回答まで・意図から結果の記録までを途中で切ると単独で動かないので分けない。
+
+行数は追加と削除の和で、工程が書く文書（`issues/5144/`）は数えない。数え方は `git diff --shortstat <ベース>...HEAD -- . ':(exclude,glob)issues/[0-9]*/**'` である。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -112,7 +141,7 @@
 
 | 時機 | 対象 | 理由 |
 | --- | --- | --- |
-| 実装の前（準備のリファクタリング） | しない | `ci_setup.py` は 984 行で、8 タスク中 6 タスク（Task 1〜6）が触るが、覆うテストが 3 ファイルで 94 件あり、C の読み取りを同じファイルに置くことは設計書の「構成要素」が理由つきで決めた。依存の向きは詳細設計書のとおり一方向で、循環は無い |
+| 実装の前（プレリファクタリング） | しない | `ci_setup.py` は 984 行で、8 タスク中 6 タスク（Task 1〜6）が触るが、覆うテストが 3 ファイルで 94 件あり、C の読み取りを同じファイルに置くことは設計書の「構成要素」が理由つきで決めた。依存の向きは詳細設計書のとおり一方向で、循環は無い |
 | 実装の中 | 各タスクで行う | `tdd-cycle` のリファクタリングのステップ |
 | スプリントの終わり（cross-refactoring） | `plugins/ndf/src/ndf/ci_setup.py` の C の読み取り（`_survey_c`・`_retire_scope`・`_c_*`）を別のモジュールへ分けるか | 6 単位のうち 4 単位が同じファイルを触り、C の関数を約 20 足すとファイルが 1,500 行前後になる見込みのため。単位をまたいだ形がそろってから境界を決める |
 
@@ -126,5 +155,9 @@
 ## 完了の定義
 
 - [ ] 受け入れ条件（1〜15）をすべて満たし、条件ごとに確かめ方と結果が対応している
-- [ ] 要求仕様書の「検証手段」の範囲テスト（`uv run --frozen --project . --all-extras pytest plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py plugins/ndf/tests/adapters/test_ci_cli_queue_setup_apply.py plugins/ndf/tests/adapters/test_github_rules.py plugins/ndf/tests/core/test_ruleset_permission.py -q`）と `bash scripts/check-lint.sh` が通る
+- [ ] 要求仕様書の「検証手段」の範囲テストと `bash scripts/check-lint.sh` が通る。範囲テストのコマンドは次のとおりである
+
+  ```bash
+  uv run --frozen --project . --all-extras pytest plugins/ndf/tests/adapters/test_ci_cli_queue_setup.py plugins/ndf/tests/adapters/test_ci_cli_queue_setup_apply.py plugins/ndf/tests/adapters/test_github_rules.py plugins/ndf/tests/core/test_ruleset_permission.py -q
+  ```
 - [ ] 手順書の「merge queue の検査を置く」の 2 に、利用者が手で必須設定を外す案内が残っていないことを、レビューする人が読んで確かめた
