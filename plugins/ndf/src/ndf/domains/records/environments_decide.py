@@ -6,6 +6,8 @@ C1〜C4 はすべて当たる側に倒す（I1）。
 
 from __future__ import annotations
 
+import bisect
+import functools
 import html.entities
 import json
 import re
@@ -33,16 +35,10 @@ MASKED = "［定義の値］"
 ALL_APPLY = "C1〜C4 はすべて当たる。当たらない判定は返さない。"
 # 定義と突き合わせない経路（MVV 判定・MVV のスナップショット）で、当たる範囲の代わりに渡す理由
 NOT_MATCHED = "このバージョンの NDF は未公開環境の定義と突き合わせない"
-_MARKDOWN_ESCAPABLE = frozenset(string.punctuation)
-# 1 文字を表す HTML の名前付き文字参照（`&lowbar;` など）。Markdown を表示すると元の文字になる
-_NAMED_REFERENCES: dict[str, tuple[str, ...]] = {}
-for _name, _char in sorted(html.entities.html5.items()):
-    if _name.endswith(";") and len(_char) == 1:
-        _NAMED_REFERENCES.setdefault(_char, ())
-        _NAMED_REFERENCES[_char] += (_name,)
-# 値の前後の区切り。英数字・`_`・`-` と、Markdown でエスケープした `\_`・`\-` は語の続きとみなす
-_NOT_AFTER_WORD = r"(?<![A-Za-z0-9_-])"
-_NOT_BEFORE_WORD = r"(?![A-Za-z0-9_-]|\\[_-])"
+# Markdown の本文で `\\` を前に置くとそのまま表示される記号（CommonMark の ASCII の記号）
+_ESCAPABLE = re.escape(string.punctuation)
+# 表示が元の文字と変わる Markdown の表記: バッククォートの並び・記号のエスケープ・文字参照
+_MARKUP = re.compile(r"`+|\\[" + _ESCAPABLE + r"]|&(#[0-9]+|#[xX][0-9a-fA-F]+|[A-Za-z][A-Za-z0-9]*);")
 SCHEMA = "schemas/ndf-settings/environments.schema.json"
 _HEADING = re.compile(r"(#+)\s+(.*)")
 
@@ -211,33 +207,95 @@ def private_values(d: Definition) -> tuple[str, ...]:
 def mask_private(texts: Sequence[str], values: Sequence[str]) -> list[str]:
     """文の中の `values` の値を、前後が英数字・`-`・`_` でない位置だけ「［定義の値］」へ置き換える。
 
-    英字の大小は区別しない。ホスト名は大小を区別せず、値がホスト名かアカウント名かは定義から分からないため、
-    伏せる側（多く伏せる側）に倒す。Markdown を表示すると同じ値になる表記（記号の前の `\\`、`&#95;`・`&lowbar;` などの
-    文字参照）も、元の Markdown の上で伏せる。`DOMAIN\\sample_role` のように英数字の前に置いた `\\` は区切りとみなす。
+    比較は Markdown を表示した文字列の上で行い、一致した範囲を元の Markdown の上で伏せる。記号のエスケープ
+    （`sample\\_role`）と文字参照（`&#95;`・`&#X5F;`・`&lowbar;`）は表示される文字に解いてから比べ、インラインコードの
+    中は文字どおりに比べる（`\\` もそのまま表示されるため）。英字の大小は、解いた文字にも同じく区別しない。
+    ホスト名は大小を区別せず、値がホスト名かアカウント名かは定義から分からないため、多く伏せる側に倒す。
     """
-    ordered = sorted({v for v in values if v}, key=lambda v: (-len(v), v))
-    if not ordered:
+    pattern = _value_pattern(tuple(sorted({v for v in values if v})))
+    if pattern is None:
         return list(texts)
-    pattern = re.compile("|".join(_value_pattern(v) for v in ordered), re.IGNORECASE)
-    return [pattern.sub(MASKED, t) for t in texts]
+    return [_mask_markdown(t, pattern) for t in texts]
 
 
-def _value_pattern(value: str) -> str:
-    """`value` の Markdown 上の表記に、前後の区切りを付けた正規表現。"""
-    # 先頭が記号の値は、エスケープの `\\` を除いて一致したときも、`\\` の前の文字で語の続きかを見る
-    lead = r"(?<![A-Za-z0-9_-]\\)" if value[0] in _MARKDOWN_ESCAPABLE else ""
-    return f"{_NOT_AFTER_WORD}{lead}(?:{''.join(_char_forms(c) for c in value)}){_NOT_BEFORE_WORD}"
+@functools.lru_cache(maxsize=8)
+def _value_pattern(values: tuple[str, ...]) -> Optional[re.Pattern[str]]:
+    """値の並び（重なりを除き整列したもの）を探す正規表現。同じ定義を使う間は作り直さない。"""
+    if not values:
+        return None
+    body = "|".join(re.escape(v) for v in sorted(values, key=lambda v: (-len(v), v)))
+    return re.compile(r"(?<![A-Za-z0-9_-])(?:" + body + r")(?![A-Za-z0-9_-])", re.IGNORECASE)
 
 
-def _char_forms(c: str) -> str:
-    """1 文字 `c` を、Markdown の表示で `c` になる表記（そのまま・エスケープ・数値と名前付きの文字参照）に一致させる正規表現。"""
-    plain = (r"\\?" if c in _MARKDOWN_ESCAPABLE else "") + re.escape(c)
-    refs = [
-        rf"&\#0*{ord(c)};",
-        rf"&\#x0*{ord(c):x};",
-        *(re.escape("&" + n) for n in (_NAMED_REFERENCES[c] if c in _NAMED_REFERENCES else ())),
-    ]
-    return "(?:" + "|".join([plain, *refs]) + ")"
+class _Piece(NamedTuple):
+    """表示した文字列の 1 つのセグメントと、元の文字列の範囲。`literal` なら 1 文字ずつ対応する。"""
+
+    shown: int
+    raw: int
+    raw_end: int
+    literal: bool
+
+
+def _mask_markdown(text: str, pattern: re.Pattern[str]) -> str:
+    if _MARKUP.search(text) is None:
+        return pattern.sub(MASKED, text)
+    shown, pieces = _displayed(text)
+    starts = [p.shown for p in pieces]
+    out, done = [], 0
+    for m in pattern.finditer(shown):
+        a, b = _raw_at(pieces, starts, m.start(), False), _raw_at(pieces, starts, m.end() - 1, True)
+        out += [text[done:a], MASKED]
+        done = b
+    return "".join(out) + text[done:]
+
+
+def _raw_at(pieces: list[_Piece], starts: list[int], index: int, end: bool) -> int:
+    """表示した文字列の `index` 文字目が元の文字列で始まる位置（`end` なら終わる位置）。"""
+    p = pieces[bisect.bisect_right(starts, index) - 1]
+    if p.literal:
+        at = p.raw + index - p.shown
+        return at + 1 if end else at
+    return p.raw_end if end else p.raw
+
+
+def _displayed(text: str) -> tuple[str, list[_Piece]]:
+    """Markdown を表示した文字列と、そのセグメントごとの元の位置。インラインコードの中は解かずに文字どおり写す。"""
+    shown: list[str] = []
+    pieces: list[_Piece] = []
+    width = 0
+
+    def put(chars: str, raw: int, raw_end: int, literal: bool) -> None:
+        nonlocal width
+        if chars:
+            pieces.append(_Piece(width, raw, raw_end, literal))
+            shown.append(chars)
+            width += len(chars)
+
+    at = 0
+    while (m := _MARKUP.search(text, at)) is not None:
+        put(text[at : m.start()], at, m.start(), True)
+        token, at = m.group(), m.end()
+        if token.startswith("`"):
+            close = re.compile(rf"(?<!`){token}(?!`)").search(text, at)
+            stop = close.end() if close is not None else at
+            put(text[m.start() : stop], m.start(), stop, True)
+            at = stop
+        elif token.startswith("\\"):
+            put(token[1], m.start(), at, False)
+        else:
+            char = _reference(m.group(1))
+            put(char if char is not None else token, m.start(), at, char is None)
+    put(text[at:], at, len(text), True)
+    return "".join(shown), pieces
+
+
+def _reference(name: str) -> Optional[str]:
+    """文字参照の中身（`#95`・`#x5F`・`lowbar`）が表す文字。表せなければ None（元の表記のまま比べる）。"""
+    if name.startswith("#"):
+        digits = name[1:]
+        code = int(digits[1:], 16) if digits[:1] in ("x", "X") else int(digits)
+        return chr(code) if 0 < code <= 0x10FFFF and not 0xD800 <= code <= 0xDFFF else None
+    return html.entities.html5.get(name + ";")
 
 
 def target_unchanged(before: Definition, after: Definition, environment: int, target: int) -> bool:

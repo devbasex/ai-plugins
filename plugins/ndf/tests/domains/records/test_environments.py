@@ -199,6 +199,20 @@ def test_mask_private_hides_a_character_reference_that_shows_the_same_value(quot
     assert ed.mask_private([f"{quoted} と {quoted}x"], ["sample_role"]) == [f"{ed.MASKED} と {quoted}x"]
 
 
+def test_mask_private_ignores_the_letter_case_of_a_character_reference_too() -> None:
+    out = ed.mask_private(["&#68;&#69;&#86;.example.test と &#x44;EV.EXAMPLE.TEST"], ["dev.example.test"])
+    assert out == [f"{ed.MASKED} と {ed.MASKED}"]
+
+
+def test_mask_private_reads_a_backslash_in_inline_code_as_it_is() -> None:
+    out = ed.mask_private(["C:\\_secret と `C:\\_secret`"], ["_secret"])
+    assert out == [f"C:{ed.MASKED} と `C:\\{ed.MASKED}`"]
+
+
+def test_mask_private_does_not_decode_a_reference_in_inline_code() -> None:
+    assert ed.mask_private(["`sample&#95;role` と sample&#95;role"], ["sample_role"]) == [f"`sample&#95;role` と {ed.MASKED}"]
+
+
 def test_mask_private_replaces_the_longer_value_first() -> None:
     assert ed.mask_private(["a.b.c と a.b"], ["a.b", "a.b.c"]) == [f"{ed.MASKED} と {ed.MASKED}"]
 
