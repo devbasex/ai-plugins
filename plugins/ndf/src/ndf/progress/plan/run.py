@@ -78,6 +78,7 @@ from ndf.progress.plan import idle, release_assemble, run_assemble, run_decide, 
 from ndf.progress.plan.run_decide import (
     Assemble,
     Assign,
+    CloseDisk,
     Complete,
     Deliver,
     Done,
@@ -94,6 +95,22 @@ from ndf.progress.plan.run_decide import (
     Withdraw,
 )
 
+# 知らせの種類・中身の項目・理由と、知らせのリクエストを書く・閉じる関数は `run_requests` にあり、ここからも読める
+from ndf.progress.plan.run_requests import (
+    DELIVERY_FAILED as DELIVERY_FAILED,
+    DISK_LOW as DISK_LOW,
+    HALT_FAILED as HALT_FAILED,
+    LANE_STALLED as LANE_STALLED,
+    LAUNCH_FAILED as LAUNCH_FAILED,
+    NOTICE_FIELDS as NOTICE_FIELDS,
+    NOTICE_REASONS as NOTICE_REASONS,
+    RELIST_PENDING as RELIST_PENDING,
+    REPORT_ACTOR as REPORT_ACTOR,
+    withdraw_report as withdraw_report,
+    write_close_disk as write_close_disk,
+    write_report as write_report,
+)
+
 # 実行のキーの接頭辞（計画の名前を後ろに付ける）と、耐久ワークフローの ID の接尾辞
 RUN_PREFIX = "lanes-"
 WORKFLOW_SUFFIX = "-lanes"
@@ -103,27 +120,6 @@ LANES_REVISION = 2
 # 読み直しの待ちを早めに起動する話題（送り手はまだ無く、期限で起きる）
 TOPIC_WAKE = "wake"
 POLL_ENV = "NDF_PARALLEL_POLL"
-# 起動できなかったレーン・止まったレーンの知らせ（計画のステートマシンのリクエストの中身の kind）と、リクエストを書く主体
-LAUNCH_FAILED, LANE_STALLED, HALT_FAILED = run_decide.LAUNCH_FAILED, run_decide.LANE_STALLED, run_decide.HALT_FAILED
-DELIVERY_FAILED = run_decide.DELIVERY_FAILED
-RELIST_PENDING = run_decide.RELIST_PENDING
-# リクエストの中身で、知らせのキーを持つ項目（知らせの kind → 項目）と、リクエストの理由。返送できない知らせのキーは
-# 返送の対象のリクエストのキーで、返送の対象の選び方（`deliver.pending`）が同じ項目を読む
-NOTICE_FIELDS = {
-    LAUNCH_FAILED: "launch",
-    LANE_STALLED: "stall",
-    HALT_FAILED: "halt",
-    DELIVERY_FAILED: delivery.DELIVERY_FIELD,
-    RELIST_PENDING: "relist",
-}
-NOTICE_REASONS = {
-    LAUNCH_FAILED: "レーン {} を起動できない",
-    LANE_STALLED: "レーン {} が止まった",
-    HALT_FAILED: "終わったレーン {} のラッパーを止められない",
-    DELIVERY_FAILED: "レーン {} へ回答を返送できない",
-    RELIST_PENDING: "最後の行の後の一覧の作り直しが済んでいない",
-}
-REPORT_ACTOR = model.WORKFLOW_ACTOR
 # 切り離した `ndf lanes run` の出力を足していく、計画の記録の保存先の中のファイル
 RUN_LOG = "run.log"
 # 返送の打ち直しの回数と、渡してから受け取った記録を待つ秒の上限（#4304）
@@ -685,21 +681,6 @@ def _append_run_log(spec: dict[str, Any], line: str) -> None:
         print(f"ndf lanes: {RUN_LOG} に残せない: {exc}", file=sys.stderr)
 
 
-def write_report(conn: Any, plan_id: str, notice: Report) -> str | None:
-    """起動できなかったレーン・止まったレーン・止められないラッパー（`notice.kind`）を計画のステートマシンのリクエストとして書き、
-    開いたリクエストのキーを返す。`notice.facts` はリクエストの中身へ足す。
-
-    判断が使った写しは起動の前のもので、その間に計画が止められていることがある。同じトランザクションで計画の状態を
-    読み直し、動いていない・区切りで止めた計画でなければ（終わった計画のステートマシンへは事象を書けない）書かずに None を返す。
-    """
-    view, _ = lane.read_plan(conn, plan_id)
-    if view.state not in run_decide.WATCHED_STATES:
-        return None
-    facts = {str(k): v for k, v in notice.facts}
-    body = {**facts, "lane": notice.lane, "kind": notice.kind, NOTICE_FIELDS[notice.kind]: notice.key, "detail": notice.detail}
-    return table.open_request(conn, plan_id, body, NOTICE_REASONS[notice.kind].format(notice.lane), REPORT_ACTOR)
-
-
 @durable.step
 def report(spec: dict[str, Any], notice: dict[str, Any]) -> str | None:
     """レーンの知らせ（`Report` の項目の辞書）を計画のステートマシンのリクエストとして書く耐久ステップ（`write_report`）。"""
@@ -708,21 +689,18 @@ def report(spec: dict[str, Any], notice: dict[str, Any]) -> str | None:
         return write_report(conn, spec["plan_id"], got)
 
 
-def withdraw_report(conn: Any, plan_id: str, request: str, lane_name: str) -> bool | None:
-    """止まりの知らせのリクエストを、レーンが動き出したので閉じる（#2585）。計画が動いていない・区切りで止めた計画でない・
-    リクエストが既に閉じていれば書かずに None を返す。"""
-    view, _ = lane.read_plan(conn, plan_id)
-    if delivery.watched_open(view, request) is None:
-        return None
-    table.close_request(conn, plan_id, request, f"レーン {lane_name} が動き出した", REPORT_ACTOR)
-    return True
-
-
 @durable.step
 def withdraw(spec: dict[str, Any], request: str, lane_name: str) -> bool | None:
     """止まりの知らせを閉じる耐久ステップ（`withdraw_report`）。"""
     with _conn(spec) as conn:
         return withdraw_report(conn, spec["plan_id"], request, lane_name)
+
+
+@durable.step
+def close_disk_low(spec: dict[str, Any]) -> bool | None:
+    """開いている `disk_low` を閉じる耐久ステップ（`write_close_disk`）。"""
+    with _conn(spec) as conn:
+        return write_close_disk(conn, spec["plan_id"])
 
 
 def write_release(conn: Any, plan_id: str, act: Release) -> bool | None:
@@ -888,6 +866,7 @@ def observe_touches(spec: dict[str, Any]) -> dict[str, Any]:
 # リクエストと触る場所を扱う手（手の型 → 耐久ステップを打つ関数）
 _REQUEST_STEPS: dict[type, Callable[[dict[str, Any], Any], Any]] = {
     Withdraw: lambda spec, act: withdraw(spec, act.request, act.lane),
+    CloseDisk: lambda spec, act: close_disk_low(spec),
     Deliver: lambda spec, act: deliver(spec, act.request, act.lane, act.row, act.close),
     Release: lambda spec, act: release_touches(spec, act.lane, act.row, act.sprint_id, act.restore),
     Order: lambda spec, act: order_overlap(spec, act.request),

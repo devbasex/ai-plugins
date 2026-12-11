@@ -127,6 +127,7 @@
 | 起動の許可 | — | 耐久ワークフローが行を始める起動の前に、マシンの起動の排他の中で稼働中の数を数え、上限に収まるときだけ起動させる判定。収まらなければ起動の待ちに置く | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | 変えたファイル | `changed_files` | 単位の PR の差分に現れたファイル。計画を進める耐久ワークフローが拾ってレーンの行に記録し、重なりの知らせだけに使う。レーンの触る場所には足さない。計画の検査（I13）では断らない | — | — | `docs/specifications/ndf-parallel-touches-observation.md` |
 | 重なりの知らせ | `touches_overlap` | 同じ時間帯に動く 2 本のレーンの触る場所か変えたファイルが重なったことを、オーガナイザーへ伝えるリクエスト。別の計画のレーンとの重なりも含む | — | — | `docs/specifications/ndf-parallel-touches-observation.md` |
+| ディスクの空きの知らせ | `disk_low` | worktree を置くディレクトリか計画の DB を置くディレクトリの空きが下限を下回り、行を始めるレーンの起動を待たせているとき、耐久ワークフローがオーガナイザーへ書くリクエスト（1 つの計画に開くのは 1 件）。空きが戻って起動できれば耐久ワークフローが閉じる。待たせても起動の失敗には数えない | — | — | `plugins/ndf/skills/development-workflow/references/parallel.md` |
 | 消えたレーン | — | 再開の判定で、実行中の作業（スプリントか開発ループ）を持ち、ラッパーが動いていないと確かめられ、記録の読み取りの失敗・動いている工程の処理・回答待ちによる持ち越しにも当たらないレーン | — | — | `plugins/ndf/skills/development-workflow/references/parallel.md` |
 | 再開の指示 | `row_recovery_requested` | 実行中か区切りで止めた計画に ndf lanes start を実行するか、--instructed を付けずに ndf lanes run で監視を再開したときに、実行中の作業へ記録する指示。耐久ワークフローは、指示のあった作業のレーンが消えていれば 1 回だけ起動し直す | — | — | `plugins/ndf/skills/development-workflow/references/parallel.md` |
 | フェーズ | — | 並列開発計画が排他と順序を決める単位で、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語 | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |

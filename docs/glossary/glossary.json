@@ -8605,6 +8605,13 @@
       "source": "docs/specifications/ndf-parallel-touches-observation.md"
     },
     {
+      "term": "ディスクの空きの知らせ",
+      "context": "ndf-parallel",
+      "meaning": "worktree を置くディレクトリか計画の DB を置くディレクトリの空きが下限を下回り、行を始めるレーンの起動を待たせているとき、耐久ワークフローがオーガナイザーへ書くリクエスト（1 つの計画に開くのは 1 件）。空きが戻って起動できれば耐久ワークフローが閉じる。待たせても起動の失敗には数えない",
+      "code": "disk_low",
+      "source": "plugins/ndf/skills/development-workflow/references/parallel.md"
+    },
+    {
       "term": "リリース後レビュー",
       "context": "ndf-workflow",
       "meaning": "hotfix のリリースの後に、マージ済みの差分を cross-review の相手役が読み、指摘を戻す・直す・見送るに分ける工程",
