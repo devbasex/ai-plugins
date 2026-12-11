@@ -208,11 +208,12 @@ class AnswerSteps:
         if tool_use_id is None:
             return
         if sec.must_end:
-            sec.answering = None
-            self._answer_result(tool_use_id, "failed", NOT_TYPED, attempt)
+            outcome, reason = "failed", NOT_TYPED
         elif sec.held is None and signals.read_busy(self.dir, sec.launch, sec.session_id) is not None:
-            sec.answering = None
-            self._answer_result(tool_use_id, "entered", ENTERED, attempt)
+            outcome, reason = "entered", ENTERED
         elif not alive:
-            sec.answering = None
-            self._answer_result(tool_use_id, "failed", ENDED_EARLY, attempt)
+            outcome, reason = "failed", ENDED_EARLY
+        else:
+            return
+        sec.answering = None
+        self._answer_result(tool_use_id, outcome, reason, attempt)
