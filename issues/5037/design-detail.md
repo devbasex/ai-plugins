@@ -59,8 +59,8 @@ plugins/ndf/
 
 分け方の理由:
 
-- 当たらない判定の突き合わせ（`judge_exemptions`）は、MVV 判定（`domains/records`）と cross-review・cross-refactoring（`domains/cross*`）が同じものを使う（決定 8）。両方から呼べる最も下の層の `progress/gate/checks.py` に置く
-- 残す形の値の集合と、文に組む関数は `progress/model.py` に置く。PR の判定のコメント（`checks.note`）・承認資料（`asking`）・cross-review と cross-refactoring のコメントが同じ形で載せるため（設計書の「当たらない判定の開示」）
+- 当たらない判定の突き合わせ（`judge_exemptions`）は、MVV 判定と cross-review・cross-refactoring が同じものを使う（決定 8）。置き場は `domains/records` と `domains/cross*` の両方から呼べる最も下の層の `progress/gate/checks.py` にする
+- 残す形の値の集合と、文に組む関数は `progress/model.py` に置く。どの出力先も同じ形で載せるためである（設計書の「当たらない判定の開示」）。出力先は PR の判定のコメント（`checks.note`）・承認資料（`asking`）・cross-review と cross-refactoring のコメントである
 - 当たる範囲と定義の文を組む関数と、定義の `private` の値を伏せる関数は `domains/records/environments_decide.py` に置く（決定 9）。`progress` からは呼ばない
 - 起点と本番の名前の決め方と「PR が変えるか」の判定は `core/production_merge.py` に置く。hook がシステムの `python3` で読むため、これまでどおり標準ライブラリと `ndf.identity` だけに依る
 - GitHub への照会の選択式は `core/release_config.py` の 1 か所で組む。参照コマンド・MVV 判定・`ndf ci merge`・キューの検査が同じ読み方で起点と定義を読むため（設計書の「開発の起点の決め方」）
@@ -161,7 +161,7 @@ plugins/ndf/
   - 事後条件: 読んだコミットと読めない理由は文に載せない。ブロックは MVV 判定の材料に載り、判定の再利用のキーは入力の全体の sha256 である。コミットを載せると、定義に関係の無いマージが起点に入るだけでキーが変わり、LLM を呼び直す（設計書の「MVV 判定の回答と指示」）
 - `mask_private`
   - 事後条件: 一致は、値の前後の文字が英数字・`-`・`_` でない位置だけ（正規表現 `(?<![A-Za-z0-9_-])<値>(?![A-Za-z0-9_-])`、値は `re.escape`）。長い値から先に置き換え、短い値が長い値の一部を置き換えない。値が空の並びなら `texts` をそのまま返す
-  - 型が cross-review の `report_decide.Cleaner`（`Callable[[Sequence[str]], Sequence[str]]`）と同じ形になるよう、呼び出し元は `functools.partial(mask_private, values=…)` で渡す
+  - 呼び出し元は `functools.partial(mask_private, values=…)` で渡す。型を cross-review の `report_decide.Cleaner`（`Callable[[Sequence[str]], Sequence[str]]`）と同じ形にするためである
 
 ### 異常系の処理
 
@@ -206,7 +206,7 @@ plugins/ndf/
 
 満たす決定: 決定 6、受け入れ条件 4・6・7、I3
 
-分け方の理由: 起点の決め方と照会の選択式は `release_config` の `start_selections`・`start_facts_of` を使い、`ndf ci merge` と同じ読み方にする（設計書の「開発の起点の決め方」）。このモジュールは照会を打つことと、結果を `Definition` へ渡すことだけを持つ。
+分け方の理由: 起点の決め方と照会の選択式は、`release_config` の `start_selections`・`start_facts_of` を使う。`ndf ci merge` と同じ読み方にするためである（設計書の「開発の起点の決め方」）。このモジュールは照会を打つことと、結果を `Definition` へ渡すことだけを持つ。
 
 ### 関数の仕様
 
@@ -279,7 +279,7 @@ plugins/ndf/
 | `VERDICT_DETAILS` | `mvv_decide.py` | 変更 | 定数 | `exempted`・`exempted_commit` を足し、記録の行と再利用の行へ写す |
 
 - `_target` を判定の前へ移すのは、定義を読む照会を増やさないためである。これまで `_target` は省く判定でだけ打っていた。判定の前へ移すと、省く判定では照会が増えず、省かない判定では 1 回増える。起点が既定と違えば、どちらも 1 回増える（設計書の「非機能の実現方式」の経路の表）
-- `_Targeted` は `_target` の戻り値の型（`NamedTuple`: `target`・`numbers`・`unread`・`definition: Definition`・`merge: DefinitionMerge`）。4 つ以上の値をタプルで返すと呼び出し元が位置で取り違えるため、名前で取る
+- `_Targeted` は `_target` の戻り値の型である（`NamedTuple`: `target`・`numbers`・`unread`・`definition: Definition`・`merge: DefinitionMerge`）。4 つ以上の値をタプルで返すと呼び出し元が位置で取り違えるため、名前で取る
 - `_judge_pull`
   - 事後条件: 出力（文脈のキー `mvv_gate`）に `environments: {"state": …, "commit": …}` を置く。名前・`targets`・理由は置かない
 - `_target`
@@ -471,7 +471,7 @@ plugins/ndf/
 - `_merge` の順は次のとおり。`definition_merge` を `judge_outside` より前に打つ
   1. `read_pair_of` → 2. `definition_merge` → 3. `verdict_of`・`judge_outside` → 4. `_approval_of` → 5. `method_check` → 6. `definition_queue_refusal` → 7. `_send_merge` → 8. `_after_merge`
 - `definition_queue_refusal`
-  - 事後条件: `definition.changes` が偽なら None。真のときは、`plan.queue` ならその経路（`plan.route`）を、そうでなければマージ先の規則を `hub.branch_rules` で 1 回読んで `merge_method.queue_route` を求める。キューが無いマージ先と、経路が `CHECKED` のマージ先では None
+  - 事後条件: `definition.changes` が偽なら None。真のときは、`plan.queue` ならその経路（`plan.route`）を使う。そうでなければ、マージ先の規則を `hub.branch_rules` で 1 回読んで `merge_method.queue_route` を求める。キューが無いマージ先と、経路が `CHECKED` のマージ先では None
   - 理由: キューへ入るかは本番宛ての `_queue_plan` だけが規則を読んでおり、ほかのマージ先は `GitHub.merge` の中で REST のマージがキューへの追加へ切り替わる。定義を変える PR に限って規則を読むので、ふだんの PR の照会は増えない
 - `_after_merge`
   - 事後条件: `definition.start_moves` が偽なら None。真なら新しい起点の先頭の定義の oid を読み、承認の証跡の識別子と違えば `stopped`（`definition_unapproved`）。マージは済んでいるので、結果の項目にマージのコミットを残す
@@ -490,7 +490,7 @@ plugins/ndf/
 | `--set waited_head=` | 元の工程が CI を待ち終えた head | `--ci-record` のファイルの `metrics.head`。無ければ空の文字列 |
 | `--add waited_checks=` | 元の工程が待ったチェックの名前（1 つにつき 1 回） | 同じファイルの `metrics.required`。無ければ渡さない |
 
-- `ndf ci merge` に `--ci-record <ファイル>` を足す。`steps.json` の `merge` のステップは `--ci-record {state_dir}/ci.json` を渡す。`ci.json` は同じプランの `ci` のステップが書く `ndf ci watch` の結果で、`_report` が通ったときの `metrics` に `head`（待った PR の head）と `required`（待ったチェックの名前）を足す
+- `ndf ci merge` に `--ci-record <ファイル>` を足す。`steps.json` の `merge` のステップは `--ci-record {state_dir}/ci.json` を渡す。`ci.json` は、同じプランの `ci` のステップが書く `ndf ci watch` の結果である。`_report` は、通ったときの `metrics` に `head`（待った PR の head）と `required`（待ったチェックの名前）を足す
 - `ci` のステップを持たないテンプレート（`check`・`close`・`fix`・`design-merge`）ではファイルが無く、`waited_head` は空、`waited_checks` は渡さない。これらのテンプレートは `production_gate` を `defer` で組まないので、`next` を作らない
 - `remote`・`worker`・`gate`・`merge_method`・`production_gate`・`required`・`tests` は渡さず、`ndf route` の補いと既定を使う
 - `design-merge` の `gate` の既定は `{{branch}}` を含む。今の `ndf route` は既定の値の中を置き換えないため、単発で組むと承認ゲートのステップに `{{branch}}` の文字が残る。`resolve` の変更で、渡されず既定で決まった値の中の `{{名前}}` を、ほかの決まった差し込みの値で置き換える（`{state_dir}` と渡した値は変えない）
@@ -566,7 +566,7 @@ plugins/ndf/
 | `_has_definition` | `strict.py` | 新設 | `(repo_root: Path, seconds: float) -> bool` | ローカルブランチ・リモート追跡ブランチ・`HEAD` の先頭の tree に定義のファイルがあるか |
 
 - `_has_definition`
-  - 手順は 2 回の git で、どちらも `Git.offline(repo_root)` に `deadline = time.monotonic() + seconds`（`hook.git-rev-parse` の値）を置いて打つ
+  - 手順は 2 回の git である。どちらも `Git.offline(repo_root)` に `deadline = time.monotonic() + seconds`（`hook.git-rev-parse` の値）を置いて打つ
     1. `ref_rows("%(objectname)", "refs/heads", "refs/remotes")` で出るコミットに `HEAD` を足し、重なりを除いたものを「対象」にする
     2. `objects(...)` に、対象ごとの `<対象>^{tree}` と `<対象>:.ndf` を渡す。`HEAD` には `HEAD` だけの名前も足し、これが無い（コミットが無い）なら `HEAD` を対象から外す
   - 判定は対象ごとに次の順にする
