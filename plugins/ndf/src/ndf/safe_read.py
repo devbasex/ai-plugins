@@ -1,6 +1,7 @@
 """通常のファイルを、リンクをたどらず、FIFO で止まらずに読み取りで開く（#5233）。
 
-使う側が失敗の種類を区別しないなら `read_regular`、区別する・読み方を自分で決めるなら `open_regular` を呼ぶ。
+使う側が失敗の種類を区別しないなら `read_regular`、区別する・読み方を自分で決めるなら `open_regular` を呼ぶ。開いた
+直後の状態（実体・リンク数・所有者・モード）も確かめるなら `open_regular_stat` を呼ぶ。
 どの子からも読めるように X0 に置き、標準ライブラリだけを読む。
 
 `O_NOFOLLOW` が効くのはパスの最後の要素だけである。親のディレクトリのリンクをたどらせない使う側は、自分で親を開いて
@@ -17,14 +18,26 @@ import stat
 _FLAGS = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC
 
 
-def _open_checked(path: str | os.PathLike[str], dir_fd: int | None, follow_links: bool) -> tuple[int, os.stat_result]:
-    """開いた記述子と、開いた直後の状態。通常のファイルでなければ閉じて `EINVAL`。
+class StatError(OSError):
+    """開けた記述子の状態を `fstat` で取れなかった（一時的な I/O の失敗など）。元の失敗の引数（errno と説明）だけを持ち、パスは持たない。
 
-    種類の確認と返す状態は同じ 1 回の `fstat` から取る（確かめた後にパスを差し替えられても、読むのは確かめた実体である）。
+    開けない・リンク・通常のファイルでない（パスの指す実体の問題）と、開いた後の状態の取得の失敗を分けたい使う側が捕まえる。
+    """
+
+
+def open_regular_stat(path: str | os.PathLike[str], *, dir_fd: int | None = None, follow_links: bool = False) -> tuple[int, os.stat_result]:
+    """`open_regular` と同じく開いた記述子と、種類の確認に使った開いた直後の状態。閉じるのは呼んだ側。
+
+    使う側は返った状態で実体・リンク数・所有者・モードを確かめ、同じ記述子を `fstat` し直さない。種類の確認と返す状態は
+    同じ 1 回の `fstat` から取る（確かめた後にパスを差し替えられても、読むのは確かめた実体である）。失敗は `open_regular`
+    と同じで、`fstat` の失敗だけは `StatError` を送出する。
     """
     fd = os.open(path, _FLAGS if follow_links else _FLAGS | os.O_NOFOLLOW, dir_fd=dir_fd)
     try:
-        st = os.fstat(fd)
+        try:
+            st = os.fstat(fd)
+        except OSError as exc:
+            raise StatError(*exc.args) from exc  # パスは足さない（呼び手が文字列にして外へ出すと保存先が漏れる）
         if not stat.S_ISREG(st.st_mode):
             raise OSError(errno.EINVAL, "通常のファイルでない", os.fspath(path))
     except BaseException:
@@ -40,7 +53,7 @@ def open_regular(path: str | os.PathLike[str], *, dir_fd: int | None = None, fol
     `OSError` を送出する。`dir_fd` を渡すと、`path` はそのディレクトリの中の名前。`follow_links` を真にすると、リンクの
     先を開く（通常のファイルの確認は先の実体に対して行う）。
     """
-    return _open_checked(path, dir_fd, follow_links)[0]
+    return open_regular_stat(path, dir_fd=dir_fd, follow_links=follow_links)[0]
 
 
 def read_regular(path: str | os.PathLike[str], *, dir_fd: int | None = None) -> tuple[bytes, os.stat_result] | None:
@@ -49,7 +62,7 @@ def read_regular(path: str | os.PathLike[str], *, dir_fd: int | None = None) -> 
     状態は読む前に取ったものなので、使う側は後の状態と比べて、読んだ後の書き換えを見分けられる。
     """
     try:
-        fd, st = _open_checked(path, dir_fd, False)
+        fd, st = open_regular_stat(path, dir_fd=dir_fd)
     except OSError:  # noqa: NDF401 ファイル: 開けないもの（リンク・特殊なファイルを含む）は「読めない」として返す
         return None
     try:

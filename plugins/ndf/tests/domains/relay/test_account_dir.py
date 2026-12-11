@@ -335,6 +335,15 @@ def test_5233_6_read_fixed_refuses_another_regular_file_at_the_fixed_path(tmp_pa
         ad._read_fixed(local, "config", local.config)
 
 
+def test_5233_6_read_fixed_refuses_a_directory_at_the_fixed_path(tmp_path, iso):
+    w = _world(tmp_path)
+    local = ad.check_local(w["store"], w["acc"], w["shared_file"])
+    local.config.unlink()
+    local.config.mkdir()
+    with pytest.raises(ad._Outside):
+        ad._read_fixed(local, "config", local.config)
+
+
 def test_check_local_refuses_a_shared_file_under_the_store(tmp_path, iso):
     w = _world(tmp_path)
     inner = _json(w["store"] / "work2" / ".claude.json", {})
