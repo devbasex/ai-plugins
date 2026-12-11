@@ -708,16 +708,17 @@ class _Keeper:
     def _failed_runs(self, seen: keep_decide.Seen) -> Optional[list[str]]:
         """子の返した実行の ID のうち、実行記録で状態が `ERROR` のもの。読めなければ None（記録された失敗かを確かめられない）。
 
+        実行の ID は子の値を信じず、実行記録で失敗したこの計画の実行と突き合わせる。記録は記録された失敗
+        （`keep_decide.WORKFLOW_FAILED`）のときだけ読み、ほかの止まりは空を返す。
         読めなければ、確かめられなかったこと（`keep_decide.UNVERIFIED`）を載せてすぐ知らせ、その後で `reverify` が読み直す。"""
+        if keep_decide.notice_cause(seen.kind) != keep_decide.WORKFLOW_FAILED:
+            return []
         given = seen.failure.get("workflow") if seen.failure is not None else None
         return self.ports.failed_among(self.where, self.plan, [given]) if isinstance(given, str) else []
 
-    def _notice(self, seen: keep_decide.Seen, runs: Optional[list[str]] = None, read: bool = True) -> tuple[str, str, dict[str, Any]]:
-        """子の止まりから、知らせの原因・理由の文・項目を組む。`read` が偽なら実行記録を読まずに `runs` を使う。"""
+    def _notice(self, seen: keep_decide.Seen, runs: Optional[list[str]]) -> tuple[str, str, dict[str, Any]]:
+        """子の止まりと `_failed_runs` の照会結果 `runs` から、知らせの原因・理由の文・項目を組む。"""
         cause = keep_decide.notice_cause(seen.kind)
-        # 実行の ID は子の値を信じず、実行記録で失敗したこの計画の実行と突き合わせる（記録は記録された失敗のときだけ読む）
-        if read:
-            runs = self._failed_runs(seen) if cause == keep_decide.WORKFLOW_FAILED else []
         reason, items = keep_decide.notice_of(self.plan, cause, self.code, seen.failure, resolvable(runs))
         # この計画の実行に当たらない `workflow_failed` は、項目を載せずに `other` として知らせる
         return (keep_decide.OTHER if cause == keep_decide.WORKFLOW_FAILED and not items else cause), reason, items
@@ -771,7 +772,7 @@ class _Keeper:
             self.reread = self._failed_runs(seen)
             if self.reread is None:
                 return False
-        cause, reason, items = self._notice(seen, self.reread, read=False)
+        cause, reason, items = self._notice(seen, self.reread)
         try:
             done = self.ports.replace_run_down(
                 self.where, self.plan, key, self._body(cause, reason, items), f"耐久ワークフローの起動し直しをやめた: {reason}"
@@ -792,7 +793,7 @@ class _Keeper:
 
     def _hand_wait(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
         self.child = None
-        _, reason, _ = self._notice(seen)
+        _, reason, _ = self._notice(seen, self._failed_runs(seen))
         _runlog(self.record, f"耐久ワークフローが異常に終わった（{reason}）。{step.seconds:g} 秒後に起動し直す")
         self.ports.sleep(step.seconds)
 
@@ -804,8 +805,8 @@ class _Keeper:
         self.ports.sleep(self.ports.poll())
 
     def _hand_give_up(self, step: keep_decide.Step, seen: keep_decide.Seen) -> None:
-        runs = self._failed_runs(seen) if keep_decide.notice_cause(seen.kind) == keep_decide.WORKFLOW_FAILED else []
-        cause, reason, items = self._notice(seen, runs, read=False)
+        runs = self._failed_runs(seen)
+        cause, reason, items = self._notice(seen, runs)
         why = (
             "記録された失敗は起動し直しても返し直すだけなので"
             if seen.kind == keep_decide.WORKFLOW_FAILED
