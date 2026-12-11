@@ -2,6 +2,18 @@
 
 元の設計書は [design.md](./design.md) にある。決定の番号は設計書の「決定の記録」を、受け入れ条件の番号は要求仕様書（[requirements.md](./requirements.md)）を指す。
 
+この文書で使う呼び名は次のとおりである（詳しくは設計書の「今の姿」）。
+
+| 呼び名 | 意味 |
+| --- | --- |
+| レーン | 並列開発計画の作業ごとの会話。NDF が tmux のセッションの中で起動する |
+| ラッパー | ペインの中で claude の会話を起動し、アカウントの切り替えや再起動を受け持つ `ndf relay run` のプロセス |
+| リレーハブ | レーンの起動・再起動・停止のリクエストを処理する仕組み。常駐するプロセスではなく、リクエストしたプロセスのうち排他（`hub.lock`）を取れたものが処理する |
+| 受付箱 | リクエストのファイルを置くディレクトリ（この設計では `relay/hub/requests-v3/`） |
+| 起動の印 | 起動ごとに作る無作為の値。tmux のセッションに `@ndf_start` として付け、片付けで止めるセッションを確かめる |
+| マーカー | 登録簿のレーンの行に書く `pending`。起動中・回復中・片付け中の段階を示す |
+| 残す（リクエストを） | 処理せずに受付箱に置いたまま後回しにすること。消すことではない |
+
 ## モジュールマップ
 
 この詳細設計では、次のファイルを新設・変更する（`*` は新設）。テストのファイルは各構成要素の「単体テストの観点」で指し、ここには載せない。
@@ -40,7 +52,7 @@ plugins/ndf/
 | `plugins/ndf/bin/env_receive.py` | 新設 | ペインで最初に動き、ソケットから受け取った環境で `bin/ndf` を exec する | 標準ライブラリ | モジュール | `main`・`parse_args`・`receive`・`pane_env`・`safe_dir`・`write_frame`・`read_frame`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/env_handoff.py` | 新設 | ソケットを置くディレクトリを決め、待ち受けを作り、環境を 1 回だけ渡す | `bin/env_receive.py`（ファイル） | `Listener`・モジュール | `handoff_dir`・`open_listener`・`Listener.close`・`deliver`・`receiver_path`・`pane_command`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/tmux.py` | 変更 | 所属先のソケットの絶対パスと最小の環境で tmux を打つ | `ndf.testing.slots`・`ndf.contracts.facts`・`env_handoff`（`safe_dir` だけ） | `Tmux`・`Started`・モジュール | `socket_path`・`socket_dir`・`minimal_env`・`attach_command`・`Tmux.on`・`Tmux.kill_marked`・`Tmux.discard`・`classify_listing`・`classify_kill`（新設）、`Tmux.__init__`・`Tmux._run`・`Tmux.start`・`Tmux.has`（変更）、`new_session_args`（削除） |
-| `plugins/ndf/src/ndf/domains/relay/hub.py` | 変更 | リクエストしたプロセスのリクエストだけを処理し、ソケットで環境を渡してレーンを起動する | `env_handoff`・`tmux`・`registry`・`session_env`・`account_registry` | `Context`・`Outcome`・モジュール | `lane_server`・`_owner_of`・`_triage`・`_settle_cleanups`・`_run_cleanup`・`_recover_launch`・`_start_verdict`（新設）、`submit`・`drain`・`spawn`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing`（変更） |
+| `plugins/ndf/src/ndf/domains/relay/hub.py` | 変更 | リクエストしたプロセスのリクエストだけを処理し、ソケットで環境を渡してレーンを起動する | `env_handoff`・`tmux`・`registry`・`session_env`・`account_registry` | `Context`・`Outcome`・モジュール | `lane_server`・`_owner_of`・`_triage`・`_settle_cleanups`・`_run_cleanup`・`_recover_launch`・`_retry_orphan`・`_start_verdict`（新設）、`submit`・`drain`・`spawn`・`restart`・`stop`・`_launch`・`_confirm`・`spawn_env`・`listing`（変更） |
 | `plugins/ndf/src/ndf/domains/relay/procinfo.py` | 変更 | レーンのロックを実際に持つプロセスを特定する | `registry`（`wrapper.json` を読む）・`identity` | モジュール | `lock_holder`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/registry.py` | 変更 | 登録簿の行の所属先と、起動中・片付け中のマーカーのキーを持つ | — | モジュール | `mark_cleanup`・`clear_cleanup`・`cleanups`・`add_orphan`・`drop_orphan`・`orphans`（新設） |
 | `plugins/ndf/src/ndf/domains/relay/cli.py` | 変更 | `ndf relay stop` の個別の停止で、所属先のサーバーを引いてからリクエストする | `hub` | モジュール | `_stop_one`（変更）、`hub_context`（呼ぶ引数を 1 つ足すだけ） |
@@ -271,7 +283,7 @@ plugins/ndf/
 | `Tmux._run` | タイムアウト | サーバーが応答しない | `TimeoutExpired` | 呼び出し元へ返す（`timed_out=True`） | 同上 | 無し |
 | `Tmux.start` | 一時の名前が重なった | 既存のセッションと同じ名前 | 終了コードが 0 でなく、標準出力に ID が無い | 呼び出し元へ返す（`Started(False, None, False, …)`） | 「<名前> の tmux のセッションを作れない: <詳細>」、原因の種類 `precondition` | 何も止めない（決定 2 の (1)） |
 | `Tmux.start` | 付け替えか後のコマンドが失敗した | レーンの名前のセッションがすでにある | 終了コードが 0 でなく、標準出力に ID がある | 呼び出し元へ返す（`Started(False, <ID>, False, …)`） | 同上 | 呼び出し元が `discard` で、ID のセッションが印を持つときだけ止める（決定 2 の (2)） |
-| `Tmux.start` | 結果が分からない | タイムアウト | `timed_out` | 呼び出し元へ返す（`Started(False, None, True, …)`） | 同上 | 呼び出し元が `discard` でマーカーを持つセッションを探して止める（決定 2 の (3)） |
+| `Tmux.start` | 結果が分からない | タイムアウト | `timed_out` | 呼び出し元へ返す（`Started(False, None, True, …)`） | 同上 | 呼び出し元が `discard` で起動の印を持つセッションを探して止める（決定 2 の (3)） |
 | `Tmux.discard` | 止められない | セッションが既に終わった・tmux が応答しない・片付けの期限を過ぎた | `kill_marked` の結果と、呼び出しの前の残りの時間 | 呼び出し元へ返す。分け方は下の「確認した不在と確認の失敗の分け方」のとおりで、`_recover_launch` と同じ規則である | 呼び出し元が結果の文と `hub-log.jsonl` に載せる | 呼び出し元（`hub._run_cleanup`）は、`unconfirmed` を片付け済み（`cleaned`）と分けて完了の記録に書く。`unconfirmed` は、片付け未確認の記録（`orphans`）に移して後の `drain` で再試行する |
 
 確認した不在と確認の失敗の分け方（`Tmux.discard` と `hub._recover_launch` で共通。`tmux.py` の関数 `classify_listing`・`classify_kill` に置き、両方がこれを呼ぶ）:
@@ -302,8 +314,8 @@ plugins/ndf/
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `Tmux._run` | どの操作の引数も `-S <絶対パス>` と `-f /dev/null` で始まり、`-L` が無い。クライアントの環境は `minimal_env` の結果だけで、`REDMINE_API_KEY` と表に無い変数が無い（受け入れ条件 2・14） | `timeout` が `self.timeout` より長いときは `self.timeout` | `OSError` とタイムアウトで `Done(False, …)` |
-| `Tmux.start` | 1 回の呼び出しで、作成・マーカー付け・付け替え・ステータス行のコマンドを打つ。どのコマンドも対象を明示する。`-e` が無い | 無し | 重なり・付け替えの失敗・タイムアウトを `Started` の 3 つの形に分ける |
-| `Tmux.discard` | 上の判定表の 3 行 | マーカーが一致しない行だけのとき、何も止めない。期限まで 1 回分しか残らないとき、2 回の呼び出しの和が片付けの期限（`Tmux.timeout` 1 回分）を超えない。`list-sessions` の後に残りが 0 なら `kill_marked` を打たない | 名前で `kill-session` を打たない。ID だけの `kill-session` を打たない |
+| `Tmux.start` | 1 回の呼び出しで、作成・起動の印付け・付け替え・ステータス行のコマンドを打つ。どのコマンドも対象を明示する。`-e` が無い | 無し | 重なり・付け替えの失敗・タイムアウトを `Started` の 3 つの形に分ける |
+| `Tmux.discard` | 上の判定表の 3 行 | 起動の印が一致しない行だけのとき、何も止めない。期限まで 1 回分しか残らないとき、2 回の呼び出しの和が片付けの期限（`Tmux.timeout` 1 回分）を超えない。`list-sessions` の後に残りが 0 なら `kill_marked` を打たない | 名前で `kill-session` を打たない。ID だけの `kill-session` を打たない |
 | `classify_listing`・`classify_kill` | 終了コード 0 で印を持つ行がある一覧は `found`、`kill_marked` の終了コード 0 は `stopped` | 終了コード 0 の空の一覧・`no server running`・`can't find session` は `absent` | タイムアウト・出力が空で終了コードが 0 でない一覧・ほかのエラーは `unconfirmed` |
 | `Tmux.kill_marked` | 引数が `if-shell -F -t <ID> '#{==:#{@ndf_start},<印>}' 'kill-session -t <ID>'` の 1 回の呼び出しになる | 無し | 無し |
 | `socket_dir` | `create` が真で、`tmux-<uid>` が無いときに `0700` で作る。既にある正しいディレクトリはそのまま使う | `create` が偽で無ければ `FileNotFoundError` | シンボリックリンク・ファイル・所有者の違い・ほかの利用者の権限・スティッキーでない誰でも書ける祖先・所有者の違うソケットのファイルで `TmuxDirError` |
@@ -360,7 +372,7 @@ plugins/ndf/
 
 - 再試行: `_settle_cleanups` は、担当の無い記録か `work_deadline` を過ぎた記録を、`drain` ごとに 1 件だけ選び、`owner`・新しい `claim`・`work_deadline` を書いて、排他の外の `_retry_orphan` の対象として返す。`_retry_orphan` は、記録のソケットで `list-sessions` を打ち、印を持つセッションがあれば `kill_marked` を打つ（tmux の呼び出しは最大 2 回、合計は `Tmux.timeout` 1 回分まで）。分類は上の表のとおりで、`stopped`・`absent` なら記録を消し、`unconfirmed` なら残して次の `drain` が再試行する。結果は完了の記録と同じ決まりで公開と反映を行い、比べる `claim` はマーカーではなく片付け未確認の記録のものである
 - 1 件だけ選ぶのは、tmux が応答しない間、`drain` ごとの tmux の呼び出しを増やしすぎないためである。記録が無ければ tmux の呼び出しは増えない
-- 同じレーンへのリクエストは、片付け未確認の記録があっても残さない（`_triage` は記録を見ず、`registry.cleanups` も記録を返さない）。片付けは印で対象を特定するので、後から同じ名前で起動したセッションは止めない
+- 同じレーンへのリクエストは、片付け未確認の記録があっても後回しにせず、そのまま処理する（`_triage` は記録を見ず、`registry.cleanups` も記録を返さない）。片付けは印で対象を特定するので、後から同じ名前で起動したセッションは止めない
 - 一覧と停止: `ndf relay ls` は、各行に片付け未確認の記録の一覧（`orphans`。リクエストの ID・ソケットのパス・作った時刻）を載せる。`ndf relay stop <名前>` を受けた `hub.stop` は、その行の記録のうち、担当の無い記録か `work_deadline` を過ぎた記録の最も古い 1 件の担当を自分に確定し（`owner`・新しい `claim`・`work_deadline`）、`Outcome.leftover` に添える。同じ `drain` が排他を放した後に `_retry_orphan` で印を確かめて止め、残りの記録は後の `drain` が 1 件ずつ再試行する。名前で止めるのは、レーンの行の今のセッションだけで、記録のセッションは名前では止めない
 
 マーカーの段階ごとに、`_settle_cleanups` と `_triage` は次の表（段階の表）のように扱う。上の行から順に当てはめる。
@@ -453,7 +465,7 @@ plugins/ndf/
 | `OWNED_KINDS` | 定数 | 同上 | `spawn`・`spawn-held`・`replace`・`restart` |
 | `SETTLED_DIR` | 定数 | 同上 | `"settled"` |
 | 一時の名前の前置き | 定数 | 同上 | `"ndf-start-"`（後ろに無作為の 16 進数 8 桁） |
-| 起動のマーカーの長さ | 定数 | 同上 | 16 バイト（16 進数で 32 桁） |
+| 起動の印の長さ | 定数 | 同上 | 16 バイト（16 進数で 32 桁） |
 | 期限 D | 値 | `_launch` の局所の値 | `ctx.clock()` + `ctx.started.seconds`（`new-session` の直前） |
 
 ### 並行と排他
@@ -473,7 +485,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `drain` | リクエストの ID・成否・`summary`・原因の種類（今と同じ） | `relay/hub/hub-log.jsonl` | 環境の名前と値 |
 | `_run_cleanup`・`_recover_launch`・`_retry_orphan` | 完了の記録（項目は「完了の記録」の段落のとおり） | `relay/hub/settled/<リクエストの ID>.<claim>.json` | 環境の値 |
-| `_launch`・`drain` | 登録簿の `pending`（段階、プロセスの PID と起動時刻、リクエストの ID、セッションの ID か一時の名前、起動のマーカー、期限 D、2 つのソケットのパス） | `relay/hub/registry.json` | 環境の値 |
+| `_launch`・`drain` | 登録簿の `pending`（段階、プロセスの PID と起動時刻、リクエストの ID、セッションの ID か一時の名前、起動の印、期限 D、2 つのソケットのパス） | `relay/hub/registry.json` | 環境の値 |
 | `drain`・`_settle_cleanups` | リクエスト元が終わったリクエストの診断（リクエストの ID・種類・レーンの名前・`summary`）と、引き継いで確定した起動 | `relay/hub/hub-log.jsonl` | 環境の値 |
 | `listing` | `attach` のコマンドの文字列（`$PATH` などは展開しない） | `ndf relay ls` の結果の JSON | 環境の値 |
 
@@ -506,7 +518,7 @@ plugins/ndf/
 | 受け渡しのソケットの片付け | 依頼元が終わった起動の回復と片付けで、マーカーのパスのソケットのファイルが消える。成功の回復でも消える | 既に無ければ何もしない | ソケットでないファイル・所有者の違うファイル・規則に当たらないディレクトリの下のファイルは消さない |
 | `spawn`・`restart` | 置き換えと再起動で、ソケットを作ってから動いているレーンを止める。成功した行に `tmux_socket` がある | 無し | 待ち受けを作れなければ、動いているレーンを止めずに `precondition` |
 | `drain`（排他） | 失敗したら、排他の中でマーカーを書いてから排他を放し、排他の外で片付け、次の `drain` でマーカーを消す | 排他を持つ時間が (a)〜(c) の和を超えない | 片付けの間に別のレーンのリクエストが進む。マーカーを書いたプロセスが終われば、次のプロセスが引き継ぐ |
-| `lane_server`・`stop` | 所属先の分かる行は 1 回だけ `has-session` を打つ。停止シグナルのファイルは、`stop` の処理が来て所属先を確かめた後に置く。tmux の外のラッパー（`Outside`）では、停止シグナルのファイルだけを置く | ロックの無い未登録のレーンがどちらにも無ければ None。旧バージョンの行で、同じ名前のセッションがあっても旧ラッパーがそのペインの中に無ければ `precondition` | 上の判定表の `precondition` の行で、何も止めず、停止シグナルのファイルも置かない |
+| `lane_server`・`stop` | 所属先の分かる行は、所属先を決めるのに tmux を打たず（上の判定表の 1 行目）、存在の確かめの `has-session` を 1 回だけ打つ。停止シグナルのファイルは、`stop` の処理が来て所属先を確かめた後に置く。tmux の外のラッパー（`Outside`）では、停止シグナルのファイルだけを置く | ロックの無い未登録のレーンがどちらにも無ければ None。旧バージョンの行で、同じ名前のセッションがあっても旧ラッパーがそのペインの中に無ければ `precondition` | 上の判定表の `precondition` の行で、何も止めず、停止シグナルのファイルも置かない |
 | `lane_server`（ロックを持つプロセス） | 偽の `/proc/locks` でロックを持つプロセスがペインの中にあれば、そのサーバー。同じ名前のセッションが両方にあっても、その側だけを止める | 同じ起動引数のラッパーが 2 つあり、ロックを取れなかった方だけが別のサーバーのペインにいるとき、ロックを持つ側に決まる | ロックを持つプロセスを特定できないときは `precondition` で、停止シグナルのファイルも置かない |
 | `procinfo.lock_holder` | `wrapper.json` の `pid` が生きていて起動引数が一致し、ロックが取られていれば、その PID を返す。Linux では `/proc/locks` の行とも一致する | macOS（`/proc/locks` が無い）でも、`wrapper.json` の PID で決まる。別のファイルのロックの行は数えない | PID が終わっている・起動引数が違う・ロックが取られていない・Linux で `/proc/locks` の PID と違うときは None |
 | `listing` | 行ごとに `attach` があり、所属先のソケットを指す | 所属先が分からない行は None | 無し |
@@ -763,6 +775,6 @@ plugins/ndf/
 
 | ファイル | 直す中身 | 決定 |
 | --- | --- | --- |
-| `skills/development-workflow/references/issue-trackers.md` | 「ラッパーを通さずに会話を始める」と「次のプロセスは API キーを持たない」を、「キーを入れたシェルから始めれば、ラッパーの会話・レーン・作業を任せた AI でもチケットを読み書きできる」に書き直す。キーがあっても、書き込んでよいのは共通原則 C8 を満たすときだけだと書く | 1 |
+| `skills/development-workflow/references/issue-trackers.md` | 「ラッパーを通さずに会話を始める」と「次のプロセスは API キーを持たない」を、「キーを入れたシェルから始めれば、ラッパーの会話・レーン・作業を任せた AI でもチケットを読み書きできる」に書き直す。キーがあっても、書き込んでよいのは共通原則 C8（GitHub Issues と `issues.primary` で設定した課題管理を除く外部の課題管理への書き込みは、人の承認が要る）を満たすときだけだと書く | 1 |
 | `skills/development-workflow/references/relay.md`・`relay-background.md` | 接続と承認待ちの案内を、`ndf relay ls` の各行の `attach` を打つ形に書き直す。自分で `tmux attach` を打つと端末の環境がサーバーへ送られることを書く | 2 |
 | `skills/release/references/release-steps.md` | リリースの手順に資格情報が必要なときは、本番のブランチの `.ndf/release.json` の `env_allow` に名前を足すこと、資格情報が渡るのは `writes` が空の手順だけで、その手順がファイルを変えると止まること、`test.env_allow` には足さないこと、資格情報が渡るのは `--prs` と `trunk` の組み立てだけであることと、`units`・`base` で資格情報が要るときの移行の 2 つの案（リリース方式を `trunk` にする・資格情報を使う処理をマージ後の CI へ移す）を書く | 3 |
