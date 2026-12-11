@@ -41,9 +41,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, NamedTuple, Optional, cast
+from typing import Any, Optional, cast
 
-from ndf.adapters import agents, git, github
+from ndf.adapters import agents, git
 from ndf.contracts import limits
 from ndf.core.converge import participants, worktree
 from ndf.domains.crossrefactor import (
@@ -51,6 +51,7 @@ from ndf.domains.crossrefactor import (
     allocation_decide,
     allocation_history_decide,
     budget_decide,
+    closing,
     collect,
     cost_decide,
     final_gate,
@@ -64,10 +65,10 @@ from ndf.domains.crossrefactor import (
     phase_decide,
     protected_decide,
     prompt_decide,
-    report_decide,
     scope,
     store,
     symbols_decide,
+    target,
     tests_decide,
     verify,
     verify_decide,
@@ -574,60 +575,14 @@ def _items(run: _Run) -> None:
         _flaky_fix(run)
 
 
+def _start_fix(run: _Run, req: launch.Request) -> Optional[dict[str, Any]]:
+    """最終ゲートの修正担当を、工程の起点を記録してから起動する（`closing.Starter`）。"""
+    _record_phase(run, req.phase)
+    return _launch(run, req)
+
+
 def _final(run: _Run) -> None:
-    """最終ゲートを回して記録する（済んでいれば何もしない）。手元の経路は `local_gate` で回す（#4566）。"""
-    # 通った記録だけを済んだとみなす。止まった記録と、前のバージョンが残した `status` の無い記録は回し直す（#5335）
-    final = run.state_get("final", None)
-    if isinstance(final, Mapping) and final.get("status") == "passed":
-        return
-    if run.cfg.local_test:
-        _final_local(run)
-        return
-    cfg = run.cfg
-    gate = final_gate.GateConfig(cfg.pr, cfg.branch, cfg.required, cfg.tests, cfg.scope, cfg.max_fix, _fixer_check(run))
-    fix = _final_fixer(run, cfg.scope)
-    hub = run.ports.github(run.work)
-    _record_final(run, lambda: final_gate.run_gate(run.work, hub, gate, fix, run.ports.sleep, run.ports.ci))
-
-
-def _final_fixer(run: _Run, scope: Sequence[str], *, local: bool = False) -> Callable[[Sequence[str], int], bool]:
-    """最終ゲートの落ちた周で修正担当を起動する関数を返す（起動できれば真）。"""
-
-    def fix(failed: Sequence[str], round_no: int) -> bool:
-        _record_phase(run, "final-fix")
-        prompt = prompt_decide.final_fix(run.cfg.pr, scope, failed, local=local)
-        return _launch(run, launch.Request("final-fix", participants.FIXER, prompt, f"r{round_no}")) is not None
-
-    return fix
-
-
-def _fixer_check(run: _Run) -> final_gate.FixerCheck:
-    """最終ゲートが修正を必要としたときに修正担当を確かめる関数を返す。始めに `_ready` で確かめた実行では確かめ直さない。"""
-    return lambda: participants.unready_text((participants.FIXER,) if run.resumed_final else ())
-
-
-def _record_final(run: _Run, gate: Callable[[], dict[str, Any]]) -> None:
-    """最終ゲートを回して記録を保存する。止まれば止まった記録を保存して `DriveStopped` にする。"""
-    try:
-        run.state["final"] = gate()
-    except final_gate.GateStopped as exc:
-        run.state["final"] = exc.record
-        run.save()
-        raise DriveStopped(exc.kind, exc.detail) from None
-    run.save()
-
-
-def _final_local(run: _Run) -> None:
-    cfg = run.cfg
-    scope = tuple(run.state["target_scope"]) or cfg.scope
-    found = declared.read_ndf_settings(cfg.repo)
-    work_project = found[1] if found is not None and isinstance(found[1], dict) else {}
-    gate = local_gate.LocalGateConfig(
-        cfg.pr, cfg.branch, scope, cfg.max_fix, cfg.repo, run.ws.root,
-        local_gate.total_seconds(work_project, _net(run).limit_minutes), local_gate.suite_seconds(work_project), _fixer_check(run),
-    )  # fmt: skip
-    fix = _final_fixer(run, scope, local=True)
-    _record_final(run, lambda: local_gate.run_local_gate(run.work, gate, run.state, run.save, fix, run.ports.tests))
+    closing.final(run, _start_fix, _net(run).limit_minutes)
 
 
 def _step_metrics(run: _Run) -> dict[str, Any]:
@@ -654,7 +609,7 @@ def _summary(run: _Run) -> Finish:
         "skipped": len(run.state["skipped"]),
         "fix_rounds": sum(max(len(i["history"]) - 1, 0) for i in items if "history" in i),
     }
-    detail = f"項目 {len(items)} 件のうち採った {counts[Status.ADOPTED.value]} 件・戻した {counts[Status.REVERTED.value]} 件・見送った {counts[Status.DEFERRED.value]} 件。{_gate_text(run.state['final'])}"
+    detail = f"項目 {len(items)} 件のうち採った {counts[Status.ADOPTED.value]} 件・戻した {counts[Status.REVERTED.value]} 件・見送った {counts[Status.DEFERRED.value]} 件。{closing.gate_text(run.state['final'])}"
     shown = [
         {
             "kind": "item",
@@ -664,44 +619,6 @@ def _summary(run: _Run) -> Finish:
         for i in items
     ]
     return Finish("ok", detail, shown + [{"kind": "final", **run.state["final"]}], {**metrics, **_step_metrics(run)})
-
-
-def _gate_text(final: Mapping[str, Any]) -> str:
-    """最終ゲートで確かめたもの（#4566）。必須のチェックの経路は「テストに合格した」と書かない。"""
-    if final.get("means") == means.Kind.LOCAL_TEST.value:
-        if final.get("tests") == "passed":
-            return "最終ゲートを通った（手元のテスト全体が通った）"
-        return "最終ゲートを通った（変更が無いのでテストは打っていない）"
-    checks = final.get("checks")
-    return f"最終ゲートを通った（必須のチェック {', '.join(checks)} が通った）" if checks else "最終ゲートを通った"
-
-
-def _plan_comment(run: _Run, outcome: str) -> str:
-    """リファクタリング計画のコメントを書く。前に書いた本文と同じなら書かない。書けなくても結果は変えない。"""
-    if "items" not in run.state:
-        return "skipped"
-    body = report_decide.plan_comment(run.cfg.pr, run.state, outcome)
-    sent = run.state_get("plan_comment", None)
-    if sent is not None and sent["digest"] == report_decide.plan_comment_digest(body):
-        return "unchanged"
-    try:
-        url = run.ports.post(run.work, run.cfg.pr, body)
-    except github.GitHubError as exc:
-        print(f"⚠ リファクタリング計画のコメントを書けなかった（結果は変えない）: {exc}", file=sys.stderr)
-        return "failed"
-    run.state["plan_comment"] = {"digest": report_decide.plan_comment_digest(body), "url": url}
-    run.save()
-    return "written"
-
-
-def _publish(run: _Run, finish: Finish) -> Finish:
-    """結果の出口（完了・止まった）で、計画のコメントを書き、完了報告を logs へ置く。"""
-    outcome = "完了" if finish.kind == "ok" else f"止まった（{finish.kind}: {finish.detail}）"
-    report = run.ws.logs / "report.md"
-    report.parent.mkdir(parents=True, exist_ok=True)
-    report.write_text(report_decide.report(run.cfg.pr, run.state, outcome), encoding="utf-8")
-    metrics = {**finish.metrics, "report": str(report), "plan_comment": _plan_comment(run, outcome)}
-    return Finish(finish.kind, finish.detail, finish.items, metrics, finish.notes)
 
 
 def _resume_mismatch(cfg: RunConfig, state: Mapping[str, Any], path: Path, args: Sequence[str]) -> Optional[Finish]:
@@ -715,40 +632,6 @@ def _resume_mismatch(cfg: RunConfig, state: Mapping[str, Any], path: Path, args:
         return None
     detail = f"未完了の状態の対象ブランチか結果を変える引数が今回と違う。前と同じ引数で打ち直すか、状態ファイル {path} を消してから打ち直す"
     return Finish("invalid", detail)
-
-
-def _base_of_pr(cfg: RunConfig, ports: Ports, repo: git.Git) -> str:
-    """PR のマージ先のブランチ（`--base` がコミットのときだけ読む）。読めなければ、MVV を決められないので止める。"""
-    try:
-        return ports.github(repo).pull(cfg.pr).base_ref
-    except github.GitHubError as exc:
-        raise DriveStopped("precondition", f"PR #{cfg.pr} のマージ先のブランチを読めないので、MVV を決められない: {exc}") from exc
-
-
-class _Fetched(NamedTuple):
-    """`_fetch_both` の戻り値。"""
-
-    head: str  # PR の先頭のコミット
-    base_branch: str  # MVV を読むブランチ
-    base_tip: str  # MVV を読むブランチの先頭のコミット
-    diff_base: str  # 差分の起点のコミット
-
-
-def _fetch_both(cfg: RunConfig, ports: Ports, repo: git.Git) -> _Fetched:
-    """PR のブランチと MVV を読むブランチを 1 回で取得し、PR の先頭・MVV を読むブランチ・その先頭のコミット・差分の起点の
-    コミットを返す。取得が進めるのはリモート追跡参照だけなので、差分の起点に手元のブランチの名前は使わない。"""
-    remote = repo.remote()
-
-    def fetch(branch: str) -> tuple[str, str]:
-        return worktree.fetch_tips(repo, cfg.branch, remote, branch)
-
-    (head, tip), base = worktree.fetch_base(repo, cfg.base, remote, fetch, lambda: _base_of_pr(cfg, ports, repo))
-    return _Fetched(
-        head=head,
-        base_branch=base.branch,
-        base_tip=tip,
-        diff_base=base.commit if base.commit is not None else tip,
-    )
 
 
 class ArgsMatch(enum.Enum):
@@ -777,7 +660,7 @@ def _compare_args(recorded: Sequence[str], current: Sequence[str], remote: str) 
     return ArgsMatch.BASE_SPELLING if name and name == worktree.base_branch(now, remote) else ArgsMatch.DIFFERENT
 
 
-def _fetch_if_spelling(cfg: RunConfig, repo: git.Git, match: Optional[ArgsMatch], remote: str) -> Optional[_Fetched]:
+def _fetch_if_spelling(cfg: RunConfig, repo: git.Git, match: Optional[ArgsMatch], remote: str) -> Optional[target.Fetched]:
     """比べた結果（`match`。記録が無ければ None）が `BASE_SPELLING` のときだけ、PR のブランチと `--base` のブランチを 1 回で取得して返す。
 
     取得しなかったときと、取得に失敗して取得先にブランチが無いと確かめたときは None。ブランチがあるのに取得できなかったときと、
@@ -797,10 +680,12 @@ def _fetch_if_spelling(cfg: RunConfig, repo: git.Git, match: Optional[ArgsMatch]
         if present:
             raise
         return None
-    return _Fetched(head=head, base_branch=branch, base_tip=tip, diff_base=tip)
+    return target.Fetched(head=head, base_branch=branch, base_tip=tip, diff_base=tip)
 
 
-def _accepted_args(cfg: RunConfig, recorded: Optional[Sequence[str]], fetched: Optional[_Fetched], match: Optional[ArgsMatch]) -> list[str]:
+def _accepted_args(
+    cfg: RunConfig, recorded: Optional[Sequence[str]], fetched: Optional[target.Fetched], match: Optional[ArgsMatch]
+) -> list[str]:
     """記録と比べる今回の引数の並び。`--base` の表記だけが違い（`match`）、そのブランチを取得できたなら記録の並び、ほかは `cfg.args()`。"""
     if recorded is not None and fetched is not None and match is ArgsMatch.BASE_SPELLING:
         return list(recorded)
@@ -827,7 +712,7 @@ KEEP_ON_RESET = (*sorted(workspace.LOG_ONLY_KEYS), "verify_trees")
 
 def _open_done(
     cfg: RunConfig, repo: git.Git, state: dict[str, Any], path: Path, remote: str
-) -> tuple[dict[str, Any], Optional[_Fetched], Optional[Finish]]:
+) -> tuple[dict[str, Any], Optional[target.Fetched], Optional[Finish]]:
     """完了の記録があるときの処理。返すのは (続ける状態, 取得したブランチ, 前回の結果)。
 
     `--base` の表記だけが違うならブランチを取得し、記録と比べる引数をそろえる。前回の結果を再利用できればその結果
@@ -853,7 +738,7 @@ def _open(cfg: RunConfig, ports: Ports, repo: git.Git, root: Path) -> tuple[Opti
         print(f"ℹ 検証用の作業場所を残した: {kept}", file=sys.stderr)
     remote = repo.remote()
     # `--base` の表記だけが違うときに限り、ブランチの取得を比べる前へ移す（#4634）。1 回の `_open` で多くとも 1 回
-    fetched: Optional[_Fetched] = None
+    fetched: Optional[target.Fetched] = None
     checked = False
     if "done" in state:
         state, fetched, reused = _open_done(cfg, repo, state, path, remote)
@@ -873,7 +758,7 @@ def _open(cfg: RunConfig, ports: Ports, repo: git.Git, root: Path) -> tuple[Opti
     runtimes = (*participants.assign(cfg.participants), participants.FIXER)
     if fetched is None:
         try:
-            fetched = _fetch_both(cfg, ports, repo)
+            fetched = target.fetch_both(cfg, ports, repo)
         except DriveStopped as exc:
             return None, Finish(exc.kind, exc.detail)
     ws = workspace.prepare(repo, cfg.pr, fetched.head, runtimes)
@@ -955,8 +840,8 @@ def _drive_held(cfg: RunConfig, ports: Ports, repo: git.Git, root: Path) -> Fini
         # テストのスロットの待ちの諦めとメモリの停止は、落ちたテストに数えずに停止理由にする（状態ファイルは残す）
         kind, detail = (exc.kind, exc.detail) if isinstance(exc, DriveStopped) else (exc.cause, exc.summary())
         counts = items_decide.counts(run.state["items"]) if "items" in run.state else {}
-        return _publish(run, Finish(kind, detail, metrics={**counts, **_step_metrics(run)}))
-    finish = _publish(run, _summary(run))
+        return closing.publish(run, Finish(kind, detail, metrics={**counts, **_step_metrics(run)}))
+    finish = closing.publish(run, _summary(run))
     # 配分の履歴は最終ゲートを通った実行だけを足す（止まった実行は足さない）
     allocation.record_run(run.work, run.state, _now())
     run.state["done"] = _done(run, finish)

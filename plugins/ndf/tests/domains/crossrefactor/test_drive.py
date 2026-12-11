@@ -19,7 +19,7 @@ import pytest
 
 from ndf.adapters import git, training
 from ndf.core.converge import participants, worktree
-from ndf.domains.crossrefactor import allocation, cli, drive, final_gate, store
+from ndf.domains.crossrefactor import allocation, cli, drive, final_gate, store, target
 
 from ._drive_world import (
     BRANCH,
@@ -419,7 +419,7 @@ def test_a_run_stopped_before_the_version_bump_with_a_local_base_name_continues(
     # この変更の前の既定の起動は `--base main` を記録した。今回の `--base origin/main` は同じブランチを取得する
     _stop_with(world, base="main")
     # 確かめの取得の結果を実行に使い、取得し直さない
-    monkeypatch.setattr(drive, "_fetch_both", lambda *a: pytest.fail("取得し直した"))
+    monkeypatch.setattr(target, "fetch_both", lambda *a: pytest.fail("取得し直した"))
     again, hub = FakeAgents(_acts()), FakeHub("clean")
     got = drive.drive(world.config(base="origin/main"), ports(again, hub, ci=fake_ci(Watched(None))))
     assert got.kind == "ok", got.detail
@@ -536,3 +536,21 @@ def test_compare_args_with_a_different_scope_is_different_even_for_the_same_bran
 
 def test_base_branch_removes_the_remote_name_only_once() -> None:
     assert [worktree.base_branch(b, "origin") for b in ("origin/main", "main", "origin/origin/main")] == ["main", "main", "origin/main"]
+
+
+def test_a_run_without_conflict_or_failure_finishes_ok_and_keeps_its_items_on_the_required_checks_route(world) -> None:
+    got = drive.drive(world.config(), ports(FakeAgents(_acts()), FakeHub("clean"), ci=fake_ci(Watched(None))))
+    assert got.kind == "ok", got.detail
+    assert [i["status"] for i in got.items if i["kind"] == "item"] == ["adopted"]
+    assert [i["status"] for i in got.items if i["kind"] == "final"] == ["passed"]
+
+
+def test_a_run_without_conflict_or_failure_finishes_ok_and_keeps_its_items_on_the_local_route(world, tmp_path) -> None:
+    from .test_drive_local import PROJECT, SuiteRuns, _local, _ports
+
+    commit_in(world.main, {".ndf/project.json": json.dumps(PROJECT), "check.sh": "true\n"}, "テストの設定")
+    sh(world.main, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+    got = drive.drive(_local(world, tmp_path), _ports(FakeAgents(_acts()), SuiteRuns()))
+    assert got.kind == "ok", got.detail
+    assert [i["status"] for i in got.items if i["kind"] == "item"] == ["adopted"]
+    assert [i["status"] for i in got.items if i["kind"] == "final"] == ["passed"]
