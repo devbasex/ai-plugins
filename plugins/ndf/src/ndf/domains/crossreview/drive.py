@@ -73,6 +73,7 @@ from ndf.domains.crossreview import (
     drive_reuse,
     drive_tests,
     experiment,
+    fix_brief,
     fixer,
     fixgate_decide,
     leftover_decide,
@@ -195,6 +196,8 @@ class _Run:
     fixer_first: str = resume_decide.FIRST
     # レビューする PR の GitHub の `<所有者>/<リポジトリ>`（読む口を作れなければ None。MVV の記録のキー）
     target_repo: Optional[str] = None
+    # 修正担当と相手役への指示へ入れる修正の入力（設計文書・範囲・脅威。#5304）。`run` の引数から作る経路は別のユニットで、それまでは設計の PR かだけを入れる
+    brief: fix_brief.BriefInput = field(default_factory=fix_brief.BriefInput)
     documents: bool = False  # PR の全差分に Markdown のファイルがあるか（文書の基準を指示に入れる。#4285）
     distinction: bool = False  # 設計書か要求仕様のコピーを変えるか（偽なら書き分けの小見出しを外す。#4543）
     requirements_copy: bool = False  # 要求仕様のコピーを変えるか（修正担当への指示に扱いを足す。#4543）
@@ -353,6 +356,7 @@ def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_
         clean=clean,
         seats=list(cfg.reviewers),
         filled=list(cfg.prefilled),
+        brief=fix_brief.BriefInput(design_pr=cfg.every_section),
     )
     _restore_fixer(run)
     if rebound:

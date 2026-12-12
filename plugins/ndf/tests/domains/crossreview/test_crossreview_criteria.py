@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf.contracts import facts, writing
-from ndf.domains.crossreview import cli, cli_args, criteria_decide, fixer, report_decide, reviewing, scope_decide, store, threads
+from ndf.domains.crossreview import cli, cli_args, criteria_decide, fix_brief, fixer, report_decide, reviewing, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.records.mvv import Snapshot
 from ndf.domains.records.mvv_decide import State
@@ -191,10 +191,13 @@ def _assert_only_table_criteria(fake: Recording, focus: tuple[str, ...], tmp_pat
     if focus:
         want["3"] = f"{table['focus_label']}: {' / '.join(focus)}"
     # 基準のほかの行の数（見出し・前置き・書かないものなど）。前と後ろの行は起動ごとに違う
-    for agent, build, others in (("codex", criteria_decide.reviewer_block, 6), ("claude", criteria_decide.fixer_block, 4)):
+    for agent, build, others, after in (
+        ("codex", criteria_decide.reviewer_block, 6, "## 指摘の範囲"),
+        ("claude", criteria_decide.fixer_block, 4, "## 直してよい範囲"),
+    ):
         lines = next(p for a, _, p in fake.prompts if a == agent).splitlines()
-        # `wt` は doc.md を変えるので、表の基準の後ろに文書の基準（#4285）が続く
-        block = lines[lines.index("## 指摘の基準") : lines.index("## 文書の指摘の基準")]
+        # 表の基準の後ろに、範囲の文（#5304）と、`wt` は doc.md を変えるので文書の基準（#4285）が続く
+        block = lines[lines.index("## 指摘の基準") : lines.index(after)]
         assert block == build(focus) and len(block) == len(want) + others
         assert dict(x.split(". ", 1) for x in block if x[:1].isdigit()) == want
         assert not any("mvv" in x.lower() for x in (*block, lines[-1].replace(str(tmp_path), "")))
@@ -236,7 +239,11 @@ def _between_findings_and_result(lines: list[str]) -> list[str]:
 
 def _fixer_lines() -> list[str]:
     """文書を変えた PR の修正担当への基準の行（`wt` は doc.md を変える）。"""
-    block = criteria_decide.fixer_block(()) + criteria_decide.document_block(criteria_decide.FIXER, True)
+    block = (
+        criteria_decide.fixer_block(())
+        + fix_brief.fixer_lines(fix_brief.BriefInput())
+        + criteria_decide.document_block(criteria_decide.FIXER, True)
+    )
     # `doc.md` は設計書でも要求仕様のコピーでもないので、書き分けの小見出しを外した基準が渡る（#4543）
     return writing.without_distinction("\n".join(block)).splitlines()
 
@@ -368,6 +375,7 @@ def test_the_unit_file_reaches_the_reviewer_and_the_fixer_prompts(tmp_path: Path
         documents=False,
         distinction=False,
         requirements_copy=False,
+        brief=fix_brief.BriefInput(),
     )
     prep = SimpleNamespace(scope=scope_decide.Scope(scope_decide.FULL, None, ()), diff=tmp_path / "round1.diff", previous=None)
     prompts = {
@@ -416,6 +424,7 @@ def test_issue_4850_a_tests_only_fixer_gets_the_failures_and_no_findings(tmp_pat
         documents=False,
         distinction=False,
         requirements_copy=False,
+        brief=fix_brief.BriefInput(),
     )
     extra = fixer.FixInput((("pytest tests/test_a.py", "E assert 1 == 2"),), tests_only=True)
     lines = fixer._fix_prompt(run, [], (), tmp_path / "fix.json", extra).splitlines()
@@ -586,6 +595,7 @@ def _readme_run(tmp_path: Path, reader, mvv_branch: str = "main", base_commit: s
         documents=False,
         distinction=False,
         requirements_copy=False,
+        brief=fix_brief.BriefInput(),
         warnings=[],
         remote="upstream",
         mvv_branch=mvv_branch,
@@ -877,8 +887,12 @@ def test_current_base_reads_the_pr_each_time() -> None:
 
 
 def test_issue_5304_scope_sentences_come_from_the_table() -> None:
-    code, design = criteria_decide.fixer_scope(False), criteria_decide.fixer_scope(True)
-    assert code != design
+    with_design, pr_only, design = (criteria_decide.fixer_scope(*a) for a in ((False, True), (False, False), (True,)))
+    assert len({with_design, pr_only, design}) == 3
+    assert "承認済みの設計" in with_design and "承認済みの設計" not in pr_only
+    # 承認済みの文書を渡せなくても、直してはいけない範囲は残す（受け入れ条件 5）
+    banned = ("仕組み", "CLI の引数", "状態ファイル", "案内の経路", "要求仕様書と設計書を書き換える", "PR の範囲の外のファイル")
+    assert all(word in text for text in (with_design, pr_only) for word in banned)
     assert "design_gap" in design  # 設計の PR は design_gap を選ばない旨を書く
     assert "設計書と要求仕様書を直してよい" in design.replace("レビューの対象の", "")
     assert all(kind in criteria_decide.reviewer_scope(False) for kind in criteria_decide.protect_kinds())
@@ -887,8 +901,9 @@ def test_issue_5304_scope_sentences_come_from_the_table() -> None:
     assert "承認済みの設計の外" not in criteria_decide.reviewer_scope(False)
     howto = criteria_decide.design_gap_howto()
     assert "design_gap" in howto and "needs_user" in howto
-    # 返し方は design_gap_howto の 1 か所に置き、直してよい範囲の文は見出しで参照する（例外の区分と食い違わせない）
-    assert "design_gap" not in code and howto.splitlines()[0].removeprefix("## ") in code
+    # 区分 design_gap の返し方は design_gap_howto の 1 か所に置く。指示に入らない間は、直してよい範囲の文からも参照しない
+    heading = howto.splitlines()[0].removeprefix("## ")
+    assert all("design_gap" not in text and heading not in text for text in (with_design, pr_only))
 
 
 def test_issue_5304_threat_scope_is_the_stripped_string_or_empty() -> None:

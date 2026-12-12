@@ -17,7 +17,7 @@ from ndf import identity
 from ndf.adapters import agents, claude, claude_choice, git, git_remote, markdown
 from ndf.contracts import limits, writing
 from ndf.core.converge import participants
-from ndf.domains.crossreview import criteria_decide, experiment, push, resume_decide, reviewed_pr, store, threads
+from ndf.domains.crossreview import criteria_decide, experiment, fix_brief, push, resume_decide, reviewed_pr, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.journal import FindingJournal
@@ -84,6 +84,7 @@ class FixRun(Protocol):
     documents: bool
     distinction: bool
     requirements_copy: bool
+    brief: fix_brief.BriefInput
     remote: str
     mvv_branch: Optional[str]
     target_repo: Optional[str]
@@ -136,7 +137,9 @@ def _fix_prompt(
     )
     lines += criteria_decide.fixer_block(run.cfg.settings.focus, run.snapshot)
     lines += criteria_decide.unit_block(criteria_decide.FIXER, run.cfg.unit)
-    if run.requirements_copy:
+    lines += fix_brief.fixer_lines(run.brief)
+    # 要求仕様書を直接直す扱いは、直してよい設計の PR にだけ渡す（実装の PR には書き換えを禁じる範囲の文が入る。#5304 の決定 5）
+    if run.requirements_copy and run.brief.design_pr:
         lines.append(criteria_decide.fixer_requirements_copy())
     readme = _readme_commit(run)
     run.readme_offer = None

@@ -405,9 +405,10 @@ def fixer_tests_by_run() -> str:
     return str(_table()["fixer_tests_by_run"])
 
 
-def fixer_scope(design_pr: bool) -> str:
-    """修正担当へ渡す、直してよい範囲と直してはいけない範囲の文。設計の PR は設計書と要求仕様書を直してよい文（#5304 の決定 5）。"""
-    return str(_table()["fixer_scope"]["design" if design_pr else "code"])
+def fixer_scope(design_pr: bool, with_design: bool = False) -> str:
+    """修正担当へ渡す、直してよい範囲と直してはいけない範囲の文。設計の PR は設計書と要求仕様書を直してよい文（#5304 の決定 5）。
+    `with_design` は承認済みの設計の文書を渡せた実装の PR のとき真で、偽なら設計でなく PR の範囲で決める。"""
+    return str(_table()["fixer_scope"]["design" if design_pr else "with_design" if with_design else "pr_only"])
 
 
 def reviewer_scope(with_design: bool) -> str:

@@ -9,7 +9,7 @@ import pytest
 
 from ndf import contracts
 from ndf.contracts import writing
-from ndf.domains.crossreview import changes, criteria_decide, drive, fixer, reviewing, settings, store
+from ndf.domains.crossreview import changes, criteria_decide, drive, fix_brief, fixer, reviewing, settings, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.journal import FindingJournal
 
@@ -47,10 +47,18 @@ def test_issue_4285_prompts_of_a_pr_without_documents_are_unchanged(code_wt: Pat
     finding = {"text": "止まる", "severity": "major", "impact": "保存が止まる"}
     fake = Recording(tmp_path / "st", {"codex": [[finding], []], "kiro": [[], []]})
     _run(capsys, monkeypatch, fake, code_wt)
-    reviewer = [*criteria_decide.reviewer_block(()), reviewing.FINDINGS_SHAPE % criteria_decide.mvv_shape(None)]
+    reviewer = [
+        *criteria_decide.reviewer_block(()),
+        *"\n".join(fix_brief.reviewer_lines("", "", [])).splitlines(),
+        reviewing.FINDINGS_SHAPE % criteria_decide.mvv_shape(None),
+    ]
     for n in (1, 2):
         assert _prompt(fake, f"round{n}-codex.out").splitlines()[2:] == reviewer
-    assert _prompt(fake, "round1-fix.out").splitlines()[2:-1] == [*criteria_decide.fixer_block(()), criteria_decide.fixer_tests_by_run()]
+    assert _prompt(fake, "round1-fix.out").splitlines()[2:-1] == [
+        *criteria_decide.fixer_block(()),
+        *"\n".join(fix_brief.fixer_lines(fix_brief.BriefInput())).splitlines(),
+        criteria_decide.fixer_tests_by_run(),
+    ]
 
 
 def test_issue_4285_document_pr_gives_the_criteria_to_both_prompts(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
@@ -212,6 +220,7 @@ def test_issue_4543_the_distinction_goes_only_with_design_documents(tmp_path: Pa
     g = SimpleNamespace(rev_parse=lambda *_: "head", merge_base=lambda *_: "base")
     cfg = settings.RunConfig(tmp_path, BRANCH, "origin/main", PR, tmp_path, False, ("codex",))
     run = drive._Run(cfg, g, store.state_pr(tmp_path, PR), {}, FindingJournal(), [], [], [])  # type: ignore[arg-type]
+    run.brief = fix_brief.BriefInput(design_pr=True)
     prep = drive._prepare_round(run, 1)
     review = reviewing.review_prompt(run, 1, prep)
     fix = fixer._fix_prompt(run, [{**MAJOR, "id": "r1-1", "path": path}], (), tmp_path / "result.json")
@@ -219,13 +228,16 @@ def test_issue_4543_the_distinction_goes_only_with_design_documents(tmp_path: Pa
     for prompt in (review, fix):
         assert (full in prompt) is distinction
         assert (_stripped() in prompt) is not distinction
-    # 要求仕様のコピーを変える PR だけが、修正担当へコピーへの指摘の扱いを、基準の全文より前に渡す（決定 7）
+    # 要求仕様のコピーを変える設計の PR だけが、修正担当へコピーへの指摘の扱いを、基準の全文より前に渡す（決定 7）
     handling = criteria_decide.fixer_requirements_copy()
     copy = path.endswith("/requirements.md")
     assert handling not in review
     assert (handling in fix) is copy
     if copy:
         assert fix.index(handling) < fix.index(full)
+        # 実装の PR は要求仕様書の書き換えを禁じるので、直接直す扱いを渡さない（#5304 の決定 5）
+        run.brief = fix_brief.BriefInput()
+        assert handling not in fixer._fix_prompt(run, [], (), tmp_path / "result.json")
 
 
 def test_issue_5304_a_design_pr_lets_the_fixer_fix_the_design_and_the_requirements(
@@ -255,6 +267,6 @@ def test_issue_5304_a_design_pr_lets_the_fixer_fix_the_design_and_the_requiremen
     assert all(f["path"] in prompt for f in findings)
     assert "要求仕様書のファイルを直接直してコミットする" in prompt
     # 2 つの文書の書き換えを禁じる、実装の PR 向けの範囲を渡さない。自由な文の意味（禁止か、修正を促す補足か）は、このテストでは判定しない
-    assert criteria_decide.fixer_scope(False) not in prompt
+    assert all(criteria_decide.fixer_scope(False, with_design) not in prompt for with_design in (True, False))
     assert "直した" in sh(repos.origin, "show", f"{BRANCH}:issues/7/design.md")
     assert "直した" in sh(repos.origin, "show", f"{BRANCH}:issues/7/requirements.md")
