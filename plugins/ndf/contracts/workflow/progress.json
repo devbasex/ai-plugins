@@ -54,6 +54,8 @@
     {"level": "sprint", "kind": "answered", "actors": ["organizer", "conductor"], "scope": "row", "from": ["pending", "running", "failed", "finished"]},
     {"level": "sprint", "kind": "recovery_answered", "actors": ["conductor"], "scope": "row", "from": ["failed"]},
     {"level": "sprint", "kind": "recovery_applying", "actors": ["conductor"], "scope": "row", "from": ["failed"]},
+    {"level": "sprint", "kind": "recovery_reasked", "actors": ["conductor"], "scope": "row", "from": ["failed"]},
+    {"level": "sprint", "kind": "recovery_pushed", "actors": ["conductor"], "scope": "row", "from": ["failed"]},
     {"level": "sprint", "kind": "recovery_applied", "actors": ["conductor"], "scope": "row", "from": ["failed"]},
     {"level": "sprint", "kind": "cancelled", "actors": ["conductor"], "scope": "any", "from": ["pending", "running", "failed"], "state": "cancelled"},
     {"level": "sprint", "kind": "completed", "actors": ["workflow"], "scope": "table", "state": "completed"},

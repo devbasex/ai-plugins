@@ -74,6 +74,8 @@ class StageRun:
     gated: bool = False
     # 記録済みの値（まとめたリリースでオーガナイザーが記録した値）を読む関数。リリースの識別子を使うプランだけが呼ぶ（#4513）
     released: Callable[[], Optional[Recorded]] = field(default=_no_released, compare=False)
+    # 利用者が公開を承認したコミット（`run_failed.published_of`）。push のステップと fix-push が、取り消されたものを送らない（#4987）
+    published: tuple[str, ...] = ()
     # 以下は工程を単位ごとに流すための欄（#4369）。既定のままの呼び出しは、欄が無いときと同じに動く
     # 工程の定義の `per_unit`
     per_unit: bool = False
@@ -249,6 +251,11 @@ def pool_values(run: StageRun, values: Mapping[str, route.Value], *, by_default:
     return {"review": [*review, *pool]}
 
 
+def published_values(t: route.Template, run: StageRun) -> dict[str, route.Value]:
+    """差し込み `published_commits`（承認して公開したコミットがある工程だけ。#4987）。"""
+    return {"published_commits": list(run.published)} if "published_commits" in t.params and run.published else {}
+
+
 # --- 作業の結果 ----------------------------------------------------------------------------
 
 
@@ -269,6 +276,7 @@ def _tool(run: StageRun) -> str:
 def finished(run: StageRun, report: dict[str, Any]) -> StageResult:
     """結果 JSON から、定義したキーだけの出力を取る。設定に無いキーは捨てて `warnings` に載せる。"""
     given = report["outputs"] if isinstance(report.get("outputs"), dict) else {}
+    given = {k: v for k, v in given.items() if k != "checked"}  # 設計の検査の使い回しの値は工程へ渡さない（#4987）
     kept, dropped = stages.keep_declared(run.outputs, given)
     warnings = tuple(f"工程の定義の outputs に無いキーを捨てた: {k}" for k in dropped)
     # 要求仕様書はパスの並び（result.schema.json）で返り、工程の終わりに `requirements_stage.checked_output` が照らして組にする

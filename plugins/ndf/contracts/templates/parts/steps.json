@@ -31,6 +31,7 @@
     "design-check": {
       "id": "design-check",
       "run": ["ndf", "records", "design", "check", "--result", "{state_dir}/design-check.json", "--base", "{{base}}", "--remote", "{{remote}}"],
+      "probe": ["sh", "-c", "[ -f \"$0\" ] || exit 1; h=$(git rev-parse HEAD) || exit 1; b=$(git rev-parse -q --verify \"refs/remotes/$1/$2^{commit}\") || b=$(git rev-parse -q --verify \"refs/heads/$2^{commit}\") || exit 1; s=$(git status --porcelain --untracked-files=all) || exit 1; [ -z \"$s\" ] || exit 1; grep -Fq -- \"\\\"checked\\\": {\\\"head\\\": \\\"$h\\\", \\\"base\\\": \\\"$b\\\"}\" \"$0\" || exit 1", "{state_dir}/design-check.json", "{{remote}}", "{{base}}"],
       "on_cause": {"check_failed": "design-check-repeat"},
       "next": "push"
     },
@@ -64,7 +65,7 @@
     },
     "push-design": {
       "id": "push",
-      "run": ["sh", "-c", "[ $# -gt 0 ] || { echo '送るブランチが無い' >&2; exit 2; }; a=; [ $# -lt 2 ] || a=--atomic; exec git push $a -- \"$0\" \"$@\"", "{{remote}}", "HEAD:refs/heads/{{push_branches}}"],
+      "run": ["sh", "-c", "n=$#; p=; d=; while [ $n -gt 0 ]; do x=$1; shift; case $x in --published=*) p=\"$p ${x#--published=}\";; *) set -- \"$@\" \"$x\"; d=${x#HEAD:};; esac; n=$((n-1)); done; [ $# -gt 0 ] || { echo '送るブランチが無い' >&2; exit 2; }; a=; [ $# -lt 2 ] || a=--atomic; l=; if [ -n \"$p\" ]; then o=$(git ls-remote -- \"$0\" \"$d\") || exit 1; t=$(printf '%s\\n' \"$o\" | grep -F -- \"$d\" | head -n 1 | cut -f1); if [ -n \"$t\" ]; then git fetch -q --no-tags -- \"$0\" \"$d\" || exit 1; git merge-base --is-ancestor \"$t\" HEAD || { echo \"$d が手元の HEAD の祖先でないので送らない\" >&2; exit 1; }; fi; for c in $p; do git merge-base --is-ancestor \"$c\" HEAD 2>/dev/null || continue; [ -n \"$t\" ] && git merge-base --is-ancestor \"$c\" \"$t\" && continue; echo \"公開を取り消されたコミット $c は送らない\" >&2; exit 1; done; l=\"--force-with-lease=$d:$t\"; fi; exec git push $a $l -- \"$0\" \"$@\"", "{{remote}}", "HEAD:refs/heads/{{push_branches}}", "--published={{published_commits}}"],
       "probe": ["sh", "-c", "[ $# -gt 0 ] || { echo '送るブランチが無い' >&2; exit 2; }; h=$(git rev-parse HEAD) || exit 1; o=$(git ls-remote -- \"$0\" \"$@\") || exit 1; for r in \"$@\"; do printf '%s\\n' \"$o\" | grep -Fqx -- \"$h\t$r\" || exit 1; done", "{{remote}}", "refs/heads/{{push_branches}}"],
       "exit_cause": {"1": "push_rejected"},
       "on_cause": {"push_rejected": "retry"},

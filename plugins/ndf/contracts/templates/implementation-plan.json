@@ -2,7 +2,7 @@
   "template": "implementation-plan",
   "purpose": "implementation_plan",
   "summary": "計画: worker の実装計画 → push",
-  "params": ["repo", "worktree", "branch", "push_branches", "remote", "worker"],
+  "params": ["repo", "worktree", "branch", "push_branches", "published_commits", "remote", "worker"],
   "plan": {
     "name": "implementation-plan-{{branch}}",
     "repo": "{{repo}}",

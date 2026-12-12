@@ -140,7 +140,7 @@
           "type": "integer",
           "description": "この呼び出しで移した要求仕様書の数（move-requirements）"
         },
-        "recovery": {
+        "recovery": {"oneOf": [{
           "type": "object",
           "additionalProperties": false,
           "description": "延長枠切れで止まった工程の続け方（next・wait。設計 PR のドキュメントレビューの no_extension_round の停止だけ。#5120）。choices が空なら問わずに報告する",
@@ -300,7 +300,7 @@
               "description": "回答が記録済みで操作が終わっていないとき、続きを打つ ndf progress recover のコマンド（質問を出さずに、そのまま打つ。続きは記録した選択肢・値・戻し先から進むので、回答の文を記録しない進捗 DB でも回答の文は求めない）"
             }
           }
-        }
+        }, {"type": "object", "additionalProperties": false, "description": "スプリントブランチにだけあるコミット（held_commits）で止まった工程の停止の値と、今回答を待つ質問（#4987）", "required": ["stop", "pr", "held", "backup_ref", "questions", "choices", "ask_source"], "properties": {"stop": {"type": "integer", "description": "止まった工程の失敗の事象の番号（recover の --stop）"}, "pr": {"type": "string", "description": "公開先の設計 PR の URL（組めなければ空）"}, "held": {"$ref": "../../schemas/result.schema.json#/$defs/outputs/properties/held"}, "backup_ref": {"type": "string", "description": "exclude が対象のコミットを残す git ref の完全な名前"}, "questions": {"type": "array", "description": "AskUserQuestion に変えずに渡す questions（回答を待つ質問が無ければ空）", "items": {"type": "object"}}, "choices": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["choice", "label", "command"], "properties": {"choice": {"enum": ["include", "keep_private", "exclude", "hold"]}, "label": {"type": "string"}, "command": {"$ref": "../../schemas/result.schema.json#/$defs/command"}}}}, "ask_source": {"type": "string", "description": "質問に付ける問い合わせの区分（metadata.source。空なら質問しない）"}, "pending": {"$ref": "../../schemas/result.schema.json#/$defs/command", "description": "回答が記録済みで操作が終わっていないとき、続きを打つ ndf progress recover"}}}]}
       }
     },
     "items": {

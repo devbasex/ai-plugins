@@ -1,0 +1,7 @@
+{
+  "meaning": "スプリントブランチにだけあるコミットは、利用者の承認なしに設計 PR へマージできない",
+  "std_type": "validation",
+  "exit": "failed",
+  "route": "step",
+  "retry": null
+}

@@ -50,6 +50,7 @@
     {"version": 46, "sha256": "20b4be05b5dcff59190f56877f204f087e0e8a29176c4cb2c5ba2bde8e7dd317"},
     {"version": 47, "sha256": "8648f4579724b91b6d17d3512daf896f3bb16823b1dd2fe0327d248c3facbfb7"},
     {"version": 48, "sha256": "fb252c8941c5ef856f38efefdb387d80fe845b335e4d3fe5078c907c57a0c47f"},
-    {"version": 49, "sha256": "40bdb21bfe909f67c4ccdace2428a809da72b256fc12c98d188d454be89c9528"}
+    {"version": 49, "sha256": "40bdb21bfe909f67c4ccdace2428a809da72b256fc12c98d188d454be89c9528"},
+    {"version": 50, "sha256": "cac6c9b16c00f392ca738cc72ad7e16769975a02bb74361abd04bff03af650d6"}
   ]
 }

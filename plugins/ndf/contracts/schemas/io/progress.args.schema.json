@@ -405,9 +405,21 @@
           "enum": [
             "extend",
             "reopen",
-            "cancel"
+            "cancel",
+            "include",
+            "keep_private",
+            "exclude",
+            "hold"
           ],
-          "description": "extend（上限を上げて再開）・reopen（前の工程に戻す）・cancel（中止）"
+          "description": "metrics.recovery の選択肢（--reask の無い回は必要）"
+        },
+        "--reask": {
+          "type": "string",
+          "enum": [
+            "include",
+            "exclude"
+          ],
+          "description": "held_commits の停止で hold の後に質問を出し直す"
         },
         "--value": {
           "type": "string",
@@ -446,10 +458,7 @@
         "subcommand",
         "machine_id",
         "stage",
-        "--stop",
-        "--choice",
-        "--by",
-        "--via"
+        "--stop"
       ]
     },
     {

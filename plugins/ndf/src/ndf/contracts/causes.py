@@ -13,6 +13,8 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.contracts import exit_codes, facts, limits
 
+# スプリントブランチにだけあるコミットで止まった停止の原因（worker の結果と `ndf progress recover` が読む。#4987）
+HELD_COMMITS = "held_commits"
 TABLE = "causes"
 SCHEMA = contracts.schema_path("causes")
 # 結果 JSON の `cause` の形（SSOT は結果のスキーマの $defs）

@@ -443,7 +443,8 @@ def test_design_pr_review_plan_follows_the_base_and_hands_the_change_request(pla
     sprint_fixture.with_design_pr_base(monkeypatch, "sprint/x")
     run_ = _review_run(planned, "design-pr-review", "design-pr-review", notes=notes, inputs={"design_pr": 12})
     steps_ = _rendered(run_, planned, tmp_path)
-    assert list(steps_) == ["review", "design-check", "design-check-repeat", "design-check-fix", "review-fixed", "push", "fix-push"]
+    checks = ["design-check", "design-check-repeat", "design-check-fix", "design-check-fixed", "push-fixed", "fix-push-fixed"]
+    assert list(steps_) == ["review", *checks, "review-fixed", "push", "fix-push"]
     reviewed = ["ndf-review", "--follow-base", "--findings", "{state_dir}/findings.json"]
     assert steps_["review"]["run"] == steps_["review-fixed"]["run"] == reviewed
     assert steps_["review"]["on_cause"] == {"incomplete": "design-check"}
@@ -629,3 +630,94 @@ def test_issue_4987_3_the_reason_of_the_second_review_stops_the_stage(planned, t
     assert (got.status, got.cause["kind"]) == ("stopped", "approval_stale")
     assert got.cause["detail"].endswith(f": {shown}")
     assert not got.outputs
+
+
+FIXED_HEAD = "b" * 40
+
+
+def _design_review_flow(planned: Path, tmp_path: Path, monkeypatch, *, rejected: tuple[str, ...] = (), failures: int = 1) -> tuple:
+    """設計の検査が `failures` 回落ちる設計 PR のレビューを、本物のテンプレートのプランで流し、(工程の結果, 流れたステップ) を返す。
+
+    作業場所のコミットを PR へ送るのは push のステップだけで、`--follow-base` の再レビューは、送った後の head だけを読める。
+    `rejected` のステップは 1 回だけ push を拒まれる（直す前の再試行の 1 回も拒む）。"""
+    sprint_fixture.with_design_pr_base(monkeypatch, "sprint/x")
+    failed = result.stopped("records", "check_failed", "番号の無い行がある")
+    checks = [failed] * failures
+    heads = {"local": "a" * 40, "pr": "a" * 40}
+    refused = {step: 2 for step in rejected}
+    ran: list[str] = []
+
+    def said_of(step: str) -> dict:
+        ran.append(step)
+        if step in ("design-check", "design-check-fixed") and checks:
+            return checks.pop(0)
+        if step in ("design-check-fix", "fix-push", "fix-push-fixed"):
+            heads["local"] = format(len(ran), "040x") if step != "design-check-fix" else FIXED_HEAD
+        if step in ("push-fixed", "push"):
+            if refused.get(step):
+                refused[step] -= 1
+                return result.stopped("git", "push_rejected", "拒まれた")
+            heads["pr"] = heads["local"]
+        if step.startswith("review"):
+            read = {**REVIEWED, "head": heads["local"]} if heads["local"] == heads["pr"] else None
+            reason = None if read else "PR の head が手元の先頭と違う"
+            return result.result("cross-review", "ok", "収束した", outputs={"reviewed": read, "reviewed_reason": reason})
+        return result.result("plan", "ok", "終えた")
+
+    def plan_runner(argv, cwd, env):
+        out = _flowed(planned, Path(argv[argv.index("next") + 1]), said_of, monkeypatch)
+        return subprocess.CompletedProcess(argv, result.code_for(out), result.dumps_line(out) + "\n", "")
+
+    run_ = _review_run(planned, "design-pr-review", "design-pr-review", inputs={"design_pr": 12})
+    return invoke.invoke(run_, planned, tmp_path, runner=plan_runner), ran
+
+
+def test_issue_4987_1_the_review_after_the_design_fix_returns_the_fixed_head(planned, tmp_path, monkeypatch):
+    # #4987 の条件 1・2: 検査の直しの後の再レビューは直したコミットを指し、工程は approval_stale にならずに先へ進む
+    got, ran = _design_review_flow(planned, tmp_path, monkeypatch)
+
+    assert got.status == "ok", got.report
+    assert got.report["outputs"]["reviewed"]["head"] == FIXED_HEAD
+    assert ran.index("design-check-fix") < ran.index("push-fixed") < ran.index("review-fixed")
+
+
+def test_issue_4987_2_the_design_fix_is_pushed_before_the_second_review(planned, tmp_path, monkeypatch):
+    # #4987 の条件 2: 直しが 2 回続いても、push の前の検査を通ってから送り、送った head を再レビューする
+    got, ran = _design_review_flow(planned, tmp_path, monkeypatch, failures=2)
+
+    assert got.status == "ok", got.report
+    first = ran.index("design-check-fixed")
+    assert ran[first : ran.index("push-fixed")] == ["design-check-fixed", "design-check-repeat", "design-check-fix", "design-check-fixed"]
+    assert ran.index("push-fixed") < ran.index("review-fixed")
+
+
+def test_issue_4987_1_a_rejected_push_of_the_fix_is_resolved_and_checked_again(planned, tmp_path, monkeypatch):
+    # #4987 の条件 1: push-fixed が拒まれたら fix-push-fixed が解消し、push の前の検査からやり直す
+    got, ran = _design_review_flow(planned, tmp_path, monkeypatch, rejected=("push-fixed",))
+
+    assert got.status == "ok", got.report
+    at = ran.index("fix-push-fixed")
+    assert ran[at : at + 4] == ["fix-push-fixed", "design-check-fixed", "push-fixed", "review-fixed"]
+
+
+def test_issue_4987_1_a_rejected_last_push_reviews_the_new_head(planned, tmp_path, monkeypatch):
+    # #4987 の条件 1: 最後の push の拒否を解消してコミットが変われば、新しい head を再レビューしてから終える
+    got, ran = _design_review_flow(planned, tmp_path, monkeypatch, rejected=("push",), failures=0)
+
+    assert got.status == "ok", got.report
+    at = ran.index("fix-push")
+    assert ran[at : at + 5] == ["fix-push", "design-check-fixed", "push-fixed", "review-fixed", "design-check"]
+    assert got.report["outputs"]["reviewed"]["head"] != "a" * 40
+
+
+@pytest.mark.parametrize(("mode", "split"), [("standard", True), ("light", False)])
+def test_issue_4987_2_fix_push_gets_the_design_branch_only_when_it_differs(planned, tmp_path, monkeypatch, mode, split):
+    # #4987 の条件 2: 2 つの git ref へ送るときだけ、push の拒否を解消する worker に設計 PR のブランチを渡す
+    sprint_fixture.with_design_pr_base(monkeypatch, "sprint/x")
+    run_ = _review_run(planned, "design-pr-review", "design-pr-review", inputs={"design_pr": 12, "mode": mode})
+    invoke.plan_path(run_, tmp_path, planned)
+    held = worker_kinds.read_values(tmp_path)
+
+    got = worker_kinds.kind_values("fix-push", held["values"], held["inputs"])
+
+    assert got.get("design_branch") == (f"design/{BRANCH}" if split else None)

@@ -5,11 +5,12 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, Optional
+
+from ndf.core.canonical_digest import question_key as question_key
 
 # 足りないものを表す語（hook の止める理由と `ndf records reading check` の結果に出る）
 NO_RECORD = "no_record"
@@ -20,34 +21,6 @@ _BRANCH = re.compile(r"(?![./])(?!.*(?:\.\.|//|/\.|@\{|\.lock(?:/|\Z)))[^\x00-\x
 
 class NewerRow(Exception):
     """読める形より新しいバージョンの行がある。"""
-
-
-def question_key(questions: Any) -> str:
-    """`AskUserQuestion` の `questions` の SHA-256。
-
-    質問の文・複数選択か・選択肢の名前と説明だけを使い、文字列の前後の空白を除く。区分（`metadata`）や見出しは含めない。
-    """
-    kept = [
-        {
-            "question": _stripped(q.get("question")),
-            "multi": q.get("multiSelect") is True,
-            "options": [
-                {"label": _stripped(o.get("label")), "description": _stripped(o.get("description"))} for o in _objects(q.get("options"))
-            ],
-        }
-        for q in _objects(questions)
-    ]
-    text = json.dumps(kept, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-
-
-def _objects(value: Any) -> list[Mapping[str, Any]]:
-    """配列の中のオブジェクト。配列でなければ空。"""
-    return [x for x in value if isinstance(x, Mapping)] if isinstance(value, list) else []
-
-
-def _stripped(value: Any) -> str:
-    return value.strip() if isinstance(value, str) else ""
 
 
 def used_row(key: str, repo: str, rows: Iterable[Mapping[str, Any]]) -> Optional[Mapping[str, Any]]:

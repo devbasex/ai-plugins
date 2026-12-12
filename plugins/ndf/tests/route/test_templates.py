@@ -617,7 +617,8 @@ def test_design_pr_review_fixes_a_failed_design_check_and_reviews_the_fixed_vers
     visited, state = walk(plan, {"design-check": [stopped("check_failed")]})
 
     assert visited == [
-        "review", "design-check", "design-check-repeat", "design-check-fix", "review-fixed", "design-check", "push",
+        "review", "design-check", "design-check-repeat", "design-check-fix", "design-check-fixed", "push-fixed", "review-fixed",
+        "design-check", "push",
     ]  # fmt: skip
     assert state.status == OK
     assert by_id["review-fixed"]["run"] == by_id["review"]["run"]
@@ -634,7 +635,8 @@ def test_design_pr_review_with_the_extension_rounds_used_up_reaches_the_design_c
         plan, {"review": [stopped("incomplete")], "design-check": [stopped("check_failed")], "review-fixed": [stopped("incomplete")]}
     )
 
-    assert visited == ["review", "design-check", "design-check-repeat", "design-check-fix", "review-fixed"]
+    checks = ["design-check", "design-check-repeat", "design-check-fix", "design-check-fixed"]
+    assert visited == ["review", *checks, "push-fixed", "review-fixed"]
     assert state.status != OK
 
 

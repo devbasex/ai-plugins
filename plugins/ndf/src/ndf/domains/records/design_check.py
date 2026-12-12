@@ -166,6 +166,21 @@ def from_base(root: Path, base: str, remote: str, git_of: Callable[[Path], git.G
     return out
 
 
+def checked_at(root: Path, base: str, remote: str, git_of: Callable[[Path], git.Git] = git.Git) -> dict[str, str]:
+    """検査する作業場所の HEAD と起点の SHA。`design-check` の `probe` が、同じ入力で通った結果の使い回しを決める（#4987）。"""
+    g = git_of(root)
+    try:
+        _, start = start_point.resolve(g, base, remote)
+        head = g.commit_or_none("HEAD")
+    except start_point.StartPointError as exc:
+        raise DesignCheckError(exc.detail) from None
+    except git.GitError as exc:
+        raise DesignCheckError(f"HEAD を読めない: {exc}") from None
+    if head is None:
+        raise DesignCheckError("HEAD を読めない")
+    return {"head": head, "base": start}
+
+
 def check(targets: Sequence[Target]) -> dict[str, Any]:
     """対象ごとに指摘を集め、統一 JSON の結果（指摘なしは ok、ありは `check_failed`）を作る。"""
     found = [f for t in targets for f in dc.findings(t.text, t.path, t.lines)]

@@ -1,17 +1,19 @@
 """設計の検査（`ndf records design check`。#2912 の受け入れ条件 4・決定 1）。
 
-判定（`design_check_rules`）は文字列だけで、集め方（`design_check`）は Git のアダプターを差し替えた偽物で確かめる。git は起動しない。
+判定（`design_check_rules`）は文字列だけで、集め方（`design_check`）は Git のアダプターを差し替えた偽物で確かめる。`probe` と検査の使い回し（#4987）だけは実物の git を打つ。
 """
 
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 from typing import Optional
 
 import pytest
 
 from ndf.adapters import git
+from ndf.core import route
 from ndf.domains.records import cli, design_check
 from ndf.domains.records import design_check_rules as dc
 
@@ -406,3 +408,66 @@ def test_cli_result_replaces_only_a_previous_result_and_keeps_it_private(
     assert (tmp_path / "d.md").read_text(encoding="utf-8").startswith("## 決定の記録")
     assert (tmp_path / "note.txt").read_text(encoding="utf-8") == "残す\n"
     assert not (tmp_path / "elsewhere.json").exists()
+
+
+def test_checked_at_returns_the_head_and_the_start_point(tmp_path: Path) -> None:
+    head, start = "a" * 40, "b" * 40
+    answers = {"rev-parse --verify --quiet HEAD^{commit}": head, "rev-parse --verify --quiet refs/remotes/origin/main^{commit}": start}
+
+    def run(args: list[str], cwd) -> git.Completed:
+        key = " ".join(a for a in args if a != "--end-of-options")
+        return git.Completed(0, answers[key] + "\n", "") if key in answers else git.Completed(1, "", "")
+
+    assert design_check.checked_at(tmp_path, "main", "origin", git_of=lambda root: git.Git(root, run)) == {"head": head, "base": start}
+    with pytest.raises(design_check.DesignCheckError):
+        design_check.checked_at(tmp_path, "none", "origin", git_of=lambda root: git.Git(root, run))
+
+
+def _probe_repo(tmp_path: Path) -> Path:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    for args in (["init", "-q", "-b", "main"], ["commit", "-q", "--allow-empty", "-m", "base"], ["checkout", "-q", "-b", "topic"]):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=repo, check=True)
+    return repo
+
+
+def _probe(repo: Path, result_file: Path) -> int:
+    step = route.expanded(route.templates()["design-pr-review"])["steps"]
+    probe = next(s for s in step if s["id"] == "design-check")["probe"]
+    argv = [a.replace("{{remote}}", "origin").replace("{{base}}", "main").replace("{state_dir}", str(result_file.parent)) for a in probe]
+    return subprocess.run(argv, cwd=repo, capture_output=True, check=False).returncode
+
+
+def test_probe_reuses_a_passed_check_only_for_the_same_inputs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """#4987: 前回の検査が通った head と起点が今と同じで、変更が無いときだけ使い回す（結果の字面は検査の CLI が書く）。"""
+    repo = _probe_repo(tmp_path)
+    out = tmp_path / "state" / "design-check.json"
+    out.parent.mkdir()
+    assert _probe(repo, out) == 1  # 結果が無い
+    assert _cli(repo, monkeypatch, "--base", "main", "--remote", "origin", "--result", str(out)) == 0
+    assert _probe(repo, out) == 0
+    subprocess.run(["git", "config", "status.showUntrackedFiles", "no"], cwd=repo, check=True)
+    (repo / "new.md").write_text("x\n", encoding="utf-8")
+    assert _probe(repo, out) == 1  # 未追跡のファイル
+    (repo / "new.md").unlink()
+    for branch in ("topic", "main"):  # HEAD が進む・起点が進む
+        assert _probe(repo, out) == 0
+        tree = subprocess.run(["git", "rev-parse", "HEAD^{tree}"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+        identity = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+        made = subprocess.run(
+            [*identity, "commit-tree", tree, "-p", branch, "-m", "next"], cwd=repo, capture_output=True, text=True, check=True
+        )
+        subprocess.run(["git", "update-ref", f"refs/heads/{branch}", made.stdout.strip()], cwd=repo, check=True)
+        assert _probe(repo, out) == 1
+        assert _cli(repo, monkeypatch, "--base", "main", "--remote", "origin", "--result", str(out)) == 0
+    out.write_text('{"status": "stopped"}\n', encoding="utf-8")
+    assert _probe(repo, out) == 1
+
+
+def test_cli_records_the_checked_commits_only_for_a_passed_base_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    repo = _probe_repo(tmp_path)
+    assert _cli(repo, monkeypatch, "--base", "main", "--remote", "origin") == 0
+    assert set(json.loads(capsys.readouterr().out)["outputs"]["checked"]) == {"head", "base"}
+    (repo / "plain.md").write_text("x\n", encoding="utf-8")
+    assert _cli(repo, monkeypatch, "plain.md") == 0
+    assert "outputs" not in json.loads(capsys.readouterr().out)

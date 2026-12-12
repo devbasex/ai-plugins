@@ -2,7 +2,7 @@
 
 - `recovery_metrics`: 止まった工程の結果（`ndf progress next`・`wait`）に載せる `metrics.recovery`。対象の停止かを、テンプレートと
   欠けだけで先に決め（`run_failed.recovery_target`）、対象のときだけプランの記録・元の clone の設定・レビューの起動形式を読む
-- `recover`: `ndf progress recover` の本体。確かめる → 回答を記録する → 設定を書き換える（`extend` だけ）→ 工程を動かす → 返す、の
+- `recover`: `ndf progress recover` の本体。held_commits の停止は `held_recover` が続ける（#4987）。確かめる → 回答を記録する → 設定を書き換える（`extend` だけ）→ 工程を動かす → 返す、の
   順に進み、済んだ処理は事象（`recovery_answered`・`recovery_applying`・`recovery_applied`・理由の文）から読んで飛ばす
 - `settings_state`・`write_extension_rounds`: 元の clone の `.ndf/review.json` の状態と、`limits.extension_rounds` の書き換え
 
@@ -32,6 +32,7 @@ from ndf.core import durable_locks, places, route
 from ndf.core.route import launch_scripts
 from ndf.progress import approval_decide, command, invoke, model, plan_runs, run_failed, stages, store
 from ndf.progress.folding import Recovery, recovery_records, step_location, step_progress
+from ndf.progress.recover import held as held_recover
 from ndf.progress.run_view import (
     CONDUCTOR,
     DISABLED,
@@ -379,9 +380,15 @@ def recovery_metrics(
 
     `writable` を渡すと、元の clone の設定を読まずにその値を `settings_writable` にする
     （`recover` が組み直すとき）。"""
-    step = _plan_step(s, event_payload(ev).get("step"))
-    if step is None or not run_failed.recovery_target(step.args["plan"], gaps):
+    payload = event_payload(ev)
+    step = _plan_step(s, payload.get("step"))
+    held = run_failed.held_of(payload)
+    cause = run_failed.HELD_COMMITS if held is not None else None
+    if step is None or not run_failed.recovery_target(step.args["plan"], gaps, cause):
         return None
+    if held is not None:
+        state = run_failed.held_state(_kinds_of(v, s.name), ev.seq)
+        return run_failed.held_recovery(v.machine_id, s.name, ev.seq, _held_values(v, s, ev.seq, held, st), state)
     template = step.args["plan"]
     work_dir = work_root(st.root, v.machine_id) / s.id / step_location(step.id, step_progress(v, s.name))
     if writable is None:
@@ -396,6 +403,54 @@ def recovery_metrics(
     if answered is not None:
         out["pending"] = run_failed.pending_command(v.machine_id, s.name, answered)
     return out
+
+
+def _kinds_of(v: View, stage: str) -> list[tuple[str, dict[str, Any]]]:
+    """工程の事象の（種類, payload）の並び。"""
+    return [(e.draft.kind, event_payload(e)) for e in v.stage_events(stage)]
+
+
+def _held_values(v: View, s: stages.StageDef, stop: int, held: Mapping[str, Any], st: store.Store) -> dict[str, Any]:
+    """停止の値に、公開先（設計 PR の URL）と退避先の git ref を足したもの。"""
+    backup = f"{held['branch_ref']}-held-{held['before'][:7]}-{stop}"
+    return {**held, "pr": review_pr_url(v, s, machine_repo(st, v.machine_id)), "backup_ref": backup}
+
+
+def _held_failure(v: View, s: stages.StageDef, stop: int) -> Optional[model.Event]:
+    """停止 `stop` が held_commits の失敗の事象なら、その事象。再実行した後の再送も同じ事象を読む。"""
+    found = (e for e in v.row_events(s.name) if e.seq == stop and e.draft.kind == FAILED)
+    ev = next(found, None)
+    return ev if ev is not None and run_failed.held_of(event_payload(ev)) is not None else None
+
+
+def _recover_held(st: store.Store, a: argparse.Namespace, cwd: Path, move: Move, sources: Optional[held_recover.Sources]) -> dict[str, Any]:
+    v = _view_of(st, a.machine_id)
+    s = v.snap.stage(a.stage)
+    ev = _held_failure(v, s, a.stop)
+    held = run_failed.held_of(event_payload(ev)) if ev is not None else None
+    if ev is None or held is None or sources is None:
+        raise _Stop("precondition", f"停止 {a.stop} の held_commits の値か、承認の確かめの読み元が無い")
+    folder = work_root(st.root, v.machine_id) / "held" / f"stop-{a.stop}"
+    values = _held_values(v, s, a.stop, held, st)
+
+    def moved(answered: Mapping[str, Any]) -> bool:
+        return _moved(_view_of(st, a.machine_id), answered)
+
+    def finish(answered: Mapping[str, Any]) -> dict[str, Any]:
+        now = _view_of(st, a.machine_id)
+        if _moved(now, answered):
+            return _recovered(a.machine_id, s.name, answered)
+        done = move(_move_args(a.machine_id, s.name, answered, _reason_of(answered)), cwd, st)
+        return _recovered(a.machine_id, s.name, answered, done.get("warnings")) if done.get("status") == result.OK else done
+
+    ports = held_recover.Ports(
+        state=lambda: run_failed.held_state(_kinds_of(_view_of(st, a.machine_id), s.name), a.stop),
+        append=lambda kind, payload: _append(st, a.machine_id, kind, s.name, payload),
+        current=lambda: _current_failure(_view_of(st, a.machine_id), s, a.stop) and None,
+        moved=moved,
+        finish=finish,
+    )
+    return held_recover.run(held_recover.Held(st, a, cwd, folder, values, ev.at.isoformat(), sources), ports)
 
 
 # --- ndf progress recover ------------------------------------------------------------------
@@ -564,7 +619,9 @@ def _moved(v: View, answered: Mapping[str, Any]) -> bool:
     return any(ev.draft.reason == reason for ev in v.events)
 
 
-def run_recover(st: store.Store, a: argparse.Namespace, cwd: Path, moves: Mapping[str, Move]) -> dict[str, Any]:
+def run_recover(
+    st: store.Store, a: argparse.Namespace, cwd: Path, moves: Mapping[str, Move], sources: Optional[held_recover.Sources] = None
+) -> dict[str, Any]:
     """`ndf progress recover`。済んだ処理は事象から読んで飛ばし、同じ回答の再送には成功の結果を返す。
 
     同じステートマシンへの `recover` は、確かめから工程を動かすまでを排他で 1 つずつにする。排他が使用中なら待たずに記録を読み、
@@ -575,7 +632,7 @@ def run_recover(st: store.Store, a: argparse.Namespace, cwd: Path, moves: Mappin
                 stack.enter_context(_recover_lock(st, a.machine_id))
             except model.Refused:
                 return _busy(st, a, cwd)
-            return _recover_locked(st, a, cwd, moves)
+            return _recover_locked(st, a, cwd, moves, sources)
     except _Stop as stop:
         return result.stopped(TOOL, stop.kind, stop.detail)
 
@@ -585,6 +642,8 @@ def _again(a: argparse.Namespace, answered: Optional[Mapping[str, Any]]) -> dict
     未記録なら今回の引数から組む。"""
     if answered is not None:
         return run_failed.pending_command(a.machine_id, a.stage, {**answered, "answer": None})
+    if a.reask is not None:
+        return run_failed.cmd("recover", a.machine_id, a.stage, "--stop", str(a.stop), "--reask", a.reask)
     keys = {"stop": a.stop, "choice": a.choice, "value": a.value, "to": a.to, "answer": a.answer}
     return run_failed.pending_command(a.machine_id, a.stage, {**keys, "by": a.by, "via": a.via, "answer_id": a.answer_id})
 
@@ -602,6 +661,8 @@ def _busy_view(st: store.Store, machine_id: str) -> View:
 def _busy(st: store.Store, a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
     """排他が使用中のときの結果。待たずに記録を読み、同じ回答の操作が済んでいれば成功を返す。済んでいないか、締め切りまでに
     読めず確かめられなければ、未適用の停止（`_unapplied`）を返す。"""
+    if a.reask is not None or a.choice in run_failed.HELD_CHOICES:
+        return _unapplied(a, None)
     try:
         v = _busy_view(st, a.machine_id)
     except store.StoreBusy:
@@ -635,9 +696,17 @@ def _recover_lock(st: store.Store, machine_id: str) -> Iterator[None]:
         yield
 
 
-def _recover_locked(st: store.Store, a: argparse.Namespace, cwd: Path, moves: Mapping[str, Move]) -> dict[str, Any]:
+def _recover_locked(
+    st: store.Store, a: argparse.Namespace, cwd: Path, moves: Mapping[str, Move], sources: Optional[held_recover.Sources]
+) -> dict[str, Any]:
     v = _view_of(st, a.machine_id)
     s = v.snap.stage(a.stage)
+    if _held_failure(v, s, a.stop) is not None:
+        return _recover_held(st, a, cwd, moves[run_failed.EXTEND], sources)
+    if a.reask is not None or a.choice in run_failed.HELD_CHOICES:
+        raise _Stop("invalid", f"停止 {a.stop} は held_commits の停止でないので、--reask と {a.choice} は受けない")
+    if a.choice is None or a.by is None or a.via is None:
+        raise _Stop("invalid", "--choice・--by・--via が必要")
     rec = recovery_records(v.stage_events(s.name), a.stop)
     if rec.answered is None:
         _append_answer(st, a.machine_id, s.name, _checked_answer(v, s, a, st))
@@ -665,15 +734,13 @@ def add_parser(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> No
     )
     command.add_stage_target(p, reason=False)
     p.add_argument("--stop", type=int, required=True, help="止まった工程の失敗の事象の番号（metrics.recovery.stop）")
-    p.add_argument(
-        "--choice", required=True, choices=run_failed.CHOICES, help="extend（上限を上げて再開）・reopen（前の工程に戻す）・cancel（中止）"
-    )
+    choices = (*run_failed.CHOICES, *run_failed.HELD_CHOICES)
+    p.add_argument("--choice", choices=choices, help="metrics.recovery の選択肢（--reask の無い回は必要）")
+    p.add_argument("--reask", choices=run_failed.HELD_OPERATIONS, help="held_commits の停止で hold の後に質問を出し直す")
     p.add_argument("--value", help="extend の limits.extension_rounds（省けば推奨の値）")
     p.add_argument("--to", help="reopen で戻す工程")
     p.add_argument("--answer", help="回答の文（初めての回答で要る。記録済みの回答を続けるときは省ける）")
-    p.add_argument("--by", required=True, help="回答した人")
-    p.add_argument(
-        "--via", required=True, choices=run_failed.VIAS, help="回答を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）"
-    )
+    p.add_argument("--by", help="回答した人")
+    p.add_argument("--via", choices=run_failed.VIAS, help="回答を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）")
     p.add_argument("--answer-id", dest="answer_id", help="質問のリクエストの ID（--via lane のとき）")
     command.add_cwd([p])
