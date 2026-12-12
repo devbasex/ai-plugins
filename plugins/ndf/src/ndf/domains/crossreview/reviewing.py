@@ -18,6 +18,7 @@ from ndf.core.converge import oscillation, participants
 from ndf.domains.crossreview import (
     changes,
     criteria_decide,
+    fix_brief,
     leftover_decide,
     prior_decide,
     round_scope,
@@ -66,6 +67,7 @@ class ReviewingRun(seats.SeatRun, Protocol):
     mvv: Optional[str]
     documents: bool
     distinction: bool
+    brief: fix_brief.BriefInput
     last_target: Optional[changes.Target]
     process: list[dict[str, str]]
     history: list[frozenset[str]]
@@ -145,6 +147,7 @@ def review_prompt(run: ReviewingRun, round_no: int, prep: Prepared, remarks: Opt
         lines.append("次のセクションはまだ詳細レビューを通っていない。1 セクションずつ読む: " + "・".join(scope.unreviewed))
     lines += criteria_decide.reviewer_block(run.cfg.settings.focus, run.snapshot)
     lines += criteria_decide.unit_block(criteria_decide.REVIEWER, run.cfg.unit)
+    lines += fix_brief.reviewer_lines(run.brief.scope, run.brief.threat, fix_brief.approved_designs(run.brief))
     block = criteria_decide.document_block(criteria_decide.REVIEWER, run.documents, prep.previous)
     lines += block if run.distinction else map(writing.without_distinction, block)
     if run.cfg.handed:

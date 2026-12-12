@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf.contracts import facts, writing
-from ndf.domains.crossreview import cli, cli_args, criteria_decide, fixer, report_decide, reviewing, scope_decide, store, threads
+from ndf.domains.crossreview import cli, cli_args, criteria_decide, fix_brief, fixer, report_decide, reviewing, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.records.mvv import Snapshot
 from ndf.domains.records.mvv_decide import State
@@ -191,10 +191,13 @@ def _assert_only_table_criteria(fake: Recording, focus: tuple[str, ...], tmp_pat
     if focus:
         want["3"] = f"{table['focus_label']}: {' / '.join(focus)}"
     # 基準のほかの行の数（見出し・前置き・書かないものなど）。前と後ろの行は起動ごとに違う
-    for agent, build, others in (("codex", criteria_decide.reviewer_block, 6), ("claude", criteria_decide.fixer_block, 4)):
+    for agent, build, others, after in (
+        ("codex", criteria_decide.reviewer_block, 6, "## 指摘の範囲"),
+        ("claude", criteria_decide.fixer_block, 4, "## 直してよい範囲"),
+    ):
         lines = next(p for a, _, p in fake.prompts if a == agent).splitlines()
-        # `wt` は doc.md を変えるので、表の基準の後ろに文書の基準（#4285）が続く
-        block = lines[lines.index("## 指摘の基準") : lines.index("## 文書の指摘の基準")]
+        # 表の基準の後ろに、範囲の文（#5304）と、`wt` は doc.md を変えるので文書の基準（#4285）が続く
+        block = lines[lines.index("## 指摘の基準") : lines.index(after)]
         assert block == build(focus) and len(block) == len(want) + others
         assert dict(x.split(". ", 1) for x in block if x[:1].isdigit()) == want
         assert not any("mvv" in x.lower() for x in (*block, lines[-1].replace(str(tmp_path), "")))
@@ -236,7 +239,11 @@ def _between_findings_and_result(lines: list[str]) -> list[str]:
 
 def _fixer_lines() -> list[str]:
     """文書を変えた PR の修正担当への基準の行（`wt` は doc.md を変える）。"""
-    block = criteria_decide.fixer_block(()) + criteria_decide.document_block(criteria_decide.FIXER, True)
+    block = (
+        criteria_decide.fixer_block(())
+        + fix_brief.fixer_lines(fix_brief.BriefInput())
+        + criteria_decide.document_block(criteria_decide.FIXER, True)
+    )
     # `doc.md` は設計書でも要求仕様のコピーでもないので、書き分けの小見出しを外した基準が渡る（#4543）
     return writing.without_distinction("\n".join(block)).splitlines()
 
@@ -368,6 +375,7 @@ def test_the_unit_file_reaches_the_reviewer_and_the_fixer_prompts(tmp_path: Path
         documents=False,
         distinction=False,
         requirements_copy=False,
+        brief=fix_brief.BriefInput(),
     )
     prep = SimpleNamespace(scope=scope_decide.Scope(scope_decide.FULL, None, ()), diff=tmp_path / "round1.diff", previous=None)
     prompts = {
@@ -416,6 +424,7 @@ def test_issue_4850_a_tests_only_fixer_gets_the_failures_and_no_findings(tmp_pat
         documents=False,
         distinction=False,
         requirements_copy=False,
+        brief=fix_brief.BriefInput(),
     )
     extra = fixer.FixInput((("pytest tests/test_a.py", "E assert 1 == 2"),), tests_only=True)
     lines = fixer._fix_prompt(run, [], (), tmp_path / "fix.json", extra).splitlines()
@@ -583,6 +592,7 @@ def _readme_run(tmp_path: Path, reader, mvv_branch: str = "main", base_commit: s
         documents=False,
         distinction=False,
         requirements_copy=False,
+        brief=fix_brief.BriefInput(),
         warnings=[],
         remote="upstream",
         mvv_branch=mvv_branch,

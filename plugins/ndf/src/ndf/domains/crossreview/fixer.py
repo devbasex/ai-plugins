@@ -16,7 +16,7 @@ from typing import Any, NamedTuple, Optional, Protocol
 from ndf.adapters import agents, claude, claude_choice, git, git_remote
 from ndf.contracts import limits, writing
 from ndf.core.converge import participants
-from ndf.domains.crossreview import criteria_decide, experiment, push, resume_decide, reviewed_pr, store, threads
+from ndf.domains.crossreview import criteria_decide, experiment, fix_brief, push, resume_decide, reviewed_pr, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.journal import FindingJournal
@@ -77,6 +77,7 @@ class FixRun(Protocol):
     documents: bool
     distinction: bool
     requirements_copy: bool
+    brief: fix_brief.BriefInput
     remote: str
     mvv_branch: Optional[str]
     target_repo: Optional[str]
@@ -128,6 +129,7 @@ def _fix_prompt(
     )
     lines += criteria_decide.fixer_block(run.cfg.settings.focus, run.snapshot)
     lines += criteria_decide.unit_block(criteria_decide.FIXER, run.cfg.unit)
+    lines += fix_brief.fixer_lines(run.brief)
     if run.requirements_copy:
         lines.append(criteria_decide.fixer_requirements_copy())
     readme = _readme_commit(run)
