@@ -678,7 +678,7 @@ def _cmd_run(a: argparse.Namespace) -> int:
         prompt_text = system_prompt(handoff.kind, handoff.state_dir, root / SKILLS_DIR, handoff.sources, prefix)
         done, report = _deliver(handoff, prompt_text, root, wd)
     metrics: dict[str, Any] = {"attempts": done.attempts, **({"launch": done.launch} if done.launch else {})}
-    if handoff.kind == worker_fix.CI_FIX and done.cause is None:
+    if worker_fix.is_ci_fix(handoff.kind) and done.cause is None:
         metrics[worker_fix.SEARCH_RECORD] = worker_fix.search_record(report)
     items: list[dict[str, Any]] = [{"kind": "session", "session": done.session, "result_file": str(handoff.result_file)}]
     log.info("worker の受け渡しを終えた", extra={"kind": handoff.kind, "attempts": done.attempts, "cause": done.cause})

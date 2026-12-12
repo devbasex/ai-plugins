@@ -163,8 +163,8 @@ def test_a_malformed_gap_keeps_an_ok_report_from_passing(tmp_path):
 
 
 def test_a_worker_that_asks_for_a_decision_returns_a_gate(tmp_path):
-    got = _outcome(tmp_path, {"status": "gate", "summary": "判断が要る"})
-    assert got["status"] == "gate" and "判断が要る" in got["summary"] and got["routes"]
+    got = _outcome(tmp_path, {"status": "gate", "summary": "判断が必要"})
+    assert got["status"] == "gate" and "判断が必要" in got["summary"] and got["routes"]
 
 
 def test_a_worker_that_finished_returns_ok_and_an_unreadable_report_is_bad_report(tmp_path):
@@ -268,9 +268,9 @@ def test_ci_fix_that_never_records_the_search_stops(tmp_path):
 
 
 def test_ci_fix_that_asks_stops_or_changed_no_definition_is_not_resumed(tmp_path):
-    # 判断が要る・できなかった結果と、語を空で書いた記録（変えた定義が無い直し）は再起動しない
+    # 判断が必要・できなかった結果と、語を空で書いた記録（変えた定義が無い直し）は再起動しない
     no_terms = {"status": "ok", "metrics": {**RECORDS, worker_fix.SEARCH_RECORD: {"terms": [], "files": []}}}
-    for i, body in enumerate(({"status": "gate", "summary": "判断が要る"}, {"status": "stopped", "summary": "直せない"}, no_terms)):
+    for i, body in enumerate(({"status": "gate", "summary": "判断が必要"}, {"status": "stopped", "summary": "直せない"}, no_terms)):
         location = tmp_path / f"w{i}"
         location.mkdir()
         h = _ci_fix(location)
@@ -285,7 +285,7 @@ def test_other_kinds_do_not_need_the_records(tmp_path):
 
 
 def test_fix_without_the_origin_of_the_failure_is_resumed_once_until_it_is_written(tmp_path):
-    # #4879 の受け入れ条件 32: `fix` は落ちの出所の記録だけが要る（期待値の直書きを探した記録は要らない）
+    # #4879 の受け入れ条件 32: `fix` は落ちの出所の記録だけが必要（期待値の直書きを探した記録は必要でない）
     h = _handoff(tmp_path)
     fake, calls = _replies(h, {"status": "ok"}, {"status": "ok", "metrics": {worker_fix.ORIGIN_RECORD: ORIGIN}})
     assert _delegate(h, call=fake).cause is None and len(calls) == 2
@@ -321,7 +321,7 @@ def _fixer(work, edit):
 @pytest.mark.parametrize("kind", ["ci-fix", "fix"])
 @pytest.mark.parametrize("weaken", [lambda p: p.unlink(), lambda p: p.write_text("@pytest.mark.skip\n" + p.read_text())])
 def test_run_turns_a_fix_that_weakens_a_test_into_a_gate(tmp_path, monkeypatch, capsys, kind, weaken):
-    # #4879 の受け入れ条件 32: テストを消すか skip を足した直しは済んだとせず、判断が要るとして返す
+    # #4879 の受け入れ条件 32: テストを消すか skip を足した直しは済んだとせず、判断が必要として返す
     work = _fix_repo(tmp_path, monkeypatch)
     assert _run_with(work, monkeypatch, _fixer(work, weaken), kind=kind) != 0
     got = json.loads(capsys.readouterr().out)

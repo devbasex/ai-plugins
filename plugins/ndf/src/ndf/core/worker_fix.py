@@ -5,8 +5,8 @@
 - 入力（`state_reads`）: 作業の定義の `reads` が挙げる保存先の結果のファイルのうち、在って読めるものを起動指示に載せる。
   落ちたチェックと開始時の先頭はステップの実行の時点で決まり、プランの差し込みの値（`inputs`）では渡せないためである
 - 記録（`record_missing`）: 済んだ結果ファイルに、探した語（`ci-fix`）と落ちの出所が無ければ、同じ会話で再起動させる
-- 弱めた直し（`weakened`）: 起動の前の HEAD との差分で、テストのファイルを消したか skip の印を足していれば、済んだ結果を
-  判断が要る（`gate`）に変える（`hold_weakened`）。担当の自己申告では、テストを消した直しも済んだと返りうるためである。
+- 弱めた直し（`weakened`）: 起動の前の HEAD との差分で、テストのファイルを消したか skip の抑制コメントを足していれば、済んだ結果を
+  判断が必要（`gate`）に変える（`hold_weakened`）。担当の自己申告では、テストを消した直しも済んだと返りうるためである。
   期待値を緩めたかは差分から決められないので、手順の文とレビューに任せる
 
 弱めた直しのファイルは結果の `items`（種類 `weakened_test`）に載せる。結果のコントラクトは `gaps` を `incomplete` の停止にだけ許す。
@@ -24,15 +24,15 @@ from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
-from ndf.adapters import git
+from ndf.adapters import git, git_parse
 from ndf.contracts import facts
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
 from ndf.contracts.worker_kinds import work_kinds
 from ndf.core.worker_guard import WorkerError
+from ndf.testing import related
 
 # CI の落ちを直す作業と、落ちを直す作業のすべて
-CI_FIX = "ci-fix"
-FIX_KINDS = (CI_FIX, "fix")
+FIX_KINDS = tuple(kind for kind, kind_def in work_kinds().items() if "reads" in kind_def)
 # 期待値の直書きを探した記録のキー（結果ファイルの metrics の下。#3188）
 SEARCH_RECORD = "expectation_search"
 # 落ちの出所の記録のキー（同上。#4879）
@@ -40,7 +40,7 @@ ORIGIN_RECORD = "failure_origin"
 # `ndf refactor run` の結果の写し。落ちを渡した停止の種類のときだけ読む（古い写しや別の理由の停止を読ませない）
 REFACTOR_FILE = "refactor.json"
 HANDOFF_CAUSES = ("pr_ci_failed", "pr_local_failed")
-# テストのファイルの形と skip の印の保存先
+# テストのファイルの形と skip の抑制コメントの保存先
 WEAKENING_FILE = "worker/test-weakening.json"
 # 前からの落ちかを確かめる読み取り用の作業場所（保存先から）
 ORIGIN_WORKTREE = Path("work") / "before"
@@ -72,21 +72,26 @@ ORIGIN_RULES = (
     "書き直すときだけである",
     "5. してはいけないこと: 自分のコミットの組（`own`）に無いコミットを `git revert`・`git reset` で打ち消す。期待値を緩める（完全一致を"
     "部分一致にする・比べる値を減らす・許す幅を広げる）。テストを消す。skip・xfail で外す。コミットの履歴を書き換える。テストを消すか "
-    "skip の印を足した直しは、`ndf worker run` が差分から見つけて判断が要る（gate）に変える",
-    "6. 直せない（認証・外部のサービスの障害・人の判断が要る仕様の食い違い）なら、直さずに status を `gate` にし、理由と、落ちを"
+    "skip の抑制コメントを足した直しは、`ndf worker run` が差分から見つけて判断が必要（gate）に変える",
+    "6. 直せない（認証・外部のサービスの障害・人の判断が必要な仕様の食い違い）なら、直さずに status を `gate` にし、理由と、落ちを"
     "持ち込んだコミットを summary に書いて返す",
     f"7. 結果ファイルの metrics.{ORIGIN_RECORD} に、`preexisting`（前からの落ちか。真偽）・`checks`（直した落ちの名前の並び）・"
     "`introduced_by`（落ちを持ち込んだコミットの並び。この PR の変更による落ちなら空でよい）・`fixed_by`（足したコミットの並び）を書く",
 )
 # 済んだ結果ファイルに記録が無いときに再起動する文（記録のキー → 文）
 RECORD_PROMPTS = {
-    SEARCH_RECORD: f"結果ファイルの metrics.{SEARCH_RECORD} に、期待値の直書きを探した語（terms）と見つけたテストのファイル（files）が要る。",
-    ORIGIN_RECORD: f"結果ファイルの metrics.{ORIGIN_RECORD} に、落ちの出所（preexisting・checks・introduced_by・fixed_by）が要る"
+    SEARCH_RECORD: f"結果ファイルの metrics.{SEARCH_RECORD} に、期待値の直書きを探した語（terms）と見つけたテストのファイル（files）が必要。",
+    ORIGIN_RECORD: f"結果ファイルの metrics.{ORIGIN_RECORD} に、落ちの出所（preexisting・checks・introduced_by・fixed_by）が必要"
     "（preexisting が真なら introduced_by を空にしない）。",
 }
 
 
 # --- 手順と入力 -------------------------------------------------------------------------------
+
+
+def is_ci_fix(kind: str) -> bool:
+    """CI の落ちを直す作業なら真（期待値の直書きを探す記録が加わる）。"""
+    return kind == "ci-fix"
 
 
 def fix_rules(kind: str, state_dir: Path) -> tuple[str, ...]:
@@ -95,7 +100,7 @@ def fix_rules(kind: str, state_dir: Path) -> tuple[str, ...]:
         return ()
     worktree = shlex.quote(str(state_dir / ORIGIN_WORKTREE))
     origin = tuple(line.replace("{worktree}", worktree) for line in ORIGIN_RULES)
-    return (*SEARCH_RULES, "", *origin) if kind == CI_FIX else origin
+    return (*SEARCH_RULES, "", *origin) if is_ci_fix(kind) else origin
 
 
 def _readable(path: Path) -> bool:
@@ -128,51 +133,51 @@ def rules_section(kind: str, state_dir: Path) -> str:
 # --- 済んだ結果の記録 -------------------------------------------------------------------------
 
 
-def _strings(value: Any) -> bool:
+def _string_list(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) for v in value)
 
 
-def _record(report: Any, name: str, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:
+def _result_record(report: Any, name: str, keys: tuple[str, ...]) -> Optional[dict[str, Any]]:
     """結果ファイルの `metrics` の記録 `name`。`keys` のどれかが文字列の並びでなければ None。"""
     metrics = report.get("metrics") if isinstance(report, dict) else None
     record = metrics.get(name) if isinstance(metrics, dict) else None
-    return record if isinstance(record, dict) and all(_strings(record.get(k)) for k in keys) else None
+    return record if isinstance(record, dict) and all(_string_list(record.get(k)) for k in keys) else None
 
 
 def search_record(report: Any) -> Optional[dict[str, list[str]]]:
     """解いた結果ファイル `report` の、期待値の直書きを探した記録（探した語 `terms` と見つけたテストのファイル `files`）。
 
     形が違えば None（探していないとみなす）。変えた定義が無い修正は語を空の並びで書く。"""
-    record = _record(report, SEARCH_RECORD, ("terms", "files"))
+    record = _result_record(report, SEARCH_RECORD, ("terms", "files"))
     return {"terms": record["terms"], "files": record["files"]} if record is not None else None
 
 
-def _done(report: Any) -> bool:
+def _succeeded(report: Any) -> bool:
     return isinstance(report, dict) and report.get("status") == OK
 
 
 def origin_missing(report: Any) -> bool:
-    """済んだ（status が ok の）結果に、形の合う落ちの出所の記録が無ければ真。前からの落ちなら持ち込んだコミットが要る。"""
-    if not _done(report):
+    """済んだ（status が ok の）結果に、形の合う落ちの出所の記録が無ければ真。前からの落ちなら持ち込んだコミットが必要。"""
+    if not _succeeded(report):
         return False
-    record = _record(report, ORIGIN_RECORD, ("checks", "introduced_by", "fixed_by"))
+    record = _result_record(report, ORIGIN_RECORD, ("checks", "introduced_by", "fixed_by"))
     if record is None or not isinstance(record.get("preexisting"), bool):
         return True
     return record["preexisting"] and not record["introduced_by"]
 
 
 def records_of(kind: str) -> tuple[str, ...]:
-    """済んだ結果ファイルに要る記録のキー。落ちを直さない作業種別は空。"""
+    """済んだ結果ファイルに必要な記録のキー。落ちを直さない作業種別は空。"""
     if kind not in FIX_KINDS:
         return ()
-    return (SEARCH_RECORD, ORIGIN_RECORD) if kind == CI_FIX else (ORIGIN_RECORD,)
+    return (SEARCH_RECORD, ORIGIN_RECORD) if is_ci_fix(kind) else (ORIGIN_RECORD,)
 
 
 def record_missing(kind: str, report: Any) -> bool:
-    """済んだ結果ファイルに、作業種別 `kind` に要る記録のどれかが無ければ真。判断が要る・できなかった結果は偽。"""
-    if kind not in FIX_KINDS or not _done(report):
+    """済んだ結果ファイルに、作業種別 `kind` に必要な記録のどれかが無ければ真。判断が必要・できなかった結果は偽。"""
+    if kind not in FIX_KINDS or not _succeeded(report):
         return False
-    return origin_missing(report) or (kind == CI_FIX and search_record(report) is None)
+    return origin_missing(report) or (is_ci_fix(kind) and search_record(report) is None)
 
 
 def record_prompt(kind: str) -> str:
@@ -185,7 +190,7 @@ def record_prompt(kind: str) -> str:
 
 @dataclass(frozen=True)
 class Weakening:
-    """弱めた直し。消したテストのファイルと、skip の印を足したテストのファイルと印の組。どれも空なら偽。
+    """弱めた直し。消したテストのファイルと、skip の抑制コメントを足したテストのファイルと抑制コメントの組。どれも空なら偽。
 
     `unreadable` は差分を読めなかった理由（担当が履歴を書き換えたなど）で、確かめられないので当たったとみなす。"""
 
@@ -198,7 +203,7 @@ class Weakening:
 
 
 class _Forms(NamedTuple):
-    """テストのファイルの形（ディレクトリの名前とファイル名の形）と、skip の印。"""
+    """テストのファイルの形（ディレクトリの名前とファイル名の形）と、skip の抑制コメント。"""
 
     dirs: frozenset[str]
     names: tuple[str, ...]
@@ -210,13 +215,13 @@ def _forms() -> _Forms:
     """`WEAKENING_FILE` と領域の表 `test-files` から読む。欠けか形の誤りは `ContractError`。"""
     raw = contracts.load_json(WEAKENING_FILE)
     paths, markers = (raw.get(k) if isinstance(raw, dict) else None for k in ("test_paths", "skip_markers"))
-    if not (_strings(paths) and _strings(markers) and paths and markers):
+    if not (_string_list(paths) and _string_list(markers) and paths and markers):
         raise contracts.ContractError(f"{WEAKENING_FILE} の test_paths・skip_markers が空でない文字列の並びでない")
     try:
         compiled = tuple(re.compile(m) for m in markers)
     except re.error as exc:
         raise contracts.ContractError(f"{WEAKENING_FILE} の skip_markers を正規表現として読めない: {exc}") from None
-    shared = [r["pattern"] for r in facts.rows("test-files", where="name") if "role" not in r or r["role"] == "test"]
+    shared = [r["pattern"] for r in facts.rows(related.TABLE, where="name") if "role" not in r or r["role"] == "test"]
     names = (*(p for p in paths if not p.endswith("/")), *shared)
     return _Forms(frozenset(p.rstrip("/") for p in paths if p.endswith("/")), names, compiled)
 
@@ -241,18 +246,18 @@ def head_before(kind: str, cwd: Path) -> Optional[str]:
         raise WorkerError("precondition", f"作業 {kind} の作業場所 {cwd} の HEAD を読めない: {exc}") from None
 
 
-def _changes(repo: git.Git, before: str) -> Iterator[tuple[str, tuple[str, ...]]]:
+def _changed_files(repo: git.Git, before: str) -> Iterator[tuple[str, tuple[str, ...]]]:
     """`before` から HEAD までに変わったファイルの、状態の 1 文字とパス（名前の変更と移動は元と先の 2 つ）。"""
-    fields = iter(repo.run_bytes("diff", "-M", "--name-status", "-z", before, "HEAD", "--").decode("utf-8", "surrogateescape").split("\0"))
+    fields = iter(repo.run_bytes("diff", "-M", "--name-status", "-z", before, "HEAD", "--").decode("utf-8", git_parse.SURROGATE).split("\0"))
     for status in fields:
         if status:
             yield status[0], tuple(next(fields) for _ in range(2 if status[0] in "RC" else 1))
 
 
 def _added_marker(repo: git.Git, before: str, paths: tuple[str, ...]) -> Optional[str]:
-    """ファイル 1 つの差分で足した行に、最初に見つけた skip の印。無ければ None。"""
+    """ファイル 1 つの差分で足した行に、最初に見つけた skip の抑制コメント。無ければ None。"""
     # パスは字のまま読ませる（`[id].test.ts` を pathspec の形と読ませない）
-    raw = repo.run_bytes("--literal-pathspecs", "diff", "-M", "-U0", *git.FIXED_DIFF, before, "HEAD", "--", *paths)
+    raw = repo.run_bytes("diff", "-M", "-U0", *git.FIXED_DIFF, before, "HEAD", "--", *(f":(literal){p}" for p in paths))
     in_hunk = False
     for line in raw.decode("utf-8", "replace").split("\n"):
         in_hunk = in_hunk or line.startswith("@@")
@@ -265,12 +270,12 @@ def _added_marker(repo: git.Git, before: str, paths: tuple[str, ...]) -> Optiona
 
 
 def weakened(cwd: Path, before: str) -> Weakening:
-    """`before` から HEAD までの差分の弱めた直し。名前の変更と移動は、消したとも印を足したともみなさない。"""
+    """`before` から HEAD までの差分の弱めた直し。名前の変更と移動は、消したとも抑制コメントを足したともみなさない。"""
     try:
         repo = git.Git(git.Git(cwd).toplevel())
         if not repo.is_ancestor(before, "HEAD"):
             return Weakening(unreadable=f"起動の前の HEAD {before[:12]} が今の履歴に無い（履歴を書き換えた）")
-        changed = [(status, paths) for status, paths in _changes(repo, before) if _is_test(paths[-1])]
+        changed = [(status, paths) for status, paths in _changed_files(repo, before) if _is_test(paths[-1])]
         deleted = tuple(paths[0] for status, paths in changed if status == "D")
         marked = ((paths[-1], _added_marker(repo, before, paths)) for status, paths in changed if status != "D")
         return Weakening(deleted, tuple((path, marker) for path, marker in marked if marker is not None))
@@ -281,16 +286,16 @@ def weakened(cwd: Path, before: str) -> Weakening:
 def _weakened_items(found: Weakening) -> list[dict[str, str]]:
     """弱めた直しの項目（結果の `items`）。"""
     rows = [(path, "テストのファイルを消した") for path in found.deleted]
-    rows += [(path, f"skip の印 {marker} を足した") for path, marker in found.skipped]
+    rows += [(path, f"skip の抑制コメント {marker} を足した") for path, marker in found.skipped]
     items = [{"kind": WEAKENED_ITEM, "path": path, "reason": reason} for path, reason in rows]
     return items + ([{"kind": WEAKENED_ITEM, "reason": found.unreadable}] if found.unreadable else [])
 
 
 def hold_weakened(cwd: Path, before: Optional[str], report: Any) -> tuple[Any, list[dict[str, str]]]:
-    """済んだ結果ファイル `report` の直しがテストを弱めていれば、判断が要る（gate）に変えたコピーと、当たったファイルの項目を返す。
+    """済んだ結果ファイル `report` の直しがテストを弱めていれば、判断が必要（gate）に変えたコピーと、当たったファイルの項目を返す。
 
     弱めていないか、済んでいないか、落ちを直さない作業（`before` が None）なら `report` のまま。"""
-    if before is None or not _done(report):
+    if before is None or not _succeeded(report):
         return report, []
     items = _weakened_items(weakened(cwd, before))
     if not items:

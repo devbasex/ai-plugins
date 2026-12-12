@@ -1,5 +1,5 @@
 {
-  "summary": "直す担当（作業 ci-fix・fix）の直しがテストを弱めたかを、差分から見分ける形。test_paths はテストのファイルの形で、末尾が / の行はディレクトリの 1 ステップの名前、ほかはファイル名全体を fnmatch の形で照らす（領域の表 domains/test-files.json の役割 test の名前の行も合わせて使うので、その表に無い形もここに置く）。skip_markers は、足した行に re.search で当たれば skip の印を足したとみなす正規表現。sys.exit( や latest.skip( のように名前の一部が同じ呼び出しには当てない。言語ごとの一般的な形だけを持ち、リポジトリに固有の名前を置かない",
+  "summary": "直す担当（作業 ci-fix・fix）の直しがテストを弱めたかを、差分から見分ける形。test_paths はテストのファイルの形で、末尾が / の行はディレクトリの 1 ステップの名前、ほかはファイル名全体を fnmatch の形で照らす（領域の表 domains/test-files.json の役割 test の名前の行も合わせて使うので、その表に無い形もここに置く）。skip_markers は、足した行に re.search で当たれば skip の抑制コメントを足したとみなす正規表現。sys.exit( や latest.skip( のように名前の一部が同じ呼び出しには当てない。言語ごとの一般的な形だけを持ち、リポジトリに固有の名前を置かない",
   "test_paths": [
     "tests/",
     "test_*.py",

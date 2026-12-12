@@ -155,7 +155,7 @@ def test_lines_that_only_look_like_a_skip_do_not_hit(repo, line):
 
 
 def test_an_ordinary_fix_does_not_hit(repo):
-    # 期待値の書き直し・ソースの削除・ソースの中の語・印を消した行は、弱めた直しでない
+    # 期待値の書き直し・ソースの削除・ソースの中の語・抑制コメントを消した行は、弱めた直しでない
     before = _head(repo)
     _put(repo, "tests/test_a.py", BEFORE["tests/test_a.py"].replace("== 1", "== 2"))
     _put(repo, "tests/test_marked.py", BEFORE["tests/test_marked.py"].replace("@pytest.mark.skip\n", ""))
