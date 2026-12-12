@@ -428,38 +428,29 @@ class Publisher:
         self._visibility = got[self.hub.repo]
         self._seen.update({r.lower(): v for r, v in got.items()})
 
-    def _sort_names(self, texts: Sequence[str], is_path: Callable[[str], bool]) -> tuple[set[str], set[str]]:
+    def _sort_names(self, texts: Sequence[str]) -> tuple[set[str], set[str]]:
         """`_sort_refs` の分けに、単独で現れる完全名の形の語を足す。照会するものと、照会せずに伏せるもの。
 
-        照会するのは、リポジトリと判断できる名前（URL・番号付きの参照・書き先と、書き先と同じ所有者の名前）だけである。
-        ほかの語は、非公開のパスなどを GitHub へ送らないよう照会せず、`is_path` が作業場所のパスと確かめたものだけを残して伏せる。
+        照会するのは、URL・番号付きの参照として本文に出るリポジトリと、書き先だけである。それらに無い `<語>/<語>` は
+        非公開のパスや別の組織の非公開のリポジトリかもしれないので、GitHub へ送らず、公開とも見なさずに伏せる。
         """
         asked, hidden = self._sort_refs(texts, True)
-        known = {r.lower() for r in asked | hidden}
-        owner = self.hub.repo.partition("/")[0].lower()
+        known = {r.lower() for r in asked}
         for text in texts:
             secrets = run_log.secret_spans(text)
             for m in _FULL_NAME.finditer(text):
-                name = m["repo"]
-                own = name.partition("/")[0].lower() == owner
-                if _tainted(name, m.span(), secrets):
-                    hidden.add(name)
-                elif name.lower() in known:
-                    continue
-                elif own and not is_path(name):
-                    asked.add(name)
-                elif own or not is_path(name):
-                    hidden.add(name)
+                if m["repo"].lower() not in known or _tainted(m["repo"], m.span(), secrets):
+                    hidden.add(m["repo"])
         dirty = {r.lower() for r in hidden}
-        return set({r.lower(): r for r in sorted(asked) if r.lower() not in dirty}.values()), hidden
+        return {r for r in asked if r.lower() not in dirty}, hidden
 
-    def guarded_each(self, texts: Sequence[str], is_path: Callable[[str], bool]) -> list[Optional[str]]:
+    def guarded_each(self, texts: Sequence[str]) -> list[Optional[str]]:
         """本文ごとに、公開の書き先として伏せた文。公開範囲を照会できなかった参照を持つ本文だけを None にする（#4431）。
 
         `guarded(assume_public=True)` の検査に、単独で現れるほかのリポジトリの完全名を足す（`_sort_names`）。照会は全体で 1 回に
-        まとめる。`is_path` は `<語>/<語>` が作業場所のパスかを返す。
+        まとめる。
         """
-        asked, hidden = self._sort_names(texts, is_path)
+        asked, hidden = self._sort_names(texts)
         failed: set[str] = set()
         try:
             self._read_refs(asked)

@@ -14,7 +14,6 @@
 
 from __future__ import annotations
 
-import functools
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -36,9 +35,6 @@ ITEM_KEYS = frozenset({"finding", "outcome", "reason", "withheld"})
 
 # 本文の並びを伏せた並びにする関数。照会に失敗した参照を持つ本文は None。照会の用意ができなければ全体が None
 Guard = Callable[[Sequence[str]], Optional[list[Optional[str]]]]
-
-# インデックスのサブモジュールの項目のモード
-_SUBMODULE = "160000"
 
 
 def _filled(value: Any) -> bool:
@@ -100,35 +96,15 @@ def guard_items(items: Sequence[Mapping[str, Any]], guard: Guard) -> list[dict[s
     return out
 
 
-def tracked_path(repo: git.Git) -> Callable[[str], bool]:
-    """`<語>/<語>` が作業場所で git が追跡するパス（ファイルの末尾の 2 区切りか、根からの 2 区切り）かを返す関数。
-
-    一覧は初めて使うときに 1 回だけ読む。途中の 2 区切りとサブモジュールは、中に置いた別のリポジトリの名前
-    （`vendor/<所有者>/<リポジトリ>`）のことがあるので数えない。読めなければ、どの語もパスと見なさない（伏せる側へ倒す）。
-    """
-
-    @functools.cache
-    def names() -> frozenset[str]:
-        try:
-            rows = repo.run_bytes("ls-files", "-s", "-z").decode("utf-8", "replace").split("\0")
-        except (git.GitError, OSError):
-            log.warning("追跡するファイルの一覧を読めなかったため、パスの形の語も伏せる")
-            return frozenset()
-        paths = [path.split("/") for meta, _, path in (row.partition("\t") for row in rows) if not meta.startswith(_SUBMODULE)]
-        return frozenset("/".join(pair) for parts in paths if len(parts) > 1 for pair in (parts[-2:], parts[:2]))
-
-    return lambda name: name in names()
-
-
-def publisher_guard(publisher: Publisher, is_path: Callable[[str], bool]) -> Guard:
-    """秘密と非公開のリポジトリへの参照を `publisher.guarded_each` で伏せる `Guard`。`is_path` は `tracked_path` の関数。
+def publisher_guard(publisher: Publisher) -> Guard:
+    """秘密と非公開のリポジトリへの参照を `publisher.guarded_each` で伏せる `Guard`。
 
     先に `run_log.redact` を通さず原文のまま渡す。秘密を先に置き換えると、秘密と重なる参照が参照の形に一致しなくなり、
     組織名や Issue のパスが残るためである（秘密の規則は `guarded_each` が同じものを当てる）。
     """
 
     def guard(texts: Sequence[str]) -> Optional[list[Optional[str]]]:
-        guarded = publisher.guarded_each(texts, is_path)
+        guarded = publisher.guarded_each(texts)
         if None in guarded:
             log.warning("公開範囲を照会できなかった参照を持つ項目は、処理の記録の本文を保存しない")
         return guarded
@@ -143,9 +119,8 @@ def remote_guard(cwd: Path) -> Guard:
     def guard(texts: Sequence[str]) -> Optional[list[Optional[str]]]:
         if not cached:
             try:
-                repo = git.Git(cwd)
-                hub = github.GitHub(repo.remote_repo(), github.client())
-                cached.append(publisher_guard(Publisher(hub), tracked_path(repo)))
+                hub = github.GitHub(git.Git(cwd).remote_repo(), github.client())
+                cached.append(publisher_guard(Publisher(hub)))
             except (git.GitError, OSError, GitHubError):
                 log.warning("GitHub のクライアントを作れなかったため、処理の記録の本文を保存しない")
                 cached.append(None)

@@ -256,23 +256,19 @@ def test_assume_public_does_not_look_up_a_bare_name_holding_a_secret(monkeypatch
     assert stub.asked == [] and secret not in got and "acme" not in got
 
 
-def test_guarded_each_asks_only_about_names_known_to_be_repositories() -> None:
-    # 単独の名前で照会するのは書き先と同じ所有者のものだけ。ほかは送らずに伏せ、作業場所のパスと確かめたものは残す
+def test_guarded_each_hides_bare_names_without_asking_unless_a_reference_backs_them() -> None:
+    # 単独の名前は、URL か番号付きの参照の裏付けがあるものだけを照会する。書き先と同じ所有者でも、ほかは送らずに伏せる
     owner = PUBLIC_REPO.partition("/")[0]
-    stub = StubHub(PUBLIC_REPO, {f"{owner}/sibling": "PUBLIC"})
-    kept = f"{owner}/sibling と core/worker.py と docs/a/b.md と https://example.com/a/b と docs/..."
-    text = f"other-org/hidden. と docs/internal-roadmap.md と {owner}/secret-one.git と {owner}/notes.md と {kept}"
-    paths = {"core/worker.py", f"{owner}/notes.md"}
-    got = publish.Publisher(stub, ACCOUNTS).guarded_each([text], paths.__contains__)  # type: ignore[arg-type]
+    stub = StubHub(PUBLIC_REPO, {"other-org/open": "PUBLIC"})
     hidden = publish.PRIVATE_REF_TEXT
-    assert got == [f"{hidden}. と {hidden} と {hidden} と {hidden} と {kept}"]
-    assert stub.asked == [[f"{owner}/secret-one", f"{owner}/sibling"]]
-
-
-def test_guarded_each_hides_a_bare_name_known_from_a_reference_even_if_it_looks_like_a_path() -> None:
-    stub = StubHub(PUBLIC_REPO, {})
-    got = publish.Publisher(stub, ACCOUNTS).guarded_each(["other-org/hidden#1", "other-org/hidden"], lambda name: True)  # type: ignore[arg-type]
-    assert got == [publish.PRIVATE_REF_TEXT] * 2 and stub.asked == [["other-org/hidden"]]
+    texts = [
+        f"other-org/hidden. と {owner}/internal-roadmap.md と core/worker.py と other-org/private",
+        "other-org/open と docs/a/b.md と https://example.com/a/b と docs/...",
+        "https://github.com/other-org/open/pull/1 と other-org/private#2",
+    ]
+    got = publish.Publisher(stub, ACCOUNTS).guarded_each(texts)  # type: ignore[arg-type]
+    assert got == [f"{hidden}. と {hidden} と {hidden} と {hidden}", texts[1], f"https://github.com/other-org/open/pull/1 と {hidden}"]
+    assert stub.asked == [["other-org/open", "other-org/private"]]
 
 
 def test_spellings_of_one_repository_are_looked_up_once() -> None:

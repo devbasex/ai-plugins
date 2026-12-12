@@ -157,8 +157,9 @@ plugins/ndf/
 秘匿の契約:
 
 - **秘密と参照の範囲は、どちらも伏せる前の原文の上で求め、1 回で置き換える。** 先に `run_log.redact` を通してから `Publisher` に渡してはならない。秘密を先に置き換えると、秘密を含む URL が伏せ字で分断されて参照の形に一致しなくなり、組織名や Issue のパスが残るためである。秘密と重なる参照は照会せず、全体を伏せる（秘密の規則は `run_log.redact` と同じものを `Publisher` が当てる）
-- **GitHub に照会するのは、リポジトリと判断できる名前だけにする。** URL・番号付きの参照・作業先のリポジトリ・作業先と同じ所有者の完全名が当たる。ほかの `<語>/<語>` は非公開のパスかもしれず、照会すると GitHub へ送ることになるので照会しない
-- **照会しない `<語>/<語>` は、作業場所で git が追跡するパスだけを残し、ほかは伏せる。** 別の所有者の非公開のリポジトリと、`and/or` のような語の組は形では区別できない。漏らさない側を選び、語の組や追跡していないパスも伏せることを受け入れる
+- **GitHub に照会するのは、URL か番号付きの参照として記録に出るリポジトリと、作業先のリポジトリだけにする。** ほかの `<語>/<語>` は、作業先と所有者が同じでも、公開していないファイルのパスかもしれない。照会するとその文字列を GitHub へ送ることになるので、照会しない
+- **照会しない `<語>/<語>` は、すべて伏せる。** 別の組織の非公開のリポジトリ・ファイルのパス・`and/or` のような語の組は、形だけでは区別できない。そのため、`core/worker.py` のような 2 区切りのパスも記録から読めなくなる。名前を漏らさないことを優先し、これを受け入れる。3 区切り以上のパス（`src/core/worker.py` など）は、リポジトリの完全名の形ではないので残る
+  - 採らなかった案: git が追跡するパスと一致する語を残す。追跡していることは公開の根拠にならず、非公開のリポジトリのファイル名や、`vendor/<所有者>/<リポジトリ>` に置いた別の組織のリポジトリ名が残る。記録ごとに `git ls-files` の起動も 1 回増える
 - **照会は記録の全体で 1 回にまとめる。** 失敗したら、その照会に依存する項目だけを `withheld` にする
 
 ### 関数の仕様
@@ -168,9 +169,8 @@ plugins/ndf/
 | `Guard` | `core/change_request.py` | 新設（型） | `Callable[[Sequence[str]], Optional[list[Optional[str]]]]` | 本文の並びを伏せた並びにする関数。照会に失敗した参照を持つ本文は None。照会の用意ができなければ全体が None |
 | `check_items` | `core/change_request.py` | 新設 | `check_items(raw: Any, *, guarded: bool = False) -> tuple[list[dict[str, Any]], list[str]]` | 記録を項目の並びと、形の誤りの文の並びに分ける。`guarded` は、NDF が秘匿した後の記録を確かめるときに真にする（下の表） |
 | `guard_items` | `core/change_request.py` | 新設 | `guard_items(items: Sequence[Mapping[str, Any]], guard: Guard) -> list[dict[str, Any]]` | 形を通った項目の `finding`・`reason` を、全体を 1 回で `guard` に渡して伏せる。None の本文を持つ項目だけを `withheld` にする |
-| `tracked_path` | `core/change_request.py` | 新設 | `tracked_path(repo: git.Git) -> Callable[[str], bool]` | `<語>/<語>` が、git が追跡するファイルの末尾の 2 区切りか根からの 2 区切りかを返す関数を組む。一覧は初めて使うときに 1 回だけ読む |
-| `Publisher.guarded_each` | `adapters/publish.py` | 新設 | `guarded_each(texts: Sequence[str], is_path: Callable[[str], bool]) -> list[Optional[str]]` | 上の秘匿の契約で本文ごとに伏せる。照会に失敗した参照を持つ本文は None |
-| `publisher_guard` | `core/change_request.py` | 新設 | `publisher_guard(publisher: Publisher, is_path: Callable[[str], bool]) -> Guard` | 原文のまま `publisher.guarded_each` に渡す関数を組む。`is_path` には `tracked_path` の関数を渡す |
+| `Publisher.guarded_each` | `adapters/publish.py` | 新設 | `guarded_each(texts: Sequence[str]) -> list[Optional[str]]` | 上の秘匿の契約で本文ごとに伏せる。照会に失敗した参照を持つ本文は None |
+| `publisher_guard` | `core/change_request.py` | 新設 | `publisher_guard(publisher: Publisher) -> Guard` | 原文のまま `publisher.guarded_each` に渡す関数を組む |
 | `guard_change_request` | `core/worker_outcome.py` | 新設 | `guard_change_request(checked: Checked, guard: Guard) -> Checked` | 確かめた outputs に `change_request` があれば、形の確かめと秘匿を通した値に置き換える。形の誤りは欠け（`gaps`）にする |
 | 結果を返す箇所 | `core/worker.py` | 変更 | 変えない | `require_outputs` の直後に、作業場所のリモートの GitHub クライアントで組んだ `publisher_guard` を渡して `guard_change_request` を呼ぶ |
 
