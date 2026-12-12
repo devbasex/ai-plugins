@@ -265,12 +265,12 @@ def test_resuming_sends_only_the_recorded_fix_to_the_branches_without_it(pushed_
     git_sandbox.sh(pushed_repo, "commit", "-q", "--allow-empty", "-m", "利用者の別の変更")
     if design_moved:
         git_sandbox.sh(pushed_repo, "push", "-q", "origin", f"HEAD:refs/heads/{DESIGN_BRANCH}")
-    design = _tips(pushed_repo)[DESIGN_BRANCH]
+    before = _tips(pushed_repo)
     row = {"kind": "review_pending", "repo": "o/r", "check": "c0", "branch": DESIGN_BRANCH, "commit": fix, "docs": ["d.md"]}
     monkeypatch.setattr(gate.reading, "doc_rows", lambda: [row])
-    got = gate.open_review_again(_gate_run(pushed_repo, tips=_tips(pushed_repo)))
+    got = gate.open_review_again(_gate_run(pushed_repo, tips=before))
     assert got is not None and got["outputs"]["review_again"]["commit"] == fix
-    assert _tips(pushed_repo) == {BRANCH: fix, DESIGN_BRANCH: design if design_moved else fix}
+    assert _tips(pushed_repo) == {BRANCH: fix, DESIGN_BRANCH: before[DESIGN_BRANCH] if design_moved else fix}
 
 
 class _ResumeGit:
