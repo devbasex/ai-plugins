@@ -182,9 +182,9 @@ def _recorded_range(record: Mapping[str, Any]) -> Optional[push.FixedRange]:
 
 
 def _unsent_report(cfg: RunConfig) -> Optional[tuple[push.FixedRange, Any]]:
-    """前の起動が送っていない修正の範囲と、修正担当が報告したコミット（無ければ None）。範囲は、NDF が修正担当の起動の前後に読んで状態ファイルへ
-    記録したものだけを返し、結果ファイルの報告からは決めない（報告されたコミットまでの間に、修正担当以外のコミットが無いと
-    確かめられない）。
+    """前の起動が送っていない修正の範囲と、範囲と照らす報告のコミット（照らし終えていれば None）の組。無ければ None。
+    範囲は、NDF が修正担当の起動の前後に読んで状態ファイルへ記録したものだけを返し、結果ファイルの報告からは決めない
+    （報告されたコミットまでの間に、修正担当以外のコミットが無いと確かめられない）。
 
     修正担当が終わってから結果を読み込む前に止まっていれば、ラウンドの記録の範囲（`rd.FIX_RANGE`。結果ファイルを
     読めるときだけ）を返す。範囲の外のコミットが混ざって送るのをやめた修正（`rd.WITHHELD`）は、載せ直すと次の範囲に入るので
@@ -200,7 +200,7 @@ def _unsent_report(cfg: RunConfig) -> Optional[tuple[push.FixedRange, Any]]:
     if not isinstance(fix, dict) or "pushed" in fix or rd.WITHHELD in fix or fix.get(rd.ADVANCED) is False:
         return None
     fixed = _recorded_range(fix)
-    return None if fixed is None else (fixed, fix.get("commit"))
+    return None if fixed is None else (fixed, None if fix.get(rd.COMMIT_CHECKED) else fix.get("commit"))
 
 
 def unsent_fix(cfg: RunConfig) -> Optional[push.FixedRange]:
@@ -210,14 +210,14 @@ def unsent_fix(cfg: RunConfig) -> Optional[push.FixedRange]:
 
 
 def _resendable(cfg: RunConfig, g: git.Git) -> Optional[push.FixedRange]:
-    """載せ直して送ってよい修正の範囲。報告されたコミットが範囲の最後の祖先でなければ、初めの送信（`push.push_fix`）と同じく
-    送らない。載せ直すと SHA が変わって照らせないので、載せ直す前に確かめる。"""
+    """載せ直して送ってよい修正の範囲。報告されたコミットが範囲に無ければ、初めの送信と同じく送らない（`push.within`）。
+    載せ直すと SHA が変わって照らせないので、載せ直す前に確かめる。"""
     found = _unsent_report(cfg)
     if found is None:
         return None
     fixed, commit = found
     try:
-        known = not (isinstance(commit, str) and commit) or g.is_ancestor(commit, fixed.sha)
+        known = push.within(g, commit, fixed.sha)
     except git.GitError:  # 報告されたコミットが手元に無ければ、確かめられないので送らない
         known = False
     return fixed if known else None

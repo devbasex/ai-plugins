@@ -47,6 +47,9 @@ LAST_COMMIT = "last_commit"
 # 修正の記録に置く、その修正が始まったコミット（送れなかった修正の載せ直しは `START_COMMIT..LAST_COMMIT` に限る。#4912）
 START_COMMIT = "start_commit"
 WITHHELD = "push_withheld"
+# 修正の記録に置く、載せ直す前の範囲に報告のコミットがあると確かめたか（真だけを書く）。載せ直すと範囲の SHA が変わり、報告のコミット（`commit`。
+# 書き換えない）とは照らせなくなる（#4912）
+COMMIT_CHECKED = "commit_checked"
 # ラウンドの記録に置く、修正担当の起動の前後に NDF が読んだ範囲（`START_COMMIT`・`LAST_COMMIT`）。修正担当が終わった直後に保存し、
 # 結果を読み込めば修正の記録へ移す。残っていれば、その間で止まった。`FOR_TESTS` はテストの修正の起動か（#4912）
 FIX_RANGE = "fix_range"

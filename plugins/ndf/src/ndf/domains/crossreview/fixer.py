@@ -379,11 +379,11 @@ def reopen_lost(run: FixRun, synced: worktree.SyncResult, fix: Any) -> None:
     run.journal.reopen(store.list_of(fix, "fixed"))
 
 
-def _set_range(fix: dict[str, Any], start: str, last: str) -> None:
-    """修正の記録の範囲を `start..last` にする。載せ直して範囲が変わったときは、載せ直す前に照らした報告のコミットも
-    `last` にする（次の起動が、変わる前の SHA を範囲の外と読まない）。"""
-    if fix.get(rd.LAST_COMMIT) != last and fix.get("commit"):
-        fix["commit"] = last
+def _set_range(fix: dict[str, Any], start: str, last: str, checked: bool) -> None:
+    """修正の記録の範囲を `start..last` にする。報告のコミットは書き換えず、載せ直して範囲が変わったときは、載せ直す前に
+    照らし終えている（`checked`）ことを残す（次の起動が、変わる前の SHA を範囲の外と読まない）。"""
+    if checked and fix.get(rd.LAST_COMMIT) != last:
+        fix[rd.COMMIT_CHECKED] = True
     fix[rd.START_COMMIT], fix[rd.LAST_COMMIT] = start, last
 
 
@@ -399,7 +399,7 @@ def send_fix(
     commit = fix.get("commit") if check_commit and isinstance(fix.get("commit"), str) else None
     if run.cfg.isolated and (fix.get(rd.START_COMMIT), fix.get(rd.LAST_COMMIT)) != (reviewed_head, head):
         # 載せ直した修正は、送る前に止まっても次の起動が同じ範囲を読めるように、載せ直した後の範囲を先に残す
-        _set_range(fix, reviewed_head, head)
+        _set_range(fix, reviewed_head, head, True)
         run.save()
     to, refused = run.destination() if run.cfg.isolated else (None, "")
     if refused:
@@ -425,7 +425,8 @@ def send_fix(
         fix[rd.WITHHELD] = sent.reason
     elif sent.head is not None:
         # 載せ直した後に送れなければ、載せ直した方
-        _set_range(fix, str(sent.origin_head) if sent.rebased else reviewed_head, sent.head)
+        checked = check_commit or run.cfg.isolated  # 専用の作業場所の送り直しは、同期の前に照らしている
+        _set_range(fix, str(sent.origin_head) if sent.rebased else reviewed_head, sent.head, checked)
     label = "範囲の外のコミット" if sent.reason == push.OUTSIDE_BOUNDARY else "衝突"
     tail = f"（{label}: {', '.join(sent.conflicts)}）" if sent.conflicts else ""
     run.note(round_no, "push", f"送れない（{sent.reason}）", f"round {round_no} の修正を送れなかった: {sent.reason}{tail}")

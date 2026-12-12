@@ -9,7 +9,7 @@ pre-push の hook などほかの理由の失敗は `git.GitError` のまま呼�
 from __future__ import annotations
 
 import re
-from typing import NamedTuple, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import git, git_remote
 from ndf.core.converge import worktree
@@ -106,6 +106,14 @@ def _rebase_onto_origin(g: git.Git, head_branch: str, remote: str, to: Optional[
     return origin_head, conflicts
 
 
+def within(g: git.Git, reported: Any, last: str) -> bool:
+    """修正担当が報告したコミットが、送るコミット `last` の履歴にあるか。報告が空なら照らすものが無いので真。`last` と同じ SHA なら
+    git を起動しない。報告されたコミットが手元に無いなど、照らせなければ `git.GitError`（扱いは呼び手が決める）。"""
+    if not (isinstance(reported, str) and reported) or reported == last:
+        return True
+    return g.is_ancestor(reported, last)
+
+
 def push_fix(
     g: git.Git, head_branch: str, fix_commit: Optional[str], *, fixed: Optional[FixedRange] = None, to: Optional[str] = None
 ) -> PushResult:
@@ -117,7 +125,7 @@ def push_fix(
     `to`（`git_remote.push_url` で確かめた URL）を渡すと、送信も拒まれた後の取得もその URL で行い、リモートの設定を読み直さない。
     利用者の設定が足すタグとサブモジュールも送らない。
     """
-    if fix_commit and not g.is_ancestor(fix_commit, "HEAD" if fixed is None else fixed.sha):
+    if not within(g, fix_commit, "HEAD" if fixed is None else fixed.sha):
         return PushResult(False, False, None, None, NOT_ANCESTOR, ())
     head = g.rev_parse("HEAD") if fixed is None else fixed.sha
     remote = (

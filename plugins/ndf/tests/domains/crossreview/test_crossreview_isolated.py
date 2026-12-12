@@ -505,11 +505,12 @@ def test_only_the_range_recorded_by_ndf_is_resent(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("pending", [True, False])
-@pytest.mark.parametrize(("reported", "sent"), [("c1", True), (None, True), ("other", False), ("missing", False)])
+@pytest.mark.parametrize(("reported", "sent"), [("c1", True), ("c2", True), (None, True), ("other", False), ("missing", False)])
 def test_a_fix_without_its_reported_commit_is_not_resent(tmp_path: Path, pending: bool, reported: str | None, sent: bool) -> None:
     """報告されたコミットが範囲の最後の祖先でないか手元に無ければ、結果を読み込む前でも後でも、範囲を載せ直さない。"""
 
     def is_ancestor(sha: str, of: str) -> bool:
+        assert sha != of  # 範囲の最後と同じ SHA なら、git で照らさない
         if sha == "missing":
             raise git.GitError("無い")
         return (sha, of) == ("c1", "c2")
@@ -523,6 +524,16 @@ def test_a_fix_without_its_reported_commit_is_not_resent(tmp_path: Path, pending
     store.write_object(ref.path, {"pr": PR, "rounds": [{"round": 1, "head": "h0", **last}]})
     got = reviewed_pr._resendable(cfg, SimpleNamespace(is_ancestor=is_ancestor))
     assert got == (push.FixedRange("h0", "c2") if sent else None)
+
+
+def test_a_replayed_range_keeps_the_reported_commit(tmp_path: Path) -> None:
+    """載せ直して範囲が変わっても、報告のコミットは書き換えず、次の起動は照らし直さずに今の範囲を送る。"""
+    fix = {"commit": "c1", rd.START_COMMIT: "h0", rd.LAST_COMMIT: "c1"}
+    fixer._set_range(fix, "h1", "d1", True)
+    assert fix == {"commit": "c1", rd.START_COMMIT: "h1", rd.LAST_COMMIT: "d1", rd.COMMIT_CHECKED: True}
+    store.write_object(store.state_pr(tmp_path, PR).path, {"pr": PR, "rounds": [{"round": 1, "head": "h0", "fix": fix}]})
+    cfg = settings.RunConfig(tmp_path, BRANCH, "main", PR, tmp_path, False, ("codex",))
+    assert reviewed_pr._resendable(cfg, SimpleNamespace()) == push.FixedRange("h1", "d1")
 
 
 @pytest.mark.parametrize("isolated", [True, False])
