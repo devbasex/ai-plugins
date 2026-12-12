@@ -186,7 +186,7 @@ def test_pr_5690_a_report_that_only_adds_a_route_is_asked_in_either_order(order:
 def test_pr_5690_reports_on_two_routes_are_not_asked_in_any_order(order: tuple) -> None:
     """道筋の無い報告・経路 A・経路 B が同じ指摘にまとまれば、報告の順によらず判定役へ渡さない（PR 5690 の r3-6）。"""
     base = {"path": "a.py", "line": 1}
-    told = [_told(**base), _told(**base, route="通常の保存"), _told(**base, route="一括の取り込み")]
+    told = [_told(**base), _told(**base, route="通常の保存"), _told(**base, route="一括のマージ")]
     journal = drive.FindingJournal()
     journal.enter(1, [told[i] for i in order], ctx=CTX)
     assert (journal.rows["r1-1"]["severity"], journal.fresh) == ("major", [])
@@ -196,10 +196,10 @@ def test_pr_5690_reports_on_two_routes_are_not_asked_in_any_order(order: tuple) 
     "again, unlowered",
     [
         # 道筋を書かない報告どうしでは、再現の手順が経路を見分ける材料になる（PR 5690 の r3-7）
-        ({"repro": "一括の取り込みで保存する"}, True),
+        ({"repro": "一括のマージで保存する"}, True),
         ({"repro": "test_save"}, False),
         # 片方だけが道筋を書けば、再現の手順を比べない
-        ({"repro": "一括の取り込みで保存する", "route": "入力から保存まで"}, False),
+        ({"repro": "一括のマージで保存する", "route": "入力から保存まで"}, False),
     ],
 )
 def test_pr_5690_a_lowered_finding_without_routes_is_unlowered_by_another_repro(again: dict, unlowered: bool) -> None:

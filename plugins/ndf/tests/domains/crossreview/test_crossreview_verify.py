@@ -678,7 +678,7 @@ def test_issue_4363_run_resumes_from_the_judge_without_launching_the_reviewers_a
 
 
 def test_pr_5690_run_reviews_again_a_pending_round_of_an_old_answer_format(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """回答の形式を持たない（前のバージョンの）判定待ちの記録は、全席が答えていても使わず、そのラウンドをレビューからやり直す。
+    """回答の形式を持たない（前のバージョンの）判定待ちの記録は、全席が回答していても使わず、そのラウンドをレビューからやり直す。
     旧い形式の指摘（重さだけで軸が無い）を表へ通して軽い指摘にしない（PR 5690 の r1-1・r3-1）。"""
 
     def interrupted(_: dict) -> Optional[dict]:
