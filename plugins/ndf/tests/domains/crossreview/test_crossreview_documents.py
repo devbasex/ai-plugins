@@ -226,3 +226,27 @@ def test_issue_4543_the_distinction_goes_only_with_design_documents(tmp_path: Pa
     assert (handling in fix) is copy
     if copy:
         assert fix.index(handling) < fix.index(full)
+
+
+def test_issue_5304_a_design_pr_lets_the_fixer_fix_the_design_and_the_requirements(repos: Repos, tmp_path: Path, capsys, monkeypatch, hub) -> None:
+    """受け入れ条件 22（退行テスト）: 設計の PR で、修正担当はレビューの対象の設計書と要求仕様書を直してコミットでき、直しは PR のブランチへ届く。"""
+    commit(repos.other, "issues/7/design.md", "# 設計\n\n## 方針\n\n誤り\n", "設計書")
+    commit(repos.other, "issues/7/requirements.md", "# 要求\n\n## 条件\n\n誤り\n", "要求仕様書")
+    sh(repos.other, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+    sh(repos.main, "fetch", "-q", "origin")
+    wt = repos.add_worktree(tmp_path / "design")
+    findings = [
+        {**MAJOR, "path": "issues/7/design.md", "line": 5},
+        {**MAJOR, "text": "条件が読み取れない", "path": "issues/7/requirements.md", "line": 5},
+    ]
+    fake = Recording(tmp_path / "st", {"codex": [findings, []], "kiro": [[], []]})
+
+    def fix_documents() -> None:
+        commit(wt, "issues/7/design.md", "# 設計\n\n## 方針\n\n直した\n", "設計書を直す")
+        commit(wt, "issues/7/requirements.md", "# 要求\n\n## 条件\n\n直した\n", "要求仕様書を直す")
+
+    fake.after_commit = fix_documents
+    code, got = _run(capsys, monkeypatch, fake, wt, "--purpose", "design")
+    assert (code, got["status"]) == (0, "ok")
+    assert "直した" in sh(repos.origin, "show", f"{BRANCH}:issues/7/design.md")
+    assert "直した" in sh(repos.origin, "show", f"{BRANCH}:issues/7/requirements.md")
