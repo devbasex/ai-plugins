@@ -16,6 +16,7 @@ from ndf.domains.records.mvv import Snapshot
 from ndf.domains.records.mvv_decide import State
 
 from ._repos import Repos, run_cli
+from .conftest import NO_SCOPE
 from .test_crossreview_run import PR, Fake, Recording, _run, _state
 
 
@@ -99,11 +100,11 @@ def test_issue_4076_criterion_5_appears_only_with_the_approved_mvv() -> None:
     last = criteria_decide.criteria_lines((), approved)[-1]
     assert all(x in last for x in ("バージョン 11", "/s/v11.md", "/s/principles.md"))
     for build in (criteria_decide.reviewer_block, criteria_decide.fixer_block):
-        plain = build(())
-        more = [x for x in build((), approved) if x not in plain]
+        plain = build((), "範囲")
+        more = [x for x in build((), "範囲", approved) if x not in plain]
         assert len(more) == 2 and last in more and not any("{" in x for x in more)
         for state in (State.ABSENT, State.UNAPPROVED):
-            assert build((), _snapshot(state)) == plain
+            assert build((), "範囲", _snapshot(state)) == plain
     assert criteria_decide.mvv_shape(_snapshot(State.ABSENT)) == criteria_decide.mvv_shape(None) == ""
     assert '"mvv": ' in criteria_decide.mvv_shape(approved)
 
@@ -147,25 +148,30 @@ def test_issue_4363_protect_of_keeps_only_the_protect_kinds(value: object, want:
 def test_issue_4363_reviewer_block_names_every_protect_kind() -> None:
     """#4363: 相手役への指示に保護の種類の 5 つがすべて現れる。"""
     assert criteria_decide.protect_kinds() == ("secret", "authz", "user_data", "irreversible", "safety")
-    text = "\n".join(criteria_decide.reviewer_block(()))
+    text = "\n".join(criteria_decide.reviewer_block((), NO_SCOPE))
     assert all(kind in text for kind in criteria_decide.protect_kinds())
+
+
+def _severity_line(focus: tuple[str, ...]) -> str:
+    """相手役への指示の重要度の行。"""
+    return next(x for x in criteria_decide.reviewer_block(focus, NO_SCOPE) if x.startswith("重要度 severity は"))
 
 
 def test_issue_4014_reviewer_block_asks_for_the_impact_from_the_data(monkeypatch) -> None:
     """#4014 の決定 5: 重要度の行は critical・major に起きることの 1 文を求め（基準 2・3・4 の言い換えつき）、書けない指摘を
     minor にさせる。「基準に当たる指摘は」の文を持たず、行の文は review-criteria.json の impact から組む。"""
     for focus in ((), ("速さ",)):
-        block = criteria_decide.reviewer_block(focus)
+        block = criteria_decide.reviewer_block(focus, NO_SCOPE)
         [line] = [x for x in block if x.startswith("重要度 severity は")]
         assert "impact" in line and "critical・major" in line and "minor" in line
         assert all(w in line for w in ("漏れる", "戻せなくなる", "単位", "作り違える"))
         assert not any("基準に当たる指摘は" in x for x in block)
-    assert criteria_decide.reviewer_block(())[-1] == criteria_decide.reviewer_block(("速さ",))[-1]
+        assert line == _severity_line(())
     table = dict(criteria_decide._table())
     monkeypatch.setattr(
         criteria_decide, "_table", lambda: table | {"impact": {**table["impact"], "reviewer": "差し替えた {blocking} と {light}"}}
     )
-    assert criteria_decide.reviewer_block(())[-1].endswith("差し替えた critical・major と minor・nit")
+    assert _severity_line(()).endswith("差し替えた critical・major と minor・nit")
 
 
 def test_light_findings_do_not_block_and_are_not_handed_to_the_fixer(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
@@ -191,11 +197,12 @@ def _assert_only_table_criteria(fake: Recording, focus: tuple[str, ...], tmp_pat
     if focus:
         want["3"] = f"{table['focus_label']}: {' / '.join(focus)}"
     # 基準のほかの行の数（見出し・前置き・書かないものなど）。前と後ろの行は起動ごとに違う
+    scope = len(criteria_decide.scope_block(NO_SCOPE))
     for agent, build, others in (("codex", criteria_decide.reviewer_block, 6), ("claude", criteria_decide.fixer_block, 4)):
         lines = next(p for a, _, p in fake.prompts if a == agent).splitlines()
         # `wt` は doc.md を変えるので、表の基準の後ろに文書の基準（#4285）が続く
         block = lines[lines.index("## 指摘の基準") : lines.index("## 文書の指摘の基準")]
-        assert block == build(focus) and len(block) == len(want) + others
+        assert block == build(focus, NO_SCOPE) and len(block) == len(want) + others + scope
         assert dict(x.split(". ", 1) for x in block if x[:1].isdigit()) == want
         assert not any("mvv" in x.lower() for x in (*block, lines[-1].replace(str(tmp_path), "")))
 
@@ -207,11 +214,11 @@ def test_blocking_findings_go_to_the_fixer_with_the_criteria(wt: Path, tmp_path:
     code, got = _run(capsys, monkeypatch, fake, wt)
     assert (code, got["status"]) == (0, "ok")
     review = next(p for a, _, p in fake.prompts if a == "codex")
-    assert all(line in review for line in criteria_decide.reviewer_block(()))
+    assert all(line in review for line in criteria_decide.reviewer_block((), NO_SCOPE))
     assert '"severity"' in review and '"impact"' in review and '"path"' in review and '"line"' in review and '"protect"' in review
     fix = next(p for a, _, p in fake.prompts if a == "claude")
     assert f"- r1-1: 止まる（major・doc.md:5）— 起きること: {IMPACT}" in fix and "r1-2" not in fix
-    assert all(line in fix for line in criteria_decide.fixer_block(()))
+    assert all(line in fix for line in criteria_decide.fixer_block((), NO_SCOPE))
     _assert_only_table_criteria(fake, (), tmp_path)
     assert [(path, line) for path, line, _, _ in hub.port.opened] == [("doc.md", 5)]
     assert threads.location({"path": "doc.md", "line": 5, "section": "x.md#y"}) == ("doc.md", 5)
@@ -236,7 +243,7 @@ def _between_findings_and_result(lines: list[str]) -> list[str]:
 
 def _fixer_lines() -> list[str]:
     """文書を変えた PR の修正担当への基準の行（`wt` は doc.md を変える）。"""
-    block = criteria_decide.fixer_block(()) + criteria_decide.document_block(criteria_decide.FIXER, True)
+    block = criteria_decide.fixer_block((), NO_SCOPE) + criteria_decide.document_block(criteria_decide.FIXER, True)
     # `doc.md` は設計書でも要求仕様のコピーでもないので、書き分けの小見出しを外した基準が渡る（#4543）
     return writing.without_distinction("\n".join(block)).splitlines()
 
@@ -368,6 +375,7 @@ def test_the_unit_file_reaches_the_reviewer_and_the_fixer_prompts(tmp_path: Path
         documents=False,
         distinction=False,
         requirements_copy=False,
+        scope="範囲",
     )
     prep = SimpleNamespace(scope=scope_decide.Scope(scope_decide.FULL, None, ()), diff=tmp_path / "round1.diff", previous=None)
     prompts = {
@@ -416,6 +424,7 @@ def test_issue_4850_a_tests_only_fixer_gets_the_failures_and_no_findings(tmp_pat
         documents=False,
         distinction=False,
         requirements_copy=False,
+        scope="範囲",
     )
     extra = fixer.FixInput((("pytest tests/test_a.py", "E assert 1 == 2"),), tests_only=True)
     lines = fixer._fix_prompt(run, [], (), tmp_path / "fix.json", extra).splitlines()
@@ -583,6 +592,7 @@ def _readme_run(tmp_path: Path, reader, mvv_branch: str = "main", base_commit: s
         documents=False,
         distinction=False,
         requirements_copy=False,
+        scope="範囲",
         warnings=[],
         remote="upstream",
         mvv_branch=mvv_branch,

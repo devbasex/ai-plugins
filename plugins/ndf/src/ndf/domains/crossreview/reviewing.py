@@ -66,6 +66,7 @@ class ReviewingRun(seats.SeatRun, Protocol):
     mvv: Optional[str]
     documents: bool
     distinction: bool
+    scope: str
     last_target: Optional[changes.Target]
     process: list[dict[str, str]]
     history: list[frozenset[str]]
@@ -143,7 +144,7 @@ def review_prompt(run: ReviewingRun, round_no: int, prep: Prepared, remarks: Opt
     ]
     if scope.unreviewed:
         lines.append("次のセクションはまだ詳細レビューを通っていない。1 セクションずつ読む: " + "・".join(scope.unreviewed))
-    lines += criteria_decide.reviewer_block(run.cfg.settings.focus, run.snapshot)
+    lines += criteria_decide.reviewer_block(run.cfg.settings.focus, run.scope, run.snapshot)
     lines += criteria_decide.unit_block(criteria_decide.REVIEWER, run.cfg.unit)
     block = criteria_decide.document_block(criteria_decide.REVIEWER, run.documents, prep.previous)
     lines += block if run.distinction else map(writing.without_distinction, block)

@@ -8,7 +8,16 @@ from typing import Any
 
 import pytest
 
+from ndf import contracts
+from ndf.domains.records import environments_decide as ed
+from ndf.domains.records import mvv
+
 from ._repos import BRANCH, Repos, commit, make_repos, sh
+
+
+PRINCIPLES = (contracts.contracts_dir() / mvv.PRINCIPLES).read_text(encoding="utf-8")
+# 未公開環境の定義の無いプロジェクトで担当へ渡す、C1〜C4 の当たる範囲の文（#5037）
+NO_SCOPE = ed.block(PRINCIPLES, ed.definition_of(None))
 
 
 @pytest.fixture
@@ -34,6 +43,14 @@ def _runtimes_ready(monkeypatch: pytest.MonkeyPatch) -> None:
     from ndf.adapters import training
 
     monkeypatch.setattr(training, "ensure", lambda runtime, env=None, now=None, read=None: None)
+
+
+def masked(definition=None):
+    """定義 `definition`（省けば定義の無いプロジェクト）で伏せる `Masking`。過去の時点の定義は読めない。"""
+    from ndf.domains.crossreview import masking
+
+    found = ed.definition_of(None) if definition is None else definition
+    return masking.Masking(lambda: found, lambda before, commits, until: (None, {}))
 
 
 class _Everything(frozenset):
@@ -173,6 +190,8 @@ class FakeHub:
         # 起票の口を作る関数（None なら起票しない。テストは偽の GitHub の起票の口に差し替える。#3780）
         self.leftovers: Any = None
         self.clean: Any = cli._redacted
+        # 口ごとの定義の伏せ方を作る（既定は定義の無いプロジェクト。#5037）
+        self.masked: Any = masked
 
     def make(self, repo_arg, state_repo, cwd):
         from ndf.domains.crossreview import cli
@@ -186,7 +205,14 @@ class FakeHub:
             return previous or f"https://github.com/{slug}/pull/{pr}#issuecomment-{len(self.comments)}"
 
         return cli.Hub(
-            comment, self.port.at, self.port.at, lambda texts: self.clean(texts), lambda pr: contextlib.nullcontext(), self.leftovers, slug
+            comment,
+            self.port.at,
+            self.port.at,
+            self.masked(),
+            lambda texts: self.clean(texts),
+            lambda pr: contextlib.nullcontext(),
+            self.leftovers,
+            slug,
         )
 
 

@@ -568,3 +568,19 @@ def test_check_file_is_none_for_a_missing_file_and_lists_problems_for_a_bad_one(
 def test_check_file_tells_an_unreadable_path_from_a_missing_one(tmp_path) -> None:
     found = environments.check_file(tmp_path)  # ディレクトリは欠落ではない
     assert found and "読めない" in found[0]
+
+
+@pytest.mark.parametrize(
+    ("text", "want"),
+    [
+        ('{"unreleased": [{"private": ["a.test", {"x": "b.test"}]}, {"private": "c.test"}]}', ("a.test", "b.test", "c.test")),
+        ('{"unreleased": [{"private": ["a.test"], "private": ["b.test"]}]}', ("a.test", "b.test")),
+        ('{"unreleased": 1}', ()),
+        ("{", None),
+    ],
+    ids=["wrong-shape", "duplicated-key", "no-private", "not-json"],
+)
+def test_an_invalid_definition_keeps_every_private_value_it_could_read(text: str, want: object) -> None:
+    """形に合わない定義でも、JSON として読めれば伏せる値を集める。読めなければ「分からない」（None）にする。"""
+    d = ed.definition_of(text.encode())
+    assert d.state == ed.UNREADABLE and d.loose == want and ed.private_values(d) == ()

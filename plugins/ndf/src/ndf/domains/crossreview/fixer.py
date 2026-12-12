@@ -77,6 +77,7 @@ class FixRun(Protocol):
     documents: bool
     distinction: bool
     requirements_copy: bool
+    scope: str
     remote: str
     mvv_branch: Optional[str]
     target_repo: Optional[str]
@@ -126,7 +127,7 @@ def _fix_prompt(
         + review_key
         + "}"
     )
-    lines += criteria_decide.fixer_block(run.cfg.settings.focus, run.snapshot)
+    lines += criteria_decide.fixer_block(run.cfg.settings.focus, run.scope, run.snapshot)
     lines += criteria_decide.unit_block(criteria_decide.FIXER, run.cfg.unit)
     if run.requirements_copy:
         lines.append(criteria_decide.fixer_requirements_copy())

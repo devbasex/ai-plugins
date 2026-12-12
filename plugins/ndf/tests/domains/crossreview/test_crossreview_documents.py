@@ -14,6 +14,7 @@ from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.journal import FindingJournal
 
 from ._repos import BRANCH, Repos, commit, sh
+from .conftest import NO_SCOPE
 from .test_crossreview_run import FAIL, PR, Recording, _run, _state
 
 IMPACT = "承認する人が、何を承認するのかを取り違える"
@@ -47,10 +48,13 @@ def test_issue_4285_prompts_of_a_pr_without_documents_are_unchanged(code_wt: Pat
     finding = {"text": "止まる", "severity": "major", "impact": "保存が止まる"}
     fake = Recording(tmp_path / "st", {"codex": [[finding], []], "kiro": [[], []]})
     _run(capsys, monkeypatch, fake, code_wt)
-    reviewer = [*criteria_decide.reviewer_block(()), reviewing.FINDINGS_SHAPE % criteria_decide.mvv_shape(None)]
+    reviewer = [*criteria_decide.reviewer_block((), NO_SCOPE), reviewing.FINDINGS_SHAPE % criteria_decide.mvv_shape(None)]
     for n in (1, 2):
         assert _prompt(fake, f"round{n}-codex.out").splitlines()[2:] == reviewer
-    assert _prompt(fake, "round1-fix.out").splitlines()[2:-1] == [*criteria_decide.fixer_block(()), criteria_decide.fixer_tests_by_run()]
+    assert _prompt(fake, "round1-fix.out").splitlines()[2:-1] == [
+        *criteria_decide.fixer_block((), NO_SCOPE),
+        criteria_decide.fixer_tests_by_run(),
+    ]
 
 
 def test_issue_4285_document_pr_gives_the_criteria_to_both_prompts(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:

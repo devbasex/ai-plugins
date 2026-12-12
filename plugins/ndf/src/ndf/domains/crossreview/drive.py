@@ -75,6 +75,7 @@ from ndf.domains.crossreview import (
     fixer,
     fixgate_decide,
     leftover_decide,
+    masking,
     prior_decide,
     report_decide,
     resume_decide,
@@ -95,8 +96,9 @@ from ndf.domains.crossreview.fixer import Launcher
 from ndf.domains.crossreview.journal import Checked, FindingJournal
 from ndf.domains.crossreview.scope_decide import Filled
 from ndf.domains.crossreview.settings import DriveStopped, RunConfig
-from ndf.domains.records import mvv
+from ndf.domains.records import environments_decide, mvv
 from ndf.domains.records import mvv_decide as md
+from ndf.progress.gate import checks
 
 # 終わったときの要約（`finish_decide` が読む）
 SUMMARY_NAME = "summary.json"
@@ -185,6 +187,10 @@ class _Run:
     citations: dict[tuple[str, str, str], list[dict[str, Any]]] = field(default_factory=dict)
     # 結果と MVV の記録に残す自由記述を伏せる処理（PR に書く記録のコメントと同じもの）
     clean: report_decide.Cleaner = run_log.redact
+    # 起動の始めに読んだ未公開環境の定義と、担当へ渡す C1〜C4 の当たる範囲の文・当たらない判定の突き合わせの値（`masking.attach_definition`。#5037）
+    definition: environments_decide.Definition = environments_decide.definition_of(None)
+    scope: str = ""
+    basis: Optional[checks.ExemptBasis] = None
     # HEAD の SHA から `--base` との merge-base の SHA（同じ head で求め直さない。PR 3944 の r3-5）
     merge_bases: dict[str, str] = field(default_factory=dict)
     # この起動で最後に起動した修正担当の記録と、1 ラウンドの文脈の増分の最大（状態ファイルへは書かない。#4013）
@@ -781,14 +787,14 @@ def drive(
     cfg: RunConfig,
     launch: Launcher = agents.run_agent,
     reader_for: Optional[carry.ReaderFor] = None,
-    clean: report_decide.Cleaner = run_log.redact,
+    cleaning: masking.Cleaning = masking.Cleaning(),
     ci_for: Optional[Callable[[], Optional[round_ci.CiPort]]] = None,
     timer: reviewed_pr.Timer = reviewed_pr.Timer(),
 ) -> Outcome:
     """ラウンドを上限まで回し、要約を書いて返す。始められなければ `DriveStopped`・`worktree.WorktreeUnregistered`。
     `reader_for` は PR のコメントを読む口を作る（省けば読まない）。引き継ぎの確かめに要るもの（スレッドと PR コメント）は
     いつも読み、PR のマージ先は `--base` がコミットのときだけスレッドと同じ応答から読み、相手役へ渡す参考資料の残り（レビューコメントとレビュー本文）は相手役を初めて起動する直前に 1 回だけ読む（前回の結果を返すときと、判定待ちの結果だけで終わるときは読まない。PR 3944 の r2-10・#4363）。
-    `clean` は、結果と MVV の記録に残す自由記述を伏せる処理（省けば秘密だけを伏せる）。`ci_for` は CI を読む口を作る（省けば
+    `cleaning` は、結果と MVV の記録に残す自由記述の伏せ方と、未公開環境の定義の読み方（#5037）。`ci_for` は CI を読む口を作る（省けば
     CI を読まない。#4850 の決定 7）。`timer` は PR の head の反映を待つ読み直し（`reviewed_pr.catch_up`）の待ちと時計。"""
     cfg = settings.outside_checkout(cfg)
     try:
@@ -796,8 +802,9 @@ def drive(
     except OSError as exc:
         # 既存の通常ファイル・書き込めない場所を渡されても、トレースバックでなく前提の欠けとして返す（PR 3944 の r13-1）
         raise DriveStopped("precondition", f"状態の保存先 {cfg.state_dir} を作れない: {exc}") from exc
-    run = _start(cfg, reader_for, clean, timer.clock)
+    run = _start(cfg, reader_for, cleaning.clean, timer.clock)
     run.ci_for = ci_for
+    masking.attach_definition(run, cleaning.masking_for)
     try:
         return _drive_rounds(run, launch, reader_for, timer)
     finally:

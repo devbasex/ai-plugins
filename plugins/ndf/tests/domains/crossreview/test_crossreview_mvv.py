@@ -17,6 +17,7 @@ from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.records import mvv
 
 from ._repos import BRANCH, Repos, commit, run_cli, sh
+from .conftest import NO_SCOPE
 from .test_crossreview_run import IMPACT, PR, Fake, Recording, _run, _state
 
 # 作業場所に作る MVV の本文のパス（このリポジトリ自身の MVV の文書は読まない）
@@ -120,7 +121,7 @@ def test_unapproved_mvv_adds_nothing_to_the_prompts(repos: Repos, wt: Path, tmp_
     sh(repos.main, "push", "-q", "origin", "HEAD:refs/heads/main")
     fake = _fixing(tmp_path)
     _run(capsys, monkeypatch, fake, wt, "--base", "main")
-    assert all(line in _prompt(fake, "codex") for line in criteria_decide.reviewer_block(()))
+    assert all(line in _prompt(fake, "codex") for line in criteria_decide.reviewer_block((), NO_SCOPE))
     assert not any(x.startswith(_CRITERION_5) for _, _, p in fake.prompts for x in p.splitlines())
     assert '"mvv"' not in _prompt(fake, "codex")
     assert not mvv_state.exists()

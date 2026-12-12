@@ -13,7 +13,7 @@ from typing import Any, Callable, ContextManager, NamedTuple, Optional, Protocol
 
 from ndf.core import places, tracker
 from ndf.domains import tickets
-from ndf.domains.crossreview import drive_mvv, journal, leftover, report_decide, store, threads
+from ndf.domains.crossreview import drive_mvv, journal, leftover, masking, report_decide, store, threads
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +34,9 @@ class ReportHub(Protocol):
     def clean(self) -> Callable[[Sequence[str]], Sequence[str]]: ...
 
     @property
+    def masked(self) -> masking.Masking: ...
+
+    @property
     def publishing(self) -> Callable[[int], ContextManager[Any]]: ...
 
     @property
@@ -44,7 +47,11 @@ class ReportHub(Protocol):
 
 
 class ReportFailed(Exception):
-    """記録のコメントを書けなかった。"""
+    """記録のコメントを書けなかった。`kind` は単独の `cross-review report` の停止の種類、`held` は定義を読めず投稿を保留したか（#5037）。"""
+
+    def __init__(self, detail: str, kind: str = "precondition", held: bool = False) -> None:
+        super().__init__(detail)
+        self.kind, self.held = kind, held
 
 
 class Filer(NamedTuple):
@@ -99,6 +106,8 @@ def _post_report(
         with hub.publishing(ref.current_pr):
             return _publish(held, ref, final, warnings, hub, filer)
     except Exception as exc:
+        if isinstance(exc, ReportFailed) and exc.held:
+            raise
         raise ReportFailed(f"PR #{ref.current_pr} へ cross-review の記録を書けなかった: {type(exc).__name__}: {exc}") from exc
 
 
@@ -156,6 +165,11 @@ def _publish(
         warnings = [drive_mvv.RECORDS_UNWRITTEN] if store.MVV_RECORD_ERROR in data else []
     # 巻き直しの後は旧 PR のコメントとスレッドを使わず、今の PR へ書き直す（PR 3944 の r4-5）
     report_decide.bind_pr(data, ref.current_pr, ref.origin_pr)
+    if (blocked := hub.masked.ready(data)) is not None:
+        # 伏せる値が分からないので、スレッド・返信・起票・記録のどれも書かず、PR の今の内容も変えない
+        hub.masked.hold(data)
+        store.write_locked(held, ref, data)
+        raise ReportFailed(f"PR #{ref.current_pr} の cross-review の記録: {blocked.text}", blocked.kind, held=True)
     if journal.with_occurrences(data):
         # スレッドを作る前に、本文に入れる発生の値を残す（作った直後に落ちた打ち直しが同じ値で PR から戻す）
         store.write_locked(held, ref, data)
@@ -171,6 +185,7 @@ def _publish(
     if notes:
         data.pop(report_decide.PUBLISHED_KEY, None)
     else:
+        data.pop(masking.HELD_KEY, None)
         data[report_decide.PUBLISHED_KEY] = report_decide.published_state(ref.current_pr, data, final, _mvv_notices(warnings))
     store.write_locked(held, ref, data)
     return url, [*notes, *filing]

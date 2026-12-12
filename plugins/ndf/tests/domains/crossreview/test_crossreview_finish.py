@@ -15,6 +15,7 @@ from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.settings import RunConfig
 
 from ._repos import previous_output, run_cli
+from .conftest import masked
 
 
 def _summary(tmp_path: Path, final: str, rounds: int, findings: list[dict]) -> Path:
@@ -254,14 +255,14 @@ def _in_process_run(
     made: list = []
     review = fin.Review(fin.CONVERGED, 1, (_held(fin.SKIPPED, "needs_user"),))
 
-    def fake_drive(cfg_, launch, reader, clean, ci_for=None):
+    def fake_drive(cfg_, launch, reader, cleaning, ci_for=None):
         reader(7)
         return drive.Outcome(review, state / "summary.json", (), (), head, reviewed_pr=read)
 
     monkeypatch.setattr(cli, "_ready", lambda args, stack: (cfg, saved, SimpleNamespace(held=None)))
     monkeypatch.setattr(cli.drive, "drive", fake_drive)
     monkeypatch.setattr(cli, "_report", lambda *a: ([], []))
-    monkeypatch.setattr(cli, "HUB", lambda *a: made.append(a) or cli.Hub(None, None, lambda pr: None))
+    monkeypatch.setattr(cli, "HUB", lambda *a: made.append(a) or cli.Hub(None, None, lambda pr: None, masked()))
     code, got = run_cli(capsys, "run", "--pr", "7", "--state-dir", str(state), "--base", "origin/main", *extra)
     assert result.errors(got, code) == []
     return code, got, made

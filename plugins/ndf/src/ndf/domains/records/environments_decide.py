@@ -21,6 +21,7 @@ from markdown_it.common import html_re
 from markdown_it.rules_inline import StateInline, backtick
 
 from ndf import contracts
+from ndf.core import production_merge
 from ndf.progress import model
 from ndf.progress.gate import checks
 
@@ -52,6 +53,16 @@ class UnreadableCause(Enum):
     definition_invalid = "definition_invalid"
 
 
+# 利用者が設定か定義を直せば読める原因と、直すもの（照会の失敗は、次の実行で読めるので載せない）
+HOW_TO_FIX = {
+    UnreadableCause.settings_broken: f"既定ブランチの `{production_merge.PROJECT_FILE}` を直す PR をマージする",
+    UnreadableCause.base_missing: (
+        f"`branches.base` のブランチを作るか、既定ブランチの `{production_merge.PROJECT_FILE}` の `branches.base` を直す"
+    ),
+    UnreadableCause.definition_invalid: "`ndf records environments check` で理由を確かめ、定義を直す PR を起点へマージする",
+}
+
+
 class Environment(NamedTuple):
     name: str
     stage: str
@@ -61,12 +72,15 @@ class Environment(NamedTuple):
 
 
 class Definition(NamedTuple):
+    """起点の定義。`loose` は、形に合わない定義から形の検査なしで集めた `private` の値（JSON として読めなければ None）。"""
+
     state: State
     environments: tuple[Environment, ...]
     base: str = ""
     commit: str = ""
     problems: tuple[str, ...] = ()
     cause: Optional[UnreadableCause] = None
+    loose: Optional[tuple[str, ...]] = None
 
 
 class _DuplicateKey(ValueError):
@@ -103,13 +117,36 @@ def problems_of(raw: bytes) -> list[str]:
     return [f"unreleased/{i}/name: 名前がほかの環境と重なる" for i, n in enumerate(names) if names.count(n) > 1]
 
 
+def _json_texts(value: Any) -> list[str]:
+    """JSON の値の中の文字列（入れ子の配列と object の値を含む）。"""
+    if isinstance(value, str):
+        return [value]
+    children = value.values() if isinstance(value, dict) else value if isinstance(value, list) else ()
+    return [s for child in children for s in _json_texts(child)]
+
+
+def _loose_private(raw: bytes) -> Optional[tuple[str, ...]]:
+    """形に合わない定義の `private` の欄の文字列。名前の重なった欄もすべて集める。JSON として読めなければ None。"""
+    found: list[str] = []
+
+    def pairs(items: list[tuple[str, Any]]) -> dict[str, Any]:
+        found.extend(s for key, value in items if key == "private" for s in _json_texts(value))
+        return dict(items)
+
+    try:
+        json.loads(raw, object_pairs_hook=pairs)
+    except ValueError:  # noqa: NDF401 ファイル: 読めないことは、None にして呼び手へ伝える（空と区別する）
+        return None
+    return tuple(found)
+
+
 def definition_of(raw: Optional[bytes], *, base: str = "", commit: str = "") -> Definition:
     """読んだバイト列から状態と環境の一覧を決める。None は起点にファイルが無いと確かめたときだけ。"""
     if raw is None:
         return Definition(ABSENT, (), base, commit)
     problems = problems_of(raw)
     if problems:
-        return Definition(UNREADABLE, (), base, commit, tuple(problems), UnreadableCause.definition_invalid)
+        return Definition(UNREADABLE, (), base, commit, tuple(problems), UnreadableCause.definition_invalid, _loose_private(raw))
     envs = tuple(
         Environment(e["name"], e["stage"], tuple(e["targets"]), tuple(e["private"]), e.get("ended")) for e in _load(raw)["unreleased"]
     )

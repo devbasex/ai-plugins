@@ -44,6 +44,7 @@ class VerifyRun(Protocol):
     cfg: RunConfig
     snapshot: Optional[mvv.Snapshot]
     documents: bool
+    scope: str
 
     def round_stem(self, round_no: int, suffix: str) -> Path: ...
 
@@ -137,6 +138,7 @@ def _prepare(
     criteria = [
         *criteria_decide.criteria_lines(run.cfg.settings.focus, snap),
         *criteria_decide.document_line(run.documents, rows),
+        *criteria_decide.scope_block(run.scope),
     ]
     shared = tuple(copies.values())
     # 指示に埋める基準の行（重点・文書の基準）にも同じ伏せ字を掛ける

@@ -54,6 +54,7 @@ from ndf.domains.crossreview import (
     leftover,
     leftover_decide,
     local_scope,
+    masking,
     migration,
     outputs,
     push,
@@ -103,6 +104,7 @@ class Hub(NamedTuple):
     comment: Callable[[int, str, Optional[str]], str]
     threads: Callable[[int], threads.Port]
     reader: Callable[[int], threads.Reader]
+    masked: masking.Masking  # 未公開環境の定義の値の伏せ方（書く口と同じもの。#5037）
     clean: Callable[[Sequence[str]], Sequence[str]] = _redacted
     publishing: Callable[[int], ContextManager[Any]] = lambda pr: contextlib.nullcontext()
     leftovers: Optional[Callable[[int], leftover.Port]] = None
@@ -113,15 +115,16 @@ class Hub(NamedTuple):
 
 
 def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -> Hub:
-    """対象のリポジトリ（`repo.resolve_target_repo` の順で決める）の GitHub へ書く口。書く本文は `publish.Publisher` を通す。"""
+    """対象のリポジトリ（`repo.resolve_target_repo` の順で決める）の GitHub へ書く口。書く本文は `masking.MaskedPublisher` を通す。"""
     slug = repo.resolve_target_repo(repo_arg, state_repo, cwd).slug
     gh = load_github()
-    from ndf.adapters import publish, write_gate
+    from ndf.adapters import write_gate
 
     # 書き込みの順番と二次レート制限の待ちの終わりを、マシンの 1 つの記録で共有する（#4016）
     gate = write_gate.machine_gate()
     hub = gh.GitHub(slug, gh.client(gate=gate), gate=gate)
-    publisher = publish.Publisher(hub)
+    masked = masking.of_github(hub)
+    publisher = masking.MaskedPublisher(hub, masking=masked)
     ports: dict[int, threads.GitHubPort] = {}
 
     def comment(pr: int, body: str, previous: Optional[str]) -> str:
@@ -159,7 +162,7 @@ def _github_hub(repo_arg: Optional[str], state_repo: Optional[str], cwd: Path) -
         # 口を作るのと同じ GitHub の部品で選ぶ（口の外で別の部品を作らない。#4716）
         return sprint_pr.pick(hub, branch, pr_base)
 
-    return Hub(comment, port, port, clean, publishing, leftovers, slug, lambda: round_ci.GitHubCi(hub, cwd), closed, pick)
+    return Hub(comment, port, port, masked, clean, publishing, leftovers, slug, lambda: round_ci.GitHubCi(hub, cwd), closed, pick)
 
 
 # PR へ書く口を作る（テストは偽物に差し替える。#3939）
@@ -635,7 +638,7 @@ def cmd_report(args: argparse.Namespace) -> int:
                 cli_report.Filer(cli_report._main_of_cwd, args.repo, manual=True),
             )
         except cli_report.ReportFailed as exc:
-            return _stop("precondition", str(exc))
+            return _stop(exc.kind, str(exc))
     return _ok(f"PR #{args.pr} へ cross-review の記録を書いた: {url}", [{"kind": "comment", "number": args.pr, "url": url}], warnings=notes)
 
 
@@ -845,9 +848,8 @@ def _ci_port(hub: Hub) -> Optional[round_ci.CiPort]:
 def _drive_or_stop(cfg: RunConfig, hub_once: Callable[[], Hub]) -> drive.Outcome | int:
     """収束ループを回す。止まったら結果を出した終了コードを返す。"""
     try:
-        return drive.drive(
-            cfg, LAUNCH, lambda pr: hub_once().reader(pr), lambda texts: hub_once().clean(texts), ci_for=lambda: _ci_port(hub_once())
-        )
+        cleaning = masking.Cleaning(lambda texts: hub_once().clean(texts), lambda: hub_once().masked)
+        return drive.drive(cfg, LAUNCH, lambda pr: hub_once().reader(pr), cleaning, ci_for=lambda: _ci_port(hub_once()))
     except worktree.WorktreeUnregistered as exc:
         return _unregistered(exc, str(exc.worktree))
     except worktree.SyncRefused as exc:
@@ -930,8 +932,12 @@ def _report(
         items.append({"kind": "comment", "number": ref.current_pr, "url": url})
         warnings += notes
     except cli_report.ReportFailed as exc:
-        # 対象の無い状態は report も公開しないので、打ち直しを案内しない
-        retry = f"（{_retry_report(args_state_dir, repo_arg, store.repo_of(data), cfg.pr)} で書き足す）" if store.repo_of(data) else ""
+        # 保留した投稿は次の起動が書き、対象の無い状態は report も公開しないので、次のコマンドを案内しない
+        retry = (
+            f"（{_retry_report(args_state_dir, repo_arg, store.repo_of(data), cfg.pr)} で書き足す）"
+            if store.repo_of(data) and not exc.held
+            else ""
+        )
         warnings.append(f"{exc}{retry}")
     return items, warnings
 

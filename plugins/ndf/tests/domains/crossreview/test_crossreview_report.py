@@ -20,7 +20,7 @@ from ndf.domains.crossreview import journal, leftover, leftover_decide, report_d
 from ndf.domains.records.mvv import Snapshot
 
 from ._repos import BRANCH, Repos, run_cli, sh
-from .conftest import FakePort
+from .conftest import FakePort, masked
 from .test_crossreview_leftover import _rounds, _said
 from .test_crossreview_leftover_issues import FakeGitHub
 from .test_crossreview_run import PR, Fake, _run
@@ -208,7 +208,7 @@ def test_run_keeps_its_outcome_when_the_record_cannot_be_written(wt: Path, tmp_p
 
     from ndf.domains.crossreview import cli
 
-    monkeypatch.setattr(cli, "HUB", lambda *a: cli.Hub(refuse, lambda pr: FakePort(), lambda pr: FakePort(), repo="o/r"))
+    monkeypatch.setattr(cli, "HUB", lambda *a: cli.Hub(refuse, lambda pr: FakePort(), lambda pr: FakePort(), masked(), repo="o/r"))
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt)
     assert (code, got["status"]) == (0, "ok")

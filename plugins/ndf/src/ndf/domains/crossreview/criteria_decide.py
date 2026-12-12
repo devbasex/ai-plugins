@@ -342,8 +342,15 @@ def criteria_lines(focus: Sequence[str], mvv: Optional[Snapshot] = None) -> list
     return [f"{n}. {items[n]}" for n in sorted(items, key=int)]
 
 
-def reviewer_block(focus: Sequence[str], mvv: Optional[Snapshot] = None) -> list[str]:
-    """相手役への「指摘の基準」のセクション。"""
+def scope_block(scope: str) -> list[str]:
+    """担当へ渡す、共通原則の C1〜C4 の当たる範囲と未公開環境の定義（`environments_decide.block` の文）のセクション（#5037）。
+    承認済みの MVV の有無によらず渡す。"""
+    text = _table()["scope"]
+    return [text["heading"], text["lead"], *scope.splitlines()]
+
+
+def reviewer_block(focus: Sequence[str], scope: str, mvv: Optional[Snapshot] = None) -> list[str]:
+    """相手役への「指摘の基準」と、C1〜C4 の当たる範囲（`scope_block`）のセクション。"""
     t = _table()
     names = "・".join(facts.ids(SEVERITIES))
     impact = t["impact"]["reviewer"].format(
@@ -360,6 +367,7 @@ def reviewer_block(focus: Sequence[str], mvv: Optional[Snapshot] = None) -> list
         t["protect"]["reviewer"].format(kinds="・".join(protect_kinds())),
         f"重要度 severity は {names} から選ぶ。{impact}",
         *_mvv_lines("reviewer", mvv),
+        *scope_block(scope),
     ]
 
 
@@ -433,8 +441,8 @@ def fixer_copy_dup(commit: str, decl: CopyDupDecl) -> str:
     return _COPY_DUP_SLOT.sub(lambda m: values[m.group(1)], str(_table()["document"][COPY_DUP]["fixer"]))
 
 
-def fixer_block(focus: Sequence[str], mvv: Optional[Snapshot] = None) -> list[str]:
-    """修正担当への「指摘の基準」のセクション。"""
+def fixer_block(focus: Sequence[str], scope: str, mvv: Optional[Snapshot] = None) -> list[str]:
+    """修正担当への「指摘の基準」と、C1〜C4 の当たる範囲（`scope_block`）のセクション。"""
     t = _table()
     return [
         "## 指摘の基準",
@@ -444,6 +452,7 @@ def fixer_block(focus: Sequence[str], mvv: Optional[Snapshot] = None) -> list[st
         f"当たらないもの: {'・'.join(t['not_written'])}",
         t["out_of_scope"] + t["defer"],
         *_mvv_lines("fixer", mvv),
+        *scope_block(scope),
     ]
 
 

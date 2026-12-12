@@ -195,7 +195,7 @@ class _AskRun:
 
     def __init__(self, root: Path, snapshot: Optional[mvv.Snapshot] = None):
         self.cfg = SimpleNamespace(worktree=root / "wt", state_dir=root, settings=SimpleNamespace(focus=()))
-        self.snapshot, self.documents, self.root = snapshot, False, root
+        self.snapshot, self.documents, self.scope, self.root = snapshot, False, "範囲", root
         self.notes: list[tuple[int, str, str]] = []
 
     def round_stem(self, round_no: int, suffix: str) -> Path:
