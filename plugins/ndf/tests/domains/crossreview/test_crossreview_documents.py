@@ -254,7 +254,8 @@ def test_issue_5304_a_design_pr_lets_the_fixer_fix_the_design_and_the_requiremen
     prompt = _prompt(fake, "round1-fix.out")
     assert all(f["path"] in prompt for f in findings)
     assert "要求仕様書のファイルを直接直してコミットする" in prompt
-    # 2 つの文書の修正を禁じる文が無い。文書の扱いを書いた文と書き方の基準は、ほかのことを禁じる文を含むので除いて見る
+    # 2 つの文書に触れてよいのは、次の 3 つのセクションだけとする。ほかの所に書けば、どんな言い方の禁止でも落ちる（言い回しでは見分けない）。
+    # セクションの並びと、2 つの文書に触れない説明の追加は問わない。文書の扱いを書くセクションを新しく足すときは、修正を許すことを確かめてここへ足す
     rest = prompt
     for known in (
         criteria_decide.fixer_requirements_copy(),
@@ -262,7 +263,6 @@ def test_issue_5304_a_design_pr_lets_the_fixer_fix_the_design_and_the_requiremen
         "\n".join(criteria_decide.document_block(criteria_decide.FIXER, True)),
     ):
         rest = rest.replace(known, "")
-    sentences = rest.replace("\n", "。").split("。")
-    assert not [s for s in sentences if ("設計書" in s or "要求仕様書" in s) and ("ない" in s or "禁" in s)]
+    assert not [line for line in rest.splitlines() if "設計書" in line or "要求仕様書" in line]
     assert "直した" in sh(repos.origin, "show", f"{BRANCH}:issues/7/design.md")
     assert "直した" in sh(repos.origin, "show", f"{BRANCH}:issues/7/requirements.md")
