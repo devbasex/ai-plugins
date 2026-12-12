@@ -20,6 +20,15 @@
       ],
       "description": "設定の形のバージョン。読み手は知らないバージョンを読まない"
     },
+    "phase": {
+      "type": "string",
+      "enum": [
+        "initial",
+        "early",
+        "production"
+      ],
+      "description": "リポジトリのフェーズ。initial（初期開発）は使うのが作る人だけ。early（立ち上げ）は作る人のほかに使う人が出てきた。production（運用中）は多くの人が業務で使っている。無ければ未設定で、読み手は None として扱う"
+    },
     "branch_strategy": {
       "$ref": "#/$defs/BranchStrategy",
       "description": "ブランチ戦略の設定。ブランチの名前・リリース方式・リリース・承認・マージを 1 か所で持ち、ndf project branch-strategy だけが作る・更新する・移す・消す。工程の部品は ndf.core.branch_strategy で読む"

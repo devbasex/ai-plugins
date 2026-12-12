@@ -1,0 +1,142 @@
+"""`ndf run` の工程の実装。定義（`contracts/workflow/run/`）の `run` の名前で `ACTIONS` から選ばれる。
+
+作業場所と Git の操作はここが行い、AI・GitHub・検査のコマンドは `job.outside` を呼ぶ。
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any, Optional
+
+from ndf import contracts
+from ndf.adapters.git import MERGE_HEAD, Git
+from ndf.core import json_pointer, places
+from ndf.domains.run.flow import Action, Job
+from ndf.domains.run.outside import Behind, Failed
+from ndf.domains.worktree import deps
+from ndf.testing import means
+from ndf.testing.scoped import SCOPE_KEY
+
+# 検査とテストの設定の位置
+SUITES = "/test/suites"
+# 同じリポジトリの取得と worktree の増減は、同時に打つと Git のロックで落ちるので 1 つずつ行う
+_SHARED = threading.Lock()
+
+
+def _tree_of(job: Job) -> Path:
+    return Path(job.data["worktree"])
+
+
+def _config_in(tree: Path) -> dict[str, Any]:
+    path = places.file_path("project", tree)
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def check_commands(project: Mapping[str, Any]) -> list[str]:
+    """手元で流す検査。静的解析は必ず流し、テストの全体は、任せられる CI が無いときだけ流す（`means.decide`）。"""
+    lint = [s["command"] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") == "lint"]
+    return [*lint, *(command for _, command in means.decide(project).suites)]
+
+
+def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    git, branch = Git(job.main), f"run/{job.number}"
+    remote = git.remote()
+    tree = places.resolve("worktrees", job.main) / branch
+    with _SHARED:
+        base = git.remote_default_branch(remote)
+        if base is None:
+            raise Failed(f"{remote} の既定ブランチが分からない")
+        git.fetch_branch_or_raise(remote, base)
+        if not tree.exists():
+            git.run("worktree", "add", "--no-track", "-B", branch, str(tree), f"{remote}/{base}")
+    job.save(remote=remote, branch=branch, base=base, worktree=str(tree))
+    done = deps.prepare(tree, if_unprepared=True)
+    if done.failed:
+        raise Failed(f"依存の用意に失敗した（{done.failed}）: {' / '.join(done.tail)}")
+
+
+def ai(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    issue, tree = job.outside.issue(job.number), _tree_of(job)
+    project = _config_in(tree)
+    scoped = [s[SCOPE_KEY] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") != "lint" and SCOPE_KEY in s]
+    commands = [*check_commands(project), *(f"{c}（{{paths}} は触った所のテスト）" for c in scoped)]
+    prompt = contracts.load_text(f"workflow/run/{step['prompt']}").format(
+        worktree=tree,
+        checks="\n".join(f"- {c}" for c in commands) or "- 決められたものは無い",
+        number=job.number,
+        title=issue["title"],
+        body=issue["body"],
+        failure=failure,
+    )
+    answer = job.outside.ask(prompt, tree, step["seconds"])
+    job.save(usd=round(job.data["usd"] + answer.usd, 4), commit=answer.title)
+    if "title" not in job.data:
+        job.save(title=answer.title, summary=answer.summary)
+
+
+def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    tree = _tree_of(job)
+    git = Git(tree)
+    marks = [line for line in git.attempt("diff", "--check", "HEAD").stdout.splitlines() if line.endswith("leftover conflict marker")]
+    if marks:
+        raise Failed("衝突マーカーが残っている", "\n".join(marks))
+    git.run("add", "-A")  # 新しいファイルも検査の対象にする
+    logs = []
+    for command in check_commands(_config_in(tree)):
+        out = job.outside.command(command, tree, step["seconds"])
+        if out is not None:
+            logs.append(f"## {command}\n{out}")
+    if logs:
+        raise Failed(f"検査が {len(logs)} 件落ちた", "\n\n".join(logs))
+
+
+def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    git, data = Git(_tree_of(job)), job.data
+    git.run("add", "-A")
+    if git.run("status", "--porcelain") or git.has_ref(MERGE_HEAD):
+        git.run("commit", "-m", f"{data['commit']}\n\nRefs #{job.number}")
+    if git.run("rev-list", "--count", f"{data['remote']}/{data['base']}..HEAD").strip() == "0":
+        raise Failed("AI が何も変えなかった")
+    git.run("push", data["remote"], data["branch"])
+    if "pr" not in data:
+        body = f"{data['summary']}\n\nCloses #{job.number}\n"
+        job.save(pr=job.outside.create_pr(data["branch"], data["base"], data["title"], body))
+        job.say(f"PR #{data['pr']} を出した")
+
+
+def merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    tree = _tree_of(job)
+    while True:
+        try:
+            job.outside.merge(job.data["pr"], means.decide(_config_in(tree)).required, step["seconds"], step["interval"])
+            return
+        except Behind as behind:
+            job.say(f"{behind} → マージ先を作業場所へマージする")
+            _take_base(job, Git(tree))
+
+
+def _take_base(job: Job, git: Git) -> None:
+    """マージ先を作業場所へマージして push する。衝突したら、マーカーを残したまま `Failed`。"""
+    remote, base = job.data["remote"], job.data["base"]
+    with _SHARED:
+        git.fetch_branch_or_raise(remote, base)
+    merged = git.attempt("merge", "-m", f"{base} をマージする", f"{remote}/{base}")
+    if merged.returncode != 0:
+        files = git.run("status", "--short")
+        raise Failed(f"{base} と衝突した", f"{base} をマージすると衝突した。マーカーが作業場所に残っている\n{files}\n{merged.stdout}")
+    git.run("push", remote, job.data["branch"])
+
+
+def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
+    job.outside.close_issue(job.number)
+    git, branch = Git(job.main), job.data["branch"]
+    with _SHARED:
+        git.attempt("worktree", "remove", "--force", job.data["worktree"])
+        git.attempt("branch", "-D", branch)
+        git.attempt("push", job.data["remote"], "--delete", branch)  # GitHub がマージの後に消していれば失敗する
+
+
+ACTIONS: dict[str, Action] = {f.__name__: f for f in (prepare, ai, check, pr, merge, wrap_up)}

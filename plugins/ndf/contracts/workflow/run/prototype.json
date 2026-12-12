@@ -1,0 +1,17 @@
+{
+  "summary": "ndf run の工程の定義（初期開発の prototype）。steps を上から順に進める。run は実装（ndf.domains.run.steps）の名前、ai の工程は指示 prompt（同じフォルダの .md）を AI に渡す。直せる失敗は repair の AI の工程へ渡し、その then から進め直す。直すのは 1 回の起動で 1 つの Issue につき repairs 回まで。seconds は工程の時間の上限。interval は merge queue を見に行く間隔の秒。tools は AI に許す Tool。lanes は同時に進める Issue の数の既定",
+  "lanes": 5,
+  "tools": "Read,Edit,Write,Bash,Grep,Glob",
+  "repairs": 3,
+  "steps": [
+    {"id": "prepare", "label": "作業場所を作る", "run": "prepare"},
+    {"id": "build", "label": "AI がコードを書く", "run": "ai", "prompt": "build.md", "seconds": 5400},
+    {"id": "check", "label": "検査を流す", "run": "check", "seconds": 1200, "repair": "fix"},
+    {"id": "pr", "label": "PR を出す", "run": "pr"},
+    {"id": "merge", "label": "CI を待ってマージする", "run": "merge", "seconds": 5400, "interval": 30, "repair": "fix"},
+    {"id": "close", "label": "Issue を閉じて片付ける", "run": "wrap_up"}
+  ],
+  "repair": {
+    "fix": {"label": "AI が失敗を直す", "run": "ai", "prompt": "fix.md", "seconds": 3600, "then": "check"}
+  }
+}

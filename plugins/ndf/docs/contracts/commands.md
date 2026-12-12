@@ -484,6 +484,16 @@
 
 結果の `metrics`: `advisory_failed_suites`（array of string）・`exit_code`（integer）・`failed_runs`（integer）・`failed_suites`（array of string）・`failed_tests`（array of string）・`lint`（boolean）・`reused`（boolean）・`runs`（integer）・`same_cause`（integer）・`seconds`（number）・`skipped_suites`（array of string）・`streak`（integer）・`templates`（integer）・`timed_out_suites`（array of string）・`unretried_suites`（array of string）・`unrun_suites`（array of string）。`items` の要素: `advisory`（boolean）・`capped`（boolean）・`command`（string）・`exit_code`（integer）・`first_seconds`（number）・`kind`（string）・`limit`（number）・`log`（string）・`name`（string）・`params`（array of string）・`passed`（boolean）・`path`（string）・`position`（integer）・`purpose`（string）・`reason`（string）・`retired_from`（string）・`retired_to`（string）・`retried`（boolean）・`seconds`（number）・`skipped`（boolean）・`skipped_by`（string）・`suite`（string）・`timed_out`（boolean）
 
+## `ndf run`
+
+内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/run.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/run.result.schema.json)
+
+| 呼び方 | 引数 |
+| --- | --- |
+| `ndf run` | `issues`（array of integer・任意・位置）: Issue の番号<br>`--lanes`（integer・任意）: 同時に進める Issue の数。省けば工程の定義の lanes<br>`--release`（string・任意・値 `patch`・`minor`・`major`）: すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う |
+
+結果の `metrics`: `done`（integer）・`release`（object）・`stopped`（integer）・`usd`（number）。`items` の要素: `kind`（const "issue"）・`name`（string）・`pr`（integer か null）・`reason`（string）・`result`（string）・`step`（string）・`usd`（number）・`worktree`（string か null）
+
 ## `ndf samples`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/samples.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/samples.result.schema.json)

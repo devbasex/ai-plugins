@@ -228,7 +228,7 @@ description: "Turn a vague request into verifiable acceptance criteria before im
 ```
 
 「確認してから行う」は、設計承認ゲート・リリース承認ゲートで人が見ることを指す。境界から承認の工程を足さない。共通原則の「必ず人の承認が要る操作」
-（C1〜C8）に当たる変更も同じで、承認ゲートの数と置く場所は `development-workflow` の「人手の承認を求める承認ゲート」だけが持つ。
+（C3〜C5）に当たる変更も同じで、承認ゲートの数と置く場所は `development-workflow` の「人手の承認を求める承認ゲート」だけが持つ。
 
 ### 7. 仕様として残す
 
