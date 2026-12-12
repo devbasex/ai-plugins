@@ -500,11 +500,14 @@ def _plan_context(root: Path, source: str, cid: str, terms: Sequence[Mapping[str
     return pairs, directory, names
 
 
-def _plan_terms(root: Path, source: str, terms: Sequence[Mapping[str, Any]]) -> tuple[list[tuple[Path, str]], list[tuple[list[str], Path]]]:
+def _plan_terms(
+    root: Path, source: str, terms: Sequence[Mapping[str, Any]]
+) -> tuple[list[tuple[Path, str]], list[tuple[Iterable[str], Path]]]:
     by_context: dict[str, list[Mapping[str, Any]]] = {}
     for term in terms:
         by_context.setdefault(term["context"], []).append(term)
-    pairs, listings = [], []
+    pairs: list[tuple[Path, str]] = []
+    listings: list[tuple[Iterable[str], Path]] = []
     for cid, group in by_context.items():
         ps, directory, names = _plan_context(root, source, cid, group)
         pairs += ps
@@ -520,8 +523,9 @@ def prepare_terms(root: Path, source: str, terms: Sequence[Mapping[str, Any]]) -
 def write_terms(root: Path, source: str, terms: Sequence[Mapping[str, Any]]) -> list[str]:
     """語ファイルをまとめて書き、実際に書いたファイルの根からの相対パスを返す。判定で止まれば何も書かない。"""
     pairs, listings = _plan_terms(root, source, terms)
-    for names, directory in listings:
-        sweep_temps(names, directory)
+    # 書き込みの記録の一覧は、コンテキストの数によらず 1 度だけ読む
+    sweep_temps(listings)
+    for _, directory in listings:
         directory.mkdir(parents=True, exist_ok=True)
     replace_files(pairs)
     return [p.relative_to(root).as_posix() for p, _ in pairs]

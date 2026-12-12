@@ -27,8 +27,8 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `estimate` | `ndf` repo:.ndf | `estimate.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `gate-rejections` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `gate-rejections.jsonl` | record | — | 承認ゲート（P2） | kept | 公開 |
 | `glossary` | `ndf` repo:.ndf | `glossary.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
-| `glossary-write-lock` | `glossary-writes` state:records/glossary-writes | `<id>.lock` | exchange | — | 用語集の書き込み（#2884。書き手が生きているかを見分けるロック） | run | 内部（予告なく変えてよい） |
-| `glossary-write-log` | `glossary-writes` state:records/glossary-writes | `<id>.jsonl` | record | — | 用語集の書き込み（#2884。作った一時ファイルの名前と実体の番号。強制終了で残ったときは、次の用語集の書き込みが一時ファイルと一緒に消す） | run | 内部（予告なく変えてよい） |
+| `glossary-write-lock` | `glossary-writes` state:records/glossary-writes | `own/<id>.lock` | exchange | — | 用語集の書き込み（#2884。書き手が生きているかを見分けるロック） | run | 内部（予告なく変えてよい） |
+| `glossary-write-log` | `glossary-writes` state:records/glossary-writes | `own/<id>.jsonl` | record | — | 用語集の書き込み（#2884。作った一時ファイルの名前と、入れるディレクトリと一時ファイルの実体を見分ける値。作る時から作成者だけが書けるディレクトリ own に置く。強制終了で残ったときは、次の用語集の書き込みが一時ファイルと一緒に消す） | run | 内部（予告なく変えてよい） |
 | `gws-install-material` | `google-workspace` state:gws | `install.md` | document | — | gws の確認（S1d） | replaced | 内部（予告なく変えてよい） |
 | `handoff` | `ndf-handoff` repo:.ndf/handoff | `<id>.md` | record | — | 中継（M3） | cleanup | 内部（予告なく変えてよい） |
 | `instructions` | `ndf` repo:.ndf | `instructions.json` | ndf_settings | 追跡 | 人と解析（M7） | kept | 内部（予告なく変えてよい） |

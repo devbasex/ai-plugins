@@ -223,10 +223,10 @@ def test_is_temp_matches_only_the_name_replace_files_makes() -> None:
 def records() -> list[Path]:
     """残っている記録とロックのファイル。"""
     base = temps._write_log_dir(prepare=True)
-    return [base / name for name in os.listdir(base) if name != ".gitignore"]
+    return [base / name for name in os.listdir(base)]
 
 
-def killed(dest: Path, body: bytes = b"half", scope: str = "gone") -> Path:
+def killed(dest: Path, body: bytes = b"half", scope: str = "gone", start: str | None = None) -> Path:
     """`dest` の一時ファイルを書いている途中で強制終了した状態を作り、残った一時ファイルを返す。"""
     log = temps.WriteLog().__enter__()
     fd, tmp = log.create(dest, False)
@@ -235,12 +235,12 @@ def killed(dest: Path, body: bytes = b"half", scope: str = "gone") -> Path:
     log._file.close()
     log._lock.release()  # プロセスが終わると OS が放す
     _, *rest = log._path.read_text(encoding="ascii").splitlines(keepends=True)
-    log._path.write_text(json.dumps({"pid": 111, "scope": scope}) + "\n" + "".join(rest), encoding="ascii")
+    log._path.write_text(json.dumps({"pid": 111, "scope": scope, "start": start}) + "\n" + "".join(rest), encoding="ascii")
     return tmp
 
 
 def sweep(directory: Path) -> None:
-    temps.sweep_temps(os.listdir(directory), directory)
+    temps.sweep_temps([(os.listdir(directory), directory)])
 
 
 def test_a_finished_write_leaves_no_record(tmp_path: Path) -> None:
@@ -321,7 +321,7 @@ def test_create_keeps_an_existing_file_of_the_same_name_and_takes_another(tmp_pa
     with temps.WriteLog() as log:
         fd, tmp = log.create(tmp_path / "a.json", False)
         os.close(fd)
-        assert tmp.name == names[1] and (tmp_path / names[0]) not in log._made
+        assert tmp.name == names[1] and names[0] not in {name for _, name in log._made}
         tmp.unlink()
 
 
@@ -345,6 +345,8 @@ def test_sweep_temps_removes_the_macos_directory_left_at_any_step(tmp_path: Path
     def stop(*args: object) -> None:
         raise KeyboardInterrupt
 
+    # 作った時（macOS の扱い）と片付ける時（Linux の扱い）で、世代の値の取り方をそろえる
+    monkeypatch.setattr(acc, "_generation", lambda fd, info: None)
     with monkeypatch.context() as m:
         as_macos(m)
         m.setattr(acc, "set_acl_darwin", stop if step == "empty" else lambda dst, src: None)
@@ -379,10 +381,26 @@ def test_read_beneath_reads_a_file_but_no_link_on_the_way(tmp_path: Path) -> Non
         assert err.value.errno in (errno.ELOOP, errno.ENOTDIR)
 
 
-def test_same_windows_path_ignores_the_prefix_and_case_only() -> None:
-    assert acc._same_windows_path(r"\\?\C:\Repo\terms\a.json", r"c:\repo\terms\A.json")
-    assert acc._same_windows_path(r"\\?\UNC\host\share\a", r"\\host\share\a")
-    assert not acc._same_windows_path(r"\\?\C:\other\a.json", r"C:\repo\a.json")
+@pytest.mark.parametrize(("tags", "opened"), [({"d": 0xA000000C}, ["d"]), ({"f": 0xA000000C}, ["d", "f"]), ({"d": 0x9000001A}, None)])
+def test_read_beneath_on_windows_refuses_a_link_on_the_way_and_reads_from_the_checked_handle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tags: dict[str, int], opened: list[str] | None
+) -> None:
+    """親から順に開き、名前を置き換える再解析ポイント（シンボリックリンク 0xA000000C）なら読まない。クラウド同期のものは読む。"""
+    (tmp_path / "d").mkdir()
+    (tmp_path / "d" / "f").write_bytes(b"x")
+    seen: list[str] = []
+    k32 = SimpleNamespace(CloseHandle=lambda h: None)
+    monkeypatch.setattr(acc, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(acc, "_win_kernel32", lambda: k32)
+    monkeypatch.setattr(acc, "_win_open", lambda k, path, desired: seen.append(Path(path).name) or len(seen))
+    monkeypatch.setattr(acc, "_win_info", lambda k, h: (0x10 if seen[h - 1] == "d" else 0, 1, h, tags.get(seen[h - 1], 0)))
+    monkeypatch.setattr(acc, "_fd_from_handle", lambda h: os.open(tmp_path / "d" / "f", os.O_RDONLY))
+    if opened is None:
+        assert acc.read_beneath(tmp_path, "d/f") == b"x" and seen == ["d", "f"]
+        return
+    with pytest.raises(OSError) as err:
+        acc.read_beneath(tmp_path, "d/f")
+    assert err.value.errno == errno.ELOOP and seen == opened
 
 
 class FakeKernel32:
@@ -504,6 +522,7 @@ def test_a_failed_cleanup_keeps_the_original_error_and_removes_the_rest(tmp_path
 def as_macos(monkeypatch: pytest.MonkeyPatch) -> None:
     for module in (acc, temps):
         monkeypatch.setattr(module, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(temps, "_process_start", lambda pid: None)  # Linux では macOS の sysctl を呼べない
 
 
 @pytest.mark.skipif(os.name == "nt", reason="POSIX のモードビット")
@@ -553,3 +572,79 @@ def test_copy_access_windows_reads_back_and_stops_on_a_difference(tmp_path: Path
         with pytest.raises(OSError):
             acc._copy_access_windows(tmp_path / "src", tmp_path / "dst")
     assert len(freed) == 2
+
+
+def test_sweep_temps_removes_only_in_the_directory_the_record_names(tmp_path: Path) -> None:
+    """同じ名前・同じ番号でも、記録したディレクトリの実体と違う場所にあれば消さない。"""
+    a, b = tmp_path / "a", tmp_path / "b"
+    a.mkdir()
+    b.mkdir()
+    tmp = killed(a / "x.json")
+    moved = b / tmp.name
+    os.rename(tmp, moved)  # 番号は変わらない
+    sweep(b)
+    assert moved.exists()
+
+
+def test_sweep_temps_keeps_a_file_of_another_generation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """番号が再利用された別の実体（世代が違う）は消さない。"""
+    tmp = killed(tmp_path / "x.json")
+    monkeypatch.setattr(acc, "_generation", lambda fd, info: "another")
+    sweep(tmp_path)
+    assert tmp.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX のモードビット")
+def test_sweep_temps_does_not_trust_records_others_could_write(tmp_path: Path) -> None:
+    tmp = killed(tmp_path / "x.json")
+    own = temps._write_log_dir(prepare=True)
+    own.chmod(0o770)
+    sweep(tmp_path)
+    assert tmp.exists() and records()
+    own.chmod(0o700)
+    sweep(tmp_path)
+    assert not tmp.exists() and records() == []
+
+
+def test_sweep_temps_tells_a_reused_pid_by_the_start_time(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    left = killed(tmp_path / "a.json", scope="here", start="100")
+    gone = killed(tmp_path / "b.json", scope="here", start="200")
+    monkeypatch.setattr(temps, "_pid_scope", lambda: "here")
+    monkeypatch.setattr(temps, "_pid_state", lambda pid: "alive")
+    monkeypatch.setattr(temps, "_process_start", lambda pid: "100")
+    sweep(tmp_path)
+    assert left.exists() and not gone.exists()
+
+
+def test_sweep_temps_reads_the_records_once_for_many_directories(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    dirs = [tmp_path / name for name in "abc"]
+    for d in dirs:
+        d.mkdir()
+    tmps = [killed(d / "x.json") for d in dirs]
+    own = temps._write_log_dir(prepare=True)
+    real, calls = os.listdir, []
+    monkeypatch.setattr(os, "listdir", lambda p=".": (calls.append(Path(p)), real(p))[1])
+    temps.sweep_temps([(real(d), d) for d in dirs])
+    assert calls.count(own) == 1 and not any(t.exists() for t in tmps)
+
+
+def test_macos_keeps_a_file_that_another_user_put_in_the_directory_before_the_acl_was_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    as_macos(monkeypatch)
+    names = [temps.temp_name() for _ in range(4)]  # 一時ファイル・入れるディレクトリの順に使う
+    put: list[Path] = []
+
+    def set_acl(dst: Path, src: Path | None) -> None:
+        if not put:  # ACL を外す前に、ほかの利用者が中に同じ名前のファイルを置いた
+            put.append(dst / names[0])
+            put[0].write_text("theirs", encoding="utf-8")
+
+    monkeypatch.setattr(acc, "set_acl_darwin", set_acl)
+    queue = iter(names)
+    monkeypatch.setattr(temps, "temp_name", lambda: next(queue))
+    with temps.WriteLog() as log:
+        fd, tmp = log.create(tmp_path / "a.json", True)
+        os.close(fd)
+        tmp.unlink()
+    assert tmp.name == names[2] and put[0].read_text(encoding="utf-8") == "theirs"
