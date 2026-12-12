@@ -10,13 +10,14 @@ import contextlib
 import pytest
 from sqlalchemy import event
 
-from ndf.progress import lane, model, plan, store
+from ndf.progress import command, lane, model, plan, store
 from ndf.progress.lane import launch
 from plan_cli_calls import event_counts, run_cli, sprint_of_lane, write_plan_file
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
 from plan_rows import row_sprint, start_row_sprint
+from result_json import last_result
 
 
 def _create(st, doc):
@@ -213,13 +214,26 @@ def test_row_start_shows_no_command_for_a_lane_of_another_repository(opened):
     assert "dummy-token" not in got.value.reason and "user" not in got.value.reason  # 認証情報付きの URL を結果へ出さない
 
 
-@pytest.mark.parametrize(("args", "shown"), [(["--cwd", ""], "--cwd="), ([""], None), (["--issues", "", "5"], None)])
+@pytest.mark.parametrize(("args", "shown"), [(["--cwd", ""], "--cwd="), ([""], None)])
 def test_cli_row_start_keeps_the_reason_when_the_row_has_an_empty_arg(no_git, capsys, tmp_path, args, shown):
     doc = _doc({**_decl("a", []), "rows": [{"kind": "sprint", "issues": [1], "args": args}]})
     assert run_cli(capsys, "start", write_plan_file(tmp_path / "plan.json", doc))[0] == 0
     _, out = run_cli(capsys, "row", "start", "p6", "a", "r1", "--sprint", "sprint:none:nothing")
     assert out["cause"]["kind"] == "refused" and "が無い" in out["summary"]
     assert (shown in out["next"]["argv"] and "" not in out["next"]["argv"]) if shown else "next" not in out
+
+
+@pytest.mark.parametrize("args", [["--issues", ""], ["--iss", "", "5"]])
+def test_cli_row_start_returns_a_command_that_creates_the_row_sprint_when_the_row_args_name_issues(st, detached, capsys, tmp_path, args):
+    """行の引数が空の値を持つ `--issues` でも、返ったコマンドが行の Issue とレーンの親でスプリントを作り、その ID で行を始められる。"""
+    doc = _doc({**_decl("a", []), "rows": [{"kind": "sprint", "issues": [1, 2], "args": args}]})
+    assert run_cli(capsys, "start", write_plan_file(tmp_path / "plan.json", doc))[0] == 0
+    _, out = run_cli(capsys, "row", "start", "p6", "a", "r1", "--sprint", "sprint:none:nothing")
+    assert command.main(out["next"]["argv"][2:]) == 0
+    sid = last_result(capsys.readouterr().out)["metrics"]["machine_id"]
+    with store.transaction(st) as conn:
+        assert command.machine_context(command.read_current(conn, sid))["issues"] == [1, 2]
+    assert run_cli(capsys, "row", "start", "p6", "a", "r1", "--sprint", sid)[0] == 0
 
 
 # --- 計画の排他（`lock_plan`） ----------------------------------------------------------------------
