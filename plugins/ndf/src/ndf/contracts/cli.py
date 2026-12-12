@@ -97,9 +97,23 @@ def _json_object_arg(text: str) -> dict[str, Any]:
     return value
 
 
-def _outputs_arg(text: str) -> dict[str, Any]:
-    """`--outputs` の値。- なら標準入力から読む（秘密を含みうる値を、ほかの利用者から見えるプロセスの引数に書かないため。#4431）。"""
-    return _json_object_arg(sys.stdin.read() if text == "-" else text)
+# `--outputs` の値を標準入力から読む指定
+STDIN = "-"
+
+
+def _outputs_arg(text: str) -> dict[str, Any] | str:
+    """`--outputs` の値。- なら `STDIN` のまま返し、`_cmd_emit` が標準入力から読む。"""
+    return STDIN if text == STDIN else _json_object_arg(text)
+
+
+def _stdin_outputs(a: argparse.Namespace) -> dict[str, Any]:
+    """`--outputs -` の値。秘密を含みうる値なので標準出力に出さない。`--out` が無ければ渡す先が無いので `ValueError`（#4431）。"""
+    if a.out is None:
+        raise ValueError("--outputs - は --out と一緒に渡す（標準入力の値は結果ファイルだけに書き、標準出力に出さない）")
+    try:
+        return _json_object_arg(sys.stdin.read())
+    except argparse.ArgumentTypeError as exc:
+        raise ValueError(f"--outputs の標準入力: {exc}") from None
 
 
 def _route_value(text: str) -> dict[str, Any] | None:
@@ -132,6 +146,9 @@ def _result_from_args(a: argparse.Namespace) -> dict[str, Any]:
 
 
 def _cmd_emit(a: argparse.Namespace) -> int:
+    hidden = a.outputs == STDIN
+    if hidden:
+        a.outputs = _stdin_outputs(a)
     obj = _result_from_args(a)
     if a.out is None:
         return result.emit(obj, a.code)
@@ -153,11 +170,13 @@ def _cmd_emit(a: argparse.Namespace) -> int:
             expected = worker_paths.held_dir_id(wd.path)
             if expected is not None:
                 worker_paths.check_dir_id(wd, expected)
-            # worker の結果ファイルは私有で書く（`ndf worker run` は共有の保存先で私有でない結果ファイルを受けない）
-            worker_paths.write_file(wd, out.name, line, private=expected is not None)
+            # worker の結果ファイルは私有で書く（`ndf worker run` は共有の保存先で私有でない結果ファイルを受けない）。
+            # 標準入力で受けた outputs を持つ結果は、所有者だけが読めるファイルにする
+            worker_paths.write_file(wd, out.name, line, private=expected is not None, owner_only=hidden)
     except worker_paths.EntryUnsafe as exc:
         return result.emit(result.stopped(TOOL, "invalid", f"--out {out} に書けない: {exc}"))
-    sys.stdout.write(line)
+    # 標準出力は実行の記録に残るので、標準入力で受けた outputs を除いて出す
+    sys.stdout.write(result.dumps_line({k: v for k, v in obj.items() if k != "outputs"}) + "\n" if hidden else line)
     return code
 
 
@@ -193,7 +212,11 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--item", type=_json_arg, action="append", default=[], help="items の 1 要素（JSON のオブジェクト）")
     p.add_argument("--metrics", type=_json_object_arg, help="metrics（JSON のオブジェクト）")
     p.add_argument("--next", type=_json_object_arg, help='次に打つコマンド（{"argv": ["ndf", ...], "ask": [...]} の JSON）')
-    p.add_argument("--outputs", type=_outputs_arg, help="工程どうしで渡す値（JSON のオブジェクト）。- なら標準入力から読む")
+    p.add_argument(
+        "--outputs",
+        type=_outputs_arg,
+        help="工程どうしで渡す値（JSON のオブジェクト）。- なら標準入力から読み、--out のファイルだけに書く（標準出力に出さない）",
+    )
     p.add_argument("--run-id")
     p.add_argument("--presentation-path")
     p.add_argument("--code", type=int, help="終了コード（省けば status と cause.kind から決める）")

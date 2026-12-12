@@ -119,7 +119,10 @@ plugins/ndf/
 | `input_notes` | `contracts/worker_kinds.py` | 新設 | `input_notes(kind: str, values: Mapping[str, Any], inputs: Mapping[str, Any]) -> list[InputNote]` | 作業の定義の `when_input` のうち、`kind_values` で値のある入力の項目だけを、定義の順に返す |
 | `InputNote` | `contracts/worker_kinds.py` | 新設（型） | `NamedTuple(name: str, note: str, outputs: Mapping[str, Any])` | `when_input` の 1 項目 |
 | `_inputs_of` | `progress/gate/entry.py` | 変更 | `_inputs_of(kind: str, saved: Mapping[str, Any], notes: Sequence[InputNote] = ()) -> str` | 入力の行の直後に、その入力の `note` の文を 1 行足す |
-| `_outputs_of` | `progress/gate/entry.py` | 変更 | `_outputs_of(kind: str, result_file: Path, version_number: bool = False, extra: Mapping[str, Any] = NO_EXTRA) -> str` | 作業の定義の `outputs` に `extra`（出力の名前 → 値の見本）を足し、必ず入れる outputs の行と、`extra` の値の形を示す見本を組む。`extra` があるときの見本は、値を引数に書かず、`--outputs -` で標準入力から渡す。変更要求の引用は秘密を含みうり、プロセスの引数は同じホストのほかの利用者から見えるためである |
+| `_outputs_of` | `progress/gate/entry.py` | 変更 | `_outputs_of(kind: str, result_file: Path, version_number: bool = False, extra: Mapping[str, Any] = NO_EXTRA) -> str` | 作業の定義の `outputs` に `extra`（出力の名前 → 値の見本）を足し、必ず入れる outputs の行と、`extra` の値の形を示す見本を組む。`extra` があるときの見本は、値をコマンドに書かず、ファイルから標準入力で渡す形にする（下の「秘密を含みうる outputs の受け渡し」） |
+| `_write_prompt` | `progress/gate/entry.py` | 変更 | 引数 `private_outputs: bool = False` を足す | 真なら、worker が outputs の値を書く空のファイルを 0600 で用意する。偽なら、前の試行が残したファイルを消す |
+| `outputs_file` | `contracts/worker_paths.py` | 新設 | `outputs_file(result_file: Path) -> Path` | 結果ファイルの隣の `<作業名>.outputs.json` のパスを返す |
+| `_cmd_emit` | `contracts/cli.py` | 変更 | 引数は変えない | `--outputs -` のとき、標準入力の値を `--out` のファイルだけに 0600 で書き、標準出力には `outputs` を除いた結果を出す。`--out` が無ければ断る |
 | `work_prompt` | `progress/gate/entry.py` | 変更 | 引数 `notes: Sequence[InputNote] = ()` を足す | `_inputs_of` と `_outputs_of` へ `notes` と、その `outputs` の和を渡す |
 | `work_argv` | `progress/gate/entry.py` | 変更 | 引数 `extra_outputs: Sequence[str] = ()` を足す | `--require-output` を作業の定義の `outputs` と `extra_outputs` の両方で組む |
 | `WorkHandoff` | `progress/gate/entry.py` | 変更 | 欄 `extra_outputs: tuple[str, ...] = ()` を足す | `_work_handoff` が求めた足す出力を `_cmd_work` へ運ぶ |
@@ -128,6 +131,15 @@ plugins/ndf/
 | 作業 `design`・`design-check-fix` | `contracts/worker/kinds.json` | 変更 | `optional_inputs` に `change_request`、`when_input` に `{"change_request": {"note": "<決定 1 の文>", "outputs": {"change_request": <決定 3 の記録の形の見本>}}}` | 指摘があるときだけ読む指示と記録の契約を足す |
 
 `note` の文は、決定 1 の引用の文をそのまま使う。`_inputs_of` は `note` を値の行の直後に別の行として置く。入力の値は、これまでどおり `_shown` で JSON の文字列リテラルにする。この設計では、`note` をこの変換に通さず、別の行に置く。`note` は作業の定義に書いた指示の文で、文字列リテラルにすると指示として読まれないためである。
+
+秘密を含みうる outputs の受け渡し: 変更要求の引用と理由は、秘匿の前の値のまま `ndf worker run` へ渡る。この設計では、途中でほかの人の目に触れないように、次の順で渡す。
+
+1. `ndf answer work` が、worker を起動する前に空の `<作業名>.outputs.json` を 0600 で用意する
+2. worker が、`Write` の Tool でこのファイルに値を書く。`Write` は既存のファイルの権限を保つ
+3. worker が `ndf contracts emit --outputs - --out <結果ファイル> < <作業名>.outputs.json` を打つ。値は 0600 の結果ファイルだけに入る。標準出力は実行の記録に残るので、`outputs` を除いた結果だけを出す
+4. `ndf worker run` が結果ファイルを読み、秘匿してから自分の結果に載せる
+
+採らなかった案: 値をヒアドキュメントで渡す。Bash の Tool はコマンドの全体を `bash -c` の引数で渡すので、本文がプロセスの引数に残り、同じホストのほかの利用者から見える。
 
 ### 異常系の処理
 
@@ -159,8 +171,8 @@ plugins/ndf/
 - **秘密と参照の範囲は、どちらも伏せる前の原文の上で求め、1 回で置き換える。** 先に `run_log.redact` を通してから `Publisher` に渡してはならない。秘密を先に置き換えると、秘密を含む URL が伏せ字で分断されて参照の形に一致しなくなり、組織名や Issue のパスが残るためである。秘密と重なる参照は照会せず、全体を伏せる（秘密の規則は `run_log.redact` と同じものを `Publisher` が当てる）
 - **パス・URL・リポジトリの完全名は、公開と確かめたリポジトリを指すものだけを残し、ほかはすべて伏せる。** cross-review はこの処理を通した文を公開の PR のコメントにも書くので、判別できない語は伏せる
   - **対象の語:** `/`・`\`・`%2F` のどれかを 1 つでも含み、文字か数字も含む語を対象にする。区切りの数は問わない。`./internal-plan.md`・`~/internal-plan.md`・`/internal-plan.md`・`docs/` のように、名前が 1 つだけのパスも全体を伏せる
-  - **語の範囲:** 空白で切る。日本語・`、`・`,`・括弧はファイル名や URL にも使えるので、そこでは切らず、語の前後に付いた括弧と句読点だけを外す。バッククォートか二重引用符で囲んだ 1 行は、中に空白があっても 1 語とする
-  - **空白なしで文が続くとき:** 続く文も語に含めて伏せる（`docs/顧客、名簿.md`、`src/a.pyを直す`）。どこまでがファイル名や URL かを判別できないためである。下の表の GitHub の URL と完全名も同じで、語の全体が表の形に一致するときだけ残す。囲みの中の `https://github.com/<所有者>/<リポジトリ>/issues/12非公開案件` のように前後に文字が続けば、照会せずに全体を伏せる
+  - **語の範囲:** 空白で切る。日本語・`、`・`,`・括弧はファイル名や URL にも使えるので、そこでは切らず、語の前後に付いた括弧と句読点だけを外す。バッククォートか二重引用符で囲んだ 1 行の中の空白では切らない。引用符もファイル名に使えるので、囲みの前後に空白なしで続く文字も同じ語に含める（`docs/案"顧客 名".md` は全体を伏せる）
+  - **空白なしで文が続くとき:** 続く文も語に含めて伏せる（`docs/顧客、名簿.md`、`src/a.pyを直す`。囲みの直後に文が続くときも同じ）。どこまでがファイル名や URL かを判別できないためである。下の表の GitHub の URL と完全名も同じで、語の全体が表の形に一致するときだけ残す。囲みの中の `https://github.com/<所有者>/<リポジトリ>/issues/12非公開案件` のように前後に文字が続けば、照会せずに全体を伏せる
 
   語の種類ごとの扱いは次のとおりである。
 

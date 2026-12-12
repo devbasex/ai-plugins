@@ -60,10 +60,9 @@ _REPO_URL = re.compile(
 _REPO_REF = re.compile(r"(?<![\w./-])(?P<repo>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)#\d+", re.ASCII)
 # リポジトリへの参照の形（URL を先に置き換えてから番号の形を見る）
 _REPO_PATTERNS = (_REPO_URL, _REPO_REF)
-# `Publisher.guarded_each` が調べる 1 語。バッククォートか二重引用符で囲んだ 1 行の全体か、空白で切った語。日本語も句読点も
-# ファイル名や URL に使えるので、そこでは切らない。区切りか `=` の直後の囲みは語の続きと読む（`docs/"案 1".md`）
-_QUOTED = r"(?:`[^`\n]+`|\"[^\"\n]+\")"
-_WORD = re.compile(_QUOTED + r"|[^\s`\"]+(?:(?<=[/\\=])" + _QUOTED + r"[^\s`\"]*)*")
+# `Publisher.guarded_each` が調べる 1 語。空白で切り、バッククォートか二重引用符で囲んだ 1 行の中の空白では切らない。日本語も
+# 句読点も引用符もファイル名や URL に使えるので、そこでは切らない（`docs/案"顧客 名".md` も 1 語）
+_WORD = re.compile(r"(?:`[^`\n]+`|\"[^\"\n]+\"|\S)+")
 # 語の前後から外す括弧と句読点
 _OPENING, _CLOSING = "`\"'([{<*,;、。（「『【［〈《", "`\"')]}>*,;.:!?、。，；！？）」』】］〉》…"
 _SEPARATOR = re.compile(r"/|\\|%(?:25)*2f", re.IGNORECASE)

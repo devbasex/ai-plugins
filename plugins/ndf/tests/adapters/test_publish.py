@@ -298,6 +298,9 @@ def test_guarded_each_keeps_only_repositories_confirmed_to_be_public() -> None:
         "~/internal-plan.md",
         "/internal-plan.md",
         "internal-plan/",
+        'docs/案"顧客名".md',
+        'docs/案"顧客 名".md',
+        '顧客"計画 案"/a.md',
     ],
 )
 def test_guarded_each_hides_every_other_slashed_word_without_asking(word: str) -> None:
