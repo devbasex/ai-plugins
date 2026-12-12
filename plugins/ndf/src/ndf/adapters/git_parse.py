@@ -36,7 +36,7 @@ _TARGET_URLS = tuple(
     re.compile(head + _TARGET_REPO_PATH, re.ASCII)
     for head in (
         r"https://(?:(?P<secret>[^\s/?#@%\\]*)@)?(?i:github\.com)(?::443)?/",
-        r"ssh://git(?P<secret>:[^\s/?#@%\\]*)?@(?i:github\.com)(?::22)?/",
+        r"ssh://git(?P<secret>:[^\s/?#@%\\]*)?@(?:(?i:github\.com)(?::22)?|(?i:ssh\.github\.com):443)/",
         r"git@(?i:github\.com):",
     )
 )
@@ -194,7 +194,8 @@ class GitHubTarget(NamedTuple):
 def github_target(url: str) -> Optional[GitHubTarget]:
     """URL の全体が 3 つの形（https・ssh・scp）に合えばリポジトリと認証情報の有無。合わなければ None。
 
-    送り先を確かめる側が使う。`repo_of_url` と違い、前後の空白も、GitHub の別の接続先（`ssh.github.com`）も受けない。
+    送り先を確かめる側が使う。`repo_of_url` と違い、前後の空白を受けず、SSH を 443 番で使う接続先は
+    `ssh://git@ssh.github.com:443/` の形だけを受ける。
     """
     m = next((m for m in (pattern.fullmatch(url) for pattern in _TARGET_URLS) if m), None)
     if m is None:
@@ -234,20 +235,26 @@ def parse_worktree_list(text: str) -> list[WorktreeEntry]:
     return [e for e in (_entry(record) for record in text.split("\0\0")) if e is not None]
 
 
-def parse_status_z(text: str) -> list[str]:
-    """`git status --porcelain -z` の出力のパス。改名と複製（状態の先頭が `R`・`C`）は続く項目の変更前のパスも並べる。"""
+def status_entries_z(text: str) -> list[tuple[str, str]]:
+    """`git status --porcelain -z` の出力の（状態の 2 文字, パス）。改名と複製（状態の先頭が `R`・`C`）は続く項目の変更前のパスも並べる。"""
     fields = text.split("\0")
-    out, i = [], 0
+    out: list[tuple[str, str]] = []
+    i = 0
     while i < len(fields):
         entry = fields[i]
         i += 1
         if len(entry) < 4:
             continue
-        out.append(entry[3:])
+        out.append((entry[:2], entry[3:]))
         if entry[0] in "RC" and i < len(fields):
-            out.append(fields[i])
+            out.append((entry[:2], fields[i]))
             i += 1
     return out
+
+
+def parse_status_z(text: str) -> list[str]:
+    """`git status --porcelain -z` の出力のパス（`status_entries_z` の順）。"""
+    return [path for _, path in status_entries_z(text)]
 
 
 def nul_paths(text: str) -> list[str]:

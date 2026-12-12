@@ -113,13 +113,23 @@ def _save_commits(g: git.Git, tip: str, before: str, into: Path) -> None:
 
 
 def _commit_range(g: git.Git, fixed: tuple[str, str]) -> Optional[tuple[str, str]]:
-    """`fixed`（始まりと最後のコミット）の完全な SHA。どちらかが無いか、最後が始まりの子孫でなければ None。"""
-    start, last = (g.commit_or_none(c) for c in fixed)
-    return (start, last) if start is not None and last is not None and g.is_ancestor(start, last) else None
+    """`fixed`（始まりと最後のコミットの完全な SHA）をそのまま返す。どちらかが無いか、最後が始まりの子孫でなければ None。"""
+    try:
+        return fixed if g.is_ancestor(*fixed) else None
+    except git.GitError:  # noqa: NDF401 外部コマンド: コミットが無ければ載せ直さず、残りとして保存する
+        return None
 
 
-def _between(g: git.Git, start: str, last: str) -> set[str]:
-    return set(g.run("rev-list", f"{start}..{last}").split())
+def _has_extra(g: git.Git, tip: str, before: str, known: Optional[tuple[str, str]]) -> bool:
+    """`tip` に無い `before` までのコミットに、載せ直す範囲 `known` の外のものがあるか（最初の 1 件で終える）。
+
+    範囲の最後が `before` なら、外にあるのは範囲の始まりまでのコミットだけである。違えば `before` そのものを見る
+    （`before` が範囲の途中なら範囲の中でも真になるが、保存が 1 つ増えるだけで失うものは無い）。
+    """
+    if before == tip:
+        return False
+    upto = known[0] if known is not None and known[1] == before else before
+    return bool(g.run("rev-list", "-n", "1", upto, f"^{tip}").strip())
 
 
 def _replay(g: git.Git, tip: str, start: str, last: str) -> Optional[int]:
@@ -146,7 +156,7 @@ def sync_clean(
 ) -> worktree.SyncResult:
     """専用の作業場所 `g` を PR のブランチの先頭へ合わせる。止まらずに、残りを保存するか載せ直す。
 
-    `fixed`（記録のある、送れなかった修正の始まりと最後のコミット）があれば、その範囲の先頭に無いコミットだけを先頭の上へ載せ直す
+    `fixed`（記録のある、送れなかった修正の始まりと最後のコミットの完全な SHA）があれば、その範囲の先頭に無いコミットだけを先頭の上へ載せ直す
     （`replayed` がその数）。範囲の前にあるコミット（PR の履歴から外したものなど）と、後に積まれたコミットは載せ直さない。
     載せ直さないコミット・追跡ファイルの未コミットの変更・未追跡のファイルは、`keep` の下の日時のディレクトリへ保存して外す。
     無視するファイルは、先頭が追跡するパスと重なるものだけを保存して外し、ほかは残す。`base` は同じ取得で得た
@@ -157,7 +167,7 @@ def sync_clean(
     before, top = g.rev_parse("HEAD"), g.workdir()
     dirty = worktree.dirty_tracked(g)
     known = _commit_range(g, fixed) if fixed is not None else None
-    extra = before != tip and bool(_between(g, tip, before) - (_between(g, *known) if known is not None else set()))
+    extra = _has_extra(g, tip, before, known)
     others = git_untracked.untracked_paths(g)
     loose = git_untracked.untracked_paths(g, ignored=False) if others else []
     rewinds = before != tip or bool(dirty)

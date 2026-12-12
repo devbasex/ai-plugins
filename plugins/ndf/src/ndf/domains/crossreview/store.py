@@ -526,8 +526,7 @@ def _not_ours(directory: Path, origin: int) -> Optional[str]:
         if not workspace.made_by_ndf(repo, work, tool=WORK_TOOL, pr=origin):
             return f"{work} は NDF が作った専用の作業場所と確かめられない"
         own = git.Git(work)
-        loose = [p for p in git_untracked.untracked_entries(own) if not git_untracked.regenerable(work, p)]
-        others = [*worktree.dirty_tracked(own), *loose]
+        others = git_untracked.not_disposable(own, work)
         if others:
             return f"専用の作業場所 {work} に、コミットしていない変更かファイルがある: {', '.join(others)}"
         head = own.rev_parse("HEAD")

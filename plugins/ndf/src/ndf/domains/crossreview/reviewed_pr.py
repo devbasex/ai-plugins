@@ -180,9 +180,19 @@ class UnsentFix(NamedTuple):
     reported: bool
 
 
+def _reported_fix(cfg: RunConfig, ref: store.StateRef) -> dict[str, Any]:
+    """読み込んでいない修正の結果ファイルの、修正担当が報告したコミットだけ。NDF が記録するキー（範囲など）が書いてあっても使わない。
+    無いか、読めないか、別の PR の結果なら空（後の読み込みが理由を示して止める）。"""
+    pending = store.pending_fix_result(cfg.state_dir, ref)
+    try:
+        return {"commit": store.read_fix_result(pending, ref).get("commit")} if pending is not None else {}
+    except (store.StateBroken, store.FixResultMismatch):  # 後の読み込みが理由を示して止める
+        return {}
+
+
 def unsent_fix(cfg: RunConfig) -> Optional[UnsentFix]:
     """前の起動が送っていない、載せ直して送ってよい修正の範囲（無ければ None）。記録が無ければ、読み込んでいない修正の結果ファイル
-    から読む。範囲の外のコミットが混ざって送るのをやめた修正（`rd.WITHHELD`）は、載せ直すと次の範囲に入るので含めない。"""
+    から読む（修正担当が書くので `_reported_fix` の値だけを使う）。範囲の外のコミットが混ざって送るのをやめた修正（`rd.WITHHELD`）は、載せ直すと次の範囲に入るので含めない。"""
     ref = store.state_pr(cfg.state_dir, cfg.pr)
     last = store.last_round(store.read_state(ref))
     fix, start = last.get("fix"), last.get("head")
@@ -190,11 +200,7 @@ def unsent_fix(cfg: RunConfig) -> Optional[UnsentFix]:
         # 同じラウンドで送った修正があれば、読み込んでいない修正はその後から始まっている
         landed = [f["pushed"] for f in (fix, *store.list_of(last, "test_fixes")) if isinstance(f, dict) and "pushed" in f]
         start = landed[-1] if landed else start
-        pending = store.pending_fix_result(cfg.state_dir, ref)
-        try:
-            fix = store.read_object(pending) if pending is not None else {}
-        except store.StateBroken:  # 読み込めない結果ファイルは、後の読み込みが理由を示して止める
-            fix = {}
+        fix = _reported_fix(cfg, ref)
     if rd.WITHHELD in fix or fix.get(rd.ADVANCED) is False:
         return None
     reported = not (fix.get(rd.START_COMMIT) and fix.get(rd.LAST_COMMIT))
@@ -211,7 +217,7 @@ def _resendable(cfg: RunConfig, g: git.Git) -> Optional[push.FixedRange]:
     if unsent is None or not unsent.reported:
         return unsent and unsent.fixed
     sha = g.commit_or_none(unsent.fixed.sha)
-    return unsent.fixed if sha is not None and g.is_ancestor(sha, "HEAD") else None
+    return unsent.fixed._replace(sha=sha) if sha is not None and g.is_ancestor(sha, "HEAD") else None
 
 
 def synced_base(cfg: RunConfig, g: git.Git, reader_for: Optional[Callable[[int], threads.Reader]]) -> Based:

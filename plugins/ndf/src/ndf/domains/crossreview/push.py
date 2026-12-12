@@ -21,6 +21,8 @@ NOT_ANCESTOR = "not_ancestor"
 DIVERGED = "diverged"
 REJECTED_TWICE = "rejected_twice"
 OUTSIDE_BOUNDARY = "outside_boundary"
+# 確かめた URL から取得した先頭を置く参照（`refs/worktree/` は作業場所ごとで、ほかのセッションの取得と取り合わない）
+FETCHED_REF = "refs/worktree/push-target"
 
 
 class FixedRange(NamedTuple):
@@ -78,10 +80,18 @@ def _rejected_or_raise(done: git.Completed) -> None:
         raise _failed(done)
 
 
+def _fetch_from(g: git.Git, url: str, head_branch: str) -> str:
+    """確かめた URL から PR のブランチを取得し、その先頭を返す。リモートとの通信は Git のバージョンによらず 1 回
+    （`git_remote.fetch_ref` は、`fetch --porcelain` の無い 2.41 未満で 2 回になる）。"""
+    done = g.fetch(url, f"+{git.HEADS}{head_branch}:{FETCHED_REF}")
+    if done.returncode != 0:
+        raise git.GitError(f"載せ直す先頭（{head_branch}）の取得に失敗: {git.mask_urls(done.stderr.strip())}")
+    return g.rev_parse(FETCHED_REF)
+
+
 def _rebase_onto_origin(g: git.Git, head_branch: str, remote: str, to: Optional[str]) -> tuple[str, tuple[str, ...]]:
     """origin の先頭をマージ、自分のコミットを載せ直す。衝突したら取り消して衝突したファイルを返す。`to` があればその URL から取得する。"""
-    ref = f"{git.HEADS}{head_branch}"
-    origin_head = git_remote.fetch_ref(g, to, ref) if to is not None else worktree.fetch_head(g, head_branch, remote)
+    origin_head = _fetch_from(g, to, head_branch) if to is not None else worktree.fetch_head(g, head_branch, remote)
     done = g.runner(["rebase", origin_head], g.cwd)
     if done.returncode == 0:
         return origin_head, ()

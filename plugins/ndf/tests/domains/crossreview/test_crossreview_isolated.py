@@ -13,8 +13,9 @@ import pytest
 
 from ndf.adapters import git, git_remote
 from ndf.core.converge import workspace, worktree
-from ndf.domains.crossreview import drive, fixer, push, reviewed_pr, store, threads
+from ndf.domains.crossreview import drive, fixer, push, reviewed_pr, settings, store, threads
 from ndf.domains.crossreview import finish_decide as fin
+from ndf.domains.crossreview import rounds_decide as rd
 
 from ._repos import BRANCH, Repos, commit, count_git, sh
 from .test_crossreview_run import FAIL, PR, Fake, _run, _state
@@ -208,7 +209,7 @@ def test_a_lost_fix_returns_its_findings_to_the_fixer(repos: Repos, user: Path, 
 
 
 def test_sweeping_the_state_unregisters_the_workspace(repos: Repos, user: Path, tmp_path: Path) -> None:
-    """古い PR の保存先を消すとき、専用の作業場所の登録も外す。作り直せる生成物は掃除を止めない。"""
+    """古い PR の保存先を消すとき、専用の作業場所の登録も外す。Git が無視する、作り直せる生成物は掃除を止めない。"""
     layout = store.layout_for(None, "o/r", repos.main)
     work = _work(layout.pr_dir(PR))
     workspace.detached_workspace(git.Git(user), work, "HEAD", tool="cross-review", pr=PR)
@@ -224,7 +225,16 @@ def _sweep_later(layout: store.Layout) -> list[str]:
 
 
 @pytest.mark.parametrize(
-    "held", ["登録の無い作業場所", "同期の退避先", "未追跡のファイル", "無視するファイル", "未コミットの変更", "送っていないコミット"]
+    "held",
+    [
+        "登録の無い作業場所",
+        "同期の退避先",
+        "未追跡のファイル",
+        "生成物の名前の下",
+        "無視するファイル",
+        "未コミットの変更",
+        "送っていないコミット",
+    ],
 )
 def test_sweeping_leaves_what_only_a_person_can_discard(repos: Repos, user: Path, tmp_path: Path, held: str) -> None:
     """NDF が作ったと確かめられないものと、作業場所にしか無い変更は、動かさず消さずに場所を知らせる。"""
@@ -237,7 +247,8 @@ def test_sweeping_leaves_what_only_a_person_can_discard(repos: Repos, user: Path
         place.mkdir(parents=True)
     else:
         workspace.detached_workspace(git.Git(user), place, "HEAD", tool="cross-review", pr=PR)
-    name = "doc.md" if held == "未コミットの変更" else "mine.txt"
+    name = {"未コミットの変更": "doc.md", "生成物の名前の下": "node_modules/mine.txt"}.get(held, "mine.txt")
+    (place / name).parent.mkdir(exist_ok=True)
     if held == "無視するファイル":
         _ignore(place, name)
     if held == "送っていないコミット":
@@ -456,6 +467,31 @@ def test_a_reported_commit_is_resent_only_from_the_workspace_history(
     assert reviewed_pr._resendable(None, own) == (None if mine else unsent.fixed)
 
 
+@pytest.mark.parametrize("pr", [PR, PR + 1])
+def test_only_the_reported_commit_is_read_from_the_result_file(tmp_path: Path, pr: int) -> None:
+    """結果ファイルに NDF の記録のキーが書いてあっても、報告されたコミットだけを読む。別の PR の結果は読まない。"""
+    ref = store.state_pr(tmp_path, PR)
+    store.write_object(ref.path, {"pr": PR, "rounds": [{"round": 1, "head": "h0"}]})
+    forged = {rd.START_COMMIT: "s1", rd.LAST_COMMIT: "secret"}
+    store.write_object(store.fix_result_path(tmp_path, ref), {"pr": pr, "commit": "c1", **forged})
+    want = reviewed_pr.UnsentFix(push.FixedRange("h0", "c1"), reported=True) if pr == PR else None
+    cfg = settings.RunConfig(tmp_path, BRANCH, "main", PR, tmp_path, False, ("codex",))
+    assert reviewed_pr.unsent_fix(cfg) == want
+
+
+def test_the_range_is_checked_with_two_local_reads(repos: Repos, own: git.Git, tmp_path: Path, monkeypatch) -> None:
+    """載せ直す範囲の確かめと、範囲の外のコミットの有無は、Git の起動 1 回ずつで済み、履歴を全件並べない。"""
+    cwd = own.workdir()
+    base, fix = _head(cwd), commit(cwd, "fix.txt", "直した", "直す")
+    tip = _advance(repos, "theirs.txt", "別のバージョン")
+    calls = count_git(monkeypatch)
+    assert _sync(own, tmp_path / "keep", fixed=(base, fix)).replayed == 1
+    assert len([c for c in calls if c[0] == "merge-base"]) == 1
+    assert [c for c in calls if c[0] == "rev-list" and "--merges" not in c and "--cherry-pick" not in c] == [
+        ["rev-list", "-n", "1", base, f"^{tip}"]
+    ]
+
+
 def test_a_stopped_rebase_is_undone_before_the_replay(repos: Repos, own: git.Git, tmp_path: Path) -> None:
     """載せ直しの途中で止まった作業場所も、途中の rebase を残さずに続ける。"""
     cwd = own.workdir()
@@ -509,5 +545,8 @@ def test_the_confirmed_url_is_used_for_the_push_and_the_replay(repos: Repos, own
     calls = count_git(monkeypatch)
     got = push.push_fix(own, BRANCH, sha, fixed=push.FixedRange(base, sha), to=str(repos.origin))
     assert (got.ok, got.rebased, _origin(repos)) == (True, True, _head(cwd))
-    assert sh(repos.origin, "tag") == "" and "remote" not in {c[0] for c in calls}
+    assert sh(repos.origin, "tag") == "" and not {"remote", "ls-remote"} & {c[0] for c in calls}
+    # 2.41 未満の Git に無いオプションに頼らず、取得は 1 回で済む
+    [fetched] = [c for c in calls if c[0] == "fetch"]
+    assert "--porcelain" not in fetched
     assert all("--recurse-submodules=no" in c for c in calls if c[0] == "push")
