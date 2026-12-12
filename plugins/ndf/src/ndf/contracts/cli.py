@@ -97,6 +97,11 @@ def _json_object_arg(text: str) -> dict[str, Any]:
     return value
 
 
+def _outputs_arg(text: str) -> dict[str, Any]:
+    """`--outputs` の値。- なら標準入力から読む（秘密を含みうる値を、ほかの利用者から見えるプロセスの引数に書かないため。#4431）。"""
+    return _json_object_arg(sys.stdin.read() if text == "-" else text)
+
+
 def _route_value(text: str) -> dict[str, Any] | None:
     """`--route` の CMD。- なら何も打たない（null）。JSON のオブジェクトでなければ `ValueError`。"""
     if text == "-":
@@ -188,7 +193,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--item", type=_json_arg, action="append", default=[], help="items の 1 要素（JSON のオブジェクト）")
     p.add_argument("--metrics", type=_json_object_arg, help="metrics（JSON のオブジェクト）")
     p.add_argument("--next", type=_json_object_arg, help='次に打つコマンド（{"argv": ["ndf", ...], "ask": [...]} の JSON）')
-    p.add_argument("--outputs", type=_json_object_arg, help="工程どうしで渡す値（JSON のオブジェクト）")
+    p.add_argument("--outputs", type=_outputs_arg, help="工程どうしで渡す値（JSON のオブジェクト）。- なら標準入力から読む")
     p.add_argument("--run-id")
     p.add_argument("--presentation-path")
     p.add_argument("--code", type=int, help="終了コード（省けば status と cause.kind から決める）")

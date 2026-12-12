@@ -60,12 +60,13 @@ _REPO_URL = re.compile(
 _REPO_REF = re.compile(r"(?<![\w./-])(?P<repo>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)#\d+", re.ASCII)
 # リポジトリへの参照の形（URL を先に置き換えてから番号の形を見る）
 _REPO_PATTERNS = (_REPO_URL, _REPO_REF)
-# `Publisher.guarded_each` が調べる 1 語。バッククォートか二重引用符で囲んだ 1 行の全体か、空白と文の句読点で切った語。ファイル名や URL に
-# 使える文字（日本語・`,`・括弧など）では切らず、前後の括弧と句読点だけを語から外す。区切りは `%2F` を含む
-_WORD = re.compile(r"`[^`\n]+`|\"[^\"\n]+\"|[^\s`\"、。，；！？]+")
-_OPENING, _CLOSING = "`\"'([{<*,;（「『【［〈《", "`\"')]}>*,;.:!?）」』】］〉》…"
+# `Publisher.guarded_each` が調べる 1 語。バッククォートか二重引用符で囲んだ 1 行の全体か、空白で切った語。日本語も句読点も
+# ファイル名や URL に使えるので、そこでは切らない。区切りか `=` の直後の囲みは語の続きと読む（`docs/"案 1".md`）
+_QUOTED = r"(?:`[^`\n]+`|\"[^\"\n]+\")"
+_WORD = re.compile(_QUOTED + r"|[^\s`\"]+(?:(?<=[/\\=])" + _QUOTED + r"[^\s`\"]*)*")
+# 語の前後から外す括弧と句読点
+_OPENING, _CLOSING = "`\"'([{<*,;、。（「『【［〈《", "`\"')]}>*,;.:!?、。，；！？）」』】］〉》…"
 _SEPARATOR = re.compile(r"/|\\|%(?:25)*2f", re.IGNORECASE)
-_ASCII_RUN = re.compile(r"[!-~]+")
 # 残してよいかを照会で確かめる表記。ポート・クエリ・`blob` のパスなど、ほかの部分を持つ URL は照会せずに全体を伏せる
 _FULL_NAME = r"(?P<repo>[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)"
 _REPO_PAGE = re.compile(
@@ -171,31 +172,22 @@ def _overlaps(span: tuple[int, int], spans: Sequence[tuple[int, int]]) -> bool:
     return any(start < span[1] and span[0] < end for start, end in spans)
 
 
-def _slashed_at(text: str, start: int, end: int) -> _Slashed:
-    """原文の範囲 `start`〜`end` の語が、残してよいかを照会で確かめる表記（`_REPO_PAGE`・`_REPO_NAME`）かを見分ける。
-
-    URL の前後に日本語の文が空白なしで続くときは、URL の所だけを語の範囲にする。`/` で終わる URL の後ろは URL の続きと読む。
-    """
-    word = text[start:end]
-    runs = list(_ASCII_RUN.finditer(word))
-    run = runs[0] if len(runs) == 1 else None
-    if run is not None and (page := _REPO_PAGE.fullmatch(run[0])) and (run.end() == len(word) or not run[0].endswith("/")):
-        return _Slashed(start + run.start(), start + run.end(), page["repo"].lower().removesuffix(".git"), True)
-    name = _REPO_NAME.fullmatch(word)
-    return _Slashed(start, end, name["repo"].lower().removesuffix(".git") if name else None)
-
-
 def _slashed(text: str, secrets: Sequence[tuple[int, int]]) -> list[_Slashed]:
-    """`/` などの区切りを含む語（パス・URL・完全名・語の組）。秘密の範囲 `secrets` と重なる語は、確かめる完全名を持たない。"""
+    """`/` などの区切りを含む語（パス・URL・完全名・語の組）。
+
+    完全名を持つのは、語の全体が残してよい表記（`_REPO_PAGE`・`_REPO_NAME`）に一致し、秘密の範囲 `secrets` と重ならないときだけ。
+    前後に空白なしで続く文字は、URL やパスの続きかを判別できないので、語に含める。
+    """
     out: list[_Slashed] = []
     for m in _WORD.finditer(text):
         start = m.end() - len(m[0].lstrip(_OPENING + " \t"))
         end = m.start() + len(m[0].rstrip(_CLOSING + " \t"))
-        pieces = text[start:end].split()
-        if not any(_SEPARATOR.search(piece) and any(c.isalnum() for c in piece) for piece in pieces):
+        word = text[start:end]
+        if not any(_SEPARATOR.search(piece) and any(c.isalnum() for c in piece) for piece in word.split()):
             continue
-        found = _slashed_at(text, start, end)
-        out.append(_Slashed(start, end) if _overlaps((start, end), secrets) else found)
+        page = _REPO_PAGE.fullmatch(word)
+        hit = None if _overlaps((start, end), secrets) else page or _REPO_NAME.fullmatch(word)
+        out.append(_Slashed(start, end, hit["repo"].lower().removesuffix(".git") if hit else None, page is not None))
     return out
 
 

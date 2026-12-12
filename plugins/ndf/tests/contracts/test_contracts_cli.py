@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 
@@ -118,6 +119,12 @@ def test_emit_next_outputs_and_run_id(capsys):
     assert code == 0
     got = json.loads(out)
     assert (got["next"], got["outputs"], got["run_id"]) == (nxt, {"pr": 12, "branch": "feat/x"}, "r1")
+
+
+def test_emit_reads_outputs_from_stdin(capsys, monkeypatch):
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"pr": 12}\n'))
+    code, out, _ = _emit(capsys, "ok", "--outputs", "-")
+    assert code == 0 and json.loads(out)["outputs"] == {"pr": 12}
 
 
 def test_emit_refuses_stopped_without_cause_and_writes_nothing(capsys, tmp_path):

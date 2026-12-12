@@ -10,7 +10,6 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
-import shlex
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -181,8 +180,11 @@ def test_the_prompt_tells_to_read_the_notes_right_after_the_input_and_records_th
     assert "outputs.change_request" in note and "precondition" in note
     assert "結果ファイルに必ず入れる outputs: change_request" in prompt
     # 結果の見本は、指摘ごとの項目と、見送りの理由を持つ実際の形を示す
-    sample = shlex.split(next(line for line in lines if line.startswith("見本: ")))
-    items = json.loads(sample[sample.index("--outputs") + 1])["change_request"]["items"]
+    at = next(i for i, line in enumerate(lines) if line.startswith("見本: "))
+    # 指摘の引用はプロセスの引数に出さず、標準入力で渡す
+    assert "--outputs - " in lines[at] and "finding" not in lines[at] and lines[at].endswith(" <<'NDF_OUTPUTS'")
+    assert lines[at + 2] == "NDF_OUTPUTS"
+    items = json.loads(lines[at + 1])["change_request"]["items"]
     assert [set(i) for i in items] == [{"finding", "outcome"}, {"finding", "outcome", "reason"}]
     assert [i["outcome"] for i in items] == ["fixed", "deferred"]
     assert argv[argv.index("--require-output") + 1] == "change_request"

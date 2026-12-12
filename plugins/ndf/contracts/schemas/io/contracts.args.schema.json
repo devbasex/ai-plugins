@@ -87,7 +87,7 @@
         },
         "--outputs": {
           "type": "string",
-          "description": "工程どうしで渡す値（JSON のオブジェクト）"
+          "description": "工程どうしで渡す値（JSON のオブジェクト）。- なら標準入力から読む"
         },
         "--run-id": {
           "type": "string"

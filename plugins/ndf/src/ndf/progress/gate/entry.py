@@ -332,11 +332,17 @@ def _arg(value: Any) -> str:
 NO_EXTRA: Mapping[str, Any] = MappingProxyType({})
 
 
+# outputs を標準入力で渡す見本のヒアドキュメントの区切り語と、見本の後に書く 1 行（#4431）
+OUTPUTS_END = "NDF_OUTPUTS"
+STDIN_LINE = "outputs の値は見本のとおり標準入力で渡す。指摘の引用と理由を、コマンドの引数と `--summary` に書かない"
+
+
 def _outputs_of(kind: str, result_file: Path, version_number: bool = False, extra: Mapping[str, Any] = NO_EXTRA) -> str:
     """結果ファイルに必ず入れる `outputs` のキーと `ndf contracts emit --outputs` の見本（無ければ「無し」の 1 行）。
 
     作業の定義の `outputs` に `extra`（入力に値があるときだけ足す出力の名前 → 値の見本。`when_input`）を足して組む。
-    見本の値は、`extra` の出力では定義の見本の形、ほかは `<値>` にする。
+    見本の値は、`extra` の出力では定義の見本の形、ほかは `<値>` にする。`extra` の値は変更要求の引用など秘密を含みうるので、
+    `extra` があるときの見本は、ほかの利用者から見えるコマンドの引数に書かず、標準入力（`--outputs -`）で渡す形にする。
 
     出力に `product_version` を持つ作業には、返す値の形を 1 行で書く。形は `version_number`（`_work_handoff` が決め、
     `work_argv` の `--require-version-number` と同じ値）に従う（#4513）。
@@ -344,9 +350,12 @@ def _outputs_of(kind: str, result_file: Path, version_number: bool = False, extr
     names = [*work_kinds()[kind]["outputs"], *extra]
     if not names:
         return "結果ファイルに必ず入れる outputs: 無し"
-    shown = _arg(json.dumps({**dict.fromkeys(names, "<値>"), **extra}, ensure_ascii=False))
-    sample = f'ndf contracts emit --tool worker --status ok --summary "<1 行>" --outputs {shown} --out {_arg(result_file)}'
+    shown = json.dumps({**dict.fromkeys(names, "<値>"), **extra}, ensure_ascii=False)
+    given, stdin = ("-", f" <<'{OUTPUTS_END}'\n{shown}\n{OUTPUTS_END}") if extra else (_arg(shown), "")
+    sample = f'ndf contracts emit --tool worker --status ok --summary "<1 行>" --outputs {given} --out {_arg(result_file)}{stdin}'
     lines = [f"結果ファイルに必ず入れる outputs: {'・'.join(names)}", f"見本: {sample}"]
+    if extra:
+        lines.append(STDIN_LINE)
     if PRODUCT_VERSION in names:
         lines.append(VERSION_NUMBER_LINE if version_number else DISTRIBUTION_ID_LINE)
     return "\n".join(lines)
