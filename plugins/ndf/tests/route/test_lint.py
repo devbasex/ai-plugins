@@ -303,7 +303,8 @@ def test_the_same_content_is_not_run_again(work, capsys, last_result):
     assert code == 0 and second.calls == []
     assert found["metrics"]["reused"] is True and found["metrics"]["runs"] == 0 and found["items"] == []
     body = json.loads(stamp(work).read_text())
-    assert set(body) == {"tree", "timeout", "suites", "run_dir"}
+    assert set(body) == {"tree", "timeout", "suites", "env", "run_dir"}
+    assert body["env"] == lint.env_policy(())  # 渡してよい追加の変数が無い設定
 
 
 def test_a_different_tree_command_or_limit_runs_again(work, capsys, last_result):
