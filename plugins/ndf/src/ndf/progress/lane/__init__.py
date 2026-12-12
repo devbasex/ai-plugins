@@ -125,7 +125,7 @@ def ndf_version() -> Optional[str]:
         return None
 
 
-# 計画が記録した `table_version` として受ける値（版 2 の保存先で作った計画も、版 3 の保存先で作った計画も使える）
+# 計画が記録した `table_version` として受ける値（バージョン 2 の保存先で作った計画も、バージョン 3 の保存先で作った計画も使える）
 TABLE_VERSIONS = (store.IN_PLACE_FROM, store.SCHEMA_VERSION)
 
 
@@ -222,7 +222,7 @@ def _with(events: list[model.Event], draft: model.EventDraft) -> list[model.Even
 
 
 def plan_lock_key(plan_id: str) -> int:
-    """計画のロックの advisory lock のキー。`lock_plan` と `store.migrating` が同じ値を使う。"""
+    """計画のロックの advisory lock のキー。`lock_plan` と `store_migrating.migrating` が同じ値を使う。"""
     return int.from_bytes(hashlib.sha256(f"{PLAN_LOCK_PREFIX}{plan_id}".encode()).digest()[:4], "big", signed=True)
 
 

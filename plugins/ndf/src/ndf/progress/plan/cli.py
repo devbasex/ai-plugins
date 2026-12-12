@@ -47,7 +47,6 @@ ndf lanes row add|move|cancel|carry|start|end|resumed ...   （レーンの cond
 from __future__ import annotations
 
 import argparse
-from dataclasses import replace
 import functools
 import json
 import logging
@@ -65,7 +64,7 @@ from ndf import contracts, identity
 from ndf.child_command import ndf_command
 from ndf.adapters import github, launch_records
 from ndf.adapters.git import Git, GitError
-from ndf.contracts import causes, limits, result
+from ndf.contracts import causes, result
 from ndf.core import actors, durable, merge_approval, places
 from ndf.progress import command, lane, model, store
 from ndf.progress.plan import (
@@ -109,7 +108,7 @@ from ndf.progress.plan import (
 )
 from ndf.progress.command import FactUnknown
 from ndf.progress.lane import launch, machine
-from ndf.progress.plan import external, idle, keep, run, run_decide, wait
+from ndf.progress.plan import external, idle, keep, run, run_decide, wait_cmd
 
 log = logging.getLogger(__name__)
 
@@ -909,50 +908,9 @@ def _cmd_keep(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     return result.result(TOOL, result.OK, summary, metrics={"outcome": outcome})
 
 
-def _read_notices(a: argparse.Namespace, where: run.Where, conn: sa.Connection) -> wait.Seen:
-    pid = plan_id(where.repo, a.plan)
-    seen = wait.read_seen(conn, pid, a.after, wait.now())
-    view, _ = lane.read_plan(conn, pid)
-    state, _ = keep.ensure(where, a.plan, view, os.environ)
-    return replace(seen, keeper="down" if state == "down" else "up")
-
-
-def _cmd_wait(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
-    poll = limits.seconds(wait.POLL)
-    if store.sqlite_path(where.url) is None:
-        # PostgreSQL: これまでどおり、ループの全体で 1 回だけ開く
-        with store.open_store(where.url, where.root) as st:
-
-            def read() -> wait.Seen:
-                with store.transaction(st) as conn:
-                    return _read_notices(a, where, conn)
-
-            seen = wait.wait(read, a.known_stalls, poll, keeper_known=a.keeper_down_known)
-    else:
-        # SQLite: 読み取りのたびに開いて閉じ、待機の間は共有のロックを持たない（版の移行が排他を取れるようにする）
-        last: list[wait.Seen] = []
-
-        def read() -> wait.Seen:
-            try:
-                with store.reading(where.url, where.root) as conn:
-                    seen = _read_notices(a, where, conn)
-            except (durable.StoreInUse, store.StoreBusy):
-                # 移行の排他に当たった回は読まず、最後に読んだ番号のまま待ちを続ける
-                held = last[-1] if last else wait.Seen(state="", ended=False, notices=(), last_seq=a.after, stalls=())
-                return replace(held, notices=(), ended=False, stalls=held.stalls if last else ())
-            last.append(seen)
-            return seen
-
-        seen = wait.wait(read, a.known_stalls, poll, keeper_known=a.keeper_down_known)
-    got = wait.report(a.plan, seen, a.known_stalls, seen.keeper_known)
-    return result.result(
-        TOOL, result.OK, got["summary"], items=got["items"], metrics=got["metrics"], next=got["next"], warnings=got["warnings"]
-    )
-
-
 SESSIONS: dict[str, Callable[[argparse.Namespace, run.Where], dict[str, Any]]] = {
     "run": _cmd_run,
-    "wait": _cmd_wait,
+    "wait": wait_cmd.cmd_wait,
     "status": _cmd_status,
     "answer": _cmd_request_answer,
     "idle": _cmd_idle,

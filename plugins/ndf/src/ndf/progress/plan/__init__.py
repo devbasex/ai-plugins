@@ -106,7 +106,7 @@ def lane_payload(
 
 
 def plan_payload(doc: Mapping[str, Any], table_version: int, source: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
-    """計画そのものの行（規則・形の番号・NDF のバージョン）。`table_version` は保存先の実際の表の版。
+    """計画そのものの行（規則・形の番号・NDF のバージョン）。`table_version` は保存先の実際の表のバージョン。
     `source` は作成に渡した計画のファイルの種類と要約（#4550）。"""
     body = {
         "name": doc["name"],

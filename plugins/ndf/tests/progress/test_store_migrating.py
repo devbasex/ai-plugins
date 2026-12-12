@@ -1,4 +1,4 @@
-"""保存先の表の版 3 と、旧版（版 2）の保存先の扱い・移行の部品（#5101）。
+"""保存先の表のバージョン 3 と、旧バージョン（バージョン 2）の保存先の扱い・移行の部品（#5101）。
 
 SQLite は本物の保存先で、PostgreSQL の試行は DB の応答を差し替えて確かめる。締め切りと待ちは差し替えた時計で進め、本物の時間を待たない。
 """
@@ -12,9 +12,10 @@ import pytest
 import sqlalchemy as sa
 
 from ndf.core import durable
-from ndf.progress import lane, store, store_deadline
+from ndf.progress import lane, store, store_deadline, store_migrating
 
 SECRET = "pw-fictional-5101"
+KEY = lane.plan_lock_key("p")
 
 
 def _version(url: str) -> int:
@@ -34,7 +35,7 @@ def _set_version(root, url: str, value: int) -> None:
 
 @pytest.fixture
 def old_store(root):
-    """版 2 の保存先（閉じてある）。"""
+    """バージョン 2 の保存先（閉じてある）。"""
     url = store.default_url(root)
     with store.open_store(url, root):
         pass
@@ -85,7 +86,7 @@ def test_migrating_upgrades_the_version_and_keeps_the_events(old_store, root):
         store.upgrade_version(conn)
         return "done"
 
-    assert store.migrating(old_store, root, "p", store.migration_deadline(), body) == "done"
+    assert store_migrating.migrating(old_store, root, KEY, store_migrating.migration_deadline(), body) == "done"
     assert _version(old_store) == 3
 
 
@@ -95,7 +96,7 @@ def test_migrating_rolls_the_version_back_when_the_body_fails(old_store, root):
         raise RuntimeError("断られた")
 
     with pytest.raises(RuntimeError):
-        store.migrating(old_store, root, "p", store.migration_deadline(), body)
+        store_migrating.migrating(old_store, root, KEY, store_migrating.migration_deadline(), body)
     assert _version(old_store) == 2
 
 
@@ -108,8 +109,8 @@ def test_upgrade_version_outside_migrating_asks_for_a_migration(old_store, root)
 
 def test_migrating_gives_up_at_the_deadline_while_another_handle_is_open(old_store, root, clock):
     with store.open_store(old_store, root):
-        with pytest.raises(store.MigrationBusy):
-            store.migrating(old_store, root, "p", clock["t"] + 2.0, lambda c: store.upgrade_version(c))
+        with pytest.raises(store_migrating.MigrationBusy):
+            store_migrating.migrating(old_store, root, KEY, clock["t"] + 2.0, lambda c: store.upgrade_version(c))
     assert _version(old_store) == 2
     assert clock["t"] >= 1002.0
 
@@ -123,7 +124,7 @@ def test_migrating_waits_for_a_handle_that_closes(old_store, root, clock, monkey
         real(sec)
 
     monkeypatch.setattr(store.time, "sleep", sleep)
-    store.migrating(old_store, root, "p", clock["t"] + 5.0, store.upgrade_version)
+    store_migrating.migrating(old_store, root, KEY, clock["t"] + 5.0, store.upgrade_version)
     assert _version(old_store) == 3
 
 
@@ -245,7 +246,7 @@ PG_URL = "postgresql+psycopg://u@h:5432/d"
 def test_pg_locks_are_retried_on_one_connection_and_released_between_attempts(pg, root, clock):
     # 表のロックで 2 回失敗して 3 回目で取れる。張った接続は 1 本で、SQL は 2 つずつ 2 回と 3 つの合わせて 7 つ
     conn, engine = pg([(True, False, True), (True, False, True), (True, True, True)])
-    value = store.migrating(PG_URL, root, "p", clock["t"] + 30.0, lambda c: "ok")
+    value = store_migrating.migrating(PG_URL, root, KEY, clock["t"] + 30.0, lambda c: "ok")
     assert value == "ok"
     assert engine.connects == 1
     sql = [x for x in conn.log if x.startswith(("SELECT", "LOCK"))]
@@ -258,21 +259,21 @@ def test_pg_locks_are_retried_on_one_connection_and_released_between_attempts(pg
 
 def test_pg_plan_lock_miss_releases_the_table_locks_and_retries(pg, root, clock):
     conn, _ = pg([(True, True, False), (True, True, True)])
-    store.migrating(PG_URL, root, "p", clock["t"] + 30.0, lambda c: None)
+    store_migrating.migrating(PG_URL, root, KEY, clock["t"] + 30.0, lambda c: None)
     assert conn.log.count("ROLLBACK") == 1 and conn.log[-1] == "COMMIT"
 
 
 def test_pg_gives_up_with_busy_when_less_than_one_attempt_is_left(pg, root, clock):
     conn, _ = pg([])
-    with pytest.raises(store.MigrationBusy):
-        store.migrating(PG_URL, root, "p", clock["t"] + 0.5, lambda c: None)
+    with pytest.raises(store_migrating.MigrationBusy):
+        store_migrating.migrating(PG_URL, root, KEY, clock["t"] + 0.5, lambda c: None)
     assert conn.log == []
 
 
 def test_pg_gives_up_at_the_deadline_when_the_schema_key_stays_taken(pg, root, clock):
     conn, _ = pg([(False, True, True)] * 40)
-    with pytest.raises(store.MigrationBusy):
-        store.migrating(PG_URL, root, "p", clock["t"] + 3.0, lambda c: None)
+    with pytest.raises(store_migrating.MigrationBusy):
+        store_migrating.migrating(PG_URL, root, KEY, clock["t"] + 3.0, lambda c: None)
     assert not any(x.startswith("LOCK") for x in conn.log)
 
 
@@ -287,7 +288,7 @@ def test_a_failed_connection_does_not_show_the_url_or_the_driver_text(pg, root, 
 
     store.store_deadline.run = boom
     with caplog.at_level(logging.DEBUG), pytest.raises(store.StoreUnreachable) as err:
-        store.migrating(url, root, "p", clock["t"] + 30.0, lambda c: None)
+        store_migrating.migrating(url, root, KEY, clock["t"] + 30.0, lambda c: None)
     text = str(err.value) + caplog.text
     assert SECRET not in text and "AuthFailed" in str(err.value)
     assert err.value.__cause__ is None and err.value.__context__ is None
@@ -301,13 +302,13 @@ def test_reading_reads_the_version_on_one_connection_and_releases_the_lock(root)
     url = store.default_url(root)
     with store.open_store(url, root):
         pass
-    with store.reading(url, root) as conn:
+    with store_migrating.reading(url, root) as conn:
         assert store.read_version(conn) == store.SCHEMA_VERSION
         # 読み取りの間は共有のロックを持つので、移行の排他は取れない
-        with pytest.raises(store.MigrationBusy):
-            store.migrating(url, root, "p", store.time.monotonic() - 1, lambda c: None)
+        with pytest.raises(store_migrating.MigrationBusy):
+            store_migrating.migrating(url, root, KEY, store.time.monotonic() - 1, lambda c: None)
     # 終えれば排他が取れる（待機の間は共有のロックを持たない）
-    store.migrating(url, root, "p", store.migration_deadline(), lambda c: None)
+    store_migrating.migrating(url, root, KEY, store_migrating.migration_deadline(), lambda c: None)
 
 
 def test_reading_stops_at_a_newer_version_and_at_a_missing_table(root):
@@ -316,8 +317,8 @@ def test_reading_stops_at_a_newer_version_and_at_a_missing_table(root):
     with store.open_store(url, root):
         pass
     _set_version(root, url, store.SCHEMA_VERSION + 1)
-    with pytest.raises(durable.StoreFormatNewer), store.reading(url, root):
+    with pytest.raises(durable.StoreFormatNewer), store_migrating.reading(url, root):
         pass
     _set_version(root, url, store.IN_PLACE_FROM - 1)
-    with pytest.raises(store.StoreNotReady), store.reading(url, root):
+    with pytest.raises(store.StoreNotReady), store_migrating.reading(url, root):
         pass

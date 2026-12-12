@@ -234,7 +234,7 @@ def test_replace_that_breaks_a_rule_writes_nothing(opened, refused, tmp_path, sr
     )
     pid = _with_sa(opened, *others)
     if prep is not None:
-        # 3 つ目の値があれば、その結末まで流して終わった行にする（無ければ実行中のまま）
+        # 3 つ目の値があれば、その起動結果まで流して終わった行にする（無ければ実行中のまま）
         lane_name, key, *ended = prep
         _run_sprint(opened, pid, lane_name, key, "s-prep", outcome=ended[0] if ended else None)
     req = _open_request(opened, pid)

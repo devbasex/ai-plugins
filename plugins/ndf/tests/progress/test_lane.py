@@ -15,6 +15,7 @@ from ndf.progress.lane import fold, rules
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
+from plan_decls import fold_plan as _fold_plan
 
 
 def _create(st, doc, start=True):
@@ -895,16 +896,6 @@ def test_a_closed_request_that_has_only_the_release_is_read_as_it_is():
     assert (request.lane, request.body, request.closed, request.release) == ("a", {"kind": "release"}, "出した", release)
 
 
-def _fold_plan(*drafts):
-    """計画の行とレーン a の後ろに `drafts` を書いた事象の並びを畳み込む。"""
-    head = [
-        model.EventDraft("created", "organizer", fold.PLAN_ROW, payload={"name": "p6", "rules": [], "formats": {}}),
-        model.EventDraft("lane_added", "organizer", "a", payload={"machine_id": "m-a", "kind": "sprint", "touches": [], "after": []}),
-    ]
-    at = datetime(2026, 11, 1, tzinfo=UTC)
-    return fold.fold_plan("m1", [model.Event(i, at, d) for i, d in enumerate([*head, *drafts], 1)])
-
-
 def _opened(key, **body):
     return model.EventDraft("request_opened", "workflow", key, reason="知らせ", payload={"lane": "a", "body": body})
 
@@ -985,28 +976,3 @@ def test_closing_another_request_keeps_the_dispatch(stuck):
 def test_a_lane_change_added_by_a_rule_changes_the_lane():
     change = model.EventDraft("lane_changed", "workflow", "a", reason="重なり", payload={"after": ["b/r1"], "rule": "default_order"})
     assert _fold_plan(change).lanes["a"].after == ("b/r1",)
-
-
-def _tail_change(**payload):
-    return model.EventDraft("lane_changed", "workflow", "a", reason="移動", payload=payload)
-
-
-def test_tail_after_is_folded_kept_and_replaced():
-    # 値は tuple で持ち、`after`・`touches` だけの変更では残り、空の object で空になる
-    view = _fold_plan(_tail_change(tail_after={"r3": ["lb/r1"]}))
-    assert view.lanes["a"].tail_after == {"r3": ("lb/r1",)}
-    kept = _fold_plan(_tail_change(tail_after={"r3": ["lb/r1"]}), _tail_change(after=["b/r1"]), _tail_change(touches=["x"]))
-    assert kept.lanes["a"].tail_after == {"r3": ("lb/r1",)}
-    assert _fold_plan(_tail_change(tail_after={"r3": ["lb/r1"]}), _tail_change(tail_after={})).lanes["a"].tail_after == {}
-    assert view.scope_log[-1].tail_after == {"r3": ("lb/r1",)}
-
-
-def test_a_plan_without_tail_after_folds_as_before():
-    view = _fold_plan(_tail_change(after=["b/r1"]))
-    assert view.lanes["a"].tail_after == {}
-    assert view.scope_log[-1].tail_after is None
-
-
-def test_a_tail_after_that_is_not_an_object_fails():
-    with pytest.raises((TypeError, ValueError, AttributeError)):
-        _fold_plan(_tail_change(tail_after=5))

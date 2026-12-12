@@ -42,6 +42,7 @@ CONNECT_SECONDS = 2
 # 締め切りのある接続の `application_name` の頭（後ろに接続ごとの乱数を付ける。接続の識別子）
 MARK_PREFIX = "ndf-touches-"
 # 置き去りにした接続を終わらせる文。番号と接続の識別子の両方が一致するセッションだけに打つ
+ALIVE = "SELECT 1 FROM pg_stat_activity WHERE pid = %s AND application_name = %s"
 TERMINATE = "SELECT pg_terminate_backend(pid, 1000) FROM pg_stat_activity WHERE pid = %s AND application_name = %s"
 
 
@@ -246,6 +247,12 @@ def current_session() -> Optional[Session]:
     """`run` の中で、今の操作の接続（張った後）。呼び出し元のスレッドが後始末に使う。"""
     op = getattr(_current, "op", None)
     return None if op is None else op.session
+
+
+def backend_alive(session: Session) -> bool:
+    """置き去りにした接続のバックエンドが、まだ `pg_stat_activity` にあるか（後始末の短い接続で読む）。"""
+    with kill_connection(session) as conn:
+        return conn.execute(ALIVE, (session.pid, session.params["application_name"])).fetchone() is not None
 
 
 def kill_connection(session: Session) -> Any:
