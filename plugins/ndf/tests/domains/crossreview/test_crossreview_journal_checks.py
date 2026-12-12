@@ -200,6 +200,8 @@ def test_pr_5690_reports_on_two_routes_are_not_asked_in_any_order(order: tuple) 
         ({"repro": "test_save"}, False),
         # 同じテスト名を書いた再現の手順は、文の言い換えでも同じエントリポイント（PR 5690 の r4-7）
         ({"repro": "test_save を実行する"}, False),
+        # 説明の語は条件にしない（PR 5690 の r6-2）
+        ({"repro": "Run test_save"}, False),
         # 片方だけが道筋を補っても、再現の手順の示すエントリポイントが違えば別の経路（PR 5690 の r4-6・r5-7）
         ({"repro": "一括のマージで保存する", "route": "入力から保存まで"}, True),
         ({"repro": "test_save を実行する", "route": "入力から保存まで"}, False),
@@ -208,6 +210,20 @@ def test_pr_5690_reports_on_two_routes_are_not_asked_in_any_order(order: tuple) 
 def test_pr_5690_a_lowered_finding_without_routes_is_unlowered_by_another_repro(again: dict, unlowered: bool) -> None:
     journal, row = _lowered(path="a.py", line=1, repro="test_save")
     journal.enter(2, [_told(path="a.py", line=1, **{"repro": "test_save", **again})], ctx=CTX)
+    assert (row["severity"], row["check"]["lowered"]) == (("major", False) if unlowered else ("minor", True))
+
+
+@pytest.mark.parametrize(
+    "before, again, unlowered",
+    [
+        # コマンドの数字の引数も条件として比べる（PR 5690 の r6-1）
+        ("app save --limit 1", "app save --limit 2", True),
+        ("app save --limit 1", "app  save --limit 1", False),
+    ],
+)
+def test_pr_5690_a_lowered_finding_is_unlowered_by_another_argument_of_the_repro(before: str, again: str, unlowered: bool) -> None:
+    journal, row = _lowered(path="a.py", line=1, repro=before)
+    journal.enter(2, [_told(path="a.py", line=1, repro=again)], ctx=CTX)
     assert (row["severity"], row["check"]["lowered"]) == (("major", False) if unlowered else ("minor", True))
 
 

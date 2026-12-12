@@ -120,17 +120,18 @@ def other_path(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     return bool(repro_a and repro_b and not same_repro(str(repro_a), str(repro_b)))
 
 
-# 再現の手順に書かれた識別子（テスト名・コマンド・関数・ファイルのパス）。エントリポイントと条件を名指す材料として比べる（PR 5690 の r4-7）
-_IDENTIFIER = re.compile(r"[A-Za-z_][\w./:-]*", re.ASCII)
+# 再現の手順に書かれたテストの名前（pytest のノード ID か、`test_` で始まるか `_test` で終わる名前）。テストは入力と条件を
+# 固定するので、同じテストを名指す手順は説明の語によらず同じ再現とする（PR 5690 の r4-7・r6-2）
+_TEST_NAME = re.compile(r"[\w./-]*::[\w.\[\]-]+|\btest_\w+|\b\w+_test\b", re.ASCII)
 
 
 def same_repro(a: str, b: str) -> bool:
-    """2 つの再現の手順が同じエントリポイントと条件を示すか。両方が識別子を書いていれば識別子の集まりを比べ（`test_save` と
-    `test_save を実行する` は同じ。r4-7）、そうでなければ空白を除いた本文を比べる（通常の保存と一括のマージのように文だけで
-    書いたエントリポイントの違いは別にする。r4-6）。"""
-    names_a, names_b = set(_IDENTIFIER.findall(a)), set(_IDENTIFIER.findall(b))
-    if names_a and names_b:
-        return names_a == names_b
+    """2 つの再現の手順が同じエントリポイントと条件を示すか。両方がテストの名前を書いていればテストの名前の集まりを比べる
+    （`test_save`・`Run test_save`・`test_save を実行する` は同じ。r4-7・r6-2）。そうでなければ空白を除いた本文を比べ、
+    コマンドの引数（`--limit 1` と `--limit 2`）や文で書いた条件（通常の保存と一括のマージ）の違いを別の経路にする（r4-6・r6-1）。"""
+    tests_a, tests_b = set(_TEST_NAME.findall(a)), set(_TEST_NAME.findall(b))
+    if tests_a and tests_b:
+        return tests_a == tests_b
     return "".join(a.split()) == "".join(b.split())
 
 
