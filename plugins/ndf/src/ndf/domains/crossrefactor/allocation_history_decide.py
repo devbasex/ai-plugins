@@ -166,7 +166,7 @@ def rejected_row(item: Mapping[str, Any], reason: str, pr: int, at: str) -> dict
     }
 
 
-def _adopted(state: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+def _adopted_items(state: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     raw = state["items"] if "items" in state else None
     return (
         [i for i in raw if isinstance(i, Mapping) and (i["status"] if "status" in i else None) == "adopted"]
@@ -182,10 +182,10 @@ def _measured(item: Mapping[str, Any]) -> Optional[tuple[Mapping[str, Any], Mapp
     return (before, after) if before and after else None
 
 
-def _add(total: dict[str, float], values: Mapping[str, Any]) -> None:
+def _add_numbers(total: dict[str, float], values: Mapping[str, Any]) -> None:
     for key, value in values.items():
         if is_number(value):
-            total[str(key)] = total.get(str(key), 0.0) + float(value)
+            total[str(key)] = (total[str(key)] if str(key) in total else 0.0) + float(value)
 
 
 def _effect_total(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -197,15 +197,15 @@ def _effect_total(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         pair = _measured(item)
         if pair is not None:
             measured += 1
-            _add(before, pair[0])
-            _add(after, pair[1])
+            _add_numbers(before, pair[0])
+            _add_numbers(after, pair[1])
     return {"measured": measured, "before": before, "after": after}
 
 
 def outcome_row(state: Mapping[str, Any], version: Optional[str], result: str, at: str) -> dict[str, Any]:
     """実行の出口（完了・責了・見送り・停止）の行。`result` は終わり方か停止の種類。"""
     merges = state["merges"] if "merges" in state else None
-    items = _adopted(state)
+    items = _adopted_items(state)
     return {
         "schema": 2,
         "kind": OUTCOME_KIND,
@@ -224,7 +224,7 @@ def outcome_row(state: Mapping[str, Any], version: Optional[str], result: str, a
 def _merge_effect(into: dict[str, Any], effect: Mapping[str, Any]) -> None:
     into["measured"] += int(_field(effect, "measured"))
     for side in ("before", "after"):
-        _add(into[side], _mapping(effect, side))
+        _add_numbers(into[side], _mapping(effect, side))
 
 
 def summarize(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -241,7 +241,7 @@ def summarize(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         )
         result = str(row["result"]) if "result" in row else UNKNOWN
         entry["runs"] += 1
-        entry["results"][result] = entry["results"].get(result, 0) + 1
+        entry["results"][result] = (entry["results"][result] if result in entry["results"] else 0) + 1
         entry["base_merged"] += 1 if (row["base_merged"] if "base_merged" in row else False) is True else 0
         entry["items"] += int(_field(row, "items"))
         _merge_effect(entry["effect"], _mapping(row, "effect"))
