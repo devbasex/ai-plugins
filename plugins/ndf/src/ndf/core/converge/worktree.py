@@ -393,6 +393,8 @@ _REFUSALS = (
     ("would be overwritten", "作業場所のファイルが上書きされる。移すかコミットする"),
     (".lock': File exists", "ほかの git が作業場所を使っているか、ロックのファイルが残っている"),
     ("ref updates aborted by hook", "git ref の更新を hook が拒んだ"),
+    # git 2.5x 以降の文
+    ("aborted by the reference-transaction hook", "git ref の更新を hook が拒んだ"),
     ("unable to create file", "作業場所へ書き込めない"),
     ("unable to unlink", "作業場所へ書き込めない"),
     ("Permission denied", "作業場所へ書き込めない"),
