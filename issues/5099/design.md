@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5099-requirements.md](./issue-5099-requirements.md)）にある。この文書は、どう解くかとその理由だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5099-requirements.md](requirements.md)）にある。この文書は、どう解くかとその理由だけを書く。
 
 これまでの `ndf ci merge` は、`merge.method` が `merge-queue` で承認に結び付けて打つとき、次の流れで PR を扱っていた。
 
@@ -603,7 +603,7 @@ R1〜R4 では、NDF は PR が承認時と違う設定の下でマージされ�
 
 ## 設計の結果
 
-詳細設計: [issue-5099-design-detail.md](./issue-5099-design-detail.md)（新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにした）
+詳細設計: [issue-5099-design-detail.md](design-detail.md)（新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにした）
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |

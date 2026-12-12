@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5007-requirements.md](./issue-5007-requirements.md)。要求の正本）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5007-requirements.md](requirements.md)。要求の正本）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 この文書で使う NDF の言葉は次のとおりである。
 
@@ -16,7 +16,7 @@
 | hook の guard `full-test` | worker がテストの全体を手元で打とうとしたときに止める Claude Code の hook。CI テストの設定があるリポジトリで働く |
 | 工程からの起動 | スプリントの単位ごとに、工程（`ndf progress`）が実装のプランを組んで流すこと。単発の `ndf route render implement` と並ぶ、もう 1 つの入口 |
 | 単位の PR に待つチェックが無いとき | 単位の PR に、CI の結果を待つ必須のチェックが 1 つも無い設定。このときプランから CI の待ちと、その失敗からしか行かないステップを外す |
-| MVV・Value の番号 | このリポジトリの判断の基準（[プロジェクト MVV](../.ndf/mvv.md)。この設計はバージョン 11 で判定した）。決定の記録の「根拠」の Value 1〜7 は、その「Value」の節の項目の番号である。かぎ括弧の中は、その項目の箇条の文の引用である |
+| MVV・Value の番号 | このリポジトリの判断の基準（[プロジェクト MVV](../../.ndf/mvv.md)。この設計はバージョン 11 で判定した）。決定の記録の「根拠」の Value 1〜7 は、その「Value」の節の項目の番号である。かぎ括弧の中は、その項目の箇条の文の引用である |
 
 これまでの実装のプラン（テンプレート `plugins/ndf/contracts/templates/impl.json`）は、次の並びで push していた。CI テストの設定（`test.ci.only: true`）のあるリポジトリでは、手元のテストのステップがプランを組む時点で外れた。そのため push の前に手元で何も走らなかった。
 
@@ -298,9 +298,9 @@ sequenceDiagram
   | 検査 | 手元 | CI | 速いほう |
   | --- | --- | --- | --- |
   | 静的解析 10 本（この設計が手元で打つもの） | 合計 12.4〜18.1 秒（2026-12-01・02 の実測、1 本ずつ順に打つ） | push から、同じコマンドを打つステップがすべて終わるまで、最短 29 秒・中央値 39 秒・最長 131 秒（2026-12-02、直近 20 回の push）。下の「条件 10 の確かめ方」の 3 は実行が作られた時刻から数えた下限なので、これより短く出る | 手元 |
-  | 全体テスト（pytest） | 356.7〜395.8 秒（[cross-refactoring-init-test-and-phase-windows.md](../docs/specifications/cross-refactoring-init-test-and-phase-windows.md)・[cross-refactoring-implementation-window-and-readopt.md](../docs/specifications/cross-refactoring-implementation-window-and-readopt.md)）。ほかのレーンと重なると最大約 51 分（[cross-refactoring-implementation-budget.md](../docs/specifications/cross-refactoring-implementation-budget.md)） | 6 分割で並列に流し、実行の作成から完了まで中央値 333 秒・最短 274 秒・最長 551 秒（2026-12-03、`pytest.yml` の pull_request の成功した直近 30 回） | CI |
+  | 全体テスト（pytest） | 356.7〜395.8 秒（[cross-refactoring-init-test-and-phase-windows.md](../../docs/specifications/cross-refactoring-init-test-and-phase-windows.md)・[cross-refactoring-implementation-window-and-readopt.md](../../docs/specifications/cross-refactoring-implementation-window-and-readopt.md)）。ほかのレーンと重なると最大約 51 分（[cross-refactoring-implementation-budget.md](../../docs/specifications/cross-refactoring-implementation-budget.md)） | 6 分割で並列に流し、実行の作成から完了まで中央値 333 秒・最短 274 秒・最長 551 秒（2026-12-03、`pytest.yml` の pull_request の成功した直近 30 回） | CI |
 
-  手元でテストを打たない宣言（`test.ci.only`）も、この傾向から入れた。並列のレーンが手元でテストを同時に打つと、8 コアの負荷が 30〜60 になり、検査の工程が何時間も延びていた（[ndf-ci-only-tests.md](../docs/specifications/ndf-ci-only-tests.md)）。DB を使う Web アプリのように、テストの前にコンテナの起動が要るリポジトリでは、手元のほうがさらに遅くなりやすい
+  手元でテストを打たない宣言（`test.ci.only`）も、この傾向から入れた。並列のレーンが手元でテストを同時に打つと、8 コアの負荷が 30〜60 になり、検査の工程が何時間も延びていた（[ndf-ci-only-tests.md](../../docs/specifications/ndf-ci-only-tests.md)）。DB を使う Web アプリのように、テストの前にコンテナの起動が要るリポジトリでは、手元のほうがさらに遅くなりやすい
 - **選んだ案**: 手元で打つのは、範囲の限られた静的解析（`kind: lint` の suite）だけにする（決定 1）。このリポジトリでは、`test.ci.only` に従ってテストの suite を CI で実行する。`test.ci.only` がないリポジトリでは、既存の手元のテストを引き続き実行する（受け入れ条件 6・8）。条件 10 は、マージを止める計測でなく、1 回の計時の記録で確かめる。比べられないときや手元が速いと言い切れないときは、理由と未確認であることを記録し、確かめをリリースの後へ回して工程を進める。手元のほうが遅かった検査は、手元で速くする方法を探さず、CI に任せる
 - **条件 10 を確かめる時機と担当**: 最後の単位「実装のプランの静的解析のステップ」の Task 8 として、その単位の worker が、単位の最初の push の前に 1 回だけ確かめる。最後の単位は前の 2 つの単位のマージの後に始まるので、この時点で `ndf route lint` は作業場所で動き、前の 2 つの単位の PR の CI は終わっている。そのため CI の終わりを待たず、測るための push もしない。設定の変更（下の「手元のほうが遅い検査を CI に任せる」）も、最初の push に載せられる。最初の push の後（レビューの指摘や CI の失敗を直す間）は測り直さない。ただし、直したコミットが計測の対象を変えたときは、「マージ前」の記録をそのまま残さない。計測の対象を変えるコミットとは、`.ndf/project.json` の `test` のセクションか、静的解析の suite のコマンドが打つファイル（このリポジトリでは `scripts/` の下と `plugins/ndf/bin/ndf`・`plugins/ndf/src/ndf/core/route/lint.py`）を変えるコミットである。そのときは、直した worker が計測の記録のファイルに、最初の測定値を残したまま、計測の後に変えたコミットとファイルを書き足す。条件 10 の区分は `--post-release 10` で記録し直し、リリース後テストで確かめ直す。確認の記録は条件ごとに 1 行なので、記録し直すと「マージ前」の行は「リリース後」に置き換わる。条件 10 をこの単位に割り当てるので、記録はほかの条件と同じく単位の受け入れ条件の確かめで書かれ、スプリントの PR を作る処理（`units_criteria.all_recorded`）が記録の無さで止まることは無い
 - **条件 10 の確かめ方**: 次の 4 つを行う
@@ -403,7 +403,7 @@ sequenceDiagram
 | 決定 8: 同じ内容の合格を使う | 通った後に同じ木・同じ suite・同じ上限で打つと、起動する関数を呼ばずに `ok` で `metrics.reused` が真。木・suite のコマンド・上限のどれかが違うか、未コミットの変更があれば打つ。落ちた回の後は印を使わない。止めない suite が落ちて `ok` になった回の後に、その suite を `test.lint_advisory_suites` から外して打つと、印を使わずに打つ。止めない suite が全体の期限で打たれなかった（`skipped_by: budget`）回の後に、その suite を止める扱いへ戻して打つと、印を使わずに打つ。コマンドが見つからずに飛ばした suite（`skipped_by: not_found`）だけがある回の印は使う。合格を使った回の `metrics.advisory_failed_suites` と `summary` の止めない suite の落ちと上限超えが、印の回で走ったときと同じになる | 印を比べずに打つ、落ちた回でも印を残す、未コミットの変更を見ない、止める扱いを印を書いた時の設定で判定する、期限で打たなかった suite と 127 の suite を同じに扱う、合格を使った回に止めない suite の落ちを載せない |
 | 非機能・運用: 出力の場所が残り、通った後に片付く | 落ちた suite の出力が `--log-dir` の下の番号つきのディレクトリに残り、`items` の `log` がそのパスを、`summary` がそのディレクトリを指す。落ちた後にもう一度打っても、1 回目のディレクトリは残る。通った回の後は、その回のディレクトリだけが残る。名前を置き換えると同じになる 2 本の suite（`web/lint` と `web_lint`）の出力が別のファイルになる | 出力を捨てる、落ちた回を通る前に消す、通った後も前の回を残す、名前の置き換えだけでファイル名を作る |
 
-詳細設計（ファイル・関数の粒度）は [issue-5007-design-detail.md](./issue-5007-design-detail.md) にある。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにした。
+詳細設計（ファイル・関数の粒度）は [issue-5007-design-detail.md](design-detail.md) にある。新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため、別ファイルにした。
 
 ## 設計の結果
 

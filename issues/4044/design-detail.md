@@ -1,6 +1,6 @@
 # #4044 の詳細設計: 通常の起動と再起動も、実行中の行を持つレーンを数える
 
-設計文書 [issue-4044-design.md](./issue-4044-design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。言葉の意味は設計文書の「用語」にある。新設する関数が 13 個、シグネチャを変える関数が 4 つあるので、別ファイルにした。シグネチャを変えるのは `subcommand.call`・`hub.restart`・`store.open_existing`・`cli._outcome` である。パスは `plugins/ndf/` からの相対で書く（`docs/specifications/` で始まるパスはリポジトリの根から）。
+設計文書 [issue-4044-design.md](design.md) の構成要素を、ファイルと関数の粒度へ下ろした文書である。言葉の意味は設計文書の「用語」にある。新設する関数が 13 個、シグネチャを変える関数が 4 つあるので、別ファイルにした。シグネチャを変えるのは `subcommand.call`・`hub.restart`・`store.open_existing`・`cli._outcome` である。パスは `plugins/ndf/` からの相対で書く（`docs/specifications/` で始まるパスはリポジトリの根から）。
 
 ## 地図
 
@@ -471,7 +471,7 @@ SQLite の読み取り専用の挙動は、2026-12-01 に SQLite 3.46.1 で確�
 - 起動の許可はバージョンによらず数える。`ndf lanes seats` はバージョン 1 を開かず、次の起動の許可がバージョン 2 に書き直す
 - 確定仕様の今の記述 `{"version": 1, "cwd", "plan"}` は `plan_id` を欠いている。この記述も、この形へ直す
 
-索引を消す条件を直す課題（https://github.com/devbasex/ai-plugins/issues/4051 。詳細設計は [issue-4051-design-detail.md](./issue-4051-design-detail.md)）も同じセクションを書き直す。#4051 の実装が先にマージされていれば、この課題の実装が、#4051 の足した索引の形の記述をバージョン 2 に直す。この課題の実装が先なら、#4051 の実装は索引を消す時点と条件の記述だけを足す。
+索引を消す条件を直す課題（https://github.com/devbasex/ai-plugins/issues/4051 。詳細設計は [issue-4051-design-detail.md](../4051/design-detail.md)）も同じセクションを書き直す。#4051 の実装が先にマージされていれば、この課題の実装が、#4051 の足した索引の形の記述をバージョン 2 に直す。この課題の実装が先なら、#4051 の実装は索引を消す時点と条件の記述だけを足す。
 
 `skills/development-workflow/references/relay.md` は、同時に動かす数の上限の段落に追記する。足すのは、`ndf relay spawn`・`restart` が実行中の行を持つレーンも数えることである。
 

@@ -5,9 +5,9 @@
 ## 関連リンク
 
 - 課題: https://github.com/devbasex/ai-plugins/issues/5007
-- 要求仕様: [issue-5007-requirements.md](./issue-5007-requirements.md)。受け入れ条件は `5007:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
-- 設計書: [issue-5007-design.md](./issue-5007-design.md)
-- 詳細設計書: [issue-5007-design-detail.md](./issue-5007-design-detail.md)。関数の仕様・異常系・単体テストの観点は詳細設計書にある
+- 要求仕様: [issue-5007-requirements.md](requirements.md)。受け入れ条件は `5007:<番号>` で指す。番号は要求仕様書の受け入れ条件の番号である
+- 設計書: [issue-5007-design.md](design.md)
+- 詳細設計書: [issue-5007-design-detail.md](design-detail.md)。関数の仕様・異常系・単体テストの観点は詳細設計書にある
 - モード: `standard`（実装のプランのステップの並びと手順書が変わり、公開インタフェースに触れるため。実装計画を省く条件を満たさない）
 
 ## 修正対象

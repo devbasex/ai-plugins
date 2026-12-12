@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様（[issue-4092-requirements.md](./issue-4092-requirements.md)、正は #4092 の本文）にある。直す対象は #4051 の設計文書 [issue-4051-design.md](./issue-4051-design.md) と詳細設計 [issue-4051-design-detail.md](./issue-4051-design-detail.md) で、使う読み取りの経路は #4044 の詳細設計 [issue-4044-design-detail.md](./issue-4044-design-detail.md) の「関数」の表（`open_reader`・`read_indexed`）にある。パスは `plugins/ndf/` からの相対で書く。
+何が起きたか・目的・受け入れ条件は要求仕様（[issue-4092-requirements.md](requirements.md)、正は #4092 の本文）にある。直す対象は #4051 の設計文書 [issue-4051-design.md](../4051/design.md) と詳細設計 [issue-4051-design-detail.md](../4051/design-detail.md) で、使う読み取りの経路は #4044 の詳細設計 [issue-4044-design-detail.md](../4044/design-detail.md) の「関数」の表（`open_reader`・`read_indexed`）にある。パスは `plugins/ndf/` からの相対で書く。
 
 ```mermaid
 graph TD
@@ -156,7 +156,7 @@ graph TD
 
 ## どこを変えるか
 
-詳細設計は [issue-4092-design-detail.md](./issue-4092-design-detail.md) にある（新設する関数 1（`read_plan_at`）と、#4051 の実装が足す `open_reader`（仕様は #4044）、シグネチャを変える関数 1（`_indexed_until_done`）と、判断の状態に `awaiting`・写しに `unstarted`・`gone` を足して結果に `pending` を載せる `run_decide` の変更のため別ファイル）。
+詳細設計は [issue-4092-design-detail.md](design-detail.md) にある（新設する関数 1（`read_plan_at`）と、#4051 の実装が足す `open_reader`（仕様は #4044）、シグネチャを変える関数 1（`_indexed_until_done`）と、判断の状態に `awaiting`・写しに `unstarted`・`gone` を足して結果に `pending` を載せる `run_decide` の変更のため別ファイル）。
 
 ## #4051 の文書のどこを置き換えるか
 
@@ -169,7 +169,7 @@ graph TD
 | 設計文書 | 影響と危険の「同じファイルを触る別の変更と実装の順」 | #4044 との重なりは `PlanPlace`・`run.py`・索引の節 | この文書の決定 3 と「影響と危険」の #4044・#4091 の行を足す。`store.py`（`open_reader`）と `tests/progress/test_store_sqlite.py` を触るファイルに足す |
 | 設計文書 | 設計の結果の触るファイル | 5 ファイル | `src/ndf/progress/store.py`・`tests/progress/test_store_sqlite.py` を足して 7 ファイル |
 | 詳細設計 | 地図・構成要素の表 | `machine.py`・`run.py` とそのテスト | `store.py` の `open_reader`（新設。仕様は #4044）と `machine.py` の `read_plan_at`（新設）を足す |
-| 詳細設計 | 「索引を消す条件」の `unindex_idle` | `unindex_idle(where: PlanPlace)`。`read_lanes(Path(where.cwd), where.plan)` で読み、`key` と `where.plan_id` を比べる | [issue-4092-design-detail.md](./issue-4092-design-detail.md) の `unindex_idle` で置き換える。ID の比較と「読んだ計画の ID が索引と違う」の異常系の行は消す（計画の ID で直に開くので食い違わない。その DB に計画が無いときは読めない計画として残す） |
+| 詳細設計 | 「索引を消す条件」の `unindex_idle` | `unindex_idle(where: PlanPlace)`。`read_lanes(Path(where.cwd), where.plan)` で読み、`key` と `where.plan_id` を比べる | [issue-4092-design-detail.md](design-detail.md) の `unindex_idle` で置き換える。ID の比較と「読んだ計画の ID が索引と違う」の異常系の行は消す（計画の ID で直に開くので食い違わない。その DB に計画が無いときは読めない計画として残す） |
 | 詳細設計 | 「耐久ワークフローの終わり」の `_indexed_until_done`・`advance` | `_indexed_until_done(where: machine.PlanPlace)`。`advance` は `machine.PlanPlace(plan_id, str(where.cwd), plan)` を渡す。`PlanPlace` の `cwd` を `launch_lane` と同じ値にそろえる段落がある | 詳細設計の `_indexed_until_done`・`advance` で置き換える。`PlanPlace` を作って渡す記述と `cwd` をそろえる段落は消す（後始末は `cwd` を読まない） |
 | 詳細設計 | 単体テストの観点 | 「読んだ計画の ID が索引の `plan_id` と違う」の行 | 消して、詳細設計の「単体テストの観点」の行を足す |
 

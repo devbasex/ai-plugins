@@ -4,7 +4,7 @@
 
 ## 今の姿
 
-何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5119-requirements.md](./issue-5119-requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
+何が起きたか・目的・受け入れ条件は要求仕様書（[issue-5119-requirements.md](requirements.md)。要求の正）にある。この文書は「どう解くか」と「なぜその解き方か」だけを書く。
 
 これまでの流れは次の図のとおりである。「待ち 1」と「待ち 2」の 2 か所が互いを待っていた。
 
@@ -321,7 +321,7 @@ sequenceDiagram
 
 ### CD の workflow の移行
 
-利用先の CD の workflow を新しい入力に合わせる手順は、既にある「写し済みのテンプレートを置き換える」手順（[release-workflow.md](../plugins/ndf/skills/release/references/release-workflow.md) の「テンプレートの置き方」）に乗せる。workflow のファイルを書き換えるコマンドは、今の NDF に無い。テンプレートは NDF の再利用可能なワークフローを呼ぶだけの短いファイルで、利用者は NDF の版を上げるたびに参照のタグ（`NDF_TAG`）を書き換える。そのときにテンプレートで置き換えれば、`prs` の入力も入る。
+利用先の CD の workflow を新しい入力に合わせる手順は、既にある「写し済みのテンプレートを置き換える」手順（[release-workflow.md](../../plugins/ndf/skills/release/references/release-workflow.md) の「テンプレートの置き方」）に乗せる。workflow のファイルを書き換えるコマンドは、今の NDF に無い。テンプレートは NDF の再利用可能なワークフローを呼ぶだけの短いファイルで、利用者は NDF の版を上げるたびに参照のタグ（`NDF_TAG`）を書き換える。そのときにテンプレートで置き換えれば、`prs` の入力も入る。
 
 1. この PR で、再利用可能なワークフロー `.github/workflows/ndf-release-reusable.yml` の `workflow_call.inputs` に `prs` を足し、`release-steps assemble --prs` へ渡す。テンプレート `ndf-release.yml` と `release-cd.yml` には `workflow_dispatch` の入力 `prs` を足し、再利用可能なワークフローへ渡す。利用先は、`NDF_TAG` をこの版へ上げると再利用可能なワークフローの変更を受け取り、テンプレートを置き換えると入力も受け取る
 2. この PR で、`release-workflow.md` に「`prs` の入力の無い写しは、今のテンプレートで置き換え、`NDF_TAG`・本番ブランチの名前・秘密の名前を書き直す」手順を足す
@@ -423,7 +423,7 @@ NDF をこの版へ上げた時点で進んでいるまとめたリリースは�
 | I7 | 承認の対象の PR が入った後、反映のコミットを基準に判定する。`prs` に載せた PR は、保存した HEAD が反映のコミットから辿れるときだけ `released`（PR が開いたままでも、今の HEAD も辿れれば `released`）。組み立ての前にマージ済みだった PR は、マージのコミットが承認した HEAD から辿れれば `released`（squash・rebase を含む）。`prs` の無い古い世代で未マージだった PR と、承認待ちの間に別途マージされた PR は `returned` | PR の状態だけで `prs` の PR を判定すると落ちる。squash でマージ済みの PR を `returned` にすると落ちる。反映のコミットの後に別のリリースで入った HEAD を `released` にすると落ちる。承認待ちの間に別途マージされた PR を `released` にすると落ちる |
 | 移行 | `prs` を付ける起動で、本番ブランチの workflow に `prs` の入力が無ければ、起動せずに `release_stuck` を開く。`merge.commit` が `squash` か `rebase` で未マージの PR があれば、起動せずに `release_stuck` を開く | 入力の確かめを外して起動すると落ちる |
 
-詳細設計: [issue-5119-design-detail.md](./issue-5119-design-detail.md)（新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため別ファイルにした）
+詳細設計: [issue-5119-design-detail.md](design-detail.md)（新設する関数が 2 つ以上あり、既存の関数のシグネチャも変えるため別ファイルにした）
 
 ## 設計の結果
 
