@@ -182,7 +182,7 @@ def test_resumed_tests_followed_by_another_pool_report_the_resumed_head(got: Sim
     rows = _exhausted("p1", last) + [_row(4, rd.NORMAL, "p2", verdict=fin.INCOMPLETE_REVIEWERS)]
     run = _run(rows, "p1", 2, SimpleNamespace(pending=lambda handed: ([], []), findings=lambda: (), rows={}))
     run.cfg.state_dir, run.cfg.check_pr, run.cfg.follow_base = tmp_path, False, False
-    run.ref = SimpleNamespace(origin_pr=None)
+    run.ref = SimpleNamespace(origin_pr=None, current_pr=None)
     out = drive._rounds_from(run, _launch)
     assert (out.review.final, out.review.rounds, out.reviewed_head, got.resumed, got.rounds) == (fin.CONVERGED, 1, "h3", [3], [])
 

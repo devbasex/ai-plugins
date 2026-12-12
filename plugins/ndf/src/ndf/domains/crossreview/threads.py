@@ -16,6 +16,7 @@
 - 未解決の指摘: スレッドを開いたまま残す（次の実行が `prior_decide.carried` で引き継ぐ）
 - 収束の妨げにならない重さ（`minor`・`nit`）の指摘はスレッドにしない（記録のコメントの表にだけ載る。#3941）
 - 線引きで直さずに残した指摘（`parked`）はスレッドにしない（#3780）
+- 修正担当の分類を待つ指摘はスレッドにせず、設計の不足の指摘は公開してよい文だけを書く（#5304 の決定 6）
 - 書く操作が GitHub の二次レート制限に当たったら待って打ち直す（`patient`）。書き込みの間隔と、内容を作る書き込みを
   数えるウィンドウの上限はマシン全体の `WriteGate`（`github.write-spacing`・`github.content-window.minute`・
   `github.content-window.hour`）が持つ
@@ -223,10 +224,10 @@ def _occurrence_line(finding: Mapping[str, Any]) -> str:
 
 
 def opening(finding: Mapping[str, Any], closed: Optional[str] = None) -> str:
-    """スレッドの最初のコメントの本文。`closed`（`closing` の文）があれば閉じた理由を末尾に足す。"""
+    """スレッドの最初のコメントの本文（設計の不足は公開用の文。`report_decide.public_text`）。`closed`（`closing` の文）があれば閉じた理由を末尾に足す。"""
     severity = criteria_decide.severity_of(finding.get("severity"))
     head = f"{finding.get('by')}・ラウンド {finding.get('round')}" + (f"・{severity}" if severity else "")
-    body = f"{report_decide.MARKER}\n{_occurrence_line(finding)}**cross-review の指摘 {finding.get('id')}**（{head}）\n\n{finding.get('text')}\n"
+    body = f"{report_decide.MARKER}\n{_occurrence_line(finding)}**cross-review の指摘 {finding.get('id')}**（{head}）\n\n{report_decide.public_text(finding)}\n"
     return body if closed is None else f"{body}\n{CLOSED_HEAD}\n\n{closed}\n"
 
 
@@ -243,7 +244,7 @@ def closing(finding: Mapping[str, Any], rounds: Sequence[Mapping[str, Any]]) -> 
         commit = _fix_commit(rounds, finding)
         return f"直した（修正のコミット {commit[:9]}）" if commit else "直した"
     if outcome == fin.SKIPPED:
-        reason = finding.get("reason")
+        reason = report_decide.public_reason(finding)
         return f"見送った: {reason}" if isinstance(reason, str) and reason else "見送った（理由の記録が無い）"
     return None
 
@@ -299,12 +300,13 @@ def refreshed(finding: Mapping[str, Any], mark: Mapping[str, Any], thread: prior
 
 def _wanted(finding: Any, done: Mapping[str, Any], settled: set[str]) -> bool:
     """この実行でスレッドを扱う指摘か。最初のコメントの id を持つ指摘は扱い、無い指摘は収束の妨げになる重さで、
-    線引きで直さずに残しておらず（#3780）、巻き直しの前に閉じていないものだけ扱う（PR 3944 の r5-3）。"""
+    線引きで直さずに残しておらず（#3780）、巻き直しの前に閉じておらず（PR 3944 の r5-3）、修正担当の分類を待っていないものだけ扱う
+    （スレッドの本文は後から変わらないので、設計の不足かが分かるまで開かない。#5304 の決定 6）。"""
     if not isinstance(finding, Mapping) or not isinstance(finding.get("id"), str):
         return False
     if _has_comment(done.get(finding["id"])):
         return True
-    if finding.get(journal.PARKED) or finding["id"] in settled:
+    if finding.get(journal.PARKED) or finding["id"] in settled or report_decide.is_withheld(finding):
         return False
     return criteria_decide.blocking(criteria_decide.severity_of(finding.get("severity")))
 

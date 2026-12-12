@@ -54,6 +54,12 @@ OTHER_SHA = {"sha256": "b" * 64}
 HOLDS = {
     "needs-user-kept-past-filed": ([_deferred(1), _deferred(2, "filed")], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
     "filed-and-not-applicable": ([_deferred(1, "filed"), _deferred(2, "not_applicable", key="l")], 0, []),
+    "design-gap": ([_deferred(1, "design_gap")], 0, []),
+    "design-gap-asked": (
+        [_deferred(1, "design_gap"), _deferred(2, origin="design_gap", hold_uid="u", protect=["authz"])],
+        0,
+        ["PR #5 の Value 1（deferred・needs_user）: 理由 2"],
+    ),
     "no-defer": ([_deferred(1, None)], 0, ["PR #5 の Value 1（deferred・区分なし）: 理由 1"]),
     "unknown-defer": ([_deferred(1, "later")], 0, ["PR #5 の Value 1（deferred・later）: 理由 1"]),
     "deferred-then-unresolved": ([_deferred(1), _row("unresolved", 2)], 0, ["PR #5 の Value 1（deferred・needs_user）: 理由 1"]),
@@ -91,6 +97,24 @@ HOLDS = {
 @pytest.mark.parametrize(("rows", "broken", "expected"), HOLDS.values(), ids=HOLDS.keys())
 def test_review_holds_keep_only_deferrals_that_need_the_user(rows: list[dict[str, Any]], broken: int, expected: list[str]) -> None:
     assert md.review_holds(rows, broken, ("/m", "O/R"), [PR], MVV, hidden=HIDDEN) == expected
+
+
+def test_review_entry_copies_the_origin_only_for_a_deferral_from_a_design_gap() -> None:
+    """設計の不足から来た保留だけが出所・保留を見分ける値・保護の種類を持つ（#5304）。自由記述を伏せた記録にも書く。"""
+    row = {
+        "id": "r1-1",
+        "text": "本文",
+        "reason": "理由",
+        "outcome": "deferred",
+        "defer": "needs_user",
+        "protect": ["authz"],
+        "hold_uid": "u",
+    }
+    asked = {**row, md.REVIEW_DEFER_ORIGIN: md.DEFER_DESIGN_GAP}
+    held = {"origin": "design_gap", "hold_uid": "u", "protect": ["authz"]}
+    for shown in (None, {"理由": "理由"}):
+        plain, got = (md.review_entry(md.Judged(r, "deferred", "Value 1"), shown) for r in (row, asked))
+        assert got == {**plain, **held} and not set(held) & set(plain)
 
 
 # --- 承認ゲートの直前の判定が保留を読む ---------------------------------------------------------------

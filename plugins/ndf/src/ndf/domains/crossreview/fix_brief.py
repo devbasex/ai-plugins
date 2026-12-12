@@ -180,11 +180,15 @@ def approved_designs(inp: BriefInput) -> list[tuple[str, str]]:
     return [(p, inp.docs.blobs[p]) for p in _doc_paths(inp.docs) if p in inp.docs.blobs]
 
 
-def fixer_lines(inp: BriefInput) -> list[str]:
-    """修正担当と worker へ渡す行の全体（設計文書・範囲・脅威・直してよい範囲の順）。
+def offers_design_gap(inp: BriefInput) -> bool:
+    """修正担当に設計の不足の見送り（`design_gap`）を選ばせるか。承認済みの設計を渡したときだけ選ばせる（設計の PR は設計書を直して
+    解き、設計の無い PR には根拠にできる決定が無い。#5304 の決定 6）。"""
+    return bool(approved_designs(inp))
 
-    設計の不足の返し方（`criteria_decide.design_gap_howto`）は、結果の読み込みが区分 design_gap を受け付けるようになるまで入れない。
-    """
+
+def fixer_lines(inp: BriefInput) -> list[str]:
+    """修正担当と worker へ渡す行の全体（設計文書・範囲・脅威・直してよい範囲・設計の不足の返し方の順）。設計の不足の
+    返し方は、選ばせるとき（`offers_design_gap`）だけ入れる。"""
     lines: list[str] = []
     designs = approved_designs(inp)
     if inp.design_pr:
@@ -198,6 +202,8 @@ def fixer_lines(inp: BriefInput) -> list[str]:
         ]
     lines += scope_lines(inp.scope) + threat_lines(inp.threat)
     lines.append(criteria_decide.fixer_scope(inp.design_pr, bool(designs)))
+    if offers_design_gap(inp):
+        lines.append(criteria_decide.design_gap_howto())
     return lines
 
 

@@ -901,9 +901,9 @@ def test_issue_5304_scope_sentences_come_from_the_table() -> None:
     assert "承認済みの設計の外" not in criteria_decide.reviewer_scope(False)
     howto = criteria_decide.design_gap_howto()
     assert "design_gap" in howto and "needs_user" in howto
-    # 区分 design_gap の返し方は design_gap_howto の 1 か所に置く。指示に入らない間は、直してよい範囲の文からも参照しない
+    # 区分 design_gap の返し方は design_gap_howto の 1 か所に置き、承認済みの設計を渡したときの範囲の文は見出しで参照する
     heading = howto.splitlines()[0].removeprefix("## ")
-    assert all("design_gap" not in text and heading not in text for text in (with_design, pr_only))
+    assert "design_gap" not in with_design + pr_only and heading in with_design
 
 
 def test_issue_5304_threat_scope_is_the_stripped_string_or_empty() -> None:
