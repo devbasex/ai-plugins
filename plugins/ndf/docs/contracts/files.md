@@ -68,12 +68,12 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `project` | `ndf` repo:.ndf | `project.json` | ndf_settings | 追跡 | 人と解析（M7） | kept | 内部（予告なく変えてよい） |
 | `project-analysis` | `analysis` repo:.ndf/analysis | `project.json` | record | — | 解析（M7） | replaced | 内部（予告なく変えてよい） |
 | `projects` | `ndf` repo:.ndf | `projects.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
-| `reading-bundle` | `ndf-state` main:.ndf/var/state | `progress-work/<step>/reading-<id>.bundle` | record | — | 承認の前の確認が欠けで止まる前に残す、直した文書のコミットの git bundle（#5392。<id> は確認の id） | cleanup | 内部（予告なく変えてよい） |
+| `reading-bundle` | `ndf-state` main:.ndf/var/state | `progress-work/<実行の識別子のハッシュ>/<工程ID>/<ステップの保存先名>/reading-<id>.bundle` | record | — | 承認の前の確認が欠けで止まる前に残す、直した文書のコミットの git bundle（#5392）。`<id>` は、確認を起動するたびに発行する ID | cleanup | 内部（予告なく変えてよい） |
 | `reading-checks` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-checks.jsonl` | record | — | 読み手役が確認した記録（#4285） | kept | 内部（予告なく変えてよい） |
 | `reading-docs` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-docs.jsonl` | record | — | 読み手役に読ませたものの記録（#4446） | kept | 内部（予告なく変えてよい） |
-| `reading-hold` | `ndf-state` main:.ndf/var/state | `progress-work/<step>/reading-hold-<id>.json` | record | — | 承認の前の確認の記録（ndf document-rebuild gate。#5392。<step> はステップの保存先、<id> は確認の id。所有者だけが読める） | cleanup | 内部（予告なく変えてよい） |
+| `reading-hold` | `ndf-state` main:.ndf/var/state | `progress-work/<実行の識別子のハッシュ>/<工程ID>/<ステップの保存先名>/reading-hold-<id>.json` | record | — | 承認の前の確認の記録（ndf document-rebuild gate。#5392）。`<id>` は、確認を起動するたびに発行する ID。所有者だけが読める | cleanup | 内部（予告なく変えてよい） |
 | `reading-materials` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `reading-materials/<repo>/<gate>-<n>.md` | record | — | 読み手役に読ませた承認資料のコピー（#4446。PR ごとに最後の 1 つ） | cleanup | 内部（予告なく変えてよい） |
-| `reading-outside` | `ndf-state` main:.ndf/var/state | `progress-work/<step>/outside-paths.json` | record | — | 承認の前の確認で見つけた、直してよいファイルの外の変更のパス（#5392。共有される結果には件数とこの名前だけを載せる。所有者だけが読める） | cleanup | 内部（予告なく変えてよい） |
+| `reading-outside` | `ndf-state` main:.ndf/var/state | `progress-work/<実行の識別子のハッシュ>/<工程ID>/<ステップの保存先名>/outside-paths.json` | record | — | 承認の前の確認で見つけた、直してよいファイルの外の変更のパス（#5392。共有される結果には件数とこの名前だけを載せる。所有者だけが読める） | cleanup | 内部（予告なく変えてよい） |
 | `relay-auth-held` | `relay-accounts` state:relay/accounts | `held.json` | measured | — | 中継のラッパー（M3b） | replaced | 内部（予告なく変えてよい） |
 | `relay-busy` | `relay-wrappers` state:relay/wrappers | `<名前>/busy-<起動>.json` | exchange | — | 子の会話の SessionStart・PreToolUse・Stop の hook（M3a）。中継のラッパーはほかの起動のものを消す | run | 内部（予告なく変えてよい） |
 | `relay-cache-log` | `relay-wrappers` state:relay/wrappers | `<名前>/cache-log.jsonl` | record | — | 子の会話の Stop の起床の hook と UserPromptSubmit の guard（#4068） | cleanup | 内部（予告なく変えてよい） |

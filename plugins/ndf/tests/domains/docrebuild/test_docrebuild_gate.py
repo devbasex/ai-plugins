@@ -69,10 +69,11 @@ class FakeGit:
     def remote_repo(self, remote: Optional[str] = None) -> str:
         return REPO
 
+    def toplevel(self) -> Path:
+        raise git.GitError("確認の保存先は worktree の外にある")
+
     def rev_parse(self, ref: str) -> str:
-        if ref == "HEAD":
-            return self.head
-        return ref
+        return self.head if ref == "HEAD" else ref
 
     def commit_or_none(self, ref: str) -> Optional[str]:
         if ref.startswith("refs/remotes/origin/"):
@@ -855,7 +856,7 @@ def test_5262_docs_go_back_to_the_design_review_only_once(tmp_path: Path, fixes:
     assert worker.calls == 1 and "review_again" not in got.get("outputs", {}) and w.git.pushed == [commit], got
     if fixes:
         assert got["cause"]["kind"] == "incomplete" and [g["kind"] for g in got["gaps"]] == ["outside"], got
-        assert json.loads((tmp_path / "state" / "outside-paths.json").read_text(encoding="utf-8")) == {"paths": [DESIGN]}
+        assert json.loads((tmp_path / "state" / "outside-paths.json").read_text(encoding="utf-8"))["paths"] == [DESIGN]
     else:
         assert got["status"] == "ok" and got["items"][0]["doc"] == DESIGN, got
 

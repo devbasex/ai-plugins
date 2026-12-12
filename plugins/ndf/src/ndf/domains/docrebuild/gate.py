@@ -229,6 +229,25 @@ def _file_text(path: Path) -> str:
     return text
 
 
+def check_state_dir(state_dir: Path, git_of: Callable[[Path], git.Git], check: str) -> None:
+    """保存先に置くファイルが、どの worktree でも `git add` の対象にならないことを確かめる。なるなら `Precondition`。
+
+    確認の記録と詳細のファイルは、非公開のパスを持つ。NDF の既定の保存先（`.ndf/var`）は worktree の中にあるが、git が無視するので
+    使える。理由の文は共有されるので、保存先のパスを載せない。"""
+    real = state_dir.resolve()
+    g = git_of(next(p for p in (real, *real.parents) if p.is_dir()))
+    try:
+        g.toplevel()
+    except git.GitError:  # noqa: NDF401 外部コマンド: worktree の外なら、git add の対象にならない
+        return
+    names = [str(real / name) for name in held_fix.file_names(check)]
+    ignored = g.attempt("check-ignore", "--", *names)
+    if ignored.returncode not in (0, 1):
+        raise Precondition(f"--state-dir を git が無視するかを確かめられない（git の終了コード {ignored.returncode}）")
+    if len(ignored.stdout.splitlines()) != len(names):
+        raise Precondition("--state-dir が worktree の中の、git が無視しない場所を指している。worktree の外を指定して実行し直す")
+
+
 # --- 手順 1: head を固定する ---------------------------------------------------------------------------
 
 
@@ -266,16 +285,17 @@ def same_tree(run: Run) -> None:
     except git.GitError as exc:
         raise Precondition(f"作業場所を読めない: {exc}") from None
     if here != run.pr.head_sha or dirty:
-        noted = _outside_note(run) if dirty else ""
+        noted = _outside_note(run, dirty) if dirty else ""
         raise Precondition(f"作業場所の HEAD {here} が PR の head {run.pr.head_sha} と違うか、変更が残っている（{len(dirty)} 件）{noted}")
 
 
-def _outside_note(run: Run) -> str:
-    """前の確認が残した範囲の外の変更の、詳細のファイルの参照（#5392 の決定 2）。記録が無ければ空。"""
+def _outside_note(run: Run, dirty: Collection[str]) -> str:
+    """前の確認が見つけた範囲の外の変更のうち、今も残っているもの（`dirty` にあるもの）の参照（#5392 の決定 2）。無ければ空。"""
     state_dir = run.args.state_dir
     run.warnings.extend(f"確認 {check} の記録の形が違うので使わない" for check in held_fix.broken_records(state_dir))
     ref = held_fix.outside_ref(state_dir, run.pr.number, run.args.gate)
-    return "" if ref is None else f"。{_outside_detail(*ref)}"
+    left = set(ref.paths).intersection(dirty) if ref is not None else set()
+    return f"。{_outside_detail(ref.check, held_fix.outside_name(), len(left))}" if ref is not None and left else ""
 
 
 def _outside_detail(check: str, name: str, count: int) -> str:
@@ -642,7 +662,8 @@ def _outside_fixable(run: Run, plan: Plan, before: Mapping[str, Optional[str]]) 
     outside = sorted(changed.difference(plan.fixable))
     if not outside:
         return []
-    name = held_fix.write_outside(run.args.state_dir, outside)
+    found = held_fix.Outside(run.check, run.args.gate, run.pr.number, tuple(outside))
+    name = held_fix.write_outside(run.args.state_dir, found)
     if run.args.gate == DESIGN:
         held_fix.write_check_record(run.args.state_dir, _check_record(run, plan, changed))
     return [{"kind": OUTSIDE, "name": name, "reason": _outside_detail(run.check, name, len(outside))}]
@@ -790,9 +811,11 @@ def drive_gate(
     run: Optional[Run] = None
     plan: Optional[Plan] = None
     try:
+        check = drive.new_check_id()
+        check_state_dir(args.state_dir, git_of, check)
         remote = g.remote()
         repo = g.remote_repo(remote)
-        run = Run(args, g, hub_of(repo), ci_watch, drive.new_check_id(), repo, remote)
+        run = Run(args, g, hub_of(repo), ci_watch, check, repo, remote)
         fix_head(run)
         again = open_review_again(run)
         if again is not None:
