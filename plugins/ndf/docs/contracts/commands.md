@@ -493,7 +493,7 @@
 | --- | --- |
 | `ndf run` | `issues`（array of integer・任意・位置）: Issue の番号<br>`--lanes`（integer・任意）: 同時に進める Issue の数。省けば工程の定義の lanes<br>`--release`（string・任意・値 `patch`・`minor`・`major`）: すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う |
 
-結果の `metrics`: `done`（integer）・`release`（object）・`stopped`（integer）・`usd`（number）。`items` の要素: `kind`（const "issue"）・`name`（string）・`pr`（integer か null）・`reason`（string）・`result`（string）・`step`（string）・`usd`（number）・`worktree`（string か null）
+結果の `metrics`: `done`（integer）・`release`（object）・`stopped`（integer）・`usd`（number）。`items` の要素: `docs`（string か null）・`kind`（const "issue"）・`name`（string）・`pr`（integer か null）・`reason`（string）・`result`（string）・`step`（string）・`usd`（number）・`worktree`（string か null）
 
 ## `ndf samples`
 

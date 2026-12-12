@@ -85,7 +85,8 @@ def test_最後まで通る(repo: Path) -> None:
     outside = Fake(repo)
     data = drive(repo, outside)
     assert (data["status"], data["pr"]) == ("done", 70)
-    assert outside.calls == ["ask", "check", "pr", "merge", "close"]
+    assert outside.calls == ["ask", "check", "pr", "merge", "close"]  # 文書の一式が無いので、文書の AI は呼ばない
+    assert data["docs"] == "文書の一式が無い"
     assert "本文 {そのまま}" in outside.prompts[0]
     assert not Path(data["worktree"]).exists()
 
@@ -125,3 +126,37 @@ def test_マージ先との衝突は_AI_が直してからマージする(repo: 
     assert drive(repo, outside)["status"] == "done"
     assert outside.calls == ["ask", "check", "pr", "merge", "ask", "check", "merge", "close"]
     assert git(tmp_path / "origin.git", "log", "--format=%s", "main").splitlines() == ["別の変更", "始め"]
+
+
+def test_変えたファイルから書き直す章を決めて_AI_に渡す(repo: Path) -> None:
+    detail = repo / "docs/app/detail"
+    detail.mkdir(parents=True)
+    for name, covers in {"one": ["src/**"], "two": ["src/both.py"], "other": ["lib/**"]}.items():
+        (detail / f"{name}.md").write_text(f"---\ncovers: {json.dumps(covers)}\n---\n# {name}\n")
+    (repo / "docs/app/design.md").write_text("# 設計\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-m", "文書")
+    git(repo, "push")
+    outside, bodies = Fake(repo), []
+
+    def ask(prompt: str, worktree: Path, seconds: float) -> Answer:
+        (worktree / "src/deep").mkdir(parents=True, exist_ok=True)
+        (worktree / "src/deep/x.py").write_text("1\n")
+        (worktree / "src/both.py").write_text("1\n")
+        if outside.prompts:
+            (worktree / "docs/app/detail/one.md").write_text("直した\n")
+        return Fake.ask(outside, prompt, worktree, seconds)
+
+    def create_pr(branch: str, base: str, title: str, body: str) -> int:
+        bodies.append(body)
+        return 70
+
+    outside.ask, outside.create_pr = ask, create_pr  # type: ignore[method-assign]
+    data = drive(repo, outside)
+    assert (data["status"], data["docs"]) == ("done", "docs/app/detail/one.md")
+    assert "docs/app/detail/one.md" in bodies[0]
+    prompt = outside.prompts[1]
+    assert "- docs/app/detail/one.md（変えたファイル: src/both.py, src/deep/x.py）" in prompt
+    assert "- docs/app/design.md" in prompt and "other.md" not in prompt
+    assert "- a.txt\n" in prompt  # 漏れ
+    assert "- src/both.py: docs/app/detail/one.md, docs/app/detail/two.md" in prompt  # 重なり

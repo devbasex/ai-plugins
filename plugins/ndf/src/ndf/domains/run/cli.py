@@ -56,6 +56,7 @@ def _item(job: flow.Job) -> dict[str, Any]:
     data = job.data
     done = data["status"] == flow.DONE
     row = {"kind": "issue", "name": f"#{job.number}", "result": data["status"], "pr": data.get("pr"), "usd": data["usd"]}
+    row["docs"] = data.get("docs")
     return row if done else {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
 
 
