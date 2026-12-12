@@ -200,6 +200,11 @@ def test_make_private_on_windows_is_called_before_the_body(tmp_path: Path, monke
     monkeypatch.setattr(acc, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(acc, "_open_restricted_windows", lambda p: os.open(p, acc.CREATE_FLAGS, 0o600))
     monkeypatch.setattr(acc, "_make_private_windows", lambda p: seen.append(p.stat().st_size))
+    # 記録の置き場（fixture で用意済み）と実体の識別は、Linux の上では Windows の API を呼べないので POSIX の値で代える
+    monkeypatch.setattr(acc, "make_private_dir", lambda p: None)
+    monkeypatch.setattr(
+        acc, "entry_identity", lambda fd: {"dev": os.fstat(fd).st_dev, "ino": os.fstat(fd).st_ino, "gen": None, "uid": os.fstat(fd).st_uid}
+    )
     gw.replace_files([(tmp_path / "log.json", "body")], private=True)
     assert seen == [0]
 
