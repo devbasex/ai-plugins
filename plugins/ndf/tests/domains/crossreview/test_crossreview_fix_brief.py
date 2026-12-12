@@ -25,7 +25,10 @@ def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / "w"
     sh(tmp_path, "init", "-q", "--initial-branch=main", str(root))
     for path in (REQ, DESIGN, DETAIL, "issues/78/design.md", "issues/178/design.md", "issues/7-8/design.md", "issues/7/notes.md"):
-        commit(root, path, f"# {path}\n", path)
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        (root / path).write_text(f"# {path}\n", encoding="utf-8")
+    sh(root, "add", "issues")
+    sh(root, "commit", "-q", "-m", "設計文書")
     sh(root, "checkout", "-q", "-b", "feat")
     return root
 
@@ -95,6 +98,21 @@ def test_symlinked_issues_directory_returns_no_automatic_candidate(work: Path, t
     assert (docs.requirements, docs.designs) == ((), ()) and warnings
 
 
+def test_a_symlinked_issue_directory_is_skipped_without_listing_it(work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    listed: list[Path] = []
+    listdir = fix_brief.os.listdir
+    monkeypatch.setattr(fix_brief.os, "listdir", lambda p: listed.append(Path(p)) or listdir(p))
+    linked = work / "issues/7"
+    linked.rename(tmp_path / "elsewhere")
+    for target in ("elsewhere", "missing"):  # リンク先が在る・無い
+        linked.symlink_to(tmp_path / target)
+        docs, warnings = _find(work)
+        assert (docs.requirements, docs.designs) == ((), ("issues/7-8/design.md",))
+        assert any(w.startswith(f"{fix_brief.DOC_OUTSIDE}: issues/7 ") for w in warnings)
+        linked.unlink()
+    assert listed and linked not in listed
+
+
 def test_git_is_started_a_fixed_number_of_times_and_not_without_candidates(work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     calls = count_git(monkeypatch)
     _find(work)
@@ -112,24 +130,21 @@ def _inp(**named) -> BriefInput:
     return BriefInput(docs=named.pop("docs", docs), **named)
 
 
-def test_fixer_lines_for_an_implementation_pr_hand_over_the_blobs_and_forbid_design_edits() -> None:
+def test_fixer_lines_for_an_implementation_pr_hand_over_the_blobs_and_hold_to_the_design() -> None:
     text = "\n".join(fix_brief.fixer_lines(_inp(scope="この PR は A だけ", threat="外部の攻撃者は範囲外")))
     assert f"{REQ}" in text and f"git show {'a' * 40}" in text and f"git show {'b' * 40}" in text
     assert "## この PR の範囲" in text and "この PR は A だけ" in text
     assert "## 脅威の範囲" in text and "外部の攻撃者は範囲外" in text
-    assert criteria_decide.fixer_scope(False) in text and criteria_decide.design_gap_howto() in text
-    # 順序: 設計文書 → 範囲 → 脅威 → 直してよい範囲 → 設計の不足の返し方
-    marks = [
-        text.index(s)
-        for s in (REQ, "## この PR の範囲", "## 脅威の範囲", criteria_decide.fixer_scope(False), criteria_decide.design_gap_howto())
-    ]
+    # 順序: 設計文書 → 範囲 → 脅威 → 直してよい範囲
+    marks = [text.index(s) for s in (REQ, "## この PR の範囲", "## 脅威の範囲", criteria_decide.fixer_scope(False, True))]
     assert marks == sorted(marks)
+    # 結果の読み込みが受け付けない区分 design_gap を返させない
+    assert "design_gap" not in text
 
 
 def test_fixer_lines_for_a_design_pr_let_the_documents_be_fixed() -> None:
     text = "\n".join(fix_brief.fixer_lines(_inp(design_pr=True)))
-    assert criteria_decide.fixer_scope(True) in text and criteria_decide.fixer_scope(False) not in text
-    assert criteria_decide.design_gap_howto() not in text
+    assert criteria_decide.fixer_scope(True) in text
     assert "レビューの対象の設計文書" in text and "git show" not in text and DESIGN in text
 
 
@@ -138,7 +153,8 @@ def test_skipped_paths_are_not_in_the_lines_and_empty_input_has_no_heading() -> 
     assert DESIGN not in "\n".join(fix_brief.fixer_lines(BriefInput(docs=docs)))
     empty = "\n".join(fix_brief.fixer_lines(BriefInput(scope="  \n", threat="\t")))
     assert not re.search(r"^## (この PR の範囲|脅威の範囲|承認済み|レビューの対象)", empty, re.M)
-    assert criteria_decide.fixer_scope(False) in empty
+    # 承認済みの文書が無ければ、設計でなく PR の範囲で直してよい範囲を決める
+    assert criteria_decide.fixer_scope(False, False) in empty
 
 
 def test_reviewer_lines_name_the_same_documents_as_the_fixer() -> None:
@@ -158,3 +174,7 @@ def test_inputs_hash_is_stable_and_follows_each_input() -> None:
     assert fix_brief.inputs_hash(BriefInput())["purpose"] != fix_brief.inputs_hash(BriefInput(design_pr=True))["purpose"]
     assert fix_brief.inputs_hash(_inp(scope="x"))["scope"] != base["scope"]
     assert fix_brief.inputs_hash(_inp(docs=Docs((), ())))["design_docs"] != base["design_docs"]
+    # 改行とタブを含む 1 つのパスと、2 つのパスを取り違えない
+    two = Docs((), ("a", "c"), {"a": "1", "c": "2"})
+    one = Docs((), ("a\t1\nc",), {"a\t1\nc": "2"})
+    assert fix_brief.inputs_hash(_inp(docs=two))["design_docs"] != fix_brief.inputs_hash(_inp(docs=one))["design_docs"]

@@ -7,7 +7,9 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import stat
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -57,37 +59,55 @@ class BriefInput:
     design_pr: bool = False
 
 
-def _within_worktree(worktree: Path, rel: str) -> bool:
-    """作業場所から `rel` までのどの要素もリンクでなく、通常ファイルで、実体が作業場所の下にある。"""
-    here = worktree
+def _entry_mode(worktree: Path, rel: str) -> Optional[int]:
+    """作業場所の `rel` の種類（`lstat` の `st_mode`）。無ければ None、途中の要素が通常のディレクトリでなければ 0。
+
+    要素を 1 つずつ確かめてから次へ進むので、PR が途中のディレクトリをリンクにしても、作業場所の外をたどらない。
+    """
+    here, mode = worktree, stat.S_IFDIR
     for part in rel.split("/"):
+        if not stat.S_ISDIR(mode):
+            return 0
         here = here / part
-        if here.is_symlink():
-            return False
-    return here.is_file() and Path(os.path.realpath(here)).is_relative_to(os.path.realpath(worktree))
+        try:
+            mode = os.lstat(here).st_mode
+        except FileNotFoundError:  # noqa: NDF401 ファイル: 無い候補は正常で、呼び出し側が None を見て除く
+            return None
+    return mode
+
+
+def _is_file(worktree: Path, rel: str) -> bool:
+    """`rel` が、リンクを通らずに届く通常ファイルか。"""
+    mode = _entry_mode(worktree, rel)
+    return mode is not None and stat.S_ISREG(mode)
 
 
 def _auto_candidates(worktree: Path, issues: Sequence[int], warnings: Optional[list[str]]) -> tuple[list[str], list[str]]:
-    """番号の文書の自動の候補（要求仕様書・設計書）。`issues/` がリンクなら、1 つも返さず警告に載せる。"""
-    wanted = set(issues)
-    requirements = [issue_docs.requirements_path(n) for n in issues]
-    root = worktree / issue_docs.folder()
-    designs: list[str] = []
-    if root.is_symlink():
-        if warnings is not None and wanted:
-            warnings.append(f"{DOC_OUTSIDE}: {issue_docs.folder()} がリンクなので、設計文書を探さない")
+    """番号の文書の自動の候補（要求仕様書・設計書）。リンクなど通常のディレクトリでないものは、中を読まずに警告に載せる。"""
+    wanted, folder = set(issues), issue_docs.folder()
+    if not wanted or not _listable(worktree, folder, warnings):
         return [], []
-    if wanted and root.is_dir():
-        directories = [d for d in os.listdir(root) if issue_docs.design_issues(f"{issue_docs.folder()}/{d}/design.md") & wanted]
-        names = [f"{issue_docs.folder()}/{d}/{n}" for d in directories for n in os.listdir(root / d)]
-        designs = [p for p in names if issue_docs.design_issues(p) & wanted]
-    return requirements, sorted(designs)
+    found = sorted(f"{folder}/{d}" for d in os.listdir(worktree / folder) if issue_docs.issue_dir_numbers(d) & wanted)
+    directories = [d for d in found if _listable(worktree, d, warnings)]
+    names = [f"{d}/{n}" for d in directories for n in os.listdir(worktree / d)]
+    designs = sorted(p for p in names if issue_docs.design_issues(p) & wanted)
+    return [issue_docs.requirements_path(n) for n in issues], designs
+
+
+def _listable(worktree: Path, rel: str, warnings: Optional[list[str]]) -> bool:
+    """`rel` が、リンクを通らずに届くディレクトリか。在るのに違えば警告に載せる。"""
+    mode = _entry_mode(worktree, rel)
+    if mode is None or stat.S_ISDIR(mode):
+        return mode is not None
+    if warnings is not None:
+        warnings.append(f"{DOC_OUTSIDE}: {rel} が通常のディレクトリでないので、中の設計文書を探さない")
+    return False
 
 
 def _explicit(worktree: Path, rel: str) -> str:
     """`--design-doc` のパス。作業場所の外・存在しない・通常ファイルでない・リンクを通るなら `BriefInvalid`。"""
     path = Path(rel)
-    if not rel or path.is_absolute() or ".." in path.parts or not _within_worktree(worktree, path.as_posix()):
+    if not rel or path.is_absolute() or ".." in path.parts or not _is_file(worktree, path.as_posix()):
         raise BriefInvalid(f"設計文書のパスを使えない: {rel}")
     return path.as_posix()
 
@@ -106,8 +126,8 @@ def brief_docs(g: git.Git, worktree: Path, base: str, args: BriefArgs, warnings:
     auto_req, auto_design = _auto_candidates(worktree, args.issues, warnings)
     explicit = [_explicit(worktree, rel) for rel in args.design_docs]
     ordered = list(dict.fromkeys([*auto_req, *auto_design, *explicit]))
-    found = [p for p in ordered if p in explicit or os.path.lexists(worktree / p)]
-    inside = [p for p in found if p in explicit or _within_worktree(worktree, p)]
+    found = [p for p in ordered if p in explicit or _entry_mode(worktree, p) is not None]
+    inside = [p for p in found if p in explicit or _is_file(worktree, p)]
     if warnings is not None:
         warnings += [f"{DOC_OUTSIDE}: {p}" for p in found if p not in inside]
     if not inside:
@@ -161,21 +181,23 @@ def approved_designs(inp: BriefInput) -> list[tuple[str, str]]:
 
 
 def fixer_lines(inp: BriefInput) -> list[str]:
-    """修正担当と worker へ渡す行の全体（設計文書・範囲・脅威・直してよい範囲・設計の不足の返し方の順）。"""
+    """修正担当と worker へ渡す行の全体（設計文書・範囲・脅威・直してよい範囲の順）。
+
+    設計の不足の返し方（`criteria_decide.design_gap_howto`）は、結果の読み込みが区分 design_gap を受け付けるようになるまで入れない。
+    """
     lines: list[str] = []
+    designs = approved_designs(inp)
     if inp.design_pr:
         if _doc_paths(inp.docs):
             lines += ["## レビューの対象の設計文書", *(f"- {p}" for p in _doc_paths(inp.docs))]
-    elif approved_designs(inp):
+    elif designs:
         lines += [
             "## 承認済みの設計",
-            *(f"- {p}（内容は `git show {oid}` で読む）" for p, oid in approved_designs(inp)),
+            *(f"- {p}（内容は `git show {oid}` で読む）" for p, oid in designs),
             "上の文書は承認済みの設計として扱う。内容は書かれた `git show` で読み、作業場所のファイルは読まない。",
         ]
     lines += scope_lines(inp.scope) + threat_lines(inp.threat)
-    lines.append(criteria_decide.fixer_scope(inp.design_pr))
-    if not inp.design_pr:
-        lines.append(criteria_decide.design_gap_howto())
+    lines.append(criteria_decide.fixer_scope(inp.design_pr, bool(designs)))
     return lines
 
 
@@ -194,7 +216,8 @@ def _sha(text: str) -> str:
 
 def inputs_hash(inp: BriefInput) -> dict[str, str]:
     """前回の結果を返す条件と差分の起点の条件に使う、修正の入力ごとの sha256。"""
-    docs = "\n".join(f"{p}\t{inp.docs.blobs[p]}" if p in inp.docs.blobs else p for p in _doc_paths(inp.docs))
+    # git はファイル名に改行とタブを許すので、区切り文字でつながず、組の境界が残る JSON にする
+    docs = json.dumps([[p, inp.docs.blobs.get(p)] for p in _doc_paths(inp.docs)])
     return {
         "scope": _sha(inp.scope),
         "threat": _sha(inp.threat),

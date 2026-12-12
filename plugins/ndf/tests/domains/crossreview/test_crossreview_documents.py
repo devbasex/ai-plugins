@@ -263,6 +263,6 @@ def test_issue_5304_a_design_pr_lets_the_fixer_fix_the_design_and_the_requiremen
     assert all(f["path"] in prompt for f in findings)
     assert "要求仕様書のファイルを直接直してコミットする" in prompt
     # 2 つの文書の書き換えを禁じる、実装の PR 向けの範囲を渡さない。自由な文の意味（禁止か、修正を促す補足か）は、このテストでは判定しない
-    assert criteria_decide.fixer_scope(False) not in prompt
+    assert all(criteria_decide.fixer_scope(False, with_design) not in prompt for with_design in (True, False))
     assert "直した" in sh(repos.origin, "show", f"{BRANCH}:issues/7/design.md")
     assert "直した" in sh(repos.origin, "show", f"{BRANCH}:issues/7/requirements.md")

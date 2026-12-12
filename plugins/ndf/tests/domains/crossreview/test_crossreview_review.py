@@ -539,8 +539,8 @@ def test_issue_5304_review_and_fix_prompts_carry_the_same_brief(tmp_path: Path) 
     for prompt in (review, fix):
         assert "## この PR の範囲" in prompt and "A だけ" in prompt and "## 脅威の範囲" in prompt and "外部の攻撃者は範囲外" in prompt
         assert "b" * 40 in prompt and "issues/7/design.md" in prompt
-    assert criteria_decide.reviewer_scope(True) in review and criteria_decide.fixer_scope(False) in fix
-    assert criteria_decide.fixer_scope(False) not in review and criteria_decide.reviewer_scope(True) not in fix
+    assert criteria_decide.reviewer_scope(True) in review and criteria_decide.fixer_scope(False, True) in fix
+    assert criteria_decide.fixer_scope(False, True) not in review and criteria_decide.reviewer_scope(True) not in fix
 
 
 def test_issue_5304_empty_brief_still_builds_prompts_with_the_scope_sentences_only(tmp_path: Path) -> None:
