@@ -172,6 +172,31 @@ def test_private_values_cover_ended_environments_longest_first_without_overlap()
     assert ed.private_values(d) == ("dev.example.test", "0000", "dev")
 
 
+def test_mask_values_tell_no_values_from_an_unknown_range() -> None:
+    assert ed.mask_values(ed.definition_of(raw(env(private=("dev.example.test",))))) == ("dev.example.test",)
+    assert ed.mask_values(ed.definition_of(None)) == ()
+    assert ed.mask_values(ed.Definition(ed.UNREADABLE, (), cause=ed.UnreadableCause.query_failed)) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "values"),
+    [
+        (raw(env(stage="typo", private=("dev.example.test",))), ("dev.example.test",)),
+        (raw(env(stage="typo")), ()),
+        (b'{"version": 1, "unreleased": [{"name": "a", "private": ["one"], "private": ["three"]}]}', ("three", "one")),
+        (b"{broken", None),
+        (b'{"version": 1}', None),
+        (raw({"name": "a", "private": "dev.example.test"}), None),
+        (raw(env(privates=["dev.example.test"])), None),
+        (raw(env(), unrelased=[]), None),
+    ],
+    ids=["extracted", "no-values", "duplicated-key", "not-json", "no-list", "not-an-array", "unknown-field", "unknown-root-field"],
+)
+def test_an_invalid_definition_gives_its_private_values_only_when_none_can_be_missed(text: bytes, values: tuple | None) -> None:
+    d = ed.definition_of(text)
+    assert d.cause == ed.UnreadableCause.definition_invalid and ed.mask_values(d) == values
+
+
 def test_mask_private_replaces_inside_a_longer_host_but_keeps_other_text() -> None:
     out = ed.mask_private(["api.dev.example.test に接続した", "関係ない文"], ["dev.example.test"])
     assert out == [f"api.{ed.MASKED} に接続した", "関係ない文"]
@@ -443,8 +468,6 @@ class FakeHub:
                 out[key] = None if found is None else {"target": commit(*found)}
             elif key.startswith("c"):
                 out[key] = commit(key, DEV)
-            elif key == "until":
-                out[key] = {"target": {"history": {"nodes": [commit("u0", DEV)]}}}
         return out
 
     @staticmethod
