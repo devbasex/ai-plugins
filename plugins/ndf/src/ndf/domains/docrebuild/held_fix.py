@@ -298,7 +298,7 @@ def _held_by_checks(
     return Hold(NEW_IDENTIFIER, tuple(hits)) if hits else None
 
 
-def _copies(directory: Path, contents: Iterable[bytes]) -> list[str]:
+def _written_files(directory: Path, contents: Iterable[bytes]) -> list[str]:
     """`contents` を `directory`（作る）の下のファイルへ順に書き、その絶対パスを返す。"""
     directory.mkdir()
     paths = []
@@ -311,7 +311,7 @@ def _copies(directory: Path, contents: Iterable[bytes]) -> list[str]:
 def _converted(top: git.Git, shared: Path, tmp: Path, raw: Mapping[str, bytes]) -> dict[str, tuple[str, bytes]]:
     """`git add` の変換で中身が変わりうる文書の、変換後の（blob の id、中身）。blob は `tmp` の下の一時のオブジェクトストアに作る。
 
-    git の起動を減らすため、変換の要らない文書は渡さず、改行の設定だけが効く文書は 1 回でまとめて渡す。属性のある文書だけを、
+    git の起動を減らすため、変換しても変わらない文書は渡さず、改行の設定だけが効く文書は 1 回でまとめて渡す。属性のある文書だけを、
     属性を引くパスを添えて 1 件ずつ渡す。"""
     attributes = drive.attributes(top, list(raw), [*_REWRITING, *_LINE_ENDING])
     crlf = {path for path, data in raw.items() if b"\r\n" in data}
@@ -325,7 +325,7 @@ def _converted(top: git.Git, shared: Path, tmp: Path, raw: Mapping[str, bytes]) 
     isolated = replace(top, env=env if top.env is None else {**top.env, **env})
     ids = {path: drive.converted_blob(isolated, path, raw[path]) for path in single}
     if batch:
-        ids.update(zip(batch, drive.written_blobs(isolated, _copies(tmp / "raw", (raw[path] for path in batch))), strict=True))
+        ids.update(zip(batch, drive.written_blobs(isolated, _written_files(tmp / "raw", (raw[path] for path in batch))), strict=True))
     made = {path: (blob, data) for (path, blob), data in zip(ids.items(), isolated.blobs(*ids.values()), strict=True) if data is not None}
     if len(made) != len(ids):
         raise drive.Precondition("検査する中身を一時のオブジェクトストアから読めない")
@@ -367,7 +367,7 @@ def public_check(
         if hold is not None:
             return {}, hold
         contents = [made[path][1] if path in made else data for path, data in raw.items()]
-        ids = dict(zip(raw, drive.written_blobs(top, _copies(Path(tmp, "files"), contents), "--no-filters"), strict=True))
+        ids = dict(zip(raw, drive.written_blobs(top, _written_files(Path(tmp, "files"), contents), "--no-filters"), strict=True))
         if any(ids[path] != blob for path, (blob, _) in made.items()):
             raise drive.Precondition("検査した中身と同じ blob を書けなかった。もう一度打つ")
         return ids, None
