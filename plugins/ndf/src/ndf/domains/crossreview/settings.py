@@ -116,6 +116,9 @@ class ReviewSettings(NamedTuple):
     fixer_sessions: bool = False
     limits: criteria_decide.ProjectLimits = criteria_decide.ProjectLimits()
     limits_ignored: bool = False  # リンクを通した設定のため limits を読まなかった（警告に載せる）
+    # プロジェクトが防ぐと決めた脅威の範囲（#5304 の決定 4）。信頼できない置き方（リンク・worktree の中の実体）では読まず空
+    threat_scope: str = ""
+    threat_ignored: bool = False  # 信頼できない置き方のため threat_scope を読まなかった（警告に載せる）
 
 
 def _with_defaults(declared: criteria_decide.ProjectLimits) -> criteria_decide.ProjectLimits:
@@ -171,7 +174,10 @@ def read_settings(main: Path, worktree: Path, defaults: bool = True) -> ReviewSe
             f"{path} の実体 {real} がレビューする worktree {tree} の中にある。PR が書き換えられる場所の "
             f"{criteria_decide.FIXER_SESSIONS} で会話の保存を有効にしないので、メインディレクトリに通常のファイルとして置く"
         )
-    return ReviewSettings(focus, raw, saved, fill(declared), linked)
+    # threat_scope は、リンクを通した設定と実体が worktree の中の設定では、値も形も見ない（PR が相手役と修正担当への指示を書き換えない）
+    untrusted = linked or _inside(real, tree)
+    threat = "" if untrusted else criteria_decide.threat_scope_of(parsed, str(path))
+    return ReviewSettings(focus, raw, saved, fill(declared), linked, threat, untrusted)
 
 
 LIMITS_IGNORED = "メインディレクトリの .ndf か review.json がシンボリックリンクなので、limits は読まず既定の上限を使う（リンク先は PR が書き換えられることがある）"
