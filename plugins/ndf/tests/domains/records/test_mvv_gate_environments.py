@@ -157,3 +157,60 @@ def test_the_verdict_schema_takes_only_the_six_fields() -> None:
     for bad in ("C4", [{**RAW, "reason": "文"}], [{**RAW, "target": -1}], [{k: v for k, v in RAW.items() if k != "restore"}]):
         assert errors(bad)
     assert contracts.schema_errors({k: v for k, v in FOLLOW.items() if k != "exempted"}, contracts.schema_path(mvv_gate.VERDICT_SCHEMA))
+
+
+def _defined(name: str, private: list[str], ended: Optional[dict[str, str]] = None) -> str:
+    env: dict[str, Any] = {"name": name, "stage": "development", "targets": ["compose.yml", "検証用の DB"], "private": private}
+    return json.dumps({"version": 1, "unreleased": [{**env, **({"ended": ended} if ended else {})}]})
+
+
+def test_an_environment_name_quoted_in_free_text_is_masked_without_private(repo: Path, notes: list[tuple[int, str]]) -> None:
+    """`private` が空の定義でも、判定役が理由・レッドライン・根拠に写した環境の名前は記録・出力・コメントに出ない。"""
+    hidden = "qa-hidden-zz01"
+    raw = {**RAW, "environment": hidden}
+    answer = {**FOLLOW, "reasons": [f"{hidden} の中だけ"], "basis": [hidden], "exempted": [raw]}
+    out, _ = _gate(repo, start_answer(_defined(hidden, [])), answer)
+    assert out["skip"] is True and out["verdict"]["exempted"] == [{**raw, "environment": 0, "matched": True}]
+    rows, _ = jsonl.read_rows(mvv.record_path("mvv-validation"), kind="mvv-validation")
+    assert hidden not in json.dumps([out, rows], ensure_ascii=False) + "".join(t for _, t in notes)
+
+
+def test_a_reused_verdict_is_masked_by_the_current_definition(repo: Path, notes: list[tuple[int, str]]) -> None:
+    """`private` だけを足した定義では判定を再利用し、前の判定の自由記述にも今の伏せ方を当てる。"""
+    leaked = "late.example.test"
+    answer = {**FOLLOW, "reasons": [f"{leaked} は検証用"], "exempted": []}
+    first, _ = _gate(repo, start_answer(_defined("dev", [])), answer)
+    assert leaked in json.dumps(first, ensure_ascii=False)
+    again, ask = _gate(repo, start_answer(_defined("dev", [leaked])), answer)
+    assert ask.calls == []
+    rows, _ = jsonl.read_rows(mvv.record_path("mvv-validation"), kind="mvv-validation")
+    assert leaked not in json.dumps([again, rows[-1]], ensure_ascii=False) + notes[-1][1]
+
+
+def test_a_failed_answer_leaves_only_the_kind_in_the_diagnosis(no_git: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """形に合わなかった回答の先頭と検証の誤り（`got.cause`）は、診断の記録へ渡さない。"""
+    recorded: list[dict[str, Any]] = []
+    monkeypatch.setattr(mvv_gate.mvv, "record_failure", lambda row: recorded.append(dict(row)) or f"id{len(recorded)}")
+    held = Hub(5, {**DOCS, "start": start_answer(DEFINED)})
+    out = mvv_gate.gate(no_git, "design", _inputs(), lambda r, remote=None, repo=None: held, Ask(None, ok=False))
+    assert out["skip"] is False
+    (row,) = [r for r in recorded if r["kind"] == "llm_no_answer"]
+    assert "形が合わない" not in row["cause"] and "needs_human" in row["cause"]
+
+
+def test_an_environment_ended_while_judging_keeps_the_gate(repo: Path) -> None:
+    """判定の後、省く前に起点の定義を読み直し、当たらない判定の環境が終わっていれば省かない。"""
+    ended = start_answer(_defined(f"dev {SECRET_HOST}", [SECRET_HOST], {"on": "2026-12-12", "reason": "published"}))
+    hub = Hub(5, {**DOCS, "start": start_answer(DEFINED), "restart": ended})
+    out, _ = _gate(repo, None, {**FOLLOW, "exempted": [RAW]}, hub=hub)
+    assert (out["skip"], out["why"][-1], "target" in out) == (False, mvv_gate.DEFINITION_MOVED, False)
+    kept = Hub(5, {**DOCS, "start": start_answer(DEFINED)})
+    out, _ = _gate(repo, None, {**FOLLOW, "exempted": [RAW]}, hub=kept)
+    assert out["skip"] is True and kept.requests == 2
+
+
+def test_a_kept_verdict_reads_no_more_than_the_first_request(no_git: Path) -> None:
+    """省かない判定は、判定の前の 1 回の要求のほかに設定・設計文書・定義を読まない。"""
+    hub = Hub(5, {**DOCS, "start": start_answer(DEFINED)})
+    out, _ = _gate(no_git, None, {**FOLLOW, "exempted": [RAW], "boundary": ["C2: 認可を変える"]}, hub=hub)
+    assert out["skip"] is False and hub.requests == 1

@@ -31,8 +31,8 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts, identity
 from ndf.adapters import github_pulls, llm, publish, run_log
 from ndf.adapters.git import Git, GitError, repo_of_url
-from ndf.adapters.github import GitHub, GitHubError, Pull, Unread
-from ndf.contracts import internal, limits
+from ndf.adapters.github import GitHub, GitHubError, Pull, Unread, branch_file_room
+from ndf.contracts import causes, internal, limits
 from ndf.core import issue_docs, merge_approval, places, production_merge, release_config
 from ndf.domains.records import design_check_rules, environments, files, jsonfile, jsonl, mvv
 from ndf.domains.records import environments_decide as ed
@@ -68,6 +68,8 @@ RECORDS_UNREADABLE = "MVV の記録（mvv-validation.jsonl）を読めない: "
 # 省ける判定のときに読む設計文書の「人へ残す判断」の表で、省かない理由の頭の文（#2912 の決定 7）
 TABLE_KEPT = "設計文書の『人へ残す判断』の表に、レッドラインに当たる判断がある: "
 TABLE_UNREADABLE = "設計文書の本文を読めないため、『人へ残す判断』の表を確かめられない: "
+# 当たらない判定を受けた後に、起点の未公開環境の定義が変わった・読めないときの省かない理由（#5037）
+DEFINITION_MOVED = "判定の間に開発の起点の未公開環境の定義が変わったか、読み直せないため、当たらない判定で承認ゲートを省かない"
 # 材料の共通原則の本文で、当たる範囲のセクションの代わりに置く文（#5037）
 SCOPE_ABOVE = "レッドラインの一覧のすぐ下に書いた、当たる範囲と未公開環境の定義の文のとおり。"
 # 判定の 1 回の呼び出し（質問・材料・回答のスキーマ・上限の秒 → 回答。キーワード `before_retry` は打ち直しの起動の直前に呼ぶ
@@ -340,12 +342,39 @@ def judge_with(
     def judge(inputs: Mapping[str, str]) -> tuple[str, Mapping[str, Any]]:
         got = ask(inputs["question"], inputs["material"], schema, limits.seconds(JUDGE_LIMIT), before_retry=before_retry)
         if not got.ok:
-            raise GateError(f"MVV 判定の回答が無い: {got.cause}")
-        told = {k: mask(got.answer[k]) for k in ("reasons", "boundary", "basis")}
+            # `got.cause` には形に合わなかった回答の先頭と検証の誤りが入り、判定役が写した定義の値が途中で切れて残りうる。
+            # 伏せ字では切れた値を見分けられないので、診断の記録へは失敗の種類と打った回数だけを渡す（#5037）
+            raise GateError(f"MVV 判定の回答が無い（種類 {causes.kind_of(got.cause) or '不明'}・{got.attempts} 回）")
+        told = masked_details(got.answer, mask)
         kept = {EXEMPT_KEY: judge_exemptions(got.answer[EXEMPT_KEY], basis), EXEMPT_COMMIT_KEY: basis.commit}
         return str(got.answer["verdict"]), {"usd": got.cost, **told, **kept}
 
     return judge
+
+
+# 判定の中身のうち自由記述の欄（定義の値を伏せる対象）
+FREE_TEXT = ("reasons", "boundary", "basis")
+
+
+def masked_details(row: Mapping[str, Any], mask: Callable[[Sequence[str]], list[str]]) -> dict[str, Any]:
+    """`row` の自由記述の欄（`FREE_TEXT`）を、文字列の配列なら `mask` で伏せ、ほかの形ならそのまま写した値。無い欄は含めない。"""
+    out: dict[str, Any] = {}
+    for k in FREE_TEXT:
+        held = row.get(k)
+        if isinstance(held, list) and all(isinstance(s, str) for s in held):
+            out[k] = mask(held)
+        elif k in row:
+            out[k] = held
+    return out
+
+
+def withheld_values(d: ed.Definition) -> tuple[str, ...]:
+    """判定の自由記述から伏せる値。定義の `private` に、すべての環境の名前（判定役へ渡さない `ended` の環境も）を足す。
+
+    環境の名前は当たらない判定では番号へ置き換えるが、理由・レッドライン・根拠に写されると番号へ置き換わらない。
+    名前に未公開のホスト名などを書く定義も、`private` が空の定義もあるので、名前は `private` に依らず伏せる（#5037）。
+    """
+    return tuple(dict.fromkeys([*ed.private_values(d), *(e.name for e in d.environments)]))
 
 
 def _verdict(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -537,9 +566,20 @@ def _judge_pull(j: _Judging, remote: str, inputs: Mapping[str, Any], ask: Ask, w
     asked = _judge_inputs(gate_name, number, project, facts.body, rows, ed.block(mvv.principles_text(), definition))
     # 手順 (7): 機械の検査 2〜6 が外れても判定は打つ（省かない理由として why に載る）。LLM の打ち直しを起動する直前に PR を
     # 照らし、動いていれば打ち直さない
+    mask = ed.masker(withheld_values(definition))
     try:
-        judge = judge_with(ask, basis, j.still_current, ed.masker(ed.private_values(definition)))
-        row, unrecorded = mvv.mvv_validate_sprint(root, asked, judge, reuse=rec.rows is not None, rows=rec.rows, broken=rec.broken)
+        judge = judge_with(ask, basis, j.still_current, mask)
+        # 再利用する判定は `judge` を通らないので、記録へ足す前に今の定義で伏せ直す（伏せる値だけを足した定義でも、判定の
+        # 材料と再利用のキーは変わらず、前の判定の文がそのまま写るため。#5037）
+        row, unrecorded = mvv.mvv_validate_sprint(
+            root,
+            asked,
+            judge,
+            reuse=rec.rows is not None,
+            rows=rec.rows,
+            broken=rec.broken,
+            refine=lambda r: {**r, **masked_details(r, mask)},
+        )
     except _Moved as stop:
         return stop.outcome
     except GateError as exc:
@@ -591,20 +631,22 @@ def _design_paths(rows: Sequence[Mapping[str, Any]]) -> list[str]:
 class _Targeted(NamedTuple):
     """判定の前に 1 回の照会で読んだ、承認の対象・設計文書の表の番号・読めなかった後続の要求・未公開環境の定義（#5037）。
 
-    `failed` は最初の要求の失敗の診断の記録を指す文（`diagnosis`）。空でなければ `target` は空で、どの設計文書も読めていない。"""
+    `failed` は最初の要求の失敗の診断の記録を指す文（`diagnosis`）。空でなければ `target` は空で、どの設計文書も読めていない。
+    `later` は最初の要求に収まらず、まだ読んでいない設計文書（承認ゲートを省く判定でだけ `_bound` が読む）。"""
 
     target: dict[str, Any]
     numbers: dict[str, Optional[tuple[str, ...]]]
     unread: list[Unread]
     definition: ed.Definition
     failed: str = ""
+    later: tuple[str, ...] = ()
 
 
 def _read_targeted(j: _Judging, rows: Sequence[Mapping[str, Any]]) -> _Targeted:
     """`_target` を判定の前に打つ。最初の要求が失敗しても判定は止めず、定義を読めない・承認の対象が無い値を返す。
 
-    最初の要求でマージ先の設定・定義と、残りのスロットに収まる設計文書の head の本文を読み、残った文書は上限の件数ごとに分けて読む
-    （#4409・#2912 の決定 7）。設定・定義・本文は同じ要求なので、失敗の診断の記録は 1 件だけ書く。"""
+    最初の要求でマージ先の設定・定義と、残りのスロットに収まる設計文書の head の本文を読む。収まらなかった文書は判定の後、
+    省く判定でだけ読む（#4409・#2912 の決定 7）。設定・定義・本文は同じ要求なので、失敗の診断の記録は 1 件だけ書く。"""
     paths = _design_paths(rows)
     try:
         return _target(j.hub, j.pull, paths)
@@ -626,10 +668,42 @@ def _bound(j: _Judging, outcome: dict[str, Any], targeted: _Targeted, reviewed: 
     if targeted.failed:
         why = [*outcome["why"], f"マージ先の設定を読めない: {mm.STOP_REASONS['base_unreadable']}（{targeted.failed}）"]
         return {**outcome, "skip": False, "why": [*why, *(_table_unreadable(p, targeted.failed) for p in targeted.numbers)]}
-    kept = _kept_reasons(targeted.numbers, _unread_refs(j, targeted.unread))
+    numbers, unread, moved = _read_rest(j, targeted, _relies_on_exemptions(outcome))
+    kept = _kept_reasons(numbers, _unread_refs(j, unread))
+    if moved:
+        kept.append(DEFINITION_MOVED)
     if kept:
         return {**outcome, "skip": False, "why": [*outcome["why"], *kept]}
     return {**outcome, "target": targeted.target if reviewed is None else {**targeted.target, "repo": reviewed["repo"]}}
+
+
+def _relies_on_exemptions(outcome: Mapping[str, Any]) -> bool:
+    """省く判定が当たらない判定に頼るか（当たらない判定が 1 件でもあるか。省く判定では、どれも定義に合っている）。"""
+    verdict = outcome.get("verdict")
+    return isinstance(verdict, Mapping) and bool(verdict.get(EXEMPT_KEY))
+
+
+def _scope_of(d: ed.Definition) -> tuple[Any, ...]:
+    """当たらない判定の番号が指す中身（状態・起点・環境ごとの名前・段階・対象・終わり）。`private` とコミットは含めない。"""
+    return (d.state, d.base, tuple((e.name, e.stage, e.targets, e.ended) for e in d.environments))
+
+
+def _read_rest(j: _Judging, targeted: _Targeted, recheck: bool) -> tuple[dict[str, Optional[tuple[str, ...]]], list[Unread], bool]:
+    """省く判定で、最初の要求に収まらなかった設計文書と、`recheck` なら今の起点の定義を 1 回の照会で読む。
+
+    返すのは、すべての設計文書の表の番号（`targeted.numbers` の後ろに足す）、読めなかった要求、定義が判定の前と違うか読めないか。
+    判定の前に読んだ定義だけで当たらない判定を受けると、LLM の回答を待つ間に起点で環境が終わった（公開した）ときに、
+    人の承認が要る操作を省きうる。照会は省く判定で、読む文書か当たらない判定があるときだけ打つ（#5037）。
+    """
+    selections = {p: github_pulls.whole_blob_at(j.pull.head_sha, p) for p in targeted.later}
+    if recheck:
+        selections.update(release_config.start_selections())
+    if not selections:
+        return targeted.numbers, targeted.unread, False
+    got, unread = j.hub.aliased_partial(selections)
+    numbers = {**targeted.numbers, **_table_numbers(got, targeted.later)}
+    moved = recheck and _scope_of(environments.current_from(j.hub, got)) != _scope_of(targeted.definition)
+    return numbers, [*targeted.unread, *unread], moved
 
 
 def _table_unreadable(path: str, ref: str) -> str:
@@ -677,15 +751,19 @@ def _target(hub: GitHub, pull: Pull, paths: Sequence[str]) -> _Targeted:
     """判定した PR の承認の対象（出力 `mvv_gate.target`）、設計文書 `paths` の表の番号（`_table_numbers`）、未公開環境の定義を読む。
 
     マージ先の設定・定義・head の本文を `GitHub.branch_file_with` の同じ要求で読む（開発の起点が既定ブランチと違うときだけ、起点の
-    定義を読む照会が 1 回増える）。定義の選択は先頭に置くので、文書が多くても最初の要求に載る。
+    定義を読む照会が 1 回増える）。設計文書は最初の要求に収まる分だけを載せ、残り（`later`）は判定の後に省く判定でだけ読む。
+    残りを判定の前に読むと、省かない判定でも照会が増え、その応答を待つ間 LLM の起動が遅れるため（#5037）。
     マージ先の設定を読めなければ本番へ反映され得るとして扱う。最初の要求の失敗は `GitHubError` を送出する。
     """
-    selections = {**release_config.start_selections(), **{p: github_pulls.whole_blob_at(pull.head_sha, p) for p in paths}}
+    start = release_config.start_selections()
+    first = list(paths[: branch_file_room(len(start))])
+    selections = {**start, **{p: github_pulls.whole_blob_at(pull.head_sha, p) for p in first}}
     found, got, unread = hub.branch_file_with(pull.base_ref, production_merge.PROJECT_FILE, selections)
     verdict = production_merge.judge_project_text(found.text, pull.base_ref, source_repo=found.repo, repo=hub.repo)
     production = production_merge.reaches_production(verdict)
     target = {"repo": hub.repo, "pr": pull.number, "base": pull.base_ref, "head": pull.head_sha, "production": production}
-    return _Targeted(target, _table_numbers(got, paths), unread, environments.current_from(hub, got))
+    definition = environments.current_from(hub, got)
+    return _Targeted(target, _table_numbers(got, first), unread, definition, later=tuple(paths[len(first) :]))
 
 
 def post_note(hub: GitHub, number: int, text: str) -> publish.Published:

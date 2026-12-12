@@ -189,6 +189,17 @@ class Hub:
         got = aliased(docs) if docs and aliased is not None else {}
         return self.branch_file(base, path), {**got, "start": self.case.get("start", start_answer())}, list(self.case.get("unread", []))
 
+    def aliased_partial(self, selections: dict[str, str]) -> tuple[dict[str, Any], list[Any]]:
+        """省く判定の後の読み取り（残りの設計文書と起点の定義の読み直し。#5037）。`case["restart"]` は読み直した定義の応答
+        （無ければ `case["start"]` と同じ）。"""
+        self.requests += 1
+        docs = {k: v for k, v in selections.items() if k != "start"}
+        aliased = getattr(self, "aliased", None)
+        got = dict(aliased(docs)) if docs and aliased is not None else dict.fromkeys(docs)
+        if "start" in selections:
+            got["start"] = self.case.get("restart", self.case.get("start", start_answer()))
+        return got, []
+
     def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> dict:
         self.paths.append(path)
         assert method == "GET" and path.startswith("/repos/o/r/compare/")
