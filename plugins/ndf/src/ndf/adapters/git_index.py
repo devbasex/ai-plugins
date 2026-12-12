@@ -21,6 +21,13 @@ Issue の記録の移行（`issues_migrate`・`issues_refs`）と承認した文
 worktree と index の反映は、HEAD を確かめた SHA に置いた一時の Git 管理領域（共通の設定・オブジェクト・参照は元から読む）で
 `git merge --ff-only --no-overwrite-ignore` を打ち、index は押さえた `index.lock` へ書く。無視対象のファイルを上書きするなら Git
 自身がこの 1 回の操作で断る（`git read-tree -m -u` は Git 2.53 で `--exclude-per-directory` を付けなくても無視対象を上書きする）。
+
+一時の Git 管理領域は、worktree ごとの設定（`config.worktree`）の写しも持つ。sparse checkout だけは反映の間は効かせない。Git 2.53 は、
+sparse checkout の worktree では `--no-overwrite-ignore` を付けても、追跡していないファイルを断らずに上書きする。反映した後に、押さえた
+index で `git sparse-checkout reapply` を打って範囲へ絞る（範囲外でも、衝突したファイルは `git merge` と同じく worktree に残る）。
+
+ブランチと `ORIG_HEAD`（`git merge` と同じく、進める前の HEAD）は 1 つのトランザクションで書き、index を置き換えて終わる。どこで失敗しても
+参照・index・worktree・マージの途中を表すファイルを戻し、戻せなければ `Unrestored` で知らせる。
 """
 
 from __future__ import annotations
@@ -29,6 +36,7 @@ import contextlib
 import dataclasses
 import functools
 import os
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable, Iterator, Sequence
@@ -36,11 +44,23 @@ from pathlib import Path
 from typing import Optional
 
 from ndf.adapters import git_layout
-from ndf.adapters.git import HEADS, Git, GitError, mask_urls, nul_paths, run_git
+from ndf.adapters.git import HEADS, MERGE_HEAD, Git, GitError, mask_urls, nul_paths, run_git
 from ndf.adapters.git_isolated import git_with_env, own_head, scratch_index
 
-# 一時の Git 管理領域で打つ Git にフックを走らせない（フックは利用者の Git 管理領域を前提に書かれている）
-_NO_HOOKS = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": os.devnull}
+
+def _configured(**values: str) -> dict[str, str]:
+    """Git の設定 `values`（キーの `.` は `__` で書く）を、起動の間だけ重ねる環境変数。"""
+    out = {"GIT_CONFIG_COUNT": str(len(values))}
+    for n, (key, value) in enumerate(values.items()):
+        out.update({f"GIT_CONFIG_KEY_{n}": key.replace("__", "."), f"GIT_CONFIG_VALUE_{n}": value})
+    return out
+
+
+# 一時の Git 管理領域で打つ Git の設定。フックは利用者の Git 管理領域を前提に書かれているので走らせない。sparse checkout は反映の後に
+# 絞る（モジュールの説明）。index を分けるファイルと監視の常駐プロセスは、消える管理領域に作らせない
+_SCRATCH_CONFIG = _configured(core__hooksPath=os.devnull, core__sparseCheckout="false", core__splitIndex="false", core__fsmonitor="false")
+# 範囲外のフォルダに残る無視対象のファイルを、sparse index の worktree でも消させない（Git の既定は消す）
+_KEEP_IGNORED = _configured(index__deleteSparseDirectories="false")
 # `update-ref --stdin` が `<命令>: ok` を返す命令
 _ANSWERED = ("start", "prepare", "commit")
 
@@ -99,6 +119,10 @@ class Unmoved(GitError):
     """押さえられなかったか、確かめたときから動いていた。参照・index・worktree は変わっていない。"""
 
 
+class Unrestored(GitError):
+    """書き換えの途中で失敗し、元へ戻しきれなかった。文面は戻せなかったもの。"""
+
+
 def _launching_with_env(git: Git) -> Git:
     """`git` の環境変数を、`run_bytes` の起動だけでなく `attempt` の起動（`run`・`merge_ff` など）にも足す `Git`。"""
     return dataclasses.replace(git, runner=functools.partial(run_git, env=git.env))
@@ -108,42 +132,92 @@ class Hold:
     """`hold_branch` の中で使う。`index` は押さえた `index.lock` を index として読み書きする `Git`。"""
 
     def __init__(self, top: Path, layout: git_layout.GitLayout, lock: Path, scratch: Path, old: str) -> None:
-        self.gitdir, self.old, self.moved_to = layout.gitdir, old, ""
+        self.top, self.gitdir, self.lock, self.old = top, layout.gitdir, lock, old
         locked = scratch_index(Git(top), lock)
         self.index = _launching_with_env(locked)
-        # 一時の Git 管理領域を渡すと、Git は起動したディレクトリ（`top`）を worktree の根として読む
-        self.tree = _launching_with_env(git_with_env(own_head(locked, scratch, layout.common), _NO_HOOKS))
-        self._written: list[Path] = []
+        # worktree の根を渡す。設定の `core.worktree`（サブモジュール）は元の管理領域からの相対なので、一時の管理領域からは解けない
+        env = {**_SCRATCH_CONFIG, "GIT_WORK_TREE": str(top)}
+        self.tree = _launching_with_env(git_with_env(own_head(locked, scratch, layout.common), env))
+        self.moved = False
+        # 進めた後のブランチ（参照の名前と SHA）。`undo` が `old` へ戻す
+        self.ref_moved: Optional[tuple[str, str]] = None
+        self._written: list[tuple[Path, Optional[bytes]]] = []
+        # 衝突のステージを置く前の index の中身
+        self._plain: Optional[bytes] = None
 
     def advance(self, commit: str) -> bool:
         """index と worktree を `commit`（確かめた SHA の子孫）へ進める。無視対象・追跡していないファイル・未コミットの変更を
         上書きするなら Git が断り、何も変えずに偽を返す。ブランチは変えない（`hold_branch` を抜けるときに進む）。"""
         if self.tree.merge_ff(commit, "--no-overwrite-ignore").returncode != 0:
             return False
-        self.moved_to = commit
+        self.moved = True
         return True
 
     def put_conflicts(self, stages: Sequence[bytes], id_length: int) -> None:
         """押さえた index で、`stages`（`merge-tree -z` の衝突の行 `<モード> <SHA> <ステージ>\\t<パス>`）のパスのステージ 0 を外し、
         ステージ 1〜3 を置く（`git merge` が衝突で残す index と同じ形）。"""
+        self._plain = self.lock.read_bytes()
         paths = dict.fromkeys(entry.partition(b"\t")[2] for entry in stages)
         zero = b"0" * id_length
         info = b"".join(b"0 " + zero + b"\t" + path + b"\0" for path in paths) + b"".join(entry + b"\0" for entry in stages)
         self.index.run_bytes("update-index", "-z", "--index-info", stdin=info)
 
     def put(self, name: str, text: str) -> None:
-        """Git 管理領域に `name`（`MERGE_HEAD` など）を書く。`hold_branch` が失敗で抜けたら消す。"""
+        """Git 管理領域に `name`（`MERGE_HEAD` など）を書く。`hold_branch` が失敗で抜けたら、前の中身へ戻す（無かったら消す）。"""
         path = self.gitdir / name
-        self._written.append(path)
+        self._written.append((path, path.read_bytes() if path.exists() else None))
         path.write_text(text, encoding="utf-8")
 
+    def narrow(self) -> None:
+        """sparse checkout の worktree なら、反映したファイルを範囲へ絞る。使っていなければ何もしない。"""
+        if not (self.moved and (self.gitdir / "info" / "sparse-checkout").exists()):
+            return
+        if self.index.attempt("config", "--type=bool", "--get", "core.sparseCheckout").stdout.strip() == "true":
+            _launching_with_env(git_with_env(self.index, _KEEP_IGNORED)).run("sparse-checkout", "reapply")
+
     def undo(self) -> None:
-        """`advance` と `put` を戻す（押さえたまま。`hold_branch` が失敗で抜けるときに呼ぶ）。"""
-        for path in self._written:
+        """書き換えを逆の順に戻す（index は押さえたまま。`hold_branch` が失敗で抜けるときに呼ぶ）。
+
+        worktree は `git checkout` で戻す。反映の後に変わったファイルや、戻すファイルの場所に作られたファイルがあれば、Git が断って何も
+        変えない。1 つでも戻せなければ `Unrestored`。"""
+        steps = [functools.partial(self._put_back, path, before) for path, before in self._written]
+        failed = [why for step in (self._undo_ref, *steps, self._undo_tree) if (why := _tried(step))]
+        if failed:
+            raise Unrestored("、".join(failed))
+
+    def _undo_ref(self) -> str:
+        if self.ref_moved is None:
+            return ""
+        ref, new = self.ref_moved
+        done = Git(self.top).attempt("update-ref", "-m", "base-check: undo", ref, self.old, new)
+        return "" if done.returncode == 0 else f"{ref} が {new} のまま"
+
+    def _put_back(self, path: Path, before: Optional[bytes]) -> str:
+        if before is None:
             path.unlink(missing_ok=True)
-        if self.moved_to:
-            # 押さえた index には衝突のステージがあるかもしれないので、`--reset` で確かめた SHA へ戻す（index に無いファイルには触れない）
-            self.tree.attempt("read-tree", "--reset", "-u", self.old)
+        else:
+            path.write_bytes(before)
+        return ""
+
+    def _undo_tree(self) -> str:
+        if not self.moved:
+            return ""
+        if self._plain is not None:
+            self.lock.write_bytes(self._plain)
+        if self.tree.attempt("checkout", "-q", "--no-overwrite-ignore", "--detach", self.old).returncode != 0:
+            return f"{self.top} のファイルにマージの中身が残っている"
+        self.narrow()
+        return ""
+
+
+def _tried(step: Callable[[], str]) -> str:
+    """元へ戻す処理を 1 つ行い、戻せなかったものを返す（戻せたら空）。例外でも残りの処理を続けられるように文へ直す。"""
+    try:
+        return step()
+    except OSError as exc:
+        return f"{exc.filename or 'ファイル'} を戻せない（{exc.strerror or exc}）"
+    except GitError:  # noqa: NDF401 外部コマンド: git の標準エラーは任意の文字列を含むので、文面に入れない
+        return "worktree を sparse checkout の範囲へ絞り直せない"
 
 
 class _Refs:
@@ -151,11 +225,10 @@ class _Refs:
 
     def __init__(self, cwd: Path, message: str) -> None:
         env = {k: v for k, v in os.environ.items() if k != "GIT_CONFIG"}
-        pipe = subprocess.PIPE
+        pipe, args = subprocess.PIPE, ["git", "update-ref", "--stdin", "-m", message]
         try:
-            self.proc = subprocess.Popen(
-                ["git", "update-ref", "--stdin", "-m", message], cwd=cwd, env=env, stdin=pipe, stdout=pipe, stderr=pipe, text=True
-            )
+            # 標準エラーは読まないので捨てる。パイプに残すと、`reference-transaction` フックの出力が容量を超えたときに git が応答の前に止まる
+            self.proc = subprocess.Popen(args, cwd=cwd, env=env, stdin=pipe, stdout=pipe, stderr=subprocess.DEVNULL, text=True)
         except OSError as exc:
             raise Unmoved(f"git update-ref を起動できない: {exc}") from None
 
@@ -199,9 +272,12 @@ def _drop_lock(lock: Path, published: list[bool]) -> None:
         lock.unlink(missing_ok=True)
 
 
-def _scratch_gitdir(root: Path, old: str) -> Path:
-    """HEAD を `old` に置く（ブランチを持たない）一時の Git 管理領域。"""
+def _scratch_gitdir(root: Path, gitdir: Path, old: str) -> Path:
+    """HEAD を `old` に置き（ブランチを持たない）、`gitdir` の worktree ごとの設定を写した一時の Git 管理領域。"""
     (root / "HEAD").write_text(f"{old}\n", encoding="utf-8")
+    own = gitdir / "config.worktree"
+    if own.exists():
+        shutil.copyfile(own, root / own.name)
     return root
 
 
@@ -210,8 +286,10 @@ def hold_branch(g: Git, branch: str, old: str, new: Optional[str], ready: Callab
     """HEAD が `branch` を指し、`branch` が `old` のときだけ、index とブランチを押さえて `Hold` を渡す。
 
     `new` があれば、抜けるときにブランチを `old` から `new` へ進める（無ければ動いていないことだけを確かめる）。`ready` は
-    押さえた後の index（`Hold.index`）で worktree の状態を確かめ、偽なら何も変えずに `Unmoved`。中で例外が出たら、
-    `advance`・`put` を戻し、ブランチを動かさずに例外を通す。正常に抜けたら index を `index.lock` から置き換える。
+    押さえた後の index（`Hold.index`）で worktree の状態を確かめ、偽か、終わっていないマージがあれば、何も変えずに `Unmoved`。中で例外が
+    出たら、`advance`・`put` を戻し、ブランチを動かさずに例外を通す。正常に抜けたら、`ORIG_HEAD` を `old` にし、index を `index.lock`
+    から置き換える。置き換えに失敗しても、ブランチと worktree を戻してから例外を通す（`ORIG_HEAD` は、断られた `git merge` と同じく
+    `old` のまま残る）。戻しきれなければ `Unrestored`。
     """
     top = g.toplevel()
     layout = git_layout.layout_of(top)
@@ -223,19 +301,24 @@ def hold_branch(g: Git, branch: str, old: str, new: Optional[str], ready: Callab
         stack.callback(_drop_lock, lock, published)
         refs = _Refs(top, message)
         stack.callback(refs.close)
-        if not refs.say("start", f"update HEAD {new} {old}" if new else f"verify HEAD {old}", "prepare"):
+        move = f"update HEAD {new} {old}" if new else f"verify HEAD {old}"
+        if not refs.say("start", move, f"update ORIG_HEAD {old}", "prepare"):
             raise Unmoved(f"{branch} が確かめた {old} から動いたか、HEAD かブランチを押さえられない")
-        scratch = _scratch_gitdir(Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ndf-hold-"))), old)
+        scratch = _scratch_gitdir(Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ndf-hold-"))), layout.gitdir, old)
         hold = Hold(top, layout, lock, scratch, old)
         # HEAD のロックを持った後なので、ここで読んだ HEAD の指す先は抜けるまで変わらない
-        if g.attempt("symbolic-ref", "-q", "HEAD").stdout.strip() != f"{HEADS}{branch}" or not ready(hold.index):
+        ref = f"{HEADS}{branch}"
+        on_branch = g.attempt("symbolic-ref", "-q", "HEAD").stdout.strip() == ref
+        if not on_branch or (layout.gitdir / MERGE_HEAD).exists() or not ready(hold.index):
             raise Unmoved(f"HEAD が {branch} を指していないか、worktree が確かめたときと違う")
         try:
             yield hold
+            hold.narrow()
             if not refs.say("commit"):
-                raise Unmoved(f"{branch} を {new} へ進められない")
+                raise Unmoved(f"{branch} を {new or old} で確定できない")
+            hold.ref_moved = (ref, new) if new else None
+            os.replace(lock, index)
         except BaseException:
             hold.undo()
             raise
-        os.replace(lock, index)
         published.append(True)

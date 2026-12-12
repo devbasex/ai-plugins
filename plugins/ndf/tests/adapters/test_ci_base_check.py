@@ -418,6 +418,133 @@ def test_a_failure_after_the_conflict_is_expanded_puts_everything_back(
 
 
 @pytest.mark.parametrize("conflict", [False, True])
+def test_a_failure_to_replace_the_index_puts_the_branch_and_the_worktree_back(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, conflict: bool
+) -> None:
+    # 参照を確定した後の最後の書き込み（index の置き換え）が失敗する。参照・index・worktree・マージの途中を表すファイルを戻す
+    world.unit_commit({"a.txt": "unit\n"} if conflict else {"u.txt": "unit\n"})
+    world.advance_base({"b.txt": "base\n", **({"a.txt": "base\n"} if conflict else {})})
+    replace = ci_base_check.git_index.os.replace
+
+    def failing(src: Any, dst: Any) -> None:
+        if Path(dst).name == "index":
+            raise OSError(28, "No space left on device")
+        replace(src, dst)
+
+    monkeypatch.setattr(ci_base_check.git_index.os, "replace", failing)
+    before = world.state()
+    code, out = _run(tmp_path)
+    assert (code, out["status"], out["metrics"]["merged"], out["metrics"]["result"]) == (0, "ok", False, record.UNKNOWN)
+    assert world.state() == before and not world.merging() and not (world.unit / "b.txt").exists()
+    assert not (world.unit / ".git" / "index.lock").exists()
+
+
+def test_a_file_made_after_the_expansion_is_kept_and_the_run_stops_when_it_cannot_be_put_back(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # マージ先がファイルをフォルダへ置き換え、展開した後にその下へビルドがファイルを作ってから失敗する
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    made = World(tmp_path, {"config": "old\n", "a.txt": "a\n"})
+    monkeypatch.chdir(made.unit)
+    made.unit_commit({"a.txt": "unit\n"})
+    (made.other / "config").unlink()
+    (made.other / "config").mkdir()
+    made.advance_base({"config/default.toml": "new\n", "a.txt": "base\n"})
+
+    def failing(self: Any, name: str, text: str) -> None:
+        (made.unit / "config" / "built.txt").write_text("mine\n", encoding="utf-8")
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(ci_base_check.git_index.Hold, "put", failing)
+    head = made.head()
+    code, out = _run(tmp_path)
+    assert (code, _cause(out), out["metrics"]["merged"]) == (3, "precondition", False)
+    assert "戻しきれなかった" in out["summary"]
+    assert (made.unit / "config" / "built.txt").read_text(encoding="utf-8") == "mine\n"
+    assert made.head() == head and not made.merging()
+
+
+@pytest.mark.parametrize("conflict", [False, True])
+def test_a_sparse_checkout_keeps_its_range_and_the_untracked_files(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, conflict: bool) -> None:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    made = World(tmp_path, {"a.txt": "a\n", "far.txt": "far\n"})
+    monkeypatch.chdir(made.unit)
+    made.unit_commit({"a.txt": "unit\n"} if conflict else {"u.txt": "unit\n"})
+    git_sandbox.sh(made.unit, "sparse-checkout", "set", "--no-cone", "/*", "!/far*")
+    made.advance_base({"far.txt": "base\n", "far2.txt": "base\n", "b.txt": "base\n", **({"a.txt": "base\n"} if conflict else {})})
+    # マージ先が足すパスに追跡していないファイルがあれば、Git が断る
+    (made.unit / "b.txt").write_text("mine\n", encoding="utf-8")
+    assert _run(tmp_path)[1]["metrics"]["result"] == record.UNKNOWN
+    assert (made.unit / "b.txt").read_text(encoding="utf-8") == "mine\n"
+    (made.unit / "b.txt").unlink()
+    _, out = _run(tmp_path)
+    assert _cause(out) == ("base_conflict" if conflict else "base_merged")
+    assert (made.unit / "b.txt").exists() and not list(made.unit.glob("far*"))
+    assert git_sandbox.sh(made.unit, "show", ":far.txt") == "base\n"
+
+
+def test_a_clean_merge_runs_post_merge_and_leaves_orig_head_however_much_the_hooks_write(world: World, tmp_path: Path) -> None:
+    # `reference-transaction` がパイプの容量（64 KiB）を超えて書いても止まらない。`post-merge` は index と参照を確定した後に動く
+    before = world.unit_commit({"u.txt": "unit\n"})
+    git_sandbox.sh(world.unit, "update-ref", "ORIG_HEAD", world.start)
+    world.advance_base({"b.txt": "base\n"})
+    hooks = {
+        "reference-transaction": "head -c 200000 /dev/zero | tr '\\0' x >&2",
+        "post-merge": 'echo "$1 $(git rev-parse HEAD) $(git status --porcelain --untracked-files=no)" > post-merge.out',
+    }
+    for name, body in hooks.items():
+        hook = world.unit / ".git" / "hooks" / name
+        hook.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+        hook.chmod(0o755)
+    assert _cause(_run(tmp_path)[1]) == "base_merged"
+    assert (world.unit / "post-merge.out").read_text(encoding="utf-8").split() == ["0", world.head()]
+    assert git_sandbox.sh(world.unit, "rev-parse", "ORIG_HEAD", strip=True) == before
+
+
+def test_a_recorded_resolution_is_reused_when_the_conflict_is_expanded(world: World, tmp_path: Path) -> None:
+    git_sandbox.sh(world.unit, "config", "rerere.enabled", "true")
+    before = world.unit_commit({"a.txt": "unit\n"})
+    world.advance_base({"a.txt": "base\n"})
+    _run(tmp_path)
+    assert git_sandbox.sh(world.unit, "rev-parse", "ORIG_HEAD", strip=True) == before
+    world.unit_commit({"a.txt": "solved\n"})
+    git_sandbox.sh(world.unit, "reset", "-q", "--hard", before)
+    code, out = _run(tmp_path)
+    assert (code, _cause(out), out["metrics"]["files"]) == (4, "base_conflict", ["a.txt"])
+    assert (world.unit / "a.txt").read_text(encoding="utf-8") == "solved\n"
+
+
+def _without_attr_source(scratch: git_merge.Scratch, unit: str, base: str) -> git_merge.MergeCheck:
+    raise git_merge.AttrSourceUnsupported("古い")
+
+
+def test_a_conflict_without_any_file_is_still_a_conflict(world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 終了コードは衝突で、ステージの行が無い。確かめができない Git でも、マージのコミットを作らず修正担当へ渡す
+    world.unit_commit({"u.txt": "unit\n"})
+    world.advance_base({"b.txt": "base\n"})
+    real = git_merge.merge_to_expand
+    monkeypatch.setattr(ci_base_check.git_merge, "merge_check", _without_attr_source)
+    monkeypatch.setattr(ci_base_check.git_merge, "merge_to_expand", lambda *args: real(*args)._replace(conflicted=True))
+    head = world.head()
+    code, out = _run(tmp_path)
+    assert (code, _cause(out), out["metrics"]["merged"]) == (4, "base_conflict", False)
+    assert world.merging() and world.head() == head
+
+
+def test_the_output_of_a_failing_merge_driver_is_not_kept(world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    world.unit_commit({"a.txt": "unit\n"})
+    world.advance_base({"a.txt": "base\n"})
+
+    def failing(g: git_mod.Git, ours: str, theirs: str) -> git_merge.Expansion:
+        raise git_mod.GitError("Authorization: Bearer t0ken")
+
+    monkeypatch.setattr(ci_base_check.git_merge, "merge_to_expand", failing)
+    code, out = _run(tmp_path)
+    assert (code, out["status"], out["metrics"]["result"]) == (0, "ok", record.UNKNOWN)
+    assert "t0ken" not in json.dumps(out) and "t0ken" not in str(world.record())
+
+
+@pytest.mark.parametrize("conflict", [False, True])
 @pytest.mark.parametrize("move", ["commit", "reset", "switch", "other-files"])
 def test_a_head_that_moved_after_the_check_is_not_merged_over(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: str, conflict: bool
@@ -466,11 +593,7 @@ def test_a_git_without_attr_source_merges_in_the_working_copy_and_records_unknow
 ) -> None:
     world.unit_commit({"u.txt": "unit\n"})
     base = world.advance_base({"b.txt": "base\n"})
-
-    def old(scratch: git_merge.Scratch, unit: str, base: str) -> git_merge.MergeCheck:
-        raise git_merge.AttrSourceUnsupported("古い")
-
-    monkeypatch.setattr(ci_base_check.git_merge, "merge_check", old)
+    monkeypatch.setattr(ci_base_check.git_merge, "merge_check", _without_attr_source)
     code, out = _run(tmp_path)
     assert (code, _cause(out), out["metrics"]["merged"]) == (3, "base_merged", True)
     assert base in git_sandbox.sh(world.unit, "rev-list", "--parents", "-n", "1", "HEAD")

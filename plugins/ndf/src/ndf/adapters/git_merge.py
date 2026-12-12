@@ -12,13 +12,11 @@ import subprocess
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import NamedTuple
 
+from ndf.adapters.git import NO_PROMPT, Git
 from ndf.adapters.git_isolated import OBJECT_DIRECTORY
 from ndf.adapters.git_parse import FULL_SHA, GitError, decode_output, mask_urls
-
-if TYPE_CHECKING:
-    from ndf.adapters.git import Git
 
 # `merge-tree` の出力の形を決める引数（`_read_merge_tree` が読む形）
 _MERGE_TREE = ("merge-tree", "--write-tree", "--name-only", "--no-messages", "-z")
@@ -116,6 +114,25 @@ def merge_check(scratch: Scratch, unit: str, base: str) -> MergeCheck:
         raise AttrSourceUnsupported(f"git が --attr-source を知らない（2.41 以降が必要）。{version}")
     tree, files = _read_merge_tree(raw, unit, base)
     return MergeCheck(code == 1, tree, files)
+
+
+class Expansion(NamedTuple):
+    """`merge_to_expand` の結果。`tree` は衝突のマーカーを含みうるツリー、`stages` は衝突の行（`<モード> <SHA> <ステージ>\\t<パス>`）。"""
+
+    conflicted: bool
+    tree: str
+    stages: tuple[bytes, ...]
+
+
+def merge_to_expand(g: Git, ours: str, theirs: str) -> Expansion:
+    """作業場所の設定（独自のドライバを含む）で `ours` へ `theirs` をマージした結果を、作業場所へ展開するために返す。作業場所は変えない。
+
+    衝突の有無は終了コードで決める（フォルダの改名などでは、衝突でも `stages` が空のことがある）。"""
+    env = {k: v for k, v in os.environ.items() if k != "GIT_CONFIG"}
+    here = Scratch(g.workdir(), {**env, **NO_PROMPT, **(g.env or {})})
+    code, raw = here.run("merge-tree", "--write-tree", "--no-messages", "-z", ours, theirs, codes=(0, 1))
+    tree, *stages = raw.split(b"\0")
+    return Expansion(code == 1, tree.decode("ascii"), tuple(entry for entry in stages if entry))
 
 
 def merged_tree(g: Git, ours: str, theirs: str) -> tuple[str, tuple[str, ...]]:
