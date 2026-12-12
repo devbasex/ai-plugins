@@ -235,6 +235,7 @@ ndf records retro-check --result <結果のファイル> [--machine <ステー�
 | --- | --- |
 | `actions[].changes.milestone` | その Issue に付ける、すでにあるマイルストーンの題 |
 | `reschedule[].needs_decision` | `true` なら、扱いが「自動」でも無人の実行では移さず、conductor が決める。競合の後に conductor が付ける（「計画の作り直し」の 3） |
+| 項目ごとの `redlines` と、最上位の `rules` | 人の承認が要るかの判定と、判定に使った規則の版（「承認の要否の判定と、反映の前の検査」） |
 | `no_change_reason` | 変える Issue が 0 件の理由 |
 
 `milestone` は、書き込みの前の照合・書く差分（`diff`）・書いた後の状態（`after_write`）・再開用の記録（`journal.json` のキー）のすべてに含めます。
@@ -293,43 +294,84 @@ NDF 自身の付与は、時刻ではなく書き手と値と履歴の順序で�
 当たる項目があるときは、次の順で進めます。秘密が書かれた Issue は、承認の要る操作を行わないので、ここには当たりません（「秘密が書かれた Issue の扱い」）。
 
 1. 利用者の回答を待たずに反映できる項目を、先に決めて反映する
-2. 残った項目ごとに、人の承認が要るかと、問う内容を `backlog-decided.json` の `asked` に書く（下の「問うた内容の記録」）
+2. 残った項目ごとに、当たる「必ず人の承認が要る操作」の番号と、問う内容を `backlog-decided.json` の `asked` に書く（下の「問うた内容の記録」）
 3. 残った項目を、1 回の `AskUserQuestion` にまとめて問う。承認を求める項目では、操作・変更前の値・変更後の値を示す
 4. 回答に従い、項目ごとに次の表のとおり決定を書く
 5. 下の「回答を受けた後の再開手順」のとおり、承認された項目を反映してから、棚卸しの工程を打ち直す
 
 会話が Redmine の API キーを持たないために、変更後の値を決められない項目（本文の書き換えなど）があれば、3 ではキーの準備だけを頼みます。承認は、キーを持つ会話で Issue を読み、全項目の値がそろってから、まとめて 1 回で問います。値を示さずに承認を受けると、利用者が見ていない内容を書くことになるためです。
 
-| 回答 | `asked` の `answer` | 決定のファイルへの書き方 | 反映 |
+| 回答 | `asked` の `answer.value` | 決定のファイルへの書き方 | 反映 |
 | --- | --- | --- | --- |
 | 承認した。反映に Redmine の API キーが要らないか、今の会話がキーを持っている | `approved` | `applied` の行と、`asked` の `entry` と同じ計画の項目を足す | する |
 | 承認したが、反映に要る Redmine の API キーを今の会話が持っていない | `approved` | 行も計画の項目もまだ足さない | まだしない |
 | 拒否した | `declined` | `declined` の行を足し、拒否されたことを理由に書く | しない |
-| 保留した、回答が無い、または承認は要らないが Redmine の API キーの準備が済んでいない | `null` のまま | 行を足さない（未決定のまま残す） | しない |
+| 保留した、回答が無い、または承認は要らないが Redmine の API キーの準備が済んでいない | `answer` を `null` のままにする | 行を足さない（未決定のまま残す） | しない |
 
 ###### 問うた内容の記録
 
 この設計では、`backlog-decided.json` に、利用者に問う項目を 1 件ずつ持つ `asked` を足します。会話を切り替えても、承認を待つ項目とキーだけを待つ項目を見分け、承認された内容を組み直した案と比べられるようにするためです。利用者に問う項目が無い棚卸しでは、`asked` は書きません。
 
 ```json
-{"asked": [{"section": "actions", "number": 21, "proposal": "<元の案の要約値>", "approval": true, "needs_key": true,
-            "entry": {"number": 21, "verdict": "やらない", "approved": true, "updated_at": "<読んだ時刻>", "digest": "<要約値>", "changes": {"state": "closed", "state_reason": "not_planned"}},
-            "before": {"state": "open"}, "answer": "approved"}]}
+{"asked": [{"section": "actions", "number": 21, "proposal": "<元の案の要約値>", "redlines": ["P5"], "needs_key": true,
+            "entry": {"number": 21, "redlines": ["P5"], "verdict": "やらない", "approved": true, "updated_at": "<読んだ時刻>", "digest": "<要約値>", "changes": {"state": "closed", "state_reason": "not_planned"}},
+            "before": {"state": "open"},
+            "answer": {"value": "approved", "by": "<回答者の名前>", "via": "chat", "answer_id": null, "at": "<回答の時刻>", "text": "<回答の文>"}}]}
 ```
 
 | 項目 | 意味 |
 | --- | --- |
 | `section`・`number`（起票は `title`）・`proposal` | どの案について問うたか。`decided` の行と同じ値 |
-| `approval` | 人の承認が要る操作か。真なら、`answer` が `approved` になるまで反映しない |
+| `redlines` | この操作が当たる「必ず人の承認が要る操作」の番号。空でなければ、回答が `approved` になるまで反映しない。空なら、キーだけを待つ項目である |
 | `needs_key` | 反映に Redmine の API キーが要るか |
 | `entry` | 承認されたら反映する計画の項目の全体。操作と変更後の値を持つ。値をまだ決められない項目と、キーだけを待つ項目では `null` |
-| `before` | 変える項目の、問うた時点の値。題と本文は文面でなく要約値、ラベルは足す・外すラベルが付いているか、移動は移動元と依存先ごとの移動元を書く。起票では空 |
-| `answer` | `null`（回答がまだ無い）・`approved`・`declined` |
+| `before` | 変える項目の、問うた時点の値。題と本文は文面でなく要約値、ラベルは足す・外すラベルが付いているか、移動は移動元と依存先ごとの移動元、付け直しは今の親（無ければ `null`）を書く。起票では空 |
+| `answer` | 回答がまだ無ければ `null`。あれば、`value`（`approved` か `declined`）・`by`（回答者の名前）・`via`（会話で受けたら `chat`、レーンの質問のリクエストで受けたら `lane`）・`answer_id`（`lane` のときの質問のリクエストの ID）・`at`（時刻）・`text`（回答の文）。`by`・`via`・`answer_id` は、今の `ndf records issues answer` の引数と同じ意味で、`lane` なのに `answer_id` が無い回答は誤りにする |
 
-承認の無い変更を書かないことは、手順書だけに頼らず `ndf issues apply` でも確かめます。`approval` が真の項目に当たる計画の項目があるときは、次の 2 つを見ます。
+`asked` の行は、回答が付いたら書き換えません。内容が変わってもう一度問うときは、同じ案の新しい行を後ろに足し、最後の行を今の問いとして扱います。前に受けた回答を、後から確かめられるように残すためです。
 
-- 書き込みを始める前に、`answer` が `approved` で、計画の項目の操作と変更後の値が `entry` と同じかを見る。違えば計画の誤り（`invalid`）として 1 件も書かない。`updated_at` と `digest` は、読み直すと変わるので比べない
-- Issue ごとに書き込む直前に、まだ書いていない項目の今の値が `before` と同じかを見る。違えばその Issue を失敗にし、理由に「承認のときと変更前の値が違う」と載せる
+###### 承認の要否の判定と、反映の前の検査
+
+承認が要るかは、計画を書く AI（worker と conductor）が、変える項目ごとに判定します。共通原則とプロジェクトの「必ず人の承認が要る操作」は文章の表で書かれていて、Issue のどの操作がどの行に当たるかは、内容を読まないと決まらないためです。`ndf issues apply` は判定そのものを行わず、判定が書かれていることと、承認の記録があることを検査します。
+
+この設計では、判定を計画に書くために次の 2 つを足します。
+
+| 足すもの | 意味 |
+| --- | --- |
+| 計画の項目（`actions`・`reschedule`・`reparent`・`create`）ごとの `redlines` | その操作が当たる「必ず人の承認が要る操作」の番号（`C3`・`P1` など）の配列。当たらなければ空の配列を書く。書き忘れと区別するため、省略は認めない。変更を持たない区分「要判断」の項目には要らない |
+| 計画の最上位の `rules` | 判定に使った規則の版を表す値。`ndf issues candidates` が結果の `metrics.rules` に、この値と、番号ごとの操作の一覧を載せる。計画を書く AI は一覧を見て判定し、値をコピーする |
+
+`ndf issues apply` は、`--unattended` を付けたときと、計画が `decided` を持つときに、1 件も書かないうちに次の順で検査します。どちらでもない今の使い方では検査せず、動きを変えません。
+
+| 検査 | 合わないとき |
+| --- | --- |
+| `rules` があり、今の規則の版と同じ | `invalid`。規則が変わっていれば、今の一覧で判定し直す |
+| 変更を持つすべての項目に `redlines` があり、番号がすべて今の規則にある | `invalid`。番号の足りない項目を理由に載せる |
+| `redlines` が空でない項目（`--unattended` のとき） | 誤りにせず、反映しないで「conductor が決める項目」に載せる。つながる移動も一緒に残す |
+| `redlines` が空でない項目（`decided` を持つ計画のとき）に、同じ案の `asked` があり、最後の行の回答が `approved` で、回答者と経路が書かれ、操作と変更後の値が `entry` と同じ | `invalid`。`asked` が無い場合も同じ。`updated_at` と `digest` は、読み直すと変わるので比べない |
+
+今の規則は、ベースブランチの承認済みの MVV と共通原則から読みます（`ndf records mvv current` と同じ読み取り）。MVV を定めていないプロジェクトでは、共通原則だけを使います。規則を読めなければ `precondition` で止まります。
+
+この検査で、判定の書き忘れと、`asked` の書き忘れは止まります。一方、当たる操作を「当たらない」と誤って判定した項目は止められません。後から見つけられるように、`redlines` と `rules` は反映の記録に残します。承認の要る操作の種類を設定に並べて機械で判定する案は採りません。MVV の表と設定の 2 か所に同じ規則を持つことになり、片方だけを直すと食い違うためです。
+
+###### 書き込む直前の照合
+
+承認された内容は、書き込む直前にも、今の値が `before` と同じかを見ます。対象は、`asked` のある項目です。
+
+| 操作 | 照合する値 | 違うときに止める書き込み |
+| --- | --- | --- |
+| `actions` の変更 | その Issue の、まだ書いていない項目の今の値 | その Issue の残りの変更すべて |
+| 移動（`reschedule`） | 移す Issue と、一緒に移す依存先（計画の `reschedule` にあるもの）ごとの今のマイルストーン。計画に無い依存先は、すでに移動先にあるか閉じているので見ない。`before` の移動元と同じか、すでに移動先にあればよい | その移動と、依存先の関係でつながる移動の全部。1 件も移さない |
+| 付け直し（`reparent`） | 対象の Issue の今の親。`before` の親と同じか、すでに新しい親ならよい | その Issue の付け直しだけ |
+| 起票（`create`） | 変更前の値が無いので照合しない | 無し |
+
+止めた項目は失敗とし、理由に「承認のときと変更前の値が違う」と載せます。ほかの項目の反映は続けます。移動では、つながる Issue の今の値をすべて読んでから、最初の 1 件を書きます。読んだ値は書き込みの判定にも使い、Issue ごとの読み取りは今と同じ 1 回のままにします。付け直しも、今の `reparent.apply` が書き込みの前に全件の親を読むので、その値で照合し、読み取りは足しません。
+
+###### 承認の記録
+
+だれがどの経路で何を承認したかは、`asked` の `entry` と `answer` の組で分かります。反映した項目については、`ndf issues apply` がこの組の要約値と、回答者・経路・質問のリクエストの ID・回答の時刻・`redlines`・`rules` を、反映の記録（`journal.json`）のその操作の行にも書きます。決定のファイルが次の棚卸しで作り直されても、反映した変更から承認をたどれるようにするためです。移動と起票の行にも同じ項目を書きます。付け直しはこれまで反映の記録に行が無かったので、承認のある付け直しの行を、リポジトリ・番号・新しい親・`entry` の要約値をキーにして足します。この行は承認をたどるためだけに使い、反映済みの判定には使いません。付け直しは、今の親が新しい親と同じなら何も書かないためです。
+
+棚卸しの結果には、番号・操作・経路・質問のリクエストの ID を載せます。回答者の名前は、結果が公開のリポジトリに載ることがあるので、手元の記録にだけ残します。
 
 未決定の項目が残る間、棚卸しの工程は終了になりません。conductor は、残った番号を利用者への報告に書いて回答を待ちます。`asked` だけがあって `decided` の行が無い項目は、承認の有無によらず、反映のステップが未決定と数えます（「拾い残しの確かめ方」）。
 
@@ -339,7 +381,7 @@ Redmine の API キーは、利用者が今の接続方法で設定します。c
 
 回答を受けた後は、同じ会話で続ける場合も、会話を切り替えた場合も、次の順で進めます。
 
-1. `backlog-undecided.json` と `backlog-decided.json` を読み、残った項目と、すでに書いた決定・`asked` を確かめる。新しく受けた回答があれば、上の表のとおり書く。残った項目の操作を、今の共通原則とプロジェクトの「必ず人の承認が要る操作」にもう一度照らす。承認が要るのに `approval` が真の `asked` が無ければ、キーだけを待っていた項目でも承認待ちとして書き直す
+1. `backlog-undecided.json` と `backlog-decided.json` を読み、残った項目と、すでに書いた決定・`asked` を確かめる。新しく受けた回答があれば、上の表のとおり書く。残った項目の操作を、今の共通原則とプロジェクトの「必ず人の承認が要る操作」にもう一度照らす。当たる番号があるのに `asked` の `redlines` が空か、`asked` が無ければ、キーだけを待っていた項目でも、番号を書いた `asked` の行を足して承認待ちにする
 2. 計画の項目がまだ無い項目（`declined` の行があるものを除く）の Issue を、番号を候補の収集の `--add` に渡して読み直す。閉じた Issue は候補に入らないので、結果の `metrics.added_closed` から今の値を読む。Redmine でこの読み取りが通れば、会話がキーを持ち、読み取りに使えると分かる。通らなければ決定を変えず、理由を利用者に伝えて待つ
 3. 2 で読み直した Issue について、下の 2 つの表のとおり決定を引き継ぐか、決め直す。先に「Issue が閉じていた場合」の表を当て、当たらなければ次の表を当てる。移動は `rank --approved <番号> --decided` の照合（「決定に使う順位の記録」）も通す。起票は元になる Issue が無いので、`entry` をそのまま使う
 4. 承認待ちの項目が残っていれば、値をそろえてまとめて問い、1 へ戻る。無ければ「conductor が決める手順」の 5 で反映し、すべて書けたら 7 で工程を打ち直す
@@ -360,9 +402,9 @@ Issue が開いている場合は、`asked` の値によって次のとおり処
 
 | `asked` の値 | 計画と同じ | 計画の後に変わっていた |
 | --- | --- | --- |
-| `answer` が `approved` | `applied` の行と、`entry` と同じ計画の項目を足す | 今の Issue から変更を組み直す。操作・変更前の値・変更後の値がすべて `asked` と同じときだけ承認を引き継ぎ、`updated_at` と `digest` を今の値に替えた計画の項目と、`applied` の行を足す。1 つでも違えば、`asked` を今の内容に書き直して `answer` を `null` に戻し、もう一度問う |
-| `approval` が真で、`answer` が `null` | 反映しない。`entry` が無ければ値を決めて書き、手順 4 で問う | 反映しない。`entry` と `before` を今の内容に書き直し、手順 4 で問う |
-| `approval` が偽（キーだけを待っていた） | conductor が今の Issue を読んで決め、行と計画の項目を足す | 同じ |
+| 回答が `approved` | `applied` の行と、`entry` と同じ計画の項目を足す | 今の Issue から変更を組み直す。操作・変更前の値・変更後の値がすべて `asked` と同じときだけ承認を引き継ぎ、`updated_at` と `digest` を今の値に替えた計画の項目と、`applied` の行を足す。1 つでも違えば、今の内容で `answer` が `null` の `asked` の行を足し、もう一度問う |
+| `redlines` が空でなく、`answer` が `null` | 反映しない。`entry` が無ければ値を決めて書き、手順 4 で問う | 反映しない。`entry` と `before` を今の内容に書き直し、手順 4 で問う |
+| `redlines` が空（キーだけを待っていた） | conductor が今の Issue を読んで決め、行と計画の項目を足す | 同じ |
 
 移動の照合が `candidate_changed` で止まったら、「移動の競合の直し方」のとおり案を作り直します。`proposal` が前と同じときだけ承認を引き継ぎます。`declined` の行は、Issue が変わっていても引き継ぎます。何も書かないためです。
 
@@ -404,7 +446,7 @@ worker が秘密を見落としても計画のファイルに値が残らない�
 
 1. `gaps` に `plan_conflict` があれば、先に「計画の作り直し」のとおり計画を直し、7 で工程を打ち直す。直した案の `proposal` は反映のステップが作るので、残った項目は、打ち直しの後の新しい `backlog-undecided.json` から決める
 2. 止まりの要約に載るパスの `backlog-undecided.json`（残りの項目と判断材料）を読む。工程の止まりには要約だけが載るので、反映のステップが残りの全件を元の計画と同じディレクトリのこのファイルに書く（残りが無ければ消す）。Issue は番号を候補の収集の `--add` に渡し、今の状態を読み直す。閉じていた Issue は、「回答を受けた後の再開手順」の、閉じていた場合の表のとおり処理する。題と本文の書き換えは、理由に書かれた直す所を今の Issue に照らし、新しい文面は conductor が書く
-3. 「だれが何を決めるか」のとおり、利用者に問う項目を除くすべての項目をまとめて決める。承認の要る移動を移すと決めたら、`ndf issues rank --approved <番号> --decided` を打つ。`candidate_changed` で止まったら、4 へ進まず「決定に使う順位の記録」のとおり案を作り直す
+3. 「だれが何を決めるか」のとおり、利用者に問う項目を除くすべての項目をまとめて決める。反映する項目には、当たる「必ず人の承認が要る操作」の番号を `redlines` に書く（「承認の要否の判定と、反映の前の検査」）。番号が 1 つでもある項目は、利用者に問う項目に移す。承認の要る移動を移すと決めたら、`ndf issues rank --approved <番号> --decided` を打つ。`candidate_changed` で止まったら、4 へ進まず「決定に使う順位の記録」のとおり案を作り直す
 4. 反映する項目の計画と、決めた項目の決定を、元の計画と同じディレクトリの `backlog-decided.json` に書く。元の計画には決定を書かない
 5. `ndf issues apply --plan <backlog-decided.json のパス>` を打つ（`--unattended` は付けない）。ファイルの中の操作がすべて反映されると、記録にこのファイルの要約値が残る。書き戻しの直前に新しい選び直しが見つかって失敗した競合は、7 で打ち直して新しい判断材料を受け取り、2 から決め直す
 6. 利用者に問う項目があれば、「利用者に問う条件」のとおり `asked` を書いてまとめて問い、「回答を受けた後の再開手順」のとおり、回答を `backlog-decided.json` に書いて 5 をもう一度打つ
@@ -414,7 +456,8 @@ worker が秘密を見落としても計画のファイルに値が残らない�
 
 ```json
 {
-  "actions": [{"number": 21, "verdict": "やらない", "approved": true, "updated_at": "<読んだ時刻>", "digest": "<要約値>", "changes": {"state": "closed", "state_reason": "not_planned"}}],
+  "rules": "<規則の版を表す値>",
+  "actions": [{"number": 21, "verdict": "やらない", "redlines": [], "approved": true, "updated_at": "<読んだ時刻>", "digest": "<要約値>", "changes": {"state": "closed", "state_reason": "not_planned"}}],
   "decided": [
     {"section": "actions", "number": 21, "proposal": "<元の案の要約値>", "result": "applied", "reason": "直す費用が、年 1 回の手作業を上回る"},
     {"section": "actions", "number": 34, "proposal": "<元の案の要約値>", "result": "declined", "reason": "本文の書き換えで受け入れ条件が 1 つ消えるため、今の本文を残す"}
@@ -519,7 +562,7 @@ worker が秘密を見落としても計画のファイルに値が残らない�
 | 題か本文を書き換える項目で、今の Issue に秘密の値が書かれていると気づいた | この表のほかの行より先に当てる。新しい文面は組まない。計画の項目を外し、`decided` の行を `declined` に替える。理由の書き方と利用者への報告は「秘密が書かれた Issue の扱い」のとおりにし、値はどちらにも書かない。無人の実行も反映した項目の扱いは、上の「今の値をそのまま残す」の行と同じにする |
 | `actions` の変更を書き直す（題と本文を含む） | 今の Issue を読み、秘密が書かれていなければ、新しい変更を組み、計画の項目を替える。`decided` の行は `applied` のままにし、理由を書き直す。利用者の承認を受けた操作で、操作・変更前の値・変更後の値のどれかが `asked` と違う場合は、下の「承認が要る」の行に従う |
 | 移動（`reschedule`）が競合した | 下の「移動の競合の直し方」のとおり、順位と移動を作り直して決め直す |
-| 利用者の承認が要ると分かった、または操作・変更前の値・変更後の値のどれかが承認のときと違う | 計画の項目と `decided` の行を両方外し、`asked` を今の内容に書き直して `answer` を `null` にする。元の計画の項目に決定が無くなるので、打ち直しても未決定に残る。「利用者に問う条件」のとおり問い、回答を受けてから両方を足す |
+| 利用者の承認が要ると分かった、または操作・変更前の値・変更後の値のどれかが承認のときと違う | 計画の項目と `decided` の行を両方外し、今の内容で `answer` が `null` の `asked` の行を足す。元の計画の項目に決定が無くなるので、打ち直しても未決定に残る。「利用者に問う条件」のとおり問い、回答を受けてから両方を足す |
 
 移動の競合の直し方は次のとおりです。順位を作り直すと移動の候補が変わるので、前の順位から作った移動と却下をいったん全部外し、新しい候補に合うものだけを戻します。
 
@@ -624,6 +667,7 @@ conductor は、工程を打ち直す前に次の順で元の計画を直しま�
 
 | 計画の中身 | `--unattended` での扱い |
 | --- | --- |
+| `redlines` が空でない項目（下のどの行よりも先に当てる）と、それに依存先の関係でつながる移動 | 反映せず「conductor が決める項目」に載せる |
 | 区分が「やらない」でも「要判断」でもない `actions` の変更のうち、状態の変更・ラベルの変更・マイルストーンの無い Issue へのマイルストーンの付与 | 反映する |
 | 同じく、既存の Issue の題か本文の書き換えを含む Issue | その Issue の変更（状態・ラベル・マイルストーンの付与も含む）をまとめて反映せず「conductor が決める項目」に載せる（「無人の実行で反映しない変更」） |
 | 区分「やらない」（`approved` の値によらない） | 反映せず「conductor が決める項目」に載せる |
@@ -793,8 +837,11 @@ conductor は、工程を打ち直す前に次の順で元の計画を直しま�
 | 決定に使う順位 | 扱い「承認」の前倒しを `rank --approved --decided` の順位で反映した後、元の計画の打ち直しが順位の不一致で止まらずに `ok` で終わる。順位の表では、conductor が移した Issue が移した先に残る。付与の競合を別のマイルストーンへ書き戻した Issue は書き戻し先に載り、解除した Issue はどの表にも載らない | 決定の算出が `rank.json` を上書きするか、元の計画の移動だけで表を作り直すか、`actions` のマイルストーンの変更を重ねないか、解除を元の所属に戻すと落ちる |
 | 決定した候補の照合 | 無人の反映の後に、候補の向き・移動元・移動先が変わるか、依存先が増えると、`rank --approved --decided` は `rank-decided.json` を書かずに `candidate_changed` で止まる。計画を作り直すと、新しい案が未決定に載る。依存先が減っただけなら通る。2 件の候補が依存先を共有するとき、2 件目の候補だけが変わっても止まる。ほかの候補の依存先でもある番号は、その番号自身の候補が変わっても止まる | 依存先を持つ最初の候補だけを照合するか、番号自身の候補を照合しないか、番号だけで決定を引き継ぐか、依存先の違う前の決定を新しい案に使うと落ちる |
 | 秘密が書かれた Issue | 本文を書き換える計画で止まったとき、`backlog-undecided.json`・結果・記録のどれにも、元の本文と新しい本文が現れない。番号・項目の名前・要約値・理由は載る。書き換わりで止まった項目を区分「要判断」に替えて打ち直すと、その Issue の `actions` は書かれず、未決定に載る。決定の計画の本文の書き換えが競合し、計画の項目を外して `declined` に替えて反映すると、Issue の本文は書かれずに `ok` で終わり、番号と理由が結果に残り、人が加えた本文は結果にも記録にも現れない | 変更の前後の本文をファイルか結果に書くか、「要判断」か `declined` に替えた項目の前の変更を反映すると落ちる |
-| 利用者への質問の後 | 承認と準備の済んだ項目を足した決定は反映され、拒否は `declined` と理由で残る。回答の無い項目は行が無いので、その番号を持って `incomplete` で止まり、回答を足すと残りだけが反映される。`asked` だけがあって `decided` の行が無い項目は、`answer` が `approved` でも未決定に残る。Redmine の書き込みが権限の誤りか、値の変わらない成功の応答になった項目は、反映済みと記録されずに止まり、権限を足して同じ決定のファイルを反映すると、書けなかった分だけが書かれて `ok` になる | 回答の無い項目を済んだと数えるか、Redmine の成功の応答だけで反映済みと記録するか、先に反映した項目を 2 度書くと落ちる |
-| 承認した内容との照合 | `approval` が真で `answer` が `null` か `declined` の項目を計画に書いて反映すると、1 件も書かずに `invalid` で止まる。承認された `entry` と同じ欄に別の値を書く計画も、同じく止まる。`updated_at` と `digest` だけが違う計画は通る。今の値が `before` と違う Issue は、書かずに失敗になる | 番号と欄だけで承認を引き継ぐか、キーだけを待つ項目と承認待ちの項目を区別しないと落ちる |
+| 利用者への質問の後 | 承認と準備の済んだ項目を足した決定は反映され、拒否は `declined` と理由で残る。回答の無い項目は行が無いので、その番号を持って `incomplete` で止まり、回答を足すと残りだけが反映される。`asked` だけがあって `decided` の行が無い項目は、回答が `approved` でも未決定に残る。Redmine の書き込みが権限の誤りか、値の変わらない成功の応答になった項目は、反映済みと記録されずに止まり、権限を足して同じ決定のファイルを反映すると、書けなかった分だけが書かれて `ok` になる | 回答の無い項目を済んだと数えるか、Redmine の成功の応答だけで反映済みと記録するか、先に反映した項目を 2 度書くと落ちる |
+| 承認の要否の判定 | `--unattended` の計画と `decided` を持つ計画は、`redlines` の無い項目・今の規則に無い番号・古い `rules` のどれかがあれば、1 件も書かずに `invalid` で止まる。`redlines` に番号があるのに `asked` が無い決定の計画も止まる。`--unattended` では、番号のある項目は書かれず、未決定に載る。MVV の無いプロジェクトでは共通原則の番号だけで判定する。どちらでもない計画は、`redlines` が無くても今と同じく反映する | `asked` のある項目だけを検査するか、番号のある項目を無人の実行で書くと落ちる |
+| 移動と付け直しの直前の照合 | 承認の後に、移す Issue か依存先のマイルストーンが人の変更で変わっていれば、つながる移動を 1 件も書かず、つながりの無い移動は書く。付け直しの対象の親が変わっていれば、その Issue だけを書かない。すでに移動先か新しい親にある打ち直しは失敗にしない。Issue の読み取りの回数は今と同じである | 先頭だけを照合するか、一部を書いてから依存先の変更に気づくか、付け直しを照合しないと落ちる |
+| 承認の記録 | 承認された変更を反映すると、反映の記録の行に、回答者・経路・質問のリクエストの ID・時刻・`redlines`・`rules` が残る。回答者か経路が無い承認と、`lane` なのに ID の無い承認は `invalid` で止まる。もう一度問うた項目では、前の回答の行も `asked` に残る。結果には回答者の名前が現れない | 回答の値だけを残すか、前の回答を上書きすると落ちる |
+| 承認した内容との照合 | `redlines` が空でなく、回答が無いか `declined` の項目を計画に書いて反映すると、1 件も書かずに `invalid` で止まる。承認された `entry` と同じ欄に別の値を書く計画も、同じく止まる。`updated_at` と `digest` だけが違う計画は通る。今の値が `before` と違う Issue は、書かずに失敗になる | 番号と欄だけで承認を引き継ぐか、キーだけを待つ項目と承認待ちの項目を区別しないと落ちる |
 | 閉じた Issue の再開 | `--add` に閉じた Issue を渡すと、候補には入らず、`metrics.added_closed` に状態・マイルストーン・`updated_at`・`digest` が載る。承認済みのクローズを `declined` と「別の担当者がすでに済ませた」の理由で決めると、棚卸しが `ok` で終わる | 閉じた Issue を黙って外すか、承認された項目を `applied` でしか終えられないと落ちる |
 | 一部だけ反映された書き込み | 書き込みの関数が失敗を返し、読み直しで状態だけが計画の値になっていれば、`partial` に状態を含む要約値が残る。権限を足して同じ計画を打ち直すと、残りの項目だけが書かれて `ok` になる。読み直しの前に人がほかの項目も変えていれば、打ち直しは書かずに `skipped_changed` で止まる。書き込みが成功した Issue は読み直さない | 失敗を丸ごと未反映とするか、読み直した Issue の全体から要約値を作るか、成功した書き込みでも読み直すと落ちる |
 | 打ち直しの開始位置 | 決定待ちで止まった棚卸しの打ち直しは `apply` から始まり、`work` を流さない。`invalid` が続くと、`work` から始めた回は `work`・`apply`・`rework`・`reapply`、`apply` から始めた回は `apply`・`rework`・`reapply` の順に流れ、どちらも conductor に返る。振り返りの確かめの打ち直しは `work` から始まる | 決定待ちの打ち直しで worker を起動するか、計画の無い打ち直しが `apply` だけを繰り返すか、どちらかの開始位置で計画の直しの worker が 2 回起動すると落ちる |
@@ -817,7 +864,7 @@ conductor は、工程を打ち直す前に次の順で元の計画を直しま�
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #5281 | 実装する | — | `plugins/ndf/contracts/templates/retrospective.json`、`plugins/ndf/contracts/templates/backlog-refinement.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/causes/needs_key.json`（新設）、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/src/ndf/domains/records/retro_check.py`（新設）、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/domains/backlog/actions_decide.py`、`plugins/ndf/src/ndf/domains/backlog/actions.py`、`plugins/ndf/src/ndf/domains/backlog/plan_decide.py`、`plugins/ndf/src/ndf/domains/backlog/issues_gh.py`、`plugins/ndf/src/ndf/domains/backlog/issues_redmine.py`、`plugins/ndf/src/ndf/progress/tickets_stage.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/docs/contracts/exit-codes.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/development-workflow/references/approval-answer.md`、`plugins/ndf/tests/domains/records/test_retro_check.py`（新設）、`plugins/ndf/tests/domains/backlog/test_apply_actions.py`、`plugins/ndf/tests/domains/backlog/test_issues_cli.py`、`plugins/ndf/tests/progress/test_backlog_handoff.py`（新設） |
+| #5281 | 実装する | — | `plugins/ndf/contracts/templates/retrospective.json`、`plugins/ndf/contracts/templates/backlog-refinement.json`、`plugins/ndf/contracts/worker/kinds.json`、`plugins/ndf/contracts/causes/needs_key.json`（新設）、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/src/ndf/domains/records/retro_check.py`（新設）、`plugins/ndf/src/ndf/domains/records/cli.py`、`plugins/ndf/src/ndf/progress/run.py`、`plugins/ndf/src/ndf/domains/backlog/actions_decide.py`、`plugins/ndf/src/ndf/domains/backlog/actions.py`、`plugins/ndf/src/ndf/domains/backlog/plan_decide.py`、`plugins/ndf/src/ndf/domains/backlog/reparent.py`、`plugins/ndf/src/ndf/domains/backlog/issues_gh.py`、`plugins/ndf/src/ndf/domains/backlog/issues_redmine.py`、`plugins/ndf/src/ndf/progress/tickets_stage.py`、`plugins/ndf/src/ndf/domains/backlog/cli.py`、`plugins/ndf/docs/contracts/commands.md`、`plugins/ndf/docs/contracts/files.md`、`plugins/ndf/docs/contracts/exit-codes.md`、`plugins/ndf/skills/progress-tracking/SKILL.md`、`plugins/ndf/skills/retrospective/SKILL.md`、`plugins/ndf/skills/backlog-refinement/SKILL.md`、`plugins/ndf/skills/development-workflow/references/approval-answer.md`、`plugins/ndf/tests/domains/records/test_retro_check.py`（新設）、`plugins/ndf/tests/domains/backlog/test_apply_actions.py`、`plugins/ndf/tests/domains/backlog/test_issues_cli.py`、`plugins/ndf/tests/progress/test_backlog_handoff.py`（新設） |
 
 ## 外部の調査
 
