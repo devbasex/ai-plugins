@@ -37,7 +37,9 @@ from ndf.contracts import causes, internal, result, worker_paths
 from ndf.contracts.worker_kinds import (
     DELIVERY,
     PRODUCT_VERSION,
+    InputNote,
     Recorded,
+    input_notes,
     kind_gaps,
     kind_values,
     released_of,
@@ -281,10 +283,20 @@ def _shown(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def _inputs_of(kind: str, saved: Mapping[str, Any]) -> str:
-    """作業が読む値（`kinds.json` の `inputs`）を 1 行 1 件で並べる。欠けは呼び手が `kind_gaps` で先に確かめる。"""
+def _inputs_of(kind: str, saved: Mapping[str, Any], notes: Sequence[InputNote] = ()) -> str:
+    """作業が読む値（`kinds.json` の `inputs`）を 1 行 1 件で並べる。欠けは呼び手が `kind_gaps` で先に確かめる。
+
+    入力に値があるときだけ効く指示（`notes`。作業の定義の `when_input`）は、その入力の行の直後に 1 行で足す。指示は作業の定義に
+    書いた文なので、値と違って文字列リテラルにしない。
+    """
     got = kind_values(kind, saved["values"], saved["inputs"])
-    return "\n".join(f"- {name}: {_shown(value)}" for name, value in got.items())
+    said = {n.name: n.note for n in notes}
+    lines: list[str] = []
+    for name, value in got.items():
+        lines.append(f"- {name}: {_shown(value)}")
+        if name in said:
+            lines.append(said[name])
+    return "\n".join(lines)
 
 
 def _skills_of(kind: str) -> str:
@@ -315,13 +327,15 @@ def _arg(value: Any) -> str:
     return shlex.quote(str(value))
 
 
-def _outputs_of(kind: str, result_file: Path, version_number: bool = False) -> str:
+def _outputs_of(kind: str, result_file: Path, version_number: bool = False, extra: Sequence[str] = ()) -> str:
     """結果ファイルに必ず入れる `outputs` のキーと `ndf contracts emit --outputs` の見本（無ければ「無し」の 1 行）。
+
+    作業の定義の `outputs` に `extra`（入力に値があるときだけ足す出力。`when_input`）を足した名前で組む。
 
     出力に `product_version` を持つ作業には、返す値の形を 1 行で書く。形は `version_number`（`_work_handoff` が決め、
     `work_argv` の `--require-version-number` と同じ値）に従う（#4513）。
     """
-    names = work_kinds()[kind]["outputs"]
+    names = [*work_kinds()[kind]["outputs"], *extra]
     if not names:
         return "結果ファイルに必ず入れる outputs: 無し"
     shown = _arg(json.dumps({n: "<値>" for n in names}, ensure_ascii=False))
@@ -361,10 +375,17 @@ def _needs_version_number(strategy: Optional[branch_strategy.Strategy]) -> bool:
 
 
 def work_prompt(
-    kind: str, saved: Mapping[str, Any], workdir: Path, paths: worker_paths.ReportPaths, *, version_number: bool = False
+    kind: str,
+    saved: Mapping[str, Any],
+    workdir: Path,
+    paths: worker_paths.ReportPaths,
+    *,
+    version_number: bool = False,
+    notes: Sequence[InputNote] = (),
 ) -> str:
     """共通のテンプレート（`contracts/worker/prompt.md`）と作業の定義と `values.json` の中身から起動指示の本文を組む。
 
+    `notes` は入力に値があるときだけ効く指示と足す出力（`input_notes`）で、入力の欄と結果のコントラクトへ同じ値を渡す。
     差し込みの欠けは `substitute` が `KeyError` で止める（決定 6）。作業が読む値の内訳の欠けは 1 つの字面に隠れるので、
     呼び手が `kind_gaps` で名前ごとに先に確かめる。表示に使うパス（`report`・`done`・`result`）と、コマンドの見本に
     差し込む引用済みの値（`report_arg`・`result_arg`）を分ける。
@@ -373,8 +394,8 @@ def work_prompt(
     filled = {
         "work": spec["work"],
         "summary": spec["summary"],
-        "inputs": _inputs_of(kind, saved),
-        "outputs": _outputs_of(kind, paths.result, version_number),
+        "inputs": _inputs_of(kind, saved, notes),
+        "outputs": _outputs_of(kind, paths.result, version_number, _extra_outputs(notes)),
         "workdir": str(workdir),
         "steps": _steps_of(kind),
         "skills": _skills_of(kind),
@@ -391,6 +412,11 @@ def work_prompt(
         raise contracts.ContractError(f"起動指示のテンプレート {PROMPT_FILE} の差し込みを埋められない: {exc}") from None
 
 
+def _extra_outputs(notes: Sequence[InputNote]) -> tuple[str, ...]:
+    """入力に値があるときだけ結果のコントラクトに足す出力の名前（`when_input`。重ねず定義の順）。"""
+    return tuple(dict.fromkeys(name for n in notes for name in n.outputs))
+
+
 def _write_prompt(wd: worker_paths.WorkDir, paths: worker_paths.ReportPaths, body: str) -> None:
     """開いた保存先で報告の一式を初期化し、起動指示を `<保存先>/<作業名>.prompt.md` へ書く。
 
@@ -404,28 +430,37 @@ def _write_prompt(wd: worker_paths.WorkDir, paths: worker_paths.ReportPaths, bod
     worker_paths.reset_report(wd, paths, write=((paths.prompt.name, body),))
 
 
+class Handed(NamedTuple):
+    """`ndf worker run` へ渡す起動指示の場所と、結果ファイルの保存先の識別子。"""
+
+    # 起動指示を読む場所（`ndf answer work` は継いだ記述子の `/dev/fd/<番号>` を渡す。省くと保存先の起動指示）
+    prompt_file: Optional[str] = None
+    # 開いた保存先の `(st_dev, st_ino)`。`ndf worker run` が結果ファイルの保存先を開き直したときに突き合わせる
+    dir_id: Optional[tuple[int, int]] = None
+
+
 def work_argv(
     kind: str,
     state_dir: Path,
     cwd: Path,
     *,
-    prompt_file: Optional[str] = None,
-    result_dir_id: Optional[tuple[int, int]] = None,
+    handed: Handed = Handed(),
     version_number: bool = False,
+    extra_outputs: Sequence[str] = (),
 ) -> list[str]:
     """作業名を `ndf worker run` の必須の引数へ合わせる。4 つのファイルの名前は `report_paths` が持つ（字面を持たない）。
 
-    `prompt_file` は起動指示を読む場所（`ndf answer work` は継いだ記述子の `/dev/fd/<番号>` を渡す。省くと保存先の起動指示）。
-    `result_dir_id` は開いた保存先の `(st_dev, st_ino)` で、`ndf worker run` が結果ファイルの保存先を開き直したときに突き合わせる。
+    `handed` は起動指示の場所と結果ファイルの保存先の識別子（`Handed`）。
+    `extra_outputs` は入力に値があるときだけ必須にする出力（`_work_handoff` が起動指示と同じ値で渡す）。
     """
     spec = _known(kind)
     try:
         paths = worker_paths.report_paths(state_dir, kind, resolve=False)
     except worker_paths.NameInvalid as exc:
         raise model.Refused(str(exc)) from None
-    files = ("--prompt-file", prompt_file or str(paths.prompt), "--result-file", str(paths.result))
-    held = ("--result-dir-id", f"{result_dir_id[0]}:{result_dir_id[1]}") if result_dir_id is not None else ()
-    required = [arg for name in spec["outputs"] for arg in ("--require-output", name)]
+    files = ("--prompt-file", handed.prompt_file or str(paths.prompt), "--result-file", str(paths.result))
+    held = ("--result-dir-id", f"{handed.dir_id[0]}:{handed.dir_id[1]}") if handed.dir_id is not None else ()
+    required = [arg for name in (*spec["outputs"], *extra_outputs) for arg in ("--require-output", name)]
     shape = ["--require-version-number"] if version_number else []
     return ["run", "--kind", kind, *files, *held, "--cwd", str(cwd), "--state-dir", str(state_dir), *required, *shape]
 
@@ -571,6 +606,8 @@ class WorkHandoff(NamedTuple):
     mode: Optional[str] = None  # 工程の入力のモード（#2944）
     # 起動指示に書いた product_version の形。`work_argv` の `--require-version-number` へ同じ値で渡す（#4513）
     version_number: bool = False
+    # 入力に値があるときだけ結果のコントラクトに足した出力（作業の定義の `when_input`）。`work_argv` の `--require-output` へ同じ値で渡す（#4431）
+    extra_outputs: tuple[str, ...] = ()
 
 
 def _work_handoff(kind: str, state_dir: Path, cwd: Optional[str]) -> WorkHandoff | Released:
@@ -613,13 +650,17 @@ def _work_handoff(kind: str, state_dir: Path, cwd: Optional[str]) -> WorkHandoff
         # モデルと effort の値の誤り（`ndf worker run` が起動の前に止まるもの）を、前の報告一式を初期化する前に確かめる（#2944）
         retry = os.environ.get(identity.env_name("retry-cause"))
         claude_choice.precheck_values(cwd=workdir, retry=None if retry == "" else retry)
-        body = work_prompt(kind, saved, workdir, paths, version_number=version_number)
+        notes = input_notes(kind, saved["values"], saved["inputs"])
+        body = work_prompt(kind, saved, workdir, paths, version_number=version_number, notes=notes)
         fd = _held_prompt(body)  # 前の報告一式を初期化する前に用意する（用意できなければ何も消さずに止まる）
         try:
             _write_prompt(wd, paths, body)
             given = saved["inputs"].get("mode")
             mode = given if isinstance(given, str) else None
-            return WorkHandoff(kind, wd.path, worker_paths.dir_id(wd), workdir, body, fd, mode=mode, version_number=version_number)
+            extra = _extra_outputs(notes)
+            return WorkHandoff(
+                kind, wd.path, worker_paths.dir_id(wd), workdir, body, fd, mode=mode, version_number=version_number, extra_outputs=extra
+            )
         except BaseException:
             os.close(fd)
             raise
@@ -681,9 +722,9 @@ def _cmd_work(argv: list[str], exec_: Callable[[str, list[str]], Any] = os.execv
             handoff.kind,
             handoff.state_dir,
             handoff.workdir,
-            prompt_file=f"/dev/fd/{fd}",
-            result_dir_id=handoff.dir_id,
+            handed=Handed(f"/dev/fd/{fd}", handoff.dir_id),
             version_number=handoff.version_number,
+            extra_outputs=handoff.extra_outputs,
         )
         if handoff.mode:  # 工程の入力のモードは `--mode` で渡す（使用量ログと実験の記録に残す。#2944）
             args += ["--mode", handoff.mode]

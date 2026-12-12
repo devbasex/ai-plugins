@@ -33,7 +33,7 @@ NO_SOURCES: Mapping[str, str] = MappingProxyType({})
 
 @contracts.cached_reader
 def work_kinds() -> dict[str, dict[str, Any]]:
-    """作業の名前 → 定義（`work`・`summary`・`skills`・`excerpt`・`inputs`・`optional_inputs`（持つ作業だけ）・`cwd`・`outputs`・`distinction`（持つ作業だけ））。"""
+    """作業の名前 → 定義（`work`・`summary`・`skills`・`excerpt`・`inputs`・`optional_inputs`・`when_input`（持つ作業だけ）・`cwd`・`outputs`・`distinction`（持つ作業だけ））。"""
     return contracts.load_json(KINDS_FILE)["kinds"]
 
 
@@ -53,6 +53,42 @@ def kind_values(kind: str, values: Mapping[str, Any], inputs: Mapping[str, Any])
         elif name in inputs:
             out[name] = inputs[name]
     return {n: v for n, v in out.items() if n not in optional or _filled(v)}
+
+
+class InputNote(NamedTuple):
+    """作業の定義の `when_input` の 1 項目。入力 `name` に値があるときだけ、入力の行の直後に `note` の 1 行を足し、`outputs` を結果のコントラクトに足す。"""
+
+    name: str
+    note: str
+    outputs: tuple[str, ...]
+
+
+def input_notes(kind: str, values: Mapping[str, Any], inputs: Mapping[str, Any]) -> list[InputNote]:
+    """作業の定義の `when_input` のうち、`kind_values` で値のある入力の項目だけを、定義の順に返す。
+
+    形が違えば（`note` が文字列でない・`outputs` が文字列の並びでない・`optional_inputs` に無い名前）`contracts.ContractError`
+    （呼び手は worker を起動しない）。
+    """
+    spec = work_kinds()[kind]
+    given = spec["when_input"] if "when_input" in spec else {}
+    held = kind_values(kind, values, inputs)
+    optional = spec["optional_inputs"] if "optional_inputs" in spec else ()
+    found: list[InputNote] = []
+    for name, item in given.items():
+        outputs = item["outputs"] if isinstance(item, dict) and "outputs" in item else None
+        note = item["note"] if isinstance(item, dict) and "note" in item else None
+        if (
+            name not in optional
+            or not isinstance(note, str)
+            or not isinstance(outputs, list)
+            or not all(isinstance(o, str) for o in outputs)
+        ):
+            raise contracts.ContractError(
+                f"作業 {kind} の when_input.{name} の形が違う（optional_inputs の名前で、note は文字列、outputs は文字列の並び）"
+            )
+        if name in held:
+            found.append(InputNote(name, note, tuple(outputs)))
+    return found
 
 
 def work_dir_of(kind: str, values: Mapping[str, Any]) -> Optional[str]:

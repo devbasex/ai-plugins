@@ -194,7 +194,7 @@ def test_ndf_answer_work_writes_the_prompt_then_hands_the_arguments_to_worker_ru
     held = argv[argv.index("--prompt-file") + 1]
     st = state.stat()
     # #4029: src は置き換えた先の argv（sys.path）で渡す。PYTHONPATH には入れない。標準出力の文字コードは今のものを写す
-    want = gate.work_argv("fix", state, Path("/w"), prompt_file=held, result_dir_id=(st.st_dev, st.st_ino))
+    want = gate.work_argv("fix", state, Path("/w"), handed=entry.Handed(held, (st.st_dev, st.st_ino)))
     assert code == 0 and held.startswith("/dev/fd/") and argv == child_command.ndf_command("worker", *want, keep_streams=True)
     assert "\n- 作業場所: /w\n" in handed and "別の指示" not in handed
 
@@ -287,7 +287,7 @@ def test_work_kinds_are_the_names_the_templates_hand_to_the_worker():
     kinds = gate.work_kinds()
     assert set(kinds) == set(_kinds_in_templates())
     # 空でよい入力（optional_inputs。#4369）と書き分けの小見出しを渡す値（distinction。#4543）は持つ作業だけが書く
-    assert len(kinds) == 22 and all(set(k) - {"optional_inputs", "distinction"} == KIND_KEYS for k in kinds.values())
+    assert len(kinds) == 22 and all(set(k) - {"optional_inputs", "distinction", "when_input"} == KIND_KEYS for k in kinds.values())
 
 
 def test_templates_using_a_work_in_the_worktree_take_the_worktree():

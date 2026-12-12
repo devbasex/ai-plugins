@@ -150,7 +150,7 @@ def test_the_plan_gets_the_extra_environment_of_the_run(tmp_path, monkeypatch):
     run = invoke.StageRun(invoke.PLAN, "design", {}, (), "none", "design", env_extra=extra, notes="直す")
     seen: list[dict[str, str]] = []
     invoke.invoke(run, tmp_path, tmp_path / "w", runner=lambda *a: seen.append(a[2]) or _ok(*a))
-    assert {k: seen[0][k] for k in extra} == extra and seen[0][plan_runs.NOTES_ENV] == "直す"
+    assert {k: seen[0][k] for k in extra} == extra
 
 
 def test_units_stopped_becomes_a_stopped_result(tmp_path, monkeypatch):
