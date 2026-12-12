@@ -408,7 +408,7 @@ def test_public_check_holds_without_writing_to_the_shared_store(repo: Path, line
 
 @pytest.mark.parametrize("link", ["docs/doc.md", "docs"])
 def test_public_check_refuses_a_document_reached_through_a_link(tmp_path: Path, link: str) -> None:
-    """候補か親のディレクトリがリンクなら、リンク先を読まずに止める。git は作業場所の根を答えるだけの偽物。"""
+    """候補か親のディレクトリがリンクなら、リンク先を読まずに止める。git は作業場所の根を返すだけの偽物。"""
     outside, root = tmp_path / "outside", tmp_path / "repo"
     (outside / "docs").mkdir(parents=True)
     (outside / "docs" / "doc.md").write_text("利用者のファイル\n", encoding="utf-8")

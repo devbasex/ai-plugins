@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import ipaddress
 import re
 from collections.abc import Iterable, Iterator, Sequence
@@ -99,11 +100,8 @@ def _ipv6(line: str) -> Iterator[_Found]:
             continue
         if len(parts) <= 3 and all(map(_SLICE_PART.fullmatch, parts)) and _SUBSCRIPT.search(line, 0, m.start()):
             continue
-        try:
-            address = ipaddress.IPv6Address(text)
-        except ValueError:  # noqa: NDF402 利用者の入力: 時刻などアドレスでない並び
-            continue
-        yield _Found("ip", address.compressed, text)
+        with contextlib.suppress(ValueError):  # noqa: NDF402 利用者の入力: 時刻などアドレスでない並び
+            yield _Found("ip", ipaddress.IPv6Address(text).compressed, text)
 
 
 def _repos(line: str) -> Iterator[_Found]:
@@ -119,7 +117,7 @@ def _repos(line: str) -> Iterator[_Found]:
     yield from (_Found("repo", name.lower().removesuffix(".git"), name) for name in names)
 
 
-def _trimmed(text: str) -> str:
+def _without_trailing_marks(text: str) -> str:
     """文の終わりの句読点・強調の `*`・リンクの文字列を閉じる `]` を除いた値。"""
     text = text.rstrip(".,;:!?*")
     return text.rstrip("].,;:!?*") if "[" not in text else text
@@ -129,12 +127,16 @@ def _identifiers(lines: Iterable[str]) -> Iterator[_Found]:
     """行の中の識別子。種類の順に返し、重なりは除かない。"""
     for line in lines:
         for m in _URL.finditer(line):
-            yield _Found("url", _trimmed(m[0]), _trimmed(m[0]))
+            yield _Found("url", _without_trailing_marks(m[0]), _without_trailing_marks(m[0]))
         yield from _hosts(line)
         yield from (_Found("ip", m[0], m[0]) for m in _IPV4.finditer(line))
         yield from _ipv6(line)
         yield from (_Found("email", m[0].lower(), m[0]) for m in _EMAIL.finditer(line))
-        yield from (_Found("path", _trimmed(m[0]), _trimmed(m[0])) for pattern in _PATHS for m in pattern.finditer(line))
+        yield from (
+            _Found("path", _without_trailing_marks(m[0]), _without_trailing_marks(m[0]))
+            for pattern in _PATHS
+            for m in pattern.finditer(line)
+        )
         yield from _repos(line)
 
 
