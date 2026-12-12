@@ -598,8 +598,8 @@ def _pending() -> Any:
 
 
 def _owners(state: Path) -> list[Path]:
-    """残っている、インデックスのロックの所有の記録。"""
-    return list(state.glob("reading-index-locks/*/*"))
+    """残っている、インデックスのロックの所有の記録。ロックを取る処理の排他のファイル（`taking.lock`）は残すものなので数えない。"""
+    return list(state.glob("reading-index-locks/*/*.json"))
 
 
 def _bundles(state: Path) -> list[Path]:
