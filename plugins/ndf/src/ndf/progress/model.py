@@ -342,6 +342,11 @@ def mvv_stored_view(held: Any) -> Any:
 
 # --- 当たらない判定（`exempted`）の残す形（#5037。突き合わせは `gate.checks.judge_exemptions`） ---------------------
 
+# 判定の応答と記録の行で、当たらない判定と、突き合わせた定義を読んだコミットを持つキー
+EXEMPT_KEY, EXEMPT_COMMIT_KEY = "exempted", "exempted_commit"
+# 判定の出力 `mvv_gate` で、判定に使った未公開環境の定義の状態・コミット・リポジトリを持つキー（定義のファイルの名前）
+_DEFINITION_FILE = "environments.json"
+MVV_DEFINITION_KEY = _DEFINITION_FILE.removesuffix(".json")
 # 当たらない判定の番号の形（共通原則の C1〜C4。C5 以降と P は受けない）
 EXEMPT_ITEM = re.compile(r"C[1-4]")
 # 番号 → 組が合う操作（`item` と `operation` の組の唯一の定義）
@@ -352,7 +357,7 @@ EXEMPT_RESTORE = ("rerun", "regenerate", "refetch", "reissue")
 # 残す形の 6 つの欄（この順）
 EXEMPT_FIELDS = tuple("item environment target operation matched_by restore".split())
 # 定義へのリンクの形（読んだコミットの定義のファイル。保存先の起点は表 locations の設定の行から引く）
-_EXEMPT_DEFINITION = "https://github.com/{repo}/blob/{commit}/{root}/environments.json"
+_EXEMPT_DEFINITION = "https://github.com/{repo}/blob/{commit}/{root}/" + _DEFINITION_FILE
 
 
 @dataclass(frozen=True)
@@ -388,6 +393,15 @@ def exempt_text(row: Mapping[str, Any]) -> str:
     return f"当たらない判定: {item}・環境 {environment}・対象 {target}・`{operation}`・`{matched_by}`・`{restore}`"
 
 
+def exempt_view(verdict: Any) -> ExemptView:
+    """MVV 判定 `verdict` の当たらない判定（`exempted` と `exempted_commit`）の一覧。判定が無い・形が違えば空。"""
+    held = verdict if isinstance(verdict, dict) else {}
+    rows, commit = held.get(EXEMPT_KEY), held.get(EXEMPT_COMMIT_KEY)
+    if not isinstance(rows, list):
+        return ExemptView()
+    return ExemptView.of([(commit if isinstance(commit, str) else "", row) for row in rows if isinstance(row, dict)])
+
+
 def exempt_lines(view: ExemptView, repo: str) -> list[str]:
     """見出し「当たらない判定」の下に、コミットごとの定義へのリンクとその文を並べる。一覧が空なら空のリスト。"""
     if not view.groups:
@@ -395,7 +409,7 @@ def exempt_lines(view: ExemptView, repo: str) -> list[str]:
     lines = ["### 当たらない判定"]
     for group in view.groups:
         link = _EXEMPT_DEFINITION.format(repo=repo, commit=group.commit, root=identity.FIXED_WORDS["ndf_settings_dir"])
-        lines += ["", f"定義を読んだコミット: {link}", ""]
+        lines += ["", f"定義を読んだコミット: {link if group.commit else '無し（定義を読めない）'}", ""]
         lines += [f"- {exempt_text(row)}" for row in group.rows]
     return lines
 

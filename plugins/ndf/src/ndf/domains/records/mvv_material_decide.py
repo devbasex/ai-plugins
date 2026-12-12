@@ -117,17 +117,22 @@ MVV に従う変更なら承認ゲートでの個別の承認を省いてよい�
 - ただし前の行は verdict の決め方であり、boundary には当てない。材料の「レッドライン」の各行を 1 つずつ照らし、変更が当たる
   操作を含めば boundary にその番号と中身を書く。設計者が決めた判断・推奨・既定値でも、当たる操作は boundary に書く
   （設計文書が名指していなくても書く。boundary が空でなければ承認ゲートは省かれない）
+- C1〜C4 は、レッドラインの一覧の下にある「当たる範囲」と未公開環境の定義を当ててから boundary へ書く。当たるか決められなければ
+  当たる。一覧の下に「すべて当たる」とあれば、どの操作も範囲の外にしない
+- 当たる範囲の外だと決めた C1〜C4 の操作は、boundary でなく exempted へ、一覧の下の形で 1 件ずつ書く。無ければ空の配列にする
+- reasons・boundary・basis は Pull Request のコメントに載るので、定義にある環境の名前・接続先・アカウントの名前を書かない
 - テストのセクションの「分岐した」は次のステップへ進むための終了コードで、失敗として読まない
 - basis に根拠にした項目の番号（Mission / Vision / Value 3 / C4 / P1 など）を並べる
 
 出力は次の JSON の 1 つだけ。前後に文を書かない。
-{"verdict": "follow|not_follow|unknown", "reasons": ["MVV のどの項目に照らしてそう判断したか（1〜5 件）"], "boundary": [], "basis": ["Value 1"]}"""
+{"verdict": "follow|not_follow|unknown", "reasons": ["MVV のどの項目に照らしてそう判断したか（1〜5 件）"], "boundary": [], "basis": ["Value 1"], "exempted": []}"""
 
 
-def prompt(redlines: Mapping[str, str], materials: Mapping[str, str]) -> str:
-    """判定のリクエストの本文。レッドラインの一覧（番号 → 操作）を材料の先に置く。"""
+def prompt(redlines: Mapping[str, str], scope: str, materials: Mapping[str, str]) -> str:
+    """判定のリクエストの本文。レッドラインの一覧（番号 → 操作）と、その直後の当たる範囲と定義の文 `scope` を材料の先に置く。"""
     parts = ["## レッドライン（必ず人の承認が要る操作）", ""]
     parts += [f"- {k}: {v}" for k, v in redlines.items()]
+    parts += ["", scope.strip()]
     for title, text in materials.items():
         parts += ["", f"## {title}", "", text.strip()]
     return "\n".join(parts) + "\n"

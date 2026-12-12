@@ -6,7 +6,7 @@ from dataclasses import replace
 
 import pytest
 
-from ndf.progress import gate
+from ndf.progress import gate, model
 
 SHA = "a" * 64
 PASSING = gate.MvvFacts(
@@ -18,7 +18,7 @@ PASSING = gate.MvvFacts(
     changed=(gate.Changed("src/app.py"),),
     boundary_paths=("infra/**",),
 )
-FOLLOW = {"verdict": "follow", "reasons": ["Value 1 に従う"], "boundary": []}
+FOLLOW = {"verdict": "follow", "reasons": ["Value 1 に従う"], "boundary": [], "exempted": []}
 
 
 @pytest.mark.parametrize(
@@ -54,7 +54,15 @@ def test_the_gate_is_skipped_only_for_a_well_formed_follow_without_a_boundary():
     # 明示的に従わない回答も省かない（判断できない unknown とは別のコントラクト）
     assert gate.may_skip(PASSING, {**FOLLOW, "verdict": "not_follow"}) == (False, ["MVV 判定が not_follow"])
     assert gate.may_skip(PASSING, {**FOLLOW, "boundary": ["C4 の削除"]}) == (False, ["レッドラインに当たる: C4 の削除"])
-    for broken in ({"verdict": "follow", "reasons": ["r"]}, {**FOLLOW, "boundary": [""]}, {**FOLLOW, "boundary": {}}, "follow"):
+    no_exempted = {k: v for k, v in FOLLOW.items() if k != "exempted"}
+    for broken in (
+        {"verdict": "follow", "reasons": ["r"], "exempted": []},
+        {**FOLLOW, "boundary": [""]},
+        {**FOLLOW, "boundary": {}},
+        no_exempted,
+        {**FOLLOW, "exempted": "C4"},
+        "follow",
+    ):
         assert gate.may_skip(PASSING, broken) == (False, ["MVV 判定の応答がコントラクトの形でない"])
     # #3017: レッドラインに当たる変更を、boundary が空の「従う」の判定で通さない
     hit = replace(PASSING, changed=(gate.Changed("infra/prod.tf"),))
@@ -94,3 +102,51 @@ def test_each_gate_has_the_checks_in_order(kind):
     hit = replace(PASSING, referenced=None)
     assert gate.refusals(hit, kind) == ["スプリントの状態に承認済み MVV の参照が無い"]
     assert gate.may_skip(hit, FOLLOW, kind) == (False, ["スプリントの状態に承認済み MVV の参照が無い"])
+
+
+# --- #5037: 当たらない判定 ---------------------------------------------------------------------------------------
+
+BASIS = gate.checks.ExemptBasis("c" * 40, (gate.checks.ExemptEnv("dev", 2, True), gate.checks.ExemptEnv("old", 1, False)))
+KEPT = {"item": "C4", "environment": 0, "target": 1, "operation": "delete", "matched_by": "host", "restore": "rerun", "matched": True}
+UNMATCHED = {"item": "C3", "matched": False}
+
+
+def test_a_matched_exemption_skips_and_the_boundary_still_keeps_the_gate():
+    facts = replace(PASSING, exempt_basis=BASIS)
+    assert gate.may_skip(facts, {**FOLLOW, "exempted": [KEPT]}) == (True, [])
+    # 条件 13: 範囲に当たる操作が boundary にあれば、当たらない判定があっても省かない
+    held = {**FOLLOW, "exempted": [KEPT], "boundary": ["C2: 認可"]}
+    assert gate.may_skip(facts, held) == (False, ["レッドラインに当たる: C2: 認可"])
+
+
+@pytest.mark.parametrize(
+    ("basis", "rows", "told"),
+    [
+        (BASIS, [KEPT, UNMATCHED, {"item": "", "matched": False}], "2 件（C3）"),
+        (None, [KEPT], "1 件（C4）"),
+        (BASIS, [{"item": "zz-secret", "matched": False}], "1 件"),
+        # 再利用した記録の番号が今の定義で有効でない・範囲の外
+        (BASIS, [{**KEPT, "environment": 1, "target": 0}], "1 件（C4）"),
+        (BASIS, [{**KEPT, "target": 2}], "1 件（C4）"),
+        (BASIS, [{**KEPT, "environment": 2}], "1 件（C4）"),
+        (BASIS, [{**KEPT, "environment": "dev"}], "1 件（C4）"),
+        (BASIS, ["C4"], "1 件"),
+    ],
+)
+def test_an_exemption_that_does_not_fit_the_definition_keeps_the_gate(basis, rows, told):
+    facts = replace(PASSING, exempt_basis=basis)
+    assert gate.may_skip(facts, {**FOLLOW, "exempted": rows}) == (False, [f"当たらない判定が定義に合わない: {told}"])
+
+
+def test_the_note_lists_the_exemptions_with_the_commit_of_the_definition():
+    def note(*rows, commit="c" * 40):
+        view = model.exempt_view({**FOLLOW, "exempted": list(rows), "exempted_commit": commit})
+        return gate.note("design", FOLLOW, [], exempted=model.exempt_lines(view, "o/r"))
+
+    text = note(KEPT, UNMATCHED)
+    assert "### 当たらない判定" in text and "当たらない判定: C4・環境 0・対象 1・`delete`・`host`・`rerun`" in text
+    assert f"https://github.com/o/r/blob/{'c' * 40}/.ndf/environments.json" in text and "当たらない判定（C3）: 定義に合わない" in text
+    assert note() == gate.note("design", FOLLOW, [])
+    # 定義を読めなかったときはコミットが無いので、開けないリンクを書かない
+    unread = note(UNMATCHED, commit="")
+    assert "https://" not in unread and "定義を読めない" in unread

@@ -57,7 +57,19 @@ def current(hub: GitHub) -> ed.Definition:
     照会は 1 回（起点が既定ブランチと違えば 2 回）。失敗は `unreadable`（`query_failed`）。手元の参照で代えない。
     """
     try:
-        facts, base = _start_of(hub.aliased(release_config.start_selections()))
+        got = hub.aliased(release_config.start_selections())
+    except GitHubError as exc:
+        return unread_github(exc)
+    return current_from(hub, got)
+
+
+def current_from(hub: GitHub, got: Mapping[str, Any]) -> ed.Definition:
+    """`release_config.start_selections` を載せた照会の応答 `got` から、起点の先頭のコミットの定義を読む。例外を投げない。
+
+    起点が既定ブランチと違うときだけ、起点を読む照会が 1 回増える。
+    """
+    try:
+        facts, base = _start_of(got)
         if facts is None:
             return _unread_def("", "", ed.UnreadableCause.query_failed, "既定ブランチの設定を読めない")
         if base is None:

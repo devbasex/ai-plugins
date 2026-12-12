@@ -125,14 +125,19 @@ def _refuse_legacy(raw: Mapping[str, Any], root: Path) -> None:
         raise MvvError(legacy)
 
 
-def principles() -> bytes:
-    """判定・スナップショットに渡す共通原則の本文（UTF-8）。
+def principles_text() -> str:
+    """共通原則の本文（差し替えない）。"""
+    return (contracts.contracts_dir() / PRINCIPLES).read_text(encoding="utf-8")
 
-    未公開環境の定義と突き合わせる仕組み（#5037）が入るまでは、C1〜C4 の当たる範囲を「すべて当たる」に差し替える。
-    MVV 判定・`records mvv current` の写しを読む worker・cross-review の担当が、突き合わせの無いまま承認を省かないため。
+
+def principles() -> bytes:
+    """スナップショットに渡す共通原則の本文（UTF-8）。
+
+    未公開環境の定義と突き合わせない経路（`records mvv current` の写しを読む worker・cross-review の担当）に渡すので、
+    C1〜C4 の当たる範囲を「すべて当たる」に差し替える（突き合わせの無いまま承認を省かないため。#5037）。
+    MVV 判定は定義を突き合わせるので使わない（`mvv_gate._judge_inputs`）。
     """
-    raw = (contracts.contracts_dir() / PRINCIPLES).read_text(encoding="utf-8")
-    return ed.scope_withheld(raw, ed.NOT_MATCHED).encode("utf-8")
+    return ed.scope_withheld(principles_text(), ed.NOT_MATCHED).encode("utf-8")
 
 
 def _sha256(data: bytes) -> str:

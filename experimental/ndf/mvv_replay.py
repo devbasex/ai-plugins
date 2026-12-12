@@ -229,7 +229,8 @@ def _project_mvv(root: Path, remote: str) -> str:
 
 
 def _prompt_text(project: str, body: str, rows: Sequence[Mapping[str, Any]], number: Optional[int]) -> str:
-    """本番のゲートと同じ材料の組み立て（差分は切らない）。"""
+    """本番のゲートと同じ材料の組み立て（差分は切らない。未公開環境の定義は読まず、C1〜C4 はすべて当たるとする）。"""
+    from ndf.domains.records import environments_decide as ed
     from ndf.domains.records import mvv
     from ndf.domains.records import mvv_material_decide as mm
 
@@ -240,7 +241,7 @@ def _prompt_text(project: str, body: str, rows: Sequence[Mapping[str, Any]], num
         f"Pull Request #{number} の本文" if number is not None else "Pull Request の本文": body,
         "変えたファイルと差分": mm.patch_material(rows, limit=None),
     }
-    return mm.prompt(mm.redlines(shared, project), materials)
+    return mm.prompt(mm.redlines(shared, project), ed.ALL_APPLY, materials)
 
 
 def _lacking(rows: Sequence[Mapping[str, Any]]) -> bool:

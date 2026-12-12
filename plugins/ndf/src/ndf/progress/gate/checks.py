@@ -43,12 +43,30 @@ class Changed:
 
 
 @dataclass(frozen=True)
+class ExemptEnv:
+    """突き合わせに使う環境 1 つ。`targets` は対象の記述の数、`active` は有効か（終わっていない）。"""
+
+    name: str
+    targets: int
+    active: bool
+
+
+@dataclass(frozen=True)
+class ExemptBasis:
+    """突き合わせに使う定義の値。`commit` は定義を読んだコミット。`environments` は定義の並びのまま（番号は並びの位置）。"""
+
+    commit: str
+    environments: tuple[ExemptEnv, ...]
+
+
+@dataclass(frozen=True)
 class MvvFacts:
     """機械の検査が読む事実。`status` はプロジェクト MVV の状態（approved・unapproved・mismatch・unreadable・absent）。
 
     `current` は今の MVV のファイルの sha256、`approved` は利用者の承認の記録の sha256、`referenced` はスプリントの
     状態が持つ参照の sha256。`boundary_paths` は進め方の設定のレッドラインのパス。`body` は PR 本文（Markdown）、`claimed` は
     出し直しの指摘への対応表が「記載した」と書くセクションの見出し（#2853）。`review_holds` はレビューの記録の保留（#3959）。
+    `exempt_basis` は当たらない判定を突き合わせる定義の値で、None は定義が無いか読めない（#5037）。
     """
 
     status: str
@@ -61,6 +79,7 @@ class MvvFacts:
     body: Optional[str] = None
     claimed: tuple[str, ...] = ()
     review_holds: tuple[str, ...] = ()
+    exempt_basis: Optional[ExemptBasis] = None
 
 
 def check_mvv_hash(f: MvvFacts) -> Optional[str]:
@@ -180,23 +199,6 @@ def refusals(f: MvvFacts, gate: str = "design") -> list[str]:
     return [why for check in CHECKS_BY_GATE[gate] if (why := check(f)) is not None]
 
 
-@dataclass(frozen=True)
-class ExemptEnv:
-    """突き合わせに使う環境 1 つ。`targets` は対象の記述の数、`active` は有効か（終わっていない）。"""
-
-    name: str
-    targets: int
-    active: bool
-
-
-@dataclass(frozen=True)
-class ExemptBasis:
-    """突き合わせに使う定義の値。`commit` は定義を読んだコミット。`environments` は定義の並びのまま（番号は並びの位置）。"""
-
-    commit: str
-    environments: tuple[ExemptEnv, ...]
-
-
 def _exempt_number(row: dict[str, Any], basis: ExemptBasis) -> Optional[int]:
     """`row` が受け付ける条件を満たすときの環境の番号。1 つでも満たさなければ None。"""
     item, name, target, operation, matched_by, restore = (row.get(k) for k in model.EXEMPT_FIELDS)
@@ -233,8 +235,30 @@ def judge_exemptions(raw: object, basis: Optional[ExemptBasis]) -> list[dict[str
     return out
 
 
+def _exempt_kept(row: Any, basis: Optional[ExemptBasis]) -> bool:
+    """残す形の 1 件が定義に合うとされ、その番号の環境と対象が今の定義で有効か（再利用した記録の行も照らす）。"""
+    if basis is None or not isinstance(row, dict) or row.get("matched") is not True:
+        return False
+    _, number, target, *_ = (row.get(k) for k in model.EXEMPT_FIELDS)
+    if type(number) is not int or type(target) is not int or not 0 <= number < len(basis.environments):
+        return False
+    env = basis.environments[number]
+    return env.active and 0 <= target < env.targets
+
+
+def check_exempted(f: MvvFacts, verdict: Any) -> Optional[str]:
+    """定義に合わない当たらない判定があれば、省かない理由（#5037 の I5）。件数と、C1〜C4 の形の番号だけを書き、ほかの値は写さない。"""
+    missed = [row for row in verdict[model.EXEMPT_KEY] if not _exempt_kept(row, f.exempt_basis)]
+    if not missed:
+        return None
+    items = [row.get(model.EXEMPT_FIELDS[0]) for row in missed if isinstance(row, dict)]
+    told = sorted({i for i in items if isinstance(i, str) and model.EXEMPT_ITEM.fullmatch(i)})
+    return f"当たらない判定が定義に合わない: {len(missed)} 件" + (f"（{'・'.join(told)}）" if told else "")
+
+
 def well_formed(verdict: Any) -> bool:
-    """判定の応答がコントラクトの形か（verdict・reasons・boundary がそろい、reasons と boundary が空でない文字列の配列）。
+    """判定の応答がコントラクトの形か（verdict・reasons・boundary・exempted がそろい、reasons と boundary が空でない文字列の配列、
+    exempted が配列。exempted の要素の形は `judge_exemptions` が見る）。
 
     コントラクトの外は承認ゲートを省かない。boundary を欠く・空の文字を含む応答を、レッドラインが無いと読まない。
     """
@@ -247,11 +271,12 @@ def well_formed(verdict: Any) -> bool:
         and verdict.get("verdict") in VERDICTS
         and strings(verdict.get("reasons"))
         and strings(verdict.get("boundary"))
+        and isinstance(verdict.get(model.EXEMPT_KEY), list)
     )
 
 
 def may_skip(f: MvvFacts, verdict: Any, gate: str = "design") -> tuple[bool, list[str]]:
-    """承認ゲートを省けるか（省けないときの理由）。外れた検査・形の違う判定・従わない判定・レッドラインがあれば省かない。"""
+    """承認ゲートを省けるか（省けないときの理由）。外れた検査・形の違う判定・従わない判定・レッドライン・定義に合わない当たらない判定があれば省かない。"""
     why = refusals(f, gate)
     if why:
         return False, why
@@ -261,13 +286,22 @@ def may_skip(f: MvvFacts, verdict: Any, gate: str = "design") -> tuple[bool, lis
         return False, [f"MVV 判定が {verdict['verdict']}"]
     if verdict["boundary"]:
         return False, ["レッドラインに当たる: " + " / ".join(verdict["boundary"])]
-    return True, []
+    unmatched = check_exempted(f, verdict)
+    return unmatched is None, [] if unmatched is None else [unmatched]
 
 
-def note(gate: str, verdict: Any, why: Sequence[str], holds: Optional[Sequence[str]] = None, head: Optional[str] = None) -> str:
+def note(
+    gate: str,
+    verdict: Any,
+    why: Sequence[str],
+    holds: Optional[Sequence[str]] = None,
+    head: Optional[str] = None,
+    exempted: Sequence[str] = (),
+) -> str:
     """MVV 判定の記録（PR のコメントと承認資料に載せる Markdown）。レッドラインの中身（#2950）とレビューの保留も載せる。
 
     `head` は判定した PR の head のコミット。載せると、読む人が今の変更への判定かを PR の今の HEAD と見比べられる（#3959）。
+    `exempted` は当たらない判定の小見出しと一覧の行（`model.exempt_lines`。無ければ空。#5037）。
     """
     v = verdict if isinstance(verdict, dict) else {}
     reasons = [str(r) for r in v["reasons"]] if isinstance(v.get("reasons"), list) else []
@@ -277,6 +311,8 @@ def note(gate: str, verdict: Any, why: Sequence[str], holds: Optional[Sequence[s
         lines.append(f"- 判定したコミット（PR の head）: {head}")
     lines += ["", "### 理由", "", *bullets(reasons)]
     lines += ["", "### レッドライン", "", *bullets(boundary)]
+    if exempted:
+        lines += ["", *exempted]
     if why:
         lines += ["", "### 承認ゲートを省かない理由", "", *[f"- {w}" for w in why]]
     if holds:

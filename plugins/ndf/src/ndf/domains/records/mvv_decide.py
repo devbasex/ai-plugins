@@ -27,6 +27,7 @@ from ndf.domains.records import mvv_material_decide as mm
 
 # 判定の語は承認ゲートの判定（`ndf.progress.gate.checks`）の綴りを使う
 from ndf.progress.gate.checks import FOLLOW, NOT_FOLLOW, UNKNOWN
+from ndf.progress.model import EXEMPT_COMMIT_KEY, EXEMPT_KEY
 
 # 覆しの種類: 「従う」を人が退けた・「反する疑い」を人が通した・「判定できない」を人が通した（覆しに数えない）
 OVERRIDE_REJECT = "override_reject"
@@ -68,7 +69,7 @@ _REVIEW_NOTES = {REVIEW_DEFERRED: "reason"}
 _REVIEW_STATE = ("head", "outcome", "mvv_version", "sha256", REVIEW_DEFER)
 _REVIEW_CONTENT = ("item", "reason", "text", "withheld")
 # 判定の行が持つ、判定の中身（承認ゲートの判定が読む。再利用の行へも写す）
-VERDICT_DETAILS = ("reasons", "boundary", "basis")
+VERDICT_DETAILS = ("reasons", "boundary", "basis", EXEMPT_KEY, EXEMPT_COMMIT_KEY)
 # 改訂の設定（mvv.json の settings.revise_after）のキーと、無いときの閾値
 REVISE_AFTER = "revise_after"
 OVERRIDE_LIMIT_KEY, UNKNOWN_LIMIT_KEY = "overrides", "unknowns"

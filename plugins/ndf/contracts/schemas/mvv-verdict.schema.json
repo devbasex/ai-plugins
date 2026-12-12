@@ -5,11 +5,28 @@
   "description": "承認ゲートの直前の MVV 判定（ndf records mvv gate）で LLM の回答を縛る形。verdict の語は ndf.progress.gate.checks の VERDICTS と同じ",
   "type": "object",
   "additionalProperties": false,
-  "required": ["verdict", "reasons", "boundary", "basis"],
+  "required": ["verdict", "reasons", "boundary", "basis", "exempted"],
   "properties": {
     "verdict": {"enum": ["follow", "not_follow", "unknown"], "description": "従う・反する・判定できない"},
     "reasons": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "\\S"}, "description": "MVV のどの項目に照らしてそう判断したか"},
     "boundary": {"type": "array", "items": {"type": "string", "pattern": "\\S"}, "description": "当たるレッドラインの番号と中身。空でなければ承認ゲートを省かない"},
-    "basis": {"type": "array", "items": {"type": "string"}, "description": "根拠にした項目の番号（Mission / Vision / Value 3 / C4 / P1 など）"}
+    "basis": {"type": "array", "items": {"type": "string"}, "description": "根拠にした項目の番号（Mission / Vision / Value 3 / C4 / P1 など）"},
+    "exempted": {
+      "type": "array",
+      "description": "C1〜C4 の当たる範囲の外だと決めた操作（当たらない判定）。無ければ空の配列。値の組と定義との一致は ndf.progress.gate.checks.judge_exemptions が確かめる",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "environment", "target", "operation", "matched_by", "restore"],
+        "properties": {
+          "item": {"type": "string", "pattern": "\\S", "description": "共通原則の番号（C1〜C4）"},
+          "environment": {"type": "string", "pattern": "\\S", "description": "定義にある環境の名前"},
+          "target": {"type": "integer", "minimum": 0, "description": "その環境の対象の番号（0 から）"},
+          "operation": {"type": "string", "pattern": "\\S", "description": "操作の種類"},
+          "matched_by": {"type": "string", "pattern": "\\S", "description": "操作がその対象のものだと何で確かめたか"},
+          "restore": {"type": "string", "pattern": "\\S", "description": "元に戻せる手順"}
+        }
+      }
+    }
   }
 }
