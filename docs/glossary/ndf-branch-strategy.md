@@ -30,18 +30,17 @@
 | 未検査の差分 | — | 前回の検査の後に入った差分。最後の検査の範囲（#3126）と同じ取り方 | — | — | `docs/specifications/ndf-branch-flow-review-units.md` |
 | 掛けるレビュー | — | ユニットのうち、PR に掛ける検査の組。cross-review・cross-refactoring・振る舞いの確認の 3 つから選ぶ | — | — | `plugins/ndf/skills/worktree/references/declaration.md` |
 | リリース方式 | `release_strategy` | スプリントの変更を本番チャネルへ入れる方法。ブランチ戦略の設定の `branch_strategy.release_strategy`。`merge_base_branch` はベースブランチを丸ごと、`release_branch` は選んだスプリントブランチだけをリリースブランチへ集めて入れ、`trunk` はスプリントブランチを本番ブランチへ直接入れる | 取り込み方 | — | `docs/specifications/ndf-next-terms-and-settings-renames.md` |
-| 環境ブランチ | — | 検証や本番の環境へ載せるブランチ（`qa/*`・`staging/*`・`release/*` など）。`/ndf:cherry-pick-pr` の引数で指し、短命ブランチの Pull Request のマージ先になる | — | — | — |
-| 短命ブランチ | — | 環境ブランチの HEAD から切り、選んだコミットだけを cherry-pick して環境ブランチ宛の Pull Request を出すためのブランチ（`<元のブランチ>-for-<環境ブランチのスラッシュ以降>`）。マージした後に消す | — | — | — |
+| 環境ブランチ | — | 検証や本番の環境へ載せるブランチ（`qa/*`・`staging/*`・`release/*` など）。`/ndf:cherry-pick-pr` の引数で指し、短命ブランチの Pull Request のマージ先になる | — | — | `plugins/ndf/skills/cherry-pick-pr/SKILL.md` |
+| 短命ブランチ | — | 環境ブランチの HEAD から切り、選んだコミットだけを cherry-pick して環境ブランチ宛の Pull Request を出すためのブランチ（`<元のブランチ>-for-<環境ブランチのスラッシュ以降>`）。マージした後に消す | — | — | `plugins/ndf/skills/cherry-pick-pr/SKILL.md` |
 | ブランチ戦略の一覧 | — | 選べるブランチ戦略（merge_base_branch・release_branch・trunk）の一覧 | 取り込み方の表、取り込み方の行 | — | `docs/specifications/ndf-next-terms-and-settings-renames.md` |
 | 検証ブランチ | — | マージの前に変更を試すためのブランチ（preview ブランチ） | 検証用ブランチ | — | `docs/specifications/ndf-next-terms-and-settings-renames.md` |
 | 一時マージコミット | — | merge queue が必須のチェックに通すために作る一時のマージコミット（merge group） | 一時のコミット | — | `docs/specifications/ndf-next-terms-and-settings-renames.md` |
 | merge queue への追加 | — | 承認済みのコミットを指定して PR を merge queue へ入れること（enqueue） | キューへの投入 | — | `docs/specifications/ndf-next-terms-and-settings-renames.md` |
 | マージ先 | — | PR をマージする先のブランチ | 宛先 | — | `docs/specifications/ndf-next-terms-and-settings-renames.md` |
-| ブランチ戦略の設定 | — | リポジトリのブランチ戦略・リリース・マージの方法論を表す、1 つの設定ファイルの 1 つのセクション。スプリントの起点・PR のマージ先・結合のしかた・リリースの形と版数の保存先・チャネル・承認を取る場所・マージの主体と方式・マージ前に試す場・CD の有無を持つ | — | — | — |
-| 承認前の試用 | — | リリース承認ゲートの前に、変更を入れて使えるところ。ブランチ戦略の設定の値から、開発版のデプロイ・版上げの PR の head からのインストール・verify の試す場のどれかに決まる。pace: auto / fast を使ってよい条件になる | — | — | — |
-| 旧い設定 | — | ブランチ戦略の設定へ移す前の、.ndf/worktree.json・.ndf/project.json・.ndf/release.json などに分かれたブランチ戦略・マージ・リリースのキー。移行のコマンドと旧い設定の検査だけが読む | — | — | — |
-| 設定の CRUD | — | ブランチ戦略の設定を作る・読む・更新する・消すの主体と時点。作る・更新する・消すは同じ Skill かスクリプトが行い、人やエージェントが手で書かない | — | — | — |
-| 値の根拠 | — | 既存リポジトリでブランチ戦略の設定の値を決めた事例（PR・ブランチ・タグ・Release・ruleset・CI のワークフロー）か文書の箇所。番号・パス・行で指し、設定の作成の結果に残す | — | — | — |
+| ブランチ戦略の設定 | — | リポジトリのブランチ戦略・リリース・マージの方法論を表す、1 つの設定ファイルの 1 つのセクション。スプリントの起点・PR のマージ先・結合のしかた・リリースの形と版数の保存先・チャネル・承認を取る場所・マージの主体と方式・マージ前に試す場・CD の有無を持つ | — | — | `plugins/ndf/skills/pr/SKILL.md` |
+| 承認前の試用 | — | リリース承認ゲートの前に、変更を入れて使えるところ。ブランチ戦略の設定の値から、開発版のデプロイ・版上げの PR の head からのインストール・verify の試す場のどれかに決まる。pace: auto / fast を使ってよい条件になる | — | — | `docs/specifications/ndf-release-production-land-and-trunk-sprint.md` |
+| 旧い設定 | — | ブランチ戦略の設定へ移す前の、.ndf/worktree.json・.ndf/project.json・.ndf/release.json などに分かれたブランチ戦略・マージ・リリースのキー。移行のコマンドと旧い設定の検査だけが読む | — | — | `docs/specifications/ndf-context-thresholds.md` |
+| 値の根拠 | — | 既存リポジトリでブランチ戦略の設定の値を決めた事例（PR・ブランチ・タグ・Release・ruleset・CI のワークフロー）か文書の箇所。番号・パス・行で指し、設定の作成の結果に残す | — | — | `plugins/ndf/skills/refactoring/references/characterization-tests.md` |
 | 代表のリポジトリの種類の既定 | — | 代表のリポジトリの種類（web-develop・web-trunk・mobile・docs・plugin）ごとのブランチ戦略の設定の値の行。branch-strategy-presets.json に持ち、新規のリポジトリで設定を作るときに書く | — | — | — |
-| 承認の対象 | — | リリース承認ゲートで承認する PR。release_pr（版上げの PR）か production_pr（本番ブランチ宛ての各 PR）で、ブランチ戦略の設定の approval.target が決める | — | — | — |
-| 承認の受け方 | — | リリースの承認をどこで受けるか。gate（リリース承認ゲート）か review（GitHub のレビューの承認をゲートの回答として読む）で、ブランチ戦略の設定の approval.via が決める | — | — | — |
+| 承認の対象 | — | リリース承認ゲートで承認する PR。release_pr（版上げの PR）か production_pr（本番ブランチ宛ての各 PR）で、ブランチ戦略の設定の approval.target が決める | — | — | `docs/specifications/ndf-parallel-release-bundle-unmerged-sprint-prs.md` |
+| 承認の受け方 | — | リリースの承認をどこで受けるか。gate（リリース承認ゲート）か review（GitHub のレビューの承認をゲートの回答として読む）で、ブランチ戦略の設定の approval.via が決める | — | — | `plugins/ndf/skills/development-workflow/references/operation-run.md` |

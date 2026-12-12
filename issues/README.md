@@ -25,6 +25,7 @@ Issue のディレクトリの中のファイルは、種類の名前にする�
 旧い形（直下の `issue-<番号>-<内容>`）は、工程が読まない。`ndf records issues migrate` で新しい形へ移す（打つ場所と、
 人の承認が要るものの扱いは `restart` Skill の「旧い形の文書の移行」）。
 
+2026-12-12 に、閉じた Issue の文書 67 件をまとめて消した。消す前の版は [15877fb4e0 の `issues/`](https://github.com/devbasex/ai-plugins/tree/15877fb4e039c524907088fa60d170c80abc943e/issues) にある。
 11.0.x までに完了した課題の記録を置いていた `old/` は #4474 で消した。消す前の版は [eb4d652de の `issues/old/`](https://github.com/devbasex/ai-plugins/tree/eb4d652deeb08105ef65a4353aa3c58a6c92e289/issues/old) にある。
 確定した仕様は [docs/specifications/](../docs/specifications/) を、リリース済みの変更点は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) を参照する。
 

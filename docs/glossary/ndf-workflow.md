@@ -59,7 +59,7 @@ NDF が提供する工程・承認ゲート・モード・ステップの語。d
 | 確定仕様化 | — | 完了した実装計画を docs/ の確定仕様へ書き直す工程 | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | 振り返り | — | 進め方で変えることを記録し、起票の取りこぼしを拾う工程 | — | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | スプリント | `sprint` | 1 回のリリースとして出す Issue と Pull Request のセット。版数を持つプロジェクトでは 1 つのバージョンになる。期間ではなく、1 回のリリースとして出す中身で切る。工程はスプリントごとに 1 回ずつ通し、モードもスプリントで 1 つにする | ミッション、ライン | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
-| プロジェクト | — | 主リポジトリ 1 つとサブリポジトリの集まり（Neural Development Factory の定義）。リポジトリが 1 本だけのときもその場合として含む。GitHub Projects・Claude Code の project など他のサービスの名前は、そのサービスの意味のまま使う | — | — | — |
+| プロジェクト | — | 主リポジトリ 1 つとサブリポジトリの集まり（Neural Development Factory の定義）。リポジトリが 1 本だけのときもその場合として含む。GitHub Projects・Claude Code の project など他のサービスの名前は、そのサービスの意味のまま使う | — | — | `docs/specifications/ndf-ubiquitous-language.md` |
 | スプリント状態ファイル | `sprint_state` | スプリントのプラン・done・承認ゲートの記録・MVV・バージョンを持つファイル（パスは呼ぶ側が決め、手順書の例は `sprint-state.json`。目録 `sprint.json` とは別のファイル） | ミッション状態ファイル、ミッションの状態 | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | スプリント Issue | — | 「スプリントを閉じる」が閉じる対象にする Issue。スプリントの Pull Request の本文が GitHub の closing keywords（PR 本文に `Closes #123` のように書くと、マージ時にその Issue を自動で閉じる機能）か閉じる予定の参照で指す Issue と、--issues で渡した Issue の和 | ミッション課題、ミッションの課題、スプリント課題 | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
 | closing keywords | `closing_words` | GitHub の機能。Pull Request の本文に `Closes #123` のように書くと、マージのときにその Issue を自動で閉じる。キーワードは Closes / Fixes / Resolves と活用形で、Issue の参照が続く。GitHub を使う人なら誰でも知っている機能ではないため、文書では使う箇所ごとに説明を添える | 閉じる語 | — | `docs/specifications/ndf-sprint-close-referenced-issues.md` |
@@ -151,10 +151,10 @@ NDF が提供する工程・承認ゲート・モード・ステップの語。d
 | Issue のディレクトリ | — | issues/ の直下にある、名前が Issue の番号か番号の並びのディレクトリ。単独の Issue の文書、または複数の Issue が共有する設計・計画などを置く | — | — | `docs/specifications/ndf-issues-dir-per-issue.md` |
 | 閉じた Issue の文書 | — | Issue のディレクトリのうち、名前のすべての番号の Issue が GitHub で閉じているものの中の文書 | — | — | `docs/specifications/ndf-issues-dir-per-issue.md` |
 | Issue の管理先 | — | Issue かチケットを読み書きする先。.ndf/project.json の issues.primary が決める | — | — | — |
-| 本文の NDF のセクション | — | チケットの本文のうち、NDF が進捗記録と確認の表を書く部分。GitHub の Issue では本文の `## 進行` などのセクション、Redmine では本文の中に目印で囲んで置く `<pre>` のまとまり（初めて書くときは末尾に足す） | — | — | — |
+| 本文の NDF のセクション | — | チケットの本文のうち、NDF が進捗記録と確認の表を書く部分。GitHub の Issue では本文の `## 進行` などのセクション、Redmine では本文の中に目印で囲んで置く `<pre>` のまとまり（初めて書くときは末尾に足す） | — | — | `plugins/ndf/skills/development-workflow/references/issue-trackers.md` |
 | 書き込みの記録 | — | Redmine への起票と注記ごとに、送ったかと結果を手元に残す記録。応答を受け取れなかった書き込みをやり直すときに使う | — | — | — |
-| チケットのコピー | — | 前景のコマンドが Redmine から読んで手元に置いた題・本文・状態。API キーを持たないプロセスが読む | — | — | — |
+| チケットのコピー | — | 前景のコマンドが Redmine から読んで手元に置いた題・本文・状態。API キーを持たないプロセスが読む | — | — | `plugins/ndf/skills/development-workflow/references/issue-trackers.md` |
 | 前景のコマンド | — | 利用者がキーを入れて起動した会話で AI がシェルツールで打つか、利用者が端末で打つ `ndf` のコマンド。会話の中のサブエージェントが打つものも含む。`ndf relay run` が起動した会話（最初の会話と、ラッパーのシェル関数を通して `claude` と打って始めた会話を含む）、NDF が起動した AI、レーン、人のいない実行で打つものは含まない | — | — | — |
-| チケット | — | 課題管理ツールの 1 件。GitHub Issues では Issue、Redmine ではチケットを指す。手順の本文はツールによらずこの語で書く | — | — | — |
+| チケット | — | 課題管理ツールの 1 件。GitHub Issues では Issue、Redmine ではチケットを指す。手順の本文はツールによらずこの語で書く | — | — | `plugins/ndf/skills/development-workflow/references/issue-trackers.md` |
 | 課題管理ツールごとの事情 | — | GitHub Issues と Redmine で違う、チケットを指す書き方・コマンド・状態・本文と注記の使い分け・GitHub だけの概念の対応先などを、セクションごとに並べて持つ参照文書。手順はこの文書のセクションを指す | — | — | `plugins/ndf/skills/development-workflow/references/issue-trackers.md` |
-| 作業の全体のブランチ | — | 1 回のスプリントの作業を集め、承認ゲートを通ってベースブランチへ入るブランチ。今は `sprint/<名前>` で、Issue ごとのブランチ（`feat/issue-<番号>-<名前>`）はここから切る。`redmine` のリポジトリでは `<branch_prefix><番号>-<要約>` も含む | — | — | — |
+| 作業の全体のブランチ | — | 1 回のスプリントの作業を集め、承認ゲートを通ってベースブランチへ入るブランチ。今は `sprint/<名前>` で、Issue ごとのブランチ（`feat/issue-<番号>-<名前>`）はここから切る。`redmine` のリポジトリでは `<branch_prefix><番号>-<要約>` も含む | — | — | `plugins/ndf/skills/development-workflow/references/issue-trackers.md` |

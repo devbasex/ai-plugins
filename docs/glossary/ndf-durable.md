@@ -35,19 +35,18 @@
 | 眠りのループ | — | 本体（入れ子の関数を除く）で sleep を呼ぶ for / while のループ。再試行と待ちの両方が当たり、lib/waits.py の外では構造チェックが落とす（#2343） | — | — | `docs/specifications/ndf-limits-declaration-and-retry-policy.md` |
 | 最後の照会 | — | 待ちの次の眠りが上限を超えるとき、残りの秒だけ眠った後に上限の時刻に打つ 1 回の照会（#2343） | — | — | `docs/specifications/ndf-limits-declaration-and-retry-policy.md` |
 | 本体 | — | エントリポイントの仕事の中身を持つ関数。実行の核が呼び、結果 JSON か終了コードを返す（#2337） | — | — | `docs/specifications/ndf-lease-stage-and-concurrent-runs.md` |
-| ステートマシン | `machine_id` | 工程の並びと、それぞれの状態を持つ表。計画のステートマシン・レーンのステートマシン・スプリントのステートマシンの 3 つの階層がある。今の `sprint.json` を置き換える | 進行表 | — | — |
-| スプリントのステートマシン | — | スプリント 1 つの工程の行と状態を持つステートマシン。スプリント 1 つにつき 1 つ | — | — | — |
-| レーンのステートマシン | — | レーン 1 つの中のスプリントの順番表を持つステートマシン。レーンの conductor が持つ | — | — | — |
-| 計画のステートマシン | — | 開発計画 1 つのレーンの配列と、レーンをまたぐ決まりを持つステートマシン。オーガナイザーが持つ | — | — | — |
-| 終了のマーカー | — | 工程の出力が入出力規約に合ったときに、ステートマシンの行へ付ける「終了」の記録 | — | — | — |
-| 入出力規約 | — | 工程とステップが受け取る入力と、終わったときに返す出力の JSON の形 | — | — | — |
-| 工程の定義 | — | モードの工程の並びと、工程ごとのアクティビティの並び・入出力規約の参照・順序の属性を持つ、Serverless Workflow の書式の JSON 文書 | — | — | — |
-| 組み換え | — | スプリントのまとめの振り返りの後に、次以降のスプリントの順番表を必要なときだけ変える工程 | — | — | — |
-| アクティビティ | — | 工程の中の実行 1 つ。DBOS のステップ 1 つで流し、入力の範囲と出力の規約を持つ。プラン 1 本の実行・承認ゲートの回答の待ち・記録の 3 種類がある。プランのステップとは別 | — | — | — |
+| ステートマシン | `machine_id` | 工程の並びと、それぞれの状態を持つ表。計画のステートマシン・レーンのステートマシン・スプリントのステートマシンの 3 つの階層がある。今の `sprint.json` を置き換える | 進行表 | — | `plugins/ndf/skills/development-workflow/references/approval-answer.md` |
+| スプリントのステートマシン | — | スプリント 1 つの工程の行と状態を持つステートマシン。スプリント 1 つにつき 1 つ | — | — | `plugins/ndf/skills/development-workflow/references/approval-answer.md` |
+| レーンのステートマシン | — | レーン 1 つの中のスプリントの順番表を持つステートマシン。レーンの conductor が持つ | — | — | `docs/specifications/ndf-parallel-resume-lost-lanes.md` |
+| 計画のステートマシン | — | 開発計画 1 つのレーンの配列と、レーンをまたぐ決まりを持つステートマシン。オーガナイザーが持つ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
+| 終了のマーカー | — | 工程の出力が入出力規約に合ったときに、ステートマシンの行へ付ける「終了」の記録 | — | — | `plugins/ndf/skills/progress-tracking/SKILL.md` |
+| 工程の定義 | — | モードの工程の並びと、工程ごとのアクティビティの並び・入出力規約の参照・順序の属性を持つ、Serverless Workflow の書式の JSON 文書 | — | — | `docs/specifications/ndf-progress-check-stage-output.md` |
+| 組み換え | — | スプリントのまとめの振り返りの後に、次以降のスプリントの順番表を必要なときだけ変える工程 | — | — | `docs/specifications/ndf-rebuild.md` |
+| アクティビティ | — | 工程の中の実行 1 つ。DBOS のステップ 1 つで流し、入力の範囲と出力の規約を持つ。プラン 1 本の実行・承認ゲートの回答の待ち・記録の 3 種類がある。プランのステップとは別 | — | — | `docs/specifications/ndf-project-flow-close-and-unversioned-records.md` |
 | ステートマシンのワークフロー | — | スプリントのステートマシン 1 つを、登録した工程の定義に沿って流す DBOS のワークフロー。実行のたびに ID が替わり、ステートマシンの ID は変わらない | — | — | — |
-| 進行の事象 | — | ステートマシンへの変更 1 件の記録。誰が・いつ・何を・理由と変更後の状態を持ち、追記だけで残す。行の今の状態は最新の事象から引く | — | — | — |
+| 進行の事象 | — | ステートマシンへの変更 1 件の記録。誰が・いつ・何を・理由と変更後の状態を持ち、追記だけで残す。行の今の状態は最新の事象から引く | — | — | `docs/specifications/ndf-rebuild.md` |
 | ステートマシンの DB | — | 計画・レーン・スプリントのステートマシンと進行の事象を置く 1 つのデータベース。URL で指し、ローカルは SQLite、Factory は PostgreSQL。DBOS の記録はローカルでは実行のキーごとのファイルに分け、置かない（#1142 の決定 81） | — | — | `docs/specifications/ndf-rebuild.md` |
-| 定義の改訂 | — | スプリントのステートマシンの定義のスナップショットの番号（`rev`）。作成で 1 になり、範囲とモードの変更で 1 ずつ上がる。工程の行は定義の改訂と工程の名前の組で決まる。定義の文書のバージョン（`document.version`）と MVV の改訂とは別 | — | — | — |
+| 定義の改訂 | — | スプリントのステートマシンの定義のスナップショットの番号（`rev`）。作成で 1 になり、範囲とモードの変更で 1 ずつ上がる。工程の行は定義の改訂と工程の名前の組で決まる。定義の文書のバージョン（`document.version`）と MVV の改訂とは別 | — | — | `docs/specifications/ndf-stage-reopen-and-approval-hold.md` |
 | 停止理由の種類 | — | 手順のスクリプトとプランが停止理由を、閉じた語彙の 1 語で表したもの。結果 JSON の `cause.kind` に入る。人の読む文（`cause.detail`）とは別で、ルートはこれだけで決まる | — | — | `docs/specifications/ndf-rebuild-scripted-flow.md` |
 | 停止理由の表 | — | 停止理由の種類ごとに、意味・既定のルート・再試行の方針・標準の誤りの型を持つデータ（`plugins/ndf/contracts/causes/`） | — | — | `docs/specifications/ndf-rebuild-scripted-flow.md` |
 | ルート | `route` | 止まったステップや工程の次に進む先。プランのステップ・`retry`（待って実行し直す）・判断の呼び出し・人へのどれか | 行き先 | — | `docs/specifications/ndf-rebuild-scripted-flow.md` |
@@ -62,6 +61,5 @@
 | 書き込みの順番の記録 | `write-gate` | NDF の GitHub への書き込みがマシン全体で順番を取るための記録（<OS のユーザーのホーム>/.local/state/ndf-github/write-gate.json）。次の書き込みの時刻・内容を作る書き込みの時刻の一覧・待ちの終わりを持つ | — | — | `docs/specifications/ndf-github-write-gate.md` |
 | 内容を作る書き込み | `content` | REST の POST と、GraphQL の create・add で始まる mutation。マシン全体で 1 分 80 件・1 時間 500 件のウィンドウで数え（github.content-window.minute・github.content-window.hour）、上限に達したときだけウィンドウが空くまで待つ | — | — | `docs/specifications/ndf-github-write-gate.md` |
 | 二次レート制限 | — | GitHub が一次の上限とは別に、短い間の書き込みの多さ・同時の要求の多さで断る上限。403 か 429 と本文の secondary rate limit で返る | — | — | `docs/specifications/ndf-github-write-gate.md` |
-| 子の記録 | `steps/<ステップ>.pid.json` | プランのステップが起動した子のプロセスについて、状態の保存先の steps/<ステップ>.pid.json に書く記録。子が終われば消え、プランの親が落ちると残る。やり直しの前に読み、前の回の子が残っていれば止める | — | — | — |
-| 起動のマーカー | `NDF_STEP_LAUNCH` | プランのステップが子の環境へ渡す、起動 1 回ごとの一意な値（NDF_STEP_LAUNCH）。子孫は環境を引き継ぐので、別のセッションへ出た子孫もこの値で見つけて止める | — | — | — |
-| 子の記録の期限 | `plan.child-lease` | 別のホストの子の記録を、その親がまだ動いているとみなす長さ。子の記録の最後に動いた時刻（seen）から数え、過ぎた記録は外してステップを打つ。値は contracts/limits/plan.child-lease.json に置く | — | — | — |
+| 子の記録 | `steps/<ステップ>.pid.json` | プランのステップが起動した子のプロセスについて、状態の保存先の steps/<ステップ>.pid.json に書く記録。子が終われば消え、プランの親が落ちると残る。やり直しの前に読み、前の回の子が残っていれば止める | — | — | `docs/specifications/ndf-relay-background-wait.md` |
+| 起動のマーカー | `NDF_STEP_LAUNCH` | プランのステップが子の環境へ渡す、起動 1 回ごとの一意な値（NDF_STEP_LAUNCH）。子孫は環境を引き継ぐので、別のセッションへ出た子孫もこの値で見つけて止める | — | — | `docs/specifications/ndf-stage-reopen-and-approval-hold.md` |
