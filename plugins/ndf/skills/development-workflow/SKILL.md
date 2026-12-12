@@ -13,6 +13,20 @@ description: "Classify a change into 5 workflow modes and route it to the requir
 
 ステップ・パイプライン・セッションなどの語の意味は [references/glossary.md](references/glossary.md) にある。
 
+## 初期開発（`phase` が `initial`）
+
+**`.ndf/project.json` の `phase` が `initial` のリポジトリでは、この Skill は「Issue の番号を決めて `ndf run` を打ち、結果を報告する」だけで終わる。ここで読み終えてよい（以降のセクションは初期開発でないリポジトリの流れ）。** モード判定・承認ゲート・フェーズごとのプランは使わない。工程はスクリプトが最後まで進める。
+
+```bash
+ndf run 5741 5742 --lanes 5 --release patch   # Issue ごとに 作業場所 → コード → 検査 → PR → CI とマージ → 片付け
+```
+
+- 形は `ndf run <Issue の番号>... [--lanes 5] [--release patch|minor|major]`。止まったら同じコマンドを実行すると続きから進む。結果は JSON と読める文で、Issue ごとのマージした PR か、止まった工程と理由が返る。Issue 無しの `ndf run --release <幅>` はバージョンを上げて出すだけを行う
+- リクエストが Issue になっていなければ、要点だけの短い Issue を起票してから打つ
+- 長く動くので Bash の `run_in_background` で打ち、完了の通知を待つ。待つ間に別の作業を進めてよい
+- 止まった Issue があれば、理由を利用者に伝え、直せるものは直してもう一度実行する
+- **途中で承認を聞かない。** 人に聞くのは、検証用の環境の外に残る取り返しのつかない操作の直前だけである
+
 ## 判定する単位
 
 **工程はスプリント単位で 1 回ずつ通す。** スプリントは、1 つのバージョンとして出す課題と Pull Request のセットである。
@@ -407,16 +421,7 @@ CI の結果の監視が読んだ結論と改修の回数は、プランの状�
 承認ゲート・区分のある質問・終わり・続けられないときは、最後の応答の末尾にセグメントの報告を置いてセグメントを終える（[asking.md](references/asking.md) の「人のいない実行」）。
 **判定結果を出したところはセグメントの終わりに当たらない。** `次のコマンド:` を打って続け、打たずに終えようとすると Stop の hook が変更を要求する。
 
-**工程は 3 層（conductor / supervisor / worker）へ出し、既定はプラン（`ndf plan`）である。**
-conductor がフェーズごとにプランをキューで流す（[references/waiting.md](references/waiting.md) の「スプリントを流すコマンド」）。
-テンプレートか要る設定が無いときだけ、`Agent` で supervisor を起動する
-（[references/agent-layers.md](references/agent-layers.md) の「プランで流すか supervisor で回すか」）。
-**11.x では #3092 がステージのプランの書き出しを足すまでテンプレートが無いため、すべてのフェーズを supervisor で回す。**
-**承認ゲートで止まれるのは conductor だけである。** 起動の指示・報告の形・モデルの基準・到達点の置き直しも `agent-layers.md` にある。
-
-**工程の進捗記録はスプリントのステートマシン（`ndf progress`）が持つ。** supervisor は進捗記録を打たず、
-この Skill も `progress-tracking` も起動しない。フェーズレポートを受け取った conductor が、そのフェーズの工程を
-`ndf progress finish` で終える。規則は `agent-layers.md` の「conductor → supervisor」にある。
+**工程は 3 層（conductor / supervisor / worker）へ出し、既定はプラン（`ndf plan`）である。** フェーズごとにプランをキューで流し、テンプレートが無いときだけ supervisor を起動する（[references/waiting.md](references/waiting.md)・[references/agent-layers.md](references/agent-layers.md)）。承認ゲートで止まれるのは conductor だけで、進捗記録は `ndf progress` が持つ（supervisor は打たない。この Skill も `progress-tracking` も起動しない）。
 
 ### 会話をまたいで続ける
 
@@ -436,14 +441,7 @@ conductor がフェーズごとにプランをキューで流す（[references/w
 
 出す時点・アナウンス・新しい会話が状態を戻す手順は、`context-window.md` の「新しい会話で戻す」にある。再開した作業場所に旧い形の Issue の文書があれば、`restart` の[旧い形の文書の移行](../restart/SKILL.md#旧い形の文書の移行)のとおり `ndf records issues migrate` で移す。工程を止めるのは、今回の工程が読む文書を移せないか、その移行が承認を待つときだけである。ほかの Issue の文書の承認待ちは、`next` が返した工程を進めながら並行して聞く。承認が必要なものは `propose` で一覧を保存して聞き、利用者の回答を受けてから `answer --sha256 --via` で記録する（回答が無いまま打たない）。
 
-**カットポイントの再起動はラッパーが自動で行う（Claude Code だけ）。** 利用者が `claude` と打つと alias がラッパーを挟む。
-ラッパーは conductor が出した `ndf-next` のブロックを拾い、`/exit`・プラグインの更新・次のセッションの起動を行う。始め方・止め方・上限は [references/relay.md](references/relay.md)、利用上限でのアカウントの切り替えは [references/relay-accounts.md](references/relay-accounts.md)、バックグラウンドの作業が残る間の待ち方は [references/relay-background.md](references/relay-background.md) にある。
-**ブロックの前に次の Bash を 1 回実行し、結果の `summary`（アナウンス）をブロックの直前へそのままコピーする**（運用上限で止められた後は打たない。guard が止める）。
-`metrics.inside` が偽か失敗ならラッパーの外である（書き方は `context-window.md` の「新しい会話で戻す」）。
-
-```bash
-ndf relay notice || echo outside
-```
+**カットポイントの再起動はラッパーが自動で行う（Claude Code だけ）。** conductor は `ndf-next` のブロックの前に `ndf relay notice || echo outside` を 1 回打ち、結果の `summary` をブロックの直前へコピーする（運用上限で止められた後は打たない）。始め方・止め方は [references/relay.md](references/relay.md)、アカウントの切り替えは [references/relay-accounts.md](references/relay-accounts.md)、バックグラウンドの待ち方は [references/relay-background.md](references/relay-background.md) にある。
 
 **人がその場にいて指示を変えたいときは、conductor へ伝える。** 次のフェーズから反映する。
 
