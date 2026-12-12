@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ._axes import CTX, axes
+
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,7 +31,7 @@ UNCHANGED = {"path": "a.py", "line": 5}
 def _parked(**other) -> tuple[journal_mod.FindingJournal, dict]:
     """変えていない行の major を直さずに残したジャーナルと、その行。"""
     journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(**(UNCHANGED | other))], ITEMS, V11)
+    journal.enter(2, [_told(**(UNCHANGED | other))], ITEMS, V11, ctx=CTX)
     journal.sort(TOUCHED)
     row = journal.rows["r2-1"]
     assert row[PARKED] is True
@@ -98,9 +100,9 @@ def test_issue_3780_5_sort_parks_a_major_on_an_unchanged_line_and_keeps_the_rest
         _told("変えていない行", **UNCHANGED),
         _told("変えた行", path="a.py", line=10),
         _told("critical", severity="critical", **UNCHANGED),
-        _told("秘密", protect=["secret"], **UNCHANGED),
+        _told("秘密", protect=["secret"], attacker="利用者の操作", route="入力から保存まで", **UNCHANGED),
     ]
-    keys = journal.enter(2, raised)
+    keys = journal.enter(2, raised, ctx=CTX)
     parked = journal.sort(TOUCHED)
     assert parked == frozenset({journal.rows["r2-1"]["key"]}) and parked < keys
     assert [f["text"] for f in journal.pending([])[0]] == ["変えた行", "critical", "秘密"]
@@ -117,7 +119,7 @@ def test_issue_3780_5_sort_parks_a_major_on_an_unchanged_line_and_keeps_the_rest
 )
 def test_issue_3780_5_parked_finding_raised_again_is_unparked(again: dict) -> None:
     journal, row = _parked()
-    keys = journal.enter(3, [_told(**again)])
+    keys = journal.enter(3, [_told(**again)], ctx=CTX)
     assert row["key"] in keys
     assert journal.sort(TOUCHED) == frozenset()
     assert PARKED not in row and journal.handable() == [row]
@@ -126,14 +128,14 @@ def test_issue_3780_5_parked_finding_raised_again_is_unparked(again: dict) -> No
 
 def test_a_dot_slash_path_is_saved_without_it() -> None:
     journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(path="./a.py", line=10)])
+    journal.enter(2, [_told(path="./a.py", line=10)], ctx=CTX)
     journal.sort(TOUCHED)
     assert journal.rows["r2-1"]["path"] == "a.py"
 
 
 def test_issue_3780_any_report_of_the_round_on_a_changed_line_proceeds() -> None:
     journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(**UNCHANGED), _told(path="a.py", line=10)])
+    journal.enter(2, [_told(**UNCHANGED), _told(path="a.py", line=10)], ctx=CTX)
     assert journal.sort(TOUCHED) == frozenset()
 
 
@@ -144,7 +146,7 @@ def test_issue_3780_any_report_of_the_round_on_a_changed_line_proceeds() -> None
 def test_issue_3780_5_parked_finding_raised_again_is_unparked_without_sorting(again: dict) -> None:
     journal, row = _parked()
     # 通常の報告が先に届いても、見送りを解いた報告の位置が残る
-    journal.enter(3, [_told(**UNCHANGED), _told(path="a.py", line=7, **again)])
+    journal.enter(3, [_told(**UNCHANGED), _told(path="a.py", line=7, **again)], ctx=CTX)
     assert journal.sort(TOUCHED) == frozenset()
     assert PARKED not in row and journal.handable() == [row]
     assert (row["path"], row["line"]) == ("a.py", 7)
@@ -153,14 +155,14 @@ def test_issue_3780_5_parked_finding_raised_again_is_unparked_without_sorting(ag
 
 def test_a_parked_finding_unparked_by_sorting_keeps_its_round_and_places_the_line_in_the_current_one() -> None:
     journal, row = _parked()
-    journal.enter(3, [_told(path="a.py", line=10)])
+    journal.enter(3, [_told(path="a.py", line=10)], ctx=CTX)
     journal.sort(TOUCHED)
     assert (row["round"], row["line"], row[journal_mod.PLACED_ROUND]) == (2, 10, 3)
 
 
 def test_a_new_finding_takes_the_place_of_the_report_on_a_changed_line() -> None:
     journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(**UNCHANGED), _told(path="a.py", line=10)])
+    journal.enter(2, [_told(**UNCHANGED), _told(path="a.py", line=10)], ctx=CTX)
     journal.sort(TOUCHED)
     row = journal.rows["r2-1"]
     assert (row["path"], row["line"]) == ("a.py", 10)
@@ -168,14 +170,14 @@ def test_a_new_finding_takes_the_place_of_the_report_on_a_changed_line() -> None
 
 def test_parked_finding_raised_again_unconfirmed_is_unparked() -> None:
     journal, row = _parked()
-    journal.enter(3, [_told(**UNCHANGED)])
+    journal.enter(3, [_told(**UNCHANGED)], ctx=CTX)
     journal.sort(TOUCHED, {"r2-1"})
     assert PARKED not in row
 
 
 def test_parked_finding_not_asked_to_the_judge_stays_parked() -> None:
     journal, row = _parked()
-    journal.enter(3, [_told(**UNCHANGED)])
+    journal.enter(3, [_told(**UNCHANGED)], ctx=CTX)
     assert journal.sort(TOUCHED) == frozenset({row["key"]})
     assert row[PARKED] is True and journal.handable() == []
 
@@ -188,7 +190,7 @@ def test_a_finding_left_parked_rewrites_the_reason_from_this_rounds_reports(agai
     journal, row = _parked()
     row[leftover_decide.PARKED_MERGED] = leftover_decide.PARKED_BASE
     row[leftover_decide.PARKED_ON_LINE] = not on_line
-    journal.enter(3, [_told(**again)])
+    journal.enter(3, [_told(**again)], ctx=CTX)
     assert journal.sort(TOUCHED) == frozenset({row["key"]})
     assert row[leftover_decide.PARKED_ON_LINE] is on_line
     assert leftover_decide.PARKED_MERGED not in row
@@ -200,7 +202,7 @@ def test_a_finding_left_parked_rewrites_the_reason_from_this_rounds_reports(agai
 def test_a_parked_finding_takes_the_carried_url_as_prior_only_without_an_issue(held: bool) -> None:
     url = "https://github.com/o/r/issues/1"
     journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(**UNCHANGED)], ITEMS, V11)
+    journal.enter(2, [_told(**UNCHANGED)], ITEMS, V11, ctx=CTX)
     row = journal.rows["r2-1"]
     journal.filed.append((leftover_decide.normalized(row["text"]), url))
     if held:
@@ -212,9 +214,9 @@ def test_a_parked_finding_takes_the_carried_url_as_prior_only_without_an_issue(h
 
 def test_a_finding_that_once_proceeded_keeps_proceeding() -> None:
     journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(path="a.py", line=10)])
+    journal.enter(2, [_told(path="a.py", line=10)], ctx=CTX)
     journal.sort(TOUCHED)
-    journal.enter(3, [_told(**UNCHANGED)])
+    journal.enter(3, [_told(**UNCHANGED)], ctx=CTX)
     assert journal.sort(Touched()) == frozenset()
     assert journal.handable() == [journal.rows["r2-1"]]
 
@@ -222,26 +224,26 @@ def test_a_finding_that_once_proceeded_keeps_proceeding() -> None:
 def test_a_new_finding_the_judge_is_not_asked_about_is_still_sorted() -> None:
     """内容の違う重い報告があって判定役へ渡さない新しい指摘も、線引きの対象である。"""
     journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(**UNCHANGED), _told(path="a.py", line=6)])
+    journal.enter(2, [_told(**UNCHANGED), _told(path="a.py", line=6)], ctx=CTX)
     assert journal.fresh == []
     assert journal.sort(TOUCHED) == frozenset({journal.rows["r2-1"]["key"]})
 
 
 def test_a_fixed_finding_coming_back_on_an_unchanged_line_proceeds() -> None:
     journal = journal_mod.FindingJournal()
-    journal.enter(1, [_told(**UNCHANGED)])
+    journal.enter(1, [_told(**UNCHANGED)], ctx=CTX)
     journal.apply_fix([{"id": "r1-1", "outcome": fin.FIXED}], [], 1)
-    journal.enter(2, [_told(**UNCHANGED)])
+    journal.enter(2, [_told(**UNCHANGED)], ctx=CTX)
     assert journal.returned == ["r1-1"] and journal.raised_ids == ["r1-1"]
     assert journal.sort(Touched()) == frozenset()
-    journal.enter(3, [])
+    journal.enter(3, [], ctx=CTX)
     assert journal.returned == [] and journal.raised_ids == []
 
 
 @pytest.mark.parametrize("again", [pytest.param({}, id="sorted"), pytest.param({"severity": "critical"}, id="unparked-on-entry")])
 def test_a_report_without_a_path_keeps_the_place_and_its_commit(again: dict) -> None:
     journal, row = _parked()
-    journal.enter(3, [_told(**again)])
+    journal.enter(3, [_told(**again)], ctx=CTX)
     journal.sort(TOUCHED, {"r2-1"})
     assert PARKED not in row
     assert (row["path"], row["line"]) == ("a.py", 5) and journal_mod.PLACED_ROUND not in row
@@ -250,7 +252,7 @@ def test_a_report_without_a_path_keeps_the_place_and_its_commit(again: dict) -> 
 @pytest.mark.parametrize("sorted_", [pytest.param(True, id="sorted"), pytest.param(False, id="not-sorted")])
 def test_an_unparking_report_without_a_path_takes_the_place_of_another_report(sorted_: bool) -> None:
     journal, row = _parked()
-    journal.enter(3, [_told(severity="critical"), _told(path="a.py", line=7)])
+    journal.enter(3, [_told(severity="critical"), _told(path="a.py", line=7)], ctx=CTX)
     if sorted_:
         journal.sort(TOUCHED)
     assert PARKED not in row
@@ -263,7 +265,7 @@ def test_an_unparking_report_without_a_path_takes_the_place_of_another_report(so
 )
 def test_sorting_prefers_the_report_on_a_changed_line(first: dict) -> None:
     journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(**first), _told(path="a.py", line=10)])
+    journal.enter(2, [_told(**first), _told(path="a.py", line=10)], ctx=CTX)
     assert journal.sort(TOUCHED) == frozenset()
     row = journal.rows["r2-1"]
     assert (row["path"], row["line"]) == ("a.py", 10)
@@ -275,7 +277,7 @@ def test_sorting_prefers_the_report_on_a_changed_line(first: dict) -> None:
 )
 def test_an_unparking_report_without_a_line_takes_the_line_of_another_report(first: dict) -> None:
     journal, row = _parked()
-    journal.enter(3, [_told(**first), _told(path="a.py"), _told(path="a.py", line=7)])
+    journal.enter(3, [_told(**first), _told(path="a.py"), _told(path="a.py", line=7)], ctx=CTX)
     assert (row["path"], row["line"]) == ("a.py", 7)
 
 
@@ -285,7 +287,7 @@ def test_an_unparking_report_without_a_line_takes_the_line_of_another_report(fir
 )
 def test_sorting_prefers_a_line_over_a_file_only_report_only_when_it_takes_a_comment(commentable, line) -> None:
     journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(path="a.py"), _told(**UNCHANGED)])
+    journal.enter(2, [_told(path="a.py"), _told(**UNCHANGED)], ctx=CTX)
     assert journal.sort(TOUCHED._replace(commentable={"a.py": commentable}), {"r2-1"}) == frozenset()
     assert threads.location(journal.rows["r2-1"]) == ("a.py", line)
 
@@ -296,7 +298,7 @@ def test_sorting_prefers_a_line_over_a_file_only_report_only_when_it_takes_a_com
 )
 def test_sorting_never_places_a_line_outside_the_pr_diff(reports: tuple[int, ...], line) -> None:
     journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(path="a.py", line=n) for n in reports])
+    journal.enter(2, [_told(path="a.py", line=n) for n in reports], ctx=CTX)
     # 5 行目は変えていない行なので、判定役の回答が無い扱いにして、両方の出し直しを進む側にする
     assert journal.sort(TOUCHED._replace(commentable={"a.py": frozenset({5})}), {"r2-1"}) == frozenset()
     assert threads.location(journal.rows["r2-1"]) == ("a.py", line)
@@ -308,7 +310,7 @@ def test_sorting_never_places_a_line_outside_the_pr_diff(reports: tuple[int, ...
 )
 def test_sorting_replaces_an_unparking_line_outside_the_pr_diff(others: tuple[int, ...], line) -> None:
     journal, row = _parked()
-    journal.enter(3, [_told(severity="critical", path="a.py", line=99), *(_told(path="a.py", line=n) for n in others)])
+    journal.enter(3, [_told(severity="critical", path="a.py", line=99), *(_told(path="a.py", line=n) for n in others)], ctx=CTX)
     journal.sort(TOUCHED)
     assert (threads.location(row), row[journal_mod.PLACED_ROUND]) == (("a.py", line), 3)
     assert row["line"] == (line or 99)
@@ -317,7 +319,7 @@ def test_sorting_replaces_an_unparking_line_outside_the_pr_diff(others: tuple[in
 @pytest.mark.parametrize(("number", "line"), [(5, 5), (99, None)])
 def test_sorting_checks_the_line_the_thread_reads_from_the_text(number: int, line) -> None:
     journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(f"a.py:{number} が落ちる", severity="critical", section="a.py#f")])
+    journal.enter(2, [_told(f"a.py:{number} が落ちる", severity="critical", section="a.py#f")], ctx=CTX)
     journal.sort(TOUCHED)
     assert threads.location(journal.rows["r2-1"]) == ("a.py", line)
 
@@ -325,11 +327,11 @@ def test_sorting_checks_the_line_the_thread_reads_from_the_text(number: int, lin
 @pytest.mark.parametrize("sorted_", [pytest.param(True, id="sorted"), pytest.param(False, id="not-sorted")])
 def test_a_parked_line_outside_the_pr_diff_is_not_posted_when_it_proceeds_without_a_path(sorted_: bool) -> None:
     journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(path="a.py", line=99)])
+    journal.enter(2, [_told(path="a.py", line=99)], ctx=CTX)
     journal.sort(TOUCHED)
     row = journal.rows["r2-1"]
     assert (row[PARKED], row["line"]) == (True, 99)
-    journal.enter(3, [_told(severity="critical")])
+    journal.enter(3, [_told(severity="critical")], ctx=CTX)
     if sorted_:
         journal.sort(TOUCHED)
     assert PARKED not in row and row["line"] == 99
@@ -389,14 +391,14 @@ def test_touched_since_a_commit_that_is_not_local_raises(wt: Path) -> None:
 def test_changed_lines_are_needed_only_for_findings_to_sort() -> None:
     journal, _ = _parked()
     assert journal.sortable()
-    journal.enter(3, [], ITEMS, V11)
+    journal.enter(3, [], ITEMS, V11, ctx=CTX)
     assert not journal.sortable()
 
 
 @pytest.mark.parametrize(("severity", "wanted"), [("minor", False), ("nit", False), ("major", True), ("critical", True)])
 def test_changed_lines_are_not_read_for_new_light_findings(severity: str, wanted: bool) -> None:
     journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(severity=severity, **UNCHANGED)], ITEMS, V11)
+    journal.enter(2, [_told(severity=severity, **UNCHANGED)], ITEMS, V11, ctx=CTX)
     assert journal.sortable() is wanted
 
 
@@ -413,7 +415,7 @@ def test_a_round_without_the_line_drawing_hands_over_a_parked_finding_raised_aga
     tmp_path: Path, full: bool, severity: str, number: int, posted
 ) -> None:
     journal, row = _parked()
-    journal.enter(3, [_told(severity=severity, path="a.py", line=number)], ITEMS, V11)
+    journal.enter(3, [_told(severity=severity, path="a.py", line=number)], ITEMS, V11, ctx=CTX)
     diff = tmp_path / "full.diff"
     diff.write_text("diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -7 +7 @@\n-x\n+y\n", encoding="utf-8")
     run = SimpleNamespace(journal=journal, last_target=None)
@@ -429,7 +431,7 @@ def test_the_judge_is_not_asked_the_kinds_when_another_report_is_on_a_changed_li
     journal = journal_mod.FindingJournal()
     # 軽い重大度の出し直しは内容の違う重い報告に数えないので、指摘は判定役へ渡す候補に残る
     told = [_told(mvv="Value 1", **UNCHANGED), _told(severity="minor", mvv="Value 1", path="a.py", line=10)]
-    journal.enter(2, told, ITEMS, V11)
+    journal.enter(2, told, ITEMS, V11, ctx=CTX)
     assert journal.fresh == ["r2-1"]
     assert not drive._wants_tracks(SimpleNamespace(journal=journal), TOUCHED)  # type: ignore[arg-type]
 
@@ -437,7 +439,7 @@ def test_the_judge_is_not_asked_the_kinds_when_another_report_is_on_a_changed_li
 @pytest.mark.parametrize(("returned", "wanted"), [pytest.param([], True, id="new"), pytest.param(["r2-1"], False, id="returned")])
 def test_the_judge_is_not_asked_the_kinds_of_a_returned_finding(returned: list[str], wanted: bool) -> None:
     journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(mvv="Value 1", **UNCHANGED)], ITEMS, V11)
+    journal.enter(2, [_told(mvv="Value 1", **UNCHANGED)], ITEMS, V11, ctx=CTX)
     journal.returned = returned
     assert drive._wants_tracks(SimpleNamespace(journal=journal), TOUCHED) is wanted  # type: ignore[arg-type]
 
@@ -456,7 +458,7 @@ def test_line_origin_does_not_confirm_the_confirmed_head_again(confirmed: str, a
 
 def _said(text: str, path: str = "doc.md", line: int = 1, severity: str = "major", **other) -> dict:
     """相手役の出力の指摘 1 件。既定の位置（`doc.md` の 1 行目）は、どのラウンドの修正も変えない行。"""
-    return {"text": text, "severity": severity, "impact": IMPACT, "path": path, "line": line, **other}
+    return {"text": text, **axes(severity), "impact": IMPACT, "path": path, "line": line, **other}
 
 
 def _rounds(tmp_path: Path, capsys, monkeypatch, wt: Path, *said: list, extra: tuple[str, ...] = ()) -> tuple[Fake, dict, dict]:
@@ -488,7 +490,7 @@ def test_issue_3780_2_only_unchanged_majors_and_minors_in_round_two_converge(wt:
     [
         pytest.param(_said("変えた行の指摘", path="fix0.txt"), id="changed-line"),
         pytest.param(_said("critical の指摘", severity="critical"), id="critical"),
-        pytest.param(_said("秘密の指摘", protect=["secret"]), id="secret"),
+        pytest.param(_said("秘密の指摘", protect=["secret"], attacker="利用者の操作", route="入力から保存まで"), id="secret"),
     ],
 )
 def test_issue_3780_5_round_two_findings_that_proceed_are_fixed(wt: Path, tmp_path: Path, capsys, monkeypatch, finding: dict) -> None:
@@ -498,7 +500,9 @@ def test_issue_3780_5_round_two_findings_that_proceed_are_fixed(wt: Path, tmp_pa
 
 
 def test_issue_3780_5_a_protected_major_alone_does_not_launch_the_judge(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    fake, _, _ = _rounds(tmp_path, capsys, monkeypatch, wt, [_said("秘密の指摘", protect=["secret"])])
+    fake, _, _ = _rounds(
+        tmp_path, capsys, monkeypatch, wt, [_said("秘密の指摘", protect=["secret"], attacker="利用者の操作", route="入力から保存まで")]
+    )
     assert len(fake.judged) == 1 and fake.calls.count("claude") == 2
 
 
@@ -582,6 +586,7 @@ def test_issue_4850_18_findings_outside_the_pr_changes_are_parked() -> None:
             _told("両方の行", path="base.py", line=2),
             _told("両方の行", path="pr.py", line=2),
         ],
+        ctx=CTX,
     )
     parked = journal.park_merged(list(journal.rows), lambda row: row["path"].removesuffix(".py"))
     assert parked == ["r2-1", "r2-2"]
@@ -608,6 +613,7 @@ def test_issue_4850_18_an_unknown_finding_of_a_protect_kind_is_not_parked(marks:
             _told("判定できない行", severity="critical", path="unknown.py", line=1),
             _told("main の行", severity="critical", path="base.py", line=1),
         ],
+        ctx=CTX,
     )
     for row in journal.rows.values():
         row |= marks

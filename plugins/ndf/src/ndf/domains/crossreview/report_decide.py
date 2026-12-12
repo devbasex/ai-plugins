@@ -31,13 +31,10 @@ _OPEN = re.compile(re.escape(OPEN_MARK) + r"(?P<json>[^\n]*) -->")
 # どの MVV かを表す文字列（`records.mvv.Snapshot.identity`）
 # 反する項目（`Value 5`・`P1` など）
 MVV = mvv_decide.REVIEW_ITEM
-# 重さを、修正担当へ渡す重さに固定したか（`Value`・`Vision`・`Mission` に反する指摘）と、固定する前の重さ
-PINNED = "mvv_pinned"
-UNPINNED = "unpinned_severity"
-# 上の 3 つを決めたときの MVV の識別子
+# 上を決めたときの MVV の識別子（MVV の項目は記録だけで、重さを固定しない。#5271）
 JUDGED = mvv_decide.REVIEW_JUDGED
-# 上の 4 つの欄
-MARKS = (MVV, PINNED, JUDGED, UNPINNED)
+# 上の 2 つの欄
+MARKS = (MVV, JUDGED)
 # NDF が機械で確かめて作った指摘の `by`
 BY_NDF = mvv_decide.BY_NDF
 # 状態ファイルのキー（書いた記録のコメントの URL。次からは同じコメントを書き換える）
@@ -319,8 +316,10 @@ def _finding_rows(findings: Sequence[Mapping[str, Any]], repo: Optional[str] = N
             shown = _left_label(f, repo)
         severity, reason = _cell(criteria_decide.severity_of(f.get("severity"))), f.get("reason")
         if criteria_decide.is_lowered(f):
-            severity = f"{severity}（確認の前は {_cell(criteria_decide.severity_of(f.get('raised_severity')))}）"
+            severity = f"{severity}（確認の前は {_cell(criteria_decide.severity_of(f.get(criteria_decide.DECIDED)))}）"
             reason = LOWERED_REASON
+        if rule := f.get("rule"):
+            severity = f"{severity}（行 {_cell(rule)}）"
         rows.append(
             f"| {_cell(f.get('id'))} | {_cell(f.get('by'))} | {severity} | {_cell(_place(f))} "
             f"| {_cell(f.get('text'))} | {_cell(shown)} | {_cell(reason)} |"

@@ -62,6 +62,7 @@ from ndf.domains.crossreview import (
     reviewed_pr,
     round_ci,
     scope_decide,
+    severity_decide,
     store,
     threads,
 )
@@ -579,6 +580,8 @@ def _run_config(args: argparse.Namespace) -> RunConfig:
         follow_base=args.follow_base,
         gate_rejections=_gate_rejections(args.gate_rejections),
         round_pool=_round_pool(args.round_pool),
+        # 重さの表（リリース対象の壊れは `_or_stop` が `precondition` で止める。#5271）
+        severity=severity_decide.Context(severity_decide.load_severity_table(), every_section),
     )
 
 
@@ -613,7 +616,7 @@ def _or_stop(resolve: Callable[[], T]) -> T | int:
         # 相手役の名指しの誤り・ランタイムの設定の外の名前（participants.UnknownParticipant）、足すべき内容の形の誤り、
         # レビューの設定の形の誤り（criteria_decide.ReviewDeclInvalid）、読めない単位の指示（_unit_text）
         return _stop("invalid", str(exc))
-    except (participants.FixerNotAllowed, PolicyUnresolved) as exc:
+    except (participants.FixerNotAllowed, PolicyUnresolved, severity_decide.TableInvalid) as exc:
         # 修正担当を起動してよいと設定されていない・認可の設定の保存先を決められない（前提の欠け）。どの担当も起動する前に
         # 止める（PR 3944 の r1-4・r2-7）
         return _stop("precondition", str(exc))

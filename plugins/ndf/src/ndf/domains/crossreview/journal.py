@@ -14,7 +14,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.core.converge import oscillation
-from ndf.domains.crossreview import criteria_decide, leftover_decide, prior_decide, store, verify_decide
+from ndf.domains.crossreview import criteria_decide, leftover_decide, prior_decide, severity_decide, store, verify_decide
 from ndf.domains.crossreview.criteria_decide import nonblank_text as _text
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.raised_decide import (
@@ -26,10 +26,9 @@ from ndf.domains.crossreview.raised_decide import (
     named_any as _named_any,
     place_of as _place,
     raised_of as _raised,
-    restore_lowered as _restore_lowered,
     unlower as _unlower,
 )
-from ndf.domains.crossreview.report_decide import BY_NDF, JUDGED, MARKS, MVV, PINNED, UNPINNED
+from ndf.domains.crossreview.report_decide import BY_NDF, JUDGED, MARKS, MVV
 from ndf.domains.records import jsonl
 from ndf.domains.records.mvv_decide import BY_HANDED, DEFERS, REVIEW_DEFER, REVIEW_FIXED_AT, State
 
@@ -179,40 +178,27 @@ def _same_mvv(held: Optional[str], now: Optional[str]) -> bool:
     return held == now or (held is None and now is not None and now.startswith(f"{State.ABSENT}:"))
 
 
-def _unpin(row: dict[str, Any]) -> None:
-    """固定した重さを、固定する前へ戻す。"""
-    if UNPINNED in row:
-        row["severity"] = row.pop(UNPINNED)
-    row.pop(PINNED, None)
-
-
 def _unclassify(row: dict[str, Any]) -> None:
     """前の MVV で決めた判定を外して履歴に残す。終わり方は変えない。"""
     old = {k: row[k] for k in (JUDGED, MVV, "outcome", SKIPPED_MVV) if k in row}
     row[HISTORY] = [*store.list_of(row, HISTORY), old]
-    _unpin(row)
     for key in (MVV, JUDGED):
         row.pop(key, None)
 
 
 def _classify(row: dict[str, Any], item: dict[str, Any], named: str, items: Sequence[str], mvv: Optional[str]) -> None:
     """相手役が `item` で挙げた MVV の項目 `named` を指摘 `row` に残す。前に残した項目と今回の項目のうち、`items`（MVV の項目）の
-    順で先のものを残す。"""
+    順で先のものを残す。重さは変えない（MVV の項目は記録だけで、重さは表が決める。I2。#5271）。"""
     held = {named, row.get(MVV)}
     found = [i for i in items if i in held]
-    severity = criteria_decide.severity_of(row.get("severity"))
-    pinned = [criteria_decide.at_least_blocking(s) for s in (severity, criteria_decide.severity_of(item.get("severity")))]
-    row.setdefault(UNPINNED, severity)
-    row |= {MVV: found[0], PINNED: True, JUDGED: mvv, "severity": criteria_decide.heavier(*pinned)}
+    row |= {MVV: found[0], JUDGED: mvv}
 
 
 def _keep_heavier(row: dict[str, Any], raised: Optional[str]) -> None:
-    """同じ指摘の別の報告の重要度 `raised` を `row` に重ねる（重い方を残す。重さを固定した指摘は固定する前の重さも同じ）。"""
+    """同じ指摘の別の報告の重さ `raised` を `row` に重ねる（重い方を残す）。"""
     severity = criteria_decide.heavier(criteria_decide.severity_of(row.get("severity")), raised)
     if severity is not None:
         row["severity"] = severity
-    if UNPINNED in row:
-        row[UNPINNED] = criteria_decide.heavier(criteria_decide.severity_of(row[UNPINNED]), raised)
 
 
 def _skip_is_void(row: dict[str, Any], mvv: Optional[str]) -> bool:
@@ -249,15 +235,19 @@ def _unknown_items(where: str, unknown: Sequence[str]) -> str:
     return f"{where} {'・'.join(dict.fromkeys(unknown))} の mvv が承認済みの MVV の項目に無いので、普通の指摘として扱った"
 
 
-def _mvv_warnings(round_no: int, unknown: Sequence[str], unexplained: Sequence[str]) -> list[str]:
+def _mvv_warnings(round_no: int, unknown: Sequence[str]) -> list[str]:
     """MVV の項目の書き方に問題のある指摘の注意（無ければ空）。相手役が書いた文は載せず、指摘の id だけを並べる。"""
-    out = []
-    if unknown:
-        out.append(_unknown_items(f"round {round_no} の指摘", unknown))
-    if unexplained:
-        names = "・".join(dict.fromkeys(unexplained))
-        out.append(f"round {round_no} の MVV に反する指摘 {names} に起きること（impact）が無いが、重さを下げずに扱った")
-    return out
+    return [_unknown_items(f"round {round_no} の指摘", unknown)] if unknown else []
+
+
+def _axis_warnings(round_no: int, ids: Sequence[str]) -> list[str]:
+    """重さの軸が欠けたか知らない値で軽く扱った指摘と、欠けた軸を最も重い側の値で補った指摘の注意（無ければ空。#5271）。"""
+    if not ids:
+        return []
+    names = "・".join(dict.fromkeys(ids))
+    return [
+        f"round {round_no} の指摘 {names} は、重さの軸（effect・where・defenses）が欠けるか知らない値だったので、軽く扱うか最も重い側の値で補った"
+    ]
 
 
 class Checked(NamedTuple):
@@ -270,16 +260,21 @@ class Checked(NamedTuple):
 
 
 def _raise_severity(known: dict[str, Any], new: Mapping[str, Any]) -> None:
-    """出し直された指摘 `new` で、既にある行 `known` の重要度（元の重要度・今の重要度・固定する前の重要度）を重い方へ更新する。"""
-    if "raised_severity" in known:
-        raised = criteria_decide.severity_of(known["raised_severity"])
-        known["raised_severity"] = criteria_decide.heavier_raised(raised, new["raised_severity"])
+    """出し直された指摘 `new` で、既にある行 `known` の重さを重い方へ更新する。表で決めた重さ（`decided_severity`）が重くなれば、軸の値・
+    対象・表の行も出し直しのものに置き換える（軸の値と重さが別の報告から来ないように）。下げた指摘の `severity` は変えない。"""
+    before = criteria_decide.severity_of(known.get(criteria_decide.DECIDED) or known.get("severity"))
+    if (
+        new.get(criteria_decide.DECIDED) != before
+        and criteria_decide.heavier(before, new[criteria_decide.DECIDED]) == new[criteria_decide.DECIDED]
+    ):
+        keys = (*severity_decide.ROW_KEYS, "filled")
+        for key in keys:
+            known.pop(key, None)
+        known |= {key: new[key] for key in keys if key in new}
     if not criteria_decide.is_lowered(known):
         severity = criteria_decide.heavier(criteria_decide.severity_of(known.get("severity")), new["severity"])
         if severity is not None:
             known["severity"] = severity
-    if UNPINNED in known:
-        known[UNPINNED] = criteria_decide.heavier(criteria_decide.severity_of(known[UNPINNED]), new["severity"])
 
 
 def _serious(row: Mapping[str, Any]) -> bool:
@@ -361,65 +356,86 @@ class FindingJournal:
         return f"r{round_no}-{'n' if by_ndf else ''}{len(mine) + 1}"
 
     def enter(
-        self, round_no: int, raised: Sequence[dict[str, Any]], items: Sequence[str] = (), mvv: Optional[str] = None
+        self,
+        round_no: int,
+        raised: Sequence[dict[str, Any]],
+        items: Sequence[str] = (),
+        mvv: Optional[str] = None,
+        ctx: Optional[severity_decide.Context] = None,
     ) -> frozenset[str]:
         """指摘をジャーナルへ入れ、このラウンドで出た収束の妨げになるキーを返す（振動の判定に使う）。`items` は承認済みの
         MVV の項目、`mvv` はその識別子。見送り済みは扱わず（MVV が変わっていれば判定し直す）、
         直した指摘が戻れば未解決へ戻す。同じ指摘がより重い重要度で出し直されたら（同じラウンドの中でも）重い方を残す。
         収束の妨げになるかは、ラウンドのすべての指摘を重ねた後の重さで決める。判定役へ渡す候補 `fresh` は、新しく出たか
-        戻った指摘のうち `_askable` が通すものである（#4363）。"""
+        戻った指摘のうち `_askable` が通すものである（#4363）。重さは `ctx` の表（`severity_decide`）が決め、相手役が書いた重要度は
+        読まない。`ctx` が無ければ `ValueError`（呼び忘れを黙って通さない。#5271）。"""
+        if ctx is None:
+            raise ValueError("enter には重さの表の文脈 ctx が要る")
         by_key = {f.get("key"): f for f in self.rows.values()}
         touched: dict[str, dict[str, Any]] = {}
         unknown: list[str] = []
-        unexplained: list[str] = []
         fresh: list[str] = []
         same: dict[str, list[Mapping[str, Any]]] = {}
         # このラウンドで `parked` を外した指摘の id と、外した出し直し
         unparked: dict[str, Mapping[str, Any]] = {}
         before = len(self.revived)
         self.returned = []
-        _unlower(by_key, raised, items)
+        _unlower(by_key, raised, ctx)
         # このラウンドの報告だけを指摘ごとに重ねた重さ（前のラウンドの重さを持つ行とは別の値。#2944）
         this_round: dict[str, dict[str, Any]] = {}
         for item in raised:
             key = _body_key(item.get("text"))
             if key is None:
                 continue
-            text = item["text"].strip()
             named = criteria_decide.mvv_item(item.get("mvv"), items)
-            known = by_key.get(key)
-            parked = known is not None and PARKED in known
-            if known is None:
-                fid = self._next_id(round_no)
-                row = _journal_row(fid, round_no, text, item.get("by"), key, _text(item.get("section")))
-                known = self.rows[fid] = row | _raised(item)
-                by_key[key] = known
-                fresh.append(fid)
-            else:
-                revived = len(self.revived)
-                self._raised_again(known, item, round_no, mvv)
-                fresh += self.revived[revived:]
-            self._classify_by_mvv(known, item, named, items, mvv, (unknown, unexplained))
+            parked = key in by_key and PARKED in by_key[key]
+            known, added = self._take(item, key, round_no, mvv, ctx, by_key)
+            fresh += added
+            self._classify_by_mvv(known, item, named, items, mvv, unknown)
             if parked and PARKED not in known:
                 unparked[str(known["id"])] = item
             if isinstance(item.get("by"), str):
                 known[RAISERS] = list(dict.fromkeys([*store.list_of(known, RAISERS), item["by"]]))
             # このラウンドの報告だけを重ねた重さ（効果指標。#2944）
-            reported = _raised(item)["severity"]
+            reported = _raised(item, ctx)["severity"]
             seen = this_round.setdefault(str(known["id"]), {"severity": reported})
             _keep_heavier(seen, reported)
-            if named is not None and known.get("by") != BY_NDF:
-                _classify(seen, item, named, items, mvv)
             touched[key] = known
             same.setdefault(str(known["id"]), []).append(item)
         self._move_unparked(unparked, same, round_no)
         back = set(self.revived[before:])
-        self.fresh = [fid for fid in dict.fromkeys(fresh) if _askable(self.rows[fid], same[fid], fid in back)]
+        self.fresh = [fid for fid in dict.fromkeys(fresh) if _askable(self.rows[fid], same[fid], fid in back, ctx)]
         self.raised_ids, self._arrived, self._reports = list(same), frozenset(fresh), same
         self._round = round_no
-        self.warnings = _mvv_warnings(round_no, unknown, unexplained)
+        weak = [fid for fid in same if self._weak(same[fid], ctx)]
+        self.warnings = [*_mvv_warnings(round_no, unknown), *_axis_warnings(round_no, weak)]
         self.entered_serious = [fid for fid, seen in this_round.items() if _serious(seen)]
         return frozenset(key for key, row in touched.items() if _blocking(row))
+
+    def _take(
+        self,
+        item: dict[str, Any],
+        key: str,
+        round_no: int,
+        mvv: Optional[str],
+        ctx: severity_decide.Context,
+        by_key: dict[Any, dict[str, Any]],
+    ) -> tuple[dict[str, Any], list[str]]:
+        """相手役の 1 件 `item`（本文のキーが `key`）を行にし、その行と、新しく出たか戻った行の id（判定役へ渡す候補の元）を返す。"""
+        known = by_key.get(key)
+        if known is None:
+            fid = self._next_id(round_no)
+            row = _journal_row(fid, round_no, item["text"].strip(), item.get("by"), key, _text(item.get("section")))
+            known = by_key[key] = self.rows[fid] = row | _raised(item, ctx)
+            return known, [fid]
+        revived = len(self.revived)
+        self._raised_again(known, item, round_no, mvv, ctx)
+        return known, self.revived[revived:]
+
+    @staticmethod
+    def _weak(reports: Sequence[Mapping[str, Any]], ctx: severity_decide.Context) -> bool:
+        """指摘の出し直しのどれかが、軸の欠けで行 1 に当たったか、欠けた軸を補って決めたか（`Decided.warn`）。"""
+        return any(severity_decide.decide(ctx.table, severity_decide.axes_of(ctx, r)).warn for r in reports)
 
     def _classify_by_mvv(
         self,
@@ -428,16 +444,12 @@ class FindingJournal:
         named: Optional[str],
         items: Sequence[str],
         mvv: Optional[str],
-        notes: tuple[list[str], list[str]],
+        unknown: list[str],
     ) -> None:
-        """出された指摘を MVV の項目で分類し、注意の対象の id を `notes` の 2 つの並び（前は承認済みでない項目を示した指摘、
-        後ろは影響の説明が無い指摘）へ足す。"""
-        unknown, unexplained = notes
+        """出された指摘を MVV の項目で分類し（記録だけ。重さは変えない）、承認済みでない項目を示した指摘の id を `unknown` へ足す。"""
         if named is not None and known.get("by") != BY_NDF:
-            _classify(known, item, named, items, mvv)
-            if _text(item.get("impact")) is None:
-                unexplained.append(str(known["id"]))
-        elif named is None and items and _named_any(item):
+            _classify(known, dict(item), named, items, mvv)
+        elif named is None and items and _named_any(dict(item)):
             unknown.append(str(known["id"]))
 
     def _move_unparked(
@@ -455,21 +467,24 @@ class FindingJournal:
             if "path" in best:
                 self._moved[fid] = places
 
-    def _raised_again(self, known: dict[str, Any], item: dict[str, Any], round_no: int, mvv: Optional[str]) -> None:
+    def _raised_again(
+        self, known: dict[str, Any], item: dict[str, Any], round_no: int, mvv: Optional[str], ctx: severity_decide.Context
+    ) -> None:
         """既にある指摘が出し直されたとき。前の MVV での判定は外し、直した指摘と、判定し直す見送り（`_skip_is_void`）は
-        未解決へ戻し、重要度は下げた後の値と既にある値の重い方を残す（重さを固定した指摘は、固定する前の重さも同じに残す）。
-        1 文は既にある行に無いときだけ足し、元の重要度は行が既に持つときだけ重い方へ更新する（#4014 の決定 4）。保護の種類は
-        行の値に今回の値を足す。判定役の確認で下げたままの指摘の重要度は変えず（下げた扱いの解除は先に `_unlower` が行う）、
-        下げた扱いを抜けた指摘に保護の種類が付けば元へ戻す（`_restore_lowered`。#4363）。直さずに残していた指摘が、変えた行に
-        よらず進むもの（critical・保護の対象）になれば、線引きをしないラウンドでもここで `parked` を外す（#3780）。"""
-        new = _raised(item)
+        未解決へ戻し、重さは表で決めた値の重い方を残す（軸の値・対象・表の行も重い報告のものに置き換える。`_raise_severity`）。
+        1 文は既にある行に無いときだけ足す。保護の種類と指摘の種類は行の値に今回の値を足す。判定役の確認で下げたままの指摘の重さは
+        変えず（下げた扱いの解除は先に `_unlower` が行う）、保護の種類が付いても下げた扱いは解かない（#5271 の決定 5）。直さずに
+        残していた指摘が、変えた行によらず進むもの（critical・保護の対象）になれば、線引きをしないラウンドでもここで `parked` を
+        外す（#3780）。"""
+        new = _raised(item, ctx)
         if known.get(JUDGED) not in (None, mvv):
             _unclassify(known)
         if known.get("outcome") == fin.FIXED or _skip_is_void(known, mvv):
             self._revive(known, new, _text(item.get("section")), round_no)
         _protect(known, new.get(PROTECT))
         _raise_severity(known, new)
-        _restore_lowered(known)
+        if tracks := criteria_decide.tracks_of([*store.list_of(known, "tracks"), *store.list_of(new, "tracks")]):
+            known["tracks"] = list(tracks)
         if "impact" not in known and "impact" in new:
             known["impact"] = new["impact"]
         if known.get(PARKED) and leftover_decide.proceeds(known, leftover_decide.Touched()):
@@ -527,8 +542,8 @@ class FindingJournal:
             answered = {k: v for k, v in verdict._asdict().items() if k not in ("id", "unknown", "invalid")}
             row[CHECK] = answered | {"tracks": list(verdict.tracks), criteria_decide.LOWERED: lower}
             if lower:
-                # 引き継いだ指摘は元の重要度を持たないので、下げる前の重要度を残す
-                row.setdefault("raised_severity", criteria_decide.severity_of(row.get("severity")))
+                # 引き継いだ指摘は表で決めた重さ（`decided_severity`）を持たないので、下げる前の重さを残す
+                row.setdefault(criteria_decide.DECIDED, criteria_decide.severity_of(row.get("severity")))
                 row["severity"] = criteria_decide.heaviest_light()
                 lowered.add(row["key"])
         return Checked(frozenset(lowered), frozenset(unconfirmed))

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ._axes import CTX, axes
+
 from pathlib import Path
 from typing import Any, Optional
 
@@ -24,10 +26,10 @@ ITEMS = ("Mission", "Value 1", "Value 5", "P1", "C7")
 V11, V12 = (identity_of("approved", n, digit * 64, "c" * 64) for n, digit in ((11, "a"), (12, "b")))
 VALUE, REDLINE, CITATION = "反する指摘", "人に聞く操作", "根拠の記述の誤り"
 ERROR = {"path": "doc.md", "line": 3, "cited": "Value 9", "kind": "unknown", "unknown": ["Value 9"], "text": CITATION}
-MARKS = ("mvv", "mvv_pinned", "judged_mvv", "unpinned_severity")
+MARKS = ("mvv", "judged_mvv")
 JUDGED = {
-    VALUE: {"mvv": "Value 5", "mvv_pinned": True, "judged_mvv": V11, "unpinned_severity": "minor"},
-    REDLINE: {"mvv": "P1", "mvv_pinned": True, "judged_mvv": V11, "unpinned_severity": "minor"},
+    VALUE: {"mvv": "Value 5", "judged_mvv": V11},
+    REDLINE: {"mvv": "P1", "judged_mvv": V11},
     CITATION: {"judged_mvv": V11},
 }
 
@@ -45,8 +47,8 @@ def _left() -> FindingJournal:
     """前の実行が未解決のまま残した、MVV の項目に反する指摘・人の承認が要る操作の指摘・根拠の記述の誤り。"""
     journal = FindingJournal()
     raised = [(VALUE, "Value 5"), (REDLINE, "C7"), (REDLINE, "P1")]
-    found = [{"text": t, "mvv": m, "severity": "minor", "impact": IMPACT, "by": "codex", "path": "doc.md"} for t, m in raised]
-    journal.enter(1, found, ITEMS, V11)
+    found = [{"text": t, "mvv": m, **axes("major"), "impact": IMPACT, "by": "codex", "path": "doc.md"} for t, m in raised]
+    journal.enter(1, found, ITEMS, V11, ctx=CTX)
     journal.ingest_citations([ERROR], V11, 1)
     return journal
 
@@ -105,24 +107,24 @@ def test_issue_4090_5_judgements_are_put_on_findings_carried_from_threads() -> N
 
 
 def test_issue_4090_5_judgements_of_an_earlier_mvv_are_dropped() -> None:
-    """MVV が変わった後の起動は、前の MVV での判定を外して履歴に残し、固定した重さを固定する前へ戻す。"""
+    """MVV が変わった後の起動は、前の MVV での判定を外して履歴に残す（重さは MVV によらないので変わらない）。"""
     journal = _resumed(prior_decide.recorded([_published(_left())])[0], V12)
     assert _marks(journal) == {VALUE: {}, REDLINE: {}, CITATION: {}}
     rows = {r["text"]: r for r in journal.rows.values()}
-    assert (rows[VALUE]["severity"], rows[REDLINE]["severity"], rows[CITATION]["by"]) == ("minor", "minor", "ndf")
+    assert (rows[VALUE]["severity"], rows[REDLINE]["severity"], rows[CITATION]["by"]) == ("major", "major", "ndf")
     [old] = rows[REDLINE]["mvv_history"]
     assert (old["judged_mvv"], old["mvv"], old["outcome"]) == (V11, "P1", fin.UNRESOLVED)
-    assert _handed(journal) == [CITATION] and journal.warnings == [] and journal.restate(V12) == []
+    assert sorted(_handed(journal)) == sorted([VALUE, REDLINE, CITATION]) and journal.warnings == [] and journal.restate(V12) == []
     # 根拠の記述の誤りは、次の確かめが今の MVV での判定を置き直す
     journal.ingest_citations([ERROR], V12, 1)
-    assert [r["judged_mvv"] for r in journal.handable()] == [V12]
+    assert [r["judged_mvv"] for r in journal.handable() if r["by"] == "ndf"] == [V12]
 
 
 def test_carried_item_missing_from_the_mvv_is_an_ordinary_finding_with_a_warning() -> None:
     listed, _ = prior_decide.recorded([_published(_left())])
     journal = _resumed(listed, items=("Mission", "P1"))
     assert _marks(journal) == {VALUE: {}, REDLINE: JUDGED[REDLINE], CITATION: {"judged_mvv": V11}}
-    assert journal.rows["p-r1-1"]["severity"] == "minor"
+    assert journal.rows["p-r1-1"]["severity"] == "major"
     [warning] = journal.warnings
     assert "p-r1-1" in warning and "MVV の項目" in warning and "p-r1-2" not in warning
 
@@ -150,13 +152,13 @@ def test_record_lists_light_findings_only_when_they_were_made_by_ndf() -> None:
 
 # --- 既にある指摘に重ねる判定 -------------------------------------------------------------------
 
-PLAIN = {"text": REDLINE, "severity": "major", "impact": IMPACT, "by": "codex", "path": "doc.md"}
+PLAIN = {"text": REDLINE, **axes("major"), "impact": IMPACT, "by": "codex", "path": "doc.md"}
 
 
 def _held(outcome: str = fin.UNRESOLVED, mvv: Optional[str] = None) -> FindingJournal:
     """同じ本文の指摘を普通の指摘（`mvv` なら `Value 5`）として持つ、元の保存先のジャーナル。"""
     journal = FindingJournal()
-    journal.enter(1, [PLAIN if mvv is None else {**PLAIN, "mvv": "Value 5"}], ITEMS, mvv)
+    journal.enter(1, [PLAIN if mvv is None else {**PLAIN, "mvv": "Value 5"}], ITEMS, mvv, ctx=CTX)
     journal.rows["r1-1"]["outcome"] = outcome
     return journal
 
@@ -168,7 +170,7 @@ def test_judgement_in_the_record_is_put_on_an_open_finding_already_held(judged: 
     assert "r1-1" not in journal.carry(listed, ITEMS, V11) and journal.merged == ["r1-1"]
     assert [r["id"] for r in journal.rows.values() if r["text"] == REDLINE] == ["r1-1"]
     marks = _marks(journal)[REDLINE]
-    assert (marks["mvv"], marks["mvv_pinned"], marks["judged_mvv"], journal.rows["r1-1"]["outcome"]) == ("P1", True, V11, fin.UNRESOLVED)
+    assert (marks["mvv"], marks["judged_mvv"], journal.rows["r1-1"]["outcome"]) == ("P1", V11, fin.UNRESOLVED)
     assert REDLINE in _handed(journal) and journal.revived == []
     # 同じ記録をもう一度読んでも変わらず、閉じた後も戻さない
     journal.rows["r1-1"]["outcome"] = fin.FIXED
@@ -297,8 +299,8 @@ def test_issue_4090_5_approval_required_operation_is_handed_to_the_fixer_after_s
     """空の状態ディレクトリから始め直しても、必ず人の承認が要る操作に当たる指摘と MVV の項目に反する指摘は、スレッドから判定ごと
     戻り、修正担当へ渡る。直すか理由を添えて見送るまで収束しない。"""
     _push_base(repos, text=REDLINE_BODY)
-    held = {"text": REDLINE, "severity": "minor", "impact": IMPACT, "mvv": "P1"}
-    value = {**MAJOR, "severity": "minor", "mvv": "Value 1", "path": "doc.md"}
+    held = {"text": REDLINE, **axes("major"), "impact": IMPACT, "mvv": "P1"}
+    value = {**MAJOR, "mvv": "Value 1", "path": "doc.md"}
     first = Recording(tmp_path / "st", {"codex": [[held, value]], "kiro": [[]]}, decide=lambda fid: None)
     _, got = _run(capsys, monkeypatch, first, wt, "--base", "main", "--max-rounds", "1")
     assert got["cause"]["kind"] == "mvv_unresolved"
@@ -321,7 +323,7 @@ def test_issue_4076_finding_hidden_in_the_own_record_is_not_doubled(
     monkeypatch.setenv("NDF_TEST_API_TOKEN", SECRET)
     _push_base(repos, text=REDLINE_BODY)
     text = f"{SECRET} を文書に書いた"
-    held = {"text": text, "severity": "minor", "impact": IMPACT, "mvv": "P1"}
+    held = {"text": text, **axes("major"), "impact": IMPACT, "mvv": "P1"}
     first = Recording(tmp_path / "st", {"codex": [[held]], "kiro": [[]]}, decide=lambda fid: None)
     _run(capsys, monkeypatch, first, wt, "--base", "main", "--max-rounds", "1")
     body, own = hub.comments[-1][2], _state(tmp_path / "st")[report_decide.COMMENT_KEY]

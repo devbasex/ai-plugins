@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import functools
+
+from ._axes import CTX, axes
+
 import json
 import re
 from pathlib import Path
@@ -28,51 +32,6 @@ def test_blocking_follows_the_severity_table_and_unknown_blocks() -> None:
 
 
 IMPACT = "保存が止まり、利用者の入力が消える"
-
-
-def test_issue_4014_effective_severity_downgrades_heavy_findings_without_impact() -> None:
-    """#4014: 1 文の無い critical・major と重要度の無い指摘は minor、1 文のある重要度の無い指摘は major。minor・nit はそのまま。"""
-    expected = {
-        ("critical", True): "critical",
-        ("critical", False): "minor",
-        ("major", True): "major",
-        ("major", False): "minor",
-        ("minor", True): "minor",
-        ("minor", False): "minor",
-        ("nit", True): "nit",
-        ("nit", False): "nit",
-        (None, True): "major",
-        (None, False): "minor",
-    }
-    for (severity, has), want in expected.items():
-        assert criteria_decide.effective_severity(severity, IMPACT if has else None) == want, (severity, has)
-    # 境界: 空文字・空白だけは 1 文を持たない、前後に空白のある 1 文は持つ
-    assert criteria_decide.effective_severity("major", "") == "minor"
-    assert criteria_decide.effective_severity("major", "  \n") == "minor"
-    assert criteria_decide.effective_severity("major", f"  {IMPACT} ") == "major"
-    # 異常: 文字列でない 1 文は 1 文を持たない指摘として読む
-    for bad in (3, ["止まる"], None):
-        assert criteria_decide.effective_severity("critical", bad) == "minor"
-        assert criteria_decide.effective_severity(None, bad) == "minor"
-
-
-def test_issue_4014_downgraded_reads_raised_severity() -> None:
-    """#4014: 下げた行は raised_severity が重い重さか null で severity が minor。項目の無い行は下げていない。"""
-    assert criteria_decide.downgraded({"severity": "minor", "raised_severity": "major"}) is True
-    assert criteria_decide.downgraded({"severity": "minor", "raised_severity": "critical"}) is True
-    assert criteria_decide.downgraded({"severity": "minor", "raised_severity": None}) is True
-    # 尺度に無い raised_severity は null と同じ
-    assert criteria_decide.downgraded({"severity": "minor", "raised_severity": "重い"}) is True
-    assert criteria_decide.downgraded({"severity": "major", "raised_severity": "major", "impact": IMPACT}) is False
-    assert criteria_decide.downgraded({"severity": "minor", "raised_severity": "minor"}) is False
-    assert criteria_decide.downgraded({"severity": "nit", "raised_severity": "nit"}) is False
-    # 引き継いだ行・前のバージョンの行（raised_severity が無い）
-    assert criteria_decide.downgraded({"severity": "minor"}) is False
-    assert criteria_decide.downgraded({}) is False
-    # 判定役の確認で下げた行は、ジャーナルへ入れるときに下げた行に数えない（#4363）
-    row = {"severity": "minor", "raised_severity": "major"}
-    assert criteria_decide.downgraded({**row, "check": {"lowered": True}}) is False
-    assert criteria_decide.downgraded({**row, "check": {"lowered": False}}) is True
 
 
 def test_focus_reads_version_1_only() -> None:
@@ -151,26 +110,26 @@ def test_issue_4363_reviewer_block_names_every_protect_kind() -> None:
     assert all(kind in text for kind in criteria_decide.protect_kinds())
 
 
-def test_issue_4014_reviewer_block_asks_for_the_impact_from_the_data(monkeypatch) -> None:
-    """#4014 の決定 5: 重要度の行は critical・major に起きることの 1 文を求め（基準 2・3・4 の言い換えつき）、書けない指摘を
-    minor にさせる。「基準に当たる指摘は」の文を持たず、行の文は review-criteria.json の impact から組む。"""
+def test_issue_5271_reviewer_block_asks_for_the_axes_and_not_for_a_severity(monkeypatch) -> None:
+    """#5271（受け入れ条件 1）: 相手役への指示は重さの代わりに 3 つの軸と証拠・論点を書かせ、論点の一覧は表から埋める。1 文（impact）は
+    重さに使わないと伝える。文は review-criteria.json の axes・impact から組む。"""
+    topics = CTX.table.topics
     for focus in ((), ("速さ",)):
-        block = criteria_decide.reviewer_block(focus)
-        [line] = [x for x in block if x.startswith("重要度 severity は")]
-        assert "impact" in line and "critical・major" in line and "minor" in line
-        assert all(w in line for w in ("漏れる", "戻せなくなる", "単位", "作り違える"))
-        assert not any("基準に当たる指摘は" in x for x in block)
-    assert criteria_decide.reviewer_block(())[-1] == criteria_decide.reviewer_block(("速さ",))[-1]
+        block = criteria_decide.reviewer_block(focus, None, topics)
+        [line] = [x for x in block if x.startswith("指摘に重さ（severity）は書かない")]
+        assert all(w in line for w in ("effect", "where", "defenses", "attacker", "route", "repro", "design_fault", "tracks", "topic"))
+        assert "・".join(topics) in line and "{" not in line
+        assert not any("重要度 severity は" in x for x in block)
+        assert "重さに使わず" in block[-1]
+    assert criteria_decide.reviewer_block((), None, topics)[-1] == criteria_decide.reviewer_block(("速さ",), None, topics)[-1]
     table = dict(criteria_decide._table())
-    monkeypatch.setattr(
-        criteria_decide, "_table", lambda: table | {"impact": {**table["impact"], "reviewer": "差し替えた {blocking} と {light}"}}
-    )
-    assert criteria_decide.reviewer_block(())[-1].endswith("差し替えた critical・major と minor・nit")
+    monkeypatch.setattr(criteria_decide, "_table", lambda: table | {"impact": {**table["impact"], "reviewer": "差し替えた 1 文"}})
+    assert criteria_decide.reviewer_block((), None, topics)[-1] == "差し替えた 1 文"
 
 
 def test_light_findings_do_not_block_and_are_not_handed_to_the_fixer(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
     """minor・nit だけの指摘は収束を止めず、修正担当を起動しない。ジャーナルと記録のコメントには重要度つきで残り、スレッドにしない。"""
-    nit = {"text": "語の揺れ", "severity": "nit", "path": "doc.md", "line": 3}
+    nit = {"text": "語の揺れ", **axes("nit"), "path": "doc.md", "line": 3}
     fake = Recording(tmp_path / "st", {"codex": [[nit]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt)
     assert (code, got["status"]) == (0, "ok")
@@ -180,7 +139,7 @@ def test_light_findings_do_not_block_and_are_not_handed_to_the_fixer(wt: Path, t
     assert (row["severity"], row["outcome"], row["path"], row["line"]) == ("nit", fin.UNRESOLVED, "doc.md", 3)
     assert _state(fake.state_dir)["rounds"][-1]["verdict"] == fin.CONVERGED
     assert hub.port.opened == []
-    assert f"| r1-1 | codex | nit | doc.md:3 | 語の揺れ | {report_decide.LIGHT_LABEL} | — |" in hub.comments[-1][2]
+    assert f"| r1-1 | codex | nit（行 wording） | doc.md:3 | 語の揺れ | {report_decide.LIGHT_LABEL} | — |" in hub.comments[-1][2]
 
 
 def _assert_only_table_criteria(fake: Recording, focus: tuple[str, ...], tmp_path: Path) -> None:
@@ -191,7 +150,8 @@ def _assert_only_table_criteria(fake: Recording, focus: tuple[str, ...], tmp_pat
     if focus:
         want["3"] = f"{table['focus_label']}: {' / '.join(focus)}"
     # 基準のほかの行の数（見出し・前置き・書かないものなど）。前と後ろの行は起動ごとに違う
-    for agent, build, others in (("codex", criteria_decide.reviewer_block, 6), ("claude", criteria_decide.fixer_block, 4)):
+    reviewer = functools.partial(criteria_decide.reviewer_block, topics=CTX.table.topics)
+    for agent, build, others in (("codex", reviewer, 7), ("claude", criteria_decide.fixer_block, 4)):
         lines = next(p for a, _, p in fake.prompts if a == agent).splitlines()
         # `wt` は doc.md を変えるので、表の基準の後ろに文書の基準（#4285）が続く
         block = lines[lines.index("## 指摘の基準") : lines.index("## 文書の指摘の基準")]
@@ -202,13 +162,14 @@ def _assert_only_table_criteria(fake: Recording, focus: tuple[str, ...], tmp_pat
 
 def test_blocking_findings_go_to_the_fixer_with_the_criteria(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
     """基準と重要度を相手役へ渡し、重い指摘だけを修正担当へ基準つきで渡す。スレッドは相手役が返した path・line に付ける。"""
-    major = {"text": "止まる", "severity": "major", "impact": IMPACT, "path": "doc.md", "line": 5}
-    fake = Recording(tmp_path / "st", {"codex": [[major, {"text": "好み", "severity": "minor"}], []], "kiro": [[], []]})
+    major = {"text": "止まる", **axes("major"), "impact": IMPACT, "path": "doc.md", "line": 5}
+    fake = Recording(tmp_path / "st", {"codex": [[major, {"text": "好み", **axes("minor")}], []], "kiro": [[], []]})
     code, got = _run(capsys, monkeypatch, fake, wt)
     assert (code, got["status"]) == (0, "ok")
     review = next(p for a, _, p in fake.prompts if a == "codex")
-    assert all(line in review for line in criteria_decide.reviewer_block(()))
-    assert '"severity"' in review and '"impact"' in review and '"path"' in review and '"line"' in review and '"protect"' in review
+    assert all(line in review for line in criteria_decide.reviewer_block((), None, CTX.table.topics))
+    assert all(f'"{key}"' in review for key in ("effect", "where", "defenses", "impact", "path", "line", "protect", "topic"))
+    assert '"severity"' not in review
     fix = next(p for a, _, p in fake.prompts if a == "claude")
     assert f"- r1-1: 止まる（major・doc.md:5）— 起きること: {IMPACT}" in fix and "r1-2" not in fix
     assert all(line in fix for line in criteria_decide.fixer_block(()))
@@ -222,7 +183,7 @@ def _fixer_prompt_with(tmp_path: Path, capsys, monkeypatch, wt: Path, project: d
     if project is not None:
         (wt / ".ndf").mkdir(exist_ok=True)
         (wt / ".ndf" / "project.json").write_text(json.dumps(project), encoding="utf-8")
-    major = {"text": "止まる", "severity": "major", "impact": IMPACT}
+    major = {"text": "止まる", **axes("major"), "impact": IMPACT}
     fake = Recording(tmp_path / "st", {"codex": [[major], []], "kiro": [[], []]})
     _run(capsys, monkeypatch, fake, wt)
     return next(p for a, _, p in fake.prompts if a == "claude").splitlines()
@@ -274,7 +235,7 @@ def test_review_json_focus_reaches_both_prompts(repos: Repos, wt: Path, tmp_path
     fake = Recording(
         tmp_path / "st",
         {
-            "codex": [[{"text": "回数が増える", "severity": "major", "impact": "1 ラウンドごとに CLI の起動が 1 回増える"}], []],
+            "codex": [[{"text": "回数が増える", **axes("major"), "impact": "1 ラウンドごとに CLI の起動が 1 回増える"}], []],
             "kiro": [[], []],
         },
     )
@@ -358,7 +319,7 @@ def test_the_unit_file_reaches_the_reviewer_and_the_fixer_prompts(tmp_path: Path
     unit = tmp_path / "unit.md"
     unit.write_text("単位 u4: 条件 1・2\n", encoding="utf-8")
     monkeypatch.setenv("NDF_UNIT_FILE", str(unit))
-    cfg = SimpleNamespace(worktree=tmp_path, unit=cli._unit_text(), handed=(), settings=SimpleNamespace(focus=()))
+    cfg = SimpleNamespace(worktree=tmp_path, unit=cli._unit_text(), handed=(), settings=SimpleNamespace(focus=()), severity=CTX)
     run = SimpleNamespace(
         cfg=cfg,
         ref=SimpleNamespace(current_pr=PR, origin_pr=PR),
@@ -408,7 +369,7 @@ def test_a_changed_unit_scope_reads_the_whole_diff_again() -> None:
 
 def test_issue_4850_a_tests_only_fixer_gets_the_failures_and_no_findings(tmp_path: Path) -> None:
     """決定 6: テストの修正だけを頼む起動は、指摘も足すべき内容も渡さず、落ちたテストと「テストは run が実行する」の文を渡す。"""
-    cfg = SimpleNamespace(worktree=tmp_path, unit="", handed=(), settings=SimpleNamespace(focus=()))
+    cfg = SimpleNamespace(worktree=tmp_path, unit="", handed=(), settings=SimpleNamespace(focus=()), severity=CTX)
     run = SimpleNamespace(
         cfg=cfg,
         ref=SimpleNamespace(current_pr=PR, origin_pr=PR),
@@ -574,7 +535,7 @@ class _Reader:
 
 
 def _readme_run(tmp_path: Path, reader, mvv_branch: str = "main", base_commit: str = "b" * 40):
-    cfg = SimpleNamespace(worktree=tmp_path, unit="", handed=(), settings=SimpleNamespace(focus=()), base_commit=base_commit)
+    cfg = SimpleNamespace(worktree=tmp_path, unit="", handed=(), settings=SimpleNamespace(focus=()), severity=CTX, base_commit=base_commit)
     return SimpleNamespace(
         cfg=cfg,
         g=SimpleNamespace(),

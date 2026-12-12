@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ._axes import axes
+
 import contextlib
 import json
 import re
@@ -170,7 +172,7 @@ def test_issue_5120_migration_gets_the_legacy_limit_not_the_settings(
 
 # --- PR を通した通常ラウンドと延長ラウンド（#4850 の決定 2・4） ---------------------------------------------
 
-CRITICAL = {"severity": "critical", "impact": IMPACT}
+CRITICAL = {**axes("critical"), "impact": IMPACT}
 
 
 def _kinds(state_dir: Path) -> list[tuple]:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ._axes import CTX, axes
+
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -17,7 +19,7 @@ from ._repos import BRANCH, Repos, commit, sh
 from .test_crossreview_run import FAIL, PR, Recording, _run, _state
 
 IMPACT = "承認する人が、何を承認するのかを取り違える"
-MAJOR = {"text": "「語の決まり」が読み取れない", "severity": "major", "impact": IMPACT, "path": "doc.md", "line": 5}
+MAJOR = {"text": "「語の決まり」が読み取れない", **axes("major"), "impact": IMPACT, "path": "doc.md", "line": 5}
 
 
 @pytest.fixture
@@ -44,10 +46,10 @@ def _prompt(fake: Recording, name: str) -> str:
 
 def test_issue_4285_prompts_of_a_pr_without_documents_are_unchanged(code_wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
     """受け入れ条件 11: Markdown の無い PR の 2 つの指示は、前置き・指摘の基準・回答の形だけからなる（退行テスト）。"""
-    finding = {"text": "止まる", "severity": "major", "impact": "保存が止まる"}
+    finding = {"text": "止まる", **axes("major"), "impact": "保存が止まる"}
     fake = Recording(tmp_path / "st", {"codex": [[finding], []], "kiro": [[], []]})
     _run(capsys, monkeypatch, fake, code_wt)
-    reviewer = [*criteria_decide.reviewer_block(()), reviewing.FINDINGS_SHAPE % criteria_decide.mvv_shape(None)]
+    reviewer = [*criteria_decide.reviewer_block((), None, CTX.table.topics), reviewing.FINDINGS_SHAPE % criteria_decide.mvv_shape(None)]
     for n in (1, 2):
         assert _prompt(fake, f"round{n}-codex.out").splitlines()[2:] == reviewer
     assert _prompt(fake, "round1-fix.out").splitlines()[2:-1] == [*criteria_decide.fixer_block(()), criteria_decide.fixer_tests_by_run()]
@@ -137,9 +139,12 @@ def test_issue_4285_a_full_round_shares_one_diff_since_the_last_head(wt: Path, t
     assert "doc.md" in fake.inputs["round2.diff"]
 
 
-def test_issue_4285_major_without_impact_becomes_minor_and_is_not_handed_over(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
-    """受け入れ条件 9: 起きることの 1 文の無い文章の指摘は minor になり、修正担当に渡らず、レビューは終わる。"""
-    bare = {k: v for k, v in MAJOR.items() if k != "impact"}
+def test_issue_5271_a_document_finding_without_axes_becomes_minor_and_is_not_handed_over(
+    wt: Path, tmp_path: Path, capsys, monkeypatch, hub
+) -> None:
+    """受け入れ条件 9（#5271 で、1 文でなく 3 つの軸の有無で決まる形に変えた）: 軸の無い文章の指摘は minor になり、修正担当に渡らず、
+    レビューは終わる。"""
+    bare = {k: v for k, v in MAJOR.items() if k not in axes("major")}
     fake = Recording(tmp_path / "st", {"codex": [[bare]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt)
     assert (code, got["status"]) == (0, "ok") and "claude" not in fake.calls

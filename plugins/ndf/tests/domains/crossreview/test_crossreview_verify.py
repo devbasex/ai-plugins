@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ._axes import axes
+
 import json
 import re
 from dataclasses import replace
@@ -21,7 +23,7 @@ from ndf.domains.records import mvv
 from ndf.domains.records import mvv_decide as md
 
 from ._judge import holding, lines, materials, output, read_rows
-from .test_crossreview_run import FAIL, IMPACT, Fake, _run, _state
+from .test_crossreview_run import FAIL, IMPACT, PR, Fake, _run, _state
 
 NDF_BY = "ndf"
 
@@ -568,7 +570,7 @@ def test_issue_4363_judge_monitor_warning_names_the_kind_but_not_the_stderr_line
 
 # --- 駆動への組み込み（ndf cross-review run） -------------------------------------------
 
-HEAVY = {"text": "保存が止まる", "severity": "major", "impact": IMPACT}
+HEAVY = {"text": "保存が止まる", **axes("major"), "impact": IMPACT}
 
 
 def _broken(row: dict) -> dict:
@@ -583,7 +585,7 @@ def test_issue_4363_3_run_converges_without_the_fixer_when_the_major_does_not_ho
     assert "claude" not in fake.calls and len(fake.judged) == 1
     state = _state(fake.state_dir)
     [row] = state["findings"]
-    assert (row["severity"], row["raised_severity"], row["check"]["lowered"]) == ("minor", "major", True)
+    assert (row["severity"], row["decided_severity"], row["check"]["lowered"]) == ("minor", "major", True)
     assert state["rounds"][-1]["verdict"] == fin.CONVERGED
     # ラウンドの記録は、このラウンドで起動した判定役の出力を名指す
     assert list(fake.state_dir.glob(f"{state['rounds'][-1]['judge_output']}.*"))
@@ -609,7 +611,12 @@ def test_issue_4363_run_keeps_the_major_and_warns_when_the_judge_fails(wt: Path,
     assert [w for w in got["warnings"] if w.startswith("round 1: ") and "判定役" in w]
 
 
-@pytest.mark.parametrize("found", [{**HEAVY, "protect": ["secret"]}, {**HEAVY, "severity": "minor"}], ids=["protected-only", "light-only"])
+ROUTED = {"attacker": "利用者の操作", "route": "入力から保存まで"}
+
+
+@pytest.mark.parametrize(
+    "found", [{**HEAVY, "protect": ["secret"], **ROUTED}, {**HEAVY, **axes("minor")}], ids=["protected-only", "light-only"]
+)
 def test_issue_4363_run_does_not_launch_the_judge_without_a_finding_to_ask(
     wt: Path, tmp_path: Path, capsys, monkeypatch, found: dict
 ) -> None:
@@ -637,14 +644,16 @@ def test_issue_4363_run_gives_the_judge_the_diffs_read_by_the_seats_of_the_asked
 
 
 def test_issue_4363_lowered_finding_is_not_counted_as_a_return(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """確認で下げた指摘は、そのラウンドの振動の判定のキーに数えない（後で保護の種類が付いて戻っても、往復と見ない）。"""
+    """確認で下げた指摘は、そのラウンドの振動の判定のキーに数えない（後で保護の種類が付いて戻っても、往復と見ない。#5271 の決定 5 で、
+    保護の種類が付いても下げた指摘は止める重さへ戻らないので、最後のラウンドは収束する）。"""
     other, third = {**HEAVY, "text": "読み込みが止まる"}, {**HEAVY, "text": "削除が止まる"}
-    fake = Fake(tmp_path / "st", {"codex": [[HEAVY, other], [third], [{**HEAVY, "protect": ["user_data"]}]], "kiro": [[], [], []]})
+    fake = Fake(
+        tmp_path / "st", {"codex": [[HEAVY, other], [third], [{**HEAVY, "protect": ["user_data"], **ROUTED}]], "kiro": [[], [], []]}
+    )
     fake.verdict = lambda row: _broken(row) if row["text"] == HEAVY["text"] else holding(row)
     _run(capsys, monkeypatch, fake, wt, "--max-rounds", "3")
     rounds = _state(fake.state_dir)["rounds"]
-    # 最後のラウンドの修正は責了で終わる（#4850 の決定 3）
-    assert [r["verdict"] for r in rounds] == ["changes_required"] * 2 + [fin.SIGNED_OFF]
+    assert [r["verdict"] for r in rounds] == ["changes_required"] * 2 + [fin.CONVERGED]
 
 
 def test_issue_4363_run_resumes_from_the_judge_without_launching_the_reviewers_again(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -668,6 +677,90 @@ def test_issue_4363_run_resumes_from_the_judge_without_launching_the_reviewers_a
     assert len(state["rounds"]) == 1 and "pending_review" not in state
 
 
+def test_pr_5690_run_reviews_again_a_pending_round_of_an_old_answer_format(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """回答の形式を持たない（前のバージョンの）判定待ちの記録は、全席が回答していても使わず、そのラウンドをレビューからやり直す。
+    旧い形式の指摘（重さだけで軸が無い）を表へ通して軽い指摘にしない（PR 5690 の r1-1・r3-1）。"""
+
+    def interrupted(_: dict) -> Optional[dict]:
+        raise KeyboardInterrupt
+
+    first = Fake(tmp_path / "st", {"codex": [[HEAVY]], "kiro": [[]]})
+    first.verdict = interrupted
+    with pytest.raises(KeyboardInterrupt):
+        _run(capsys, monkeypatch, first, wt)
+    path = store.state_pr(first.state_dir, PR).path
+    data = store.read_object(path)
+    held = data[store.PENDING_REVIEW]
+    assert held["unread"] == []
+    # 前のバージョンの記録: 回答の形式を持たず、指摘は重さだけを書く
+    del held["format"]
+    held["raised"] = [{"text": f["text"], "severity": "critical", "by": f["by"]} for f in held["raised"]]
+    store.write_object(path, data)
+    second = Fake(tmp_path / "st", {"codex": [[HEAVY]], "kiro": [[]]})
+    second.verdict = _broken
+    code, got = _run(capsys, monkeypatch, second, wt)
+    assert (code, got["status"]) == (0, "ok")
+    assert sorted(second.calls) == ["codex", "kiro"] and len(second.judged) == 1
+    # やり直しは前の回答の出力を上書きしない名前で起動し、前の出力は残る（PR 5690 の r4-5）
+    redone = [spec.paths.out for spec in second.launches]
+    assert all(p.stem.endswith(reviewing.REDO_SUFFIX + "1") for p in redone)
+    assert all((p.parent / (p.stem.removesuffix(reviewing.REDO_SUFFIX + "1") + p.suffix)).read_text(encoding="utf-8") for p in redone)
+    state = _state(second.state_dir)
+    [row] = state["findings"]
+    # 重さは今の形式の軸から表で決めた（旧い形式の指摘なら軸の欠けで minor になる）
+    assert (row[criteria_decide.DECIDED], row["effect"], row["check"]["lowered"]) == ("major", "wrong", True)
+    assert len(state["rounds"]) == 1 and "pending_review" not in state
+
+
+def test_pr_5690_redo_interrupted_again_uses_other_output_names(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """判定待ちを保存する前に中断したやり直しをもう一度実行すれば、前の試行と別の名前を使う（PR 5690 の r6-4）。"""
+
+    def interrupted(_: dict) -> Optional[dict]:
+        raise KeyboardInterrupt
+
+    first = Fake(tmp_path / "st", {"codex": [[HEAVY]], "kiro": [[]]})
+    first.verdict = interrupted
+    with pytest.raises(KeyboardInterrupt):
+        _run(capsys, monkeypatch, first, wt)
+    path = store.state_pr(first.state_dir, PR).path
+    data = store.read_object(path)
+    del data[store.PENDING_REVIEW]["format"]
+    store.write_object(path, data)
+    old = store.read_object(path)
+    second = Fake(tmp_path / "st", {"codex": [[HEAVY]], "kiro": [[]]})
+    second.verdict = interrupted
+    with pytest.raises(KeyboardInterrupt):
+        _run(capsys, monkeypatch, second, wt)
+    # 判定待ちを保存する前に中断した試行をもう一度実行すると（旧い形式の記録のまま）、前の試行の名前を使わない
+    store.write_object(path, old)
+    third = Fake(tmp_path / "st", {"codex": [[HEAVY]], "kiro": [[]]})
+    third.verdict = _broken
+    _run(capsys, monkeypatch, third, wt)
+    assert {spec.paths.out.stem.rsplit("-", 1)[1] for spec in third.launches} == {"redo2"}
+
+
+def test_pr_5690_resume_keeps_the_former_output_of_a_seat_without_a_result(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """今の形式の判定待ちに結果の無い席が残った状態から再開しても、その席の前の出力を上書きしない名前で起動し、回答済みの席は
+    起動しない。再開が再び判定役の待ちで中断しても、次の再開はまた別の名前を使う（PR 5690 の r6-3・r7-5）。"""
+
+    def interrupted(_: dict) -> Optional[dict]:
+        raise KeyboardInterrupt
+
+    names: list[set[str]] = []
+    for nth in range(3):
+        fake = Fake(tmp_path / "st", {"codex": [[HEAVY]], "kiro": [[]]})
+        fake.verdict = interrupted
+        with pytest.raises(KeyboardInterrupt):
+            _run(capsys, monkeypatch, fake, wt)
+        assert sorted(fake.calls) == (["codex", "kiro"] if nth == 0 else ["kiro"])
+        names.append({spec.paths.out.stem for spec in fake.launches if spec.agent == "kiro"})
+        path = store.state_pr(fake.state_dir, PR).path
+        data = store.read_object(path)
+        data[store.PENDING_REVIEW]["unread"] = ["kiro"]
+        store.write_object(path, data)
+    assert names == [{"round1-kiro"}, {"round1-kiro-redo1"}, {"round1-kiro-redo2"}]
+
+
 def test_issue_4363_run_resumed_from_the_judge_still_sees_the_oscillation(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """指摘が戻った第 3 ラウンドの判定中に中断しても、打ち直しは前のラウンドの指摘を覚えていて振動で止める。"""
     other = {**HEAVY, "text": "読み込みが止まる"}
@@ -686,6 +779,32 @@ def test_issue_4363_run_resumed_from_the_judge_still_sees_the_oscillation(wt: Pa
     second = Fake(tmp_path / "st", {})
     _run(capsys, monkeypatch, second, wt)
     assert second.calls == []
+    assert _state(second.state_dir)["rounds"][-1]["verdict"] == fin.OSCILLATING
+
+
+def test_pr_5690_run_resumed_from_an_old_answer_format_still_sees_the_oscillation(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """回答の形式の違う判定待ちの記録でも、同じラウンドなら振動の判定の履歴は戻し、やり直したレビューが戻った指摘を出せば振動で
+    止める（PR 5690 の r4-2）。"""
+    other = {**HEAVY, "text": "読み込みが止まる"}
+    asked: list[str] = []
+
+    def interrupted_on_the_return(row: dict) -> Optional[dict]:
+        if row["text"] == HEAVY["text"] and asked.count(HEAVY["text"]):
+            raise KeyboardInterrupt
+        asked.append(row["text"])
+        return holding(row)
+
+    first = Fake(tmp_path / "st", {"codex": [[HEAVY], [other], [HEAVY]], "kiro": [[], [], []]})
+    first.verdict = interrupted_on_the_return
+    with pytest.raises(KeyboardInterrupt):
+        _run(capsys, monkeypatch, first, wt)
+    path = store.state_pr(first.state_dir, PR).path
+    data = store.read_object(path)
+    del data[store.PENDING_REVIEW]["format"]
+    store.write_object(path, data)
+    second = Fake(tmp_path / "st", {"codex": [[HEAVY]], "kiro": [[]]})
+    _run(capsys, monkeypatch, second, wt)
+    assert sorted(second.calls) == ["codex", "kiro"]
     assert _state(second.state_dir)["rounds"][-1]["verdict"] == fin.OSCILLATING
 
 

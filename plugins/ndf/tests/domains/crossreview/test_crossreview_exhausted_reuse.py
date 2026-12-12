@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+from ._axes import axes
+
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -31,7 +33,7 @@ from .test_crossreview_max_rounds import CRITICAL, _declare
 from .test_crossreview_run import IMPACT, PR, Fake, _state
 
 POOL_A, POOL_B = "design-review.g0.r0", "design-review.g1.r0"
-MAJOR = {"severity": "major", "impact": IMPACT}
+MAJOR = {**axes("major"), "impact": IMPACT}
 REVIEWERS = ("codex", "kiro")
 
 

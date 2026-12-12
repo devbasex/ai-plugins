@@ -62,7 +62,9 @@ def test_issue_4013_fixer_without_saved_sessions_never_keeps_a_conversation(
         # 前の head からの差分で出た指摘は出所も持つ（#4850 の決定 10）
         set(f) - {fin.ORIGIN}
         # 直した指摘は直した時刻を持つ（見送りの記録との前後を照らす。#3959）
-        == {"by", "id", "key", "outcome", "reason", "round", "section", "text", "severity", "impact", "raised_severity", "occurrence"}
+        == {"by", "id", "key", "outcome", "reason", "round", "section", "text", "severity", "impact", "occurrence"}
+        # 重さを決めた軸・証拠・表の行（#5271）
+        | {"decided_severity", "rule", "effect", "where", "defenses", "target", "topic", "repro", "design_fault"}
         # 重い指摘は判定役の確認の結果を持つ（#4363）
         | {REVIEW_FIXED_AT, "check"}
         for f in state["findings"]

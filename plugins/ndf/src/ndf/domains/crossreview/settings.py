@@ -16,7 +16,7 @@ from ndf.adapters import git
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.core.converge import participants
-from ndf.domains.crossreview import criteria_decide, scope_decide
+from ndf.domains.crossreview import criteria_decide, scope_decide, severity_decide
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.records import mvv
 
@@ -99,6 +99,8 @@ class RunConfig:
     # 保存先の配置を作業場所のリモートの URL から決めたときの対象のリポジトリ（`--repo` も `--state-dir` も無い起動だけ）。
     # レビュー対象の口を作るときにリモートを読み直さないために持つ。取得元の確かめには使わない（取得の直前に読む。PR 5594 の r4-1）
     remote_target: Optional[str] = None
+    # 指摘の重さを決める材料（重さの表・設計 PR か。`cli._run_config` が表を読んで置く。#5271）
+    severity: Optional[severity_decide.Context] = None
 
 
 def settings_path(root: Path, file_id: str) -> Path:

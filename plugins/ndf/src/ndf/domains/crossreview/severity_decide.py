@@ -28,6 +28,20 @@ CODE, DESIGN, PROCEDURE = "code", "design", "procedure"
 KINDS = (CODE, DESIGN, PROCEDURE)
 # 軸が欠けたとき、保護の種類で道筋が書かれていれば補う最も重い側の値
 _HEAVIEST = {"effect": "loss", "where": "main", "defenses": 0}
+# 行が持つ、重さを決めた軸・証拠・表の行の欄（出し直しで重い報告に置き換える。軸と証拠が別の報告から来ないようにする）
+ROW_KEYS = (
+    "effect",
+    "where",
+    "defenses",
+    "target",
+    "rule",
+    criteria_decide.DECIDED,
+    "closed",
+    "repro",
+    "design_fault",
+    "attacker",
+    "route",
+)
 _WHEN_KEYS = frozenset({"axes", "protect", "routed", "effect", "where", "target", "defended", "defenses_min", "evidence"})
 _TOPIC = re.compile(r"[a-z_]+")
 

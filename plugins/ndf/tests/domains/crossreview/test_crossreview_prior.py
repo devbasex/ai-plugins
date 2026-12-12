@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from ._axes import CTX, axes
+
 import re
 import types
 from pathlib import Path
@@ -380,7 +382,7 @@ def test_rewound_pr_gets_its_own_record_and_threads(wt: Path, tmp_path: Path, ca
         Fake(
             state_dir,
             {
-                "codex": [[{"text": "A が止まる", "severity": "major", "impact": "利用者の経路で処理が止まる", "path": "doc.md"}]],
+                "codex": [[{"text": "A が止まる", **axes("major"), "impact": "利用者の経路で処理が止まる", "path": "doc.md"}]],
                 "kiro": [[]],
             },
             decide=lambda fid: None,
@@ -473,7 +475,7 @@ def test_finding_that_comes_back_after_its_thread_was_resolved_is_detached(wt: P
     row["key"] = oscillation.finding_key(row["text"])
     done = {"r1-1": {"comment": 77, "replied": True, "resolved": True}}
     store.write_object(store.state_pr(state_dir, PR).path, {"pr": PR, "findings": [row], "threads": done, "report_settled": ["r1-1"]})
-    again = {"text": "A が止まる", "severity": "major", "path": "doc.md"}
+    again = {"text": "A が止まる", **axes("major"), "path": "doc.md"}
     _run(capsys, monkeypatch, Fake(state_dir, {"codex": [[again]], "kiro": [[]]}, decide=lambda fid: None), wt, "--max-rounds", "1")
     state = _state(state_dir)
     assert state["findings"][0]["outcome"] == fin.UNRESOLVED and "r1-1" not in state["report_settled"]
@@ -497,7 +499,7 @@ def test_issue_3780_2_a_left_finding_is_not_carried_and_its_issue_comes_back() -
     journal = FindingJournal()
     assert journal.carry(prior_decide.recorded([remark])[0]) == ["p-r1-2"]
     assert journal.rows["p-r1-2"]["issue"] == url
-    journal.enter(2, [{"text": left["text"], "severity": "major", "impact": "処理が止まる", "path": "a.py", "line": 5, "by": "codex"}])
+    journal.enter(2, [{"text": left["text"], **axes("major"), "impact": "処理が止まる", "path": "a.py", "line": 5, "by": "codex"}], ctx=CTX)
     journal.sort(leftover_decide.Touched())
     row = journal.rows["r2-1"]
     assert (row["parked"], row["prior_issue"]) == (True, url) and "issue" not in row

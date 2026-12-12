@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+from ._axes import axes
+
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -265,7 +267,7 @@ def _reviewed_once(repos: Repos, tmp_path: Path, capsys, monkeypatch, wt: Path, 
 
 
 def _found(path: str, line: int, text: str, **more: str) -> dict:
-    return {"text": text, "severity": "critical", "impact": "処理が止まる", "path": path, "line": line, **more}
+    return {"text": text, **axes("critical"), "impact": "処理が止まる", "path": path, "line": line, **more}
 
 
 def test_issue_4850_17_18_lines_brought_by_the_merged_target_are_not_reviewed_nor_fixed(

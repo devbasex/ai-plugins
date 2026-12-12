@@ -60,7 +60,7 @@ class Thread(NamedTuple):
 
 class Carried(NamedTuple):
     """前の実行から引き継ぐ未解決の指摘 1 件。`comment` は開いたままのスレッドの最初のコメントの id（記録のコメントから
-    戻した指摘は None）。`mvv` から `unpinned_severity` までは、記録のコメントにある MVV の判定（欄の意味は `report_decide.MARKS`）。
+    戻した指摘は None）。`mvv`・`judged_mvv` は、記録のコメントにある MVV の判定（欄の意味は `report_decide.MARKS`）。
     `thread` は、記録のコメントから戻した指摘が持っていたスレッドの最初のコメントの id。`protect` は記録のコメントにある
     保護の種類（#4363）。`parked` は直さずに残した指摘、`issue` は起票した Issue の URL、
     `prior_issue` は指す Issue をまだ確かめていない起票の URL（#3780）。"""
@@ -74,9 +74,7 @@ class Carried(NamedTuple):
     line: Optional[int]
     section: Optional[str] = None
     mvv: Optional[str] = None
-    mvv_pinned: Optional[bool] = None
     judged_mvv: Optional[str] = None
-    unpinned_severity: Optional[str] = None
     thread: Optional[int] = None
     protect: Sequence[str] = ()
     parked: bool = False
@@ -170,9 +168,7 @@ def _marks_of(item: Mapping[str, Any]) -> dict[str, Any]:
     """一覧の 1 件が持つ MVV の判定と保護の種類（形の違う値は None、保護の種類は空）。"""
     return {
         report_decide.MVV: _opt_text(item.get(report_decide.MVV)),
-        report_decide.PINNED: True if item.get(report_decide.PINNED) is True else None,
         report_decide.JUDGED: _opt_text(item.get(report_decide.JUDGED)),
-        report_decide.UNPINNED: criteria_decide.severity_of(item.get(report_decide.UNPINNED)),
         criteria_decide.PROTECT: criteria_decide.protect_of(item.get(criteria_decide.PROTECT)),
     }
 

@@ -640,7 +640,7 @@ def _keeping(run: _Run, slot: rd.Slot, prep: reviewing.Prepared, got: reviewing.
 
 def _enter_raised(run: _Run, slot: rd.Slot, prep: reviewing.Prepared, got: reviewing.Reviewed, launch: Launcher) -> Checked:
     """相手役の指摘をジャーナルへ入れ、確かめ直し・判定役の確認・線引きを済ませて、振動の判定のキーを足す。返すのは確認の結果。"""
-    keys = run.journal.enter(slot.round, got.raised, run.mvv_items, run.mvv)
+    keys = run.journal.enter(slot.round, got.raised, run.mvv_items, run.mvv, run.cfg.severity)
     reviewing.close_resolved(run, prep, got)
     # 設計と実装の効果指標は修正の前の指摘とその時の重要度で数える（後のラウンドで行の round と重要度が変わる。#2944）
     experiment.keep_first(run.data, slot.round, run.journal.entered_serious, not got.unread)

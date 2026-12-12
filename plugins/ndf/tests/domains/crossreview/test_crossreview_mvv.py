@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ._axes import CTX, axes
+
 import hashlib
 import json
 import re
@@ -23,7 +25,7 @@ from .test_crossreview_run import IMPACT, PR, Fake, Recording, _run, _state
 NDF_DIR = ".ndf"
 BODY_AT = f"{NDF_DIR}/mvv.md"
 BODY = "# 見本の MVV\n\n## Mission\n\n使命\n\n## Value\n\n1. **一つ目**\n2. **二つ目**\n"
-MAJOR = {"text": "止まる", "severity": "major", "impact": IMPACT}
+MAJOR = {"text": "止まる", **axes("major"), "impact": IMPACT}
 
 
 @pytest.fixture(autouse=True)
@@ -120,7 +122,7 @@ def test_unapproved_mvv_adds_nothing_to_the_prompts(repos: Repos, wt: Path, tmp_
     sh(repos.main, "push", "-q", "origin", "HEAD:refs/heads/main")
     fake = _fixing(tmp_path)
     _run(capsys, monkeypatch, fake, wt, "--base", "main")
-    assert all(line in _prompt(fake, "codex") for line in criteria_decide.reviewer_block(()))
+    assert all(line in _prompt(fake, "codex") for line in criteria_decide.reviewer_block((), None, CTX.table.topics))
     assert not any(x.startswith(_CRITERION_5) for _, _, p in fake.prompts for x in p.splitlines())
     assert '"mvv"' not in _prompt(fake, "codex")
     assert not mvv_state.exists()
@@ -284,14 +286,13 @@ def test_merge_target_is_the_base_of_the_pull_request() -> None:
 REDLINE_BODY = BODY + "\n## 必ず人の承認が要る操作\n\n| # | 操作 | 理由 |\n| --- | --- | --- |\n| P1 | 消す | 戻せない |\n"
 
 
-@pytest.mark.parametrize("severity", ["minor", "major"])
 @pytest.mark.parametrize("item", ["P1", "C1"])
 def test_findings_on_approval_required_operations_are_handed_to_the_fixer(
-    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, item: str, severity: str
+    repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, item: str
 ) -> None:
     """必ず人の承認が要る操作に当たる指摘も、ほかの MVV に反する指摘と同じく修正担当へ渡して直させ、直れば収束する。"""
     _push_base(repos, text=REDLINE_BODY)
-    held = {"text": "人に聞く操作", "severity": severity, "impact": IMPACT, "mvv": item}
+    held = {"text": "人に聞く操作", **axes("major"), "impact": IMPACT, "mvv": item}
     fake = Recording(tmp_path / "st", {"codex": [[{**MAJOR, "mvv": "Value 1"}, held], []], "kiro": [[], []]})
     code, got = _run(capsys, monkeypatch, fake, wt, "--base", "main")
     assert (code, got["status"], got["outputs"]["gaps"]) == (0, "ok", [])
@@ -305,7 +306,7 @@ def test_new_mvv_drops_the_judgement_made_under_the_earlier_one(repos: Repos, wt
     """新しい MVV が承認された後の起動は、前の MVV で決めた指摘の分類を外して履歴に残し、前の MVV での見送りは「出し直さない」の
     一覧に載せない。"""
     _push_base(repos, text=REDLINE_BODY)
-    raised = [{"text": "人に聞く操作", "severity": "major", "impact": IMPACT, "mvv": "P1"}, {**MAJOR, "mvv": "Value 1"}]
+    raised = [{"text": "人に聞く操作", **axes("major"), "impact": IMPACT, "mvv": "P1"}, {**MAJOR, "mvv": "Value 1"}]
     skip = {"outcome": fin.SKIPPED, "reason": "反しない"}
     fake = Recording(tmp_path / "st", {"codex": [raised, []], "kiro": [[], []]}, decide=lambda fid: skip)
     _run(capsys, monkeypatch, fake, wt, "--base", "main")

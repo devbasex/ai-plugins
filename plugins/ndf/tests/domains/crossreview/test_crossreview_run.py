@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from ._axes import axes
+
 import json
 import os
 import re
@@ -19,7 +21,7 @@ import pytest
 from ndf.adapters import agents, git
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.crossreview import cli, cli_args, criteria_decide, drive, fixer, report_decide, settings, store
+from ndf.domains.crossreview import cli, cli_args, criteria_decide, drive, fixer, report_decide, reviewing, settings, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 
@@ -127,7 +129,10 @@ class Fake:
         # 台本の指摘は本文の文字列（起きることの 1 文つき。#4014）か、相手役の出力の形の辞書（重要度・位置つき。#3941）
         # 辞書の台本は、指摘（`findings`）に確かめ直しの回答（`resolved`。#4850 の決定 9）を添える
         lines, extra = (said["findings"], {"resolved": [{"id": i} for i in said["resolved"]]}) if isinstance(said, dict) else (said, {})
-        body = {"findings": [{"text": t, "section": "", "impact": IMPACT} if isinstance(t, str) else t for t in lines], **extra}
+        body = {
+            "findings": [{"text": t, **axes("major"), "section": "", "impact": IMPACT} if isinstance(t, str) else t for t in lines],
+            **extra,
+        }
         text = f"考えた {{途中}}\n{json.dumps(body, ensure_ascii=False)}\n"
         # 席の claude は --output-format json の外側の JSON の result に本文を返す
         spec.paths.out.write_text(json.dumps({"result": text}, ensure_ascii=False) if seated else text, encoding="utf-8")
@@ -154,9 +159,9 @@ class Fake:
 
 
 def seat_of(spec: agents.Launch) -> str:
-    """起動の出力の名前（`round<n>-<席>[-retry].out`）の席の名前。"""
+    """起動の出力の名前（`round<n>-<席>[-redo<番号>][-retry].out`）の席の名前。"""
     name = spec.paths.out.name.removesuffix(".out")
-    return name.split("-", 1)[1].removesuffix("-retry")
+    return re.sub(re.escape(reviewing.REDO_SUFFIX) + r"\d+$", "", name.split("-", 1)[1].removesuffix(reviewing.RETRY_SUFFIX))
 
 
 # 修正担当の結果に載る指摘の id と、その指摘を作ったもの・上限 4 の最後でない通常ラウンドの記録の種類（#4850 の決定 2）
@@ -459,6 +464,21 @@ class Recording(Fake):
         return super().__call__(spec)
 
 
+# 表で決めた major の行が持つ軸・証拠・表の行（`axes("major")` の指摘。重さは `severity`）
+DECIDED = {
+    "severity": "major",
+    "decided_severity": "major",
+    "rule": "open",
+    "effect": "wrong",
+    "where": "main",
+    "defenses": 0,
+    "target": "code",
+    "topic": "other",
+    "repro": "落ちるテスト",
+    "design_fault": "contradicts",
+}
+
+
 def _entry(fid: str, by: str, text: str, outcome: str, round_no: int, reason: Optional[str] = None) -> dict:
     return {
         "by": by,
@@ -469,9 +489,8 @@ def _entry(fid: str, by: str, text: str, outcome: str, round_no: int, reason: Op
         "round": round_no,
         "section": None,
         "text": text,
-        "severity": "major",
         "impact": IMPACT,
-        "raised_severity": None,
+        **DECIDED,
     }
 
 
@@ -912,40 +931,36 @@ def test_state_dir_reached_through_a_link_in_the_worktree_uses_the_checked_real_
     assert got.state_dir == real.resolve() / "st"
 
 
-def test_issue_4014_heavy_findings_without_impact_do_not_launch_the_fixer(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """#4014: 1 文の無い major・critical（空文字・空白だけ・数値を含む）と知らない重要度の指摘は minor の行になり、修正担当を
-    起動せず、そのラウンドで収束する。元の重要度は raised_severity に残る。"""
+def test_issue_5271_findings_without_the_axes_do_not_launch_the_fixer(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """#5271（受け入れ条件 1・6）: 相手役が `severity` だけを返した指摘と、3 つの軸のどれかが欠けたか知らない値の指摘は、重い重要度と
+    1 文があっても minor の行になり、修正担当を起動せず、そのラウンドで収束する。注意に番号が載る。"""
     said = [
-        {"text": "A", "severity": "major"},
-        {"text": "B", "severity": "critical", "impact": ""},
-        {"text": "C", "severity": "major", "impact": "  "},
-        {"text": "D", "severity": "major", "impact": 3},
-        {"text": "E", "severity": "重い"},
+        {"text": "A", "severity": "critical", "impact": IMPACT},
+        {"text": "B", "severity": "major"},
+        {"text": "C", "effect": "loss", "where": "main", "impact": IMPACT},
+        {"text": "D", "effect": "重い", "where": "main", "defenses": 0, "impact": IMPACT},
+        {"text": "E", **axes("major"), "defenses": True},
     ]
     fake = Fake(tmp_path / "st", {"codex": [said], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt)
     assert (code, got["status"]) == (0, "ok")
     assert "claude" not in fake.calls
     state = _state(fake.state_dir)
-    assert [(r["severity"], r["raised_severity"]) for r in state["findings"]] == [
-        ("minor", "major"),
-        ("minor", "critical"),
-        ("minor", "major"),
-        ("minor", "major"),
-        ("minor", None),
-    ]
+    assert [(r["severity"], r["rule"]) for r in state["findings"]] == [("minor", "invalid_axes")] * 5
+    assert any("r1-1" in w and "r1-5" in w for w in got["warnings"])
     assert state["rounds"][-1]["verdict"] == fin.CONVERGED
 
 
-def test_issue_4014_impact_reaches_the_fixer_and_rates_findings_without_a_severity(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """#4014: 1 文つきの major と、1 文つきの重要度の無い指摘は修正担当へ渡り、指示のその行に起きることの 1 文が載る。
-    1 文の無い重要度の無い指摘は minor で渡らない。
+def test_issue_5271_impact_reaches_the_fixer_and_the_axes_decide_which_findings_are_handed_over(
+    wt: Path, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """#4014・#5271: 軸が major になる 2 件は修正担当へ渡り、指示のその行に起きることの 1 文が載る。表現だけの指摘（nit）は渡らない。
     #4076 の受け入れ条件 8: `.ndf/mvv.json` の無いリポジトリでは、相手役が MVV の項目を添えても重さも記録のキーも変わらず、
     ジャーナルの指摘と結果 JSON の `outputs` のキーは MVV の無い形のままである。"""
     said = [
-        {"text": "保存が止まる", "severity": "major", "impact": " 入力が消える ", "mvv": "Value 5"},
-        {"text": "認可が抜ける", "impact": "他人の記録が読める"},
-        {"text": "語が揺れる", "mvv": "P1"},
+        {"text": "保存が止まる", **axes("major"), "impact": " 入力が消える ", "mvv": "Value 5"},
+        {"text": "認可が抜ける", **axes("major"), "impact": "他人の記録が読める"},
+        {"text": "語が揺れる", **axes("nit"), "mvv": "P1"},
     ]
     fake = Recording(tmp_path / "st", {"codex": [said, []], "kiro": [[], []]})
     code, got = _run(capsys, monkeypatch, fake, wt)
@@ -960,10 +975,16 @@ def test_issue_4014_impact_reaches_the_fixer_and_rates_findings_without_a_severi
         {"kind": "finding", "id": "r1-2", "outcome": fin.FIXED},
         {"kind": "finding", "id": "r1-3", "outcome": fin.UNRESOLVED},
     ]
-    light = _entry("r1-3", "codex", "語が揺れる", fin.UNRESOLVED, 1) | {"severity": "minor"}
-    del light["impact"]
+    light = _entry("r1-3", "codex", "語が揺れる", fin.UNRESOLVED, 1) | {
+        "severity": "nit",
+        "decided_severity": "nit",
+        "rule": "wording",
+        "effect": "wording",
+    }
+    for key in ("impact", "repro", "design_fault"):
+        del light[key]
     assert _findings(_state(fake.state_dir)) == [
-        _entry("r1-1", "codex", "保存が止まる", fin.FIXED, 1) | {"impact": "入力が消える", "raised_severity": "major"},
+        _entry("r1-1", "codex", "保存が止まる", fin.FIXED, 1) | {"impact": "入力が消える"},
         _entry("r1-2", "codex", "認可が抜ける", fin.FIXED, 1) | {"impact": "他人の記録が読める"},
         light,
     ]

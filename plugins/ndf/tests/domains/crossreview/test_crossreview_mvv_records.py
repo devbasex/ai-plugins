@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from ._axes import axes
+
 import json
 from collections.abc import Iterable
 from pathlib import Path
@@ -62,7 +64,7 @@ class Review:
 
     def run(self, seen: Visibility, *extra: str, kind: Optional[str] = None) -> dict[str, Any]:
         """照会に `seen` を使って起動し、結果 JSON を返す。`asked` に、記録のコメントを書き始める前の照会の数を残す。"""
-        script = {"codex": [[{"severity": "major", "impact": IMPACT, **h} for h in HELD]], "kiro": [[]]}
+        script = {"codex": [[{**axes("major"), "impact": IMPACT, **h} for h in HELD]], "kiro": [[]]}
         fake = Fixer(self.state, self.wt, ("doc.md", f"# 設計\n{RIGHT}\n"), script=script)
         fake.said = {"outcome": fin.SKIPPED, "reason": REASON}
         publisher = publish.Publisher(seen, accounts=frozenset())  # type: ignore[arg-type]
@@ -127,7 +129,7 @@ def test_result_and_records_hold_the_findings_judged_by_the_mvv(review: Review, 
 
 
 def test_fixed_finding_is_listed_without_a_reason(review: Review) -> None:
-    script = {"codex": [[{"severity": "major", "impact": IMPACT, **HELD[0]}]], "kiro": [[]]}
+    script = {"codex": [[{**axes("major"), "impact": IMPACT, **HELD[0]}]], "kiro": [[]]}
     fake = Fixer(review.state, review.wt, ("doc.md", f"# 設計\n{RIGHT}\n"), script=script)
     _, got = _base(review.capsys, review.monkeypatch, fake, review.wt)
     out = got["outputs"]["mvv"]
