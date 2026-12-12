@@ -415,12 +415,14 @@ def _record_request_answer(
         if isinstance(approval, int):
             # `merge_on: dispatch` の CD の起動に渡す承認の ID を回答と一緒に記録する（PR 5319 の r1-2）
             answer = replace(answer, approval=approval)
+    # 承認ゲートの回答を書いたスプリントと同じ行へだけ記録する（書く間に行が入れ替わったら断る。#4685）
+    expected = (found[2].key, str(found[2].sprint_id)) if found is not None and argv is not None else None
     with store.transaction(st) as conn:
-        new, in_lane = answer_request(conn, pid, a.request, answer)
+        new, in_lane = answer_request(conn, pid, a.request, answer, expected)
     return request, new, in_lane, written
 
 
-def _evidence_argv(a: argparse.Namespace, request: lane.Request, found: tuple[str, str] | None) -> list[str] | None:
+def _evidence_argv(a: argparse.Namespace, request: lane.Request, found: tuple[str, str, lane.LaneRow] | None) -> list[str] | None:
     """記録の前に打つコマンドの引数。無ければ None（区分が承認ゲートでない質問と、`returned`）。
 
     - `release_ready`: `ndf release-steps answer --by user`。提示した HEAD・資料・提示の ID・前の回答はリクエストの中身から読む
@@ -447,7 +449,7 @@ def _evidence_argv(a: argparse.Namespace, request: lane.Request, found: tuple[st
         raise model.Refused(f"レーン {request.lane} の実行中の作業が無く、承認ゲートの回答を書くステートマシンを特定できない")
     if not a.gate:
         raise PlanInputError("承認ゲートの引数が足りない: --gate（利用者に示した質問の routes の値をそのまま渡す）")
-    argv = ["answer", found[1], "--gate", a.gate, "--result", a.result, "--reason", a.reason, "--by", BY_HUMAN]
+    argv = ["answer", str(found[2].sprint_id), "--gate", a.gate, "--result", a.result, "--reason", a.reason, "--by", BY_HUMAN]
     argv += ["--key", f"lanes:{a.request}", "--require-presented"]
     argv += merge_approval.seen_argv(a) + (["--notes", a.notes] if a.notes else [])
     return [*argv, "--drop", *(str(n) for n in a.drop)] if a.drop else argv
@@ -538,18 +540,26 @@ def _row_start(a: argparse.Namespace, conn: sa.Connection, pid: str) -> dict[str
     return out
 
 
+def _no_row(sprint_id: str) -> str:
+    """`row end`・`row resumed` が、渡された値から行を探せないときに断る文（#4558・#4685）。"""
+    return (
+        f"スプリント {sprint_id} を指すレーンの行が無く、行を書かなかった。"
+        "行のために作ったスプリントのステートマシンの ID（`sprint:<キー>:<名前>`。`ndf progress new` の結果の ID）を渡す"
+    )
+
+
 def _row_end(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
-    found = lane.sprint_row(conn, a.sprint_id)
+    found = lane.sprint_row(conn, a.sprint_id, lock=True)
     if found is None:
-        raise lane.no_lane_row(a.sprint_id)
-    nxt = lane.end_found_row(conn, found, a.sprint_id, a.outcome, "conductor")
+        raise model.Refused(_no_row(a.sprint_id))
+    nxt = lane.end_found(conn, found, a.outcome, "conductor")
     return _ok(f"スプリント {a.sprint_id} の行を{model.label(a.outcome)}にした", next_row=nxt)
 
 
 def _row_resumed(a: argparse.Namespace, conn: sa.Connection) -> dict[str, Any]:
     seq = lane.record_resumed(conn, a.sprint_id, "conductor", a.act, a.answered)
     if seq is None:
-        raise lane.no_lane_row(a.sprint_id)
+        raise model.Refused(_no_row(a.sprint_id))
     return _ok(f"スプリント {a.sprint_id} の回答の後の next を記録した", seq=seq)
 
 

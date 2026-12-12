@@ -218,7 +218,7 @@ def return_requests(conn: Any, plan_id: str, view: lane.PlanView, rows: lane.Lan
         table._append(conn, plan_id, [model.EventDraft("release_recorded", ACTOR, key, payload=body)])
         found = table.answered_row(conn, plan_id, rows, request) if request.closed is None else None
         if found is not None:
-            lane.record_answer(conn, found[1], {"answer": table.RETURNED, "request": key, "reason": reason}, ACTOR)
+            lane.record_answer_at(conn, found, {"answer": table.RETURNED, "request": key, "reason": reason}, ACTOR)
 
 
 # --- 前の版上げの片付け -----------------------------------------------------------------------------------

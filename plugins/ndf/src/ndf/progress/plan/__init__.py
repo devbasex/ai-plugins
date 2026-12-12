@@ -26,8 +26,11 @@ import sqlalchemy as sa
 
 from ndf.core import approval_words
 from ndf.progress import lane, model, store
-from ndf.progress.lane import launch, liveness
+from ndf.progress.lane import launch
 from ndf.progress.plan import idle as idle_list
+from ndf.progress.plan.answer_target import SPRINT_STATE as SPRINT_STATE
+from ndf.progress.plan.answer_target import answered_row as answered_row
+from ndf.progress.plan.answer_target import check_receiving_row
 from ndf.progress.plan.run_decide import not_skipped
 from ndf.progress.plan.files import (
     LANE_CHANGES_SCHEMA as LANE_CHANGES_SCHEMA,
@@ -904,31 +907,16 @@ def answerable_request(view: lane.PlanView, key: str, answer: RequestAnswer) -> 
     return request
 
 
-# レーンのリリースのリクエストの中身で、スプリントのステートマシンの ID を持つ項目（回答を載せるレーンの作業を引く）
-SPRINT_STATE = "sprint_state"
-
-
-def answered_row(conn: sa.Connection, pid: str, rows: lane.Lanes, request: lane.Request) -> Optional[tuple[str, str]]:
-    """回答を載せるレーンの作業（行のキー, スプリントの ID）。特定できなければ None。
-
-    リクエストの中身の `sprint_state`（レーンのリリースのリクエストが持つ）があればその作業、無ければそのレーンの実行中の作業。
-    `release_ready` は戻す先のレーンを持たない。
-    """
-    if request.body.get("kind") == RELEASE_READY:
-        return None
-    sprint_id = request.body.get(SPRINT_STATE)
-    if sprint_id:
-        found = lane.sprint_row(conn, sprint_id)
-        return (found[2].key, sprint_id) if found is not None and found[0] == pid else None
-    row = liveness.running_row(rows[request.lane]) if request.lane in rows else None
-    return (row.key, str(row.sprint_id)) if row is not None else None
-
-
-def answer_request(conn: sa.Connection, pid: str, key: str, answer: RequestAnswer) -> tuple[bool, bool]:
+def answer_request(
+    conn: sa.Connection, pid: str, key: str, answer: RequestAnswer, expected: Optional[tuple[str, str]] = None
+) -> tuple[bool, bool]:
     """回答を計画（`request_answered`）とレーンの作業（`row_answered`）へ同じトランザクションで記録する。
 
     返りは（新しく書いたか, レーンの作業を特定できたか）。同じ回答の打ち直しは何も書かない。リクエストは閉じない
     （レーンが受け取った記録の後に閉じる。I1）。承認ゲートの回答と証跡は、呼ぶ前に書けていること。
+
+    戻す先のレーンを持つリクエストで作業を特定できないか、`expected`（承認ゲートの回答を書いた行のキーとスプリントの ID）と
+    違う作業しか無ければ、何も書かずに `model.Refused`（#4685）。
     """
     lane.lock_plan(conn, pid)
     view, rows = lane.read_view(conn, pid)
@@ -936,14 +924,15 @@ def answer_request(conn: sa.Connection, pid: str, key: str, answer: RequestAnswe
     if request.answer is not None:
         return False, request.answer.get("row") is not None
     found = answered_row(conn, pid, rows, request)
-    row, sprint_id = found if found is not None else (None, None)
+    check_receiving_row(view, request, found, expected)
+    row, sprint_id = (found[2].key, str(found[2].sprint_id)) if found is not None else (None, None)
     payload = {"result": answer.result, "reason": answer.reason, "by": answer.by, "row": row, "sprint_id": sprint_id}
     if answer.approval is not None:
         payload["approval"] = answer.approval
     _append(conn, pid, [model.EventDraft("request_answered", BY_ORGANIZER, key, reason=answer.reason, payload=payload)])
-    if sprint_id is not None:
-        lane.record_answer(conn, sprint_id, {"answer": answer.result, "request": key, "reason": answer.reason})
-    return True, sprint_id is not None
+    if found is not None:
+        lane.record_answer_at(conn, found, {"answer": answer.result, "request": key, "reason": answer.reason})
+    return True, found is not None
 
 
 def record_release(conn: sa.Connection, pid: str, keys: list[str], answer: ReleaseAnswer) -> None:

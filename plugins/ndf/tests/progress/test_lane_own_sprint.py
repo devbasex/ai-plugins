@@ -10,13 +10,14 @@ import contextlib
 import pytest
 from sqlalchemy import event
 
+from ndf.contracts import causes
 from ndf.progress import command, lane, model, plan, store
 from ndf.progress.lane import launch
 from plan_cli_calls import event_counts, run_cli, sprint_of_lane, write_plan_file
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
-from plan_rows import row_sprint, start_row_sprint
+from plan_rows import record_start, row_sprint, start_row_sprint
 from result_json import last_result
 
 
@@ -282,3 +283,104 @@ def test_a_borrowed_connection_forgets_the_plan_locks_when_it_is_returned(opened
         if fails:
             raise RuntimeError("戻す")
     assert store.PLAN_LOCKS_KEY not in info
+
+
+# --- 行の検索は行のスプリントを指す ID だけを返す（#4685 の I2・受け入れ条件 3〜6） -----------------------------
+
+
+def _row_sid(st, pid, lane_name, key):
+    with store.transaction(st) as conn:
+        return row_sprint(conn, pid, lane_name, key)
+
+
+def _start(st, pid, lane_name, key):
+    with store.transaction(st) as conn:
+        return start_row_sprint(conn, pid, lane_name, key)
+
+
+def _lane_events(st, pid, lane_name="a"):
+    with store.transaction(st) as conn:
+        view, _ = lane.read_plan(conn, pid)
+        return store.read_events(conn, view.lanes[lane_name].machine_id)
+
+
+@pytest.mark.parametrize("wrong", ["name_without_prefix", "unknown", "other_row"])
+def test_4685_a_row_that_recorded_a_sprint_it_does_not_own_is_not_found(opened, wrong):
+    pid = _create(opened, _doc(_decl("a", [[1], [2]])))
+    own, other = _row_sid(opened, pid, "a", "r1"), _row_sid(opened, pid, "a", "r2")
+    recorded = {"name_without_prefix": own.split(":")[-1], "unknown": "nothing", "other_row": other}[wrong]
+    with store.transaction(opened) as conn:
+        record_start(conn, pid, "a", "r1", recorded)
+    before = _lane_events(opened, pid)
+    with store.transaction(opened) as conn:
+        assert lane.sprint_row(conn, recorded) is None
+        assert lane.end_row(conn, recorded, "completed", "workflow") is None
+        assert lane.record_resumed(conn, recorded, "conductor") is None
+        assert lane.record_answer(conn, recorded, {"answer": "x"}) is None
+        assert lane.enter_phase(conn, recorded, "工程", "spec", None) is None
+    assert _lane_events(opened, pid) == before
+
+
+def test_4685_the_search_returns_the_row_that_owns_the_sprint_even_if_an_earlier_row_recorded_it(opened):
+    pid = _create(opened, _doc(_decl("a", [[1], [2]])))
+    second = _row_sid(opened, pid, "a", "r2")
+    with store.transaction(opened) as conn:
+        record_start(conn, pid, "a", "r1", second)
+        draft = model.EventDraft("row_ended", "conductor", "r1", state="completed", payload={"sprint_id": second})
+        lane.checked_write(conn, pid, "a", [draft])
+        lane.start_row(conn, pid, "a", "r2", second)
+        assert lane.sprint_row(conn, second)[2].key == "r2"
+        lane.end_row(conn, second, "cancelled", "workflow")
+    assert [r.state for r in _rows(opened, pid)[1]["a"]] == ["completed", "cancelled"]
+
+
+def test_4685_the_search_takes_the_plan_lock_before_it_reads_the_rows_only_when_asked(opened, monkeypatch):
+    pid = _create(opened, _doc(_decl("a", [[1]])))
+    sid = _start(opened, pid, "a", "r1")
+    calls = []
+    lock, read = lane.lock_plan, lane.read_plan
+    monkeypatch.setattr(lane, "lock_plan", lambda conn, plan_id: (calls.append("lock"), lock(conn, plan_id))[1])
+    monkeypatch.setattr(lane, "read_plan", lambda conn, plan_id: (calls.append("read"), read(conn, plan_id))[1])
+    with store.transaction(opened) as conn:
+        lane.sprint_row(conn, sid)
+        assert calls == ["read"]
+        calls.clear()
+        lane.sprint_row(conn, sid, lock=True)
+    assert calls == ["lock", "read"]
+
+
+def test_4685_end_found_adds_the_payload_and_the_reason_to_the_end_of_the_row(opened):
+    pid = _create(opened, _doc(_decl("a", [[1]])))
+    sid = _start(opened, pid, "a", "r1")
+    with store.transaction(opened) as conn:
+        found = lane.sprint_row(conn, sid, lock=True)
+        lane.end_found(conn, found, "cancelled", "conductor", {"by": "human"}, "打ち切る")
+    (ended,) = [e.draft for e in _lane_events(opened, pid) if e.draft.kind == "row_ended"]
+    assert ended.payload == {"sprint_id": sid, "by": "human"} and ended.reason == "打ち切る"
+
+
+@pytest.mark.parametrize("wrong", ["name_without_prefix", "unknown", "other_row"])
+def test_cli_row_end_and_resumed_refuse_a_value_a_row_recorded_by_mistake(repo, detached, capsys, tmp_path, wrong):
+    # #4685 の条件 3・4: 行に誤って記録された値と同じ値でも、行のスプリントでなければ何も書かずに断る
+    run_cli(capsys, "start", write_plan_file(tmp_path / "plan.json", _doc(_decl("a", [[1], [2]]))))
+    own, other = sprint_of_lane(repo, "a", "r1"), sprint_of_lane(repo, "a", "r2")
+    sid = {"name_without_prefix": own.split(":")[-1], "unknown": "nothing", "other_row": other}[wrong]
+    root = command.store_root_of(repo)
+    with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
+        record_start(conn, plan.plan_id(command.repo_id(repo), "p6"), "a", "r1", sid)
+    before = event_counts(repo, "p6")
+    for argv in (("end", sid, "--outcome", "completed"), ("resumed", sid)):
+        code, out = run_cli(capsys, "row", *argv)
+        assert out["status"] == "stopped" and code == causes.exit_code("refused")
+        assert "行を書かなかった" in out["summary"] and "スプリントのステートマシンの ID" in out["cause"]["detail"]
+    assert event_counts(repo, "p6") == before
+
+
+def test_cli_row_end_searches_the_row_once(repo, detached, capsys, tmp_path, monkeypatch):
+    run_cli(capsys, "start", write_plan_file(tmp_path / "plan.json", _doc(_decl("a", [[1]]))))
+    sid = sprint_of_lane(repo, "a", "r1")
+    run_cli(capsys, "row", "start", "p6", "a", "r1", "--sprint", sid)
+    calls, search = [], lane.sprint_row
+    monkeypatch.setattr(lane, "sprint_row", lambda *a, **k: (calls.append(k), search(*a, **k))[1])
+    assert run_cli(capsys, "row", "end", sid, "--outcome", "completed")[0] == 0
+    assert calls == [{"lock": True}]

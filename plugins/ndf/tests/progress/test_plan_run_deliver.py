@@ -20,7 +20,7 @@ from ndf.progress.plan.run_decide import Deliver, Done, Launch, Observe, Policy,
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
-from plan_rows import start_row_sprint
+from plan_rows import answer_without_row, start_row_sprint
 
 POLICY = Policy(poll=30.0, attempts=2)
 GOAL_HEAD = f"/goal /ndf:development-workflow #1 -- {launch.GOAL_END}。"
@@ -302,7 +302,7 @@ def test_4304_an_answer_without_a_lane_row_is_not_relaunched_when_the_screen_ref
     delivering.seen["answer_result"] = {"ok": False, "detail": "not_entered: 入力できなかった"}
     with store.transaction(opened) as conn:
         key = _question(conn, delivering.pid)
-        plan.answer_request(conn, delivering.pid, key, plan.RequestAnswer("returned", "戻す", "organizer"))
+        answer_without_row(conn, delivering.pid, key, "returned", "戻す", "organizer")
     got = delivering.step(key, "")
     assert got["ok"] is False and "not_entered" in got["detail"]
     assert delivering.seen["replace"] == [] and _request(opened, delivering.pid, key)[0].delivered is None

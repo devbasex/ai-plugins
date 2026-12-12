@@ -21,7 +21,7 @@ from ndf.progress.plan import run_decide
 from plan_decls import REPO, doc
 from plan_decls import decl as _decl
 from result_json import last_result
-from plan_rows import start_row_sprint
+from plan_rows import record_start, start_row_sprint
 
 # `no_git` が固定するリポジトリの識別
 LANE_REPO = "https://example.invalid/o/work"
@@ -92,15 +92,59 @@ def test_an_answer_is_recorded_once_with_the_running_row_of_the_lane(opened, ref
         assert "開いているリクエスト" in refused(opened, lambda conn: plan.answer_request(conn, pid, gone, other))
 
 
-def test_an_answer_without_a_running_row_is_recorded_only_in_the_plan(opened):
+ANSWER = plan.RequestAnswer("A 案", "推奨", "human")
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["running_row_of_the_lane", "sprint_of_the_request"])
+@pytest.mark.parametrize("state", ["no_running_row", "recorded_a_sprint_it_does_not_own"])
+def test_an_answer_without_a_row_to_receive_it_writes_nothing(opened, refused, named, state):
+    # #4685 の I2: 行へ記録するリクエストで、載せる作業が決まらなければ、計画にも行にも書かない
+    pid = _planned_two(opened)
+    sid = "sprint:nothing"
+    if state != "no_running_row":
+        with store.transaction(opened) as conn:
+            record_start(conn, pid, "a", "r1", sid)
+    with store.transaction(opened) as conn:
+        key = _question(conn, pid, **({"sprint_state": sid} if named else {}))
+    assert "復旧してから回答し直す" in refused(opened, lambda conn: plan.answer_request(conn, pid, key, ANSWER))
+    with store.transaction(opened) as conn:
+        assert _written(conn, pid) == (0, 0)
+
+
+def test_an_answer_naming_the_sprint_of_another_plan_writes_nothing_to_either(opened, refused):
     pid = _planned_two(opened)
     with store.transaction(opened) as conn:
+        other = plan.create_plan(conn, REPO, doc(_decl("a", [[9]]), name="p7"), True)
+        sid = start_row_sprint(conn, other, "a", "r1", REPO)
+        key = _question(conn, pid, sprint_state=sid)
+    refused(opened, lambda conn: plan.answer_request(conn, pid, key, ANSWER))
+    with store.transaction(opened) as conn:
+        assert (_written(conn, pid), _written(conn, other)) == ((0, 0), (0, 0))
+
+
+def test_an_answer_for_another_row_than_the_expected_one_writes_nothing(opened, refused):
+    pid = _planned_two(opened)
+    sid = _running(opened, pid)
+    with store.transaction(opened) as conn:
         key = _question(conn, pid)
-        got = plan.answer_request(conn, pid, key, plan.RequestAnswer("A 案", "推奨", "human"))
-        view, _ = lane.read_plan(conn, pid)
-        written = _written(conn, pid)
-    assert got == (True, False) and written == (1, 0)
-    assert (view.requests[key].answer["row"], view.requests[key].answer["sprint_id"]) == (None, None)
+    detail = refused(opened, lambda conn: plan.answer_request(conn, pid, key, ANSWER, expected=("r2", "sprint:x")))
+    assert "計画とレーンには書いていない" in detail
+    with store.transaction(opened) as conn:
+        assert _written(conn, pid) == (0, 0)
+        assert plan.answer_request(conn, pid, key, ANSWER, expected=("r1", sid)) == (True, True)
+
+
+@pytest.mark.parametrize(("named", "searches"), [(False, 0), (True, 1)])
+def test_an_answer_is_written_to_the_selected_row_without_searching_again(opened, monkeypatch, named, searches):
+    pid = _planned_two(opened)
+    sid = _running(opened, pid)
+    with store.transaction(opened) as conn:
+        key = _question(conn, pid, **({"sprint_state": sid} if named else {}))
+    calls, search = [], lane.sprint_row
+    monkeypatch.setattr(lane, "sprint_row", lambda *a, **k: (calls.append(a), search(*a, **k))[1])
+    with store.transaction(opened) as conn:
+        assert plan.answer_request(conn, pid, key, ANSWER) == (True, True)
+    assert len(calls) == searches
 
 
 def test_the_row_of_the_answer_comes_from_the_sprint_of_the_request_first(opened):
@@ -293,11 +337,30 @@ def test_cli_answer_is_not_recorded_when_the_gate_answer_is_refused(planned, com
     assert planned.written() == (0, 0)
 
 
-def test_cli_answer_of_a_lane_question_without_a_running_row_warns(planned, commands, capsys):
+def test_cli_answer_of_a_lane_question_without_a_running_row_is_refused(planned, commands, capsys):
     key = planned.question()
     code, out = _answer(capsys, key, "A 案")
-    assert code == 0 and any("画面" in w for w in out["warnings"]) and commands == []
-    assert planned.written() == (1, 0)
+    assert code == causes.exit_code("refused") and commands == []
+    assert planned.written() == (0, 0)
+
+
+def test_cli_answer_of_a_gate_question_is_not_recorded_when_the_row_changes_while_answering(planned, commands, capsys, monkeypatch):
+    # #4685 の決定 2: スプリントへ書いた承認は残し、別の行へは回答を記録しない
+    sid = planned.run(lambda conn: _start_row(conn, LANE_REPO, planned.pid))
+    key = planned.question(source="ndf-gate:1")
+    probe = launch._probe
+
+    def answer_then_advance(argv, run):
+        got = probe(argv, run)
+        planned.run(lambda conn: lane.end_row(conn, sid, "completed", "workflow"))
+        planned.run(lambda conn: start_row_sprint(conn, planned.pid, "a", "r2", LANE_REPO))
+        return got
+
+    monkeypatch.setattr(launch, "_probe", answer_then_advance)
+    planned.run(lambda conn: lane.add_row(conn, planned.pid, "a", {"kind": "sprint", "issues": [2]}, lane.RowChange("conductor", "r")))
+    code, out = _answer(capsys, key, "approved", "human", "--gate", "g1")
+    assert code == causes.exit_code("refused") and "承認はスプリントに記録済み" in out["cause"]["detail"]
+    assert len(commands.given) == 1 and planned.written() == (0, 0)
 
 
 def test_cli_answer_of_a_release_writes_the_trail_by_release_steps_answer(planned, commands, capsys):

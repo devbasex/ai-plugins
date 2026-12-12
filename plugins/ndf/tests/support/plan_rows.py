@@ -25,6 +25,18 @@ def start_row_sprint(conn: Any, pid: str, lane_name: str, key: str, repo: str = 
     return sid
 
 
+def record_start(conn: Any, pid: str, lane_name: str, key: str, sprint_id: str) -> None:
+    """行へ確かめずに ID を記録して実行中にする（`start_row` が断る前の NDF が残した、行のスプリントを指さない記録を模す）。"""
+    payload = {"sprint_id": sprint_id, "gated": True}
+    lane.checked_write(conn, pid, lane_name, [model.EventDraft("row_started", "conductor", key, payload=payload)])
+
+
+def answer_without_row(conn: Any, pid: str, key: str, result: str, reason: str, by: str) -> None:
+    """作業を持たない回答を計画にだけ記録する（`answer_request` が断る前の NDF が残した記録を模す）。"""
+    payload = {"result": result, "reason": reason, "by": by, "row": None, "sprint_id": None}
+    plan._append(conn, pid, [model.EventDraft("request_answered", "organizer", key, reason=reason, payload=payload)])
+
+
 def run_sprint(st: Any, pid: str, lane_name: str, key: str, outcome: Optional[str] = "completed") -> str:
     """レーン `lane_name` の行 `key` を始め、`outcome` があれば終える。行のスプリントの ID を返す。"""
     with store.transaction(st) as conn:

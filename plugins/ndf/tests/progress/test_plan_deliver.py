@@ -13,7 +13,7 @@ from ndf.progress.lane import launch
 from ndf.progress.plan import deliver
 from plan_decls import REPO, doc
 from plan_decls import decl as _decl
-from plan_rows import start_row_sprint
+from plan_rows import answer_without_row, start_row_sprint
 
 _WRAPPER = launch.wrapper_name(REPO, "p", "a")
 
@@ -81,7 +81,7 @@ def test_pending_keeps_an_answer_whose_row_is_unknown_with_an_empty_row(opened):
     pid = _planned(opened)
     with store.transaction(opened) as conn:
         key = _question(conn, pid)
-        _answer(conn, pid, key, "returned", "戻す", "organizer")
+        answer_without_row(conn, pid, key, "returned", "戻す", "organizer")
         (got,) = _pending(conn, pid)
     assert got.row == "" and not got.resumed
 
@@ -137,7 +137,7 @@ def test_answer_line_without_a_row_carries_only_the_answer(opened):
     pid = _planned(opened)
     with store.transaction(opened) as conn:
         key = _question(conn, pid)
-        _answer(conn, pid, key)
+        answer_without_row(conn, pid, key, "A 案", "推奨", "human")
         view, _ = lane.read_plan(conn, pid)
     line = deliver.answer_line("p", view.requests[key], None, None)
     assert key in line and "A 案" in line and "ndf lanes row resumed" not in line
@@ -249,7 +249,7 @@ def test_close_delivered_of_an_answer_without_a_row_closes_on_the_delivered_reco
     pid = _planned(opened)
     with store.transaction(opened) as conn:
         key = _question(conn, pid)
-        _answer(conn, pid, key, "returned", "戻す", "organizer")
+        answer_without_row(conn, pid, key, "returned", "戻す", "organizer")
         before = deliver.close_delivered(conn, pid, key)
         deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN)
         after = deliver.close_delivered(conn, pid, key)
@@ -303,7 +303,7 @@ def test_record_and_close_work_on_a_paused_plan(opened):
     pid = _planned(opened)
     with store.transaction(opened) as conn:
         key = _question(conn, pid)
-        _answer(conn, pid, key, "returned", "戻す", "organizer")
+        answer_without_row(conn, pid, key, "returned", "戻す", "organizer")
         plan.pause_plan(conn, pid, "区切り")
         recorded = deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN)
         closed = deliver.close_delivered(conn, pid, key)
@@ -314,7 +314,7 @@ def test_record_and_close_on_a_stopped_plan_write_nothing(opened):
     pid = _planned(opened)
     with store.transaction(opened) as conn:
         key = _question(conn, pid)
-        _answer(conn, pid, key, "returned", "戻す", "organizer")
+        answer_without_row(conn, pid, key, "returned", "戻す", "organizer")
         plan.stop_plan(conn, pid, "止める")
         view, _ = lane.read_plan(conn, pid)
         assert view.state not in (lane.RUNNING, lane.PAUSED)
@@ -477,7 +477,7 @@ def test_close_delivered_reads_a_reserved_request_on_the_row_of_the_reservation_
     pid = _planned(opened)
     with store.transaction(opened) as conn:
         key = _question(conn, pid)
-        _answer(conn, pid, key, "returned", "戻す", "organizer")
+        answer_without_row(conn, pid, key, "returned", "戻す", "organizer")
         assert deliver.record_delivered(conn, pid, key, deliver.VIA_SCREEN) is True
         _reserve(conn, pid, "K", [key])
         (got,) = _pending(conn, pid)

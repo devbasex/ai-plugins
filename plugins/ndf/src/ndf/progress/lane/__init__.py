@@ -452,51 +452,70 @@ def start_row(conn: sa.Connection, plan_id: str, lane: str, key: str, sprint_id:
     return warnings
 
 
-def sprint_row(conn: sa.Connection, sprint_id: str) -> Optional[tuple[str, str, LaneRow]]:
-    """スプリントのステートマシンを指すレーンの行（計画の ID, レーン, 行）。レーンの外のスプリントなら None。"""
+def names_own_sprint(view: PlanView, lane: str, key: str, machine: Optional[Mapping[str, Any]]) -> bool:
+    """読んだスプリントのステートマシンの記録が、行 `<レーン>/<行>` のスプリント（レーンを親に持ち `sprint_name` の名前を持つ）か。"""
+    return (
+        machine is not None
+        and machine["level"] == "sprint"
+        and machine["parent_id"] == view.lanes[lane].machine_id
+        and machine["name"] == sprint_name(view.name, lane, key)
+    )
+
+
+def sprint_row(conn: sa.Connection, sprint_id: str, lock: bool = False) -> Optional[tuple[str, str, LaneRow]]:
+    """スプリントの ID を記録し、その ID が行のスプリントを指すレーンの行（計画の ID, レーン, 行）。無ければ None（#4685）。
+
+    レーンの外のスプリントと、行のスプリントでない ID を記録した行は当たらない。`lock` が真（書くトランザクションの中）なら、
+    計画を特定した後に排他（`lock_plan`）を取ってからレーンを読む。
+    """
     sprint = store.read_machine(conn, sprint_id)
     parent = store.read_machine(conn, sprint["parent_id"]) if sprint and sprint["parent_id"] else None
     if parent is None or parent["level"] != "lane" or parent["parent_id"] is None:
         return None
+    if lock:
+        lock_plan(conn, parent["parent_id"])
     view, _ = read_plan(conn, parent["parent_id"])
     lane = next((n for n, s in view.lanes.items() if s.machine_id == parent["id"]), None)
-    rows = fold_lane(store.read_events(conn, parent["id"])) if lane else []
-    row = next((r for r in rows if r.sprint_id == sprint_id), None)
-    return (view.machine_id, lane, row) if lane and row else None
-
-
-def no_lane_row(sprint_id: str) -> model.Refused:
-    """`row end`・`row resumed` に、どのレーンの行にも無い ID が渡されたときの断り（#4558）。"""
-    return model.Refused(
-        f"スプリント {sprint_id} を持つレーンの行が無い。"
-        "スプリントのステートマシンの ID（`sprint:<…>`。`ndf lanes status` の行の `sprint_id`）を渡す"
-    )
+    if lane is None:
+        return None
+    rows = fold_lane(store.read_events(conn, parent["id"]))
+    row = next((r for r in rows if r.sprint_id == sprint_id and names_own_sprint(view, lane, r.key, sprint)), None)
+    return (view.machine_id, lane, row) if row else None
 
 
 def end_row(conn: sa.Connection, sprint_id: str, outcome: str, actor: str) -> Optional[dict[str, Any]]:
-    """スプリントの終わりをレーンの行へ写す（決定 17）。行を引いて `end_found_row` へ渡し、次に始める行を返す。
+    """スプリントの終わりをレーンの行へ写す（決定 17）。行を引いて `end_found` へ渡し、次に始める行を返す。
 
     スプリントのステートマシンの `completed` か `cancelled` を書いたのと同じトランザクションの中で呼ぶ。
     レーンの行が無ければ何も書かずに None（レーンの外のスプリント）。
     """
-    found = sprint_row(conn, sprint_id)
+    found = sprint_row(conn, sprint_id, lock=True)
     if found is None:
         return None
-    return end_found_row(conn, found, sprint_id, outcome, actor)
+    return end_found(conn, found, outcome, actor)
 
 
-def end_found_row(
-    conn: sa.Connection, found: tuple[str, str, LaneRow], sprint_id: str, outcome: str, actor: str
+def end_found(
+    conn: sa.Connection,
+    found: tuple[str, str, LaneRow],
+    outcome: str,
+    actor: str,
+    payload: Optional[dict[str, Any]] = None,
+    reason: Optional[str] = None,
 ) -> Optional[dict[str, Any]]:
     """`sprint_row` で引いた行を終える、スプリントの終わりをレーンのステートマシンの行へ写す唯一の関数。次に始める行（無ければ None）を返す。
 
+    `payload` は `row_ended` の中身に足し、`reason` は事象の理由の欄に入れる。
     同じスプリントの行が既に終わっていれば書かずに同じ結果を返す（冪等）。
     行を終えたら、計画へ知らせ `lane_row_ended`（レーン・行・終わり方）を同じトランザクションで書く（#4050）。
     終わった（完了か中止の）計画のステートマシンへは書けないので、知らせを書かない（中止した計画の実行中の行の終わり）。
     """
     plan_id, lane, row = found
     if row.state == RUNNING:
-        draft = model.EventDraft("row_ended", actor, row.key, state=outcome, payload={"sprint_id": sprint_id})
+        body: dict[str, Any] = {"sprint_id": row.sprint_id}
+        if payload is not None:
+            body.update(payload)
+        draft = model.EventDraft("row_ended", actor, row.key, state=outcome, reason=reason, payload=body)
         checked_write(conn, plan_id, lane, [draft])
         view, _ = read_plan(conn, plan_id)
         if view.state not in DONE_STATES:
@@ -506,12 +525,10 @@ def end_found_row(
     return next_row(view, rows, lane)
 
 
-def _mark(conn: sa.Connection, sprint_id: str, build: Callable[[LaneRow], model.EventDraft]) -> Optional[int]:
-    found = sprint_row(conn, sprint_id)
-    if found is None:
-        return None
+def record_answer_at(conn: sa.Connection, found: tuple[str, str, LaneRow], answer: dict[str, Any], actor: str = "organizer") -> int:
+    """選んだ行へ回答（`row_answered`）を載せ、事象の番号を返す。行は選び直さない。`actor` は書き込み元。"""
     plan_id, lane, row = found
-    return checked_write(conn, plan_id, lane, [build(row)])[0]
+    return checked_write(conn, plan_id, lane, [model.EventDraft("row_answered", actor, row.key, payload={"answer": answer})])[0]
 
 
 def record_answer(conn: sa.Connection, sprint_id: str, answer: dict[str, Any], actor: str = "organizer") -> Optional[int]:
@@ -519,7 +536,16 @@ def record_answer(conn: sa.Connection, sprint_id: str, answer: dict[str, Any], a
 
     載った時点が、そのレーンの conductor が次の `ndf progress next` を打つ契機になる。レーンの外なら None。
     """
-    return _mark(conn, sprint_id, lambda r: model.EventDraft("row_answered", actor, r.key, payload={"answer": answer}))
+    found = sprint_row(conn, sprint_id, lock=True)
+    return None if found is None else record_answer_at(conn, found, answer, actor)
+
+
+def _mark(conn: sa.Connection, sprint_id: str, build: Callable[[LaneRow], model.EventDraft]) -> Optional[int]:
+    found = sprint_row(conn, sprint_id, lock=True)
+    if found is None:
+        return None
+    plan_id, lane, row = found
+    return checked_write(conn, plan_id, lane, [build(row)])[0]
 
 
 def record_resumed(
@@ -538,14 +564,21 @@ PHASE_ACTOR = command.ACTOR
 
 
 def _locked_row(conn: sa.Connection, sprint_id: str) -> Optional[tuple[PlanView, dict[str, list[LaneRow]], str, LaneRow]]:
-    """計画の排他を取り、スプリントを持つレーンの行を最新の計画で読み直す。計画の外のスプリントなら None。"""
+    """計画の排他を取り、スプリントを持つレーンの行を最新の計画で読み直す。計画の外のスプリントなら None。
+
+    排他の外の検索は計画の ID を知るためだけに使う。読み直した行がもうその ID を持たないか、ID が行のスプリントを指さなければ
+    None（計画の外と同じ。#4685）。
+    """
     found = sprint_row(conn, sprint_id)
     if found is None:
         return None
     plan_id, name, row = found
     lock_plan(conn, plan_id)
     view, rows = read_view(conn, plan_id)
-    return view, rows, name, _row(rows[name], row.key, name)
+    now = _row(rows[name], row.key, name)
+    if now.sprint_id != sprint_id or not names_own_sprint(view, name, now.key, store.read_machine(conn, sprint_id)):
+        return None
+    return view, rows, name, now
 
 
 def base_ref_of(cwd: Path) -> BaseRef:
@@ -695,7 +728,8 @@ def begin_implementation(conn: sa.Connection, sprint_id: str, stage: str, reader
 def _begin_locked(conn: sa.Connection, sprint_id: str, stage: str, got: _Fetched) -> Optional[HoldResult]:
     """手順 3〜5: 計画の排他の中で読み直し、待つか開始を書く。排他の外で読んだ値と食い違えば None（やり直す）。"""
     found = _locked_row(conn, sprint_id)
-    assert found is not None  # 排他の外で計画の行と読んだスプリントは、計画の行から外れない
+    if found is None:  # 排他の外で読んだ後に行の ID が変わった。読み直させる
+        return None
     view, rows, name, row = found
     if row.state != RUNNING:
         return HoldResult(ended=row.state)

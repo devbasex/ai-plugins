@@ -589,7 +589,7 @@ def _record(spec: Mapping[str, Any], ready: lane.Request, done: Mapping[str, Map
             found = table.answered_row(conn, spec["plan_id"], rows, request) if request.closed is None else None
             if found is not None:
                 said = body.get("reason") or reason
-                lane.record_answer(conn, found[1], {"answer": body["result"], "request": key, "reason": said}, shared.ACTOR)
+                lane.record_answer_at(conn, found, {"answer": body["result"], "request": key, "reason": said}, shared.ACTOR)
         _close_waiting(conn, spec["plan_id"], view)
     results = {body["result"] for body in done.values()}
     return {"ok": True, "step": "record", "result": results.pop() if len(results) == 1 else "mixed"}
