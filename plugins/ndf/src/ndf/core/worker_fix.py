@@ -248,7 +248,9 @@ def head_before(kind: str, cwd: Path) -> Optional[str]:
 
 def _changed_files(repo: git.Git, before: str) -> Iterator[tuple[str, tuple[str, ...]]]:
     """`before` から HEAD までに変わったファイルの、状態の 1 文字とパス（名前の変更と移動は元と先の 2 つ）。"""
-    fields = iter(repo.run_bytes("diff", "-M", "--name-status", "-z", before, "HEAD", "--").decode("utf-8", git_parse.SURROGATE).split("\0"))
+    fields = iter(
+        repo.run_bytes("diff", "-M", "--name-status", "-z", before, "HEAD", "--").decode("utf-8", git_parse.SURROGATE).split("\0")
+    )
     for status in fields:
         if status:
             yield status[0], tuple(next(fields) for _ in range(2 if status[0] in "RC" else 1))
