@@ -75,23 +75,18 @@ class Outside:
         return github.GitHub(self.repo, github.client())
 
     def issue(self, number: int) -> dict[str, Any]:
-        """Issue の `title`・`body`・`state`（`OPEN` か `CLOSED`）。"""
-        got = self._hub().rest("GET", f"/repos/{self.repo}/issues/{number}")
-        return {"title": got["title"], "body": got.get("body") or "", "state": str(got["state"]).upper()}
+        """Issue の `title`・`body`。"""
+        title, authored = self._hub().issue_text(number)
+        return {"title": title, "body": authored.body}
 
     def close_issue(self, number: int) -> None:
-        if self.issue(number)["state"] == "OPEN":
-            self._hub().rest("PATCH", f"/repos/{self.repo}/issues/{number}", {"state": "closed", "state_reason": "completed"})
+        self._hub().close_issue(number)
 
     def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
         """PR の番号。ブランチの開いた PR があれば、作らずにその番号を返す。"""
         hub = self._hub()
-        owner = self.repo.split("/")[0]
-        found = hub.rest("GET", f"/repos/{self.repo}/pulls", params={"head": f"{owner}:{branch}", "state": "open"})
-        if found:
-            return int(found[0]["number"])
-        made = hub.rest("POST", f"/repos/{self.repo}/pulls", {"head": branch, "base": base, "title": title, "body": body})
-        return int(made["number"])
+        found = hub.open_pulls_of_head(branch, 1)
+        return found[0].number if found else hub.create_pull(branch, base, title, body)
 
     def merge(self, pr: int, checks: Sequence[str], seconds: float, interval: float) -> None:
         """必須のチェックを待ってマージし、merge queue ならマージされるまで待つ。先にマージ先を作業場所へマージする必要があれば `Behind`。"""
@@ -136,8 +131,6 @@ class Outside:
         raise Failed(f"#{pr} が merge queue で {seconds:g} 秒のうちにマージされない")
 
     def _queue_log(self, hub: github.GitHub, pr: int) -> str:
-        """merge queue の CI のうち、この PR の落ちた実行の、落ちたジョブのログ。"""
-        got = hub.rest("GET", f"/repos/{self.repo}/actions/runs", params={"event": "merge_group", "status": "failure", "per_page": 30})
-        runs = [r for r in got.get("workflow_runs", []) if f"/pr-{pr}-" in r.get("head_branch", "")]
-        logs = [hub.job_log(j["id"])[-TAIL:] for r in runs[:3] for j in hub.run_jobs(r["id"]) if j.get("conclusion") == "failure"]
-        return "\n\n".join([f"merge queue の CI の後に #{pr} が外れた", *logs])
+        """merge queue の CI のうち、この PR の落ちた実行の URL。"""
+        urls = [r["html_url"] for r in hub.failed_runs("merge_group") if f"/pr-{pr}-" in r["head_branch"]]
+        return "\n".join([f"merge queue の CI の後に #{pr} が外れた。落ちた実行（gh run view <URL> --log-failed で読める）:", *urls[:3]])

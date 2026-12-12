@@ -39,7 +39,7 @@ class Fake(Outside):
         return "だめな所" if self.failing >= 0 else None
 
     def issue(self, number: int) -> dict:
-        return {"title": "直す", "body": "本文 {そのまま}", "state": "OPEN"}
+        return {"title": "直す", "body": "本文 {そのまま}"}
 
     def close_issue(self, number: int) -> None:
         self.calls.append("close")
