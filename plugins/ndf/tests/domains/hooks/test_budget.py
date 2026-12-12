@@ -42,26 +42,6 @@ def test_runtime_specific_budget_is_read_first():
     assert budget.budget_for("codex", "SessionEnd").timeout <= tables.runtimes()["codex"]["events"]["SessionEnd"]["timeout_max"]
 
 
-def test_stop_budget_adds_the_judge_seconds_only_for_the_runtimes_that_judge():
-    """Codex の Stop はモデルを呼ばないので、判定の秒を足した Claude Code の予算でなく元の予算を読む（#4000）。"""
-    judge = tables.policy("hook.stop-wait.judge")
-    assert judge["runtimes"] == ["claude"]
-    assert budget.budget_for("codex", "Stop").policy == "hook.budget.stop.codex"
-    assert budget.budget_for("claude", "Stop").policy == "hook.budget.stop"
-    assert budget.budget_for("codex", "Stop").usable < judge["seconds"] <= budget.budget_for("claude", "Stop").usable
-
-
-def test_component_limit_is_compared_only_with_the_budgets_of_its_runtimes(monkeypatch):
-    widened = compared_policies()
-    widened["hook.stop-wait.judge"]["runtimes"] = ["claude", "codex"]
-    monkeypatch.setattr(tables, "policy", widened.get)
-    errors = budget.check_budget(budget.budget_registrations())
-    seconds, usable = widened["hook.stop-wait.judge"]["seconds"], budget.budget_for("codex", "Stop").usable
-    assert [e for e in errors if "hook.stop-wait.judge" in e] == [
-        f"stop-wait の部品の上限 hook.stop-wait.judge（{seconds} 秒）が codex の Stop の締め切り − 余白（{usable} 秒）を超える"
-    ]
-
-
 def test_component_limit_longer_than_the_deadline_is_a_violation(monkeypatch):
     broken = compared_policies()
     broken["hook.ask-forward"]["seconds"] = 8
@@ -82,10 +62,7 @@ def test_guard_limit_errors_report_missing_budgets_and_components_and_overruns(m
         "ask-answered の部品の上限 contracts/limits/hook.ask-forward.json が無い",
         "ask-closed の部品の上限 contracts/limits/hook.ask-forward.json が無い",
         "ask-forward の部品の上限 contracts/limits/hook.ask-forward.json が無い",
-        # codex の Stop は hook.budget.stop.codex を読む（stop-wait のモデルの判定の秒を足さない。#4000）
         "claude の Stop の予算が contracts/limits/hook.budget.stop.json に無い",
-        "read-repeat の部品の上限 hook.counter-lock（99 秒）が claude の PreToolUse の締め切り − 余白（0.5 秒）を超える",
-        "read-repeat の部品の上限 hook.counter-lock（99 秒）が codex の PreToolUse の締め切り − 余白（0.5 秒）を超える",
         # relay-busy の開始の記録は PreToolUse の排他を待つ。SessionStart も同じ行の事象である（#4049）
         "relay-busy の部品の上限 hook.counter-lock（99 秒）が claude の PreToolUse の締め切り − 余白（0.5 秒）を超える",
         "relay-busy の部品の上限 hook.counter-lock（99 秒）が claude の SessionStart の締め切り − 余白（2.0 秒）を超える",
@@ -191,7 +168,7 @@ def test_hook_off_is_the_only_switch_in_the_env_table():
 def test_hook_off_all_and_named_switch_guards_off(tmp_path, monkeypatch):
     payload = sample("claude", "PreToolUse", tmp_path, tool_name="Bash", tool_input={"command": "sleep 999"})
     assert call_entry("claude", "PreToolUse", payload) is not None
-    monkeypatch.setenv("NDF_HOOK_OFF", "read-repeat, sleep")
+    monkeypatch.setenv("NDF_HOOK_OFF", "heredoc, sleep")
     assert call_entry("claude", "PreToolUse", payload) is None
     monkeypatch.setenv("NDF_HOOK_OFF", "all")
     assert call_entry("claude", "PreToolUse", payload) is None
@@ -220,16 +197,6 @@ def read_limits(monkeypatch):
     _forget_tables()
 
 
-def _read_until_denied(tmp_path):
-    """同じ範囲の Read。1 つ前の呼び出しまでで上限に達していて、次の呼び出しを read-repeat が断る。"""
-    target = tmp_path / "a.txt"
-    target.write_text("x", encoding="utf-8")
-    payload = sample("claude", "PreToolUse", tmp_path, tool_name="Read", tool_input={"file_path": str(target)})
-    for _ in range(tables.policy_value("hook.read-repeat", "attempts")):
-        call_entry("claude", "PreToolUse", payload)
-    return payload
-
-
 def _stop_of_unattended_run(tmp_path):
     prompt = f"/{identity.load().prefix}development-workflow #12"
     call_entry("claude", "UserPromptSubmit", sample("claude", "UserPromptSubmit", tmp_path, prompt=prompt))
@@ -239,7 +206,6 @@ def _stop_of_unattended_run(tmp_path):
 @pytest.mark.parametrize(
     ("event", "guard", "payload_of", "cap"),
     [
-        ("PreToolUse", "read-repeat", _read_until_denied, 6),
         ("PreToolUse", "sleep", lambda p: bash(p, "sleep 999"), 6),
         ("Stop", "unattended", _stop_of_unattended_run, 6),
         ("SessionStart", "session", lambda p: sample("claude", "SessionStart", p), 20),

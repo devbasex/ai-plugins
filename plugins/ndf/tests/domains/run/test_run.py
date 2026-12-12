@@ -160,3 +160,14 @@ def test_変えたファイルから書き直す章を決めて_AI_に渡す(rep
     assert "- docs/app/design.md" in prompt and "other.md" not in prompt
     assert "- a.txt\n" in prompt  # 漏れ
     assert "- src/both.py: docs/app/detail/one.md, docs/app/detail/two.md" in prompt  # 重なり
+
+
+def test_サブコマンドは結果_JSON_で_ok_を返す(repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    from ndf.domains.run import cli as run_cli
+
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(run_cli, "Outside", lambda main, name, tools: Fake(main))
+    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
+    assert run_cli.main(["7"]) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert (out["status"], out["items"][0]["pr"]) == ("ok", 70)

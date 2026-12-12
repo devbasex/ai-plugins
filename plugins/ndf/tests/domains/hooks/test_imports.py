@@ -124,9 +124,9 @@ def test_hook_scripts_import_only_the_standard_library_and_stdlib_modules():
 
 
 def test_closure_follows_function_level_imports(tmp_path):
-    # エントリポイントの本体は関数の中で import する（strict を依存より先に呼ぶため）。それも閉包に入る
+    # エントリポイントの本体は関数の中で import する。それも閉包に入る
     names = closure(["ndf.domains.hooks.main"], SRC)
-    assert {"ndf.domains.hooks.dispatch", "ndf.domains.hooks.strict", "tree_sitter_bash"} <= names
+    assert {"ndf.domains.hooks.dispatch", "tree_sitter_bash"} <= names
 
 
 # 現状固定（I-011）: closure は渡した SRC の下のファイルを開いてたどる。期待値は今の実装の出力である。

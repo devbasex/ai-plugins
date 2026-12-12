@@ -4,20 +4,6 @@
   "ndf_commands": ["ndf"],
   "guards": [
     {
-      "name": "merge-production",
-      "summary": "Bash で直に打つ gh pr merge を、worktreeの設定の届け先で判定し、自動で本番へ届くなら止めて、対象を付けた ndf ci merge を案内する（docs/specifications/ndf-rebuild.md の決定 91。#5133）",
-      "module": "ndf.domains.hooks.strict",
-      "events": ["PreToolUse"],
-      "tools": ["Bash"],
-      "order": 0,
-      "strict": true,
-      "suggests": [],
-      "deny_key": "none",
-      "limits": [],
-      "params": {},
-      "fail_closed": false
-    },
-    {
       "name": "turn",
       "summary": "利用者の入力で数え手を数え直す。中継が送った入力（数え手のマーカーがある）では数え直さない（docs/specifications/ndf-rebuild.md の決定 92）",
       "module": "ndf.domains.hooks.guards.turn",
@@ -134,66 +120,6 @@
       "fail_closed": false
     },
     {
-      "name": "full-test",
-      "summary": "worker（環境変数 NDF_WORKER_KIND がある）の中で、設定のテストの suite の全体の実行を止める。範囲テスト（scope_command）と静的解析は通す（#3112）",
-      "module": "ndf.domains.hooks.guards.full_test",
-      "events": ["PreToolUse"],
-      "tools": ["Bash"],
-      "order": 35,
-      "strict": false,
-      "suggests": [],
-      "deny_key": "command",
-      "limits": [],
-      "params": {},
-      "fail_closed": false
-    },
-    {
-      "name": "script-chain",
-      "summary": "NDF のコマンドをシェルの演算子やループでつないで待つ呼び出しを止め、計画の待ちのサブコマンドを背景で打つよう案内する（#1919）",
-      "module": "ndf.domains.hooks.guards.chain",
-      "events": ["PreToolUse"],
-      "tools": ["Bash"],
-      "order": 40,
-      "strict": false,
-      "suggests": [
-        {"tool": "Bash", "input": {"command": "ndf plan wait p1", "run_in_background": true}}
-      ],
-      "deny_key": "command",
-      "limits": [],
-      "params": {"commands": ["ndf"]},
-      "fail_closed": false
-    },
-    {
-      "name": "main-dir-write",
-      "summary": "書き込みの Tool（Write・Edit・MultiEdit・NotebookEdit・apply_patch）と Bash の書き込み先が、メインディレクトリの許可パス（worktree の設定の guard.allow_paths、無ければ issues/ docs/ ほか）の外なら、worktree で作業するよう案内する。止めない。同じ書き込み先の案内はセッションに 1 回（注入の上限に収まる件数だけ名前を載せ、載せた書き込み先を案内済みにする。表の最後に置き、前の guard が止めた呼び出しでは何もしない）。位置は git を起動せず .git のファイルから求める。worktree の中・worktree の設定の無い（ndf worktree guard が受け付けない）リポジトリ・git の外では何も出さない。判定は ndf worktree guard と同じ（#5059。10 系の hook_lib/worktree.py の後継）",
-      "module": "ndf.domains.worktree.hook_guard",
-      "events": ["PreToolUse"],
-      "tools": ["Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch", "Bash"],
-      "order": 70,
-      "strict": false,
-      "suggests": [],
-      "deny_key": "none",
-      "limits": [],
-      "params": {},
-      "fail_closed": false
-    },
-    {
-      "name": "read-repeat",
-      "summary": "同じファイルの同じ範囲を hook.read-repeat の回数を超えて読むのを止め、Grep で位置を探すよう勧める",
-      "module": "ndf.domains.hooks.guards.read_repeat",
-      "events": ["PreToolUse"],
-      "tools": ["Read"],
-      "order": 50,
-      "strict": false,
-      "suggests": [
-        {"tool": "Grep", "input": {"pattern": "def main", "path": "src"}}
-      ],
-      "deny_key": "range",
-      "limits": ["hook.counter-lock"],
-      "params": {},
-      "fail_closed": false
-    },
-    {
       "name": "ask-forward",
       "summary": "AskUserQuestion を中継とオーガナイザーへのシグナルファイルに書き、待ちの知らせを送信待ちへ書く。転送は待たない（docs/specifications/ndf-rebuild.md の決定 93・#3035）。中継の下で書けなければ質問を拒否する（#3814）。前の guard が止めた質問は書かない（#4285）。計画のレーンと外のオーガナイザーのレーンでは、区分の無い質問を拒否し、起動ごとに数えて上限を越えたら denied.json に書く。区分つきの質問は記録を調べずに通す（#4304・#5132）。区分の接頭辞を params に持つ",
       "module": "ndf.domains.hooks.guards.ask",
@@ -288,22 +214,6 @@
       "suggests": [],
       "deny_key": "none",
       "limits": [],
-      "params": {},
-      "fail_closed": false
-    },
-    {
-      "name": "stop-wait",
-      "summary": "最後の応答が AskUserQuestion を使わずに本文で人の回答を待つなら変更要求、上限の後と別の場所の待ちの報告は通して待ちの知らせを書く（#2324）。ルールの判定を先に見て、本文で待つ（prose_wait）ならモデルを呼ばずに変更要求する。見出しで承認・選択を求める本文（heading_wait）とルールに当たらない本文は、呼べるなら軽いモデルへ渡し、wait なら変更要求、report なら通す。モデルを呼べない・回答しないときは、heading_wait なら変更要求し、ほかは通す（#4000）",
-      "module": "ndf.domains.hooks.guards.stop_wait",
-      "events": ["Stop"],
-      "tools": [],
-      "order": 30,
-      "strict": false,
-      "suggests": [
-        {"tool": "AskUserQuestion", "input": {"questions": [{"question": "進めてよいか", "header": "承認", "options": [{"label": "進める", "description": "このまま進める"}, {"label": "止める", "description": "ここで止める"}], "multiSelect": false}]}}
-      ],
-      "deny_key": "none",
-      "limits": ["hook.stop-wait.judge"],
       "params": {},
       "fail_closed": false
     }

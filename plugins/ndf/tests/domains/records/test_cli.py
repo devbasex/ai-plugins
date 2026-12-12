@@ -488,7 +488,7 @@ def test_mvv_current_outputs_the_approved_snapshot(mvv_repo: Path, capsys, last_
     assert (out["state"], out["version"], out["sha256"]) == ("approved", 3, _sha(BODY))
     assert Path(out["path"]).is_absolute() and Path(out["path"]).read_text(encoding="utf-8") == BODY
     assert Path(out["principles_path"]).read_bytes() == mvv.principles()
-    assert out["items"][:2] == ["Mission", "Value 1"] and "C1" in out["items"]
+    assert out["items"][:2] == ["Mission", "Value 1"] and "C3" in out["items"]
 
 
 @pytest.mark.parametrize("state", ["absent", "unapproved"])

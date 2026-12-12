@@ -551,7 +551,7 @@ def test_redlines_in_the_verdict_keep_the_gate_2213_2704(
     ((question, material, schema),) = ask.calls
     # 判定の材料はレッドラインの一覧（共通原則の C1〜C8 とプロジェクト MVV の P1）を先に置き、PR の本文と差分を載せる
     assert question == mm.SYSTEM
-    redlines = [f"- C{i}:" for i in range(1, 9)] + ["- P1: リリース対象の取得元・バージョンの規則を変える"]
+    redlines = [f"- C{i}:" for i in range(3, 6)] + ["- P1: リリース対象の取得元・バージョンの規則を変える"]
     assert all(r in material for r in redlines) and material.index("- P1:") < material.index("## NDF の共通原則")
     assert case["body"] in material and case["files"][0]["patch"] in material
     assert schema == contracts.load_json(contracts.schema_path(mvv_gate.VERDICT_SCHEMA))

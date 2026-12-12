@@ -77,11 +77,6 @@ class NdfSettings:
         return value if isinstance(value, dict) else None
 
     @property
-    def allow_paths(self) -> tuple[str, ...]:
-        """guard が案内を出さないパス。配列があればそれ（空の配列は何も許さない）、無ければ既定。"""
-        return guard_decide.allow_paths(self.raw)
-
-    @property
     def follow_branch(self) -> bool:
         return self.raw.get("follow_branch") is True
 

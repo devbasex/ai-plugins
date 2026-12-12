@@ -1,6 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/devbasex/ai-plugins/main/plugins/ndf/skills/development-workflow/schemas/project.schema.json",
   "version": 1,
+  "phase": "initial",
   "test": {
     "ci": {
       "only": true
