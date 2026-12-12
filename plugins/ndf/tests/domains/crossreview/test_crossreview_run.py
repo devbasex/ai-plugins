@@ -21,7 +21,7 @@ import pytest
 from ndf.adapters import agents, git
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.crossreview import cli, cli_args, criteria_decide, drive, fixer, report_decide, settings, store
+from ndf.domains.crossreview import cli, cli_args, criteria_decide, drive, fixer, report_decide, reviewing, settings, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 
@@ -159,9 +159,9 @@ class Fake:
 
 
 def seat_of(spec: agents.Launch) -> str:
-    """起動の出力の名前（`round<n>-<席>[-retry].out`）の席の名前。"""
+    """起動の出力の名前（`round<n>-<席>[-redo][-retry].out`）の席の名前。"""
     name = spec.paths.out.name.removesuffix(".out")
-    return name.split("-", 1)[1].removesuffix("-retry")
+    return name.split("-", 1)[1].removesuffix(reviewing.RETRY_SUFFIX).removesuffix(reviewing.REDO_SUFFIX)
 
 
 # 修正担当の結果に載る指摘の id と、その指摘を作ったもの・上限 4 の最後でない通常ラウンドの記録の種類（#4850 の決定 2）
