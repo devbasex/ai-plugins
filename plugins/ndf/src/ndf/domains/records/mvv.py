@@ -793,14 +793,13 @@ def mvv_validate_sprint(
     inputs: Mapping[str, str],
     judge: Judge,
     reuse: bool = True,
-    rows: Optional[Sequence[Mapping[str, Any]]] = None,
-    broken: Sequence[jsonl.Broken] = (),
+    read: Optional[tuple[Sequence[Mapping[str, Any]], Sequence[jsonl.Broken]]] = None,
     refine: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
 ) -> tuple[dict[str, Any], Optional[str]]:
     """スプリント MVV を MVV 判定し、記録に足した行と、足せなかったときの原因（足せたら None）を返す。
 
-    `reuse` なら、同じ MVV 判定の入力の最新の判定が「従う」の記録を再利用して LLM を呼ばない。再利用の候補は読み済みの行 `rows`
-    （同じ読み取りで除いた行 `broken` も渡す）から選び、`rows` が None のときだけ記録を読む。
+    `reuse` なら、同じ MVV 判定の入力の最新の判定が「従う」の記録を再利用して LLM を呼ばない。再利用の候補は読み済みの `read`
+    （行と、同じ読み取りで除いた行の組。`validation_rows` が返す形）から選び、`read` が None のときだけ記録を読む。
     同じ入力の判定かもしれない読めない行が後にある判定は再利用しない。`reuse` が偽なら記録を読まない。
     `project-mvv vet` に当たる呼び手は `reuse=False` で毎回 LLM を呼ぶ。追記の `OSError` は外へ出さず、原因として返す。
     `refine` は再利用した行を記録へ足す前に通す（`judge` を通らない再利用の行へ、今の伏せ方を当てるため。#5037）。
@@ -810,8 +809,7 @@ def mvv_validate_sprint(
     repo = repo_key(root)
     origin = None
     if reuse:
-        if rows is None:
-            rows, broken = jsonl.read_rows(path, kind="mvv-validation")
+        rows, broken = jsonl.read_rows(path, kind="mvv-validation") if read is None else read
         origin = md.reusable(list(rows), key, [(b.before, b.raw) for b in broken])
     if origin is not None:
         row = md.reuse_row(origin, jsonl.now(), repo)

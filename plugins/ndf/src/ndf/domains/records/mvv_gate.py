@@ -533,7 +533,7 @@ def _judged(
 
 def _judge_pull(j: _Judging, remote: str, inputs: Mapping[str, Any], ask: Ask, warnings: list[dict[str, Any]]) -> dict[str, Any]:
     """手順 (2) 以降: 決めた PR を判定する。"""
-    root, hub, number, gate_name = j.root, j.hub, j.number, j.gate
+    hub, number, gate_name = j.hub, j.number, j.gate
     reviewed = _reviewed_input(gate_name, inputs)
     _require_unmoved(reviewed, j.pull)
     try:
@@ -566,20 +566,8 @@ def _judge_pull(j: _Judging, remote: str, inputs: Mapping[str, Any], ask: Ask, w
     asked = _judge_inputs(gate_name, number, project, facts.body, rows, ed.block(mvv.principles_text(), definition))
     # 手順 (7): 機械の検査 2〜6 が外れても判定は打つ（省かない理由として why に載る）。LLM の打ち直しを起動する直前に PR を
     # 照らし、動いていれば打ち直さない
-    mask = ed.masker(withheld_values(definition))
     try:
-        judge = judge_with(ask, basis, j.still_current, mask)
-        # 再利用する判定は `judge` を通らないので、記録へ足す前に今の定義で伏せ直す（伏せる値だけを足した定義でも、判定の
-        # 材料と再利用のキーは変わらず、前の判定の文がそのまま写るため。#5037）
-        row, unrecorded = mvv.mvv_validate_sprint(
-            root,
-            asked,
-            judge,
-            reuse=rec.rows is not None,
-            rows=rec.rows,
-            broken=rec.broken,
-            refine=lambda r: {**r, **masked_details(r, mask)},
-        )
+        row, unrecorded = _validated_row(j, ask, basis, definition, asked, rec)
     except _Moved as stop:
         return stop.outcome
     except GateError as exc:
@@ -592,6 +580,23 @@ def _judge_pull(j: _Judging, remote: str, inputs: Mapping[str, Any], ask: Ask, w
         skip, why = False, [ASKED, *why]  # 省かない判定は、マージの承認の証跡の行を書かない
     outcome = {**mm.gate_outcome(gate_name, verdict, skip, why, rec.holds, pull=(number, j.pull.head_sha)), **held}
     return j.posted_if_current(_bound(j, outcome, targeted, reviewed))
+
+
+def _validated_row(
+    j: _Judging, ask: Ask, basis: ExemptBasis, definition: ed.Definition, asked: Mapping[str, str], rec: _Records
+) -> tuple[dict[str, Any], Optional[str]]:
+    """手順 (7): LLM で判定するか記録を再利用し、記録に足した行と、足せなかったときの原因を返す。"""
+    mask = ed.masker(withheld_values(definition))
+    # 再利用する判定は判定の関数を通らないので、記録へ足す前に今の定義で伏せ直す（伏せる値だけを足した定義でも、判定の
+    # 材料と再利用のキーは変わらず、前の判定の文がそのまま写るため。#5037）
+    return mvv.mvv_validate_sprint(
+        j.root,
+        asked,
+        judge_with(ask, basis, j.still_current, mask),
+        reuse=rec.rows is not None,
+        read=None if rec.rows is None else (rec.rows, rec.broken),
+        refine=lambda r: {**r, **masked_details(r, mask)},
+    )
 
 
 def _skip_decision(

@@ -167,7 +167,11 @@ def test_fast_design_gate_is_not_skipped_while_the_review_holds_remain(
     ask = Ask(FOLLOW)
     asked = {"gate": "design", "question": "q", "material": "m"}
     _, unrecorded = mvv.mvv_validate_sprint(
-        fake_git, asked, mvv_gate.judge_with(ask, ExemptBasis("", ())), reuse=rec.rows is not None, rows=rec.rows, broken=rec.broken
+        fake_git,
+        asked,
+        mvv_gate.judge_with(ask, ExemptBasis("", ())),
+        reuse=rec.rows is not None,
+        read=None if rec.rows is None else (rec.rows, rec.broken),
     )
     out = mm.gate_outcome("design", FOLLOW, unrecorded is None, [], rec.holds, pull=(PR, HEAD))
     assert (out["skip"], len(out["holds"]), len(ask.calls)) == (skip, held, 1)

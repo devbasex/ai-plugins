@@ -265,10 +265,10 @@ def test_mvv_validate_sprint_reuses_from_the_given_rows_without_reading_the_reco
     first, _ = mvv.mvv_validate_sprint(repo, INPUTS, _follow(calls))
     rows, broken = mvv.validation_rows(repo)
     monkeypatch.setattr(jsonl, "read_rows", lambda *a, **k: pytest.fail("渡した行があるのに記録を読み直した"))
-    again, cause = mvv.mvv_validate_sprint(repo, INPUTS, _follow(calls), rows=rows, broken=broken)
+    again, cause = mvv.mvv_validate_sprint(repo, INPUTS, _follow(calls), read=(rows, broken))
     assert (len(calls), again["reused_from"], cause) == (1, first["at"], None)
     # 同じ材料の「従う」の後ろに読めない行があれば再利用しない
-    mvv.mvv_validate_sprint(repo, INPUTS, _follow(calls), rows=rows, broken=[jsonl.Broken(2, "壊れた", 1, {"key": first["key"]})])
+    mvv.mvv_validate_sprint(repo, INPUTS, _follow(calls), read=(rows, [jsonl.Broken(2, "壊れた", 1, {"key": first["key"]})]))
     # reuse=False は記録を読まない（読めない記録でも止まらない）
     mvv.mvv_validate_sprint(repo, INPUTS, _follow(calls), reuse=False)
     assert len(calls) == 3
@@ -279,7 +279,7 @@ def test_mvv_validate_sprint_returns_the_row_and_the_cause_when_it_cannot_append
         raise OSError("書けない")
 
     monkeypatch.setattr(mvv, "_append_record", fail)
-    row, cause = mvv.mvv_validate_sprint(repo, INPUTS, _follow([]), rows=[])
+    row, cause = mvv.mvv_validate_sprint(repo, INPUTS, _follow([]), read=([], []))
     assert (row["verdict"], cause) == (md.FOLLOW, "書けない")
 
 
