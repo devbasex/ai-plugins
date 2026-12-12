@@ -66,10 +66,10 @@ graph TD
 - 選んだ案: 次の 3 つを行う。
   - 各ステップがプランを実行するときの保存先へ、指摘を `change-request.md` として書く。保存先は `values.json` と同じディレクトリである（上の「解き方の全体像」）。そのパスを工程の入力 `change_request` として `values.json` の `inputs` に載せる。指摘の無い起動では値を載せない。`optional_inputs` は空の値を起動指示に出さないので、起動指示は変わらない
   - 作業 `design` と `design-check-fix` の `optional_inputs` に `change_request` を足す。作業の定義は [kinds.json](../../plugins/ndf/contracts/worker/kinds.json) にある
-  - 同じ 2 つの作業の定義に、入力に値があるときだけ効く項目 `when_input` を足す。形は `{"change_request": {"note": "<指示の文>", "outputs": ["change_request"]}}` である。入力 `change_request` に値があるときだけ、起動指示を組む処理（[gate/entry.py](../../plugins/ndf/src/ndf/progress/gate/entry.py)）が次の 2 つを足す
+  - 同じ 2 つの作業の定義に、入力に値があるときだけ効く項目 `when_input` を足す。形は `{"change_request": {"note": "<指示の文>", "outputs": {"change_request": <決定 3 の記録の形の見本>}}}` である。`outputs` は出力の名前から値の見本への表で、見本は起動指示の結果の見本にそのまま載る（worker が記録の形を起動指示だけで分かるようにするため）。入力 `change_request` に値があるときだけ、起動指示を組む処理（[gate/entry.py](../../plugins/ndf/src/ndf/progress/gate/entry.py)）が次の 2 つを足す
     - 「入力」の欄の `change_request` の行の直後に、`note` の文を足す
     - `outputs` の名前を結果の契約に足す。起動指示の「結果ファイルに必ず入れる outputs」の行（`_outputs_of`）と、`ndf worker run` へ渡す `--require-output`（`work_argv`）の両方である
-  - `note` の文は次のとおりである。「この入力は、承認する人が設計承認ゲートで書いた変更要求の指摘ファイルである。文書を編集する前に開いて読む。指摘を 1 件ずつに分け、それぞれ直すか見送るかを決め、結果の `outputs.change_request` に記録する（決定 3）。ファイルを読めなければ、文書を編集せずに `cause` を `precondition` にして止まる」
+  - `note` の文は次のとおりである。「この入力は、承認する人が設計承認ゲートで書いた変更要求の指摘ファイルである。文書を編集する前に開いて読む。指摘を 1 件ずつに分け、それぞれ直すか見送るかを決め、結果の `outputs.change_request` の `items` に 1 件 1 項目で記録する。各項目に `finding`（指摘の短い引用か要約）と `outcome`（直したら `fixed`、見送ったら `deferred`）を書き、`deferred` の項目には `reason`（見送りの理由）を必ず書く。ファイルを読めなければ、文書を編集せずに `cause` を `precondition` にして止まる」
   - 作業の説明（`summary`。起動指示の「作業」の行になる）は変えない
 - 理由: 起動指示の「入力」の欄は、作業の定義の入力から自動で組まれる。作業の定義に名前を 1 つ足すだけで、テンプレートを変えずに指摘が起動指示に載る。パスが載るだけでは、worker がファイルを開かずに編集を始めるおそれが残る。そのため、読むことと結果へ記録することを指示する。読んだかどうかは、決定 3 の記録の有無で承認ゲートの前に確かめる。指示と出力の契約を入力の有無で足すのは、`summary` と出力の契約が毎回の起動指示に載るためである。指摘の無い初回と、変更要求の無い世代での `ndf progress retry` の起動指示は、`when_input` が何も足さないので変わらない（受け入れ条件 4）。出力の契約に足すのは、作業の定義の `outputs` に無い値を `worker_outcome.require_outputs` が工程へ渡さないためである。契約に足さないと、worker が書いた記録が承認ゲートの待ちに届かない。本文でなくパスにするのは、指摘が長いときも起動指示の大きさが変わらないためである
 - 採らなかった案: 起動指示のテンプレート（`contracts/worker/prompt.md`）に指摘の欄を足す（指摘を受けない作業の起動指示にも欄が増える。受け入れ条件 4 の「変わらない」を満たすには、欄を消す分岐が必要になる）

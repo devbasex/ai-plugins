@@ -10,6 +10,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import shlex
 import subprocess
 from dataclasses import replace
 from pathlib import Path
@@ -23,7 +24,7 @@ from result_json import last_result
 from ndf import contracts
 from ndf.contracts import worker_kinds, worker_paths
 from ndf.core import worker
-from ndf.progress import command, gate, invoke, issue_values, plan_runs, records, run
+from ndf.progress import command, gate, invoke, issue_values, plan_runs, records, run, stages
 from ndf.progress.gate import entry
 
 ISSUE = 4431
@@ -68,7 +69,7 @@ class Capture:
 
 
 @pytest.fixture
-def env(repo, monkeypatch):
+def env(repo, monkeypatch, _project_and_remote):
     monkeypatch.setattr(records, "pr_tables", lambda v, cwd: [])
     fake = Capture(repo)
     e = run.Env(
@@ -82,7 +83,7 @@ def env(repo, monkeypatch):
     return SimpleNamespace(env=e, fake=fake)
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def _project_and_remote(repo, monkeypatch):
     """プランの差し込み（ブランチ戦略の設定・リモートの名前・Issue の本文）を、設定ファイルとネットワークの無い試験のリポジトリでも決める。"""
     monkeypatch.setattr(invoke, "_project", lambda location: PROJECT)
@@ -179,6 +180,11 @@ def test_the_prompt_tells_to_read_the_notes_right_after_the_input_and_records_th
     assert lines[at + 1] == note
     assert "outputs.change_request" in note and "precondition" in note
     assert "結果ファイルに必ず入れる outputs: change_request" in prompt
+    # 結果の見本は、指摘ごとの項目と、見送りの理由を持つ実際の形を示す
+    sample = shlex.split(next(line for line in lines if line.startswith("見本: ")))
+    items = json.loads(sample[sample.index("--outputs") + 1])["change_request"]["items"]
+    assert [set(i) for i in items] == [{"finding", "outcome"}, {"finding", "outcome", "reason"}]
+    assert [i["outcome"] for i in items] == ["fixed", "deferred"]
     assert argv[argv.index("--require-output") + 1] == "change_request"
     assert worker._parser().parse_args(argv).require_output == ["change_request"]
 
@@ -225,14 +231,14 @@ def test_a_start_without_notes_gets_the_same_prompt_and_argv_as_before(repo, st,
 def test_input_notes_returns_the_item_only_when_the_input_has_a_value():
     # 値のある入力の項目だけを返す。値が無いか空なら空の並び
     got = worker_kinds.input_notes("design", {}, {"change_request": "/w/change-request.md"})
-    assert [(n.name, n.outputs) for n in got] == [("change_request", ("change_request",))]
+    assert [(n.name, list(n.outputs)) for n in got] == [("change_request", ["change_request"])]
     assert worker_kinds.input_notes("design", {}, {}) == [] and worker_kinds.input_notes("design", {}, {"change_request": ""}) == []
     assert worker_kinds.input_notes("fix", {}, {"change_request": "/w/change-request.md"}) == []
 
 
 @pytest.mark.parametrize(
     "item",
-    [{"note": 1, "outputs": ["x"]}, {"note": "文", "outputs": "x"}, {"note": "文", "outputs": [1]}, {"outputs": ["x"]}, "文"],
+    [{"note": 1, "outputs": {"x": 1}}, {"note": "文", "outputs": "x"}, {"note": "文", "outputs": ["x"]}, {"outputs": {"x": 1}}, "文"],
 )
 def test_input_notes_refuses_a_wrongly_shaped_definition(monkeypatch, item):
     kinds = {**worker_kinds.work_kinds()}
@@ -244,7 +250,7 @@ def test_input_notes_refuses_a_wrongly_shaped_definition(monkeypatch, item):
 
 def test_input_notes_refuses_a_name_that_is_not_an_optional_input(monkeypatch):
     kinds = {**worker_kinds.work_kinds()}
-    kinds["design"] = {**kinds["design"], "when_input": {"issues": {"note": "文", "outputs": []}}}
+    kinds["design"] = {**kinds["design"], "when_input": {"issues": {"note": "文", "outputs": {}}}}
     monkeypatch.setattr(worker_kinds, "work_kinds", lambda: kinds)
     with pytest.raises(contracts.ContractError):
         worker_kinds.input_notes("design", {}, {"issues": [1]})
@@ -261,3 +267,18 @@ def test_the_notes_file_is_not_written_through_a_link(tmp_path):
     with worker_paths.open_or_create(work_dir) as wd, pytest.raises((OSError, worker_paths.EntryError)):
         plan_runs.write_change_request(r, wd)
     assert elsewhere.read_text(encoding="utf-8") == "別のファイル"
+
+
+def test_the_files_holding_the_notes_drop_the_permissions_of_the_existing_files(tmp_path):
+    # 読み取り権限が広がったファイル（0644）を上書きしても、指摘の本文は所有者だけが読める
+    step = stages.CARRIED_STEPS[stages.REVIEWED_KEY]
+    r = invoke.StageRun(invoke.PLAN, step, {}, (), "none", step, notes=NOTES)
+    files = [tmp_path / plan_runs.CHANGE_REQUEST_FILE, tmp_path / plan_runs.FINDINGS_FILE]
+    for path in files:
+        path.write_text("前の試行", encoding="utf-8")
+        path.chmod(0o644)
+    with worker_paths.open_or_create(tmp_path) as wd:
+        plan_runs.write_change_request(r, wd)
+        plan_runs.write_findings(step, r, wd)
+    assert [path.stat().st_mode & 0o777 for path in files] == [0o600, 0o600]
+    assert all("前の試行" not in path.read_text(encoding="utf-8") for path in files)

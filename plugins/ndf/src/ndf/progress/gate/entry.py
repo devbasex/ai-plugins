@@ -27,6 +27,7 @@ from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from string import Template
+from types import MappingProxyType
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts, identity
@@ -327,10 +328,15 @@ def _arg(value: Any) -> str:
     return shlex.quote(str(value))
 
 
-def _outputs_of(kind: str, result_file: Path, version_number: bool = False, extra: Sequence[str] = ()) -> str:
+# 入力に値があるときだけ足す出力が無いとき（出力の名前 → 値の見本）
+NO_EXTRA: Mapping[str, Any] = MappingProxyType({})
+
+
+def _outputs_of(kind: str, result_file: Path, version_number: bool = False, extra: Mapping[str, Any] = NO_EXTRA) -> str:
     """結果ファイルに必ず入れる `outputs` のキーと `ndf contracts emit --outputs` の見本（無ければ「無し」の 1 行）。
 
-    作業の定義の `outputs` に `extra`（入力に値があるときだけ足す出力。`when_input`）を足した名前で組む。
+    作業の定義の `outputs` に `extra`（入力に値があるときだけ足す出力の名前 → 値の見本。`when_input`）を足して組む。
+    見本の値は、`extra` の出力では定義の見本の形、ほかは `<値>` にする。
 
     出力に `product_version` を持つ作業には、返す値の形を 1 行で書く。形は `version_number`（`_work_handoff` が決め、
     `work_argv` の `--require-version-number` と同じ値）に従う（#4513）。
@@ -338,7 +344,7 @@ def _outputs_of(kind: str, result_file: Path, version_number: bool = False, extr
     names = [*work_kinds()[kind]["outputs"], *extra]
     if not names:
         return "結果ファイルに必ず入れる outputs: 無し"
-    shown = _arg(json.dumps({n: "<値>" for n in names}, ensure_ascii=False))
+    shown = _arg(json.dumps({**dict.fromkeys(names, "<値>"), **extra}, ensure_ascii=False))
     sample = f'ndf contracts emit --tool worker --status ok --summary "<1 行>" --outputs {shown} --out {_arg(result_file)}'
     lines = [f"結果ファイルに必ず入れる outputs: {'・'.join(names)}", f"見本: {sample}"]
     if PRODUCT_VERSION in names:
@@ -412,9 +418,9 @@ def work_prompt(
         raise contracts.ContractError(f"起動指示のテンプレート {PROMPT_FILE} の差し込みを埋められない: {exc}") from None
 
 
-def _extra_outputs(notes: Sequence[InputNote]) -> tuple[str, ...]:
-    """入力に値があるときだけ結果のコントラクトに足す出力の名前（`when_input`。重ねず定義の順）。"""
-    return tuple(dict.fromkeys(name for n in notes for name in n.outputs))
+def _extra_outputs(notes: Sequence[InputNote]) -> dict[str, Any]:
+    """入力に値があるときだけ結果のコントラクトに足す出力の名前 → 値の見本（`when_input`。定義の順）。"""
+    return {name: shape for n in notes for name, shape in n.outputs.items()}
 
 
 def _write_prompt(wd: worker_paths.WorkDir, paths: worker_paths.ReportPaths, body: str) -> None:
@@ -657,7 +663,7 @@ def _work_handoff(kind: str, state_dir: Path, cwd: Optional[str]) -> WorkHandoff
             _write_prompt(wd, paths, body)
             given = saved["inputs"].get("mode")
             mode = given if isinstance(given, str) else None
-            extra = _extra_outputs(notes)
+            extra = tuple(_extra_outputs(notes))
             return WorkHandoff(
                 kind, wd.path, worker_paths.dir_id(wd), workdir, body, fd, mode=mode, version_number=version_number, extra_outputs=extra
             )
