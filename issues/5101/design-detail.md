@@ -485,7 +485,7 @@ PostgreSQL の締め切りの守り方は次のとおりである。`migrating` 
 - PostgreSQL の `statement_timeout` の置き方は、`SET LOCAL` の値がトランザクションの終わりまで残ることに合わせる（[PostgreSQL の SET LOCAL](https://www.postgresql.org/docs/17/sql-set.html) ）。表のロックの文の前に 1 秒へ置き、ロックを取れたら締め切りの残りへ置き直す。1 秒のまま残すと、走らせ直す `_add_lane` の検査と書き込みで 1 秒を超える SQL が 1 つでもあると移行ごと取り消される。上限を外すと、全表の排他を締め切りの後も持ち続けうる。どちらの置き方も、advisory lock を試す `SELECT` の中で `set_config('statement_timeout', :limit, true)` として打ち、文を増やさない。`set_config` の第 2 引数は `text` なので、`:limit` には `'1000ms'` のように単位を付けた文字列をバインドする。ミリ秒の整数をそのまま渡すと、関数を解決できずに文が失敗する（[PostgreSQL の set_config](https://www.postgresql.org/docs/17/functions-admin.html#FUNCTIONS-ADMIN-SET) ）。`idle_in_transaction_session_timeout` も同じ形で渡す
 - 試行が失敗したら、締め切りの残りがある間、1 秒空けて試し直す。試し直しの間は、ロックを何も持たない。接続は張ったまま保ち、トランザクションだけを開き直す
 - 移行が要らない操作（末尾・先頭の行の `--replace`、`set`、`move`、行の起動、`status` など）は、移行を試さず、版 2 のまま続けられる
-- （未決: PostgreSQL では、旧版の操作が版の検査を通ってから、トランザクションで最初の SQL を打つまでの間は締め出せない。旧版はこの間ロックを持たず、旧版のコードは変えられないためである。この隙間を残して変更履歴で案内するか、PostgreSQL では管理者が同じ保存先を使う旧版の停止を確認した後に `--replace` を実行する形にするかは、利用者の判断を待つ。後者でも、版だけを上げる専用のコマンドは作らず、検査を通った移動と版上げを同じトランザクションで確定する。決まるまで、`migrating` は PostgreSQL で `PgTerms.old_stopped` と `PgTerms.old_settings_checked` の両方が真でなければ断る。この値を人からどう受け取るかは、`migrating` を呼ぶ Task 7 で、利用者の判断を受けて決める）
+- PostgreSQL では、旧版の操作が版の検査を通ってから、トランザクションで最初の SQL を打つまでの間は締め出せない。旧版はこの間ロックを持たず、旧版のコードは変えられないためである。そこで PostgreSQL では、管理者が同じ保存先を使う旧版の停止を確認した後にだけ `--replace` で移行する（設計書の「未確認のまま残ること」の (B)）。版だけを上げる専用のコマンドは作らず、検査を通った移動と版上げを同じトランザクションで確定する。`migrating` は PostgreSQL で `PgTerms.old_stopped` と `PgTerms.old_settings_checked` の両方が真でなければ断る。この 2 つの値は、`migrating` を呼ぶ Task 7 で `--replace` の明示の引数として受け取る。省けば偽として断り、断りの文で確かめることと付ける引数を示す。NDF と AI は、人が確かめたと答えていないのに付けない
 
 PostgreSQL の試し直しで接続をどう扱うかは、次の 2 つを比べて決めた。数は試行 1 回あたりで、`BEGIN` と `ROLLBACK`・`COMMIT` は数えない。
 
@@ -543,7 +543,7 @@ PostgreSQL の試し直しで接続をどう扱うかは、次の 2 つを比べ
 | `reading` | `plugins/ndf/src/ndf/progress/store.py` | 新設 | `reading(url: str, root: Path) -> ContextManager[sa.Connection]` | SQLite の保存先を、`open_existing(..., keep=False, read_only=True)` と同じ取り方の共有のロックで開き、接続を 1 本だけ張ってトランザクションを始める。そのトランザクションの中で `read_version` を打ち、`open_existing` と同じ判定（版 4 以上は `StoreFormatNewer`、表が無い・版 1 は `StoreNotReady`）をしてから接続を渡す。表が無いことは、`read_version` が上げる `no such table` の誤りで見分け、表の有無を別に問い合わせない。抜けるときに接続を閉じ、ロックを放す。`open_existing` は版の確認に別の接続を張るので、読み取りのたびに使うと接続が 1 本増えるためである |
 
 - `migrating`
-  - 事後条件: 確定したとき、表の版は `SCHEMA_VERSION` で、版を書き換えた時点で版 2 の検査を通った旧版の操作は残っていない（PostgreSQL の未決の隙間を除く）。表の列は変わらない
+  - 事後条件: 確定したとき、表の版は `SCHEMA_VERSION` で、版を書き換えた時点で版 2 の検査を通った旧版の操作は残っていない（PostgreSQL では、人が旧版の停止を確かめていることが前提）。表の列は変わらない
 - `_add_lane`
   - 事後条件: 後ろの行の after を持つ事象が確定するのは、同じトランザクションで表の版が 3 のときだけである
 - `plan_payload`
