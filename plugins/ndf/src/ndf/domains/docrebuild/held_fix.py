@@ -155,13 +155,22 @@ def _exact_texts(value: Any) -> tuple[str, ...]:
     return tuple(_exact(v, str) for v in _exact(value, list))
 
 
+def _names(wd: worker_paths.WorkDir) -> list[str]:
+    """保存先の中の名前。`wd.fd` は列挙に使えない記述子（`O_PATH`）のことがあるので、同じディレクトリを読み取り用に開き直す。"""
+    fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=wd.fd)
+    try:
+        return os.listdir(fd)
+    finally:
+        os.close(fd)
+
+
 def _checks(wd: worker_paths.WorkDir, file_id: str) -> list[str]:
     """保存先にある種類 `file_id` のファイルの、確認の id（書いた順）。id の形でない名前は、ほかの人のファイルかもしれないので数えない（id は共有される）。
 
     名前を列挙した後に消えたファイルは数えない。"""
     head, tail = _held_name(file_id, "*").split("*")
     found: list[tuple[int, str]] = []
-    for name in os.listdir(wd.fd):
+    for name in _names(wd):
         check = name.removeprefix(head).removesuffix(tail)
         if name != _held_name(file_id, check) or not drive.CHECK_ID.fullmatch(check):
             continue
