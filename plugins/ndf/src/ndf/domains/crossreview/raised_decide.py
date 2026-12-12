@@ -95,43 +95,65 @@ def inherit_protect(row: dict[str, Any], kinds: object) -> bool:
 
 
 def other_content(row: Mapping[str, Any], item: Mapping[str, Any], ctx: severity_decide.Context, *, line: bool = False) -> bool:
-    """出し直し `item` が止める重さで、内容（本文・起きることの 1 文・パス・見出し。`line` が真なら行の番号も）か、被害に至る道筋
-    `route` が行 `row` と違うか。行の番号は修正でずれるので、下げた指摘の出し直しでは比べない。道筋は別の経路を示す証拠なので、
-    前の経路への否定を別の経路の報告に残さない（PR 5690 の r1-2）。道筋は任意の欄なので、行と出し直しの両方が書いたときだけ比べる
-    （片方が補っただけでは違うとせず、報告の順で結果を変えない。保護の種類と一緒に足した道筋も同じ。#5271 の決定 5・PR 5690 の
-    r2-5）。再現の手順（`repro`）は経路でなく言い換えで変わるので比べない（PR 5690 の r2-4）。#4363"""
+    """出し直し `item` が止める重さで、内容（本文・起きることの 1 文・パス・見出し。`line` が真なら行の番号も）か、経路の証拠
+    （`other_path`）が行 `row` と違うか。行の番号は修正でずれるので、下げた指摘の出し直しでは比べない。#4363"""
     new = raised_of(item, ctx)
     if not criteria_decide.blocking(new["severity"]):
         return False
     told = {**new, "text": str(item["text"]).strip(), "section": criteria_decide.nonblank_text(item.get("section"))}
     keys = ("text", "impact", "path", "section", *(("line",) if line else ()))
-    both = ("route",) if row.get("route") and told.get("route") else ()
-    return any(told.get(k) != row.get(k) for k in (*keys, *both))
+    return any(told.get(k) != row.get(k) for k in keys) or other_path(row, told)
+
+
+def other_path(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
+    """2 つの報告（か行）が別の経路を示すか。前の経路への否定を別の経路の報告に残さないために比べる（PR 5690 の r1-2）。
+    両方が被害に至る道筋（`route`）を書いていれば道筋を、両方が道筋を書かず再現の手順（`repro`）を書いていれば再現の手順を比べる
+    （道筋を省ける指摘では、再現する入口と条件が経路を見分ける唯一の材料になる。r3-7）。片方だけが書いた欄は比べない（片方が
+    補っただけでは違うとせず、保護の種類と一緒に足した道筋でも下げた扱いを解かない。#5271 の決定 5・r2-5）。言い換えと別の条件は
+    機械では見分けられないので、両方が書いて違えば別の経路とし、取りこぼさない側に倒す（r2-4 の言い換えも別の経路になる）。"""
+    route_a, route_b = a.get("route"), b.get("route")
+    if route_a and route_b:
+        return route_a != route_b
+    if route_a or route_b:
+        return False
+    repro_a, repro_b = a.get("repro"), b.get("repro")
+    return bool(repro_a and repro_b and repro_a != repro_b)
+
+
+def split_paths(reports: Sequence[Mapping[str, Any]], ctx: severity_decide.Context) -> bool:
+    """同じ指摘にまとまる止める重さの報告 `reports` のうち、別の経路を示す 2 件があるか（`other_path`）。行と比べるだけでは、
+    先に入った報告が道筋を持たないと後の報告どうしを比べず、報告の順で結果が変わるため（PR 5690 の r3-6）。"""
+    heavy = [new for item in reports if criteria_decide.blocking((new := raised_of(item, ctx))["severity"])]
+    return any(other_path(a, b) for i, a in enumerate(heavy) for b in heavy[i + 1 :])
 
 
 def askable(row: dict[str, Any], reports: Sequence[Mapping[str, Any]], back: bool, ctx: severity_decide.Context) -> bool:
     """新しく出たか戻った行 `row` を判定役へ渡す候補にするか。`reports` はこのラウンドのその指摘の出し直し、`back` は戻った行。
 
     戻った行は 1 文を今回のものに置き換える。今回の 1 文が無ければ前の 1 文と重さを持ち続けるが、渡さない（前の経路の
-    1 文で下げないため）。行と内容の違う止める報告がある指摘も、1 つの否定でほかの報告まで下げないように渡さない（#5271 の
-    決定 5 で、保護の種類を挙げた報告の除外はやめた）。#4363"""
+    1 文で下げないため）。行と内容の違う止める報告がある指摘と、別の経路を示す報告どうしを含む指摘（`split_paths`）も、1 つの
+    否定でほかの報告まで下げないように渡さない（#5271 の決定 5 で、保護の種類を挙げた報告の除外はやめた）。#4363"""
     if back:
         told = next((t for i in reports if (t := criteria_decide.nonblank_text(i.get("impact")))), None)
         if told is None:
             return False
         row["impact"] = told.strip()
-    return not any(other_content(row, i, ctx, line=True) for i in reports)
+    return not any(other_content(row, i, ctx, line=True) for i in reports) and not split_paths(reports, ctx)
 
 
 def unlower(by_key: Mapping[Any, dict[str, Any]], raised: Sequence[Mapping[str, Any]], ctx: severity_decide.Context) -> None:
-    """判定役の確認で下げた指摘のうち、このラウンドの出し直し `raised` のどれかが内容の違う止める報告（`other_content`）のものは、
-    下げた扱いを解除して、重さを `decided_severity` へ戻す。本文と位置は行のまま変えない。保護の種類と MVV の項目だけの出し直しでは
-    解かない（#5271 の決定 5）。分類は `journal._classify` が行う。#4363"""
+    """判定役の確認で下げた指摘のうち、このラウンドの出し直し `raised` のどれかが内容の違う止める報告（`other_content`）か、
+    出し直しどうしが別の経路を示す（`split_paths`）ものは、下げた扱いを解除して、重さを `decided_severity` へ戻す。本文と位置は
+    行のまま変えない。保護の種類と MVV の項目だけの出し直しでは解かない（#5271 の決定 5）。分類は `journal._classify` が行う。#4363"""
     lowered = {key for key, row in by_key.items() if criteria_decide.is_lowered(row)}
+    reports: dict[str, list[Mapping[str, Any]]] = {}
     for item in raised:
         key = body_key(item.get("text"))
-        if key not in lowered or not other_content(by_key[key], item, ctx):
-            continue
+        if key in lowered:
+            reports.setdefault(key, []).append(item)
+    for key, items in reports.items():
         row = by_key[key]
+        if not any(other_content(row, item, ctx) for item in items) and not split_paths(items, ctx):
+            continue
         row[CHECK] = row[CHECK] | {criteria_decide.LOWERED: False}
         row["severity"] = criteria_decide.at_least_blocking(criteria_decide.severity_of(row.get(criteria_decide.DECIDED)))

@@ -168,18 +168,44 @@ def test_issue_4363_finding_with_a_different_report_is_not_asked(other: dict, or
 
 
 @pytest.mark.parametrize("order", [1, -1])
-@pytest.mark.parametrize("other", [{"route": "入力から保存まで"}, {"repro": "test_save を実行する"}])
-def test_pr_5690_a_report_that_only_adds_a_route_or_rewords_the_repro_is_asked_in_either_order(other: dict, order: int) -> None:
-    """片方の報告だけが道筋を補った同じ内容の報告と、再現の手順を言い換えただけの報告は、報告の順によらず判定役へ渡し、
-    下げた指摘を戻さない（PR 5690 の r2-4・r2-5）。"""
-    base = {"path": "a.py", "line": 1, "repro": "test_save"}
+def test_pr_5690_a_report_that_only_adds_a_route_is_asked_in_either_order(order: int) -> None:
+    """片方の報告だけが道筋を補った同じ内容の報告は、報告の順によらず判定役へ渡し、出し直しでも下げた指摘を戻さない（PR 5690 の
+    r2-5）。"""
+    base = {"path": "a.py", "line": 1}
+    routed = {**base, "route": "入力から保存まで"}
     journal = drive.FindingJournal()
-    journal.enter(1, [_told(**base), _told(**{**base, **other})][::order], ctx=CTX)
+    journal.enter(1, [_told(**base), _told(**routed)][::order], ctx=CTX)
     assert journal.fresh == ["r1-1"]
     journal.apply_checks(["r1-1"], _answered())
     row = journal.rows["r1-1"]
-    journal.enter(2, [_told(**{**base, **other})], ctx=CTX)
+    journal.enter(2, [_told(**routed)], ctx=CTX)
     assert (row["severity"], row["check"]["lowered"]) == ("minor", True)
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2), (1, 0, 2), (2, 1, 0), (1, 2, 0)])
+def test_pr_5690_reports_on_two_routes_are_not_asked_in_any_order(order: tuple) -> None:
+    """道筋の無い報告・経路 A・経路 B が同じ指摘にまとまれば、報告の順によらず判定役へ渡さない（PR 5690 の r3-6）。"""
+    base = {"path": "a.py", "line": 1}
+    told = [_told(**base), _told(**base, route="通常の保存"), _told(**base, route="一括の取り込み")]
+    journal = drive.FindingJournal()
+    journal.enter(1, [told[i] for i in order], ctx=CTX)
+    assert (journal.rows["r1-1"]["severity"], journal.fresh) == ("major", [])
+
+
+@pytest.mark.parametrize(
+    "again, unlowered",
+    [
+        # 道筋を書かない報告どうしでは、再現の手順が経路を見分ける材料になる（PR 5690 の r3-7）
+        ({"repro": "一括の取り込みで保存する"}, True),
+        ({"repro": "test_save"}, False),
+        # 片方だけが道筋を書けば、再現の手順を比べない
+        ({"repro": "一括の取り込みで保存する", "route": "入力から保存まで"}, False),
+    ],
+)
+def test_pr_5690_a_lowered_finding_without_routes_is_unlowered_by_another_repro(again: dict, unlowered: bool) -> None:
+    journal, row = _lowered(path="a.py", line=1, repro="test_save")
+    journal.enter(2, [_told(path="a.py", line=1, **{"repro": "test_save", **again})], ctx=CTX)
+    assert (row["severity"], row["check"]["lowered"]) == (("major", False) if unlowered else ("minor", True))
 
 
 @pytest.mark.parametrize("before", ["major", "critical"])
