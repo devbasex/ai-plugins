@@ -396,9 +396,28 @@ def _stored(repo: Path, content: bytes) -> bool:
     ],
 )
 def test_public_check_holds_without_writing_to_the_shared_store(repo: Path, line: str, kind: str) -> None:
+    """中身を別のストアへ写すフィルタ（Git LFS など）も、保留にする中身では起動しない。"""
+    copied = repo.parent / "filter-store"
+    _git(repo, "config", "filter.store.clean", f"tee '{copied}'")
+    (repo / ".git" / "info" / "attributes").write_text("doc.md filter=store\n", encoding="utf-8")
     text = f"{HEAD_DOC}{line}\n"
     assert _check(repo, text) == ({}, held_fix.Hold(kind, ("doc.md",)))
+    assert not copied.exists()
     assert not _stored(repo, text.encode())
+
+
+@pytest.mark.parametrize("link", ["docs/doc.md", "docs"])
+def test_public_check_refuses_a_document_reached_through_a_link(tmp_path: Path, link: str) -> None:
+    """候補か親のディレクトリがリンクなら、リンク先を読まずに止める。git は作業場所の根を答えるだけの偽物。"""
+    outside, root = tmp_path / "outside", tmp_path / "repo"
+    (outside / "docs").mkdir(parents=True)
+    (outside / "docs" / "doc.md").write_text("利用者のファイル\n", encoding="utf-8")
+    (root / link).parent.mkdir(parents=True)
+    (root / link).symlink_to(outside / link)
+    fake = git.Git(root, lambda args, cwd: git.Completed(0, f"{root}\n{root}/.git/objects\n", ""))
+    with pytest.raises(Precondition, match="symlink") as caught:
+        held_fix.public_check(fake, tmp_path / "scratch", ["docs/doc.md"], "HEAD", (), _masking)
+    assert str(tmp_path) not in str(caught.value)
 
 
 @pytest.mark.parametrize(
@@ -417,14 +436,16 @@ def test_public_check_passes_identifiers_already_public(repo: Path, line: str, k
 
 @pytest.mark.parametrize("setting", ["autocrlf", "clean"])
 def test_public_check_inspects_the_converted_blob(repo: Path, setting: str) -> None:
-    """決定 1 の手順 2: 通常の `git add` と同じ変換の後の中身を検査し、同じ blob を書く。"""
+    """決定 1 の手順 2: 通常の `git add` と同じ変換の後の中身を検査し、同じ blob を書く。フィルタが中身を変えるなら、変える前も検査する。"""
     if setting == "autocrlf":
         _git(repo, "config", "core.autocrlf", "true")
         written, converted = f"{HEAD_DOC}追記。\n".replace("\n", "\r\n"), f"{HEAD_DOC}追記。\n"
+        inspected = [converted]
     else:
         _git(repo, "config", "filter.upper.clean", "sed s/draft/final/")
         (repo / ".git" / "info" / "attributes").write_text("doc.md filter=upper\n", encoding="utf-8")
         written, converted = f"{HEAD_DOC}draft\n", f"{HEAD_DOC}final\n"
+        inspected = [written, converted]
     seen: list[str] = []
 
     def guard(texts: Any) -> list[str]:
@@ -432,7 +453,7 @@ def test_public_check_inspects_the_converted_blob(repo: Path, setting: str) -> N
         return list(texts)
 
     blobs, hold = _check(repo, written, guard=guard)
-    assert (hold, seen) == (None, [converted])
+    assert (hold, seen) == (None, inspected)
     assert _git(repo, "cat-file", "blob", blobs["doc.md"]) == converted
     assert _git(repo, "ls-files", "-s").split()[1] != blobs["doc.md"]  # インデックスは動かさない
 
@@ -455,10 +476,18 @@ def test_public_check_writes_nothing_when_the_visibility_cannot_be_read(repo: Pa
         "db.internal.example.net",
         "10.1.2.3",
         "fd00::1:2",
+        "::1234",
         "someone@corp.example.jp",
         "/srv/app/config",
         "C:\\Users\\someone",
+        "/社内/設定",
         "acme/secret-repo",
+        "acme/next.js",
+        "abcdefgh.onion",
+        "db.corp.network",
+        "DB.INTERNAL.EXAMPLE.NET",
+        "db-1.prod",
+        "shop.example.co.in",
     ],
 )
 def test_new_identifiers_returns_only_what_is_not_known(identifier: str) -> None:
@@ -467,15 +496,45 @@ def test_new_identifiers_returns_only_what_is_not_known(identifier: str) -> None
     assert identifier not in held_fix.new_identifiers([line], [f"既知: {identifier} を使う。"])
 
 
-def test_new_identifiers_does_not_take_a_prefix_of_a_known_value_as_known() -> None:
-    assert held_fix.new_identifiers(["10.1.2.3"], ["10.1.2.34"]) == ["10.1.2.3"]
+@pytest.mark.parametrize(
+    ("identifier", "known"),
+    [
+        ("10.1.2.3", "10.1.2.34"),
+        ("https://docs.example.com/guide", "https://docs.example.com/guide/public"),
+        ("https://docs.example.com/guide", "https://docs.example.com/guide?a=1"),
+        ("/srv/app", "/srv/app/config"),
+        ("acme/secret", "acme/secret-repo"),
+    ],
+)
+def test_new_identifiers_does_not_take_a_prefix_of_a_known_value_as_known(identifier: str, known: str) -> None:
+    assert held_fix.new_identifiers([identifier], [known]) == [identifier]
+
+
+@pytest.mark.parametrize(
+    ("line", "identifier"),
+    [
+        ("接続先は [fd00::1234]:443 である。", "fd00::1234"),
+        ("接続先はfd00::1234を使う。", "fd00::1234"),
+        ("fd00::1: 社内の接続先", "fd00::1"),
+        ("gateway.info:8443 へつなぐ。", "gateway.info"),
+        ("一覧は **https://docs.example.com/guide** にある。", "https://docs.example.com/guide"),
+    ],
+)
+def test_new_identifiers_separates_a_value_from_the_text_around_it(line: str, identifier: str) -> None:
+    assert identifier in held_fix.new_identifiers([line], [])
+
+
+def test_new_identifiers_compares_hosts_and_repositories_without_case() -> None:
+    known = ["https://github.com/Acme/Widgets/issues/3 と db.example.net"]
+    assert held_fix.new_identifiers(["acme/widgets#5 と DB.Example.Net"], known) == []
 
 
 @pytest.mark.parametrize(
     "line",
     [
         "`plugins/ndf/src/gate.py` と `design.md`・`settings.local.json` を直す。",
-        "`ndf.domains.docrebuild` の `logger.info` と `values[::2]` を使う。",
+        "`ndf.domains.docrebuild` の `logger.info` と `values[::2]`・`rows[1::2]`・`grid[:, ::2]`・`subprocess.run` を使う。",
+        "`cross-review.toml` と `README.MD` と `docs/design.md` と `plugins/ndf/` を直す。CI/CD は 1/2 だけ。",
         "保存/読み出し/削除の 3 つ。バージョンは 10.17.51、時刻は 12:34:56。</details>",
         "`/ndf:pr` を打つ。`.ndf/project.json` と `../a/b` は相対パス。",
     ],

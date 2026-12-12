@@ -102,6 +102,13 @@ def written_blobs(g: git.Git, names: Sequence[str], *options: str) -> list[str]:
     return g.run_bytes("hash-object", "-w", *options, "--stdin-paths", stdin=stdin).decode("ascii").split()
 
 
+def converted_blob(g: git.Git, path: str, data: bytes) -> str:
+    """`data` に、文書 `path` を `git add` するときと同じ変換を当てた blob をオブジェクトストアへ書き、id を返す。
+
+    作業ファイルを git に開かせない（`--stdin-paths` はリンクをたどる）ため、1 文書ごとに中身を標準入力で渡す。"""
+    return g.run_bytes("hash-object", "-w", "--stdin", f"--path={path}", stdin=data).decode("ascii").strip()
+
+
 def diff_paths(g: git.Git, start: str, head: str) -> list[str]:
     """3 ドット差分（分岐点から `head` まで）の、消していないパス。分岐点が無い・git の失敗は `Precondition`。"""
     done = g.attempt("diff", "--name-only", "-z", "--diff-filter=d", f"{start}...{head}", "--")

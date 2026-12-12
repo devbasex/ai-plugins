@@ -9,10 +9,8 @@
 from __future__ import annotations
 
 import contextlib
-import ipaddress
 import json
 import os
-import re
 import tempfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
@@ -21,35 +19,14 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import git
 from ndf.adapters.git_isolated import object_store_env
-from ndf.adapters.publish import repo_refs
 from ndf.contracts import facts, worker_paths
 from ndf.domains.docrebuild import drive
+from ndf.domains.docrebuild.identifiers import new_identifiers
 from ndf.progress.gate import records
 
 RECORD, OUTSIDE = "reading-hold", "reading-outside"
 # 公開前の検査で保留にした種類（`Hold.kind`）
 MASKED, NEW_IDENTIFIER = "masked", "new_identifier"
-
-# ホスト名の末尾の語として数えるもの。`gate.py`・`design.md`・`ndf.domains.docrebuild`・`logger.info` のようなファイル名と
-# コードの名前を識別子にしないため、末尾の語を並べた形だけを数える
-_HOST_SUFFIXES = (
-    "com|net|org|edu|gov|int|io|dev|app|ai|cloud|co|jp|uk|us|de|fr|cn|kr|tw|au|ca|biz|xyz|tech|local|internal|lan|corp|intra|arpa"
-)
-# 足した行から抜き出す識別子の形（`owner/name` は `adapters.publish.repo_refs`、IPv6 は `_ipv6` が受け持つ）
-_IDENTIFIERS = tuple(
-    re.compile(pattern)
-    for pattern in (
-        r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://[!#-&*-;=?-\[\]-_a-{}~]+",  # URL（引用符・括弧・`|`・日本語の手前まで）
-        r"(?<![A-Za-z0-9_.-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+"
-        r"(?:" + _HOST_SUFFIXES + r")(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])",  # ホスト名
-        r"(?<![A-Za-z0-9_.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![A-Za-z0-9_])(?!\.\d)",  # IPv4
-        r"[A-Za-z0-9_.+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}",  # メールアドレス
-        # 絶対パス（2 階層以上。1 つ目の階層は ASCII に限り、「保存/読み出し/削除」を数えない）
-        r"(?<![A-Za-z0-9_.~/<>}$-])/[A-Za-z0-9_.@+-]+(?:/[^\s/\"'`<>()\[\]|{}:*、。，「」（）]+)+",
-        r"(?<![A-Za-z0-9_])[A-Za-z]:\\[^\s\"'`<>|、。「」（）]+",  # Windows の絶対パス
-    )
-)
-_IPV6 = re.compile(r"(?<![\w:.\[])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?![\w:])")
 
 
 class HeldScope(NamedTuple):
@@ -278,41 +255,33 @@ def outside_ref(scope: HeldScope, worktree: str) -> Optional[Outside]:
     return next((f for f in found if f is not None and f.worktree == worktree), None)
 
 
-def _ipv6(text: str) -> Iterator[str]:
-    """`text` の IPv6 アドレス。`::` を使うコード（`values[::2]`）を数えないよう、16 進の語が 2 つ以上のものだけ。"""
-    for found in _IPV6.findall(text):
-        if sum(1 for part in found.split(":") if part) >= 2:
-            with contextlib.suppress(ValueError):  # noqa: NDF402 利用者の入力: 時刻などアドレスでない並び
-                ipaddress.IPv6Address(found)
-                yield found
+def _regular_bytes(root: worker_paths.WorkDir, path: str) -> bytes:
+    """作業場所の根 `root` からの相対パス `path` の中身。途中のディレクトリも末尾もリンクをたどらず、通常のファイルだけを読む。
+
+    確認の途中で候補か親のディレクトリがリンクに差し替わっても、作業場所の外のファイルを読まない。例外の文は絶対パスを持たない。"""
+    *parents, name = PurePosixPath(path).parts
+    try:
+        with contextlib.ExitStack() as stack:
+            wd = root
+            for parent in parents:
+                wd = stack.enter_context(worker_paths.open_existing_subdir(wd, parent))
+            data = worker_paths.read_bytes(wd, name)
+    except (worker_paths.EntryError, OSError) as exc:
+        kind = exc.kind if isinstance(exc, worker_paths.EntryUnsafe) else type(exc).__name__
+        raise drive.Precondition(f"公開前の検査にかける文書を、作業場所の中の通常のファイルとして読めない: {path}（{kind}）") from None
+    if data is None:
+        raise drive.Precondition(f"公開前の検査にかける文書が無い: {path}")
+    return data
 
 
-def _identifiers(line: str) -> Iterator[str]:
-    """1 行の中の識別子（URL・ホスト名・IP アドレス・メールアドレス・絶対パス・`owner/name`）。文の終わりの句読点は含めない。"""
-    for pattern in _IDENTIFIERS:
-        yield from (m[0].rstrip(".,;:!?") for m in pattern.finditer(line))
-    yield from _ipv6(line)
-    yield from sorted(repo_refs(line))
-
-
-def _mentioned(identifier: str, known: Sequence[str]) -> bool:
-    """`identifier` が `known` の本文に、より長い名前の一部としてでなく現れるか（`10.1.2.3` は `10.1.2.34` に含めない）。"""
-    pattern = re.compile(
-        r"(?<![A-Za-z0-9_-])(?<![A-Za-z0-9]\.)" + re.escape(identifier) + r"(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])",
-    )
-    return any(pattern.search(text) for text in known)
-
-
-def new_identifiers(added: Sequence[str], known: Sequence[str]) -> list[str]:
-    """足した行 `added` の識別子のうち、`known` の本文に無いもの（現れた順。重ねない）。"""
-    found = dict.fromkeys(identifier for line in added for identifier in _identifiers(line))
-    return [identifier for identifier in found if not _mentioned(identifier, known)]
+def _lf(data: bytes) -> bytes:
+    return data.replace(b"\r\n", b"\n")
 
 
 def _held_by_checks(
-    contents: Mapping[str, bytes], before: Sequence[Optional[bytes]], known: Sequence[str], guard: Callable[[Sequence[str]], list[str]]
+    contents: Mapping[str, bytes], before: Mapping[str, Optional[bytes]], known: Sequence[str], guard: Callable[[Sequence[str]], list[str]]
 ) -> Optional[Hold]:
-    """候補の中身 `contents` を 2 つの検査に通す。`before` は同じ順の、head の中身（無ければ None）。当たれば保留。
+    """候補の中身 `contents` を 2 つの検査に通す。`before` はパスごとの head の中身（無ければ None）。当たれば保留。
 
     伏せる値は中身の全体を、新しい識別子は head に無い行を調べる。"""
     texts = [data.decode("utf-8", "replace") for data in contents.values()]
@@ -320,8 +289,8 @@ def _held_by_checks(
     if masked:
         return Hold(MASKED, masked)
     hits = []
-    for path, text, old in zip(contents, texts, before, strict=True):
-        had = set((old or b"").decode("utf-8", "replace").splitlines())
+    for path, text in zip(contents, texts, strict=True):
+        had = set((before[path] or b"").decode("utf-8", "replace").splitlines())
         if new_identifiers([line for line in text.splitlines() if line not in had], known):
             hits.append(path)
     return Hold(NEW_IDENTIFIER, tuple(hits)) if hits else None
@@ -337,33 +306,42 @@ def public_check(
 ) -> tuple[dict[str, str], Optional[Hold]]:
     """候補の今の中身を、公開してよいか検査する。通れば（パスごとの blob、None）、保留なら（空、保留）。
 
-    検査するのは通常の `git add` と同じ変換（clean フィルタ・改行・属性）を当てた後の blob の中身で、`scratch` の下の一時の
-    オブジェクトストアに作る。共有のストアへ書くのは通った後だけである（保留した値を、作業場所の外に残さない）。
+    作業ファイルは 1 回だけ、リンクをたどらずに読み、そのバイト列を先に検査する。clean フィルタには、Git LFS のように中身を別の
+    ストアへ写してポインタを返すものがあり、フィルタを起動した後では、写った中身を検査も隔離もできないためである。通ったら、同じ
+    バイト列に通常の `git add` と同じ変換（clean フィルタ・改行・属性）を当てた blob を、`scratch` の下の一時のオブジェクトストアに作る。
+    変換で中身が変わった文書は blob も検査する。共有のストアへ書くのは通った後だけである（保留した値を、作業場所の外に残さない）。
     """
     if not candidates:
         return {}, None
-    if any("\n" in path or path.startswith('"') for path in candidates):
-        raise drive.Precondition("改行を含むか引用符で始まる名前の文書は、公開前の検査にかけられない")
-    top = replace(g, cwd=g.toplevel())
-    shared = (top.workdir() / top.run("rev-parse", "--git-path", "objects").strip()).resolve()
+    if any("\n" in path for path in candidates):
+        raise drive.Precondition("改行を含む名前の文書は、公開前の検査にかけられない")
+    found = g.run("rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "objects")
+    root, shared = (Path(line) for line in found.removesuffix("\n").rsplit("\n", 1))
+    top = replace(g, cwd=root)
+    with worker_paths.open_resolved(root) as wd:
+        raw = {path: _regular_bytes(wd, path) for path in candidates}
+    before = dict(zip(candidates, top.blobs(*(f"{head}:{path}" for path in candidates)), strict=True))
+    hold = _held_by_checks({path: _lf(data) for path, data in raw.items()}, before, known, guard)
+    if hold is not None:
+        return {}, hold
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="public-check-", dir=scratch.resolve()) as tmp:
         objects, files = Path(tmp, "objects"), Path(tmp, "files")
         objects.mkdir()
         files.mkdir()
-        env = object_store_env(objects, shared)
+        env = object_store_env(objects, shared.resolve())
         isolated = replace(top, env=env if top.env is None else {**top.env, **env})
-        ids = drive.written_blobs(isolated, candidates)
-        got = isolated.blobs(*ids)
-        contents = {path: data for path, data in zip(candidates, got, strict=True) if data is not None}
-        if len(contents) != len(candidates):
+        ids = {path: drive.converted_blob(isolated, path, data) for path, data in raw.items()}
+        contents = {path: data for path, data in zip(ids, isolated.blobs(*ids.values()), strict=True) if data is not None}
+        if len(contents) != len(ids):
             raise drive.Precondition("検査する中身を一時のオブジェクトストアから読めない")
-        hold = _held_by_checks(contents, top.blobs(*(f"{head}:{path}" for path in candidates)), known, guard)
+        converted = {path: data for path, data in contents.items() if _lf(data) != _lf(raw[path])}
+        hold = _held_by_checks(converted, before, known, guard) if converted else None
         if hold is not None:
             return {}, hold
-        copies = [files / str(i) for i in range(len(candidates))]
+        copies = [files / str(i) for i in range(len(contents))]
         for copy, data in zip(copies, contents.values(), strict=True):
             copy.write_bytes(data)
-        if drive.written_blobs(top, [str(copy) for copy in copies], "--no-filters") != ids:
+        if drive.written_blobs(top, [str(copy) for copy in copies], "--no-filters") != list(ids.values()):
             raise drive.Precondition("検査した中身と同じ blob を書けなかった。もう一度打つ")
-        return dict(zip(candidates, ids, strict=True)), None
+        return ids, None

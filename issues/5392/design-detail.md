@@ -34,7 +34,8 @@ plugins/ndf/
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py` | 新設 | 欠けで止まる確認の直しを、作業場所の外に残し、取り込み直す | `adapters/git`・`adapters/publish`・`contracts/worker_paths`・`progress/gate/records` | モジュール `held_fix`・`CheckRecord`・`Hold`・`Outside` | `write_check_record`・`read_check_record`・`records_for`・`public_check`・`new_identifiers`・`commit_blobs`・`write_bundle`・`replace_bundle`・`fetch_bundle`・`BundleFetch`・`advance`・`fix_index`・`own_fix`・`merge_detached`・`write_outside`・`outside_ref`・`drop_files`（新設。`drop_files` は Task 7 で足す） |
+| `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py` | 新設 | 欠けで止まる確認の直しを、作業場所の外に残し、取り込み直す | `adapters/git`・`contracts/worker_paths`・`domains/docrebuild/identifiers`・`progress/gate/records` | モジュール `held_fix`・`CheckRecord`・`Hold`・`Outside` | `write_check_record`・`read_check_record`・`records_for`・`public_check`・`commit_blobs`・`write_bundle`・`replace_bundle`・`fetch_bundle`・`BundleFetch`・`advance`・`fix_index`・`own_fix`・`merge_detached`・`write_outside`・`outside_ref`・`drop_files`（新設。`drop_files` は Task 7 で足す） |
+| `plugins/ndf/src/ndf/domains/docrebuild/identifiers.py` | 新設 | 文書の行から識別子を抜き出し、既知の本文に無いものを見分ける | `adapters/publish` | モジュール `identifiers` | `new_identifiers` |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | 変更 | 承認の前の確認の流れ | `held_fix`・`records/reading` | モジュール `gate` | `hold_fixes`・`_resume_fix`・`_send_row`・`_align_local`（新設）、`drive_gate`・`open_review_again`・`same_tree`・`_outside_fixable`・`push_fixed`・`_push_head`（変更） |
 | `plugins/ndf/src/ndf/domains/records/reading.py` | 変更 | 読み手役の記録の読み書き | 無し | モジュール `reading` | `pending_review`（変更） |
 | `plugins/ndf/contracts/schemas/internal/reading-docs.schema.json` | 変更 | 読み手役の記録の行の形 | 無し | スキーマ | `review_pending` の必須に `gate`・`pr`（変更） |
@@ -167,8 +168,8 @@ worktree の中かを確認の入口では見ない。書くものが無い回�
 | --- | --- | --- | --- | --- |
 | `hold_fixes` | `gate.py` | 新設 | `hold_fixes(run: Run, plan: Plan, exc: Incomplete) -> dict[str, Any]` | 決定 1 の手順 1〜6 を順に行い、`incomplete` の結果を返す |
 | `drive_gate` | `gate.py` | 変更 | 変えない | `Incomplete` を捕まえたとき、`run.args.gate` が `design` で `plan` があれば `hold_fixes` の結果を返す。ほかは今のまま |
-| `public_check` | `held_fix.py` | 新設 | `public_check(g: git.Git, scratch: Path, candidates: Sequence[str], head: str, known: Sequence[str], guard: Callable[[Sequence[str]], list[str]]) -> tuple[dict[str, str], Optional[Hold]]` | 候補を通常の `git add` と同じ変換で blob にして一時のオブジェクトストアに置き、その中身を 2 つの検査に通す。通ったときだけ、同じ blob を共有のストアへ書いてパスごとの blob を返す。保留なら共有のストアへ書かずに保留を返す |
-| `new_identifiers` | `held_fix.py` | 新設 | `new_identifiers(added: Sequence[str], known: Sequence[str]) -> list[str]` | 足した行の識別子（URL・ホスト名・IP アドレス・メールアドレス・絶対パス・`owner/name`）のうち、`known` の本文に無いものを返す |
+| `public_check` | `held_fix.py` | 新設 | `public_check(g: git.Git, scratch: Path, candidates: Sequence[str], head: str, known: Sequence[str], guard: Callable[[Sequence[str]], list[str]]) -> tuple[dict[str, str], Optional[Hold]]` | 候補の中身をリンクをたどらずに読んで 2 つの検査に通し、通常の `git add` と同じ変換で一時のオブジェクトストアに blob を作る。変換で中身が変わった候補は blob も検査する。通ったときだけ、同じ blob を共有のストアへ書いてパスごとの blob を返す。保留なら共有のストアへ書かずに保留を返す |
+| `new_identifiers` | `identifiers.py` | 新設 | `new_identifiers(added: Sequence[str], known: Sequence[str]) -> list[str]` | 足した行の識別子（URL・ホスト名・IP アドレス・メールアドレス・絶対パス・`owner/name`）のうち、`known` の本文に無いものを返す。`known` からも同じ形で抜き出し、種類と値の全体で比べる |
 | `commit_blobs` | `held_fix.py` | 新設 | `commit_blobs(g: git.Git, scratch: Path, head: str, blobs: Mapping[str, str], message: str) -> str` | 一時のインデックスに `head` の tree を読み、候補のパスだけを blob に差し替えてコミットを作る |
 | `write_bundle` | `held_fix.py` | 新設 | `write_bundle(g: git.Git, scratch: Path, path: Path, commit: str, base_tip: str) -> None` | 作業場所のオブジェクトを共有する一時の bare リポジトリ（`scratch` の下）の HEAD を `commit` にし、`git bundle create <path> HEAD --not <base_tip>` で bundle を書く |
 | `advance` | `held_fix.py` | 新設 | `advance(g: git.Git, scratch: Path, commit: str, old_head: str, paths: Sequence[str], old_index: Sequence[str]) -> None` | インデックスのロック（`index_locked`）を取り、その下で、候補のパスのインデックスが `old_index` と同じかの照合、`git update-ref HEAD <commit> <old_head>`、候補のパスのインデックスの更新を順に行う |
@@ -193,12 +194,13 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 
 - `public_check`
   - 検査の前に共有のオブジェクトストアへ書かない。リンクされた作業場所（`git worktree`）は、オブジェクトストアを元のリポジトリと共有する。検査で保留にした中身を先に `git hash-object -w` で書くと、利用者が文書から値を消した後も、保留した認証情報などが作業場所の外の共有のストアに残り、そのストアを読める人が取得できるためである
-  - この設計では、検査する中身を、通常の `git add` と同じ変換（clean フィルタ・`core.autocrlf`・属性 `text`・`eol`）を当てた後の blob の中身にする。検査は、共有のストアと切り離した一時のオブジェクトストアで行う。手順は次のとおりである
-    1. `scratch` の下に一時のオブジェクトストア（`objects/`）を作る。環境変数 `GIT_OBJECT_DIRECTORY` をそこへ向け、`GIT_ALTERNATE_OBJECT_DIRECTORIES` を共有のストアへ向けて、候補のパスで `git hash-object -w --stdin-paths` を 1 回だけ打つ。Git は候補のパスの属性と設定で変換した blob を、一時のストアにだけ書く
-    2. 同じ環境で `git cat-file --batch` を 1 回だけ打ち、blob の中身を読む。読んだバイト列を 2 つの検査に通す。検査するのは blob そのものなので、検査した中身とコミットする中身は同じになる
-    3. 保留なら、一時のオブジェクトストアを消して保留を返す。共有のストアには何も書かない
-    4. 通ったら、読んだバイト列を `scratch` の下のファイルへ書き、共有のストアへ `git hash-object -w --no-filters --stdin-paths` を 1 回だけ打って書く。`--no-filters` は、変換済みの中身に変換を重ねないためである。返った id が手順 1 の id と同じことを確かめ、違えば送らずに `precondition` で止める
-    5. 一時のオブジェクトストアと一時ファイルは、成否によらず消す
+  - この設計では、作業ファイルの中身と、通常の `git add` と同じ変換（clean フィルタ・`core.autocrlf`・属性 `text`・`eol`）を当てた後の blob の中身を検査する。変換の前も検査するのは、clean フィルタには Git LFS のように中身を別のストアへ写してポインタを返すものがあり、一時のオブジェクトストアではその写しを隔離できず、ポインタの検査では中身の値を見つけられないためである。変換の後も検査するのは、コミットするのが変換の後の中身だからである。フィルタが文書から消す値も変換の前の検査で保留になるが、フィルタの写し先は NDF から見えないので、安全な側に倒す。手順は次のとおりである
+    1. 候補のファイルを、作業場所の根から 1 要素ずつリンクをたどらずに開き、通常のファイルだけを 1 回読む。リンクなら `precondition` で止める。候補か親のディレクトリが確認の途中でリンクに差し替わっても、作業場所の外のファイルを公開しないためである
+    2. 読んだバイト列（改行は LF にそろえる）を 2 つの検査に通す。保留なら、フィルタを起動せず、どのストアにも書かずに保留を返す
+    3. `scratch` の下に一時のオブジェクトストア（`objects/`）を作る。環境変数 `GIT_OBJECT_DIRECTORY` をそこへ向け、`GIT_ALTERNATE_OBJECT_DIRECTORIES` を共有のストアへ向けて、手順 1 のバイト列を標準入力で渡し、候補ごとに `git hash-object -w --stdin --path=<候補>` を打つ。1 回で済む `--stdin-paths` を使わないのは、Git がパスを開き直し、リンクをたどるためである
+    4. 同じ環境で `git cat-file --batch` を 1 回だけ打ち、blob の中身を読む。改行のほかに変換で変わった候補だけ、blob の中身も 2 つの検査に通す。保留なら共有のストアには何も書かない
+    5. 通ったら、読んだバイト列を `scratch` の下のファイルへ書き、共有のストアへ `git hash-object -w --no-filters --stdin-paths` を 1 回だけ打って書く。`--no-filters` は、変換済みの中身に変換を重ねないためである。返った id が手順 3 の id と同じことを確かめ、違えば送らずに `precondition` で止める
+    6. 一時のオブジェクトストアと一時ファイルは、成否によらず消す
   - 作業ファイルを読むのは手順 1 の 1 回だけである。読んだ後に作業ファイルが変わっても、検査していない中身はコミットしない
   - 一時のストアを使うので、改行の変換を使うプロジェクト（`core.autocrlf=true` でチェックアウトした CRLF の文書など）や clean フィルタを使うプロジェクトでも、設定を変えずに同じ経路で送れる。clean フィルタのコマンドは、通常の `git add` と同じくプロジェクトの設定のとおりに動く
 - `commit_blobs`
@@ -228,7 +230,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `public_check` | 伏せる値か新しい識別子がある | 直しの中身 | 2 つの検査 | 保留にして止める（決定 1 の手順 2） | `incomplete`。停止の理由に検査の種類と文書の相対パスだけ | 工程を進める AI（conductor）が後始末をする。値か識別子を消してから `retry` を打つ。識別子を公開してよいと利用者が答えたときは、直しをコミットして PR のブランチへ push してから `retry` を打つ（決定 1） |
-| `public_check` | 共有のストアへ書いた id が一時のストアの id と違う | `public_check` の手順 1（一時のストアへの書き込み）と手順 4（共有のストアへの書き込み）の間に変換の設定が変わった | id の比較 | 送らずに止める。一時のストアは消す | `precondition` | `retry` で設計書の決定 1 の手順 2（公開前の検査）からやり直す |
+| `public_check` | 共有のストアへ書いた id が一時のストアの id と違う | `public_check` の手順 3（一時のストアへの書き込み）と手順 5（共有のストアへの書き込み）の間に変換の設定が変わった | id の比較 | 送らずに止める。一時のストアは消す | `precondition` | `retry` で設計書の決定 1 の手順 2（公開前の検査）からやり直す |
 | `public_check` | 公開範囲を照会できない | GitHub の失敗 | `run.publish_all` の `Precondition` | 保留と同じく送らずに止める | `precondition` | `retry` で手順 2 からやり直す |
 | `commit_blobs` | コミットを作れない | git の失敗 | `git.GitError` | 呼び手へ上げる（`precondition`） | `precondition` | 作業場所は動いていないので `retry` で手順 2 から |
 | `write_bundle` | bundle を書けない | 保存先の権限・git の失敗 | 終了コード | 呼び手へ上げる（`precondition`）。一時の bare リポジトリは消す | `precondition` | HEAD を進める前なので作業場所は動いていない。`retry` で決定 1 の手順 2 から |
@@ -265,7 +267,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
 | `public_check` | `Run.publish_all`（`Publisher.guarded`） | `grep -n "def publish_all" domains/docrebuild/gate.py` | 伏せる値の検査に使う。`guard` として渡す |
-| `new_identifiers` | `adapters/publish.py` の参照の抜き出し | `grep -n "def _private_refs\|_REPO_REF" adapters/publish.py` | 他のリポジトリへの参照の形は使えるが、URL・ホスト名・IP アドレス・メールアドレス・絶対パスの形は持たない。抜き出しの正規表現をこの関数に置く |
+| `new_identifiers` | `adapters/publish.py` の参照の抜き出し | `grep -n "def _private_refs\|_REPO_REF" adapters/publish.py` | 他のリポジトリへの参照の形は使えるが、URL・ホスト名・IP アドレス・メールアドレス・絶対パスの形は持たない。抜き出しの正規表現を `identifiers.py` に置く |
 | `commit_blobs` | `adapters/git.Git` の `run`・`attempt` | `grep -n "def run\|def attempt" adapters/git.py` | 使う。環境変数 `GIT_INDEX_FILE` を渡すインターフェースの有無は実装で確かめ、無ければ `run` に環境を渡す引数を足す |
 | `write_bundle`・`advance`・`commit_blobs` | `domains/release/units.py` の `commit-tree` と旧値つきの `update-ref --no-deref HEAD <新> <旧>` | `grep -rn '"update-ref"\|"commit-tree"' plugins/ndf/src/ndf --include=*.py` | 別の領域の非公開の処理なので import しないが、HEAD を旧値つきで進める形は同じにする。ただし、作業場所はブランチにいるので `--no-deref` は付けない（付けると HEAD がブランチから切り離される。2026-12-07 に一時のリポジトリで確かめた）。git の bundle を使う既存の処理は無い（下の「やり直しでの取り込み」の `fetch_bundle` の行の検索） |
 
@@ -275,8 +277,8 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | --- | --- | --- | --- |
 | `hold_fixes` | 候補を直したまま欠けで止まると、HEAD のコミットが直しと `NDF-Reading-Check` の行を持ち、偽の GitHub の PR の head がそれを指し、行があり、bundle が残り、CI を待たない | 候補が空なら HEAD も行も変わらない。承認資料だけの変更で Git に何も渡さない | push が拒まれると行と bundle が残る |
 | `public_check` | 秘密の形の値で保留になり、PR が変わらず、その中身の blob がオブジェクトストアに無い（`git cat-file -e` が失敗する）。通ったときの blob の中身が検査したバイト列と同じ | PR の head にすでにある URL を使うだけなら保留にならない | 照会できないと送らない |
-| `public_check`（変換） | `core.autocrlf=true` で CRLF の文書が、LF に変換した blob で検査され、同じ blob がコミットされる | clean フィルタを設定した候補で、フィルタの出力を検査する | 保留のとき、一時のオブジェクトストアが消え、共有のストアに blob が無い |
-| `new_identifiers` | PR にも要求仕様書にも無いホスト名を返す | 同じ識別子が `known` にあれば返さない | — |
+| `public_check`（変換） | `core.autocrlf=true` で CRLF の文書が、LF に変換した blob で検査され、同じ blob がコミットされる | clean フィルタを設定した候補で、フィルタの入力と出力を検査する。入力が保留ならフィルタを起動しない | 保留のとき、一時のオブジェクトストアが消え、共有のストアに blob が無い |
+| `new_identifiers` | PR にも要求仕様書にも無いホスト名を返す | 同じ識別子が `known` にあれば返さない。`known` の値の接頭部と同じだけの値は返す。ファイル名・コードの名前・スライス式は返さない | — |
 | `commit_blobs`・`advance` | 作ったコミットの親が元の HEAD で、候補だけが変わる | 候補の外のインデックスと作業ファイルが呼ぶ前と同じ | 手順 1 の後に HEAD が動くと `advance` が断る。手順 1 の後に候補の文書を `git add` すると、`advance` がインデックスを上書きせずに `IndexMoved` を上げ、ステージした版が残る |
 | `fix_index` | 記録と同じインデックスなら HEAD にそろえて真 | すべてのパスのインデックスがすでに HEAD と同じなら、インデックスを書かずに偽 | 中断の後に候補の文書をステージしていれば、インデックスを上書きせずに `IndexMoved` |
 | `index_locked` | 抜けた後にインデックスの候補の行だけが変わり、ロックファイルも所有の記録も残らない | ロックを持つ間に別の `git add` を打つと、その `git add` がロックで断られる。HEAD を進めた後に止めた回の残りのロックを、次の `retry` が回収して先へ進む | 例外で抜けるとロックファイルが消え、インデックスが変わらない。所有の記録の無いロック、動いているプロセスのロック、`st_ino` の違うロックは回収せずに止まる |
