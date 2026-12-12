@@ -108,7 +108,8 @@
               "report",
               "done",
               "result",
-              "draft"
+              "draft",
+              "weakened_test"
             ],
             "description": "項目の種類"
           },
@@ -157,7 +158,7 @@
               "string",
               "null"
             ],
-            "description": "書き換えの理由（plan-edits の plan_edit）"
+            "description": "書き換えの理由（plan-edits の plan_edit）か、テストを弱めた直しとみなした理由（run の weakened_test）"
           },
           "diff": {
             "type": [
@@ -175,7 +176,7 @@
           },
           "path": {
             "type": "string",
-            "description": "触ったファイルの絶対パス（prepare の report・done・result）"
+            "description": "触ったファイルの絶対パス（prepare の report・done・result）か、弱めたテストのファイルのリポジトリの根からのパス（run の weakened_test。差分を読めなかったときは無い）"
           },
           "action": {
             "type": "string",

@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+from dataclasses import replace
 
 import pytest
+from git_sandbox import isolate_git, sh
 
 from ndf import identity
 from ndf.adapters import claude
 from ndf.contracts import causes, result, worker_paths
-from ndf.core import worker, worker_outcome
+from ndf.core import worker, worker_fix, worker_outcome
 
 
 @pytest.fixture(autouse=True)
@@ -227,6 +229,8 @@ def test_run_checks_the_outputs_it_is_told_to_require(tmp_path, monkeypatch, cap
 
 
 SEARCHED = {"terms": ["詳細設計"], "files": ["tests/test_stage_check.py"]}
+ORIGIN = {"preexisting": True, "checks": ["pytest"], "introduced_by": ["abc1234"], "fixed_by": ["def5678"]}
+RECORDS = {worker_fix.SEARCH_RECORD: SEARCHED, worker_fix.ORIGIN_RECORD: ORIGIN}
 
 
 def _ci_fix(tmp_path):
@@ -250,22 +254,22 @@ def _replies(h, *bodies):
 def test_ci_fix_without_the_search_record_is_resumed_until_it_is_written(tmp_path):
     # #3188: 期待値の直書きを探した記録が無い結果ファイルは、書いたとみなさず再起動する
     h = _ci_fix(tmp_path)
-    fake, calls = _replies(h, {"status": "ok"}, {"status": "ok", "metrics": {worker.SEARCH_RECORD: SEARCHED}})
+    fake, calls = _replies(h, {"status": "ok"}, {"status": "ok", "metrics": RECORDS})
     assert _delegate(h, call=fake).cause is None
-    assert calls[1] == worker.RECORD_PROMPT
-    assert worker.search_record(json.loads(h.result_file.read_text(encoding="utf-8"))) == SEARCHED
+    assert worker_fix.SEARCH_RECORD in calls[1] and worker_fix.ORIGIN_RECORD in calls[1]
+    assert worker_fix.search_record(json.loads(h.result_file.read_text(encoding="utf-8"))) == SEARCHED
 
 
 def test_ci_fix_that_never_records_the_search_stops(tmp_path):
     h = _ci_fix(tmp_path)
     fake, _ = _replies(h, *[{"status": "ok"}] * (worker.RESUMES + 1))
     done = _delegate(h, call=fake)
-    assert done.cause == "work_stopped" and worker.SEARCH_RECORD in done.detail
+    assert done.cause == "work_stopped" and worker_fix.SEARCH_RECORD in done.detail
 
 
 def test_ci_fix_that_asks_stops_or_changed_no_definition_is_not_resumed(tmp_path):
     # 判断が要る・できなかった結果と、語を空で書いた記録（変えた定義が無い直し）は再起動しない
-    no_terms = {"status": "ok", "metrics": {worker.SEARCH_RECORD: {"terms": [], "files": []}}}
+    no_terms = {"status": "ok", "metrics": {**RECORDS, worker_fix.SEARCH_RECORD: {"terms": [], "files": []}}}
     for i, body in enumerate(({"status": "gate", "summary": "判断が要る"}, {"status": "stopped", "summary": "直せない"}, no_terms)):
         location = tmp_path / f"w{i}"
         location.mkdir()
@@ -274,10 +278,82 @@ def test_ci_fix_that_asks_stops_or_changed_no_definition_is_not_resumed(tmp_path
         assert _delegate(h, call=fake).cause is None and len(calls) == 1
 
 
-def test_other_kinds_do_not_need_the_search_record(tmp_path):
-    h = _handoff(tmp_path)
+def test_other_kinds_do_not_need_the_records(tmp_path):
+    h = replace(_handoff(tmp_path), kind="impl")
     fake, calls = _replies(h, {"status": "ok"})
     assert _delegate(h, call=fake).cause is None and len(calls) == 1
+
+
+def test_fix_without_the_origin_of_the_failure_is_resumed_once_until_it_is_written(tmp_path):
+    # #4879 の受け入れ条件 32: `fix` は落ちの出所の記録だけが要る（期待値の直書きを探した記録は要らない）
+    h = _handoff(tmp_path)
+    fake, calls = _replies(h, {"status": "ok"}, {"status": "ok", "metrics": {worker_fix.ORIGIN_RECORD: ORIGIN}})
+    assert _delegate(h, call=fake).cause is None and len(calls) == 2
+    assert worker_fix.ORIGIN_RECORD in calls[1] and worker_fix.SEARCH_RECORD not in calls[1]
+
+
+def _fix_repo(tmp_path, monkeypatch):
+    """テスト 1 本をコミットした作業場所 `w`（`ndf worker run` は起動の前の HEAD を読む）。"""
+    isolate_git(tmp_path, monkeypatch)
+    work = tmp_path / "w"
+    (work / "tests").mkdir(parents=True)
+    (work / "tests" / "test_a.py").write_text("def test_a():\n    assert f() == 1\n", encoding="utf-8")
+    sh(work, "init", "-q")
+    sh(work, "add", "-A")
+    sh(work, "commit", "-q", "-m", "c")
+    return work
+
+
+def _fixer(work, edit):
+    """`edit` で作業場所を変えてコミットし、済んだ結果を書く worker。"""
+
+    def fake(argv, prompt, timeout, cwd, options=None):
+        edit(work / "tests" / "test_a.py")
+        sh(work, "add", "tests")
+        sh(work, "commit", "-q", "-m", "直した")
+        body = {"status": "ok", "summary": "直した", "metrics": RECORDS}
+        (work / "out.json").write_text(json.dumps(body), encoding="utf-8")
+        return claude.ClaudeReply(True, None, "終えた", 0.5)
+
+    return fake
+
+
+@pytest.mark.parametrize("kind", ["ci-fix", "fix"])
+@pytest.mark.parametrize("weaken", [lambda p: p.unlink(), lambda p: p.write_text("@pytest.mark.skip\n" + p.read_text())])
+def test_run_turns_a_fix_that_weakens_a_test_into_a_gate(tmp_path, monkeypatch, capsys, kind, weaken):
+    # #4879 の受け入れ条件 32: テストを消すか skip を足した直しは済んだとせず、判断が要るとして返す
+    work = _fix_repo(tmp_path, monkeypatch)
+    assert _run_with(work, monkeypatch, _fixer(work, weaken), kind=kind) != 0
+    got = json.loads(capsys.readouterr().out)
+    assert got["status"] == "gate" and "tests/test_a.py" in got["summary"]
+    assert [i["path"] for i in got["items"] if i["kind"] == "weakened_test"] == ["tests/test_a.py"]
+
+
+def test_run_keeps_a_fix_that_only_rewrites_the_expected_value(tmp_path, monkeypatch, capsys):
+    work = _fix_repo(tmp_path, monkeypatch)
+    edit = _fixer(work, lambda p: p.write_text(p.read_text().replace("== 1", "== 2")))
+    assert _run_with(work, monkeypatch, edit, kind="fix") == 0
+    got = json.loads(capsys.readouterr().out)
+    assert got["status"] == "ok" and worker_fix.SEARCH_RECORD not in got["metrics"]
+
+
+def test_run_gates_a_fix_that_rewrote_the_history(tmp_path, monkeypatch, capsys):
+    work = _fix_repo(tmp_path, monkeypatch)
+
+    def amend(path):
+        sh(work, "commit", "-q", "--amend", "-m", "書き換えた")
+        path.write_text("def test_a():\n    assert f() == 2\n", encoding="utf-8")
+
+    _run_with(work, monkeypatch, _fixer(work, amend), kind="fix")
+    assert json.loads(capsys.readouterr().out)["status"] == "gate"
+
+
+def test_run_does_not_launch_a_fix_outside_a_repository(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
+    calls = []
+    _run_with(tmp_path, monkeypatch, _ok_writer(tmp_path, {"status": "ok"}, calls), kind="fix")
+    got = json.loads(capsys.readouterr().out)
+    assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition") and calls == []
 
 
 def test_ci_fix_run_carries_the_search_record_into_its_result(tmp_path, monkeypatch, capsys):
@@ -287,15 +363,15 @@ def test_ci_fix_run_carries_the_search_record_into_its_result(tmp_path, monkeypa
 
     def fake_delegate(handoff, system, root=None, wd=None):
         seen["system"] = system
-        body = {"status": "ok", "metrics": {worker.SEARCH_RECORD: SEARCHED}}
+        body = {"status": "ok", "metrics": {worker_fix.SEARCH_RECORD: SEARCHED}}
         handoff.result_file.write_text(json.dumps(body), encoding="utf-8")
         return worker.Delivery(attempts=1, session="s")
 
     monkeypatch.setattr(worker, "delegate", fake_delegate)
     args = ["run", "--kind", "ci-fix", "--prompt-file", "prompt.md", "--result-file", "out.json"]
     assert worker.main(args + ["--cwd", ".", "--state-dir", "state"]) == 0
-    assert json.loads(capsys.readouterr().out)["metrics"][worker.SEARCH_RECORD] == SEARCHED
-    assert "\n".join(worker.KIND_RULES["ci-fix"]) in seen["system"]
+    assert json.loads(capsys.readouterr().out)["metrics"][worker_fix.SEARCH_RECORD] == SEARCHED
+    assert "\n".join(worker_fix.SEARCH_RULES) in seen["system"]
 
 
 def _unreadable_list(monkeypatch):
@@ -352,7 +428,7 @@ def _ok_writer(work, body, calls):
 def _outside(tmp_path):
     """作業ディレクトリ `w` と、その外の JSON（要約と探した記録を持つ）。"""
     outside = tmp_path / "outside.json"
-    outside.write_text(json.dumps({"status": "ok", "summary": "外の要約", "metrics": {worker.SEARCH_RECORD: SEARCHED}}), encoding="utf-8")
+    outside.write_text(json.dumps({"status": "ok", "summary": "外の要約", "metrics": {worker_fix.SEARCH_RECORD: SEARCHED}}), encoding="utf-8")
     work = tmp_path / "w"
     work.mkdir()
     return work, outside
@@ -398,7 +474,7 @@ def test_run_stops_as_bad_report_when_the_result_turns_into_a_link_during_the_ca
     out = capsys.readouterr().out
     got = json.loads(out)
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "bad_report") and len(calls) == 1
-    assert "外の要約" not in out and worker.SEARCH_RECORD not in got["metrics"] and SEARCHED["files"][0] not in out
+    assert "外の要約" not in out and worker_fix.SEARCH_RECORD not in got["metrics"] and SEARCHED["files"][0] not in out
 
 
 @pytest.mark.parametrize("kind", ["impl", "ci-fix"])
@@ -417,7 +493,7 @@ def test_run_reads_the_result_once_during_and_once_after_the_delegation(tmp_path
     counted = []
     real_read = worker_paths.read_file
     monkeypatch.setattr(worker_paths, "read_file", lambda wd, name, **kw: counted.append(name) or real_read(wd, name, **kw))
-    body = {"status": "ok", "summary": "済んだ", "metrics": {worker.SEARCH_RECORD: SEARCHED}}
+    body = {"status": "ok", "summary": "済んだ", "metrics": {worker_fix.SEARCH_RECORD: SEARCHED}}
     assert _run_with(tmp_path, monkeypatch, _ok_writer(tmp_path, body, []), kind=kind) == 0
     assert json.loads(capsys.readouterr().out)["status"] == "ok" and counted == ["out.json"] * reads
 
