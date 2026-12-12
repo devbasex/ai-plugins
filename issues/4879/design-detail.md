@@ -458,7 +458,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | 関数 | 正常 | 境界値 | 異常 |
 | --- | --- | --- | --- |
 | `read_lint_suites`・`classify` | lint の suite だけを読む | suite が無ければ空（停止しない） | `command` の無い suite は読まない |
-| `culprit`・`undo_candidates` | 戻すと今の違反が消える組を返す | 点が 1 つ。マージの点は None | どの点でも現れなければ None。途中で直った別の違反の点が候補になれば、後の点を確かめて原因を返す。上限までに確かめられなければ None |
+| `culprit`・`undo_candidates` | 戻すと今の違反が消える組を返す | 点が 1 つ。`clears` がどの候補でも偽なら、上限の数で止まって None | どの点でも現れなければ None。途中で直った別の違反の点が候補になれば、後の点を確かめて原因を返す。上限までに確かめられなければ None |
 | `check`・`find_culprit` | `scope_command` の無い suite も全体で実行する | マージで入った違反は `prior`。実行の後に `running` が消える | 前から落ちる suite の新しいファイルの違反は `own`。ほかのファイルに前からの違反が残っていても、対象のファイルの原因の組が決まる。`phase` が `lint-check` の `running` と未コミットの変更が残る打ち直しは `STOP` にならない |
 | `enforce`・`settle_undo` | 直れば None | 衝突しない取り消しは原因の項目だけ。原因の組が無ければ新しい順に戻り、違反が消えた所で止まり、それより古い項目は残る | 原因の候補の取り消しが衝突すれば新しい順に戻り、`rejected` の行は書かれない。衝突の停止から打ち直すと項目が「戻した」になる。範囲の外を変えた直しは戻る。すべて戻しても残れば suite の名前を返す |
 
@@ -534,7 +534,7 @@ plugins/ndf/skills/         cross-refactoring/{SKILL.md,docs/,prompts/}
 | --- | --- | --- | --- |
 | `live_segments`・`next_newest` | 残る組だけを返す | 打ち消し済みと `kind: revert` を除く | 組が無ければ None |
 | `probe_for` | テストのファイルと lint の suite のコマンドを組む | `scope_command` の無い suite に当たれば None | ワークフローに当たる suite が無ければ None |
-| `bisect`・`revert_culprit` | 原因の組だけが戻り、ほかの組は残る | 点が 1 つ。最初の点がマージなら None | 確かめたどの候補も、戻しても落ちるか打ち消しが衝突すれば `bisect` は None で、状態も作業場所も変わらない。過去の点で落ちても現在の HEAD で `probe` のコマンドが 1 つでも通れば、探索せずに None で、`rejected` の行は書かれない。`source: protected` の衝突では、原因より新しい組も戻り、`rejected` は原因だけ |
+| `bisect`・`revert_culprit` | 原因の組だけが戻り、ほかの組は残る | 点が 1 つ。マージの点は実行せずに棄却し、後の組を確かめる。マージの点しか無ければ None | 確かめたどの候補も、戻しても落ちるか打ち消しが衝突すれば `bisect` は None で、状態も作業場所も変わらない。過去の点で落ちても現在の HEAD で `probe` のコマンドが 1 つでも通れば、探索せずに None で、`rejected` の行は書かれない。`source: protected` の衝突では、原因より新しい組も戻り、`rejected` は原因だけ |
 | `step_newest`・`finish_blame`・`settle_blame` | 新しい順に 1 組ずつ戻り、落ちが消えた所で止まる。最後に戻した項目は `suspected` で、`rejected` の行は書かれない | 1 組目で消える。CI の経路で `rounds` 周に達すると戻さずに偽 | 打ち切りの後は次の組から続く。戻す組が無ければ偽。自分の組が尽きて `hand_off` へ進むと、戻した項目はすべて巻き込みになって `blame` が消え、`ci-fix` が直した後の打ち直しで落ちが消えても `rejected` の行も `suspected` も書かれない |
 
 テストは `test_culprit.py` に置く。
