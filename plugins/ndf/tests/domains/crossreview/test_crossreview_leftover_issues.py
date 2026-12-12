@@ -152,10 +152,16 @@ class Run:
         pytest.param({"severity": "critical", "protect": ["user_data"]}, True, id="user-data"),
         pytest.param({"severity": "major", "protect": ["authz"]}, False, id="authz-only"),
         pytest.param({"severity": "major", "protect": ["authz"], "check": {"tracks": ["delivered"]}}, True, id="authz-and-delivered"),
-        pytest.param({"severity": "minor", "protect": ["secret"]}, False, id="minor"),
+        pytest.param({"severity": "minor", "protect": ["secret"]}, True, id="minor-with-a-filed-kind"),
+        pytest.param({"severity": "minor", "protect": ["authz"]}, False, id="minor-authz-only"),
+        pytest.param({"severity": "nit", "tracks": ["delivered"]}, True, id="row-tracks"),
+        pytest.param({"severity": "nit", "tracks": ["delivered"], "rule": "wording"}, False, id="wording"),
+        pytest.param({"severity": "nit", "tracks": ["delivered"], "closed": True}, False, id="closed"),
+        pytest.param({"severity": "minor", "protect": ["secret"], "rule": "not_main"}, True, id="another-rule"),
     ],
 )
 def test_issue_3780_2_files_issue(row: dict, filed: bool) -> None:
+    """重さは `candidates` が見る。ここは指摘の種類と、表現だけ・閉じた指摘かだけを見る（#5271 の 20）。"""
     assert leftover_decide.files_issue(row) is filed
 
 
@@ -223,7 +229,13 @@ def test_trusted_authors(author: str, author_id: int, association: str, permissi
 
 
 def test_the_record_reads_back_what_it_writes_and_a_broken_body_is_empty() -> None:
-    entries = {"0123456789ab": {"at": "2026-11-27T00:00:01Z", "url": f"{ISSUES}7"}, "ba9876543210": {}}
+    entries = {
+        "0123456789ab": {"at": "2026-11-27T00:00:01Z", "url": f"{ISSUES}7"},
+        "ba9876543210": {},
+        # 論点の Issue へ追記した指摘（`url` は論点の Issue を作った指摘のものと区別する）
+        "0000000000aa": {"at": "2026-11-27T00:00:02Z", "topic": f"{ISSUES}7", "appending": True},
+        "0000000000bb": {"topic": f"{ISSUES}7", "appended": True},
+    }
     body = leftover_decide.record_body(entries, ISSUES)
     assert leftover_decide.record_entries(body, ISSUES) == entries and "github.com" not in body
     assert leftover_decide.record_entries(leftover_decide.record_body({}, ISSUES), ISSUES) == {}
@@ -232,6 +244,9 @@ def test_the_record_reads_back_what_it_writes_and_a_broken_body_is_empty() -> No
     odd = {"秘密の文": {}, "0123456789ab": {"at": "秘密の文", "url": "https://example.com/秘密の文"}}
     written = leftover_decide.record_body(odd, ISSUES)
     assert "秘密の文" not in written and leftover_decide.record_entries(written, ISSUES) == {"0123456789ab": {}}
+    # 形の違う論点の URL・真偽値でない値は書かない
+    odd_topic = {"0123456789ab": {"topic": "https://example.com/秘密の文", "appending": "秘密の文", "appended": 1}}
+    assert leftover_decide.record_entries(leftover_decide.record_body(odd_topic, ISSUES), ISSUES) == {"0123456789ab": {}}
 
 
 # --- 起票 ----------------------------------------------------------------------------------
@@ -554,6 +569,23 @@ def test_issue_3780_a_carried_url_is_found_by_the_issue_mark_without_the_text_of
     assert github.created() == 2
 
 
+@pytest.mark.parametrize(
+    "other",
+    [
+        pytest.param({"severity": "minor", "parked": False}, id="minor"),
+        pytest.param({"severity": "major"}, id="parked-major-with-only-the-row-tracks"),
+    ],
+)
+def test_issue_5271_20_a_widened_candidate_is_not_filed_one_by_one(other: dict) -> None:
+    """広げた候補は、論点ごとの起票ができるまで指摘ごとの起票へ渡さない（GitHub を呼ばない）。引き継いだ URL と照らしても作らない。"""
+    github = FakeGitHub()
+    run = Run(github, _row(protect=[], tracks=["delivered"], **other))
+    assert leftover.candidates(run.data) == [run.row]
+    assert run.go() == [] and github.calls == [] and Filed.URL not in run.row
+    run.data[leftover.CARRIED_URLS] = [f"{ISSUES}999"]
+    assert run.go() == [] and github.created() == 0 and Filed.URL not in run.row
+
+
 def test_issue_3780_a_finding_no_longer_filed_still_gets_its_carried_issue_back() -> None:
     github = FakeGitHub()
     Run(github).go()
@@ -565,12 +597,12 @@ def test_issue_3780_a_finding_no_longer_filed_still_gets_its_carried_issue_back(
     assert Filed.URL not in other and Filed.ERROR not in other and github.created() == 1
     # 指摘と引き継いだ URL の組が同じ間は照らし直さず、URL が増えれば照らし直す
     calls = len(github.calls)
-    assert leftover.candidates(again.data) == [] and again.go() == [] and len(github.calls) == calls
+    assert leftover.filing_rows(again.data) == [] and again.go() == [] and len(github.calls) == calls
     # 利用者が打った公開は照らし直し、書き足された目印の Issue を戻す
     github.issues[0]["body"] += "\n" + leftover_decide.issue_mark(leftover_decide.identity(7, other["text"]))
-    assert leftover.candidates(again.data, manual=True) == [other]
+    assert leftover.filing_rows(again.data, manual=True) == [other]
     again.data[leftover.CARRIED_URLS] = [url, f"{ISSUES}999"]
-    assert leftover.candidates(again.data) == [other]
+    assert leftover.filing_rows(again.data) == [other]
     assert again.go(manual=True) == [] and other[Filed.URL] == url and Filed.CHECKED not in other
 
 

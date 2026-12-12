@@ -875,7 +875,7 @@ def _without_refiling(data: Mapping[str, Any], filer: cli_report.Filer) -> tuple
     # 起票に失敗するか起票を見送った指摘があれば、同じ状態でも公開し直して起票を打ち直す。今も同じ理由か同じ設定
     # （起票先が GitHub でない）で見送るだけなら、公開済みの記録を使う。リモートの確認は、起票先の設定が github で、
     # 前回の見送りが設定によるものでないときだけにする（ほかは公開の中で確認する。#3780）
-    rows = leftover.candidates(data)
+    rows = leftover.filing_rows(data)
     if not (rows or leftover.unrecorded_urls(data)):
         return True, None
     if leftover.SKIPPED not in data:
