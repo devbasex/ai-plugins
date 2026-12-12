@@ -113,10 +113,25 @@ _BRACKETS = {")": "(", "]": "[", "}": "{"}
 _WIDE_BRACKETS = {"）": "（", "」": "「", "』": "『", "】": "【", "〉": "〈", "》": "《", "］": "［", "｝": "｛"}
 # 値に直接続く文の終わり。直後が「。」なら用言の終わりのかな（`…/guideを読む。`）、「、」なら接続の形（`…/guideを開いて、`）
 _SENTENCE_ENDS = {"。": tuple("うくぐすつぬぶむるたい"), "、": ("て", "で", "ば", "と", "から", "ので")}
-# 値に直接続く文の始まりになる助詞（「読んで」「急いで」の「で」は除く）と、文の中で次の動作へつなぐ形
-_PARTICLE = re.compile(r"を|に|(?<![んい])で")
+# 値に直接続く文の始まりになる助詞。動詞の接続の形（「読んで」「急いで」）の「で」は除き、名詞に付く「で」（「取り扱いで」）は残す
+_PARTICLE = re.compile(r"を|に|(?<![一-鿿]ん)(?<![急注継繋防脱]い)で")
 _OBJECT = re.compile("を")
-_CONNECTIVE = re.compile(r"て|[んい]で|から|れば")
+# 次の動作へつなぐ動詞の形（「開いて」「読んで」「開いてから」「開ければ」）。語の一部の「て」（「すべて」「全て」）と、後ろの名詞を
+# 修飾する形（「書いてある設定」）は当てない
+_CONNECTIVE = re.compile(
+    r"(?:[^\W_ぁ-ん][ぁ-ん]{0,2}(?<!すべ)(?<!全)て|[一-鿿]んで|[急注継繋防脱]いで|れば)(?:から(?![をにでの])|(?=[^\W_ぁ-ん]|[こそ]の))"
+)
+# 「に」「で」の後ろの目的語（「設定を」「使い方を」）。ひらがなで始まるか終わるもの（「ある」「すべて」）は目的語と決められない
+_NOUN_OBJECT = r"[^\W_ぁ-ん](?:[^\W_をにで]*[^\W_ぁ-ん])?を"
+# 場所を表す「に」「で」と目的語が、同じ動詞にかかる形。「に」は、場所を「に」で受ける動詞が続くときだけ認める（`…/guideに設定を読む` は、
+# `…/guideに設定` という値かもしれない）
+_PLACE_AND_OBJECT = {
+    "で": re.compile(_NOUN_OBJECT),
+    "に": re.compile(
+        _NOUN_OBJECT
+        + r"(?=追加|追記|記載|記入|記録|記述|登録|保存|設定|設置|配置|反映|作成|入力|送信|送付|送|投稿|公開|掲載|格納|移動|書|置|加え|足|入れ|載せ|残|移|貼)"
+    ),
+}
 # パスとクエリの区切り。この後ろの部分だけに文が続きうる
 _SEPARATOR = re.compile(r"[/?#=&%\\]")
 _DOTTED = re.compile(
@@ -144,7 +159,8 @@ _PATHS = (
 )
 # 囲む記号かリンクの `](` の直後から始まる絶対パスと、その 2 階層以上の形
 _ENCLOSED_PATH = re.compile(r"(?:[<`\"']|\]\()(?=/|[A-Za-z]:\\)")
-_TWO_LEVELS = re.compile(r"/[^/\s]+/[^/\s]|[A-Za-z]:\\[^\s]")
+# 階層の名前は空白を含みうる（`/Program Files/…`）。プラグインのコマンドと引数（`/ndf:pr docs/design.md`）は除く
+_TWO_LEVELS = re.compile(r"/(?![a-z][a-z0-9-]*:[a-z][a-z0-9-]*\s)[^/]+/[^/\s]|[A-Za-z]:\\[^\s]")
 # 前後に階層の続かない `owner/name`。相対パス（`a/b/c`・`../a/b`・`docs/`）の一部は当てない
 _REPO_NAME = re.compile(r"(?<![A-Za-z0-9_./~$-])(?P<repo>[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100})(?![A-Za-z0-9._/-])")
 # `owner/name` と同じ形の、よく使う言い回し
@@ -180,8 +196,11 @@ def _is_enclosed(line: str, start: int, end: int) -> bool:
 def _sentence_start(text: str, following: str) -> Optional[int]:
     """`text` の末尾に文が直接続いているなら、文の始まりの位置。`following` は `text` の直後の文字。切れ目が 1 つに決まらなければ None。
 
-    最初の助詞を切れ目とする。後ろにも切れ目になりうる助詞があれば（`…/guideにあるを読む`）、前の助詞は値の一部かもしれない。間に
-    「開いて」のようなつなぐ形があれば、2 つの動作を述べる 1 つの文（`…/guideを開いてから設定を確認する`）なので、前の助詞に決まる。"""
+    最初の助詞を切れ目とする。後ろにも切れ目になりうる助詞があれば（`…/guideにあるを読む`）、前の助詞は値の一部かもしれない。ただし、次の
+    2 つは 1 つの文と分かるので、前の助詞に決まる。
+
+    - 場所と目的語が同じ動詞にかかる（`…/guideに設定を追加する`）
+    - 間に「開いて」のようなつなぐ形がある（`…/guideを開いてから設定を確認する`）"""
     if following not in _SENTENCE_ENDS or not text.endswith(_SENTENCE_ENDS[following]):
         return None
     last = max((m.end() for m in _SEPARATOR.finditer(text)), default=0)
@@ -189,7 +208,8 @@ def _sentence_start(text: str, following: str) -> Optional[int]:
     if first is None:
         return None
     # 「を」の後ろの「に」「で」は同じ動作の補い（`…/guideを画面に表示する`）なので、切れ目の候補にしない
-    rival = _OBJECT.search(text, first.end()) if first[0] == "を" else _PARTICLE.search(text, first.end())
+    with_object = first if first[0] == "を" else _PLACE_AND_OBJECT[first[0]].match(text, first.end())
+    rival = _OBJECT.search(text, with_object.end()) if with_object else _PARTICLE.search(text, first.end())
     joined = _CONNECTIVE.search(text, first.end())
     return first.start() if rival is None or (joined and joined.end() <= rival.start()) else None
 

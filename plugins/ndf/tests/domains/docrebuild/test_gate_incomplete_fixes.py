@@ -562,6 +562,10 @@ def test_new_identifiers_separates_a_value_from_the_text_around_it(line: str, id
         ("https://docs.example.com/guide！", "https://docs.example.com/guide にある。"),
         ("https://docs.example.com/guideを開いてから設定を確認する。", "https://docs.example.com/guide にある。"),
         ("https://docs.example.com/guideを開いて、設定を確認する。", "https://docs.example.com/guide にある。"),
+        ("https://docs.example.com/guideに設定を追加する。", "https://docs.example.com/guide にある。"),
+        ("https://docs.example.com/guideで手順を確認する。", "https://docs.example.com/guide にある。"),
+        ("https://docs.example.com/取り扱いで確認する。", "https://docs.example.com/取り扱い にある。"),
+        ("`/Program Files/社内設定` に置く。", "`/Program Files/社内設定` にある。"),
         ("https://docs.example.com/guide を読む。", "https://docs.example.com/guide（手順）にある。"),
         ("/srv/app/config！", "`/srv/app/config` にある。"),
         ("https://docs.example.com/guide/社内を読む。", "<https://docs.example.com/guide/社内>"),
@@ -577,6 +581,12 @@ def test_new_identifiers_takes_a_known_value_followed_by_prose_as_known(line: st
     [
         ("https://docs.example.com/guideにあるを読む。", "https://docs.example.com/guide"),
         ("https://docs.example.com/guideを開くを読む。", "https://docs.example.com/guide"),
+        ("https://docs.example.com/guideにすべてを読む。", "https://docs.example.com/guide"),
+        ("https://docs.example.com/guideを全てを読む。", "https://docs.example.com/guide"),
+        ("https://docs.example.com/guideに設定を読む。", "https://docs.example.com/guide"),
+        ("https://docs.example.com/guideに設定を追加するを読む。", "https://docs.example.com/guide"),
+        ("https://docs.example.com/guideに取り扱いで確認する。", "https://docs.example.com/guide"),
+        ("`/Program Files/社内設定` に置く。", "/Program Files"),
         ('[手順](https://docs.example.com/guide! "手順") を読む。', "https://docs.example.com/guide"),
         ("`/srv/app/config（社内）！` に置く。", "/srv/app/config"),
         ("[設定](/srv/app/config（社内）) を読む。", "/srv/app/config"),
@@ -600,7 +610,7 @@ def test_new_identifiers_compares_hosts_and_repositories_without_case() -> None:
         "`os.getcwd`・`os.path.join`・`git.Git`・`drive.Precondition`・`json.JSONDecodeError`・`os.chown`・`pathlib.Path.cwd`・`datetime.datetime.now`・`Path.home`・`Path.read_text`・ASP.NET を使う。",
         "`cross-review.toml` と `README.MD` と `docs/design.md` と `plugins/ndf/` を直す。CI/CD は 1/2 だけ。",
         "保存/読み出し/削除の 3 つ。バージョンは 10.17.51、時刻は 12:34:56。</details>",
-        "`/ndf:pr` を打つ。`.ndf/project.json` と `../a/b` は相対パス。",
+        "`/ndf:pr` と `/ndf:pr docs/design.md` を打つ。`.ndf/project.json` と `../a/b` は相対パス。",
     ],
 )
 def test_new_identifiers_ignores_file_names_and_code_names(line: str) -> None:
