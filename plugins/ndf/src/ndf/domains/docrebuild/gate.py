@@ -701,22 +701,26 @@ def _outside_fixable(run: Run, plan: Plan) -> list[dict[str, str]]:
     try:
         name = held_fix.write_outside(run.repo, found)
         if run.args.gate == DESIGN:
-            held_fix.write_check_record(run.repo, _check_record(run, plan))
+            plan.seen.save(run, _check_record(run, plan, _fixed_docs(plan)))
     except OSError as exc:
         unseen = "。片付けずに実行し直すと、残った変更は前からある変更として扱われ、確認は止まらずに進む"
         raise Precondition(
             f"直してよいファイルの外の変更が {len(outside)} 件、作業場所に残っている。そのパスか確認の記録を保存できなかった: {exc}。"
-            "原因を除き、作業場所に残った変更を `git status` で確かめて片付けてから実行し直す"
+            "原因を除き、残った変更のパスを `git diff-files --name-only` と `git ls-files --others --exclude-standard` で確かめ、片付けてから"
+            "実行し直す。`git status`・`git diff`・`git add` は、検査していない中身を Git のフィルタ（Git LFS など）へ渡すことがあるので、先に打たない"
             f"{unseen if run.args.gate == RELEASE else ''}"
         ) from None
     return [{"kind": OUTSIDE, "name": name, "reason": _outside_detail(run.check, name, len(outside))}]
 
 
-def _check_record(run: Run, plan: Plan) -> held_fix.CheckRecord:
-    """確認の記録。候補は、設計 PR の文書のうち直してよいファイルで、確認の前と中身が違うもの。"""
-    seen = plan.seen
-    candidates = tuple(p for p in seen.changed() if p in plan.fixable)
-    pr, lines, originals = run.pr, seen.index_lines(candidates), seen.originals(candidates)
+def _fixed_docs(plan: Plan) -> tuple[str, ...]:
+    """設計 PR の文書のうち直してよいファイルで、確認の前と中身が違うもの。"""
+    return tuple(p for p in plan.seen.changed() if p in plan.fixable)
+
+
+def _check_record(run: Run, plan: Plan, candidates: tuple[str, ...]) -> held_fix.CheckRecord:
+    """候補が `candidates` の確認の記録。"""
+    pr, lines, originals = run.pr, plan.seen.index_lines(candidates), plan.seen.originals(candidates)
     where = str(run.args.cwd)
     return held_fix.CheckRecord(
         run.check, run.args.gate, pr.number, pr.head_sha, where, tuple(plan.fixable), candidates, lines, originals=originals
@@ -873,10 +877,11 @@ def drive_gate(
         if plan.targets:
             fixable = tuple(p for p in plan.docs if p in plan.fixable)
             plan.seen = gate_hold.DocState(plan.docs, plan.modes, fixable, dirty_files(run, plan), held_fix.read_docs(args.cwd, plan.docs))
+            gate_hold.reserve_record(run, plan.seen, _check_record(run, plan, plan.seen.readable()))
             out, result_file = drive.run_worker_at(args.state_dir, args.cwd, WORK_KIND, gate_prompt(run, plan, write_facts(run)), runner)
             log.info("読み手役の worker が終えた", extra={"worker_status": out.get("status")})
             plan.seen.read_after(run)
-            gate_hold.keep_record(run, _check_record(run, plan), finished=out.get("status") == result.OK)
+            gate_hold.keep_record(run, plan.seen, _check_record(run, plan, _fixed_docs(plan)), finished=out.get("status") == result.OK)
             stopped, report = drive.worker_report(out, result_file)
             if stopped is not None:
                 _leave_unmasked(run, plan)
@@ -902,7 +907,7 @@ def _check_report(run: Run, plan: Plan, report: Mapping[str, Any]) -> dict[str, 
     except Incomplete as exc:
         if run.args.gate != DESIGN:
             raise
-        return gate_hold.hold_fixes(run, plan.seen, _check_record(run, plan), exc, _push_head)
+        return gate_hold.hold_fixes(run, plan.seen, _check_record(run, plan, _fixed_docs(plan)), exc, _push_head)
     return complete_check(run, plan, found)
 
 
@@ -930,7 +935,7 @@ def complete_check(run: Run, plan: Plan, found: Mapping[str, Mapping[str, Any]])
     section = reading.remained_section(remained)
     final = Final(draft + section, section, rows, masked)
     fixed_docs = {p: hashes[p] for p in plan.docs if hashes[p] != plan.docs[p]}
-    rec = gate_hold.only_committed(run, _check_record(run, plan), fixed_docs)
+    rec = gate_hold.only_committed(run, plan.seen, _check_record(run, plan, _fixed_docs(plan)), fixed_docs)
     targets = _send_back_targets(run, plan, draft)
     head = push_fixed(run, plan, rec, fixed_docs) if fixed_docs else run.pr.head_sha
     # 読ませず、push も投稿もしないなら初回の取得を使う（最新の状態は提示の直前の突き合わせが確かめる）

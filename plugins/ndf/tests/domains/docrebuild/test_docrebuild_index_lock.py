@@ -36,7 +36,7 @@ def _made(repo: Path) -> tuple[held_fix.CheckRecord, str, Path]:
     blobs, hold = held_fix.public_check(places, scratch, _raw(repo, "doc.md"), {"doc.md": HEAD_DOC.encode()}, [], _masking)
     assert hold is None
     rec = replace(RECORD, head=_head(repo), candidates=("doc.md",), index=index)
-    return rec, held_fix.commit_blobs(places, scratch, rec, blobs, "直し\n"), scratch
+    return rec, held_fix.commit_blobs(places, scratch, rec, blobs, "直し\n", [], _masking), scratch
 
 
 def _advance(repo: Path, rec: held_fix.CheckRecord, commit: str, scratch: Path) -> None:
@@ -120,10 +120,11 @@ def test_a_file_of_the_user_in_the_state_dir_is_not_taken_as_the_owner_record(re
 
 
 def test_stale_locks_are_judged_and_replaced_by_one_run_at_a_time(repo: Path, state: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """失効の確かめから取り直しまでの間は、ほかの実行がロックを取る処理に入れない。"""
-    lock, guard = repo / ".git" / "index.lock", state / "reading-index-locks" / "o__r" / "taking.lock"
+    """失効の確かめから取り直しまでの間は、同じインデックスのロックを取る処理に入れない。別の作業場所のインデックスの処理は待たせない。"""
+    lock, other_index = repo / ".git" / "index.lock", repo.parent / "other" / "index"
     with _locked(repo):
         mine = _owner(state).read_bytes()
+    (guard,) = (state / "reading-index-locks" / "o__r").glob("*.lock")
     lock.write_bytes(b"")
     st = lock.stat()
     _owner(state).write_text(json.dumps({**json.loads(mine), "dev": st.st_dev, "ino": st.st_ino}), encoding="utf-8")
@@ -136,7 +137,8 @@ def test_stale_locks_are_judged_and_replaced_by_one_run_at_a_time(repo: Path, st
                 fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 shut.append(True)
-        return False
+        with held_fix._one_taker(other_index, SCOPE):  # 待たされると、待つ上限で `Precondition` になる
+            return False
 
     monkeypatch.setattr(held_fix, "_owner_alive", dead)
     with _locked(repo):

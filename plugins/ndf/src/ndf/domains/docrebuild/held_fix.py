@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import hashlib
 import json
 import logging
 import os
@@ -31,7 +32,7 @@ from ndf.adapters import git
 from ndf.adapters.git_isolated import index_env, move_head, object_store_env
 from ndf.contracts import facts, worker_paths
 from ndf.core import durable_locks, issue_docs
-from ndf.domains.docrebuild import drive
+from ndf.domains.docrebuild import commit_hooks, drive
 from ndf.domains.docrebuild.identifiers import new_identifiers
 from ndf.domains.records import mvv
 from ndf.progress.gate import records
@@ -84,7 +85,9 @@ class CheckRecord:
     """確認の記録。`worktree` は確認を起動した作業場所の絶対パス、`index` は候補のパスのインデックスの行（`git ls-files -s`）。
 
     `originals` は、候補の worker の前の状態（`DocsRead.state`）とパスをタブでつないだ行。次の確認が、文書を git に読ませずに変更の有無を
-    見るのに使う。`withdrawn` は、この記録から再レビュー待ちの行を補わないマーカー（決定 3 の手順 3b）。"""
+    見るのに使う。`withdrawn` は、この記録から再レビュー待ちの行を補わないマーカー（決定 3 の手順 3b）。worker を起動する前に書く記録は、
+    直しうる文書をすべて候補とし、このマーカーを付ける。`fixed` は、変換すると中身が変わる直しの、worker の後の状態とコミットしたインデックスの
+    行をタブでつないだ行。"""
 
     check: str
     gate: str
@@ -97,6 +100,7 @@ class CheckRecord:
     hold: Optional[Hold] = None
     withdrawn: bool = False
     originals: tuple[str, ...] = ()
+    fixed: tuple[str, ...] = ()
 
 
 class Outside(NamedTuple):
@@ -211,6 +215,26 @@ def write_check_record(repo: str, rec: CheckRecord) -> None:
     _write_held(RECORD, HeldScope(repo, rec.gate, rec.pr), rec.check, _json_text(value))
 
 
+def drop_check_record(repo: str, rec: CheckRecord) -> None:
+    """確認の記録を、空になった確認のディレクトリとともに消す。消せなくても害は無いので、止めずにログだけを残す。"""
+    scope = HeldScope(repo, rec.gate, rec.pr)
+    _drop_held(RECORD, scope, rec.check)
+    with contextlib.suppress(OSError), _open_held_dir(_held_name(RECORD, scope, rec.check).parts[:-2], create=False) as wd:  # noqa: NDF402 ファイル: 詳細のファイルが残るディレクトリは消さない
+        if wd is not None:
+            os.rmdir(rec.check, dir_fd=wd.fd)
+
+
+def _drop_held(file_id: str, scope: HeldScope, check: str) -> None:
+    """確認 `check` のファイルを消す。消せなければ、止めずにログだけを残す。"""
+    name = _held_name(file_id, scope, check)
+    try:
+        with _open_held_dir(name.parts[:-1], create=False) as wd:
+            if wd is not None:
+                worker_paths.remove_file(wd, name.name)
+    except OSError as exc:
+        log.warning("確認のファイルを消せなかった", extra={"check": check, "file": file_id, "error": type(exc).__name__})
+
+
 def read_check_record(scope: HeldScope, check: str) -> Optional[CheckRecord]:
     """確認の id の記録。無いか、形が違えば None（形の違う記録の id は `broken_records` が返す）。"""
     data = _held_bytes(RECORD, scope, check)
@@ -242,6 +266,7 @@ def _parse_check(raw: Any, check: str) -> CheckRecord:
         None if hold is None else Hold(_exact(hold["kind"], str), _exact_texts(hold["paths"])),
         _exact(raw["withdrawn"], bool),
         _exact_texts(raw["originals"] if "originals" in raw else []),
+        _exact_texts(raw["fixed"] if "fixed" in raw else []),
     )
 
 
@@ -376,30 +401,52 @@ def _regular_bytes(root: worker_paths.WorkDir, path: str) -> tuple[bytes, bool]:
 
 
 def left_fixes(g: git.Git, root: Path, head: str, recs: Sequence[CheckRecord]) -> tuple[list[str], list[str]]:
-    """前の確認 `recs` が直した文書のうち、git に読ませずに比べられるものと、その中で変更が残るもの。
+    """前の確認 `recs` が直した（直しうる）文書のすべてと、その中で、コミット `head` と比べて変更が残るもの。
 
-    公開前の検査を通っていない中身が残っていることがあり、`git status` に含めると clean フィルタが別のストアへ写しうる。記録の後に
-    コミット `head` の行が変わった文書は、比べる元が無いので含めない（利用者かこの処理が、その文書をコミットした後である）。"""
+    公開前の検査を通っていない中身が残っていることがあり、`git status` に含めると clean フィルタが別のストアへ写しうる。利用者が文書を
+    コミットした後も、作業ファイルに別の中身が残っていることがあるので、どの文書も `git status` へ戻さず、`_changed` で比べる。"""
     known: dict[str, dict[str, str]] = {}
     for rec in recs:
         lines = {line.partition("\t")[2]: line for line in rec.index}
+        for path in rec.candidates:
+            known.setdefault(path, {})
         for state, _, path in (row.partition("\t") for row in rec.originals):
-            if path in lines:
-                known.setdefault(path, {})[lines[path]] = state
-    now = {line.partition("\t")[2]: line for line in committed_lines(g, head, sorted(known))}
-    states = {path: known[path][line] for path, line in now.items() if line in known[path]}
-    if not states:
+            if path in known and path in lines:
+                known[path][lines[path]] = state
+        for state, _, line in (row.partition("\t") for row in rec.fixed):
+            known.setdefault(line.partition("\t")[2], {})[line] = state
+    if not known:
         return [], []
-    read, staged = read_docs(root, states), staged_docs(g, head, states)
-    here = {path: read.state(path, len(now[path].split(" ")[1])) for path in states}
-    return list(states), [path for path in states if path in staged or here[path] == _UNREADABLE or here[path] != states[path]]
+    now = {line.partition("\t")[2]: line for line in committed_lines(g, head, sorted(known))}
+    read, staged = read_docs(root, known), staged_docs(g, head, known)
+    left = [p for p in known if p in staged or (_changed(g, head, now[p], read, known[p]) if p in now else os.path.lexists(root / p))]
+    return list(known), left
+
+
+def _changed(g: git.Git, head: str, line: str, read: DocsRead, states: Mapping[str, str]) -> bool:
+    """コミット `head` の行が `line` の文書の作業ファイルに、変更が残るか。安全に比べられなければ真。
+
+    `states` は、記録にある行から、変更が無いときの状態への対応。記録に無い行（利用者がコミットした文書）は、作業ファイルの中身を、
+    コミットの blob か、それを git が作業ファイルへ書き出すときの中身（`--filters`）と比べる。git が読むのはコミットの中身だけである。"""
+    path, (mode, blob, _) = line.partition("\t")[2], line.partition("\t")[0].split(" ")
+    here, data = read.state(path, len(blob)), read.contents[path]
+    if isinstance(data, drive.Precondition):
+        return True
+    if line in states:
+        return here != states[line]
+    # 実行ビットを扱わないファイルシステムがあるので、モードが記録と同じなら、記録したときの実行ビットと比べる
+    runs = next((state.endswith("+x") for row, state in states.items() if row.startswith(f"{mode} ")), mode == "100755")
+    if (path in read.executable) != runs:
+        return True
+    return mvv.blob_id(data, len(blob)) != blob and g.run_bytes("cat-file", "--filters", f"{head}:{path}", codes=(0, 1, 128)) != data
 
 
 class Places(NamedTuple):
-    """作業場所の git `g`、作業場所の根、git ディレクトリの中の場所（絶対パス）。git の起動を減らすため、1 回で引いて使い回す。"""
+    """作業場所の git `g`、作業場所の根、git ディレクトリと、その中の場所（絶対パス）。git の起動を減らすため、1 回で引いて使い回す。"""
 
     g: git.Git
     top: Path
+    git_dir: Path
     objects: Path
     index: Path
     hooks: Path
@@ -408,8 +455,8 @@ class Places(NamedTuple):
 
 def find_places(g: git.Git) -> Places:
     """作業場所の `Places`。git の起動は 1 回。フックの場所は `core.hooksPath` に従う。"""
-    names = [arg for name in Places._fields[2:] for arg in ("--git-path", name)]
-    found = g.run("rev-parse", "--path-format=absolute", "--show-toplevel", *names).removesuffix("\n").split("\n")
+    names = [arg for name in Places._fields[3:] for arg in ("--git-path", name)]
+    found = g.run("rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", *names).removesuffix("\n").split("\n")
     if len(found) != len(Places._fields) - 1:
         raise drive.Precondition("作業場所のパスに改行があるので、直しをコミットできない")
     return Places(g, *map(Path, found))
@@ -553,43 +600,48 @@ def _staged_lines(g: git.Git, paths: Sequence[str]) -> set[str]:
     return {line for line in out.split("\0") if line}
 
 
-def commit_blobs(places: Places, scratch: Path, rec: CheckRecord, blobs: Mapping[str, str], message: str) -> str:
+def commit_blobs(
+    places: Places,
+    scratch: Path,
+    rec: CheckRecord,
+    blobs: Mapping[str, str],
+    message: str,
+    known: Sequence[str],
+    guard: Callable[[Sequence[str]], list[str]],
+) -> str:
     """`rec.head` の tree のうち `blobs` のパスだけを差し替えたコミットを作る。一時のインデックスを使い、作業場所は動かさない。
 
-    プロジェクトの `pre-commit` と `commit-msg` のフックを、`git commit` と同じく通す。拒まれたらコミットを作らずに `Precondition`。
-    一時のインデックスは、作業ファイルの時刻の情報を引き継ぐよう今のインデックスの写しから作る（フックが使う git が、変えていない
-    ファイルを読み直さない）。`read-tree --reset` が中身を `rec.head` にそろえるので、利用者がステージした中身は入らない。"""
-    index = scratch.resolve() / "commit-index"
-    shutil.copy2(places.index, index)
-    isolated = _with_index(replace(places.g, cwd=places.top), index)
-    isolated.run_bytes("read-tree", "--reset", rec.head)
+    プロジェクトの `pre-commit` と `commit-msg` のフックを、`git commit` と同じく通す（`run_commit_hooks`）。拒まれたらコミットを作らずに
+    `Precondition`。フックが書き換えたメッセージは、`known` と `guard` の公開前の検査（`public_check` と同じ）に通してから使う。"""
+    scratch, top = scratch.resolve(), replace(places.g, cwd=places.top)
+    isolated = _with_index(top, scratch / "commit-index")
+    isolated.run_bytes("read-tree", rec.head)
     _set_entries(isolated, rec.index, blobs)
-    tree = _written_tree(isolated)
-    message = _passed_hooks(isolated, places.hooks, scratch.resolve() / "message", tree, message)
-    return isolated.run_bytes("commit-tree", tree, "-p", rec.head, stdin=message.encode("utf-8")).decode("ascii").strip()
+    tree = isolated.run_bytes("write-tree").decode("ascii").strip()
+    passed = commit_hooks.run_commit_hooks(top, places.git_dir, places.hooks, scratch, tree, message)
+    if passed != message:
+        _check_message(top, rec.check, message, passed, known, guard)
+    return isolated.run_bytes("commit-tree", tree, "-p", rec.head, stdin=passed.encode("utf-8")).decode("ascii").strip()
 
 
-def _written_tree(g: git.Git) -> str:
-    return g.run_bytes("write-tree").decode("ascii").strip()
+def _check_message(
+    g: git.Git, check: str, before: str, after: str, known: Sequence[str], guard: Callable[[Sequence[str]], list[str]]
+) -> None:
+    """フックが `before` から書き換えたメッセージ `after` を使ってよいか。公開できない値があるか、確認 `check` の行が変わっていれば `Precondition`。
 
-
-def _passed_hooks(g: git.Git, hooks: Path, note: Path, tree: str, message: str) -> str:
-    """`g`（`_with_index`）のインデックスとメッセージを、プロジェクトのコミットのフックに通し、`commit-msg` の後のメッセージを返す。
-
-    フックが無ければ git を起動しない。検査済みの中身だけをコミットするので、フックがインデックスを書き換えたら `Precondition`。
-    フックの出力は、文書の中身や絶対パスを含みうるので、停止の理由（共有される）に載せない。"""
-    note.write_text(message, encoding="utf-8")
-    for name, args in (("pre-commit", []), ("commit-msg", ["--", str(note)])):
-        if not os.access(hooks / name, os.X_OK):
-            continue
-        left = "コミットも push もしていない。直しは作業場所に残してある。文書を `git add` して `git commit` を打つと、フックの出力を読める"
-        try:
-            g.run_bytes("hook", "run", name, *args, stdin=b"")
-        except git.GitError:
-            raise drive.Precondition(f"プロジェクトの {name} フックが、直した文書のコミットを拒んだ。{left}") from None
-        if _written_tree(g) != tree:
-            raise drive.Precondition(f"プロジェクトの {name} フックが、公開前の検査を通った中身を書き換えた。{left}")
-    return note.read_text(encoding="utf-8")
+    コミットの作者とコミッターの名前とメールアドレスは、コミットの欄として公開されるので、新しい識別子に数えない（`Signed-off-by` の行）。"""
+    left = "コミットも push もしていない。直しは作業場所に残してある。フックを直してから `ndf progress retry` を実行する"
+    rows = [line for line in after.splitlines() if line.startswith(f"{CHECK_TRAILER}:")]
+    if rows != [f"{CHECK_TRAILER}: {check}"]:
+        raise drive.Precondition(
+            f"プロジェクトの commit-msg フックが、中断した確認の続きに使うメッセージの行 {CHECK_TRAILER} を変えた。{left}"
+        )
+    idents = [g.run("var", name) for name in ("GIT_AUTHOR_IDENT", "GIT_COMMITTER_IDENT")]
+    hold = _held_by_checks({"message": after.encode("utf-8")}, {"message": before.encode("utf-8")}, [*known, *idents], guard)
+    if hold is not None:
+        raise drive.Precondition(
+            f"プロジェクトの commit-msg フックがコミットメッセージに足した文に、公開前の検査（{hold.kind}）で止める値がある。{left}"
+        )
 
 
 def write_bundle(places: Places, scratch: Path, scope: HeldScope, check: str, commit: str, base_tip: str) -> None:
@@ -635,14 +687,8 @@ def _drop_owner(scope: HeldScope, check: str) -> None:
     """所有の記録を消す。ロックファイルがあるうちに呼ぶ。
 
     記録を書くのはロックを取った実行だけなので、ロックファイルがある間は、同じ確認のほかの実行が書いた記録を消すことは無い。
-    消せなくても、記録はロックファイルの inode と合わなければ使われないので、止めずにログだけを残す。"""
-    name = _held_name(LOCK_OWNER, scope, check)
-    try:
-        with _open_held_dir(name.parts[:-1], create=False) as wd:
-            if wd is not None:
-                worker_paths.remove_file(wd, name.name)
-    except OSError as exc:
-        log.warning("インデックスのロックの所有の記録を消せなかった", extra={"check": check, "error": type(exc).__name__})
+    消せなくても、記録はロックファイルの inode と合わなければ使われない。"""
+    _drop_held(LOCK_OWNER, scope, check)
 
 
 def _reclaim(lock: Path, scope: HeldScope, check: str) -> bool:
@@ -663,12 +709,13 @@ def _reclaim(lock: Path, scope: HeldScope, check: str) -> bool:
 
 
 @contextlib.contextmanager
-def _one_taker(scope: HeldScope) -> Iterator[None]:
-    """リポジトリ `scope.repo` のインデックスのロックを取る処理を、1 つずつにする。
+def _one_taker(index: Path, scope: HeldScope) -> Iterator[None]:
+    """インデックス `index` のロックを取る処理を、1 つずつにする。別の作業場所のインデックスのロックを取る処理は待たせない。
 
     失効したロックの確かめから、削除、新しいロックと記録の作成までを 1 つの実行に限る。分けて行うと、同じ失効したロックを確かめた別の
     実行が、先に取り直した有効なロックと記録を消しうる。待つ上限は `durable_locks.LOCK_WAIT` で、当たれば何も変えずに `Precondition`。"""
-    name = _held_name(LOCK_GUARD, scope, "")
+    key = hashlib.sha256(os.fsencode(os.path.realpath(index))).hexdigest()
+    name = _held_name(LOCK_GUARD, scope, key)
     with contextlib.ExitStack() as stack:
         with _open_held_dir(name.parts[:-1], create=True) as wd:
             if wd is not None:
@@ -718,7 +765,7 @@ def index_locked(index: Path, scratch: Path, scope: HeldScope, check: str) -> It
     ロックを持つ間は `git add` が断られる。写しは `scratch` に置き、git が racy な変更を見分ける時刻を引き継ぐ。
     所有の記録は、ロックを放す前に消す（`_drop_owner`）。"""
     lock = index.with_name(index.name + ".lock")
-    with _one_taker(scope):
+    with _one_taker(index, scope):
         fd, held = _take_index_lock(lock, scope, check), True
     try:
         with os.fdopen(fd, "wb") as out:

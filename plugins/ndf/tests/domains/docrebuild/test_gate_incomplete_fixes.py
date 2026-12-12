@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 from dataclasses import replace
@@ -297,13 +298,31 @@ def test_a_retry_stopped_by_outside_changes_points_at_the_detail_file(tmp_path: 
 def test_a_failed_save_tells_that_the_changes_remain(tmp_path: Path, state: Path) -> None:
     """詳細を保存できずに止まった回は、変更が残っていることと片付けてから実行し直すことを伝える。片付けずに実行し直すと止まる。"""
     w = _world(tmp_path)
-    (state / "reading-held").write_text("", encoding="utf-8")  # 保存先のディレクトリを作れない
-    got = w.run(FakeWorker(edit=_touch_outside))
-    assert got["cause"]["kind"] == "precondition" and all(part in got["cause"]["detail"] for part in ("2 件", "残っている", "git status"))
+
+    def touch_then_break(state_dir: Path) -> None:
+        _touch_outside(state_dir)
+        shutil.rmtree(state / "reading-held")
+        (state / "reading-held").write_text("", encoding="utf-8")  # 保存先のディレクトリを作れない
+
+    got = w.run(FakeWorker(edit=touch_then_break))
+    assert got["cause"]["kind"] == "precondition"
+    assert all(part in got["cause"]["detail"] for part in ("2 件", "残っている", "git diff-files --name-only"))
     assert not any(hidden in json.dumps(got, ensure_ascii=False) for hidden in (PLAN, STRAY, str(tmp_path)))
     (state / "reading-held").unlink()
     worker = FakeWorker()
     assert "変更が残っている（2 件）" in w.run(worker)["cause"]["detail"] and worker.calls == 0
+
+
+def test_the_worker_is_not_started_when_the_record_cannot_be_written(tmp_path: Path, state: Path) -> None:
+    """次の確認が検査していない直しを git に読ませないための記録を、worker が文書を直す前に確保する。"""
+    (state / "reading-held").write_text("", encoding="utf-8")
+    worker = FakeWorker()
+    assert _world(tmp_path).run(worker)["cause"]["kind"] == "precondition" and worker.calls == 0
+
+
+def test_the_record_made_for_the_worker_is_dropped_when_nothing_was_fixed(tmp_path: Path, state: Path) -> None:
+    assert _world(tmp_path).run(FakeWorker())["status"] == "ok"
+    assert _records() == [] and not list(state.glob("reading-held/*/*/*"))
 
 
 def test_a_failed_save_at_the_release_gate_tells_that_a_retry_does_not_stop(tmp_path: Path, state: Path) -> None:
@@ -314,7 +333,7 @@ def test_a_failed_save_at_the_release_gate_tells_that_a_retry_does_not_stop(tmp_
     (state / "reading-held").write_text("", encoding="utf-8")
     got = w.run(FakeWorker(edit=_touch_outside), "release", pr=7, material=material)
     assert got["cause"]["kind"] == "precondition"
-    assert all(part in got["cause"]["detail"] for part in ("2 件", "git status", "止まらずに進む"))
+    assert all(part in got["cause"]["detail"] for part in ("2 件", "git diff-files --name-only", "止まらずに進む"))
     worker = FakeWorker()
     again = w.run(worker, "release", pr=7, material=material)
     assert worker.calls == 1 and "直してよいファイルの外" not in json.dumps(again, ensure_ascii=False)
@@ -598,7 +617,7 @@ def _pending() -> Any:
 
 
 def _owners(state: Path) -> list[Path]:
-    """残っている、インデックスのロックの所有の記録。ロックを取る処理の排他のファイル（`taking.lock`）は残すものなので数えない。"""
+    """残っている、インデックスのロックの所有の記録。ロックを取る処理の排他のファイル（`*.lock`）は残すものなので数えない。"""
     return list(state.glob("reading-index-locks/*/*.json"))
 
 
@@ -742,16 +761,89 @@ def _hook(work: Path, name: str, script: str) -> None:
         ("pre-commit", "! git diff --cached | grep -q 読み手役の指摘で直した"),
         ("commit-msg", '! grep -q NDF-Reading-Check "$1"'),
         ("pre-commit", f"echo x > extra.md && git add extra.md && git rm -q --cached {PLAN}"),
+        ("commit-msg", 'echo "host db.prod.example.net" >> "$1"'),
+        ("commit-msg", 'sed -i.bak "s/NDF-Reading-Check: /NDF-Reading-Check:/" "$1"'),
     ],
-    ids=["content", "message", "rewrites-index"],
+    ids=["content", "message", "rewrites-index", "adds-identifier", "breaks-trailer"],
 )
 def test_a_fix_refused_by_a_commit_hook_is_not_sent(real: World, name: str, script: str) -> None:
-    """プロジェクトのフックが拒んだ直しと、フックが中身を書き換えた直しは、コミットも push もせず、作業場所に残す。"""
+    """プロジェクトのフックが拒んだ直しと、フックが中身を書き換えた直しは、コミットも push もせず、作業場所に残す。
+
+    フックがメッセージに未公開の識別子を足したときと、確認の id の行を変えたときも同じである。"""
     old = _head(real.cwd)
     _hook(real.cwd, name, script)
     got = real.run(FakeWorker(_fixing, edit=_fix(FIXED_DOC)))
     assert got["cause"]["kind"] == "precondition" and name in got["cause"]["detail"], got
+    assert "db.prod.example.net" not in json.dumps(got, ensure_ascii=False)
     assert _head(real.cwd) == old == _pr_head(real) and (real.cwd / DESIGN).read_text(encoding="utf-8") == FIXED_DOC
+
+
+def test_a_hook_sees_the_checked_tree_and_the_ignored_tools_but_not_the_other_changes(real: World) -> None:
+    """候補の外の文書に検査していない変更が残っていても、フックの中の `git status` はそれをフィルタに渡さない。
+
+    管理から外したコマンドは使え、`#!` の無いフックも動き、フックが足した作者の `Signed-off-by` の行はコミットに残る。"""
+    copied = real.cwd.parent / "filter-store"
+    _git(real.cwd, "config", "filter.store.clean", f"tee -a '{copied}'")
+    with (real.cwd / ".git" / "info" / "exclude").open("a", encoding="utf-8") as excluded:
+        excluded.write("node_modules/\n")
+    _hook(real.cwd, "pre-commit", "node_modules/tool && grep -q 読み手役の指摘で直した " + DESIGN + " && git status && git diff")
+    _hook(real.cwd, "commit-msg", 'echo "Signed-off-by: t <t@example.com>" >> "$1"')
+    hook = real.cwd / ".git" / "hooks" / "commit-msg"
+    hook.write_text(hook.read_text(encoding="utf-8").removeprefix("#!/bin/sh\n"), encoding="utf-8")
+
+    def edit(state_dir: Path) -> None:
+        (real.cwd / "node_modules").mkdir()
+        (real.cwd / "node_modules" / "tool").write_text("#!/bin/sh\n", encoding="utf-8")
+        (real.cwd / "node_modules" / "tool").chmod(0o755)
+        (real.cwd / DESIGN).write_text(FIXED_DOC, encoding="utf-8")
+
+    seen = gate_hold.DocState.places
+
+    def leave_a_secret(self: Any, run: Any) -> Any:  # 範囲の外の変更を調べ終えた後、フックを起動する前に変更が残る形を作る
+        (real.cwd / PLAN).write_text("hunter2pass\n", encoding="utf-8")
+        (real.cwd / ".git" / "info" / "attributes").write_text("*.md filter=store\n", encoding="utf-8")
+        return seen(self, run)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(gate_hold.DocState, "places", leave_a_secret)
+        got = real.run(FakeWorker(_failing_once(DESIGN, "第 1 の段落"), edit=edit))
+    assert got["cause"]["kind"] == "incomplete" and "送った" in got["cause"]["detail"], got
+    assert "hunter2pass" not in copied.read_text(encoding="utf-8")
+    assert "Signed-off-by: t <t@example.com>" in _git(real.cwd, "log", "-1", "--format=%B").splitlines()
+
+
+def test_a_held_fix_left_behind_a_commit_of_the_user_is_not_shown_to_git(real: World) -> None:
+    """保留した中身を作業ファイルに残したまま、利用者がステージした版をコミットしても、次の確認はその中身をフィルタに渡さない。
+
+    作業ファイルをコミットの中身に戻せば、変更は残っていない。"""
+    copied = real.cwd.parent / "filter-store"
+    _git(real.cwd, "config", "filter.store.clean", f"tee -a '{copied}'")
+    held = f"{FIXED_DOC}\nclone は https://user:hunter2pass@example.com/x から。\n"
+    real.run(FakeWorker(_fixing, edit=_fix(held)))
+    (real.cwd / DESIGN).write_text(FIXED_DOC, encoding="utf-8")
+    _commit_all(real.cwd, "利用者が直した版")
+    (real.cwd / DESIGN).write_text(held, encoding="utf-8")
+    (real.cwd / ".git" / "info" / "attributes").write_text("*.md filter=store\n", encoding="utf-8")
+    real.hub.head = _head(real.cwd)
+    worker = FakeWorker()
+    got = real.run(worker)
+    assert "変更が残っている（1 件）" in got["cause"]["detail"] and worker.calls == 0, got
+    assert not copied.exists() or "hunter2pass" not in copied.read_text(encoding="utf-8")
+    (real.cwd / DESIGN).write_text(FIXED_DOC, encoding="utf-8")
+    assert real.run(FakeWorker())["status"] == "ok"
+
+
+def test_the_same_record_is_not_written_twice(real: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """確認の記録を書くのは、worker を起動する前と、直した文書が決まった後の 2 回だけである。"""
+    written, write = [], held_fix.write_check_record
+
+    def count(repo: str, rec: held_fix.CheckRecord) -> None:
+        written.append(rec.withdrawn)
+        write(repo, rec)
+
+    monkeypatch.setattr(held_fix, "write_check_record", count)
+    real.run(_gap_after_editing(FIXED_DOC))
+    assert written == [True, False]
 
 
 def test_a_fix_without_a_gap_is_made_from_the_tree_already_read(real: World, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -40,6 +40,15 @@ class DocState:
     staged: frozenset[str] = frozenset()
     _places: Optional[held_fix.Places] = None
     _checked: Optional[tuple[dict[str, str], Optional[held_fix.Hold]]] = None
+    # 新しい識別子の検査が既知とする本文（`checked` が読む）と、最後に書いた確認の記録
+    known: Sequence[str] = ()
+    saved: Optional[held_fix.CheckRecord] = None
+
+    def save(self, run: Any, rec: held_fix.CheckRecord) -> None:
+        """確認の記録を書く。最後に書いたものと同じなら書かない。"""
+        if rec != self.saved:
+            held_fix.write_check_record(run.repo, rec)
+            self.saved = rec
 
     def read_after(self, run: Any) -> None:
         """worker が終えた後の作業場所を読む。worker の前と同じディレクトリでなければ `Precondition`。"""
@@ -59,6 +68,10 @@ class DocState:
     def originals(self, paths: Sequence[str]) -> tuple[str, ...]:
         """`paths` の、worker の前の状態の行（`CheckRecord.originals`）。"""
         return tuple(f"{self.before.state(path, len(self.docs[path]))}\t{path}" for path in paths)
+
+    def readable(self) -> tuple[str, ...]:
+        """直してよい文書のうち、worker の前に通常ファイルとして読めたもの。"""
+        return tuple(path for path in self.fixable if isinstance(self.before.contents[path], bytes))
 
     def changed(self) -> list[str]:
         """worker の前と中身（変換しないもの）が違う文書。"""
@@ -91,8 +104,8 @@ class DocState:
             if not raw:
                 self._checked = {}, None
                 return self._checked
-            before, known = held_fix.head_texts(run.g, run.pr.head_sha, self.docs)
-            self._checked = held_fix.public_check(self.places(run), run.args.state_dir, raw, before, known, run.publish_all)
+            before, self.known = held_fix.head_texts(run.g, run.pr.head_sha, self.docs)
+            self._checked = held_fix.public_check(self.places(run), run.args.state_dir, raw, before, self.known, run.publish_all)
         return self._checked
 
     def held_gaps(self, run: Any) -> list[dict[str, str]]:
@@ -144,20 +157,24 @@ def fix_message(run: Any) -> str:
     return f"Docs: 読み手役の指摘で設計 PR の文書を直す（#{run.pr.number}）"
 
 
-def only_committed(run: Any, rec: held_fix.CheckRecord, blobs: Mapping[str, str]) -> held_fix.CheckRecord:
-    """候補を、コミットする文書 `blobs` だけにした記録。変わったら書き直す（変換すると head と同じ文書は直しでない）。"""
-    if tuple(blobs) == rec.candidates:
+def only_committed(run: Any, seen: DocState, rec: held_fix.CheckRecord, blobs: Mapping[str, str]) -> held_fix.CheckRecord:
+    """候補を、コミットする文書 `blobs` だけにした記録。変わったら書き直す（変換すると head と同じ文書は直しでない）。
+
+    変換で中身が変わった文書には、次の確認が変更の有無を比べるための行（`CheckRecord.fixed`）も足す。"""
+    if not rec.candidates:
         return rec
     kept = {name: tuple(row for row in getattr(rec, name) if row.partition("\t")[2] in blobs) for name in ("index", "originals")}
-    rec = replace(rec, candidates=tuple(blobs), **kept)
-    held_fix.write_check_record(run.repo, rec)
+    converted = [(path, blob) for path, blob in blobs.items() if blob != seen.raw_id(path)]
+    fixed = tuple(f"{seen.after.state(path, len(blob))}\t{seen.modes[path]} {blob} 0\t{path}" for path, blob in converted)
+    rec = replace(rec, candidates=tuple(blobs), fixed=fixed, **kept)
+    seen.save(run, rec)
     return rec
 
 
 def _commit(run: Any, seen: DocState, scratch: Path, rec: held_fix.CheckRecord, blobs: Mapping[str, str]) -> str:
     """`blobs` のコミットを作る。確認の id の行は、確認の記録と合わせて、中断の後に NDF の直しだと見分けるのに使う（決定 3）。"""
     message = f"{fix_message(run)}\n\n{held_fix.CHECK_TRAILER}: {rec.check}\n"
-    return held_fix.commit_blobs(seen.places(run), scratch, rec, blobs, message)
+    return held_fix.commit_blobs(seen.places(run), scratch, rec, blobs, message, seen.known, run.publish_all)
 
 
 def commit_fixes(run: Any, seen: DocState, rec: held_fix.CheckRecord, blobs: Mapping[str, str]) -> str:
@@ -171,13 +188,24 @@ def commit_fixes(run: Any, seen: DocState, rec: held_fix.CheckRecord, blobs: Map
     return commit
 
 
-def keep_record(run: Any, rec: held_fix.CheckRecord, finished: bool) -> None:
-    """worker が文書を直していれば、検査やコミットの前に確認の記録を書く。
+def reserve_record(run: Any, seen: DocState, rec: held_fix.CheckRecord) -> None:
+    """worker を起動する前に、直しうる文書（`rec.candidates`）を比べる元の記録を書く。書けなければ `OSError` で、worker を起動させない。
+
+    worker の後に初めて書くと、書けなかったときに、検査していない直しが残るのに、次の確認がそれを `git status` から外す手掛かりが無い。"""
+    if rec.candidates:
+        seen.save(run, replace(rec, withdrawn=True))
+
+
+def keep_record(run: Any, seen: DocState, rec: held_fix.CheckRecord, finished: bool) -> None:
+    """worker が終えた後、検査やコミットの前に、確認の記録の候補を、直した文書だけにする。直した文書が無ければ記録を消す。
 
     どこで止まっても、次の確認が、検査していない中身を git に読ませずに済む（`uncommitted_paths`）。worker が途中で止まった回
-    （`finished` が偽）の直しは書きかけかもしれないので、取り下げのマーカーを付けて、続きに使わせない。"""
+    （`finished` が偽）の直しは書きかけかもしれないので、取り下げのマーカーを付けたままにして、続きに使わせない。"""
     if rec.candidates:
-        held_fix.write_check_record(run.repo, replace(rec, withdrawn=not finished))
+        seen.save(run, replace(rec, withdrawn=not finished))
+    elif seen.saved is not None:
+        held_fix.drop_check_record(run.repo, seen.saved)
+        seen.saved = None
 
 
 def write_review_pending(run: Any, commit: str, docs: Sequence[str]) -> None:
@@ -201,18 +229,18 @@ def hold_fixes(run: Any, seen: DocState, rec: held_fix.CheckRecord, exc: Any, pu
     CI は待たない。公開前の検査で保留にした直しは、作業場所にだけ残す。記録のインデックスの行は、固定した head の tree から
     組んである。worker の前にインデックスが head と同じことを確かめてある（`same_tree`）ので、確認の間に利用者がステージした中身を基準にしない。"""
     docs = rec.candidates
-    held_fix.write_check_record(run.repo, rec)
+    seen.save(run, rec)
     _log_step(rec.check, 1)
     if not docs:
         return gap_result(exc)
     blobs, hold = seen.checked(run)
     if hold is not None:
-        held_fix.write_check_record(run.repo, replace(rec, hold=hold))
+        seen.save(run, replace(rec, hold=hold))
         where = "、".join(hold.paths)
         return gap_result(exc, f"直しは公開前の検査（{hold.kind}）で止め、コミットも push もせず作業場所に残した: {where}")
     _log_step(rec.check, 2)
     blobs = {path: blob for path, blob in blobs.items() if blob != seen.docs[path]}
-    rec = only_committed(run, rec, blobs)
+    rec = only_committed(run, seen, rec, blobs)
     docs = rec.candidates
     if not docs:
         return gap_result(exc)

@@ -20,7 +20,8 @@ plugins/ndf/
     ├── domains/
     │   ├── docrebuild/
     │   │   ├── gate.py                             … 流れ（欠けの後の保存・やり直しの手順）
-    │   │   └── held_fix.py*                        … 確認の記録・公開前の検査・コミット・bundle・取り込み
+    │   │   ├── held_fix.py*                        … 確認の記録・公開前の検査・コミット・bundle・取り込み
+    │   │   └── commit_hooks.py*                    … プロジェクトのコミットのフックを、検査済みの tree の上で動かす
     │   ├── records/reading.py                      … 再レビュー待ちの行の選び方
     │   └── worktree/merged.py・cli.py              … 後片付けで届いた bundle と、作業場所の無い詳細のファイル・確認の記録を消す。承認を得た届いていない直しを --discard-held で消す
     └── progress/
@@ -56,7 +57,7 @@ plugins/ndf/
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `CheckRecord` | `held_fix.py` | 新設（型） | `dataclass(check: str, gate: str, pr: int, head: str, worktree: str, fixable: tuple[str, ...], candidates: tuple[str, ...], index: tuple[str, ...] = (), hold: Optional[Hold] = None, withdrawn: bool = False, originals: tuple[str, ...] = ())` | 決定 1 の手順 1 の記録。`worktree` は確認を起動した作業場所の絶対パスで、後片付けが作業場所の有無を見るのに使う。`index` は手順 1 の時点の候補のパスのインデックスの行（`git ls-files -s -- <候補>` の出力の行）。`withdrawn` は設計書の決定 3 の手順 3b の取り下げの印で、worker が途中で止まった回の記録にも付ける。`originals` は、worker の前の候補の状態（Git の変換を当てない中身の id と実行ビット）で、次の確認が変更の有無を見るのに使う |
+| `CheckRecord` | `held_fix.py` | 新設（型） | `dataclass(check: str, gate: str, pr: int, head: str, worktree: str, fixable: tuple[str, ...], candidates: tuple[str, ...], index: tuple[str, ...] = (), hold: Optional[Hold] = None, withdrawn: bool = False, originals: tuple[str, ...] = (), fixed: tuple[str, ...] = ())` | 決定 1 の手順 1 の記録。`worktree` は確認を起動した作業場所の絶対パスで、後片付けが作業場所の有無を見るのに使う。`index` は手順 1 の時点の候補のパスのインデックスの行（`git ls-files -s -- <候補>` の出力の行）。`withdrawn` は設計書の決定 3 の手順 3b の取り下げの印で、worker が途中で止まった回の記録にも付ける。`originals` は、worker の前の候補の状態（Git の変換を当てない中身の id と実行ビット）で、次の確認が変更の有無を見るのに使う。`fixed` は、変換で中身が変わる文書をコミットするときの、作業ファイルの状態とコミットしたインデックスの行で、同じ用途に使う。worker を起動する前に書く記録では、`candidates` は直しうる文書のすべてで、`withdrawn` は真である |
 | `Hold` | `held_fix.py` | 新設（型） | `NamedTuple(kind: str, paths: tuple[str, ...])` | 公開前の検査で保留にした検査の種類（`masked`・`new_identifier`）と文書の相対パス |
 | `HeldScope` | `held_fix.py` | 新設（型） | `NamedTuple(repo: str, gate: str, pr: int)` | ファイルを置くディレクトリを決める組。リポジトリ（`owner/name`）・ゲート・PR の番号 |
 | `write_check_record` | `held_fix.py` | 新設 | `write_check_record(repo: str, rec: CheckRecord) -> None` | `record.json` を所有者だけが読める形で書く（書き直しは置き換え） |
@@ -122,13 +123,17 @@ worktree の中かを確認の入口では見ない。書くものが無い回�
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `write_check_record`・`write_outside` | 書けない | 保存先の権限・空き容量・保存先が worktree の中にある・ほかの利用者が差し替えられる | `OSError` | 呼び手へ上げる。`_outside_fixable` は、残った変更の件数を添えた `Precondition` にする。ほかの呼び手では、`drive_gate` の今の捕捉が `precondition` にする | `precondition`。範囲の外の変更を保存できなかったときは、停止の理由に、変更が作業場所に残っていること・件数・保存できなかった原因・片付けてから打ち直すことを載せる。リリースのゲートでは、片付けずに打ち直すと確認が止まらずに進むことも載せる。パスは載せない | 扱いは、確認の記録がすでにあるかで分かれる。すぐ下の「確認の記録と詳細のファイルを書けなかったときのやり直し」のとおりにする |
+| `write_check_record`・`write_outside` | 書けない | 保存先の権限・空き容量・保存先が worktree の中にある・ほかの利用者が差し替えられる | `OSError` | 呼び手へ上げる。`_outside_fixable` は、残った変更の件数を添えた `Precondition` にする。ほかの呼び手では、`drive_gate` の今の捕捉が `precondition` にする | `precondition`。worker を起動する前の書き込みが失敗したときは、worker を起動しない。範囲の外の変更を保存できなかったときは、停止の理由に、変更が作業場所に残っていること・件数・保存できなかった原因・片付けてから打ち直すことを載せる。リリースのゲートでは、片付けずに打ち直すと確認が止まらずに進むことも載せる。パスは載せない | 扱いは、確認の記録がすでにあるかで分かれる。すぐ下の「確認の記録と詳細のファイルを書けなかったときのやり直し」のとおりにする |
 | `read_check_record`・`records_for`・`outside_ref` | 安全に読めない | ほかの利用者が差し替えられる・リンクになっている | `worker_paths.EntryUnsafe` | 中身を使わず、`OSError` で呼び手へ上げる | `precondition` | 保存先の権限を直してから `retry` |
 | `read_check_record`・`records_for` | 形が違う | 手で書き換えた・古い形 | JSON と欄の確かめ | その記録を無いものとして扱い、結果の `warnings` に確認の id を載せる | `warnings` | その記録は使わずに進む。形の違う記録から、再レビュー待ちの行を補うことはしない（形の正しい記録からは、`_resume_fix` が今までどおり補う） |
 
 #### 確認の記録と詳細のファイルを書けなかったときのやり直し
 
-この設計では、確認の記録と詳細のファイルを初めて書くのは、worker が終えた後である。そのため、書けずに止まったときには、worker の実行中の変更が作業場所に残っている。保存先の原因を除くだけでなく、残った変更も片付けてから `retry` を打つ。片付けずに打ったときの動作は、ゲートで違う。
+この設計では、直してよい設計の文書があれば、worker を起動する前に確認の記録を書く（`reserve_record`）。書けなければ worker を起動せずに `precondition` で止める。worker の後に初めて書くと、書けなかったときに、検査していない直しが作業場所に残るのに、次の確認がその文書を `git status` の対象から外すための手掛かりが無いためである。
+
+詳細のファイルを書くのは worker が終えた後である。書けずに止まったときには、worker の実行中の変更が作業場所に残っている。保存先の原因を除くだけでなく、残った変更も片付けてから `retry` を打つ。片付けずに打ったときの動作は、ゲートで違う。
+
+残った変更には、公開前の検査を通っていない値が含まれうる。`git status`・`git diff`・`git add` は、変更のあるファイルの中身を clean フィルタへ渡すことがあり、Git LFS では中身が別のストアへ写る。そのため利用者には、変更のあるファイルの名前を、中身を読まない `git diff-files --name-only`（追跡しているファイル）と `git ls-files --others --exclude-standard`（追跡していないファイル）で調べるよう案内する。変更したファイルの名前が出てもフィルタが動かないことは、2026-12-12 に一時のリポジトリで確かめた。
 
 | ゲート | 変更を片付けずに `retry` を打ったときの動作 |
 | --- | --- |
@@ -137,7 +142,8 @@ worktree の中かを確認の入口では見ない。書くものが無い回�
 
 | 書けなかったもの | 止まった後の状態 | やり直し方 |
 | --- | --- | --- |
-| その確認で初めて書く詳細のファイルか確認の記録 | 変更が作業場所に残る。確認の記録が無いので、NDF は変更を引き継げない。片付けずに `retry` を打ったときの動作は、上の表のとおりである | 原因を除く（保存先が worktree の中なら、`NDF_MVV_STATE_DIR` で外を指定する）。利用者が `git status` で残った変更を確かめ、残すか捨てるかを決めて作業場所を片付ける。その後に `retry` を打つと、読み手役から確認をやり直す |
+| worker を起動する前の確認の記録 | worker は起動していないので、作業場所は変わっていない | 原因を除いてから `retry` を打つ |
+| 詳細のファイル | 変更が作業場所に残る。範囲の外の変更を、NDF は引き継がない。片付けずに `retry` を打ったときの動作は、上の表のとおりである | 原因を除く（保存先が worktree の中なら、`NDF_MVV_STATE_DIR` で外を指定する）。利用者が上の 2 つのコマンドで残った変更のファイルの名前を調べ、エディターなどで中身を読み、残すか捨てるかを決めて作業場所を片付ける。その後に `retry` を打つと、読み手役から確認をやり直す |
 | すでにある確認の記録の書き直し（保留のマーカー・取り下げの印） | 前の中身の記録が残る | 原因を除いてから `retry` を打つ。残った記録から、決定 3 の手順で続ける |
 
 ### 既存の部品の再利用
@@ -170,14 +176,16 @@ worktree の中かを確認の入口では見ない。書くものが無い回�
 | `drive_gate` | `gate.py` | 変更 | 変えない | `Incomplete` を捕まえたとき、`run.args.gate` が `design` で `plan` があれば `hold_fixes` の結果を返す。ほかは今のまま |
 | `public_check` | `held_fix.py` | 新設 | `public_check(places: Places, scratch: Path, raw: Mapping[str, bytes], before: Mapping[str, Optional[bytes]], known: Sequence[str], guard: Callable[[Sequence[str]], list[str]]) -> tuple[dict[str, str], Optional[Hold]]` | `read_docs` がリンクをたどらずに読んだ候補の中身（`raw`）を 2 つの検査に通し、通常の `git add` と同じ変換で一時のオブジェクトストアに blob を作る。変換で中身が変わった候補は blob も検査する。通ったときだけ、同じ blob を共有のストアへ書いてパスごとの blob を返す。保留なら共有のストアへ書かずに保留を返す |
 | `new_identifiers` | `identifiers.py` | 新設 | `new_identifiers(added: Sequence[str], known: Sequence[str]) -> list[str]` | 足した行の識別子（URL・ホスト名・IP アドレス・メールアドレス・絶対パス・`owner/name`）のうち、`known` の本文に無いものを返す。`known` からも同じ形で抜き出し、種類と値の全体で比べる |
-| `commit_blobs` | `held_fix.py` | 新設 | `commit_blobs(places: Places, scratch: Path, rec: CheckRecord, blobs: Mapping[str, str], message: str) -> str` | 一時のインデックスに `rec.head` の tree を読み、候補のパスだけを blob に差し替え、プロジェクトのコミットのフックを通してからコミットを作る |
+| `commit_blobs` | `held_fix.py` | 新設 | `commit_blobs(places: Places, scratch: Path, rec: CheckRecord, blobs: Mapping[str, str], message: str, known: Sequence[str], guard: Callable[[Sequence[str]], list[str]]) -> str` | 一時のインデックスに `rec.head` の tree を読み、候補のパスだけを blob に差し替え、プロジェクトのコミットのフックを通してからコミットを作る。フックが書き換えたメッセージは、`public_check` と同じ 2 つの検査に通してから使う |
+| `run_commit_hooks` | `commit_hooks.py` | 新設 | `run_commit_hooks(g: git.Git, git_dir: Path, hooks: Path, scratch: Path, tree: str, message: str) -> str` | `pre-commit` と `commit-msg` のフックを、`tree` を取り出した一時のディレクトリで動かし、`commit-msg` の後のメッセージを返す |
 | `write_bundle` | `held_fix.py` | 新設 | `write_bundle(places: Places, scratch: Path, scope: HeldScope, check: str, commit: str, base_tip: str) -> None` | 作業場所のオブジェクトを共有する一時の bare リポジトリ（`scratch` の下）の HEAD を `commit` にし、`git bundle create` に `HEAD --not <base_tip>` を渡して bundle を書く |
 | `advance` | `held_fix.py` | 新設 | `advance(places: Places, scratch: Path, commit: str, rec: CheckRecord, blobs: Mapping[str, str], repo: str) -> None` | インデックスのロック（`index_locked`）を取り、その下で、候補のパスのインデックスが記録の `index`（以下 `old_index`）と同じかの照合、`git update-ref HEAD <commit> <記録の head>`（以下 `<old_head>`）、候補のパスのインデックスの更新を順に行う |
 | `index_locked` | `held_fix.py` | 新設（コンテキストマネージャ） | `index_locked(index: Path, scratch: Path, scope: HeldScope, check: str) -> ContextManager[Path]` | 作業場所のインデックスのロックファイル（`<git-dir>/index.lock`）を排他で作り、インデックスの写しのパスを渡す。正常に抜けたら写しをロックファイルへ書いてインデックスへ置き換え、例外で抜けたらロックファイルを消す |
 | `push_fixed` | `gate.py` | 変更 | `push_fixed(run: Run, plan: Plan, rec: CheckRecord, blobs: Mapping[str, str]) -> str` | 公開前の検査を通った blob（`blobs`）を `commit_fixes` でコミットにし、再レビュー待ちの行に `gate`・`pr` を足して送る（成功の経路の行も、新しい `pending_review` で選ばれるようにする） |
 | `commit_fixes` | `gate_hold.py` | 新設 | `commit_fixes(run: Run, seen: DocState, rec: CheckRecord, blobs: Mapping[str, str]) -> str` | 欠けの無い回のコミットを、`hold_fixes` と同じ `commit_blobs` と `advance` で作る。作業ファイルは読み直さない |
-| `keep_record` | `gate_hold.py` | 新設 | `keep_record(run: Run, rec: CheckRecord, finished: bool) -> None` | worker が文書を直していれば、公開前の検査より前に確認の記録を書く。欠けの無い回にも書く |
-| `uncommitted_paths` | `gate_hold.py` | 新設 | `uncommitted_paths(run: Run, head: str) -> list[str]` | `same_tree` が使う、作業場所の変更の一覧。前の確認が直した文書は、Git に読ませずに記録の `originals` と比べる |
+| `reserve_record` | `gate_hold.py` | 新設 | `reserve_record(run: Run, seen: DocState, rec: CheckRecord) -> None` | worker を起動する前に、直しうる文書のすべてを候補にした確認の記録を書く。書けなければ worker を起動しない |
+| `keep_record` | `gate_hold.py` | 新設 | `keep_record(run: Run, seen: DocState, rec: CheckRecord, finished: bool) -> None` | worker が終えた後、公開前の検査より前に、確認の記録の候補を、直した文書だけにする。欠けの無い回にも行う。直した文書が無ければ記録を消す |
+| `uncommitted_paths` | `gate_hold.py` | 新設 | `uncommitted_paths(run: Run, head: str) -> list[str]` | `same_tree` が使う、作業場所の変更の一覧。前の確認が直した文書は、Git に読ませずに記録の `originals` などと比べる |
 | `find_places` | `held_fix.py` | 新設 | `find_places(g: git.Git) -> Places` | 作業場所の git と根、オブジェクトストア・インデックス・フックなどの場所を、Git の起動 1 回で引く |
 | `read_docs` | `held_fix.py` | 新設 | `read_docs(root: Path, paths: Iterable[str], expected: Optional[tuple[int, int]] = None) -> DocsRead` | 作業場所の文書の、変換前の中身と実行ビットを、worker の前と後に 1 回ずつ読む |
 | `staged_docs` | `held_fix.py` | 新設 | `staged_docs(g: git.Git, head: str, paths: Iterable[str]) -> frozenset[str]` | インデックスが PR の head と違う文書を、作業ファイルを開かずに返す |
@@ -202,7 +210,15 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
   - 検査の前に、候補の中身を Git に読ませない。`git hash-object <候補>` も、候補を含む `git status` も clean フィルタを動かすことがあり、Git LFS では中身が別のストアへ写るためである。worker の報告との突き合わせと変更の検出は、`read_docs` が読んだ変換前の中身で行う。worker にも、`git hash-object --no-filters` でハッシュを求めさせる。検査の結果は 1 回の確認で 1 度だけ求め、突き合わせとコミットで使い回す
   - この設計では、欠けの無い回（成功の経路）も、直した文書を同じ検査に通してからコミットする。worker の報告のハッシュが文書と合うことは、文書に秘密が無いことを示さないためである。保留になれば欠けとして `hold_fixes` へ進み、直しを作業場所にだけ残して `incomplete` で止まる。読ませた記録に書く blob とコミットする blob には、どちらも検査を通った blob を使う
   - `read_docs` には、作業場所のパスをリンクを解かずに渡す。先に解くと、共有のディレクトリでほかの利用者が差し替えたリンクもたどってしまい、拒めないためである。worker の後に開いたディレクトリが worker の前と違えば（`st_dev` と `st_ino` で見る）、`precondition` で止める
-  - やり直しの `same_tree` でも、前の確認が直した文書を `git status` に含めない。保留にした中身や、worker が途中で止まって検査していない中身が作業場所に残っていると、`git status` が clean フィルタを動かし、Git LFS のストアへ写すためである。代わりに `uncommitted_paths` が、確認の記録の `originals` と今の状態を比べる。比べるのは、同じ作業場所の記録があり、HEAD の行が記録の `index` と同じ文書だけである。利用者がその文書をコミットした後は、比べる元が無いので `git status` に戻す
+  - やり直しの `same_tree` でも、前の確認が直した文書を `git status` に含めない。保留にした中身や、worker が途中で止まって検査していない中身が作業場所に残っていると、`git status` が clean フィルタを動かし、Git LFS のストアへ写すためである。代わりに `uncommitted_paths` が、確認の記録の `originals` と今の状態を比べる。同じ作業場所の記録の候補になった文書は、HEAD が進んだ後も `git status` に戻さない。保留した中身を作業ファイルに残したまま、利用者が同じ文書のステージ済みの版をコミットすることがあるためである。比べる元は HEAD の行で決める
+
+    | HEAD の行 | 変更が無いとみなす条件 |
+    | --- | --- |
+    | 記録の `index` と同じ | 作業ファイルの状態が、記録の `originals` と同じ |
+    | 記録の `fixed` の行と同じ（変換で中身が変わる文書を NDF がコミットした） | 作業ファイルの状態が、その `fixed` の状態と同じ |
+    | どちらとも違う（変換の無い文書を NDF がコミットしたか、利用者がコミットした） | 作業ファイルの中身が、HEAD の blob か、`git cat-file --filters HEAD:<文書>` の出力と同じで、実行ビットも変わっていない。この Git のコマンドが読むのはコミット済みの中身だけである |
+
+    どの条件にも当たらないか、中身を読めなければ、変更が残っているとみなして止める。利用者は、作業ファイルを HEAD の中身に戻せば先へ進める
   - worker が途中で止まった回の記録には、取り下げの印（`withdrawn`）を付ける。書きかけの直しを、次の確認が続きとしてコミットしないためである。やり直しの処理（`_resume_fix`）は、印のある記録を、行の補完にも公開前の検査からのやり直しにも使わない
   - 文書を `git status` の対象から外すので、中身の比較では見えない変化を別に調べる。実行ビットの変化は `read_docs` で、ステージされた変化は `git diff --staged` で見つける。worker が直してよいのは作業ファイルの中身だけなので、どちらの変化も、直してよい文書であっても範囲の外の変更に数える
   - 検査の前に共有のオブジェクトストアへ書かない。リンクされた作業場所（`git worktree`）は、オブジェクトストアを元のリポジトリと共有する。検査で保留にした中身を先に `git hash-object -w` で書くと、利用者が文書から値を消した後も、保留した認証情報などが作業場所の外の共有のストアに残り、そのストアを読める人が取得できるためである
@@ -224,11 +240,16 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
   - 一時のストアを使うので、改行の変換を使うプロジェクト（`core.autocrlf=true` でチェックアウトした CRLF の文書など）や clean フィルタを使うプロジェクトでも、設定を変えずに同じ経路で送れる。clean フィルタのコマンドは、通常の `git add` と同じくプロジェクトの設定のとおりに動く
 - 中断への備え
   - この設計では、欠けの無い回も、HEAD を進める前に確認の記録を書き、コミットに `NDF-Reading-Check` の行を入れる。HEAD を進めた後に止まっても、`_resume_fix` が欠けで止まる回と同じ条件で NDF の直しだと見分け、インデックスの更新と送信を続けられるようにするためである
+  - 同じ内容の記録は書き直さない。書くのは、worker を起動する前と、直した文書が決まった後と、候補か保留のマーカーが変わったときだけである
   - bundle は欠けで止まる回だけが作る。欠けの無い回は CI まで続けて送るので、作業場所を作り直すまで直しが届かないままになることはまれで、毎回の Git の起動を増やさないことを優先する
 - `commit_blobs`
-  - プロジェクトの `pre-commit` と `commit-msg` のフックを `git hook run` で通す。`git commit-tree` はフックを動かさないので、通さないと、これまで `git commit` の時に止まっていた文言やファイルが設計 PR へ届く。フックのファイルが無ければ起動しない
+  - プロジェクトの `pre-commit` と `commit-msg` のフックを通す（`run_commit_hooks`）。`git commit-tree` はフックを動かさないので、通さないと、これまで `git commit` の時に止まっていた文言やファイルが設計 PR へ届く。フックのファイルが無ければ何も起動しない
+  - フックのファイルは直接起動する。`git hook run` は git 2.36 からで、Ubuntu 22.04 の git 2.34 などでは使えず、コマンドが無いことの失敗とフックの拒否を見分けられないためである。1 行目に `#!` の無いフックは、Git と同じくシェルで動かす
+  - フックには、検査を通った tree を `scratch` の下へ取り出した一時のディレクトリを、作業ツリーとして見せる（`GIT_DIR`・`GIT_WORK_TREE`・`GIT_INDEX_FILE` を渡し、そこで起動する）。利用者の作業場所で動かすと、フックの中の `git status` などが、候補の外の検査していない変更を clean フィルタへ渡すためである。一時のディレクトリには `.git` のファイルも置き、環境変数を外して Git を起動するフックにも利用者の作業場所を見つけさせない
+  - 一時のディレクトリには、作業場所で Git の管理から外したもの（`node_modules`・仮想環境など）へのリンクを置く。無いと、それらのコマンドを使うフックがいつも失敗し、直しをコミットできないためである。追跡していないが管理から外してもいないファイルは置かない
+  - `commit-msg` のフックがメッセージを書き換えたら、コミットを作る前に 2 つを確かめる。1 つ目は、足された文に伏せる値と新しい識別子が無いことである（`public_check` と同じ検査。コミットの作者とコミッターのメールアドレスは、コミットの欄として公開されるので、`Signed-off-by` の行にあっても新しい識別子に数えない）。2 つ目は、`NDF-Reading-Check: <確認の id>` の行が元のまま 1 行だけ残っていることである。この行が無いと、中断した後の `retry` が NDF の直しだと見分けられない。どちらかに外れたら、コミットも push もせずに `precondition` で止める。停止の理由に、見つけた値は載せない
   - フックが拒んだら、コミットも push もせずに `precondition` で止める。フックがインデックスを書き換えたときも同じである。書き換えた後の中身は公開前の検査を通っていないためである。フックの出力は文書の中身を含みうるので、停止の理由には載せない
-  - 副作用: `git read-tree --reset`・`git update-index --index-info`・`git write-tree`・`git commit-tree` を打つ。候補のモードは、始めに読んだ tree の結果（記録の `index`）から取り、読み直さない。どれも `GIT_INDEX_FILE` を `scratch` の下の一時ファイルにして打つ。作業場所の HEAD・インデックス・作業ファイルを動かさない
+  - 副作用: `git read-tree`・`git update-index --index-info`・`git write-tree`・`git commit-tree` を打つ。候補のモードは、始めに読んだ tree の結果（記録の `index`）から取り、読み直さない。どれも `GIT_INDEX_FILE` を `scratch` の下の一時ファイルにして打つ。作業場所の HEAD・インデックス・作業ファイルを動かさない
 - `advance`
   - 事後条件: 候補の外のインデックスと作業ファイルは呼ぶ前と同じである
   - インデックスの旧値も確かめるのは、HEAD の旧値つきの更新では、候補のパスのインデックスへの並行の更新を見分けられないためである。確認の途中で利用者が候補の文書を `git add` し、その後に作業ファイルをさらに直すと、HEAD は同じままである。このとき候補のパスのインデックスを新しい HEAD にそろえると、利用者がステージした版が消える
@@ -242,7 +263,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 - NDF が作ったロックの所有と失効
   - ロックファイル（`index.lock`）の中身は git の形のインデックスなので、所有者を書き込めない。そのため、所有の記録を別のファイル（`reading-index-locks/<owner>__<name>/<確認の id>.json`。名前は `ndf-files` の表に置く）として、NDF の状態の保存先に書く。確認の `--state-dir` に置かないのは、利用者もファイルを置けるので、同じ名前のファイルが NDF の記録かを確かめられないためである。保存先には「保存先の確かめ」の表の 2 つを両方とも当てる。ホスト名は公開していない値のことがあり、worktree の中に書くと `git add -A` でステージされうるためである。中身は、ホスト名、プロセス ID、プロセスの開始時刻、ロックファイルの `st_dev` と `st_ino` である
   - 解放するときは、所有の記録を消した後に、ロックファイルを置き換えるか消す。記録を書くのはロックを取った実行だけである。そのため、ロックファイルがあるうちに消せば、同じ確認を並行してやり直した実行の記録を消すことは無い
-  - ロックを取る処理は、リポジトリごとに 1 つずつ行う。失効したロックの照合から、削除、新しいロックと記録の作成までの間、`reading-index-locks/<owner>__<name>/taking.lock` を `flock` で排他に持つ。待つ上限に当たれば、何も変えずに `precondition` で止める。分けて行うと、同じ失効したロックを確かめた 2 つの実行のうち、遅いほうが、早いほうの取り直した有効なロックを消しうるためである
+  - ロックを取る処理は、作業場所のインデックスごとに 1 つずつ行う。別の作業場所の確認は、別のロックファイルを取り合わないので待たせない。失効したロックの照合から、削除、新しいロックと記録の作成までの間、`reading-index-locks/<owner>__<name>/<インデックスの絶対パスの SHA-256>.lock` を `flock` で排他に持つ。待つ上限に当たれば、何も変えずに `precondition` で止める。分けて行うと、同じ失効したロックを確かめた 2 つの実行のうち、遅いほうが、早いほうの取り直した有効なロックを消しうるためである
   - 次の 4 つがすべて当たるときだけ、自分の失効したロックとして回収する（所有の記録、ロックファイルの順に消す）
     1. 同じ確認の id の所有の記録が NDF の状態の保存先にあり、ほかの利用者が書き込めず、リンクでない
     2. ホスト名が同じである
@@ -257,7 +278,7 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
 | `public_check` | 伏せる値か新しい識別子がある | 直しの中身 | 2 つの検査 | 保留にして止める（決定 1 の手順 2） | `incomplete`。停止の理由に検査の種類と文書の相対パスだけ | 工程を進める AI（conductor）が、保留の種類（伏せる値か新しい識別子か）に応じて、設計書の決定 1 の手順で対処する |
 | `public_check` | 共有のストアへ書いた id が一時のストアの id と違う | `public_check` の手順 3（一時のストアへの書き込み）と手順 5（共有のストアへの書き込み）の間に変換の設定が変わった | id の比較 | 送らずに止める。一時のストアは消す | `precondition` | `retry` で設計書の決定 1 の手順 2（公開前の検査）からやり直す |
 | `public_check` | 公開範囲を照会できない | GitHub の失敗 | `run.publish_all` の `Precondition` | 保留と同じく送らずに止める | `precondition` | `retry` で手順 2 からやり直す |
-| `commit_blobs` | フックが拒む・インデックスを書き換える | プロジェクトのコミットの検査に当たった | `git hook run` の終了コード・フックの後の tree の比較 | 送らずに止める | `precondition`。停止の理由にフックの名前と、フックの出力の読み方 | 直しは作業場所に残る。利用者が文書を直すか自分でコミットしてから `retry` |
+| `commit_blobs` | フックが拒む・インデックスを書き換える・メッセージに公開できない値を足す・確認の id の行を変える | プロジェクトのコミットの検査に当たったか、フックが書き換えた | フックの終了コード・フックの後の tree の比較・フックの後のメッセージの検査 | 送らずに止める | `precondition`。停止の理由にフックの名前と、フックの出力の読み方 | 直しは作業場所に残る。利用者が文書を直すか自分でコミットしてから `retry` |
 | `commit_blobs` | コミットを作れない | git の失敗 | `git.GitError` | 呼び手へ上げる（`precondition`） | `precondition` | 作業場所は動いていないので `retry` で手順 2 から |
 | `write_bundle` | bundle を書けない | 保存先の権限・git の失敗 | 終了コード | 呼び手へ上げる（`precondition`）。一時の bare リポジトリは消す | `precondition` | HEAD を進める前なので作業場所は動いていない。`retry` で決定 1 の手順 2 から |
 | `advance` | `update-ref` が断る | HEAD が手順 1 の後に動いた | git の終了コード | `precondition` で止める。bundle は残す | `precondition` | `retry` で決定 3 の手順 2 が見分ける |
@@ -504,7 +525,7 @@ bundle の PR の番号を `spare` に足すのは、今の `after_merge` が、
 | 確認の記録の名前 | 表の行 | `contracts/domains/ndf-files.json` | `reading-held/<owner>__<name>/<ゲート>-<PR の番号>/<確認の id>/record.json` |
 | 詳細のファイルの名前 | 表の行 | `contracts/domains/ndf-files.json` | `reading-held/<owner>__<name>/<ゲート>-<PR の番号>/<確認の id>/outside-paths.json` |
 | bundle の名前 | 表の行 | `contracts/domains/ndf-files.json` | `reading-held/<owner>__<name>/<ゲート>-<PR の番号>/<確認の id>/fixes.bundle` |
-| ロックを取る処理の排他のファイルの名前 | 表の行 | `contracts/domains/ndf-files.json` | `reading-index-locks/<owner>__<name>/taking.lock` |
+| ロックを取る処理の排他のファイルの名前 | 表の行 | `contracts/domains/ndf-files.json` | `reading-index-locks/<owner>__<name>/<インデックスの絶対パスの SHA-256>.lock` |
 | ロックの所有の記録の名前 | 表の行 | `contracts/domains/ndf-files.json` | `reading-index-locks/<owner>__<name>/<確認の id>.json` |
 
 名前を表に置くのは、書く側（`held_fix.py`）と探す側（`merged.py`）が別の層にあり、どちらも同じ名前の形を読むためである（同じ事実を 2 か所の定数に持たない）。
