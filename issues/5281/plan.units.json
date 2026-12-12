@@ -103,13 +103,14 @@
       "files": [
         "plugins/ndf/src/ndf/domains/backlog/actions_decide.py",
         "plugins/ndf/src/ndf/domains/backlog/actions.py",
+        "plugins/ndf/src/ndf/domains/backlog/plan_decide.py",
         "plugins/ndf/src/ndf/domains/backlog/cli.py",
         "plugins/ndf/contracts/domains/ndf-files.json",
         "plugins/ndf/docs/contracts/files.md",
         "plugins/ndf/tests/domains/backlog/test_apply_actions.py",
         "plugins/ndf/tests/domains/backlog/test_issues_cli.py"
       ],
-      "lines": 340,
+      "lines": 400,
       "criteria": [
         "5281:7",
         "5281:11",

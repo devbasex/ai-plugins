@@ -15,7 +15,7 @@
 | ファイル | 変える中身 |
 | --- | --- |
 | `contracts/templates/retrospective.json` | ステップを `context` → `work` → `check` にし、`check` の打ち直しを `work` から始める（`resume`） |
-| `contracts/templates/backlog-refinement.json` | ステップを `work` → `apply` にする。`apply` が `invalid` で止まったときだけ `work` へ戻し、ステップの数の上限を 4 にする |
+| `contracts/templates/backlog-refinement.json` | ステップを `work` → `apply` にし、`apply` が `invalid` で止まったときだけ `rework` → `reapply` へ進める |
 | `contracts/worker/kinds.json` | `retrospective` の `summary`、`backlog-refinement` の `work` と `summary` を変える |
 | `contracts/causes/needs_key.json`（新設） | 停止理由 `needs_key`（課題管理の API キーが無い）を足す |
 | `contracts/domains/ndf-files.json`・`docs/contracts/files.md` | 決定に使う順位の記録 `backlog-rank-decided` の行を足す |
@@ -25,9 +25,10 @@
 | `src/ndf/domains/records/cli.py` | `_parser` に `retro-check` の登録を 1 行足す |
 | `src/ndf/domains/backlog/actions_decide.py` | `target_changes`・`unattended_gate`・`unattended_move`・`milestone_action`・`reschedule_key`・`history_result`・`empty_plan_error`・`proposal_digest`・`undecided` と型 `Wrote`・`Held`・`MilestoneChange` を新設し、`journal_key`・`diff`・`after_write`・`Diff` を変える |
 | `src/ndf/domains/backlog/actions.py` | `apply_actions`・`reschedule`・`_one` を変え、`recheck_recorded`・`confirm_milestones`・`refresh_conflicts`・`write_conflicts`・`write_undecided`・`held_items`・`planned_keys`・`Journal.put_verified`・`Journal.put_check`・`Journal.put_decided` を新設する |
+| `src/ndf/domains/backlog/plan_decide.py` | `changed_candidates` を新設する |
 | `src/ndf/domains/backlog/issues_gh.py` | `set_milestone` が応答を返す。`issues_by_numbers`・`milestone_events` を新設する |
 | `src/ndf/domains/backlog/issues_redmine.py` | `issues_by_numbers`・`version_events` を新設する |
-| `src/ndf/domains/backlog/cli.py` | `cmd_apply` が `--unattended` を受け、`--plan` を省けば作業の保存先の計画を読む。`_unattended_outcome`・`_keyless_outcome`・`recorded_moves` を新設する。`cmd_rank`・`_save_rank` が `--decided` を受け、`_checked_rank` が 2 つの順位の記録から計画と同じものを選ぶ |
+| `src/ndf/domains/backlog/cli.py` | `cmd_apply` が `--unattended` を受け、`--plan` を省けば作業の保存先の計画を読む。`_unattended_outcome`・`_keyless_outcome`・`recorded_moves` を新設する。`cmd_rank`・`_save_rank` が `--decided` を受け、決めた候補が変わっていれば保存せずに止まる。`_checked_rank` が 2 つの順位の記録から計画と同じものを選ぶ |
 | `docs/contracts/commands.md`・`docs/contracts/exit-codes.md` | `ndf records retro-check`・`ndf issues apply --unattended`・`ndf issues rank --decided` の引数と結果、停止理由 `needs_key` を載せる |
 | `skills/progress-tracking/SKILL.md`・`skills/retrospective/SKILL.md`・`skills/backlog-refinement/SKILL.md` | 工程のプランでは、閉じるのは振り返りの worker、反映はプランのステップ、残った項目を決めるのは conductor と定める |
 | `skills/development-workflow/references/approval-answer.md` | `ndf progress wait` の結果の表に、棚卸しの止まりを `backlog-refinement` の手順へ渡す行を足す |
@@ -76,10 +77,10 @@
 
 ### Task 6: conductor の決定がそろうまで棚卸しを終わらせない
 
-- **対象ファイル:** `src/ndf/domains/backlog/actions_decide.py`、`src/ndf/domains/backlog/actions.py`、`src/ndf/domains/backlog/cli.py`、`contracts/domains/ndf-files.json`、`docs/contracts/files.md`、`tests/domains/backlog/test_apply_actions.py`、`tests/domains/backlog/test_issues_cli.py`
-- **変更内容:** 型 `Held` と `undecided`・`held_items`・`write_undecided`・`Journal.put_decided`、定数 `DECIDED_FILE`・`UNDECIDED_FILE` を新設する。`plan_errors` が `decided` の形（`section`・`number` か `title`・`proposal`・`result`・`reason`）を確かめる。決定は `proposal_digest` の値で元の案に結び付け、案が変わった項目だけを未決定に戻す。`_unattended_outcome` は、決定の無い項目が残れば `backlog-undecided.json` を書いて `incomplete` で止まる。`cmd_apply` は、`decided` を持つ計画の全件が反映されたら記録に要約値を残す。止まりの `gaps` には `needs_decision` と `plan_conflict` の行を載せる。`recheck_recorded` は、conductor が変えた項目をその値と比べ、決定の計画で反映した操作も確かめる。`milestone_action` が `milestone_from` を受け、競合の行がある Issue だけを戻せるようにする。戻し先が解除なら外す。`_one` は書き戻しの直前に `refresh_conflicts` で履歴を読み、選び直しがあれば書かない。`rank --decided` は順位を `rank-decided.json` に書き、`_checked_rank` は計画と同じ順位の記録を使う。`recorded_moves` で、決定の移動とクローズを順位の表に反映する
+- **対象ファイル:** `src/ndf/domains/backlog/actions_decide.py`、`src/ndf/domains/backlog/actions.py`、`src/ndf/domains/backlog/plan_decide.py`、`src/ndf/domains/backlog/cli.py`、`contracts/domains/ndf-files.json`、`docs/contracts/files.md`、`tests/domains/backlog/test_apply_actions.py`、`tests/domains/backlog/test_issues_cli.py`
+- **変更内容:** 型 `Held` と `undecided`・`held_items`・`write_undecided`・`Journal.put_decided`、定数 `DECIDED_FILE`・`UNDECIDED_FILE` を新設する。`plan_errors` が `decided` の形（`section`・`number` か `title`・`proposal`・`result`・`reason`）を確かめる。決定は `proposal_digest` の値で元の案に結び付け、案が変わった項目だけを未決定に戻す。`_unattended_outcome` は、決定の無い項目が残れば `backlog-undecided.json` を書いて `incomplete` で止まる。`cmd_apply` は、`decided` を持つ計画の全件が反映されたら記録に要約値を残す。止まりの `gaps` には `needs_decision` と `plan_conflict` の行を載せる。`recheck_recorded` は、conductor が変えた項目をその値と比べ、決定の計画で反映した操作も確かめる。`milestone_action` が `milestone_from` を受け、競合の行がある Issue だけを戻せるようにする。戻し先が解除なら外す。`_one` は書き戻しの直前に `refresh_conflicts` で履歴を読み、選び直しがあれば書かない。`rank --decided` は、`changed_candidates` で決めた候補の移動元・移動先・依存先を元の順位と照合し、同じなら順位を `rank-decided.json` に書き、違えば書かずに `candidate_changed` で止まる。`_checked_rank` は計画と同じ順位の記録を使う。`recorded_moves` で、決定の移動・マイルストーンの付与と書き戻しと解除・クローズを順位の表に反映する。`backlog-undecided.json` と結果には、既存の Issue の題と本文を載せない
 - **満たす受け入れ条件:** 5281:7、5281:11、5281:12
-- **進め方:** 設計書の「テスト設計」の 11・12・決定 3（同じ項目の書き換え）・「決定と案の結び付け」・「決定に使う順位」・「利用者への質問の後」・決定 4 の `milestone_from`（選び直しと解除を含む）を失敗するテストにする → 通す最小の実装 → 整理
+- **進め方:** 設計書の「テスト設計」の 11・12・決定 3（同じ項目の書き換え）・「決定と案の結び付け」・「決定に使う順位」・「決定した候補の照合」・「秘密が書かれた Issue」・「利用者への質問の後」・決定 4 の `milestone_from`（選び直しと解除を含む）を失敗するテストにする → 通す最小の実装 → 整理
 
 ### Task 7: Redmine の棚卸しを照合する
 
@@ -91,13 +92,13 @@
 ### Task 8: 棚卸しのプランに反映のステップをつなぐ
 
 - **対象ファイル:** `contracts/templates/backlog-refinement.json`、`contracts/worker/kinds.json`、`docs/contracts/commands.md`、`skills/backlog-refinement/SKILL.md`、`skills/development-workflow/references/approval-answer.md`、`tests/domains/backlog/test_issues_cli.py`、`tests/progress/test_backlog_handoff.py`（新設）
-- **変更内容:** テンプレートのステップを `work` → `apply` にする。`apply` に `"on_cause": {"invalid": "work"}`、プランに `"limit": 4` を書く。`kinds.json` の `backlog-refinement` の `work` を `修正` に、`summary` を詳細設計書のとおり変える。コマンドのコントラクトに `ndf issues apply [--plan <ファイル>] --unattended` を載せ、手順書に無人の経路の反映と、conductor が計画を作り直す規則、利用者に問う項目の回答の反映、残った項目を conductor がまとめて決めて反映し、工程を打ち直す手順を書く。「人の判断待ち」「返す」と書いた今の箇所も、その形に改める。`approval-answer.md` の `ndf progress wait` の結果の表に、棚卸しの止まり（`gaps` の `needs_decision`・`plan_conflict`）を受け取った conductor が、同じ会話で `backlog-refinement` の「conductor が決める手順」へ進む行を足す
+- **変更内容:** テンプレートのステップを `work`・`apply`・`rework`・`reapply` の 4 つにする。`apply` に `"on_cause": {"invalid": "rework"}` と `"next": "end"` を書く。`kinds.json` の `backlog-refinement` の `work` を `修正` に、`summary` を詳細設計書のとおり変える。コマンドのコントラクトに `ndf issues apply [--plan <ファイル>] --unattended` を載せ、手順書に無人の経路の反映と、conductor が計画を作り直す規則、利用者に問う項目の回答の反映、秘密が書かれた Issue の扱い、Redmine の API キーを会話で求めないこと、残った項目を conductor がまとめて決めて反映し、工程を打ち直す手順を書く。「人の判断待ち」「返す」と書いた今の箇所も、その形に改める。`approval-answer.md` の `ndf progress wait` の結果の表に、棚卸しの止まり（`gaps` の `needs_decision`・`plan_conflict`）を受け取った conductor が、同じ会話で `backlog-refinement` の「conductor が決める手順」へ進む行を足す
 - **満たす受け入れ条件:** 5281:7、5281:9、5281:11、5281:12
-- **進め方:** 3 つのテストを先に書く。1 つ目は、組んだプランが `work`・`apply` の順に並ぶテスト。2 つ目は「打ち直しの開始位置」の行で、決定待ちの打ち直しが `apply` から始まり、`invalid` だけが `work` へ戻るテスト。3 つ目は「止まりの引き取り」の行で、`apply` の `needs_decision` が工程の失敗の結果まで残り、決定をそろえた打ち直しが `apply` で `ok` になるテスト。どれも子のプロセスを起動しない → テンプレートと定義を変える → 整理
+- **進め方:** 3 つのテストを先に書く。1 つ目は、組んだプランで `work`・`apply` が通ると終わるテスト。2 つ目は「打ち直しの開始位置」の行で、決定待ちの打ち直しが `apply` から始まり、`work` と `apply` のどちらから始めても `invalid` の後の `rework` が 1 回しか流れないテスト。3 つ目は「止まりの引き取り」の行で、`apply` の `needs_decision` が工程の失敗の結果まで残り、決定をそろえた打ち直しが `apply` で `ok` になるテスト。どれも子のプロセスを起動しない → テンプレートと定義を変える → 整理
 
 ## レビューの単位
 
-分け方の理由: 見込みの差分が合わせて約 2,560 行で上限の 1,000 行を超えるので、タスクの依存の向きで分ける。振り返りと棚卸しは互いを呼ばないので別の単位にし、並列に流せるようにする。どちらの流れも、「コマンドを作る単位」を先に、「テンプレートへつなぐ単位」を最後に置く。どの単位をマージした後も、スプリントの工程が動くようにするためである。Task 7 と Task 8 は 1 つの単位にまとめる。Redmine のキーが無い実行の扱いがそろってから、無人の反映をテンプレートへつなぐ必要があるためである。テンプレートへつなぐ 2 つの単位は、どちらも `contracts/worker/kinds.json` と `docs/contracts/commands.md` を触る。そのため振り返りの側を先にする。「振り返りの突き合わせ」は、見込みが目安の 400 行を 20 行超えるが、1 つのままにする。6 つの判定の関数が同じ結果の行と GitHub の状態を読み合うので、分けると片方だけでは受け入れ条件を確かめられないためである。「マイルストーンの付与」と「Redmine の照合と棚卸しのプランへの接続」も目安を超えるが、1 つのままにする。前者は付与と履歴の照合を分けると、確かめていない付与を済んだと記録する状態がマージされるためである。後者の超えた分は、止まりを conductor へ渡す手順とそのテストで、テンプレートへの接続と同時に入らないと、止まった棚卸しを拾う担当がいなくなるためである。行数は追加と削除の和で、数えないパスは無い。
+分け方の理由: 見込みの差分が合わせて約 2,620 行で上限の 1,000 行を超えるので、タスクの依存の向きで分ける。振り返りと棚卸しは互いを呼ばないので別の単位にし、並列に流せるようにする。どちらの流れも、「コマンドを作る単位」を先に、「テンプレートへつなぐ単位」を最後に置く。どの単位をマージした後も、スプリントの工程が動くようにするためである。Task 7 と Task 8 は 1 つの単位にまとめる。Redmine のキーが無い実行の扱いがそろってから、無人の反映をテンプレートへつなぐ必要があるためである。テンプレートへつなぐ 2 つの単位は、どちらも `contracts/worker/kinds.json` と `docs/contracts/commands.md` を触る。そのため振り返りの側を先にする。「振り返りの突き合わせ」は、見込みが目安の 400 行を 20 行超えるが、1 つのままにする。6 つの判定の関数が同じ結果の行と GitHub の状態を読み合うので、分けると片方だけでは受け入れ条件を確かめられないためである。「マイルストーンの付与」と「Redmine の照合と棚卸しのプランへの接続」も目安を超えるが、1 つのままにする。前者は付与と履歴の照合を分けると、確かめていない付与を済んだと記録する状態がマージされるためである。後者の超えた分は、止まりを conductor へ渡す手順とそのテストで、テンプレートへの接続と同時に入らないと、止まった棚卸しを拾う担当がいなくなるためである。行数は追加と削除の和で、数えないパスは無い。
 
 | 単位 | 含むタスク | 満たす受け入れ条件 | 見込みの差分の行数 | 実行順 | 先に要る単位 | マージの順 | 実際の行数 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -106,7 +107,7 @@
 | 振り返りのプランへの接続 | Task 3 | 5281:1・5281:10 | 180 | 3 | 振り返りの突き合わせ（テンプレートが呼ぶ retro-check が、GitHub の状態を突き合わせてから工程を終了にする必要がある） | 10 |  |
 | 無人の反映の対象 | Task 4 | 5281:7・5281:8・5281:9 | 380 | 1 | 無し | 4 |  |
 | マイルストーンの付与 | Task 5 | 5281:7・5281:8 | 440 | 2 | 無人の反映の対象（付与の記録のキーを、無人の反映の対象の changes から作る journal_key で作る） | 8 |  |
-| conductor の決定の照合 | Task 6 | 5281:7・5281:11・5281:12 | 340 | 3 | マイルストーンの付与（付与の競合の記録 milestone_conflict を、conductor が決める項目に含める） | 11 |  |
+| conductor の決定の照合 | Task 6 | 5281:7・5281:11・5281:12 | 400 | 3 | マイルストーンの付与（付与の競合の記録 milestone_conflict を、conductor が決める項目に含める） | 11 |  |
 | Redmine の照合と棚卸しのプランへの接続 | Task 7・8 | 5281:7・5281:9・5281:11・5281:12 | 480 | 4 | conductor の決定の照合（Redmine のキーが無い実行も、決定の無い項目を同じ関数 held_items・undecided で照らす）、振り返りのプランへの接続（同じ contracts/worker/kinds.json と docs/contracts/commands.md を書き足す） | 13 |  |
 
 ## 並列と直列
