@@ -31,6 +31,7 @@
     "design-check": {
       "id": "design-check",
       "run": ["ndf", "records", "design", "check", "--result", "{state_dir}/design-check.json", "--base", "{{base}}", "--remote", "{{remote}}"],
+      "probe": ["sh", "-c", "[ -f \"$0\" ] || exit 1; h=$(git rev-parse HEAD) || exit 1; b=$(git rev-parse -q --verify \"refs/remotes/$1/$2^{commit}\") || b=$(git rev-parse -q --verify \"refs/heads/$2^{commit}\") || exit 1; s=$(git status --porcelain --untracked-files=all) || exit 1; [ -z \"$s\" ] || exit 1; grep -Fq -- \"\\\"checked\\\": {\\\"head\\\": \\\"$h\\\", \\\"base\\\": \\\"$b\\\"}\" \"$0\" || exit 1", "{state_dir}/design-check.json", "{{remote}}", "{{base}}"],
       "on_cause": {"check_failed": "design-check-repeat"},
       "next": "push"
     },

@@ -242,6 +242,7 @@ FILL_SOURCES = {
     "gate": FROM_STAGE,
     "branch": FROM_WORKTREE,
     "pr_branch": FROM_WORKTREE,
+    "design_branch": FROM_WORKTREE,
     route.PUSH_BRANCHES: FROM_WORKTREE,
 }
 # `.ndf/project.json` の設定のうち、差し込みの値を持つキーの道（test_command は `test.suites` のテストの suite の command を設定の順に ` && ` でつなぐ）
@@ -507,6 +508,8 @@ def _fill_pr_branch(t: route.Template, run: StageRun, wanted: Mapping[str, str],
     split = route.PUSH_BRANCHES in t.params and run.inputs.get("mode") in split_design_modes()
     head = branch_strategy.design_pr_branch(branch) if split else branch
     found: dict[str, route.Value] = {"pr_branch": head, route.PUSH_BRANCHES: list(dict.fromkeys([branch, head]))}
+    if head != branch:
+        found["design_branch"] = head  # 違うときだけ持つ（fix-push の入力。#4987）
     return {name: value for name, value in found.items() if name in wanted}
 
 

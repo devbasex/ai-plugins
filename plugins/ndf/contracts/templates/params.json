@@ -5,6 +5,7 @@
     "worktree": {"summary": "作業場所。省けばリポジトリの根の .worktrees/<branch>"},
     "branch": {"summary": "作業のブランチ"},
     "pr_branch": {"summary": "PR の head のブランチ。省けば branch と同じ。ndf progress の工程から組む設計 PR のプランは、承認した文書をスプリントブランチへ反映するモード（standard・legacy-refactor）で design/<branch> にする（承認のマージでスプリントブランチが消えない。#4912）"},
+    "design_branch": {"summary": "設計 PR のブランチがスプリントブランチ（branch）と違うときだけ、その名前。プランの最上位に持ち、作業 fix-push が 2 つの git ref への push の拒否を解消するときに読む（#4987）", "default": ""},
     "push_branches": {"summary": "設計 PR へ書き足すプランの push が、同じコミットを 1 回で送るブランチの並び。省けば branch と、違えば pr_branch", "list": true},
     "base": {"summary": "PR のマージ先のブランチ。省けば ndf route がリポジトリの根の .ndf/project.json の branch_strategy.branches.base、設定が無ければリモート名のリモートの既定ブランチにする。設計 PR のレビュー（design-pr-review）は設計の検査の起点で、省けば番号が design_pr の PR の今のマージ先を GitHub から読む"},
     "remote": {"summary": "取得・検証・差分の基準・送信に使う git のリモートの名前。省けば ndf route がリポジトリの根の .ndf/worktree.json の remote、無ければその既定にする"},

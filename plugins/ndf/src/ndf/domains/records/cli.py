@@ -725,16 +725,22 @@ def _design_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
     """ファイルか `--base` のどちらか一方で対象を集めて検査し、`--result` があれば同じ結果をそのファイルへも書く。"""
     if bool(args.files) == (args.base is not None):
         return result.stopped(TOOL, "invalid", "検査するファイルか --base のどちらか一方を渡す")
+    checked: Optional[dict[str, str]] = None
     try:
         if args.files:
             targets = design_check.from_files(root, args.files)
         else:
-            targets = design_check.from_base(root, args.base, args.remote if args.remote is not None else Git(root).remote())
+            remote = args.remote if args.remote is not None else Git(root).remote()
+            # 対象を集める前に読む（後で HEAD が動けば、記録した値が古くなり、次の probe が検査し直す）
+            checked = design_check.checked_at(root, args.base, remote)
+            targets = design_check.from_base(root, args.base, remote)
     except design_check.DesignCheckError as exc:
         targets = []
         out = result.stopped(TOOL, "precondition", str(exc))
     else:
         out = design_check.check(targets)
+        if checked is not None and out["status"] == result.OK:
+            out = {**out, "outputs": {"checked": checked}}
     if args.result is not None:
         inputs = [*args.files, *(t.path for t in targets)]
         refused = _write_result(args.result, root, inputs, json.dumps(out, ensure_ascii=False) + "\n")

@@ -269,6 +269,7 @@ def _tool(run: StageRun) -> str:
 def finished(run: StageRun, report: dict[str, Any]) -> StageResult:
     """結果 JSON から、定義したキーだけの出力を取る。設定に無いキーは捨てて `warnings` に載せる。"""
     given = report["outputs"] if isinstance(report.get("outputs"), dict) else {}
+    given = {k: v for k, v in given.items() if k != "checked"}  # 設計の検査の使い回しの値は工程へ渡さない（#4987）
     kept, dropped = stages.keep_declared(run.outputs, given)
     warnings = tuple(f"工程の定義の outputs に無いキーを捨てた: {k}" for k in dropped)
     # 要求仕様書はパスの並び（result.schema.json）で返り、工程の終わりに `requirements_stage.checked_output` が照らして組にする
