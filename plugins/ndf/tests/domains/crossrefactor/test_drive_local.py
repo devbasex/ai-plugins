@@ -64,6 +64,8 @@ def test_a_passing_local_run_pushes_the_tested_sha_and_writes_it_out(world, tmp_
     assert got.kind == "ok", got.detail
     final = next(i for i in got.items if i["kind"] == "final")
     assert (final["means"], final["tests"]) == ("local_test", "passed")
+    assert [i["status"] for i in got.items if i["kind"] == "item"] == ["adopted"]
+    assert [i["status"] for i in got.items if i["kind"] == "final"] == ["passed"]
     assert "手元のテスト全体が通った" in got.detail
     assert final["head"] == _remote(world)
     assert (tmp_path / "pushed-sha").read_text(encoding="utf-8") == final["head"] + "\n"
@@ -199,6 +201,8 @@ def test_the_ci_route_records_the_names_of_the_passed_checks_and_not_a_test_pass
     assert got.kind == "ok", got.detail
     final = next(i for i in got.items if i["kind"] == "final")
     assert (final["means"], final["checks"]) == ("required_checks", ["pytest"])
+    assert [i["status"] for i in got.items if i["kind"] == "item"] == ["adopted"]
+    assert [i["status"] for i in got.items if i["kind"] == "final"] == ["passed"]
     assert "必須のチェック pytest が通った" in got.detail
 
 
