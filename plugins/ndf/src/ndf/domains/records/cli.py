@@ -71,7 +71,7 @@ from ndf.domains.records import (
     spec,
     usage,
 )
-from ndf.core import acceptance_port, branch_strategy, durable, issue_body, production_merge, start_point
+from ndf.core import acceptance_port, branch_strategy, durable, issue_body, production_merge, release_record, start_point
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import command, definition, flow, invoke, model, stage_inputs, store
 from ndf.progress.invoke import INPUT_ENV
@@ -139,7 +139,9 @@ def _environments_current(args: argparse.Namespace, root: Path) -> dict[str, Any
         "block": environments_decide.block(principles, d),
     }
     warnings = list(d.problems) if d.state == environments_decide.UNREADABLE else None
-    return result.result(TOOL, result.OK, f"未公開環境の定義: {d.state.value}", warnings=warnings, outputs={"environments": out})
+    return result.result(
+        TOOL, result.OK, f"未公開環境の定義: {d.state.value}", warnings=warnings, outputs={release_record.ENVIRONMENTS: out}
+    )
 
 
 def _environments_check(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -856,7 +858,7 @@ def _parser() -> argparse.ArgumentParser:
     render.add_argument("--check", action="store_true", help="書かずに、今と違うファイルを出す")
     render.set_defaults(handler=_glossary_render)
     g.add_parser("meanings").set_defaults(handler=_glossary_meanings)
-    e = sub.add_parser("environments").add_subparsers(dest="action", required=True)
+    e = sub.add_parser(release_record.ENVIRONMENTS).add_subparsers(dest="action", required=True)
     e.add_parser("current").set_defaults(handler=_environments_current)
     check = e.add_parser("check")
     check.add_argument("--file", type=Path, default=None, help="確かめるファイル（既定は設定のディレクトリの定義のファイル）")

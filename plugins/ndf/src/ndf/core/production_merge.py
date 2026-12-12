@@ -96,7 +96,7 @@ def judge(section: object, base: str) -> Verdict:
     return automatic_rows(section)
 
 
-def start_of(text: Optional[str], default: str) -> Optional[str]:
+def start_branch_of(text: Optional[str], default: str) -> Optional[str]:
     """既定ブランチの設定の本文 `text` から、開発の起点の名前を決める。
 
     ファイルが無い（None）か `branches.base` が無ければ既定ブランチ `default`。`branches.base` が空でない文字列ならその名前。

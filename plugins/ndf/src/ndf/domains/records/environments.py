@@ -30,7 +30,7 @@ def _defined_at(base: str, found: release_config.BranchEnv) -> ed.Definition:
 
 def _start_of(got: Mapping[str, Any]) -> tuple[Optional[release_config.StartFacts], Optional[str]]:
     facts = release_config.start_facts_of(got)
-    return facts, (production_merge.start_of(facts.project, facts.default) if facts is not None else None)
+    return facts, (production_merge.start_branch_of(facts.project, facts.default) if facts is not None else None)
 
 
 def _no_base(base: str) -> ed.Definition:
@@ -77,7 +77,7 @@ def _of_commit(sha: str, found: Optional[release_config.BranchEnv], base: str) -
     return _defined_at(base, found)
 
 
-def recheck(
+def recheck_definitions(
     hub: GitHub, before: ed.Definition, commits: Sequence[str] = (), until: Optional[str] = None
 ) -> tuple[Optional[ed.Definition], dict[str, ed.Definition]]:
     """今の起点の定義と、`commits` の各コミットの定義（`until` があれば、その時刻までの起点の最後のコミットの定義をキー `until` で）を読む。

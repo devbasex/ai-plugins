@@ -422,7 +422,7 @@ def commit(tip: str, env: str | None, **more: object) -> dict:
 
 
 class FakeHub:
-    """`GitHub.aliased` の代わり。照会の回数と選択式を記録し、ブランチごとの値で答える。"""
+    """`GitHub.aliased` の代わり。照会の回数と選択式を記録し、ブランチごとの値を返す。"""
 
     def __init__(self, default: str = "main", cfg: str | None = None, branches: dict | None = None, fail: bool = False) -> None:
         self.default, self.cfg, self.branches, self.fail = default, cfg, branches or {}, fail
@@ -455,13 +455,13 @@ DEV = raw(env()).decode()
 
 
 def test_start_of_decides_the_base_from_the_default_branch_settings() -> None:
-    assert production_merge.start_of(project(base="develop"), "main") == "develop"
-    assert production_merge.start_of(None, "main") == "main"
-    assert production_merge.start_of(project(production="main"), "main") == "main"
-    assert production_merge.start_of("{}", "main") == "main"
-    assert production_merge.start_of("{not json", "main") is None
-    assert production_merge.start_of(json.dumps({"branch_strategy": []}), "main") is None
-    assert production_merge.start_of(json.dumps({"branch_strategy": {"branches": "x"}}), "main") is None
+    assert production_merge.start_branch_of(project(base="develop"), "main") == "develop"
+    assert production_merge.start_branch_of(None, "main") == "main"
+    assert production_merge.start_branch_of(project(production="main"), "main") == "main"
+    assert production_merge.start_branch_of("{}", "main") == "main"
+    assert production_merge.start_branch_of("{not json", "main") is None
+    assert production_merge.start_branch_of(json.dumps({"branch_strategy": []}), "main") is None
+    assert production_merge.start_branch_of(json.dumps({"branch_strategy": {"branches": "x"}}), "main") is None
 
 
 def test_current_reads_the_default_branch_definition_with_one_query() -> None:
@@ -521,20 +521,20 @@ def test_removing_the_definition_empties_the_block_and_unrelated_commits_keep_it
 def test_recheck_with_the_same_base_uses_one_query_and_reads_the_listed_commits() -> None:
     before = ed.definition_of(raw(env()), base="main", commit="t1")
     hub = FakeHub(branches={"main": ("t9", DEV)})
-    now, past = environments.recheck(hub, before, ["c1"])
+    now, past = environments.recheck_definitions(hub, before, ["c1"])
     assert now is not None and now.commit == "t9" and set(past) == {"c1"} and len(hub.calls) == 1
 
 
 def test_recheck_with_a_new_base_reads_it_with_one_more_query() -> None:
     before = ed.definition_of(raw(env()), base="main", commit="t1")
     hub = FakeHub(cfg=project(base="develop"), branches={"main": ("t1", DEV), "develop": ("t2", DEV)})
-    now, _ = environments.recheck(hub, before)
+    now, _ = environments.recheck_definitions(hub, before)
     assert now is not None and now.base == "develop" and len(hub.calls) == 2
 
 
 def test_recheck_returns_none_when_the_query_fails() -> None:
     before = ed.definition_of(raw(env()), base="main", commit="t1")
-    assert environments.recheck(FakeHub(fail=True), before) == (None, {})
+    assert environments.recheck_definitions(FakeHub(fail=True), before) == (None, {})
 
 
 def test_check_file_is_none_for_a_missing_file_and_lists_problems_for_a_bad_one(tmp_path) -> None:
