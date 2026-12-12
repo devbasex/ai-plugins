@@ -17,9 +17,7 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import time
-import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +27,8 @@ from ndf.contracts import limits
 from ndf.core import disk_space, places
 
 PREPARED, SKIPPED, FAILED = "prepared", "skipped", "failed"
+# `.venv` は使えるが、キャッシュと共有できたかを確かめられなかった（コピーオンライトの複製か複写かをリンク数で見分けられない）
+UNVERIFIED = "prepared_unverified"
 # `uv.lock` が無い（uv を使わないリポジトリ）ときの理由。警告にしない
 NO_LOCK = "uv.lock が無い"
 # 上限の設定（照会と同期に合わせて当てる秒）
@@ -48,7 +48,7 @@ class Expired(Exception):
 
 @dataclass(frozen=True)
 class Shared:
-    """共有の結果。`result` は `PREPARED`・`SKIPPED`・`FAILED`、`detail` は利用者が読む理由、`cache` は使ったキャッシュ。"""
+    """共有の結果。`result` は `PREPARED`・`UNVERIFIED`・`SKIPPED`・`FAILED`、`detail` は利用者が読む理由、`cache` は使ったキャッシュ。"""
 
     result: str
     detail: str
@@ -65,7 +65,7 @@ class Shared:
         }
 
     def warning(self) -> Optional[str]:
-        """警告の文。用意した・`uv.lock` が無いときは None。"""
+        """警告の文。用意した・共有を確かめられなかった・`uv.lock` が無いときは None。"""
         if self.result == FAILED:
             return f"依存物の共有に失敗した（テストのコマンドが .venv を作る）: {self.detail}"
         if self.result == SKIPPED and self.detail != NO_LOCK:
@@ -86,14 +86,37 @@ def _same_fs(worktree_dev: int, path: Path) -> bool:
         return False
 
 
+def _uv_env(cache: Optional[Path] = None) -> dict[str, str]:
+    """照会と同期の子へ渡す環境変数。どちらも同じ条件で uv の設定を探すよう、作業ディレクトリと同期先を変える変数を外す。
+
+    `cache` を渡せば `UV_CACHE_DIR` に入れる（同期では選んだキャッシュを必ず明示し、worktree の設定の `cache-dir` を使わせない）。
+    """
+    dropped = {"UV_PROJECT_ENVIRONMENT", "UV_PROJECT", "UV_WORKING_DIR", "VIRTUAL_ENV", "UV_DRY_RUN"}
+    env = {k: v for k, v in os.environ.items() if k not in dropped}
+    if cache is not None:
+        env["UV_CACHE_DIR"] = str(cache)
+    return env
+
+
 def _left(deadline: float) -> float:
     return max(0.0, deadline - time.monotonic())
 
 
 def _default_cache(worktree: Path, run: Run, deadline: float) -> Optional[Path]:
-    """`uv cache dir` の出力のパス。打てない・失敗・空なら None。時間の上限を使い切れば `Expired`。"""
+    """`uv cache dir` の出力のパス。打てない・失敗・空なら None。時間の上限を使い切れば `Expired`。
+
+    worktree の中身（PR の head のことがある）の uv の設定（`cache-dir`）を読まないよう、ファイルシステムの根で打つ。
+    読むのは環境変数と利用者・システムの設定だけになる。
+    """
     try:
-        done = run(["uv", "cache", "dir"], cwd=worktree, capture_output=True, text=True, timeout=_left(deadline))
+        done = run(
+            ["uv", "cache", "dir"],
+            cwd=Path(worktree.anchor),
+            env=_uv_env(),
+            capture_output=True,
+            text=True,
+            timeout=_left(deadline),
+        )
     except subprocess.TimeoutExpired as exc:
         raise Expired from exc
     except (OSError, subprocess.SubprocessError):  # noqa: NDF401 外部コマンド: uv の既定のキャッシュを求められなければ NDF の保存先を試す
@@ -105,7 +128,7 @@ def _default_cache(worktree: Path, run: Run, deadline: float) -> Optional[Path]:
 
 
 def choose_cache(worktree: Path, run: Run, deadline: Optional[float] = None) -> tuple[Optional[Path], bool, str]:
-    """使うキャッシュと、`UV_CACHE_DIR` を渡すか、選べない理由。
+    """使うキャッシュと、それが NDF の保存先か、選べない理由。同期ではどちらも `UV_CACHE_DIR` で明示する。
 
     uv の既定のキャッシュが worktree と同じファイルシステムなら（そのパス, False, ""）。違えば NDF の保存先 `uv-cache` が
     同じファイルシステムのとき（そのパス, True, ""）。どちらも違うか、保存先を用意できなければ（None, False, 理由）。
@@ -152,42 +175,20 @@ def _installed_file(venv: Path) -> Optional[Path]:
     return None
 
 
-def _config_link_mode(path: Path, table: tuple[str, ...]) -> Optional[str]:
-    try:
-        data: Any = tomllib.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):  # noqa: NDF401 ファイル: 無い・読めない設定は link-mode を決めない
-        return None
-    for key in table:
-        data = data.get(key) if isinstance(data, dict) else None
-    value = data.get("link-mode") if isinstance(data, dict) else None
-    return value if isinstance(value, str) else None
+def link_mode() -> Optional[str]:
+    """環境変数 `UV_LINK_MODE` の値。無ければ None。
 
-
-def link_mode(worktree: Path) -> str:
-    """uv が使う `link-mode`。環境変数・worktree の `uv.toml`・利用者の設定・システムの設定の順で、無ければ uv の既定。
-
-    `pyproject.toml` の `[tool.uv]` は読まない。そこで `copy` を選んだときは既定（`clone`）とみなし、共有は確かめられない扱いになる。
+    uv は環境変数を設定ファイル（`uv.toml`・`pyproject.toml` の `[tool.uv]`・`UV_CONFIG_FILE`・ワークスペースの根の設定）より
+    先に使うので、この値だけは uv の実際の方式と一致する。設定ファイルの値は NDF が解決しきれないため、読まずに未確認とする。
     """
-    if os.environ.get("UV_LINK_MODE"):
-        return os.environ["UV_LINK_MODE"]
-    config_home = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    sources = (
-        (worktree / "uv.toml", ()),
-        (config_home / "uv" / "uv.toml", ()),
-        (Path("/etc/uv/uv.toml"), ()),
-    )
-    for path, table in sources:
-        mode = _config_link_mode(path, table)
-        if mode is not None:
-            return mode
-    return "hardlink" if sys.platform == "win32" else "clone"
+    return os.environ.get("UV_LINK_MODE")
 
 
-def linked(venv: Path, mode: str) -> Optional[bool]:
+def linked(venv: Path, mode: Optional[str]) -> Optional[bool]:
     """`.venv` のファイルがキャッシュと共有しているか。確かめられなければ None。
 
-    ハードリンク・シンボリックリンクなら真（入ったファイルが無いときも真）。`mode` が `copy` なら偽。
-    リンク数が 1 のとき、`hardlink`・`symlink` なら uv が複写に切り替えたので偽、`clone`（コピーオンライトの複製）は
+    ハードリンク・シンボリックリンクなら真（入ったファイルが無いときも真）。リンク数が 1 のとき、`mode`（`UV_LINK_MODE`）が
+    `copy`・`hardlink`・`symlink` なら複写で入ったので偽。`clone`（コピーオンライトの複製）か、方式が分からない（None）なら、
     リンク数では複写と見分けられないので None。
     """
     found = _installed_file(venv)
@@ -288,19 +289,16 @@ def share_deps(worktree: Path, run: Run = subprocess.run) -> Shared:
 
 
 def _sync(worktree: Path, run: Run, args: tuple[str, ...], chosen: tuple[Path, bool], owned: tuple[tuple[int, int], float]) -> Shared:
-    """`uv sync` を打ち、結果を `Shared` にする。`chosen` は（キャッシュ, `UV_CACHE_DIR` を渡すか）、`owned` は（作った `.venv` の装置番号と inode, 期限）。
+    """`uv sync` を打ち、結果を `Shared` にする。`chosen` は（キャッシュ, NDF の保存先か）、`owned` は（作った `.venv` の装置番号と inode, 期限）。
 
     同期先は `--project` で worktree に固定し、環境は `UV_PROJECT_ENVIRONMENT` に作った `.venv` の絶対パスを渡して固定する
     （worktree が上位のワークスペースの中にあっても、上位の `.venv` を書き換えない）。同期先を変える環境変数は引き継がない。
     """
-    (cache, pass_env), (made, deadline) = chosen, owned
+    (cache, _ours), (made, deadline) = chosen, owned
     venv = worktree / ".venv"
-    # 同期先を変える環境変数は引き継がない。同期先は引数と `UV_PROJECT_ENVIRONMENT`（作った `.venv` の絶対パス）で固定する
-    dropped = {"UV_PROJECT_ENVIRONMENT", "UV_PROJECT", "UV_WORKING_DIR", "VIRTUAL_ENV", "UV_DRY_RUN"}
-    env = {k: v for k, v in os.environ.items() if k not in dropped}
+    # キャッシュは照会で確かめたパスを明示する。同期先は引数と `UV_PROJECT_ENVIRONMENT`（作った `.venv` の絶対パス）で固定する
+    env = _uv_env(cache)
     env["UV_PROJECT_ENVIRONMENT"] = str(venv.absolute())
-    if pass_env:
-        env["UV_CACHE_DIR"] = str(cache)
     cmd = ["uv", "sync", "--frozen", "--project", str(worktree), *NO_BUILD, NO_PYTHON_DOWNLOADS, *args]
     shown = " ".join(cmd)
     seconds = limits.value(POLICY, "seconds")
@@ -314,19 +312,20 @@ def _sync(worktree: Path, run: Run, args: tuple[str, ...], chosen: tuple[Path, b
     if done.returncode != 0:
         detail = f"{shown} が終了コード {done.returncode} で終わった（原因は worktree の根で同じコマンドを打って確かめる）"
         return _fail_cleaning(worktree, detail, made, cache)
-    mode = link_mode(worktree)
+    mode = link_mode()
     shared = linked(venv, mode)
     if shared is False:
         return Shared(
             SKIPPED,
-            f"uv がファイルを複写で入れ、キャッシュ {cache} と共有していない（uv の link-mode は {mode}。.venv はそのまま使える）",
+            f"uv がファイルを複写で入れ、キャッシュ {cache} と共有していない（UV_LINK_MODE は {mode}。.venv はそのまま使える）",
             cache,
             worktree,
         )
     if shared is None:
         return Shared(
-            PREPARED,
-            f"キャッシュ {cache} から link-mode {mode} で作った（コピーオンライトの共有はリンク数で確かめられない）",
+            UNVERIFIED,
+            f"キャッシュ {cache} を使って .venv を作ったが、共有できたかは確かめられない"
+            "（入ったファイルのリンク数が 1 で、コピーオンライトの複製か複写かを見分けられない。.venv はそのまま使える）",
             cache,
             worktree,
         )

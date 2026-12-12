@@ -153,7 +153,7 @@ graph TD
 
 | 名前 | 入力 | 出力 | 失敗の形 | 互換性 |
 | --- | --- | --- | --- | --- |
-| `ndf worktree create` | 変えない | 成功の `warnings` に、空きを読めなかったディレクトリと、依存物を共有しなかった理由を足す。`items` に `kind: uv_share` の 1 件（`result` は `prepared`・`skipped`・`failed`） | 空きが下限を下回れば `status: stopped`・`cause.kind: infra_wait`。`items` に確かめたファイルシステムごとの `kind: disk`（`name` はディレクトリ、`free_gib`・`floor_gib`、`result` は `low`・`ok`）。下限の設定の形が違えば `cause.kind: invalid` | 今の入力と返りのキーは変えない。止まり方が 1 つ増える |
+| `ndf worktree create` | 変えない | 成功の `warnings` に、空きを読めなかったディレクトリと、依存物を共有しなかった理由を足す。`items` に `kind: uv_share` の 1 件（`result` は `prepared`・`prepared_unverified`・`skipped`・`failed`。`prepared_unverified` は `.venv` を作ったが、キャッシュと共有できたかを確かめられなかったとき） | 空きが下限を下回れば `status: stopped`・`cause.kind: infra_wait`。`items` に確かめたファイルシステムごとの `kind: disk`（`name` はディレクトリ、`free_gib`・`floor_gib`、`result` は `low`・`ok`）。下限の設定の形が違えば `cause.kind: invalid` | 今の入力と返りのキーは変えない。止まり方が 1 つ増える |
 | `ndf refactor release --merged` | `--pr` の代わりに `--merged` を受ける（2 つは同時に渡せない）。`--work` は今と同じ | `items` に作業場所ごとの `kind: workspace`（`name` は作業場所のパス、`pr`、`result` は `removed`・`kept`・`open`、`kept` には `reason`）。`metrics` に `removed`・`kept` | PR の状態を読めなければ `status: stopped`・`cause.kind: transient`（何も消さない） | 新しいオプション。`--pr` の振る舞いは変えない |
 | レーンの起動の待ち（耐久ステップの結果） | — | `waiting.reason: disk` と `waiting.disks`（ディレクトリ・`free_gib`・`floor_gib` の並び） | 下限の設定の形が違えば `{"ok": false, "final": true, "detail": …}` | 待ちの理由に 1 つ足す。待ちを失敗に数えない扱いは変えない |
 | 計画のリクエスト `disk_low` | — | 中身は `kind: disk_low`・`lane: ""`・`detail`（空きと下限を GiB で示す文。書き方は「非機能の実現方式」の運用・保守性の行）・`disks`。マシンのディスクについての知らせで、特定のレーンのものではないので、`lane` は空にする。知らせのキー（同じ知らせを重ねて開かないよう、出した知らせを覚えておくための名前）は `disk_low` である | — | リクエストの種類に 1 つ足す |
@@ -237,7 +237,7 @@ sequenceDiagram
 ### 決定 2: 利用者の uv の設定を変えずにリンクさせるため、キャッシュは既定の位置が同じファイルシステムならそれを使い、違えばメインディレクトリの `.ndf/var/uv-cache` を使う
 
 - **質問**: worktree と同じファイルシステムのキャッシュを、どこに置くか
-- **選んだ案**: uv の既定のキャッシュ（`uv cache dir`）が worktree と同じファイルシステムなら、`UV_CACHE_DIR` を渡さずにそれを使う。違えば保存先の表に足す行 `uv-cache`（メインディレクトリの `.ndf/var/uv-cache`）を使う。どちらも worktree と別のファイルシステムなら（`NDF_WORKTREE_BASE` で作業場所を別のディスクへ移したときなど）共有せず、理由を警告に載せる
+- **選んだ案**: uv の既定のキャッシュ（`uv cache dir`）が worktree と同じファイルシステムなら、それを使う。既定のキャッシュは、worktree の中の uv の設定（PR が変えうる `cache-dir`）を読まないよう、環境変数と利用者・システムの設定だけで求め、同期では `UV_CACHE_DIR` で明示する。違えば保存先の表に足す行 `uv-cache`（メインディレクトリの `.ndf/var/uv-cache`）を使う。どちらも worktree と別のファイルシステムなら（`NDF_WORKTREE_BASE` で作業場所を別のディスクへ移したときなど）共有せず、理由を警告に載せる
 - 採らなかった案: いつも NDF のキャッシュを使う（既定のキャッシュでリンクできる環境でも、同じパッケージをもう 1 つ持つ）
 - 採らなかった案: 利用者の uv の設定ファイル（`~/.config/uv/uv.toml`）に `cache-dir` を書く（利用者のローカル環境を黙って書き換える。共通原則の C6「利用者のローカル環境を黙って書き換える」操作は必ず人の承認を要する）
 - **代償**: 既定のキャッシュと別のファイルシステムの環境では、パッケージをキャッシュ 2 か所に持つ（2026-12-01 のこのリポジトリでは約 450 MB を 1 回）

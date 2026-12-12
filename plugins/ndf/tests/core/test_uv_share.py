@@ -80,7 +80,6 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(uv_share, "sync_args", lambda cwd: fake.args if fake.args is not None else ())
     for name in ("UV_PROJECT_ENVIRONMENT", "UV_PYTHON", "UV_LINK_MODE"):
         monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     return fake
 
 
@@ -108,7 +107,7 @@ def test_share_deps_appends_configured_args_after_frozen_in_order(env):
     assert run.syncs()[0].cmd[-2:] == ["--all-extras", "--group=lint"]
 
 
-def test_share_deps_pins_project_environment_to_its_venv_and_keeps_default_cache(env, monkeypatch):
+def test_share_deps_pins_project_environment_and_passes_checked_default_cache(env, monkeypatch):
     # 上位のワークスペースの中でも、作った .venv の絶対パスへ固定して上位の .venv を書き換えない
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "/elsewhere/venv")
     monkeypatch.setenv("UV_WORKING_DIR", "/elsewhere")
@@ -120,7 +119,19 @@ def test_share_deps_pins_project_environment_to_its_venv_and_keeps_default_cache
     assert sync_env["UV_PROJECT_ENVIRONMENT"] == str((env.wt / ".venv").absolute())
     assert "UV_WORKING_DIR" not in sync_env
     assert "VIRTUAL_ENV" not in sync_env
-    assert "UV_CACHE_DIR" not in sync_env
+    # 照会で確かめた既定のキャッシュも明示し、worktree の設定の cache-dir を同期で使わせない
+    assert sync_env["UV_CACHE_DIR"] == str(env.default_cache)
+
+
+def test_share_deps_queries_cache_outside_worktree_with_same_env_as_sync(env, monkeypatch):
+    # worktree の uv の設定（cache-dir）を照会で読まず、照会と同期で UV_WORKING_DIR などをそろえて外す
+    monkeypatch.setenv("UV_WORKING_DIR", "/elsewhere")
+    run = FakeRun(cache=_cache(env))
+    uv_share.share_deps(env.wt, run)
+    query, sync = run.calls
+    assert query.cwd == Path(env.wt.anchor)
+    assert "UV_WORKING_DIR" not in query.env
+    assert "UV_WORKING_DIR" not in sync.env
 
 
 def test_share_deps_passes_python_version_from_python_version_file(env):
@@ -205,15 +216,8 @@ class Copying(FakeRun):
         return super().__call__(cmd, **kwargs)
 
 
-@pytest.mark.parametrize("how", ["env", "user-config", "project-config"])
-def test_share_deps_skips_and_warns_when_link_mode_copy_is_set(env, monkeypatch, tmp_path, how):
-    if how == "env":
-        monkeypatch.setenv("UV_LINK_MODE", "copy")
-    elif how == "user-config":
-        (tmp_path / "config" / "uv").mkdir(parents=True)
-        (tmp_path / "config" / "uv" / "uv.toml").write_text('link-mode = "copy"\n', encoding="utf-8")
-    else:
-        (env.wt / "uv.toml").write_text('link-mode = "copy"\n', encoding="utf-8")
+def test_share_deps_skips_and_warns_when_uv_link_mode_is_copy(env, monkeypatch):
+    monkeypatch.setenv("UV_LINK_MODE", "copy")
     site = env.wt / ".venv" / "lib" / "python3.13" / "site-packages"
     got = uv_share.share_deps(env.wt, Copying(site, cache=_cache(env)))
     assert got.result == uv_share.SKIPPED
@@ -221,13 +225,17 @@ def test_share_deps_skips_and_warns_when_link_mode_copy_is_set(env, monkeypatch,
     assert (site / "six.py").exists()
 
 
-def test_share_deps_prepared_without_warning_when_clone_leaves_link_count_one(env, monkeypatch):
-    # uv の既定は Linux でも clone で、コピーオンライトの複製はリンク数 1 のまま共有する
-    monkeypatch.setattr(uv_share.sys, "platform", "linux")
+@pytest.mark.parametrize("mode", [None, "clone"])
+def test_share_deps_unverified_without_warning_when_link_count_is_one(env, monkeypatch, mode):
+    # clone（コピーオンライトの複製）も複写もリンク数 1 で、設定ファイルの link-mode は読まないので共有を確かめられない
+    if mode:
+        monkeypatch.setenv("UV_LINK_MODE", mode)
+    (env.wt / "uv.toml").write_text('link-mode = "hardlink"\n', encoding="utf-8")
     site = env.wt / ".venv" / "lib" / "python3.13" / "site-packages"
     got = uv_share.share_deps(env.wt, Copying(site, cache=_cache(env)))
-    assert got.result == uv_share.PREPARED
+    assert got.result == uv_share.UNVERIFIED
     assert got.warning() is None
+    assert (site / "six.py").exists()
 
 
 def test_share_deps_skips_when_hardlink_mode_fell_back_to_copy(env, monkeypatch):
