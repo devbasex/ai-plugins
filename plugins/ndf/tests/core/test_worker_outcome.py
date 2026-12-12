@@ -155,9 +155,8 @@ def _cr_report(items):
 
 
 def _cr_checked(items):
-    # 結果 JSON の outputs の語彙に change_request を足す作業は別の単位。ここでは確かめた後の値を直接組む
-    report = _cr_report(items)
-    return worker_outcome.Checked(report, dict(report["outputs"]), ())
+    # `ndf worker run --require-output change_request` と同じ順で、担当が書いた結果ファイルを必須の出力の確かめに通す
+    return worker_outcome.require_outputs(_cr_report(items), ["change_request"])
 
 
 def _cr_mask(texts):
@@ -190,3 +189,5 @@ def test_guard_change_request_withholds_when_the_lookup_fails():
     checked = _cr_checked([{"finding": "A", "outcome": "fixed"}])
     got = worker_outcome.guard_change_request(checked, lambda texts: None)
     assert got.outputs["change_request"]["items"][0]["withheld"] is True
+    out = worker_outcome.checked_outcome("design", Path("/r.json"), got, [], {"attempts": 1})
+    assert out["status"] == "ok" and result.errors(out) == []

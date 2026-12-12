@@ -25,9 +25,31 @@
     "release_bundle": {"type": "string", "allOf": [{"pattern": "^[1-9][0-9]*$"}, {"not": {"pattern": "[\\r\\n]"}}], "description": "本番へ入れたまとめの PR（上げるユニットが無いまとめ。#5119）の番号（正の整数の 10 進の文字列。正規表現の $ は末尾の改行の直前にも一致するので、改行を別に断る）。まとめの PR はリリース記録を持たないので release_pr の代わりに、まとめたリリースの回答をリリース承認ゲートが書く。デプロイの工程を手で終える確かめは、これがあって release_pr が無ければリリース記録を探さない"},
     "run": {"$ref": "#/$defs/run", "description": "1 回の作業を指す 12 桁の値。ステートマシンの作成が書く。新しいステートマシンは ID の SHA-256 の先頭 12 桁、--carry は引き継ぎ元の値。値を持たない旧いステートマシンは ID から導く（ndf.progress.requirements_stage.context_run）"},
     "requirements_docs": {"type": "array", "items": {"$ref": "#/$defs/requirements_doc"}, "description": "要求と受け入れ条件の工程が書いた要求仕様書のパスと内容の SHA-256 の組。作業（worker）の結果はパスの一覧（schemas/result.schema.json）で、工程の出力を照らすところ（工程を流すプラン・ndf progress new --requirements・finish・check）が、規約で照らす前にファイルを読んでこの組にする（ndf.progress.requirements_stage.checked_output）。作業場所の用意が移す対象を照らすのに読む"},
-    "gathered": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "すべての単位の PR をスプリントブランチへマージした時点のスプリントブランチのコミット。実装が書き、コードレビューはここから後のコミット（つなぎ目）だけを読む"}
+    "gathered": {"type": "string", "pattern": "^[0-9a-f]{40}$", "description": "すべての単位の PR をスプリントブランチへマージした時点のスプリントブランチのコミット。実装が書き、コードレビューはここから後のコミット（つなぎ目）だけを読む"},
+    "change_request": {"$ref": "#/$defs/change_request", "description": "設計承認ゲートの変更要求の指摘への処理の記録。文書を直す作業（design・design-check-fix）と cross-review が返し、承認ゲートの待ちが、指摘を反映したか見送ったかを判定する（#4431）"}
   },
   "$defs": {
+    "change_request": {
+      "type": "object",
+      "description": "変更要求の指摘ごとの処理の記録。項目どうしの条件（見送りは理由を持つ・withheld は NDF だけが書き、本文を null にする）は ndf.core.change_request.check_items が確かめ、外れた項目の名前を欠けに載せる",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "finding": {"type": ["string", "null"], "description": "指摘。公開範囲を照会できなかった項目は null"},
+              "outcome": {"type": "string", "description": "fixed（直した）か deferred（見送った）"},
+              "reason": {"type": ["string", "null"], "description": "見送りの理由"},
+              "withheld": {"type": "boolean", "description": "公開範囲を照会できず本文を保存しなかった印。担当は書かない"}
+            }
+          }
+        }
+      }
+    },
     "run": {"type": "string", "minLength": 12, "maxLength": 12, "pattern": "^[0-9a-f]{12}$", "description": "1 回の作業を指す 12 桁の値の形（文脈の run と ndf progress show の metrics.run が参照する）。Python の正規表現の $ は末尾の改行の直前にも一致するので、長さも 12 文字に限る"},
     "requirements_path": {"type": "string", "pattern": "^issues/issue-[1-9][0-9]*-requirements\\.md$", "description": "要求仕様書のリポジトリの根からのパス（ndf.core.issue_docs.requirements_path）"},
     "requirements_doc": {

@@ -42,7 +42,11 @@ def _item_errors(index: int, item: Any, guarded: bool) -> list[str]:
     if withheld:
         if not guarded:
             return [f"{where}.withheld は NDF が書く値で、担当は書けない（見送りの理由を reason に書く）"]
-        return [] if item.get("finding") is None and item.get("reason") is None else [f"{where} は withheld なので finding・reason は null にする"]
+        return (
+            []
+            if item.get("finding") is None and item.get("reason") is None
+            else [f"{where} は withheld なので finding・reason は null にする"]
+        )
     errs = [] if _filled(item.get("finding")) else [f"{where}.finding が無いか空"]
     if item["outcome"] == DEFERRED and not _filled(item.get("reason")):
         errs.append(f"{where} は {DEFERRED} なので reason（見送りの理由）が要る")
