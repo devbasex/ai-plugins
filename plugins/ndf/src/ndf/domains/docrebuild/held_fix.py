@@ -12,7 +12,7 @@ import contextlib
 import json
 import os
 import tempfile
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, Optional
@@ -27,6 +27,8 @@ from ndf.progress.gate import records
 RECORD, OUTSIDE = "reading-hold", "reading-outside"
 # 公開前の検査で保留にした種類（`Hold.kind`）
 MASKED, NEW_IDENTIFIER = "masked", "new_identifier"
+# 中身を変えうる Git 属性。`_REWRITING` は文書ごとのコマンドと文字コードで変え、`_LINE_ENDING` は CRLF を LF にするだけである
+_REWRITING, _LINE_ENDING = ("filter", "ident", "working-tree-encoding"), ("text", "eol", "crlf")
 
 
 class HeldScope(NamedTuple):
@@ -296,6 +298,40 @@ def _held_by_checks(
     return Hold(NEW_IDENTIFIER, tuple(hits)) if hits else None
 
 
+def _copies(directory: Path, contents: Iterable[bytes]) -> list[str]:
+    """`contents` を `directory`（作る）の下のファイルへ順に書き、その絶対パスを返す。"""
+    directory.mkdir()
+    paths = []
+    for i, data in enumerate(contents):
+        (directory / str(i)).write_bytes(data)
+        paths.append(str(directory / str(i)))
+    return paths
+
+
+def _converted(top: git.Git, shared: Path, tmp: Path, raw: Mapping[str, bytes]) -> dict[str, tuple[str, bytes]]:
+    """`git add` の変換で中身が変わりうる文書の、変換後の（blob の id、中身）。blob は `tmp` の下の一時のオブジェクトストアに作る。
+
+    git の起動を減らすため、変換の要らない文書は渡さず、改行の設定だけが効く文書は 1 回でまとめて渡す。属性のある文書だけを、
+    属性を引くパスを添えて 1 件ずつ渡す。"""
+    attributes = drive.attributes(top, list(raw), [*_REWRITING, *_LINE_ENDING])
+    crlf = {path for path, data in raw.items() if b"\r\n" in data}
+    single = [path for path, found in attributes.items() if (path in crlf and found) or any(name in found for name in _REWRITING)]
+    batch = [path for path in raw if path in crlf and path not in single]
+    if not single and not batch:
+        return {}
+    objects = tmp / "objects"
+    objects.mkdir()
+    env = object_store_env(objects, shared.resolve())
+    isolated = replace(top, env=env if top.env is None else {**top.env, **env})
+    ids = {path: drive.converted_blob(isolated, path, raw[path]) for path in single}
+    if batch:
+        ids.update(zip(batch, drive.written_blobs(isolated, _copies(tmp / "raw", (raw[path] for path in batch))), strict=True))
+    made = {path: (blob, data) for (path, blob), data in zip(ids.items(), isolated.blobs(*ids.values()), strict=True) if data is not None}
+    if len(made) != len(ids):
+        raise drive.Precondition("検査する中身を一時のオブジェクトストアから読めない")
+    return made
+
+
 def public_check(
     g: git.Git,
     scratch: Path,
@@ -308,8 +344,7 @@ def public_check(
 
     作業ファイルは 1 回だけ、リンクをたどらずに読み、そのバイト列を先に検査する。clean フィルタには、Git LFS のように中身を別の
     ストアへ写してポインタを返すものがあり、フィルタを起動した後では、写った中身を検査も隔離もできないためである。通ったら、同じ
-    バイト列に通常の `git add` と同じ変換（clean フィルタ・改行・属性）を当てた blob を、`scratch` の下の一時のオブジェクトストアに作る。
-    変換で中身が変わった文書は blob も検査する。共有のストアへ書くのは通った後だけである（保留した値を、作業場所の外に残さない）。
+    バイト列に通常の `git add` と同じ変換（clean フィルタ・改行・属性）を当て（`_converted`）、中身が変わった文書は変換後も検査する。共有のストアへ書くのは通った後だけである（保留した値を、作業場所の外に残さない）。
     """
     if not candidates:
         return {}, None
@@ -326,22 +361,13 @@ def public_check(
         return {}, hold
     scratch.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="public-check-", dir=scratch.resolve()) as tmp:
-        objects, files = Path(tmp, "objects"), Path(tmp, "files")
-        objects.mkdir()
-        files.mkdir()
-        env = object_store_env(objects, shared.resolve())
-        isolated = replace(top, env=env if top.env is None else {**top.env, **env})
-        ids = {path: drive.converted_blob(isolated, path, data) for path, data in raw.items()}
-        contents = {path: data for path, data in zip(ids, isolated.blobs(*ids.values()), strict=True) if data is not None}
-        if len(contents) != len(ids):
-            raise drive.Precondition("検査する中身を一時のオブジェクトストアから読めない")
-        converted = {path: data for path, data in contents.items() if _lf(data) != _lf(raw[path])}
-        hold = _held_by_checks(converted, before, known, guard) if converted else None
+        made = _converted(top, shared, Path(tmp), raw)
+        changed = {path: data for path, (_, data) in made.items() if _lf(data) != _lf(raw[path])}
+        hold = _held_by_checks(changed, before, known, guard) if changed else None
         if hold is not None:
             return {}, hold
-        copies = [files / str(i) for i in range(len(contents))]
-        for copy, data in zip(copies, contents.values(), strict=True):
-            copy.write_bytes(data)
-        if drive.written_blobs(top, [str(copy) for copy in copies], "--no-filters") != list(ids.values()):
+        contents = [made[path][1] if path in made else data for path, data in raw.items()]
+        ids = dict(zip(raw, drive.written_blobs(top, _copies(Path(tmp, "files"), contents), "--no-filters"), strict=True))
+        if any(ids[path] != blob for path, (blob, _) in made.items()):
             raise drive.Precondition("検査した中身と同じ blob を書けなかった。もう一度打つ")
         return ids, None

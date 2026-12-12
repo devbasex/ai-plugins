@@ -109,6 +109,17 @@ def converted_blob(g: git.Git, path: str, data: bytes) -> str:
     return g.run_bytes("hash-object", "-w", "--stdin", f"--path={path}", stdin=data).decode("ascii").strip()
 
 
+def attributes(g: git.Git, paths: Sequence[str], names: Sequence[str]) -> dict[str, dict[str, str]]:
+    """文書ごとの、`names` のうち指定のある Git 属性の値（`-text` のように外したものは `unset`）。git の起動は 1 回。"""
+    stdin = "".join(f"{path}\0" for path in paths).encode("utf-8", git.SURROGATE)
+    fields = g.run_bytes("check-attr", "-z", "--stdin", *names, stdin=stdin).decode("utf-8", git.SURROGATE).split("\0")[:-1]
+    found: dict[str, dict[str, str]] = {path: {} for path in paths}
+    for path, name, value in zip(fields[::3], fields[1::3], fields[2::3], strict=True):
+        if value != "unspecified":
+            found[path][name] = value
+    return found
+
+
 def diff_paths(g: git.Git, start: str, head: str) -> list[str]:
     """3 ドット差分（分岐点から `head` まで）の、消していないパス。分岐点が無い・git の失敗は `Precondition`。"""
     done = g.attempt("diff", "--name-only", "-z", "--diff-filter=d", f"{start}...{head}", "--")

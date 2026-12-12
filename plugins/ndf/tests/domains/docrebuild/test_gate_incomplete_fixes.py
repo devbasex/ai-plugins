@@ -488,6 +488,9 @@ def test_public_check_writes_nothing_when_the_visibility_cannot_be_read(repo: Pa
         "db.corp.network",
         "DB.INTERNAL.EXAMPLE.NET",
         "db-1.prod",
+        "db.prod",
+        "::ffff:192.0.2.1",
+        "https://docs.example.com/guide/社内?q=設定",
         "shop.example.co.in",
     ],
 )
@@ -503,7 +506,9 @@ def test_new_identifiers_returns_only_what_is_not_known(identifier: str) -> None
         ("10.1.2.3", "10.1.2.34"),
         ("https://docs.example.com/guide", "https://docs.example.com/guide/public"),
         ("https://docs.example.com/guide", "https://docs.example.com/guide?a=1"),
+        ("https://docs.example.com/guide/社内", "https://docs.example.com/guide/ と https://docs.example.com/guide/公開"),
         ("/srv/app", "/srv/app/config"),
+        ("::ffff:192.0.2.2", "::ffff:192.0.2.1 と 192.0.2.2"),
         ("acme/secret", "acme/secret-repo"),
     ],
 )
@@ -518,6 +523,10 @@ def test_new_identifiers_does_not_take_a_prefix_of_a_known_value_as_known(identi
         ("接続先はfd00::1234を使う。", "fd00::1234"),
         ("fd00::1: 社内の接続先", "fd00::1"),
         ("gateway.info:8443 へつなぐ。", "gateway.info"),
+        ("接続先は *.corp.example.net である。", "corp.example.net"),
+        ("[手順](https://docs.example.com/guide/a_(社内（案）))を読む。", "https://docs.example.com/guide/a_(社内（案）)"),
+        ("（https://docs.example.com/guide/社内）を読む。", "https://docs.example.com/guide/社内"),
+        ("[https://docs.example.com/guide](https://docs.example.com/guide) を読む。", "https://docs.example.com/guide"),
         ("一覧は **https://docs.example.com/guide** にある。", "https://docs.example.com/guide"),
     ],
 )
@@ -534,7 +543,7 @@ def test_new_identifiers_compares_hosts_and_repositories_without_case() -> None:
     "line",
     [
         "`plugins/ndf/src/gate.py` と `design.md`・`settings.local.json` を直す。",
-        "`ndf.domains.docrebuild` の `logger.info` と `values[::2]`・`rows[1::2]`・`grid[:, ::2]`・`subprocess.run` を使う。",
+        "`held_fix.public_check` の `run.publish()` と `logger.info` と `values[::2]`・`rows[1::2]`・`grid[:, ::2]`・`subprocess.run` を使う。",
         "`cross-review.toml` と `README.MD` と `docs/design.md` と `plugins/ndf/` を直す。CI/CD は 1/2 だけ。",
         "保存/読み出し/削除の 3 つ。バージョンは 10.17.51、時刻は 12:34:56。</details>",
         "`/ndf:pr` を打つ。`.ndf/project.json` と `../a/b` は相対パス。",

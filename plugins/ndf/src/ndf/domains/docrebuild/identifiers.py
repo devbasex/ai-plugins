@@ -11,7 +11,7 @@ import contextlib
 import ipaddress
 import re
 from collections.abc import Iterable, Iterator, Sequence
-from typing import NamedTuple, Optional
+from typing import NamedTuple
 
 from ndf.adapters.publish import repo_refs
 
@@ -24,37 +24,40 @@ class _Found(NamedTuple):
     text: str
 
 
-# ファイル名の拡張子。国別などのトップレベルドメインと同じ綴り（`md`・`py`・`sh`・`rs`）もファイル名として読む
+# ファイル名とみなす末尾の語。`md`・`py`・`sh`・`rs` は国別のトップレベルドメインでもあるが、文書に多いファイル名として読む。
+# 環境の名前などホスト名の末尾になりうる語（`old`・`env`・`sample`・`so`）は入れない
 _FILE_EXTENSIONS = frozenset(
-    "md mdx txt rst adoc csv tsv log lock json jsonl json5 toml yaml yml ini cfg conf env xml html htm css scss svg png jpg jpeg gif webp "
-    "pdf py pyi pyc ipynb js jsx mjs cjs ts tsx vue sh bash zsh bats rs rb pl pm ps cc cpp hpp java kt swift php sql tf mk ml mm so "
-    "zip gz tar tgz patch diff bundle sample example tmp bak old orig".split()
+    "md mdx txt rst adoc csv tsv log lock json jsonl json5 toml yaml yml ini cfg conf xml html htm css scss svg png jpg jpeg gif webp "
+    "pdf py pyi pyc ipynb js jsx mjs cjs ts tsx vue sh bash zsh bats rs rb cpp hpp java kt swift php sql "
+    "zip gz tar tgz patch diff".split()
 )
-# 文脈によらずホスト名とみなす末尾の語。コードの名前（`logger.info`・`subprocess.run`・`match.group`）と同じ綴りの語は入れず、
-# `_is_host` がほかの手がかり（ポート番号・ハイフン・2 語の末尾）で見分ける
-_HOST_SUFFIXES = frozenset(
-    # 汎用
-    "com net org edu gov mil int arpa biz xyz io dev app ai cloud tech online site website shop blog wiki network systems solutions "
-    "services agency digital company technology software hosting academy consulting engineering "
-    # 組織の内側と、公開の DNS に無い名前
-    "local localdomain internal intranet intra lan corp onion consul svc "
-    # 国別（コードの名前・拡張子と同じ綴りの語を除く）
-    "ac ad ae af ag al am ao aq ar au aw az ba bb bd be bf bg bh bi bj bm bn bo br bs bt bw bz ca cf cg ch ci ck cl cm cn co cr cu "
-    "cv cw cx cy cz de dj dk dm dz ec ee eg er es et eu fi fj fk fm fo fr ga gb gd gf gg gh gi gl gm gn gp gq gr gs gu gw gy hk hm hn "
-    "hr ht hu ie il im io iq ir it je jm jo jp ke kg kh ki km kn kp kr kw ky kz la lb lc li lk lr lu lv ly ma mc me mg mh mn mo mp mq "
-    "mr mt mu mw mx mz na nc nf ng ni nl nr nu nz om pa pe pf pg ph pk pn pt pw qa ro ru rw sa sb sc sd se sg si sk sl sm sn "
-    "sr ss su sv sx sy sz tc tg tj tk tl tm tn tt tv tw tz ua ug uk us uy uz va vc ve vg vn vu wf ws ye yt za zm zw".split()
+# ホスト名とみなさないコードの名前。ここに無い名前は、`()` が続くとき（`foo.bar()`）だけコードとみなす
+_CODE_NAMES = frozenset(
+    "logger.debug logger.info logger.warning logger.error json.dumps json.loads os.path os.path.join os.environ sys.argv sys.path "
+    "sys.exit subprocess.run".split()
 )
 # 国別の末尾の前に置く語（`example.co.in`・`example.com.py`）
 _SECOND_LEVEL = frozenset("com co net org gov edu ac go or ne".split())
 
-# URL（引用符・括弧・`|`・日本語の手前まで）
-_URL = re.compile(r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://[!#-&*-;=?-\[\]-_a-{}~]+")
+# 文の終わりの句読点と、強調の `*`
+_TRAILING_MARKS = ".,;:!?*"
+_URL_START = re.compile(r"(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]*://")
+# URL を囲む記号と、その終わり。囲まれた URL は、日本語や全角の括弧も終わりの記号まで値に含める
+_URL_CLOSERS = {"<": ">", "`": "`", '"': '"', "'": "'"}
+_LINK_OPENER = "]("
+# 囲まれていない URL を終わらせる、文の側の記号
+_PROSE_STOPS = frozenset('<>`"|、。，．・；：！？「」『』（）【】〈〉《》［］｛｝“”…')
+_BRACKETS = {")": "(", "]": "[", "}": "{"}
 _DOTTED = re.compile(
-    r"(?<![A-Za-z0-9_.-])(?P<name>(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z][A-Za-z0-9-]+)(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])(?P<port>:\d{2,5}(?!\d))?"
+    r"(?<![A-Za-z0-9_-])(?<![A-Za-z0-9_]\.)(?P<name>(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z][A-Za-z0-9-]+)(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9])"
+    r"(?P<call>\(\))?"
 )
-_IPV4 = re.compile(r"(?<![A-Za-z0-9_.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![A-Za-z0-9_])(?!\.\d)", re.ASCII)
-_IPV6 = re.compile(r"(?<![A-Za-z0-9_:.])[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7}(?![A-Za-z0-9_:])")
+_IPV4_VALUE = r"(?:(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(?![A-Za-z0-9_])(?!\.[0-9])"
+_IPV4 = re.compile(r"(?<![A-Za-z0-9_.])" + _IPV4_VALUE)
+# 末尾に IPv4 を埋め込んだ形（`::ffff:192.0.2.1`）を先に試し、全体を 1 つのアドレスとして読む
+_IPV6 = re.compile(
+    r"(?<![A-Za-z0-9_:.])[0-9A-Fa-f]{0,4}(?:(?::[0-9A-Fa-f]{0,4}){1,6}:" + _IPV4_VALUE + r"|(?::[0-9A-Fa-f]{0,4}){2,7}(?![A-Za-z0-9_:]))"
+)
 # 識別子か閉じ括弧に続く `[` がまだ閉じていない（添字・スライスの中）
 _SUBSCRIPT = re.compile(r"[A-Za-z0-9_)\]]\[[^\[\]]*$")
 # スライス式の要素になりうる並び。数字と英字の混ざった `fd00` は数えない
@@ -74,20 +77,43 @@ _REPO_NAME = re.compile(r"(?<![A-Za-z0-9_./~$-])(?P<repo>[A-Za-z0-9][A-Za-z0-9-]
 _SLASHED_WORDS = frozenset(("and/or", "n/a", "i/o", "a/b", "ci/cd", "tcp/ip"))
 
 
-def _is_host(name: str, port: Optional[str]) -> bool:
-    """ドットでつないだ名前 `name` がホスト名か。ファイル名とコードの名前（`gate.py`・`logger.info`）なら偽。"""
+def _url_end(line: str, start: int, body: int) -> int:
+    """`start` から始まる URL の終わり。`body` は `://` の後ろ。囲む記号か、開いていない括弧か、文の側の記号の手前までとする。"""
+    closer = _URL_CLOSERS.get(line[start - 1 : start])
+    stops = frozenset(closer) if closer else frozenset() if line[:start].endswith(_LINK_OPENER) else _PROSE_STOPS
+    opened: list[str] = []
+    for at in range(body, len(line)):
+        char = line[at]
+        if char.isspace() or char in stops:
+            return at
+        if closer is None and char in _BRACKETS.values():
+            opened.append(char)
+        elif closer is None and char in _BRACKETS:
+            if not opened or opened.pop() != _BRACKETS[char]:
+                return at
+    return len(line)
+
+
+def _urls(line: str) -> Iterator[_Found]:
+    """URL。日本語を含むパスとクエリも値に含める。空白を置かずに続く文（`https://…/guideを読む`）は区別できないので、値に含める。"""
+    for m in _URL_START.finditer(line):
+        text = line[m.start() : _url_end(line, m.start(), m.end())].rstrip(_TRAILING_MARKS)
+        yield _Found("url", text, text)
+
+
+def _is_host(name: str, *, called: bool) -> bool:
+    """ドットでつないだ名前 `name` がホスト名か。ファイル名・コードの名前と分かるものだけを除く。`called` は `()` が続くこと。
+
+    `db.prod` と `config.prod` は形では区別できないので、どちらもホスト名として数える。"""
     *labels, last = name.lower().split(".")
-    if last in _HOST_SUFFIXES or last.startswith("xn--"):
-        return True
     if len(labels) > 1 and labels[-1] in _SECOND_LEVEL and len(last) == 2:
         return True
-    # 一覧に無い末尾は、コードの名前に使えないハイフンかポート番号があればホスト名とみなす
-    return last not in _FILE_EXTENSIONS and (port is not None or any("-" in label for label in labels))
+    return not (called or last in _FILE_EXTENSIONS or name in _CODE_NAMES)
 
 
 def _hosts(line: str) -> Iterator[_Found]:
     for m in _DOTTED.finditer(line):
-        if _is_host(m["name"], m["port"]):
+        if _is_host(m["name"], called=m["call"] is not None):
             yield _Found("host", m["name"].lower(), m["name"])
 
 
@@ -117,26 +143,16 @@ def _repos(line: str) -> Iterator[_Found]:
     yield from (_Found("repo", name.lower().removesuffix(".git"), name) for name in names)
 
 
-def _without_trailing_marks(text: str) -> str:
-    """文の終わりの句読点・強調の `*`・リンクの文字列を閉じる `]` を除いた値。"""
-    text = text.rstrip(".,;:!?*")
-    return text.rstrip("].,;:!?*") if "[" not in text else text
-
-
 def _identifiers(lines: Iterable[str]) -> Iterator[_Found]:
     """行の中の識別子。種類の順に返し、重なりは除かない。"""
     for line in lines:
-        for m in _URL.finditer(line):
-            yield _Found("url", _without_trailing_marks(m[0]), _without_trailing_marks(m[0]))
+        yield from _urls(line)
         yield from _hosts(line)
         yield from (_Found("ip", m[0], m[0]) for m in _IPV4.finditer(line))
         yield from _ipv6(line)
         yield from (_Found("email", m[0].lower(), m[0]) for m in _EMAIL.finditer(line))
-        yield from (
-            _Found("path", _without_trailing_marks(m[0]), _without_trailing_marks(m[0]))
-            for pattern in _PATHS
-            for m in pattern.finditer(line)
-        )
+        paths = (m[0].rstrip(_TRAILING_MARKS) for pattern in _PATHS for m in pattern.finditer(line))
+        yield from (_Found("path", path, path) for path in paths)
         yield from _repos(line)
 
 
