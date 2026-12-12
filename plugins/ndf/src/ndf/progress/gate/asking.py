@@ -431,7 +431,14 @@ def mvv_lines(out: Optional[Mapping[str, Any]], gate: str, pr: Optional[int], he
         lines += ["- 省かない理由:", *[f"  - {w}" for w in why or ["（無し）"]]]
     else:
         lines.append(f"- 省かない理由 {len(why)} 件")
-    return [*lines, *_holds_lines(out, gate, private), *_where_lines(out, private)]
+    return [*lines, *_holds_lines(out, gate, private), *_where_lines(out, private), *_exempt_section(out)]
+
+
+def _exempt_section(out: Mapping[str, Any]) -> list[str]:
+    """当たらない判定の小見出しと一覧（欄の末尾に置く。#5037）。残す形は決まった値と番号だけなので、保存先の閲覧範囲によらず載せる。"""
+    held = out.get(model.MVV_DEFINITION_KEY)
+    lines = model.exempt_lines(model.exempt_view(out.get("verdict")), str(held.get("repo")) if isinstance(held, dict) else "")
+    return ["", *lines] if lines else []
 
 
 def _release_wait(v: run.View, q: Question) -> Optional[Mapping[str, Any]]:

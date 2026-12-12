@@ -20,6 +20,25 @@
     "reasons": {"type": "array", "items": {"type": "string"}, "description": "判定の理由"},
     "boundary": {"type": "array", "items": {"type": "string"}, "description": "当たるレッドライン"},
     "basis": {"type": "array", "items": {"type": "string"}, "description": "根拠にした項目"},
+    "exempted": {
+      "type": "array",
+      "description": "当たらない判定を残す形（ndf.progress.gate.checks.judge_exemptions）。環境は定義の中の番号で、名前を書かない。定義に合わない要素は item と matched だけを持つ",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "matched"],
+        "properties": {
+          "item": {"type": "string", "description": "共通原則の番号（C1〜C4）。形に合わなければ空"},
+          "environment": {"type": "integer", "minimum": 0, "description": "定義の中の環境の番号"},
+          "target": {"type": "integer", "minimum": 0, "description": "その環境の対象の番号"},
+          "operation": {"type": "string", "description": "操作の種類"},
+          "matched_by": {"type": "string", "description": "対象との一致の確かめ方"},
+          "restore": {"type": "string", "description": "戻し方"},
+          "matched": {"type": "boolean", "description": "定義に合ったか"}
+        }
+      }
+    },
+    "exempted_commit": {"type": "string", "description": "当たらない判定の突き合わせに使った定義を読んだコミット。定義を読めなければ空"},
     "usd": {"type": ["number", "null"], "description": "判定の費用（USD）。取れなければ null"},
     "seconds": {"type": ["number", "null"], "description": "判定の秒"},
     "pr": {"type": "integer", "description": "レビューした PR の番号"},

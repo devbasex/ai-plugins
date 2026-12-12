@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from ndf.domains.records import mvv_gate
+from ndf.domains.records import mvv, mvv_gate
 from ndf.progress.gate.checks import MvvFacts, may_skip
 
 SHA = "a" * 64
@@ -27,5 +27,6 @@ def test_the_judge_is_told_that_everything_applies_while_no_definition_is_matche
     """定義と突き合わせない判定の材料には、当たる範囲の条件を載せず「すべて当たる」だけを載せる（#5037）。"""
     from ndf.domains.records import environments_decide as ed
 
-    material = mvv_gate._judge_inputs("design", 1, "# MVV", "未公開環境の認可だけを変える", [])["material"]
+    scope = ed.block(mvv.principles_text(), ed.definition_of(None))
+    material = mvv_gate._judge_inputs("design", 1, "# MVV", "未公開環境の認可だけを変える", [], scope)["material"]
     assert ed.ALL_APPLY in material and "未公開環境の中だけに残る" not in material

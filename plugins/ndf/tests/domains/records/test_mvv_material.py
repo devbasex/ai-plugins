@@ -89,8 +89,9 @@ def test_facts_from_pr_takes_claimed_from_the_new_body_in_first_seen_order() -> 
 
 
 def test_prompt_lists_every_redline_before_the_materials() -> None:
-    text = mm.prompt({"C4": "戻せない操作", "P1": "取得元の規則"}, {"設計": "既定で強制 push する"})
-    assert text.index("- C4: 戻せない操作") < text.index("- P1: 取得元の規則") < text.index("## 設計")
+    text = mm.prompt({"C4": "戻せない操作", "P1": "取得元の規則"}, "当たる範囲の文", {"設計": "既定で強制 push する"})
+    # 当たる範囲と定義のブロックは一覧の直後、ほかの材料の前に置く（#5037 の条件 9）
+    assert text.index("- C4: 戻せない操作") < text.index("- P1: 取得元の規則") < text.index("当たる範囲の文") < text.index("## 設計")
 
 
 class _Hub:

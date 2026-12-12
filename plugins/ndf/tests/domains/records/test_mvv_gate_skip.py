@@ -19,7 +19,7 @@ from ndf.progress.gate.checks import MvvFacts
 SHA = "a" * 64
 FACTS = MvvFacts(status="approved", current=SHA, approved=SHA, referenced=SHA, mode="standard")
 NO_REF_FACTS = replace(FACTS, referenced=None)
-FOLLOW = {"verdict": "follow", "reasons": ["Value 1 に沿う"], "boundary": [], "basis": ["Value 1"]}
+FOLLOW = {"verdict": "follow", "reasons": ["Value 1 に沿う"], "boundary": [], "basis": ["Value 1"], "exempted": []}
 REDLINE_VERDICT = {**FOLLOW, "boundary": ["C4 の削除"]}
 
 REDLINE = "レッドラインに当たる: C4 の削除"

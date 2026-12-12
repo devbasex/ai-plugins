@@ -134,11 +134,13 @@ def test_a_github_failure_keeps_the_gate_for_every_design_document(repo: Path) -
     assert "zz-fake-secret-88" not in json.dumps(out, ensure_ascii=False)
 
 
-def test_the_table_is_not_read_when_the_gate_is_kept_anyway(repo: Path) -> None:
-    """省けない判定（レッドラインを挙げた・差分に設計文書が無い）では、表を読む要求を送らない。"""
+def test_the_table_is_not_a_reason_when_the_gate_is_kept_anyway(repo: Path) -> None:
+    """省けない判定（レッドラインを挙げた）では、表を省かない理由に足さない。差分に設計文書が無ければ、本文を読まない。
+
+    本文は定義と同じ 1 回の要求で判定の前に読むので（#5037）、省けない判定でも要求の数は変わらない。"""
     redline = {**FOLLOW, "boundary": ["C7: 設定を書き換える"]}
     out, hub = _gate_with(repo, _design_case({DESIGN_DOC: TABLE_C7}), redline)
-    assert out["skip"] is False and hub.selections == []
+    assert (out["skip"], out["why"], hub.requests) == (False, ["レッドラインに当たる: C7: 設定を書き換える"], 1)
     out, hub = _gate_with(repo, {**DOCS, "blobs": {}})
     assert out["skip"] is True and hub.selections == []
 

@@ -186,6 +186,21 @@ def test_the_mvv_lines_match_the_verdict_to_the_question_and_carry_no_citation(c
     assert mvv_decide.citation_errors(rows, {11: ["Value 1", "Value 4"]}) == []
 
 
+KEPT = {"item": "C4", "environment": 0, "target": 1, "operation": "delete", "matched_by": "host", "restore": "rerun", "matched": True}
+
+
+@pytest.mark.parametrize("private", [True, False])
+def test_the_material_lists_the_exemptions_in_the_kept_form(private):
+    """#5037 の条件 14: 残す形は決まった値と番号だけなので、閲覧範囲を限れない保存先でも承認資料に載せる。"""
+    verdict = {**judged()["verdict"], "exempted": [KEPT, {"item": "C3", "matched": False}], "exempted_commit": "c" * 40}
+    out = judged(verdict=verdict, environments={"state": "defined", "commit": "c" * 40, "repo": "o/r"})
+    text = "\n".join(gate.mvv_lines(out if private else model.mvv_stored_view(out), "design", 7, "h1", private=private))
+    assert f"https://github.com/o/r/blob/{'c' * 40}/.ndf/environments.json" in text
+    assert "- 当たらない判定: C4・環境 0・対象 1・`delete`・`host`・`rerun`" in text and "当たらない判定（C3）: 定義に合わない" in text
+    none = judged(verdict={**verdict, "exempted": []})
+    assert "当たらない判定" not in "\n".join(gate.mvv_lines(none, "design", 7, "h1", private=private))
+
+
 def test_the_stored_view_keeps_counts_and_every_mark_of_the_verdict():
     held = judged(skip=True, stopped_by={"kind": "pr_moved", "text": "定型文"}, why=["w1", "w2", "w3"])
     got, w = model.mvv_stored_view(held), model.MVV_WITHHELD

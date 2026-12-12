@@ -33,7 +33,10 @@ from ._mvv_gate_records import failures as _failures
 
 BODY = "# MVV\n\n## 必ず人の承認が要る操作\n\n| # | 操作 | 理由 |\n| --- | --- | --- |\n| P1 | リリース対象の取得元・バージョンの規則を変える | 利用者全員に効く |\n"
 SHA = hashlib.sha256(BODY.encode("utf-8")).hexdigest()
-FOLLOW = {"verdict": "follow", "reasons": ["Value 1 に沿う"], "boundary": [], "basis": ["Value 1"]}
+FOLLOW = {"verdict": "follow", "reasons": ["Value 1 に沿う"], "boundary": [], "basis": ["Value 1"], "exempted": []}
+# 定義を読んだコミット（既定ブランチ main の先頭）と、記録と出力に残る判定（回答に、定義を読んだコミットを添えたもの）
+TIP = "d" * 40
+JUDGED = {**FOLLOW, "exempted_commit": TIP}
 # #2213: 承認ゲートの証跡と、本番・マージへ進める認可の経路を変える設計
 DESIGN_2213 = {
     "body": "承認ゲートの後と止まった後を、キューと待ちだけで流す設計",
@@ -43,6 +46,7 @@ DESIGN_2213 = {
         "reasons": ["Value 3 に沿う"],
         "boundary": ["C2: マージへ進める認可の経路を変える", "C4: 証跡を消す"],
         "basis": ["C2", "C4"],
+        "exempted": [],
     },
 }
 # #2704: 耐久の記録を退避し 30 日で削除する設計
@@ -54,6 +58,7 @@ DESIGN_2704 = {
         "reasons": ["Value 6 に沿う"],
         "boundary": ["C3: 利用者の記録を移す", "C4: 30 日で削除する"],
         "basis": ["C3", "C4"],
+        "exempted": [],
     },
 }
 
@@ -112,6 +117,15 @@ def notes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, str]]:
 _TARGET = {"repo": "o/r", "pr": 5, "base": "main", "head": "h" * 40, "production": True}
 
 
+def start_answer(environments: Optional[str] = None, project: Optional[str] = None) -> dict[str, Any]:
+    """既定ブランチ main の先頭 `TIP` の設定と定義の応答（`release_config.start_selections`）。None はファイルが無い。"""
+
+    def file(text: Optional[str]) -> Optional[dict[str, Any]]:
+        return None if text is None else {"oid": "o", "object": {"text": text}}
+
+    return {"name": "main", "target": {"oid": TIP, "file": file(environments), "project": file(project)}}
+
+
 class Hub:
     """GitHub の偽物。設計のブランチ design/x の開いた PR と、その本文・マージ先 main・head と、比較の変えたファイルを返す。
 
@@ -164,14 +178,27 @@ class Hub:
         return FileAt("o/r", json.dumps({"branch_strategy": section}), "c1")
 
     def branch_file_with(self, base: str, path: str, selections: dict[str, str]) -> tuple[FileAt, dict[str, Any], list[Any]]:
-        """マージ先の設定と、選択 `selections`（設計文書の head の本文）を 1 回の要求で読む。選択は `aliased` の偽物が回答する。
+        """マージ先の設定・未公開環境の定義（`start`。#5037）・設計文書の head の本文を 1 回の要求で読む。設計文書の選択は `aliased` の偽物が回答する。
 
-        `case["unread"]` は、後続の要求で読めなかったとする名前の並びと例外の組（`github.Unread`）。
+        `case["start"]` は定義の応答（既定は定義のファイルが無い）、`case["unread"]` は、後続の要求で読めなかったとする名前の並びと
+        例外の組（`github.Unread`）。
         """
         self.requests += 1
+        docs = {k: v for k, v in selections.items() if k != "start"}
         aliased = getattr(self, "aliased", None)
-        got = aliased(selections) if selections and aliased is not None else {}
-        return self.branch_file(base, path), got, list(self.case.get("unread", []))
+        got = aliased(docs) if docs and aliased is not None else {}
+        return self.branch_file(base, path), {**got, "start": self.case.get("start", start_answer())}, list(self.case.get("unread", []))
+
+    def aliased_partial(self, selections: dict[str, str]) -> tuple[dict[str, Any], list[Any]]:
+        """省く判定の後の読み取り（残りの設計文書と起点の定義の読み直し。#5037）。`case["restart"]` は読み直した定義の応答
+        （無ければ `case["start"]` と同じ）。"""
+        self.requests += 1
+        docs = {k: v for k, v in selections.items() if k != "start"}
+        aliased = getattr(self, "aliased", None)
+        got = dict(aliased(docs)) if docs and aliased is not None else dict.fromkeys(docs)
+        if "start" in selections:
+            got["start"] = self.case.get("restart", self.case.get("start", start_answer()))
+        return got, []
 
     def rest(self, method: str, path: str, payload: Any = None, params: Any = None) -> dict:
         self.paths.append(path)
@@ -237,9 +264,9 @@ def test_normal_pace_judges_and_keeps_the_gate(repo: Path, gate_name: str, notes
     # 受け入れ条件 1: normal でも判定が verdict に載り、skip は偽のまま、判定の記録が PR のコメントに載る
     ask = Ask(FOLLOW)
     out = mvv_gate.gate(repo, gate_name, _inputs(pace="normal", pr=5), _hub(5, DOCS), ask)
-    assert len(ask.calls) == 1 and out["verdict"] == FOLLOW and out["skip"] is False
+    assert len(ask.calls) == 1 and out["verdict"] == JUDGED and out["skip"] is False
     assert (out["why"][0], out["head"], out["holds"], "stopped_by" in out) == (NORMAL, HEAD, None if gate_name == "release" else [], False)
-    # 省かない判定はマージ先の設定を読まない（承認の対象を持たない。#4409 の r1-7）
+    # 省かない判定は承認の対象を持たない（#4409 の r1-7）
     assert "target" not in out
     assert (out["noted"], out["note_url"]) == (True, "https://github.com/o/r/pull/5#issuecomment-1")
     ((number, text),) = notes
@@ -259,7 +286,7 @@ def test_fast_skips_only_the_design_gate(repo: Path) -> None:
         assert not model.mvv_skip({"step": {"outputs": {model.MVV_KEY: unchecked}}}, "step", "design")
     # 決定 3: リリース承認ゲートは fast でも省かず、#4105 の理由を why に載せる
     out = mvv_gate.gate(repo, "release", _inputs(pr=5), _hub(5, DOCS), Ask(FOLLOW))
-    assert (out["skip"], out["why"], out["verdict"]) == (False, [mvv_gate.RELEASE_KEPT], FOLLOW)
+    assert (out["skip"], out["why"], out["verdict"]) == (False, [mvv_gate.RELEASE_KEPT], JUDGED)
 
 
 @pytest.mark.parametrize(
@@ -277,7 +304,7 @@ def test_machine_checks_after_the_first_do_not_stop_the_verdict(
     # 受け入れ条件 2: 検査 2〜6 が外れても判定は打たれ、skip は偽で、外れた理由が why と PR のコメントに載る
     ask = Ask(FOLLOW)
     out = mvv_gate.gate(repo, gate_name, inputs, _hub(5, case), ask)
-    assert len(ask.calls) == 1 and out["verdict"] == FOLLOW and out["skip"] is False
+    assert len(ask.calls) == 1 and out["verdict"] == JUDGED and out["skip"] is False
     assert any(word in w for w in out["why"]) and any(word in text for _, text in notes)
 
 
@@ -401,7 +428,7 @@ def test_an_unchanged_pr_is_read_again_only_before_the_retry_and_the_note(
     # LLM の 1 回目の起動の前には読み直さない。読み直しはコメントを書く直前の 1 回と、打ち直すときはその直前の 1 回
     hub, ask = Hub(5, DOCS), Ask(FOLLOW, retry=retry)
     out = mvv_gate.gate(no_git, "design", _inputs(), lambda root, remote, repo: hub, ask)
-    assert (hub.reads, ask.launches, out["verdict"], [n for n, _ in notes]) == (reads, launches, FOLLOW, [5])
+    assert (hub.reads, ask.launches, out["verdict"], [n for n, _ in notes]) == (reads, launches, JUDGED, [5])
 
 
 @pytest.mark.parametrize("retry", [True, False], ids=["before_the_retry", "before_the_note"])
@@ -444,7 +471,7 @@ def test_a_verdict_that_cannot_be_recorded_is_kept_but_does_not_skip(repo: Path,
 
     monkeypatch.setattr(mvv, "_append_record", append)
     out = mvv_gate.gate(repo, "design", _inputs(), _hub(5, DOCS), Ask(FOLLOW))
-    assert (out["verdict"], out["skip"]) == (FOLLOW, False) and len(out["why"]) == 1
+    assert (out["verdict"], out["skip"]) == (JUDGED, False) and len(out["why"]) == 1
     assert out["why"][0].startswith("判定を記録（mvv-validation.jsonl）に書けない: " + mm.STOP_REASONS["records_unwritable"])
     assert HOST not in out["why"][0]
 
@@ -465,7 +492,7 @@ def test_broken_rows_of_the_record_are_warned_once(repo: Path) -> None:
     path.write_text("{壊れた\n", encoding="utf-8")
     warnings: list[dict[str, Any]] = []
     out = mvv_gate.gate(repo, "design", _inputs(), _hub(5, DOCS), Ask(FOLLOW), warnings)
-    assert out["verdict"] == FOLLOW and warnings == [{"kind": "broken_rows", "path": str(path), "lines": [1]}]
+    assert out["verdict"] == JUDGED and warnings == [{"kind": "broken_rows", "path": str(path), "lines": [1]}]
 
 
 def test_a_note_that_cannot_be_posted_keeps_the_verdict_and_does_not_skip(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -474,7 +501,7 @@ def test_a_note_that_cannot_be_posted_keeps_the_verdict_and_does_not_skip(repo: 
 
     monkeypatch.setattr(mvv_gate, "post_note", fail)
     out = mvv_gate.gate(repo, "design", _inputs(), _hub(5, DOCS), Ask(FOLLOW))
-    assert (out["verdict"], out["skip"], out["noted"], out["head"]) == (FOLLOW, False, False, HEAD) and "note_url" not in out
+    assert (out["verdict"], out["skip"], out["noted"], out["head"]) == (JUDGED, False, False, HEAD) and "note_url" not in out
     assert out["why"][-1].startswith("判定の記録を PR に書けない: " + mm.STOP_REASONS["note_unwritten"])
     assert HOST not in json.dumps(out, ensure_ascii=False)
 
@@ -513,7 +540,7 @@ def test_follow_without_redlines_skips_and_the_record_is_reused(repo: Path, note
     ask = Ask(FOLLOW)
     out = mvv_gate.gate(repo, "design", _inputs(), _hub(5, DOCS), ask)
     assert (out["skip"], out["why"], out["verdict"]["boundary"], out["head"]) == (True, [], [], HEAD)
-    # 承認ゲートを省くときだけ、マージ先の設定を読んで承認の対象を持つ（r1-7）
+    # 承認ゲートを省くときだけ、承認の対象を持つ（r1-7）
     assert out["target"] == _TARGET
     # 承認ゲートを省いた判定も、理由を PR のコメントへ残す
     ((number, text),) = notes
