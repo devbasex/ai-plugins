@@ -72,8 +72,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import cli, identity
-from ndf.adapters import claude, claude_choice, git, github, github_pulls, launch_settings, publish, run_log
-from ndf.adapters.github_limits import GitHubError
+from ndf.adapters import claude, claude_choice, git, github_pulls, launch_settings, run_log
 from ndf.contracts import causes, exit_codes, facts, limits, result, worker_kinds, worker_paths, writing
 from ndf.contracts.exit_codes import OK
 from ndf.core import change_request, durable_locks, worker_append, worker_choice, worker_write
@@ -695,22 +694,6 @@ def _dir_id_of(raw: str) -> tuple[int, int]:
     return int(dev), int(ino)
 
 
-def _change_request_guard(cwd: Path) -> change_request.Guard:
-    """処理の記録を伏せる関数。作業場所のリモートの GitHub クライアントを、記録のある起動で初めて使うときに作る。作れなければ None を返す。"""
-    cached: list[Optional[change_request.Guard]] = []
-
-    def guard(texts: Sequence[str]) -> Optional[list[str]]:
-        if not cached:
-            try:
-                hub = github.GitHub(git.Git(cwd).remote_repo(), github.client())
-                cached.append(change_request.publisher_guard(publish.Publisher(hub)))
-            except (git.GitError, OSError, GitHubError):
-                cached.append(None)
-        return cached[0](texts) if cached[0] is not None else None
-
-    return guard
-
-
 def _cmd_run(a: argparse.Namespace) -> int:
     root = identity.load().root
     prompt = _read_input(a.prompt_file, "作業の本文")
@@ -738,7 +721,7 @@ def _cmd_run(a: argparse.Namespace) -> int:
         out = result.stopped(TOOL, done.cause, done.detail, items=items, metrics=metrics)
     else:
         checked = require_outputs(report, a.require_output, version_number=a.require_version_number)
-        checked = guard_change_request(checked, _change_request_guard(Path(a.cwd)))
+        checked = guard_change_request(checked, change_request.remote_guard(Path(a.cwd)))
         out = checked_outcome(handoff.kind, handoff.result_file, checked, items, metrics)
     if done.notice is not None:
         out.setdefault("warnings", []).append(done.notice)

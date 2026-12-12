@@ -44,7 +44,7 @@
               "finding": {"type": ["string", "null"], "description": "指摘。公開範囲を照会できなかった項目は null"},
               "outcome": {"type": "string", "description": "fixed（直した）か deferred（見送った）"},
               "reason": {"type": ["string", "null"], "description": "見送りの理由"},
-              "withheld": {"type": "boolean", "description": "公開範囲を照会できず本文を保存しなかった印。担当は書かない"}
+              "withheld": {"type": "boolean", "description": "公開範囲を照会できず本文を保存しなかったことを表す。担当は書かない"}
             }
           }
         }

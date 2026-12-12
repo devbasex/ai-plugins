@@ -126,7 +126,7 @@ def guard_change_request(checked: Checked, guard: change_request.Guard) -> Check
         gap = {"kind": "output", "name": key, "reason": f"処理の記録の形が違う: {'; '.join(errs)}"}
         rest = {k: v for k, v in checked.outputs.items() if k != key}
         report = {**checked.report, "gaps": gaps_of(checked.report) + [gap]} if isinstance(checked.report, dict) else checked.report
-        return Checked(report, rest or None, (*checked.missing, key))
+        return Checked(report, None if not rest else rest, (*checked.missing, key))
     guarded = {"items": change_request.guard_items(items, guard)}
     return Checked(checked.report, {**checked.outputs, key: guarded}, checked.missing)
 

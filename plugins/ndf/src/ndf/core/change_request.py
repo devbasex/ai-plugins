@@ -10,12 +10,16 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any, Optional
 
-from ndf.adapters import run_log
+from ndf.adapters import git, github, run_log
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.publish import Publisher
+
+log = logging.getLogger(__name__)
 
 # 結果の `outputs` のキー・作業の入力の名前・`when_input` のキーで同じ名前を使う
 OUTPUT_KEY = "change_request"
@@ -49,7 +53,7 @@ def _item_errors(index: int, item: Any, guarded: bool) -> list[str]:
         )
     errs = [] if _filled(item.get("finding")) else [f"{where}.finding が無いか空"]
     if item["outcome"] == DEFERRED and not _filled(item.get("reason")):
-        errs.append(f"{where} は {DEFERRED} なので reason（見送りの理由）が要る")
+        errs.append(f"{where} は {DEFERRED} なので reason（見送りの理由）が必要")
     return errs
 
 
@@ -86,8 +90,27 @@ def publisher_guard(publisher: Publisher) -> Guard:
     def guard(texts: Sequence[str]) -> Optional[list[str]]:
         redacted = [run_log.redact(t) for t in texts]
         try:
-            return publisher.guarded(*redacted, assume_public=True)[0]
+            guarded: Optional[list[str]] = publisher.guarded(*redacted, assume_public=True)[0]
         except GitHubError:
-            return None
+            log.warning("公開範囲を照会できなかったため、処理の記録の本文を保存しない")
+            guarded = None
+        return guarded
+
+    return guard
+
+
+def remote_guard(cwd: Path) -> Guard:
+    """作業場所のリモートの GitHub で伏せる `Guard`。クライアントは記録のある起動で初めて使うときに作り、作れなければ None を返す。"""
+    cached: list[Optional[Guard]] = []
+
+    def guard(texts: Sequence[str]) -> Optional[list[str]]:
+        if not cached:
+            try:
+                hub = github.GitHub(git.Git(cwd).remote_repo(), github.client())
+                cached.append(publisher_guard(Publisher(hub)))
+            except (git.GitError, OSError, GitHubError):
+                log.warning("GitHub のクライアントを作れなかったため、処理の記録の本文を保存しない")
+                cached.append(None)
+        return cached[0](texts) if cached[0] is not None else None
 
     return guard
