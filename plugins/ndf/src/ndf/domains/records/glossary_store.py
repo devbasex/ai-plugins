@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import unicodedata
 from collections.abc import Mapping
@@ -27,10 +28,10 @@ MAX_NAME_BYTES = 255
 # コンテキストの id の規則: 英小文字・数字・`-` だけで、`-` で始まらず終わらず、続かない
 CONTEXT_ID = re.compile(r"[a-z0-9]+(-[a-z0-9]+)*")
 MAX_ID_LENGTH = 64
-# Windows の予約デバイス名（id は英小文字だけなので小文字で持つ）
-RESERVED_IDS = frozenset({"con", "prn", "aux", "nul"} | {f"{d}{n}" for d in ("com", "lpt") for n in range(10)})
-# 語ファイルの名前で、先頭の 1 文字を置き換える予約デバイス名（`ntpath.isreserved` と同じ判定。上付きの数字を含む）
+# Windows の予約デバイス名（`ntpath.isreserved` と同じ判定。上付きの数字を含む）。語ファイルの名前では先頭の 1 文字を置き換える
 _DEVICE_NAMES = frozenset({"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"} | {f"{d}{n}" for d in ("COM", "LPT") for n in "0123456789¹²³"})
+# コンテキストの id に使えない名前。予約デバイス名のうち id の構文に合うもの（id は英小文字だけなので小文字にする）
+RESERVED_IDS = frozenset(n.lower() for n in _DEVICE_NAMES if CONTEXT_ID.fullmatch(n.lower()))
 
 _FORMATS = {"json": True, "json-files": False}
 
@@ -142,7 +143,8 @@ def safe_path(root: Path, rel: str) -> Path:
     posix, windows = PurePosixPath(rel), PureWindowsPath(rel)
     if posix.is_absolute() or windows.is_absolute() or windows.drive or windows.root:
         raise _path_error(rel, "絶対パス")
-    parts = posix.parts
+    # 実際のファイル操作と同じ区切りで分ける（Windows では `\` も区切りになり、途中の要素も確かめる）
+    parts = Path(rel).parts
     if ".." in parts:
         raise _path_error(rel, "`..` を含む")
     current = root
@@ -155,9 +157,32 @@ def safe_path(root: Path, rel: str) -> Path:
     return current
 
 
+def _keys(parts: tuple[str, ...]) -> list[str]:
+    return [path_key(p) for p in parts]
+
+
+def _contains(outer: Path, inner: Path) -> bool:
+    """ファイルシステム上で `outer` が `inner` 自身か祖先なら True。
+
+    存在する祖先は `samefile` で比べ、まだ無い末尾は `path_key` で比べる（大文字小文字・正規化を区別しない保存先でも
+    同じ場所になる名前を重なりとみなす。設定はクローンの間で共有するので、いちばん厳しい保存先の規則に合わせる）。
+    """
+    base, tail = outer, []
+    while not base.exists() and base != base.parent:
+        tail.insert(0, base.name)
+        base = base.parent
+    for anc in (inner, *inner.parents):
+        if anc.exists() and os.path.samefile(anc, base):
+            rest = _keys(inner.relative_to(anc).parts)
+            return rest[: len(tail)] == _keys(tuple(tail))
+    return False
+
+
 def check_separate(root: Path, source: str) -> None:
     """本体のディレクトリと文書の保存先が実パスで重ならないことを確かめる。重なれば `outside_repo` で止まる。"""
     src = safe_path(root, source).resolve()
     doc = safe_path(root, DOC_DIR).resolve()
-    if src.is_relative_to(doc) or doc.is_relative_to(src):
+    ks, kd = _keys(src.parts), _keys(doc.parts)
+    n = min(len(ks), len(kd))
+    if ks[:n] == kd[:n] or _contains(src, doc) or _contains(doc, src):
         raise _path_error(source, f"文書の保存先 {DOC_DIR} と重なる")

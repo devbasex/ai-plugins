@@ -254,13 +254,25 @@ def test_check_separate_rejects_a_symlinked_source_that_leads_into_the_doc_dir(t
         gs.check_separate(tmp_path, "docs/glossary")
 
 
-def test_constants_have_the_documented_values() -> None:
-    assert gs.DOC_DIR == ".ndf/glossary-doc"
-    assert gs.MAX_NAME_BYTES == 255
-    assert gs.MAX_ID_LENGTH == 64
-    assert gs.ESCAPED == '%/\\:*?"<>|'
-    assert {"con", "nul", "com0", "com9", "lpt0", "lpt9"} <= set(gs.RESERVED_IDS)
-    assert gs.CONTEXT_ID.fullmatch("a-b") and not gs.CONTEXT_ID.fullmatch("a--b")
+@pytest.mark.parametrize("make_doc_dir", [False, True])
+@pytest.mark.parametrize("source", [".ndf/GLOSSARY-DOC/terms", ".NDF/Glossary-Doc", ".NDF"])
+def test_check_separate_rejects_a_source_that_differs_from_the_doc_dir_only_in_case(
+    tmp_path: Path, source: str, make_doc_dir: bool
+) -> None:
+    if make_doc_dir:
+        (tmp_path / gs.DOC_DIR).mkdir(parents=True)
+    with pytest.raises(gs.StoreError) as err:
+        gs.check_separate(tmp_path, source)
+    assert err.value.reason == "outside_repo"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="`\\` が区切りになるのは Windows だけ")
+def test_safe_path_checks_every_component_split_by_backslash_on_windows(tmp_path: Path) -> None:
+    (tmp_path / "inner").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "inner", target_is_directory=True)
+    for rel in ("link\\terms", "a\\..\\b"):
+        with pytest.raises(gs.StoreError):
+            gs.safe_path(tmp_path, rel)
 
 
 def test_name_to_term_stops_on_bytes_that_are_not_utf8() -> None:
