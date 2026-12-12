@@ -3,5 +3,5 @@
   "name": "plugin-manifest",
   "kind": "not-a-violation",
   "reason": "自分の版をプラグイン自身の定義（plugin.json）から読む",
-  "count": 2
+  "count": 1
 }

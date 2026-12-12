@@ -512,6 +512,19 @@ class GitHub:
         body = self._limited_to(timeout).rest("GET", path, params=params)
         return list(body["workflow_runs"])
 
+    def failed_runs(self, event: str) -> list[dict]:
+        """イベント `event` で起動して失敗した実行（新しい順。1 ページ 100 件）。"""
+        body = self.rest("GET", f"/repos/{self.repo}/actions/runs", params={"event": event, "status": "failure", "per_page": PER_PAGE})
+        return list(body["workflow_runs"])
+
+    def close_issue(self, number: int) -> None:
+        """Issue を閉じる（閉じていても失敗しない）。"""
+        self.rest("PATCH", f"/repos/{self.repo}/issues/{int(number)}", {"state": "closed"})
+
+    def create_pull(self, head: str, base: str, title: str, body: str) -> int:
+        """PR を作り、番号を返す。"""
+        return int(self.rest("POST", f"/repos/{self.repo}/pulls", {"head": head, "base": base, "title": title, "body": body})["number"])
+
     def _limited_to(self, timeout: Optional[float]) -> GitHub:
         """時間の上限を `timeout` 秒にした同じリポジトリの読み書き（None なら自分）。"""
         if timeout is None:
