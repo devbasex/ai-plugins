@@ -921,9 +921,10 @@ class FindingJournal:
             row[REVIEW_DEFER] = defer
 
     def _take_design_gap(self, row: dict[str, Any], basis: Mapping[str, str], design_pr: bool, design_docs: Sequence[str]) -> None:
-        """修正担当が設計の不足として返した見送りを行へ読み込む（扱いは `_take_deferral`）。"""
+        """修正担当が設計の不足として返した見送りを行へ読み込む（扱いは `_take_deferral`）。認めない見送りは、足すべき内容の行も
+        含めて分類を待つ行に戻し、本文を PR と承認資料へ書かない。"""
         if design_pr:
-            row["outcome"] = fin.UNRESOLVED
+            row |= {"outcome": fin.UNRESOLVED, UNCLASSIFIED: True}
             row.pop(SKIPPED_MVV, None)
             self.replaced.append(str(row["id"]))
         elif _design_exception(row) is not None:
@@ -931,7 +932,7 @@ class FindingJournal:
             _ask_human(row)
             self.replaced.append(str(row["id"]))
         elif len(basis) < 2 or not cites_design(basis[DESIGN_DECISION], design_docs):
-            row["reason"] = None
+            row |= {"reason": None, UNCLASSIFIED: True}
         else:
             row |= {REVIEW_DEFER: DEFER_DESIGN_GAP, **basis}
 

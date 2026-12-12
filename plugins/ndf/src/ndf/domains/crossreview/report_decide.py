@@ -36,6 +36,8 @@ HELD_BY = "held_by"
 GAP_TEXT = "設計の不足として見送った（本文は手元の結果だけにある）"
 REFUSED_GAP_TEXT = "設計の不足の見送りを、根拠を確かめられないので認めなかった（本文は手元の結果だけにある）"
 UNCLASSIFIED_TEXT = "修正担当の分類を受け取っていない（本文は分類の後に載る）"
+# 分類を受け取っていない指摘の、承認資料に載る欠けの文
+UNCLASSIFIED_GAP_TEXT = "修正担当の分類を受け取っていない（本文は手元の結果の outputs.withheld だけにある）"
 # 参照のパスと見出しの間で読み飛ばす文字
 _REFERENCE_EDGE = " \t\u3000:：#`「」"
 # 記録のコメントに埋める未解決の指摘の一覧（次の実行が機械で読んで引き継ぐ。#3941）の前後
@@ -171,10 +173,13 @@ def public_reason(f: Mapping[str, Any]) -> Any:
 
 
 def gap_notice(f: Mapping[str, Any]) -> Optional[str]:
-    """設計の不足として返った見送りを、承認資料に載る欠けと判断に書くときの文（固定の文と公開してよい参照だけ）。ほかの指摘は None。"""
+    """PR に本文を書かない指摘（設計の不足と、修正担当の分類を待つ指摘）を、承認資料に載る欠けと判断に書くときの文（固定の文と
+    公開してよい参照だけ）。本文を書いてよい指摘は None。PR の記録の表（`public_text`）と同じ判定を使う。"""
     if is_design_gap(f):
         return "。".join(_gap_cells(f))
-    return REFUSED_GAP_TEXT if f.get("outcome") == fin.SKIPPED and is_withheld(f) else None
+    if not is_withheld(f):
+        return None
+    return REFUSED_GAP_TEXT if f.get("outcome") == fin.SKIPPED else UNCLASSIFIED_GAP_TEXT
 
 
 def design_gap_key(repo: str, origin_pr: int, fid: str) -> str:

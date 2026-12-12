@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import replace
 from pathlib import Path
@@ -346,6 +347,10 @@ def test_text_waits_for_the_classification_through_a_stop_and_a_resume(
     if stop == "no-result":
         _, got = _run(capsys, monkeypatch, _silent(fake), wt)
         assert got["outputs"]["withheld"] == [{"id": "r1-1", "severity": "critical", "text": BODY}]
+        # 欠けは承認資料へ写るので、記録の表と同じく本文を持たない
+        [gap] = got["outputs"]["gaps"]
+        assert (gap["name"], gap["reason"]) == ("r1-1", report_decide.UNCLASSIFIED_GAP_TEXT)
+        assert BODY not in json.dumps([got["summary"], got["outputs"]["gaps"], got.get("decisions")], ensure_ascii=False)
     else:
         with monkeypatch.context() as m:
 
@@ -364,6 +369,28 @@ def test_text_waits_for_the_classification_through_a_stop_and_a_resume(
     assert len(hub.port.opened) == 1 and report_decide.UNCLASSIFIED_TEXT not in hub.comments[-1][2]
     assert (BODY in _published(hub)) is (answer == "fixed")
     assert bool(got["outputs"]["design_gaps"]) is (answer == "gap")
+
+
+@pytest.mark.parametrize("accepted", [True, False], ids=["accepted", "refused"])
+def test_a_handed_item_deferred_as_a_design_gap_keeps_its_text_out_of_the_decisions_and_gaps(
+    wt: Path, tmp_path: Path, capsys, monkeypatch, hub, accepted: bool
+) -> None:
+    """足すべき内容（`--findings`）を設計の不足として見送っても、判断・根拠・欠け・PR の記録に本文と理由を書かない。"""
+    _brief_doc(monkeypatch, wt)
+    given = tmp_path / "given.json"
+    given.write_text(json.dumps({"items": [{"id": "R1", "text": BODY}]}, ensure_ascii=False), encoding="utf-8")
+    answer = GAP if accepted else {**GAP, "design_decision": "顧客甲のための決定"}
+    fake = Fake(tmp_path / "st", {"codex": [[], []], "kiro": [[], []]}, decide=lambda fid: answer)
+    _, got = _run(capsys, monkeypatch, fake, wt, "--findings", str(given))
+    if accepted:
+        [decision] = got["decisions"]
+        assert "R1" in decision["decision"] and DECISION in decision["decision"] and decision["basis"] == "R1"
+        assert got["outputs"]["design_gaps"][0]["text"] == BODY
+    else:
+        assert "R1" in [g["name"] for g in got["outputs"]["gaps"]]
+        assert [w["text"] for w in got["outputs"]["withheld"]] == [BODY]
+    shown = json.dumps([got["summary"], got.get("decisions"), got["outputs"]["gaps"]], ensure_ascii=False) + _published(hub)
+    assert not any(word in shown for word in (*PRIVATE, "顧客"))
 
 
 def test_every_result_of_run_carries_the_lists(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
