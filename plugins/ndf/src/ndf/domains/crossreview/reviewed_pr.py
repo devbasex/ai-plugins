@@ -8,10 +8,11 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional, Protocol
 
-from ndf.adapters import git
-from ndf.core.converge import worktree
+from ndf.adapters import git, git_remote
+from ndf.core.converge import workspace, worktree
 from ndf.domains.crossreview import finish_decide as fin
-from ndf.domains.crossreview import store, threads
+from ndf.domains.crossreview import rounds_decide as rd
+from ndf.domains.crossreview import push, store, threads
 from ndf.domains.crossreview.settings import DriveStopped, RunConfig
 
 
@@ -54,9 +55,9 @@ def seen(run: Run, pr: Optional[threads.ReadPr]) -> Optional[threads.ReadPr]:
 
 def why_unread(run: Run, pr: Optional[threads.ReadPr]) -> Optional[str]:
     """読んだ PR の確認が要る起動で、読んだ `pr` を使えない理由（確認が要らないか、使えれば None）。確認が要るのは、読んだ PR の
-    記録を求める起動と、状態に対象のリポジトリがまだ無い起動である（対象の無いラウンドは公開も再開もできない。#3780）。呼び手は
+    記録を求める起動と、専用の作業場所の起動（確かめた head にだけ修正を送る。#4912）と、状態に対象のリポジトリがまだ無い起動である（対象の無いラウンドは公開も再開もできない。#3780）。呼び手は
     相手役を起動する前に止める（記録を出せないレビューに token と時間を使わない）。"""
-    if run.read_pr is not None or (not run.cfg.check_pr and store.repo_of(run.data) is not None):
+    if run.read_pr is not None or (not run.cfg.check_pr and not run.cfg.isolated and store.repo_of(run.data) is not None):
         return None
     if pr is None:
         return "PR のスレッドと head を読めない"
@@ -80,18 +81,40 @@ def confirmed(run: Run, head: Optional[str]) -> Optional[str]:
 
 def _pushes_to(run: Run, head_repo: str) -> bool:
     """push の送り先がすべて PR の head のリポジトリか。`--repo` は GitHub の参照先を変えるだけで、push は作業場所のリモートへ
-    送るので、ブランチ名と SHA が同じでも別のリポジトリのことがある。違うか確かめられなければ注意に載せる。"""
-    try:
-        targets = run.g.push_repos(run.remote)
-    except git.GitError:
-        targets = []
-    if targets and all(t is not None and t.lower() == head_repo.lower() for t in targets):
+    送るので、ブランチ名と SHA が同じでも別のリポジトリのことがある。違うか確かめられなければ注意に載せる。
+    専用の作業場所の起動は、送る前に同じ確かめを済ませたもの（`destination`）だけを送っている。"""
+    if run.cfg.isolated or push.sends_only_to(run.g, run.remote, head_repo):
         return True
     run.warnings.append(
         f"リモート {run.remote} の push 先が PR の head のリポジトリ {head_repo or '（不明）'} と一致すると確かめられないので、"
         "読んだ PR を記録しない"
     )
     return False
+
+
+def destination(run: Run, pr: Optional[threads.ReadPr]) -> tuple[Optional[str], str]:
+    """専用の作業場所の修正の送り先の URL。`pr` の head へ送ると確かめられなければ、None と理由（#4912）。
+
+    確かめるのは、head のブランチ・始めの同期で取得した先頭（取得元が別のリポジトリなら違う）・push の送り先のリポジトリ。
+    """
+    if pr is None:
+        return None, "PR の head を読めない"
+    if pr.branch != run.cfg.branch or pr.head != run.synced_head:
+        return None, (
+            f"PR {pr.ident} の head（{pr.branch} の {pr.head[:9]}）が、送るブランチ {run.cfg.branch} の"
+            f"取得した先頭 {run.synced_head[:9]} と違う"
+        )
+    try:
+        url, errors = git_remote.push_url(run.g, pr.head_repo, remote=run.remote)
+    except git.GitError as exc:
+        url, errors = None, [str(exc)]
+    if url is not None:
+        return url, ""
+    return (
+        None,
+        f"リモート {run.remote} の push 先が、PR {pr.ident} の head のリポジトリ {pr.head_repo or '（不明）'} だけと確かめられない: "
+        f"{'、'.join(errors)}",
+    )
 
 
 def fetch_repo(g: git.Git, remote: str) -> Optional[str]:
@@ -150,16 +173,71 @@ class Based(NamedTuple):
     remote: str
 
 
+def _recorded_range(record: Mapping[str, Any]) -> Optional[push.FixedRange]:
+    """記録に NDF が書いた範囲。どちらかのコミットが無ければ None。"""
+    base, sha = record.get(rd.START_COMMIT), record.get(rd.LAST_COMMIT)
+    if not (isinstance(base, str) and base and isinstance(sha, str) and sha):
+        return None
+    return push.FixedRange(base, sha)
+
+
+def _unsent_report(cfg: RunConfig) -> Optional[tuple[push.FixedRange, Any]]:
+    """前の起動が送っていない修正の範囲と、範囲と照らす報告のコミット（照らし終えていれば None）の組。無ければ None。
+    範囲は、NDF が修正担当の起動の前後に読んで状態ファイルへ記録したものだけを返し、結果ファイルの報告からは決めない
+    （報告されたコミットまでの間に、修正担当以外のコミットが無いと確かめられない）。
+
+    修正担当が終わってから結果を読み込む前に止まっていれば、ラウンドの記録の範囲（`rd.FIX_RANGE`。結果ファイルを
+    読めるときだけ）を返す。範囲の外のコミットが混ざって送るのをやめた修正（`rd.WITHHELD`）は、載せ直すと次の範囲に入るので
+    返さない。"""
+    ref = store.state_pr(cfg.state_dir, cfg.pr)
+    last = store.last_round(store.read_state(ref))
+    fix, pending = rd.latest_fix(last), store.pending_fix_result(cfg.state_dir, ref)
+    if isinstance(last.get(rd.FIX_RANGE), dict) and pending is not None:
+        try:
+            fix = {**last[rd.FIX_RANGE], "commit": store.read_fix_result(pending, ref).get("commit")}
+        except (store.StateBroken, store.FixResultMismatch):  # noqa: NDF401 ファイル: 読めない結果の修正は送らず、`ingest_pending` が扱う
+            return None
+    if not isinstance(fix, dict) or "pushed" in fix or rd.WITHHELD in fix or fix.get(rd.ADVANCED) is False:
+        return None
+    fixed = _recorded_range(fix)
+    return None if fixed is None else (fixed, None if fix.get(rd.COMMIT_CHECKED) else fix.get("commit"))
+
+
+def unsent_fix(cfg: RunConfig) -> Optional[push.FixedRange]:
+    """前の起動が送っていない修正の範囲（無ければ None）。"""
+    found = _unsent_report(cfg)
+    return found[0] if found is not None else None
+
+
+def _resendable(cfg: RunConfig, g: git.Git) -> Optional[push.FixedRange]:
+    """載せ直して送ってよい修正の範囲。報告されたコミットが範囲に無ければ、初めの送信と同じく送らない（`push.within`）。
+    載せ直すと SHA が変わって照らせないので、載せ直す前に確かめる。"""
+    found = _unsent_report(cfg)
+    if found is None:
+        return None
+    fixed, commit = found
+    try:
+        known = push.within(g, commit, fixed.sha)
+    except git.GitError:  # 報告されたコミットが手元に無ければ、確かめられないので送らない
+        known = False
+    return fixed if known else None
+
+
 def synced_base(cfg: RunConfig, g: git.Git, reader_for: Optional[Callable[[int], threads.Reader]]) -> Based:
     """PR のブランチと MVV を読むブランチを 1 回で取得して同期する（ブランチの決め方は `worktree.fetch_base`）。
 
     `--base` がブランチなら、その先頭のコミットが MVV を読む先で、差分の比較元でもある。コミットなら、比較元はそのコミットの
     まま、MVV は PR のマージ先から読む（スプリントブランチへ単位の PR を集めた後のレビューは、集めた時点のコミットを渡す）。
     `follow_base` なら `--base` を使わず PR の今のマージ先を取得し、MVV を読む先と比較元にする（#3702）。
+    専用の作業場所（`cfg.isolated`）は `workspace.sync_clean` で同期し、送れなかった修正の記録があるときだけ前の修正を載せ直す。
     """
     remote = g.remote()
+    fixed = _resendable(cfg, g) if cfg.isolated else None
 
     def sync(branch: str) -> worktree.SyncResult:
+        if cfg.isolated:
+            keep = store.leftover_path(cfg.state_dir, cfg.pr)
+            return workspace.sync_clean(g, cfg.branch, remote, keep, base_branch=branch, fixed=fixed)
         return worktree.sync_worktree(g, cfg.branch, remote, base_branch=branch)
 
     if cfg.follow_base:

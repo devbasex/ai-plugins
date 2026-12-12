@@ -209,14 +209,15 @@ def _fix_tests(run: Any, round_no: int, record: dict[str, Any], failed: Sequence
     欠けで止まらず、送れなかったコミットを送り直せる）。修正担当の後の HEAD は 1 回だけ読み、送るかの判定にも使う。"""
     before = run.g.rev_parse("HEAD")
     run.save()
-    extra = fixer.FixInput(tuple((e.command, e.output) for e in failed), tests_only=True, self_review=wants_self_review(record))
+    failures = tuple((e.command, e.output) for e in failed)
+    extra = fixer.FixInput(failures, tests_only=True, self_review=wants_self_review(record), start=before)
     fix = fixer.run_fixer(run, round_no, (), (), launch, extra)
     if fix is None:
         return False
     # 修正担当の起動の前後で HEAD が進んだか。進んでいなければ、報告したコミット（過去の SHA のことがある）を未読の修正の根拠に
     # しない（`rd.unreviewed_fix`。指摘の修正の `fixer.check_advanced` と同じコントラクト。#5120）
-    after = run.g.rev_parse("HEAD")
-    fix[rd.ADVANCED] = after != before
+    after = fix.get(rd.LAST_COMMIT) or run.g.rev_parse("HEAD")
+    fix[rd.ADVANCED], fix[rd.START_COMMIT], fix[rd.LAST_COMMIT] = after != before, before, after
     record.setdefault(TEST_FIXES, []).append(fix)
     record.setdefault("fix", fix)
     run.save()

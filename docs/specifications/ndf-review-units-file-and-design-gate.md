@@ -338,7 +338,7 @@ MVV 判定（`ndf records mvv gate`）の設計の判定は、工程「設計」
 
 | 確かめる値 | 合う条件 |
 | --- | --- |
-| 送り先の URL（`push_url`） | `git remote get-url --push --all` が 1 行で、`github_target` が GitHub の 3 つの形（`https://github.com/<所有者>/<リポジトリ>`・`ssh://git@github.com/…`・`git@github.com:…`）の全体一致で解析でき、認証情報を含まず、リポジトリが記録の `review.repo` と同じで、git がもう一度書き換えない（`rewrites_again`。`insteadOf`・`pushInsteadOf` が先頭に当たるか、URL と同じ名前のリモートがあれば真） |
+| 送り先の URL（`push_url`） | `git remote get-url --push --all` が 1 行で、`github_target` が GitHub の 3 つの形（`https://github.com/<所有者>/<リポジトリ>`・`ssh://git@github.com/…`（443 番の接続先 `ssh://git@ssh.github.com:443/…` を含む）・`git@github.com:…`）の全体一致で解析でき、認証情報を含まず、リポジトリが記録の `review.repo` と同じで、git がもう一度書き換えない（`rewrites_again`。`insteadOf`・`pushInsteadOf` が先頭に当たるか、URL と同じ名前のリモートがあれば真） |
 | スプリントのリポジトリ | ステートマシンの `repo` を `github_target` で解析でき、記録の `review.repo` と同じ |
 | 送り先のブランチ | 記録の `sprint_branch`、文脈の `branch`、作業場所の今のブランチの 3 つが同じ |
 | 配布先として宣言したブランチでないこと | `branch_strategy` の `branches.base`・`branches.production`・`channels[].ref`・`release.deliveries[].branch` に含まれない |
@@ -415,7 +415,7 @@ push には照合した URL の文字列をそのまま渡し、リモート名�
 - 承認資料には `check` の `items` と `warnings` から作る単位の表と、省いた課題（行数は確かめていない）を載せる。「マージの順」は同時に準備ができた単位を選ぶ順で、実際にマージされる順は準備ができた順である
 - supervisor は工程「実装」を `ndf progress units run <ID>` で流し、`ndf progress finish` は打たない。`doc_prs: base` では、先に `ndf progress units sync` で反映する。スプリント実行計画（当時は Markdown の表）の実装の行は `check` の `items` から置く
 - 承認の後に分け方を直すには、承認を取り直す。承認の後の単位のファイルは、実際の行数の追記を除いて書き換えない
-- push の URL が認証情報を含む形（CI や devcontainer の `x-access-token`）、ssh の別名（`git@github-work:`）や `ssh.github.com`、2 つ以上、`insteadOf`・`pushInsteadOf` がもう一度当たる設定では、`design-sync` が止まる
+- push の URL が認証情報を含む形（CI や devcontainer の `x-access-token`）、ssh の別名（`git@github-work:`）、2 つ以上、`insteadOf`・`pushInsteadOf` がもう一度当たる設定では、`design-sync` が止まる
 - `workflow.launch.review` でレビューの起動を差し替えたプロジェクトは、起動が `--follow-base`・`--findings` を受けて `outputs.reviewed` を返すまで、`standard`・`legacy-refactor` のドキュメントレビューで止まる。設定を削って既定の起動に戻してもよい
 - この仕様を含む版から 11.0.52 へ戻すと、この仕様の後に作ったスプリントは 11.0.52 では進めない（工程「計画」の `optional_outputs` と `plan_omitted`・`reviewed`・`design_units` を 11.0.52 が拒む）。戻す前に対象のスプリントを終えるか、戻している間は対象のスプリントに `ndf progress next` と `retry` を打たない。失敗が記録された場合は、この仕様を含む版に戻して `ndf progress retry <ID> <工程> --reason <理由>`、`ndf progress next <ID>` の順に打つ
 

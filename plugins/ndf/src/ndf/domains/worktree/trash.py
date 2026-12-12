@@ -18,13 +18,10 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from ndf.adapters.git import Git, GitError
+from ndf.adapters.git_untracked import regenerable, untracked_entries
 from ndf.core import places
 from ndf.domains.worktree import deps
 
-# 作り直せる生成物（退避せずに捨てる。パスのどこかのディレクトリがこの名前なら、その下ごと当たる）
-REGENERABLE = frozenset({".venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
-# 名前だけでは生成物と決められないディレクトリと、同じ階層にあれば生成物とみなす作り直しの設定
-MANIFEST_REGENERABLE = {"target": ("Cargo.toml", "pom.xml", "dbt_project.yml")}
 _UNSAFE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -34,11 +31,6 @@ def trash_root(git: Git) -> Path:
         return places.prepare("worktree-trash", git.workdir())
     except places.PlaceError as exc:
         raise GitError(str(exc)) from exc
-
-
-def _others(git: Git) -> list[str]:
-    """追跡していないパス（無視したものを含む。ディレクトリは 1 件にまとめる）。"""
-    return [p.rstrip("/") for p in git.run("ls-files", "--others", "--directory", "-z").split("\0") if p]
 
 
 class TrashError(Exception):
@@ -52,22 +44,7 @@ def record_of(dest: Path) -> Path:
 
 def leftovers(worktree: Path) -> bool:
     """追跡していないファイル（無視したものを含む）が残っているか（`git worktree remove` は無視したファイルを黙って消す）。"""
-    return bool(_others(Git(worktree)))
-
-
-def _regenerable(worktree: Path, rel: str) -> bool:
-    """`rel` が作り直せる生成物のディレクトリの下（またはそのディレクトリ）か。"""
-    parts = Path(rel).parts
-    for i, part in enumerate(parts):
-        if part in MANIFEST_REGENERABLE:
-            parent = worktree.joinpath(*parts[:i])
-            if not any((parent / m).is_file() for m in MANIFEST_REGENERABLE[part]):
-                continue
-        elif part not in REGENERABLE:
-            continue
-        if i < len(parts) - 1 or (worktree / rel).is_dir():
-            return True
-    return False
+    return bool(untracked_entries(Git(worktree)))
 
 
 @dataclass(frozen=True)
@@ -106,9 +83,9 @@ def evacuate(main: Git, worktree: Path, branch: str, head: str, merge: str = "")
     `merge` は PR のマージで本流へ入ったコミット（squash・rebase のマージでは HEAD と別。分からなければ空）。
     """
     _drop_ndf_scratch(worktree)
-    rels = _others(Git(worktree))
-    discarded = tuple(r for r in rels if _regenerable(worktree, r))
-    moved = tuple(r for r in rels if not _regenerable(worktree, r))
+    rels = untracked_entries(Git(worktree))
+    discarded = tuple(r for r in rels if regenerable(worktree, r))
+    moved = tuple(r for r in rels if not regenerable(worktree, r))
     for rel in discarded:
         target = worktree / rel
         shutil.rmtree(target) if target.is_dir() and not target.is_symlink() else target.unlink(missing_ok=True)

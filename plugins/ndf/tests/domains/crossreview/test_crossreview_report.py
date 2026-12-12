@@ -569,6 +569,9 @@ def test_revived_finding_moves_to_its_new_place_and_replies_with_the_later_fix()
         {"round": 3, "head": "h3", "fix": {"commit": "new1111111", "fixed": ["r1-1"]}},
     ]
     assert threads.closing(row, rounds) == "直した（修正のコミット new111111）"
+    # 載せ直して送った修正は、報告のコミットでなく PR に届いたコミットを案内する
+    rounds[-1]["fix"]["pushed"] = "landed2222"
+    assert threads.closing(row, rounds) == "直した（修正のコミット landed222）"
     assert threads.location(row) == ("a.py", 42)
 
 

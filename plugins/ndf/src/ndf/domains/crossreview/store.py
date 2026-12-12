@@ -33,12 +33,21 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
+from ndf import cli
+from ndf.adapters import git, git_untracked
 from ndf.contracts import limits
 from ndf.core import places
+from ndf.core.converge import workspace, worktree
 from ndf.domains.crossreview import repo
 
 STATE_NAME = "cross-review-pr{pr}-state.json"
 FIX_RESULT_NAME = "fix-pr{pr}-result.json"
+# PR の保存先の下の、レビューの専用の作業場所（`isolated`。#4912）
+WORK_NAME = "work-pr{pr}"
+# 専用の作業場所に残ったもの（載せ直さない修正など）を日時ごとに保存するディレクトリ
+LEFTOVER_NAME = "leftover-pr{pr}"
+# 専用の作業場所の lock に書く作業の名前
+WORK_TOOL = cli.tool_of(f"{__package__}.cli")
 # 配置の根からの、PR の保存先・番号の対応のファイル・ロックのファイルの相対パス
 PR_DIR = "pr-{pr}"
 ALIAS_NAME = "aliases/pr-{pr}.json"
@@ -497,8 +506,53 @@ def _try_lock(path: Path) -> Optional[int]:
     return fd
 
 
+def _landed_commits(data: Mapping[str, Any]) -> set[str]:
+    """状態の記録にある、PR に届いたコミット（読んだ head と、送った修正）。"""
+    rounds = [r for r in list_of(data, ROUNDS) if isinstance(r, dict)]
+    fixes = [f for r in rounds for f in (r.get("fix"), *list_of(r, "test_fixes")) if isinstance(f, dict)]
+    return {str(c) for c in (*(r.get("head") for r in rounds), *(f.get("pushed") for f in fixes)) if c}
+
+
+def _not_ours(directory: Path, origin: int) -> Optional[str]:
+    """保存先を消すと失う、NDF が作ったと確かめられないものと、専用の作業場所にしか無い変更の説明（無ければ None）。"""
+    work = work_path(directory, origin)
+    saved = leftover_path(directory, origin)
+    if saved.is_dir() and any(saved.iterdir()):
+        return f"レビューの同期で退避した、PR に無いコミット・変更・ファイルが {saved} にある"
+    if not work.exists():
+        return None
+    try:
+        repo = git.Git(places.main_dir(work))
+        if not workspace.made_by_ndf(repo, work, tool=WORK_TOOL, pr=origin):
+            return f"{work} は NDF が作った専用の作業場所と確かめられない"
+        own = git.Git(work)
+        others = git_untracked.not_disposable(own)
+        if others:
+            return f"専用の作業場所 {work} に、コミットしていない変更かファイルがある: {', '.join(others)}"
+        head = own.rev_parse("HEAD")
+        sent = head in _landed_commits(read_state(state_pr(directory, origin)))
+        if not sent and own.run("rev-list", "-n", "1", head, "--not", "--remotes").strip():
+            return f"専用の作業場所 {work} に、送っていないコミットがある"
+    except (git.GitError, places.PlaceError, worktree.WorktreeUnregistered, StateBroken) as exc:
+        return f"{work} が NDF の作ったもので、残す変更が無いと確かめられない: {exc}"
+    return None
+
+
+def _release_work(work: Path) -> None:
+    """確かめた専用の作業場所の登録を外す。外せなければ `OSError`。"""
+    if not work.exists():
+        return
+    try:
+        done = workspace.release_workspace(git.Git(places.main_dir(work)), work)
+    except (git.GitError, places.PlaceError) as exc:
+        raise OSError(f"専用の作業場所 {work} を外せない: {exc}") from exc
+    if not done.removed:
+        raise OSError(f"専用の作業場所 {work} を外せない: {done.reason}")
+
+
 def _delete_pr(layout: Layout, origin: int) -> None:
-    """保存先 → 番号の対応 → ロックのファイルの順に消す（途中で止まれば次の起動で再び候補になる）。"""
+    """専用の作業場所の登録 → 保存先 → 番号の対応 → ロックのファイルの順に消す（途中で止まれば次の起動で再び候補になる）。"""
+    _release_work(work_path(layout.pr_dir(origin), origin))
     shutil.rmtree(layout.pr_dir(origin))
     for alias in layout.base.glob(ALIAS_NAME.format(pr="*")):
         try:
@@ -510,28 +564,32 @@ def _delete_pr(layout: Layout, origin: int) -> None:
     layout.lock_path(origin).unlink(missing_ok=True)
 
 
-def _sweep_pr_dir(layout: Layout, origin: int, now: datetime, keep: timedelta, pr_closed: Callable[[int], Optional[bool]]) -> None:
+def _sweep_pr_dir(layout: Layout, origin: int, now: datetime, keep: timedelta, pr_closed: Callable[[int], Optional[bool]]) -> Optional[str]:
+    """保存先 1 つの掃除。人が決めるものが残っていれば、何も動かさずに知らせる文を返す（次に確かめるのは同じ日数の後）。"""
     directory = layout.pr_dir(origin)
     if _recent(_updated(directory), now, keep) or _recent(_checked(directory), now, keep):
-        return
+        return None
     fd = _try_lock(layout.lock_path(origin))
     if fd is None:
-        return
+        return None
     try:
         try:
             current = _ref_of(directory, read_object(directory / STATE_NAME.format(pr=origin)), origin).current_pr
         except StateBroken:
             current = origin  # 今の番号を読めなければ元の番号の PR で決める
-        if pr_closed(current) is True:
+        closed = pr_closed(current) is True
+        kept = _not_ours(directory, origin) if closed else None
+        if closed and kept is None:
             _delete_pr(layout, origin)
         else:
             write_object(directory / SWEPT_NAME, {SWEPT_AT: now.isoformat()})
+        return kept and f"閉じた PR #{origin} の古い状態の保存先 {directory} を消さずに残した。{kept}。必要なものを移してから消す"
     finally:
         _release(fd)
 
 
 def sweep(layout: Layout, now: datetime, pr_closed: Callable[[int], Optional[bool]]) -> list[str]:
-    """最後の更新から保持の日数を過ぎ、`pr_closed` が真を返した PR の保存先を消し、消せなかった注意を返す。閉じていないか読めない
+    """最後の更新から保持の日数を過ぎ、`pr_closed` が真を返した PR の保存先を消し、消せなかった・残した注意を返す。閉じていないか読めない
     （偽か None）保存先は照会の日時を書き、同じ日数が過ぎるまで照会しない。`--state-dir` の配置は掃除しない。"""
     if layout.explicit:
         return []
@@ -542,7 +600,8 @@ def sweep(layout: Layout, now: datetime, pr_closed: Callable[[int], Optional[boo
         if not number.isdecimal() or not directory.is_dir():
             continue
         try:
-            _sweep_pr_dir(layout, int(number), now, keep, pr_closed)
+            note = _sweep_pr_dir(layout, int(number), now, keep, pr_closed)
+            notes += [note] if note is not None else []
         except OSError as exc:
             notes.append(f"古い状態の保存先 {directory} を消せない: {exc}")
     return notes
@@ -600,6 +659,16 @@ def repo_of(data: Mapping[str, Any]) -> Optional[str]:
     """状態が持つ対象のリポジトリ。無いか、空でない文字列でなければ None（未確認）。"""
     value = data.get(REPO_KEY)
     return value if isinstance(value, str) and value else None
+
+
+def work_path(state_dir: Path, origin_pr: int) -> Path:
+    """専用の作業場所のパス（元の番号の名前）。"""
+    return state_dir / WORK_NAME.format(pr=origin_pr)
+
+
+def leftover_path(state_dir: Path, origin_pr: int) -> Path:
+    """専用の作業場所に残ったものの保存先（元の番号の名前）。"""
+    return state_dir / LEFTOVER_NAME.format(pr=origin_pr)
 
 
 def fix_result_path(state_dir: Path, ref: StateRef) -> Path:
