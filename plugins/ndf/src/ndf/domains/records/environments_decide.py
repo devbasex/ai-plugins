@@ -153,7 +153,7 @@ def _form() -> str:
         [
             "当たらない判定は `exempted` の配列で返す。1 件は次の 6 つの欄だけを持つ（知らない欄があれば定義に合わないものになる）。",
             f"- `{model.EXEMPT_FIELDS[0]}`: {items}",
-            f"- `{model.EXEMPT_FIELDS[1]}`: 上の環境の名前",
+            f"- `{model.EXEMPT_FIELDS[1]}`: 上の「環境 <番号>: 」の後ろに書いた名前をそのまま写す（名前の後ろの括弧の中の段階 development・prelaunch は書かない）",
             f"- `{model.EXEMPT_FIELDS[2]}`: その環境の対象の番号（0 から）",
             f"- `{model.EXEMPT_FIELDS[3]}`: {' / '.join(sorted({o for v in model.EXEMPT_OPERATIONS.values() for o in v}))}",
             f"- `{model.EXEMPT_FIELDS[4]}`: {' / '.join(model.EXEMPT_MATCHED_BY)}",
