@@ -68,7 +68,7 @@ FIXED_WORDS = {
     "workflow_namespace": "ndf",
 }
 # 利用先のリポジトリの設定（`.ndf/project.json`）のブランチ戦略のセクションの名前（最上位のキー）。コントラクトの改名表の振り分け
-#（`contracts.settings_renames`）などが、ここから引く
+# （`contracts.settings_renames`）などが、ここから引く
 BRANCH_STRATEGY_SECTION = "branch_strategy"
 # マージの承認の証跡のマーカーの語。証跡の行を組む `core.merge_approval` が、ここから引く
 MERGE_MARK_WORD = f"{FIXED_WORDS['workflow_namespace']}:merge-approval"
