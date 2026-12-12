@@ -301,4 +301,4 @@ def test_a_pass_under_another_environment_policy_is_not_reused(work, capsys, las
     script = Script(Clock(), {})
     lint.cmd_lint(work.args, runner=script, clock=script.clock, probe=lambda _c: "t1", allow=lambda _c: ("EXTRA",))
     assert script.commands == ["run-a"]
-    assert lint.env_policy(None) == lint.env_policy(("X", "*")) != lint.env_policy(())
+    assert lint.env_policy(("A", "B")) == lint.env_policy(("B", "A", "A")) != lint.env_policy(())

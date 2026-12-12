@@ -10,11 +10,11 @@ import os
 import signal
 import socket
 import subprocess
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
 
 import psutil
 
@@ -209,14 +209,17 @@ def run_protected(path: Path, probe: GroupProbe = GroupProbe()) -> bool:
     return owner is not None and owner.get("pid") != os.getpid() and probe.parent(owner) is not False
 
 
-def stop_leftover(
-    log_dir: Path,
-    *,
-    cwd: Path,
-    stop: Optional[Callable[[int], None]] = None,
-    probe: GroupProbe = GroupProbe(),
-) -> Optional[str]:
-    """同じ作業場所 `cwd` の前の回が残した suite の組を止めて追跡の記録を消す。起動してはいけなければ理由を返す（ほかは None）。
+@dataclass(frozen=True)
+class Leftover:
+    """止めてよいと確かめた前の回の組: 追跡の記録のパス・組の番号・組の先頭を確かめる値。"""
+
+    record: Path
+    pgid: int
+    group_owner: object
+
+
+def find_leftover(log_dir: Path, *, cwd: Path, probe: GroupProbe = GroupProbe()) -> tuple[Optional[str], list[Leftover]]:
+    """同じ作業場所 `cwd` の前の回が残した suite の組を調べ、起動してはいけない理由と、止めてよい組を返す。組は止めず、待たない。
 
     - 見るのは、NDF が作った回のディレクトリ（`owned_run_dirs`）の `running.json` と、旧版が `log_dir` の直下に残した
       `running.json` だけ。NDF が作っていないディレクトリとリンクの先の記録は読まない
@@ -224,17 +227,45 @@ def stop_leftover(
       確かめられた（`leftover_action`）ときだけ。どれかを確かめられなければ、止めず消さずに理由を返す
     - 別の作業場所の記録には触れない（別の作業場所の検査は並べて動かす）
     - 同じ作業場所の回がまだ続いていれば（`ACTIVE_FILE` があり親が終わっていない。スロットの待ちの間も含む）理由を返す
-
-    `stop` を省けば `process_group.stop_detached_group`。
     """
     note = _old_leftover(running_file(log_dir), probe)
     if note is not None:
-        return note
+        return note, []
+    found: list[Leftover] = []
     for run_dir in owned_run_dirs(log_dir):
-        note = _stop_leftover_in(run_dir, cwd, stop or process_group.stop_detached_group, probe) or _still_active(run_dir, cwd, probe)
-        if note is not None:
-            return note
-    return None
+        got = _leftover_in(run_dir, cwd, probe) or _still_active(run_dir, cwd, probe)
+        if isinstance(got, str):
+            return got, []
+        if got is not None:
+            found.append(got)
+    return None, found
+
+
+def stop_groups(found: Sequence[Leftover], *, stop: Optional[Callable[[int], None]] = None, probe: GroupProbe = GroupProbe()) -> None:
+    """`find_leftover` の組を止めて追跡の記録を消す。猶予を待つので、`log_dir` の排他ロックの外で呼ぶ。
+
+    調べてから止めるまでに組が終わり番号が使い回されうるので、送る直前にもう一度確かめる。確かめられなくなった記録は残す。
+    `stop` を省けば `process_group.stop_detached_group`。
+    """
+    for one in found:
+        action = leftover_action(one.pgid, one.group_owner, probe)
+        if action == "stop":
+            (stop or process_group.stop_detached_group)(one.pgid)
+        if action != "unknown":
+            one.record.unlink(missing_ok=True)
+
+
+def stop_leftover(
+    log_dir: Path,
+    *,
+    cwd: Path,
+    stop: Optional[Callable[[int], None]] = None,
+    probe: GroupProbe = GroupProbe(),
+) -> Optional[str]:
+    """`find_leftover` で調べ、起動してはいけなければ理由を返す。ほかは組を止めて None。この回の登録はしない。"""
+    note, found = find_leftover(log_dir, cwd=cwd, probe=probe)
+    stop_groups(found, stop=stop, probe=probe)
+    return note
 
 
 def _not_ours(path: Path) -> str:
@@ -268,13 +299,14 @@ def _old_leftover(path: Path, probe: GroupProbe) -> Optional[str]:
     return None
 
 
-def _stop_leftover_in(run_dir: Path, cwd: Path, stop: Callable[[int], None], probe: GroupProbe) -> Optional[str]:
+def _leftover_in(run_dir: Path, cwd: Path, probe: GroupProbe) -> Union[str, Leftover, None]:
+    """回のディレクトリ 1 つを調べる。起動してはいけない理由・止めてよい組・どちらでもない（None）のどれか。"""
     path = running_file(run_dir)
     if not os.path.lexists(path):
         return None
     tracked = _tracked(path)
     if tracked is None:
-        return _not_ours(path)
+        return _not_ours(path) if os.path.lexists(path) else None  # 動いている回が suite の終わりに消した直後なら、残りは無い
     pgid, found = tracked
     owner = found.get("owner")
     if not isinstance(owner, Mapping) or not isinstance(owner.get("cwd"), str):
@@ -287,12 +319,9 @@ def _stop_leftover_in(run_dir: Path, cwd: Path, stop: Callable[[int], None], pro
     action = leftover_action(pgid, found.get("group_owner"), probe)
     if action == "unknown":
         return _unsure_group(path, pgid, "別のホストか PID の名前空間で起動したか、記録が古い")
-    if action == "stop":
-        if running is None:
-            return _unsure_group(path, pgid, "親のプロセスが終わったか確かめられない")
-        stop(pgid)
-    path.unlink(missing_ok=True)
-    return None
+    if action == "stop" and running is None:
+        return _unsure_group(path, pgid, "親のプロセスが終わったか確かめられない")
+    return Leftover(path, pgid, found.get("group_owner"))
 
 
 def _still_active(run_dir: Path, cwd: Path, probe: GroupProbe) -> Optional[str]:
@@ -327,7 +356,10 @@ class Guard:
         body: dict[str, Any] = {"pgid": proc.pid, "group_owner": self.identify(proc.pid)}
         if self.owner is not None:
             body["owner"] = dict(self.owner)
-        running_file(self.run_dir).write_text(json.dumps(body) + "\n", encoding="utf-8")
+        path = running_file(self.run_dir)  # 並んで調べる別の回が書きかけを読まないよう、書き終えてから差し替える
+        half = path.with_suffix(".tmp")
+        half.write_text(json.dumps(body) + "\n", encoding="utf-8")
+        os.replace(half, path)
 
     def on_term(self, signum: int, _frame: object) -> None:
         if self.pgid is None and self.spawning:

@@ -39,7 +39,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
 
-from filelock import FileLock
+from filelock import FileLock, Timeout
 
 from ndf import cli, identity
 from ndf.adapters.git import Git, GitError
@@ -64,6 +64,7 @@ from ndf.core.route.lint_group import (  # noqa: F401 再公開
     GroupProbe,
     Guard,
     Identify,
+    find_leftover,
     leader_start,
     leftover_action,
     machine_identity,
@@ -73,6 +74,7 @@ from ndf.core.route.lint_group import (  # noqa: F401 再公開
     run_dirs,
     run_protected,
     running_file,
+    stop_groups,
     stop_leftover,
     stop_on_sigterm,
 )
@@ -126,8 +128,7 @@ class Ran:
 class Session:
     """suite を打つ場所と道具: 作業場所・回のディレクトリ・設定の suite の記述（重さの判定に渡す）・起動と時計の関数・子へ渡す環境。
 
-    `env` は子へ渡す環境（None なら `run_command` が親の環境をすべて渡す）。`_lint` は `slots.allowed_env` で絞って渡し、
-    ラウンドの静的解析は親の環境をそのまま渡す。
+    `env` は `slots.allowed_env` で絞った環境（None なら `run_command` が親の環境をすべて渡すので、呼ぶ側は必ず絞って渡す）。
     """
 
     cwd: Path
@@ -179,11 +180,13 @@ def log_path(run_dir: Path, index: int, name: str) -> Path:
 
 
 @contextmanager
-def lock_dir(log_dir: Path) -> Iterator[None]:
-    """`log_dir` の排他ロック。前の回の確かめと回収・実行ディレクトリの割り当て・間引き・合格の記録の更新の間だけ取る
-    （suite の実行中は取らない）。入れ子に取らない。"""
+def lock_dir(log_dir: Path, within: Optional[float] = None) -> Iterator[None]:
+    """`log_dir` の排他ロック。前の回の確かめと実行ディレクトリの割り当て（登録）・間引き・合格の記録の更新の間だけ取る
+    （残った組の終了の待ちと suite の実行の間は取らない）。入れ子に取らない。`within` 秒で取れなければ `filelock.Timeout`
+    （`OSError`）。省けば取れるまで待つ。"""
     log_dir.mkdir(parents=True, exist_ok=True)
-    with FileLock(log_dir / LOCK_FILE, fallback_to_soft=False, preserve_lock_file=True):
+    timeout = -1 if within is None else max(0.0, within)
+    with FileLock(log_dir / LOCK_FILE, timeout=timeout, fallback_to_soft=False, preserve_lock_file=True):
         yield
 
 
@@ -219,13 +222,15 @@ def prune_runs(log_dir: Path, keep: Sequence[Path], *, limit: Optional[int]) -> 
     _prune_stamps(log_dir)
 
 
-def tree_state(cwd: Path, *, git_of: Callable[[Path], Git] = Git) -> Optional[str]:
-    """未コミットの変更が無ければ HEAD の木の id。変更があるか git を打てなければ None。
+def tree_state(cwd: Path, *, git_of: Callable[[Path], Git] = Git, within: Optional[float] = None) -> Optional[str]:
+    """未コミットの変更が無ければ HEAD の木の id。変更があるか git を打てないか、`within` 秒で終わらなければ None。
 
     `Git.rev_parse` は参照の後ろに `^{commit}` を足すので木に使えない（`HEAD^{tree}^{commit}` は失敗する）。
     """
     try:
         git = git_of(cwd)
+        if within is not None:
+            git = replace(git, deadline=time.monotonic() + within)
         if git.status_paths():
             return None
         return git.run("rev-parse", "HEAD^{tree}").strip()
@@ -257,12 +262,12 @@ def shown(name: str) -> str:
     return redact_output(name)
 
 
-def env_policy(allow: Optional[Sequence[str]]) -> str:
-    """suite へ渡す環境の決め方を表す値（キーの一部）。`allow` が None（親の環境をすべて渡す）か `*` を含めば同じ値になる。
+def env_policy(allow: Sequence[str]) -> str:
+    """suite へ渡す環境の決め方（既定の一覧に足す変数の名前）を表す値（キーの一部）。順番と重なりによらず同じ値になる。
 
     渡す環境が違う回の合格を、確かめていない環境の合格として使わないために比べる。変数の値は入れない。
     """
-    return "inherit" if allow is None or "*" in allow else json.dumps(["allow", *sorted(set(allow))], ensure_ascii=False)
+    return json.dumps(sorted(set(allow)), ensure_ascii=False)
 
 
 def stamp_of(tree: Optional[str], suites: Sequence[scoped.LintSuite], timeout: float, secret: Optional[bytes], env: str) -> Optional[Key]:
@@ -465,11 +470,11 @@ def drop_stamp(log_dir: Path, key: Optional[Key]) -> None:
             _remove_quietly(path)
 
 
-def promote_stamp(pending: Pending) -> None:
-    """仮の記録をキーのファイル（`passed/<キーの sha256>.json`）に差し替える。できなければ仮の記録を消す（記録が無ければ次の回は suite を打つだけ）。"""
+def promote_stamp(pending: Pending, within: Optional[float] = None) -> None:
+    """仮の記録をキーのファイル（`passed/<キーの sha256>.json`）に差し替える。できないか、ロックを `within` 秒で取れなければ仮の記録を消す（記録が無ければ次の回は suite を打つだけ）。"""
     target = pending.target
     try:
-        with lock_dir(target.parent.parent):
+        with lock_dir(target.parent.parent, within):
             if not _stamp_dir_usable(target.parent.parent) or not _replaceable(target, _is_stamp):
                 raise FileExistsError(17, "NDF の合格の記録でないので置き換えない", str(target))
             os.replace(pending.path, target)
@@ -751,7 +756,7 @@ class Tracked:
 
 @dataclass(frozen=True)
 class Hands:
-    """`run_tracked` が使う道具: suite の記述（重さの判定に渡す）・起動と時計の関数・子へ渡す環境。"""
+    """`run_tracked` が使う道具: suite の記述（重さの判定に渡す）・起動と時計の関数・子へ渡す環境（`slots.allowed_env` で絞った値）。"""
 
     declared: Sequence[Mapping[str, object]]
     runner: Runner
@@ -771,19 +776,24 @@ def run_tracked(
 
     `_lint`（`ndf route lint`）と、cross-review のラウンドの静的解析（`round_lint`）が同じ手順を通る。同じ作業場所で動いている回の
     確かめと、この回の登録（`RUN_MARK` と `ACTIVE_FILE`）は 1 つの排他の中で行い、並んで起動した 2 つの回がどちらも始まることを
-    防ぐ。排他は suite の実行中は持たず、登録は suite がすべて終わるまで残す。止められない前の回の suite か、同じ作業場所で
-    動いている回があれば、起動せずに `blocked` を返す。
+    防ぐ。残った組を止めて終わりを待つのは登録の後・排他の外で行い、別の作業場所の登録を待たせない。登録は suite がすべて
+    終わるまで残す。止められない前の回の suite か、同じ作業場所で動いている回があるか、期限までに排他を取れなければ、起動せずに
+    `blocked` を返す。
     """
     owner = parent_owner(cwd)
-    with lock_dir(log_dir):
-        unsure = stop_leftover(log_dir, cwd=cwd)
-        if unsure is not None:
-            return Tracked(None, [], unsure)
-        run_dir = next_run_dir(log_dir, owner)
-        active = run_dir / ACTIVE_FILE
-        active.touch()
-        prune_runs(log_dir, [run_dir], limit=keep_runs())
     try:
+        with lock_dir(log_dir, deadline - hands.clock()):
+            unsure, leftover = find_leftover(log_dir, cwd=cwd)
+            if unsure is not None:
+                return Tracked(None, [], unsure)
+            run_dir = next_run_dir(log_dir, owner)
+            active = run_dir / ACTIVE_FILE
+            active.touch()
+            prune_runs(log_dir, [run_dir], limit=keep_runs())
+    except Timeout:
+        return Tracked(None, [], f"期限までに {log_dir / LOCK_FILE} のロックを取れなかったので、静的解析を起動しなかった")
+    try:
+        stop_groups(leftover)
         with stop_on_sigterm(run_dir, owner=owner) as guard:
             box = Session(cwd, run_dir, hands.declared, _with_tracking(hands.runner, guard, run_dir), hands.clock, hands.env)
             ran = run_lint_suites(suites, box, bounds.timeout, deadline=deadline, advisory=bounds.advisory)
@@ -808,8 +818,8 @@ def _lint(a: argparse.Namespace, cwd: Path, project: Mapping[str, Any], tools: T
     test, suites = _lint_section(project)
     causes_log = Path(a.causes_log)
     log_dir = Path(a.log_dir)
-    with lock_dir(log_dir):
-        unsure = stop_leftover(log_dir, cwd=cwd)  # 検査の対象が無くなっていても、前の回から残った suite を止める
+    # 検査の対象が無くなっていても、前の回から残った suite を止める。登録はしないので排他は取らない（登録の前に `run_tracked` が確かめ直す）
+    unsure = stop_leftover(log_dir, cwd=cwd)
     if unsure is not None:
         return _emit_lint(a, result.stopped(TOOL, "precondition", unsure), causes_log)
     twice = _names_twice(suites)
