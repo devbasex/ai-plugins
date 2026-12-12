@@ -13,7 +13,7 @@ import json
 import logging
 import re
 import string
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -24,7 +24,7 @@ from ndf.adapters.github import GitHub, GitHubError
 from ndf.adapters.publish import Publisher, Steady, SteadySecret, redacted_pattern
 from ndf.contracts import result
 from ndf.core import issue_docs
-from ndf.domains.docrebuild import drive
+from ndf.domains.docrebuild import drive, held_fix
 from ndf.domains.docrebuild import gate_decide as gd
 from ndf.domains.docrebuild.drive import Precondition, Stop
 from ndf.domains.records import mvv, pull_view, reading
@@ -43,6 +43,8 @@ FACTS_FILE, MATERIAL_FILE, TITLE_FILE, QUESTIONS_FILE, QUESTION_FILE, PREVIOUS_F
 )  # fmt: skip
 PARTS_DIR = "parts"
 DESIGN, RELEASE = "design", "release"
+# 直してよいファイルの外を変えた欠けの種類
+OUTSIDE = "outside"
 # 設計 PR の文書のうち読み手役に読ませるもの（要求仕様のコピー・設計書・詳細設計書。実装計画は書いた担当が読み直す）。
 # 要求仕様書の判定は cross-review と同じ `issue_docs.requirements_issue` を使う（#4735 の決定 11）
 GATE_DESIGNS = re.compile(r"^issues/issue-\d+(?:-\d+)*-(?:design|design-detail)\.md$")
@@ -62,7 +64,8 @@ class Incomplete(Stop):
     kind = "incomplete"
 
     def __init__(self, gaps: list[dict[str, str]]) -> None:
-        super().__init__(f"確かめの記録か直したものに欠けが {len(gaps)} 件ある")
+        outside = "".join(f"。{g['reason']}" for g in gaps if g["kind"] == OUTSIDE)
+        super().__init__(f"確かめの記録か直したものに欠けが {len(gaps)} 件ある{outside}")
         self.gaps = gaps
 
 
@@ -136,6 +139,8 @@ class Run:
     repo: str = ""
     remote: str = ""
     view: Optional[PullView] = None
+    # 止めずに続けるが、結果に載せて知らせること
+    warnings: list[str] = field(default_factory=list)
     _publisher: Optional[Publisher] = None
     _published: dict[str, str] = field(default_factory=dict)
 
@@ -261,7 +266,21 @@ def same_tree(run: Run) -> None:
     except git.GitError as exc:
         raise Precondition(f"作業場所を読めない: {exc}") from None
     if here != run.pr.head_sha or dirty:
-        raise Precondition(f"作業場所の HEAD {here} が PR の head {run.pr.head_sha} と違うか、変更が残っている（{len(dirty)} 件）")
+        noted = _outside_note(run) if dirty else ""
+        raise Precondition(f"作業場所の HEAD {here} が PR の head {run.pr.head_sha} と違うか、変更が残っている（{len(dirty)} 件）{noted}")
+
+
+def _outside_note(run: Run) -> str:
+    """前の確認が残した範囲の外の変更の、詳細のファイルの参照（#5392 の決定 2）。記録が無ければ空。"""
+    state_dir = run.args.state_dir
+    run.warnings.extend(f"確認 {check} の記録の形が違うので使わない" for check in held_fix.broken_records(state_dir))
+    ref = held_fix.outside_ref(state_dir, run.pr.number, run.args.gate)
+    return "" if ref is None else f"。{_outside_detail(*ref)}"
+
+
+def _outside_detail(check: str, name: str, count: int) -> str:
+    """範囲の外の変更の説明。パスは載せず、詳細のファイルを指す（結果は工程の記録に残り、共有される）。"""
+    return f"直してよいファイルの外の変更が {count} 件残っている（確認 {check}。パスは確認の保存先の {name} にある）"
 
 
 def open_review_again(run: Run) -> Optional[dict[str, Any]]:
@@ -615,10 +634,25 @@ def _target_gap(run: Run, plan: Plan, t: Read, found: Mapping[str, Mapping[str, 
 
 
 def _outside_fixable(run: Run, plan: Plan, before: Mapping[str, Optional[str]]) -> list[dict[str, str]]:
-    """worker が、直してよいファイルの外を変えていれば、その欠け。起動の前からある変更（`before`）は、中身が同じなら数えない。"""
+    """worker が、直してよいファイルの外を変えていれば、その欠け（1 件にまとめる）。起動の前からある変更（`before`）は、中身が同じなら数えない。
+
+    パスは作業場所の外の詳細のファイルにだけ書き、設計のゲートでは、`retry` が参照を引けるよう確認の記録も書く（#5392 の決定 2）。"""
     after = dirty_files(run)
-    changed = sorted(p for p in {*before, *after} if p not in before or p not in after or before[p] != after[p])
-    return [{"kind": "outside", "name": p, "reason": "直してよいファイルの外を変えた"} for p in changed if p not in plan.fixable]
+    changed = {p for p in {*before, *after} if p not in before or p not in after or before[p] != after[p]}
+    outside = sorted(changed.difference(plan.fixable))
+    if not outside:
+        return []
+    name = held_fix.write_outside(run.args.state_dir, outside)
+    if run.args.gate == DESIGN:
+        held_fix.write_check_record(run.args.state_dir, _check_record(run, plan, changed))
+    return [{"kind": OUTSIDE, "name": name, "reason": _outside_detail(run.check, name, len(outside))}]
+
+
+def _check_record(run: Run, plan: Plan, changed: Collection[str]) -> held_fix.CheckRecord:
+    """確認の記録。候補は、設計 PR の文書のうち直してよいファイルで、確認の前と中身が違うもの。"""
+    candidates = tuple(p for p in plan.docs if p in plan.fixable and p in changed)
+    pr = run.pr
+    return held_fix.CheckRecord(run.check, run.args.gate, pr.number, pr.head_sha, str(run.args.cwd), tuple(plan.fixable), candidates)
 
 
 # --- 手順 6〜8 --------------------------------------------------------------------------------------------
@@ -789,7 +823,7 @@ def drive_gate(
         return result.stopped(TOOL, exc.kind, exc.detail, gaps=exc.gaps)
     except Stop as exc:
         _leave_unmasked(run, plan)
-        return result.stopped(TOOL, exc.kind, exc.detail)
+        return result.stopped(TOOL, exc.kind, exc.detail, warnings=run.warnings if run is not None else None)
     except (git.GitError, reading.ReadingInvalid, OSError) as exc:
         _leave_unmasked(run, plan)
         return result.stopped(TOOL, "precondition", f"記録か作業場所を読み書きできない: {exc}")

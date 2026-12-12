@@ -854,7 +854,8 @@ def test_5262_docs_go_back_to_the_design_review_only_once(tmp_path: Path, fixes:
     got = w.run(worker, reviewed=commit)
     assert worker.calls == 1 and "review_again" not in got.get("outputs", {}) and w.git.pushed == [commit], got
     if fixes:
-        assert got["cause"]["kind"] == "incomplete" and ("outside", DESIGN) in [(g["kind"], g["name"]) for g in got["gaps"]], got
+        assert got["cause"]["kind"] == "incomplete" and [g["kind"] for g in got["gaps"]] == ["outside"], got
+        assert json.loads((tmp_path / "state" / "outside-paths.json").read_text(encoding="utf-8")) == {"paths": [DESIGN]}
     else:
         assert got["status"] == "ok" and got["items"][0]["doc"] == DESIGN, got
 
