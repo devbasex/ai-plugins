@@ -240,11 +240,17 @@ def fix_head(run: Run) -> None:
         raise Precondition("--material の経路は PR の番号が要る。--pr か工程の入力の pr で渡す")
     branch = None if number is not None else drive.checked_out(run.g)
     try:
-        run.view = pull_view.pull_view(run.hub, number, branch)
+        run.view = pull_view.pull_view(run.hub, number, branch, _sprint_branch(args, number))
     except GitHubError as exc:
         raise Precondition(f"承認する PR を読めない: {exc}") from None
     if run.view is None:
         raise Precondition("承認する PR が無い（" + (f"#{number}" if number is not None else f"ブランチ {branch} の開いた PR") + "）")
+
+
+def _sprint_branch(args: GateArgs, number: Optional[int]) -> Optional[str]:
+    """PR `number` が工程の入力の設計 PR なら、入力のスプリントブランチ。違うか、入力に無ければ None（#4912 の決定 7 の条件 1・2-1）。"""
+    branch, design_pr = args.inputs.get("branch"), args.inputs.get(branch_strategy.DESIGN_PR_KEY)
+    return branch if isinstance(branch, str) and isinstance(design_pr, int) and number == design_pr else None
 
 
 def _input_pr(args: GateArgs) -> Optional[int]:
@@ -316,8 +322,13 @@ def _contains(g: git.Git, commit: str, ref: str) -> bool:
 
 
 def _on_remote(run: Run, commit: str, branch: str) -> bool:
-    """リモートのブランチ `branch` の今の head が `commit` を含むか。取得できなければ `Precondition`。"""
+    """リモートのブランチ `branch` の今の head が `commit` を含むか。取得できなければ `Precondition`。
+
+    head は PR と一緒に読んである（`beside_sha`）。そのコミットが手元に無いときだけ取得する。"""
+    tip = run.pr.beside_sha
     try:
+        if tip is not None and run.g.commit_or_none(tip) is not None:
+            return _contains(run.g, commit, tip)
         run.g.fetch_branch_or_raise(run.remote, branch)
     except git.GitError as exc:
         raise Precondition(f"直した文書が届いたかを確かめられない: {exc}") from None
@@ -329,11 +340,8 @@ def _push_refs(run: Run) -> list[str]:
 
     分けた設計 PR と見るのは、工程の入力の設計 PR を、入力のスプリントブランチの作業場所で読み、head が決まりの名前のときだけ
     （#4912 の決定 7）。どれかが外れたら、利用者が更新先に指定していないブランチへ送らないよう、head のブランチだけにする。"""
-    inputs, head = run.args.inputs, run.pr.head_ref
-    branch, number = inputs.get("branch"), inputs.get(branch_strategy.DESIGN_PR_KEY)
-    if not isinstance(branch, str) or not isinstance(number, int) or run.pr.number != number:
-        return [head]
-    if head != branch_strategy.design_pr_branch(branch) or drive.checked_out(run.g) != branch:
+    head, branch = run.pr.head_ref, _sprint_branch(run.args, run.pr.number)
+    if branch is None or head != branch_strategy.design_pr_branch(branch) or drive.checked_out(run.g) != branch:
         return [head]
     return [head, branch]
 

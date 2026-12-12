@@ -182,22 +182,29 @@ class _Hub:
 
     repo = "o/r"
 
+    def __init__(self, tips: dict[str, str] | None = None) -> None:
+        self.tips = tips if tips is not None else {}
+
     def repository(self, query: str, variables: dict | None = None) -> dict:
         def node(number: int, head: str) -> dict:
             return {
-                "number": number, "url": f"https://github.com/o/r/pull/{number}", "title": "題", "body": "", "headRefOid": "a" * 40,
+                "number": number, "url": f"https://github.com/o/r/pull/{number}", "title": "題", "body": "", "headRefOid": self.tips.get(head, "a" * 40),
                 "headRefName": head, "baseRefName": "develop", "changedFiles": 1, "additions": 1, "deletions": 0,
                 "commits": {"totalCount": 1}, "comments": {"nodes": []},
             }  # fmt: skip
 
-        return {"found": node(DESIGN_PR, DESIGN_BRANCH) if f"number: {DESIGN_PR})" in query else {"nodes": [node(99, BRANCH)]}}
+        found = node(DESIGN_PR, DESIGN_BRANCH) if f"number: {DESIGN_PR})" in query else {"nodes": [node(99, BRANCH)]}
+        if f'beside: ref(qualifiedName: "refs/heads/{BRANCH}")' not in query:
+            return {"found": found}
+        return {"found": found, "beside": {"target": {"oid": self.tips[BRANCH]}} if BRANCH in self.tips else None}
 
 
-def _gate_run(repo: Path, pr: int | None = DESIGN_PR, inputs: dict | None = None) -> gate.Run:
+def _gate_run(repo: Path, pr: int | None = DESIGN_PR, inputs: dict | None = None, g=None, tips: dict[str, str] | None = None) -> gate.Run:
     """作業場所 `repo` で打った `ndf document-rebuild gate --gate design` の、PR を固定した後の文脈。"""
     held = {"branch": BRANCH, "design_pr": DESIGN_PR} if inputs is None else inputs
     args = gate.GateArgs("design", pr, None, None, False, repo / "state", repo, held)
-    run = gate.Run(args, Git(repo), _Hub(), lambda number, cwd: {"status": "ok"}, repo="o/r", remote="origin")  # type: ignore[arg-type]
+    g = Git(repo) if g is None else g
+    run = gate.Run(args, g, _Hub(tips), lambda number, cwd: {"status": "ok"}, repo="o/r", remote="origin")  # type: ignore[arg-type]
     gate.fix_head(run)
     return run
 
@@ -261,11 +268,47 @@ def test_resuming_sends_only_the_recorded_fix_to_the_branches_without_it(pushed_
     design = _tips(pushed_repo)[DESIGN_BRANCH]
     row = {"kind": "review_pending", "repo": "o/r", "check": "c0", "branch": DESIGN_BRANCH, "commit": fix, "docs": ["d.md"]}
     monkeypatch.setattr(gate.reading, "doc_rows", lambda: [row])
-    run = _gate_run(pushed_repo)
-    run.view = run.pr._replace(head_sha=design)
-    got = gate.open_review_again(run)
+    got = gate.open_review_again(_gate_run(pushed_repo, tips=_tips(pushed_repo)))
     assert got is not None and got["outputs"]["review_again"]["commit"] == fix
     assert _tips(pushed_repo) == {BRANCH: fix, DESIGN_BRANCH: design if design_moved else fix}
+
+
+class _ResumeGit:
+    """記録した修正 `FIX` が設計 PR に届いている作業場所の git。`local` は手元にあるコミット。プロセスは起動しない。"""
+
+    FIX, AHEAD = "f" * 40, "b" * 40
+
+    def __init__(self, local: set[str]) -> None:
+        self.local, self.calls = local, []
+
+    def run(self, *args: str) -> str:
+        assert args == ("branch", "--show-current")
+        return BRANCH + "\n"
+
+    def commit_or_none(self, ref: str) -> str | None:
+        return ref if ref in self.local else None
+
+    def is_ancestor(self, ancestor: str, descendant: str) -> bool:
+        return ancestor == self.FIX and descendant in (self.FIX, self.AHEAD, f"refs/remotes/origin/{BRANCH}")
+
+    def fetch_branch_or_raise(self, remote: str, name: str) -> None:
+        self.calls.append(("fetch", remote, name))
+
+
+@pytest.mark.parametrize(
+    ("tip", "calls"),
+    [(_ResumeGit.FIX, []), (_ResumeGit.AHEAD, [("fetch", "origin", BRANCH)])],
+    ids=["手元にある", "手元に無い"],
+)
+def test_resuming_fetches_the_sprint_branch_only_when_its_head_is_not_local(tmp_path, monkeypatch, tip, calls):
+    """届いているかは PR と一緒に読んだ head で確かめ、そのコミットが手元に無いときだけ取得する。届いていれば送らない。"""
+    fix = _ResumeGit.FIX
+    row = {"kind": "review_pending", "repo": "o/r", "check": "c0", "branch": DESIGN_BRANCH, "commit": fix, "docs": ["d.md"]}
+    monkeypatch.setattr(gate.reading, "doc_rows", lambda: [row])
+    g = _ResumeGit({fix})
+    got = gate.open_review_again(_gate_run(tmp_path, g=g, tips={DESIGN_BRANCH: fix, BRANCH: tip}))
+    assert got is not None and got["outputs"]["review_again"]["commit"] == fix
+    assert g.calls == calls
 
 
 @pytest.mark.parametrize("case", ["工程の入力が無い", "別の PR", "別のブランチの作業場所", "規則と違う head", "detached HEAD"])
