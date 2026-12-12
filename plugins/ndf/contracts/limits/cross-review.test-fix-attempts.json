@@ -1,5 +1,5 @@
 {
-  "summary": "cross-review のラウンドで、落ちた関連するテストを修正担当に直させる回数の上限（#4850 の決定 6）。使い切っても落ちれば test_failed で終える",
+  "summary": "cross-review のラウンドで、落ちた関連するテストと静的解析の違反を修正担当に直させる回数の上限（テストと静的解析で 1 つの数えを共有する。#4850 の決定 6・#5304 の決定 9）。使い切ってもテストが落ちれば test_failed、違反が残れば lint_failed で終える",
   "count": 2,
   "read_by": [
     "ndf.domains.crossreview.round_tests"

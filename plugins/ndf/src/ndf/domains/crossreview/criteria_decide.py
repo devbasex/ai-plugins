@@ -433,13 +433,13 @@ def _fence(output: str) -> str:
     return "`" * max(3, 1 + max((len(m) for m in re.findall(r"`+", output)), default=0))
 
 
-def _test_failure_lines(tests: Sequence[tuple[str, str]]) -> list[str]:
-    """`run` が実行して落ちたテストの行（無ければ空）。"""
-    if not tests:
+def _failure_lines(key: str, failures: Sequence[tuple[str, str]]) -> list[str]:
+    """`run` が実行して落ちたコマンドの行（無ければ空）。`key` は前置きと行の形を持つ表のキー。"""
+    if not failures:
         return []
-    t = _table()["fixer_test_failed"]
+    t = _table()[key]
     lines = [str(t["lead"])]
-    for command, output in tests:
+    for command, output in failures:
         fence = _fence(output)
         lines += [str(t["command"]).format(command=command), f"{fence}text", output, fence]
     return lines
@@ -456,11 +456,13 @@ def _ci_failure_lines(ci: Sequence[str], ci_tests: Sequence[str]) -> list[str]:
     return lines
 
 
-def fixer_failure_lines(tests: Sequence[tuple[str, str]], ci: Sequence[str] = (), ci_tests: Sequence[str] = ()) -> list[str]:
-    """`run` が実行して落ちたテスト（コマンドと出力の末尾の組）と、ラウンドを始める時点で分かっていた CI の失敗（失敗したチェックの
+def fixer_failure_lines(
+    tests: Sequence[tuple[str, str]], ci: Sequence[str] = (), ci_tests: Sequence[str] = (), lint: Sequence[tuple[str, str]] = ()
+) -> list[str]:
+    """`run` が実行して落ちたテストと静的解析（どちらもコマンドと出力の末尾の組）と、ラウンドを始める時点で分かっていた CI の失敗（失敗したチェックの
     名前とテストの id）を修正担当への指示の行にする（無ければ空。#4850 の決定 6・7）。
     出力はテストのプロセスが書いたデータなので、コードのブロックに入れて指示と分ける（囲いは出力の中のどの ` の並びより長くする）。"""
-    return [*_test_failure_lines(tests), *_ci_failure_lines(ci, ci_tests)]
+    return [*_failure_lines("fixer_test_failed", tests), *_failure_lines("fixer_lint_failed", lint), *_ci_failure_lines(ci, ci_tests)]
 
 
 def fixer_requirements_copy() -> str:

@@ -72,13 +72,15 @@ class FixInput(NamedTuple):
     """指摘のほかに修正担当へ渡すもの。`test_failures` は `run` が実行して落ちたテスト（コマンドと出力の末尾の組）、`tests_only` は
     テストの修正だけを頼む起動か（指摘と足すべき内容を渡さない。#4850 の決定 6）、`ci_failed`・`ci_tests` はラウンドを始める
     時点で分かっていた CI の失敗したチェックの名前とテストの id（#4850 の決定 7）、`self_review` は責了のラウンドで直した差分の
-    自己レビューを結果ファイルの `self_review` に求めるか（#4850 の決定 3）。"""
+    自己レビューを結果ファイルの `self_review` に求めるか（#4850 の決定 3）、`lint_failures` は静的解析の違反（コマンドと出力の
+    末尾の組。テストの失敗と分けて渡す。#5304 の決定 9）。"""
 
     test_failures: tuple[tuple[str, str], ...] = ()
     tests_only: bool = False
     ci_failed: tuple[str, ...] = ()
     ci_tests: tuple[str, ...] = ()
     self_review: bool = False
+    lint_failures: tuple[tuple[str, str], ...] = ()
 
 
 class FixRun(Protocol):
@@ -143,7 +145,10 @@ def _fix_prompt(
 ) -> str:
     where = f"PR #{run.ref.current_pr} の worktree {run.cfg.worktree} で、"
     if extra.tests_only:
-        lines = [f"{where}下の「失敗したテスト」を直す。直したらコミットする（push しない）。"]
+        target = "・".join(
+            f"「{n}」" for n, rows in (("失敗したテスト", extra.test_failures), ("静的解析の違反", extra.lint_failures)) if rows
+        )
+        lines = [f"{where}下の{target}を直す。直したらコミットする（push しない）。"]
     else:
         lines = [f"{where}次を 1 件ずつ直すか、理由を添えて見送る。直したらコミットする（push しない）。"]
     lines += [f"- {f['id']}: {f['text']}" + _where(f) + criteria_decide.fixer_impact(f) for f in open_]
@@ -179,7 +184,7 @@ def _fix_prompt(
     lines += block if run.distinction else map(writing.without_distinction, block)
     # テストは run が選んで実行する（修正担当は hook の無い起動なので、指示で伝える。#4030・#4850 の決定 5）
     lines.append(criteria_decide.fixer_tests_by_run())
-    lines += criteria_decide.fixer_failure_lines(extra.test_failures, extra.ci_failed, extra.ci_tests)
+    lines += criteria_decide.fixer_failure_lines(extra.test_failures, extra.ci_failed, extra.ci_tests, extra.lint_failures)
     if extra.self_review:
         lines.append(criteria_decide.fixer_self_review())
     lines.append(f"終えたら {result_path} へ JSON {shape} を書く。すべての id を載せる。")

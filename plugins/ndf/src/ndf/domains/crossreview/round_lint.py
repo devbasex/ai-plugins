@@ -27,6 +27,8 @@ from ndf.testing import scoped, slots
 
 PASSED, NONE, FAILED, NOT_RUN = "passed", "none", "failed", "not_run"
 UNTRUSTED = round_tests.UNTRUSTED
+# `round_tests.run_round_tests` が捕まえるので、定義は呼ばれる側に置く（`round_tests` はこのモジュールを import しない）
+LintNotRun = round_tests.LintNotRun
 
 
 class _Config(Protocol):
@@ -69,14 +71,6 @@ class Checked(NamedTuple):
     ran: tuple[lint.Ran, ...] = ()
 
 
-class LintNotRun(Exception):
-    """止める suite を最後まで実行できなかった。`cause` は結果 JSON の原因の種類、`ran` は終えた suite の結果。"""
-
-    def __init__(self, cause: str, detail: str, ran: Sequence[lint.Ran] = ()):
-        self.cause, self.detail, self.ran = cause, detail, tuple(ran)
-        super().__init__(detail)
-
-
 class Budget:
     """1 ラウンドの静的解析（`check` の全体。合格のキーの準備と結果の保存を含む）に使った時間の合計。残りは `lint.step_budget()` から合計を引いた値（修正担当と関連テストの時間は数えない）。"""
 
@@ -97,15 +91,15 @@ def approved_suites(test: Mapping[str, Any]) -> Approved:
     return Approved(tuple(scoped.lint_suites(test)), lint.LintBounds.of({"test": test}), declared)
 
 
-def settings_digest(a: Approved, secret: Optional[bytes]) -> Optional[str]:
-    """suite の名前とコマンドの組と上限、止めない suite の名前の集合の HMAC。`secret` は合格の記録と同じキー（`lint.stamp_secret`）。
+def settings_digest(a: Approved, secret: Optional[bytes], env_allow: Sequence[str]) -> Optional[str]:
+    """suite の名前とコマンドの組と上限、止めない suite の名前の集合、子へ足す環境変数の名前（`lint.env_policy`）の HMAC。`secret` は合格の記録と同じキー（`lint.stamp_secret`）。
 
     コマンドは認証情報を含みうるので、記録を読める人が候補と照らし合わせられるキーの無いハッシュにしない。キーが無ければ None で、
     前の記録と同じ設定とは見なさない。
     """
     if secret is None:
         return None
-    body = [[[s.name, s.command] for s in a.suites], a.bounds.timeout, sorted(a.bounds.advisory)]
+    body = [[[s.name, s.command] for s in a.suites], a.bounds.timeout, sorted(a.bounds.advisory), lint.env_policy(env_allow)]
     return lint.stamp_digest(secret, json.dumps(body, ensure_ascii=False))
 
 

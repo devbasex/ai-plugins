@@ -129,8 +129,9 @@ def test_a_round_without_an_unread_fix_resumes_its_tests_even_without_reserve(ca
 
 
 def _passed(run: Any, round_no: int, record: dict[str, Any], start: str, launch: Any) -> str:
-    """ラウンドテストの実行の代わり。止まったテストが通ったことにする。"""
+    """ラウンドテストの実行の代わり。止まったテストと静的解析が通ったことにする。"""
     record[fin.TESTS] = {**record[fin.TESTS], "status": fin.TEST_PASSED}
+    record[rd.LINT] = {"status": "passed"}
     return fin.TEST_PASSED
 
 
