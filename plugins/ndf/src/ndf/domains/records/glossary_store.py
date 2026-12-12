@@ -7,12 +7,15 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
+import functools
 import hashlib
 import json
 import os
 import re
 import secrets
+import socket
 import stat
 import sys
 import unicodedata
@@ -126,6 +129,14 @@ def term_filename(term: str) -> str:
     """語から語ファイルの名前（`.json` 付き）を導く。UTF-8 で 255 バイトを超えれば `name_too_long`。"""
     if not term:
         raise StoreError.from_items([{"term": term, "reason": "invalid_file", "detail": "term が空"}], "語が空")
+    try:
+        term.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        # 項目はそのまま出力へ渡るので、UTF-8 にできない文字を `\udXXX` の形の文字列に直して持たせる
+        shown = term.encode("utf-8", "backslashreplace").decode("utf-8")
+        raise StoreError.from_items(
+            [{"term": shown, "reason": "invalid_file", "detail": "term を UTF-8 にできない"}], f"語を UTF-8 にできない: {shown}"
+        ) from exc
     name = "".join(_escape(c) if _is_escaped(c) else c for c in unicodedata.normalize("NFC", term))
     if name.startswith("."):
         name = _escape(name[0]) + name[1:]
@@ -222,8 +233,8 @@ def check_separate(root: Path, source: str) -> None:
 
 # ---- 本体の読み書き -------------------------------------------------------------------------------------------------
 
-# `replace_files` が作る一時ファイルの名前。この形の判定は `is_temp` だけが持つ
-_TEMP = re.compile(r"\.tmp-(\d+)-[0-9a-f]{8}\.tmp")
+# `temp_name` が作る一時ファイルの名前（pid・乱数・確認用の値）。この形の判定は `is_temp` だけが持つ
+_TEMP = re.compile(r"\.tmp-(\d+)-([0-9a-f]{8})-([0-9a-f]{16})\.tmp")
 
 
 class ReplaceError(OSError):
@@ -237,8 +248,32 @@ class ReplaceError(OSError):
 
 
 def is_temp(name: str) -> bool:
-    """`replace_files` が作る一時ファイルの名前（`.tmp-<pid>-<8 文字の乱数>.tmp`）か。"""
+    """`temp_name` が作る一時ファイルの名前（`.tmp-<pid>-<8 文字の乱数>-<16 文字の確認用の値>.tmp`）の形か。"""
     return _TEMP.fullmatch(name) is not None
+
+
+@functools.lru_cache(maxsize=1)
+def _pid_scope() -> Optional[str]:
+    """pid が同じプロセスを指す範囲（Linux は起動ごとの id と PID 名前空間、macOS・Windows はホスト）。分からなければ `None`。"""
+    if sys.platform in ("win32", "darwin"):
+        return f"{sys.platform}:{socket.gethostname()}"
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+        return f"{boot}:{os.readlink('/proc/self/ns/pid')}"
+    except OSError:  # noqa: NDF401 ファイル: /proc を読めなければ、一時ファイルを自動で消さない
+        return None
+
+
+def _temp_tag(pid: str, nonce: str) -> Optional[str]:
+    scope = _pid_scope()
+    return None if scope is None else hashlib.sha256(f"ndf-glossary-temp:{scope}:{pid}:{nonce}".encode()).hexdigest()[:16]
+
+
+def temp_name() -> str:
+    """新しい一時ファイルの名前。確認用の値で、NDF が同じ PID の範囲で作ったことを `sweep_temps` が確かめる。"""
+    pid, nonce = str(os.getpid()), secrets.token_hex(4)
+    # 範囲が分からない環境では一致しない値にし、誰にも自動で消させない
+    return f".tmp-{pid}-{nonce}-{_temp_tag(pid, nonce) or secrets.token_hex(8)}.tmp"
 
 
 def readme_text() -> str:
@@ -288,25 +323,31 @@ def _invalid_item(path: str, detail: str) -> dict[str, Any]:
     return {"path": path, "reason": "invalid_file", "detail": detail}
 
 
+def _is_link(entry: os.DirEntry[str]) -> bool:
+    """シンボリックリンクか、Windows のジャンクションなど別の場所を指す再解析ポイントか。"""
+    if entry.is_symlink():
+        return True
+    # 名前の代わりを表すビット（IsReparseTagNameSurrogate）。クラウド同期などの再解析ポイントは立てない
+    return sys.platform == "win32" and bool(entry.stat(follow_symlinks=False).st_reparse_tag & 0x20000000)
+
+
 def _scan_entries(root: Path, rel: str, items: list[dict[str, Any]]) -> list[tuple[str, os.DirEntry[str]]]:
-    """`rel` の下の（NFC の名前、エントリ）を名前順に返す。一時ファイルは飛ばし、シンボリックリンクは `outside_repo` にする。"""
+    """`rel` の下の（NFC の名前、エントリ）を名前順に返す。無ければ空。
+
+    一時ファイルは飛ばす。リンクは `outside_repo`、ディレクトリとして読めなければ `invalid_file` を `items` に足す。
+    """
+    found: list[tuple[os.DirEntry[str], bool]] = []
     try:
-        directory = safe_path(root, rel)
+        with os.scandir(safe_path(root, rel)) as it:
+            found = [(entry, _is_link(entry)) for entry in it if not is_temp(entry.name)]
     except StoreError as exc:
         items.extend(exc.items)
+    except FileNotFoundError:
         return []
-    if not directory.is_dir():
-        return []
-    out = []
-    with os.scandir(directory) as it:
-        for entry in it:
-            if is_temp(entry.name):
-                continue
-            if entry.is_symlink():
-                items.append({"path": f"{rel}/{entry.name}", "reason": "outside_repo"})
-                continue
-            out.append((unicodedata.normalize("NFC", entry.name), entry))
-    return sorted(out, key=lambda e: e[0])
+    except OSError as exc:
+        items.append(_invalid_item(rel, f"ディレクトリとして読めない（{exc.strerror}）"))
+    items.extend({"path": f"{rel}/{entry.name}", "reason": "outside_repo"} for entry, link in found if link)
+    return sorted(((unicodedata.normalize("NFC", entry.name), entry) for entry, link in found if not link), key=lambda e: e[0])
 
 
 def _read_object_entry(entry: os.DirEntry[str], rel: str, items: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
@@ -340,16 +381,22 @@ def _read_contexts(root: Path, source: str, items: list[dict[str, Any]]) -> list
         if not _nonempty_text(data, "name"):
             items.append(_invalid_item(rel, "name が空でない文字列でない"))
             continue
-        contexts.append({"id": cid, **data})
+        # id はファイル名だけが決める。本文に残った `id` は使わない
+        contexts.append({"id": cid, **{k: v for k, v in data.items() if k != "id"}})
     return contexts
 
 
 def read(root: Path, source: str) -> dict[str, Any]:
     """本体を読み、`{contexts, terms}` の辞書で返す。止まる条件はすべて集めて 1 つの `StoreError` にする。"""
-    base = safe_path(root, source)
-    if not (base / README).is_file():
-        raise StoreError.from_items([{"path": f"{source}/{README}", "reason": "no_store"}], f"用語集の本体が無い: {source}")
+    safe_path(root, source)
     items: list[dict[str, Any]] = []
+    try:
+        if not safe_path(root, f"{source}/{README}").is_file():
+            raise StoreError.from_items([{"path": f"{source}/{README}", "reason": "no_store"}], f"用語集の本体が無い: {source}")
+    except StoreError as exc:
+        if exc.reason == "no_store":
+            raise
+        items.extend(exc.items)
     contexts = _read_contexts(root, source, items)
     known = {c["id"] for c in contexts}
     terms: list[dict[str, Any]] = []
@@ -444,21 +491,31 @@ def _plan_context(root: Path, source: str, cid: str, terms: Sequence[Mapping[str
         )
     directory = safe_path(root, f"{source}/{TERMS_DIR}/{cid}")
     names = [e.name for e in _listdir(directory)] if directory.is_dir() else []
-    actual = {unicodedata.normalize("NFC", n): n for n in names if not is_temp(n)}
+    actual: dict[str, list[str]] = {}
+    for n in names:
+        if not is_temp(n):
+            actual.setdefault(unicodedata.normalize("NFC", n), []).append(n)
     batch, exact, pairs = [], set(), []
+    found: list[dict[str, Any]] = []
     for term in terms:
         fname = term_filename(term["term"])
         batch.append((unicodedata.normalize("NFC", term["term"]), fname, True))
+        dest = directory / fname
         if fname in actual:
             exact.add(fname)
-        pairs.append((directory / (actual[fname] if fname in actual else fname), format_term(term)))
+            # NFC と NFD の名前が両方あると、どちらを書き直すかを決められない
+            if len(actual[fname]) > 1:
+                found.append({"context": cid, "term": term["term"], "reason": "duplicate"})
+                continue
+            dest = safe_path(root, f"{source}/{TERMS_DIR}/{cid}/{actual[fname][0]}")
+        pairs.append((dest, format_term(term)))
     # 読めない名前（`%XX` が UTF-8 でない）も、重なりの比べには置き換え文字で戻した語を使う
     existing = [
         (unicodedata.normalize("NFC", unquote(nfc.removesuffix(".json"))), nfc, False)
         for nfc in actual
         if nfc not in exact and nfc.endswith(".json")
     ]
-    found = _overlap_items(cid, [*existing, *batch])
+    found += _overlap_items(cid, [*existing, *batch])
     if found:
         raise StoreError.from_items(found)
     return pairs, directory, names
@@ -493,11 +550,29 @@ def write_terms(root: Path, source: str, terms: Sequence[Mapping[str, Any]]) -> 
 
 def tree_digest(root: Path, source: str) -> str:
     """新しい形の用語集を構成するファイルだけの内容を表す SHA-256。ほかのファイルは数えない。"""
-    base = safe_path(root, source)
-    files = [base / README, *sorted((base / CONTEXTS_DIR).glob("*.json")), *sorted((base / TERMS_DIR).glob("*/*.json"))]
+    items: list[dict[str, Any]] = []
+    files: dict[str, Path] = {}
+
+    def add_json(rel: str) -> None:
+        for name, entry in _scan_entries(root, f"{source}/{rel}", items):
+            if name.endswith(".json") and entry.is_file():
+                files[f"{rel}/{entry.name}"] = Path(entry.path)
+
+    try:
+        readme = safe_path(root, f"{source}/{README}")
+        if readme.is_file():
+            files[README] = readme
+    except StoreError as exc:
+        items.extend(exc.items)
+    add_json(CONTEXTS_DIR)
+    for _, dentry in _scan_entries(root, f"{source}/{TERMS_DIR}", items):
+        if dentry.is_dir():
+            add_json(f"{TERMS_DIR}/{dentry.name}")
+    if items:
+        raise StoreError.from_items(items)
     h = hashlib.sha256()
-    for path in sorted((f for f in files if f.is_file() and not is_temp(f.name)), key=lambda f: f.relative_to(base).as_posix()):
-        h.update(path.relative_to(base).as_posix().encode("utf-8") + b"\0" + path.read_bytes() + b"\0")
+    for rel, path in sorted(files.items()):
+        h.update(rel.encode("utf-8") + b"\0" + path.read_bytes() + b"\0")
     return h.hexdigest()
 
 
@@ -505,7 +580,15 @@ def tree_digest(root: Path, source: str) -> str:
 
 
 def _file_digest(path: Path) -> Optional[str]:
-    return hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+    """本文の SHA-256。無ければ `None`。通常ファイルでなければ（リンクを含む）、たどらずにどの本文とも一致しない空文字を返す。"""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 無いことを `None` で表す
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return ""
+    with open(path, "rb", opener=lambda p, flags: os.open(p, flags | getattr(os, "O_NOFOLLOW", 0))) as f:
+        return hashlib.sha256(f.read()).hexdigest()
 
 
 def replace_files(
@@ -540,27 +623,68 @@ def replace_files(
 
 
 def _remove_staged(paths: Iterable[Path]) -> None:
+    """一時ファイルを消す。消せないものがあっても残りを消し、呼び元の例外を隠さない（残りは `sweep_temps` が後で消す）。"""
     for path in paths:
-        path.unlink(missing_ok=True)
+        with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 消せない一時ファイルは次の書き込みで消す
+            path.unlink()
 
 
-def _create_exclusive(dest: Path, mode: int) -> tuple[int, Path]:
-    """書く先と同じディレクトリへ一時ファイルを新しく作る。名前が既にあれば乱数を変えて作り直す。"""
+_CREATE_FLAGS = os.O_CREAT | os.O_EXCL | os.O_WRONLY
+
+
+def _create_exclusive(dest: Path, restricted: bool) -> tuple[int, Path]:
+    """書く先と同じディレクトリへ一時ファイルを新しく作る。名前が既にあれば乱数を変えて作り直す。
+
+    `restricted` なら、作った時点から作成者だけが開ける。後から権限を絞っても、先に開かれた記述子は読めるままだからである。
+    """
     clash: Optional[FileExistsError] = None
     for _ in range(100):
-        tmp = dest.with_name(f".tmp-{os.getpid()}-{secrets.token_hex(4)}.tmp")
+        tmp = dest.with_name(temp_name())
         try:
-            return os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, mode), tmp
+            return (_open_restricted(tmp) if restricted else os.open(tmp, _CREATE_FLAGS, 0o666)), tmp
         except FileExistsError as exc:
             clash = exc
     raise clash or FileExistsError(dest)
 
 
+def _open_restricted(tmp: Path) -> int:
+    if sys.platform == "win32":
+        return _open_restricted_windows(tmp)
+    if sys.platform == "darwin":
+        return _open_restricted_darwin(tmp)
+    # Linux は既定の ACL を引き継いでも、0600 のグループのビットが mask になり、ほかの利用者の許可が効かない
+    return os.open(tmp, _CREATE_FLAGS, 0o600)
+
+
+def _open_restricted_darwin(tmp: Path) -> int:
+    """macOS: 引き継ぐ ACL はモードビットで抑えられない。ACL を外した作成者だけのディレクトリの中で作り、外へ移す。"""
+    holder = tmp.with_name(temp_name())
+    os.mkdir(holder, 0o700)
+    inner = holder / tmp.name
+    try:
+        _set_acl_darwin(holder, None)
+        fd = os.open(inner, _CREATE_FLAGS, 0o600)
+        try:
+            os.rename(inner, tmp)
+        except BaseException:
+            os.close(fd)
+            _remove_staged([inner])
+            raise
+    finally:
+        with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 空のディレクトリが残っても読み書きは変わらない
+            os.rmdir(holder)
+    return fd
+
+
 def _stage_file(dest: Path, text: str, private: bool) -> Path:
     """書く先と同じディレクトリへ一時ファイルを作り、アクセス権を整えてから本文を書く。"""
-    old = None if private else (os.stat(dest) if os.path.lexists(dest) else None)
-    mode = 0o666 if not private and old is None else 0o600
-    fd, tmp = _create_exclusive(dest, mode)
+    try:
+        old: Optional[os.stat_result] = os.lstat(dest)
+    except FileNotFoundError:
+        old = None
+    if old is not None and stat.S_ISLNK(old.st_mode):
+        raise OSError(errno.ELOOP, "シンボリックリンクは置き換えない", str(dest))
+    fd, tmp = _create_exclusive(dest, restricted=private or old is not None)
     try:
         with os.fdopen(fd, "wb") as f:
             if private:
@@ -568,10 +692,23 @@ def _stage_file(dest: Path, text: str, private: bool) -> Path:
             elif old is not None:
                 _match_access(dest, tmp, old)
             f.write(text.encode("utf-8"))
+            f.flush()
+            if old is not None and not private:
+                _confirm_mode(tmp, stat.S_IMODE(old.st_mode))
     except BaseException:
-        tmp.unlink(missing_ok=True)
+        _remove_staged([tmp])
         raise
     return tmp
+
+
+def _confirm_mode(tmp: Path, mode: int) -> None:
+    """本文を書いた後のモードを確かめる。特権の無い書き込みは set-ID ビットを落とすので 1 度だけ付け直し、戻らなければ `OSError`。"""
+    if sys.platform == "win32":  # モードは読み取り専用の属性と拡張子から作った値で、アクセス権は DACL が持つ
+        return
+    if stat.S_IMODE(os.stat(tmp).st_mode) != mode:
+        os.chmod(tmp, mode)
+        if stat.S_IMODE(os.stat(tmp).st_mode) != mode:
+            raise OSError(errno.EPERM, f"モード {mode:04o} をそろえられない: {tmp}")
 
 
 def _match_access(src: Path, dst: Path, old: os.stat_result) -> None:
@@ -646,29 +783,50 @@ def _win_check(rc: int, what: str) -> None:
         raise OSError(None, what, None, rc)
 
 
+def _access_sddl(adv: Any, k32: Any, sd: Any) -> str:
+    """セキュリティ記述子の所有者・グループ・DACL を、比べられる文字列にする。"""
+    import ctypes
+
+    text = ctypes.c_wchar_p()
+    if not adv.ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, 1, _OWNER_GROUP_DACL, ctypes.byref(text), None):
+        raise OSError(errno.EIO, "アクセス権を文字列にできない")
+    try:
+        if not text.value:
+            raise OSError(errno.EIO, "アクセス権を文字列にできない")
+        return _comparable_sddl(text.value)
+    finally:
+        k32.LocalFree(text)
+
+
+def _comparable_sddl(sddl: str) -> str:
+    """DACL のフラグから、継承の計算の経緯だけを表す AR・AI を除く。継承を止める P と、各エントリの継承のフラグは残す。"""
+    return re.sub(r"D:([A-Z_]*)", lambda m: "D:" + m.group(1).replace("AR", "").replace("AI", ""), sddl, count=1)
+
+
 def _copy_access_windows(src: Path, dst: Path) -> None:
-    """Windows: 元のファイルの DACL・継承を止めているか・所有者・グループを一時ファイルへ写す。"""
+    """Windows: 元のファイルの DACL・継承を止めているか・所有者・グループを一時ファイルへ写し、読み戻して確かめる。
+
+    継承を止めていない DACL は、設定すると今の親から継承し直される。元と違う結果になれば `OSError` で止まる。
+    """
     import ctypes
 
     adv = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
     owner, group, dacl, sd = (ctypes.c_void_p() for _ in range(4))
-    _win_check(
-        adv.GetNamedSecurityInfoW(
-            str(src),
-            _SE_FILE_OBJECT,
-            _OWNER_GROUP_DACL,
-            ctypes.byref(owner),
-            ctypes.byref(group),
-            ctypes.byref(dacl),
-            None,
-            ctypes.byref(sd),
-        ),
-        f"アクセス権を読めない: {src}",
-    )
+
+    def load(path: Path) -> None:
+        refs = [ctypes.byref(v) for v in (owner, group, dacl)]
+        _win_check(
+            adv.GetNamedSecurityInfoW(str(path), _SE_FILE_OBJECT, _OWNER_GROUP_DACL, *refs, None, ctypes.byref(sd)),
+            f"アクセス権を読めない: {path}",
+        )
+
+    load(src)
     try:
+        want = _access_sddl(adv, k32, sd)
         control, revision = ctypes.c_ushort(), ctypes.c_ulong()
-        adv.GetSecurityDescriptorControl(sd, ctypes.byref(control), ctypes.byref(revision))
+        if not adv.GetSecurityDescriptorControl(sd, ctypes.byref(control), ctypes.byref(revision)):
+            raise OSError(errno.EIO, f"継承を止めているかを読めない: {src}")
         flag = _PROTECTED_DACL if control.value & _SE_DACL_PROTECTED else _UNPROTECTED_DACL
         _win_check(
             adv.SetNamedSecurityInfoW(str(dst), _SE_FILE_OBJECT, _OWNER_GROUP_DACL | flag, owner, group, dacl, None),
@@ -676,14 +834,18 @@ def _copy_access_windows(src: Path, dst: Path) -> None:
         )
     finally:
         k32.LocalFree(sd)
+    load(dst)
+    try:
+        if _access_sddl(adv, k32, sd) != want:
+            raise OSError(errno.EIO, f"アクセス権が元のファイルと同じにならない: {src}")
+    finally:
+        k32.LocalFree(sd)
 
 
-def _make_private_windows(path: Path) -> None:
-    """Windows: DACL を作成者（今のプロセスのトークンの利用者）だけに読み書きを許すものに替え、継承を止める。"""
+def _owner_only_descriptor(adv: Any, k32: Any) -> Any:
+    """Windows: 作成者（今のプロセスのトークンの利用者）だけに読み書きを許し、継承を止めるセキュリティ記述子。`LocalFree` で放す。"""
     import ctypes
 
-    adv = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
     k32.GetCurrentProcess.restype = ctypes.c_void_p
     adv.OpenProcessToken.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_void_p)]
     adv.GetTokenInformation.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)]
@@ -703,17 +865,69 @@ def _make_private_windows(path: Path) -> None:
         sddl = f"D:P(A;;FA;;;{sid_text.value})"
     finally:
         k32.CloseHandle(token)
-    sd, dacl, present, defaulted = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_int(), ctypes.c_int()
+    sd = ctypes.c_void_p()
     if not adv.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, ctypes.byref(sd), None):
         raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
+    return sd
+
+
+def _descriptor_dacl(adv: Any, sd: Any) -> Any:
+    """記述子の DACL。取り出せなければ `OSError`（NULL の DACL を設定すると全員に許すことになる）。"""
+    import ctypes
+
+    dacl, present, defaulted = ctypes.c_void_p(), ctypes.c_int(), ctypes.c_int()
+    ok = adv.GetSecurityDescriptorDacl(sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted))
+    if not ok or not present.value or not dacl.value:
+        raise OSError(errno.EIO, "作成者だけの DACL を取り出せない")
+    return dacl
+
+
+def _make_private_windows(path: Path) -> None:
+    """Windows: DACL を作成者だけに読み書きを許すものに替え、継承を止める。"""
+    import ctypes
+
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    sd = _owner_only_descriptor(adv, k32)
     try:
-        adv.GetSecurityDescriptorDacl(sd, ctypes.byref(present), ctypes.byref(dacl), ctypes.byref(defaulted))
         _win_check(
-            adv.SetNamedSecurityInfoW(str(path), _SE_FILE_OBJECT, 0x4 | _PROTECTED_DACL, None, None, dacl, None),
+            adv.SetNamedSecurityInfoW(str(path), _SE_FILE_OBJECT, 0x4 | _PROTECTED_DACL, None, None, _descriptor_dacl(adv, sd), None),
             f"アクセス権を設定できない: {path}",
         )
     finally:
         k32.LocalFree(sd)
+
+
+def _open_restricted_windows(tmp: Path) -> int:
+    """Windows: 作成者だけの DACL を付けて新しいファイルを作る（`os.open` は親の DACL を引き継ぐ）。"""
+    import ctypes
+    import msvcrt
+
+    class SecurityAttributes(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_ulong), ("descriptor", ctypes.c_void_p), ("inherit", ctypes.c_int)]
+
+    adv = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    ulong, ptr = ctypes.c_ulong, ctypes.c_void_p
+    k32.CreateFileW.argtypes = [ctypes.c_wchar_p, ulong, ulong, ctypes.POINTER(SecurityAttributes), ulong, ulong, ptr]
+    k32.CreateFileW.restype = ptr
+    k32.CloseHandle.argtypes = [ptr]
+    sd = _owner_only_descriptor(adv, k32)
+    try:
+        _descriptor_dacl(adv, sd)
+        attrs = SecurityAttributes(ctypes.sizeof(SecurityAttributes), sd.value, 0)
+        # GENERIC_WRITE・読み書きの共有（`os.open` と同じ）・CREATE_NEW・FILE_ATTRIBUTE_NORMAL
+        handle = k32.CreateFileW(str(tmp), 0x40000000, 0x1 | 0x2, ctypes.byref(attrs), 1, 0x80, None)
+        if handle is None or handle == ptr(-1).value:
+            raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
+    finally:
+        k32.LocalFree(sd)
+    try:
+        return msvcrt.open_osfhandle(handle, os.O_WRONLY)  # type: ignore[attr-defined]
+    except BaseException:
+        k32.CloseHandle(handle)
+        _remove_staged([tmp])
+        raise
 
 
 def _make_private(path: Path) -> None:
@@ -763,8 +977,17 @@ def _pid_state_windows(pid: int, kernel32: Any = None, last_error: Any = None) -
 
 
 def sweep_temps(names: Iterable[str], directory: Path) -> None:
-    """`names`（呼び元が読んだ名前の一覧）のうち、pid のプロセスが無いと確かめられた一時ファイルだけを消す。"""
+    """`names`（呼び元が読んだ名前の一覧）のうち、強制終了で残った NDF の一時ファイルだけを消す。
+
+    名前の確認用の値で、NDF が今と同じ PID の範囲で作ったことを確かめてから、pid のプロセスが無いことと通常ファイルであることを
+    見る。別のコンテナや利用者が作ったものは残す。消せなければ残し、次の書き込みに任せる。
+    """
     for name in names:
         match = _TEMP.fullmatch(name)
-        if match and int(match.group(1)) != os.getpid() and _pid_state(int(match.group(1))) == "dead":
-            (directory / name).unlink(missing_ok=True)
+        if not match or _temp_tag(match[1], match[2]) != match[3]:
+            continue
+        if int(match[1]) == os.getpid() or _pid_state(int(match[1])) != "dead":
+            continue
+        path = directory / name
+        if path.is_file() and not path.is_symlink():
+            _remove_staged([path])
