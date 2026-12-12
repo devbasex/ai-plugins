@@ -694,11 +694,11 @@ def test_issue_4363_a_lowered_finding_shows_the_raised_severity_and_only_the_fix
     private = "sample-corp-internal-endpoint"
     rows = journal.FindingJournal()
     rows.enter(1, [{"text": "保存が止まる", **axes("major"), "impact": "入力が消える", "by": "codex"}], ctx=CTX)
-    answer = {"id": "r1-1", "holds": False, "condition": private, "path": private, "result": private, "reason": private, "tracks": []}
-    rows.apply_checks(["r1-1"], verify_decide.read([answer], ["r1-1"]).verdicts)
+    answer = {"id": "r1-1", "main_flow": False, "attacker": private, "route": private, "reason": private, "tracks": []}
+    rows.apply_checks(["r1-1"], verify_decide.read([answer], ["r1-1"]).verdicts, CTX)
     assert rows.rows["r1-1"]["check"]["reason"] == private
     body = report_decide.comment(1, {"findings": list(rows.rows.values())}, None)
-    assert "| minor（確認の前は major）（行 open） |" in body
+    assert "| minor（確認の前は major）（行 not_main） |" in body
     assert "| 判定役の確認で成り立たないと分かった |" in body
     assert private not in body
 

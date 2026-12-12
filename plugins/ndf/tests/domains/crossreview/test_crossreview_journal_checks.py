@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from ._axes import CTX
+from ._axes import CTX, axes
 
 import pytest
 
-from ndf.domains.crossreview import drive, journal as journal_mod, verify_decide
+from ndf.domains.crossreview import drive, journal as journal_mod, leftover_decide, severity_decide, verify_decide
 from ndf.domains.crossreview import finish_decide as fin
 
 from .test_crossreview_journal import IMPACT, ITEMS, V11, _row, _told
@@ -14,15 +14,15 @@ from .test_crossreview_journal import IMPACT, ITEMS, V11, _row, _told
 # --- 判定役の確認（#4363） ---------------------------------------------------------------------
 
 
-def _answered(fid: str = "r1-1", holds=False, tracks=()) -> dict:
-    return {fid: verify_decide.Verdict(fid, holds, reason="呼ぶ経路が無い", tracks=tuple(tracks))}
+def _answered(fid: str = "r1-1", main_flow=False, tracks=(), **other) -> dict:
+    return {fid: verify_decide.Verdict(fid, main_flow, reason="呼ぶ経路が無い", tracks=tuple(tracks), **other)}
 
 
 def _lowered(**other):
     """判定役が成り立たないとして下げた指摘を 1 件持つジャーナルと、その行。"""
     journal = drive.FindingJournal()
     journal.enter(1, [_told(**other)], ITEMS, V11, ctx=CTX)
-    journal.apply_checks(["r1-1"], _answered())
+    journal.apply_checks(["r1-1"], _answered(), CTX)
     return journal, journal.rows["r1-1"]
 
 
@@ -43,78 +43,217 @@ def test_issue_4363_enter_remembers_the_new_and_revived_findings() -> None:
 def test_issue_4363_3_finding_that_does_not_hold_is_lowered_and_not_handed(severity: str) -> None:
     journal = drive.FindingJournal()
     journal.enter(1, [_told(severity=severity)], ctx=CTX)
-    checked = journal.apply_checks(["r1-1"], _answered(tracks=("delivered",)))
+    checked = journal.apply_checks(["r1-1"], _answered(tracks=("delivered",)), CTX)
     row = journal.rows["r1-1"]
     assert (row["severity"], row["decided_severity"]) == ("minor", severity)
     assert row["check"] == {
-        "holds": False,
-        "condition": "",
-        "path": "",
-        "result": "",
-        "reason": "呼ぶ経路が無い",
-        "tracks": ["delivered"],
-        "lowered": True,
+        **{"main_flow": False, "no_defense": None, "defense_at": [], "route_holds": None, "causes": None},
+        **{"attacker": "", "route": "", "reason": "呼ぶ経路が無い", "tracks": ["delivered"]},
+        **{"lowered": True, "rule": "not_main"},
     }
     assert journal.pending([]) == ([], [])
-    assert checked == journal_mod.Checked(frozenset({row["key"]}), frozenset())
+    assert checked == journal_mod.Checked(frozenset({row["key"]}))
 
 
 def test_issue_4363_4_finding_that_holds_keeps_its_severity() -> None:
     journal = drive.FindingJournal()
     journal.enter(1, [_told()], ctx=CTX)
-    checked = journal.apply_checks(["r1-1"], _answered(holds=True))
+    checked = journal.apply_checks(["r1-1"], _answered(main_flow=True), CTX)
     row = journal.rows["r1-1"]
-    assert (row["severity"], row["check"]["holds"], row["check"]["lowered"]) == ("major", True, False)
-    assert journal.handable() == [row] and checked == journal_mod.Checked(frozenset(), frozenset())
+    assert (row["severity"], row["check"]["main_flow"], row["check"]["lowered"]) == ("major", True, False)
+    assert journal.handable() == [row] and checked == journal_mod.Checked(fresh=frozenset({"r1-1"}))
 
 
-@pytest.mark.parametrize("verdicts", [{}, _answered(holds=None, tracks=("secret",))])
+@pytest.mark.parametrize("verdicts", [{}, _answered(main_flow=None, tracks=("secret",))])
 def test_issue_4363_unconfirmed_finding_keeps_its_severity(verdicts: dict) -> None:
+    """判断できない回答は重さを変えない。示した保護の種類は、根拠（被害の原因と道筋）が無いので行に足さず `check` に残す。"""
     journal = drive.FindingJournal()
     journal.enter(1, [_told()], ctx=CTX)
-    checked = journal.apply_checks(["r1-1"], verdicts)
+    checked = journal.apply_checks(["r1-1"], verdicts, CTX)
     row = journal.rows["r1-1"]
-    assert row["severity"] == "major" and "check" not in row
-    assert row.get("protect") == (["secret"] if verdicts else None)
-    assert checked == journal_mod.Checked(frozenset(), frozenset({"r1-1"}))
+    assert (row["severity"], "protect" in row) == ("major", False)
+    assert leftover_decide.finding_kinds(row) == (frozenset({"secret"}) if verdicts else frozenset())
+    assert checked == journal_mod.Checked(unconfirmed=frozenset({"r1-1"}), fresh=frozenset({"r1-1"}))
 
 
-@pytest.mark.parametrize("answer", [{"holds": False, "reason": ""}, {"holds": True}, {}])
+@pytest.mark.parametrize("answer", [{"main_flow": False, "reason": ""}, {"no_defense": False, "reason": "読んだ"}, {"main_flow": 1}])
 def test_issue_4363_invalid_answer_leaves_only_its_protect_kinds(answer: dict) -> None:
-    """#4363: 不正な回答は確認の結果にせず重要度を保つが、示した保護の種類は行に残す。"""
+    """#4363: 不正な回答は確認の結果にせず重要度を保つが、示した保護の種類は残す。"""
     journal = drive.FindingJournal()
     journal.enter(1, [_told()], ctx=CTX)
     answers = verify_decide.read([{"id": "r1-1", "tracks": ["secret", "delivered"], **answer}], ["r1-1"])
-    checked = journal.apply_checks(["r1-1"], answers.verdicts)
+    checked = journal.apply_checks(["r1-1"], answers.verdicts, CTX)
     row = journal.rows["r1-1"]
-    assert (row["severity"], row["protect"]) == ("major", ["secret"]) and "check" not in row
-    assert answers.verdicts["r1-1"].tracks == ("secret",) and len(answers.warnings) == 1
+    assert (row["severity"], row["check"]["tracks"], row["check"]["lowered"]) == ("major", ["secret"], False)
+    assert "rule" not in row["check"] and len(answers.warnings) == 1
     assert checked.unconfirmed == frozenset({"r1-1"})
 
 
-def test_issue_4363_tracks_of_the_judge_stay_as_protect_kinds() -> None:
-    journal = drive.FindingJournal()
-    journal.enter(1, [_told()], ctx=CTX)
-    journal.apply_checks(["r1-1"], _answered(tracks=("authz", "user_data", "delivered")))
-    row = journal.rows["r1-1"]
-    assert (row["severity"], row["protect"], row["check"]["lowered"]) == ("major", ["authz", "user_data"], False)
+# --- 当て直しと引き直し（#5271 の決定 5） ---------------------------------------------------------
+
+GROUNDS = {"attacker": "利用者の操作", "route": "入力から保存まで"}
+PROTECTED = {"protect": ["user_data"], **GROUNDS}
+PROCEDURE = {"path": "skills/a/SKILL.md", "effect": "wrong", "where": "rare", "defenses": 1}
+NO_FACT = {"main_flow": None}
+ONE, TWO = ({"main_flow": None, "no_defense": False, "defense_at": at} for at in (("a.py:1",), ("a.py:1", "b.py:2")))
 
 
 @pytest.mark.parametrize(
-    "told", [{"mvv": "Value 5"}, {"mvv": "C7"}, {"protect": ["secret"], "attacker": "利用者の操作", "route": "入力から保存まで"}]
+    "severity, told, answer, after, rule",
+    [
+        ("major", {}, ONE, "minor", "defended"),
+        ("major", {}, {}, "minor", "not_main"),
+        ("critical", PROTECTED, ONE, "critical", "protect_open"),
+        ("critical", PROTECTED, TWO, "minor", "protect_defended"),
+        ("critical", PROTECTED, {}, "critical", "protect_open"),
+        ("critical", {"path": "issues/1/design.md"}, {"tracks": ("user_data",), **GROUNDS}, "critical", "protect_open"),
+        ("critical", {"path": "issues/1/design.md"}, {"tracks": ("user_data",), "attacker": "利用者の操作"}, "minor", "not_main"),
+        ("major", PROCEDURE, {"causes": True, **ONE, "main_flow": False}, "major", "procedure"),
+        ("major", PROCEDURE, {"causes": False, "main_flow": None}, "minor", "procedure_unfounded"),
+        ("critical", PROTECTED, {"main_flow": None, "route_holds": False}, "minor", "protect_never"),
+        ("critical", {}, {"main_flow": None, "tracks": ("user_data",), **GROUNDS}, "critical", "protect_open"),
+        ("major", {"mvv": "C7"}, {}, "minor", "not_main"),
+    ],
 )
-def test_issue_4363_5_marked_finding_is_not_lowered_by_the_check(told: dict) -> None:
+def test_issue_5271_7_answers_redraw_the_severity(severity: str, told: dict, answer: dict, after: str, rule: str) -> None:
+    """設計書の「判定役の回答」の期待値の表（`found` の行は別のテスト）と、MVV の項目の付いた指摘。"""
     journal = drive.FindingJournal()
-    journal.enter(1, [_told(**told)], ITEMS, V11, ctx=CTX)
-    journal.apply_checks(["r1-1"], _answered())
+    journal.enter(1, [_told(**{**axes(severity), **told})], ITEMS, V11, ctx=CTX)
     row = journal.rows["r1-1"]
-    assert (row["severity"], row["check"]["lowered"]) == ("major", False)
+    before, drawn = row["severity"], row["rule"]
+    assert before == severity and journal.fresh == ["r1-1"]
+    checked = journal.apply_checks(["r1-1"], _answered(**answer), CTX)
+    assert (row["severity"], severity_decide.rule_of(row), row["check"]["lowered"]) == (after, rule, after == "minor")
+    assert (row["decided_severity"], row["rule"]) == (before, drawn)
+    assert row.get("tracks", []) == [] and checked.fresh == (frozenset() if after == "minor" else frozenset({"r1-1"}))
+
+
+def test_issue_5271_7_the_judges_kinds_with_grounds_are_written_to_the_row() -> None:
+    journal = drive.FindingJournal()
+    journal.enter(1, [_told(**axes("critical"))], ctx=CTX)
+    journal.apply_checks(["r1-1"], _answered(main_flow=None, tracks=("user_data", "delivered"), **GROUNDS), CTX)
+    row = journal.rows["r1-1"]
+    assert {key: row[key] for key in PROTECTED} == PROTECTED
+    assert (row["rule"], row["check"]["rule"], row["check"]["tracks"]) == ("open", "protect_open", ["user_data", "delivered"])
+
+
+def test_issue_5271_7_inherited_protect_without_a_route_is_not_closed() -> None:
+    """保護の種類だけを引き継いだ行は、引き直しで閉じず、保護の種類を除いた重さになり、種類は残る。"""
+    journal = drive.FindingJournal()
+    journal.enter(1, [_told()], ctx=CTX)
+    journal.merge_marks("r1-1", {"protect": ["secret"]}, (), None)
+    journal.apply_checks(["r1-1"], _answered(), CTX)
+    row = journal.rows["r1-1"]
+    assert (row["severity"], row["check"]["rule"], row["protect"]) == ("minor", "not_main", ["secret"])
+    assert "closed" not in row and row["outcome"] == fin.UNRESOLVED
+
+
+def test_issue_5271_revived_finding_carried_without_axes_is_redrawn_with_the_new_report() -> None:
+    """前の実行から引き継いだ行は軸の値を持たないので、戻ったときに止める報告の値を受け取り、その値で引き直す。"""
+    journal = drive.FindingJournal([{**_row("p-1", "A", 0), "severity": "critical", "outcome": fin.FIXED}])
+    journal.enter(1, [_told(**PROTECTED)], ctx=CTX)
+    row = journal.rows["p-1"]
+    assert (row["severity"], row["decided_severity"], row["effect"], journal.fresh) == ("critical", "critical", "wrong", ["p-1"])
+    checked = journal.apply_checks(["p-1"], _answered("p-1"), CTX)
+    # `wrong` の保護の種類は稀な場合でも止める。止める重さのままでも、引き継いだ重さでなく引き直した重さにする
+    assert (row["severity"], row["decided_severity"], row["check"]["rule"]) == ("major", "critical", "protect_open")
+    assert row["check"]["lowered"] is False
+    assert (checked.returned, checked.fresh) == (frozenset({"p-1"}), frozenset())
+
+
+def _found(**other) -> dict:
+    return {"text": "別の手順が利用者のデータを消す", **axes("critical"), **PROTECTED, "impact": "入力が消える", **other}
+
+
+def _judged_procedure(told: list, found: dict, causes=False, **other) -> tuple:
+    journal = drive.FindingJournal()
+    journal.enter(1, [_told(**{**PROCEDURE, "where": "main"}), *told], ITEMS, V11, ctx=CTX)
+    answer = _answered(main_flow=None, causes=causes, found=found, **other)
+    return journal, journal.apply_checks(["r1-1"], answer, CTX)
+
+
+@pytest.mark.parametrize("defenses, severity, rule", [(0, "critical", "protect_open"), (2, "minor", "protect_defended")])
+@pytest.mark.parametrize("causes", [False, None])
+def test_issue_5271_7_found_becomes_its_own_row(causes, defenses: int, severity: str, rule: str) -> None:
+    """`found` は元の行に混ぜず、自分の値だけで表を引く。元の行に、同じ回答の保護の種類を足さない。"""
+    grounds = {} if causes is None else {"tracks": ("user_data",), **GROUNDS}
+    journal, checked = _judged_procedure([], _found(defenses=defenses, by="codex"), causes, **grounds)
+    first, new = journal.rows["r1-1"], journal.rows["r1-1.found"]
+    assert (first["severity"], severity_decide.rule_of(first)) == (
+        ("minor", "procedure_unfounded") if causes is False else ("major", "procedure")
+    )
+    assert "protect" not in first and first["check"]["tracks"] == [] and "found" not in first["check"]
+    assert (new["severity"], new["rule"], new["round"], new["by"]) == (severity, rule, 1, "verify")
+    assert "raisers" not in new and "r1-1.found" not in journal.fresh
+    heavy = severity == "critical"
+    assert ("r1-1.found" in checked.fresh) is heavy and (new["key"] in journal.heavy_keys()) is heavy
+    assert (new in journal.handable()) is heavy
+
+
+@pytest.mark.parametrize("severity, after", [("minor", "critical"), ("critical", "critical")])
+def test_issue_5271_7_found_with_a_known_text_is_merged_into_its_row(severity: str, after: str) -> None:
+    same = _told("別の手順が利用者のデータを消す", severity, path="b.py")
+    journal, checked = _judged_procedure([same], _found())
+    assert list(journal.rows) == ["r1-1", "r1-2"]
+    assert journal.rows["r1-2"]["severity"] == after and checked.fresh == frozenset({"r1-2"})
+    assert journal.rows["r1-2"]["by"] == "codex"
+
+
+def test_issue_5271_7_found_revives_a_fixed_finding_and_warns_for_missing_axes() -> None:
+    journal = drive.FindingJournal([{**_row("r0-1", "別の手順が利用者のデータを消す", 0), "severity": "major", "outcome": fin.FIXED}])
+    journal.enter(1, [_told(**PROCEDURE)], ctx=CTX)
+    found = {k: v for k, v in _found().items() if k != "defenses"}
+    checked = journal.apply_checks(["r1-1"], _answered(main_flow=None, causes=False, found=found), CTX)
+    assert checked.returned == frozenset({"r0-1"}) and journal.revived == ["r0-1"]
+    assert len(journal.warnings) == 1 and "r0-1" in journal.warnings[0]
+
+
+@pytest.mark.parametrize(
+    "change, asked",
+    [({}, True), ({"outcome": fin.FIXED}, False), ({"parked": True}, False)],
+    ids=["unresolved", "fixed", "parked"],
+)
+def test_issue_5271_found_left_unresolved_is_asked_once_in_the_next_round(change: dict, asked: bool) -> None:
+    """前のラウンドの `found` は、相手役が出し直さなくても次のラウンドで判定役へ渡す候補に 1 度だけ入る。"""
+    journal, _ = _judged_procedure([], _found())
+    journal.rows["r1-1.found"] |= change
+    journal.enter(2, [], ctx=CTX)
+    assert journal.fresh == (["r1-1.found"] if asked else [])
+    journal.enter(3, [], ctx=CTX)
+    assert journal.fresh == []
+
+
+def test_issue_5271_found_raised_again_with_other_content_is_not_asked() -> None:
+    journal, _ = _judged_procedure([], _found())
+    journal.enter(2, [{**_found(), "impact": "設定が消える", "by": "codex"}], ctx=CTX)
+    assert journal.fresh == []
+
+
+def test_issue_5271_checked_without_answers_still_counts_the_new_findings() -> None:
+    """判定役へ渡さなかった指摘（内容の違う報告がまとまったもの）も、止める重さなら新しい指摘に数える。"""
+    journal = drive.FindingJournal()
+    journal.enter(1, [_told(path="a.py", line=1), _told(path="a.py", line=2), _told("B", "minor")], ctx=CTX)
+    assert "r1-1" not in journal.fresh
+    assert journal.apply_checks((), {}, CTX) == journal_mod.Checked(fresh=frozenset({"r1-1"}))
+
+
+@pytest.mark.parametrize(
+    "row, rule",
+    [
+        ({"rule": "open", "check": {"rule": "defended"}}, "defended"),
+        ({"rule": "open", "check": {}}, "open"),
+        ({"rule": "open"}, "open"),
+        ({}, ""),
+    ],
+)
+def test_issue_5271_rule_of_prefers_the_redrawn_row(row: dict, rule: str) -> None:
+    assert severity_decide.rule_of(row) == rule
 
 
 def test_issue_4363_lowering_records_the_severity_of_a_row_without_the_decided_one() -> None:
     """前の実行から引き継いだ指摘は表で決めた重さを持たないので、下げる前の重さを残す。"""
     journal = drive.FindingJournal([{**_row("r0-1", "a", 0), "severity": "critical"}])
-    journal.apply_checks(["r0-1"], _answered("r0-1"))
+    journal.apply_checks(["r0-1"], _answered("r0-1"), CTX)
     assert [(r["severity"], r["decided_severity"]) for r in journal.rows.values()] == [("minor", "critical")]
 
 
@@ -176,7 +315,7 @@ def test_pr_5690_a_report_that_only_adds_a_route_is_asked_in_either_order(order:
     journal = drive.FindingJournal()
     journal.enter(1, [_told(**base), _told(**routed)][::order], ctx=CTX)
     assert journal.fresh == ["r1-1"]
-    journal.apply_checks(["r1-1"], _answered())
+    journal.apply_checks(["r1-1"], _answered(), CTX)
     row = journal.rows["r1-1"]
     journal.enter(2, [_told(**routed)], ctx=CTX)
     assert (row["severity"], row["check"]["lowered"]) == ("minor", True)
@@ -261,10 +400,10 @@ def test_issue_5271_a_lowered_finding_has_the_same_row_in_any_order_within_a_rou
 def test_issue_4363_revived_finding_is_checked_again_and_keeps_protect() -> None:
     journal = drive.FindingJournal()
     journal.enter(1, [_told()], ctx=CTX)
-    journal.apply_checks(["r1-1"], _answered(holds=True, tracks=("secret",)))
+    journal.apply_checks(["r1-1"], _answered(main_flow=True, tracks=("secret",), **GROUNDS), CTX)
     journal.apply_fix([{"id": "r1-1", "outcome": fin.FIXED}], [], 1)
     journal.enter(2, [_told()], ctx=CTX)
     row = journal.rows["r1-1"]
     assert "check" not in row and row["protect"] == ["secret"] and journal.fresh == ["r1-1"]
-    journal.apply_checks(["r1-1"], _answered())
-    assert (row["severity"], row["check"]["lowered"]) == ("major", False)
+    checked = journal.apply_checks(["r1-1"], _answered(), CTX)
+    assert (row["severity"], row["check"]["lowered"], checked.returned) == ("major", False, frozenset({"r1-1"}))

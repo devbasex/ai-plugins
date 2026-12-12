@@ -1,39 +1,85 @@
 """判定役の判断（#4363。純粋な関数）。
 
 判定役は、相手役が書いた重い指摘（critical・major）が実際に起きるかを確かめる読むだけの AI である。ここは、渡す指摘を
-選び（`select`）、指示を組み（`instruction`）、回答を読み（`read`）、下げてよいかを決める（`lowers`）。起動は持たず、
-指摘の行へ書くのは `journal.FindingJournal.apply_checks` である。指示の文は `contracts/data/review-criteria.json` の `verify`。
+選び（`select`）、指示を組み（`instruction`）、回答を読み（`read`）、確かめた事実を行の軸の値へ当て直す（`reaxed`）。重さは
+当て直した値で表（`severity_decide`）を引き直して決める（#5271 の決定 5）。起動は持たず、指摘の行へ書くのは
+`journal.FindingJournal.apply_checks` である。指示の文は `contracts/data/review-criteria.json` の `verify`。
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+import posixpath
+import re
+from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf.domains.crossreview import criteria_decide
+from ndf.domains.crossreview import criteria_decide, severity_decide
 from ndf.domains.records import mvv_decide
 
 # ラウンドの記録で、そのラウンドが判定役の起動を試み、出力を保存できたときの名前（ファイル名の拡張子より前）を持つキー。回答の有無は表さない
 ROUND_KEY = "judge_output"
-# 指示に載せる指摘の欄（書いた相手役 `by` は載せない）
-_SHOWN = ("id", "severity", "text", "impact", "path", "line", "section", "diffs")
+# 指示に載せる指摘の欄（書いた相手役 `by` と重さは載せない）
+_SHOWN = (
+    "id",
+    "text",
+    "impact",
+    "path",
+    "line",
+    "section",
+    "effect",
+    "where",
+    "defenses",
+    "target",
+    "rule",
+    criteria_decide.PROTECT,
+    *severity_decide.GROUNDS,
+    "diffs",
+)
+# 防御の位置 `<パス>:<行>`（行は 1 以上）
+_POSITION = re.compile(r"(?P<path>.*\S.*):0*(?P<line>[1-9][0-9]{0,8})")
 
 
 class Verdict(NamedTuple):
-    """指摘 1 件への回答。`holds` は起きると示せたか（None は資料が足りず判断できない）。`tracks` は指摘の種類の表にある
-    値だけで、`unknown` は表に無い値が書かれていたか。`invalid` は不正な回答から保護の種類だけを残したもの（`holds` は None）。"""
+    """指摘 1 件への回答。真偽の欄（`facts_of`）は確かめた事実で、None は資料が足りず判断できない。`defense_at` は効く防御の位置、
+    `attacker`・`route` は相手役が付け忘れた保護の種類の根拠、`found` は手順書の指摘と同じ箇所で見つけた別の被害の経路（相手役の
+    指摘と同じ形）。`tracks` は指摘の種類の表にある値だけで、`unknown` は表に無い値が書かれていたか。`invalid` は不正な回答から
+    保護の種類だけを残したもの。"""
 
     id: str
-    holds: Optional[bool]
-    condition: str = ""
-    path: str = ""
-    result: str = ""
+    main_flow: Optional[bool] = None
+    no_defense: Optional[bool] = None
+    defense_at: tuple[str, ...] = ()
+    route_holds: Optional[bool] = None
+    causes: Optional[bool] = None
     reason: str = ""
     tracks: tuple[str, ...] = ()
+    attacker: str = ""
+    route: str = ""
+    found: Optional[Mapping[str, Any]] = None
     unknown: bool = False
     invalid: bool = False
+
+
+def facts_of(verdict: Verdict) -> dict[str, Optional[bool]]:
+    """回答の真偽の欄。どれも、偽なら根拠（`reason`）が必須で、根拠を確かめられない起動では偽を採らない（`unlowering`）。"""
+    return {
+        "main_flow": verdict.main_flow,
+        "no_defense": verdict.no_defense,
+        "route_holds": verdict.route_holds,
+        "causes": verdict.causes,
+    }
+
+
+def confirms(verdict: Verdict) -> bool:
+    """事実のどれかを確かめた回答か（すべて判断できない回答と不正な回答は偽）。"""
+    return any(fact is not None for fact in facts_of(verdict).values())
+
+
+def denies(verdict: Verdict) -> bool:
+    """事実のどれかが成り立たないとした回答か。"""
+    return any(fact is False for fact in facts_of(verdict).values())
 
 
 class Answers(NamedTuple):
@@ -45,24 +91,10 @@ class Answers(NamedTuple):
     record: str = ""
 
 
-def _never_asked(row: Mapping[str, Any]) -> bool:
-    """判定役へ渡さない指摘（NDF が機械で作った指摘）か。"""
-    return row.get("by") == mvv_decide.BY_NDF
-
-
-def _never_lowered(row: Mapping[str, Any]) -> bool:
-    """回答がどうであっても下げない指摘（MVV に反する指摘と、保護の種類を持つ指摘）か。"""
-    return bool(row.get(mvv_decide.REVIEW_ITEM)) or bool(row.get(criteria_decide.PROTECT))
-
-
-def select(rows: Sequence[Mapping[str, Any]], use_tracks: bool = False) -> list[Mapping[str, Any]]:
-    """呼び手が渡す指摘（このラウンドで新しく出たか戻った critical・major）のうち、判定役へ渡すもの。
-
-    下がらない指摘（`_never_lowered`）は、ほかに渡す指摘があるか、呼び手が回答の指摘の種類を使う（`use_tracks`）ときだけ渡す。"""
-    asked = [row for row in rows if not _never_asked(row)]
-    if use_tracks or any(not _never_lowered(row) for row in asked):
-        return asked
-    return []
+def select(rows: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """呼び手が渡す止める指摘のうち、判定役へ渡すもの。NDF が機械で作った指摘だけを除く。保護の種類も渡すのは、防御が足りる
+    指摘と道筋が成り立たない指摘を下げるためで、増える費用との比較は詳細設計の `verify_decide` の決定にある（#5271）。"""
+    return [row for row in rows if row.get("by") != mvv_decide.BY_NDF]
 
 
 def listing(rows: Sequence[Mapping[str, Any]]) -> str:
@@ -112,38 +144,63 @@ def _tracks(value: object) -> tuple[tuple[str, ...], bool]:
     return tuple(k for k in kinds if k in value), any(v not in kinds for v in value)
 
 
-def _verdict(fid: str, item: Mapping[str, Any]) -> Optional[Verdict]:
-    """回答の 1 件。起きると示せたのに条件・経路・結果が欠ける、成り立たないのに理由か `tracks` の配列が無い（分類を確かめ
-    られない）、`holds` が無いか真偽値でも null でもない回答は None（不正）。"""
-    if "holds" not in item:
+def _position(value: object, roots: Sequence[str] = ()) -> Optional[tuple[str, int]]:
+    """防御の位置 `<パス>:<行>` を、正規化したパスと行の組にする。作業場所 `roots` の下の絶対パスは、作業場所からの相対パスに
+    する。形が違えば None。"""
+    matched = _POSITION.fullmatch(value.strip()) if isinstance(value, str) else None
+    if matched is None or not criteria_decide.plain_path(matched["path"]):
         return None
-    holds = item["holds"]
-    condition, path, result, reason = (_filled(item.get(k)) for k in ("condition", "path", "result", "reason"))
-    if holds is True:
-        valid = bool(condition and path and result)
-    elif holds is False:
-        valid = bool(reason) and isinstance(item.get("tracks"), list)
-    else:
-        valid = holds is None
-    if not valid:
+    path = posixpath.normpath(criteria_decide.plain_path(matched["path"]))
+    for root in roots:
+        path = path.removeprefix(f"{posixpath.normpath(root)}/")
+    return path, int(matched["line"])
+
+
+def _defense_at(value: object, roots: Sequence[str]) -> tuple[str, ...]:
+    """回答の `defense_at` を `_position` でそろえた位置。形の違う要素を含むか配列でなければ空。"""
+    places = [_position(v, roots) for v in value] if isinstance(value, list) else [None]
+    return () if None in places else tuple(f"{at[0]}:{at[1]}" for at in places if at is not None)
+
+
+def _found_finding(value: object) -> Optional[Mapping[str, Any]]:
+    """回答の `found`。本文のあるオブジェクトだけを採る（相手役の指摘の受け取りと同じ）。"""
+    return value if isinstance(value, dict) and criteria_decide.nonblank_text(value.get("text")) is not None else None
+
+
+def _verdict(fid: str, item: Mapping[str, Any], procedure: bool, protect: bool, roots: Sequence[str]) -> Optional[Verdict]:
+    """回答の 1 件。手順書の行に当たった指摘（`procedure`）でなければ `causes`・`found` を、保護の種類の指摘（`protect`）でなければ
+    `route_holds` を、確かめる前に捨てる。真偽の欄が真偽値でも null でもない、成り立たないとしたのに理由か `tracks` の配列が無い、
+    防御があるとしたのに防御の位置が無いか形の違う回答は None（不正）。"""
+    asked = {"main_flow": True, "no_defense": True, "route_holds": protect, "causes": procedure}
+    facts = {key: item.get(key) if wanted else None for key, wanted in asked.items()}
+    if any(fact is not None and not isinstance(fact, bool) for fact in facts.values()):
+        return None
+    reason, attacker, route = (_filled(item.get(k)) for k in ("reason", *severity_decide.GROUNDS))
+    if any(fact is False for fact in facts.values()) and not (reason and isinstance(item.get("tracks"), list)):
+        return None
+    defense_at = _defense_at(item.get("defense_at"), roots)
+    if facts["no_defense"] is False and not defense_at:
         return None
     tracks, unknown = _tracks(item.get("tracks"))
-    return Verdict(fid, holds, condition, path, result, reason, tracks, unknown)
+    found = _found_finding(item.get("found")) if procedure else None
+    return Verdict(
+        fid, **facts, defense_at=defense_at, reason=reason, tracks=tracks, attacker=attacker, route=route, found=found, unknown=unknown
+    )
 
 
 def _invalid(fid: str, item: Mapping[str, Any]) -> Optional[Verdict]:
-    """不正な回答の 1 件。回答としては使わないが、示した保護の種類は行に残すので（#4363 の不変条件 I4）、その種類だけを持つ
+    """不正な回答の 1 件。回答としては使わないが、示した保護の種類は `check.tracks` に残すので（#4363 の不変条件 I4）、その種類だけを持つ
     回答にする。保護の種類が無ければ None。"""
     protect = criteria_decide.protect_kinds()
     kinds = tuple(k for k in _tracks(item.get("tracks"))[0] if k in protect)
-    return Verdict(fid, None, tracks=kinds, invalid=True) if kinds else None
+    return Verdict(fid, tracks=kinds, invalid=True) if kinds else None
 
 
 def _repeated(fid: str, items: Sequence[Mapping[str, Any]]) -> Verdict:
     """同じ番号への複数の回答。どれが正しいか決められないので判断できないとし、どれかが示した指摘の種類はすべて残す。"""
     shown = {kind for item in items for kind in _tracks(item.get("tracks"))[0]}
     kinds = tuple(k for k in criteria_decide.track_kinds() if k in shown)
-    return Verdict(fid, None, reason="同じ番号の回答が複数ある", tracks=kinds)
+    return Verdict(fid, reason="同じ番号の回答が複数ある", tracks=kinds)
 
 
 def _warnings(ids: Sequence[str], verdicts: Mapping[str, Verdict], repeated: Sequence[str], unknown: int) -> tuple[str, ...]:
@@ -153,7 +210,7 @@ def _warnings(ids: Sequence[str], verdicts: Mapping[str, Verdict], repeated: Seq
     listed = (
         ("判定役の有効な回答が無いので下げない", invalid),
         ("判定役が同じ番号に複数の回答を返したので下げない", repeated),
-        ("判定役が判断できないので下げない", [v.id for v in verdicts.values() if v.holds is None and v.id not in (*repeated, *invalid)]),
+        ("判定役が判断できないので下げない", [v.id for v in verdicts.values() if not confirms(v) and v.id not in (*repeated, *invalid)]),
     )
     warnings = [f"{head}: {'・'.join(found)}" for head, found in listed if found]
     if unknown:
@@ -161,8 +218,16 @@ def _warnings(ids: Sequence[str], verdicts: Mapping[str, Verdict], repeated: Seq
     return tuple(warnings)
 
 
-def read(found: Optional[Sequence[Mapping[str, Any]]], ids: Sequence[str]) -> Answers:
-    """回答の並び（出力から取り出せなければ None）を、渡した指摘 `ids` ごとの回答にする。読めない分は注意にする。"""
+def read(
+    found: Optional[Sequence[Mapping[str, Any]]],
+    ids: Sequence[str],
+    procedure: Collection[str] = frozenset(),
+    protect: Collection[str] = frozenset(),
+    roots: Sequence[str] = (),
+) -> Answers:
+    """回答の並び（出力から取り出せなければ None）を、渡した指摘 `ids` ごとの回答にする。読めない分は注意にする。`procedure` は
+    手順書の行に当たった指摘、`protect` は保護の種類の指摘の番号（`_verdict` が、問わない欄を捨てるのに使う）。
+    `roots` は判定役に読ませた作業場所の絶対パスで、防御の位置を相対パスにそろえるのに使う。"""
     if found is None:
         return Answers({}, (f"判定役の回答を読めないので下げない: {'・'.join(ids)}",))
     given: dict[str, list[Mapping[str, Any]]] = {}
@@ -175,7 +240,10 @@ def read(found: Optional[Sequence[Mapping[str, Any]]], ids: Sequence[str]) -> An
             given.setdefault(fid, []).append(item)
     verdicts: dict[str, Verdict] = {}
     for fid, items in given.items():
-        verdict = _repeated(fid, items) if len(items) > 1 else _verdict(fid, items[0]) or _invalid(fid, items[0])
+        if len(items) > 1:
+            verdict: Optional[Verdict] = _repeated(fid, items)
+        else:
+            verdict = _verdict(fid, items[0], fid in procedure, fid in protect, roots) or _invalid(fid, items[0])
         if verdict is not None:
             verdicts[fid] = verdict
     repeated = [fid for fid, items in given.items() if len(items) > 1]
@@ -184,19 +252,41 @@ def read(found: Optional[Sequence[Mapping[str, Any]]], ids: Sequence[str]) -> An
 
 def unlowering(answers: Answers, why: str = "判定役がファイルの読み取りを拒否された") -> Answers:
     """否定の回答を採れない起動（理由 `why`。資料のほかのファイルの読み取りの拒否か、確かめられない出力）の回答。どの指摘に
-    響くかを決められないので、成り立たないとした回答はどれも判断できないにする（指摘の種類は残す）。起きると示せた回答は
-    変えない。"""
-    refused = [v.id for v in answers.verdicts.values() if v.holds is False]
+    響くかを決められないので、成り立たないとした事実はどれも判断できないにする（指摘の種類と `found` は残す）。成り立つとした
+    事実は変えない。"""
+    refused = [v.id for v in answers.verdicts.values() if denies(v)]
     if not refused:
         return answers
-    verdicts = {fid: v._replace(holds=None) if fid in refused else v for fid, v in answers.verdicts.items()}
+    verdicts = {
+        fid: v._replace(**{key: None for key, fact in facts_of(v).items() if fact is False}) if fid in refused else v
+        for fid, v in answers.verdicts.items()
+    }
     warning = f"{why}ので、成り立たないとした回答を採らず下げない: {'・'.join(refused)}"
     return answers._replace(verdicts=verdicts, warnings=(*answers.warnings, warning))
 
 
-def lowers(row: Mapping[str, Any], verdict: Verdict) -> bool:
-    """指摘 `row` を、回答 `verdict` を理由に軽い扱いへ下げてよいか。成り立たないとした指摘のうち、下げない指摘
-    （`_never_asked`・`_never_lowered`）と、回答の種類が保護の種類か表に無い値を持つものを除く。"""
-    if verdict.holds is not False or _never_asked(row) or _never_lowered(row):
-        return False
-    return not verdict.unknown and not set(verdict.tracks) & set(criteria_decide.protect_kinds())
+def reaxed(row: Mapping[str, Any], verdict: Verdict, protect: Sequence[str]) -> severity_decide.Axes:
+    """回答で確かめた事実を、行に保存した軸の値へ当て直す（対象の種類は行の値のまま）。`protect` は保護の種類の値の一覧で、回答の
+    `tracks` のうちこれに当たる種類は、行が保護の種類を持たず、回答が `attacker` と `route` の両方を書いたときだけ足す。"""
+    axes = severity_decide.Axes(
+        target=_filled(row.get("target")),
+        effect=row.get("effect"),
+        where=row.get("where"),
+        defenses=row.get("defenses"),
+        protect=criteria_decide.protect_of(row.get(criteria_decide.PROTECT)),
+        attacker=_filled(row.get("attacker")),
+        route=_filled(row.get("route")),
+        repro=_filled(row.get("repro")),
+        design_fault=_filled(row.get("design_fault")),
+    )
+    if verdict.main_flow is False:
+        axes = axes._replace(where="rare")
+    if verdict.route_holds is False:
+        axes = axes._replace(where="never")
+    if verdict.no_defense is False:
+        # 同じ位置を別の書き方で挙げた防御は 1 つと数える
+        axes = axes._replace(defenses=len({_position(at) for at in verdict.defense_at}))
+    kinds = tuple(kind for kind in protect if kind in verdict.tracks)
+    if not axes.protect and kinds and verdict.attacker and verdict.route:
+        axes = axes._replace(protect=kinds, attacker=verdict.attacker, route=verdict.route)
+    return axes

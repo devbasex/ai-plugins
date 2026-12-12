@@ -26,8 +26,12 @@ TABLE = "data/review-severity.json"
 BLOCK = "block"
 CODE, DESIGN, PROCEDURE = "code", "design", "procedure"
 KINDS = (CODE, DESIGN, PROCEDURE)
+# 手順書の誤った作業をさせる文の行の名前と、判定役がその指摘を成り立たないと示したときに `check.rule` へ残す名前
+PROCEDURE_RULE, UNFOUNDED = "procedure", "procedure_unfounded"
 # 軸が欠けたとき、保護の種類で道筋が書かれていれば補う最も重い側の値
 _HEAVIEST = {"effect": "loss", "where": "main", "defenses": 0}
+# 保護の種類の指摘の根拠（被害の原因と、被害に至る道筋）の欄
+GROUNDS = ("attacker", "route")
 # 行が持つ、重さを決めた軸・証拠・表の行の欄（出し直しで重い報告に置き換える。軸と証拠が別の報告から来ないようにする）
 ROW_KEYS = (
     "effect",
@@ -39,8 +43,7 @@ ROW_KEYS = (
     "closed",
     "repro",
     "design_fault",
-    "attacker",
-    "route",
+    *GROUNDS,
 )
 _WHEN_KEYS = frozenset({"axes", "protect", "routed", "effect", "where", "target", "defended", "defenses_min", "evidence"})
 _TOPIC = re.compile(r"[a-z_]+")
@@ -271,6 +274,8 @@ def topic_of(table: Table, value: object) -> str:
     return value if isinstance(value, str) and value in table.topics else table.topics[-1]
 
 
-def rule_of(table: Table, name: str) -> Optional[Rule]:
-    """名前の行。無ければ None。"""
-    return next((r for r in table.rules if r.name == name), None)
+def rule_of(row: Mapping[str, Any]) -> str:
+    """指摘の行に今当たっている表の行の名前。判定役の回答で引き直した名前（`check.rule`）があればそれ、無ければ行の `rule`。"""
+    check = row.get(criteria_decide.CHECK)
+    holder = check if isinstance(check, Mapping) and "rule" in check else row
+    return _text(holder.get("rule"))

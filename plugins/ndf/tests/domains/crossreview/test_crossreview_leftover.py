@@ -427,23 +427,6 @@ def test_a_round_without_the_line_drawing_hands_over_a_parked_finding_raised_aga
     assert threads.location(row) == ("a.py", posted)
 
 
-def test_the_judge_is_not_asked_the_kinds_when_another_report_is_on_a_changed_line() -> None:
-    journal = journal_mod.FindingJournal()
-    # 軽い重大度の出し直しは内容の違う重い報告に数えないので、指摘は判定役へ渡す候補に残る
-    told = [_told(mvv="Value 1", **UNCHANGED), _told(severity="minor", mvv="Value 1", path="a.py", line=10)]
-    journal.enter(2, told, ITEMS, V11, ctx=CTX)
-    assert journal.fresh == ["r2-1"]
-    assert not drive._wants_tracks(SimpleNamespace(journal=journal), TOUCHED)  # type: ignore[arg-type]
-
-
-@pytest.mark.parametrize(("returned", "wanted"), [pytest.param([], True, id="new"), pytest.param(["r2-1"], False, id="returned")])
-def test_the_judge_is_not_asked_the_kinds_of_a_returned_finding(returned: list[str], wanted: bool) -> None:
-    journal = journal_mod.FindingJournal()
-    journal.enter(2, [_told(mvv="Value 1", **UNCHANGED)], ITEMS, V11, ctx=CTX)
-    journal.returned = returned
-    assert drive._wants_tracks(SimpleNamespace(journal=journal), TOUCHED) is wanted  # type: ignore[arg-type]
-
-
 @pytest.mark.parametrize(("confirmed", "asked"), [pytest.param("h1", 0, id="same-head"), pytest.param("h0", 1, id="other-head")])
 def test_line_origin_does_not_confirm_the_confirmed_head_again(confirmed: str, asked: int) -> None:
     calls: list[tuple[str, str]] = []
@@ -499,11 +482,11 @@ def test_issue_3780_5_round_two_findings_that_proceed_are_fixed(wt: Path, tmp_pa
     assert fake.calls.count("claude") == 2 and _parked_texts(state) == []
 
 
-def test_issue_3780_5_a_protected_major_alone_does_not_launch_the_judge(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+def test_issue_5271_a_protected_major_alone_launches_the_judge(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     fake, _, _ = _rounds(
         tmp_path, capsys, monkeypatch, wt, [_said("秘密の指摘", protect=["secret"], attacker="利用者の操作", route="入力から保存まで")]
     )
-    assert len(fake.judged) == 1 and fake.calls.count("claude") == 2
+    assert len(fake.judged) == 2 and fake.calls.count("claude") == 2
 
 
 def test_issue_3780_a_design_pr_is_not_sorted(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

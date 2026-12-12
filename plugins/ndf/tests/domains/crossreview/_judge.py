@@ -53,8 +53,8 @@ def output(body: dict, read: list[str]) -> str:
 
 
 def holding(row: dict) -> dict:
-    """起きると示せた回答。"""
-    return {"id": row["id"], "holds": True, "condition": "利用者が使う", "path": "doc.md:1", "result": "止まる", "reason": "", "tracks": []}
+    """確かめる事実がどれも成り立つとした回答。"""
+    return {"id": row["id"], "main_flow": True, "no_defense": True, "defense_at": [], "reason": "", "tracks": []}
 
 
 def answer(spec: agents.Launch, verdict: Callable[[dict], Optional[dict]]) -> agents.AgentStatus:
