@@ -1,0 +1,101 @@
+---
+covers:
+  - "plugins/ndf/src/ndf/ci_*.py"
+  - "plugins/ndf/src/ndf/slot_pool.py"
+  - "plugins/ndf/src/ndf/testing/**"
+  - "plugins/ndf/src/ndf/adapters/ci.py"
+  - "plugins/ndf/src/ndf/core/merge_*.py"
+  - "plugins/ndf/src/ndf/core/ruleset_permission.py"
+  - "plugins/ndf/skills/pr/**"
+  - "plugins/ndf/skills/pr-tests/**"
+  - "plugins/ndf/skills/quality-gates/**"
+---
+
+# テスト・CI・マージ
+
+リポジトリが設定に書いた検査とテストを使い、PR の必須のチェックが通るのを待ってマージする。落ちたときは、何が落ちたかを種類で返す。同じマシンでテストと AI を同時に起動しすぎて、メモリを使い切らないようにもする。
+
+## モジュールの構成
+
+| まとまり | 場所 | 責務 |
+| --- | --- | --- |
+| 何で確かめるか | `testing/means.py`・`testing/declared.py`・`testing/scoped.py`・`testing/related.py` | 設定の `test.suites` と必須のチェックから、手元で流すもの・CI に任せるものを決める。触ったファイルのテストだけを流すコマンドを組む |
+| CI を読む | `adapters/ci.py`・`testing/ci_logs.py`・`testing/junit.py` | PR の HEAD のチェックを読み、落ちたものを種類に分ける。落ちたテストをジョブのログと JUnit の XML から読む |
+| マージ | `ci_cli.py`・`ci_plan.py`・`ci_plain_settle.py`・`core/merge_method.py` | `ndf ci watch`・`ndf ci merge`。マージの方式を GitHub の規則と照らして送る |
+| 承認に結び付いたマージ | `ci_queue*.py`・`ci_presented.py`・`core/merge_approval.py` | 11 系の承認の証跡を確かめてから merge queue へ入れ、待つ間に設定が変われば外す |
+| merge queue の構成 | `ci_setup*.py`・`core/ruleset_permission.py` | `ndf ci queue-setup`。ルールセットの変更を示し、利用者の許可の後に書き込む |
+| 同時に動かす数 | `slot_pool.py`・`testing/slots.py`・`testing/machine.py`・`testing/weight.py`・`testing/limits.py`・`testing/command.py`・`testing/records.py` | 重い処理（テストと AI の起動）をスロットに収める。`ndf test-slot` |
+| テストの部品 | `testing/isolation.py`・`testing/waits.py`・`testing/behavior.py`・`testing/testenv.py`・`testing/cmd_match.py` | NDF 自身のテストが本物の状態の保存先へ書かないこと、時間を待たないことを確かめる部品 |
+
+`ndf run` が使うのは、上の「何で確かめるか」「CI を読む」と、GitHub の読み書きの部品だけである。承認に結び付いたマージと merge queue の構成は 11 系の工程のためにあり、置き換えたら消す。
+
+## 何で確かめるか
+
+`testing/means.py` の `decide` が、設定（`.ndf/project.json`）だけから手段を決める。上の行から当てる。
+
+| 必須のチェック（`ci.required_checks`） | `test.ci.only` | 手元で打てるテスト | 手段 |
+| --- | --- | --- | --- |
+| 1 件以上 | 問わない | 問わない | CI の必須のチェックを待つ |
+| 0 件 | 真 | 問わない | CI に任せる |
+| 0 件 | 偽か無し | 1 件以上 | 手元でテストを流す |
+| 0 件 | 偽か無し | 0 件 | 確かめる手段が無い |
+
+静的解析（`kind: lint`）は CI があっても手元で流す。速く、落ちたときの直しが AI に任せやすいためである。テストの全体は CI に任せられるなら手元で流さない。手元のテストは時間とメモリを使い、CI と同じことを 2 度するだけになる。
+
+NDF はテストのコマンドを決め打ちしない。言語とテストの方法を問わないために、コマンドは設定から読み、NDF はその終了コードと出力だけを見る。
+
+## CI を読む
+
+`adapters/ci.py` はチェックの一覧を GitHub の API から読み、文ではなく種類で返す。
+
+| 読んだ結果 | 種類 | 次の手 |
+| --- | --- | --- |
+| 落ちたテストのチェック | `test_failed` | 落ちたテストを直す |
+| テスト以外の落ちたチェック | `check_failed` | 検査の指摘を直す |
+| 終わっていない | `ci_pending` | 待つ |
+| ランナーの割り当てを待ち続けている | `infra_wait` | 実行環境を待つ。コードは直さない |
+| 必須のチェックが現れない | `precondition` | 設定か workflow を直す |
+| 一覧が空で PR が衝突している | `base_conflict` | マージ先をマージする |
+
+テストか、検査か、実行環境の待ちかを分けるのは、次にすることが違うためである。テストのチェックの見分けは設定の suite の名前で行い、ログの読み方は suite の `runner` で選ぶ。
+
+待つ間隔は、結果が変わらない間は伸ばし、変われば最初へ戻す。ランナーの割り当ての待ちは待ちの予算に数えず、別の上限で数える。混んだ実行環境のせいで、コードの失敗と同じ扱いにしないためである。
+
+## マージ
+
+マージは必須のチェックと merge queue に従い、管理者の迂回を使わない。理由は [設計書](../design.md#必須のチェックと-merge-queue-に従う) にある。`core/merge_method.py` は設定の `merge.method`（`direct`・`strict`・`merge-queue`）を GitHub の規則と照らし、規則が受けない方式なら要求を送る前に止める。
+
+`ndf run` のマージの流れ（遅れたらマージ先をマージする、merge queue から外れたら直させる）は [自動開発](run.md#直す流れ) にある。
+
+## 同時に動かす数
+
+テスト 1 本と AI の起動 1 つを、それぞれ重み（GiB）として数え、マシンの容量に収める。テストのスロットと AI の起動は同じ保存先（`slot_pool.py`）を数える。片方だけを数えると、もう片方の分でメモリが尽きる。
+
+- オーナーごとにカーネルのロックを 1 つ持つ。プロセスが消えるとロックが解けるので、生死の判定が必要ない
+- 空きを数えて取る判定は 1 つの排他の中で行い、2 つの起動が同じ空きを取らない
+- 使えるメモリが下限を割ったら待つか止める。メモリの値は cgroup の上限で絞る
+- 重みと待ちの上限は `contracts/limits/` の値で、コードに書かない
+
+## 手順（Skill）
+
+| Skill | 受け持つこと |
+| --- | --- |
+| `pr` | 会話の中でコミット・push・PR の作成と更新を行う。push と PR の作成の前に、push の先・マージ先・ファイルを利用者へ示す |
+| `pr-tests` | PR の本文のテストの計画を実行し、結果を PR のコメントに残す |
+| `quality-gates` | 完了を、打ったコマンドと結果で示す決まり |
+
+## 異常系
+
+| 起きたこと | 扱い |
+| --- | --- |
+| CI が上限の時間に終わらない | 待っているチェックの名前を添えて止まる |
+| マージの方式が GitHub の規則と合わない | マージを送らずに止まる |
+| スロットが空かない・メモリが下限を割った | 決めた時間まで待ち、超えたら起動せずに止まる |
+| マシンの値が読めない | 測れなかったとして扱い、止めない |
+| GitHub の書き込みの制限 | `infra_wait` で、待つ秒を添えて返す |
+
+## 決めたことと理由
+
+- **CI を最後の検査として残し、飛ばさない。** 手元の検査と AI のレビューを減らした分、CI が通らない変更を `main` に入れない
+- **結果は種類で返す。** 呼ぶ側が文を読んで判断すると、同じ失敗でも呼ぶたびに違う手を選ぶ
+- **テストと AI を同じ数え方で絞る。** 同時に進める Issue の数を増やしても、OOM で全部が落ちない

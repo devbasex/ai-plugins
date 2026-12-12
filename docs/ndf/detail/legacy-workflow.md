@@ -1,0 +1,75 @@
+---
+covers:
+  - "plugins/ndf/contracts/templates/**"
+  - "plugins/ndf/contracts/workflow/*.json"
+  - "plugins/ndf/contracts/workflow/dsl/**"
+  - "plugins/ndf/contracts/workflow/modes/**"
+  - "plugins/ndf/contracts/workflow/stages/**"
+  - "plugins/ndf/src/ndf/progress/**"
+  - "plugins/ndf/src/ndf/domains/relay/**"
+  - "plugins/ndf/src/ndf/domains/loop/**"
+  - "plugins/ndf/src/ndf/domains/materials/**"
+  - "plugins/ndf/src/ndf/core/plan/**"
+  - "plugins/ndf/src/ndf/core/route/**"
+  - "plugins/ndf/src/ndf/core/refs/**"
+  - "plugins/ndf/src/ndf/core/acceptance_port.py"
+  - "plugins/ndf/src/ndf/core/actors.py"
+  - "plugins/ndf/src/ndf/core/approval_words.py"
+  - "plugins/ndf/src/ndf/core/design_results.py"
+  - "plugins/ndf/src/ndf/core/durable*.py"
+  - "plugins/ndf/src/ndf/core/issue_docs.py"
+  - "plugins/ndf/src/ndf/core/loop.py"
+  - "plugins/ndf/src/ndf/core/requirements_*.py"
+  - "plugins/ndf/src/ndf/core/run_trailer_decide.py"
+  - "plugins/ndf/skills/development-workflow/**"
+  - "plugins/ndf/skills/decision-request/**"
+  - "plugins/ndf/skills/implementation-plan/**"
+  - "plugins/ndf/skills/install-wrapper/**"
+  - "plugins/ndf/skills/issue-plan-strategy/**"
+  - "plugins/ndf/skills/plan-to-spec/**"
+  - "plugins/ndf/skills/progress-tracking/**"
+  - "plugins/ndf/skills/restart/**"
+---
+
+# 会話で進める開発の工程（置き換えて消す）
+
+11 系の開発の流れである。AI の会話が `ndf` のサブコマンドを打って工程を進め、プログラムが記録と承認でそれを見張る。12.0.0 では、初期開発のほかのフェーズのリポジトリのために残す。新しい機能は足さない。要求は [要求定義書](../requirements.md) の「13.」、置き換える理由は [設計書](../design.md) の「古い仕組みを改造せず、横に新しく作る」にある。
+
+## 今の姿
+
+```mermaid
+flowchart LR
+    S["development-workflow<br/>モードを決める"] --> P["ndf progress<br/>工程の状態"]
+    P --> PL["ndf plan・ndf route<br/>プランを流す"]
+    PL --> G["ndf answer<br/>承認ゲート"]
+    P --> L["ndf lanes<br/>レーンを並べる"]
+    L --> R["ndf relay<br/>会話の中継"]
+```
+
+| 部品 | 場所 | 役割 |
+| --- | --- | --- |
+| 入り口と手順 | `development-workflow` ほかの Skill | 変更からモード（`light`・`standard`・`documentation`・`operation`・`legacy-refactor`）を決め、工程を順に起動する |
+| 工程の定義 | `contracts/workflow/` | 工程（要求・設計・実装・PR・リリースなど）、モードごとの工程の並び、承認ゲートの語、スプリントのフェーズ |
+| プランのひな形 | `contracts/templates/`・`core/route/` | リクエストの種類からプランのひな形を選んで埋める |
+| 工程の状態 | `progress/` | ステートマシンを SQLite（Factory では PostgreSQL）に事象の追記で持つ。承認ゲートの質問と回答、レーンのリリース |
+| プランの実行 | `core/plan/`・`core/durable*.py`・`core/refs/` | プランのステップを打ち、DBOS で途中から再開する。前の工程の成果を参照で解く |
+| 開発ループ | `domains/loop/` | 周ごとに Issue を選び、モードを決め、スプリントを流して締める |
+| 会話の中継 | `domains/relay/` | 会話の切れ目で次のセッションへ切り替え、利用上限に当たればアカウントを替えて起動し直す |
+| モードの材料 | `domains/materials/` | モードを決める材料を集める |
+
+## 主な流れ
+
+1. 利用者が会話で頼むと、AI が `development-workflow` を読んでモードを決め、スプリントの状態を作る
+2. 工程ごとに `ndf progress next` が次の手を返し、AI がそれを打つ。工程の多くはプランとして `ndf plan` が流す
+3. 設計とリリースの前で、工程は承認ゲートの待ちに入る。人の回答を `ndf answer` が記録し、そこから進む
+4. 会話が長くなるか利用上限に当たると、中継が引き継ぎ文書を書いて新しいセッションへ切り替える
+
+## 異常系
+
+止まったときは、記録から `ndf progress next` が続きの手を返す。承認の後に PR の head や承認資料が変わっていれば、承認を待ちへ戻す。DB は 1 日に 1 回検査してバックアップを取る。
+
+## 決めたことと理由
+
+- **新しい機能を足さない。** 2 つの仕組みが並ぶ間の費用を抑えるためである。直すのは、使い続けるうえで止まる不具合だけにする
+- **置き換える先。** 12.1 で、急ぎの直し・軽い変更・標準・厳格の工程を、`ndf run` の工程の定義（`contracts/workflow/run/`）にデータとして足す。承認は、リポジトリのフェーズの設定で必要な所にだけ置く。その後の 12.x で、この文書の `covers:` のコードと Skill を消す（[実装計画](../plan.md)）
+- **一度に消さない。** 12.1 の工程が代わりに動く前に消すと、初期開発のほかのフェーズのリポジトリが開発を進められなくなる

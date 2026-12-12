@@ -1,0 +1,101 @@
+---
+covers:
+  - "plugins/ndf/.claude-plugin/**"
+  - "plugins/ndf/.codex-plugin/**"
+  - "plugins/ndf/bin/**"
+  - "plugins/ndf/cli/**"
+  - "plugins/ndf/manifests/**"
+  - "plugins/ndf/pyproject.toml"
+  - "plugins/ndf/src/ndf/domains/entry/**"
+  - "plugins/ndf/src/ndf/domains/manifests/**"
+  - "plugins/ndf/src/ndf/domains/statusline/**"
+  - "plugins/ndf/src/ndf/__init__.py"
+  - "plugins/ndf/src/ndf/__main__.py"
+  - "plugins/ndf/src/ndf/cli.py"
+  - "plugins/ndf/src/ndf/identity.py"
+  - "plugins/ndf/src/ndf/child_command.py"
+  - "plugins/ndf/src/ndf/process_group.py"
+  - "plugins/ndf/src/ndf/domains/__init__.py"
+  - "plugins/ndf/skills/statusline/**"
+  - "plugins/ndf/skills/skill-stats/**"
+  - "plugins/ndf/skills/official-skills-autoloader/**"
+---
+
+# 導入と起動 詳細設計書
+
+NDF をランタイムへ入れ、`ndf` のコマンドを起動するまでの作りを書く。要求は [要求定義書の 8](../requirements.md#8-導入と起動中)、1 つのコマンドにまとめた理由は [設計書](../design.md#1-つの-ndf-コマンドにまとめ部品は自分で用意する) にある。
+
+## 何をするか
+
+- Claude Code と Codex に、それぞれのプラグインの定義で入る
+- `ndf` と打つと、バージョンごとの仮想環境を用意してから、サブコマンドを呼ぶ
+- 端末から `ndf` を使えるように、ランチャーを入れる・外す（`ndf self install`・`uninstall`）
+- 配る Skill の表から、Codex の定義を作る（`ndf manifests render`）
+- Claude Code の statusline を NDF の表示に切り替える（`ndf statusline`）
+
+## モジュールの構成
+
+| まとまり | 場所 | 責務 |
+| --- | --- | --- |
+| プラグインの定義 | `.claude-plugin/plugin.json`・`.codex-plugin/plugin.json` | 名前・バージョン・hook の登録・Codex へ配る Skill の並び。バージョンを決めるのは `version` だけ |
+| 配る Skill の表 | `manifests/skills.json` | Skill ごとに配るランタイムと、配らない理由 |
+| エントリポイント | `bin/ndf`・`bin/start.py` | uv と依存を用意し、`python -m ndf` を呼ぶ |
+| 試しの起動 | `bin/ndf-claude` | 入っている古い NDF を外し、このプラグインだけを読む `claude` を起動する |
+| ランチャー | `cli/`（パッケージ `ndf-cli`） | 端末の `ndf`。導入済みのプラグインを探し、その `bin/ndf` を呼ぶ |
+| 依存 | `pyproject.toml` と `uv.lock` | 依存をバージョンで固定する |
+| サブコマンドの表 | `src/ndf/cli.py` | 名前からモジュールを引き、呼ぶときだけ import する |
+| 自分の位置 | `src/ndf/identity.py` | プラグインの根・名前・状態の保存先を、ファイルの位置から求める |
+| 子の起動 | `child_command.py`・`process_group.py` | 自分のサブコマンドを子で打つ argv と、子のプロセスの組を止める処理 |
+| 導入の操作 | `domains/entry/` | `ndf self`。ランチャーを入れ、古いバージョンのエントリポイントを片付ける |
+| 定義の生成 | `domains/manifests/` | Skill の表から Codex の定義と暗黙の起動の方針を作り、照らす |
+| statusline | `domains/statusline/`・`skills/statusline/` | `settings.json` の `statusLine` を排他の中で切り替え、戻す |
+| 補助の Skill | `skills/skill-stats/`・`skills/official-skills-autoloader/` | Skill の利用の集計と、Anthropic の公式 Skill を同意の上で入れる手順 |
+
+## 主な処理の流れ
+
+### `ndf` の起動
+
+```mermaid
+flowchart TB
+    T["端末の ndf<br/>（ランチャー）"] -->|"導入を探し、最大のバージョンへ"| B["bin/ndf"]
+    C["Claude Code の Bash<br/>（bin/ が PATH にある）"] --> B
+    B --> UV{"uv がある"}
+    UV -->|"無い"| IN["固定のバージョンの uv を<br/>ハッシュを確かめて入れる"]
+    UV -->|"ある"| SY
+    IN --> SY["uv sync --frozen<br/>バージョンごとの仮想環境"]
+    SY --> ST["bin/start.py<br/>環境の欠けを確かめる"]
+    ST --> M["python -m ndf"]
+    M --> P["状態の保存先を用意"]
+    P --> S["サブコマンドの表から呼ぶ"]
+```
+
+1. `bin/ndf` は自分の実体の位置からプラグインの根を求め、`plugin.json` の名前とバージョンを読む
+2. 仮想環境は `<キャッシュ>/ndf/venv/<バージョン>` に置く。バージョンごとに分けるので、2 つのバージョンを入れても部品が混ざらない
+3. `start.py` は、環境の中のパッケージのファイルがそろっているかを、`uv.lock` が変わったときだけ確かめる
+4. 呼び出し元の `PYTHONPATH`・`VIRTUAL_ENV` などは `NDF_CALLER_*` に写し、サブコマンドを呼ぶ前に戻す。NDF が子で打つ `uv run` が、利用先のリポジトリで NDF の環境を書き換えないためである
+
+### 端末のランチャー
+
+`ndf self install` が `uv tool install` でランチャーを入れ、PATH と `claude` 関数を書いた `ndf.sh` を置く。ランチャーは標準ライブラリだけで書き、Claude Code と Codex の設定を同じ規則で読んで、今の作業場所で有効な導入のうちバージョンの最も大きいものを選ぶ。ランチャーの中身が古ければ、本体がダイジェストの違いで気づいて入れ直しを案内する。
+
+## 異常系の扱い
+
+| 起きたこと | 扱い |
+| --- | --- |
+| uv が無く、入れられない | `stopped`・`deps_missing` の結果 JSON で止まる。理由に入れる先と、取れなかった原因の 1 行を書く |
+| 依存を取れない | uv の出力のままにせず、`deps_missing` で止まる |
+| 仮想環境の中身が欠けている | サブコマンドの途中で落ちる前に、入れ直しの手順を示して止まる |
+| 作業ディレクトリが消えた | uv を探す前に止まる。ネットワークの問題と取り違えない |
+| 状態の保存先を用意できない | サブコマンドを呼ばず `stopped` で止まる |
+| 古いバージョンのエントリポイントが残る | 中身が古いバージョンの配ったものと同じときだけ消す。利用者が書き換えたものは残して並べる |
+| statusline の排他を待ちきれない | SessionStart を止めないよう、`skipped` で 0 を返す |
+
+## 決めたことと理由
+
+- **依存はバージョンを固定した仮想環境へ入れ、利用者の Python に触れない。** 環境の違いによる失敗を減らす方を採った。起動のたびに同期を確かめる分だけ遅くなる
+- **uv もバージョンとハッシュを固定して入れる。** インストーラが各アーカイブのハッシュを持つので、インストーラを固定すれば入れるものまで固定される
+- **プラグインの根はファイルの位置だけから求める。** `CLAUDE_PLUGIN_ROOT` は、ほかのプラグインの hook の子として動いたときに別の値が残っているので、確かめにだけ使う
+- **プラグインの名前をコードに書かない。** 名前は `plugin.json` から読む。入れ替えのときに書き換えるのは `plugin.json` 2 本だけで済む
+- **サブコマンドは呼ぶときだけ import する。** ほかのサブコマンドの依存を起動のたびに読まない
+- **Skill の実体は 1 か所に置き、Codex の定義は表から作る。** Claude Code は `skills/` をすべて読むので並びを書かない。明示の指示でだけ起動する Skill には、Codex 向けに暗黙の起動を止める方針のファイルを作る
+- **hook の入り口は `bin/ndf` を通さない。** 操作のたびに動くので、uv の同期を待てない。仕組みは [操作の見張り](hooks.md) にある

@@ -1,0 +1,32 @@
+# NDF の文書
+
+NDF が何をし、どう作られているかを読むための一式である。機能の分け方を、すべての文書の共通の軸にする。
+
+| 知りたいこと | 文書 |
+| --- | --- |
+| なぜ作り、何ができるか | [要求定義書](requirements.md) |
+| 全体の組み立てと、その理由 | [設計書](design.md) |
+| 機能ごとの作りと、その理由 | [詳細設計書](detail/) |
+| コマンドの使い方の例 | [コマンドの見本](mock/ndf-run.md) |
+| これから作るもの | [実装計画](plan.md) |
+
+## 機能の一覧
+
+機能ごとの詳細設計書が、先頭の `covers:` で受け持つコードのパス（根からの glob）を持つ。テスト（`tests/`）・説明（`README.md`・`docs/`）・`uv.lock` を除くすべてのファイルが、ちょうど 1 つの機能に当たる。`ndf run` を使った例は[コマンドの見本](mock/ndf-run.md)にある。
+
+| # | 機能 | 詳細設計書 |
+| --- | --- | --- |
+| 1 | Issue からマージ・リリースまでの自動開発 | [detail/run.md](detail/run.md) |
+| 2 | リリース | [detail/release.md](detail/release.md) |
+| 3 | テスト・CI・マージ | [detail/ci.md](detail/ci.md) |
+| 4 | 作業場所の用意と片付け | [detail/worktree.md](detail/worktree.md) |
+| 5 | AI の起動 | [detail/ai-launch.md](detail/ai-launch.md) |
+| 6 | 外部サービスとの接続 | [detail/external-services.md](detail/external-services.md) |
+| 7 | 操作の見張り | [detail/hooks.md](detail/hooks.md) |
+| 8 | 導入と起動 | [detail/install.md](detail/install.md) |
+| 9 | 設定と規約 | [detail/settings.md](detail/settings.md) |
+| 10 | 開発の手順と知識 | [detail/skills-development.md](detail/skills-development.md) |
+| 11 | 文書の作成 | [detail/documents.md](detail/documents.md) |
+| 12 | Issue の棚卸しと作業の記録 | [detail/backlog.md](detail/backlog.md) |
+| 13 | 会話で進める開発の工程（置き換えて消す） | [detail/legacy-workflow.md](detail/legacy-workflow.md) |
+| 14 | 複数の AI によるレビューとリファクタリング（置き換えて消す） | [detail/legacy-review.md](detail/legacy-review.md) |

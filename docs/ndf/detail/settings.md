@@ -1,0 +1,109 @@
+---
+covers:
+  - "plugins/ndf/contracts/version.json"
+  - "plugins/ndf/contracts/causes/**"
+  - "plugins/ndf/contracts/data/**"
+  - "plugins/ndf/contracts/domains/**"
+  - "plugins/ndf/contracts/facts/**"
+  - "plugins/ndf/contracts/limits/**"
+  - "plugins/ndf/contracts/live-samples/**"
+  - "plugins/ndf/contracts/replaceable/**"
+  - "plugins/ndf/contracts/schemas/**"
+  - "plugins/ndf/src/ndf/contracts/**"
+  - "plugins/ndf/src/ndf/checks/**"
+  - "plugins/ndf/src/ndf/domains/places/**"
+  - "plugins/ndf/src/ndf/domains/project/**"
+  - "plugins/ndf/src/ndf/domains/samples/**"
+  - "plugins/ndf/src/ndf/domains/settings/**"
+  - "plugins/ndf/src/ndf/core/branch_strategy*.py"
+  - "plugins/ndf/src/ndf/core/canonical_digest.py"
+  - "plugins/ndf/src/ndf/core/json_pointer.py"
+  - "plugins/ndf/src/ndf/core/legacy_store.py"
+  - "plugins/ndf/src/ndf/core/places.py"
+  - "plugins/ndf/src/ndf/place_paths.py"
+  - "plugins/ndf/src/ndf/safe_read.py"
+  - "plugins/ndf/src/ndf/values.py"
+  - "plugins/ndf/skills/ndf-policies/**"
+---
+
+# 設定と規約 詳細設計書
+
+リポジトリごとの設定（`.ndf/`）と、NDF の中の定義（`contracts/`）、それを読む部品と確かめる検査（`ndf check`）を書く。要求は [要求定義書の 9](../requirements.md#9-設定と規約中)、外との約束の一覧は [設計書](../design.md#外との約束) にある。
+
+## 何をするか
+
+- **リポジトリごとの違いを `.ndf/*.json` で受ける。** ブランチ戦略、検査とテスト、Issue の管理先、フェーズなど。NDF のコードにリポジトリ固有の名前を書かない
+- **時間・回数・停止理由・終了コード・保存先などの値を `contracts/` に 1 か所で持つ。** コードは名前で引き、値を写さない
+- **すべてのサブコマンドが同じ形の結果 JSON を返す。** 呼ぶ側は `status` と `cause.kind` で次の手を決める
+- **規約の文書（`plugins/ndf/docs/contracts/`）を定義から作り、実物との食い違いを検査で落とす**
+
+## モジュールの構成
+
+| まとまり | 場所 | 責務 |
+| --- | --- | --- |
+| 上限の値 | `contracts/limits/` | 1 つの方針を 1 ファイルで持つ。秒・回数・間隔・量 |
+| 停止理由 | `contracts/causes/` | 1 つの種類を 1 ファイルで持つ。既定の次の手と、終了コードの区分を指す |
+| 事実の表 | `contracts/facts/`・`contracts/domains/` | 終了コードの区分、保存先、ランタイム、公開する面など、2 か所以上が読む表 |
+| 文書の定義 | `contracts/data/` | 共通原則、改名表、ブランチ戦略の既定、ツールの版など |
+| 形 | `contracts/schemas/` | 結果 JSON、`.ndf/` の設定ごとのスキーマ、サブコマンドごとの引数と結果 |
+| 見本 | `contracts/live-samples/`・`contracts/replaceable/` | 相手の API の実際の応答の見本と、ライブラリで置き換えられる自作の形 |
+| 版 | `contracts/version.json` | 保存されるデータが写す定義の版。表ごとには持たない |
+| 読み手 | `src/ndf/contracts/` | 表を 1 プロセスに 1 回だけ読み、結果 JSON を組んで形を確かめて出す |
+| 保存先 | `core/places.py`・`place_paths.py`・`domains/places/` | 保存先の表の名前からパスを求めて用意する |
+| ブランチ戦略とフェーズ | `core/branch_strategy*.py` | `.ndf/project.json` の `branch_strategy` と `phase` を読む |
+| 設定を作る・移す | `domains/project/`・`domains/settings/` | `ndf project` がリポジトリを測って設定を書き、`ndf settings migrate` が古いキーを移す |
+| 検査 | `src/ndf/checks/` | `ndf check`。兆候、層の向き、値の重複、禁止語、規約の生成物 |
+| 見本の照合 | `domains/samples/` | テストの見本が、相手の公開した記述と合うかを確かめる |
+| 小さな部品 | `safe_read.py`・`values.py`・`canonical_digest.py`・`json_pointer.py`・`legacy_store.py` | リンクをたどらない読み取り、値の形、正規化した JSON のハッシュ、前の版の記録の移し替え |
+| 方針の知識 | `skills/ndf-policies/` | ブランチの運用の原則。AI が判断に迷ったときに読む |
+
+## 主な処理の流れ
+
+### 結果 JSON
+
+```mermaid
+flowchart LR
+    S["サブコマンド"] -->|"cause('種類')"| C["contracts/causes"]
+    C -->|"区分の id"| E["facts/exit-codes.json"]
+    S --> R["result<br/>形を確かめる"]
+    R -->|"端末"| T["人が読む表"]
+    R -->|"それ以外"| J["1 行の JSON"]
+    E --> X["終了コード"]
+```
+
+停止理由の種類は表だけが持ち、コードは文字列で引く。終了コードの値は終了コードの表だけが持ち、`0` は成功、`1`〜`6` は止まった区分、`10`〜`29` は人の承認か判断の待ち、`69` は依存の欠けである。
+
+### 設定を読む
+
+1. 保存先の表（`contracts/domains/ndf-files.json`）が、設定ファイルの名前とスキーマを結ぶ
+2. 読む部品はスキーマで確かめ、合わなければ既定値へ倒さずに止まる
+3. 改名表（`contracts/data/ndf-settings-renames.json`）にある古いキーが残れば、場所と `ndf settings migrate` を示して止まる
+4. `ndf settings migrate` は、差分とハッシュを示す実行と、そのハッシュを渡して書く実行に分ける
+
+### フェーズ
+
+`.ndf/project.json` の `phase` は `initial`（初期開発）・`early`（立ち上げ）・`production`（運用中）のどれかで、`branch_strategy.repo_phase` が読む。無いか知らない値なら未設定として扱う。フェーズごとの態度は [開発指針](../../development-guideline.md) にある。人へ聞く操作を、検証用の環境の外に残る戻せない操作だけに絞る原則は、`contracts/data/ndf-common-principles.md` にある。
+
+### 検査
+
+`ndf check` は `plugins/ndf/` を見る。Python の構文木を 1 ファイルに 1 回だけ作り、すべての規則が同じ木を読む。規則のしきい値は `checks/rules.json` にある。0 件にできない規則（コピーで生まれた重複）だけはラチェットで基準と比べ、増えたら落とす。`docs/` は見ない。
+
+## 異常系の扱い
+
+| 起きたこと | 扱い |
+| --- | --- |
+| 設定が無い・スキーマに合わない | 既定値へ倒さず `stopped` で止まり、ファイルと位置を示す |
+| 古いキーが残る | 止まり、移すコマンドを示す。古い形を読み続けない |
+| 表の値がスキーマに合わない | 読み手が初めて読む時点で止まる |
+| 定義を変えたのに版を上げていない | `ndf contracts check` が落とす。指紋の行を足すまで通らない |
+| 保存先を求められない | 推測のパスを返さず止まる |
+| 生成物が定義と違う | `ndf check` が落とす。`ndf check --write-spec` で作り直す |
+
+## 決めたことと理由
+
+- **値を 1 か所に置き、一致をテストで縛らない。** 写しがあると、片方だけ直したときに食い違う。テストで縛ると、直す所が 2 つに増える
+- **停止理由は文でなく種類で返す。** 呼ぶ側が文を読んで判断すると、文の言い換えで動きが変わる
+- **表を 1 項目 1 ファイルに分ける。** 並行の変更が同じファイルで衝突しない
+- **設定の移行は、示す実行と書く実行に分ける。** 利用者が見ていない差分を書かない
+- **古い設定の形を読み続けない。** 使う人が限られる間は、移す方が単純である（[要求定義書のやらないこと](../requirements.md#やらないこと)）
+- **規約の文書は定義から作る。** 手で書いた一覧は、引数を足すたびにずれる

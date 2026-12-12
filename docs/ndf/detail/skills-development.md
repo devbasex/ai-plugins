@@ -1,0 +1,80 @@
+---
+covers:
+  - "plugins/ndf/skills/AUTHORING.md"
+  - "plugins/ndf/skills/EXCERPTS.md"
+  - "plugins/ndf/skills/design/**"
+  - "plugins/ndf/skills/requirements-design/**"
+  - "plugins/ndf/skills/tdd-cycle/**"
+  - "plugins/ndf/skills/refactoring/**"
+  - "plugins/ndf/skills/problem-solving/**"
+  - "plugins/ndf/skills/investigation-rules/**"
+  - "plugins/ndf/skills/logging-guidelines/**"
+  - "plugins/ndf/skills/qa-security-scan/**"
+  - "plugins/ndf/skills/ml-model-structure/**"
+---
+
+# 開発の手順と知識 詳細設計書
+
+AI が会話の中で読んで使う、開発の手順と観点の Skill を書く。要求は [要求定義書の 10](../requirements.md#10-開発の手順と知識中)、Skill を 1 か所に置く理由は [設計書](../design.md#skill-は-1-か所に置き配る先を表で決める) にある。
+
+## 何をするか
+
+**仕事の種類ごとに、AI が自分で選んで読む手順と観点を持つ。** 利用者は Skill の名前を知らなくても、ふだんの言葉で頼めばよい。AI は各 Skill の `description` に並んだ語から、合うものを選ぶ。
+
+この機能はコードを持たない。中身はすべて Markdown で、Claude Code と Codex が Skill として読む。`ndf run` が起動する AI はこれらを読まない（[設計書](../design.md#ai-には工程を伝えない)）。会話で設計や調査を進めるときに働く。
+
+## 構成と責務
+
+| Skill | 答える問い | 主な参照 |
+| --- | --- | --- |
+| `requirements-design` | 何を満たせば終わりか（受け入れ条件） | 受け入れ条件の書き方、非機能の要求、文書の役割 |
+| `design` | どう作るか（データの構造・入出力の約束・処理の流れ・決めた理由）と詳細設計 | 構造と振る舞い、データの構造、画面と API、帳票とスライドの割り付け |
+| `tdd-cycle` | 先に落ちるテストを書き、通る最小の実装を足す | テストの段階、テストの質、外部への依存の扱い |
+| `refactoring` | 振る舞いを変えずに構造を直す | コードの兆候、分岐のデータ化、現状を固定するテスト、言語ごとの注意 |
+| `problem-solving` | 不具合を根本の原因で直す | 根本原因の探し方、データとコードの整合 |
+| `investigation-rules` | 「無い」と書く前に、探した方法を示す | 調査の報告の書き方 |
+| `logging-guidelines` | ログの段階を選び、秘密と個人の情報を残さない | — |
+| `qa-security-scan` | OWASP Top 10 で、コード・認証・データの保護を確かめる | 点検の一覧、報告の形 |
+| `ml-model-structure` | 学習と推論のコードを、バージョンごとのディレクトリと特徴量の 1 か所の定義で並べる | 推論と入出力の約束 |
+
+書き方の規約は 2 つのファイルが持つ。
+
+| ファイル | 決めること |
+| --- | --- |
+| `AUTHORING.md` | frontmatter の書き方。`description` を起動の判断の唯一の材料にすること、トリガ語、`allowed-tools`、起動の制御（自動・パス限定・明示の指示だけ・常に読む・工程から呼ぶだけ）、名前、字数の上限、対象のリポジトリを仮定しないこと |
+| `EXCERPTS.md` | サブエージェントへ本文の代わりに渡す抜粋の形。置く場所、3 つの見出し、40 行・2,000 字の上限 |
+
+## 主な処理の流れ
+
+```mermaid
+flowchart LR
+    U["利用者の頼み"] --> AI["AI"]
+    D["各 Skill の description<br/>（会話の始めに読む）"] --> AI
+    AI -->|"合うものを選ぶ"| S["SKILL.md の本文"]
+    S -->|"必要なときだけ"| R["references/*.md"]
+    S --> W["手順に沿って作業"]
+```
+
+1. ランタイムは、会話の始めにすべての Skill の `description` だけを読む
+2. AI は頼みに合う Skill を選び、`SKILL.md` の本文を読む
+3. 本文は手順と判断の基準を持ち、細かい観点は `references/` に分ける。本文はそれを、必要になった所で読むよう指す
+
+Skill どうしは、問いで受け持ちを分ける。「何を満たすか」は `requirements-design`、「どう作るか」は `design`、「どう確かめるか」は `tdd-cycle` である。1 つの Skill の本文に、ほかの Skill の問いへの答えを書かない。
+
+## 異常系の扱い
+
+| 起きたこと | 扱い |
+| --- | --- |
+| 合う Skill が選ばれない | `description` のトリガ語を直す。`skill-stats` で呼ばれた回数を数えて材料にする |
+| 2 つの Skill が同じ語で起動する | トリガ語を一意にする。`scripts/check-skill-frontmatter.py` が NDF の中の重複を見つける |
+| 本文がリポジトリ固有の語を前提にする | `scripts/check-skill-repo-assumptions.py` が ai-plugins に固有の語を見つける |
+| 頼みの受け入れ条件が曖昧 | `requirements-design` が、実装の前に確かめられる形へ直すよう求める |
+
+## 決めたことと理由
+
+- **手順はコードでなく Markdown の Skill にする。** 設計や調査は状況ごとに判断が変わり、プログラムの分岐で書き切れない。AI が読んで当てはめる方が速い
+- **Skill は特定の言語やサービスに寄せない。** 違いは `references/` の言語ごとの文書（`refactoring` の `lang-*.md` など）で持つ。どのリポジトリでも同じ本文を使える
+- **`description` だけで選ばせる。** 会話の始めに全 Skill の本文を読むと、文脈を使い切る。frontmatter の合計の字数の目安は、最も厳しい Codex の予算から逆算した
+- **本文は細かい観点を `references/` に分ける。** 使わない観点まで毎回読ませない
+- **サブエージェントには抜粋を渡す。** 本文を丸ごと読ませると、上の層の責務（承認や記録）まで行おうとする。抜粋は本文から取り出すだけにし、本文に無い規則を足さない
+- **新しい Skill を作る前に、既存の Skill へ足せないかを見る。** `refactoring` の言語ごとの参照、`design` の領域ごとの参照がその形である。数が増えると、選び間違いと `description` の予算の超過が起きる
