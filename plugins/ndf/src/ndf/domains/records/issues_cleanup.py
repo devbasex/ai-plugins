@@ -71,7 +71,7 @@ def _origin_id(run: _Run, row: QuarantineRow) -> tuple[Optional[FileId], Optiona
             here = issues_quarantine.file_id(wd, name)
             if here is None:
                 return None, None
-            digest = issues_quarantine.read_digest(wd, name)
+            digest = issues_files.read_digest(wd, name)
             safe = digest is not None and digest[1].st_uid == os.geteuid()
             return here, None if safe else _UNSAFE
     except worker_paths.EntryError:
@@ -80,7 +80,7 @@ def _origin_id(run: _Run, row: QuarantineRow) -> tuple[Optional[FileId], Optiona
 
 def _digest_of_origin(run: _Run, row: QuarantineRow) -> Optional[str]:
     with _open_origin(run.root, row.path) as found:
-        digest = None if found is None else issues_quarantine.read_digest(*found)
+        digest = None if found is None else issues_files.read_digest(*found)
         return None if digest is None else digest[0]
 
 
@@ -143,7 +143,7 @@ def _verify(run: _Run, row: QuarantineRow, reason: Optional[str] = None) -> Quar
     """退避先のファイルの SHA-256 を一覧と比べる。一致すればファイルの識別と一緒に「確認済み」にする。"""
     name = PurePosixPath(row.path).name
     with issues_quarantine.open_record_dir(run.main, run.listed.list_id, row.index) as quarantine:
-        digest = issues_quarantine.read_digest(quarantine, name)
+        digest = issues_files.read_digest(quarantine, name)
         if digest is None or digest[0] != row.sha256:
             return _restore(run, row, quarantine, digest)
         return _put(run, row, issues_decide.VERIFIED, reason, file_id=(digest[1].st_dev, digest[1].st_ino))
@@ -322,7 +322,7 @@ def _quarantined_id(quarantine: worker_paths.WorkDir, name: str, row: Quarantine
     呼んだ利用者の持ち物の、リンクの数が 1 の通常のファイルに限る。中身は、変わったと確かめて残した行ならそのときの SHA-256、
     ほかの行は一覧の SHA-256 と同じであること。識別を記録した行は、デバイスと i ノードの番号も同じであること（消して作り直した
     ファイルが同じ番号を再び使っても、中身が違えば戻さない）。"""
-    digest = issues_quarantine.read_digest(quarantine, name)
+    digest = issues_files.read_digest(quarantine, name)
     if digest is None or digest[1].st_uid != os.geteuid() or digest[1].st_nlink != 1:
         return None
     here = (digest[1].st_dev, digest[1].st_ino)
@@ -353,7 +353,7 @@ def _confirm_returned(run: _Run, row: QuarantineRow, quarantine: worker_paths.Wo
     利用者が別に置いても、番号を再び使った別の中身のファイルがあっても、戻したことにしない）。"""
     if row.restore_id is not None:
         with _open_origin(run.root, row.path) as found:
-            here = None if found is None else issues_quarantine.read_digest(*found)
+            here = None if found is None else issues_files.read_digest(*found)
         same_body = here is not None and here[0] == (row.held_sha256 or row.sha256)
         if same_body and here is not None and (here[1].st_dev, here[1].st_ino) == row.restore_id:
             # 前の実行が移した後、同期の前に止まったかもしれない。移動元と移動先を同期してから戻した記録を書く

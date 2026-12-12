@@ -37,8 +37,8 @@
 | レーン | — | 並列開発計画の下で、名前つきのラッパー 1 本が進める開発の流れ。最初の入力には、初期の 1 行（input）か行の一覧（rows）を指定する。スプリント実行計画の名前（sprint_plan）も指定でき、参照したスプリント実行計画の作業を順に起動する行へ展開する。レーンのリポジトリは計画の保存先と違ってもよい（別のリポジトリのレーン）。名前は役割を含めず、役割は計画の設定の入力で読む。物理層のラッパーとフロー層の流れの組 | — | — | `plugins/ndf/skills/issue-plan-strategy/references/parallel-plan.md` |
 | 同時実行数の 1 つ分 | — | 並列開発計画で、スプリントを始めた起動が上限の判定を通って得た、マシン全体の同時実行数の 1 本分。実行中のスプリントが 1 つずつ持つ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | 数え方の状態 | `seat` | 実行中のスプリントを同時実行数に数えるかを表す状態。稼働中（seated）・一時停止の処理中（vacating）・一時停止中（vacated）・再開の処理中（reseating）の 4 つで、マシン全体の同時実行数に数えないのは一時停止中だけ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
-| 待機中のレーンの一時停止 | — | 実装の待ちか承認ゲートの回答の待ちのスプリントのラッパーを止め、止まったと一覧で確かめた後に、マシン全体の同時実行数から外すこと。名前の「レーン」は、そのスプリントを実行中に持つレーンを指す | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
-| 一時停止中のレーンの再開 | — | 一時停止中のスプリントを、スプリントを始める起動と同じく上限の判定を通して（同時実行数の空きを確かめて）再開すること。上限なら待つ。名前の「レーン」は、そのスプリントを持つレーンを指す | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
+| 待機中のレーンの一時停止 | — | #4982 の設計案で、まだ実装していない。今のバージョンでは待機レーンの claude を止めずに残す（「待機レーン」）。設計案では、会話を使い回せない待機レーン（フェーズの待ちだけのレーンと、承認の待ちで会話のキャッシュが生きていると確かめられないレーン）のラッパーを耐久ワークフローが止め、止まったと一覧で確かめた後に、残りうる claude の数から外すこと。新しいレーンを起動するための同時実行数の空きが足りないときは、会話を使い回せる待機レーンも必要な本数だけ止める | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
+| 一時停止中のレーンの再開 | — | #4982 の設計案で、まだ実装していない。今のバージョンでは待機レーンの claude を止めずに残す（「待機レーン」）。設計案では、一時停止した待機レーンを、待機を出る手として稼働中の数と残りうる claude の数の上限の判定を通し、新しい会話で起動し直すこと。上限なら待つ | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | オーガナイザー | — | --parallel <計画名> で起動した conductor の役割。レーンの承認待ちをリクエストとして受けて問うか自分で決め、回答を送る（設計の承認ではレーンのリポジトリで設計 Pull Request をマージする）。レーンの起動・再起動・監視とリリースのまとめは耐久ワークフローが行う。人との窓口は計画ごとにオーガナイザー 1 つ。リレーハブとは別。並列開発計画のまとめ役はオーケストレーターと呼ばない。開発者ごとの手元のマシンでは手元で起動しない | — | — | `docs/specifications/ndf-parallel-durable-lane-launch.md` |
 | リリースの組み方 | — | リリースのリクエストを受けたときに、まとめたリリースをどう扱うか。組む・組まない・組めないの 3 つがあり、設定から決まる | 配布の組み方 | — | `docs/specifications/ndf-parallel-organizer.md` |
 | 一時レーン | — | オーナーのいない共有の作業（まとめたリリースプランの実行・その失敗の対応・止まったレーンの保留したループの 1 回の残り・released の後のバージョンが必要なまとめ）のために耐久ワークフローが起動するラッパー（<計画名>-rel<連番>、役割 helper）。同時に 1 本までで、作業を終えると自分で止まる | — | — | `docs/specifications/ndf-parallel-durable-lane-launch.md` |
@@ -130,8 +130,8 @@
 | 稼働中のレーン | — | 実行中の行を持つか、ラッパーが動いているレーンのうち、待機レーンでないもの。承認ゲートでない質問・CI・背景の作業を待つ行を持つレーンを含む。マシン全体の同時実行の上限はこの数とほかの名前つきのラッパーを 1 本ずつ数える | マシンのプランの本数 | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
 | 待機レーン | `standby` | 並列開発計画のスプリントの行を実行中に持ち、フェーズの待ちか、設計承認ゲート・リリース承認ゲートの回答待ちを 1 つ以上持つレーン。待ちごとに、その待ちを覆う待機を出た記録（standby_left）が書かれるまでは、回答や待ちの解消が記録された後も待機レーンとして数える。同じレーンで次の待ちが起きれば、その待ちで再び待機レーンになる。マシン全体の稼働中の数に入れない。claude は止めずに残す | — | — | — |
 | 起動の許可 | — | 耐久ワークフローが行を始める起動の前に、マシンの起動の排他の中で稼働中の数を数え、上限に収まるときだけ起動させる判定。収まらなければ起動の待ちに置く | — | — | `docs/specifications/ndf-parallel-machine-plan-limit.md` |
-| 変えたファイル | `changed_files` | ユニットの PR の差分に現れたファイル。計画を進める耐久ワークフローが拾ってレーンの行に記録し、重なりの知らせだけに使う。レーンの触る場所には足さない。計画の検査（I13）では断らない | — | — | `docs/specifications/ndf-parallel-touches-observation.md` |
-| 重なりの知らせ | `touches_overlap` | 同じ時間帯に動く 2 本のレーンの触る場所か変えたファイルが重なったことを、オーガナイザーへ伝えるリクエスト。別の計画のレーンとの重なりも含む | — | — | `docs/specifications/ndf-parallel-touches-observation.md` |
+| 変えたファイル | `changed_files` | ユニットの PR の差分に現れたファイル。重なりの知らせのために耐久ワークフローが拾っていた。#5629 で拾わなくなる | — | — | `docs/specifications/ndf-parallel-touches-observation.md` |
+| 重なりの知らせ | `touches_overlap` | 同じ時間帯に動く 2 本のレーンの触る場所か変えたファイルが重なったことを、オーガナイザーへ伝えたリクエスト。#5629 で開かなくなり、旧い記録で開いたものは耐久ワークフローが閉じる | — | — | `docs/specifications/ndf-parallel-touches-observation.md` |
 | 消えたレーン | — | 再開の判定で、実行中の作業（スプリントか開発ループ）を持ち、ラッパーが動いていないと確かめられ、記録の読み取りの失敗・動いている工程の処理・回答待ちによる持ち越しにも当たらないレーン | — | — | `plugins/ndf/skills/development-workflow/references/parallel.md` |
 | 再開の指示 | `row_recovery_requested` | 実行中か区切りで止めた計画に ndf lanes start を実行するか、--instructed を付けずに ndf lanes run で監視を再開したときに、実行中の作業へ記録する指示。耐久ワークフローは、指示のあった作業のレーンが消えていれば 1 回だけ起動し直す | — | — | `plugins/ndf/skills/development-workflow/references/parallel.md` |
 | フェーズ | — | 並列開発計画が排他と順序を決める区切りで、工程の定義の `metadata.ndf.phase` が表す、触る共有のものが同じ工程のまとまり。設計・実装・リリース・確定仕様化・検証・振り返り・棚卸しの 7 つで、フェーズの表（`contracts/workflow/phases.json`）が規則を持つ。supervisor が通す工程のグループ（ndf-workflow のフェーズ）とは別の語。計画がレーンに流す最小のまとまりで、待機レーンが待機を出て次のフェーズを始めるときに、マシン全体の上限の判定を通る | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
@@ -142,12 +142,14 @@
 | 担い手 | — | フェーズの工程を流す主体。フェーズの表の `carrier` に、レーンの conductor（`lane`）かオーガナイザー（`organizer`）の値で持つ | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 設計のフェーズ | — | 工程の定義の `metadata.ndf.phase` が `design` の工程の並び。設計承認ゲートと設計 Pull Request のマージを含む | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 実装のフェーズ | — | 工程の定義の `metadata.ndf.phase` が `implement` の工程の並び（`standard` では実装〜Pull Request） | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
-| 実装の待ち | — | スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` と、その行に当たる後ろの行の after を満たし、`touches` が確定するまで止まっている状態 | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
+| 実装の待ち | — | スプリントの行が実装のフェーズの最初の工程の手前で、レーンの `after` と、その行に当たる後ろの行の after を満たすまで止まっている状態 | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
+| 意味の依存 | — | 片方のレーンの変更が、もう片方の作るインターフェースや決定を前提にすること。大きな改名・移動の後でないと作業が無駄になることも含む。`after` はこの依存がある組だけに書く | — | — | — |
+| after の理由 | — | `after` の 1 件に添える、意味の依存の中身の文。新しく書く `after` には必須で、`ndf lanes status` に出る | — | — | — |
 | 後ろの行の after | `tail_after` | レーンの行 1 つ（基準の行）を指して持つ `after`。基準の行より後ろに並ぶ行だけが、実装のフェーズの前（開発ループの行では行を始める前）に待つ。基準の行とそれより前の行は待たない。中ほどの行を `lane add --replace` で移したときに、移した行を基準にして書く | — | — | — |
 | 空いた時間にやることの一覧 | — | 計画のステートマシンが持つ、マシンのスロットが空いたときに耐久ワークフローが新しいレーンとして流す Issue の並び。優先順位の順に並ぶ | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 割り当て | — | 耐久ワークフローが、空きのある読み直しで、空いた時間にやることの一覧の先頭の Issue を新しいレーンとして計画へ足すこと | — | — | `docs/specifications/ndf-parallel-plan-phases-and-idle-list.md` |
 | 見守りプロセス | `keep` | 並列開発計画ごとに 1 本動き、計画を進める耐久ワークフローを子として起動して、落ちたら起動し直し、プラグインの新しいバージョンが入ったら新しいバージョンで起動し直すプロセス（ndf lanes keep） | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
-| 一時的な失敗 | — | 並列開発計画の耐久ワークフローで、時間が経てば解ける失敗。ステートマシンの DB の混雑による StoreBusy（database is locked で待ちの上限を超えたもの）のうち、繰り返しても外の操作（レーンの起動・回答の送信・git や GitHub の操作）を繰り返さない耐久ステップで起きたものだけを指し、コードの例外は含めない。そのステップの中で自動でリトライし、上限を超えて記録されたら失敗したステップから自動で流し直す。回答の返送やリリースのステップで、外の操作が済んだかを記録から確かめられない失敗は一時的な失敗に数えず、自動では続けない。見守りプロセスの知らせに従ってオーガナイザーが確かめてから続ける（#5550） | — | — | — |
+| 一時的な失敗 | — | 並列開発計画の耐久ワークフローで、時間が経てば解ける失敗。ステートマシンの DB の混雑による StoreBusy（database is locked で待ちの上限を超えたもの）のうち、繰り返しても外の操作（レーンの起動・回答の送信・git や GitHub の操作）を繰り返さない耐久ステップで起きたものだけを指し、コードの例外は含めない。そのステップの中で自動でリトライし、上限を超えて記録されたら失敗したステップから自動で流し直す。回答の返送やリリースのステップで、外の操作が済んだかを記録から確かめられない失敗は一時的な失敗に数えず、自動では続けない。見守りプロセスの知らせに従ってオーガナイザーが確かめてから続ける（#5550） | — | — | `docs/specifications/ndf-parallel-store-busy-and-failed-run-fork.md` |
 | 回答の返送 | — | オーガナイザーが記録した回答を、計画を進める耐久ワークフローがレーンへ渡し、レーンが受け取った記録を見てリクエストを閉じること | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
 | リリースの提示のリクエスト | `release_ready` | 計画を進める耐久ワークフローがまとめたリリースを承認の質問の用意まで組み立てた後に開く、オーガナイザーへ承認の質問を求めるリクエスト | — | — | `docs/specifications/ndf-parallel-unattended-progress.md` |
 | ベースブランチの遅れの知らせ | `base_behind` | 並列開発計画の実行中のレーンの Pull Request が、ベースブランチと衝突しているか、閾値以上のコミット数遅れていることを、計画の耐久ワークフローがオーガナイザーへ伝えるリクエスト。解けたら同じ耐久ワークフローが閉じる | — | — | — |

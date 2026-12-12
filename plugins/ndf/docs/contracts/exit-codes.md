@@ -74,3 +74,4 @@
 | `usage_limit` | LLM の利用上限。retry_after があればその秒を待って打ち直し、無ければ人へ戻す | communication | 1（failed） | retry | cause.usage-limit | human |
 | `wait_timeout` | 待ちの上限に達しただけで、待つ相手は動いている。conductor は結果の next の同じ待ちを打つ | timeout | 3（precondition） | conductor | — | — |
 | `work_stopped` | worker が作業を終えられずに欠けを残した | runtime | 1（failed） | step | — | — |
+| `workflow_failed` | 耐久ワークフローの記録がコードの例外で終わっている | runtime | 1（failed） | human | — | — |

@@ -47,6 +47,7 @@ from ndf.progress.run_view import (
     reopen_warnings,
     work_root,
 )
+from ndf.safe_read import open_regular
 
 TOOL = run_failed.TOOL
 # 開き直しで進みが記録されていない工程の状態
@@ -194,7 +195,7 @@ def _open_dir(folder: Path) -> int:
 def _read_at(dir_fd: int) -> Optional[bytes]:
     """記述子 `dir_fd` のディレクトリの `review.json`（無ければ None）。リンクなら `Blocked`（`linked`）。"""
     try:
-        fd = os.open(REVIEW_NAME, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
+        fd = open_regular(REVIEW_NAME, dir_fd=dir_fd)
     except FileNotFoundError:  # noqa: NDF401 ファイル: 設定が無いことを None で返し、書き換えが空の重点の設定を作る
         return None
     except OSError as exc:
@@ -299,8 +300,7 @@ def clone_root(root: Path) -> Optional[Path]:
 
 def machine_repo(st: store.Store, machine_id: str) -> Optional[str]:
     """ステートマシンの記録の `repo`（作成の時のリモートの URL）。"""
-    with store.transaction(st) as conn:
-        meta = store.read_machine(conn, machine_id)
+    meta = store.read(st, lambda conn: store.read_machine(conn, machine_id))
     return str(meta["repo"]) if meta is not None and meta["repo"] else None
 
 

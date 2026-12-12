@@ -195,6 +195,36 @@
           },
           "description": "耐久ワークフローの誤り（run）"
         },
+        "failure": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["workflow", "step", "error", "rerun"],
+          "description": "失敗した耐久ワークフローの実行の要約（run。止まりの種類 workflow_failed・store_busy）。例外の本文は載せない",
+          "properties": {
+            "workflow": {"type": "string", "description": "失敗した実行の ID。start --rerun に渡す値"},
+            "step": {"type": "string", "description": "失敗したステップの名前。ステップの外の例外なら空"},
+            "error": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["type", "summary"],
+              "properties": {
+                "type": {"type": "string", "description": "例外の型の名前"},
+                "summary": {"type": "string", "description": "止まりの種類の表の固定の文。種類を持たない例外は、本文が記録にあるという固定の文"}
+              }
+            },
+            "rerun": {"type": "boolean", "description": "流し直すのに start --rerun が必要か（外部への操作の済んだかを確かめる必要がある失敗）"},
+            "requests": {
+              "type": ["array", "null"],
+              "description": "返送の受け取りを確かめられないリクエスト（step が deliver のときだけ）。計画を読めなければ null",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["request", "lane"],
+                "properties": {"request": {"type": "string"}, "lane": {"type": "string"}}
+              }
+            }
+          }
+        },
         "last_seq": {
           "type": "integer",
           "description": "読んだ最後の事象の番号（wait）"

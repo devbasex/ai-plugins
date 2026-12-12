@@ -70,7 +70,7 @@ from ndf.progress.plan import (
 )
 from ndf.progress.command import FactUnknown
 from ndf.progress.lane import launch, machine
-from ndf.progress.plan import external, idle, keep, leave_probe, report, run, run_decide, run_state, wait
+from ndf.progress.plan import external, idle, keep, leave_probe, report, run, run_decide, run_failed, run_state, wait
 from ndf.progress.plan import cli_parser
 from ndf.progress.plan.cli_parser import RowAction, RowCommand
 from ndf.progress.plan.merge_sync import MergeSource, read_merge_files
@@ -123,22 +123,43 @@ def _check_start(a: argparse.Namespace, cwd: Path) -> None:
     a.known_repo = repo
 
 
+def _read_plan_files(a: argparse.Namespace) -> PlanInputs:
+    """引数の計画ファイルと各スプリントの計画ファイルを読む（`init`・`start` で共有）。"""
+    return read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
+
+
+def _read_for_start(a: argparse.Namespace, _cwd: Path) -> None:
+    """`start` の前処理。対象の計画の名前を決め、計画ファイルなら読んだ入力を `a.start_inputs` に置き、
+    耐久ワークフローの記録から状態が `ERROR` の実行の ID を `a.failed_runs` に置く。
+
+    名前は `--resume` の引数か、計画ファイルの `plan_doc_of` の名前で、どちらで打っても同じ計画の同じ ID を読む。
+    計画ファイルと記録は DB のトランザクションの外で読む（`_read_merge_files` と同じ扱い）。
+    記録の場所は、`_dispatch` が用意した保存先（`a.store_root`）から求める（保存先を用意し直さない）。
+    """
+    if a.resume is not None:
+        name = a.resume
+    else:
+        a.start_inputs = _read_plan_files(a)
+        name = plan_doc_of(a.start_inputs)[0]["name"]
+    a.failed_runs = run_failed.failed_runs(a.store_root, run.durable_key(name))
+
+
 def _cmd_create(a: argparse.Namespace, conn: sa.Connection, repo: str) -> dict[str, Any]:
     """計画を作る（`init`・`start`）。`start` は作ってあれば始め、実行中か区切りで止めた計画なら同じトランザクションで
     再開の指示を書く（#4575 の決定 1）。前の状態（作ったときは None）を `a.prior` に置き、後処理（`_detach_run`）が読む。"""
     a.prior = None
     merge = a.merge_source
     if a.resume is not None:
-        pid, a.prior = resume_plan(conn, repo, a.resume, merge)
+        pid, a.prior = resume_plan(conn, repo, a.resume, merge, a.failed_runs, a.rerun)
     else:
-        inputs = read_inputs([Path(p) for p in (a.plan_file, *a.sprint_plan_files)])
         if a.action == "start":
-            pid, a.prior = start_from(conn, repo, inputs, merge)
+            pid, a.prior = start_from(conn, repo, a.start_inputs, merge, a.failed_runs, a.rerun)
         else:
-            pid = _init(conn, repo, inputs, merge)
+            pid = _init(conn, repo, _read_plan_files(a), merge)
     if a.prior in RECOVERED_STATES:
         lane.request_recovery(conn, pid, "organizer")
     view, _ = lane.read_plan(conn, pid)
+    a.down_keeper = keep.last_keeper_pid(view)
     summary = f"計画 {view.name} のステートマシンを作った（{model.label(view.state)}・レーン {len(view.lanes)}）"
     return _ok(summary, plan_id=pid, plan=view.name, state=view.state)
 
@@ -152,15 +173,19 @@ def _init(conn: sa.Connection, repo: str, inputs: PlanInputs, merge: MergeSource
     return check_created(conn, make_plan(conn, repo, doc, False, sprint_plans, source_of(inputs)), merge)
 
 
+def _status_read(conn: sa.Connection, repo: str, plan: str) -> tuple[str, Any, Any]:
+    pid = _pid(conn, repo, plan)
+    view, rows = lane.read_view(conn, pid)
+    return pid, view, rows
+
+
 def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     """計画の状態。生死の材料（`ndf progress wait` など同じ DB を開くサブコマンド）は、ステートマシンを読んでトランザクションを
     閉じてから読む（耐久ワークフローの `observe` と同じ順）。
 
     `metrics.formats` は自分の形の番号。見守りプロセスが、導入済みのバージョンのこの値を読む（#4304 の決定 13）。"""
     with store.open_store(where.url, where.root) as st:
-        with store.transaction(st) as conn:
-            pid = _pid(conn, where.repo, a.plan)
-            view, rows = lane.read_view(conn, pid)
+        pid, view, rows = store.read(st, lambda conn: _status_read(conn, where.repo, a.plan))
         warnings = list(st.warnings)
     out = status_of(pid, view, rows, datetime.now(UTC), run.probes(where.repo, a.plan))
     # 終わったレーン（完了・中止）は載せず数だけ残す。読み手が毎回読み飛ばす分を出さない
@@ -638,7 +663,9 @@ def _detach_keep(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -
     record = run.record_dir(where.cwd, plan)
     try:
         keep.save_start(record, where.cwd, os.environ)
-        out["metrics"]["keep_pid"] = None if keep.alive(record) else keep.detach(plan, where.cwd, dict(os.environ))
+        # 起動の判断は 1 つの排他の中で行う（同時に打った `start` が後継を重ねて起動しない。#5550 の決定 7）
+        with keep.succession(record):
+            out["metrics"]["keep_pid"] = keep.launch_keeper(getattr(a, "down_keeper", None), plan, record, where.cwd)
     except OSError as exc:
         raise KeepStartError(f"見守りプロセスを起動できない（計画 {plan} は始まっている。直して start を打ち直す）: {exc}") from exc
 
@@ -661,7 +688,7 @@ _BEFORE: dict[str, Callable[[argparse.Namespace, Path], None]] = {
     "set": _then(_read_changes, _read_merge_files),
     "lane": _read_merge_files,
     "init": _read_merge_files,
-    "start": _read_merge_files,
+    "start": _then(_read_merge_files, _read_for_start),
 }
 
 
@@ -686,6 +713,7 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
     where = _where(cwd, getattr(a, "known_repo", None))
     before = _BEFORE.get(a.action)
     if before is not None:
+        a.store_root = where.root  # 前処理は、用意した保存先をそのまま使う
         before(a, cwd)
     with store.open_store(where.url, where.root) as st:
         with store.transaction(st) as conn:
@@ -703,15 +731,21 @@ def _dispatch(a: argparse.Namespace, cwd: Path) -> dict[str, Any]:
 
 
 def _ensure_keeper(a: argparse.Namespace, out: dict[str, Any], where: run.Where) -> dict[str, Any]:
-    """サブコマンドの後に、見守りプロセスが居なければ起動し直す。起動し直せない計画の警告を `warnings` へ足す。"""
+    """サブコマンドの後に、見守りプロセスが居なければ起動し直す。起動し直せない計画の警告を `warnings` へ足す。
+
+    `wait` の後は打たない。待ちの最後の読みが既に `keep.ensure` を通し、結果を `keeper` と警告に載せている。"""
     plan = getattr(a, "plan", None)
-    if COMMANDS.get(a.action) is _cmd_create or SESSIONS.get(a.action) is _cmd_run or not isinstance(plan, str):
+    if COMMANDS.get(a.action) is _cmd_create or SESSIONS.get(a.action) in (_cmd_run, _cmd_wait) or not isinstance(plan, str):
         return out
     pid = plan_id(where.repo, plan)
-    with store.open_store(where.url, where.root) as st, store.transaction(st) as conn:
-        if store.read_machine(conn, pid) is None:
-            return out
-        view, _ = lane.read_plan(conn, pid)
+
+    def load(conn: sa.Connection) -> Any:
+        return None if store.read_machine(conn, pid) is None else lane.read_plan(conn, pid)[0]
+
+    with store.open_store(where.url, where.root) as st:
+        view = store.read(st, load)
+    if view is None:
+        return out
     _, warning = keep.ensure(where, plan, view, os.environ)
     if warning is not None:
         out.setdefault("warnings", []).append(warning)
@@ -741,7 +775,7 @@ def _cmd_keep(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     """
     # 耐久ワークフローの目印（#4050 の決定 23）。起動する子が受け継ぐ
     os.environ[identity.env_name("lanes-run")] = a.plan
-    final = keep.run(where, a.plan, lock_fd=a.lock_fd)
+    final = keep.run(where, a.plan, lock_fd=a.lock_fd, succeed=a.succeed)
     outcome = final["outcome"]
     if outcome == keep.GAVE_UP:
         return result.stopped(TOOL, "work_stopped", f"計画 {a.plan} の耐久ワークフローの起動し直しをやめた: {final['reason']}")
@@ -757,12 +791,14 @@ def _cmd_wait(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     with store.open_store(where.url, where.root) as st:
         pid = plan_id(where.repo, a.plan)
 
-        def read() -> wait.Seen:
-            with store.transaction(st) as conn:
-                seen = wait.read_seen(conn, pid, a.after, wait.now())
-                view, _ = lane.read_plan(conn, pid)
+        def read(deadline: float) -> wait.Seen:
+            def load(conn: sa.Connection) -> tuple[wait.Seen, Any]:
+                return wait.read_seen(conn, pid, a.after, wait.now()), lane.read_plan(conn, pid)[0]
+
+            seen, view = store.read(st, load, deadline)
             state, _ = keep.ensure(where, a.plan, view, os.environ)
-            return replace(seen, keeper="down" if state == "down" else "up")
+            # `busy`（確かめられなかった）は、そのまま渡して通知済みのフラグを保つ
+            return replace(seen, keeper=state if state in ("down", "busy") else "up")
 
         seen = wait.wait(read, a.known_stalls, limits.seconds(wait.POLL), keeper_known=a.keeper_down_known)
     got = wait.report(a.plan, seen, a.known_stalls, seen.keeper_known)
@@ -790,6 +826,7 @@ _STOPPED: dict[type, Callable[[Any], dict[str, Any]]] = {
     places.PlaceError: lambda exc: result.stopped(TOOL, exc.kind, exc.detail),
     github.GitHubError: lambda exc: result.stopped(TOOL, "work_stopped", idle.github_failure(exc)),
     KeepStartError: lambda exc: result.stopped(TOOL, "precondition", str(exc)),
+    run_failed.RunStopped: lambda exc: result.stopped(TOOL, exc.kind, exc.summary, metrics={"failure": exc.failure}),
     subprocess.CalledProcessError: lambda exc: result.stopped(
         TOOL, "precondition", f"git の中で打つ（チェックアウトの保存先を求められない）: {exc}"
     ),
@@ -804,6 +841,7 @@ def _stopped(exc: Exception) -> dict[str, Any]:
 STOPPABLE = (
     model.Refused,
     KeepStartError,
+    run_failed.RunStopped,
     lane.FormatMismatch,
     durable.StoreStopped,
     sa.exc.SQLAlchemyError,

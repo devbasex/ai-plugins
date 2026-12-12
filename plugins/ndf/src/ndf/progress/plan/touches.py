@@ -58,6 +58,9 @@ class Memory:
     # リポジトリ → 一覧の読み取り済み時刻と、途中で止めた走査の（開始の時刻, 次に読むページ）
     since: dict[str, datetime] = field(default_factory=dict)
     scans: dict[str, tuple[datetime, int]] = field(default_factory=dict)
+    # リポジトリ → 読み終えたが記録を書けなかった一覧（走査の結果, 書けたら進める読み取り済み時刻, 走査の時点で終わっていた行）。
+    # 次の周（耐久ステップのリトライを含む）は GitHub を読み直さずにこの結果から記録を書き直す（#5550）
+    listed: dict[str, tuple[_Scan, Optional[datetime], frozenset[RowKey]]] = field(default_factory=dict)
     # 行 → 読み残しの PR と、読み終えて書けていない組
     pending: dict[RowKey, dict[tuple[str, int], decide.Pull]] = field(default_factory=dict)
     done: dict[RowKey, list[dict[str, Any]]] = field(default_factory=dict)
@@ -110,8 +113,15 @@ class Cycle:
         return self.spec["plan_id"]
 
 
+def _spent(ctx: Cycle, what: str) -> None:
+    """周の締め切りに届いていれば、DB の操作を始めずに `StoreDeadline` を投げる。"""
+    if time.monotonic() >= ctx.deadline:
+        raise store.StoreDeadline(f"{what}を始める前に周の締め切りに届いた")
+
+
 def _on_own_db(ctx: Cycle, body: Any) -> Any:
     """自分の計画の DB で `body(conn)` を締め切りの中で打つ。"""
+    _spent(ctx, "自分の計画の DB の読み書き")
     with store.open_existing(ctx.spec["url"], Path(ctx.spec["root"]), deadline=ctx.deadline) as st:
         return store.run_within(st, body, ctx.deadline)
 
@@ -136,6 +146,7 @@ def record_touches(st: store.Store, pid: str, drafts: list[model.EventDraft], de
 def _record(ctx: Cycle, drafts: list[model.EventDraft]) -> None:
     if not drafts:
         return
+    _spent(ctx, "観測の記録")
     with store.open_existing(ctx.spec["url"], Path(ctx.spec["root"]), deadline=ctx.deadline) as st:
         record_touches(st, ctx.pid, drafts, ctx.deadline)
     ctx.found += sum(1 for d in drafts if d.kind == lane.TOUCHES_FOUND)
@@ -434,6 +445,13 @@ def _scan_pages(ctx: Cycle, cwd: str, repo: str, started: Optional[datetime], pa
 def _list_pulls(ctx: Cycle, repo: str, targets: Sequence[_Target]) -> _Scan:
     """PR の一覧を更新の新しい順に読み取り済み時刻まで読む。途中で止めた走査は続きのページから読む。"""
     memory, cwd = ctx.memory, targets[0].clone
+    if repo in memory.listed:
+        held, after, ended = memory.listed.pop(repo)
+        # 走査の後に終わった行があれば、終わりの後の走査が必要なので読み直す
+        if {t.key for t in targets if t.ended} <= ended:
+            if after is not None:
+                memory.since[repo] = after
+            return held
     starts = [t.row.started_at for t in targets if t.row.started_at is not None]
     if repo not in memory.since and starts:
         memory.since[repo] = min(starts) - timedelta(seconds=ctx.skew)
@@ -660,6 +678,8 @@ def _write_repo(
         _record(ctx, drafts)
     except store.StoreBusy:
         if scan.since is not None:
+            ended = frozenset(t.key for t in members if t.ended)
+            ctx.memory.listed[repo] = (scan, ctx.memory.since.get(repo), ended)
             ctx.memory.since[repo] = scan.since
         raise
     for target in members:
@@ -795,8 +815,7 @@ def compare_overlaps(ctx: Cycle, others: Optional[_Peers] = None) -> _Peers:
     fresh = others is None
     peers = _read_peers(ctx, lambda side, cwd: _named_side(ctx, side, cwd)) if others is None else others
     try:
-        if time.monotonic() >= ctx.deadline:
-            raise store.StoreBusy("比較を始める前に周の締め切りに届いた")
+        _spent(ctx, "比較")
         _on_own_db(ctx, lambda conn: _compare_body(ctx, conn, peers, fresh))
     except store.StoreBusy:
         ctx.completable = False
@@ -865,6 +884,16 @@ def observe_cycle(spec: Mapping[str, Any], memory: Memory) -> dict[str, Any]:
         ctx = _cycle(spec, memory)
         if ctx.view.state in run_decide.WATCHED_STATES:
             _one_round(ctx)
+    except store.StoreDeadline as exc:
+        # 周の締め切り（観測の予算）に届いただけで、ロックの取り合いとは限らない。操作を始める前に届いた場合も、保存層が
+        # 締め切りで打ち切った場合（PostgreSQL の待ちの上限・取り消しを含む）も、これまでどおり周を打ち切って次の周へ回す
+        _tell(f"この周を打ち切る: {exc}")
+        if ctx is not None:
+            ctx.completable = False
+    except store.StoreBusy:
+        # SQLite のロックの取り合い（`database is locked`。待ちが周の締め切りまで続いた場合を含む）は、耐久ステップ
+        # `run.observe_touches` のリトライへ渡す（#5550 の決定 3）
+        raise
     except (store.Conflict, model.Refused, machine.UNREADABLE) as exc:
         _tell(f"この周を打ち切る: {type(exc).__name__}: {exc}")
         if ctx is not None:

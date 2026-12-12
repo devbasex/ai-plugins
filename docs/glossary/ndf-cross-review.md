@@ -7,7 +7,7 @@ Pull Request のレビューを CLI へ委譲し、指摘の修正と検証を�
 | 語 | 識別子 | 意味 | 廃止した語 | 廃止した識別子 | SSOT |
 | --- | --- | --- | --- | --- | --- |
 | 指摘ファイル | — | レビューする者（`cross-review` の担当・`pr-review` の LLM か外部 AI）が書く、指摘の全件と総評のファイル | 指摘のファイル | — | `plugins/ndf/skills/development-workflow/references/glossary.md` |
-| 判定役 | — | cross-review で、相手役が書いた重い指摘が実際に起きるかを確かめる読むだけの AI | — | — | `plugins/ndf/skills/cross-review/docs/01-state-and-review.md` |
+| 判定役 | — | cross-review で、止める重さになった指摘について「主な流れで起きる」と「防御が無い」が事実かを確かめる読むだけの AI | — | — | `plugins/ndf/skills/cross-review/docs/01-state-and-review.md` |
 | 直さずに残す指摘 | — | cross-review で、修正担当へ渡さず、次のラウンドを始める理由にも数えない指摘。Issue か PR の記録のコメントに残す | — | — | `plugins/ndf/skills/cross-review/docs/01-state-and-review.md` |
 | 指摘 | `finding` | 担当が出した 1 件の主張（review_findings[] の 1 要素） | — | — | `docs/specifications/cross-review-evidence-based.md` |
 | 反証条件 | — | 何が成り立てばその指摘を棄却できるか（falsification） | — | — | `docs/specifications/cross-review-evidence-based.md` |
@@ -68,3 +68,9 @@ Pull Request のレビューを CLI へ委譲し、指摘の修正と検証を�
 | 修正の入力 | — | 修正担当と、指摘の直しを頼まれた worker へ渡す、設計文書のパス・PR の範囲・脅威の範囲・直してよい範囲の一式。ndf cross-review brief が書く | — | — | — |
 | ラウンドの静的解析 | — | cross-review がラウンドの修正の後に、設定の静的解析の suite を実行し、違反を同じラウンドで修正担当に直させること | — | — | — |
 | 設計へ戻る | `design_return` | ユニットの PR で設計に関わる指摘（設計の不足か、保護の種類の付いた指摘）が新しく出たラウンドが 2 つ続き、止める条件に当たったときに、cross-review がレビューを止め、conductor が設計書への追記を設計の PR として通してから実装を再開すること。保護の種類だけによる最初の 2 ラウンドでは止めない | — | — | — |
+| 何が起きるか | `effect` | cross-review の指摘の 3 つの軸の 1 つ。戻せない損失・安全の低下（loss）、誤った結果・食い違い・誤らせる文（wrong）、表現だけ（wording）のどれか | — | — | — |
+| どこで起きるか | `where` | cross-review の指摘の 3 つの軸の 1 つ。主な流れ（main）、稀な場合・特定の環境（rare）、起きない（never）のどれか | — | — | — |
+| すでにある防御 | `defenses` | cross-review の指摘の 3 つの軸の 1 つ。同じ経路に効く、すでにある防御の数（defenses）。0 が「無し」 | — | — | — |
+| 主な流れ | — | 利用者が普通に使う経路。cross-review の指摘の基準 1 と同じ範囲 | — | — | — |
+| 対象の種類 | `target` | cross-review の指摘が指すファイルの種類（コード・設計書・手順書）。指摘ごとにパスで決まり、マージを止めてよい条件を変える | — | — | — |
+| 論点 | `topic` | cross-review で後へ回した指摘を、似た問題ごとにまとめる分け方。重さの表の一覧から相手役が選び、論点ごとに開いている Issue 1 件へ寄せる | — | — | — |

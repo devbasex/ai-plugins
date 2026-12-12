@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 
 import git_sandbox
@@ -536,3 +537,18 @@ def test_mvv_current_refuses_when_the_snapshot_cannot_be_written(mvv_repo: Path,
     _push_mvv(mvv_repo, [{"version": 1, "sha256": _sha(BODY)}])
     (tmp_path / "mvv-state").write_text("ディレクトリでない", encoding="utf-8")
     _assert_refused(*_current(capsys, last_result, mvv_repo), str(tmp_path / "mvv-state"))
+
+
+def test_5233_6_existing_refusal_tells_a_directory_from_a_link(tmp_path: Path) -> None:
+    dest = tmp_path / "result.json"
+    dfd = os.open(tmp_path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        dest.mkdir()
+        as_dir = records_cli._existing_refusal(dfd, dest, tmp_path, [])
+        dest.rmdir()
+        dest.symlink_to(tmp_path / "nowhere")
+        as_link = records_cli._existing_refusal(dfd, dest, tmp_path, [])
+    finally:
+        os.close(dfd)
+    assert as_dir is not None and as_link is not None
+    assert as_dir != as_link

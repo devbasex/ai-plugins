@@ -215,6 +215,22 @@ def test_wait_and_next_return_the_same_recovery(st, main, tmp_path):
     assert waited["metrics"]["recovery"] == nexted["metrics"]["recovery"] == _recovery(st, tid)
 
 
+@pytest.mark.usefixtures("no_lock_wait")
+def test_cli_wait_returns_the_recovery_while_another_connection_holds_the_write_lock(st, main, capsys):
+    """`ndf progress wait --timeout 0` は、別の接続が書き込みの排他を持ったままでも、続け方を載せた結果を返す（#5550）。"""
+    tid, _ = _stopped(st, [NO_EXT])
+    want = _recovery(st, tid)
+    writer = sqlite3.connect(st.path, isolation_level=None)
+    writer.execute("BEGIN IMMEDIATE")
+    try:
+        run.main(["wait", tid, "--timeout", "0"])
+    finally:
+        writer.rollback()
+        writer.close()
+    out = last_result(capsys.readouterr().out)
+    assert out["metrics"]["recovery"] == want, out
+
+
 # --- (b) 選択肢のコマンド ------------------------------------------------------------------------
 
 FILLED = {"value": "4", "answer": "上げて続けて", "by": "user", "via": "chat", "answer-id": "q1"}
