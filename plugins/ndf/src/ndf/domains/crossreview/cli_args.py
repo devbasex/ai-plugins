@@ -36,6 +36,7 @@ def review_parser(tool: str) -> argparse.ArgumentParser:
     f.add_argument("--summary", required=True)
     f.add_argument("--findings")
     _run_parser(add, tool)
+    _brief_parser(add, tool)
     _with_state(add("report"))
     return p
 
@@ -89,6 +90,8 @@ def _run_parser(add: Callable[..., argparse.ArgumentParser], tool: str) -> None:
         help="対象のリポジトリ（<所有者>/<リポジトリ>）。作業場所のリモートより優先する。保存済みの状態の対象と違えば始めずに止まる",
     )
     r.add_argument("--stop-on-hold", action="store_true", help="人の判断を待つ指摘が残れば incomplete で終える")
+    _brief_inputs(r)
+    r.add_argument("--lint-log-dir", help="静的解析の合格の記録を置く保存先。worktree の中なら始めずに precondition で停止する")
     r.add_argument(
         "--reviewed-pr-out",
         help="--reviewed-out と併用する。対象 PR の HEAD（起動時の head か、同じ起動でその PR のブランチへ push した修正コミット）を"
@@ -103,6 +106,24 @@ def _run_parser(add: Callable[..., argparse.ArgumentParser], tool: str) -> None:
         " null を載せる。--reviewed-pr-out と同じく、起動時に対象 PR の head がレビューするブランチの先頭と確認できないか、マージ先を"
         "取得するリモートが PR のベースリポジトリと一致すると確かめられなければ、レビューを始めずに precondition で停止する。",
     )
+
+
+def _brief_inputs(parser: argparse.ArgumentParser) -> None:
+    """修正の入力の引数（`run` と `brief` が同じ形で受ける。#5304）。"""
+    parser.add_argument("--issue", type=int, action="append", help="PR に対応する Issue の番号（繰り返し可）。issues/ の設計文書を渡す")
+    parser.add_argument("--design-doc", action="append", help="issues/ の外の承認済みの設計の文書の、作業場所からの相対パス（繰り返し可）")
+    parser.add_argument("--scope-file", help="この PR の範囲の文のファイル（UTF-8）")
+
+
+def _brief_parser(add: Callable[..., argparse.ArgumentParser], tool: str) -> None:
+    b = add("brief", help="修正の入力（修正担当への指示と同じ行）をファイルへ書く。worker へ指摘の直しを頼むときに渡す")
+    b.add_argument("--pr", type=int, required=True)
+    b.add_argument("--out", required=True, help="書き先。NDF が書いたのでない既存のファイルは上書きしない")
+    b.add_argument("--base", help="run へ渡したのと同じ値。省くと PR のマージ先")
+    b.add_argument("--repo")
+    b.add_argument("--worktree")
+    b.add_argument("--purpose", default=tool)
+    _brief_inputs(b)
 
 
 def _with_branch(parser: argparse.ArgumentParser) -> argparse.ArgumentParser:
