@@ -361,6 +361,7 @@ def test_run_does_not_launch_a_fix_outside_a_repository(tmp_path, monkeypatch, c
 def test_ci_fix_run_carries_the_search_record_into_its_result(tmp_path, monkeypatch, capsys):
     (tmp_path / "prompt.md").write_text("CI を直す", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
+    _commit_empty(tmp_path, monkeypatch)
     seen = {}
 
     def fake_delegate(handoff, system, root=None, wd=None):
@@ -408,8 +409,17 @@ def test_run_puts_the_notice_into_the_warnings_of_its_result(tmp_path, monkeypat
 # --- #3877: 結果ファイルをリンクをたどらずに扱う --------------------------------------------------------------
 
 
+def _commit_empty(work, monkeypatch):
+    """落ちを直す作業種別は起動の前の HEAD を読むので、`work` に空のコミットだけのリポジトリを置く。"""
+    isolate_git(work.parent, monkeypatch)
+    sh(work, "init", "-q")
+    sh(work, "commit", "-q", "--allow-empty", "-m", "c")
+
+
 def _run_with(work, monkeypatch, call, kind="impl"):
     """`work` で `ndf worker run` を打つ。worker の呼び出しは `call` に差し替える（子のプロセスを起動しない）。"""
+    if kind == "ci-fix":
+        _commit_empty(work, monkeypatch)
     (work / "prompt.md").write_text("直す", encoding="utf-8")
     monkeypatch.chdir(work)
     real = worker.delegate
