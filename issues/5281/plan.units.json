@@ -88,7 +88,7 @@
         "plugins/ndf/src/ndf/domains/backlog/issues_gh.py",
         "plugins/ndf/tests/domains/backlog/test_apply_actions.py"
       ],
-      "lines": 400,
+      "lines": 440,
       "criteria": [
         "5281:7",
         "5281:8"
@@ -104,10 +104,12 @@
         "plugins/ndf/src/ndf/domains/backlog/actions_decide.py",
         "plugins/ndf/src/ndf/domains/backlog/actions.py",
         "plugins/ndf/src/ndf/domains/backlog/cli.py",
+        "plugins/ndf/contracts/domains/ndf-files.json",
+        "plugins/ndf/docs/contracts/files.md",
         "plugins/ndf/tests/domains/backlog/test_apply_actions.py",
         "plugins/ndf/tests/domains/backlog/test_issues_cli.py"
       ],
-      "lines": 260,
+      "lines": 340,
       "criteria": [
         "5281:7",
         "5281:11",
@@ -124,9 +126,11 @@
         "plugins/ndf/src/ndf/domains/backlog/issues_redmine.py",
         "plugins/ndf/src/ndf/domains/backlog/cli.py::_keyless_outcome",
         "plugins/ndf/src/ndf/domains/backlog/cli.py::cmd_apply",
+        "plugins/ndf/contracts/causes/needs_key.json",
+        "plugins/ndf/docs/contracts/exit-codes.md",
         "plugins/ndf/tests/domains/backlog/test_issues_cli.py"
       ],
-      "lines": 200,
+      "lines": 220,
       "criteria": [
         "5281:7",
         "5281:9"
@@ -143,9 +147,11 @@
         "plugins/ndf/contracts/worker/kinds.json",
         "plugins/ndf/docs/contracts/commands.md",
         "plugins/ndf/skills/backlog-refinement/SKILL.md",
-        "plugins/ndf/tests/domains/backlog/test_issues_cli.py"
+        "plugins/ndf/skills/development-workflow/references/approval-answer.md",
+        "plugins/ndf/tests/domains/backlog/test_issues_cli.py",
+        "plugins/ndf/tests/progress/test_backlog_handoff.py"
       ],
-      "lines": 190,
+      "lines": 260,
       "criteria": [
         "5281:7",
         "5281:9",
