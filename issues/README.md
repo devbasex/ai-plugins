@@ -1,7 +1,7 @@
 # issues/ の構成
 
-作業中の要求仕様書・設計書・実装計画・調査を置く。**Issue の文書は Issue ごとのディレクトリにまとめ**、
-完了したものは確定仕様へ移してから消す（下の「完了した課題の扱い」）。
+作業中の要求仕様書・設計書・実装計画・調査を置く。**Issue の文書は Issue ごとのディレクトリにまとめる。** これらは下書きで
+成果物ではなく、Issue を終える PR の中で文書の一式へ写して消す（下の「終わった Issue の文書の扱い」）。
 
 | 場所 | 中身 |
 | --- | --- |
@@ -27,49 +27,25 @@ Issue のディレクトリの中のファイルは、種類の名前にする�
 
 2026-12-12 に、閉じた Issue の文書 67 件をまとめて消した。消す前の版は [15877fb4e0 の `issues/`](https://github.com/devbasex/ai-plugins/tree/15877fb4e039c524907088fa60d170c80abc943e/issues) にある。
 11.0.x までに完了した課題の記録を置いていた `old/` は #4474 で消した。消す前の版は [eb4d652de の `issues/old/`](https://github.com/devbasex/ai-plugins/tree/eb4d652deeb08105ef65a4353aa3c58a6c92e289/issues/old) にある。
-確定した仕様は [docs/specifications/](../docs/specifications/) を、リリース済みの変更点は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) を参照する。
+NDF の今の姿は [文書の一式（docs/ndf/）](../docs/ndf/README.md) を、リリース済みの変更点は [GitHub Releases の一覧](https://github.com/devbasex/ai-plugins/releases) を参照する。
 
-## 完了した課題の扱い
+## 終わった Issue の文書の扱い
 
-**完了した課題の文書は、確定仕様（[docs/specifications/](../docs/specifications/)）へ移した後に
-`ndf records spec finalize` で消す。** 文書を消すと、それを `pending_source` に持っていた用語集の語の
-出所が確定仕様へ移る。消す前の版は git の履歴に残る。
+**Issue を終える PR の中で、決まったことを文書の一式（`docs/<対象>/`）へ写し、同じ PR で下書きを消す。**
+`docs/specifications/` には足さない。決まりの正本は [開発指針の「残す文書」](../docs/development-guideline.md#残す文書) にある。
+一式が持つのは今の姿と理由だけで、Issue ごとの経緯は Git の履歴と Issue に残る。
 
-```bash
-ndf records spec finalize --spec docs/specifications/<確定仕様>.md --remove issues/<番号>/<消す文書>.md
-```
+| 進め方 | 写して消すもの |
+| --- | --- |
+| `ndf run` | 工程「文書」が一式を書き直す。下書きは読まず消さないので、下書きのある Issue は PR のうちに `/ndf:plan-to-spec` で写して消す（工程「文書」に任せる直しは [#5763](https://github.com/devbasex/ai-plugins/issues/5763)） |
+| 11 系の工程 | 工程「確定仕様化」が `/ndf:plan-to-spec` を呼ぶ |
 
-`finalize` は、消した後に Issue のディレクトリが空になれば、そのディレクトリも消す（追跡していないファイルが残れば残す）。
-`--spec` と `--remove` は 1 つのパスに 1 つずつ繰り返す。`finalize` は消す文書を未コミットの編集ごと
-作業ツリーから消し、用語集の正本（`docs/glossary/glossary.json`）と生成 Markdown（`docs/glossary.md` と
-`docs/glossary/` の下）を作り直して上書きする。消した文書を git の履歴から戻せるのは、`HEAD` までにコミットした版だけである。
-打つ前に次の 2 つを確かめる。どちらかが通らなければ、消す文書と用語集の変更をコミットしてから、2 つとも確かめ直す。
-2 で `!!` の行（`.gitignore`・`.git/info/exclude`・グローバルの除外設定に一致する無視されたファイル）が
-出たら、コミットでは残せないため、作業ツリーの外へ退避してから確かめ直す。2 の対象は `finalize` が消す・
-上書きするパスだけなので、`docs/glossary/` の下の `.DS_Store` やエディターの `.swp` は出ず、退避しなくてよい。
+`/ndf:plan-to-spec` は最後に `ndf records spec finalize` で下書きを消し、用語集の語の確定前の出所（`pending_source`）を写し先の文書へ付け替える。
 
-```bash
-# 1. 消す文書ごとに、HEAD に版があること（終了コードが 0。ステージしただけ・未追跡なら 0 以外）
-git cat-file -e "HEAD:issues/<番号>/<消す文書>.md"
-# 2. 消す文書と用語集の書き換え先（SSOT と生成 Markdown）に、未コミット・未追跡・無視された変更が無いこと（出力が空であること）
-git status --short --untracked-files=all --ignored=matching -- issues/<番号>/<消す文書>.md docs/glossary.md docs/glossary/glossary.json 'docs/glossary/*.md'
-```
-
-## 閉じた Issue の文書の扱い
-
-**名前のすべての番号の Issue が閉じたディレクトリは、残しておかない。** 取りやめた Issue の文書も同じである。
-開いた Issue が 1 つでも含まれるディレクトリは、作業中として扱う。
-
-```bash
-ndf records issues check     # 閉じた Issue の文書と旧い形の残りを出す。何も書き換えない
-```
-
-`check` は、週 1 回のワークフロー [issues-stale.yml](../.github/workflows/issues-stale.yml) と、工程「作業場所の用意」が打つ。
-GitHub から開閉を読めなければ、読めなかったことを知らせて `stopped` を返す（文書が残っていないとは言わない）。
-
-見つかった文書は、中身の行き先（確定仕様か Issue・PR）をファイルごとに確かめてから片付ける。追跡している文書は
-`git rm` か `finalize` で消し、PR の差分で人が見る。追跡していない文書は、人の承認を得てから `ndf records issues cleanup` で
-退避し、スプリントを完了か中止にしたときに NDF が完全に削除する。手順は `worktree` Skill の
+**すべての番号の Issue が閉じたディレクトリは、残しておかない。** 取りやめた Issue の文書も同じである。
+開いた Issue が 1 つでも含まれるディレクトリは、作業中として扱う。残りは `ndf records issues check` が出す
+（週 1 回のワークフロー [issues-stale.yml](../.github/workflows/issues-stale.yml) と、工程「作業場所の用意」が打つ）。
+見つかったものは、追跡している文書なら `git rm` の PR で消す。追跡していない文書の片付けは `worktree` Skill の
 [閉じた Issue の文書の片付け](../plugins/ndf/skills/worktree/references/issue-docs.md)にある。
 
 ## いま開いている課題を見る
