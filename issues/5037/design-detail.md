@@ -802,32 +802,38 @@ plugins/ndf/
 
 満たす決定: 決定 8・9、受け入れ条件 10・14、I5
 
-分け方の理由: 回答の `exempted` は、読み取りの段で形を確かめずに生の値のまま `judge_exemptions` へ渡す。読み取りで捨てると、形の違う値が人の目に届かない（設計書の「cross-review と cross-refactoring」）。PR へ書く文の伏せ方は、PR へ書く口（`cli._github_hub` の `Hub`）の 1 か所に、実行の始めに作った伏せ字の関数（`_Run.mask`）を置く。今の記録のコメントは `cli_report._publish` が `hub.clean` で組み、インラインの指摘は `threads.sync` が `threads.GitHubPort` で先に投稿する。どちらも `_Run.clean` を通らないので、`_Run.clean` だけに重ねると、指摘に引用された値がインラインの指摘と記録のコメントに残る。単独の `cross-review report` による再投稿も同じ口を使う。
+分け方の理由: 回答の `exempted` は、読み取りの段で形を確かめずに生の値のまま `judge_exemptions` へ渡す。読み取りで捨てると、形の違う値が人の目に届かない（設計書の「cross-review と cross-refactoring」）。PR へ書く文の伏せ方は、PR へ書く口（`cli._github_hub` の `Hub`）の 1 か所に、公開の直前に読んだ定義から作った伏せ字の関数を置く。今の記録のコメントは `cli_report._publish` が `hub.clean` で組み、インラインの指摘は `threads.sync` が `threads.GitHubPort` で先に投稿する。どちらも `_Run.clean` を通らないので、`_Run.clean` だけに重ねると、指摘に引用された値がインラインの指摘と記録のコメントに残る。単独の `cross-review report` による再投稿も同じ口を使う。
 
-定義を読めないときの公開: 定義が `unreadable` のときは、伏せる値（定義の `private`）が分からない。この状態で指摘を投稿すると、指摘に引用された未公開の接続先やアカウント名が PR の閲覧者に見える。そのため、通常の実行でも単独の `cross-review report` でも、自由記述（インラインの指摘・返信・記録のコメント・残った指摘の起票）を投稿しない。PR の既存のコメントとスレッドは書き換えず、そのまま残す。定義が `absent`（ファイルが無い）なら伏せる値が無いことが確かなので、これまでどおり投稿する。
+伏せる時点: この設計では、未公開環境の `private` の値を 2 回伏せる。1 回目は担当の回答を受け取った時点で、その起動の始めに読んだ定義を使う。2 回目は PR・Issue・Redmine へ書く直前で、そのとき読み直した定義を使う。
 
-書いた時点の定義で伏せる: この設計では、担当が書いた自由記述を状態ファイルへ保存するときに、その起動の始めに読んだ定義で伏せた文も一緒に保存する。PR・Issue・Redmine へ出すのは、この伏せた文だけである。
-
-- 理由: 自由記述には、書いた時点の定義の値が引用される。公開するときに今の定義だけで伏せると、その間に定義から消された値が漏れる。書いた時点の定義を後から読み直す方法では、自由記述ごとに起点のコミットを記録し、公開のたびに読み直す必要がある。読み直せなければ、投稿もできない。保存するときに伏せれば、過去の定義を読む必要が無い。cross-refactoring の `_ingest` も、回答を受け取った時点で伏せる
-- 保存の形: 指摘の行と各ラウンドの記録に、欄 `shown` を置く。`shown` は、自由記述の欄の名前から、伏せた文への対応である。対象の欄は `journal.py` の定数 `SHOWN_FIELDS` にまとめる（本文 `text`・影響 `impact`・見送りの理由 `reason`・NDF が作った指摘への修正担当の理由・`section`・`path`）
-  - 自由記述の欄と `shown` の同じ欄は、`put_texts` だけが書き、必ず同時に書き換える。後の起動が理由や返信の材料を書き足したときも、その欄だけを、その起動の定義で伏せて置き換える。ほかの欄の `shown` は、前の起動が書いた文のまま残る
-  - 起動の始めに定義を読めなかったとき（`_Run.mask` が None）は、`shown` のその欄に null を置く。null は「伏せる値が分からない時に書いた文」を表す
-  - 元の文は、修正担当への指示と根拠の確かめに使うため、これまでどおり状態ファイルに残す
-  - `shown` を持たない、前のバージョンの NDF が書いた状態ファイルでは、起動の始めに 1 回だけ、すべての行の `shown` を今の `mask` で作る。前のバージョンには未公開環境の定義が無く、書いた時点の定義で伏せる値も無かったためである
-- 公開の形: PR・Issue・Redmine へ出す処理は、どれも `published_rows` が返した行の写しから文を組み、元の欄を読まない。通常の実行、前回の結果の公開し直し、単独の `cross-review report`、残った指摘の起票のどれも同じである。投稿する内容は、次の表で決まる
-
-| 公開するときの今の定義 | `shown` の欄 | 投稿する内容 |
+| 伏せる時点 | 使う定義 | 防ぐこと |
 | --- | --- | --- |
-| 読めない（`unreadable`） | どれでも | 何も投稿しない。公開済みの記録（`report_published`）を置かず、次の起動に任せる |
-| 読めた（`defined`・`absent`） | 伏せた文 | 伏せた文を、今の定義の値でも重ねて伏せて投稿する |
-| 読めた（`defined`・`absent`） | null か、欄が無い | その欄の文の代わりに「書いた時点の未公開環境の定義を読めなかったため、本文を載せていない」を載せる。番号・重さ・結果と、ほかの欄の伏せた文は投稿する。本文（`text`）が null の指摘は起票しない |
+| 担当の回答を受け取り、状態ファイルへ保存する前 | 起動の始めに読んだ定義（`_Run.mask`） | 書いた後に定義から消された値が、後の投稿に載る |
+| PR・Issue・Redmine へ書く直前 | 公開の直前に読んだ定義 | 起動の後に定義へ足された値が、投稿に載る |
 
-  - 文ごとに決めるので、伏せる値が分からない文が 1 つあっても、ほかの指摘の投稿は止まらない
-- 定義を読めなかった起動の扱い
-  - 実行の始めの照会の失敗（`cause` が `query_failed`）では、レビューの担当を起動する前に `environments.current` をもう 1 回だけ打つ。読めれば、通常の実行として続ける。照会が増えるのは、初めの照会が失敗したときだけである
-  - それでも読めないときと、設定や定義の誤り（`settings_broken`・`base_missing`・`definition_invalid`）のときは、その起動では何も投稿しない。これまでも、`report_published` が今の状態と合わない状態ファイルは、同じ PR への次の `ndf cross-review run` が公開し直す（`cli._reusable_record`）。次の起動は、この既存の判定で未投稿の記録を拾い、上の表に従って投稿する
-  - 形に合わない定義（`definition_invalid`）から、`private` らしい値だけを取り出して伏せることはしない。欄の名前や入れ子を書き誤った定義では、取り出した値に漏れが無いと確かめられないためである。誤りを直した後のラウンドが同じ指摘を出し直せば、その本文は新しい定義で伏せて投稿される
-- 利用者への知らせ: 結果 JSON の `warnings` に、投稿しなかったことと、本文を載せられない指摘の番号と、元の文が残っている状態ファイルのパスを書く。照会の失敗では操作を求めない。設定や定義の誤りでは、cross-refactoring の節の表の「利用者が直すもの」と同じ文で、何を直せばよいかを書く
+- 状態ファイルには、伏せた後の文だけを保存し、元の文は残さない。相手役の指摘・判定役の回答・修正担当の結果・呼び出し元が `--findings` で渡した文のどれも、ジャーナルや各ラウンドの記録に入る前に `_Run.mask` を通す。cross-refactoring の `_ingest` と同じ考え方である
+  - 修正担当にも、保存した文（伏せた後の文）を渡す。前の起動の指摘を渡しても、定義から消された値は含まれないので、修正担当が見送りの理由にその値を引用することも無い
+  - 記録のコメントから指摘を引き継ぐとき（`carry`）も、埋め込まれた文はすでに伏せてある。ほかの文と同じく `_Run.mask` を通してから保存する
+  - 理由: 元の文と伏せた文の両方を保存すると、どちらを使うかを処理ごとに選ぶことになり、選び誤ると値が漏れる。1 つだけ保存すれば、選ぶ必要も、写しを持つ費用も無い
+- ファイルのパスは、投稿の位置に使う値と、文に載せる値を分ける
+  - 行の `path` は、GitHub のインラインの指摘の位置に使うので、伏せずに保存する。この値を渡すのは、対象の PR へのインラインの投稿の位置だけである。そのパスは PR の差分に表示されているので、PR の閲覧者に新しく見えるものは無い
+  - 記録のコメント・Issue・Redmine・担当への指示の文に載せるパスは、`_Run.mask` で値が変わったときだけ行に置く `shown_path` を使う。`shown_path` が無ければ `path` を使う。cross-refactoring の `shown_path` と同じ形である
+    - 修正担当へ渡すパスも一部が伏せられるが、残りの部分と行番号と指摘の文から、作業場所のファイルを探せる。元のパスを渡すと、定義から消された値を見送りの理由に引用できてしまうので、渡さない
+  - 記録のコメントから引き継いだ行のパスが伏せてあれば、差分の位置に使えない。`shown_path` にだけ置き、`path` は空にする。空の行にはインラインの新しいスレッドを作らず、記録のコメントに残す
+- 公開の直前に読む定義は、1 回の公開処理（スレッドの投稿・記録のコメント・起票）の間、同じものを使い回す。通常の `run`、前回の結果の公開し直し、単独の `cross-review report` のどれも同じである
+  - 照会は 1 回の公開につき 1 回増える（起点が既定ブランチと違えば 2 回）。`_final_recheck` が今の定義を読んだ実行では、その定義を使うので増えない。1 回の所要時間は、設計書の実測で 0.55〜0.91 秒である。レビューの間に定義へ足された値を伏せるために必要なので増やす
+  - 読んだ定義が `unreadable` なら、何も投稿せず、`report_published` も置かない。状態ファイルの文はすでに伏せてあるので、次の `ndf cross-review run` が既存の判定（`cli._reusable_record`）で拾い、そのまま投稿できる。PR の既存のコメントとスレッドは変えない
+
+起動の始めに定義を読めないとき: 伏せる値が分からないので、その起動の文は後の起動へ引き継がない。読めない原因によって、次のように分ける。
+
+| `cause` | 扱い | 理由 |
+| --- | --- | --- |
+| `query_failed` | `environments.current` をもう 1 回だけ打つ。それでも読めなければ、担当を起動せずに `stopped`（種類 `github`）で止める。打ち直せば、初めから続く | PR の差分の取得と投稿にも GitHub が必要である。起動の前に止めれば、投稿できないレビューに担当の費用を使わない |
+| `settings_broken`・`base_missing`・`definition_invalid` | レビューと修正は続ける。PR・Issue・Redmine へは何も投稿しない。状態は一時の置き場に書き、PR の状態ファイルへは書き戻さない。担当の指摘は結果 JSON だけに載せる | 設定や定義の誤りを直す PR もレビューできなければならないので、止めない |
+
+- 設定や定義の誤りのままレビューした結果は、次の起動が使わない。誤りが直った後の起動は、その前の状態ファイルからレビューを始め、残っている指摘を新しい定義で伏せて投稿する。誤りの間に修正担当が作ったコミットは、PR のブランチに残る
+- 形に合わない定義（`definition_invalid`）から、`private` らしい値だけを取り出して伏せることはしない。欄の名前や入れ子を書き誤った定義では、取り出した値に漏れが無いと確かめられないためである
+- 結果 JSON の `warnings` に、投稿していないことと、何を直せばよいかを書く。文は、cross-refactoring の節の表の「利用者が直すもの」と同じものを使う
 
 ### 関数の仕様
 
@@ -845,13 +851,11 @@ plugins/ndf/
 | `FindingJournal.revoke_exemptions` | `journal.py` | 新設 | `(self, revoked: Sequence[tuple[Optional[str], Mapping[str, Any]]], round_no: int) -> None` | 終わりの確かめで合わなくなった判定を、指摘の行なら `needs_user` の見送りに戻し、指摘に紐づかないものは NDF の指摘を作る |
 | `_made_by_ndf` | `journal.py` | 変更 | 変えない | 当たらない判定の指摘（`EXEMPTION_KEY` を持つ行）を外し、根拠の確かめ直しで閉じない |
 | `comment`・`result_outputs` | `report_decide.py` | 変更 | `result_outputs` に `exempted: Optional[ExemptView] = None` を足す | ジャーナルの行と各ラウンドの記録から、受理した行とそのコミットの組を集めて `ExemptView.of` でまとめる。記録のコメントと要約に `exempt_lines` を載せ、結果 JSON の `outputs.exempted` にまとまりの配列で置く |
-| `_Run` と準備 | `drive.py` | 変更 | `_Run` に `definition: Definition`・`scope: str`・`basis: Optional[ExemptBasis]`・`mask: Optional[Cleaner]` を足す | 実行の始めに `environments.current` を 1 回打ち、読んだ定義から `masker(private_values(definition))` を 1 回だけ作って `mask` に置く。定義が `absent` なら伏せる値が無いので、何も変えない関数を置く。`unreadable` なら伏せる値が分からないので None を置く（上の「定義を読めないときの公開」）。実行の途中では作り直さない。`clean` を `run_log.redact` と `mask` の重ねにする。PR へ書く口を作るときは、この `mask` をそのまま渡す。`mask` が None なら、代わりに `withheld` を真にして渡す（`_github_hub` の `mask` の None は「自分で定義を読む」の意味なので、読めなかったことを別の引数で伝える） |
-| `_github_hub` | `cli.py` | 変更 | 引数 `mask: Optional[Cleaner] = None` と `withheld: bool = False` を足す | PR へ書くすべての本文に `mask` を通す。`clean` は `publisher.guarded` の後に重ね、`threads.GitHubPort` と、残った指摘を起票する `Hub.leftovers` へも同じ関数を渡す。`mask` が None（単独の `cross-review report`）なら、最初に本文を書く前に `environments.current` を 1 回打ち、`masker` で 1 回だけ作った関数をその公開の間ずっと使う。`withheld` が真か、読んだ定義が `unreadable` なら、何も投稿しない。読めれば、`published_rows` が返す写しから投稿する（上の「書いた時点の定義で伏せる」の表）。過去の定義は読まない |
-| `put_texts` | `journal.py` | 新設 | `(row: dict[str, Any], texts: Mapping[str, Optional[str]], mask: Optional[Cleaner]) -> None` | 行の自由記述の欄と、`shown` の同じ欄を同時に書く。`mask` が None なら `shown` に null を置く。`enter`・`carry`・`apply_fix` など、自由記述を書く処理はどれもこの関数を通す |
-| `published_rows` | `report_decide.py` | 新設 | `(rows: Sequence[Mapping[str, Any]], clean: Cleaner) -> list[dict[str, Any]]` | 公開に使う行の写しを作る。`SHOWN_FIELDS` の欄を、`shown` の文を `clean` に通した文か、決まった文に置き換える。元の欄が空（None）なら空のままにする。元の行は書き換えない |
-| `Hub.leftovers` | `cli.py` | 変更 | 変えない | 残った指摘を GitHub Issues か Redmine へ起票する前に、件名と本文の材料を `published_rows` の写しから取る。件名を切り出す前の文がすでに伏せてあるので、値の途中で切れた部分が残らない。`shown` の本文が null の指摘は起票しない。`GitHubIssues.redact` は既知の形の秘密を伏せる処理として、その後に重ねる |
-| `threads.GitHubPort` | `threads.py` | 変更 | 引数 `mask: Cleaner = _same` を足す | 指摘のスレッド・返信・まとめたレビューの本文を、投稿の前に `mask` へ通す |
-| `_final_recheck` | `drive.py` | 新設 | `(run: _Run) -> None` | 受け入れた当たらない判定が 1 件でもあれば `environments.recheck_definitions` を打ち、`unchanged` が偽のものを `revoke_exemptions` へ渡す |
+| `_Run` と準備 | `drive.py` | 変更 | `_Run` に `definition: Definition`・`scope: str`・`basis: Optional[ExemptBasis]`・`mask: Optional[Cleaner]` を足す | 実行の始めに `environments.current` を 1 回打ち、読んだ定義から `masker(private_values(definition))` を 1 回だけ作って `mask` に置く。定義が `absent` なら伏せる値が無いので、何も変えない関数を置く。`unreadable` なら、上の「起動の始めに定義を読めないとき」の表に従う（続けるときの `mask` は None で、PR へ書く口を作らない）。実行の途中では作り直さない。`clean` を `run_log.redact` と `mask` の重ねにし、状態ファイルへ入る自由記述をすべて通す |
+| `_github_hub` | `cli.py` | 変更 | 引数 `definition: Optional[Definition] = None` を足す | 最初に本文を書く前に、公開の直前の定義を決める。`definition`（`_final_recheck` が読んだ今の定義）があればそれを使い、無ければ `environments.current` を 1 回打つ。その定義から `masker` で関数を 1 回だけ作り、公開の間ずっと使う。`clean` は `publisher.guarded` の後にこの関数を重ね、`threads.GitHubPort` と `Hub.leftovers` へも同じ関数を渡す。定義が `unreadable` なら何も投稿しない |
+| `Hub.leftovers` | `cli.py` | 変更 | 変えない | 残った指摘を GitHub Issues か Redmine へ起票する前に、件名と本文の材料にする文とパス（`shown_path` があればその値）を、上の関数に通す。伏せるのは、件名を切り出す前と、本文を組む前である（切り出した後に伏せると、値の途中で切れた部分が残る）。`GitHubIssues.redact` は既知の形の秘密を伏せる処理として、その後に重ねる |
+| `threads.GitHubPort` | `threads.py` | 変更 | 引数 `mask: Cleaner = _same` を足す | 指摘のスレッド・返信・まとめたレビューの本文を、投稿の前に `mask` へ通す。位置の `path` は行の値をそのまま使い、空の行にはスレッドを作らない |
+| `_final_recheck` | `drive.py` | 新設 | `(run: _Run) -> Optional[Definition]` | 受け入れた当たらない判定が 1 件でもあれば `environments.recheck_definitions` を打ち、`unchanged` が偽のものを `revoke_exemptions` へ渡す。読んだ今の定義を返し、公開の直前の定義に使う。照会しなかったときと読めなかったときは None |
 
 - `ingest_exemptions`
   - 事後条件: 新しい行は `by` が NDF、`outcome` が見送り、`defer` が `needs_user`。本文は「当たらない判定が定義に合わない」と、`EXEMPT_ITEM` に合うときだけ番号を書く。`EXEMPTION_KEY` に番号と要素の内容の sha256 の先頭 16 桁を置き、同じ組の行があれば作らない
@@ -863,8 +867,9 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 実行の準備 | 定義を読めない | `current` が `unreadable` | `state` | レビューと修正は続ける（`basis` は None、ブロックに「読めない」、`mask` は None）。`query_failed` なら、担当を起動する前に 1 回だけ読み直す。それでも読めなければ、PR・Issue・Redmine へ何も書かず、その起動で書いた文の `shown` を null にする（上の「書いた時点の定義で伏せる」） | 当たらない判定はすべて合わない扱い。結果 JSON の `warnings` に、投稿しなかったことと、本文を載せられない指摘の番号を書く。`query_failed` のほかの原因では、何を直せばよいかも書く | 同じ PR への次の `ndf cross-review run` が、既存の公開済みの判定で未投稿の記録を拾い、「書いた時点の定義で伏せる」の表に従って投稿する。利用者の操作は、設定や定義を直すときだけ |
-| `published_rows` | 伏せた文が無い欄がある | 定義を読めなかった起動で書いた文 | `shown` の欄が null か無い | その欄だけを決まった文に替え、ほかの欄と指摘は投稿する | 結果 JSON の `warnings` に、指摘の番号と、元の文が残っている状態ファイルのパス | 打ち直しても元の文は投稿されない。同じ指摘が後のラウンドで出し直されれば、その文が投稿される |
+| 実行の準備 | GitHub を照会できない | `current` が 2 回続けて `query_failed` | `cause` | 担当を起動せずに止める | `stopped`（`github`）。終了コード 1 | 打ち直せば初めから続く |
+| 実行の準備 | 設定か定義が誤っている | `cause` が `settings_broken`・`base_missing`・`definition_invalid` | `cause` | レビューと修正は続け、何も投稿しない。状態は引き継がない（`basis` は None、ブロックに「読めない」） | 当たらない判定はすべて合わない扱い。結果 JSON の `warnings` に、投稿していないことと、何を直せばよいかを書く | 利用者が直した後の起動が、レビューし直して投稿する |
+| `_github_hub` | 公開の直前の定義を読めない | 照会の失敗・レビューの間に設定か定義が誤りになった | `state` | 何も投稿せず、`report_published` を置かない | 結果 JSON の `warnings` に、投稿していないことを書く。設定か定義の誤りなら、何を直せばよいかも書く | 次の `run` が、保存してある伏せた文を投稿する |
 | `ingest_exemptions`・`apply_fix` | 定義に合わない | 担当の思い込み・定義が無い | `judge_exemptions` | `needs_user` の見送りにする | 要約と記録のコメントに「定義に合わない」、承認ゲートの保留 | 人が判断する |
 | `_parsed_answer`・`_fix_record` | `exempted` の形が違う | 担当の書き誤り | `judge_exemptions` | 生の値のまま渡し、合わない要素にする | 同上 | 同上 |
 | `_final_recheck` | 照会できない・定義が変わった | GitHub・利用者が `ended` を入れた | `recheck_definitions` の None・`unchanged` の偽 | `needs_user` の見送りにする | 同上 | 同上 |
@@ -876,7 +881,7 @@ plugins/ndf/
 | `ingest_exemptions`・`revoke_exemptions` | `FindingJournal.ingest_citations`・`_next_id`・`_journal_row` | 読んだ | `_next_id` と `_journal_row` は使う。`ingest_citations` は使えない（見つからなかった指摘を「直した」へ戻すため） |
 | `object_of` | `participants.listed_of` | 読んだ | 使えない（object でない要素を捨て、配列でない値に None を返す） |
 | `_final_recheck` | `environments.recheck_definitions`・`environments_decide.unchanged` | 同じ設計 | 使う |
-| PR へ書く文の伏せ方 | `_Run.clean`（`report_decide.Cleaner`、既定 `run_log.redact`）、`cli._github_hub` の `clean` と `publisher.guarded` | `grep -n "Cleaner\|guarded" src/ndf/domains/crossreview/*.py` | 使う（どれも `_Run.mask` を後ろに重ねる） |
+| PR へ書く文の伏せ方 | `_Run.clean`（`report_decide.Cleaner`、既定 `run_log.redact`）、`cli._github_hub` の `clean` と `publisher.guarded` | `grep -n "Cleaner\|guarded" src/ndf/domains/crossreview/*.py` | 使う（`_Run.clean` には `_Run.mask` を、PR へ書く口の `clean` には公開の直前の定義から作った関数を、後ろに重ねる） |
 
 ### 単体テストの観点
 
@@ -888,7 +893,7 @@ plugins/ndf/
 | `_parsed_answer`・`_fix_record` | 配列の `exempted` を読む | キーが無ければ空 | 文字列の配列と、配列でない値が `needs_user` の指摘と一覧に残る |
 | `_final_recheck` | 起点が替わらなければ照会 1 回 | 起点が替わっても、新しい起点で有効で名前と記述が同じなら受け入れたまま | 環境に `ended` が付いた・同じ番号の対象が差し替わった・照会できないと `needs_user` |
 | `comment` | 当たらない判定が残す形とリンクで載る（条件 14） | 空なら見出しを出さない | `private` の値を引用した指摘はその値だけが置き換わり、ほかの文は残る |
-| `_github_hub`・`threads.GitHubPort`・`Hub.leftovers` | `private` の値を引用した指摘が、インラインの指摘・返信・記録のコメント・残った指摘の Issue と Redmine のチケットの件名と本文のどれにも載らない | 単独の `cross-review report` で再投稿しても載らない。定義の照会は 1 回の公開で 1 回だけ。定義が `absent` なら伏せずに投稿する | 定義を読めない（`unreadable`）ときは、通常の実行でも単独の `cross-review report` でも、インラインの指摘・返信・記録のコメント・起票のどれも投稿せず、PR の既存のコメントとスレッドを変えない。`query_failed` でも、担当を起動する前の読み直しが通れば、その回で投稿する。定義を読めた起動で書いた値は、その後に定義から消しても、次の `run` と、繰り返し打った単独の `cross-review report` のどれにも載らない。定義を読めなかった起動で書いた本文と、その起動で書き足した理由は決まった文に替わり、同じ指摘のほかの欄と、ほかの指摘は投稿される。偽物の口で確かめ、子のプロセスを起動しない |
+| `_github_hub`・`threads.GitHubPort`・`Hub.leftovers` | `private` の値を引用した指摘が、インラインの指摘・返信・記録のコメント・残った指摘の Issue と Redmine のチケットの件名と本文のどれにも載らない | 単独の `cross-review report` で再投稿しても載らない。定義の照会は 1 回の公開で 1 回だけ。定義が `absent` なら伏せずに投稿する | 公開の直前の定義が `unreadable` なら、通常の実行でも単独の `cross-review report` でも何も投稿せず、PR の既存のコメントとスレッドを変えない。次の `run` は保存した文を投稿する。前の起動で書いた指摘の値を定義から消しても、その値は再投稿・修正担当への指示・後の見送りの理由のどれにも載らない。レビューの開始後に定義へ足した値も載らない。起動の始めの照会が 2 回失敗したら、担当を起動せずに止まる。設定か定義の誤りの間の指摘は、PR にも状態ファイルにも残らない。`private` の値を含むパスへの指摘は、元のパスの位置にインラインで投稿され、起票と記録のコメントの文では値が伏せられる。偽物の口で確かめ、子のプロセスを起動しない |
 
 ## cross-refactoring（`prompt_decide.py`・`items_decide.py`・`symbols_decide.py`・`report_decide.py`・`launch.py`・`drive.py`・`cli.py`）
 
