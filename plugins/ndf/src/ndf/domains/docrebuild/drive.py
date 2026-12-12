@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import stat
 import string
 import subprocess
@@ -447,8 +448,12 @@ def _checked(report: Mapping[str, Any], targets: Sequence[Target], skipped: Sequ
     return result.result(TOOL, result.OK, summary, [*added, *found], {"targets": paths, "readers": readers}, warnings=warnings)
 
 
+# `new_check_id` が発行する確認の id の形
+CHECK_ID = re.compile(r"[0-9a-f]{32}")
+
+
 def new_check_id() -> str:
-    """確認の id（1 回の実行ごと）。"""
+    """確認の id（1 回の実行ごと）。形は `CHECK_ID`。"""
     return uuid.uuid4().hex
 
 
