@@ -42,6 +42,7 @@ CONNECT_SECONDS = 2
 # 締め切りのある接続の `application_name` の頭（後ろに接続ごとの乱数を付ける。接続の識別子）
 MARK_PREFIX = "ndf-touches-"
 # 置き去りにした接続を終わらせる文。番号と接続の識別子の両方が一致するセッションだけに打つ
+ALIVE = "SELECT 1 FROM pg_stat_activity WHERE pid = %s AND application_name = %s"
 TERMINATE = "SELECT pg_terminate_backend(pid, 1000) FROM pg_stat_activity WHERE pid = %s AND application_name = %s"
 
 
@@ -215,10 +216,10 @@ def _close_socket_of(raw: Any) -> None:
 
 @contextmanager
 def _kill_connection(**params: Any) -> Iterator[Any]:
-    """終了のための接続（自動コミット）。`execute(文, 引数)` を持つ値を渡す。"""
+    """終了のための接続（自動コミット）。`execute(文, 引数)` と、元の接続 `connection` を持つ値を渡す。"""
     engine = sa.create_engine(durable_locks.sa_url("postgresql://"), poolclass=sa.NullPool, connect_args=params)
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
-        yield SimpleNamespace(execute=conn.exec_driver_sql)
+        yield SimpleNamespace(execute=conn.exec_driver_sql, connection=conn)
 
 
 def kill_params(session: Session) -> dict[str, Any]:
@@ -240,6 +241,26 @@ def _terminate(session: Session) -> bool:
         log.debug("置き去りにした DB のセッションを終わらせられない: %s", type(exc).__name__)
         return False
     return bool(row and row[0])
+
+
+def current_session() -> Optional[Session]:
+    """`run` の中で、今の操作の接続（張った後）。呼び出し元のスレッドが後始末に使う。"""
+    op = getattr(_current, "op", None)
+    return None if op is None else op.session
+
+
+def backend_alive(conn: Any, session: Session) -> bool:
+    """置き去りにした接続のバックエンドが、まだ `pg_stat_activity` にあるか（`checking_connection` の接続で読む）。"""
+    return conn.execute(ALIVE, (session.pid, session.params["application_name"])).fetchone() is not None
+
+
+def checking_connection(session: Session) -> Any:
+    """置き去りにした接続が着いた先のサーバーへ張る、終わりと確定の有無を読む短い接続（`_kill_connection` と同じ値を返す文脈）。
+
+    確定の有無は NDF の表を読むので、元の接続の `options`（`search_path` など）を残し、その後ろに短い上限を足す。"""
+    params = kill_params(session)
+    given = session.params["options"] if "options" in session.params else ""
+    return _kill_connection(**{**params, "options": f"{given} {params['options']}".strip()})
 
 
 def _expire_if_due() -> None:

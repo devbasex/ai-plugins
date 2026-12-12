@@ -15,6 +15,7 @@ from ndf.progress.lane import fold, rules
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
+from plan_decls import fold_plan as _fold_plan
 
 
 def _create(st, doc, start=True):
@@ -893,16 +894,6 @@ def test_a_closed_request_that_has_only_the_release_is_read_as_it_is():
     view = fold.fold_plan("m1", [model.Event(i, at, d) for i, d in enumerate(drafts, 1)])
     request = view.requests["request-1"]
     assert (request.lane, request.body, request.closed, request.release) == ("a", {"kind": "release"}, "出した", release)
-
-
-def _fold_plan(*drafts):
-    """計画の行とレーン a の後ろに `drafts` を書いた事象の並びを畳み込む。"""
-    head = [
-        model.EventDraft("created", "organizer", fold.PLAN_ROW, payload={"name": "p6", "rules": [], "formats": {}}),
-        model.EventDraft("lane_added", "organizer", "a", payload={"machine_id": "m-a", "kind": "sprint", "touches": [], "after": []}),
-    ]
-    at = datetime(2026, 11, 1, tzinfo=UTC)
-    return fold.fold_plan("m1", [model.Event(i, at, d) for i, d in enumerate([*head, *drafts], 1)])
 
 
 def _opened(key, **body):

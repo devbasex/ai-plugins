@@ -47,7 +47,6 @@ ndf lanes row add|move|cancel|carry|start|end|resumed ...   （レーンの cond
 from __future__ import annotations
 
 import argparse
-from dataclasses import replace
 import functools
 import json
 import logging
@@ -65,7 +64,7 @@ from ndf import contracts, identity
 from ndf.child_command import ndf_command
 from ndf.adapters import github, launch_records
 from ndf.adapters.git import Git, GitError
-from ndf.contracts import causes, limits, result
+from ndf.contracts import causes, result
 from ndf.core import actors, durable, merge_approval, places
 from ndf.progress import command, lane, model, store
 from ndf.progress.plan import (
@@ -109,7 +108,7 @@ from ndf.progress.plan import (
 )
 from ndf.progress.command import FactUnknown
 from ndf.progress.lane import launch, machine
-from ndf.progress.plan import external, idle, keep, run, run_decide, wait
+from ndf.progress.plan import external, idle, keep, run, run_decide, wait_cmd
 
 log = logging.getLogger(__name__)
 
@@ -193,14 +192,20 @@ def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     """計画の状態。生死の材料（`ndf progress wait` など同じ DB を開くサブコマンド）は、ステートマシンを読んでトランザクションを
     閉じてから読む（耐久ワークフローの `observe` と同じ順）。
 
-    `metrics.formats` は自分の形の番号。見守りプロセスが、導入済みのバージョンのこの値を読む（#4304 の決定 13）。"""
+    `metrics.formats` は自分の形の番号で、`table_version` だけは保存先の実際の表のバージョン。見守りプロセスが、導入済みの
+    バージョンのこの値を読む（#4304 の決定 13）。旧バージョンは完全一致で比べるので、バージョン 2 の保存先で自分の最新の 3 を返すと
+    引き継がれない（#5101）。表のバージョンは、開くときの検査で読んだ値（`Store.table_version`）を使い、SQL を足さない。
+    PostgreSQL では読んだ後に移行が確定しうるが、トランザクションの中で読み直しても、コミットの後に確定しうるのは同じで、
+    どちらも読んだ時点の値である。バージョンは上がるだけなので、古い値は 2 で、見守りプロセスは導入済みの新しい
+    バージョン（2 と 3 を読める）へ引き継ぐ。"""
     with store.open_store(where.url, where.root) as st:
         with store.transaction(st) as conn:
             pid = _pid(conn, where.repo, a.plan)
             view, rows = lane.read_view(conn, pid)
+        table_version = st.table_version
         warnings = list(st.warnings)
     out = status_of(pid, view, rows, datetime.now(UTC), run.probes(where.repo, a.plan))
-    out["metrics"]["formats"] = lane.current_formats()
+    out["metrics"]["formats"] = {**lane.current_formats(), "table_version": table_version}
     if warnings:
         out.setdefault("warnings", []).extend(warnings)
     return out
@@ -909,27 +914,9 @@ def _cmd_keep(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
     return result.result(TOOL, result.OK, summary, metrics={"outcome": outcome})
 
 
-def _cmd_wait(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
-    with store.open_store(where.url, where.root) as st:
-        pid = plan_id(where.repo, a.plan)
-
-        def read() -> wait.Seen:
-            with store.transaction(st) as conn:
-                seen = wait.read_seen(conn, pid, a.after, wait.now())
-                view, _ = lane.read_plan(conn, pid)
-            state, _ = keep.ensure(where, a.plan, view, os.environ)
-            return replace(seen, keeper="down" if state == "down" else "up")
-
-        seen = wait.wait(read, a.known_stalls, limits.seconds(wait.POLL), keeper_known=a.keeper_down_known)
-    got = wait.report(a.plan, seen, a.known_stalls, seen.keeper_known)
-    return result.result(
-        TOOL, result.OK, got["summary"], items=got["items"], metrics=got["metrics"], next=got["next"], warnings=got["warnings"]
-    )
-
-
 SESSIONS: dict[str, Callable[[argparse.Namespace, run.Where], dict[str, Any]]] = {
     "run": _cmd_run,
-    "wait": _cmd_wait,
+    "wait": wait_cmd.cmd_wait,
     "status": _cmd_status,
     "answer": _cmd_request_answer,
     "idle": _cmd_idle,

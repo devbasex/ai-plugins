@@ -3,7 +3,7 @@
   "seconds": 3000,
   "interval": 5,
   "read_by": [
-    "ndf.progress.plan.cli",
+    "ndf.progress.plan.wait_cmd",
     "ndf.progress.plan.wait"
   ]
 }

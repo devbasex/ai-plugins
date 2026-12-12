@@ -78,6 +78,8 @@ class LaneSpec:
     goal: Optional[str] = None
     # 設計で触る場所を決めるレーン。設計の記録の無い設計中の行を I13 の触る場所の比較から外す（#4295）
     touches_from_design: bool = False
+    # 基準の行のキー → 保存した `after` の値（行のキー）の並び。`--replace` が後ろの行の `after` へ足した分（#5101）
+    tail_after: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -109,6 +111,7 @@ class ScopeChange:
     row: Optional[str] = None
     files: Optional[tuple[str, ...]] = None
     after: Optional[tuple[str, ...]] = None
+    tail_after: Optional[Mapping[str, tuple[str, ...]]] = None
 
 
 @dataclass(frozen=True)

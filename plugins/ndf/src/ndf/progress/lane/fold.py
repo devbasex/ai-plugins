@@ -57,8 +57,15 @@ def _spec(name: str, body: Mapping[str, Any]) -> LaneSpec:
 
 
 def _changed_spec(spec: LaneSpec, body: Mapping[str, Any]) -> LaneSpec:
-    changes = {k: (tuple(v) if isinstance(v, list) else v) for k, v in body.items() if k in ("touches", "after")}
+    changes: dict[str, Any] = {k: (tuple(v) if isinstance(v, list) else v) for k, v in body.items() if k in ("touches", "after")}
+    if "tail_after" in body:
+        changes["tail_after"] = _tails(body["tail_after"])
     return replace(spec, **changes)
+
+
+def _tails(value: Mapping[str, Any]) -> dict[str, tuple[str, ...]]:
+    """`lane_changed` の `tail_after`（基準の行のキー → 行のキーの並び）を tuple にして持つ。"""
+    return {k: tuple(v) for k, v in dict(value).items()}
 
 
 def _plan_base(machine_id: str, body: Mapping[str, Any], state: str, repo: Optional[str] = None) -> PlanView:
@@ -77,9 +84,10 @@ def _plan_base(machine_id: str, body: Mapping[str, Any], state: str, repo: Optio
 def _scope_change(view: PlanView, seq: int, lane: str, body: Mapping[str, Any]) -> PlanView:
     """レーンの追加と変更の、触る場所と `after` を `scope_log` に積む。"""
     files, after = (None if k not in body else tuple(body[k]) for k in ("touches", "after"))
-    if files is None and after is None:
+    tails = _tails(body["tail_after"]) if "tail_after" in body else None
+    if files is None and after is None and tails is None:
         return view
-    return replace(view, scope_log=(*view.scope_log, ScopeChange(seq, lane, files=files, after=after)))
+    return replace(view, scope_log=(*view.scope_log, ScopeChange(seq, lane, files=files, after=after, tail_after=tails)))
 
 
 def _fold_touches(view: PlanView, ev: model.Event) -> PlanView:

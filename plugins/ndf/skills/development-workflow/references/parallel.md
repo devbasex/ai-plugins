@@ -451,6 +451,21 @@ conductor を起動する。手で起動した会話があれば、`start` の�
 見守りプロセスが居る計画の新しいバージョンへの移りは、見守りプロセスが自分で行う（導入済みのバージョンの `ndf lanes status` の形の番号が同じなら、
 止めずに新しいバージョンで起動し直す）。形の番号が違うと知らせたら、上の 1〜3 で止めて入れ替える。
 
+**PostgreSQL の保存先（`NDF_PROGRESS_DB`）では、資格情報を接続 URL のクエリ引数（`?password=`・`?sslpassword=`）に置かない。**
+表のバージョンを上げた保存先を前のバージョンの NDF が開くと、止まったときの誤りの文にクエリ引数がそのまま出るためである。
+
+前のバージョンの NDF のコードは変えられないので、表のバージョンを上げる（`--replace` で中ほどの行を移す）前に、同じ PostgreSQL の
+保存先を使う前のバージョンの NDF について、次の 2 つを確かめる。別のホスト・別の利用者が動かしているものも含める。確かめるまで、
+NDF は PostgreSQL の保存先の表のバージョンを上げない。
+
+1. すべて止まっている
+2. 接続設定の URL のクエリ引数に `password`・`sslpassword` が無い。あれば、次の表の移す先へ移してから URL から消す
+
+| クエリ引数 | 移す先 |
+| --- | --- |
+| `password` | 環境変数 `PGPASSWORD`、パスワードファイル（`~/.pgpass`。場所は `PGPASSFILE` で変えられる）、または URL のパスワードの欄（`postgresql+psycopg://<利用者>:<パスワード>@<ホスト>/<DB>`） |
+| `sslpassword`（クライアント証明書の秘密鍵のパスワード） | 接続サービスファイル（`~/.pg_service.conf`。場所は `PGSERVICEFILE` で変えられる）のサービスに `sslpassword` を書き、URL ではクエリ引数 `service=<サービス名>` で指す。libpq には `sslpassword` の環境変数が無いため（[PostgreSQL の接続サービスファイル](https://www.postgresql.org/docs/17/libpq-pgservice.html) ） |
+
 ## レーンの画面を見るとき
 
 レーンの状態は先に `ndf lanes status p1` で読む。画面は、人が求めたときか `status` で分からないときだけ見る。

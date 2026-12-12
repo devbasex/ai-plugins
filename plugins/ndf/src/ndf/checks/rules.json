@@ -89,6 +89,8 @@
       {"name": "ndf.domains.statusline.settings.REFRESH_INTERVAL", "kind": "implementation", "reason": "statusLine の設定へ書く再描画の間隔。表示の都合で決めた"},
       {"name": "ndf.domains.worktree.guard_decide.MAX_LISTED", "kind": "implementation", "reason": "案内の文に並べるパスの件数。表示の都合で決めた"},
       {"name": "ndf.domains.worktree.session_decide.MAX_LISTED", "kind": "implementation", "reason": "セッションの始めの案内に並べる変更の件数。表示の都合で決めた"},
+      {"name": "ndf.progress.store_migrating.ATTEMPT_SECONDS", "kind": "implementation", "reason": "PostgreSQL の移行で、ロックを待たずに試す 1 回の上限と試し直しの間隔（#5101 の詳細設計で 1 秒に固定）。待ちの上限は締め切り（migration_deadline）が持ち、上限の設定の数と同じなのは偶然"},
+      {"name": "ndf.progress.store_migrating.CLEANUP_GRACE", "kind": "implementation", "reason": "締め切りに届いた後に、置き去りにした接続の終わりと確定の有無を確かめる猶予（#5101 の詳細設計で 3 秒に固定）。待ちの上限の方針とは別で、同じ値なのは偶然"},
       {"name": "ndf.progress.store_deadline.GRACE", "kind": "implementation", "reason": "締め切りに届いた操作が取り消しで終わるのを、終了のスレッドが待つ間隔（#4295 の詳細設計で 1 秒に固定）。運用の方針ではなく、上限の設定の数と同じなのは偶然"},
       {"name": "ndf.progress.store_deadline.CONNECT_SECONDS", "kind": "external", "reason": "psycopg が接続の試行 1 回ごとに課す connect_timeout の下限の秒"},
       {"name": "ndf.progress.lane.machine.LOCK_POLL_SECONDS", "kind": "implementation", "reason": "起動の排他を取り直す間隔。待ちの上限は方針 parallel-machine.admit-lock が持つ"},

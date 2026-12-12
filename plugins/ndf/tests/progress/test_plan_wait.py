@@ -243,3 +243,28 @@ def test_the_flag_stops_working_once_the_keeper_was_seen_up_and_down_again_retur
     seen, _ = _run_wait(["up"], keeper_known=True)
     out = wait.report("p6", seen, [], seen.keeper_known)
     assert "--keeper-down-known" not in out["next"]["argv"] and out["warnings"] == []
+
+
+# --- 保存先の移行に当たって読まなかった回（#5101） ---------------------------------------------------
+
+
+SKIPPED = replace(_seen(state="", last=5), skipped=True)
+
+
+def _skipping(reads, known=()):
+    """`reads` を順に返す `wait`。見守りが居ないことは通知済みで、番号 5 の後を待つ。"""
+    got, clock = iter(reads), iter([0] * len(reads) + [10**6])
+    return wait.wait(lambda: next(got), list(known), 100, sleep=lambda s: None, clock=lambda: next(clock), keeper_known=True)
+
+
+def test_a_skipped_read_keeps_the_keeper_flag_so_the_same_stop_is_not_told_again():
+    down = replace(_seen(last=5), keeper="down")
+    seen = _skipping([SKIPPED, down, SKIPPED])
+    assert (seen.keeper_warn, seen.keeper_known, seen.state) == (False, True, "running")
+
+
+def test_a_wait_that_could_never_read_returns_the_given_number_stalls_and_flag():
+    seen = _skipping([SKIPPED, SKIPPED], known=["a/r1"])
+    out = wait.report("p6", seen, ["a/r1"], seen.keeper_known)
+    assert out["next"]["argv"][4:] == ["--after", "5", "--known-stalls", "a/r1", "--keeper-down-known"]
+    assert out["items"] == [] and out["warnings"] == [] and out["metrics"]["new_stalls"] == []

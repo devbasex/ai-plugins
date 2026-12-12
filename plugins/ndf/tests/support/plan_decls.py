@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
+
+from ndf.progress import model
+from ndf.progress.lane import fold
 
 REPO = "https://example.invalid/o/r"
 # 席が無いと断られた置き換えの起動の結果（`launch.replace` の偽が返す）
@@ -38,3 +42,13 @@ def sprint_doc(name: str, *works: dict[str, Any], goal: str = "レビューの�
 def sprint_decl(name: str, sprint_plan: str, after: Any = ()) -> dict[str, Any]:
     """スプリント実行計画を指すレーンの設定（`touches` は書かない）。"""
     return {"name": name, "sprint_plan": sprint_plan, "after": list(after)}
+
+
+def fold_plan(*drafts):
+    """計画の行とレーン a の後ろに `drafts` を書いた事象の並びを畳み込む。"""
+    head = [
+        model.EventDraft("created", "organizer", fold.PLAN_ROW, payload={"name": "p6", "rules": [], "formats": {}}),
+        model.EventDraft("lane_added", "organizer", "a", payload={"machine_id": "m-a", "kind": "sprint", "touches": [], "after": []}),
+    ]
+    at = datetime(2026, 11, 1, tzinfo=UTC)
+    return fold.fold_plan("m1", [model.Event(i, at, d) for i, d in enumerate([*head, *drafts], 1)])

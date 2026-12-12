@@ -108,8 +108,8 @@ def test_an_old_table_version_stops_without_changing_the_table(progress_url, roo
     # バージョン 1 の表を見つけたら、backend（保存先の外を指した SQLite・PostgreSQL）によらず表を変えずに止まる
     with store.open_store(progress_url, root) as st:
         with store.transaction(st) as conn:
-            conn.execute(store.VERSIONS.update().values(value=store.SCHEMA_VERSION - 1))
+            conn.execute(store.VERSIONS.update().values(value=store.IN_PLACE_FROM - 1))
         with pytest.raises(durable.StoreBroken, match="作り直す"):
             store.ensure_schema(st, datetime.now(UTC))
         with st.engine.connect() as conn:
-            assert conn.execute(sa.select(store.VERSIONS.c.value)).scalar() == store.SCHEMA_VERSION - 1
+            assert conn.execute(sa.select(store.VERSIONS.c.value)).scalar() == store.IN_PLACE_FROM - 1

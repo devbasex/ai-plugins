@@ -146,6 +146,8 @@ def test_replace_moves_the_last_row_and_repoints_the_afters_that_wait_for_it(ope
     assert [r.state for r in rows["la"]] == ["completed", "completed", "cancelled"]
     assert [(r.key, r.work, r.input["issues"]) for r in rows["lb"]] == [("r1", "w3", [3])]
     assert (view.lanes["lb"].after, view.lanes["x"].after, view.lanes["z"].after) == ((), ("lb/r1",), ("la", "lb/r1"))
+    # 末尾の行の後ろには待つ行が無いので、元のレーンの after は変わらない
+    assert view.lanes["la"].after == ()
     assert _wakeable(opened, pid) == [("lb", "r1")]
     _run_sprint(opened, pid, "lb", "r1", "s-lb1")
     assert _wakeable(opened, pid) == [("x", "r1"), ("z", "r1")]
@@ -199,6 +201,7 @@ _TWO_WORKS = sprint_doc("sb", work("w3", [3], ("src/c/",)), work("w4", [4], ("sr
     ("src", "body", "decl", "given", "prep", "found"),
     [
         (("la", "r1"), _moved("w1", (1,), ("src/a/",)), None, True, ("la", "r1"), "実行中か終わった行"),
+        (("la", "r1"), _moved("w1", (1,), ("src/a/",)), None, True, ("la", "r1", "completed"), "実行中か終わった行"),
         (("la", "r9"), None, None, True, None, "r9"),
         (("la", "r3"), _moved(issues=(4,)), None, True, None, "課題"),
         (("la", "r3"), _TWO_WORKS, None, True, None, "ちょうど 1 つ"),
@@ -206,18 +209,42 @@ _TWO_WORKS = sprint_doc("sb", work("w3", [3], ("src/c/",)), work("w4", [4], ("sr
         (("la", "r3"), None, _decl("lb", [[3]], touches=("src/c/",)), False, None, "スプリント実行計画を指すレーン"),
         (("la", "r3"), _moved(touches=("lib/x",)), None, True, ("y", "r1"), "I13"),
         (("la", "r2"), _moved("w2", (2,), ("src/b/",)), None, True, None, "I21"),
+        # rows で行を書いたレーン rw の中ほどの行は、前と後ろの両方に終わっていない行があり、I21 で断る
+        (("rw", "r2"), _moved("w12", (12,), ("rows/",)), None, True, None, "I21"),
     ],
-    ids=["running", "no-row", "other-issues", "two-works", "other-repo", "not-a-sprint-plan-lane", "I13", "I21"],
+    ids=[
+        "running",
+        "completed",
+        "no-row",
+        "other-issues",
+        "two-works",
+        "other-repo",
+        "not-a-sprint-plan-lane",
+        "I13",
+        "I21",
+        "I21-rows-lane",
+    ],
 )
 def test_replace_that_breaks_a_rule_writes_nothing(opened, refused, tmp_path, src, body, decl, given, prep, found):
     # 断ったときは、元の行も、元の行を指す別のレーンの after も、元のレーンの after も、リクエストもそのまま残る
-    pid = _with_sa(opened, _decl("x", [[9]], touches=("docs/",), after=("la/w3",)), _decl("y", [[7]], touches=("lib/",)))
+    others = (
+        _decl("x", [[9]], touches=("docs/",), after=("la/w3",)),
+        _decl("y", [[7]], touches=("lib/",)),
+        _decl("rw", [[11], [12], [13]], touches=("rows/",)),
+    )
+    pid = _with_sa(opened, *others)
     if prep is not None:
-        _run_sprint(opened, pid, *prep, "s-prep", outcome=None)
+        # 3 つ目の値があれば、その起動結果まで流して終わった行にする（無ければ実行中のまま）
+        lane_name, key, *ended = prep
+        _run_sprint(opened, pid, lane_name, key, "s-prep", outcome=ended[0] if ended else None)
     req = _open_request(opened, pid)
     before = _view(opened, pid)
+    with store.transaction(opened) as conn:
+        events = store.last_seq(conn, pid)
     assert found in refused(opened, lambda conn: _replace(conn, tmp_path, pid, src, body, decl, req, given))
     assert _view(opened, pid) == before
+    with store.transaction(opened) as conn:
+        assert store.last_seq(conn, pid) == events
 
 
 def test_cli_lane_add_takes_a_sprint_plan_file_and_the_row_to_replace(no_git, capsys, tmp_path):

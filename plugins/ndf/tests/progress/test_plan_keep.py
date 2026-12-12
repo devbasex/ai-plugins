@@ -6,13 +6,17 @@ import json
 import os
 import stat
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
+from ndf.progress import store
 from ndf.progress.plan import keep, keep_decide
 from ndf.progress.plan.keep_decide import Policy, Seen, State, Step
+from plan_cli_calls import run_cli, write_plan_file
+from plan_decls import decl, doc
 
 POLICY = Policy(seconds=5, max_seconds=30, attempts=5, stable_seconds=600)
 OWN, NEW, NEWER = "1.0.0", "1.1.0", "1.2.0"
@@ -377,6 +381,9 @@ def _probe(formats_in_result, code=0):
 def test_probe_compares_the_installed_formats_with_its_own():
     own = keep.lane.current_formats()
     assert _probe(own) == "same"
+    assert _probe({**own, "table_version": store.IN_PLACE_FROM}) == "same"
+    assert _probe({**own, "table_version": store.SCHEMA_VERSION + 1}) == "different"
+    assert _probe([]) == "different"
     assert _probe({**own, "state_machine": 999}) == "different"
     assert _probe(None) == "missing"
     assert _probe(own, code=1) is None
@@ -453,6 +460,14 @@ class _Kit:
         )
 
 
+def _installed_new(tmp_path) -> Path:
+    """導入済みの新しいバージョン（`NEW`）を置き、そのエントリポイントのパスを返す。"""
+    root = tmp_path / "new"
+    (root / ".claude-plugin").mkdir(parents=True)
+    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": NEW}), encoding="utf-8")
+    return root / "bin" / "ndf"
+
+
 @pytest.fixture
 def kit(tmp_path, monkeypatch):
     monkeypatch.setattr(keep.launch, "OWN_VERSION", OWN)
@@ -497,23 +512,35 @@ def test_a_second_keeper_does_nothing_and_a_handed_over_lock_is_used(kit, tmp_pa
 
 def test_the_keeper_migrates_to_an_installed_version_of_the_same_formats_keeping_the_lock(kit, tmp_path):
     where, make = kit
-    root = tmp_path / "new"
-    (root / ".claude-plugin").mkdir(parents=True)
-    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": NEW}), encoding="utf-8")
+    entry = _installed_new(tmp_path)
     child = _Child([None])
-    fake = make([child], installed=root / "bin" / "ndf", probes=["same"])
+    fake = make([child], installed=entry, probes=["same"])
     assert keep.run(where, "p6", fake.ports()) == {"outcome": "migrated"}
-    entry, argv, inheritable = fake.replaced[0]
-    assert argv[:5] == [entry, "lanes", "keep", "p6", "--lock-fd"] and entry == str(root / "bin" / "ndf")
+    used, argv, inheritable = fake.replaced[0]
+    assert argv[:5] == [used, "lanes", "keep", "p6", "--lock-fd"] and used == str(entry)
     assert inheritable and child.stopped == ["term", ("wait", 5)]
+
+
+@pytest.mark.parametrize("old_keeper", [True, False], ids=["from-the-previous-version", "from-this-version"])
+def test_a_plan_in_a_version_2_store_is_handed_over_by_the_real_status(kit, tmp_path, no_git, capsys, monkeypatch, old_keeper):
+    """バージョン 2 の保存先の計画は、新しいバージョンの実際の `status` の結果で引き継がれる（#5101）。"""
+    where, make = kit
+    assert run_cli(capsys, "start", write_plan_file(tmp_path / "plan.json", doc(decl("a", [[1]]))))[0] == 0
+    code, status = run_cli(capsys, "status", "p6")
+    if old_keeper:  # 前のバージョンの見守りプロセスは、自分の形の番号（表のバージョン 2）と完全一致で比べる
+        own = {**keep.lane.current_formats(), "table_version": 2}
+        monkeypatch.setattr(keep.lane, "same_formats", lambda got: got == own)
+    entry = _installed_new(tmp_path)
+    fake = make([_Child([None])], installed=entry)
+    ran = SimpleNamespace(stdout=json.dumps(status), returncode=code)
+    ports = replace(fake.ports(), probe=lambda entry, plan, cwd: keep.probe(entry, plan, cwd, lambda argv, **kw: ran))
+    assert keep.run(where, "p6", ports) == {"outcome": "migrated"} and fake.downs == []
 
 
 def test_the_keeper_tells_a_format_difference_once_and_does_not_probe_the_same_version_again(kit, tmp_path):
     where, make = kit
-    root = tmp_path / "new"
-    (root / ".claude-plugin").mkdir(parents=True)
-    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": NEW}), encoding="utf-8")
-    fake = make([_Child([None, None, None, 0], _done("completed"))], installed=root / "bin" / "ndf", probes=["different"])
+    entry = _installed_new(tmp_path)
+    fake = make([_Child([None, None, None, 0], _done("completed"))], installed=entry, probes=["different"])
     assert keep.run(where, "p6", fake.ports()) == {"outcome": "completed"}
     assert len(fake.probed) == 1
     assert [(d["kind"], d["gave_up"], d["installed"]) for d in fake.downs] == [("run_down", False, NEW)]
@@ -521,10 +548,8 @@ def test_the_keeper_tells_a_format_difference_once_and_does_not_probe_the_same_v
 
 def test_a_format_difference_already_told_is_not_told_again(kit, tmp_path):
     where, make = kit
-    root = tmp_path / "new"
-    (root / ".claude-plugin").mkdir(parents=True)
-    (root / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": NEW}), encoding="utf-8")
-    fake = make([_Child([None, 0], _done("completed"))], installed=root / "bin" / "ndf", probes=["different"])
+    entry = _installed_new(tmp_path)
+    fake = make([_Child([None, 0], _done("completed"))], installed=entry, probes=["different"])
     fake.told = True
     keep.run(where, "p6", fake.ports())
     assert fake.downs == []
