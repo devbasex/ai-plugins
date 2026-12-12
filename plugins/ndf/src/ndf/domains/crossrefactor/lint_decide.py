@@ -32,7 +32,7 @@ class LintSuite:
     paths: tuple[str, ...]
 
 
-def lint_suites(raws: Any) -> tuple[LintSuite, ...]:
+def read_lint_suites(raws: Any) -> tuple[LintSuite, ...]:
     """設定の `test.suites` のうち、`kind` が `lint` で `command` を持つ suite を設定の順に返す。無ければ空。"""
     found = []
     for raw in raws if isinstance(raws, list) else []:

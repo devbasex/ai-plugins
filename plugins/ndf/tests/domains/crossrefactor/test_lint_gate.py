@@ -20,7 +20,7 @@ def test_lint_suites_reads_only_lint_in_order():
         {"name": "pytest", "command": "pytest", "scope_command": "pytest {paths}"},
         _suite("a"),
     ]
-    assert lint_decide.lint_suites(raws) == (
+    assert lint_decide.read_lint_suites(raws) == (
         LintSuite("b", "check b", "check b {paths}", ("src", "docs/a.md")),
         LintSuite("a", "check a", None, (".",)),
     )
@@ -28,17 +28,19 @@ def test_lint_suites_reads_only_lint_in_order():
 
 @pytest.mark.parametrize("raws", [None, {}, "lint", []])
 def test_lint_suites_is_empty_without_suites(raws):
-    assert lint_decide.lint_suites(raws) == ()
+    assert lint_decide.read_lint_suites(raws) == ()
 
 
 def test_lint_suites_skips_suites_without_command():
     raws = ["x", {"name": "a", "kind": "lint", "scope_command": "check {paths}"}, _suite("b", command=""), _suite("c")]
-    assert [s.name for s in lint_decide.lint_suites(raws)] == ["c"]
+    assert [s.name for s in lint_decide.read_lint_suites(raws)] == ["c"]
 
 
 def test_lint_suites_drops_scope_command_that_takes_no_paths():
     """`{paths}` の無い `scope_command` ではファイルごとに分けられないので、無いものとして読む。"""
-    assert lint_decide.lint_suites([_suite("a", scope_command="check a", paths=["src"])]) == (LintSuite("a", "check a", None, ("src",)),)
+    assert lint_decide.read_lint_suites([_suite("a", scope_command="check a", paths=["src"])]) == (
+        LintSuite("a", "check a", None, ("src",)),
+    )
 
 
 @pytest.mark.parametrize(
