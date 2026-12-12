@@ -21,6 +21,7 @@ NOT_ANCESTOR = "not_ancestor"
 DIVERGED = "diverged"
 REJECTED_TWICE = "rejected_twice"
 OUTSIDE_BOUNDARY = "outside_boundary"
+UNCONFIRMED = "unconfirmed_remote"
 
 
 class FixedRange(NamedTuple):
@@ -28,6 +29,30 @@ class FixedRange(NamedTuple):
 
     base: str
     sha: str
+
+
+class Destination(NamedTuple):
+    """送り先と確かめたリモート名と、そのリポジトリ（PR の head の `<所有者>/<リポジトリ>`。#4912）。"""
+
+    remote: str
+    repo: str
+
+
+def sends_only_to(g: git.Git, to: Destination) -> bool:
+    """リモートへの push の送り先が、すべて `to.repo` と確かめられるか。"""
+    try:
+        targets = g.push_repos(to.remote)
+    except git.GitError:
+        targets = []
+    return bool(targets) and all(t is not None and t.lower() == to.repo.lower() for t in targets)
+
+
+def _destination_holds(g: git.Git, to: Destination) -> bool:
+    """載せ直す前の確かめ。取得元も `to.repo` で（別のリポジトリのコミットの上へ載せない）、送り先が変わっていないか。"""
+    try:
+        return g.remote_repo(to.remote).lower() == to.repo.lower() and sends_only_to(g, to)
+    except git.GitError:  # noqa: NDF401 外部コマンド: 取得元を読めなければ、確かめられないとして送らない
+        return False
 
 
 class PushResult(NamedTuple):
@@ -80,20 +105,28 @@ def _rebase_onto_origin(g: git.Git, head_branch: str, remote: str) -> tuple[str,
     return origin_head, conflicts
 
 
-def push_fix(g: git.Git, head_branch: str, fix_commit: Optional[str], *, fixed: Optional[FixedRange] = None) -> PushResult:
+def push_fix(
+    g: git.Git, head_branch: str, fix_commit: Optional[str], *, fixed: Optional[FixedRange] = None, to: Optional[Destination] = None
+) -> PushResult:
     """修正を PR のブランチへ送る。`fix_commit`（修正担当が報告したコミット）は HEAD の祖先でなければ送らない。
 
     `fixed` を渡すと HEAD でなくその `sha` を送る。拒まれて載せ直したときは、その範囲の載せ直しだけであることを確かめ、
     ほかのコミットが混ざれば送らずに `OUTSIDE_BOUNDARY` を返す。
+
+    `to` を渡すと、設定を読み直さずにそのリモートへ送る。拒まれて載せ直す前に取得元と送り先を確かめ、違えば `UNCONFIRMED` を返す。
     """
     if fix_commit and not g.is_ancestor(fix_commit, "HEAD" if fixed is None else fixed.sha):
         return PushResult(False, False, None, None, NOT_ANCESTOR, ())
     head = g.rev_parse("HEAD") if fixed is None else fixed.sha
-    remote = g.remote()  # エントリポイントで 1 回だけ求める（送り直しの経路で `git worktree list` を打ち直さない）
+    remote = (
+        to.remote if to is not None else g.remote()
+    )  # エントリポイントで 1 回だけ求める（送り直しの経路で `git worktree list` を打ち直さない）
     first = _push(g, head_branch, remote, "HEAD" if fixed is None else head)
     if first.returncode == 0:
         return PushResult(True, False, None, head, None, ())
     _rejected_or_raise(first)
+    if to is not None and not _destination_holds(g, to):
+        return PushResult(False, False, None, head, UNCONFIRMED, ())
     origin_head, conflicts = _rebase_onto_origin(g, head_branch, remote)
     if conflicts:
         return PushResult(False, False, origin_head, head, DIVERGED, conflicts)

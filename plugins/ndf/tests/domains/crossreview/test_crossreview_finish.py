@@ -355,7 +355,7 @@ def _reading_run(targets: list[str | None], pushed: set[str]) -> SimpleNamespace
     """読んだ PR を持つ起動（push の送り先は Git の境界を差し替える）。"""
     pr = threads.ReadPr("o/r#9", "feat/x", "h0", "o/r")
     g = SimpleNamespace(push_repos=lambda remote: targets)
-    return SimpleNamespace(cfg=SimpleNamespace(check_pr=True), read_pr=pr, pushed=pushed, g=g, remote="origin", warnings=[])
+    return SimpleNamespace(cfg=SimpleNamespace(check_pr=True, isolated=False), read_pr=pr, pushed=pushed, g=g, remote="origin", warnings=[])
 
 
 @pytest.mark.parametrize(
@@ -417,7 +417,7 @@ def test_an_unconfirmed_pull_request_stops_before_the_reviewers(
     """確認を求める起動は、PR を読めないか head が違えば、相手役を起動せずに理由を返す。"""
     monkeypatch.setattr(carry, "reader", lambda cfg, reader_for, warnings: None)
     monkeypatch.setattr(carry, "read_prior", lambda prs, warnings: carry.Prior(pr=pr))
-    cfg = SimpleNamespace(check_pr=True, branch="feat/x")
+    cfg = SimpleNamespace(check_pr=True, isolated=False, branch="feat/x")
     run = SimpleNamespace(cfg=cfg, data={}, synced_head="h0", sent="h0", read_pr=None, warnings=[], prior=None)
     with pytest.raises(drive.DriveStopped, match=reason) as stopped:
         drive._drive_rounds(run, lambda spec: pytest.fail("相手役を起動した"), None)

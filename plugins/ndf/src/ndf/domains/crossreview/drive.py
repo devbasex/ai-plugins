@@ -76,6 +76,7 @@ from ndf.domains.crossreview import (
     fixgate_decide,
     leftover_decide,
     prior_decide,
+    push,
     report_decide,
     resume_decide,
     reviewed_pr,
@@ -238,9 +239,9 @@ class _Run:
             self.warnings.append(warning)
         self.process.append({"run": f"round {round_no} {who}", "result": result})
 
-    def unsendable(self) -> Optional[str]:
-        """読んだ PR の head へ修正を送ってよいと確かめられない理由（`fixer.send_fix` が呼ぶ。`reviewed_pr.unsendable`）。"""
-        return reviewed_pr.unsendable(self, self.prior.pr if self.prior is not None else None)
+    def destination(self) -> tuple[Optional[push.Destination], str]:
+        """読んだ PR の head への送り先か、送れない理由（`fixer.send_fix` が呼ぶ。`reviewed_pr.destination`）。"""
+        return reviewed_pr.destination(self, self.prior.pr if self.prior is not None else None)
 
     def save(self) -> None:
         """状態ファイルへ書く（`drive_mvv` が呼ぶ。`_save`）。"""
@@ -280,7 +281,7 @@ def _resend(run: _Run, synced: worktree.SyncResult) -> None:
         fixer.reopen_lost(run, synced, fix)
         return
     round_no = len(store.list_of(run.data, store.ROUNDS))
-    remote = run.g.rev_parse(f"refs/remotes/{run.g.remote()}/{run.cfg.branch}")
+    remote = run.synced_head
     # 載せ直しでコミットの SHA が変わるので、報告されたコミットとの検証はしない
     sent = fixer.send_fix(run, round_no, remote, fix, check_commit=False)
     if "pushed" in fix:

@@ -154,10 +154,13 @@ def test_the_checked_out_branch_is_reviewed_in_place(repos: Repos, wt: Path, tmp
 
 
 def test_a_broken_workspace_is_made_again(repos: Repos, user: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """登録の消えた作業場所は消さずに移し、ディレクトリの消えた登録は片付けて、どちらも作り直す。"""
+    """持ち主の分からないディレクトリは動かさずに止まる。登録の消えた作業場所は消さずに移し、ディレクトリの消えた登録は片付けて、どちらも作り直す。"""
     state_dir = tmp_path / "st"
     _work(state_dir).mkdir(parents=True)
     (_work(state_dir) / "kept.txt").write_text("残り", encoding="utf-8")
+    _, got = _run(capsys, monkeypatch, Fake(state_dir, CLEAN), user)
+    assert str(_work(state_dir)) in _stopped(got) and (_work(state_dir) / "kept.txt").is_file()
+    (_work(state_dir) / ".git").write_text(f"gitdir: {repos.main}/.git/worktrees/gone\n", encoding="utf-8")
     assert _run(capsys, monkeypatch, Fake(state_dir, CLEAN), user)[0] == 0
     assert [p.name for p in (store.leftover_path(state_dir, PR)).rglob("*.txt")] == ["kept.txt"]
     shutil.rmtree(_work(state_dir))
@@ -201,23 +204,35 @@ def test_sweeping_the_state_unregisters_the_workspace(repos: Repos, user: Path, 
     layout = store.layout_for(None, "o/r", repos.main)
     work = _work(layout.pr_dir(PR))
     workspace.detached_workspace(git.Git(user), work, "HEAD", tool="cross-review", pr=PR)
-    later = datetime.now(timezone.utc) + timedelta(days=400)
-    assert store.sweep(layout, later, lambda pr: True) == []
+    assert _sweep_later(layout) == []
     assert not layout.pr_dir(PR).exists() and str(work) not in sh(repos.main, "worktree", "list")
 
 
-def test_sweeping_keeps_what_ndf_cannot_prove_it_made(repos: Repos, tmp_path: Path) -> None:
-    """登録の無い作業場所と、作り直すときに退避したディレクトリは、消さずに移して知らせる。"""
+def _sweep_later(layout: store.Layout) -> list[str]:
+    return store.sweep(layout, datetime.now(timezone.utc) + timedelta(days=400), lambda pr: True)
+
+
+@pytest.mark.parametrize(
+    "held", ["登録の無い作業場所", "退避したディレクトリ", "未追跡のファイル", "未コミットの変更", "送っていないコミット"]
+)
+def test_sweeping_leaves_what_only_a_person_can_discard(repos: Repos, user: Path, tmp_path: Path, held: str) -> None:
+    """NDF が作ったと確かめられないものと、作業場所にしか無い変更は、動かさず消さずに場所を知らせる。"""
     layout = store.layout_for(None, "o/r", repos.main)
     directory = layout.pr_dir(PR)
-    moved = store.leftover_path(directory, PR) / f"{_work(directory).name}-20260101T000000Z"
-    for place in (_work(directory), moved):
+    place = _work(directory)
+    if held == "退避したディレクトリ":
+        place = store.leftover_path(directory, PR) / f"{place.name}-20260101T000000Z"
+    if held in ("登録の無い作業場所", "退避したディレクトリ"):
         place.mkdir(parents=True)
-        (place / "mine.txt").write_text(place.name, encoding="utf-8")
-    [note] = store.sweep(layout, datetime.now(timezone.utc) + timedelta(days=400), lambda pr: True)
-    kept = layout.base / store.KEPT_DIR.format(pr=PR)
-    assert str(kept) in note and not directory.exists()
-    assert sorted(p.read_text(encoding="utf-8") for p in kept.rglob("mine.txt")) == sorted([_work(directory).name, moved.name])
+    else:
+        workspace.detached_workspace(git.Git(user), place, "HEAD", tool="cross-review", pr=PR)
+    name = "doc.md" if held == "未コミットの変更" else "mine.txt"
+    if held == "送っていないコミット":
+        commit(place, name, "手元の中身", "手元だけ")
+    else:
+        (place / name).write_text("手元の中身", encoding="utf-8")
+    [note] = _sweep_later(layout)
+    assert str(place) in note and (place / name).read_text(encoding="utf-8") == "手元の中身"
 
 
 @pytest.mark.parametrize("kind", ["clone", "worktree"])
@@ -235,9 +250,19 @@ def test_a_place_of_another_use_is_never_reset(repos: Repos, user: Path, tmp_pat
     (work / "mine.txt").write_text("未追跡", encoding="utf-8")
     _, got = _run(capsys, monkeypatch, Fake(state_dir, CLEAN), user)
     assert str(work) in _stopped(got)
-    [note] = store.sweep(layout, datetime.now(timezone.utc) + timedelta(days=400), lambda pr: True)
+    [note] = _sweep_later(layout)
     assert str(state_dir) in note
     assert [(work / n).read_text(encoding="utf-8") for n in ("doc.md", "mine.txt")] == ["書きかけ", "未追跡"]
+
+
+def test_a_clone_put_in_place_of_the_workspace_is_never_reset(repos: Repos, user: Path, tmp_path: Path) -> None:
+    """古い登録と lock が残っていても、その場所の `.git` が登録を指していなければ、NDF が作ったものと読まない。"""
+    place = tmp_path / "own"
+    workspace.detached_workspace(git.Git(user), place, "HEAD", tool="cross-review", pr=PR)
+    shutil.rmtree(place)
+    sh(tmp_path, "clone", "-q", str(repos.origin), str(place))
+    with pytest.raises(worktree.NotOwned):
+        workspace.detached_workspace(git.Git(user), place, "HEAD", tool="cross-review", pr=PR)
 
 
 def test_the_first_review_fetches_once(repos: Repos, user: Path, tmp_path: Path, capsys, monkeypatch) -> None:
@@ -258,11 +283,11 @@ def test_a_branch_switched_during_the_review_is_not_moved(repos: Repos, user: Pa
     assert _head(user) == before
 
 
-@pytest.mark.parametrize(("wrong", "resend"), [("push 先", False), ("push 先", True), ("ブランチ", True)])
+@pytest.mark.parametrize(("wrong", "resend"), [("push 先", False), ("push 先", True), ("ブランチ", True), ("先頭", True)])
 def test_a_fix_is_sent_only_to_the_head_of_the_pr(
     repos: Repos, user: Path, tmp_path: Path, capsys, monkeypatch, hub, wrong: str, resend: bool
 ) -> None:
-    """初めの送信でも送り直しでも、push 先か head のブランチが PR と違えば送らない。直して打ち直せば送り直す。"""
+    """初めの送信でも送り直しでも、push 先か、head のブランチか、取得した先頭が PR と違えば送らない。原因を直して再実行すれば送り直す。"""
     state_dir, before, name = tmp_path / "st", _origin(repos), hub.port.repo_name
     if resend:
         with monkeypatch.context() as m:
@@ -272,15 +297,29 @@ def test_a_fix_is_sent_only_to_the_head_of_the_pr(
         if wrong == "push 先":
             m.setattr(git.Git, "push_repos", lambda self, remote: [name, "someone/else"])
         else:
-            m.setattr(hub.port, "read_pr", lambda: threads.ReadPr(f"{name}#{PR}", "feat/other", before, name))
+            branch, head = ("feat/other", before) if wrong == "ブランチ" else (BRANCH, "f" * 40)
+            m.setattr(hub.port, "read_pr", lambda: threads.ReadPr(f"{name}#{PR}", branch, head, name))
         assert _run(capsys, m, Fake(state_dir, FOUND), user)[1]["status"] == "stopped"
     assert _origin(repos) == before
     _run(capsys, monkeypatch, Fake(state_dir, CLEAN), user)
     assert "fix0.txt" in sh(repos.origin, "ls-tree", "--name-only", BRANCH)
 
 
+def test_only_the_recorded_fix_is_resent(repos: Repos, user: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """送れなかった修正の後に作業場所へ積まれたコミットは、送らずに保存する。"""
+    state_dir = tmp_path / "st"
+    with monkeypatch.context() as m:
+        m.setattr(fixer.push, "push_fix", lambda *a, **k: (_ for _ in ()).throw(git.GitError("切れた")))
+        _run(capsys, m, Fake(state_dir, FOUND), user)
+    commit(_work(state_dir), "secret.txt", "未公開", "後から積んだ")
+    assert _run(capsys, monkeypatch, Fake(state_dir, CLEAN), user)[0] == 0
+    published = sh(repos.origin, "ls-tree", "--name-only", BRANCH).split()
+    assert "fix0.txt" in published and "secret.txt" not in published
+    assert [p for p in store.leftover_path(state_dir, PR).rglob("*.patch") if "secret.txt" in p.read_text(encoding="utf-8")]
+
+
 def test_a_fix_refused_for_its_range_is_not_resent(repos: Repos, user: Path, tmp_path: Path, capsys, monkeypatch) -> None:
-    """範囲の外のコミットが混ざって送るのをやめた修正は、打ち直しても送らずに保存し、指摘を未解決へ戻す。"""
+    """範囲の外のコミットが混ざって送るのをやめた修正は、再実行しても送らずに保存し、指摘を未解決へ戻す。"""
     state_dir, before = tmp_path / "st", _origin(repos)
     refused = push.PushResult(False, True, before, "h", push.OUTSIDE_BOUNDARY, ("h",))
     with monkeypatch.context() as m:
@@ -364,9 +403,9 @@ def test_an_ignored_file_at_a_path_removed_from_the_index_is_kept(repos: Repos, 
 
 
 def test_recorded_commits_are_replayed_on_the_tip(repos: Repos, own: git.Git, tmp_path: Path) -> None:
-    commit(own.workdir(), "fix.txt", "直した", "直す")
+    fix = commit(own.workdir(), "fix.txt", "直した", "直す")
     tip = _advance(repos, "theirs.txt", "別のバージョン")
-    got = _sync(own, tmp_path / "keep", resumable=True)
+    got = _sync(own, tmp_path / "keep", fixed=fix)
     assert (got.replayed, got.remote, got.after) == (1, tip, _head(own.workdir()))
     assert (own.workdir() / "fix.txt").is_file() and not (tmp_path / "keep").exists()
 
@@ -374,11 +413,11 @@ def test_recorded_commits_are_replayed_on_the_tip(repos: Repos, own: git.Git, tm
 def test_a_stopped_rebase_is_undone_before_the_replay(repos: Repos, own: git.Git, tmp_path: Path) -> None:
     """載せ直しの途中で止まった作業場所も、途中の rebase を残さずに続ける。"""
     cwd = own.workdir()
-    commit(cwd, "fix.txt", "直した", "直す")
+    fix = commit(cwd, "fix.txt", "直した", "直す")
     tip = _advance(repos, "fix.txt", "別の中身")
     sh(cwd, "fetch", "-q", "origin")
     assert own.attempt("rebase", tip).returncode != 0
-    got = _sync(own, tmp_path / "keep", resumable=True)
+    got = _sync(own, tmp_path / "keep", fixed=fix)
     assert (got.replayed, _head(cwd)) == (0, tip)
     assert own.attempt("rebase", "--abort").returncode != 0 and len(_kept(tmp_path / "keep")) == 1
 
@@ -410,3 +449,19 @@ def test_a_replayed_push_sends_only_the_allowed_commits(repos: Repos, own: git.G
         assert sh(cwd, "show", "-s", "--format=%s", *got.conflicts).strip() == "範囲の外"
     else:
         assert (got.ok, got.rebased, _origin(repos)) == (True, True, _head(cwd))
+
+
+@pytest.mark.parametrize("fetched", ["someone/else", "o/r"])
+def test_a_rejected_push_is_replayed_only_on_the_repository_of_the_pr(repos: Repos, own: git.Git, monkeypatch, fetched: str) -> None:
+    """拒まれた後は、取得元も PR の head のリポジトリのときだけ、確かめたリモートの先頭へ載せ直して送る。"""
+    cwd = own.workdir()
+    base, sha = _head(cwd), commit(cwd, "fix.txt", "直した", "直す")
+    tip = _advance(repos, "theirs.txt", "別のバージョン")
+    monkeypatch.setattr(git.Git, "push_repos", lambda self, remote: ["o/r"])
+    monkeypatch.setattr(git.Git, "remote_repo", lambda self, remote=None: fetched)
+    monkeypatch.setattr(git.Git, "remote", lambda self: pytest.fail("確かめた後にリモートの設定を読み直した"))
+    got = push.push_fix(own, BRANCH, sha, fixed=push.FixedRange(base, sha), to=push.Destination("origin", "o/r"))
+    if fetched == "o/r":
+        assert (got.ok, got.rebased, _origin(repos)) == (True, True, _head(cwd))
+    else:
+        assert (got.ok, got.reason, _origin(repos), _head(cwd)) == (False, push.UNCONFIRMED, tip, sha)

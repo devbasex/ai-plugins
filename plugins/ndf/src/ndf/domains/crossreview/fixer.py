@@ -76,7 +76,7 @@ class FixRun(Protocol):
 
     def round_stem(self, round_no: int, suffix: str) -> Path: ...
 
-    def unsendable(self) -> Optional[str]: ...
+    def destination(self) -> tuple[Optional[push.Destination], str]: ...
 
     def note(self, round_no: int, who: str, result: str, warning: Optional[str] = None) -> None: ...
 
@@ -314,7 +314,8 @@ def check_advanced(run: FixRun, record: dict[str, Any]) -> None:
     fix = record.get("fix")
     if not isinstance(fix, dict):
         return
-    fix[rd.ADVANCED] = run.g.rev_parse("HEAD") != record.get("head")
+    head = run.g.rev_parse("HEAD")
+    fix[rd.ADVANCED], fix[rd.LAST_COMMIT] = head != record.get("head"), head
     if not fix[rd.ADVANCED]:
         run.journal.reopen(store.list_of(fix, "fixed"))
 
@@ -340,15 +341,15 @@ def send_fix(
     if head == reviewed_head:
         return True
     commit = fix.get("commit") if check_commit and isinstance(fix.get("commit"), str) else None
-    refused = run.unsendable() if run.cfg.isolated else None
-    if refused is not None:
-        # 修正の記録は残るので、直して打ち直せば次の起動が送り直す
+    to, refused = run.destination() if run.cfg.isolated else (None, "")
+    if refused:
+        # 修正の記録は残るので、原因を直して再実行すれば次の起動が送り直す
         run.journal.reopen(store.list_of(fix, "fixed"))
         run.note(round_no, "push", "送れない（送り先を確かめられない）", f"round {round_no} の修正を送らなかった: {refused}")
         return False
     # 専用の作業場所からは、この修正の範囲のコミットだけを送る（#4912）
     fixed = push.FixedRange(reviewed_head, head) if run.cfg.isolated else None
-    sent = push.push_fix(run.g, run.cfg.branch, commit, fixed=fixed)
+    sent = push.push_fix(run.g, run.cfg.branch, commit, fixed=fixed, to=to)
     if sent.ok:
         fix["pushed"] = sent.head
         run.sent = str(sent.head)
@@ -361,7 +362,9 @@ def send_fix(
         return True
     run.journal.reopen(store.list_of(fix, "fixed"))
     if sent.reason == push.OUTSIDE_BOUNDARY:
-        fix[rd.REFUSED] = sent.reason
+        fix[rd.WITHHELD] = sent.reason
+    elif sent.head is not None:
+        fix[rd.LAST_COMMIT] = sent.head  # 載せ直した後に送れなければ、載せ直した方
     label = "範囲の外のコミット" if sent.reason == push.OUTSIDE_BOUNDARY else "衝突"
     tail = f"（{label}: {', '.join(sent.conflicts)}）" if sent.conflicts else ""
     run.note(round_no, "push", f"送れない（{sent.reason}）", f"round {round_no} の修正を送れなかった: {sent.reason}{tail}")

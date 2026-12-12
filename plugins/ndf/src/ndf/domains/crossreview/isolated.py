@@ -16,6 +16,7 @@ from typing import NamedTuple, Optional
 
 from ndf.adapters import git
 from ndf.adapters.git_untracked import untracked_in_the_way
+from ndf.core import places
 from ndf.core.converge import workspace, worktree
 from ndf.domains.crossreview import reviewed_pr, store
 from ndf.domains.crossreview.settings import DriveStopped, RunConfig
@@ -45,15 +46,18 @@ def _published(user: git.Git, cfg: RunConfig, remote: str) -> str:
     先頭は次の同期が比較元と一緒に取得するので、手元のリモート追跡参照があれば取得しない。送れなかった修正の記録があるときは、
     古い参照のコミットをその修正と読み違えないように取得する。
     """
-    known = None if reviewed_pr.unsent_fix(cfg) else user.commit_or_none(f"refs/remotes/{remote}/{cfg.branch}")
+    known = None if reviewed_pr.unsent_fix(cfg) is not None else user.commit_or_none(f"refs/remotes/{remote}/{cfg.branch}")
     return known if known is not None else worktree.fetch_head(user, cfg.branch, remote)
 
 
 def _clear(user: git.Git, root: Path, keep: Path) -> None:
-    """使えない作業場所を除く。登録の無いディレクトリは消さずに `keep` へ移す。"""
+    """使えない作業場所を除く。登録の消えた、このリポジトリの作業場所は消さずに `keep` へ移す。このリポジトリの登録を指して
+    いなければ利用者のものかもしれないので、動かさずに `worktree.NotOwned`。"""
     try:
         worktree.resumable(root)
-    except worktree.WorktreeUnregistered:  # 登録のある作業場所は、一時的な git の失敗でも移さない
+    except worktree.WorktreeUnregistered as exc:  # 登録のある作業場所は、一時的な git の失敗でも移さない
+        if exc.points_to is None or exc.points_to.resolve().parent.parent != places.common_dir(user.workdir()):
+            raise worktree.NotOwned(f"{root} に NDF が作ったと確かめられないものがある。移してから再実行する") from exc
         keep.mkdir(parents=True, exist_ok=True)
         root.rename(keep / f"{root.name}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}")
     worktree.sweep_orphans(user)

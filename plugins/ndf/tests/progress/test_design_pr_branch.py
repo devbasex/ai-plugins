@@ -130,3 +130,11 @@ def test_a_push_without_a_branch_is_refused_when_the_plan_is_made(sprint_repo, b
     values = {"repo": str(sprint_repo), "worktree": str(sprint_repo), "branch": BRANCH, "remote": "origin", "push_branches": branches}
     with pytest.raises(route.RouteError, match="push_branches"):
         route.render(route.templates()["implementation-plan"], values)
+
+
+def test_braces_in_a_branch_name_are_not_read_as_a_placeholder(sprint_repo):
+    """git が受けるブランチ名の波括弧を、差し込みとしてもう一度読まない。"""
+    values = {"repo": str(sprint_repo), "worktree": str(sprint_repo), "branch": BRANCH, "remote": "origin"}
+    names = ["feature/{{branch}}", "feature/{{topic}}"]
+    plan = route.render(route.templates()["implementation-plan"], {**values, "push_branches": names})
+    assert _pushed(next(s for s in plan["steps"] if s["id"] == "push")) == names

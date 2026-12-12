@@ -48,8 +48,6 @@ WORK_NAME = "work-pr{pr}"
 LEFTOVER_NAME = "leftover-pr{pr}"
 # 専用の作業場所の lock に書く作業の名前
 WORK_TOOL = cli.tool_of(f"{__package__}.cli")
-# 掃除で消さずに移す、NDF が作ったと確かめられないディレクトリの保存先（配置の根から。PR ごと）
-KEPT_DIR = "kept/pr-{pr}"
 # 配置の根からの、PR の保存先・番号の対応のファイル・ロックのファイルの相対パス
 PR_DIR = "pr-{pr}"
 ALIAS_NAME = "aliases/pr-{pr}.json"
@@ -508,49 +506,53 @@ def _try_lock(path: Path) -> Optional[int]:
     return fd
 
 
-def _release_work(work: Path, origin: int) -> bool:
-    """専用の作業場所の登録を外す。登録が無くて NDF が作ったと確かめられなければ、何もせずに偽。登録があるのに NDF の lock で
-    ないか、外せなければ `OSError`（保存先ごと残す）。"""
+def _landed_commits(data: Mapping[str, Any]) -> set[str]:
+    """状態の記録にある、PR に届いたコミット（読んだ head と、送った修正）。"""
+    rounds = [r for r in list_of(data, ROUNDS) if isinstance(r, dict)]
+    fixes = [f for r in rounds for f in (r.get("fix"), *list_of(r, "test_fixes")) if isinstance(f, dict)]
+    return {str(c) for c in (*(r.get("head") for r in rounds), *(f.get("pushed") for f in fixes)) if c}
+
+
+def _not_ours(directory: Path, origin: int) -> Optional[str]:
+    """保存先を消すと失う、NDF が作ったと確かめられないものと、専用の作業場所にしか無い変更の説明（無ければ None）。"""
+    work = work_path(directory, origin)
+    moved = sorted(leftover_path(directory, origin).glob(f"{work.name}-*"))
+    if moved:
+        return f"NDF が作ったと確かめられないディレクトリ {', '.join(map(str, moved))} がある"
     if not work.exists():
-        return True
-    try:
-        worktree.registration(work)
-    except worktree.WorktreeUnregistered:  # noqa: NDF401 ファイル: 登録の無いディレクトリは、呼び手が消さずに移す
-        return False
+        return None
     try:
         repo = git.Git(places.main_dir(work))
-        if not workspace.owned(repo, work, tool=WORK_TOOL, pr=origin):
-            raise OSError(f"{work} は NDF が作った専用の作業場所でない")
-        done = workspace.release_workspace(repo, work)
+        if not workspace.made_by_ndf(repo, work, tool=WORK_TOOL, pr=origin):
+            return f"{work} は NDF が作った専用の作業場所と確かめられない"
+        own = git.Git(work)
+        if own.run("status", "--porcelain").strip():
+            return f"専用の作業場所 {work} に、コミットしていない変更かファイルがある"
+        head = own.rev_parse("HEAD")
+        sent = head in _landed_commits(read_state(state_pr(directory, origin)))
+        if not sent and own.run("rev-list", "-n", "1", head, "--not", "--remotes").strip():
+            return f"専用の作業場所 {work} に、送っていないコミットがある"
+    except (git.GitError, places.PlaceError, worktree.WorktreeUnregistered, StateBroken) as exc:
+        return f"{work} が NDF の作ったもので、残す変更が無いと確かめられない: {exc}"
+    return None
+
+
+def _release_work(work: Path) -> None:
+    """確かめた専用の作業場所の登録を外す。外せなければ `OSError`。"""
+    if not work.exists():
+        return
+    try:
+        done = workspace.release_workspace(git.Git(places.main_dir(work)), work)
     except (git.GitError, places.PlaceError) as exc:
         raise OSError(f"専用の作業場所 {work} を外せない: {exc}") from exc
     if not done.removed:
         raise OSError(f"専用の作業場所 {work} を外せない: {done.reason}")
-    return True
 
 
-def _keep_unowned(layout: Layout, origin: int, found: list[Path]) -> Optional[str]:
-    """NDF が作ったと確かめられないディレクトリ `found` を掃除の対象の外へ移し、人へ知らせる文を返す（無ければ None）。"""
-    if not found:
-        return None
-    kept = layout.base / KEPT_DIR.format(pr=origin)
-    kept.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    for path in found:
-        path.rename(kept / f"{path.name}-{stamp}")
-    return f"PR #{origin} の古い状態の保存先に、NDF が作ったと確かめられないディレクトリがあったので {kept} へ移した。要らなければ消す"
-
-
-def _delete_pr(layout: Layout, origin: int) -> Optional[str]:
-    """専用の作業場所の登録 → 保存先 → 番号の対応 → ロックのファイルの順に消す（途中で止まれば次の起動で再び候補になる）。
-
-    登録の無い作業場所と、作り直すときに退避したもの（`isolated`）は、利用者のファイルかもしれないので消さずに移し、その文を返す。
-    """
-    directory = layout.pr_dir(origin)
-    work = work_path(directory, origin)
-    unowned = [] if _release_work(work, origin) else [work]
-    note = _keep_unowned(layout, origin, [*unowned, *sorted(leftover_path(directory, origin).glob(f"{work.name}-*"))])
-    shutil.rmtree(directory)
+def _delete_pr(layout: Layout, origin: int) -> None:
+    """専用の作業場所の登録 → 保存先 → 番号の対応 → ロックのファイルの順に消す（途中で止まれば次の起動で再び候補になる）。"""
+    _release_work(work_path(layout.pr_dir(origin), origin))
+    shutil.rmtree(layout.pr_dir(origin))
     for alias in layout.base.glob(ALIAS_NAME.format(pr="*")):
         try:
             owner = read_object(alias).get(ORIGIN_KEY)
@@ -559,11 +561,10 @@ def _delete_pr(layout: Layout, origin: int) -> Optional[str]:
         if owner == origin:
             alias.unlink(missing_ok=True)
     layout.lock_path(origin).unlink(missing_ok=True)
-    return note
 
 
 def _sweep_pr_dir(layout: Layout, origin: int, now: datetime, keep: timedelta, pr_closed: Callable[[int], Optional[bool]]) -> Optional[str]:
-    """保存先 1 つの掃除。消さずに移したものがあれば、人へ知らせる文を返す。"""
+    """保存先 1 つの掃除。人が決めるものが残っていれば、何も動かさずに知らせる文を返す（次に確かめるのは同じ日数の後）。"""
     directory = layout.pr_dir(origin)
     if _recent(_updated(directory), now, keep) or _recent(_checked(directory), now, keep):
         return None
@@ -575,16 +576,19 @@ def _sweep_pr_dir(layout: Layout, origin: int, now: datetime, keep: timedelta, p
             current = _ref_of(directory, read_object(directory / STATE_NAME.format(pr=origin)), origin).current_pr
         except StateBroken:
             current = origin  # 今の番号を読めなければ元の番号の PR で決める
-        if pr_closed(current) is True:
-            return _delete_pr(layout, origin)
-        write_object(directory / SWEPT_NAME, {SWEPT_AT: now.isoformat()})
-        return None
+        closed = pr_closed(current) is True
+        kept = _not_ours(directory, origin) if closed else None
+        if closed and kept is None:
+            _delete_pr(layout, origin)
+        else:
+            write_object(directory / SWEPT_NAME, {SWEPT_AT: now.isoformat()})
+        return kept and f"閉じた PR #{origin} の古い状態の保存先 {directory} を消さずに残した。{kept}。必要なものを移してから消す"
     finally:
         _release(fd)
 
 
 def sweep(layout: Layout, now: datetime, pr_closed: Callable[[int], Optional[bool]]) -> list[str]:
-    """最後の更新から保持の日数を過ぎ、`pr_closed` が真を返した PR の保存先を消し、消せなかった・消さずに移した注意を返す。閉じていないか読めない
+    """最後の更新から保持の日数を過ぎ、`pr_closed` が真を返した PR の保存先を消し、消せなかった・残した注意を返す。閉じていないか読めない
     （偽か None）保存先は照会の日時を書き、同じ日数が過ぎるまで照会しない。`--state-dir` の配置は掃除しない。"""
     if layout.explicit:
         return []

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Optional
 
 from ndf.adapters import git, git_untracked
+from ndf.core import places
 from ndf.core.converge import worktree
 
 # 載せ直さない残りを保存するディレクトリの中の名前
@@ -35,7 +36,7 @@ def detached_workspace(repo: git.Git, root: Path, head: str, *, tool: str, pr: i
     （同期が中身を消すので、NDF が作ったものだけを使う）。
     """
     if worktree.resumable(root):
-        if not owned(repo, root, tool=tool, pr=pr):
+        if not made_by_ndf(repo, root, tool=tool, pr=pr):
             raise worktree.NotOwned(f"{root} は {worktree.lock_reason(tool, pr)} のために作った作業場所でない。移してから流し直す")
     else:
         root.parent.mkdir(parents=True, exist_ok=True)
@@ -44,9 +45,21 @@ def detached_workspace(repo: git.Git, root: Path, head: str, *, tool: str, pr: i
     return git.Git(root)
 
 
-def owned(repo: git.Git, root: Path, *, tool: str, pr: int) -> bool:
-    """`root` が、作業のキー（`tool`・`pr`）の lock を掛けて `repo` に登録した作業場所か（通常の clone は登録に無いか lock が無い）。"""
-    return worktree.lock_of(repo, root) == worktree.lock_reason(tool, pr)
+def made_by_ndf(repo: git.Git, root: Path, *, tool: str, pr: int) -> bool:
+    """`root` が、作業のキー（`tool`・`pr`）の lock を掛けて `repo` に登録した作業場所か。
+
+    `root` の `.git` が指す管理情報から読む。登録の一覧のパスだけで見ると、古い登録を残したまま通常の clone に置き換わった
+    場所を、NDF が作ったものと読む。
+    """
+    gitdir = worktree.registration(root).gitdir.resolve()
+    if gitdir.parent.parent != places.common_dir(repo.workdir()):
+        return False
+    try:
+        back = (gitdir / "gitdir").read_text(encoding="utf-8").strip()
+        lock = (gitdir / "locked").read_text(encoding="utf-8").strip()
+    except OSError:  # noqa: NDF401 ファイル: lock が無ければ、NDF が作ったと確かめられない
+        return False
+    return (gitdir / back).resolve() == (root / ".git").resolve() and worktree.parse_holder(lock).key == worktree.lock_reason(tool, pr)
 
 
 def release_workspace(repo: git.Git, root: Path) -> worktree.Release:
@@ -113,11 +126,12 @@ def _replay(g: git.Git, tip: str, before: str) -> Optional[int]:
 
 
 def sync_clean(
-    g: git.Git, head_branch: str, remote: str, keep: Path, *, base_branch: Optional[str] = None, resumable: bool = False
+    g: git.Git, head_branch: str, remote: str, keep: Path, *, base_branch: Optional[str] = None, fixed: Optional[str] = None
 ) -> worktree.SyncResult:
     """専用の作業場所 `g` を PR のブランチの先頭へ合わせる。止まらずに、残りを保存するか載せ直す。
 
-    `resumable`（送れなかった修正の記録がある）が真なら、先頭に無いコミットを先頭の上へ載せ直す（`replayed` がその数）。
+    `fixed`（記録のある、送れなかった修正の最後のコミット）があれば、そこまでの先頭に無いコミットだけを先頭の上へ載せ直す
+    （`replayed` がその数）。その後に積まれたコミットは載せ直さない。
     載せ直さないコミット・追跡ファイルの未コミットの変更・未追跡のファイルは、`keep` の下の日時のディレクトリへ保存して外す。
     無視するファイルは、先頭が追跡するパスと重なるものだけを保存して外し、ほかは残す。`base` は同じ取得で得た
     `base_branch` の先頭。残りが無く HEAD が先頭と同じなら、何も書き換えない。
@@ -126,7 +140,9 @@ def sync_clean(
     tip, base = worktree.fetch_tips(g, head_branch, remote, base_branch)
     before, top = g.rev_parse("HEAD"), g.workdir()
     dirty = worktree.dirty_tracked(g)
-    ahead = before != tip and bool(g.run("rev-list", "-n", "1", f"{tip}..{before}").strip())
+    known = g.commit_or_none(fixed) if fixed is not None else None
+    others_than = [f"^{c}" for c in (tip, known) if c is not None]
+    extra = before not in (tip, known) and bool(g.run("rev-list", "-n", "1", before, *others_than).strip())
     others = git_untracked.untracked_paths(g)
     loose = git_untracked.untracked_paths(g, ignored=False) if others else []
     rewinds = before != tip or bool(dirty)
@@ -144,13 +160,13 @@ def sync_clean(
         _copy(top / name, leftover() / UNTRACKED_DIR / name)
     for name in blocking:
         _remove(top / name)
-    if ahead and not resumable:
+    if extra:
         _save_commits(g, tip, before, leftover())
     if rewinds:
         g.run("reset", "--hard", tip)
     if loose:
         g.run("clean", "-q", "-fd")
-    replayed = _replay(g, tip, before) if ahead and resumable else 0
-    if replayed is None:
-        _save_commits(g, tip, before, leftover())
+    replayed = _replay(g, tip, known) if known is not None else 0
+    if replayed is None and known is not None:
+        _save_commits(g, tip, known, leftover())
     return worktree.SyncResult(before, g.rev_parse("HEAD") if replayed else tip, 0 if replayed is None else replayed, (), tip, base)
