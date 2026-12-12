@@ -21,7 +21,7 @@ NOT_ANCESTOR = "not_ancestor"
 DIVERGED = "diverged"
 REJECTED_TWICE = "rejected_twice"
 OUTSIDE_BOUNDARY = "outside_boundary"
-# 確かめた URL から取得した先頭を置く参照（`refs/worktree/` は作業場所ごとで、ほかのセッションの取得と取り合わない）
+# `fetch --porcelain` の無い Git（2.41 未満）で、確かめた URL から取得した先頭を置く参照（`refs/worktree/` は作業場所ごとで、ほかのセッションの取得と取り合わない）
 FETCHED_REF = "refs/worktree/push-target"
 
 
@@ -81,9 +81,15 @@ def _rejected_or_raise(done: git.Completed) -> None:
 
 
 def _fetch_from(g: git.Git, url: str, head_branch: str) -> str:
-    """確かめた URL から PR のブランチを取得し、その先頭を返す。リモートとの通信は Git のバージョンによらず 1 回
-    （`git_remote.fetch_ref` は、`fetch --porcelain` の無い 2.41 未満で 2 回になる）。"""
-    done = g.fetch(url, f"+{git.HEADS}{head_branch}:{FETCHED_REF}")
+    """確かめた URL から PR のブランチを取得し、その先頭を返す。リモートとの通信は Git のバージョンによらず 1 回。
+
+    SHA は取得の出力から読む。`fetch --porcelain` の無い Git（2.41 未満）だけ、作業場所ごとの参照へ取得して読み直す
+    （`git_remote.fetch_ref` の代わりの経路は通信が 2 回になる）。"""
+    ref = f"{git.HEADS}{head_branch}"
+    fetched = git_remote.fetch_porcelain(g, url, ref)
+    if fetched is not None:
+        return fetched
+    done = g.fetch(url, f"+{ref}:{FETCHED_REF}")
     if done.returncode != 0:
         raise git.GitError(f"載せ直す先頭（{head_branch}）の取得に失敗: {git.mask_urls(done.stderr.strip())}")
     return g.rev_parse(FETCHED_REF)

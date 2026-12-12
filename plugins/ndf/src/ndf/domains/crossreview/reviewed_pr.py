@@ -173,51 +173,20 @@ class Based(NamedTuple):
     remote: str
 
 
-class UnsentFix(NamedTuple):
-    """送っていない修正の範囲。`reported` なら、`fixed.sha` は NDF が読んだ HEAD でなく修正担当の報告した値。"""
+def unsent_fix(cfg: RunConfig) -> Optional[push.FixedRange]:
+    """前の起動が送っていない、載せ直して送ってよい修正の範囲（無ければ None）。NDF が修正担当の起動の前後に読んで状態ファイルへ
+    記録した範囲だけを返す。
 
-    fixed: push.FixedRange
-    reported: bool
-
-
-def _reported_fix(cfg: RunConfig, ref: store.StateRef) -> dict[str, Any]:
-    """読み込んでいない修正の結果ファイルの、修正担当が報告したコミットだけ。NDF が記録するキー（範囲など）が書いてあっても使わない。
-    無いか、読めないか、別の PR の結果なら空（後の読み込みが理由を示して止める）。"""
-    pending = store.pending_fix_result(cfg.state_dir, ref)
-    try:
-        return {"commit": store.read_fix_result(pending, ref).get("commit")} if pending is not None else {}
-    except (store.StateBroken, store.FixResultMismatch):  # 後の読み込みが理由を示して止める
-        return {}
-
-
-def unsent_fix(cfg: RunConfig) -> Optional[UnsentFix]:
-    """前の起動が送っていない、載せ直して送ってよい修正の範囲（無ければ None）。記録が無ければ、読み込んでいない修正の結果ファイル
-    から読む（修正担当が書くので `_reported_fix` の値だけを使う）。範囲の外のコミットが混ざって送るのをやめた修正（`rd.WITHHELD`）は、載せ直すと次の範囲に入るので含めない。"""
-    ref = store.state_pr(cfg.state_dir, cfg.pr)
-    last = store.last_round(store.read_state(ref))
-    fix, start = last.get("fix"), last.get("head")
-    if not isinstance(fix, dict) or "pushed" in fix:
-        # 同じラウンドで送った修正があれば、読み込んでいない修正はその後から始まっている
-        landed = [f["pushed"] for f in (fix, *store.list_of(last, "test_fixes")) if isinstance(f, dict) and "pushed" in f]
-        start = landed[-1] if landed else start
-        fix = _reported_fix(cfg, ref)
-    if rd.WITHHELD in fix or fix.get(rd.ADVANCED) is False:
+    記録する前に止まった修正（読み込んでいない結果ファイルだけがあるもの）は、報告されたコミットまでの間に修正担当以外の
+    コミットが無いと確かめられないので返さない（同期がコミットを退避し、指摘は未解決へ戻る）。範囲の外のコミットが混ざって
+    送るのをやめた修正（`rd.WITHHELD`）も、載せ直すと次の範囲に入るので返さない。"""
+    fix = store.last_round(store.read_state(store.state_pr(cfg.state_dir, cfg.pr))).get("fix")
+    if not isinstance(fix, dict) or "pushed" in fix or rd.WITHHELD in fix or fix.get(rd.ADVANCED) is False:
         return None
-    reported = not (fix.get(rd.START_COMMIT) and fix.get(rd.LAST_COMMIT))
-    base, sha = (start, fix.get("commit")) if reported else (fix[rd.START_COMMIT], fix[rd.LAST_COMMIT])
+    base, sha = fix.get(rd.START_COMMIT), fix.get(rd.LAST_COMMIT)
     if not (isinstance(base, str) and base and isinstance(sha, str) and sha):
         return None
-    return UnsentFix(push.FixedRange(base, sha), reported)
-
-
-def _resendable(cfg: RunConfig, g: git.Git) -> Optional[push.FixedRange]:
-    """専用の作業場所 `g` で載せ直す範囲。修正担当の報告したコミットは、この作業場所の HEAD の履歴にあるときだけ使う
-    （オブジェクトは利用者の作業場所と共有なので、あるだけでは利用者の別のブランチのコミットと区別できない）。"""
-    unsent = unsent_fix(cfg)
-    if unsent is None or not unsent.reported:
-        return unsent and unsent.fixed
-    sha = g.commit_or_none(unsent.fixed.sha)
-    return unsent.fixed._replace(sha=sha) if sha is not None and g.is_ancestor(sha, "HEAD") else None
+    return push.FixedRange(base, sha)
 
 
 def synced_base(cfg: RunConfig, g: git.Git, reader_for: Optional[Callable[[int], threads.Reader]]) -> Based:
@@ -229,7 +198,7 @@ def synced_base(cfg: RunConfig, g: git.Git, reader_for: Optional[Callable[[int],
     専用の作業場所（`cfg.isolated`）は `workspace.sync_clean` で同期し、送れなかった修正の記録があるときだけ前の修正を載せ直す。
     """
     remote = g.remote()
-    fixed = _resendable(cfg, g) if cfg.isolated else None
+    fixed = unsent_fix(cfg) if cfg.isolated else None
 
     def sync(branch: str) -> worktree.SyncResult:
         if cfg.isolated:

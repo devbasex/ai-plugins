@@ -56,22 +56,30 @@ def fetched_shas(porcelain: str) -> list[str]:
     return [parts[2] for parts in (line.split(" ") for line in porcelain.splitlines()) if len(parts) == 4 and parts[3] == "FETCH_HEAD"]
 
 
+def fetch_porcelain(g: Git, remote: str, ref: str) -> Optional[str]:
+    """`ref`（`refs/...` の完全な名前）を `--porcelain` で 1 回取得し（`Git.fetch_reported`）、出力の `FETCH_HEAD` の行の SHA を返す。
+
+    `--porcelain` を知らない Git（2.41 未満）なら、通信をせずに None（代わりの経路は呼び手が決める）。取得できないか SHA を
+    読めなければ `GitError`。"""
+    done = g.fetch_reported(remote, ref)
+    if done.returncode == USAGE_ERROR and "porcelain" in done.stderr:
+        return None
+    if done.returncode != 0:
+        raise GitError(f"{mask_urls(remote)} の {ref} の取得に失敗した: {mask_urls(done.stderr.strip())}")
+    fetched = fetched_shas(done.stdout)
+    if len(fetched) != 1:
+        raise GitError(f"{mask_urls(remote)} の {ref} を取得したが、取得した SHA を読めない")
+    return fetched[0]
+
+
 def fetch_ref(g: Git, remote: str, ref: str) -> str:
     """リモート `remote` の参照 `ref`（`refs/...` の完全な名前）を取得し、取得した SHA を返す。
 
-    取得先を持たない refspec を `--porcelain` で 1 回取得し（`Git.fetch_reported`）、出力の `FETCH_HEAD` の行から SHA を読む。
-    `--porcelain` を知らない Git（2.41 未満）では、`ls-remote` で `ref` と名前が同じ行の SHA を読み、その SHA を取得する（PR 5177 の r7-2・
-    PR 5319 の r4-5）。取得できない・SHA を読めない・`ref` が無ければ `GitError`、代わりの経路の取得をリモートが受けなければ
-    Git の要件を書いた `FetchUnsupported`。"""
-    done = g.fetch_reported(remote, ref)
-    if done.returncode == USAGE_ERROR and "porcelain" in done.stderr:
-        return _fetch_by_sha(g, remote, ref)
-    if done.returncode != 0:
-        raise GitError(f"{remote} の {ref} の取得に失敗した: {mask_urls(done.stderr.strip())}")
-    fetched = fetched_shas(done.stdout)
-    if len(fetched) != 1:
-        raise GitError(f"{remote} の {ref} を取得したが、取得した SHA を読めない")
-    return fetched[0]
+    取得は `fetch_porcelain` の 1 回で済む。`--porcelain` を知らない Git（2.41 未満）では、`ls-remote` で `ref` と名前が同じ
+    行の SHA を読み、その SHA を取得する（PR 5177 の r7-2・PR 5319 の r4-5）。取得できない・SHA を読めない・`ref` が無ければ
+    `GitError`、代わりの経路の取得をリモートが受けなければ Git の要件を書いた `FetchUnsupported`。"""
+    fetched = fetch_porcelain(g, remote, ref)
+    return fetched if fetched is not None else _fetch_by_sha(g, remote, ref)
 
 
 def _fetch_by_sha(g: Git, remote: str, ref: str) -> str:

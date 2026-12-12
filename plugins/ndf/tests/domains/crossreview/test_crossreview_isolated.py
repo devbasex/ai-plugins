@@ -209,7 +209,7 @@ def test_a_lost_fix_returns_its_findings_to_the_fixer(repos: Repos, user: Path, 
 
 
 def test_sweeping_the_state_unregisters_the_workspace(repos: Repos, user: Path, tmp_path: Path) -> None:
-    """古い PR の保存先を消すとき、専用の作業場所の登録も外す。Git が無視する、作り直せる生成物は掃除を止めない。"""
+    """古い PR の保存先を消すとき、専用の作業場所の登録も外す。Git が無視する、Tool のキャッシュのファイルは掃除を止めない。"""
     layout = store.layout_for(None, "o/r", repos.main)
     work = _work(layout.pr_dir(PR))
     workspace.detached_workspace(git.Git(user), work, "HEAD", tool="cross-review", pr=PR)
@@ -232,6 +232,8 @@ def _sweep_later(layout: store.Layout) -> list[str]:
         "未追跡のファイル",
         "生成物の名前の下",
         "無視するファイル",
+        "無視する .venv の中",
+        "キャッシュのディレクトリの中",
         "未コミットの変更",
         "送っていないコミット",
     ],
@@ -248,9 +250,10 @@ def test_sweeping_leaves_what_only_a_person_can_discard(repos: Repos, user: Path
     else:
         workspace.detached_workspace(git.Git(user), place, "HEAD", tool="cross-review", pr=PR)
     name = {"未コミットの変更": "doc.md", "生成物の名前の下": "node_modules/mine.txt"}.get(held, "mine.txt")
+    name = {"無視する .venv の中": ".venv/mine.txt", "キャッシュのディレクトリの中": "__pycache__/mine.txt"}.get(held, name)
     (place / name).parent.mkdir(exist_ok=True)
-    if held == "無視するファイル":
-        _ignore(place, name)
+    if held in ("無視するファイル", "無視する .venv の中", "キャッシュのディレクトリの中"):
+        _ignore(place, name.split("/")[0])
     if held == "送っていないコミット":
         commit(place, name, "手元の中身", "手元だけ")
     else:
@@ -361,6 +364,24 @@ def test_a_fix_refused_for_its_range_is_not_resent(repos: Repos, user: Path, tmp
     assert len(list(store.leftover_path(state_dir, PR).rglob("*.patch"))) == 1
 
 
+def test_a_fix_stopped_before_its_record_is_kept_and_not_sent(repos: Repos, user: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """NDF が範囲を記録する前に止まった修正は、結果ファイルがあっても送らずに保存し、指摘を未解決へ戻す。"""
+    state_dir, before = tmp_path / "st", _origin(repos)
+    with monkeypatch.context() as m:
+        m.setattr(fixer, "take_fix", lambda *a, **k: (_ for _ in ()).throw(git.GitError("切れた")))
+        assert _run(capsys, m, Fake(state_dir, FOUND), user)[1]["status"] == "stopped"
+    resend, seen = drive._resend, []
+
+    def observed(run, synced):
+        resend(run, synced)
+        seen.append((run.journal.rows["r1-1"]["outcome"], _origin(repos)))
+
+    monkeypatch.setattr(drive, "_resend", observed)
+    _run(capsys, monkeypatch, Fake(state_dir, CLEAN), user)
+    assert seen == [(fin.UNRESOLVED, before)]
+    assert len(list(store.leftover_path(state_dir, PR).rglob("*.patch"))) == 1
+
+
 # --- 同期（`workspace.sync_clean`） -------------------------------------------------------------
 
 
@@ -455,28 +476,15 @@ def test_a_range_that_does_not_descend_from_its_start_is_not_replayed(repos: Rep
     assert _head(cwd) == tip
 
 
-@pytest.mark.parametrize("mine", [False, True])
-def test_a_reported_commit_is_resent_only_from_the_workspace_history(
-    repos: Repos, user: Path, own: git.Git, monkeypatch, mine: bool
-) -> None:
-    """結果ファイルの報告したコミットは、専用の作業場所の履歴にあるときだけ載せ直す（利用者の別のブランチのコミットを公開しない）。"""
-    base = _head(own.workdir())
-    sha = commit(user if mine else own.workdir(), "fix.txt", "中身", "報告されたコミット")
-    unsent = reviewed_pr.UnsentFix(push.FixedRange(base, sha), reported=True)
-    monkeypatch.setattr(reviewed_pr, "unsent_fix", lambda cfg: unsent)
-    assert reviewed_pr._resendable(None, own) == (None if mine else unsent.fixed)
-
-
-@pytest.mark.parametrize("pr", [PR, PR + 1])
-def test_only_the_reported_commit_is_read_from_the_result_file(tmp_path: Path, pr: int) -> None:
-    """結果ファイルに NDF の記録のキーが書いてあっても、報告されたコミットだけを読む。別の PR の結果は読まない。"""
+def test_only_the_range_recorded_by_ndf_is_resent(tmp_path: Path) -> None:
+    """送り直す範囲は状態ファイルの記録だけから読む。読み込んでいない結果ファイルは、範囲のキーが書いてあっても使わない。"""
     ref = store.state_pr(tmp_path, PR)
-    store.write_object(ref.path, {"pr": PR, "rounds": [{"round": 1, "head": "h0"}]})
-    forged = {rd.START_COMMIT: "s1", rd.LAST_COMMIT: "secret"}
-    store.write_object(store.fix_result_path(tmp_path, ref), {"pr": pr, "commit": "c1", **forged})
-    want = reviewed_pr.UnsentFix(push.FixedRange("h0", "c1"), reported=True) if pr == PR else None
     cfg = settings.RunConfig(tmp_path, BRANCH, "main", PR, tmp_path, False, ("codex",))
-    assert reviewed_pr.unsent_fix(cfg) == want
+    store.write_object(store.fix_result_path(tmp_path, ref), {"pr": PR, "commit": "c1", rd.START_COMMIT: "s1", rd.LAST_COMMIT: "secret"})
+    recorded = {"commit": "c1", rd.START_COMMIT: "h0", rd.LAST_COMMIT: "c1"}
+    for fix, want in (({}, None), ({"fix": {"commit": "c1"}}, None), ({"fix": recorded}, push.FixedRange("h0", "c1"))):
+        store.write_object(ref.path, {"pr": PR, "rounds": [{"round": 1, "head": "h0", **fix}]})
+        assert reviewed_pr.unsent_fix(cfg) == want
 
 
 def test_the_range_is_checked_with_two_local_reads(repos: Repos, own: git.Git, tmp_path: Path, monkeypatch) -> None:
@@ -534,7 +542,10 @@ def test_a_replayed_push_sends_only_the_allowed_commits(repos: Repos, own: git.G
         assert (got.ok, got.rebased, _origin(repos)) == (True, True, _head(cwd))
 
 
-def test_the_confirmed_url_is_used_for_the_push_and_the_replay(repos: Repos, own: git.Git, tmp_path: Path, monkeypatch) -> None:
+@pytest.mark.parametrize("porcelain", [True, False])
+def test_the_confirmed_url_is_used_for_the_push_and_the_replay(
+    repos: Repos, own: git.Git, tmp_path: Path, monkeypatch, porcelain: bool
+) -> None:
     """確かめた後にリモートの設定が変わっても、送信も拒まれた後の取得も確かめた URL で行い、手元のタグを送らない。"""
     cwd = own.workdir()
     base, sha = _head(cwd), commit(cwd, "fix.txt", "直した", "直す")
@@ -542,11 +553,15 @@ def test_the_confirmed_url_is_used_for_the_push_and_the_replay(repos: Repos, own
     sh(cwd, "config", "push.followTags", "true")
     _advance(repos, "theirs.txt", "別のバージョン")
     sh(cwd, "remote", "set-url", "origin", str(tmp_path / "elsewhere"))
+    if not porcelain:
+        unknown = git.Completed(git_remote.USAGE_ERROR, "", "error: unknown option `porcelain'")
+        monkeypatch.setattr(git.Git, "fetch_reported", lambda self, remote, *refspecs: unknown)
     calls = count_git(monkeypatch)
     got = push.push_fix(own, BRANCH, sha, fixed=push.FixedRange(base, sha), to=str(repos.origin))
     assert (got.ok, got.rebased, _origin(repos)) == (True, True, _head(cwd))
     assert sh(repos.origin, "tag") == "" and not {"remote", "ls-remote"} & {c[0] for c in calls}
-    # 2.41 未満の Git に無いオプションに頼らず、取得は 1 回で済む
+    # 取得は 1 回で済み、参照を読み直すのは `--porcelain` の無い Git だけ
     [fetched] = [c for c in calls if c[0] == "fetch"]
-    assert "--porcelain" not in fetched
+    reread = [c for c in calls if c[0] == "rev-parse" and push.FETCHED_REF in c[-1]]
+    assert ("--porcelain" in fetched, len(reread)) == ((True, 0) if porcelain else (False, 1))
     assert all("--recurse-submodules=no" in c for c in calls if c[0] == "push")
