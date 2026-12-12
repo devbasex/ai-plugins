@@ -15,7 +15,7 @@ from ndf.domains.crossrefactor import final_gate, launch, local_gate, prompt_dec
 from ndf.domains.crossrefactor.drive_types import DriveStopped, Finish, _Run
 from ndf.testing import declared, means
 
-# 最終ゲートの修正担当を 1 回起動して結果を返す（工程の起点の記録は呼び手が行う）
+# 最終ゲート修正担当を 1 回起動して結果を返す（工程の起点の記録は呼び手が行う）
 Starter = Callable[[_Run, launch.Request], Optional[dict[str, Any]]]
 
 
@@ -84,7 +84,7 @@ def gate_text(final: Mapping[str, Any]) -> str:
     return f"最終ゲートを通った（必須のチェック {', '.join(checks)} が通った）" if checks else "最終ゲートを通った"
 
 
-def plan_comment(run: _Run, outcome: str) -> str:
+def post_plan_comment(run: _Run, outcome: str) -> str:
     """リファクタリング計画のコメントを書く。前に書いた本文と同じなら書かない。書けなくても結果は変えない。"""
     if "items" not in run.state:
         return "skipped"
@@ -102,11 +102,11 @@ def plan_comment(run: _Run, outcome: str) -> str:
     return "written"
 
 
-def publish(run: _Run, finish: Finish) -> Finish:
+def publish_report(run: _Run, finish: Finish) -> Finish:
     """結果の出口（完了・止まった）で、計画のコメントを書き、完了報告を logs へ置く。"""
     outcome = "完了" if finish.kind == "ok" else f"止まった（{finish.kind}: {finish.detail}）"
     report = run.ws.logs / "report.md"
     report.parent.mkdir(parents=True, exist_ok=True)
     report.write_text(report_decide.report(run.cfg.pr, run.state, outcome), encoding="utf-8")
-    metrics = {**finish.metrics, "report": str(report), "plan_comment": plan_comment(run, outcome)}
+    metrics = {**finish.metrics, "report": str(report), "plan_comment": post_plan_comment(run, outcome)}
     return Finish(finish.kind, finish.detail, finish.items, metrics, finish.notes)

@@ -576,7 +576,7 @@ def _items(run: _Run) -> None:
 
 
 def _start_fix(run: _Run, req: launch.Request) -> Optional[dict[str, Any]]:
-    """最終ゲートの修正担当を、工程の起点を記録してから起動する（`closing.Starter`）。"""
+    """最終ゲート修正担当を、工程の起点を記録してから起動する（`closing.Starter`）。"""
     _record_phase(run, req.phase)
     return _launch(run, req)
 
@@ -840,8 +840,8 @@ def _drive_held(cfg: RunConfig, ports: Ports, repo: git.Git, root: Path) -> Fini
         # テストのスロットの待ちの諦めとメモリの停止は、落ちたテストに数えずに停止理由にする（状態ファイルは残す）
         kind, detail = (exc.kind, exc.detail) if isinstance(exc, DriveStopped) else (exc.cause, exc.summary())
         counts = items_decide.counts(run.state["items"]) if "items" in run.state else {}
-        return closing.publish(run, Finish(kind, detail, metrics={**counts, **_step_metrics(run)}))
-    finish = closing.publish(run, _summary(run))
+        return closing.publish_report(run, Finish(kind, detail, metrics={**counts, **_step_metrics(run)}))
+    finish = closing.publish_report(run, _summary(run))
     # 配分の履歴は最終ゲートを通った実行だけを足す（止まった実行は足さない）
     allocation.record_run(run.work, run.state, _now())
     run.state["done"] = _done(run, finish)
