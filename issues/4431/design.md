@@ -127,12 +127,14 @@ graph TD
   - 見送りの理由（`reason`）
   - cross-review の担当が書く `fixed_part`・`deferred_part`
 
-  そのため、これらの欄が NDF の記録に初めて保存される箇所で、既存の 2 つの秘匿処理を両方通す。
+  そのため、この設計では、これらの欄が NDF の記録に初めて保存される箇所で、次の 2 種類を伏せる。
 
-  | 秘匿処理 | 伏せるもの |
+  | 伏せるもの | 範囲 |
   | --- | --- |
-  | `run_log.redact` | 秘密の環境変数の値とトークンの形 |
-  | `publish.Publisher.guarded`（`assume_public=True`） | 非公開のリポジトリへの参照。公開の書き先と同じく伏せる |
+  | 秘密 | 秘密の環境変数の値と、トークンの形の文字列 |
+  | 非公開のリポジトリへの参照 | 公開の Issue や PR へ書くときに伏せるものと、公開と確かめられないパス・URL・リポジトリの完全名（`<所有者>/<リポジトリ>`） |
+
+  2 種類は別々の処理に順に通さず、伏せる前の文の上で両方の範囲を求めて 1 回で置き換える。使う関数・置き換えの契約・その理由は、[詳細設計](design-detail.md)の「処理の記録の形の確かめと秘匿」にだけ書く。
 
   初めて保存される箇所は次の 2 つである。
 
@@ -141,7 +143,7 @@ graph TD
 
   記録の形の確かめは、秘匿処理より前に、担当が書いたままの値で行う。`outcome` があるか、`deferred` の項目に空でない `reason` があるかを確かめ、外れた項目は秘匿処理に通さず、本文も保存しない。記録の値を結果から外し、記録の欠けとして結果に残す（詳細設計の「処理の記録の形の確かめと秘匿」）。承認ゲートの待ちは、これを「記録が無い」として止める。形の確かめを通った項目だけを秘匿処理に通す。
 
-  `publish.Publisher.guarded` の公開範囲の照会に失敗したときは、本文を保存しない。保存する項目の形は次のとおりである。
+  リポジトリの公開範囲の照会に失敗したときは、その照会が必要だった項目の本文を保存しない。保存する項目の形は次のとおりである。
 
   ```json
   {"finding": null, "outcome": "deferred", "reason": null, "withheld": true}
@@ -198,7 +200,7 @@ graph TD
 | 1 | 工程「設計」の承認ゲートで変更要求を記録したステートマシンで、設計の worker の起動指示を組むと、入力の欄に `change_request` と指摘ファイルのパスがあり、そのファイルが `values.json` と同じ保存先にあって中身が指摘の本文と同じ。入力の欄の `change_request` の行の直後に、編集の前に読み、指摘ごとに `outputs.change_request` へ記録し、読めなければ編集せずに止まる指示がある。結果の契約（起動指示の outputs の行と `--require-output`）に `change_request` がある。実際の worker の結果ファイルに書いた記録が、`ndf worker run` と工程を通って承認ゲートの待ちまで届く | 指摘ファイルを書かない・入力に載せない・作業の定義の `optional_inputs` か `when_input` から外す・結果の契約に足さないと落ちる |
 | 2 | 工程「ドキュメントレビュー」で変更要求を記録した後、設計の検査の直しの起動指示に指摘ファイルのパスと読む指示があり、cross-review へ渡す `findings.json` に指摘の項目がある | どちらかの経路で指摘を渡さないように壊すと落ちる |
 | 3 | 変更要求の後に承認ゲートへ着いたときの、決定 3 の表の 5 つの行。すべて `fixed` で head が動いていれば質問する。`fixed` と `deferred` が混ざり head が動いていれば、見送った指摘ごとの理由を載せて質問する。すべて `deferred` なら head によらず理由を載せて質問する。`fixed` を含み head が `seen.head` と同じとき、記録が無いか形が違うときは、質問を返さずに工程が `incomplete` で失敗し、理由に head の SHA が載る。前の世代の結果にだけ記録があるときも止まる。`documentation` の工程「設計」で、設計の worker の結果の `deferred` で質問へ進むことも確かめる | 記録を読まない・head の比較を外す・混ざる記録で見送りの理由を落とす・前の世代の記録を読む・比べる head を前の世代の承認のものにすると落ちる |
-| 決定 3 の秘匿処理 | `finding`・`reason`・`fixed_part`・`deferred_part` のそれぞれに、秘密の形の値（トークンの形の文字列）と非公開のリポジトリへの参照を含めたとき、工程の結果・cross-review の状態と PR のコメント・質問の文・承認資料のどれにも生の値が載らない。公開範囲の照会に失敗したときは、本文を保存せず、`withheld` の付いた項目が残り、承認ゲートはその `deferred` の項目を理由ありとして質問へ進み、承認資料に伏せたことが載る。`reason` が空の `deferred` は、照会の前の形の確かめで止まる | どの欄でも、初めて保存される箇所の 2 つの秘匿処理のどちらかを外すと落ちる |
+| 決定 3 の秘匿処理 | `finding`・`reason`・`fixed_part`・`deferred_part` のそれぞれに、秘密の形の値（トークンの形の文字列）と非公開のリポジトリへの参照を含めたとき、工程の結果・cross-review の状態と PR のコメント・質問の文・承認資料のどれにも生の値が載らない。公開範囲の照会に失敗したときは、本文を保存せず、`withheld` の付いた項目が残り、承認ゲートはその `deferred` の項目を理由ありとして質問へ進み、承認資料に伏せたことが載る。`reason` が空の `deferred` は、照会の前の形の確かめで止まる | どの欄でも、初めて保存される箇所で、秘密と非公開のリポジトリへの参照のどちらかを伏せないと落ちる |
 | 決定 3 の cross-review の一部の直し | cross-review の直す担当が変更要求の指摘（id は `request_id` の形）を `fixed_part` と `deferred_part` 付きで見送ったとき、レビューの結果の `outputs.change_request` が、`finding` に直した指摘を持つ `fixed` の項目と、`finding` に見送った指摘・`reason` に理由を持つ `deferred` の項目の 2 項目になる。`fixed_part` があり `deferred_part` が無い結果は形の誤りとして止まる。head が `seen.head` と同じなら止まり、違えば見送りの理由を載せて質問する | `fixed_part` を読まずに 1 項目の `deferred` にすると、head が同じでも質問して落ちる |
 | 4 | 指摘の無い初回の起動と、変更要求の無い世代での `ndf progress retry` の起動で、設計の worker と設計の検査の直しの起動指示と `ndf worker run` の引数が、変更の前と同じ文字列になる | 指摘が無いときも `change_request` を空で載せる・`note` の文か `--require-output change_request` を足す・`summary` に指示を足すと落ちる |
 | 5 | 受け入れ条件 1 と 2 の行が、変更要求を記録したステートマシンから工程の作業を組む形で確かめている | — |
@@ -220,7 +222,7 @@ graph TD
 | `run_approval.py` | 承認ゲートの待ち `prior_approval` で、今の世代の処理の記録と head を確かめて止める。保存済みの伏せた記録から、質問の文と承認資料へ見送りの理由を載せる（決定 3） |
 | `crossreview/cli.py` | cross-review の結果の `outputs` に、今回の変更要求の指摘（id は `request_id` の形）の処理結果を `change_request` として出す（決定 3。詳細設計で今の出力を確かめてから決める） |
 | `gate/entry.py` | 入力に値があるときだけ、`when_input` の `note` の文を「入力」の欄に足し、`outputs` の名前を結果の契約（`_outputs_of`・`work_argv`）に足す（決定 1） |
-| `worker_outcome.py` | 結果ファイルの `outputs.change_request` を工程の結果へ渡す前に、`finding` と `reason` に 2 つの秘匿処理を通す。照会に失敗したら本文を保存しない（決定 3） |
+| `worker_outcome.py` | 結果ファイルの `outputs.change_request` を工程の結果へ渡す前に、`finding` と `reason` に秘匿処理を通す。照会に失敗した項目は本文を保存しない（決定 3） |
 | `worker_kinds.py` | 作業の定義の新しい項目 `when_input` を読んで確かめる（決定 1） |
 | `kinds.json` | `design`・`design-check-fix` の `optional_inputs` に `change_request` を、`when_input` に指摘を読む指示と記録の契約を足す（決定 1・3） |
 | `run.py`・`folding.py` | 止めた工程を `retry` で打ち直したとき、指摘を受ける担当のステップから同じ世代で流し直す。変更要求の `seen.head` を残す（決定 3。詳細設計の「承認ゲートの待ちの判定と停止」） |

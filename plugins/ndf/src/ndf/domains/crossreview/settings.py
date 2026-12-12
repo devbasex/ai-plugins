@@ -92,6 +92,8 @@ class RunConfig:
     unit: str = ""
     check_pr: bool = False
     follow_base: bool = False
+    # `worktree` が PR の head から作った専用の作業場所か（`isolated.prepare`。#4912）
+    isolated: bool = False
     # その PR の承認ゲートの変更要求の回数（`--gate-rejections`。予備延長枠の大きさに足す。#4850 の決定 4）
     gate_rejections: int = 0
     # 区分の名前（`--round-pool`。ラウンドをこの区分だけで数える。空は既定の区分。#5042）

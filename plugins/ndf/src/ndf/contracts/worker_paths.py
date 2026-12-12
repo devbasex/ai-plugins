@@ -49,6 +49,7 @@ __all__ = [
     "EntryUnreadable",
     "EntryUnsafe",
     "NAME_RE",
+    "OUTPUTS_SUFFIX",
     "NameInvalid",
     "Origin",
     "OutsideHeldDir",
@@ -79,6 +80,7 @@ __all__ = [
     "open_resolved",
     "open_subdir",
     "open_workdir",
+    "outputs_file",
     "prepare_paths",
     "read_bytes",
     "read_file",
@@ -105,6 +107,10 @@ DONE_SUFFIX = ".done"
 
 
 RESULT_SUFFIX = ".result.json"
+
+
+# 秘密を含みうる outputs の値を worker が書くファイル（`outputs_file`。#4431）
+OUTPUTS_SUFFIX = ".outputs.json"
 
 # `write_file` が新しい inode に付けるアクセス権: 既存のファイルからコピーする・コピーして書き込みを所有者だけにする・0600
 _Access = Literal["copy", "private", "owner_only"]
@@ -222,6 +228,11 @@ def _paths_under(base: Path, name: str) -> ReportPaths:
         done=report.with_name(report.name + DONE_SUFFIX),
         result=base / f"{name}{RESULT_SUFFIX}",
     )
+
+
+def outputs_file(result_file: Path) -> Path:
+    """結果ファイルの隣の、秘密を含みうる outputs の値を worker が書くファイル（`ndf contracts emit --outputs -` の標準入力にする）。"""
+    return result_file.with_name(result_file.name.removesuffix(RESULT_SUFFIX) + OUTPUTS_SUFFIX)
 
 
 def report_name(report: Path) -> tuple[Path, str]:

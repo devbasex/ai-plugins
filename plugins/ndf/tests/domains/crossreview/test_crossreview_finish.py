@@ -259,6 +259,7 @@ def _in_process_run(
 
     monkeypatch.setattr(cli, "_ready", lambda args, stack: (cfg, saved, SimpleNamespace(held=None)))
     monkeypatch.setattr(cli.drive, "drive", fake_drive)
+    monkeypatch.setattr(cli.isolated, "prepare", lambda cfg_: None)
     monkeypatch.setattr(cli, "_report", lambda *a: ([], []))
     monkeypatch.setattr(cli, "HUB", lambda *a: made.append(a) or cli.Hub(None, None, lambda pr: None))
     code, got = run_cli(capsys, "run", "--pr", "7", "--state-dir", str(state), "--base", "origin/main", *extra)
@@ -354,7 +355,7 @@ def _reading_run(targets: list[str | None], pushed: set[str]) -> SimpleNamespace
     """読んだ PR を持つ起動（push の送り先は Git の境界を差し替える）。"""
     pr = threads.ReadPr("o/r#9", "feat/x", "h0", "o/r")
     g = SimpleNamespace(push_repos=lambda remote: targets)
-    return SimpleNamespace(cfg=SimpleNamespace(check_pr=True), read_pr=pr, pushed=pushed, g=g, remote="origin", warnings=[])
+    return SimpleNamespace(cfg=SimpleNamespace(check_pr=True, isolated=False), read_pr=pr, pushed=pushed, g=g, remote="origin", warnings=[])
 
 
 @pytest.mark.parametrize(
@@ -416,8 +417,8 @@ def test_an_unconfirmed_pull_request_stops_before_the_reviewers(
     """確認を求める起動は、PR を読めないか head が違えば、相手役を起動せずに理由を返す。"""
     monkeypatch.setattr(carry, "reader", lambda cfg, reader_for, warnings: None)
     monkeypatch.setattr(carry, "read_prior", lambda prs, warnings: carry.Prior(pr=pr))
-    cfg = SimpleNamespace(check_pr=True, branch="feat/x")
-    run = SimpleNamespace(cfg=cfg, data={}, synced_head="h0", sent="h0", read_pr=None, warnings=[])
+    cfg = SimpleNamespace(check_pr=True, isolated=False, branch="feat/x")
+    run = SimpleNamespace(cfg=cfg, data={}, synced_head="h0", sent="h0", read_pr=None, warnings=[], prior=None)
     with pytest.raises(drive.DriveStopped, match=reason) as stopped:
         drive._drive_rounds(run, lambda spec: pytest.fail("相手役を起動した"), None)
     assert stopped.value.kind == "precondition"
@@ -583,9 +584,9 @@ def test_issue_4850_the_port_reads_whether_the_pr_is_a_fork_and_the_author_permi
 def test_issue_4850_a_rebased_send_is_not_signed_off(monkeypatch: pytest.MonkeyPatch, key: str) -> None:
     """指摘の修正でもテストの修正でも、origin の先頭へ載せ直して送れば、下に入ったコミットを誰も読んでいないので責了にしない。"""
     pushed = fixer.push.PushResult(True, True, "theirs", "h2", None, ())
-    monkeypatch.setattr(fixer.push, "push_fix", lambda *_: pushed)
+    monkeypatch.setattr(fixer.push, "push_fix", lambda *_, **__: pushed)
     git_ = SimpleNamespace(rev_parse=lambda _: "h2", run=lambda *_: "h2\n")
-    run = SimpleNamespace(g=git_, cfg=SimpleNamespace(branch="b"), sent="h0", note=lambda *_: None, data={})
+    run = SimpleNamespace(g=git_, cfg=SimpleNamespace(branch="b", isolated=False), sent="h0", note=lambda *_: None, data={})
     fix = {"self_review": "直した差分を読み直した"}
     assert fixer.send_fix(run, 1, "h1", fix)
     record = {key: fix if key == "fix" else [fix], fin.TESTS: {"head": "h2"}}

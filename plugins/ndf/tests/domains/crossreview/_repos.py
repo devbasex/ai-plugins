@@ -34,7 +34,8 @@ class Repos:
     other: Path
 
     def add_worktree(self, path: Path) -> Path:
-        sh(self.main, "worktree", "add", "-q", "-B", f"review/{path.name}", str(path), f"origin/{BRANCH}")
+        """PR のブランチをチェックアウトした作業場所（レビューは専用の作業場所を作らずここで動く。#4912）。"""
+        sh(self.main, "worktree", "add", "-q", "-B", BRANCH, str(path), f"origin/{BRANCH}")
         return path
 
 

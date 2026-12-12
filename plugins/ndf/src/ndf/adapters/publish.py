@@ -25,6 +25,7 @@ from typing import NamedTuple, Optional
 
 from ndf.adapters import run_log
 from ndf.adapters.github import GitHub, same_repo
+from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_pulls import PUBLIC, UNKNOWN
 
 # 落とした所の固定の文
@@ -32,6 +33,7 @@ PRIVATE_REF_TEXT = "（非公開のリポジトリへの参照）"
 HOME_TEXT = "（利用者のホーム）"
 EMAIL_TEXT = "（メール）"
 ACCOUNT_TEXT = "（アカウント名）"
+PATH_TEXT = "（伏せたパスか参照）"
 # 公開のリポジトリへ書いてよいメール。公開してよいと確かめたアドレスだけを完全な形で並べる（GitHub の SSH の利用者・
 # GitHub と Claude の送信専用のアドレス）。ローカル部だけでは許さない（`git@<社内のホスト>` は社内の情報を出す）
 PUBLIC_EMAILS = frozenset({"git@github.com", "noreply@github.com", "noreply@anthropic.com"})
@@ -58,6 +60,20 @@ _REPO_URL = re.compile(
 _REPO_REF = re.compile(r"(?<![\w./-])(?P<repo>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)#\d+", re.ASCII)
 # リポジトリへの参照の形（URL を先に置き換えてから番号の形を見る）
 _REPO_PATTERNS = (_REPO_URL, _REPO_REF)
+# `Publisher.guarded_each` が調べる 1 語。空白で切り、バッククォートか二重引用符で囲んだ 1 行の中の空白では切らない。日本語も
+# 句読点も引用符もファイル名や URL に使えるので、そこでは切らない（`docs/案"顧客 名".md` も 1 語）
+_WORD = re.compile(r"(?:`[^`\n]+`|\"[^\"\n]+\"|\S)+")
+# 語の前後から外す括弧と句読点
+_OPENING, _CLOSING = "`\"'([{<*,;、。（「『【［〈《", "`\"')]}>*,;.:!?、。，；！？）」』】］〉》…"
+_SEPARATOR = re.compile(r"/|\\|%(?:25)*2f", re.IGNORECASE)
+# 残してよいかを照会で確かめる表記。ポート・クエリ・`blob` のパスなど、ほかの部分を持つ URL は照会せずに全体を伏せる
+_FULL_NAME = r"(?P<repo>[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)"
+_REPO_PAGE = re.compile(
+    r"(?i:https?://(?:www\.)?github\.com/)"
+    + _FULL_NAME
+    + r"(?:/(?:(?:issues|pull|discussions)/\d+(?:#[a-z_-]+\d+)?|commit/[0-9a-f]{7,40}))?/?"
+)
+_REPO_NAME = re.compile(_FULL_NAME + r"(?:#\d+)?")
 _HOME = re.compile(r"/(?:home|Users)/[^/\s)\]>\"'`]+")
 _EMAIL = re.compile(r"(?<![\w.+-])(?P<local>[\w.+-]+)@(?P<domain>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?![\w-])")
 # 由来の参照（`issue #12`・`PR #12`）。別のリポジトリへ書くときはリポジトリを足す（#3077）
@@ -94,6 +110,15 @@ class Scrubbed(NamedTuple):
 
     text: str
     dropped: dict[str, int]
+
+
+class _Slashed(NamedTuple):
+    """区切りを含む 1 語の範囲。`repo` は残してよいかを確かめる完全名（小文字。確かめられない表記なら None）、`url` は GitHub の URL か。"""
+
+    start: int
+    end: int
+    repo: Optional[str] = None
+    url: bool = False
 
 
 class Published(NamedTuple):
@@ -144,6 +169,25 @@ def qualified_ref(origin: str, source_repo: str, target_repo: str, visibility: M
 
 def _overlaps(span: tuple[int, int], spans: Sequence[tuple[int, int]]) -> bool:
     return any(start < span[1] and span[0] < end for start, end in spans)
+
+
+def _slashed(text: str, secrets: Sequence[tuple[int, int]]) -> list[_Slashed]:
+    """`/` などの区切りを含む語（パス・URL・完全名・語の組）。
+
+    完全名を持つのは、語の全体が残してよい表記（`_REPO_PAGE`・`_REPO_NAME`）に一致し、秘密の範囲 `secrets` と重ならないときだけ。
+    前後に空白なしで続く文字は、URL やパスの続きかを判別できないので、語に含める。
+    """
+    out: list[_Slashed] = []
+    for m in _WORD.finditer(text):
+        start = m.end() - len(m[0].lstrip(_OPENING + " \t"))
+        end = m.start() + len(m[0].rstrip(_CLOSING + " \t"))
+        word = text[start:end]
+        if not any(_SEPARATOR.search(piece) and any(c.isalnum() for c in piece) for piece in word.split()):
+            continue
+        page = _REPO_PAGE.fullmatch(word)
+        hit = None if _overlaps((start, end), secrets) else page or _REPO_NAME.fullmatch(word)
+        out.append(_Slashed(start, end, hit["repo"].lower().removesuffix(".git") if hit else None, page is not None))
+    return out
 
 
 def _bare_repo(repo: str) -> re.Pattern[str]:
@@ -218,6 +262,21 @@ def _drop_accounts(text: str, accounts: Iterable[str]) -> tuple[str, int]:
     return pattern.subn(ACCOUNT_TEXT, text)
 
 
+def _drop_personal(text: str, accounts: Iterable[str]) -> Scrubbed:
+    """利用者のホーム・メール・手元のアカウント名を伏せる。"""
+    dropped: dict[str, int] = {}
+    steps = (
+        (DropKind.HOME, lambda t: _HOME.subn(HOME_TEXT, t)),
+        (DropKind.EMAIL, _drop_emails),
+        (DropKind.ACCOUNT, lambda t: _drop_accounts(t, accounts)),
+    )
+    for kind, step in steps:
+        text, n = step(text)
+        if n:
+            dropped[kind] = n
+    return Scrubbed(text, dropped)
+
+
 def scrub(
     text: str,
     public: bool,
@@ -233,17 +292,10 @@ def scrub(
     （None なら秘密の環境変数の値、`[]` なら秘密の形だけ。`_hidden_spans`）。
     """
     text, dropped = _drop_hidden(text, set(private_repos) if public else set(), bare, secrets)
-    if public:
-        steps = (
-            (DropKind.HOME, lambda t: _HOME.subn(HOME_TEXT, t)),
-            (DropKind.EMAIL, _drop_emails),
-            (DropKind.ACCOUNT, lambda t: _drop_accounts(t, accounts)),
-        )
-        for kind, step in steps:
-            text, n = step(text)
-            if n:
-                dropped[kind] = n
-    return Scrubbed(text, dropped)
+    if not public:
+        return Scrubbed(text, dropped)
+    personal = _drop_personal(text, accounts)
+    return Scrubbed(personal.text, dropped | personal.dropped)
 
 
 # 伏せ字の規則を当てる範囲を返す関数（本文 → 始まりと終わりの組。`Publisher.guarded` の `steady`）
@@ -423,6 +475,36 @@ class Publisher:
         got = self.hub.visibilities({self.hub.repo, *(r for r in refs if r.lower() not in self._seen)})
         self._visibility = got[self.hub.repo]
         self._seen.update({r.lower(): v for r, v in got.items()})
+
+    def guarded_each(self, texts: Sequence[str]) -> list[Optional[str]]:
+        """本文ごとに、公開の書き先として伏せた文。公開範囲を照会できなかったリポジトリを含む本文だけを None にする（#4431）。
+
+        `guarded` は参照の形に当たる所だけを伏せる。ここでは逆に、区切りを含む語（`_slashed`）をすべて伏せ、公開と確かめた
+        リポジトリだけを残す。パスの中のリポジトリ名は、通常のパスと形で区別できないためである。照会するのは、GitHub の URL で本文に
+        出るリポジトリと書き先だけで、ほかの語は非公開のパスかもしれないので GitHub へ送らない。照会は全体で 1 回にまとめる。
+        秘密の範囲は本文ごとに原文で 1 回だけ求め、照会してよいかの判断と伏せ字の両方に使う。
+        """
+        values = run_log.secret_values()
+        secrets = [run_log.secret_spans(text, values) for text in texts]
+        found = [_slashed(text, spans) for text, spans in zip(texts, secrets)]
+        own = self.hub.repo.lower()
+        asked = {w.repo for words in found for w in words if w.repo is not None and (w.url or w.repo == own)}
+        failed: set[str] = set()
+        try:
+            self._read_refs(asked)
+        except GitHubError:
+            failed = {r for r in asked if r not in self._seen}
+        public = {r for r in asked if self._seen.get(r) == PUBLIC}
+        out: list[Optional[str]] = []
+        for text, hidden, words in zip(texts, secrets, found):
+            if any(w.repo in failed for w in words):
+                out.append(None)
+                continue
+            marked = [(start, end, True) for start, end in hidden]
+            marked += [(w.start, w.end, False) for w in words if w.repo not in public]
+            spans = [(start, end, run_log.MASK if secret else PATH_TEXT) for start, end, secret in run_log.union_marked_spans(marked)]
+            out.append(_drop_personal(run_log.replace_spans(text, spans), self.accounts).text)
+        return out
 
     def guarded(self, *texts: str, assume_public: bool = False, steady: Optional[Steady] = None) -> tuple[list[str], dict[str, int]]:
         """書く本文（題と本文など）を検査した結果と、落とした所の種類ごとの件数の和。

@@ -39,6 +39,8 @@ PROJECT = f"{DECL_DIR}/project.json"
 SCHEMA = contracts.schema_path("ndf-settings/project")
 DEF = "BranchStrategy"
 PR_KINDS = ("sprint", "doc", "release")
+# 設計 PR の head のブランチ名の頭（`development-workflow` の決まり。回答を得るまでマージしない PR の見分け）
+DESIGN_PR_PREFIX = "design/"
 # リリースブランチの名前の書式の既定（設定 `release.branch` が無いとき。`{version}` を置き換える）。`domains/release` の名前の
 # 書式と、並列開発の耐久ワークフローが版上げの PR を見つける口（`progress/plan/release_ports.py`）が読む
 RELEASE_BRANCH_DEFAULT = "release/v{version}"
@@ -48,6 +50,11 @@ VERSION_SLOT, PLUGIN_SLOT = "{version}", "{plugin}"
 PRECONDITION, UNREADABLE, VIOLATION = "precondition", "unreadable", "failed"
 # 早送りのマージのコミットの trailer（書く側は release の land、読む側は project の測定。10 系の `release_lib/land_read.py` と同じ名前）
 TRAILER_PR, TRAILER_HEAD, TRAILER_TIP = "NDF-Landed-PR", "NDF-Approved-Head", "NDF-Tip"
+
+
+def design_pr_branch(branch: str) -> str:
+    """スプリントブランチ `branch` の設計 PR の head のブランチ名（#4912。マージで消えるのをこのブランチだけにする）。"""
+    return DESIGN_PR_PREFIX + branch
 
 
 class StrategyError(contracts.ContractError):

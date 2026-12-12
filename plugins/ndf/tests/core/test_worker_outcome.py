@@ -6,11 +6,14 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from ndf import contracts
-from ndf.contracts import result
-from ndf.core import worker_outcome
+from ndf.contracts import result, worker_paths
+from ndf.core import worker, worker_outcome
 
 OUTPUTS = {"worktree": "/r/.worktrees/b", "branch": "b"}
 
@@ -146,3 +149,94 @@ def test_a_gate_report_stays_gate_and_names_the_values_that_did_not_pass(tmp_pat
     assert "gaps" not in checked.report and checked.outputs == kept and checked.missing == missing
     got = worker_outcome.checked_outcome("release", tmp_path / "r.json", checked, [], {"attempts": 1})
     assert got["status"] == "gate" and got["metrics"]["missing_outputs"] == list(missing) and result.errors(got) == []
+
+
+def _cr_report(items):
+    return {"status": "ok", "summary": "s", "outputs": {"change_request": {"items": items}}}
+
+
+def _cr_checked(items):
+    # `ndf worker run --require-output change_request` と同じ順で、担当が書いた結果ファイルを必須の出力の確かめに通す
+    return worker_outcome.require_outputs(_cr_report(items), ["change_request"])
+
+
+def _cr_mask(texts):
+    return [t.replace("ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8", "[伏せた]") for t in texts]
+
+
+def test_guard_change_request_replaces_with_masked_value():
+    token = "ghp_" + "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8"
+    checked = _cr_checked([{"finding": f"{token} を直す", "outcome": "fixed"}])
+    got = worker_outcome.guard_change_request(checked, _cr_mask)
+    assert got.outputs is not None and token not in str(got.outputs) and got.missing == ()
+
+
+def test_guard_change_request_leaves_a_run_without_it_unchanged():
+    checked = worker_outcome.require_outputs({"status": "ok", "summary": "s", "outputs": OUTPUTS}, list(OUTPUTS))
+    assert worker_outcome.guard_change_request(checked, lambda texts: None) == checked
+
+
+def test_guard_change_request_turns_a_shape_error_into_a_gap():
+    # 理由の無い deferred は、値を工程へ渡さず欠けにする
+    checked = _cr_checked([{"finding": "A", "outcome": "deferred"}])
+    got = worker_outcome.guard_change_request(checked, _cr_mask)
+    assert got.outputs is None and got.missing == ("change_request",)
+    assert any(g["name"] == "change_request" for g in got.report["gaps"])
+    out = worker_outcome.checked_outcome("design", Path("/r.json"), got, [], {"attempts": 1})
+    assert out["status"] == "stopped"
+
+
+def test_a_change_request_shape_error_does_not_quote_the_input():
+    # 秘匿の前の値とキーの名前を、欠けの理由に写さない
+    secret = "架空の非公開の本文"
+    checked = _cr_checked([{"finding": {secret: secret}, "outcome": "fixed"}, {"finding": "A", "outcome": "fixed", secret: 1}])
+    got = worker_outcome.guard_change_request(checked, _cr_mask)
+    assert got.missing == ("change_request",) and secret not in str(got.report["gaps"])
+    out = worker_outcome.checked_outcome("design", Path("/r.json"), got, [], {"attempts": 1})
+    assert out["status"] == "stopped" and secret not in str(out)
+
+
+def test_guard_change_request_withholds_when_the_lookup_fails():
+    checked = _cr_checked([{"finding": "A", "outcome": "fixed"}])
+    got = worker_outcome.guard_change_request(checked, lambda texts: None)
+    assert got.outputs["change_request"]["items"][0]["withheld"] is True
+    out = worker_outcome.checked_outcome("design", Path("/r.json"), got, [], {"attempts": 1})
+    assert out["status"] == "ok" and result.errors(out) == []
+
+
+@pytest.mark.parametrize(
+    ("items", "required", "kept"),
+    [
+        ([{"finding": "秘密の値", "outcome": "fixed"}], ["change_request"], {"items": [{"outcome": "fixed", "finding": "[伏せた]"}]}),
+        ([{"finding": "秘密の値", "outcome": "deferred"}], ["change_request"], None),
+        ([{"finding": "秘密の値", "outcome": "fixed"}], [], None),
+    ],
+)
+def test_settle_report_leaves_no_raw_change_request_in_the_result_file(tmp_path, items, required, kept):
+    # 伏せた値に書き換える。形の誤り・必須でない記録のように伏せた値が無ければ、欄ごと外す
+    path = tmp_path / "design.result.json"
+    report = _cr_report(items)
+    path.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+    with worker_paths.open_workdir(tmp_path) as wd:
+        checked = worker_outcome.settle_report(wd, path.name, report, required, lambda texts: ["[伏せた]" for _ in texts])
+    assert (checked.outputs or {}).get("change_request") == kept
+    got = json.loads(path.read_text(encoding="utf-8"))
+    assert got == {"status": "ok", "summary": "s", **({"outputs": {"change_request": kept}} if kept else {})}
+    assert path.stat().st_mode & 0o077 == 0
+
+
+@pytest.mark.parametrize("owned", [True, False])
+def test_the_outputs_file_is_removed_when_the_delegation_ends_even_by_an_error(tmp_path, monkeypatch, owned):
+    # `ndf answer work` から委譲された（owned）起動だけが、用意された一時ファイルを消す。ほかの起動の同じ名前のファイルは残す
+    path = tmp_path / "design.result.json"
+    left = worker_paths.outputs_file(path)
+    left.write_text("秘密の値", encoding="utf-8")
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("起動の失敗")
+
+    monkeypatch.setattr(worker, "delegate", fail)
+    handoff = worker.Handoff("design", "p", path, tmp_path, tmp_path, timeout=1.0, owned=owned)
+    with worker_paths.open_workdir(tmp_path) as wd, pytest.raises(RuntimeError):
+        worker._deliver(handoff, "s", tmp_path, wd)
+    assert left.exists() is not owned

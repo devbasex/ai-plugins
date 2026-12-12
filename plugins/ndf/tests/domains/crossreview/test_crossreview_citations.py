@@ -503,7 +503,7 @@ def test_last_fix_is_settled_only_by_the_check_of_its_commit(
 
 
 def _refuse_push(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(fixer.push, "push_fix", lambda *a: fixer.push.PushResult(False, False, None, None, "断られた", ()))
+    monkeypatch.setattr(fixer.push, "push_fix", lambda *a, **k: fixer.push.PushResult(False, False, None, None, "断られた", ()))
 
 
 @pytest.mark.parametrize("readable", [True, False])

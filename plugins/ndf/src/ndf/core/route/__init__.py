@@ -68,7 +68,6 @@ from ndf import cli, contracts
 from ndf.adapters import git, github, github_merge
 from ndf.contracts import causes, exit_codes, limits, result, worker_kinds
 from ndf.contracts.exit_codes import OK
-from ndf.contracts.routing import END
 from ndf.core import branch_strategy, places
 from ndf.core.plan import cli as plan_cli
 from ndf.core.plan import model, steps
@@ -76,6 +75,10 @@ from ndf.core.requirements_decide import needs_requirements
 from ndf.core.route import acceptance_args, launch_scripts, lint, local_tests
 from ndf.core.route.lint_steps import LINT_STEPS, LINT_TEST_STEPS, plan_switches, plan_workdir
 from ndf.core.route.lint_steps import declares_lint, has_lint_steps  # noqa: F401  呼び手は route の名前で受ける
+from ndf.core.route.plan_steps import TARGET_KEYS as TARGET_KEYS
+from ndf.core.route.plan_steps import TARGET_TABLE_KEYS as TARGET_TABLE_KEYS
+from ndf.core.route.plan_steps import may_read_pr_number as may_read_pr_number
+from ndf.core.route.plan_steps import without_steps as without_steps
 from ndf.core.route.repeat import append_key, cause_key, read_keys, repeated, streak
 from ndf.testing import declared
 from ndf.values import REQUIRE_METHOD_FLAG as REQUIRE_METHOD_FLAG
@@ -94,11 +97,8 @@ PR_SOURCE = "pr_source"
 BODY_FROM = "body_from"
 # 手元でテストを打つステップの id。CI テストの設定（`test.ci.only`）があるリポジトリのプランからは外す（#3473）
 LOCAL_TEST_STEPS = ("test", "test-all", "ci-local", "ci-local-before-review", *LINT_TEST_STEPS)
-# ステップのルートのキー: 1 つのルートを持つキーと、場合 → ルートの対応表を持つキー（ステップを外すときに付け替える）
 # CI を待つステップ（レビューの前と後。#4850 の決定 14）
 CI_WAIT_STEPS = ("ci-before-review", "ci")
-TARGET_KEYS = ("next", "on_fail", "resume")
-TARGET_TABLE_KEYS = ("on_cause", "on_answer")
 # 同じ原因の続きの上限の設定
 REPEAT_LIMIT = "supervise.step-rerun"
 _PARAM = re.compile(r"\{\{([a-z_][a-z0-9_]*)\}\}")
@@ -114,6 +114,9 @@ REVIEW_SOURCES = {"design-pr-review": ("design_pr",)}
 BASE = "base"
 # `REVIEW_SOURCES` のテンプレートで、補いが元の差し込みを読む差し込み
 REVIEW_FILLED = frozenset({"review", BASE})
+# 設計 PR を作るか、その head へ書き足すテンプレートだけが持つ差し込み。既定の `{{review}}` の補いは、これを持つテンプレートで
+# PR の head のブランチ（`pr_branch`）も読む（#4912）
+PUSH_BRANCHES = "push_branches"
 
 Value = Union[str, list[str]]
 
@@ -218,78 +221,6 @@ def expanded(t: Template, *, local_tests: bool = True, lint: bool = True) -> dic
     return without_steps(plan, drop) if drop else plan
 
 
-def _plain_next(found: Sequence[Mapping[str, Any]]) -> dict[str, str]:
-    """ステップの id → 通常の遷移先（そのステップの `next`、無ければ並びの次。末尾は終了）。"""
-    ids = [str(s["id"]) for s in found]
-    return {i: str(s["next"]) if "next" in s else after for i, s, after in zip(ids, found, [*ids[1:], END])}
-
-
-def _successors(found: Sequence[Mapping[str, Any]], drop: frozenset[str]) -> dict[str, str]:
-    """外すステップの id → 代わりのルート（そのステップの `next`、無ければ並びの次。外すステップが続けば辿る）。"""
-    plain = _plain_next(found)
-    out: dict[str, str] = {}
-    for i in (x for x in plain if x in drop):
-        target = plain[i]
-        while target in drop and target != i:
-            target = plain[target]
-        out[i] = target
-    return out
-
-
-def _moved(target: Any, moved: Mapping[str, str]) -> Any:
-    """ルート `target` が外したステップなら代わりのルート、そうでなければそのまま。"""
-    return moved[target] if target in moved else target
-
-
-def _retarget(step: Mapping[str, Any], moved: Mapping[str, str]) -> dict[str, Any]:
-    """ステップのルート（`next`・`on_fail`・`on_cause`・`on_answer`）のうち外したステップを代わりのルートへ置き換える。"""
-    out = dict(step)
-    for key in TARGET_KEYS:
-        if key in out:
-            out[key] = _moved(out[key], moved)
-    for key in TARGET_TABLE_KEYS:
-        if isinstance(out.get(key), Mapping):
-            out[key] = {k: _moved(v, moved) for k, v in out[key].items()}
-    return out
-
-
-def without_steps(plan: Mapping[str, Any], ids: Iterable[str]) -> dict[str, Any]:
-    """プランから `ids` のステップを外し、そこへ向かうルートを外したステップの続きへ付け替える。"""
-    drop = frozenset(ids)
-    found = list(plan["steps"])
-    moved = _successors(found, drop)
-    return {**plan, "steps": [_retarget(s, moved) for s in found if s["id"] not in drop]}
-
-
-def may_read_pr_number(plan: Mapping[str, Any], start: str, writer: str) -> bool:
-    """`start` から流すと、番号を保存する `writer` のステップを通らずに、PR の番号を読むステップへ進みうるか。
-
-    番号を読むのは、引数が `launch_scripts.PR_NUMBER_FILE` を持つステップと、レビュー（`{{review}}`）のステップである。プランに無い
-    `start` は、読みうるとみなす。
-    """
-    steps = {str(s["id"]): s for s in plan["steps"]}
-    if start not in steps:
-        return True
-    plain = _plain_next(plan["steps"])
-    seen, todo = {writer}, [start]
-    while todo:
-        sid = todo.pop()
-        if sid in seen or sid not in steps:
-            continue
-        seen.add(sid)
-        step = steps[sid]
-        text = json.dumps(step, ensure_ascii=False)
-        if launch_scripts.PR_NUMBER_FILE in text or "{{review}}" in text:
-            return True
-        todo.append(plain[sid])
-        if "on_fail" in step:
-            todo.append(step["on_fail"])
-        for key in TARGET_TABLE_KEYS:
-            if key in step:
-                todo.extend(step[key].values())
-    return False
-
-
 def unit_template(t: Template, repo: str, drop: Collection[str]) -> Template:
     """単位の経路のテンプレート（#4369）: `use` を開いて `drop` のステップを外し、残る CI の待ちの引数の末尾に `--repo` を足す。
 
@@ -324,7 +255,8 @@ def _expand_list_item(item: str, name: str, values: Mapping[str, Value]) -> list
     """並びの名前 `name` を含む要素を展開する。要素がその名前だけなら並びを差し込み、ほかの字を含めば値ごとに作る。"""
     if item == "{{" + name + "}}":
         return list(values[name])
-    return [_fill_text(item.replace("{{" + name + "}}", v), values) for v in values[name]]
+    # 差し込みは 1 回で済ませる（先に値を入れると、値の中の波括弧をもう一度差し込みとして読む）
+    return [_fill_text(item, {**values, name: v}) for v in values[name]]
 
 
 def _fill_item(item: Any, values: Mapping[str, Value]) -> list[Any]:
@@ -361,12 +293,18 @@ def _value_of(name: str, given: Mapping[str, Value], defs: Mapping[str, Param]) 
     value = given[name] if name in given else p.default
     if value is not None and isinstance(value, list) != p.is_list:
         raise RouteError(f"差し込み {name} は{'並び' if p.is_list else '文字列'}で渡す")
+    if name == PUSH_BRANCHES and value is not None and not (value and all(value)):
+        raise RouteError(f"差し込み {name} に送るブランチが無い（空だと、git の既定の push 先へ送るか、送らずに済んだとみなす）")
     return value
 
 
 def _used_by(t: Template, *, local_tests: bool = True, lint: bool = True, given: Collection[str] = ()) -> set[str]:
     """テンプレートのプランが使う差し込みと、補いの元（`LAUNCH_SOURCES`・`REVIEW_SOURCES`）。"""
     used = acceptance_args.with_sources(used_names(expanded(t, local_tests=local_tests, lint=lint)), given)
+    if PUSH_BRANCHES in used and "review" in used - set(given):
+        used = used | {"pr_branch"}
+    if PUSH_BRANCHES in used - set(given):
+        used = used | {"branch"}  # 並びの補いの元（#4912）
     if t.name not in REVIEW_SOURCES or (REVIEW_FILLED & used) <= set(given):
         return used
     return used.union(REVIEW_SOURCES[t.name])
@@ -698,8 +636,15 @@ def _review_value(t: Template, values: Mapping[str, Value]) -> Optional[list[str
         return None
     if t.name == "impl":
         base = f"{_given_remote(values) or git.default_remote()}/{base}"
-    target = _design_pr(values) if t.name in REVIEW_SOURCES else branch
-    return launch_scripts.review_launch(t.name, target, base)
+    head = pr_head(t, values, branch)
+    target = _design_pr(values) if t.name in REVIEW_SOURCES else head
+    return launch_scripts.review_launch(t.name, target, base, review_branch=head if head != branch else None)
+
+
+def pr_head(t: Template, values: Mapping[str, Value], branch: str) -> str:
+    """既定のレビューが読む PR の head のブランチ（設計 PR のテンプレートは `pr_branch`、ほかは作業場所の `branch`。#4912）。"""
+    head = values.get("pr_branch")
+    return head if PUSH_BRANCHES in t.params and isinstance(head, str) and head else branch
 
 
 def _design_pr(values: Mapping[str, Value]) -> str:
@@ -796,7 +741,8 @@ def derived(t: Template, given: Mapping[str, Value], cwd: Path) -> dict[str, Val
 
 
 def derived_locally(t: Template, given: Mapping[str, Value], cwd: Path) -> dict[str, Value]:
-    """`derived` のうち手元（git と設定ファイル）だけで決まる `repo`・`remote`・`worktree`・`base` を足す。GitHub を呼ばない。
+    """`derived` のうち手元（git と設定ファイル）だけで決まる `repo`・`remote`・`worktree`・`base` と、`branch` から決まる
+    `pr_branch`・`push_branches`（#4912）を足す。GitHub を呼ばない。
 
     設計 PR のレビュー（`REVIEW_SOURCES`）の `base` は設計 PR の今のマージ先なので、ここでは決めない（`launch_values` が読む）。
     """
@@ -809,6 +755,11 @@ def derived_locally(t: Template, given: Mapping[str, Value], cwd: Path) -> dict[
         out["worktree"] = str(_worktrees_dir(Path(str(out["repo"]))) / out["branch"])
     if _omitted(t, out, "base") and "repo" in out and t.name not in REVIEW_SOURCES:
         out["base"] = default_base(Path(str(out["repo"])))
+    if isinstance(branch := out.get("branch"), str):
+        if _omitted(t, out, "pr_branch"):
+            out["pr_branch"] = branch
+        if _omitted(t, out, PUSH_BRANCHES):
+            out[PUSH_BRANCHES] = list(dict.fromkeys([branch, pr_head(t, out, branch)]))
     return out
 
 

@@ -48,6 +48,7 @@ from ndf.adapters import git, git_untracked
 from ndf.contracts import facts, limits
 from ndf.core import places
 from ndf.core.converge import worktree
+from ndf.core.converge.workspace import detached_workspace, release_workspace
 from ndf.domains.crossrefactor import launch_decide, store
 
 # 手元の最終ゲートのログの名前の頭と、残す秒の方針（#4566）
@@ -228,24 +229,15 @@ def reset_results(g: git.Git, coding: bool) -> bool:
     return commit
 
 
-def _add(repo: git.Git, path: Path, commit: str, pr: int) -> None:
-    """作業場所を `commit` から detached で作り、lock を掛ける。在れば登録を確かめて作り直さない。"""
-    if worktree.resumable(path):
-        return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    repo.run("worktree", "add", "--detach", str(path), commit)
-    worktree.lock_review_worktree(repo, path, launch_decide.SKILL, pr)
-
-
 def prepare(repo: git.Git, pr: int, head: str, runtimes: Sequence[str]) -> Workspace:
     """取得済みの PR の先頭のコミット `head` から作業場所を用意する（再開なら登録を確かめて使う）。`repo` はリポジトリのどこかの
     作業場所の git。"""
     worktree.sweep_orphans(repo)
     ws = layout(root_of(repo, pr), runtimes)
-    _add(repo, ws.work, head, pr)
+    detached_workspace(repo, ws.work, head, tool=launch_decide.SKILL, pr=pr)
     work_head = git.Git(ws.work).rev_parse("HEAD")
     for runtime in ws.runtimes:
-        _add(repo, ws.reader(runtime), work_head, pr)
+        detached_workspace(repo, ws.reader(runtime), work_head, tool=launch_decide.SKILL, pr=pr)
     # 担当の出力と手元の最終ゲートのログが入るので、作成と再開で 0700 にする（#4566）
     private_dir(ws.logs)
     return ws
@@ -263,9 +255,7 @@ def release(repo: git.Git, ws: Workspace) -> list[str]:
     """作業場所を片付ける。外せなかった worktree の理由を返す（利用者の lock・残った変更）。"""
     kept: list[str] = []
     for path in ws.worktrees():
-        if not path.exists():
-            continue
-        done = worktree.release(repo, path)
+        done = release_workspace(repo, path)
         if not done.removed:
             kept.append(f"{path}: {done.reason}")
     return kept

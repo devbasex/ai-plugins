@@ -181,8 +181,16 @@ def test_the_prompt_tells_to_read_the_notes_right_after_the_input_and_records_th
     assert "outputs.change_request" in note and "precondition" in note
     assert "結果ファイルに必ず入れる outputs: change_request" in prompt
     # 結果の見本は、指摘ごとの項目と、見送りの理由を持つ実際の形を示す
-    sample = shlex.split(next(line for line in lines if line.startswith("見本: ")))
-    items = json.loads(sample[sample.index("--outputs") + 1])["change_request"]["items"]
+    at = next(i for i, line in enumerate(lines) if line.startswith("見本: "))
+    # 指摘の引用はシェルのコマンドに書かず、所有者だけが読める用意済みの空のファイルから標準入力で渡す
+    sample = shlex.split(lines[at])
+    given = Path(sample[-1])
+    assert sample[sample.index("--outputs") + 1] == "-" and sample[-2] == "<" and "finding" not in lines[at]
+    assert given.parent == work_dir and given.read_text(encoding="utf-8") == "" and given.stat().st_mode & 0o077 == 0
+    assert str(given) in lines[at + 2] and "<<" not in prompt
+    # Tool の入力は会話の記録に残るので、秘密の値を書き写さないよう指示する
+    assert "書き写さず" in lines[at + 2]
+    items = json.loads(lines[at + 1].removeprefix("outputs の値の形: "))["change_request"]["items"]
     assert [set(i) for i in items] == [{"finding", "outcome"}, {"finding", "outcome", "reason"}]
     assert [i["outcome"] for i in items] == ["fixed", "deferred"]
     assert argv[argv.index("--require-output") + 1] == "change_request"
@@ -222,10 +230,12 @@ def test_a_start_without_notes_gets_the_same_prompt_and_argv_as_before(repo, st,
     assert "--require-output" not in argv
     # 変更要求の無い世代の retry（同じ保存先の再実行）も同じ。前の試行が指摘ファイルを残していても、指摘ファイルと入力は残らない
     (work_dir / "change-request.md").write_text("前の試行の指摘", encoding="utf-8")
+    left = worker_paths.outputs_file(work_dir / f"{kind}{worker_paths.RESULT_SUFFIX}")
+    left.write_text("前の試行の記録", encoding="utf-8")
     invoke.plan_path(replace(first, retries=1), work_dir, repo)
     again, argv_again = _prompt_and_argv(kind, work_dir, repo)
     assert again == prompt and argv_again == argv
-    assert not (work_dir / "change-request.md").exists()
+    assert not (work_dir / "change-request.md").exists() and not left.exists()
 
 
 def test_input_notes_returns_the_item_only_when_the_input_has_a_value():

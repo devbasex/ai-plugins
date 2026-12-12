@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import json
 import os
 
@@ -118,6 +119,29 @@ def test_emit_next_outputs_and_run_id(capsys):
     assert code == 0
     got = json.loads(out)
     assert (got["next"], got["outputs"], got["run_id"]) == (nxt, {"pr": 12, "branch": "feat/x"}, "r1")
+
+
+def test_emit_writes_outputs_from_stdin_only_to_the_private_out(capsys, monkeypatch, tmp_path):
+    # 標準入力の outputs は秘密を含みうるので、所有者だけが読める結果ファイルに書き、標準出力には出さない
+    dest = tmp_path / "r.json"
+    dest.write_text("old\n", encoding="utf-8")
+    dest.chmod(0o644)
+    monkeypatch.setattr("sys.stdin", io.StringIO('{"branch": "秘密の値"}\n'))
+    code, out, err = _emit(capsys, "ok", "--outputs", "-", "--out", str(dest))
+    got = json.loads(dest.read_text(encoding="utf-8"))
+    assert code == 0 and got.pop("outputs") == {"branch": "秘密の値"}
+    assert json.loads(out) == got and "秘密の値" not in out + err
+    assert dest.stat().st_mode & 0o077 == 0
+
+
+@pytest.mark.parametrize(("body", "out_given"), [('{"branch": "秘密の値"}', False), ('{"branch": "秘密の値"', True), ('"秘密の値"', True)])
+def test_emit_refuses_stdin_outputs_without_showing_them(capsys, monkeypatch, tmp_path, body, out_given):
+    # 渡す先（--out）が無いか、JSON のオブジェクトでない標準入力は、値を出さずに断る
+    dest = tmp_path / "r.json"
+    monkeypatch.setattr("sys.stdin", io.StringIO(body))
+    code, out, err = _emit(capsys, "ok", "--outputs", "-", *(["--out", str(dest)] if out_given else []))
+    assert code == causes.exit_code("invalid") and out == "" and "--outputs" in err and "秘密の値" not in err
+    assert not dest.exists()
 
 
 def test_emit_refuses_stopped_without_cause_and_writes_nothing(capsys, tmp_path):
