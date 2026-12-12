@@ -217,6 +217,15 @@ def test_an_added_value_is_hidden_even_when_it_looks_like_a_flag_or_has_only_sym
     assert _hidden("E1 !!@@ bad", SAMPLE="alpha\n!!@@\n\nomega") == "E1 [REDACTED] bad"
 
 
+@pytest.mark.parametrize("color", ["\x1b[31m", "\x1b[38;5;196m", r"\u001b[31m", r"\x1b[31m"])
+def test_an_added_value_with_backslashes_is_hidden_when_a_color_splits_it(color) -> None:
+    value = r"C:\new\tool"
+    for at in range(1, len(value)):
+        assert _hidden(f"E1 {value[:at]}{color}{value[at:]} bad", SAMPLE=value) == "E1 [REDACTED] bad"
+    escaped = json.dumps("C:\\new\x1b[31m\\tool")
+    assert json.loads(_hidden(escaped, SAMPLE=value)) == "[REDACTED]"
+
+
 def test_a_long_run_of_backslashes_is_scanned_once_and_the_rest_stays() -> None:
     run = "\\" * 100_000
     assert _hidden(f"{run} x \\server", SAMPLE="\\server") == f"{run} x [REDACTED]"

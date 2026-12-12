@@ -5,15 +5,17 @@
 読めないためである。標準ライブラリだけで書く。
 
 形では秘密と分からない値は、呼び手が渡した値の出現を `value_spans` で探す（#5304）。値は、そのままの形のほか、JSON などで
-エスケープした形と、途中に端末の色の指定が入った形でも出力に現れる。エスケープを 1 重ずつ戻した文字列でも同じ値を探し、見つけた
-範囲を元の文字列の位置へ戻す。値の形ごとの正規表現は使わない（続くバックスラッシュを各位置から走査し直し、時間が長さの 2 乗に増える）。
+エスケープした形と、途中に端末の色の指定が入った形でも出力に現れる。色の指定だけを除いた文字列と、エスケープを
+1 重ずつ戻した文字列でも同じ値を探し、見つけた範囲を元の文字列の位置へ戻す。2 つを一度に行うと、値がバックスラッシュを含むとき
+（`C:\\new` など）に、色の指定だけを除いた形が現れず見逃す。値の形ごとの正規表現は使わない（続くバックスラッシュを各位置から走査し
+直し、時間が長さの 2 乗に増える）。
 """
 
 from __future__ import annotations
 
 import re
 from bisect import bisect_right
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from typing import NamedTuple, Optional
 
 SECRET_VALUE = re.compile(
@@ -56,13 +58,16 @@ def holds_secret(text: str) -> bool:
     )
 
 
-# 戻すエスケープ: `\uXXXX`（BMP の外は 2 つで 1 字）・`\xXX`・`\n` などの 1 字・記号の前のバックスラッシュ。端末の色の指定は取り除く
+# 戻すエスケープ: `\uXXXX`（BMP の外は 2 つで 1 字）・`\xXX`・`\n` などの 1 字・記号の前のバックスラッシュ
 _ESCAPE = re.compile(
     r"\\[uU]([dD][89abAB][0-9a-fA-F]{2})\\[uU]([dD][c-fC-F][0-9a-fA-F]{2})"
-    r"|\\[uU]([0-9a-fA-F]{4})|\\[xX]([0-9a-fA-F]{2})|\\([nrtbf])|\\([^A-Za-z0-9])|\x1b\[[0-9;:]*[A-Za-z]"
+    r"|\\[uU]([0-9a-fA-F]{4})|\\[xX]([0-9a-fA-F]{2})|\\([nrtbf])|\\([^A-Za-z0-9])"
 )
+# 取り除く端末の色などの指定（`ESC[31m`）と、その ESC が `\x1b` のような文字で書かれたもの
+_COLOR = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+_WRITTEN_COLOR = re.compile(r"\\(?:[uU]001[bB]|[xX]1[bB]|033|e)\[[0-?]*[ -/]*[@-~]")
 _CONTROL = dict(zip("nrtbf", "\n\r\t\b\f"))
-# エスケープを戻す回数の上限。続くバックスラッシュは 1 回で半分になるので、実際の出力は収まる
+# 色の指定を除くか、エスケープを戻す回数の上限。続くバックスラッシュは 1 回で半分になるので、実際の出力は収まる
 MAX_LEVELS = 64
 
 
@@ -113,7 +118,7 @@ class _Piece(NamedTuple):
 
 
 class _Decoded(NamedTuple):
-    """エスケープを 1 重戻した文字列と、元の位置への対応（`at` は `pieces` の始まりの位置）。"""
+    """色の指定を除くか、エスケープを 1 重戻した文字列と、元の位置への対応（`at` は `pieces` の始まりの位置）。"""
 
     text: str
     at: list[int]
@@ -129,22 +134,23 @@ class _Decoded(NamedTuple):
 
 
 def _char(m: re.Match[str]) -> str:
+    """一致した所を戻した 1 字。色の指定なら空。"""
+    if m.re is not _ESCAPE:
+        return ""
     high, low, code, byte, control, symbol = m.groups()
     if high:
         return chr(0x10000 + ((int(high, 16) - 0xD800) << 10) + int(low, 16) - 0xDC00)
     if code or byte:
         return chr(int(code or byte, 16))
-    if control:
-        return _CONTROL[control]
-    return "" if symbol is None else symbol
+    return _CONTROL[control] if control else str(symbol)
 
 
-def _unescape_once(text: str) -> Optional[_Decoded]:
-    """エスケープを 1 重戻す。戻すものが無ければ None。"""
+def _undo_once(pattern: re.Pattern[str], text: str) -> Optional[_Decoded]:
+    """色の指定（`_COLOR`・`_WRITTEN_COLOR`）を除くか、エスケープ（`_ESCAPE`）を 1 重戻す。当たるものが無ければ None。"""
     parts: list[str] = []
     at, pieces = [0], [_Piece(0)]
     size = copied = 0
-    for m in _ESCAPE.finditer(text):
+    for m in pattern.finditer(text):
         plain, char = text[copied : m.start()], _char(m)
         parts += [plain, char]
         size += len(plain)
@@ -160,25 +166,37 @@ def _unescape_once(text: str) -> Optional[_Decoded]:
     return _Decoded("".join(parts) + text[copied:], at, pieces)
 
 
+def _found_in(
+    shown: str, values: Iterable[str], levels: Sequence[_Decoded], expired: Optional[Callable[[], bool]]
+) -> Iterator[tuple[int, int]]:
+    """`shown` の中の `values` の出現を、`levels` を逆にたどって最初の文字列の範囲で返す。"""
+    for value in values:
+        check_time(expired)
+        spans = find_all(shown, value)
+        for level in reversed(levels):
+            spans = [level.back(span) for span in spans]
+        yield from spans
+    check_time(expired)
+
+
 def value_spans(text: str, values: Sequence[str], expired: Optional[Callable[[], bool]] = None) -> list[tuple[int, int]]:
-    """`values` のどれかが、そのままか、エスケープした形で現れる `text` の範囲（重なりうる。順は決めない）。
+    """`values` のどれかが、そのままか、色の指定が入った形か、エスケープした形で現れる `text` の範囲（重なりうる。順は決めない）。
 
     期限を過ぎるか、エスケープの重なりが `MAX_LEVELS` を超えれば `NotHidden`。
     """
     if not values:
         return []
+    wanted = {*values, *(_COLOR.sub("", value) for value in values)}  # 値の中の色の指定も、除いた後の文字列では消えている
     found: set[tuple[int, int]] = set()
     levels: list[_Decoded] = []
     shown = text
     while True:
-        for value in values:
-            check_time(expired)
-            spans = find_all(shown, value)
-            for level in reversed(levels):
-                spans = [level.back(span) for span in spans]
-            found.update(spans)
-        check_time(expired)
-        decoded = _unescape_once(shown)
+        found.update(_found_in(shown, wanted, levels, expired))
+        # 文字で書かれた色の指定は、エスケープを戻せば `_COLOR` になるので、ここでは除いた形を探すだけにする
+        written = _undo_once(_WRITTEN_COLOR, shown)
+        if written is not None:
+            found.update(_found_in(written.text, wanted, [*levels, written], expired))
+        decoded = _undo_once(_COLOR, shown) or _undo_once(_ESCAPE, shown)
         if decoded is None:
             return list(found)
         if len(levels) == MAX_LEVELS:
