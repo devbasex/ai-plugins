@@ -137,16 +137,14 @@ def _checked(g: Git, scratch: Callable[[], git_merge.Scratch], target: Target, p
 def _merge_clean(g: Git, tree: str, head_sha: str, base_sha: str, base: str, branch: str) -> bool:
     """確かめたツリーでマージのコミット（親は確かめた HEAD とマージ先）を作り、ブランチと作業場所を進める。進んだら真。
 
-    作業場所が別のブランチへ切り替わったとき、HEAD が確かめた SHA から動いたとき、無視対象を含む手元のファイルを上書きするときは、
-    書き換えずに偽を返す（`git_index.advance_worktree`）。
+    親を確かめた HEAD に固定するので、HEAD が別のコミットへ進んでいれば進めない。無視対象のファイルは `--no-overwrite-ignore` で守る。
+    進んだかは `branch` の指すコミットで決める（直前に別のブランチへ切り替わっていれば、進んだのは `branch` でない）。
     """
-    message = f"Merge branch '{base}' into unit"
     try:
-        made = git_index.commit_tree(g, tree, head_sha, base_sha, message=message)
-        git_index.advance_worktree(g, f"refs/heads/{branch}", made, head_sha, message)
-    except GitError:  # noqa: NDF401 外部コマンド: 進められなければ書き換えない（呼び手が UNKNOWN で ok にする）
+        made = git_index.commit_tree(g, tree, head_sha, base_sha, message=f"Merge branch '{base}' into unit")
+    except GitError:  # noqa: NDF401 外部コマンド: 作れなければ書き換えない（呼び手が UNKNOWN で ok にする）
         return False
-    return True
+    return g.merge_ff(made, "--no-overwrite-ignore").returncode == 0 and g.commit_or_none(f"refs/heads/{branch}") == made
 
 
 def _merge_in_worktree(g: Git, base_sha: str) -> tuple[str, tuple[str, ...]]:

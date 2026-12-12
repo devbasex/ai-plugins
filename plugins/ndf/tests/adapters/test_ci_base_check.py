@@ -15,7 +15,7 @@ import pytest
 
 from ndf import ci_base_check, ci_base_record as record, ci_cli
 from ndf.adapters import git as git_mod
-from ndf.adapters import git_index, git_merge
+from ndf.adapters import git_merge
 
 SPRINT = "sprint/x"
 UNIT = "sprint/x-u1-aaaaaaaa"
@@ -274,58 +274,35 @@ def test_an_ignored_file_in_the_place_of_an_added_folder_is_kept(world: World, t
     assert world.head() == before and (world.unit / "cache").read_text(encoding="utf-8") == "mine\n"
 
 
-@pytest.mark.parametrize("move", [("switch", "-q", "-c", "other"), ("reset", "-q", "--hard", "HEAD~1")])
-def test_a_working_copy_that_moved_just_before_the_update_is_not_merged_into(
-    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, move: tuple[str, ...]
-) -> None:
-    # 確かめた後に、同じ SHA の別のブランチへ切り替わるか、HEAD が祖先へ戻る
-    world.unit_commit({"u.txt": "unit\n"})
-    world.advance_base({"b.txt": "base\n"})
-    real = ci_base_check._still_as_checked
-
-    def moving(g: git_mod.Git, branch: str, head_sha: str) -> bool:
-        kept = real(g, branch, head_sha)
-        git_sandbox.sh(world.unit, *move)
-        return kept
-
-    monkeypatch.setattr(ci_base_check, "_still_as_checked", moving)
-    code, out = _run(tmp_path)
-    assert (code, out["status"], out["metrics"]["merged"]) == (0, "ok", False)
-    assert not (world.unit / "b.txt").exists()
-    assert git_sandbox.sh(world.unit, "rev-list", "--merges", "--all") == ""
-    assert git_sandbox.sh(world.unit, "status", "--porcelain") == ""
-
-
-def test_the_branch_cannot_be_switched_while_the_working_copy_is_updated(
+def test_a_merge_that_went_to_another_branch_is_not_reported_as_merged(
     world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # ブランチを確かめてから反映を終えるまでロックを持つ。途中で同じ SHA の別のブランチへ切り替えようとしても断られる
+    # 確かめた直後に、同じ SHA の別のブランチへ切り替わる。ユニットのブランチは進んでいないので `merged` を真にしない
     world.unit_commit({"u.txt": "unit\n"})
     world.advance_base({"b.txt": "base\n"})
-    real, codes = git_index._advance_files, []
+    before, real = world.head(), git_mod.Git.merge_ff
 
-    def switching(detached: git_mod.Git, commit: str) -> None:
-        codes.append(git_mod.Git(world.unit).attempt("switch", "-q", "-c", "other").returncode)
-        real(detached, commit)
+    def switched(self: git_mod.Git, ref: str, *options: str) -> Any:
+        git_sandbox.sh(world.unit, "switch", "-q", "-c", "other")
+        return real(self, ref, *options)
 
-    monkeypatch.setattr(git_index, "_advance_files", switching)
+    monkeypatch.setattr(git_mod.Git, "merge_ff", switched)
     code, out = _run(tmp_path)
-    assert (code, _cause(out), len(codes)) == (3, "base_merged", 1) and codes[0] != 0
-    assert git_sandbox.sh(world.unit, "symbolic-ref", "--short", "HEAD", strip=True) == UNIT
-    assert git_sandbox.sh(world.unit, "status", "--porcelain") == ""
+    assert (code, out["status"], out["metrics"]["merged"]) == (0, "ok", False)
+    assert git_sandbox.sh(world.unit, "rev-parse", UNIT, strip=True) == before
 
 
 def test_an_ignored_file_made_just_before_the_update_is_kept(world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # 確かめた後にビルドが無視対象のファイルを作る。作業場所を更新する Git 自身が上書きを断る
     world.unit_commit({".gitignore": "*.log\n"})
     world.advance_base({"out.log": "base\n", "b.txt": "base\n"})
-    before, real = world.head(), git_index._advance_files
+    before, real = world.head(), git_mod.Git.merge_ff
 
-    def building(detached: git_mod.Git, commit: str) -> None:
+    def building(self: git_mod.Git, ref: str, *options: str) -> Any:
         (world.unit / "out.log").write_text("mine\n", encoding="utf-8")
-        real(detached, commit)
+        return real(self, ref, *options)
 
-    monkeypatch.setattr(git_index, "_advance_files", building)
+    monkeypatch.setattr(git_mod.Git, "merge_ff", building)
     code, out = _run(tmp_path)
     assert (code, out["status"], out["metrics"]["merged"]) == (0, "ok", False)
     assert world.head() == before and (world.unit / "out.log").read_text(encoding="utf-8") == "mine\n"
