@@ -853,7 +853,7 @@ def test_5262_docs_go_back_to_the_design_review_only_once(tmp_path: Path, fixes:
     assert worker.calls == 1 and "review_again" not in got.get("outputs", {}) and w.git.pushed == [commit], got
     if fixes:
         assert got["cause"]["kind"] == "incomplete" and [g["kind"] for g in got["gaps"]] == ["outside"], got
-        (detail,) = (tmp_path / "state").glob("reading-check-*/outside-paths.json")
+        (detail,) = (tmp_path / "mvv-state").glob("reading-held/*/*/outside-paths.json")
         assert json.loads(detail.read_text(encoding="utf-8"))["paths"] == [DESIGN]
     else:
         assert got["status"] == "ok" and got["items"][0]["doc"] == DESIGN, got

@@ -17,7 +17,7 @@
 | `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py`（新設） | 確認の記録（`CheckRecord`・`Hold`・`write_check_record`・`read_check_record`・`records_for`）、詳細のファイル（`Outside`・`write_outside`・`outside_ref`）、消す処理（`drop_files`）、公開前の検査（`public_check`・`new_identifiers`）、作業場所を動かさないコミットと bundle（`commit_blobs`・`write_bundle`・`replace_bundle`・`advance`）、取り込み（`fetch_bundle`・`own_fix`・`fix_index`・`merge_detached`） |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | `hold_fixes`・`_resume_fix`・`_send_row`・`_align_local` を新設する。`drive_gate`・`open_review_again`・`same_tree`・`_outside_fixable`・`push_fixed`・`_push_head` を変える（設計書の決定 1〜4） |
 | `plugins/ndf/src/ndf/domains/records/reading.py` | `pending_review` が、リポジトリ・ブランチ・PR の番号・ゲートで再レビュー待ちの行を選ぶ |
-| `plugins/ndf/contracts/schemas/internal/reading-docs.schema.json` | 再レビュー待ちの行に `state_dir` の欄を足し、`review_pending` の必須に `gate`・`pr`・`state_dir` を足す |
+| `plugins/ndf/contracts/schemas/internal/reading-docs.schema.json` | 再レビュー待ちの行（`review_pending`）の必須に `gate`・`pr` を足す |
 | `plugins/ndf/contracts/domains/ndf-files.json` | 確認の記録・詳細のファイル・bundle の名前の行を足す |
 | `plugins/ndf/src/ndf/progress/stages.py` | `reading_flags` が、設計のレビューが読んだ head を `--reviewed` に渡す（決定 4） |
 | `plugins/ndf/src/ndf/progress/folding.py` | `reading_args` が `reading_flags` に済んだステップの結果を渡す |
@@ -55,7 +55,7 @@
 ### Task 4: 欠けで止まる前に、直しをコミットして設計 PR へ送る
 
 - **対象ファイル:** `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py`・`plugins/ndf/src/ndf/domains/docrebuild/gate.py`・`plugins/ndf/contracts/schemas/internal/reading-docs.schema.json`・`plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py`
-- **変更内容:** 詳細設計の「欠けで止まる前の直しの保存」のとおり、`hold_fixes` が決定 1 の手順 1〜6 を順に行う。一時のインデックスでコミットを作り（`commit_blobs`）、bundle を書いてから HEAD を進める（`write_bundle`・`advance`）。続けて `gate`・`pr`・`state_dir` つきの再レビュー待ちの行を書き、`_push_head` でそのコミットを送る。CI を待たずに `incomplete` で止まる。`--gate release` は今のまま。`_push_head` は #4912 の `_push_refs` が返すブランチすべてへ送る
+- **変更内容:** 詳細設計の「欠けで止まる前の直しの保存」のとおり、`hold_fixes` が決定 1 の手順 1〜6 を順に行う。一時のインデックスでコミットを作り（`commit_blobs`）、bundle を書いてから HEAD を進める（`write_bundle`・`advance`）。続けて `gate`・`pr` つきの再レビュー待ちの行を書き、`_push_head` でそのコミットを送る。CI を待たずに `incomplete` で止まる。`--gate release` は今のまま。`_push_head` は #4912 の `_push_refs` が返すブランチすべてへ送る
 - **満たす受け入れ条件:** 5392:1・5392:2・5392:6
 - **進め方:** 失敗するテスト（設計書のテスト設計の 2、3（変更が無い）、3（承認資料だけ）、決定 1（公開前の検査）、決定 1（中断）、リリース、6）→ 通す最小の実装（Task 1 のテストも通る）→ 整理
 
@@ -76,7 +76,7 @@
 ### Task 7: 再レビューの解消を `--reviewed` で受け、役目を終えた記録と bundle を消す
 
 - **対象ファイル:** `plugins/ndf/src/ndf/progress/stages.py`・`plugins/ndf/src/ndf/progress/folding.py`・`plugins/ndf/src/ndf/domains/docrebuild/held_fix.py`・`plugins/ndf/src/ndf/domains/docrebuild/gate.py`・`plugins/ndf/src/ndf/domains/worktree/merged.py`・`plugins/ndf/src/ndf/domains/worktree/cli.py`・`plugins/ndf/skills/merged/SKILL.md`・`plugins/ndf/tests/domains/docrebuild/test_gate_incomplete_fixes.py`・`plugins/ndf/tests/progress/test_reading_hold_retry.py`・`plugins/ndf/tests/domains/worktree/test_worktree_merged.py`
-- **変更内容:** 詳細設計の「再レビューの解消と消す時点」のとおりにする。確認の記録と詳細のファイルを消す `drop_files` を `held_fix.py` に足し、`open_review_again`・`same_tree`・`_resume_fix` の消す時点から呼ぶ。自動で消すのは、専用のディレクトリの管理ファイルで NDF が作ったと確かめられるものだけである。保存先を工程が渡したか、利用者が `--state-dir` で直接指定したかでは分けない。次の `design-reading` の起動が、設計のレビューが読んだ head を `--reviewed` に持ち、行を `review_resolved` にする。確認の記録は、bundle も詳細のファイルも無いときだけ消し、どちらかがあれば残す（push の後の bundle は PR のマージまで残るので、ふつうは後片付けまで残る）。スプリントの後片付けが、bundle を消す。後片付けが自動で消すのは、記録の PR がマージ済みで、後片付けの時点で取得したマージ先のブランチが bundle のコミットを含むときだけである。PR の head のブランチに届いただけでは自動で消さない（PR のブランチは書き換えや削除ができ、未マージの直しを復元する唯一のコピーを失うため）。届いていない bundle は自動では消さず、結果の `items`（`kind` が `held_fix`・`result` が `kept`）に PR の番号と確認の id を載せる。結果を受けた conductor が利用者にその直しを捨ててよいかを問い、捨ててよいと答えたときだけ、`ndf worktree merged --discard-held <PR 番号>:<確認の id>` でその bundle と確認の記録を消す。入口の `discard_held` と CLI の引数を足し、conductor の手順を `merged` の Skill に足す（詳細設計の「届いていない直しを捨てる手順」）。作業場所を消した後に、作業場所の無い詳細のファイルと bundle の無い確認の記録を消す（決定 4）。後片付けのテストは、`after_merge` の既存のテストのファイル `test_worktree_merged.py` に足す（承認資料のコピーの片付けのテストが同じファイルにあるため）
+- **変更内容:** 詳細設計の「再レビューの解消と消す時点」のとおりにする。確認の記録と詳細のファイルを消す `drop_files` を `held_fix.py` に足し、`open_review_again`・`same_tree`・`_resume_fix` の消す時点から呼ぶ。消すのは NDF の状態の保存先の `reading-held/` の下のファイルだけで、確認の `--state-dir` の中には触れない。次の `design-reading` の起動が、設計のレビューが読んだ head を `--reviewed` に持ち、行を `review_resolved` にする。確認の記録は、bundle も詳細のファイルも無いときだけ消し、どちらかがあれば残す（push の後の bundle は PR のマージまで残るので、ふつうは後片付けまで残る）。スプリントの後片付けが、bundle を消す。後片付けが自動で消すのは、記録の PR がマージ済みで、後片付けの時点で取得したマージ先のブランチが bundle のコミットを含むときだけである。PR の head のブランチに届いただけでは自動で消さない（PR のブランチは書き換えや削除ができ、未マージの直しを復元する唯一のコピーを失うため）。届いていない bundle は自動では消さず、結果の `items`（`kind` が `held_fix`・`result` が `kept`）に PR の番号と確認の id を載せる。結果を受けた conductor が利用者にその直しを捨ててよいかを問い、捨ててよいと答えたときだけ、`ndf worktree merged --discard-held <PR 番号>:<確認の id>` でその bundle と確認の記録を消す。入口の `discard_held` と CLI の引数を足し、conductor の手順を `merged` の Skill に足す（詳細設計の「届いていない直しを捨てる手順」）。作業場所を消した後に、作業場所の無い詳細のファイルと bundle の無い確認の記録を消す（決定 4）。後片付けのテストは、`after_merge` の既存のテストのファイル `test_worktree_merged.py` に足す（承認資料のコピーの片付けのテストが同じファイルにあるため）
 - **満たす受け入れ条件:** 5392:3
 - **進め方:** 失敗するテスト（設計書のテスト設計の 3 の次の起動が `--reviewed <コミット>` を持ち、欠けていた確かめの記録が埋まること、決定 4 の各時点。届いていない bundle は後片付けで `kept` に載り、`--discard-held` で指定した PR の番号と確認の id の bundle と記録だけが消え、打たなければ残ること）→ 通す最小の実装 → 整理
 
@@ -89,7 +89,7 @@
 | 確認の記録と詳細のファイル | Task 2 | 5392:4・5392:5 | 280 | 1 | 無し | 4 |  |
 | 公開前の検査の部品 | Task 3 | 無し | 200 | 2 | 確認の記録と詳細のファイル（保留の種類を確認の記録の型（Hold）で返し、同じ新設の held_fix.py と test_gate_incomplete_fixes.py に足す） | 8 |  |
 | 欠けの前に直しを残す | Task 1・4 | 5392:1・5392:2・5392:6 | 480 | 3 | 公開前の検査の部品（止まる時点の保存が、コミットの前に公開前の検査を呼ぶ）、反映と承認の前の確認が設計 PR のブランチを読む（#4912。_push_head が送るコミットを変える。送る git ref は #4912 が新設する _push_refs が決め、同じ _push_head を #4912 も変える） | 11 |  |
-| やり直しで直しを補う | Task 5 | 5392:3 | 300 | 4 | 欠けの前に直しを残す（止まる時点が書いた確認の記録・bundle・再レビュー待ちの行（gate・pr・state_dir つき）を読む） | 12 |  |
+| やり直しで直しを補う | Task 5 | 5392:3 | 300 | 4 | 欠けの前に直しを残す（止まる時点が書いた確認の記録・bundle・再レビュー待ちの行（gate・pr つき）を読む） | 12 |  |
 | やり直しで宛先へ送る | Task 6 | 5392:3 | 280 | 5 | やり直しで直しを補う（補った行を宛先へ送る。同じ open_review_again の手順の続きを足す） | 13 |  |
 | 再レビューの解消と消す時点 | Task 7 | 5392:3 | 280 | 6 | やり直しで宛先へ送る（送った行を --reviewed で解消し、前の単位が作る確認の記録と bundle を消す。同じ open_review_again を変える） | 14 |  |
 
@@ -100,7 +100,7 @@
 | 1 | 確認の記録と詳細のファイル | 確認の記録と詳細のファイル: 指摘を担当へ渡す（#4431）、処理の記録の形と秘匿（#4431）、cross-review の処理の記録（#4431）、承認ゲートの前で止める（#4431）、設計 PR を別のブランチから出す（#4912）、反映と承認の前の確認が設計 PR のブランチを読む（#4912）、再レビューが返せなかった理由（#4987）、直した head を再レビューする（#4987） | 無し |
 | 2 | 公開前の検査の部品 | 公開前の検査の部品: 指摘を担当へ渡す（#4431）、処理の記録の形と秘匿（#4431）、cross-review の処理の記録（#4431）、承認ゲートの前で止める（#4431）、設計 PR を別のブランチから出す（#4912）、反映と承認の前の確認が設計 PR のブランチを読む（#4912）、再レビューが返せなかった理由（#4987）、直した head を再レビューする（#4987） | 確認の記録と詳細のファイル → 公開前の検査の部品: 保留の種類を確認の記録の型（Hold）で返し、同じ新設の held_fix.py と test_gate_incomplete_fixes.py に足す |
 | 3 | 欠けの前に直しを残す | 欠けの前に直しを残す: 指摘を担当へ渡す（#4431）、処理の記録の形と秘匿（#4431）、cross-review の処理の記録（#4431）、承認ゲートの前で止める（#4431）、再レビューが返せなかった理由（#4987）、直した head を再レビューする（#4987） | 公開前の検査の部品 → 欠けの前に直しを残す: 止まる時点の保存が、コミットの前に公開前の検査を呼ぶ<br>反映と承認の前の確認が設計 PR のブランチを読む（#4912） → 欠けの前に直しを残す: _push_head が送るコミットを変える。送る git ref は #4912 が新設する _push_refs が決め、同じ _push_head を #4912 も変える |
-| 4 | やり直しで直しを補う | やり直しで直しを補う: 指摘を担当へ渡す（#4431）、処理の記録の形と秘匿（#4431）、cross-review の処理の記録（#4431）、承認ゲートの前で止める（#4431）、再レビューが返せなかった理由（#4987）、直した head を再レビューする（#4987） | 欠けの前に直しを残す → やり直しで直しを補う: 止まる時点が書いた確認の記録・bundle・再レビュー待ちの行（gate・pr・state_dir つき）を読む |
+| 4 | やり直しで直しを補う | やり直しで直しを補う: 指摘を担当へ渡す（#4431）、処理の記録の形と秘匿（#4431）、cross-review の処理の記録（#4431）、承認ゲートの前で止める（#4431）、再レビューが返せなかった理由（#4987）、直した head を再レビューする（#4987） | 欠けの前に直しを残す → やり直しで直しを補う: 止まる時点が書いた確認の記録・bundle・再レビュー待ちの行（gate・pr つき）を読む |
 | 5 | やり直しで宛先へ送る | やり直しで宛先へ送る: 指摘を担当へ渡す（#4431）、処理の記録の形と秘匿（#4431）、cross-review の処理の記録（#4431）、承認ゲートの前で止める（#4431）、再レビューが返せなかった理由（#4987）、直した head を再レビューする（#4987） | やり直しで直しを補う → やり直しで宛先へ送る: 補った行を宛先へ送る。同じ open_review_again の手順の続きを足す |
 | 6 | 再レビューの解消と消す時点 | 再レビューの解消と消す時点: 指摘を担当へ渡す（#4431）、処理の記録の形と秘匿（#4431）、cross-review の処理の記録（#4431）、承認ゲートの前で止める（#4431）、再レビューが返せなかった理由（#4987）、直した head を再レビューする（#4987） | やり直しで宛先へ送る → 再レビューの解消と消す時点: 送った行を --reviewed で解消し、前の単位が作る確認の記録と bundle を消す。同じ open_review_again を変える |
 

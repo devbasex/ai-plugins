@@ -881,9 +881,3 @@ def test_create_file_creates_only_when_the_name_is_empty(tmp_path):
         assert worker_paths.create_file(wd, "a.md", b"two") is False
     assert (d / "a.md").read_bytes() == b"one"
     assert sorted(p.name for p in d.iterdir()) == ["a.md"]  # 一時ディレクトリを残さない
-
-
-def test_create_file_for_the_owner_only(tmp_path):
-    with worker_paths.open_workdir(tmp_path) as wd:
-        assert worker_paths.create_file(wd, "a", b"x", owner_only=True) is True
-    assert stat.S_IMODE((tmp_path / "a").stat().st_mode) == 0o600
