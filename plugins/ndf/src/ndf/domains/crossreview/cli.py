@@ -478,8 +478,7 @@ def cmd_finish(args: argparse.Namespace) -> int:
     except ValueError as exc:
         return _stop("invalid", str(exc))
     # 欠けに書かなかった本文は、`run` と同じく手元の結果の欄にだけ載せる（#5304）
-    withheld = [{"id": i, "severity": severity, "text": text} for i, severity, text in fin.unpublished(review, handed)]
-    _ALWAYS_OUTPUTS.set({**_ALWAYS_OUTPUTS.get({}), "withheld": run_log.redact(withheld)})
+    _ALWAYS_OUTPUTS.set({**_ALWAYS_OUTPUTS.get({}), "withheld": run_log.redact(fin.unpublished(review, handed))})
     return _emit_verdict(verdict, review=review)
 
 

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf.contracts import result
-from ndf.domains.crossreview import carry, cli, drive, drive_tests, fixer, journal, reviewed_pr, scope_decide, store, threads
+from ndf.domains.crossreview import carry, cli, drive, drive_tests, fixer, journal, report_decide, reviewed_pr, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.settings import RunConfig
 
@@ -95,6 +95,23 @@ def test_issue_5304_finish_returns_the_texts_it_leaves_out_of_the_gaps(tmp_path:
     ]
     assert [g["name"] for g in got["gaps"]] == ["F1", "R1"]
     assert not any(text in g["reason"] for g in got["gaps"] for text in ("分類を待つ本文", "引き継いだ本文"))
+
+
+def test_issue_5304_run_and_finish_leave_the_same_handed_items_undecided(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """修正を送れずに未解決へ戻した足すべき内容は、`run` と同じく `finish --summary … --findings …` でも outputs.withheld に残る。"""
+    handed = [fin.Handed("R1", "戻した本文"), fin.Handed("R2", "直した本文"), fin.Handed("R3", "認めなかった本文")]
+    rows = journal.FindingJournal()
+    answers = [{"id": h.id, "outcome": fin.FIXED} for h in handed[:2]]
+    rows.apply_fix([*answers, {"id": "R3", "outcome": fin.SKIPPED, "defer": "design_gap", "reason": "理由"}], handed, 1, design_pr=True)
+    rows.reopen(["R1"])
+    path = tmp_path / "summary.json"
+    path.write_text(json.dumps(fin.summary_of(fin.Review(fin.ERROR, 1, rows.findings()), 7)), encoding="utf-8")
+    given = _rebuild(tmp_path, [dict(h._asdict()) for h in handed])
+    _, got = run_cli(capsys, "finish", "--summary", str(path), "--findings", str(given))
+    in_run = report_decide.withheld_of(list(rows.rows.values()), rows.pending(handed)[1])
+    assert got["outputs"]["withheld"] == in_run
+    # 分類を待つ行と重なる足すべき内容（R3）は 1 件だけ載る
+    assert sorted(w["id"] for w in in_run) == ["R1", "R3"]
 
 
 def test_pr_3462_incomplete_review_keeps_gaps_in_its_result_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

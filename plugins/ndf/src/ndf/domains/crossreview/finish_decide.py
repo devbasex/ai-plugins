@@ -26,7 +26,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import review_gaps
@@ -225,18 +225,25 @@ def _handed_to_settle(review: Review, handed: Sequence[Handed]) -> tuple[Handed,
     return (*handed, *(h for h in review.carried if h not in given))
 
 
-def _decided_row(h: Handed, by_id: Mapping[str, Finding]) -> Optional[Finding]:
-    """足すべき内容 `h` への決定を持つ指摘。同じ位置の別の本文への決定は当てない。"""
-    found = by_id.get(h.id)
-    return found if found is not None and found.text == h.text else None
+def undecided(handed: Sequence[Handed], decided: Collection[tuple[str, Any]]) -> list[Handed]:
+    """まだ決めていない足すべき内容。`decided` は直したか見送った指摘の（id, 本文）の組で、同じ id でも本文が違えば、前の本文への
+    決定は当てない（同じ位置の足すべき内容の差し替え。PR 5584 の r2-2）。修正を送れずに未解決へ戻した指摘は、決めたことにならない。"""
+    return [h for h in handed if (h.id, h.text) not in decided]
 
 
-def unpublished(review: Review, handed: Sequence[Handed]) -> list[tuple[str, Optional[str], str]]:
-    """欠けに本文を書かなかった指摘と足すべき内容の（id, 重要度, 本文）。修正担当の分類を待つ指摘（区分の無いまま公開用の文を持つ）と、
-    扱わなかった足すべき内容が当たる。要約から判定し直す `finish` が、手元の結果に本文を載せるのに使う。"""
-    by_id = {f.id: f for f in review.findings}
-    rows: list[tuple[str, Optional[str], str]] = [(f.id, f.severity, f.text) for f in review.findings if f.shown and f.defer is None]
-    return rows + [(h.id, None, h.text) for h in dict.fromkeys(_handed_to_settle(review, handed)) if _decided_row(h, by_id) is None]
+def withheld_rows(waiting: Iterable[tuple[str, Any, str]], left: Sequence[Handed]) -> list[dict[str, Any]]:
+    """結果 JSON の `outputs.withheld` の行。`waiting` は修正担当の分類を待つ指摘の（id, 重要度, 本文）、`left` はまだ決めていない
+    足すべき内容。同じ id と本文は 1 件にする。"""
+    rows = [{"id": fid, "severity": severity, "text": text} for fid, severity, text in waiting]
+    known = {(r["id"], r["text"]) for r in rows}
+    return rows + [{"id": h.id, "severity": None, "text": h.text} for h in dict.fromkeys(left) if (h.id, h.text) not in known]
+
+
+def unpublished(review: Review, handed: Sequence[Handed]) -> list[dict[str, Any]]:
+    """要約から判定し直す `finish` の `outputs.withheld`（区分の無いまま公開用の文を持つ指摘が、修正担当の分類を待つ指摘である）。"""
+    waiting = ((f.id, f.severity, f.text) for f in review.findings if f.shown and f.defer is None)
+    decided = {(f.id, f.text) for f in review.findings if f.outcome in DECIDED}
+    return withheld_rows(waiting, undecided(_handed_to_settle(review, handed), decided))
 
 
 def _handed(handed: Sequence[Handed], findings: Sequence[Finding]) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
@@ -244,8 +251,8 @@ def _handed(handed: Sequence[Handed], findings: Sequence[Finding]) -> tuple[list
     by_id = {f.id: f for f in findings}
     decisions, gaps = [], []
     for h in handed:
-        found = _decided_row(h, by_id)
-        if found is None:
+        found = by_id.get(h.id)
+        if found is None or found.text != h.text:  # 同じ位置の別の本文への決定を当てない
             gaps.append(_gap(GAP_UNHANDLED, h.id, UNHANDLED_TEXT))
         elif _settled(found):
             decisions.append(_handed_decision(h, found))

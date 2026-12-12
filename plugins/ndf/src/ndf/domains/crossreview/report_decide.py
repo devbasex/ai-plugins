@@ -215,10 +215,8 @@ def exception_holds_of(
 
 def withheld_of(findings: Sequence[Mapping[str, Any]], undecided: Sequence[fin.Handed] = ()) -> list[dict[str, Any]]:
     """結果 JSON の `outputs.withheld`（修正担当の分類を受け取らず、PR に本文を書かなかった指摘と、まだ決めていない足すべき内容
-    `undecided`）。同じ id と本文の足すべき内容は 1 件にする。"""
-    rows = [{"id": str(f["id"]), "severity": f.get("severity"), "text": str_of(f, "text")} for f in findings if is_withheld(f)]
-    known = {(r["id"], r["text"]) for r in rows}
-    return rows + [{"id": h.id, "severity": None, "text": h.text} for h in dict.fromkeys(undecided) if (h.id, h.text) not in known]
+    `undecided`）。"""
+    return fin.withheld_rows(((str(f["id"]), f.get("severity"), str_of(f, "text")) for f in findings if is_withheld(f)), undecided)
 
 
 class LocalFindings(NamedTuple):
