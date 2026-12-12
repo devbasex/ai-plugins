@@ -179,6 +179,8 @@ docs/<対象>/
 
 ### ai-plugins での進め方
 
+NDF の一式の入り口は [docs/ndf/README.md](ndf/README.md) である。
+
 1. 12.0.0 で、NDF の一式（`docs/ndf/`）を、新しいワークフローを中心に作る。`ndf run` に、文書を書き直す工程を入れる
 2. `docs/specifications/` と `issues/` の古い文書は、まとめて書き直さない。古い仕組みを消すときに、残す決定だけを一式へ移して一緒に消す
 3. 新しい仕様書を `docs/specifications/` に足さない
