@@ -249,6 +249,28 @@ def synced_base(cfg: RunConfig, g: git.Git, reader_for: Optional[Callable[[int],
     return Based(synced, base.branch, base.commit if base.commit is not None else synced.base, remote)
 
 
+# 駆動の結果を得ずに止まった起動の、レビューした対象が無い理由（#4987）
+STOPPED_BEFORE = "レビューした対象を決める前に cross-review が止まった（停止の理由は同じ結果の cause にある）"
+# `why_unreviewed` が理由を返さないのに対象が決まらないとき（実装の誤り）の予備の文。理由の無い null を出さない
+UNDECIDED = "レビューした対象を決められなかった"
+
+
+def why_unreviewed(run: Run, read: Optional[str], pr: Optional[str], base: Optional[str]) -> Optional[str]:
+    """`output` が None になる理由（決まれば None。#4987）。`read` はレビューした HEAD、`pr` は確かめた PR、`base` は比較元のブランチ。
+    停止の理由として人に見せるので、固定の文に PR の番号と SHA だけを差し込み、外部コマンドの出力と例外の文を入れない。"""
+    if read is None:
+        return "今回の起動で、相手役の全員が読んだラウンドが無い"
+    held = run.read_pr
+    if held is None:
+        return f"PR の head が、レビューするブランチの取得した先頭 {run.synced_head[:9]} と違うか、PR を読めなかった"
+    number = held.ident.partition("#")[2]
+    if pr is None:
+        return f"レビューした head {read[:9]} が、PR #{number} の head {held.head[:9]} でも、この起動が送ったコミットでもない"
+    if base is None:
+        return f"PR #{number} の比較元のブランチを決められなかった"
+    return None
+
+
 def output(head: Optional[str], base: Optional[str], pr: Optional[str]) -> Optional[dict[str, Any]]:
     """結果の `outputs.reviewed`（`--follow-base`。#3702）。相手役の全員が読んだ最後のラウンドの HEAD・その比較元のブランチ・
     読んだと確かめた PR（`<所有者>/<リポジトリ>#<番号>`）のどれかが決まらなければ None。"""

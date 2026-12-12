@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -22,7 +23,7 @@ from ndf.contracts import result, worker_kinds
 from ndf.core import durable, issue_docs, loop, route, worker_outcome
 from ndf.core.route import launch_scripts
 from ndf.core.plan import records, runner, steps, transition_decide
-from ndf.progress import command, definition, gate, invoke, issue_values, run, store
+from ndf.progress import command, definition, gate, invoke, issue_values, plan_runs, run, store
 
 ISSUE = 3474
 BRANCH = "sprint/s1"
@@ -262,14 +263,20 @@ def _worktree_plan(repo: Path, plan_path: Path, report: dict, monkeypatch) -> di
     `ndf worker run` の結果を組む関数（必須の名前は作業の定義の outputs）→ ステップの結果 → 状態の保存先の記録 →
     遷移の判断 → プランの結果の順につなぐ（子のプロセスも耐久ワークフローも起動しない）。
     """
+    checked, outputs, _ = worker_outcome.require_outputs(report, worker_kinds.work_kinds()["worktree"]["outputs"])
+    said = worker_outcome.outcome_of("worktree", repo / "result.json", checked, [], {"attempts": 1}, outputs=outputs)
+    return _flowed(repo, plan_path, lambda step: said, monkeypatch)
+
+
+def _flowed(repo: Path, plan_path: Path, said_of: Callable[[str], dict], monkeypatch) -> dict:
+    """プランを同じプロセスで流した結果。ステップ `<id>` の結果 JSON は `said_of(<id>)` で差し替える。"""
     # HEAD は回のキーに入るだけで、出力の伝搬と停止理由に関わらない。git rev-parse を打たずに決まった値を返す
     monkeypatch.setattr(runner, "_head", lambda plan: "0" * 40)
     inv = runner.prepare(command.store_root_of(repo), plan_path, None, None, repo)
     inv.state_dir.mkdir(parents=True, exist_ok=True)
-    checked, outputs, _ = worker_outcome.require_outputs(report, worker_kinds.work_kinds()["worktree"]["outputs"])
-    said = worker_outcome.outcome_of("worktree", repo / "result.json", checked, [], {"attempts": 1}, outputs=outputs)
 
     def perform(act: transition_decide.RunStep) -> transition_decide.Outcome:
+        said = said_of(act.step)
         out = steps.outcome_of(inv.plan.step(act.step), result.code_for(said), result.dumps_line(said))
         if out["outputs"]:
             records._add_outputs(inv.state_dir, act.step, out["status"], out["outputs"])
@@ -564,3 +571,54 @@ def test_a_design_pr_review_without_the_reviewed_target_stops_as_approval_stale(
     got = invoke.invoke(run_, planned, tmp_path, runner=runner)
 
     assert (got.status, got.cause["kind"] if got.cause else None) == (("stopped", "approval_stale") if stale else ("ok", None))
+
+
+NO_REASON = "再レビューが理由を返さなかった"
+
+
+@pytest.mark.parametrize(
+    ("outputs", "shown"),
+    [
+        ({"reviewed": None, "reviewed_reason": "PR の head が違う"}, "PR の head が違う"),
+        ({"reviewed": None, "reviewed_reason": None}, NO_REASON),
+        ({"reviewed": None, "reviewed_reason": 1}, NO_REASON),
+        ({"reviewed": None}, NO_REASON),
+        (None, NO_REASON),
+    ],
+)
+def test_issue_4987_3_approval_stale_tells_why_the_target_is_missing(planned, outputs, shown):
+    # #4987 の条件 3: レビューが返した理由を停止の理由に載せる。理由の無い結果（前のバージョン・差し替えた起動）はそのことを載せる
+    run_ = _review_run(planned, "design-pr-review", "design-pr-review", inputs={"design_pr": 12})
+    got = plan_runs.require_reviewed(run_, plan_runs.StageResult(result.result("plan", "ok", "終えた", outputs=outputs), {}), "plan")
+    assert got.cause["kind"] == "approval_stale" and got.cause["detail"].endswith(f": {shown}")
+
+
+@pytest.mark.parametrize("first", [{"reviewed": REVIEWED, "reviewed_reason": None}, {"reviewed": None, "reviewed_reason": "最初の理由"}])
+def test_issue_4987_3_the_reason_of_the_second_review_stops_the_stage(planned, tmp_path, monkeypatch, first):
+    # #4987 の条件 3: 設計の検査の直しの後の再レビューが対象を返せなければ、最初のレビューの値で補わず、再レビューの理由で止まる
+    sprint_fixture.with_design_pr_base(monkeypatch, "sprint/x")
+    second = {"reviewed": None, "reviewed_reason": "再レビューの理由"}
+    failed = result.stopped("records", "check_failed", "番号の無い行がある")
+    checked = result.result("records", "ok", "検査を通った", warnings=["検査の警告"])
+    said = {
+        "review": [result.result("cross-review", "ok", "収束した", outputs=first)],
+        "design-check": [failed, checked],
+        "review-fixed": [result.result("cross-review", "ok", "収束した", outputs=second)],
+    }
+    ran = []
+
+    def said_of(step: str) -> dict:
+        ran.append(step)
+        return said[step].pop(0) if said.get(step) else result.result("plan", "ok", "終えた")
+
+    def plan_runner(argv, cwd, env):
+        out = _flowed(planned, Path(argv[argv.index("next") + 1]), said_of, monkeypatch)
+        return subprocess.CompletedProcess(argv, result.code_for(out), result.dumps_line(out) + "\n", "")
+
+    run_ = _review_run(planned, "design-pr-review", "design-pr-review", inputs={"design_pr": 12})
+    got = invoke.invoke(run_, planned, tmp_path, runner=plan_runner)
+
+    assert ran.index("review") < ran.index("design-check-fix") < ran.index("review-fixed"), got.report
+    assert (got.status, got.cause["kind"]) == ("stopped", "approval_stale")
+    assert got.cause["detail"].endswith(": 再レビューの理由")
+    assert not got.outputs
