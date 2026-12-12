@@ -6,11 +6,13 @@ DB を使うテストは `opened`（SQLite と PostgreSQL の両方）で流す�
 from __future__ import annotations
 
 import contextlib
+import shlex
 
 import pytest
 from sqlalchemy import event
 
 from ndf.progress import lane, model, plan, store
+from ndf.progress.lane import launch
 from plan_cli_calls import event_counts, run_cli, sprint_of_lane, write_plan_file
 from plan_decls import REPO
 from plan_decls import decl as _decl
@@ -83,6 +85,16 @@ def test_row_start_refuses_when_the_row_sprint_does_not_exist(opened, refused):
     reason = refused(opened, lambda conn: lane.start_row(conn, pid, "a", "r1", sid))
     assert lane.sprint_name("p6", "a", "r1") in reason and "無い" in reason
     _assert_not_started(opened, pid, before)
+
+
+@pytest.mark.parametrize("kind", ["sprint", "loop"])
+def test_row_start_shows_the_launch_command_that_creates_the_missing_row_sprint(opened, refused, kind):
+    row = {"kind": "sprint", "issues": [1], "args": ["--mode", "light"]} if kind == "sprint" else {"kind": "loop", "loop": "a"}
+    pid = _create(opened, _doc({**_decl("a", []), "rows": [row]}))
+    view, rows = _rows(opened, pid)
+    new = launch.start_commands("p6", "a", view.lanes["a"].machine_id, rows["a"][0])[0]["argv"]
+    reason = refused(opened, lambda conn: lane.start_row(conn, pid, "a", "r1", "sprint:none:nothing"))
+    assert f"`ndf {shlex.join(new[1:])}`" in reason
 
 
 def test_row_start_refuses_and_lists_the_candidates_when_two_sprints_share_the_row_name(opened, refused):
@@ -160,7 +172,7 @@ def test_machines_by_id_and_by_name_read_the_whole_state(opened):
         assert seen == []
 
 
-def test_cli_row_start_stops_on_an_id_that_is_not_the_rows_sprint_and_writes_nothing(repo, capsys, tmp_path):
+def test_cli_row_start_stops_on_an_id_that_is_not_the_rows_sprint_and_writes_nothing(repo, detached, capsys, tmp_path):
     lanes = _doc(_decl("a", [[1], [2]]), _decl("b", [[3]], touches=("src/b",)))
     assert run_cli(capsys, "start", write_plan_file(tmp_path / "plan.json", lanes))[0] == 0
     own = sprint_of_lane(repo, "a", "r1")

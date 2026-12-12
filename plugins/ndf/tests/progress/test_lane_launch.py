@@ -13,7 +13,7 @@ from ndf import identity
 from ndf.adapters import claude
 from ndf.core.actors import TURN_END
 from ndf.progress import run_view
-from ndf.progress.lane import LaneRow, launch
+from ndf.progress.lane import LaneRow, launch, sprint_name
 
 
 @pytest.fixture(autouse=True)
@@ -44,7 +44,7 @@ def test_start_commands_create_the_sprint_under_the_lane_then_start_the_row():
     assert new["argv"][1:] == [
         "progress",
         "new",
-        launch.sprint_name("p6", "a", "r2"),
+        sprint_name("p6", "a", "r2"),
         "--mode",
         "standard",
         "--issues",
@@ -118,16 +118,16 @@ def test_4261_with_goal_reads_the_prefix_from_the_given_entry_not_from_the_own_v
 
 
 def test_sprint_names_of_two_plans_with_the_same_lane_do_not_collide():
-    assert launch.sprint_name("p6", "a", "r1") != launch.sprint_name("p7", "a", "r1")
-    assert launch.sprint_name("dev-api", "tests", "r1") != launch.sprint_name("dev", "api-tests", "r1")
-    assert launch.sprint_name("p6", "a", "r1").startswith("p6-a-r1-")
+    assert sprint_name("p6", "a", "r1") != sprint_name("p7", "a", "r1")
+    assert sprint_name("dev-api", "tests", "r1") != sprint_name("dev", "api-tests", "r1")
+    assert sprint_name("p6", "a", "r1").startswith("p6-a-r1-")
 
 
 def test_a_loop_row_starts_the_loop_named_after_the_lane():
     # #3489・#3558: 開発ループの行もレーンの子のステートマシンを作り、その ID で行を実行中にして、ループをその行に結び付ける
     row = LaneRow(key="r1", input={"kind": "loop", "loop": "backlog"}, state="pending")
     new, row_start, start, going = launch.start_commands("p6", "lr-tail", "lane-id", row)
-    assert new["argv"][1:] == ["progress", "new", launch.sprint_name("p6", "lr-tail", "r1"), "--loop", "lr-tail", "--parent", "lane-id"]
+    assert new["argv"][1:] == ["progress", "new", sprint_name("p6", "lr-tail", "r1"), "--loop", "lr-tail", "--parent", "lane-id"]
     assert row_start["argv"][1:] == ["lanes", "row", "start", "p6", "lr-tail", "r1", "--sprint"] and row_start["ask"] == ["sprint"]
     assert start["argv"][1:] == ["loop", "start", "lr-tail", "--row"] and start["ask"] == ["sprint", "session"]
     assert going["argv"][1:] == ["loop", "get", "lr-tail"]

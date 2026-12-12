@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shlex
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -106,6 +107,7 @@ from ndf.progress.lane.types import (
     TOUCHES_OVERLAP as TOUCHES_OVERLAP,
     TOUCHES_RETRY as TOUCHES_RETRY,
     Wait as Wait,
+    new_sprint_args as new_sprint_args,
     row_mode as row_mode,
     sprint_name as sprint_name,
 )
@@ -390,7 +392,7 @@ def _own_refusal(lane: str, key: str, own: OwnSprint, sprint_id: str) -> Optiona
         ids = ", ".join(f"`{m.id}`" for m in own.candidates)
         return f"{row} の行のスプリント `{own.name}` を 1 つに決められない（候補: {ids}）。利用者へ戻す"
     if own.found is None:
-        return f"{row} の行のスプリント `{own.name}` が無い。`ndf progress new {own.name}` で作り、返った ID を渡す"
+        return f"{row} の行のスプリント `{own.name}` が無い"
     if own.found.id != sprint_id:
         return f"`{sprint_id}` は {row} のスプリントでない。渡すべき ID: `{own.found.id}`"
     if model.is_terminal(own.found.state):
@@ -416,9 +418,12 @@ def start_row(conn: sa.Connection, plan_id: str, lane: str, key: str, sprint_id:
         raise model.Refused(f"行 {lane}/{key} の after がまだ満たされていない: {', '.join(nxt['waiting_after'])}")
     version = ndf_version()
     warnings = format_check(view, current_formats(), version)
-    refusal = _own_refusal(lane, key, own_sprints(conn, view, [(lane, key)])[(lane, key)], sprint_id)
+    own = own_sprints(conn, view, [(lane, key)])[(lane, key)]
+    refusal = _own_refusal(lane, key, own, sprint_id)
     if refusal:
-        raise model.Refused(refusal)
+        missing = own.found is None and not own.candidates
+        new = new_sprint_args(view.name, lane, view.lanes[lane].machine_id, _row(rows[lane], key, lane)) if missing else None
+        raise model.Refused(refusal if new is None else f"{refusal}。`ndf {shlex.join(new)}` で作り、返った ID を渡す")
     # gated: フェーズの待ちを持つバージョンで始めた行（I13 のグラフが設計中の行と読む。決定 14）
     payload: dict[str, Any] = {"sprint_id": sprint_id, "gated": True}
     if warnings:

@@ -482,6 +482,26 @@ def row_mode(row: LaneRow) -> str:
     return DEFAULT_MODE
 
 
+# 起動できる行の種類（行の入力の `kind`）: スプリントの行と開発ループの行
+SPRINT_KIND, LOOP_KIND = "sprint", "loop"
+
+
+def new_sprint_args(plan: str, lane: str, lane_table: str, row: LaneRow) -> Optional[list[str]]:
+    """行のスプリントのステートマシンを作る `ndf progress new` の引数（`progress` から）。作れない種類の行なら None。
+
+    `lane_table` は親にするレーンのステートマシンの ID。行を始めるコマンドの並び（`lane.launch`）と、行のスプリントが無いときの
+    断り（`start_row`）が同じコマンドを示す。"""
+    head = ["progress", "new", sprint_name(plan, lane, row.key)]
+    kind = row.input.get("kind")
+    if kind == LOOP_KIND:
+        return [*head, "--loop", lane, "--parent", lane_table]
+    if kind != SPRINT_KIND:
+        return None
+    args = [str(a) for a in row.args]
+    mode = [] if "--mode" in args else ["--mode", DEFAULT_MODE]
+    return [*head, *mode, "--issues", *(str(i) for i in row.input["issues"]), "--parent", lane_table, *args]
+
+
 Lanes = Mapping[str, list[LaneRow]]
 
 

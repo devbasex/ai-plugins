@@ -10,7 +10,7 @@ import pytest
 from ndf.contracts import causes
 from ndf.progress import lane, plan, store
 from ndf.progress.lane import launch
-from ndf.progress.lane.types import LaneRow
+from ndf.progress.lane.types import DEFAULT_MODE, LaneRow
 from ndf.progress.plan import cli as plan_cli
 from plan_decls import REPO, doc, sprint_decl, sprint_doc, work
 from plan_decls import decl as _decl
@@ -251,7 +251,7 @@ def test_row_add_records_plain_args_as_before(no_git, capsys, tmp_path, args, re
     assert row.input["args"] == recorded
     # 行の引数に --mode が無ければ、起動の指示に既定のモードが足される
     argv = _new_argv(row)
-    assert argv[argv.index("--mode") + 1] == launch.DEFAULT_MODE and argv.count("--mode") == 1
+    assert argv[argv.index("--mode") + 1] == DEFAULT_MODE and argv.count("--mode") == 1
     assert argv[len(argv) - len(recorded) :] == recorded
 
 

@@ -61,7 +61,7 @@ from ndf.contracts import named_cap
 from ndf.core.actors import TURN_END
 from ndf.progress import command
 from ndf.progress.lane import CANCELLED, LaneRow, PlanView
-from ndf.progress.lane.types import DEFAULT_MODE, DIGEST_LENGTH, parts_digest, sprint_name
+from ndf.progress.lane.types import DIGEST_LENGTH, LOOP_KIND, SPRINT_KIND, new_sprint_args, parts_digest
 
 # レーンの conductor の役（ラッパーの登録簿の role）
 ROLE = command.ACTOR
@@ -164,10 +164,6 @@ def view_wrapper(view: PlanView, lane: str) -> str:
     return wrapper_name(str(view.repo), view.name, lane)
 
 
-# 起動できる行の種類（行の入力の `kind`）: スプリントの行と開発ループの行
-SPRINT_KIND, LOOP_KIND = "sprint", "loop"
-
-
 class Unsupported(Exception):
     """起動する入力を組めない行（開発ループの行など）。打ち直しても起動できない。"""
 
@@ -188,31 +184,26 @@ def start_commands(plan: str, lane: str, lane_table: str, row: LaneRow) -> list[
     開発ループの行は `loop_commands`。スプリントの行でも開発ループの行でもなければ `Unsupported`。
     """
     kind = row.input.get("kind")
-    if kind == LOOP_KIND:
-        return loop_commands(plan, lane, lane_table, row)
-    if kind != SPRINT_KIND:
+    new = new_sprint_args(plan, lane, lane_table, row)
+    if new is None:
         raise Unsupported(
             f"行 {lane}/{row.key} は {kind} の行で、起動する入力を組めない（起動できるのは {SPRINT_KIND} と {LOOP_KIND} の行だけ）"
         )
-    args = [str(a) for a in row.args]
-    mode = [] if "--mode" in args else ["--mode", DEFAULT_MODE]
-    issues = [str(i) for i in row.input["issues"]]
-    name = sprint_name(plan, lane, row.key)
-    new = result.command("progress", "new", name, *mode, "--issues", *issues, "--parent", lane_table, *args)
+    if kind == LOOP_KIND:
+        return loop_commands(plan, lane, row, new)
     start = result.command("lanes", "row", "start", plan, lane, row.key, "--sprint", ask=("sprint",))
-    return [new, start, result.command("progress", "next", ask=("sprint",))]
+    return [result.command(*new), start, result.command("progress", "next", ask=("sprint",))]
 
 
-def loop_commands(plan: str, lane: str, lane_table: str, row: LaneRow) -> list[dict[str, Any]]:
+def loop_commands(plan: str, lane: str, row: LaneRow, new: Sequence[str]) -> list[dict[str, Any]]:
     """開発ループの行を始めるコマンドの並び。レーンの子のステートマシン（工程なし）を作り、行を実行中にしてからループを始める。
 
     ループの名前はレーン名。`--sprint`・`--row` は打つ側が `new` の結果の ID で、`--session` は自分のセッションで埋める。
-    最後のコマンドはループの次の 1 手を読む `ndf loop get`（#3858）。
+    最後のコマンドはループの次の 1 手を読む `ndf loop get`（#3858）。`new` はステートマシンを作る引数（`new_sprint_args`）。
     """
-    new = result.command("progress", "new", sprint_name(plan, lane, row.key), "--loop", lane, "--parent", lane_table)
     row_start = result.command("lanes", "row", "start", plan, lane, row.key, "--sprint", ask=("sprint",))
     start = result.command("loop", "start", lane, "--row", ask=("sprint", "session"))
-    return [new, row_start, start, result.command("loop", "get", lane)]
+    return [result.command(*new), row_start, start, result.command("loop", "get", lane)]
 
 
 def loop_of(lane: str, row: LaneRow) -> Optional[str]:
