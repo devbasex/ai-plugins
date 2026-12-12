@@ -180,7 +180,7 @@ def open_lock_file(path: Path) -> IO[str]:
         raise StoreConfigBroken(f"ロックのファイルを作れない: {path}: {exc}", (path,)) from exc
 
 
-def try_flock(handle: IO[str], mode: int) -> bool:
+def try_flock(handle: IO[str] | int, mode: int) -> bool:
     try:
         fcntl.flock(handle, mode | fcntl.LOCK_NB)
     except BlockingIOError:  # noqa: NDF401 ファイル: ほかのプロセスがロックを持っていれば取れなかったと返す

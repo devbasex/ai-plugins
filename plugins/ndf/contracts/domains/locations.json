@@ -40,6 +40,7 @@
     {"id": "relay-hub", "root": "state", "path": "relay/hub", "tracked": false},
     {"id": "mvv-state", "root": "state", "path": ".", "tracked": false, "env": "NDF_MVV_STATE_DIR"},
     {"id": "usage-log", "root": "state", "path": "usage", "tracked": false, "env": "NDF_USAGE_DIR"},
+    {"id": "glossary-writes", "root": "state", "path": "records/glossary-writes", "tracked": false, "private": true},
     {"id": "organizer", "root": "env", "path": ".", "tracked": false, "env": "NDF_ORGANIZER_DIR"},
     {"id": "issue-request", "root": "env", "path": ".", "tracked": false, "env": "NDF_ISSUE_REQUEST_FILE"},
     {"id": "relay-wrappers", "root": "state", "path": "relay/wrappers", "tracked": false},
