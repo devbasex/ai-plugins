@@ -320,7 +320,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 
 満たす決定: 決定 2、受け入れ条件 7・9
 
-分け方の理由: worker への指示は、計画を初めて書くことと、形の誤った計画を直すことだけを持ちます。計画の作り直しの規則（設計書「計画の作り直し」の 1〜5）は、conductor が読む手順書 `skills/backlog-refinement/SKILL.md` に置きます。`apply-conflicts.json` を書くのは `apply` で、読むのは conductor です。
+分け方の理由: この設計では、worker への指示を、計画を初めて書くことと、形の誤った計画を直すことの 2 つに絞ります。計画の作り直しの規則（設計書「計画の作り直し」の 1〜5）は、conductor が読む手順書 `skills/backlog-refinement/SKILL.md` に置きます。`apply-conflicts.json` は新しく作るファイルで、`apply` が書き、conductor が読むようにします。
 
 ### 定義の変更
 
@@ -341,7 +341,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 
 満たす決定: 決定 2、決定 3、決定 4、受け入れ条件 7〜9
 
-この節の区分と扱いの名前は、手順書 `skills/backlog-refinement/SKILL.md` が決めるものです。棚卸しの計画の各項目には区分が付き、マイルストーンの移動（`reschedule`）の候補には扱いが付きます。
+この節の区分と扱いの名前は、今の手順書 `skills/backlog-refinement/SKILL.md` にあるものを使います。この設計で変えるのは、区分「要判断」を題・本文の書き換えと秘密にも使うことと、「conductor が決める項目」を新しく作ることです。棚卸しの計画の各項目には区分が付き、マイルストーンの移動（`reschedule`）の候補には扱いが付きます。
 
 | 名前 | 意味 |
 | --- | --- |
@@ -350,7 +350,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | 扱い「自動」 | 順位の算出（`ndf issues rank`）が、承認なしで移してよいとした前倒し |
 | 扱い「承認」 | 移すのに承認が要る前倒し |
 | 扱い「承認済み」 | `rank --approved` で承認を渡して算出し直した前倒し |
-| conductor が決める項目 | 無人の実行で反映しなかった変更（区分「やらない」「要判断」・承認が要る移動・題と本文の書き換え・起票・付け直し・付与の競合）。結果の値は `needs_decision`。すべてに決定が付くまで工程は終了にならない（設計書「conductor が決める手順」） |
+| conductor が決める項目 | 無人の実行で反映しなかった変更（区分「やらない」「要判断」・承認が要る移動・題と本文の書き換え・Issue の起票（`create`）・親 Issue の付け直し（`reparent`）・マイルストーンの付与がほかの人の変更とぶつかった競合）。結果の値は `needs_decision`。すべてに決定が付くまで工程は終了にならない（設計書「conductor が決める手順」） |
 
 分け方の理由: 反映の対象の `changes` を作る関数を `target_changes` 1 つにします。書き込み・反映の記録（`journal.json`）の行を引く操作キーの算出・前の実行で反映済みの Issue の読み直し・Redmine の API キーを持たない実行の照合は、すべてこの関数を通します（設計書「無人の実行で反映しない変更」）。そのため `journal_key` のシグネチャを変え、元の `act` ではなく反映の対象の `changes` を受けます。`reschedule` の記録のキーは、`actions` と同じ関数の中で作ると入力の形が違うので、`reschedule_key` を分けます。マイルストーンの付与の判定（`milestone_action`）と、履歴を読んだ結果の判定（`history_result`）は純粋な関数にします。GitHub と Redmine の違いは、 `issues_gh`・`issues_redmine` の読み取りに閉じ込めます。
 
@@ -422,7 +422,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `empty_plan_error` | 計画の項目が 0 件で理由が無い・計画のファイルが無い | worker が書かなかった | `cmd_apply` の最初 | 止める | `stopped`（`invalid`） | 何も書かない。worker から打ち直す |
+| `empty_plan_error` | 計画の項目が 0 件で理由が無い・計画のファイルが無い | worker が書かなかった | `cmd_apply` の最初 | 止める | `stopped`（`invalid`） | 何も書かない。`apply` で止まったら、プランが自動で `rework` へ進み、worker が計画を書き直す。`reapply` でも止まったら、conductor が計画を直して `reapply` から打ち直す |
 | `_one` | 書き込みの失敗 | API の誤り・上限 | `ERRORS` | その Issue を `failed` にし、残りを続ける | 最後に `stopped`（`incomplete`）。番号と理由 | 書けた分は `partial` と要約値。打ち直しで残りを書く |
 | `_one` | 計画の後に書き換わった | 人の編集 | `changed_since_plan` | 書かずに `skipped_changed` | `stopped`（`incomplete`）。`apply-conflicts.json` に `changed_since_plan` | conductor が計画し直す |
 | `diff` | 別のマイルストーンが付いている | 移動を `changes` で書いた | `milestone_action` が `moved` | その Issue を `failed` | 理由「マイルストーンの移動は `reschedule` で書く」 | 計画を直して打ち直す |
@@ -479,7 +479,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | `MilestoneEvent` | 型（`actor`・`at`・`kind`・`title`・`order`）。`order` は履歴の中の順序（GitHub はタイムラインの並び、Redmine は journal の ID） | 同上 | 無し |
 | 記録の行の状態 | 定数 | `actions.py` | 今の `applied`・`unchanged`・`partial` に、`awaiting_history`（付与を書き、履歴の照合待ち。`read_at`・`wrote` を持つ）・`milestone_conflict`（履歴で競合を確かめた。理由と、特定できた値・今の値・特定できなかった項目と、読んだ履歴の最後の変更の `order` を持つ）・`changed_since_apply` を足す。記録の最上位に `decided`（決定のファイルの要約値と時刻）を足す |
 | `Wrote` | 型（`actor`・`title`・`upper`）。`title` は付けた値で、解除を書いたときは None。`history_result` は、None なら NDF 自身の解除の事象を、ほかは付与の事象を探す。`actor` は NDF が書いたアカウント（GitHub は `hub.viewer()` のログイン、Redmine は `/users/current.json` の ID）、`upper` は書いた応答の更新時刻（GitHub は応答の `updated_at`。Redmine の更新は応答に本文が無いので空にする。Redmine では、`history_result` が、履歴の事象（`MilestoneEvent`）のうち書き手が `actor` で値が `title` の付与を 1 つに特定し、ほかの者の変更がその前か後かを、事象の `order`（journal の ID）の大小で決める） | 同上 | 無し |
-| `Conflict` | 型（`number`・`reason`・`section`・`plan`・`journal_key`・`fields`） | `actions.py` | 無し |
+| `Conflict` | 型（`number`・`reason`・`section`・`plan`・`journal_key`・`fields`）。`plan` は、止めた項目を持つ計画を表し、元の計画なら `original`、conductor の決定の計画なら `decided` | `actions.py` | 無し |
 | `CONFLICTS_FILE` | 定数 | 同上 | `"apply-conflicts.json"` |
 | `Held` | 型（`section`・`number`・`title`・`proposal`・`reason`・`fields`・`before`・`after`・`updated_at`・`digest`）。`fields` は変わる項目の名前。`before`・`after` は状態・ラベル・マイルストーン・移動の候補だけに使い、既存の Issue の題と本文は入れない（秘密が書かれていても複製しないため）。`title` は起票の題だけに使う。`section` は `actions`・`reschedule`・`create`・`reparent`・`milestone_conflict`。`updated_at`・`digest` は付与の競合だけが持つ（閉じた Issue は候補の収集で読めないため、反映のステップが `issues_by_numbers` で読む） | `actions_decide.py` | 無し |
 | `DECIDED_FILE`・`UNDECIDED_FILE` | 定数 | `cli.py`・`actions.py` | `"backlog-decided.json"`・`"backlog-undecided.json"` |
@@ -524,7 +524,7 @@ Redmine で管理するリポジトリでは、投稿先とクローズを今の
 | --- | --- | --- | --- |
 | `target_changes` | 無人の実行で、本文とラベルを変える Issue は空の `changes` になり、ラベルだけの Issue は元の `changes` のまま | 題だけ、または本文だけを持つ Issue も空になる | 無し |
 | `journal_key` | 外した `changes` でキーを作り、打ち直しで本文の差に止まらない | `changes` が同じで `updated_at` が違えば別のキー | 無し |
-| `reschedule_key`・`reschedule` | 移動を記録に書き、conductor の反映を無人の照合が反映済みと読む | 移す元が None | 記録しない形が落ちる |
+| `reschedule_key`・`reschedule` | 移動を記録に書き、conductor の反映を無人の照合が反映済みと読む | 移す元が None | 移動を書いたのに記録を残さない実装なら、テストが失敗する |
 | `milestone_action`・`diff` | 無いところへ付与する | 同じ値は `unchanged` | 別の値は失敗 |
 | `confirm_milestones`（打ち直し） | `awaiting_history` の行は、記録の `read_at` と `wrote` で履歴を照合し、付与を書き直さない | `milestone_conflict` の行は、決定があれば履歴を読まず、無ければ 100 件ごとに 1 回で読み直す（呼び出しの回数で確かめる）。どちらも付与を書き直さない | 履歴を読めなければ `awaiting_history` のまま |
 | `history_result`・`confirm_milestones` | ほかの変更が無ければ `applied` | 付与と同じ時刻のほかの書き手の変更は `moved_by_other`。付与の直後に人が同じ値を付け直したら `moved_by_other` | 人の値を置き換えたら `milestone_conflict`、自分の付与が履歴に 0 個か 2 個なら `unknown`、履歴が読めなければ記録の状態は `awaiting_history` のまま |
