@@ -126,7 +126,7 @@ def test_totals_count_only_adopted_and_measured_items():
         one("reverted", {"complexity": 9, "length": 40}, {"complexity": 4, "length": 15}, {"before": 1, "after": 1}),
         {"status": "adopted"},
     ]
-    assert effect_decide.effect_totals(items) == {
+    assert effect_decide.totals(items) == {
         "measured": 1,
         "before": {"complexity": 9, "length": 40, "files_lines": 110},
         "after": {"complexity": 4, "length": 15, "files_lines": 102},
@@ -155,20 +155,20 @@ def test_python_functions_carry_their_class_and_outer_function(work):
 
 
 def test_measure_finds_the_method_of_the_named_class(work):
-    assert effect.measure_symbol(work, "lib/a.py", "Other.start") == {"complexity": 1, "length": 2}
-    assert effect.measure_symbol(work, "lib/a.py", "stop") == {"complexity": 1, "length": 2}
+    assert effect.measure(work, "lib/a.py", "Other.start") == {"complexity": 1, "length": 2}
+    assert effect.measure(work, "lib/a.py", "stop") == {"complexity": 1, "length": 2}
 
 
 def test_class_and_unknown_names_are_unmeasured(work):
-    assert effect.measure_symbol(work, "lib/a.py", "Runner") is None
-    assert effect.measure_symbol(work, "lib/a.py", "Nowhere.start") is None
+    assert effect.measure(work, "lib/a.py", "Runner") is None
+    assert effect.measure(work, "lib/a.py", "Nowhere.start") is None
 
 
 def test_other_languages_are_matched_by_the_last_part_of_the_name(work):
     (work / "a.cpp").write_text("int A::foo(int x) {\n  if (x) return 1;\n  return 2;\n}\n", encoding="utf-8")
     (work / "a.ts").write_text("class A {\n  foo(x: number) {\n    return x ? 1 : 2\n  }\n}\n", encoding="utf-8")
-    assert effect.measure_symbol(work, "a.cpp", "A::foo") == {"complexity": 2, "length": 4}
-    assert effect.measure_symbol(work, "a.ts", "A.foo") == {"complexity": 2, "length": 3}
+    assert effect.measure(work, "a.cpp", "A::foo") == {"complexity": 2, "length": 4}
+    assert effect.measure(work, "a.ts", "A.foo") == {"complexity": 2, "length": 3}
 
 
 def test_unreadable_files_are_unmeasured(work):
@@ -177,33 +177,37 @@ def test_unreadable_files_are_unmeasured(work):
     (work / "latin.py").write_bytes(b"def a():\n    return '\xe9'\n")
     for path in ("run.sh", "broken.py", "latin.py", "missing.py", "lib"):
         assert effect.functions(work, path) is None
-        assert effect.measure_symbol(work, path, "foo") is None
+        assert effect.measure(work, path, "foo") is None
 
 
 def test_duplicate_must_be_in_the_workspace(work):
     (work / "run.sh").write_text("foo() {\n  echo 1\n}\n", encoding="utf-8")
-    assert effect.peer_exists(work, {"path": "lib/a.py"})
-    assert effect.peer_exists(work, {"path": "lib/a.py", "symbol": "Runner"})
-    assert effect.peer_exists(work, {"path": "lib/a.py", "symbol": "scale.twice"})
-    assert effect.peer_exists(work, {"path": "run.sh"})
-    assert not effect.peer_exists(work, {"path": "lib/a.py", "symbol": "gone"})
-    assert not effect.peer_exists(work, {"path": "lib/gone.py"})
-    assert not effect.peer_exists(work / "lib", {"path": "../run.sh"})
-    assert not effect.peer_exists(work / "lib", {"path": str(work / "run.sh")})
+    assert effect.exists(work, {"path": "lib/a.py"})
+    assert effect.exists(work, {"path": "lib/a.py", "symbol": "Runner"})
+    assert effect.exists(work, {"path": "lib/a.py", "symbol": "scale.twice"})
+    assert effect.exists(work, {"path": "run.sh"})
+    assert not effect.exists(work, {"path": "lib/a.py", "symbol": "gone"})
+    assert not effect.exists(work, {"path": "lib/gone.py"})
+    assert not effect.exists(work / "lib", {"path": "../run.sh"})
+    assert not effect.exists(work / "lib", {"path": str(work / "run.sh")})
 
 
 def test_counterpart_in_other_languages_must_be_declared(work):
     (work / "a.ts").write_text("// gone\nclass A {\n  foo(x: number) {\n    return called(x)\n  }\n}\n", encoding="utf-8")
     (work / "run.sh").write_text("foo() {\n  echo 1\n}\n", encoding="utf-8")
-    assert effect.peer_exists(work, {"path": "a.ts", "symbol": "A.foo"})
-    assert not effect.peer_exists(work, {"path": "a.ts", "symbol": "gone"})
-    assert not effect.peer_exists(work, {"path": "a.ts", "symbol": "called"})
-    assert not effect.peer_exists(work, {"path": "run.sh", "symbol": "foo"})
+    (work / "a.cpp").write_text("int A::foo(int x) {\n  return x;\n}\n", encoding="utf-8")
+    assert effect.exists(work, {"path": "a.ts", "symbol": "foo"})
+    assert effect.exists(work, {"path": "a.cpp", "symbol": "A.foo"})
+    assert not effect.exists(work, {"path": "a.cpp", "symbol": "B.foo"})
+    assert not effect.exists(work, {"path": "a.ts", "symbol": "A.foo"})  # 所有するクラスを読めない
+    assert not effect.exists(work, {"path": "a.ts", "symbol": "gone"})
+    assert not effect.exists(work, {"path": "a.ts", "symbol": "called"})
+    assert not effect.exists(work, {"path": "run.sh", "symbol": "foo"})
 
 
 @pytest.mark.parametrize("ref", [{}, {"path": ""}, {"path": 1}, {"path": "lib/a.py", "symbol": 1}, {"path": "a\0b"}])
 def test_malformed_duplicate_does_not_exist(work, ref):
-    assert not effect.peer_exists(work, ref)
+    assert not effect.exists(work, ref)
 
 
 # --- screen_items / record_after ---
@@ -232,21 +236,20 @@ BEFORE = "def big(n):\n    if n:\n        if n > 1:\n            return 2\n     
 
 @pytest.fixture
 def record(tmp_path, monkeypatch):
-    """`before` から `after`（None は消したファイル）への変更を測る。起点の中身は Git アダプターの応答を差し替えて渡す。"""
+    """`before` から `after`（None は消したファイル）への変更を測る。前後の中身は Git アダプターの応答を差し替えて渡す。"""
 
     def run(before, after, **over):
-        texts = {f"old:{path}": text.encode() for path, text in before.items()}
+        texts = {
+            f"{side}:{path}": text.encode() for side, files in (("old", before), ("new", after)) for path, text in files.items() if text
+        }
         monkeypatch.setattr(effect.Git, "blobs", lambda self, *ids: [texts[i] for i in ids])
-        for path, text in {**before, **after}.items():
-            if text is not None:
-                (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
-                (tmp_path / path).write_text(text, encoding="utf-8")
+        monkeypatch.setattr(effect.Git, "tree_entries", lambda self, commit, path: [("100644", "blob", f"old:{path}", path)])
         changes = [
-            ("D" if text is None else "M" if path in before else "A", path, ("100644", f"old:{path}"), ("100644", "new"))
+            ("D" if text is None else "M" if path in before else "A", path, ("100644", f"old:{path}"), ("100644", f"new:{path}"))
             for path, text in after.items()
         ]
         one = item(**{"path": "lib/b.py", "symbol": "big", "effect": {"kinds": ["length"], "before": None}, **over})
-        effect.record_after(tmp_path, one, changes)
+        effect.record_after(tmp_path, one, changes, "head")
         return one["effect"]
 
     return run
@@ -260,9 +263,10 @@ def test_values_come_from_the_start_and_the_head_of_the_item(gitwork):
     """実際の Git で、改行を含むパス・改名・足したテストを 1 回で確かめる。"""
     start = gitwork.make({"lib/a\nb.py": "x = 1\n", "lib/b.py": BEFORE})
     (gitwork.work / "lib/b.py").unlink()
-    gitwork.commit({"lib/a\nb.py": "x = 1\ny = 2\n", "lib/日本.py": BEFORE, "tests/test_b.py": LONG_TEST})
+    head = gitwork.commit({"lib/a\nb.py": "x = 1\ny = 2\n", "lib/日本.py": BEFORE, "tests/test_b.py": LONG_TEST})
     one = item(path="lib/b.py", symbol="big", effect={"kinds": ["length"], "before": {"complexity": 9, "length": 90}})
-    effect.record_after(gitwork.work, one, effect.Git(gitwork.work).raw_diff(start, "HEAD"))
+    gitwork.write({"lib/日本.py": "x = 1\n" * 90})  # 検証の後の未コミットの編集は測らない
+    effect.record_after(gitwork.work, one, effect.Git(gitwork.work).raw_diff(start, head), head)
     value = {"complexity": 3, "length": 6}
     assert one["effect"] == {"kinds": ["length"], "before": value, "after": value, "files_lines": {"before": 7, "after": 8}}
 
@@ -302,6 +306,45 @@ def test_one_lost_definition_excuses_only_one_added_function(record):
     small, wide = "def part():\n    return 1\n", "def part():\n" + "    print(1)\n" * 30
     got = record({"lib/b.py": BEFORE, "lib/c.py": small}, {"lib/b.py": SHORT + wide, "lib/c.py": None, "lib/d.py": small})
     assert got["after"] == {"complexity": 1, "length": 31}
+
+
+def test_namesake_with_another_body_is_not_a_move(record):
+    small, wide = "def part():\n    return 1\n", "def part():\n" + "    print(1)\n" * 30
+    got = record({"lib/b.py": BEFORE, "lib/c.py": small}, {"lib/b.py": SHORT + wide, "lib/c.py": None})
+    assert got["after"] == {"complexity": 1, "length": 31}
+
+
+TS_OLD = 'describe("g", () => {\n  it("a", () => {\n    const x = run(1)\n    expect(x).toBe(1)\n  })\n})\n'
+TS_NEW = """describe("g", () => {
+  it("a", () => {
+    expect(run(1)).toBe(1)
+  })
+  test.each([[1, 2]])("b (", (n) => {
+    expect(other(n)).toBe(`)`) // )
+  })
+  it("c", () => expect(last()).toBe(3))
+})
+"""
+
+
+@pytest.mark.parametrize("target", ["lib/b.py", "tests/b.test.ts"])
+def test_callbacks_added_to_an_existing_test_file_do_not_count(record, target):
+    files = {"lib/b.py": BEFORE, "tests/b.test.ts": TS_OLD}
+    got = record(files, {"lib/b.py": SHORT, "tests/b.test.ts": TS_NEW}, path=target)
+    assert got["files_lines"] == {"before": 12, "after": 7}
+
+
+def test_tests_added_to_the_target_file_do_not_count_but_renamed_ones_do(record):
+    old = {"tests/test_b.py": BEFORE + "def test_a():\n    x = big(1)\n    assert x\n"}
+    new = {"tests/test_b.py": SHORT + "def test_one():\n    x = big(1)\n    assert x\ndef test_two():\n    assert big(2) == 2\n"}
+    assert record(old, new, path="tests/test_b.py")["files_lines"] == {"before": 9, "after": 5}
+
+
+def test_helper_extracted_in_a_test_file_is_measured(record):
+    old = "def test_a():\n    assert 1\n"
+    helper = "def build(n):\n    if n:\n        return 1\n    return 0\n"
+    got = record({"lib/b.py": BEFORE, "tests/test_b.py": old}, {"lib/b.py": SHORT, "tests/test_b.py": helper + old})
+    assert got["after"] == {"complexity": 2, "length": 4}
 
 
 def test_existing_tests_count_but_tests_added_to_them_do_not(record):

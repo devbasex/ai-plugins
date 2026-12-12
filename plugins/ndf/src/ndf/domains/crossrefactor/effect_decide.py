@@ -82,7 +82,7 @@ def after_of(target: Optional[Mapping[str, int]], added: Sequence[Mapping[str, i
     return {key: max(values[key] for values in found) for key in MEASURES} if found else None
 
 
-def effect_totals(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+def totals(items: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """採った項目の前後の合計と、前後とも測れた項目の数（`measured`）。
 
     複雑度と行数は、片方だけを測れた項目を足すと前後を比べられなくなるため、前後とも測れた項目だけを足す。
