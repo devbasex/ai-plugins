@@ -161,11 +161,11 @@ def safe_path(root: Path, rel: str) -> Path:
     return current
 
 
-def _keys(parts: tuple[str, ...]) -> list[str]:
+def _path_keys(parts: tuple[str, ...]) -> list[str]:
     return [path_key(p) for p in parts]
 
 
-def _contains(outer: Path, inner: Path) -> bool:
+def _covers_path(outer: Path, inner: Path) -> bool:
     """ファイルシステム上で `outer` が `inner` 自身か祖先なら True。
 
     存在する祖先は `samefile` で比べ、まだ無い末尾は `path_key` で比べる（大文字小文字・正規化を区別しない保存先でも
@@ -177,8 +177,8 @@ def _contains(outer: Path, inner: Path) -> bool:
         base = base.parent
     for anc in (inner, *inner.parents):
         if anc.exists() and os.path.samefile(anc, base):
-            rest = _keys(inner.relative_to(anc).parts)
-            return rest[: len(tail)] == _keys(tuple(tail))
+            rest = _path_keys(inner.relative_to(anc).parts)
+            return rest[: len(tail)] == _path_keys(tuple(tail))
     return False
 
 
@@ -186,7 +186,7 @@ def check_separate(root: Path, source: str) -> None:
     """本体のディレクトリと文書の保存先が実パスで重ならないことを確かめる。重なれば `outside_repo` で止まる。"""
     src = safe_path(root, source).resolve()
     doc = safe_path(root, DOC_DIR).resolve()
-    ks, kd = _keys(src.parts), _keys(doc.parts)
+    ks, kd = _path_keys(src.parts), _path_keys(doc.parts)
     n = min(len(ks), len(kd))
-    if ks[:n] == kd[:n] or _contains(src, doc) or _contains(doc, src):
+    if ks[:n] == kd[:n] or _covers_path(src, doc) or _covers_path(doc, src):
         raise _path_error(source, f"文書の保存先 {DOC_DIR} と重なる")
