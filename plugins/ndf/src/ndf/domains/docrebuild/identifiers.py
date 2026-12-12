@@ -11,7 +11,7 @@ import contextlib
 import ipaddress
 import re
 from collections.abc import Iterable, Iterator, Sequence
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 from ndf import identity
 from ndf.adapters.publish import repo_refs
@@ -143,8 +143,12 @@ _PATHS = (
 _ENCLOSED_PATH = re.compile(r"(?:[<`\"']|\]\()(?=/|[A-Za-z]:\\)")
 # 階層の名前は空白を含みうる（`/Program Files/…`）
 _TWO_LEVELS = re.compile(r"/[^/]+/[^/\s]|[A-Za-z]:\\[^\s]")
-# NDF の Skill を呼ぶコマンドと引数（`/ndf:pr docs/design.md`）。引数に絶対パスがあるものは当てない
-_SKILL_CALL = re.compile(r"/ndf:(?P<skill>[a-z0-9-]+)\s+(?!/)(?:(?!\s/).)*")
+# コマンドを囲む記号の直後に続く、入力することを表す文（「を打つ」「と打って」）。パスには使わない言い方だけを当てる
+_TYPED = re.compile(r"\s*[をと]打")
+# コマンドの引数の絶対パス。空白を含みうるので、次の絶対パスかオプションの手前までとする。引用符で囲まれた引数は `_ENCLOSED_PATH` が当てる
+_ARGUMENT_PATH = re.compile(
+    r"(?:(?<![\w.~/\"'-])/|(?<![\w\"'])[A-Za-z]:\\)(?:(?!\s+(?:/|--|[A-Za-z]:\\|$)).)*",
+)
 # 前後に階層の続かない `owner/name`。相対パス（`a/b/c`・`../a/b`・`docs/`）の一部は当てない
 _REPO_NAME = re.compile(r"(?<![A-Za-z0-9_./~$-])(?P<repo>[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100})(?![A-Za-z0-9._/-])")
 # `owner/name` と同じ形の、よく使う言い回し
@@ -197,10 +201,16 @@ def _located(kind: str, text: str, following: str, *, enclosed: bool) -> _Found:
     return _Found(kind, plain, plain, tuple(_without_prose(text, following)))
 
 
-def _is_skill_call(text: str) -> bool:
-    """囲まれた `text` が、実在する NDF の Skill の呼び出しと引数か。"""
-    call = _SKILL_CALL.fullmatch(text)
-    return call is not None and (identity.ROOT / "skills" / call["skill"] / "SKILL.md").is_file()
+def _skill_arguments(line: str, start: int, end: int) -> Optional[int]:
+    """囲まれた `line[start:end]` が、実在する自分の Skill を呼ぶコマンドなら、引数の始まりの位置。コマンドと確かめられなければ None。
+
+    `/<前置き>pr archive/config` はディレクトリの名前にもなりうるので、Skill が実在し、閉じる記号の後ろが「を打つ」の文のときだけ認める。"""
+    if _TYPED.match(line, end + 1) is None:
+        return None
+    call = re.compile(rf"/{re.escape(identity.load().prefix)}(?P<skill>[a-z0-9-]+)\s+").match(line, start, end)
+    if call is None or not (identity.ROOT / "skills" / call["skill"] / "SKILL.md").is_file():
+        return None
+    return call.end()
 
 
 def _urls(line: str) -> Iterator[_Found]:
@@ -211,15 +221,22 @@ def _urls(line: str) -> Iterator[_Found]:
 
 
 def _absolute_paths(line: str) -> Iterator[_Found]:
-    """絶対パス。記号で囲まれたものは、空白や括弧も含めて囲みの終わりまでを値とする。リンク先は空白か閉じ括弧までとする。"""
+    """絶対パス。記号で囲まれたものは、空白や括弧も含めて囲みの終わりまでを値とする。リンク先は空白か閉じ括弧までとする。
+
+    囲まれたものが Skill を呼ぶコマンドなら、全体ではなく、引数の絶対パスを 1 つずつ値とする。"""
     enclosed = set()
     for m in _ENCLOSED_PATH.finditer(line):
         start = m.end()
         closer = _CLOSERS.get(m[0])
         end = line.find(closer, start) if closer else _url_end(line, start, start)
-        if end >= 0 and _TWO_LEVELS.match(line, start, end) and not _is_skill_call(line[start:end]):
-            enclosed.add(start)
-            yield _located("path", line[start:end], "", enclosed=True)
+        if end < 0 or not _TWO_LEVELS.match(line, start, end):
+            continue
+        arguments = _skill_arguments(line, start, end) if closer else None
+        spans = [(start, end)] if arguments is None else [a.span() for a in _ARGUMENT_PATH.finditer(line, arguments, end)]
+        for first, last in spans:
+            if _TWO_LEVELS.match(line, first, last):
+                enclosed.add(first)
+                yield _located("path", line[first:last], "", enclosed=True)
     for m in (m for pattern in _PATHS for m in pattern.finditer(line)):
         if m.start() not in enclosed:
             yield _located("path", m[0], line[m.end() : m.end() + 1], enclosed=False)
