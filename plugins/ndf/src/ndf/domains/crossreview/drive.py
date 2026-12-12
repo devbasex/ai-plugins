@@ -69,6 +69,7 @@ from ndf.domains.crossreview import (
     drive_mvv,
     drive_origins,
     drive_ranges,
+    drive_resume,
     drive_reuse,
     drive_tests,
     experiment,
@@ -187,9 +188,11 @@ class _Run:
     clean: report_decide.Cleaner = run_log.redact
     # HEAD の SHA から `--base` との merge-base の SHA（同じ head で求め直さない。PR 3944 の r3-5）
     merge_bases: dict[str, str] = field(default_factory=dict)
-    # この起動で最後に起動した修正担当の記録と、1 ラウンドの文脈の増分の最大（状態ファイルへは書かない。#4013）
+    # 最後に起動した修正担当の記録と、1 ラウンドの文脈の増分の最大。起動の始めに状態ファイルの `fixer_session` から読み、起動のたびに書く（#5304）
     fixer_last: Optional[resume_decide.Previous] = None
     fixer_growth: int = 0
+    # 前の記録が無いとき、修正担当が新しい会話で始める理由（`resume_decide.FIRST` か `OTHER`）
+    fixer_first: str = resume_decide.FIRST
     # レビューする PR の GitHub の `<所有者>/<リポジトリ>`（読む口を作れなければ None。MVV の記録のキー）
     target_repo: Optional[str] = None
     documents: bool = False  # PR の全差分に Markdown のファイルがあるか（文書の基準を指示に入れる。#4285）
@@ -350,6 +353,8 @@ def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_
         seats=list(cfg.reviewers),
         filled=list(cfg.prefilled),
     )
+    resumed = resume_decide.previous_of(data.get(store.FIXER_SESSION), cfg.round_pool)
+    run.fixer_last, run.fixer_growth, run.fixer_first = resumed.previous, resumed.growth, resumed.first
     if rebound:
         _save(run)
     _ingest_pending(run)
@@ -721,16 +726,8 @@ def _judged(run: _Run, slot: rd.Slot, record: dict[str, Any], prep: reviewing.Pr
 
 
 def _tests_resume(run: _Run, plan: rd.RoundPlan) -> Optional[dict[str, Any]]:
-    """今回の区分の最後のラウンドが `not_run` で止まり、HEAD とレビューの条件が同じなら、その記録（テストから続ける。#4850 の決定 6）。
-    別の区分のラウンドが後にあっても続ける。通っても未解決の指摘が残れば、呼び手が修正のラウンドへ続ける。未対応の変更要求（`--findings`）か承認ゲートの変更要求の増加か、前のバージョンの記録の読み直し（`plan.reread`。r9-2）なら続けない。"""
-    pooled = rd.in_pool(store.list_of(run.data, store.ROUNDS), _run_pool(run))
-    record = pooled[-1] if pooled else {}
-    if plan.start is rd.Start.REJECTED or plan.reread or run.journal.pending(run.cfg.handed)[1]:
-        return None
-    head = run.g.rev_parse("HEAD")
-    if not rd.tests_resume(record, head, True):
-        return None
-    return record if scope_decide.same_review(record, _basis_of(run)(head)) else None
+    """止まったラウンドテストの記録（`drive_resume.tests_resume`）。"""
+    return drive_resume.stopped_tests(run, plan, _run_pool(run), _basis_of(run))
 
 
 def _fix_required(

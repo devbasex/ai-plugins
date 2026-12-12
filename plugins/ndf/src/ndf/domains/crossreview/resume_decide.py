@@ -8,7 +8,8 @@ from __future__ import annotations
 
 from typing import Any, NamedTuple, Optional
 
-FIRST = "その起動で初めて"
+FIRST = "その工程で初めて"
+OTHER = "別の工程"
 FAILED = "前の修正担当が正常に終わらなかった"
 NOT_TAKEN = "前の修正の結果をマージできなかった"
 COMPACTED = "前の会話で自動の要約が起きた"
@@ -37,10 +38,10 @@ class Choice(NamedTuple):
     reason: Optional[str]
 
 
-def choose(previous: Optional[Previous], growth: int, margin: int) -> Choice:
-    """前の記録・1 ラウンドの増分の最大（`growth`）・余白（`margin`）から、続けるかと理由を決める。"""
+def choose(previous: Optional[Previous], growth: int, margin: int, first: str = FIRST) -> Choice:
+    """前の記録・1 ラウンドの増分の最大（`growth`）・余白（`margin`）から、続けるかと理由を決める。記録が無いときの理由は `first`。"""
     if previous is None:
-        return Choice(False, FIRST)
+        return Choice(False, first)
     if not previous.finished:
         return Choice(False, FAILED)
     if not previous.taken:
@@ -52,6 +53,44 @@ def choose(previous: Optional[Previous], growth: int, margin: int) -> Choice:
     if previous.context + growth + margin > previous.window:
         return Choice(False, LARGE)
     return Choice(True, None)
+
+
+class Resumed(NamedTuple):
+    """状態ファイルの記録を今のラウンドの区分で読んだ結果。`first` は記録を使えないときの理由（`FIRST` か `OTHER`）。"""
+
+    previous: Optional[Previous]
+    growth: int
+    first: str
+
+
+# 状態ファイルへ書く `Previous` の欄（`carry` は書かない）
+_SAVED = Previous._fields[:-1]
+
+
+def previous_of(raw: object, pool: str) -> Resumed:
+    """状態ファイルの `fixer_session` を、今のラウンドの区分 `pool` で読む。区分が空・記録の形が違うときは記録が無いものとし、
+    区分が違えば別の工程とする（空の区分どうしを同じとみなさない。#5304 の I4）。"""
+    if not pool or not isinstance(raw, dict):
+        return Resumed(None, 0, FIRST)
+    session, finished, taken, compacted, context, window = (raw.get(k) for k in _SAVED)
+    flags = (finished, taken, compacted)
+    if not isinstance(session, str) or not session or not all(isinstance(f, bool) for f in flags):
+        return Resumed(None, 0, FIRST)
+    if raw.get("pool") != pool:
+        return Resumed(None, 0, OTHER)
+    previous = Previous(session, finished, taken, compacted, _whole_or_none(context), _whole_or_none(window))
+    growth = _whole_or_none(raw.get("growth"))
+    return Resumed(previous, 0 if growth is None else growth, FIRST)
+
+
+def saved_of(previous: Previous, pool: str, growth: int) -> dict[str, Any]:
+    """`previous` と増分の最大を、状態ファイルへ書く形にする（`previous_of` で読み戻せる）。"""
+    return {"pool": pool, **{k: getattr(previous, k) for k in _SAVED}, "growth": growth}
+
+
+def _whole_or_none(value: object) -> Optional[int]:
+    """0 以上の整数ならその値、ほかは None。"""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 def grown(context: Optional[int], carried: Optional[int], compacted: bool, window: Optional[int]) -> int:

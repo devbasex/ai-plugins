@@ -1,7 +1,8 @@
 {
-  "summary": "cross-refactoring の修正の工程の監視の上限",
+  "summary": "修正の工程の監視の上限（cross-refactoring の修正担当と cross-review の修正担当の両方）",
   "seconds": 3600,
   "read_by": [
-    "ndf.domains.crossrefactor.launch"
+    "ndf.domains.crossrefactor.launch",
+    "ndf.domains.crossreview.fixer"
   ]
 }

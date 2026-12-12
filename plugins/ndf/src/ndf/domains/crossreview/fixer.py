@@ -40,6 +40,8 @@ SELF_REVIEW = "self_review"
 REBASED = "rebased"
 # 修正担当が会話を続けるときの文脈の窓の手前の余白（#4013）
 RESUME_MARGIN = "cross-review.fixer.resume-margin"
+# 修正担当の監視の上限（修正の工程の上限。cross-refactoring の修正と同じ値。相手役のレビューの上限では直しかけで打ち切られる。#5304 の決定 8）
+FIX_LIMIT = "monitor.phase.fix"
 # README を読ませないときの注意の前置き
 _NO_README = "修正担当に copy-dup の直し方の README を渡さない"
 
@@ -74,6 +76,7 @@ class FixRun(Protocol):
     sent: str
     fixer_last: Optional[resume_decide.Previous]
     fixer_growth: int
+    fixer_first: str
     documents: bool
     distinction: bool
     requirements_copy: bool
@@ -310,7 +313,7 @@ def _fixer_launch(
     )
     paths = agents.AgentPaths.at(run.round_stem(round_no, suffix))
     spec = agents.Launch(
-        run.cfg.fixer, (*claude.claude_args(call), prompt), run.cfg.worktree, paths, limits.seconds(participants.REVIEW_TIMEOUT)
+        run.cfg.fixer, (*claude.claude_args(call), prompt), run.cfg.worktree, paths, limits.seconds(FIX_LIMIT)
     )
     if held is None or held.chosen.choice is None:
         return spec
@@ -392,6 +395,7 @@ def run_fixer(
         open_, handed = (), ()
     prompt = _fix_prompt(run, open_, handed, result_path, extra)
     status, how = _launch_fixer(run, round_no, prompt, result_path, launch)
+    _save_session(run)
     if not result_path.is_file():
         warning = f"round {round_no} の修正担当が結果を書かなかった（{status.state}: {status.shown}）"
         run.note(round_no, run.cfg.fixer, f"結果無し（{status.state}）{how}", warning)
@@ -406,6 +410,7 @@ def run_fixer(
         return None
     if run.fixer_last is not None:
         run.fixer_last = run.fixer_last._replace(taken=True)
+        _save_session(run)
     run.note(round_no, run.cfg.fixer, f"指摘 {fix['reported']} 件を扱った{how}")
     return fix
 
@@ -421,7 +426,7 @@ def _launch_fixer(run: FixRun, round_no: int, prompt: str, result_path: Path, la
     if not run.cfg.settings.fixer_sessions:
         held = _held(run, None)
         return _run_fixer_child(_fixer_launch(run, round_no, prompt, None, held=held), held, launch), _how(UNSAVED)
-    choice = resume_decide.choose(run.fixer_last, run.fixer_growth, int(limits.value(RESUME_MARGIN, "count")))
+    choice = resume_decide.choose(run.fixer_last, run.fixer_growth, int(limits.value(RESUME_MARGIN, "count")), run.fixer_first)
     if choice.resume and run.readme_handed is not None and run.readme_handed != run.readme_offer:
         # 前の会話に渡した README の手順（マージ先の付け替え前のものを含む）を、続けた会話の履歴から使わせない（r1-1）
         choice = resume_decide.Choice(False, README_CHANGED)
@@ -446,6 +451,14 @@ def _launch_fixer(run: FixRun, round_no: int, prompt: str, result_path: Path, la
     if held.chosen.choice is not None:
         run.fixer_last = run.fixer_last._replace(carry=held)
     return status, _how(reason)
+
+
+def _save_session(run: FixRun) -> None:
+    """最後に起動した修正担当の記録を、状態ファイルの `fixer_session` へ写す（保存は呼び手）。会話を保存しない設定と、ラウンドの区分が
+    空の起動は書かない（空の区分どうしを同じ区分とみなして別の工程の会話を続けない。#5304 の I4）。"""
+    pool = run.cfg.round_pool
+    if run.fixer_last is not None and run.cfg.settings.fixer_sessions and pool:
+        run.data[store.FIXER_SESSION] = resume_decide.saved_of(run.fixer_last, pool, run.fixer_growth)
 
 
 def _new_session() -> claude.Session:
