@@ -802,7 +802,7 @@ def mvv_validate_sprint(
     （行と、同じ読み取りで除いた行の組。`validation_rows` が返す形）から選び、`read` が None のときだけ記録を読む。
     同じ入力の判定かもしれない読めない行が後にある判定は再利用しない。`reuse` が偽なら記録を読まない。
     `project-mvv vet` に当たる呼び手は `reuse=False` で毎回 LLM を呼ぶ。追記の `OSError` は外へ出さず、原因として返す。
-    `refine` は再利用した行を記録へ足す前に通す（`judge` を通らない再利用の行へ、今の伏せ方を当てるため。#5037）。
+    `refine` は判定した行と再利用した行のどちらも、記録へ足す前に通す（今の伏せ方を 1 か所で当てるため。#5037）。
     """
     key = md.mvv_validation_key(inputs)
     path = record_path("mvv-validation")
@@ -813,11 +813,11 @@ def mvv_validate_sprint(
         origin = md.reusable(list(rows), key, [(b.before, b.raw) for b in broken])
     if origin is not None:
         row = md.reuse_row(origin, jsonl.now(), repo)
-        if refine is not None:
-            row = refine(row)
     else:
         verdict, cost = judge(inputs)
         row = md.judged_row(key, verdict, jsonl.now(), repo, cost)
+    if refine is not None:
+        row = refine(row)
     try:
         with _private_lock(path):
             return _append_record(path, row, "mvv-validation"), None

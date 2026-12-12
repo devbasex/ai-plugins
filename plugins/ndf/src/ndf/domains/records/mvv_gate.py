@@ -31,7 +31,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts, identity
 from ndf.adapters import github_pulls, llm, publish, run_log
 from ndf.adapters.git import Git, GitError, repo_of_url
-from ndf.adapters.github import GitHub, GitHubError, Pull, Unread, branch_file_room
+from ndf.adapters.github import Authored, GitHub, GitHubError, Pull, Unread, branch_file_room
 from ndf.contracts import causes, internal, limits
 from ndf.core import issue_docs, merge_approval, places, production_merge, release_config
 from ndf.domains.records import design_check_rules, environments, files, jsonfile, jsonl, mvv
@@ -68,6 +68,8 @@ RECORDS_UNREADABLE = "MVV の記録（mvv-validation.jsonl）を読めない: "
 # 省ける判定のときに読む設計文書の「人へ残す判断」の表で、省かない理由の頭の文（#2912 の決定 7）
 TABLE_KEPT = "設計文書の『人へ残す判断』の表に、レッドラインに当たる判断がある: "
 TABLE_UNREADABLE = "設計文書の本文を読めないため、『人へ残す判断』の表を確かめられない: "
+# 先に読んだ設計文書の表だけで省かないと決まり、残りの設計文書を読まなかったときに添える文（#5037）
+TABLES_LEFT = "先に読んだ設計文書だけで承認が必要と決まったので、『人へ残す判断』の表を確かめていない設計文書がある: "
 # 当たらない判定を受けた後に、起点の未公開環境の定義が変わった・読めないときの省かない理由（#5037）
 DEFINITION_MOVED = "判定の間に開発の起点の未公開環境の定義が変わったか、読み直せないため、当たらない判定で承認ゲートを省かない"
 # 材料の共通原則の本文で、当たる範囲のセクションの代わりに置く文（#5037）
@@ -75,6 +77,10 @@ SCOPE_ABOVE = "レッドラインの一覧のすぐ下に書いた、当たる�
 # 判定の 1 回の呼び出し（質問・材料・回答のスキーマ・上限の秒 → 回答。キーワード `before_retry` は打ち直しの起動の直前に呼ぶ
 # 確かめ。`llm.ask` と同じ）。テストはスタブへ差し替える
 Ask = Callable[..., llm.JudgeAnswer]
+# 文の並びから、定義の公開しない値を伏せた文の並びを作る関数（`environments_decide.masker`）
+Mask = Callable[[Sequence[str]], list[str]]
+# 判定のコメントの最後の行（識別子の行）の頭
+NOTE_MARK = f"<!-- {identity.FIXED_WORDS['workflow_namespace']}:mvv-note "
 # 判定するリポジトリ（root）と解いたリモート名から、GitHub の接続先を開く。テストは偽物へ差し替える
 OpenHub = Callable[[Path, str, Optional[str]], GitHub]
 
@@ -321,20 +327,15 @@ def diagnosis(kind: str, exc: BaseException | str, where: Mapping[str, Any]) -> 
     return f"診断の記録 {ident}"
 
 
-def _unmasked(texts: Sequence[str]) -> list[str]:
-    return list(texts)
-
-
 def judge_with(
     ask: Ask,
     basis: ExemptBasis,
     before_retry: Optional[Callable[[], None]] = None,
-    mask: Callable[[Sequence[str]], list[str]] = _unmasked,
 ) -> mvv.Judge:
     """`mvv.mvv_validate_sprint` へ渡す判定の関数。回答の判定の語と、費用・判定の中身（理由・レッドライン・根拠・当たらない判定）を返す。
 
-    当たらない判定は `basis` と突き合わせた残す形に置き換え、定義を読んだコミットを添える。理由・レッドライン・根拠は自由記述なので、
-    定義の公開しない値を `mask` で伏せる。どちらも記録へ書く前に行う（#5037）。
+    当たらない判定は `basis` と突き合わせた残す形に置き換え、定義を読んだコミットを添える。自由記述（理由・レッドライン・根拠）は
+    ここでは伏せず、記録へ足す直前に `_validated_row` が伏せる（#5037）。
     `before_retry` は、回答が形に合わず `ask` が LLM を起動し直す直前に呼ぶ確かめ（`ask` へそのまま渡す）。例外で打ち直しを止める。
     """
     schema = contracts.load_json(contracts.schema_path(VERDICT_SCHEMA))
@@ -345,7 +346,7 @@ def judge_with(
             # `got.cause` には形に合わなかった回答の先頭と検証の誤りが入り、判定役が写した定義の値が途中で切れて残りうる。
             # 伏せ字では切れた値を見分けられないので、診断の記録へは失敗の種類と打った回数だけを渡す（#5037）
             raise GateError(f"MVV 判定の回答が無い（種類 {causes.kind_of(got.cause) or '不明'}・{got.attempts} 回）")
-        told = masked_details(got.answer, mask)
+        told = {k: got.answer[k] for k in FREE_TEXT}
         kept = {EXEMPT_KEY: judge_exemptions(got.answer[EXEMPT_KEY], basis), EXEMPT_COMMIT_KEY: basis.commit}
         return str(got.answer["verdict"]), {"usd": got.cost, **told, **kept}
 
@@ -356,7 +357,7 @@ def judge_with(
 FREE_TEXT = ("reasons", "boundary", "basis")
 
 
-def masked_details(row: Mapping[str, Any], mask: Callable[[Sequence[str]], list[str]]) -> dict[str, Any]:
+def masked_details(row: Mapping[str, Any], mask: Mask) -> dict[str, Any]:
     """`row` の自由記述の欄（`FREE_TEXT`）を、文字列の配列なら `mask` で伏せ、ほかの形ならそのまま写した値。無い欄は含めない。"""
     out: dict[str, Any] = {}
     for k in FREE_TEXT:
@@ -388,6 +389,18 @@ class _Judging:
         self.root, self.gate, self.hub, self.number, self.pull = root, gate_name, hub, number, pull
         # `pull` と MVV の `version` は判定のコメントの識別子（`_note_key`）の入力
         self.where = {"root": root, "gate": gate_name, "pr": number, "head": pull.head_sha, "pull": pull, "version": None}
+        # 伏せる値と伏せる関数。定義を読むたびに `withhold` で足す
+        self.withheld: tuple[str, ...] = ()
+        self.mask: Mask = ed.masker(())
+
+    def withhold(self, definition: ed.Definition) -> None:
+        """`definition` の伏せる値を、これまでに読んだ定義の値に足す（後の定義から消えた値も伏せ続ける。#5037）。"""
+        values = tuple(dict.fromkeys([*self.withheld, *withheld_values(definition)]))
+        if values != self.withheld:
+            self.withheld, self.mask = values, ed.masker(values)
+
+    def recorded(self, out: dict[str, Any]) -> dict[str, Any]:
+        return _recorded(self.hub, self.number, out, self.where, self.mask if self.withheld else None)
 
     def text(self, kind: str, exc: BaseException | str) -> str:
         return failure_text(kind, exc, self.where)
@@ -395,7 +408,7 @@ class _Judging:
     def stopped(self, kind: str, why: list[str], noted: bool = True, holds: Optional[list[str]] = None) -> dict[str, Any]:
         """判定を持たずに終わる。`noted` なら判定の記録を PR のコメントへ書く（材料が今の PR に属さないときは書かない）。"""
         out = mm.stop_outcome(self.gate, kind, why, holds, pull=(self.number, self.pull.head_sha))
-        return _recorded(self.hub, self.number, out, self.where) if noted else out
+        return self.recorded(out) if noted else out
 
     def moved(self) -> Optional[dict[str, Any]]:
         """PR を読み直し、判定の材料にした head・マージ先・本文のどれかが (1) と違えば、止まった結果（コメントを書かない）を返す。
@@ -434,7 +447,7 @@ class _Judging:
         止める（更新前の材料への判定を今の変更への判定と読ませない。#3959）。
         """
         stop = self.moved()
-        return stop if stop is not None else _recorded(self.hub, self.number, out, self.where)
+        return stop if stop is not None else self.recorded(out)
 
 
 def _base_snapshot(j: _Judging, remote: str, inputs: Mapping[str, Any]) -> tuple[mvv.Snapshot, MvvFacts, str]:
@@ -560,43 +573,52 @@ def _judge_pull(j: _Judging, remote: str, inputs: Mapping[str, Any], ask: Ask, w
     # 定義は判定の材料なので、承認の対象と同じ照会で判定の前に読む。読めなければ C1〜C4 はすべて当たるとして判定する
     targeted = _read_targeted(j, rows)
     definition = targeted.definition
+    j.withhold(definition)
     basis = ed.basis_of(definition)
     facts = replace(facts, exempt_basis=basis if definition.state == ed.DEFINED else None)
     held = {MVV_DEFINITION_KEY: {"state": str(definition.state), "commit": definition.commit, "repo": hub.repo}}
     asked = _judge_inputs(gate_name, number, project, facts.body, rows, ed.block(mvv.principles_text(), definition))
+
+    def outcome_of(row: Mapping[str, Any], unrecorded: Optional[str]) -> dict[str, Any]:
+        why = [] if unrecorded is None else ["判定を記録（mvv-validation.jsonl）に書けない: " + j.text("records_unwritable", unrecorded)]
+        verdict = _verdict(row)
+        skip, why = _skip_decision(facts, verdict, gate_name, inputs, recorded=unrecorded is None, why=why)
+        if inputs.get(ASK_HUMAN):
+            skip, why = False, [ASKED, *why]  # 省かない判定は、マージの承認の証跡の行を書かない
+        return {**mm.gate_outcome(gate_name, verdict, skip, why, rec.holds, pull=(number, j.pull.head_sha)), **held}
+
+    def complete(row: Mapping[str, Any]) -> None:
+        nonlocal targeted
+        targeted = _read_before_skip(j, outcome_of(row, None), targeted)
+
     # 手順 (7): 機械の検査 2〜6 が外れても判定は打つ（省かない理由として why に載る）。LLM の打ち直しを起動する直前に PR を
     # 照らし、動いていれば打ち直さない
     try:
-        row, unrecorded = _validated_row(j, ask, basis, definition, asked, rec)
+        row, unrecorded = _validated_row(j, judge_with(ask, basis, j.still_current), asked, rec, complete)
     except _Moved as stop:
         return stop.outcome
     except GateError as exc:
         why = ["MVV 判定を打てない: " + j.text("llm_no_answer", exc), *refusals(facts, gate_name)]
         return j.posted_if_current({**j.stopped("llm_no_answer", why, noted=False, holds=rec.holds), **held})
-    why = [] if unrecorded is None else ["判定を記録（mvv-validation.jsonl）に書けない: " + j.text("records_unwritable", unrecorded)]
-    verdict = _verdict(row)
-    skip, why = _skip_decision(facts, verdict, gate_name, inputs, recorded=unrecorded is None, why=why)
-    if inputs.get(ASK_HUMAN):
-        skip, why = False, [ASKED, *why]  # 省かない判定は、マージの承認の証跡の行を書かない
-    outcome = {**mm.gate_outcome(gate_name, verdict, skip, why, rec.holds, pull=(number, j.pull.head_sha)), **held}
-    return j.posted_if_current(_bound(j, outcome, targeted, reviewed))
+    return j.posted_if_current(_bound(j, outcome_of(row, unrecorded), targeted, reviewed))
 
 
 def _validated_row(
-    j: _Judging, ask: Ask, basis: ExemptBasis, definition: ed.Definition, asked: Mapping[str, str], rec: _Records
+    j: _Judging, judge: mvv.Judge, asked: Mapping[str, str], rec: _Records, complete: Callable[[Mapping[str, Any]], None]
 ) -> tuple[dict[str, Any], Optional[str]]:
-    """手順 (7): LLM で判定するか記録を再利用し、記録に足した行と、足せなかったときの原因を返す。"""
-    mask = ed.masker(withheld_values(definition))
-    # 再利用する判定は判定の関数を通らないので、記録へ足す前に今の定義で伏せ直す（伏せる値だけを足した定義でも、判定の
-    # 材料と再利用のキーは変わらず、前の判定の文がそのまま写るため。#5037）
-    return mvv.mvv_validate_sprint(
-        j.root,
-        asked,
-        judge_with(ask, basis, j.still_current, mask),
-        reuse=rec.rows is not None,
-        read=None if rec.rows is None else (rec.rows, rec.broken),
-        refine=lambda r: {**r, **masked_details(r, mask)},
-    )
+    """手順 (7): LLM で判定するか記録を再利用し、記録に足した行と、足せなかったときの原因を返す。
+
+    `complete` は、行を記録へ足す前に、省くのに要る残りの読み取り（`_read_before_skip`）を打つ。定義を読み直せば伏せる値が `j` に足される
+    ので、その後に伏せる。判定を待つ間に `private` へ足された値も、記録とコメントに残さない。再利用した行にも今の伏せ方を当てる
+    （伏せる値だけを足した定義でも、判定の材料と再利用のキーは変わらず、前の判定の文がそのまま写るため。#5037）。
+    """
+
+    def refine(row: dict[str, Any]) -> dict[str, Any]:
+        complete(row)
+        return {**row, **masked_details(row, j.mask)}
+
+    read = None if rec.rows is None else (rec.rows, rec.broken)
+    return mvv.mvv_validate_sprint(j.root, asked, judge, reuse=rec.rows is not None, read=read, refine=refine)
 
 
 def _skip_decision(
@@ -637,7 +659,8 @@ class _Targeted(NamedTuple):
     """判定の前に 1 回の照会で読んだ、承認の対象・設計文書の表の番号・読めなかった後続の要求・未公開環境の定義（#5037）。
 
     `failed` は最初の要求の失敗の診断の記録を指す文（`diagnosis`）。空でなければ `target` は空で、どの設計文書も読めていない。
-    `later` は最初の要求に収まらず、まだ読んでいない設計文書（承認ゲートを省く判定でだけ `_bound` が読む）。"""
+    `later` は最初の要求に収まらず、まだ読んでいない設計文書（承認ゲートを省く判定でだけ `_read_before_skip` が読む）。
+    `moved` は、判定の後に読み直した定義が判定の前と違うか読めないか。"""
 
     target: dict[str, Any]
     numbers: dict[str, Optional[tuple[str, ...]]]
@@ -645,6 +668,7 @@ class _Targeted(NamedTuple):
     definition: ed.Definition
     failed: str = ""
     later: tuple[str, ...] = ()
+    moved: bool = False
 
 
 def _read_targeted(j: _Judging, rows: Sequence[Mapping[str, Any]]) -> _Targeted:
@@ -664,18 +688,20 @@ def _bound(j: _Judging, outcome: dict[str, Any], targeted: _Targeted, reviewed: 
 
     値は判定の前に読んだ `targeted` を使い、照会をもう一度送らない。最初の要求が失敗していれば、設定とすべての文書を読めなかったとして
     省かない。後続の要求だけが失敗したときは、その要求に載せた文書だけを読めなかったとし、要求ごとに 1 件の診断の記録を指す。
-    表に番号を持つ行か、本文の無い・切られた・読めなかった設計文書があれば、`skip` を偽にして `target` を外し、`why` にパスごとの
-    理由を足す。`reviewed`（設計のレビューの結果）があれば、承認の記録と文字で照らすので `target` のリポジトリの表記をレビューの
-    結果にそろえる。前に人が承認した行かは問わない。省けない判定はそのまま返す。
+    判定の後の読み取りは `_read_before_skip` が済ませている。表に番号を持つ行か、本文の無い・切られた・読めなかった・読まなかった設計文書か、
+    判定の後に変わった定義があれば、`skip` を偽にして `target` を外し、`why` に理由を足す。`reviewed`（設計のレビューの結果）が
+    あれば、承認の記録と文字で照らすので `target` のリポジトリの表記をレビューの結果にそろえる。前に人が承認した行かは問わない。
+    省けない判定はそのまま返す。
     """
     if not outcome["skip"]:
         return outcome
     if targeted.failed:
         why = [*outcome["why"], f"マージ先の設定を読めない: {mm.STOP_REASONS['base_unreadable']}（{targeted.failed}）"]
         return {**outcome, "skip": False, "why": [*why, *(_table_unreadable(p, targeted.failed) for p in targeted.numbers)]}
-    numbers, unread, moved = _read_rest(j, targeted, _relies_on_exemptions(outcome))
-    kept = _kept_reasons(numbers, _unread_refs(j, unread))
-    if moved:
+    kept = _kept_reasons(targeted.numbers, _unread_refs(j, targeted.unread))
+    if targeted.later:
+        kept.append(f"{TABLES_LEFT}{len(targeted.later)} 件")
+    if targeted.moved:
         kept.append(DEFINITION_MOVED)
     if kept:
         return {**outcome, "skip": False, "why": [*outcome["why"], *kept]}
@@ -693,22 +719,29 @@ def _scope_of(d: ed.Definition) -> tuple[Any, ...]:
     return (d.state, d.base, tuple((e.name, e.stage, e.targets, e.ended) for e in d.environments))
 
 
-def _read_rest(j: _Judging, targeted: _Targeted, recheck: bool) -> tuple[dict[str, Optional[tuple[str, ...]]], list[Unread], bool]:
-    """省く判定で、最初の要求に収まらなかった設計文書と、`recheck` なら今の起点の定義を 1 回の照会で読む。
+def _read_before_skip(j: _Judging, outcome: Mapping[str, Any], targeted: _Targeted) -> _Targeted:
+    """省く判定で、最初の要求に収まらなかった設計文書と、当たらない判定に頼るなら今の起点の定義を、1 回の照会で読み足す。
 
-    返すのは、すべての設計文書の表の番号（`targeted.numbers` の後ろに足す）、読めなかった要求、定義が判定の前と違うか読めないか。
     判定の前に読んだ定義だけで当たらない判定を受けると、LLM の回答を待つ間に起点で環境が終わった（公開した）ときに、
-    人の承認が要る操作を省きうる。照会は省く判定で、読む文書か当たらない判定があるときだけ打つ（#5037）。
+    人の承認が要る操作を省きうる。読み直した定義の伏せる値は `j` に足す。省かない判定と、最初の要求の失敗か読み済みの
+    設計文書だけで省かないと決まる判定では、結果が変わらないので照会を打たず、承認資料の提示を待たせない（#5037）。
     """
+    if not outcome["skip"] or targeted.failed or any(n is None or n for n in targeted.numbers.values()):
+        return targeted
     selections = {p: github_pulls.whole_blob_at(j.pull.head_sha, p) for p in targeted.later}
+    recheck = _relies_on_exemptions(outcome)
     if recheck:
         selections.update(release_config.start_selections())
     if not selections:
-        return targeted.numbers, targeted.unread, False
+        return targeted
     got, unread = j.hub.aliased_partial(selections)
+    moved = False
+    if recheck:
+        now = environments.current_from(j.hub, got)
+        j.withhold(now)
+        moved = _scope_of(now) != _scope_of(targeted.definition)
     numbers = {**targeted.numbers, **_table_numbers(got, targeted.later)}
-    moved = recheck and _scope_of(environments.current_from(j.hub, got)) != _scope_of(targeted.definition)
-    return numbers, [*targeted.unread, *unread], moved
+    return targeted._replace(numbers=numbers, unread=[*targeted.unread, *unread], later=(), moved=moved)
 
 
 def _table_unreadable(path: str, ref: str) -> str:
@@ -776,22 +809,24 @@ def post_note(hub: GitHub, number: int, text: str) -> publish.Published:
     return publish.Publisher(hub).comment(number, text)
 
 
-def _recorded(hub: GitHub, number: int, outcome: dict[str, Any], where: Mapping[str, Any]) -> dict[str, Any]:
+def _recorded(hub: GitHub, number: int, outcome: dict[str, Any], where: Mapping[str, Any], mask: Optional[Mask] = None) -> dict[str, Any]:
     """判定の結果（省く・省かないの両方）を PR へ載せ、人が後から確かめられるようにする。
 
     本文に識別子（`_note_key`）を入れ、同じ書き手の編集されていないコメントに同じ識別子があれば、投稿せずにそれを判定の
-    記録にする（打ち直しでコメントを増やさない）。
+    記録にする（打ち直しでコメントを増やさない）。`mask`（伏せる値が無ければ None）は識別子の行を除く本文の全体に当て、
+    投稿済みの判定のコメントにも当てる（`_posted_note`。#5037）。
     マージに使える承認の証跡は、省くと決めた判定でもここでは書かない。判定は回答と排他できないので、変更要求・却下の後に
     承認が並びうる。書くのは、`service:mvv` の承認を確定する `next` である（`progress.gate.mvv_trail`。#4520 の決定 7）。
     書けなければ判定を保ったまま省かない側へ倒し、`noted` を偽にする（原因は `failure_text` の定型文と識別子だけ）。
     """
     exempted = exempt_lines(exempt_view(outcome["verdict"]), hub.repo)
     text = note(outcome["gate"], outcome["verdict"], outcome["why"], outcome["holds"], outcome.get("head"), exempted)
-    marker = f"<!-- {identity.FIXED_WORDS['workflow_namespace']}:mvv-note {_note_key(hub, number, outcome, where)} -->"
+    marker = f"{NOTE_MARK}{_note_key(hub, number, outcome, where)} -->"
     try:
-        url = _posted_note(hub, number, marker)
+        url = _posted_note(hub, number, marker, mask)
         if url is None:
-            url = post_note(hub, number, f"{text.rstrip()}\n\n{marker}\n").url
+            body = f"{text.rstrip()}\n\n{marker}\n"
+            url = post_note(hub, number, body if mask is None else _masked_note(body, mask)).url
     except GitHubError as exc:
         why = [*outcome["why"], "判定の記録を PR に書けない: " + failure_text("note_unwritten", exc, where)]
         kept = {k: v for k, v in outcome.items() if k != "target"}
@@ -811,15 +846,51 @@ def _note_key(hub: GitHub, number: int, outcome: Mapping[str, Any], where: Mappi
     return hashlib.sha256(json.dumps(held, ensure_ascii=False, default=str).encode("utf-8")).hexdigest()
 
 
-def _posted_note(hub: GitHub, number: int, marker: str) -> Optional[str]:
-    """識別子の行 `marker` を持つ、token の利用者と同じアカウントが書いた、編集されていないコメントの URL。無ければ None。
+def _is_note(body: str) -> bool:
+    """コメントの本文が判定の記録か（最後の行が識別子の行か。引用しただけのコメントは当たらない）。"""
+    return body.rstrip().rpartition("\n")[2].startswith(NOTE_MARK)
 
-    見つけたページで読むのをやめる。利用者は `marker` を持つコメントがあるときだけ読む。"""
+
+def _masked_note(body: str, mask: Mask) -> str:
+    """判定の記録の本文を `mask` で伏せる。最後の識別子の行は、後の判定が探すので変えない。"""
+    text, mark, rest = body.rpartition(NOTE_MARK)
+    return mask([text])[0] + mark + rest
+
+
+def _posted_note(hub: GitHub, number: int, marker: str, mask: Optional[Mask]) -> Optional[str]:
+    """識別子の行 `marker` を持つ、token の利用者と同じアカウントが書いた、編集されていない判定のコメントの URL。無ければ None。
+
+    利用者は判定のコメントがあるときだけ読む。`mask` が None なら、見つけたページで読むのをやめる。`mask` があれば全ページを読み、
+    伏せる値が残る判定のコメントを、識別子によらず伏せた本文へ置き換える（`_replaced`）。前の head への判定にも値は残るためである。
+    """
+    found: Optional[str] = None
+    leaking: list[tuple[Authored, str]] = []
     for page in hub.comment_pages(number):
         for c in page:
-            if not c.edited and marker in c.body and merge_approval.same_writer(c, hub.viewer()):
-                return c.url
-    return None
+            if c.edited or not _is_note(c.body) or not merge_approval.same_writer(c, hub.viewer()):
+                continue
+            clean = c.body if mask is None else _masked_note(c.body, mask)
+            if clean != c.body:
+                leaking.append((c, clean))
+            elif found is None and marker in c.body:
+                found = c.url
+        if found is not None and mask is None:
+            return found
+    for c, clean in leaking:
+        url = _replaced(hub, number, c, clean)
+        if found is None and marker in clean:
+            found = url
+    return found
+
+
+def _replaced(hub: GitHub, number: int, old: Authored, body: str) -> str:
+    """判定のコメント `old` を、伏せた本文 `body` の新しいコメントへ置き換え、その URL を返す。
+
+    本文の更新では、GitHub の編集の履歴から伏せる前の本文を読めるので、投稿し直してから元を消す（先に消すと、投稿の失敗で記録を失う）。
+    """
+    url = post_note(hub, number, body).url
+    hub.delete_comment(old.comment_id)
+    return url
 
 
 def has_gate(mode: Any, gate_name: str) -> bool:

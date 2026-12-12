@@ -154,3 +154,12 @@ def test_a_failed_later_request_keeps_the_gate_only_for_its_documents(repo: Path
     (line,) = out["why"]
     assert line.startswith(mvv_gate.TABLE_UNREADABLE + DETAIL_DOC) and "診断の記録" in line
     assert "zz-fake-secret-89" not in json.dumps(out, ensure_ascii=False)
+
+
+def test_a_table_already_read_decides_without_another_request(repo: Path) -> None:
+    """読み済みの表で承認が必要と決まれば、当たらない判定があっても、定義の読み直しと残りの設計文書の照会を打たない。"""
+    raw = {"item": "C4", "environment": "dev", "target": 0, "operation": "delete", "matched_by": "host", "restore": "regenerate"}
+    env = {"name": "dev", "stage": "development", "targets": ["compose.yml"], "private": []}
+    start = base.start_answer(json.dumps({"version": 1, "unreleased": [env]}))
+    out, hub = _gate_with(repo, {**_design_case({DESIGN_DOC: TABLE_C7}), "start": start}, {**FOLLOW, "exempted": [raw]})
+    assert (out["skip"], out["why"], hub.requests) == (False, [mvv_gate.TABLE_KEPT + f"{DESIGN_DOC}（C7）"], 1)

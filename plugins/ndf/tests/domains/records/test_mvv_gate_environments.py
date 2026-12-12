@@ -214,3 +214,43 @@ def test_a_kept_verdict_reads_no_more_than_the_first_request(no_git: Path) -> No
     hub = Hub(5, {**DOCS, "start": start_answer(DEFINED)})
     out, _ = _gate(no_git, None, {**FOLLOW, "exempted": [RAW], "boundary": ["C2: 認可を変える"]}, hub=hub)
     assert out["skip"] is False and hub.requests == 1
+
+
+def test_a_value_withheld_while_judging_is_masked_before_the_record(repo: Path, notes: list[tuple[int, str]]) -> None:
+    """判定を待つ間に `private` へ足された値も、読み直した定義で伏せてから記録・出力・コメントに載せる。"""
+    late = "late.example.test"
+    before, after = _defined("qa-zz01", []), _defined("qa-zz01", [late])
+    hub = Hub(5, {**DOCS, "start": start_answer(before), "restart": start_answer(after)})
+    answer = {**FOLLOW, "reasons": [f"{late} は検証用"], "exempted": [{**RAW, "environment": "qa-zz01"}]}
+    out, _ = _gate(repo, None, answer, hub=hub)
+    rows, _ = jsonl.read_rows(mvv.record_path("mvv-validation"), kind="mvv-validation")
+    assert out["skip"] is True and len(rows) == 1
+    assert late not in json.dumps([out, rows], ensure_ascii=False) + notes[0][1]
+
+
+def test_posted_notes_with_a_newly_withheld_value_are_replaced(
+    repo: Path, notes: list[tuple[int, str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`private` に値を足して判定し直すと、値の残る判定のコメントを、前の head のものも含めて伏せた本文へ置き換える。"""
+    leaked = "late.example.test"
+    answer = {**FOLLOW, "reasons": [f"{leaked} は検証用"]}
+    start = start_answer(_defined("qa-zz01", []))
+    _gate(repo, None, answer, hub=Hub(5, {**DOCS, "start": start, "head": "i" * 40}))
+    _gate(repo, None, answer, hub=Hub(5, {**DOCS, "start": start}))
+    posted = [c._replace(comment_id=i) for i, c in enumerate(base._as_posted(notes), 1)]
+    quoted = posted[0]._replace(comment_id=3, body=f"{posted[0].body}\n{leaked} の引用")
+    assert all(leaked in c.body for c in posted)
+
+    def rejudge(comments: list[github.Authored]) -> tuple[dict[str, Any], list[int]]:
+        deleted: list[int] = []
+        hub = Hub(5, {**DOCS, "start": start_answer(_defined("qa-zz01", [leaked])), "comments": comments})
+        monkeypatch.setattr(hub, "delete_comment", deleted.append, raising=False)
+        return _gate(repo, None, answer, hub=hub)[0], deleted
+
+    out, deleted = rejudge([*posted, quoted])
+    assert deleted == [1, 2] and len(notes) == 4 and out["noted"] is True
+    assert all(leaked not in text and ed.MASKED in text for _, text in notes[2:])
+    assert out["note_url"].endswith("issuecomment-4")
+    # 置き換えた後の再実行は、伏せたコメントをそのまま使い、投稿も削除もしない
+    again, deleted = rejudge(base._as_posted(notes)[2:])
+    assert deleted == [] and len(notes) == 4 and again["noted"] is True
