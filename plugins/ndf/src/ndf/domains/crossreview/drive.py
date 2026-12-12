@@ -840,10 +840,7 @@ def drive(
 def _note_docs(run: _Run) -> None:
     """担当へ渡した設計文書を状態に残す。`brief --from-run` が同じ文書を渡せるようにする（#5304）。前回の結果を返しただけの起動は、
     選んだ文書を誰にも渡していないので呼ばない（前の記録を変えない）。"""
-    chosen = fix_brief.docs_record(run.brief.docs, replace(run.cfg.brief_args, design_pr=run.cfg.every_section))
-    if run.data.get(store.BRIEF_DOCS) != chosen:
-        run.data[store.BRIEF_DOCS] = chosen
-        _save(run)
+    store.note_docs(run.ref, fix_brief.docs_record(run.brief.docs, replace(run.cfg.brief_args, design_pr=run.cfg.every_section)))
 
 
 def _note_lost_progress(run: _Run, prior: carry.Prior) -> None:

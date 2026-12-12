@@ -603,6 +603,17 @@ def target_unknown(state_dir: Path) -> str:
 BRIEF_DOCS = "brief_docs"
 
 
+def note_docs(ref: StateRef, chosen: dict[str, Any]) -> None:
+    """状態ファイルの中身へ `BRIEF_DOCS` だけを足す。呼び手が持つラウンドの途中の値を書くと、中断した起動の判定待ちのラウンドを
+    消すので、ファイルを読み直して足す。無ければ作らない（相手役が誰も読めなかった最初のラウンドは状態に残さない）。"""
+    if not ref.path.is_file():
+        return
+    data = read_state(ref)
+    if data.get(BRIEF_DOCS) != chosen:
+        data[BRIEF_DOCS] = chosen
+        write_object(ref.path, data)
+
+
 def repo_of(data: Mapping[str, Any]) -> Optional[str]:
     """状態が持つ対象のリポジトリ。無いか、空でない文字列でなければ None（未確認）。"""
     value = data.get(REPO_KEY)

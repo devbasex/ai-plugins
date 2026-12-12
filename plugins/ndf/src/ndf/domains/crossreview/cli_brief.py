@@ -159,9 +159,9 @@ def _with_digest(path: Path, body: str) -> str:
     """`path` へ書く中身。1 行目はマーカー、2 行目は `body` の 1 行目（見出し）に書き先と `body` のハッシュを添えた行。
 
     ハッシュで、書いたままのファイルかを、隣に記録を置かずに見分ける。書き先も入れるので、別の名前へ移したかコピーした
-    ファイルは一致しない。"""
+    ファイルは一致しない。ハッシュは、書いた中身から戻せる形（見出しの後ろに必ず改行がある）で求める。改行の無い `body` も一致する。"""
     head, _, rest = body.partition("\n")
-    digest = hashlib.sha256(f"{path}\0{body}".encode()).hexdigest()
+    digest = hashlib.sha256(f"{path}\0{head}\n{rest}".encode()).hexdigest()
     return f"{MARK}\n{head} <!-- sha256:{digest} -->\n{rest}"
 
 
