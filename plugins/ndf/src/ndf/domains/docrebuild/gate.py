@@ -272,10 +272,11 @@ def same_tree(run: Run) -> None:
 
 def _outside_note(run: Run, dirty: Collection[str]) -> str:
     """前の確認が見つけた範囲の外の変更のうち、今も残っているもの（`dirty` にあるもの）の参照（#5392 の決定 2）。無ければ空。"""
-    run.warnings.extend(f"確認 {check} の記録の形が違うので使わない" for check in held_fix.broken_records(run.repo))
-    ref = held_fix.outside_ref(run.repo, run.pr.number, run.args.gate, str(run.args.cwd))
+    scope = held_fix.HeldScope(run.repo, run.args.gate, run.pr.number)
+    run.warnings.extend(f"確認 {check} の記録の形が違うので使わない" for check in held_fix.broken_records(scope))
+    ref = held_fix.outside_ref(scope, str(run.args.cwd))
     left = set(ref.paths).intersection(dirty) if ref is not None else set()
-    return f"。{_outside_detail(ref.check, held_fix.outside_name(run.repo, ref.check), len(left))}" if ref is not None and left else ""
+    return f"。{_outside_detail(ref.check, held_fix.outside_name(scope, ref.check), len(left))}" if ref is not None and left else ""
 
 
 def _outside_detail(check: str, name: str, count: int) -> str:

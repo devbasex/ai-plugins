@@ -47,16 +47,19 @@ def _touch_outside(state_dir: Path) -> None:
     (state_dir.parent / STRAY).write_text("秘密の差分\n", encoding="utf-8")
 
 
-def _held(state: Path, check: str, name: str = "record.json") -> Path:
-    return state / "reading-held" / "o__r" / check / name
+SCOPE = held_fix.HeldScope(REPO, "design", 7)
+
+
+def _held(state: Path, check: str, name: str = "record.json", where: str = "design-7") -> Path:
+    return state / "reading-held" / "o__r" / where / check / name
 
 
 def _records() -> list[held_fix.CheckRecord]:
-    return held_fix.records_for(REPO, 7, "design")
+    return held_fix.records_for(SCOPE)
 
 
 def _ref(worktree: str = FOUND.worktree) -> Any:
-    return held_fix.outside_ref(REPO, 7, "design", worktree)
+    return held_fix.outside_ref(SCOPE, worktree)
 
 
 # --- 確認の記録と詳細のファイル ---------------------------------------------------------------------------------
@@ -67,7 +70,7 @@ def test_a_check_record_comes_back_as_written_and_only_the_owner_can_read_it(sta
     rec = replace(RECORD, hold=hold, withdrawn=hold is not None)
     held_fix.write_check_record(REPO, RECORD)
     held_fix.write_check_record(REPO, rec)  # 書き直しは置き換え
-    assert held_fix.read_check_record(REPO, C1) == rec and held_fix.read_check_record(REPO, C2) is None
+    assert held_fix.read_check_record(SCOPE, C1) == rec and held_fix.read_check_record(SCOPE, C2) is None
     path = _held(state, C1)
     assert list(path.parent.iterdir()) == [path] and stat.S_IMODE(path.stat().st_mode) == 0o600
 
@@ -77,8 +80,8 @@ def test_records_are_chosen_by_repo_pr_and_gate_in_the_order_written(state: Path
     others = [replace(RECORD, check=C3, pr=8), replace(RECORD, check=C4, gate="release")]
     for n, rec in enumerate([replace(RECORD, check=C2), RECORD, *others]):
         held_fix.write_check_record(REPO, rec)
-        os.utime(_held(state, rec.check), ns=(n, n))
-    assert [r.check for r in _records()] == [C2, C1] and held_fix.records_for("o/other", 7, "design") == []
+        os.utime(_held(state, rec.check, where=f"{rec.gate}-{rec.pr}"), ns=(n, n))
+    assert [r.check for r in _records()] == [C2, C1] and held_fix.records_for(SCOPE._replace(repo="o/other")) == []
 
 
 @pytest.mark.parametrize(
@@ -98,8 +101,9 @@ def test_a_record_of_a_wrong_shape_is_treated_as_absent_and_named(state: Path, c
     held_fix.write_check_record(REPO, RECORD)
     path = _held(state, C1)
     path.write_text(change(json.loads(path.read_text(encoding="utf-8"))), encoding="utf-8")
-    assert held_fix.read_check_record(REPO, C1) is None and _records() == []
-    assert held_fix.broken_records(REPO) == [C1]
+    assert held_fix.read_check_record(SCOPE, C1) is None and _records() == []
+    assert held_fix.broken_records(SCOPE) == [C1]
+    assert held_fix.broken_records(SCOPE._replace(pr=8)) == held_fix.broken_records(SCOPE._replace(gate="release")) == []
 
 
 def test_a_file_whose_name_holds_no_check_id_is_not_named(state: Path) -> None:
@@ -107,7 +111,7 @@ def test_a_file_whose_name_holds_no_check_id_is_not_named(state: Path) -> None:
     path = _held(state, "社外秘の案件")
     path.parent.mkdir(parents=True)
     path.write_text("{", encoding="utf-8")
-    assert held_fix.broken_records(REPO) == [] and _records() == []
+    assert held_fix.broken_records(SCOPE) == [] and _records() == []
 
 
 def test_a_failure_does_not_name_the_absolute_path(state: Path) -> None:
@@ -119,13 +123,57 @@ def test_a_failure_does_not_name_the_absolute_path(state: Path) -> None:
         assert str(state) not in str(got.value)
 
 
+def test_nothing_is_written_when_the_state_is_inside_a_worktree(state: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """リンクをたどった保存先が worktree の中なら、非公開のパスを書かずに止まる。"""
+    (tmp_path / "repo" / ".git").mkdir(parents=True)
+    (tmp_path / "repo" / "state").mkdir()
+    (state / "link").symlink_to(tmp_path / "repo" / "state")
+    monkeypatch.setenv("NDF_MVV_STATE_DIR", str(state / "link"))
+    for write in (lambda: held_fix.write_check_record(REPO, RECORD), lambda: held_fix.write_outside(REPO, FOUND)):
+        with pytest.raises(OSError, match="NDF_MVV_STATE_DIR") as got:
+            write()
+        assert str(tmp_path) not in str(got.value)
+    assert list((tmp_path / "repo" / "state").iterdir()) == []
+
+
+def _open_to_others(state: Path) -> None:
+    state.chmod(0o777)
+
+
+def _linked_check(state: Path) -> None:
+    path = _held(state, C1).parent
+    path.rename(state / "elsewhere")
+    path.symlink_to(state / "elsewhere")
+
+
+def _file_open_to_others(state: Path) -> None:
+    _held(state, C1, "outside-paths.json").chmod(0o666)
+
+
+@pytest.mark.parametrize("change", [_open_to_others, _linked_check, _file_open_to_others])
+def test_a_detail_that_others_could_have_put_is_not_used(state: Path, change: Any) -> None:
+    """ほかの利用者が差し替えられる場所・リンクの先・ほかの利用者が書けるファイルの詳細は、確認の結果として案内しない。"""
+    held_fix.write_outside(REPO, FOUND)
+    change(state)
+    with pytest.raises(OSError) as got:
+        _ref()
+    assert str(state) not in str(got.value)
+
+
+def test_nothing_is_written_where_others_can_replace_it(state: Path) -> None:
+    state.chmod(0o777)
+    with pytest.raises(OSError):
+        held_fix.write_outside(REPO, FOUND)
+    assert not list(state.rglob("outside-paths.json"))
+
+
 def test_the_reference_is_the_last_detail_of_the_same_pr_gate_and_worktree(state: Path) -> None:
     """確認の記録が無くても、詳細のファイルだけから引く。別の PR・作業場所の詳細と、形の違う詳細は指さない。"""
     last = FOUND._replace(check=C2)
     for n, found in enumerate([FOUND, last, FOUND._replace(check=C3, pr=8)]):
         os.utime(state / held_fix.write_outside(REPO, found), ns=(n, n))
     (state / held_fix.write_outside(REPO, FOUND._replace(check=C4))).write_text(json.dumps({"check": C4}), encoding="utf-8")
-    assert _ref() == last and _ref("/work/y") is None and held_fix.outside_ref(REPO, 7, "release", "/work/x") is None
+    assert _ref() == last and _ref("/work/y") is None and held_fix.outside_ref(SCOPE._replace(gate="release"), "/work/x") is None
 
 
 def test_files_under_the_state_dir_of_the_check_are_neither_used_nor_changed(tmp_path: Path) -> None:
@@ -155,7 +203,7 @@ def test_outside_changes_stay_and_their_paths_are_only_in_the_detail_file(tmp_pa
     assert (rec.head, rec.worktree, rec.candidates) == (H1, str(tmp_path), ())
     (gap,) = got["gaps"]
     assert (
-        (gap["kind"], gap["name"]) == ("outside", f"reading-held/o__r/{rec.check}/outside-paths.json")
+        (gap["kind"], gap["name"]) == ("outside", f"reading-held/o__r/design-7/{rec.check}/outside-paths.json")
         and "2 件" in gap["reason"]
         and rec.check in gap["reason"]
     )
@@ -188,7 +236,10 @@ def test_a_retry_stopped_by_outside_changes_points_at_the_detail_file(tmp_path: 
     worker = FakeWorker()
     got = w.run(worker)
     assert got["cause"]["kind"] == "precondition" and worker.calls == 0
-    assert all(part in got["cause"]["detail"] for part in ("変更が残っている", f"reading-held/o__r/{rec.check}/outside-paths.json", "2 件"))
+    assert all(
+        part in got["cause"]["detail"]
+        for part in ("変更が残っている", f"reading-held/o__r/design-7/{rec.check}/outside-paths.json", "2 件")
+    )
     assert not any(hidden in json.dumps(got, ensure_ascii=False) for hidden in (PLAN, STRAY, str(tmp_path)))
     assert len(got["warnings"]) == 1 and C1 in got["warnings"][0]
     assert cli.adopt(got)[0] == got
@@ -220,7 +271,7 @@ def test_a_release_gate_leaves_no_check_record(tmp_path: Path) -> None:
     material.write_text(release_material(), encoding="utf-8")
     got = w.run(FakeWorker(edit=_touch_outside), "release", pr=7, material=material)
     assert got["cause"]["kind"] == "incomplete" and [g["kind"] for g in got["gaps"]] == ["outside"], got
-    assert held_fix.records_for(REPO, 7, "release") == [] and PLAN not in json.dumps(got, ensure_ascii=False)
+    assert held_fix.records_for(SCOPE._replace(gate="release")) == [] and PLAN not in json.dumps(got, ensure_ascii=False)
 
 
 # --- 直してよいファイルの扱いが指示と検査でそろう（受け入れ条件 4） --------------------------------------------------

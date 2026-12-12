@@ -33,9 +33,11 @@ H1, H2 = "1" * 40, "2" * 40
 
 
 @pytest.fixture(autouse=True)
-def state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    monkeypatch.setenv("NDF_MVV_STATE_DIR", str(tmp_path / "mvv-state"))
-    return tmp_path / "mvv-state"
+def state(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """NDF の状態の保存先。作業場所（`tmp_path`）の外に置く。"""
+    where = tmp_path_factory.mktemp("mvv-state")
+    monkeypatch.setenv("NDF_MVV_STATE_DIR", str(where))
+    return where
 
 
 def blob(text: str) -> str:
@@ -839,7 +841,7 @@ def test_pending_review_rows(tmp_path: Path, in_pr: bool, local: bool, push_code
 
 
 @pytest.mark.parametrize("fixes", [True, False], ids=["fixes-again", "fails-once"])
-def test_5262_docs_go_back_to_the_design_review_only_once(tmp_path: Path, fixes: bool) -> None:
+def test_5262_docs_go_back_to_the_design_review_only_once(tmp_path: Path, state: Path, fixes: bool) -> None:
     """#5262: --no-doc-fix が無くても、1 回戻した後のレビューを済ませた --reviewed の起動では、文書を直してよいファイルに入れず
     review_again を返さない。直せば直してよいファイルの外として止め、1 回の不合格は残った文になる。"""
     w = world(tmp_path)
@@ -853,7 +855,7 @@ def test_5262_docs_go_back_to_the_design_review_only_once(tmp_path: Path, fixes:
     assert worker.calls == 1 and "review_again" not in got.get("outputs", {}) and w.git.pushed == [commit], got
     if fixes:
         assert got["cause"]["kind"] == "incomplete" and [g["kind"] for g in got["gaps"]] == ["outside"], got
-        (detail,) = (tmp_path / "mvv-state").glob("reading-held/*/*/outside-paths.json")
+        (detail,) = state.glob("reading-held/*/*/*/outside-paths.json")
         assert json.loads(detail.read_text(encoding="utf-8"))["paths"] == [DESIGN]
     else:
         assert got["status"] == "ok" and got["items"][0]["doc"] == DESIGN, got
