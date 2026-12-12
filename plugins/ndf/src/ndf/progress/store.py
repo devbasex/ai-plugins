@@ -22,6 +22,7 @@ import logging
 import os
 import sqlite3
 import time
+import urllib.parse
 from collections.abc import Callable, Collection, Iterator
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, dataclass, field, fields, replace
@@ -73,8 +74,10 @@ BROKEN_MARKERS = ("malformed", "not a database")
 # 締め切りのある操作の上限（PostgreSQL の接続のサーバー側の上限の秒。contracts/limits/）
 TOUCHES = "parallel-run.touches"
 T = TypeVar("T")
-# 表のバージョン（ndf_progress_meta の schema_version）
-SCHEMA_VERSION = 2
+# 表のバージョン（ndf_progress_meta の schema_version）。新しく作る保存先の版
+SCHEMA_VERSION = 3
+# 版の値だけを書き換えて使う、1 つ前の表の版（列は同じ）。開くときは書き換えず、`migrating` の中の `upgrade_version` だけが書き換える
+IN_PLACE_FROM = 2
 SCHEMA_VERSION_KEY = "schema_version"
 # PostgreSQL のステートマシンの操作の排他（pg_try_advisory_lock の 2 引数の形）の第 1 引数。値は "NDFP" の 4 バイト。
 # DBOS の記録のキーのロック（durable.RUN_LOCK_SPACE）と値の空間を分ける
@@ -132,6 +135,22 @@ class StoreBusy(durable.StoreStopped):
 
 class StoreUnreachable(durable.StoreStopped):
     """DB へ繋げない・使えない（接続・認証の失敗・途中の切断、ファイルを開けない・ディスクの誤り）。DB は壊れていない。"""
+
+    kind = "store_unreachable"
+
+
+class MigrationNeeded(Exception):
+    """検査を通った書き込みが版 3 を要し、保存先が版 2 であること。呼び手へ知らせるだけで、利用者には見せない。"""
+
+
+class MigrationBusy(durable.StoreStopped):
+    """締め切りまでに、旧版の操作を締め出すロックを取れなかった（何も書いていない）。"""
+
+    kind = "store_busy"
+
+
+class MigrationUnknown(durable.StoreStopped):
+    """コミットを送った後に締め切りに届き、確定したかを後始末の猶予の中で確かめられなかった。"""
 
     kind = "store_unreachable"
 
@@ -269,6 +288,15 @@ def _sqlite_engine(path: Path, until: Optional[store_deadline.Until] = None) -> 
     return engine
 
 
+def shown_target(url: str) -> str:
+    """誤りの文に載せる接続先の表示。backend の名前・ホスト・ポート・DB の名前だけで、利用者名・パスワード・クエリ引数を含めない。"""
+    if sqlite_path(url) is not None:
+        return "sqlite"
+    parts = urllib.parse.urlsplit(url)
+    host = parts.netloc.rsplit("@", 1)[-1]
+    return f"{parts.scheme.split('+')[0]}://{host}{parts.path}"
+
+
 def _timed_out(error: Any) -> bool:
     """締め切りのある PostgreSQL の操作の、接続の待ちの上限と取り消し（SQLSTATE 57014）。"""
     return type(error).__name__ == "ConnectionTimeout" or getattr(error, "sqlstate", None) == "57014"
@@ -278,24 +306,29 @@ def _timed_out(error: Any) -> bool:
 def _translated(store: Store, bounded: bool = False) -> Iterator[None]:
     """SQLite の取り合いと破損、DB へ繋げない・切れたことを停止理由へ包み直す。破損を受けたら検査の目印を消す。
 
-    `bounded`（締め切りを渡した操作）では、接続の待ちの上限と取り消しを `StoreBusy` にする。"""
+    `bounded`（締め切りを渡した操作）では、接続の待ちの上限と取り消しを `StoreBusy` にする。
+    文には例外の型の名前と `shown_target` だけを載せ、ドライバーの原文も接続 URL も出さない（クエリ引数の `password` などを
+    結果 JSON・ログへ出さない）。例外は `except` の外で上げ、原文を連鎖に残さない。"""
+    failure: Optional[tuple[str, bool, bool]] = None
     try:
         yield
     except sa.exc.OperationalError as exc:
-        text = str(exc.orig)
-        if bounded and _timed_out(exc.orig):
-            raise StoreBusy(f"ステートマシンの DB の操作が締め切りに届いた: {type(exc.orig).__name__}") from exc
-        if any(m in text for m in BUSY_MARKERS):
-            raise StoreBusy(f"ステートマシンの DB の書き込みが {limits.seconds(BUSY_TIMEOUT):g} 秒を超えて待った: {text}") from exc
-        # 接続の失敗・認証の失敗・途中の切断。接続 URL のパスワードを結果 JSON・ログへ出さない
-        shown = store.engine.url.render_as_string(hide_password=True)
-        raise StoreUnreachable(f"ステートマシンの DB へ繋げない・使えない（{shown}）: {type(exc.orig).__name__}") from exc
+        busy = any(m in str(exc.orig) for m in BUSY_MARKERS)
+        failure = (type(exc.orig).__name__, busy, bounded and _timed_out(exc.orig))
     except sa.exc.DatabaseError as exc:
         text = str(exc.orig)
         if any(m in text for m in BROKEN_MARKERS):
             (store.root / CHECKED_MARK).unlink(missing_ok=True)
             raise durable.StoreBroken(f"ステートマシンの DB が壊れている: {exc.orig}") from exc
         raise
+    if failure is None:
+        return
+    kind, busy, timed_out = failure
+    if timed_out:
+        raise StoreBusy(f"ステートマシンの DB の操作が締め切りに届いた: {kind}")
+    if busy:
+        raise StoreBusy(f"ステートマシンの DB の書き込みが {limits.seconds(BUSY_TIMEOUT):g} 秒を超えて待った: {kind}")
+    raise StoreUnreachable(f"ステートマシンの DB へ繋げない・使えない（{shown_target(store.url)}）: {kind}")
 
 
 def _read_version(engine: sa.Engine) -> Optional[int]:
@@ -316,20 +349,19 @@ def _write_schema(engine: sa.Engine) -> None:
 
 
 def ensure_schema(store: Store, now: datetime) -> None:
-    """表が無ければ作る。古いバージョンの表は変えずに止まり、新しいバージョンの表にも触れない。"""
+    """表が無ければ作る。版 2 と 3 は書き換えずに返す。古いバージョンの表は変えずに止まり、新しいバージョンの表にも触れない。"""
     with _translated(store):
         found = _read_version(store.engine)
+        shown = shown_target(store.url)
         if found is not None and found > SCHEMA_VERSION:
             # 接続 URL のパスワードを結果 JSON・ログへ出さない
-            shown = store.engine.url.render_as_string(hide_password=True)
             raise durable.StoreFormatNewer(f"ステートマシンの表のバージョン {found} が自分の {SCHEMA_VERSION} より新しい: {shown}")
-        if found == SCHEMA_VERSION:
+        if found in (IN_PLACE_FROM, SCHEMA_VERSION):
             return
         if found is not None:
             # バージョン 1 の表は列の名前が古い。列を変える移行は持たず、backend によらず表を変えずに作り直す手順を示して止まる。
             # 既定の保存先の SQLite は保存先の形（STORE_FORMAT）の退避で表ごと移るため、ここへ来るのは NDF_PROGRESS_DB で
             # 保存先の外を指した SQLite と PostgreSQL である
-            shown = store.engine.url.render_as_string(hide_password=True)
             raise durable.StoreBroken(
                 f"ステートマシンの表のバージョン {found} は列の名前が古い。表 ndf_progress_* を消して作り直す: {shown}"
             )
@@ -483,9 +515,10 @@ def open_existing(url: str, root: Path, deadline: Optional[float] = None, keep: 
         else:
             found = _within_deadline(store, lambda: _read_version(store.engine), deadline)
         if found is not None and found > SCHEMA_VERSION:
-            shown = store.engine.url.render_as_string(hide_password=True)
-            raise durable.StoreFormatNewer(f"ステートマシンの表のバージョン {found} が自分の {SCHEMA_VERSION} より新しい: {shown}")
-        if found != SCHEMA_VERSION:
+            raise durable.StoreFormatNewer(
+                f"ステートマシンの表のバージョン {found} が自分の {SCHEMA_VERSION} より新しい: {shown_target(store.url)}"
+            )
+        if found not in (IN_PLACE_FROM, SCHEMA_VERSION):
             raise StoreNotReady(NOT_READY)
         return store
     except BaseException:
