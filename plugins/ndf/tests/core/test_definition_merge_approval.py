@@ -7,9 +7,11 @@ from __future__ import annotations
 import json
 from typing import Any, Optional
 
+import httpx
 import pytest
+from githubkit import GitHub as Client
 
-from ndf.adapters.github import FileAt, GitHubError
+from ndf.adapters.github import FileAt, GitHub, GitHubError
 from ndf.core import production_merge, release_config
 from ndf.core.release_config import ConfigPair, DefinitionFacts, DefinitionId, PullState, StartFacts
 
@@ -371,17 +373,54 @@ def test_read_pair_loads_the_definition_selections_in_the_same_query() -> None:
     assert (facts.base_env, facts.head_env, facts.trial_commit, facts.trial_env, facts.trial_project) == ("B", "H", TRIAL, "T", "{}")
 
 
-@pytest.mark.parametrize("options", [{"every_error": True}, {"extra": ["c" * 40]}])
-def test_the_final_check_does_not_ask_for_the_definition(options: dict[str, Any]) -> None:
-    """`NOT_FOUND` も失敗にする最終確認には定義の選択を載せない（定義の無いリポジトリで必ず失敗するため）。読んでいない定義は変えるとみなす。"""
-    pull = {"number": 7, "state": "OPEN", "merged": False, "headRefOid": HEAD, "headRefName": "f", "baseRefName": "main", "body": "",
-            "mergeStateStatus": "CLEAN", "author": {"login": "o"}, "authorAssociation": "OWNER", "mergeCommit": None, "title": "t",
-            "isInMergeQueue": False, "isCrossRepository": False, "mergedAt": None, "mergeQueueEntry": None}  # fmt: skip
-    hub = _PairHub({"pull": pull})
-    pair = release_config.read_pair(hub, 7, "main", HEAD, **options)  # type: ignore[arg-type]
-    assert not {"base_env", "head_env", "trial", "start"} & set(hub.asked[0])
-    assert pair.definition is None
-    assert release_config.definition_merge(_Hub(), pair).changes is True  # type: ignore[arg-type]
+_PULL = {"number": 7, "state": "OPEN", "merged": False, "headRefOid": HEAD, "headRefName": "f", "baseRefName": "main", "body": "",
+         "mergeStateStatus": "CLEAN", "author": {"login": "o"}, "authorAssociation": "OWNER", "mergeCommit": None, "title": "t",
+         "isInMergeQueue": False, "isCrossRepository": False, "mergedAt": None, "mergeQueueEntry": None}  # fmt: skip
+
+
+def _answered_hub(errors: dict[str, tuple[str, tuple[str, ...]]]) -> GitHub:
+    """定義を置いていないリポジトリの応答を返す GitHub。`errors` は選択の名前 → 足す誤りの（種類, 別名の下の path）。"""
+    values = {"head": None, "pull": _PULL, "default": {"name": "main"}, "strict": None, "base_env": _commit(None), "head_env": _commit(None),
+              "trial": {"potentialMergeCommit": {**_commit(None), "project": None}}, "start": _START}  # fmt: skip
+    names = list(values)
+    missing = {k: ("NOT_FOUND", ("file",)) for k in ("base_env", "head_env")}
+    told = {**missing, "trial": ("NOT_FOUND", ("potentialMergeCommit", "file")), "start": ("NOT_FOUND", ("target", "file")), **errors}
+    config = {"target": {"oid": "t" * 40, "file": {"object": {"oid": "c1", "text": "{}"}}}}
+    repo = {"nameWithOwner": "o/r", "config": config, **{f"a{i}": values[k] for i, k in enumerate(names)}}
+    rows = [
+        {"type": kind, "message": "x", "path": ["repository", f"a{names.index(k)}" if k in names else k, *below]}
+        for k, (kind, below) in told.items()
+    ]
+    body = {"data": {"viewer": {"login": "o", "databaseId": 1}, "repository": repo}, "errors": rows}
+    transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=body))
+    return GitHub("o/r", Client("t", transport=transport, http_cache=False, auto_retry=False))
+
+
+def test_the_final_check_reads_the_definition_of_a_repository_without_one() -> None:
+    """GitHub は定義のファイルが無いと `NOT_FOUND` を添える。それも誤りとして受ける最終確認でも、不在と読んで判定の材料を返す。"""
+    hub = _answered_hub({})
+    pair = release_config.read_pair(hub, 7, "main", HEAD, every_error=True)
+    assert pair == release_config.read_pair(hub, 7, "main", HEAD)
+    assert pair.definition is not None
+    got = release_config.definition_merge(hub, pair)
+    assert (got.changes, got.touches) == (False, False)
+
+
+@pytest.mark.parametrize(
+    "errors",
+    [
+        {"config": ("NOT_FOUND", ("target", "file"))},
+        {"pull": ("NOT_FOUND", ())},
+        {"pull": ("NOT_FOUND", ("author",))},
+        {"head": ("NOT_FOUND", ())},
+        {"base_env": ("FORBIDDEN", ("file",))},
+        {"head_env": ("NOT_FOUND", ())},
+    ],
+)
+def test_the_final_check_still_fails_on_other_errors(errors: dict[str, tuple[str, tuple[str, ...]]]) -> None:
+    """許すのは定義のファイルの不在だけで、設定・PR の誤りと、定義のほかの誤りは最終確認の失敗にする。"""
+    with pytest.raises(GitHubError):
+        release_config.read_pair(_answered_hub(errors), 7, "main", HEAD, every_error=True)
 
 
 def test_read_definition_merge_reads_the_pair_then_decides() -> None:

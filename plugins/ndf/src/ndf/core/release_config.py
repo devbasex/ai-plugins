@@ -97,7 +97,7 @@ def _selections(number: int, base_ref: str, head_sha: str) -> dict[str, str]:
 def pair_room() -> int:
     """`read_pair` の同じ照会に並べられるバージョンの本文の件数（`branch_file_room`。既存の選択 `_selections` の後ろに並べる）。
     これを超えて並べると、超えた分が PR とマージ先を確かめた後の要求へ回る。"""
-    return branch_file_room(len(_selections(0, "", "")))
+    return branch_file_room(len(_selections(0, "", "")) + len(definition_selections(0, "", "")))
 
 
 def read_pair_of(hub: GitHub, pull: PullRefs, extra: Sequence[str] = (), every_error: bool = False) -> ConfigPair:
@@ -114,20 +114,19 @@ def read_pair(hub: GitHub, number: int, base_ref: str, head_sha: str, extra: Seq
     照会の失敗は `GitHubError`、応答に PR が無ければ `GitHubError`、応答の PR のマージ先か HEAD が引数と違えば `PairMoved`
     （打ち直さない。呼び出し元が止まり、コマンドを打ち直すと新しい ref と SHA で読む）。
 
-    `extra` か `every_error` を渡す最終確認では定義を読まず、`definition` は None（`definition_merge` は定義を変えるマージとして扱う）。
-    最終確認は `NOT_FOUND` も失敗にするが、GitHub は定義のファイルが無いだけでも `NOT_FOUND` を返すので、載せると定義を置いていない
-    リポジトリの最終確認が必ず失敗する。"""
-    selections = _selections(number, base_ref, head_sha)
-    if not extra and not every_error:
-        selections.update(definition_selections(number, base_ref, head_sha))
+    `extra` か `every_error` を渡すと `NOT_FOUND` も失敗にするが、定義の選択の下のファイルの不在だけは許す。GitHub は定義のファイルが
+    無いだけでも `NOT_FOUND` を返すので、許さないと定義を置いていないリポジトリの最終確認が必ず失敗する。"""
+    selections, definition = _selections(number, base_ref, head_sha), definition_selections(number, base_ref, head_sha)
+    selections.update(definition)
     aliases = [github_merge.version_alias(i) for i in range(len(extra))]
     for alias, sha in zip(aliases, extra):
         selections[alias] = github_merge.version_selection(sha, production_merge.PROJECT_FILE)
     # 並べたバージョンの本文だけに誤りが返っても、設定と PR がそろっていれば使う（読めないバージョンは None）
-    tolerate: dict[str, Any] = {"tolerate": aliases} if extra else {}
-    if every_error:
-        tolerate["every_error"] = True
-    base, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, selections, **tolerate)
+    options: dict[str, Any] = {}
+    if extra or every_error:
+        loose = {**dict.fromkeys(aliases, github_merge.ANY_ERROR), **dict.fromkeys(definition, github_merge.ABSENT_FILE)}
+        options = {"tolerate": loose, "every_error": every_error}
+    base, got, _ = hub.branch_file_with(base_ref, production_merge.PROJECT_FILE, selections, **options)
     node = got.get("pull")
     if not isinstance(node, dict):
         raise GitHubError(f"#{number} の PR の状態を読めない")
@@ -334,7 +333,7 @@ def _commit_selection(expression: str, fields: str = "") -> str:
     """`expression` が指すコミットの oid と定義の oid（と `fields`）を読む選択式。
 
     ファイルの Blob を直接選ぶと、コミットを読めないときもファイルが無いときも null になる。コミットを選んで 2 つを分ける。
-    コミットを読めてファイルが無いとき、GitHub は `file: null` に `NOT_FOUND` の誤りを添える（2026-12-12 に実測）。これは読めない印でなく、
+    コミットを読めてファイルが無いとき、GitHub は `file: null` に `NOT_FOUND` の誤りを添える（2026-12-12 に実測）。これは読み取りの失敗でなく、
     ファイルが無いときのふだんの応答である。ほかの種類の誤りは `GitHub.graphql` が `GitHubError` にする。"""
     env = _file_selection(production_merge.ENVIRONMENTS_FILE, "oid")
     return f"object(expression: {json.dumps(expression)}) {{ ... on Commit {{ oid {env} {fields} }} }}"

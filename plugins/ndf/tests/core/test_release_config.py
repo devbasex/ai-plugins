@@ -330,7 +330,7 @@ class _VersionHub(_Hub):
 def test_5133_read_pair_reads_the_texts_of_the_extra_commits_in_the_same_request() -> None:
     hub = _VersionHub(_pull())
     pair = release_config.read_pair(hub, 7, "main", HEAD, ["c9", "c8"])  # type: ignore[arg-type]
-    assert len(hub.asked) == 1 and hub.tolerated == ["v0", "v1"]
+    assert len(hub.asked) == 1 and hub.tolerated == ["v0", "v1", "base_env", "head_env", "trial", "start"]
     _, _, selections = hub.asked[0]
     assert 'object(oid: "c9")' in selections["v0"] and 'object(oid: "c8")' in selections["v1"]
     assert pair.versions == ("古いバージョン", None)

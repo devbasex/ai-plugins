@@ -12,7 +12,7 @@ ruleset と従来のブランチ保護の事実は `ndf.adapters.github_rules` �
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple, Optional, Protocol
 
@@ -156,16 +156,17 @@ def _config_complete(repo: dict) -> bool:
     return isinstance(blob, dict) and isinstance(blob.get("oid"), str) and "text" in blob
 
 
-def partial_repo(exc: Failure, aliases: Iterable[str], required: Iterable[str] = ()) -> Optional[dict]:
+def partial_repo(exc: Failure, aliases: Iterable[str], required: Iterable[str] = (), optional: Iterable[str] = ()) -> Optional[dict]:
     """確かめの照会の誤り `exc` がすべて並べたバージョンの本文の別名 `aliases` だけを指し、確認に要る項目が同じ応答の `data` に
     そろっていれば、その応答の `repository`。誤りが指したバージョンの本文は null のまま残る（読めないバージョン）。
     それ以外は None（呼び手は誤りを送出し、確認できないまま送らない）。
 
     確認に要る項目は、ベースリポジトリ・マージ先の HEAD・今の設定（`_config_complete`）と、呼び手が `required` で渡す `repository` の
-    下のキー（PR など。値が null でもキーがあれば応答に含まれたとみなす）である。"""
+    下のキー（PR など。値が null でもキーがあれば応答に含まれたとみなす）である。`optional` の別名は、その下のファイルが無いという
+    誤りだけを許す（`github_pulls.points_only_at`）。"""
     repo = github_pulls.partial_repository(exc)
     wanted = tuple(aliases)
-    if repo is None or not github_pulls.points_only_at(exc, wanted):
+    if repo is None or not github_pulls.points_only_at(exc, wanted, optional):
         return None
     if not isinstance(repo.get("nameWithOwner"), str) or not _config_complete(repo) or any(k not in repo for k in required):
         return None
@@ -174,12 +175,26 @@ def partial_repo(exc: Failure, aliases: Iterable[str], required: Iterable[str] =
     return {**repo, UNREAD_KEY: tuple(github_pulls.named_aliases(exc))}
 
 
-def partial_or_raise(exc: Failure, aliases: Iterable[str], required: Iterable[str] = ()) -> dict:
+def partial_or_raise(exc: Failure, aliases: Iterable[str], required: Iterable[str] = (), optional: Iterable[str] = ()) -> dict:
     """`partial_repo` の応答。使えなければ `exc` をそのまま送出する（呼び手の `except` の中で呼ぶ）。"""
-    repo = partial_repo(exc, aliases, required)
+    repo = partial_repo(exc, aliases, required, optional)
     if repo is None:
         raise exc
     return repo
+
+
+# `GitHub.branch_file_with` の `tolerate` の値。選択の誤りをすべて許す・選択の下のファイルの不在（`NOT_FOUND`）だけを許す
+ANY_ERROR, ABSENT_FILE = "any_error", "absent_file"
+
+
+def first_partial(exc: Failure, aliases: Mapping[str, str], tolerate: Optional[Mapping[str, str]]) -> dict:
+    """`GitHub.branch_file_with` の最初の要求の誤り `exc` と一緒に返った `repository`。使えなければ `exc` を送出する。`aliases` は別名 → 選択名。
+
+    使うのは、誤りがどれも `tolerate`（選択名 → `ANY_ERROR` か `ABSENT_FILE`）の許すもので、設定とほかの選択のキーが同じ応答に
+    そろっているときだけである（誤りが指した選択かファイルは None）。`tolerate` が None なら、どの誤りも許さない。"""
+    told = {alias: tolerate.get(name) if tolerate is not None else None for alias, name in aliases.items()}
+    loose, absent = ([a for a, kind in told.items() if kind == want] for want in (ANY_ERROR, ABSENT_FILE))
+    return partial_or_raise(exc, loose, [a for a in told if a not in loose], absent)
 
 
 def unread_of(repo: dict, count: int) -> tuple[int, ...]:

@@ -474,11 +474,15 @@ def partial_repository(exc: Any) -> Optional[dict[str, Any]]:
     return repository_of(getattr(exc, "partial", None))
 
 
-def points_only_at(exc: Any, aliases: Iterable[str]) -> bool:
-    """誤り `exc` の path がすべて、`repository` の下のエイリアス `aliases` のどれかを指すか（path が無い・`aliases` が空なら偽）。"""
-    wanted = set(aliases)
+def points_only_at(exc: Any, aliases: Iterable[str], optional: Iterable[str] = ()) -> bool:
+    """誤り `exc` の path がすべて、`repository` の下のエイリアス `aliases` のどれかを指すか（path が無い・エイリアスが空なら偽）。
+
+    `optional` のエイリアスは、その下の項目が無いという誤り（`absent`）だけを許す。GitHub は、コミットにファイルが無いだけでも
+    `file: null` に `NOT_FOUND` を添える。エイリアスそのものを指す誤りと、ほかの種類の誤りは許さない。"""
+    wanted, maybe = set(aliases), set(optional)
     paths = getattr(exc, "paths", ())
-    return bool(paths) and bool(wanted) and all(_names_alias(p) and p[1] in wanted for p in paths)
+    gone = {p for p in getattr(exc, "absent", ()) if _names_alias(p) and p[1] in maybe and len(p) > 2}
+    return bool(paths) and all(p in gone or (_names_alias(p) and p[1] in wanted) for p in paths)
 
 
 def _keep_partial(exc: GitHubError, names: dict[str, str], out: dict[str, Any]) -> tuple[str, ...]:

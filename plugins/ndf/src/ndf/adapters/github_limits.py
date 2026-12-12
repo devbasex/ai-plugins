@@ -19,7 +19,7 @@ import asyncio
 import dataclasses
 import json
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
 from http import HTTPStatus
 from typing import Any, NamedTuple, Optional
@@ -90,6 +90,7 @@ class GitHubError(Exception):
     unsent = False
     partial: Optional[dict[str, Any]] = None
     paths: tuple[Optional[tuple[int | str, ...]], ...] = ()
+    absent: tuple[tuple[int | str, ...], ...] = ()  # `paths` のうち、`NOT_FOUND` の誤りの `path`（`every_error` の要求だけで入る）
 
     def __init__(
         self, detail: str, status: int = 0, retry_after: Optional[float] = None, quota: Optional[str] = None, unreached: bool = False
@@ -464,6 +465,12 @@ def graphql_failure(messages: str, response: httpx.Response, types: tuple[str, .
     detail = f"GitHub の上限（{GRAPHQL} のスロット・secondary rate limit）: {GRAPHQL}: {messages}"
     recorded = _recorded(response, limit.seconds)
     return Failure(detail, 0, limit.seconds, GRAPHQL, secondary=True, hinted=limit.hinted, reasons=(messages,), recorded=recorded)
+
+
+def error_paths(errors: Iterable[Any], every_error: bool) -> tuple[tuple[Any, ...], tuple[Any, ...]]:
+    """GraphQL の誤り `errors` から（`GitHubError.paths`, `GitHubError.absent`）を作る。`every_error` が偽なら `NOT_FOUND` を載せない。"""
+    told = [(tuple(e.path) if getattr(e, "path", None) else None, e.type) for e in errors if every_error or e.type != "NOT_FOUND"]
+    return tuple(path for path, _ in told), tuple(path for path, kind in told if path and kind == "NOT_FOUND")
 
 
 def graphql_limited(exc: RateLimitExceeded) -> Optional[Failure]:

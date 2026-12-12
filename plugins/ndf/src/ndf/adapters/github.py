@@ -21,7 +21,7 @@ import dataclasses
 import os
 import subprocess
 import time
-from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http import HTTPStatus
@@ -237,8 +237,7 @@ class GitHub:
                 error = GitHubError.of(github_limits.graphql_failure(messages, resp.raw_response, types))
                 if exc.response.data is not None:  # 読めた分が無ければ、どの選択の誤りかを見分ける必要が無い
                     error.partial = exc.response.data
-                    paths = (getattr(e, "path", None) for e in exc.response.errors if every_error or e.type != "NOT_FOUND")
-                    error.paths = tuple(tuple(path) if path else None for path in paths)
+                    error.paths, error.absent = github_limits.error_paths(exc.response.errors, every_error)
                 raise error from None
             except PrimaryRateLimitExceeded as exc:
                 limited = github_limits.graphql_limited(exc)
@@ -775,7 +774,7 @@ class GitHub:
         return self.branch_file_with(base, path, {})[0]
 
     def branch_file_with(
-        self, base: str, path: str, selections: dict[str, str], tolerate: Collection[str] = (), every_error: bool = False
+        self, base: str, path: str, selections: dict[str, str], tolerate: Optional[Mapping[str, str]] = None, every_error: bool = False
     ) -> tuple[FileAt, dict[str, Any], list[Unread]]:
         """`branch_file` と同じ読み取りに、`repository` の下の選択 `selections`（名前 → 選択）を同じ要求で載せる。
 
@@ -786,16 +785,15 @@ class GitHub:
         names = list(selections)
         first = names[: branch_file_room(0)]
         aliases = {github_pulls.alias(i): k for i, k in enumerate(first)}  # 別名 → 選択名
-        chunk = {alias: selections[k] for alias, k in aliases.items()}
-        body = " ".join(f"{alias}: {sel}" for alias, sel in chunk.items())
+        body = " ".join(f"{alias}: {selections[k]}" for alias, k in aliases.items())
         variables = {**self._owner_name(), **github_merge.config_variables(base, path)}
-        strict = {"every_error": True} if tolerate or every_error else {}  # 部分応答を使う・最終確認では NOT_FOUND も誤りとして受ける
+        strict = (
+            {"every_error": True} if tolerate or every_error else {}
+        )  # 部分応答を使う（`first_partial`）・最終確認では NOT_FOUND も誤りとして受ける
         try:
             data = self.graphql(github_pulls.branch_file_query(body), variables, **strict)
         except GitHubError as exc:
-            # `tolerate` の選択だけに誤りが返り、設定とほかの選択のキーが同じ応答にそろっていれば、その応答を使う（誤りが指した選択は None）
-            told = {alias: k in tolerate for alias, k in aliases.items()}
-            repo = github_merge.partial_or_raise(exc, [a for a, t in told.items() if t], [a for a, t in told.items() if not t])
+            repo = github_merge.first_partial(exc, aliases, tolerate)
             data = {**(exc.partial if isinstance(exc.partial, dict) else {}), "repository": repo}
         self._remember_viewer(data.get("viewer") if isinstance(data, dict) else None)
         repo = self._repository_of(data)
