@@ -91,8 +91,9 @@ def _lint_log(cfg: Any) -> tuple[Path, bool]:
 
 
 def lint_settings(run: Any) -> Optional[str]:
-    """静的解析の設定をマージ先から 1 回だけ読み、指紋（`round_lint.settings_digest`）を返す。キーを用意できなければ None。
-    手元で実行しない PR は suite を起動しないので、子へ足す環境変数の名前を読まない。"""
+    """静的解析の設定を 1 回だけ読み、指紋（`round_lint.settings_digest`）を返す。キーを用意できなければ None。
+    suite と上限はマージ先から、子へ足す環境変数の名前はリモートの既定ブランチから読む。手元で実行しない PR は suite を起動しない
+    ので、名前を読まない。"""
     state: LintState = run.lint
     if not state.read:
         test_settings(run)

@@ -7,13 +7,16 @@
 from __future__ import annotations
 
 import hmac
+import json
 import os
+import re
 import secrets
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Optional
 
 from ndf.adapters.run_log import SECRET_MIN
+from ndf.contracts.provider_flag import provider_on
 from ndf.core.route import lint_pending
 from ndf.safe_read import open_regular_stat
 from ndf.testing import slots
@@ -21,19 +24,57 @@ from ndf.testing import slots
 # 合格の記録の識別子（HMAC）のキーのファイルと、キーのバイト数
 HMAC_KEY_FILE = ".ndf-lint-key"
 HMAC_KEY_BYTES = 32
+ALNUM = re.compile("[A-Za-z0-9]")
+# 短い値の始まりとみなす所: 英数字の後ろでない所と、JSON のエスケープ・端末の色の指定（`ESC[31m`）の直後
+WORD_START = (
+    r"(?:(?<![A-Za-z0-9])|(?<=\\[nrtbf])|(?<=\\u[0-9A-Fa-f]{4})"
+    r"|(?<=\[[0-9]m)|(?<=\[[0-9]{2}m)|(?<=\[[0-9];[0-9]{2}m))"
+)
 
 
-def added_values(env: Optional[Mapping[str, str]]) -> list[str]:
-    """suite へ渡す環境 `env` のうち、既定の一覧に無い変数（`test.env_allow` が足したもの）の値。suite の出力から伏せる。
+def _char_pattern(char: str) -> str:
+    """1 字の原文と、JSON でエスケープした表現（入れ子の JSON で重なったバックスラッシュを含む）に当たる正規表現。"""
+    if char.isascii() and char.isalnum():
+        return char
+    escaped = json.dumps(char)[1:-1]  # `\\n` のような 2 字、`\\u` の並び（BMP の外は 2 つ）、エスケープしない字のどれか
+    code = escaped if escaped.startswith("\\u") else f"\\u{ord(char):04x}"
+    forms = [rf"\\*{re.escape(char)}", "(?i:" + code.replace("\\", r"\\+") + ")"]
+    if len(escaped) == 2 and escaped[1].isalpha():
+        forms.append(rf"\\+{escaped[1]}")
+    return f"(?:{'|'.join(forms)})"
 
-    足す変数の名前はプロジェクトが決めるので、名前からは秘密か分からない。値だけが出力に出ても残らないよう、すべてを伏せる。複数行の
-    値は 1 行だけが出ても伏せる。`SECRET_MIN` より短い値（`1`・`true` など）は、診断の無関係な文字まで消すので伏せない。
+
+def _value_pattern(value: str) -> re.Pattern[str]:
+    """`value` の出現を群 1 で返す正規表現。先読みで当てるので、重なる出現もすべて見つかる。
+
+    `SECRET_MIN` より短い値は、長い英数字の一部（`E1234` の `1234` など）を除き、区切られた所だけに当てる。
+    """
+    body = ""
+    for part in re.split(r"(\\+)", value):  # 続くバックスラッシュは 1 つの繰り返しにまとめ、検索の後戻りを増やさない
+        if part.startswith("\\"):
+            body += rf"(?:\\{{{len(part)},}}|(?i:(?:\\+u005c){{{len(part)}}}))"
+        else:
+            body += "".join(_char_pattern(c) for c in part)
+    short = len(value) < SECRET_MIN
+    head = WORD_START if short and ALNUM.match(value[0]) else ""
+    tail = f"(?!{ALNUM.pattern})" if short and ALNUM.match(value[-1]) else ""
+    return re.compile(f"{head}(?=({body}){tail})")
+
+
+def added_patterns(env: Optional[Mapping[str, str]]) -> list[re.Pattern[str]]:
+    """suite へ渡す環境 `env` のうち、既定の一覧に無い変数（`test.env_allow` が足したもの）の値を、suite の出力から探す正規表現。
+
+    足す変数の名前はプロジェクトが決めるので、名前からは秘密か分からない。値だけが出力に出ても残らないよう、短い値も含めて伏せる。
+    除くのは、`1`・`true` のような真偽の値（`provider_on` が読める値）だけである。秘密になりえず、伏せると診断の行番号や真偽値が
+    消える。複数行の値は 1 行だけが出ても伏せる。英数字の無い行（JSON の括弧だけの行など）は秘密を含まず、診断の記号まで消すので、
+    単独では探さない。
     """
     if env is None:
         return []
     usual = slots.allowed_env(env)
-    parts = {part for name, value in env.items() if name not in usual for part in (value, *value.splitlines())}
-    return sorted(part for part in parts if len(part.strip()) >= SECRET_MIN)
+    values = {value for name, value in env.items() if name not in usual and value.strip()}
+    lines = {line.strip() for value in values for line in value.splitlines() if any(c.isalnum() for c in line)}
+    return [_value_pattern(v) for v in sorted(values | lines) if provider_on(v) is None]
 
 
 def stamp_digest(secret: bytes, value: str) -> str:

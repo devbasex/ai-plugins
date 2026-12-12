@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from ndf.adapters.run_log import redact_output
 from ndf.core.route import lint, lint_group, lint_secret
 from ndf.domains.crossreview import round_lint as rl
 from ndf.domains.crossreview import round_tests
@@ -181,6 +182,41 @@ def test_the_values_of_the_added_variables_are_hidden_in_the_log_and_from_the_fi
     log = Path(str(ran[0].log)).read_text(encoding="utf-8")
     assert "E1 bad" in log and "plain" not in log and "value-0123" not in log
     assert all("value-0123" not in e.output for e in rl.as_executed(ran, "h"))
+
+
+def _hidden(text: str, **added: str) -> str:
+    return redact_output(text, lint_secret.added_patterns(added))
+
+
+def test_an_added_value_does_not_keep_the_other_credentials_from_being_found() -> None:
+    token = "ghp_" + "abcd1234" * 4
+    assert _hidden(f"x {token} y", SAMPLE="1234abcd") == "x [REDACTED] y"
+    assert "plain-0123" not in _hidden("BUILD_PASSWORD=plain-0123", SAMPLE="BUILD_PASSWORD")
+    key = "AKIA" + "ABCDEFGH" * 2
+    assert "ABCD" not in _hidden(f"id {key}", SAMPLE="EFGHABCD") and "AKIA" not in _hidden(f"id {key}", SAMPLE="EFGHABCD")
+
+
+@pytest.mark.parametrize("text", ["pin: 4821", "4821", '{"n": "a\\n4821"}', "\x1b[31m4821\x1b[0m", "番号は4821です"])
+def test_a_short_added_value_is_hidden_where_it_stands_alone(text) -> None:
+    assert "4821" not in _hidden(text, SAMPLE="4821")
+
+
+def test_short_added_values_and_flags_leave_the_diagnostics_readable() -> None:
+    text = "a.py:1:14821: E4821 true {}"
+    assert _hidden(text, SAMPLE="4821", FLAG="1", OTHER="true", EMPTY="", MANY="{\n}\n") == text
+
+
+@pytest.mark.parametrize("value", ['ab"cd\\ef-0123', "line-one-01\nline-two-02", "合言葉😀/<x>-0123", 'p"1\\x', "\\\\\\x"])
+@pytest.mark.parametrize("ascii_only", [True, False])
+def test_an_added_value_is_hidden_in_json_diagnostics(value, ascii_only) -> None:
+    once = json.dumps({"message": value, "line": 12}, ensure_ascii=ascii_only)
+    assert json.loads(_hidden(once, SAMPLE=value)) == {"message": "[REDACTED]", "line": 12}
+    twice = json.dumps({"inner": once}, ensure_ascii=ascii_only)
+    assert json.loads(json.loads(_hidden(twice, SAMPLE=value))["inner"]) == {"message": "[REDACTED]", "line": 12}
+
+
+def test_one_line_of_an_added_value_is_hidden() -> None:
+    assert _hidden("E1 line-two-02 bad", SAMPLE="line-one-01\nline-two-02\n") == "E1 [REDACTED] bad"
 
 
 def test_check_without_suites_is_none(env) -> None:

@@ -490,7 +490,7 @@ def _output_text(found: Any, env: Optional[Mapping[str, str]]) -> str:
     parts = [
         v.decode("utf-8", "replace") if isinstance(v, bytes) else v if isinstance(v, str) else "" for v in (found.stdout, found.stderr)
     ]
-    return redact_output("".join(parts), lint_secret.added_values(env))
+    return redact_output("".join(parts), lint_secret.added_patterns(env))
 
 
 def _write_log(path: Path, text: str, append: bool) -> None:
