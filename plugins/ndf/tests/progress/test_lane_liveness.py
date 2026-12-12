@@ -50,7 +50,7 @@ def _idle():
 )
 def test_sprint_wait_reads_the_wait_result(out, want):
     given = {"gate": _gate, "working": _working, "idle": _idle}[out]() if isinstance(out, str) else out
-    assert liveness.sprint_wait(given) == want
+    assert liveness.sprint_state_of(given) == want
 
 
 @pytest.mark.parametrize(
@@ -418,7 +418,7 @@ def test_4575_working_result_is_true_only_for_a_wait_timeout_stop(out, want):
         "other_stop": lambda: result.stopped("progress", "check_failed", "工程が失敗した"),
     }[out]()
     assert liveness.working_result(made) is want
-    assert (liveness.sprint_wait(made) == liveness.SPRINT_WORKING) is want
+    assert (liveness.sprint_state_of(made) == liveness.SPRINT_WORKING) is want
 
 
 # --- 質問の止まり（#4304 の受け入れ条件 4・I4） ---------------------------------------------------------------

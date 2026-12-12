@@ -247,6 +247,15 @@ def commit_env_selection(sha: str) -> str:
     return f"object(expression: {json.dumps(sha)}) {{ ... on Commit {{ {_env_fields()} }} }}"
 
 
+def until_env_selection(branch: str, until: str) -> str:
+    """ブランチ `branch` の、時刻 `until`（UTC）までの最後のコミットの `.ndf/environments.json` の oid・本文を読む選択式。"""
+    ref = json.dumps(f"refs/heads/{branch}")
+    return (
+        f"ref(qualifiedName: {ref}) {{ target {{ ... on Commit {{ history(until: {json.dumps(until)}, first: 1) "
+        f"{{ nodes {{ {_env_fields()} }} }} }} }} }}"
+    )
+
+
 def branch_env_of(node: object) -> Optional[BranchEnv]:
     """`branch_env_selection` の応答から `BranchEnv`。ブランチが無ければ None。"""
     return commit_env_of(node.get("target") if isinstance(node, dict) else None)
@@ -255,6 +264,15 @@ def branch_env_of(node: object) -> Optional[BranchEnv]:
 def commit_env_of(node: object) -> Optional[BranchEnv]:
     """`commit_env_selection` の応答（コミットの値）から `BranchEnv`。コミットが無ければ None。"""
     commit = _env_commit_of(node)
+    return BranchEnv(*commit) if commit is not None else None
+
+
+def until_env_of(node: object) -> Optional[BranchEnv]:
+    """`until_env_selection` の応答から `BranchEnv`。時刻までのコミットが無ければ None。"""
+    target = node.get("target") if isinstance(node, dict) else None
+    history = target.get("history") if isinstance(target, dict) else None
+    nodes = history.get("nodes") if isinstance(history, dict) else None
+    commit = _env_commit_of(nodes[0]) if isinstance(nodes, list) and nodes else None
     return BranchEnv(*commit) if commit is not None else None
 
 

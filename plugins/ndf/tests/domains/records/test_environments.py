@@ -443,6 +443,8 @@ class FakeHub:
                 out[key] = None if found is None else {"target": commit(*found)}
             elif key.startswith("c"):
                 out[key] = commit(key, DEV)
+            elif key == "until":
+                out[key] = {"target": {"history": {"nodes": [commit("u0", DEV)]}}}
         return out
 
     @staticmethod
@@ -454,19 +456,19 @@ DEV = raw(env()).decode()
 
 
 def test_start_of_decides_the_base_from_the_default_branch_settings() -> None:
-    assert production_merge.start_branch_of(project(base="develop"), "main") == "develop"
-    assert production_merge.start_branch_of(None, "main") == "main"
-    assert production_merge.start_branch_of(project(production="main"), "main") == "main"
-    assert production_merge.start_branch_of("{}", "main") == "main"
-    assert production_merge.start_branch_of("{not json", "main") is None
-    assert production_merge.start_branch_of(json.dumps({"branch_strategy": []}), "main") is None
-    assert production_merge.start_branch_of(json.dumps({"branch_strategy": {"branches": "x"}}), "main") is None
+    assert production_merge.start_of(project(base="develop"), "main") == "develop"
+    assert production_merge.start_of(None, "main") == "main"
+    assert production_merge.start_of(project(production="main"), "main") == "main"
+    assert production_merge.start_of("{}", "main") == "main"
+    assert production_merge.start_of("{not json", "main") is None
+    assert production_merge.start_of(json.dumps({"branch_strategy": []}), "main") is None
+    assert production_merge.start_of(json.dumps({"branch_strategy": {"branches": "x"}}), "main") is None
 
 
 @pytest.mark.parametrize("base", ["", 3, None, []])
 def test_an_invalid_branches_base_does_not_fall_back_to_the_default_branch(base: object) -> None:
     text = json.dumps({"branch_strategy": {"branches": {"production": "main", "base": base}}})
-    assert production_merge.start_branch_of(text, "main") is None
+    assert production_merge.start_of(text, "main") is None
     d = environments.current(FakeHub(cfg=text, branches={"main": ("t1", DEV)}))
     assert (d.state, d.cause) == (ed.UNREADABLE, ed.UnreadableCause.settings_broken)
 
@@ -539,20 +541,20 @@ def test_removing_the_definition_empties_the_block_and_unrelated_commits_keep_it
 def test_recheck_with_the_same_base_uses_one_query_and_reads_the_listed_commits() -> None:
     before = ed.definition_of(raw(env()), base="main", commit="t1")
     hub = FakeHub(branches={"main": ("t9", DEV)})
-    now, past = environments.recheck_definitions(hub, before, ["c1"])
+    now, past = environments.recheck(hub, before, ["c1"])
     assert now is not None and now.commit == "t9" and set(past) == {"c1"} and len(hub.calls) == 1
 
 
 def test_recheck_with_a_new_base_reads_it_with_one_more_query() -> None:
     before = ed.definition_of(raw(env()), base="main", commit="t1")
     hub = FakeHub(cfg=project(base="develop"), branches={"main": ("t1", DEV), "develop": ("t2", DEV)})
-    now, _ = environments.recheck_definitions(hub, before)
+    now, _ = environments.recheck(hub, before)
     assert now is not None and now.base == "develop" and len(hub.calls) == 2
 
 
 def test_recheck_returns_none_when_the_query_fails() -> None:
     before = ed.definition_of(raw(env()), base="main", commit="t1")
-    assert environments.recheck_definitions(FakeHub(fail=True), before) == (None, {})
+    assert environments.recheck(FakeHub(fail=True), before) == (None, {})
 
 
 def test_check_file_is_none_for_a_missing_file_and_lists_problems_for_a_bad_one(tmp_path) -> None:

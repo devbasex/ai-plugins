@@ -35,7 +35,7 @@ def _defined_at(base: str, found: release_config.BranchEnv) -> ed.Definition:
 
 def _start_of(got: Mapping[str, Any]) -> tuple[Optional[release_config.StartFacts], Optional[str]]:
     facts = release_config.start_facts_of(got)
-    return facts, (production_merge.start_branch_of(facts.project, facts.default) if facts is not None else None)
+    return facts, (production_merge.start_of(facts.project, facts.default) if facts is not None else None)
 
 
 def _no_base(base: str) -> ed.Definition:
@@ -67,10 +67,12 @@ def current(hub: GitHub) -> ed.Definition:
         return unread_github(exc)
 
 
-def _recheck_selections(before: ed.Definition, commits: Sequence[str]) -> dict[str, str]:
+def _recheck_selections(before: ed.Definition, commits: Sequence[str], until: Optional[str]) -> dict[str, str]:
     out = dict(release_config.start_selections())
     out["base"] = release_config.branch_env_selection(before.base)
     out.update({f"c{i}": release_config.commit_env_selection(sha) for i, sha in enumerate(commits)})
+    if until is not None:
+        out["until"] = release_config.until_env_selection(before.base, until)
     return out
 
 
@@ -80,16 +82,16 @@ def _of_commit(sha: str, found: Optional[release_config.BranchEnv], base: str) -
     return _defined_at(base, found)
 
 
-def recheck_definitions(
-    hub: GitHub, before: ed.Definition, commits: Sequence[str] = ()
+def recheck(
+    hub: GitHub, before: ed.Definition, commits: Sequence[str] = (), until: Optional[str] = None
 ) -> tuple[Optional[ed.Definition], dict[str, ed.Definition]]:
-    """今の起点の定義と、`commits` の各コミットの定義を読む。
+    """今の起点の定義と、`commits` の各コミットの定義（`until` があれば、その時刻までの起点の最後のコミットの定義をキー `until` で）を読む。
 
     照会は 1 回で、決め直した起点が `before.base` と同じならその定義を使う。違うときだけ新しい起点を読む照会が 1 回増える。
     読めなければ 1 つ目が None（呼び出し元は受け入れた判定をすべて人へ戻す）。
     """
     try:
-        got = hub.aliased(_recheck_selections(before, commits))
+        got = hub.aliased(_recheck_selections(before, commits, until))
         facts, base = _start_of(got)
         if facts is None or base is None:
             return None, {}
@@ -100,6 +102,8 @@ def recheck_definitions(
     except GitHubError:
         return None, {}
     past = {sha: _of_commit(sha, release_config.commit_env_of(got[f"c{i}"]), before.base) for i, sha in enumerate(commits)}
+    if until is not None:
+        past["until"] = _of_commit(until, release_config.until_env_of(got["until"]), before.base)
     return now, past
 
 
