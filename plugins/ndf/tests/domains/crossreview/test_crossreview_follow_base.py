@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -18,7 +19,11 @@ from .test_crossreview_run import PR, Fake, Recording, _push_to_pr, _run, _state
 
 SPRINT = "sprint/y"
 # 止まった run の結果の outputs。前の回の値を残さないための null（#3702・#4850）
-STOPPED_OUTPUTS = {"signed_off": None, "tests": None, "reviewed": None}
+STOPPED_REASON = "レビューした対象を決める前に cross-review が止まった（停止の理由は同じ結果の cause にある）"
+STOPPED_OUTPUTS = {"signed_off": None, "tests": None, "reviewed": None, "reviewed_reason": STOPPED_REASON}
+# 秘密の形の値と、認証情報の付いた URL（テストの偽の値）
+TOKEN = "ghp_" + "a" * 20
+SECRET_TEXT = f"fatal: {TOKEN} https://user:{TOKEN}@github.com/o/r.git を読めない"
 
 
 @pytest.fixture(autouse=True)
@@ -56,7 +61,7 @@ def test_issue_3702_follow_base_compares_with_the_pr_target_not_the_given_base(
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
     assert (code, got["status"]) == (0, "ok")
-    assert got["outputs"]["reviewed"] == _reviewed(hub, wt, SPRINT)
+    assert (got["outputs"]["reviewed"], got["outputs"]["reviewed_reason"]) == (_reviewed(hub, wt, SPRINT), None)
     last = _state(fake.state_dir)["rounds"][-1]
     assert last["mvv"]["mvv_branch"] == SPRINT
     assert last["base"] == sh(wt, "merge-base", f"origin/{SPRINT}", "HEAD").strip()
@@ -114,7 +119,7 @@ def test_issue_3702_without_follow_base_the_given_base_is_kept(repos: Repos, wt:
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt)
     assert (code, got["status"], hub.port.base_reads) == (0, "ok", 0)
-    assert "reviewed" not in got["outputs"]
+    assert not {"reviewed", "reviewed_reason"} & set(got["outputs"])
     assert _state(fake.state_dir)["rounds"][-1]["mvv"]["mvv_branch"] == "main"
 
 
@@ -199,6 +204,45 @@ def test_pr_4638_r1_7_follow_base_checks_the_pr_head(wt: Path, tmp_path: Path, c
     fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     code, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
     assert (got["cause"]["kind"], fake.calls, got["outputs"]) == ("precondition", [], STOPPED_OUTPUTS)
+
+
+def test_issue_4987_3_undecided_target_returns_the_reason_with_the_result(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
+    """#4987 の条件 3: 終えた起動がレビューした対象を決められなければ、`outputs.reviewed` の null と並べて理由を載せる。"""
+    monkeypatch.setattr(reviewed_pr, "confirmed", lambda run, head: None)
+    fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
+    code, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
+    assert (code, got["outputs"]["reviewed"]) == (0, None)
+    head = sh(wt, "rev-parse", "HEAD").strip()[:9]
+    assert got["outputs"]["reviewed_reason"].startswith(f"レビューした head {head} が、PR #{PR} の head ")
+
+
+@pytest.mark.parametrize(
+    ("said", "shown"),
+    [(None, "レビューした対象を決められなかった"), (SECRET_TEXT, "を読めない")],
+    ids=["no-reason", "secret"],
+)
+def test_issue_4987_3_the_reason_is_never_empty_nor_raw(wt: Path, tmp_path: Path, capsys, monkeypatch, said, shown) -> None:
+    """#4987 の条件 3・決定 2: 理由が決まらない null にも予備の文を載せ、理由の文は秘匿を通してから載せる。"""
+    monkeypatch.setattr(reviewed_pr, "confirmed", lambda run, head: None)
+    monkeypatch.setattr(reviewed_pr, "why_unreviewed", lambda run, read, pr, base: said)
+    fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
+    _, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
+    assert got["outputs"]["reviewed"] is None and shown in got["outputs"]["reviewed_reason"]
+    assert TOKEN not in json.dumps(got, ensure_ascii=False)
+
+
+def test_issue_4987_3_the_text_of_a_failure_stays_out_of_the_reason(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
+    """#4987 の決定 2: PR を読めない例外の文に秘密があっても、理由は固定の文だけで、例外の文を写さない。"""
+
+    def broken():
+        raise RuntimeError(SECRET_TEXT)
+
+    monkeypatch.setattr(hub.port, "open_threads", broken)
+    monkeypatch.setattr(hub.port, "read_pr", lambda: None)
+    fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
+    _, got = _run(capsys, monkeypatch, fake, wt, "--follow-base")
+    assert (got["cause"]["kind"], got["outputs"]) == ("precondition", STOPPED_OUTPUTS)
+    assert TOKEN not in json.dumps(got, ensure_ascii=False)
 
 
 def test_issue_4850_7_a_signed_off_commit_is_reported_as_the_reviewed_head(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:

@@ -231,7 +231,7 @@ head と比較元を求める処理は、`from_base` の戻り値を変えずに
 | 1 | 駆動の結果を得る前 | `main` の既定 | 駆動の結果を得ずに止まった（状態を開けない・PR を読めない・ラウンドの途中で止まったなど） | null | 「レビューした対象を決める前に cross-review が止まった（停止の理由は同じ結果の cause にある）」 |
 | 2 | 駆動の結果を得た後 | `why_unreviewed` | `read` が None | null | 「今回の起動で、相手役の全員が読んだラウンドが無い」 |
 | 3 | 駆動の結果を得た後 | `why_unreviewed` | `read` があり、`run.read_pr` が None | null | 「PR の head が、レビューするブランチの取得した先頭 <synced_head の 9 桁> と違うか、PR を読めなかった」 |
-| 4 | 駆動の結果を得た後 | `why_unreviewed` | `read` と `run.read_pr` があり、`pr` が None | null | 「レビューした head <read の 9 桁> が、PR #<番号> の head <head の 9 桁> でも、この起動が送ったコミットでもない」 |
+| 4 | 駆動の結果を得た後 | `why_unreviewed` | `read` と `run.read_pr` があり、`pr` が None | null | 「レビューした head <read の 9 桁> が、PR #<番号> の head <head の 9 桁> でも、この起動が送ったコミットでもない」。`read` がこの起動の送ったコミット（`run.pushed`）なら、代わりに「レビューした head <read の 9 桁> はこの起動が送ったコミットだが、push の送り先が PR #<番号> の head のリポジトリだと確かめられなかった」 |
 | 5 | 駆動の結果を得た後 | `why_unreviewed` | `read` と `pr` があり、`base` が None | null | 「PR #<番号> の比較元のブランチを決められなかった」 |
 | 6 | 駆動の結果を得た後 | `cmd_run` の事後条件（予備） | `reviewed` が null なのに、2〜5 のどれにも当たらない（実装の誤り） | null | 「レビューした対象を決められなかった」 |
 | 7 | 駆動の結果を得た後 | `why_unreviewed` | `read`・`pr`・`base` の 3 つがそろう | `{repo, pr, head, base}` | null |
