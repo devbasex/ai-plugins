@@ -9,6 +9,64 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "brief",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--pr": {
+          "type": "integer"
+        },
+        "--out": {
+          "type": "string",
+          "description": "書き先。ほかの利用者が差し替えられる場所には書かない。既にあるファイルは上書きしない。中身がこれから書く内容と同じならそのまま使い、違えば止まる（別のパスを渡す）"
+        },
+        "--base": {
+          "type": "string",
+          "description": "run へ渡したのと同じ値。省くと PR のマージ先"
+        },
+        "--follow-base": {
+          "type": "boolean",
+          "description": "run と同じ。--base を使わず PR の今のマージ先を使う"
+        },
+        "--repo": {
+          "type": "string"
+        },
+        "--worktree": {
+          "type": "string"
+        },
+        "--purpose": {
+          "type": "string",
+          "default": "cross-review"
+        },
+        "--issue": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "PR に対応する Issue の番号（繰り返し可）。issues/ の設計文書を渡す"
+        },
+        "--design-doc": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "issues/ の外の承認済みの設計の文書の、作業場所からの相対パス（繰り返し可）"
+        },
+        "--scope-file": {
+          "type": "string",
+          "description": "この PR の範囲の文のファイル（UTF-8）。worktree の外に置いた、自分だけが書き換えられる通常のファイル"
+        }
+      },
+      "required": [
+        "subcommand",
+        "--pr",
+        "--out"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "check-worktree",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
@@ -328,6 +386,28 @@
         "--stop-on-hold": {
           "type": "boolean",
           "description": "人の判断を待つ指摘が残れば incomplete で終える"
+        },
+        "--issue": {
+          "type": "array",
+          "items": {
+            "type": "integer"
+          },
+          "description": "PR に対応する Issue の番号（繰り返し可）。issues/ の設計文書を渡す"
+        },
+        "--design-doc": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "issues/ の外の承認済みの設計の文書の、作業場所からの相対パス（繰り返し可）"
+        },
+        "--scope-file": {
+          "type": "string",
+          "description": "この PR の範囲の文のファイル（UTF-8）。worktree の外に置いた、自分だけが書き換えられる通常のファイル"
+        },
+        "--lint-log-dir": {
+          "type": "string",
+          "description": "静的解析の合格の記録を置く保存先。worktree の中なら始めずに precondition で停止する"
         },
         "--reviewed-pr-out": {
           "type": "string",

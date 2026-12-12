@@ -14,9 +14,11 @@
     ndf cross-review finish --summary F [--findings F2]            # 終わり方から結果（#2370・#2444）
     ndf cross-review run (--pr N | --pr-base B3) [--state-dir D] --base B [--worktree W] [--branch B2] [--purpose P]
         [--reviewer R ...] [--max-rounds N] [--gate-rejections K] [--round-pool NAME] [--findings F] [--reviewed-out F3]
-        [--repo R] [--stop-on-hold] [--reviewed-pr-out F4] [--follow-base]
+        [--repo R] [--stop-on-hold] [--reviewed-pr-out F4] [--follow-base] [--issue N ...] [--design-doc P ...] [--scope-file F]
+        [--lint-log-dir D2]
                                                                    # 収束ループを 1 回の起動で回して終わり方から結果。指摘のスレッドと記録を PR へ書く（#3939）
     ndf cross-review report [--state-dir D] --pr N [--repo R]       # 状態ファイルから指摘のスレッドと記録を PR へ書く（#3939）
+    ndf cross-review brief --pr N --out F [--base B | --follow-base] [run の修正の入力の引数]   # 修正担当と同じ入力を書く（#5304）
 
 `--state-dir` を省くと、状態の保存先は保存先の表の行 `cross-review-state` の下の `<所有者>/<リポジトリ>/pr-<元の番号>/`
 （`store.layout_for`。#4850）。状態を読み書きするコマンド（`run`・`report`・`state-file`・`fix-gate`・`merge-fix`）は、
@@ -47,6 +49,7 @@ from ndf.core import places, route
 from ndf.core.converge import participants, sprint_pr, worktree
 from ndf.domains.crossreview import (
     cli_args,
+    cli_brief,
     cli_report,
     drive,
     fixer,
@@ -582,6 +585,8 @@ def _run_config(args: argparse.Namespace) -> RunConfig:
         follow_base=args.follow_base,
         gate_rejections=_gate_rejections(args.gate_rejections),
         round_pool=_round_pool(args.round_pool),
+        brief_args=cli_brief.brief_args(args, wt, got.settings.threat_scope, every_section),
+        lint_log_dir="" if args.lint_log_dir is None else args.lint_log_dir,
     )
 
 
@@ -864,34 +869,6 @@ def _drive_or_stop(cfg: RunConfig, hub_once: Callable[[], Hub]) -> drive.Outcome
         return _stop("invalid", str(exc))
 
 
-def _reusable_record(reused: bool, data: Mapping[str, Any], now: str, filer: cli_report.Filer) -> tuple[bool, Optional[str]]:
-    """公開済みの記録を再利用できるかと、再利用するときに注意へ足す起票の見送りの理由。"""
-    previous = data.get(report_decide.COMMENT_KEY)
-    if not (reused and isinstance(previous, str) and data.get(report_decide.PUBLISHED_KEY) == now):
-        return False, None
-    return _without_refiling(data, filer)
-
-
-def _without_refiling(data: Mapping[str, Any], filer: cli_report.Filer) -> tuple[bool, Optional[str]]:
-    """公開済みの記録を、起票の打ち直しのために公開し直さずに使えるかと、起票の見送りの理由。"""
-    # 起票に失敗するか起票を見送った指摘があれば、同じ状態でも公開し直して起票を打ち直す。今も同じ理由か同じ設定
-    # （起票先が GitHub でない）で見送るだけなら、公開済みの記録を使う。リモートの確認は、起票先の設定が github で、
-    # 前回の見送りが設定によるものでないときだけにする（ほかは公開の中で確認する。#3780）
-    rows = leftover.candidates(data)
-    if not (rows or leftover.unrecorded_urls(data)):
-        return True, None
-    if leftover.SKIPPED not in data:
-        # 起票の記録へ書けていない URL があれば、行に失敗が無くても公開し直して書き直す
-        return not (leftover.unrecorded_urls(data) or any(leftover_decide.Filed.ERROR in row for row in rows)), None
-    skipped = data[leftover.SKIPPED]
-    main = filer.locate()
-    primary, note = leftover.primary_of(main)
-    if primary not in leftover.FILING:
-        return note == skipped, skipped
-    # 設定が変わって起票できるようになった打ち直しは、確認せずに公開し直す
-    return skipped not in (None, leftover.UNDECLARED) and cli_report._filing_target(data, main)[1] == skipped, skipped
-
-
 def _retry_report(state_dir: Optional[str], repo_arg: Optional[str], state_repo: Optional[str], pr: int) -> str:
     """記録を書けなかった `run` の後に打つ `report` のコマンド。`run` と同じ配置（同じロックと番号の対応）を指すよう、
     渡された `--state-dir` はそのまま使い、省いた起動では `--repo` で既定の配置を指す。`cfg.state_dir`（PR の保存先）を
@@ -925,7 +902,7 @@ def _report(
     # 今回の注意で比べる（状態ファイルへ残せなかった失敗も、前に載せた注意と違えば書き直す）
     now = report_decide.published_state(ref.current_pr, data, got.review.final, cli_report._mvv_notices(warnings))
     filer = cli_report.Filer(lambda: cfg.main, repo_arg)
-    published, skipped = _reusable_record(got.reused, data, now, filer)
+    published, skipped = cli_report._reusable_record(got.reused, data, now, filer)
     if published:
         items.append({"kind": "comment", "number": ref.current_pr, "url": previous})
         return items, warnings + ([skipped] if skipped else [])
@@ -959,6 +936,13 @@ def _with_leftovers(verdict: fin.Verdict, items: list[dict[str, Any]], data: Map
 # --- 命令の振り分け ----------------------------------------------------------------------
 
 
+def cmd_brief(args: argparse.Namespace) -> int:
+    wt = _worktree_of(args)
+    main, readers = lambda w: _policy(w).main, lambda w: HUB(args.repo, None, w).reader
+    host = cli_brief.Host(_or_stop, _ok, _stop, _every_section, main, readers)
+    return cli_brief.emit_brief(args, wt, host)
+
+
 HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "target-repo": cmd_repo,
     "head": cmd_head,
@@ -973,6 +957,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
     "review-scope": cmd_scope,
     "finish": cmd_finish,
     "run": cmd_run,
+    "brief": cmd_brief,
     "report": cmd_report,
 }
 

@@ -320,7 +320,13 @@ def check_base_source(
     設定（実行するコマンドと子へ渡す環境変数の名前）を読むので、別のリポジトリにだけ書ける人が、承認されていない設定で
     レビューの実行者の認証情報を子へ渡せてしまう。
     """
-    pr = store.state_pr(cfg.state_dir, cfg.pr).current_pr
+    check_source(reader_for, store.state_pr(cfg.state_dir, cfg.pr).current_pr, g, remote, branch, role)
+
+
+def check_source(
+    reader_for: Optional[Callable[[int], threads.Reader]], pr: int, g: git.Git, remote: str, branch: str, role: str = "比較元"
+) -> None:
+    """`check_base_source` の本体。状態を持たない `brief` も、PR の番号 `pr` を渡して同じように確かめる（#5304）。"""
     try:
         # 読む口が無い起動は、ベースリポジトリが分からないので下で止める（マージ先を読む起動はその時点で止めている）
         reader = reader_for(pr) if reader_for is not None else None

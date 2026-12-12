@@ -53,6 +53,8 @@ _EXHAUSTED = (CHANGES_REQUIRED, fin.MAX_ROUNDS)
 # 両方が読む `finish_decide` に置く）と、そのラウンドで修正担当へ渡した足すべき内容（`[{"id": <id>, "text": <本文>}, ...]`。#5108）
 STOPPED_TEST_SETTINGS = fin.STOPPED_TEST_SETTINGS
 HANDED_GIVEN = "handed_given"
+# ラウンドの修正担当へ承認済みの設計として渡した文書（パス → blob の ID。#5304 の決定 6）
+DESIGNS_GIVEN = "designs_given"
 # 上限で止まった区分の前回の結果を返したときの止まりの文の始まり（#5108 の受け入れ条件 2）
 EXHAUSTED_REUSED = "前回の止まった結果を返した。回し直すには変更要求を出すか、文書を直して push する"
 
@@ -446,6 +448,13 @@ def fixer_handed(last: Mapping[str, Any], handed: Sequence[fin.Handed]) -> Seque
     given = handed_given(last) if HANDED_GIVEN in last else ()
     seen = set(given)
     return (*given, *(h for h in handed if h not in seen))
+
+
+def designs_given(last: Mapping[str, Any]) -> dict[str, str]:
+    """ラウンド `last` の修正担当へ、承認済みの設計として渡した文書（パス → blob の ID）。記録が無ければ空（設計の不足の見送りを
+    認めない）。"""
+    given = last.get(DESIGNS_GIVEN)
+    return dict(given) if isinstance(given, dict) else {}
 
 
 def handed_given(last: Mapping[str, Any]) -> tuple[fin.Handed, ...]:

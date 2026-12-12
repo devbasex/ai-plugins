@@ -309,18 +309,18 @@ def _trusted_link(parent: int, part: str) -> bool:
     macOS の `/`→`/tmp`・`/var` などはたどる。共有の領域に置かれた保存先の名前はたどらない。たどると、名前を差し替えた
     利用者が選んだ場所を呼んだ利用者の権限で開く。
     """
-    return _entry_fixed(parent, os.stat(part, dir_fd=parent, follow_symlinks=False))
+    return _entry_fixed(parent, os.stat(part, dir_fd=parent, follow_symlinks=False).st_uid)
 
 
-def _entry_fixed(parent: int, child: Optional[os.stat_result]) -> bool:
-    """親 `parent` の直下の項目（stat が `child`）を、呼んだ利用者と root のほかが消す・差し替えることができないなら真。
+def _entry_fixed(parent: int, owner: Optional[int]) -> bool:
+    """親 `parent` の直下の項目（所有者が `owner`）を、呼んだ利用者と root のほかが消す・差し替えることができないなら真。
 
     親が root か呼んだ利用者の持ち物で、グループとほかの利用者が書き込めないなら真。グループの書き込みは、グループが呼んだ
     利用者だけの個人グループ（`_private_group`。Ubuntu の既定の umask 002 で作ったディレクトリ）なら数えない。書き込めても sticky bit があり
     （`/tmp` など）、項目が root か呼んだ利用者の持ち物なら真（ほかの利用者は消せない）。macOS の拡張 ACL はモードと別に
     項目の作成・削除と ACL・所有者の変更を許せるので、それを許す項目が親にあるか、確かめられなければ偽にする
     （`acl_lets_change_darwin`）。Linux の POSIX ACL は名前付きの項目の書き込みをマスク（モードのグループのビット）で
-    抑えるので、モードのビットで足りる。`child` が None なら、まだ無い名前を含むどの項目もとみなし、sticky bit では真にしない。
+    抑えるので、モードのビットで足りる。`owner` が None なら、まだ無い名前を含むどの項目もとみなし、sticky bit では真にしない。
     """
     me = os.geteuid()
     up = os.fstat(parent)
@@ -330,7 +330,7 @@ def _entry_fixed(parent: int, child: Optional[os.stat_result]) -> bool:
         return False
     if not others_write(up):
         return True
-    return child is not None and bool(up.st_mode & stat.S_ISVTX) and child.st_uid in (0, me)
+    return owner in (0, me) and bool(up.st_mode & stat.S_ISVTX)
 
 
 def others_write(st: os.stat_result) -> bool:
@@ -351,21 +351,23 @@ def _private_group(gid: int) -> bool:
     return bool(names and groups) and groups[0].gr_name == names[0] and set(groups[0].gr_mem) <= {names[0]}
 
 
-def check_unshared(wd: WorkDir, name: Optional[str] = None) -> None:
+def check_unshared(wd: WorkDir, name: Optional[str] = None, *, own: bool = False) -> None:
     """`wd` の直下の `name` と、`wd` から根までの各ディレクトリの項目を、ほかの利用者が差し替えられないことを確かめる。
 
     `name` が None なら、`wd` の中のどの名前も（まだ無い名前を含む）ほかの利用者が作る・差し替えることができないことを確かめる。
+    `own` を渡せば（`name` は渡さない）、呼んだ利用者がこれから `wd` の直下に作る項目を、作った後にほかの利用者が差し替えられない
+    ことを確かめる（sticky bit のある `/tmp` などは通す。何も作る前に確かめられる）。
     差し替えられれば `EntryUnsafe`（`shared`）。後でパスから開き直す手順（`gh pr create --body-file` など）へ渡す名前に使う。
     記述子で確かめた中身でも、名前かその祖先を差し替えられると、開き直した手は別のファイルを読むためである。祖先は開いた
     記述子から `..` をカーネルに引かせてたどる（名前を解き直さない）。`..` がたどるのは今ある場所なので、最後に `wd.path` を
     根から開き直して `wd` と同じディレクトリかを突き合わせ、開いた後に移されていれば `EntryUnsafe`（`replaced`）にする
     （確かめた連鎖と、渡すパスの連鎖を同じにする。連鎖を差し替えられないと確かめた後なので、この後に移されることも無い）。
     """
-    child = os.stat(name, dir_fd=wd.fd, follow_symlinks=False) if name is not None else None
+    owner = os.stat(name, dir_fd=wd.fd, follow_symlinks=False).st_uid if name is not None else os.geteuid() if own else None
     cur = os.dup(wd.fd)
     try:
         while True:
-            if not _entry_fixed(cur, child):
+            if not _entry_fixed(cur, owner):
                 raise EntryUnsafe(str(wd.path / name if name is not None else wd.path), "shared")
             up = os.open("..", _SEARCH | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=cur)
             here, above = os.fstat(cur), os.fstat(up)
@@ -373,7 +375,7 @@ def check_unshared(wd: WorkDir, name: Optional[str] = None) -> None:
             cur = up
             if (here.st_dev, here.st_ino) == (above.st_dev, above.st_ino):
                 break
-            child = here
+            owner = here.st_uid
     finally:
         os.close(cur)
     try:

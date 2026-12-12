@@ -16,7 +16,7 @@ from ndf.adapters import git
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.core.converge import participants
-from ndf.domains.crossreview import criteria_decide, scope_decide
+from ndf.domains.crossreview import criteria_decide, fix_brief, scope_decide
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.records import mvv
 
@@ -99,6 +99,10 @@ class RunConfig:
     # 保存先の配置を作業場所のリモートの URL から決めたときの対象のリポジトリ（`--repo` も `--state-dir` も無い起動だけ）。
     # レビュー対象の口を作るときにリモートを読み直さないために持つ。取得元の確かめには使わない（取得の直前に読む。PR 5594 の r4-1）
     remote_target: Optional[str] = None
+    # 修正の入力のうち同期の前に決まる値（設計文書の探索は同期の後。#5304）
+    brief_args: fix_brief.BriefArgs = field(default_factory=fix_brief.BriefArgs)
+    # 静的解析の合格の記録の保存先（`--lint-log-dir`。空なら渡されていない）
+    lint_log_dir: str = ""
 
 
 def settings_path(root: Path, file_id: str) -> Path:
@@ -182,6 +186,8 @@ def read_settings(main: Path, worktree: Path, defaults: bool = True) -> ReviewSe
 
 LIMITS_IGNORED = "メインディレクトリの .ndf か review.json がシンボリックリンクなので、limits は読まず既定の上限を使う（リンク先は PR が書き換えられることがある）"
 
+THREAT_IGNORED = "メインディレクトリの .ndf か review.json がシンボリックリンクか実体が worktree の中にあるので、threat_scope は読まない（PR が指示を書き換えられる）"
+
 # PR の head のレビューの設定が実行者の設定と違うときの注意（PR 3944 の r3-1）
 FOCUS_DIFFERS = (
     "PR の head の {pr_path}（ファイルの種類か中身）が実行者の {trusted} と違う。重点は実行者の設定を使い、PR での設定の変更は"
@@ -204,17 +210,27 @@ def proposed_differs(g: git.Git, head: str, raw: Optional[bytes]) -> bool:
 
 
 def outside_checkout(cfg: RunConfig) -> RunConfig:
-    """状態の保存先（リンクをたどった先）が PR の worktree の外にあるかを、同期と保存先を作る前・状態を最初に読む前に確かめ、
-    保存先をたどった先の実体のパスへ置き換えた設定を返す。中にあれば `precondition` で止める（PR 3944 の r7-1）。中にあると、
-    同期が PR から持ち込んだ状態ファイル（`current_pr` は投稿先になる）を実行者の状態として読み、PR が置いたシンボリック
-    リンクを通してラウンドの出力がリンク先を上書きする。以降は確かめた実体のパスだけを使う（元のパスが worktree の中の
-    リンクを通ると、同期でリンクが置き換わった後に別の場所を読み書きする。PR 3944 の r8-1）。"""
-    state = Path(os.path.realpath(cfg.state_dir))
+    """状態の保存先と静的解析の合格の記録の保存先（リンクをたどった先）が PR の worktree の外にあるかを、同期と保存先を作る前・
+    状態を最初に読む前に確かめ、どちらもたどった先の実体のパスへ置き換えた設定を返す。中にあれば `precondition` で止める
+    （PR 3944 の r7-1）。中にあると、同期が PR から持ち込んだ状態ファイル（`current_pr` は投稿先になる）を実行者の状態として
+    読み、PR が置いたシンボリックリンクを通してラウンドの出力がリンク先を上書きする。合格の記録なら、PR 側が置いた記録で
+    静的解析を省かせられる（#5304）。以降は確かめた実体のパスだけを使う（元のパスが worktree の中のリンクを通ると、同期で
+    リンクが置き換わった後に別の場所を読み書きする。PR 3944 の r8-1）。"""
     tree = Path(os.path.realpath(cfg.worktree))
-    if _inside(state, tree):
+    state = _outside(cfg.state_dir, tree, cfg.worktree, "状態の保存先", "--state-dir")
+    if not cfg.lint_log_dir:
+        return replace(cfg, state_dir=state)
+    log_dir = _outside(Path(cfg.lint_log_dir), tree, cfg.worktree, "静的解析の記録の保存先", "--lint-log-dir")
+    return replace(cfg, state_dir=state, lint_log_dir=str(log_dir))
+
+
+def _outside(path: Path, tree: Path, worktree: Path, what: str, option: str) -> Path:
+    """`path` の実体のパス。`worktree` の実体 `tree` の中なら `precondition` で止める。"""
+    real = Path(os.path.realpath(path))
+    if _inside(real, tree):
         raise DriveStopped(
             "precondition",
-            f"状態の保存先 {cfg.state_dir} がレビューする worktree {cfg.worktree} の中にある。PR のチェックアウトが書き換えられる"
-            "場所の状態を読み書きしないので、worktree の外の保存先を --state-dir に渡す",
+            f"{what} {path} がレビューする worktree {worktree} の中にある。PR のチェックアウトが書き換えられる"
+            f"場所を読み書きしないので、worktree の外の保存先を {option} に渡す",
         )
-    return replace(cfg, state_dir=state)
+    return real
