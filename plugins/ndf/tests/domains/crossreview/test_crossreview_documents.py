@@ -250,5 +250,10 @@ def test_issue_5304_a_design_pr_lets_the_fixer_fix_the_design_and_the_requiremen
     fake.after_commit = fix_documents
     code, got = _run(capsys, monkeypatch, fake, wt, "--purpose", "design")
     assert (code, got["status"]) == (0, "ok")
+    # 偽の修正担当は指示を読まないので、指示そのものも確かめる: 2 つの文書の指摘を渡し、実装の PR 向けの禁止文を渡さない
+    prompt = _prompt(fake, "round1-fix.out")
+    assert all(f["path"] in prompt for f in findings)
+    banned = [s for s in criteria_decide.fixer_scope(False).split("。") if "直してはいけない" in s]
+    assert banned and all("設計書" in s and s not in prompt for s in banned)
     assert "直した" in sh(repos.origin, "show", f"{BRANCH}:issues/7/design.md")
     assert "直した" in sh(repos.origin, "show", f"{BRANCH}:issues/7/requirements.md")

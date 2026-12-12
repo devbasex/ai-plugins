@@ -214,12 +214,13 @@ THREAT_SCOPE = "threat_scope"
 
 def threat_scope_of(raw: Mapping[str, Any], where: str) -> str:
     """`.ndf/review.json` の中身（`focus_of` が version を確かめた後）から、プロジェクトがレビューで防ぐと決めた脅威の範囲（#5304 の決定 4）。
-    キーが無ければ空文字。文字列なら前後の空白を除いた値。文字列でなければ `ReviewDeclInvalid`。"""
+    キーが無ければ空文字。文字列なら前後の空白を除いた値。文字列でなければ `ReviewDeclInvalid`。
+    例外の文は結果 JSON に出るので、書かれた値は載せない（誤って貼られた認証情報を出さない）。"""
     if THREAT_SCOPE not in raw:
         return ""
     value = raw[THREAT_SCOPE]
     if not isinstance(value, str):
-        raise ReviewDeclInvalid(f"{where} の {THREAT_SCOPE} が {value!r}。文字列を書く")
+        raise ReviewDeclInvalid(f"{where} の {THREAT_SCOPE} の形が違う。文字列を書く")
     return value.strip()
 
 

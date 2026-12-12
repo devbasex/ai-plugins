@@ -874,7 +874,7 @@ def test_current_base_reads_the_pr_each_time() -> None:
 def test_issue_5304_scope_sentences_come_from_the_table() -> None:
     code, design = criteria_decide.fixer_scope(False), criteria_decide.fixer_scope(True)
     assert code != design
-    assert "design_gap" in code and "design_gap" in design  # 設計の PR は design_gap を選ばない旨を書く
+    assert "design_gap" in design  # 設計の PR は design_gap を選ばない旨を書く
     assert "設計書と要求仕様書を直してよい" in design.replace("レビューの対象の", "")
     assert all(kind in criteria_decide.reviewer_scope(False) for kind in criteria_decide.protect_kinds())
     assert criteria_decide.reviewer_scope(True) != criteria_decide.reviewer_scope(False)
@@ -882,6 +882,8 @@ def test_issue_5304_scope_sentences_come_from_the_table() -> None:
     assert "承認済みの設計の外" not in criteria_decide.reviewer_scope(False)
     howto = criteria_decide.design_gap_howto()
     assert "design_gap" in howto and "needs_user" in howto
+    # 返し方は design_gap_howto の 1 か所に置き、直してよい範囲の文は見出しで参照する（例外の区分と食い違わせない）
+    assert "design_gap" not in code and howto.splitlines()[0].removeprefix("## ") in code
 
 
 def test_issue_5304_threat_scope_is_the_stripped_string_or_empty() -> None:
@@ -889,7 +891,8 @@ def test_issue_5304_threat_scope_is_the_stripped_string_or_empty() -> None:
     assert criteria_decide.threat_scope_of({"version": 1, "threat_scope": "  うっかりの利用者だけ \n"}, "x") == "うっかりの利用者だけ"
 
 
-@pytest.mark.parametrize("value", [1, None, ["a"], True])
+@pytest.mark.parametrize("value", [1, None, ["dummy-secret"], {"dummy-secret": "dummy-secret"}, True])
 def test_issue_5304_a_threat_scope_that_is_not_a_string_is_invalid(value: object) -> None:
-    with pytest.raises(criteria_decide.ReviewDeclInvalid):
+    with pytest.raises(criteria_decide.ReviewDeclInvalid) as e:
         criteria_decide.threat_scope_of({"version": 1, "threat_scope": value}, "x")
+    assert "threat_scope" in str(e.value) and "dummy-secret" not in str(e.value)  # 書かれた値は結果 JSON に出さない
