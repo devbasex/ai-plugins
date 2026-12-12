@@ -122,7 +122,7 @@
         },
         "withheld": {
           "type": "array",
-          "description": "修正担当の分類を受け取らなかったので、PR に本文を書かなかった指摘",
+          "description": "修正担当の分類を受け取らなかったので、PR に本文を書かなかった指摘と、まだ決めていない足すべき内容",
           "items": {
             "type": "object",
             "additionalProperties": false,

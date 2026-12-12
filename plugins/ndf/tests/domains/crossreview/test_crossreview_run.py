@@ -312,9 +312,7 @@ def test_issue_2444_rebuild_item_never_decided_is_a_gap(wt: Path, tmp_path: Path
     fake = Fake(tmp_path / "st", {"codex": [[], []], "kiro": [[], []]}, decide=lambda fid: None)
     code, got = _run(capsys, monkeypatch, fake, wt, "--findings", str(rebuild), "--max-rounds", "2")
     assert got["cause"]["kind"] == "incomplete"
-    assert got["gaps"] == [
-        {"kind": fin.GAP_UNHANDLED, "name": "rebuild-1", "reason": "レビューで直したとも見送ったとも決めていない: 記録の行のキー"}
-    ]
+    assert got["gaps"] == [{"kind": fin.GAP_UNHANDLED, "name": "rebuild-1", "reason": fin.UNHANDLED_TEXT}]
 
 
 def test_issue_2770_leftover_fix_result_is_taken_in_on_restart(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:

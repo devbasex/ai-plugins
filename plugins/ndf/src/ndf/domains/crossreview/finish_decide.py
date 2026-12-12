@@ -204,6 +204,10 @@ def _held_gaps(findings: Sequence[Finding], gaps: Sequence[Mapping[str, str]]) -
     return [_gap(GAP_HELD, f.id, _gap_text(f)) for f in findings if _held(f) and f.id not in named]
 
 
+# 扱わなかった足すべき内容の欠けの文。設計の不足かは分類で初めて分かるので、分類の無い本文は承認資料へ書かない（#5304 の決定 6）
+UNHANDLED_TEXT = "レビューで直したとも見送ったとも決めていない（足すべき内容の本文は手元の記録だけにある）"
+
+
 def _handed_decision(h: Handed, found: Finding) -> dict[str, str]:
     """足すべき内容 1 件の判断。判断は PR に載りうるので、本文を伏せる指摘（`shown` のあるもの）は、根拠にも本文でなく id を書く。"""
     said = "直した" if found.outcome == FIXED else f"見送った（理由: {found.shown or found.reason}）"
@@ -222,7 +226,7 @@ def _handed(handed: Sequence[Handed], findings: Sequence[Finding]) -> tuple[list
     for h in handed:
         found = by_id.get(h.id)
         if found is None or found.text != h.text:  # 同じ位置の別の本文への決定を当てない
-            gaps.append(_gap(GAP_UNHANDLED, h.id, f"レビューで直したとも見送ったとも決めていない: {h.text or h.id}"))
+            gaps.append(_gap(GAP_UNHANDLED, h.id, UNHANDLED_TEXT))
         elif _settled(found):
             decisions.append(_handed_decision(h, found))
     return decisions, gaps

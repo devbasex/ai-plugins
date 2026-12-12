@@ -213,9 +213,12 @@ def exception_holds_of(
     ]
 
 
-def withheld_of(findings: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """結果 JSON の `outputs.withheld`（修正担当の分類を受け取らず、PR に本文を書かなかった指摘）。"""
-    return [{"id": str(f["id"]), "severity": f.get("severity"), "text": str_of(f, "text")} for f in findings if is_withheld(f)]
+def withheld_of(findings: Sequence[Mapping[str, Any]], undecided: Sequence[fin.Handed] = ()) -> list[dict[str, Any]]:
+    """結果 JSON の `outputs.withheld`（修正担当の分類を受け取らず、PR に本文を書かなかった指摘と、まだ決めていない足すべき内容
+    `undecided`）。同じ id と本文の足すべき内容は 1 件にする。"""
+    rows = [{"id": str(f["id"]), "severity": f.get("severity"), "text": str_of(f, "text")} for f in findings if is_withheld(f)]
+    known = {(r["id"], r["text"]) for r in rows}
+    return rows + [{"id": h.id, "severity": None, "text": h.text} for h in dict.fromkeys(undecided) if (h.id, h.text) not in known]
 
 
 class LocalFindings(NamedTuple):
@@ -229,11 +232,18 @@ class LocalFindings(NamedTuple):
         return {name: list(rows) for name, rows in self._asdict().items()}
 
 
-def local_findings(findings: Sequence[Mapping[str, Any]], repo: Optional[str], origin_pr: int, current_pr: int, head: str) -> LocalFindings:
+def local_findings(
+    findings: Sequence[Mapping[str, Any]],
+    repo: Optional[str],
+    origin_pr: int,
+    current_pr: int,
+    head: str,
+    undecided: Sequence[fin.Handed] = (),
+) -> LocalFindings:
     """指摘の行から、手元の結果にだけ載せる一覧をまとめて作る。対象のリポジトリを確かめていない状態（`repo` が None）では、
     キーのリポジトリの部分を空にする。"""
     at = ("" if repo is None else repo, origin_pr, current_pr, head)
-    return LocalFindings(design_gaps_of(findings, *at), exception_holds_of(findings, *at), withheld_of(findings))
+    return LocalFindings(design_gaps_of(findings, *at), exception_holds_of(findings, *at), withheld_of(findings, undecided))
 
 
 def result_outputs(signed_off: Optional[Mapping[str, Any]], tests: Optional[Mapping[str, Any]]) -> dict[str, Any]:

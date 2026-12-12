@@ -416,7 +416,9 @@ def _summary(
     # 出す（別の PR のマージ先を HEAD と組にして承認へ渡さない。PR 4638 の r1-7）
     base = run.mvv_branch if read is not None and (pr is not None or not run.cfg.follow_base) else None
     rows = list(run.journal.rows.values())
-    local_only = report_decide.local_findings(rows, store.repo_of(run.data), run.ref.origin_pr, run.ref.current_pr, run.sent)
+    undecided = run.journal.pending((*run.cfg.handed, *carried))[1]
+    at = (store.repo_of(run.data), run.ref.origin_pr, run.ref.current_pr, run.sent)
+    local_only = report_decide.local_findings(rows, *at, undecided)
     return Outcome(review, path, tuple(run.warnings), tuple(run.process), read, reused, results, failed, pr, base, local_only)
 
 

@@ -393,6 +393,18 @@ def test_a_handed_item_deferred_as_a_design_gap_keeps_its_text_out_of_the_decisi
     assert not any(word in shown for word in (*PRIVATE, "顧客"))
 
 
+def test_a_handed_item_left_undecided_keeps_its_text_only_in_the_local_result(wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
+    """修正担当が結果を返さず、足すべき内容（`--findings`）の分類が決まらなくても、欠けには id と固定の文だけを書く。"""
+    given = tmp_path / "given.json"
+    given.write_text(json.dumps({"items": [{"id": "R1", "text": BODY}]}, ensure_ascii=False), encoding="utf-8")
+    fake = Fake(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
+    code, got = _run(capsys, monkeypatch, _silent(fake), wt, "--findings", str(given))
+    assert code != 0 and got["outputs"]["gaps"] == [{"kind": fin.GAP_UNHANDLED, "name": "R1", "reason": fin.UNHANDLED_TEXT}]
+    assert got["outputs"]["withheld"] == [{"id": "R1", "severity": None, "text": BODY}]
+    kept = {k: v for k, v in got.items() if k != "outputs"}
+    assert BODY not in json.dumps(kept, ensure_ascii=False) + _published(hub)
+
+
 def test_every_result_of_run_carries_the_lists(wt: Path, tmp_path: Path, capsys, monkeypatch) -> None:
     """レビューを始められない結果も空の配列を載せ、前の回の値を残さない。"""
     _, got = run_cli(capsys, "run", "--pr", "1", "--state-dir", str(tmp_path / "st"), "--base", "origin/main", "--worktree", "lost")

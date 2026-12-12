@@ -72,9 +72,7 @@ def test_issue_2444_rebuild_findings_each_become_fixed_or_deferred(tmp_path: Pat
     code, got = run_cli(capsys, "finish", "--summary", str(_summary(tmp_path, fin.CONVERGED, 2, handled)), "--findings", str(rebuild))
     assert got["cause"]["kind"] == "incomplete"
     assert [d["decision"] for d in got["decisions"]] == ["足すべき内容 R1 を直した", "足すべき内容 R2 を見送った（理由: 別の設計で決める）"]
-    assert got["gaps"] == [
-        {"kind": fin.GAP_UNHANDLED, "name": "rebuild-3", "reason": "レビューで直したとも見送ったとも決めていない: 記録の行のキー"}
-    ]
+    assert got["gaps"] == [{"kind": fin.GAP_UNHANDLED, "name": "rebuild-3", "reason": fin.UNHANDLED_TEXT}]
     handled.append({"id": "rebuild-3", "text": "記録の行のキー", "outcome": fin.FIXED})
     code, got = run_cli(capsys, "finish", "--summary", str(_summary(tmp_path, fin.CONVERGED, 2, handled)), "--findings", str(rebuild))
     assert code == 0 and len(got["decisions"]) == 3 and "warnings" not in got
