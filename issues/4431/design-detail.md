@@ -81,7 +81,7 @@ plugins/ndf/
 | `NOTES_ENV` | `progress/plan_runs.py` | 削除 | — | 読む処理の無い環境変数の名前（決定 2） |
 
 - `write_change_request`
-  - 副作用: 保存先の `change-request.md` の書き込みか削除（`worker_paths.write_file(private=True)`。リンクをたどらない）
+  - 副作用: 保存先の `change-request.md` の書き込みか削除（`worker_paths.write_file(owner_only=True)`。リンクをたどらず、既存のファイルのアクセス権を引き継がない）
   - 事後条件: 指摘のある試行では、ファイルの中身が `StageRun.notes` と同じ。指摘の無い試行では、ファイルが無い
 
 指摘の無い試行でファイルを消すのは、`ndf progress retry` が世代を変えずに同じ保存先で打ち直したとき、前の試行のファイルが残って読まれないようにするためである。入力にパスが載らないので worker は読まないが、保存先に指摘と見える文書を残さない。
@@ -96,7 +96,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `change_request_inputs`・`write_change_request` | `plan_runs.write_findings`・`findings_values`・`worker_paths.write_file` | `grep -n "def write_findings\|def findings_values" progress/plan_runs.py` | 書き方（`write_file(private=True)`）と置き場所（`write_findings` の隣）を同じにする。`write_findings` は設計 PR のレビューのテンプレートでしか書かないので、条件の違う別の関数にする |
+| `change_request_inputs`・`write_change_request` | `plan_runs.write_findings`・`findings_values`・`worker_paths.write_file` | `grep -n "def write_findings\|def findings_values" progress/plan_runs.py` | 書き方（`write_file(owner_only=True)`。指摘の本文を持つ 2 つのファイルとも 0600 にする）と置き場所（`write_findings` の隣）を同じにする。`write_findings` は設計 PR のレビューのテンプレートでしか書かないので、条件の違う別の関数にする |
 
 ### 単体テストの観点
 
@@ -117,15 +117,15 @@ plugins/ndf/
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
 | `input_notes` | `contracts/worker_kinds.py` | 新設 | `input_notes(kind: str, values: Mapping[str, Any], inputs: Mapping[str, Any]) -> list[InputNote]` | 作業の定義の `when_input` のうち、`kind_values` で値のある入力の項目だけを、定義の順に返す |
-| `InputNote` | `contracts/worker_kinds.py` | 新設（型） | `NamedTuple(name: str, note: str, outputs: tuple[str, ...])` | `when_input` の 1 項目 |
+| `InputNote` | `contracts/worker_kinds.py` | 新設（型） | `NamedTuple(name: str, note: str, outputs: Mapping[str, Any])` | `when_input` の 1 項目 |
 | `_inputs_of` | `progress/gate/entry.py` | 変更 | `_inputs_of(kind: str, saved: Mapping[str, Any], notes: Sequence[InputNote] = ()) -> str` | 入力の行の直後に、その入力の `note` の文を 1 行足す |
-| `_outputs_of` | `progress/gate/entry.py` | 変更 | `_outputs_of(kind: str, result_file: Path, version_number: bool = False, extra: Sequence[str] = ()) -> str` | 作業の定義の `outputs` に `extra` を足した名前で、必ず入れる outputs の行と見本を組む |
+| `_outputs_of` | `progress/gate/entry.py` | 変更 | `_outputs_of(kind: str, result_file: Path, version_number: bool = False, extra: Mapping[str, Any] = NO_EXTRA) -> str` | 作業の定義の `outputs` に `extra`（出力の名前 → 値の見本）を足し、必ず入れる outputs の行と、`extra` の値の形を示す見本を組む |
 | `work_prompt` | `progress/gate/entry.py` | 変更 | 引数 `notes: Sequence[InputNote] = ()` を足す | `_inputs_of` と `_outputs_of` へ `notes` と、その `outputs` の和を渡す |
 | `work_argv` | `progress/gate/entry.py` | 変更 | 引数 `extra_outputs: Sequence[str] = ()` を足す | `--require-output` を作業の定義の `outputs` と `extra_outputs` の両方で組む |
 | `WorkHandoff` | `progress/gate/entry.py` | 変更 | 欄 `extra_outputs: tuple[str, ...] = ()` を足す | `_work_handoff` が求めた足す出力を `_cmd_work` へ運ぶ |
 | `_work_handoff` | `progress/gate/entry.py` | 変更 | 変えない | `input_notes` を 1 回呼び、`work_prompt` と `WorkHandoff.extra_outputs` へ渡す |
 | `_cmd_work` | `progress/gate/entry.py` | 変更 | 変えない | `work_argv` へ `handoff.extra_outputs` を渡す |
-| 作業 `design`・`design-check-fix` | `contracts/worker/kinds.json` | 変更 | `optional_inputs` に `change_request`、`when_input` に `{"change_request": {"note": "<決定 1 の文>", "outputs": ["change_request"]}}` | 指摘があるときだけ読む指示と記録の契約を足す |
+| 作業 `design`・`design-check-fix` | `contracts/worker/kinds.json` | 変更 | `optional_inputs` に `change_request`、`when_input` に `{"change_request": {"note": "<決定 1 の文>", "outputs": {"change_request": <決定 3 の記録の形の見本>}}}` | 指摘があるときだけ読む指示と記録の契約を足す |
 
 `note` の文は、決定 1 の引用の文をそのまま使う。`_inputs_of` は `note` を値の行の直後に別の行として置く。入力の値は、これまでどおり `_shown` で JSON の文字列リテラルにする。この設計では、`note` をこの変換に通さず、別の行に置く。`note` は作業の定義に書いた指示の文で、文字列リテラルにすると指示として読まれないためである。
 
@@ -133,7 +133,7 @@ plugins/ndf/
 
 | 関数 | 失敗 | 原因 | 検出する場所 | 扱い | 利用者に見える出力と終了コード | 後始末と再実行の可否 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `input_notes` | `when_input` の形が違う（`note` が文字列でない・`outputs` が文字列の並びでない・`optional_inputs` に無い名前） | 作業の定義の誤り | `input_notes` の確かめ | `contracts.ContractError` を上げ、worker を起動しない（今の `_text_of` と同じ扱い） | `ndf answer work` の `invalid` | 定義を直して打ち直す |
+| `input_notes` | `when_input` の形が違う（`note` が文字列でない・`outputs` が名前から値の見本への表でない・`optional_inputs` に無い名前） | 作業の定義の誤り | `input_notes` の確かめ | `contracts.ContractError` を上げ、worker を起動しない（今の `_text_of` と同じ扱い） | `ndf answer work` の `invalid` | 定義を直して打ち直す |
 
 ### 既存の部品の再利用
 

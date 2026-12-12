@@ -17,8 +17,6 @@ from ndf.core.plan import files as plan_files
 from ndf.core.plan import runner as plan_runner
 from ndf.progress import definition, stages
 
-# 変更要求の指摘の本文を作業へ渡す環境変数
-NOTES_ENV = "NDF_STAGE_NOTES"
 # 作業を呼ばず承認ゲートの回答を待つ作業種別
 LISTEN = "listen"
 
@@ -59,7 +57,7 @@ class StageRun:
     range: str
     step: str
     args: dict[str, Any] = field(default_factory=dict)
-    # 変更要求の指摘の本文（承認ゲートの request_changes の回答）。作業へは環境変数 NDF_STAGE_NOTES か質問の末尾で渡す
+    # 変更要求の指摘の本文（承認ゲートの request_changes の回答）。作業へは保存先の指摘ファイル（`write_change_request`）か質問の末尾で渡す
     notes: Optional[str] = None
     # 行の打ち直し（conductor の retry）の回数と、方針による自動の打ち直しか。プランはどちらでも新しい回を始める（`plan_attempt`）
     retries: int = 0
@@ -101,10 +99,7 @@ class StageRun:
         return (POOL_FLAG, name) if name else ()
 
     def env(self, extra: Mapping[str, str]) -> dict[str, str]:
-        out = {**os.environ, **extra}
-        if self.notes is not None:
-            out[NOTES_ENV] = self.notes
-        return out
+        return {**os.environ, **extra}
 
 
 @dataclass(frozen=True)
@@ -188,7 +183,32 @@ def write_findings(template: str, run: StageRun, wd: worker_paths.WorkDir) -> No
     if template != stages.CARRIED_STEPS[stages.REVIEWED_KEY]:
         return
     items = [] if run.notes is None else [{"id": "change-request", "text": f"{run.notes.rstrip()}\n\n{CHANGE_REQUEST}"}]
-    worker_paths.write_file(wd, FINDINGS_FILE, json.dumps({"items": items}, ensure_ascii=False) + "\n", private=True)
+    worker_paths.write_file(wd, FINDINGS_FILE, json.dumps({"items": items}, ensure_ascii=False) + "\n", owner_only=True)
+
+
+# 変更要求の指摘を書く、プランの実行の保存先（`values.json` と同じ場所）のファイルの名前と、それを指す工程の入力の名前（#4431）
+CHANGE_REQUEST_FILE = "change-request.md"
+CHANGE_REQUEST_INPUT = "change_request"
+
+
+def change_request_inputs(run: StageRun, work_dir: Path) -> dict[str, str]:
+    """変更要求の指摘があれば、指摘ファイルのパスを工程の入力 `change_request` として返す。無ければ空。
+
+    保存先は世代ごとに変わる（`<工程の id>/<ステップの id>-g<世代>`）ので、入力は世代ごとに組めば足りる。
+    """
+    return {} if run.notes is None else {CHANGE_REQUEST_INPUT: str(work_dir / CHANGE_REQUEST_FILE)}
+
+
+def write_change_request(run: StageRun, wd: worker_paths.WorkDir) -> None:
+    """変更要求の指摘の本文を、保存先 `wd` の `change-request.md` へ実行のたびに書き直す。指摘が無ければ前の試行のファイルを消す。
+
+    世代を変えない再実行（`ndf progress retry`）で、前の試行の指摘が残って指摘と見える文書にならないようにする。
+    指摘は秘密を含みうるので、既存のファイルのアクセス権を引き継がず、所有者だけが読めるファイルにする（`write_findings` も同じ）。
+    """
+    if run.notes is None:
+        worker_paths.remove_file(wd, CHANGE_REQUEST_FILE)
+        return
+    worker_paths.write_file(wd, CHANGE_REQUEST_FILE, run.notes, owner_only=True)
 
 
 def require_reviewed(run: StageRun, got: StageResult, tool: str) -> StageResult:

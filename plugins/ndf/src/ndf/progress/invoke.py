@@ -595,16 +595,18 @@ def prepare_plan(run: StageRun, work_dir: Path, cwd: Path) -> Optional[PreparedP
     # 打つ作業場所から設定を探し、根の設定は読んだ `project` を使う（PR 5191 の指摘 r2-7）
     local_tests, lint = lint_steps.plan_switches(t.plan, project, location, root=project)
     values = template_values(t, run, work_dir, cwd, project=project, local_tests=local_tests)
+    # 変更要求の指摘ファイルのパスを入力に足す（作業の定義の `optional_inputs` が読む。指摘の無い起動は足さない。#4431）
+    inputs = {**run.inputs, **plan_runs.change_request_inputs(run, work_dir)}
     gaps: dict[str, str] = {}
     kinds = route.kinds_of(t, local_tests, lint=lint)
     for kind in kinds:
-        gaps.update(kind_gaps(kind, values, run.inputs, sources=FILL_SOURCES, covers=route.LAUNCH_SOURCES))
+        gaps.update(kind_gaps(kind, values, inputs, sources=FILL_SOURCES, covers=route.LAUNCH_SOURCES))
     if gaps:
         raise KindInputsMissing(t.name, gaps)
     # 記録済みの値を使うプランだけ、リリース承認ゲートの回答を探して同じ書き込みで残す（#4513。使わないプランは履歴をたどらない）
     uses = uses_released(kinds)
     released = run.released() if uses else None
-    write_values(work_dir, run.name, values, run.inputs, (local_tests, lint), released)
+    write_values(work_dir, run.name, values, inputs, (local_tests, lint), released)
     return PreparedPlan(t, values, local_tests, lint, released, uses)
 
 
@@ -648,6 +650,7 @@ def _written_plan(run: StageRun, work_dir: Path, cwd: Path) -> tuple[Path, dict[
     name = f"{run.name}.json"
     with worker_paths.open_or_create(work_dir) as wd:
         plan_runs.write_findings(ready.template.name, run, wd)
+        plan_runs.write_change_request(run, wd)
         worker_paths.write_file(wd, name, json.dumps(plan, ensure_ascii=False, indent=2) + "\n", private=True)
         worker_paths.check_unshared(wd, name)
         return wd.path / name, plan
