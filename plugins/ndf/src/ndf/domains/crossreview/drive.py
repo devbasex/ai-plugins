@@ -133,7 +133,7 @@ class Outcome(NamedTuple):
     の、書けなかった行（`key`・`outcome`）と固定の注意（`finish_decide.finish` の `record_failed`。#3959）。`reviewed_pr` は
     `reviewed_head` を head に持つと確かめた、実際に読んだ PR（`<所有者>/<リポジトリ>#<番号>`。確かめられなければ None。#4369）。
     `reviewed_base` は `reviewed_head` を読んだラウンドの比較元のブランチ（`reviewed_head` が None なら None。`--follow-base` の
-    起動の結果の `outputs.reviewed` に載せる。#3702）。"""
+    起動の結果の `outputs.reviewed` に載せる。#3702）。`local` は PR へ本文を書かない指摘の一覧（#5304）。"""
 
     review: fin.Review
     summary_path: Path
@@ -145,6 +145,7 @@ class Outcome(NamedTuple):
     mvv_record_failed: Optional[dict[str, Any]] = None
     reviewed_pr: Optional[str] = None
     reviewed_base: Optional[str] = None
+    local: report_decide.LocalFindings = report_decide.LocalFindings()
 
 
 @dataclass
@@ -428,7 +429,11 @@ def _summary(
     # PR の今のマージ先を比較元にした起動は、レビューした HEAD がそのマージ先を読んだ PR の head と確かめられたときだけ比較元を
     # 出す（別の PR のマージ先を HEAD と組にして承認へ渡さない。PR 4638 の r1-7）
     base = run.mvv_branch if read is not None and (pr is not None or not run.cfg.follow_base) else None
-    return Outcome(review, path, tuple(run.warnings), tuple(run.process), read, reused, results, failed, pr, base)
+    rows = list(run.journal.rows.values())
+    undecided = run.journal.pending((*run.cfg.handed, *carried))[1]
+    at = (store.repo_of(run.data), run.ref.origin_pr, run.ref.current_pr, run.sent)
+    local_only = report_decide.local_findings(rows, *at, undecided)
+    return Outcome(review, path, tuple(run.warnings), tuple(run.process), read, reused, results, failed, pr, base, local_only)
 
 
 def _oversized_docs(run: _Run, docs: dict[str, str]) -> None:

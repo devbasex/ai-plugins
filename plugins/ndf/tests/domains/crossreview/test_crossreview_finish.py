@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from ndf.contracts import result
-from ndf.domains.crossreview import carry, cli, drive, drive_tests, fixer, journal, reviewed_pr, scope_decide, store, threads
+from ndf.domains.crossreview import carry, cli, drive, drive_tests, fixer, journal, report_decide, reviewed_pr, scope_decide, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview.settings import RunConfig
 
@@ -72,12 +72,54 @@ def test_issue_2444_rebuild_findings_each_become_fixed_or_deferred(tmp_path: Pat
     code, got = run_cli(capsys, "finish", "--summary", str(_summary(tmp_path, fin.CONVERGED, 2, handled)), "--findings", str(rebuild))
     assert got["cause"]["kind"] == "incomplete"
     assert [d["decision"] for d in got["decisions"]] == ["足すべき内容 R1 を直した", "足すべき内容 R2 を見送った（理由: 別の設計で決める）"]
-    assert got["gaps"] == [
-        {"kind": fin.GAP_UNHANDLED, "name": "rebuild-3", "reason": "レビューで直したとも見送ったとも決めていない: 記録の行のキー"}
-    ]
+    assert got["gaps"] == [{"kind": fin.GAP_UNHANDLED, "name": "rebuild-3", "reason": fin.UNHANDLED_TEXT}]
+    # 欠けに書かない本文は、同じ結果の outputs.withheld にだけ載る（#5304）
+    assert got["outputs"]["withheld"] == [{"id": "rebuild-3", "severity": None, "text": "記録の行のキー"}]
     handled.append({"id": "rebuild-3", "text": "記録の行のキー", "outcome": fin.FIXED})
     code, got = run_cli(capsys, "finish", "--summary", str(_summary(tmp_path, fin.CONVERGED, 2, handled)), "--findings", str(rebuild))
     assert code == 0 and len(got["decisions"]) == 3 and "warnings" not in got
+    assert got["outputs"]["withheld"] == []
+
+
+def test_issue_5304_finish_returns_the_texts_it_leaves_out_of_the_gaps(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """要約から判定し直しても、分類を待つ指摘と引き継いだ足すべき内容の本文は outputs.withheld だけに載る。"""
+    waiting = fin.Finding("F1", "分類を待つ本文", fin.UNRESOLVED, None, "major", shown="公開用の文")
+    settled = fin.Finding("F2", "設計の不足の本文", fin.SKIPPED, "理由", "major", defer="design_gap", shown="公開用の文")
+    review = fin.Review(fin.MAX_ROUNDS, 1, (waiting, settled), carried=(fin.Handed("R1", "引き継いだ本文"),))
+    path = tmp_path / "summary.json"
+    path.write_text(json.dumps(fin.summary_of(review, 7)), encoding="utf-8")
+    _, got = run_cli(capsys, "finish", "--summary", str(path))
+    assert [(w["id"], w["severity"], w["text"]) for w in got["outputs"]["withheld"]] == [
+        ("F1", "major", "分類を待つ本文"),
+        ("R1", None, "引き継いだ本文"),
+    ]
+    assert [g["name"] for g in got["gaps"]] == ["F1", "R1"]
+    assert not any(text in g["reason"] for g in got["gaps"] for text in ("分類を待つ本文", "引き継いだ本文"))
+
+
+def test_issue_5304_run_and_finish_leave_the_same_handed_items_undecided(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """修正を送れずに未解決へ戻した足すべき内容は、`run` と同じく `finish --summary … --findings …` でも outputs.withheld に残る。"""
+    handed = [fin.Handed("R1", "戻した本文"), fin.Handed("R2", "直した本文"), fin.Handed("R3", "認めなかった本文")]
+    rows = journal.FindingJournal()
+    answers = [{"id": h.id, "outcome": fin.FIXED} for h in handed[:2]]
+    rows.apply_fix([*answers, {"id": "R3", "outcome": fin.SKIPPED, "defer": "design_gap", "reason": "理由"}], handed, 1, design_pr=True)
+    rows.reopen(["R1"])
+    path = tmp_path / "summary.json"
+    path.write_text(json.dumps(fin.summary_of(fin.Review(fin.ERROR, 1, rows.findings()), 7)), encoding="utf-8")
+    given = _rebuild(tmp_path, [dict(h._asdict()) for h in handed])
+    _, got = run_cli(capsys, "finish", "--summary", str(path), "--findings", str(given))
+    in_run = report_decide.withheld_of(list(rows.rows.values()), rows.pending(handed)[1])
+    assert got["outputs"]["withheld"] == in_run
+    # 分類を待つ行と重なる足すべき内容（R3）は 1 件だけ載る
+    assert sorted(w["id"] for w in in_run) == ["R1", "R3"]
+    # 戻した足すべき内容は分類し直すまで、欠けにも PR の指摘の表にも本文を出さない
+    assert sorted(g["name"] for g in got["gaps"]) == ["R1", "R3"]
+    table = "\n".join(report_decide._finding_rows(list(rows.rows.values())))
+    shown = json.dumps(got["gaps"], ensure_ascii=False) + table
+    assert not any(text in shown for text in ("戻した本文", "認めなかった本文")) and "直した本文" in table
+    # 送り直せたら直したへ戻り、分類を待たない
+    rows.restore_fixed(["R1"])
+    assert "戻した本文" in report_decide._finding_rows([rows.rows["R1"]])[-1] and rows.pending(handed)[1] == [handed[2]]
 
 
 def test_pr_3462_incomplete_review_keeps_gaps_in_its_result_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -86,7 +128,7 @@ def test_pr_3462_incomplete_review_keeps_gaps_in_its_result_json(tmp_path: Path,
     code, got = run_cli(capsys, "finish", "--summary", str(_summary(tmp_path, fin.CONVERGED, 1, [open_one])))
     assert result.errors(got, code) == []
     assert got["gaps"][0]["name"] == "F3"
-    assert got["outputs"] == {"gaps": got["gaps"]}
+    assert got["outputs"] == {"gaps": got["gaps"], "withheld": []}
 
 
 def test_mvv_findings_left_open_are_a_gap_of_their_own(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

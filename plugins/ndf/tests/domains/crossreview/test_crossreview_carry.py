@@ -37,6 +37,14 @@ def _mvv_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("NDF_MVV_STATE_DIR", str(tmp_path / "mvv-state"))
 
 
+def _leaving_open(state_dir: Path, script: dict[str, list[Any]]) -> Recording:
+    """指摘を、修正担当の分類を受けた未解決のまま残す偽物（直したと返すがコミットを作らない。分類を受けた指摘だけが、記録の
+    コメントに本文と判定を残す。#5304）。"""
+    fake = Recording(state_dir, script)
+    fake.commits = False
+    return fake
+
+
 def _scrub(texts: Any) -> list[str]:
     return [publish.scrub(t, True, accounts=()).text for t in texts]
 
@@ -47,8 +55,16 @@ def _left() -> FindingJournal:
     raised = [(VALUE, "Value 5"), (REDLINE, "C7"), (REDLINE, "P1")]
     found = [{"text": t, "mvv": m, "severity": "minor", "impact": IMPACT, "by": "codex", "path": "doc.md"} for t, m in raised]
     journal.enter(1, found, ITEMS, V11)
+    _classified(journal)
     journal.ingest_citations([ERROR], V11, 1)
     return journal
+
+
+def _classified(journal: FindingJournal) -> None:
+    """修正担当が直したと返したが、修正が PR に届かずに未解決へ戻った状態にする（分類を受けた指摘だけが記録のコメントに本文を持つ。#5304）。"""
+    fids = [str(r["id"]) for r in journal.handable()]
+    journal.apply_fix([{"id": fid, "outcome": fin.FIXED} for fid in fids], (), 1)
+    journal.reopen(fids)
 
 
 def _published(journal: FindingJournal, done: Optional[dict[str, Any]] = None) -> Remark:
@@ -200,10 +216,11 @@ def test_approval_required_operation_judged_on_a_tracked_thread_reaches_the_firs
     first = Recording(tmp_path / "st", {"codex": [[plain]], "kiro": [[]]}, decide=lambda fid: None)
     _run(capsys, monkeypatch, first, wt, "--base", "main", "--max-rounds", "1")
     hub.port.existing = [Remark("comment", "ndf", hub.comments[-1][2], trusted=True)]
-    other = Recording(tmp_path / "st2", {"codex": [[{**plain, "mvv": "P1"}]], "kiro": [[]]}, decide=lambda fid: None)
+    other = _leaving_open(tmp_path / "st2", {"codex": [[{**plain, "mvv": "P1"}]], "kiro": [[]]})
     _run(capsys, monkeypatch, other, wt, "--base", "main", "--max-rounds", "1")
     hub.port.existing = [Remark("comment", "ndf", hub.comments[-1][2], trusted=True)]
     again = Recording(tmp_path / "st", {"codex": [], "kiro": []}, decide=lambda fid: None)
+    again._fixes = 1  # 1 回目の起動の修正のコミットと別のファイルに書く
     _run(capsys, monkeypatch, again, wt, "--base", "main", "--max-rounds", "1")
     [row] = _state(tmp_path / "st")["findings"]
     assert (row["mvv"], row["outcome"]) == ("P1", fin.UNRESOLVED)
@@ -299,7 +316,7 @@ def test_issue_4090_5_approval_required_operation_is_handed_to_the_fixer_after_s
     _push_base(repos, text=REDLINE_BODY)
     held = {"text": REDLINE, "severity": "minor", "impact": IMPACT, "mvv": "P1"}
     value = {**MAJOR, "severity": "minor", "mvv": "Value 1", "path": "doc.md"}
-    first = Recording(tmp_path / "st", {"codex": [[held, value]], "kiro": [[]]}, decide=lambda fid: None)
+    first = _leaving_open(tmp_path / "st", {"codex": [[held, value]], "kiro": [[]]})
     _, got = _run(capsys, monkeypatch, first, wt, "--base", "main", "--max-rounds", "1")
     assert got["cause"]["kind"] == "mvv_unresolved"
     hub.port.existing = [Remark("comment", "ndf", hub.comments[-1][2], trusted=True)]
@@ -322,13 +339,13 @@ def test_issue_4076_finding_hidden_in_the_own_record_is_not_doubled(
     _push_base(repos, text=REDLINE_BODY)
     text = f"{SECRET} を文書に書いた"
     held = {"text": text, "severity": "minor", "impact": IMPACT, "mvv": "P1"}
-    first = Recording(tmp_path / "st", {"codex": [[held]], "kiro": [[]]}, decide=lambda fid: None)
+    first = _leaving_open(tmp_path / "st", {"codex": [[held]], "kiro": [[]]})
     _run(capsys, monkeypatch, first, wt, "--base", "main", "--max-rounds", "1")
     body, own = hub.comments[-1][2], _state(tmp_path / "st")[report_decide.COMMENT_KEY]
     assert [i["text"] for i in report_decide.open_items(body)] != [text]
     hub.port.existing = [Remark("comment", "ndf", body, trusted=True, url=own)]
     # 指摘は修正担当へ渡るので、偽の修正担当のコミットのファイル名を前の起動と重ねない
-    again = Recording(tmp_path / "st", {"codex": [[]], "kiro": [[]]}, decide=lambda fid: None)
+    again = _leaving_open(tmp_path / "st", {"codex": [[]], "kiro": [[]]})
     again._fixes = 1
     _run(capsys, monkeypatch, again, wt, "--base", "main", "--max-rounds", "1")
     assert [r["id"] for r in _state(tmp_path / "st")["findings"]] == ["r1-1"]
@@ -342,7 +359,7 @@ def test_issue_4076_finding_hidden_in_the_own_record_is_not_doubled(
 def test_warning_about_a_carried_item_reaches_the_result(repos: Repos, wt: Path, tmp_path: Path, capsys, monkeypatch, hub) -> None:
     """記録のコメントにある項目が、同じ MVV の項目に無ければ、普通の指摘として引き継いだことを結果の注意に残す。"""
     _push_base(repos)
-    fake = Recording(tmp_path / "st", {"codex": [[{**MAJOR, "mvv": "Value 1"}]], "kiro": [[]]}, decide=lambda fid: None)
+    fake = _leaving_open(tmp_path / "st", {"codex": [[{**MAJOR, "mvv": "Value 1"}]], "kiro": [[]]})
     _run(capsys, monkeypatch, fake, wt, "--base", "main", "--max-rounds", "1")
     body = hub.comments[-1][2].replace('"mvv": "Value 1"', '"mvv": "Value 99"')
     hub.port.existing = [Remark("comment", "ndf", body, trusted=True)]

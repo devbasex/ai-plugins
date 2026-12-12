@@ -12,14 +12,14 @@ from types import SimpleNamespace
 import pytest
 
 from ndf.adapters import git, git_merge
-from ndf.domains.crossreview import changes, leftover_decide, reviewed_pr, reviewing, threads
+from ndf.domains.crossreview import changes, leftover_decide, report_decide, reviewed_pr, reviewing, threads
 
 from ._repos import BRANCH, Repos, commit, sh
 from .test_crossreview_run import PR, Fake, Recording, _push_to_pr, _run, _state
 
 SPRINT = "sprint/y"
 # 止まった run の結果の outputs。前の回の値を残さないための null（#3702・#4850）
-STOPPED_OUTPUTS = {"signed_off": None, "tests": None, "reviewed": None}
+STOPPED_OUTPUTS = {"signed_off": None, "tests": None, **report_decide.LocalFindings().outputs(), "reviewed": None}
 
 
 @pytest.fixture(autouse=True)

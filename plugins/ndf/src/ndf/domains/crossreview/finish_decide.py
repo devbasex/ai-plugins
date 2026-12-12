@@ -26,7 +26,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import review_gaps
@@ -97,7 +97,8 @@ UNSENT_CITATIONS = review_gaps.UNSENT_CITATIONS
 class Finding(NamedTuple):
     """レビューの指摘 1 件。足すべき内容を扱った件は、その `id` を持つ。`severity` は重要度（分からなければ None）、
     `mvv` は反する MVV の項目（無ければ None）、`by_ndf` は NDF が機械で確かめて
-    作った指摘か。`defer` は見送りの区分（無ければ None）、`parked` は線引きで直さずに残した指摘か。"""
+    作った指摘か。`defer` は見送りの区分（無ければ None）、`parked` は線引きで直さずに残した指摘か。
+    `shown` は、本文と理由に非公開の事情がありうる指摘（設計の不足と、修正担当の分類を待つ指摘）の、承認資料へ書いてよい文（ほかの指摘は None）。"""
 
     id: str
     text: str
@@ -108,6 +109,7 @@ class Finding(NamedTuple):
     by_ndf: bool = False
     defer: Optional[str] = None
     parked: bool = False
+    shown: Optional[str] = None
 
 
 def blocking(f: Finding) -> bool:
@@ -160,10 +162,11 @@ def _gap(kind: str, name: str, reason: str) -> dict[str, str]:
 
 
 def _gap_text(f: Finding) -> str:
-    """欠けに載せる指摘の文。根拠の記述の誤りの本文は、文書のパスと根拠欄の中身を含むので載せない。"""
+    """欠けに載せる指摘の文。根拠の記述の誤りの本文は、文書のパスと根拠欄の中身を含むので載せない。
+    設計の不足と、修正担当の分類を待つ指摘の本文は、承認資料が PR に載りうるので、公開してよい文（`shown`）に置き換える（#5304 の決定 6）。"""
     if f.by_ndf:
         return f"NDF が見つけた根拠の記述の誤り（中身は PR の記録のコメントの指摘 {f.id} にある）"
-    return f.text or f"指摘 {f.id} の本文が無い"
+    return f.shown or f.text or f"指摘 {f.id} の本文が無い"
 
 
 def _left_open(f: Finding) -> bool:
@@ -201,14 +204,47 @@ def _held_gaps(findings: Sequence[Finding], gaps: Sequence[Mapping[str, str]]) -
     return [_gap(GAP_HELD, f.id, _gap_text(f)) for f in findings if _held(f) and f.id not in named]
 
 
+# 扱わなかった足すべき内容の欠けの文。設計の不足かは分類で初めて分かるので、分類の無い本文は承認資料へ書かない（#5304 の決定 6）
+UNHANDLED_TEXT = "レビューで直したとも見送ったとも決めていない（足すべき内容の本文は手元の記録だけにある）"
+
+
 def _handed_decision(h: Handed, found: Finding) -> dict[str, str]:
-    said = "直した" if found.outcome == FIXED else f"見送った（理由: {found.reason}）"
-    return {"decision": f"足すべき内容 {h.id} を{said}", "basis": h.text or h.id}
+    """足すべき内容 1 件の判断。判断は PR に載りうるので、本文を伏せる指摘（`shown` のあるもの）は、根拠にも本文でなく id を書く。"""
+    said = "直した" if found.outcome == FIXED else f"見送った（理由: {found.shown or found.reason}）"
+    return {"decision": f"足すべき内容 {h.id} を{said}", "basis": h.id if found.shown else h.text or h.id}
 
 
 def _settled(found: Finding) -> bool:
     """直した、または理由を添えて見送った（終わり方は `_bad_input` が 3 種に限っている）。"""
     return found.outcome == FIXED or (found.outcome == SKIPPED and bool(found.reason))
+
+
+def _handed_to_settle(review: Review, handed: Sequence[Handed]) -> tuple[Handed, ...]:
+    """判定で扱う足すべき内容。引き継いだものは、id と本文の組が同じものだけを重なりとして除く。"""
+    given = set(handed)
+    return (*handed, *(h for h in review.carried if h not in given))
+
+
+def undecided(handed: Sequence[Handed], rows: Mapping[str, Mapping[str, Any]]) -> list[Handed]:
+    """まだ決めていない足すべき内容。`rows` は id → 指摘の行で、`handed` の id の行だけを引く。同じ id でも本文が違えば、前の本文への決定は
+    当てない（同じ位置の足すべき内容の差し替え。PR 5584 の r2-2）。修正を送れずに未解決へ戻した指摘は、決めたことにならない。"""
+    return [h for h in handed if (row := rows.get(h.id)) is None or row.get("outcome") not in DECIDED or row.get("text") != h.text]
+
+
+def withheld_rows(waiting: Iterable[tuple[str, Any, str]], left: Sequence[Handed]) -> list[dict[str, Any]]:
+    """結果 JSON の `outputs.withheld` の行。`waiting` は修正担当の分類を待つ指摘の（id, 重要度, 本文）、`left` はまだ決めていない
+    足すべき内容。同じ id と本文は 1 件にする。"""
+    rows = [{"id": fid, "severity": severity, "text": text} for fid, severity, text in waiting]
+    known = {(r["id"], r["text"]) for r in rows}
+    return rows + [{"id": h.id, "severity": None, "text": h.text} for h in dict.fromkeys(left) if (h.id, h.text) not in known]
+
+
+def unpublished(review: Review, handed: Sequence[Handed]) -> list[dict[str, Any]]:
+    """要約から判定し直す `finish` の `outputs.withheld`（区分の無いまま公開用の文を持つ指摘が、修正担当の分類を待つ指摘である）。"""
+    waiting = ((f.id, f.severity, f.text) for f in review.findings if f.shown and f.defer is None)
+    given = _handed_to_settle(review, handed)
+    ids = {h.id for h in given}
+    return withheld_rows(waiting, undecided(given, {f.id: f._asdict() for f in review.findings if f.id in ids}))
 
 
 def _handed(handed: Sequence[Handed], findings: Sequence[Finding]) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
@@ -218,7 +254,7 @@ def _handed(handed: Sequence[Handed], findings: Sequence[Finding]) -> tuple[list
     for h in handed:
         found = by_id.get(h.id)
         if found is None or found.text != h.text:  # 同じ位置の別の本文への決定を当てない
-            gaps.append(_gap(GAP_UNHANDLED, h.id, f"レビューで直したとも見送ったとも決めていない: {h.text or h.id}"))
+            gaps.append(_gap(GAP_UNHANDLED, h.id, UNHANDLED_TEXT))
         elif _settled(found):
             decisions.append(_handed_decision(h, found))
     return decisions, gaps
@@ -288,8 +324,7 @@ def _finish(review: Review, handed: Sequence[Handed], stop_on_hold: bool) -> Ver
     early = _early(review)
     if early is not None:
         return early
-    given = set(handed)  # 引き継いだ足すべき内容は、id と本文の組が同じものだけを重なりとして除く
-    decisions, gaps = _handed((*handed, *(h for h in review.carried if h not in given)), review.findings)
+    decisions, gaps = _handed(_handed_to_settle(review, handed), review.findings)
     gaps = _finding_gaps(review.findings, mvv_checked=review.mvv_checked, unsent_citations=review.unsent_citations) + gaps
     counts = _counts(review.findings)
     if review.stop is not None and review.stop[0] == "incomplete":  # 予備延長枠を使い切った（ラウンドを足さずに人へ戻す。#4850 の決定 4）
@@ -363,7 +398,9 @@ def as_findings(raw: Sequence[Any]) -> tuple[Finding, ...]:
         item_mvv = mvv if isinstance(mvv, str) else None
         found = Finding(name, text, item["outcome"], why, severity, item_mvv, bool(item.get(BY_NDF)))
         defer = item.get(mvv_decide.REVIEW_DEFER)
-        out.append(found._replace(defer=defer if isinstance(defer, str) else None, parked=bool(item.get("parked"))))
+        shown = item.get("shown")
+        found = found._replace(defer=defer if isinstance(defer, str) else None, parked=bool(item.get("parked")))
+        out.append(found._replace(shown=shown if isinstance(shown, str) else None))
     return tuple(out)
 
 

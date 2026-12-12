@@ -138,13 +138,14 @@ def test_fixer_lines_for_an_implementation_pr_hand_over_the_blobs_and_hold_to_th
     # 順序: 設計文書 → 範囲 → 脅威 → 直してよい範囲
     marks = [text.index(s) for s in (REQ, "## この PR の範囲", "## 脅威の範囲", criteria_decide.fixer_scope(False, True))]
     assert marks == sorted(marks)
-    # 結果の読み込みが受け付けない区分 design_gap を返させない
-    assert "design_gap" not in text
+    # 設計どおりでは直せない指摘の返し方（例外を人に問う区分で返すことを含む）を最後に置く
+    assert text.endswith(criteria_decide.design_gap_howto())
 
 
 def test_fixer_lines_for_a_design_pr_let_the_documents_be_fixed() -> None:
     text = "\n".join(fix_brief.fixer_lines(_inp(design_pr=True)))
     assert criteria_decide.fixer_scope(True) in text
+    assert criteria_decide.design_gap_howto() not in text
     assert "レビューの対象の設計文書" in text and "git show" not in text and DESIGN in text
 
 
