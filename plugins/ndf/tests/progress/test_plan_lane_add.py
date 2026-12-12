@@ -252,13 +252,13 @@ def test_row_add_records_plain_args_as_before(no_git, capsys, tmp_path, args, re
     # 行の引数に --mode が無ければ、起動の指示に既定のモードが足される
     argv = _new_argv(row)
     assert argv[argv.index("--mode") + 1] == DEFAULT_MODE and argv.count("--mode") == 1
-    assert argv[len(argv) - len(recorded) :] == recorded
+    assert argv[4 : 4 + len(recorded)] == recorded
 
 
 def test_row_add_records_hyphen_values_given_one_by_one_in_order_and_the_start_passes_them_on(no_git, capsys, tmp_path):
     given = ["--disable", "要求と受け入れ条件=r1で済んだ", "--carry", "sprint:abc:p9-le2e-r1"]
     row = _added_row(capsys, tmp_path, *(f"--args={v}" for v in given))
     assert row.input["args"] == given
-    # 行を始めるコマンドの並びで、ndf progress new の後ろに同じ順で並ぶ
+    # 行を始めるコマンドの並びで、ndf progress new のスプリント名の後ろに同じ順で並ぶ
     argv = _new_argv(row)
-    assert argv[1:3] == ["progress", "new"] and argv[-len(given) :] == given
+    assert argv[1:3] == ["progress", "new"] and argv[4 : 4 + len(given)] == given

@@ -56,7 +56,13 @@ def test_start_commands_create_the_sprint_under_the_lane_then_start_the_row():
     assert start["argv"][1:] == ["lanes", "row", "start", "p6", "a", "r2", "--sprint"] and start["ask"] == ["sprint"]
     assert going == {"argv": [launch.result.ENTRY, "progress", "next"], "ask": ["sprint"]}
     new, *_ = launch.start_commands("p6", "a", "lane-id", _row(["--mode", "fast"]))
-    assert new["argv"].count("--mode") == 1 and new["argv"][-2:] == ["--mode", "fast"]
+    assert new["argv"].count("--mode") == 1 and new["argv"][4:6] == ["--mode", "fast"]
+
+
+def test_the_added_args_of_a_row_cannot_override_the_parent_lane():
+    # argparse は同じオプションの後ろの値を使う
+    new, *_ = launch.start_commands("p6", "a", "lane-id", _row(["--parent", "other"]))
+    assert new["argv"][-2:] == ["--parent", "lane-id"]
 
 
 def test_the_start_prompt_sets_the_goal_and_goes_on_past_starting_the_row():

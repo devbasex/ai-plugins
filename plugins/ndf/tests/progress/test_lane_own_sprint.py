@@ -6,7 +6,6 @@ DB を使うテストは `opened`（SQLite と PostgreSQL の両方）で流す�
 from __future__ import annotations
 
 import contextlib
-import shlex
 
 import pytest
 from sqlalchemy import event
@@ -88,13 +87,29 @@ def test_row_start_refuses_when_the_row_sprint_does_not_exist(opened, refused):
 
 
 @pytest.mark.parametrize("kind", ["sprint", "loop"])
-def test_row_start_shows_the_launch_command_that_creates_the_missing_row_sprint(opened, refused, kind):
+def test_row_start_shows_the_launch_command_that_creates_the_missing_row_sprint(opened, kind):
     row = {"kind": "sprint", "issues": [1], "args": ["--mode", "light"]} if kind == "sprint" else {"kind": "loop", "loop": "a"}
     pid = _create(opened, _doc({**_decl("a", []), "rows": [row]}))
     view, rows = _rows(opened, pid)
-    new = launch.start_commands("p6", "a", view.lanes["a"].machine_id, rows["a"][0])[0]["argv"]
-    reason = refused(opened, lambda conn: lane.start_row(conn, pid, "a", "r1", "sprint:none:nothing"))
-    assert f"`ndf {shlex.join(new[1:])}`" in reason
+    new = launch.start_commands("p6", "a", view.lanes["a"].machine_id, rows["a"][0])[0]
+    with pytest.raises(model.Refused) as got, store.transaction(opened) as conn:
+        lane.start_row(conn, pid, "a", "r1", "sprint:none:nothing")
+    assert got.value.next == new and "progress" not in got.value.reason
+
+
+@pytest.mark.parametrize("other_parent", [False, True])
+def test_row_start_shows_the_sprint_that_already_holds_the_id_under_another_parent(opened, other_parent):
+    pid = _two_lanes(opened)
+    with store.transaction(opened) as conn:
+        view, _ = lane.read_plan(conn, pid)
+        parent = view.lanes["b"].machine_id if other_parent else None
+        taken = _machine(conn, lane.sprint_name("p6", "a", "r1"), parent)
+    before = _event_count(opened, pid)
+    with pytest.raises(model.Refused) as got, store.transaction(opened) as conn:
+        lane.start_row(conn, pid, "a", "r1", taken)
+    assert got.value.next is None and got.value.current_id == taken
+    assert f"`{taken}`" in got.value.reason and (f"`{parent}`" if parent else "親なし") in got.value.reason
+    _assert_not_started(opened, pid, before)
 
 
 def test_row_start_refuses_and_lists_the_candidates_when_two_sprints_share_the_row_name(opened, refused):
@@ -175,6 +190,9 @@ def test_machines_by_id_and_by_name_read_the_whole_state(opened):
 def test_cli_row_start_stops_on_an_id_that_is_not_the_rows_sprint_and_writes_nothing(repo, detached, capsys, tmp_path):
     lanes = _doc(_decl("a", [[1], [2]]), _decl("b", [[3]], touches=("src/b",)))
     assert run_cli(capsys, "start", write_plan_file(tmp_path / "plan.json", lanes))[0] == 0
+    _, out = run_cli(capsys, "row", "start", "p6", "a", "r1", "--sprint", "sprint:none:nothing")
+    assert out["status"] == "stopped" and out["next"]["argv"][1:3] == ["progress", "new"]
+    assert "--parent" not in out["summary"] + out["cause"]["detail"]
     own = sprint_of_lane(repo, "a", "r1")
     wrong = ["sprint:none:nothing", sprint_of_lane(repo, "b", "r1"), sprint_of_lane(repo, "a", "r2"), lane.sprint_name("p6", "a", "r1")]
     before = event_counts(repo, "p6")

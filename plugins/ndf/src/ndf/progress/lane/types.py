@@ -490,7 +490,8 @@ def new_sprint_args(plan: str, lane: str, lane_table: str, row: LaneRow) -> Opti
     """行のスプリントのステートマシンを作る `ndf progress new` の引数（`progress` から）。作れない種類の行なら None。
 
     `lane_table` は親にするレーンのステートマシンの ID。行を始めるコマンドの並び（`lane.launch`）と、行のスプリントが無いときの
-    断り（`start_row`）が同じコマンドを示す。"""
+    断り（`start_row`）が同じコマンドを示す。同じオプションは後ろの値が使われるので、行の追加の引数を前に置き、Issue と親を
+    上書きさせない。"""
     head = ["progress", "new", sprint_name(plan, lane, row.key)]
     kind = row.input.get("kind")
     if kind == LOOP_KIND:
@@ -499,7 +500,7 @@ def new_sprint_args(plan: str, lane: str, lane_table: str, row: LaneRow) -> Opti
         return None
     args = [str(a) for a in row.args]
     mode = [] if "--mode" in args else ["--mode", DEFAULT_MODE]
-    return [*head, *mode, "--issues", *(str(i) for i in row.input["issues"]), "--parent", lane_table, *args]
+    return [*head, *args, *mode, "--issues", *(str(i) for i in row.input["issues"]), "--parent", lane_table]
 
 
 Lanes = Mapping[str, list[LaneRow]]

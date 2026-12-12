@@ -806,9 +806,9 @@ def stopped_db(tool: str, exc: Exception) -> dict[str, Any]:
 
 
 def stopped_refused(tool: str, exc: model.Refused) -> dict[str, Any]:
-    """断った操作の止まった結果。既にあるステートマシンの id があれば metrics へ載せる。"""
+    """断った操作の止まった結果。既にあるステートマシンの id は metrics へ、後に打つコマンドは next へ、あれば載せる。"""
     metrics = {"current_id": exc.current_id} if exc.current_id else {}
-    return result.stopped(tool, "refused", exc.reason, metrics=metrics)
+    return result.stopped(tool, "refused", exc.reason, metrics=metrics, next=exc.next)
 
 
 def _workflow_def_error(exc: definition.WorkflowDefError) -> dict[str, Any]:

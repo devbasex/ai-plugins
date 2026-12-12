@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shlex
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -27,6 +26,7 @@ import sqlalchemy as sa
 
 from ndf import identity
 from ndf.adapters.git import Git, GitError
+from ndf.contracts import result
 from ndf.core import durable
 from ndf.progress import command, definition, model, stages, store
 from ndf.progress.lane.fold import apply_merge_files as apply_merge_files
@@ -400,6 +400,21 @@ def _own_refusal(lane: str, key: str, own: OwnSprint, sprint_id: str) -> Optiona
     return None
 
 
+def _missing_own(conn: sa.Connection, view: PlanView, lane: str, row: LaneRow, refusal: str) -> model.Refused:
+    """行のスプリントが無いときの断り。作るコマンドを `next` に載せる。同じ ID のスプリントが別の親か親なしで既にあれば、
+    作り直しても ID の重複で断られるので、コマンドの代わりに今の ID と親を示す。"""
+    taken = store.read_machine(conn, model.machine_id("sprint", str(view.lane_repo(lane)), sprint_name(view.name, lane, row.key)))
+    if taken is not None:
+        parent = f"親は `{taken['parent_id']}`" if taken["parent_id"] else "親なし"
+        table = view.lanes[lane].machine_id
+        detail = f"同じ ID のスプリント `{taken['id']}` が既にあり（{parent}）、レーンの `{table}` を親にして作り直せない。利用者へ戻す"
+        return model.Refused(f"{refusal}。{detail}", current_id=taken["id"])
+    new = new_sprint_args(view.name, lane, view.lanes[lane].machine_id, row)
+    if new is None:
+        return model.Refused(refusal)
+    return model.Refused(f"{refusal}。next のコマンドで作り、返った ID を渡す", next=result.command(*new))
+
+
 def start_row(conn: sa.Connection, plan_id: str, lane: str, key: str, sprint_id: str) -> list[str]:
     """スプリントの開始: 行へスプリントのステートマシンの ID を書き、実行中にする（書くのはレーンの conductor）。
 
@@ -421,9 +436,9 @@ def start_row(conn: sa.Connection, plan_id: str, lane: str, key: str, sprint_id:
     own = own_sprints(conn, view, [(lane, key)])[(lane, key)]
     refusal = _own_refusal(lane, key, own, sprint_id)
     if refusal:
-        missing = own.found is None and not own.candidates
-        new = new_sprint_args(view.name, lane, view.lanes[lane].machine_id, _row(rows[lane], key, lane)) if missing else None
-        raise model.Refused(refusal if new is None else f"{refusal}。`ndf {shlex.join(new)}` で作り、返った ID を渡す")
+        if own.found is None and not own.candidates:
+            raise _missing_own(conn, view, lane, _row(rows[lane], key, lane), refusal)
+        raise model.Refused(refusal)
     # gated: フェーズの待ちを持つバージョンで始めた行（I13 のグラフが設計中の行と読む。決定 14）
     payload: dict[str, Any] = {"sprint_id": sprint_id, "gated": True}
     if warnings:
