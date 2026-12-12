@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import contextlib
+import functools
 import ipaddress
 import re
 from collections.abc import Iterable, Iterator, Sequence
@@ -143,8 +144,12 @@ _PATHS = (
 _ENCLOSED_PATH = re.compile(r"(?:[<`\"']|\]\()(?=/|[A-Za-z]:\\)")
 # 階層の名前は空白を含みうる（`/Program Files/…`）
 _TWO_LEVELS = re.compile(r"/[^/]+/[^/\s]|[A-Za-z]:\\[^\s]")
-# コマンドを囲む記号の直後に続く、入力することを表す文（「を打つ」「と打って」）。パスには使わない言い方だけを当てる
-_TYPED = re.compile(r"\s*[をと]打")
+# コマンドを囲む記号の直後に続く、コマンドを使うことを表す動詞（「を打つ」「と入力する」「を実行する」「を呼ぶ」）。活用の形まで見て、
+# 「を打ち合わせ資料に」「を実行環境に」のような別の語と、名前を表す「と呼ぶ」は当てない
+_COMMAND_VERB = re.compile(
+    r"\s*(?:[をと]打(?:[つてた]|っ[てた]|ちます|とう)|と入力(?:する|すれば|し[てたま、])|を(?:実行|起動)(?:する|すれば|し[てたま、])"
+    r"|を呼(?:ぶ|べば|んで|んだ|びます|び出(?:す|せば|し[てたま、])))"
+)
 # コマンドの引数の絶対パス。空白を含みうるので、次の絶対パスかオプションの手前までとする。引用符で囲まれた引数は `_ENCLOSED_PATH` が当てる
 _ARGUMENT_PATH = re.compile(
     r"(?:(?<![\w.~/\"'-])/|(?<![\w\"'])[A-Za-z]:\\)(?:(?!\s+(?:/|--|[A-Za-z]:\\|$)).)*",
@@ -201,13 +206,20 @@ def _located(kind: str, text: str, following: str, *, enclosed: bool) -> _Found:
     return _Found(kind, plain, plain, tuple(_without_prose(text, following)))
 
 
+@functools.cache
+def _skill_call() -> re.Pattern[str]:
+    """自分の Skill を呼ぶコマンドの先頭（`/<前置き><Skill の名前> `）。前置きは動いている間に変わらないので、`plugin.json` を読むのは 1 回だけにする。"""
+    return re.compile(rf"/{re.escape(identity.load().prefix)}(?P<skill>[a-z0-9-]+)\s+")
+
+
 def _skill_arguments(line: str, start: int, end: int) -> Optional[int]:
     """囲まれた `line[start:end]` が、実在する自分の Skill を呼ぶコマンドなら、引数の始まりの位置。コマンドと確かめられなければ None。
 
-    `/<前置き>pr archive/config` はディレクトリの名前にもなりうるので、Skill が実在し、閉じる記号の後ろが「を打つ」の文のときだけ認める。"""
-    if _TYPED.match(line, end + 1) is None:
+    `/<前置き>pr archive/config` はディレクトリの名前にもなりうるので、Skill が実在し、閉じる記号の後ろに `_COMMAND_VERB` の動詞が
+    続くときだけ認める。"""
+    if _COMMAND_VERB.match(line, end + 1) is None:
         return None
-    call = re.compile(rf"/{re.escape(identity.load().prefix)}(?P<skill>[a-z0-9-]+)\s+").match(line, start, end)
+    call = _skill_call().match(line, start, end)
     if call is None or not (identity.ROOT / "skills" / call["skill"] / "SKILL.md").is_file():
         return None
     return call.end()
