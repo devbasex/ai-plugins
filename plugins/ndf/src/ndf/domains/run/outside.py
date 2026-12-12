@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import subprocess
 import time
 from pathlib import Path
@@ -33,13 +32,6 @@ class Answer(NamedTuple):
 
 class Behind(Exception):
     """PR がマージ先と衝突しているか、マージ先より遅れている。"""
-
-
-def _sh(argv: Sequence[str], cwd: Path) -> str:
-    done = subprocess.run(list(argv), cwd=cwd, capture_output=True, text=True, stdin=subprocess.DEVNULL, check=False)
-    if done.returncode != 0:
-        raise Failed(f"{' '.join(argv[:3])} が失敗した: {(done.stderr or done.stdout).strip()[-500:]}")
-    return done.stdout
 
 
 class Outside:
@@ -79,26 +71,26 @@ class Outside:
             raise
         return None if proc.returncode == 0 else f"終了コード {proc.returncode}\n{out[-TAIL:]}"
 
+    def _hub(self) -> github.GitHub:
+        return github.GitHub(self.repo, github.client())
+
     def issue(self, number: int) -> dict[str, Any]:
-        """Issue の `title`・`body`・`state`。"""
-        return json.loads(_sh(["gh", "issue", "view", str(number), "--repo", self.repo, "--json", "title,body,state"], self.main))
+        """Issue の `title`・`body`。"""
+        title, authored = self._hub().issue_text(number)
+        return {"title": title, "body": authored.body}
 
     def close_issue(self, number: int) -> None:
-        if self.issue(number)["state"] == "OPEN":
-            _sh(["gh", "issue", "close", str(number), "--repo", self.repo], self.main)
+        self._hub().close_issue(number)
 
     def create_pr(self, branch: str, base: str, title: str, body: str) -> int:
         """PR の番号。ブランチの開いた PR があれば、作らずにその番号を返す。"""
-        to = ["--repo", self.repo, "--head", branch]
-        found = json.loads(_sh(["gh", "pr", "list", *to, "--json", "number"], self.main))
-        if found:
-            return int(found[0]["number"])
-        url = _sh(["gh", "pr", "create", *to, "--base", base, "--title", title, "--body", body], self.main)
-        return int(url.strip().rpartition("/")[2])
+        hub = self._hub()
+        found = hub.open_pulls_of_head(branch, 1)
+        return found[0].number if found else hub.create_pull(branch, base, title, body)
 
     def merge(self, pr: int, checks: Sequence[str], seconds: float, interval: float) -> None:
         """必須のチェックを待ってマージし、merge queue ならマージされるまで待つ。先にマージ先を作業場所へマージする必要があれば `Behind`。"""
-        hub = github.GitHub(self.repo, github.client())
+        hub = self._hub()
         pull = hub.pull(pr)
         if pull.merged:
             return
@@ -121,7 +113,7 @@ class Outside:
         reading = ci.Watch(ci.watch_head(hub, pull.head_sha, list(checks), []), seconds, on_round=on_round).run().reading
         failed = [*reading.failed_tests, *reading.failed_other]
         if failed:
-            logs = [f"## {c.name}: {c.conclusion}\n{self._log_of('--job', str(c.job)) if c.job else ''}" for c in failed]
+            logs = [f"## {c.name}: {c.conclusion}\n{hub.job_log(c.job)[-TAIL:] if c.job else ''}" for c in failed]
             raise Failed(f"#{pull.number} の CI が {len(failed)} 件落ちた", "\n\n".join(logs))
         if reading.verdict != ci.Verdict.PASSED:
             raise Failed(f"#{pull.number} の CI が終わらない: {', '.join([*reading.running, *reading.queued, *reading.missing])}")
@@ -134,19 +126,11 @@ class Outside:
             if hub.pull(pr).merged:
                 return
             if not waiting:
-                raise Failed(f"#{pr} が merge queue から外れた", self._queue_log(pr))
+                raise Failed(f"#{pr} が merge queue から外れた", self._queue_log(hub, pr))
             time.sleep(interval)
         raise Failed(f"#{pr} が merge queue で {seconds:g} 秒のうちにマージされない")
 
-    def _log_of(self, *which: str) -> str:
-        got = subprocess.run(
-            ["gh", "run", "view", "--repo", self.repo, *which, "--log-failed"], cwd=self.main, capture_output=True, text=True, check=False
-        )
-        return (got.stdout or got.stderr)[-TAIL:]
-
-    def _queue_log(self, pr: int) -> str:
-        """merge queue の CI のうち、この PR の落ちた実行のログ。"""
-        fields = ["--event", "merge_group", "--status", "failure", "--limit", "30", "--json", "url,headBranch"]
-        runs = json.loads(_sh(["gh", "run", "list", "--repo", self.repo, *fields], self.main))
-        logs = [self._log_of(r["url"].rpartition("/")[2]) for r in runs if f"/pr-{pr}-" in r["headBranch"]]
-        return "\n\n".join([f"merge queue の CI の後に #{pr} が外れた", *logs[:3]])
+    def _queue_log(self, hub: github.GitHub, pr: int) -> str:
+        """merge queue の CI のうち、この PR の落ちた実行の URL。"""
+        urls = [r["html_url"] for r in hub.failed_runs("merge_group") if f"/pr-{pr}-" in r["head_branch"]]
+        return "\n".join([f"merge queue の CI の後に #{pr} が外れた。落ちた実行（gh run view <URL> --log-failed で読める）:", *urls[:3]])

@@ -1,0 +1,213 @@
+"""バージョンを上げて出す（`ndf run --release <幅>`。#5741）。
+
+バージョンアップの PR を作り、CI を待ってマージし、CD がタグと GitHub Release を作るまで待つ。AI も承認ゲートも通さない。
+
+続きの位置は記録を持たずに GitHub から読む。同じコマンドを実行し直すと、次の順で決まる。
+
+1. 今のバージョンのバージョンアップの PR がマージ済みで Release がまだ無い → CD の待ちから
+2. 次のバージョンの PR が開いている → CI の待ちから
+3. 今のバージョンの Release の後に入った PR が無い → 何も作らず、今のバージョンの結果を返す
+4. ほか → 作業場所を作り、バージョンを書くところから
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from dataclasses import dataclass
+from http import HTTPStatus
+from pathlib import Path
+from typing import Optional, TypeVar
+
+from ndf.adapters import ci, git, github, github_merge
+from ndf.adapters.github_pulls import pull_url
+from ndf.adapters.publish import Publisher
+from ndf.contracts import limits
+from ndf.core import branch_strategy
+from ndf.domains.project import measure_ci
+from ndf.domains.release import assemble, forms_decide, gather, included_decide, names_decide, ndf_settings, notes_decide, record_decide
+from ndf.domains.release import version_decide, version_store
+from ndf.domains.worktree import repo as worktrees
+
+T = TypeVar("T")
+
+
+class ReleaseError(Exception):
+    """バージョンを出せなかった。原因を直して同じコマンドを実行し直すと、続きから進む。"""
+
+
+@dataclass(frozen=True)
+class _Run:
+    """1 回のリリースで使うもの。`tip` は本番ブランチの先頭、`unit` はバージョンを上げるユニット。"""
+
+    git: git.Git
+    hub: github.GitHub
+    remote: str
+    tip: str
+    strategy: branch_strategy.Strategy
+    unit: version_store.Unit
+
+    @property
+    def formats(self) -> names_decide.NameFormats:
+        return names_decide.formats_of(self.strategy.section["release"])
+
+    def store(self, root: Path) -> version_store.VersionStore:
+        return version_store.load(root, self.strategy, self.hub.repo)
+
+
+def release(level: str, repo: Path) -> dict:
+    """本番ブランチの先頭から `level`（patch・minor・major）の幅でバージョンを出し、バージョン・PR の URL・Release の URL を返す。"""
+    run = _start_run(repo)
+    store = run.store(run.git.workdir())
+    current = store.read(run.git, run.tip, run.unit) or version_store.INITIAL
+    version, pull = current, _pull(run, current)
+    released = _release_url(run, current)
+    if pull is None or not pull.merged or released is not None:
+        version = version_decide.next_version(current, level, version_decide.PRODUCTION)
+        pull = _pull(run, version)
+        if pull is None:
+            numbers = _pulls_since(run, store)
+            if not numbers and released is not None:
+                return _released_row(run, current, _pull(run, current), released)
+            pull = _open_bump_pull(run, version, numbers)
+    if not pull.merged:
+        _await_ci(run, pull)
+        pull = _land_pull(run, pull)
+    return _released_row(run, version, pull, _await_release(run, version, pull))
+
+
+def _start_run(repo: Path) -> _Run:
+    """本番ブランチとタグを取得し、その先頭の設定からバージョンを上げるユニット（`release.plugin`。無ければ先頭のユニット）を決める。"""
+    main_dir, remote = git.Git(repo).main_and_remote()
+    repo_git = git.Git(main_dir)
+    production = branch_strategy.load(repo).production
+    gather.fetch(repo_git, remote, production)
+    gather.fetch_tags(repo_git, remote)
+    tip = repo_git.rev_parse(f"{remote}/{production}")
+    strategy = branch_strategy.load_at_commit(repo_git, tip)
+    hub = github.GitHub(repo_git.remote_repo(remote), github.client())
+    units = version_store.load(main_dir, strategy, hub.repo).units_at(repo_git, tip)
+    unit = next((u for u in units if u.name == strategy.release_plugin), units[0])
+    return _Run(repo_git, hub, remote, tip, strategy, unit)
+
+
+def _released_row(run: _Run, version: str, pull: Optional[github.Pull], released: str) -> dict:
+    return {"version": version, "pr": pull_url(run.hub.repo, pull.number) if pull else "", "release": released}
+
+
+def _pull(run: _Run, version: str) -> Optional[github.Pull]:
+    """`version` のバージョンアップの PR（マージ済みか開いているもの）。"""
+    branch = run.formats.branch_of(version)
+    found = run.hub.pulls_by_head([branch])[branch]
+    return next((p for p in found if not p.cross_repository and (p.merged or p.state == "open")), None)
+
+
+def _release_url(run: _Run, version: str) -> Optional[str]:
+    """`version` の GitHub Release の URL。まだ無ければ None、タグか Release を作らない設定なら待つものが無いので空。"""
+    tag = run.formats.tag_of(run.unit.name, version)
+    if tag is None or not forms_decide.facts_of(run.strategy.section, run.strategy.production).github_release:
+        return ""
+    try:
+        return str(run.hub.rest("GET", f"/repos/{run.hub.repo}/releases/tags/{tag}")["html_url"])
+    except github.GitHubError as exc:
+        if exc.status != HTTPStatus.NOT_FOUND:
+            raise
+        return None
+
+
+def _pulls_since(run: _Run, store: version_store.VersionStore) -> list[int]:
+    """前のバージョンのタグから後に本番ブランチへ入った PR の番号。"""
+    published = gather.RemoteTags(run.git, run.remote)
+    since = gather.prev_releases(run.git, store, run.formats, [run.unit], run.tip, published)[run.unit.name]
+    return gather.included(run.git, since, run.tip, run.strategy.production, run.formats)
+
+
+def _open_bump_pull(run: _Run, version: str, numbers: list[int]) -> github.Pull:
+    """作業場所でバージョンを書いてブランチを送り、変更点を本文に載せた PR を作る。
+
+    CD は本文の変更点を GitHub Release の本文にし、コミットの `Ndf-Notes` の値と違えば止まるので、同じブロックから両方を書く。"""
+    branch, title = run.formats.branch_of(version), included_decide.RELEASE_TITLE.format(unit=run.unit.name, version=version)
+    bodies = tuple(notes_decide.PullBody(p.number, p.title, p.body) for p in gather.pull_facts(run.hub, numbers))
+    notes = assemble.compose_notes([notes_decide.UnitInput(run.unit.name, version, bodies)], Publisher(run.hub)).notes
+    path = worktrees.worktree_path(run.git.workdir(), f"run/release-v{version}")
+    _remove_place(run, path)
+    run.git.run("worktree", "add", "--quiet", "-B", branch, str(path), run.tip)
+    try:
+        _write_version(run, path, version)
+        work = git.Git(path)
+        work.run("add", "--all")
+        trailers = f"{record_decide.included_trailer(numbers)}\n{assemble.notes_trailers(notes)}"
+        work.run("commit", "--quiet", "--allow-empty", "-m", f"{title}\n\n{trailers}")
+        work.run("push", "--quiet", "--force", run.remote, f"HEAD:refs/heads/{branch}")
+    finally:
+        _remove_place(run, path)
+        run.git.attempt("branch", "-D", branch)
+    body = f"{title}\n\n" + "\n\n".join(n.block for n in notes)
+    asked = {"title": title, "head": branch, "base": run.strategy.production, "body": body}
+    return run.hub.pull(int(run.hub.rest("POST", f"/repos/{run.hub.repo}/pulls", asked)["number"]))
+
+
+def _write_version(run: _Run, path: Path, version: str) -> None:
+    """`path` の保存先へバージョンを書き、リリースの設定（`.ndf/release.json`）の手順を流す。"""
+    run.store(path).write(run.unit, version)
+    for step in ndf_settings.load(path).for_stage(version_decide.PRODUCTION):
+        ndf_settings.run_step(path, step, version)
+
+
+def _remove_place(run: _Run, path: Path) -> None:
+    """バージョンアップの作業場所を外す（前の実行が途中で落ちて残したものも）。"""
+    if path.exists():
+        run.git.run("worktree", "remove", "--force", str(path))
+
+
+def _await_ci(run: _Run, pull: github.Pull) -> None:
+    """PR の先頭のコミットの必須のチェックが通るまで待つ。"""
+    required = measure_ci.required_contexts(run.hub.branch_rules(pull.base_ref))
+    if not required:
+        return
+    watch = ci.Watch(ci.watch_head(run.hub, pull.head_sha, required, []), limits.seconds("test-run.ci-wait"))
+    reading = watch.run().reading
+    if reading.verdict != ci.Verdict.PASSED:
+        names = [c.name for c in reading.failed_other] or reading.running + reading.queued + reading.missing
+        raise ReleaseError(f"#{pull.number} の CI が通らない（{reading.verdict}）: {', '.join(names)}")
+
+
+def _land_pull(run: _Run, pull: github.Pull) -> github.Pull:
+    """マージを送り、マージキューがあれば入るまで待って、マージ済みの PR を返す。"""
+    outcome = run.hub.merge(pull.number, expect_head=pull.head_sha)
+    if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:
+        raise ReleaseError(f"#{pull.number} をマージできない: {outcome.detail}")
+
+    def landed() -> Optional[github.Pull]:
+        queued = run.hub.in_merge_queue(pull.number)  # PR より先に読む（間にマージされても、外れたと読み違えない）
+        now = run.hub.pull(pull.number)
+        if not now.merged and not queued:
+            raise ReleaseError(f"#{pull.number} がマージされずにマージキューから外れた")
+        return now if now.merged else None
+
+    return _wait_until_made(landed, limits.seconds("test-run.ci-wait"), f"#{pull.number} のマージ")
+
+
+def _await_release(run: _Run, version: str, pull: github.Pull) -> str:
+    """CD が `version` の GitHub Release を作るまで待ち、その URL を返す。CD の実行が失敗していれば待たずに止まる。"""
+    cd = run.strategy.section["release"]["cd"]
+
+    def made() -> Optional[str]:
+        found = _release_url(run, version)
+        if found is None and cd is not None:
+            runs = run.hub.workflow_runs(cd["workflow"], pull.base_ref, pull.merge_sha)
+            if runs and runs[0]["conclusion"] in ci.FAILING:
+                raise ReleaseError(f"CD が失敗した。原因を直して実行し直す: {runs[0]['html_url']}")
+        return found
+
+    return _wait_until_made(made, limits.seconds("release-record.cd-wait"), f"{run.unit.name} v{version} の GitHub Release")
+
+
+def _wait_until_made(read: Callable[[], Optional[T]], seconds: float, what: str) -> T:
+    """`read` が None 以外を返すまで読み直す。"""
+    until = time.monotonic() + seconds
+    while (got := read()) is None:
+        if time.monotonic() > until:
+            raise ReleaseError(f"{what}を {seconds:.0f} 秒待っても終わらない（同じコマンドで続きから待てる）")
+        time.sleep(limits.value("release-record.cd-wait", "interval"))
+    return got
