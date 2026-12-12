@@ -111,20 +111,15 @@ def other_path(a: Mapping[str, Any], b: Mapping[str, Any]) -> bool:
     （片方だけが道筋を補っても、再現の手順が示すエントリポイントと条件が経路を見分ける材料になる。r3-7・r5-7）。片方だけが書いた欄は比べない
     （片方が補っただけでは違うとせず、保護の種類と一緒に足した道筋でも下げた扱いを解かない。#5271 の決定 5・r2-5）。道筋の言い換えと
     別の条件は機械では見分けられないので、両方が書いて違えば別の経路とし、取りこぼさない側に倒す（r2-4 の言い換えも別の経路になる）。
-    再現の手順は `same_repro` で比べる。"""
+    再現の手順も道筋と同じく、書かれた文字列のまま比べる。引数や環境変数の値の中の空白（r8-1）も、文で書いた条件も、違えば別の再現に
+    なる（r4-6・r6-1・r7-1・r7-2）。説明を足しただけの言い換えも別になるが（r4-7・r6-2・r7-3・r7-4・r8-2・r8-3）、語の意味を字面から
+    推測すると条件の違いを落とし、成り立つ指摘を下げたままにする。ここで差が効くのは本文・起きることの 1 文・位置がすべて同じ報告だけで、
+    言い換えがここへ届くことはまず無い。"""
     route_a, route_b = a.get("route"), b.get("route")
     if route_a and route_b:
         return route_a != route_b
     repro_a, repro_b = a.get("repro"), b.get("repro")
-    return bool(repro_a and repro_b and not same_repro(str(repro_a), str(repro_b)))
-
-
-def same_repro(a: str, b: str) -> bool:
-    """2 つの再現の手順が、空白の並びを除いて同じ本文か。引数・環境変数・文で書いた条件のどれが違っても別の再現になる（PR 5690 の
-    r4-6・r6-1・r7-1・r7-2）。説明の語を足しただけの言い換えも別の再現になる（r4-7・r6-2・r7-3・r7-4）。語の意味を字面から推測すると、
-    条件の違いを落として成り立つ指摘を下げたままにするので、推測せずに止める側へ倒す。比べるのは本文・起きることの 1 文・位置が
-    すべて同じ報告だけなので、言い換えで止まる回数は少ない。"""
-    return a.split() == b.split()
+    return bool(repro_a and repro_b and repro_a != repro_b)
 
 
 def split_paths(reports: Sequence[Mapping[str, Any]], ctx: severity_decide.Context) -> bool:

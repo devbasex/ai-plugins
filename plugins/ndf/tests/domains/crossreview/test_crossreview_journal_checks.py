@@ -216,12 +216,14 @@ def test_pr_5690_a_lowered_finding_without_routes_is_unlowered_by_another_repro(
     [
         # コマンドの数字の引数も条件として比べる（PR 5690 の r6-1）
         ("app save --limit 1", "app save --limit 2", True),
-        ("app save --limit 1", "app  save --limit 1", False),
+        ("app save --limit 1", "app save --limit 1", False),
         # 同じテストでも、実行条件とパラメータが違えば別の再現（PR 5690 の r7-1）
         ("NDF_LIMIT=small pytest tests/test_save.py::test_save", "NDF_LIMIT=large pytest tests/test_save.py::test_save", True),
         ("pytest tests/test_save.py::test_save[a,b]", "pytest tests/test_save.py::test_save[a,c]", True),
         # 引数の中の空白と引数の境界は残す（PR 5690 の r7-2）
         ('app save --name "a b"', 'app save --name "ab"', True),
+        # 引用符の中の連続した空白も値の違いとして残す（PR 5690 の r8-1）
+        ('app save --name "a b"', 'app save --name "a  b"', True),
     ],
 )
 def test_pr_5690_a_lowered_finding_is_unlowered_by_another_argument_of_the_repro(before: str, again: str, unlowered: bool) -> None:
