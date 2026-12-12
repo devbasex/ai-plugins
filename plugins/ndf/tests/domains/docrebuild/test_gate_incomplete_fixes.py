@@ -557,19 +557,14 @@ def test_new_identifiers_separates_a_value_from_the_text_around_it(line: str, id
 @pytest.mark.parametrize(
     ("line", "known"),
     [
-        ("https://docs.example.com/guideを読む。", "https://docs.example.com/guide にある。"),
         ("https://docs.example.com/guide を読む。", "https://docs.example.com/guideにある。"),
         ("https://docs.example.com/guide！", "https://docs.example.com/guide にある。"),
-        ("https://docs.example.com/guideを開いてから設定を確認する。", "https://docs.example.com/guide にある。"),
-        ("https://docs.example.com/guideを開いて、設定を確認する。", "https://docs.example.com/guide にある。"),
-        ("https://docs.example.com/guideに設定を追加する。", "https://docs.example.com/guide にある。"),
-        ("https://docs.example.com/guideで手順を確認する。", "https://docs.example.com/guide にある。"),
-        ("https://docs.example.com/取り扱いで確認する。", "https://docs.example.com/取り扱い にある。"),
         ("`/Program Files/社内設定` に置く。", "`/Program Files/社内設定` にある。"),
         ("https://docs.example.com/guide を読む。", "https://docs.example.com/guide（手順）にある。"),
         ("/srv/app/config！", "`/srv/app/config` にある。"),
-        ("https://docs.example.com/guide/社内を読む。", "<https://docs.example.com/guide/社内>"),
-        ("/srv/app/configに置く。", "`/srv/app/config` にある。"),
+        ("https://docs.example.com/guide/社内 を読む。", "<https://docs.example.com/guide/社内>"),
+        ("https://docs.example.com/guideで手順を確認する。", "https://docs.example.com/guideで手順を確認する。"),
+        ("https://docs.example.com/取り扱い を読む。", "https://docs.example.com/取り扱いで手順を確認する。"),
     ],
 )
 def test_new_identifiers_takes_a_known_value_followed_by_prose_as_known(line: str, known: str) -> None:
@@ -579,14 +574,13 @@ def test_new_identifiers_takes_a_known_value_followed_by_prose_as_known(line: st
 @pytest.mark.parametrize(
     ("line", "known"),
     [
-        ("https://docs.example.com/guideにあるを読む。", "https://docs.example.com/guide"),
-        ("https://docs.example.com/guideを開くを読む。", "https://docs.example.com/guide"),
-        ("https://docs.example.com/guideにすべてを読む。", "https://docs.example.com/guide"),
-        ("https://docs.example.com/guideを全てを読む。", "https://docs.example.com/guide"),
-        ("https://docs.example.com/guideに設定を読む。", "https://docs.example.com/guide"),
-        ("https://docs.example.com/guideに設定を追加するを読む。", "https://docs.example.com/guide"),
-        ("https://docs.example.com/guideに取り扱いで確認する。", "https://docs.example.com/guide"),
+        ("https://docs.example.com/guideを読む。", "https://docs.example.com/guide"),
+        ("https://docs.example.com/guideで手順を確認する。", "https://docs.example.com/guide"),
+        ("/srv/app/configに置く。", "/srv/app/config"),
         ("`/Program Files/社内設定` に置く。", "/Program Files"),
+        ("`/app:prod data/config` に置く。", "data/config"),
+        ("`/ndf:unknown-skill data/config` に置く。", "data/config"),
+        ("`/ndf:pr data/config /Program Files/社内設定` を打つ。", "data/config"),
         ('[手順](https://docs.example.com/guide! "手順") を読む。', "https://docs.example.com/guide"),
         ("`/srv/app/config（社内）！` に置く。", "/srv/app/config"),
         ("[設定](/srv/app/config（社内）) を読む。", "/srv/app/config"),

@@ -35,7 +35,7 @@ plugins/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/domains/docrebuild/held_fix.py` | 新設 | 欠けで止まる確認の直しを、作業場所の外に残し、取り込み直す | `adapters/git`・`contracts/worker_paths`・`domains/docrebuild/identifiers`・`progress/gate/records` | モジュール `held_fix`・`CheckRecord`・`Hold`・`Outside` | `write_check_record`・`read_check_record`・`records_for`・`public_check`・`commit_blobs`・`write_bundle`・`replace_bundle`・`fetch_bundle`・`BundleFetch`・`advance`・`fix_index`・`own_fix`・`merge_detached`・`write_outside`・`outside_ref`・`drop_files`（新設。`drop_files` は Task 7 で足す） |
-| `plugins/ndf/src/ndf/domains/docrebuild/identifiers.py` | 新設 | 文書の行から識別子を抜き出し、既知の本文に無いものを見分ける | `adapters/publish` | モジュール `identifiers` | `new_identifiers` |
+| `plugins/ndf/src/ndf/domains/docrebuild/identifiers.py` | 新設 | 文書の行から識別子を抜き出し、既知の本文に無いものを見分ける | `adapters/publish`・`identity` | モジュール `identifiers` | `new_identifiers` |
 | `plugins/ndf/src/ndf/domains/docrebuild/gate.py` | 変更 | 承認の前の確認の流れ | `held_fix`・`records/reading` | モジュール `gate` | `hold_fixes`・`_resume_fix`・`_send_row`・`_align_local`（新設）、`drive_gate`・`open_review_again`・`same_tree`・`_outside_fixable`・`push_fixed`・`_push_head`（変更） |
 | `plugins/ndf/src/ndf/domains/records/reading.py` | 変更 | 読み手役の記録の読み書き | 無し | モジュール `reading` | `pending_review`（変更） |
 | `plugins/ndf/contracts/schemas/internal/reading-docs.schema.json` | 変更 | 読み手役の記録の行の形 | 無し | スキーマ | `review_pending` の必須に `gate`・`pr`（変更） |
@@ -302,12 +302,10 @@ bundle を一時の bare リポジトリで作るのは、`git bundle create` �
      - モジュール名とクラス名をドットでつないだ名前（`git.Git`）。標準ライブラリのクラスのメソッドや属性は、`identifiers.py` の表にあるもの（`pathlib.Path.cwd`）だけを当てはめ、表に無い名前（`pathlib.Build.zone`）は条件 5 で返す。なお、クラス名の形でも、末尾が `identifiers.py` の `_NETWORK_SUFFIXES`（`net`・`prod` など）にあれば、大文字と小文字を区別せずに比べてホスト名とみなし、返す（`db.example.Net`）
   5. どれにも当たらない名前（`db.prod`・`Db01.test`）は、ホスト名かコードの名前か区別できないので返す
 - URL と絶対パスは、値の全体を `known` の値と比べる。バッククォート・引用符・`<>` で囲まれた値とリンク先は、末尾の記号や括弧も値に含める（`` `https://docs.example.com/guide！` ``・`` `/srv/app/config（社内）` ``）。囲まれていない値は、末尾の句読点（`！` など）を値に含めない
-- 囲まれた絶対パスは、階層の名前に空白があっても（`` `/Program Files/社内設定` ``）、2 階層以上なら返す。プラグインのコマンドに引数が続く形（`` `/ndf:pr docs/design.md` ``）は、絶対パスとみなさない
-- 囲まれていない URL か絶対パスに空白を置かずに文が続くときは、文だと分かる場合だけ、文を除いた値でも比べる。文だと分かるのは、助詞「を」「に」「で」から始まり、「読む。」のような用言の終わりか、「開いて、」のような接続の形で終わり、文の始まりが 1 つに決まる場合である。後ろにも文の始まりになりうる助詞があるときは、次のように決める
-  - 2 つの助詞の間に「開いて」などの動詞のつなぐ形があれば、前の助詞から始まる文とみなす（`https://docs.example.com/guideを開いてから設定を確認する。`）。「すべて」のような語の一部の「て」は、つなぐ形に数えない
-  - 場所と目的語が同じ動詞にかかる形なら、前の助詞から始まる文とみなす（`https://docs.example.com/guideに設定を追加する。`・`https://docs.example.com/guideで手順を確認する。`）。目的語とみなすのは、ひらがな以外の文字で始まり、ひらがな以外の文字で終わるものだけである。前の助詞が「に」なら、「追加」「保存」のように場所を「に」で受ける動詞（`identifiers.py` の `_PLACE_AND_OBJECT`）が続くことも条件にする
-  - どちらにも当たらなければ、どの助詞から文が始まるか決まらないので、文を除かない（`https://docs.example.com/guideにあるを読む。`・`https://docs.example.com/guideにすべてを読む。`）
-- 文か値の一部か区別できないものは、値に含めて比べる。`https://docs.example.com/guideの管理画面` は、値の全体が `known` に無ければ返す。`known` の側で `https://docs.example.com/guide（手順）にある。` のように書いてあれば、括弧の補足も除いた値を既知とする。足した行の側では、括弧もパスの一部かもしれないので除かない
+- 囲まれた絶対パスは、階層の名前に空白があっても（`` `/Program Files/社内設定` ``）、2 階層以上なら返す。ただし、NDF の Skill を呼ぶコマンドに引数が続く形（`` `/ndf:pr docs/design.md` ``）は、絶対パスとみなさない。`skills/` に同じ名前の Skill があり、引数に絶対パスが無い場合に限る。`` `/app:prod data/config` `` のような形は、コマンドと確かめられないので返す
+- 囲まれていない URL か絶対パスに空白を置かずに日本語が続くときは、続きの日本語も値に含めて比べる。`https://docs.example.com/guideで手順を確認する。` は、`https://docs.example.com/guide` に続く文とも、日本語を含む 1 つの URL とも読めるためである
+  - `https://docs.example.com/guide` だけが `known` にあっても、上の例は返して保留にする。既知の URL を使う文が保留になったときは、URL の後ろに空白を置くか、URL をバッククォートで囲んで `retry` を打てば通る
+  - `known` の側では、文や括弧の補足を除いた値も既知とする。`known` に `https://docs.example.com/guide（手順）にある。` とあれば、足した行の `https://docs.example.com/guide` は返さない。この値はすでに `known` の本文に書かれており、新しく公開する値ではないためである。除くのは、助詞「を」「に」「で」から始まり、「読む。」のような用言の終わりか「開いて、」のような接続の形で終わる文である。文の始まりになりうる助詞が 2 つ以上あれば、それぞれの手前までの値をどれも既知とする
 - 添字の中のスライス式（`values[::2]`）は、IPv6 アドレスとみなさない
 
 ## やり直しでの取り込み
