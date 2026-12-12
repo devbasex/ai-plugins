@@ -224,7 +224,9 @@ def same_worktree(path: Path, made: Optional[str]) -> bool:
 
 
 def _failed(args: tuple[str, ...], returncode: int, stderr: str) -> GitError:
-    return GitError(mask_urls(f"git {' '.join(args)} が失敗（終了コード {returncode}）: {stderr.strip()}"))
+    failed = GitError(mask_urls(f"git {' '.join(args)} が失敗（終了コード {returncode}）: {stderr.strip()}"))
+    failed.returncode = returncode
+    return failed
 
 
 # `_Worker` が使うスレッドの型（テストでは起動と開始の完了を差し替える）

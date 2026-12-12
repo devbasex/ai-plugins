@@ -20,7 +20,9 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
+import shlex
 import socket
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -30,7 +32,7 @@ from typing import NamedTuple, Optional, TypeVar
 from ndf import identity
 from ndf.adapters import git, git_index, git_merge
 from ndf.adapters.git_untracked import tracked_files as tracked_files
-from ndf.adapters.git_untracked import untracked_in_the_way, untracked_under_merge
+from ndf.adapters.git_untracked import merge_preview, untracked_in_the_way
 
 T = TypeVar("T")
 
@@ -379,24 +381,43 @@ _OPERATION_HEADS = (git.MERGE_HEAD, "REVERT_HEAD", "CHERRY_PICK_HEAD")
 # 解き終えていない操作が worktree の管理情報に残すディレクトリ。`edit`・`break` で止まった rebase と、複数のコミットの途中の
 # cherry-pick・revert は、上の git ref が無いことがある
 _OPERATION_DIRS = ("rebase-merge", "rebase-apply", "sequencer")
-# 利用者の Git の設定（`merge.ff`・`merge.log`・`pull.twohead`）によらず、同じ履歴から同じ結果にする `git merge` の引数
-_MERGE_OPTIONS = ("--ff", "--no-squash", "--no-log", "--strategy=ort")
+# 利用者の Git の設定（`merge.ff`・`merge.log`・`pull.twohead`）によらず、同じ履歴から同じ結果にする `git merge` の引数。
+# fast-forward では、前の確かめの後に置かれた ignored のファイルも git 自身に守らせる
+_MERGE_OPTIONS = ("--ff", "--no-squash", "--no-log", "--strategy=ort", "--no-overwrite-ignore")
+# ブランチの `mergeOptions` のうち残す、マージ元の署名を検証する引数（後に書いたほうが効く）
+_SIGNATURE_OPTIONS = ("--verify-signatures", "--no-verify-signatures")
+# git の標準エラーの決まった文と、結果に書く失敗の種類。標準エラーは hook などの出力を含みうるので、種類を選ぶためだけに読む
+_REFUSALS = (
+    ("GPG signature", "マージ元のコミットの署名を検証できない。署名を必須にした設定か、マージ元の署名を確かめる"),
+    ("unrelated histories", "共通の履歴が無い"),
+    ("would be overwritten", "作業場所のファイルが上書きされる。移すかコミットする"),
+    (".lock': File exists", "ほかの git が作業場所を使っているか、ロックのファイルが残っている"),
+    ("ref updates aborted by hook", "git ref の更新を hook が拒んだ"),
+    ("unable to create file", "作業場所へ書き込めない"),
+    ("unable to unlink", "作業場所へ書き込めない"),
+    ("Permission denied", "作業場所へ書き込めない"),
+    ("No space left", "作業場所へ書き込めない"),
+)
+
+
+def _refusal_reason(stderr: str, otherwise: str) -> str:
+    """git の標準エラーから選んだ失敗の種類。決まった文が無ければ `otherwise`。"""
+    return next((why for mark, why in _REFUSALS if mark in stderr), otherwise)
 
 
 def in_progress(g: git.Git) -> Optional[str]:
     """作業場所に残る途中の操作の、git ref（`MERGE_HEAD` など）か管理情報のディレクトリ（`rebase-merge` など）の名前。無ければ None。
 
-    git ref は 1 回の起動でまとめて調べ、ディレクトリは `.git` から求めた管理情報を直接見る。
+    git が解決した管理情報（`git.repo_roots`）のファイルを見るので、サブディレクトリからも読め、git の起動は 1 回で済む。
     """
-    missing = g.missing_objects(_OPERATION_HEADS)
-    if (head := next((name for name in _OPERATION_HEADS if name not in missing), None)) is not None:
-        return head
-    work = g.workdir()
-    dotgit = work / ".git"
-    gitdir = dotgit if dotgit.is_dir() else _gitdir_of(work, dotgit)
-    if gitdir is None:
-        raise WorktreeUnregistered(work, None)
-    return next((name for name in _OPERATION_DIRS if (gitdir / name).is_dir()), None)
+    gitdir = git.repo_roots(g.workdir()).git_dir
+    if (gitdir / "reftable").is_dir():
+        # reftable の形式では `REVERT_HEAD`・`CHERRY_PICK_HEAD` がファイルにならないので、git に 1 回で尋ねる
+        missing = g.missing_objects(_OPERATION_HEADS)
+        heads = [name for name in _OPERATION_HEADS if name not in missing]
+    else:
+        heads = [name for name in _OPERATION_HEADS if (gitdir / name).is_file()]
+    return next((name for name in (*heads, *_OPERATION_DIRS) if name in heads or (gitdir / name).is_dir()), None)
 
 
 def _head_including(g: git.Git, source: str) -> Optional[str]:
@@ -405,51 +426,114 @@ def _head_including(g: git.Git, source: str) -> Optional[str]:
     return after if source in (after, *parents) or g.is_ancestor(source, after) else None
 
 
+def _branch_merge_options(g: git.Git) -> tuple[list[str], list[str]]:
+    """今のブランチの `mergeOptions` をこの起動だけ空にする `-c` の引数と、残す署名の検証の引数。設定が無ければどちらも空。
+
+    `--no-commit`・`--edit`・`-X` などは引数で打ち消せないものがあるので丸ごと空にし、安全のための署名の検証だけを渡し直す。
+    """
+    found = g.attempt("config", "-z", "--get-regexp", r"^branch\..*\.mergeoptions$")
+    if found.returncode == 1:
+        return [], []
+    if found.returncode != 0:
+        raise SyncRefused(f"ブランチの mergeOptions の設定を読めない（git の終了コード {found.returncode}）")
+    values = dict(entry.partition("\n")[::2] for entry in found.stdout.split("\0") if entry)
+    branch = g.run("rev-parse", "--symbolic-full-name", "HEAD").strip().removeprefix(git.HEADS)
+    key = f"branch.{branch}.mergeoptions"
+    if key not in values:
+        return [], []
+    try:
+        words = shlex.split(values[key])
+    except ValueError:
+        raise SyncRefused(f"設定 {key} の引用符が閉じていない。直してから再び実行する") from None
+    # git は引数の名前の短縮を受ける。`--verify` と `--no-verify` は hook の引数なので、その先まで書いたものだけを読む
+    kept = [full for word in words for full in _SIGNATURE_OPTIONS if full.startswith(word) and "verify-" in word]
+    return ["-c", f"{key}="], kept[-1:]
+
+
+def _foreseen_conflicts(g: git.Git, source: str) -> tuple[str, ...]:
+    """`source` をマージすると衝突するファイル。求められなければ空（衝突を解き終えたとは言えないので、マージを取り消す側へ進む）。"""
+    try:
+        return git_merge.merged_tree(g, "HEAD", source)[1]
+    except git.GitError:  # 求められなければコミットせずに取り消す
+        return ()
+
+
+def _undo_merge(g: git.Git, before: str, source: str, merging: bool) -> bool:
+    """失敗したマージが書いた変更を戻し、打つ前の作業場所になったか。git の出力は hook の出力を含みうるので、例外にせず捨てる。
+
+    fast-forward は作業場所を書き換えた後に HEAD を進めるので、HEAD の更新を拒まれると `MERGE_HEAD` の無いまま変更が残る。
+    `merge --abort` も git ref を更新するので、同じ hook に拒まれる。どちらも、git ref を動かさず利用者の変更を上書きしない
+    `read-tree -m -u` で、書き込んだツリーから `before` へ戻し、マージの途中の状態は `merge --quit` で消す。
+    """
+    if not merging and not dirty_tracked(g):
+        return True
+    written = g.attempt("write-tree").stdout.strip() if merging else source
+    if not written or g.attempt("read-tree", "-m", "-u", written, before).returncode != 0:
+        return False
+    return not merging or g.attempt("merge", "--quit").returncode == 0
+
+
 def merge_in(g: git.Git, commit: str, subject: str) -> Merged:
     """作業場所の HEAD に `commit` を含める（含み済みなら何もしない。fast-forward できればマージのコミットを作らない）。
 
     事前条件は、追跡ファイルに未コミットの変更が無く、途中の操作が無いこと（満たさなければ `SyncRefused`）。マージした結果で
     上書きされる未追跡のファイルがあるか、衝突の無い失敗なら、何も変えずに `SyncRefused`。衝突したら `MERGE_HEAD` を残して衝突した
     ファイルを返す。衝突を git がすべて解いてステージした（`rerere.autoupdate`）ときは、コミットして続ける。
+    失敗の文には、hook と外部のマージドライバーの出力を載せず、失敗の種類と終了コードを書く。
     """
     refuse_dirty(g)
     if (pending := in_progress(g)) is not None:
         raise SyncRefused(f"解き終えていない操作（{pending}）がある。解いてから再び実行する")
+    # 未追跡のファイルの一覧は起動した場所の下だけになるので、最上位で起動する
+    g = dataclasses.replace(g, cwd=git.repo_roots(g.workdir()).top)
     before, source = g.commits_of("HEAD", commit)
     if g.is_ancestor(source, before):
         return Merged(before, before, source, ())
-    clashing = untracked_under_merge(g, source)
+    try:
+        clashing, foreseen = merge_preview(g, source)
+    except git.GitError as exc:
+        why = _refusal_reason(str(exc), "外部のマージドライバーの失敗か、git が 2.38 より古い")
+        raise SyncRefused(f"{source} をマージした結果を前もって求められない（{why}。git の終了コード {exc.returncode}）") from None
     if clashing:
         raise SyncRefused(
             f"未追跡のファイルがマージした結果の書き込むパスと重なり、上書きされる。移してから再び実行する: {', '.join(clashing)}"
         )
-    # ブランチの `mergeOptions`（`--no-commit`・`--edit`・`-X` など）は引数で打ち消せないものがあるので、この起動だけ空にする。
-    # 空なら `git merge` は既定でコミットし、`-m` があるのでエディターを開かない
-    branch = g.run("rev-parse", "--symbolic-full-name", "HEAD").strip().removeprefix(git.HEADS)
-    done = g.attempt("-c", f"branch.{branch}.mergeOptions=", "merge", *_MERGE_OPTIONS, "-m", subject, source)
+    cleared, kept = _branch_merge_options(g)
+    # `-m` があるので git はエディターを開かない
+    done = g.attempt(*cleared, "merge", *_MERGE_OPTIONS, *kept, "-m", subject, source)
+    merging = False
     if done.returncode != 0:
-        conflicts = conflicted_files(g)
-        if conflicts:
+        if conflicts := conflicted_files(g):
             return Merged(before, before, source, conflicts)
+        merging = g.commit_or_none(git.MERGE_HEAD) is not None
         # 衝突したのに統合できていないファイルが無ければ、`rerere.autoupdate` が解き終えている。衝突しないマージなら hook などの失敗である
-        if g.commit_or_none(git.MERGE_HEAD) is not None and git_merge.merged_tree(g, "HEAD", source)[1]:
+        if merging and (foreseen if foreseen is not None else _foreseen_conflicts(g, source)):
             done = g.attempt("commit", "-q", "-m", subject)
     if done.returncode == 0 and (after := _head_including(g, source)) is not None:
         return Merged(before, after, source, ())
-    # マージの途中の状態を残さず、打つ前の作業場所へ戻す。hook の出力は秘密を含みうるので載せない
-    why = "マージを始められない"
-    if g.commit_or_none(git.MERGE_HEAD) is not None:
-        g.run("merge", "--abort")
+    raise _merge_refused(g, before, source, merging, done)
+
+
+def _merge_refused(g: git.Git, before: str, source: str, merging: bool, done: git.Completed) -> SyncRefused:
+    """衝突の無い失敗の後始末をし、失敗の種類と終了コードを書いた `SyncRefused` を返す。"""
+    if merging:
         why = "マージのコミットを作れない。hook の拒否か、作者・署名の設定の誤り"
-    raise SyncRefused(f"{source} をマージできない（衝突のファイルは無い。{why}。git の終了コード {done.returncode}）")
+    else:
+        why = _refusal_reason(done.stderr, "理由を判別できない。マージ元の署名の検証・作業場所への書き込み・ほかの git の実行を確かめる")
+    left = "" if _undo_merge(g, before, source, merging) else "。途中の変更を戻せず作業場所に残っている。git status で確かめて戻す"
+    return SyncRefused(f"{source} をマージできない（衝突のファイルは無い。{why}。git の終了コード {done.returncode}）{left}")
 
 
 def save_ref(g: git.Git, name: str, commit: str) -> None:
     """無い名前の git ref を `commit` に作る（既にあれば上書きせず `SyncRefused`）。シンボリック参照はたどらない。"""
-    done = g.attempt(git_index.UPDATE_REF, "--no-deref", name, commit, "")
-    if done.returncode != 0:
-        # hook（reference-transaction）の出力は秘密を含みうるので載せない
-        raise SyncRefused(f"git ref {name} を作れない（同じ名前があるか、書き込めない。git の終了コード {done.returncode}）")
+    # git 2.43 の `update-ref --no-deref` は、指す先の無いシンボリック参照を「無い」とみなして上書きするので、先に確かめる
+    done = g.attempt("symbolic-ref", "--quiet", name)
+    if done.returncode == 1:
+        done = g.attempt(git_index.UPDATE_REF, "--no-deref", name, commit, "")
+        if done.returncode == 0:
+            return
+    # hook（reference-transaction）の出力は秘密を含みうるので載せない
+    raise SyncRefused(f"git ref {name} を作れない（同じ名前があるか、書き込めない。git の終了コード {done.returncode}）")
 
 
 def refs_under(g: git.Git, prefix: str) -> list[tuple[str, str]]:

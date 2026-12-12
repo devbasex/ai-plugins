@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Optional
+import os
+import unicodedata
+from typing import NamedTuple, Optional
 
 from ndf.adapters.git import Git
 from ndf.adapters.git_merge import merged_tree
@@ -35,11 +37,19 @@ def untracked_in_the_way(g: Git, commit: str, since: Optional[str] = None) -> li
     if not untracked:
         return []
     changed = tracked_files(g, commit) if since is None else g.changed_files(since, commit, "--diff-filter=d")
-    return _overlapping(untracked, changed)
+    return _overlapping(g, untracked, changed)
 
 
-def untracked_under_merge(g: Git, commit: str) -> list[str]:
-    """未追跡のファイル（ignored を含む）のうち、`commit` を HEAD へマージした結果が書き込むパスと重なるもの。
+class MergePreview(NamedTuple):
+    """`merge_preview` の結果。`in_the_way` は上書きされる未追跡のファイル、`conflicted` はマージで衝突するファイル（マージした
+    ツリーを求めなかったときは None）。"""
+
+    in_the_way: list[str]
+    conflicted: Optional[tuple[str, ...]]
+
+
+def merge_preview(g: Git, commit: str) -> MergePreview:
+    """`commit` を HEAD へマージした結果が書き込むパスと重なる未追跡のファイル（ignored を含む）と、衝突するファイル。`g` は最上位で起動する。
 
     片側のディレクトリの改名で、マージした結果は `commit` に無いパスへも書き込む。メモリの上でマージしたツリー（衝突したファイルも
     作業場所へ書かれる名前で入る）と HEAD の差から求めるので、その書き込み先を含み、マージが変えないパスは含まない。
@@ -47,17 +57,37 @@ def untracked_under_merge(g: Git, commit: str) -> list[str]:
     """
     untracked = untracked_paths(g)
     if not untracked:
-        return []
+        return MergePreview([], None)
     # 衝突で別名になるファイルの名前（`<パス>~HEAD` など）に渡した名前が入るので、`git merge` と同じ `HEAD` と SHA を渡す
-    tree, _ = merged_tree(g, "HEAD", commit)
-    return _overlapping(untracked, nul_paths(g.diff_between("HEAD", tree, "--name-only", "-z", "--no-renames", "--diff-filter=d")))
+    tree, conflicted = merged_tree(g, "HEAD", commit)
+    written = nul_paths(g.diff_between("HEAD", tree, "--name-only", "-z", "--no-renames", "--diff-filter=d"))
+    return MergePreview(_overlapping(g, untracked, written), conflicted)
 
 
-def _overlapping(untracked: list[str], written: list[str]) -> list[str]:
-    """`untracked` のうち、`written` のパスかその親子のパスと重なるもの（`untracked` の順）。"""
+def _overlapping(g: Git, untracked: list[str], written: list[str]) -> list[str]:
+    """`untracked` のうち、`written` のパスかその親子のパスと重なるもの（`untracked` の順）。
+
+    末尾が `/` の入れ子のリポジトリは、その下へ書き込むパスとも重なる。大文字小文字か文字の正規化だけが違う名前は、
+    ファイルシステムの上で同じ場所を指すときだけ重なりと数える。
+    """
     files = set(written)
-    dirs = {d for f in files for d in _parents(f)}
-    return [p for p in untracked if _clashes(p, files, dirs)]
+    places = files | {d for f in files for d in _parents(f)}
+    spellings: dict[str, list[str]] = {}
+    for name in places:
+        spellings.setdefault(_folded(name), []).append(name)
+
+    def hit(path: str, among: set[str]) -> bool:
+        if path in among:
+            return True
+        key = _folded(path)
+        return key in spellings and any(name in among and _same_file_on_disk(g, name, path) for name in spellings[key])
+
+    found = []
+    for path in untracked:
+        bare = path.rstrip("/")
+        if hit(bare, places) or any(hit(parent, files) for parent in _parents(bare)):
+            found.append(path)
+    return found
 
 
 def _parents(path: str) -> list[str]:
@@ -66,6 +96,14 @@ def _parents(path: str) -> list[str]:
     return ["/".join(parts[:i]) for i in range(1, len(parts))]
 
 
-def _clashes(path: str, files: set[str], dirs: set[str]) -> bool:
-    """`path` が追跡されるファイルかディレクトリと同じか、追跡されるファイルを親に持つか。"""
-    return path in files or path in dirs or any(p in files for p in _parents(path))
+def _folded(path: str) -> str:
+    """大文字小文字と文字の正規化（NFC・NFD）の違いを除いた名前。"""
+    return unicodedata.normalize("NFC", path).casefold()
+
+
+def _same_file_on_disk(g: Git, a: str, b: str) -> bool:
+    """`a` と `b` がファイルシステムの上で同じ場所にあるか（名前を区別しない作業場所で真になる）。どちらかが無ければ偽。"""
+    try:
+        return os.path.samestat(os.lstat(g.workdir() / a), os.lstat(g.workdir() / b))
+    except OSError:  # noqa: NDF401 ファイル: 書き込むパスの綴りで見つからなければ、別の場所へ新しく作られる
+        return False

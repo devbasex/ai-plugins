@@ -67,6 +67,13 @@ def _answering(*answers: git.Completed) -> tuple[git.Git, list[list[str]]]:
     return git.Git(Path("/nonexistent"), run), calls
 
 
+def _hook(repo: Path, name: str, body: str) -> None:
+    hook = repo / ".git" / "hooks" / name
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\n{body}\n")
+    hook.chmod(0o755)
+
+
 def _branch_from_base(repo: Path, name: str, file: str, text: str = "x") -> str:
     _sh(repo, "checkout", "-q", "-b", name, "main")
     sha = _commit(repo, file, text)
@@ -106,6 +113,34 @@ def test_merge_in_leaves_a_conflict_and_commits_once_rerere_has_resolved_it(repo
     assert _sh(repo, "log", "-1", "--format=%H %P %s") == f"{done.after} {mine} {other} merge pr"
 
 
+def test_merge_in_keeps_the_signature_check_of_the_branch(repo: Path) -> None:
+    other = _branch_from_base(repo, "pr", "pr.txt")
+    _configure(repo, '[branch "main"]\n\tmergeOptions = --no-commit --verify-signatures\n')
+    with pytest.raises(worktree.SyncRefused, match="署名を検証できない"):
+        worktree.merge_in(_g(repo), other, "merge pr")
+    assert not (repo / "pr.txt").exists()
+
+
+def test_merge_in_restores_the_files_when_a_hook_refuses_the_fast_forward(repo: Path) -> None:
+    other = _branch_from_base(repo, "pr", "base.txt", "theirs\n")
+    _hook(repo, "reference-transaction", '[ "$1" = prepared ] && grep -q refs/heads/main && exit 1\nexit 0')
+    with pytest.raises(worktree.SyncRefused, match="hook が拒んだ"):
+        worktree.merge_in(_g(repo), other, "merge pr")
+    assert (repo / "base.txt").read_text() == "base\n" and _sh(repo, "status", "--porcelain") == ""
+
+
+def test_merge_in_hides_the_output_of_a_failed_preview(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    other = _branch_from_base(repo, "pr", "pr.txt")
+
+    def failing(*_: object) -> None:
+        raise git.GitError("driver: token")
+
+    monkeypatch.setattr(worktree, "merge_preview", failing)
+    with pytest.raises(worktree.SyncRefused) as refused:
+        worktree.merge_in(_g(repo), other, "merge pr")
+    assert "token" not in str(refused.value)
+
+
 def test_merge_in_refuses_dirty_tracked_files() -> None:
     g, calls = _answering(git.Completed(0, " M base.txt\n", ""))
     with pytest.raises(worktree.SyncRefused):
@@ -134,29 +169,29 @@ def test_merge_in_keeps_an_untracked_file_the_merge_does_not_write(repo: Path) -
     assert (repo / "old" / "kept.txt").read_text() == "untracked\n"
 
 
-def test_merge_in_changes_nothing_and_hides_hook_output_when_a_hook_refuses(repo: Path) -> None:
+def test_merge_in_changes_nothing_and_hides_hook_output_when_a_hook_refuses(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     other = _branch_from_base(repo, "pr", "pr.txt")
     mine = _commit(repo, "mine.txt")
-    hook = repo / ".git" / "hooks" / "commit-msg"
-    hook.parent.mkdir(exist_ok=True)
-    hook.write_text(f"#!/bin/sh\necho {SECRET} >&2\nexit 1\n")
-    hook.chmod(0o755)
+    _hook(repo, "commit-msg", f"echo {SECRET} >&2\nexit 1")
+    (repo / "note.txt").write_text("untracked\n")
+    # 未追跡のファイルとの確かめで求めた衝突の有無を使い、マージした結果を求め直さない
+    monkeypatch.setattr(worktree.git_merge, "merged_tree", lambda *_: pytest.fail("求め直した"))
     with pytest.raises(worktree.SyncRefused) as refused:
         worktree.merge_in(_g(repo), other, "merge pr")
     assert "token" not in str(refused.value) and "終了コード 1" in str(refused.value)
     assert worktree.in_progress(_g(repo)) is None
-    assert _sh(repo, "rev-parse", "HEAD") == mine and _sh(repo, "status", "--porcelain") == ""
+    assert _sh(repo, "rev-parse", "HEAD") == mine and _sh(repo, "status", "--porcelain") == "?? note.txt"
 
 
 @pytest.mark.parametrize("name", ["REVERT_HEAD", "rebase-merge"])
-def test_merge_in_refuses_while_an_operation_is_in_progress(repo: Path, name: str) -> None:
+def test_merge_in_refuses_from_a_subdirectory_while_an_operation_is_in_progress(repo: Path, name: str) -> None:
     left = repo / ".git" / name
     if name.endswith("HEAD"):
         shutil.copy(repo / ".git" / "refs" / "heads" / "main", left)
     else:
         left.mkdir()
     with pytest.raises(worktree.SyncRefused, match=name):
-        worktree.merge_in(_g(repo), "HEAD", "merge")
+        worktree.merge_in(_g(repo / "old"), "HEAD", "merge")
 
 
 def test_refs_are_saved_once_and_deleted_only_while_unmoved(repo: Path) -> None:
@@ -189,7 +224,14 @@ def test_delete_ref_does_not_start_git_without_a_full_sha(sha: str) -> None:
 
 
 def test_save_ref_hides_hook_output() -> None:
-    g, _ = _answering(git.Completed(128, "", f"hook: {SECRET}"))
+    g, _ = _answering(git.Completed(1, "", ""), git.Completed(128, "", f"hook: {SECRET}"))
     with pytest.raises(worktree.SyncRefused) as refused:
         worktree.save_ref(g, "refs/ndf/keep/a", "a" * 40)
     assert "token" not in str(refused.value) and "終了コード 128" in str(refused.value)
+
+
+def test_save_ref_does_not_write_over_a_symbolic_ref() -> None:
+    g, calls = _answering(git.Completed(0, "refs/heads/unborn\n", ""))
+    with pytest.raises(worktree.SyncRefused):
+        worktree.save_ref(g, "refs/ndf/keep/a", "a" * 40)
+    assert [c[0] for c in calls] == ["symbolic-ref"]
