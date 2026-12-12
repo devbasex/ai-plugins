@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import itertools
 import json
 import os
 import re
 import sys
 import unicodedata
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path, PureWindowsPath
 from typing import Any, Optional
 from urllib.parse import unquote
@@ -564,21 +565,26 @@ def tree_digest(root: Path, source: str) -> str:
             groups[rel] = names
     if items:
         raise StoreError.from_items(items)
-    bodies: dict[str, bytes] = {}
-    for rel_dir, names in groups.items():
-        for name, body in zip(names, _read_members(root, source, rel_dir, names)):
-            bodies[f"{rel_dir}/{name}" if rel_dir else name] = body
+    files = sorted(f"{rel_dir}/{name}" if rel_dir else name for rel_dir, names in groups.items() for name in names)
     h = hashlib.sha256()
-    for rel in sorted(bodies):
-        h.update(rel.encode("utf-8") + b"\0" + bodies[rel] + b"\0")
+    # パスの昇順に 1 ファイルずつハッシュへ加え、本文は 1 ファイル分だけ持つ。同じディレクトリのファイルは昇順で
+    # 連続するので、続くファイルの間で親を 1 度だけ開く
+    for rel_dir, group in itertools.groupby(files, key=lambda rel: rel.rpartition("/")[0]):
+        rels = list(group)
+        bodies = iter(rels)
+
+        def add(body: bytes, bodies: Iterator[str] = bodies) -> None:
+            h.update(next(bodies).encode("utf-8") + b"\0" + body + b"\0")
+
+        _read_members(root, source, rel_dir, [rel.rpartition("/")[2] for rel in rels], add)
     return h.hexdigest()
 
 
-def _read_members(root: Path, source: str, rel_dir: str, names: list[str]) -> list[bytes]:
+def _read_members(root: Path, source: str, rel_dir: str, names: list[str], sink: Callable[[bytes], None]) -> None:
     """列挙した後でリンクに差し替わっていても、たどらずに `outside_repo` で止まる。"""
     where = f"{source}/{rel_dir}" if rel_dir else source
     try:
-        return read_dir_beneath(root, where, names)
+        read_dir_beneath(root, where, names, sink)
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENOTDIR):
             raise _path_error(where, "列挙した後でリンクに替わった") from exc

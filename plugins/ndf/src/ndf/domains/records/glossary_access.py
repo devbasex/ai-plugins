@@ -6,7 +6,6 @@ OS ごとの違い（Linux・macOS の ACL、Windows の DACL、ディレクト�
 
 from __future__ import annotations
 
-import contextlib
 import errno
 import os
 import re
@@ -15,10 +14,10 @@ import stat
 import struct
 import sys
 from pathlib import Path
-from collections.abc import Mapping, Sequence
-from typing import Any, NamedTuple, Optional
+from collections.abc import Callable, Mapping, Sequence
+from typing import Any, Optional
 
-from ndf.contracts.worker_paths import ACL_ACCESS
+from ndf.contracts.worker_paths import ACL_ACCESS, has_acl
 
 CREATE_FLAGS = os.O_CREAT | os.O_EXCL | os.O_WRONLY
 
@@ -34,26 +33,30 @@ def open_restricted(path: Path) -> int:
 def read_beneath(root: Path, rel: str) -> bytes:
     """`root` の下の通常ファイルを 1 つ読む。`read_dir_beneath` に 1 つの名前を渡すのと同じ。"""
     *parents, name = Path(rel).parts
-    return read_dir_beneath(root, "/".join(parents), [name])[0]
+    out: list[bytes] = []
+    read_dir_beneath(root, "/".join(parents), [name], out.append)
+    return out[0]
 
 
-def read_dir_beneath(root: Path, rel_dir: str, names: Sequence[str]) -> list[bytes]:
-    """`root` の下のディレクトリ `rel_dir` の中の通常ファイル `names` を、この順に読む。
+def read_dir_beneath(root: Path, rel_dir: str, names: Sequence[str], sink: Callable[[bytes], None]) -> None:
+    """`root` の下のディレクトリ `rel_dir` の中の通常ファイル `names` を、この順に 1 つずつ読んで `sink` へ渡す。
 
     途中のディレクトリもファイルもリンクなら、中身を読まずに `OSError`（`ELOOP` か `ENOTDIR`）。パスを調べてから開き直すと、
     その間に差し替えられたリンクをたどるので、開いた実体そのものを確かめて、そこから読む。親のディレクトリは、同じ
-    ディレクトリのファイルの間で 1 度だけ開く。
+    ディレクトリのファイルの間で 1 度だけ開く。本文は 1 つずつ渡すので、一度に持つのは 1 ファイル分である。
     """
     parts = [p for p in Path(rel_dir).parts if p not in ("", ".")]
     if sys.platform == "win32":
-        return _read_dir_beneath_windows(root, parts, names)
+        _read_dir_beneath_windows(root, parts, names, sink)
+        return
     fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
         for part in parts:
             child = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=fd)
             os.close(fd)
             fd = child
-        return [_read_at(fd, name) for name in names]
+        for name in names:
+            sink(_read_at(fd, name))
     finally:
         os.close(fd)
 
@@ -67,7 +70,7 @@ def _read_at(dfd: int, name: str) -> bytes:
         return f.read()
 
 
-def _read_dir_beneath_windows(root: Path, parts: Sequence[str], names: Sequence[str]) -> list[bytes]:
+def _read_dir_beneath_windows(root: Path, parts: Sequence[str], names: Sequence[str], sink: Callable[[bytes], None]) -> None:
     """Windows: 親から順に、リンクをたどらずに開いて名前を置き換える再解析ポイントでないと確かめ、確かめたハンドルから読む。
 
     開いたハンドルは `FILE_SHARE_DELETE` を許さないので、持っている間は誰も途中の名前を消したり変えたりできない。
@@ -80,12 +83,10 @@ def _read_dir_beneath_windows(root: Path, parts: Sequence[str], names: Sequence[
         for part in parts:
             current = os.path.join(current, part)
             handles.append(_win_checked(k32, current, _FILE_READ_ATTRIBUTES, directory=True))
-        out = []
         for name in names:
             handle = _win_checked(k32, os.path.join(current, name), _GENERIC_READ, directory=False)
             with os.fdopen(_fd_from_handle(handle), "rb") as f:
-                out.append(f.read())
-        return out
+                sink(f.read())
     finally:
         for handle in handles:
             k32.CloseHandle(handle)
@@ -95,8 +96,8 @@ def _win_checked(k32: Any, path: str, desired: int, directory: bool) -> int:
     """Windows: リンクをたどらずに開き、名前を置き換える再解析ポイントでなく、ディレクトリかどうかが `directory` と合うハンドル。"""
     handle = _win_open(k32, path, desired)
     try:
-        info = _win_info(k32, handle)
-        if info.tag & _NAME_SURROGATE or bool(info.attrs & _ATTR_DIRECTORY) is not directory:
+        attrs, tag = _win_attrs(k32, handle)
+        if tag & _NAME_SURROGATE or bool(attrs & _ATTR_DIRECTORY) is not directory:
             raise OSError(errno.ELOOP, "リンクか、種類の違うもの", path)
     except BaseException:
         k32.CloseHandle(handle)
@@ -110,6 +111,10 @@ _DELETE = 0x10000
 _ATTR_DIRECTORY = 0x10
 _ATTR_REPARSE_POINT = 0x400
 _NAME_SURROGATE = 0x20000000  # 再解析ポイントのタグの IsReparseTagNameSurrogate（リンク・ジャンクション）
+# 番号（ファイル ID）を再利用しても別の実体と見分けられるファイルシステム。NTFS の 64 ビットの ID は上位 16 ビットに
+# 再利用の回数（シーケンス番号）を含み、ReFS の 128 ビットの ID（FILE_ID_INFO）は一意である。FAT 系はディレクトリの
+# エントリの位置を ID にして再利用し、作成時刻もファイルトンネリングで前のファイルから引き継ぐので、見分けられない
+_STABLE_ID_FS = ("NTFS", "ReFS")
 
 
 def _win_kernel32() -> Any:
@@ -123,6 +128,7 @@ def _win_kernel32() -> Any:
     k32.GetFileInformationByHandle.argtypes = [ptr, ptr]
     k32.GetFileInformationByHandleEx.argtypes = [ptr, ctypes.c_int, ptr, ulong]
     k32.SetFileInformationByHandle.argtypes = [ptr, ctypes.c_int, ptr, ulong]
+    k32.GetVolumeInformationByHandleW.argtypes = [ptr, ptr, ulong, ptr, ptr, ptr, ctypes.c_wchar_p, ulong]
     return k32
 
 
@@ -137,38 +143,38 @@ def _win_open(k32: Any, path: str, desired: int) -> int:
     return int(handle)
 
 
-class WinInfo(NamedTuple):
-    """Windows のハンドルの属性と、実体を見分ける値。"""
+def _win_attrs(k32: Any, handle: int) -> tuple[int, int]:
+    """Windows: ハンドルの属性と再解析ポイントのタグ（`FILE_ATTRIBUTE_TAG_INFO` の 1 回の呼び出しで得る）。"""
+    import ctypes
 
-    attrs: int
-    volume: int
-    file_id: int
-    created: int
-    tag: int
+    tags = (ctypes.c_ulong * 2)()
+    if not k32.GetFileInformationByHandleEx(handle, 9, tags, ctypes.sizeof(tags)):
+        raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
+    return tags[0], tags[1] if tags[0] & _ATTR_REPARSE_POINT else 0
 
 
-def _win_info(k32: Any, handle: int) -> WinInfo:
-    """Windows: ハンドルの属性と、実体を見分ける値（ボリューム・ファイル ID・作成時刻）、再解析ポイントのタグ。
+def _win_identity(k32: Any, handle: int) -> Optional[dict[str, Any]]:
+    """Windows: 片付けの前に同じ実体かを確かめる値（ファイルシステム・ボリューム・ファイル ID）。
 
-    ファイル ID は、ReFS でも一意な 128 ビットの値（`FILE_ID_INFO`）を使い、取れなければ 64 ビットの値を使う。FAT 系は
-    ファイル ID を再利用するので、作成時刻も合わせて比べる。
+    番号の再利用と見分けられないファイルシステム（`_STABLE_ID_FS` の外）では `None`。作成時刻は、ファイルトンネリングで
+    前のファイルから引き継がれるので、見分ける根拠にしない。
     """
     import ctypes
 
-    info = (ctypes.c_ulong * 13)()  # BY_HANDLE_FILE_INFORMATION（DWORD 13 個）
-    if not k32.GetFileInformationByHandle(handle, info):
-        raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
-    volume, file_id = info[7], (info[11] << 32) | info[12]
-    wide = (ctypes.c_ubyte * 24)()  # FILE_ID_INFO（ボリュームのシリアル番号 8 バイトと、ファイル ID 16 バイト）
-    if k32.GetFileInformationByHandleEx(handle, 18, wide, ctypes.sizeof(wide)):
+    fs = ctypes.create_unicode_buffer(64)
+    if not k32.GetVolumeInformationByHandleW(handle, None, 0, None, None, None, fs, len(fs)) or fs.value not in _STABLE_ID_FS:
+        return None
+    if fs.value == "ReFS":
+        wide = (ctypes.c_ubyte * 24)()  # FILE_ID_INFO（ボリュームのシリアル番号 8 バイトと、ファイル ID 16 バイト）
+        if not k32.GetFileInformationByHandleEx(handle, 18, wide, ctypes.sizeof(wide)):
+            return None
         volume, file_id = int.from_bytes(bytes(wide[:8]), "little"), int.from_bytes(bytes(wide[8:]), "little")
-    attrs, tag = info[0], 0
-    if attrs & _ATTR_REPARSE_POINT:
-        tags = (ctypes.c_ulong * 2)()  # FILE_ATTRIBUTE_TAG_INFO
-        if not k32.GetFileInformationByHandleEx(handle, 9, tags, ctypes.sizeof(tags)):
-            raise ctypes.WinError(ctypes.get_last_error())  # type: ignore[attr-defined]
-        tag = tags[1]
-    return WinInfo(attrs, volume, file_id, (info[2] << 32) | info[1], tag)
+    else:
+        info = (ctypes.c_ulong * 13)()  # BY_HANDLE_FILE_INFORMATION（DWORD 13 個）
+        if not k32.GetFileInformationByHandle(handle, info):
+            return None
+        volume, file_id = info[7], (info[11] << 32) | info[12]
+    return {"fs": fs.value, "dev": volume, "ino": file_id, "birth": None, "uid": None}
 
 
 def _fd_from_handle(handle: int) -> int:
@@ -183,26 +189,26 @@ def _handle_of(fd: int) -> int:
     return msvcrt.get_osfhandle(fd)  # type: ignore[attr-defined]
 
 
-def entry_identity(fd: int) -> dict[str, Any]:
-    """開いた実体を見分ける値（ボリューム・番号・作成時刻・所有者）。片付けの前に、同じ実体かをこれで確かめる。
+def entry_identity(fd: int) -> Optional[dict[str, Any]]:
+    """開いた実体を見分ける値。片付けの前に、同じ実体かをこれで確かめる。見分けられない実体では `None`。
 
-    作成時刻（`birth`）は、番号が再利用された別の実体と見分けるための値で、得られなければ `None` になる。
+    POSIX はボリューム・番号・作成時刻（`birth`）・所有者で、作成時刻は番号が再利用された別の実体と見分けるための値である
+    （得られなければ `None` で、片付けの根拠にしない）。Windows は `_win_identity`。
     """
     if sys.platform == "win32":
-        info = _win_info(_win_kernel32(), _handle_of(fd))
-        return {"dev": info.volume, "ino": info.file_id, "birth": info.created, "uid": None}
+        return _win_identity(_win_kernel32(), _handle_of(fd))
     st = os.fstat(fd)
     return {"dev": st.st_dev, "ino": st.st_ino, "birth": _birth(st, fd, "", _AT_EMPTY_PATH), "uid": st.st_uid}
 
 
-def identity_at(dfd: int, name: str) -> Optional[dict[str, Any]]:
+def temp_identity_at(dfd: int, name: str) -> Optional[dict[str, Any]]:
     """POSIX: `dfd` の中の `name` を、リンクをたどらず、開かずに調べた値（`entry_identity` と同じ形）と、種類。無ければ `None`。
 
     開かないので、読む権限の無い一時ファイルも調べられる。そのほかの理由で調べられなければ `OSError`。
     """
     try:
         st = os.stat(name, dir_fd=dfd, follow_symlinks=False)
-    except FileNotFoundError:
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 無いことを `None` で表す
         return None
     return {
         "dev": st.st_dev,
@@ -244,25 +250,27 @@ def _statx_btime(dfd: int, name: str, flags: int) -> Optional[int]:
 def check_windows(path: Path, ident: Optional[Mapping[str, Any]], delete: bool) -> str:
     """Windows: `path` を調べ、`gone`（無い・記録と違う実体）・`ours`（記録した実体）・`unknown`（確かめられない）を返す。
 
-    リンクをたどらずに開き、ボリューム・ファイル ID・作成時刻が `ident` と一致すれば `ours`。`delete` なら、確かめた
-    ハンドルのまま消す（消せなければ `unknown`）。`ident` が `None`（作成を記録できなかった）なら `unknown` で、消さない。
+    リンクをたどらずに開き、ファイルシステム・ボリューム・ファイル ID が `ident` と一致すれば `ours`。`delete` なら、確かめた
+    ハンドルのまま消す（消せなければ `unknown`）。`ident` が無い・旧い形（`fs` が無い）・番号の再利用と見分けられない
+    ファイルシステムのものは `unknown` で、消さない。
     """
     import ctypes
 
     k32 = _win_kernel32()
     try:
         handle = _win_open(k32, str(path), (_DELETE if delete else 0) | _FILE_READ_ATTRIBUTES)
-    except FileNotFoundError:
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 無いことを `gone` で表す
         return "gone"
     except OSError:  # noqa: NDF401 ファイル: 開けないものは確かめられないので消さない
         return "unknown"
     try:
-        info = _win_info(k32, handle)
-        if info.attrs & (_ATTR_DIRECTORY | _ATTR_REPARSE_POINT):
+        attrs, _ = _win_attrs(k32, handle)
+        if attrs & (_ATTR_DIRECTORY | _ATTR_REPARSE_POINT):
             return "gone"
-        if ident is None:
+        now = _win_identity(k32, handle)
+        if ident is None or now is None or "fs" not in ident:
             return "unknown"
-        if (info.volume, info.file_id, info.created) != (ident["dev"], ident["ino"], ident["birth"]):
+        if (now["fs"], now["dev"], now["ino"]) != (ident["fs"], ident["dev"], ident["ino"]):
             return "gone"
         if not delete:
             return "ours"
@@ -283,7 +291,7 @@ def others_can_rename(dfd: int) -> bool:
         return True
     if stat.S_IMODE(st.st_mode) & 0o022 and not st.st_mode & stat.S_ISVTX:
         return True
-    return sys.platform == "darwin" and _has_acl_darwin(dfd)
+    return sys.platform == "darwin" and has_acl(dfd)
 
 
 def make_private_dir(path: Path) -> None:
@@ -292,61 +300,77 @@ def make_private_dir(path: Path) -> None:
     macOS は、引き継いだ ACL をモードビットで抑えられず、`mkdir` と ACL を外す操作が別になる。そこで、隣に乱数の名前で作って
     ACL を外してから `path` へ名前を変える。ほかの書き込みが、ACL を外す前の `path` を使い始めないためである。
     """
-    if sys.platform == "win32":
-        with contextlib.suppress(FileExistsError):
-            _mkdir_private_windows(path)
-        return
-    if sys.platform != "darwin":
-        with contextlib.suppress(FileExistsError):
-            os.mkdir(path, 0o700)
-        return
     if os.path.lexists(path):
         return
-    staging = path.with_name(f".{path.name}-{secrets.token_hex(16)}")
-    os.mkdir(staging, 0o700)
+    if sys.platform == "win32":
+        _mkdir_private_windows(path)
+    elif sys.platform != "darwin":
+        os.mkdir(path, 0o700)
+    else:
+        staging = path.with_name(f".{path.name}-{secrets.token_hex(16)}")
+        os.mkdir(staging, 0o700)
+        try:
+            set_acl_darwin(staging, None)
+            os.rename(staging, path)  # 既に中身のある `path` があれば失敗し、それを使う
+        finally:
+            _remove_empty_dir(staging)
+
+
+def _remove_empty_dir(path: Path) -> None:
     try:
-        set_acl_darwin(staging, None)
-        os.rename(staging, path)  # 既に中身のある `path` があれば失敗し、それを使う
-    except OSError:
-        with contextlib.suppress(OSError):  # noqa: NDF402 ファイル: 自分が作った空のディレクトリだけを消す
-            os.rmdir(staging)
-        if not os.path.isdir(path):
+        os.rmdir(path)
+    except OSError as exc:  # 名前を変え終えた（無い）か、空でない。どちらも残す
+        if exc.errno not in (errno.ENOENT, errno.ENOTEMPTY, errno.EEXIST):
             raise
 
 
-def open_private_dir(path: Path) -> Optional[int]:
-    """`path` のディレクトリをリンクをたどらずに開き、作成者だけが書けると確かめた記述子を返す。確かめられなければ `None`。
+class PrivateDir:
+    """作成者だけが書けると確かめたディレクトリ。確かめた実体を持ち続け、中の操作をすべてその実体に対して行う。
 
-    確かめた記述子の中にファイルを作れば、確かめた後に名前を差し替えられても、ほかの利用者の書けるディレクトリには作らない。
-    Windows は記述子でディレクトリを開けないので、パスで確かめて `None` でない値（-1）を返す。
+    POSIX は記述子を持ち、`dir_fd` で操作する。Windows は `FILE_SHARE_DELETE` を許さないハンドルを持つので、持っている間は
+    誰もこのディレクトリと親の名前を変えられず、パスはいつも確かめた実体を指す。`close` で放す。
     """
-    if sys.platform == "win32":
-        return -1 if is_private_dir(path) else None
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    except OSError:  # noqa: NDF401 ファイル: 開けないディレクトリは確かめられない
-        return None
-    try:
-        if _is_private_fd(fd):
-            return fd
-    except OSError:  # noqa: NDF401 ファイル: 確かめられないディレクトリは作成者だけのものとみなさない
-        pass
-    os.close(fd)
-    return None
+
+    def __init__(self, path: Path, handle: int) -> None:
+        self.path = path
+        self._handle = handle
+
+    def listdir(self) -> list[str]:
+        return os.listdir(self.path if sys.platform == "win32" else self._handle)
+
+    def open(self, name: str, flags: int, mode: int = 0o600) -> int:
+        """中のファイルを、リンクをたどらずに開く。`O_CREAT` で作るときは、作った時点から作成者だけが開ける。"""
+        if sys.platform == "win32":
+            if flags & os.O_EXCL:  # 作成者だけの DACL を渡して作る（引き継ぐ DACL に頼らない）
+                return _open_restricted_windows(self.path / name)
+            return os.open(self.path / name, flags, mode)
+        return os.open(name, flags | os.O_NOFOLLOW, mode, dir_fd=self._handle)
+
+    def unlink(self, name: str) -> None:
+        if sys.platform == "win32":
+            os.unlink(self.path / name)
+        else:
+            os.unlink(name, dir_fd=self._handle)
+
+    def close(self) -> None:
+        if sys.platform == "win32":
+            _win_kernel32().CloseHandle(self._handle)
+        else:
+            os.close(self._handle)
 
 
-def is_private_dir(path: Path) -> bool:
-    """`path` が作成者だけが書けるディレクトリか。確かめられなければ False（中のファイルを、ほかの利用者が書き換えられた恐れがある）。"""
+def open_private_dir(path: Path) -> Optional[PrivateDir]:
+    """`path` のディレクトリをリンクをたどらずに開き、作成者だけが書けると確かめた `PrivateDir` を返す。確かめられなければ `None`。"""
     try:
         if sys.platform == "win32":
-            return _is_private_windows(path)
+            return _open_private_dir_windows(path)
         fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-        try:
-            return _is_private_fd(fd)
-        finally:
-            os.close(fd)
-    except OSError:  # noqa: NDF401 ファイル: 確かめられないディレクトリは作成者だけのものとみなさない
-        return False
+    except OSError:  # noqa: NDF401 ファイル: 開けないディレクトリは確かめられないので使わない
+        return None
+    if _is_private_fd(fd):
+        return PrivateDir(path, fd)
+    os.close(fd)
+    return None
 
 
 def _is_private_fd(fd: int) -> bool:
@@ -354,26 +378,7 @@ def _is_private_fd(fd: int) -> bool:
     if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) & 0o077:
         return False
     # Linux の ACL は、グループのビットが 0 なら mask も 0 で、ほかの利用者の許可が効かない
-    return not (sys.platform == "darwin" and _has_acl_darwin(fd))
-
-
-def _has_acl_darwin(fd: int) -> bool:
-    import ctypes
-
-    libc = ctypes.CDLL(None, use_errno=True)
-    libc.acl_get_fd_np.restype = ctypes.c_void_p
-    acl = libc.acl_get_fd_np(fd, 0x100)  # ACL_TYPE_EXTENDED
-    if not acl:
-        if ctypes.get_errno() == errno.ENOENT:
-            return False
-        raise OSError(ctypes.get_errno(), "ACL を読めない")
-    try:
-        entry = ctypes.c_void_p()
-        libc.acl_get_entry.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p)]
-        return bool(libc.acl_get_entry(ctypes.c_void_p(acl), 0, ctypes.byref(entry)) == 0)  # ACL_FIRST_ENTRY
-    finally:
-        libc.acl_free.argtypes = [ctypes.c_void_p]
-        libc.acl_free(ctypes.c_void_p(acl))
+    return not (sys.platform == "darwin" and has_acl(fd))
 
 
 def match_access(src: Path, dst: Path, old: os.stat_result) -> None:
@@ -573,19 +578,35 @@ def _mkdir_private_windows(path: Path) -> None:
         k32.LocalFree(sd)
 
 
-def _is_private_windows(path: Path) -> bool:
-    """Windows: 所有者が作成者（か Administrators）で、DACL が作成者だけのもの（継承を止め、中へ引き継ぐ）か。"""
+def _open_private_dir_windows(path: Path) -> Optional[PrivateDir]:
+    """Windows: リンクをたどらずに、名前の変更と削除の共有を許さずに開き、再解析ポイントでないディレクトリで、所有者が
+    作成者（か Administrators）、DACL が作成者だけのもの（継承を止め、中へ引き継ぐ）なら、そのハンドルを持つ `PrivateDir`。"""
+
+    k32 = _win_kernel32()
+    handle = _win_open(k32, str(path), _FILE_READ_ATTRIBUTES | 0x20000)  # READ_CONTROL
+    try:
+        attrs, _ = _win_attrs(k32, handle)
+        if attrs & _ATTR_REPARSE_POINT or not attrs & _ATTR_DIRECTORY or not _is_private_handle(handle):
+            k32.CloseHandle(handle)
+            return None
+    except BaseException:
+        k32.CloseHandle(handle)
+        raise
+    return PrivateDir(path, handle)
+
+
+def _is_private_handle(handle: int) -> bool:
+    """Windows: 開いたハンドルの所有者と DACL を読み、作成者だけのものか。"""
     import ctypes
 
     adv = ctypes.WinDLL("advapi32", use_last_error=True)  # type: ignore[attr-defined]
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)  # type: ignore[attr-defined]
+    adv.GetSecurityInfo.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ulong] + [ctypes.c_void_p] * 5
     sid = _current_sid(adv, k32)
     owner, dacl, sd = ctypes.c_void_p(), ctypes.c_void_p(), ctypes.c_void_p()
     _win_check(
-        adv.GetNamedSecurityInfoW(
-            str(path), _SE_FILE_OBJECT, 0x1 | 0x4, ctypes.byref(owner), None, ctypes.byref(dacl), None, ctypes.byref(sd)
-        ),
-        f"アクセス権を読めない: {path}",
+        adv.GetSecurityInfo(handle, _SE_FILE_OBJECT, 0x1 | 0x4, ctypes.byref(owner), None, ctypes.byref(dacl), None, ctypes.byref(sd)),
+        "アクセス権を読めない",
     )
     try:
         text = _access_sddl(adv, k32, sd, 0x1 | 0x4)

@@ -200,7 +200,7 @@ def test_make_private_on_windows_is_called_before_the_body(tmp_path: Path, monke
     monkeypatch.setattr(acc, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(acc, "_open_restricted_windows", lambda p: os.open(p, acc.CREATE_FLAGS, 0o600))
     monkeypatch.setattr(acc, "_make_private_windows", lambda p: seen.append(p.stat().st_size))
-    # 記録の置き場（fixture で用意済み）と実体の識別は、Linux の上では Windows の API を呼べないので POSIX の値で代える
+    # 記録の保存先（fixture で用意済み）と実体の識別は、Linux の上では Windows の API を呼べないので POSIX の値で代える
     monkeypatch.setattr(acc, "make_private_dir", lambda p: None)
     monkeypatch.setattr(acc, "open_private_dir", lambda p: None)  # 記録は書かない
     monkeypatch.setattr(
@@ -241,7 +241,7 @@ def killed(dest: Path, body: bytes = b"half", scope: str = "gone", start: str | 
     os.write(fd, body)
     os.close(fd)
     log._file.close()
-    log._lock.release()  # プロセスが終わると OS が放す
+    log._close(finished=False)  # プロセスが終わると OS がロックを放す
     _, *rest = log._path.read_text(encoding="ascii").splitlines(keepends=True)
     log._path.write_text(json.dumps({"pid": 111, "scope": scope, "start": start}) + "\n" + "".join(rest), encoding="ascii")
     return tmp
@@ -374,7 +374,7 @@ def test_sweep_temps_removes_the_macos_directory_left_at_any_step(tmp_path: Path
             with pytest.raises(KeyboardInterrupt):
                 log.create(tmp_path / "a.json", True)
     log._file.close()
-    log._lock.release()
+    log._close(finished=False)
     assert any(p.is_dir() for p in tmp_path.iterdir())
     sweep(tmp_path)
     assert list(tmp_path.iterdir()) == [] and records() == []
@@ -404,7 +404,7 @@ def test_read_beneath_on_windows_refuses_a_link_on_the_way_and_reads_from_the_ch
     monkeypatch.setattr(acc, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(acc, "_win_kernel32", lambda: k32)
     monkeypatch.setattr(acc, "_win_open", lambda k, path, desired: seen.append(Path(path).name) or len(seen))
-    monkeypatch.setattr(acc, "_win_info", lambda k, h: acc.WinInfo(0x10 if seen[h - 1] == "d" else 0, 1, h, 0, tags.get(seen[h - 1], 0)))
+    monkeypatch.setattr(acc, "_win_attrs", lambda k, h: (0x10 if seen[h - 1] == "d" else 0, tags.get(seen[h - 1], 0)))
     monkeypatch.setattr(acc, "_fd_from_handle", lambda h: os.open(tmp_path / "d" / "f", os.O_RDONLY))
     if opened is None:
         assert acc.read_beneath(tmp_path, "d/f") == b"x" and seen == ["d", "f"]
@@ -533,7 +533,7 @@ def test_a_failed_cleanup_keeps_the_original_error_and_removes_the_rest(tmp_path
 def as_macos(monkeypatch: pytest.MonkeyPatch) -> None:
     for module in (acc, temps):
         monkeypatch.setattr(module, "sys", SimpleNamespace(platform="darwin"))
-    monkeypatch.setattr(acc, "_has_acl_darwin", lambda fd: False)  # Linux には acl_get_fd_np が無い
+    monkeypatch.setattr(acc, "has_acl", lambda fd: False)  # Linux の上では macOS の ACL を読めない
     monkeypatch.setattr(temps, "_process_start", lambda pid: None)  # Linux では macOS の sysctl を呼べない
 
 
@@ -639,11 +639,10 @@ def test_sweep_temps_reads_the_records_once_for_many_directories(tmp_path: Path,
     for d in dirs:
         d.mkdir()
     tmps = [killed(d / "x.json") for d in dirs]
-    own = temps._write_log_dir(prepare=True)
-    real, calls = os.listdir, []
-    monkeypatch.setattr(os, "listdir", lambda p=".": (calls.append(Path(p)), real(p))[1])
-    temps.sweep_temps([(real(d), d) for d in dirs])
-    assert calls.count(own) == 1 and not any(t.exists() for t in tmps)
+    real, calls = acc.PrivateDir.listdir, []
+    monkeypatch.setattr(acc.PrivateDir, "listdir", lambda own: (calls.append(own), real(own))[1])
+    temps.sweep_temps([(os.listdir(d), d) for d in dirs])
+    assert len(calls) == 1 and not any(t.exists() for t in tmps)
 
 
 def test_macos_keeps_a_file_that_another_user_put_in_the_directory_before_the_acl_was_removed(
@@ -707,7 +706,85 @@ def test_read_dir_beneath_on_windows_opens_the_parents_once_for_many_files(tmp_p
     monkeypatch.setattr(acc, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(acc, "_win_kernel32", lambda: SimpleNamespace(CloseHandle=lambda h: None))
     monkeypatch.setattr(acc, "_win_open", lambda k, path, desired: seen.append(path) or len(seen))
-    monkeypatch.setattr(acc, "_win_info", lambda k, h: acc.WinInfo(0x10 if h == 1 else 0, 1, h, 0, 0))
+    monkeypatch.setattr(acc, "_win_attrs", lambda k, h: (0x10 if h == 1 else 0, 0))
     monkeypatch.setattr(acc, "_fd_from_handle", lambda h: os.open(seen[h - 1], os.O_RDONLY))
-    assert acc.read_dir_beneath(tmp_path, "d", ["f", "g"]) == [b"f", b"g"]
+    got: list[bytes] = []
+    acc.read_dir_beneath(tmp_path, "d", ["f", "g"], got.append)
+    assert got == [b"f", b"g"]
     assert [Path(p).name for p in seen] == ["d", "f", "g"]
+
+
+def test_sweep_temps_keeps_reading_the_records_it_checked_even_if_the_directory_is_swapped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """確かめた後に記録の保存先の名前を差し替えられても、確かめた実体の記録だけを読む。"""
+    other = tmp_path / "other"
+    other.mkdir()
+    killed(other / "x.json")
+    victim = tmp_path / temps.temp_name()
+    victim.write_text("mine", encoding="utf-8")
+    own = temps._write_log_dir(prepare=True)
+    (name,) = [p.name for p in own.iterdir() if p.suffix == ".jsonl"]
+    dfd = os.open(tmp_path, os.O_RDONLY)
+    try:
+        ident = {k: v for k, v in acc.temp_identity_at(dfd, victim.name).items() if k != "mode"}
+    finally:
+        os.close(dfd)
+    forged = json.dumps({"pid": 1, "scope": None}) + "\n"
+    forged += json.dumps({"dir": str(tmp_path), "key": list(temps._dir_key(tmp_path)), "name": victim.name, "id": ident}) + "\n"
+    real = temps._lock_record
+
+    def swap_then_lock(pinned: acc.PrivateDir, lock: str) -> int | None:
+        if not (own.parent / "moved").exists():
+            own.rename(own.parent / "moved")
+            own.mkdir(mode=0o700)
+            (own / name).write_text(forged, encoding="ascii")
+        return real(pinned, lock)
+
+    monkeypatch.setattr(temps, "_lock_record", swap_then_lock)
+    sweep(tmp_path)
+    assert victim.read_text(encoding="utf-8") == "mine"
+
+
+def test_sweep_temps_keeps_files_of_a_record_written_before_the_birth_time_was_recorded(tmp_path: Path) -> None:
+    """作成時刻を書く前の形の記録（`gen` を持ち `birth` を持たない）は、止まらずに読み、削除の根拠にしない。"""
+    tmp = killed(tmp_path / "x.json")
+    record = next(p for p in records() if p.suffix == ".jsonl")
+    lines = [json.loads(line) for line in record.read_text(encoding="ascii").splitlines()]
+    for line in lines[1:]:
+        if line.get("id"):
+            line["id"] = {"dev": line["id"]["dev"], "ino": line["id"]["ino"], "gen": None, "uid": line["id"]["uid"]}
+    record.write_text("".join(json.dumps(line) + "\n" for line in lines), encoding="ascii")
+    sweep(tmp_path)
+    assert tmp.exists() and records()
+
+
+class FakeVolume:
+    """`_win_identity` が呼ぶ kernel32 の関数の代わり。"""
+
+    def __init__(self, fs: str) -> None:
+        self.fs = fs
+
+    def GetVolumeInformationByHandleW(self, handle, name, size, serial, length, flags, fs, fs_size) -> int:  # noqa: N802
+        fs.value = self.fs
+        return 1
+
+    def GetFileInformationByHandle(self, handle, info) -> int:  # noqa: N802
+        info[7], info[11], info[12] = 5, 1, 2
+        return 1
+
+
+@pytest.mark.parametrize(("fs", "ino"), [("NTFS", (1 << 32) | 2), ("FAT32", None), ("exFAT", None)])
+def test_win_identity_gives_no_identity_on_a_file_system_that_reuses_file_ids(fs: str, ino: int | None) -> None:
+    got = acc._win_identity(FakeVolume(fs), 1)
+    assert (got and got["ino"]) == ino
+
+
+@pytest.mark.parametrize("ident", [None, {"dev": 5, "ino": 7, "gen": None, "uid": None}])
+def test_check_windows_does_not_trust_a_record_without_the_file_system(monkeypatch: pytest.MonkeyPatch, ident) -> None:
+    """作れたと記録できなかったものと、旧い形の記録（`fs` が無い）は、止まらずに `unknown` にして消さない。"""
+    monkeypatch.setattr(acc, "_win_kernel32", lambda: SimpleNamespace(CloseHandle=lambda h: None))
+    monkeypatch.setattr(acc, "_win_open", lambda k, path, desired: 1)
+    monkeypatch.setattr(acc, "_win_attrs", lambda k, h: (0, 0))
+    monkeypatch.setattr(acc, "_win_identity", lambda k, h: {"fs": "NTFS", "dev": 5, "ino": 7, "birth": None, "uid": None})
+    assert acc.check_windows(Path("x"), ident, delete=True) == "unknown"

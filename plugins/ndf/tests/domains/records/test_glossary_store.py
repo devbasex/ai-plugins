@@ -647,11 +647,11 @@ def test_tree_digest_stops_when_a_path_becomes_a_link_after_the_listing(tmp_path
     base = make_store(tmp_path, {"c": "C"}, [("c", "a.json", body("a"))])
     real = gs.read_dir_beneath
 
-    def swap(root: Path, rel_dir: str, names: list[str]) -> list[bytes]:
+    def swap(root: Path, rel_dir: str, names: list[str], sink) -> None:
         if not (base / rel).is_symlink():
             (base / rel).rename(tmp_path / "moved")
             (base / rel).symlink_to(tmp_path / "moved")
-        return real(root, rel_dir, names)
+        real(root, rel_dir, names, sink)
 
     monkeypatch.setattr(gs, "read_dir_beneath", swap)
     with pytest.raises(gs.StoreError) as err:
