@@ -473,6 +473,11 @@ def copy_dup_extract() -> str:
     return str(_table()["document"][COPY_DUP]["extract"])
 
 
+def copy_dup_extract_each() -> str:
+    """`copy_dup_extract` の前に、区切りの行（環境変数 `S`）で状態を戻す規則を足したプログラム。複数の本文を 1 回の awk で抜き出す。"""
+    return str(_table()["document"][COPY_DUP]["restart"]) + copy_dup_extract()
+
+
 def fixer_copy_dup(commit: str, decl: CopyDupDecl) -> str:
     """設定したプロジェクトで修正担当への指示に足す、copy-dup の関数の指摘を直すときに `commit` の README のセクションを読ませる項目（#5233）。"""
     values = {"commit": commit, "extract": copy_dup_extract(), **decl._asdict()}

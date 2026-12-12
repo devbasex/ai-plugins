@@ -427,6 +427,8 @@ _OTHER_SECTION = _OLD.replace("前置き".encode(), "変えた前置き".encode(
 _NEW = _OLD.replace(b"old", b"new")
 # 修正担当に打たせる awk は Setext 見出しで止まらず、複数行の HTML コメントを出さない（PR 5710 の r3-1・r3-2）
 _SETEXT = "## 規則\n\n手順\n\n補足\n----\n\nold\n\n## 別\n".encode()
+# 閉じないフェンスと改行の無い末尾で終わる本文（1 回の awk で続けて読む次の本文へ、途中の状態を持ち越さない。PR 5710 の r5-1）
+_UNCLOSED = "## 規則\n\n手順\n\n```\nold".encode()
 _COMMENTED = "## 規則\n\n<!--\nold\n-->\n手順\n\n## 別\n".encode()
 
 
@@ -445,6 +447,8 @@ _COMMENTED = "## 規則\n\n<!--\nold\n-->\n手順\n\n## 別\n".encode()
         # 修正担当が読む出力が変わったかだけで決める（PR 5710 の r3-1・r3-2）
         (_README_A, _README_B, [_SETEXT, _SETEXT.replace(b"old", b"new")], False),
         (_README_A, _README_B, [_COMMENTED, _COMMENTED.replace(b"old", b"new")], True),
+        (_README_A, _README_B, [_UNCLOSED, _UNCLOSED + b"\n"], True),
+        (_README_A, _README_B, [_UNCLOSED, b"x"], False),  # 新しい README にだけセクションが無い
         (_README_A, _README_B, [None, None], False),
         (_README_A, _README_B, [b"x", b"y"], False),  # セクションが無い
         (_README_A, None, None, False),

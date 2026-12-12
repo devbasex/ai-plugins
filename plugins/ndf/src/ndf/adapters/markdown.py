@@ -7,12 +7,17 @@ Markdown の解析は markdown-it-py、コードの字句は pygments だけが�
 - `atx_headings` は文書の最上位の ATX の見出し（`## 題`）を返す。コードブロックと引用の中の `#` は見出しにしない
 - `gfm_tables` は文書の最上位の GFM の表を、見出しの欄と行ごとの欄の文で返す
 - `mask_comments` はコードの行のコメントを同じ幅の空白に置き換える
+- `awk_sections` は、ほかへ渡すコマンドと同じ awk のプログラムでセクションを抜き出す（解析の規則は渡されたプログラムが持つ）
 """
 
 from __future__ import annotations
 
+import os
+import subprocess
+import uuid
+from collections.abc import Sequence
 from functools import lru_cache
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
@@ -168,3 +173,18 @@ def mask_comments(lines: list[str], suffix: str) -> list[str]:
         out.append(masked[pos : pos + len(line)])
         pos += len(line) + 1
     return out
+
+
+def awk_sections(bodies: Sequence[bytes], heading: str, program: str) -> Optional[list[bytes]]:
+    """本文ごとに、見出しの行 `heading` のセクションを `program` で抜き出した出力（セクションが無ければ空）。awk を起動できないか
+    失敗すれば None。見出しは環境変数 `H`、本文の間に挟む区切りの行は `S` で渡す。`program` は区切りの行をそのまま出し、次の本文を
+    最初の状態から読む。awk の起動は本文がいくつあっても 1 回である（PR 5710 の r5-1・r5-2）。"""
+    mark = f"ndf-next-body-{uuid.uuid4()}"
+    # 末尾に改行の無い本文にだけ改行を補い、区切りを独立した行にする（awk の出力は末尾の改行の有無で変わらない）
+    text = f"{mark}\n".encode().join(b if not b or b.endswith(b"\n") else b + b"\n" for b in bodies)
+    env = {**os.environ, "H": heading, "S": mark}
+    try:
+        done = subprocess.run(["awk", program], input=text, env=env, capture_output=True, check=False)
+    except OSError:  # noqa: NDF401 外部コマンド: 抜き出せなかったことを None で返し、扱いは呼ぶ側が決める
+        return None
+    return done.stdout.split(f"{mark}\n".encode()) if done.returncode == 0 else None
