@@ -13,7 +13,7 @@ from typing import Any, Callable, ContextManager, NamedTuple, Optional, Protocol
 
 from ndf.core import places, tracker
 from ndf.domains import tickets
-from ndf.domains.crossreview import drive_mvv, journal, leftover, report_decide, store, threads
+from ndf.domains.crossreview import drive_mvv, journal, leftover, leftover_decide, report_decide, store, threads
 
 log = logging.getLogger(__name__)
 
@@ -182,3 +182,31 @@ def _main_of_cwd() -> Optional[Path]:
         return places.main_dir(Path.cwd())
     except (places.PlaceError, OSError):  # noqa: NDF401 外部コマンド: 決められなければ呼び手が起票を見送り、注意に出す
         return None
+
+
+def _reusable_record(reused: bool, data: Mapping[str, Any], now: str, filer: Filer) -> tuple[bool, Optional[str]]:
+    """公開済みの記録を再利用できるかと、再利用するときに注意へ足す起票の見送りの理由。"""
+    previous = data.get(report_decide.COMMENT_KEY)
+    if not (reused and isinstance(previous, str) and data.get(report_decide.PUBLISHED_KEY) == now):
+        return False, None
+    return _without_refiling(data, filer)
+
+
+def _without_refiling(data: Mapping[str, Any], filer: Filer) -> tuple[bool, Optional[str]]:
+    """公開済みの記録を、起票の打ち直しのために公開し直さずに使えるかと、起票の見送りの理由。"""
+    # 起票に失敗するか起票を見送った指摘があれば、同じ状態でも公開し直して起票を打ち直す。今も同じ理由か同じ設定
+    # （起票先が GitHub でない）で見送るだけなら、公開済みの記録を使う。リモートの確認は、起票先の設定が github で、
+    # 前回の見送りが設定によるものでないときだけにする（ほかは公開の中で確認する。#3780）
+    rows = leftover.candidates(data)
+    if not (rows or leftover.unrecorded_urls(data)):
+        return True, None
+    if leftover.SKIPPED not in data:
+        # 起票の記録へ書けていない URL があれば、行に失敗が無くても公開し直して書き直す
+        return not (leftover.unrecorded_urls(data) or any(leftover_decide.Filed.ERROR in row for row in rows)), None
+    skipped = data[leftover.SKIPPED]
+    main = filer.locate()
+    primary, note = leftover.primary_of(main)
+    if primary not in leftover.FILING:
+        return note == skipped, skipped
+    # 設定が変わって起票できるようになった打ち直しは、確認せずに公開し直す
+    return skipped not in (None, leftover.UNDECLARED) and _filing_target(data, main)[1] == skipped, skipped

@@ -10,7 +10,7 @@ import hashlib
 import json
 import os
 import stat
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple, Optional
@@ -117,11 +117,12 @@ def _tracked_blobs(g: git.Git, commit: str, paths: Sequence[str]) -> dict[str, s
     return {p: oid for mode, kind, oid, p in g.tree_entries(commit, *paths) if kind == "blob" and mode in git.REGULAR_MODES}
 
 
-def brief_docs(g: git.Git, worktree: Path, base: str, args: BriefArgs, warnings: Optional[list[str]] = None) -> Docs:
+def brief_docs(g: git.Git, worktree: Path, base: str | Callable[[], str], args: BriefArgs, warnings: Optional[list[str]] = None) -> Docs:
     """`--issue` の番号の文書と `--design-doc` のパスを集め、範囲と承認済みかを確かめる。
 
     実装の PR は、マージ先との merge-base と HEAD で blob が同じ文書だけを承認済みとして渡す（違えば `skipped`）。
     設計の PR は設計書そのものがレビューの対象なので確かめない。候補が空なら git を起動しない。
+    `base` が関数なら、比べる文書があるときにだけ呼ぶ（取得に通信が要る呼び手が、不要な通信をしない）。
     """
     auto_req, auto_design = _auto_candidates(worktree, args.issues, warnings)
     explicit = [_explicit(worktree, rel) for rel in args.design_docs]
@@ -140,8 +141,8 @@ def brief_docs(g: git.Git, worktree: Path, base: str, args: BriefArgs, warnings:
     if warnings is not None:
         warnings += [f"{DOC_OUTSIDE}: {p}" for p in inside if p not in tracked]
     skipped: list[str] = []
-    if not args.design_pr:
-        origin = _tracked_blobs(g, g.merge_base(base, "HEAD"), kept)
+    if kept and not args.design_pr:
+        origin = _tracked_blobs(g, g.merge_base(base if isinstance(base, str) else base(), "HEAD"), kept)
         skipped = [p for p in kept if origin.get(p) != tracked[p]]
         if warnings is not None:
             warnings += [f"{DOC_CHANGED_BY_PR}: {p}" for p in skipped]

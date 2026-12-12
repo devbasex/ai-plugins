@@ -873,6 +873,16 @@ def test_open_existing_subdir_opens_without_creating_or_following_a_link(workdir
     assert not (d / "none").exists()
 
 
+def test_create_file_unshared_makes_and_deletes_nothing_where_others_can_replace_it(tmp_path, monkeypatch):
+    with worker_paths.open_workdir(tmp_path) as wd:
+        tmp_path.chmod(0o777)
+        with monkeypatch.context() as m, pytest.raises(worker_paths.EntryUnsafe):
+            m.setattr(worker_paths, "_make_tmp_dir", lambda wd: pytest.fail("一時ディレクトリを作った"))
+            worker_paths.create_file(wd, "a.md", b"one", unshared=True)
+        tmp_path.chmod(0o1777)
+        assert worker_paths.create_file(wd, "a.md", b"one", unshared=True) is True
+
+
 def test_create_file_creates_only_when_the_name_is_empty(tmp_path):
     d = tmp_path / "w"
     d.mkdir()

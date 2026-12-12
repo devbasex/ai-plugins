@@ -388,7 +388,7 @@ def _run_fixer_child(spec: agents.Launch, held: _Held, launch: Launcher) -> agen
 class FixedAt(NamedTuple):
     """修正担当を起動したときの条件。`mvv` は MVV の識別子（前の起動が残した結果では、どの MVV での結果か決められないので None）、
     `design_pr` は設計の PR か（設計の不足の見送りを認めない。#5304 の決定 6）、`design_docs` は承認済みの設計として渡した文書のパス
-    （空なら設計の不足の見送りを認めない。駆動の外の `merge_fix` は渡した文書が分からないので空）。"""
+    （空なら設計の不足の見送りを認めない）。起動したラウンドの記録（`rd.designs_given`）から読む。"""
 
     mvv: Optional[str] = None
     design_pr: bool = False
@@ -420,22 +420,32 @@ def take_fix(
     """修正の結果をジャーナルへ読み込む。結果ファイルは呼び手が状態ファイルへ書いてから `consume` で移す。`handed` はその修正担当へ
     渡した足すべき内容（None なら今回の `--findings`。前の起動が残した結果は `rd.fixer_handed` で選ぶ）。"""
     design_pr = run.brief.design_pr
-    at = FixedAt(mvv, design_pr, tuple(p for p, _ in fix_brief.approved_designs(run.brief)))
+    designs = rd.designs_given(store.last_round(run.data))
+    at = FixedAt(mvv, design_pr, tuple(designs))
     fix = _fix_record(run.journal, run.ref, path, run.cfg.handed if handed is None else handed, round_no, at)
     if replaced := run.journal.replaced:
         # 注意は PR のコメントにも載るので、指摘の番号だけを書く
         how = REFUSED_GAP if design_pr else ASKED_GAP
         run.note(round_no, run.cfg.fixer, how, f"round {round_no} の指摘 {'・'.join(replaced)}: {how}")
-    _mark_public_decisions(run)
+    _mark_public_decisions(run, designs)
     return fix
 
 
-def _mark_public_decisions(run: FixRun) -> None:
-    """設計の不足の行に、PR へ書いてよい設計の決定の参照を残す。修正担当へ渡した文書（`run.brief`）の、公開済みの HEAD にある本文の
+def _note_designs(run: FixRun) -> None:
+    """修正担当へ渡す承認済みの設計を、起動の前にラウンドの記録へ書いて保存する。結果を書いた後に中断しても、再開と `merge-fix` が、
+    結果を読み込む起動の引数でなく、渡した設計で結果を照らせるようにする（PR 5722 の r2-6）。"""
+    last, given = store.last_round(run.data), dict(fix_brief.approved_designs(run.brief))
+    if rd.designs_given(last) != given:
+        last[rd.DESIGNS_GIVEN] = given
+        run.data[store.FINDINGS] = list(run.journal.rows.values())
+        store.write_object(run.ref.path, run.data)
+
+
+def _mark_public_decisions(run: FixRun, blobs: Mapping[str, str]) -> None:
+    """設計の不足の行に、PR へ書いてよい設計の決定の参照を残す。修正担当へ渡した文書（`blobs`）の、公開済みの HEAD にある本文の
     見出しだけと照らす（作業場所のファイルの見出しは、まだ公開していないことがある）。照らす行があるときだけ git を 1 回起動する。
     一致しなかった行にも None を残し、後の結果の読み込みで照らし直さない。"""
     new = [r for r in run.journal.rows.values() if report_decide.is_design_gap(r) and report_decide.DESIGN_PUBLIC not in r]
-    blobs = dict(run.brief.docs.blobs)
     if not new or not blobs:
         return
     try:
@@ -471,7 +481,8 @@ def merge_fix(state_dir: Path, pr: int, path: Path, handed: Sequence[fin.Handed]
         rounds.append({"round": 1})
     round_no = rounds[-1].get("round") or len(rounds)
     journal = FindingJournal(store.list_of(data, store.FINDINGS))
-    rounds[-1]["fix"] = _fix_record(journal, ref, path, rd.fixer_handed(rounds[-1], handed), round_no)
+    at = FixedAt(design_docs=tuple(rd.designs_given(rounds[-1])))
+    rounds[-1]["fix"] = _fix_record(journal, ref, path, rd.fixer_handed(rounds[-1], handed), round_no, at)
     data[store.FINDINGS] = list(journal.rows.values())
     store.write_object(ref.path, data)
     consume(path, round_no)
@@ -496,6 +507,7 @@ def run_fixer(
     if extra.tests_only:
         open_, handed = (), ()
     prompt = _fix_prompt(run, open_, handed, result_path, extra)
+    _note_designs(run)
     status, how = _launch_fixer(run, round_no, prompt, result_path, launch)
     _save_session(run)
     if not result_path.is_file():

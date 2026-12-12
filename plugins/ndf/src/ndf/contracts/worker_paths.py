@@ -325,7 +325,7 @@ def read_file(wd: WorkDir, name: str, *, owned: bool = False) -> Optional[str]:
         raise EntryUnreadable(name, str(e)) from None
 
 
-def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = False) -> Optional[bytes]:
+def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = False, limit: int = -1) -> Optional[bytes]:
     """名前のファイルを元のバイト列で読む。無ければ None。
 
     開いた記述子を確かめ、同じ記述子から読むので、確かめの後に名前を差し替えられても読むのは確かめた inode である。
@@ -338,6 +338,7 @@ def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = F
     所属の判定（全件の列挙）は開いた記述子で 1 回だけ行う。開く前に無い名前は、開かずに None を返す。
     `trusted` は先に `check_unshared(wd)` を呼んで使う。確かめた項目と開く項目が同じであることは、その検査（`wd` の中の名前を
     ほかの利用者が作れず、差し替えられない）が支える。
+    `limit` を渡せば、先頭からそのバイト数までしか読まない。
     """
     if trusted:
         before = entry_state(wd, name)
@@ -351,7 +352,7 @@ def read_bytes(wd: WorkDir, name: str, *, owned: bool = False, trusted: bool = F
     try:
         _check_opened(fd, name, owned=owned, trusted=trusted)
         with os.fdopen(fd, "rb", closefd=False) as f:
-            return f.read()
+            return f.read(limit)
     except OSError as e:
         raise EntryUnreadable(name, e.strerror or str(e)) from None
     finally:
@@ -418,15 +419,19 @@ def _publish_lock(wd: WorkDir, name: str) -> None:
         _clean_tmp(wd, tmp_fd, tmp, owned, created=created, published=True)
 
 
-def create_file(wd: WorkDir, name: str, data: bytes, *, owner_only: bool = False) -> bool:
+def create_file(wd: WorkDir, name: str, data: bytes, *, owner_only: bool = False, unshared: bool = False) -> bool:
     """`name` が無いときだけ `data` のファイルを作る。作れば真、名前が埋まっていれば何も変えずに偽。
 
     私有の一時ディレクトリに書いてから `os.link` で公開する（既にある名前を上書きしない）。公開の前に親から継いだ拡張 ACL を外し、
     アクセス権は作成のときの umask に従う（コミット済みの内容へ戻すファイルを、ほかの追跡ファイルと同じ権限で作るため。#4735）。
     `owner_only` なら、公開の前に所有者だけが読み書きできる権限（0600）にする（`write_file` の `owner_only` と同じ。要求仕様書の
     写しを、利用者のファイルを上書きせずに作るため。PR 5371 の r12-1）。
+    `unshared` なら、公開した名前をほかの利用者が差し替えられる場所では、公開せずに `EntryUnsafe`（`shared`）で止める。一時
+    ディレクトリを作る前に確かめ、止めるときは何も作らず何も消さない（作ってから片付けると、差し替えられた別のものを消しうる）。
     """
     _check_name(name)
+    if unshared:
+        check_unshared(wd, own=True)
     tmp, tmp_fd = _make_tmp_dir(wd)
     owned: Optional[os.stat_result] = None
     created = False

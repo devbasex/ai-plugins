@@ -98,8 +98,16 @@ def test_a_design_gap_without_its_basis_is_a_deferral_without_a_reason_and_stays
 
 @pytest.mark.parametrize(
     ("docs", "decision"),
-    [((), DECISION), (DOCS, "顧客甲のための決定"), (DOCS, "other.md: セクション A"), (DOCS, "doc.md")],
-    ids=["no-design", "free-text", "another-document", "no-heading"],
+    [
+        ((), DECISION),
+        (DOCS, "顧客甲のための決定"),
+        (DOCS, "other.md: セクション A"),
+        (DOCS, "doc.md"),
+        (DOCS, "doc.md.bak: セクション A"),
+        (DOCS, "doc.md補足: セクション A"),
+        (DOCS, "doc.md 補足.md: セクション A"),
+    ],
+    ids=["no-design", "free-text", "another-document", "no-heading", "longer-name", "japanese-name", "spaced-name"],
 )
 def test_a_design_gap_that_names_no_given_design_is_not_settled(docs: tuple[str, ...], decision: str) -> None:
     """承認済みの設計を渡していない起動と、渡した文書の決定を挙げない応答は、理由の無い見送りの欠けにして収束させない。"""
@@ -286,9 +294,9 @@ def test_a_reference_that_is_not_public_is_looked_up_only_once() -> None:
             reads.append(ids)
             return ["# セクション A\n".encode()]
 
-    run = SimpleNamespace(journal=held, g=Pinned(), brief=fix_brief.BriefInput(fix_brief.Docs((), DOCS, {"doc.md": "a" * 40})))
+    run = SimpleNamespace(journal=held, g=Pinned())
     for _ in range(2):
-        fixer._mark_public_decisions(run)  # type: ignore[arg-type]
+        fixer._mark_public_decisions(run, {"doc.md": "a" * 40})  # type: ignore[arg-type]
     assert reads == [("a" * 40,)] and row[report_decide.DESIGN_PUBLIC] is None
     assert "無い見出し" not in report_decide._finding_rows([row])[-1]
 
@@ -438,3 +446,31 @@ def test_the_state_file_keeps_the_private_text(wt: Path, tmp_path: Path, capsys,
     _run(capsys, monkeypatch, fake, wt)
     [row] = store.read_object(store.state_pr(fake.state_dir, PR).path)["findings"]
     assert (row["text"], row["reason"], row["design_missing"]) == PRIVATE[:1] + (REASON, MISSING)
+
+
+# --- 修正担当へ渡した設計の記録 -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("taken_by", ["merge-fix", "resume"])
+def test_a_result_taken_later_is_checked_against_the_designs_given_to_that_fixer(
+    wt: Path, tmp_path: Path, capsys, monkeypatch, taken_by: str
+) -> None:
+    """PR 5722 の r2-6: 修正担当が結果を書いた後に中断しても、結果は起動したときに渡した設計で照らす。結果を読み込む起動が
+    設計を渡していなくても（`merge-fix`、`--issue` を省いた再開）、有効な設計の不足を理由の無い見送りにしない。"""
+    fake = Fake(tmp_path / "st", {"codex": [[CRITICAL], []], "kiro": [[], []]}, decide=lambda fid: GAP)
+
+    def interrupted(*args: Any, **named: Any) -> None:
+        raise _Interrupted
+
+    with monkeypatch.context() as m:
+        _brief_doc(m, wt)
+        m.setattr(fixer, "take_fix", interrupted)
+        with pytest.raises(_Interrupted):
+            _run(capsys, monkeypatch, fake, wt)
+    if taken_by == "merge-fix":
+        ref = store.state_pr(fake.state_dir, PR)
+        fixer.merge_fix(fake.state_dir, PR, store.fix_result_path(fake.state_dir, ref))
+    else:
+        _run(capsys, monkeypatch, fake, wt)
+    [row] = _state(fake.state_dir)["findings"]
+    assert (row["outcome"], row.get("defer"), row["design_decision"]) == (fin.SKIPPED, md.DEFER_DESIGN_GAP, DECISION)
