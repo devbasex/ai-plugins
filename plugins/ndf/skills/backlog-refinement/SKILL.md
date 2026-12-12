@@ -106,7 +106,7 @@ allowed-tools:
 | 2C | 順位を算出する | しない | なし（記録だけ） |
 | 3 | 反映する | 依存の無いものだけ割る | あり |
 
-**ブランチ戦略の設定と実際の使い方のずれも見る。** `ndf project branch-strategy measure` を打ち、`values` が `.ndf/project.json` の `branch_strategy` と違うキーがあれば、キー・根拠（`evidence`）・更新の案を完了報告へ載せる。設定を変えるかは利用者の設定の書き換え（共通原則 C7）なので、案として示し、自分では書き換えない（手順は `development-workflow` の [references/project-analysis.md](../development-workflow/references/project-analysis.md) の「ブランチ戦略の設定」）。
+**ブランチ戦略の設定と実際の使い方のずれも見る。** `ndf project branch-strategy measure` を打ち、`values` が `.ndf/project.json` の `branch_strategy` と違うキーがあれば、キー・根拠（`evidence`）・更新の案を完了報告へ載せる。設定を変えるかはブランチ運用の方針で、このリファインメントの範囲の外なので、案として示し、自分では書き換えない（手順は `development-workflow` の [references/project-analysis.md](../development-workflow/references/project-analysis.md) の「ブランチ戦略の設定」）。
 
 **手順 1 で対象が 0 件なら、そこで飛ばす。** 飛ばしたことを報告へ残す。
 

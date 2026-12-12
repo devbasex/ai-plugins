@@ -154,7 +154,7 @@ def resume_hold(root: Path, git: Git, record: MigrateRecord, approvals: Approval
     """もう一度実行するとき、残りを書き終えるまで、記録の文書の承認の行と、記録のコミットに載せた設定の書き換えの根拠の行を
     まとめて拒否の記録と排他する。（手元へ反映しない設定のパス, 今も承認がある文書の行）を渡す。
 
-    設定は、承認ゲートでこの差分を人が見ると今も確かめられるか、移行の前のコミットの設定への個別の承認が今もあるときだけ反映する（C7）。"""
+    設定は、承認ゲートでこの差分を人が見ると今も確かめられるか、移行の前のコミットの設定への個別の承認が今もあるときだけ反映する。"""
     rel = issues_refs.settings_rel_of(root)
     settled = not record.settings or approvals.gate
     need: Optional[RowRef] = None

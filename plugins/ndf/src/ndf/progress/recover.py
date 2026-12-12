@@ -689,7 +689,10 @@ def add_parser(sub: "argparse._SubParsersAction[argparse.ArgumentParser]") -> No
     p.add_argument("--answer", help="回答の文（初めての回答で要る。記録済みの回答を続けるときは省ける）")
     p.add_argument("--by", required=True, help="回答した人")
     p.add_argument(
-        "--via", required=True, choices=run_failed.VIAS, help="回答を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）"
+        "--via",
+        required=True,
+        choices=run_failed.VIAS,
+        help="回答を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト、ai: 問わずに AI が選んだ）",
     )
     p.add_argument("--answer-id", dest="answer_id", help="質問のリクエストの ID（--via lane のとき）")
     command.add_cwd([p])

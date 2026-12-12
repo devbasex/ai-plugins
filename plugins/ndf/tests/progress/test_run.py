@@ -313,7 +313,7 @@ def test_an_mvv_approval_whose_head_moved_goes_back_to_a_human(repo, st, env, ca
 @pytest.mark.parametrize(
     "held",
     [
-        _mvv("design", False, ["レッドラインに当たる: C2・C4"]),
+        _mvv("design", False, ["レッドラインに当たる: C5・C4"]),
         # 別の区分の承認ゲートを省くと決めた判定は、この承認ゲートを省かない
         _mvv("release", True, []),
     ],
@@ -330,7 +330,7 @@ def test_the_dedicated_mvv_verdict_that_keeps_the_gate_wins_over_an_earlier_skip
     # 先の設計のステップが省けると書いても、直前の判定がレッドラインで止めた承認ゲートは省かない
     tid = _new(capsys, "standard", "--pace", "fast")
     env.fake.script["design"] = [_mvv("design", True, [])]
-    env.fake.script["design-mvv"] = [_mvv("design", False, ["レッドラインに当たる: C2"])]
+    env.fake.script["design-mvv"] = [_mvv("design", False, ["レッドラインに当たる: C5"])]
     out = lanes.turn(st, tid, repo, env.env)
     assert out["status"] == "gate" and out["metrics"]["stage"] == "設計"
     assert not [e for e in run.read(st, tid).events if e.draft.kind == "answered"]

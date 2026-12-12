@@ -19,7 +19,7 @@ from ndf.domains.records import issues_ask, issues_decide
 from ndf.progress import model, store
 from ndf.progress.gate import finishing
 
-C1, C2 = "1" * 40, "2" * 40
+COMMIT1, COMMIT2 = "1" * 40, "2" * 40
 BLOB, OTHER_BLOB = "b" * 40, "c" * 40
 SPEC = "docs/specifications/x.md"
 
@@ -31,9 +31,9 @@ class FakeHub:
 
     def __init__(self, repo: str = "o/r") -> None:
         self.repo = repo
-        self.blobs: dict[tuple[str, str], str] = {(C1, SPEC): BLOB}
+        self.blobs: dict[tuple[str, str], str] = {(COMMIT1, SPEC): BLOB}
         self.tip: dict[str, str] = {SPEC: BLOB}
-        self.history = {C1}
+        self.history = {COMMIT1}
         self.bodies: dict[int, str] = {}
         self.kinds: dict[int, str] = {}
         self.calls = 0
@@ -122,7 +122,7 @@ def _propose(
 
 def _cleanup(st: store.Store, root: Path, sprint: str, hub: FakeHub | None = None, rel: str | None = None) -> dict[str, Any]:
     rel = rel or _memo(root)
-    return _propose(st, root, hub or FakeHub(), [rel], {rel: SPEC}, {rel: f"commit:{C1},blob:{BLOB}"}, machine=sprint)
+    return _propose(st, root, hub or FakeHub(), [rel], {rel: SPEC}, {rel: f"commit:{COMMIT1},blob:{BLOB}"}, machine=sprint)
 
 
 def _lists(root: Path) -> list[Path]:
@@ -161,7 +161,7 @@ def test_propose_saves_the_cleanup_list_and_returns_its_id_and_file_digest(root:
     assert (listed["repo"], listed["machine_id"], listed["root"]) == ("o/r", sprint, str(root))
     [row] = listed["rows"]
     assert (row["path"], row["condition"], row["destination"]) == ("issues/7/memo.md", "closed_with_destination", SPEC)
-    assert row["destination_version"] == {"commit": C1, "blob": BLOB}
+    assert row["destination_version"] == {"commit": COMMIT1, "blob": BLOB}
     assert row["sha256"] == hashlib.sha256(b"memo\n").hexdigest()
     [item] = got["items"]
     assert (item["path"], item["destination"], item["condition"]) == ("issues/7/memo.md", SPEC, "closed_with_destination")
@@ -171,11 +171,11 @@ def test_propose_records_the_version_the_ai_read_even_after_unrelated_commits_on
     root: Path, st: store.Store, sprint: str
 ) -> None:
     hub = FakeHub()
-    hub.history = {C1, C2}  # 最新のコミットは C1 より進んだが、確定仕様のパスの blob は同じ
+    hub.history = {COMMIT1, COMMIT2}  # 最新のコミットは COMMIT1 より進んだが、確定仕様のパスの blob は同じ
     got = _cleanup(st, root, sprint, hub)
     assert got["status"] == "ok"
     listed = json.loads(_lists(root)[0].read_text(encoding="utf-8"))
-    assert listed["rows"][0]["destination_version"] == {"commit": C1, "blob": BLOB}
+    assert listed["rows"][0]["destination_version"] == {"commit": COMMIT1, "blob": BLOB}
 
 
 @pytest.mark.parametrize(
@@ -196,11 +196,11 @@ def test_propose_does_not_save_when_the_given_version_does_not_match_now(root: P
 
 def test_propose_does_not_save_when_a_row_lacks_a_destination_or_its_version(root: Path, st: store.Store, sprint: str) -> None:
     a, b = _memo(root), _memo(root, "issues/8/memo.md")
-    no_dest = _propose(st, root, FakeHub(), [a, b], {a: SPEC}, {a: f"commit:{C1},blob:{BLOB}"}, machine=sprint)
+    no_dest = _propose(st, root, FakeHub(), [a, b], {a: SPEC}, {a: f"commit:{COMMIT1},blob:{BLOB}"}, machine=sprint)
     assert (no_dest["status"], no_dest["cause"]["kind"]) == ("stopped", "invalid")
     no_ver = _propose(st, root, FakeHub(), [a], {a: SPEC}, {}, machine=sprint)
     assert (no_ver["status"], no_ver["cause"]["kind"]) == ("stopped", "invalid")
-    bad = _propose(st, root, FakeHub(), [a], {a: SPEC}, {a: f"blob:{BLOB},commit:{C1}"}, machine=sprint)
+    bad = _propose(st, root, FakeHub(), [a], {a: SPEC}, {a: f"blob:{BLOB},commit:{COMMIT1}"}, machine=sprint)
     assert (bad["status"], bad["cause"]["kind"]) == ("stopped", "invalid")
     assert _lists(root) == []
 
@@ -236,7 +236,7 @@ def test_propose_refuses_a_url_whose_kind_differs_from_github(root: Path, st: st
 @pytest.mark.parametrize("given", ["./issues/7/memo.md", "issues//7/memo.md", "issues/7/memo.md/"])
 def test_propose_refuses_a_path_that_is_not_normalized(root: Path, st: store.Store, sprint: str, given: str) -> None:
     _memo(root)
-    got = _propose(st, root, FakeHub(), [given], {given: SPEC}, {given: f"commit:{C1},blob:{BLOB}"}, machine=sprint)
+    got = _propose(st, root, FakeHub(), [given], {given: SPEC}, {given: f"commit:{COMMIT1},blob:{BLOB}"}, machine=sprint)
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "invalid")
     assert _lists(root) == []
 
@@ -247,7 +247,7 @@ def test_propose_does_not_read_a_file_through_a_linked_parent_directory(root: Pa
     (root / "issues").mkdir()
     (root / "issues" / "linked").symlink_to(outside)
     rel = "issues/linked/7/memo.md"
-    got = _propose(st, root, FakeHub(), [rel], {rel: SPEC}, {rel: f"commit:{C1},blob:{BLOB}"}, machine=sprint)
+    got = _propose(st, root, FakeHub(), [rel], {rel: SPEC}, {rel: f"commit:{COMMIT1},blob:{BLOB}"}, machine=sprint)
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "invalid")
 
 
@@ -292,7 +292,7 @@ def test_propose_does_not_resend_a_list_answered_while_asking_github(root: Path,
 
 def test_propose_asks_github_once_for_rows_with_the_same_destination(root: Path, st: store.Store, sprint: str) -> None:
     a, b = _memo(root), _memo(root, "issues/8/memo.md")
-    ver = f"commit:{C1},blob:{BLOB}"
+    ver = f"commit:{COMMIT1},blob:{BLOB}"
     hub = FakeHub()
     got = _propose(st, root, hub, [a, b], {a: SPEC, b: SPEC}, {a: ver, b: ver}, machine=sprint)
     assert got["status"] == "ok" and (hub.calls, hub.aliases) == (1, 1)
@@ -311,7 +311,7 @@ def test_propose_resent_without_an_answer_returns_the_same_list_and_a_new_one_af
 
 def test_propose_takes_the_sprint_from_the_environment_and_refuses_a_mismatch(root: Path, st: store.Store, sprint: str) -> None:
     rel = _memo(root)
-    args = ([rel], {rel: SPEC}, {rel: f"commit:{C1},blob:{BLOB}"})
+    args = ([rel], {rel: SPEC}, {rel: f"commit:{COMMIT1},blob:{BLOB}"})
     assert _propose(st, root, FakeHub(), *args, machine_env=sprint)["status"] == "ok"
     for kw in ({}, {"machine": sprint, "machine_env": "sprint:x:other"}, {"machine": "sprint:x:missing"}):
         got = _propose(st, root, FakeHub(), *args, **kw)
@@ -335,7 +335,7 @@ def test_propose_refuses_a_worktree_that_is_not_the_sprint_worktree(root: Path, 
     wt = tmp_path / "wt"
     git_sandbox.sh(root, "worktree", "add", "-q", "-b", "w", str(wt))
     rel = _memo(wt)
-    got = _propose(st, wt, FakeHub(), [rel], {rel: SPEC}, {rel: f"commit:{C1},blob:{BLOB}"}, machine=sprint)
+    got = _propose(st, wt, FakeHub(), [rel], {rel: SPEC}, {rel: f"commit:{COMMIT1},blob:{BLOB}"}, machine=sprint)
     assert (got["status"], got["cause"]["kind"]) == ("stopped", "precondition")
 
 

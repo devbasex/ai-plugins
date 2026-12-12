@@ -27,17 +27,17 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import cli, identity
+from ndf import cli, contracts, identity
 from ndf.adapters import git, launch_approval as la, launch_candidates, launch_records, launch_settings as ls
 from ndf.adapters.secret_lines import holds_secret
-from ndf.contracts import internal, result, review_gaps
+from ndf.contracts import internal, result
 from ndf.values import SHA256_HEX
 
 TOOL = cli.tool_of(__name__)
 # 端末の確認で打つハッシュの先頭の文字数
 PREFIX = 8
-# 承認の質問の区分（.ndf/ の書き換えは共通原則の C7）
-SOURCE = review_gaps.REDLINE_C7
+# 承認の質問の区分（AI へ起動時の許可を与えるのは権限の付与で、人にしかできない操作）。値は guard `unattended` の `params` が持つ
+SOURCE = next(g for g in contracts.load_json("hooks/guards.json")["guards"] if g["name"] == "unattended")["params"]["human_action"]
 # 承認の対象に unsandboxed があるとき、質問と端末の表示に入れる文（設計書の「承認を取る」）
 WARNING = (
     "この承認により、サンドボックスを使えない場合は、AI が起動先の環境で実行できるコマンドを個別の確認なしで実行できます。"

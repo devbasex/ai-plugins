@@ -158,7 +158,7 @@ ndf launch-config show --question approve --candidate <候補のパス>
    - `prs`: 空の配列
    - `reads`: 2 要素の配列。各要素に `name`（質問の文は `question`、手順 3 の説明は `material`）、`reader`（`承認する人`）、
      `round`（1 か 2）、`result`（合格なら `passed`、2 回目にも残ったなら `remained`）を入れる
-3. **質問を出す。** `input` を 1 字も変えずに `AskUserQuestion` へ渡す。区分は `input.metadata.source` の `ndf-ask:redline:C7`（利用者の設定の書き換え）である
+3. **質問を出す。** `input` を 1 字も変えずに `AskUserQuestion` へ渡す。区分は `input.metadata.source` の `ndf-ask:human-action`（AI へ起動時の許可を与える、人にしかできない権限の付与）である
 4. 利用者が「承認する」を選んだら、`routes.approved.argv` のコマンドをそのまま打つ（`approve --sha256 <値> --request <リクエスト> --candidate <候補>`）。
    承認の対象が空か承認済みでも、この回答が無いと反映しない。回答した質問と別の候補・別の作業場所の候補には使えない。`ok` なら反映が済んだ。「承認しない」を選んだら何も打たず、記録も反映もしていないこと、`.ndf/launch.json` は変わっていないことを伝える
 5. 選択肢の承認者の名前は `git config user.name` から作る。利用者が名前が違うと回答したら、利用者に直してもらってから手順 3 をやり直す
@@ -196,7 +196,7 @@ ndf launch-config show --question approve --candidate <候補のパス>
    手順 3 で示した説明を入れる。このファイルを、`items` に `question` がある場合の 1 と同じ入力
    （`files` はそのファイルのパスを 1 要素にした配列）で読み手役に読ませる。質問ではないので、同じ場合の 2 の記録は作らない。
    直してよいのはコマンドの外の説明だけで、コマンドは変えない
-2. **端末で打ってもらう。** 読ませた文を、区分の名前 `ndf-ask:redline:C7` を先頭に書いて利用者に伝え、利用者自身に端末で打ってもらう
+2. **端末で打ってもらう。** 読ませた文を、区分の名前 `ndf-ask:human-action` を先頭に書いて利用者に伝え、利用者自身に端末で打ってもらう
 3. **結果を確かめる。** 打ち終えたと聞いたら、`routes.approved.argv` のコマンド（同じ候補を付けた `show`）を打つ。次の 2 つを分けて確かめる。
    - 設定へ反映したか: この結果の `metrics.reflected` が真なら反映済み。真になるのは、反映の完了の記録がこの候補のもので、今の `.ndf/launch.json` と、
      残っていれば候補も、記録した中身のままのときである。反映の後に候補を直し直していれば偽になる。

@@ -10,7 +10,7 @@ from ndf.domains.records import mvv
 from ndf.domains.records import mvv_decide as md
 
 # 承認済みのバージョン 11 の項目
-CATALOG = {11: ("Mission", "Vision", "Value 3", "Value 6", "Value 7", "Value 11", "P1", "C1")}
+CATALOG = {11: ("Mission", "Vision", "Value 3", "Value 6", "Value 7", "Value 11", "P1", "C3")}
 CITED_OLD = "- 根拠: Value 1（MVV バージョン 1）"
 
 
@@ -156,7 +156,7 @@ def test_citation_errors_report_one_error_per_line(line: str, decision: bool, wa
     "line",
     [
         "- 根拠: Value 7「…」・Value 11「…」（MVV バージョン 11）",
-        "- 根拠: Mission / P1 / C1（MVV バージョン 11）",
+        "- 根拠: Mission / P1 / C3（MVV バージョン 11）",
         "- 根拠: Value 6 / スプリント Value 40（MVV バージョン 11・スプリント MVV 3f9a1c2e）",
         "- 根拠: 根拠なし（MVV バージョン 11）。STD1",
         "本文の引用「根拠: Value N（MVV バージョン 1）」",

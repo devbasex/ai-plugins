@@ -434,9 +434,10 @@
           "type": "string",
           "enum": [
             "chat",
-            "lane"
+            "lane",
+            "ai"
           ],
-          "description": "回答を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト）"
+          "description": "回答を受けた経路（chat: 利用者との会話、lane: レーンの質問のリクエスト、ai: 問わずに AI が選んだ）"
         },
         "--answer-id": {
           "type": "string",

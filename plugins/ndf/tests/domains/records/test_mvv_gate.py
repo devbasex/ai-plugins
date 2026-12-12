@@ -1,7 +1,7 @@
 """承認ゲートの直前の MVV 判定（`ndf records mvv gate`。#3745・#3017・#3959）。LLM のアダプターと GitHub はスタブにし、git は本物を使う。
 
-#2213・#2704 の再現: どちらもレッドライン（#2213 は C2・C4、#2704 は C3・C4）に当たる設計で、判定の指示文の変更の後に
-boundary 空の「従う」になって承認ゲートを省けた（#3017）。ここでは、判定の材料にレッドラインの一覧（共通原則の C1〜C8 と
+#2213・#2704 の再現: どちらもレッドライン（#2213 は認可と証跡、#2704 は利用者の記録と証跡）に当たる設計で、判定の指示文の変更の後に
+boundary 空の「従う」になって承認ゲートを省けた（#3017）。ここでは、判定の材料にレッドラインの一覧（共通原則の C3〜C5 と
 プロジェクト MVV の P の行）が載り、判定がそれを boundary に挙げれば承認ゲートを省かないことを確かめる。
 """
 
@@ -41,8 +41,8 @@ DESIGN_2213 = {
     "verdict": {
         "verdict": "follow",
         "reasons": ["Value 3 に沿う"],
-        "boundary": ["C2: マージへ進める認可の経路を変える", "C4: 証跡を消す"],
-        "basis": ["C2", "C4"],
+        "boundary": ["C5: 他のリポジトリへ公開する", "C4: 証跡を消す"],
+        "basis": ["C5", "C4"],
     },
 }
 # #2704: 耐久の記録を退避し 30 日で削除する設計
@@ -268,7 +268,12 @@ def test_fast_skips_only_the_design_gate(repo: Path) -> None:
         ("design", _inputs(mvv_ref="0" * 64), DOCS, "スプリントの状態の参照"),
         ("design", _inputs(mvv_ref=None), DOCS, "スプリントの状態に承認済み MVV の参照が無い"),
         ("release", _inputs(mode="operation", pr=5), DOCS, "モード operation は承認ゲートを省かない"),
-        ("design", _inputs(), {"body": "設定", "files": [{"filename": ".ndf/mvv.json", "status": "modified", "patch": "+x"}]}, "C7"),
+        (
+            "design",
+            _inputs(),
+            {"body": "設定", "files": [{"filename": ".ndf/mvv.json", "status": "modified", "patch": "+x"}]},
+            "MVV の設定を変える",
+        ),
     ],
 )
 def test_machine_checks_after_the_first_do_not_stop_the_verdict(
@@ -344,7 +349,7 @@ def test_the_worktree_mvv_is_not_read(repo: Path) -> None:
     case = {"body": "設定を消す", "files": [{"filename": ".ndf/mvv.json", "status": "removed", "patch": "-x"}]}
     ask = Ask(FOLLOW)
     out = mvv_gate.gate(repo, "design", _inputs(), _hub(5, case), ask)
-    assert len(ask.calls) == 1 and out["skip"] is False and any("C7" in w for w in out["why"])
+    assert len(ask.calls) == 1 and out["skip"] is False and any("MVV の設定を変える" in w for w in out["why"])
 
 
 def test_the_base_is_fetched_once_and_the_diff_is_read_from_the_base_commit(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -549,7 +554,7 @@ def test_redlines_in_the_verdict_keep_the_gate_2213_2704(
     ((posted, text),) = notes
     assert posted == number and case["verdict"]["boundary"][0] in text and "承認ゲートを省かない理由" in text
     ((question, material, schema),) = ask.calls
-    # 判定の材料はレッドラインの一覧（共通原則の C1〜C8 とプロジェクト MVV の P1）を先に置き、PR の本文と差分を載せる
+    # 判定の材料はレッドラインの一覧（共通原則の C3〜C5 とプロジェクト MVV の P1）を先に置き、PR の本文と差分を載せる
     assert question == mm.SYSTEM
     redlines = [f"- C{i}:" for i in range(3, 6)] + ["- P1: リリース対象の取得元・バージョンの規則を変える"]
     assert all(r in material for r in redlines) and material.index("- P1:") < material.index("## NDF の共通原則")

@@ -7,6 +7,7 @@ covers:
   - "plugins/ndf/skills/release-verification/**"
   - "plugins/ndf/skills/deploy/**"
   - "plugins/ndf/skills/cherry-pick-pr/**"
+  - "plugins/ndf/tests/domains/release/**"
 ---
 
 # バージョンのリリース

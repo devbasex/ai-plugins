@@ -92,7 +92,7 @@ def test_the_candidate_is_reflected_only_after_the_answer_and_the_retry_succeeds
     candidate = _draft(capsys)
     got, question, approve = _ask(capsys, candidate)
     assert got["status"] == "gate" and not target.exists()
-    assert question["metadata"] == {"source": "ndf-ask:redline:C7"}
+    assert question["metadata"] == {"source": "ndf-ask:human-action"}
     assert lc.WARNING in question["questions"][0]["question"]  # unsandboxed の警告の文は質問の中にある
     assert _run(capsys, *approve)["cause"]["kind"] == "refused"  # 未回答
     _answer(question, la.APPROVE_LABEL.format("人"))
@@ -121,7 +121,7 @@ def test_a_denied_answer_also_stops_an_empty_candidate(repo, capsys):
 
 
 def test_an_empty_candidate_is_reflected_without_an_approval_row_only_after_a_human_confirmation(repo, capsys, monkeypatch):
-    """承認の対象が空でも、設定の書き換えには毎回人の確認が要る（C7）。端末では反映先のパスを示す。"""
+    """承認の対象が空でも、設定の書き換えには毎回人の確認が要る。端末では反映先のパスを示す。"""
     target = repo / ".ndf" / "launch.json"
     candidate = _draft(capsys, EMPTY)
     sha = _run(capsys, "show", "--candidate", str(candidate))["metrics"]["sha256"]

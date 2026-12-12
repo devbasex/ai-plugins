@@ -103,9 +103,9 @@ def test_tables_reads_the_header_and_cells_with_line_numbers() -> None:
 
 
 def test_tables_keeps_inline_code_and_pads_short_rows() -> None:
-    text = "| 判断 | 番号 |\n| --- | --- |\n| `a \\| b` を足す | `C2` |\n| 空 |\n|  | |\n"
+    text = "| 判断 | 番号 |\n| --- | --- |\n| `a \\| b` を足す | `C4` |\n| 空 |\n|  | |\n"
     (table,) = markdown.gfm_tables(text)
-    assert [r.cells for r in table.rows] == [("`a | b` を足す", "`C2`"), ("空", ""), ("", "")]
+    assert [r.cells for r in table.rows] == [("`a | b` を足す", "`C4`"), ("空", ""), ("", "")]
     assert [r.line for r in table.rows] == [2, 3, 4]
 
 

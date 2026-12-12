@@ -98,7 +98,7 @@ def failed_gaps(cause: Mapping[str, Any], step: Optional[str], gaps: Any) -> lis
 # --- 延長枠切れで止まった工程の続け方（#5120 の受け入れ条件 12） ---------------------------------------------------
 # 欠けの語は cross-review の結果が返す語（`ndf.contracts.review_gaps`）である
 
-# 続け方を問う停止のテンプレート（設計 PR をレビューするテンプレート）と、そのレビューのステップ・修正後にレビューし直すステップ
+# 続け方を選ぶ停止のテンプレート（設計 PR をレビューするテンプレート）と、そのレビューのステップ・修正後にレビューし直すステップ
 RECOVERY_TEMPLATES = frozenset(route.REVIEW_SOURCES)
 REVIEW_STEP, REVIEW_FIXED_STEP = "review", "review-fixed"
 # 重要度の無い指摘を数える欄
@@ -106,8 +106,8 @@ UNRATED = "unrated"
 # 選択肢（`ndf progress recover --choice`）
 EXTEND, REOPEN, CANCEL = "extend", "reopen", "cancel"
 CHOICES = (EXTEND, REOPEN, CANCEL)
-# 回答を受けた経路（会話・並列開発のレーンの質問のリクエスト）。会話の値は承認の経路の `CHAT` と同じ
-VIAS = (CHAT, "lane")
+# 回答を受けた経路（会話・並列開発のレーンの質問のリクエスト・問わずに AI が選んだ）。会話の値は承認の経路の `CHAT` と同じ
+VIAS = (CHAT, "lane", "ai")
 # 回答で埋める値（選択肢のコマンドの `ask`）
 _ANSWER_ASK = ("answer", "by", "via", "answer-id")
 # 元の clone のレビューの設定（表 ndf-files の行 review）を指す語
@@ -148,7 +148,7 @@ class Stop:
 
 
 def recovery_target(template: str, gaps: Sequence[Mapping[str, Any]]) -> bool:
-    """続け方を問う停止か。設計 PR のドキュメントレビュー（`design-pr-review`）の延長枠切れ（`no_extension_round`）だけが当たる。
+    """続け方を選ぶ停止か。設計 PR のドキュメントレビュー（`design-pr-review`）の延長枠切れ（`no_extension_round`）だけが当たる。
 
     実装 PR（`impl`）の `resolved` の欠けは延長枠切れと未解決の指摘の残りを区別できず、ほかのテンプレートは打ち直しの経路を
     確かめていないので当たらない（設計書の「対象にする停止」）。"""
@@ -235,10 +235,10 @@ def can_sign_off(findings: Mapping[str, Any], checks: Sequence[Mapping[str, str]
 
 
 def recovery_of(s: Stop) -> dict[str, Any]:
-    """`recovery_target` が真の停止の `metrics.recovery`。A を載せられないときは `choices` と `ask_source` を空にする（問わない）。
+    """`recovery_target` が真の停止の `metrics.recovery`。A を載せられないときは `choices` を空にする。
 
-    質問を組む前に、AI が責了にできるか（`sign_off`）を判定して載せる。真なら、結果を受けた AI は質問より先に CI と読まれていない
-    差分を確かめ、問題が無ければ問わずに工程を終える。`choices` は、確かめた結果で責了にできなかったときの質問に使う。
+    選択肢を組む前に、AI が責了にできるか（`sign_off`）を判定して載せる。真なら、結果を受けた AI は CI と読まれていない
+    差分を確かめ、問題が無ければ工程を終える。`choices` は、確かめた結果で責了にできなかったときに AI が推奨を選んで打つ。
     テンプレートのステップの並びはテンプレートの展開から取る。"""
     required = review_gaps.required_of(s.gaps)
     findings, checks = count_findings(s.gaps)
@@ -254,7 +254,6 @@ def recovery_of(s: Stop) -> dict[str, Any]:
         "findings": findings,
         "checks": checks,
         "choices": [],
-        "ask_source": "",
         "sign_off": sign_off,
     }
     if required is None:
@@ -264,7 +263,6 @@ def recovery_of(s: Stop) -> dict[str, Any]:
     out = {**out, "explanation": explanation, "required": required, "recommended": recommended}
     if review and s.settings_writable and s.launch_by_default:
         out["choices"] = _choices(s, required, recommended)
-        out["ask_source"] = review_gaps.REDLINE_C7
     return out
 
 

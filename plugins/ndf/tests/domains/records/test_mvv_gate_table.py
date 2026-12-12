@@ -46,7 +46,7 @@ class Hub(base.Hub):
 
 
 DESIGN_DOC, DETAIL_DOC = "issues/7/design.md", "issues/7/design-detail.md"
-TABLE_C7 = "# 設計\n\n## 人へ残す判断\n\n| 判断 | 当たるレッドライン | なぜ当たるか |\n| --- | --- | --- |\n| 設定を書き換える | `C7` | .ndf/ を変える |\n"
+TABLE_C4 = "# 設計\n\n## 人へ残す判断\n\n| 判断 | 当たるレッドライン | なぜ当たるか |\n| --- | --- | --- |\n| 設定を書き換える | `C4` | .ndf/ を変える |\n"
 NO_TABLE = "# 設計\n\n## 決定の記録\n\nA を採る\n"
 
 
@@ -65,9 +65,9 @@ def _gate_with(repo: Path, case: dict[str, Any], answer: dict[str, Any] = FOLLOW
 
 def test_a_numbered_table_row_keeps_the_gate_even_when_the_verdict_skips(repo: Path, notes: list[tuple[int, str]]) -> None:
     """5c: 回答が follow で boundary が空でも、表に番号を持つ行があれば省かず、target を外し、why にパスと番号を残す。"""
-    out, hub = _gate_with(repo, _design_case({DESIGN_DOC: TABLE_C7}))
+    out, hub = _gate_with(repo, _design_case({DESIGN_DOC: TABLE_C4}))
     assert (out["skip"], "target" in out, out["verdict"]["boundary"]) == (False, False, [])
-    assert out["why"] == [mvv_gate.TABLE_KEPT + f"{DESIGN_DOC}（C7）"]
+    assert out["why"] == [mvv_gate.TABLE_KEPT + f"{DESIGN_DOC}（C4）"]
     ((selection,),) = [list(s.values()) for s in hub.selections]
     assert f'"{HEAD}:{DESIGN_DOC}"' in selection and "isTruncated" in selection
     # 省かない判定の記録には、マージの承認の証跡の行を書かない
@@ -80,15 +80,15 @@ def test_a_numbered_table_row_keeps_the_gate_even_when_the_verdict_skips(repo: P
 @pytest.mark.parametrize("legacy", ["issues/issue-7-design.md", "issues/issue-7-design-detail.md"])
 def test_a_legacy_design_document_is_read_by_its_own_path(repo: Path, legacy: str) -> None:
     """旧い形で開いた設計 PR も、元のパスで本文を読み、表に番号を持つ行があれば省かない。本文が無ければ省かない。"""
-    out, hub = _gate_with(repo, _design_case({legacy: TABLE_C7}, (legacy, "modified")))
+    out, hub = _gate_with(repo, _design_case({legacy: TABLE_C4}, (legacy, "modified")))
     ((selection,),) = [list(s.values()) for s in hub.selections]
     assert f'"{HEAD}:{legacy}"' in selection
-    assert (out["skip"], out["why"]) == (False, [mvv_gate.TABLE_KEPT + f"{legacy}（C7）"])
+    assert (out["skip"], out["why"]) == (False, [mvv_gate.TABLE_KEPT + f"{legacy}（C4）"])
     out, _ = _gate_with(repo, _design_case({legacy: None}, (legacy, "modified")))
     assert (out["skip"], out["why"]) == (False, [mvv_gate.TABLE_UNREADABLE + f"{legacy}（本文が無い）"])
 
 
-@pytest.mark.parametrize("text", [NO_TABLE, TABLE_C7.replace("`C7`", "")], ids=["no-table", "no-number"])
+@pytest.mark.parametrize("text", [NO_TABLE, TABLE_C4.replace("`C4`", "")], ids=["no-table", "no-number"])
 def test_designs_without_numbered_rows_still_skip(repo: Path, text: str) -> None:
     out, hub = _gate_with(repo, _design_case({DESIGN_DOC: text}))
     assert (out["skip"], out["target"], out["why"]) == (True, _TARGET, [])
@@ -97,7 +97,7 @@ def test_designs_without_numbered_rows_still_skip(repo: Path, text: str) -> None
 
 def test_two_design_documents_are_read_in_one_request_and_removed_ones_are_not(repo: Path) -> None:
     case = _design_case(
-        {DESIGN_DOC: NO_TABLE, DETAIL_DOC: TABLE_C7},
+        {DESIGN_DOC: NO_TABLE, DETAIL_DOC: TABLE_C4},
         (DESIGN_DOC, "modified"),
         (DETAIL_DOC, "added"),
         ("issues/8/design.md", "removed"),
@@ -107,7 +107,7 @@ def test_two_design_documents_are_read_in_one_request_and_removed_ones_are_not(r
     assert list(selection) == [DESIGN_DOC, DETAIL_DOC]
     # マージ先の設定と 2 件の本文を、GitHub の 1 回の要求で読む
     assert hub.requests == 1
-    assert out["skip"] is False and out["why"] == [mvv_gate.TABLE_KEPT + f"{DETAIL_DOC}（C7）"]
+    assert out["skip"] is False and out["why"] == [mvv_gate.TABLE_KEPT + f"{DETAIL_DOC}（C4）"]
 
 
 @pytest.mark.parametrize(
@@ -136,8 +136,8 @@ def test_a_github_failure_keeps_the_gate_for_every_design_document(repo: Path) -
 
 def test_the_table_is_not_read_when_the_gate_is_kept_anyway(repo: Path) -> None:
     """省けない判定（レッドラインを挙げた・差分に設計文書が無い）では、表を読む要求を送らない。"""
-    redline = {**FOLLOW, "boundary": ["C7: 設定を書き換える"]}
-    out, hub = _gate_with(repo, _design_case({DESIGN_DOC: TABLE_C7}), redline)
+    redline = {**FOLLOW, "boundary": ["C4: 設定を書き換える"]}
+    out, hub = _gate_with(repo, _design_case({DESIGN_DOC: TABLE_C4}), redline)
     assert out["skip"] is False and hub.selections == []
     out, hub = _gate_with(repo, {**DOCS, "blobs": {}})
     assert out["skip"] is True and hub.selections == []

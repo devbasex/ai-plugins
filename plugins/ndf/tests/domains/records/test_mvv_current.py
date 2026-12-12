@@ -222,7 +222,7 @@ def test_snapshot_path_is_the_real_path(repo: Path, tmp_path: Path, monkeypatch:
 
 def test_items_ignore_examples_in_code_blocks() -> None:
     body = "## Mission\r\n\r\n使命\r\n\r\n## Value\r\n\r\n1. **一つ目**\r\n\r\n```markdown\r\n99. 例\r\n## Vision\r\n```\r\n\r\n2. **二つ目**\r\n"
-    assert mvv.items_in(body, "```\n| C9 | 例 | x |\n```\n\n| C1 | 秘密 | x |\n") == ("Mission", "Value 1", "Value 2", "C1")
+    assert mvv.items_in(body, "```\n| C9 | 例 | x |\n```\n\n| C3 | 利用者のデータ | x |\n") == ("Mission", "Value 1", "Value 2", "C3")
 
 
 def test_failed_write_leaves_no_temporary_file(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -388,8 +388,8 @@ def test_body_path_refuses_paths_outside_the_settings_directory(body: str) -> No
 
 
 def test_items_of_lists_numbers_in_order_without_duplicates() -> None:
-    principles = "| C1 | 秘密 | x |\n| C2 | 認可 | x |\n| P1 | 重なり | x |\n"
-    want = ("Mission", "Vision", "Value 1", "Value 2", "P1", "C1", "C2")
+    principles = "| C3 | 秘密 | x |\n| C4 | 認可 | x |\n| P1 | 重なり | x |\n"
+    want = ("Mission", "Vision", "Value 1", "Value 2", "P1", "C3", "C4")
     assert md.items_of(BODY, principles) == want
     assert md.items_of(BODY.replace("\r\n", "\n"), principles) == want
 

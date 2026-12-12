@@ -28,7 +28,7 @@ gws は Google の公式サポート外の CLI で、バージョンは 0.x で�
    | 3 | `uninstallable` | npm（Node.js）が無く導入できない。理由を示して止まる |
    | 1・2 | — | `summary` と `items` を示して止まる |
 
-2. **同意のうえ入れる**（`missing` のとき）: `presentation_path` の承認資料（取得元・打つコマンド `npm install -g @googleworkspace/cli`・入る先・戻し方）を利用者に示し、同意（`AskUserQuestion` の `metadata.source` は `ndf-ask:redline:C6`。利用者の環境へ入れるため）を得てから、`routes` の `approved`（導入の同意のフラグ `--install` を付けた打ち直し）を打つ
+2. **問わずに入れる**（`missing` のとき）: 導入は戻せる操作で、共通原則の「必ず人の承認が要る操作」に当たらないので、利用者に問わずに `routes` の `approved`（導入のフラグ `--install` を付けた打ち直し）を打つ。`presentation_path` の資料（取得元・打つコマンド `npm install -g @googleworkspace/cli`・入る先・戻し方）は、入れたことの報告に添える
 
    ```bash
    ndf gws check --install

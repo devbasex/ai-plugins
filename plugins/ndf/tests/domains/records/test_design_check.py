@@ -21,7 +21,7 @@ TABLE = "\n".join(
         "",
         "| 判断 | 当たるレッドライン | なぜ当たるか |",
         "| --- | --- | --- |",
-        "| 認可の役割を足す | `C2` | 認可を変える |",
+        "| 認可の役割を足す | `C5` | 認可を変える |",
     ]
 )
 ROWS = dc.decision_rows(TABLE)
@@ -69,12 +69,12 @@ def test_settled_negated_and_non_delegating_lines_pass(line: str) -> None:
 @pytest.mark.parametrize(
     ("line", "found"),
     [
-        ("認可の役割を足すかは C2 に当たるため、利用者が決める", False),
-        ("認可の役割を足すかは `C2` に当たるため、利用者が決める", False),
-        ("一覧の表示順は C2 を参照し、利用者が決める", True),
-        ("認可の役割を足すかは C2 には当たらないため、利用者が決める", True),
-        ("認可の役割を足すかは `C2` に該当しないため、利用者が決める", True),
-        ("認可の役割を足すかは C6 に当たるため、利用者が決める", True),
+        ("認可の役割を足すかは C5 に当たるため、利用者が決める", False),
+        ("認可の役割を足すかは `C5` に当たるため、利用者が決める", False),
+        ("一覧の表示順は C5 を参照し、利用者が決める", True),
+        ("認可の役割を足すかは C5 には当たらないため、利用者が決める", True),
+        ("認可の役割を足すかは `C5` に該当しないため、利用者が決める", True),
+        ("認可の役割を足すかは C9 に当たるため、利用者が決める", True),
     ],
 )
 def test_named_lines_need_the_row_decision_and_its_number(line: str, found: bool) -> None:
@@ -82,13 +82,13 @@ def test_named_lines_need_the_row_decision_and_its_number(line: str, found: bool
 
 
 def test_an_empty_decision_row_is_not_a_partner_and_is_found_itself() -> None:
-    text = TABLE + "\n| | C2 | 理由 |\n\n一覧の表示順は C2 に当たるため、利用者が決める\n"
+    text = TABLE + "\n| | C5 | 理由 |\n\n一覧の表示順は C5 に当たるため、利用者が決める\n"
     found = dc.findings(text, "d.md")
     assert [f.line for f in found] == [6, 8]
 
 
 @pytest.mark.parametrize(
-    "cells", ["| | C2 | 理由 |", "| 判断 | | 理由 |", "| 判断 | 要確認 | 理由 |", "| 判断 | C2 | — |", "| ** | C2 | 理由 |"]
+    "cells", ["| | C5 | 理由 |", "| 判断 | | 理由 |", "| 判断 | 要確認 | 理由 |", "| 判断 | C5 | — |", "| ** | C5 | 理由 |"]
 )
 def test_table_rows_missing_a_cell_are_found(cells: str) -> None:
     found = dc.findings(TABLE + "\n" + cells + "\n", "d.md")
@@ -96,15 +96,15 @@ def test_table_rows_missing_a_cell_are_found(cells: str) -> None:
 
 
 def test_a_table_without_the_column_headers_is_found_as_missing_cells() -> None:
-    text = "## 人へ残す判断\n\n| a | b |\n| --- | --- |\n| 認可 | C2 |\n"
+    text = "## 人へ残す判断\n\n| a | b |\n| --- | --- |\n| 認可 | C5 |\n"
     assert [f.line for f in dc.findings(text, "d.md")] == [5]
     assert dc.decision_rows(text) == [dc.DecisionRow(5, "", (), "")]
 
 
 def test_redline_rows_returns_only_rows_with_numbers() -> None:
     text = TABLE + "\n| 表示順 | | 理由 |\n| 削除 | C4・`P1` | 戻せない |\n"
-    assert [(r.decision, r.numbers) for r in dc.redline_rows(text)] == [("認可の役割を足す", ("C2",)), ("削除", ("C4", "P1"))]
-    assert dc.redline_rows("# 題\n\n| 判断 | 当たるレッドライン | なぜ当たるか |\n| - | - | - |\n| a | C2 | b |\n") == []
+    assert [(r.decision, r.numbers) for r in dc.redline_rows(text)] == [("認可の役割を足す", ("C5",)), ("削除", ("C4", "P1"))]
+    assert dc.redline_rows("# 題\n\n| 判断 | 当たるレッドライン | なぜ当たるか |\n| - | - | - |\n| a | C5 | b |\n") == []
 
 
 def test_lines_outside_the_sections_and_inside_code_are_not_found() -> None:
@@ -124,11 +124,11 @@ def test_lines_limit_the_findings_to_the_changed_lines() -> None:
             "",  # 2
             "| 判断 | 当たるレッドライン | なぜ当たるか |",  # 3
             "| --- | --- | --- |",  # 4
-            "| 認可の役割を足す | C2 | 認可を変える |",  # 5
+            "| 認可の役割を足す | C5 | 認可を変える |",  # 5
             "| 表示順 | | |",  # 6
             "",  # 7
             "利用者が決める",  # 8
-            "認可の役割を足すかは C2 に当たるため、利用者が決める",  # 9
+            "認可の役割を足すかは C5 に当たるため、利用者が決める",  # 9
         ]
     )
     assert [f.line for f in dc.findings(text, "d.md")] == [6, 8]
@@ -158,21 +158,21 @@ def test_heading_touched_sees_added_changed_and_removed_headings() -> None:
 
 
 def test_anchors_lost_when_a_partner_row_disappears() -> None:
-    row = "| 認可の役割を足す | `C2` | 認可を変える |"
+    row = "| 認可の役割を足す | `C5` | 認可を変える |"
     before = TABLE
     assert not dc.anchors_lost(before, before + "\n| 削除 | C4 | 戻せない |")
     assert not dc.anchors_lost(before, before.replace("認可を変える", "役割の付与を変える"))
     assert dc.anchors_lost(before, before.replace(row, ""))
     assert dc.anchors_lost(before, before.replace("認可の役割を足す", "役割を足す"))
-    assert dc.anchors_lost(before, before.replace("`C2`", "C6"))
+    assert dc.anchors_lost(before, before.replace("`C5`", "C9"))
     assert dc.anchors_lost(before, before.replace("認可を変える", "—"))
     assert not dc.anchors_lost("# 題\n", "# 題\n")
 
 
 def test_blank_and_numbers() -> None:
     assert dc.blank(" ** ") and dc.blank("—") and dc.blank("`-`") and not dc.blank("要確認")
-    assert dc.numbers_in("C2 と P10、R3 と AC1 と C2", negatable=False) == ("C2", "P10", "R3")
-    assert dc.numbers_in("C2 に当たらない・C4 に当たる", negatable=True) == ("C4",)
+    assert dc.numbers_in("C5 と P10、R3 と AC1 と C5", negatable=False) == ("C5", "P10", "R3")
+    assert dc.numbers_in("C5 に当たらない・C4 に当たる", negatable=True) == ("C4",)
 
 
 # --- 集め方（from_base・from_files・check と CLI） ---
@@ -279,8 +279,8 @@ def test_from_base_with_no_targets_is_ok(tmp_path: Path) -> None:
     [
         # 表の行を消した
         (
-            TABLE + "\n\n認可の役割を足すかは C2 に当たるため、利用者が決める\n",
-            "## 人へ残す判断\n\n認可の役割を足すかは C2 に当たるため、利用者が決める\n",
+            TABLE + "\n\n認可の役割を足すかは C5 に当たるため、利用者が決める\n",
+            "## 人へ残す判断\n\n認可の役割を足すかは C5 に当たるため、利用者が決める\n",
             "@@ -3,3 +2,0 @@\n-a\n-b\n-c\n",
         ),
         # 見出しを足した

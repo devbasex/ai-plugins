@@ -24,7 +24,7 @@ from ndf.progress.gate.asking import bullets
 
 # 承認ゲートを省かないモード（MVV 判定の前の検査 3）
 EXCLUDED_MODES = contracts.schema_enum(model.CONTEXT, "/$defs/gated_mode")
-# 利用者の MVV の設定のファイルの名前（拡張子を除く。表 ndf-files の設定の行から引く。MVV 判定の前の検査 5。共通原則の C7）
+# 利用者の MVV の設定のファイルの名前（拡張子を除く。表 ndf-files の設定の行から引く。MVV 判定の前の検査 5）
 MVV_STEM = "mvv"
 # MVV 判定の語（判定の応答の verdict）
 FOLLOW, NOT_FOLLOW, UNKNOWN = "follow", "not_follow", "unknown"
@@ -115,10 +115,10 @@ def check_boundary(f: MvvFacts) -> Optional[str]:
 
 
 def check_mvv_decl(f: MvvFacts) -> Optional[str]:
-    """検査 5: 利用者の MVV の設定（`.ndf/mvv.*`）を変えない（共通原則の C7。設定では外せない）。"""
+    """検査 5: 利用者の MVV の設定（`.ndf/mvv.*`）を変えない（MVV 判定の基準そのものなので、判定で省かない。設定では外せない）。"""
     decls = mvv_decls()
     hits = [c for c in f.changed if _matches(c, decls)]
-    return "MVV の設定を変える（共通原則の C7）: " + " / ".join(c.path for c in hits) if hits else None
+    return "MVV の設定を変える: " + " / ".join(c.path for c in hits) if hits else None
 
 
 # Markdown のセクションの見出し（`##` から `######`）

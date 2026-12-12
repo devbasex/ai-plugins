@@ -60,7 +60,7 @@ class _Deliver:
 
 
 def _settings(**over: str) -> notify.SlackSettings:
-    return notify.SlackSettings(**{"token": "xoxb-t", "channel": "C1", "api_base": "https://slack.test", **over})
+    return notify.SlackSettings(**{"token": "xoxb-t", "channel": "CH1", "api_base": "https://slack.test", **over})
 
 
 def _slack(answer: dict, seen: list[httpx.Request] | None = None) -> httpx.MockTransport:
@@ -77,7 +77,7 @@ def _slack(answer: dict, seen: list[httpx.Request] | None = None) -> httpx.MockT
 
 def test_slack_call_posts_with_bearer_token() -> None:
     seen: list[httpx.Request] = []
-    got = notify.slack_call("chat.postMessage", {"channel": "C1", "text": "x"}, _settings(), 5, _slack({"ok": True, "ts": "1"}, seen))
+    got = notify.slack_call("chat.postMessage", {"channel": "CH1", "text": "x"}, _settings(), 5, _slack({"ok": True, "ts": "1"}, seen))
     assert got == {"ok": True, "ts": "1"}
     assert str(seen[0].url) == "https://slack.test/api/chat.postMessage"
     assert seen[0].headers["Authorization"] == "Bearer xoxb-t"
@@ -374,7 +374,7 @@ def test_unsent_older_than_keep_days_is_removed(outbox: Path, wall: list[float])
 def test_slack_deliver_posts_message_with_mention(outbox: Path, wall: list[float]) -> None:
     environ = {
         "SLACK_BOT_TOKEN": "t",
-        "SLACK_CHANNEL_ID": "C1",
+        "SLACK_CHANNEL_ID": "CH1",
         "SLACK_USER_MENTION": "<@U1>",
         "NDF_SLACK_API_BASE": "https://slack.test",
     }
@@ -382,7 +382,7 @@ def test_slack_deliver_posts_message_with_mention(outbox: Path, wall: list[float
     _write(outbox, "a", kind="done", text="終えた")
     out = notify.drain(outbox, notify.slack_deliver(None, _slack({"ok": True}, seen), environ))
     assert out.sent == 1
-    assert json.loads(seen[0].content) == {"channel": "C1", "text": "<@U1> 完了: 終えた"}
+    assert json.loads(seen[0].content) == {"channel": "CH1", "text": "<@U1> 完了: 終えた"}
 
 
 def test_slack_deliver_without_settings_sends_nothing(outbox: Path, wall: list[float]) -> None:

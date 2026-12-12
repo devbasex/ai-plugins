@@ -119,7 +119,7 @@ def _recovery(st, tid) -> dict:
 def test_a_stopped_design_review_offers_extend_reopen_and_cancel(st, main):
     tid, stop = _stopped(st, [NO_EXT, MAJOR, UNRATED, *CHECKS])
     rec = _recovery(st, tid)
-    assert (rec["stop"], rec["required"], rec["recommended"], rec["ask_source"]) == (stop, 3, 3, "ndf-ask:redline:C7")
+    assert (rec["stop"], rec["required"], rec["recommended"]) == (stop, 3, 3) and "ask_source" not in rec
     kinds = [c["choice"] for c in rec["choices"]]
     assert kinds[0] == "extend" and rec["choices"][0]["recommended"] and kinds[-1] == "cancel" and "reopen" in kinds
     assert not any(c["recommended"] for c in rec["choices"][1:])
@@ -179,7 +179,7 @@ def test_stops_without_extend_are_reported_without_asking(st, main, monkeypatch,
     review = [*DEFAULT_REVIEW, "--base", "x"] if case == "replaced_launch" else None
     tid, _ = _stopped(st, [NO_EXT], plan_record=case != "no_record", start="fix-push" if case == "fix-push" else None, review=review)
     rec = _recovery(st, tid)
-    assert (rec["choices"], rec["ask_source"]) == ([], "")
+    assert rec["choices"] == []
 
 
 @pytest.mark.parametrize(
@@ -390,6 +390,17 @@ def test_cancel_runs_the_real_cancel_through_the_cli(st, main, tmp_path, capsys)
     assert run.read(st, tid).whole == "cancelled"
     reason = f"recovery: stop={stop} choice=cancel by=user via=chat"
     assert any(ev.draft.reason == reason for ev in _kinds(st, tid, "cancelled"))
+
+
+def test_ai_picks_the_recommended_extend_without_asking_through_the_cli(st, main, capsys):
+    """問わずに AI が推奨の選択肢を推奨の値で打つ（`--via ai`・`--value` なし）と、設定を上げて打ち直す。"""
+    tid, stop = _stopped(st, [NO_EXT])
+    rec = _recovery(st, tid)
+    picked = next(c for c in rec["choices"] if c["recommended"])
+    argv = ["recover", tid, STAGE, "--stop", str(stop), "--choice", picked["choice"], "--answer", "推奨を選んだ", "--by", "conductor"]
+    assert finishing.main([*argv, "--via", "ai"]) == 0, capsys.readouterr().out
+    assert _review(main)["limits"]["extension_rounds"] == rec["recommended"]
+    assert _kinds(st, tid, RECOVERY_ANSWERED)[0].draft.payload["via"] == "ai"
 
 
 def test_extend_runs_the_real_retry_through_the_cli(st, main, tmp_path, capsys):

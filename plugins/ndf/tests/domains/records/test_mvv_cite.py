@@ -18,7 +18,7 @@ from ndf.domains.records import mvv
 from ndf.domains.records import mvv_material_decide as mm
 
 # 承認済みの MVV（バージョン 11）に実在する項目
-ITEMS = ("Mission", "Vision", "Value 1", "Value 3", "Value 5", "P1", "C1")
+ITEMS = ("Mission", "Vision", "Value 1", "Value 3", "Value 5", "P1", "C3")
 APPROVED = mvv.Snapshot("approved", 11, "s" * 64, None, ITEMS, {}, "c0ffee", "p" * 64, None)
 BASIS = "## 目指す姿の根拠\n\n"
 OK_LINE = "- 根拠: Value 3（MVV バージョン 11）\n"
@@ -59,7 +59,7 @@ NO_SECOND = MATERIAL.replace("- 根拠: Value 5 / P1（MVV バージョン 11）
 CASES = {
     "version-1": ("# 資料\n\n### 決定 1: 題\n\n- 根拠: Value 3（MVV バージョン 1）\n", False, [("version", 5)], 1),
     "procedure-form": (MATERIAL, True, [], 2),
-    "current-items": ("".join(f"- 根拠: {i}（MVV バージョン 11）\n" for i in ("Mission", "Value 1", "C1")), False, [], 3),
+    "current-items": ("".join(f"- 根拠: {i}（MVV バージョン 11）\n" for i in ("Mission", "Value 1", "C3")), False, [], 3),
     "format": ("### 決定 1: 題\n\n- 根拠: Value 3\n", False, [("format", 3)], 1),
     "fenced-and-quoted": ("```\n- 根拠: Value 9（MVV バージョン 1）\n```\n\n例は「根拠: Value 9（MVV バージョン 1）」と書く。\n", False, [], 0),
     "outside-decisions-without-mvv": ("- 根拠: Value 3\n\n### 決定 1: 題\n\n- 根拠: Value 9（MVV バージョン 11）\n", False, [("unknown", 5)], 1),

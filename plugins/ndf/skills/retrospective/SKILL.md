@@ -56,7 +56,7 @@ RECORD_REPO="$(gh repo view --json nameWithOwner --jq .nameWithOwner)"
 Pull Request と違う場所へ記録が残り得る。`gh repo view` が別のリポジトリを返す位置に
 いるときは、推測せずに名前を利用者に確かめる。
 
-**ブランチ戦略の設定と実際の使い方のずれも見る。** `ndf project branch-strategy measure` を打ち、`values` が `.ndf/project.json` の `branch_strategy` と違うキーがあれば、キー・根拠（`evidence`）・更新の案を振り返りの「次に変えること」へ載せる。設定を変えるかは利用者の設定の書き換え（共通原則 C7）なので、案として示し、自分では書き換えない（手順は `development-workflow` の [references/project-analysis.md](../development-workflow/references/project-analysis.md) の「ブランチ戦略の設定」）。
+**ブランチ戦略の設定と実際の使い方のずれも見る。** `ndf project branch-strategy measure` を打ち、`values` が `.ndf/project.json` の `branch_strategy` と違うキーがあれば、キー・根拠（`evidence`）・更新の案を振り返りの「次に変えること」へ載せる。設定を変えるかはブランチ運用の方針で、振り返りの範囲の外なので、案として示し、自分では書き換えない（手順は `development-workflow` の [references/project-analysis.md](../development-workflow/references/project-analysis.md) の「ブランチ戦略の設定」）。
 
 ### 1. 起票の取りこぼしを拾う
 
@@ -132,9 +132,9 @@ ndf progress show <ステートマシンの ID> | jq '.metrics.history[]
 
 **「MVV を見直すか」は AI が `ndf records mvv signals` から決める。** その集計（件数・超えた兆候）を報告に載せ、閾値を超えた兆候が
 無ければ見直さないと決め、理由を振り返りの記録の「MVV を見直すか」に書く（問わずに決める質問の扱いは [asking.md](../development-workflow/references/asking.md)）。
-閾値を超えた兆候があれば改訂の案を作り、改訂の承認だけを `AskUserQuestion`（`metadata.source` は `ndf-ask:redline:C7`）で問う。
-示す文面は `development-workflow` の `references/project-mvv.md` の「人へ示す文面のテンプレート」（経緯・前提・根拠・選択肢）に従い、
-承認されたら同じ文書の「改訂」の手順へ入る。プロジェクト MVV が無ければ、定めるかを同じ区分で問う。
+閾値を超えた兆候があれば改訂の案を作り、別の質問で問わずに Pull Request で届け、承認ゲートで人が見る。
+資料の文面は `development-workflow` の `references/project-mvv.md` の「人へ示す文面のテンプレート」（経緯・前提・根拠・選択肢）に従う。
+プロジェクト MVV が無ければ、定める案を同じく Pull Request で届ける。
 
 ### 3. 次に変えることを決める
 

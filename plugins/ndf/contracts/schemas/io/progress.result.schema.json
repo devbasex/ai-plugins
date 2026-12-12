@@ -143,7 +143,7 @@
         "recovery": {
           "type": "object",
           "additionalProperties": false,
-          "description": "延長枠切れで止まった工程の続け方（next・wait。設計 PR のドキュメントレビューの no_extension_round の停止だけ。#5120）。choices が空なら問わずに報告する",
+          "description": "延長枠切れで止まった工程の続け方（next・wait。設計 PR のドキュメントレビューの no_extension_round の停止だけ。#5120）。choices があれば AI が推奨を選んで打ち、空なら報告する",
           "required": [
             "stop",
             "explanation",
@@ -154,7 +154,6 @@
             "findings",
             "checks",
             "choices",
-            "ask_source",
             "sign_off",
             "pr"
           ],
@@ -287,13 +286,9 @@
               },
               "description": "続け方の選択肢（A を載せられないときは空）"
             },
-            "ask_source": {
-              "type": "string",
-              "description": "質問に付ける問い合わせの区分（metadata.source。空なら問わない）"
-            },
             "sign_off": {
               "type": "boolean",
-              "description": "未解決の指摘・決まっていない変更要求・未完了の検査が 0 件で、設定を変えずに AI が責了にできるか。真なら、質問より先に CI と読まれていない差分を確かめ、問題が無ければ問わずに責了として工程を終える"
+              "description": "未解決の指摘・決まっていない変更要求・未完了の検査が 0 件で、設定を変えずに AI が責了にできるか。真なら、選択肢より先に CI と読まれていない差分を確かめ、問題が無ければ責了として工程を終える"
             },
             "pending": {
               "$ref": "../../schemas/result.schema.json#/$defs/command",

@@ -43,7 +43,7 @@ def test_a_question_without_a_source_passes_outside_a_lane(tmp_path, monkeypatch
 
 # --- レーンの質問の拒否（#4304 の Task 17。受け入れ条件 3・I3 の拒否の部分）と、区分つきの質問を通す振る舞い（#5132） ---
 
-GATE, ASK = "ndf-gate:1", "ndf-ask:redline:C7"
+GATE, ASK = "ndf-gate:1", "ndf-ask:redline:C4"
 # 区分の無い質問の拒否の理由の先頭（区分を付けて出し直す案内）
 LEAD = "承認ゲート・レッドライン・費用・取り消せない操作などの区分に当たるなら"
 
