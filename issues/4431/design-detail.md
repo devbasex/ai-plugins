@@ -34,13 +34,13 @@ plugins/ndf/
 分け方の理由: 次の 2 つは、3 か所が同じ規則で扱う。3 か所は、文書を直す worker の経路・cross-review の経路・承認ゲートの待ちである。
 
 - 処理の記録（変更要求の指摘を受けた担当が、指摘ごとに直した `fixed` か、理由を付けて見送った `deferred` かを書く JSON）の形。形は設計書の決定 3 にある
-- 秘匿の順序（形の確かめ → `run_log.redact` → `Publisher.guarded`。照会に失敗したら `withheld`）
+- 秘匿の順序（形の確かめ → `Publisher.guarded_each`。照会に失敗した参照を持つ項目は `withheld`）
 
 1 か所に置かないと、片方だけが古い規則のまま残る。3 か所すべてが依存できる層は `core` だけなので、`core/change_request.py` を新設する。`Publisher` は GitHub クライアントを受け取って作る。`core/change_request.py` が GitHub に依存しないよう、伏せる処理は関数（型 `Guard`。本文の並びを受けて伏せた並びを返す）として引数で受け取る。`Publisher` と `Guard` を組むのは呼び出し元（`core/worker.py` と cross-review）にする。
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/core/change_request.py` | 新設 | 変更要求の処理の記録の形・秘匿・項目の組み立て | `adapters/run_log`・`adapters/publish` | モジュール `change_request` | `check_items`・`guard_items`・`publisher_guard`・`from_fixer`・`request_id`・`is_request_id`（新設）、型 `Guard`・定数 `OUTPUT_KEY` |
+| `plugins/ndf/src/ndf/core/change_request.py` | 新設 | 変更要求の処理の記録の形・秘匿・項目の組み立て | `adapters/git`・`adapters/github`・`adapters/publish` | モジュール `change_request` | `check_items`・`guard_items`・`publisher_guard`・`from_fixer`・`request_id`・`is_request_id`（新設）、型 `Guard`・定数 `OUTPUT_KEY` |
 | `plugins/ndf/src/ndf/core/worker_outcome.py` | 変更 | worker の結果ファイルの確かめ | `change_request` | モジュール `worker_outcome` | `guard_change_request`（新設） |
 | `plugins/ndf/src/ndf/core/worker.py` | 変更 | `ndf worker run` | `worker_outcome`・`adapters/publish` | モジュール `worker` | 結果を返す箇所（`require_outputs` の直後。変更） |
 | `plugins/ndf/src/ndf/contracts/worker_kinds.py` | 変更 | 作業の定義の読み取り | 無し | モジュール `worker_kinds` | `input_notes`（新設） |
@@ -152,16 +152,25 @@ plugins/ndf/
 
 満たす決定: 決定 3、受け入れ条件 3
 
-分け方の理由: 形の確かめ（`check_items`）と秘匿（`guard_items`）を分け、秘匿は形の確かめを通った項目だけに当てる（決定 3 の順序）。伏せる関数（`Guard`）は、本文の並びを受けて伏せた並びを返す関数にする。照会できなければ None を返す。`run_log.redact` と `Publisher.guarded(assume_public=True)` の 2 つを通す関数は、`publisher_guard` が組む。この設計では、`ndf worker run` が作業場所のリモートから GitHub クライアントを新しく作る。cross-review は、今も持っている PR の `Publisher` を使う。伏せる関数を引数にするので、テストでは照会の失敗を差し替えて確かめられる。
+分け方の理由: 形の確かめ（`check_items`）と秘匿（`guard_items`）を分け、秘匿は形の確かめを通った項目だけに当てる（決定 3 の順序）。伏せる関数（`Guard`）は、本文の並びを受けて伏せた並びを返す関数にする。照会に失敗した参照を持つ本文は None にする。この関数は `publisher_guard` が組み、`Publisher.guarded_each` に原文のまま渡す。この設計では、`ndf worker run` が作業場所のリモートから GitHub クライアントを新しく作る。cross-review は、今も持っている PR の `Publisher` を使う。伏せる関数を引数にするので、テストでは照会の失敗を差し替えて確かめられる。
+
+秘匿の契約:
+
+- **秘密と参照の範囲は、どちらも伏せる前の原文の上で求め、1 回で置き換える。** 先に `run_log.redact` を通してから `Publisher` に渡してはならない。秘密を先に置き換えると、秘密を含む URL が伏せ字で分断されて参照の形に一致しなくなり、組織名や Issue のパスが残るためである。秘密と重なる参照は照会せず、全体を伏せる（秘密の規則は `run_log.redact` と同じものを `Publisher` が当てる）
+- **GitHub に照会するのは、リポジトリと判断できる名前だけにする。** URL・番号付きの参照・作業先のリポジトリ・作業先と同じ所有者の完全名が当たる。ほかの `<語>/<語>` は非公開のパスかもしれず、照会すると GitHub へ送ることになるので照会しない
+- **照会しない `<語>/<語>` は、作業場所で git が追跡するパスだけを残し、ほかは伏せる。** 別の所有者の非公開のリポジトリと、`and/or` のような語の組は形では区別できない。漏らさない側を選び、語の組や追跡していないパスも伏せることを受け入れる
+- **照会は記録の全体で 1 回にまとめる。** 失敗したら、その照会に依存する項目だけを `withheld` にする
 
 ### 関数の仕様
 
 | 関数 | 保存先 | 種類 | シグネチャ | 責務 |
 | --- | --- | --- | --- | --- |
-| `Guard` | `core/change_request.py` | 新設（型） | `Callable[[Sequence[str]], Optional[list[str]]]` | 本文の並びを伏せた並びにする関数。照会に失敗したら None |
+| `Guard` | `core/change_request.py` | 新設（型） | `Callable[[Sequence[str]], Optional[list[Optional[str]]]]` | 本文の並びを伏せた並びにする関数。照会に失敗した参照を持つ本文は None。照会の用意ができなければ全体が None |
 | `check_items` | `core/change_request.py` | 新設 | `check_items(raw: Any, *, guarded: bool = False) -> tuple[list[dict[str, Any]], list[str]]` | 記録を項目の並びと、形の誤りの文の並びに分ける。`guarded` は、NDF が秘匿した後の記録を確かめるときに真にする（下の表） |
-| `guard_items` | `core/change_request.py` | 新設 | `guard_items(items: Sequence[Mapping[str, Any]], guard: Guard) -> list[dict[str, Any]]` | 形を通った項目の `finding`・`reason` を伏せる。照会に失敗したら `withheld` の項目にする |
-| `publisher_guard` | `core/change_request.py` | 新設 | `publisher_guard(publisher: Publisher) -> Guard` | `run_log.redact` の後に `publisher.guarded(*texts, assume_public=True)` を通す関数を組む。`GitHubError` なら None を返す |
+| `guard_items` | `core/change_request.py` | 新設 | `guard_items(items: Sequence[Mapping[str, Any]], guard: Guard) -> list[dict[str, Any]]` | 形を通った項目の `finding`・`reason` を、全体を 1 回で `guard` に渡して伏せる。None の本文を持つ項目だけを `withheld` にする |
+| `tracked_path` | `core/change_request.py` | 新設 | `tracked_path(repo: git.Git) -> Callable[[str], bool]` | `<語>/<語>` が、git が追跡するファイルの末尾の 2 区切りか根からの 2 区切りかを返す関数を組む。一覧は初めて使うときに 1 回だけ読む |
+| `Publisher.guarded_each` | `adapters/publish.py` | 新設 | `guarded_each(texts: Sequence[str], is_path: Callable[[str], bool]) -> list[Optional[str]]` | 上の秘匿の契約で本文ごとに伏せる。照会に失敗した参照を持つ本文は None |
+| `publisher_guard` | `core/change_request.py` | 新設 | `publisher_guard(publisher: Publisher, is_path: Callable[[str], bool]) -> Guard` | 原文のまま `publisher.guarded_each` に渡す関数を組む。`is_path` には `tracked_path` の関数を渡す |
 | `guard_change_request` | `core/worker_outcome.py` | 新設 | `guard_change_request(checked: Checked, guard: Guard) -> Checked` | 確かめた outputs に `change_request` があれば、形の確かめと秘匿を通した値に置き換える。形の誤りは欠け（`gaps`）にする |
 | 結果を返す箇所 | `core/worker.py` | 変更 | 変えない | `require_outputs` の直後に、作業場所のリモートの GitHub クライアントで組んだ `publisher_guard` を渡して `guard_change_request` を呼ぶ |
 
@@ -176,7 +185,7 @@ plugins/ndf/
     | `finding` が無い・空 | 誤り | `withheld: true` の項目なら有効。ほかは誤り |
 
 - `guard_items`
-  - 事後条件: 返す項目の `finding`・`reason` は、2 つの秘匿を通した値か、`withheld` の項目である。`withheld` の項目は、`finding` と `reason` を null にし、`withheld: true` を付ける。`outcome` は元の値（`fixed` か `deferred`）のまま残す（決定 3）。例: 見送りの項目なら `{"finding": null, "outcome": "deferred", "reason": null, "withheld": true}`
+  - 事後条件: 返す項目の `finding`・`reason` は、上の秘匿の契約で伏せた値か、`withheld` の項目である。`withheld` の項目は、`finding` と `reason` を null にし、`withheld: true` を付ける。`outcome` は元の値（`fixed` か `deferred`）のまま残す（決定 3）。例: 見送りの項目なら `{"finding": null, "outcome": "deferred", "reason": null, "withheld": true}`
 - `guard_change_request`
   - 副作用: GitHub の公開範囲の照会（`Publisher` による。1 回の起動で同じリポジトリは 1 回）
 
@@ -186,7 +195,7 @@ plugins/ndf/
 | --- | --- | --- | --- | --- | --- | --- |
 | `check_items` | `items` が無い・空・`outcome` の無い項目・理由の無い `deferred` | worker の書き忘れ | 項目ごとの確かめ | 誤りの文を返す（伏せる前の値を外へ出さない） | — | — |
 | `guard_change_request` | 形の誤り | 同上 | `check_items` | 値を outputs から外し、欠け（`change_request`）を `gaps` に足す（今の `require_outputs` の欠けと同じ形。`outcome_of` が `incomplete` にする） | worker の結果の `incomplete` | 承認ゲートの待ちが「記録が無い」として止める |
-| `publisher_guard` | 公開範囲を照会できない | GitHub の失敗 | `GitHubError` | None を返し、`guard_items` が `withheld` にする（決定 3） | 承認資料に「伏せた」と載る | — |
+| `publisher_guard` | 公開範囲を照会できない | GitHub の失敗 | `Publisher.guarded_each` の `GitHubError` | 照会に失敗した参照を持つ本文を None にし、`guard_items` がその項目だけを `withheld` にする（決定 3） | 承認資料に「伏せた」と載る | — |
 | `core/worker.py` | 作業場所のリモートから GitHub クライアントを作れない | リモートが無い | `git.GitError` | 照会の失敗と同じく None を返す関数を使う | 同上 | — |
 
 ### 内部のデータと定数
@@ -200,7 +209,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `guard_items`・`publisher_guard` | `run_log.redact`・`Publisher.guarded(assume_public=True)`・cross-review の `_redacted` | `grep -n "def redact" adapters/run_log.py`・`grep -n "def guarded" adapters/publish.py`・`grep -n "def _redacted" domains/crossreview/cli.py` | 2 つの秘匿は既存のものを使う。`_redacted` は秘密だけを伏せ、非公開のリポジトリへの参照を伏せないので使わない |
+| `guard_items`・`publisher_guard` | `run_log.redact`・`Publisher.guarded(assume_public=True)`・cross-review の `_redacted` | `grep -n "def redact" adapters/run_log.py`・`grep -n "def guarded" adapters/publish.py`・`grep -n "def _redacted" domains/crossreview/cli.py` | 秘密と参照の規則は `Publisher` の既存のものを使い、単独の完全名の扱いを `guarded_each` に足す。`_redacted` は秘密だけを伏せ、非公開のリポジトリへの参照を伏せないので使わない |
 | `check_items` | `worker_outcome._output_gap` | `grep -n "def _output_gap" core/worker_outcome.py` | 値の有無と形の欠けの形（`gaps` の項目）に合わせる。項目ごとの確かめは持たないので新設する |
 | `guard_change_request` | `worker_outcome.require_outputs` | `grep -n "def require_outputs" core/worker_outcome.py` | 戻り値の `Checked` をそのまま受けて置き換える（確かめた outputs を結果ファイルへ戻さない約束を保つ） |
 

@@ -256,14 +256,23 @@ def test_assume_public_does_not_look_up_a_bare_name_holding_a_secret(monkeypatch
     assert stub.asked == [] and secret not in got and "acme" not in got
 
 
-def test_full_names_looks_up_and_hides_other_repositories_named_alone() -> None:
-    # 書き先でないリポジトリの完全名も 1 回の照会にまとめ、公開と確かめたものだけを残す。パスと URL の一部は拾わない
-    stub = StubHub(PUBLIC_REPO, {"other/public": "PUBLIC", PRIVATE_REPO: "PRIVATE"})
-    kept = "docs/a/b.md と https://example.com/a/b と docs/..."
-    text = f"{PRIVATE_REPO}. と other/public と no-such/repo.git と {kept}"
-    (got,), _ = publish.Publisher(stub, ACCOUNTS).guarded(text, assume_public=True, full_names=True)  # type: ignore[arg-type]
-    assert got == f"{publish.PRIVATE_REF_TEXT}. と other/public と {publish.PRIVATE_REF_TEXT} と {kept}"
-    assert stub.asked == [sorted([PRIVATE_REPO, "no-such/repo", "other/public"])]
+def test_guarded_each_asks_only_about_names_known_to_be_repositories() -> None:
+    # 単独の名前で照会するのは書き先と同じ所有者のものだけ。ほかは送らずに伏せ、作業場所のパスと確かめたものは残す
+    owner = PUBLIC_REPO.partition("/")[0]
+    stub = StubHub(PUBLIC_REPO, {f"{owner}/sibling": "PUBLIC"})
+    kept = f"{owner}/sibling と core/worker.py と docs/a/b.md と https://example.com/a/b と docs/..."
+    text = f"other-org/hidden. と docs/internal-roadmap.md と {owner}/secret-one.git と {owner}/notes.md と {kept}"
+    paths = {"core/worker.py", f"{owner}/notes.md"}
+    got = publish.Publisher(stub, ACCOUNTS).guarded_each([text], paths.__contains__)  # type: ignore[arg-type]
+    hidden = publish.PRIVATE_REF_TEXT
+    assert got == [f"{hidden}. と {hidden} と {hidden} と {hidden} と {kept}"]
+    assert stub.asked == [[f"{owner}/secret-one", f"{owner}/sibling"]]
+
+
+def test_guarded_each_hides_a_bare_name_known_from_a_reference_even_if_it_looks_like_a_path() -> None:
+    stub = StubHub(PUBLIC_REPO, {})
+    got = publish.Publisher(stub, ACCOUNTS).guarded_each(["other-org/hidden#1", "other-org/hidden"], lambda name: True)  # type: ignore[arg-type]
+    assert got == [publish.PRIVATE_REF_TEXT] * 2 and stub.asked == [["other-org/hidden"]]
 
 
 def test_spellings_of_one_repository_are_looked_up_once() -> None:

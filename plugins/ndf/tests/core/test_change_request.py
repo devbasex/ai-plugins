@@ -8,6 +8,7 @@ from __future__ import annotations
 import pytest
 
 from ndf import contracts
+from ndf.adapters.git import GitError
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.publish import PRIVATE_REF_TEXT, Publisher
 from ndf.contracts import internal
@@ -125,7 +126,7 @@ class StubHub:
 
 
 def _guarded(hub, items):
-    return cr.guard_items(items, cr.publisher_guard(Publisher(hub, frozenset())))
+    return cr.guard_items(items, cr.publisher_guard(Publisher(hub, frozenset()), {"core/worker.py"}.__contains__))
 
 
 @pytest.mark.parametrize("ref", ["secret-org/private", "https://github.com/secret-org/private/issues/7", "secret-org/private#7"])
@@ -152,6 +153,52 @@ def test_guard_items_looks_up_the_whole_record_at_once():
     ]
 
 
-def test_publisher_guard_withholds_when_github_fails():
-    got = _guarded(StubHub(down=True), [_ok(finding="acme/open#1")])
-    assert got == [{"finding": None, "outcome": "fixed", "reason": None, "withheld": True}]
+def test_publisher_guard_withholds_only_the_items_that_needed_the_failed_lookup():
+    hub = StubHub(down=True)
+    got = _guarded(
+        hub, [_ok(finding="acme/open#1"), _ok(finding="core/worker.py を直す"), _ok(outcome="deferred", reason="acme/open の件")]
+    )
+    assert got == [
+        {"finding": None, "outcome": "fixed", "reason": None, "withheld": True},
+        {"finding": "core/worker.py を直す", "outcome": "fixed"},
+        {"finding": None, "outcome": "deferred", "reason": None, "withheld": True},
+    ]
+    assert len(hub.asked) == 1
+
+
+def test_publisher_guard_does_not_ask_github_about_paths():
+    hub = StubHub()
+    got = _guarded(hub, [_ok(finding="core/worker.py を直す", outcome="deferred", reason="docs/internal-roadmap.md の件")])
+    assert got == [{"finding": "core/worker.py を直す", "outcome": "deferred", "reason": f"{PRIVATE_REF_TEXT} の件"}]
+    assert hub.asked == []
+
+
+def test_tracked_path_knows_both_ends_of_files_but_not_vendored_repositories():
+    class Repo:
+        calls = 0
+
+        def run_bytes(self, *args):
+            self.calls += 1
+            rows = [
+                "100644 a 0\tplugins/ndf/src/core/worker.py",
+                "100644 b 0\tvendor/org/repo/a.go",
+                "160000 c 0\torg/sub",
+                "100644 d 0\tREADME.md",
+            ]
+            return "\0".join([*rows, ""]).encode()
+
+    repo = Repo()
+    is_path = cr.tracked_path(repo)
+    assert [n for n in ("core/worker.py", "plugins/ndf", "org/repo", "org/sub", "and/or") if is_path(n)] == [
+        "core/worker.py",
+        "plugins/ndf",
+    ]
+    assert repo.calls == 1
+
+
+def test_tracked_path_knows_nothing_when_git_fails():
+    class Broken:
+        def run_bytes(self, *args):
+            raise GitError("down")
+
+    assert not cr.tracked_path(Broken())("core/worker.py")
