@@ -1,8 +1,7 @@
 """hook の 1 回の事象の文脈（docs/specifications/ndf-rebuild.md の決定 88・IH1）。
 
-payload・シェルの構文木・会話の記録の末尾・最後の応答の分類は、最初に要った guard のときに 1 度だけ作り、
-ほかの guard は同じものを使う。解析はこのモジュールの関数（`parse_payload`・`shell_tree`・`parse_shell`・`read_tail`）と、本文の
-待ちのルール（`reply_wait` の `prose_lines`・`read_prose`。#4000 の決定 1）だけが行い、`HookContext` はその結果を持つ。
+payload・シェルの構文木・会話の記録の末尾は、最初に要った guard のときに 1 度だけ作り、ほかの guard は同じものを使う。
+解析はこのモジュールの関数（`parse_payload`・`shell_tree`・`parse_shell`・`read_tail`）だけが行い、`HookContext` はその結果を持つ。
 """
 
 from __future__ import annotations
@@ -15,10 +14,8 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
 
 from ndf.adapters.transcript import read_tail
-from ndf.domains.hooks import reply_wait, strict_shell, tables
-from ndf.domains.hooks.strict import _SHELLS, TOOL_INPUT
-from ndf.domains.hooks.transcript_tail import asked_since_prompt, last_assistant_text, last_assistant_uuid
-from ndf.domains.hooks.transcript_tail import last_tool_result as _last_tool_result
+from ndf.domains.hooks import strict_shell, tables
+from ndf.domains.hooks.transcript_tail import last_assistant_text, last_assistant_uuid
 from ndf.values import DQUOTE_ESCAPABLE
 
 # 待ちのループ（本体と条件の位置を持たせる。`until` も `while_statement` として読まれる。`for` は数えない）
@@ -40,6 +37,10 @@ _PLAIN_NODES = _WORD_NODES - {"ansi_c_string"} | frozenset(
 # 外側のシェルが展開しうる字（引用の外）
 _EXPANDING = re.compile(r"[$`*?\[{~]")
 # `only_commands` が中の文を読むシェル（`zsh` は `-c` でも起動ファイルを読む）と、起動ファイルを読まないオプション
+# `-c` の引数をスクリプトとして読むシェル
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+# hook の入力の、Tool の引数のキー
+TOOL_INPUT = "tool_input"
 _STEADY_SHELLS = _SHELLS - {"zsh"}
 _STEADY_OPTION = re.compile(r"-[cefuvx]+|--norc|--noprofile")
 
@@ -111,7 +112,7 @@ def _parser() -> Any:
 def shell_tree(text: str) -> Any:
     """シェルの文の構文木（tree-sitter-bash）。構文木を作るのはここだけにする。
 
-    同じ文は 1 度だけ解析し、guard どうし（`ctx.shell`・`only_commands`・書き込み先の推定 `worktree.write_target`）で
+    同じ文は 1 度だけ解析し、guard どうし（`ctx.shell`・`only_commands`）で
     同じ構文木を使う。構文木は読むだけで、書き換えない（`Tree.edit` を呼ばない）。
     """
     return _parser().parse(text.encode("utf-8"))
@@ -880,45 +881,6 @@ class HookContext:
         """会話の記録の最後の `assistant` の記録の `uuid`。中継の活動の記録（`activity.json` の `reply`）に書き、読む側
         （`observe.reply_id`。同じく最後の `assistant` の記録を選ぶ）が今の応答の記録かを突き合わせる。読めなければ None。"""
         return last_assistant_uuid(self.transcript_tail)
-
-    @cached_property
-    def reply_code_lines(self) -> list[bool]:
-        from ndf.adapters import markdown
-
-        return markdown.code_lines(self.last_reply) if self.last_reply else []
-
-    @cached_property
-    def reply_prose_lines(self) -> list[reply_wait.ProseLine]:
-        """最後の応答の本文の行（ルールの `prose_lines`）。`has_reply_prose` と `last_reply_kind` が同じ返りを読む。"""
-        return reply_wait.prose_lines(self.last_reply)
-
-    @cached_property
-    def has_reply_prose(self) -> bool:
-        """最後の応答に本文の行があるか。guard `stop-wait` の最初の確かめ。"""
-        return bool(self.reply_prose_lines)
-
-    @cached_property
-    def reply_reading(self) -> reply_wait.ProseReading:
-        """最後の応答の本文の判定（`reply_wait.read_prose`）。`last_reply_kind` と guard `stop-wait` が同じ返りを読む。"""
-        return reply_wait.read_prose(self.reply_prose_lines) if self.has_reply_prose else reply_wait.ProseReading("none")
-
-    @cached_property
-    def last_reply_kind(self) -> str:
-        """最後の応答の種類（`none`・`elsewhere_wait`・`prose_wait`・`heading_wait`・`closing_report`・`report`）。ルールの判定（#4000 の決定 1）。
-
-        本文の行は `reply_prose_lines` を読み、抜き出し直さない（`reply_wait.reply_kind` を呼ばない）。
-        """
-        return self.reply_reading.kind
-
-    @cached_property
-    def asked_this_turn(self) -> bool:
-        """今の利用者の入力の後に `AskUserQuestion` で人へ問うたか。"""
-        return asked_since_prompt(self.transcript_tail)
-
-    @cached_property
-    def last_tool_result(self) -> Optional[tuple[str, str]]:
-        """会話の記録の末尾の最後の Tool の結果（`tool_use_id` と本文）。guard `stop-wait` が終える文の対応付けに読む（#5350）。"""
-        return _last_tool_result(self.transcript_tail)
 
     @property
     def stop_hook_active(self) -> bool:

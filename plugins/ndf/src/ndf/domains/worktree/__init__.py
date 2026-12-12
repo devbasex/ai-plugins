@@ -2,7 +2,7 @@
 
 判断（純粋な関数。名前が `_decide`）:
 
-- `guard_decide`: 書き込み先がメインディレクトリの許可パスの外か・案内の文
+- `guard_decide`: 共有の worktree の設定を使えるかの判断
 - `session_decide`: セッションを始めたときに伝える、メインディレクトリの逸脱（未コミットの変更）
 - `cleanup_decide`: 開発 worktree を消すか残すかと、その理由
 - `merged_decide`: スプリントブランチを残すか（開始時の記録で決める）と、メインディレクトリをマージするか
@@ -23,7 +23,6 @@
 - `container`: 設定のコマンドとコンテナの実行系の起動（差し替えられる）
 - `atomic`: 半端なファイルを残さない書き込み（一時ファイルから付け替える）
 - `outcomes`: クリーンアップと回収の結果の語（`items` の `result`）
-- `write_target`: シェルのコマンドとパッチから書き込み先を推定する（guard の判断が使う）
 - `setup`: 設定の導入（`init`・`check`）
 - `cli`・`cli_env`: `ndf worktree` のサブコマンド
 """

@@ -17,7 +17,7 @@ worker（`claude -p` の full の起動）へ渡す規則文を組み、作業�
 - 受け入れ条件の区分の記録と「確かめられなかった条件があれば ok にしない」は、条件を確かめる作業種別（`ACCEPTANCE_KINDS`）
   にだけ手順（`ACCEPTANCE_RULES`）として渡す。リリース後と記録した条件は確かめられなかった条件に数えない（#1682）
 - 起動の設定の作業種別の指定を `launch_settings.prepared` で解き、壊れているか未承認なら起動しない（`precondition`。#1959）
-- 起動の間は子へ作業種別を環境変数 `identity.WORKER_KIND_ENV` で渡す。hook の guard `full-test` はこれで worker の中の
+- 起動の間は子へ作業種別を環境変数 `identity.WORKER_KIND_ENV` で渡す。hook の guard はこれで worker の中の
   全体テストを止める（#3112）
 - モデルと effort は会話の最初に選び、再開でも同じ引数と環境で起動する。拒まれたら基準の組と新しい会話で 1 回だけ起動し直し、
   子ごとに値と終わり方を使用量ログの行にし、結果の `metrics.launch` に値と実際のモデルを載せる（`worker_choice`。#2944）
