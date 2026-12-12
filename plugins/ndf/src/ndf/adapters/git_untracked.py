@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Optional
 
 from ndf.adapters.git import Git
 from ndf.adapters.git_parse import nul_paths
+
+# 作り直せる生成物（退避せずに捨てる。パスのどこかのディレクトリがこの名前なら、その下ごと当たる）
+REGENERABLE = frozenset({".venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
+# 名前だけでは生成物と決められないディレクトリと、同じ階層にあれば生成物とみなす作り直しの設定
+MANIFEST_REGENERABLE = {"target": ("Cargo.toml", "pom.xml", "dbt_project.yml")}
 
 
 def tracked_files(g: Git, commit: str) -> list[str]:
@@ -20,6 +26,26 @@ def untracked_paths(g: Git, *paths: str, directories: bool = False, ignored: boo
     """
     flags = [*(["--directory"] if directories else []), *([] if ignored else ["--exclude-standard"])]
     return nul_paths(g.run("ls-files", "--others", *flags, "-z", "--", *paths))
+
+
+def untracked_entries(g: Git) -> list[str]:
+    """追跡していないパス（無視したものを含む。ディレクトリは 1 件にまとめ、末尾の `/` を外す）。"""
+    return [p.rstrip("/") for p in untracked_paths(g, directories=True)]
+
+
+def regenerable(worktree: Path, rel: str) -> bool:
+    """`rel` が作り直せる生成物のディレクトリの下（またはそのディレクトリ）か。"""
+    parts = Path(rel).parts
+    for i, part in enumerate(parts):
+        if part in MANIFEST_REGENERABLE:
+            parent = worktree.joinpath(*parts[:i])
+            if not any((parent / m).is_file() for m in MANIFEST_REGENERABLE[part]):
+                continue
+        elif part not in REGENERABLE:
+            continue
+        if i < len(parts) - 1 or (worktree / rel).is_dir():
+            return True
+    return False
 
 
 def untracked_in_the_way(g: Git, commit: str, since: Optional[str] = None) -> list[str]:

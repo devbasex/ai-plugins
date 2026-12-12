@@ -493,7 +493,7 @@ def _rounds_without_heads(state: dict) -> list[dict]:
         assert r["pr_number"] == PR
         row = {k: v for k, v in r.items() if k not in ("head", "base", "reviewers", "focus", "mvv", "mvv_checked", "pr_number")}
         if "fix" in row:
-            row["fix"] = {k: v for k, v in row["fix"].items() if k not in ("commit", rd.LAST_COMMIT, "pushed")}
+            row["fix"] = {k: v for k, v in row["fix"].items() if k not in ("commit", rd.START_COMMIT, rd.LAST_COMMIT, "pushed")}
         if "judge_output" in row:
             row["judge_output"] = re.sub(r"-\w+$", "", row["judge_output"])
         out.append(row)

@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import cli
-from ndf.adapters import git
+from ndf.adapters import git, git_untracked
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.core.converge import workspace, worktree
@@ -516,9 +516,9 @@ def _landed_commits(data: Mapping[str, Any]) -> set[str]:
 def _not_ours(directory: Path, origin: int) -> Optional[str]:
     """保存先を消すと失う、NDF が作ったと確かめられないものと、専用の作業場所にしか無い変更の説明（無ければ None）。"""
     work = work_path(directory, origin)
-    moved = sorted(leftover_path(directory, origin).glob(f"{work.name}-*"))
-    if moved:
-        return f"NDF が作ったと確かめられないディレクトリ {', '.join(map(str, moved))} がある"
+    saved = leftover_path(directory, origin)
+    if saved.is_dir() and any(saved.iterdir()):
+        return f"レビューの同期で退避した、PR に無いコミット・変更・ファイルが {saved} にある"
     if not work.exists():
         return None
     try:
@@ -526,8 +526,10 @@ def _not_ours(directory: Path, origin: int) -> Optional[str]:
         if not workspace.made_by_ndf(repo, work, tool=WORK_TOOL, pr=origin):
             return f"{work} は NDF が作った専用の作業場所と確かめられない"
         own = git.Git(work)
-        if own.run("status", "--porcelain").strip():
-            return f"専用の作業場所 {work} に、コミットしていない変更かファイルがある"
+        loose = [p for p in git_untracked.untracked_entries(own) if not git_untracked.regenerable(work, p)]
+        others = [*worktree.dirty_tracked(own), *loose]
+        if others:
+            return f"専用の作業場所 {work} に、コミットしていない変更かファイルがある: {', '.join(others)}"
         head = own.rev_parse("HEAD")
         sent = head in _landed_commits(read_state(state_pr(directory, origin)))
         if not sent and own.run("rev-list", "-n", "1", head, "--not", "--remotes").strip():

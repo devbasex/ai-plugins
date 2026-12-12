@@ -13,14 +13,17 @@ from typing import Optional
 
 from ndf.adapters.git import END_OF_OPTIONS, Git, GitError, github_target, mask_urls
 
+# 利用者の `push.followTags`・`push.recurseSubmodules` が、ほかの参照や別のリポジトリへの送信を足さないようにする `git push` の指定
+ONLY_THE_REF = ("--no-follow-tags", "--recurse-submodules=no")
 
-def push_url(g: Git, repo: str, url: Optional[str] = None) -> tuple[Optional[str], list[str]]:
+
+def push_url(g: Git, repo: str, url: Optional[str] = None, *, remote: Optional[str] = None) -> tuple[Optional[str], list[str]]:
     """`repo` へ送る URL を確かめる。通れば（URL, []）、違えば（None, 理由）。URL を使う通信はしない。
 
-    `url` を渡せば設定を読み直さず、同じ値を確かめる。
+    `url` を渡せば設定を読み直さず、同じ値を確かめる。`remote` を省けばこの作業場所のリモート名。
     """
     if url is None:
-        urls = g.push_urls(g.remote())
+        urls = g.push_urls(remote if remote is not None else g.remote())
         if len(urls) != 1:
             return None, [f"push の URL が {len(urls)} 件ある（1 件にする）"]
         url = urls[0]

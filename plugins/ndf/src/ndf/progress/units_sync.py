@@ -16,7 +16,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters import github
 from ndf.adapters.git import REGULAR_MODES, Git, github_target, mask_urls, parse_status_z
-from ndf.adapters.git_remote import push_url
+from ndf.adapters.git_remote import ONLY_THE_REF, push_url
 from ndf.contracts import result
 from ndf.core import branch_strategy
 from ndf.core.plan import files as plan_files
@@ -294,7 +294,7 @@ def _push_documents(s: _Sync, files: Sequence[str], tip: str) -> str:
         raise _Stop("refused", f"コミットの中身が承認した HEAD と違うので送らない: {', '.join(wrong)}")
     _check_outgoing(s, files, tip, sha)
     refspec = f"{sha}:refs/heads/{s.branch}"
-    done = s.git.attempt("push", "--no-follow-tags", "--recurse-submodules=no", "--", s.url, refspec)
+    done = s.git.attempt("push", *ONLY_THE_REF, "--", s.url, refspec)
     if done.returncode != 0:
         hint = f"文書のコミットを送り先の {s.branch} のHEADの上へ載せ直して（git rebase。マージのコミットは作らない）打ち直す"
         raise _Stop("precondition", f"{s.branch} への push が拒否された。{hint}: {mask_urls(done.stderr.strip())}")

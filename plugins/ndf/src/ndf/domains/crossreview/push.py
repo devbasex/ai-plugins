@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from typing import NamedTuple, Optional
 
-from ndf.adapters import git
+from ndf.adapters import git, git_remote
 from ndf.core.converge import worktree
 
 # 先に別の push が入ったときの git の拒否のマーカー
@@ -21,7 +21,6 @@ NOT_ANCESTOR = "not_ancestor"
 DIVERGED = "diverged"
 REJECTED_TWICE = "rejected_twice"
 OUTSIDE_BOUNDARY = "outside_boundary"
-UNCONFIRMED = "unconfirmed_remote"
 
 
 class FixedRange(NamedTuple):
@@ -31,28 +30,13 @@ class FixedRange(NamedTuple):
     sha: str
 
 
-class Destination(NamedTuple):
-    """送り先と確かめたリモート名と、そのリポジトリ（PR の head の `<所有者>/<リポジトリ>`。#4912）。"""
-
-    remote: str
-    repo: str
-
-
-def sends_only_to(g: git.Git, to: Destination) -> bool:
-    """リモートへの push の送り先が、すべて `to.repo` と確かめられるか。"""
+def sends_only_to(g: git.Git, remote: str, repo: str) -> bool:
+    """リモート `remote` への push の送り先が、すべて `repo` と確かめられるか。"""
     try:
-        targets = g.push_repos(to.remote)
+        targets = g.push_repos(remote)
     except git.GitError:
         targets = []
-    return bool(targets) and all(t is not None and t.lower() == to.repo.lower() for t in targets)
-
-
-def _destination_holds(g: git.Git, to: Destination) -> bool:
-    """載せ直す前の確かめ。取得元も `to.repo` で（別のリポジトリのコミットの上へ載せない）、送り先が変わっていないか。"""
-    try:
-        return g.remote_repo(to.remote).lower() == to.repo.lower() and sends_only_to(g, to)
-    except git.GitError:  # noqa: NDF401 外部コマンド: 取得元を読めなければ、確かめられないとして送らない
-        return False
+    return bool(targets) and all(t is not None and t.lower() == repo.lower() for t in targets)
 
 
 class PushResult(NamedTuple):
@@ -67,8 +51,8 @@ class PushResult(NamedTuple):
     conflicts: tuple[str, ...]
 
 
-def _push(g: git.Git, head_branch: str, remote: str, source: str = "HEAD") -> git.Completed:
-    return g.runner(["push", "--", remote, f"{source}:{git.HEADS}{head_branch}"], g.cwd)
+def _push(g: git.Git, head_branch: str, remote: str, source: str, only: tuple[str, ...]) -> git.Completed:
+    return g.runner(["push", *only, "--", remote, f"{source}:{git.HEADS}{head_branch}"], g.cwd)
 
 
 def _patch_ids(g: git.Git, base: str, sha: str) -> dict[str, str]:
@@ -94,9 +78,10 @@ def _rejected_or_raise(done: git.Completed) -> None:
         raise _failed(done)
 
 
-def _rebase_onto_origin(g: git.Git, head_branch: str, remote: str) -> tuple[str, tuple[str, ...]]:
-    """origin の先頭をマージ、自分のコミットを載せ直す。衝突したら取り消して衝突したファイルを返す。"""
-    origin_head = worktree.fetch_head(g, head_branch, remote)
+def _rebase_onto_origin(g: git.Git, head_branch: str, remote: str, to: Optional[str]) -> tuple[str, tuple[str, ...]]:
+    """origin の先頭をマージ、自分のコミットを載せ直す。衝突したら取り消して衝突したファイルを返す。`to` があればその URL から取得する。"""
+    ref = f"{git.HEADS}{head_branch}"
+    origin_head = git_remote.fetch_ref(g, to, ref) if to is not None else worktree.fetch_head(g, head_branch, remote)
     done = g.runner(["rebase", origin_head], g.cwd)
     if done.returncode == 0:
         return origin_head, ()
@@ -106,35 +91,35 @@ def _rebase_onto_origin(g: git.Git, head_branch: str, remote: str) -> tuple[str,
 
 
 def push_fix(
-    g: git.Git, head_branch: str, fix_commit: Optional[str], *, fixed: Optional[FixedRange] = None, to: Optional[Destination] = None
+    g: git.Git, head_branch: str, fix_commit: Optional[str], *, fixed: Optional[FixedRange] = None, to: Optional[str] = None
 ) -> PushResult:
     """修正を PR のブランチへ送る。`fix_commit`（修正担当が報告したコミット）は HEAD の祖先でなければ送らない。
 
     `fixed` を渡すと HEAD でなくその `sha` を送る。拒まれて載せ直したときは、その範囲の載せ直しだけであることを確かめ、
     ほかのコミットが混ざれば送らずに `OUTSIDE_BOUNDARY` を返す。
 
-    `to` を渡すと、設定を読み直さずにそのリモートへ送る。拒まれて載せ直す前に取得元と送り先を確かめ、違えば `UNCONFIRMED` を返す。
+    `to`（`git_remote.push_url` で確かめた URL）を渡すと、送信も拒まれた後の取得もその URL で行い、リモートの設定を読み直さない。
+    利用者の設定が足すタグとサブモジュールも送らない。
     """
     if fix_commit and not g.is_ancestor(fix_commit, "HEAD" if fixed is None else fixed.sha):
         return PushResult(False, False, None, None, NOT_ANCESTOR, ())
     head = g.rev_parse("HEAD") if fixed is None else fixed.sha
     remote = (
-        to.remote if to is not None else g.remote()
+        to if to is not None else g.remote()
     )  # エントリポイントで 1 回だけ求める（送り直しの経路で `git worktree list` を打ち直さない）
-    first = _push(g, head_branch, remote, "HEAD" if fixed is None else head)
+    only = git_remote.ONLY_THE_REF if to is not None else ()
+    first = _push(g, head_branch, remote, "HEAD" if fixed is None else head, only)
     if first.returncode == 0:
         return PushResult(True, False, None, head, None, ())
     _rejected_or_raise(first)
-    if to is not None and not _destination_holds(g, to):
-        return PushResult(False, False, None, head, UNCONFIRMED, ())
-    origin_head, conflicts = _rebase_onto_origin(g, head_branch, remote)
+    origin_head, conflicts = _rebase_onto_origin(g, head_branch, remote, to)
     if conflicts:
         return PushResult(False, False, origin_head, head, DIVERGED, conflicts)
     head = g.rev_parse("HEAD")
     outside = _outside(g, fixed, origin_head, head) if fixed is not None else ()
     if outside:
         return PushResult(False, True, origin_head, head, OUTSIDE_BOUNDARY, outside)
-    again = _push(g, head_branch, remote, "HEAD" if fixed is None else head)
+    again = _push(g, head_branch, remote, "HEAD" if fixed is None else head, only)
     if again.returncode == 0:
         return PushResult(True, True, origin_head, head, None, ())
     _rejected_or_raise(again)

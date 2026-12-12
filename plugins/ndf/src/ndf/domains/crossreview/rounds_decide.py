@@ -44,6 +44,8 @@ ADVANCED = "advanced"
 # 修正の記録の、この修正の最後のコミット（送れなければ、次の起動はここまでを載せ直す）と、範囲の外のコミットが混ざって
 # 送るのをやめた理由（次の起動は載せ直さない。#4912）
 LAST_COMMIT = "last_commit"
+# 修正の記録に置く、その修正が始まったコミット（送れなかった修正の載せ直しは `START_COMMIT..LAST_COMMIT` に限る。#4912）
+START_COMMIT = "start_commit"
 WITHHELD = "push_withheld"
 # 前回の結果を返せる判定
 _REUSABLE = fin.REVIEWED

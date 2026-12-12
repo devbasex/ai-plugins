@@ -301,9 +301,10 @@ def fetch_base(g: git.Git, base: str, remote: str, fetch: Callable[[str], T], ta
     return fetch(branch), Base(branch, commit)
 
 
-def own_commits(g: git.Git, remote: str, head: str) -> list[str]:
-    """`head` にあって `remote` に無い自分のコミット（古い順。同じ変更を持つコミットとマージを除く）。"""
-    return g.run("rev-list", "--reverse", "--no-merges", "--cherry-pick", "--right-only", f"{remote}...{head}").split()
+def own_commits(g: git.Git, remote: str, head: str, since: Optional[str] = None) -> list[str]:
+    """`head` にあって `remote` に無い自分のコミット（古い順。同じ変更を持つコミットとマージを除く）。`since` があれば、その履歴も除く。"""
+    but = [f"^{since}"] if since is not None else []
+    return g.run("rev-list", "--reverse", "--no-merges", "--cherry-pick", "--right-only", f"{remote}...{head}", *but).split()
 
 
 def _refuse_lossy_sync(g: git.Git, tip: str, before: str) -> None:

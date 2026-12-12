@@ -112,11 +112,21 @@ def _save_commits(g: git.Git, tip: str, before: str, into: Path) -> None:
         g.run("diff", *BINARY_DIFF, f"--output={into / MERGED_NAME}", f"{tip}...{before}")
 
 
-def _replay(g: git.Git, tip: str, before: str) -> Optional[int]:
-    """`tip` に合わせた作業場所へ、`tip` に無い `before` までのコミットを載せ直した数。載せ直せなければ `tip` へ戻して None。"""
-    if g.run("rev-list", "--merges", "-n", "1", f"{tip}..{before}").strip():
+def _commit_range(g: git.Git, fixed: tuple[str, str]) -> Optional[tuple[str, str]]:
+    """`fixed`（始まりと最後のコミット）の完全な SHA。どちらかが無いか、最後が始まりの子孫でなければ None。"""
+    start, last = (g.commit_or_none(c) for c in fixed)
+    return (start, last) if start is not None and last is not None and g.is_ancestor(start, last) else None
+
+
+def _between(g: git.Git, start: str, last: str) -> set[str]:
+    return set(g.run("rev-list", f"{start}..{last}").split())
+
+
+def _replay(g: git.Git, tip: str, start: str, last: str) -> Optional[int]:
+    """`tip` に合わせた作業場所へ、`start..last` のうち `tip` に無いコミットを載せ直した数。載せ直せなければ `tip` へ戻して None。"""
+    if g.run("rev-list", "--merges", "-n", "1", last, f"^{tip}", f"^{start}").strip():
         return None  # 載せ直すとマージで足した変更が消える
-    own = worktree.own_commits(g, tip, before)
+    own = worktree.own_commits(g, tip, last, start)
     if not own:
         return 0  # 同じ変更が先頭にある（前の起動が送り終えている）
     if worktree.replay(g, own).returncode == 0:
@@ -126,12 +136,18 @@ def _replay(g: git.Git, tip: str, before: str) -> Optional[int]:
 
 
 def sync_clean(
-    g: git.Git, head_branch: str, remote: str, keep: Path, *, base_branch: Optional[str] = None, fixed: Optional[str] = None
+    g: git.Git,
+    head_branch: str,
+    remote: str,
+    keep: Path,
+    *,
+    base_branch: Optional[str] = None,
+    fixed: Optional[tuple[str, str]] = None,
 ) -> worktree.SyncResult:
     """専用の作業場所 `g` を PR のブランチの先頭へ合わせる。止まらずに、残りを保存するか載せ直す。
 
-    `fixed`（記録のある、送れなかった修正の最後のコミット）があれば、そこまでの先頭に無いコミットだけを先頭の上へ載せ直す
-    （`replayed` がその数）。その後に積まれたコミットは載せ直さない。
+    `fixed`（記録のある、送れなかった修正の始まりと最後のコミット）があれば、その範囲の先頭に無いコミットだけを先頭の上へ載せ直す
+    （`replayed` がその数）。範囲の前にあるコミット（PR の履歴から外したものなど）と、後に積まれたコミットは載せ直さない。
     載せ直さないコミット・追跡ファイルの未コミットの変更・未追跡のファイルは、`keep` の下の日時のディレクトリへ保存して外す。
     無視するファイルは、先頭が追跡するパスと重なるものだけを保存して外し、ほかは残す。`base` は同じ取得で得た
     `base_branch` の先頭。残りが無く HEAD が先頭と同じなら、何も書き換えない。
@@ -140,9 +156,8 @@ def sync_clean(
     tip, base = worktree.fetch_tips(g, head_branch, remote, base_branch)
     before, top = g.rev_parse("HEAD"), g.workdir()
     dirty = worktree.dirty_tracked(g)
-    known = g.commit_or_none(fixed) if fixed is not None else None
-    others_than = [f"^{c}" for c in (tip, known) if c is not None]
-    extra = before not in (tip, known) and bool(g.run("rev-list", "-n", "1", before, *others_than).strip())
+    known = _commit_range(g, fixed) if fixed is not None else None
+    extra = before != tip and bool(_between(g, tip, before) - (_between(g, *known) if known is not None else set()))
     others = git_untracked.untracked_paths(g)
     loose = git_untracked.untracked_paths(g, ignored=False) if others else []
     rewinds = before != tip or bool(dirty)
@@ -166,7 +181,7 @@ def sync_clean(
         g.run("reset", "--hard", tip)
     if loose:
         g.run("clean", "-q", "-fd")
-    replayed = _replay(g, tip, known) if known is not None else 0
+    replayed = _replay(g, tip, *known) if known is not None else 0
     if replayed is None and known is not None:
-        _save_commits(g, tip, known, leftover())
+        _save_commits(g, tip, known[1], leftover())
     return worktree.SyncResult(before, g.rev_parse("HEAD") if replayed else tip, 0 if replayed is None else replayed, (), tip, base)

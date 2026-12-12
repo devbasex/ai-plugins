@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional, Protocol
 
-from ndf.adapters import git
+from ndf.adapters import git, git_remote
 from ndf.core.converge import workspace, worktree
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
@@ -83,7 +83,7 @@ def _pushes_to(run: Run, head_repo: str) -> bool:
     """push の送り先がすべて PR の head のリポジトリか。`--repo` は GitHub の参照先を変えるだけで、push は作業場所のリモートへ
     送るので、ブランチ名と SHA が同じでも別のリポジトリのことがある。違うか確かめられなければ注意に載せる。
     専用の作業場所の起動は、送る前に同じ確かめを済ませたもの（`destination`）だけを送っている。"""
-    if run.cfg.isolated or push.sends_only_to(run.g, push.Destination(run.remote, head_repo)):
+    if run.cfg.isolated or push.sends_only_to(run.g, run.remote, head_repo):
         return True
     run.warnings.append(
         f"リモート {run.remote} の push 先が PR の head のリポジトリ {head_repo or '（不明）'} と一致すると確かめられないので、"
@@ -92,8 +92,8 @@ def _pushes_to(run: Run, head_repo: str) -> bool:
     return False
 
 
-def destination(run: Run, pr: Optional[threads.ReadPr]) -> tuple[Optional[push.Destination], str]:
-    """専用の作業場所の修正の送り先。`pr` の head へ送ると確かめられなければ、None と理由（#4912）。
+def destination(run: Run, pr: Optional[threads.ReadPr]) -> tuple[Optional[str], str]:
+    """専用の作業場所の修正の送り先の URL。`pr` の head へ送ると確かめられなければ、None と理由（#4912）。
 
     確かめるのは、head のブランチ・始めの同期で取得した先頭（取得元が別のリポジトリなら違う）・push の送り先のリポジトリ。
     """
@@ -104,12 +104,16 @@ def destination(run: Run, pr: Optional[threads.ReadPr]) -> tuple[Optional[push.D
             f"PR {pr.ident} の head（{pr.branch} の {pr.head[:9]}）が、送るブランチ {run.cfg.branch} の"
             f"取得した先頭 {run.synced_head[:9]} と違う"
         )
-    to = push.Destination(run.remote, pr.head_repo)
-    if push.sends_only_to(run.g, to):
-        return to, ""
+    try:
+        url, errors = git_remote.push_url(run.g, pr.head_repo, remote=run.remote)
+    except git.GitError as exc:
+        url, errors = None, [str(exc)]
+    if url is not None:
+        return url, ""
     return (
         None,
-        f"リモート {run.remote} の push 先が、PR {pr.ident} の head のリポジトリ {pr.head_repo or '（不明）'} と一致すると確かめられない",
+        f"リモート {run.remote} の push 先が、PR {pr.ident} の head のリポジトリ {pr.head_repo or '（不明）'} だけと確かめられない: "
+        f"{'、'.join(errors)}",
     )
 
 
@@ -169,21 +173,45 @@ class Based(NamedTuple):
     remote: str
 
 
-def unsent_fix(cfg: RunConfig) -> Optional[str]:
-    """前の起動が送っていない、載せ直して送ってよい修正の最後のコミット（無ければ None）。記録が無ければ、読み込んでいない修正の
-    結果ファイルから読む。範囲の外のコミットが混ざって送るのをやめた修正（`rd.WITHHELD`）は、載せ直すと次の範囲に入るので含めない。"""
+class UnsentFix(NamedTuple):
+    """送っていない修正の範囲。`reported` なら、`fixed.sha` は NDF が読んだ HEAD でなく修正担当の報告した値。"""
+
+    fixed: push.FixedRange
+    reported: bool
+
+
+def unsent_fix(cfg: RunConfig) -> Optional[UnsentFix]:
+    """前の起動が送っていない、載せ直して送ってよい修正の範囲（無ければ None）。記録が無ければ、読み込んでいない修正の結果ファイル
+    から読む。範囲の外のコミットが混ざって送るのをやめた修正（`rd.WITHHELD`）は、載せ直すと次の範囲に入るので含めない。"""
     ref = store.state_pr(cfg.state_dir, cfg.pr)
-    fix = store.last_round(store.read_state(ref)).get("fix")
+    last = store.last_round(store.read_state(ref))
+    fix, start = last.get("fix"), last.get("head")
     if not isinstance(fix, dict) or "pushed" in fix:
+        # 同じラウンドで送った修正があれば、読み込んでいない修正はその後から始まっている
+        landed = [f["pushed"] for f in (fix, *store.list_of(last, "test_fixes")) if isinstance(f, dict) and "pushed" in f]
+        start = landed[-1] if landed else start
         pending = store.pending_fix_result(cfg.state_dir, ref)
         try:
             fix = store.read_object(pending) if pending is not None else {}
         except store.StateBroken:  # 読み込めない結果ファイルは、後の読み込みが理由を示して止める
             fix = {}
-    if rd.WITHHELD in fix:
+    if rd.WITHHELD in fix or fix.get(rd.ADVANCED) is False:
         return None
-    last = fix.get(rd.LAST_COMMIT) or fix.get("commit")
-    return last if isinstance(last, str) and last else None
+    reported = not (fix.get(rd.START_COMMIT) and fix.get(rd.LAST_COMMIT))
+    base, sha = (start, fix.get("commit")) if reported else (fix[rd.START_COMMIT], fix[rd.LAST_COMMIT])
+    if not (isinstance(base, str) and base and isinstance(sha, str) and sha):
+        return None
+    return UnsentFix(push.FixedRange(base, sha), reported)
+
+
+def _resendable(cfg: RunConfig, g: git.Git) -> Optional[push.FixedRange]:
+    """専用の作業場所 `g` で載せ直す範囲。修正担当の報告したコミットは、この作業場所の HEAD の履歴にあるときだけ使う
+    （オブジェクトは利用者の作業場所と共有なので、あるだけでは利用者の別のブランチのコミットと区別できない）。"""
+    unsent = unsent_fix(cfg)
+    if unsent is None or not unsent.reported:
+        return unsent and unsent.fixed
+    sha = g.commit_or_none(unsent.fixed.sha)
+    return unsent.fixed if sha is not None and g.is_ancestor(sha, "HEAD") else None
 
 
 def synced_base(cfg: RunConfig, g: git.Git, reader_for: Optional[Callable[[int], threads.Reader]]) -> Based:
@@ -195,7 +223,7 @@ def synced_base(cfg: RunConfig, g: git.Git, reader_for: Optional[Callable[[int],
     専用の作業場所（`cfg.isolated`）は `workspace.sync_clean` で同期し、送れなかった修正の記録があるときだけ前の修正を載せ直す。
     """
     remote = g.remote()
-    fixed = unsent_fix(cfg) if cfg.isolated else None
+    fixed = _resendable(cfg, g) if cfg.isolated else None
 
     def sync(branch: str) -> worktree.SyncResult:
         if cfg.isolated:

@@ -76,7 +76,9 @@ class FixRun(Protocol):
 
     def round_stem(self, round_no: int, suffix: str) -> Path: ...
 
-    def destination(self) -> tuple[Optional[push.Destination], str]: ...
+    def destination(self) -> tuple[Optional[str], str]: ...
+
+    def save(self) -> None: ...
 
     def note(self, round_no: int, who: str, result: str, warning: Optional[str] = None) -> None: ...
 
@@ -315,7 +317,8 @@ def check_advanced(run: FixRun, record: dict[str, Any]) -> None:
     if not isinstance(fix, dict):
         return
     head = run.g.rev_parse("HEAD")
-    fix[rd.ADVANCED], fix[rd.LAST_COMMIT] = head != record.get("head"), head
+    start = record.get("head")
+    fix[rd.ADVANCED], fix[rd.START_COMMIT], fix[rd.LAST_COMMIT] = head != start, start, head
     if not fix[rd.ADVANCED]:
         run.journal.reopen(store.list_of(fix, "fixed"))
 
@@ -341,6 +344,10 @@ def send_fix(
     if head == reviewed_head:
         return True
     commit = fix.get("commit") if check_commit and isinstance(fix.get("commit"), str) else None
+    if run.cfg.isolated and (fix.get(rd.START_COMMIT), fix.get(rd.LAST_COMMIT)) != (reviewed_head, head):
+        # 載せ直した修正は、送る前に止まっても次の起動が同じ範囲を読めるように、載せ直した後の範囲を先に残す
+        fix[rd.START_COMMIT], fix[rd.LAST_COMMIT] = reviewed_head, head
+        run.save()
     to, refused = run.destination() if run.cfg.isolated else (None, "")
     if refused:
         # 修正の記録は残るので、原因を直して再実行すれば次の起動が送り直す
@@ -364,7 +371,8 @@ def send_fix(
     if sent.reason == push.OUTSIDE_BOUNDARY:
         fix[rd.WITHHELD] = sent.reason
     elif sent.head is not None:
-        fix[rd.LAST_COMMIT] = sent.head  # 載せ直した後に送れなければ、載せ直した方
+        # 載せ直した後に送れなければ、載せ直した方
+        fix[rd.START_COMMIT], fix[rd.LAST_COMMIT] = sent.origin_head if sent.rebased else reviewed_head, sent.head
     label = "範囲の外のコミット" if sent.reason == push.OUTSIDE_BOUNDARY else "衝突"
     tail = f"（{label}: {', '.join(sent.conflicts)}）" if sent.conflicts else ""
     run.note(round_no, "push", f"送れない（{sent.reason}）", f"round {round_no} の修正を送れなかった: {sent.reason}{tail}")

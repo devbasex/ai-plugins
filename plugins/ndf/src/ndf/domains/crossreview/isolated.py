@@ -10,13 +10,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ndf.adapters import git
 from ndf.adapters.git_untracked import untracked_in_the_way
-from ndf.core import places
 from ndf.core.converge import workspace, worktree
 from ndf.domains.crossreview import reviewed_pr, store
 from ndf.domains.crossreview.settings import DriveStopped, RunConfig
@@ -50,16 +48,13 @@ def _published(user: git.Git, cfg: RunConfig, remote: str) -> str:
     return known if known is not None else worktree.fetch_head(user, cfg.branch, remote)
 
 
-def _clear(user: git.Git, root: Path, keep: Path) -> None:
-    """使えない作業場所を除く。登録の消えた、このリポジトリの作業場所は消さずに `keep` へ移す。このリポジトリの登録を指して
-    いなければ利用者のものかもしれないので、動かさずに `worktree.NotOwned`。"""
+def _clear(user: git.Git, root: Path) -> None:
+    """ディレクトリの消えた登録を片付ける。登録の消えたディレクトリは、作成元の記録（lock）も消えていて利用者の作業場所と
+    区別できないので、動かさずに `worktree.NotOwned`。"""
     try:
         worktree.resumable(root)
-    except worktree.WorktreeUnregistered as exc:  # 登録のある作業場所は、一時的な git の失敗でも移さない
-        if exc.points_to is None or exc.points_to.resolve().parent.parent != places.common_dir(user.workdir()):
-            raise worktree.NotOwned(f"{root} に NDF が作ったと確かめられないものがある。移してから再実行する") from exc
-        keep.mkdir(parents=True, exist_ok=True)
-        root.rename(keep / f"{root.name}-{datetime.now(UTC).strftime('%Y%m%dT%H%M%S%fZ')}")
+    except worktree.WorktreeUnregistered as exc:
+        raise worktree.NotOwned(f"{root} に NDF が作ったと確かめられないものがある。移してから再実行する") from exc
     worktree.sweep_orphans(user)
 
 
@@ -75,7 +70,7 @@ def prepare(cfg: RunConfig) -> Optional[Space]:
         try:
             _open_or_make(user, cfg, remote, root)
         except (git.GitError, worktree.WorktreeUnregistered, worktree.LockFailed):
-            _clear(user, root, store.leftover_path(cfg.state_dir, cfg.pr))
+            _clear(user, root)
             _open_or_make(user, cfg, remote, root)
     except (git.GitError, worktree.WorktreeUnregistered, worktree.LockFailed, worktree.NotOwned, OSError) as exc:
         raise DriveStopped("precondition", f"{cfg.branch} をレビューする専用の作業場所 {root} を作れない: {exc}") from exc

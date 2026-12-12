@@ -216,7 +216,7 @@ def _fix_tests(run: Any, round_no: int, record: dict[str, Any], failed: Sequence
     # 修正担当の起動の前後で HEAD が進んだか。進んでいなければ、報告したコミット（過去の SHA のことがある）を未読の修正の根拠に
     # しない（`rd.unreviewed_fix`。指摘の修正の `fixer.check_advanced` と同じコントラクト。#5120）
     after = run.g.rev_parse("HEAD")
-    fix[rd.ADVANCED], fix[rd.LAST_COMMIT] = after != before, after
+    fix[rd.ADVANCED], fix[rd.START_COMMIT], fix[rd.LAST_COMMIT] = after != before, before, after
     record.setdefault(TEST_FIXES, []).append(fix)
     record.setdefault("fix", fix)
     run.save()

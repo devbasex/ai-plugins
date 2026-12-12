@@ -2,9 +2,9 @@
   "version": 1,
   "rules": {
     "copy-dup": {
-      "max": 640,
-      "measured": "2026-12-05",
-      "commit": "ab13452eda57701d103880b7fed8fe60456e178b"
+      "max": 639,
+      "measured": "2026-12-12",
+      "commit": "85ecba74c93ae121124c789256226fafda1b5871"
     },
     "banned-word-migrating": {
       "max": 7020,

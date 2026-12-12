@@ -76,7 +76,6 @@ from ndf.domains.crossreview import (
     fixgate_decide,
     leftover_decide,
     prior_decide,
-    push,
     report_decide,
     resume_decide,
     reviewed_pr,
@@ -239,7 +238,7 @@ class _Run:
             self.warnings.append(warning)
         self.process.append({"run": f"round {round_no} {who}", "result": result})
 
-    def destination(self) -> tuple[Optional[push.Destination], str]:
+    def destination(self) -> tuple[Optional[str], str]:
         """読んだ PR の head への送り先か、送れない理由（`fixer.send_fix` が呼ぶ。`reviewed_pr.destination`）。"""
         return reviewed_pr.destination(self, self.prior.pr if self.prior is not None else None)
 
