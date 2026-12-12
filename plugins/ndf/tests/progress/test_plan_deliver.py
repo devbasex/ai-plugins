@@ -13,6 +13,7 @@ from ndf.progress.lane import launch
 from ndf.progress.plan import deliver
 from plan_decls import REPO, doc
 from plan_decls import decl as _decl
+from plan_rows import start_row_sprint
 
 _WRAPPER = launch.wrapper_name(REPO, "p", "a")
 
@@ -24,10 +25,8 @@ def _planned(st):
 
 def _running(conn, pid, name="a"):
     """レーン `name` の最初の行を実行中にして、スプリントの ID を返す。"""
-    view, rows = lane.read_view(conn, pid)
-    sid = store.create_machine(conn, ("sprint", REPO, f"{name}-1"), view.lanes[name].machine_id, None, [])
-    lane.start_row(conn, pid, name, rows[name][0].key, sid)
-    return sid
+    _view, rows = lane.read_view(conn, pid)
+    return start_row_sprint(conn, pid, name, rows[name][0].key)
 
 
 def _question(conn, pid, name="a", **body):

@@ -23,6 +23,7 @@ from ndf.progress.plan import cli as plan_cli
 from ndf.progress.plan import idle
 from plan_decls import REPO, decl, doc
 from result_json import last_result
+from plan_rows import start_row_sprint
 
 GH_REPO = "o/r"
 PER_PAGE = 100
@@ -268,9 +269,7 @@ def test_show_reports_free_slots_and_the_listed_time(opened, monkeypatch):
     _refresh(opened, pid, fake, git, extra=(1,))
     monkeypatch.setattr(idle.machine, "cap", lambda: 6)
     with store.transaction(opened) as conn:
-        view, rows = lane.read_view(conn, pid)
-        sid = store.create_machine(conn, ("sprint", REPO, "s1"), view.lanes["a"].machine_id, None, [])
-        lane.start_row(conn, pid, "a", "r1", sid)
+        start_row_sprint(conn, pid, "a", "r1")
         out = idle.show(conn, pid)
     assert out["metrics"]["free"] == 5 and out["metrics"]["lanes"] == 1 and out["metrics"]["cap"] == 6
     assert out["metrics"]["listed_at"] == Clock()().isoformat()

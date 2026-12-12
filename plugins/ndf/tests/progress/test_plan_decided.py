@@ -20,7 +20,7 @@ def _start(capsys, tmp_path):
 
 def test_cli_decided_records_the_question_choice_and_reason_of_the_lane(repo, capsys, tmp_path):
     _start(capsys, tmp_path)
-    sid = sprint_of_lane(repo, "a", "s1")
+    sid = sprint_of_lane(repo, "a", "r1")
     run_cli(capsys, "row", "start", "p6", "a", "r1", "--sprint", sid)
     questions = tmp_path / "q.json"
     questions.write_text(json.dumps([{"question": "名前をどうするか"}]), encoding="utf-8")

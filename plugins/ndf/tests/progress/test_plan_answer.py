@@ -21,6 +21,7 @@ from ndf.progress.plan import run_decide
 from plan_decls import REPO, doc
 from plan_decls import decl as _decl
 from result_json import last_result
+from plan_rows import start_row_sprint
 
 # `no_git` が固定するリポジトリの識別
 LANE_REPO = "https://example.invalid/o/work"
@@ -35,10 +36,7 @@ def _planned_two(st):
 
 def _start_row(conn, repo, pid):
     """レーン a の r1 を実行中にして、スプリントの ID を返す。"""
-    view, _ = lane.read_plan(conn, pid)
-    sid = store.create_machine(conn, ("sprint", repo, "a-1"), view.lanes["a"].machine_id, None, [])
-    lane.start_row(conn, pid, "a", "r1", sid)
-    return sid
+    return start_row_sprint(conn, pid, "a", "r1", repo)
 
 
 def _running(st, pid):

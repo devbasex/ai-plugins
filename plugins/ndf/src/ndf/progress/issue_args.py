@@ -18,8 +18,23 @@ from ndf.core import tracker, worker_closing
 PR_TITLE = "pr_title"
 
 
+def _add_issues(parser: argparse.ArgumentParser, nargs: str) -> None:
+    parser.add_argument(
+        "--issues", nargs=nargs, help="Issue の番号。Redmine で管理するリポジトリでは redmine#<番号> かチケットの URL でもよい"
+    )
+
+
+def drop_issues_option(args: Sequence[str]) -> list[str]:
+    """`progress new` の引数の並びから `--issues` を値ごと外す。値の境界と省略形は、`progress new` と同じ argparse の規則で決まる。
+
+    外すだけなので、値の無い `--issues` も誤りにしない（`nargs="*"`）。"""
+    parser = argparse.ArgumentParser(add_help=False)
+    _add_issues(parser, "*")
+    return parser.parse_known_args(list(args))[1]
+
+
 def add_issue_arguments(new: argparse.ArgumentParser) -> None:
-    new.add_argument("--issues", nargs="+", help="Issue の番号。Redmine で管理するリポジトリでは redmine#<番号> かチケットの URL でもよい")
+    _add_issues(new, "+")
     new.add_argument(
         "--pr-title", help="工程が作る PR の題。Redmine で管理するリポジトリでは必須で、チケットの題をそのまま使わずに書き直して渡す"
     )

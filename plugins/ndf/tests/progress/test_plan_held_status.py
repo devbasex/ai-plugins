@@ -28,8 +28,8 @@ def _held_pair(st):
     """a の行が実行中で、`after: [a]` の b の行が実装の待ちに入った計画（計画の ID, a のスプリント, b のスプリント）。"""
     with store.transaction(st) as conn:
         pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]]), _decl("b", [[2]], after=("a",))), True)
-    a = _run_sprint(st, pid, "a", "r1", "sa", outcome=None)
-    b = _run_sprint(st, pid, "b", "r1", "sb", outcome=None)
+    a = _run_sprint(st, pid, "a", "r1", outcome=None)
+    b = _run_sprint(st, pid, "b", "r1", outcome=None)
     with store.transaction(st) as conn:
         lane.hold_phases(conn, b, [lane.HoldItem("実装", "implement", ("a",))])
     return pid, a, b
@@ -66,7 +66,7 @@ def test_status_shows_touches_and_the_wait_of_a_held_row_until_it_enters_the_imp
 
 def test_end_row_writes_one_lane_row_ended_to_the_plan(opened):
     pid = _two(opened)
-    sid = _run_sprint(opened, pid, "a", "r1", "sa")
+    sid = _run_sprint(opened, pid, "a", "r1")
     with store.transaction(opened) as conn:
         lane.end_row(conn, sid, "completed", "conductor")  # 終わった行の打ち直しは書かない
         view, events = lane.read_plan(conn, pid)
@@ -99,8 +99,8 @@ def _held_three(st, end_a=False):
     with store.transaction(st) as conn:
         decls = [_decl("a", [[1]]), _decl("b", [[2]], after=("a",)), _decl("c", [[3]], touches=("src/c",))]
         pid = plan.create_plan(conn, REPO, _doc(*decls), True)
-    a = _run_sprint(st, pid, "a", "r1", "sa", outcome=None)
-    b = _run_sprint(st, pid, "b", "r1", "sb", outcome=None)
+    a = _run_sprint(st, pid, "a", "r1", outcome=None)
+    b = _run_sprint(st, pid, "b", "r1", outcome=None)
     with store.transaction(st) as conn:
         lane.hold_phases(conn, b, [lane.HoldItem("実装", "implement", ("a",))])
         if end_a:

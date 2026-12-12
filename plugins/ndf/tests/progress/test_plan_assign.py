@@ -20,6 +20,7 @@ from idle_lists import list_idle as _list_idle
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
+from plan_rows import start_row_sprint
 
 POLICY = run_decide.Policy(poll=30.0, attempts=2)
 
@@ -53,10 +54,7 @@ def _snapshot(st, pid):
 
 
 def _start(conn, pid, lane_name, key):
-    view, _ = lane.read_plan(conn, pid)
-    sid = store.create_machine(conn, ("sprint", REPO, f"{lane_name}-{key}"), view.lanes[lane_name].machine_id, None, [])
-    lane.start_row(conn, pid, lane_name, key, sid)
-    return sid
+    return start_row_sprint(conn, pid, lane_name, key)
 
 
 IDLE = [(5, 10), (6, 10)]

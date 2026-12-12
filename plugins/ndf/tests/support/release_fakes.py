@@ -10,6 +10,7 @@ from ndf.progress.plan import RELEASE_KIND
 from ndf.progress.plan import release_assemble as ra
 from ndf.progress.plan import release_shared as shared
 from ndf.progress.plan import run_decide
+from plan_rows import start_row_sprint
 
 POLICY = run_decide.Policy(poll=30.0, attempts=2)
 
@@ -278,8 +279,7 @@ def sprint_lane(st, pid, extra=None):
     `extra` はリクエストの中身へ足す値（`prs`・`heads`）。"""
     with store.transaction(st) as conn:
         view, rows = lane.read_view(conn, pid)
-        sid = store.create_machine(conn, ("sprint", REPO, "a-1"), view.lanes["a"].machine_id, None, [])
-        lane.start_row(conn, pid, "a", rows["a"][0].key, sid)
+        sid = start_row_sprint(conn, pid, "a", rows["a"][0].key)
     body = {"kind": RELEASE_KIND, "lane": "a", "pr": 10, "id": "lane-release-1", "sprint_state": sid, **(extra or {})}
     return open_request(st, pid, body, "organizer"), sid
 

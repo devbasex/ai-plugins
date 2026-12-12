@@ -20,6 +20,7 @@ from ndf.progress.plan.run_decide import Deliver, Done, Launch, Observe, Policy,
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
+from plan_rows import start_row_sprint
 
 POLICY = Policy(poll=30.0, attempts=2)
 GOAL_HEAD = f"/goal /ndf:development-workflow #1 -- {launch.GOAL_END}。"
@@ -53,10 +54,7 @@ def _snapshot(st, pid):
 
 
 def _start(conn, pid, lane_name, key):
-    view, _ = lane.read_plan(conn, pid)
-    sid = store.create_machine(conn, ("sprint", REPO, f"{lane_name}-{key}"), view.lanes[lane_name].machine_id, None, [])
-    lane.start_row(conn, pid, lane_name, key, sid)
-    return sid
+    return start_row_sprint(conn, pid, lane_name, key)
 
 
 DELIVER = Policy(poll=30.0, attempts=2, deliver_attempts=2, deliver_grace=60.0)
@@ -821,8 +819,8 @@ def test_5151_the_lane_waiting_for_a_phase_goes_out_of_the_count_and_comes_back_
         pid = plan.create_plan(
             conn, REPO, _doc(_decl("a", [[1]]), _decl("b", [[2]], after=("a",)), _decl("c", [[3]], touches=("src/c",))), True
         )
-    a = run_sprint(opened, pid, "a", "r1", "sa", outcome=None)
-    b = run_sprint(opened, pid, "b", "r1", "sb", outcome=None)
+    a = run_sprint(opened, pid, "a", "r1", outcome=None)
+    b = run_sprint(opened, pid, "b", "r1", outcome=None)
     with store.transaction(opened) as conn:
         lane.hold_phases(conn, b, [lane.HoldItem("実装", "implement", ("a",))])
         view, rows = lane.read_view(conn, pid)

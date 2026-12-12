@@ -15,6 +15,7 @@ from ndf.progress.lane import fold, rules
 from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
+from plan_rows import row_sprint
 
 
 def _create(st, doc, start=True):
@@ -34,8 +35,14 @@ def _sprint(st, pid, lane_name, name):
         return store.create_machine(conn, ("sprint", REPO, name), view.lanes[lane_name].machine_id, None, [])
 
 
-def _start(st, pid, lane_name, key, name):
-    sid = _sprint(st, pid, lane_name, name)
+def _row_sid(st, pid, lane_name, key):
+    """行のスプリントのステートマシンを作る（工程の行は持たない）。"""
+    with store.transaction(st) as conn:
+        return row_sprint(conn, pid, lane_name, key)
+
+
+def _start(st, pid, lane_name, key):
+    sid = _row_sid(st, pid, lane_name, key)
     with store.transaction(st) as conn:
         warnings = lane.start_row(conn, pid, lane_name, key, sid)
     return sid, warnings
@@ -92,7 +99,7 @@ def test_rows_ordered_by_after_may_touch_the_same_location(opened):
 
 def test_sprint_end_completes_the_row_and_returns_the_next_row_of_the_same_lane(opened):
     pid = _create(opened, _doc(_decl("a", [[1], [2]]), _decl("b", [[3]], touches=("src/b",), after=("a/r1",))))
-    sid, _ = _start(opened, pid, "a", "r1", "s1")
+    sid, _ = _start(opened, pid, "a", "r1")
     view, rows = _rows(opened, pid)
     assert rows["a"][0].state == "running" and rows["a"][0].sprint_id == sid
     assert lane.wakeable_lanes(view, rows) == [("b", "r1")]
@@ -121,15 +128,15 @@ def test_only_the_next_row_can_start_and_a_sprint_row_starts_without_its_after(o
     pid = _create(opened, _doc(_decl("a", [[1], [2]]), _decl("b", [[3]], touches=("src/b",), after=("a/r1",))))
     sid = _sprint(opened, pid, "a", "s2")
     assert "次に始める行でない" in refused(opened, lambda conn: lane.start_row(conn, pid, "a", "r2", sid))
-    _start(opened, pid, "b", "r1", "sb")
+    _start(opened, pid, "b", "r1")
     assert _rows(opened, pid)[1]["b"][0].state == "running"
 
 
 def test_a_sprint_row_whose_after_is_running_and_touches_overlap_starts_in_the_design_phase(opened):
     # 4050:1: B の after の A が実行中で touches が重なっても、B の行は A を待たずに始まる（設計中の行へは A の末尾から辺を引く）
     pid = _create(opened, _doc(_decl("a", [[1]]), _decl("b", [[2]], after=("a",))))
-    _start(opened, pid, "a", "r1", "sa")
-    _start(opened, pid, "b", "r1", "sb")
+    _start(opened, pid, "a", "r1")
+    _start(opened, pid, "b", "r1")
     view, rows = _rows(opened, pid)
     assert rows["b"][0].state == "running" and rows["b"][0].gated and rows["b"][0].design_phase
     assert lane.implementation_wait(view, rows, "b", rows["b"][0].key) == ["a"]
@@ -142,9 +149,9 @@ def test_a_loop_row_does_not_start_until_its_after_is_met(opened, refused):
     view, rows = _rows(opened, pid)
     assert lane.next_row(view, rows, "lr")["waiting_after"] == ["a"]
     assert lane.wakeable_lanes(view, rows) == [("a", "r1")]
-    sid = _sprint(opened, pid, "lr", "loop")
+    sid = _row_sid(opened, pid, "lr", "r1")
     assert "after" in refused(opened, lambda conn: lane.start_row(conn, pid, "lr", "r1", sid))
-    first, _ = _start(opened, pid, "a", "r1", "first")
+    first, _ = _start(opened, pid, "a", "r1")
     assert lane.wakeable_lanes(*_rows(opened, pid)) == []
     with store.transaction(opened) as conn:
         lane.end_row(conn, first, "completed", "workflow")
@@ -165,7 +172,7 @@ def test_rows_cannot_start_before_the_plan_starts(opened, refused):
 
 def test_dropped_issues_go_to_the_next_row_of_the_same_lane(opened):
     pid = _create(opened, _doc(_decl("a", [[10, 11], [12]])))
-    _start(opened, pid, "a", "r1", "s1")
+    _start(opened, pid, "a", "r1")
     with store.transaction(opened) as conn:
         key = lane.carry_issues(conn, pid, "a", "r1", [11], "設計承認ゲートで外した")
     view, rows = _rows(opened, pid)
@@ -176,7 +183,7 @@ def test_dropped_issues_go_to_the_next_row_of_the_same_lane(opened):
 
 def test_rows_are_not_placed_before_a_running_row(opened, refused):
     pid = _create(opened, _doc(_decl("a", [[1], [2]])))
-    _start(opened, pid, "a", "r1", "s1")
+    _start(opened, pid, "a", "r1")
     change = lane.RowChange("conductor", "前へ", 0)
     reason = refused(opened, lambda conn: lane.add_row(conn, pid, "a", {"kind": "sprint", "issues": [5]}, change))
     assert "I12a" in reason
@@ -186,7 +193,7 @@ def test_rows_are_not_placed_before_a_running_row(opened, refused):
 
 def test_running_rows_cannot_be_cancelled_by_the_order(opened, refused):
     pid = _create(opened, _doc(_decl("a", [[1]])))
-    _start(opened, pid, "a", "r1", "s1")
+    _start(opened, pid, "a", "r1")
     reason = refused(opened, lambda conn: lane.cancel_row(conn, pid, "a", "r1", lane.RowChange("conductor", "やめる")))
     assert "実行中" in reason
 
@@ -257,7 +264,7 @@ def test_lane_start_stops_when_the_recorded_format_differs(opened, monkeypatch):
 def test_only_the_ndf_version_differs_so_the_lane_starts_with_a_warning(opened, monkeypatch):
     pid = _create(opened, _doc(_decl("a", [[1]])))
     monkeypatch.setattr(lane, "ndf_version", lambda: "0.0.0-other")
-    sid, warnings = _start(opened, pid, "a", "r1", "s1")
+    sid, warnings = _start(opened, pid, "a", "r1")
     assert len(warnings) == 1 and "0.0.0-other" in warnings[0]
     with store.transaction(opened) as conn:
         view, _ = lane.read_plan(conn, pid)
@@ -271,7 +278,7 @@ def test_only_the_ndf_version_differs_so_the_lane_starts_with_a_warning(opened, 
 
 def test_answer_without_a_following_next_is_read_as_a_stall(opened):
     pid = _create(opened, _doc(_decl("a", [[1]])))
-    sid, _ = _start(opened, pid, "a", "r1", "s1")
+    sid, _ = _start(opened, pid, "a", "r1")
     with store.transaction(opened) as conn:
         lane.record_answer(conn, sid, {"answer": "approved"})
     _, rows = _rows(opened, pid)
@@ -293,7 +300,7 @@ def test_answer_without_a_following_next_is_read_as_a_stall(opened):
 
 def test_answer_just_recorded_is_not_yet_a_stall(opened):
     pid = _create(opened, _doc(_decl("a", [[1]])))
-    sid, _ = _start(opened, pid, "a", "r1", "s1")
+    sid, _ = _start(opened, pid, "a", "r1")
     with store.transaction(opened) as conn:
         lane.record_answer(conn, sid, {"answer": "approved"})
         out = plan.status(conn, pid, datetime.now(UTC))
@@ -554,8 +561,8 @@ def test_cross_lane_writes_of_one_plan_wait_for_each_other_on_postgresql(pg_url,
 def _two_running(st):
     """同じリポジトリの 2 本のレーン a・b の 1 行目を始めた計画（触る場所と課題は重ならない）。"""
     pid = _create(st, _doc(_decl("a", [[1]]), _decl("b", [[2]], touches=("src/b",))))
-    a, _ = _start(st, pid, "a", "r1", "sa")
-    b, _ = _start(st, pid, "b", "r1", "sb")
+    a, _ = _start(st, pid, "a", "r1")
+    b, _ = _start(st, pid, "b", "r1")
     return pid, a, b
 
 
@@ -759,7 +766,7 @@ def test_an_ended_row_does_not_chain_two_implementing_rows():
 
 def test_start_row_records_gated(opened):
     pid = _create(opened, _doc(_decl("a", [[1]])))
-    _start(opened, pid, "a", "r1", "sa")
+    _start(opened, pid, "a", "r1")
     row = _rows(opened, pid)[1]["a"][0]
     assert row.gated and row.design_phase and not row.implementing
 
@@ -775,7 +782,7 @@ def _recover(st, pid, actor="organizer"):
 def test_4575_a_recovery_request_is_written_once_to_each_running_row(opened):
     """実行中の 3 レーンの作業に 1 件ずつ指示を書き、スプリントの ID を返す。未着手と終わった作業には書かない。"""
     pid = _create(opened, _doc(_decl("a", [[1], [2]]), _decl("b", [[3]], touches=("src/b",)), _decl("c", [[4]], touches=("src/c",))))
-    sids = [_start(opened, pid, name, "r1", f"s-{name}")[0] for name in ("a", "b", "c")]
+    sids = [_start(opened, pid, name, "r1")[0] for name in ("a", "b", "c")]
     with store.transaction(opened) as conn:
         lane.end_row(conn, sids[2], "completed", "conductor")
     assert _recover(opened, pid) == sids[:2]
@@ -787,7 +794,7 @@ def test_4575_a_recovery_request_is_written_once_to_each_running_row(opened):
 
 def test_4575_a_second_recovery_request_carries_a_later_number(opened):
     pid = _create(opened, _doc(_decl("a", [[1]])))
-    _start(opened, pid, "a", "r1", "s1")
+    _start(opened, pid, "a", "r1")
     _recover(opened, pid)
     first = _rows(opened, pid)[1]["a"][0].recovery_seq
     assert _recover(opened, pid, "workflow") == [_rows(opened, pid)[1]["a"][0].sprint_id]
@@ -798,7 +805,7 @@ def test_4575_a_recovery_request_is_written_to_a_stopped_plan_but_not_without_ru
     """中止した計画でも実行中の作業へ書く。実行中の作業が無ければ何も書かず、空の並びを返す。"""
     pid = _create(opened, _doc(_decl("a", [[1], [2]])))
     assert _recover(opened, pid) == []
-    sid, _ = _start(opened, pid, "a", "r1", "s1")
+    sid, _ = _start(opened, pid, "a", "r1")
     with store.transaction(opened) as conn:
         plan.stop_plan(conn, pid, "放棄する")
     assert _recover(opened, pid) == [sid]

@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import hashlib
+import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.contracts import named_cap
+from ndf.progress import issue_args
 from ndf.progress.lane.merge_files import MergeFiles
+
+if TYPE_CHECKING:
+    from ndf.progress.lane.machine_rows import MachineRow
 
 # 計画のステートマシンの中の、計画そのものの行のキー（規則・形の番号を持つ）。レーン名の形に当たらない語にする
 PLAN_ROW = "@plan"
@@ -442,6 +448,30 @@ class RowSeed:
     touches: Optional[tuple[str, ...]] = None
 
 
+# `parts_digest` の桁数
+DIGEST_LENGTH = 12
+
+
+def parts_digest(*parts: str) -> str:
+    """区切りが曖昧にならないよう、値の並びを JSON にしてから要約する。"""
+    return hashlib.sha256(json.dumps(list(parts)).encode()).hexdigest()[:DIGEST_LENGTH]
+
+
+def sprint_name(plan: str, lane: str, row: str) -> str:
+    """行のスプリント名。読める部分（`<計画>-<レーン>-<行>`）に計画・レーン・行の要約を付け、区切りが曖昧な組でも重ならない。"""
+    return f"{plan}-{lane}-{row}-{parts_digest(plan, lane, row)}"
+
+
+class OwnSprint(NamedTuple):
+    """行のスプリント（その行のために決まった名前と親で作ったスプリント）の判定の結果。
+
+    `found` は 1 つに決まったときのステートマシン、`candidates` は同じ親と名前が 2 つ以上あるときの全部。"""
+
+    name: str
+    found: Optional[MachineRow]
+    candidates: tuple[MachineRow, ...]
+
+
 def row_mode(row: LaneRow) -> str:
     """行の入力の args の `--mode`（`--mode=` の形を含む）。無ければ `DEFAULT_MODE`。"""
     args = [str(a) for a in row.args]
@@ -451,6 +481,47 @@ def row_mode(row: LaneRow) -> str:
         if arg.startswith("--mode="):
             return arg.removeprefix("--mode=")
     return DEFAULT_MODE
+
+
+# 起動できる行の種類（行の入力の `kind`）: スプリントの行と開発ループの行
+SPRINT_KIND, LOOP_KIND = "sprint", "loop"
+
+
+def foreign_repo(view: PlanView, lane: str) -> Optional[str]:
+    """レーンが計画と別のリポジトリを定義していれば、その断りの文（保存先と作業場所を解決する経路がまだ無い）。同じなら None。
+
+    定義の `repo` は認証情報を含む URL のことがあるので、文にはレーン名だけを載せる。"""
+    if view.lane_repo(lane) == view.repo:
+        return None
+    return f"レーン {lane} は計画と別のリポジトリを定義しているが、保存先を解決できない"
+
+
+def _without_empty(args: Sequence[str]) -> list[str]:
+    """1 つの値を取るオプションの空の値を `--x ''` から同じ意味の `--x=` にする。結果 JSON のコマンドは空の引数を持てない。"""
+    out: list[str] = []
+    for arg in args:
+        if not arg and out and out[-1].startswith("--") and "=" not in out[-1]:
+            out[-1] += "="
+        else:
+            out.append(arg)
+    return out
+
+
+def new_sprint_args(plan: str, lane: str, lane_table: str, row: LaneRow) -> Optional[list[str]]:
+    """行のスプリントのステートマシンを作る `ndf progress new` の引数（`progress` から）。作れない種類の行なら None。
+
+    `lane_table` は親にするレーンのステートマシンの ID。行を始めるコマンドの並び（`lane.launch`）と、行のスプリントが無いときの
+    断り（`start_row`）が同じコマンドを示す。同じオプションは後ろの値が使われるので、行の追加の引数を前に置き、親を上書き
+    させない。Issue の指定は追加の引数から外し、行の Issue だけを載せる。"""
+    head = ["progress", "new", sprint_name(plan, lane, row.key)]
+    kind = row.input.get("kind")
+    if kind == LOOP_KIND:
+        return [*head, "--loop", lane, "--parent", lane_table]
+    if kind != SPRINT_KIND:
+        return None
+    args = issue_args.drop_issues_option([str(a) for a in row.args])
+    mode = [] if "--mode" in args else ["--mode", DEFAULT_MODE]
+    return [*head, *_without_empty(args), *mode, "--issues", *(str(i) for i in row.input["issues"]), "--parent", lane_table]
 
 
 Lanes = Mapping[str, list[LaneRow]]

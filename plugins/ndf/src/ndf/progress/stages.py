@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Optional
 
 from ndf import contracts
@@ -522,3 +522,36 @@ def outputs_draft(stage: StageDef, rev: int, outputs: Mapping[str, Any], actor: 
     if not kept:
         return None, warnings
     return model.EventDraft(OUTPUTS_EVENT, actor, stage.name, payload={"outputs": kept}, rev=rev), warnings
+
+
+# 判定の出力（`model.MVV_KEY`）を payload に持つ事象の種類 → 出力を持つ object までの payload のキー
+_MVV_HOLDERS = {
+    model.rules()[("sprint", "step_recorded")].kind: ("report", "outputs"),
+    OUTPUTS_EVENT: ("outputs",),
+    model.rules()[("sprint", "answered")].kind: (),
+}
+
+
+def withheld(draft: model.EventDraft) -> model.EventDraft:
+    """閲覧範囲を限れない保存先へ書く下書き。判定の出力を `model.mvv_stored_view` に通す（#3959）。
+
+    判定の出力を持つ結果 JSON の要約（`summary`）も、判定の `why` をつないだ文なので `model.MVV_WITHHELD` に置き換える。
+    ほかの値は変えない。"""
+    keys = _MVV_HOLDERS.get(draft.kind)
+    if keys is None or draft.payload is None:
+        return draft
+
+    def walk(part: Any, rest: tuple[str, ...]) -> Any:
+        if not isinstance(part, dict):
+            return part
+        if not rest:
+            return {**part, model.MVV_KEY: model.mvv_stored_view(part[model.MVV_KEY])} if model.MVV_KEY in part else part
+        if rest[0] not in part:
+            return part
+        inner = part[rest[0]]
+        out = {**part, rest[0]: walk(inner, rest[1:])}
+        if rest == ("outputs",) and isinstance(inner, dict) and model.MVV_KEY in inner and isinstance(part.get("summary"), str):
+            out["summary"] = model.MVV_WITHHELD
+        return out
+
+    return replace(draft, payload=walk(draft.payload, keys))

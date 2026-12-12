@@ -46,7 +46,6 @@ NDF の導入がちょうど 1 件なら、その `bin/ndf` で起動する（`i
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import subprocess
@@ -62,7 +61,7 @@ from ndf.contracts import named_cap
 from ndf.core.actors import TURN_END
 from ndf.progress import command
 from ndf.progress.lane import CANCELLED, LaneRow, PlanView
-from ndf.progress.lane.types import DEFAULT_MODE
+from ndf.progress.lane.types import DIGEST_LENGTH, LOOP_KIND, SPRINT_KIND, foreign_repo, new_sprint_args, parts_digest
 
 # レーンの conductor の役（ラッパーの登録簿の role）
 ROLE = command.ACTOR
@@ -72,9 +71,8 @@ REFUSAL_NO_SEAT = named_cap.NO_SEAT
 MACHINE_LANES = "machine-lanes"
 # 止めた計画で実行中のスプリントを中止する理由
 STOP_REASON = "計画を止めた"
-# ラッパーの名前の長さの上限（中継の名前の形 `relay.signals.NAME_RE`）と、末尾に付ける要約の桁数
+# ラッパーの名前の長さの上限（中継の名前の形 `relay.signals.NAME_RE`）。末尾には要約（`parts_digest`）を付ける
 WRAPPER_NAME_MAX = 64
-WRAPPER_DIGEST_LENGTH = 12
 
 
 def _usable(root: Path) -> bool:
@@ -154,25 +152,16 @@ def installed_entry(
     return path
 
 
-def _digest(*parts: str) -> str:
-    """区切りが曖昧にならないよう、値の並びを JSON にしてから要約する。"""
-    return hashlib.sha256(json.dumps(list(parts)).encode()).hexdigest()[:WRAPPER_DIGEST_LENGTH]
-
-
 def wrapper_name(repo: str, plan: str, lane: str) -> str:
     """レーンのラッパーの名前。読める部分（`<計画>-<レーン>`）に、リポジトリ・計画・レーンの要約を付ける。"""
-    digest = _digest(repo, plan, lane)
-    readable = f"{plan}-{lane}"[: WRAPPER_NAME_MAX - WRAPPER_DIGEST_LENGTH - 1]
+    digest = parts_digest(repo, plan, lane)
+    readable = f"{plan}-{lane}"[: WRAPPER_NAME_MAX - DIGEST_LENGTH - 1]
     return f"{readable}-{digest}"
 
 
 def view_wrapper(view: PlanView, lane: str) -> str:
     """読んだ計画 `view` のレーン `lane` のラッパーの名前（`wrapper_name`）。"""
     return wrapper_name(str(view.repo), view.name, lane)
-
-
-# 起動できる行の種類（行の入力の `kind`）: スプリントの行と開発ループの行
-SPRINT_KIND, LOOP_KIND = "sprint", "loop"
 
 
 class Unsupported(Exception):
@@ -182,14 +171,9 @@ class Unsupported(Exception):
 def check_repo(view: PlanView, lane: str) -> None:
     """レーンが計画と別のリポジトリを定義していれば `Unsupported`（保存先を解決する経路がまだ無い）。行を始める起動・続きの起動・
     待機を出る起動が同じこの関数で確かめる（#5151）。"""
-    declared = view.lane_repo(lane)
-    if declared != view.repo:
-        raise Unsupported(f"レーン {lane} はリポジトリ {declared} を定義しているが、保存先を解決できない（計画は {view.repo}）")
-
-
-def sprint_name(plan: str, lane: str, row: str) -> str:
-    """行のスプリント名。読める部分（`<計画>-<レーン>-<行>`）に計画・レーン・行の要約を付け、区切りが曖昧な組でも重ならない。"""
-    return f"{plan}-{lane}-{row}-{_digest(plan, lane, row)}"
+    refusal = foreign_repo(view, lane)
+    if refusal is not None:
+        raise Unsupported(refusal)
 
 
 def start_commands(plan: str, lane: str, lane_table: str, row: LaneRow) -> list[dict[str, Any]]:
@@ -200,31 +184,26 @@ def start_commands(plan: str, lane: str, lane_table: str, row: LaneRow) -> list[
     開発ループの行は `loop_commands`。スプリントの行でも開発ループの行でもなければ `Unsupported`。
     """
     kind = row.input.get("kind")
-    if kind == LOOP_KIND:
-        return loop_commands(plan, lane, lane_table, row)
-    if kind != SPRINT_KIND:
+    new = new_sprint_args(plan, lane, lane_table, row)
+    if new is None:
         raise Unsupported(
             f"行 {lane}/{row.key} は {kind} の行で、起動する入力を組めない（起動できるのは {SPRINT_KIND} と {LOOP_KIND} の行だけ）"
         )
-    args = [str(a) for a in row.args]
-    mode = [] if "--mode" in args else ["--mode", DEFAULT_MODE]
-    issues = [str(i) for i in row.input["issues"]]
-    name = sprint_name(plan, lane, row.key)
-    new = result.command("progress", "new", name, *mode, "--issues", *issues, "--parent", lane_table, *args)
+    if kind == LOOP_KIND:
+        return loop_commands(plan, lane, row, new)
     start = result.command("lanes", "row", "start", plan, lane, row.key, "--sprint", ask=("sprint",))
-    return [new, start, result.command("progress", "next", ask=("sprint",))]
+    return [result.command(*new), start, result.command("progress", "next", ask=("sprint",))]
 
 
-def loop_commands(plan: str, lane: str, lane_table: str, row: LaneRow) -> list[dict[str, Any]]:
+def loop_commands(plan: str, lane: str, row: LaneRow, new: Sequence[str]) -> list[dict[str, Any]]:
     """開発ループの行を始めるコマンドの並び。レーンの子のステートマシン（工程なし）を作り、行を実行中にしてからループを始める。
 
     ループの名前はレーン名。`--sprint`・`--row` は打つ側が `new` の結果の ID で、`--session` は自分のセッションで埋める。
-    最後のコマンドはループの次の 1 手を読む `ndf loop get`（#3858）。
+    最後のコマンドはループの次の 1 手を読む `ndf loop get`（#3858）。`new` はステートマシンを作る引数（`new_sprint_args`）。
     """
-    new = result.command("progress", "new", sprint_name(plan, lane, row.key), "--loop", lane, "--parent", lane_table)
     row_start = result.command("lanes", "row", "start", plan, lane, row.key, "--sprint", ask=("sprint",))
     start = result.command("loop", "start", lane, "--row", ask=("sprint", "session"))
-    return [new, row_start, start, result.command("loop", "get", lane)]
+    return [result.command(*new), row_start, start, result.command("loop", "get", lane)]
 
 
 def loop_of(lane: str, row: LaneRow) -> Optional[str]:

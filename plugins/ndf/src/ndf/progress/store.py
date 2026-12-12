@@ -25,7 +25,7 @@ import subprocess
 import time
 from collections.abc import Callable, Collection, Iterator
 from contextlib import ExitStack, contextmanager
-from dataclasses import asdict, dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import IO, Any, Optional, TypeVar
@@ -580,7 +580,7 @@ def run_within(store: Store, body: Callable[[sa.Connection], T], deadline: float
     `deadline` に届けば `StoreBusy`。PostgreSQL の `store` は `open_existing` を締め切り付きで開いたものを渡す。"""
 
     def work() -> T:
-        with store.engine.begin() as conn:
+        with borrow(store.engine) as conn:
             conn.info[PRIVATE_KEY] = store.private
             return body(conn)
 
@@ -651,10 +651,26 @@ def restore(url: str, root: Path, source: Path, now: Optional[datetime] = None) 
 # --- 読み書き ----------------------------------------------------------------------------
 
 
+# 取った計画の排他を覚える、接続の記録（`conn.info`）のキー（`ndf.progress.lane.lock_plan`）
+PLAN_LOCKS_KEY = "ndf.plan_locks"
+
+
+@contextmanager
+def borrow(engine: sa.Engine) -> Iterator[sa.Connection]:
+    """書くトランザクションの接続を借り、返す前に計画の排他の記録を消す。
+
+    `conn.info` はプールへ戻しても消えず、残すと次のトランザクションが排他を取らずに進むためである。"""
+    with engine.begin() as conn:
+        try:
+            yield conn
+        finally:
+            conn.info.pop(PLAN_LOCKS_KEY, None)
+
+
 @contextmanager
 def transaction(store: Store) -> Iterator[sa.Connection]:
     """1 つのトランザクション。例外で抜ければ何も残らない。接続に保存先の閲覧範囲（`PRIVATE_KEY`）を置く。"""
-    with _translated(store), store.engine.begin() as conn:
+    with _translated(store), borrow(store.engine) as conn:
         conn.info[PRIVATE_KEY] = store.private
         yield conn
 
@@ -754,46 +770,13 @@ def append_events(
     if last != expect_seq:
         raise Conflict(f"ステートマシン {machine_id} の最後の番号は {last}（読んだ番号 {expect_seq}）")
     ctx = _Append(conn, machine_id, level, events, now or datetime.now(UTC))
-    kept = drafts if conn.info.get(PRIVATE_KEY) is True else [_withheld(d) for d in drafts]
+    kept = drafts if conn.info.get(PRIVATE_KEY) is True else [stages.withheld(d) for d in drafts]
     return _write_drafts(ctx, kept)
 
 
 def append_latest(conn: sa.Connection, machine_id: str, drafts: list[model.EventDraft]) -> list[int]:
     """最後の番号を読み、その後へ事象を追記する。呼び手が事象を読まずに書くとき（計画の排他の中など）に使う。"""
     return append_events(conn, machine_id, drafts, last_seq(conn, machine_id))
-
-
-# 判定の出力（`model.MVV_KEY`）を payload に持つ事象の種類 → 出力を持つ object までの payload のキー
-_MVV_HOLDERS = {
-    model.rules()[("sprint", "step_recorded")].kind: ("report", "outputs"),
-    stages.OUTPUTS_EVENT: ("outputs",),
-    model.rules()[("sprint", "answered")].kind: (),
-}
-
-
-def _withheld(draft: model.EventDraft) -> model.EventDraft:
-    """閲覧範囲を限れない保存先へ書く下書き。判定の出力を `model.mvv_stored_view` に通す（#3959）。
-
-    判定の出力を持つ結果 JSON の要約（`summary`）も、判定の `why` をつないだ文なので `model.MVV_WITHHELD` に置き換える。
-    ほかの値は変えない。"""
-    keys = _MVV_HOLDERS.get(draft.kind)
-    if keys is None or draft.payload is None:
-        return draft
-
-    def walk(part: Any, rest: tuple[str, ...]) -> Any:
-        if not isinstance(part, dict):
-            return part
-        if not rest:
-            return {**part, model.MVV_KEY: model.mvv_stored_view(part[model.MVV_KEY])} if model.MVV_KEY in part else part
-        if rest[0] not in part:
-            return part
-        inner = part[rest[0]]
-        out = {**part, rest[0]: walk(inner, rest[1:])}
-        if rest == ("outputs",) and isinstance(inner, dict) and model.MVV_KEY in inner and isinstance(part.get("summary"), str):
-            out["summary"] = model.MVV_WITHHELD
-        return out
-
-    return replace(draft, payload=walk(draft.payload, keys))
 
 
 @dataclass(frozen=True)

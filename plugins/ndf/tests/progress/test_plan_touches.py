@@ -22,6 +22,7 @@ from plan_decls import REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
 from result_json import last_result
+from plan_rows import start_row_sprint
 
 # --- 観測の DB の操作の締め切り -------------------------------------------------------------
 
@@ -405,7 +406,10 @@ def github(monkeypatch):
     fake.updated = fake.now
     monkeypatch.setattr(touches, "gh_api", gh_api)
     monkeypatch.setattr(touches, "_repository_of", lambda _ctx, _clone: ("o/r", True))
-    monkeypatch.setattr(touches, "_sprint", lambda _conn, sid: ({"branch": f"sprint/{sid.rsplit(':', 1)[1]}", "design_pr": 1}, True))
+    # 行のスプリントの名前（`<計画>-<レーン>-<行>-<要約>`）のレーン名を、ブランチの名前にする
+    monkeypatch.setattr(
+        touches, "_sprint", lambda _conn, sid: ({"branch": f"sprint/{sid.rsplit(':', 1)[1].split('-')[1]}", "design_pr": 1}, True)
+    )
     monkeypatch.setattr(lane, "sprint_context", lambda _conn, _sid: {"design_pr": 1})
 
     def read_design(_ctx, target, number):
@@ -425,10 +429,8 @@ def running(root, tmp_path):
     with store.open_store(url, root) as st, store.transaction(st) as conn:
         doc = _doc(_decl("a", [[1]], touches=("src/a",)), _decl("b", [[2]], touches=("src/b",)))
         pid = plan.create_plan(conn, REPO, doc, True)
-        view, _ = lane.read_plan(conn, pid)
         for name in ("a", "b"):
-            sid = store.create_machine(conn, ("sprint", REPO, name), view.lanes[name].machine_id, None, [])
-            lane.start_row(conn, pid, name, "r1", sid)
+            start_row_sprint(conn, pid, name, "r1")
     spec = {"url": url, "root": str(root), "plan_id": pid, "plan": "p6", "repo": REPO, "cwd": str(tmp_path), "poll": 60, "touches_every": 5}
     return SimpleNamespace(url=url, root=root, pid=pid, spec=spec, memory=touches.Memory())
 
@@ -878,8 +880,7 @@ def test_an_overlap_with_a_row_of_another_plan_is_told_to_each_plan_without_afte
     with store.open_store(running.url, running.root) as st, store.transaction(st) as conn:
         other = plan.create_plan(conn, REPO, _doc(_decl("z", [[9]], touches=("src/z",)), name="p7"), True)
         view, _ = lane.read_plan(conn, other)
-        sid = store.create_machine(conn, ("sprint", REPO, "z"), view.lanes["z"].machine_id, None, [])
-        lane.start_row(conn, other, "z", "r1", sid)
+        start_row_sprint(conn, other, "z", "r1")
     peer = touches.machine.PeerSource(touches.machine.PlanPlace(other, running.spec["cwd"], "p7"), running.url, running.root)
     monkeypatch.setattr(touches.machine, "peer_sources", lambda own, _places: [] if own == other else [peer])
     github.designs = {"a": ["src/x.py"], "b": ["src/y.py"], "z": ["src/z.py"]}

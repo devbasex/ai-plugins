@@ -16,6 +16,7 @@ from ndf.progress import lane, plan, store, store_defer
 from ndf.progress.plan import keep, wait, wait_decide
 from ndf.progress.plan.wait_decide import Seen
 from plan_decls import REPO, decl, doc
+from plan_rows import start_row_sprint
 
 
 def _doc():
@@ -100,8 +101,7 @@ def test_read_seen_finds_the_request_and_the_answer_without_next(opened):
         pid = plan.create_plan(conn, REPO, _doc(), True)
         view, events = lane.read_plan(conn, pid)
         after = events[-1].seq
-        sid = store.create_machine(conn, ("sprint", REPO, "a-r1"), view.lanes["a"].machine_id, None, [])
-        lane.start_row(conn, pid, "a", "r1", sid)
+        sid = start_row_sprint(conn, pid, "a", "r1")
         lane.record_answer(conn, sid, {"choice": "approved"})
         key = plan.open_request(conn, pid, {"lane": "a", "kind": "lane_add"}, "レーンを足したい", "organizer")
     later = datetime.now(UTC) + timedelta(seconds=plan.answer_next_grace() + 60)
@@ -145,9 +145,7 @@ def test_read_seen_returns_every_request_and_the_last_number(opened):
 def test_read_seen_does_not_count_an_answer_within_the_grace_as_a_stall(opened):
     with store.transaction(opened) as conn:
         pid, after = _plan_and_after(conn)
-        view, _ = lane.read_plan(conn, pid)
-        sid = store.create_machine(conn, ("sprint", REPO, "a-r1"), view.lanes["a"].machine_id, None, [])
-        lane.start_row(conn, pid, "a", "r1", sid)
+        sid = start_row_sprint(conn, pid, "a", "r1")
         lane.record_answer(conn, sid, {"choice": "approved"})
         seen = wait.read_seen(conn, pid, after, datetime.now(UTC))
     assert seen == Seen(state="running", ended=False, notices=(), last_seq=after, stalls=())
@@ -180,8 +178,7 @@ def test_wait_returns_a_hold_once_with_the_lane_the_row_and_what_it_waits_for(op
         after = events[-1].seq
         sids = {}
         for name in ("a", "b"):
-            sids[name] = store.create_machine(conn, ("sprint", REPO, f"{name}-r1"), view.lanes[name].machine_id, None, [])
-            lane.start_row(conn, pid, name, "r1", sids[name])
+            sids[name] = start_row_sprint(conn, pid, name, "r1")
         item = lane.HoldItem("実装", "implement", ("a",))
         lane.hold_phases(conn, sids["b"], [item])
         seen = wait.read_seen(conn, pid, after, datetime.now(UTC))
@@ -199,8 +196,7 @@ def test_wait_returns_the_end_of_a_row_whoever_ends_it(opened):
         view, events = lane.read_plan(conn, pid)
         after = events[-1].seq
         for key, actor in (("r1", "workflow"), ("r2", "conductor")):
-            sid = store.create_machine(conn, ("sprint", REPO, f"a-{key}"), view.lanes["a"].machine_id, None, [])
-            lane.start_row(conn, pid, "a", key, sid)
+            sid = start_row_sprint(conn, pid, "a", key)
             lane.end_row(conn, sid, "completed", actor)
         seen = wait.read_seen(conn, pid, after, datetime.now(UTC))
     ended = [n["payload"]["row"] for n in seen.notices if n["kind"] == "lane_row_ended"]

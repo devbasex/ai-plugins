@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ndf.progress import command, lane, plan, store
 from ndf.progress.plan import cli as plan_cli
+from plan_rows import row_sprint
 from result_json import last_result
 
 
@@ -22,13 +23,12 @@ def write_plan_file(path: Path, doc: dict) -> str:
     return str(path)
 
 
-def sprint_of_lane(repo: Path, lane_name: str, name: str) -> str:
-    """CLI と同じ保存先に、レーンのステートマシンを親に持つスプリントのステートマシンを作る（計画は p6）。"""
+def sprint_of_lane(repo: Path, lane_name: str, key: str) -> str:
+    """CLI と同じ保存先に、行 `<レーン>/<行>` のスプリントのステートマシンを作る（計画は p6）。"""
     root = command.store_root_of(repo)
     rid = command.repo_id(repo)
     with store.open_store(store.default_url(root), root) as st, store.transaction(st) as conn:
-        view, _ = lane.read_plan(conn, plan.plan_id(rid, "p6"))
-        return store.create_machine(conn, ("sprint", rid, name), view.lanes[lane_name].machine_id, None, [])
+        return row_sprint(conn, plan.plan_id(rid, "p6"), lane_name, key, rid)
 
 
 def event_counts(repo: Path, name: str) -> dict[str, int]:

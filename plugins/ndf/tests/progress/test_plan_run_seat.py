@@ -17,6 +17,7 @@ from ndf.progress.plan import run
 from plan_decls import NO_SEAT, REPO
 from plan_decls import decl as _decl
 from plan_decls import doc as _doc
+from plan_rows import start_row_sprint
 
 OK = {"ok": True, "detail": "起動した"}
 # 返送の対象の行（`_relaunch` が `/goal` コマンドの行の Skill の引数を決める）
@@ -78,8 +79,7 @@ def real(opened, progress_url, root, tmp_path, monkeypatch):
         pid = plan.create_plan(conn, REPO, _doc(_decl("a", [[1]])), True)
         view, _ = lane.read_plan(conn, pid)
         machine_id = view.lanes["a"].machine_id
-        sid = store.create_machine(conn, ("sprint", REPO, "a-r1"), machine_id, None, [])
-        lane.start_row(conn, pid, "a", "r1", sid)
+        start_row_sprint(conn, pid, "a", "r1")
     spec = {"url": progress_url, "root": str(root), "plan_id": pid, "plan": view.name, "repo": REPO, "cwd": str(tmp_path)}
     return spec, machine_id, seen, answers
 

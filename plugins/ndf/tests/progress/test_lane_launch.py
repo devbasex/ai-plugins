@@ -12,8 +12,8 @@ import pytest
 from ndf import identity
 from ndf.adapters import claude
 from ndf.core.actors import TURN_END
-from ndf.progress import run_view
-from ndf.progress.lane import LaneRow, launch
+from ndf.progress import command, run_view
+from ndf.progress.lane import LaneRow, launch, sprint_name
 
 
 @pytest.fixture(autouse=True)
@@ -44,7 +44,7 @@ def test_start_commands_create_the_sprint_under_the_lane_then_start_the_row():
     assert new["argv"][1:] == [
         "progress",
         "new",
-        launch.sprint_name("p6", "a", "r2"),
+        sprint_name("p6", "a", "r2"),
         "--mode",
         "standard",
         "--issues",
@@ -56,7 +56,22 @@ def test_start_commands_create_the_sprint_under_the_lane_then_start_the_row():
     assert start["argv"][1:] == ["lanes", "row", "start", "p6", "a", "r2", "--sprint"] and start["ask"] == ["sprint"]
     assert going == {"argv": [launch.result.ENTRY, "progress", "next"], "ask": ["sprint"]}
     new, *_ = launch.start_commands("p6", "a", "lane-id", _row(["--mode", "fast"]))
-    assert new["argv"].count("--mode") == 1 and new["argv"][-2:] == ["--mode", "fast"]
+    assert new["argv"].count("--mode") == 1 and new["argv"][4:6] == ["--mode", "fast"]
+
+
+def test_the_added_args_of_a_row_cannot_override_the_parent_lane():
+    # argparse は同じオプションの後ろの値を使う
+    new, *_ = launch.start_commands("p6", "a", "lane-id", _row(["--parent", "other"]))
+    assert new["argv"][-2:] == ["--parent", "lane-id"]
+
+
+@pytest.mark.parametrize(
+    "given", [["--issues", ""], ["--iss", "", "7"], ["--issues=7"], ["--issues", "7", "8"], ["--issues", "-1", "7"], ["--issues"]]
+)
+def test_the_issues_in_the_added_args_of_a_row_are_replaced_by_the_issues_of_the_row(given):
+    new, *_ = launch.start_commands("p6", "a", "lane-id", _row(["--pace", "fast", *given, "--mode", "light"]))
+    assert new["argv"][4:] == ["--pace", "fast", "--mode", "light", "--issues", "5", "6", "--parent", "lane-id"]
+    assert command.parser().parse_args(new["argv"][2:]).issues == ["5", "6"]
 
 
 def test_the_start_prompt_sets_the_goal_and_goes_on_past_starting_the_row():
@@ -118,16 +133,16 @@ def test_4261_with_goal_reads_the_prefix_from_the_given_entry_not_from_the_own_v
 
 
 def test_sprint_names_of_two_plans_with_the_same_lane_do_not_collide():
-    assert launch.sprint_name("p6", "a", "r1") != launch.sprint_name("p7", "a", "r1")
-    assert launch.sprint_name("dev-api", "tests", "r1") != launch.sprint_name("dev", "api-tests", "r1")
-    assert launch.sprint_name("p6", "a", "r1").startswith("p6-a-r1-")
+    assert sprint_name("p6", "a", "r1") != sprint_name("p7", "a", "r1")
+    assert sprint_name("dev-api", "tests", "r1") != sprint_name("dev", "api-tests", "r1")
+    assert sprint_name("p6", "a", "r1").startswith("p6-a-r1-")
 
 
 def test_a_loop_row_starts_the_loop_named_after_the_lane():
     # #3489・#3558: 開発ループの行もレーンの子のステートマシンを作り、その ID で行を実行中にして、ループをその行に結び付ける
     row = LaneRow(key="r1", input={"kind": "loop", "loop": "backlog"}, state="pending")
     new, row_start, start, going = launch.start_commands("p6", "lr-tail", "lane-id", row)
-    assert new["argv"][1:] == ["progress", "new", launch.sprint_name("p6", "lr-tail", "r1"), "--loop", "lr-tail", "--parent", "lane-id"]
+    assert new["argv"][1:] == ["progress", "new", sprint_name("p6", "lr-tail", "r1"), "--loop", "lr-tail", "--parent", "lane-id"]
     assert row_start["argv"][1:] == ["lanes", "row", "start", "p6", "lr-tail", "r1", "--sprint"] and row_start["ask"] == ["sprint"]
     assert start["argv"][1:] == ["loop", "start", "lr-tail", "--row"] and start["ask"] == ["sprint", "session"]
     assert going["argv"][1:] == ["loop", "get", "lr-tail"]

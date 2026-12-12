@@ -62,12 +62,14 @@ class ProgressTableError(contracts.ContractError):
 
 
 class Refused(Exception):
-    """不変条件・書き手・遷移で操作を断った。`current_id` は同じステートマシンが既にあるときの今の識別子。"""
+    """不変条件・書き手・遷移で操作を断った。`current_id` は同じステートマシンが既にあるときの今の識別子、
+    `next` は断られた後に打つコマンド（`contracts.result.command` の形。結果の `next` に載せ、`reason` には書かない）。"""
 
-    def __init__(self, reason: str, current_id: Optional[str] = None) -> None:
+    def __init__(self, reason: str, current_id: Optional[str] = None, next: Optional[dict[str, Any]] = None) -> None:
         super().__init__(reason)
         self.reason = reason
         self.current_id = current_id
+        self.next = next
 
 
 # --- 状態と事象の表 ----------------------------------------------------------------------
