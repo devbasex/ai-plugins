@@ -242,6 +242,17 @@ def _terminate(session: Session) -> bool:
     return bool(row and row[0])
 
 
+def current_session() -> Optional[Session]:
+    """`run` の中で、今の操作の接続（張った後）。呼び出し元のスレッドが後始末に使う。"""
+    op = getattr(_current, "op", None)
+    return None if op is None else op.session
+
+
+def kill_connection(session: Session) -> Any:
+    """置き去りにした接続の後始末に使う、短い接続（自動コミット。`execute(文, 引数)` を持つ値を返す文脈）。"""
+    return _kill_connection(**kill_params(session))
+
+
 def _expire_if_due() -> None:
     op = getattr(_current, "op", None)
     if op is not None:

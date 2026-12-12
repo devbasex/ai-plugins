@@ -348,6 +348,24 @@ def _write_schema(engine: sa.Engine) -> None:
         conn.execute(sa.insert(VERSIONS).values(key=SCHEMA_VERSION_KEY, value=SCHEMA_VERSION))
 
 
+def read_version(conn: sa.Connection) -> Optional[int]:
+    """開いたトランザクションの中で、表の版の値を `SELECT` 1 つで読む。表が無ければ DB の誤りがそのまま上がる。"""
+    return conn.execute(sa.select(VERSIONS.c.value).where(VERSIONS.c.key == SCHEMA_VERSION_KEY)).scalar()
+
+
+# 旧版の操作を締め出したトランザクションの接続の `info` に置く印（`migrating` が置き、`upgrade_version` が見る）
+MIGRATING_KEY = "ndf_migrating"
+
+
+def upgrade_version(conn: sa.Connection) -> None:
+    """表の版が `IN_PLACE_FROM` なら `SCHEMA_VERSION` へ書き換える。`migrating` の外では `MigrationNeeded`。"""
+    if not conn.info.get(MIGRATING_KEY):
+        raise MigrationNeeded("表の版を上げるには、旧版の操作を締め出す必要がある")
+    conn.execute(
+        VERSIONS.update().where(VERSIONS.c.key == SCHEMA_VERSION_KEY, VERSIONS.c.value == IN_PLACE_FROM).values(value=SCHEMA_VERSION)
+    )
+
+
 def ensure_schema(store: Store, now: datetime) -> None:
     """表が無ければ作る。版 2 と 3 は書き換えずに返す。古いバージョンの表は変えずに止まり、新しいバージョンの表にも触れない。"""
     with _translated(store):
@@ -366,6 +384,239 @@ def ensure_schema(store: Store, now: datetime) -> None:
                 f"ステートマシンの表のバージョン {found} は列の名前が古い。表 ndf_progress_* を消して作り直す: {shown}"
             )
         _write_schema(store.engine)
+
+
+# --- 版の移行（旧版の操作を締め出して表の版を上げる。#5101） ----------------------------------------------
+
+# PostgreSQL の移行の、1 回の試行の上限と試し直しの間隔（秒）
+ATTEMPT_SECONDS = 1.0
+# SQLite の排他を取り直す間隔（秒）
+RETRY_SECONDS = 0.05
+# 締め切りに届いた後に、置き去りにした接続の終わりと確定の有無を確かめる猶予（秒）
+CLEANUP_GRACE = 3.0
+# 移行が全表をロックする対象
+_TABLES = (MACHINES, DEFINITIONS, EVENTS, VERSIONS)
+_LOCK_ATTEMPT = (
+    "SELECT pg_try_advisory_xact_lock(:space, :key), set_config('statement_timeout', :limit, true), "
+    "set_config('idle_in_transaction_session_timeout', :idle, true)"
+)
+
+
+def migration_deadline() -> float:
+    """移行の締め切り（`time.monotonic()` の絶対時刻）。長さは SQLite の `BUSY_TIMEOUT` と同じ。"""
+    return time.monotonic() + limits.seconds(BUSY_TIMEOUT)
+
+
+def _busy_text() -> str:
+    return "ステートマシンの保存先のロックを締め切りまでに取得できなかったので、中ほどの行を移せない。保存先を使い続けている NDF のプロセス（旧版を含む）がある"
+
+
+def migrating(url: str, root: Path, plan_id: str, deadline: float, body: Callable[[sa.Connection], T], confirm: Optional[Callable[[sa.Connection], Optional[T]]] = None) -> T:
+    """旧版の操作を締め出したトランザクションの中で `body(conn)` を呼ぶ。版の値はここでは書き換えない（`upgrade_version`）。
+
+    `body` が返れば確定してその値を返し、例外なら戻す。締め出せなければ、締め切りまで試し直して `MigrationBusy`。呼び手は
+    この保存先を開いたまま呼ばない（SQLite では自分の共有のロックと取り合うため）。PostgreSQL でコミットを送った後に
+    締め切りに届いたときは、`confirm(conn)` が値を返せば確定したとして返す。"""
+    path = sqlite_path(url)
+    if path is None:
+        return _migrating_pg(url, plan_id, deadline, body, confirm)
+    return _migrating_sqlite(path, root, deadline, body)
+
+
+def _migrating_sqlite(path: Path, root: Path, deadline: float, body: Callable[[sa.Connection], T]) -> T:
+    while True:
+        try:
+            lock = db_lock(path, exclusive=True)
+            lock.__enter__()
+            break
+        except durable.StoreInUse:
+            if time.monotonic() >= deadline:
+                log.info("表の版の移行の排他を取れずに諦めた", extra={"backend": "sqlite"})
+                raise MigrationBusy(_busy_text()) from None
+            time.sleep(RETRY_SECONDS)
+    try:
+        engine = _sqlite_engine(path)
+        private = restrict(root, path)
+        try:
+            with engine.begin() as conn:
+                conn.info[PRIVATE_KEY] = private
+                conn.info[MIGRATING_KEY] = True
+                before = read_version(conn)
+                value = body(conn)
+                after = read_version(conn)
+        finally:
+            engine.dispose()
+    except BaseException:
+        log.info("表の版の移行を戻した", extra={"backend": "sqlite"})
+        raise
+    finally:
+        lock.__exit__(None, None, None)
+    log.info("表の版の移行の結果", extra={"backend": "sqlite", "before": before, "after": after})
+    return value
+
+
+@dataclass
+class _Attempt:
+    """PostgreSQL の移行の、使い捨てのスレッドと呼び出し元で共有する進み具合。"""
+
+    session: Optional[store_deadline.Session] = None
+    committing: bool = False
+
+
+def _plan_key(plan_id: str) -> int:
+    from ndf.progress import lane  # 循環の import を避ける（lane が store を使う）
+
+    return lane.plan_lock_key(plan_id)
+
+
+def _ms(seconds: float) -> str:
+    return f"{max(1, int(seconds * 1000))}ms"
+
+
+def _migrating_pg(url: str, plan_id: str, deadline: float, body: Callable[[sa.Connection], T], confirm: Optional[Callable[[sa.Connection], Optional[T]]]) -> T:
+    attempt = _Attempt()
+    engine = store_deadline.bounded_engine(durable.sa_url(url), limits.seconds(TOUCHES))
+    key = _plan_key(plan_id)
+    failure: Optional[tuple[str, str]] = None
+
+    def work() -> T:
+        with engine.connect() as conn:
+            attempt.session = store_deadline.current_session()
+            if deadline - time.monotonic() < ATTEMPT_SECONDS:
+                raise MigrationBusy(
+                    "ステートマシンの保存先への接続に時間がかかり、保存先のロックを試す時間が残らなかったので、中ほどの行を移せない。DB の応答の速さを確かめる"
+                )
+            while True:
+                if deadline - time.monotonic() < ATTEMPT_SECONDS:
+                    raise MigrationBusy(_busy_text())
+                trans = conn.begin()
+                try:
+                    got = _try_locks(conn, key, deadline)
+                    if not got:
+                        trans.rollback()
+                        time.sleep(ATTEMPT_SECONDS)
+                        continue
+                    conn.info[PRIVATE_KEY] = False
+                    conn.info[MIGRATING_KEY] = True
+                    value = body(conn)
+                    attempt.committing = True
+                    trans.commit()
+                    return value
+                except BaseException:
+                    if trans.is_active:
+                        trans.rollback()
+                    raise
+
+    try:
+        return store_deadline.run(f"migrate:{shown_target(url)}", work, deadline)
+    except store_deadline.Expired:
+        return _after_deadline(url, attempt, confirm)
+    except sa.exc.OperationalError as exc:
+        failure = (type(exc.orig).__name__, "")
+    except sa.exc.DBAPIError as exc:
+        failure = (type(exc.orig).__name__, "")
+    finally:
+        engine.dispose()
+    assert failure is not None
+    raise StoreUnreachable(f"ステートマシンの保存先へ繋げなかったので、中ほどの行を移せない（{failure[0]}）。DB へ繋がるかと接続の設定を確かめる")
+
+
+def _try_locks(conn: sa.Connection, plan_key: int, deadline: float) -> bool:
+    """表を作るときのキー → 全表のロック → 計画のキーの順に、待たずに取る。取れなければ偽（トランザクションは呼び手が戻す）。"""
+    space = {"space": PG_LOCK_SPACE}
+    first = conn.execute(sa.text(_LOCK_ATTEMPT), {**space, "key": PG_SCHEMA_KEY, "limit": _ms(ATTEMPT_SECONDS), "idle": _ms(ATTEMPT_SECONDS)}).first()
+    if not first or not first[0]:
+        return False
+    try:
+        names = ", ".join(f'"{t.name}"' for t in _TABLES)
+        conn.exec_driver_sql(f"LOCK TABLE {names} IN ACCESS EXCLUSIVE MODE")
+    except sa.exc.OperationalError as exc:
+        if _timed_out(exc.orig):
+            return False
+        raise
+    left = _ms(deadline - time.monotonic())
+    second = conn.execute(sa.text(_LOCK_ATTEMPT), {**space, "key": plan_key, "limit": left, "idle": _ms(ATTEMPT_SECONDS)}).first()
+    return bool(second and second[0])
+
+
+def _gone(session: store_deadline.Session, grace: float) -> bool:
+    """置き去りにした接続のバックエンドが `pg_stat_activity` から消えたかを、猶予の中で確かめる。"""
+    stop = time.monotonic() + grace
+    probe = "SELECT 1 FROM pg_stat_activity WHERE pid = %s AND application_name = %s"
+    while True:
+        try:
+            with store_deadline.kill_connection(session) as conn:
+                if conn.execute(probe, (session.pid, session.params["application_name"])).fetchone() is None:
+                    return True
+        except Exception as exc:  # noqa: BLE001 ネットワーク: 確かめられなければ偽にする
+            log.debug("置き去りにした接続の終わりを確かめられない: %s", type(exc).__name__)
+            return False
+        if time.monotonic() >= stop:
+            return False
+        time.sleep(0.1)
+
+
+def _after_deadline(url: str, attempt: _Attempt, confirm: Optional[Callable[[sa.Connection], Optional[T]]]) -> T:
+    """締め切りに届いた後始末。何も書いていない（`StoreBusy`）・確定していた（値）・確かめられない（`MigrationUnknown`）のどれかにする。"""
+    session = attempt.session
+    unknown = MigrationUnknown(
+        "ステートマシンの保存先の版の移行と行の移動が確定したかを確かめられなかった。ndf lanes status で移したレーンがあるかを確かめてから打ち直す"
+        f"（サーバーが排他を放すまで最大で締め切りの後 {limits.seconds(TOUCHES):g} 秒ほどかかる）"
+    )
+    if session is None:
+        raise StoreUnreachable("ステートマシンの保存先への接続が締め切りまでに完了しなかったので、中ほどの行を移せない。DB へ繋がるかを確かめる")
+    try:
+        session.raw.cancel_safe(timeout=1)
+    except Exception as exc:  # noqa: BLE001 ネットワーク: 取り消せなくても終わりの確認へ進む
+        log.debug("置き去りにした接続を取り消せない: %s", type(exc).__name__)
+    if not _gone(session, CLEANUP_GRACE):
+        log.info("表の版の移行が締め切りに届き、終わりを確かめられなかった", extra={"backend": "postgresql"})
+        raise unknown
+    if not attempt.committing:
+        raise StoreBusy("ステートマシンの保存先の版の移行と行の移動が締め切りまでに終わらなかったので、取り消した（何も書いていない）")
+    if confirm is None:
+        raise unknown
+    found: Optional[T] = None
+    try:
+        engine = sa.create_engine(durable.sa_url(url), poolclass=sa.NullPool)
+        try:
+            with engine.connect() as conn:
+                found = confirm(conn)
+        finally:
+            engine.dispose()
+    except Exception as exc:  # noqa: BLE001 ネットワーク: 読めなければ確かめられなかったことにする
+        log.debug("確定の有無を読めない: %s", type(exc).__name__)
+        raise unknown from None
+    if found is None:
+        raise StoreBusy("ステートマシンの保存先の版の移行と行の移動が締め切りまでに終わらなかったので、取り消した（何も書いていない）")
+    return found
+
+
+@contextmanager
+def reading(url: str, root: Path) -> Iterator[sa.Connection]:
+    """SQLite の保存先を読み取りのために開き、版の確認と読み取りを 1 本の接続の 1 つのトランザクションで行う（`ndf lanes wait`）。
+
+    共有のロックは抜けるときに放す。版 4 以上は `StoreFormatNewer`、表が無い・版 1 は `StoreNotReady`。"""
+    assert sqlite_path(url) is not None
+    stack = ExitStack()
+    st = _sqlite_existing(url, root, stack, None, False, True)
+    try:
+        with _translated(st), st.engine.connect() as conn:
+            try:
+                found = read_version(conn)
+            except sa.exc.OperationalError as exc:
+                if "no such table" not in str(exc.orig):
+                    raise
+                found = None
+            if found is not None and found > SCHEMA_VERSION:
+                raise durable.StoreFormatNewer(
+                    f"ステートマシンの表のバージョン {found} が自分の {SCHEMA_VERSION} より新しい: {shown_target(url)}"
+                )
+            if found not in (IN_PLACE_FROM, SCHEMA_VERSION):
+                raise StoreNotReady(NOT_READY)
+            yield conn
+    finally:
+        st.close()
 
 
 def _backup_or_warn(store: Store, now: datetime, force: bool) -> None:

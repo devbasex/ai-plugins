@@ -793,7 +793,7 @@ def _compared_pairs(own: lane.PlanSide, peers: _Peers) -> tuple[list[lane.Overla
     view = own.view
     since = lane.seq_of(view.seen, view.machine_id)
     mine = _dirty(own, view.seen)
-    if any(c.after is not None and c.row is None and c.seq > since for c in view.scope_log):
+    if any((c.after is not None or c.tail_after is not None) and c.row is None and c.seq > since for c in view.scope_log):
         mine = _all_rows(own)
     dirty = set(mine)
     found = [o for o in lane.overlap_pairs(own, (), mine) if o.other.plan == view.machine_id]

@@ -125,9 +125,20 @@ def ndf_version() -> Optional[str]:
         return None
 
 
+# 計画が記録した `table_version` として受ける値（版 2 の保存先で作った計画も、版 3 の保存先で作った計画も使える）
+TABLE_VERSIONS = (store.IN_PLACE_FROM, store.SCHEMA_VERSION)
+
+
+def _same_format(key: str, recorded: Any, mine: Any) -> bool:
+    """形の番号が一致するか。`table_version` だけは `TABLE_VERSIONS` のどれかなら一致とみなす。"""
+    if key == "table_version":
+        return recorded in TABLE_VERSIONS and mine in TABLE_VERSIONS
+    return bool(recorded == mine)
+
+
 def format_check(view: PlanView, now: Mapping[str, Any], version: Optional[str]) -> list[str]:
     """計画が記録した形の番号と自分のものを比べる。形が違えば `FormatMismatch`、NDF のバージョンだけが違えば警告の文を返す。"""
-    diff = [f"{k}: 計画 {view.formats.get(k)}・自分 {now[k]}" for k in FORMAT_KEYS if view.formats.get(k) != now[k]]
+    diff = [f"{k}: 計画 {view.formats.get(k)}・自分 {now[k]}" for k in FORMAT_KEYS if not _same_format(k, view.formats.get(k), now[k])]
     if diff:
         raise FormatMismatch(f"計画 {view.name} の形の番号が自分と違う: {'; '.join(diff)}")
     if view.ndf_version is not None and version is not None and view.ndf_version != version:
@@ -210,6 +221,11 @@ def _with(events: list[model.Event], draft: model.EventDraft) -> list[model.Even
     return [*events, model.Event(seq, at, model.recorded("lane", draft))]
 
 
+def plan_lock_key(plan_id: str) -> int:
+    """計画のロックの advisory lock のキー。`lock_plan` と `store.migrating` が同じ値を使う。"""
+    return int.from_bytes(hashlib.sha256(f"{PLAN_LOCK_PREFIX}{plan_id}".encode()).digest()[:4], "big", signed=True)
+
+
 def lock_plan(conn: sa.Connection, plan_id: str) -> None:
     """計画の決まりを確かめて書く操作を、計画ごとにトランザクションの終わりまで直列にする。
 
@@ -219,8 +235,7 @@ def lock_plan(conn: sa.Connection, plan_id: str) -> None:
     """
     if conn.dialect.name != "postgresql":
         return
-    key = int.from_bytes(hashlib.sha256(f"{PLAN_LOCK_PREFIX}{plan_id}".encode()).digest()[:4], "big", signed=True)
-    conn.execute(sa.text("SELECT pg_advisory_xact_lock(:space, :key)"), {"space": store.PG_LOCK_SPACE, "key": key})
+    conn.execute(sa.text("SELECT pg_advisory_xact_lock(:space, :key)"), {"space": store.PG_LOCK_SPACE, "key": plan_lock_key(plan_id)})
 
 
 def checked_write(conn: sa.Connection, plan_id: str, lane: str, drafts: list[model.EventDraft]) -> list[int]:

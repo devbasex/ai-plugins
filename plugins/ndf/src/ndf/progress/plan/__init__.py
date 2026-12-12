@@ -105,12 +105,13 @@ def lane_payload(
     return body
 
 
-def plan_payload(doc: Mapping[str, Any], source: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
-    """計画そのものの行（規則・形の番号・NDF のバージョン）。`source` は作成に渡した計画のファイルの種類と要約（#4550）。"""
+def plan_payload(doc: Mapping[str, Any], table_version: int, source: Optional[Mapping[str, Any]] = None) -> dict[str, Any]:
+    """計画そのものの行（規則・形の番号・NDF のバージョン）。`table_version` は保存先の実際の表の版。
+    `source` は作成に渡した計画のファイルの種類と要約（#4550）。"""
     body = {
         "name": doc["name"],
         "rules": doc["rules"],
-        "formats": lane.current_formats(),
+        "formats": {**lane.current_formats(), "table_version": table_version},
         "ndf_version": lane.ndf_version(),
     }
     if source is not None:
@@ -351,7 +352,7 @@ def create_plan(
     works = {d["name"]: _work_keys(seeds[d["name"]]) for d in doc["lanes"] if "sprint_plan" in d}
     resolved = {d["name"]: resolve_after(_after_of(d), works) for d in doc["lanes"]}
     _refuse_if([e for _, errs in resolved.values() for e in errs])
-    drafts = [model.EventDraft("created", "organizer", lane.PLAN_ROW, payload=plan_payload(doc, source))]
+    drafts = [model.EventDraft("created", "organizer", lane.PLAN_ROW, payload=plan_payload(doc, store.read_version(conn) or store.SCHEMA_VERSION, source))]
     for d in doc["lanes"]:
         drafts.append(_lane_added(repo, name, d, resolved[d["name"]][0], given, seeds[d["name"]])[1])
     drafts += [model.EventDraft("plan_started", "organizer")] if start else []

@@ -133,7 +133,7 @@ def test_budget_grows_with_the_postgresql_hosts(root):
 
 
 def test_deadline_timeouts_are_busy_only_for_bounded_operations():
-    shown = SimpleNamespace(engine=sa.create_engine("sqlite://"))
+    shown = SimpleNamespace(engine=sa.create_engine("sqlite://"), url="postgresql://h/d")
     timeout = type("ConnectionTimeout", (Exception,), {})("t")
     canceled = type("QueryCanceled", (Exception,), {"sqlstate": "57014"})("c")
     for orig in (timeout, canceled):

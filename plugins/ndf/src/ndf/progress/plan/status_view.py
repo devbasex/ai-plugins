@@ -129,6 +129,7 @@ def _lane_items(view: lane.PlanView, rows: dict[str, list[lane.LaneRow]], now: d
             "touches": list(spec.touches),
             **({"goal": spec.goal} if spec.goal is not None else {}),
             "after": list(spec.after),
+            **({"tail_after": {k: list(v) for k, v in spec.tail_after.items()}} if spec.tail_after else {}),
             "rows": [_row_item(r, now, _held_item(view, rows, name, r) if r.holding else None) for r in rows[name]],
         }
         for name, spec in view.lanes.items()
