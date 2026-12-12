@@ -542,6 +542,7 @@ def test_new_identifiers_does_not_take_a_prefix_of_a_known_value_as_known(identi
         ("https://docs.example.com/guideの管理画面を読む。", "https://docs.example.com/guideの管理画面を読む"),
         ("`https://docs.example.com/guide！` を読む。", "https://docs.example.com/guide！"),
         ("`/srv/app/config！` に置く。", "/srv/app/config！"),
+        ("pathlib.Build.zone へつなぐ。", "pathlib.Build.zone"),
         ("接続先は *.corp.example.net である。", "corp.example.net"),
         ("[手順](https://docs.example.com/guide/a_(社内（案）))を読む。", "https://docs.example.com/guide/a_(社内（案）)"),
         ("（https://docs.example.com/guide/社内）を読む。", "https://docs.example.com/guide/社内"),
@@ -569,6 +570,21 @@ def test_new_identifiers_separates_a_value_from_the_text_around_it(line: str, id
 )
 def test_new_identifiers_takes_a_known_value_followed_by_prose_as_known(line: str, known: str) -> None:
     assert held_fix.new_identifiers([line], [known]) == []
+
+
+@pytest.mark.parametrize(
+    ("line", "known"),
+    [
+        ("https://docs.example.com/guideにあるを読む。", "https://docs.example.com/guide"),
+        ("https://docs.example.com/guideを開くを読む。", "https://docs.example.com/guide"),
+        ('[手順](https://docs.example.com/guide! "手順") を読む。', "https://docs.example.com/guide"),
+        ("`/srv/app/config（社内）！` に置く。", "/srv/app/config"),
+        ("[設定](/srv/app/config（社内）) を読む。", "/srv/app/config"),
+        ("`/srv/app/config` に置く。", "`/srv/app/config（社内）`"),
+    ],
+)
+def test_new_identifiers_keeps_a_value_whose_end_is_ambiguous_or_enclosed(line: str, known: str) -> None:
+    assert held_fix.new_identifiers([line], [known]) != []
 
 
 def test_new_identifiers_compares_hosts_and_repositories_without_case() -> None:
