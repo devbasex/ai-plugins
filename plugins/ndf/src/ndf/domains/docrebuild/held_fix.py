@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
 import tempfile
@@ -27,8 +28,8 @@ from ndf.progress.gate import records
 RECORD, OUTSIDE = "reading-hold", "reading-outside"
 # 公開前の検査で保留にした種類（`Hold.kind`）
 MASKED, NEW_IDENTIFIER = "masked", "new_identifier"
-# 中身を変えうる Git 属性。`_REWRITING` は文書ごとのコマンドと文字コードで変え、`_LINE_ENDING` は CRLF を LF にするだけである
-_REWRITING, _LINE_ENDING = ("filter", "ident", "working-tree-encoding"), ("text", "eol", "crlf")
+# CRLF の無い文書の中身も変えうる Git 属性。ほかの属性と設定（`text`・`eol`・`core.autocrlf`）は CRLF を LF にするだけである
+_REWRITING = frozenset(("filter", "ident", "working-tree-encoding"))
 
 
 class HeldScope(NamedTuple):
@@ -308,24 +309,31 @@ def _written_files(directory: Path, contents: Iterable[bytes]) -> list[str]:
     return paths
 
 
-def _converted(top: git.Git, shared: Path, tmp: Path, raw: Mapping[str, bytes]) -> dict[str, tuple[str, bytes]]:
-    """`git add` の変換で中身が変わりうる文書の、変換後の（blob の id、中身）。blob は `tmp` の下の一時のオブジェクトストアに作る。
+def _unconverted_id(data: bytes, like: str) -> str:
+    """変換せずに `data` を blob にしたときの id。`like` と同じ長さのハッシュ（SHA-1 か SHA-256）で求める。"""
+    algorithm = hashlib.sha256 if len(like) == 64 else hashlib.sha1
+    return algorithm(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
 
-    git の起動を減らすため、変換しても変わらない文書は渡さず、改行の設定だけが効く文書は 1 回でまとめて渡す。属性のある文書だけを、
-    属性を引くパスを添えて 1 件ずつ渡す。"""
-    attributes = drive.attributes(top, list(raw), [*_REWRITING, *_LINE_ENDING])
-    crlf = {path for path, data in raw.items() if b"\r\n" in data}
-    single = [path for path, found in attributes.items() if (path in crlf and found) or any(name in found for name in _REWRITING)]
-    batch = [path for path in raw if path in crlf and path not in single]
-    if not single and not batch:
+
+def _converted(top: git.Git, shared: Path, tmp: Path, raw: Mapping[str, bytes]) -> dict[str, tuple[str, bytes]]:
+    """`git add` の変換で中身が変わる文書の、変換後の（blob の id、中身）。blob は `tmp` の下の一時のオブジェクトストアに作る。
+
+    変換は、属性を引くパスを添えて 1 件ずつ当てる（別のパスへ写してまとめると、写し先のパスに当たる属性が効く）。git の起動を減らす
+    ため、CRLF の無い文書が 2 件以上あれば属性を 1 回で読み、変換しても変わらない文書を省く。1 件なら、読む代わりに変換する。"""
+    plain = [path for path, data in raw.items() if b"\r\n" not in data]
+    if len(plain) > 1:
+        same = {path for path, names in drive.attributes(top, plain).items() if not names & _REWRITING}
+        raw = {path: data for path, data in raw.items() if path not in same}
+    if not raw:
         return {}
     objects = tmp / "objects"
     objects.mkdir()
     env = object_store_env(objects, shared.resolve())
     isolated = replace(top, env=env if top.env is None else {**top.env, **env})
-    ids = {path: drive.converted_blob(isolated, path, raw[path]) for path in single}
-    if batch:
-        ids.update(zip(batch, drive.written_blobs(isolated, _written_files(tmp / "raw", (raw[path] for path in batch))), strict=True))
+    ids = {path: drive.converted_blob(isolated, path, data) for path, data in raw.items()}
+    ids = {path: blob for path, blob in ids.items() if blob != _unconverted_id(raw[path], blob)}
+    if not ids:
+        return {}
     made = {path: (blob, data) for (path, blob), data in zip(ids.items(), isolated.blobs(*ids.values()), strict=True) if data is not None}
     if len(made) != len(ids):
         raise drive.Precondition("検査する中身を一時のオブジェクトストアから読めない")

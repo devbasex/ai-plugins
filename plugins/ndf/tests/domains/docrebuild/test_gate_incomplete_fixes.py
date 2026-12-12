@@ -374,10 +374,10 @@ def _masking(texts: Any) -> list[str]:
     return [scrub(text, False, secrets=[]).text for text in texts]
 
 
-def _check(repo: Path, text: str, known: tuple[str, ...] = (HEAD_DOC,), guard: Any = _masking) -> Any:
+def _check(repo: Path, text: str, known: tuple[str, ...] = (HEAD_DOC,), guard: Any = _masking, others: tuple[str, ...] = ()) -> Any:
     (repo / "doc.md").write_bytes(text.encode())
     scratch = repo.parent / "scratch"
-    got = held_fix.public_check(git.Git(repo), scratch, ["doc.md"], "HEAD", known, guard)
+    got = held_fix.public_check(git.Git(repo), scratch, ["doc.md", *others], "HEAD", known, guard)
     assert list(scratch.iterdir()) == []  # 一時のオブジェクトストアと一時ファイルは残らない
     return got
 
@@ -437,23 +437,28 @@ def test_public_check_passes_identifiers_already_public(repo: Path, line: str, k
 
 @pytest.mark.parametrize("setting", ["autocrlf", "clean"])
 def test_public_check_inspects_the_converted_blob(repo: Path, setting: str) -> None:
-    """決定 1 の手順 2: 通常の `git add` と同じ変換の後の中身を検査し、同じ blob を書く。フィルタが中身を変えるなら、変える前も検査する。"""
+    """決定 1 の手順 2: 通常の `git add` と同じ変換の後の中身を検査し、同じ blob を書く。フィルタが中身を変えるなら、変える前も検査する。
+
+    フィルタの名前が、属性の指定が無いことを表す git の出力（`unspecified`）と同じでも変換する。"""
+    others: tuple[str, ...] = ()
     if setting == "autocrlf":
         _git(repo, "config", "core.autocrlf", "true")
         written, converted = f"{HEAD_DOC}追記。\n".replace("\n", "\r\n"), f"{HEAD_DOC}追記。\n"
         inspected = [converted]
     else:
-        _git(repo, "config", "filter.upper.clean", "sed s/draft/final/")
-        (repo / ".git" / "info" / "attributes").write_text("doc.md filter=upper\n", encoding="utf-8")
+        _git(repo, "config", "filter.unspecified.clean", "sed s/draft/final/")
+        (repo / ".git" / "info" / "attributes").write_text("doc.md filter=unspecified\n", encoding="utf-8")
         written, converted = f"{HEAD_DOC}draft\n", f"{HEAD_DOC}final\n"
-        inspected = [written, converted]
+        others = ("other.md",)  # 2 件以上なら、変換の要否を属性で見分ける
+        (repo / "other.md").write_text("ほかの文書\n", encoding="utf-8")
+        inspected = [written, "ほかの文書\n", converted]
     seen: list[str] = []
 
     def guard(texts: Any) -> list[str]:
         seen.extend(texts)
         return list(texts)
 
-    blobs, hold = _check(repo, written, guard=guard)
+    blobs, hold = _check(repo, written, guard=guard, others=others)
     assert (hold, seen) == (None, inspected)
     assert _git(repo, "cat-file", "blob", blobs["doc.md"]) == converted
     assert _git(repo, "ls-files", "-s").split()[1] != blobs["doc.md"]  # インデックスは動かさない
@@ -507,6 +512,8 @@ def test_new_identifiers_returns_only_what_is_not_known(identifier: str) -> None
         ("https://docs.example.com/guide", "https://docs.example.com/guide/public"),
         ("https://docs.example.com/guide", "https://docs.example.com/guide?a=1"),
         ("https://docs.example.com/guide/社内", "https://docs.example.com/guide/ と https://docs.example.com/guide/公開"),
+        ("https://docs.example.com/a・社内", "https://docs.example.com/a"),
+        ("https://docs.example.com/guideの資料/社内", "https://docs.example.com/guide"),
         ("/srv/app", "/srv/app/config"),
         ("::ffff:192.0.2.2", "::ffff:192.0.2.1 と 192.0.2.2"),
         ("acme/secret", "acme/secret-repo"),
@@ -523,6 +530,8 @@ def test_new_identifiers_does_not_take_a_prefix_of_a_known_value_as_known(identi
         ("接続先はfd00::1234を使う。", "fd00::1234"),
         ("fd00::1: 社内の接続先", "fd00::1"),
         ("gateway.info:8443 へつなぐ。", "gateway.info"),
+        ("logger.info:8443 へつなぐ。", "logger.info"),
+        ("`os.prod` へつなぐ。", "os.prod"),
         ("接続先は *.corp.example.net である。", "corp.example.net"),
         ("[手順](https://docs.example.com/guide/a_(社内（案）))を読む。", "https://docs.example.com/guide/a_(社内（案）)"),
         ("（https://docs.example.com/guide/社内）を読む。", "https://docs.example.com/guide/社内"),
@@ -532,6 +541,20 @@ def test_new_identifiers_does_not_take_a_prefix_of_a_known_value_as_known(identi
 )
 def test_new_identifiers_separates_a_value_from_the_text_around_it(line: str, identifier: str) -> None:
     assert identifier in held_fix.new_identifiers([line], [])
+
+
+@pytest.mark.parametrize(
+    ("line", "known"),
+    [
+        ("https://docs.example.com/guideを読む。", "https://docs.example.com/guide にある。"),
+        ("https://docs.example.com/guide を読む。", "https://docs.example.com/guideにある。"),
+        ("https://docs.example.com/guide を読む。", "https://docs.example.com/guide（手順）にある。"),
+        ("https://docs.example.com/guide/社内を読む。", "<https://docs.example.com/guide/社内>"),
+        ("/srv/app/configに置く。", "`/srv/app/config` にある。"),
+    ],
+)
+def test_new_identifiers_takes_a_known_value_followed_by_prose_as_known(line: str, known: str) -> None:
+    assert held_fix.new_identifiers([line], [known]) == []
 
 
 def test_new_identifiers_compares_hosts_and_repositories_without_case() -> None:
@@ -544,6 +567,7 @@ def test_new_identifiers_compares_hosts_and_repositories_without_case() -> None:
     [
         "`plugins/ndf/src/gate.py` と `design.md`・`settings.local.json` を直す。",
         "`held_fix.public_check` の `run.publish()` と `logger.info` と `values[::2]`・`rows[1::2]`・`grid[:, ::2]`・`subprocess.run` を使う。",
+        "`os.getcwd`・`os.path.join`・`git.Git`・`drive.Precondition`・`json.JSONDecodeError`・`Path.read_text`・ASP.NET を使う。",
         "`cross-review.toml` と `README.MD` と `docs/design.md` と `plugins/ndf/` を直す。CI/CD は 1/2 だけ。",
         "保存/読み出し/削除の 3 つ。バージョンは 10.17.51、時刻は 12:34:56。</details>",
         "`/ndf:pr` を打つ。`.ndf/project.json` と `../a/b` は相対パス。",
