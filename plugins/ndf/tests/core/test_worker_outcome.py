@@ -6,13 +6,14 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
 
 from ndf import contracts
-from ndf.contracts import result
-from ndf.core import worker_outcome
+from ndf.contracts import result, worker_paths
+from ndf.core import worker, worker_outcome
 
 OUTPUTS = {"worktree": "/r/.worktrees/b", "branch": "b"}
 
@@ -201,3 +202,41 @@ def test_guard_change_request_withholds_when_the_lookup_fails():
     assert got.outputs["change_request"]["items"][0]["withheld"] is True
     out = worker_outcome.checked_outcome("design", Path("/r.json"), got, [], {"attempts": 1})
     assert out["status"] == "ok" and result.errors(out) == []
+
+
+@pytest.mark.parametrize(
+    ("items", "required", "kept"),
+    [
+        ([{"finding": "秘密の値", "outcome": "fixed"}], ["change_request"], {"items": [{"outcome": "fixed", "finding": "[伏せた]"}]}),
+        ([{"finding": "秘密の値", "outcome": "deferred"}], ["change_request"], None),
+        ([{"finding": "秘密の値", "outcome": "fixed"}], [], None),
+    ],
+)
+def test_settle_report_leaves_no_raw_change_request_in_the_result_file(tmp_path, items, required, kept):
+    # 伏せた値に書き換える。形の誤り・必須でない記録のように伏せた値が無ければ、欄ごと外す
+    path = tmp_path / "design.result.json"
+    report = _cr_report(items)
+    path.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+    with worker_paths.open_workdir(tmp_path) as wd:
+        checked = worker_outcome.settle_report(wd, path.name, report, required, lambda texts: ["[伏せた]" for _ in texts])
+    assert (checked.outputs or {}).get("change_request") == kept
+    got = json.loads(path.read_text(encoding="utf-8"))
+    assert got == {"status": "ok", "summary": "s", **({"outputs": {"change_request": kept}} if kept else {})}
+    assert path.stat().st_mode & 0o077 == 0
+
+
+@pytest.mark.parametrize("owned", [True, False])
+def test_the_outputs_file_is_removed_when_the_delegation_ends_even_by_an_error(tmp_path, monkeypatch, owned):
+    # `ndf answer work` から委譲された（owned）起動だけが、用意された一時ファイルを消す。ほかの起動の同じ名前のファイルは残す
+    path = tmp_path / "design.result.json"
+    left = worker_paths.outputs_file(path)
+    left.write_text("秘密の値", encoding="utf-8")
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("起動の失敗")
+
+    monkeypatch.setattr(worker, "delegate", fail)
+    handoff = worker.Handoff("design", "p", path, tmp_path, tmp_path, timeout=1.0, owned=owned)
+    with worker_paths.open_workdir(tmp_path) as wd, pytest.raises(RuntimeError):
+        worker._deliver(handoff, "s", tmp_path, wd)
+    assert left.exists() is not owned

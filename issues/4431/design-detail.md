@@ -41,7 +41,7 @@ plugins/ndf/
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
 | `plugins/ndf/src/ndf/core/change_request.py` | 新設 | 変更要求の処理の記録の形・秘匿・項目の組み立て | `adapters/git`・`adapters/github`・`adapters/publish` | モジュール `change_request` | `check_items`・`guard_items`・`publisher_guard`・`from_fixer`・`request_id`・`is_request_id`（新設）、型 `Guard`・定数 `OUTPUT_KEY` |
-| `plugins/ndf/src/ndf/core/worker_outcome.py` | 変更 | worker の結果ファイルの確かめ | `change_request` | モジュール `worker_outcome` | `guard_change_request`（新設） |
+| `plugins/ndf/src/ndf/core/worker_outcome.py` | 変更 | worker の結果ファイルの確かめ | `change_request` | モジュール `worker_outcome` | `guard_change_request`・`seal_result`・`settle_report`・`drop_outputs_file`（新設） |
 | `plugins/ndf/src/ndf/core/worker.py` | 変更 | `ndf worker run` | `worker_outcome`・`adapters/publish` | モジュール `worker` | 結果を返す箇所（`require_outputs` の直後。変更） |
 | `plugins/ndf/src/ndf/contracts/worker_kinds.py` | 変更 | 作業の定義の読み取り | 無し | モジュール `worker_kinds` | `input_notes`（新設） |
 | `plugins/ndf/contracts/worker/kinds.json` | 変更 | 作業の定義 | 無し | 作業 `design`・`design-check-fix` | `optional_inputs`・`when_input`（変更・新設） |
@@ -137,7 +137,10 @@ plugins/ndf/
 1. `ndf answer work` が、worker を起動する前に空の `<作業名>.outputs.json` を 0600 で用意する
 2. worker が、`Write` の Tool でこのファイルに値を書く。`Write` は既存のファイルの権限を保つ
 3. worker が `ndf contracts emit --outputs - --out <結果ファイル> < <作業名>.outputs.json` を打つ。値は 0600 の結果ファイルだけに入る。標準出力は実行の記録に残るので、`outputs` を除いた結果だけを出す
-4. `ndf worker run` が結果ファイルを読み、秘匿してから自分の結果に載せる
+4. worker の起動（結果ファイルが無いときの再起動を含む）がすべて終わった時点で、`ndf worker run` が `<作業名>.outputs.json` を消す（`drop_outputs_file`）。起動が失敗したときも消す
+5. `ndf worker run` が結果ファイルを読み、秘匿してから自分の結果に載せる。作業の後も残る結果ファイルの `change_request` も、伏せた値に書き換える（`seal_result`）。形の誤りなどで伏せた値が無ければ、欄ごと外す
+
+残る限界: worker の会話の記録には、秘匿の前の文が残る。worker は変更要求の指摘ファイルを開いて読み、`Write` の Tool で記録を書くので、どちらも Claude Code が会話の記録に保存するためである。会話の記録は止まった worker の再開に使うので、NDF からは消さない。この設計では、認証情報・個人情報・非公開の名前を Tool の入力に書き写さないよう起動指示に書き、同じ値が増えるのを抑える。指示なので、書き写しを機械で防ぐものではない。Claude Code は会話の記録を、所有者だけが読める権限（0600）で作る。
 
 採らなかった案: 値をヒアドキュメントで渡す。Bash の Tool はコマンドの全体を `bash -c` の引数で渡すので、本文がプロセスの引数に残り、同じホストのほかの利用者から見える。
 
@@ -200,7 +203,10 @@ plugins/ndf/
 | `Publisher.guarded_each` | `adapters/publish.py` | 新設 | `guarded_each(texts: Sequence[str]) -> list[Optional[str]]` | 上の秘匿の契約で本文ごとに伏せる。照会に失敗した参照を持つ本文は None |
 | `publisher_guard` | `core/change_request.py` | 新設 | `publisher_guard(publisher: Publisher) -> Guard` | 原文のまま `publisher.guarded_each` に渡す関数を組む |
 | `guard_change_request` | `core/worker_outcome.py` | 新設 | `guard_change_request(checked: Checked, guard: Guard) -> Checked` | 確かめた outputs に `change_request` があれば、形の確かめと秘匿を通した値に置き換える。形の誤りは欠け（`gaps`）にする |
-| 結果を返す箇所 | `core/worker.py` | 変更 | 変えない | `require_outputs` の直後に、作業場所のリモートの GitHub クライアントで組んだ `publisher_guard` を渡して `guard_change_request` を呼ぶ |
+| `seal_result` | `core/worker_outcome.py` | 新設 | `seal_result(wd: WorkDir, name: str, report: Any, checked: Checked) -> None` | 結果ファイルの `change_request` を伏せた値に書き換える。伏せた値が無ければ欄ごと外す。書けなければ警告のログを残し、作業の結果はそのまま返す |
+| `settle_report` | `core/worker_outcome.py` | 新設 | `settle_report(wd: WorkDir, name: str, report: Any, required: Sequence[str], guard: Guard, *, version_number: bool = False) -> Checked` | `require_outputs`・`guard_change_request`・`seal_result` を、この順に呼ぶ |
+| `drop_outputs_file` | `core/worker_outcome.py` | 新設 | `drop_outputs_file(wd: WorkDir, result_file: Path) -> None` | `<作業名>.outputs.json` を消す。消せなければ警告のログを残し、作業の結果はそのまま返す |
+| 結果を返す箇所 | `core/worker.py` | 変更 | 変えない | 結果ファイルを読んだ直後に、作業場所のリモートの GitHub クライアントで組んだ `publisher_guard` を渡して `settle_report` を呼ぶ。`drop_outputs_file` は、`ndf answer work` から委譲された起動の `delegate` が終わった直後に呼ぶ |
 
 - `check_items`
   - 担当が返す未加工の入力（`guarded=False`）と、NDF が秘匿した後の出力（`guarded=True`）で、確かめる条件を分ける。承認ゲートの待ち（`change_request_verdict`）は保存済みの記録を `guarded=True` で確かめ直す
@@ -239,7 +245,7 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `guard_items`・`publisher_guard` | `run_log.redact`・`Publisher.guarded(assume_public=True)`・cross-review の `_redacted` | `grep -n "def redact" adapters/run_log.py`・`grep -n "def guarded" adapters/publish.py`・`grep -n "def _redacted" domains/crossreview/cli.py` | 秘密・公開範囲の照会・ホームやメールの規則は `Publisher` の既存のものを使う。`guarded` は参照の形に当たる所だけを伏せ、パスの中のリポジトリ名を残すので、公開と確かめたものだけを残す `guarded_each` を新設する。`_redacted` は秘密だけを伏せ、非公開のリポジトリへの参照を伏せないので使わない |
 | `check_items` | `worker_outcome._output_gap` | `grep -n "def _output_gap" core/worker_outcome.py` | 値の有無と形の欠けの形（`gaps` の項目）に合わせる。項目ごとの確かめは持たないので新設する |
-| `guard_change_request` | `worker_outcome.require_outputs` | `grep -n "def require_outputs" core/worker_outcome.py` | 戻り値の `Checked` をそのまま受けて置き換える（確かめた outputs を結果ファイルへ戻さない約束を保つ） |
+| `guard_change_request` | `worker_outcome.require_outputs` | `grep -n "def require_outputs" core/worker_outcome.py` | 戻り値の `Checked` をそのまま受けて置き換える（工程へ渡す値は `Checked` から取り、結果ファイルから読み直さない約束を保つ。`seal_result` の書き換えは、秘匿の前の値を残さないためだけに行う） |
 
 ### 単体テストの観点
 

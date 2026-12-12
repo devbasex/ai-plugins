@@ -337,7 +337,7 @@ NO_EXTRA: Mapping[str, Any] = MappingProxyType({})
 STDIN_LINE = (
     "見本を打つ前に、outputs の値（JSON）を {file} へ書く。NDF が用意した空のファイルなので、`Read` で開いてから `Write` の Tool で書く"
     "（保存先の下を `Write` で書かない規則は、このファイルには当てない）。指摘の引用と理由を、ヒアドキュメントを含むシェルのコマンドと"
-    " `--summary` に書かない"
+    " `--summary` に書かない。認証情報・個人情報・非公開の名前は、どの Tool の入力にも書き写さず、何の値かだけを書く（会話の記録に残るため）"
 )
 
 

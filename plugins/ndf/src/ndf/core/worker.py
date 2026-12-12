@@ -79,7 +79,7 @@ from ndf.core import change_request, durable_locks, worker_append, worker_choice
 from ndf.core.plan import model, runner
 from ndf.core.plan.records import PROGRESS_FILE
 from ndf.core.worker_guard import WorkerError, check_held
-from ndf.core.worker_outcome import FreshResult, Uncleared, checked_outcome, guard_change_request, require_outputs
+from ndf.core.worker_outcome import FreshResult, Uncleared, checked_outcome, drop_outputs_file, settle_report
 
 log = logging.getLogger(__name__)
 
@@ -627,7 +627,11 @@ def _load_sources(path: Optional[str]) -> list[Source]:
 
 def _deliver(handoff: Handoff, system: str, root: Path, wd: worker_paths.WorkDir) -> tuple[Delivery, Any]:
     """開いた結果の保存先 `wd` を worker へ渡し、委譲の後に結果ファイルを 1 回だけ読む。読めなければ `bad_report` にして中身を返さない。"""
-    done = delegate(handoff, system, root=root, wd=wd)
+    try:
+        done = delegate(handoff, system, root=root, wd=wd)
+    finally:
+        if handoff.owned:  # `ndf answer work` が用意した一時ファイルだけを、再起動が終わった時点で消す
+            drop_outputs_file(wd, handoff.result_file)
     if done.cause is not None:
         return done, None
     try:
@@ -712,6 +716,8 @@ def _cmd_run(a: argparse.Namespace) -> int:
             **worker_choice.choice_inputs(a.kind, a.unit, a.mode),
         )
         done, report = _deliver(handoff, system_prompt(handoff.kind, handoff.state_dir, root / SKILLS_DIR, handoff.sources), root, wd)
+        guard = change_request.remote_guard(Path(a.cwd))
+        checked = settle_report(wd, result_file.name, report, a.require_output, guard, version_number=a.require_version_number)
     metrics: dict[str, Any] = {"attempts": done.attempts, **({"launch": done.launch} if done.launch else {})}
     if handoff.kind in RECORD_KINDS and done.cause is None:
         metrics[SEARCH_RECORD] = search_record(report)
@@ -720,8 +726,6 @@ def _cmd_run(a: argparse.Namespace) -> int:
     if done.cause is not None:
         out = result.stopped(TOOL, done.cause, done.detail, items=items, metrics=metrics)
     else:
-        checked = require_outputs(report, a.require_output, version_number=a.require_version_number)
-        checked = guard_change_request(checked, change_request.remote_guard(Path(a.cwd)))
         out = checked_outcome(handoff.kind, handoff.result_file, checked, items, metrics)
     if done.notice is not None:
         out.setdefault("warnings", []).append(done.notice)

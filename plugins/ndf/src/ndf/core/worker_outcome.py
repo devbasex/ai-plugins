@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -25,6 +26,8 @@ from ndf.contracts import internal, result, worker_paths
 from ndf.contracts.worker_kinds import PRODUCT_VERSION
 from ndf.contracts.exit_codes import GATE, OK, STOPPED
 from ndf.core import change_request
+
+log = logging.getLogger(__name__)
 
 # 結果 JSON の tool（このモジュールは `ndf worker run` の部品なので、サブコマンド `worker` の名前を使う）
 TOOL = cli.tool_of("ndf.core.worker")
@@ -132,6 +135,43 @@ def guard_change_request(checked: Checked, guard: change_request.Guard) -> Check
         return Checked(report, None if not rest else rest, (*checked.missing, key))
     guarded = {"items": change_request.guard_items(items, guard)}
     return Checked(checked.report, {**checked.outputs, key: guarded}, checked.missing)
+
+
+def drop_outputs_file(wd: worker_paths.WorkDir, result_file: Path) -> None:
+    """worker が outputs の値を書いた一時ファイル（`worker_paths.outputs_file`）を消す。秘匿の前の値を、受け渡しの後に残さない（#4431）。"""
+    name = worker_paths.outputs_file(result_file).name
+    try:
+        worker_paths.remove_file(wd, name)
+    except (worker_paths.EntryError, OSError) as exc:  # ファイル: 消せなくても、終えた作業の結果は返す
+        log.warning("outputs の一時ファイルを消せない", extra={"file": str(wd.path / name), "error": str(exc)})
+
+
+def seal_result(wd: worker_paths.WorkDir, name: str, report: Any, checked: Checked) -> None:
+    """結果ファイル `name` の `change_request` を、`guard_change_request` が伏せた値に書き換える。伏せた値が無ければ欄ごと外す（#4431）。
+
+    結果ファイルは作業の後も保存先に残るので、秘匿の前の引用と理由を残さない。`report` は書き換える前の結果ファイルの中身。
+    """
+    key = change_request.OUTPUT_KEY
+    have = result.outputs_of(report) if isinstance(report, dict) else {}
+    if key not in have:
+        return
+    rest = {k: v for k, v in have.items() if k != key}
+    if checked.outputs is not None and key in checked.outputs:
+        rest[key] = checked.outputs[key]
+    sealed = {k: v for k, v in report.items() if k != "outputs"} | ({"outputs": rest} if rest else {})
+    try:
+        worker_paths.write_file(wd, name, result.dumps_line(sealed) + "\n", owner_only=True)
+    except (worker_paths.EntryError, OSError) as exc:  # ファイル: 書き換えられなくても、終えた作業の結果は返す
+        log.warning("結果ファイルの処理の記録を伏せた値に書き換えられない", extra={"file": str(wd.path / name), "error": str(exc)})
+
+
+def settle_report(
+    wd: worker_paths.WorkDir, name: str, report: Any, required: Sequence[str], guard: change_request.Guard, *, version_number: bool = False
+) -> Checked:
+    """読んだ結果ファイルの outputs を確かめて伏せ（`require_outputs`・`guard_change_request`）、残る結果ファイルも伏せる（`seal_result`）。"""
+    checked = guard_change_request(require_outputs(report, required, version_number=version_number), guard)
+    seal_result(wd, name, report, checked)
+    return checked
 
 
 def outcome_of(

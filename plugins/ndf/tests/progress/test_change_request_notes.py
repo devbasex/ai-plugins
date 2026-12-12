@@ -188,6 +188,8 @@ def test_the_prompt_tells_to_read_the_notes_right_after_the_input_and_records_th
     assert sample[sample.index("--outputs") + 1] == "-" and sample[-2] == "<" and "finding" not in lines[at]
     assert given.parent == work_dir and given.read_text(encoding="utf-8") == "" and given.stat().st_mode & 0o077 == 0
     assert str(given) in lines[at + 2] and "<<" not in prompt
+    # Tool の入力は会話の記録に残るので、秘密の値を書き写さないよう指示する
+    assert "書き写さず" in lines[at + 2]
     items = json.loads(lines[at + 1].removeprefix("outputs の値の形: "))["change_request"]["items"]
     assert [set(i) for i in items] == [{"finding", "outcome"}, {"finding", "outcome", "reason"}]
     assert [i["outcome"] for i in items] == ["fixed", "deferred"]
