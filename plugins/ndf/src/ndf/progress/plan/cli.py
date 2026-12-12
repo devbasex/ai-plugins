@@ -194,12 +194,15 @@ def _cmd_status(a: argparse.Namespace, where: run.Where) -> dict[str, Any]:
 
     `metrics.formats` は自分の形の番号で、`table_version` だけは保存先の実際の表のバージョン。見守りプロセスが、導入済みの
     バージョンのこの値を読む（#4304 の決定 13）。旧バージョンは完全一致で比べるので、バージョン 2 の保存先で自分の最新の 3 を返すと
-    引き継がれない（#5101）。"""
+    引き継がれない（#5101）。表のバージョンは、開くときの検査で読んだ値（`Store.table_version`）を使い、SQL を足さない。
+    PostgreSQL では読んだ後に移行が確定しうるが、トランザクションの中で読み直しても、コミットの後に確定しうるのは同じで、
+    どちらも読んだ時点の値である。バージョンは上がるだけなので、古い値は 2 で、見守りプロセスは導入済みの新しい
+    バージョン（2 と 3 を読める）へ引き継ぐ。"""
     with store.open_store(where.url, where.root) as st:
         with store.transaction(st) as conn:
             pid = _pid(conn, where.repo, a.plan)
             view, rows = lane.read_view(conn, pid)
-            table_version = store.read_version(conn)
+        table_version = st.table_version
         warnings = list(st.warnings)
     out = status_of(pid, view, rows, datetime.now(UTC), run.probes(where.repo, a.plan))
     out["metrics"]["formats"] = {**lane.current_formats(), "table_version": table_version}

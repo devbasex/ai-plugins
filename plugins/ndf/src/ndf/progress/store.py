@@ -241,6 +241,8 @@ class Store:
     private: bool = False
     # SQLite の接続へ当てる締め切り（`open_existing` の `deadline` と `run_within`）
     until: store_deadline.Until = field(default_factory=store_deadline.Until)
+    # `ensure_schema` が開くときに読んだ表のバージョン（`open_store` の経路だけが置く。#5101）
+    table_version: Optional[int] = None
 
     def close(self) -> None:
         self.engine.dispose()
@@ -372,6 +374,7 @@ def ensure_schema(store: Store, now: datetime) -> None:
             # 接続 URL のパスワードを結果 JSON・ログへ出さない
             raise durable.StoreFormatNewer(f"ステートマシンの表のバージョン {found} が自分の {SCHEMA_VERSION} より新しい: {shown}")
         if found in (IN_PLACE_FROM, SCHEMA_VERSION):
+            store.table_version = found
             return
         # バージョン 1 の表は列の名前が古い。列を変える移行は持たず、backend によらず表を変えずに作り直す手順を示して止まる。
         # 既定の保存先の SQLite は保存先の形（STORE_FORMAT）の退避で表ごと移るため、ここへ来るのは NDF_PROGRESS_DB で

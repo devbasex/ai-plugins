@@ -80,8 +80,14 @@ class PgTerms:
     # 同じ保存先を使う旧バージョンの NDF がすべて止まっていると人が確かめたか。呼び手は推測で真を渡さない。バージョンの検査を
     # 済ませて最初の SQL をまだ打っていない旧バージョンを、表のロックでは締め出せない（SQLite は排他のロックが締め出す）
     old_stopped: bool = False
-    # コミットの応答を受け取れなかったときに、確定していれば `body` と同じ値を、していなければ None を読む関数
+    # コミットの応答を受け取れなかったときに、確定していれば `body` と同じ値を、していなければ None を読む関数。`body` と同じ
+    # トランザクションで書いた操作識別子（事象の `dedupe_key`）で照合し、同じ名前のレーンの有無では判定しない（戻った後に別の
+    # 操作が同じ名前で作りうる）。渡さなければ、コミットを送った後の結果は確かめられず `MigrationUnknown`
     confirm: Optional[Callable[[sa.Connection], Any]] = None
+    # 同じ保存先を使う旧バージョンの NDF の接続設定（別のホスト・別の利用者のものを含む）に、クエリ引数の `password`・
+    # `sslpassword` が無いと人が確かめたか。呼び手は推測で真を渡さない。この関数が見られるのは自分の URL だけで、移行の後に
+    # 旧バージョンがクエリ引数のパスワードを持つ設定で開くと、`StoreFormatNewer` の文にそのパスワードが出るため
+    old_settings_checked: bool = False
 
 
 def migrating(
@@ -96,21 +102,26 @@ def migrating(
 
     `body` が返れば確定してその値を返し、例外なら戻す。締め出せなければ、締め切りまで試し直して `MigrationBusy`。呼び手は
     この保存先を開いたまま呼ばない（SQLite では自分の共有のロックと取り合うため）。PostgreSQL でコミットを送った後に
-    締め切りに届くか通信が切れたときは、`pg.confirm(conn)` が値を返せば確定したとして返す。PostgreSQL で `pg.old_stopped` が
-    真でないか、接続 URL のクエリ引数にパスワードがあれば、接続せずに `MigrationNotReady`。"""
+    締め切りに届くか通信が切れたときは、`pg.confirm(conn)` が値を返せば確定したとして返す。PostgreSQL で `pg.old_stopped` か
+    `pg.old_settings_checked` が真でないか、接続 URL のクエリ引数にパスワードがあれば、接続せずに `MigrationNotReady`。"""
     path = store.sqlite_path(url)
     if path is None:
         terms = pg if pg is not None else PgTerms()
-        _require_ready(url, terms.old_stopped)
+        _require_ready(url, terms)
         return _migrating_pg(url, plan_key, deadline, body, terms.confirm)
     return _migrating_sqlite(path, root, deadline, body)
 
 
-def _require_ready(url: str, old_stopped: bool) -> None:
+def _require_ready(url: str, terms: PgTerms) -> None:
     """PostgreSQL の保存先のバージョンを上げてよい条件を、接続の前に確かめる。"""
-    if not old_stopped:
+    if not terms.old_stopped:
         raise MigrationNotReady(
             "同じ PostgreSQL の保存先を使う旧バージョンの NDF がすべて止まっていることを確かめていないので、保存先のバージョンを上げない（何も書いていない）"
+        )
+    if not terms.old_settings_checked:
+        raise MigrationNotReady(
+            "同じ PostgreSQL の保存先を使う旧バージョンの NDF の接続設定に、クエリ引数のパスワード（password・sslpassword）が無いことを"
+            "確かめていないので、保存先のバージョンを上げない（何も書いていない）。旧バージョンがその設定で開くと誤りの文にパスワードが出る"
         )
     query = urllib.parse.parse_qsl(urllib.parse.urlsplit(url).query)
     if any(key in _SECRET_QUERY for key, _ in query):

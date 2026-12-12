@@ -262,8 +262,8 @@ PG_URL = "postgresql+psycopg://u@h:5432/d"
 
 
 def _migrate_pg(root, deadline, body, confirm=None):
-    """旧バージョンの停止を確かめたとして、PostgreSQL の移行を呼ぶ。"""
-    return store_migrating.migrating(PG_URL, root, KEY, deadline, body, store_migrating.PgTerms(True, confirm))
+    """旧バージョンの停止と接続設定を確かめたとして、PostgreSQL の移行を呼ぶ。"""
+    return store_migrating.migrating(PG_URL, root, KEY, deadline, body, store_migrating.PgTerms(True, confirm, True))
 
 
 def test_pg_locks_are_retried_on_one_connection_and_released_between_attempts(pg, root, clock):
@@ -310,21 +310,28 @@ def test_a_failed_connection_does_not_show_the_url_or_the_driver_text(pg, root, 
 
     monkeypatch.setattr(store_deadline, "run", boom)
     with caplog.at_level(logging.DEBUG), pytest.raises(store.StoreUnreachable) as err:
-        store_migrating.migrating(url, root, KEY, clock["t"] + 30.0, lambda c: None, store_migrating.PgTerms(old_stopped=True))
+        store_migrating.migrating(
+            url, root, KEY, clock["t"] + 30.0, lambda c: None, store_migrating.PgTerms(old_stopped=True, old_settings_checked=True)
+        )
     text = str(err.value) + caplog.text
     assert SECRET not in text and "AuthFailed" in str(err.value)
     assert err.value.__cause__ is None and err.value.__context__ is None
 
 
 @pytest.mark.parametrize(
-    "url, stopped, told",
-    [(PG_URL, False, "止まっていることを確かめていない"), (f"{PG_URL}?password={SECRET}", True, "PGPASSWORD")],
-    ids=["old-version-not-confirmed", "password-in-the-query"],
+    "url, stopped, checked, told",
+    [
+        (PG_URL, False, True, "止まっていることを確かめていない"),
+        (PG_URL, True, False, "接続設定に"),
+        (f"{PG_URL}?password={SECRET}", True, True, "PGPASSWORD"),
+    ],
+    ids=["old-version-not-confirmed", "old-settings-not-checked", "password-in-the-query"],
 )
-def test_pg_does_not_migrate_before_the_conditions_are_met(pg, root, clock, url, stopped, told):
+def test_pg_does_not_migrate_before_the_conditions_are_met(pg, root, clock, url, stopped, checked, told):
     _, engine = pg([])
+    terms = store_migrating.PgTerms(old_stopped=stopped, old_settings_checked=checked)
     with pytest.raises(store_migrating.MigrationNotReady, match=told) as err:
-        store_migrating.migrating(url, root, KEY, clock["t"] + 30.0, lambda c: None, store_migrating.PgTerms(old_stopped=stopped))
+        store_migrating.migrating(url, root, KEY, clock["t"] + 30.0, lambda c: None, terms)
     assert engine.connects == 0 and SECRET not in str(err.value)
 
 
