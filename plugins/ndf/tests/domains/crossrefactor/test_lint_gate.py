@@ -82,9 +82,11 @@ def test_culprit_finds_the_first_failing_point(size):
     [
         # 各点に残る違反。a の違反を b が直して別の違反を足し、c が直し、d がまた足した: 今の違反の原因は d
         (["v1", "v2", "", "v3"], "d", "d"),
-        # a の違反を b が直すと同時に別の違反を足した: 最初に落ちる a は今の違反の原因でない
-        (["v1", "v2", "v2"], "b", None),
-        # b の違反は d で直り、e が別の違反を足した: 二分探索が b を選んでも原因にしない
+        # a の違反を b が直すと同時に別の違反を足した: 最初に落ちる a を棄却して b を確かめる
+        (["v1", "v2", "v2"], "b", "b"),
+        # b の違反を c が直すと同時に別の違反を足し、d・e は無関係: c だけを原因にする
+        (["", "v1", "v2", "v2", "v2"], "c", "c"),
+        # b の違反は d で直り、e が別の違反を足した: 確かめる数の上限（3 点）に e が入らないので決まらない
         (["", "v1", "v1", "", "v2"], "e", None),
         # 途中で落ちても今は通る
         (["v1", "v1", "", ""], None, None),
@@ -96,6 +98,20 @@ def test_culprit_returns_only_the_confirmed_cause(history, cause, expected):
     points = list("abcde")[: len(history)]
     left = dict(zip(points, history))
     assert lint_decide.culprit(points, lambda p: bool(left[p]), lambda p: p == cause) == expected
+
+
+@pytest.mark.parametrize("size, tried", [(1, 1), (2, 2), (8, 4)])
+def test_culprit_limits_the_confirmations(size, tried):
+    """どの候補も棄却されるとき、確かめるのは古い順に、点の数を 2 進数で書いた桁数まで。"""
+    points = [f"c{i}" for i in range(size)]
+    asked: list[str] = []
+
+    def clears(point: str) -> bool:
+        asked.append(point)
+        return False
+
+    assert lint_decide.culprit(points, lambda _: True, clears) is None
+    assert asked == points[:tried]
 
 
 def test_culprit_without_points_asks_nothing():

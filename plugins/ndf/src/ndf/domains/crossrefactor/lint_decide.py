@@ -52,11 +52,13 @@ def classify(side_failed: bool, has_scope: bool) -> str:
 
 
 def culprit(points: Sequence[str], fails: Callable[[str], bool], clears: Callable[[str], bool]) -> Optional[str]:
-    """古い順の点を二分探索して原因の候補を 1 つ選び、今の違反の原因と確かめられたときだけ返す。
+    """古い順の点を二分探索して原因の候補を選び、今の違反の原因と確かめられた点だけを返す。
 
     `fails` は、その点で検査が落ちるか。`clears` は、その点で終わる組の項目だけを今の HEAD から戻すと検査が通るか。
-    途中の点の合否だけでは、すでに直った別の違反と今の違反を見分けられないので、候補を `clears` で 1 回確かめる。
-    候補が無いか `clears` が偽なら None（原因は決まらない）。
+    途中の点の合否だけでは、すでに直った別の違反と今の違反を見分けられないので、候補を `clears` で確かめる。
+    二分探索が選んだ点の直前は、検査が通る点か開始時の先頭なので、今の違反の原因は選んだ点か、それより後にある。
+    そこで、選んだ点から古い順に `clears` を実行し、最初に真になった点を返す。実行を増やしすぎないよう、確かめる点は
+    二分探索の回数の上限（点の数を 2 進数で書いた桁数）までにする。どれも偽か、候補が無ければ None（原因は決まらない）。
     """
     low, high = 0, len(points)
     while low < high:
@@ -65,7 +67,8 @@ def culprit(points: Sequence[str], fails: Callable[[str], bool], clears: Callabl
             high = middle
         else:
             low = middle + 1
-    return points[low] if low < len(points) and clears(points[low]) else None
+    candidates = points[low : low + len(points).bit_length()]
+    return next((point for point in candidates if clears(point)), None)
 
 
 def undo_candidates(segments: Sequence[Segment], end: str) -> tuple[list[Segment], list[Segment]]:
