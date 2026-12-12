@@ -191,7 +191,7 @@ class _Run:
     # 最後に起動した修正担当の記録と、1 ラウンドの文脈の増分の最大。起動の始めに状態ファイルの `fixer_session` から読み、起動のたびに書く（#5304）
     fixer_last: Optional[resume_decide.Previous] = None
     fixer_growth: int = 0
-    # 前の記録が無いとき、修正担当が新しい会話で始める理由（`resume_decide.FIRST` か `OTHER`）
+    # 前の記録が無いとき、修正担当が新しい会話で始める理由（`resume_decide.FIRST`・`OTHER`・`OTHER_PR`）
     fixer_first: str = resume_decide.FIRST
     # レビューする PR の GitHub の `<所有者>/<リポジトリ>`（読む口を作れなければ None。MVV の記録のキー）
     target_repo: Optional[str] = None
@@ -353,13 +353,17 @@ def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_
         seats=list(cfg.reviewers),
         filled=list(cfg.prefilled),
     )
-    resumed = resume_decide.previous_of(data.get(store.FIXER_SESSION), cfg.round_pool)
-    run.fixer_last, run.fixer_growth, run.fixer_first = resumed.previous, resumed.growth, resumed.first
+    _restore_fixer(run)
     if rebound:
         _save(run)
     _ingest_pending(run)
     _resend(run, synced)
     return run
+
+
+def _restore_fixer(run: _Run) -> None:
+    """前の起動の修正担当の会話を、この起動が実際に数える区分（判定待ちのラウンドなら記録された区分）で読み戻す。"""
+    fixer.restore_session(run, _run_pool(run))
 
 
 # --- 記録 -------------------------------------------------------------------------------

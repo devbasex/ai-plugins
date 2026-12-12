@@ -256,6 +256,38 @@ def test_a_resumed_fixer_keeps_the_first_values_and_charge(tmp_path: Path, monke
     ]
 
 
+def test_a_fixer_restored_from_the_state_file_chooses_no_values_and_continues_its_rows(tmp_path: Path, monkeypatch, outcomes) -> None:
+    """状態ファイルから読み戻した会話は、値を選び直さず、今のモデルと effort の指定を引数にも環境にも入れない。行は会話の最初の値と
+    続きの番号で書く（PR 5710 の r1-4・r1-5）。"""
+    monkeypatch.setenv("NDF_CHARGE_TO", "impl-unit")
+    monkeypatch.setenv("NDF_LAUNCH_MODEL", "opus")
+    run, fake = _held(tmp_path, saved=True), Fixer()
+    run.ref, run.pool = SimpleNamespace(current_pr=41), "implement.g0.r0"
+    _fix(run, 1, fake)
+    run.fixer_last = run.fixer_last._replace(taken=True)
+    fixer._save_session(run)
+    again = drive._Run(
+        cfg=run.cfg, g=None, ref=run.ref, data=json.loads(json.dumps(run.data)), journal=run.journal, warnings=[], process=[], history=[]
+    )
+    monkeypatch.setenv("NDF_LAUNCH_MODEL", "haiku")
+    monkeypatch.setenv("CLAUDE_CODE_EFFORT_LEVEL", "max")
+
+    def no_pick(*args, **named):
+        raise AssertionError("続ける会話の値を選び直した")
+
+    monkeypatch.setattr(claude_choice, "pick_values", no_pick)
+    fixer.restore_session(again, "implement.g0.r0")
+    _fix(again, 1, fake)
+    resumed = fake.launches[1]
+    assert "--resume" in resumed.argv and not {"--model", "--effort"} & set(resumed.argv)
+    assert resumed.env["CLAUDE_CODE_EFFORT_LEVEL"] is None
+    rows = _rows(name="fix")
+    assert [(r["requested_model"], r["charge_to"], r["session_seq"], r["request_try"]) for r in rows] == [
+        ("opus", "impl-unit", 0, 1),
+        ("opus", "impl-unit", 1, 2),
+    ]
+
+
 # --- 効果指標 ----------------------------------------------------------------------------------------
 
 

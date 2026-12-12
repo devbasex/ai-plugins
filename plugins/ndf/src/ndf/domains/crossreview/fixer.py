@@ -8,11 +8,12 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
+from ndf import identity
 from ndf.adapters import agents, claude, claude_choice, git, git_remote
 from ndf.contracts import limits, writing
 from ndf.core.converge import participants
@@ -42,6 +43,8 @@ REBASED = "rebased"
 RESUME_MARGIN = "cross-review.fixer.resume-margin"
 # 修正担当の監視の上限（修正の工程の上限。cross-refactoring の修正と同じ値。相手役のレビューの上限では直しかけで打ち切られる。#5304 の決定 8）
 FIX_LIMIT = "monitor.phase.fix"
+# 使用量ログの行の欄のうち、会話でなく起動ごとに決まるもの（`claude.launch_meta` が環境変数から入れる）
+_PER_LAUNCH = ("run_id", "step", "attempt")
 # README を読ませないときの注意の前置き
 _NO_README = "修正担当に copy-dup の直し方の README を渡さない"
 
@@ -77,6 +80,7 @@ class FixRun(Protocol):
     fixer_last: Optional[resume_decide.Previous]
     fixer_growth: int
     fixer_first: str
+    pool: Optional[str]
     documents: bool
     distinction: bool
     requirements_copy: bool
@@ -281,10 +285,12 @@ def _unadopted(run: FixRun, why: str, retry: bool) -> None:
 
 
 class _Held(NamedTuple):
-    """修正担当の 1 つの会話で変えないもの: 最初に選んだ値と、使用量ログの行の書き手（`session_seq` を数える。#2944）。"""
+    """修正担当の 1 つの会話で変えないもの: 最初に選んだ値と、使用量ログの行の書き手（`session_seq` を数える。値を選ばなかった会話は
+    行を書かないので None。#2944）と、子の環境の変更（effort の変数を最初の起動の扱いに固定する）。"""
 
     chosen: claude_choice.ChoiceRun
-    log: claude.LaunchLog
+    log: Optional[claude.LaunchLog]
+    env: Mapping[str, Optional[str]]
 
 
 def _held(run: FixRun, session: Optional[claude.Session]) -> _Held:
@@ -292,13 +298,27 @@ def _held(run: FixRun, session: Optional[claude.Session]) -> _Held:
     charged = experiment.charge_to()
     picked = claude_choice.pick_values("seat", "fix", cwd=run.cfg.worktree, runtime=run.cfg.fixer, charge_to=charged)
     chosen = claude_choice.ChoiceRun(picked, charge_to=charged)
+    if picked is None:
+        return _Held(chosen, None, {})
     meta = experiment.meta_of("fix", chosen)
-    return _Held(chosen, claude.LaunchLog(meta if session is None else {**meta, "session_id": session.id}))
+    return _Held(chosen, claude.LaunchLog(meta if session is None else {**meta, "session_id": session.id}), chosen.conversation_env())
+
+
+def _restored(kept: resume_decide.Kept, session_id: str) -> _Held:
+    """状態ファイルから読み戻した会話の値。モデルと effort を選び直さず、引数にも足さない（#5304 の決定 10）。残した欄は使用量ログの行に
+    だけ使い、プランの実行の欄は今の起動の値にする。effort の環境変数は、今の環境の値が会話に効かないよう最初の扱いに固定する。"""
+    if kept.choice is None:
+        return _Held(claude_choice.ChoiceRun(None), None, {})
+    meta = {k: v for k, v in kept.choice.items() if k not in _PER_LAUNCH} | claude.launch_meta("fix", kept.choice.get("repo"))
+    chosen = claude_choice.ChoiceRun(None, request_try=kept.choice["request_try"])
+    log = claude.LaunchLog(meta, seqs={session_id: kept.next_seq})
+    return _Held(chosen, log, {identity.env_name("claude-effort-level"): kept.effort})
 
 
 def _resumed(held: _Held) -> _Held:
     """続ける会話は値を選び直さず、リクエストの中の番号だけを進める。"""
-    held.chosen.next_try(held.log)
+    if held.log is not None:
+        held.chosen.next_try(held.log)
     return held
 
 
@@ -313,15 +333,15 @@ def _fixer_launch(
     )
     paths = agents.AgentPaths.at(run.round_stem(round_no, suffix))
     spec = agents.Launch(run.cfg.fixer, (*claude.claude_args(call), prompt), run.cfg.worktree, paths, limits.seconds(FIX_LIMIT))
-    if held is None or held.chosen.choice is None:
+    if held is None or held.log is None:
         return spec
-    return replace(participants.with_choice(spec, held.chosen.choice), env=held.chosen.conversation_env())
+    return replace(participants.with_choice(spec, held.chosen.choice), env=held.env)
 
 
 def _run_fixer_child(spec: agents.Launch, held: _Held, launch: Launcher) -> agents.AgentStatus:
-    """修正担当を起動し、値を選んだ起動なら使用量ログの行を書く（出力は逐次なので、結果の行を回答として読む）。"""
+    """修正担当を起動し、値を選んだ会話なら使用量ログの行を書く（出力は逐次なので、結果の行を回答として読む）。"""
     status = launch(spec)
-    if held.chosen.choice is not None:
+    if held.log is not None:
         experiment.claude_row(held.log, json.dumps(claude.result_line(agents.tail(spec.paths.out))), status)
     return status
 
@@ -425,7 +445,7 @@ def _launch_fixer(run: FixRun, round_no: int, prompt: str, result_path: Path, la
         held = _held(run, None)
         return _run_fixer_child(_fixer_launch(run, round_no, prompt, None, held=held), held, launch), _how(UNSAVED)
     choice = resume_decide.choose(run.fixer_last, run.fixer_growth, int(limits.value(RESUME_MARGIN, "count")), run.fixer_first)
-    if choice.resume and run.readme_handed is not None and run.readme_handed != run.readme_offer:
+    if choice.resume and not _same_readme(run):
         # 前の会話に渡した README の手順（マージ先の付け替え前のものを含む）を、続けた会話の履歴から使わせない（r1-1）
         choice = resume_decide.Choice(False, README_CHANGED)
     last = run.fixer_last if choice.resume else None
@@ -446,17 +466,55 @@ def _launch_fixer(run: FixRun, round_no: int, prompt: str, result_path: Path, la
     _keep_fixer(run, session, status, spec.paths.out, carried)
     # 続けた会話は前の手順が無いか今と同じときだけなので、最後の会話が受け取った手順は今の起動の手順になる
     run.readme_handed = run.readme_offer
-    if held.chosen.choice is not None:
-        run.fixer_last = run.fixer_last._replace(carry=held)
+    run.fixer_last = run.fixer_last._replace(carry=held)
     return status, _how(reason)
+
+
+def _same_readme(run: FixRun) -> bool:
+    """前の会話に渡した README の手順が無いか、今の起動で渡す手順と同じか。コミットだけが違えば（起動をまたぐ間にマージ先が進んだ）、
+    2 つのコミットの README の本文を比べる。読めなければ同じとしない。"""
+    handed, offer = run.readme_handed, run.readme_offer
+    if handed is None or handed == offer:
+        return True
+    if offer is None or handed[1] != offer[1]:
+        return False
+    try:
+        before, now = run.g.pinned().blobs(*(f"{commit}:{decl.readme}" for commit, decl in (handed, offer)))
+    except git.GitError:
+        return False
+    return before is not None and before == now
+
+
+def restore_session(run: FixRun, pool: str) -> None:
+    """状態ファイルの `fixer_session` を、この起動が数える区分 `pool` と今の PR で読み、続けるかの判断に使う値を `run` へ置く。"""
+    resumed = resume_decide.previous_of(run.data.get(store.FIXER_SESSION), pool, run.ref.current_pr)
+    run.fixer_last, run.fixer_growth, run.fixer_first = resumed.previous, resumed.growth, resumed.first
+    if resumed.previous is None or resumed.kept is None:
+        return
+    run.fixer_last = resumed.previous._replace(carry=_restored(resumed.kept, resumed.previous.session_id))
+    if resumed.kept.readme is not None:
+        commit, code, readme, section = resumed.kept.readme
+        run.readme_handed = (commit, criteria_decide.CopyDupDecl(code, readme, section))
+
+
+def _kept(run: FixRun, last: resume_decide.Previous) -> resume_decide.Kept:
+    """会話 `last` と一緒に状態ファイルへ残す値。"""
+    readme = None if run.readme_handed is None else (run.readme_handed[0], *run.readme_handed[1])
+    held: Optional[_Held] = last.carry
+    if held is None or held.log is None:
+        return resume_decide.Kept(readme)
+    effort = held.env[identity.env_name("claude-effort-level")]
+    return resume_decide.Kept(readme, dict(held.log.meta), held.log.next_seq(last.session_id), effort)
 
 
 def _save_session(run: FixRun) -> None:
     """最後に起動した修正担当の記録を、状態ファイルの `fixer_session` へ写す（保存は呼び手）。会話を保存しない設定と、ラウンドの区分が
-    空の起動は書かない（空の区分どうしを同じ区分とみなして別の工程の会話を続けない。#5304 の I4）。"""
-    pool = run.cfg.round_pool
-    if run.fixer_last is not None and run.cfg.settings.fixer_sessions and pool:
-        run.data[store.FIXER_SESSION] = resume_decide.saved_of(run.fixer_last, pool, run.fixer_growth)
+    空の起動は書かない（空の区分どうしを同じ区分とみなして別の工程の会話を続けない。#5304 の I4）。区分は、起動の始めに決めた実際に
+    数える区分（`run.pool`）で、渡された `--round-pool` ではない。"""
+    last = run.fixer_last
+    if last is not None and run.cfg.settings.fixer_sessions and run.pool:
+        kept = _kept(run, last)
+        run.data[store.FIXER_SESSION] = resume_decide.saved_of(last, run.pool, run.fixer_growth, run.ref.current_pr, kept)
 
 
 def _new_session() -> claude.Session:
