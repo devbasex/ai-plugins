@@ -37,8 +37,8 @@ POLICY = "worktree.uv-share"
 NO_BUILD = ("--no-build", "--no-install-local")
 # Python を worktree の中身に選ばせない指定。取得元（`python-install-mirror`）は worktree の uv の設定で変えられる
 NO_PYTHON_DOWNLOADS = "--no-python-downloads"
-# `.python-version` のうち、バージョンの指定（実装名を付けてよい）だけを受ける。パス・実行ファイルの名前は受けない
-_VERSION = re.compile(r"(?:(?:cpython|pypy|graalpy|python)[@-]?)?\d+(?:\.\d+){0,2}(?:(?:a|b|rc)\d+)?t?")
+# `.python-version` のうち、バージョンの指定（uv の実装名を付けてよい）だけを受ける。パス・実行ファイルの名前（`python3` など）は受けない
+_VERSION = re.compile(r"(?:(?:cpython|pypy|graalpy)[@-]?)?\d+(?:\.\d+){0,2}(?:(?:a|b|rc)\d+)?t?")
 Run = Callable[..., subprocess.CompletedProcess[str]]
 
 
