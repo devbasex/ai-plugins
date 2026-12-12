@@ -12,6 +12,7 @@ import pytest
 from ndf.adapters import github
 from ndf.domains.crossrefactor import drive, prompt_decide, store
 from ndf.domains.crossrefactor.symbols_decide import Touched
+from ndf.domains.records import environments_decide as ed
 from ndf.domains.records import mvv
 
 from ._drive_world import (
@@ -110,9 +111,10 @@ def test_without_an_approved_mvv_the_prompts_stay_the_same(files: dict[str, str]
     got, fake = _run(world)
     assert got.kind == "ok", got.detail
     # claude は指示文だけを受け取る（ほかのランタイムは起動の引数の形が違う）
-    proposals = propose_area(None, None)["proposals"]  # type: ignore[arg-type]
-    assert prompt_decide.propose(PR, TOUCHED) in _prompts(fake, "propose")
-    assert _prompts(fake, "plan") == [prompt_decide.plan(PR, proposals)]
+    proposals = [{"id": f"P-{n:03d}", **p} for n, p in enumerate(propose_area(None, None)["proposals"], 1)]  # type: ignore[arg-type]
+    block = ed.block(mvv.principles().decode("utf-8"), ed.Definition(ed.ABSENT, ()))
+    assert prompt_decide.propose(PR, TOUCHED, scope=block) in _prompts(fake, "propose")
+    assert _prompts(fake, "plan") == [prompt_decide.plan(PR, proposals, scope=block)]
     assert not any("MVV" in p for _, p in fake.prompts)
     assert not mvv_state.exists()
 
@@ -178,7 +180,7 @@ def test_prompt_text_of_an_approved_mvv_names_both_files_before_the_result_form(
     plain = prompt_decide.propose(7, TOUCHED)
     *head, last = plain.split("\n")
     assert prompt_decide.propose(7, TOUCHED, mvv=text) == "\n".join(head) + "\n" + text + last
-    proposals = [{"path": "src/a.py", "symbol": "f", "title": "t", "reason": "r"}]
+    proposals = [{"id": "P-001", "path": "src/a.py", "symbol": "f", "title": "t", "reason": "r"}]
     *head, last = prompt_decide.plan(7, proposals).split("\n")
     assert prompt_decide.plan(7, proposals, text) == "\n".join(head) + "\n" + text + last
 

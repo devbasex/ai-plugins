@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from ndf.domains.crossrefactor import prompt_decide
 from ndf.domains.crossrefactor.symbols_decide import Touched
+from ndf.progress import model
 
 HEAD = "PR #{pr} が触る次の関数・クラスについて、振る舞いを変えないリファクタリングを提案する。ほかの関数は提案しない。\n"
 TAIL = '最後の行に JSON {"proposals": [{"path": "<ファイル>", "symbol": "<関数名>", "title": "<要約>", "reason": "<理由>"}]} を出す。'
@@ -49,15 +50,16 @@ COMMIT = '結果は {"commit": "<最後のコミット>"}。'
 
 def test_plan_prompt_lists_proposals_with_tier_technique_and_tests():
     proposals = [
-        {"path": "src/a.py", "symbol": "f", "title": "t", "reason": "r"},
-        {"path": "src/b.py", "symbol": "g", "title": "t2", "reason": "r2"},
+        {"id": "P-001", "path": "src/a.py", "symbol": "f", "title": "t", "reason": "r"},
+        {"id": "P-002", "path": "src/b.py", "symbol": "g", "title": "t2", "reason": "r2"},
     ]
     assert prompt_decide.plan(7, proposals) == (
         "PR #7 のリファクタリングの提案から、採る項目を選んで並べる（重なるものは 1 つにする）。\n"
-        "- src/a.py f: t（r）\n- src/b.py g: t2（r2）\n"
+        "- P-001 src/a.py f: t（r）\n- P-002 src/b.py g: t2（r2）\n"
         "項目ごとにグレード（tier: high・medium・low）と、手法（technique: extract_function などの snake_case の識別子）と、"
         "直す前に振る舞いを固定するテストを足すか（tests: true / false）を付ける。所要の分は書かない（配分の表から見積もる）。\n"
-        '最後の行に JSON {"items": [{"path": "<ファイル>", "symbol": "<関数名>", "title": "<要約>", "reason": "<理由>",'
+        "項目ごとに、採った提案の番号をすべて from に書く（必須）。\n"
+        '最後の行に JSON {"items": [{"from": ["<提案の番号>"], "path": "<ファイル>", "symbol": "<関数名>", "title": "<要約>", "reason": "<理由>",'
         ' "tier": "<グレード>", "technique": "<手法>", "tests": <真偽>}]} を出す。'
     )
 
@@ -153,3 +155,54 @@ def test_final_fix_local_bounds_a_long_scope_too():
     assert len(got.encode("utf-8")) <= prompt_decide.PROMPT_BYTES
     assert scope[0] in got and scope[-1] not in got
     assert any(b in got for b in blocks)
+
+
+# --- C1〜C4 の当たる範囲と未公開環境の定義のブロック（#5037 の条件 10） ---
+
+BLOCK = "当たる範囲と定義のブロック"
+MATCHED = {
+    "item": "C4", "environment": 2, "target": 1, "operation": "delete", "matched_by": "host", "restore": "regenerate", "matched": True,
+}  # fmt: skip
+ACCEPTED = {**ITEM, "exempt_state": "accepted", "exempted": [MATCHED], "exempted_commit": "c0ffee"}
+
+
+def _told(item: dict) -> list[str]:
+    return [prompt_decide.add_tests(item, BLOCK), prompt_decide.implement(item, BLOCK), prompt_decide.fix(item, {"u:a"}, BLOCK)]
+
+
+def test_every_agent_that_judges_or_writes_gets_the_block():
+    proposals = [{"id": "P-001", "path": "src/a.py", "symbol": "f", "title": "t", "reason": "r"}]
+    for text in (prompt_decide.propose(7, Touched({}), scope=BLOCK), prompt_decide.plan(7, proposals, scope=BLOCK), *_told(ITEM)):
+        assert text.count(BLOCK) == 1
+
+
+def test_an_item_prompt_carries_the_accepted_judgement_and_the_command_to_check_it():
+    command = "ndf records environments recheck --commit c0ffee --environment 2 --target 1"
+    for text in _told(ACCEPTED):
+        assert model.exempt_text(MATCHED) in text and command in text and '{"needs_user": true}' in text
+
+
+def test_an_item_without_an_accepted_judgement_is_only_told_to_stop():
+    for item in (ITEM, {**ACCEPTED, "exempt_state": "revoked"}):
+        for text in _told(item):
+            assert "recheck" not in text and '{"needs_user": true}' in text
+
+
+def test_the_final_fix_keeps_the_promise_under_the_byte_limit():
+    promise = prompt_decide.pledge([ACCEPTED], BLOCK)
+    got = prompt_decide.final_fix(7, ("src",), ["- #1\n" + "あ" * 30_000], local=True, promise=promise)
+    assert got.endswith(promise) and len(got.encode("utf-8")) <= prompt_decide.PROMPT_BYTES
+
+
+def test_a_proposal_lists_its_judgements_without_the_values_of_the_unmatched_ones():
+    row = {
+        "id": "P-001",
+        "path": "src/a.py",
+        "symbol": "f",
+        "title": "t",
+        "reason": "r",
+        "exempted": [MATCHED, {"item": "C3", "matched": False}],
+        "exempted_commit": "c",
+    }
+    line = next(x for x in prompt_decide.plan(7, [row], scope=BLOCK).splitlines() if x.startswith("- P-001"))
+    assert model.exempt_text(MATCHED) in line and "定義に合わない" in line

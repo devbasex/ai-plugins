@@ -133,12 +133,45 @@ def base_acts() -> dict[str, Optional[Act]]:
     }
 
 
-class FakeHub:
-    """`pull` だけを持つ GitHub の代わり。`states` を順に返す（尽きたら最後のもの）。"""
+@dataclass
+class Definitions:
+    """起点の定義の代わり（`GitHub.aliased` の応答）。`texts` はコミット → 定義の本文（None は定義が無い）、`tip` は今の先頭。
 
-    def __init__(self, *states: str) -> None:
+    `script` に関数を積むと、照会のたびに先頭から 1 つ呼ぶ（照会の間に定義を変える・照会を失敗させる）。"""
+
+    texts: dict[str, Optional[str]] = field(default_factory=lambda: {"d" * 40: None})
+    tip: str = "d" * 40
+    script: list[Callable[[], None]] = field(default_factory=list)
+    queries: int = 0
+
+    def commit(self, sha: str) -> Optional[dict[str, Any]]:
+        if sha not in self.texts:
+            return None
+        text = self.texts[sha]
+        return {"oid": sha, "file": None if text is None else {"oid": "e" * 40, "object": {"text": text}}}
+
+    def aliased(self, selections: dict[str, str]) -> dict[str, Any]:
+        self.queries += 1
+        if self.script:
+            self.script.pop(0)()
+        start = {"name": "main", "target": self.commit(self.tip)}
+        out: dict[str, Any] = {"start": start, "base": start}
+        for name, selection in selections.items():
+            if name not in out:
+                out[name] = self.commit(json.loads(selection[selection.index("expression: ") + 12 : selection.index(")")]))
+        return out
+
+
+class FakeHub:
+    """`pull` と定義の照会だけを持つ GitHub の代わり。`states` を順に返す（尽きたら最後のもの）。"""
+
+    def __init__(self, *states: str, definitions: Optional[Definitions] = None) -> None:
         self.states = list(states)
         self.reads = 0
+        self.definitions = definitions if definitions is not None else Definitions()
+
+    def aliased(self, selections: dict[str, str], *_: Any) -> dict[str, Any]:
+        return self.definitions.aliased(selections)
 
     def pull(self, number: int) -> github.Pull:
         state = self.states[min(self.reads, len(self.states) - 1)]

@@ -608,3 +608,61 @@ def test_a_failure_that_needs_no_fix_does_not_check_the_fixer(tmp_path, monkeypa
     commit(w.work, {"src/a.py": "x = 2\n"})
     stopped = _run_without_fixer(w, FakeExec(rule), lambda: pytest.fail("修正担当を確かめた"), max_fix=max_fix)
     assert stopped.kind == "test_failed"
+
+
+# --- テストを動かす前の確かめ（#5037） ---
+
+
+def _checked(w: World, fake: FakeExec, stop_at: int, resume_at: Optional[dict[str, Any]] = None, kind: str = "github") -> dict[str, Any]:
+    """`stop_at` 番目の確かめで止まる手元の最終ゲート。"""
+    calls: list[int] = []
+
+    def check() -> None:
+        calls.append(1)
+        if len(calls) == stop_at:
+            raise final_gate.Unreachable("止まった") if kind == "github" else final_gate.GateStopped(kind, "止まった")
+
+    cfg = replace(w.cfg(max_fix=1), before_tests=check, resume_at=resume_at)
+    w.root.mkdir(parents=True, exist_ok=True)
+    return local_gate.run_local_gate(git.Git(w.work), cfg, w.state, w.save, lambda failed, n: False, fake.ex())
+
+
+def _stopped_at_baseline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[World, dict[str, Any]]:
+    w = make_world(tmp_path, monkeypatch)
+    commit(w.work, {"src/a.py": "x = 2\n"})
+    fake = FakeExec(bad_src)
+    with pytest.raises(final_gate.GateStopped) as exc:
+        _checked(w, fake, 2)
+    assert [src for _, src in fake.seen] == ["x = 2\n", "x = 2\n"]  # 比べのテストは打っていない
+    assert (exc.value.record["status"], exc.value.record["run"]) == (final_gate.RECHECK_UNREACHABLE, "baseline")
+    return w, exc.value.record
+
+
+@pytest.mark.parametrize(("stop_at", "ran"), [(1, 0), (2, 2)])
+def test_a_revoked_judgement_stops_before_each_test_run(tmp_path, monkeypatch, stop_at, ran):
+    w = make_world(tmp_path, monkeypatch)
+    commit(w.work, {"src/a.py": "x = 2\n"})
+    fake = FakeExec(bad_src)
+    with pytest.raises(final_gate.GateStopped) as exc:
+        _checked(w, fake, stop_at, kind="needs_human")
+    assert (exc.value.kind, exc.value.record["status"]) == ("needs_human", "needs_human")
+    assert len(fake.seen) == ran and w.remote_tip() == w.tip
+
+
+def test_a_stop_before_the_comparison_continues_without_running_the_change_again(tmp_path, monkeypatch):
+    w, record = _stopped_at_baseline(tmp_path, monkeypatch)
+    fake = FakeExec(bad_src)
+    with pytest.raises(final_gate.GateStopped) as exc:
+        _checked(w, fake, 0, record)
+    assert exc.value.kind == "work_stopped"  # 比べて自分の失敗と分かり、直しの担当を起動した
+    assert [src for _, src in fake.seen] == ["x = 1\n", "x = 1\n"]
+
+
+def test_a_stop_before_the_comparison_starts_the_round_again_when_the_remote_moved(tmp_path, monkeypatch):
+    w, record = _stopped_at_baseline(tmp_path, monkeypatch)
+    commit(w.main, {"src/b.py": "y = 1\n"})
+    sh(w.main, "push", "-q", "origin", f"HEAD:refs/heads/{BRANCH}")
+    fake = FakeExec(bad_src)
+    with pytest.raises(final_gate.GateStopped):
+        _checked(w, fake, 0, record)
+    assert [src for _, src in fake.seen][:2] == ["x = 2\n", "x = 2\n"]

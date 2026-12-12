@@ -22,6 +22,8 @@
 - 計画の項目は実装の予算で選び、コーディングの工程の起動の秒の累計が安全網に当たれば項目を取り消さずに止める
   （`budget_decide`）
 - 修正が停滞か振動した項目は、修正担当と別のランタイムに成立を判定させる（`judge_decide`）
+- 実行の始めに未公開環境の定義を GitHub から読み、読めなければ担当を起動せずに止める。担当の回答の検証と伏せ方・項目の実行点の
+  確かめ直しは `drive_exempt` が持つ（#5037）
 - 打ち直すと通る失敗はフレーキーとして項目の失敗に数えず、実行の中で 1 度だけ直しをリクエストする（`flaky_decide`）
 - 結果の出口（完了・止まった）で、PR のリファクタリング計画のコメントを書き、logs へ完了報告を置く（`report_decide`）
 - 同じ PR の `run` と `release` は排他ロックを待たずに取り、取れなければ何も変えずに止まる（#4566）
@@ -37,12 +39,12 @@ from __future__ import annotations
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Optional, cast
 
-from ndf.adapters import agents, git, github
+from ndf.adapters import agents, git
 from ndf.contracts import limits
 from ndf.core.converge import participants, worktree
 from ndf.domains.crossrefactor import (
@@ -63,7 +65,6 @@ from ndf.domains.crossrefactor import (
     phase_decide,
     protected_decide,
     prompt_decide,
-    report_decide,
     scope,
     store,
     symbols_decide,
@@ -72,6 +73,28 @@ from ndf.domains.crossrefactor import (
     verify_decide,
     workspace,
 )
+from ndf.domains.crossrefactor.drive_exempt import (
+    NEEDS_HUMAN,
+    NEEDS_USER_ITEM,
+    NEEDS_USER_RUN,
+    Resume,
+    _added_tests,
+    _before_gate_tests,
+    _close_item,
+    _enter_point,
+    _ingest,
+    _promise,
+    _read_definition,
+    _recheck_adopted,
+    _reset,
+    _unshelved,
+    _held_point,
+    _revoke_item,
+    _scope_block,
+    _shelved,
+    _undo_item,
+)
+from ndf.domains.crossrefactor.drive_report import _net, _publish, _remasked, _step_metrics, _summary
 from ndf.domains.crossrefactor.drive_resume import (
     _accepted_args,
     _fetch_both,
@@ -195,20 +218,14 @@ def _record_phase(run: _Run, phase: str) -> str:
     return head
 
 
-def _net(run: _Run) -> budget_decide.SafetyNet:
-    """安全網。上限は今の引数から毎回組む（--safety-net-minutes を大きくして打ち直すと続けられる）。"""
-    budget = run.state_get("budget", None)
-    effective = budget_decide.Budget(budget["minutes"], budget["extended_to"]).effective if budget is not None else run.cfg.budget
-    used = float(run.state_get("coding_seconds", 0.0))
-    return budget_decide.SafetyNet.of(effective, run.cfg.safety_net_minutes, used)
-
-
 def _launch(run: _Run, req: launch.Request) -> Optional[dict[str, Any]]:
     """担当を 1 回起動し、結果だけを返す（`_launch_status`）。"""
     return _launch_status(run, req)[0]
 
 
-def _launch_status(run: _Run, req: launch.Request) -> tuple[Optional[dict[str, Any]], agents.AgentStatus]:
+def _launch_status(
+    run: _Run, req: launch.Request, item: Optional[Mapping[str, Any]] = None
+) -> tuple[Optional[dict[str, Any]], agents.AgentStatus]:
     """担当を 1 回起動し、工程別の所要と安全網の累計へ秒を、工程別の費用へ起動の費用を足す。コーディングの工程は安全網に当たっていれば起動しない。
 
     安全網の残りで監視の上限を縮めた起動が上限に達したら、所要を保存してから項目を取り消さずに止める（安全網を
@@ -216,7 +233,7 @@ def _launch_status(run: _Run, req: launch.Request) -> tuple[Optional[dict[str, A
     """
     req, capped = _guarded(run, req)
     began = run.ports.clock()
-    got, status = launch.run(req, run.dirs(), run.ports.launcher)
+    got, status = launch.run(req, run.dirs(), run.ports.launcher, _ingest(run, item))
     _record_spent(run, req, run.ports.clock() - began)
     run.save()
     if capped and status.state == agents.AgentState.TIMEOUT:
@@ -251,7 +268,7 @@ def _record_spent(run: _Run, req: launch.Request, spent: float) -> None:
 def _propose(run: _Run) -> list[dict[str, Any]]:
     """提案の担当を順に起動し、提案をまとめる。結果を出さない担当は数えずに続ける。"""
     workspace.refresh_readers(run.ws)
-    prompt = prompt_decide.propose(run.cfg.pr, _touched(run), run.cfg.candidates, run.mvv)
+    prompt = prompt_decide.propose(run.cfg.pr, _touched(run), run.cfg.candidates, run.mvv, _scope_block(run))
     by_runtime: dict[str, list[dict[str, Any]]] = {}
     for runtime in run.ws.runtimes:
         got = _launch(run, launch.Request("propose", runtime, prompt, f"pr{run.cfg.pr}", "proposals"))
@@ -266,10 +283,10 @@ def _planned(run: _Run, proposals: list[dict[str, Any]]) -> tuple[list[dict[str,
     """計画の担当を起動し、(項目の元, 提案で代えたか) を返す。提案が無ければ起動せず、結果が無ければ提案で代える。"""
     if not proposals:
         return [], False
-    prompt = prompt_decide.plan(run.cfg.pr, proposals, run.mvv)
+    prompt = prompt_decide.plan(run.cfg.pr, proposals, run.mvv, _scope_block(run))
     got = _launch(run, launch.Request("plan", participants.FIXER, prompt, f"pr{run.cfg.pr}", "items"))
     if got is None:
-        return proposals, True
+        return [{**p, "from": [p["id"]]} for p in proposals], True
     return got["items"], False
 
 
@@ -280,14 +297,16 @@ def _plan(run: _Run) -> None:
     proposals = _propose(run)
     _record_phase(run, "plan")
     planned, fallback = _planned(run, proposals)
-    items, skipped = items_decide.plan_items(planned, _touched(run))
+    items, skipped = items_decide.plan_items(planned, _touched(run), proposals)
     table = _allocation_table(run)
-    for item in items:
+    # 見送った項目（当たらない判定を受理できない）は予算を使わない
+    chosen = [i for i in items if i["status"] == Status.OPEN.value]
+    for item in chosen:
         # 見積りは配分の表から出す（手法と、テストを足すか）。担当の申告の分は使わない（#3643）
         item["estimate"] = allocation_history_decide.item_estimate(table, item.get("technique"), wants_tests(item))
-    picked = budget_decide.select(items, run.cfg.budget)
+    picked = budget_decide.select(chosen, run.cfg.budget)
     run.state.update(
-        items=picked.adopted,
+        items=picked.adopted + [i for i in items if i["status"] != Status.OPEN.value],
         skipped=skipped + picked.skipped,
         plan_fallback=fallback,
         budget=picked.budget.as_json(),
@@ -307,35 +326,23 @@ def _allocation_table(run: _Run) -> dict[str, Any]:
     return table
 
 
-def _reset(run: _Run, sha: str) -> None:
-    run.work.run("reset", "-q", "--hard", sha)
-    run.work.run("clean", "-q", "-fd")
-
-
-def _close(run: _Run, item: dict[str, Any], status: Status, reason: str) -> None:
-    item.update(status=status.value, reason=reason)
-    run.save()
-
-
-def _undo_item(run: _Run, item: dict[str, Any], status: Status, reason: str) -> None:
-    """項目の起点まで取り消してから、状態と理由を書いて閉じる。"""
-    _reset(run, item["start"])
-    _close(run, item, status, reason)
-
-
 # 起動 1 回の秒の数え先（`_tally_item`・`_tally_fix`）
 Tally = Callable[[float], None]
 
 
 def _code(run: _Run, item: dict[str, Any], phase: str, prompt: str, tally: Tally) -> Optional[dict[str, Any]]:
-    """コードを書く工程を 1 回流す。結果が無ければ起点まで取り消して項目を見送り、None を返す（#3313）。"""
+    """コードを書く工程を 1 回流す。結果が無いか、担当が承認の必要な操作の前で止まれば、起点まで取り消して項目を見送り、None を
+    返す（#3313・#5037）。"""
     _record_phase(run, phase)
     before = _phase_seconds(run, phase)
     try:
-        got, status = _launch_status(run, launch.Request(phase, participants.FIXER, prompt, item["id"]))
+        got, status = _launch_status(run, launch.Request(phase, participants.FIXER, prompt, item["id"]), item)
     finally:
         tally(_phase_seconds(run, phase) - before)
         run.save()
+    if got is not None and prompt_decide.NEEDS_USER in got:
+        _revoke_item(run, item, NEEDS_USER_ITEM)
+        return None
     if got is not None:
         return got
     # 振り替える担当は無い（コードを書くのは修正担当だけ）。項目は採らないので、起点の記録の有無に依らず項目の起点まで戻す
@@ -391,45 +398,113 @@ def wants_tests(item: Mapping[str, Any]) -> bool:
     return item.get("tests") is not False
 
 
-def _add_tests(run: _Run, item: dict[str, Any]) -> bool:
+# 足したテストを確かめる実行点の並び（後の点から再開したら、前の点の作業をやり直さない）
+ADD_POINTS = ("add-tests", "collect", "run-added", "run-added-start", "run-added-again")
+VERIFY_POINTS = ("verify", "verify-start", "verify-again")
+
+
+def _add_tests(run: _Run, item: dict[str, Any], at: Resume) -> bool:
     """振る舞いを固定するテストを足す。足したテストが全体の実行に収集されなければ項目を戻す（#620）。"""
-    got = _code(run, item, "add-tests", prompt_decide.add_tests(item), _tally_item(item, "test"))
-    if got is None:
+    carry: Optional[Mapping[str, Any]] = at.carry
+    if at.point == ADD_POINTS[0]:
+        carry = _launch_add_tests(run, item)
+    if carry is None:
         return False
-    tests = [str(t) for t in got["tests"]] if isinstance(got.get("tests"), list) else []
+    tests = _added_tests(run, item, carry["tests"]) if carry else []
     if not tests:
         return True
-    got_collect = collect.collected(run.ws.work, tests, declared.load_suites(run.ws.work), limits.seconds(collect.COLLECT_POLICY))
-    if got_collect.uncollected:
-        _undo_item(run, item, Status.REVERTED, f"足したテストが全体の実行に収集されない: {', '.join(got_collect.uncollected)}")
+    if at.point in ADD_POINTS[:2] and not _collects(run, item, tests, carry):
         return False
-    # 実装の前（直す前のコード）で足したテストが通ることを確かめる。通らないテストは今の振る舞いを固定していない。
-    # キーはファイル単位なので、起点で元から落ちていたキーと打ち直すと通るキーは除く（_own_failures と同じ帰属）
+    return _passes_before_change(run, item, tests, Resume(at.point, carry))
+
+
+def _launch_add_tests(run: _Run, item: dict[str, Any]) -> Optional[dict[str, Any]]:
+    """テストを足す担当を起動し、足したテストの一覧を返す（担当が挙げなければ空）。項目を閉じたら None。"""
+    if not _enter_point(run, item, ADD_POINTS[0], {}):
+        return None
+    got = _code(run, item, ADD_POINTS[0], prompt_decide.add_tests(item, _scope_block(run)), _tally_item(item, "test"))
+    if got is None:
+        return None
+    return {"tests": got["tests"]} if "tests" in got else {}
+
+
+def _collects(run: _Run, item: dict[str, Any], tests: list[str], carry: Mapping[str, Any]) -> bool:
+    """足したテストが全体の実行に収集されるか。収集されなければ項目を戻す。"""
+    if not _enter_point(run, item, "collect", carry):
+        return False
+    got = collect.collected(run.ws.work, tests, declared.load_suites(run.ws.work), limits.seconds(collect.COLLECT_POLICY))
+    if got.uncollected:
+        _undo_item(run, item, Status.REVERTED, f"足したテストが全体の実行に収集されない: {', '.join(got.uncollected)}")
+        return False
+    return True
+
+
+def _passes_before_change(run: _Run, item: dict[str, Any], tests: list[str], at: Resume) -> bool:
+    """実装の前（直す前のコード）で、足したテストが通るか。通らないテストは今の振る舞いを固定していないので項目を戻す。
+
+    キーはファイル単位なので、起点で元から落ちていたキーと、もう一度打つと通るキーは除く（`_own_failures` と同じ帰属）。
+    """
     found = verify.suites(run.ws.work)
-    broken = _attribute(run, item, found, verify.tests_failing(run.ws.work, found, tests)).own
-    if broken:
-        _undo_item(run, item, Status.REVERTED, f"足したテストが直す前のコードで通らない: {', '.join(sorted(broken))}")
+    if at.point in ADD_POINTS[:3]:
+        at = Resume("run-added", at.carry)
+        if not _enter_point(run, item, at.point, at.carry):
+            return False
+        now = verify.tests_failing(run.ws.work, found, tests)
+    else:
+        now = _unshelved(run, item, at.carry["failed"])
+    attributed = _attribute(run, item, found, now, at)
+    if attributed is None:
+        return False
+    if attributed.own:
+        _undo_item(run, item, Status.REVERTED, f"足したテストが直す前のコードで通らない: {', '.join(sorted(attributed.own))}")
         return False
     return True
 
 
 def _implement(run: _Run, item: dict[str, Any]) -> bool:
-    return _code(run, item, "implement", prompt_decide.implement(item), _tally_item(item, "implement")) is not None
+    if not _enter_point(run, item, "implement", {}):
+        return False
+    return _code(run, item, "implement", prompt_decide.implement(item, _scope_block(run)), _tally_item(item, "implement")) is not None
 
 
-def _own_failures(run: _Run, item: dict[str, Any], found: Sequence[scoped.Suite]) -> verify_decide.Attributed:
-    """項目の起点から今までに増えた失敗（#3339）。打ち直して通ったキーはフレーキーとして除き、直しのリクエストへ積む。"""
+def _own_failures(run: _Run, item: dict[str, Any], found: Sequence[scoped.Suite], at: Resume) -> Optional[verify_decide.Attributed]:
+    """項目の起点から今までに増えた失敗（#3339）。もう一度打って通ったキーはフレーキーとして除き、直しのリクエストへ積む。
+
+    確かめで項目を閉じたら None。`verify` の後の実行点から続けるときは、終わった実行の落ちたキーを `at` から引く。
+    """
+    if at.point != "verify":
+        return _attribute(run, item, found, _unshelved(run, item, at.carry["failed"]), at)
+    if not _enter_point(run, item, "verify", at.carry):
+        return None
     changed = list(run.work.changed_files(item["start"], "HEAD"))
     now = verify.failing(run.ws.work, found, verify.targets(run.ws.work, found, changed))
-    return _attribute(run, item, found, now)
+    return _attribute(run, item, found, now, at)
 
 
-def _attribute(run: _Run, item: dict[str, Any], found: Sequence[scoped.Suite], now: frozenset[str]) -> verify_decide.Attributed:
-    """落ちたキー `now` から、項目の起点で元から落ちていたキーを除き、打ち直して通ったキーをフレーキーとして直しのリクエストへ積む。"""
-    before = verify.at_commit(run.ws.reader(participants.FIXER), item["start"], found, now)
+def _attribute(
+    run: _Run, item: dict[str, Any], found: Sequence[scoped.Suite], now: frozenset[str], at: Resume
+) -> Optional[verify_decide.Attributed]:
+    """落ちたキー `now` から、項目の起点で元から落ちていたキーを除き、もう一度打って通ったキーをフレーキーとして直しのリクエストへ積む。
+
+    起点のコードでの実行と、もう一度打つ実行は、それぞれ 1 つの実行点である。確かめで項目を閉じたら None。
+    """
+    if not now:
+        return verify_decide.attribute((), now)
+    stage = at.point.removesuffix("-start").removesuffix("-again")
+    if at.point == f"{stage}-again":
+        carry = dict(at.carry)
+        before = _unshelved(run, item, carry["before"])
+    else:
+        carry = {**at.carry, "failed": _shelved(run, item, now)}
+        if not _enter_point(run, item, f"{stage}-start", carry):
+            return None
+        before = verify.at_commit(run.ws.reader(participants.FIXER), item["start"], found, now)
+        carry["before"] = _shelved(run, item, before)
     got = verify_decide.attribute(before, now)
     if not got.own:
         return got
+    if not _enter_point(run, item, f"{stage}-again", carry):
+        return None
     again = verify.failing(run.ws.work, found, verify.regroup(got.own))
     stable, flaky = flaky_decide.split_flaky(got.own, again)
     _ask_flaky(run, flaky)
@@ -469,34 +544,63 @@ def _stop_reason(
     return None, False
 
 
-def _verify(run: _Run, item: dict[str, Any]) -> None:
-    """検証と修正を回し、項目を採るか戻す。停滞か振動したら成立を判定させ、成立するならもう一巡だけ続ける。"""
+@dataclass
+class _Rounds:
+    """検証の周の記録。`history` は項目の失敗の並び、`shelved` はその保存の形、`fixes` は使った直しの回数。"""
+
+    history: list[frozenset[str]]
+    shelved: list[dict[str, Any]]
+    fixes: int = 0
+
+    def carry(self) -> dict[str, Any]:
+        return {"history": list(self.shelved), "fixes": self.fixes}
+
+
+def _judge_round(run: _Run, item: dict[str, Any], found: Sequence[scoped.Suite], rounds: _Rounds, at: Resume) -> bool:
+    """検証を 1 回打って記録する。直しへ進むなら真。偽なら項目は閉じている（採った・戻した・見送った）。"""
+    began = run.ports.clock()
+    got = _own_failures(run, item, found, at)
+    if got is None:
+        return False
+    _count_verify(run, run.ports.clock() - began)
+    rounds.history.append(got.own)
+    rounds.shelved.append(_shelved(run, item, got.own))
+    held = item["history"] if "history" in item else []
+    item.update(history=[*held, rounds.shelved[-1]], inherited=_shelved(run, item, got.inherited))
+    progress = verify_decide.fix_progress(rounds.history)
+    if progress.kind == verify_decide.Kind.PASSED:
+        _close_item(run, item, Status.ADOPTED, progress.detail)
+        return False
+    stop, regroup = _stop_reason(run, item, progress, got.own, rounds.fixes)
+    if stop is not None:
+        _undo_item(run, item, Status.REVERTED, f"検証が通らない: {stop}")
+        return False
+    if regroup:
+        rounds.history, rounds.shelved = rounds.history[-1:], rounds.shelved[-1:]
+    return True
+
+
+def _verify(run: _Run, item: dict[str, Any], at: Resume) -> None:
+    """検証と修正を回し、項目を採るか戻す。停滞か振動したら成立を判定させ、成立するならもう一巡だけ続ける。
+
+    検証の履歴と直しの回数は、前の起動が照会できずに止まった所から続けるときに `at` から引き継ぐ。
+    """
     found = verify.suites(run.ws.work)
-    history: list[frozenset[str]] = []
-    rounds: list[list[str]] = []
-    fixes = 0
-    reason = ""
+    rounds = _Rounds([], [])
+    if at.carry:
+        shelved = list(at.carry["history"])
+        rounds = _Rounds([_unshelved(run, item, h) for h in shelved], shelved, int(at.carry["fixes"]))
     for _ in range(run.cfg.max_fix + 3):
-        began = run.ports.clock()
-        got = _own_failures(run, item, found)
-        _count_verify(run, run.ports.clock() - began)
-        history.append(got.own)
-        rounds.append(sorted(got.own))
-        item.update(history=rounds, inherited=sorted(got.inherited))
-        progress = verify_decide.fix_progress(history)
-        if progress.kind == verify_decide.Kind.PASSED:
-            _close(run, item, Status.ADOPTED, progress.detail)
+        at = at if at.carry else Resume(at.point, rounds.carry())
+        if at.point in VERIFY_POINTS and not _judge_round(run, item, found, rounds, at):
             return
-        stop, regroup = _stop_reason(run, item, progress, got.own, fixes)
-        reason = stop if stop is not None else progress.detail
-        if stop is not None:
-            break
-        if regroup:
-            history = [got.own]
-        if _code(run, item, "fix", prompt_decide.fix(item, got.own), _tally_fix(run)) is None:
+        if not _enter_point(run, item, "fix", rounds.carry()):
             return
-        fixes += 1
-    _undo_item(run, item, Status.REVERTED, f"検証が通らない: {reason}")
+        if _code(run, item, "fix", prompt_decide.fix(item, rounds.history[-1], _scope_block(run)), _tally_fix(run)) is None:
+            return
+        rounds.fixes += 1
+        at = Resume("verify", rounds.carry())
+    _undo_item(run, item, Status.REVERTED, f"検証が通らない: {verify_decide.fix_progress(rounds.history).detail}")
 
 
 def _count_verify(run: _Run, seconds: float) -> None:
@@ -527,9 +631,13 @@ def _attempt_flaky_fix(run: _Run, pending: dict[str, Any]) -> tuple[list[flaky_d
     kind = flaky_decide.NONE
     max_attempts = int(limits.value("cross-refactoring.flaky-fix", "attempts"))
     for _ in range(max_attempts):
+        # 直しの担当がテストを動かす前に、採った項目の当たらない判定を確かめる（#5037）
+        _recheck_adopted(run)
         base = _record_phase(run, "flaky-fix")
         try:
-            _launch(run, launch.Request("flaky-fix", participants.FIXER, prompt_decide.flaky(pending), "flaky"))
+            got = _launch(run, launch.Request("flaky-fix", participants.FIXER, prompt_decide.flaky(pending, _promise(run)), "flaky"))
+            if got is not None and prompt_decide.NEEDS_USER in got:
+                raise DriveStopped(NEEDS_HUMAN, NEEDS_USER_RUN)
         except DriveStopped:
             # 止まった起動の途中のコミットを検査せずに残さない（打ち直すと起点から直しをやり直す）
             _reset(run, base)
@@ -565,20 +673,40 @@ def _items(run: _Run) -> None:
 
     途中の項目は、積まれていたフレーキーの直しをマージする前に起点へ戻す。直しの後に戻すと直しのコミットが消える。
     起点は直しをマージした後の HEAD へ置き直す（項目を取り消しても直しのコミットは残す）。
+
+    照会できずに止まった項目（続きの位置がある）は、戻さずに止まった実行点から続ける（#5037）。積まれた直しは、その項目を
+    閉じた後に打つ。先に打つと、項目を起点へ戻したときに直しのコミットが消える。
     """
-    resumed = items_decide.next_open(run.state["items"])
-    if resumed is not None and "start" in resumed:
-        _reset(run, resumed["start"])
-    _flaky_fix(run)
+    resumed = cast(Optional[dict[str, Any]], items_decide.next_open(run.state["items"]))
+    at = _held_point(run, resumed) if resumed is not None else None
+    if at is None:
+        if resumed is not None and "start" in resumed:
+            _reset(run, resumed["start"])
+        _flaky_fix(run)
     while (found := items_decide.next_open(run.state["items"])) is not None:
         item = cast(dict[str, Any], found)
-        workspace.reset_results(run.work, coding=True)
-        item["start"] = run.work.rev_parse("HEAD")
-        run.save()
+        if at is None:
+            workspace.reset_results(run.work, coding=True)
+            item["start"] = run.work.rev_parse("HEAD")
+            item.pop("history", None)
+            run.save()
         # テストを足さない項目は、見積りに入れていない add-tests の担当を起動しない
-        if (not wants_tests(item) or _add_tests(run, item)) and _implement(run, item):
-            _verify(run, item)
+        _flow_item(run, item, at if at is not None else Resume("add-tests" if wants_tests(item) else "implement", {}))
+        at = None
         _flaky_fix(run)
+
+
+def _flow_item(run: _Run, item: dict[str, Any], at: Resume) -> None:
+    """項目を実行点 `at` から閉じるまで流す。"""
+    if at.point in ADD_POINTS:
+        if not _add_tests(run, item, at):
+            return
+        at = Resume("implement", {})
+    if at.point == "implement":
+        if not _implement(run, item):
+            return
+        at = Resume("verify", {})
+    _verify(run, item, at)
 
 
 def _final(run: _Run) -> None:
@@ -591,10 +719,21 @@ def _final(run: _Run) -> None:
         _final_local(run)
         return
     cfg = run.cfg
-    gate = final_gate.GateConfig(cfg.pr, cfg.branch, cfg.required, cfg.tests, cfg.scope, cfg.max_fix, _fixer_check(run))
+    gate = final_gate.GateConfig(
+        cfg.pr, cfg.branch, cfg.required, cfg.tests, cfg.scope, cfg.max_fix, _fixer_check(run),
+        _before_gate_tests(run), _gate_resume(run),
+    )  # fmt: skip
     fix = _final_fixer(run, cfg.scope)
     hub = run.ports.github(run.work)
     _record_final(run, lambda: final_gate.run_gate(run.work, hub, gate, fix, run.ports.sleep, run.ports.ci))
+
+
+def _gate_resume(run: _Run) -> Optional[Mapping[str, Any]]:
+    """前の起動がテストの前の確かめを照会できずに止まった位置。コミットが動いていれば None（最初の周から回し直す。#5037）。"""
+    held = run.state_get("final", None)
+    if not isinstance(held, Mapping) or held.get("status") != final_gate.RECHECK_UNREACHABLE:
+        return None
+    return held if held["head"] == run.work.rev_parse("HEAD") else None
 
 
 def _final_fixer(run: _Run, scope: Sequence[str], *, local: bool = False) -> Callable[[Sequence[str], int], bool]:
@@ -602,8 +741,11 @@ def _final_fixer(run: _Run, scope: Sequence[str], *, local: bool = False) -> Cal
 
     def fix(failed: Sequence[str], round_no: int) -> bool:
         _record_phase(run, "final-fix")
-        prompt = prompt_decide.final_fix(run.cfg.pr, scope, failed, local=local)
-        return _launch(run, launch.Request("final-fix", participants.FIXER, prompt, f"r{round_no}")) is not None
+        prompt = prompt_decide.final_fix(run.cfg.pr, scope, failed, local=local, promise=_promise(run))
+        got = _launch(run, launch.Request("final-fix", participants.FIXER, prompt, f"r{round_no}"))
+        if got is not None and prompt_decide.NEEDS_USER in got:
+            raise final_gate.GateStopped(NEEDS_HUMAN, NEEDS_USER_RUN)
+        return got is not None
 
     return fix
 
@@ -632,83 +774,10 @@ def _final_local(run: _Run) -> None:
     gate = local_gate.LocalGateConfig(
         cfg.pr, cfg.branch, scope, cfg.max_fix, cfg.repo, run.ws.root,
         local_gate.total_seconds(work_project, _net(run).limit_minutes), local_gate.suite_seconds(work_project), _fixer_check(run),
+        _before_gate_tests(run), _gate_resume(run),
     )  # fmt: skip
     fix = _final_fixer(run, scope, local=True)
     _record_final(run, lambda: local_gate.run_local_gate(run.work, gate, run.state, run.save, fix, run.ports.tests))
-
-
-def _step_metrics(run: _Run) -> dict[str, Any]:
-    """予算・安全網・成立の判定・フレーキーの直しの数・担当の起動の費用（不明は 0 と区別する）。"""
-    items = run.state_get("items", [])
-    net = _net(run)
-    flaky = run.state_get("flaky_fixes", [])
-    return {
-        "budget_minutes": run.cfg.budget,
-        "safety_net_minutes": round(net.limit_minutes, 1),
-        "coding_minutes": round(net.used_seconds / 60, 1),
-        "judged": sum(len(i["feasibility"]) for i in items if "feasibility" in i),
-        "flaky_fixed": sum(1 for f in flaky if f["result"] == flaky_decide.KEPT),
-        **cost_decide.totals(run.state_get("phase_cost", {})),
-    }
-
-
-def _summary(run: _Run) -> Finish:
-    items = run.state["items"]
-    counts = items_decide.counts(items)
-    metrics = {
-        **counts,
-        "items": len(items),
-        "skipped": len(run.state["skipped"]),
-        "fix_rounds": sum(max(len(i["history"]) - 1, 0) for i in items if "history" in i),
-    }
-    detail = f"項目 {len(items)} 件のうち採った {counts[Status.ADOPTED.value]} 件・戻した {counts[Status.REVERTED.value]} 件・見送った {counts[Status.DEFERRED.value]} 件。{_gate_text(run.state['final'])}"
-    shown = [
-        {
-            "kind": "item",
-            **{k: i[k] for k in ("id", "path", "symbol", "title", "status") if k in i},
-            "reason": i["reason"] if "reason" in i else "",
-        }
-        for i in items
-    ]
-    return Finish("ok", detail, shown + [{"kind": "final", **run.state["final"]}], {**metrics, **_step_metrics(run)})
-
-
-def _gate_text(final: Mapping[str, Any]) -> str:
-    """最終ゲートで確かめたもの（#4566）。必須のチェックの経路は「テストに合格した」と書かない。"""
-    if final.get("means") == means.Kind.LOCAL_TEST.value:
-        if final.get("tests") == "passed":
-            return "最終ゲートを通った（手元のテスト全体が通った）"
-        return "最終ゲートを通った（変更が無いのでテストは打っていない）"
-    checks = final.get("checks")
-    return f"最終ゲートを通った（必須のチェック {', '.join(checks)} が通った）" if checks else "最終ゲートを通った"
-
-
-def _plan_comment(run: _Run, outcome: str) -> str:
-    """リファクタリング計画のコメントを書く。前に書いた本文と同じなら書かない。書けなくても結果は変えない。"""
-    if "items" not in run.state:
-        return "skipped"
-    body = report_decide.plan_comment(run.cfg.pr, run.state, outcome)
-    sent = run.state_get("plan_comment", None)
-    if sent is not None and sent["digest"] == report_decide.plan_comment_digest(body):
-        return "unchanged"
-    try:
-        url = run.ports.post(run.work, run.cfg.pr, body)
-    except github.GitHubError as exc:
-        print(f"⚠ リファクタリング計画のコメントを書けなかった（結果は変えない）: {exc}", file=sys.stderr)
-        return "failed"
-    run.state["plan_comment"] = {"digest": report_decide.plan_comment_digest(body), "url": url}
-    run.save()
-    return "written"
-
-
-def _publish(run: _Run, finish: Finish) -> Finish:
-    """結果の出口（完了・止まった）で、計画のコメントを書き、完了報告を logs へ置く。"""
-    outcome = "完了" if finish.kind == "ok" else f"止まった（{finish.kind}: {finish.detail}）"
-    report = run.ws.logs / "report.md"
-    report.parent.mkdir(parents=True, exist_ok=True)
-    report.write_text(report_decide.report(run.cfg.pr, run.state, outcome), encoding="utf-8")
-    metrics = {**finish.metrics, "report": str(report), "plan_comment": _plan_comment(run, outcome)}
-    return Finish(finish.kind, finish.detail, finish.items, metrics, finish.notes)
 
 
 def _read_mvv(run: _Run) -> str:
@@ -844,11 +913,15 @@ def _steps(run: _Run) -> None:
 def _drive_held(cfg: RunConfig, ports: Ports, repo: git.Git, root: Path) -> Finish:
     run, reused = _open(cfg, ports, repo, root)
     if reused is not None:
+        reused = _remasked(reused, repo, ports)
         for note in reused.notes:
             print(note, file=sys.stderr)
         return reused
     assert run is not None
+    # 前の実行がプロセスごと止まって残した、担当の生の出力を消す（#5037）
+    workspace.clear_raw(run.ws.raw, run.ws.worktrees())
     try:
+        _read_definition(run)
         _steps(run)
     except (DriveStopped, slots.Stopped) as exc:
         # テストのスロットの待ちの諦めとメモリの停止は、落ちたテストに数えずに停止理由にする（状態ファイルは残す）

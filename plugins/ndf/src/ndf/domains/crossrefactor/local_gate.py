@@ -11,6 +11,10 @@
 6. 合格なら、送る SHA を記録してから `<SHA>:refs/heads/<ブランチ>` を push する。拒まれたら、ブランチが進んでいれば次の周
 7. 落ちたら基準側（取得した先頭だけ）と suite の単位で比べ、変更後だけで落ちた suite を、周が残れば直させる
 
+テストを動かす直前（手順 5・7 のそれぞれ）に `LocalGateConfig.before_tests` を打つ（#5037）。照会できずに止まれば、記録に周の
+番号と止まった実行（`head` か `baseline`）を残す。`baseline` の記録は落ちた suite・取得した先頭・テストの定義の識別子も持ち、
+再開した時にどれも同じなら、変更後のテストをもう一度打たずに比べのテストから続ける。
+
 NDF はテストの伏せる前のコマンドと出力をファイルに書かない。ログ（`rf<PR>/logs/local-gate-*.log`）は伏せ字の全文を
 実行ユーザーだけが読める権限で書く。結果 JSON・状態ファイル・停止の理由には suite の呼び名と終了コードだけを載せる。
 """
@@ -52,6 +56,9 @@ RUN_CHARS = 12
 ENV_CODES = frozenset({126, 127})
 # 上限で止めた停止理由（drive の安全網も同じ）
 LIMIT_KIND = "fix_limit"
+# 最終ゲートが止まった実行（記録の `run`）と、前の起動の出力が無いときに指示文へ載せる文
+HEAD_RUN, BASELINE = "head", "baseline"
+LOST = "（前の起動で打ったテストなので、出力は残っていない）"
 
 
 @dataclass(frozen=True)
@@ -67,6 +74,9 @@ class LocalGateConfig:
     suite_seconds: Optional[float]
     # 直しが必要になった時点で呼ぶ
     ready: final_gate.FixerCheck = lambda: None
+    before_tests: final_gate.BeforeTests = final_gate.no_recheck
+    # 前の起動が照会できずに止まった位置（`final_gate.RECHECK_UNREACHABLE` の記録）
+    resume_at: Optional[Mapping[str, Any]] = None
 
 
 @dataclass(frozen=True)
@@ -414,18 +424,31 @@ class _Gate:
 
         return write
 
-    def test(self, sha: str, found: means.Means, label: str) -> tuple[Failed, ...]:
+    def test(self, sha: str, found: means.Means, label: str, at: Mapping[str, Any]) -> tuple[Failed, ...]:
+        """テスト全体を打つ。その直前に `before_tests` を打ち、照会できずに止まれば位置 `at` を記録に残す。"""
+        final_gate.recheck_before(self.cfg.before_tests, at)
         with verify_tree(self.g, self.cfg.root, self.cfg.pr, sha, self.state, self.save) as tree:
             return run_suites(tree, found, self.budget, self.writer(label), self.ex)
 
-    def baseline(self, tip: str, found: means.Means, env_only: bool, round_no: int) -> dict[int, Optional[int]]:
+    def kept_failures(self, tip: str, head: str, found: means.Means, round_no: int) -> Optional[tuple[Failed, ...]]:
+        """前の起動が比べのテストの前で止まったときの、同じ周の変更後のテストで落ちた suite。続けられなければ None。"""
+        at = self.cfg.resume_at
+        now = {"run": BASELINE, "rounds": round_no, "head": head, "tip": tip, "digest": found.digest}
+        if at is None or any(_str(at, k) != str(v) for k, v in now.items()):
+            return None
+        return tuple(
+            Failed(r["index"], suite_label(r["index"], found.suites[r["index"] - 1][0]), r["code"], found.suites[r["index"] - 1][1], LOST)
+            for r in at["failed"]
+        )
+
+    def baseline(self, tip: str, found: means.Means, env_only: bool, at: Mapping[str, Any]) -> dict[int, Optional[int]]:
         """基準側（取得した先頭だけ）で落ちた suite の順番 → 終了コード。記録があれば使い、無ければ打って記録する。"""
         if self.passed(tip, found.digest, this_run=env_only):
             return {}
         for r in listed(self.state, "local_base_failed"):
             if self._match(r, tip, found.digest) and _str(r, "run") == self.run_id:
                 return {int(x["index"]): x["code"] for x in r["failed"]}
-        failed = self.test(tip, found, f"{round_no}-base")
+        failed = self.test(tip, found, f"{at['rounds']}-base", at)
         if not failed:
             self.record_pass(tip, found.digest)
             return {}
@@ -484,7 +507,7 @@ def _resend_sent(gate: _Gate, tip: str, found: means.Means, round_no: int) -> di
     if tip not in _sent(gate.state):
         return _record("passed", round_no, tip, "skipped")
     if not gate.passed(tip, found.digest):
-        failed = gate.test(tip, found, f"{round_no}-head")
+        failed = gate.test(tip, found, f"{round_no}-head", _record("", round_no, tip, run=HEAD_RUN))
         if failed:
             detail = "送った後のコミットのテスト全体が落ちた（送った後なので直さない）: " + ", ".join(
                 f"{f.label}（{_failure_text(f)}）" for f in failed
@@ -492,6 +515,19 @@ def _resend_sent(gate: _Gate, tip: str, found: means.Means, round_no: int) -> di
             raise final_gate.GateStopped("test_failed", detail, _record("test_failed", round_no, tip, head_failed=_rows(failed)))
         gate.record_pass(tip, found.digest)
     return _record("passed", round_no, tip, "passed", found.digest)
+
+
+def _test_change(gate: _Gate, tip: str, head: str, found: means.Means, round_no: int) -> tuple[Failed, ...]:
+    """変更後のテスト全体を打ち、落ちた suite を返す。合格の記録があるか、比べのテストから続ける再開なら打たない。"""
+    if gate.passed(head, found.digest):
+        return ()
+    kept = gate.kept_failures(tip, head, found, round_no)
+    if kept is not None:
+        return kept
+    failed = gate.test(head, found, f"{round_no}-head", _record("", round_no, head, run=HEAD_RUN))
+    if not failed:
+        gate.record_pass(head, found.digest)
+    return failed
 
 
 def _push_tested(gate: _Gate, sha: str, digest: str, remote: str) -> bool:
@@ -523,7 +559,8 @@ def _compare(gate: _Gate, tip: str, head: str, found: means.Means, failed: Seque
 
     if last and not env:
         raise at_limit()
-    base = gate.baseline(tip, found, env, round_no)
+    rows = [{"index": f.index, "code": f.code} for f in failed]
+    base = gate.baseline(tip, found, env, _record("", round_no, head, digest=found.digest, run=BASELINE, tip=tip, failed=rows))
     base_rows = [{"suite": suite_label(i, found.suites[i - 1][0]), "code": c} for i, c in sorted(base.items())]
     hit = [f for f in failed if f.code in ENV_CODES and f.index in base and base[f.index] in ENV_CODES]
     if hit:
@@ -550,8 +587,9 @@ def run_local_gate(
     checked = _check_pending_fix(gate)
     remote = g.remote()
     tip: Optional[str] = None
-    for round_no in range(cfg.max_fix + 1):
-        if round_no or not checked:
+    first = final_gate.first_round(cfg.resume_at, cfg.max_fix)
+    for round_no in range(first, cfg.max_fix + 1):
+        if round_no > first or not checked:
             worktree.refuse_dirty(g)
         if tip is None:
             tip = worktree.fetch_tips(g, cfg.branch, remote, None)[0]
@@ -563,11 +601,8 @@ def run_local_gate(
         if workspace.reset_results(g, coding=True):
             head = g.rev_parse("HEAD")
         _refuse_protected_change(gate, tip, head, protected, round_no)
-        known = gate.passed(head, found.digest)
-        failed = () if known else gate.test(head, found, f"{round_no}-head")
+        failed = _test_change(gate, tip, head, found, round_no)
         if not failed:
-            if not known:
-                gate.record_pass(head, found.digest)
             if _push_tested(gate, head, found.digest, remote):
                 return _record("passed", round_no, head, "passed", found.digest)
             again = worktree.fetch_tips(g, cfg.branch, remote, None)[0]

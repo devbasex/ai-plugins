@@ -24,7 +24,8 @@
   手元のテストのときだけ受ける）のどちらか 1 つ（#4566）。`--pushed-out` は手元の経路で合わせる先の SHA を書き出すファイル。
   `--pr-base` は `--pr` の代わりに渡し、head が `--branch` でそのマージ先へ出した開いた PR を選ぶ。選べなければ、担当を
   起動せずに `precondition` で止まる（#4716）
-- `state`: 状態ファイルの中身（項目・工程の起点・最終ゲートの記録）を出す
+- `state`: 状態ファイルの中身（項目・工程の起点・最終ゲートの記録）を、今の未公開環境の定義の値を伏せて出す（#5037）。定義を
+  読めなければ保存時の伏せ字だけで出し、`warnings` に書く
 - `scope-args`: 検査のプランが `run` の `--scope` へ渡す範囲を組む（#1484）
 - `release`: 作業場所を片付ける（NDF の lock だけを外す）。worktree が残らなければ状態ファイルをログの記録だけにする
 - `follow`: 手元の経路で `run` が送った SHA（`--pushed-out` のファイル）へ、呼び出し元の作業場所を早送りする。SHA のコミットが
@@ -47,7 +48,19 @@ from ndf.adapters import git, github
 from ndf.contracts import causes, limits, result
 from ndf.core import places
 from ndf.core.converge import participants, sprint_pr, worktree
-from ndf.domains.crossrefactor import collect, drive, final_gate, items_decide, local_gate, scope, store, workspace
+from ndf.domains.crossrefactor import (
+    collect,
+    drive,
+    drive_exempt,
+    drive_types,
+    final_gate,
+    items_decide,
+    local_gate,
+    report_decide,
+    scope,
+    store,
+    workspace,
+)
 from ndf.testing import declared, means
 from ndf.testing import slots
 
@@ -165,7 +178,8 @@ def _root(a: argparse.Namespace) -> Path:
 
 def _state(a: argparse.Namespace) -> dict[str, Any]:
     path = store.path_of(_root(a))
-    data = store.load(path)
+    held = drive_types.Snapshot.of(drive_exempt.current_of(git.Git(Path(a.work)), drive.Ports().github))
+    data, _ = report_decide.masked_view(store.load(path), "", drive_exempt.cleaner_of(held))
     items = data["items"] if "items" in data else []
     # 更新前に保存した項目は計画の担当が足した欄を持ちうる。結果のコントラクトの欄と名前が重なるものは出さない
     contracted = result.item_fields()
@@ -179,7 +193,8 @@ def _state(a: argparse.Namespace) -> dict[str, Any]:
         *({"kind": "item", **{k: v for k, v in i.items() if k not in contracted}} for i in items),
     ]
     summary = f"状態ファイル {path}: 項目 {len(items)} 件" + ("・完了" if "done" in data else "")
-    return result.result(TOOL, "ok", summary, shown, items_decide.counts(items))
+    warnings = [drive_exempt.UNREAD_NOTE] if held.definition.cause is not None else None
+    return result.result(TOOL, "ok", summary, shown, items_decide.counts(items), warnings=warnings)
 
 
 def _scope_args(a: argparse.Namespace) -> dict[str, Any]:
@@ -219,6 +234,7 @@ def _release_held(repo: git.Git, root: Path) -> tuple[list[str], list[Path]]:
     `run` か `release` が見つけられるようにする。
     """
     ws = workspace.layout(root, (*participants.assign(), participants.FIXER))
+    workspace.clear_raw(ws.raw, ())
     kept = workspace.release(repo, ws)
     path = store.path_of(root)
     state = store.load(path)

@@ -17,6 +17,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
 
+# 回答の行で、成立するかを書く欄
+FEASIBLE = "feasible"
 JUDGE = "ask_judge"
 CONTINUE = "fix_again"
 REVERT = "undo_item"
@@ -59,7 +61,7 @@ def answer_of(payload: Any, item_id: str) -> Optional[Mapping[str, Any]]:
     """回答から項目の行を取り出す。無い・形が違えば None。"""
     rows = payload.get("items") if isinstance(payload, Mapping) else None
     for row in rows if isinstance(rows, list) else []:
-        if isinstance(row, Mapping) and _text(row.get("item")) == item_id and isinstance(row.get("feasible"), bool):
+        if isinstance(row, Mapping) and _text(row.get("item")) == item_id and isinstance(row.get(FEASIBLE), bool):
             return row
     return None
 
@@ -67,10 +69,10 @@ def answer_of(payload: Any, item_id: str) -> Optional[Mapping[str, Any]]:
 def record(by: str, row: Optional[Mapping[str, Any]], at: str) -> dict[str, Any]:
     """項目の `feasibility[]` へ積む 1 件。回答が無ければ `feasible` は None（判定できない）。"""
     if row is None:
-        return {"by": by, "feasible": None, "reason": REASONS[UNDECIDED], "evidence": "", "at": at}
+        return {"by": by, FEASIBLE: None, "reason": REASONS[UNDECIDED], "evidence": "", "at": at}
     return {
         "by": by,
-        "feasible": bool(row["feasible"]),
+        FEASIBLE: bool(row[FEASIBLE]),
         "reason": _text(row.get("reason")),
         "evidence": _text(row.get("evidence")),
         "at": at,
@@ -81,4 +83,4 @@ def on_answer(row: Optional[Mapping[str, Any]]) -> Move:
     """判定の回答からの次の手。"""
     if row is None:
         return Move(REVERT, UNDECIDED)
-    return Move(CONTINUE) if row["feasible"] else Move(REVERT, INFEASIBLE)
+    return Move(CONTINUE) if row[FEASIBLE] else Move(REVERT, INFEASIBLE)

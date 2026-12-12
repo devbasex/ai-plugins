@@ -13,7 +13,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Optional
 
 from ndf.domains.crossrefactor.diff_decide import FileChange
 from ndf.testing.related import PYTHON_SUFFIX  # noqa: F401  scope が読む
@@ -136,6 +136,18 @@ def in_touched(proposal: Mapping[str, Any], touched: Touched) -> bool:
     if path not in touched.symbols:
         return False
     return _name_matches(str(proposal["symbol"]), touched.symbols[path])
+
+
+def resolve_symbol(path: str, symbol: str, touched: Touched) -> Optional[str]:
+    """`symbol` が指す関数を、触る関数の名前の中の 1 つに決める。決められないか候補が 2 つ以上なら None（#5037）。
+
+    範囲の検査（`_name_matches`）は緩い一致なので、当たらない判定の付け先を決めるのに使わない。クラスの名前だけの `symbol` は、
+    クラスの中のメソッドへは解決しない。関数の範囲を読めないファイル（`whole_files`）も None。
+    """
+    if path not in touched.symbols:
+        return None
+    found = [n for n in touched.symbols[path] if n == symbol or ("." not in symbol and n.rsplit(".", 1)[-1] == symbol)]
+    return found[0] if len(found) == 1 else None
 
 
 def split_by_touched(

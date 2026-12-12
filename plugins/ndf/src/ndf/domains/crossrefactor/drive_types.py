@@ -10,10 +10,12 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import agents, git, github, publish
-from ndf.domains.crossrefactor import budget_decide, final_gate, launch, local_gate, store, workspace
+from ndf.domains.crossrefactor import budget_decide, final_gate, items_decide, launch, local_gate, store, workspace
+from ndf.domains.records import environments_decide
+from ndf.progress.gate import checks
 
 
 class DriveStopped(Exception):
@@ -104,6 +106,30 @@ class Finish:
         return cls(str(data["kind"]), str(data["detail"]), list(data["items"]), dict(data["metrics"]), tuple(notes))
 
 
+class Snapshot(NamedTuple):
+    """ある時点の未公開環境の定義と、そこから組んだ突き合わせの基準・伏せる値・伏せ字の関数（#5037）。
+
+    4 つの時点がずれないように、別々に更新せず組を丸ごと入れ替える。
+    """
+
+    definition: environments_decide.Definition
+    basis: Optional[checks.ExemptBasis]
+    values: tuple[str, ...]
+    mask: items_decide.Cleaner
+
+    @classmethod
+    def of(cls, d: environments_decide.Definition, before: Optional[Snapshot] = None) -> Snapshot:
+        """定義 `d` の組。伏せる値が `before` と同じなら、伏せ字の関数を作り直さずに使う。"""
+        basis = environments_decide.basis_of(d) if d.state == environments_decide.DEFINED else None
+        values = environments_decide.private_values(d)
+        mask = before.mask if before is not None and before.values == values else environments_decide.masker(values)
+        return cls(d, basis, values, mask)
+
+
+def _no_definition() -> Snapshot:
+    return Snapshot.of(environments_decide.Definition(environments_decide.ABSENT, ()))
+
+
 @dataclass
 class _Run:
     cfg: RunConfig
@@ -122,6 +148,10 @@ class _Run:
     pr_head: str = ""
     # 最終ゲートの記録がある状態から始めた（担当すべての確かめを飛ばし、修正担当だけを必要になった時点で確かめる。#5335）
     resumed_final: bool = False
+    # 今の定義の組（実行の始めに読み、確かめ直しが通るたびに入れ替える。#5037）
+    snapshot: Snapshot = field(default_factory=_no_definition)
+    # 項目の番号 → 担当が足したテストのファイル（状態には差分の中の番号だけを残す）
+    added_tests: dict[str, list[str]] = field(default_factory=dict)
 
     @property
     def work(self) -> git.Git:
@@ -135,4 +165,4 @@ class _Run:
         store.save(self.path, self.state)
 
     def dirs(self) -> launch.Dirs:
-        return launch.Dirs(self.ws.read_root, self.ws.work, self.ws.logs)
+        return launch.Dirs(self.ws.read_root, self.ws.work, self.ws.logs, self.ws.raw)

@@ -6,7 +6,8 @@
 | --- | --- |
 | `work/` | 書き込み用の作業ディレクトリ（コードを書く工程の担当が動く。PR の head から detached で作る） |
 | `read/<ランタイム>/` | 読み取り用ディレクトリ（提案・計画の担当が動く。工程の前に `work` の HEAD へ合わせる） |
-| `logs/` | 担当の出力と、回収した結果ファイル。手元の最終ゲートのログ（`local-gate-*.log`）も置く（0700） |
+| `logs/` | 担当の起動の記録（イベント）と、回収した結果ファイル。手元の最終ゲートのログ（`local-gate-*.log`）も置く（0700） |
+| `raw/` | 起動から回収までの担当の生の出力（0700）。回収の後と、次の実行の開始に消す（`clear_raw`。#5037） |
 | `state.json` | 状態ファイル（`store`） |
 | `verify-<ランダム>/` | 手元の最終ゲートの検証用の作業場所（`local_gate.verify_tree`。打ち終えたら取り除く） |
 
@@ -67,6 +68,10 @@ class Workspace:
     read_root: Path
     logs: Path
     runtimes: tuple[str, ...]
+
+    @property
+    def raw(self) -> Path:
+        return self.root / "raw"
 
     def reader(self, runtime: str) -> Path:
         return self.read_root / runtime
@@ -203,6 +208,17 @@ def drop_untracked_results(g: git.Git) -> None:
     for name in git_untracked.untracked_paths(g, launch_decide.RESULT_DIR):
         if not name.endswith("/"):
             _remove_results(g.cwd / name)
+
+
+def clear_raw(raw: Path, works: Sequence[Path]) -> None:
+    """担当の生の出力を消す（#5037）。一時の保存先 `raw` と、作業ディレクトリ `works` の追跡していない結果と進捗のファイル。
+
+    結果ファイルの保存先は、無視させる設定ごと用意し直す。消せなければ `places.PlaceError`。
+    """
+    _remove_results(raw)
+    for work in works:  # noqa: NDF201 上限: 作業ディレクトリの数（担当の数 + 1）
+        drop_untracked_results(git.Git(work))
+        places.prepare("cross-refactoring", work)
 
 
 def reset_results(g: git.Git, coding: bool) -> bool:

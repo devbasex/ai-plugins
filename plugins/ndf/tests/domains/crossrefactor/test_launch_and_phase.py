@@ -58,7 +58,7 @@ def test_coding_launch_names_and_watches_a_progress_file_inside_the_work_dir(tmp
         return agents.AgentStatus(spec.agent, agents.AgentState.DONE, 0, "", ())
 
     git_sandbox.isolate_git(tmp_path, monkeypatch)
-    dirs = launch.Dirs(tmp_path / "read", _repo_at(tmp_path / "work"), tmp_path / "logs")
+    dirs = launch.Dirs(tmp_path / "read", _repo_at(tmp_path / "work"), tmp_path / "logs", tmp_path / "raw")
     launch.run(launch.Request("implement", "claude", "直す", "rf1-r1"), dirs, launcher)
     progress = seen[0].paths.progress
     assert progress is not None and progress in seen[0].paths.watched()
@@ -126,13 +126,18 @@ def test_phase_costs_keep_unknown_launches_apart_from_zero():
 
 
 @pytest.mark.parametrize(("runtime", "want"), [("claude", 0.75), ("codex", None)])
-def test_launch_cost_reads_only_the_claude_report(tmp_path: Path, runtime, want):
-    dirs = launch.Dirs(tmp_path / "read", tmp_path / "work", tmp_path / "logs")
+def test_launch_cost_reads_only_the_claude_report(tmp_path: Path, monkeypatch, runtime, want):
+    dirs = launch.Dirs(tmp_path / "read", tmp_path / "work", tmp_path / "logs", tmp_path / "raw")
     req = launch.Request("implement", runtime, "直す", "rf1-r1")
     assert launch.cost(req, dirs) is None  # 出力が無ければ不明
-    out = agents.AgentPaths.at(dirs.logs / f"{runtime}-implement-rf1-r1").out
-    out.parent.mkdir(parents=True)
-    out.write_text('{"result": "済んだ", "total_cost_usd": 0.75}', encoding="utf-8")
+
+    def launcher(spec: agents.Launch) -> agents.AgentStatus:
+        spec.paths.out.write_text('{"result": "済んだ", "total_cost_usd": 0.75}', encoding="utf-8")
+        return agents.AgentStatus(spec.agent, agents.AgentState.DONE, 0, "", ())
+
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    _repo_at(dirs.work)
+    launch.run(req, dirs, launcher)
     assert launch.cost(req, dirs) == want
 
 
@@ -147,7 +152,7 @@ READ_ONLY_CLAUDE = [
 def _collected(tmp_path: Path, runtime: str, output: str):
     """読み取りの工程の担当を偽の起動で動かし、起動の中身と回収した結果を返す。"""
     _repo_at(tmp_path / "read" / runtime)
-    dirs = launch.Dirs(tmp_path / "read", tmp_path / "work", tmp_path / "logs")
+    dirs = launch.Dirs(tmp_path / "read", tmp_path / "work", tmp_path / "logs", tmp_path / "raw")
     seen: list[agents.Launch] = []
 
     def fake(spec: agents.Launch) -> agents.AgentStatus:
@@ -156,7 +161,6 @@ def _collected(tmp_path: Path, runtime: str, output: str):
         spec.paths.out.write_text(output, encoding="utf-8")
         return agents.AgentStatus(spec.agent, agents.AgentState.DONE, 0, "", ())
 
-    Path(launch.location_of(launch.Request("propose", runtime, "", "rf1"), dirs).collect).parent.mkdir(parents=True, exist_ok=True)
     got, _ = launch.run(launch.Request("propose", runtime, "提案する", "rf1", key="proposals"), dirs, fake)
     return seen[0], got
 
@@ -182,7 +186,7 @@ def test_issue_3955_read_only_launch_is_unchanged(tmp_path: Path, monkeypatch, r
 
 
 def _workdir_with_leftovers(tmp_path: Path, phase: str, tracked: bool) -> tuple[launch.Dirs, Path]:
-    dirs = launch.Dirs(tmp_path / "read", tmp_path / "work", tmp_path / "logs")
+    dirs = launch.Dirs(tmp_path / "read", tmp_path / "work", tmp_path / "logs", tmp_path / "raw")
     workdir = _repo_at(Path(launch.location_of(launch.Request(phase, "claude", "", "rf1"), dirs).workdir))
     old = workdir / launch_decide.RESULT_DIR / "old-progress.log"
     old.parent.mkdir()
@@ -190,7 +194,6 @@ def _workdir_with_leftovers(tmp_path: Path, phase: str, tracked: bool) -> tuple[
     if tracked:
         git_sandbox.sh(workdir, "add", "-f", "-A")
         git_sandbox.sh(workdir, "commit", "-q", "-m", "作業ファイルが入った")
-    dirs.logs.mkdir()
     return dirs, workdir
 
 

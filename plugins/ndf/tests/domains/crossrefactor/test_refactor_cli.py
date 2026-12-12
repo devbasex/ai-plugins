@@ -20,7 +20,7 @@ from ndf.contracts import causes, result
 from ndf.domains.crossrefactor import cli, collect, drive
 from ndf.testing import slots
 
-from ._drive_world import BRANCH, PR, FakeAgents, FakeCi, Watched, World, base_acts, fake_ci, make_world, sh
+from ._drive_world import BRANCH, PR, Definitions, FakeAgents, FakeCi, Watched, World, base_acts, fake_ci, make_world, sh
 
 SOURCE = "def f():\n    return 1\n\n\ndef g():\n    return 2\n"
 FILES = {
@@ -104,6 +104,9 @@ class PickHub(MergeHub):
     def __init__(self, *pulls: Pull) -> None:
         super().__init__(pulls_of={p.number: p for p in pulls})
         self.read: list[int] = []
+
+    def aliased(self, selections: dict[str, str], *_: Any) -> dict[str, Any]:
+        return Definitions().aliased(selections)
 
     def pull(self, number: int) -> Pull:
         self.read.append(number)

@@ -256,9 +256,49 @@
             "type": "string",
             "description": "計画の担当が付けたグレード（state の item）"
           },
+          "technique": {
+            "type": "string",
+            "description": "計画の担当が付けた手法（state の item）"
+          },
+          "tests": {
+            "type": "boolean",
+            "description": "直す前にテストを足すか（state の item）"
+          },
+          "from": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "採った提案の番号（state の item）"
+          },
+          "exempted": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "突き合わせた当たらない判定。環境は定義の中の番号（state の item）"
+          },
+          "exempted_commit": {
+            "type": "string",
+            "description": "判定を突き合わせた定義のコミット（state の item）"
+          },
+          "exempt_state": {
+            "type": "string",
+            "enum": [
+              "accepted",
+              "unmatched",
+              "unbound",
+              "revoked"
+            ],
+            "description": "当たらない判定の今の有効性（state の item）"
+          },
           "estimate": {
             "type": "object",
             "description": "計画の担当が付けた見積り（state の item）"
+          },
+          "seconds": {
+            "type": "object",
+            "description": "担当の起動の秒（state の item）"
           },
           "feasibility": {
             "type": "array",

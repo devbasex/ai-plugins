@@ -7,13 +7,16 @@
    外を変えていればマージせずに戻し、落ちたテストと範囲外のファイルを記録して `refused` で止める（#3038）
 4. 検査（テスト以外）の落ち・待ちの上限は、そのまま停止理由にする
 
+CI のテストを動かす push の前に、周ごとに `GateConfig.before_tests` を打つ（#5037）。照会できずに止まれば、記録を
+`recheck_unreachable` にして周の番号を残し、実行し直すとその周から続ける（`GateConfig.resume_at`）。
+
 修正が必要だと判定した直後に修正担当を起動できるかを確かめ、できなければ何も変えずに `precondition` で止める（#5335）。
 """
 
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Optional
 
@@ -31,20 +34,50 @@ RECHECK_READS = 3
 _WAITING = "最終ゲート: PR #{pr} の HEAD {sha} の CI を待つ（{round} 周目）"
 
 
-class GateStopped(Exception):
-    """最終ゲートが止まった。`kind` は停止理由の種類、`record` は最終ゲートの記録（`status` は常に `kind`）。"""
+# テストの前の確かめが照会できずに止まった記録の `status`（実行し直すと止まった所から続く）
+RECHECK_UNREACHABLE = "recheck_unreachable"
 
-    def __init__(self, kind: str, detail: str, record: Optional[dict[str, Any]] = None) -> None:
+
+class GateStopped(Exception):
+    """最終ゲートが止まった。`kind` は停止理由の種類、`record` は最終ゲートの記録（`status` は `kind` か、渡した `status`）。"""
+
+    def __init__(self, kind: str, detail: str, record: Optional[Mapping[str, Any]] = None, status: Optional[str] = None) -> None:
         super().__init__(detail)
         self.kind = kind
         self.detail = detail
         # 記録を渡さない停止でも、再開が読む `status` を欠かさない（#5335）
         self.record: dict[str, Any] = dict(record) if record is not None else {}
-        self.record["status"] = kind
+        self.record["status"] = status if status is not None else kind
+
+
+class Unreachable(GateStopped):
+    """テストの前の確かめが、GitHub に照会できずに止まった。`recheck_before` が止まった位置の記録を足す。"""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__("github", detail, status=RECHECK_UNREACHABLE)
 
 
 # 最後の修正担当を起動できるかを確かめる（起動できなければ理由の文を返す）
 FixerCheck = Callable[[], Optional[str]]
+# テストを動かす直前に、採った項目の当たらない判定を確かめる（合わない・照会できなければ `GateStopped`）
+BeforeTests = Callable[[], None]
+
+
+def no_recheck() -> None:
+    """確かめる判定が無いときの `BeforeTests`。"""
+
+
+def first_round(resume_at: Optional[Mapping[str, Any]], max_fix: int) -> int:
+    """始める周。`resume_at` があれば止まった周（周の番号は使った直しの回数と同じなので、残りの回数も引き継がれる）。"""
+    return min(int(resume_at["rounds"]), max_fix) if resume_at is not None else 0
+
+
+def recheck_before(before_tests: BeforeTests, at: Mapping[str, Any]) -> None:
+    """テストを動かす前の確かめを打つ。照会できずに止まれば、止まった位置 `at` を記録に残す。"""
+    try:
+        before_tests()
+    except Unreachable as exc:
+        raise GateStopped(exc.kind, exc.detail, at, RECHECK_UNREACHABLE) from None
 
 
 @dataclass(frozen=True)
@@ -57,6 +90,9 @@ class GateConfig:
     max_fix: int
     # 直しが必要になった時点で呼ぶ
     ready: FixerCheck = lambda: None
+    before_tests: BeforeTests = no_recheck
+    # 前の起動が照会できずに止まった位置（`RECHECK_UNREACHABLE` の記録）
+    resume_at: Optional[Mapping[str, Any]] = None
 
 
 # 最後の修正担当を起動する（落ちたテストを渡し、結果を出したかを返す）
@@ -188,7 +224,8 @@ def run_gate(
 ) -> dict[str, Any]:
     """最終ゲートを回し、通れば記録（`status` が `passed`・`rounds`）を返す。止まれば `GateStopped`。"""
     port = ci_port if ci_port is not None else CiPort()
-    for round_no in range(cfg.max_fix + 1):  # noqa: NDF201 上限: 最終ゲートの周は cfg.max_fix + 1 回まで
+    for round_no in range(first_round(cfg.resume_at, cfg.max_fix), cfg.max_fix + 1):  # noqa: NDF201 上限: cfg.max_fix + 1 回まで
+        recheck_before(cfg.before_tests, _record(RECHECK_UNREACHABLE, round_no, g.rev_parse("HEAD")))
         sha = send(g, cfg.branch)
         # 待ちの途中でステップの上限に打ち切られても、何を待っていたかがログに残るように、待つ前に出す（#4716）
         print(_WAITING.format(pr=cfg.pr, sha=sha, round=round_no + 1), file=sys.stderr, flush=True)
