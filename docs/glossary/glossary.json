@@ -416,6 +416,12 @@
       "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
     },
     {
+      "term": "追加の承認の記録",
+      "context": "ndf-workflow",
+      "meaning": "スプリントの途中で足した設計 PR を利用者が承認したことの記録。`ndf progress add-design` が作った質問への `ndf answer` の承認の回答として、ステートマシンに追記される（`add-design` は書かない）。PR・承認した HEAD・足した Issue・ユニットを持つ",
+      "source": "issues/5267/design.md"
+    },
+    {
       "term": "承認資料",
       "context": "ndf-workflow",
       "meaning": "承認を求めるときに示すもの。対象を開くためのものと、承認の判断に使うものの 2 層を持つ",

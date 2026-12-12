@@ -1,0 +1,237 @@
+{
+  "version": 1,
+  "issues": [
+    5267
+  ],
+  "tasks": [
+    {
+      "id": "T1",
+      "title": "追加の無いスプリントの一覧と流す順を退行テストで縛り、本文の読み元を移す",
+      "files": [
+        "plugins/ndf/tests/progress/test_units_run.py",
+        "plugins/ndf/tests/progress/test_units_invoke.py",
+        "plugins/ndf/src/ndf/core/plan/review_units_decide.py::Unit",
+        "plugins/ndf/src/ndf/progress/units_read.py",
+        "plugins/ndf/src/ndf/progress/units_invoke.py"
+      ],
+      "lines": 260,
+      "criteria": [
+        "5267:3",
+        "5267:6"
+      ],
+      "after": []
+    },
+    {
+      "id": "T2",
+      "title": "承認の記録から、有効な追加・取り込み待ち・承認の世代を読む",
+      "files": [
+        "plugins/ndf/src/ndf/progress/design_record.py",
+        "plugins/ndf/tests/progress/test_add_design.py"
+      ],
+      "lines": 340,
+      "criteria": [],
+      "after": []
+    },
+    {
+      "id": "T3",
+      "title": "追加の設計を問うサブコマンド ndf progress add-design を置く",
+      "files": [
+        "plugins/ndf/src/ndf/progress/add_design.py",
+        "plugins/ndf/src/ndf/progress/command.py",
+        "plugins/ndf/src/ndf/progress/gate/entry.py::present_question",
+        "plugins/ndf/src/ndf/progress/gate/entry.py::present",
+        "plugins/ndf/tests/progress/test_add_design.py"
+      ],
+      "lines": 330,
+      "criteria": [],
+      "after": [
+        "T2"
+      ]
+    },
+    {
+      "id": "T4",
+      "title": "追加の設計の質問への回答を照合して記録する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/gate/answering.py::_matching_question",
+        "plugins/ndf/src/ndf/progress/gate/answering.py::_check_answer",
+        "plugins/ndf/src/ndf/progress/gate/answering.py::_check_added",
+        "plugins/ndf/src/ndf/progress/gate/answering.py::_drafts",
+        "plugins/ndf/src/ndf/progress/gate/answering.py::_needs_stopped_work",
+        "plugins/ndf/tests/progress/test_add_design.py"
+      ],
+      "lines": 150,
+      "criteria": [],
+      "after": [
+        "T3"
+      ]
+    },
+    {
+      "id": "T5",
+      "title": "ndf progress next が承認した追加を取り込む",
+      "files": [
+        "plugins/ndf/src/ndf/progress/add_import.py",
+        "plugins/ndf/src/ndf/progress/run.py::advance",
+        "plugins/ndf/src/ndf/progress/run.py::_start_once",
+        "plugins/ndf/tests/progress/test_add_design.py"
+      ],
+      "lines": 460,
+      "criteria": [],
+      "after": [
+        "T4"
+      ]
+    },
+    {
+      "id": "T6",
+      "title": "取り込みの後処理と、足した Issue のスプリントの PR への知らせ",
+      "files": [
+        "plugins/ndf/src/ndf/progress/add_import.py",
+        "plugins/ndf/src/ndf/progress/run.py::_complete",
+        "plugins/ndf/src/ndf/domains/records/cleanup_stage.py::closing_issues",
+        "plugins/ndf/src/ndf/domains/records/cleanup_stage.py::record_cleanup_stage",
+        "plugins/ndf/src/ndf/domains/records/cli.py::_cleanup_stage",
+        "plugins/ndf/skills/merged/SKILL.md",
+        "plugins/ndf/tests/progress/test_add_design.py"
+      ],
+      "lines": 350,
+      "criteria": [
+        "5267:4"
+      ],
+      "after": [
+        "T5"
+      ]
+    },
+    {
+      "id": "T7",
+      "title": "承認の世代が変われば一覧を作り直し、完了の前に照合する",
+      "files": [
+        "plugins/ndf/src/ndf/progress/plan_runs.py::SprintPlan",
+        "plugins/ndf/src/ndf/progress/units_guard.py",
+        "plugins/ndf/src/ndf/progress/units_invoke.py",
+        "plugins/ndf/src/ndf/progress/units_read.py",
+        "plugins/ndf/src/ndf/progress/run.py::_finish_stage",
+        "plugins/ndf/tests/progress/test_units_run.py",
+        "plugins/ndf/tests/progress/test_units_invoke.py"
+      ],
+      "lines": 440,
+      "criteria": [
+        "5267:1",
+        "5267:2",
+        "5267:5"
+      ],
+      "after": [
+        "T1",
+        "T2"
+      ]
+    },
+    {
+      "id": "T8",
+      "title": "手順書とコマンドのコントラクトに、途中で足す設計 PR の扱いを書く",
+      "files": [
+        "plugins/ndf/skills/development-workflow/references/approval-answer.md",
+        "plugins/ndf/skills/progress-tracking/SKILL.md",
+        "plugins/ndf/docs/contracts/commands.md"
+      ],
+      "lines": 90,
+      "criteria": [],
+      "after": [
+        "T6",
+        "T7"
+      ]
+    }
+  ],
+  "units": [
+    {
+      "name": "一覧の退行テストと本文の読み元",
+      "tasks": [
+        "T1"
+      ],
+      "after": []
+    },
+    {
+      "name": "承認の記録の読み手",
+      "tasks": [
+        "T2"
+      ],
+      "after": []
+    },
+    {
+      "name": "追加の設計の質問と回答",
+      "tasks": [
+        "T3",
+        "T4"
+      ],
+      "after": [
+        {
+          "unit": "承認の記録の読み手",
+          "reason": "質問の ID added_gate_id と回答の種類 ADDED_KIND、受け付けの期限 deadline_reason を design_record から使う"
+        }
+      ]
+    },
+    {
+      "name": "追加の取り込み",
+      "tasks": [
+        "T5"
+      ],
+      "after": [
+        {
+          "unit": "追加の設計の質問と回答",
+          "reason": "取り込み待ちは ADDED_KIND の回答の記録から読み、型 PullFacts を add_design から使う"
+        }
+      ]
+    },
+    {
+      "name": "取り込みの後処理と知らせ",
+      "tasks": [
+        "T6"
+      ],
+      "after": [
+        {
+          "unit": "追加の取り込み",
+          "reason": "後処理は取り込みの記録の後に import_pending から呼ばれ、同じ add_import.py に書き足す"
+        }
+      ]
+    },
+    {
+      "name": "一覧の作り直しと完了の照合",
+      "tasks": [
+        "T7"
+      ],
+      "after": [
+        {
+          "unit": "一覧の退行テストと本文の読み元",
+          "reason": "移した task_texts_or_stop と Unit.source を使い、同じ units_invoke.py・units_read.py・テストに書き足す"
+        },
+        {
+          "unit": "承認の記録の読み手",
+          "reason": "有効な追加と承認の世代を added_records・approval_generation から読む"
+        }
+      ]
+    },
+    {
+      "name": "途中で足す設計 PR の手順書",
+      "tasks": [
+        "T8"
+      ],
+      "after": [
+        {
+          "unit": "取り込みの後処理と知らせ",
+          "reason": "手順書に、取り込み・失効・unrecorded_merge と人へ戻す理由の読み方を書く"
+        },
+        {
+          "unit": "一覧の作り直しと完了の照合",
+          "reason": "手順書に、完了の照合で止まったときの読み方を書く"
+        },
+        {
+          "unit": "振り返りのプランへの接続",
+          "issue": 5281,
+          "reason": "同じ docs/contracts/commands.md と skills/progress-tracking/SKILL.md を書き足す"
+        },
+        {
+          "unit": "Redmine の照合と棚卸しのプランへの接続",
+          "issue": 5281,
+          "reason": "同じ docs/contracts/commands.md を書き足す"
+        }
+      ]
+    }
+  ]
+}
