@@ -28,21 +28,37 @@ class DocState:
     """設計 PR の文書の、worker の前と後の中身。報告との突き合わせ・変更の検出・直しの保存が、同じ中身と同じ検査の結果を使う。
 
     文書を git に読ませると clean フィルタが動き、Git LFS では中身が別のストアへ写る。そのため、公開前の検査を通すまでは、
-    変換しない中身（`held_fix.read_docs`）だけで比べる。`docs` はパスから固定した head の blob で、`fixable` は直してよい文書である。
+    変換しない中身（`held_fix.read_docs`）だけで比べる。`docs` はパスから固定した head の blob で、`modes` はそのモード、`fixable` は直してよい文書である。
     `staged` は、worker の後のインデックスが固定した head と違う文書である（worker の前は `same_tree` が同じと確かめてある）。"""
 
     docs: Mapping[str, str] = field(default_factory=dict)
+    modes: Mapping[str, str] = field(default_factory=dict)
     fixable: tuple[str, ...] = ()
     dirty: Mapping[str, Optional[str]] = field(default_factory=dict)
     before: held_fix.DocsRead = held_fix.NO_DOCS
     after: held_fix.DocsRead = held_fix.NO_DOCS
     staged: frozenset[str] = frozenset()
+    _places: Optional[held_fix.Places] = None
     _checked: Optional[tuple[dict[str, str], Optional[held_fix.Hold]]] = None
 
     def read_after(self, run: Any) -> None:
         """worker が終えた後の作業場所を読む。worker の前と同じディレクトリでなければ `Precondition`。"""
         self.after = held_fix.read_docs(run.args.cwd, self.docs, self.before.root)
         self.staged = held_fix.staged_docs(run.g, run.pr.head_sha, self.docs)
+
+    def places(self, run: Any) -> held_fix.Places:
+        """作業場所と git ディレクトリの中の場所。1 回の確認で 1 度だけ引く。"""
+        if self._places is None:
+            self._places = held_fix.find_places(run.g)
+        return self._places
+
+    def index_lines(self, paths: Sequence[str]) -> tuple[str, ...]:
+        """`paths` に何もステージしていないときのインデックスの行。固定した head の tree を読んだ結果（`docs`・`modes`）から組む。"""
+        return tuple(f"{self.modes[path]} {self.docs[path]} 0\t{path}" for path in paths)
+
+    def originals(self, paths: Sequence[str]) -> tuple[str, ...]:
+        """`paths` の、worker の前の状態の行（`CheckRecord.originals`）。"""
+        return tuple(f"{self.before.state(path, len(self.docs[path]))}\t{path}" for path in paths)
 
     def changed(self) -> list[str]:
         """worker の前と中身（変換しないもの）が違う文書。"""
@@ -72,8 +88,11 @@ class DocState:
         """直した文書を公開前の検査に通した結果（`held_fix.public_check`）。1 回の確認で 1 度だけ検査する。"""
         if self._checked is None:
             raw = {path: self.current(path) for path in self.changed() if path in self.fixable}
-            known = held_fix.known_texts(run.g, run.pr.head_sha, self.docs) if raw else []
-            self._checked = held_fix.public_check(run.g, run.args.state_dir, raw, run.pr.head_sha, known, run.publish_all)
+            if not raw:
+                self._checked = {}, None
+                return self._checked
+            before, known = held_fix.head_texts(run.g, run.pr.head_sha, self.docs)
+            self._checked = held_fix.public_check(self.places(run), run.args.state_dir, raw, before, known, run.publish_all)
         return self._checked
 
     def held_gaps(self, run: Any) -> list[dict[str, str]]:
@@ -102,6 +121,14 @@ def status_without(g: Any, docs: Sequence[str]) -> list[str]:
     return git.parse_status_z(g.run("status", "--porcelain", "-z", "--untracked-files=all", "--", ":/", *excluded))
 
 
+def uncommitted_paths(run: Any, head: str) -> list[str]:
+    """作業場所（HEAD はコミット `head`）の未コミットの変更のパス。同じ作業場所の前の確認が直した文書は、git に読ませずに比べる。"""
+    scope = held_fix.HeldScope(run.repo, run.args.gate, run.pr.number)
+    recs = [rec for rec in held_fix.records_for(scope) if rec.worktree == str(run.args.cwd)]
+    compared, left = held_fix.left_fixes(run.g, run.args.cwd, head, recs)
+    return sorted([*status_without(run.g, compared), *left])
+
+
 def _merge_target_tip(run: Any) -> str:
     """PR のマージ先の、リモートの先頭。追跡参照が手元に無ければ（対象のブランチだけを追跡する作業場所）取得する。"""
     ref = f"refs/remotes/{run.remote}/{run.pr.base_ref}"
@@ -117,13 +144,40 @@ def fix_message(run: Any) -> str:
     return f"Docs: 読み手役の指摘で設計 PR の文書を直す（#{run.pr.number}）"
 
 
-def commit_fixes(run: Any, rec: held_fix.CheckRecord, blobs: Mapping[str, str]) -> str:
-    """公開前の検査を通った `blobs`（文書のパスから blob）だけをコミットにし、作業場所をそこへ進める。作業ファイルは読み直さない。"""
-    rec = replace(rec, candidates=tuple(blobs), index=held_fix.committed_lines(run.g, rec.head, tuple(blobs)))
+def only_committed(run: Any, rec: held_fix.CheckRecord, blobs: Mapping[str, str]) -> held_fix.CheckRecord:
+    """候補を、コミットする文書 `blobs` だけにした記録。変わったら書き直す（変換すると head と同じ文書は直しでない）。"""
+    if tuple(blobs) == rec.candidates:
+        return rec
+    kept = {name: tuple(row for row in getattr(rec, name) if row.partition("\t")[2] in blobs) for name in ("index", "originals")}
+    rec = replace(rec, candidates=tuple(blobs), **kept)
+    held_fix.write_check_record(run.repo, rec)
+    return rec
+
+
+def _commit(run: Any, seen: DocState, scratch: Path, rec: held_fix.CheckRecord, blobs: Mapping[str, str]) -> str:
+    """`blobs` のコミットを作る。確認の id の行は、確認の記録と合わせて、中断の後に NDF の直しだと見分けるのに使う（決定 3）。"""
+    message = f"{fix_message(run)}\n\n{held_fix.CHECK_TRAILER}: {rec.check}\n"
+    return held_fix.commit_blobs(seen.places(run), scratch, rec, blobs, message)
+
+
+def commit_fixes(run: Any, seen: DocState, rec: held_fix.CheckRecord, blobs: Mapping[str, str]) -> str:
+    """欠けの無い回に、公開前の検査を通った `blobs`（文書のパスから blob）だけをコミットにし、作業場所をそこへ進める。
+
+    作業ファイルは読み直さない。確認の記録は worker が終えた時に書いてある（`keep_record`）ので、HEAD を進めた後に止まっても、
+    欠けで止まる回と同じ手掛かりが残る。"""
     with tempfile.TemporaryDirectory(prefix="hold-", dir=run.args.state_dir) as tmp:
-        commit = held_fix.commit_blobs(run.g, Path(tmp), rec.head, blobs, f"{fix_message(run)}\n")
-        held_fix.advance(run.g, Path(tmp), commit, rec, run.repo)
+        commit = _commit(run, seen, Path(tmp), rec, blobs)
+        held_fix.advance(seen.places(run), Path(tmp), commit, rec, blobs, run.repo)
     return commit
+
+
+def keep_record(run: Any, rec: held_fix.CheckRecord, finished: bool) -> None:
+    """worker が文書を直していれば、検査やコミットの前に確認の記録を書く。
+
+    どこで止まっても、次の確認が、検査していない中身を git に読ませずに済む（`uncommitted_paths`）。worker が途中で止まった回
+    （`finished` が偽）の直しは書きかけかもしれないので、取り下げのマーカーを付けて、続きに使わせない。"""
+    if rec.candidates:
+        held_fix.write_check_record(run.repo, replace(rec, withdrawn=not finished))
 
 
 def write_review_pending(run: Any, commit: str, docs: Sequence[str]) -> None:
@@ -144,10 +198,9 @@ def _log_step(check: str, step: int) -> None:
 def hold_fixes(run: Any, seen: DocState, rec: held_fix.CheckRecord, exc: Any, push: Push) -> dict[str, Any]:
     """欠けで止まる前に、候補（`rec.candidates`）の直しを残して設計 PR へ送り、`incomplete` の結果を返す。
 
-    CI は待たない。公開前の検査で保留にした直しは、作業場所にだけ残す。記録のインデックスの行は、固定した head の tree から組む。
-    worker の前にインデックスが head と同じことを確かめてある（`same_tree`）ので、確認の間に利用者がステージした中身を基準にしない。"""
+    CI は待たない。公開前の検査で保留にした直しは、作業場所にだけ残す。記録のインデックスの行は、固定した head の tree から
+    組んである。worker の前にインデックスが head と同じことを確かめてある（`same_tree`）ので、確認の間に利用者がステージした中身を基準にしない。"""
     docs = rec.candidates
-    rec = replace(rec, index=held_fix.committed_lines(run.g, rec.head, docs))
     held_fix.write_check_record(run.repo, rec)
     _log_step(rec.check, 1)
     if not docs:
@@ -158,22 +211,19 @@ def hold_fixes(run: Any, seen: DocState, rec: held_fix.CheckRecord, exc: Any, pu
         where = "、".join(hold.paths)
         return gap_result(exc, f"直しは公開前の検査（{hold.kind}）で止め、コミットも push もせず作業場所に残した: {where}")
     _log_step(rec.check, 2)
-    blobs = {path: blob for path, blob in blobs.items() if blob != seen.docs[path]}  # 変換すると head と同じ文書は直しでない
-    if tuple(blobs) != docs:
-        docs = tuple(blobs)
-        rec = replace(rec, candidates=docs, index=tuple(line for line in rec.index if line.partition("\t")[2] in blobs))
-        held_fix.write_check_record(run.repo, rec)
-        if not docs:
-            return gap_result(exc)
+    blobs = {path: blob for path, blob in blobs.items() if blob != seen.docs[path]}
+    rec = only_committed(run, rec, blobs)
+    docs = rec.candidates
+    if not docs:
+        return gap_result(exc)
     base_tip = _merge_target_tip(run)
     with tempfile.TemporaryDirectory(prefix="hold-", dir=run.args.state_dir) as tmp:
         scratch = Path(tmp)
-        message = f"{fix_message(run)}\n\n{held_fix.CHECK_TRAILER}: {rec.check}\n"
-        commit = held_fix.commit_blobs(run.g, scratch, rec.head, blobs, message)
+        commit = _commit(run, seen, scratch, rec, blobs)
         _log_step(rec.check, 3)
         scope = held_fix.HeldScope(run.repo, rec.gate, rec.pr)
-        held_fix.write_bundle(run.g, scratch, scope, rec.check, commit, base_tip)
-        held_fix.advance(run.g, scratch, commit, rec, run.repo)
+        held_fix.write_bundle(seen.places(run), scratch, scope, rec.check, commit, base_tip)
+        held_fix.advance(seen.places(run), scratch, commit, rec, blobs, run.repo)
     _log_step(rec.check, 4)
     write_review_pending(run, commit, docs)
     _log_step(rec.check, 5)

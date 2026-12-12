@@ -24,9 +24,9 @@ def hold_only_with_a_real_repository(monkeypatch: pytest.MonkeyPatch) -> None:
             return checked(self, run)
         return {path: self.raw_id(path) for path in self.changed() if path in self.fixable}, None
 
-    def commit_only_real(run: Any, rec: Any, blobs: Any) -> str:
+    def commit_only_real(run: Any, seen: Any, rec: Any, blobs: Any) -> str:
         if isinstance(run.g, git.Git):
-            return commit(run, rec, blobs)
+            return commit(run, seen, rec, blobs)
         run.g.run("commit")
         return run.g.rev_parse("HEAD")
 

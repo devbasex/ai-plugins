@@ -79,12 +79,14 @@ class FakeGit:
             return "b" * 40
         return ref if ref in self.local else None
 
+    def tree_entries(self, commit: str, *paths: str) -> list[tuple[str, str, str, str]]:
+        return [(self.modes.get(p, "100644"), "blob", blob(t), p) for p, t in self.trees[commit].items() if p in paths]
+
     def is_ancestor(self, a: str, b: str) -> bool:
         return a == (self.head if b == "HEAD" else b) or (b == "HEAD" and a in self.local)
 
     def status_paths(self) -> list[str]:
-        tree = self.trees[self.head]
-        return sorted(p for p in tree if (self.cwd / p).read_bytes().decode() != tree[p])
+        return sorted(p for p, t in self.trees[self.head].items() if (self.cwd / p).read_bytes().decode() != t)
 
     def fetch(self, remote: str, *refspecs: str) -> git.Completed:
         return git.Completed(0, "", "")
