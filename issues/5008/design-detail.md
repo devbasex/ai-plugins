@@ -205,7 +205,11 @@ plugins/ndf/
 
 - `share_deps`
   - 事前条件: worktree は作ったばかりで、AI がまだテストを打っていない
-  - 事後条件: 次のどれかが成り立つ。(1) `prepared`: `<worktree>/.venv` があり、ファイルはキャッシュからのリンクである (2) `prepared_unverified`: `<worktree>/.venv` は使えるが、入ったファイルのリンク数が 1 で、キャッシュと共有できたかを確かめられない (3) `skipped`: 打つ前に止めたときは `.venv` に触れていない。uv がリンクでなく複写で入れたとき（利用者の uv の設定 `link-mode` が `copy` など）は、作った `.venv` を使える状態のまま残す (4) `failed`: この呼び出しが作った `.venv` を消した。打っている間に利用者や別の処理が置き換えた `.venv` とシンボリックリンクは消さずに残す
+  - 事後条件: 結果は次の 4 つのどれかで、それぞれ次の状態が成り立つ
+    - `prepared`: `<worktree>/.venv` があり、入ったファイルはキャッシュからのリンク（ハードリンクかシンボリックリンク）である
+    - `prepared_unverified`: `<worktree>/.venv` は使える。入ったファイルのリンク数が 1 で、`UV_LINK_MODE` が無いか `clone` のため、キャッシュと共有できたかを確かめられない。uv の設定ファイルだけで `link-mode = "copy"` を選んだ場合もこれになる
+    - `skipped`: `uv sync` を打つ前に止めたときは、`.venv` に触れていない。打った後でも、入ったファイルのリンク数が 1 で、`UV_LINK_MODE` が `copy`・`hardlink`・`symlink` のときは `skipped` とし、作った `.venv` を使える状態のまま残す
+    - `failed`: この呼び出しが作った `.venv` を消した。打っている間に利用者や別の処理が置き換えた `.venv` と、シンボリックリンクになった `.venv` は消さずに残す
   - 副作用: 子のプロセス `uv cache dir`（作業ディレクトリはファイルシステムの根）・`uv sync --frozen --project <worktree> --no-build --no-install-local --no-python-downloads [--python <バージョン>] <引数>` （作業ディレクトリは worktree の根）を起動する。2 つの起動には、合わせて上限の設定 `worktree.uv-share` の `seconds` を当てる（照会で使った秒を同期の上限から引く）。照会で上限を使い切ったときは、保存先も `.venv` も用意せず、`uv sync` も起動せずに `skipped` を返す。`.venv` は `uv sync` の前にこの呼び出しが空のディレクトリで作り、装置番号と inode を覚える。照会と同期のどちらにも、環境変数から作業ディレクトリと同期先を変えるもの（`UV_PROJECT`・`UV_WORKING_DIR`・`VIRTUAL_ENV`・`UV_DRY_RUN`・`UV_PROJECT_ENVIRONMENT`）を外して渡し、2 つが同じ条件で uv の設定を探すようにする。同期では `UV_PROJECT_ENVIRONMENT` に作った `.venv` の絶対パスを渡す。同期では、照会で確かめたキャッシュを、既定の場所でも NDF の保存先でも `UV_CACHE_DIR` で明示する。保存先 `uv-cache` を、前のバージョンの記録を移さずに用意する（`places.prepare(..., migrate=False)`）。ネットワークからパッケージを取得しうる
   - ビルドを起動しない理由: worktree は PR の head から作ることがあり、その内容を評価する前の準備で、PR が指定したビルド処理を開発者の権限で動かさないためである。`--no-build` で sdist のビルドを断り、`--no-install-local` でプロジェクト自身・ワークスペースのメンバー・手元のパスの依存を入れない。入るのはロックファイルにある公開済みの wheel だけで、手元のパッケージは後でテストのコマンド（`uv run`）が今と同じに入れる
   - Python を固定する理由: uv は `.python-version` を読み、そこで指定された Python をメタデータの取得のために起動する。`.python-version` にはパスも書けるので、PR が置いた実行ファイルを準備の段階で起動しうる。そこで `python_request` がバージョンの指定（例: `3.12`・`cpython@3.12`）だけを `--python` で渡し、それ以外なら準備を見送る（`skipped`）。利用者が `UV_PYTHON` で選んでいれば、uv はそれを `.python-version` より先に使うので何も渡さない。Python の取得元は worktree の uv の設定（`python-install-mirror`）で変えられるので、`--no-python-downloads` で取得も止める。入っていない Python が必要なときは `failed` になり、後でテストのコマンドが取得する
