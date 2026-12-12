@@ -38,7 +38,10 @@ plugins/ndf/src/ndf/domains/crossreview/fixer.py … 修正担当の起動指示
 
 | パス | 種類 | 役割 1 文 | 依存する先 | クラスまたはモジュール | メソッドと最上位の関数 |
 | --- | --- | --- | --- | --- | --- |
-| `plugins/ndf/src/ndf/domains/records/glossary_store.py` | 新設 | 本体を読んで辞書にし、語を 1 ファイルずつ書き、名前とパスの規則を持つ | `jsonfile`・標準ライブラリの `os`・`ctypes`（書き込みとアクセス権） | `StoreError`・`ReplaceError`・`FsTree`・`IndexTree` | `is_legacy`・`check_context_id`・`term_key`・`term_filename`・`path_key`・`name_to_term`・`safe_path`・`check_separate`・`read`・`read_from`（Task 9）・`build_tree`・`format_term`・`write_terms`・`prepare_terms`・`replace_files`・`readme_text`・`tree_digest`・`is_temp`・`sweep_temps`、内部の `_copy_access`・`_make_private`・`_pid_state` |
+| `plugins/ndf/src/ndf/domains/records/glossary_store.py` | 新設 | 本体を読んで辞書にし、語を 1 ファイルずつ書き、名前とパスの規則を持つ | `jsonfile`・`glossary_write`・`glossary_temps`・`glossary_access` | `StoreError`・`FsTree`・`IndexTree` | `is_legacy`・`check_context_id`・`term_key`・`term_filename`・`path_key`・`name_to_term`・`safe_path`・`check_separate`・`read`・`read_from`（Task 9）・`build_tree`・`format_term`・`write_terms`・`prepare_terms`・`replace_files`・`readme_text`・`tree_digest`・`is_temp`・`sweep_temps`（`replace_files`・`is_temp`・`sweep_temps` は下の 3 行のモジュールが持ち、ここからも呼べる） |
+| `plugins/ndf/src/ndf/domains/records/glossary_write.py` | 新設 | 渡したファイルを一時ファイルへ書き、まとめて名前を変える | `glossary_temps`・`glossary_access` | `ReplaceError` | `replace_files` |
+| `plugins/ndf/src/ndf/domains/records/glossary_temps.py` | 新設 | 一時ファイルを作って記録し、強制終了で残ったものを片付ける（Windows では記録も片付けもしない） | `durable_locks.try_flock`・`places`・`glossary_access` | `WriteLog` | `is_temp`・`temp_name`・`remove_temps`・`sweep_temps`、内部の `_pid_state` |
+| `plugins/ndf/src/ndf/domains/records/glossary_access.py` | 新設 | OS ごとのアクセス権の扱いと、リンクをたどらない読み込みを持つ | 標準ライブラリの `os`・`ctypes` | — | `open_restricted`・`match_access`・`copy_access`・`make_private`・`confirm_mode`・`read_beneath`・`entry_identity`・`temp_identity_at`・`others_can_rename`・`make_private_dir`・`open_private_dir` |
 | `plugins/ndf/src/ndf/domains/records/glossary_migrate.py` | 新設 | 用語集を新しく用意し（`init`）、旧い形の本体を新しい形へ移す（`split`） | `glossary`・`glossary_store`・`glossary_decide`・`project.write`（`check_ignored`） | `SplitOutcome` | `init`・`split`・`guide_text`、手順ごとの内部の関数 7 つ |
 | `plugins/ndf/src/ndf/domains/records/glossary.py` | 変更 | 設定から保存先を求め、文書を `.ndf/glossary-doc/` へ作る | `glossary_store`・`glossary_decide`・`files` | `GlossaryError` | `layout`（変更）・`legacy_layout`（新設）・`load`（変更）・`doc_dir_items`（新設）・`render`（変更） |
 | `plugins/ndf/src/ndf/domains/records/glossary_decide.py` | 変更 | 辞書から文書の本文を作る（保存先を知らない） | なし | `Layout`・`RenderError` | `render_files`（変更）、`DOC_MARK`（新設の定数） |
@@ -84,11 +87,12 @@ plugins/ndf/src/ndf/domains/crossreview/fixer.py … 修正担当の起動指示
 | `prepare_terms` | 同上 | 新設 | `prepare_terms(root: Path, source: str, terms: Sequence[Mapping[str, Any]]) -> list[tuple[Path, str]]` | `write_terms` の前半。既存の語と同じかの判定と書く先の決定だけを行い、（書く先の実際のパス、本文）の並びを返す。何も書かない。名前を変える前に書く先を記録したい呼び元（`spec`）が使う |
 | `replace_files` | 同上 | 新設 | `replace_files(pairs: Sequence[tuple[Path, str]], private: bool = False, expected: Mapping[Path, str \| None] \| None = None) -> None` | 渡したファイルをすべて一時ファイルへ書いてから、まとめて名前を変える。`expected` を渡すと、名前を変える直前に書く先の本文が前提と同じかを確かめる。`write_terms`・`render`・`split` の記録と設定の書き込みが使う |
 | `readme_text` | 同上 | 新設 | `readme_text() -> str` | 本体の `README.md` の固定の本文（1 行目がマーカー）を返す |
-| `tree_digest` | 同上 | 新設 | `tree_digest(root: Path, source: str) -> str` | 新しい形の用語集を構成するファイル（`README.md`・`contexts/*.json`・`terms/<id>/*.json`）だけの内容を表す SHA-256 を返す（`split` の進行の記録が使う）。本体のディレクトリにあるほかのファイルは数えない |
-| `is_temp`・`sweep_temps` | 同上 | 新設 | `is_temp(name: str) -> bool`・`sweep_temps(names: Iterable[str], directory: Path) -> None` | `replace_files` が作る一時ファイルの名前（`.tmp-<pid>-<8 文字の乱数>.tmp`）かを判定する。`sweep_temps` は、呼び元が既に読んだディレクトリの名前の一覧（`names`）から、pid のプロセスがもう無いと確かめられた一時ファイル（強制終了の残り）だけを消す。生きているか分からなければ残す。ディレクトリを読み直さない |
-| `_copy_access` | 同上 | 新設 | `_copy_access(src: Path, dst: Path) -> None` | 元のファイルの所有者・グループ・ACL を一時ファイルへ写す。環境（Linux・macOS・Windows）ごとに 1 つずつ持つ。写せなければ `OSError` |
-| `_make_private` | 同上 | 新設 | `_make_private(path: Path) -> None` | 作ったばかりの記録のファイルを、本文を書く前に作成者だけが読み書きできる状態にする（POSIX は引き継いだ ACL を外し、Windows は DACL を作成者だけにして継承を止める）。できなければ `OSError` |
-| `_pid_state` | 同上 | 新設 | `_pid_state(pid: int) -> str` | pid のプロセスが `alive`・`dead`・`unknown` のどれかを返す。Windows でも対象へシグナルやイベントを送らない |
+| `tree_digest` | 同上 | 新設 | `tree_digest(root: Path, source: str) -> str` | 新しい形の用語集を構成するファイル（`README.md`・`contexts/*.json`・`terms/<id>/*.json`）だけの内容を表す SHA-256 を返す（`split` の進行の記録が使う）。本体のディレクトリにあるほかのファイルは数えない。ファイルは、親のディレクトリから順にリンクをたどらずに開き、開いた実体から読む（`read_beneath`）。POSIX は `O_NOFOLLOW` と `dir_fd` で開く。Windows は、親から順に `FILE_FLAG_OPEN_REPARSE_POINT` で開いて名前を置き換える再解析ポイント（シンボリックリンク・ジャンクション）なら止まり、最後に開いたハンドルから読む。開いたハンドルは削除の共有を許さないので、読み終えるまで途中の名前を消したり変えたりできない。開いた後に最終パスを大文字小文字を区別せずに比べる方法は、大文字小文字を区別するディレクトリで別の実体を通すので使わない |
+| `is_temp`・`sweep_temps` | `glossary_temps.py` | 新設 | `is_temp(name: str) -> bool`・`sweep_temps(listings: Iterable[tuple[Iterable[str], Path]]) -> None` | `is_temp` は、一時ファイルの名前（`.tmp-<pid>-<32 文字の乱数>.tmp`）の形かを判定する。`sweep_temps` は、呼び元が既に読んだ（名前の一覧、ディレクトリ）の並びを受け取り、強制終了で残った NDF の一時ファイルだけを消す。消すのは、書き手がもういない書き込みの記録に載っていて、入れるディレクトリの実体と一時ファイルの実体の両方が記録と一致するものだけである（下の「書き込みの記録」）。Windows では何もしない。1 回の書き込みで 1 度だけ呼び、記録の一覧はディレクトリの数によらず 1 度だけ読む。ディレクトリの中身は読み直さない |
+| `WriteLog` | `glossary_temps.py` | 新設 | `with WriteLog() as log: fd, tmp = log.create(dest, restricted)` | 1 回の書き込みが作る一時ファイルを記録しながら作る。Windows では記録せずに作るだけである。`restricted` が真なら、作った時点から作成者だけが開ける。`replace_files` を使わずに一時ファイルを作る処理（`spec.lock` の作成）も、これで作る |
+| `copy_access` | `glossary_access.py` | 新設 | `copy_access(src: Path, dst: Path) -> None` | 元のファイルの所有者・グループ・ACL を一時ファイルへ写す。環境（Linux・macOS・Windows）ごとに 1 つずつ持つ。写せなければ `OSError` |
+| `make_private` | `glossary_access.py` | 新設 | `make_private(path: Path) -> None` | 作ったばかりの記録のファイルを、本文を書く前に作成者だけが読み書きできる状態にする（POSIX は引き継いだ ACL を外し、Windows は DACL を作成者だけにして継承を止める）。できなければ `OSError` |
+| `_pid_state` | `glossary_temps.py` | 新設 | `_pid_state(pid: int) -> str` | pid のプロセスが `alive`・`dead`・`unknown` のどれかを返す。Windows でも対象へシグナルやイベントを送らない |
 
 - `StoreError`
   - 事後条件: 例外は 2 種類の違反を表す
@@ -107,7 +111,7 @@ plugins/ndf/src/ndf/domains/crossreview/fixer.py … 修正担当の起動指示
   - 事前条件: 各語の `contexts/<context>.json` が既にある
   - ディレクトリの読み方: 語をコンテキストごとにまとめ、`terms/<context>/` を **コンテキストごとに 1 回だけ** `os.scandir` で読む。読んだ名前の一覧を、次の 3 つに使い回す。同じコンテキストの N 語を書くときも、ディレクトリを読むのは 1 回である
     - 既存の語と同じかどうかの判定
-    - 一時ファイルの残りの片付け（`sweep_temps(names, directory)`）
+    - 一時ファイルの残りの片付け。すべてのコンテキストの（名前の一覧、ディレクトリ）をまとめて `sweep_temps` へ 1 回だけ渡す。コンテキストごとに呼ぶと、書き込みの記録の一覧を読む回数と、記録のロックを取る回数が、コンテキストの数だけ増えるためである
     - 書く先のパスの決定
   - 既存の語と同じかどうかの判定: 置き換えるかどうかは、パスの存在の確かめ（`Path.exists` など）では決めない。大文字と小文字を区別しない保存先では、別の表記で保存された語のファイルでも、パスの存在の確かめが成功するためである。代わりに、読んだ実際のファイル名を NFC にしてから比べる
     - NFC にした実際のファイル名が `term_filename(term)` と完全に一致するファイルがあれば、その語の更新として扱う。書く先は、`os.scandir` が返した **実際のパス**（NFD で保存された名前ならその名前）である。規定の NFC の名前を組み直して書くと、NFC と NFD を別の名前として扱う保存先（Linux など）では、NFD の名前の古いファイルが残り、同じ語が 2 つになるためである
@@ -115,24 +119,48 @@ plugins/ndf/src/ndf/domains/crossreview/fixer.py … 修正担当の起動指示
   - 事後条件: 語の本文は NFC の `term` を持つ。返すパスは、実際に書いたファイルのパス（更新なら既存の実際の名前）である。呼び元（確定仕様化のコミットの対象など）は、このパスをそのまま使う
   - 書き込み: すべての語の判定を通ってから、`replace_files` で全部の語ファイルを書く。判定で 1 つでも止まれば、何も書かない。`write_terms` は `prepare_terms` と `replace_files` をこの順に呼ぶだけで、判定と書く先の決定は `prepare_terms` が持つ
 - `replace_files`
-  - 一時ファイルの名前: 書く先のファイル名を含めず、`.tmp-<pid>-<8 文字の乱数>.tmp` にする。作るのは `tempfile.mkstemp` でなく `os.open(名前, O_CREAT | O_EXCL | O_WRONLY, mode)` で、名前が既にあれば乱数を変えて作り直す。`mkstemp` は権限を 0600 に固定するので、下の「アクセス権」のとおり作る時点の権限を選べないためである。長さは、pid が 7 桁でも 25 バイトである。書く先の名前を含めると、許している 255 バイトちょうどの語ファイル名から作る一時ファイルの名前（`.<名前>.<pid>.tmp`）が 255 バイトを超え、作れないためである。この名前の形の判定は `is_temp` 1 つだけが持ち、`read`・`doc_dir_items`・`sweep_temps` はどれも `is_temp` を呼ぶ
+  - 一時ファイルの名前: `.tmp-<pid>-<32 文字の乱数>.tmp` にし、書く先のファイル名を含めない。含めると、許している 255 バイトちょうどの語ファイル名から作る一時ファイルの名前が 255 バイトを超え、作れないためである。この名前は、pid が 7 桁でも 49 バイトに収まる。名前を作るのは `temp_name`、名前の形を判定するのは `is_temp` だけで、`read`・`doc_dir_items`・`sweep_temps` はどれも `is_temp` を呼ぶ
+  - 一時ファイルの作り方: `os.open(名前, O_CREAT | O_EXCL | O_WRONLY, mode)` で作り、同じ名前が既にあれば、そのファイルに触らず別の乱数で作り直す。`tempfile.mkstemp` は権限を 0600 に固定し、下の「アクセス権」のとおりに作る時点の権限を選べないので使わない
+  - 書き込みの記録: Linux と macOS では、NDF が作った一時ファイルだと後から証明するために、`WriteLog` が記録を残す。名前の形や pid だけでは、利用者が置いた同じ形のファイルと見分けられないためである
+    - Windows: 記録を書かず、`sweep_temps` は何も消さない。強制終了の後に残った一時ファイルが、NDF の作った実体だと証明できないためである。ファイルを消すとファイル ID が再利用され（[ファイル ID の仕様](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/ns-fileapi-by_handle_file_information)）、NTFS のファイル ID に含まれるシーケンス番号も 16 ビットなので一巡する。作成時刻は、同じ名前で作り直したファイルが引き継ぐことがある（[ファイルトンネリング](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/fltkernel/nf-fltkernel-fltgettunneledname)）。残った一時ファイルは `read` が読み飛ばすので、用語集の動作は変わらない。不要なら、用語集の書き込みが動いていないときに利用者が消す。以下の箇条は Linux と macOS だけに当てはまる
+    - 保存先: 利用者ごとの状態の保存先の `records/glossary-writes/own/`（表 `locations` の行 `glossary-writes` の下）。`own/` は、作る時から作成者だけが書けるディレクトリにする。`replace_files` の 1 回の呼び出しが、記録 `<id>.jsonl` とロック `<id>.lock` を 1 組作り、一時ファイルが残らなければ終わるときに消す
+      - Linux: `mode=0o700` で `own/` を作る
+      - macOS: 隣に乱数の名前で作って引き継いだ ACL を外してから、`own/` が無いときだけ名前を変える（`renamex_np` の `RENAME_EXCL`）。ほかの書き込みが、ACL を外す前の `own/` を使い始めないようにするためである
+      - 並行する書き込みが先に `own/` を作っていたら、失敗にせず、それを使う。作成者だけのものかは、どちらの場合も次の箇条のとおりに確かめる
+    - 記録の作り方: `own/` を `O_NOFOLLOW` で開き、所有者・モード・（macOS は）ACL を確かめる。その記述子を基準に（`dir_fd`）、ロックを取ってから `mode=0o600` で記録を新しく作る。`own/` を確かめられなければ記録を書かない。このとき、その書き込みが強制終了で残した一時ファイルは片付けない
+    - 片付けの対象にする記録: 片付けも、確かめた `own/` の記述子を最後まで持ち続け、記録の一覧・ロック・記録の読み込み・記録の削除をすべてその記述子を基準に行う。確かめた後に `own/` の名前を差し替えられても、別のディレクトリの記録を信頼しないためである。ロックは、パスで開くライブラリ filelock を使わず、同じ `flock` を、確かめた実体の中で開いた記述子に掛ける
+    - 始まったばかりの書き込みとの取り合い: 書き手はロックを取ってから記録を作る。片付けは、記録のある id だけをすぐに扱う。記録の無いロックは、書き手がこれから取るところかもしれず、先に取ると書き手が止まるので触らない。強制終了で残ったものとして消すのは、30 日を過ぎてからである
+    - 記録を消す根拠に使う条件: `sweep_temps` は、`own/` が作成者だけが書けるディレクトリだと確かめられたときだけ記録を使う。所有者が実行中の利用者で、グループとその他のビットが 0 で、macOS では ACL のエントリが無いこと、記録のファイルも所有者が実行中の利用者の通常ファイルで、ほかの名前から指されていないこと（リンク数 1）を確かめる。確かめられなければ、何も消さない。ほかの利用者が書き換えた記録で、利用者のファイルを消さないためである
+    - 記録の中身: 1 行目に pid と、その pid が同じプロセスを指す範囲（Linux は起動ごとの id と PID 名前空間、macOS はホスト名）と、そのプロセスが起動した時刻（`_process_start`。Linux は `/proc/<pid>/stat` の starttime、macOS は `sysctl` の `kp_proc.p_starttime`）を書く。2 行目からは、一時ファイルを作る前に、入れるディレクトリのパスと実体（ボリュームと番号）と名前を、作った後に実体を見分ける値（ボリューム・番号・作成時刻・所有者）を書き足す。作成時刻は、番号が再利用された別の実体と見分けるための値で、Linux は `statx` の `stx_btime`、macOS は `st_birthtime` から得る
+    - 書き手が生きているかの見分け方: 書いている間は `<id>.lock` を持つ。ロックはプロセスが終わると OS が放すので、再起動やコンテナの作り直しの後でも、ロックを取れれば書き手はもういない。記録の範囲が今と同じなら、`_pid_state` が `dead` を返すか、その pid のプロセスの起動の時刻が記録と違う（pid を再利用した別のプロセス）ことも確かめる。macOS の起動の時刻は日時なので、再起動の後に同じ pid を使うプロセスとも見分けられる
+    - 消す条件: 呼び元が読んだディレクトリの実体（ボリュームと番号）が記録したものと同じで、その中の一時ファイルが記録した実体と一致するものだけを消す。一致は、ボリューム・番号・作成時刻が同じで、所有者が実行中の利用者であることで確かめる。作成時刻を持たない記録は、止まらずに読み、削除の根拠にしない。調べるときは、ファイルを開かずに `os.stat`（`dir_fd` を渡し、リンクをたどらない）で属性を読む。既存のファイルに合わせて読む権限の無いモードになった一時ファイルも確かめるためである
+      - 削除は名前に対して行うので、確かめた後に名前を差し替えられると、差し替えた先のファイルを消してしまう。そこで、ほかの利用者が名前を変えられないディレクトリでだけ消す。名前を変えられないとは、所有者が実行中の利用者か root で、グループとその他に書き込みのビットが無いか sticky ビットが立っていて、macOS では ACL のエントリが無いことである。共同作業者が書き込めるディレクトリでは消さない
+      - macOS で使うディレクトリは、作成者だけが書けるので、中の記録した実体を名前で消してから、空になったディレクトリを消す
+      - 消さないもの: 記録に無いもの、別の実体に替わったもの、別の場所の同じ名前のもの。作れたと記録できなかったもの（作る前の行だけがあるもの）は、名前の衝突で既にあったものかもしれないので、空でも消さない。作成時刻を持たないファイルシステムのものは、番号の再利用と見分けられないので消さない
+      - 記録を残す期間: 記録した実体が残っていれば、記録を残す。確かめられないもの（作れたと記録できなかったもの・調べられないもの・名前を変えられる場所にあるもの）が残っているときも、記録を 30 日は残し、その後に消す
+    - 片付けられない場合: 状態の保存先が、コンテナの作り直しで一緒に消える環境では、記録も消えて作成元を証明できない。このとき一時ファイルは残すが、`read` は読み飛ばすので用語集の動作は変わらない
+    - 記録が残り続けないための期限: 書いた先のディレクトリが見つからない記録（作業場所を消した場合など）は、30 日を過ぎたら次の書き込みが消す
   - アクセス権: 置き換えた後のファイルが、元のファイルと同じ人に同じ操作を許すようにする。書き込みの途中の一時ファイルも、元より広く読めないようにする。共同で使う作業場所で、これまで用語集を読めた利用者が読めなくなったり、読めなかった利用者が読めるようになったりしないためである。一時ファイルは、ディレクトリの既定の ACL（Linux の default ACL、Windows の継承できるアクセス制御エントリ）を作った時点で引き継ぐので、元のファイルに ACL が無い場合も、引き継いだ ACL を外さないと元より広く読める（[Linux の ACL](https://man7.org/linux/man-pages/man5/acl.5.html)、[Windows のファイルのアクセス権](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights)）。そこで、一時ファイルを次の順に扱う
     - 新しいファイルを書くとき: 一時ファイルを `mode=0o666` で作る。OS が umask かディレクトリの既定の ACL を当てるので、ふつうにファイルを作ったときと同じアクセス権になる。そのまま書いて名前を変える
-    - 既存のファイルを置き換えるとき: 一時ファイルを `mode=0o600` で作り、本文を書く **前に**、元のファイルのアクセス権を次のとおり写す。写し終えるまで、一時ファイルは作成者だけが読める
-      - モードビット: 元の `st_mode & 0o7777` に `os.chmod` でそろえる
+    - 既存のファイルを置き換えるとき: 一時ファイルを、作成者だけが開ける状態で作る（下の「作成者だけが開ける一時ファイル」）。本文を書く **前に**、元のファイルのアクセス権を次のとおり写す。書く先がシンボリックリンクなら、たどらずに `OSError` で止まる
+      - モードビット: 元の `st_mode & 0o7777` に `os.chmod` でそろえる。特権の無い書き込みは set-ID ビットを落とすので、本文を書いた後に確かめて 1 度だけ付け直し、戻らなければ止まる
       - 所有者とグループ: 元の `st_uid`・`st_gid` が一時ファイルと違えば、`os.chown` でそろえる。所有者が実行中の利用者と違うファイルは、特権が無ければ所有者を変えられないので、そろえられない
       - ACL（Linux）: 元のファイルの拡張属性 `system.posix_acl_access` を `os.getxattr` で読み、あれば `os.setxattr` で一時ファイルへ写す。元に無ければ、一時ファイルが引き継いだ `system.posix_acl_access` を `os.removexattr` で外してから、モードビットをそろえる。どちらの場合も、写した後の一時ファイルの ACL が元と同じバイト列（無ければ、どちらも無い）であることを読み直して確かめる
       - ACL（macOS）: 標準ライブラリに ACL の関数が無いので、`ctypes` で libc の `acl_get_file(ACL_TYPE_EXTENDED)` と `acl_set_file` を呼ぶ。元に ACL が無ければ、空の ACL（`acl_init(0)`）を一時ファイルに設定して、引き継いだエントリを外す
-      - ACL（Windows）: `ctypes` で advapi32 の `GetNamedSecurityInfoW` と `SetNamedSecurityInfoW` を呼び、元のファイルの DACL と、継承を止めているか（`PROTECTED_DACL_SECURITY_INFORMATION`）を一時ファイルへ写す。所有者とグループも同じ関数で写す
+      - ACL（Windows）: `ctypes` で advapi32 の `GetNamedSecurityInfoW` と `SetNamedSecurityInfoW` を呼び、元のファイルの DACL と、継承を止めているか（`PROTECTED_DACL_SECURITY_INFORMATION`）を一時ファイルへ写す。所有者とグループも同じ関数で写す。継承を止めていない DACL は今の親から継承し直されるので、本文を書く前に読み戻し、元と違えば止まる
     - そろえられないとき: 上のどれかが失敗したら（関数を読み込めない環境を含む）、どの書く先の名前も変えずに、一時ファイルをすべて消して止まる。そろえる処理は、すべての一時ファイルを書く段階（下の「進め方」）で行うので、1 つでも失敗すれば、どの語ファイルも変わらない。例外は書き込みの失敗と同じく `OSError` で、呼び元のハンドラーが `os_error` の `items`（`detail` に、そろえられなかった属性）にする
-    - ACL を写す関数（`_copy_access(src: Path, dst: Path) -> None`）は環境ごとに 1 つずつ持ち、`replace_files` は実行中の環境のものを呼ぶ。単体テストは、この関数と `os.getxattr`・`os.setxattr`・`os.removexattr`・`os.chown` を差し替えて、受け渡しと失敗の分かれ道を同じプロセスの中で確かめる。実際の ACL での確かめ（Linux の `setfacl`、macOS の `chmod +a`、Windows の `icacls`）は、子のプロセスを起動するので単体テストに入れず、実装の PR の手動確認で各環境 1 回ずつ行い、PR 本文に書く
-    - 引数 `private=True` を渡した呼び出し（`split` と `spec` の進行の記録）だけは、元のアクセス権を写さず、本文を書く **前に**、作成者だけが読み書きできる状態にする（`_make_private(fd_or_path)`）。記録は作成者が再開に使うだけで、ほかの利用者に見せる必要が無く、`split.log` は旧い文書の本文も持つためである
-      - POSIX: `mode=0o600` で作る。ディレクトリの既定の ACL を引き継いでいれば、Linux では `system.posix_acl_access` を `os.removexattr` で外し、macOS では空の ACL を設定する
-      - Windows: `mode` は読み取り専用の印にしか効かず、作ったファイルはディレクトリから DACL を引き継ぐ。そこで、作った直後、本文を書く前に、`SetNamedSecurityInfoW` で DACL を作成者（今のプロセスのトークンの利用者）だけに読み書きを許すものに替え、継承を止める（`PROTECTED_DACL_SECURITY_INFORMATION`）（[Microsoft のファイルのアクセス権](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights)）
+    - ACL を写す関数（`copy_access(src: Path, dst: Path) -> None`）は環境ごとに 1 つずつ持ち、`replace_files` は実行中の環境のものを呼ぶ。単体テストは、この関数と `os.getxattr`・`os.setxattr`・`os.removexattr`・`os.chown` を差し替えて、受け渡しと失敗の分かれ道を同じプロセスの中で確かめる。実際の ACL での確かめ（Linux の `setfacl`、macOS の `chmod +a`、Windows の `icacls`）は、子のプロセスを起動するので単体テストに入れず、実装の PR の手動確認で各環境 1 回ずつ行い、PR 本文に書く
+    - 引数 `private=True` を渡した呼び出し（`split` と `spec` の進行の記録）だけは、元のアクセス権を写さず、本文を書く **前に**、作成者だけが読み書きできる状態にする（`make_private`）。記録は作成者が再開に使うだけで、ほかの利用者に見せる必要が無く、`split.log` は旧い文書の本文も持つためである
+      - POSIX: 作成者だけが開ける一時ファイルを作る。引き継いだ ACL が残っていれば、Linux では `system.posix_acl_access` を `os.removexattr` で外し、macOS では空の ACL を設定する
+      - Windows: 作成者だけに読み書きを許し、継承を止める DACL を `CreateFileW` に渡し、作る時からその DACL を適用する。作った後、本文を書く前に、`SetNamedSecurityInfoW` で同じ DACL（`PROTECTED_DACL_SECURITY_INFORMATION` 付き）を設定し直し、アクセス権を扱えない保存先なら失敗させて止まる
       - どの環境でも、作成者だけにできなければ、本文を書かずにファイルを消して `OSError` で止まる
+    - 作成者だけが開ける一時ファイル: 権限は、作った後に絞るのでなく、作る時に絞る。作った後に絞ると、その前にファイルを開いたほかの利用者が、後から書かれる本文を読めるためである。既存のファイルの置き換えと `private=True` の両方で使う
+      - Linux: `mode=0o600` で作る。ディレクトリの既定の ACL を引き継いでも、グループのビットが 0 なので、ほかの利用者への許可は効かない
+      - macOS: 引き継いだ ACL は `mode` で抑えられない。そこで、作成者だけのディレクトリを作って ACL を外し、その中で `mode=0o600` のファイルを作ってから、`os.link` で外にも名前を付け、ディレクトリを消す。`os.rename` は同じ名前のファイルを上書きするので使わない。ディレクトリの名前も `temp_name` で作り、ディレクトリと中のファイルの実体を書き込みの記録に載せるので、途中で強制終了しても `sweep_temps` が消す。ACL を外すまでの間に、ほかの利用者が中に同じ名前のファイルを置けば、作成は失敗する。このとき後始末で消すのは、このプロセスが作るのに成功したものだけで、置かれたファイルは消さない
+      - Windows: `os.open` の `mode` は読み取り専用の属性にしか効かず、作ったファイルはディレクトリの DACL を引き継ぐ（[Microsoft のファイルのアクセス権](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights)）。そこで、作成者だけの DACL を渡して `CreateFileW` で作る
   - 進め方: まず渡したすべてのファイルの一時ファイルを、書く先と同じディレクトリに作り、上のアクセス権をそろえてから本文を書く。1 つでも失敗すれば、この呼び出しが作った一時ファイルをすべて消して、元の例外を投げ直す（書く先はどれも変わらない）。全部書けたら、`os.replace` で順に名前を変える
   - 名前の変更の途中の失敗: 一時ファイルを作れた後でも、`os.replace` は失敗しうる。たとえば Windows では、書く先のファイルを削除の共有を許さずに開いているプロセスがあると、置き換えが拒まれる（[Microsoft のファイル共有モードの仕様](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew#parameters)）。このときは、残りの名前の変更をやめ、まだ名前を変えていない一時ファイルをすべて消してから、`ReplaceError`（`OSError` の子。属性 `replaced` に名前を変え終えた書く先のパス、`failed` に失敗した書く先のパス）を投げる。名前を変え終えたファイルは新しいまま残す（元へ戻すための置き換えも同じ理由で失敗しうるため、戻さない）。呼び元は、名前を変え終えたファイルを進行の記録で拾えるように、`replace_files` を呼ぶ前に書く先のパスを記録しておく（`spec` と `split` の各節）
-  - 強制終了したとき: 名前の変更の途中で殺されたときも、一部のファイルだけが新しくなる。名前を変えていない一時ファイルは残るが、`read` が飛ばし、次の書き込みの `sweep_temps` が消す。利用者が一時ファイルを手で消す必要は無い
+  - 強制終了したとき: 名前の変更の途中で殺されたときも、一部のファイルだけが新しくなる。名前を変えていない一時ファイルは残るが、`read` が飛ばし、Linux と macOS では、次の書き込みの `sweep_temps` が、書き込みの記録と照らし合わせて消す。Windows では消さずに残す（上の「書き込みの記録」）
   - 書き換える直前の本文の確かめ（引数 `expected`）: 確定仕様化は、語ファイルを読んで計画を立ててから名前を変えるまでの間に、エディターなどが同じファイルを保存しうる。ロックは別の確定仕様化を防ぐだけで、ほかのプログラムの保存は防がない。そこで、呼び元は `expected`（書く先のパス → 計画が前提にした本文の SHA-256。新しいファイルは `None`）を渡せる。`replace_files` は、各ファイルの `os.replace` の直前に書く先を読み直し、`expected` と一致しなければ（`None` のときは書く先が既にあれば）、そのファイルとそれより後の名前の変更をやめる。まだ名前を変えていない一時ファイルを消し、`ReplaceError`（`failed` にそのパス、属性 `changed=True`）を投げる。読み直してから名前を変えるまでの間（ファイル 1 つを読む時間）の保存は防げない。OS にファイルの内容を条件にした置き換えの手段が無いためで、この間隔は計画から名前の変更までの全体より十分に短い
 
 ### 処理の手順
@@ -160,7 +188,7 @@ plugins/ndf/src/ndf/domains/crossreview/fixer.py … 修正担当の起動指示
 | 6 | 同じコンテキストの語の `term_key` が重ならない。`path_key` も重ならない | `duplicate`・`name_collision` |
 | 7 | 上のどれにも当たらなければ、並べて返す | — |
 
-上の手順の中で、`contexts/` と `terms/<id>/` の下に `.json` 以外のファイルやディレクトリがあれば `invalid_file`、ただし `is_temp` に当たる一時ファイルは読まずに飛ばす（同時に走る書き込みの途中のファイルと、強制終了の残りのため。残りは次の書き込みの `sweep_temps` が消す）。シンボリックリンクがあれば `outside_repo` にする。ディレクトリは `safe_path`（実パスを解く）で確かめ、ファイルは `os.scandir` の `is_symlink` で確かめる（約 1,330 ファイルのそれぞれで実パスを解くと、設計書の性能の見積り 15〜17 ms を超えうるため）。
+上の手順の中で、`contexts/` と `terms/<id>/` の下に `.json` 以外のファイルやディレクトリがあれば `invalid_file`、ただし `is_temp` に当たる一時ファイルは読まずに飛ばす（同時に走る書き込みの途中のファイルと、強制終了の残りのため。残りは、Linux と macOS では次の書き込みの `sweep_temps` が消す）。シンボリックリンクか Windows のジャンクションがあれば `outside_repo` にする。ディレクトリとして読めない場所は `invalid_file` にして、残りの検査を続ける。エントリを 1 つ調べられなくても、ほかのエントリの検査は続ける。ディレクトリは `safe_path`（実パスを解く）で確かめ、ファイルは `os.scandir` の `is_symlink` で確かめる（約 1,330 ファイルのそれぞれで実パスを解くと、設計書の性能の見積り 15〜17 ms を超えうるため）。
 
 ### 異常系の処理
 
@@ -170,7 +198,7 @@ plugins/ndf/src/ndf/domains/crossreview/fixer.py … 修正担当の起動指示
 | `write_terms` | `duplicate`・`name_collision` | 新しく足す語が、同じコンテキストの語と重なる | `write_terms` の中（書く前） | `StoreError` | 同上 | 書かない。語を直して打ち直す |
 | `write_terms` | `outside_repo`・`invalid_context_id`・`name_too_long` | パスかコンテキストの id か名前の規則に反する | 同上 | `StoreError` | 同上 | 書かない |
 | `write_terms` | `invalid_file` | `contexts/<context>.json` が無い | 同上 | `StoreError` | 同上 | 書かない。コンテキストを足してから打ち直す |
-| `write_terms`・`replace_files` | 書き込みの失敗 | ディスクの容量・権限 | 一時ファイルの書き込みと権限の変更 | この呼び出しが作った一時ファイルをすべて消してから、`OSError` を呼び元へ返す。書く先のファイルはどれも変わらない | 呼び元のハンドラーが `precondition`（終了コード 3）にする（下の「エントリポイントと契約」の `OSError` の行） | 一時ファイルは残らない。強制終了で残った一時ファイルは、`read` が飛ばし、次の書き込みの `sweep_temps` が消す。利用者は何も消さずに打ち直す |
+| `write_terms`・`replace_files` | 書き込みの失敗 | ディスクの容量・権限 | 一時ファイルの書き込みと権限の変更 | この呼び出しが作った一時ファイルをすべて消してから、`OSError` を呼び元へ返す。書く先のファイルはどれも変わらない | 呼び元のハンドラーが `precondition`（終了コード 3）にする（下の「エントリポイントと契約」の `OSError` の行） | 一時ファイルは残らない。強制終了で残った一時ファイルは、`read` が飛ばし、Linux と macOS では次の書き込みの `sweep_temps` が消す。利用者は何も消さずに打ち直す |
 | `replace_files` | 名前の変更の失敗 | 書く先を別のプロセスが開いている（Windows の共有モード）など | `os.replace` | 残りの名前の変更をやめ、名前を変えていない一時ファイルを消して `ReplaceError`（`replaced`・`failed`）を投げる | 呼び元のハンドラーが `precondition`（終了コード 3）にし、`items` に失敗したパスを並べる | 名前を変え終えたファイルは新しいまま残る。呼び元の進行の記録がそのパスを持つので、打ち直しで拾える。開いているプロセスを閉じてから打ち直す |
 | `build_tree` | `duplicate`・`name_collision`・`invalid_context_id`・`name_too_long` | 旧い本体に重複・重なり・規則違反がある（`context` が `contexts` に無い語を含む） | `build_tree` の中 | すべて集めて `StoreError`（`items` に全件） | `split` の手順 2 で `precondition` | 何も書かない。旧い本体を直して打ち直す |
 | `is_legacy` | `format` が `json`・`json-files` のどちらでもない | 設定の誤り | `is_legacy` の中 | `StoreError`（`reason: legacy_format`、`detail` に値） | `precondition` | 設定を直す |
@@ -196,7 +224,7 @@ plugins/ndf/src/ndf/domains/crossreview/fixer.py … 修正担当の起動指示
 | `safe_path` | `release.plugins.inside` | `grep -rn "is_relative_to\|def inside" src/ndf` | 使えない（シンボリックリンクそのものを拒まず、例外が `PluginsError` で、`records` の例外と合わない） |
 | `term_filename` | `urllib.parse.quote` | `grep -rn "urllib.parse" src/ndf` | 使えない（日本語を含む全体を符号化し、置き換える文字を選べない）。`name_to_term` の戻しには `urllib.parse.unquote` を使う |
 | `tree_digest` | `hashlib.sha256` | `grep -rn hashlib src/ndf` | 標準ライブラリを直接使う（`README.md`・`contexts/*.json`・`terms/<id>/*.json` の相対パスと内容を、パスの昇順に `パス\0内容\0` で連ねてハッシュにする）。対象を絞るのは、このリポジトリのように旧い本体（`docs/glossary/glossary.json`）と旧い表（`docs/glossary/<id>.md`）が移行先と同じディレクトリにあり、手順 5・6 でそれらを消すと、移行した語が変わらなくてもハッシュが変わるためである |
-| `is_temp`・`sweep_temps` | 一時ファイルの残りを片付ける既存の処理と、プロセスが生きているかを確かめる既存の関数 | `grep -rn "\.tmp" src/ndf`・`grep -rn "def .*alive" src/ndf` | 片付ける処理は無い。名前の形は `replace_files` が作る形に合わせる。生きているかを確かめる既存の関数（`process_group.alive` など）は POSIX だけを扱うので、`_pid_state(pid) -> str`（`alive`・`dead`・`unknown`）を新設する。POSIX では `os.kill(pid, 0)` が `ProcessLookupError` なら `dead`、成功か `PermissionError` なら `alive`。Windows では `os.kill(pid, 0)` を使わない。Windows の `os.kill` は値 0 を `CTRL_C_EVENT` として送るので、成功してもプロセスの生存は分からず、対象へ Ctrl+C を送ってしまうためである（[コンソールのイベント](https://learn.microsoft.com/en-us/windows/console/generateconsolectrlevent)）。代わりに、`ctypes` で `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` と `GetExitCodeProcess` を呼び、終了コードが `STILL_ACTIVE` なら `alive`、終わっていれば `dead`、`OpenProcess` が `ERROR_INVALID_PARAMETER`（その pid のプロセスが無い）で失敗すれば `dead` にする。それ以外の失敗は `unknown` にする。`sweep_temps` は `dead` の一時ファイルだけを消す |
+| `is_temp`・`sweep_temps` | 一時ファイルの残りを片付ける既存の処理と、プロセスが生きているかを確かめる既存の関数 | `grep -rn "\.tmp" src/ndf`・`grep -rn "def .*alive" src/ndf` | 片付ける処理は無い。名前の形は `replace_files` が作る形に合わせる。生きているかを確かめる既存の関数（`process_group.alive` など）は POSIX だけを扱うので、`_pid_state(pid) -> str`（`alive`・`dead`・`unknown`）を新設する。`os.kill(pid, 0)` が `ProcessLookupError` なら `dead`、成功か `PermissionError` なら `alive`、それ以外の失敗は `unknown` にする。Windows では記録も片付けもしないので呼ばない。Windows の `os.kill` は値 0 を `CTRL_C_EVENT` として送るので、生存を調べる用途に使えない（[コンソールのイベント](https://learn.microsoft.com/en-us/windows/console/generateconsolectrlevent)）。ロックには、既存の `durable_locks.try_flock` を使う |
 | ほか（`is_legacy`・`check_context_id`・`term_key`・`path_key`・`check_separate`・`build_tree`・`format_term`・`readme_text`） | 同じ責務の関数 | `grep -rn "casefold\|unicodedata\|isreserved" src/ndf` | 無い（`casefold` は `mvv_gate`・`mvv_decide` で別の用途の文字列の比較に使うだけ、`unicodedata` は表示幅の計算だけ）。新設する |
 
 ### 単体テストの観点
@@ -206,12 +234,12 @@ plugins/ndf/src/ndf/domains/crossreview/fixer.py … 修正担当の起動指示
 | `term_filename` | 日本語の語・`step / alive / worker / attention`・`%` を含む語が往復する（`name_to_term` で元に戻る） | 255 バイトちょうどと 256 バイト・`NUL`・`nul .txt`・`COM¹`・先頭と末尾の `.`・末尾の空白・U+200D を含む語 | 256 バイトで `name_too_long`・空文字 |
 | `read` | 小さな本体（コンテキスト 2・語 3）が辞書になり、並びが昇順。`README.md` だけの本体が空の辞書になる | `index` のコンテキスト・語 0 件のコンテキスト・NFD の名前 | 上の表の 1〜6 の各行。`A.json` と `%41.json` が `invalid_file`。`ΐ` と `Ϊ́` が `name_collision`。`API` と `api` が `duplicate`。シンボリックリンクが `outside_repo`。複数の違反が `items` に全件並び、`outside_repo` と `duplicate` が混ざると各項目がそれぞれの `reason` を持ち、例外全体の `reason` が `mixed`。生きていない pid の一時ファイルを飛ばして読める |
 | `write_terms` | 新しい語が足され、読み戻すと等しい。既存の語の意味だけを直せる（自分自身を重なりに数えない）。同じコンテキストの 3 語をまとめて書くと、`os.scandir` の呼び出しが 1 回（`os.scandir` を数える差し替えで確かめる） | 項目のすべてを持つ語・未知の項目を持つ語（落とさない）。`term_filename` が 255 バイトちょうどの名前を返す語を、新しく足すことも既存の語として書き直すこともでき、読み戻すと等しい。NFD の名前で保存された語ファイルを書き直すと、同じ NFD の名前のファイルが変わり、NFC の名前のファイルが増えず、返すパスが NFD の名前になる。`api.json` だけがある所へ `API` を書く（パスの存在の確かめでは当たるが、実際の名前が完全に一致しないので `duplicate` で止まり、`api.json` の中身が変わらない） | 重なる語・コンテキストが無い・外を指すパス。2 語目の一時ファイルへの書き込みを失敗させると、1 語目も書かれず、一時ファイルが残らず `read` が通る |
-| `replace_files` | 既存のファイルを 0640 にしておいて置き換えると、置き換えた後も 0640。新しいファイルは umask に従う権限。`private=True` では 0600。既存のファイルのグループを、実行中の利用者が属する別のグループにしておくと、置き換えた後もそのグループ。`_copy_access` の差し替えに、元の ACL のバイト列を渡すと、一時ファイルへ同じバイト列が渡り、本文の書き込みより前に呼ばれる | `os.getxattr` の差し替えが「元に ACL が無く、一時ファイルには引き継いだ ACL がある」を返すと、`os.removexattr` が一時ファイルに対して呼ばれる | 2 件目の `os.replace` を差し替えて失敗させると、1 件目は新しく、2 件目は元のまま、一時ファイルが 1 つも残らず、`ReplaceError` の `replaced` に 1 件目、`failed` に 2 件目が入る。2 件目の `os.chown` か `_copy_access` を差し替えて失敗させると（関数を読み込めない環境を含む）、どちらの書く先も元のまま、一時ファイルが残らず、`OSError` が出る。`expected` を渡し、1 件目の名前を変えた後で 2 件目の書く先を別の本文に書き換える差し替えを入れると、2 件目はその本文のまま残り、一時ファイルが残らず、`ReplaceError`（`changed`）の `failed` に 2 件目が入る |
+| `replace_files` | 既存のファイルを 0640 にしておいて置き換えると、置き換えた後も 0640。新しいファイルは umask に従う権限。`private=True` では 0600。既存のファイルのグループを、実行中の利用者が属する別のグループにしておくと、置き換えた後もそのグループ。`copy_access` の差し替えに、元の ACL のバイト列を渡すと、一時ファイルへ同じバイト列が渡り、本文の書き込みより前に呼ばれる | `os.getxattr` の差し替えが「元に ACL が無く、一時ファイルには引き継いだ ACL がある」を返すと、`os.removexattr` が一時ファイルに対して呼ばれる | 2 件目の `os.replace` を差し替えて失敗させると、1 件目は新しく、2 件目は元のまま、一時ファイルが 1 つも残らず、`ReplaceError` の `replaced` に 1 件目、`failed` に 2 件目が入る。2 件目の `os.chown` か `copy_access` を差し替えて失敗させると（関数を読み込めない環境を含む）、どちらの書く先も元のまま、一時ファイルが残らず、`OSError` が出る。`expected` を渡し、1 件目の名前を変えた後で 2 件目の書く先を別の本文に書き換える差し替えを入れると、2 件目はその本文のまま残り、一時ファイルが残らず、`ReplaceError`（`changed`）の `failed` に 2 件目が入る |
 | `build_tree` | `format_term` と同じ本文になる。`README.md` を含む | 重複 0 件の 1,301 語相当 | 3 組の重複・重なり・規則違反の id がすべて `items` に出る |
 | `safe_path`・`check_separate` | 内側のパスを返す。重ならないパスを通す | 本体が `.ndf/glossary-doc` の中と、その外側 | `..`・シンボリックリンク・絶対パス・重なり |
 | `is_legacy` | `format` 無し・`json` が True、`json-files` が False | — | `yaml` で `StoreError` |
-| `tree_digest` | 同じ内容で同じ値、1 バイト違うと違う値 | 空の本体。本体のディレクトリに旧い本体（`glossary.json`）と旧い表（`<id>.md`）があってもなくても同じ値 | — |
-| `is_temp`・`sweep_temps` | `_pid_state` が `dead` を返す pid の一時ファイルだけが消える | 自分の pid・`alive` の pid・`unknown` の pid の一時ファイルは残る。Windows の経路の差し替えで、`OpenProcess` が `ERROR_INVALID_PARAMETER` なら `dead`、`ERROR_ACCESS_DENIED` なら `unknown`、終了コードが `STILL_ACTIVE` なら `alive` になり、`os.kill` が呼ばれない | 一時ファイルの形でない名前は消さない |
+| `tree_digest` | 同じ内容で同じ値、1 バイト違うと違う値 | 空の本体。本体のディレクトリに旧い本体（`glossary.json`）と旧い表（`<id>.md`）があってもなくても同じ値。対象外の名前のリンクがあっても同じ値 | 対象のファイルかその親のディレクトリがリンクなら、列挙の後で替わった場合も `outside_repo` |
+| `is_temp`・`sweep_temps` | 強制終了した書き込みの記録に載り、実体が一致する一時ファイルだけが消え、記録も消える | 別の起動・別のコンテナの記録でも、ロックを取れれば消える。同じ範囲の記録では、`_pid_state` が `alive`・`unknown` で、起動の時刻が記録と同じなら残り、違えば（pid の再利用）消える。別のディレクトリへ移った同じ番号のもの、作成時刻が違うもの・無いもの、ほかの利用者が名前を変えられるディレクトリ（sticky ビットの無い 0777）のもの、記録の置き場がほかの利用者にも書けるときは残る。読む権限の無い一時ファイルは消える。いくつのディレクトリを渡しても、記録の一覧は 1 度だけ読む。番号を書く前に止まった一時ファイルは、空でも中身があっても残り、記録は 30 日を過ぎてから消える。macOS のディレクトリは、空・中にファイルがある・外にも名前を付けた後のどの時点で止まっても消える。始まったばかりの書き込みのロック（記録がまだ無いもの）は取らずに残し、30 日を過ぎたら消す。`own/` をほかの書き込みが先に作っていても止まらない。Windows の経路の差し替えでは、記録を作らず、何も消さない | 一時ファイルの形でない名前、記録に無いファイル、同じ名前で実体が替わったファイル、ロックを持つ書き手のファイルは消さない |
 
 ## 文書の作成（`glossary.py`・`glossary_decide.py`）
 
@@ -270,7 +298,7 @@ plugins/ndf/src/ndf/domains/crossreview/fixer.py … 修正担当の起動指示
 | --- | --- | --- | --- |
 | `layout` | 新しい形の設定から、固定の文書のパスを返す。`max_lines` を持つ設定と持たない設定 | `max_lines` が上限の方針 `glossary.max-lines` の既定値と同じ | 旧い形で `legacy_format`・`yaml` で止まる。`.ndf/glossary.json` がリポジトリの外を指すシンボリックリンクなら `outside_repo`。設定を読む関数（今の `glossary._read_json`）を、呼ばれたら失敗する差し替えに替えて、`outside_repo` で止まり、差し替えが 1 回も呼ばれないことで、開く前に拒んだことを確かめる（停止の結果を比べるだけでは、先に開こうとして権限エラーを受けた実装と区別できない） |
 | `legacy_layout` | `document_dir` がある設定とない設定（`docs/glossary.md` から `docs/glossary`） | 拡張子の無い `document` | — |
-| `doc_dir_items` | マーカーのあるファイルだけなら空。保存先が無くても空 | `.gitignore` と `split.json` のマーカーの形（設計書の「文書の保存先に置くもの」の表）。中身の空な一時ファイル（`.tmp-<pid>-<乱数>.tmp`）は数えない。`allow` の本文と完全に一致するマーカーの無いファイルは数えない | マーカーの無い md・マーカーの無い `.gitignore`・マーカーの無い JSON。`allow` のパスでも 1 バイト違えば数える |
+| `doc_dir_items` | マーカーのあるファイルだけなら空。保存先が無くても空 | `.gitignore` と `split.json` のマーカーの形（設計書の「文書の保存先に置くもの」の表）。中身の空な一時ファイル（`temp_name` が作る名前）は数えない。`allow` の本文と完全に一致するマーカーの無いファイルは数えない | マーカーの無い md・マーカーの無い `.gitignore`・マーカーの無い JSON。`allow` のパスでも 1 バイト違えば数える |
 | `render` | `.gitignore`・索引・表ができ、`git status --porcelain` が空。2 回目は空の返り | id が `index` のコンテキスト・上限ちょうどの行数（マーカーの 1 行を数えないので通る） | マーカーの無いファイルで何も書かない。上限超過で何も書かない。消えたコンテキストの表だけが消える。`--check` は利用者のファイルがあっても通る |
 | `render_files` | `mark` を渡すと各ファイルの 1 行目に置く。渡さなければ今の本文と同じ | — | 上限超過で `RenderError` |
 
@@ -306,7 +334,7 @@ plugins/ndf/src/ndf/domains/crossreview/fixer.py … 修正担当の起動指示
   - 副作用: 手順 4〜7 の書き込みと削除。`.ndf/glossary-doc/.gitignore`・`split.json`・`split.log` を書く
 - 進行の記録は 2 つのファイルに分ける（この節と下の表で「記録」と書くときは、`split.json` と `split.log` の両方を指す。記録を消すときは両方を消す）。ファイルごとの操作を 1 つの JSON に積んで毎回書き直すと、移すファイルの数 n に対して書き直す項目の数が n² に比例して増える（このリポジトリの約 1,330 ファイルでは、手順 4 だけで約 1,330 回の書き直しと、累計約 88 万件の項目の書き出しになる）。ファイルごとの操作は 1 行ずつ追記する形にし、追記 1 回あたりの書き出しを 1 件に保つ
   - `split.json`（`_record` が書く。`replace_files(private=True)` で書き直す）: `written_by`（`ndf records glossary split`）・`source`（旧い本体のパス）・`to`・`old_sha256`・`new_digest`（手順 4 の後）・`done`（終えた手順の番号の配列）・`kept_modified`（手順 5 で残した旧い文書のパス）・`planned`（手順 4 で初めて書く前に、その時の旧い本体から `build_tree` で求めた、移行先に置く予定のファイルの相対パスの並び。一度書いたら、記録を消すまで書き換えない）。書き直すのは手順の区切りだけで、1 回の実行で 10 回に満たない
-  - `split.log`（`_log` が追記する。初めて作るときは、1 行目を書く前に `replace_files` の `private=True` と同じ `_make_private` で作成者だけが読める状態にする）: JSON Lines。1 行目はマーカー `{"written_by": "ndf records glossary split"}`。2 行目から、ファイルを 1 つ変える **前に** 1 行を追記し、`flush` と `os.fsync` をしてから変える。行は次の 2 種類である
+  - `split.log`（`_log` が追記する）: JSON Lines。`split.log` が無ければ、作成時から作成者だけが開ける方法で新規作成してから、マーカーの行と記録を追記する。作り方は上の「作成者だけが開ける一時ファイル」と同じで、`WriteLog.create(dest, restricted=True)` で一時ファイルを作り、マーカーの行を書いて `os.fsync` してから、`os.link` で `split.log` の名前を付け、一時ファイルの名前を消す（`spec.lock` の作り方と同じ）。ふつうの権限で作ってから `make_private` で絞る方法は使わない。絞る前にファイルを開いた共同作業者が、後から追記される旧い文書の本文を読めるためである。再開して既にある `split.log` に追記するときも、開いた記録の実体が通常ファイルで、所有者とアクセス権が作成者だけに限られていることを確かめる。確かめられなければ、本文を追記せずに止まる。広い権限で残った記録に追記すると、共同作業者が移行前の文書の本文を読めるためである。1 行目はマーカー `{"written_by": "ndf records glossary split"}`。2 行目から、ファイルを 1 つ変える **前に** 1 行を追記し、`flush` と `os.fsync` をしてから変える。行は次の 2 種類である
     - `{"op": "written", "path", "sha256"}`: 手順 4 で移行先へ移すファイル。移す前に書くので、移した直後に止まっても、移したファイルが記録から漏れない
     - `{"op": "tidied", "path", "text"}`: 手順 5 で消すか案内文書に置き換える旧い文書と、変える前の本文。手順 5 の途中で表を消した直後に止まっても、そのパスが記録に残る。打ち直した実行は、表が無いので「済んだもの」として飛ばすが、記録には残っているので戻せる
   - `split.log` の最後の行が途中で切れていれば（追記の途中で止まった）、その行は読まない。行を書き終える前にファイルは変えていないので、読まなくても戻し漏れは無い
@@ -578,7 +606,7 @@ Git の起動は、`git log -1` と `git status` の 2 回に、`--include` の�
 1. `.ndf/glossary-doc/` を `safe_path` で確かめる。無ければ作る
 2. `doc_dir_items` で、マーカーの無いファイルが無いことを確かめる。あれば何も書かずに `not_generated` で止まる。利用者が `.ndf/glossary-doc/.gitignore` や `spec.lock` を手で置いていれば、ここで止まり、そのファイルを書き換えない
 3. `.gitignore` が無ければ書く（`render` と同じ本文）。ロックのファイルと記録を作るより前に書くので、新しいクローンで初めて確定仕様化を打っても、ロックのファイルと記録はコミットにも `git status` にも出ない
-4. ロックのファイル `.ndf/glossary-doc/spec.lock` を `safe_path` で確かめる。無ければ、マーカーを書き終えたファイルとして作る。`replace_files` と同じ名前の形（`is_temp` に当たる）の一時ファイルを `O_CREAT | O_EXCL` で作り、マーカーの 1 行（`ndf records spec`）を書いて `os.fsync` してから、`os.link` で `spec.lock` の名前を付け、一時ファイルの名前を消す。`os.link` は、同じ名前が既にあれば失敗して上書きしないので、2 つのプロセスが同時に作っても、先に名前を付けた 1 つだけが残る（失敗した側は一時ファイルを消して、残ったファイルを使う）。固定の名前で見えるファイルは、いつもマーカーを持つ。名前を付ける前に中断した一時ファイルは、`doc_dir_items` が数えず、次の確定仕様化の `sweep_temps` が消す
+4. ロックのファイル `.ndf/glossary-doc/spec.lock` を `safe_path` で確かめる。無ければ、マーカーを書き終えたファイルとして作る。`WriteLog` の `create` で一時ファイルを作り、マーカーの 1 行（`ndf records spec`）を書いて `os.fsync` してから、`os.link` で `spec.lock` の名前を付け、一時ファイルの名前を消す。`os.link` は、同じ名前が既にあれば失敗して上書きしないので、2 つのプロセスが同時に作っても、先に名前を付けた 1 つだけが残る（失敗した側は一時ファイルを消して、残ったファイルを使う）。固定の名前で見えるファイルは、いつもマーカーを持つ。名前を付ける前に中断した一時ファイルは、`doc_dir_items` が数えず、Linux と macOS では次の確定仕様化の `sweep_temps` が消す
 5. `spec.lock` を開く直前に、シンボリックリンクでない通常のファイルで、1 行目がマーカーであることを確かめる（2 で確かめ済みだが、2 との間に置き換えられていないかを、もう一度見る）。マーカーが無ければ利用者のファイルとして `not_generated` で止まる
 6. ロックのファイルを、作らず切り詰めずに開く（`os.open(O_RDWR)`。`O_CREAT` と `O_TRUNC` を付けない。POSIX では `O_NOFOLLOW` も付ける）。開いた後にロックを取る。ロックの対象のファイルを開いた後で書き換えたり差し替えたりしない
 
