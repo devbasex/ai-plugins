@@ -78,7 +78,9 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setattr(uv_share.places, "prepare", prepare)
     monkeypatch.setattr(uv_share.shutil, "which", lambda name: "/usr/bin/uv" if fake.uv else None)
     monkeypatch.setattr(uv_share, "sync_args", lambda cwd: fake.args if fake.args is not None else ())
-    monkeypatch.delenv("UV_PROJECT_ENVIRONMENT", raising=False)
+    for name in ("UV_PROJECT_ENVIRONMENT", "UV_PYTHON", "UV_LINK_MODE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     return fake
 
 
@@ -94,7 +96,7 @@ def test_share_deps_runs_uv_sync_frozen_in_worktree_root(env):
     got = uv_share.share_deps(env.wt, run)
     assert got.result == uv_share.PREPARED
     (sync,) = run.syncs()
-    assert sync.cmd == ["uv", "sync", "--frozen", "--project", str(env.wt), "--no-build", "--no-install-local"]
+    assert sync.cmd == ["uv", "sync", "--frozen", "--project", str(env.wt), "--no-build", "--no-install-local", "--no-python-downloads"]
     assert sync.cwd == env.wt
     assert got.warning() is None
 
@@ -106,14 +108,45 @@ def test_share_deps_appends_configured_args_after_frozen_in_order(env):
     assert run.syncs()[0].cmd[-2:] == ["--all-extras", "--group=lint"]
 
 
-def test_share_deps_drops_uv_project_environment_and_keeps_default_cache(env, monkeypatch):
+def test_share_deps_pins_project_environment_to_its_venv_and_keeps_default_cache(env, monkeypatch):
+    # 上位のワークスペースの中でも、作った .venv の絶対パスへ固定して上位の .venv を書き換えない
     monkeypatch.setenv("UV_PROJECT_ENVIRONMENT", "/elsewhere/venv")
+    monkeypatch.setenv("UV_WORKING_DIR", "/elsewhere")
+    monkeypatch.setenv("VIRTUAL_ENV", "/elsewhere/venv")
     monkeypatch.delenv("UV_CACHE_DIR", raising=False)
     run = FakeRun(cache=_cache(env))
     uv_share.share_deps(env.wt, run)
     sync_env = run.syncs()[0].env
-    assert "UV_PROJECT_ENVIRONMENT" not in sync_env
+    assert sync_env["UV_PROJECT_ENVIRONMENT"] == str((env.wt / ".venv").absolute())
+    assert "UV_WORKING_DIR" not in sync_env
+    assert "VIRTUAL_ENV" not in sync_env
     assert "UV_CACHE_DIR" not in sync_env
+
+
+def test_share_deps_passes_python_version_from_python_version_file(env):
+    (env.wt / ".python-version").write_text("# comment\n3.12\n", encoding="utf-8")
+    run = FakeRun(cache=_cache(env))
+    uv_share.share_deps(env.wt, run)
+    cmd = run.syncs()[0].cmd
+    assert cmd[cmd.index("--python") + 1] == "3.12"
+
+
+@pytest.mark.parametrize("body", ["./tools/python\n", "/usr/bin/python3\n", "python3\n"])
+def test_share_deps_skips_when_python_version_is_not_a_version(env, body):
+    (env.wt / ".python-version").write_text(body, encoding="utf-8")
+    run = FakeRun(cache=_cache(env))
+    got = uv_share.share_deps(env.wt, run)
+    assert got.result == uv_share.SKIPPED
+    assert got.warning()
+    assert run.calls == []
+
+
+def test_share_deps_leaves_python_choice_to_uv_python_set_by_user(env, monkeypatch):
+    (env.wt / ".python-version").write_text("./tools/python\n", encoding="utf-8")
+    monkeypatch.setenv("UV_PYTHON", "3.13")
+    run = FakeRun(cache=_cache(env))
+    assert uv_share.share_deps(env.wt, run).result == uv_share.PREPARED
+    assert "--python" not in run.syncs()[0].cmd
 
 
 def test_share_deps_pins_the_sync_target_to_the_worktree_on_the_command_line(env, monkeypatch):
@@ -158,21 +191,49 @@ def test_share_deps_resolves_and_prepares_ndf_cache_without_migrating(env):
     assert env.resolved and all(kw == {"migrate": False} for kw in env.resolved)
 
 
-def test_share_deps_skips_and_warns_when_uv_copied_files_instead_of_linking(env, monkeypatch):
+class Copying(FakeRun):
+    """`uv sync` でリンク数 1 のファイルを入れる。"""
+
+    def __init__(self, site, **kwargs):
+        super().__init__(**kwargs)
+        self.site = site
+
+    def __call__(self, cmd, **kwargs):
+        if list(cmd)[:2] == ["uv", "sync"]:
+            (self.site / "six-1.0.dist-info").mkdir(parents=True)
+            (self.site / "six.py").write_text("x", encoding="utf-8")
+        return super().__call__(cmd, **kwargs)
+
+
+@pytest.mark.parametrize("how", ["env", "user-config", "project-config"])
+def test_share_deps_skips_and_warns_when_link_mode_copy_is_set(env, monkeypatch, tmp_path, how):
+    if how == "env":
+        monkeypatch.setenv("UV_LINK_MODE", "copy")
+    elif how == "user-config":
+        (tmp_path / "config" / "uv").mkdir(parents=True)
+        (tmp_path / "config" / "uv" / "uv.toml").write_text('link-mode = "copy"\n', encoding="utf-8")
+    else:
+        (env.wt / "uv.toml").write_text('link-mode = "copy"\n', encoding="utf-8")
+    site = env.wt / ".venv" / "lib" / "python3.13" / "site-packages"
+    got = uv_share.share_deps(env.wt, Copying(site, cache=_cache(env)))
+    assert got.result == uv_share.SKIPPED
+    assert "copy" in got.warning()
+    assert (site / "six.py").exists()
+
+
+def test_share_deps_prepared_without_warning_when_clone_leaves_link_count_one(env, monkeypatch):
+    # uv の既定は Linux でも clone で、コピーオンライトの複製はリンク数 1 のまま共有する
     monkeypatch.setattr(uv_share.sys, "platform", "linux")
     site = env.wt / ".venv" / "lib" / "python3.13" / "site-packages"
+    got = uv_share.share_deps(env.wt, Copying(site, cache=_cache(env)))
+    assert got.result == uv_share.PREPARED
+    assert got.warning() is None
 
-    class Copying(FakeRun):
-        def __call__(self, cmd, **kwargs):
-            if list(cmd)[:2] == ["uv", "sync"]:
-                (site / "six-1.0.dist-info").mkdir(parents=True)
-                (site / "six.py").write_text("x", encoding="utf-8")
-            return super().__call__(cmd, **kwargs)
 
-    got = uv_share.share_deps(env.wt, Copying(cache=_cache(env)))
-    assert got.result == uv_share.SKIPPED
-    assert "link-mode" in got.warning()
-    assert (site / "six.py").exists()
+def test_share_deps_skips_when_hardlink_mode_fell_back_to_copy(env, monkeypatch):
+    monkeypatch.setenv("UV_LINK_MODE", "hardlink")
+    site = env.wt / ".venv" / "lib" / "python3.13" / "site-packages"
+    assert uv_share.share_deps(env.wt, Copying(site, cache=_cache(env))).result == uv_share.SKIPPED
 
 
 def test_share_deps_prepared_when_installed_files_are_hard_links(env, tmp_path):
@@ -341,6 +402,16 @@ def test_choose_cache_other_default_and_same_ndf_cache_passes_env(env):
 
 def test_choose_cache_tries_ndf_cache_when_uv_cache_dir_fails(env):
     assert uv_share.choose_cache(env.wt, FakeRun(cache=_done(code=2))) == (env.ndf_cache, True, "")
+
+
+def test_share_deps_does_not_start_sync_when_cache_query_used_up_the_time(env):
+    run = FakeRun(cache=subprocess.TimeoutExpired(["uv", "cache", "dir"], 600))
+    got = uv_share.share_deps(env.wt, run)
+    assert got.result == uv_share.SKIPPED
+    assert got.warning()
+    assert run.syncs() == []
+    assert env.resolved == []
+    assert not (env.wt / ".venv").exists()
 
 
 def test_choose_cache_tries_ndf_cache_when_uv_cache_dir_cannot_start(env):

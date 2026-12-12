@@ -326,7 +326,7 @@ worktree の用意（書き込みの案内・メインディレクトリの追�
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
-| `deps`（メインディレクトリから読む） | object | — | — | 任意 | 依存の用意。worktree を作った直後に copy_from_main・copy_as_real・run の順に行う。無いか空なら何もしない。uv.lock があるリポジトリでは、これとは別に NDF が uv sync --frozen を 1 回打ち、worktree の .venv を uv のキャッシュからのリンクで作る（依存物の共有）。既定で入らない extras と groups は uv_sync_args で選ぶ（例: {"uv_sync_args": ["--all-extras", "--group=lint"]}）。個人設定からは反映しない |
+| `deps`（メインディレクトリから読む） | object | — | — | 任意 | 依存の用意。worktree を作った直後に copy_from_main・copy_as_real・run の順に行う。無いか空なら何もしない。uv.lock がある場合は、これとは別に、NDF が worktree と同じファイルシステムで使えるキャッシュを確かめ、条件が合えば worktree の .venv にロックファイルの依存物を準備する（依存物の共有）。プロジェクト自身と手元のパスの依存は、後でテストのコマンドが入れる。共有できない場合も worktree の作成は続く。既定で入らない extras と groups は uv_sync_args で選ぶ（例: {"uv_sync_args": ["--all-extras", "--group=lint"]}）。個人設定からは反映しない |
 | `disk`（メインディレクトリから読む） | disk | — | — | 任意 | disk.free_floor_gib に空きの下限を GiB で指定する。worktree またはローカル DB の保存先で空きが下限を下回ると、新規の worktree 作成とレーンの新規起動を止める。レーンの再開では確かめない。0 を指定すると空きの確認を無効にできる。無ければ既定（ファイルシステムの大きさの 10% を 5 GiB 以上・20 GiB 以下に収めた値）を使う。値の形が違えば既定に置き換えずに止める |
 | `follow_branch`（メインディレクトリから読む） | boolean | `false` | — | 任意 | true のときだけ、セッション開始 hook がメインディレクトリのブランチを稼働中のworktree（1 つだけのとき）か、ブランチ戦略の設定の branches.base が指すコミットへ detached HEAD で追従させる。既定ではメインディレクトリの HEAD を動かさない。真偽値以外は false と同じ |
 | `guard`（メインディレクトリから読む） | object | — | — | 任意 | メインディレクトリでの編集の案内（guard）。allow_paths は案内を出さないパス |

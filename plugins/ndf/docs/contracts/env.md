@@ -150,7 +150,9 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `TMPDIR` | user | path | — | 一時ファイルの置き先。届け先の結果を読むコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `TZ` | user | string | — | 利用者のタイムゾーン。届け先の結果を読むコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
 | `USER` | user | string | — | 利用者の名前。cross-review のラウンドテストのコマンドへそのまま渡す。無ければ渡さない | 内部（予告なく変えてよい） |
+| `UV_LINK_MODE` | user | string | — | uv がキャッシュから依存物を入れる方式（clone・hardlink・symlink・copy）。依存物の共有（#5008）が、共有できたかを確かめるときに読む。無ければ uv の設定ファイルの link-mode、それも無ければ uv の既定 | 内部（予告なく変えてよい） |
 | `UV_PROJECT_ENVIRONMENT` | ndf | path | — | bin/ndf が NDF の依存の環境（<キャッシュ>/ndf/venv/<バージョン>）を指して uv へ渡す。中継が起動するセッションへ渡すと、セッションの中の uv run が NDF の環境を書き換えるため渡さない | 内部（予告なく変えてよい） |
+| `UV_PYTHON` | user | string | — | uv が使う Python の指定。あれば依存物の共有（#5008）は .python-version を読まず、--python を渡さない（uv はこの値を .python-version より先に使う） | 内部（予告なく変えてよい） |
 | `UV_RUN_RECURSION_DEPTH` | runtime | integer | — | uv run が入れ子の深さとして入れる。中継が起動するセッションへ渡すと、セッションの中の uv run の深さを誤って数えるため渡さない | 内部（予告なく変えてよい） |
 | `VIRTUAL_ENV` | runtime | path | — | uv run が NDF の依存の環境を指して入れる。中継が起動するセッションへ渡すと、セッションの中の uv と python が NDF の環境を使うため渡さない | 内部（予告なく変えてよい） |
 | `VSCODE_GIT_ASKPASS_EXTRA_ARGS` | user | string | — | VS Code の git 認証の部品。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
