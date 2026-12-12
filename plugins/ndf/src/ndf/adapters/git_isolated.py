@@ -65,3 +65,8 @@ def linked_env(git_dir: Path, name: str, tree: Path) -> dict[str, str]:
         "GIT_WORK_TREE": str(tree),
         "GIT_INDEX_FILE": str(admin / "index"),
     }
+
+
+def object_store_env(objects: Path, alternates: Path) -> dict[str, str]:
+    """オブジェクトを `objects` へ書き、`alternates` のオブジェクトは読むだけにする git の環境変数。"""
+    return {"GIT_OBJECT_DIRECTORY": str(objects), "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(alternates)}

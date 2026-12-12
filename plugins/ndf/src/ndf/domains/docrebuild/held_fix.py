@@ -1,4 +1,4 @@
-"""欠けで止まる確認の記録と詳細のファイルを、NDF の状態の保存先に置く（#5392 の決定 1 の手順 1・決定 2・決定 4）。
+"""欠けで止まる確認の記録と詳細のファイルを NDF の状態の保存先に置き、直しを公開する前に検査する（#5392 の決定 1 の手順 1・2、決定 2・4）。
 
 利用者もファイルを置ける確認の `--state-dir` には置かない。NDF だけが書く場所に置くので、その中のファイルは NDF が作ったものとして
 書き直し、消してよい（承認資料のコピー（`reading-materials`）と同じ）。PR とゲートごとのディレクトリに分け、今の確認に関係するものだけを開く。
@@ -9,18 +9,27 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import os
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass
+import tempfile
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Any, NamedTuple, Optional
 
+from ndf.adapters import git
+from ndf.adapters.git_isolated import object_store_env
 from ndf.contracts import facts, worker_paths
 from ndf.domains.docrebuild import drive
+from ndf.domains.docrebuild.identifiers import new_identifiers
 from ndf.progress.gate import records
 
 RECORD, OUTSIDE = "reading-hold", "reading-outside"
+# 公開前の検査で保留にした種類（`Hold.kind`）
+MASKED, NEW_IDENTIFIER = "masked", "new_identifier"
+# CRLF の無い文書の中身も変えうる Git 属性。ほかの属性と設定（`text`・`eol`・`core.autocrlf`）は CRLF を LF にするだけである
+_REWRITING = frozenset(("filter", "ident", "working-tree-encoding"))
 
 
 class HeldScope(NamedTuple):
@@ -247,3 +256,126 @@ def outside_ref(scope: HeldScope, worktree: str) -> Optional[Outside]:
     確認の id は詳細のファイル自身から読む（確認の記録を書けずに止まった回でも、書いた確認を指す）。"""
     found = (_read_outside(scope, check) for check in reversed(_held_checks(OUTSIDE, scope)))
     return next((f for f in found if f is not None and f.worktree == worktree), None)
+
+
+def _regular_bytes(root: worker_paths.WorkDir, path: str) -> bytes:
+    """作業場所の根 `root` からの相対パス `path` の中身。途中のディレクトリも末尾もリンクをたどらず、通常のファイルだけを読む。
+
+    確認の途中で候補か親のディレクトリがリンクに差し替わっても、作業場所の外のファイルを読まない。例外の文は絶対パスを持たない。"""
+    *parents, name = PurePosixPath(path).parts
+    try:
+        with contextlib.ExitStack() as stack:
+            wd = root
+            for parent in parents:
+                wd = stack.enter_context(worker_paths.open_existing_subdir(wd, parent))
+            data = worker_paths.read_bytes(wd, name)
+    except (worker_paths.EntryError, OSError) as exc:
+        kind = exc.kind if isinstance(exc, worker_paths.EntryUnsafe) else type(exc).__name__
+        raise drive.Precondition(f"公開前の検査にかける文書を、作業場所の中の通常のファイルとして読めない: {path}（{kind}）") from None
+    if data is None:
+        raise drive.Precondition(f"公開前の検査にかける文書が無い: {path}")
+    return data
+
+
+def _lf(data: bytes) -> bytes:
+    return data.replace(b"\r\n", b"\n")
+
+
+def _held_by_checks(
+    contents: Mapping[str, bytes], before: Mapping[str, Optional[bytes]], known: Sequence[str], guard: Callable[[Sequence[str]], list[str]]
+) -> Optional[Hold]:
+    """候補の中身 `contents` を 2 つの検査に通す。`before` はパスごとの head の中身（無ければ None）。当たれば保留。
+
+    伏せる値は中身の全体を、新しい識別子は head に無い行を調べる。"""
+    texts = [data.decode("utf-8", "replace") for data in contents.values()]
+    masked = tuple(path for path, text, safe in zip(contents, texts, guard(texts), strict=True) if safe != text)
+    if masked:
+        return Hold(MASKED, masked)
+    hits = []
+    for path, text in zip(contents, texts, strict=True):
+        had = set((before[path] or b"").decode("utf-8", "replace").splitlines())
+        if new_identifiers([line for line in text.splitlines() if line not in had], known):
+            hits.append(path)
+    return Hold(NEW_IDENTIFIER, tuple(hits)) if hits else None
+
+
+def _written_files(directory: Path, contents: Iterable[bytes]) -> list[str]:
+    """`contents` を `directory`（作る）の下のファイルへ順に書き、その絶対パスを返す。"""
+    directory.mkdir()
+    paths = []
+    for i, data in enumerate(contents):
+        (directory / str(i)).write_bytes(data)
+        paths.append(str(directory / str(i)))
+    return paths
+
+
+def _unconverted_id(data: bytes, like: str) -> str:
+    """変換せずに `data` を blob にしたときの id。`like` と同じ長さのハッシュ（SHA-1 か SHA-256）で求める。"""
+    algorithm = hashlib.sha256 if len(like) == 64 else hashlib.sha1
+    return algorithm(b"blob %d\0" % len(data) + data, usedforsecurity=False).hexdigest()
+
+
+def _converted(top: git.Git, shared: Path, tmp: Path, raw: Mapping[str, bytes]) -> dict[str, tuple[str, bytes]]:
+    """`git add` の変換で中身が変わる文書の、変換後の（blob の id、中身）。blob は `tmp` の下の一時のオブジェクトストアに作る。
+
+    変換は、属性を引くパスを添えて 1 件ずつ当てる（別のパスへ写してまとめると、写し先のパスに当たる属性が効く）。git の起動を減らす
+    ため、CRLF の無い文書が 2 件以上あれば属性を 1 回で読み、変換しても変わらない文書を省く。1 件なら、読む代わりに変換する。"""
+    plain = [path for path, data in raw.items() if b"\r\n" not in data]
+    if len(plain) > 1:
+        same = {path for path, names in drive.attributes(top, plain).items() if not names & _REWRITING}
+        raw = {path: data for path, data in raw.items() if path not in same}
+    if not raw:
+        return {}
+    objects = tmp / "objects"
+    objects.mkdir()
+    env = object_store_env(objects, shared.resolve())
+    isolated = replace(top, env=env if top.env is None else {**top.env, **env})
+    ids = {path: drive.converted_blob(isolated, path, data) for path, data in raw.items()}
+    ids = {path: blob for path, blob in ids.items() if blob != _unconverted_id(raw[path], blob)}
+    if not ids:
+        return {}
+    made = {path: (blob, data) for (path, blob), data in zip(ids.items(), isolated.blobs(*ids.values()), strict=True) if data is not None}
+    if len(made) != len(ids):
+        raise drive.Precondition("検査する中身を一時のオブジェクトストアから読めない")
+    return made
+
+
+def public_check(
+    g: git.Git,
+    scratch: Path,
+    candidates: Sequence[str],
+    head: str,
+    known: Sequence[str],
+    guard: Callable[[Sequence[str]], list[str]],
+) -> tuple[dict[str, str], Optional[Hold]]:
+    """候補の今の中身を、公開してよいか検査する。通れば（パスごとの blob、None）、保留なら（空、保留）。
+
+    作業ファイルは 1 回だけ、リンクをたどらずに読み、そのバイト列を先に検査する。clean フィルタには、Git LFS のように中身を別の
+    ストアへ写してポインタを返すものがあり、フィルタを起動した後では、写った中身を検査も隔離もできないためである。通ったら、同じ
+    バイト列に通常の `git add` と同じ変換（clean フィルタ・改行・属性）を当て（`_converted`）、中身が変わった文書は変換後も検査する。共有のストアへ書くのは通った後だけである（保留した値を、作業場所の外に残さない）。
+    """
+    if not candidates:
+        return {}, None
+    if any("\n" in path for path in candidates):
+        raise drive.Precondition("改行を含む名前の文書は、公開前の検査にかけられない")
+    found = g.run("rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "objects")
+    root, shared = (Path(line) for line in found.removesuffix("\n").rsplit("\n", 1))
+    top = replace(g, cwd=root)
+    with worker_paths.open_resolved(root) as wd:
+        raw = {path: _regular_bytes(wd, path) for path in candidates}
+    before = dict(zip(candidates, top.blobs(*(f"{head}:{path}" for path in candidates)), strict=True))
+    hold = _held_by_checks({path: _lf(data) for path, data in raw.items()}, before, known, guard)
+    if hold is not None:
+        return {}, hold
+    scratch.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="public-check-", dir=scratch.resolve()) as tmp:
+        made = _converted(top, shared, Path(tmp), raw)
+        changed = {path: data for path, (_, data) in made.items() if _lf(data) != _lf(raw[path])}
+        hold = _held_by_checks(changed, before, known, guard) if changed else None
+        if hold is not None:
+            return {}, hold
+        contents = [made[path][1] if path in made else data for path, data in raw.items()]
+        ids = dict(zip(raw, drive.written_blobs(top, _written_files(Path(tmp, "files"), contents), "--no-filters"), strict=True))
+        if any(ids[path] != blob for path, (blob, _) in made.items()):
+            raise drive.Precondition("検査した中身と同じ blob を書けなかった。もう一度打つ")
+        return ids, None

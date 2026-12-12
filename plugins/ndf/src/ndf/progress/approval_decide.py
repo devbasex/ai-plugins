@@ -13,7 +13,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.core import merge_approval
 from ndf.progress import invoke, model, stages
-from ndf.progress.folding import step_progress
+from ndf.progress.folding import DESIGN_GATE, step_progress
 from ndf.progress.run_view import (
     ANSWERED,
     APPROVAL_POSTING,
@@ -29,9 +29,6 @@ from ndf.progress.run_view import (
     event_payload,
     posts_rejection,
 )
-
-# 設計承認ゲートの区分（承認した PR のマージまで確かめる承認ゲート）
-DESIGN_GATE = next(g for g in model.table()["gates"] if g == "design")
 
 
 class Standing(NamedTuple):

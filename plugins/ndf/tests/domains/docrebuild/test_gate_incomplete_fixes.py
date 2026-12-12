@@ -8,13 +8,17 @@ from __future__ import annotations
 import json
 import os
 import stat
+import subprocess
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from ndf.adapters import git
+from ndf.adapters.publish import scrub
 from ndf.domains.docrebuild import cli, held_fix
+from ndf.domains.docrebuild.drive import Precondition
 
 from .test_docrebuild_gate import DESIGN, H1, PLAN, REPO, FakeGit, FakeHub, FakeWorker, World, _failing_once, release_material, state
 
@@ -338,3 +342,280 @@ def test_the_requirements_are_fixable_both_in_the_prompt_and_in_the_gap_check(tm
     assert f"- `{REQUIREMENTS}`" in worker.prompts[0].splitlines()
     assert got["cause"]["kind"] == "incomplete"
     assert [(g["name"], "2 回の確かめ" in g["reason"]) for g in got["gaps"]] == [(REQUIREMENTS, True)], got
+
+
+# ---- 公開前の検査（決定 1 の手順 2）。変換と共有のオブジェクトストアは偽物で確かめられないので、一時の実リポジトリを使う
+
+KNOWN_URL = "https://docs.example.com/guide"
+HEAD_DOC = f"# 設計\n\n手順は {KNOWN_URL} にある。\n"
+
+
+def _git(repo: Path, *args: str) -> str:
+    done = subprocess.run(["git", *args], cwd=repo, capture_output=True, check=True)
+    return done.stdout.decode()
+
+
+@pytest.fixture
+def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """`doc.md` を 1 回コミットしたリポジトリと、その隣の空の `scratch`。利用者の git の設定は読まない。"""
+    (tmp_path / "scratch").mkdir()
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    path = tmp_path / "repo"
+    path.mkdir()
+    _git(path, "init", "-q")
+    (path / "doc.md").write_bytes(HEAD_DOC.encode())
+    _git(path, "add", "doc.md")
+    _git(path, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "first")
+    return path
+
+
+def _masking(texts: Any) -> list[str]:
+    return [scrub(text, False, secrets=[]).text for text in texts]
+
+
+def _check(repo: Path, text: str, known: tuple[str, ...] = (HEAD_DOC,), guard: Any = _masking, others: tuple[str, ...] = ()) -> Any:
+    (repo / "doc.md").write_bytes(text.encode())
+    scratch = repo.parent / "scratch"
+    got = held_fix.public_check(git.Git(repo), scratch, ["doc.md", *others], "HEAD", known, guard)
+    assert list(scratch.iterdir()) == []  # 一時のオブジェクトストアと一時ファイルは残らない
+    return got
+
+
+def _stored(repo: Path, content: bytes) -> bool:
+    """`content` の blob が共有のオブジェクトストアにあるか。"""
+    args = ["git", "hash-object", "--no-filters", "--stdin"]
+    blob = subprocess.run(args, cwd=repo, input=content, capture_output=True, check=True).stdout.decode().strip()
+    return subprocess.run(["git", "cat-file", "-e", blob], cwd=repo, capture_output=True, check=False).returncode == 0
+
+
+@pytest.mark.parametrize(
+    ("line", "kind"),
+    [
+        ("接続先は db.internal.example.net である。", "new_identifier"),
+        ("clone は https://user:hunter2pass@example.com/x から。", "masked"),
+    ],
+)
+def test_public_check_holds_without_writing_to_the_shared_store(repo: Path, line: str, kind: str) -> None:
+    """中身を別のストアへ写すフィルタ（Git LFS など）も、保留にする中身では起動しない。"""
+    copied = repo.parent / "filter-store"
+    _git(repo, "config", "filter.store.clean", f"tee '{copied}'")
+    (repo / ".git" / "info" / "attributes").write_text("doc.md filter=store\n", encoding="utf-8")
+    text = f"{HEAD_DOC}{line}\n"
+    assert _check(repo, text) == ({}, held_fix.Hold(kind, ("doc.md",)))
+    assert not copied.exists()
+    assert not _stored(repo, text.encode())
+
+
+@pytest.mark.parametrize("link", ["docs/doc.md", "docs"])
+def test_public_check_refuses_a_document_reached_through_a_link(tmp_path: Path, link: str) -> None:
+    """候補か親のディレクトリがリンクなら、リンク先を読まずに止める。git は作業場所の根を返すだけの偽物。"""
+    outside, root = tmp_path / "outside", tmp_path / "repo"
+    (outside / "docs").mkdir(parents=True)
+    (outside / "docs" / "doc.md").write_text("利用者のファイル\n", encoding="utf-8")
+    (root / link).parent.mkdir(parents=True)
+    (root / link).symlink_to(outside / link)
+    fake = git.Git(root, lambda args, cwd: git.Completed(0, f"{root}\n{root}/.git/objects\n", ""))
+    with pytest.raises(Precondition, match="symlink") as caught:
+        held_fix.public_check(fake, tmp_path / "scratch", ["docs/doc.md"], "HEAD", (), _masking)
+    assert str(tmp_path) not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("line", "known"),
+    [
+        (f"詳しくは {KNOWN_URL} を読む。", (HEAD_DOC,)),
+        ("接続先は db.internal.example.net である。", (HEAD_DOC, "- db.internal.example.net へ接続する\n")),
+    ],
+)
+def test_public_check_passes_identifiers_already_public(repo: Path, line: str, known: tuple[str, ...]) -> None:
+    text = f"{HEAD_DOC}{line}\n"
+    blobs, hold = _check(repo, text, known)
+    assert hold is None
+    assert _git(repo, "cat-file", "blob", blobs["doc.md"]) == text
+
+
+@pytest.mark.parametrize("setting", ["autocrlf", "clean"])
+def test_public_check_inspects_the_converted_blob(repo: Path, setting: str) -> None:
+    """決定 1 の手順 2: 通常の `git add` と同じ変換の後の中身を検査し、同じ blob を書く。フィルタが中身を変えるなら、変える前も検査する。
+
+    フィルタの名前が、属性の指定が無いことを表す git の出力（`unspecified`）と同じでも変換する。"""
+    others: tuple[str, ...] = ()
+    if setting == "autocrlf":
+        _git(repo, "config", "core.autocrlf", "true")
+        written, converted = f"{HEAD_DOC}追記。\n".replace("\n", "\r\n"), f"{HEAD_DOC}追記。\n"
+        inspected = [converted]
+    else:
+        _git(repo, "config", "filter.unspecified.clean", "sed s/draft/final/")
+        (repo / ".git" / "info" / "attributes").write_text("doc.md filter=unspecified\n", encoding="utf-8")
+        written, converted = f"{HEAD_DOC}draft\n", f"{HEAD_DOC}final\n"
+        others = ("other.md",)  # 2 件以上なら、変換の要否を属性で見分ける
+        (repo / "other.md").write_text("ほかの文書\n", encoding="utf-8")
+        inspected = [written, "ほかの文書\n", converted]
+    seen: list[str] = []
+
+    def guard(texts: Any) -> list[str]:
+        seen.extend(texts)
+        return list(texts)
+
+    blobs, hold = _check(repo, written, guard=guard, others=others)
+    assert (hold, seen) == (None, inspected)
+    assert _git(repo, "cat-file", "blob", blobs["doc.md"]) == converted
+    assert _git(repo, "ls-files", "-s").split()[1] != blobs["doc.md"]  # インデックスは動かさない
+
+
+def test_public_check_writes_nothing_when_the_visibility_cannot_be_read(repo: Path) -> None:
+    def guard(texts: Any) -> list[str]:
+        raise Precondition("照会できない")
+
+    text = f"{HEAD_DOC}追記。\n"
+    with pytest.raises(Precondition):
+        _check(repo, text, guard=guard)
+    assert not _stored(repo, text.encode())
+    assert list((repo.parent / "scratch").iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        "https://wiki.example.org/a?b=1",
+        "db.internal.example.net",
+        "10.1.2.3",
+        "fd00::1:2",
+        "::1234",
+        "someone@corp.example.jp",
+        "/srv/app/config",
+        "C:\\Users\\someone",
+        "/社内/設定",
+        "acme/secret-repo",
+        "acme/next.js",
+        "abcdefgh.onion",
+        "db.corp.network",
+        "DB.INTERNAL.EXAMPLE.NET",
+        "db-1.prod",
+        "db.prod",
+        "::ffff:192.0.2.1",
+        "https://docs.example.com/guide/社内?q=設定",
+        "shop.example.co.in",
+    ],
+)
+def test_new_identifiers_returns_only_what_is_not_known(identifier: str) -> None:
+    line = f"参照先は {identifier}#1 と `{identifier}` 。"
+    assert identifier in held_fix.new_identifiers([line], ["無関係の本文"])
+    assert identifier not in held_fix.new_identifiers([line], [f"既知: {identifier} を使う。"])
+
+
+@pytest.mark.parametrize(
+    ("identifier", "known"),
+    [
+        ("10.1.2.3", "10.1.2.34"),
+        ("https://docs.example.com/guide", "https://docs.example.com/guide/public"),
+        ("https://docs.example.com/guide", "https://docs.example.com/guide?a=1"),
+        ("https://docs.example.com/guide/社内", "https://docs.example.com/guide/ と https://docs.example.com/guide/公開"),
+        ("https://docs.example.com/a・社内", "https://docs.example.com/a"),
+        ("https://docs.example.com/a！社内", "https://docs.example.com/a！"),
+        ("https://docs.example.com/guideの管理画面", "https://docs.example.com/guide"),
+        ("https://docs.example.com/guide（管理画面）", "https://docs.example.com/guide"),
+        ("https://docs.example.com/guide", "https://docs.example.com/guide管理画面"),
+        ("/srv/app", "/srv/app/config"),
+        ("::ffff:192.0.2.2", "::ffff:192.0.2.1 と 192.0.2.2"),
+        ("acme/secret", "acme/secret-repo"),
+    ],
+)
+def test_new_identifiers_does_not_take_a_prefix_of_a_known_value_as_known(identifier: str, known: str) -> None:
+    assert held_fix.new_identifiers([identifier], [known]) == [identifier]
+
+
+@pytest.mark.parametrize(
+    ("line", "identifier"),
+    [
+        ("接続先は [fd00::1234]:443 である。", "fd00::1234"),
+        ("接続先はfd00::1234を使う。", "fd00::1234"),
+        ("fd00::1: 社内の接続先", "fd00::1"),
+        ("gateway.info:8443 へつなぐ。", "gateway.info"),
+        ("logger.info:8443 へつなぐ。", "logger.info"),
+        ("logger.info:8 へつなぐ。", "logger.info"),
+        ("`os.prod` へつなぐ。", "os.prod"),
+        ("os.build-cache.prod へつなぐ。", "os.build-cache.prod"),
+        ("Db01.test へつなぐ。", "Db01.test"),
+        ("db.example.Net へつなぐ。", "db.example.Net"),
+        ("https://docs.example.com/guideの管理画面を読む。", "https://docs.example.com/guideの管理画面を読む"),
+        ("`https://docs.example.com/guide！` を読む。", "https://docs.example.com/guide！"),
+        ("`/srv/app/config！` に置く。", "/srv/app/config！"),
+        ("pathlib.Build.zone へつなぐ。", "pathlib.Build.zone"),
+        ("接続先は *.corp.example.net である。", "corp.example.net"),
+        ("[手順](https://docs.example.com/guide/a_(社内（案）))を読む。", "https://docs.example.com/guide/a_(社内（案）)"),
+        ("（https://docs.example.com/guide/社内）を読む。", "https://docs.example.com/guide/社内"),
+        ("[https://docs.example.com/guide](https://docs.example.com/guide) を読む。", "https://docs.example.com/guide"),
+        ("一覧は **https://docs.example.com/guide** にある。", "https://docs.example.com/guide"),
+    ],
+)
+def test_new_identifiers_separates_a_value_from_the_text_around_it(line: str, identifier: str) -> None:
+    assert identifier in held_fix.new_identifiers([line], [])
+
+
+@pytest.mark.parametrize(
+    ("line", "known"),
+    [
+        ("https://docs.example.com/guide を読む。", "https://docs.example.com/guideにある。"),
+        ("https://docs.example.com/guide！", "https://docs.example.com/guide にある。"),
+        ("`/Program Files/社内設定` に置く。", "`/Program Files/社内設定` にある。"),
+        ("`/ndf:pr /srv/internal/config --draft` を打つ。", "`/srv/internal/config` にある。"),
+        ("`/ndf:cross-review --pr 123 --state-dir /srv/app/config` を実行する。", "`/srv/app/config` にある。"),
+        ("`/ndf:pr /Program Files/社内設定 /srv/internal/config` を打つ。", "`/Program Files/社内設定` と `/srv/internal/config` にある。"),
+        ("`https://docs.example.com/guide`を読む。", "https://docs.example.com/guide にある。"),
+        ("https://docs.example.com/guide を読む。", "https://docs.example.com/guide（手順）にある。"),
+        ("/srv/app/config！", "`/srv/app/config` にある。"),
+        ("https://docs.example.com/guide/社内 を読む。", "<https://docs.example.com/guide/社内>"),
+        ("https://docs.example.com/guideで手順を確認する。", "https://docs.example.com/guideで手順を確認する。"),
+        ("https://docs.example.com/取り扱い を読む。", "https://docs.example.com/取り扱いで手順を確認する。"),
+    ],
+)
+def test_new_identifiers_takes_a_known_value_followed_by_prose_as_known(line: str, known: str) -> None:
+    assert held_fix.new_identifiers([line], [known]) == []
+
+
+@pytest.mark.parametrize(
+    ("line", "known"),
+    [
+        ("https://docs.example.com/guideを読む。", "https://docs.example.com/guide"),
+        ("https://docs.example.com/guideで手順を確認する。", "https://docs.example.com/guide"),
+        ("/srv/app/configに置く。", "/srv/app/config"),
+        ("`/Program Files/社内設定` に置く。", "/Program Files"),
+        ("`/app:prod data/config` に置く。", "data/config"),
+        ("`/ndf:unknown-skill data/config` を打つ。", "data/config"),
+        ("`/ndf:pr archive/internal/config` に置く。", "/srv/internal/config"),
+        ("`/ndf:pr internal/infra/config` を打ち合わせ資料に記載する。", "/srv/internal/config"),
+        ("`/ndf:pr internal/infra/config` を実行環境に置く。", "/srv/internal/config"),
+        ("`/ndf:pr internal/infra/config` と呼ぶ。", "/srv/internal/config"),
+        ("`/ndf:pr /srv/internal/config` を打つ。", "/srv/internal/public"),
+        ("`/ndf:pr data/config /Program Files/社内設定` を打つ。", "data/config"),
+        ('[手順](https://docs.example.com/guide! "手順") を読む。', "https://docs.example.com/guide"),
+        ("`/srv/app/config（社内）！` に置く。", "/srv/app/config"),
+        ("[設定](/srv/app/config（社内）) を読む。", "/srv/app/config"),
+        ("`/srv/app/config` に置く。", "`/srv/app/config（社内）`"),
+    ],
+)
+def test_new_identifiers_keeps_a_value_whose_end_is_ambiguous_or_enclosed(line: str, known: str) -> None:
+    assert held_fix.new_identifiers([line], [known]) != []
+
+
+def test_new_identifiers_compares_hosts_and_repositories_without_case() -> None:
+    known = ["https://github.com/Acme/Widgets/issues/3 と db.example.net"]
+    assert held_fix.new_identifiers(["acme/widgets#5 と DB.Example.Net"], known) == []
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "`plugins/ndf/src/gate.py:356` と `design.md`・`settings.local.json` を直す。",
+        "`held_fix.public_check` の `run.publish()` と `logger.info` と `values[::2]`・`rows[1::2]`・`grid[:, ::2]`・`subprocess.run` を使う。",
+        "`os.getcwd`・`os.path.join`・`git.Git`・`drive.Precondition`・`json.JSONDecodeError`・`os.chown`・`pathlib.Path.cwd`・`datetime.datetime.now`・`Path.home`・`Path.read_text`・ASP.NET を使う。",
+        "`cross-review.toml` と `README.MD` と `docs/design.md` と `plugins/ndf/` を直す。CI/CD は 1/2 だけ。",
+        "保存/読み出し/削除の 3 つ。バージョンは 10.17.51、時刻は 12:34:56。</details>",
+        "`/ndf:pr docs/design.md` を実行する。`/ndf:pr docs/design.md` と入力する。`/ndf:pr docs/design.md` を呼ぶ。",
+        "`/ndf:pr` と `/ndf:pr docs/design.md` を打つ。`.ndf/project.json` と `../a/b` は相対パス。",
+    ],
+)
+def test_new_identifiers_ignores_file_names_and_code_names(line: str) -> None:
+    assert held_fix.new_identifiers([line], []) == []

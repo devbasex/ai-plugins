@@ -217,8 +217,9 @@ def _check_merged(s: _Sync, hub: Hub) -> None:
         raise _Stop("precondition", f"PR #{number} がマージされていない")
     try:
         strategy = _worktree_strategy(s.git)
-        # 設計 PR の head がスプリントブランチ自身なら、スプリントの PR と同じマージ先である
-        target = strategy.pr_target("sprint") if pull.head_ref == s.branch else strategy.pr_target("doc", s.branch)
+        # head がスプリントブランチ自身か、それから分けた設計 PR のブランチなら、スプリントの PR と同じマージ先で作られている
+        of_sprint = pull.head_ref in (s.branch, branch_strategy.design_pr_branch(s.branch))
+        target = strategy.pr_target("sprint") if of_sprint else strategy.pr_target("doc", s.branch)
     except contracts.ContractError as exc:
         raise _Stop("precondition", f"ブランチ戦略の設定を読めない: {exc}") from None
     now = (("head", s.head, pull.head_sha), ("base", base, pull.base_ref), ("base がマージ先の設定どおり", target, base))

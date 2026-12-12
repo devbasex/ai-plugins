@@ -13,6 +13,7 @@ from typing import Any, Optional
 
 from ndf import contracts
 from ndf.contracts import internal, result
+from ndf.core import branch_strategy
 from ndf.progress import model
 
 
@@ -432,7 +433,7 @@ def keep_declared(declared: Iterable[str], outputs: Mapping[str, Any]) -> tuple[
 # 結果の items の PR で補う工程の出力のキー。プラン design は設計 PR を items にだけ載せ、outputs に design_pr を
 # 書かない（共通のステップ pr は番号を items に返す）。補わないと設計承認ゲートの質問が PR を持たず（#4495）、
 # 工程「設計」が「文脈のキー design_pr が無い」で失敗する（#4455）
-DESIGN_PR = "design_pr"
+DESIGN_PR = branch_strategy.DESIGN_PR_KEY
 ITEM_PR_OUTPUTS = (DESIGN_PR,)
 
 
