@@ -8,6 +8,9 @@
 
 ## ポリシー
 
+### 開発の優先順位
+- **何を作り、何をやめ、どこまで確かめるかは [docs/development-guideline.md](docs/development-guideline.md) に従う。** このリポジトリは初期開発のフェーズで、まず動かすことを最も優先する。着手からリリースまでの時間を主な指標にし、仕組み・検査・備えを足す前に減らす
+
 ### 言語とコミュニケーション
 - すべてのAIエージェントとのやり取りは**日本語**で行う
 - ドキュメント、コミットメッセージ、PR説明も日本語
@@ -36,7 +39,8 @@
 10.27.75 の後でやめた（#3672）。
 
 **正式版は、`main` から切った版上げの Pull Request（`release/v<版>`）のマージで出す。** リリース承認ゲートは
-この PR での 1 回で、`main` の ruleset はレビューの承認を求めない。マージは NDF が merge queue で行い、管理者の迂回を使わない。
+初期開発のフェーズでは求めない（[開発指針](docs/development-guideline.md)）。NDF が省けるようになるまでは、この PR で
+1 回だけ人が承認する。`main` の ruleset はレビューの承認を求めない。マージは NDF が merge queue で行い、管理者の迂回を使わない。
 
 **版を上げるのはスプリント単位のマージの後を基本とし、安定版の直しは正式版の PATCH として早く出してよい。**
 リリース前の直しを利用者へ届ける手段は、開発版ではなく直しを含む正式版の PATCH である。
@@ -128,6 +132,7 @@ ai-plugins/
 | ドキュメント | 内容 |
 |-------------|------|
 | [docs/project-overview.md](docs/project-overview.md) | プロジェクト概要・インストール方法 |
+| [docs/development-guideline.md](docs/development-guideline.md) | NDF の開発指針（優先すること・検査を掛ける範囲・モード・Issue の棚卸しの基準） |
 | [docs/plugin-development-guide.md](docs/plugin-development-guide.md) | プラグイン開発ガイド（構造、plugin.json、検証） |
 | [docs/versioning-and-distribution.md](docs/versioning-and-distribution.md) | 版とリリース（チャネル、版の付け方、ランタイムごとの取得と導入、版数を持つ箇所、過去の版へ戻る）。版数の扱いの正本 |
 | [docs/ndf-plugin-reference.md](docs/ndf-plugin-reference.md) | NDFプラグイン詳細リファレンス |
