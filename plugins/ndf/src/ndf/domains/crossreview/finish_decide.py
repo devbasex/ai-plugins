@@ -26,7 +26,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import review_gaps
@@ -225,10 +225,10 @@ def _handed_to_settle(review: Review, handed: Sequence[Handed]) -> tuple[Handed,
     return (*handed, *(h for h in review.carried if h not in given))
 
 
-def undecided(handed: Sequence[Handed], decided: Collection[tuple[str, Any]]) -> list[Handed]:
-    """まだ決めていない足すべき内容。`decided` は直したか見送った指摘の（id, 本文）の組で、同じ id でも本文が違えば、前の本文への
-    決定は当てない（同じ位置の足すべき内容の差し替え。PR 5584 の r2-2）。修正を送れずに未解決へ戻した指摘は、決めたことにならない。"""
-    return [h for h in handed if (h.id, h.text) not in decided]
+def undecided(handed: Sequence[Handed], rows: Mapping[str, Mapping[str, Any]]) -> list[Handed]:
+    """まだ決めていない足すべき内容。`rows` は id → 指摘の行で、`handed` の id の行だけを引く。同じ id でも本文が違えば、前の本文への決定は
+    当てない（同じ位置の足すべき内容の差し替え。PR 5584 の r2-2）。修正を送れずに未解決へ戻した指摘は、決めたことにならない。"""
+    return [h for h in handed if (row := rows.get(h.id)) is None or row.get("outcome") not in DECIDED or row.get("text") != h.text]
 
 
 def withheld_rows(waiting: Iterable[tuple[str, Any, str]], left: Sequence[Handed]) -> list[dict[str, Any]]:
@@ -242,8 +242,9 @@ def withheld_rows(waiting: Iterable[tuple[str, Any, str]], left: Sequence[Handed
 def unpublished(review: Review, handed: Sequence[Handed]) -> list[dict[str, Any]]:
     """要約から判定し直す `finish` の `outputs.withheld`（区分の無いまま公開用の文を持つ指摘が、修正担当の分類を待つ指摘である）。"""
     waiting = ((f.id, f.severity, f.text) for f in review.findings if f.shown and f.defer is None)
-    decided = {(f.id, f.text) for f in review.findings if f.outcome in DECIDED}
-    return withheld_rows(waiting, undecided(_handed_to_settle(review, handed), decided))
+    given = _handed_to_settle(review, handed)
+    ids = {h.id for h in given}
+    return withheld_rows(waiting, undecided(given, {f.id: f._asdict() for f in review.findings if f.id in ids}))
 
 
 def _handed(handed: Sequence[Handed], findings: Sequence[Finding]) -> tuple[list[dict[str, str]], list[dict[str, str]]]:

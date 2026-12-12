@@ -112,6 +112,14 @@ def test_issue_5304_run_and_finish_leave_the_same_handed_items_undecided(tmp_pat
     assert got["outputs"]["withheld"] == in_run
     # 分類を待つ行と重なる足すべき内容（R3）は 1 件だけ載る
     assert sorted(w["id"] for w in in_run) == ["R1", "R3"]
+    # 戻した足すべき内容は分類し直すまで、欠けにも PR の指摘の表にも本文を出さない
+    assert sorted(g["name"] for g in got["gaps"]) == ["R1", "R3"]
+    table = "\n".join(report_decide._finding_rows(list(rows.rows.values())))
+    shown = json.dumps(got["gaps"], ensure_ascii=False) + table
+    assert not any(text in shown for text in ("戻した本文", "認めなかった本文")) and "直した本文" in table
+    # 送り直せたら直したへ戻り、分類を待たない
+    rows.restore_fixed(["R1"])
+    assert "戻した本文" in report_decide._finding_rows([rows.rows["R1"]])[-1] and rows.pending(handed)[1] == [handed[2]]
 
 
 def test_pr_3462_incomplete_review_keeps_gaps_in_its_result_json(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
