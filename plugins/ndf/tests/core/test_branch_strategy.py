@@ -264,10 +264,10 @@ def test_result_schema_takes_each_status():
     assert contracts.schema_errors({**stopped, "extra": 1}, RESULT_SCHEMA)
 
 
-def test_phase_reads_the_declared_value_or_none(tmp_path):
-    assert bs.phase(tmp_path) is None
+def test_repo_phase_reads_the_declared_value_or_none(tmp_path):
+    assert bs.repo_phase(tmp_path) is None
     (tmp_path / ".ndf").mkdir()
     (tmp_path / ".ndf" / "project.json").write_text('{"version": 1, "phase": "early"}')
-    assert bs.phase(tmp_path) == "early"
+    assert bs.repo_phase(tmp_path) == "early"
     (tmp_path / ".ndf" / "project.json").write_text('{"version": 1, "phase": "x"}')
-    assert bs.phase(tmp_path) is None
+    assert bs.repo_phase(tmp_path) is None
