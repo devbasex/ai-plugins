@@ -47,13 +47,14 @@ class FixInput(NamedTuple):
     """指摘のほかに修正担当へ渡すもの。`test_failures` は `run` が実行して落ちたテスト（コマンドと出力の末尾の組）、`tests_only` は
     テストの修正だけを頼む起動か（指摘と足すべき内容を渡さない。#4850 の決定 6）、`ci_failed`・`ci_tests` はラウンドを始める
     時点で分かっていた CI の失敗したチェックの名前とテストの id（#4850 の決定 7）、`self_review` は責了のラウンドで直した差分の
-    自己レビューを結果ファイルの `self_review` に求めるか（#4850 の決定 3）。"""
+    自己レビューを結果ファイルの `self_review` に求めるか（#4850 の決定 3）、`start` は起動の前の HEAD（#4912）。"""
 
     test_failures: tuple[tuple[str, str], ...] = ()
     tests_only: bool = False
     ci_failed: tuple[str, ...] = ()
     ci_tests: tuple[str, ...] = ()
     self_review: bool = False
+    start: Optional[str] = None
 
 
 class FixRun(Protocol):
@@ -228,14 +229,20 @@ def run_fixer(
     """修正担当を起動して結果を読み込む。結果ファイルが無ければ注意に載せて None。`extra` は指摘のほかに渡すもの
     （`tests_only` なら `open_` と `handed` を渡さない）。
     起動の前に残っている結果ファイルは退避する（前の起動の結果を今のラウンドの結果と読み違えない）。修正担当が
-    DONE で終わらなくても（タイムアウトなど）結果ファイルを書き終えていればマージする（直した・見送ったを失わない）。"""
+    DONE で終わらなくても（タイムアウトなど）結果ファイルを書き終えていればマージする（直した・見送ったを失わない）。
+    専用の作業場所では、修正担当が終わった直後に `extra.start` から HEAD までの範囲を保存する（結果を読み込む前に止まっても、次の起動が送り直せる。#4912）。"""
     result_path = store.fix_result_path(run.cfg.state_dir, run.ref)
     if result_path.is_file():
         consume(result_path, round_no, "stale-round")
+    record = store.last_round(run.data)
+    if record.pop(rd.FIX_RANGE, None) is not None:
+        run.save()  # 前の起動の範囲を、この起動の結果と組にしない
     if extra.tests_only:
         open_, handed = (), ()
     prompt = _fix_prompt(run, open_, handed, result_path, extra)
     status, how = _launch_fixer(run, round_no, prompt, result_path, launch)
+    if extra.start is not None and run.cfg.isolated:
+        _save_range(run, record, extra.start, extra.tests_only)
     if not result_path.is_file():
         warning = f"round {round_no} の修正担当が結果を書かなかった（{status.state}: {status.shown}）"
         run.note(round_no, run.cfg.fixer, f"結果無し（{status.state}）{how}", warning)
@@ -250,8 +257,45 @@ def run_fixer(
         return None
     if run.fixer_last is not None:
         run.fixer_last = run.fixer_last._replace(taken=True)
+    _move_range(record, fix)
     run.note(round_no, run.cfg.fixer, f"指摘 {fix['reported']} 件を扱った{how}")
     return fix
+
+
+def _save_range(run: FixRun, record: dict[str, Any], start: str, for_tests: bool) -> None:
+    """終わった修正担当の範囲 `start..HEAD` をラウンドの記録に置いて保存する（`rd.FIX_RANGE`）。"""
+    record[rd.FIX_RANGE] = {rd.START_COMMIT: start, rd.LAST_COMMIT: run.g.rev_parse("HEAD"), rd.FOR_TESTS: for_tests}
+    run.save()
+
+
+def _move_range(record: dict[str, Any], fix: dict[str, Any]) -> None:
+    """ラウンドの記録に置いた範囲を、読み込んだ修正の記録へ移す（無ければ何もしない）。"""
+    ran = record.pop(rd.FIX_RANGE, None)
+    if isinstance(ran, dict):
+        fix |= {key: ran.get(key) for key in (rd.START_COMMIT, rd.LAST_COMMIT)}
+
+
+def take_interrupted(run: FixRun, synced: worktree.SyncResult, path: Path, round_no: int) -> None:
+    """専用の作業場所で、読み込む前に止まった修正の結果を最後のラウンドへ読み込む。保存は呼び手がする（#4912）。
+
+    範囲は修正担当の直後に保存したもの（`rd.FIX_RANGE`）だけを使う。今の HEAD は同期が PR の先頭へ合わせた後なので、範囲に
+    しない。範囲が無いか、同期で載せ直せなければ、修正は PR に無いので「直した」を未解決へ戻す。"""
+    record = store.last_round(run.data)
+    ran = record.get(rd.FIX_RANGE)
+    for_tests = isinstance(ran, dict) and bool(ran.get(rd.FOR_TESTS))
+    fix = take_fix(run, path, round_no)
+    _move_range(record, fix)
+    start, last = fix.get(rd.START_COMMIT), fix.get(rd.LAST_COMMIT)
+    fix[rd.ADVANCED] = bool(start and last) and start != last
+    if for_tests:
+        record.setdefault(rd.TEST_FIXES, []).append(fix)
+        record.setdefault("fix", fix)
+    else:
+        record["fix"] = fix
+    if not fix[rd.ADVANCED]:
+        run.journal.reopen(store.list_of(fix, "fixed"))
+    elif synced.replayed == 0:
+        reopen_lost(run, synced, fix)
 
 
 def _how(reason: Optional[str]) -> str:
@@ -316,7 +360,8 @@ def check_advanced(run: FixRun, record: dict[str, Any]) -> None:
     fix = record.get("fix")
     if not isinstance(fix, dict):
         return
-    head = run.g.rev_parse("HEAD")
+    # 専用の作業場所では、修正担当の直後に読んだ HEAD が範囲にある
+    head = fix.get(rd.LAST_COMMIT) or run.g.rev_parse("HEAD")
     start = record.get("head")
     fix[rd.ADVANCED], fix[rd.START_COMMIT], fix[rd.LAST_COMMIT] = head != start, start, head
     if not fix[rd.ADVANCED]:

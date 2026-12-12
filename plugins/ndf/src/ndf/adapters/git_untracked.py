@@ -2,26 +2,16 @@
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Optional
 
 from ndf.adapters.git import Git
 from ndf.adapters.git_parse import nul_paths, status_entries_z
 
-# `git status --porcelain` の、無視するパスの状態
-_IGNORED = "!!"
 # 作り直せる生成物（退避せずに捨てる。パスのどこかのディレクトリがこの名前なら、その下ごと当たる）
 REGENERABLE = frozenset({".venv", "node_modules", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"})
 # 名前だけでは生成物と決められないディレクトリと、同じ階層にあれば生成物とみなす作り直しの設定
 MANIFEST_REGENERABLE = {"target": ("Cargo.toml", "pom.xml", "dbt_project.yml")}
-
-# Python と検査の Tool が自分で書くキャッシュのファイル（ディレクトリの名前でなく、ファイル 1 つずつのパスで見分ける）
-_CACHE_FILE = re.compile(
-    r"(?:^|/)(?:__pycache__/[^/]+\.pyc"
-    r"|\.pytest_cache/(?:README\.md|\.gitignore|CACHEDIR\.TAG|v/cache/(?:lastfailed|nodeids|stepwise))"
-    r"|\.ruff_cache/(?:\.gitignore|CACHEDIR\.TAG|[0-9.]+/[0-9]+))"
-)
 
 
 def tracked_files(g: Git, commit: str) -> list[str]:
@@ -58,25 +48,14 @@ def regenerable(worktree: Path, rel: str) -> bool:
     return False
 
 
-def _only_caches(worktree: Path, rel: str) -> bool:
-    """`rel`（ファイルかディレクトリ）の中身が、Tool が書いたキャッシュのファイルだけか。リンクがあれば偽。"""
-    top = worktree / rel
-    for path in (top, *top.rglob("*")):
-        if path.is_symlink():
-            return False
-        if not path.is_dir() and _CACHE_FILE.search(path.relative_to(worktree).as_posix()) is None:
-            return False
-    return True
+def not_disposable(g: Git) -> list[str]:
+    """`g` の作業場所を消すと失うパス: 未コミットの変更・未追跡のファイル・無視するファイル。git の起動は 1 回。
 
-
-def not_disposable(g: Git, worktree: Path) -> list[str]:
-    """作業場所 `worktree` を消すと失うパス: 未コミットの変更・未追跡のファイル・無視するファイル。git の起動は 1 回。
-
-    無視するもののうち、中身が Tool のキャッシュのファイルだけと確かめられたものは除く。`.venv` などは利用者が設定を置いて
-    いても名前では分からないので、失うものに数える（消すかは人が決める）。
+    無視するファイルは、キャッシュの名前でも省かない。だれが書いたか、後から編集されたかを、名前では確かめられない
+    （消すかは人が決める）。中身がすべて無視するものであるディレクトリは 1 件にまとまる。
     """
     out = g.run("status", "--porcelain=v1", "-z", "--untracked-files=normal", "--ignored=traditional")
-    return [path for state, path in status_entries_z(out) if state != _IGNORED or not _only_caches(worktree, path)]
+    return [path for _, path in status_entries_z(out)]
 
 
 def untracked_in_the_way(g: Git, commit: str, since: Optional[str] = None) -> list[str]:

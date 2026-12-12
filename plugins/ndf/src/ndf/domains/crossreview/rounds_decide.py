@@ -47,6 +47,10 @@ LAST_COMMIT = "last_commit"
 # 修正の記録に置く、その修正が始まったコミット（送れなかった修正の載せ直しは `START_COMMIT..LAST_COMMIT` に限る。#4912）
 START_COMMIT = "start_commit"
 WITHHELD = "push_withheld"
+# ラウンドの記録に置く、修正担当の起動の前後に NDF が読んだ範囲（`START_COMMIT`・`LAST_COMMIT`）。修正担当が終わった直後に保存し、
+# 結果を読み込めば修正の記録へ移す。残っていれば、その間で止まった。`FOR_TESTS` はテストの修正の起動か（#4912）
+FIX_RANGE = "fix_range"
+FOR_TESTS = "for_tests"
 # 前回の結果を返せる判定
 _REUSABLE = fin.REVIEWED
 # 途中で止まったラウンドの判定
@@ -233,6 +237,12 @@ def first_extend(plan_: RoundPlan, last: Mapping[str, Any]) -> Optional[str]:
     if fixed_critical(last):
         return CRITICAL_FIXED
     return plan_.stopped_extended if plan_.stopped_kind == EXTENSION else None
+
+
+def latest_fix(row: Mapping[str, Any]) -> Any:
+    """ラウンドの最後の修正の記録（テストの修正があればその最後。無ければ指摘の修正か None）。"""
+    tests = row.get(TEST_FIXES)
+    return tests[-1] if isinstance(tests, list) and tests else row.get("fix")
 
 
 def unreviewed_fix(row: Mapping[str, Any]) -> bool:

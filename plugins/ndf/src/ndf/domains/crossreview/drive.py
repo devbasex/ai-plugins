@@ -70,6 +70,7 @@ from ndf.domains.crossreview import (
     drive_heavy,
     drive_mvv,
     drive_origins,
+    drive_resume,
     drive_tests,
     experiment,
     fixer,
@@ -254,28 +255,9 @@ class _Run:
 # --- 始め ------------------------------------------------------------------------------
 
 
-def _ingest_pending(run: _Run) -> None:
-    """前の起動が残した修正の結果ファイルを、修正の記録の無い最後のラウンドへマージする（#2770）。"""
-    rounds = store.list_of(run.data, store.ROUNDS)
-    last = store.last_round(run.data)
-    pending = store.pending_fix_result(run.cfg.state_dir, run.ref)
-    gate = fixgate_decide.require_fix_for_changes(len(rounds), last.get("verdict"), last.get("fix"), str(pending) if pending else None)
-    if gate.kind == fixgate_decide.STOP and rd.LAST not in last and rd.KIND not in last:
-        # この設計で回したか移したラウンド（`last` か `kind` を持つ）は、修正担当の途中で止まったものとして再開する（#4850 の決定 2・13）
-        raise DriveStopped("work_stopped", str(gate.reason))
-    if gate.kind == fixgate_decide.INGEST and pending is not None:
-        try:
-            last["fix"] = fixer.take_fix(run, pending, len(rounds))
-        except store.FixResultMismatch as exc:
-            raise DriveStopped("invalid", f"前の起動が残した修正の結果を読み込めない: {exc}") from exc
-        fixer.check_advanced(run, last)
-        _save(run)
-        fixer.consume(pending, len(rounds))
-
-
 def _resend(run: _Run, synced: worktree.SyncResult) -> None:
     """前の起動が送れなかった修正のコミット（載せ直した自分のコミット）があれば送る。送れなければ記録して止める。"""
-    fix = store.last_round(run.data).get("fix")
+    fix = drive_resume.last_fix(run)
     if synced.replayed == 0 or not isinstance(fix, dict) or "pushed" in fix:
         fixer.reopen_lost(run, synced, fix)
         return
@@ -344,7 +326,7 @@ def _start(cfg: RunConfig, reader_for: Optional[carry.ReaderFor], clean: report_
     )
     if rebound:
         _save(run)
-    _ingest_pending(run)
+    drive_resume.ingest_pending(run, synced)
     if cfg.isolated and synced.replayed:
         carry.read_once(run, reader_for)  # 送り直す前に、送り先が PR の head かを確かめる
     _resend(run, synced)
@@ -785,7 +767,8 @@ def _fix_required(
     求める（`drive_tests.wants_self_review`）。終わり方か、次へ進むなら None。"""
     open_, handed = pending
     ci_failed = round_ci.ci_input(record.get(CI_KEY))
-    extra = fixer.FixInput(ci_failed=ci_failed.failed, ci_tests=ci_failed.tests, self_review=drive_tests.wants_self_review(record))
+    asks = drive_tests.wants_self_review(record)
+    extra = fixer.FixInput(ci_failed=ci_failed.failed, ci_tests=ci_failed.tests, self_review=asks, start=head)
     _save(run)
     fix = fixer.run_fixer(run, round_no, open_, handed, launch, extra)
     if fix is None:

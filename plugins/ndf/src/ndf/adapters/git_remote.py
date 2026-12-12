@@ -45,6 +45,8 @@ def push_url(g: Git, repo: str, url: Optional[str] = None, *, remote: Optional[s
 USAGE_ERROR = 129
 # `--porcelain` の取得に必要な Git のバージョン
 PORCELAIN_GIT = "2.41"
+# `Git.lacks` に置く、そのオプションの名前
+PORCELAIN = "fetch --porcelain"
 
 
 class FetchUnsupported(GitError):
@@ -59,10 +61,13 @@ def fetched_shas(porcelain: str) -> list[str]:
 def fetch_porcelain(g: Git, remote: str, ref: str) -> Optional[str]:
     """`ref`（`refs/...` の完全な名前）を `--porcelain` で 1 回取得し（`Git.fetch_reported`）、出力の `FETCH_HEAD` の行の SHA を返す。
 
-    `--porcelain` を知らない Git（2.41 未満）なら、通信をせずに None（代わりの経路は呼び手が決める）。取得できないか SHA を
-    読めなければ `GitError`。"""
+    `--porcelain` を知らない Git（2.41 未満）なら、通信をせずに None（代わりの経路は呼び手が決める）。一度分かれば、同じ `g` では
+    起動し直さない。取得できないか SHA を読めなければ `GitError`。"""
+    if PORCELAIN in g.lacks:
+        return None
     done = g.fetch_reported(remote, ref)
     if done.returncode == USAGE_ERROR and "porcelain" in done.stderr:
+        g.lacks.add(PORCELAIN)
         return None
     if done.returncode != 0:
         raise GitError(f"{mask_urls(remote)} の {ref} の取得に失敗した: {mask_urls(done.stderr.strip())}")

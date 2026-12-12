@@ -173,20 +173,31 @@ class Based(NamedTuple):
     remote: str
 
 
-def unsent_fix(cfg: RunConfig) -> Optional[push.FixedRange]:
-    """前の起動が送っていない、載せ直して送ってよい修正の範囲（無ければ None）。NDF が修正担当の起動の前後に読んで状態ファイルへ
-    記録した範囲だけを返す。
-
-    記録する前に止まった修正（読み込んでいない結果ファイルだけがあるもの）は、報告されたコミットまでの間に修正担当以外の
-    コミットが無いと確かめられないので返さない（同期がコミットを退避し、指摘は未解決へ戻る）。範囲の外のコミットが混ざって
-    送るのをやめた修正（`rd.WITHHELD`）も、載せ直すと次の範囲に入るので返さない。"""
-    fix = store.last_round(store.read_state(store.state_pr(cfg.state_dir, cfg.pr))).get("fix")
-    if not isinstance(fix, dict) or "pushed" in fix or rd.WITHHELD in fix or fix.get(rd.ADVANCED) is False:
-        return None
-    base, sha = fix.get(rd.START_COMMIT), fix.get(rd.LAST_COMMIT)
+def _recorded_range(record: Mapping[str, Any]) -> Optional[push.FixedRange]:
+    """記録に NDF が書いた範囲。どちらかのコミットが無ければ None。"""
+    base, sha = record.get(rd.START_COMMIT), record.get(rd.LAST_COMMIT)
     if not (isinstance(base, str) and base and isinstance(sha, str) and sha):
         return None
     return push.FixedRange(base, sha)
+
+
+def unsent_fix(cfg: RunConfig) -> Optional[push.FixedRange]:
+    """前の起動が送っていない、載せ直して送ってよい修正の範囲（無ければ None）。NDF が修正担当の起動の前後に読んで状態ファイルへ
+    記録した範囲だけを返し、結果ファイルの報告からは決めない（報告されたコミットまでの間に、修正担当以外のコミットが無いと
+    確かめられない）。
+
+    修正担当が終わってから結果を読み込む前に止まっていれば、ラウンドの記録の範囲（`rd.FIX_RANGE`。結果ファイルが残っている
+    ときだけ）を返す。範囲の外のコミットが混ざって送るのをやめた修正（`rd.WITHHELD`）は、載せ直すと次の範囲に入るので
+    返さない。"""
+    ref = store.state_pr(cfg.state_dir, cfg.pr)
+    last = store.last_round(store.read_state(ref))
+    ran = last.get(rd.FIX_RANGE)
+    if isinstance(ran, dict) and store.pending_fix_result(cfg.state_dir, ref) is not None:
+        return _recorded_range(ran)
+    fix = rd.latest_fix(last)
+    if not isinstance(fix, dict) or "pushed" in fix or rd.WITHHELD in fix or fix.get(rd.ADVANCED) is False:
+        return None
+    return _recorded_range(fix)
 
 
 def synced_base(cfg: RunConfig, g: git.Git, reader_for: Optional[Callable[[int], threads.Reader]]) -> Based:

@@ -20,7 +20,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -520,6 +520,7 @@ class Git:
     env: Optional[Mapping[str, str]] = None
     # `attempt`・`run`・`run_bytes` の起動の締め切り（`time.monotonic()` の値）。あれば `attempt` も `runner` を通さず起動する
     deadline: Optional[float] = None
+    lacks: set[str] = field(default_factory=set, compare=False, repr=False)  # この git に無いと分かったオプション（確かめ直さない）
 
     @classmethod
     def offline(cls, cwd: Optional[Path]) -> Git:
@@ -974,8 +975,7 @@ class Git:
     def fetch_reported(self, remote: str, *refspecs: str) -> Completed:
         """`fetch` と同じ取得を、`-q` の代わりに `--porcelain` で打つ（git 2.41〜）。取得先の無い refspec でも、標準出力に
         `<記号> <旧> <新> FETCH_HEAD` の行が出るので、参照を作らずに取得した SHA を読める（`FETCH_HEAD` のファイルは読まない）。
-        `--refmap=` で設定の `remote.<名前>.fetch` の追跡の対応を当てず、利用者の追跡参照も変えない（PR 5177 の r7-1）。
-        2.41 未満の Git は未知のオプションとして終了コード 129 を返すので、呼び手が代わりの経路へ落とす（`git_remote.fetch_ref`）。"""
+        `--refmap=` で設定の `remote.<名前>.fetch` の追跡の対応を当てず、利用者の追跡参照も変えない（PR 5177 の r7-1）。"""
         return self.attempt("fetch", "--porcelain", "--no-tags", "--refmap=", "--", remote, *refspecs)
 
     def fetch_branch(self, remote: str, name: str) -> Completed:
