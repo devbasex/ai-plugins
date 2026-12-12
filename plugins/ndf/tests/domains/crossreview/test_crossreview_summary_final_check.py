@@ -12,6 +12,7 @@ import pytest
 
 from ndf.domains.crossreview import drive, drive_mvv, drive_reuse
 from ndf.domains.crossreview import finish_decide as fin
+from ndf.domains.crossreview.journal import FindingJournal
 
 SENT = "sent1"
 APPROVED = object()  # 承認済みの MVV の代わり（`criteria_decide.approved` が真を返す）
@@ -51,9 +52,9 @@ def _run(tmp_path: Path, snapshot: Any = APPROVED) -> Any:
         sent=SENT,
         data={"rounds": rows},
         save=lambda: saved.append(True),
-        journal=SimpleNamespace(findings=lambda: (), rows={}),
+        journal=FindingJournal(),
         seats=(),
-        cfg=SimpleNamespace(state_dir=tmp_path, check_pr=False, follow_base=False),
+        cfg=SimpleNamespace(state_dir=tmp_path, check_pr=False, follow_base=False, handed=()),
         stop=None,
         extension=None,
         ref=SimpleNamespace(origin_pr=None, current_pr=None),
