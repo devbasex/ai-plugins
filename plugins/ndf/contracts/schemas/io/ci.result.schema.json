@@ -194,6 +194,57 @@
         "written": {
           "type": "boolean",
           "description": "証跡を今回書いたか（answer。同じ回答の記録の証跡が既にあれば偽）"
+        },
+        "merged": {
+          "type": "boolean",
+          "description": "マージのコミットを作って作業場所を進めたか（base-check。マージ先をマージしたとき真）"
+        },
+        "result": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "enum": [
+            "clean",
+            "conflict",
+            "unknown",
+            "up_to_date",
+            null
+          ],
+          "description": "記録に書いたマージ先との確かめの結果（base-check。組を得られなければ null）"
+        },
+        "pair": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "base": {
+              "type": "string",
+              "description": "確かめたマージ先の SHA"
+            },
+            "unit": {
+              "type": "string",
+              "description": "確かめたユニットの HEAD の SHA"
+            }
+          },
+          "required": [
+            "base",
+            "unit"
+          ],
+          "description": "この回に確かめたマージ先とユニットの SHA（base-check。組を得られなければ null）"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "修正担当へ渡す衝突したファイル（base-check。この回の値）"
+        },
+        "record": {
+          "type": "string",
+          "description": "確かめの記録のパス（base-check）"
         }
       }
     },

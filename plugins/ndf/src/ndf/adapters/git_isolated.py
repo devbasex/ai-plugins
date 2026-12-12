@@ -55,3 +55,8 @@ def git_with_env(git: G, env: Mapping[str, str]) -> G:
 def scratch_index(git: G, index: Path) -> G:
     """利用者のインデックスの代わりに `index` を読み書きする `Git`。"""
     return git_with_env(git, {"GIT_INDEX_FILE": str(index)})
+
+
+def own_head(git: G, gitdir: Path, common: Path) -> G:
+    """HEAD などの worktree ごとの情報を `gitdir` で読み書きし、設定・オブジェクト・参照を共通管理ディレクトリ `common` から読む `Git`。"""
+    return git_with_env(git, {"GIT_DIR": str(gitdir), "GIT_COMMON_DIR": str(common)})
