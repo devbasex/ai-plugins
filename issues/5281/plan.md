@@ -80,7 +80,7 @@
 - **対象ファイル:** `src/ndf/domains/backlog/actions_decide.py`、`src/ndf/domains/backlog/actions.py`、`src/ndf/domains/backlog/plan_decide.py`、`src/ndf/domains/backlog/cli.py`、`contracts/domains/ndf-files.json`、`docs/contracts/files.md`、`tests/domains/backlog/test_apply_actions.py`、`tests/domains/backlog/test_issues_cli.py`
 - **変更内容:** 型 `Held` と `undecided`・`held_items`・`write_undecided`・`Journal.put_decided`、定数 `DECIDED_FILE`・`UNDECIDED_FILE` を新設する。`plan_errors` が `decided` の形（`section`・`number` か `title`・`proposal`・`result`・`reason`）を確かめる。決定は `proposal_digest` の値で元の案に結び付け、案が変わった項目だけを未決定に戻す。`_unattended_outcome` は、決定の無い項目が残れば `backlog-undecided.json` を書いて `incomplete` で止まる。`cmd_apply` は、`decided` を持つ計画の全件が反映されたら記録に要約値を残す。止まりの `gaps` には `needs_decision` と `plan_conflict` の行を載せる。`recheck_recorded` は、conductor が変えた項目をその値と比べ、決定の計画で反映した操作も確かめる。`milestone_action` が `milestone_from` を受け、競合の行がある Issue だけを戻せるようにする。戻し先が解除なら外す。`_one` は書き戻しの直前に `refresh_conflicts` で履歴を読み、選び直しがあれば書かない。`rank --decided` は、`changed_candidates` で決めた候補の移動元・移動先・依存先を元の順位と照合し、同じなら順位を `rank-decided.json` に書き、違えば書かずに `candidate_changed` で止まる。`_checked_rank` は計画と同じ順位の記録を使う。`recorded_moves` で、決定の移動・マイルストーンの付与と書き戻しと解除・クローズを順位の表に反映する。`backlog-undecided.json` と結果には、既存の Issue の題と本文を載せない
 - **満たす受け入れ条件:** 5281:7、5281:11、5281:12
-- **進め方:** 設計書の「テスト設計」の 11・12・決定 3（同じ項目の書き換え）・「決定と案の結び付け」・「決定に使う順位」・「決定した候補の照合」・「秘密が書かれた Issue」・「利用者への質問の後」・決定 4 の `milestone_from`（選び直しと解除を含む）を失敗するテストにする → 通す最小の実装 → 整理
+- **進め方:** 設計書の「テスト設計」の 11・12・決定 3（同じ項目の書き換え）・「決定と案の結び付け」・「決定に使う順位」・「決定した候補の照合」・「秘密が書かれた Issue」・「決定の計画の競合」・「利用者への質問の後」・決定 4 の `milestone_from`（選び直しと解除を含む）を失敗するテストにする → 通す最小の実装 → 整理
 
 ### Task 7: Redmine の棚卸しを照合する
 
