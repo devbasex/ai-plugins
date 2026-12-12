@@ -9,7 +9,7 @@ import pytest
 
 from ndf import contracts
 from ndf.adapters.github_limits import GitHubError
-from ndf.adapters.publish import PRIVATE_REF_TEXT, Publisher
+from ndf.adapters.publish import PATH_TEXT, Publisher
 from ndf.contracts import internal
 from ndf.core import change_request as cr
 
@@ -133,9 +133,9 @@ def test_publisher_guard_hides_private_references_in_finding_and_reason(ref):
     got = _guarded(StubHub(), [_ok(finding=f"{ref} を直す", outcome="deferred", reason=f"{ref} と https://github.com/acme/open の件")])
     assert got == [
         {
-            "finding": f"{PRIVATE_REF_TEXT} を直す",
+            "finding": f"{PATH_TEXT} を直す",
             "outcome": "deferred",
-            "reason": f"{PRIVATE_REF_TEXT} と https://github.com/acme/open の件",
+            "reason": f"{PATH_TEXT} と https://github.com/acme/open の件",
         }
     ]
 
@@ -154,7 +154,7 @@ def test_guard_items_looks_up_the_whole_record_at_once():
     assert hub.asked == [["acme/open", "b/two", "c/three"]]
     assert got == [
         {"finding": urls[0], "outcome": "fixed"},
-        {"finding": PRIVATE_REF_TEXT, "outcome": "deferred", "reason": PRIVATE_REF_TEXT},
+        {"finding": PATH_TEXT, "outcome": "deferred", "reason": PATH_TEXT},
         {"finding": "C", "outcome": "fixed"},
     ]
 
@@ -166,12 +166,12 @@ def test_publisher_guard_withholds_only_the_items_that_needed_the_failed_lookup(
         [
             _ok(finding="https://github.com/acme/open"),
             _ok(finding="core/worker.py を直す"),
-            _ok(outcome="deferred", reason="acme/open の件"),
+            _ok(outcome="deferred", reason="https://github.com/acme/open の件"),
         ],
     )
     assert got == [
         {"finding": None, "outcome": "fixed", "reason": None, "withheld": True},
-        {"finding": f"{PRIVATE_REF_TEXT} を直す", "outcome": "fixed"},
+        {"finding": f"{PATH_TEXT} を直す", "outcome": "fixed"},
         {"finding": None, "outcome": "deferred", "reason": None, "withheld": True},
     ]
     assert len(hub.asked) == 1
@@ -179,6 +179,6 @@ def test_publisher_guard_withholds_only_the_items_that_needed_the_failed_lookup(
 
 def test_publisher_guard_does_not_ask_github_about_paths():
     hub = StubHub()
-    got = _guarded(hub, [_ok(finding="docs/a/b.md を直す", outcome="deferred", reason="docs/roadmap.md#2026 の件")])
-    assert got == [{"finding": "docs/a/b.md を直す", "outcome": "deferred", "reason": f"{PRIVATE_REF_TEXT} の件"}]
+    got = _guarded(hub, [_ok(finding="worker.py を直す", outcome="deferred", reason="docs/roadmap.md#2026 の件")])
+    assert got == [{"finding": "worker.py を直す", "outcome": "deferred", "reason": f"{PATH_TEXT} の件"}]
     assert hub.asked == []

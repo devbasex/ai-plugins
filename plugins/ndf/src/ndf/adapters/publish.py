@@ -17,7 +17,7 @@ from __future__ import annotations
 import getpass
 import re
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -33,6 +33,7 @@ PRIVATE_REF_TEXT = "（非公開のリポジトリへの参照）"
 HOME_TEXT = "（利用者のホーム）"
 EMAIL_TEXT = "（メール）"
 ACCOUNT_TEXT = "（アカウント名）"
+PATH_TEXT = "（伏せたパスか参照）"
 # 公開のリポジトリへ書いてよいメール。公開してよいと確かめたアドレスだけを完全な形で並べる（GitHub の SSH の利用者・
 # GitHub と Claude の送信専用のアドレス）。ローカル部だけでは許さない（`git@<社内のホスト>` は社内の情報を出す）
 PUBLIC_EMAILS = frozenset({"git@github.com", "noreply@github.com", "noreply@anthropic.com"})
@@ -59,19 +60,17 @@ _REPO_URL = re.compile(
 _REPO_REF = re.compile(r"(?<![\w./-])(?P<repo>[A-Za-z0-9-]+/[A-Za-z0-9._-]+)#\d+", re.ASCII)
 # リポジトリへの参照の形（URL を先に置き換えてから番号の形を見る）
 _REPO_PATTERNS = (_REPO_URL, _REPO_REF)
-# 単独で現れる完全名の境界。前は URL や別の名前の一部でないこと、後ろは名前の続きが来ないこと（文末の `.`・`/`・読点・括弧は外に残す）
-_NAME_START, _NAME_END = r"(?<![A-Za-z0-9._/-])", r"(?:\.git)?(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9_-])(?!/[A-Za-z0-9._-])"
-# 単独で現れる、完全名の形の語（`Publisher.guarded_each`）。パスや語の組とは形だけでは区別できない。名前の区切りだけの並び（`docs/...`）は拾わない
-_FULL_NAME = re.compile(_NAME_START + r"(?P<repo>[A-Za-z0-9][A-Za-z0-9-]*/(?=[._-]*[A-Za-z0-9_])[A-Za-z0-9._-]+?)" + _NAME_END)
-# `/` で区切ったパスの全体。`github.com/` で始まるものは URL（`_REPO_URL`）として扱うので除く
-_PATH = re.compile(_NAME_START + r"(?!(?i:(?:www\.|api\.)?github\.com/))/?(?:[A-Za-z0-9._@+-]+/)+[A-Za-z0-9._@+-]*[A-Za-z0-9_-]")
-# 別のリポジトリを `<所有者>/<リポジトリ>` の名前で置く慣習のあるディレクトリと、ホスト名のディレクトリ（小文字）
-_REPO_PARENTS = frozenset(
-    "vendor vendors third_party third-party thirdparty external externals deps submodules node_modules repos repositories"
-    " github.com gitlab.com bitbucket.org".split()
+# `Publisher.guarded_each` が調べる 1 語（空白・引用符・括弧・句読点・ASCII でない文字で切る）と、語の中の区切り（`%2F` を含む）
+_WORD = re.compile(r"[^\s\"'`<>()\[\]{}|,;*\u0080-\U0010ffff]+")
+_SEPARATOR = re.compile(r"/|\\|%(?:25)*2f", re.IGNORECASE)
+# 残してよいかを照会で確かめる表記。ポート・クエリ・`blob` のパスなど、ほかの部分を持つ URL は照会せずに全体を伏せる
+_FULL_NAME = r"(?P<repo>[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+)"
+_REPO_PAGE = re.compile(
+    r"(?i:https?://(?:www\.)?github\.com/)"
+    + _FULL_NAME
+    + r"(?:/(?:(?:issues|pull|discussions)/\d+(?:#[a-z_-]+\d+)?|commit/[0-9a-f]{7,40}))?/?"
 )
-# 完全名の直後に来ると、ホストを省いた GitHub のページの参照と読める区切り（`<所有者>/<リポジトリ>/issues/12`）
-_REPO_PAGES = frozenset({"issues", "pull", "pulls", "commit", "tree", "blob"})
+_REPO_NAME = re.compile(_FULL_NAME + r"(?:#\d+)?")
 _HOME = re.compile(r"/(?:home|Users)/[^/\s)\]>\"'`]+")
 _EMAIL = re.compile(r"(?<![\w.+-])(?P<local>[\w.+-]+)@(?P<domain>[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,})(?![\w-])")
 # 由来の参照（`issue #12`・`PR #12`）。別のリポジトリへ書くときはリポジトリを足す（#3077）
@@ -108,6 +107,15 @@ class Scrubbed(NamedTuple):
 
     text: str
     dropped: dict[str, int]
+
+
+class _Slashed(NamedTuple):
+    """区切りを含む 1 語の範囲。`repo` は残してよいかを確かめる完全名（小文字。確かめられない表記なら None）、`url` は GitHub の URL か。"""
+
+    start: int
+    end: int
+    repo: Optional[str]
+    url: bool
 
 
 class Published(NamedTuple):
@@ -160,36 +168,35 @@ def _overlaps(span: tuple[int, int], spans: Sequence[tuple[int, int]]) -> bool:
     return any(start < span[1] and span[0] < end for start, end in spans)
 
 
-def _tainted(repo: str, span: tuple[int, int], secrets: Sequence[tuple[int, int]]) -> bool:
-    """参照が秘密を含むか（名前そのものを伏せると変わるか、原文の一致の範囲 `span` が秘密の範囲と重なる）。"""
-    return run_log.redact(repo) != repo or _overlaps(span, secrets)
-
-
-def _names_other_repo(path: str, public: Collection[str], closed: Collection[str]) -> bool:
-    """パス `path` が、公開と確かめられないリポジトリの完全名を含むか。`public`・`closed` は確かめた名前（小文字）。
-
-    含むと見なすのは、`_REPO_PARENTS` の直下（ホスト名のディレクトリを挟んでよい）の 2 区切り、`_REPO_PAGES` の直前の 2 区切り、
-    `closed` の名前と同じ 2 区切りである。ほかの 3 区切り以上のパスは、通常のファイルのパスとして扱う。
-    """
-    parts = path.strip("/").lower().split("/")
-    pairs = ["/".join(pair).lstrip("@").removesuffix(".git") for pair in zip(parts, parts[1:])]
-    if len(parts) < 3:
-        return False
-    named = {pairs[0]} if len(parts) > 3 and parts[2] in _REPO_PAGES else set()
-    for at, part in enumerate(parts):
-        if part in _REPO_PARENTS:
-            at += 2 if len(parts) > at + 3 and "." in parts[at + 1] else 1
-            named.update(pairs[at : at + 1])
-    return any(name not in public for name in named) or any(name in closed for name in pairs)
+def _slashed(text: str) -> list[_Slashed]:
+    """2 つ以上の部分を `/` などでつないだ語（パス・URL・完全名・語の組）。秘密と重なる語は、確かめる完全名を持たない。"""
+    secrets = run_log.secret_spans(text)
+    out: list[_Slashed] = []
+    for m in _WORD.finditer(text):
+        word = m[0].rstrip(".:!?")
+        if sum(any(c.isalnum() for c in part) for part in _SEPARATOR.split(word)) < 2:
+            continue
+        span = (m.start(), m.start() + len(word))
+        page = _REPO_PAGE.fullmatch(word)
+        hit = page or _REPO_NAME.fullmatch(word)
+        clean = hit is not None and not _overlaps(span, secrets) and run_log.redact(hit["repo"]) == hit["repo"]
+        out.append(_Slashed(*span, hit["repo"].lower().removesuffix(".git") if hit and clean else None, page is not None))
+    return out
 
 
 def _bare_repo(repo: str) -> re.Pattern[str]:
-    """リポジトリの完全名 `repo` が単独で現れる所（`.git` の接尾辞ごと）に一致する正規表現（#3959）。境界は `_FULL_NAME` と同じ。"""
-    return re.compile(_NAME_START + re.escape(repo) + _NAME_END, re.IGNORECASE)
+    """対象のリポジトリの完全名 `repo` が単独で現れる所（`.git` の接尾辞ごと）に一致する正規表現（#3959）。
+
+    前は URL や別の名前の一部でないこと、後ろは名前の続きが来ないことだけを境界にする（文末の `.`・`/`・読点・括弧は外に残す）。
+    """
+    return re.compile(
+        r"(?<![A-Za-z0-9._/-])" + re.escape(repo) + r"(?:\.git)?(?![A-Za-z0-9_-])(?!\.[A-Za-z0-9_-])(?!/[A-Za-z0-9._-])",
+        re.IGNORECASE,
+    )
 
 
 def _hidden_spans(
-    text: str, private: set[str], bare: Collection[str] = (), secrets: Optional[list[str]] = None
+    text: str, private: set[str], bare: Optional[str] = None, secrets: Optional[list[str]] = None
 ) -> list[tuple[int, int, bool]]:
     """原文の上で伏せる範囲と、秘密を含むか（真なら秘密の伏せ字、偽なら非公開の参照の文）。重なる範囲は和にまとめる。
 
@@ -207,14 +214,13 @@ def _hidden_spans(
                 marked.append((m.start(), m.end(), True))
             elif m["repo"].lower() in lowered:
                 marked.append((m.start(), m.end(), False))
-    for name in bare:
-        if name.lower() in lowered:
-            marked += [(m.start(), m.end(), False) for m in _bare_repo(name).finditer(text)]
+    if bare is not None and bare.lower() in lowered:
+        marked += [(m.start(), m.end(), False) for m in _bare_repo(bare).finditer(text)]
     return run_log.union_marked_spans(marked)
 
 
 def _drop_hidden(
-    text: str, private: set[str], bare: Collection[str] = (), secrets: Optional[list[str]] = None
+    text: str, private: set[str], bare: Optional[str] = None, secrets: Optional[list[str]] = None
 ) -> tuple[str, dict[str, int]]:
     spans = _hidden_spans(text, private, bare, secrets)
     dropped = Counter[str](DropKind.SECRET if secret else DropKind.PRIVATE_REF for _, _, secret in spans)
@@ -255,13 +261,13 @@ def scrub(
     public: bool,
     private_repos: Iterable[str] = (),
     accounts: Iterable[str] = (),
-    bare: Collection[str] = (),
+    bare: Optional[str] = None,
     secrets: Optional[list[str]] = None,
 ) -> Scrubbed:
     """書く本文から、書き先に出してはいけないものを落とす（上の表）。`public` は書き先が公開か。
 
-    秘密（認証情報の付いた URL は全体）は書き先によらず落とし、非公開の参照は公開の書き先でだけ落とす。`bare` のリポジトリのうち
-    `private_repos` にあるものは、その完全名が単独で現れる所も参照と同じに落とす（`_bare_repo`）。`secrets` は照らす秘密の値
+    秘密（認証情報の付いた URL は全体）は書き先によらず落とし、非公開の参照は公開の書き先でだけ落とす。`bare` のリポジトリが
+    `private_repos` にあれば、その完全名が単独で現れる所も参照と同じに落とす（`_bare_repo`）。`secrets` は照らす秘密の値
     （None なら秘密の環境変数の値、`[]` なら秘密の形だけ。`_hidden_spans`）。
     """
     text, dropped = _drop_hidden(text, set(private_repos) if public else set(), bare, secrets)
@@ -307,7 +313,7 @@ def _env_secret_spans(text: str) -> list[tuple[int, int]]:
 
 
 def _steady_scrub(
-    text: str, spans: Sequence[tuple[int, int]], public: bool, private: set[str], accounts: Iterable[str], bare: Collection[str]
+    text: str, spans: Sequence[tuple[int, int]], public: bool, private: set[str], accounts: Iterable[str], bare: Optional[str]
 ) -> Scrubbed:
     """範囲の内側と外側に分けて `scrub` を当てる。内側は打つ環境に依らない規則（アカウント名を照らさず、秘密は形だけ）で伏せる。
 
@@ -426,7 +432,8 @@ class Publisher:
         tainted: set[str] = set()
 
         def sort(repo: str, span: tuple[int, int], secrets: Sequence[tuple[int, int]]) -> None:
-            (tainted if _tainted(repo, span, secrets) else clean).add(repo)
+            bad = run_log.redact(repo) != repo or _overlaps(span, secrets)
+            (tainted if bad else clean).add(repo)
 
         for text in texts:
             secrets = run_log.secret_spans(text)
@@ -455,49 +462,31 @@ class Publisher:
         self._visibility = got[self.hub.repo]
         self._seen.update({r.lower(): v for r, v in got.items()})
 
-    def _sort_names(self, texts: Sequence[str]) -> tuple[set[str], set[str]]:
-        """本文に現れる完全名の形の語を、公開範囲を照会するものと、照会せずに伏せるものに分ける（`guarded_each`）。
-
-        照会するのは、GitHub の URL で本文に出るリポジトリと、書き先だけである。URL の無い `<語>/<語>` は、番号が付いていても
-        （`docs/roadmap.md#2026`）非公開のファイルのパスかもしれないので、GitHub へ送らず、公開とも見なさずに伏せる。
-        パスの途中の `github.com/`（`vendor/github.com/...`）も、URL と見なさない。
-        """
-        backed: dict[str, str] = {}
-        hidden: set[str] = set()
-        loose: set[str] = set()
-        for text in texts:
-            secrets = run_log.secret_spans(text)
-            for m in (m for pattern in (*_REPO_PATTERNS, _FULL_NAME) for m in pattern.finditer(text)):
-                name, url = m["repo"], m.re is _REPO_URL and text[: m.start()][-1:] != "/"
-                if _tainted(name, m.span(), secrets):
-                    hidden.add(name)
-                elif url or same_repo(name, self.hub.repo):
-                    backed.setdefault(name.lower(), name)
-                else:
-                    loose.add(name)
-        hidden |= {name for name in loose if name.lower() not in backed}
-        dirty = {name.lower() for name in hidden}
-        return {name for low, name in backed.items() if low not in dirty}, hidden
-
     def guarded_each(self, texts: Sequence[str]) -> list[Optional[str]]:
-        """本文ごとに、公開の書き先として伏せた文。公開範囲を照会できなかった参照を持つ本文だけを None にする（#4431）。
+        """本文ごとに、公開の書き先として伏せた文。公開範囲を照会できなかったリポジトリを含む本文だけを None にする（#4431）。
 
-        `guarded(assume_public=True)` より照会する名前を絞り（`_sort_names`）、単独で現れるほかのリポジトリの完全名と、それを含む
-        パスの全体（`_names_other_repo`）も伏せる。照会は全体で 1 回にまとめる。
+        `guarded` は参照の形に当たる所だけを伏せる。ここでは逆に、区切りを含む語（`_slashed`）をすべて伏せ、公開と確かめた
+        リポジトリだけを残す。パスの中のリポジトリ名は、通常のパスと形で区別できないためである。照会するのは、GitHub の URL で本文に
+        出るリポジトリと書き先だけで、ほかの語は非公開のパスかもしれないので GitHub へ送らない。照会は全体で 1 回にまとめる。
         """
-        asked, hidden = self._sort_names(texts)
+        found = [_slashed(text) for text in texts]
+        own = self.hub.repo.lower()
+        asked = {w.repo for words in found for w in words if w.repo is not None and (w.url or w.repo == own)}
         failed: set[str] = set()
         try:
             self._read_refs(asked)
         except GitHubError:
-            failed = {r.lower() for r in asked if r.lower() not in self._seen}
-        public = {r.lower() for r in asked if self._seen.get(r.lower()) == PUBLIC}
-        closed = {r.lower() for r in asked} - public
+            failed = {r for r in asked if r not in self._seen}
+        public = {r for r in asked if self._seen.get(r) == PUBLIC}
         out: list[Optional[str]] = []
-        for text in texts:
-            names = {m["repo"].lower() for pattern in (*_REPO_PATTERNS, _FULL_NAME) for m in pattern.finditer(text)}
-            private = hidden | closed | {m[0] for m in _PATH.finditer(text) if _names_other_repo(m[0], public, closed)}
-            out.append(None if names & failed else scrub(text, True, private, self.accounts, private).text)
+        for text, words in zip(texts, found):
+            if any(w.repo in failed for w in words):
+                out.append(None)
+                continue
+            marked = [(start, end, True) for start, end in run_log.secret_spans(text)]
+            marked += [(w.start, w.end, False) for w in words if w.repo not in public]
+            spans = [(start, end, run_log.MASK if secret else PATH_TEXT) for start, end, secret in run_log.union_marked_spans(marked)]
+            out.append(scrub(run_log.replace_spans(text, spans), True, (), self.accounts).text)
         return out
 
     def guarded(self, *texts: str, assume_public: bool = False, steady: Optional[Steady] = None) -> tuple[list[str], dict[str, int]]:
@@ -509,7 +498,7 @@ class Publisher:
         """
         exposed = True if assume_public else self.exposed()
         private = self._private_refs(texts, exposed, assume_public)
-        bare = {r for r in private if assume_public and same_repo(r, self.hub.repo)}
+        bare = next((r for r in private if same_repo(r, self.hub.repo)), None) if assume_public else None
         if steady is None:
             got = [scrub(text, exposed, private, self.accounts, bare) for text in texts]
         else:
@@ -528,7 +517,7 @@ class Publisher:
         private = self._private_refs([text], exposed)
         found: list[tuple[int, str]] = [(s, HitKind.SECRET_VALUE) for s, _ in _env_secret_spans(text)]
         found += [(s, HitKind.SECRET_SHAPE) for s, _ in run_log.secret_spans(text, [])]
-        found += [(s, HitKind.PRIVATE_REF) for s, _, secret in _hidden_spans(text, private, (), []) if not secret]
+        found += [(s, HitKind.PRIVATE_REF) for s, _, secret in _hidden_spans(text, private, None, []) if not secret]
         if exposed:
             found += [(m.start(), HitKind.HOME) for m in _HOME.finditer(text)]
             found += [(m.start(), HitKind.EMAIL) for m in _EMAIL.finditer(text) if not _public_email(m)]

@@ -157,21 +157,19 @@ plugins/ndf/
 秘匿の契約:
 
 - **秘密と参照の範囲は、どちらも伏せる前の原文の上で求め、1 回で置き換える。** 先に `run_log.redact` を通してから `Publisher` に渡してはならない。秘密を先に置き換えると、秘密を含む URL が伏せ字で分断されて参照の形に一致しなくなり、組織名や Issue のパスが残るためである。秘密と重なる参照は照会せず、全体を伏せる（秘密の規則は `run_log.redact` と同じものを `Publisher` が当てる）
-- **GitHub に照会するのは、GitHub の URL で記録に出るリポジトリと、作業先のリポジトリだけにする。** URL の裏付けが無い `<語>/<語>` は、公開していないファイルのパスかもしれない。照会するとその文字列を GitHub へ送ることになるので、照会しない。次の表記も URL の裏付けとは見なさない
-  - 番号の付いた表記（`docs/roadmap.md#2026`）。`<所有者>/<リポジトリ>#<番号>` と、見出しへのリンクを付けたファイルのパスは、形では区別できない
-  - 作業先と所有者が同じ名前（`<作業先の所有者>/internal-roadmap.md`）
-  - パスの途中にある `github.com/`（`vendor/github.com/<所有者>/<リポジトリ>`）
-- **URL の裏付けが無い `<語>/<語>` は、すべて伏せる。** 別の組織の非公開のリポジトリ・ファイルのパス・`and/or` のような語の組は、形だけでは区別できない。そのため、`core/worker.py` のような 2 区切りのパスも記録から読めなくなる。名前を漏らさないことを優先し、これを受け入れる
-  - 採らなかった案: git が追跡するパスと一致する語を残す。追跡していることは公開の根拠にならず、非公開のリポジトリのファイル名が残る。記録ごとに `git ls-files` の起動も 1 回増える
-- **3 区切り以上のパスは、別のリポジトリの完全名を含むと読めるときだけ、パスの全体を伏せる。** 通常のファイルのパス（`src/core/worker.py`）は、直した箇所の手掛かりになるので残す。伏せるのは次のどれかに当たり、そのリポジトリが公開だと照会で確かめられていないパスである
+- **パス・URL・リポジトリの完全名は、公開と確かめたリポジトリを指すものだけを残し、ほかはすべて伏せる。** 対象は、2 つ以上の部分を `/`・`\`・`%2F` でつないだ語の全体である。cross-review はこの処理を通した文を公開の PR のコメントにも書くので、判別できない語は伏せる
 
-  | 伏せるパス | 例 |
-  | --- | --- |
-  | 外部のリポジトリを置く慣習のあるディレクトリ（`vendor`・`third_party`・`node_modules` など。一覧は `adapters/publish.py` の `_REPO_PARENTS`）の下に、`<所有者>/<リポジトリ>` が続く | `vendor/<所有者>/<リポジトリ>/a.go` |
-  | 完全名の後ろに、GitHub のページを表す区切り（`issues`・`pull` など）が続く | `<所有者>/<リポジトリ>/issues/12` |
-  | 同じ記録の URL から、公開でないか照会できなかったと分かったリポジトリの完全名を含む | `work/<所有者>/<リポジトリ>/a.py` |
+  | 語 | 照会 | 扱い |
+  | --- | --- | --- |
+  | リポジトリの先頭・Issue・PR・Discussion・コミットを指す GitHub の URL（`https://github.com/<所有者>/<リポジトリ>/issues/12` など） | する | 公開と確認できたら残す。それ以外は伏せる |
+  | 作業先の完全名（`<所有者>/<リポジトリ>` と、`#<番号>` を付けたもの） | URL が無くてもする | 公開と確認できたら残す。それ以外は伏せる |
+  | ほかのリポジトリの完全名 | 同じ記録に、そのリポジトリの上の形の URL があるときだけする | 公開と確認できたら残す。URL が無いか、公開と確認できなければ伏せる |
+  | ほかの語（ファイルのパス、`docs/roadmap.md#2026`、ポート・クエリ・エンコードした文字・ファイルのパスを持つ URL、GitHub 以外の URL、`and/or` のような語の組） | しない | 伏せる |
 
-  これらに当たらない独自のディレクトリ（`lib/<所有者>/<リポジトリ>` など）に置いた別のリポジトリの名前は、通常のパスと区別できないので残る。3 区切り以上のパスをすべて伏せる案は、直した箇所が記録から分からなくなるので採らない
+  - 照会しない理由: ほかの語は公開していないファイルのパスかもしれず、照会するとその文字列を GitHub へ送ることになる
+  - パスも伏せる理由: `src/core/worker.py` と `lib/<所有者>/<リポジトリ>` は形では区別できない。伏せた所は「（伏せたパスか参照）」になり、直した箇所のディレクトリは記録から読めなくなる。ディレクトリを付けないファイル名（`worker.py`）と関数名は残るので、手掛かりはそれで読み取る
+  - 採らなかった案: git が追跡するパスを残す。追跡していることは公開の根拠にならず、記録ごとに `git ls-files` の起動も 1 回増える
+  - 採らなかった案: `vendor` など、別のリポジトリを置くディレクトリの名前を並べ、その下だけを伏せる。一覧に無いディレクトリに置いたリポジトリの名前が残る
 - **照会は記録の全体で 1 回にまとめる。** 失敗したら、その照会に依存する項目だけを `withheld` にする
 
 ### 関数の仕様
@@ -221,7 +219,7 @@ plugins/ndf/
 
 | 新設する関数 | 確かめた既存の部品 | 確かめた手段 | 結果 |
 | --- | --- | --- | --- |
-| `guard_items`・`publisher_guard` | `run_log.redact`・`Publisher.guarded(assume_public=True)`・cross-review の `_redacted` | `grep -n "def redact" adapters/run_log.py`・`grep -n "def guarded" adapters/publish.py`・`grep -n "def _redacted" domains/crossreview/cli.py` | 秘密と参照の規則は `Publisher` の既存のものを使い、単独の完全名の扱いを `guarded_each` に足す。`_redacted` は秘密だけを伏せ、非公開のリポジトリへの参照を伏せないので使わない |
+| `guard_items`・`publisher_guard` | `run_log.redact`・`Publisher.guarded(assume_public=True)`・cross-review の `_redacted` | `grep -n "def redact" adapters/run_log.py`・`grep -n "def guarded" adapters/publish.py`・`grep -n "def _redacted" domains/crossreview/cli.py` | 秘密・公開範囲の照会・ホームやメールの規則は `Publisher` の既存のものを使う。`guarded` は参照の形に当たる所だけを伏せ、パスの中のリポジトリ名を残すので、公開と確かめたものだけを残す `guarded_each` を新設する。`_redacted` は秘密だけを伏せ、非公開のリポジトリへの参照を伏せないので使わない |
 | `check_items` | `worker_outcome._output_gap` | `grep -n "def _output_gap" core/worker_outcome.py` | 値の有無と形の欠けの形（`gaps` の項目）に合わせる。項目ごとの確かめは持たないので新設する |
 | `guard_change_request` | `worker_outcome.require_outputs` | `grep -n "def require_outputs" core/worker_outcome.py` | 戻り値の `Checked` をそのまま受けて置き換える（確かめた outputs を結果ファイルへ戻さない約束を保つ） |
 

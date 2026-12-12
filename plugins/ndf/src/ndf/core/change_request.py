@@ -4,8 +4,8 @@
 見送りは理由を持つ。worker・cross-review・承認ゲートの待ちが同じ順序で通す。
 
 1. 形の確かめ（`check_items`）を、担当が書いたままの値で行う。外れた項目は秘匿に通さず、本文も保存しない
-2. 形を通った項目の `finding`・`reason` を、記録の全体でまとめて伏せる（`guard_items`）。秘密の形の値と、非公開のリポジトリへの
-   参照（完全名だけのものを含む）を `Publisher.guarded_each` が原文の上で同時に求める。公開範囲を照会できなかった参照を持つ項目は、
+2. 形を通った項目の `finding`・`reason` を、記録の全体でまとめて伏せる（`guard_items`）。秘密の形の値と、公開と
+   確かめられないパス・URL・リポジトリの完全名を `Publisher.guarded_each` が原文の上で同時に求める。公開範囲を照会できなかった参照を持つ項目は、
    本文を残さず `withheld` の項目にする
 
 保存済みの記録の形は `contracts/workflow/context.schema.json` の `$defs/change_request` も表す。担当が書いたままの値は
@@ -97,7 +97,7 @@ def guard_items(items: Sequence[Mapping[str, Any]], guard: Guard) -> list[dict[s
 
 
 def publisher_guard(publisher: Publisher) -> Guard:
-    """秘密と非公開のリポジトリへの参照を `publisher.guarded_each` で伏せる `Guard`。
+    """秘密と、公開と確かめられないパス・URL・リポジトリ名を `publisher.guarded_each` で伏せる `Guard`。
 
     先に `run_log.redact` を通さず原文のまま渡す。秘密を先に置き換えると、秘密と重なる参照が参照の形に一致しなくなり、
     組織名や Issue のパスが残るためである（秘密の規則は `guarded_each` が同じものを当てる）。

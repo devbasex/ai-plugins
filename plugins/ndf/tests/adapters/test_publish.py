@@ -256,49 +256,42 @@ def test_assume_public_does_not_look_up_a_bare_name_holding_a_secret(monkeypatch
     assert stub.asked == [] and secret not in got and "acme" not in got
 
 
-def test_guarded_each_asks_only_about_names_backed_by_a_url() -> None:
-    # 照会するのは URL の裏付けがある名前だけ。番号付きの表記・同じ所有者の名前・パスの途中の github.com は、送らずに伏せる
-    owner = PUBLIC_REPO.partition("/")[0]
-    stub = StubHub(PUBLIC_REPO, {"other-org/open": "PUBLIC"})
-    hidden = publish.PRIVATE_REF_TEXT
-    texts = [
-        f"other-org/hidden. と {owner}/internal-roadmap.md と docs/roadmap.md#2026 と vendor/github.com/acme/inner/a.go",
-        "other-org/open と other-org/open#3 と docs/a/b.md と https://example.com/a/b と docs/...",
-        "https://github.com/other-org/open/pull/1 と github.com/other-org/private/pull/2 と other-org/private",
-    ]
+def test_guarded_each_keeps_only_repositories_confirmed_to_be_public() -> None:
+    # URL で出たリポジトリと書き先だけを 1 回で照会し、公開なら、URL の無い表記も含めて残す
+    stub = StubHub("acme/target", {"acme/target": "PUBLIC", "acme/open": "PUBLIC", "acme/closed": "PRIVATE"})
+    kept = "acme/open と acme/open#3 と acme/target と acme/target#4 と worker.py:71 と A / B と docs/ と /ndf:fix"
+    texts = [kept, "https://github.com/acme/open/pull/1#discussion_r12 と https://github.com/acme/closed と acme/closed#2。"]
     got = publish.Publisher(stub, ACCOUNTS).guarded_each(texts)  # type: ignore[arg-type]
-    assert got == [
-        f"{hidden}. と {hidden} と {hidden} と {hidden}",
-        texts[1],
-        f"https://github.com/other-org/open/pull/1 と {hidden} と {hidden}",
-    ]
-    assert stub.asked == [["other-org/open", "other-org/private"]]
+    assert got == [kept, f"https://github.com/acme/open/pull/1#discussion_r12 と {publish.PATH_TEXT} と {publish.PATH_TEXT}。"]
+    assert stub.asked == [["acme/closed", "acme/open", "acme/target"]]
 
 
 @pytest.mark.parametrize(
-    ("path", "kept"),
+    "word",
     [
-        ("src/core/worker.py", True),
-        ("/src/core/worker.py", True),
-        ("issues/4431/design.md", True),
-        ("vendor/modules.txt", False),  # 2 区切りは完全名と区別できない
-        ("app/vendor/modules.txt", True),
-        ("vendor/acme/private", False),
-        ("src/vendor/acme/private/a.go", False),
-        ("Vendor/gitlab.com/acme/private/a.go", False),
-        ("node_modules/@acme/private/index.js", False),
-        ("acme/private/issues/12", False),
-        ("work/acme/closed/a.py", False),
-        ("vendor/acme/open/a.go", True),
-        ("vendor/github.com/acme/open/a.go", True),
+        "acme/private",
+        "target-owner/internal-roadmap.md",
+        "docs/roadmap.md#2026",
+        "src/core/worker.py",
+        "lib/acme/private/a.go",
+        "vendor/github.com/acme/private/a.go",
+        "acme/private/issues",
+        "./acme/private/issues/12",
+        "acme%2Fprivate",
+        "lib\\acme\\private",
+        "https://github.com:443/acme/private",
+        "https://github.com/acme/pri%76ate",
+        "https://github.com/acme/open?next=acme/private",
+        "https://github.com/acme/open/blob/main/acme/private.md",
+        "git@github.com:acme/private.git",
+        "https://git.example.com/acme/private",
     ],
 )
-def test_guarded_each_hides_a_path_that_names_a_repository_not_known_to_be_public(path: str, kept: bool) -> None:
-    stub = StubHub(PUBLIC_REPO, {"acme/open": "PUBLIC", "acme/closed": "PRIVATE"})
-    texts = [f"{path} を直す。", "https://github.com/acme/open と https://github.com/acme/closed"]
-    got = publish.Publisher(stub, ACCOUNTS).guarded_each(texts)  # type: ignore[arg-type]
-    assert got[0] == (texts[0] if kept else f"{publish.PRIVATE_REF_TEXT} を直す。")
-    assert stub.asked == [["acme/closed", "acme/open"]]
+def test_guarded_each_hides_every_other_slashed_word_without_asking(word: str) -> None:
+    stub = StubHub("target-owner/target", {})
+    got = publish.Publisher(stub, ACCOUNTS).guarded_each([f"参照は{word}、`{word}` と {word}."])  # type: ignore[arg-type]
+    assert got == [f"参照は{publish.PATH_TEXT}、`{publish.PATH_TEXT}` と {publish.PATH_TEXT}."]
+    assert stub.asked == []
 
 
 def test_spellings_of_one_repository_are_looked_up_once() -> None:
@@ -506,7 +499,7 @@ def test_steady_scrub_joins_pieces_in_order_and_sums_counts_over_unordered_spans
     first = len(outer)
     second = len(outer + inner + outer)
     spans = [(second, second + len(inner)), (first + 5, first + len(inner)), (3, 3), (first, first + 8), (9, 2)]
-    got = publish._steady_scrub(text, spans, True, set(), ACCOUNTS, ())
+    got = publish._steady_scrub(text, spans, True, set(), ACCOUNTS, None)
     safe_outer = f"{publish.ACCOUNT_TEXT} {publish.EMAIL_TEXT} {publish.run_log.MASK}\n"
     safe_inner = f"[alice-local {publish.HOME_TEXT}/x {publish.run_log.MASK}]\n"
     assert got.text == safe_outer + safe_inner + safe_outer + safe_inner + safe_outer
@@ -523,24 +516,24 @@ def test_steady_scrub_joins_pieces_in_order_and_sums_counts_over_unordered_spans
     ],
 )
 def test_steady_scrub_with_spans_at_the_edges(spans: list[tuple[int, int]], expected: str, count: int) -> None:
-    got = publish._steady_scrub("alice-local alice-local", spans, True, set(), ACCOUNTS, ())
+    got = publish._steady_scrub("alice-local alice-local", spans, True, set(), ACCOUNTS, None)
     assert got.text == expected.format(a=publish.ACCOUNT_TEXT)
     assert got.dropped == ({"account": count} if count else {})
 
 
 def test_steady_scrub_scrubs_each_piece_on_its_own() -> None:
     # 境をまたぐ値は一致せず、隣り合う範囲は 1 つにまとまらない（切れ目の後ろは本文の先頭と同じに見る）
-    assert publish._steady_scrub("a@example.co.jp", [(0, 5)], True, set(), (), ()) == publish.Scrubbed("a@example.co.jp", {})
-    got = publish._steady_scrub("xalice-local", [(0, 1)], True, set(), ACCOUNTS, ())
+    assert publish._steady_scrub("a@example.co.jp", [(0, 5)], True, set(), (), None) == publish.Scrubbed("a@example.co.jp", {})
+    got = publish._steady_scrub("xalice-local", [(0, 1)], True, set(), ACCOUNTS, None)
     assert got.text == f"x{publish.ACCOUNT_TEXT}" and got.dropped == {"account": 1}
-    assert publish._steady_scrub("", [(0, 0)], True, set(), ACCOUNTS, ()) == publish.Scrubbed("", {})
+    assert publish._steady_scrub("", [(0, 0)], True, set(), ACCOUNTS, None) == publish.Scrubbed("", {})
 
 
 def test_steady_scrub_passes_private_and_bare_to_both_sides_and_env_secrets_only_outside(monkeypatch: pytest.MonkeyPatch) -> None:
     value = "plain-secret-value-123"
     monkeypatch.setenv("MY_API_TOKEN", value)
     part = f"{PRIVATE_REPO}#3 と {PRIVATE_REPO} と {value}\n"
-    got = publish._steady_scrub(part + part, [(0, len(part))], True, {PRIVATE_REPO}, (), {PRIVATE_REPO})
+    got = publish._steady_scrub(part + part, [(0, len(part))], True, {PRIVATE_REPO}, (), PRIVATE_REPO)
     ref = publish.PRIVATE_REF_TEXT
     assert got.text == f"{ref} と {ref} と {value}\n{ref} と {ref} と {publish.run_log.MASK}\n"
     assert got.dropped == {"private_ref": 4, "secret": 1}
@@ -548,7 +541,7 @@ def test_steady_scrub_passes_private_and_bare_to_both_sides_and_env_secrets_only
 
 def test_steady_scrub_on_a_private_target_masks_only_secrets_on_both_sides() -> None:
     part = f"alice-local /home/bob {PRIVATE_REPO}#3 {TOKEN}\n"
-    got = publish._steady_scrub(part + part, [(0, len(part))], False, {PRIVATE_REPO}, ACCOUNTS, ())
+    got = publish._steady_scrub(part + part, [(0, len(part))], False, {PRIVATE_REPO}, ACCOUNTS, None)
     safe = f"alice-local /home/bob {PRIVATE_REPO}#3 {publish.run_log.MASK}\n"
     assert got.text == safe + safe and got.dropped == {"secret": 1}
 
