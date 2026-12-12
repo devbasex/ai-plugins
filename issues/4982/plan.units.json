@@ -112,7 +112,7 @@
     {
       "id": "T7",
       "issue": 4982,
-      "title": "止める直前に、リレーハブが書き込みの印と動いている数を照合する",
+      "title": "止める直前に、リレーハブが書き込みの印と、数えたラッパーが動いているかを照合する",
       "files": [
         "plugins/ndf/src/ndf/domains/relay/hub.py::_fenced",
         "plugins/ndf/src/ndf/domains/relay/hub.py::stop",
@@ -407,11 +407,12 @@
         "plugins/ndf/src/ndf/progress/plan/release_answer.py::conflicts",
         "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_release",
         "plugins/ndf/src/ndf/progress/plan/cli.py::_cmd_answered",
+        "plugins/ndf/skills/development-workflow/references/parallel.md",
         "plugins/ndf/tests/progress/test_plan_release_record.py",
         "plugins/ndf/tests/progress/test_plan.py",
         "plugins/ndf/tests/progress/test_run_hold.py"
       ],
-      "lines": 270,
+      "lines": 280,
       "criteria": [],
       "after": [
         "T3",
@@ -461,10 +462,11 @@
       "files": [
         "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::ANSWER_FEATURES",
         "plugins/ndf/src/ndf/domains/relay/signals_attempts.py::write_answer",
+        "plugins/ndf/src/ndf/domains/relay/switch_decide.py::decide",
         "plugins/ndf/src/ndf/domains/relay/wrapper_answer.py",
         "plugins/ndf/tests/domains/relay/test_relay_answer_continue.py"
       ],
-      "lines": 270,
+      "lines": 290,
       "criteria": [],
       "after": [
         "T2"
@@ -527,7 +529,7 @@
         "plugins/ndf/src/ndf/progress/plan/run_leave.py::leave_standby",
         "plugins/ndf/tests/progress/test_plan_run_leave_inherited.py"
       ],
-      "lines": 390,
+      "lines": 420,
       "criteria": [],
       "after": [
         "T24"
@@ -540,10 +542,11 @@
       "files": [
         "plugins/ndf/src/ndf/progress/plan/run_standby.py::leave_targets",
         "plugins/ndf/src/ndf/progress/plan/run_standby.py::_returnable",
+        "plugins/ndf/src/ndf/progress/plan/run_leave.py::_launch_leave",
         "plugins/ndf/tests/progress/test_plan_run_leave_route.py",
         "issues/4982/measure-resume.py"
       ],
-      "lines": 300,
+      "lines": 330,
       "criteria": [
         "4982:11"
       ],
@@ -680,6 +683,7 @@
       ],
       "after": [
         "T13",
+        "T26",
         "T29",
         "T31"
       ]
@@ -1076,6 +1080,10 @@
         {
           "unit": "回復と打ち切りの配線",
           "reason": "止めたレーンを起こし、落ちても回復する経路が先に無いと、止めたまま残る"
+        },
+        {
+          "unit": "同じ会話へ返す経路",
+          "reason": "止めると決めた記録のあるレーンは新しい会話で起動し直すので、停止を見送ってキャッシュが残ったレーンを同じ会話へ返す例外が先に無いと、使い回せる会話を読み直す"
         }
       ]
     },
