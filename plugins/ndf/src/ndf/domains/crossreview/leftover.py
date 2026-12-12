@@ -171,7 +171,7 @@ def candidates(data: Mapping[str, Any], *, manual: bool = False) -> list[dict[st
     候補にする。起票する種類を持たない行は突き合わせるだけで、起票はしない（`_Filing.sort`）。同じ指摘と URL の組で照らして Issue が
     無かった行（`Filed.CHECKED`）は、候補にしない。Issue の本文や作者の権限はこの組に入らないので、利用者が打った公開
     （`manual`）は照らし直す。"""
-    return _select(
+    return _unfiled_rows(
         data, manual, lambda row: bool(row.get(PARKED) or leftover_decide.not_blocking(row)) and leftover_decide.files_issue(row)
     )
 
@@ -187,10 +187,10 @@ def files_alone(row: Mapping[str, Any]) -> bool:
 
 def filing_rows(data: Mapping[str, Any], *, manual: bool = False) -> list[dict[str, Any]]:
     """今の起票へ渡す行（`files_alone` の行と、引き継いだ起票の URL と照らす行）。"""
-    return _select(data, manual, files_alone)
+    return _unfiled_rows(data, manual, files_alone)
 
 
-def _select(data: Mapping[str, Any], manual: bool, files: Callable[[Mapping[str, Any]], bool]) -> list[dict[str, Any]]:
+def _unfiled_rows(data: Mapping[str, Any], manual: bool, files: Callable[[Mapping[str, Any]], bool]) -> list[dict[str, Any]]:
     """未解決でまだ起票していない行のうち、`files` が真の行と、引き継いだ起票の URL と照らす行。"""
     pool = _carried_urls(data)
     return [
