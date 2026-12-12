@@ -96,6 +96,31 @@ def _head_sha(g: git.Git) -> str:
         raise Precondition(f"HEAD を読めない: {exc}") from None
 
 
+def written_blobs(g: git.Git, names: Sequence[str], *options: str) -> list[str]:
+    """`names` の中身を blob にしてオブジェクトストアへ書き、id を同じ順に返す。git の起動は 1 回。"""
+    stdin = "".join(f"{name}\n" for name in names).encode("utf-8", git.SURROGATE)
+    return g.run_bytes("hash-object", "-w", *options, "--stdin-paths", stdin=stdin).decode("ascii").split()
+
+
+def converted_blob(g: git.Git, path: str, data: bytes) -> str:
+    """`data` に、文書 `path` を `git add` するときと同じ変換を当てた blob をオブジェクトストアへ書き、id を返す。
+
+    作業ファイルを git に開かせない（`--stdin-paths` はリンクをたどる）ため、1 文書ごとに中身を標準入力で渡す。"""
+    return g.run_bytes("hash-object", "-w", "--stdin", f"--path={path}", stdin=data).decode("ascii").strip()
+
+
+def attributes(g: git.Git, paths: Sequence[str]) -> dict[str, set[str]]:
+    """文書ごとの、指定のある Git 属性の名前（`-filter` のように外した指定も含む）。git の起動は 1 回。
+
+    `-a` は指定のある属性だけを出す。名前を渡して値を読むと、指定が無いことと `filter=unspecified` という指定を区別できない。"""
+    stdin = "".join(f"{path}\0" for path in paths).encode("utf-8", git.SURROGATE)
+    fields = g.run_bytes("check-attr", "-z", "--stdin", "-a", stdin=stdin).decode("utf-8", git.SURROGATE).split("\0")[:-1]
+    found: dict[str, set[str]] = {path: set() for path in paths}
+    for path, name in zip(fields[::3], fields[1::3], strict=True):
+        found[path].add(name)
+    return found
+
+
 def diff_paths(g: git.Git, start: str, head: str) -> list[str]:
     """3 ドット差分（分岐点から `head` まで）の、消していないパス。分岐点が無い・git の失敗は `Precondition`。"""
     done = g.attempt("diff", "--name-only", "-z", "--diff-filter=d", f"{start}...{head}", "--")
