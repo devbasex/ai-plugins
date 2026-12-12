@@ -187,6 +187,9 @@ def test_the_design_check_fix_after_a_change_request_gets_the_notes_file(repo, s
     # 受け入れ条件 2: standard の工程「ドキュメントレビュー」の変更要求の後、設計の検査の直しの起動指示に指摘が入る
     _after_request_changes(repo, st, env, capsys, tmp_path, "standard", "ドキュメントレビュー")
     _, work_dir = _plan_of(env, repo, "design-pr-review")
+    # 同じ工程の cross-review へは、指摘の項目を持つ findings.json で渡る
+    items = json.loads((work_dir / plan_runs.FINDINGS_FILE).read_text(encoding="utf-8"))["items"]
+    assert len(items) == 1 and items[0]["text"].startswith(NOTES.rstrip())
     prompt, argv = _prompt_and_argv("design-check-fix", work_dir, repo)
     assert _notes_path(prompt).read_text(encoding="utf-8") == NOTES
     assert "outputs.change_request" in prompt
