@@ -14,7 +14,7 @@ from ndf.domains.release import forms_decide
 import strategy_fixture
 
 HEAD = "a" * 40
-C1 = "c" * 40
+COMMIT = "c" * 40
 
 
 @pytest.fixture(autouse=True)
@@ -206,11 +206,12 @@ def test_the_records_are_read_by_completed_checks(state: Path) -> None:
     assert reading.latest_read(rows, ("o/r", "design", 8, reading.MATERIAL)) is None
     assert [r["hash"] for r in reading.remained_of(rows, "o/r", "design", 7)] == ["m1"]
     assert reading.remained_of(rows, "o/r", "release", 7) == [] and reading.last_done(rows, "o/r", "design", 7)["check"] == "k1"
-    pending = {"kind": "review_pending", "repo": "o/r", "check": "k1", "branch": "design/x", "commit": C1, "docs": ["issues/x.md"]}
+    pending = {"kind": "review_pending", "repo": "o/r", "check": "k1", "branch": "design/x", "commit": COMMIT, "docs": ["issues/x.md"]}
     assert reading.pending_review([pending], "o/r", "design/x") == pending and reading.pending_review([pending], "o/r", "other") is None
     for kind in ("review_resolved", "review_cancelled"):
         assert (
-            reading.pending_review([pending, {"kind": kind, "repo": "o/r", "branch": "design/x", "commit": C1}], "o/r", "design/x") is None
+            reading.pending_review([pending, {"kind": kind, "repo": "o/r", "branch": "design/x", "commit": COMMIT}], "o/r", "design/x")
+            is None
         )
     back = {"kind": "sent_back", "repo": "o/r", "check": "k1", "gate": "design", "pr": 7, "targets": ["title"]}
     assert reading.sent_back([back], "o/r", "design", 7) and not reading.sent_back([back], "o/r", "release", 7)

@@ -34,14 +34,14 @@ from ndf.domains.release import cli as release_cli
 from ndf.domains.release.acceptance_record_decide import AcceptanceError
 
 from ._fakes import HEAD, FakeHub, merged_node, pull, section
-from .test_acceptance_record import C1, C2, C3, COMMITS, MERGE, RELEASE, RUN, VERSION, _comment, _commit, _table
+from .test_acceptance_record import CR1, CR2, CR3, COMMITS, MERGE, RELEASE, RUN, VERSION, _comment, _commit, _table
 from .test_release_cd import _hub as cd_hub
 from .test_release_cd import _lander, _shown, _user
 
 TICKET_7 = "## 受け入れ条件の確認\n\n" + _table(
-    "issues/7/requirements.md", f"| 1 | マージ前 | test_a | `{C1}` |", f"| 2 | マージ前 | test_b | `{C2}` |"
+    "issues/7/requirements.md", f"| 1 | マージ前 | test_a | `{CR1}` |", f"| 2 | マージ前 | test_b | `{CR2}` |"
 )
-TICKET_9 = "## 受け入れ条件の確認\n\n" + _table("issues/9/requirements.md", f"| 1 | リリース後 | — | `{C3}` |")
+TICKET_9 = "## 受け入れ条件の確認\n\n" + _table("issues/9/requirements.md", f"| 1 | リリース後 | — | `{CR3}` |")
 TRAILER = f"""## 通した工程
 
 対象の Issue: redmine#7 redmine#9
@@ -219,7 +219,7 @@ def test_the_added_acceptance_holds_the_records_a_worker_left_on_hand(world, mon
     hub = _hub()
     _released(hub, world, monkeypatch)
     path = "issues/9/requirements.md"
-    criteria = (Criterion(1, "条件", C3), Criterion(2, "条件 2", C1))
+    criteria = (Criterion(1, "条件", CR3), Criterion(2, "条件 2", CR1))
     acceptance.save_pending(world.main, 9, acceptance.PendingRecord(RUN, path, criteria, {2: "worker"}, ()))
 
     def edited(request: httpx.Request) -> httpx.Response:

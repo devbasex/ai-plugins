@@ -137,11 +137,11 @@ def test_later_failures_record_once_per_request_in_order(monkeypatch: pytest.Mon
 def test_each_kind_of_reason_keeps_the_found_order(monkeypatch: pytest.MonkeyPatch, records: list[dict[str, Any]]) -> None:
     """読めなかった・本文が無い・番号のある行がある、の 3 種を混ぜても、理由は文書の順で、番号の無い文書は載らない。"""
     unread = [github.Unread((C,), github.GitHubError("失敗"))]
-    _stub_target(monkeypatch, found={D: ("C7", "C2"), A: None, B: (), C: None}, unread=unread)
+    _stub_target(monkeypatch, found={D: ("C4", "C5"), A: None, B: (), C: None}, unread=unread)
     out = mvv_gate._bound(_judging(), _rows(D, A, B, C), _outcome())
     assert out["skip"] is False and "target" not in out
     assert out["why"] == [
-        f"{mvv_gate.TABLE_KEPT}{D}（C7・C2）",
+        f"{mvv_gate.TABLE_KEPT}{D}（C4・C5）",
         f"{mvv_gate.TABLE_UNREADABLE}{A}（本文が無い）",
         f"{mvv_gate.TABLE_UNREADABLE}{C}（{STOP_TABLE}。診断の記録 id1）",
     ]
@@ -151,7 +151,7 @@ def test_each_kind_of_reason_keeps_the_found_order(monkeypatch: pytest.MonkeyPat
 def test_a_failed_document_with_numbers_is_reported_as_unreadable(monkeypatch: pytest.MonkeyPatch, records: list[dict[str, Any]]) -> None:
     """失敗した要求に載った文書は、`found` に番号があっても読めなかったとして書く。"""
     unread = [github.Unread((A,), github.GitHubError("失敗"))]
-    _stub_target(monkeypatch, found={A: ("C7",)}, unread=unread)
+    _stub_target(monkeypatch, found={A: ("C4",)}, unread=unread)
     out = mvv_gate._bound(_judging(), _rows(A), _outcome())
     assert out["why"] == [f"{mvv_gate.TABLE_UNREADABLE}{A}（{STOP_TABLE}。診断の記録 id1）"]
 

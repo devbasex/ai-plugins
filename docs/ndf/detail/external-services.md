@@ -21,6 +21,8 @@ covers:
   - "plugins/ndf/skills/google-workspace/**"
   - "plugins/ndf/skills/docker-container-access/**"
   - "plugins/ndf/skills/chrome-cdp/**"
+  - "plugins/ndf/tests/adapters/test_markdown.py"
+  - "plugins/ndf/tests/adapters/test_notify*.py"
 ---
 
 # 外部サービスとの接続 詳細設計書
@@ -93,7 +95,8 @@ sequenceDiagram
 | 書き込みの記録を読めない | 書き込みを止めず、プロセスの中だけで間隔を空け、標準エラーに 1 行を出す |
 | 書き先の公開範囲を読めない | 公開の書き先と同じに落とす |
 | Redmine の送り先が設定と違う | API キーを送らずに止まる。転送（3xx）も追わない |
-| gws が無い・未認証 | `ndf gws check` が `gate` で返し、導入の同意か `gws auth login` を利用者に頼む |
+| gws が無い | `ndf gws check` が `gate` で返す。AI は利用者に問わずに `--install` を付けて打ち直して入れ、取得元・入る先・戻し方を報告に添える。導入は戻せる操作で、人へ聞く操作（戻せないもの）に当たらないためである |
+| gws が未認証 | `ndf gws check` が `gate` で返し、`gws auth login` を利用者に頼む。ログインは人にしかできない |
 | Slack に送れない | 送信待ちのファイルを残し、次の送り出しで送り直す |
 
 ## 決めたことと理由

@@ -24,6 +24,7 @@ covers:
   - "plugins/ndf/src/ndf/safe_read.py"
   - "plugins/ndf/src/ndf/values.py"
   - "plugins/ndf/skills/ndf-policies/**"
+  - "plugins/ndf/tests/domains/settings/**"
 ---
 
 # 設定と規約 詳細設計書

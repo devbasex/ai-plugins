@@ -219,7 +219,7 @@ def _section_items(name: str, text: str) -> list[str]:
 
 
 def items_of(body: str, principles: str) -> tuple[str, ...]:
-    """MVV の本文と共通原則の本文に実在する項目（`Mission`・`Value 1`・`P1`・`C1` など）。重ねずに出た順。"""
+    """MVV の本文と共通原則の本文に実在する項目（`Mission`・`Value 1`・`P1`・`C3` など）。重ねずに出た順。"""
     heads = list(_H2.finditer(body))
     ends = [h.start() for h in heads[1:]] + [len(body)]
     got = [i for h, end in zip(heads, ends, strict=True) for i in _section_items(h.group(1), body[h.end() : end])]

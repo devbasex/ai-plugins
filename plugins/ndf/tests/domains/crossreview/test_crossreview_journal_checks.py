@@ -98,7 +98,7 @@ def test_issue_4363_tracks_of_the_judge_stay_as_protect_kinds() -> None:
     assert (row["severity"], row["protect"], row["check"]["lowered"]) == ("major", ["authz", "user_data"], False)
 
 
-@pytest.mark.parametrize("told", [{"mvv": "Value 5"}, {"mvv": "C7"}, {"protect": ["secret"]}])
+@pytest.mark.parametrize("told", [{"mvv": "Value 5"}, {"mvv": "C4"}, {"protect": ["secret"]}])
 def test_issue_4363_5_marked_finding_is_not_lowered_by_the_check(told: dict) -> None:
     journal = drive.FindingJournal()
     journal.enter(1, [_told(**told)], ITEMS, V11)
@@ -168,13 +168,13 @@ def test_issue_4363_lowered_finding_raised_with_protect_gets_its_severity_back(b
     [
         ("Value 5", "minor", [], "major"),
         ("Value 5", "critical", [], "critical"),
-        ("C7", "nit", [], "major"),
-        ("C7", None, [], "major"),
+        ("C4", "nit", [], "major"),
+        ("C4", None, [], "major"),
         ("Value 5", "minor", ["secret"], "major"),
     ],
 )
 def test_issue_4363_5_lowered_finding_raised_with_mvv_leaves_the_lowering(mvv: str, severity, protect: list, want: str) -> None:
-    """MVV の項目（必ず人の承認が要る操作 `C7` も同じ）を挙げた出し直しは、下げた扱いを解き、修正担当へ渡す重さに固定する。"""
+    """MVV の項目（必ず人の承認が要る操作 `C4` も同じ）を挙げた出し直しは、下げた扱いを解き、修正担当へ渡す重さに固定する。"""
     journal, row = _lowered()
     journal.enter(2, [_told(severity=severity, mvv=mvv, protect=protect)], ITEMS, V11)
     assert (row["severity"], row["mvv"], row["check"]["lowered"]) == (want, mvv, False)
@@ -182,7 +182,7 @@ def test_issue_4363_5_lowered_finding_raised_with_mvv_leaves_the_lowering(mvv: s
 
 @pytest.mark.parametrize("protect_first", [False, True])
 @pytest.mark.parametrize("rounds", [(2, 2), (2, 3)])
-@pytest.mark.parametrize("mvv", ["Value 5", "C7"])
+@pytest.mark.parametrize("mvv", ["Value 5", "C4"])
 def test_issue_4363_lowered_finding_gets_its_severity_back_in_any_order_of_mvv_and_protect(
     mvv: str, rounds: tuple[int, int], protect_first: bool
 ) -> None:

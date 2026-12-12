@@ -214,7 +214,7 @@
       "suggests": [],
       "deny_key": "none",
       "limits": [],
-      "params": {},
+      "params": {"human_action": "ndf-ask:human-action"},
       "fail_closed": false
     }
   ]

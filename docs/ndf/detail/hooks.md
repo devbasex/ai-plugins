@@ -3,6 +3,7 @@ covers:
   - "plugins/ndf/hooks/**"
   - "plugins/ndf/contracts/hooks/**"
   - "plugins/ndf/src/ndf/domains/hooks/**"
+  - "plugins/ndf/tests/domains/hooks/**"
 ---
 
 # 操作の見張り 詳細設計書

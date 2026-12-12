@@ -67,7 +67,7 @@ def _expected_question(head: str, effect: str, target: ls.Target, changes: list,
     ]
     return {
         "questions": [{"question": text, "header": "起動の承認", "options": options, "multiSelect": False}],
-        "metadata": {"source": "ndf-ask:redline:C7"},
+        "metadata": {"source": "ndf-ask:human-action"},
     }
 
 

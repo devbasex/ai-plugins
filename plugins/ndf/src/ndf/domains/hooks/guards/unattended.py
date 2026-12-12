@@ -41,8 +41,8 @@ FORM_REL = f"${{CLAUDE_PLUGIN_ROOT}}/contracts/{ur.FORM_TABLE}"
 NEXT_COMMAND_RE = re.compile(r"^[ \t]*(?:-[ \t]*)?次のコマンド:[ \t]*(.*?)[ \t]*$", re.MULTILINE)
 # `次のコマンド:` を打たずにセグメントを終えてよい結果の値（承認ゲート・区分の質問と、工程を通し切ったとき）
 STOP_RESULTS = ("判断が要る", "完了")
-# `次のコマンド:` を残してセグメントを終えてよい区分（人の操作待ちはコントラクトで認めた停止）
-HUMAN_ACTION = "ndf-ask:human-action"
+# `次のコマンド:` を残してセグメントを終えてよい区分（人の操作待ちはコントラクトで認めた停止）。値は guard の表の `params` が持つ
+HUMAN_ACTION = next(g for g in tables.guards() if g["name"] == "unattended")["params"]["human_action"]
 CATEGORY_ITEM = "区分"  # セグメントの報告の区分の項目（コントラクトの shape.items の 1 つ）
 ERR_NEXT_COMMAND = (
     "`次のコマンド:` にコマンドが載ったままセグメントを終えようとしている。停止理由（承認ゲート・区分のある質問・人の操作・"

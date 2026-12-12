@@ -397,7 +397,7 @@ def verdict(items: Sequence[Mapping[str, Any]], unread: frozenset[int]) -> tuple
 # --- 用語集の参照・設定の対象パス・相対リンクの書き換え（#5300 の決定 3「移し先との衝突・途中の失敗・参照の書き換え」） ----
 
 # 用語集の検査の対象パスで、移行が新しい形へ置き換える glob の、旧い名前の接尾辞（設定の書き換えの表）。
-# 利用者が独自に書いた glob は推測で書き換えない（C7）
+# 利用者が独自に書いた glob は推測で書き換えない（意図を知らずに変えると検査の対象が変わる）
 _CHECKED_SUFFIXES = (issue_docs.REQUIREMENTS_SUFFIX, issue_docs.DESIGN_SUFFIX, "-design-decisions.md", issue_docs.DETAIL_SUFFIX)
 
 
@@ -496,7 +496,7 @@ def settings_gate_holds(
     pr_known: bool,
     same_place: bool,
 ) -> bool:
-    """移行の 2 つ目のコミットの設定の差分を、スプリントの PR の承認ゲートで人が見ると確かめられるか（決定 3。C7）。
+    """移行の 2 つ目のコミットの設定の差分を、スプリントの PR の承認ゲートで人が見ると確かめられるか（決定 3）。
 
     承認ゲートが見る差分がスプリントの PR 自身の差分である（`own_diff`: 版上げの PR を作らずスプリントの PR が本番の PR を兼ね、
     承認の経路が承認ゲート）、スプリントの PR の

@@ -15,7 +15,7 @@ from typing import Optional
 from ndf.core import tracker
 from ndf.core.plan.inputs_decide import body_lines, outside_fences
 
-# パスの形（ディレクトリ・接尾辞・生成・名前の番号の判定）は C2 の `ndf.core.plan.issue_paths` が 1 か所で持ち、ここから読めるようにする
+# パスの形（ディレクトリ・接尾辞・生成・名前の番号の判定）はプランの実行の子（#3291）の `ndf.core.plan.issue_paths` が 1 か所で持ち、ここから読めるようにする
 from ndf.core.plan.issue_paths import (  # noqa: F401
     DESIGN_SUFFIX,
     DETAIL_SUFFIX,

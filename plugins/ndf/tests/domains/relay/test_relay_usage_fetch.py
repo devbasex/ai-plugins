@@ -296,7 +296,7 @@ def test_i16_expired_token_is_refreshed_and_only_claude_ai_oauth_changes(world, 
     o = body["claudeAiOauth"]
     assert (o["accessToken"], o["refreshToken"], o["expiresAt"], o["scopes"]) == (NEW_ACCESS, NEW_REFRESH, int((NOW + 3600) * 1000), SCOPES)
     assert not (world["acc"] / ad.REFRESH_LOCK).exists()
-    # 画面・返り・取得の記録にトークンの値が出ない（C1・C2）
+    # 画面・返り・取得の記録にトークンの値が出ない（秘密を外へ出さない）
     out = capsys.readouterr()
     _no_token_in(out.out, out.err, repr(got), accounts.fetch_path(world["store"], "work2", "g2").read_text(encoding="utf-8"))
 

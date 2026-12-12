@@ -26,9 +26,9 @@ def test_settings_stop_at_git_top_and_use_fallback(tmp_path: Path) -> None:
     assert notify.slack_settings(repo, None, {}) is None
     plugin = tmp_path / "plugin"
     plugin.mkdir()
-    (plugin / ".env").write_text("SLACK_BOT_TOKEN=plugin\nSLACK_CHANNEL_ID=C2\n", encoding="utf-8")
+    (plugin / ".env").write_text("SLACK_BOT_TOKEN=plugin\nSLACK_CHANNEL_ID=CH2\n", encoding="utf-8")
     got = notify.slack_settings(repo, plugin, {"NDF_SLACK_API_BASE": "https://slack.test/"})
-    assert (got.token, got.channel, got.api_base) == ("plugin", "C2", "https://slack.test")
+    assert (got.token, got.channel, got.api_base) == ("plugin", "CH2", "https://slack.test")
 
 
 def test_settings_ignore_api_base_in_env_file(tmp_path: Path) -> None:

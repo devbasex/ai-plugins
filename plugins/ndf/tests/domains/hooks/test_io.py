@@ -57,10 +57,10 @@ def test_session_start_does_not_fetch_or_touch_learning_settings(tmp_path, no_ne
 
 def test_notifications_are_queued_and_the_sender_is_started_detached(tmp_path, monkeypatch, no_network, spawned):
     monkeypatch.setenv("SLACK_BOT_TOKEN", "x")
-    monkeypatch.setenv("SLACK_CHANNEL_ID", "C1")
+    monkeypatch.setenv("SLACK_CHANNEL_ID", "CH1")
     payload = sample("claude", "PreToolUse", tmp_path, tool_name="AskUserQuestion", tool_input={"questions": [{"question": "進めるか"}]})
     call_entry("claude", "PreToolUse", payload)
-    files = list(outbox.outbox_dir(state_dir(), {"SLACK_BOT_TOKEN": "x", "SLACK_CHANNEL_ID": "C1"}).glob("*.json"))
+    files = list(outbox.outbox_dir(state_dir(), {"SLACK_BOT_TOKEN": "x", "SLACK_CHANNEL_ID": "CH1"}).glob("*.json"))
     assert len(files) == 1 and json.loads(files[0].read_text(encoding="utf-8"))["payload"]["text"] == "進めるか"
     ((args, kwargs),) = spawned
     assert args[-2:] == [outbox.SENDER_MODULE, str(state_dir())] and kwargs["start_new_session"] is True

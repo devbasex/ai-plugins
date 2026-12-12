@@ -17,8 +17,8 @@
 
 | 層 | 保存先 | 誰が変えるか |
 | --- | --- | --- |
-| NDF の共通原則（上位の原則・優先順位・C1〜C8） | プラグインの `contracts/data/ndf-common-principles.md` | NDF のリリースだけ。プロジェクトは上書きも除外もできない |
-| プロジェクト MVV（Mission / Vision / Value・固有の操作 `P<番号>`） | `.ndf/mvv.md`（本文。保存先は `mvv.json` の `body`、既定 `mvv.md`）と `.ndf/mvv.json`（承認の記録。形は `contracts/schemas/ndf-settings/mvv.schema.json`） | 利用者の承認の後に書き、Pull Request で届ける。設定を変える PR は MVV 判定で省かれず（検査 5。共通原則の C7）、承認ゲートで利用者が見る |
+| NDF の共通原則（上位の原則・優先順位・C3〜C5） | プラグインの `contracts/data/ndf-common-principles.md` | NDF のリリースだけ。プロジェクトは上書きも除外もできない |
+| プロジェクト MVV（Mission / Vision / Value・固有の操作 `P<番号>`） | `.ndf/mvv.md`（本文。保存先は `mvv.json` の `body`、既定 `mvv.md`）と `.ndf/mvv.json`（承認の記録。形は `contracts/schemas/ndf-settings/mvv.schema.json`） | 利用者の承認の後に書き、Pull Request で届ける。設定を変える PR は MVV 判定で省かれず（検査 5。MVV 判定の基準そのものなので）、承認ゲートで利用者が見る |
 
 本文のセクションは `contracts/schemas/ndf-settings/mvv-body.sections.json` の順で、表題（`# <プロジェクト名> のプロジェクト MVV`）・
 `## Mission`・`## Vision`・`## Value`（番号つきの項目）が必須、`## NDF の共通原則との関係`・`## 必ず人の承認が要る操作`
@@ -64,7 +64,7 @@ ndf records mvv current --base <マージ先のブランチ>
 
 ```json
 {"state": "approved", "version": 11, "sha256": "<64 桁>", "path": "<本文のスナップショット>",
- "principles_path": "<共通原則のスナップショット>", "items": ["Mission", "Vision", "Value 1", "…", "P1", "…", "C1", "…"]}
+ "principles_path": "<共通原則のスナップショット>", "items": ["Mission", "Vision", "Value 1", "…", "P1", "…", "C3", "…"]}
 ```
 
 起動指示の MVV の欄は、この結果から次の 1 行で書く。本文は書き写さず、パスだけを渡す。
@@ -135,7 +135,7 @@ MVV の欄が `MVV: 無し` なら、MVV と突き合わせずに作業を進め
 ## 人へ示す文面のテンプレート（MVV の提示・改訂の提案・承認ゲートの資料）
 
 人に判断や承認を求める文面は、次の 4 セクションをこの順に先頭へ置く（共通原則の「人と AI の対話」）。`AskUserQuestion` で問うときは、
-入力の `metadata.source` に区分（承認ゲートの資料は `ndf-gate:<番号>`、MVV の本文の提示と改訂は `ndf-ask:redline:C7`。SSOT は [asking.md](asking.md)）を付ける。
+入力の `metadata.source` に区分（承認ゲートの資料は `ndf-gate:<番号>`。SSOT は [asking.md](asking.md)）を付ける。MVV の本文の提示と改訂は別の質問で問わず、変える Pull Request を承認ゲートで人が見る。
 
 | セクション | 書くこと |
 | --- | --- |

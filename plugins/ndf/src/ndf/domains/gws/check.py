@@ -7,10 +7,10 @@
 | unauthenticated | gate | 11 | 利用者に `gws auth login` を頼み、終えたら打ち直す（routes の retry） |
 | uninstallable | stopped | 3 | npm（Node.js）を入れてから打ち直す |
 
-- 導入の同意のフラグ（`--install`）があるときだけ `npm install -g @googleworkspace/cli` を打つ（C6）。`sudo` を打たず、PATH と
+- 導入の同意のフラグ（`--install`）があるときだけ `npm install -g @googleworkspace/cli` を打つ（利用者の環境へ入れるため）。`sudo` を打たず、PATH と
   設定のファイルを書き換えない
 - gws のサブコマンドは `auth status` だけを打つ。読み取りと認証済みかの判定は records の gws の部品が持ち、結果へ写すのは
-  3 つのキーだけである。資格情報のファイルは開かない（C1）
+  3 つのキーだけである。資格情報のファイルは開かない（秘密を読まない）
 - 状態を決められない（`auth status` を読めない）ときは `stopped`（invalid）で返し、未認証に倒さない
 """
 

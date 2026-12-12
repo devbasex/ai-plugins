@@ -19,7 +19,7 @@ RELEASE = 50
 VERSION = "1.2.4"
 MERGE = "e" * 40
 RUN = "5d1c9e0a44b7"
-C1, C2, C3 = "3f9a0c1b7d2e", "8b41e6a0c95f", "0a0a0a0a0a0a"
+CR1, CR2, CR3 = "3f9a0c1b7d2e", "8b41e6a0c95f", "0a0a0a0a0a0a"
 
 
 def _commit(sha: str, message: str, *parents: str) -> dict:
@@ -50,9 +50,9 @@ def _table(path: str, *rows: str) -> str:
 
 
 ISSUE_7 = "報告\n\n## 受け入れ条件の確認\n\n" + _table(
-    "issues/7/requirements.md", f"| 2 | マージ前 | test_b | `{C2}` |", f"| 1 | マージ前 | test_a | `{C1}` |"
+    "issues/7/requirements.md", f"| 2 | マージ前 | test_b | `{CR2}` |", f"| 1 | マージ前 | test_a | `{CR1}` |"
 )
-ISSUE_9 = "報告\n\n## 受け入れ条件の確認\n\n" + _table("issues/9/requirements.md", f"| 1 | リリース後 | — | `{C3}` |")
+ISSUE_9 = "報告\n\n## 受け入れ条件の確認\n\n" + _table("issues/9/requirements.md", f"| 1 | リリース後 | — | `{CR3}` |")
 
 
 def _hub(**more: Any) -> FakeHub:
@@ -85,10 +85,10 @@ def test_record_pull_carries_both_tables_and_pulls_without_lines_carry_their_ref
     assert (first.pr, first.issues, first.run, first.mode, first.base) == (11, (7, 9), RUN, "standard", "base-of-11")
     assert [t["requirements"] for t in first.tables] == ["issues/7/requirements.md", "issues/9/requirements.md"]
     assert {r["criterion"]: (r["kind"], r["means"]) for r in first.tables[0]["rows"]} == {
-        C1: ("マージ前", "test_a"),
-        C2: ("マージ前", "test_b"),
+        CR1: ("マージ前", "test_a"),
+        CR2: ("マージ前", "test_b"),
     }
-    assert first.tables[1]["rows"] == [{"criterion": C3, "kind": "リリース後", "means": ""}]
+    assert first.tables[1]["rows"] == [{"criterion": CR3, "kind": "リリース後", "means": ""}]
     # 「通した工程」の行が無い PR は Refs と closing keywords の Issue を持ち、実行とモードは空
     assert (second.issues, second.run, second.mode, second.tables) == ((7, 8, 10), "", "", ())
     assert sorted(got.targets) == [7, 8, 9, 10]
@@ -150,7 +150,7 @@ def test_the_chosen_run_is_the_latest_merge_and_an_unmerged_squash_counts_as_lat
 
 
 def test_targets_change_with_the_chosen_run_but_not_with_the_order_of_tables_and_rows() -> None:
-    rows = [{"criterion": C2, "kind": "マージ前", "means": "b"}, {"criterion": C1, "kind": "マージ前", "means": "a"}]
+    rows = [{"criterion": CR2, "kind": "マージ前", "means": "b"}, {"criterion": CR1, "kind": "マージ前", "means": "a"}]
     tables = ({"requirements": "z.md", "rows": rows}, {"requirements": "a.md", "rows": []})
     one = _acc(_run(1, "2026-11-02T00:00:00Z", 7)._replace(tables=tables))
     flipped = one._replace(runs=(one.runs[0]._replace(tables=({**tables[1]}, {**tables[0], "rows": rows[::-1]})),))

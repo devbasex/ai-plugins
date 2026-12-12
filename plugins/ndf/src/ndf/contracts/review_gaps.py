@@ -17,8 +17,6 @@ GAP_NO_EXTENSION, REQUIRED_PREFIX = "no_extension_round", "extension_rounds>="
 GAP_UNREVIEWED_FIX, UNREVIEWED_FIX_NAME = "unreviewed_fix", "last_round"
 # `mvv_unresolved` のうち指摘でない欠けの名前: 最後のコミットで根拠の記述を確かめられなかった・PR に届いていない根拠の記述の誤り
 CITATION_CHECK, UNSENT_CITATIONS = "citation_check", "unsent_citations"
-# `.ndf/` の設定を書き換える承認の質問の区分（AskUserQuestion の `metadata.source`。共通原則の C7）
-REDLINE_C7 = "ndf-ask:redline:C7"
 
 
 def required_name(required: int) -> str:

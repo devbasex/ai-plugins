@@ -20,7 +20,7 @@ from .test_crossreview_citations import WRONG, Fixer, _base, _by_ndf, _git_fails
 from .test_crossreview_mvv import MAJOR, REDLINE_BODY, _prompt, _push_base
 from .test_crossreview_run import IMPACT, PR, Recording, _run, _state
 
-ITEMS = ("Mission", "Value 1", "Value 5", "P1", "C7")
+ITEMS = ("Mission", "Value 1", "Value 5", "P1", "C4")
 V11, V12 = (identity_of("approved", n, digit * 64, "c" * 64) for n, digit in ((11, "a"), (12, "b")))
 VALUE, REDLINE, CITATION = "反する指摘", "人に聞く操作", "根拠の記述の誤り"
 ERROR = {"path": "doc.md", "line": 3, "cited": "Value 9", "kind": "unknown", "unknown": ["Value 9"], "text": CITATION}
@@ -44,7 +44,7 @@ def _scrub(texts: Any) -> list[str]:
 def _left() -> FindingJournal:
     """前の実行が未解決のまま残した、MVV の項目に反する指摘・人の承認が要る操作の指摘・根拠の記述の誤り。"""
     journal = FindingJournal()
-    raised = [(VALUE, "Value 5"), (REDLINE, "C7"), (REDLINE, "P1")]
+    raised = [(VALUE, "Value 5"), (REDLINE, "C4"), (REDLINE, "P1")]
     found = [{"text": t, "mvv": m, "severity": "minor", "impact": IMPACT, "by": "codex", "path": "doc.md"} for t, m in raised]
     journal.enter(1, found, ITEMS, V11)
     journal.ingest_citations([ERROR], V11, 1)

@@ -29,6 +29,8 @@ covers:
   - "plugins/ndf/skills/plan-to-spec/**"
   - "plugins/ndf/skills/progress-tracking/**"
   - "plugins/ndf/skills/restart/**"
+  - "plugins/ndf/tests/progress/**"
+  - "plugins/ndf/tests/domains/relay/**"
 ---
 
 # 会話で進める開発の工程（置き換えて消す）
@@ -66,7 +68,7 @@ flowchart LR
 
 ## 異常系
 
-止まったときは、記録から `ndf progress next` が続きの手を返す。承認の後に PR の head や承認資料が変わっていれば、承認を待ちへ戻す。DB は 1 日に 1 回検査してバックアップを取る。
+止まったときは、記録から `ndf progress next` が続きの手を返す。設計 PR のレビューが延長の枠を使い切って止まったときは、結果の `metrics.recovery` が続け方の選択肢と推奨を持つ。AI は利用者に問わずに推奨（上限を上げて再開する）を選んで `ndf progress recover` を打ち、経路 `ai` で選んだ理由を記録する。未解決の指摘も未完了の検査も無ければ、先に責了で終えられるかを確かめる。上限を上げるのは戻せる設定の変更で、人へ聞く操作に当たらないためである。承認の後に PR の head や承認資料が変わっていれば、承認を待ちへ戻す。DB は 1 日に 1 回検査してバックアップを取る。
 
 ## 決めたことと理由
 

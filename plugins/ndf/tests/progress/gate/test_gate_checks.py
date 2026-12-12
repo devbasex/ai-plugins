@@ -33,8 +33,8 @@ FOLLOW = {"verdict": "follow", "reasons": ["Value 1 に従う"], "boundary": []}
         (gate.check_boundary, {"changed": (gate.Changed("infra/main.tf"),)}, "infra/main.tf"),
         (gate.check_boundary, {"changed": (gate.Changed("src/x.tf", previous="infra/x.tf", renamed=True),)}, "infra/x.tf → src/x.tf"),
         (gate.check_boundary, {"changed": (gate.Changed("src/y.tf", renamed=True),)}, "前のパスが分からない"),
-        (gate.check_mvv_decl, {"changed": (gate.Changed(".ndf/mvv.json"),)}, "C7"),
-        (gate.check_mvv_decl, {"changed": (gate.Changed("docs/mvv.json", previous=".ndf/mvv.json"),)}, "C7"),
+        (gate.check_mvv_decl, {"changed": (gate.Changed(".ndf/mvv.json"),)}, "MVV の設定を変える"),
+        (gate.check_mvv_decl, {"changed": (gate.Changed("docs/mvv.json", previous=".ndf/mvv.json"),)}, "MVV の設定を変える"),
         # 検査 7: 保留の文（理由・本文）は返さず、件数の固定の文だけを返す
         (gate.check_review_holds, {"review_holds": ("見送り X", "本文 Y")}, "レビューの保留が 2 件ある（内容は保留の欄）"),
     ],
@@ -62,8 +62,8 @@ def test_the_gate_is_skipped_only_for_a_well_formed_follow_without_a_boundary():
 
 def test_the_note_shows_the_boundary_and_why_the_gate_was_not_skipped():
     # #2950: 判定の記録にレッドラインの中身が載り、承認する人が PR から読める
-    text = gate.note("design", {**FOLLOW, "boundary": ["C1 の秘密に触れる"]}, ["レッドラインに当たる: C1 の秘密に触れる"])
-    assert "### レッドライン\n\n- C1 の秘密に触れる" in text and "### 承認ゲートを省かない理由" in text
+    text = gate.note("design", {**FOLLOW, "boundary": ["C3 の秘密に触れる"]}, ["レッドラインに当たる: C3 の秘密に触れる"])
+    assert "### レッドライン\n\n- C3 の秘密に触れる" in text and "### 承認ゲートを省かない理由" in text
     # I-015 の現状固定: 空の箇条書きは「- （無し）」の 1 行。省かない理由が無ければセクションごと載せない
     text = gate.note("design", {"verdict": "follow"}, [])
     assert text == (

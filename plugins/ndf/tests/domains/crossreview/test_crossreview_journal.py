@@ -330,7 +330,7 @@ def test_occurrence_is_new_for_each_raise_and_written_for_older_rows() -> None:
 
 # --- プロジェクト MVV に反する指摘 -----------------------------------------------------------
 
-ITEMS = ("Mission", "Value 1", "Value 5", "P1", "C7")
+ITEMS = ("Mission", "Value 1", "Value 5", "P1", "C4")
 V11, V12, ABSENT = "approved:11:aaa:ccc", "approved:12:bbb:ccc", "absent:::"
 
 
