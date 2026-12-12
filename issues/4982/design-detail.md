@@ -736,8 +736,8 @@ plugins/ndf/
 | `note_entered` | `relay/signals_attempts.py` | 新設 | `(directory: Path, key: str) -> None` | 入力の記録の状態を `entered` に変える。ほかの項目は変えない |
 | `forget_key` | `relay/signals_attempts.py` | 新設 | `(directory: Path, key: str) -> None` | 入力されないと確定した入力の記録を消す（無くてもよい） |
 | `key_state` | `relay/signals_attempts.py` | 新設 | `(directory: Path, key: str) -> Optional[KeyState]` | 入力の記録を読み、状態（`sending`・`entered`・`unsent`・`unknown`）と `before` を返す。記録が無ければ None。決め方は下の「入力の記録」にある。読むだけで、何も書かない |
-| `processing` | `relay/signals_attempts.py` | 新設 | `(directory: Path, key: str, attempt: str) -> bool` | ラッパーが要求を取り、結果をまだ決めていないか。試行の状態が `taken` で、入力の記録が無い（質問への回答）か `sending` なら真。`Probe.taken` とハブの `_guard` が使う。続きの 1 行では `entered` を試行の側に書かないので、`taken` だけで処理中とみなすと、入力の後もずっと処理中と読まれるためである |
-| `prune_keys` | `relay/signals_attempts.py` | 新設 | `(state_dir: Path, days: float, now: Optional[float] = None) -> int` | `days` 日より前から更新の無い入力の記録を消し、消した数を返す。ラッパーが動いている保存先の記録は消さない。保存先を調べるのは 1 日 1 回までにする。前回調べた時刻は `<状態の保存先>/relay/answer-keys-pruned` の更新時刻で表し、そこから `PRUNE_INTERVAL`（`relay/signals_attempts.py` に足す定数。86,400 秒）がたっていなければ、保存先を調べずに 0 を返す。たっているかファイルが無ければ、先にこのファイルの更新時刻を今に変えてから調べる。更新時刻を変えられなければ調べない。`_session_start`（`hooks/main.py`）が、今の片付け（`metrics.prune_state`）と同じ日数（`hook.metrics-keep` の 14 日）で呼ぶ |
+| `processing` | `relay/signals_attempts.py` | 新設 | `(directory: Path, key: str, attempt: str) -> bool` | ラッパーが要求を取り、結果をまだ決めていないか。試行の状態が `taken` で、`key_state` の結果が None（入力の記録が無い。質問への回答）か `sending` なら真。記録の `state` の値を直接は比べない。`key_state` は、ラッパーが動いている間の `sending` と `passing` をどちらも `sending` と返すので、1 行を子へ渡している途中（`passing`）も真になる。`Probe.taken` とハブの `_guard` が使う。続きの 1 行では `entered` を試行の側に書かないので、`taken` だけで処理中とみなすと、入力の後もずっと処理中と読まれるためである |
+| `prune_keys` | `relay/signals_attempts.py` | 新設 | `(state_dir: Path, days: float, now: Optional[float] = None) -> int` | `days` 日より前から更新の無い入力の記録を消し、消した数を返す。ラッパーが動いている保存先の記録は消さない。保存先を調べるのは 1 日 1 回までにする。前回調べた時刻は `<状態の保存先>/relay/answer-keys-pruned` の更新時刻で表し、そこから `PRUNE_INTERVAL`（`relay/signals_attempts.py` に足す定数。86,400 秒）がたっていなければ、保存先を調べずに 0 を返す。たっているかファイルが無ければ、調べる担当を 1 つに決める。`answer-keys-pruned.lock` の排他を待たずに取り（`signals.held` の待ち時間 0）、取れなければ、ほかのセッションが担当するので 0 を返す。取れたら、更新時刻を読み直し、まだ期限を過ぎていれば今に変えて排他を放し、保存先を調べる。読み直して期限の内だったときと、更新時刻を変えられないときは調べない。`<状態の保存先>/relay` が無いか、ロックのファイルを開けないときも、0 を返してセッションの開始を止めない。`_session_start`（`hooks/main.py`）が、今の片付け（`metrics.prune_state`）と同じ日数（`hook.metrics-keep` の 14 日）で呼ぶ |
 | `Probe.key_state` | `plan/leave_probe.py`・`relay/leave_probe.py` | 新設 | `(wrapper: str, key: str) -> Optional[KeyState]` | `signals_attempts.key_state` の結果を返す。`progress` は中継を読み込まないので、今の読み口に 1 つ足す。`Probe.taken` は、試行の状態を直接比べる代わりに `processing` を使う |
 | `decide` | `relay/switch_decide.py` | 変更 | 変えない | 質問が開いていない見回りでも、`SectionState.answer_line` があり子が生きていれば `answer` の手を返す。置く順は開いた質問の分岐の直後で、上限・認証・引継ぎの判定より前にする（開いた質問への回答と同じ優先度）。今の `decide` は `state.question` が真のときだけ `_question` を呼び、`answer` の手はそこでしか作らないので、この分岐が無いと続きの要求は実行されない。手の種類は今の `answer` のままにし、ラッパーの停止と起動の扱い（`STOP_HELD`・`LAUNCHES`・`_ACTIONS`）を共有する |
 | `AnswerSteps._answer_line` | `relay/wrapper_answer.py` | 変更 | 変えない | `continue` の要求は、質問が開いていなければ要求の行を返し（`sec.answer` に要求を置く）、開いていれば `QUESTION_OPEN` の `failed` を書いて None を返す。要求の `pid` が自分のプロセス ID と違えば、`failed` を書いて要求を消し、入力しない。置き換えの前に書かれた要求や、前のラッパーに宛てて遅れて書かれた要求を、後継のラッパーの新しい会話へ入力しないためである。今のコードは、質問が開いていない見回りで読んだ要求を「質問が閉じた」の `failed` にして消すので、`continue` の要求をこの扱いから外す |
@@ -791,9 +791,12 @@ plugins/ndf/
 3. `key_state` を読む。入力済みなら、子を止めず、試行に `taken` を書いて要求を消す。CLI は `key_state` を読んで結果を返す
 4. 次の 3 つを確かめる。そろわなければ子を止めずに、試行へ結果を書いて要求を消す（結果の語は今の 3 つのまま）
    - 質問が開いていない。開いていれば `failed` と詳細 `QUESTION_OPEN`
-   - 子が静かである。`observe.conductor_activity` の値で、応答が終わり、背景の作業が 0 件で、`replied_launch` が今の起動の ID である。どれかがそろわないか読めなければ `failed` と詳細 `BUSY`。`replied_launch` も見るのは、アカウントの切り替えなどで子が替わった直後は、会話の記録の末尾に前の起動の応答が残り、応答を終えていない新しい子が静かに見えるためである
-   - `--require-cache` なら、キャッシュが生きている（`reusable_cache`）。生きていなければ `cache-expired`
-5. 入力の記録を `sending` で書き（`note_sending`）、試行に `taken` を書き、今の回答と同じく起動の記録を外してから（`_clear_launch`）、要求を消す。要求を消す前のどれかに失敗すれば、書いた入力の記録を消し、要求を残し、子を止めずに次の見回りで取り直す
+   - 子が静かである。`observe.conductor_activity` を 1 回呼んだ結果で、応答が終わり、背景の作業が 0 件で、`replied_launch` が今の起動の ID である。どれかがそろわないか読めなければ `failed` と詳細 `BUSY`。`replied_launch` も見るのは、アカウントの切り替えなどで子が替わった直後は、会話の記録の末尾に前の起動の応答が残り、応答を終えていない新しい子が静かに見えるためである
+   - `--require-cache` なら、キャッシュが生きている。上で呼んだ `conductor_activity` の結果の `reusable` が真かで決め、真でなければ `cache-expired`。`reusable` は、静かさの判定に読んだ会話の末尾と同じ文字列を `reusable_cache` へ渡して求めた値である。会話の末尾を読み直す `_cache_alive` は、続きの 1 行では呼ばない
+5. 入力の記録を `sending` で書き（`note_sending`）、試行に `taken` を書き、今の回答と同じく起動の記録を外してから（`_clear_launch`）、要求を消す。どれかに失敗すれば（要求を消せない場合も含む）、子を止めず、次のように戻して次の見回りで取り直す
+   - 要求を残し、書いた入力の記録を消す
+   - 起動の記録（`launch.json`）を、外す前の中身と更新時刻へ書き戻す。外したままだと `replied_launch` が None になり、残した子が静かでも 4 で `BUSY` になるためである。外す前に中身と更新時刻を読んで覚えておく。起動の ID だけを書き戻すと、起床の登録（`rewake`）と claude のバージョンが失われる。更新時刻は、応答の終わりの記録に起動の ID が無いときに `replied_launch` が比べる値なので、一緒に戻す
+   - 書き戻しにも失敗したら、覚えた中身と更新時刻を次の見回りまで持ち、4 の前にもう一度書き戻す。書き戻せるまでは 4 へ進まず、要求を残す
 6. 子を止める（`_stop_child`）。子の終わりを確かめられなければ（偽が返れば）、会話を続けない。入力の記録を消してから（`forget_key`）、試行に `failed` と詳細 `NOT_STOPPED` を書き、今の回答の経路と同じく `_child_alive` の結果を返して終える
 7. 入力の記録を `passing` に変え（`note_passing`）、`claude --resume <ID> <1 行>` で同じ会話を続ける。`passing` を書けなければ子を起動せず、起動できないときと同じに扱う（8）
 8. 入力を確かめたら（今の `_note_answer` と同じ条件）、入力の記録を `entered` にする。書けなければ次の見回りで書き直す。入力の前に子が終わったか起動できなければ、入力の記録を消してから（`forget_key`）、試行に `failed` を書く
@@ -897,8 +900,8 @@ plugins/ndf/
 | --- | --- | --- | --- |
 | `continue_line` | `run_leave._launch_input`・`launch.resume_commands`・`deliver._what` | `plan/run_leave.py`・`plan/deliver.py`・`lane/launch.py` を読んだ | 使う。`launch.prompt` の `/goal` の前置きだけを付けない |
 | `key_state` | `signals_attempts.read_attempt`・`registry.read_state`・`identity.lock_held` | `relay/signals_attempts.py`・`relay/registry.py` を読んだ | 使う。会話の記録は読まない |
-| `prune_keys` | `metrics.prune_state`・`hooks/main._session_start` | `domains/hooks/metrics.py`・`domains/hooks/main.py` を読んだ | 呼ぶ時点と日数は同じものを使い、調べる頻度だけを 1 日 1 回までに抑える。`prune_state` は hook の保存先だけを見て、ラッパーが動いているかを確かめないので、関数は分ける |
-| `--continue` の手 | `relay/cli._answer`・`signals_attempts.write_answer`・`wrapper_answer.AnswerSteps`・`keep_cache.reusable_cache`・`observe.conductor_activity` | 各ファイルを読んだ | 使う。照合の ID と質問のファイルの扱いだけを替える |
+| `prune_keys` | `metrics.prune_state`・`hooks/main._session_start`・`signals.held` | `domains/hooks/metrics.py`・`domains/hooks/main.py`・`relay/signals.py` を読んだ | 呼ぶ時点と日数は同じものを使い、調べる頻度だけを 1 日 1 回までに抑える。`prune_state` は hook の保存先だけを見て、ラッパーが動いているかを確かめないので、関数は分ける |
+| `--continue` の手 | `relay/cli._answer`・`signals_attempts.write_answer`・`wrapper_answer.AnswerSteps`・`observe.conductor_activity` | 各ファイルを読んだ | 使う。照合の ID と質問のファイルの扱いに加えて、キャッシュの確かめ方を替える。`AnswerSteps._cache_alive` でなく `conductor_activity` の `reusable` を使い、会話の末尾を 1 回だけ読む |
 
 ### 単体テストの観点
 
@@ -913,12 +916,12 @@ plugins/ndf/
 | `decide` | 質問が無く `answer_line` があれば `answer`。ラッパーの見回りを 1 回通すと、質問の無い会話で `AnswerSteps` の `continue` の手が実行される | 質問が無く `answer_line` も無ければ、今と同じ手 | 子が終わっていれば `answer` を返さず、今の終わった子の手になる |
 | `AnswerSteps._answer_line` | 質問の無い見回りで `continue` の要求の行を返し、要求を消さない | 質問への回答の要求は、質問が閉じていれば今と同じく `failed` | 質問が開いていれば `failed`（`QUESTION_OPEN`）。要求の `pid` が自分と違えば `failed` で、入力しない |
 | `write_answer`（`continue`） | `pid` が今のラッパーと同じなら要求を書く | — | 置き換えの後に旧い CLI が前のラッパーの `pid` で書こうとすると、要求を書かずに `no_question` |
-| `note_sending`・`note_passing`・`note_entered`・`forget_key` | 書いた順に、記録の状態が `sending` → `passing` → `entered` になる | 別のキーの記録は変わらない。`forget_key` の後は None | 書けなければ `OSError`。ラッパーは要求を残し、子を止めない |
+| `note_sending`・`note_passing`・`note_entered`・`forget_key` | 書いた順に、記録の状態が `sending` → `passing` → `entered` になる | 別のキーの記録は変わらない。`forget_key` の後は None | 3 つの `note_` の関数は、書けなければ `OSError`。受けたラッパーの扱いは、呼ぶ時点で違う。`note_sending` の失敗では、要求を残し、元の子を止めない。`note_passing` の失敗では、元の子は停止済みなので、新しい子を起動せず、入力の記録を消して試行に `failed` を書く。`note_entered` の失敗では、続けた子を止めず、次の見回りで書き直す |
 | `key_state` | 「入力の記録」の表の行ごとに、その結果になる | 子が 1 行を受け取った後、発言を会話の記録に書く前にラッパーが終わった場合（`passing` のまま）は、`unsent` でなく `unknown`。`sending` のまま終わった場合だけ `unsent` | 壊れた記録は `unknown`。ラッパーは入力せず、耐久ワークフローは続きの 1 行を送り直さない |
-| `processing` | 質問への回答の `taken` は真 | 続きの 1 行の `taken` は、入力の記録が `sending` なら真、`entered` なら偽 | — |
-| `prune_keys` | 14 日を過ぎた記録を消す | 前回調べてから 1 日たっていなければ、期限の切れた記録があっても保存先を列挙せず 0 を返す。1 日たっていれば調べる（時刻は引数 `now` で渡し、待たない）。ちょうど 14 日の記録と、14 日を過ぎてもラッパーが動いている保存先の記録は残す | 消せないファイルは飛ばし、セッションの開始を止めない |
+| `processing` | 質問への回答の `taken` は真 | 続きの 1 行の `taken` は、ラッパーが動いていれば、入力の記録が `sending` でも `passing` でも真。`entered` なら偽。`passing` の間は、`idle` を指定したハブの `_guard` も `busy` で断る | ラッパーが動いていなければ、`sending`・`passing` のどちらも偽 |
+| `prune_keys` | 14 日を過ぎた記録を消す | 前回調べてから 1 日たっていなければ、期限の切れた記録があっても保存先を列挙せず 0 を返す。1 日たっていれば調べる（時刻は引数 `now` で渡し、待たない）。排他を別の呼び出しが持つ間は、列挙せず 0 を返す。期限を過ぎたと読んだ後、排他を取る前に別の呼び出しが更新時刻を変えた場合も、列挙せず 0 を返す。ちょうど 14 日の記録と、14 日を過ぎてもラッパーが動いている保存先の記録は残す | 消せないファイルは飛ばし、セッションの開始を止めない |
 | `Probe.key_state` | 入力の記録の状態を返す | 記録が無ければ None | — |
-| `AnswerSteps`（`continue` の手） | 静かな子を止めて同じ会話を 1 行で続ける | キャッシュが失効なら子を止めずに `cache-expired`。同じ予約のキーで旧い試行の要求を取って入力した後に、新しい試行の要求が届いても入力せず、新しい試行の CLI も成功を返す（新しい要求が先に届く順も、入力は 1 回）。入力の後、試行の正本と `answer-result.json` のどちらにも `entered` は無い。別のキーの試行の正本が 1 件でも 100 件でも、入力済みかを確かめるために読むファイルは 1 つで、`answer-attempts` を列挙しない | 応答中なら `busy`、質問が開いていれば `question_open` で子を止めない。子を切り替えた直後で、前の起動の応答だけが残るとき（`replied_launch` が None）も `busy`。見回りで要求を読んだ後、排他を取る前に、要求が取り下げられた場合と別の要求に替わった場合は、入力の記録を書かず、子を止めず、替わった要求も消さない。`_stop_child` が偽を返したら、`--resume` の起動は 0 回で、入力の記録は残らず、試行は `failed`（`NOT_STOPPED`）になる |
+| `AnswerSteps`（`continue` の手） | 静かな子を止めて同じ会話を 1 行で続ける。`--require-cache` 付きでも、子を止める前に conductor の会話の末尾を読むのは 1 回 | キャッシュが失効なら子を止めずに `cache-expired`。同じ予約のキーで旧い試行の要求を取って入力した後に、新しい試行の要求が届いても入力せず、新しい試行の CLI も成功を返す（新しい要求が先に届く順も、入力は 1 回）。入力の後、試行の正本と `answer-result.json` のどちらにも `entered` は無い。別のキーの試行の正本が 1 件でも 100 件でも、入力済みかを確かめるために読むファイルは 1 つで、`answer-attempts` を列挙しない | 応答中なら `busy`、質問が開いていれば `question_open` で子を止めない。子を切り替えた直後で、前の起動の応答だけが残るとき（`replied_launch` が None）も `busy`。見回りで要求を読んだ後、排他を取る前に、要求が取り下げられた場合と別の要求に替わった場合は、入力の記録を書かず、子を止めず、替わった要求も消さない。`_stop_child` が偽を返したら、`--resume` の起動は 0 回で、入力の記録は残らず、試行は `failed`（`NOT_STOPPED`）になる。要求の削除に失敗したら、子を止めず、起動の記録が外す前の中身（ID・`rewake`・`claude_version`）と更新時刻に戻り、次の見回りで同じ要求が入力される。起動の記録の書き戻しにも 1 回失敗したときも、`BUSY` を書かず、その次の見回りで入力される |
 
 ## リリースの結果の記録（`plan`・`gate`・`cli`）
 
