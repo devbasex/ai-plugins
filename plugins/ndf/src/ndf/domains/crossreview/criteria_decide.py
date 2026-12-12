@@ -50,7 +50,7 @@ _UNQUOTABLE = re.compile(r"['\x00-\x1f\x7f]")
 # 読ませるセクションの見出しの行（1〜6 個の `#` と半角空白の後に文字がある ATX 見出し）
 _HEADING = re.compile(r"#{1,6} \s*\S")
 # 項目の文の、読む先を入れる場所
-_COPY_DUP_SLOT = re.compile(r"\{(commit|readme|section|code)\}")
+_COPY_DUP_SLOT = re.compile(r"\{(commit|readme|section|code|extract)\}")
 
 
 class ReviewDeclInvalid(ValueError):
@@ -467,9 +467,15 @@ def fixer_requirements_copy() -> str:
     return str(_table()["document"]["requirements_copy"])
 
 
+def copy_dup_extract() -> str:
+    """README から読ませるセクションを抜き出す awk のプログラム（見出しの行は環境変数 `H` で渡す）。修正担当に打たせるコマンドと、
+    続ける会話の手順が同じかの判定が、同じ規則で抜き出すために、ここからだけ得る（PR 5710 の r3-3）。"""
+    return str(_table()["document"][COPY_DUP]["extract"])
+
+
 def fixer_copy_dup(commit: str, decl: CopyDupDecl) -> str:
     """設定したプロジェクトで修正担当への指示に足す、copy-dup の関数の指摘を直すときに `commit` の README のセクションを読ませる項目（#5233）。"""
-    values = {"commit": commit, **decl._asdict()}
+    values = {"commit": commit, "extract": copy_dup_extract(), **decl._asdict()}
     return _COPY_DUP_SLOT.sub(lambda m: values[m.group(1)], str(_table()["document"][COPY_DUP]["fixer"]))
 
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
@@ -17,7 +18,7 @@ from ndf import identity
 from ndf.adapters import agents, claude, claude_choice, git, git_remote
 from ndf.contracts import limits, writing
 from ndf.core.converge import participants
-from ndf.domains.crossreview import criteria_decide, experiment, push, resume_decide, reviewed_pr, scope_decide, store, threads
+from ndf.domains.crossreview import criteria_decide, experiment, push, resume_decide, reviewed_pr, store, threads
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.journal import FindingJournal
@@ -474,8 +475,8 @@ def _launch_fixer(run: FixRun, round_no: int, prompt: str, result_path: Path, la
 
 def _same_readme(run: FixRun) -> bool:
     """前の会話に渡した README の手順が無いか、今の起動で渡す手順と同じか。コミットだけが違えば（起動をまたぐ間にマージ先が進んだ）、
-    確かめ済みの blob の ID を比べ、違うときだけ git を 1 回起動して、読ませるセクションの本文を比べる（README のほかのセクションの
-    変更では会話を捨てない。PR 5710 の r2-3・r2-4）。読めないかセクションが無ければ同じとしない。"""
+    確かめ済みの blob の ID を比べ、違うときだけ git を 1 回起動して本文を読み、修正担当に打たせるコマンドと同じ awk の出力を比べる
+    （README のほかのセクションの変更では会話を捨てない。PR 5710 の r2-3・r2-4・r3-1）。読めないか出力が空なら同じとしない。"""
     handed, offer = run.readme_handed, run.readme_offer
     if handed is None or handed == offer:
         return True
@@ -487,10 +488,18 @@ def _same_readme(run: FixRun) -> bool:
         bodies = run.g.pinned().blobs(handed.blob, offer.blob)
     except git.GitError:  # noqa: NDF401 外部コマンド: 同じ手順と確かめられないので、呼び手が新しい会話で始めて理由を過程へ残す
         return False
-    before, now = (
-        None if body is None else scope_decide.section_text(body.decode("utf-8", git.SURROGATE), offer.decl.section) for body in bodies
-    )
-    return before is not None and before == now
+    before, now = (None if body is None else _handed_steps(body, offer.decl.section) for body in bodies)
+    return bool(before) and before == now
+
+
+def _handed_steps(readme: bytes, section: str) -> Optional[bytes]:
+    """README の本文 `readme` から、修正担当に打たせるコマンドと同じ awk で抜き出した手順。awk を起動できないか失敗すれば None。"""
+    argv = ["awk", criteria_decide.copy_dup_extract()]
+    try:
+        done = subprocess.run(argv, input=readme, env={**os.environ, "H": section}, capture_output=True, check=False)
+    except OSError:  # noqa: NDF401 外部コマンド: 同じ手順と確かめられないので、呼び手が新しい会話で始めて理由を過程へ残す
+        return None
+    return done.stdout if done.returncode == 0 else None
 
 
 def _session_pool(run: FixRun, pool: Optional[str]) -> str:

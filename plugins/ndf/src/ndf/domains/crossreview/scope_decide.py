@@ -108,22 +108,6 @@ def sections_of(path: str, text: str) -> list[str]:
     return [f"{path}#{heading[1]}" for _, heading in _lines(text) if heading is not None]
 
 
-def section_text(text: str, heading: str) -> Optional[str]:
-    """見出しの行が `heading` と同じ最初のセクションの本文（見出しの行から、同じか上の深さの次の見出しの前まで。コードブロックと
-    小見出しを含む）。無ければ None。"""
-    depth: Optional[int] = None
-    out: list[str] = []
-    for line, found in _lines(text):
-        if depth is None:
-            if found is None or line != heading:
-                continue
-            depth = found[0]
-        elif found is not None and found[0] <= depth:
-            break
-        out.append(line)
-    return None if depth is None else "\n".join(out)
-
-
 def reviewed_of(state: Mapping[str, Any], mvv: Optional[str] = None, base_branch: Optional[str] = None) -> set[str]:
     """状態ファイルの中身から、前のラウンドまでに詳細レビューを通ったセクション（並びでなければ無し）。今の MVV を見分ける
     値 `mvv`（None は確かめない）と違う MVV で通ったセクションは、通っていないとみなす（#4076）。今の比較元のブランチ

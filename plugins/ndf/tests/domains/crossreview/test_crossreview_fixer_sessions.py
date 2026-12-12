@@ -425,6 +425,9 @@ _README_B = criteria_decide.ReadmeOffer("b" * 40, _RULES, "2" * 40)
 _OLD = "# 題\n\n前置き\n\n## 規則\n\n手順\n\n### 小見出し\n\n```\n## 例\nold\n```\n\n## 別\n\n本文\n".encode()
 _OTHER_SECTION = _OLD.replace("前置き".encode(), "変えた前置き".encode()).replace("本文".encode(), "変えた本文".encode())
 _NEW = _OLD.replace(b"old", b"new")
+# 修正担当に打たせる awk は Setext 見出しで止まらず、複数行の HTML コメントを出さない（PR 5710 の r3-1・r3-2）
+_SETEXT = "## 規則\n\n手順\n\n補足\n----\n\nold\n\n## 別\n".encode()
+_COMMENTED = "## 規則\n\n<!--\nold\n-->\n手順\n\n## 別\n".encode()
 
 
 @pytest.mark.parametrize(
@@ -439,6 +442,9 @@ _NEW = _OLD.replace(b"old", b"new")
         (_README_A, _README_B, [_OLD, _OTHER_SECTION], True),
         # マージ先が変わった・取得元を確かめられなくなった: 前の手順が履歴に残る会話を続けない（PR 5622 の r1-1）
         (_README_A, _README_B, [_OLD, _NEW], False),
+        # 修正担当が読む出力が変わったかだけで決める（PR 5710 の r3-1・r3-2）
+        (_README_A, _README_B, [_SETEXT, _SETEXT.replace(b"old", b"new")], False),
+        (_README_A, _README_B, [_COMMENTED, _COMMENTED.replace(b"old", b"new")], True),
         (_README_A, _README_B, [None, None], False),
         (_README_A, _README_B, [b"x", b"y"], False),  # セクションが無い
         (_README_A, None, None, False),
