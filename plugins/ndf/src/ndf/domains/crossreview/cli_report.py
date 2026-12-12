@@ -13,12 +13,16 @@ from typing import Any, Callable, ContextManager, NamedTuple, Optional, Protocol
 
 from ndf.core import places, tracker
 from ndf.domains import tickets
-from ndf.domains.crossreview import drive_mvv, journal, leftover, report_decide, store, threads
+from ndf.domains.crossreview import drive_mvv, journal, leftover, leftover_ports, report_decide, store, threads
 
 log = logging.getLogger(__name__)
 
 # Redmine の設定を読めないときの注意。PR のコメントに載るので、設定の値（URL など）を入れない。詳しい理由は手元のログに出す
 REDMINE_UNREADABLE = "直さずに残した指摘を起票していない（Redmine の設定を読めない）"
+# 論点のロックのファイルの保存先を用意できないときの注意（詳しい理由は手元のログに出す）
+LOCKS_UNREADY = "直さずに残した指摘を起票していない（起票のロックの保存先を用意できない）"
+# 状態の保存先（保存先の表の行 `cross-review-state`）の下の、論点のロックのファイルの保存先
+TOPIC_LOCKS = "topic-locks"
 
 
 class ReportHub(Protocol):
@@ -111,9 +115,18 @@ def _filing_target(data: Mapping[str, Any], main: Optional[Path]) -> tuple[Optio
     return primary, note
 
 
+def _topic_locks_dir(main: Path) -> Optional[Path]:
+    """論点のロックのファイルの保存先。同じ手元のどの worktree からも同じ場所になるよう、メインディレクトリの下に置く。用意できなければ None。"""
+    try:
+        return places.prepare("cross-review-state", main) / TOPIC_LOCKS
+    except places.PlaceError as exc:
+        log.warning("起票のロックの保存先を用意できない: %s", exc)
+        return None
+
+
 def _file_leftovers(held: store.Held, ref: store.StateRef, data: dict[str, Any], hub: ReportHub, filer: Filer) -> list[str]:
     """直さずに残した指摘を起票し、注意を返す。起票の記録は元の PR に置くので、巻き直しの後は元の番号の公開のロックも取る。"""
-    rows = leftover.filing_rows(data, manual=filer.manual) if hub.leftovers is not None else []
+    rows = leftover.candidates(data, manual=filer.manual) if hub.leftovers is not None else []
     if not rows and (hub.leftovers is None or not leftover.unrecorded_urls(data)):
         return []
     # 起票の前提は、公開のロックの待ちとスレッドの同期の後に読む。公開し直すかの判定の結果は使い回さない
@@ -122,11 +135,14 @@ def _file_leftovers(held: store.Held, ref: store.StateRef, data: dict[str, Any],
     port = hub.leftovers(ref.current_pr) if primary in leftover.FILING and note is None else None
     if primary == leftover.REDMINE and port is not None and main is not None:
         try:
-            port = leftover.RedmineFiling(port, tickets.context_of(main))
+            port = leftover_ports.RedmineFiling(port, tickets.context_of(main))
         except tracker.ConfigError as exc:
             log.warning("Redmine の設定を読めない: %s", exc)
             port, note = None, REDMINE_UNREADABLE
-    if port is None or note is not None:
+    locks = _topic_locks_dir(main) if port is not None and main is not None else None
+    if port is not None and locks is None:
+        note = LOCKS_UNREADY
+    if port is None or locks is None or note is not None:
         # 見送るときは元の PR のロックを取らない（取れなくても記録のコメントを書く）
         leftover.defer(data, rows, note)
         # 記録のコメントを書けずに止まっても、打ち直しが起票を試みるように残す
@@ -136,7 +152,7 @@ def _file_leftovers(held: store.Held, ref: store.StateRef, data: dict[str, Any],
     origin = hub.publishing(ref.origin_pr) if ref.origin_pr != ref.current_pr else contextlib.nullcontext()
     with origin:
         save = lambda: store.write_locked(held, ref, data)  # noqa: E731
-        filed = leftover.file_issues(data, ref, port, save, manual=filer.manual)
+        filed = leftover.file_issues(data, ref, port, save, leftover.Setup(locks, filer.manual))
     return filed
 
 

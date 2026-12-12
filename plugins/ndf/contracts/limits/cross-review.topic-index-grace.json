@@ -1,0 +1,7 @@
+{
+  "summary": "作ったばかりの論点の Issue が検索に反映されるまでの猶予の秒。この秒だけさかのぼった Issue の一覧も読み、検索にまだ出ない寄せ先を見つける（#5271 の決定 9。値は測っていない）",
+  "seconds": 600,
+  "read_by": [
+    "ndf.domains.crossreview.leftover"
+  ]
+}

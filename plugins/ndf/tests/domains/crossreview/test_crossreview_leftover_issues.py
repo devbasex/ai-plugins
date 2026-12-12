@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import tempfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +15,7 @@ from tickets_world import KEY, URL, World, project
 from ndf.adapters import publish, redmine
 from ndf.adapters.github import GitHub, GitHubError, Viewer
 from ndf.adapters.github_pulls import PER_PAGE, PUBLIC
-from ndf.domains.crossreview import leftover, leftover_decide, report_decide, store
+from ndf.domains.crossreview import leftover, leftover_decide, leftover_ports, report_decide, store
 from ndf.domains.crossreview.leftover_decide import Filed, Listed
 from ndf.domains.tickets import read
 
@@ -26,7 +28,8 @@ IDS = {"me": 1, "app[bot]": 2, "human": 3, "x": 4}
 
 class FakeGitHub:
     """起票が使う GitHub の API の偽物。時刻は書き込みのたびに 1 秒進む。`fail` の (method, パスの末尾) は、指定の状態で 1 回だけ断る。
-    `indexed` が偽なら、作った Issue は検索にまだ出ない。"""
+    `indexed` が偽なら、作った Issue は検索にまだ出ない。`incomplete` が真なら検索は途中で打ち切られる。`moment` は起票の処理が見る
+    今の時刻で、ロックの待ち（`pause`）だけが進める。"""
 
     repo = REPO
     trusts = GitHub.trusts  # 本物の判定を、偽の権限に当てる
@@ -37,7 +40,12 @@ class FakeGitHub:
         self.issues: list[dict[str, Any]] = []
         self.calls: list[tuple[str, str]] = []
         self.fail: dict[tuple[str, str], int] = {}
+        self.lost: set[tuple[str, str]] = set()  # 反映してから応答を 1 回だけ失う書き込み
         self.indexed = True
+        self.incomplete = False
+        self.moment = datetime(2026, 11, 27, 0, 5, tzinfo=UTC)
+        self.paused: list[float] = []
+        self.folder = tempfile.TemporaryDirectory()
         self.login = "me"
         self.viewed = 0
         self.permissions: dict[str, str] = {}
@@ -46,6 +54,10 @@ class FakeGitHub:
     def now(self) -> str:
         self._tick += 1
         return f"2026-11-27T00:00:{self._tick:02d}Z"
+
+    def pause(self, seconds: float) -> None:
+        self.paused.append(seconds)
+        self.moment += timedelta(seconds=seconds)
 
     def viewer(self) -> Viewer:
         self.viewed += 1
@@ -62,7 +74,12 @@ class FakeGitHub:
 
     def issue(self, body: str, **other: Any) -> dict[str, Any]:
         number = 100 + len(self.issues)
-        row = self._by(body) | {"number": number, "html_url": f"https://github.com/{REPO}/issues/{number}", "created_at": self.now()}
+        row = self._by(body) | {
+            "number": number,
+            "html_url": f"https://github.com/{REPO}/issues/{number}",
+            "created_at": self.now(),
+            "state": "open",
+        }
         self.issues.append(row | other)
         return self.issues[-1]
 
@@ -73,9 +90,23 @@ class FakeGitHub:
             if wanted == method and path.endswith(tail):
                 del self.fail[(wanted, tail)]
                 raise GitHubError(f"{method} {path} は {status}", status)
+        got = self._answer(method, path, payload, params)
+        for wanted, tail in list(self.lost):
+            if wanted == method and path.endswith(tail):
+                self.lost.discard((wanted, tail))
+                raise GitHubError(f"{method} {path} の応答が無い", 502)
+        return got
+
+    def _answer(self, method: str, path: str, payload: Any, params: Any) -> Any:
         if path == "search/issues":
-            ident = params["q"].split('"')[1]
-            return {"items": [i for i in self.issues if self.indexed and ident in i["body"]]}
+            term = params["q"].split('"')[1]
+            found = [i for i in self.issues if self.indexed and term in i["body"]]
+            if "is:open" in params["q"]:
+                found = [i for i in found if i["state"] == "open"]
+                assert (params["sort"], params["order"]) == ("created", "asc")
+            start = ((params["page"] if "page" in params else 1) - 1) * params["per_page"]
+            rows = found[start : start + params["per_page"]]
+            return {"items": rows, "total_count": len(found), "incomplete_results": self.incomplete}
         if path == f"repos/{REPO}/issues" and method == "GET":
             ordered = sorted(self.issues, key=lambda i: i["created_at"], reverse=True)
             start = (params["page"] - 1) * params["per_page"]
@@ -95,7 +126,7 @@ class FakeGitHub:
         login = issue["user"]["login"]
         author = {"__typename": "Bot" if login.endswith("[bot]") else "User", "login": login.removesuffix("[bot]")}
         author["databaseId"] = issue["user"]["id"]
-        read = {"url": issue["html_url"], "body": issue["body"], "createdAt": issue["created_at"]}
+        read = {"url": issue["html_url"], "body": issue["body"], "createdAt": issue["created_at"], "state": issue["state"].upper()}
         return read | {"authorAssociation": issue["author_association"], "author": author}
 
     def _comment(self, method: str, tail: str, payload: Any) -> Any:
@@ -109,8 +140,14 @@ class FakeGitHub:
         pr = int(tail.split("/")[0])
         if method == "GET":
             return [dict(c) for c in self.records if c["pr"] == pr]
-        self.records.append(self._by(payload["body"]) | {"id": 500 + len(self.records), "pr": pr, "updated_at": self.now()})
+        at = self.now()
+        made = {"id": 500 + len(self.records), "pr": pr, "updated_at": at, "created_at": at}
+        self.records.append(self._by(payload["body"]) | made)
         return dict(self.records[-1])
+
+    def notes(self, number: int) -> list[str]:
+        """Issue へ足したコメントの本文。"""
+        return [c["body"] for c in self.records if c["pr"] == number]
 
     def count(self, method: str, tail: str) -> int:
         return sum(1 for m, p in self.calls if m == method and p.endswith(tail))
@@ -132,10 +169,15 @@ class Run:
         self.data: dict[str, Any] = {"pr": 7, "findings": list(rows) or [_row()]}
         self.ref = store.StateRef(7, current, Path("unused"))
         self.saved: list[str] = []
-        self.port = leftover.GitHubIssues(github, publish.Publisher(github, frozenset()), GitHubError, github.viewer, sleep=lambda s: None)
+        self.port = leftover_ports.GitHubIssues(
+            github, publish.Publisher(github, frozenset()), GitHubError, github.viewer, sleep=lambda s: None
+        )
 
     def go(self, **options: Any) -> list[str]:
-        return leftover.file_issues(self.data, self.ref, self.port, lambda: self.saved.append(json.dumps(self.data)), **options)
+        hub = self.github
+        keep = {"locks": Path(hub.folder.name) / "locks", "clock": lambda: hub.moment, "pause": hub.pause}
+        setup = leftover.Setup(**{**keep, **options})
+        return leftover.file_issues(self.data, self.ref, self.port, lambda: self.saved.append(json.dumps(self.data)), setup)
 
     @property
     def row(self) -> dict[str, Any]:
@@ -224,7 +266,7 @@ def test_trusted_authors(author: str, author_id: int, association: str, permissi
     github.permissions[author] = permission
     run = Run(github)
     run.data["issue_account_ids"] = [IDS["app[bot]"]]
-    filing = leftover._Filing(run.data, run.ref, run.port, lambda: None, {}, me=IDS["me"])
+    filing = leftover._Filing(run.data, run.ref, run.port, lambda: None, {}, leftover.Setup(Path("unused")), me=IDS["me"])
     assert filing._trusts(author, author_id, association) is wanted
 
 
@@ -259,8 +301,8 @@ def test_issue_3780_2_files_once_and_writes_the_url_to_the_row() -> None:
     url = github.issues[0]["html_url"]
     assert run.row[Filed.URL] == url and Filed.ERROR not in run.row
     assert run.data["issue_account_ids"] == [IDS["me"]] and run.data["issue_record_id"] == github.records[0]["id"]
-    # 作成を試みていない候補だけなら、検索も一覧も呼ばない
-    assert github.count("GET", "search/issues") == 0 and github.count("GET", f"repos/{REPO}/issues") == 0
+    # 初めて起票する候補でも、寄せ先の検索と一覧を 1 回ずつ読む（#5271 の決定 9）
+    assert github.count("GET", "search/issues") == 1 and github.count("GET", f"repos/{REPO}/issues") == 1
     assert run.go() == [] and github.created() == 1
     # 別の保存先の打ち直しは、起票の記録の URL を使う
     again = Run(github)
@@ -313,7 +355,7 @@ def test_the_marks_survive_an_account_named_like_them() -> None:
     assert github.created() == 1
     # 伏せないのは NDF が足した目印だけで、指摘の本文の同じ形は伏せる
     made = github.issues[0]
-    assert "<!-- ndf:" not in made["title"] and made["body"].count("<!-- ndf:") == 1
+    assert "<!-- ndf:" not in made["title"] and made["body"].count("<!-- ndf:") == 2
 
 
 @pytest.mark.parametrize("account", [pytest.param("number", id="record-key"), pytest.param("100", id="issue-number")])
@@ -334,7 +376,7 @@ def test_recorded_issues_are_read_together() -> None:
     Run(github, *rows).go()
     again = Run(github, _row(), _row("r2-2", text="別の指摘で値を落とす"))
     assert again.go() == [] and all(r[Filed.URL] for r in again.data["findings"])
-    assert github.count("GRAPHQL", "issue") == 1 and github.created() == 2
+    assert github.count("GRAPHQL", "issue") == 1 and github.created() == 1
 
 
 def test_a_refused_creation_keeps_the_finding_and_can_be_retried() -> None:
@@ -384,7 +426,8 @@ def test_an_unknown_result_with_no_issue_is_created_after_checking() -> None:
     run = Run(github)
     assert run.go() and run.row[Filed.ERROR]
     assert run.go() == [] and run.row[Filed.URL]
-    assert github.count("GET", "search/issues") == 1 and github.count("GET", f"repos/{REPO}/issues") == 1
+    # 1 回目は寄せ先の検索と一覧、2 回目は作成済みの確かめと寄せ先のそれぞれ
+    assert github.count("GET", "search/issues") == 3 and github.count("GET", f"repos/{REPO}/issues") == 3
 
 
 def test_an_unreadable_search_does_not_create() -> None:
@@ -521,7 +564,7 @@ def test_issue_3780_a_url_found_beside_a_failed_announcement_is_recorded(status:
     github = FakeGitHub()
     Run(github).go()
     url = github.issues[0]["html_url"]
-    again = Run(github, _row(prior_issue=url), _row("r2-2", text="別の指摘"))
+    again = Run(github, _row(prior_issue=url), _row("r2-2", text="別の指摘", topic="race"))
     again.ref = store.StateRef(9, 9, Path("unused"))
     github.fail[("POST", "issues/9/comments")] = status
     assert again.go() and again.row[Filed.URL] == url and github.created() == 1
@@ -560,7 +603,7 @@ def test_issue_3780_a_carried_url_is_found_by_the_issue_mark_without_the_text_of
     """記録の本文は伏せてあり行の URL を引けないことがあるので、状態の引き継ぎの URL を Issue の目印で指摘と照らす。"""
     github = FakeGitHub()
     Run(github).go()
-    Run(github, _row(text="別の指摘")).go()
+    Run(github, _row(text="別の指摘", topic="race")).go()
     urls = [i["html_url"] for i in github.issues]
     again = Run(github)
     again.ref = store.StateRef(9, 9, Path("unused"))
@@ -576,14 +619,12 @@ def test_issue_3780_a_carried_url_is_found_by_the_issue_mark_without_the_text_of
         pytest.param({"severity": "major"}, id="parked-major-with-only-the-row-tracks"),
     ],
 )
-def test_issue_5271_20_a_widened_candidate_is_not_filed_one_by_one(other: dict) -> None:
-    """広げた候補は、論点ごとの起票ができるまで指摘ごとの起票へ渡さない（GitHub を呼ばない）。引き継いだ URL と照らしても作らない。"""
+def test_issue_5271_20_a_widened_candidate_is_filed(other: dict) -> None:
+    """止めない重さの指摘と、相手役の `tracks` だけが起票の種類に当たる指摘も、論点の Issue へ起票する。"""
     github = FakeGitHub()
     run = Run(github, _row(protect=[], tracks=["delivered"], **other))
     assert leftover.candidates(run.data) == [run.row]
-    assert run.go() == [] and github.calls == [] and Filed.URL not in run.row
-    run.data[leftover.CARRIED_URLS] = [f"{ISSUES}999"]
-    assert run.go() == [] and github.created() == 0 and Filed.URL not in run.row
+    assert run.go() == [] and run.row[Filed.URL] == github.issues[0]["html_url"]
 
 
 def test_issue_3780_a_finding_no_longer_filed_still_gets_its_carried_issue_back() -> None:
@@ -597,12 +638,12 @@ def test_issue_3780_a_finding_no_longer_filed_still_gets_its_carried_issue_back(
     assert Filed.URL not in other and Filed.ERROR not in other and github.created() == 1
     # 指摘と引き継いだ URL の組が同じ間は照らし直さず、URL が増えれば照らし直す
     calls = len(github.calls)
-    assert leftover.filing_rows(again.data) == [] and again.go() == [] and len(github.calls) == calls
+    assert leftover.candidates(again.data) == [] and again.go() == [] and len(github.calls) == calls
     # 利用者が打った公開は照らし直し、書き足された目印の Issue を戻す
     github.issues[0]["body"] += "\n" + leftover_decide.issue_mark(leftover_decide.identity(7, other["text"]))
-    assert leftover.filing_rows(again.data, manual=True) == [other]
+    assert leftover.candidates(again.data, manual=True) == [other]
     again.data[leftover.CARRIED_URLS] = [url, f"{ISSUES}999"]
-    assert leftover.filing_rows(again.data) == [other]
+    assert leftover.candidates(again.data) == [other]
     assert again.go(manual=True) == [] and other[Filed.URL] == url and Filed.CHECKED not in other
 
 
@@ -663,7 +704,7 @@ class RedmineRun(Run):
 
     def __init__(self, github: FakeGitHub, world: World, *rows: dict[str, Any], current: int = 7):
         super().__init__(github, *rows, current=current)
-        self.port = leftover.RedmineFiling(self.port, world.ctx)
+        self.port = leftover_ports.RedmineFiling(self.port, world.ctx)
 
 
 def _tickets(world: World) -> list[dict[str, Any]]:
@@ -681,9 +722,12 @@ def test_issue_5418_8_redmine_files_one_ticket_marked_on_its_last_line(world: Wo
     made = _tickets(world)
     ident = leftover_decide.identity(7, run.row["text"])
     assert len(made) == 1 and run.row[Filed.URL] == "redmine#101" and Filed.ERROR not in run.row
-    assert made[0]["description"].rstrip().splitlines()[-1] == leftover_decide.issue_mark(ident)
+    assert made[0]["description"].rstrip().splitlines()[-2:] == [
+        leftover_decide.issue_mark(ident),
+        leftover_decide.topic_mark("other"),
+    ]
     listed = Listed("redmine#101", made[0]["description"], "作者", "", "", False, 7)
-    assert leftover_decide.matches_finding(listed, ident, 7)
+    assert leftover_decide.matches_topic_creation(listed, ident, 7)
     assert run.data["ticket_account_ids"] == [7] and "issue_account_ids" not in run.data
 
 

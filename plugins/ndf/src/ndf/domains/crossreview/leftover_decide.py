@@ -47,6 +47,8 @@ RECORD_MARK = f"<!-- {_ENTRY}:cross-review-leftover-record -->"
 _ENTRIES_MARK = f"<!-- {_ENTRY}:cross-review-leftover-entries "
 # 論点の Issue の本文の最後の行（論点は重さの表の `topics` の値）
 _TOPIC_MARK = re.compile(rf"<!-- {_ENTRY}:cross-review-topic (?P<topic>[a-z_]+) -->")
+# 指摘の目印の行（`issue_mark` の形）
+_FINDING_MARK = re.compile(rf"<!-- {_ENTRY}:cross-review-leftover (?P<ident>[0-9a-f]{{12}}) -->")
 # 起票の記録の項目の、論点の Issue への追記を始めたことを示す欄と、追記が成功したことを示す欄
 APPENDING, APPENDED = "appending", "appended"
 # 起票の記録の JSON で、識別値でないキー（Redmine で起票した利用者の ID の並び）
@@ -159,7 +161,7 @@ class Filed(StrEnum):
 
 class Listed(NamedTuple):
     """検索か一覧で読んだ Issue（`is_pull` は Pull Request。`author_id` は作者のアカウント ID で、無ければ 0。`open` は開いている
-    Issue か。読めないときは偽で、寄せ先にしない）。"""
+    Issue か。読めないときは偽で、寄せ先にしない。`project_id` は Redmine のチケットのプロジェクトの ID で、GitHub は 0）。"""
 
     url: str
     body: str
@@ -169,6 +171,7 @@ class Listed(NamedTuple):
     is_pull: bool
     author_id: int = 0
     open: bool = False
+    project_id: int = 0
 
 
 def issue_url(value: object, repo: Optional[str] = None) -> Optional[str]:
@@ -190,7 +193,7 @@ def not_blocking(row: Mapping[str, Any]) -> bool:
 
 def files_issue(row: Mapping[str, Any]) -> bool:
     """起票してよい種類を持ち、表現だけの指摘（表の行 `wording`）でも閉じた指摘（`closed`）でもないか。重さの条件は
-    `leftover.candidates` と `leftover.files_alone` が持つ（ここは候補に入った後の行の種類だけを見る）。"""
+    `leftover.candidates` が持つ（ここは候補に入った後の行の種類だけを見る）。"""
     if row.get("rule") == WORDING_RULE or row.get("closed") is True:
         return False
     return bool(finding_kinds(row) & set(criteria_decide.filed_kinds()))
@@ -245,6 +248,22 @@ def topic_mark(topic: str) -> str:
     return f"<!-- {_ENTRY}:cross-review-topic {topic} -->"
 
 
+def topic_marks(topic: str, idents: Sequence[str]) -> str:
+    """論点の Issue の本文の末尾に置く、指摘の目印の行の並びと論点の目印の行。"""
+    return "\n".join([*(issue_mark(ident) for ident in idents), topic_mark(topic)])
+
+
+def is_topic_issue(listed: Listed) -> bool:
+    """本文の最後の行が論点の目印の Issue か（論点は問わない）。"""
+    return _TOPIC_MARK.fullmatch(_final_line(listed.body)) is not None
+
+
+def final_ident(body: str) -> Optional[str]:
+    """本文の最後の行が指摘の目印なら、その識別値。違えば None。"""
+    found = _FINDING_MARK.fullmatch(_final_line(body))
+    return found.group("ident") if found else None
+
+
 def _issue_number_of(url: str) -> int:
     """Issue の URL（`.../issues/<n>`）かチケットの参照（`redmine#<n>`）の番号。読めなければ大きな値（最後に回す）。"""
     tail = re.search(r"(\d+)$", url)
@@ -289,8 +308,10 @@ def topic_issue_parts(
     """論点の Issue の題と本文。`entries` は指摘ごとの（本文・起きること・場所）で、全文に伏せ字を当てた後の値。本文の末尾は
     指摘の目印（`issue_mark`）の行の並び、最後の行が論点の目印。"""
     body = "\n\n---\n\n".join("\n\n".join(_sections(*entry)) for entry in entries)
-    marks = "\n".join([*(issue_mark(ident) for ident in idents), topic_mark(topic)])
-    return f"cross-review の後へ回した指摘: {topic}", f"{body}\n\n{_pull_requests(pr_urls)}\n\n{marks}\n"
+    return (
+        f"cross-review の後へ回した指摘: {topic}",
+        f"{body}\n\n{_pull_requests(pr_urls)}\n\n{topic_marks(topic, idents)}\n",
+    )
 
 
 def append_body(text: str, impact: str, place: str, pr_urls: Sequence[str], ident: str) -> str:

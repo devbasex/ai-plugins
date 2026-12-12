@@ -263,10 +263,10 @@ def id_line(ident: str) -> str:
 
 
 def with_id_line(body: str, ident: str, keep_last: Optional[str] = None) -> str:
-    """本文の末尾に識別子の行を足す。`keep_last` の行で本文が終わるときは、その行を最後に残して前へ入れる。"""
-    lines = body.rstrip("\n").split("\n")
-    if keep_last is not None and lines[-1] == keep_last:
-        head = "\n".join(lines[:-1]).rstrip("\n")
+    """本文の末尾に識別子の行を足す。`keep_last` の行（複数行でもよい）で本文が終わるときは、その行を最後に残して前へ入れる。"""
+    text = body.rstrip("\n")
+    if keep_last is not None and f"\n{text}".endswith(f"\n{keep_last}"):
+        head = text[: len(text) - len(keep_last)].rstrip("\n")
         return (f"{head}\n\n" if head else "") + f"{id_line(ident)}\n\n{keep_last}\n"
     return f"{body.rstrip(chr(10))}\n\n{id_line(ident)}\n"
 

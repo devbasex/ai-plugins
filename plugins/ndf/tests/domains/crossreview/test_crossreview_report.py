@@ -18,7 +18,7 @@ from ndf.adapters.github import GitHubError, Viewer
 from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.crossreview import finish_decide as fin
-from ndf.domains.crossreview import journal, leftover, leftover_decide, report_decide, store, threads, verify_decide
+from ndf.domains.crossreview import journal, leftover, leftover_decide, leftover_ports, report_decide, store, threads, verify_decide
 from ndf.domains.records.mvv import Snapshot
 
 from ._repos import BRANCH, Repos, run_cli, sh
@@ -724,7 +724,7 @@ def _filing(monkeypatch, hub, repos: Repos, primary: Optional[str] = "github") -
     """起票先を偽の GitHub にし、打った場所をメインディレクトリ（リモートは状態ファイルの対象）にする。"""
     sh(repos.main, "remote", "set-url", "origin", "https://github.com/o/r.git")
     github = FakeGitHub()
-    port = leftover.GitHubIssues(github, publish.Publisher(github, frozenset()), GitHubError, github.viewer, sleep=lambda s: None)
+    port = leftover_ports.GitHubIssues(github, publish.Publisher(github, frozenset()), GitHubError, github.viewer, sleep=lambda s: None)
     hub.leftovers = lambda pr: port
     if primary is not None:
         (repos.main / ".ndf").mkdir(exist_ok=True)
@@ -777,14 +777,20 @@ def test_issue_3780_2_nothing_is_filed_unless_the_primary_is_github(
     assert (state["issue_skipped"] is not None) is noted and "issue_error" not in state["findings"][0]
 
 
-def test_issue_3780_a_rerun_checks_the_target_once_and_reuses_the_comment_while_skipped(tmp_path: Path, monkeypatch, hub) -> None:
+@pytest.mark.parametrize(
+    "failed", [pytest.param(("POST", "repos/o/r/issues"), id="creation"), pytest.param(("GET", "search/issues"), id="target")]
+)
+def test_issue_3780_a_rerun_checks_the_target_once_and_reuses_the_comment_while_skipped(
+    tmp_path: Path, monkeypatch, hub, failed: tuple[str, str]
+) -> None:
     from ndf.domains.crossreview import cli
 
     github = FakeGitHub()
-    port = leftover.GitHubIssues(github, publish.Publisher(github, frozenset()), GitHubError, github.viewer, sleep=lambda s: None)
+    port = leftover_ports.GitHubIssues(github, publish.Publisher(github, frozenset()), GitHubError, github.viewer, sleep=lambda s: None)
     hub.leftovers, hub.clean = lambda pr: port, list
     checked: list[str] = []
     monkeypatch.setattr(cli.leftover, "unconfirmed_target", lambda *a: checked.append("target"))
+    monkeypatch.setattr(cli.cli_report, "_topic_locks_dir", lambda main: main / "locks")
     state_dir = tmp_path / "st"
     store.write_object(state_dir / store.STATE_NAME.format(pr=7), _left_state())
     cfg = types.SimpleNamespace(state_dir=state_dir, pr=7, main=tmp_path)
@@ -799,7 +805,7 @@ def test_issue_3780_a_rerun_checks_the_target_once_and_reuses_the_comment_while_
     # 設定を直せば公開し直して起票する。作成に失敗した後の打ち直しは、公開の中で 1 回だけ確認する
     (tmp_path / ".ndf").mkdir()
     (tmp_path / ".ndf" / "project.json").write_text(json.dumps({"issues": {"primary": "github"}}), encoding="utf-8")
-    github.fail[("POST", "repos/o/r/issues")] = 422
+    github.fail[failed] = 422
     rerun()
     # 未設定から github への変更は確認せずに公開し直し、リモートの確認は起票の前の 1 回だけ
     assert checked == ["target"]
@@ -813,10 +819,11 @@ def test_issue_3780_a_rerun_files_after_the_skip_is_resolved(tmp_path: Path, mon
     from ndf.domains.crossreview import cli
 
     github = FakeGitHub()
-    port = leftover.GitHubIssues(github, publish.Publisher(github, frozenset()), GitHubError, github.viewer, sleep=lambda s: None)
+    port = leftover_ports.GitHubIssues(github, publish.Publisher(github, frozenset()), GitHubError, github.viewer, sleep=lambda s: None)
     hub.leftovers, hub.clean = lambda pr: port, list
     note: list[Optional[str]] = ["リモートが違う" if before == "remote-differs" else None]
     monkeypatch.setattr(cli.leftover, "unconfirmed_target", lambda *a: note[0])
+    monkeypatch.setattr(cli.cli_report, "_topic_locks_dir", lambda main: main / "locks")
     state_dir = tmp_path / "st"
     store.write_object(state_dir / store.STATE_NAME.format(pr=7), {**_left_state(), "target_repo": "o/r"})
     cfg = types.SimpleNamespace(state_dir=state_dir, pr=7, main=tmp_path)
