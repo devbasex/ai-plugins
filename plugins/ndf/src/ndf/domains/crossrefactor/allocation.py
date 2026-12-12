@@ -49,11 +49,14 @@ def _declared(root: Path) -> Optional[dict[str, Any]]:
 
 
 def _rows(path: Path) -> list[dict[str, Any]]:
-    """履歴の行（古い順）。ファイルが無ければ空、読めない行は飛ばす（1 行の破損で集計を失わない）。"""
+    """履歴の行（古い順）。ファイルが無ければ空、読めない行は飛ばす（1 行の破損で集計を失わない）。
+
+    行は `append` と同じ LF だけで区切る（`splitlines` は文字列の中の U+2028 などでも切る）。
+    """
     if not path.is_file():
         return []
     out = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in path.read_text(encoding="utf-8", errors="replace").split("\n"):
         try:
             row = json.loads(line)
         except json.JSONDecodeError:  # noqa: S112 ファイル: 読めない行は飛ばし、残りの行で集計する
@@ -80,13 +83,24 @@ def table(work: git.Git, root: Path) -> dict[str, Any]:
     return allocation_history_decide.build_table(_rows(history_path(repo)) if repo is not None else [], values)
 
 
-def record_run(work: git.Git, state: Mapping[str, Any], at: str) -> Optional[Path]:
-    """最終ゲートを通った実行の行を履歴へ足し、書いたパスを返す。リモートが GitHub でなければ書かずに None。"""
+def append(work: git.Git, row: Mapping[str, Any]) -> Optional[Path]:
+    """履歴へ 1 行を足し、書いたパスを返す。リモートが GitHub でなければ書かずに None。書けなければ `OSError`。"""
     repo = _repo(work)
     if repo is None:
         return None
     path = history_path(repo)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
-        fh.write(json.dumps(allocation_history_decide.run_row(state, at), ensure_ascii=False) + "\n")
+        fh.write(json.dumps(row, ensure_ascii=False) + "\n")
     return path
+
+
+def rows(work: git.Git, kind: str) -> list[dict[str, Any]]:
+    """履歴のうち種類 `kind` の行（古い順）。ファイルが無い・リモートが GitHub でなければ空。"""
+    repo = _repo(work)
+    return [r for r in _rows(history_path(repo)) if allocation_history_decide.is_kind(r, kind)] if repo is not None else []
+
+
+def record_run(work: git.Git, state: Mapping[str, Any], at: str) -> Optional[Path]:
+    """最終ゲートを通った実行の行を履歴へ足し、書いたパスを返す。リモートが GitHub でなければ書かずに None。"""
+    return append(work, allocation_history_decide.run_row(state, at))
