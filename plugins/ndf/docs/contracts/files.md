@@ -103,6 +103,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `requirements` | `issues` repo:issues | `<n>/requirements.md` | document | 追跡 | 要求の工程 | archived | 内部（予告なく変えてよい） |
 | `requirements-stash` | `issues` repo:issues | `<n>/.ndf-move-<key>-requirements.md/requirements.md` | exchange | — | 作業場所の用意（progress move-requirements。要求仕様書と同じ Issue のディレクトリ <n> に置く、所有者だけのディレクトリ。<key> はステートマシンの ID の SHA-256 の先頭 12 桁。移行の前のバージョンが作った退避先は issues/ の直下の .ndf-move-<key>-issue-<n>-requirements.md/issue-<n>-requirements.md で、移送をもう一度実行するとここへ移す） | run | 内部（予告なく変えてよい） |
 | `review` | `ndf` repo:.ndf | `review.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
+| `run-record` | `ndf-run` main:.ndf/run | `<issue>.json` | record | — | ndf run（RN1） | kept | 内部（予告なく変えてよい） |
 | `runtime-policy` | `ndf` repo:.ndf | `runtimes.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `scratch` | `ndf-tmp` repo:.ndf/tmp | `<id>/` | record | — | 各サブコマンド | run | 内部（予告なく変えてよい） |
 | `supervise` | `ndf` repo:.ndf | `supervise.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |

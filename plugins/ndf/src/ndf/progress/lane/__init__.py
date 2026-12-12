@@ -126,7 +126,7 @@ def current_formats() -> dict[str, int]:
 
 def ndf_version() -> Optional[str]:
     """自分の NDF のバージョン（plugin.json の version）。読めなければ None。"""
-    manifest = identity.ROOT / ".claude-plugin" / "plugin.json"
+    manifest = identity.ROOT / identity.MANIFEST_REL
     try:
         return str(json.loads(manifest.read_text(encoding="utf-8"))["version"])
     except (OSError, ValueError, KeyError):  # noqa: NDF401 ファイル: バージョンが読めなければバージョンの比べを飛ばす

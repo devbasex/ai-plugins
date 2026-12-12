@@ -1,0 +1,91 @@
+"""サブコマンド `ndf run`: Issue の番号を渡すと、実装からマージ・Issue のクローズまでを進める。
+
+    ndf run <Issue の番号>... [--lanes <数>] [--release <patch|minor|major>]
+
+途中で止まっても、同じコマンドをもう一度実行すれば続きから進む。途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
+"""
+
+from __future__ import annotations
+
+import argparse
+import importlib
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any, Optional
+
+from ndf import cli
+from ndf.adapters import git
+from ndf.contracts import result
+from ndf.core import places
+from ndf.domains.run import flow, steps
+from ndf.domains.run.outside import Outside
+
+TOOL = cli.tool_of(__name__)
+WORKFLOW = "prototype"
+
+
+def _parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog=f"ndf {TOOL}", description="Issue の番号を渡すと、実装からマージまでを進める。もう一度実行すると続きから進む"
+    )
+    p.add_argument("issues", type=int, nargs="*", help="Issue の番号")
+    p.add_argument("--lanes", type=int, help="同時に進める Issue の数。省けば工程の定義の lanes")
+    p.add_argument(
+        "--release",
+        choices=["patch", "minor", "major"],
+        help="すべての Issue が終わったら、この幅でバージョンを上げて出す。Issue を省けばリリースだけを行う",
+    )
+    return p
+
+
+def _run_all(numbers: list[int], lanes: Optional[int], main: Path) -> list[flow.Job]:
+    workflow, folder = flow.load(WORKFLOW), places.prepare("ndf-run", main)
+    outside = Outside(main, git.Git(main).remote_repo(), workflow["tools"])
+    jobs = [flow.Job.open(n, folder, main, outside) for n in dict.fromkeys(numbers)]
+    pool = ThreadPoolExecutor(max_workers=lanes or workflow["lanes"])
+    try:
+        futures = [pool.submit(flow.drive, job, workflow, steps.ACTIONS) for job in jobs]
+        for future in futures:
+            future.result()
+    finally:
+        pool.shutdown(cancel_futures=True)  # Ctrl+C なら、始めていない Issue へ進まない
+    return jobs
+
+
+def _item(job: flow.Job) -> dict[str, Any]:
+    data = job.data
+    done = data["status"] == flow.DONE
+    row = {"kind": "issue", "name": f"#{job.number}", "result": data["status"], "pr": data.get("pr"), "usd": data["usd"]}
+    return row if done else {**row, "step": data["step"], "reason": data["reason"], "worktree": data.get("worktree")}
+
+
+def _release(level: str, main: Path, jobs: list[flow.Job]) -> dict[str, Any]:
+    """バージョンを上げて出す。出した後は記録に残し、同じ Issue でもう一度実行しても 2 度出さない。"""
+    out = importlib.import_module("ndf.domains.run.release").release(level, main)
+    for job in jobs:
+        job.save(released=True)
+    return out
+
+
+def main(argv: list[str]) -> int:
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if not args.issues and args.release is None:
+        parser.error("Issue の番号か --release を渡す")
+    main_dir = places.main_dir(Path.cwd())
+    jobs = _run_all(args.issues, args.lanes, main_dir) if args.issues else []
+    items = [_item(j) for j in jobs]
+    left = [i for i in items if i["result"] != flow.DONE]
+    metrics: dict[str, Any] = {"done": len(items) - len(left), "stopped": len(left), "usd": round(sum(i["usd"] for i in items), 4)}
+    if left:
+        gaps = [{"kind": i["step"], "name": i["name"], "reason": i["reason"]} for i in left]
+        detail = f"{len(items)} 件のうち {len(left)} 件が止まった。理由を直して同じコマンドをもう一度実行すると続きから進む"
+        return result.emit(result.stopped(TOOL, "incomplete", detail, items=items, metrics=metrics, gaps=gaps))
+    summary = f"{len(items)} 件の Issue をマージした" if items else "リリースした"
+    if args.release is not None and (not jobs or not all(j.data.get("released") for j in jobs)):
+        try:
+            metrics["release"] = _release(args.release, main_dir, jobs)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、マージした Issue の結果を添えて止まる
+            detail = f"{summary}が、リリースに失敗した: {exc}" if items else f"リリースに失敗した: {exc}"
+            return result.emit(result.stopped(TOOL, "unknown", detail, items=items, metrics=metrics))
+    return result.emit(result.result(TOOL, result.OK, summary, items=items, metrics=metrics))

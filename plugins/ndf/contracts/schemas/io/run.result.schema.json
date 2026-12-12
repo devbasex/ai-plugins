@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "run.result.schema.json",
+  "title": "ndf run の結果 JSON",
+  "description": "ndf run が標準出力の最後の 1 行に出す結果 JSON。共通の欄は結果のコントラクト（result.schema.json）が持ち、ここは metrics と items の形だけを足す",
+  "allOf": [{"$ref": "../result.schema.json"}],
+  "properties": {
+    "tool": {"const": "run"},
+    "metrics": {
+      "type": "object",
+      "description": "ndf run の計測値",
+      "additionalProperties": false,
+      "properties": {
+        "done": {"type": "integer", "description": "最後まで進んだ Issue の数"},
+        "stopped": {"type": "integer", "description": "途中で止まった Issue の数"},
+        "usd": {"type": "number", "description": "AI の費用の合計（USD。前の起動の分を含む）"},
+        "release": {"type": "object", "description": "--release の結果（ndf.domains.run.release の戻り値）"}
+      }
+    },
+    "items": {
+      "type": "array",
+      "description": "Issue ごとの結果",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {"const": "issue"},
+          "name": {"type": "string", "description": "Issue の番号（#<番号>）"},
+          "result": {"type": "string", "enum": ["done", "stopped"], "description": "最後まで進んだか、途中で止まったか"},
+          "pr": {"type": ["integer", "null"], "description": "PR の番号。まだ無ければ null"},
+          "usd": {"type": "number", "description": "AI の費用（USD）"},
+          "step": {"type": "string", "description": "止まった工程"},
+          "reason": {"type": "string", "description": "停止理由"},
+          "worktree": {"type": ["string", "null"], "description": "止まった作業場所"}
+        }
+      }
+    }
+  }
+}
