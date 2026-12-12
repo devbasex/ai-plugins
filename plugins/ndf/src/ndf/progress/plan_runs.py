@@ -210,10 +210,6 @@ def write_change_request(run: StageRun, wd: worker_paths.WorkDir) -> None:
     worker_paths.write_file(wd, CHANGE_REQUEST_FILE, run.notes, owner_only=True)
 
 
-# `cross-review run --follow-base` が、`outputs.reviewed` を null にした理由を載せる出力の名前（#4987）
-REVIEWED_REASON = "reviewed_reason"
-
-
 def require_reviewed(run: StageRun, got: StageResult, tool: str) -> StageResult:
     """設計の PR のレビューのステップが終わったのに出力 `reviewed` が無いか null なら、`approval_stale` の停止に変える。
 
@@ -222,7 +218,7 @@ def require_reviewed(run: StageRun, got: StageResult, tool: str) -> StageResult:
     held = outputs.get(stages.REVIEWED_KEY) if isinstance(outputs, dict) else None
     if run.step != stages.CARRIED_STEPS[stages.REVIEWED_KEY] or got.status != result.OK or held:
         return got
-    reason = outputs.get(REVIEWED_REASON) if isinstance(outputs, dict) else None
+    reason = outputs.get(result.REVIEWED_REASON) if isinstance(outputs, dict) else None
     detail = "設計の PR のレビューの結果に、レビューした対象（outputs.reviewed）が無い: " + (
         reason if isinstance(reason, str) and reason else "再レビューが理由を返さなかった"
     )

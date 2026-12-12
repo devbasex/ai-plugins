@@ -25,6 +25,9 @@ from ndf.contracts.exit_codes import GATE, OK, STATUSES, STOPPED
 SCHEMA = contracts.schema_path("result")
 # 判断を求めた結果の metrics で、確かめを通らなかった必須の出力の名前を載せるキー（worker・プラン・工程の進行が読み書きする。#4513）
 MISSING_OUTPUTS = "missing_outputs"
+# `cross-review run --follow-base` が outputs に組で載せる、レビューした対象（#3702）と、対象が null の理由（#4987）のキー
+REVIEWED = "reviewed"
+REVIEWED_REASON = "reviewed_reason"
 
 
 # 任意の項目のうち配列のもの（置くときは写しの list にする）

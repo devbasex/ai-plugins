@@ -54,9 +54,8 @@ MERGE_VALUES = contracts.schema_enum(contracts.schema_path("io/plan.result"), "/
 MERGED, ALREADY = "merged", "already"
 # マージを打つステップのコマンドの先頭
 MERGE_COMMAND = tuple(result.command("ci", "merge")["argv"])
-# PR の今のマージ先との差分をレビューするステップの引数と、そのレビューが組で返す outputs（対象と、対象が無い理由。#4987）
+# PR の今のマージ先との差分をレビューするステップの引数
 FOLLOW_BASE = "--follow-base"
-REVIEWED_OUTPUTS = ("reviewed", "reviewed_reason")
 
 
 class StepRefused(Exception):
@@ -175,17 +174,18 @@ def _plain(status: str, kind: Optional[str], summary: str, code: Optional[int]) 
     }
 
 
-def _outputs_of(step: Step, found: Mapping[str, Any]) -> Optional[dict[str, Any]]:
+def _step_outputs(step: Step, found: Mapping[str, Any]) -> Optional[dict[str, Any]]:
     """ステップの結果 `found` の outputs。無ければ None。
 
     プランの outputs はステップの値をキーごとに重ねるので、`--follow-base` のレビューが返さなかった対象と理由は null で補う。
     補わないと、差し替えたレビューの起動（`workflow.launch.review`）がキーを省いたとき、前のレビューの値が残る（#4987）。
     """
     given = found.get("outputs")
-    own = given if isinstance(given, dict) else {}
-    if FOLLOW_BASE in step.run:
-        own = {**dict.fromkeys(REVIEWED_OUTPUTS), **own}
-    return own or None
+    own = given if isinstance(given, dict) and given else None
+    if FOLLOW_BASE not in step.run:
+        return own
+    filled: dict[str, Any] = {result.REVIEWED: None, result.REVIEWED_REASON: None}
+    return filled if own is None else {**filled, **own}
 
 
 def outcome_of(step: Step, code: int, stdout: str) -> dict[str, Any]:
@@ -196,7 +196,7 @@ def outcome_of(step: Step, code: int, stdout: str) -> dict[str, Any]:
     found = last_json(stdout)
     if found is None:
         if code == exit_codes.code_of("ok"):
-            return {**_plain(OK, None, "", code), "outputs": _outputs_of(step, {})}
+            return {**_plain(OK, None, "", code), "outputs": _step_outputs(step, {})}
         kind = step.exit_cause[code] if code in step.exit_cause else "unknown"
         return _plain(STOPPED, kind, f"終了コード {code}", code)
     cause = found.get("cause") if isinstance(found.get("cause"), dict) else None
@@ -209,7 +209,7 @@ def outcome_of(step: Step, code: int, stdout: str) -> dict[str, Any]:
         "summary": str(found.get("summary")),
         "code": code,
         "prs": result.pr_numbers(found),
-        "outputs": _outputs_of(step, found),
+        "outputs": _step_outputs(step, found),
         "gaps": gaps if found["status"] == STOPPED and isinstance(gaps, list) and gaps else None,
         result.MISSING_OUTPUTS: _missing_outputs(found),
         "presented_id": _presented_id(found),

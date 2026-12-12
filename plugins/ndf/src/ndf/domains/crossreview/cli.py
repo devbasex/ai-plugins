@@ -787,7 +787,7 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
     if args.follow_base:
         reviewed = reviewed_pr.output(got.reviewed_head, got.reviewed_base, got.reviewed_pr)
         why = None if reviewed is not None else run_log.redact(got.reviewed_reason or reviewed_pr.UNDECIDED)
-        _ALWAYS_OUTPUTS.set({**_ALWAYS_OUTPUTS.get({}), "reviewed": reviewed, "reviewed_reason": why})
+        _ALWAYS_OUTPUTS.set({**_ALWAYS_OUTPUTS.get({}), result.REVIEWED: reviewed, result.REVIEWED_REASON: why})
         head = reviewed["head"] if reviewed is not None else None
     verdict = fin.finish(got.review, cfg.handed, record_failed=got.mvv_record_failed, stop_on_hold=args.stop_on_hold)
     refused = _write_reviewed(args, got)
@@ -945,7 +945,7 @@ def main(argv: list[str]) -> int:
     runs = args.command == "run"
     always: dict[str, Any] = {"signed_off": None, "tests": None} if runs else {}
     if runs and args.follow_base:
-        always |= {"reviewed": None, "reviewed_reason": reviewed_pr.STOPPED_BEFORE}
+        always |= {result.REVIEWED: None, result.REVIEWED_REASON: reviewed_pr.STOPPED_BEFORE}
     token = _ALWAYS_OUTPUTS.set(always)
     noted = _ALWAYS_WARNINGS.set(())
     try:
