@@ -5,6 +5,11 @@
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
+import pytest
+
 from ndf.core.converge import worktree
 
 
@@ -15,6 +20,9 @@ class _Git:
         self.untracked = untracked
         self.tracked = tracked
         self.calls: list[tuple[str, ...]] = []
+
+    def workdir(self) -> Path:
+        return Path.cwd()
 
     def run(self, *args: str) -> str:
         self.calls.append(args)
@@ -35,6 +43,19 @@ def test_untracked_file_on_a_tracked_directory_clashes() -> None:
 
 def test_untracked_file_under_a_tracked_file_clashes() -> None:
     assert _in_the_way(["a/b.txt/inner", "a/c/inner"], ["a/b.txt"]) == ["a/b.txt/inner"]
+
+
+def test_untracked_nested_repository_clashes_with_a_path_written_under_it() -> None:
+    assert _in_the_way(["scratch/", "other/"], ["scratch/settings.ini"]) == ["scratch/"]
+
+
+def test_names_differing_only_in_case_clash_when_they_are_the_same_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    Path("Settings.ini").write_text("mine")
+    Path("Other.ini").write_text("mine")
+    # 名前を区別しない作業場所の代わりに、同じファイルを 2 つの綴りで見せる
+    os.link("Settings.ini", "settings.ini")
+    assert _in_the_way(["Settings.ini", "Other.ini"], ["settings.ini", "other.ini"]) == ["Settings.ini"]
 
 
 def test_no_untracked_files_does_not_read_the_tree() -> None:

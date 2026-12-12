@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf import identity
+from ndf.core.converge import ending
 from ndf.domains.crossreview import criteria_decide, leftover_decide, scope_decide, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
@@ -89,7 +90,7 @@ def _test_runs(tests: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
     if tests is None:
         return []
     runs = (r for r in store.list_of(tests, "runs") if isinstance(r, Mapping))
-    return [{"suite": str(r.get("suite")), "command": str(r.get("command")), "passed": r.get("passed") is True} for r in runs]
+    return [ending.check_run(str(r.get("suite")), str(r.get("command")), r.get("passed") is True) for r in runs]
 
 
 def result_outputs(signed_off: Optional[Mapping[str, Any]], tests: Optional[Mapping[str, Any]]) -> dict[str, Any]:

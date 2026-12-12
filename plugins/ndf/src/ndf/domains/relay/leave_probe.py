@@ -57,7 +57,7 @@ def attempt_taken(wrapper: str, state: port.WrapperState) -> bool:
     if state.taking is None:
         return False
     directory = state.where if isinstance(state.where, Path) else wrapper_directory(wrapper)
-    return signals_attempts.attempt_state(directory, *state.taking) == "taken"
+    return signals_attempts.attempt_state(directory, *state.taking) == signals_attempts.TAKEN
 
 
 def pending_answer_request(wrapper: str) -> Optional[dict[str, Any]]:

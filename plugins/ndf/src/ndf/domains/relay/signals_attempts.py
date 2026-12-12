@@ -16,7 +16,8 @@ from ndf.domains.relay import signals
 # 試行ごとの SSOT の保存先（`<試行の ID>.json`）と、試行の ID の形（ファイルの名前に使う）。状態は取り下げ・ラッパーが要求を取った・結果（#5151）
 ANSWER_ATTEMPTS_DIR = "answer-attempts"
 ATTEMPT_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-ATTEMPT_STATES = ("withdrawn", "taken", *signals.ANSWER_RESULTS)
+WITHDRAWN, TAKEN = "withdrawn", "taken"
+ATTEMPT_STATES = (WITHDRAWN, TAKEN, *signals.ANSWER_RESULTS)
 # 取り下げた試行の目印の保存先。SSOT をすべて読まずに見つけるために置く（#5151）
 ANSWER_WITHDRAWALS_DIR = "answer-withdrawals"
 # ラッパーが回答の要求について対応する項目（`wrapper.json` の `answer_features`。無い状態のファイルは対応しない旧いラッパー。#5151）
@@ -86,7 +87,7 @@ def _clear_withdrawals(directory: Path, attempt: str) -> None:
             continue
         record = _attempt_path(directory, name)
         try:
-            if signals.read_or_empty(record).get("state") == "withdrawn":
+            if signals.read_or_empty(record).get("state") == WITHDRAWN:
                 record.unlink(missing_ok=True)
             (marks / name).unlink(missing_ok=True)
         except OSError:  # noqa: S112 ファイル: 残っても取り下げの判定は同じ。次の要求で消し直す
@@ -126,19 +127,19 @@ def withdraw_answer(directory: Path, tool_use_id: str, attempt: str, wait: float
         state = attempt_state(directory, tool_use_id, attempt)
         if state in signals.ANSWER_RESULTS:
             return "settled"
-        if state == "taken" or (state == UNREADABLE and not mine):
-            return "taken"
+        if state == TAKEN or (state == UNREADABLE and not mine):
+            return TAKEN
         if state is None and not mine:
-            return "withdrawn"
-        if state != "withdrawn":
+            return WITHDRAWN
+        if state != WITHDRAWN:
             try:
                 _mark_withdrawn(directory, attempt)
-                write_attempt(directory, tool_use_id, attempt, "withdrawn")
+                write_attempt(directory, tool_use_id, attempt, WITHDRAWN)
             except OSError:  # noqa: NDF401 ファイル: 目印か記録を書けなければ要求を残し、取り下げを確定しない
                 return "busy"
         if mine:
             signals.drop(directory, signals.ANSWER_FILE)
-        return "withdrawn"
+        return WITHDRAWN
 
 
 # 試行の SSOT が壊れて読めないことを表す `attempt_state` の返り
@@ -207,7 +208,7 @@ def answer_withdrawn(directory: Path, tool_use_id: str, attempt: Optional[str]) 
     state = attempt_state(directory, tool_use_id, attempt)
     if state == UNREADABLE:
         return None
-    return state == "withdrawn"
+    return state == WITHDRAWN
 
 
 def forget_withdrawn(directory: Path) -> None:

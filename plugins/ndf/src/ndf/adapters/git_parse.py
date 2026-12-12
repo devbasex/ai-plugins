@@ -64,7 +64,9 @@ HEADS = "refs/heads/"
 
 
 class GitError(Exception):
-    """git が失敗した・出力が読めない・引数が誤り。"""
+    """git が失敗した・出力が読めない・引数が誤り。`returncode` は失敗した git の終了コード（起動の失敗などで分からなければ None）。"""
+
+    returncode: Optional[int] = None
 
 
 def mask_urls(text: str) -> str:

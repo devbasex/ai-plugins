@@ -21,7 +21,9 @@ def merged_tree(g: Git, ours: str, theirs: str) -> tuple[str, tuple[str, ...]]:
         if not FULL_SHA.match(tree):
             raise GitError(f"{ours} と {theirs} をマージしたツリーが出ない")
     except GitError as exc:
-        raise GitError(f"{why}。{g.run('version').strip()}: {exc}") from None
+        failed = GitError(f"{why}。{g.run('version').strip()}: {exc}")
+        failed.returncode = exc.returncode
+        raise failed from None
     return tree, tuple(dict.fromkeys(p for p in conflicted if p))
 
 
