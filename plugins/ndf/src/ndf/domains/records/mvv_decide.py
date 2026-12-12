@@ -47,12 +47,20 @@ REVIEW_FIXED, REVIEW_DEFERRED, REVIEW_UNRESOLVED = "fixed", "deferred", "unresol
 _REVIEW_ORDER = (REVIEW_FIXED, REVIEW_UNRESOLVED, REVIEW_DEFERRED)
 # 承認ゲートの判定に要る（書けなければ cross-review を止める）終わり方（#3959）
 REVIEW_REQUIRED = (REVIEW_DEFERRED,)
-# 見送りの区分（修正担当が見送るときに書く。#3959 の決定 2）: 利用者の判断が要る・範囲外として起票した・基準に当たらない
+# 見送りの区分（修正担当が見送るときに書く。#3959 の決定 2）: 利用者の判断が要る・範囲外として起票した・基準に当たらない・
+# 承認済みの設計が足りないので設計どおりでは直せない（#5304 の決定 6）
 REVIEW_DEFER = "defer"
 DEFER_NEEDS_USER, DEFER_FILED, DEFER_NOT_APPLICABLE = "needs_user", "filed", "not_applicable"
-DEFERS = (DEFER_NEEDS_USER, DEFER_FILED, DEFER_NOT_APPLICABLE)
+DEFER_DESIGN_GAP = "design_gap"
+# 人に問う区分（設計の不足のうち、AI の判断だけで閉じてはいけない指摘を置き換える先。#5304 の決定 6）
+DEFER_HUMAN = DEFER_NEEDS_USER
+DEFERS = (DEFER_NEEDS_USER, DEFER_FILED, DEFER_NOT_APPLICABLE, DEFER_DESIGN_GAP)
 # 保留にしない見送りの区分
-_SETTLED_DEFERS = (DEFER_FILED, DEFER_NOT_APPLICABLE)
+_SETTLED_DEFERS = (DEFER_FILED, DEFER_NOT_APPLICABLE, DEFER_DESIGN_GAP)
+# 設計の不足から来た、人に問う見送りの出所（値は `DEFER_DESIGN_GAP`）・保留 1 件を見分ける値・指摘の保護の種類の、記録の欄
+REVIEW_ORIGIN, HOLD_UID, REVIEW_PROTECT = "origin", "hold_uid", "protect"
+# 指摘のジャーナルの行で見送りの出所を持つ欄。行の `origin` は新しい指摘の出所（`finish_decide.ORIGIN`）が使うので、別の名前にする
+REVIEW_DEFER_ORIGIN = "defer_origin"
 # 指摘のジャーナルの行の欄: 修正担当が直したと返した時刻（`jsonl.now` の形）。通常の指摘を直した記録で承認ゲートの保留を解くのは、
 # 保留の見送りの記録より後に直した行だけである（見送りより前の直しの再送で保留を解かない。#3959）
 REVIEW_FIXED_AT = "fixed_at"
@@ -419,6 +427,14 @@ def holding_keys(seqs: Mapping[str, Sequence[Mapping[str, Any]]]) -> set[str]:
     return out
 
 
+def _design_gap_hold(row: Mapping[str, Any]) -> dict[str, Any]:
+    """設計の不足から来た、人に問う見送りの記録に足す欄（出所・保留を見分ける値・保護の種類）。ほかの見送りは空（#5304 の決定 6）。"""
+    if row.get(REVIEW_DEFER_ORIGIN) != DEFER_DESIGN_GAP:
+        return {}
+    held = {k: row[k] for k in (HOLD_UID, REVIEW_PROTECT) if row.get(k)}
+    return {REVIEW_ORIGIN: DEFER_DESIGN_GAP, **held}
+
+
 def review_entry(found: Judged, shown: Optional[Mapping[str, str]]) -> dict[str, Any]:
     """MVV の記録の、指摘ごとに違う欄。`shown` は自由記述 → 伏せた後の値で、None なら自由記述を書かずに `withheld` を置く。
 
@@ -429,6 +445,7 @@ def review_entry(found: Judged, shown: Optional[Mapping[str, str]]) -> dict[str,
     # 区分は自由記述でないので、伏せた記録にも書く
     if found.outcome == REVIEW_DEFERRED and found.row.get(REVIEW_DEFER) in DEFERS:
         out[REVIEW_DEFER] = found.row[REVIEW_DEFER]
+        out |= _design_gap_hold(found.row)
     if shown is None:
         return out | ({"withheld": True} if found.free_fields else {})
     return out | {k: shown[v] for k, v in found.free_fields.items()}

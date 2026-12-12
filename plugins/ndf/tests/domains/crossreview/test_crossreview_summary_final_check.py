@@ -56,7 +56,7 @@ def _run(tmp_path: Path, snapshot: Any = APPROVED) -> Any:
         cfg=SimpleNamespace(state_dir=tmp_path, check_pr=False, follow_base=False),
         stop=None,
         extension=None,
-        ref=SimpleNamespace(origin_pr=None),
+        ref=SimpleNamespace(origin_pr=None, current_pr=None),
         warnings=[],
         process=[],
         mvv_branch="main",

@@ -374,19 +374,10 @@ def test_rewound_pr_gets_its_own_record_and_threads(wt: Path, tmp_path: Path, ca
     """PR 3944 の r4-5: 巻き直しの後の PR へは旧 PR の記録のコメントを書き換えず、旧スレッドの id も使わずに、新しい PR へ
     記録とスレッドを書く。旧 PR の記録は退避して残す。"""
     state_dir = tmp_path / "st"
-    _run(
-        capsys,
-        monkeypatch,
-        Fake(
-            state_dir,
-            {
-                "codex": [[{"text": "A が止まる", "severity": "major", "impact": "利用者の経路で処理が止まる", "path": "doc.md"}]],
-                "kiro": [[]],
-            },
-            decide=lambda fid: None,
-        ),
-        wt,
-    )
+    found = {"text": "A が止まる", "severity": "major", "impact": "利用者の経路で処理が止まる", "path": "doc.md"}
+    fake = Fake(state_dir, {"codex": [[found]], "kiro": [[]]})
+    fake.commits = False  # 分類を受けた指摘が未解決のまま残る
+    _run(capsys, monkeypatch, fake, wt, "--max-rounds", "1")
     old = _state(state_dir)
     assert old["report_pr"] == PR and old["threads"]
     new_pr = PR + 100
@@ -474,7 +465,9 @@ def test_finding_that_comes_back_after_its_thread_was_resolved_is_detached(wt: P
     done = {"r1-1": {"comment": 77, "replied": True, "resolved": True}}
     store.write_object(store.state_pr(state_dir, PR).path, {"pr": PR, "findings": [row], "threads": done, "report_settled": ["r1-1"]})
     again = {"text": "A が止まる", "severity": "major", "path": "doc.md"}
-    _run(capsys, monkeypatch, Fake(state_dir, {"codex": [[again]], "kiro": [[]]}, decide=lambda fid: None), wt, "--max-rounds", "1")
+    first = Fake(state_dir, {"codex": [[again]], "kiro": [[]]})
+    first.commits = False  # 分類を受けた指摘が未解決のまま残る
+    _run(capsys, monkeypatch, first, wt, "--max-rounds", "1")
     state = _state(state_dir)
     assert state["findings"][0]["outcome"] == fin.UNRESOLVED and "r1-1" not in state["report_settled"]
     mark = state["threads"]["r1-1"]

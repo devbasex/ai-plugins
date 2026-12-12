@@ -176,6 +176,7 @@ def test_revived_finding_is_written_again_not_bound_to_the_old_thread() -> None:
     old = threads.opening(rows.rows["r1-1"])
     rows.rows["r1-1"]["outcome"] = fin.FIXED
     rows.enter(2, [{"text": "A が止まる", "severity": "major", "impact": IMPACT, "path": "a.py", "line": 5, "by": "codex"}])
+    rows.apply_fix([{"id": "r1-1", "outcome": fin.FIXED}], (), 2)  # 分類を受けるまでスレッドを開かない（#5304）
     port = FakePort()
     port.left = [prior_decide.Thread(77, old, True, "a.py", 3, True)]
     data = {"rounds": [{"round": 1, "head": HEAD1}, {"round": 2, "head": HEAD2}], "findings": list(rows.rows.values())}

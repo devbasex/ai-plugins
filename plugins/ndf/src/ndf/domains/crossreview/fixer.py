@@ -17,12 +17,24 @@ from ndf import identity
 from ndf.adapters import agents, claude, claude_choice, git, git_remote, markdown
 from ndf.contracts import limits, writing
 from ndf.core.converge import participants
-from ndf.domains.crossreview import criteria_decide, experiment, fix_brief, push, resume_decide, reviewed_pr, store, threads
+from ndf.domains.crossreview import (
+    criteria_decide,
+    experiment,
+    fix_brief,
+    push,
+    report_decide,
+    resume_decide,
+    reviewed_pr,
+    store,
+    threads,
+)
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.crossreview.journal import FindingJournal
 from ndf.domains.crossreview.settings import RunConfig, settings_path
 from ndf.domains.records import mvv as mvv_records
+from ndf.domains.records import mvv_decide
+from ndf.values import str_of
 
 # 修正担当に許す Tool
 FIXER_TOOLS = "Read,Edit,Write,Bash,Grep,Glob"
@@ -47,6 +59,10 @@ FIX_LIMIT = "monitor.phase.fix"
 _PER_LAUNCH = ("run_id", "step", "attempt")
 # README を読ませないときの注意の前置き
 _NO_README = "修正担当に copy-dup の直し方の README を渡さない"
+
+# 修正担当の設計の不足の見送りを、そのまま認めなかったときの扱い（`FindingJournal.replaced`。#5304 の決定 6）
+ASKED_GAP = "設計の不足の見送りを、保護の対象か必ず人の承認が要る操作に当たるので人に問う見送りにした"
+REFUSED_GAP = "設計の PR では設計の不足の見送りを認めず、未解決のまま残した"
 
 # 担当の起動（テストは偽物に差し替える）
 Launcher = Callable[[agents.Launch], agents.AgentStatus]
@@ -110,6 +126,18 @@ def _where(f: dict[str, Any]) -> str:
     return f"（{'・'.join(parts)}）" if parts else ""
 
 
+def _defer_shape(design_pr: bool) -> str:
+    """結果の形の、見送りの区分と設計の不足の根拠の欄。設計の PR では設計の不足を返させない（#5304 の決定 6）。"""
+    kinds = [d for d in mvv_decide.DEFERS if not (design_pr and d == mvv_decide.DEFER_DESIGN_GAP)]
+    shape = f'"defer": "<deferred のときだけ {"|".join(kinds)}>"'
+    if design_pr:
+        return shape
+    return (
+        f'{shape}, "{report_decide.DESIGN_DECISION}": "<設計の不足のときだけ、当たる設計の決定>"'
+        f', "{report_decide.DESIGN_MISSING}": "<設計の不足のときだけ、その決定のどこが足りないか>"'
+    )
+
+
 def _fix_prompt(
     run: FixRun, open_: Sequence[dict[str, Any]], handed: Sequence[fin.Handed], result_path: Path, extra: FixInput = FixInput()
 ) -> str:
@@ -129,13 +157,13 @@ def _fix_prompt(
         '{"pr": '
         + str(run.ref.origin_pr)
         + ', "commit": "<最後のコミット>", "findings": [{"id": "<上の id>", "outcome": "fixed|deferred", "reason": "<見送った理由>", '
-        + '"defer": "<deferred のときだけ needs_user|filed|not_applicable>"'
+        + _defer_shape(run.brief.design_pr)
         + (', "text": "<足すべき内容のときだけ、その本文>"' if handed else "")
         + "}]"
         + review_key
         + "}"
     )
-    lines += criteria_decide.fixer_block(run.cfg.settings.focus, run.snapshot)
+    lines += criteria_decide.fixer_block(run.cfg.settings.focus, run.snapshot, run.brief.design_pr)
     lines += criteria_decide.unit_block(criteria_decide.FIXER, run.cfg.unit)
     lines += fix_brief.fixer_lines(run.brief)
     # 要求仕様書を直接直す扱いは、直してよい設計の PR にだけ渡す（実装の PR には書き換えを禁じる範囲の文が入る。#5304 の決定 5）
@@ -351,14 +379,26 @@ def _run_fixer_child(spec: agents.Launch, held: _Held, launch: Launcher) -> agen
     return status
 
 
+class FixedAt(NamedTuple):
+    """修正担当を起動したときの条件。`mvv` は MVV の識別子（前の起動が残した結果では、どの MVV での結果か決められないので None）、
+    `design_pr` は設計の PR か（設計の不足の見送りを認めない。#5304 の決定 6）。"""
+
+    mvv: Optional[str] = None
+    design_pr: bool = False
+
+
 def _fix_record(
-    journal: FindingJournal, ref: store.StateRef, path: Path, handed: Sequence[fin.Handed], round_no: int, mvv: Optional[str] = None
+    journal: FindingJournal,
+    ref: store.StateRef,
+    path: Path,
+    handed: Sequence[fin.Handed],
+    round_no: int,
+    at: FixedAt = FixedAt(),
 ) -> dict[str, Any]:
     """修正の結果ファイルを読んでジャーナルへ読み込み、ラウンドの修正の記録（commit・reported・fixed と、空でなければ修正担当の
-    自己レビュー `self_review`。#4850 の決定 3）を返す。`mvv` は
-    修正担当を起動したときの MVV の識別子（前の起動が残した結果では、どの MVV での結果か決められないので None）。番号が合わなければ `store.FixResultMismatch`。"""
+    自己レビュー `self_review`。#4850 の決定 3）を返す。番号が合わなければ `store.FixResultMismatch`。"""
     found = store.read_fix_result(path, ref)
-    reported = journal.apply_fix(store.list_of(found, store.FINDINGS), handed, round_no, mvv=mvv)
+    reported = journal.apply_fix(store.list_of(found, store.FINDINGS), handed, round_no, mvv=at.mvv, design_pr=at.design_pr)
     fixed = [str(f.get("id")) for f in reported if f["outcome"] == fin.FIXED]
     review = found.get(SELF_REVIEW)
     kept = {SELF_REVIEW: review.strip()} if isinstance(review, str) and review.strip() else {}
@@ -370,7 +410,36 @@ def take_fix(
 ) -> dict[str, Any]:
     """修正の結果をジャーナルへ読み込む。結果ファイルは呼び手が状態ファイルへ書いてから `consume` で移す。`handed` はその修正担当へ
     渡した足すべき内容（None なら今回の `--findings`。前の起動が残した結果は `rd.fixer_handed` で選ぶ）。"""
-    return _fix_record(run.journal, run.ref, path, run.cfg.handed if handed is None else handed, round_no, mvv)
+    design_pr = run.brief.design_pr
+    fix = _fix_record(run.journal, run.ref, path, run.cfg.handed if handed is None else handed, round_no, FixedAt(mvv, design_pr))
+    if replaced := run.journal.replaced:
+        # 注意は PR のコメントにも載るので、指摘の番号だけを書く
+        how = REFUSED_GAP if design_pr else ASKED_GAP
+        run.note(round_no, run.cfg.fixer, how, f"round {round_no} の指摘 {'・'.join(replaced)}: {how}")
+    _mark_public_decisions(run)
+    return fix
+
+
+def _mark_public_decisions(run: FixRun) -> None:
+    """設計の不足の行に、PR へ書いてよい設計の決定の参照を残す。修正担当へ渡した文書（`run.brief`）の、公開済みの HEAD にある本文の
+    見出しだけと照らす（作業場所のファイルの見出しは、まだ公開していないことがある）。照らす行があるときだけ git を 1 回起動する。"""
+    new = [r for r in run.journal.rows.values() if report_decide.is_design_gap(r) and report_decide.DESIGN_PUBLIC not in r]
+    blobs = dict(run.brief.docs.blobs)
+    if not new or not blobs:
+        return
+    try:
+        bodies = run.g.pinned().blobs(*blobs.values())
+    except git.GitError:  # noqa: NDF401 外部コマンド: 参照を公開してよいと確かめられないので、参照の無い固定の文だけを書く
+        return
+    headings = {
+        path: [h.title for h in markdown.atx_headings(body.decode("utf-8", "replace"))]
+        for path, body in zip(blobs, bodies, strict=True)
+        if body is not None
+    }
+    for row in new:
+        known = report_decide.public_decision(str_of(row, report_decide.DESIGN_DECISION), tuple(blobs), headings)
+        if known is not None:
+            row[report_decide.DESIGN_PUBLIC] = known
 
 
 def consume(path: Path, round_no: int, label: str = "round") -> None:

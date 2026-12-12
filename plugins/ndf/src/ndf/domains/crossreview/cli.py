@@ -824,6 +824,8 @@ def _run_locked(args: argparse.Namespace, cfg: RunConfig, state_repo: Optional[s
     got = _drive_or_stop(cfg, hub_once)
     if isinstance(got, int):
         return got
+    # PR へ本文を書かない指摘の一覧。この後に止まる結果にも載せる（#5304）
+    _ALWAYS_OUTPUTS.set({**_ALWAYS_OUTPUTS.get({}), **run_log.redact(got.local.outputs())})
     if args.follow_base:
         reviewed = reviewed_pr.output(got.reviewed_head, got.reviewed_base, got.reviewed_pr)
         _ALWAYS_OUTPUTS.set({**_ALWAYS_OUTPUTS.get({}), "reviewed": reviewed})
@@ -975,7 +977,7 @@ HANDLERS: dict[str, Callable[[argparse.Namespace], int]] = {
 def main(argv: list[str]) -> int:
     args = cli_args.review_parser(TOOL).parse_args(argv)
     runs = args.command == "run"
-    always: dict[str, Any] = {"signed_off": None, "tests": None} if runs else {}
+    always: dict[str, Any] = {"signed_off": None, "tests": None, **report_decide.LocalFindings().outputs()} if runs else {}
     token = _ALWAYS_OUTPUTS.set({**always, "reviewed": None} if runs and args.follow_base else always)
     noted = _ALWAYS_WARNINGS.set(())
     try:

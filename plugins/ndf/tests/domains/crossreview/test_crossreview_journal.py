@@ -34,6 +34,7 @@ def _plain(rows) -> list[dict]:
     out = []
     for row in rows:
         row = dict(row)
+        row.pop(journal_mod.UNCLASSIFIED, None)  # 分類を待つ欄は test_crossreview_design_gap が確かめる
         row.pop(journal_mod.RAISERS, None)  # 挙げた席は test_crossreview_experiment が確かめる
         occurrence = row.pop(journal_mod.OCCURRENCE, None)
         assert occurrence is None or len(occurrence) == 12

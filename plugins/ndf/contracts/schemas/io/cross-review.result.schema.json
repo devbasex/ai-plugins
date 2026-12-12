@@ -27,6 +27,131 @@
         }
       }
     },
+    "outputs": {
+      "type": "object",
+      "description": "ndf cross-review run の成果物のうち、PR へ本文を書かない指摘の一覧（#5304）。run のすべての結果に載せ、無ければ空の配列。ほかの欄は妨げない",
+      "properties": {
+        "design_gaps": {
+          "type": "array",
+          "description": "設計の不足として見送った指摘",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "id",
+              "text",
+              "design_decision",
+              "design_missing",
+              "pr",
+              "head"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "指摘を見分ける値 <リポジトリ>#<元の PR>:<指摘の id>。再び実行しても PR を巻き直しても変わらない"
+              },
+              "id": {
+                "type": "string",
+                "description": "指摘の id"
+              },
+              "text": {
+                "type": "string",
+                "description": "指摘の本文"
+              },
+              "design_decision": {
+                "type": "string",
+                "description": "当たる設計の決定"
+              },
+              "design_missing": {
+                "type": "string",
+                "description": "その決定のどこが足りないか"
+              },
+              "pr": {
+                "type": "integer",
+                "description": "今の PR の番号"
+              },
+              "head": {
+                "type": "string",
+                "description": "PR に届いた最後のコミット"
+              }
+            }
+          }
+        },
+        "exception_holds": {
+          "type": "array",
+          "description": "設計の不足のうち、保護の対象か必ず人の承認が要る操作に当たるので、人に問う見送りの保留にした指摘",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "key",
+              "id",
+              "pr",
+              "origin_pr",
+              "head",
+              "hold_uid"
+            ],
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "指摘を見分ける値 <リポジトリ>#<元の PR>:<指摘の id>。再び実行しても PR を巻き直しても変わらない"
+              },
+              "id": {
+                "type": "string",
+                "description": "指摘の id"
+              },
+              "pr": {
+                "type": "integer",
+                "description": "今の PR の番号"
+              },
+              "origin_pr": {
+                "type": "integer",
+                "description": "元の PR の番号"
+              },
+              "head": {
+                "type": "string",
+                "description": "PR に届いた最後のコミット"
+              },
+              "hold_uid": {
+                "type": "string",
+                "description": "保留を見分ける値（MVV の記録の行と同じ値）"
+              }
+            }
+          }
+        },
+        "withheld": {
+          "type": "array",
+          "description": "修正担当の分類を受け取らなかったので、PR に本文を書かなかった指摘",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "severity",
+              "text"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "指摘の id"
+              },
+              "severity": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "重要度（分からなければ null）"
+              },
+              "text": {
+                "type": "string",
+                "description": "指摘の本文"
+              }
+            }
+          }
+        }
+      }
+    },
     "items": {
       "type": "array",
       "description": "ndf cross-review の項目の並び",

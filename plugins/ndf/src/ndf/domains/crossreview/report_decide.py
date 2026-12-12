@@ -10,19 +10,33 @@ import hashlib
 import json
 import re
 from collections.abc import Callable, Mapping, Sequence
-from typing import TYPE_CHECKING, Any, Optional
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf import identity
 from ndf.domains.crossreview import criteria_decide, leftover_decide, scope_decide, store
 from ndf.domains.crossreview import finish_decide as fin
 from ndf.domains.crossreview import rounds_decide as rd
 from ndf.domains.records import mvv_decide
+from ndf.values import str_of
 
 if TYPE_CHECKING:
     from ndf.domains.records.mvv import Snapshot
 
 # コメントの先頭のマーカー（ほかのコメントと見分ける）
 MARKER = f"<!-- {identity.FIXED_WORDS['entrypoint']}:cross-review-report -->"
+# 指摘の行の欄: 設計の不足の根拠（当たる設計の決定と、その決定のどこが足りないか。#5304 の決定 6）と、根拠のうち公開してよいと
+# 確かめた参照（`public_decision` の値。確かめられなければ持たない）
+DESIGN_DECISION, DESIGN_MISSING, DESIGN_PUBLIC = "design_decision", "design_missing", "design_public"
+# 指摘の行の欄: 相手役が挙げてから、修正担当の分類をまだ受け取っていないか。設計の不足かは分類で初めて分かり、設計の不足の本文には
+# 非公開の事情がありうるので、分類を受け取るまで本文を PR へ書かない（#5304 の決定 6）
+UNCLASSIFIED = "awaits_fixer"
+# 指摘の行の欄: 修正担当の結果を読み込んだ後に conductor かオーガナイザーが承認ゲートへ渡した保留の、渡した者
+HELD_BY = "held_by"
+# 公開する欄で本文の代わりに書く固定の文
+GAP_TEXT = "設計の不足として見送った（本文は手元の結果だけにある）"
+UNCLASSIFIED_TEXT = "修正担当の分類を受け取っていない（本文は分類の後に載る）"
+# 参照のパスと見出しの間で読み飛ばす文字
+_REFERENCE_EDGE = " \t\u3000:：#`「」"
 # 記録のコメントに埋める未解決の指摘の一覧（次の実行が機械で読んで引き継ぐ。#3941）の前後
 OPEN_MARK = f"<!-- {identity.FIXED_WORDS['entrypoint']}:cross-review-open "
 # 本文の最後の行だけに当てる（表の自由記述に同じ形があっても読まない。PR 3944 の r2-4）
@@ -90,6 +104,113 @@ def _test_runs(tests: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
         return []
     runs = (r for r in store.list_of(tests, "runs") if isinstance(r, Mapping))
     return [{"suite": str(r.get("suite")), "command": str(r.get("command")), "passed": r.get("passed") is True} for r in runs]
+
+
+def is_design_gap(f: Mapping[str, Any]) -> bool:
+    """設計の不足から来た見送りの行か（区分 `design_gap` と、人に問う区分へ置き換えた出所 `design_gap` の行）。"""
+    gap = mvv_decide.DEFER_DESIGN_GAP
+    return gap in (f.get(mvv_decide.REVIEW_DEFER), f.get(mvv_decide.REVIEW_DEFER_ORIGIN))
+
+
+def is_withheld(f: Mapping[str, Any]) -> bool:
+    """修正担当の分類を受け取るまで本文を PR へ書かない行か。修正担当へ渡さない指摘（軽い・直さずに残した）と、直した指摘は
+    設計の不足にならないので当たらない。"""
+    return bool(f.get(UNCLASSIFIED)) and f.get("outcome") != fin.FIXED and not _light(f) and not f.get(leftover_decide.PARKED)
+
+
+def _bare(text: str) -> str:
+    return " ".join(text.split()).strip(_REFERENCE_EDGE)
+
+
+def public_decision(decision: str, docs: Sequence[str], headings: Mapping[str, Sequence[str]]) -> Optional[str]:
+    """設計の決定の参照 `decision` のうち、公開してよい値（`<パス>: <見出し>`）。修正担当へ渡した文書 `docs` のパスと、その文書に
+    ある見出し `headings` の組に一致するときだけ返す。自由な文には非公開の事情がありうるので、一致しなければ None。"""
+    given = decision.strip(_REFERENCE_EDGE + "\r\n")
+    named = ((path, _bare(given[len(path) :])) for path in docs if given.startswith(path))
+    return next(
+        (
+            f"{path}: {_bare(h)}"
+            for path, wanted in named
+            if wanted
+            for h in (headings[path] if path in headings else ())
+            if _bare(h) == wanted
+        ),
+        None,
+    )
+
+
+def _gap_cells(f: Mapping[str, Any]) -> tuple[str, str]:
+    """設計の不足の行の公開する「指摘」と「見送った理由」。本文・足りない点・修正担当の理由は出さない（#5304 の決定 6）。"""
+    known = f.get(DESIGN_PUBLIC)
+    return GAP_TEXT, f"当たる設計の決定 {known}" if isinstance(known, str) and known else "当たる設計の決定は手元の結果だけにある"
+
+
+def public_text(f: Mapping[str, Any]) -> Any:
+    """PR へ書いてよい指摘の本文（記録の表と差分の行のスレッドが同じ値を使う）。"""
+    if is_design_gap(f):
+        return _gap_cells(f)[0]
+    return UNCLASSIFIED_TEXT if is_withheld(f) else f.get("text")
+
+
+def public_reason(f: Mapping[str, Any]) -> Any:
+    """PR へ書いてよい見送りの理由（記録の表と差分の行のスレッドが同じ値を使う）。本文を伏せる間は理由も書かない。"""
+    if is_design_gap(f):
+        return _gap_cells(f)[1]
+    return None if is_withheld(f) else f.get("reason")
+
+
+def design_gap_key(repo: str, origin_pr: int, fid: str) -> str:
+    """設計の不足の指摘を見分ける値。元の PR の番号で作るので、巻き直しても再び実行しても変わらない。"""
+    return f"{repo}#{origin_pr}:{fid}"
+
+
+def design_gaps_of(findings: Sequence[Mapping[str, Any]], repo: str, origin_pr: int, current_pr: int, head: str) -> list[dict[str, Any]]:
+    """結果 JSON の `outputs.design_gaps`（区分 `design_gap` で見送った指摘）。本文を持つので手元の結果にだけ載せる。"""
+    return [
+        {"key": design_gap_key(repo, origin_pr, str(f["id"])), "id": str(f["id"])}
+        | {k: str_of(f, k) for k in ("text", DESIGN_DECISION, DESIGN_MISSING)}
+        | {"pr": current_pr, "head": head}
+        for f in findings
+        if f.get("outcome") == fin.SKIPPED and f.get(mvv_decide.REVIEW_DEFER) == mvv_decide.DEFER_DESIGN_GAP
+    ]
+
+
+def exception_holds_of(
+    findings: Sequence[Mapping[str, Any]], repo: str, origin_pr: int, current_pr: int, head: str
+) -> list[dict[str, Any]]:
+    """結果 JSON の `outputs.exception_holds`（設計の不足のうち、修正担当の結果を読み込むときに人に問う区分の保留にした指摘）。設計を
+    やり直す PR へ保留を引き継ぐのに使う `hold_uid` を返す。引き継ぎの記述は公開されうるので、本文と根拠は載せない。後から渡した保留
+    （`HELD_BY`）は、渡した操作の結果が `hold_uid` を返すので載せない。"""
+    uid, origin = mvv_decide.HOLD_UID, mvv_decide.REVIEW_DEFER_ORIGIN
+    return [
+        {"key": design_gap_key(repo, origin_pr, str(f["id"])), "id": str(f["id"])}
+        | {"pr": current_pr, "origin_pr": origin_pr, "head": head, uid: f[uid]}
+        for f in findings
+        if f.get("outcome") == fin.SKIPPED and f.get(origin) == mvv_decide.DEFER_DESIGN_GAP and f.get(uid) and not f.get(HELD_BY)
+    ]
+
+
+def withheld_of(findings: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """結果 JSON の `outputs.withheld`（修正担当の分類を受け取らず、PR に本文を書かなかった指摘）。"""
+    return [{"id": str(f["id"]), "severity": f.get("severity"), "text": str_of(f, "text")} for f in findings if is_withheld(f)]
+
+
+class LocalFindings(NamedTuple):
+    """PR へ本文を書かず、結果 JSON の `outputs` にだけ載せる指摘（欄の名前がそのまま `outputs` の欄になる）。"""
+
+    design_gaps: Sequence[Mapping[str, Any]] = ()
+    exception_holds: Sequence[Mapping[str, Any]] = ()
+    withheld: Sequence[Mapping[str, Any]] = ()
+
+    def outputs(self) -> dict[str, Any]:
+        return {name: list(rows) for name, rows in self._asdict().items()}
+
+
+def local_findings(findings: Sequence[Mapping[str, Any]], repo: Optional[str], origin_pr: int, current_pr: int, head: str) -> LocalFindings:
+    """指摘の行から、手元の結果にだけ載せる一覧をまとめて作る。対象のリポジトリを確かめていない状態（`repo` が None）では、
+    キーのリポジトリの部分を空にする。"""
+    at = ("" if repo is None else repo, origin_pr, current_pr, head)
+    return LocalFindings(design_gaps_of(findings, *at), exception_holds_of(findings, *at), withheld_of(findings))
 
 
 def result_outputs(signed_off: Optional[Mapping[str, Any]], tests: Optional[Mapping[str, Any]]) -> dict[str, Any]:
@@ -308,7 +429,8 @@ def _left_label(f: Mapping[str, Any], repo: Optional[str]) -> str:
 
 
 def _finding_rows(findings: Sequence[Mapping[str, Any]], repo: Optional[str] = None) -> list[str]:
-    """指摘の表。判定役の確認で下げた指摘は、元の重要度と定型の理由を出す（`check` の自由記述は写さない。#4363）。"""
+    """指摘の表。判定役の確認で下げた指摘は、元の重要度と定型の理由を出す（`check` の自由記述は写さない。#4363）。設計の不足と、
+    修正担当の分類を待つ指摘の本文と理由は、公開してよい値に置き換える（`public_text`・`public_reason`）。"""
     rows = ["| 番号 | 担当 | 重要度 | 場所 | 指摘 | 終わり方 | 見送った理由 |", "| --- | --- | --- | --- | --- | --- | --- |"]
     for f in findings:
         outcome = f.get("outcome")
@@ -317,13 +439,13 @@ def _finding_rows(findings: Sequence[Mapping[str, Any]], repo: Optional[str] = N
             shown = LIGHT_LABEL
         elif outcome == fin.UNRESOLVED and f.get(leftover_decide.PARKED):
             shown = _left_label(f, repo)
-        severity, reason = _cell(criteria_decide.severity_of(f.get("severity"))), f.get("reason")
+        severity, reason = _cell(criteria_decide.severity_of(f.get("severity"))), public_reason(f)
         if criteria_decide.is_lowered(f):
             severity = f"{severity}（確認の前は {_cell(criteria_decide.severity_of(f.get('raised_severity')))}）"
             reason = LOWERED_REASON
         rows.append(
             f"| {_cell(f.get('id'))} | {_cell(f.get('by'))} | {severity} | {_cell(_place(f))} "
-            f"| {_cell(f.get('text'))} | {_cell(shown)} | {_cell(reason)} |"
+            f"| {_cell(public_text(f))} | {_cell(shown)} | {_cell(reason)} |"
         )
     return rows
 
@@ -402,11 +524,15 @@ def _open_item(f: Mapping[str, Any], mark: Any, repo: Optional[str]) -> dict[str
 
 
 def _listed_findings(data: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """記録のコメントの末尾の一覧に載せる指摘の行。"""
+    """記録のコメントの末尾の一覧に載せる指摘の行。一覧は本文を持つので、分類を待つ指摘は載せない（別の保存先で始めた実行は全差分を
+    読み直すので、そこで挙げ直される。#5304）。"""
     return [
         f
         for f in store.list_of(data, store.FINDINGS)
-        if isinstance(f, Mapping) and f.get("outcome") == fin.UNRESOLVED and not (_light(f) and f.get("by") != BY_NDF)
+        if isinstance(f, Mapping)
+        and f.get("outcome") == fin.UNRESOLVED
+        and not (_light(f) and f.get("by") != BY_NDF)
+        and not is_withheld(f)
     ]
 
 

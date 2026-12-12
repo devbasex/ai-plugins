@@ -9,8 +9,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import uuid
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.core.converge import oscillation
@@ -29,9 +30,30 @@ from ndf.domains.crossreview.raised_decide import (
     nonblank_text as _text,
     unlower as _unlower,
 )
-from ndf.domains.crossreview.report_decide import BY_NDF, JUDGED, MARKS, MVV, PINNED, UNPINNED
+from ndf.domains.crossreview.report_decide import (
+    BY_NDF,
+    DESIGN_DECISION,
+    DESIGN_MISSING,
+    DESIGN_PUBLIC,
+    JUDGED,
+    MARKS,
+    MVV,
+    PINNED,
+    UNCLASSIFIED,
+    UNPINNED,
+)
 from ndf.domains.records import jsonl
-from ndf.domains.records.mvv_decide import BY_HANDED, DEFERS, REVIEW_DEFER, REVIEW_FIXED_AT, State
+from ndf.domains.records.mvv_decide import (
+    BY_HANDED,
+    DEFER_DESIGN_GAP,
+    DEFER_HUMAN,
+    DEFERS,
+    HOLD_UID,
+    REVIEW_DEFER,
+    REVIEW_DEFER_ORIGIN,
+    REVIEW_FIXED_AT,
+    State,
+)
 
 
 # --- ジャーナル -------------------------------------------------------------------------------
@@ -62,6 +84,12 @@ FIXER_REASON = "fixer_reason"
 CITATION_KEY = "citation_key"
 # 指摘を挙げた相手役の席の並び（#2944 の効果指標。`by` は最初に挙げた席だけを持つ）
 RAISERS = "raisers"
+# 共通原則・プロジェクト MVV の「必ず人の承認が要る操作」の番号
+_REDLINE = re.compile(r"[CP][1-9][0-9]*")
+# 見送りの判断ごとに書き直す欄（前の見送りの値を残さない）
+_DEFERRAL = (SKIPPED_MVV, REVIEW_DEFER, REVIEW_DEFER_ORIGIN, HOLD_UID, DESIGN_DECISION, DESIGN_MISSING, DESIGN_PUBLIC)
+# 設計の不足の区分の指摘が出し直されて、人に問う区分へ移した注意
+ESCALATED = "round {n} で出し直された設計の不足の指摘 {ids} は、保護の対象か必ず人の承認が要る操作に当たるので、人に問う見送りにした"
 # 相手役の確かめ直しで直したにした指摘の理由（#4850 の決定 9）
 RECHECKED = "相手役が今のコミットに残っていないと確かめた"
 
@@ -311,6 +339,34 @@ def experiment_values(
     return count, {s: sum(s in by for by in adopted) / len(adopted) if valued else None for s in seats}
 
 
+def _design_exception(row: Mapping[str, Any]) -> Optional[str]:
+    """設計の不足でも人に問う指摘なら、当たる理由（保護の種類の欄の名前か、必ず人の承認が要る操作の番号）。当たらなければ None。
+    AI の判断だけで閉じると、権限や利用者のデータを危うくする経路が人に見えないまま配られうる（#5304 の決定 6）。"""
+    if row.get(PROTECT):
+        return PROTECT
+    item = row.get(MVV)
+    return item if isinstance(item, str) and _REDLINE.fullmatch(item) else None
+
+
+def _ask_human(row: dict[str, Any]) -> None:
+    """設計の不足の行を、出所を残して人に問う見送りの保留にする。"""
+    row |= {REVIEW_DEFER: DEFER_HUMAN, REVIEW_DEFER_ORIGIN: DEFER_DESIGN_GAP, HOLD_UID: uuid.uuid4().hex}
+
+
+def _escalate(row: dict[str, Any]) -> bool:
+    """設計の不足として見送った後に、人に問う指摘だと分かった行を保留にする。移したら真。"""
+    if row.get(REVIEW_DEFER) != DEFER_DESIGN_GAP or _design_exception(row) is None:
+        return False
+    _ask_human(row)
+    return True
+
+
+def _escalated(round_no: int, rows: Iterable[dict[str, Any]]) -> list[str]:
+    """出し直された指摘 `rows` のうち、人に問う指摘だと分かった設計の不足を保留にし、その注意を返す（無ければ空）。"""
+    moved = [str(row["id"]) for row in rows if _escalate(row)]
+    return [ESCALATED.format(n=round_no, ids="・".join(moved))] if moved else []
+
+
 def _merged_parking(row: Mapping[str, Any], found: Collection[str]) -> Optional[str]:
     """出し直しの位置の帰属 `found` から、指摘を直さずに残す理由を返す（残さなければ None。#4850 の決定 8）。"""
     if leftover_decide.FROM_PR in found:
@@ -353,6 +409,8 @@ class FindingJournal:
         self.warnings: list[str] = []
         # 最後の `carry` で、前の実行が残した MVV の判定を重ねて変わった、既にある指摘の id
         self.merged: list[str] = []
+        # 最後の `apply_fix` で、修正担当の `design_gap` を認めずに別の扱いへ置き換えた指摘の id（呼び手が過程と注意に出す）
+        self.replaced: list[str] = []
 
     def _next_id(self, round_no: int, by_ndf: bool = False) -> str:
         """ラウンド `round_no` で新しく出た指摘の id（`r<ラウンド>-<そのラウンドの通し番号>`。NDF が確かめて作った指摘は番号の前に
@@ -392,7 +450,7 @@ class FindingJournal:
             if known is None:
                 fid = self._next_id(round_no)
                 row = _journal_row(fid, round_no, text, item.get("by"), key, _text(item.get("section")))
-                known = self.rows[fid] = row | _raised(item)
+                known = self.rows[fid] = row | _raised(item) | {UNCLASSIFIED: True}
                 by_key[key] = known
                 fresh.append(fid)
             else:
@@ -417,7 +475,7 @@ class FindingJournal:
         self.fresh = [fid for fid in dict.fromkeys(fresh) if _askable(self.rows[fid], same[fid], fid in back)]
         self.raised_ids, self._arrived, self._reports = list(same), frozenset(fresh), same
         self._round = round_no
-        self.warnings = _mvv_warnings(round_no, unknown, unexplained)
+        self.warnings = [*_mvv_warnings(round_no, unknown, unexplained), *_escalated(round_no, touched.values())]
         self.entered_serious = [fid for fid, seen in this_round.items() if _serious(seen)]
         return frozenset(key for key, row in touched.items() if _blocking(row))
 
@@ -489,8 +547,7 @@ class FindingJournal:
             "line",
             PLACED_ROUND,
             leftover_decide.OFF_DIFF,
-            SKIPPED_MVV,
-            REVIEW_DEFER,
+            *_DEFERRAL,
             CHECK,
             PARKED,
             leftover_decide.PARKED_MERGED,
@@ -499,6 +556,9 @@ class FindingJournal:
             known.pop(stale, None)
         known |= {k: v for k, v in new.items() if k in ("path", "line")}
         known["section"] = section
+        # 戻った指摘は修正担当が分類し直す（機械の確かめの指摘は分類されない）
+        if not _made_by_ndf(known):
+            known[UNCLASSIFIED] = True
 
     @property
     def arrived(self) -> frozenset[str]:
@@ -729,6 +789,7 @@ class FindingJournal:
         `fid` に重ねる。変わったら真。保護の種類は MVV によらず重ねる。閉じた指摘には MVV の判定を重ねない。"""
         row = self.rows[fid]
         protected = _inherit_protect(row, marks.get(PROTECT))
+        _escalate(row)
         named = _judged_items(marks, items)
         closed = row.get("outcome") != fin.UNRESOLVED
         if closed or not named or mvv is None or marks.get(JUDGED) != mvv or row.get("by") == BY_NDF:
@@ -785,11 +846,12 @@ class FindingJournal:
         return self.handable(), undecided
 
     def apply_fix(
-        self, items: Sequence[Any], handed: Sequence[fin.Handed], round_no: int, *, mvv: Optional[str] = None
+        self, items: Sequence[Any], handed: Sequence[fin.Handed], round_no: int, *, mvv: Optional[str] = None, design_pr: bool = False
     ) -> list[dict[str, Any]]:
         """修正の結果の指摘ごとの終わり方をマージし、決めた（直した・見送った）件を返す。足すべき内容は新しい行にする。
         `mvv` は修正担当を起動したときの MVV の識別子（分からなければ None）で、見送りに残す。見送りの区分（`defer`）は知っている
         値だけを残す（無い・知らない値の見送りは区分の無い見送りとして記録され、承認ゲートの保留になる。#3959）。
+        設計の不足の見送りは `_take_deferral` が根拠と例外を確かめて読み込む（`design_pr` は設計の PR か。#5304 の決定 6）。
 
         NDF が機械で確かめて作った指摘（閉じるのは機械の確かめだけ）への結果は、終わり方を変えず、修正担当の理由だけを残す。返す件にも入れない。返した件のうち直した指摘は、修正のコミットを
         送り直した後に直したへ戻るためである（#4109）。
@@ -803,6 +865,7 @@ class FindingJournal:
         decided = [item for item in items if isinstance(item, dict) and item.get("outcome") in fin.DECIDED]
         _check_handed(decided, texts, self.rows)
         taken = []
+        self.replaced = []
         for item in decided:
             fid = str(item.get("id"))
             reason = _text(item.get("reason"))
@@ -815,17 +878,51 @@ class FindingJournal:
             if row is None:
                 continue
             row |= {"outcome": item["outcome"], "reason": reason}
-            row.pop(SKIPPED_MVV, None)
-            row.pop(REVIEW_DEFER, None)
-            if item["outcome"] == fin.SKIPPED and mvv is not None:
-                row[SKIPPED_MVV] = mvv
-            if item["outcome"] == fin.SKIPPED and item.get(REVIEW_DEFER) in DEFERS:
-                row[REVIEW_DEFER] = item[REVIEW_DEFER]
+            for key in _DEFERRAL:
+                row.pop(key, None)
+            if item["outcome"] == fin.SKIPPED:
+                if mvv is not None:
+                    row[SKIPPED_MVV] = mvv
+                self._take_deferral(row, item, design_pr)
+            if item["outcome"] == fin.FIXED or item.get(REVIEW_DEFER) != DEFER_DESIGN_GAP or REVIEW_DEFER in row:
+                # 認めなかった設計の不足の見送りは、本文を公開してよいと分かる分類がまだ無い
+                row.pop(UNCLASSIFIED, None)
             # 直した時刻は、別の状態ディレクトリが記録した見送りとの前後を照らすために残す（#3959）
             row.pop(REVIEW_FIXED_AT, None)
             if item["outcome"] == fin.FIXED:
                 row[REVIEW_FIXED_AT] = jsonl.now_exact()
         return taken
+
+    def _take_deferral(self, row: dict[str, Any], item: Mapping[str, Any], design_pr: bool) -> None:
+        """見送りの区分を行へ読み込む。`design_gap` は、根拠の 2 つの欄がそろった実装の PR の指摘だけを認める（#5304 の決定 6）。
+
+        設計の PR では修正担当が設計書を直せるので、未解決のまま残す。人に問う指摘（`_design_exception`）は保留へ置き換える。
+        根拠が欠ければ、区分も理由も残さない（理由の無い見送りの欠けになる）。修正担当が初めから人に問う区分で返した設計の不足も、
+        根拠の欄があれば同じ出所の保留にする。"""
+        defer = item.get(REVIEW_DEFER)
+        basis = {k: text for k in (DESIGN_DECISION, DESIGN_MISSING) if (text := _text(item.get(k))) is not None}
+        if defer == DEFER_DESIGN_GAP:
+            self._take_design_gap(row, basis, design_pr)
+        elif defer == DEFER_HUMAN and basis and _design_exception(row) is not None:
+            row |= basis
+            _ask_human(row)
+        elif defer in DEFERS:
+            row[REVIEW_DEFER] = defer
+
+    def _take_design_gap(self, row: dict[str, Any], basis: Mapping[str, str], design_pr: bool) -> None:
+        """修正担当が設計の不足として返した見送りを行へ読み込む（扱いは `_take_deferral`）。"""
+        if design_pr:
+            row["outcome"] = fin.UNRESOLVED
+            row.pop(SKIPPED_MVV, None)
+            self.replaced.append(str(row["id"]))
+        elif _design_exception(row) is not None:
+            row |= basis
+            _ask_human(row)
+            self.replaced.append(str(row["id"]))
+        elif len(basis) < 2:
+            row["reason"] = None
+        else:
+            row |= {REVIEW_DEFER: DEFER_DESIGN_GAP, **basis}
 
     def _handed_row(self, fid: str, told: Any, texts: Mapping[str, list[str]], round_no: int) -> Optional[dict[str, Any]]:
         """修正の結果の 1 行（id `fid`・行の `text` が `told`）の決定を当てる行。足すべき内容は `_handed_text` で決めた本文の行に当て、

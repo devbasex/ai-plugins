@@ -181,10 +181,8 @@ def approved_designs(inp: BriefInput) -> list[tuple[str, str]]:
 
 
 def fixer_lines(inp: BriefInput) -> list[str]:
-    """修正担当と worker へ渡す行の全体（設計文書・範囲・脅威・直してよい範囲の順）。
-
-    設計の不足の返し方（`criteria_decide.design_gap_howto`）は、結果の読み込みが区分 design_gap を受け付けるようになるまで入れない。
-    """
+    """修正担当と worker へ渡す行の全体（設計文書・範囲・脅威・直してよい範囲・設計の不足の返し方の順）。設計の PR は設計書を
+    直して解くので、設計の不足の返し方を入れない（#5304 の決定 6）。"""
     lines: list[str] = []
     designs = approved_designs(inp)
     if inp.design_pr:
@@ -198,6 +196,8 @@ def fixer_lines(inp: BriefInput) -> list[str]:
         ]
     lines += scope_lines(inp.scope) + threat_lines(inp.threat)
     lines.append(criteria_decide.fixer_scope(inp.design_pr, bool(designs)))
+    if not inp.design_pr:
+        lines.append(criteria_decide.design_gap_howto())
     return lines
 
 

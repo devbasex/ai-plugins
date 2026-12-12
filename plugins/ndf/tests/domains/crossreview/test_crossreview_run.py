@@ -64,6 +64,8 @@ class Fake:
         self.judged: list[agents.Launch] = []
         self.verdict: Callable[[dict], Optional[dict]] = holding
         self.judge_fails = False
+        # 偽にすると、修正担当は直したと返すだけでコミットを作らない（指摘は分類を受けた未解決に戻る。#5120）
+        self.commits = True
         self._lock = threading.Lock()
         self._said: dict[str, int] = {}
         self._fixes = 0
@@ -140,7 +142,7 @@ class Fake:
         ids = _ID.findall(prompt.split("\n## ", 1)[0])
         n = self._fixes
         self._fixes += 1
-        sha = commit(spec.cwd, f"fix{n}.txt", "\n".join(ids), f"直す {n}")
+        sha = commit(spec.cwd, f"fix{n}.txt", "\n".join(ids), f"直す {n}") if self.commits else sh(spec.cwd, "rev-parse", "HEAD").strip()
         if self.after_commit is not None:
             self.after_commit()
         decided = [{"id": i, **d} for i in ids if (d := self.decide(i)) is not None]
@@ -176,6 +178,7 @@ def _state(state_dir: Path) -> dict:
     got = store.read_object(store.state_pr(state_dir, PR).path)
     for row in got.get("findings", []):
         row.pop("raisers", None)  # 挙げた席は test_crossreview_experiment が確かめる
+        row.pop(report_decide.UNCLASSIFIED, None)  # 分類を待つ欄は test_crossreview_design_gap が確かめる
     return got
 
 
@@ -184,7 +187,7 @@ def test_loop_fixes_pushes_and_converges(repos: Repos, wt: Path, tmp_path: Path,
     fake = Fake(tmp_path / "st", {"codex": [["セクション B の根拠が無い"], []], "kiro": [["セクション B の根拠が無い", "語の定義"], []]})
     code, got = _run(capsys, monkeypatch, fake, wt)
     assert (code, got["status"], got["metrics"]) == (0, "ok", {"rounds": 2, "findings": 2})
-    assert (got["outputs"]["gaps"], set(got["outputs"])) == ([], {"gaps", "signed_off", "tests"})
+    assert (got["outputs"]["gaps"], set(got["outputs"])) == ([], {"gaps", "signed_off", "tests", *report_decide.LocalFindings._fields})
     # 責了でない結果は null を置き、プランが重ねた前の回の責了を消す（#4850）
     assert got["outputs"]["signed_off"] is None
     state = _state(fake.state_dir)
@@ -954,7 +957,7 @@ def test_issue_4014_impact_reaches_the_fixer_and_rates_findings_without_a_severi
     assert "- r1-1: 保存が止まる（major）— 起きること: 入力が消える" in fix
     assert "- r1-2: 認可が抜ける（major）— 起きること: 他人の記録が読める" in fix
     assert "r1-3" not in fix
-    assert set(got["outputs"]) == {"gaps", "signed_off", "tests"}
+    assert set(got["outputs"]) == {"gaps", "signed_off", "tests", *report_decide.LocalFindings._fields}
     assert [i for i in got["items"] if i["kind"] == "finding"] == [
         {"kind": "finding", "id": "r1-1", "outcome": fin.FIXED},
         {"kind": "finding", "id": "r1-2", "outcome": fin.FIXED},
